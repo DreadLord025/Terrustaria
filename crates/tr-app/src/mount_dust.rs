@@ -20,7 +20,7 @@
 //!
 //! Batch ledger (C# `Dust.NewDust*` line = site id):
 //! - 3113/3170 — `UseDrill`'s block/wall spark pairs (`Mount.cs:
-//!   3106-3116`/`:3163-3173`).
+//!   3118-3128`/`:3175-3185`).
 //! - 3878/3896 — `UpdateFrame` case 10/40/41/42/47's dash ring + the
 //!   type-10 body puff (`:3866-3902`).
 //! - 3939/3970 — case 44's wolf dash ring + gated ground puff
@@ -50,6 +50,17 @@
 // (`frame_extras` -> `pending_mount_dust` -> `drain_mount_dust`). The dead
 // `drain_mount_request` + `queue_mount_effect_dust_w4_e4` producer were removed
 // (wave 7, c0648 B6) so the two sets cannot double-emit.
+//
+// a08-md01-1: the six v1 emitters that had NO caller at all — not even a
+// witness — were deleted (unicorn_dash_body_v1, wolf_ground_puff,
+// steam_minecart_effect, exhaust_minecart_effect,
+// witch_broom_trinket_rotation_v1, lerp_f32). Their live twins are the
+// `MountDustRequest::{UnicornBody, PirateRunPuff, SteamPuff, ExhaustSmoke}`
+// drain arms -> `unicorn_dash_body`, `pirate_run_puff`,
+// `steam_minecart_puff`/`steam_minecart_puff_folded`,
+// `exhaust_minecart_smoke`/`exhaust_minecart_smoke_folded`, plus
+// `witch_broom_trinket_rotation`, so no dust is missing (the C# sites
+// 3896 / 3970 / 4719 / 4750 stay covered by those twins).
 #![allow(dead_code)]
 
 use glam::Vec2;
@@ -73,8 +84,8 @@ pub(crate) fn math_sign(v: f32) -> i32 {
     }
 }
 
-/// Sites 3113/3170 — `UseDrill`'s spark pair (`Mount.cs:3106-3116` /
-/// `:3163-3173`), one per picked tile. `aim` = `(tileCentre -
+/// Sites 3113/3170 — `UseDrill`'s spark pair (`Mount.cs:3118-3128` /
+/// `:3175-3185`), one per picked tile. `aim` = `(tileCentre -
 /// player.Center).ToRotation()` computed by the caller at the pick
 /// moment; per spark: `Next(2) == 1` picks −π/2 else +π/2 (the sign
 /// draw FIRST), `NextDouble` scales 2..4, the velocity is
@@ -89,15 +100,15 @@ pub(crate) fn drill_sparks(
     world: &World,
 ) {
     for _ in 0..2 {
-        // `:3110`/`:3167` — the sign draw, then the angle add.
+        // `:3122`/`:3179` — the sign draw, then the angle add.
         let sign = if rng.next_max(2) == 1 { -1.0f32 } else { 1.0 };
         let num2 = aim + sign * (std::f32::consts::PI / 2.0);
-        // `:3111`/`:3168` — (float)NextDouble() * 2f + 2f.
+        // `:3123`/`:3180` — (float)NextDouble() * 2f + 2f.
         let num3 = rng.next_double() as f32 * 2.0 + 2.0;
         let vel = Vec2::new((num2 as f64).cos() as f32 * num3, (num2 as f64).sin() as f32 * num3);
         let idx = dust.new_dust(rng, ctx, world, tile_centre, 0, 0, 230, vel.x, vel.y, 0, Color::default(), 1.0);
-        dust.slot_mut(idx).no_gravity = true; // `:3114`/`:3171`
-        // `customData = mountedPlayer` (`:3115`/`:3172`): dropped field.
+        dust.slot_mut(idx).no_gravity = true; // `:3126`/`:3183`
+        // `customData = mountedPlayer` (`:3127`/`:3184`): dropped field.
     }
 }
 
@@ -154,30 +165,6 @@ pub(crate) fn unicorn_dash_ring(
         d.fade_in = rng.next_float() * 2.0; // `:3889`
         num22 += 1.0;
     }
-}
-
-/// Site 3896 — the type-10 dash body puff (`Mount.cs:3894-3902`), gated
-/// `(type == 10) & flag7` (every dash tick, no frameExtra gate). The
-/// `SelectRandom(176,177,179)` draw is the NewDust TYPE ARGUMENT (before
-/// the internals); box = the player's full width×height at position;
-/// velocity Zero, noGravity, scale = 0.5 + NextFloat×0.8, fadeIn = 1 +
-/// NextFloat×2.
-pub(crate) fn unicorn_dash_body_v1(
-    position: Vec2,
-    width: i32,
-    height: i32,
-    rng: &mut UnifiedRandom,
-    dust: &mut DustPool,
-    ctx: &SpawnCtx,
-    world: &World,
-) {
-    let dtype = [176, 177, 179][rng.next_max(3) as usize]; // `:3896`
-    let idx = dust.new_dust(rng, ctx, world, position, width, height, dtype, 0.0, 0.0, 0, Color::default(), 1.0);
-    let d = dust.slot_mut(idx);
-    d.velocity = Vec2::ZERO; // `:3897`
-    d.no_gravity = true; // `:3898`
-    d.scale = 0.5 + rng.next_float() * 0.8; // `:3899`
-    d.fade_in = 1.0 + rng.next_float() * 2.0; // `:3900`
 }
 
 /// The wolf/witch dash rings' shared body (case 44 `:3931-3957`, case 45
@@ -260,42 +247,6 @@ pub(crate) fn witch_dash_ring(
     world: &World,
 ) {
     dash_ring_20_v1(6, centre, width, direction, vx, speed_len, run_speed, rng, dust, ctx, world);
-}
-
-/// Site 3970 — case 44's gated ground puff (`Mount.cs:3958-3977`).
-/// `num7 = (int)RunSpeed − (int)|vx|`, floored at 1; `Next(num7) == 0`
-/// gates. Box: num9 = width/2 + 10 (INTEGER), num8 = 22; anchor =
-/// Bottom − (num9, num8 − 6); type 228, velocity Zero, noGravity,
-/// noLight, scale = 0.25 + NextFloat×0.8, fadeIn = 0.5 + NextFloat×2.
-/// Returns whether the gate passed (the draw is spent either way).
-pub(crate) fn wolf_ground_puff(
-    bottom: Vec2,
-    width: i32,
-    vx: f32,
-    run_speed: f32,
-    rng: &mut UnifiedRandom,
-    dust: &mut DustPool,
-    ctx: &SpawnCtx,
-    world: &World,
-) -> bool {
-    let mut num7 = run_speed as i32 - vx.abs() as i32; // `:3958`
-    if num7 <= 0 {
-        num7 = 1; // `:3959-3962`
-    }
-    if rng.next_max(num7) != 0 {
-        return false; // `:3963`
-    }
-    let num8 = 22; // `:3965`
-    let num9 = width / 2 + 10; // `:3966` — integer division.
-    let anchor = Vec2::new(bottom.x - num9 as f32, bottom.y - (num8 - 6) as f32);
-    let idx = dust.new_dust(rng, ctx, world, anchor, num9 * 2, num8, 228, 0.0, 0.0, 0, Color::default(), 1.0);
-    let d = dust.slot_mut(idx);
-    d.velocity = Vec2::ZERO;
-    d.no_gravity = true;
-    d.no_light = true;
-    d.scale = 0.25 + rng.next_float() * 0.8; // `:3974`
-    d.fade_in = 0.5 + rng.next_float() * 2.0; // `:3975`
-    true
 }
 
 /// Site 4023 — case 45's gated puff (`Mount.cs:4019-4041`), every
@@ -471,87 +422,6 @@ pub(crate) fn gem_minecart_effect(
     true
 }
 
-/// Site 4719 — `DoSteamMinecartEffect` (`Mount.cs:4712-4727`). The gate
-/// is DRAW-FREE: `|vx| >= 1 && (|vx| >= 6 || frame == 0)` (the C#'s
-/// `!(num < 1f) && (!(num < 6f) || this._frame == 0)`). A pass draws the
-/// square jitter × (3,3), anchor = RotatedRelativePoint(Center +
-/// (−10,−4)*Directions + jitter); noGravity, fadeIn 0.6, scale 1.8,
-/// velocity ×0.25 then Y −= 2. Returns whether it fired.
-pub(crate) fn steam_minecart_effect(
-    p: &crate::player::Player,
-    frame: i32,
-    dust_type: i32,
-    rng: &mut UnifiedRandom,
-    dust: &mut DustPool,
-    ctx: &SpawnCtx,
-    world: &World,
-) -> bool {
-    let num = p.vx.abs(); // `:4714`
-    if num < 1.0 || (num < 6.0 && frame != 0) {
-        return false; // `:4715`
-    }
-    let jitter = next_vector2_square(rng, -1.0, 1.0) * Vec2::new(3.0, 3.0); // `:4717`
-    let dirs = Vec2::new(p.facing as f32, 1.0);
-    let (cx, cy) = p.center();
-    let anchor = p.rotated_relative_point(Vec2::new(cx, cy) + Vec2::new(-10.0, -4.0) * dirs + jitter, 0);
-    let idx = dust.new_dust_perfect(rng, ctx, world, anchor, dust_type, None, 0, Color::default(), 1.0);
-    let d = dust.slot_mut(idx);
-    d.no_gravity = true; // `:4720`
-    d.fade_in = 0.6; // `:4721`
-    d.scale = 1.8; // `:4722`
-    d.velocity *= 0.25; // `:4723`
-    d.velocity.y -= 2.0; // `:4724`
-    true
-}
-
-/// Site 4750 — `DoExhaustMinecartEffect` (`Mount.cs:4729-4761`). `num` =
-/// |velocity|; the gate draws `Next(4)` ONLY when num < 1 (the `&&`
-/// short-circuit, `:4732`). `num2 = 1 + (int)num / 6` — the cast binds
-/// BEFORE the division (C# `(int)num / 6`); the while loop decrements
-/// FIRST, then per puff: square jitter × (3,3), base (−18,20)*Directions,
-/// num > 6 → X += 4×direction, num2 > 0 → += velocity × (num2 / 3)
-/// (INTEGER division), anchor = RotatedRelativePoint(Center + base +
-/// jitter); noGravity, fadeIn 0.6, scale 1.2, velocity ×0.2, num < 1 →
-/// X −= 0.5×direction.
-pub(crate) fn exhaust_minecart_effect(
-    p: &crate::player::Player,
-    dust_type: i32,
-    rng: &mut UnifiedRandom,
-    dust: &mut DustPool,
-    ctx: &SpawnCtx,
-    world: &World,
-) {
-    let vel = Vec2::new(p.vx, p.vy);
-    let num = vel.length(); // `:4731`
-    if num < 1.0 && rng.next_max(4) != 0 {
-        return; // `:4732-4735`
-    }
-    let mut num2 = 1 + (num as i32) / 6; // `:4736`
-    let dirs = Vec2::new(p.facing as f32, 1.0);
-    let (cx, cy) = p.center();
-    while num2 > 0 {
-        num2 -= 1; // `:4739`
-        let jitter = next_vector2_square(rng, -1.0, 1.0) * Vec2::new(3.0, 3.0); // `:4740`
-        let mut base = Vec2::new(-18.0, 20.0) * dirs; // `:4741`
-        if num > 6.0 {
-            base.x += 4.0 * p.facing as f32; // `:4742-4745`
-        }
-        if num2 > 0 {
-            base += vel * (num2 / 3) as f32; // `:4746-4749` — integer /3.
-        }
-        let anchor = p.rotated_relative_point(Vec2::new(cx, cy) + base + jitter, 0);
-        let idx = dust.new_dust_perfect(rng, ctx, world, anchor, dust_type, None, 0, Color::default(), 1.0);
-        let d = dust.slot_mut(idx);
-        d.no_gravity = true; // `:4751`
-        d.fade_in = 0.6; // `:4752`
-        d.scale = 1.2; // `:4753`
-        d.velocity *= 0.2; // `:4754`
-        if num < 1.0 {
-            d.velocity.x -= 0.5 * p.facing as f32; // `:4755-4758`
-        }
-    }
-}
-
 /// Site 4782 — `DoConfettiMinecartEffect` (`Mount.cs:4763-4793`). The
 /// gate is TWO short-circuit draws: `(num < 1 && Next(6) != 0) ||
 /// (num < 3 && Next(3) != 0)` (`:4766`) — the second draw happens only
@@ -599,25 +469,6 @@ pub(crate) fn confetti_minecart_effect(
     }
 }
 
-/// `Mount.GetWitchBroomTrinketRotation` (`Mount.cs:3562-3574`) — the
-/// broom's sway angle, RNG-FREE. `num` = Clamp(vx/10, −1, 1); `num3` =
-/// 0.5, or 1 when the centre tile is in a place with wind (the caller's
-/// probe); `num2` = the wind sway (sin of miscCounter/300 × 2π × 3, ×π/4
-/// × |WindForVisuals| × 0.5, plus π/4 × −WindForVisuals × 0.5); the
-/// return is num × sin(miscCounter/150 × 2π × 3) × π/4 × 0.5 + num ×
-/// π/4 × 0.5 + num2 × num3. All the sin arguments are f32 chains widened
-/// for Math.Sin.
-pub(crate) fn witch_broom_trinket_rotation_v1(vx: f32, misc_counter: u32, wind: f32, in_wind: bool) -> f32 {
-    let num = (vx / 10.0).clamp(-1.0, 1.0); // `:3564`
-    let num3 = if in_wind { 1.0f32 } else { 0.5 }; // `:3567-3571`
-    let pi = std::f32::consts::PI;
-    let a300 = misc_counter as f32 / 300.0 * (pi * 2.0) * 3.0;
-    let num2 = (a300 as f64).sin() as f32 * (pi / 4.0) * wind.abs() * 0.5
-        + pi / 4.0 * (0.0 - wind) * 0.5; // `:3572`
-    let a150 = misc_counter as f32 / 150.0 * (pi * 2.0) * 3.0;
-    num * (a150 as f64).sin() as f32 * (pi / 4.0) * 0.5 + num * (pi / 4.0) * 0.5 + num2 * num3 // `:3573`
-}
-
 /// `Utils.DirectionTo` (`Utils.cs:1955-1958`) — `Normalize(Target −
 /// Origin)`; the zero vector stays zero (XNA Normalize), the town
 /// module's convention.
@@ -628,7 +479,7 @@ fn direction_to_v1(origin: Vec2, target: Vec2) -> Vec2 {
 /// Sites 4824/4849 — `UpdateEffects` case 23's witch-broom trinket
 /// (`Mount.cs:4815-4856`). `origin` = RotatedRelativePoint(Center +
 /// (29×direction, −4) + (rotation + π/2).ToRotationVector2()×11) — the
-/// caller computes it from [`witch_broom_trinket_rotation_v1`] (the
+/// caller computes it from [`witch_broom_trinket_rotation`] (the
 /// AddLight at `:4820` is the lights lane's). The `Next(45) == 0` gate
 /// (`:4821`) spends its draw either way; a pass draws Circular(4,4),
 /// NewDustPerfect 43 at origin+jitter, velocity Zero ARGUMENT, alpha
@@ -731,12 +582,6 @@ pub(crate) fn drill_mount_trail_v1(
         d.no_gravity = true; // `:5073`
         d.velocity = Vec2::ZERO; // `:5074`
     }
-}
-
-/// `MathHelper.Lerp` (`MonoGame MathHelper.cs`): `value1 + (value2 − value1)
-/// × amount` in f32 — the drill-mount fold's two Lerps (`Mount.cs:5045`).
-fn lerp_f32(a: f32, b: f32, t: f32) -> f32 {
-    a + (b - a) * t
 }
 
 #[cfg(test)]
@@ -1178,13 +1023,18 @@ fn sign_i(v: f32) -> i32 {
 }
 
 /// Sites 3113/3170 — the drill mount's beam puff pair
-/// (`Mount.cs:3106-3116` / `:3163-3173`, identical bodies): per beam hit,
+/// (`Mount.cs:3118-3128` / `:3175-3185`, identical bodies): per beam hit,
 /// `num = (target - player.Center).ToRotation()`, then TWO dusts — each a
 /// `Next(2)` side pick (`== 1` → -1 else +1) times π/2 off `num`, a
 /// `NextDouble() * 2 + 2` speed, the cos/sin velocity, one
 /// `NewDust(target, 0, 0, 230, vx, vy)` and `noGravity = true`. The
 /// `customData = mountedPlayer` write is the dropped field. `target` is
 /// the beam's tile centre (`(point.X << 4) + 8`, the caller's).
+///
+/// NOTE (a08-md02-1): there is no live caller yet — `Mount.UseDrill`'s beam
+/// pick loop (`Player.cs:28503`, `Mount.UseDrill`) is M2-MOUNT-4's, `MountDustRequest` has no
+/// beam variant and `drain_mount_dust` never routes here, so only the
+/// in-file witnesses reach this emitter today.
 pub fn drill_beam_dust(
     target: Vec2,
     player_center: Vec2,
@@ -1193,29 +1043,29 @@ pub fn drill_beam_dust(
     ctx: &SpawnCtx,
     world: &World,
 ) {
-    // `:3107` — `(vector - mountedPlayer.Center).ToRotation()`:
+    // `:3119` - `(vector - mountedPlayer.Center).ToRotation()`:
     // Utils.cs:1655-1658 `(float)Math.Atan2(v.Y, v.X)` — Math.Atan2 is
     // DOUBLE of the widened floats, cast back (e4 to_rotation precedent,
     // orchestrator_dust.rs:76-78).
     let d = target - player_center;
     let num = (d.y as f64).atan2(d.x as f64) as f32;
     for _ in 0..2 {
-        // `:3110` — the Next(2) side pick, the f32 π/2 offset.
+        // `:3122` — the Next(2) side pick, the f32 π/2 offset.
         let side = if rng.next_max(2) == 1 { -1.0 } else { 1.0 };
         let num2 = num + side * (std::f32::consts::PI / 2.0);
-        // `:3111` — `(float)NextDouble() * 2f + 2f` (cast FIRST, f32 maths).
+        // `:3123` — `(float)NextDouble() * 2f + 2f` (cast FIRST, f32 maths).
         let num3 = rng.next_double() as f32 * 2.0 + 2.0;
-        // `:3112` — the double cos/sin of the f32 angle.
+        // `:3124` — the double cos/sin of the f32 angle.
         let v = Vec2::new(
             (num2 as f64).cos() as f32 * num3,
             (num2 as f64).sin() as f32 * num3,
         );
-        // `:3113` — NewDust(vector, 0, 0, 230, v.X, v.Y).
+        // `:3125` — NewDust(vector, 0, 0, 230, v.X, v.Y).
         let idx = dust.new_dust(
             rng, ctx, world, target, 0, 0, 230, v.x, v.y, 0, Color::default(), 1.0,
         );
-        dust.slot_mut(idx).no_gravity = true; // `:3114`
-        // `:3115` — customData = mountedPlayer (dropped field).
+        dust.slot_mut(idx).no_gravity = true; // `:3126`
+        // `:3127` — customData = mountedPlayer (dropped field).
     }
 }
 
@@ -2945,6 +2795,9 @@ pub(crate) enum MountDustRequest {
 /// `Main.gore` pool for the cart `DoSpawnDust` gores (`Mount.cs:6462-6471`,
 /// `:6542-6564`). The `netMode == 2` heads (`:6322`/`:6373`) are the
 /// single-player drop.
+// a08-md03-2: the duplicate `WofGoatFlames` arm (a merge artefact) is gone;
+// this deny stops the next merge from silently resurfacing an unreachable arm.
+#[deny(unreachable_patterns)]
 pub(crate) fn drain_mount_dust(
     requests: Vec<MountDustRequest>,
     player_name: &str,
@@ -2975,12 +2828,14 @@ pub(crate) fn drain_mount_dust(
                 spooky_dash_body(center, vel, rng, dust, ctx, world);
             }
             MountDustRequest::WofGoatFlames { tx, ty, position } => {
-                // `Mount.cs:3907-3910` — active, dry,
-                // SolidTileAllowBottomSlope at the tile below the mount.
-                let pass = world.tile(tx, ty + 1).is_some_and(|t| {
+                // `Mount.cs:3935-3938` — active, dry,
+                // SolidTileAllowBottomSlope at `Main.tile[num23, num24 + 1]`.
+                // `ty` is already that index (the producer adds the `+ 1`),
+                // so the probe is `[tx, ty]`.
+                let pass = world.tile(tx, ty).is_some_and(|t| {
                     t.active()
                         && t.liquid == 0
-                        && crate::projectile_ai026_c::solid_tile_allow_bottom_slope(world, tx, ty + 1)
+                        && crate::projectile_ai026_c::solid_tile_allow_bottom_slope(world, tx, ty)
                 });
                 if pass {
                     let s = crate::orchestrator_dust::OrchestraSettings {
@@ -3004,24 +2859,6 @@ pub(crate) fn drain_mount_dust(
                     charge, center, bottom_left, width, facing, vel, run_speed,
                     rng, dust, ctx, world,
                 );
-            }
-            MountDustRequest::WofGoatFlames { tx, ty, position } => {
-                // `Mount.cs:3907-3908` - the tile-below probe: active, dry,
-                // SolidTileAllowBottomSlope. A pass spawns the goat flames.
-                let pass = world.tile(tx, ty).is_some_and(|t| {
-                    t.active()
-                        && t.liquid == 0
-                        && crate::projectile_ai026_c::solid_tile_allow_bottom_slope(world, tx, ty)
-                });
-                if pass {
-                    let s = crate::orchestrator_dust::OrchestraSettings {
-                        position,
-                        movement: Vec2::ZERO,
-                        info: 0,
-                        invoker: 0,
-                    };
-                    crate::orchestrator_dust::wof_goat_mount_flames(&s, rng, dust, ctx, world);
-                }
             }
             MountDustRequest::GemSparkle { spawn_point, dust_type } => {
                 gem_minecart_sparkle_folded(
@@ -3764,10 +3601,10 @@ mod tests_union_b {
         assert_eq!(frng.next(), probe.next(), "the Next(4) ran");
     }
 
-    /// W4-f6 — site 4782: the confetti gate's two Next draws (Next(6) when
-    /// num < 1, Next(3) when num < 3 and the first clause passed); each dust
-    /// draws NextFloat wobble + square offset + Next(4) type. The mirror
-    /// replays the full chain.
+    /// W4-f6 - site 4782: the confetti gate's two Next draws (Next(6) when
+    /// num < 1; Next(3) only when num < 3 and the first clause did not abort);
+    /// each dust draws NextFloat wobble + square offset + Next(4) type. The
+    /// mirror replays the full chain.
     #[test]
     fn w4_f6_confetti_burst_mirrors_the_chain() {
         let w = world();
@@ -3813,6 +3650,42 @@ mod tests_union_b {
         assert_eq!(pool.slot(0).dust_type, mpool.slot(0).dust_type);
         assert!(pool.slot(0).dust_type >= 139 && pool.slot(0).dust_type <= 142);
         assert_eq!(rng.next(), mirror.next());
+        // num = 0.5 (< 1): the gate spends Next(6) first; a non-zero aborts
+        // the burst with no further draw (`Mount.cs:4766`).
+        let slow = Vec2::new(0.5, 0.0);
+        let mut refuse_seed = 0;
+        loop {
+            let mut p = UnifiedRandom::new(refuse_seed);
+            if p.next_max(6) != 0 {
+                break;
+            }
+            refuse_seed += 1;
+        }
+        let mut refuse = DustPool::new();
+        let mut rrng = UnifiedRandom::new(refuse_seed);
+        confetti_minecart_burst(center, -1, slow, &mut rrng, &mut refuse, &c, &w);
+        assert!(active(&refuse).is_empty(), "the Next(6) gate refused");
+        let mut probe = UnifiedRandom::new(refuse_seed);
+        let _ = probe.next_max(6);
+        assert_eq!(rrng.next(), probe.next(), "the Next(6) ran");
+        // num = 2 (1 <= num < 3): the first clause is false, so the ONLY
+        // gate draw is Next(3); a non-zero refuses.
+        let mid = Vec2::new(2.0, 0.0);
+        let mut mid_seed = 0;
+        loop {
+            let mut p = UnifiedRandom::new(mid_seed);
+            if p.next_max(3) != 0 {
+                break;
+            }
+            mid_seed += 1;
+        }
+        let mut mid_pool = DustPool::new();
+        let mut mrng = UnifiedRandom::new(mid_seed);
+        confetti_minecart_burst(center, -1, mid, &mut mrng, &mut mid_pool, &c, &w);
+        assert!(active(&mid_pool).is_empty(), "the Next(3) gate refused");
+        let mut probe = UnifiedRandom::new(mid_seed);
+        let _ = probe.next_max(3);
+        assert_eq!(mrng.next(), probe.next(), "only the Next(3) ran");
     }
 
     /// W4-f6 — site 4824: the Next(45) gate, the circular offset (2 draws),
@@ -4029,30 +3902,31 @@ mod tests_union_b {
         let c = fairy_queen_weapons_color_full(
             "SomePlayer", true, Vec2::ZERO, Vec2::ZERO, 0.41, 1.0, 0.15, 1.0, 0.7,
         );
-        // The generic path: num = (0.41+0.5)%1, hslToRgb(num, 1, 0.7),
-        // opacity 1 (no-op), white-lerp 0.15 (byte trunc), alpha 255. Derive
-        // the expectation through the SAME hsl_to_rgb the fn uses so the
-        // f32 hue rounding cannot diverge (the value is ~ (255, 124, 195)).
-        let num = (0.41f32 + 0.5) % 1.0;
-        let rgb = crate::ui::color::hsl_to_rgb(num as f64, 1.0, 0.7, 255);
-        let want = Color::new(
-            (rgb[0] as f32 + (255.0 - rgb[0] as f32) * 0.15) as u8,
-            (rgb[1] as f32 + (255.0 - rgb[1] as f32) * 0.15) as u8,
-            (rgb[2] as f32 + (255.0 - rgb[2] as f32) * 0.15) as u8,
-            255,
-        );
+        // The generic path: num = (0.41+0.5)%1 = 0.91, hslToRgb(0.91, 1, 0.7)
+        // = (255, 102, 185), opacity 1 (no-op), white-lerp 0.15 (byte trunc)
+        // -> (255, 124, 195), alpha 255 (`Projectile.cs:21961`). Pinned to
+        // literals on purpose: deriving it through the same `hsl_to_rgb` the
+        // function under test calls would hide a wrong hue->rgb conversion.
+        let want = Color::new(255, 124, 195, 255);
         assert_eq!(c, want);
         // The inactive-player gate skips the dev switch (same generic path).
         let inactive = fairy_queen_weapons_color_full(
             "Redigit", false, Vec2::ZERO, Vec2::ZERO, 0.41, 1.0, 0.15, 1.0, 0.7,
         );
         assert_eq!(inactive, c, "inactive skips the dev-name switch");
-        // A dev name with no early return (Redigit pins num 0.7) differs.
+        // A hueRaw > 0.5 exercises the wrap: (1.41+0.5)%1 == 0.91, so the
+        // same hue — and therefore the same colour — must come out.
+        let wrapped = fairy_queen_weapons_color_full(
+            "SomePlayer", true, Vec2::ZERO, Vec2::ZERO, 1.41, 1.0, 0.15, 1.0, 0.7,
+        );
+        assert_eq!(wrapped, c, "the (hueRaw+0.5)%1 wrap");
+        // A dev name with no early return (Redigit pins num 0.7) differs:
+        // hslToRgb(0.7, 1, 0.5) = (51, 0, 255) (R wraps to t = 1/30, G = p = 0,
+        // B = q = 1), alpha 255 — pinned to literals, not the helper.
         let redigit = fairy_queen_weapons_color_full(
             "Redigit", true, Vec2::ZERO, Vec2::ZERO, 0.41, 1.0, 0.0, 1.0, 0.5,
         );
-        let want = crate::ui::color::hsl_to_rgb(0.7, 1.0, 0.5, 255);
-        assert_eq!(redigit, Color::new(want[0], want[1], want[2], 255));
+        assert_eq!(redigit, Color::new(51, 0, 255, 255));
     }
 
     /// W4-f6 — site 5149: the Next(15) flag draws every tick; the time gate
@@ -4331,6 +4205,27 @@ mod tests_union_b {
             assert_eq!(skate.slot(i).scale, smpool.slot(i).scale);
         }
         assert_eq!(srng.next(), smirror.next());
+        // Pixie (61): 100 iterations, each spends the Next(5) continue gate
+        // (`Mount.cs:6567`); only a pass spawns the fairy-coloured dust, so
+        // the pool is non-empty but well under the full count.
+        let mut pixie = DustPool::new();
+        let mut pixie_gore = GorePool::new();
+        let mut prng = UnifiedRandom::new(61);
+        generic_spawn_dust(
+            61, 0, false, false, false, tl, 1, tl, 40, 10, vel, "Player", center,
+            &mut pixie_gore, &mut prng, &mut pixie, &c, &w,
+        );
+        let pixie_count = active(&pixie).len();
+        assert!(
+            pixie_count > 0 && pixie_count < 100,
+            "the Next(5) gate drops most iterations (got {pixie_count})"
+        );
+        // The type-61 colour pick is RNG-free (`:6445-6530`): every dust
+        // carries the fairy hue 0.27 output.
+        let fairy = fairy_queen_weapons_color_full("Player", true, center, center, 0.27, 1.0, 0.15, 1.0, 0.7);
+        for i in active(&pixie) {
+            assert_eq!(pixie.slot(i).color, fairy);
+        }
     }
 
     /// W4-f6 WIRING — the request-channel drain: a Spawn request routed

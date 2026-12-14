@@ -32,10 +32,16 @@ pub fn image_name_for_wall(wall: u16) -> String {
     format!("Wall_{wall}")
 }
 
-/// Every `Item_<id>.xnb` present in the content `Images` dir, sorted ascending
-/// and deduped so the atlas layout is reproducible. Non-item files (`Tiles_*`)
-/// and non-numeric suffixes are ignored; a missing dir yields an empty list.
-fn enumerate_item_icon_ids(images_dir: &Path) -> Vec<u16> {
+/// Collects the `<prefix><id>.xnb` ids present in the content `Images` dir,
+/// sorted ascending so the atlas layout is reproducible. `keep` filters ids out.
+/// Non-matching files (`Tiles_*` &c.) and non-numeric suffixes are ignored; a
+/// missing dir yields an empty list. `read_dir` cannot yield two entries with the
+/// same name, so the list is duplicate-free by construction (no `dedup` pass).
+fn enumerate_prefixed_ids(
+    images_dir: &Path,
+    prefix: &str,
+    keep: impl Fn(u16) -> bool,
+) -> Vec<u16> {
     let Ok(entries) = std::fs::read_dir(images_dir) else {
         return Vec::new();
     };
@@ -44,13 +50,19 @@ fn enumerate_item_icon_ids(images_dir: &Path) -> Vec<u16> {
         .filter_map(|entry| {
             let name = entry.file_name();
             let name = name.to_str()?;
-            let id = name.strip_prefix("Item_")?.strip_suffix(".xnb")?;
-            id.parse::<u16>().ok()
+            let id = name.strip_prefix(prefix)?.strip_suffix(".xnb")?;
+            let id = id.parse::<u16>().ok()?;
+            keep(id).then_some(id)
         })
         .collect();
     ids.sort_unstable();
-    ids.dedup();
     ids
+}
+
+/// Every `Item_<id>.xnb` present in the content `Images` dir, sorted ascending
+/// (see [`enumerate_prefixed_ids`]).
+fn enumerate_item_icon_ids(images_dir: &Path) -> Vec<u16> {
+    enumerate_prefixed_ids(images_dir, "Item_", |_| true)
 }
 
 /// `ItemID.Sets.TextureCopyLoad` (`ItemID.cs:1314`), transcribed verbatim in
@@ -171,21 +183,7 @@ fn apply_texture_copy_load(icons: &mut HashMap<u16, tr_render::SheetRect>) {
 
 /// The `Images/Buff_<id>.xnb` icon ids (`enumerate_item_icon_ids`'s shape).
 fn enumerate_buff_icon_ids(images_dir: &Path) -> Vec<u16> {
-    let Ok(entries) = std::fs::read_dir(images_dir) else {
-        return Vec::new();
-    };
-    let mut ids: Vec<u16> = entries
-        .flatten()
-        .filter_map(|entry| {
-            let name = entry.file_name();
-            let name = name.to_str()?;
-            let id = name.strip_prefix("Buff_")?.strip_suffix(".xnb")?;
-            id.parse::<u16>().ok()
-        })
-        .collect();
-    ids.sort_unstable();
-    ids.dedup();
-    ids
+    enumerate_prefixed_ids(images_dir, "Buff_", |_| true)
 }
 
 /// The `Images/Gore_<id>.xnb` sheet ids (`enumerate_item_icon_ids`'s shape) —
@@ -194,22 +192,7 @@ fn enumerate_buff_icon_ids(images_dir: &Path) -> Vec<u16> {
 /// (910/911) are excluded: they already ride `STATIC_SHEET_NAMES` at their
 /// fixed slot, so a second decode would double-pack them.
 fn enumerate_gore_sheet_ids(images_dir: &Path) -> Vec<u16> {
-    let Ok(entries) = std::fs::read_dir(images_dir) else {
-        return Vec::new();
-    };
-    let mut ids: Vec<u16> = entries
-        .flatten()
-        .filter_map(|entry| {
-            let name = entry.file_name();
-            let name = name.to_str()?;
-            let id = name.strip_prefix("Gore_")?.strip_suffix(".xnb")?;
-            let id = id.parse::<u16>().ok()?;
-            (id != 910 && id != 911).then_some(id)
-        })
-        .collect();
-    ids.sort_unstable();
-    ids.dedup();
-    ids
+    enumerate_prefixed_ids(images_dir, "Gore_", |id| id != 910 && id != 911)
 }
 
 /// The two halves of the atlas content: the world-derived sheets (the tile and
@@ -297,7 +280,7 @@ pub fn load_world_sheets(
     // lines AND hills). The animated hill families (94/114-116, 180-183) and
     // the far-row swaps (168-170) are packed whole so the update-side
     // animation can swap ids without a re-pack; the 173 tree line's four
-    // draw-time frames (251..254, `Main.cs:61371-61376`) ride along too.
+    // draw-time frames (251..254, `Main.cs:63054-63061`) ride along too.
     for n in 0..4 {
         let (mnt, tree) = world.forest_bg(n);
         bg_ids.extend(mnt.into_iter().chain(tree).filter(|&id| id >= 0));
@@ -315,6 +298,15 @@ pub fn load_world_sheets(
     bg_ids.dedup();
     let bg_images: Vec<(i32, Result<AtlasImage>)> = bg_ids
         .par_iter()
+        .filter(|&&id| {
+            // a19-assets-enum-3 — the slot-0 default world re-rolls ten
+            // `Background_<id>` sheets that `STATIC_SHEET_NAMES` already
+            // packs (7/8/20/21/28/35..39 and the 50..52 tree lines). Decode
+            // them once, in the static half: `Atlas::build_ref` keeps the
+            // first occurrence per name, so the world copies were decoded and
+            // then dropped.
+            !STATIC_SHEET_NAMES.contains(&format!("Background_{id}").as_str())
+        })
         .map(|&id| {
             (
                 id,
@@ -354,7 +346,7 @@ pub fn load_world_sheets(
     }
 
     // J5-3/J5-4: the horizon / fog sheets `NextHorizonRenderer.LoadTextures`
-    // (`:55-68`) and the fog tile (`Main.cs:59615`) read. They ride the WORLD
+    // (`:55-68`) and the fog tile (`Main.cs:61282-61298`) read. They ride the WORLD
     // half (not `STATIC_SHEET_NAMES`) so the 8192-px bg budget guard's
     // `bg ++ static ++ font` trial baseline is unchanged.
     const HORIZON_SHEET_NAMES: &[&str] = &[
@@ -729,6 +721,13 @@ pub(crate) const STATIC_SHEET_NAMES: &[&str] = &[
         "Sun2",
         "Sun3",
         "Extra_280",
+        // S1-G-1e wiring (a16-st1-1): `DrawSpecialTilesLegacy`'s two legacy
+        // arms read `TextureAssets.SunOrb` (`TileDrawing.cs:8065`, the 237
+        // Lihzahrd orb) and `TextureAssets.Extra[202]` (`:8160`, the 620
+        // butterfly cage). Both register from `CacheSpecialDraws_Part1`
+        // (`:4280-4287`) and draw at the tile pass tail (`:741`).
+        "SunOrb",
+        "Extra_202",
         // The event moons (`Main.cs:62964-62975`): the drunk seed's Smiley,
         // the Pumpkin Moon and the Frost Moon sheets (50x400 phase rows like
         // Moon_0..8; Smiley is one frame).
@@ -805,6 +804,10 @@ pub(crate) const STATIC_SHEET_NAMES: &[&str] = &[
         "Player_0_3",
         "Player_0_6",
         "Player_0_7",
+        // `Players[skinVar, 9]` = `PlayerTextureID.ArmHand`: the front hand
+        // drawn under `missingHand` (`PlayerDrawLayers.cs:3651` body frame /
+        // `:3735` composite front-arm frame).
+        "Player_0_9",
         // The arm-stack sheets the composite skin draws (`Players[skinVar, 5]`
         // the under-skin torso `PlayerDrawLayers.cs:1348`, `Players[skinVar, 8]`
         // the under-shirt sleeve `:1357`/`:3702`, `Players[skinVar, 13]` the
@@ -878,7 +881,7 @@ pub(crate) const STATIC_SHEET_NAMES: &[&str] = &[
         "Extra_204",
         // BUG-08: the invasion progress bar's icon sheets (`TextureAssets.Extra`
         // rows, each 32x32): frost moon 8, pumpkin moon 12, Old One's Army 79,
-        // martians 10, pirates 11, frost legion 7, goblins 9 (`Main.cs:47737-47780`).
+        // martians 10, pirates 11, frost legion 7, goblins 9 (`Main.cs:49071-49115`).
         // The Moon Lord parts' dedicated draw blocks (`Main.cs:24701-24960`):
         // the core's torso halves (13) + inner core (16), the hand's base plate
         // (17) and the eye sprite both the hand and the free eye share (19).
@@ -1165,6 +1168,36 @@ pub(crate) const STATIC_SHEET_NAMES: &[&str] = &[
         "Acc_HandsOn_13", "Acc_HandsOn_14", "Acc_HandsOn_15", "Acc_HandsOn_16",
         "Acc_HandsOn_17", "Acc_HandsOn_18", "Acc_HandsOn_19", "Acc_HandsOn_20",
         "Acc_HandsOn_21",
+        // The composite hand-accessory families (`AssetInitializer.cs:498-505`:
+        // `Images/Accessories/Acc_HandsOn_`/`Acc_HandsOff_`). They live in the
+        // `Accessories/` subdir, so the atlas name carries that prefix — the
+        // plain `Acc_HandsOn_1..21` above are a DIFFERENT family (the legacy
+        // walking sheets) and would collide without it.
+        "Accessories/Acc_HandsOff_1", "Accessories/Acc_HandsOff_2",
+        "Accessories/Acc_HandsOff_3", "Accessories/Acc_HandsOff_4",
+        "Accessories/Acc_HandsOff_5", "Accessories/Acc_HandsOff_6",
+        "Accessories/Acc_HandsOff_7", "Accessories/Acc_HandsOff_8",
+        "Accessories/Acc_HandsOff_9", "Accessories/Acc_HandsOff_10",
+        "Accessories/Acc_HandsOff_11", "Accessories/Acc_HandsOff_12",
+        "Accessories/Acc_HandsOff_13", "Accessories/Acc_HandsOff_14",
+        "Accessories/Acc_HandsOff_15", "Accessories/Acc_HandsOff_16",
+        "Accessories/Acc_HandsOff_17", "Accessories/Acc_HandsOff_18",
+        "Accessories/Acc_HandsOn_1", "Accessories/Acc_HandsOn_2",
+        "Accessories/Acc_HandsOn_3", "Accessories/Acc_HandsOn_4",
+        "Accessories/Acc_HandsOn_5", "Accessories/Acc_HandsOn_6",
+        "Accessories/Acc_HandsOn_7", "Accessories/Acc_HandsOn_8",
+        "Accessories/Acc_HandsOn_9", "Accessories/Acc_HandsOn_10",
+        "Accessories/Acc_HandsOn_11", "Accessories/Acc_HandsOn_12",
+        "Accessories/Acc_HandsOn_13", "Accessories/Acc_HandsOn_14",
+        "Accessories/Acc_HandsOn_15", "Accessories/Acc_HandsOn_16",
+        "Accessories/Acc_HandsOn_17", "Accessories/Acc_HandsOn_18",
+        "Accessories/Acc_HandsOn_19", "Accessories/Acc_HandsOn_20",
+        "Accessories/Acc_HandsOn_21", "Accessories/Acc_HandsOn_22",
+        "Accessories/Acc_HandsOn_23", "Accessories/Acc_HandsOn_24",
+        "Accessories/Acc_HandsOn_25", "Accessories/Acc_HandsOn_26",
+        "Accessories/Acc_HandsOn_27", "Accessories/Acc_HandsOn_28",
+        "Accessories/Acc_HandsOn_29", "Accessories/Acc_HandsOn_30",
+        "Accessories/Acc_HandsOn_31", "Accessories/Acc_HandsOn_32",
         "Acc_Shoes_1", "Acc_Shoes_2", "Acc_Shoes_3", "Acc_Shoes_4", "Acc_Shoes_5",
         "Acc_Shoes_6", "Acc_Shoes_7", "Acc_Shoes_8", "Acc_Shoes_9", "Acc_Shoes_10",
         "Acc_Shoes_11", "Acc_Shoes_12", "Acc_Shoes_13", "Acc_Shoes_14", "Acc_Shoes_15",
@@ -1374,10 +1407,24 @@ pub(crate) const STATIC_SHEET_NAMES: &[&str] = &[
         // (`TextureAssets.BoneArm2` = `Images/Arm_Bone_2`, the
         // `aiStyle 33..36` chain draw, `Main.cs:22810`) — 26x98.
         "Arm_Bone_2",
-        // W4-c6 style-59 — the Pumpking blade's two-link arm chain
+        // W4-c6 style-59 - the Pumpking blade's two-link arm chain
         // (`TextureAssets.PumpkingArm`, `Main.cs:22693`): drawn from the
         // blade toward its carrier, one full-sheet quad per link.
         "PumpkingArm",
+        // The Pumpking's own overlays: the five-row cloak strip
+        // (`TextureAssets.PumpkingCloak`, `Main.cs:23085-23091`) and the
+        // white face + nine jitter ghosts (`TextureAssets.PumpkingFace`,
+        // `Main.cs:26254-26262`).
+        "PumpkingCloak",
+        "PumpkingFace",
+        // The Destroyer segments' and the Probe's glow strips
+        // (`TextureAssets.Dest[0..2]` = `Images/Dest1..3`,
+        // `AssetInitializer.cs:699-701`; `TextureAssets.Probe` =
+        // `Images/Probe`, `:879`) drawn by `Main.cs:26155-26166`.
+        "Dest1",
+        "Dest2",
+        "Dest3",
+        "Probe",
         // The towers' per-pillar glow masks (`Main.cs:24177-24233`): each
         // pillar's arm draws four ghost copies of its own sheet at the
         // velocity-rotated offsets.
@@ -1475,6 +1522,9 @@ pub(crate) const STATIC_SHEET_NAMES: &[&str] = &[
         "Inventory_Back5",
         "Inventory_Back9",
         "Inventory_Back14",
+        // `ItemSlot.cs:2210-2216`: the closed hotbar's white frame for
+        // `slot == Player.selectedItemState.Hotbar`.
+        "Inventory_Back20",
         // `ItemSlot.cs:2154`: the gold frame a *favorited* stack draws
         // (`Main.OurFavoriteColor` is only the tooltip tint).
         "Inventory_Back10",
@@ -1625,7 +1675,7 @@ pub(crate) const STATIC_SHEET_NAMES: &[&str] = &[
         "Flame",
         // `TextureAssets.Hb1`/`Hb2` (`AssetInitializer.cs:404-405`): the
         // ordinary NPC health bar's fill and depleted strips
-        // (`Main.DrawHealthBar`, `Main.cs:21909-21990`).
+        // (`Main.DrawHealthBar`, `Main.cs:22328-22418`).
         "HealthBar1",
         "HealthBar2",
         "UI/UI_BossBar",
@@ -1654,6 +1704,19 @@ pub(crate) const STATIC_SHEET_NAMES: &[&str] = &[
         // (`UI/ItemSlot.cs:2544-2570`, a 3x1 strip; frame 2 small, 1 medium,
         // 0 large).
         "Extra_257",
+        // `TextureAssets.Extra[258]`: the "unsafe" badge over trap-signed
+        // items (`UI/ItemSlot.cs:2947-2953`).
+        "Extra_258",
+        // `TextureAssets.Extra[304]`: the C# force-loads it at
+        // `UI/ItemSlot.cs:2958` (`.Frame()` result discarded) before drawing
+        // the loadout-share notification, which itself is
+        // `Images/UI/UI_quickicon1` (`Utils.DrawNotificationIcon`,
+        // `Utils.cs:444`; the `ui_quickicon1` lookup).
+        "Extra_304",
+        // `TextureAssets.Extra[308]`: the 4-row marker shared-loadout items
+        // 6168/6169/6193/6194 draw (`UI/ItemSlot.cs:2564-2600`,
+        // `Frame(1, 4, 0, row)` with the row's height decremented).
+        "Extra_308",
         // S1-W4-g81 residuals: the builder-toggle column's sheets —
         // `TextureAssets.InfoIcon[13]` the hover ring (`Main.cs:47566`),
         // `blockReplaceIcon[0]` (`UI/BlockReplace_0`, `AssetInitializer.cs:477`)
@@ -1688,7 +1751,7 @@ pub(crate) const STATIC_SHEET_NAMES: &[&str] = &[
         "Extra_176",
         // `TextureAssets.Cursors[11]` — the thick-cursor border ring
         // (`Main.DrawThickCursor`, `Main.cs:48087,48129`;
-        // `AssetInitializer.cs:498-500`).
+        // `AssetInitializer.cs:803-806`).
         "UI/Cursor_11",
         // `TextureAssets.Cursors[15]` - the gamepad link-point cursor the
         // world-load screen chases along the lemniscate (`UIWorldLoad.cs:122-127`,
@@ -1812,7 +1875,7 @@ pub(crate) const STATIC_SHEET_NAMES: &[&str] = &[
         // W4-f28: the yoyo tooltip's OneDropLogo (`TextureAssets.OneDropLogo`,
         // `AssetInitializer.cs:310` — `Images/OneDropLogo`): the 5-copy
         // shadow + tinted logo the tooltip draws over the yoyo row's " "
-        // placeholder (`Main.cs:20408-20439`).
+        // placeholder (`Main.cs:20834`).
         "OneDropLogo",
         // S1-E-10b: the town-chatter bubble (`TextureAssets.Chat`,
         // `Main.DrawNPCChatBubble` `Main.cs:43158`) and the dialogue
@@ -2571,7 +2634,7 @@ pub(crate) const STATIC_SHEET_NAMES: &[&str] = &[
         // fix15 H34 — the Lunatic Cultist's OWN sheet (NPCID.CultistBoss
         // 439; the v1 stood the boss on NPC_422's Vortex-pillar art).
         "NPC_439",
-"NPC_442",
+        "NPC_442",
         "NPC_443",
         "NPC_444",
         "NPC_445",
@@ -2785,7 +2848,6 @@ pub(crate) const STATIC_SHEET_NAMES: &[&str] = &[
         "NPC_605",
         // W4-g10 lane 3 — the town pets' own sheets, keyed by the vanilla
         // net id in `NpcAssets::npc_sheets` (`render/entities.rs`'s
-        // W4-g10 lane 3 — the town pets' own sheets, keyed by the vanilla
         // TOWN_PET_SHEETS).
         "NPC_637",
         "NPC_638",
@@ -2913,6 +2975,62 @@ pub(crate) const STATIC_SHEET_NAMES: &[&str] = &[
         "NPC_573",
         "NPC_575",
         "NPC_577",
+        // S1/bestiary-portrait-gap (a19-assets-bestiary-lookups-1) — the
+        // portrait strips for the bestiary slots appended to
+        // `BESTIARY_NPC_SHEET_IDS` above whose `Images/NPC_<id>` file was not
+        // packed yet (`BestiaryDatabaseNPCsPopulator.cs:765-800`: every
+        // non-Hide NPC has bestiary art; `AssetInitializer.cs:127-130` loads
+        // `Images/NPC_<id>` for the bestiary icon).
+        "NPC_86",
+        "NPC_87",
+        "NPC_104",
+        "NPC_109",
+        "NPC_110",
+        "NPC_120",
+        "NPC_140",
+        "NPC_142",
+        "NPC_160",
+        "NPC_178",
+        "NPC_209",
+        "NPC_453",
+        "NPC_460",
+        "NPC_461",
+        "NPC_466",
+        "NPC_467",
+        "NPC_468",
+        "NPC_473",
+        "NPC_474",
+        "NPC_475",
+        "NPC_477",
+        "NPC_479",
+        "NPC_480",
+        "NPC_481",
+        "NPC_483",
+        "NPC_541",
+        "NPC_542",
+        "NPC_543",
+        "NPC_544",
+        "NPC_545",
+        "NPC_578",
+        "NPC_582",
+        "NPC_586",
+        "NPC_590",
+        "NPC_610",
+        "NPC_611",
+        "NPC_612",
+        "NPC_613",
+        "NPC_614",
+        "NPC_616",
+        "NPC_617",
+        "NPC_618",
+        "NPC_620",
+        "NPC_621",
+        "NPC_624",
+        "NPC_625",
+        "NPC_626",
+        "NPC_627",
+        "NPC_628",
+        "NPC_629",
 ];
 
 
@@ -3014,7 +3132,10 @@ pub fn load_static_sheets(dir: &Path) -> Vec<AtlasImage> {
     // strips `DrawPlayer_21_Head` reads for ANY `hatHair` style (`:2104-
     // 2109`), plus the back-hair ALT arm (`:202-207`). The whole 228-style
     // set is packed (the C# loads it on first draw, `Main.LoadHair`).
-    for i in 0..PLAYER_HAIR_SHEETS {
+    // `Player_HairAlt_1` is already in `STATIC_SHEET_NAMES` (the static set's
+    // row above), so start at 1 like the Hair loop: a duplicate decode would be
+    // dropped by `Atlas::build`'s first-occurrence dedup anyway.
+    for i in 1..PLAYER_HAIR_SHEETS {
         let name = format!("Player_HairAlt_{}", i + 1);
         if let Ok(img) = load_png(dir, &name, SheetLayout::Raw) {
             images.push(img);
@@ -3032,6 +3153,21 @@ pub fn load_static_sheets(dir: &Path) -> Vec<AtlasImage> {
     for &id in crate::render::player_layers::WING_GLOW_IDS.iter() {
         let name = format!("Glow_{id}");
         if let Ok(img) = load_png(dir, &name, SheetLayout::Raw) {
+            images.push(img);
+        }
+    }
+    // The armor/accessory `GlowMask` overlays (`PlayerDrawSet.legsGlowMask`,
+    // the ChickenBonesRobe coat glow, the held-item glows, the Shimmer Cloak).
+    for &id in crate::render::player_layers::PLAYER_GLOW_IDS.iter() {
+        let name = format!("Glow_{id}");
+        if let Ok(img) = load_png(dir, &name, SheetLayout::Raw) {
+            images.push(img);
+        }
+    }
+    // `TextureAssets.Extra[73]`/`[278]` — the Moon Lord legs and the legs-60
+    // second sprite (`PlayerDrawLayers.cs:1504`/`:1549`).
+    for name in ["Extra_73", "Extra_278"] {
+        if let Ok(img) = load_png(dir, name, SheetLayout::Raw) {
             images.push(img);
         }
     }
@@ -3202,11 +3338,16 @@ pub fn load_static_sheets(dir: &Path) -> Vec<AtlasImage> {
     }
 
     // `MoonlordDeathDrama`'s parts + blast (`MoonlordDeathDrama.cs:231-242`):
-    // `Images/Misc/MoonExplosion/{Spine,Shoulder,Torso,Head,Explosion}`.
-    for name in ["Spine", "Shoulder", "Torso", "Head", "Explosion"] {
-        match load_misc_png(dir, &format!("MoonExplosion/{name}")) {
+    // `Images/Misc/MoonExplosion/{Spine,Shoulder,Torso,Head,Explosion}`. The
+    // list is the SAME const the `Lookups::moon_explosion` map indexes, so the
+    // load loop and the reader cannot drift apart.
+    for name in MOON_EXPLOSION_SHEETS {
+        let short = name
+            .strip_prefix("Misc/MoonExplosion/")
+            .expect("MOON_EXPLOSION_SHEETS carries the Misc/ prefix");
+        match load_misc_png(dir, &format!("MoonExplosion/{short}")) {
             Ok(img) => images.push(img),
-            Err(_) => log::warn!("missing Misc/MoonExplosion/{name}"),
+            Err(_) => log::warn!("missing {name}"),
         }
     }
 
@@ -3216,10 +3357,13 @@ pub fn load_static_sheets(dir: &Path) -> Vec<AtlasImage> {
     // and sunset flare chains draw. The gradient/dither/flare1/flare2 sheets
     // the same loader requests feed the horizon gradient (unported), so only
     // the four Lens elements are packed here.
-    for name in ["PointBlurry", "PointSharp", "Flare1", "Flare2"] {
-        match load_misc_png(dir, &format!("Sunflare/Lens/{name}")) {
+    for name in SUNFLARE_LENS_SHEETS {
+        let short = name
+            .strip_prefix("Misc/Sunflare/Lens/")
+            .expect("SUNFLARE_LENS_SHEETS carries the Misc/ prefix");
+        match load_misc_png(dir, &format!("Sunflare/Lens/{short}")) {
             Ok(img) => images.push(img),
-            Err(_) => log::warn!("missing Misc/Sunflare/Lens/{name}"),
+            Err(_) => log::warn!("missing {name}"),
         }
     }
 
@@ -3262,7 +3406,10 @@ pub fn load_static_sheets(dir: &Path) -> Vec<AtlasImage> {
     // `TextureAssets.TileCrack` (`Images/TileCracks`, the mining-progress
     // crack overlay — `Main.DrawTileCracks`, `Main.cs:61533-61626`,
     // S1-G-1 wave C): the 16 px crack cells on the 18 px grid.
-    for name in ["WiresNew", "Actuator", "TileCracks"] {
+    // `TextureAssets.Wire` (`Images/Wires`, `AssetInitializer.cs:703`) is the
+    // item-icon TrapSigned badge sheet (`UI/ItemSlot.cs:2945`), distinct from
+    // the world-overlay `WireNew` above.
+    for name in ["Wires", "WiresNew", "Actuator", "TileCracks"] {
         if let Ok(img) = load_png(dir, name, SheetLayout::Raw) {
             images.push(img);
         }
@@ -3319,27 +3466,29 @@ pub fn load_static_sheets(dir: &Path) -> Vec<AtlasImage> {
 /// `Content` directory bundled with the project (the retail `.xnb` files copied into
 /// `assets/Content`), set once at startup by `main`. The game reads them at runtime with
 /// the original XNB readers; there is no pre-extracted fallback.
+///
+/// The root is the ONLY global: `Images` is derived from the `dir` each caller
+/// passes to `load_png`/`load_static_sheets`, so two concurrent
+/// `set_content_dir` callers cannot interleave into a mixed content/images pair
+/// and no per-sheet `Images/` stat is needed (a19-assets-budget-load-9/-12).
 pub fn set_content_dir(dir: PathBuf) {
-    let _ = IMAGES_DIR.set(dir.join("Images"));
     let _ = CONTENT_DIR.set(dir);
 }
 
 static CONTENT_DIR: OnceLock<PathBuf> = OnceLock::new();
-static IMAGES_DIR: OnceLock<PathBuf> = OnceLock::new();
 
 /// The bundled `Content` directory, if it was found at startup.
 pub fn content_dir() -> Option<&'static Path> {
     CONTENT_DIR.get().map(|p| p.as_path())
 }
 
-fn content_images_dir() -> Option<&'static Path> {
-    IMAGES_DIR.get().map(|p| p.as_path()).filter(|p| p.is_dir())
-}
-
 /// Decodes one sheet straight from the game's `.xnb` (the original pipeline).
-fn load_sheet(name: &str, layout: SheetLayout) -> Result<AtlasImage> {
-    let dir = content_images_dir().context("Content/Images not found")?;
-    let path = dir.join(format!("{name}.xnb"));
+///
+/// `images_dir` is the SAME path the callers enumerate for the id lists, so the
+/// listing and the pixels share one source of truth — no process-global fallback
+/// that could silently read a different pack (a19-assets-enum-5 / -budget-load-8).
+fn load_sheet(images_dir: &Path, name: &str, layout: SheetLayout) -> Result<AtlasImage> {
+    let path = images_dir.join(format!("{name}.xnb"));
     let img =
         tr_content::load_texture(&path).with_context(|| format!("decoding {}", path.display()))?;
     Ok(AtlasImage {
@@ -3351,12 +3500,12 @@ fn load_sheet(name: &str, layout: SheetLayout) -> Result<AtlasImage> {
     })
 }
 
-pub fn load_png(_dir: &Path, name: &str, layout: SheetLayout) -> Result<AtlasImage> {
-    load_sheet(name, layout)
+pub fn load_png(dir: &Path, name: &str, layout: SheetLayout) -> Result<AtlasImage> {
+    load_sheet(dir, name, layout)
 }
 
-fn load_misc_png(_dir: &Path, name: &str) -> Result<AtlasImage> {
-    load_sheet(&format!("Misc/{name}"), SheetLayout::Raw)
+fn load_misc_png(dir: &Path, name: &str) -> Result<AtlasImage> {
+    load_sheet(dir, &format!("Misc/{name}"), SheetLayout::Raw)
 }
 
 /// One glyph of a ReLogic `DynamicSpriteFont`, in screen pixels.
@@ -3503,12 +3652,16 @@ pub fn load_fonts() -> LoadedFonts {
     // sorts for packing but returns rects in input order), then bind each
     // font's glyphs to its pages' rects.
     let mut pages = Vec::new();
-    for font in decoded.iter().flatten() {
-        for pg in &font.pages {
+    for font in decoded.iter_mut().flatten() {
+        for pg in &mut font.pages {
             pages.push(tr_render::FontPageData {
                 width: pg.width,
                 height: pg.height,
-                blocks: pg.mip0.clone(),
+                // a19-assets-fonts-tex-20 — MOVE the compressed page instead of
+                // cloning it: `decoded` is a local and `build_ui_font` only reads
+                // the glyph metrics, so the ~110 MB of BC2 payloads need not be
+                // duplicated while the atlas is being built.
+                blocks: std::mem::take(&mut pg.mip0),
             });
         }
     }
@@ -3624,7 +3777,7 @@ const GLOW_SHEET_NAMES: &[&str] = &[
     // the `itemdata.rs` glow_mask column). The pillar ghosts' 132/143/
     // 149/162 already ride STATIC_SHEET_NAMES; the flame set above and
     // f15's TILE-DRAW-2 45 stay disjoint from this list.
-    "Glow_2",   // VortexChainsaw 427 (Projectile.cs:4988)
+    "Glow_2",   // VortexChainsaw 427 (Projectile.cs:5019-5024)
     "Glow_3",   // VortexDrill 428 (:4995)
     "Glow_5",   // VortexPickaxe item 2776
     "Glow_7",   // NebulaChainsaw 429 (:5002)
@@ -3847,7 +4000,7 @@ const GLOW_SHEET_NAMES: &[&str] = &[
 
 /// The invasion progress bar's icon sheets in the order
 /// `TextureAssets.Extra[7], [8], [9], [10], [11], [12], [79]`
-/// (`Main.cs:47737-47780`): frost legion, frost moon, goblins/pirate/etc.,
+/// (`Main.cs:49071-49115`): frost legion, frost moon, goblins/pirate/etc.,
 /// martians, pirates, pumpkin moon, Old One's Army.
 pub(crate) const INVASION_ICON_EXTRAS: [&str; 7] = [
     "Extra_7",
@@ -3971,7 +4124,7 @@ pub struct AmbienceTex {
 // 12-critter tail dropped - d40/c8's slots above own them) = 328.
 // + W4-d23's 12 portrait slots (175/112/666/516/150/151/152/156/158/159/634/660; the
 // 43/56/101/259/260/48/62/93/121/137/226 sheets already ride the rows above) = 340.
-pub const BESTIARY_NPC_SHEET_IDS: [u16; 441] = [
+pub const BESTIARY_NPC_SHEET_IDS: [u16; 613] = [
         1, 2, 133, 3, 50, 22, 21, 44, 49, 51,
         60, 66, 6, 42, 23, 29, 45, 32, 24, 30,
         25, 33, 55, 58, 65, 7, 17, 8, 9, 10,
@@ -4201,6 +4354,31 @@ pub const BESTIARY_NPC_SHEET_IDS: [u16; 441] = [
     // tower art). Appended last so every earlier slot keeps its index; the
     // parallel `bestiary_npc_sheets` insert sits at the same slot.
     439,
+    // S1/bestiary-portrait-gap (a19-assets-bestiary-lookups-1) — the 172
+    // positive `bestiary_roster::ENTRIES` net ids that had no slot here, so
+    // `entry_sheet` returned `None` and the card drew no portrait. The C#
+    // registers an entry for every non-Hide NPC
+    // (`BestiaryDatabaseNPCsPopulator.cs:765-800`), so a slot must exist for
+    // each. Appended last so every earlier slot keeps its index; the parallel
+    // `bestiary_npc_sheets` vec derives from this table in order.
+    16, 52, 53, 59, 71, 81, 86, 87, 104, 109,
+    110, 120, 132, 138, 139, 140, 141, 142, 147, 148,
+    149, 153, 154, 155, 157, 160, 161, 162, 166, 167,
+    168, 170, 171, 173, 176, 178, 180, 181, 183, 184,
+    185, 186, 187, 188, 189, 190, 191, 192, 193, 194,
+    197, 198, 200, 201, 202, 203, 204, 205, 206, 209,
+    213, 214, 215, 223, 225, 305, 306, 307, 308, 309,
+    310, 311, 312, 313, 314, 315, 319, 320, 321, 325,
+    326, 327, 329, 330, 331, 332, 338, 339, 340, 341,
+    342, 343, 344, 345, 346, 347, 349, 350, 351, 352,
+    370, 372, 385, 386, 389, 453, 460, 461, 465, 466,
+    467, 468, 473, 474, 475, 477, 479, 480, 481, 483,
+    489, 490, 494, 496, 499, 508, 509, 510, 513, 524,
+    525, 526, 527, 528, 529, 531, 532, 534, 536, 537,
+    538, 539, 541, 542, 543, 544, 545, 578, 582, 586,
+    587, 590, 592, 594, 607, 610, 611, 612, 613, 614,
+    615, 616, 617, 618, 620, 621, 624, 625, 626, 627,
+    628, 629,
 ];
 
 /// Precomputed texture information for every type present in the world.
@@ -4263,10 +4441,6 @@ pub struct Lookups {
     /// projectile id (`Projectile_<id>` naming, the `AssetInitializer.cs:124`
     /// convention the `item_icons` scan uses).
     pub yoyo_sprites: std::collections::HashMap<u16, tr_render::SheetRect>,
-    /// The ambient leaf gores the world's trees can shed: `Gore_910`
-    /// (forest) and `Gore_911` (palm), 32-column (paint) x 8-row (variant)
-    /// strips (`GoreID.cs:645-647`, `Gore.cs:1390-1401`).
-    pub leaf_gores: [Option<tr_render::SheetRect>; 2],
     /// `TextureAssets.Gore[type]` — one packed sheet per gore id whose
     /// `Images/Gore_<id>` file exists (`AssetInitializer.cs:135-137`), the
     /// `Main.DrawGore` source (`Main.cs:21873-21907`). Includes the leaf
@@ -4290,6 +4464,9 @@ pub struct Lookups {
     pub ui_back: Option<tr_render::SheetRect>,
     /// `Inventory_Back14`: the yellow frame of the selected hotbar slot.
     pub ui_back_sel: Option<tr_render::SheetRect>,
+    /// `Inventory_Back20`: the white frame of the closed hotbar's
+    /// `selectedItemState.Hotbar` cell (`ItemSlot.cs:2210-2216`).
+    pub ui_back20: Option<tr_render::SheetRect>,
     /// `Inventory_Back9`: the hotbar row frame inside the open inventory.
     pub ui_back_hotbar: Option<tr_render::SheetRect>,
     /// `Inventory_Back10`: the gold frame a favorited stack draws
@@ -4346,6 +4523,17 @@ pub struct Lookups {
     /// `TextureAssets.Extra[257]`: the Rubblemaker's 3x1 placement-size
     /// overlay strip (`UI/ItemSlot.cs:2544-2570`).
     pub extra_257: Option<tr_render::SheetRect>,
+    /// `TextureAssets.Wire` (`Images/Wires`, `Initializers/AssetInitializer.cs:703`):
+    /// the TrapSigned badge draws its `(4, 58, 8, 8)` cell
+    /// (`UI/ItemSlot.cs:2945`); origin `(4, 4)`, scale `finalDrawScale * num`.
+    pub wire: Option<tr_render::SheetRect>,
+    /// `TextureAssets.Extra[258]`: the "unsafe" indicator badge
+    /// (`UI/ItemSlot.cs:2947-2953`, `value2.Frame()` = whole sheet).
+    pub extra_258: Option<tr_render::SheetRect>,
+    /// `TextureAssets.Extra[308]`: the 4-row shared-loadout marker
+    /// (`UI/ItemSlot.cs:2564-2600`, `Frame(1, 4, 0, row)` with
+    /// `rectangle.Height--` before the draw).
+    pub extra_308: Option<tr_render::SheetRect>,
     /// `Images/UI/InfoIcon_13` (`TextureAssets.InfoIcon[13]`): the
     /// builder-toggle column's hover ring (`Main.cs:47566`). S1-W4-g81.
     pub info_icon_13: Option<tr_render::SheetRect>,
@@ -4424,10 +4612,10 @@ pub struct Lookups {
     /// `Main.cs:43511`), 22x22 like the Bubble.
     pub ui_flame: Option<tr_render::SheetRect>,
     /// `TextureAssets.Hb1` (`Images/HealthBar1`): the health bar's filled
-    /// strip (`Main.cs:21988-21990`).
+    /// strip (`Main.cs:22328-22418`, `DrawHealthBar`).
     pub ui_health_bar1: Option<tr_render::SheetRect>,
     /// `TextureAssets.Hb2` (`Images/HealthBar2`): the depleted strip
-    /// (`Main.cs:21980-21984`).
+    /// (`Main.cs:22328-22418`, `DrawHealthBar`).
     pub ui_health_bar2: Option<tr_render::SheetRect>,
     pub ui_boss_bar: Option<tr_render::SheetRect>,
     /// `NPC_Head_Boss_7` — the boss-bar icon (`CommonBossBigProgressBar.cs:34`).
@@ -4441,8 +4629,8 @@ pub struct Lookups {
     /// selects with `cursorOverride = 2` (`ItemSlot.cs:611-614`).
     pub cursor: [Option<tr_render::SheetRect>; 3],
     /// `Images/UI/Cursor_{3,6,7,8,9,10}`: the cursor-override sheets
-    /// (`Main.cs:45285-45309`), indexed by the override id minus 3 with the
-    /// 4/5 gap collapsed — see [`Lookups::cursor_override`]. W4-e19.
+    /// (`Main.cs:45285-45309`), indexed by the position in `[3,6,7,8,9,10]`
+    /// (the 4/5 gap collapsed) — see [`Lookups::cursor_override`]. W4-e19.
     pub cursor_overrides: [Option<tr_render::SheetRect>; 6],
     /// `Images/UI/Wires_0..11` (`TextureAssets.WireUi`,
     /// `AssetInitializer.cs:299-302`): the wiring radial's petals/glyphs and
@@ -4466,7 +4654,7 @@ pub struct Lookups {
     /// `Images/OneDropLogo` (`TextureAssets.OneDropLogo`,
     /// `AssetInitializer.cs:310`): the yoyo tooltip's logo — the 5-copy
     /// shadow + tinted draw over the yoyo row's " " placeholder
-    /// (`Main.cs:20408-20439`).
+    /// (`Main.cs:20834`).
     pub one_drop_logo: Option<tr_render::SheetRect>,
     /// `Inventory_Back3`: misc-equip slot frame (`ItemSlot.cs:2280`).
     pub ui_back3: Option<tr_render::SheetRect>,
@@ -4613,11 +4801,11 @@ pub struct Lookups {
     /// `UI/Bestiary/Button_Search_Border`: the hovered search-bar border.
     pub ui_search_border: Option<tr_render::SheetRect>,
     /// `Images/UI/Bestiary`: the 2-frame inventory button
-    /// (`DrawBestiaryIcon`, `Main.cs:42464`).
+    /// (`DrawBestiaryIcon`, `Main.cs:43599`).
     pub ui_bestiary_button: Option<tr_render::SheetRect>,
     /// `Images/UI/Emotes` (`TextureAssets.EmoteMenuButton`,
     /// `AssetInitializer.cs:313`): the emote bubbles button's 2-frame sheet
-    /// (`DrawEmoteBubblesButton`, `Main.cs:42408`). The button had a hitbox
+    /// (`DrawEmoteBubblesButton`, `Main.cs:43543`). The button had a hitbox
     /// and a click handler but no sprite until §14 because the sheet was
     /// never packed.
     pub ui_emote_button: Option<tr_render::SheetRect>,
@@ -4747,7 +4935,7 @@ pub struct Lookups {
     /// `Images/ColorSlider`: the 11x25 slider knob (`IngameOptions.cs:1566`).
     pub ui_color_slider: Option<tr_render::SheetRect>,
     /// `TextureAssets.Extra[7,8,9,10,11,12,79]` — the invasion progress bar's
-    /// icon sheets, indexed by [`INVASION_ICON_EXTRAS`] (`Main.cs:47737-47780`).
+    /// icon sheets, indexed by [`INVASION_ICON_EXTRAS`] (`Main.cs:49071-49115`).
     pub invasion_icons: [Option<tr_render::SheetRect>; 7],
     /// `Images/UI/Slider_Highlight`: the hover overlay — `TextureAssets.ColorHighlight`
     /// (`AssetInitializer.cs:349`; NOT `Images/ColorHighlight`), 178x16.
@@ -4757,7 +4945,14 @@ pub struct Lookups {
     /// FavoriteActive, FavoriteInactive, Rename, Delete, 22x22 each. The
     /// cloud pair is loaded separately for completeness but unused:
     /// `SocialAPI.Cloud == null` (plan §J.2).
-    pub card_buttons: [Option<tr_render::SheetRect>; 5],
+    ///
+    /// Index 5 is the world card's seed button (`UI/ButtonSeed`,
+    /// `UIWorldListItem.cs:126-136` — the `uIImageButton4` the C# creates only
+    /// when `_data.WorldGeneratorVersion != 0L`). It is APPENDED rather than
+    /// placed in its C# row position (after the favourite, before rename) so
+    /// the five established `ui::cards::button_sheet` indices keep their
+    /// sheets; drawing it is the caller's `WorldGeneratorVersion` gate.
+    pub card_buttons: [Option<tr_render::SheetRect>; 6],
     /// `UI/ButtonCloudActive` / `ButtonCloudInactive` (unused — no cloud saves).
     pub card_cloud: [Option<tr_render::SheetRect>; 2],
     /// `UI/Divider` 8x4 (`UICharacterListItem.cs:52`).
@@ -4940,6 +5135,16 @@ impl Lookups {
     /// ui's portraits derive their sheet from the entry's `net_id` this
     /// way instead of a hand-maintained index table).
     pub fn bestiary_sheet_index(&self, net_id: u16) -> Option<usize> {
+        // `NPCID.FromNetId` (`ID/NPCID.cs:12478-12485`, the 65-entry
+        // `NetIdMap` at `:10451-10460`): a negative net id is a slime colour
+        // variant whose portrait draws the base slime's strip — -1/-2 map to
+        // `81` (Corrupt Slime), -3..=-10 to `1` (the base slime). `entry_sheet`
+        // passes `entry.net_id as u16`, so unwind that two's-complement here.
+        let net_id = match net_id {
+            0xFFFF | 0xFFFE => 81, // -1, -2
+            0xFFF6..=0xFFFD => 1,  // -10..=-3
+            other => other,
+        };
         let slot = BESTIARY_NPC_SHEET_IDS.iter().position(|&id| id == net_id)?;
         self.bestiary_npc_sheets.get(slot).and_then(|s| s.as_ref().map(|_| slot))
     }
@@ -5030,7 +5235,6 @@ impl Lookups {
                         .map(|r| (k, r))
                 })
                 .collect(),
-            leaf_gores: [910, 911].map(|i| atlas.sheet(&format!("Gore_{i}")).copied()),
             // Every `Gore_<id>` sheet that made it into the atlas, keyed by
             // the parsed id (`AssetInitializer.cs:135-137` names them
             // `Images/Gore_<l>`) — the same prefix scan as `item_icons`; an
@@ -5050,6 +5254,7 @@ impl Lookups {
             coin_anim: [0, 1, 2, 3].map(|i| atlas.sheet(&format!("Coin_{i}")).copied()),
             ui_back: atlas.sheet("Inventory_Back").copied(),
             ui_back_sel: atlas.sheet("Inventory_Back14").copied(),
+            ui_back20: atlas.sheet("Inventory_Back20").copied(),
             ui_back_hotbar: atlas.sheet("Inventory_Back9").copied(),
             ui_back10: atlas.sheet("Inventory_Back10").copied(),
             ui_back11: atlas.sheet("Inventory_Back11").copied(),
@@ -5115,6 +5320,9 @@ impl Lookups {
             extra_255: atlas.sheet("Extra_255").copied(),
             extra_256: atlas.sheet("Extra_256").copied(),
             extra_257: atlas.sheet("Extra_257").copied(),
+            wire: atlas.sheet("Wires").copied(),
+            extra_258: atlas.sheet("Extra_258").copied(),
+            extra_308: atlas.sheet("Extra_308").copied(),
             info_icon_13: atlas.sheet("UI/InfoIcon_13").copied(),
             block_replace_0: atlas.sheet("UI/BlockReplace_0").copied(),
             extra_211: atlas.sheet("Extra_211").copied(),
@@ -5314,12 +5522,15 @@ impl Lookups {
             ui_slider_highlight: atlas.sheet("UI/Slider_Highlight").copied(),
             // P6 card buttons (`UICharacterListItem.cs:52-60` — cloud sheets
             // loaded for completeness but unused: SocialAPI.Cloud is null, plan §J.2).
+            // Index 5 = `UI/ButtonSeed` (`UIWorldListItem.cs:126-136`); see the
+            // field doc for why it is appended instead of row-ordered.
             card_buttons: [
                 "UI/ButtonPlay",
                 "UI/ButtonFavoriteActive",
                 "UI/ButtonFavoriteInactive",
                 "UI/ButtonRename",
                 "UI/ButtonDelete",
+                "UI/ButtonSeed",
             ]
             .map(|n| atlas.sheet(n).copied()),
             card_cloud: ["UI/ButtonCloudActive", "UI/ButtonCloudInactive"]
@@ -5515,7 +5726,15 @@ impl Lookups {
             let Some(rect) = atlas.sheet(&name) else {
                 continue;
             };
-            let plain = rect.plain_frame;
+            // `atlas.rs::build_ref` stores `SheetRect.width = copy_w`, which the
+            // defensive oversize-sheet fallback can shrink below the decoded
+            // image width; the stored `plain_frame` is still in *image*
+            // coordinates, so clamp it to the copied rect or `uv_of` samples
+            // past the sheet (a19-assets-build-2).
+            let plain = (
+                rect.plain_frame.0.min(rect.width.saturating_sub(16) as i16),
+                rect.plain_frame.1.min(rect.height.saturating_sub(16) as i16),
+            );
             let plain_uv = uv_of(atlas, rect, &name, plain.0, plain.1);
             let plain_opaque = atlas.frame_is_opaque(rect, plain.0, plain.1);
             let cols = rect.width / 18;
@@ -5650,7 +5869,7 @@ impl Lookups {
     /// One frame of a coin SPIN strip (`CoinSlot.DrawItemCoin`,
     /// `CoinSlot.cs:242-243`: `TextureAssets.Coin[coinType-71].Frame(1, 8,
     /// 0, coinFrame)`). Returns `(uv, frame_w, frame_h)` — the frame is
-    /// `width × height/8` (`Utils.Frame`, `Utils.cs:1344-1349`). `kind` is
+    /// `width × height/8` (`Utils.Frame`, `Utils.cs:1356-1385`). `kind` is
     /// 0 copper .. 3 platinum; `frame` is the 0..7 spin row.
     pub fn coin_strip_frame(&self, kind: usize, frame: i32) -> Option<([f32; 4], f32, f32)> {
         let rect = self.coin_strips.get(kind)?.as_ref()?;
@@ -5660,7 +5879,7 @@ impl Lookups {
         Some((uv, fw as f32, fh as f32))
     }
     /// One WORLD frame of the coin strip: `_coinOnWorldAnimation` is a
-    /// `DrawAnimationVertical(6, 8)` (`Main.cs:66999`), so its `GetFrame`
+    /// `DrawAnimationVertical(6, 8)` (`Main.cs:1744`), so its `GetFrame`
     /// trims 2 px off the frame height (`DrawAnimationVertical.cs:60-66`) —
     /// unlike the UI `CoinSlot.DrawItemCoin` frame (`coin_anim_uv`).
     pub fn coin_anim_world_uv(
@@ -5713,36 +5932,6 @@ impl Lookups {
         ))
     }
 
-    /// The leaf gore sheet for `WorldGen.GetTreeLeaf`'s `passStyle` —
-    /// `Gore_910` (forest) at index 0, `Gore_911` (palm) at index 1; the other
-    /// biome styles load with their biomes.
-    pub fn leaf_sheet(&self, style: u32) -> Option<&tr_render::SheetRect> {
-        let idx = match style {
-            910 => 0,
-            911 => 1,
-            _ => return None,
-        };
-        self.leaf_gores.get(idx).and_then(|s| s.as_ref())
-    }
-
-    /// One leaf frame: the 32-column (paint) x 8-row (variant) strip
-    /// (`Gore.cs:1390-1401`); the port draws column 0 (no paint).
-    pub fn leaf_uv(&self, style: u32, row: u8) -> Option<[f32; 4]> {
-        let sheet = self.leaf_sheet(style)?;
-        let fw = sheet.width / 32;
-        let fh = sheet.height / 8;
-        if fw == 0 || fh == 0 || row as u32 >= 8 {
-            return None;
-        }
-        Some(uv_rect(
-            sheet,
-            self.atlas_size,
-            0,
-            row as i32 * fh as i32,
-            fw,
-            fh,
-        ))
-    }
     /// The party-hat strip's `column` cell (`Extra_72`, 20 columns × 1 row,
     /// `Main.DrawNPCExtras` `Main.cs:26939`): the UV quad plus the cell's
     /// native size. The 2-px trim (`Width -= 2; Height -= 2`) is the caller's
@@ -5798,6 +5987,31 @@ impl Lookups {
             ),
             cell_w as f32,
             rect.height as f32,
+        ))
+    }
+
+    /// UV and pixel size of one `Extra_308` row — the shared-loadout marker
+    /// (`UI/ItemSlot.cs:2564-2603`): `Frame(1, 4, 0, row)` with the row height
+    /// decremented by 1 before the draw (`rectangle.Height--`), while the
+    /// origin keeps the FULL row size. Returns `(uv, row_w, full_row_h)`; the
+    /// caller draws `row_h - 1` tall.
+    pub fn extra_308_frame(&self, row: u32) -> Option<([f32; 4], f32, f32)> {
+        let rect = self.extra_308.as_ref()?;
+        let row_h = rect.height / 4;
+        if row_h == 0 || row >= 4 {
+            return None;
+        }
+        Some((
+            uv_rect(
+                rect,
+                self.atlas_size,
+                0,
+                (row * row_h) as i32,
+                rect.width,
+                row_h.saturating_sub(1),
+            ),
+            rect.width as f32,
+            row_h as f32,
         ))
     }
 
@@ -5911,12 +6125,20 @@ impl Lookups {
     /// UV of a `LiquidSlope_*` mask: 18 px stride, `slope` in 1..=4.
     pub fn liquid_slope_uv(&self, index: usize, slope: u8, sy: i32, h: u32) -> Option<[f32; 4]> {
         let rect = self.liquid_slopes.get(index)?.as_ref()?;
+        if slope == 0 {
+            return None;
+        }
         let sx = 18 * (slope.clamp(1, 4) as i32 - 1);
+        // a19-assets-uv-3 — the `Liquid_*` sheets are 16 rows tall; crop the
+        // mask to the sheet bottom exactly like the non-slope branch
+        // (`render/liquids.rs:999`), so rows 4..19 do not read the atlas
+        // neighbour.
+        let h = h.min(16u32.saturating_sub(sy.max(0) as u32)).max(1);
         Some(uv_rect(rect, self.atlas_size, sx, sy, 16, h))
     }
 
     /// UV of one source rectangle inside a health-bar sheet (`Hb1`/`Hb2`,
-    /// `Images/HealthBar1|2`), the `DrawHealthBar` slices (`Main.cs:21980-21990`).
+    /// `Images/HealthBar1|2`), the `DrawHealthBar` slices (`Main.cs:22328-22418`).
     pub fn health_bar_uv(
         &self,
         rect: &tr_render::SheetRect,
@@ -6027,7 +6249,12 @@ impl Lookups {
             uv: uv_of(atlas, rect, &tt.sheet, fx, fy),
             opaque: atlas.frame_is_opaque(rect, fx, fy),
         };
-        self.frame_cache.insert((kind, fx, fy), frame);
+        // a19-assets-uv-2 — `uv_of_size` clamped an out-of-rect frame; do not
+        // persist the clamped UV for the session, so a later lookup of the
+        // same key re-derives it instead of pinning the degraded rect.
+        if fx.max(0) as u32 + 16 <= rect.width && fy.max(0) as u32 + 16 <= rect.height {
+            self.frame_cache.insert((kind, fx, fy), frame);
+        }
         Some(frame)
     }
 
@@ -6075,7 +6302,8 @@ impl Lookups {
 
     /// Texture for a wall autotile cell.
     ///
-    /// Wall sheets use 36 px cells with the 16x16 art inset by 8 px, and cells are
+    /// Wall sheets use a 36 px cell stride; the 32x32 sprite is drawn 8 px
+    /// up/left of the 16 px cell (`WallDrawing.cs:76,152`), and cells are
     /// addressed by column/row rather than by pixel offset (`Framing.wallFrameLookup`).
     pub fn wall_tex(&self, wall: u16, col: u8, row: u8, frame: i32) -> Option<FrameTex> {
         let wt = self.walls.get(wall as usize)?.as_ref()?;
@@ -6087,14 +6315,16 @@ impl Lookups {
         }
         // `WallDrawing.cs:120`: `sourceRectangle.Y = wallFrameY() +
         // Main.wallFrame[wall] * 180`. Animated sheets stack the 5-row 180 px
-        // cell block; anything past the sheet returns None.
-        let fx = col as i16 * 36;
-        let fy = row as i16 * 36 + frame as i16 * 180;
-        if fy < 0 || fx as u32 + 32 > wt.rect.width || fy as u32 + 32 > wt.rect.height {
+        // cell block; anything past the sheet returns None. The offset is
+        // computed in i32 (an i16 `frame * 180` would overflow at |frame| >= 182
+        // before the guards below could run).
+        let fx = col as i32 * 36;
+        let fy = (row as i32 * 36).saturating_add(frame.saturating_mul(180));
+        if fy < 0 || fx + 32 > wt.rect.width as i32 || fy + 32 > wt.rect.height as i32 {
             return None;
         }
         Some(FrameTex {
-            uv: uv_rect(&wt.rect, self.atlas_size, fx as i32, fy as i32, 32, 32),
+            uv: uv_rect(&wt.rect, self.atlas_size, fx, fy, 32, 32),
             opaque: false,
         })
     }
@@ -6119,15 +6349,22 @@ fn uv_of_size(
     w: u32,
     h: u32,
 ) -> [f32; 4] {
-    let x0 = rect.x as f32 + fx.max(0) as f32;
-    let y0 = rect.y as f32 + fy.max(0) as f32;
-    if fx.max(0) as u32 + w > rect.width || fy.max(0) as u32 + h > rect.height {
+    let sx = fx.max(0) as u32;
+    let sy = fy.max(0) as u32;
+    if sx + w > rect.width || sy + h > rect.height {
         log::warn!(
             "sheet {name}: frame ({fx},{fy}) outside rect {}x{}",
             rect.width,
             rect.height
         );
     }
+    // a19-assets-uv-2 — return the clamped source rect, not the out-of-rect
+    // one: an out-of-sheet frame would otherwise sample the neighbouring
+    // packed sprite through the shared atlas (`uv_rect` does the same).
+    let w = w.min(rect.width.saturating_sub(sx));
+    let h = h.min(rect.height.saturating_sub(sy));
+    let x0 = rect.x as f32 + sx as f32;
+    let y0 = rect.y as f32 + sy as f32;
     [
         x0 / atlas.width as f32,
         y0 / atlas.height as f32,
@@ -6145,8 +6382,18 @@ pub(crate) fn uv_rect(
     h: u32,
 ) -> [f32; 4] {
     let (aw, ah) = (atlas_size.0 as f32, atlas_size.1 as f32);
-    let x0 = rect.x as f32 + sx.max(0) as f32;
-    let y0 = rect.y as f32 + sy.max(0) as f32;
+    // a19-assets-uv-1 — `Utils.Frame` (`Utils.cs:1381-1386`) returns an
+    // unclamped source rect on a per-sheet Texture2D, where XNA's PointClamp
+    // saturates at the texture edge. Every sheet here shares one atlas sampled
+    // with `ClampToEdge` (`tr-render/src/sprite.rs:397-403`), so an oversize or
+    // negative-offset rect would read the neighbouring packed sprite instead.
+    // Clamp the source rect to the sheet before converting to UVs.
+    let sx = sx.max(0) as u32;
+    let sy = sy.max(0) as u32;
+    let w = w.min(rect.width.saturating_sub(sx));
+    let h = h.min(rect.height.saturating_sub(sy));
+    let x0 = rect.x as f32 + sx as f32;
+    let y0 = rect.y as f32 + sy as f32;
     [x0 / aw, y0 / ah, (x0 + w as f32) / aw, (y0 + h as f32) / ah]
 }
 
@@ -6316,10 +6563,51 @@ mod tests {
         );
     }
 
+    /// a19-assets-tests-1-2 — the budget tests only observe the returned slot
+    /// list, so a swapped `revert` arm (`3 => self.hallow = 0`) would pass
+    /// unnoticed. Revert one slot at a time and assert exactly the matching
+    /// style byte drops to slot-0 while every other byte is untouched (the
+    /// `WorldGen.setBG` slot order 1..8, `WorldGen.cs:7187-7501`).
+    #[test]
+    fn w4_g71_bg_budget_guard_revert_maps_slot_to_its_style_byte() {
+        let mut w = tr_core::world::World::new("t".into(), 64, 64);
+        w.corrupt_bg_style = 4;
+        w.jungle_bg_style = 6;
+        w.snow_bg_style = 7;
+        w.hallow_bg_style = 5;
+        w.crimson_bg_style = 6;
+        w.desert_bg_style = 51;
+        w.ocean_bg_style = 5;
+        w.mushroom_bg_style = 4;
+        let base = BgStyleBytes::from_world(&w);
+        let fields = |b: &BgStyleBytes| {
+            [
+                b.corrupt, b.jungle, b.snow, b.hallow, b.crimson, b.desert, b.ocean, b.mushroom,
+            ]
+        };
+        for slot in 1..=8usize {
+            let mut trial = BgStyleBytes::from_world(&w);
+            trial.revert(slot as i32);
+            let mut want = fields(&base);
+            want[slot - 1] = 0;
+            assert_eq!(
+                fields(&trial),
+                want,
+                "revert({slot}) must zero only that slot's style byte"
+            );
+        }
+        // Slot 0 / out-of-range are no-ops (the guard only passes 1..=8).
+        let mut trial = BgStyleBytes::from_world(&w);
+        trial.revert(0);
+        trial.revert(9);
+        assert_eq!(fields(&trial), fields(&base));
+    }
+
     #[test]
     fn w4_g71_packed_height_matches_build_ref() {
-        // The cheap height probe equals the full build's height (same dedup,
-        // sort, skyline) — the guard's measurements are faithful.
+        // The cheap height probe returns the tallest PAGE LAYER (B05: NOT the
+        // virtual `page_rows * page_height` grid, which is `atlas.height`), so
+        // the contract it must satisfy is `packed_height == atlas.page_height`.
         let imgs = vec![
             raw_image("a", 100, 200),
             raw_image("b", 300, 150),
@@ -6327,7 +6615,33 @@ mod tests {
             raw_image("a", 100, 200), // duplicate name — deduped
         ];
         let atlas = tr_render::Atlas::build(imgs.clone(), 8192);
-        assert_eq!(tr_render::Atlas::packed_height(&imgs, 8192), atlas.height);
+        assert_eq!(
+            tr_render::Atlas::packed_height(&imgs, 8192),
+            atlas.page_height
+        );
+        assert_eq!(atlas.height, atlas.page_rows * atlas.page_height);
+    }
+
+    /// a19-assets-build-7 — a multi-page fixture pins the difference the old
+    /// assertion could not see: the probe is the LAYER height while
+    /// `atlas.height` is the virtual grid height.
+    #[test]
+    fn packed_height_is_the_layer_not_the_grid_height() {
+        // Six 32x32 sheets (plus the auto `__white`) cannot share a 64 px page,
+        // so the build opens several pages: cols/rows > 1.
+        let imgs: Vec<_> = (0..6)
+            .map(|i| raw_image(&format!("p{i}"), 32, 32))
+            .collect();
+        let atlas = tr_render::Atlas::build(imgs.clone(), 64);
+        assert!(
+            atlas.page_rows > 1 && atlas.page_count > 1,
+            "fixture must span pages: {} pages, {} rows",
+            atlas.page_count,
+            atlas.page_rows
+        );
+        assert_eq!(tr_render::Atlas::packed_height(&imgs, 64), atlas.page_height);
+        assert_eq!(atlas.height, atlas.page_rows * atlas.page_height);
+        assert!(atlas.height > atlas.page_height, "grid is taller than one layer");
     }
 
     /// The real content atlas + Lookups, built once per process. Decodes every
@@ -6360,8 +6674,11 @@ mod tests {
         })
     }
 
+    /// Two directories holding the same `Item_*` files, created in opposite
+    /// orders, must enumerate identically: `read_dir` order is
+    /// filesystem-dependent and must not leak into the atlas layout.
     #[test]
-    fn test_DW_4_1_enumeration_sorted_deduped_deterministic() {
+    fn test_DW_4_1_enumeration_sorted_ascending() {
         let dir = std::env::temp_dir().join(format!("tr_item_enum_{}", std::process::id()));
         let images = dir.join("Images");
         std::fs::create_dir_all(&images).unwrap();
@@ -6382,7 +6699,22 @@ mod tests {
             vec![2, 5, 20],
             "sorted ascending, non-Item/non-numeric ignored"
         );
+        // Same names, reverse creation order: the sorted output must not change.
+        let rev = std::env::temp_dir().join(format!("tr_item_enum_rev_{}", std::process::id()));
+        let rev_images = rev.join("Images");
+        std::fs::create_dir_all(&rev_images).unwrap();
+        for name in [
+            "Item_x.xnb",
+            "Tiles_0.xnb",
+            "Item_20.xnb",
+            "Item_5.xnb",
+            "Item_2.xnb",
+        ] {
+            std::fs::write(rev_images.join(name), b"x").unwrap();
+        }
+        assert_eq!(enumerate_item_icon_ids(&rev_images), ids, "read order independent");
         std::fs::remove_dir_all(&dir).unwrap();
+        std::fs::remove_dir_all(&rev).unwrap();
     }
 
     #[test]
@@ -6394,11 +6726,11 @@ mod tests {
     /// W4-f12 SEAL item 1 — the buff-icon enumeration is the atlas pack's
     /// source (`enumerate_buff_icon_ids` → `Lookups.buff_icons`, the
     /// `draw_buffs`/`DrawBuffIcon` reader, `Main.cs:43310-43315`): sorted,
-    /// deduped, non-`Buff_`/non-numeric ignored — the `test_DW_4_1` shape
+    /// non-`Buff_`/non-numeric ignored — the `test_DW_4_1` shape
     /// for the `Buff_` prefix (`AssetInitializer.cs:420` loads one
     /// `Images/Buff_<id>` per id; no frame metadata exists).
     #[test]
-    fn w4_f12_seal_buff_icon_enumeration_sorted_deduped() {
+    fn w4_f12_seal_buff_icon_enumeration_sorted() {
         let dir = std::env::temp_dir().join(format!("tr_buff_enum_{}", std::process::id()));
         let images = dir.join("Images");
         std::fs::create_dir_all(&images).unwrap();
@@ -6477,6 +6809,19 @@ mod tests {
             lookups.shuriken_uv().is_some(),
             "Projectile_3 feeds the shuriken fallback"
         );
+        // a19-assets-tests-2-13 — `coin_anim` is unset (no `Coin_<i>` sheet),
+        // so `coin_anim_uv` falls back to the static `Item_71` icon as one
+        // whole-sheet frame, while the world animation (which needs the spin
+        // strip) returns `None`.
+        let (fb_uv, fb_w, fb_h) = lookups.coin_anim_uv(0, 0).expect("Item_71 coin fallback");
+        let item = atlas.sheet("Item_71").expect("Item_71 packs");
+        assert_eq!(fb_w, item.width as f32, "fallback frame is the whole icon");
+        assert_eq!(fb_h, item.height as f32);
+        assert!(fb_uv.iter().all(|c| (0.0..=1.0).contains(c)));
+        assert!(
+            lookups.coin_anim_world_uv(0, 0).is_none(),
+            "no spin strip -> no world coin animation"
+        );
         assert!(
             lookups.plain_tex(0).is_some(),
             "Tiles_0 feeds the tile fallback"
@@ -6490,6 +6835,14 @@ mod tests {
     /// vec follows the table slot for slot (this test fails on the old drift).
     #[test]
     fn l8_2_the_bestiary_sheet_vec_follows_the_table() {
+        // a19-assets-tests-1-8 — INDEPENDENT pins: the vector is derived from the
+        // table by construction, so without these a hand literal re-drift (the
+        // historical slot-293 bug) or an accidental table edit is invisible.
+        assert_eq!(BESTIARY_NPC_SHEET_IDS.len(), 613, "613 slots (441 + 172)");
+        assert_eq!(BESTIARY_NPC_SHEET_IDS[0], 1, "slot 0 is NPC 1");
+        assert_eq!(BESTIARY_NPC_SHEET_IDS[135], 419, "the net-419 card");
+        assert_eq!(BESTIARY_NPC_SHEET_IDS[440], 439, "the Lunatic Cultist card");
+        assert_eq!(*BESTIARY_NPC_SHEET_IDS.last().unwrap(), 629, "the appended tail");
         let images: Vec<tr_render::AtlasImage> = BESTIARY_NPC_SHEET_IDS
             .iter()
             .map(|&id| raw_image(&format!("NPC_{id}"), 40, 56))
@@ -6530,6 +6883,33 @@ mod tests {
         }
     }
 
+    /// a19-assets-bestiary-lookups-1 — every positive `bestiary_roster::ENTRIES`
+    /// net id must have a `BESTIARY_NPC_SHEET_IDS` slot (the C# registers an
+    /// entry for every non-Hide NPC,
+    /// `BestiaryDatabaseNPCsPopulator.cs:765-800`), and its `NPC_<id>` strip
+    /// must be in the static pack list, so `entry_sheet` does not return
+    /// `None` and the card renders no portrait.
+    #[test]
+    fn every_bestiary_entry_net_id_has_a_sheet_slot() {
+        for entry in crate::bestiary_roster::ENTRIES {
+            if entry.net_id < 1 {
+                continue;
+            }
+            let id = entry.net_id as u16;
+            assert!(
+                BESTIARY_NPC_SHEET_IDS.contains(&id),
+                "bestiary entry net {} ({}) has no BESTIARY_NPC_SHEET_IDS slot",
+                entry.net_id,
+                entry.name
+            );
+            let name = format!("NPC_{id}");
+            assert!(
+                STATIC_SHEET_NAMES.contains(&name.as_str()),
+                "{name} is a bestiary entry but never packed"
+            );
+        }
+    }
+
     /// l8-assets L8-5 — every bestiary portrait strip the table names must
     /// also be in the static pack list; otherwise `atlas.sheet` returns
     /// `None` and the card draws no portrait. The 13 unpacked rows were the
@@ -6555,8 +6935,9 @@ mod tests {
     fn test_the_world_and_static_split_concatenates_to_the_full_list() {
         require_retail_content!();
         let content = crate::app::find_content_dir().unwrap();
-        // `load_png` resolves names through the process-global images dir, so the
-        // test must seed it exactly like startup does.
+        // Seed the content dir exactly like startup does (`load_png` decodes
+        // through the `images_dir` it is handed, but the font/other accessors
+        // still read the process-global content root).
         set_content_dir(content.clone());
         let images_dir = content.join("Images");
         let tiles: BTreeSet<u16> = [1u16, 2, 30].into_iter().collect();
@@ -6570,18 +6951,32 @@ mod tests {
             .map(|i| i.name.clone())
             .collect();
 
-        // The halves are exactly the two loaders, in the same order.
-        let world_only =
-            load_world_sheets(&images_dir, &World::new("t".into(), 8, 8), &tiles, &walls).unwrap();
-        let static_only = load_static_sheets(&images_dir);
+        // a19-assets-enum-8 / -tests-1-4 — an INDEPENDENT oracle, not a re-run of
+        // the same two loaders (the old assertion compared the functions to
+        // themselves and could not see a reordering). Pin the literal head of
+        // each half and the world→static boundary.
         assert_eq!(
-            joined,
-            world_only
+            world_half
                 .iter()
-                .chain(static_only.iter())
-                .map(|i| i.name.clone())
+                .take(5)
+                .map(|i| i.name.as_str())
                 .collect::<Vec<_>>(),
-            "split order"
+            ["Tiles_1", "Tiles_2", "Tiles_30", "Wall_1", "Wall_4"],
+            "the world half's literal head (BTreeSet order: tiles, then walls)"
+        );
+        assert!(
+            joined.len() > world_half.len(),
+            "the static half is non-empty"
+        );
+        assert_eq!(
+            joined[world_half.len()],
+            STATIC_SHEET_NAMES[0],
+            "the world half ends where the static half's first hand-maintained row starts"
+        );
+        assert_eq!(joined.len(), world_half.len() + static_half.len());
+        assert!(
+            !world_half.iter().any(|i| i.name.starts_with("Item_")),
+            "item icons are content-wide, not world sheets"
         );
         // The world half holds only this world's sheets (plus the Tiles_0
         // fallback); the static half carries the content-wide ones.
@@ -6615,6 +7010,12 @@ mod tests {
         assert!(first.is_ok(), "boot build");
         assert!(cache.is_some(), "the boot build caches the static half");
         assert!(fonts.is_some(), "the boot build caches the font tables");
+        // a19-assets-tests-1-1 — pin the reuse observably. `build_atlas_inner`
+        // moves the cached static `Vec<AtlasImage>` into `images` and drains it
+        // back into the cache, so on reuse the first sheet's name buffer keeps
+        // its address. A regression that re-decodes the static half builds a
+        // fresh Vec (load_static_sheets) and the pointer changes.
+        let static_head_ptr = cache.as_ref().unwrap()[0].name.as_ptr();
 
         // Hash and drop the first page set BEFORE the swap build: each atlas is
         // ~617 MB, and `content_lookups` may hold the cached one too, so three
@@ -6637,6 +7038,11 @@ mod tests {
         assert!(second.is_ok(), "swap build");
         assert!(cache.is_some(), "the swap keeps the cache for the next one");
         assert!(fonts.is_some(), "and the font tables");
+        assert_eq!(
+            static_head_ptr,
+            cache.as_ref().unwrap()[0].name.as_ptr(),
+            "the swap build must reuse the cached static half, not re-decode it"
+        );
 
         // Same atlas either way — the swap must not change what is drawn.
         let (b, _, _, sb) = second.unwrap();
@@ -6666,15 +7072,22 @@ mod tests {
             67,
             "ItemID.cs:1314 declares 67 copy-load aliases"
         );
-        for &(id, source) in TEXTURE_COPY_LOAD {
-            let resolved = resolve_texture_copy_load(id);
-            assert_eq!(
-                resolved,
-                resolve_texture_copy_load(source),
-                "alias {id} resolves through its source {source}"
-            );
+        // a19-assets-tests-1-9 — pinned expectations, not the tautological
+        // `resolve(id) == resolve(source)` (that equality is guaranteed by
+        // `resolve`'s definition, so it could never fail).
+        for &(id, want) in &[
+            (3665u16, 48u16),
+            (3705, 48),
+            (3706, 48),
+            (4713, 4712),
+            (6131, 6118),
+        ] {
+            assert_eq!(resolve_texture_copy_load(id), want, "alias {id}");
+        }
+        // Every row terminates on a file-backed id (the cycle guard).
+        for &(id, _) in TEXTURE_COPY_LOAD {
             assert!(
-                texture_copy_load_source(resolved).is_none(),
+                texture_copy_load_source(resolve_texture_copy_load(id)).is_none(),
                 "alias {id} terminates on a file-backed id, not a cycle"
             );
         }
@@ -6906,17 +7319,23 @@ mod tests {
     fn w4_e17_the_map_head_overlay_sheets_pack() {
         require_retail_content!();
         let (_, lookups) = content_lookups();
+        // a19-assets-tests-2-10 — content asserts over the FULL ranges instead of
+        // `len()` (guaranteed by the `(0..40)` builder) and hand-picked samples.
         assert_eq!(lookups.npc_boss_heads.len(), 40);
-        // The boss heads the port's kinds resolve to must all be packed.
-        for head in [0usize, 5, 7, 8, 11, 19, 22, 23, 24, 25, 39] {
+        for head in 0..40 {
             assert!(
                 lookups.npc_boss_heads[head].is_some(),
                 "NPC_Head_Boss_{head} must reach the atlas"
             );
         }
-        // The shimmered Guide (72) and Princess (54) heads.
-        assert!(lookups.npc_heads[72].is_some(), "the shimmered Guide head");
-        assert!(lookups.npc_heads[54].is_some(), "the shimmered Princess head");
+        // The full town-head range (0..=80, the shimmer variants included).
+        assert_eq!(lookups.npc_heads.len(), crate::ui::housing::HEAD_COUNT);
+        for head in 0..crate::ui::housing::HEAD_COUNT {
+            assert!(
+                lookups.npc_heads[head].is_some(),
+                "NPC_Head_{head} must reach the atlas"
+            );
+        }
         assert!(lookups.black_tile.is_some(), "Black_Tile for the pylon lines");
         assert!(lookups.ui_quickicon1.is_some(), "the notification quickicon");
         // W4-f29 fix F4 (research/140 §5): the revenge markers' Coin_0..3
@@ -6931,22 +7350,37 @@ mod tests {
         assert!(lookups.extra_173.is_some(), "the exit portal");
         assert!(lookups.extra_175.is_some(), "the home portal");
         assert!(lookups.extra_176.is_some(), "the golf ring");
-        // The town heads the map draws beyond the housing page's set
-        // (f29's pack rows; e17's full 0..80 range is the superset).
-        for head in [12usize, 13, 16, 18, 19, 26] {
-            assert!(
-                lookups.npc_heads[head].is_some(),
-                "NPC_Head_{head} (the map town heads)"
-            );
-        }
+        // The town heads the map draws beyond the housing page's set are part of
+        // the full 0..=80 range asserted above (f29's pack rows).
     }
 
+    /// a19-assets-tests-2-9 — the name claimed the sheets arrive through the
+    /// enumeration while the body only repeated the `DW_4_3` fallback asserts.
+    /// Tie both fallbacks to the enumerated ids / packed names here.
     #[test]
     fn coin_and_shuriken_fallbacks_resolve_from_enumerated_sheets() {
         require_retail_content!();
-        let (_, lookups) = content_lookups();
-        // `coins` and `shuriken` are atlas-sheet lookups, untouched by the swap;
-        // their sheets now arrive through the enumeration instead of the list.
+        let (atlas, lookups) = content_lookups();
+        let content = crate::app::find_content_dir().unwrap();
+        let images = content.join("Images");
+        let enumerated = enumerate_item_icon_ids(&images);
+        // The coin strips are Item_71..74, which the directory scan must yield.
+        for coin in [71u16, 72, 73, 74] {
+            assert!(
+                enumerated.contains(&coin),
+                "Item_{coin} must come from enumerate_item_icon_ids"
+            );
+            assert!(
+                lookups.item_icons.contains_key(&coin),
+                "Item_{coin} must be packed"
+            );
+        }
+        // The shuriken is Projectile_3 (the projectile scan packs it).
+        assert!(
+            images.join("Projectile_3.xnb").exists(),
+            "the content junction ships Projectile_3.xnb"
+        );
+        assert!(atlas.sheet("Projectile_3").is_some(), "Projectile_3 packs");
         assert!(lookups.coin_uv(0).is_some());
         assert!(lookups.shuriken_uv().is_some());
     }
@@ -6983,23 +7417,53 @@ mod tests {
             assert_eq!((w0, h0), (w7, h7));
             assert!(uv7[1] > uv0[1], "frame 7 sits below frame 0");
             assert!(uv7[3] <= (rect.y + rect.height) as f32 / lookups.atlas_size.1 as f32 + 1e-6);
-            // The two aliases address the same sheet/frame geometry.
-            assert_eq!((w0, h0), (strip_w0, strip_h0));
+            // a19-assets-tests-2-13 — the WORLD animation
+            // (`_coinOnWorldAnimation` = `DrawAnimationVertical(6, 8)`,
+            // `Main.cs:1744`) trims 2 px off the frame height, unlike the UI
+            // `coin_anim_uv` above; frames 8 / -1 are out of range.
+            let (wuv0, ww0, wh0) =
+                lookups.coin_anim_world_uv(kind, 0).expect("world frame 0");
+            let (wuv7, ww7, wh7) =
+                lookups.coin_anim_world_uv(kind, 7).expect("world frame 7");
+            assert_eq!(ww0, rect.width as f32);
+            assert_eq!(wh0, (rect.height / 8) as f32 - 2.0);
+            assert_eq!((ww0, wh0), (ww7, wh7));
+            assert!(wuv7[1] > wuv0[1], "world frame 7 sits below frame 0");
+            assert!(lookups.coin_anim_world_uv(kind, 8).is_none());
+            assert!(lookups.coin_anim_world_uv(kind, -1).is_none());
         }
     }
 
     /// The shop happiness icon (`TextureAssets.NPCHappiness`,
-    /// `Main.cs:41792-41794`) packs as a horizontal 4-frame strip —
-    /// `value5.Frame(4, 1, band)` quarters the width.
+    /// `Main.cs:42886`) packs as a horizontal 4-frame strip —
+    /// `value5.Frame(4, 1, band)` quarters the width. a19-assets-tests-2-6:
+    /// the old `width % 4 == 0` accepted an 8-column sheet; slice all four
+    /// bands with the draw arm's own formula instead.
     #[test]
     fn the_npc_happiness_sheet_packs_as_a_four_frame_strip() {
         require_retail_content!();
-        let (_, lookups) = content_lookups();
+        let (atlas, lookups) = content_lookups();
         let sheet = lookups
             .ui_npc_happiness
             .expect("UI/NPCHappiness must pack for the shop chrome");
         assert!(sheet.width > 0 && sheet.height > 0);
-        assert_eq!(sheet.width % 4, 0, "Frame(4, 1, …) quarters the width");
+        let fw = sheet.width as f32 / 4.0;
+        let fh = sheet.height as f32;
+        let (aw, ah) = (atlas.width as f32, atlas.height as f32);
+        // `ui/shop_happiness.rs:121-131` builds the band uv exactly like this.
+        for band in 0..4u32 {
+            let uv = [
+                (sheet.x as f32 + fw * band as f32) / aw,
+                sheet.y as f32 / ah,
+                (sheet.x as f32 + fw * (band + 1) as f32) / aw,
+                (sheet.y as f32 + fh) / ah,
+            ];
+            assert!(
+                (uv[2] - uv[0] - fw / aw).abs() < 1e-6,
+                "band {band} is exactly a quarter of the sheet"
+            );
+            assert!(uv[2] <= 1.0 && uv[3] <= 1.0, "band {band} stays in the atlas");
+        }
     }
 
     #[test]
@@ -7008,9 +7472,9 @@ mod tests {
         // button was invisible because `Images/UI/Emotes` was never packed)
         // and both are horizontal 2-frame strips — `DrawBestiaryIcon` and
         // `DrawEmoteBubblesButton` slice them with
-        // `value.Frame(2, 1, flag ? 1 : 0)` (`Main.cs:42464`, `:42408`).
+        // `value.Frame(2, 1, flag ? 1 : 0)` (`Main.cs:43599`, `:43543`).
         require_retail_content!();
-        let (_, lookups) = content_lookups();
+        let (atlas, lookups) = content_lookups();
         let bestiary = lookups
             .ui_bestiary_button
             .expect("UI/Bestiary must pack for the bestiary button");
@@ -7018,18 +7482,11 @@ mod tests {
             .ui_emote_button
             .expect("UI/Emotes must pack for the emote button");
         // Both are horizontal 2-frame strips: `value.Frame(2, 1, …)`
-        // (`Main.cs:42464`, `:42408`) halves the width, so the bundled
+        // (`Main.cs:43599`, `:43543`) halves the width, so the bundled
         // sheets are two equal columns (the retail 64-wide art; each frame
         // then loses the 2 px inset, `rectangle2.Width -= 2`).
         for (name, sheet) in [("UI/Bestiary", bestiary), ("UI/Emotes", emote)] {
             assert!(sheet.width > 0 && sheet.height > 0, "{name} has a size");
-            assert_eq!(
-                sheet.width % 2,
-                0,
-                "{name} ({}x{}) is an even-width 2-column strip",
-                sheet.width,
-                sheet.height
-            );
             // Do not pin the retail 64x30/64x32 sizes: the draw only reads
             // `Frame(2, 1, …)`, so a texture pack with another sheet size is
             // still correct (the old exact-size check failed it).
@@ -7039,6 +7496,26 @@ mod tests {
                 sheet.width,
                 sheet.height
             );
+            // a19-assets-tests-2-6 — slice the actual two frames (the old
+            // `width % 2 == 0` also passed a single-frame even-width sheet).
+            let fw = sheet.width / 2;
+            let (aw, ah) = (atlas.width as f32, atlas.height as f32);
+            let f0 = uv_of_size(&atlas, &sheet, name, 0, 0, fw, sheet.height);
+            let f1 = uv_of_size(&atlas, &sheet, name, fw as i16, 0, fw, sheet.height);
+            assert!(
+                (f0[2] - f0[0] - fw as f32 / aw).abs() < 1e-6,
+                "{name}: frame 0 is half the sheet width"
+            );
+            assert!(
+                (f1[0] - f0[2]).abs() < 1e-6,
+                "{name}: frame 1 abuts frame 0"
+            );
+            assert!(
+                (f0[3] - f0[1] - sheet.height as f32 / ah).abs() < 1e-6,
+                "{name}: a frame is the full sheet height"
+            );
+            // `rectangle2.Width/Height -= 2` must leave a positive frame.
+            assert!(fw > 2 && sheet.height > 2, "{name}: the 2 px inset fits");
         }
     }
 
@@ -7058,16 +7535,28 @@ mod tests {
             atlas.width,
             atlas.height
         );
-        for id in [2, 42, 71, 3664, 6195] {
-            let Some((uv, w, h)) = lookups.item_icon(id) else {
-                continue; // file-less ids legitimately miss
-            };
-            assert!(
-                uv.iter().all(|c| (0.0..=1.0).contains(c)),
-                "id {id} uv {uv:?}"
-            );
-            assert!(w > 0.0 && h > 0.0);
+        // a19-assets-tests-2-7 — the five sample icons must all resolve (the old
+        // loop silently `continue`d, so a pack missing every one of them asserted
+        // nothing), and the uv is pinned against the atlas rect rather than a
+        // bare 0..=1 range that `uv_rect` always satisfies.
+        let mut resolved = 0usize;
+        for id in [2u16, 42, 71, 3664, 6195] {
+            let (uv, w, h) = lookups
+                .item_icon(id)
+                .unwrap_or_else(|| panic!("Item_{id} must resolve from the retail pack"));
+            let rect = lookups
+                .item_icons
+                .get(&id)
+                .copied()
+                .unwrap_or_else(|| panic!("Item_{id} must be in the item_icons map"));
+            assert!(rect.width > 0 && rect.height > 0, "Item_{id} has a pixel size");
+            assert_eq!((w, h), (rect.width as f32, rect.height as f32));
+            // The uv quad is the rect scaled by the atlas denominator.
+            assert!((uv[0] - rect.x as f32 / atlas.width as f32).abs() < 1e-6);
+            assert!((uv[1] - rect.y as f32 / atlas.height as f32).abs() < 1e-6);
+            resolved += 1;
         }
+        assert_eq!(resolved, 5, "all five sample item icons resolve");
     }
 
     /// Bug 29 — the armor texture arrays pack on their vanilla slots.
@@ -7076,8 +7565,9 @@ mod tests {
     /// equal to the slot. The old pack list carried only slots 1-4, so an
     /// equipped Ebonwood set (head 53 / body 33 / legs 32) suppressed the
     /// hair/shirt/pants and then had no sheet to draw — the naked-player bug.
-    /// This pins every retail slot the draw resolves, plus the array lengths
-    /// (`Head.Count` 293 / `Body.Count` 262 / `Legs.Count` 254).
+    /// This pins every retail slot the draw resolves against the file set
+    /// (the old `len() == Head/Body/Legs.Count` asserts only restated the
+    /// constant that sized the arrays).
     #[test]
     fn the_full_armor_texture_arrays_pack_on_their_slots() {
         require_retail_content!();
@@ -7101,24 +7591,69 @@ mod tests {
                 "Armor_Legs_{slot} must resolve (slot == file number)"
             );
         }
-        assert_eq!(
-            a.armor_head.len(),
-            crate::id_tables::ARMOR_HEAD_COUNT as usize
+        // a19-assets-tests-2-10 — the old three `len() == *_COUNT` asserts compared
+        // each array with the very constant that sized it. The independent oracle
+        // is the retail file set: a slot must resolve exactly when its
+        // `Images/<prefix><slot>.xnb` file exists.
+        let content = crate::app::find_content_dir().unwrap();
+        let images = content.join("Images");
+        let scan = |dir: &std::path::Path, prefix: &str| -> BTreeSet<usize> {
+            std::fs::read_dir(dir)
+                .unwrap()
+                .flatten()
+                .filter_map(|e| e.file_name().into_string().ok())
+                .filter_map(|n| {
+                    n.strip_prefix(prefix)?
+                        .strip_suffix(".xnb")?
+                        .parse::<usize>()
+                        .ok()
+                })
+                .collect()
+        };
+        let head_files = scan(&images, "Armor_Head_");
+        let body_files = scan(&images.join("Armor"), "Armor_");
+        let leg_files = scan(&images, "Armor_Legs_");
+        let head_slots: BTreeSet<usize> = a
+            .armor_head
+            .iter()
+            .enumerate()
+            .filter(|(_, s)| s.is_some())
+            .map(|(i, _)| i)
+            .collect();
+        // Slot 0 has no retail file (the C# null slot), so allow it on one side.
+        assert!(
+            head_files.difference(&head_slots).next().is_none(),
+            "every Armor_Head file resolves"
+        );
+        assert!(
+            head_slots.difference(&head_files).all(|&s| s == 0),
+            "no head slot resolves without a file (only slot 0)"
         );
         assert_eq!(
-            a.armor_body.len(),
-            crate::id_tables::ARMOR_BODY_COUNT as usize
+            a.armor_body
+                .iter()
+                .enumerate()
+                .filter(|(_, s)| s.is_some())
+                .map(|(i, _)| i)
+                .collect::<BTreeSet<_>>(),
+            body_files,
+            "body slots == Armor/Armor_<n>.xnb files"
         );
         assert_eq!(
-            a.armor_legs.len(),
-            crate::id_tables::ARMOR_LEGS_COUNT as usize
+            a.armor_legs
+                .iter()
+                .enumerate()
+                .filter(|(_, s)| s.is_some())
+                .map(|(i, _)| i)
+                .collect::<BTreeSet<_>>(),
+            leg_files,
+            "leg slots == Armor_Legs_<n>.xnb files"
         );
     }
 
     /// W4-f28 — the yoyo tooltip's OneDropLogo packs
     /// (`TextureAssets.OneDropLogo`, `AssetInitializer.cs:310`): the sheet
-    /// the 5-copy shadow + tinted draw reads (`Main.cs:20408-20439`).
-    /// WRITTEN NOT RUN (code-only mode).
+    /// the 5-copy shadow + tinted draw reads (`Main.cs:20834`).
     #[test]
     fn w4_f28_the_one_drop_logo_packs() {
         assert!(
@@ -7208,21 +7743,108 @@ mod tests {
             });
             assert!(img.width > 0 && img.height > 0, "{name} has a pixel size");
         }
+        // a19-assets-sheet-tables-2-12 — also run the production loop, not just
+        // the per-file decode: `load_static_sheets` assembles the static half
+        // (with its WORLD_ICON/`STATIC_SHEET_NAMES` skip logic), so the packed
+        // list must carry every `STATIC_SHEET_NAMES` row.
+        let packed = load_static_sheets(&images_dir);
+        // Own the names and drop the pixels immediately: the static half is
+        // the bulk of the ~600 MB full decode and other tests hold a cached
+        // atlas of their own.
+        let packed_names: std::collections::HashSet<String> =
+            packed.iter().map(|img| img.name.clone()).collect();
+        drop(packed);
+        for name in STATIC_SHEET_NAMES {
+            assert!(
+                packed_names.contains(*name),
+                "load_static_sheets dropped STATIC_SHEET_NAMES entry {name}"
+            );
+        }
+        // a19-assets-budget-load-7 — the Lookups consts are the ONLY source for
+        // their draw arms; assert the load loop really packs each of them (the
+        // ambience rows ride `STATIC_SHEET_NAMES`, the moon/sunflare rows their
+        // own `load_static_sheets` loops).
+        for (name, _) in AMBIENCE_SHEETS {
+            assert!(packed_names.contains(*name), "ambience sheet {name} not packed");
+        }
+        for name in MOON_EXPLOSION_SHEETS {
+            assert!(packed_names.contains(name), "moon-explosion sheet {name} not packed");
+        }
+        for name in SUNFLARE_LENS_SHEETS {
+            assert!(packed_names.contains(name), "sunflare-lens sheet {name} not packed");
+        }
+        for name in WORLD_ICON_SHEETS {
+            assert!(packed_names.contains(*name), "world-icon sheet {name} not packed");
+        }
     }
 
-    /// S1-G-12b: the FULL sheet set — the current enumeration PLUS the two
-    /// SKIP-blocked branches' additions simulated here — must fit the 8192
-    /// strict-GPU bound under the skyline packer. The shelf packer overflowed
-    /// this set (8493 px with gore, 8664 px with gore + mount, measured by
-    /// tools/atlas_sim.js); the skyline packs it in 7932 px.
+    /// a19-assets-budget-load-7 (content-independent half) — the lookup consts
+    /// must stay wired to whatever packs them. `AMBIENCE_SHEETS` resolves
+    /// through `STATIC_SHEET_NAMES`, so dropping a row from the hand-maintained
+    /// static list would blank that arm with no warn and no other test.
     ///
-    /// Simulated additions:
-    /// - `task/S1-E-4b-gore-draw`: every `Images/Gore_<id>.xnb` except the
-    ///   leaf gores 910/911 (they already ride `STATIC_SHEET_NAMES`) —
-    ///   `AssetInitializer.cs:135-137`, the `enumerate_gore_sheet_ids` shape.
-    /// - `task/S1-L-8b-mount-data`: the 25 `STATIC_SHEET_NAMES` additions
-    ///   (the Drill glow strips, the mount GlowMasks, the corrected minecart
-    ///   names, the S1-L-9 land-mount sheets).
+    /// `WORLD_ICON_SHEETS` does NOT resolve through the static list:
+    /// `load_static_sheets` packs it with its own loop
+    /// (`crates/tr-app/src/assets.rs:3044-3055`, which skips the names already
+    /// in `STATIC_SHEET_NAMES`). The only world icon that MUST ride the static
+    /// list is the plain `UI/IconCrimson` — the sheet `Lookups::ui_world_icon`
+    /// binds directly (`assets.rs:5484`). Packing of the whole cycling set is
+    /// proven end to end by the content half,
+    /// [`every_static_sheet_name_packs`]. What is content-independent here is
+    /// the list's shape: the C# builds every name from the `"Images/UI/Icon"`
+    /// prefix (`AWorldListItem.GetSeedIcon`, `AWorldListItem.cs:187-200`) and
+    /// the list feeds a cycling image, so the namespace and
+    /// duplicate-freeness are pinned.
+    #[test]
+    fn lookup_const_sheets_ride_the_static_list() {
+        for (name, _) in AMBIENCE_SHEETS {
+            assert!(
+                STATIC_SHEET_NAMES.contains(name),
+                "AMBIENCE_SHEETS key {name} is missing from STATIC_SHEET_NAMES"
+            );
+        }
+        // The direct `ui_world_icon` binding reads `UI/IconCrimson` from the
+        // static half; the rest of the cycling set is packed by the dedicated
+        // `WORLD_ICON_SHEETS` loop.
+        assert!(
+            WORLD_ICON_SHEETS.contains(&"UI/IconCrimson"),
+            "the cycling list lost the plain icon the static binding draws"
+        );
+        assert!(
+            STATIC_SHEET_NAMES.contains(&"UI/IconCrimson"),
+            "UI/IconCrimson is bound by Lookups::ui_world_icon but never packed"
+        );
+        let mut seen = std::collections::HashSet::new();
+        for name in WORLD_ICON_SHEETS {
+            assert!(
+                name.starts_with("UI/Icon"),
+                "WORLD_ICON_SHEETS key {name} is not an Images/UI/Icon sheet"
+            );
+            assert!(
+                seen.insert(*name),
+                "WORLD_ICON_SHEETS repeats {name} in its cycling order"
+            );
+        }
+        // The moon/sunflare families are packed by their own `load_static_sheets`
+        // loops, which now iterate these very consts (compile-time coupling);
+        // `every_static_sheet_name_packs` proves the pack end to end.
+        for name in MOON_EXPLOSION_SHEETS {
+            assert!(name.starts_with("Misc/MoonExplosion/"), "{name}");
+        }
+        for name in SUNFLARE_LENS_SHEETS {
+            assert!(name.starts_with("Misc/Sunflare/Lens/"), "{name}");
+        }
+    }
+
+    /// S1-G-12b: the FULL sheet set `load_world_images` packs — the world
+    /// half plus `load_static_sheets`, which already enumerates
+    /// `Images/Gore_<id>` through `enumerate_gore_sheet_ids` and rides the 25
+    /// L-8b mount/glow rows in `STATIC_SHEET_NAMES`. Earlier this test
+    /// re-implemented both lists inline (a copy of the production set).
+    ///
+    /// The full armor texture arrays make this a multi-page atlas; B05: the
+    /// strict-GPU bound is the tallest PAGE LAYER (`page_height`), 16384 px,
+    /// not the virtual `page_rows * page_height` grid.
     ///
     /// UV correctness for every sheet is proven by
     /// `tr_render::atlas::tests::skyline_copies_every_sheet_to_its_rect`;
@@ -7241,71 +7863,19 @@ mod tests {
                 .expect("world image decode");
         images.extend(static_sheets);
 
-        // E-4b: the gore enumeration (sorted, deduped, 910/911 excluded).
-        let mut gore_ids: Vec<u16> = std::fs::read_dir(&images_dir)
-            .expect("Images dir")
-            .flatten()
-            .filter_map(|e| {
-                let name = e.file_name();
-                let name = name.to_str()?;
-                let id = name.strip_prefix("Gore_")?.strip_suffix(".xnb")?;
-                let id = id.parse::<u16>().ok()?;
-                (id != 910 && id != 911).then_some(id)
-            })
-            .collect();
-        gore_ids.sort_unstable();
-        gore_ids.dedup();
+        // The production gore enumeration is the packer's own source; keep the
+        // independent set/count assertions (910/911 excluded by the fn).
+        let gore_ids = enumerate_gore_sheet_ids(&images_dir);
         assert!(gore_ids.len() > 1000, "the ~1400-sheet gore set");
-        for id in gore_ids {
-            if let Ok(img) = load_png(&images_dir, &format!("Gore_{id}"), SheetLayout::Raw) {
-                images.push(img);
-            }
-        }
-
-        // L-8b: the mount/glow/minecart additions (missing files skip, like
-        // the loader's own `load_png` arms).
-        for name in [
-            "Mount_Glow_DrillRing",
-            "Mount_Glow_DrillSeat",
-            "Mount_Glow_DrillDiode",
-            "Glow_283",
-            "Glow_284",
-            "Glow_285",
-            "Glow_370",
-            "Mount_MinecartMech",
-            "Mount_MinecartMechGlow",
-            "Mount_MinecartWood",
-            "Mount_MinecartMineCarp",
-            "Mount_MinecartDesert",
-            "Mount_Turtle",
-            "Extra_96",
-            "Extra_97",
-            "Extra_149",
-            "Extra_167",
-            "Extra_168",
-            "Extra_253",
-            "Extra_254",
-            "Extra_271",
-            "Extra_272",
-            "Extra_273",
-            "Extra_301",
-            "Extra_302",
-        ] {
-            if let Ok(img) = load_png(&images_dir, name, SheetLayout::Raw) {
-                images.push(img);
-            }
-        }
+        assert!(!gore_ids.contains(&910) && !gore_ids.contains(&911));
+        assert!(gore_ids.windows(2).all(|w| w[0] < w[1]), "sorted ascending");
 
         let atlas = tr_render::Atlas::build(images, 8192);
-        // The full armor texture arrays join the static half, so the set no
-        // longer fits an 8192-tall page; the packer's doubled-page form is
-        // 16384 wide and the production GPU bound is the 16384 dimension
-        // (`Atlas::build_ref`'s retry — the pre-armor atlas already uses it).
         assert!(
-            atlas.width <= 16384 && atlas.height <= 16384,
-            "the full gore+mount set packs {}x{}; the 16384 page bound",
-            atlas.width,
-            atlas.height
+            atlas.page_width <= 16384 && atlas.page_height <= 16384,
+            "the full gore+mount set packs page {}x{}; the 16384 page bound",
+            atlas.page_width,
+            atlas.page_height
         );
         // Every gore sheet that decoded must be addressable (the E-4b draw
         // pass reads `Lookups.gore_sheets` keyed by the parsed id).
@@ -7317,5 +7887,130 @@ mod tests {
                 );
             }
         }
+    }
+
+    // ---- a19-assets-fonts-tex-21: build_ui_font bakes the half-texel inset ----
+
+    /// A synthetic two-page font packed through the real [`tr_render::FontAtlas`]
+    /// pins [`build_ui_font`]'s uv maths: each glyph's uv box is its page origin
+    /// plus the glyph's page-pixel rect scaled by the 8192 px layer, shrunk by
+    /// half a texel at both ends (the inset the shader deliberately skips for
+    /// `FONT_LAYER` instances, `sprite.wgsl:131-134`), and every page keeps its
+    /// own 1-based layer (`PageRect.layer`, `font_atlas.rs:31-35`).
+    #[test]
+    fn a19_fonts_tex_21_build_ui_font_insets_the_glyph_box_by_a_half_texel() {
+        // Two 4096x4096 pages cannot share one 8192 layer: the guard block
+        // makes the second wrap to a shelf row that overflows, so it starts a
+        // new layer (`font_atlas.rs` `wraps_rows_then_layers` pins 1 then 2).
+        let page = || tr_render::FontPageData {
+            width: 4096,
+            height: 4096,
+            blocks: vec![0u8; 4096 * 4096],
+        };
+        let font_atlas = tr_render::FontAtlas::build(vec![page(), page()]);
+
+        let glyph_a = tr_content::Glyph {
+            ch: 'A',
+            src: [8, 12, 20, 24],
+            pad: [1, 2, 5, 6],
+            kerning: [1.5, 0.0, 20.0],
+        };
+        let glyph_b = tr_content::Glyph {
+            ch: 'B',
+            src: [4, 4, 16, 16],
+            pad: [0; 4],
+            kerning: [0.0; 3],
+        };
+        let font_page = |glyph| tr_content::FontPage {
+            format: tr_content::font::SURFACE_DXT3,
+            width: 4096,
+            height: 4096,
+            mip0: Vec::new(),
+            glyphs: vec![glyph],
+        };
+        let font = tr_content::DynamicSpriteFont {
+            spacing: 0.5,
+            line_spacing: 30,
+            default_char: '*',
+            pages: vec![font_page(glyph_a), font_page(glyph_b)],
+        };
+
+        let ui = build_ui_font(&font_atlas, &font, 0).expect("two pages, two page rects");
+        assert_eq!(ui.line_spacing, 30.0);
+        assert_eq!(ui.spacing, 0.5);
+        assert_eq!(ui.fallback, '*');
+
+        let half_texel = 0.5 / FONT_LAYER_SIZE;
+        for (ch, src, rect_index) in [
+            ('A', [8i32, 12, 20, 24], 0usize),
+            ('B', [4, 4, 16, 16], 1),
+        ] {
+            let rect = font_atlas.rects[rect_index];
+            let g = ui.glyph(ch).expect("glyph bound to its page rect");
+            let [sx, sy, w, h] = src;
+            let u0 = rect.uv[0] + sx as f32 / FONT_LAYER_SIZE;
+            let v0 = rect.uv[1] + sy as f32 / FONT_LAYER_SIZE;
+            assert_eq!(
+                g.uv,
+                [
+                    u0 + half_texel,
+                    v0 + half_texel,
+                    u0 + w as f32 / FONT_LAYER_SIZE - half_texel,
+                    v0 + h as f32 / FONT_LAYER_SIZE - half_texel,
+                ],
+                "glyph {ch}: uv box = page origin + src/8192 -/+ half texel"
+            );
+            assert_eq!((g.w, g.h), (w as f32, h as f32), "glyph {ch}: pixel size");
+            assert_eq!(g.layer, rect.layer, "glyph {ch}: page layer");
+        }
+        assert_eq!(ui.glyph('A').unwrap().pad, [1.0, 2.0]);
+
+        // Two pages keep distinct 1-based instance layers (0 is the main atlas;
+        // `push_font_glyph` maps them with `FONT_LAYER | layer - 1`).
+        let layer_a = ui.glyph('A').unwrap().layer;
+        let layer_b = ui.glyph('B').unwrap().layer;
+        assert_ne!(layer_a, layer_b, "two pages must not collapse onto one layer");
+        assert_eq!((layer_a, layer_b), (1, 2));
+    }
+
+    /// a19-assets-tests-1-6 — [`LoadedFonts::tables`] is the world-swap cache,
+    /// so its CONTENT must survive the projection; the old coverage was a bare
+    /// `fonts.is_some()` after each build.
+    #[test]
+    fn tables_carries_the_glyph_tables_across_the_world_swap() {
+        let glyph = |_ch: char| FontGlyph {
+            uv: [0.0; 4],
+            w: 8.0,
+            h: 12.0,
+            pad: [0.0; 2],
+            kerning: [0.0; 3],
+            layer: 1,
+        };
+        let mut ui = UiFont {
+            fallback: '?',
+            line_spacing: 30.0,
+            spacing: 0.5,
+            glyphs: HashMap::new(),
+        };
+        ui.glyphs.insert('A', glyph('A'));
+        ui.glyphs.insert('?', glyph('?'));
+        let loaded = LoadedFonts {
+            atlas: None,
+            ui: Some(ui),
+            item: None,
+            death: None,
+            combat_text: None,
+            combat_crit: None,
+        };
+        let tables = loaded.tables();
+        let ui = tables.ui.as_ref().expect("the ui slot survives the projection");
+        assert_eq!(ui.glyphs.len(), 2, "both glyphs carry over");
+        assert_eq!(ui.line_spacing, 30.0);
+        assert_eq!(ui.spacing, 0.5);
+        assert_eq!(ui.glyph('A').map(|g| (g.w, g.h)), Some((8.0, 12.0)));
+        // A char the font does not carry resolves through the default glyph.
+        assert_eq!(ui.glyph('Z').map(|g| g.h), Some(12.0));
+        assert!(tables.item.is_none() && tables.death.is_none());
+        assert!(tables.combat_text.is_none() && tables.combat_crit.is_none());
     }
 }

@@ -21,7 +21,11 @@ use sections::SectionData;
 pub mod sections;
 
 const FILE_METADATA_SIZE: usize = 20;
-/// `SaveFileFormatHeader:1174`: the version the current C# writes.
+/// `SaveFileFormatHeader:1189-1193`: the version the target release writes.
+/// 1.4.5.8 stamps 326 (verbatim C# fixtures:
+/// `tools/WldFixtureHarness/Generated/WorldFileSave.cs:47,84`); the restored
+/// 1.4.6.2 tree writes 329 (`:1191`) — reference skew, not a port defect
+/// (a15-wld02-1 / a15-wld05-2).
 const FORMAT_VERSION: i32 = 326;
 /// `SaveWorld_Version2:1152`: eleven section end-offsets.
 const SECTION_COUNT: usize = 11;
@@ -34,14 +38,17 @@ const FILE_TYPE_WORLD: u8 = 2;
 const FILE_METADATA_MAGIC: u64 = 27981915666277746;
 
 /// `WorldFile.CreateMetadata`'s `WorldGeneratorVersion` literal
-/// (`IO/WorldFile.cs:603`). A world the port *generates* stamps it; a loaded
-/// file keeps its own (`LoadHeader:1960`).
-pub const WORLD_GENERATOR_VERSION: u64 = 140_015_933_8497;
+/// (`IO/WorldFile.cs:607`; `Main.WorldGeneratorVersion` `Main.cs:230`). The
+/// reference decompile (1.4.6.2) writes `1413044240385uL`; the port now stamps
+/// that exact value (a15-tw04-1 — the old `1400159338497` was 1.4.5.8 drift and
+/// `1400159338497` appears nowhere in the reference tree). A world the port
+/// *generates* stamps it; a loaded file keeps its own (`LoadHeader:1960`).
+pub const WORLD_GENERATOR_VERSION: u64 = 1_413_044_240_385;
 
 /// The created world's identity stamp — `WorldFile.CreateMetadata`
 /// (`WorldFile.cs:600-604`): `CreationTime = DateTime.Now` (the port stamps
 /// Utc — ANALYSIS "The save files' wall clock"), `WorldGeneratorVersion =
-/// 1400159338497uL` (`:603`), `UniqueId = Guid.NewGuid()` (`:604`).
+/// 1413044240385uL` (`:607`), `UniqueId = Guid.NewGuid()` (`:604`).
 ///
 /// `WorldId` is NOT stamped here: the C# rolls it mid-generation from
 /// `genRand.Next(int.MaxValue)` (`WorldGen.cs:11337`) — inserting that draw
@@ -112,7 +119,7 @@ pub struct LoadedWorld {
 pub fn load_with_sections(path: &Path) -> Result<LoadedWorld> {
     let data = std::fs::read(path).with_context(|| format!("reading {}", path.display()))?;
     let created = crate::clock::file_created_binary(path);
-    parse_with_sections_created(&data, created)
+    parse_with_created(&data, created)
         .with_context(|| format!("parsing {}", path.display()))
 }
 
@@ -171,7 +178,7 @@ impl<'a> SectionTable<'a> {
         // --- file format header ---------------------------------------------
         let version = r.i32()?;
         // W4-f45 final census: the C# dispatch is `num2 > 87 -> Version2`
-        // (`WorldFile.cs:712`), so Version2 starts at 88; version 1..87 route
+        // (`WorldFile.cs:721`), so Version2 starts at 88; version 1..87 route
         // to `LoadWorld_Version1_Old_BeforeRelease88` (`:3423`), which the port
         // does not carry — bail the whole old-loader range. The old `< 87`
         // boundary let a v87 file into the Version2 walk (off-by-one).
@@ -179,13 +186,18 @@ impl<'a> SectionTable<'a> {
             bail!("unsupported world format {version} (expected >= 88)");
         }
         // W4-f45 final census: the C# rejects a later-version file outright
-        // (`WorldFile.cs:712` `num2 > 326 -> StatusID.LaterVersion`, the same
-        // guard `GetAllMetadata:197` runs); the port used to walk a v327+ file
-        // as if it were v326 and mis-parse its unknown tail.
+        // (`WorldFile.cs:721` `num2 > 329` in the restored 1.4.6.2 tree; the
+        // 1.4.5.8 target this port tracks writes and gates at 326 —
+        // `StatusID.LaterVersion`, the same guard `GetAllMetadata:197` runs);
+        // the port used to walk a v327+ file as if it were v326 and mis-parse
+        // its unknown tail.
         if version > FORMAT_VERSION {
             bail!("world format {version} is from a later version (max {FORMAT_VERSION})");
         }
-        let mut metadata = FileMetadata::default();
+        // A pre-135 file has no metadata block; the C# stamps the current
+        // settings instead of leaving the type unset (`LoadFileFormatHeader:1945-1948`
+        // `FileMetadata.FromCurrentSettings(FileType.World)` = World/0/not favorite).
+        let mut metadata = FileMetadata::world(0);
         if version >= 135 {
             let at = r.0.pos();
             r.skip(FILE_METADATA_SIZE)?;
@@ -274,15 +286,10 @@ pub fn parse(data: &[u8]) -> Result<World> {
 /// (`LoadWorld_Version2:1781-1850`): the world first, then the section codecs
 /// over the same bytes — one file read, in the C#'s order.
 pub fn parse_with_sections(data: &[u8]) -> Result<LoadedWorld> {
-    parse_with_sections_created(data, None)
+    parse_with_created(data, None)
 }
 
 fn parse_with_created(data: &[u8], created: Option<i64>) -> Result<LoadedWorld> {
-    let mut table = SectionTable::open(data)?;
-    parse_table(&mut table, created)
-}
-
-fn parse_with_sections_created(data: &[u8], created: Option<i64>) -> Result<LoadedWorld> {
     let mut table = SectionTable::open(data)?;
     parse_table(&mut table, created)
 }
@@ -315,7 +322,7 @@ fn parse_table(table: &mut SectionTable<'_>, created: Option<i64>) -> Result<Loa
         // the text also feeds `FixEndlessRainWorlds`'s `GetSecretSeedCodes`
         // walk (W4-f45 final).
         seed_text = if version == 179 {
-            // v179 stored the seed as an i32 (`LoadHeader:1956`).
+            // v179 stored the seed as an i32 (`LoadHeader:1984`).
             r.i32()?.to_string()
         } else {
             r.string()?
@@ -341,10 +348,13 @@ fn parse_table(table: &mut SectionTable<'_>, created: Option<i64>) -> Result<Loa
         unique_id = new_identity_guid(&mut identity_rng());
     }
     let world_id = r.i32()?;
-    let _left = r.i32()?;
-    let _right = r.i32()?;
-    let _top = r.i32()?;
-    let _bottom = r.i32()?;
+    // `WorldFile.cs:1997-2000`: the four bounds are read off the header and
+    // kept verbatim (the C# writes them back from the loaded floats,
+    // `:1245-1248`); a generated world has none.
+    let left = r.i32()?;
+    let right = r.i32()?;
+    let top = r.i32()?;
+    let bottom = r.i32()?;
     let height = r.i32()?;
     let width = r.i32()?; // yes: Y before X in the file
     if width <= 0 || height <= 0 || width > 20_000 || height > 20_000 {
@@ -352,6 +362,7 @@ fn parse_table(table: &mut SectionTable<'_>, created: Option<i64>) -> Result<Loa
     }
 
     let mut world = World::new(name, width, height);
+    world.bounds = Some([left, right, top, bottom]);
     world.seed = seed;
     // `LoadWorld:713-723`: a pre-141 file carries no CreationTime in its
     // header — the loader stamps the file's OS creation time (the port's Utc
@@ -369,13 +380,13 @@ fn parse_table(table: &mut SectionTable<'_>, created: Option<i64>) -> Result<Loa
     world.unique_id = unique_id;
     world.world_id = world_id;
     load_header_flags(&mut r, &mut world, version)?;
-    // `WorldFile.FixEndlessRainWorlds` (`WorldFile.cs:3284-3298`, called from
-    // `LoadWorldFlags:2130` right after the rain triple): a v<=317 file whose
+    // `WorldFile.FixEndlessRainWorlds` (`WorldFile.cs:3332-3340`, called from
+    // `LoadWorldFlags:2156` right after the rain triple): a v<=317 file whose
     // saved rain time ran a year or more (5184000 ticks) and whose seed text
     // does NOT carry the rainsForAYear secret gets its rain snapshot cleared —
     // the endless-rain bug worlds saved before the fix. The C# runs it on the
     // `_temp*` fields before anything else reads them; the port's flags walk
-    // lands the triple in `World`, and nothing between `:2130` and the end of
+    // lands the triple in `World`, and nothing between `:2156` and the end of
     // the walk touches it, so the post-walk position is byte-equivalent.
     fix_endless_rain_worlds(&mut world, version, &seed_text);
     // `LoadWorld_Version2:1772-1775`: the header must end exactly at pointer 1.
@@ -407,7 +418,7 @@ fn parse_table(table: &mut SectionTable<'_>, created: Option<i64>) -> Result<Loa
     world.frame_important = (0..crate::tiledata::TILE_COUNT)
         .map(|kind| crate::tileobject::frame_important(kind as u16))
         .collect();
-    // `WorldFile.LoadWorld_LastMinuteFixes` (`WorldFile.cs:1854-1860`): a
+    // `WorldFile.LoadWorld_LastMinuteFixes` (`WorldFile.cs:1881-1888`): a
     // pre-258 file still stores Illuminant as paint id 31 — the load converts
     // it to the Glow-coating bits before anything draws or lights the world
     // (W4-g79; the tile pass reads `fullbright_block`, not paint 31).
@@ -416,11 +427,12 @@ fn parse_table(table: &mut SectionTable<'_>, created: Option<i64>) -> Result<Loa
     }
     // `WorldFile.cs:730`: `CheckSavedOreTiers` runs after a successful load —
     // a pre-216 file (or a -1 quartet) re-derives the four metals from the
-    // tiles. `spawnTileY` keeps the file's value (`LoadWorldFlags:2069`); the
+    // tiles. `spawnTileY` keeps the file's value (`LoadWorldFlags:2095`); the
     // old `compute_spawn_y` override was a deviation, removed with S1-J-3b.
     check_saved_ore_tiers(&mut world);
-    // `WorldFile.cs:731-732`: the old-tile-entity conversion, then the
-    // transient-tile cleanup (D1-18/D1-17), in the C# order.
+    // `WorldFile.cs:747-748` (inside `LoadWorld`, not `LastMinuteFixes`): the
+    // old-tile-entity conversion, then the transient-tile cleanup
+    // (D1-18/D1-17), in the C# order.
     convert_old_tile_entities(&mut world);
     clear_temp_tiles(&mut world);
     Ok(LoadedWorld {
@@ -488,13 +500,14 @@ fn check_saved_ore_tiers(world: &mut World) {
     t.gold = if counts[6] > counts[7] { 8 } else { 169 };
 }
 
-/// `WorldFile.ConvertOldTileEntities` (`WorldFile.cs:1068-1148`): pre-1.4
+/// `WorldFile.ConvertOldTileEntities` (`WorldFile.cs:1084-1165`): pre-1.4
 /// mannequin (128/269) and weapon-rack (334) tiles become the modern 470/471
 /// framed tiles, and their inspectable tile entities are re-created — a
 /// legacy `.wld` would otherwise keep the old tile ids with no entity
-/// (D1-18). The output is the C#'s, except that the mannequin's armour
-/// transfer needs `Item.headType/bodyType/legType` tables the core crate does
-/// not carry; the doll is placed empty (the tiles and entity still convert).
+/// (D1-18). The mannequin's armour rides the three legacy `frameX` rows
+/// (`WorldFile.cs:1114-1116`) through `set_inventory_from_mannequin`; the
+/// slot→item tables live in [`crate::armor_slots`] (they are generated from
+/// the port's item table, `Main.cs:7018-7035`).
 fn convert_old_tile_entities(world: &mut World) {
     use crate::tile_entities::{TeData, TeItem, TeKind};
     let mut mannequins = Vec::new();
@@ -525,6 +538,12 @@ fn convert_old_tile_entities(world: &mut World) {
         if !in_world(world, x, y) {
             continue;
         }
+        // `WorldFile.cs:1114-1116`: the three legacy frame rows are read
+        // BEFORE the tiles are rewritten (the rewrite normalises frameX to the
+        // modern layout, which would lose the `style * 100 + row` encoding).
+        let head_frame = i32::from(world.tiles[world.index(x, y)].frame_x);
+        let shirt_frame = i32::from(world.tiles[world.index(x, y + 1)].frame_x);
+        let leg_frame = i32::from(world.tiles[world.index(x, y + 2)].frame_x);
         for k in 0..2 {
             for l in 0..3 {
                 let idx = world.index(x + k, y + l);
@@ -540,6 +559,33 @@ fn convert_old_tile_entities(world: &mut World) {
         world
             .tile_entities
             .place_unchecked(TeKind::DisplayDoll, x as i16, y as i16);
+        // `WorldFile.cs:1130-1135` → `TEDisplayDoll.SetInventoryFromMannequin`
+        // (`TEDisplayDoll.cs:872-889`): each legacy frame divides by 100 and
+        // selects the item from the slot table; an empty slot stays air (the
+        // C# `SetDefaults(0)`), and an out-of-range frame is skipped by the
+        // `frame < Length` guard.
+        let slots = [
+            (
+                0usize,
+                head_frame,
+                crate::armor_slots::head_type as fn(i32) -> Option<u16>,
+            ),
+            (1usize, shirt_frame, crate::armor_slots::body_type),
+            (2usize, leg_frame, crate::armor_slots::leg_type),
+        ];
+        if let Some(e) = world.tile_entities.get_at_mut(x as i16, y as i16) {
+            if let TeData::DisplayDoll { equip, .. } = &mut e.data {
+                for (slot, frame, lookup) in slots {
+                    if let Some(kind) = lookup(frame / 100) {
+                        equip[slot] = Some(TeItem {
+                            kind,
+                            prefix: 0,
+                            stack: 1,
+                        });
+                    }
+                }
+            }
+        }
     }
     for (x, y) in racks {
         if !in_world(world, x, y) {
@@ -548,7 +594,7 @@ fn convert_old_tile_entities(world: &mut World) {
         let flag = world.tiles[world.index(x, y)].frame_x >= 54;
         let row = world.index(x, y + 1);
         let right = world.index(x + 1, y + 1);
-        // `WorldFile.cs:1128-1132`: `frameX4` is a `short` promoted to `int`
+        // `WorldFile.cs:1143-1149`: `frameX4` is a `short` promoted to `int`
         // for the `%`/`- 100`, and `frameX5` is already an `int`, so neither
         // derivation can overflow; do the maths in `i32`, not `i16`
         // (`num-overflow-explicit`).
@@ -570,7 +616,7 @@ fn convert_old_tile_entities(world: &mut World) {
         world
             .tile_entities
             .place_unchecked(TeKind::WeaponsRack, x as i16, y as i16);
-        // `WorldFile.cs:1143-1145`: the only gates are `Place(...) != -1` (the
+        // `WorldFile.cs:1160-1162`: the only gates are `Place(...) != -1` (the
         // unconditional `place_unchecked` above) and `flag2` = `has_item`; the
         // conversion hands the raw `int` type/prefix to the placement. Store
         // them in the port's wire-width fields (`TeItem.kind: u16`,
@@ -589,26 +635,32 @@ fn convert_old_tile_entities(world: &mut World) {
     }
 }
 
-/// `WorldGen.KillTile`'s reset tail (`WorldGen.cs:63885-63919`): clear the
+/// `WorldGen.KillTile`'s reset tail (`WorldGen.cs:64514-64548`): clear the
 /// BLOCK state only — type, both frames, half-brick, block paint, block
-/// coating/glow (`ClearBlockPaintAndCoating`, `Tile.cs:904-909`) and the slope
-/// (the trailing `SquareTileFrame` clears it for an inactive cell,
-/// `WorldGen.cs:81338-81343`). The background wall, `wall_frame`, the liquid
-/// with its kind bits, the wires and the wall paint/coatings are never assigned
-/// by KillTile and survive (`WorldGen.cs:63885-63919`). Frame X/Y stay `-1`,
-/// the port's "recompute" sentinel.
+/// coating/glow (`ClearBlockPaintAndCoating`, `Tile.cs:904-909`), the variant
+/// row (`frameNumber(0)`) and the slope (the trailing `SquareTileFrame` clears
+/// it for an inactive cell, `WorldGen.cs:81338-81343`). The background wall,
+/// `wall_frame`, the liquid with its kind bits, the wires, the actuator bit
+/// (KillTile never calls `actuator(false)`) and the wall paint/coatings are
+/// never assigned by KillTile and survive (`WorldGen.cs:64514-64548`).
+/// Frame X/Y stay `-1`, the port's "recompute" sentinel.
 fn kill_tile_reset(world: &mut World, idx: usize) {
     let t = world.tiles[idx];
     let mut cleared = Tile {
         wall: t.wall,
         wall_frame: t.wall_frame,
         liquid: t.liquid,
-        flags: t.flags & (FLAG_LIQUID_LAVA | FLAG_LIQUID_HONEY | FLAG_LIQUID_SHIMMER),
+        flags: t.flags
+            & (FLAG_LIQUID_LAVA | FLAG_LIQUID_HONEY | FLAG_LIQUID_SHIMMER | FLAG_ACTUATOR),
         ..Default::default()
     };
     cleared.frame_x = -1;
     cleared.frame_y = -1;
     world.tiles[idx] = cleared;
+    // `tile.frameNumber(0)` (`WorldGen.cs:64514-64548`): KillTile's tail resets
+    // the variant row; there is no `actuator(false)` in KillTile, so the
+    // actuator bit survives the break (see the preserved flag above).
+    world.set_frame_number(idx, 0);
     // `ClearBlockPaintAndCoating` clears the block's Echo coat (extras `0x20`)
     // but not `invisibleWall` (`0x40`) / `fullbrightWall` (`0x80`), which belong
     // to the wall that survives (`Tile.cs:904-916`).
@@ -616,10 +668,10 @@ fn kill_tile_reset(world: &mut World, idx: usize) {
     world.set_extras_at(idx, extras & !0x20);
 }
 
-/// `WorldFile.ClearTempTiles` (`WorldFile.cs:629-641`): the transient
+/// `WorldFile.ClearTempTiles` (`WorldFile.cs:633-645`): the transient
 /// `MagicalIceBlock` (127) and `MysticSnakeRope` (504) tiles are killed after a
 /// load (D1-17). `WorldGen.KillTile` removes only the block — the wall, the
-/// liquid and the wall paint/coatings behind it stay (`WorldGen.cs:63885-63919`).
+/// liquid and the wall paint/coatings behind it stay (`WorldGen.cs:64514-64548`).
 fn clear_temp_tiles(world: &mut World) {
     for i in 0..world.tiles.len() {
         let t = world.tiles[i];
@@ -629,7 +681,7 @@ fn clear_temp_tiles(world: &mut World) {
     }
 }
 
-/// `WorldGen.FixHearts` (`WorldGen.cs:52557-52570`): a pre-105 world saved
+/// `WorldGen.FixHearts` (`WorldGen.cs:53096-53109`): a pre-105 world saved
 /// heart crystals with `frameX/Y == 0` (the old renderer never framed them).
 /// Every such origin is re-checked against the 2x2 support beneath it; a
 /// heart whose base is gone is destroyed, a supported one gets its 0,0 frames.
@@ -646,9 +698,9 @@ fn fix_hearts(world: &mut World) {
     }
 }
 
-/// `WorldGen.FixHeart` (`WorldGen.cs:52592-52642`) — the per-heart repair.
+/// `WorldGen.FixHeart` (`WorldGen.cs:53131-53181`) — the per-heart repair.
 fn fix_heart(world: &mut World, x: i32, y: i32) {
-    // `Main.offLimitBorderTiles = 40` (`Main.cs:66581`).
+    // `Main.offLimitBorderTiles = 40` (`Main.cs:463`).
     const BORDER: i32 = 40;
     if x < BORDER || x >= world.width - BORDER || y < BORDER || y >= world.height - BORDER {
         destroy_heart(world, x, y);
@@ -685,6 +737,12 @@ fn fix_heart(world: &mut World, x: i32, y: i32) {
         b.kind = a.kind;
         b.flags |= FLAG_ACTIVE;
     }
+    // The C# holds `Main.tile` references (`WorldGen.cs:53138-53139`), so the
+    // heal above lands in the world before the support gate can run
+    // `DestroyHeart` (`:53168`, which only kills the 2x2 heart cells,
+    // `:53111-53129`) — the healed support block survives the destroy path.
+    world.tiles[below] = a;
+    world.tiles[below2] = b;
     // `tile.nactive()` is active && !inactive.
     let nactive = |t: &Tile| t.active() && !t.inactive();
     if !nactive(&a)
@@ -706,7 +764,7 @@ fn fix_heart(world: &mut World, x: i32, y: i32) {
     world.tiles[below2] = b;
 }
 
-/// `WorldGen.DestroyHeart` (`WorldGen.cs:52572-52590`): kills every active
+/// `WorldGen.DestroyHeart` (`WorldGen.cs:53111-53129`): kills every active
 /// type-12 tile in the 2x2 heart block. `KillTile` keeps the wall/liquid, so
 /// the reset is [`kill_tile_reset`], not a whole-`Tile` wipe.
 fn destroy_heart(world: &mut World, x: i32, y: i32) {
@@ -905,8 +963,22 @@ fn load_sections_impl(
     let mut r = BinReader::new(table.data);
     let mut cursor = table.pointers.get(2).copied().unwrap_or(0);
     for def in sections::DEFS {
-        if def.pointer >= table.pointers.len() || !(def.gate)(table.version) {
+        if !(def.gate)(table.version) {
             continue;
+        }
+        // `LoadWorld_Version2:1822-1876` dereferences `positions[6..11]` behind
+        // exactly these gates, so a table shorter than the gate requires is an
+        // IndexOutOfRangeException the C# catches into a failed load
+        // (`:789`/`loadFailed`) — it is never a lenient walk of the pointers
+        // that happen to exist.
+        if def.pointer >= table.pointers.len() {
+            bail!(
+                "section table has {} pointers; version {} requires pointer {} ({})",
+                table.pointers.len(),
+                table.version,
+                def.pointer,
+                def.name
+            );
         }
         let end = table.pointers[def.pointer];
         if end < cursor || end > table.data.len() {
@@ -954,15 +1026,15 @@ fn load_sections_impl(
     Ok(data)
 }
 
-/// The world-header + flags block's read half — `LoadWorldFlags:1981`. The
+/// The world-header + flags block's read half — `LoadWorldFlags:2007`. The
 /// full C#-order walk lives in [`sections::flags::read`] beside its write half
 /// (the phase's stub lane); the parser keeps only this seam.
 fn load_header_flags(r: &mut Reader, world: &mut World, version: i32) -> Result<()> {
     sections::flags::read(r, world, version)
 }
 
-/// `WorldFile.FixEndlessRainWorlds` (`WorldFile.cs:3284-3298`): the endless-
-/// rain bug fix-up the load runs on the rain snapshot (`LoadWorldFlags:2130`).
+/// `WorldFile.FixEndlessRainWorlds` (`WorldFile.cs:3332-3340`): the endless-
+/// rain bug fix-up the load runs on the rain snapshot (`LoadWorldFlags:2156`).
 /// A v>317 file, or one whose saved rain time is under a year (5184000 ticks =
 /// 24h * 3600 * 60), keeps its rain; a v<=317 year-long-rain file keeps it only
 /// when its seed text carries the rainsForAYear secret (`GetSecretSeedCodes`
@@ -1065,9 +1137,13 @@ pub(crate) fn load_tiles(
                 }
                 if b2 & 0x10 != 0 {
                     // `WorldFile.cs:2589-2592`: `tile.wallColor(reader.ReadByte())`
-                    // — the wall paint lives in the sparse `World.extras` byte
-                    // (`Tile` keeps 12 bytes; see `World::set_wall_paint`).
-                    extras |= r.u8()? & 0x1f;
+                    // — the wall paint lives in the sparse `World.extras` byte,
+                    // which packs the SAME fields as C#'s `bTileHeader` (paint
+                    // bits 0..4 + the three coating bits 5..7). `Tile.wallColor`
+                    // ORs the raw byte (`Tile.cs:340-343`), so a byte with high
+                    // bits collides into the coatings here too; masking it to
+                    // 0x1f would silently drop that (a15-wld05-7).
+                    extras |= r.u8()?;
                 }
             }
 
@@ -1152,10 +1228,6 @@ pub(crate) fn load_tiles(
                 }
             }
 
-            if version >= 105 {
-                // nothing to fix up for v0.1 renderer
-            }
-
             let repeat = (b4 & 0xC0) >> 6;
             let extra = match repeat {
                 0 => 0,
@@ -1194,7 +1266,7 @@ pub(crate) fn load_tiles(
     // recomputes the same counts on demand from the loaded grid
     // (`world_sim/scene_scan.rs`), so there is no consumer for a stored
     // `tileCounts` table and adding one would be dead state (B7).
-    // `WorldFile.cs:2716-2720`: after the tile walk a pre-105 world runs
+    // `WorldFile.cs:2748-2751`: after the tile walk a pre-105 world runs
     // `WorldGen.FixHearts` (D1-15).
     if version < 105 {
         fix_hearts(world);
@@ -1292,7 +1364,7 @@ impl<'a> Reader<'a> {
 mod tests {
     use super::*;
 
-    /// Format version the current C# writes (`SaveFileFormatHeader:1174`).
+    /// Format version the target release writes (`SaveFileFormatHeader:1191`).
     const VER: i32 = 326;
 
     /// A `.NET`-style string: 7-bit length prefix + UTF-8 payload.
@@ -1323,14 +1395,19 @@ mod tests {
         v
     }
 
-    /// The world-header + flags block, mirroring `SaveWorldHeader:1221` /
-    /// `SaveWorldFlags:1238` field-by-field with the load gates from
+    /// The world-header + flags block, mirroring `SaveWorldHeader:1238` /
+    /// `SaveWorldFlags:1255` field-by-field with the load gates from
     /// `load_header_flags`.
     fn header_section(version: i32) -> Vec<u8> {
         let mut b = Vec::new();
         b.extend(cs_string("TileFixture"));
-        if version >= 179 {
-            b.extend(cs_string("12345")); // seed text (v179 stored an i32)
+        if version == 179 {
+            // exactly v179 stored the seed as an Int32 (`LoadHeader`: `versionNumber
+            // != 179 ? ReadString() : ReadInt32().ToString()`, WorldFile.cs:1984).
+            b.extend_from_slice(&12345i32.to_le_bytes());
+            b.extend_from_slice(&7u64.to_le_bytes()); // generator version
+        } else if version >= 179 {
+            b.extend(cs_string("12345")); // seed text
             b.extend_from_slice(&7u64.to_le_bytes()); // generator version
         }
         if version >= 181 {
@@ -1550,7 +1627,7 @@ mod tests {
             z(&mut b, 2); // moreLightningSeed, noLightningSeed
         }
         // W4-f45 final census: the legacy u32 only 299..312 read
-        // (`LoadWorldFlags:2512-2515`, the reader's `(299..313)` skip). The
+        // (`LoadWorldFlags:2540-2543`, the reader's `(299..313)` skip). The
         // table must carry it or a v299..312 synthetic file mis-aligns at the
         // manifest string (the reader would eat the manifest + 3 section bytes
         // as the u32).
@@ -1868,7 +1945,7 @@ mod tests {
     #[test]
     fn rejects_old_versions_and_broken_reads() {
         // Version below 88 is a hard bail (the C# Version2 dispatch is `> 87`,
-        // `WorldFile.cs:712`; the old-loader range 1..87 is unported). v87 is
+        // `WorldFile.cs:721`; the old-loader range 1..87 is unported). v87 is
         // the boundary case the old `< 87` guard let through (W4-f45 final).
         let mut data = fixture();
         data[0..4].copy_from_slice(&87i32.to_le_bytes());
@@ -1971,18 +2048,41 @@ mod tests {
     }
 
     #[test]
-    fn test_DW_1_3_walks_a_legacy_six_pointer_table() {
-        // A v200 file with six pointers: sections 0..5 exist, pointers 6..10
-        // are absent (and the ≥268 shimmer block is not written) — the walk
-        // takes only the pointers the table has.
-        let data = synthetic_file(200, &[2, 144], 160, 6);
-        let world = parse(&data).expect("legacy table loads");
+    fn test_DW_1_3_walks_a_v200_pointer_table() {
+        // A v200 file carries the nine pointers its gates dereference: the
+        // town-room section is `>= 189` (`WorldFile.cs:1849-1855`), so sections
+        // 0..8 exist and the footer sits right behind them.
+        let data = synthetic_file(200, &[2, 144], 160, 9);
+        let world = parse(&data).expect("the v200 table loads");
         assert_eq!(world.name, "TileFixture");
         assert_eq!((world.width, world.height), (8, 6));
         assert_eq!(at(&world, 0, 2).kind, 2);
     }
 
+    #[test]
+    fn test_DW_1_3_rejects_a_v200_table_short_of_its_gated_pointers() {
+        // `LoadWorld_Version2:1849-1855` dereferences `positions[8]` at v200, so
+        // a six-pointer table is an IndexOutOfRangeException in C# (caught at
+        // `:789` into a failed load) — never a lenient walk of the pointers the
+        // table happens to have.
+        let data = synthetic_file(200, &[2, 144], 160, 6);
+        assert!(parse(&data).is_err());
+    }
+
     // --- DW-1.4: the save framing -------------------------------------------
+
+    /// `Main.tileFrameImportant` as the C# `SaveFileFormatHeader:1201-1217`
+    /// packs it (LSB-first, one bit per kind): a literal oracle derived from the
+    /// C# table, so a regressed `frame_important` table cannot pass by feeding
+    /// both the writer and its expectation.
+    const CSHARP_IMPORTANCE_BITMAP: [u8; 95] = [
+        56, 252, 63, 189, 30, 4, 134, 32, 128, 231, 254, 255, 255, 71, 6, 96,
+        243, 239, 33, 0, 32, 120, 4, 15, 0, 130, 150, 31, 152, 250, 255, 64,
+        0, 224, 248, 239, 255, 255, 127, 244, 25, 192, 14, 32, 220, 31, 240, 23,
+        252, 15, 96, 124, 152, 59, 248, 63, 240, 227, 255, 24, 241, 111, 10, 230,
+        192, 255, 62, 196, 251, 223, 177, 63, 248, 255, 255, 255, 255, 251, 225, 165,
+        253, 127, 151, 3, 0, 0, 224, 253, 239, 31, 123, 32, 0, 128, 3,
+    ];
 
     #[test]
     fn test_DW_1_4_the_prologue_and_pointers_are_hand_computed() {
@@ -2022,13 +2122,11 @@ mod tests {
         // `SaveFileFormatHeader` writes its fixed array), so this is the same
         // bitmap a real save has.
         assert_eq!(&buf[70..72], &754u16.to_le_bytes());
-        let mut want_bitmap = [0u8; 95];
-        for kind in 0..754u16 {
-            if crate::tileobject::frame_important(kind) {
-                want_bitmap[kind as usize / 8] |= 1 << (kind as usize % 8);
-            }
-        }
-        assert_eq!(&buf[72..167], &want_bitmap, "importance bitmap");
+        assert_eq!(
+            &buf[72..167],
+            &CSHARP_IMPORTANCE_BITMAP,
+            "importance bitmap (C# Main.tileFrameImportant)"
+        );
         // The world head: name, the seed text "0", the generator version, the
         // zero GUID, world id 0, the derived bounds and the dims.
         assert_eq!(&buf[167..168], &[11], "name length");
@@ -2217,14 +2315,22 @@ mod tests {
     // --- the Phase 1 review's carried probes ---------------------------------
 
     #[test]
-    fn load_sections_walks_a_legacy_six_pointer_table() {
-        // The walk takes only the pointers the table has
-        // (`def.pointer >= table.pointers.len()` → skip); the review verified
-        // this by a throwaway probe, and it now has a committed home.
-        let data = synthetic_file(200, &[2, 144], 160, 6);
+    fn load_sections_walks_a_v200_pointer_table() {
+        // A v>189 table must carry pointer 8 (the town rooms); the walk reads
+        // the five gated payload sections and stops at the footer.
+        let data = synthetic_file(200, &[2, 144], 160, 9);
         let table = SectionTable::open(&data).expect("opens");
-        let sections = load_sections(&table).expect("a legacy table walks");
+        let sections = load_sections(&table).expect("a v200 table walks");
         assert_eq!(sections, SectionData::default());
+    }
+
+    #[test]
+    fn load_sections_rejects_a_table_short_of_a_gated_pointer() {
+        // `LoadWorld_Version2:1822-1848` dereferences positions[6]/[7] at v150;
+        // a six-pointer table cannot be read by the C#, so it is an error here.
+        let data = synthetic_file(150, &[2, 144], 160, 6);
+        let table = SectionTable::open(&data).expect("opens");
+        assert!(load_sections(&table).is_err());
     }
 
     #[test]
@@ -2267,7 +2373,7 @@ mod tests {
         }
         let buf = to_bytes(&world, &SectionData::default(), 1).expect("writes");
 
-        // `SaveFileFormatHeader:1174-1178`: i32 326, the 20-byte metadata,
+        // `SaveFileFormatHeader:1189-1193`: i32 326, the 20-byte metadata,
         // `i16 11` and the 44 pointer placeholder bytes — 70 bytes of prologue.
         assert_eq!(&buf[0..4], &VER.to_le_bytes());
         assert_eq!(
@@ -2308,13 +2414,11 @@ mod tests {
         let world = World::new("H".into(), 8, 6);
         let buf = to_bytes(&world, &SectionData::default(), 1).expect("writes");
         assert_eq!(&buf[70..72], &754u16.to_le_bytes());
-        let mut want = [0u8; 95];
-        for kind in 0..754u16 {
-            if crate::tileobject::frame_important(kind) {
-                want[kind as usize / 8] |= 1 << (kind as usize % 8);
-            }
-        }
-        assert_eq!(&buf[72..167], &want);
+        assert_eq!(
+            &buf[72..167],
+            &CSHARP_IMPORTANCE_BITMAP,
+            "the compiled table matches the C# literal"
+        );
     }
 
     // --- DW-2.2: the header + flags round-trip ------------------------------
@@ -2397,7 +2501,7 @@ mod tests {
         world.moondial_cooldown = 2;
         world.fast_forward_to_dawn = true;
         world.fast_forward_to_dusk = true;
-        world.unlocked_slime_rainbow_spawn = true;
+        world.unlocked_slime_rainbow_spawn = false;
         // S1-J-3b: the creation clock and a non-default tier sweep.
         world.creation_time = 5250991586427387904i64;
         world.last_played = 5250991586427387905i64;
@@ -2423,14 +2527,18 @@ mod tests {
         world.downed_moon_lord = true;
         world.downed_empress_of_light = true; // W4-d125
         world.downed_queen_slime = true;
+        // W4-f45: the four tower downeds and the four actives ride the
+        // round-trip in an ALTERNATING pattern. A run of identical values
+        // cannot see an adjacent-byte swap inside it, so each pair is
+        // (true, false, true, false) — the values themselves pin the offsets.
         world.downed_tower_solar = true;
-        world.downed_tower_vortex = true;
+        world.downed_tower_vortex = false;
         world.downed_tower_nebula = true;
-        world.downed_tower_stardust = true;
+        world.downed_tower_stardust = false;
         world.tower_active_solar = true;
-        world.tower_active_vortex = true;
+        world.tower_active_vortex = false;
         world.tower_active_nebula = true;
-        world.tower_active_stardust = true;
+        world.tower_active_stardust = false;
         world.lunar_apocalypse_is_up = true;
         world.unlocked_party_girl = true;
         world.unlocked_princess = true;
@@ -2456,14 +2564,16 @@ mod tests {
         world.dd2_downed_t2 = false;
         world.dd2_downed_t3 = true;
         // W4-g15 lane 5: the copper slime unlock (`WorldFile.cs:1415`, v261)
-        // rides the round-trip at a non-default value too.
-        world.unlocked_slime_old_spawn = true;
+        // rides the round-trip too, in the alternating run below.
+        world.unlocked_slime_old_spawn = false;
         // W4-f43b: the six-flag slime widening (WorldFile.cs:1398 + :1409-
-        // 1415, v250/v261) — the rainbow/red pair ride above (S1-P-i35).
+        // 1415, v250/v261) — green/old/purple/rainbow/red/yellow/copper ride
+        // the round-trip as an ALTERNATING run (1,0,1,0,1,0,1): a run of
+        // identical bytes cannot see an adjacent swap inside it.
         world.unlocked_slime_blue_spawn = true;
         world.unlocked_slime_green_spawn = true;
         world.unlocked_slime_purple_spawn = true;
-        world.unlocked_slime_yellow_spawn = true;
+        world.unlocked_slime_yellow_spawn = false;
         world.unlocked_slime_copper_spawn = true;
         // W4-f39: the five seasonal moon-boss downeds + the force-today pair
         // round-trip at non-default values.
@@ -2490,16 +2600,29 @@ mod tests {
         world.forest_bg_styles = [1, 11, 12, 13];
         world.underworld_bg_style = 2;
         // W4-f45: the eight secret-seed bytes round-trip through micro_seeds.
+        // ALTERNATING set/unset: a run of eight identical `true` bytes cannot
+        // detect an adjacent-seed swap, so the pattern itself pins the order.
         world.micro_seeds = crate::seeds::MicroSeedFlags::from_sum(
             crate::seeds::MicroSeedFlags::ENDLESS_HALLOWEEN
-                | crate::seeds::MicroSeedFlags::ENDLESS_CHRISTMAS
                 | crate::seeds::MicroSeedFlags::VAMPIRISM
-                | crate::seeds::MicroSeedFlags::WORLD_IS_INFECTED
                 | crate::seeds::MicroSeedFlags::TEAM_BASED_SPAWNS
-                | crate::seeds::MicroSeedFlags::DUAL_DUNGEONS
-                | crate::seeds::MicroSeedFlags::MORE_LIGHTNING
-                | crate::seeds::MicroSeedFlags::NO_LIGHTNING,
+                | crate::seeds::MicroSeedFlags::MORE_LIGHTNING,
         );
+        // The nine world-flavour seeds (`SaveWorldFlags:1240-1249`) ride the
+        // same alternating pattern (drunk/get-good/tenth/dont-starve/bees/
+        // remix/no-traps/zenith/skyblock = 1,0,1,0,1,0,1,0,1). REMIX stays
+        // clear so the pre-267 drunk+remix zenith inference
+        // (`LoadWorldFlags:2020`) cannot fire.
+        world.seeds = crate::seeds::SeedFlags::none();
+        for flag in [
+            crate::seeds::SeedFlags::DRUNK,
+            crate::seeds::SeedFlags::TENTH_ANNIVERSARY,
+            crate::seeds::SeedFlags::NOT_THE_BEES,
+            crate::seeds::SeedFlags::NO_TRAPS,
+            crate::seeds::SeedFlags::SKYBLOCK,
+        ] {
+            world.seeds.insert(flag);
+        }
         // W4-f45 Ph3: the event snapshots + flavour, each non-default.
         world.cultist_delay = 4321;
         world.party_manual = true;
@@ -2523,6 +2646,12 @@ mod tests {
         // here (its variable-length round-trip has its own witness below).
         world.banner_kill_counts[1] = 50;
         world.banner_kill_counts[69] = 7;
+        // D5-4/W4-c44: the claimable array and the 13-entry tree-top variations
+        // need non-zero witnesses too (they used to stay all-zero, so a broken
+        // writer for either slot passed the round-trip).
+        world.banner_claimable[1] = 3;
+        world.banner_claimable[69] = 2;
+        world.tree_tops = std::array::from_fn(|i| i as u8 + 1);
         world.unlocked_slime_blue_spawn = true;
         world.unlocked_merchant_spawn = true;
         world.unlocked_demolitionist_spawn = true;
@@ -2540,11 +2669,11 @@ mod tests {
         world.combat_book_volume_two_was_used = true;
         world.peddlers_satchel_was_used = true;
         // W4-f45: the five remaining slime-colour unlocks (the town-slime kinds
-        // are unported; the latches round-trip).
+        // are unported; the latches round-trip) — the alternating run above.
         world.unlocked_slime_green_spawn = true;
-        world.unlocked_slime_old_spawn = true;
+        world.unlocked_slime_old_spawn = false;
         world.unlocked_slime_purple_spawn = true;
-        world.unlocked_slime_yellow_spawn = true;
+        world.unlocked_slime_yellow_spawn = false;
         world.unlocked_slime_copper_spawn = true;
         // W4-g89e: the vol-two book flag (WorldFile.cs:1407, v259) rides
         // the round-trip at a non-default value too.
@@ -2880,11 +3009,29 @@ mod tests {
             "{context}: desertBG"
         );
         assert_eq!(got.ocean_bg_style, want.ocean_bg_style, "{context}: oceanBG");
-        // W4-f45: the eight secret-seed bytes (the micro_seeds mirrors).
-        assert_eq!(
-            got.micro_seeds.sum(), want.micro_seeds.sum(),
-            "{context}: the secret-seed bytes"
-        );
+        // W4-f45: the eight secret-seed bytes (the micro_seeds mirrors) — each
+        // bit asserted on its own: `.sum()` cannot tell an adjacent-seed swap
+        // from the correct order.
+        use crate::seeds::MicroSeedFlags as MS;
+        for (name, flag) in [
+            ("ENDLESS_HALLOWEEN", MS::ENDLESS_HALLOWEEN),
+            ("ENDLESS_CHRISTMAS", MS::ENDLESS_CHRISTMAS),
+            ("VAMPIRISM", MS::VAMPIRISM),
+            ("WORLD_IS_INFECTED", MS::WORLD_IS_INFECTED),
+            ("TEAM_BASED_SPAWNS", MS::TEAM_BASED_SPAWNS),
+            ("DUAL_DUNGEONS", MS::DUAL_DUNGEONS),
+            ("MORE_LIGHTNING", MS::MORE_LIGHTNING),
+            ("NO_LIGHTNING", MS::NO_LIGHTNING),
+        ] {
+            assert_eq!(
+                got.micro_seeds.contains(flag),
+                want.micro_seeds.contains(flag),
+                "{context}: the {name} secret-seed byte"
+            );
+        }
+        // The nine world-flavour seeds (`SaveWorldFlags:1240-1249`): the
+        // bitmask itself, so the byte order inside the run is pinned.
+        assert_eq!(got.seeds, want.seeds, "{context}: the nine world seeds");
         // W4-f45 Ph3: the event snapshots + flavour.
         assert_eq!(got.cultist_delay, want.cultist_delay, "{context}: cultistDelay");
         assert_eq!(got.party_manual, want.party_manual, "{context}: partyManual");
@@ -2934,6 +3081,11 @@ mod tests {
             got.banner_kill_counts, want.banner_kill_counts,
             "{context}: bannerKillCounts"
         );
+        assert_eq!(
+            got.banner_claimable, want.banner_claimable,
+            "{context}: bannerClaimable"
+        );
+        assert_eq!(got.tree_tops, want.tree_tops, "{context}: treeTops");
         assert_eq!(
             got.angler_who_finished_today, want.angler_who_finished_today,
             "{context}: anglerWhoFinishedToday"
@@ -3048,7 +3200,22 @@ mod tests {
         let mut b = Vec::new();
         let z = |b: &mut Vec<u8>, n: usize| b.resize(b.len() + n, 0);
         b.extend_from_slice(&(world.game_mode).to_le_bytes()); // GameMode (W4-f45)
-        z(&mut b, 9); // the nine world-flavour bools — unowned
+        // The nine world-flavour seeds (`SaveWorldFlags:1240-1249`,
+        // `WorldFile.cs:2012-2051` read gates) in C# order — `World.seeds`
+        // owns them (M5-SEED), so the table must carry the world's values.
+        for flag in [
+            crate::seeds::SeedFlags::DRUNK,
+            crate::seeds::SeedFlags::FOR_THE_WORTHY,
+            crate::seeds::SeedFlags::TENTH_ANNIVERSARY,
+            crate::seeds::SeedFlags::DONT_STARVE,
+            crate::seeds::SeedFlags::NOT_THE_BEES,
+            crate::seeds::SeedFlags::REMIX,
+            crate::seeds::SeedFlags::NO_TRAPS,
+            crate::seeds::SeedFlags::ZENITH,
+            crate::seeds::SeedFlags::SKYBLOCK,
+        ] {
+            b.push(u8::from(world.seeds.contains(flag)));
+        }
         b.extend_from_slice(&(world.creation_time as u64).to_le_bytes());
         b.extend_from_slice(&(world.last_played as u64).to_le_bytes());
         b.push(world.moon_type);
@@ -3084,7 +3251,7 @@ mod tests {
         // offset (the running sum of the field widths in `flags_tail`).
         // savedWizard/savedMech sit in the 7-byte savedGoblin..downedPirates
         // run that starts at 22 (2+8+1+11): goblin@22, wizard@23, mech@24.
-        tail[23] = u8::from(world.saved_wizard); // savedWizard (`:1294`)
+        tail[23] = u8::from(world.saved_wizard); // savedWizard (`:1311`)
         tail[24] = u8::from(world.saved_mech); // savedMech (`:1295`)
         // The OLDER owned flags the writer also emits (DW-2.2's set) — the
         // table must carry the world's values for every owned field, not
@@ -3169,6 +3336,13 @@ mod tests {
             let at = 128 + 4 * i;
             tail[at..at + 4].copy_from_slice(&kills.to_le_bytes());
         }
+        // W4-c44/D5-4: the claimable array (the i16 count at 1300, then 293 u16
+        // at 1302..1888) and the tree-top variations (the count at 1947 + d,
+        // then the 13 i32 at 1951 + d..2003 + d) carry the world's values.
+        for (i, &claimable) in world.banner_claimable.iter().enumerate().take(293) {
+            let at = 1302 + 2 * i;
+            tail[at..at + 2].copy_from_slice(&claimable.to_le_bytes());
+        }
         // The event bosses past the banner arrays (which end at 1888):
         // dawn@1888, fishron@1889, martians@1890, cultist@1891, moonlord@1892.
         tail[1891] = u8::from(world.downed_ancient_cultist); // downedAncientCultist (`:1345`)
@@ -3225,6 +3399,12 @@ mod tests {
         tail[1944 + d] = u8::from(world.lantern_night_genuine);
         tail[1945 + d] = u8::from(world.lantern_night_manual);
         tail[1946 + d] = u8::from(world.lantern_night_next_night_is_genuine);
+        // W4-c44/D5-4: the 13 tree-top `_variations` i32s at 1951 + d
+        // (`TreeTopsInfo.Save:47-52`, right after the i32 count at 1947 + d).
+        for (i, &variation) in world.tree_tops.iter().enumerate() {
+            let at = 1951 + d + 4 * i;
+            tail[at..at + 4].copy_from_slice(&i32::from(variation).to_le_bytes());
+        }
         // The pre-hardmode quartet at 2005 + d (`SaveWorldFlags:1388-1391`).
         let mut at = 2005 + d;
         for v in [
@@ -3385,8 +3565,10 @@ mod tests {
     fn test_DW_2_2_the_old_version_gates_walk_the_flags_block() {
         // A v100 file (< 112: no GameMode byte, < 141: no creation time, < 95:
         // the block stops after the wind target) still parses, and the owned
-        // fields land. Six pointers, the shape that build's `SaveWorld_Version2`
-        // actually wrote: sections 0..5 (header, tiles, chests, signs, NPCs —
+        // fields land. Six pointers — a port-side synthetic shortened table
+        // (C# `SaveFileFormatHeader:1190` always writes 11); at v100 every gate
+        // past `positions[5]` is false, so the walk never dereferences the
+        // missing tail. sections 0..5 (header, tiles, chests, signs, NPCs —
         // the NPC list just its terminator, `SaveNPCs`'s shimmer block and the
         // tower list are `>= 268`/`>= 140`) and the footer right behind, so
         // `load_sections` walks the three gated sections it may and stops.
@@ -3594,7 +3776,7 @@ mod tests {
         sections::tiles::write(&mut w, &world);
         // Four standalone records: b = 0x22 (active + the 16-bit-kind bit,
         // because 423 > 255), the kind in two bytes, the frames — and no RLE
-        // count, because 423 is not batchable (`TileID.cs:484`).
+        // count, because 423 is not batchable (`TileID.cs:155`).
         let mut want = Vec::new();
         for y in 0..4i16 {
             let kind_bytes = [423u16 as u8, (423u16 >> 8) as u8];
@@ -3690,7 +3872,7 @@ mod tests {
     #[test]
     fn test_DW_2_4_the_batching_set_is_pinned_to_the_csharp_default() {
         use crate::tiledata::SET_ALLOWS_SAVE_COMPRESSION_BATCHING;
-        // `TileID.cs:484`: `CreateBoolSet(true, 520, 423, 723, 724)` — the
+        // `TileID.cs:155`: `CreateBoolSet(true, 520, 423, 723, 724)` — the
         // default is true and the four listed kinds are the exceptions.
         for kind in [423u16, 520, 723, 724] {
             assert!(
@@ -3756,20 +3938,29 @@ mod tests {
     #[test]
     fn test_DW_2_5_every_writer_block_carries_its_citation() {
         let flags = include_str!("sections/flags.rs");
-        assert!(flags.contains("WorldFile.cs:1238"), "flags write anchor");
-        assert!(flags.contains("WorldFile.cs:1981"), "flags read anchor");
+        assert!(flags.contains("WorldFile.cs:1255"), "flags write anchor");
+        assert!(flags.contains("WorldFile.cs:2007"), "flags read anchor");
         assert!(
-            flags.contains("WorldFile.cs:1040"),
+            flags.contains("WorldFile.cs:1056"),
             "the SetTempToOngoing snapshot rule reference"
         );
         let header = include_str!("sections/header.rs");
-        assert!(header.contains("WorldFile.cs:1181"), "bitmap anchor");
-        assert!(header.contains("WorldFile.cs:1221"), "world head anchor");
+        assert!(
+            header.contains("SaveFileFormatHeader:1187-1223"),
+            "bitmap anchor (the loop at 1201-1217)"
+        );
+        assert!(
+            header.contains("SaveWorldHeader:1238-1253"),
+            "world head anchor"
+        );
         let tiles = include_str!("sections/tiles.rs");
-        assert!(tiles.contains("WorldFile.cs:1432"), "tiles write anchor");
-        assert!(tiles.contains("WorldFile.cs:2519"), "the reader's anchor");
+        assert!(tiles.contains("WorldFile.cs:1450"), "tiles write anchor");
+        assert!(tiles.contains("WorldFile.cs:2547"), "the reader's anchor");
         assert!(tiles.contains("Tile.cs:155"), "the isTheSameAs anchor");
-        assert!(tiles.contains("TileID.cs:484"), "the batching set anchor");
+        assert!(
+            tiles.contains("TileID.cs:155"),
+            "the batching set anchor"
+        );
     }
 
     // --- S1-J-1: the four wire bits in the `.wld` tile section ---------------
@@ -3778,7 +3969,7 @@ mod tests {
 
     /// The tile section of [`wire_fixture_world`], byte for byte, as produced
     /// by a `dotnet` run of the decompiled `WorldFile.SaveWorldTiles`
-    /// (`WorldFile.cs:1432-1604`) driving the decompiled `Tile` accessors
+    /// (`WorldFile.cs:1450-1630`) driving the decompiled `Tile` accessors
     /// (`Tile.cs:437-452/528-733`). The oracle's source is the decompile
     /// itself — only the three global lookups (`Main.tile`,
     /// `Main.tileFrameImportant`, `TileID.Sets.AllowsSaveCompressionBatching`)
@@ -4093,9 +4284,9 @@ mod tests {
 
     #[test]
     fn wld_roundtrip_metadata() {
-        // `SaveWorldHeader:1221` + `SaveWorldFlags:1238`: every header field the
+        // `SaveWorldHeader:1238` + `SaveWorldFlags:1255`: every header field the
         // port owns, and the footer's name (`SaveFooter:1752`). `spawn_y` is
-        // the file's own value since S1-J-3b (`LoadWorldFlags:2069`).
+        // the file's own value since S1-J-3b (`LoadWorldFlags:2095`).
         let mut world = World::new("Metadata — ünïcode".into(), 8, 6);
         world.seed = 424242;
         world.generator_version = 140_015_933_8497;
@@ -4454,7 +4645,7 @@ mod tests {
         assert_eq!((w.width, w.height), (40, 30));
         assert_eq!(loaded.version, 326);
         // S1-J-3b: the closed header fields — the pinned creation clock, the
-        // file's spawn row (`LoadWorldFlags:2069`, no derivation) and the
+        // file's spawn row (`LoadWorldFlags:2095`, no derivation) and the
         // seven ore tiers (`:2131-2133`/`:2344-2347`).
         assert_eq!(w.creation_time, 5250991586427387904);
         assert_eq!(w.last_played, 5250991586427387904);
@@ -4905,7 +5096,7 @@ mod tests {
     #[test]
     fn w4_g79_pre_258_illuminant_paint_converts_to_the_glow_coatings() {
         // `WorldFile.cs:2807-2825` via `LoadWorld_LastMinuteFixes`
-        // (`:1854-1860`, `version < 258`): tile paint 31 on an ACTIVE tile
+        // (`:1881-1888`, `version < 258`): tile paint 31 on an ACTIVE tile
         // becomes paint 0 + fullbrightBlock; wall paint 31 becomes 0 +
         // fullbrightWall with NO active gate. Records (the `tile_section`
         // encoding): col 0 = active stone painted 31, wall 5 painted 31
@@ -4929,7 +5120,7 @@ mod tests {
         let t0 = world.tiles[world.index(0, 0)];
         assert_eq!(t0.paint(), 0, "tile.color(0)");
         assert!(t0.fullbright_block(), "tile.fullbrightBlock(true)");
-        // The wall arm runs even when the cell's tile is active (`:2819`
+        // The wall arm runs even when the cell's tile is active (`:2853`
         // has no `tile.active()` conjunct).
         assert_eq!(world.wall_paint(0, 1), 0);
         assert!(world.fullbright_wall(0, 1));
@@ -4944,7 +5135,7 @@ mod tests {
 
     #[test]
     fn w4_g79_the_conversion_keeps_the_other_coating_bits_and_skips_inactive_tiles() {
-        // The direct body (`WorldFile.cs:2811-2823`): the tile arm's
+        // The direct body (`WorldFile.cs:2841-2860`): the tile arm's
         // `tile.active()` gate and the wall arm's bit-preserving writes.
         let mut world = World::new("Illuminant".into(), 4, 4);
         let i = world.index(0, 0);
@@ -5052,7 +5243,7 @@ mod tests {
     fn tail_offset_in_synthetic(data: &[u8], version: i32) -> usize {
         // The pointer table starts after the version i32 (+ the 20-byte
         // FileMetadata from v135) + the i16 section count; pointer 1 is the
-        // second entry (`SaveFileFormatHeader:1174-1180`).
+        // second entry (`SaveFileFormatHeader:1189-1197`).
         let ptr_at = 4 + if version >= 135 { 20 } else { 0 } + 2;
         let ptr1 = i32::from_le_bytes(data[ptr_at + 4..ptr_at + 8].try_into().unwrap()) as usize;
         ptr1 - flags_tail(version).len()
@@ -5099,7 +5290,7 @@ mod tests {
         let patch = |data: &mut Vec<u8>, off: usize, v: u8| data[tail_at + off] = v;
         // W4-g69: WorldGen.crimson at tail 10 (`LoadWorldFlags:2080`).
         patch(&mut data, 10, 1);
-        patch(&mut data, 23, 1); // savedWizard (`:1294`)
+        patch(&mut data, 23, 1); // savedWizard (`:1311`)
         patch(&mut data, 24, 1); // savedMech (`:1295`)
         patch(&mut data, 110, 1); // savedAngler (`:1334`)
         data[tail_at + 111..tail_at + 115].copy_from_slice(&17i32.to_le_bytes()); // anglerQuest (`:1335`)
@@ -5124,7 +5315,7 @@ mod tests {
         assert!(w.saved_wizard, "savedWizard at tail 23");
         assert!(w.saved_mech, "savedMech at tail 24");
         assert!(w.saved_angler, "savedAngler at tail 110");
-        assert_eq!(w.angler_quest, 17, "anglerQuest at tail 111 (i32 -> u8)");
+        assert_eq!(w.angler_quest, 17, "anglerQuest at tail 111 (i32)");
         assert!(w.saved_stylist, "savedStylist at tail 115");
         assert!(w.saved_tax_collector, "savedTaxCollector at tail 116");
         assert!(w.saved_golfer, "savedGolfer at tail 117");
@@ -5139,6 +5330,12 @@ mod tests {
         assert!(w.downed_queen_slime, "downedQueenSlime at tail 2025");
         assert!(w.unlocked_party_girl, "unlockedPartyGirlSpawn at tail 2030");
         assert!(w.unlocked_princess, "unlockedPrincessSpawn at tail 2035");
+        // a15-tw03-3: the C# field is a plain `int` (`WorldFile.cs:2192`), so
+        // a value above 255 must survive; the old `u8` reader truncated it.
+        let mut wide = data.clone();
+        wide[tail_at + 111..tail_at + 115].copy_from_slice(&300i32.to_le_bytes());
+        let ww = parse(&wide).expect("the 300 patch parses");
+        assert_eq!(ww.angler_quest, 300, "anglerQuest crosses the u8 boundary");
         // The writer's own block carries the same values at the same offsets
         // (`expected_flags_block` is the independent table): the owned-world
         // sweep round-trips through the whole block, not just the fields.
@@ -5158,27 +5355,30 @@ mod tests {
 
     #[test]
     fn w4_d124_the_dd2_tier_flags_land_at_their_csharp_byte_offsets() {
-        // `DD2Event.Load` (`DD2Event.cs:158-170`): savedBartender first
-        // (`:166`, unowned — the port skips it), then DownedInvasionT1/T2/T3
-        // (`:167-169`). The reader must land each tier byte in its World
+        // `DD2Event.Load` (`DD2Event.cs:159-171`): savedBartender first
+        // (`:167`, owned — `world.saved_bartender`, `flags.rs:668`), then
+        // DownedInvasionT1/T2/T3 (`:168-170`). The reader must land each tier
+        // byte in its World
         // field at tail 1931/1932/1933 — the writer's offsets pinned by
         // `expected_flags_block` (the owned-world sweep above).
         let mut data = fixture();
         let tail_at = tail_offset_in_synthetic(&data, VER);
-        data[tail_at + 1931] = 1; // DownedInvasionT1 (`:167`)
-        data[tail_at + 1933] = 1; // DownedInvasionT3 (`:169`)
+        data[tail_at + 1931] = 1; // DownedInvasionT1 (`:168`)
+        data[tail_at + 1933] = 1; // DownedInvasionT3 (`:170`)
         let w = parse(&data).expect("the DD2 fixture parses");
         assert!(w.dd2_downed_t1, "DownedInvasionT1 at tail 1931");
         assert!(!w.dd2_downed_t2, "T2 untouched at tail 1932");
         assert!(w.dd2_downed_t3, "DownedInvasionT3 at tail 1933");
-        // The savedBartender byte at 1930 is consumed, not stored.
-        data[tail_at + 1930] = 1; // savedBartender (`:166`, unowned)
+        // The savedBartender byte at 1930 is stored into `world.saved_bartender`.
+        data[tail_at + 1930] = 1; // savedBartender (`:167`, stored, `flags.rs:668`)
         let w = parse(&data).expect("the bartender byte parses");
         assert!(w.dd2_downed_t1 && w.dd2_downed_t3, "the skip keeps alignment");
         // The minimum gate version: at v178 the DD2 quartet ENDS the tail
         // (`flags_tail`'s >194+ gates are all absent) — the reader's last
-        // four bytes are savedBartender + the three tiers.
-        let mut data = synthetic_file(178, &[2, 144], 160, 6);
+        // four bytes are savedBartender + the three tiers. v178 carries the
+        // eight pointers its gates dereference (tile entities `>= 116`, the
+        // pressure plates `>= 170`; `WorldFile.cs:1822-1848`).
+        let mut data = synthetic_file(178, &[2, 144], 160, 8);
         let tail_at = tail_offset_in_synthetic(&data, 178);
         let end = tail_at + flags_tail(178).len();
         data[end - 3] = 1; // DownedInvasionT1
@@ -5189,7 +5389,11 @@ mod tests {
         assert!(w.dd2_downed_t3, "the v178 gate reads T3");
         // Below 178 nothing is read (`DD2Event.cs:160-165` clears the tiers
         // via `ResetProgressEntirely`; the World defaults are already false).
-        let w = parse(&synthetic_file(177, &[2, 144], 160, 6)).expect("v177 loads");
+        // v177 carries the EIGHT pointers its gates dereference: tile
+        // entities `>= 116` (`positions[6]`) and the weighted pressure plates
+        // `>= 170` (`positions[7]`, `WorldFile.cs:1841-1848`) — a seven-entry
+        // table would throw IndexOutOfRange in the C# just like here.
+        let w = parse(&synthetic_file(177, &[2, 144], 160, 8)).expect("v177 loads");
         assert!(
             !w.dd2_downed_t1 && !w.dd2_downed_t2 && !w.dd2_downed_t3,
             "below 178 the tiers stay at their fresh-world defaults"
@@ -5388,9 +5592,11 @@ mod tests {
         assert!(w.unlocked_slime_green_spawn, "green reads from 261 (W4-f43b)");
         assert!(w.unlocked_slime_copper_spawn, "copper reads from 261 (W4-f43b)");
         assert!(!w.unlocked_slime_old_spawn, "the untouched bytes stay 0");
-        let w = parse(&synthetic_file(249, &[2, 144], 160, 10)).expect("v249 loads");
+        // v249/v250 carry all eleven pointers (the creative-powers section is
+        // `>= 220`, `WorldFile.cs:1869-1876`).
+        let w = parse(&synthetic_file(249, &[2, 144], 160, 11)).expect("v249 loads");
         assert!(!w.unlocked_slime_blue_spawn, "below 250: blue stays false");
-        let mut data = synthetic_file(250, &[2, 144], 160, 10);
+        let mut data = synthetic_file(250, &[2, 144], 160, 11);
         let tail_at = tail_offset_in_synthetic(&data, 250);
         data[tail_at + flags_tail(250).len() - 1] = 1; // unlockedSlimeBlueSpawn
         let w = parse(&data).expect("v250 loads");
@@ -5413,20 +5619,21 @@ mod tests {
         let d = 4 * world.party_celebrants.len();
         // Every field below sits past the party block, so add the `d` shift.
         assert_eq!(buf[tail_at + 1939 + d], 1, "combatBookWasUsed at tail 1939+d");
-        assert_eq!(buf[tail_at + 2042 + d], 1, "unlockedSlimeRedSpawn at tail 2042+d");
-        // W4-g15 lane 5: the copper byte at tail 2044 (yellow@2043 stays 0).
-        assert_eq!(buf[tail_at + 2039 + d], 1, "unlockedSlimeOldSpawn at tail 2039+d");
         assert_eq!(buf[tail_at + 2036 + d], 1, "combatBookVolumeTwoWasUsed at tail 2036+d");
         assert_eq!(buf[tail_at + 2037 + d], 1, "peddlersSatchelWasUsed at tail 2037+d");
         assert_eq!(buf[tail_at + 2021 + d], 1, "boughtCat at tail 2021+d");
         assert_eq!(buf[tail_at + 2022 + d], 1, "boughtDog at tail 2022+d");
         assert_eq!(buf[tail_at + 2023 + d], 1, "boughtBunny at tail 2023+d");
-        // W4-f43b: the six slime bytes at their pinned offsets.
+        // W4-f43b: the seven slime bytes at their pinned offsets. The owned
+        // world's run alternates (green/old/purple/rainbow/red/yellow/copper =
+        // 1,0,1,0,1,0,1), so the whole run is asserted — an adjacent swap
+        // inside it cannot pass.
         assert_eq!(buf[tail_at + 2027 + d], 1, "unlockedSlimeBlueSpawn at tail 2027+d");
-        assert_eq!(buf[tail_at + 2038 + d], 1, "unlockedSlimeGreenSpawn at tail 2038+d");
-        assert_eq!(buf[tail_at + 2040 + d], 1, "unlockedSlimePurpleSpawn at tail 2040+d");
-        assert_eq!(buf[tail_at + 2043 + d], 1, "unlockedSlimeYellowSpawn at tail 2043+d");
-        assert_eq!(buf[tail_at + 2044 + d], 1, "unlockedSlimeCopperSpawn at tail 2044+d");
+        assert_eq!(
+            &buf[tail_at + 2038 + d..tail_at + 2045 + d],
+            &[1u8, 0, 1, 0, 1, 0, 1][..],
+            "unlockedSlimeGreen..Copper at tail 2038..2044+d"
+        );
     }
 
     /// W4-f45 — the downed-flag census lands at its C# byte offsets and
@@ -5472,9 +5679,11 @@ mod tests {
             assert_eq!(buf[tail_at + off], 1, "seasonal boss at tail {off}");
         }
         assert_eq!(buf[tail_at + 2024 + d], 1, "downedEmpressOfLight at tail 2024+d");
-        // v130: the seasonal block does not exist yet (the fishron..moonlord
-        // quartet ends the v130 tail after the dawn byte) — all five stay
-        // false. downedClown is ungated and reads on every version.
+        // v130: the seasonal block does not exist yet — at v130 `LoadWorldFlags`
+        // returns right after the dawn byte (`if (version < 131) return;`,
+        // WorldFile.cs:2235-2237); the downedFishron..downedChristmasTree block
+        // starts only at >= 131 (:2239). All five stay false. downedClown is
+        // ungated and reads on every version.
         let mut data = synthetic_file(130, &[2, 144], 160, 7);
         let tail_at = tail_offset_in_synthetic(&data, 130);
         data[tail_at + 26] = 1; // downedClown — ungated
@@ -5539,7 +5748,14 @@ mod tests {
             // Bases at/after 2061 follow the inserted spawn list, so they shift
             // by `d + s`; the earlier seed bytes only by `d`.
             let shift = d + if off >= 2061 { s } else { 0 };
-            assert_eq!(buf[tail_at + off + shift], 1, "seed byte at tail {off}");
+            // The owned world carries only four of the eight seeds (the
+            // alternating pattern that pins adjacent offsets), so the byte is
+            // the independent table's value, not a blanket 1.
+            assert_eq!(
+                buf[tail_at + off + shift],
+                block[prefix_len + off + shift],
+                "seed byte at tail {off}"
+            );
         }
         // v286: none of the eight exists yet — the moondial pair ends the tail.
         let w = parse(&synthetic_file(286, &[2, 144], 160, 11)).expect("v286 loads");
@@ -6224,12 +6440,19 @@ mod tests {
         let tail_at = flags_at + prefix_len;
         let d = 4 * world.party_celebrants.len();
         for off in [2038, 2039, 2040, 2043, 2044] {
-            assert_eq!(buf[tail_at + off + d], 1, "slime unlock at tail {off}+d");
+            // The owned world's slime latches alternate (green/purple/copper
+            // set, old/yellow clear — the pattern that pins adjacent bytes), so
+            // the byte is the independent table's value, not a blanket 1.
+            assert_eq!(
+                buf[tail_at + off + d],
+                block[prefix_len + off + d],
+                "slime unlock at tail {off}+d"
+            );
         }
         assert_eq!(&buf[flags_at..ptr1], &block[..], "the owned block matches the table");
     }
 
-    /// W4-f45 FINAL — the later-version reject (`WorldFile.cs:712`
+    /// W4-f45 FINAL — the later-version reject (`WorldFile.cs:721`
     /// `num2 > 326 -> StatusID.LaterVersion`, the `GetAllMetadata:197` guard):
     /// a v327 file is rejected outright, not walked as a v326 shape. Written,
     /// NOT run (code-only mode).
@@ -6243,7 +6466,7 @@ mod tests {
         assert!(parse(&data).is_ok(), "v326 loads");
     }
 
-    /// W4-f45 FINAL — the legacy u32 window (`LoadWorldFlags:2512-2515`): the
+    /// W4-f45 FINAL — the legacy u32 window (`LoadWorldFlags:2540-2543`): the
     /// 299..312 files carry a u32 between the last seed byte and the manifest
     /// string; 313+ dropped it. The `flags_tail` table now carries the window
     /// (the Ph2 v304 witness's offset was re-pinned with it). Written, NOT run.
@@ -6270,12 +6493,12 @@ mod tests {
         assert!(!w.micro_seeds.contains(MS::MORE_LIGHTNING), "below 323");
     }
 
-    /// W4-f45 FINAL — `FixEndlessRainWorlds` (`WorldFile.cs:3284-3298`, called
-    /// at `LoadWorldFlags:2130`): a v<=317 file whose saved rain ran a year
+    /// W4-f45 FINAL — `FixEndlessRainWorlds` (`WorldFile.cs:3332-3340`, called
+    /// at `LoadWorldFlags:2156`): a v<=317 file whose saved rain ran a year
     /// (5184000 ticks) gets its rain triple cleared UNLESS the seed text
     /// carries the rainsForAYear secret ("bring a towel" — the community
     /// plaintext, verified against the registered code
-    /// `xYBNU5Soje9VhQHNQXETDKbwlc+7XZau`, `WorldGen.cs:3032`, through the
+    /// `xYBNU5Soje9VhQHNQXETDKbwlc+7XZau`, `WorldGen.cs:349`, through the
     /// game's own BCrypt walk). Written, NOT run (code-only mode).
     #[test]
     fn w4_f45_final_fix_endless_rain_worlds_clears_the_year_long_bug_rain() {
@@ -6421,5 +6644,238 @@ mod tests {
         let f = section_bodies(PARITY_REAL_WLD);
         let r = section_bodies(&rewritten);
         assert_eq!(f[2], r[2], "the tile section must re-write byte-identical to the C#");
+    }
+
+    // --- a15-wld03-7: witnesses for the post-load fix block ------------------
+    // (`WorldFile.cs:1084-1165` + `WorldGen.cs:53096-53181`, `:64514-64548`).
+    // The block mutates every loaded world but produced no byte stream of its
+    // own, so the golden fixtures could not see it before these tests.
+
+    /// `WorldFile.ConvertOldTileEntities` (`WorldFile.cs:1084-1165`): a legacy
+    /// 2x3 mannequin (128) becomes the framed 470 tile plus a DisplayDoll
+    /// entity, and a 3x3 rack (334) becomes 471 plus a WeaponsRack carrying the
+    /// legacy item's type/prefix (`:1143-1162`).
+    #[test]
+    fn a15_wld03_7_convert_old_tile_entities_rewrites_mannequins_and_racks() {
+        use crate::tile_entities::{TeData, TeKind};
+        let mut world = World::new("OldTiles".into(), 30, 30);
+        for k in 0..2 {
+            for l in 0..3 {
+                let i = world.index(10 + k, 10 + l);
+                world.tiles[i] = tile(128, 0, 0);
+            }
+        }
+        // The legacy rack stores its 3x3 at 18-px frames, so only the
+        // top-left cell satisfies the C# anchor test (`frameY == 0 &&
+        // frameX % 54 == 0`, `WorldFile.cs:1097`). An all-zero grid would
+        // make all nine cells anchors, and the C# rewrites the whole 3x3 for
+        // EVERY anchor (there is no de-dup between the scan and the rewrite),
+        // so the later anchors would overwrite the grid back to zeros.
+        for m in 0..3 {
+            for n in 0..3 {
+                let i = world.index(20 + m, 20 + n);
+                world.tiles[i] = tile(334, (m as i16) * 18, (n as i16) * 18);
+            }
+        }
+        // `frameX4 = 5200` -> item type 100 (`frameX4 % 5000 - 100`,
+        // `WorldFile.cs:1147-1148`); `frameX5 = 10000` -> prefix 0 (`:1149`,
+        // the `>= 25000` arm absent). 5100 would decode to type 0.
+        let i = world.index(20, 21);
+        world.tiles[i].frame_x = 5200;
+        let i = world.index(21, 21);
+        world.tiles[i].frame_x = 10000;
+
+        convert_old_tile_entities(&mut world);
+
+        for k in 0..2 {
+            for l in 0..3 {
+                let t = world.tiles[world.index(10 + k, 10 + l)];
+                assert_eq!(
+                    (t.kind, t.frame_x, t.frame_y),
+                    (470, 0, 0),
+                    "mannequin cell ({k},{l}): frameY is untouched by the rewrite"
+                );
+            }
+        }
+        let doll = world.tile_entities.get_at(10, 10).expect("doll entity");
+        assert_eq!(doll.kind, TeKind::DisplayDoll);
+        for m in 0..3 {
+            for n in 0..3 {
+                let t = world.tiles[world.index(20 + m, 20 + n)];
+                assert_eq!(
+                    (t.kind, t.frame_x, t.frame_y),
+                    (471, (m as i16) * 18, (n as i16) * 18),
+                    "rack cell ({m},{n})"
+                );
+            }
+        }
+        let rack = world.tile_entities.get_at(20, 20).expect("rack entity");
+        assert_eq!(rack.kind, TeKind::WeaponsRack);
+        assert!(
+            matches!(&rack.data, TeData::Item(Some(i)) if i.kind == 100 && i.prefix == 0),
+            "the legacy rack item is re-created: {:?}",
+            rack.data
+        );
+    }
+
+    /// `TEDisplayDoll.SetInventoryFromMannequin` (`TEDisplayDoll.cs:872-889`)
+    /// through `WorldFile.ConvertOldTileEntities` (`WorldFile.cs:1114-1135`):
+    /// the three legacy `frameX` rows encode `style * 100 + row`, and the slot
+    /// tables (`crate::armor_slots`, generated from `Main.cs:7018-7035`) turn
+    /// them back into the three armour items (`a15-wld02-3`).
+    #[test]
+    fn a15_wld02_3_mannequin_armour_is_restored_from_the_frames() {
+        use crate::tile_entities::{TeData, TeKind};
+        let mut world = World::new("Mannequin".into(), 30, 30);
+        for k in 0..2 {
+            for l in 0..3 {
+                let i = world.index(10 + k, 10 + l);
+                world.tiles[i] = tile(128, 0, 0);
+            }
+        }
+        // The C# reads the LEFT column's three rows before the rewrite
+        // (`WorldFile.cs:1114-1116`); style 1/2/3 are Copper Helmet (89),
+        // Iron Chainmail (81) and Silver Greaves (78) — the item ids whose
+        // cases assign headSlot 1 / bodySlot 2 / legSlot 3
+        // (`Item.cs` cases 89/81/78), i.e. `Main.Initialize_Items`.
+        let i0 = world.index(10, 10);
+        world.tiles[i0].frame_x = 100;
+        let i1 = world.index(10, 11);
+        world.tiles[i1].frame_x = 200;
+        let i2 = world.index(10, 12);
+        world.tiles[i2].frame_x = 300;
+
+        convert_old_tile_entities(&mut world);
+
+        let doll = world.tile_entities.get_at(10, 10).expect("doll entity");
+        assert_eq!(doll.kind, TeKind::DisplayDoll);
+        let TeData::DisplayDoll { equip, .. } = &doll.data else {
+            panic!("doll payload: {:?}", doll.data);
+        };
+        assert_eq!(
+            (
+                equip[0].map(|i| i.kind),
+                equip[1].map(|i| i.kind),
+                equip[2].map(|i| i.kind)
+            ),
+            (Some(89), Some(81), Some(78)),
+            "head/shirt/legs restored from the legacy frames: {equip:?}"
+        );
+        assert!(equip[3..].iter().all(Option::is_none), "no extra slots");
+    }
+
+    /// `WorldFile.ClearTempTiles` (`WorldFile.cs:633-645`) through the
+    /// `KillTile` tail (`WorldGen.cs:64514-64548`): the 127/504 block is
+    /// cleared, while the wall, the liquid (with its kind), the actuator bit
+    /// and the wall coatings survive (`a15-wld03-4`).
+    #[test]
+    fn a15_wld03_7_clear_temp_tiles_keeps_wall_liquid_and_actuator() {
+        let mut world = World::new("Temps".into(), 20, 20);
+        let idx = world.index(8, 8);
+        world.tiles[idx] = Tile {
+            kind: 127,
+            wall: 5,
+            wall_frame: 0x12,
+            liquid: 200,
+            frame_x: 36,
+            frame_y: 18,
+            flags: FLAG_ACTIVE
+                | FLAG_ACTUATOR
+                | FLAG_INACTIVE
+                | FLAG_LIQUID_LAVA
+                | FLAG_HALF_BRICK,
+            ..tile(0, 0, 0)
+        };
+        world.set_extras_at(idx, 0xE5); // echo 0x20 + invisible 0x40 + fullbright 0x80 + paint 5
+        world.set_frame_number(idx, 3);
+        // A normal block next to it must be untouched.
+        let keep = world.index(9, 8);
+        world.tiles[keep] = tile(5, 0, 0);
+
+        clear_temp_tiles(&mut world);
+
+        let t = world.tiles[idx];
+        assert_eq!((t.kind, t.frame_x, t.frame_y), (0, -1, -1), "block cleared");
+        assert!(!t.active(), "no longer active");
+        assert_eq!((t.wall, t.wall_frame), (5, 0x12), "wall + frame survive");
+        assert_eq!(t.liquid, 200, "liquid amount survives");
+        assert!(t.flags & FLAG_ACTUATOR != 0, "KillTile never clears the actuator");
+        assert!(t.flags & FLAG_LIQUID_LAVA != 0, "liquid kind survives");
+        assert!(t.flags & FLAG_INACTIVE == 0, "inactive cleared");
+        assert!(t.flags & FLAG_HALF_BRICK == 0, "half-brick cleared");
+        assert_eq!(world.frame_number(idx), 0, "frameNumber(0)");
+        assert_eq!(world.extras_at(idx), 0xC5, "only the block Echo coat clears");
+        assert_eq!(world.tiles[keep].kind, 5, "non-temp tiles untouched");
+    }
+
+    /// `WorldGen.FixHeart` / `DestroyHeart` (`WorldGen.cs:53111-53181`): an
+    /// unsupported heart is destroyed, a one-sided support is healed into the
+    /// empty cell, and the healed support survives (`a15-wld03-3`).
+    #[test]
+    fn a15_wld03_7_fix_heart_heals_and_destroys() {
+        // Unsupported: all four heart cells die.
+        let mut world = World::new("Hearts".into(), 100, 100);
+        for k in 0..2 {
+            for l in 0..2 {
+                let i = world.index(50 + k, 50 + l);
+                world.tiles[i] = tile(12, 0, 0);
+            }
+        }
+        fix_hearts(&mut world);
+        for k in 0..2 {
+            for l in 0..2 {
+                assert!(
+                    !world.tiles[world.index(50 + k, 50 + l)].active(),
+                    "unsupported heart cell ({k},{l}) destroyed"
+                );
+            }
+        }
+
+        // One-sided support: (55,52) is air, (56,52) is stone -> the heal
+        // copies the stone into the empty cell before the support gate.
+        for k in 0..2 {
+            for l in 0..2 {
+                let i = world.index(55 + k, 55 + l);
+                world.tiles[i] = tile(12, 0, 0);
+            }
+        }
+        let i = world.index(56, 57);
+        world.tiles[i] = tile(1, 0, 0);
+        fix_heart(&mut world, 55, 55);
+        let healed = world.tiles[world.index(55, 57)];
+        assert!(healed.active() && healed.kind == 1, "support healed into the empty cell");
+        assert!(world.tiles[world.index(55, 55)].active(), "supported heart kept");
+    }
+
+    /// `WorldGen.KillTile`'s reset tail (`WorldGen.cs:64514-64548`): the
+    /// actuator bit, the wall (with its coatings) and the liquid survive;
+    /// half-brick, slope, block paint and the variant row clear (`a15-wld03-4`).
+    #[test]
+    fn a15_wld03_7_kill_tile_reset_preserves_actuator_and_clears_variant() {
+        let mut world = World::new("Kill".into(), 20, 20);
+        let idx = world.index(5, 5);
+        let mut t = tile(5, 100, 100);
+        t.wall = 9;
+        t.wall_frame = 0x21;
+        t.liquid = 120;
+        t.flags |= FLAG_ACTUATOR | FLAG_INACTIVE | FLAG_LIQUID_HONEY;
+        t.set_slope(3);
+        t.set_paint(7);
+        world.tiles[idx] = t;
+        world.set_extras_at(idx, 0x20 | 0x40); // block Echo coat + invisibleWall
+        world.set_frame_number(idx, 2);
+
+        kill_tile_reset(&mut world, idx);
+
+        let t = world.tiles[idx];
+        assert_eq!((t.kind, t.frame_x, t.frame_y), (0, -1, -1));
+        assert!(t.flags & FLAG_ACTUATOR != 0, "actuator preserved");
+        assert!(t.flags & FLAG_INACTIVE == 0, "inactive cleared");
+        assert!(t.flags & FLAG_LIQUID_HONEY != 0, "liquid kind preserved");
+        assert_eq!((t.wall, t.wall_frame), (9, 0x21), "wall preserved");
+        assert_eq!(t.liquid, 120, "liquid preserved");
+        assert_eq!((t.slope(), t.paint()), (0, 0), "slope + block paint cleared");
+        assert_eq!(world.extras_at(idx), 0x40, "only the Echo coat clears");
+        assert_eq!(world.frame_number(idx), 0, "frameNumber(0)");
     }
 }

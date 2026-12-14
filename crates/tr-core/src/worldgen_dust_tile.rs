@@ -662,12 +662,18 @@ fn tile_ladder_frames2(t: &Tile, num: i32) -> i32 {
 /// That `!= null` guards a fixed `Tile[,]` (`Main.cs:66984`) whose cells
 /// are never null, so it never fires; an out-of-world `y` instead throws
 /// `IndexOutOfRangeException`. The port's `world.tile` returns `None` for an
-/// out-of-bounds index and the walk stops there — a deliberate safe
+/// out-of-bounds index and the walk stops there - a deliberate safe
 /// deviation that only differs out of bounds (never in normal play).
+///
+/// The bubble 379 is NON-solid here: `Main.cs:18033` clears
+/// `tileSolid[379]` for the whole entity half of the tick (restored at
+/// `:18079` right before the WorldGen half), and `KillTile_MakeTileDust`
+/// only ever runs in that window, so the type-5/323 ground walks
+/// (`WorldGen.cs:68883`/`:68929`) walk THROUGH a bubble tile.
 fn walk_stops(world: &World, x: i32, y: i32) -> bool {
     match world.tile(x, y) {
         None => true,
-        Some(t) => t.active() && td::TILE_SOLID.has(t.kind),
+        Some(t) => t.active() && t.kind != 379 && td::TILE_SOLID.has(t.kind),
     }
 }
 
@@ -1916,9 +1922,10 @@ mod tests {
     fn w4_g14_tile_352_gen_draw_always() {
         let w = world();
         let c = ctx();
-        // Find a gen seed whose Next(3) == 0 (num = 5) and one whose
-        // != 0 (num = 125): both must consume exactly one gen draw.
-        for seed in [37i32, 41, 43, 47] {
+        // Probe seeds: 37/41/43/47 all land Next(3) == 0 (num = 5); 48
+        // lands Next(3) == 2 (num = 125), so the else arm below actually
+        // executes. Either way the ladder consumes exactly one gen draw.
+        for seed in [37i32, 41, 43, 47, 48] {
             let mut probe = UnifiedRandom::new(seed);
             let roll = probe.next_max(3);
             let mut pool = DustPool::new();
@@ -1936,6 +1943,33 @@ mod tests {
                 assert_eq!(d.scale, 1.5);
                 assert_eq!(d.fade_in, 1.6);
                 assert!(d.no_gravity);
+                // `:68961`: `Main.dust[num21].velocity *= 1.65f`. The control
+                // is the same `new_dust` call on a twin `Main.rand` (seed 53;
+                // the 352 ladder draws nothing from that stream before the
+                // tail), so the 1.65 scale is checked, not just claimed.
+                let mut control_pool = DustPool::new();
+                let mut control_rng = UnifiedRandom::new(53);
+                let cidx = control_pool.new_dust(
+                    &mut control_rng,
+                    &c,
+                    &w,
+                    Vec2::new(6400.0, 1600.0),
+                    16,
+                    16,
+                    5,
+                    0.0,
+                    0.0,
+                    100,
+                    Color::default(),
+                    1.0,
+                );
+                let control = control_pool.slot(cidx).velocity;
+                assert!(
+                    (d.velocity - control * 1.65).length() < 1e-5,
+                    "the 352 burst multiplies velocity by 1.65: {:?} vs {:?}",
+                    d.velocity,
+                    control
+                );
             } else {
                 assert_eq!(pool.slot(idx).dust_type, 125);
             }

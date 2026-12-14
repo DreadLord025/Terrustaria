@@ -228,10 +228,11 @@ pub fn apply_rect(root: &[f32; 4]) -> [f32; 4] {
 /// secret button's joined-seed string under
 /// `UI.WorldDescriptionSecretSeeds_Title`, else the default pair.
 pub fn hover_description(
-    draft: &NewWorldDraft,
+    secret_shows: bool,
     root: &[f32; 4],
     mouse: Vec2,
     joined_seeds: &str,
+    latch: &mut HoverLatch,
 ) -> (String, String) {
     let panel = panel_rect(root);
     let info = info_rect(&panel);
@@ -241,7 +242,7 @@ pub fn hover_description(
             return (lang::text(&title_key(i)), lang::text(&description_key(i)));
         }
     }
-    if secret_button_shows(draft) && in_rect(mouse, secret_rect(&list, OPTION_TABLE.len())) {
+    if secret_shows && in_rect(mouse, secret_rect(&list, OPTION_TABLE.len())) {
         return (
             lang::text("UI.WorldDescriptionSecretSeeds_Title"),
             joined_seeds.to_string(),
@@ -262,10 +263,78 @@ pub fn hover_description(
             lang::text("UI.WorldCreationRandomizeSeedDescription"),
         );
     }
+    // No element hovered: the panel keeps its ctor title
+    // `UI.WorldDescriptionDefault` until the first hover→idle transition, when
+    // `ClearOptionDescription` switches it to `UI.WorldDescriptionDefault_Title`
+    // (`UIWorldCreationAdvanced.cs:397-400`, the `:326` ctor default).
+    let fallback = latch.description_title(false);
     (
-        lang::text("UI.WorldDescriptionDefault_Title"),
+        lang::text(fallback),
         lang::text("UI.WorldDescriptionDefault"),
     )
+}
+
+/// The Advanced screen's two persisted hover latches (the `NewWorldDraft::
+/// back_hovered_ever` pattern, `world_creation.rs:92-98`):
+///
+/// * [`HoverLatch::apply_bg`] — the Apply panel's `FadedMouseOut` restore
+///   (`UIWorldCreationAdvanced.cs:496`): the ctor's `new Color(63, 82, 151)
+///   * 0.7f` (`UIPanel.cs:20`) until the panel is hovered once, then
+///   `new Color(63, 82, 151) * 0.8f` (`TEXT_PANEL_BG_AFTER_HOVER_OUT`) and
+///   the hover pair `new Color(73, 94, 171)` / `Colors.FancyUIFatButton-
+///   MouseOver` (`:490-491`) only while the pointer is on it.
+/// * [`HoverLatch::description_title`] — the description panel's title starts
+///   as `Language.GetText("UI.WorldDescriptionDefault")` (`:326`) and only
+///   `ClearOptionDescription`'s first hover-out swaps it to
+///   `UI.WorldDescriptionDefault_Title` (`:397-400`).
+///
+/// The port keeps both latches on the shared [`NewWorldDraft`]
+/// (`advanced_hover`, `world_creation.rs`): [`HoverLatch::apply_bg`] feeds
+/// `draw_screen`'s Apply background and [`HoverLatch::description_title`]
+/// the description fallback; the draft rides the tab hops, so the C#
+/// state-object lifetime is preserved.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct HoverLatch {
+    /// The Apply panel has been hovered at least once (`apply_hovered_ever`).
+    pub apply_hovered_ever: bool,
+    /// An element is hovered this frame (the `OnMouseOver` half).
+    element_hovered: bool,
+    /// The first hover→idle transition has been seen
+    /// (`ClearOptionDescription`'s effect is now sticky, `:397-400`).
+    pub description_defaulted: bool,
+}
+
+#[allow(dead_code)] // `apply_bg`/`description_title` are read by `draw_screen`
+impl HoverLatch {
+    /// The Apply panel's background for this frame (`:490-496`).
+    pub fn apply_bg(&mut self, hovered: bool) -> [u8; 4] {
+        if hovered {
+            self.apply_hovered_ever = true;
+        }
+        if self.apply_hovered_ever {
+            uistate::TEXT_PANEL_BG_AFTER_HOVER_OUT
+        } else {
+            uistate::TEXT_PANEL_BG
+        }
+    }
+
+    /// Feeds one frame's "some element is hovered" state and returns the
+    /// description panel's fallback title key: `UI.WorldDescriptionDefault`
+    /// until the first hover-out, `UI.WorldDescriptionDefault_Title` after
+    /// (`:326`, `:399`).
+    pub fn description_title(&mut self, element_hovered: bool) -> &'static str {
+        if element_hovered {
+            self.element_hovered = true;
+        } else if self.element_hovered {
+            self.element_hovered = false;
+            self.description_defaulted = true;
+        }
+        if self.description_defaulted {
+            "UI.WorldDescriptionDefault_Title"
+        } else {
+            "UI.WorldDescriptionDefault"
+        }
+    }
 }
 
 /// `GetJoinedSecretSeedString` (`UIWorldCreation.cs:786-815`): the
@@ -365,7 +434,7 @@ const DESC_SEPARATOR: [u8; 4] = [131, 135, 183, 255];
 pub fn draw_screen(
     r: &mut SpriteRenderer,
     lookups: &Lookups,
-    draft: &NewWorldDraft,
+    draft: &mut NewWorldDraft,
     screen: Vec2,
     mouse: Vec2,
     glitch: EverythingGlitch,
@@ -383,10 +452,14 @@ pub fn draw_screen(
     let info = info_rect(&panel);
 
     // The randomize icon (`GroupOptionButton<bool>`, option: true,
-    // ShowHighlightWhenSelected = false — the base screen's icon-button
-    // chrome with the 38x38 `IconEvilRandom`).
+    // ShowHighlightWhenSelected = false) with its `UIImage` child CENTRED:
+    // `HAlign = 0.5f, VAlign = 0.5f` (`:416-421`). The sprite takes the
+    // texture size (`UIImage.cs:93-102`), so the 32x32 `IconEvilRandom`
+    // lands at +4 in the 40x40 button — not the base screen's fixed +1
+    // (that offset is only right for the 38x38 `IconRandomName`/
+    // `IconRandomSeed` sheets, `world_creation.rs::draw_icon_button`).
     let random = random_rect(&info);
-    super::world_creation::draw_icon_button(
+    draw_icon_button_centred(
         r,
         lookups,
         random,
@@ -471,7 +544,9 @@ pub fn draw_screen(
             |s| text::hud_text_width(r, lookups, s, 1.0),
         )
     };
-    let (title, body) = hover_description(draft, &root, mouse, &joined);
+    let secret_shows = secret_button_shows(draft);
+    let (title, body) =
+        hover_description(secret_shows, &root, mouse, &joined, &mut draft.advanced_hover);
     // `UIText.DrawSelf` (`UIText.cs:131-155`): the title is non-large, so it
     // rides `2 * 0.82` up and its measured block centres in the padded width.
     let title_w = text::hud_text_width(r, lookups, &title, 0.82);
@@ -507,20 +582,97 @@ pub fn draw_screen(
         y += text::line_height(lookups) * 0.7;
     }
 
-    // The Apply panel (`UI.Apply`, 0.65 large, the faded pair).
+    // The Apply panel (`UI.Apply`, 0.65 large, the faded pair). `:490-496`:
+    // the background is a persisted field — the ctor's `*0.7`
+    // (`TEXT_PANEL_BG`) until the panel is hovered once, then the
+    // `FadedMouseOut` restore `*0.8` (`TEXT_PANEL_BG_AFTER_HOVER_OUT`).
     let apply = apply_rect(&root);
     let label = lang::text("UI.Apply");
+    let hovered = in_rect(mouse, apply);
+    let bg = draft.advanced_hover.apply_bg(hovered);
     let style = uistate::TextPanelStyle {
         text_scale: 0.65,
         large: true,
         padding: 12.0,
-        bg: uistate::TEXT_PANEL_BG,
+        bg,
         border: uistate::TEXT_PANEL_BORDER,
     };
     // `UITextPanel`'s large `_textSize.X` is the Death-font measure at scale 1
     // (`UITextPanel.cs:126-131`); `draw_text_panel` applies the 0.65 itself.
     let w = text::large_text_width(r, lookups, &label);
-    uistate::draw_text_panel(r, lookups, apply, &style, &label, w, in_rect(mouse, apply));
+    uistate::draw_text_panel(r, lookups, apply, &style, &label, w, hovered);
+}
+
+/// `UIImage`'s centred placement in its parent (`HAlign = 0.5f, VAlign =
+/// 0.5f`, `UIImage.cs:93-102` + `UIElement.cs`'s alignment pass):
+/// `parent.origin + (parent.size - sprite.size) * 0.5`. Yields +1 for the
+/// 38x38 `IconRandomName`/`IconRandomSeed` sheets and +4 for the 32x32
+/// `IconEvilRandom` (`:416-421`).
+pub fn centred_icon_offset(rect: [f32; 4], icon_size: [f32; 2]) -> [f32; 2] {
+    [
+        rect[0] + (rect[2] - icon_size[0]) * 0.5,
+        rect[1] + (rect[3] - icon_size[1]) * 0.5,
+    ]
+}
+
+/// The sprite's natural size (`GroupOptionButton.cs:249` draws at scale 1,
+/// no source frame) — the 38x38 retail `IconRandom*` pair when the sheet is
+/// missing.
+fn icon_button_sprite_size(icon: Option<tr_render::SheetRect>) -> [f32; 2] {
+    icon.map(|sheet| [sheet.width as f32, sheet.height as f32])
+        .unwrap_or([38.0, 38.0])
+}
+
+/// The base screen's [`super::world_creation::draw_icon_button`] chrome
+/// (`GroupOptionButton` fill + hover border, icon White in every state),
+/// with the child `UIImage` centred (`:416-421`) instead of pinned at +1.
+fn draw_icon_button_centred(
+    r: &mut SpriteRenderer,
+    lookups: &Lookups,
+    rect: [f32; 4],
+    icon: Option<tr_render::SheetRect>,
+    hovered: bool,
+) {
+    let (fill, _) = super::world_creation::option_button_colors(
+        false,
+        false,
+        super::world_creation::OPTION_BUTTON_COLOR,
+    );
+    uistate::draw_spliced_panel(
+        r,
+        lookups,
+        lookups.cc_panel_gray,
+        rect,
+        10.0,
+        10.0,
+        10.0,
+        10.0,
+        color::tint(fill),
+    );
+    if hovered {
+        uistate::draw_spliced_panel(
+            r,
+            lookups,
+            lookups.cc_panel_border,
+            rect,
+            10.0,
+            10.0,
+            10.0,
+            10.0,
+            [1.0; 4], // `_borderColor` = White (`GroupOptionButton.cs:120`)
+        );
+    }
+    let size = icon_button_sprite_size(icon);
+    let pos = centred_icon_offset(rect, size);
+    if let Some(sheet) = icon {
+        super::push_whole(
+            r,
+            lookups,
+            &sheet,
+            [pos[0], pos[1], size[0], size[1]],
+            [1.0; 4],
+        );
+    }
 }
 
 /// One 60x60 seed-option button (`CreateButton`, `:262-290` +
@@ -808,5 +960,52 @@ mod tests {
             everything_frame_src(&sheet, EverythingGlitch::default()),
             [0.0, 0.0, 60.0, 60.0]
         );
+    }
+
+    /// `:416-421` — the randomize `UIImage` carries `HAlign = 0.5f,
+    /// VAlign = 0.5f`, so it centres in its 40x40 parent: +1 for the 38x38
+    /// base-screen sheets, +4 for the 32x32 `IconEvilRandom` (the advanced
+    /// icon). The base screen's fixed +1 is only right for the 38x38 pair.
+    #[test]
+    fn the_randomize_icon_centres_in_its_forty_pixel_button() {
+        let rect = random_rect(&info_rect(&panel_rect(&root_rect(Vec2::new(1600.0, 900.0)))));
+        assert_eq!(rect, [560.0, 210.0, 40.0, 40.0]);
+        assert_eq!(centred_icon_offset(rect, [32.0, 32.0]), [564.0, 214.0]);
+        assert_eq!(centred_icon_offset(rect, [38.0, 38.0]), [561.0, 211.0]);
+        // A missing sheet falls back to the 38x38 retail size.
+        assert_eq!(icon_button_sprite_size(None), [38.0, 38.0]);
+    }
+
+    /// `:490-496` — the Apply panel keeps the ctor's `* 0.7` bg until the
+    /// first hover, then the `FadedMouseOut` `* 0.8` restore, which is
+    /// sticky (the panel is never rebuilt while the state lives).
+    #[test]
+    fn the_apply_latch_restores_the_eight_tenths_bg_after_the_first_hover() {
+        let mut latch = HoverLatch::default();
+        assert_eq!(latch.apply_bg(false), uistate::TEXT_PANEL_BG);
+        assert_eq!(
+            latch.apply_bg(true),
+            uistate::TEXT_PANEL_BG_AFTER_HOVER_OUT,
+            "the hover pass still carries the restore bg (draw_text_panel \
+             paints the `:490` hover pair over it)"
+        );
+        assert_eq!(latch.apply_bg(false), [50, 65, 120, 204], "`*0.8` of (63,82,151)");
+        assert_eq!(latch.apply_bg(false), uistate::TEXT_PANEL_BG_AFTER_HOVER_OUT);
+    }
+
+    /// `:326` + `:397-400` — the description title shows the default TEXT
+    /// until the first hover-out; `_Title` from then on.
+    #[test]
+    fn the_description_title_flips_to_the_title_key_after_the_first_hover_out() {
+        let mut latch = HoverLatch::default();
+        assert_eq!(latch.description_title(false), "UI.WorldDescriptionDefault");
+        assert_eq!(latch.description_title(true), "UI.WorldDescriptionDefault");
+        assert_eq!(
+            latch.description_title(false),
+            "UI.WorldDescriptionDefault_Title",
+            "ClearOptionDescription runs on the first mouse-out (`:397-400`)"
+        );
+        assert_eq!(latch.description_title(false), "UI.WorldDescriptionDefault_Title");
+        assert_eq!(latch.description_title(true), "UI.WorldDescriptionDefault_Title");
     }
 }

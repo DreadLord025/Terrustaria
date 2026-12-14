@@ -49,27 +49,19 @@
 //! - The glow TEXTURE binding is WIRED (TILE-DRAW-2, W4-f15): the renderer's
 //!   `render/tile_glow.rs` consumes the record at the C# `DrawSingleTile`
 //!   glow-bind site (`TileDrawing.cs:1343-1403`).
-//! - `case 637`'s `glowTexture = GetTileDrawTexture(...)` (the per-tile
-//!   painted sheet) and `case 184` column 220's `Main.DiscoR/G/B` colour are
-//!   engine state the port does not route here; their rects still port.
+//! - `case 637`'s `glowTexture = GetTileDrawTexture(...)` is the per-tile
+//!   painted sheet; the port binds the RAW `Tiles_637` sheet through the
+//!   `mask == 0` sentinel (no paint system on glow — recorded deviation),
+//!   while `case 184` column 220's `Main.DiscoR/G/B` colour rides the
+//!   `disco` parameter (`LightParams.disco`). Their rects still port.
 //! - `case 564`'s unconditional `addFrY = 0` (`:6112`) rides THIS pass's
 //!   `add_fr_y_delta` (W4-g34): the first switch keeps `tileFrame * 36` so
 //!   the glow rect (`:6109`) reads the pre-clear row, then the delta zeroes
-//!   it — the C# order. The old port folded the clear into `drawdata.rs` and
-//!   the rect lost the animation row (d63 batch 4 / d64 R15 deviation).
-//! - `Main.mouseTextColor` (cases 656/701/564) is the UI text pulse; the
-//!   port passes 255 (the steady full-bright value) until the pulse rides in.
-//! - `Main.martianLight` is 0 outside the Martian Madness event (not
-//!   ported) — [`martian_glow`] takes the value so the event can feed it.
-//!   painted sheet) binds the RAW `Tiles_637` sheet (no paint system on
-//!   glow — recorded deviation); `case 184` column 220's `Main.DiscoR/G/B`
-//!   colour rides the `disco` parameter (`LightParams.disco`).
-//! - `case 564`'s unconditional `addFrY = 0` (`:6112`) is ALREADY applied by
-//!   `drawdata.rs`'s 564 arm — this pass must not apply it twice. The glow
-//!   RECT reads the PRE-clear row (`tileFrame * 36`, C# :6109 reads addFrY
-//!   before :6112 clears it) via the `tile_frame` parameter.
-//! - `Main.mouseTextColor` (cases 656/701/564) rides the `mouse_text_color`
-//!   parameter (`LightParams.mouse_text_color`).
+//!   it — the C# order. `drawdata.rs`'s 564 arm does NOT fold the clear (the
+//!   old port did and the rect lost the animation row — d63 batch 4 / d64
+//!   R15 deviation).
+//! - `Main.mouseTextColor` (cases 656/701/564) rides the
+//!   `mouse_text_color` parameter (`LightParams.mouse_text_color`).
 //! - `Main.martianLight` is the LIVE ±0.015 bounce (W4-g12 doc-sweep:
 //!   `DoUpdate_AnimateTileGlows` ticks it unconditionally,
 //!   `Main.cs:17145`/`:18251-18261` — the old "0 outside the event"
@@ -314,11 +306,10 @@ pub fn sea_oats_add_fr_y(world: &World, x: i32, y: i32, fy: i32, beach_distance:
 /// `case 564`'s `addFrY = 0` (`:6112`) rides the returned `add_fr_y_delta`
 /// (W4-g34): the rect reads the pre-clear `add_fr_y` the first switch left
 /// (`tileFrame * 36`), then the delta zeroes it — the C# order.
-/// `case 564`'s `addFrY = 0` (`:6112`) is intentionally NOT returned — the
-/// first switch's port already folds it (`drawdata.rs` case 564). Its glow
-/// RECT reads the PRE-clear animation row: `pre_clear_add_fr_y` is
-/// `Main.tileFrame[564] * 36` (the shared 217/218 arm value the C# still
-/// holds at `:6109` before `:6112` zeroes it).
+/// `drawdata.rs`'s 564 arm keeps that pre-clear row and does NOT fold the
+/// clear; the glow RECT reads `pre_clear_add_fr_y` (`Main.tileFrame[564] *
+/// 36`, the shared 217/218 arm value the C# still holds at `:6109` before
+/// `:6112` zeroes it) and the delta is applied afterwards.
 #[allow(clippy::too_many_arguments)]
 pub fn glow_switch(
     kind: u16,
@@ -386,9 +377,6 @@ pub fn glow_switch(
         // AFTER the rect is built — W4-g34 deviation fix (d63 batch 4 /
         // d64 R15): the old port folded the clear into the first switch and
         // the rect lost the animation row.
-        // (200, 200, 200, 0) * text pulse; the rect Y reads the PRE-clear
-        // addFrY (`tileFrame * 36`) — :6109 runs before :6112's reset, and
-        // the reset itself is already applied by drawdata.rs's 564 arm.
         564 => {
             if fx < 36 {
                 let v = (200.0 * pulse) as u8;

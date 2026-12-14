@@ -12,10 +12,9 @@
 //!   phase 2 the spawn goes through the shared `DustPool` (`App.dust`) and
 //!   the pool's own rolls ride this same stream via `SplitmixRand`;
 //! * `Main.gfxQuality` is passed in live (`Main.cs:17056-17101`): the emit
-//!   budget scales with `gfxQuality * 0.5 + 0.5` (`Sandstorm.cs:163`);
-//! * the budget subtracts the live type-268 slots (`Sandstorm.cs:166`'s
-//!   `Dust.SandStormCount` consumer) until E-3's shared head feeds
-//!   `pool.sand_storm_count`;
+//!   budget scales with `gfxQuality * 0.5 + 0.5` (`Sandstorm.cs:171`);
+//! * the budget subtracts `Dust.SandStormCount` (`Sandstorm.cs:171`), the
+//!   counter the shared tick maintains as `pool.sand_storm_count`;
 //! * the sheet cell: the pool's per-100 frame shift maps type 268 into the
 //!   shared `Dust` sheet's second band (`Dust.cs:177-182`: x = 10*268 - 2000,
 //!   y = 60 + 10*rand(3)), which is the sheet the atlas already loads.
@@ -53,22 +52,12 @@ impl Sand {
         }
     }
 
-    /// The client stream state, for the shared tick's `DustRng` adapter
-    /// (S1-E-3 — `Dust.UpdateDust`'s `Main.rand` draws ride it).
-    pub(crate) fn rng_mut(&mut self) -> &mut u64 {
-        &mut self.rng
-    }
-
     fn next_u64_at(state: &mut u64) -> u64 {
         *state = state.wrapping_add(0x9E37_79B9_7F4A_7C15);
         let mut z = *state;
         z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
         z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
         z ^ (z >> 31)
-    }
-
-    fn next_u64(&mut self) -> u64 {
-        Self::next_u64_at(&mut self.rng)
     }
 
     fn rand01_at(state: &mut u64) -> f32 {
@@ -79,10 +68,11 @@ impl Sand {
         Self::rand01_at(&mut self.rng)
     }
 
-    /// `Main.rand.Next(max)` — `Next(0)` rolls 0 (XNA), so an empty range
-    /// passes the caller's gate.
+    /// `Main.rand.Next(max)` — `(int)(Sample() * max)`
+    /// (`UnifiedRandom.cs:135-141`): the multiply mapping, not a modulo.
+    /// `Next(0)` rolls 0 (XNA), so an empty range passes the caller's gate.
     fn next_int(&mut self, max: u32) -> u32 {
-        (self.next_u64() % max.max(1) as u64) as u32
+        (self.rand01() * max as f32) as u32
     }
 
     /// `Sandstorm.EmitDust` (`Sandstorm.cs:140-240`). `severity` is
@@ -131,16 +121,15 @@ impl Sand {
         let num4 = 2000.0 / desert_sand as f32;
         let num5 = (3.0 / num4).clamp(0.77, 1.0);
         let num6 = num4 as i32;
-        // `:159-166`: the budget — `num7 = (int)(1000 * screenWidth /
+        // `:168-171`: the budget — `num7 = (int)(1000 * screenWidth /
         // maxScreenW)` (the C# truncates to int, E3-6), `gfxQuality` live,
-        // and the C# line subtracts `Dust.SandStormCount` (the live 268
-        // population, which the pool's slots hold until E-3's shared head
-        // maintains the static).
+        // and the C# line subtracts `Dust.SandStormCount` (`:171`), the
+        // shared tick's counter (`pool.sand_storm_count`).
         let screen = ctx.screen_size;
         let num7 = (1000.0 * (screen.x / MAX_SCREEN_W)) as i32 as f32;
         let num8 = 20.0 * severity;
         let mut num9 = num7 * (gfx_quality * 0.5 + 0.5) + num7 * 0.1
-            - crate::minecart::live_type(pool, 268) as f32;
+            - pool.sand_storm_count as f32;
         if num9 <= 0.0 {
             return;
         }
@@ -286,17 +275,14 @@ impl Sand {
         let mut r = Self::rand01_at(&mut self.color_rng) * total;
         for w in weights {
             r -= w.1;
-            if r < 0.0 {
+            // C# tests `num > element.Item2` (`WeightedRandom.cs:66`), so an
+            // exact hit (`r == 0` after the subtract) returns the current
+            // entry, not the next.
+            if r <= 0.0 {
                 return w.0;
             }
         }
         weights[0].0
-    }
-
-    /// `Dust.SandStormCount` — the budget subtracts the live population
-    /// (`Sandstorm.cs:166`).
-    pub fn count(&self, pool: &DustPool) -> usize {
-        crate::minecart::live_type(pool, 268)
     }
 }
 
@@ -308,11 +294,11 @@ impl Sand {
 // gate (`:1804`) and the `Collision.SolidCollision` probe the stand-in
 // approximated. The `solid_at` box helper retired with it.
 
-/// `Main.DrawDust`'s generic path (`Main.cs:39005-39013`) over the pool's
+/// `Main.DrawDust`'s generic path (`Main.cs:39877-40095`) over the pool's
 /// type-268 slots: the light-tinted base pass, then the `GetColor` overlay
 /// with the weighted spawn colour (`Dust.cs:2716-2728`), skipped when the sum
 /// stays dark. Full-dark dusts draw their (black) base quad, then die
-/// (`Main.cs:39005`, `:39015-39018`).
+/// (`Main.cs:40082-40085`).
 pub fn draw(
     pool: &mut DustPool,
     r: &mut SpriteRenderer,
@@ -322,6 +308,7 @@ pub fn draw(
     camera: Vec2,
     zoom: f32,
     screen: Vec2,
+    max_dust_to_draw: i32,
 ) {
     let to_screen = |p: Vec2| {
         [
@@ -329,11 +316,15 @@ pub fn draw(
             (p.y - camera.y) * zoom + screen.y * 0.5,
         ]
     };
-    // `Main.cs:38832`/`:38847`: every DrawDust type shares the wide cull
-    // rect and the else-kill (`:39020-39022`). The sand pass had skipped
-    // both (PP5).
-    let cull = crate::rain::splash_cull_rect(camera - screen * 0.5 / zoom, screen);
-    for i in 0..DUST_SENTINEL {
+    // `Main.cs:39880-39881`: every DrawDust type shares the wide cull
+    // rect and the else-kill (`:40087-40090`). The sand pass had skipped
+    // both (PP5). The rect starts at the UNSCALED view top-left
+    // (`Camera.cs:8-10`, `Main.cs:64280`) — no zoom term (a20-s19-2).
+    let cull = cull_rect(camera, screen);
+    // `Main.cs:39885` walks `i < Main.maxDustToDraw` (6000 -> 1000 by gfx
+    // quality, `:17341-17348`), never the whole pool.
+    let limit = (max_dust_to_draw.max(0) as usize).min(DUST_SENTINEL);
+    for i in 0..limit {
         if !pool.slot(i).active || pool.slot(i).dust_type != 268 {
             continue;
         }
@@ -342,7 +333,7 @@ pub fn draw(
             pool.slot_mut(i).active = false;
             continue;
         }
-        // `:38968`: the light at `(int)((pos + 4) / 16)` per axis. The
+        // `Main.cs:40035`: the light at `(int)((pos + 4) / 16)` per axis. The
         // `Lighting.GetColor` `GlobalBrightness` multiply (`Lighting.cs:224`)
         // rides this pass (PP2).
         let raw = light_at(light, pos + Vec2::splat(4.0));
@@ -351,7 +342,7 @@ pub fn draw(
             (raw[1] * brightness).min(1.0),
             (raw[2] * brightness).min(1.0),
         ];
-        // `Main.cs:39015-39017`: `newColor == Color.Black` deactivates — but
+        // `Main.cs:40082-40085`: `newColor == Color.Black` deactivates — but
         // only after the C# draws the (black) base/overlay quad below, so the
         // death frame still emits one dark sprite.
         let black = !c.iter().any(|&v| v > 0.0);
@@ -390,11 +381,21 @@ pub fn draw(
                 0.0,
             );
         }
-        // `Main.cs:39015-39018`: the black check runs after both draws.
+        // `Main.cs:40082-40085`: the black check runs after both draws.
         if black {
             pool.slot_mut(i).active = false;
         }
     }
+}
+
+/// The `Main.cs:39881` cull rect for this pass: the ±1000/±1050 box off the
+/// UNSCALED view top-left. `Camera.cs:8-10` / `Main.cs:64280`
+/// (`PlayerFocusedScreenPosition = … - Camera.UnscaledSize * 0.5f`) put that
+/// top-left at `camera - screen * 0.5` at every zoom, so the box is the same
+/// world rect whether the view is at zoom 1 or 2 — the earlier
+/// `camera - screen * 0.5 / zoom` argument drifted with zoom (a20-s19-2).
+fn cull_rect(camera: Vec2, screen: Vec2) -> (i32, i32, i32, i32) {
+    crate::rain::splash_cull_rect(camera - screen * 0.5, screen)
 }
 
 /// One `GetColor` channel: `colour + light - 255`, floored at 0.
@@ -520,7 +521,7 @@ mod tests {
 
     #[test]
     fn the_budget_caps_the_population() {
-        // `Sandstorm.cs:159-166`: `num9` bounds the population; the same seed
+        // `Sandstorm.cs:168-171`: `num9` bounds the population; the same seed
         // never exceeds it.
         let w = sand_world();
         let m = metrics_with(&[(53, 4000)], 5000);
@@ -537,10 +538,9 @@ mod tests {
         );
     }
 
-    /// DW-2.2 — the emit's budget subtracts the live type-268 pool
-    /// population (`Sandstorm.cs:166`'s `Dust.SandStormCount` consumer, held
-    /// by the pool's slots until E-3's head maintains the static): a pool
-    /// already at budget spawns nothing more.
+    /// DW-2.2 — the emit's budget subtracts `Dust.SandStormCount`
+    /// (`Sandstorm.cs:171`), the shared tick's `pool.sand_storm_count`: a
+    /// pool already at budget spawns nothing more.
     #[test]
     fn s1_e_1_the_sand_budget_subtracts_the_live_pool_population() {
         let w = sand_world();
@@ -554,6 +554,9 @@ mod tests {
             d.active = true;
             d.dust_type = 268;
         }
+        // `Dust.SandStormCount` — the shared tick's head reset + `++` per
+        // live 268 slot — so the budget sees the population the emit does.
+        pool.sand_storm_count = budget as i32;
         emit(&mut s, &mut pool, &m, &w, 1.0);
         assert_eq!(live_268(&pool), budget, "the saturated budget spawns none");
     }
@@ -626,10 +629,9 @@ mod tests {
         set(d);
     }
 
-    #[test]
     /// DW-2.2/2.3 — the sandstorm tick is the shared `Dust.UpdateDust` loop
     /// with the 268 chain arms as the hook: the shared head moves the slot
-    /// (`Dust.cs:477`), the 268 arm runs (the speed-up, the scale drift, the
+    /// (`Dust.cs:485`), the 268 arm runs (the speed-up, the scale drift, the
     /// sine fall), the matched arm excludes the generic gravity tail, and
     /// `dCount` lands at 0.
     #[test]
@@ -672,7 +674,7 @@ mod tests {
             "the sine fall reads the moved position"
         );
         // fadeIn 0 at the tick head: the drift +0.01 and the ramp's generic
-        // −0.01 cancel (the C# note at `Dust.cs:2082-2109`).
+        // −0.01 cancel (the C# note at `Dust.cs:2158-2204`).
         assert!((d.scale - 0.0).abs() < 1e-6, "the storm drift and the fade-done −0.01 cancel");
         assert_eq!(pool.d_count, 0.0, "one active slot, then the dead recompute");
         // The bottom kill rides the shared loop (the shared `else` and tail).
@@ -695,8 +697,9 @@ mod tests {
         assert_eq!(live_268(&pool), 0, "below the view bottom it dies (shared loop)");
     }
 
+    #[test]
     fn the_ai_holds_scale_with_visuals_and_fades_without() {
-        // `Dust.cs:1789-1796` + `:2082-2109`: with the storm on, the +0.01
+        // `Dust.cs:1864-1872` + `:2158-2204`: with the storm on, the +0.01
         // drift, the fadeIn's one-off +0.03 and the generic −0.01 cancel —
         // the scale holds at ~0.94. Without, the net −0.05/tick fades the
         // orphaned dust out inside ~20 ticks.
@@ -727,7 +730,7 @@ mod tests {
 
     #[test]
     fn the_open_sand_rides_the_sine() {
-        // `Dust.cs:1816-1817`: the vertical velocity is the sine of the x
+        // `Dust.cs:1890-1891`: the vertical velocity is the sine of the x
         // position once the dust is in the open.
         let mut w = World::new("open".into(), 200, 120);
         w.compute_column_surface();
@@ -752,7 +755,7 @@ mod tests {
 
     #[test]
     fn the_bottom_death_clears_the_view() {
-        // `Dust.cs:2342-2344`: below the screen the dust deactivates.
+        // `Dust.cs:2420-2423`: below the screen the dust deactivates.
         let mut pool = DustPool::new();
         sand_slot(
             &mut pool,
@@ -872,16 +875,19 @@ mod tests {
     }
 
     /// DW-2.5 (the sand site) — the recorded enumeration, pinned by stream
-    /// step count: one minimal emit (one attempt — `20 × 0.05` — one
+    /// step count: one minimal emit (one attempt — `20 × 0.025` — one
     /// dust, the shuffle stopping on its first gate roll) consumes exactly 15
-    /// steps: attempt gate 1 + position 2 + the edge-case pair 2 + the dust's
-    /// 10 (the pool's 6 `NewDust` rolls + the y/x recipes 2 + the weighted
-    /// colour 1 + the stopping shuffle gate 1). The pool's 6 replace the
-    /// stand-in's 3 (jitter pair + frame) one-for-one; the +3 unconditional
-    /// steps are the C# `NewDust` velocity/scale rolls the stand-in skipped,
-    /// and the recipe consumes the rolled scale (`Sandstorm.cs:225`). The
-    /// severity 0.025 keeps `num8 = 20*severity` strictly under one attempt
-    /// (0.05 f32 rounds just past 1.0 and would run a second attempt).
+    /// steps: the `Next(1)` gate 1 + the attempt gate 1 + position 2 + the
+    /// edge-case pair 2 + the pool's 6 `NewDust` rolls + the y/x recipes 2 +
+    /// the stopping shuffle gate 1 = 15 (6 pre-dust + 6 pool + 2 recipes +
+    /// 1 shuffle). The weighted colour pick rides `color_rng`, not this
+    /// stream (`WeightedRandom.cs:62`), so it is not one of the steps. The
+    /// pool's 6 replace the stand-in's 3 (jitter pair + frame) one-for-one;
+    /// the +3 unconditional steps are the C# `NewDust` velocity/scale rolls
+    /// the stand-in skipped, and the recipe consumes the rolled scale
+    /// (`Sandstorm.cs:225`). The severity 0.025 keeps `num8 = 20*severity`
+    /// strictly under one attempt (0.05 f32 rounds just past 1.0 and would
+    /// run a second attempt).
     #[test]
     fn s1_e_1_the_sand_stream_gains_only_the_recorded_pool_rolls() {
         let w = sand_world();
@@ -899,8 +905,8 @@ mod tests {
             let mut twin = start;
             let mut steps = 0u32;
             while twin != s.rng && steps < 64 {
-                // `Sand::next_u64`'s shape: the state advances by the golden
-                // constant; the mix is the OUTPUT, not the next state.
+                // `Sand::next_u64_at`'s shape: the state advances by the
+                // golden constant; the mix is the OUTPUT, not the next state.
                 twin = twin.wrapping_add(0x9E37_79B9_7F4A_7C15);
                 let mut z = twin;
                 z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
@@ -921,5 +927,33 @@ mod tests {
             assert!(n <= 1, "the minimal severity throws at most one cluster");
         }
         panic!("no minimal-path seed found in 1..200");
+    }
+
+    /// a20-s19-2: the draw pass's cull rect starts at the UNSCALED view
+    /// top-left — `Camera.cs:8-10`/`Main.cs:64280`
+    /// (`PlayerFocusedScreenPosition = … - Camera.UnscaledSize * 0.5f`) — so
+    /// it is the same box at every zoom and lands on the point the spawn path
+    /// already uses (`sand_ctx().screen_position`). The old
+    /// `camera - screen * 0.5 / zoom` argument drifted with zoom and culled
+    /// live dust away from the view edge.
+    #[test]
+    fn the_draw_cull_uses_the_unscaled_view_top_left() {
+        let cull = cull_rect(CAMERA, SCREEN);
+        assert_eq!(
+            cull,
+            crate::rain::splash_cull_rect(sand_ctx().screen_position, SCREEN),
+            "the draw cull must start where the spawn cull does"
+        );
+        // The zoom-divided form at zoom 2 starts at `camera - screen/4`
+        // (x 800 -> 1200, i.e. 400 px RIGHT of the true top-left), so its
+        // ±1000 box starts at x 200 instead of -200 and the left slack band
+        // `[-200, 200)` — the strip just left of the view edge that the true
+        // rect keeps alive — falls outside it. A dust at world x 0 is inside
+        // the unscaled rect and outside the zoom-divided one (`Main.cs:39881`
+        // has no zoom term: the rect is `screenPosition ± slack`).
+        let zoom_two = crate::rain::splash_cull_rect(CAMERA - SCREEN * 0.5 / 2.0, SCREEN);
+        let probe = Vec2::new(CAMERA.x - SCREEN.x, CAMERA.y);
+        assert!(crate::rain::dust_in_cull_rect(probe, cull));
+        assert!(!crate::rain::dust_in_cull_rect(probe, zoom_two));
     }
 }

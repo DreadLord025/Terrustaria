@@ -5,31 +5,31 @@
 //! `HitEffect`/checkDead lane and the per-hit dust is g62's — neither is
 //! touched here):
 //!
-//! * [`poof_of_smoke`] — `Utils.PoofOfSmoke` (`Utils.cs:1078-1093`): the
+//! * [`poof_of_smoke`] — `Utils.PoofOfSmoke` (`Utils.cs:1105-1120`): the
 //!   statue-spawn / critter-catch poof (3-6 smoke gores 11-13 + ten
-//!   type-16 dust). WIRED at the bug-net catch only (`NPC.cs:79884` the
-//!   caught Mystic Frog's no-spot poof, `:79913` the statue-spawned
+//!   type-16 dust). WIRED at the bug-net catch only (`NPC.cs:80856` the
+//!   caught Mystic Frog's no-spot poof, `:80885` the statue-spawned
 //!   critter catch poof — `bug_net.rs::catch_npc`). The statue/lamp
-//!   refusal arms (`Wiring.cs:825`/`:2275`/`:2329`/`:2397`) are NOT
+//!   refusal arms (`Wiring.cs:825`/`:2350`/`:2404`/`:2472`) are NOT
 //!   wired: the engine drops those requests before this drain (it
 //!   skips the C# refusal smoke — the `world_sim/wiring.rs` statue-arm
 //!   gap), so `world_sim/wiring.rs` never calls this module.
-//!   `NPC.cs:90247` (the party-hat-off transition) is the
+//!   `NPC.cs:91511` (the party-hat-off transition) is the
 //!   `MakeTransitionEffectsForTextureChanges` family, cited below; that
 //!   function is a fold-source too and has no live caller yet (the town
 //!   alt-texture seam is unported — the `npc_ai_town.rs` shimmer-state
 //!   note).
 //! * [`big_mimic_spawn_smoke`] — `NPC.BigMimicSpawnSmoke`
-//!   (`NPC.cs:77494-77515`): the biome-mimic chest summon's 20× type-54
+//!   (`NPC.cs:78447-78468`): the biome-mimic chest summon's 20× type-54
 //!   smoke + the 3×2 gore-99 grid, called by `BigMimicSummonCheck`
-//!   (`:77602`) right after the `NewNPC` (`:77599`). WIRED at the
+//!   (`:78555`) right after the `NewNPC` (`:78552`). WIRED at the
 //!   `chest.rs::big_mimic_summon_check` spawn seam (the key-summon
 //!   `ChestChangeEvents` edge, `Player.cs:28760-28775`); the big-mimic
 //!   kinds 473-476 are roster-gapped (the d40 kind lane), so the smoke
 //!   fires only once a kind row lands.
 //! * [`transform_visuals`] — `NPC.TransformVisuals`
-//!   (`NPC.cs:80963-81033`): the `Transform` tail's per-kind burst
-//!   (`:81136`) — the 158↔159 gore-only arm, the 478→479 flutterfly
+//!   (`NPC.cs:81943-82013`): the `Transform` tail's per-kind burst
+//!   (`:82116`) — the 158↔159 gore-only arm, the 478→479 flutterfly
 //!   30× type-238 + four gores, the 406→405 ring, the 428→427 and
 //!   427→426 shimmer-fairy ladders. This copy is DEAD/DUPLICATE: the
 //!   live in-place transform tails call the separate census copy
@@ -42,13 +42,13 @@
 //!
 //! The teleport-in family (FOLD-SOURCE, already consumed — see the
 //! KEEP-ONE note below): [`teleport_effect`] (`Main.TeleportEffect`,
-//! `Main.cs:13233-13464` — all eleven style arms), [`npc_teleport`]
-//! (`NPC.Teleport`, `NPC.cs:81035-81058` — the two-sided Entry/Exit
+//! `Main.cs:13502-13737` — all eleven style arms), [`npc_teleport`]
+//! (`NPC.Teleport`, `NPC.cs:82015-82038` — the two-sided Entry/Exit
 //! driver), [`update_npc_teleport_visuals`]
-//! (`NPC.UpdateNPC_TeleportVisuals`, `NPC.cs:92194-92241` — the
+//! (`NPC.UpdateNPC_TeleportVisuals`, `NPC.cs:93456-93503` — the
 //! per-tick fade, styles 0/4/12/13) and
 //! [`make_transition_effects_for_texture_changes`]
-//! (`NPC.cs:90236-90263` — the town alt-texture puffs, the party-hat /
+//! (`NPC.cs:91500-91527` — the town alt-texture puffs, the party-hat /
 //! zoologist transitions — this one STAYS g61's: the town alt-texture
 //! seam is outside the g11 union).
 //!
@@ -68,7 +68,7 @@
 //! replay supersedes it), [`update_npc_teleport_visuals`] survives
 //! re-signed to the g11 `Npc` fields (`teleport_style_id` naming — the
 //! `(f32, i32, i32)` triple is retired), WIRED PRE-AI in the `UpdateNPC`
-//! slot preamble (`NPC.cs:90322` after the cast lights, BEFORE `AI()`
+//! slot preamble (`NPC.cs:91587` after the cast lights, BEFORE `AI()`
 //! `:90423`) fed `tfv = anim_time*60 % 216000` (the §5 fold of this
 //! branch's seam-4 order). The statue-14 grants ride the SAME
 //! `NpcTeleportReq` queue as the pads (§5 Fold B). This module's
@@ -89,10 +89,10 @@
 //! site is separately adjudicated (research/83, d130-canonical).
 //!
 //! **`NewNPC` itself draws no spawn dust.** `NPC.NewNPC`
-//! (`NPC.cs:80750-80795`) has exactly ONE RNG draw — the
+//! (`NPC.cs:81729-81774`) has exactly ONE RNG draw — the
 //! `Main.getGoodWorld && Main.rand.Next(3) != 0` bunny/squirrel swap
-//! (`:80752-80762`, the 46→614 / 62→66 pair) — and `OnSpawn`
-//! (`:8402-8424`) only stamps the boss presence statics. The per-kind
+//! (`:81731-81741`, the 46→614 / 62→66 pair) — and `OnSpawn`
+//! (`:8440-8464`) only stamps the boss presence statics. The per-kind
 //! spawn smoke lives in the CALLERS above; the sim's spawn seams
 //! already carry the getGoodWorld draw constants-off (the
 //! `world_sim/npcs.rs` ftw notes).
@@ -100,8 +100,8 @@
 //! RNG contract (the d50 `DustPool` contract, S1-E-1): every draw rides
 //! the caller's ONE stream in the C# evaluation order — argument
 //! expressions draw BEFORE the `NewDust`/`NewGore` internals they feed
-//! (`Utils.SelectRandom`'s `Next(len)` at `Utils.cs:2459-2462`, the
-//! `684 + Main.rand.Next(3)` gore type at `NPC.cs:80989`), and the
+//! (`Utils.SelectRandom`'s `Next(len)` at `Utils.cs:2620-2623`, the
+//! `684 + Main.rand.Next(3)` gore type at `NPC.cs:81969`), and the
 //! post-writes' draws (`Main.rand.Next(2)` noGravity gates, the scale /
 //! fadeIn `NextFloat`s) run AFTER the allocator returned — the 6000
 //! sentinel slot included (`Main.dust[6000]` exists, the pool keeps
@@ -112,13 +112,13 @@
 //!
 //! Drops (single-player port, cited at the sites): the `netMode == 2`
 //! server arms (`BigMimicSpawnSmoke`'s `SendData(51, .., 4)` relay
-//! `:77496-77500`, the `Transform` `SendData(23/54)` pair) and the
+//! `:78449-78453`, the `Transform` `SendData(23/54)` pair) and the
 //! `SoundEngine` pitch draws — the sounds ride the [`SpawnVisualsEnv::
 //! play_sound`] callback AT the C# call position WITH the caller's
 //! stream, so the wiring round rolls the case-2 `Next(-6,7)` pitch
 //! (`LegacySoundPlayer.cs:632`, the style75 convention) on the same
 //! stream without re-ordering. The style-5 arm's `PlaySound(19, .., 0)`
-//! is the raw-type INT overload (`Main.cs:13349`) and draws no pitch;
+//! is the raw-type INT overload (`Main.cs:13621`) and draws no pitch;
 //! the callback's leading `2`/`19` field discriminates the two
 //! encodings (see the `play_sound` field doc).
 //!
@@ -165,12 +165,12 @@ pub struct SpawnVisualsEnv<'a, R: DustRng + GoreRng> {
     /// rng)`. The leading pair carries TWO encodings and its first field
     /// is the discriminator (`Audio::play_teleport_cue`): `2` = a
     /// `LegacySoundStyle` pair `(2, style_id)` (`SoundID.Item6` = 6,
-    /// `Item8` = 8 — `SoundID.cs:1389`/`:1391`, every arm but style 5)
+    /// `Item8` = 8 — `SoundID.cs:426`/`:430`, every arm but style 5)
     /// resolved through the item-use façade, whose case-2 `Next(-6,7)`
     /// pitch draw rides the caller's stream here
     /// (`LegacySoundPlayer.cs:632`, the style75 `play_use_sound` seam);
     /// `19` = the raw-type int overload `(19, 0)`
-    /// (`SoundEngine.PlaySound(19, center, 0)`, `Main.cs:13349`, the
+    /// (`SoundEngine.PlaySound(19, center, 0)`, `Main.cs:13621`, the
     /// style-5 water column — that path draws NO pitch). The pure module
     /// only records the request, so a wiring must branch on `sound_id`
     /// exactly as the façade does. The caller's stream is handed THROUGH
@@ -180,13 +180,13 @@ pub struct SpawnVisualsEnv<'a, R: DustRng + GoreRng> {
     pub play_sound: &'a mut dyn FnMut(i32, i32, f32, f32, &mut R),
 }
 
-/// `Utils.ToRotationVector2` (`Utils.cs:1665-1668`): `(cos f, sin f)`
+/// `Utils.ToRotationVector2` (`Utils.cs:1733-1736`): `(cos f, sin f)`
 /// in double, cast to f32 (the style75 helper, same maths).
 fn to_rotation_vector2(f: f32) -> Vec2 {
     Vec2::new((f as f64).cos() as f32, (f as f64).sin() as f32)
 }
 
-/// `Utils.RotatedBy` (`Utils.cs:1675-1684`, centre = zero): cos/sin in
+/// `Utils.RotatedBy` (`Utils.cs:1744-1753`, centre = zero): cos/sin in
 /// DOUBLE cast to f32, then `x·c − y·s` / `x·s + y·c` in that order.
 fn rotated_by(v: Vec2, radians: f64) -> Vec2 {
     let c = radians.cos() as f32;
@@ -194,17 +194,17 @@ fn rotated_by(v: Vec2, radians: f64) -> Vec2 {
     Vec2::new(v.x * c - v.y * s, v.x * s + v.y * c)
 }
 
-/// `Utils.PoofOfSmoke` (`Utils.cs:1078-1093`), verbatim: the
+/// `Utils.PoofOfSmoke` (`Utils.cs:1105-1120`), verbatim: the
 /// `Next(3,7)` gore count, then per gore the velocity `NextFloat`
 /// BEFORE the type `Next(11,14)` (argument order), the allocator's own
 /// two draws, and the `scale = 0.7` / `velocity *= 0.5` post-writes;
 /// then ten type-16 dust (alpha 100, scale 1.5) with the `+5` position
 /// nudge and the two-`NextFloat` velocity overwrite.
 pub fn poof_of_smoke<R: DustRng + GoreRng>(env: &mut SpawnVisualsEnv<'_, R>, position: Vec2) {
-    // `:1080` — the gore count draws FIRST, on the caller's stream.
+    // `:1107` — the gore count draws FIRST, on the caller's stream.
     let num = DustRng::next_range(env.rng, 3, 7);
     for _ in 0..num {
-        // `:1083` — the velocity argument draws before the type
+        // `:1110` — the velocity argument draws before the type
         // argument: `NextFloat() * 2πf` → ToRotationVector2 → ×(2,0.7)
         // → ×0.7, then `Next(11,14)`; NewGore's default Scale is 1f.
         let rot = DustRng::next_float(env.rng) * (std::f32::consts::PI * 2.0);
@@ -213,13 +213,13 @@ pub fn poof_of_smoke<R: DustRng + GoreRng>(env: &mut SpawnVisualsEnv<'_, R>, pos
         let idx = env
             .gore
             .new_gore(env.rng, env.world, position, vel, gore_type, 1.0);
-        // `:1084-1085` — the post-writes, sentinel slot included.
+        // `:1111-1112` — the post-writes, sentinel slot included.
         let g = env.gore.slot_mut(idx);
         g.scale = 0.7;
         g.velocity *= 0.5;
     }
     for _ in 0..10 {
-        // `:1089` — Dust.NewDust(position, 14, 14, 16, 0, 0, 100,
+        // `:1114` — Dust.NewDust(position, 14, 14, 16, 0, 0, 100,
         // default, 1.5). Type 16 hits no per-type tweak arm
         // (`Dust.cs:214-252`) and is not DangerousDust.
         let idx = env.dust.new_dust(
@@ -236,9 +236,9 @@ pub fn poof_of_smoke<R: DustRng + GoreRng>(env: &mut SpawnVisualsEnv<'_, R>, pos
             Color::default(),
             1.5,
         );
-        // `:1090` — position += (5,5) BEFORE the velocity overwrite.
+        // `:1117` — position += (5,5) BEFORE the velocity overwrite.
         env.dust.slot_mut(idx).position += Vec2::splat(5.0);
-        // `:1091` — the rotation NextFloat draws first, then the
+        // `:1118` — the rotation NextFloat draws first, then the
         // magnitude NextFloat inside `(0.5f + 0.5f * NextFloat())`.
         let rot = DustRng::next_float(env.rng) * (std::f32::consts::PI * 2.0);
         let vel = to_rotation_vector2(rot) * Vec2::new(2.0, 0.7) * 0.7
@@ -247,9 +247,9 @@ pub fn poof_of_smoke<R: DustRng + GoreRng>(env: &mut SpawnVisualsEnv<'_, R>, pos
     }
 }
 
-/// `NPC.BigMimicSpawnSmoke` (`NPC.cs:77494-77515`). The
+/// `NPC.BigMimicSpawnSmoke` (`NPC.cs:78447-78468`). The
 /// `Main.netMode == 2` relay (`SendData(51, -1, -1, null, whoAmI, 4f)`
-/// + return, `:77496-77500`) is the server arm — dropped (single-player
+/// + return, `:78449-78453`) is the server arm — dropped (single-player
 /// port; the client's `51` handler re-runs this body, `NetMessage.cs`
 /// case 51's NPC-smoke number 4).
 pub fn big_mimic_spawn_smoke<R: DustRng + GoreRng>(
@@ -258,7 +258,7 @@ pub fn big_mimic_spawn_smoke<R: DustRng + GoreRng>(
     width: i32,
     height: i32,
 ) {
-    // `:77501-77506` — 20× type-54 smoke: alpha 50, scale 1.5, then
+    // `:78454-78459` — 20× type-54 smoke: alpha 50, scale 1.5, then
     // velocity ×2 + noGravity. Type 54 hits no tweak arm.
     for _ in 0..20 {
         let idx = env.dust.new_dust(
@@ -279,7 +279,7 @@ pub fn big_mimic_spawn_smoke<R: DustRng + GoreRng>(
         d.velocity *= 2.0;
         d.no_gravity = true;
     }
-    // `:77507-77514` — the 3×2 gore-99 grid. `(float)(base.width * j)`
+    // `:78460-78467` — the 3×2 gore-99 grid. `(float)(base.width * j)`
     // is the INTEGER product cast to f32, then ×0.45f; the Y row is
     // `(float)(base.height * k) * 0.5f + 10f`. Velocity (0,0), scale
     // 1.1, post ×0.3. Gore 99 is SafeGore + the sticky-exempt list
@@ -298,20 +298,20 @@ pub fn big_mimic_spawn_smoke<R: DustRng + GoreRng>(
     }
 }
 
-/// `NPC.TransformVisuals` (`NPC.cs:80963-81033`) — the `Transform`
-/// tail's visual burst (`:81136`), over the port's `Npc`. The
-/// `position += netOffset` / `-= netOffset` round trip (`:80965` /
-/// `:81032`) is kept verbatim (the style56 precedent — the float
+/// `NPC.TransformVisuals` (`NPC.cs:81943-82013`) — the `Transform`
+/// tail's visual burst (`:82116`), over the port's `Npc`. The
+/// `position += netOffset` / `-= netOffset` round trip (`:81945` /
+/// `:82012`) is kept verbatim (the style56 precedent — the float
 /// rounding of the restored position must match). The first three
 /// arms are an if/else-if chain; the 428→427 and 427→426 arms are
-/// SEPARATE `if`s in the C# (`:81008` / `:81020`) — kept separate.
+/// SEPARATE `if`s in the C# (`:81988` / `:82000`) — kept separate.
 pub fn transform_visuals<R: DustRng + GoreRng>(
     env: &mut SpawnVisualsEnv<'_, R>,
     npc: &mut Npc,
     old_type: i32,
     new_type: i32,
 ) {
-    // `:80965` — the netOffset round trip head.
+    // `:81945` — the netOffset round trip head.
     npc.x += npc.net_offset.x;
     npc.y += npc.net_offset.y;
     let pos = Vec2::new(npc.x, npc.y);
@@ -319,11 +319,11 @@ pub fn transform_visuals<R: DustRng + GoreRng>(
     let (wf, hf) = npc.size();
     let (w, h) = (wf as i32, hf as i32);
     if (old_type == 158 && new_type == 159) || (old_type == 159 && new_type == 158) {
-        // `:80966-80975` — the sleepy/awake zombie pair: NO dust, the
+        // `:81946-81955` — the sleepy/awake zombie pair: NO dust, the
         // Item8 cue + three gore-99 puffs at the top / integer-half /
         // bottom edges (−10f each), each velocity ×0.3.
-        // `(float)(base.height / 2)` is INTEGER division (`:80971`).
-        (env.play_sound)(2, 8, pos.x, pos.y, env.rng); // SoundID.Item8 = (2,8), SoundID.cs:1391
+        // `(float)(base.height / 2)` is INTEGER division (`:81951`).
+        (env.play_sound)(2, 8, pos.x, pos.y, env.rng); // SoundID.Item8 = (2,8), SoundID.cs:430
         for y in [
             pos.y - 10.0,
             pos.y + (h / 2) as f32 - 10.0,
@@ -340,7 +340,7 @@ pub fn transform_visuals<R: DustRng + GoreRng>(
             env.gore.slot_mut(idx).velocity *= 0.3;
         }
     } else if old_type == 478 && new_type == 479 {
-        // `:80976-80990` — the flutterfly hatch: 30× type-238 dust
+        // `:81956-81970` — the flutterfly hatch: 30× type-238 dust
         // (SpeedY −2), each with a `Next(2) == 0` noGravity gate drawn
         // AFTER the allocator; then gores 684/685/686 + one
         // `684 + Next(3)` — the type draw lands BEFORE that gore's
@@ -374,11 +374,11 @@ pub fn transform_visuals<R: DustRng + GoreRng>(
         env.gore
             .new_gore(env.rng, env.world, pos, vel, t, npc.scale);
     } else if old_type == 406 && new_type == 405 {
-        // `:80991-81007` — the ring: `Next(10,21)` count (stored as
+        // `:81971-81987` — the ring: `Next(10,21)` count (stored as
         // float), one `NextFloat` phase, then per dust the 0×0 type-229
         // spawn at the FLOAT-half Centre, the UnitY.RotatedBy seat,
         // the ×(22,22)/2 position offset, and the scale/fadeIn
-        // NextFloat pair (scale BEFORE fadeIn, `:81003`/`:81005`).
+        // NextFloat pair (scale BEFORE fadeIn, `:81983`/`:81985`).
         let num3 = DustRng::next_range(env.rng, 10, 21) as f32;
         let num4 = (std::f32::consts::PI * 2.0) * DustRng::next_float(env.rng);
         let vector = Vec2::new(22.0, 22.0);
@@ -400,7 +400,7 @@ pub fn transform_visuals<R: DustRng + GoreRng>(
                 Color::default(),
                 1.0,
             );
-            // `:80999` — the angle is the f32 expression
+            // `:81979` — the angle is the f32 expression
             // `num5 * (2πf) / num3 + num4`, promoted to double at the
             // RotatedBy call.
             let angle = num5 * (std::f32::consts::PI * 2.0) / num3 + num4;
@@ -418,9 +418,9 @@ pub fn transform_visuals<R: DustRng + GoreRng>(
         }
     }
     if old_type == 428 && new_type == 427 {
-        // `:81008-81019` — the shimmer-fairy step: 20× SelectRandom
+        // `:81988-81999` — the shimmer-fairy step: 20× SelectRandom
         // (229, 240) — ONE `Next(2)` per dust, drawn BEFORE the
-        // allocator (`Utils.cs:2459-2462`); noGravity, scale
+        // allocator (`Utils.cs:2620-2623`); noGravity, scale
         // 0.6+NextFloat×1.8, fadeIn 0.25, velocity ×scale/2.
         for _ in 0..20 {
             let t = [229, 240][DustRng::next_max(env.rng, 2) as usize];
@@ -447,7 +447,7 @@ pub fn transform_visuals<R: DustRng + GoreRng>(
         }
     }
     if old_type == 427 && new_type == 426 {
-        // `:81020-81031` — the final step: 30× SelectRandom
+        // `:82000-82011` — the final step: 30× SelectRandom
         // (229, 240, 240) — ONE `Next(3)`, the doubled 240 weight is
         // the C#'s own; velocity ×scale×0.75 (NOT /2).
         for _ in 0..30 {
@@ -474,13 +474,13 @@ pub fn transform_visuals<R: DustRng + GoreRng>(
             d.velocity *= d.scale * 0.75;
         }
     }
-    // `:81032` — the netOffset round trip tail.
+    // `:82012` — the netOffset round trip tail.
     npc.x -= npc.net_offset.x;
     npc.y -= npc.net_offset.y;
 }
 
-/// `Main.TeleportEffect` (`Main.cs:13233-13464`) — the teleport-in /
-/// teleport-out burst family. `NPC.Teleport` (`NPC.cs:81035-81058`)
+/// `Main.TeleportEffect` (`Main.cs:13502-13737`) — the teleport-in /
+/// teleport-out burst family. `NPC.Teleport` (`NPC.cs:82015-82038`)
 /// calls it TWICE (Entry at the old rect, Exit at the new) — the `side`
 /// parameter is unread inside the C# body (only style 10 reads
 /// `otherPosition`), so the port drops it. All eleven C# arms:
@@ -492,14 +492,14 @@ pub fn transform_visuals<R: DustRng + GoreRng>(
 /// fn and keeps the g11 dispatcher → body path. Kept compiling until
 /// the merge so this branch's witnesses stay runnable.
 ///
-/// The `effectRect` is `NPC.getRect()` (`NPC.cs:90025-90028`): the
+/// The `effectRect` is `NPC.getRect()` (`NPC.cs:91289-91292`): the
 /// INTEGER-cast top-left + the integer width/height. Styles 9/10
 /// `Inflate(15,15)` mutate the rect FIRST (X−15, Y−15, W+30, H+30).
 ///
 /// `PortalHelper.GetPortalColor` (`PortalHelper.cs:373-392`) rides the
 /// `netMode == 0` arm: portal 0 → hsl(0.12, 1, 0.5), else
 /// hsl(0.52, 1, 0.6), alpha 66 — then style 4's `obj.color.A = 255`
-/// overwrite (`Main.cs:13330`).
+/// overwrite (`Main.cs:13602`).
 #[allow(clippy::too_many_arguments)]
 pub fn teleport_effect<R: DustRng + GoreRng>(
     env: &mut SpawnVisualsEnv<'_, R>,
@@ -512,7 +512,7 @@ pub fn teleport_effect<R: DustRng + GoreRng>(
 ) {
     match style {
         0 | 1 => {
-            // `:13237-13274` — the wizard (0: type 159, Item6) and
+            // `:13506-13545` — the wizard (0: type 159, Item6) and
             // rod-of-discord (1: type 164, Item8) arms share the shape:
             // the INTEGER `Width*Height/5` count ×mult, per dust the
             // allocator then the `Next(20,70)*0.01` scale ASSIGNMENT +
@@ -553,7 +553,7 @@ pub fn teleport_effect<R: DustRng + GoreRng>(
             }
         }
         2 => {
-            // `:13275-13283` — the Chaos-State ghost puff: 50×mult
+            // `:13546-13554` — the Chaos-State ghost puff: 50×mult
             // type-58 dust, alpha 150, Color.GhostWhite (248,248,255,
             // 255), scale 1.2, velocity ×0.5. NO sound. Type 58 hits
             // no tweak arm (the 59..=65 band starts above it).
@@ -577,7 +577,7 @@ pub fn teleport_effect<R: DustRng + GoreRng>(
             }
         }
         3 => {
-            // `:13284-13317` — the King-Slime-style teleport: 50×mult
+            // `:13555-13588` — the King-Slime-style teleport: 50×mult
             // type-180 dust, noGravity, then the FIVE `Next(3)==0`
             // ×0.75 rolls (each draws), two `Next(3)==0` ×2/×1.2
             // bumps, one `Next(2)==0` gate whose body draws
@@ -630,7 +630,7 @@ pub fn teleport_effect<R: DustRng + GoreRng>(
             }
         }
         4 => {
-            // `:13318-13333` — the portal pair: W*H/5×mult type-263
+            // `:13589-13605` — the portal pair: W*H/5×mult type-263
             // dust coloured by GetPortalColor(extraInfo), noLight +
             // noGravity + scale 1.2 + fadeIn 0.4, then the alpha-255
             // overwrite. Item8 first. Type 263 hits no tweak arm.
@@ -643,7 +643,7 @@ pub fn teleport_effect<R: DustRng + GoreRng>(
             );
             let count = ((rect.2 * rect.3 / 5) as f32 * dust_count_mult) as i32;
             let mut color = portal_color(extra_info);
-            color.a = 255; // `:13330`
+            color.a = 255; // `:13602`
             for _ in 0..count {
                 let idx = env.dust.new_dust(
                     env.rng,
@@ -668,12 +668,12 @@ pub fn teleport_effect<R: DustRng + GoreRng>(
             }
         }
         5 | 7 => {
-            // `:13334-13369` — the water (5: dustWater(), sound 19)
+            // `:13606-13641` — the water (5: dustWater(), sound 19)
             // and lava (7: type 35, Item8) columns: 100×mult / 50×mult
             // NewDustDirect over the height+24 box, velocity.Y ×0
             // then −3.5, velocity.X ×1.5, scale 0.8, alpha 130,
             // noGravity, fadeIn 1.2. The sound fires AFTER the loop
-            // (both arms — `:13349`/`:13367`), at the rect Centre
+            // (both arms — `:13621`/`:13639`), at the rect Centre
             // (float halves), style 5's volume argument 0.
             let (dust_type, count) = if style == 5 {
                 (
@@ -717,7 +717,7 @@ pub fn teleport_effect<R: DustRng + GoreRng>(
             }
         }
         9 => {
-            // `:13370-13380` — the pylon hop: Inflate(15,15) FIRST,
+            // `:13642-13652` — the pylon hop: Inflate(15,15) FIRST,
             // then 100×mult SpawnInWorldDust(extraInfo, rect) calls;
             // Item6 after, at the INFLATED integer centre.
             rect = (rect.0 - 15, rect.1 - 15, rect.2 + 30, rect.3 + 30);
@@ -728,10 +728,10 @@ pub fn teleport_effect<R: DustRng + GoreRng>(
             (env.play_sound)(2, 6, (rect.0 + rect.2 / 2) as f32, (rect.1 + rect.3 / 2) as f32, env.rng);
         }
         10 => {
-            // `:13381-13418` — the Rod-of-Harmony shimmer: Inflate,
+            // `:13653-13691` — the Rod-of-Harmony shimmer: Inflate,
             // 60×mult, per dust the fadeIn/scale NextFloat pair FIRST
-            // (`:13388-13389`), then the hsl colour NextFloat inside
-            // the NewDustDirect argument (`:13390`, drawn before the
+            // (`:13660-13661`), then the hsl colour NextFloat inside
+            // the NewDustDirect argument (`:13662`, drawn before the
             // allocator), the Next(20,70) scale roll + the n<10/n<5
             // bumps (OVERWRITTEN below — the rolls still run), the
             // n < count×0.8 velocity lerp toward otherPosition with
@@ -780,7 +780,7 @@ pub fn teleport_effect<R: DustRng + GoreRng>(
                     d.scale = scale;
                     d.fade_in = fade_in;
                 }
-                // `:13408-13414` — the clone guard reads the SPAWNED
+                // `:13680-13686` — the clone guard reads the SPAWNED
                 // slot's dustIndex (the sentinel refuses).
                 if env.dust.slot(idx).dust_index != tr_core::particles::DUST_SENTINEL {
                     let clone = env.dust.clone_dust(env.rng, env.dust_ctx, env.world, idx);
@@ -793,10 +793,10 @@ pub fn teleport_effect<R: DustRng + GoreRng>(
             (env.play_sound)(2, 8, (rect.0 + rect.2 / 2) as f32, (rect.1 + rect.3 / 2) as f32, env.rng);
         }
         11 => {
-            // `:13419-13446` — the mystic-frog / shellphone hop: 50
+            // `:13692-13719` — the mystic-frog / shellphone hop: 50
             // dust (NO mult), per dust the `Next(4)` colour pick
             // FIRST, then the position's TWO NextFloats
-            // (`Utils.NextVector2FromRectangle`, `Utils.cs:1256-1259`)
+            // (`Utils.NextVector2FromRectangle`, `Utils.cs:1283-1286`)
             // inside the NewDustPerfect argument, the allocator, then
             // noGravity / colour / velocity ×2 / scale
             // 0.8+NextFloat×0.6 / fadeIn 0.5. NO sound.
@@ -830,7 +830,7 @@ pub fn teleport_effect<R: DustRng + GoreRng>(
             }
         }
         13 => {
-            // `:13447-13462` — the frog's style-13 sparkle: Item8
+            // `:13720-13737` — the frog's style-13 sparkle: Item8
             // first (integer Centre), then 21 dust (NO mult): the
             // position's two NextFloats, the `Next(1,3)` SCALE
             // argument (drawn before the allocator), a 2×2 type-27
@@ -948,7 +948,7 @@ fn pylon_spawn_in_world_dust<R: DustRng + GoreRng>(
     d.velocity.y -= 0.2;
 }
 
-/// `NPC.Teleport` (`NPC.cs:81035-81058`) — the two-sided burst driver:
+/// `NPC.Teleport` (`NPC.cs:82015-82038`) — the two-sided burst driver:
 /// the PRE-move `teleportTime > 0` 0.3 dustCountMult, the Entry call
 /// at the OLD rect (extraInfo2 = lastPortalColorIndex for style 4,
 /// else 0), the position move, the style-4 lastPortalColorIndex latch,
@@ -1008,30 +1008,30 @@ pub fn npc_teleport<R: DustRng + GoreRng>(
     teleport.1 = style;
 }
 
-/// `NPC.UpdateNPC_TeleportVisuals` (`NPC.cs:92194-92241`) — the
-/// per-tick teleport fade, called from `UpdateNPC` (`:90322`) after
-/// `UpdateAltTexture` (`:90313`) + `UpdateNPC_CastLights` (`:90320`)
+/// `NPC.UpdateNPC_TeleportVisuals` (`NPC.cs:93456-93503`) — the
+/// per-tick teleport fade, called from `UpdateNPC` (`:91587`) after
+/// `UpdateAltTexture` (`:91474`) + `UpdateNPC_CastLights` (`:91585`)
 /// and BEFORE `AI()` (`:90423`), on the `UpdateNPCs` stream. The
 /// teleport fields ride the caller's `(teleportTime, teleportStyle,
 /// lastPortalColorIndex)` triple (see [`npc_teleport`]);
 /// `time_for_visual_effects` is `Main.timeForVisualEffects`
-/// (`Main.cs:1181`, a double).
+/// (`Main.cs:1280`, a double).
 ///
-/// * Style 0 (`:92200-92209`): the `Next(100)` gate against
+/// * Style 0 (`:93462-93471`): the `Next(100)` gate against
 ///   `100×time×2`, then ONE type-159 dust at the getRect box with
 ///   scale = time×1.5, noGravity, velocity ×1.1. NO time decrement
 ///   inside the arm — only the shared −0.005 tail.
-/// * Style 4 (`:92210-92222`): time −0.02 FIRST, the `Next(100)` gate
+/// * Style 4 (`:93472-93484`): time −0.02 FIRST, the `Next(100)` gate
 ///   against `100×time` (the DECREMENTED value), then a type-263 dust
 ///   coloured `GetPortalColor(lastPortalColorIndex)` — alpha stays 66
 ///   (no overwrite here, unlike the TeleportEffect burst) — noLight,
 ///   noGravity, scale 1.2, fadeIn 0.4.
-/// * Style 12 (`:92223-92235`): the same shape, colour
+/// * Style 12 (`:93485-93497`): the same shape, colour
 ///   `hslToRgb((float)(timeForVisualEffects/60.0) % 1f, 1, 0.75, 0)`
 ///   — alpha 0.
-/// * Style 13 (`:92236-92239`): time = 0, no dust.
-/// * The tail (`:92240`): `time = max(0, time − 0.005)` runs for EVERY
-///   style that entered (the `time > 0` head gate `:92196-92199`
+/// * Style 13 (`:93498-93501`): time = 0, no dust.
+/// * The tail (`:93502`): `time = max(0, time − 0.005)` runs for EVERY
+///   style that entered (the `time > 0` head gate `:93458-93461`
 ///   returns before it otherwise).
 ///
 /// DEPRECATED (FOLD-SOURCE — g11 research/116 §4/§5, executed at g11
@@ -1048,7 +1048,7 @@ pub fn update_npc_teleport_visuals<R: DustRng + GoreRng>(
     teleport: &mut (f32, i32, i32),
     time_for_visual_effects: f64,
 ) {
-    // `:92196-92199` — the head gate: no draws, no decrement.
+    // `:93458-93461` — the head gate: no draws, no decrement.
     if !(teleport.0 > 0.0) {
         return;
     }
@@ -1057,10 +1057,10 @@ pub fn update_npc_teleport_visuals<R: DustRng + GoreRng>(
     let (w, h) = (wf as i32, hf as i32);
     match teleport.1 {
         0 => {
-            // `:92202` — the gate compares the int roll as float.
+            // `:93464` — the gate compares the int roll as float.
             if (DustRng::next_max(env.rng, 100) as f32) <= 100.0 * teleport.0 * 2.0 {
-                // `:92204` — the box origin is getRect().X/Y: the
-                // INTEGER-cast position (`NPC.cs:90027`).
+                // `:93466` — the box origin is getRect().X/Y: the
+                // INTEGER-cast position (`NPC.cs:91291`).
                 let rect_pos = Vec2::new((npc.x as i32) as f32, (npc.y as i32) as f32);
                 let idx = env.dust.new_dust(
                     env.rng,
@@ -1083,7 +1083,7 @@ pub fn update_npc_teleport_visuals<R: DustRng + GoreRng>(
             }
         }
         4 => {
-            // `:92212-92213` — decrement BEFORE the gate.
+            // `:93474-93475` — decrement BEFORE the gate.
             teleport.0 -= 0.02;
             if (DustRng::next_max(env.rng, 100) as f32) <= 100.0 * teleport.0 {
                 let idx = env.dust.new_dust(
@@ -1109,7 +1109,7 @@ pub fn update_npc_teleport_visuals<R: DustRng + GoreRng>(
             }
         }
         12 => {
-            // `:92225-92226`.
+            // `:93487-93488`.
             teleport.0 -= 0.02;
             if (DustRng::next_max(env.rng, 100) as f32) <= 100.0 * teleport.0 {
                 let hue = ((time_for_visual_effects / 60.0) as f32) % 1.0;
@@ -1137,24 +1137,24 @@ pub fn update_npc_teleport_visuals<R: DustRng + GoreRng>(
             }
         }
         13 => {
-            // `:92238` — the frog's instant clear.
+            // `:93500` — the frog's instant clear.
             teleport.0 = 0.0;
         }
         _ => {}
     }
-    // `:92240` — the shared decay tail (Math.Max(0f, ..)).
+    // `:93502` — the shared decay tail (Math.Max(0f, ..)).
     teleport.0 = (teleport.0 - 0.005).max(0.0);
 }
 
 /// `NPC.MakeTransitionEffectsForTextureChanges`
-/// (`NPC.cs:90236-90263`) — the town-NPC alt-texture transition puffs,
-/// called by `UpdateAltTexture` (`:90231`) when the party hat /
+/// (`NPC.cs:91500-91527`) — the town-NPC alt-texture transition puffs,
+/// called by `UpdateAltTexture` (`:91474`) when the party hat /
 /// zoologist form flips (the `!ForcePartyHatOn` gate lives in the
 /// caller). Three arms, all separate `if`s:
-/// * 0→1 (`:90238-90244`): 20× dust of type `139 + Next(4)` — the type
+/// * 0→1 (`:91502-91508`): 20× dust of type `139 + Next(4)` — the type
 ///   draw BEFORE the allocator — SpeedY −2, the height/4 INTEGER box.
-/// * 1→0 (`:90245-90248`): the [`poof_of_smoke`] at the position.
-/// * type 633 only, 0↔2 (`:90249-90262`): 20× NewDustDirect type 262,
+/// * 1→0 (`:91509-91512`): the [`poof_of_smoke`] at the position.
+/// * type 633 only, 0↔2 (`:91513-91526`): 20× NewDustDirect type 262,
 ///   SpeedY −2, noGravity + scale 2 post-writes.
 pub fn make_transition_effects_for_texture_changes<R: DustRng + GoreRng>(
     env: &mut SpawnVisualsEnv<'_, R>,
@@ -1166,7 +1166,7 @@ pub fn make_transition_effects_for_texture_changes<R: DustRng + GoreRng>(
     let (wf, hf) = npc.size();
     let (w, h) = (wf as i32, hf as i32);
     if old_alt_texture == 0 && current_alt_texture == 1 {
-        // `:90240-90243` — `(float)(base.height / 4)` is INTEGER
+        // `:91504-91507` — `(float)(base.height / 4)` is INTEGER
         // division; the type argument draws per dust.
         for _ in 0..20 {
             let dust_type = 139 + DustRng::next_max(env.rng, 4);
@@ -1187,10 +1187,10 @@ pub fn make_transition_effects_for_texture_changes<R: DustRng + GoreRng>(
         }
     }
     if old_alt_texture == 1 && current_alt_texture == 0 {
-        // `:90247`.
+        // `:91511`.
         poof_of_smoke(env, pos);
     }
-    // `:90249-90252` — the zoologist gate.
+    // `:91513-91516` — the zoologist gate.
     if npc.kind.cs_id() != 633 {
         return;
     }
@@ -1198,7 +1198,7 @@ pub fn make_transition_effects_for_texture_changes<R: DustRng + GoreRng>(
     if (old_alt_texture == 0 && current_alt_texture == num)
         || (old_alt_texture == num && current_alt_texture == 0)
     {
-        // `:90256-90261` — NewDustDirect (the NaN zeroing runs even
+        // `:91520-91525` — NewDustDirect (the NaN zeroing runs even
         // though the rolled velocity is never NaN here).
         for _ in 0..20 {
             let idx = env.dust.new_dust_direct(
@@ -1328,7 +1328,7 @@ mod tests {
         vec![Draw::Range(10, 31), Draw::Range(-20, 21)]
     }
 
-    /// `Utils.cs:1080-1092` — the poof's exact slot sequence: the
+    /// `Utils.cs:1107-1119` — the poof's exact slot sequence: the
     /// count, then per gore [vel NextFloat, type Next(11,14), the
     /// allocator pair], then ten × [the 14×14 dust block, two
     /// NextFloats].
@@ -1380,7 +1380,7 @@ mod tests {
         }
     }
 
-    /// `NPC.cs:77501-77514` — 20 dust blocks then six gore pairs; the
+    /// `NPC.cs:78454-78467` — 20 dust blocks then six gore pairs; the
     /// velocity ×2 / noGravity post-writes and the integer-product
     /// grid positions.
     #[test]
@@ -1459,7 +1459,7 @@ mod tests {
         assert!(!dust.slot(0).active, "no real slot was taken");
     }
 
-    /// `NPC.cs:80976-80990` — the 478→479 arm: per dust the block then
+    /// `NPC.cs:81956-81970` — the 478→479 arm: per dust the block then
     /// the `Next(2)` gate; the four gores last, the fourth's `Next(3)`
     /// BEFORE its allocator pair.
     #[test]
@@ -1499,7 +1499,7 @@ mod tests {
         assert!((684..687).contains(&types[3]));
     }
 
-    /// `NPC.cs:80991-81007` — the 406→405 ring: the count + phase
+    /// `NPC.cs:81971-81987` — the 406→405 ring: the count + phase
     /// draws, then per dust the 0×0 block (the 5-clamp → Next(1)
     /// pair) + scale/fadeIn NextFloats; every seat sits 11 px from
     /// the centre and |velocity| == scale.
@@ -1542,7 +1542,7 @@ mod tests {
         }
     }
 
-    /// `NPC.cs:81008-81031` — the fairy ladders: SelectRandom's
+    /// `NPC.cs:81988-82011` — the fairy ladders: SelectRandom's
     /// Next(2)/Next(3) BEFORE each dust block, one scale NextFloat
     /// after; the velocity multipliers differ (scale/2 vs scale×0.75)
     /// and the fadeIn is the 0.25 constant.
@@ -1602,7 +1602,7 @@ mod tests {
         }
     }
 
-    /// `NPC.cs:80965`/`:81032` — the netOffset round trip restores the
+    /// `NPC.cs:81945`/`:82012` — the netOffset round trip restores the
     /// position exactly, and the dust spawns at the OFFSET position.
     #[test]
     fn w4_g61_transform_net_offset_round_trip() {
@@ -1631,7 +1631,7 @@ mod tests {
         }
     }
 
-    /// `NPC.cs:80966-80975` — the 158↔159 arm is gore-only: the Item8
+    /// `NPC.cs:81946-81955` — the 158↔159 arm is gore-only: the Item8
     /// cue at the position, three gore pairs, the INTEGER half-height
     /// seat, and NO dust draws.
     #[test]
@@ -1664,7 +1664,7 @@ mod tests {
         assert!(!dust.slot(0).active);
     }
 
-    /// `Main.cs:13240-13252` — styles 0/1: the INTEGER W*H/5 count,
+    /// `Main.cs:13509-13521` — styles 0/1: the INTEGER W*H/5 count,
     /// per dust the block then the Next(20,70) scale roll; the j<10 /
     /// j<5 bumps stack (+0.5 for the first five).
     #[test]
@@ -1716,7 +1716,7 @@ mod tests {
         assert_eq!((160.0f32 * 0.3) as i32, 48);
     }
 
-    /// `Main.cs:13284-13317` — style 3: per dust the block + five
+    /// `Main.cs:13555-13588` — style 3: per dust the block + five
     /// Next(3) + two Next(3) + one Next(2), and the Next(2) body's
     /// Next(75,100)/Next(25,75) pair only when the gate opens; the
     /// unconditional ×0.8 scale tail.
@@ -1786,7 +1786,7 @@ mod tests {
         let _ = gates_opened;
     }
 
-    /// `Main.cs:13318-13333` + `PortalHelper.cs:378-392` — style 4:
+    /// `Main.cs:13589-13605` + `PortalHelper.cs:378-392` — style 4:
     /// the portal colour by index parity, alpha 66 → 255 overwrite,
     /// the fixed scale/fadeIn, no allocator-side draws beyond the
     /// block.
@@ -1817,7 +1817,7 @@ mod tests {
             let d = dust.slot(i);
             assert_eq!(d.dust_type, 263);
             assert_eq!((d.color.r, d.color.g, d.color.b), (want[0], want[1], want[2]));
-            assert_eq!(d.color.a, 255, ":13330 overwrites the 66");
+            assert_eq!(d.color.a, 255, ":13602 overwrites the 66");
             assert!(d.no_light && d.no_gravity);
             assert_eq!(d.scale, 1.2);
             assert_eq!(d.fade_in, 0.4);
@@ -1828,7 +1828,7 @@ mod tests {
         assert_eq!((p0.r, p0.g, p0.b, p0.a), (w0[0], w0[1], w0[2], 66));
     }
 
-    /// `Main.cs:13370-13380` + `TeleportPylonsSystem.cs:327-393` —
+    /// `Main.cs:13642-13652` + `TeleportPylonsSystem.cs:327-393` —
     /// style 9 inflates FIRST (the dust box AND the sound centre read
     /// the inflated rect), 100×mult type-43 dust with the per-type
     /// colour and the ×0.1 / Y−0.2 velocity tail.
@@ -1866,7 +1866,7 @@ mod tests {
         }
     }
 
-    /// `Main.cs:13381-13418` — style 10: the fadeIn/scale/hue
+    /// `Main.cs:13653-13691` — style 10: the fadeIn/scale/hue
     /// NextFloat triple BEFORE the allocator, the overwritten scale
     /// roll still drawn, the n<80% lerp gate, and the clone's own
     /// 0×0 block + ×0.65 pair + white colour.
@@ -1914,7 +1914,7 @@ mod tests {
         }
     }
 
-    /// `NPC.cs:81035-81058` — the driver: Entry at the old rect, Exit
+    /// `NPC.cs:82015-82038` — the driver: Entry at the old rect, Exit
     /// at the new, the pre-move mult, the style-4 index latch between
     /// the calls, teleportTime/Style written last.
     #[test]
@@ -1958,7 +1958,7 @@ mod tests {
         }
     }
 
-    /// `Main.cs:13419-13446` — style 11: per dust the Next(4) colour
+    /// `Main.cs:13692-13719` — style 11: per dust the Next(4) colour
     /// pick, the two position NextFloats, the 0×0 block, the scale
     /// NextFloat; the colour table and the ×2 velocity.
     #[test]
@@ -2016,7 +2016,7 @@ mod tests {
         }
     }
 
-    /// `Main.cs:92200-92240` — the per-tick fade: style 0's ×2 gate
+    /// `NPC.cs:93462-93502` — the per-tick fade: style 0's ×2 gate
     /// with NO in-arm decrement, style 4's decrement-BEFORE-gate, the
     /// shared −0.005 tail, style 13's instant clear, and the time<=0
     /// head gate drawing nothing.
@@ -2120,7 +2120,7 @@ mod tests {
         }
     }
 
-    /// `Main.cs:92223-92235` — style 12's colour is the visual-effects
+    /// `NPC.cs:93485-93497` — style 12's colour is the visual-effects
     /// clock hue at luminosity 0.75, alpha 0.
     #[test]
     fn w4_g61_teleport_visuals_style12_clock_hue() {
@@ -2152,7 +2152,7 @@ mod tests {
         assert_eq!(tp.0, 1.03 - 0.02 - 0.005);
     }
 
-    /// `NPC.cs:90238-90262` — the alt-texture transitions: the 0→1
+    /// `NPC.cs:91502-91526` — the alt-texture transitions: the 0→1
     /// per-dust type draw + the height/4 INTEGER box; the 633-only
     /// 0↔2 direct arm; the 1→0 poof delegation.
     #[test]

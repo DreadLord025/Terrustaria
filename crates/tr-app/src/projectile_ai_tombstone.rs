@@ -1,9 +1,10 @@
 //! W4-d2 — the aiStyle-17 tombstones: the Tombstone (43), the five grave
 //! markers (201-205) and the five rich gravestones (527-531). `AI()`'s
 //! `else if (this.aiStyle == 17)` (`Projectile.cs:25316-25366`), plus the
-//! movement half (`HandleMovement`'s aiStyle-17 bounce `:19310-19320`
-//! and the blocked-move prologue's `Next(3)` `:17948`) and the death
-//! spawn (`Player.DropTombstone` `:39108-39136`, wired in `death.rs`).
+//! movement half (`HandleMovement`'s aiStyle-17 bounce `:19310-19320`,
+//! the blocked-move prologue's cut chains `:17926-18001` and its
+//! `Next(3)` `:17948`) and the death spawn (`Player.DropTombstone`
+//! `:39108-39136`, wired in `death.rs`).
 //!
 //! Census verdicts (the C# the port now matches):
 //!
@@ -30,9 +31,15 @@
 //!   below is that last step.
 //!   The `NetMessage` sends are the single-player no-ops.
 //! * **The movement** (`HandleMovement`): the blocked-move prologue
-//!   consumes exactly ONE `Next(3)` per blocked move (`:17948` — the
-//!   FIRST operand, rolled even when the cut gates fail; the
-//!   light-items precedent). The aiStyle-17 bounce (`:19310-19320`):
+//!   runs the two tile-cut chains FIRST — the 484 pass (`:17926-17963`)
+//!   then the `Next(3)` (`:17948` — the FIRST operand, rolled even when
+//!   the cut gates fail; the light-items precedent) and the cracked-brick
+//!   481-483 pass on the `== 0` roll (`:17964-18001`), both through the
+//!   shared `projectile_ai_falling::cut_tiles_in_flight_box` walk. The
+//!   tombstone gates fold to `damage > 0`: the FTW spawn damage 70 and the
+//!   `friendly = hostile = true` flip are set by the same For-the-Worthy
+//!   arm (`:1295-1299`, `Player.cs:39510-39513`). The aiStyle-17 bounce
+//!   (`:19310-19320`):
 //!   the changed X axis reverses at ×−0.75, the changed Y axis at
 //!   ×−0.7 ONLY when `lastVelocity.Y > 1.5`; the post-bounce velocity
 //!   integrates (`UpdatePosition` `:20445`). The world-edge flag is
@@ -57,7 +64,9 @@
 //!   (`random_style_range = 0`, no specific random styles — the
 //!   `:761-793` random-style block never runs; the `place_rng` stream
 //!   is taken/restored exactly like `edit::place_item_tile`).
-//! - The blocked move consumes ONE `Next(3)` (`:17948`).
+//! - The blocked move consumes ONE `Next(3)` (`:17948`); the two cut
+//!   walks (`:17926-17963`/`:17964-18001`) draw ZERO — the shared helper
+//!   takes no stream.
 //! - The spawn's two launch draws ride the `UpdatePlayers` stream
 //!   (`KillMe` runs inside `Player.Update`, `Main.cs:17754`) AFTER the
 //!   kind roll — witnessed in `death.rs`.
@@ -72,10 +81,12 @@
 //! block is unported for these kinds — the Shimmer buoyancy
 //! `:22504-22515` is unreachable without it), the `DateTime.Now` date
 //! suffix on the epitaph (wall-clock, non-deterministic — the death
-//! text alone is stored), the tile-cut bodies (`:17910-17985` — the
-//! tombstones' damage 0 fails the gate in the classic world; the
-//! getGoodWorld 70-damage tombstone's cut is the unported layer, the
-//! roll still fires).
+//! text alone is stored). The tile-cut bodies (`:17910-17985`) are
+//! ported now through the shared walk: the classic-world tombstone's
+//! damage 0 fails the gate exactly as the C# `damage > 0` does, the
+//! For-the-Worthy one (damage 70) cuts 484 first and 481-483 on the
+//! `Next(3) == 0` roll — the `Next(3)` draw is still consumed on every
+//! blocked move, cut gates or not.
 
 use glam::Vec2;
 use tr_core::loot::DropRng;
@@ -201,11 +212,24 @@ pub(crate) fn tombstone_step(
             if hit_y {
                 p.vel.y = 0.0;
             }
-            // `:17948` — the prologue's Next(3) is the FIRST operand:
-            // it fires on EVERY blocked move even when the cut gates
-            // (owner/CanCutTiles/friendly/damage) fail. The cut bodies
-            // skip with the unported layer (module doc).
-            let _ = rng.next_range(0, 3);
+            // `:17926-17963` — the 484 cut runs on EVERY blocked move
+            // FIRST (no call-site rand), through the shared walk. Its
+            // gate is `owner == Main.myPlayer` + `CanCutTiles()` (passes:
+            // aiStyle 17 is not on the style refusal list and no tomb
+            // kind is on the type list) + `damage > 0`; the FTW-only
+            // spawn damage (`Player.cs:39510-39513`) stands in for the
+            // `(friendly || hostile)` flip that the same For-the-Worthy
+            // arm sets (`:1295-1299`/`:2913-2917`/`:6018-6022`).
+            crate::projectile_ai_falling::cut_tiles_in_flight_box(p, world, local_owner, false);
+            // `:17948` — the prologue's Next(3) is the FIRST operand: it
+            // fires on EVERY blocked move even when the cut gates fail;
+            // the cracked-brick pass (`:17964-18001`, `TileID.Sets.
+            // CrackedBricks` = 481-483) runs on the `== 0` roll, AFTER
+            // the 484 block (the C#'s own order).
+            let cut_roll = rng.next_range(0, 3);
+            if cut_roll == 0 {
+                crate::projectile_ai_falling::cut_tiles_in_flight_box(p, world, local_owner, true);
+            }
             // `:19310-19320` — the aiStyle-17 bounce: the changed X
             // reverses ×−0.75; the changed Y ×−0.7 only when the LAST
             // Y cleared 1.5.
@@ -405,6 +429,68 @@ mod tests {
         // The X probe blocks (326+24+8 = 358 > 352).
         assert!((p.vel.x - (8.0 * -0.75)).abs() < 1e-5, "×−0.75");
         assert_eq!(p.direction, -1, "the post-bounce X sign flips");
+    }
+
+    #[test]
+    fn the_ftw_blocked_move_cuts_484_then_the_roll_cracked_bricks() {
+        // `:17926-17963` + `:17964-18001` — the shared cut walk in the
+        // C#'s own order: the 484 pass on EVERY blocked move, the
+        // `TileID.Sets.CrackedBricks` (481-483) pass on the `Next(3) == 0`
+        // roll. The gate folds to `owner == Main.myPlayer && damage > 0`
+        // (`Player.cs:39510-39513`), so a classic-world tombstone
+        // (damage 0) cuts nothing.
+        fn wall_world() -> World {
+            let mut w = air_world();
+            for y in 18..24 {
+                let i = w.index(22, y);
+                w.tiles[i] = Tile { kind: 1, ..Default::default() };
+                w.tiles[i].flags |= FLAG_ACTIVE;
+            }
+            w
+        }
+        fn put(w: &mut World, x: i32, y: i32, kind: u16) {
+            let i = w.index(x, y);
+            w.tiles[i] = Tile { kind, ..Default::default() };
+            w.tiles[i].flags |= FLAG_ACTIVE;
+        }
+
+        // The classic world: damage 0 fails the gate — nothing cut.
+        let mut w = wall_world();
+        put(&mut w, 21, 19, 484);
+        let mut p = tomb(43);
+        p.pos = Vec2::new(326.0, 320.0);
+        p.vel = Vec2::new(8.0, 0.5);
+        let mut rng = Recorder { draws: Vec::new(), next: 1 };
+        tombstone_step(&mut p, &mut w, &mut rng, 0, false);
+        assert!(w.tile(21, 19).is_some_and(|t| t.active()), "damage 0 cuts nothing");
+        assert_eq!(rng.draws, vec![(0, 3)], "still exactly one Next(3)");
+
+        // The FTW world: damage 70 → the 484 pass cuts; the roll is 1,
+        // so the cracked-brick pass never runs.
+        let mut w = wall_world();
+        put(&mut w, 21, 19, 484);
+        put(&mut w, 20, 20, 481);
+        let mut p = tomb(43);
+        p.damage = 70;
+        p.pos = Vec2::new(326.0, 320.0);
+        p.vel = Vec2::new(8.0, 0.5);
+        let mut rng = Recorder { draws: Vec::new(), next: 1 };
+        tombstone_step(&mut p, &mut w, &mut rng, 0, false);
+        assert!(w.tile(21, 19).is_some_and(|t| !t.active()), "the 484 cut lands");
+        assert!(w.tile(20, 20).is_some_and(|t| t.active()), "roll 1 keeps the cracked brick");
+
+        // Roll 0: the cracked-brick pass runs too (`:17964-18001`).
+        let mut w = wall_world();
+        put(&mut w, 21, 19, 484);
+        put(&mut w, 20, 20, 481);
+        let mut p = tomb(43);
+        p.damage = 70;
+        p.pos = Vec2::new(326.0, 320.0);
+        p.vel = Vec2::new(8.0, 0.5);
+        let mut rng = Recorder { draws: Vec::new(), next: 0 };
+        tombstone_step(&mut p, &mut w, &mut rng, 0, false);
+        assert!(w.tile(21, 19).is_some_and(|t| !t.active()));
+        assert!(w.tile(20, 20).is_some_and(|t| !t.active()), "roll 0 cuts the cracked brick");
     }
 
     #[test]

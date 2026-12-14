@@ -10,11 +10,14 @@
 //! The zombie family's folds (documented, ANALYSIS "The zombie fighter
 //! audit (S1-D-3z)"):
 //! - `flag` (the hop flag, `:59831`'s `| flag`) is set only by the
-//!   scarecrow 305-309 arm (`npc_ai3_speeds`' `fx.hop_flag`, dropped by
-//!   `run_ai3_ladder` — the pre-existing deferral): false for every zombie
-//!   kind, so the ground probe runs iff `velocity.Y == 0`.
-//! - `flag6` (`:57019-57026`) = `velocity.X == 0 && !justHit`; `justHit`
-//!   rides the port's `hurt_cd > 0` stand-in (the poltergeist convention).
+//!   scarecrow 305-309 arm (`npc_ai3_speeds`' `fx.hop_flag`), carried out of
+//!   `run_ai3_ladder` as `Some(fx.hop_flag)` and threaded into the scan
+//!   (a04-s004-4): false for every zombie kind, so the ground probe runs iff
+//!   `velocity.Y == 0` there.
+//! - `flag6` (`:57693-57702`) = `velocity.X == 0 && !justHit`; `justHit` is
+//!   the port's one-tick `Npc::just_hit` flag (armed by the hurt paths,
+//!   cleared at the update tail — `NPC.cs:91755`). The old multi-tick
+//!   `hurt_cd > 0` stand-in (the poltergeist convention) is retired.
 //! - `flag8` (`:57067-57075`) is true for every zombie kind (none is in
 //!   `CritterThatCanTurnOnPlayers` or the long type list).
 //! - `num57` = 60 (the type-120 row's 180 cannot fire, `:57035-57038`).
@@ -118,12 +121,24 @@ fn solid_tile_no_platforms(world: &World, x: i32, y: i32) -> bool {
     nactive(t) && !td::SET_PLATFORMS.has(t.kind) && (solid_kind(t.kind) || solid_top(t.kind))
 }
 
-/// `WorldGen.SolidTileAllowBottomSlope` (`WorldGen.cs:70167-70189`): an
+/// `WorldGen.PlatformProperTopFrame` (`WorldGen.cs:70914-70926`): the
+/// `frameX / 18` column inside the 0-7 / 12-16 ranges (and 25-26) is a
+/// proper platform top. The tr-core twin (`torch.rs:69-75`) is
+/// `pub(crate)`, hence the app-side copy.
+fn platform_proper_top_frame(frame_x: i16) -> bool {
+    let n = frame_x as i32 / 18;
+    if (n < 0 || n > 7) && (n < 12 || n > 16) {
+        return n >= 25 && n <= 26;
+    }
+    true
+}
+
+/// `WorldGen.SolidTileAllowBottomSlope` (`WorldGen.cs:70928-70950`): an
 /// active, solid-or-solidTop, non-halfBrick, non-actuated tile whose top
-/// is not a slope. Out-of-world/null → `true` (the same quirk). The
-/// `PlatformProperTopFrame` refinement only reaches platforms with a top
-/// slope, which cannot occur (the `tr-core/edit/kill.rs:507-520` port's
-/// note); the tr-core helper is `pub(crate)`, so this is the app-side
+/// is not a slope — EXCEPT a platform with a proper top frame, which
+/// still counts as solid (`!topSlope() || (Platforms && PlatformProperTopFrame)`,
+/// `:70941`). Out-of-world/null → `true` (the same quirk). The tr-core
+/// helper (`torch.rs:69-75`) is `pub(crate)`, so this is the app-side
 /// twin, byte-identical for every reachable cell.
 fn solid_tile_allow_bottom_slope(world: &World, x: i32, y: i32) -> bool {
     let Some(t) = world.tile(x, y) else {
@@ -131,7 +146,8 @@ fn solid_tile_allow_bottom_slope(world: &World, x: i32, y: i32) -> bool {
     };
     nactive(t)
         && (solid_kind(t.kind) || solid_top(t.kind))
-        && !top_slope(t)
+        && (!top_slope(t)
+            || (td::SET_PLATFORMS.has(t.kind) && platform_proper_top_frame(t.frame_x)))
         && !t.half_brick()
 }
 
@@ -274,25 +290,52 @@ fn charge_hop_type(t: u16) -> bool {
 /// `AI()` regardless).
 ///
 /// `rng` is the caller's `UpdateNPCs` stream — the ONLY draw the scan can
-/// make is the graveyard bash gate's `Next(60)` (`:59997`, W4-g4 lane 15,
+/// make is the graveyard bash gate's `Next(60)` (`:60691`, W4-g4 lane 15,
 /// the W4-d22 signature union); outside a graveyard it is untouched (the
 /// zero-draw census).
+///
+/// This 3-arg form is the test entry: it samples `flag6` at call time. The
+/// live zombie update passes its AI-head value through
+/// [`fighter_obstacle_scan_with_flag6`] instead (the 089-4 fix: `flag6` is
+/// the AI head's `vx == 0 && !justHit`, `:57693-57702`, sampled BEFORE the
+/// ladder writes `vx`).
 pub(crate) fn fighter_obstacle_scan(
     npc: &mut Npc,
     world: &World,
     rng: &mut UnifiedRandom,
 ) -> bool {
-    // W4-d22: the zombie fold — flag8 true, the hop flag false, num57 60
-    // (the S1-D-3z module docs). The general entry below serves the axis.
-    // The player centre rides the target rect (`npc_target`'s
-    // SetTargetTrackingValues write); no zombie id is in the charge-hop
-    // list, so the window read never fires for this entry.
+    let flag6 = npc.vx == 0.0 && !npc.just_hit;
+    // This 3-arg test entry runs no ladder, so the C#'s `flag` (`NPC.cs:60525`,
+    // the scarecrow hop) is absent — false. The live paths thread the real
+    // `fx.hop_flag` (a04-s004-4).
+    fighter_obstacle_scan_with_flag6(npc, world, rng, flag6, false)
+}
+
+/// The zombie fold with the caller's AI-head `flag6` and the ladder's
+/// `hop_flag`: returns the general scan's `flag23` early-return bool. `flag6`
+/// is threaded to the `flag6 && ai[3] == 1` re-hop (`:60840-60843`) without
+/// recomputing it after the ladder (`:58284-59050`) has written `vx`.
+/// `hop_flag` is `run_ai3_ladder`'s `Some(fx.hop_flag)` (`NPC.cs:58525`) —
+/// the ground-probe gate's other half (`(velocity.Y == 0f) | flag`,
+/// `NPC.cs:60525`, a04-s004-4).
+pub(crate) fn fighter_obstacle_scan_with_flag6(
+    npc: &mut Npc,
+    world: &World,
+    rng: &mut UnifiedRandom,
+    flag6: bool,
+    hop_flag: bool,
+) -> bool {
+    // W4-d22: the zombie fold — flag8 true, num57 60 (the S1-D-3z module
+    // docs). The general entry below serves the axis. The player centre
+    // rides the target rect (`npc_target`'s SetTargetTrackingValues write);
+    // no zombie id is in the charge-hop list, so the window read never fires
+    // for this entry.
     let r = npc.target_rect;
     let pc = (
         (r.0 + r.2 / 2) as f32,
         (r.1 + r.3 / 2) as f32,
     );
-    fighter_obstacle_scan_g(npc, world, rng, true, false, 60.0, pc)
+    fighter_obstacle_scan_g(npc, world, rng, true, hop_flag, flag6, 60.0, pc)
 }
 
 /// W4-d22 (style-3 axis) — the GENERAL scan: `flag8` from the type gate,
@@ -314,13 +357,14 @@ pub(crate) fn fighter_obstacle_scan_g(
     rng: &mut UnifiedRandom,
     flag8: bool,
     hop_flag: bool,
+    flag6: bool,
     _num57: f32,
     player_center: (f32, f32),
 ) -> bool {
     let (w, h) = npc.size();
     let t = npc.kind.cs_id();
-    // `:57019-57026` — flag6: parked and not just-hit.
-    let flag6 = npc.vx == 0.0 && npc.hurt_cd <= 0.0;
+    // `:57693-57702` — flag6 comes from the AI head (the caller samples it
+    // BEFORE the ladder writes vx; `fighter_core_step` / the zombie fold).
     // `:59831-59867` — the flag5 ground probe. The gate is
     // `(velocity.Y == 0) | flag` — the scarecrow hop flag rides along.
     let mut flag5 = false;
@@ -1023,7 +1067,8 @@ mod tests {
         let mut rng = UnifiedRandom::new(11);
         let pristine = rng.clone();
         let pc = (400.0, 460.0);
-        fighter_obstacle_scan_g(&mut n, &w, &mut rng, true, false, 60.0, pc);
+        let f6 = n.vx == 0.0 && !n.just_hit;
+        fighter_obstacle_scan_g(&mut n, &w, &mut rng, true, false, f6, 60.0, pc);
         assert!(n.wants_door_bash.is_some(), "the bash fires");
         assert_eq!(rng, pristine, "outside the zone: zero draws (the axis census)");
         let (w2, mut n2) = bash_ready();
@@ -1031,7 +1076,8 @@ mod tests {
         let mut rng2 = UnifiedRandom::new(11);
         let mut mirror = rng2.clone();
         let _ = mirror.next_max(60);
-        fighter_obstacle_scan_g(&mut n2, &w2, &mut rng2, true, false, 60.0, pc);
+        let f6b = n2.vx == 0.0 && !n2.just_hit;
+        fighter_obstacle_scan_g(&mut n2, &w2, &mut rng2, true, false, f6b, 60.0, pc);
         assert_eq!(rng2, mirror, "inside the zone: exactly one Next(60)");
     }
 }

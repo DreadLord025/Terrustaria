@@ -71,6 +71,25 @@ pub struct Layout {
 /// (`crates/tr-app/src/ui/text.rs:67`). It is the only input beyond `screen`,
 /// because the search bar is right-aligned and inset by the title (`:424-425`).
 pub fn layout(screen: Vec2, title_width: f32, difficulty_3_and_creative_unblocked: bool) -> Layout {
+    layout_with_guide(
+        screen,
+        title_width,
+        difficulty_3_and_creative_unblocked,
+        false,
+    )
+}
+
+/// [`layout`] with the guide-menu grid height: `UpdateCraftAreaSize` sizes the
+/// grid container `Height = -num` with `num = Main.InGuideCraftMenu ? 130 : 77`
+/// (`NewCraftingUI.cs:407-417`), so the guide slot at `detail + (0, 58)` does
+/// not overlap the first recipe rows. The legacy [`layout`] keeps the non-guide
+/// height (the port cannot open guide mode yet — `ui/mod.rs:1827-1828`).
+pub fn layout_with_guide(
+    screen: Vec2,
+    title_width: f32,
+    difficulty_3_and_creative_unblocked: bool,
+    guide_mode: bool,
+) -> Layout {
     // `NewCraftingUI` (`:300-306`): Left 20, Top 312, Width 490, Height (-350, 1)
     // fill, padding 0. The parent state covers the whole screen
     // (`Main.cs:41706-41709`).
@@ -130,9 +149,10 @@ pub fn layout(screen: Vec2, title_width: f32, difficulty_3_and_creative_unblocke
         24.0,
     ];
 
-    // `_gridContainer` (`:352-357`): fill both, VAlign 1; Height = (-77, 1) with
-    // `num = 77` (`:407-415`, the non-guide `UpdateCraftAreaSize`).
-    let grid_h = inner[3] - 77.0;
+    // `_gridContainer` (`:352-357`): fill both, VAlign 1; Height = (-num, 1)
+    // with `num = Main.InGuideCraftMenu ? 130 : 77` (`:407-417`,
+    // `UpdateCraftAreaSize`).
+    let grid_h = inner[3] - if guide_mode { 130.0 } else { 77.0 };
     let grid = [
         inner[0],
         inner[1] + inner[3] - grid_h,
@@ -410,14 +430,41 @@ fn draw_centered_toggle(
 /// (`lang::inter`, `Lang.cs:485`) so the measured width, the draw origin and
 /// the search bar's right-aligned inset all track the active culture.
 pub fn title_text() -> String {
-    crate::lang::inter(25)
+    title_text_for(None)
+}
+
+/// `NewCraftingUI.UpdateText`'s title (`:419-421`): with a station filter open
+/// the filter's `GetWindowDescription()` replaces `Lang.inter[25]`. Every
+/// `TileBasedRecipeFilter` describes itself as
+/// `Lang.GetMapObjectName(MapHelper.TileToLookup(tileType, tileStyle))`
+/// formatted through `CombineFormat.Crafting` (`:102-106`) — en-US
+/// `"{0} {$LegacyInterface.25}"` → "Work Bench Crafting". The port's
+/// [`crate::craft::CraftingFilter`] carries no tile style, so style 0 is read
+/// (the station open builds the same `(tile, 0)`). The draw pass and the
+/// App-side layout builders thread `App.craft_filter` in here, so an open
+/// station filter retitles the panel and re-insets the search bar
+/// (a10-s08-1 / a10-s09-3).
+pub(crate) fn title_text_for(filter: Option<&crate::craft::CraftingFilter>) -> String {
+    let Some(filter) = filter else {
+        return crate::lang::inter(25);
+    };
+    let tile = match *filter {
+        crate::craft::CraftingFilter::Station { tile }
+        | crate::craft::CraftingFilter::WaterSource { tile } => tile,
+    };
+    crate::lang::text_args(
+        "CombineFormat.Crafting",
+        &[crate::lang::map_object_name_for_tile(tile, 0)],
+    )
 }
 
 /// The measured `UIText("Crafting")` width without a renderer — the click
 /// path's hit-test must agree with the draw pass's layout. The no-font
 /// fallback estimates the 8-px bitmap grid (hit-test tolerance only).
-fn title_width(lookups: &assets::Lookups) -> f32 {
-    let title = title_text();
+/// `filter` mirrors `NewCraftingUI.UpdateText` (`:421`): an active station
+/// filter swaps in its `GetWindowDescription()` title.
+fn title_width(lookups: &assets::Lookups, filter: Option<&crate::craft::CraftingFilter>) -> f32 {
+    let title = title_text_for(filter);
     match &lookups.ui_font {
         Some(f) => super::text::font_width(f, &title, 1.0),
         None => 8.0 * title.chars().count() as f32,
@@ -426,8 +473,11 @@ fn title_width(lookups: &assets::Lookups) -> f32 {
 
 /// [`title_width`] for the App-side layout builders (the scroll frame in
 /// `frame/draw.rs`) — the same measurement the draw and click paths use.
-pub(crate) fn title_width_for(lookups: &assets::Lookups) -> f32 {
-    title_width(lookups)
+pub(crate) fn title_width_for(
+    lookups: &assets::Lookups,
+    filter: Option<&crate::craft::CraftingFilter>,
+) -> f32 {
+    title_width(lookups, filter)
 }
 
 /// The `i`-th recipe cell's origin and 44x44 hover/click rect —
@@ -531,8 +581,9 @@ pub(crate) fn hit_test(
     mouse: Vec2,
     available: &[usize],
     scroll: f32,
+    filter: Option<&crate::craft::CraftingFilter>,
 ) -> Option<usize> {
-    let l = layout(screen, title_width(lookups), false);
+    let l = layout(screen, title_width(lookups, filter), false);
     let scroll = clamp_scroll(scroll, &l, available.len());
     let (start, end) = grid_cull_range(&l, available.len(), scroll);
     if !in_rect(mouse, l.list) {
@@ -635,6 +686,9 @@ std::thread_local! {
     static SEARCH_TEXT: std::cell::RefCell<String> = const { std::cell::RefCell::new(String::new()) };
     /// `UISearchBar.IsWritingText` (`UISearchBar.cs:25`) — the focus latch.
     static SEARCH_FOCUS: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    /// `UITextBox._frameCount` (`UITextBox.cs:99-100`): advanced only while
+    /// `ShowInputTicker` is on; `% 40 <= 20` draws the caret.
+    static SEARCH_CARET_FRAMES: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
 }
 
 /// `UISearchBar.IsWritingText` (`UISearchBar.cs:25`).
@@ -756,23 +810,23 @@ pub fn detail_slot_rect(l: &Layout) -> [f32; 4] {
 /// cancel button. `in_rect` is the port's `Rectangle.Contains` convention
 /// (`UIElement.ContainsPoint`, `UIElement.cs:354-357`).
 pub fn search_button_hit(screen: Vec2, lookups: &assets::Lookups, mouse: Vec2) -> bool {
-    let l = layout(screen, title_width(lookups), false);
+    let l = layout(screen, title_width(lookups, None), false);
     in_rect(mouse, l.search_button)
 }
 
 pub fn search_box_hit(screen: Vec2, lookups: &assets::Lookups, mouse: Vec2) -> bool {
-    let l = layout(screen, title_width(lookups), false);
+    let l = layout(screen, title_width(lookups, None), false);
     in_rect(mouse, l.search_box)
 }
 
 pub fn search_cancel_hit(screen: Vec2, lookups: &assets::Lookups, mouse: Vec2) -> bool {
-    let l = layout(screen, title_width(lookups), false);
+    let l = layout(screen, title_width(lookups, None), false);
     in_rect(mouse, l.search_cancel)
 }
 
 /// The craft slot's hit test ([`detail_slot_rect`]).
 pub fn detail_slot_hit(screen: Vec2, lookups: &assets::Lookups, mouse: Vec2) -> bool {
-    let l = layout(screen, title_width(lookups), false);
+    let l = layout(screen, title_width(lookups, None), false);
     in_rect(mouse, detail_slot_rect(&l))
 }
 
@@ -781,7 +835,7 @@ pub fn detail_slot_hit(screen: Vec2, lookups: &assets::Lookups, mouse: Vec2) -> 
 /// region (`:395-400`), so a press anywhere on the panel is swallowed there
 /// rather than leaking into the world.
 pub fn panel_hit(screen: Vec2, lookups: &assets::Lookups, mouse: Vec2) -> bool {
-    let l = layout(screen, title_width(lookups), false);
+    let l = layout(screen, title_width(lookups, None), false);
     in_rect(mouse, l.state)
 }
 
@@ -823,13 +877,22 @@ pub fn draw(
     scroll: f32,
     scroll_hover: bool,
     craft_from_nearby_chests: bool,
+    // `NewCraftingUI._filter` (`:421`): a station filter retitles the panel
+    // (`<Station> Crafting`) and re-insets the search bar.
+    filter: Option<&crate::craft::CraftingFilter>,
 ) {
     // `UpdateText` (`:417-427`): the search bar's width is inset by the title's
     // measured outer width, so measure it before building the layout. The C#
-    // title is `Lang.inter[25]` (`:419`), not the hardcoded English word.
-    let title = title_text();
+    // title is `_filter.GetWindowDescription()` when a station filter is open,
+    // else `Lang.inter[25]` (`:419-421`), never the hardcoded English word.
+    let title = title_text_for(filter);
     let title_width = hud_text_width(r, lookups, &title, 1.0);
-    let l = layout(screen, title_width, difficulty_3_and_creative_unblocked);
+    let l = layout_with_guide(
+        screen,
+        title_width,
+        difficulty_3_and_creative_unblocked,
+        guide_mode,
+    );
 
     // 1. The panel frame (`UIPanel.cs:68-77`): background, then border.
     //    bg = `ShiftBlueToCyanTheme((63,82,151) * 0.7f) * 0.8f`
@@ -1161,6 +1224,26 @@ pub(crate) fn material_slot_placement(
         ],
         num,
     )
+}
+
+/// `DrawRecipeSlot`'s returned hit rect for material `j`
+/// (`NewCraftingUI.cs:563-573`): `new Rectangle((int)pos.X, (int)pos.Y,
+/// (int)(52 * 0.7 * num), (int)(52 * 0.7 * num)).Contains(mouse)`, the
+/// `0.7 * num` scale `DrawChildren` passes at `:477`. `ItemSlot.HoverOverrideClick(item, 43)`
+/// (`:478-481`) reads it for the material tooltip; returns the requirement
+/// index under `mouse`. (The app-side tooltip wiring in `ui/mod.rs` is the
+/// remaining half of a10-s09-4.)
+#[allow(dead_code)] // the true / material_slot_hit test pins the rect; ui/mod.rs wiring pending
+pub(crate) fn material_slot_hit(
+    detail: [f32; 2],
+    material_count: usize,
+    mouse: Vec2,
+) -> Option<usize> {
+    (0..material_count).find(|&j| {
+        let (pos, num) = material_slot_placement(detail, material_count, j);
+        let side = 52.0 * 0.7 * num;
+        in_rect(mouse, [pos[0], pos[1], side, side])
+    })
 }
 
 /// `DrawChildren`'s detail area (`NewCraftingUI.cs:438-482`): the craft slot,
@@ -1716,6 +1799,26 @@ std::thread_local! {
     /// `UIWrappedSearchBar.cs:166-169`,
     /// `UICreativeItemsInfiniteFilteringOptions.cs:58-59,75-78`).
     static UI_HOVER_LATCH: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
+    /// `UserInterface.InputPointerCache.LastDown` (`UI/UserInterface.cs:238`):
+    /// the UI element the CURRENT press landed on. The release half
+    /// (`:247-256`) fires `ClickEvent` → `OnLeftClick` only on that element,
+    /// and only while the pointer is still inside it. Encoding: bit 0 = the
+    /// button (0 left, 1 right), bits 1.. = the bar element (0 the search
+    /// area — magnifier/box, 1 the cancel button, `2 + i` filter tab `i`).
+    /// `None` = no press recorded.
+    static LAST_DOWN: std::cell::Cell<Option<u16>> = const { std::cell::Cell::new(None) };
+}
+
+/// Record the element a left/right press landed on (see [`LAST_DOWN`]'s
+/// encoding). `None` clears it.
+pub(crate) fn set_last_down(value: Option<u16>) {
+    LAST_DOWN.with(|c| c.set(value));
+}
+
+/// The recorded press element, consumed — the C# clears `cache.LastDown` on
+/// the release (`UI/UserInterface.cs:256`).
+pub(crate) fn take_last_down() -> Option<u16> {
+    LAST_DOWN.with(|c| c.take())
 }
 
 /// `CraftingUI.cs:333`'s `DoStatefulTickSound(ref Main.GridToggleMouseOverCrafting,
@@ -1766,7 +1869,7 @@ pub(crate) fn hover_sound_cues(
     lookups: &assets::Lookups,
     mouse: Vec2,
 ) -> u32 {
-    let l = layout(screen, title_width(lookups), false);
+    let l = layout(screen, title_width(lookups, None), false);
     let mut now = 0u32;
     if in_rect(mouse, l.search_button) {
         now |= 1 << 0;
@@ -2023,8 +2126,19 @@ pub fn draw_search_bar(
     //    0.8 (`:126`, `UISearchBar.cs:52`) through `DrawBorderString`'s 4-way
     //    shadow at spread 1.5 (`UITextPanel.cs:151-155`).
     let (tx, ty) = search_text_pos(layout);
+    let placeholder = crate::lang::text("UI.PlayerNameSlot");
+    let shown = if contents.is_empty() {
+        String::new()
+    } else {
+        trim_search_display(
+            contents,
+            (layout.search_box[2] - 24.0).max(0.0),
+            r,
+            lookups,
+            0.8,
+        )
+    };
     if contents.is_empty() {
-        let placeholder = crate::lang::text("UI.PlayerNameSlot");
         hud_text_shadowed(
             r,
             lookups,
@@ -2041,14 +2155,41 @@ pub fn draw_search_bar(
         // `box.x + textWidth + 24 > box.right` (12 px padding on both sides), so
         // the effective width is `box.width - 24`. The filtering string is the
         // original `contents`, not this trimmed copy.
-        let shown = trim_search_display(
-            contents,
-            (layout.search_box[2] - 24.0).max(0.0),
+        hud_text_shadowed(
             r,
             lookups,
+            tx,
+            ty,
             0.8,
+            [1.0; 4],
+            1.5,
+            &shown,
         );
-        hud_text_shadowed(r, lookups, tx, ty, 0.8, [1.0; 4], 1.5, &shown);
+    }
+    // `UITextBox.DrawSelf` (`UITextBox.cs:88-113`, `ShowInputTicker` set by
+    // `UISearchBar.ToggleTakingText`, `UISearchBar.cs:169-188`): the blinking
+    // caret at `_frameCount % 40 <= 20`, offset by the measured prefix
+    // (`Font.MeasureString(Text) * TextScale`) plus `6 - 4 * scale`. On an
+    // empty box the C# `base.Text` is the placeholder, so the caret sits after
+    // "Name:" and takes its Gray text colour. The ticker advances only while
+    // the box takes input, like the Journey duplication twin
+    // (`ui/journey.rs`'s `caret_frames` arm).
+    if search_focused() {
+        let frame = SEARCH_CARET_FRAMES.with(|c| {
+            let f = (c.get() + 1) % 40;
+            c.set(f);
+            f
+        });
+        if frame <= 20 {
+            let (displayed, caret_color) = if contents.is_empty() {
+                (placeholder.as_str(), color::tint([128, 128, 128, 255]))
+            } else {
+                (shown.as_str(), [1.0; 4])
+            };
+            let w = hud_text_width(r, lookups, displayed, 0.8);
+            let x = tx + w + 6.0 - 4.0 * 0.8;
+            hud_text_shadowed(r, lookups, x, ty, 0.8, caret_color, 1.5, "|");
+        }
     }
 
     // 4. The cancel button (`:142-150`): the 24x24 `SearchCancel` sheet. Unlike the
@@ -2110,6 +2251,22 @@ mod tests {
         // `:484-495`.
         assert_eq!(l.grid_toggle, [42.0, 285.0]);
         assert_eq!(l.nearby_toggle, [82.0, 285.0]);
+    }
+
+    /// a10-s08-2 — `UpdateCraftAreaSize` (`NewCraftingUI.cs:407-417`):
+    /// `int num = (Main.InGuideCraftMenu ? 130 : 77)`; the grid container is
+    /// bottom-anchored (`:352-357`), so guide mode lifts its top by 53 px.
+    #[test]
+    fn the_guide_layout_shortens_the_grid_by_130() {
+        let plain = layout(Vec2::new(1600.0, 900.0), W, false);
+        let guide = layout_with_guide(Vec2::new(1600.0, 900.0), W, false, true);
+        assert_eq!(plain.grid, [32.0, 439.0, 470.0, 411.0]);
+        // H = 488 - 130 = 358, top = bottom - H.
+        assert_eq!(guide.grid, [32.0, 492.0, 470.0, 358.0]);
+        // The separator and list follow the shifted grid top (VAlign 1).
+        assert_eq!(guide.separator, [36.0, 492.0, 462.0, 4.0]);
+        assert_eq!(guide.list, [32.0, 499.0, 450.0, 351.0]);
+        assert_eq!(plain.grid[3] - guide.grid[3], 53.0);
     }
 
     #[test]
@@ -2333,13 +2490,13 @@ mod tests {
         // the first row too.
         let screen = Vec2::new(1600.0, 900.0);
         let lookups = assets::Lookups::default();
-        let l = layout(screen, title_width(&lookups), false);
+        let l = layout(screen, title_width(&lookups, None), false);
         let available: Vec<usize> = (0..25).collect();
         for (i, &recipe) in available.iter().enumerate() {
             let [x, y, _, _] = recipe_cell(&l, i, 0.0);
             let centre = Vec2::new(x + 22.0, y + 22.0);
             assert_eq!(
-                hit_test(screen, &lookups, centre, &available, 0.0),
+                hit_test(screen, &lookups, centre, &available, 0.0, None),
                 Some(recipe),
                 "cell {i}"
             );
@@ -2349,11 +2506,11 @@ mod tests {
         // between cells 0 and 1 belongs to cell 1 (exclusive left of it).
         let [x, y, _, _] = recipe_cell(&l, 0, 0.0);
         assert_eq!(
-            hit_test(screen, &lookups, Vec2::new(x - 1.0, y + 20.0), &available, 0.0),
+            hit_test(screen, &lookups, Vec2::new(x - 1.0, y + 20.0), &available, 0.0, None),
             None
         );
         assert_eq!(
-            hit_test(screen, &lookups, Vec2::new(x + 44.0, y + 20.0), &available, 0.0),
+            hit_test(screen, &lookups, Vec2::new(x + 44.0, y + 20.0), &available, 0.0, None),
             Some(available[1])
         );
     }
@@ -2366,28 +2523,28 @@ mod tests {
     fn grid_hover_uses_the_base_walks_exclusive_edges() {
         let screen = Vec2::new(1600.0, 900.0);
         let lookups = assets::Lookups::default();
-        let l = layout(screen, title_width(&lookups), false);
+        let l = layout(screen, title_width(&lookups, None), false);
         let available: Vec<usize> = (0..25).collect();
         let [x, y, _, _] = recipe_cell(&l, 0, 0.0);
         // Just inside the right/bottom edges: still cell 0 (truncation).
         assert_eq!(
-            hit_test(screen, &lookups, Vec2::new(x + 43.9, y + 43.9), &available, 0.0),
+            hit_test(screen, &lookups, Vec2::new(x + 43.9, y + 43.9), &available, 0.0, None),
             Some(available[0])
         );
         // Exactly ON the right edge (x+44): outside cell 0 — the next cell
         // starts there, so the point lands on cell 1 (`Rectangle.Contains`).
         assert_eq!(
-            hit_test(screen, &lookups, Vec2::new(x + 44.0, y + 20.0), &available, 0.0),
+            hit_test(screen, &lookups, Vec2::new(x + 44.0, y + 20.0), &available, 0.0, None),
             Some(available[1])
         );
         // Exactly ON the bottom edge (y+44): the row below starts there.
         assert_eq!(
-            hit_test(screen, &lookups, Vec2::new(x + 20.0, y + 44.0), &available, 0.0),
+            hit_test(screen, &lookups, Vec2::new(x + 20.0, y + 44.0), &available, 0.0, None),
             Some(available[10])
         );
         // Below the last shown row: nothing (the shown list ends at row 2).
         assert_eq!(
-            hit_test(screen, &lookups, Vec2::new(x + 20.0, y + 3.0 * 44.0), &available, 0.0),
+            hit_test(screen, &lookups, Vec2::new(x + 20.0, y + 3.0 * 44.0), &available, 0.0, None),
             None
         );
     }
@@ -2487,13 +2644,13 @@ mod tests {
     fn scrolled_hit_test_stays_inside_the_list() {
         let screen = Vec2::new(1600.0, 900.0);
         let lookups = assets::Lookups::default();
-        let l = layout(screen, title_width(&lookups), false);
+        let l = layout(screen, title_width(&lookups, None), false);
         let available: Vec<usize> = (0..110).collect();
         // Row 0's cell 0 at scroll 80 draws at y 366 — above the list top
         // 446. Its centre (388) is outside the list: no hit.
         let c0 = recipe_cell(&l, 0, 80.0);
         assert_eq!(
-            hit_test(screen, &lookups, Vec2::new(c0[0] + 22.0, c0[1] + 22.0), &available, 80.0),
+            hit_test(screen, &lookups, Vec2::new(c0[0] + 22.0, c0[1] + 22.0), &available, 80.0, None),
             None
         );
         // Cell 10 (row 1) straddles the list top at scroll 80: it draws at
@@ -2503,18 +2660,18 @@ mod tests {
         let c10 = recipe_cell(&l, 10, 80.0);
         assert_eq!(c10[1], 410.0);
         assert_eq!(
-            hit_test(screen, &lookups, Vec2::new(c10[0] + 22.0, 450.0), &available, 80.0),
+            hit_test(screen, &lookups, Vec2::new(c10[0] + 22.0, 450.0), &available, 80.0, None),
             Some(10)
         );
         // The cell's centre (432) is above the list top: not hoverable.
         assert_eq!(
-            hit_test(screen, &lookups, Vec2::new(c10[0] + 22.0, c10[1] + 22.0), &available, 80.0),
+            hit_test(screen, &lookups, Vec2::new(c10[0] + 22.0, c10[1] + 22.0), &available, 80.0, None),
             None
         );
         // The last row's cells still hit inside the list.
         let c109 = recipe_cell(&l, 109, 80.0);
         assert_eq!(
-            hit_test(screen, &lookups, Vec2::new(c109[0] + 22.0, c109[1] + 22.0), &available, 80.0),
+            hit_test(screen, &lookups, Vec2::new(c109[0] + 22.0, c109[1] + 22.0), &available, 80.0, None),
             Some(109)
         );
     }
@@ -2577,24 +2734,24 @@ mod tests {
         // must not select it even though the point is inside its own rect.
         let screen = Vec2::new(1600.0, 900.0);
         let lookups = assets::Lookups::default();
-        let l = layout(screen, title_width(&lookups), false);
+        let l = layout(screen, title_width(&lookups, None), false);
         let available: Vec<usize> = (0..110).collect();
         // Row 9's centre y = 842 + 20 = 862 > 850 (the list bottom).
         let clipped = recipe_cell(&l, 9 * 10, 0.0);
         assert_eq!(
-            hit_test(screen, &lookups, Vec2::new(clipped[0] + 20.0, clipped[1] + 20.0), &available, 0.0),
+            hit_test(screen, &lookups, Vec2::new(clipped[0] + 20.0, clipped[1] + 20.0), &available, 0.0, None),
             None,
             "the point is inside cell 90 but outside the OverflowHidden list"
         );
         // Row 8's centre y = 798 + 20 = 818 < 850: still reachable.
         let visible = recipe_cell(&l, 8 * 10, 0.0);
         assert_eq!(
-            hit_test(screen, &lookups, Vec2::new(visible[0] + 20.0, visible[1] + 20.0), &available, 0.0),
+            hit_test(screen, &lookups, Vec2::new(visible[0] + 20.0, visible[1] + 20.0), &available, 0.0, None),
             Some(80)
         );
         // Outside the list horizontally: also unreachable.
         assert_eq!(
-            hit_test(screen, &lookups, Vec2::new(l.list[0] + l.list[2] + 2.0, 500.0), &available, 0.0),
+            hit_test(screen, &lookups, Vec2::new(l.list[0] + l.list[2] + 2.0, 500.0), &available, 0.0, None),
             None
         );
     }
@@ -2649,7 +2806,7 @@ mod tests {
     fn the_detail_slot_and_search_targets_match_the_layout() {
         let screen = Vec2::new(1600.0, 900.0);
         let lookups = assets::Lookups::default();
-        let l = layout(screen, title_width(&lookups), false);
+        let l = layout(screen, title_width(&lookups, None), false);
         assert_eq!(detail_slot_rect(&l), [l.detail[0], l.detail[1], 52.0, 52.0]);
         assert!(detail_slot_hit(
             screen,
@@ -2863,6 +3020,26 @@ mod tests {
         // Zero materials: the divide-by-zero clamp is 1, but the loop is empty.
         let (_, n) = material_slot_placement(detail, 0, 0);
         assert_eq!(n, 1.0);
+    }
+
+    /// a10-s09-4 — the material slot's hover rect (`NewCraftingUI.cs:563-573`
+    /// via `DrawRecipeSlot`'s return at `:477`): `(int)pos` origin and
+    /// `(int)(52 * 0.7 * num)` sides, matching the C# `Rectangle.Contains`'s
+    /// integer truncation.
+    #[test]
+    fn the_material_slot_hit_rect_truncates_like_the_draw_return() {
+        let detail = [44.0f32, 385.0];
+        // One material at (116, 391), 52 * 0.7 = 36.4 -> 36 px.
+        assert_eq!(material_slot_hit(detail, 1, Vec2::new(120.0, 395.0)), Some(0));
+        // Right edge is exclusive after the truncation (116 + 36 = 152).
+        assert_eq!(material_slot_hit(detail, 1, Vec2::new(152.0, 395.0)), None);
+        assert_eq!(material_slot_hit(detail, 1, Vec2::new(151.9, 395.0)), Some(0));
+        // Two materials: the second starts at 116 + 34 = 150.
+        assert_eq!(material_slot_hit(detail, 2, Vec2::new(160.0, 395.0)), Some(1));
+        // Above the row: no hit.
+        assert_eq!(material_slot_hit(detail, 1, Vec2::new(120.0, 390.0)), None);
+        // No materials: nothing to hover.
+        assert_eq!(material_slot_hit(detail, 0, Vec2::new(120.0, 395.0)), None);
     }
 
     /// K2-2 — `NewCraftingUI.cs:448`: `_hoveredEntry ?? SelectedEntry`.

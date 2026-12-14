@@ -41,8 +41,13 @@ use super::GenOptions;
 /// The stream is the pass's own (`pass_rng` — the port's model of vanilla's
 /// per-pass re-seed), so the call shifts no other pass's draws.
 pub(crate) fn run(world: &mut World, streams: &mut Streams, opts: &GenOptions) {
-    // Test / standalone entry (no `GenVars` in scope): the scatter bands fall
-    // back to the published `Main.worldSurface`/`Main.rockLayer` anchors.
+    // Test / standalone entry (no `GenVars` in scope). The C# reads
+    // `GenVars.worldSurfaceLow/High` for the scatter band (`:12477-12478`);
+    // here the band is derived from the world itself (each column's first
+    // active tile, the per-column terrain surface at this pass slot — see
+    // `surface_band`), NOT the published `world_surface`/`rock_layer` pair.
+    // The `ROUND_LANDMASSES` body needs the `GenVars` ledger and is refused
+    // by `run_core`'s `debug_assert!` on this entry.
     run_core(world, streams, opts, None);
 }
 
@@ -69,21 +74,57 @@ fn run_core(
         dig_extra_holes(world, &mut rng);
     }
     // `WorldGen.cs:12431-12434`: `if (SecretSeed.roundLandmasses.Enabled)`
-    // `SecretSeed.DoRoundLandMasses()`.
+    // `SecretSeed.DoRoundLandMasses()`. The C# gates on the flag alone, so
+    // the body must run whenever it is set — it reads `GenVars`
+    // (`:2871-2926`) and cannot run without the pipeline ledger, hence the
+    // assert instead of a silent skip.
     if opts.micro_flags.contains(MicroSeedFlags::ROUND_LANDMASSES) {
+        debug_assert!(
+            gv.is_some(),
+            "ROUND_LANDMASSES needs GenVars: call run_with_genvars, not run"
+        );
         if let Some(g) = gv.as_deref_mut() {
             do_round_land_masses(world, &mut rng, g);
         }
     }
     // `WorldGen.cs:12435-12461`: the unconditional `0.002·W·H` grass scatter.
+    // `num3 = genRand.Next((int)worldSurfaceLow, (int)worldSurfaceHigh)` —
+    // the pipeline carries the real `GenVars` min/max, the standalone entry
+    // derives the same band from the world (see [`surface_band`]).
     let (surface_low, surface_high) = match gv.as_deref() {
         Some(g) => {
             let l = g.layers();
             (l.surface_low as i32, l.surface_high as i32)
         }
-        None => (world.world_surface as i32, world.rock_layer as i32),
+        None => surface_band(world),
     };
     grass_scatter(world, &mut rng, surface_low, surface_high);
+}
+
+/// The standalone substitute for `GenVars.worldSurfaceLow/High`
+/// (`TerrainPass.cs:73-76`): the min/max of each column's first active tile —
+/// at the Grass slot that is the per-column terrain surface the C# quartet
+/// records. A fully-solid or top-of-world column set collapses the band (and
+/// `Next(5, low)` would be invalid), so keep the published
+/// `Main.worldSurface`/`Main.rockLayer` anchors then.
+fn surface_band(world: &World) -> (i32, i32) {
+    let mut low = i32::MAX;
+    let mut high = i32::MIN;
+    for x in 0..world.width {
+        let mut y = 0;
+        while y < world.height && !world.tile(x, y).is_some_and(|t| t.active()) {
+            y += 1;
+        }
+        if y < world.height {
+            low = low.min(y);
+            high = high.max(y);
+        }
+    }
+    if low >= high || low <= 5 {
+        (world.world_surface as i32, world.rock_layer as i32)
+    } else {
+        (low, high)
+    }
 }
 
 /// `SecretSeed.DoDigExtraHoles` (`WorldGen.cs:2845-2859`) — see the module
@@ -167,6 +208,7 @@ fn do_round_land_masses(
             }
         }
         gv.landmass_data.push(super::skyblock::LandmassData {
+            data_type: super::skyblock::LandmassDataType::RoundLandmass, // `:2878`.
             position: (cx as f32, cy as f32),
             radius_or_half_size: radius,
             style: 0,
@@ -221,6 +263,7 @@ fn do_round_land_masses(
             continue;
         }
         gv.landmass_data.push(super::skyblock::LandmassData {
+            data_type: super::skyblock::LandmassDataType::RoundLandmass, // `:2926`.
             position: (vx as f32, vy as f32),
             radius_or_half_size: num5,
             style: 0,
@@ -310,8 +353,9 @@ mod tests {
         world.tiles.iter().filter(|t| t.active()).count()
     }
 
-    /// `DoDigExtraHoles` carves only under the flag: the classic call draws
-    /// nothing (byte-identical world) and the flagged call removes tiles.
+    /// `DoDigExtraHoles` carves only under the flag: with it off the Grass
+    /// pass only scatters grass (the active-tile count is unchanged) and the
+    /// flagged call removes tiles.
     #[test]
     fn dig_extra_holes_carves_only_under_the_flag() {
         let base = GenOptions {
@@ -325,9 +369,9 @@ mod tests {
             micro_flags: MicroSeedFlags::from(MicroSeedFlags::DIG_EXTRA_HOLES),
             ..base.clone()
         });
-        // The classic world is untouched by the Grass slot: same active
-        // count as the same seed with the flag off, and the flagged world
-        // has strictly fewer active tiles.
+        // The scatter never changes the active-tile census, so the classic
+        // world has the same active count as the same seed with the flag
+        // off, while the flagged world has strictly fewer active tiles.
         assert_eq!(
             active_tiles(&classic),
             active_tiles(&generate(&GenOptions {
@@ -343,15 +387,15 @@ mod tests {
         );
     }
 
-    /// A solid test world the runner can carve (the `run` entry takes a
-    /// painted world, not a fresh one).
-    fn solid_world(width: i32, height: i32) -> World {
-        let mut world = World::new("holes".into(), width, height);
+    /// A solid dirt test world (kind 0 — the tile the scatter's four
+    /// neighbours must be) with the real `World::new` surface anchors.
+    fn dirt_world(width: i32, height: i32) -> World {
+        let mut world = World::new("grass".into(), width, height);
         for x in 0..width {
-            for y in 60..height - 60 {
+            for y in 0..height {
                 let i = world.index(x, y);
                 let mut tile = crate::tile::Tile::default();
-                tile.kind = 1;
+                tile.kind = 0;
                 tile.flags |= crate::tile::FLAG_ACTIVE;
                 world.tiles[i] = tile;
             }
@@ -359,11 +403,14 @@ mod tests {
         world
     }
 
-    /// The classic call draws nothing — the pass stream keyed
-    /// `"DigExtraHoles"` is never touched, so a fresh one reproduces the
-    /// seeded state, and the world is unchanged tile for tile.
+    /// The classic Grass pass is **not** silent: the C# `0.002·W·H` scatter
+    /// (`WorldGen.cs:12477-12503`) runs unconditionally, so `run` must turn
+    /// dirt into grass at ~`0.002·W·H` call sites, inside the two scatter
+    /// bands only (`[surfaceLow, surfaceHigh)` and `[5, surfaceLow)`). Only
+    /// the two micro-seed bodies (`DIG_EXTRA_HOLES`, `ROUND_LANDMASSES`) are
+    /// flag-gated.
     #[test]
-    fn a_classic_call_draws_nothing() {
+    fn a_classic_call_scatters_grass_over_the_surface_bands() {
         let seed = 7u64;
         let opts = GenOptions {
             width: 512,
@@ -371,35 +418,38 @@ mod tests {
             seed,
             ..Default::default()
         };
-        let mut classic = solid_world(512, 512);
-        let before = classic.tiles.clone();
+        // `World::new`: `world_surface = height * 0.25`, `rock_layer = height * 0.45`.
+        let surface_low = 128i32;
+        let surface_high = 230i32;
+        let mut world = dirt_world(512, 512);
         let mut streams = super::super::pipeline::Streams::new(seed);
-        let untouched = streams.pass_rng();
-        run(&mut classic, &mut streams, &opts);
-        assert_eq!(classic.tiles, before, "the classic world is untouched");
-        // The pass stream advanced not at all: re-deriving it from the seed
-        // yields the same state as the stream the untouched call left.
-        let after = streams.pass_rng();
-        let mut expected = untouched;
-        let mut got = after;
-        for _ in 0..8 {
-            assert_eq!(expected.next_u32(), got.next_u32());
-        }
-        // And the flagged call on the same world removes tiles.
-        let mut flagged = solid_world(512, 512);
-        run(
-            &mut flagged,
-            &mut streams,
-            &GenOptions {
-                micro_flags: MicroSeedFlags::from(MicroSeedFlags::DIG_EXTRA_HOLES),
-                ..opts
-            },
+        run(&mut world, &mut streams, &opts);
+
+        let grass: Vec<(i32, i32)> = (0..512)
+            .flat_map(|x| (0..512).map(move |y| (x, y)))
+            .filter(|&(x, y)| {
+                world
+                    .tile(x, y)
+                    .is_some_and(|t| t.active() && t.kind == 2)
+            })
+            .collect();
+        let calls = (512 * 512) as f64 * 0.002; // 524.288 → 525 loop bodies
+        assert!(!grass.is_empty(), "the classic scatter must grow grass");
+        assert!(
+            grass.len() as f64 <= 2.0 * calls.ceil(),
+            "at most two conversions per scatter call: {} > {}",
+            grass.len(),
+            2.0 * calls.ceil()
         );
-        let removed = before
-            .iter()
-            .zip(flagged.tiles.iter())
-            .filter(|(a, b)| a.active() && !b.active())
-            .count();
-        assert!(removed > 0, "the flagged call must carve air: {removed}");
+        for &(x, y) in &grass {
+            assert!(
+                (1..511).contains(&x),
+                "scatter x {x} outside the open edge [1, width-1)"
+            );
+            assert!(
+                (surface_low..surface_high).contains(&y) || (5..surface_low).contains(&y),
+                "scatter y {y} outside [5, surface_low) ∪ [surface_low, surface_high)"
+            );
+        }
     }
 }

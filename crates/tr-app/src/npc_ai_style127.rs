@@ -64,7 +64,7 @@
 //! else 9..17 cycle at 10; frameCount 1 — the sheet is a single tall
 //! strip, the bands are pixel offsets). [`pal_find_frame`] ports both
 //! (the style73 convention, the raw-Y form for 696).
-#![allow(dead_code)] // pal_find_frame has no `find_frame` dispatch arm for 695/696 yet
+#![allow(dead_code)] // `pal_find_frame` is dispatched from `npc.rs::find_frame_inner`; the const tables stay test-only
 
 use crate::npc::Npc;
 use crate::npc_target::{target_closest, TargetCandidate};
@@ -125,6 +125,15 @@ pub struct Style127Env<'a> {
     /// The two captor slots' active flags, indexed by `(int)ai[1+i]-1`
     /// (the [`pal_try_unpack`] view). The wiring fills them from the
     /// pool; `None` entries stand for out-of-range indices.
+    ///
+    /// The index is the spawned NPC's STABLE `uid`, not a pool `Vec`
+    /// position: the C# stores the fixed `Main.npc` slot — `newNPC + 1`
+    /// (`NPC.cs:43433-43434`), resolved by `(int)aiValue - 1` against the
+    /// same immutable array (`:43529-43542`) — while the port's pool is a
+    /// compacting `Vec` (`world_sim/npcs.rs` retains dead NPCs at
+    /// `:11720`/`:6713`), so a raw position would go stale as soon as any
+    /// other NPC dies. The caller writes `ai[1+i] = uid + 1` and builds
+    /// `captors` indexed by uid (uid 0 is the unassigned sentinel).
     pub captors: &'a [Option<bool>],
     /// `Main.EverLastingTicker` for the selection's `targetSetFrame`.
     pub ticker: u64,
@@ -152,8 +161,25 @@ pub struct Style127Outcome {
     /// the cheer expiry): `life = 0` + `active = false`. The caller
     /// owes the pool removal (the HitEffect on the floor failure).
     pub died: bool,
-    /// The floor-failure HitEffect (`:42942`) — the caller runs it
-    /// (the 695/696 HitEffect arms are the generic dust, out of scope).
+    /// The floor-failure `HitEffect()` (`:43425`). The 695/696 arm is
+    /// `NPC.cs:89192-89222`: 25 × `Dust.NewDust(pos, w, h, 31, 0, 0, 100,
+    /// default, 2)` with `velocity *= 1.4`, `noLight`/`noGravity`, then
+    /// FOUR `Gore.NewGore(center-24, default, Main.rand.Next(61, 64))`
+    /// calls with a `scale = 1` and a ∓X/±Y velocity kick after each;
+    /// `NewGore` itself draws its two kicks (`Gore.cs:1401-1402`,
+    /// `Next(10, 31)` then `Next(-20, 21)`; `ChildSafety` is off), so the
+    /// arm owes 4 × 3 = 12 draws in that order.
+    ///
+    /// The pooled path pays it through `NPC.HitEffect`'s canonical table:
+    /// `npc_hit_effect_d::town_pet_smoke_death` (dust + the four gores)
+    /// runs in `world_sim/npcs.rs`'s death batch for every dead clone,
+    /// INCLUDING the `moon_despawn_kill` bypass kills, before the loot
+    /// tail. The flag is thus informational for the pooled arm; the
+    /// unpooled `npc.rs::axis_style127` drops it
+    /// (`let _ = out.hit_effect;`) and relies on the same death pass.
+    /// Residual: the cheer-expiry termination (`:43498-43500`) never
+    /// calls `HitEffect` in the C#, but the death batch pays the burst for
+    /// both terminations (the recorded a04-s068-2 modelling).
     pub hit_effect: bool,
     /// The `SoundEngine.PlaySound` trackable cues — `(name, x, y)`.
     pub sounds: Vec<(&'static str, f32, f32)>,
@@ -303,6 +329,13 @@ pub fn style127_step(npc: &mut Npc, npc_type: i32, env: &mut Style127Env<'_>) ->
             npc.local_ai[0] = 1.0;
             match check_floor2(env.world, center) {
                 None => {
+                    // `:43424-43427` — `life = 0; HitEffect(); active =
+                    // false; return;`. The `moon_despawn_kill` bypass makes
+                    // the death pass skip checkDead/NPCLoot (loot, coins,
+                    // bestiary, banner, death cue) like `active = false`;
+                    // only `spawn_no_cycle` still latches (the caller's
+                    // unconditional write, the recorded residual).
+                    npc.moon_despawn_kill = true;
                     npc.hp = 0;
                     out.hit_effect = true;
                     out.died = true;
@@ -381,6 +414,7 @@ pub fn style127_step(npc: &mut Npc, npc_type: i32, env: &mut Style127Env<'_>) ->
                 // GiveRewerd — the item drop.
                 out.reward = Some((PAL_REWARDS[idx], center.x, center.y));
             }
+            npc.moon_despawn_kill = true; // `active = false` (`:43498-43500`)
             npc.hp = 0;
             out.died = true;
             return out;
@@ -671,6 +705,10 @@ mod tests {
         let out = style127_step(&mut n, 695, &mut env);
         assert!(out.died);
         assert_eq!(n.hp, 0);
+        assert!(
+            n.moon_despawn_kill,
+            "the `active = false` bypass (`:43498-43500`)"
+        );
         assert_eq!(n.sound_delay, -2);
         assert!(out.sounds.iter().any(|&(n, _, _)| n == "pal_cattiva_joy"));
         assert_eq!(out.reward.map(|(t, _, _)| t), Some(5663));
@@ -772,6 +810,32 @@ mod tests {
         // The air world finds nothing.
         let w = air();
         assert!(check_floor2(&w, center).is_none());
+    }
+
+    /// `:43424-43427` — the floor failure: `life = 0; HitEffect();
+    /// active = false; return;`. The port stamps `hp = 0`, arms the
+    /// silent-removal bypass, and flags [`Style127Outcome::hit_effect`]
+    /// for the caller (a04-s068-3).
+    #[test]
+    fn w4_d33_s127_the_floor_failure_flags_the_hit_effect() {
+        let w = air();
+        let players = [cand(300.0, 100.0)];
+        let mut rng = UnifiedRandom::new(127);
+        let mut n = pal(100.0, 100.0);
+        n.local_ai[0] = 0.0; // the fresh spawn runs the floor check
+        let mut env = Style127Env {
+            world: &w,
+            rng: &mut rng,
+            players: &players,
+            net_mode: 0,
+            captors: &[],
+            ticker: 7,
+        };
+        let out = style127_step(&mut n, 695, &mut env);
+        assert!(out.hit_effect, "the 695/696 HitEffect arm (:89192)");
+        assert!(out.died);
+        assert_eq!(n.hp, 0);
+        assert!(n.moon_despawn_kill, "the `active = false` bypass");
     }
 
     /// The stream parity: 60 ticks match a cloned twin bit-for-bit.

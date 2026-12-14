@@ -16,8 +16,9 @@ use crate::buffs;
 use crate::inv::{ARMOR, DYE, MISC};
 use crate::item::ItemSlot;
 use crate::player::Player;
+use crate::projectile_id::is_hook_projectile;
 use crate::registry;
-use crate::sortdata::{DUAL_EQUIP_ARMOR, MOUNT_CART, PROJ_HOOK};
+use crate::sortdata::{DUAL_EQUIP_ARMOR, MOUNT_CART};
 
 /// `ItemID.Sets.AccessoryIncompatibilityType` (`ItemID.cs:338`) — the only
 /// non-default rows: `CreateIntSet(-1, 6168, 6168, 6169, 6168, 6194, 6168,
@@ -107,12 +108,14 @@ fn is_item_slot_unlocked_and_usable(slot: usize, p: &Player) -> bool {
     }
 }
 
-/// `Item.CanBeEquipped` (`Item.cs:1159-1174`).
+/// `Item.CanBeEquipped` (`Item.cs:1154-1169`).
 pub(crate) fn can_be_equipped(item: &ItemSlot) -> bool {
     let Some(d) = registry::get(item.kind) else {
         return false;
     };
-    let hook = d.projectile.is_some_and(|p| PROJ_HOOK.get(p));
+    // `Main.projHook` is built from `Projectile.aiStyle == 7`
+    // (`Main.cs:6905-6907`) — read the aiStyle-7 set, not the stale table.
+    let hook = d.projectile.is_some_and(|proj| is_hook_projectile(proj as i32));
     if d.head_slot < 0
         && d.body_slot < 0
         && d.leg_slot < 0
@@ -205,8 +208,8 @@ pub(crate) fn swap_equip_target(
     if d.dye > 0 {
         return dye_swap_target(item, dye, dye_counter, p).map(SwapTarget::Dye);
     }
-    // `:3301` — `Main.projHook[inv[slot].shoot]` -> `miscEquips[4]`.
-    if d.projectile.is_some_and(|p| PROJ_HOOK.get(p)) {
+    // `:3313-3315` — `Main.projHook[inv[slot].shoot]` -> `miscEquips[4]`.
+    if d.projectile.is_some_and(|proj| is_hook_projectile(proj as i32)) {
         return Some(SwapTarget::Misc(4));
     }
     // `:3311-3329` — the mount / minecart split.
@@ -414,7 +417,7 @@ mod tests {
         Player::spawn(&w)
     }
 
-    /// `CanBeEquipped` (`Item.cs:1159-1174`): the armour/pet/hook/mount rows.
+    /// `CanBeEquipped` (`Item.cs:1154-1169`): the armour/pet/hook/mount rows.
     #[test]
     fn can_be_equipped_reads_the_flag_groups() {
         assert!(can_be_equipped(&slot(89, 1)), "Copper Helmet");
@@ -423,6 +426,25 @@ mod tests {
         assert!(!can_be_equipped(&slot(4, 1)), "Iron Broadsword");
         assert!(!can_be_equipped(&slot(2, 999)), "Dirt Block");
         assert!(!can_be_equipped(&EMPTY_SLOT));
+    }
+
+    /// a13-equip-01-1 — `Main.projHook` is built from `Projectile.aiStyle == 7`
+    /// (`Main.cs:6905-6907`): the Dual Hook (item 437, `shoot = 73`,
+    /// `Projectile.cs:1566-1571`) is a hook item, while the Blue Fairy (72,
+    /// `aiStyle` 11 at `Projectile.cs:1552-1557`) is not. The old hand-copied
+    /// `PROJ_HOOK` table had 72 in place of 73/74.
+    #[test]
+    fn hook_items_follow_the_ai_style_seven_set() {
+        assert!(can_be_equipped(&slot(437, 1)), "Dual Hook (`Item.cs:5669`)");
+        assert!(is_hook_projectile(73) && is_hook_projectile(74), "Dual Hook");
+        assert!(!is_hook_projectile(72), "Blue Fairy is `aiStyle` 11");
+        let (a, dye, p) = (armor(), [EMPTY_SLOT; DYE], player());
+        let mut counter = 0usize;
+        assert_eq!(
+            swap_equip_target(&slot(437, 1), &a, &dye, &mut counter, &p),
+            Some(SwapTarget::Misc(4)),
+            "`ItemSlot.cs:3313-3315`"
+        );
     }
 
     /// `ArmorSwap` (`ItemSlot.cs:3593-3605`): the three armour rows land on

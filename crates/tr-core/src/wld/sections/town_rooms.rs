@@ -1,10 +1,10 @@
-//! Section 9 (pointer 8): TownManager rooms — `WorldFile.cs:3385`
+//! Section 9 (pointer 8): TownManager rooms — `WorldFile.cs:3447`
 //! (`SaveTownManager`, which is `TownRoomManager.Save`) /
-//! `WorldFile.cs:3391` (`LoadTownManager`, `TownRoomManager.Load`).
+//! `WorldFile.cs:3453` (`LoadTownManager`, `TownRoomManager.Load`).
 //!
 //! Wire shape: `i32 count` of the `_roomLocationPairs` list, then per room
 //! `i32 npcID, i32 X, i32 Y` (`TownRoomManager.cs:98-102`). The load clears the
-//! fast table and re-reads (`:108-114`), so the pairs arrive in file order and
+//! fast table and re-reads (`:108-119`), so the pairs arrive in file order and
 //! `HasRoomQuick` agrees with the list on a fresh load.
 //!
 //! The state itself lives in the `tr-app` owner module: Phase 4 landed
@@ -14,8 +14,9 @@
 //!
 //! The file is untrusted input: `_hasRoom[npcID]` is a `bool[NPCID.Count]`, so
 //! a room whose npc id is outside `0..NPCID_COUNT` is refused exactly as the
-//! C#'s indexing would throw (`TownRoomManager.cs:110`), and no count
-//! pre-allocates.
+//! C#'s indexing would throw (`TownRoomManager.cs:117`), and no count
+//! pre-allocates. A negative count reads as zero rooms, matching the C# loop's
+//! zero iterations (`for (int i = 0; i < num; ...)`, `TownRoomManager.cs:112`).
 
 use super::{SectionData, SectionPayload};
 use crate::binio::{Reader, Writer};
@@ -34,14 +35,13 @@ pub fn implemented() -> bool {
     true
 }
 
-/// `TownRoomManager.Load:108-114`: the count, then the `(npcID, X, Y)` triples.
+/// `TownRoomManager.Load:108-119`: the count, then the `(npcID, X, Y)` triples.
 /// `Clear()` is the caller's half — `TownRooms::from_wld_rooms` builds a fresh
 /// table from the pairs, which is the same rewrite.
 pub fn read(r: &mut Reader, _version: i32) -> Option<Vec<WldTownRoom>> {
     let count = r.i32()?;
-    if count < 0 {
-        return None; // a hostile count (a `List.Count` is never negative)
-    }
+    // `TownRoomManager.cs:112` — `for (int i = 0; i < num; i++)`: a negative
+    // count is zero iterations, so the room list stays empty (no refusal).
     let mut rooms: Vec<WldTownRoom> = Vec::new();
     for _ in 0..count {
         let room = WldTownRoom {
@@ -49,7 +49,7 @@ pub fn read(r: &mut Reader, _version: i32) -> Option<Vec<WldTownRoom>> {
             x: r.i32()?,
             y: r.i32()?,
         };
-        // `this._hasRoom[num2] = true` (`:111`).
+        // `this._hasRoom[num2] = true` (`:117`).
         if !(0..NPCID_COUNT as i32).contains(&room.npc_id) {
             return None;
         }
@@ -58,7 +58,7 @@ pub fn read(r: &mut Reader, _version: i32) -> Option<Vec<WldTownRoom>> {
     Some(rooms)
 }
 
-/// `SaveTownManager:3385-3390` → `TownRoomManager.Save:94-104`: the count, then
+/// `SaveTownManager:3447-3451` → `TownRoomManager.Save:94-104`: the count, then
 /// every pair's `Item1` (the npc id), `Item2.X` and `Item2.Y`.
 pub fn write(w: &mut Writer, data: &SectionData, _version: i32) {
     // `writer.Write(this._roomLocationPairs.Count)` (`TownRoomManager.cs:98`).
@@ -193,8 +193,10 @@ mod tests {
     }
 
     #[test]
-    fn a_negative_count_is_refused() {
-        assert!(read_at(&(-1i32).to_le_bytes()).0.is_none());
+    fn a_negative_count_reads_as_empty() {
+        // `TownRoomManager.cs:110-112`: `Clear()` then `for (int i = 0; i < num; i++)`
+        // — a negative `num` runs zero iterations and the load still succeeds.
+        assert_eq!(read_at(&(-1i32).to_le_bytes()).0, Some(Vec::new()));
     }
 
     #[test]
@@ -228,12 +230,12 @@ mod tests {
     #[test]
     fn test_DW_5_5_the_citations_are_present() {
         let src = include_str!("town_rooms.rs");
-        assert!(src.contains("WorldFile.cs:3385"), "the writer's anchor");
-        assert!(src.contains("WorldFile.cs:3391"), "the reader's anchor");
+        assert!(src.contains("WorldFile.cs:3447"), "the writer's anchor");
+        assert!(src.contains("WorldFile.cs:3453"), "the reader's anchor");
         for anchor in [
-            "// `TownRoomManager.Load:108-114`",
-            "// `SaveTownManager:3385-3390`",
-            "// `TownRoomManager.cs:111`",
+            "// `TownRoomManager.Load:108-119`",
+            "// `SaveTownManager:3447-3451`",
+            "// `TownRoomManager.cs:117`",
         ] {
             assert!(src.contains(anchor), "missing {anchor}");
         }

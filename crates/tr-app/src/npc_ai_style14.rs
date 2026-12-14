@@ -1,20 +1,21 @@
 //! The aiStyle-14 flyer family — `NPC.AI()`'s `if (this.aiStyle == 14)` arm
-//! (`NPC.cs:22849-23486`), S1-D-3 (aiStyle-14 slice, code-only mode).
+//! (`NPC.cs:22980-23630`), S1-D-3 (aiStyle-14 slice).
 //!
 //! The C# arm serves 17 types (`SetDefaults`' `this.aiStyle = 14` rows:
 //! 48/49/51/60/62/66/93/121/137/150/151/152/156/226/158/634/660 —
-//! `NPC.cs:9364`/`:9378`/`:9409`/`:9543`/`:9572`/`:9629`/`:10052`/`:10470`/
-//! `:10739`/`:10890`/`:10905`/`:10921`/`:10979`/`:11916`/`:15471`/`:17166`/
-//! `:17342`). The port models four of them: CaveBat 49, JungleBat 51,
-//! Hellbat 60, VoodooDemon 66 (`npc/data.rs::ai_style`). This module ports
-//! the whole arm's STRUCTURE with the branches those four types take; the
-//! one remaining unported type's branch (660's 0.35/0.3/6/5 approach
-//! `:23038-23115`) is a cited skip — it lands with its kind.
-//! 48's wet arm `:23333-23345` + feather shot `:23416-23436`, 156's
-//! trident shot `:23458-23484`, 158's surface flee + 7-cap approach
-//! `:22899-22970` + Transform(159) `:23346-23355` + double `ai[1]++`
-//! `:23357-23360`, and 226's velocity-sign facing `:22876-22894` + 4/2.5
-//! approach `:22971-23037` landed with the W4-g8 machine round (the
+//! `NPC.cs:9404`/`:9418`/`:9449`/`:9583`/`:9612`/`:9669`/`:10092`/`:10510`/
+//! `:10779`/`:10930`/`:10945`/`:10961`/`:11019`/`:11956`/`:15511`/`:17210`/
+//! `:17386`). The port wires the whole arm and every type-specific branch:
+//! CaveBat 49, JungleBat 51, Hellbat 60, VoodooDemon 66 (`npc/data.rs::ai_style`),
+//! Harpy 48, RedDevil 156, VampireBat 158, FlyingSnake 226 and the
+//! QueenSlimeMinionPurple 660 (`queen_slime_minion_approach`,
+//! `:23169-23247`); the remaining rows (93/121/137/150/151/152/634) ride the
+//! shared generic approach.
+//! 48's wet arm `:23465-23477` + feather shot `:23549-23569`, 156's
+//! trident shot `:23601-23628`, 158's surface flee + 7-cap approach
+//! `:23030-23101` + Transform(159) `:23478-23487` + double `ai[1]++`
+//! `:23490-23493`, and 226's velocity-sign facing `:23007-23025` + 4/2.5
+//! approach `:23102-23168` landed with the W4-g8 machine round (the
 //! Harpy/RedDevil/VampireBat/FlyingSnake wirings).
 //!
 //! WIRED (the S1-D-3 bat/fish reconcile, `task/S1-D-3-reconcile-batfish`):
@@ -24,10 +25,10 @@
 //! `wants_hostile_shot` (the Demon/VoodooDemon sickle: type 44, damage 21;
 //! the Harpy feather: type 38, damage 15; the RedDevil trident: type 115,
 //! damage 80 — W4-g8; the sim's timed-shot pass applies the `timeLeft = 300`
-//! write, `NPC.cs:23429`/`:23450`/`:23478`), and integrates
+//! write, `NPC.cs:23567`/`:23593`/`:23622`), and integrates
 //! through the no-gravity `integrate_flyer_collision` stand-in
-//! (`UpdateCollision`, `NPC.cs:92523-92580`). The distrust-verbatim audit
-//! re-read the whole arm against `NPC.cs:22849-23486` at the wiring —
+//! (`UpdateCollision`, `NPC.cs:93805-93863`). The distrust-verbatim audit
+//! re-read the whole arm against `NPC.cs:22980-23630` at the wiring —
 //! verdict FAITHFUL (the ungated second generic pass, the Hellbat's own
 //! arm, the X-before-Y shot draws and the short-circuit `Next(300)` all
 //! match; no f1701eb0-class defect found). Every other module is
@@ -35,18 +36,18 @@
 //!
 //! RNG by construction: the ONLY `Main.rand` draws on the ported paths are
 //! the shot arms'. VoodooDemon/Demon (62/66): two `Next(-100, 101)` aim
-//! jitters, X first then Y (`NPC.cs:23446-23447`), on the shot ticks
+//! jitters, X first then Y (`NPC.cs:23584-23585`), on the shot ticks
 //! `ai[0] == 20/40/60/80` with `Collision.CanHit`; otherwise ONE
 //! `Next(300)` reset roll per tick, drawn only when the firing-distance
-//! flag holds (the C# `&&` short-circuits, `:23453`). Harpy (48, W4-g8):
+//! flag holds (the C# `&&` short-circuits, `:23596`). Harpy (48, W4-g8):
 //! the same two `Next(-100, 101)` jitters on `ai[0] == 30/60/90`
-//! (`:23425-23426`), else ONE `Next(400)` reset roll behind flag24
-//! (`:23432`). RedDevil (156, W4-g8): two `Next(-50, 51)` jitters on
-//! `ai[0] == 20/40/60/80/100` (`:23469-23470`), else ONE `Next(250)` reset
-//! roll behind flag24 (`:23481`). The bat kinds
+//! (`:23558-23559`), else ONE `Next(400)` reset roll behind flag24
+//! (`:23570`). RedDevil (156, W4-g8): two `Next(-50, 51)` jitters on
+//! `ai[0] == 20/40/60/80/100` (`:23612-23613`), else ONE `Next(250)` reset
+//! roll behind flag24 (`:23625`). The bat kinds
 //! (49/51/60) draw nothing. `TargetClosest` is RNG-free (the Manhattan
-//! scan, `NPC.cs:77652-77781`). The witness tests below pin the stream
-//! position for each case (written, NOT run — code-only mode).
+//! scan, `NPC.cs:78605-78736`). The witness tests below pin the stream
+//! position for each case (they run under `cargo test -p tr-app`).
 // WIRED by the S1-D-3 bat/fish reconcile (`update_cave_bat`'s migration).
 
 use crate::npc::Npc;
@@ -60,28 +61,29 @@ pub struct Style14Env<'a> {
     /// `npc_target.rs` seam, S1-D-3p).
     pub players: &'a [TargetCandidate],
     /// `Main.player[j].wet` per slot - the `ai[1]` reset gate reads it
-    /// (`NPC.cs:23363`); `TargetCandidate` does not carry `wet` (the
+    /// (`NPC.cs:23496`); `TargetCandidate` does not carry `wet` (the
     /// target-scan never reads it), so it rides this parallel slice.
     pub players_wet: &'a [bool],
     /// `Main.netMode` - 1 (client) returns before the shot arms
-    /// (`NPC.cs:23410-23413`).
+    /// (`NPC.cs:23543-23546`).
     pub net_mode: i32,
     /// `Main.EverLastingTicker` - the `targetSetFrame` stamp
-    /// (`NPC.cs:77780` via `TargetClosest`).
+    /// (`NPC.cs:78736` via `TargetClosest`).
     pub ticker: u64,
     /// `Main.worldSurface` - the VampireBat's surface-flee gate reads
-    /// `position.Y < worldSurface * 16.0` (`NPC.cs:22901`, W4-d23).
+    /// `position.Y < worldSurface * 16.0` (`NPC.cs:23032`, W4-d23).
     pub world_surface: f64,
-    /// `Main.IsItDay()` - the same gate's day term (`:22901`).
+    /// `Main.dayTime` — the same gate's day term; the gate composes
+    /// `Main.IsItDay()` with the remix seed (`:23032`).
     pub is_day: bool,
-    /// `Main.eclipse` - the same gate's eclipse term (`:22901`).
+    /// `Main.eclipse` - the same gate's eclipse term (`:23032`).
     pub eclipse: bool,
 }
 
 /// The type-48/62/66/156 shot request — `Projectile.NewProjectile` at
-/// `NPC.cs:23428-23429` (the Harpy feather: type 38, damage 15, W4-g8) /
-/// `:23449-23450` (the Demon/VoodooDemon sickle: type 44, damage 21) /
-/// `:23477-23478` (the RedDevil trident: type 115, damage 80, W4-g8):
+/// `NPC.cs:23566-23567` (the Harpy feather: type 38, damage 15, W4-g8) /
+/// `:23592-23593` (the Demon/VoodooDemon sickle: type 44, damage 21) /
+/// `:23621-23622` (the RedDevil trident: type 115, damage 80, W4-g8):
 /// knockback 0, owner `Main.myPlayer`, spawned at the NPC centre with the
 /// jittered aim (the trident offsets by velocity*5 + aim*100); the caller
 /// sets `timeLeft = 300`. The pure module never touches the pool.
@@ -99,30 +101,41 @@ pub struct Style14Shot {
     pub vy: f32,
 }
 
-/// `NPC.cs:23183`'s water-arm type list, verbatim order.
+/// `NPC.cs:23315`'s water-arm type list, verbatim order.
 const WATER_GROUP: [i32; 11] = [49, 51, 60, 62, 66, 93, 137, 150, 151, 152, 634];
 
-/// The aiStyle-14 arm (`NPC.cs:22849-23486`) for one NPC, one tick.
-/// `this.noGravity = true` (`:22851`) is structural: the port's flyer
+/// The `Main.player[]` slot read with the `TargetClosest` fallback: the
+/// port's slice is slot-indexed and may be shorter than the C# fixed
+/// 256-slot array, so a stale/negative `target` reads `NO_TARGET`
+/// (`npc_target.rs:279-282`) instead of panicking on the index.
+fn target_player<'a>(players: &'a [TargetCandidate], target: i32) -> &'a TargetCandidate {
+    usize::try_from(target)
+        .ok()
+        .and_then(|i| players.get(i))
+        .unwrap_or(&crate::npc_target::NO_TARGET)
+}
+
+/// The aiStyle-14 arm (`NPC.cs:22980-23630`) for one NPC, one tick.
+/// `this.noGravity = true` (`:22982`) is structural: the port's flyer
 /// callers integrate without gravity (the `Npc` struct has no
 /// `no_gravity` field; `update_hover`'s convention). Returns the
 /// Harpy's feather / the VoodooDemon's sickle / the RedDevil's trident
 /// shot request on the shoot tick, else `None`.
 pub fn bat_ai(npc: &mut Npc, env: &Style14Env<'_>, rng: &mut UnifiedRandom) -> Option<Style14Shot> {
     let net_id = npc.kind.net_id();
-    // `:22852-22875` — the tile-bounce clamps.
+    // `:22983-23006` — the tile-bounce clamps.
     bounce(npc);
-    // `:22876-22898` — type 226 latches its velocity-sign facing BEFORE
+    // `:23007-23029` — type 226 latches its velocity-sign facing BEFORE
     // TargetClosest, and keeps it when the target is not hittable (W4-g8:
     // the FlyingSnake landed); every other type runs `TargetClosest`
-    // (`:22897`), faceTarget default true, aiStyle 14.
+    // (`:23028`), faceTarget default true, aiStyle 14.
     if net_id == 226 {
-        // `:22878-22887` — num223/num224 = the velocity signs (0 → +1).
+        // `:23009-23018` — num223/num224 = the velocity signs (0 → +1).
         let num223 = if npc.vx < 0.0 { -1 } else { 1 };
         let num224 = if npc.vy < 0.0 { -1 } else { 1 };
         target_closest(npc, env.world, env.players, true, 14, env.ticker);
-        // `:22889-22893` — the blocked sight line keeps the latched signs.
-        let p = &env.players[npc.target as usize];
+        // `:23020-23024` — the blocked sight line keeps the latched signs.
+        let p = target_player(env.players, npc.target);
         let (w, h) = npc.size();
         if !crate::projectile::can_hit(
             env.world, npc.x, npc.y, w, h, p.x, p.y, p.width as f32, p.height as f32,
@@ -133,10 +146,10 @@ pub fn bat_ai(npc: &mut Npc, env: &Style14Env<'_>, rng: &mut UnifiedRandom) -> O
     } else {
         target_closest(npc, env.world, env.players, true, 14, env.ticker);
     }
-    // `:22899-23182` — the per-type approach arms: 158's surface flee +
+    // `:23030-23314` — the per-type approach arms: 158's surface flee +
     // 7-cap approach and 226's 4/2.5 approach (W4-g8: the VampireBat /
     // FlyingSnake); 660's own 0.35/0.3/6/5 arm (W4-d23 / W4-d43: the
-    // HeavenlySlime minion); the else arm (`:23116-23182`) is the shared
+    // HeavenlySlime minion); the else arm (`:23248-23314`) is the shared
     // 0.1/4 X + 0.04/1.5 Y.
     if net_id == 158 {
         vampire_bat_approach(npc, env);
@@ -147,13 +160,13 @@ pub fn bat_ai(npc: &mut Npc, env: &Style14Env<'_>, rng: &mut UnifiedRandom) -> O
     } else {
         generic_approach(npc);
     }
-    // `:23183-23332` — the water group. NOTE the C# structure: the wet
+    // `:23315-23464` — the water group. NOTE the C# structure: the wet
     // lift is gated on `base.wet`, but the SECOND approach pass below is
     // not — types 49/51/66 run the generic approach twice per tick, and
     // type 60 follows it with its own slower-Y arm. Faithful, not a bug.
     if WATER_GROUP.contains(&net_id) {
         if npc.wet {
-            // `:23185-23197`.
+            // `:23317-23329`.
             if npc.vy > 0.0 {
                 npc.vy *= 0.95;
             }
@@ -164,14 +177,14 @@ pub fn bat_ai(npc: &mut Npc, env: &Style14Env<'_>, rng: &mut UnifiedRandom) -> O
             target_closest(npc, env.world, env.players, true, 14, env.ticker);
         }
         if net_id == 60 {
-            // `:23198-23264` — the Hellbat's own arm.
+            // `:23330-23396` — the Hellbat's own arm.
             hellbat_approach(npc);
         } else {
-            // `:23265-23331` — the generic approach, again, verbatim.
+            // `:23397-23463` — the generic approach, again, verbatim.
             generic_approach(npc);
         }
     }
-    // `:23333-23345` — type 48's wet arm (W4-g8: the Harpy landed). NOT in
+    // `:23465-23477` — type 48's wet arm (W4-g8: the Harpy landed). NOT in
     // WATER_GROUP — the Harpy gets ONE generic approach pass above, then
     // this lift (the 0.95 down-damp, the −0.5 ascent, the −4 cap, the
     // second TargetClosest — the water-group shape verbatim).
@@ -185,7 +198,7 @@ pub fn bat_ai(npc: &mut Npc, env: &Style14Env<'_>, rng: &mut UnifiedRandom) -> O
         }
         target_closest(npc, env.world, env.players, true, 14, env.ticker);
     }
-    // `:23346-23355` — type 158's Transform(159) (W4-g8: the VampireBat
+    // `:23478-23487` — type 158's Transform(159) (W4-g8: the VampireBat
     // landed). The host-path gate: the target's centre within 200 px,
     // the NPC's bottom above the player's bottom, and a clear sight line
     // — then the bat becomes the Vampire. The request rides the NPC's
@@ -194,7 +207,7 @@ pub fn bat_ai(npc: &mut Npc, env: &Style14Env<'_>, rng: &mut UnifiedRandom) -> O
     // precedent). The C# transforms IN-TICK; the port's one-tick-later
     // drain is the established request-seam granularity (ANALYSIS).
     if net_id == 158 && env.net_mode != 1 {
-        let p = &env.players[npc.target as usize];
+        let p = target_player(env.players, npc.target);
         let (cx, cy) = npc.center();
         let num229 = p.x + p.width as f32 * 0.5 - cx;
         let num230 = p.y + p.height as f32 * 0.5 - cy;
@@ -205,10 +218,10 @@ pub fn bat_ai(npc: &mut Npc, env: &Style14Env<'_>, rng: &mut UnifiedRandom) -> O
                 env.world, npc.x, npc.y, w, h, p.x, p.y, p.width as f32, p.height as f32,
             )
         {
-            // C#'s in-tick `Transform(159)` (`:81084-81114`) writes
+            // C#'s in-tick `Transform(159)` (`:82064-82123`) writes
             // `ai[0..3] = aiArg` (all 0f) BEFORE the drift cycle, so
-            // `:23356`'s unconditional `ai[1]++` leaves 1 and the
-            // `type == 158` second increment (`:23359`) is already false
+            // `:23489`'s unconditional `ai[1]++` leaves 1 and the
+            // `type == 158` second increment (`:23492`) is already false
             // (the type is 159 by then). Reset `ai[1]` to the Transform
             // value so the drift cycle's `> 200` body cannot fire on a
             // counter carried in from the previous tick. The port's kind
@@ -223,19 +236,19 @@ pub fn bat_ai(npc: &mut Npc, env: &Style14Env<'_>, rng: &mut UnifiedRandom) -> O
             npc.wants_transform = Some(159);
         }
     }
-    // `:23356-23409` — the drift cycle (`ai[1]`/`ai[2]`).
+    // `:23489-23542` — the drift cycle (`ai[1]`/`ai[2]`).
     drift(npc, env);
-    // `:23410-23413` — the client stops here.
+    // `:23543-23546` — the client stops here.
     if env.net_mode == 1 {
         return None;
     }
-    // `:23414-23415` — `player3` + the global firing-distance flag.
-    let p = &env.players[npc.target as usize];
+    // `:23547-23548` — `player3` + the global firing-distance flag.
+    let p = target_player(env.players, npc.target);
     let (cx, cy) = npc.center();
     let pcx = p.x + p.width as f32 / 2.0;
     let pcy = p.y + p.height as f32 / 2.0;
     let flag24 = global_firing_distance_check(cx, cy, pcx, pcy);
-    // `:23416-23436` — type 48's feather shot (W4-g8: the Harpy landed).
+    // `:23549-23569` — type 48's feather shot (W4-g8: the Harpy landed).
     // The 30/60/90 cadence, the 6f aim speed, the two `Next(-100, 101)`
     // jitters (X first), and the 400 + Next(400) reset gate.
     if net_id == 48 {
@@ -245,13 +258,13 @@ pub fn bat_ai(npc: &mut Npc, env: &Style14Env<'_>, rng: &mut UnifiedRandom) -> O
             if crate::projectile::can_hit(
                 env.world, npc.x, npc.y, w, h, p.x, p.y, p.width as f32, p.height as f32,
             ) {
-                // `:23423-23427` — the 6f-normalised jittered aim; the X
-                // jitter draws BEFORE the Y jitter (`:23425-23426`).
+                // `:23556-23560` — the 6f-normalised jittered aim; the X
+                // jitter draws BEFORE the Y jitter (`:23558-23559`).
                 let num235 = 6f32;
                 let num236 = pcx - cx + rng.next_range(-100, 101) as f32;
                 let num237 = pcy - cy + rng.next_range(-100, 101) as f32;
                 let num238 = num235 / (num236 * num236 + num237 * num237).sqrt();
-                // `:23428-23429` — NewProjectile(38, 15, 0f) at the
+                // `:23566-23567` — NewProjectile(38, 15, 0f) at the
                 // centre; timeLeft 300 is the caller's write.
                 return Some(Style14Shot {
                     kind: crate::projectile::HARPY_FEATHER,
@@ -263,12 +276,12 @@ pub fn bat_ai(npc: &mut Npc, env: &Style14Env<'_>, rng: &mut UnifiedRandom) -> O
                 });
             }
         } else if flag24 && npc.ai[0] >= (400 + rng.next_max(400)) as f32 {
-            // `:23432-23435` — the reset roll; the `&&` short-circuit
+            // `:23570-23573` — the reset roll; the `&&` short-circuit
             // keeps the draw out of the out-of-view ticks.
             npc.ai[0] = 0.0;
         }
     }
-    // `:23437-23457` — the Demon/VoodooDemon sickle shot.
+    // `:23575-23600` — the Demon/VoodooDemon sickle shot.
     if net_id == 62 || net_id == 66 {
         npc.ai[0] += 1.0;
         if npc.ai[0] == 20.0 || npc.ai[0] == 40.0 || npc.ai[0] == 60.0 || npc.ai[0] == 80.0 {
@@ -278,13 +291,13 @@ pub fn bat_ai(npc: &mut Npc, env: &Style14Env<'_>, rng: &mut UnifiedRandom) -> O
             if crate::projectile::can_hit(
                 env.world, npc.x, npc.y, w, h, p.x, p.y, p.width as f32, p.height as f32,
             ) {
-                // `:23444-23448` — the 0.2-scale jittered aim; the X
-                // jitter draws BEFORE the Y jitter (`:23446-23447`).
+                // `:23582-23589` — the 0.2-scale jittered aim; the X
+                // jitter draws BEFORE the Y jitter (`:23584-23585`).
                 let num240 = 0.2f32;
                 let num241 = pcx - cx + rng.next_range(-100, 101) as f32;
                 let num242 = pcy - cy + rng.next_range(-100, 101) as f32;
                 let num243 = num240 / (num241 * num241 + num242 * num242).sqrt();
-                // `:23449-23450` — NewProjectile(44, 21, 0f) at the
+                // `:23592-23593` — NewProjectile(44, 21, 0f) at the
                 // centre; timeLeft 300 is the caller's write.
                 return Some(Style14Shot {
                     kind: crate::projectile::DEMON_SICKLE,
@@ -296,18 +309,18 @@ pub fn bat_ai(npc: &mut Npc, env: &Style14Env<'_>, rng: &mut UnifiedRandom) -> O
                 });
             }
         } else if flag24 && npc.ai[0] >= (300 + rng.next_max(300)) as f32 {
-            // `:23453-23456` — the reset roll. The `&&` short-circuit:
+            // `:23596-23599` — the reset roll. The `&&` short-circuit:
             // `Next(300)` is drawn only when flag24 holds AND the tick is
             // not a shot-value tick (the else-if). `Next(int)` =
             // `UnifiedRandom.cs:134-141` (`next_max`).
             npc.ai[0] = 0.0;
         }
     }
-    // `:23458-23484` — type 156's trident shot (W4-g8: the RedDevil
+    // `:23601-23628` — type 156's trident shot (W4-g8: the RedDevil
     // landed). The 20/40/60/80/100 cadence, the 0.2-scale ±50 jittered
     // aim, the velocity*5 spawn offset + the aim*100 muzzle push, and
     // the 250 + Next(250) reset gate. Type 115 (UnholyTridentHostile),
-    // damage 80 (`num249`/`num250`, `:23474-23475`).
+    // damage 80 (`num249`/`num250`, `:23618-23619`).
     if net_id == 156 {
         npc.ai[0] += 1.0;
         if npc.ai[0] == 20.0 || npc.ai[0] == 40.0 || npc.ai[0] == 60.0 || npc.ai[0] == 80.0 || npc.ai[0] == 100.0 {
@@ -315,8 +328,8 @@ pub fn bat_ai(npc: &mut Npc, env: &Style14Env<'_>, rng: &mut UnifiedRandom) -> O
             if crate::projectile::can_hit(
                 env.world, npc.x, npc.y, w, h, p.x, p.y, p.width as f32, p.height as f32,
             ) {
-                // `:23467-23473` — the 0.2-scale jittered aim; the X
-                // jitter draws BEFORE the Y jitter (`:23469-23470`),
+                // `:23610-23617` — the 0.2-scale jittered aim; the X
+                // jitter draws BEFORE the Y jitter (`:23612-23613`),
                 // ±50 (not the sickle's ±100).
                 let num245 = 0.2f32;
                 let mut num246 = pcx - cx + rng.next_range(-50, 51) as f32;
@@ -324,7 +337,7 @@ pub fn bat_ai(npc: &mut Npc, env: &Style14Env<'_>, rng: &mut UnifiedRandom) -> O
                 let num248 = num245 / (num246 * num246 + num247 * num247).sqrt();
                 num246 *= num248;
                 num247 *= num248;
-                // `:23476-23478` — the spawn centre rides velocity*5, the
+                // `:23620-23622` — the spawn centre rides velocity*5, the
                 // muzzle pushes aim*100; NewProjectile(115, 80, 0f),
                 // timeLeft 300 is the caller's write.
                 return Some(Style14Shot {
@@ -337,18 +350,18 @@ pub fn bat_ai(npc: &mut Npc, env: &Style14Env<'_>, rng: &mut UnifiedRandom) -> O
                 });
             }
         } else if flag24 && npc.ai[0] >= (250 + rng.next_max(250)) as f32 {
-            // `:23481-23484` — the reset roll behind the firing flag.
+            // `:23625-23628` — the reset roll behind the firing flag.
             npc.ai[0] = 0.0;
         }
     }
     None
 }
 
-/// `NPC.cs:22852-22875` — the collideX/collideY half-bounce with the
+/// `NPC.cs:22983-23006` — the collideX/collideY half-bounce with the
 /// direction-aware minimum speeds (X ±2, Y ±1).
 pub fn bounce(npc: &mut Npc) {
     if npc.collide_x {
-        // `:22854-22862`.
+        // `:22985-22993`.
         npc.vx = npc.old_vx * -0.5;
         if npc.facing == -1 && npc.vx > 0.0 && npc.vx < 2.0 {
             npc.vx = 2.0;
@@ -358,7 +371,7 @@ pub fn bounce(npc: &mut Npc) {
         }
     }
     if npc.collide_y {
-        // `:22866-22874`.
+        // `:22997-23005`.
         npc.vy = npc.old_vy * -0.5;
         if npc.vy > 0.0 && npc.vy < 1.0 {
             npc.vy = 1.0;
@@ -369,14 +382,14 @@ pub fn bounce(npc: &mut Npc) {
     }
 }
 
-/// The shared approach (`NPC.cs:23116-23182`, repeated verbatim at
-/// `:23265-23331`): X 0.1 accel with the opposite-side double-add and the
+/// The shared approach (`NPC.cs:23248-23314`, repeated verbatim at
+/// `:23397-23463`): X 0.1 accel with the opposite-side double-add and the
 /// 0.05 near-zero brake, cap ±4; Y 0.04 accel / 0.05 double-add / 0.03
 /// brake, cap ±1.5. The C#'s `(double)velocity.Y` comparisons promote the
 /// exact f32 values against exactly-representable ±1.5 — the f32
 /// comparison is identical.
 pub fn generic_approach(npc: &mut Npc) {
-    // `:23118-23149`.
+    // `:23250-23281`.
     if npc.facing == -1 && npc.vx > -4.0 {
         npc.vx -= 0.1;
         if npc.vx > 4.0 {
@@ -398,7 +411,7 @@ pub fn generic_approach(npc: &mut Npc) {
             npc.vx = 4.0;
         }
     }
-    // `:23150-23181`.
+    // `:23282-23313`.
     if npc.direction_y == -1 && npc.vy > -1.5 {
         npc.vy -= 0.04;
         if npc.vy > 1.5 {
@@ -422,23 +435,24 @@ pub fn generic_approach(npc: &mut Npc) {
     }
 }
 
-/// The VampireBat's approach (`NPC.cs:22899-22970`, W4-g8): the
+/// The VampireBat's approach (`NPC.cs:23030-23101`, W4-g8): the
 /// surface-flee gate (above `worldSurface`, daytime, no eclipse →
-/// directionY −1 + the X facing flip, `:22901-22905`), then the 7-cap
+/// directionY −1 + the X facing flip, `:23032-23036`), then the 7-cap
 /// X/Y approach (0.2 accel, the opposite-side 0.1 double-add, the 0.05
 /// near-zero brake — the generic arm's shape at ±7 instead of ±4/±1.5).
 fn vampire_bat_approach(npc: &mut Npc, env: &Style14Env<'_>) {
-    // `:22901-22905` — `(double)position.Y < worldSurface * 16.0 &&
-    // Main.IsItDay() && !Main.eclipse`. All three terms read the
-    // `Style14Env` overrides (`world_surface`/`is_day`/`eclipse`); the
-    // single wiring fills them from the world (`world.world_surface`,
-    // `world.day_time`, `world.eclipse` — the remix `IsItDay` half is
-    // unported, the npc_ai convention).
-    if (npc.y as f64) < env.world_surface * 16.0 && env.is_day && !env.eclipse {
+    // `:23032-23036` — `(double)position.Y < worldSurface * 16.0 &&
+    // Main.IsItDay() && !Main.eclipse`. The remixWorld early-return of
+    // `Main.IsItDay()` (`if (remixWorld) return false; return dayTime;`)
+    // is modelled from the world's seed flag (`World.seeds` — the same
+    // `remix_world` source `variants.rs` reads); `is_day`/`eclipse`/
+    // `world_surface` ride the `Style14Env` overrides.
+    let is_it_day = env.is_day && !env.world.seeds.contains(tr_core::seeds::SeedFlags::REMIX);
+    if (npc.y as f64) < env.world_surface * 16.0 && is_it_day && !env.eclipse {
         npc.direction_y = -1;
         npc.facing *= -1;
     }
-    // `:22906-22937` — the X approach, cap ±7.
+    // `:23037-23068` — the X approach, cap ±7.
     if npc.facing == -1 && npc.vx > -7.0 {
         npc.vx -= 0.2;
         if npc.vx > 4.0 {
@@ -460,7 +474,7 @@ fn vampire_bat_approach(npc: &mut Npc, env: &Style14Env<'_>) {
             npc.vx = 7.0;
         }
     }
-    // `:22938-22969` — the Y approach, cap ±7.
+    // `:23069-23100` — the Y approach, cap ±7.
     if npc.direction_y == -1 && npc.vy > -7.0 {
         npc.vy -= 0.2;
         if npc.vy > 4.0 {
@@ -484,14 +498,14 @@ fn vampire_bat_approach(npc: &mut Npc, env: &Style14Env<'_>) {
     }
 }
 
-/// The FlyingSnake's approach (`NPC.cs:22971-23037`, W4-g8): the 4-cap X
+/// The FlyingSnake's approach (`NPC.cs:23102-23168`, W4-g8): the 4-cap X
 /// (0.2 accel, the opposite-side 0.1 double-add, the 0.05 near-zero brake)
 /// and the 2.5-cap Y (0.1 accel, the 0.05 double-add, the 0.03 brake). The
 /// Y comparisons are DOUBLE-promoted in the C# (`(double)velocity.Y`) —
 /// the f32 values compare identically against the exactly-representable
 /// ±2.5 (the generic_approach convention).
 fn flying_snake_approach(npc: &mut Npc) {
-    // `:22973-23004` — the X approach, cap ±4.
+    // `:23104-23135` — the X approach, cap ±4.
     if npc.facing == -1 && npc.vx > -4.0 {
         npc.vx -= 0.2;
         if npc.vx > 4.0 {
@@ -513,7 +527,7 @@ fn flying_snake_approach(npc: &mut Npc) {
             npc.vx = 4.0;
         }
     }
-    // `:23005-23036` — the Y approach, cap ±2.5.
+    // `:23136-23167` — the Y approach, cap ±2.5.
     if npc.direction_y == -1 && npc.vy > -2.5 {
         npc.vy -= 0.1;
         if npc.vy > 2.5 {
@@ -537,7 +551,7 @@ fn flying_snake_approach(npc: &mut Npc) {
     }
 }
 
-/// The QueenSlimeMinionPurple's approach (`NPC.cs:23038-23115`, W4-d23):
+/// The QueenSlimeMinionPurple's approach (`NPC.cs:23169-23247`, W4-d23):
 /// the tunable arm — `num225` 0.35 X accel (the double-add is the FULL
 /// accel, the brake half), `num226` 0.3 Y accel (the double-add full, the
 /// brake ×0.75), caps ±6 X / ±5 Y. The C#'s inner `if (this.type == 660)`
@@ -548,7 +562,7 @@ fn queen_slime_minion_approach(npc: &mut Npc) {
     let num226 = 0.3f32;
     let num227 = 6f32;
     let num228 = 5f32;
-    // `:23051-23082`.
+    // `:23183-23214`.
     if npc.facing == -1 && npc.vx > -num227 {
         npc.vx -= num225;
         if npc.vx > num227 {
@@ -570,7 +584,7 @@ fn queen_slime_minion_approach(npc: &mut Npc) {
             npc.vx = num227;
         }
     }
-    // `:23083-23114`.
+    // `:23215-23246`.
     if npc.direction_y == -1 && npc.vy > -num228 {
         npc.vy -= num226;
         if npc.vy > num228 {
@@ -594,11 +608,11 @@ fn queen_slime_minion_approach(npc: &mut Npc) {
     }
 }
 
-/// The Hellbat's second pass (`NPC.cs:23200-23263`): the same X shape as
+/// The Hellbat's second pass (`NPC.cs:23332-23395`): the same X shape as
 /// the generic arm but a 0.07 double-add / 0.03 brake, and the slower Y
 /// (0.04 / 0.03 double-add / 0.02 brake, cap ±1.5).
 pub fn hellbat_approach(npc: &mut Npc) {
-    // `:23200-23231`.
+    // `:23332-23363`.
     if npc.facing == -1 && npc.vx > -4.0 {
         npc.vx -= 0.1;
         if npc.vx > 4.0 {
@@ -620,7 +634,7 @@ pub fn hellbat_approach(npc: &mut Npc) {
             npc.vx = 4.0;
         }
     }
-    // `:23232-23263`.
+    // `:23364-23395`.
     if npc.direction_y == -1 && npc.vy > -1.5 {
         npc.vy -= 0.04;
         if npc.vy > 1.5 {
@@ -644,42 +658,46 @@ pub fn hellbat_approach(npc: &mut Npc) {
     }
 }
 
-/// The drift cycle (`NPC.cs:23356-23409`): `ai[1]++` (158's second
+/// The drift cycle (`NPC.cs:23489-23542`): `ai[1]++` (158's second
 /// increment landed with W4-g8), the >200 gate with the
 /// dry-target + line-of-sight reset, the per-type accel/cap rows
 /// (48/62/66: 0.12/0.07/3/1.25; else 0.2/0.1/4/1.5), the >1000 wrap, the
 /// `ai[2]` vertical/horizontal shove and the ±300 wrap.
 fn drift(npc: &mut Npc, env: &Style14Env<'_>) {
     let net_id = npc.kind.net_id();
-    npc.ai[1] += 1.0; // `:23356`.
-    // `:23357-23360` — type 158's SECOND increment (W4-g8: the
+    npc.ai[1] += 1.0; // `:23489`.
+    // `:23490-23493` — type 158's SECOND increment (W4-g8: the
     // VampireBat's drift counter climbs twice per tick).
     if net_id == 158 {
         npc.ai[1] += 1.0;
     }
     if npc.ai[1] > 200.0 {
-        // `:23361-23409`.
-        let p = &env.players[npc.target as usize];
+        // `:23494-23542`.
+        let p = target_player(env.players, npc.target);
         let (w, h) = npc.size();
-        // `:23363-23366` — `!player.wet && Collision.CanHit(boxes)`.
-        if !env.players_wet[npc.target as usize]
+        // `:23496-23499` — `!player.wet && Collision.CanHit(boxes)`.
+        if !env
+            .players_wet
+            .get(npc.target as usize)
+            .copied()
+            .unwrap_or(false)
             && crate::projectile::can_hit(
                 env.world, npc.x, npc.y, w, h, p.x, p.y, p.width as f32, p.height as f32,
             )
         {
             npc.ai[1] = 0.0;
         }
-        // `:23367-23377` — the tunables.
+        // `:23500-23510` — the tunables.
         let (num231, num232, num233, num234) = if net_id == 48 || net_id == 62 || net_id == 66 {
             (0.12f32, 0.07f32, 3.0f32, 1.25f32)
         } else {
             (0.2f32, 0.1f32, 4.0f32, 1.5f32)
         };
-        // `:23378-23381`.
+        // `:23511-23514`.
         if npc.ai[1] > 1000.0 {
             npc.ai[1] = 0.0;
         }
-        // `:23382-23393`.
+        // `:23515-23526`.
         npc.ai[2] += 1.0;
         if npc.ai[2] > 0.0 {
             if npc.vy < num234 {
@@ -688,7 +706,7 @@ fn drift(npc: &mut Npc, env: &Style14Env<'_>) {
         } else if npc.vy > -num234 {
             npc.vy -= num232;
         }
-        // `:23394-23404`.
+        // `:23527-23537`.
         if npc.ai[2] < -150.0 || npc.ai[2] > 150.0 {
             if npc.vx < num233 {
                 npc.vx += num231;
@@ -696,14 +714,14 @@ fn drift(npc: &mut Npc, env: &Style14Env<'_>) {
         } else if npc.vx > -num233 {
             npc.vx -= num231;
         }
-        // `:23405-23408`.
+        // `:23538-23541`.
         if npc.ai[2] > 300.0 {
             npc.ai[2] = -300.0;
         }
     }
 }
 
-/// `NPC.AI_GlobalFiringDistanceCheck` (`NPC.cs:55835-55841`):
+/// `NPC.AI_GlobalFiringDistanceCheck` (`NPC.cs:56475-56481`):
 /// `Utils.CenteredRectangle(targetPos.ToPoint(), Main.MaxWorldViewSize)`
 /// (the Point overload — int centre − size/2), `Inflate(-50, -50)`
 /// (x += 50, width −= 100), `Contains(shootPos.ToPoint())` — XNA's
@@ -719,10 +737,9 @@ pub fn global_firing_distance_check(shoot_x: f32, shoot_y: f32, target_x: f32, t
 
 #[cfg(test)]
 mod tests {
-    //! Witness tests — WRITTEN, NOT RUN (code-only mode: no cargo/rustc
-    //! per user directive). Each pins one C# behaviour or the RNG stream
+    //! Witness tests — each pins one C# behaviour or the RNG stream
     //! position (`UnifiedRandom::peek` is the no-advance probe,
-    //! `UnifiedRandom.cs:90-103`).
+    //! `UnifiedRandom.cs:90-103`). Built and run by `cargo test -p tr-app`.
     use super::*;
     use crate::npc::NpcKind;
     use tr_core::tile::{Tile, FLAG_ACTIVE};
@@ -780,7 +797,7 @@ mod tests {
         (v - expect).abs() < 1e-5
     }
 
-    /// `NPC.cs:23116-23182` + `:23265-23331` — the dry CaveBat runs the
+    /// `NPC.cs:23248-23314` + `:23397-23463` — the dry CaveBat runs the
     /// generic approach TWICE per tick (the water-group's second pass is
     /// not gated on `wet`): 0 → −0.1 → −0.2 X, 0 → −0.04 → −0.08 Y.
     #[test]
@@ -796,7 +813,31 @@ mod tests {
         assert!(near(n.vy, -0.08), "two −0.04 passes: {}", n.vy);
     }
 
-    /// `NPC.cs:23198-23263` — the Hellbat's second pass is its OWN arm
+    /// `NPC.cs:23169-23247` — the QueenSlimeMinionPurple's own 660 arm: the
+    /// 0.35 X / 0.3 Y accel with the ±6 / ±5 caps (the arm's largest
+    /// type-specific branch, previously unwitnessed).
+    #[test]
+    fn w4_g8_s14_the_queen_slime_minion_approaches_at_the_family_tunables() {
+        let w = air();
+        // Player left + above → facing −1, directionY −1.
+        let players = [cand(900.0, 900.0)];
+        let wet = [false];
+        let mut n = Npc::new(NpcKind::QueenSlimeMinionPurple, 1000.0, 1000.0, 1, 0.0);
+        let mut rng = UnifiedRandom::new(1);
+        assert!(bat_ai(&mut n, &env(&w, &players, &wet), &mut rng).is_none());
+        assert!(near(n.vx, -0.35), "the 0.35 X accel: {}", n.vx);
+        assert!(near(n.vy, -0.3), "the 0.3 Y accel: {}", n.vy);
+        // The caps: vx −5.9 → −6.25 → clamp −6; vy −4.9 → −5.2 → clamp −5.
+        let mut n2 = Npc::new(NpcKind::QueenSlimeMinionPurple, 1000.0, 1000.0, -1, 0.0);
+        n2.vx = -5.9;
+        n2.vy = -4.9;
+        n2.direction_y = -1;
+        bat_ai(&mut n2, &env(&w, &players, &wet), &mut rng);
+        assert_eq!(n2.vx, -6.0, "the −6 X cap (:23183-23214)");
+        assert_eq!(n2.vy, -5.0, "the −5 Y cap (:23215-23246)");
+    }
+
+    /// `NPC.cs:23330-23395` — the Hellbat's second pass is its OWN arm
     /// (0.02 Y brake, not 0.03): vy 0.5 → generic 0.49 → hellbat 0.47,
     /// not the double-generic 0.48. directionY −1 (player above) with a
     /// descending vy exercises the brake branches.
@@ -815,7 +856,7 @@ mod tests {
         assert!(near(n.vy, 0.47), "the 0.02 brake, not 0.03: {}", n.vy);
     }
 
-    /// `NPC.cs:22852-22875` — the half-bounce with the direction-aware
+    /// `NPC.cs:22983-23006` — the half-bounce with the direction-aware
     /// minimum speeds.
     #[test]
     fn s1_d_3_s14_the_collision_bounce_clamps() {
@@ -836,9 +877,15 @@ mod tests {
         bounce(&mut n2);
         assert_eq!(n2.vx, -3.0);
         assert_eq!(n2.vy, -2.0);
+        // The mirror X arm: facing +1, bounce −1.5 ∈ (−2, 0) → −2.
+        let mut n3 = Npc::new(NpcKind::CaveBat, 1000.0, 1000.0, 1, 0.0);
+        n3.collide_x = true;
+        n3.old_vx = 3.0;
+        bounce(&mut n3);
+        assert_eq!(n3.vx, -2.0, "the facing == 1 mirror clamp (:22990)");
     }
 
-    /// `NPC.cs:23185-23197` — the wet lift: the 0.95 down-damp, the −0.5
+    /// `NPC.cs:23317-23329` — the wet lift: the 0.95 down-damp, the −0.5
     /// ascent, the −4 cap, and the second `TargetClosest`. With the
     /// player above (directionY −1) and vy ≤ −1.5 the approach passes are
     /// no-ops, so the cap is directly observable.
@@ -856,7 +903,7 @@ mod tests {
         assert_eq!(
             n.target_rect,
             (900, 900, 20, 42),
-            "the wet arm re-runs TargetClosest (:23196)"
+            "the target rect — same-tick TargetClosest is idempotent, so this does NOT witness the re-run (:23328)"
         );
         // The descending case: pass 1 runs BEFORE the wet arm —
         // 2 − 0.04 − 0.05 = 1.91; wet: ×0.95 = 1.8145, −0.5 = 1.3145;
@@ -868,7 +915,7 @@ mod tests {
         assert!(near(n2.vy, 1.3045), "pass1 + damp/lift + pass2: {}", n2.vy);
     }
 
-    /// `NPC.cs:23356-23408` — the drift cycle: the >200 dry-target reset,
+    /// `NPC.cs:23489-23541` — the drift cycle: the >200 dry-target reset,
     /// the `ai[2]` shove and the +300 → −300 wrap. vy −2 with directionY
     /// −1 keeps the approach passes silent.
     #[test]
@@ -891,10 +938,20 @@ mod tests {
         n2.ai[1] = 200.0;
         n2.vy = -2.0;
         bat_ai(&mut n2, &env(&w, &players, &wet_true), &mut rng);
-        assert_eq!(n2.ai[1], 201.0, "a wet target is not reset (:23363)");
+        assert_eq!(n2.ai[1], 201.0, "a wet target is not reset (:23496)");
+        // `:23527-23537` — the HORIZONTAL shove in the ±150 window is
+        // never witnessed via bat_ai (the approach passes move vx first),
+        // so drive `drift` directly: ai[2] 150 → 151 > 150 → vx += 0.2.
+        let mut d = Npc::new(NpcKind::CaveBat, 1000.0, 1000.0, 1, 0.0);
+        d.ai[1] = 200.0;
+        d.ai[2] = 150.0;
+        d.vx = 1.0;
+        d.vy = -2.0;
+        drift(&mut d, &env(&w, &players, &wet));
+        assert!(near(d.vx, 1.2), "the 0.2 X shove past ±150: {}", d.vx);
     }
 
-    /// `NPC.cs:23371-23377` + `:23378-23381` — the VoodooDemon's slow
+    /// `NPC.cs:23504-23510` + `:23511-23514` — the VoodooDemon's slow
     /// drift row (0.07 shove) and the >1000 wrap when the reset gate
     /// stays shut (a wall blocks CanHit).
     #[test]
@@ -915,11 +972,11 @@ mod tests {
         n2.ai[1] = 1000.0; // → 1001, no reset → >1000 → 0.
         n2.vy = -2.0;
         bat_ai(&mut n2, &env(&w, &players, &wet), &mut rng);
-        assert_eq!(n2.ai[1], 0.0, "the 1000 wrap (:23378-23381)");
+        assert_eq!(n2.ai[1], 0.0, "the 1000 wrap (:23511-23514)");
     }
 
-    /// `NPC.cs:23444-23450` — the shot tick draws exactly two
-    /// `Next(-100, 101)` jitters, X FIRST then Y (`:23446-23447`), and the
+    /// `NPC.cs:23582-23593` — the shot tick draws exactly two
+    /// `Next(-100, 101)` jitters, X FIRST then Y (`:23584-23585`), and the
     /// aim is the 0.2-normalised jittered vector. The stream-position
     /// witness: after the tick the live rng equals a clone advanced by
     /// the two draws in that order.
@@ -947,7 +1004,7 @@ mod tests {
         assert_eq!(n.ai[0], 20.0);
     }
 
-    /// `NPC.cs:23453` — the reset roll: ONE `Next(300)` per tick when the
+    /// `NPC.cs:23596` — the reset roll: ONE `Next(300)` per tick when the
     /// firing-distance flag holds and the tick is not a shot value.
     /// ai[0] 250 → 251 < 300 + roll, so no reset, but the draw lands.
     #[test]
@@ -966,8 +1023,8 @@ mod tests {
         assert_eq!(rng.peek(), witness.peek(), "exactly one Next(300)");
     }
 
-    /// `NPC.cs:23453`'s `&&` short-circuit — out of the firing window
-    /// (`AI_GlobalFiringDistanceCheck`, `:55835-55841`) the roll is never
+    /// `NPC.cs:23596`'s `&&` short-circuit — out of the firing window
+    /// (`AI_GlobalFiringDistanceCheck`, `:56475-56481`) the roll is never
     /// drawn: the stream does not move.
     #[test]
     fn s1_d_3_s14_out_of_view_draws_nothing() {
@@ -984,7 +1041,7 @@ mod tests {
         assert_eq!(rng.peek(), before, "flag24 false → no draw");
     }
 
-    /// `NPC.cs:23440-23452` — a shot-value tick with a blocked line of
+    /// `NPC.cs:23578-23596` — a shot-value tick with a blocked line of
     /// sight draws NOTHING: the else-if (the reset roll) is not evaluated
     /// when the ai[0] value matched the shot set.
     #[test]
@@ -1022,7 +1079,7 @@ mod tests {
         }
     }
 
-    /// `NPC.cs:23410-23413` — the client (netMode 1) returns before the
+    /// `NPC.cs:23543-23546` — the client (netMode 1) returns before the
     /// shot arms: ai[0] never increments, no shot, no draw; the drift
     /// (ai[1]) still runs.
     #[test]
@@ -1042,9 +1099,9 @@ mod tests {
         assert_eq!(rng.peek(), before);
     }
 
-    /// `NPC.cs:22897` → `NPC.cs:77652-77781` — the shared selection runs
+    /// `NPC.cs:23028` → `NPC.cs:78605-78736` — the shared selection runs
     /// every tick: the rect tracks the player, the facing points at it,
-    /// and the ticker stamps `targetSetFrame` (`:77780`).
+    /// and the ticker stamps `targetSetFrame` (`:78736`).
     #[test]
     fn s1_d_3_s14_the_target_selection_stamps_the_ticker() {
         let w = air();
@@ -1060,7 +1117,7 @@ mod tests {
         assert_eq!(n.target_set_frame, 7);
     }
 
-    /// `NPC.cs:55835-55841` — the firing window is the int-truncated
+    /// `NPC.cs:56475-56481` — the firing window is the int-truncated
     /// half-open rect: ±910 px X / ±550 px Y around the truncated target
     /// centre, right/bottom edges exclusive.
     #[test]
@@ -1078,7 +1135,7 @@ mod tests {
         assert!(global_firing_distance_check(1909.0, 1000.0, 1000.9, 1000.0));
     }
 
-    /// W4-g8 machine round — `NPC.cs:23425-23428`: the Harpy's feather
+    /// W4-g8 machine round — `NPC.cs:23558-23561`: the Harpy's feather
     /// shot tick (ai[0] 29 → 30) draws exactly two `Next(-100, 101)`
     /// jitters, X FIRST then Y, and the aim is the 6f-normalised jittered
     /// vector; the request is type 38 / damage 15 at the centre.
@@ -1098,8 +1155,8 @@ mod tests {
         let dx = pcx - cx + witness.next_range(-100, 101) as f32;
         let dy = pcy - cy + witness.next_range(-100, 101) as f32;
         let s = 6f32 / (dx * dx + dy * dy).sqrt();
-        assert_eq!(shot.kind, crate::projectile::HARPY_FEATHER, "type 38 (:23428)");
-        assert_eq!(shot.damage, 15, "damage 15 (:23428)");
+        assert_eq!(shot.kind, crate::projectile::HARPY_FEATHER, "type 38 (:23565)");
+        assert_eq!(shot.damage, 15, "damage 15 (:23564)");
         assert_eq!((shot.x, shot.y), (cx, cy));
         assert_eq!(shot.vx, dx * s, "the X jitter draws first");
         assert_eq!(shot.vy, dy * s);
@@ -1107,7 +1164,7 @@ mod tests {
         assert_eq!(n.ai[0], 30.0);
     }
 
-    /// `NPC.cs:23432` — the Harpy's reset roll: ONE `Next(400)` per tick
+    /// `NPC.cs:23570` — the Harpy's reset roll: ONE `Next(400)` per tick
     /// when the firing-distance flag holds and the tick is not a feather
     /// value. ai[0] 350 → 351 < 400 + roll, so no reset, but the draw lands.
     #[test]
@@ -1126,7 +1183,7 @@ mod tests {
         assert_eq!(rng.peek(), witness.peek(), "exactly one Next(400)");
     }
 
-    /// `NPC.cs:23432`'s `&&` short-circuit — out of the firing window the
+    /// `NPC.cs:23570`'s `&&` short-circuit — out of the firing window the
     /// Harpy's roll is never drawn: the stream does not move.
     #[test]
     fn w4_g8_s14_the_harpy_out_of_view_draws_nothing() {
@@ -1142,7 +1199,7 @@ mod tests {
         assert_eq!(rng.peek(), before, "flag24 false → no draw");
     }
 
-    /// `NPC.cs:23419-23421` — a feather-value tick with a blocked line of
+    /// `NPC.cs:23552-23554` — a feather-value tick with a blocked line of
     /// sight draws NOTHING (the else-if reset roll is not evaluated).
     #[test]
     fn w4_g8_s14_the_harpy_blocked_feather_tick_draws_nothing() {
@@ -1159,7 +1216,7 @@ mod tests {
         assert_eq!(rng.peek(), before, "the shot set skips the reset roll");
     }
 
-    /// `NPC.cs:23333-23345` — the Harpy's wet lift: the 0.95 down-damp,
+    /// `NPC.cs:23465-23477` — the Harpy's wet lift: the 0.95 down-damp,
     /// the −0.5 ascent, the −4 cap, the second TargetClosest. The Harpy
     /// is NOT in WATER_GROUP — ONE generic approach pass, then the lift
     /// (the bat's two-pass shape does not apply).
@@ -1176,7 +1233,7 @@ mod tests {
         let mut rng = UnifiedRandom::new(1);
         assert!(bat_ai(&mut n, &env(&w, &players, &wet), &mut rng).is_none());
         assert_eq!(n.vy, -4.0, "the −4 ascent cap");
-        assert_eq!(n.target_rect, (900, 900, 20, 42), "the wet arm re-runs TargetClosest (:23344)");
+        assert_eq!(n.target_rect, (900, 900, 20, 42), "the target rect — same-tick idempotent, not a re-run witness (:23476)");
         // The descending case: ONE generic pass (−0.04, then the >1.5
         // opposite-side −0.05), then the damp + lift: 2 − 0.04 − 0.05 =
         // 1.91; ×0.95 = 1.8145, −0.5 = 1.3145. No second pass (the Harpy
@@ -1188,7 +1245,7 @@ mod tests {
         assert!(near(n2.vy, 1.3145), "one pass + damp/lift, not two passes: {}", n2.vy);
     }
 
-    /// `NPC.cs:23418` — the client (netMode 1) returns before the feather
+    /// `NPC.cs:23543-23546` — the client (netMode 1) returns before the feather
     /// arm: ai[0] never increments on the Harpy either.
     #[test]
     fn w4_g8_s14_the_harpy_client_returns_before_the_feather() {
@@ -1206,11 +1263,11 @@ mod tests {
         assert_eq!(rng.peek(), before);
     }
 
-    /// W4-g8 machine round — `NPC.cs:23469-23477`: the RedDevil's trident
+    /// W4-g8 machine round — `NPC.cs:23612-23621`: the RedDevil's trident
     /// shot tick (ai[0] 19 → 20) draws exactly two `Next(-50, 51)`
     /// jitters (NOT the sickle's ±100), X FIRST then Y; the aim is the
     /// 0.2-normalised vector and the spawn rides centre + velocity*5 +
-    /// aim*100. Type 115 / damage 80 (`:23474-23475`).
+    /// aim*100. Type 115 / damage 80 (`:23618-23619`).
     #[test]
     fn w4_g8_s14_the_reddevil_trident_draws_x_then_y_with_the_muzzle_push() {
         let w = air();
@@ -1233,16 +1290,16 @@ mod tests {
         let dy = pcy - cy + witness.next_range(-50, 51) as f32;
         let s = 0.2f32 / (dx * dx + dy * dy).sqrt();
         let (ax, ay) = (dx * s, dy * s);
-        assert_eq!(shot.kind, crate::projectile::UNHOLY_TRIDENT_HOSTILE, "type 115 (:23475)");
-        assert_eq!(shot.damage, 80, "damage 80 (:23474)");
-        assert_eq!(shot.x, cx + n.vx * 5.0 + ax * 100.0, "velocity*5 + aim*100 (:23476-23477)");
+        assert_eq!(shot.kind, crate::projectile::UNHOLY_TRIDENT_HOSTILE, "type 115 (:23619)");
+        assert_eq!(shot.damage, 80, "damage 80 (:23618)");
+        assert_eq!(shot.x, cx + n.vx * 5.0 + ax * 100.0, "velocity*5 + aim*100 (:23620-23621)");
         assert_eq!(shot.y, cy + n.vy * 5.0 + ay * 100.0);
         assert_eq!((shot.vx, shot.vy), (ax, ay), "the 0.2-normalised aim");
         assert_eq!(rng.peek(), witness.peek(), "exactly two draws, X then Y");
         assert_eq!(n.ai[0], 20.0);
     }
 
-    /// `NPC.cs:23463` — the trident's FIFTH cadence value (100) fires too
+    /// `NPC.cs:23606` — the trident's FIFTH cadence value (100) fires too
     /// (the sickle stops at 80).
     #[test]
     fn w4_g8_s14_the_reddevil_fifth_cadence_tick_fires() {
@@ -1253,11 +1310,11 @@ mod tests {
         n.ai[0] = 99.0; // ++ → 100, the last trident tick.
         let mut rng = UnifiedRandom::new(3);
         let shot = bat_ai(&mut n, &env(&w, &players, &wet), &mut rng);
-        assert!(shot.is_some(), "ai[0] == 100 is a shot value (:23463)");
+        assert!(shot.is_some(), "ai[0] == 100 is a shot value (:23606)");
         assert_eq!(n.ai[0], 100.0);
     }
 
-    /// `NPC.cs:23481` — the RedDevil's reset roll: ONE `Next(250)` per
+    /// `NPC.cs:23625` — the RedDevil's reset roll: ONE `Next(250)` per
     /// tick behind the firing flag on a non-shot tick. ai[0] 200 → 201
     /// < 250 + roll always, so no reset, but the draw lands.
     #[test]
@@ -1276,7 +1333,7 @@ mod tests {
         assert_eq!(rng.peek(), witness.peek(), "exactly one Next(250)");
     }
 
-    /// `NPC.cs:23481`'s `&&` short-circuit — out of the firing window the
+    /// `NPC.cs:23625`'s `&&` short-circuit — out of the firing window the
     /// RedDevil's roll is never drawn.
     #[test]
     fn w4_g8_s14_the_reddevil_out_of_view_draws_nothing() {
@@ -1292,7 +1349,7 @@ mod tests {
         assert_eq!(rng.peek(), before, "flag24 false → no draw");
     }
 
-    /// `NPC.cs:23463-23465` — a trident-value tick with a blocked line of
+    /// `NPC.cs:23606-23608` — a trident-value tick with a blocked line of
     /// sight draws NOTHING (the else-if reset roll is not evaluated).
     #[test]
     fn w4_g8_s14_the_reddevil_blocked_trident_tick_draws_nothing() {
@@ -1309,7 +1366,7 @@ mod tests {
         assert_eq!(rng.peek(), before, "the shot set skips the reset roll");
     }
 
-    /// W4-g8 machine round — `NPC.cs:22906-22969`: the VampireBat's 7-cap
+    /// W4-g8 machine round — `NPC.cs:23037-23100`: the VampireBat's 7-cap
     /// approach (0.2 accel, NOT the generic 0.1/0.04). Underground (the
     /// air world's surface is row 30 = 480 px, the bat at 1000 is below)
     /// the flee gate stays shut: facing 1 → vx 0.2, directionY −1 →
@@ -1330,10 +1387,10 @@ mod tests {
         n2.vx = -6.9;
         n2.vy = -7.0; // at the cap, the Y arm is a no-op.
         bat_ai(&mut n2, &env(&w, &players, &wet), &mut rng);
-        assert_eq!(n2.vx, -7.0, "the −7 X cap (:22917-22920)");
+        assert_eq!(n2.vx, -7.0, "the −7 X cap (:23048-23051)");
     }
 
-    /// `NPC.cs:22901-22905` — the surface flee: above worldSurface on a
+    /// `NPC.cs:23032-23036` — the surface flee: above worldSurface on a
     /// non-eclipse day, directionY flips to −1 and the X facing INVERTS
     /// (the bat flees the player horizontally while climbing).
     #[test]
@@ -1349,19 +1406,19 @@ mod tests {
         let mut n = Npc::new(NpcKind::VampireBat, 1000.0, 1000.0, 1, 0.0);
         let mut rng = UnifiedRandom::new(1);
         bat_ai(&mut n, &env(&w, &players, &wet), &mut rng);
-        assert_eq!(n.facing, -1, "the flee inverts the X facing (:22904)");
-        assert_eq!(n.direction_y, -1, "the flee climbs (:22903)");
+        assert_eq!(n.facing, -1, "the flee inverts the X facing (:23035)");
+        assert_eq!(n.direction_y, -1, "the flee climbs (:23034)");
         assert!(near(n.vx, -0.2), "the approach follows the flipped facing");
         assert!(near(n.vy, -0.2), "and the flipped directionY");
         // An eclipse keeps the bat hunting (no flee).
         w.eclipse = true;
         let mut n2 = Npc::new(NpcKind::VampireBat, 1000.0, 1000.0, 1, 0.0);
         bat_ai(&mut n2, &env(&w, &players, &wet), &mut rng);
-        assert_eq!(n2.facing, 1, "the eclipse gates the flee (:22901)");
+        assert_eq!(n2.facing, 1, "the eclipse gates the flee (:23032)");
         assert_eq!(n2.direction_y, 1);
     }
 
-    /// `NPC.cs:23346-23355` — the Transform(159) gate: the target's centre
+    /// `NPC.cs:23478-23487` — the Transform(159) gate: the target's centre
     /// within 200 px, the bat's bottom above the player's bottom, and a
     /// clear sight line → `wants_transform = Some(159)`.
     #[test]
@@ -1374,40 +1431,63 @@ mod tests {
         let mut n = Npc::new(NpcKind::VampireBat, 1000.0, 1000.0, 1, 0.0);
         let mut rng = UnifiedRandom::new(1);
         bat_ai(&mut n, &env(&w, &players, &wet), &mut rng);
-        assert_eq!(n.wants_transform, Some(159), "the bat becomes the vampire (:23353)");
+        assert_eq!(n.wants_transform, Some(159), "the bat becomes the vampire (:23486)");
         // Beyond 200 px: no transform.
         let far = [cand(1400.0, 1000.0)];
         let mut n2 = Npc::new(NpcKind::VampireBat, 1000.0, 1000.0, 1, 0.0);
         bat_ai(&mut n2, &env(&w, &far, &wet), &mut rng);
-        assert_eq!(n2.wants_transform, None, "the 200px gate (:23351)");
+        assert_eq!(n2.wants_transform, None, "the 200px gate (:23484)");
         // A wall blocks the sight line: no transform.
         let ww = walled();
         let blocked = [cand(1300.0, 979.0)];
         let mut n3 = Npc::new(NpcKind::VampireBat, 1000.0, 1000.0, 1, 0.0);
         bat_ai(&mut n3, &env(&ww, &blocked, &wet), &mut rng);
-        assert_eq!(n3.wants_transform, None, "the CanHit gate (:23351)");
+        assert_eq!(n3.wants_transform, None, "the CanHit gate (:23484)");
     }
 
-    /// `NPC.cs:23357-23360` — the VampireBat's drift counter climbs TWICE
-    /// per tick (the second `ai[1]++`).
+    /// `NPC.cs:23490-23493` — the VampireBat's drift counter climbs TWICE
+    /// per tick (the second `ai[1]++`). The player sits beyond the 200 px
+    /// Transform gate so the double increment is observed in isolation.
     #[test]
     fn w4_g8_s14_the_vampire_bat_drift_counts_twice() {
         let w = air();
-        let players = [cand(1100.0, 1000.0)];
+        // Centre (1410, 1021) vs bat (1011, 1011) — ~399 px > 200: no
+        // transform, so the asserted counter is the pure double increment.
+        let players = [cand(1400.0, 1000.0)];
         let wet = [false];
         let mut n = Npc::new(NpcKind::VampireBat, 1000.0, 1000.0, 1, 0.0);
         n.ai[1] = 0.0;
         let mut rng = UnifiedRandom::new(1);
         bat_ai(&mut n, &env(&w, &players, &wet), &mut rng);
-        assert_eq!(n.ai[1], 2.0, "the double increment (:23356 + :23359)");
+        assert_eq!(n.wants_transform, None, "outside the 200 px gate");
+        assert_eq!(n.ai[1], 2.0, "the double increment (:23489 + :23492)");
         // A plain bat counts once.
         let mut bat = Npc::new(NpcKind::CaveBat, 1000.0, 1000.0, 1, 0.0);
         bat_ai(&mut bat, &env(&w, &players, &wet), &mut rng);
         assert_eq!(bat.ai[1], 1.0, "the single increment for the other types");
     }
 
-    /// `NPC.cs:23410-23413` — the client (netMode 1) never transforms:
-    /// the `:23346` gate reads `Main.netMode != 1`.
+    /// `NPC.cs:23478-23487` + `:82064-82123` — the request the bat queues is
+    /// resolved by the sim's post-tick drain: `transform_to_kind(159)` zeroes
+    /// `ai` and the drain then writes the `ai1` argument (`world_sim/npcs.rs`),
+    /// leaving the C# post-tick `ai = [0, 1, 0, 0]`.
+    #[test]
+    fn w4_g8_s14_the_vampire_bat_drain_leaves_ai1_at_one() {
+        let w = air();
+        let player = crate::player::Player::spawn(&w);
+        let mut n = Npc::new(NpcKind::VampireBat, 1000.0, 1000.0, 1, 0.0);
+        n.ai = [3.0, 7.0, 5.0, 2.0];
+        n.wants_transform_ai1 = 1.0; // the bat_ai write (`:23486`)
+        n.wants_transform = Some(159);
+        n.transform_to_kind(&w, &player, NpcKind::Vampire);
+        n.ai[1] = n.wants_transform_ai1; // the drain's post-Transform write
+        n.wants_transform_ai1 = 0.0;
+        assert_eq!(n.kind, NpcKind::Vampire);
+        assert_eq!(n.ai, [0.0, 1.0, 0.0, 0.0], "ai zeroed + the ai1 argument");
+    }
+
+    /// `NPC.cs:23543-23546` — the client (netMode 1) never transforms:
+    /// the `:23478` gate reads `Main.netMode != 1`.
     #[test]
     fn w4_g8_s14_the_vampire_bat_client_never_transforms() {
         let w = air();
@@ -1421,7 +1501,7 @@ mod tests {
         assert_eq!(n.wants_transform, None, "the client keeps the bat form");
     }
 
-    /// W4-g8 machine round — `NPC.cs:22973-23036`: the FlyingSnake's 4/2.5
+    /// W4-g8 machine round — `NPC.cs:23104-23167`: the FlyingSnake's 4/2.5
     /// approach (0.2 X accel / 0.1 Y accel, NOT the generic 0.1/0.04).
     /// Facing −1 / directionY −1 (player left + above) → vx −0.2, vy −0.1
     /// in ONE pass (226 is outside WATER_GROUP).
@@ -1441,32 +1521,34 @@ mod tests {
         n2.vy = -2.4;
         n2.direction_y = -1;
         bat_ai(&mut n2, &env(&w, &players, &wet), &mut rng);
-        assert_eq!(n2.vx, -4.0, "the −4 X cap (:22985-22987)");
-        assert_eq!(n2.vy, -2.5, "the −2.5 Y cap (:23016-23018)");
+        assert_eq!(n2.vx, -4.0, "the −4 X cap (:23116-23118)");
+        assert_eq!(n2.vy, -2.5, "the −2.5 Y cap (:23147-23149)");
     }
 
-    /// `NPC.cs:22876-22894` — the FlyingSnake latches its velocity-sign
+    /// `NPC.cs:23007-23025` — the FlyingSnake latches its velocity-sign
     /// facing BEFORE TargetClosest and keeps it when the sight line is
     /// blocked. Moving left + up (vx −1, vy −1) with a wall between it and
-    /// the player: the facing stays −1/−1 (the latched signs), NOT the
-    /// player's direction.
+    /// a player BELOW ⇒ `TargetClosest` alone would yield facing +1 /
+    /// directionY +1; the latch keeps −1/−1.
     #[test]
     fn w4_g8_s14_the_flying_snake_keeps_the_velocity_facing_when_blocked() {
         let w = walled();
-        // Player to the RIGHT (1300) — TargetClosest would face +1, but
-        // the wall blocks CanHit, so the latched velocity signs stand.
-        let players = [cand(1300.0, 979.0)];
+        // Player to the RIGHT + BELOW (1300, 1100) — TargetClosest would
+        // face +1 and pick directionY +1, but the wall blocks CanHit, so
+        // the latched velocity signs stand (a below-target case is the only
+        // one where the Y half discriminates).
+        let players = [cand(1300.0, 1100.0)];
         let wet = [false];
         let mut n = Npc::new(NpcKind::FlyingSnake, 1000.0, 1000.0, 1, 0.0);
         n.vx = -1.0; // moving left → num223 = −1.
         n.vy = -1.0; // moving up → num224 = −1.
         let mut rng = UnifiedRandom::new(1);
         bat_ai(&mut n, &env(&w, &players, &wet), &mut rng);
-        assert_eq!(n.facing, -1, "the latched X sign survives the blocked CanHit (:22891)");
-        assert_eq!(n.direction_y, -1, "the latched Y sign (:22892)");
+        assert_eq!(n.facing, -1, "the latched X sign survives the blocked CanHit (:23022)");
+        assert_eq!(n.direction_y, -1, "the latched Y sign (:23023)");
     }
 
-    /// `NPC.cs:22889` — with a CLEAR sight line the FlyingSnake faces the
+    /// `NPC.cs:23020` — with a CLEAR sight line the FlyingSnake faces the
     /// player normally (the latched signs are discarded).
     #[test]
     fn w4_g8_s14_the_flying_snake_faces_the_player_when_hittable() {
@@ -1483,7 +1565,7 @@ mod tests {
         assert_eq!(n.direction_y, 1);
     }
 
-    /// `NPC.cs:22880-22887` — a stationary FlyingSnake (vx 0, vy 0) latches
+    /// `NPC.cs:23009-23018` — a stationary FlyingSnake (vx 0, vy 0) latches
     /// +1/+1 (the C#'s `num223 = 1` default; only `< 0` flips to −1).
     #[test]
     fn w4_g8_s14_the_flying_snake_zero_velocity_latches_positive() {
@@ -1495,7 +1577,7 @@ mod tests {
         n.vy = 0.0;
         let mut rng = UnifiedRandom::new(1);
         bat_ai(&mut n, &env(&w, &players, &wet), &mut rng);
-        assert_eq!(n.facing, 1, "0 is not < 0 → num223 stays 1 (:22878-22883)");
-        assert_eq!(n.direction_y, 1, "num224 stays 1 (:22884-22887)");
+        assert_eq!(n.facing, 1, "0 is not < 0 → num223 stays 1 (:23009-23014)");
+        assert_eq!(n.direction_y, 1, "num224 stays 1 (:23015-23018)");
     }
 }

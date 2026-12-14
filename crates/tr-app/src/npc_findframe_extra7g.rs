@@ -1,5 +1,5 @@
 //! W4-f26 slice 7g — FindFrame extra wave 7g: the NEXT 5 TRULY
-//! unclaimed case ids of `NPC.FindFrame` (`NPC.cs:66684-77370`) after
+//! unclaimed case ids of `NPC.FindFrame` (`NPC.cs:67548-78324`) after
 //! the 7f slice — **435/436/631/632/635** — the two d49-deferred armed
 //! zombies (Twiggy/Cenx), the Rock Golem, the Maggot Zombie and the
 //! Spore Skeleton (`ID/NPCID.cs:11545-11547` + `:11939-11947`).
@@ -43,27 +43,27 @@
 //! "435/436/591 ride the next wave" deferral — 591 has since landed
 //! on d42), then 631/632/635 (633/634 skipped: 633 BestiaryGirl is
 //! port-covered `npc.rs:Zoologist`, 634 SporeBat's arm draws
-//! `Main.rand.Next(10)` at `NPC.cs:74844` — the zero-RNG rule excludes
+//! `Main.rand.Next(10)` at `NPC.cs:75793` — the zero-RNG rule excludes
 //! it from THIS wave; it stays unclaimed for a seam-fed wave).
 //!
 //! The five arms: 435/436 ride the `case 430..436/591` armed-zombie
-//! body (`NPC.cs:70879-70951`, labels `:70884-70885`) — the machine
+//! body (`NPC.cs:71794-71866`, labels `:71799-71800`) — the machine
 //! copied VERBATIM from the d49 high2 module (the 7e ghoul ONE-group
 //! precedent): the `ai[2] > 0` attack ladder rows 3/4/5/6 off the
 //! <5/<10/<15 bands (counter UNTOUCHED), then the wave-A zombie walk
 //! (the air/turn row-2 pin, the <8/<16/<24/<32 bands, the lap
-//! row-hold). 631 RockGolem rides its own case (`:75259-75313`): the
+//! row-hold). 631 RockGolem rides its own case (`:76209-76266`): the
 //! grounded sprite copy is UNCONDITIONAL (direction 0 rides), the
 //! `ai[2]` windup pose zone (`0 < ai[2] < 100`) lerps rows 15..21 /
 //! 10..15 off the player-relative flags, the walk accumulates
 //! `0.2 + |vx|` with the STRICT >8 step over rows 1..7 (the LITERAL
 //! `num31 = 8` cap — NOT the 21-row sheet count; rows 8..20 are the
 //! pose zone's, never walkable), the air zeroes BOTH. 632/635 ride
-//! the humanoid-group case list (`:68619`/`:68621`) → the shared
+//! the humanoid-group case list (`:69498`/`:69500`) → the shared
 //! fighter walk with the 632-ONLY `num108 = 12` stride override
-//! (`:69524-69527` — the 7f tax-collector twin; 635 keeps the group
+//! (`:70439-70442` — the 7f tax-collector twin; 635 keeps the group
 //! >6), num57 = 0 (both aiStyle 3, `:17138`/`:17179`, no townNPC),
-//! idle row 0, air row 1 (neither in the `:69647` pin list).
+//! idle row 0, air row 1 (neither in the `:70562` pin list).
 //!
 //! Shape: the kinds are NOT in `NpcKind` yet (the d43 roster wave
 //! owns them), so — the `npc_findframe_extra7f.rs` precedent — the
@@ -74,18 +74,18 @@
 //! copies them back (the `Npc::find_frame_wave_a` bridge precedent).
 //!
 //! RNG: NONE — the mechanical grep over the cited ranges
-//! (`:70887-70951` + `:75259-75313` + `:68647-68661` +
-//! `:69515-69585` + `:69642-69655`, each ≤ 80 lines) = ZERO
+//! (`:71802-71866` + `:76209-76266` + `:69526-69540` +
+//! `:70430-70500` + `:70557-70570`, each ≤ 80 lines) = ZERO
 //! `Main.rand`/`.Next(`/`NextFloat`/`NextDouble`. World reads: ONLY
 //! the golem's pose zone
-//! (`:75270-75273` — `Main.player[target]`, the hitbox intersect and
+//! (`:76220-76223` — `Main.player[target]`, the hitbox intersect and
 //! `Collision.CanHit`): the pure machine takes the two RESOLVED
 //! booleans as [`FrameInput::golem_facing_player`] /
 //! [`FrameInput::golem_overlapping`] / [`FrameInput::golem_can_hit`]
 //! (the extra-7b slope/frame_x36 seam precedent — the bridge owns the
-//! probe). The humanoid `ai[0]` pose zones (`:68662-69488`, with their
-//! `Main.rand` draws at `:68944`/`:68951`/`:68953`/`:68959`/`:69003`/
-//! `:69007`/`:69412`/`:69436`) are the documented skip (the 7f
+//! probe). The humanoid `ai[0]` pose zones (`:69541-70403`, with their
+//! `Main.rand` draws at `:69823`/`:69831`/`:69833`/`:69840`/`:69884`/
+//! `:69891`/`:70327`/`:70351`) are the documented skip (the 7f
 //! tax-collector precedent): AI_003 writes `ai[0]` ONLY 0/1 for these
 //! kinds (the stand-turn `:57385-57396`; the 1000+ confused writes
 //! are 379/380/111-gated), so no zone condition can hold.
@@ -107,23 +107,23 @@
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum FindFrameExtra7gKind {
     /// `NPCID.ArmedZombieTwiggy` = 435 (`NPCID.cs:11545`) — the
-    /// 430..436/591 armed-zombie group (`NPC.cs:70884`); the
+    /// 430..436/591 armed-zombie group (`NPC.cs:71799`); the
     /// d49-deferred id (430-434 ride the high2 module, 591 landed
     /// on d42).
     ArmedZombieTwiggy,
     /// `NPCID.ArmedZombieCenx` = 436 (`NPCID.cs:11547`) — the same
-    /// group (`NPC.cs:70885`), the second d49-deferred id.
+    /// group (`NPC.cs:71800`), the second d49-deferred id.
     ArmedZombieCenx,
     /// `NPCID.RockGolem` = 631 (`NPCID.cs:11939`) — its own case
-    /// (`NPC.cs:75259-75313`), the ai[2] windup pose zone + the
+    /// (`NPC.cs:76209-76266`), the ai[2] windup pose zone + the
     /// literal-8 walk cap.
     RockGolem,
     /// `NPCID.MaggotZombie` = 632 (`NPCID.cs:11941`) — the
-    /// humanoid-group case list (`NPC.cs:68619`), the `num108 = 12`
-    /// stride override (`:69524-69527`).
+    /// humanoid-group case list (`NPC.cs:69498`), the `num108 = 12`
+    /// stride override (`:70439-70442`).
     MaggotZombie,
     /// `NPCID.SporeSkeleton` = 635 (`NPCID.cs:11947`) — the same
-    /// humanoid group (`NPC.cs:68621`), the DEFAULT >6 stride.
+    /// humanoid group (`NPC.cs:69500`), the DEFAULT >6 stride.
     SporeSkeleton,
 }
 
@@ -194,7 +194,7 @@ pub struct FrameState {
 /// armed-zombie/golem `ai[2]` state and the golem pose zone's three
 /// RESOLVED world booleans (the extra-7b seam precedent — the bridge
 /// owns the `Main.player`/hitbox/`Collision.CanHit` probe,
-/// `NPC.cs:75270-75273`). No RNG draws this wave.
+/// `NPC.cs:76220-76223`). No RNG draws this wave.
 #[derive(Clone, Copy, Debug)]
 pub struct FrameInput {
     pub vx: f32,
@@ -203,16 +203,16 @@ pub struct FrameInput {
     /// the ±1-gated copies — the golem's grounded copy is
     /// UNCONDITIONAL and rides 0 verbatim).
     pub direction: i32,
-    /// `NPC.ai[2]` — the armed-zombie attack clock (`:70887`) and the
-    /// golem windup timer (`:75267`). The humanoid pair never reads
+    /// `NPC.ai[2]` — the armed-zombie attack clock (`:71802`) and the
+    /// golem windup timer (`:76217`). The humanoid pair never reads
     /// it in the ported zones.
     pub ai2: f32,
-    /// `NPC.cs:75271` — `player != null && (player.Center.X <
+    /// `NPC.cs:76221` — `player != null && (player.Center.X <
     /// npc.Center.X ? direction == -1 : direction == 1)`.
     pub golem_facing_player: bool,
-    /// `NPC.cs:75272` — `player?.Hitbox.Intersects(npc.Hitbox)`.
+    /// `NPC.cs:76222` — `player?.Hitbox.Intersects(npc.Hitbox)`.
     pub golem_overlapping: bool,
-    /// `NPC.cs:75273` — `Collision.CanHit(player, this)`.
+    /// `NPC.cs:76223` — `Collision.CanHit(player, this)`.
     pub golem_can_hit: bool,
 }
 
@@ -230,24 +230,24 @@ impl Default for FrameInput {
     }
 }
 
-/// `NPC.FindFrame` (`NPC.cs:66684`) for the extra-wave-7g kinds — one
+/// `NPC.FindFrame` (`NPC.cs:67548`) for the extra-wave-7g kinds — one
 /// tick.
 pub fn find_frame_extra7g(kind: FindFrameExtra7gKind, s: &mut FrameState, i: &FrameInput) {
     match kind {
-        // `case 430..436/591` (`NPC.cs:70879-70951`): the armed
+        // `case 430..436/591` (`NPC.cs:71794-71866`): the armed
         // zombies (only 435/436 are this wave's — the machine copied
         // VERBATIM from the d49 high2 module, the 7e ONE-group
-        // precedent). The `ai[2] > 0` attack ladder (`:70887-70906`)
+        // precedent). The `ai[2] > 0` attack ladder (`:71802-71821`)
         // pins rows 3/4/5/6 off the <5/<10/<15 bands WITHOUT touching
         // the counter or the sprite; the walk is the wave-A zombie
-        // machine: the grounded ±1 flip (`:70907-70917`), the air OR
-        // turn-around row-2 pin (`:70918-70923`), the stand row-0
-        // zero (`:70924-70929`), the |vx| NO-+1 accumulator with the
-        // <8/<16/<24/<32 bands rows 0/1/2/1 (`:70930-70946`), the
-        // final else counter-zero WITHOUT a row write (`:70947-70950`
+        // machine: the grounded ±1 flip (`:71822-71832`), the air OR
+        // turn-around row-2 pin (`:71833-71838`), the stand row-0
+        // zero (`:71839-71844`), the |vx| NO-+1 accumulator with the
+        // <8/<16/<24/<32 bands rows 0/1/2/1 (`:71845-71861`), the
+        // final else counter-zero WITHOUT a row write (`:71862-71865`
         // — the lap HOLDS row 1, the 7f bride quirk).
         FindFrameExtra7gKind::ArmedZombieTwiggy | FindFrameExtra7gKind::ArmedZombieCenx => {
-            // `:70887-70906`.
+            // `:71802-71821`.
             if i.ai2 > 0.0 {
                 if i.ai2 < 5.0 {
                     s.row = 3;
@@ -260,7 +260,7 @@ pub fn find_frame_extra7g(kind: FindFrameExtra7gKind, s: &mut FrameState, i: &Fr
                 }
                 return;
             }
-            // `:70907-70917`.
+            // `:71822-71832`.
             if i.vy == 0.0 {
                 if i.direction == 1 {
                     s.sprite_dir = 1;
@@ -269,7 +269,7 @@ pub fn find_frame_extra7g(kind: FindFrameExtra7gKind, s: &mut FrameState, i: &Fr
                     s.sprite_dir = -1;
                 }
             }
-            // `:70918-70950`.
+            // `:71833-71865`.
             if i.vy != 0.0 || (i.direction == -1 && i.vx > 0.0) || (i.direction == 1 && i.vx < 0.0) {
                 s.counter = 0.0;
                 s.row = 2;
@@ -287,92 +287,92 @@ pub fn find_frame_extra7g(kind: FindFrameExtra7gKind, s: &mut FrameState, i: &Fr
                 } else if s.counter < 32.0 {
                     s.row = 1;
                 } else {
-                    // `:70949` — the row is NOT written here.
+                    // `:71864` — the row is NOT written here.
                     s.counter = 0.0;
                 }
             }
         }
-        // `case 631` (`NPC.cs:75259-75313`): the Rock Golem. The
-        // grounded sprite copy is UNCONDITIONAL (`:75266` — direction
+        // `case 631` (`NPC.cs:76209-76266`): the Rock Golem. The
+        // grounded sprite copy is UNCONDITIONAL (`:76216` — direction
         // 0 rides verbatim, NOT the ±1-gated fighter shape). The
-        // windup pose zone (`:75267-75286`, `0 < ai[2] < 100`): the
-        // amount = `(ai[2] - 68) / 32` (`:75269`, NOT clamped — the
+        // windup pose zone (`:76217-76236`, `0 < ai[2] < 100`): the
+        // amount = `(ai[2] - 68) / 32` (`:76219`, NOT clamped — the
         // AI keeps ai[2] in 68..100 here), the facing+can-hit branch
-        // lerps rows 15..21 (`:75275`, `MathHelper.Lerp(15, count,
+        // lerps rows 15..21 (`:76225`, `MathHelper.Lerp(15, count,
         // amount)` truncated), the overlap branch rows 10..15
-        // (`:75279`), the else row 0 (`:75283`); the counter is
-        // UNTOUCHED in the whole zone. The walk (`:75287-75306`):
-        // idle zeroes BOTH (`:75289-75290`), the `0.2 + |vx|`
-        // accumulator with the STRICT >8 step (`:75293-75298`), the
-        // LITERAL `num31 = 8` cap wrapping to row 1 (`:75299-75302` —
+        // (`:76229`), the else row 0 (`:76233`); the counter is
+        // UNTOUCHED in the whole zone. The walk (`:76237-76256`):
+        // idle zeroes BOTH (`:76239-76240`), the `0.2 + |vx|`
+        // accumulator with the STRICT >8 step (`:76243-76248`), the
+        // LITERAL `num31 = 8` cap wrapping to row 1 (`:76249-76252` —
         // NOT the 21-row count; rows 8..20 are the pose zone's) and
-        // the row-<1 lift to 1 (`:75303-75306`). The air zeroes BOTH
-        // to row 0 (`:75308-75312`).
+        // the row-<1 lift to 1 (`:76253-76256`). The air zeroes BOTH
+        // to row 0 (`:76258-76262`).
         FindFrameExtra7gKind::RockGolem => {
             if i.vy == 0.0 {
-                // `:75266` — UNCONDITIONAL.
+                // `:76216` — UNCONDITIONAL.
                 s.sprite_dir = i.direction;
-                // `:75267-75286`.
+                // `:76217-76236`.
                 if i.ai2 != 0.0 && i.ai2 < 100.0 {
-                    // `:75269`.
+                    // `:76219`.
                     let amount = (i.ai2 - 68.0) / 32.0;
                     if i.golem_facing_player && !i.golem_overlapping && i.golem_can_hit {
-                        // `:75275` — Lerp(15, count, amount), (int).
+                        // `:76225` — Lerp(15, count, amount), (int).
                         s.row = (15.0 + (kind.frame_count() as f32 - 15.0) * amount) as u32;
                     } else if i.golem_facing_player && i.golem_overlapping {
-                        // `:75279` — Lerp(10, 15, amount), (int).
+                        // `:76229` — Lerp(10, 15, amount), (int).
                         s.row = (10.0 + 5.0 * amount) as u32;
                     } else {
-                        // `:75283`.
+                        // `:76233`.
                         s.row = 0;
                     }
                     return;
                 }
                 if i.vx == 0.0 {
-                    // `:75289-75290`.
+                    // `:76239-76240`.
                     s.counter = 0.0;
                     s.row = 0;
                     return;
                 }
-                // `:75293-75306`.
+                // `:76243-76256`.
                 s.counter += 0.2 + i.vx.abs();
                 if s.counter > 8.0 {
                     s.row += 1;
                     s.counter = 0.0;
                 }
                 if s.row >= 8 {
-                    // `:75299-75302` — the LITERAL num31 = 8 cap.
+                    // `:76249-76252` — the LITERAL num31 = 8 cap.
                     s.row = 1;
                 } else if s.row < 1 {
-                    // `:75303-75306`.
+                    // `:76253-76256`.
                     s.row = 1;
                 }
             } else {
-                // `:75308-75312`.
+                // `:76258-76262`.
                 s.counter = 0.0;
                 s.row = 0;
             }
         }
         // `case 632`/`case 635` in the humanoid-group case list
-        // (`NPC.cs:68619`/`:68621`) → the shared fighter walk
-        // (`:68647-69655`). 632 has the ONE per-type override
-        // `num108 = 12` (`:69524-69527` — the 7f tax-collector twin);
-        // 635 keeps the group default 6 (`:69523`). NOT
+        // (`NPC.cs:69498`/`:69500`) → the shared fighter walk
+        // (`:69498-70501`). 632 has the ONE per-type override
+        // `num108 = 12` (`:70439-70442` — the 7f tax-collector twin);
+        // 635 keeps the group default 6 (`:70438`). NOT
         // `isLikeATownNPC` (both aiStyle 3, `:17138`/`:17179`, no
         // townNPC — `NPC.cs:6856-6866`), so `num57` = 0 and the wrap
         // runs at the FULL 16-row count; NOT a town slime
         // (`NPCID.cs:10119`'s set), so `num109` = row 2; NOT the
-        // 140/489 idle-row-1 pair (`:69510`); NOT in the `:69647` air
-        // pin list — the group air tail pins row 1 (`:69644-69645`).
+        // 140/489 idle-row-1 pair (`:70425`); NOT in the `:70562` air
+        // pin list — the group air tail pins row 1 (`:70559-70560`).
         // The accumulator is the group's `|vx| * 2` THEN `++`
-        // (`:69552-69553` — not the 489 variant). The ai[0] pose
-        // zones (`:68662-69488`) are the documented skip (the 7f
+        // (`:70467-70468` — not the 489 variant). The ai[0] pose
+        // zones (`:69541-70403`) are the documented skip (the 7f
         // precedent — AI_003 rests ai[0] at 0/1 for these kinds).
         FindFrameExtra7gKind::MaggotZombie | FindFrameExtra7gKind::SporeSkeleton => {
-            // `:69523-69527` — the 632-only 12 override.
+            // `:70438-70442` — the 632-only 12 override.
             let num108: f32 = if kind == FindFrameExtra7gKind::MaggotZombie { 12.0 } else { 6.0 };
             if i.vy == 0.0 {
-                // `:68649-68656`.
+                // `:69528-69535`.
                 if i.direction == 1 {
                     s.sprite_dir = 1;
                 }
@@ -380,11 +380,11 @@ pub fn find_frame_extra7g(kind: FindFrameExtra7gKind, s: &mut FrameState, i: &Fr
                     s.sprite_dir = -1;
                 }
                 if i.vx == 0.0 {
-                    // `:69515-69519`.
+                    // `:70430-70434`.
                     s.row = 0;
                     s.counter = 0.0;
                 } else {
-                    // `:69521-69585` — num109 = row 2.
+                    // `:70436-70500` — num109 = row 2.
                     if s.row < 2 {
                         s.row = 2;
                     }
@@ -399,8 +399,8 @@ pub fn find_frame_extra7g(kind: FindFrameExtra7gKind, s: &mut FrameState, i: &Fr
                     }
                 }
             } else {
-                // `:69642-69646` — the group air tail: row 1, the
-                // counter zeroed; neither id is in the `:69647` list.
+                // `:70557-70561` — the group air tail: row 1, the
+                // counter zeroed; neither id is in the `:70562` list.
                 s.counter = 0.0;
                 s.row = 1;
             }
@@ -561,7 +561,7 @@ mod tests {
         assert_eq!((s.row, s.counter), (1, 0.0));
         // The idle zeroes BOTH (the UNCONDITIONAL grounded sprite
         // copy still runs — direction -1 rides); the air zeroes BOTH
-        // (no sprite copy in the air — the grounded-only :75266).
+        // (no sprite copy in the air — the grounded-only :76216).
         let mut s = FrameState { row: 5, counter: 7.0, sprite_dir: 1, ..Default::default() };
         find_frame_extra7g(k, &mut s, &facing(0.0, 0.0, -1));
         assert_eq!((s.row, s.counter, s.sprite_dir), (0, 0.0, -1));
@@ -609,7 +609,7 @@ mod tests {
 
     /// The humanoid pair's idle/air pins: the idle zeroes BOTH row
     /// and counter (NOT the 140/489 row-1 pair); the air pins row 1 +
-    /// zeroes the counter (neither in the :69647 row-0 pin list) with
+    /// zeroes the counter (neither in the :70562 row-0 pin list) with
     /// the sprite UNTOUCHED; the grounded flip is ±1-gated.
     #[test]
     fn f26s7g_the_humanoid_pair_idle_and_air_pins() {

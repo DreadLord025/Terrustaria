@@ -1,24 +1,27 @@
-//! The `Statues` pass (`WorldGen.cs:16853-16970`) + `SetupStatueList`
-//! (`:4449-4488`) + `PlaceStatueTrap` (`:4490-4513`) + the `Place2xX`
-//! (`:39663-39722`) / `Place1x1` (`:45188-45235`) slices the pass rides:
+//! The `Statues` pass (`WorldGen.cs:16961-17079`) + `SetupStatueList`
+//! (`:4353-4392`) + `PlaceStatueTrap` (`:4394-4417`) + the `Place2xX`
+//! (`:40098-40157`) / `Place1x1` (`:45626-45673`) slices the pass rides:
 //! the statue cycle over the cave band, the wired pressure-plate traps for
 //! the four trap statues.
 //!
-//! Deviations: the `Main.starGame` count multiplier (`:16869-16872`) is an
+//! Deviations: the `Main.starGame` count multiplier (`:16977-16980`) is an
 //! unported mode; the `dualDungeons` arm of the ocean re-draw loop
-//! (`:16899`, `DungeonUtils.InAnyPotentialDungeonBounds`) is skipped — the
+//! (`:17008`, `DungeonUtils.InAnyPotentialDungeonBounds`) is skipped — the
 //! port has no potential-dungeon-bounds ledger (the dungeon is fixed
-//! Right); the skyblock count halving / budget-10 arms (`:16874-16878`)
+//! Right); the skyblock count halving / budget-10 arms (`:16981-16986`)
 //! key on `world.seeds`' SKYBLOCK flag here, because the C# pass gate is
-//! `!Skyblock.denySomeGeneration` (`:16855`) rather than plain
-//! `skyblockWorldGen` (the step adapter's plain-SKYBLOCK skip is the
-//! pipeline's approximation, tracked separately); the `PlaceTile`/`Place2xX`
-//! `SquareTileFrame` calls ride the deferred post-pipeline framing seam
-//! (105/349/135 are frame-important boot statics, `Main.cs:7707`/`:7727`/
-//! `:7721` — the framer keeps the stored frames).
+//! `!Skyblock.denySomeGeneration` (`:16963`) rather than plain
+//! `skyblockWorldGen` — the step calls the faithful
+//! `skyblock_deny_some_generation` (`pipeline.rs:1510-1530`); the
+//! `PlaceTile`/`Place2xX` `SquareTileFrame` calls ride the deferred
+//! post-pipeline framing seam (105/349/135 are frame-important boot
+//! statics, `Main.cs:7993`/`:8013`/`:8007` — the framer keeps the stored
+//! frames).
 
 use super::noise::Rng;
-use crate::tile::{FLAG_ACTIVE, FLAG_INACTIVE, LiquidKind};
+use crate::tile::{
+    Tile, FLAG_ACTIVE, FLAG_FULLBRIGHT, FLAG_HALF_BRICK, FLAG_INACTIVE, LiquidKind,
+};
 use crate::tiledata::TILE_SOLID;
 use crate::world::World;
 
@@ -26,10 +29,10 @@ use crate::world::World;
 /// the `evil.rs::BEACH_DISTANCE` slice).
 const BEACH_DISTANCE: i32 = 380;
 
-/// `GenVars.StatuesWithTraps` (`GenVars.cs:474`: {4, 7, 10, 18}).
+/// `GenVars.StatuesWithTraps` (`GenVars.cs:278`: {4, 7, 10, 18}).
 const STATUES_WITH_TRAPS: [usize; 4] = [4, 7, 10, 18];
 
-/// `WorldGen.SetupStatueList` (`WorldGen.cs:4449-4488`): the 44 base
+/// `WorldGen.SetupStatueList` (`WorldGen.cs:4353-4392`): the 44 base
 /// (105, style) rows with the two overrides (34 → the jug 349 style 0,
 /// 43 → style 50), then the 29 appended styles — 73 entries, verbatim
 /// order (the pass cycles it in order).
@@ -46,7 +49,8 @@ fn statue_list() -> Vec<(u16, i32)> {
     list
 }
 
-/// `WorldGen.SolidTile2(int, int)` (`WorldGen.cs:70492-70509`): active,
+/// `WorldGen.SolidTile2(int, int)` (`WorldGen.cs:71253-71267`, the tile
+/// overload `:70895-70912`): active,
 /// `tileSolid`, slope 0, no half-brick, not inactive; out-of-bounds reads
 /// as solid. (The platform half-brick/top-slope alternative is moot — the
 /// half-brick veto below it always fires; the `mini_biomes.rs::solid_tile2`
@@ -62,7 +66,7 @@ fn solid_tile2(world: &World, x: i32, y: i32) -> bool {
         && (t.flags & FLAG_INACTIVE) == 0
 }
 
-/// `WorldGen.oceanDepths` (`WorldGen.cs:10963-10973`) — the `evil.rs`
+/// `WorldGen.oceanDepths` (`WorldGen.cs:10989-11000`) — the `evil.rs`
 /// slice: above the ocean level and inside the ±beach margins.
 fn ocean_depths(world: &World, x: i32, y: i32, ocean_level: f64) -> bool {
     if y as f64 > ocean_level {
@@ -71,7 +75,21 @@ fn ocean_depths(world: &World, x: i32, y: i32, ocean_level: f64) -> bool {
     x < BEACH_DISTANCE || x > world.width - BEACH_DISTANCE
 }
 
-/// `WorldGen.Place2xX` (`WorldGen.cs:39663-39722`) for the statue kinds
+/// `Tile.Clear(TileDataType.Tile | TileDataType.TilePaint | TileDataType.Slope)`
+/// (`Tile.cs:744-782`) — the free-cell reset `PlaceTile` runs on an inactive
+/// target cell before the place (`WorldGen.cs:60070-60073`). The
+/// invisible-block half of `ClearBlockPaintAndCoating` (`Tile.cs:904-909`)
+/// lives in the world's side table, so callers clear it before the borrow.
+fn clear_free_cell(t: &mut Tile) {
+    t.frame_x = 0;
+    t.frame_y = 0;
+    t.set_paint(0);
+    t.flags &= !FLAG_FULLBRIGHT; // `fullbrightBlock(false)`
+    t.set_slope(0);
+    t.flags &= !FLAG_HALF_BRICK;
+}
+
+/// `WorldGen.Place2xX` (`WorldGen.cs:40098-40157`) for the statue kinds
 /// 105/349: the style-34 → 349 swap, the style/55 sheet offset, three body
 /// rows empty over both columns, the `SolidTile2` floor under both, then
 /// the 3×2 frame writes (`frameX = style*36 + col*18`, `frameY = row*18`).
@@ -79,20 +97,20 @@ fn place_2xx_statue(world: &mut World, x: i32, y: i32, mut kind: u16, mut style:
     let mut num = style * 36;
     let mut num2 = 0;
     let num3 = 3;
-    // `:39668-39673` — the jug swap.
+    // `:40103-40108` — the jug swap.
     if kind == 105 && style == 34 {
         kind = 349;
         style = 0;
         num = 0;
     }
-    // `:39674-39679` — the second sprite sheet (styles 55+).
+    // `:40109-40114` — the second sprite sheet (styles 55+).
     if kind == 105 {
         let num4 = style / 55;
         num -= 1980 * num4;
         num2 += 54 * num4;
     }
     let _ = style;
-    // `:39688-39707` — the 3×2 clearance.
+    // `:40123-40142` — the 3×2 clearance.
     let mut flag = true;
     for row in (y - num3 + 1)..(y + 1) {
         for col in x..(x + 2) {
@@ -101,8 +119,16 @@ fn place_2xx_statue(world: &mut World, x: i32, y: i32, mut kind: u16, mut style:
             }
         }
     }
-    // `:39708-39720` — the floor gate and the writes.
+    // `:40143-40155` — the floor gate and the writes.
     if flag && solid_tile2(world, x, y + 1) && solid_tile2(world, x + 1, y + 1) {
+        // `WorldGen.cs:60070-60073` — the `Clear(Tile | TilePaint | Slope)`
+        // runs on the `PlaceTile` target cell only (the statue's bottom-left);
+        // the other five cells were gated inactive above and keep their
+        // paint/coating, like the C#.
+        world.set_invisible_block(x, y, false); // `ClearBlockPaintAndCoating`
+        if let Some(t) = world.tile_mut(x, y) {
+            clear_free_cell(t);
+        }
         for j in 0..num3 {
             for (col, fx) in [(x, num), (x + 1, num + 18)] {
                 if let Some(t) = world.tile_mut(col, y - num3 + 1 + j) {
@@ -116,20 +142,25 @@ fn place_2xx_statue(world: &mut World, x: i32, y: i32, mut kind: u16, mut style:
     }
 }
 
-/// `WorldGen.Place1x1` (`WorldGen.cs:45188-45235`) for the pressure plate
+/// `WorldGen.Place1x1` (`WorldGen.cs:45626-45673`) for the pressure plate
 /// 135 (the `PlaceStatueTrap` consumer): the `InWorld(x, y, 2)` guard, the
 /// `SolidTile2` floor + empty-cell gate, the default frame arm
 /// (`frameY = style*18`, frameX untouched). The mechanism/boulder veto
-/// (`:45214`) is moot for 135 over a solid floor.
+/// (`:45652`) is moot for 135 over a solid floor.
 fn place_1x1_plate(world: &mut World, x: i32, y: i32) {
     if x < 2 || y < 2 || x >= world.width - 2 || y >= world.height - 2 {
         return;
     }
     if solid_tile2(world, x, y + 1) && !world.tile(x, y).is_some_and(|t| t.active()) {
+        // `WorldGen.cs:60071-60074` — `tile.Clear(Tile | TilePaint | Slope)`
+        // on the inactive target cell (`Tile.cs:744-782`): stale
+        // frameX/frameY/paint/coating/slope do not survive the place.
+        world.set_invisible_block(x, y, false); // `ClearBlockPaintAndCoating`
         if let Some(t) = world.tile_mut(x, y) {
+            clear_free_cell(t);
             t.flags |= FLAG_ACTIVE;
             t.kind = 135;
-            t.frame_y = 0; // style 0, the default arm (`:45230-45232`)
+            t.frame_y = 0; // style 0, the default arm (`:45668-45670`)
         }
     }
 }
@@ -157,7 +188,7 @@ fn wire_line(world: &mut World, start: (i32, i32), end: (i32, i32)) {
     }
 }
 
-/// `WorldGen.PlaceStatueTrap` (`WorldGen.cs:4490-4513`): the 21×21 scan
+/// `WorldGen.PlaceStatueTrap` (`WorldGen.cs:4394-4417`): the 21×21 scan
 /// around the statue for an air cell over a `SolidTile2` floor (not the
 /// bubble 162), the plate place, and the red wire run back to the statue
 /// on success. The `actuallyNoTrapsForRealIMeanIt` veto and the
@@ -178,7 +209,7 @@ fn place_statue_trap(world: &mut World, x: i32, y: i32, actually_no_traps: bool)
                 .is_some_and(|t| solid_tile2(world, x + i, y + j + 1) && t.kind != 162);
             let here_air = !world.tile(x + i, y + j).is_some_and(|t| t.active());
             if here_air && below_solid {
-                // `:4504` — `PlaceTile(x+i, y+j, 135, mute)` (not forced;
+                // `:4408` — `PlaceTile(x+i, y+j, 135, mute)` (not forced;
                 // 135 is non-solid so the PlaceTile gate passes).
                 place_1x1_plate(world, x + i, y + j);
                 if world
@@ -193,11 +224,12 @@ fn place_statue_trap(world: &mut World, x: i32, y: i32, actually_no_traps: bool)
     }
 }
 
-/// The `Statues` pass (`WorldGen.cs:16853-16970`). The C# gate is
-/// `!Skyblock.denySomeGeneration` (`:16855`); the step adapter's plain
-/// SKYBLOCK skip approximates it. Sub-vanilla size guard (the mining-explosives
-/// convention): the x band needs > 40 wide, the y band needs height − 300
-/// above its floor, and a remix world's discarded redraw band needs
+/// The `Statues` pass (`WorldGen.cs:16961-17079`). The C# gate is
+/// `!Skyblock.denySomeGeneration` (`:16963`), which the step calls
+/// faithfully (`skyblock_deny_some_generation`, `pipeline.rs:1510-1530`).
+/// Sub-vanilla size guard (the mining-explosives convention): the x band
+/// needs > 40 wide, the y band needs height − 300 above its floor, and a
+/// remix world's discarded redraw band needs
 /// height − 400 above the surface — the C# `Next` throws otherwise.
 pub(crate) fn pass_statues(
     world: &mut World,
@@ -218,9 +250,9 @@ pub(crate) fn pass_statues(
     }
     let list = statue_list();
     let skyblock = world.seeds.contains(crate::seeds::SeedFlags::SKYBLOCK);
-    // `:16858-16868` — the count: `statueList.Length * 2 * width/4200`,
+    // `:16966-16976` — the count: `statueList.Length * 2 * width/4200`,
     // the no-traps ×15 (÷5 under anniversary/bees), which the C# also
-    // requires to be a non-skyblock world (`:16861`).
+    // requires to be a non-skyblock world (`:16969`).
     let mut num = 0usize;
     let num2 = world.width as f64 / 4200.0;
     let mut num3 = ((list.len() * 2) as f64 * num2) as i32;
@@ -230,7 +262,7 @@ pub(crate) fn pass_statues(
             num3 /= 5;
         }
     }
-    // `:16873-16878` — the retry budget: 10000, or 10 with the halved
+    // `:16981-16986` — the retry budget: 10000, or 10 with the halved
     // statue count on a skyblock world.
     let mut num4 = 10000;
     if skyblock {
@@ -239,7 +271,7 @@ pub(crate) fn pass_statues(
     }
     let ocean_level = (world_surface + rock_layer) / 2.0 + 40.0;
     for _ in 0..num3 {
-        // `:16881-16886` — the cycle and the current statue's kind/style.
+        // `:16989-16994` — the cycle and the current statue's kind/style.
         if num >= list.len() {
             num = 0;
         }
@@ -247,14 +279,14 @@ pub(crate) fn pass_statues(
         let mut flag = false;
         let mut num5 = 0;
         while !flag {
-            // `:16892-16897` — the point pair; the remix redraw is
+            // `:17000-17005` — the point pair; the remix redraw is
             // CONSUMED AND DISCARDED (the C# quirk, verbatim).
             let mut num6 = rng.range(20, world.width - 20);
             let mut num7 = rng.range(band_lo, world.height - 300);
             if remix {
                 let _ = rng.range(world_surface as i32, world.height - 400);
             }
-            // `:16898-16912` — the ocean re-draw loop (budget 100; the
+            // `:17006-17020` — the ocean re-draw loop (budget 100; the
             // dualDungeons arm is unported — the module note).
             let mut num8 = 100;
             while ocean_depths(world, num6, num7, ocean_level) {
@@ -272,7 +304,7 @@ pub(crate) fn pass_statues(
                 flag = true;
                 continue;
             }
-            // `:16919-16926` — the down-scan to the first active cell.
+            // `:17027-17034` — the down-scan to the first active cell.
             while !world.tile(num6, num7).is_some_and(|t| t.active()) {
                 num7 += 1;
                 if num7 >= world.height {
@@ -284,7 +316,7 @@ pub(crate) fn pass_statues(
                 continue;
             }
             num7 -= 1;
-            // `:16934-16947` — the pre-place vetoes: a frame-important
+            // `:17043-17052` — the pre-place vetoes: a frame-important
             // non-cut tile or shimmer in the cell refuses the place.
             let cell = world.tile(num6, num7);
             let mut flag2 = true;
@@ -300,9 +332,9 @@ pub(crate) fn pass_statues(
                 }
             }
             if flag2 {
-                // `:16946` — `PlaceTile(num6, num7, x, mute, forced, -1, y)`:
-                // the 488 statue-peace veto (`:59345-59348`), then the
-                // Place2xX arm (`:60065-60078`).
+                // `:17055` — `PlaceTile(num6, num7, x, mute, forced, -1, y)`:
+                // the 488 statue-peace veto (`:59942-59945`), then the
+                // Place2xX arm (`:60668-60675`).
                 let peace = world
                     .tile(num6, num7)
                     .is_some_and(|t| t.active() && t.kind == 488);
@@ -310,7 +342,7 @@ pub(crate) fn pass_statues(
                     place_2xx_statue(world, num6, num7, x_kind, y_style);
                 }
             }
-            // `:16948-16964` — the post-place read: success advances the
+            // `:17057-17073` — the post-place read: success advances the
             // cycle (and wires the trap statues), failure burns the budget.
             let placed = world
                 .tile(num6, num7)
@@ -401,6 +433,27 @@ mod tests {
         let t = world.tile(50, 61).unwrap();
         // num = 55*36 − 1980 = 0, num2 = 54.
         assert_eq!((t.frame_x, t.frame_y), (0, 54));
+    }
+
+    #[test]
+    fn place_1x1_plate_clears_the_stale_cell() {
+        let mut world = pocket_world();
+        {
+            let t = world.tile_mut(50, 63).unwrap();
+            t.frame_x = 77;
+            t.frame_y = 88;
+            t.set_paint(5);
+            t.set_slope(2);
+            t.flags |= FLAG_HALF_BRICK;
+        }
+        place_1x1_plate(&mut world, 50, 63);
+        let t = world.tile(50, 63).unwrap();
+        assert!(t.active() && t.kind == 135);
+        // `PlaceTile`'s `tile.Clear(Tile | TilePaint | Slope)`
+        // (`WorldGen.cs:60071-60074`) — nothing stale survives.
+        assert_eq!((t.frame_x, t.frame_y), (0, 0));
+        assert_eq!((t.slope(), t.paint()), (0, 0));
+        assert!(!t.half_brick());
     }
 
     #[test]

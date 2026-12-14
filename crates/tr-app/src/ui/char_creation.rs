@@ -221,6 +221,16 @@ pub struct CreationState {
     /// W4-g22 DOC-SWEEP — `UIColoredSlider._soundedUsage` (`:83-92`): the
     /// per-bar drag latch, 12 once per held-drag spell (`:85`).
     pub hsl_sounded: [bool; 3],
+    /// W4-g22 — did a bar grab `CurrentLockedSlider` on THIS pass (`:104-107`)?
+    /// The lock is latched after the write test (`:87-90`), so the latch frame
+    /// writes nothing and must not fire the `_soundedUsage` tick; consumed and
+    /// cleared by [`hsl_slider_cues`].
+    pub hsl_latched: bool,
+    /// `Main.mouseTextColor` (`Main.cs:18494-18505`, 190..=255): the hover
+    /// tooltip's centre tint (`UICharacterCreation.cs:2017`). The App owns the
+    /// accumulator (`DoUpdate_AnimateCursorColors`) and copies it in before
+    /// [`draw`].
+    pub mouse_text_color: u8,
     /// `UIScrollbar._viewPosition` (`UIScrollbar.cs:22`) for the hairstyle
     /// list's bar (`MakeHairstylesMenu`, `UICharacterCreation.cs:274-282`).
     /// The grid rows ride `-hair_scroll` exactly like `UIList.DrawSelf` moves
@@ -297,6 +307,9 @@ impl CreationState {
             pitch_already_hovered: false,
             hsl_hovered: [false; 3],
             hsl_sounded: [false; 3],
+            hsl_latched: false,
+            // `Main.mouseTextColor` starts saturated and pulses down to 190.
+            mouse_text_color: 255,
             hair_scroll: 0.0,
             hair_drag: false,
             hair_drag_offset: 0.0,
@@ -510,9 +523,10 @@ pub fn composite_preview_cells(
     body: u32,
 ) -> ((u32, u32), (u32, u32), (u32, u32), (u32, u32), (u32, u32)) {
     let shift = if female { 2 } else { 0 };
+    let (torso_col, torso_row) = crate::render::player_layers::torso_cell(body);
     let (arm_col, arm_row) = front_arm_cell(body);
     (
-        (0, shift),
+        (torso_col, torso_row + shift),
         (0, 1 + shift),
         (1, 1 + shift),
         (arm_col, arm_row),
@@ -620,6 +634,9 @@ fn draw_character_preview(
         None
     };
     const ARMOR_WHITE: [f32; 4] = [1.0; 4];
+    // `PlayerDrawSet.cs:1795` — `hidesTopSkin` (bodies 21/22/82/83/93)
+    // suppresses BOTH skin arm pieces under a chest armour (`:1329`, `:1336`).
+    let hides_top_skin = matches!(body_armor, 21 | 22 | 82 | 83 | 93);
 
     // The fresh player has `body = 0`, and `PlayerDrawSet.CreateCompositeData`
     // forces `usesCompositeTorso = true` for it (`PlayerDrawSet.cs:1937-1944`):
@@ -724,18 +741,32 @@ fn draw_character_preview(
         skin,
         body_pos,
     );
-    part(
-        r,
-        &mut quads,
-        assets.arm.as_ref(),
-        cell_uv(assets.arm.as_ref(), back_arm_cell),
-        skin,
-        back_pos,
-    );
     // With a chest armour the `Armor/Armor_{n}` composite replaces the three
     // shirt sleeves (`PlayerDrawLayers.cs:1304-1333`): the back arm piece at
     // the arm anchor and the back shoulder at the torso anchor.
     if let Some(tex) = armor_body_tex.as_ref() {
+        // `:1327-1343` — with a body armour and `missingArm` (every body but
+        // 83, `PlayerDrawSet.cs:377-385`) the skin part 7 AND part 5 (Hands)
+        // are emitted with `colorBodySkin` BEFORE the armour pieces; both are
+        // suppressed by `hidesTopSkin` (`flag5`, `:1329`/`:1336`).
+        if !hides_top_skin {
+            part(
+                r,
+                &mut quads,
+                assets.arm.as_ref(),
+                cell_uv(assets.arm.as_ref(), back_arm_cell),
+                skin,
+                back_pos,
+            );
+            part(
+                r,
+                &mut quads,
+                assets.undershirt.as_ref(),
+                cell_uv(assets.undershirt.as_ref(), back_arm_cell),
+                skin,
+                back_pos,
+            );
+        }
         part(
             r,
             &mut quads,
@@ -753,14 +784,26 @@ fn draw_character_preview(
             back_pos,
         );
     } else {
-        part(
-            r,
-            &mut quads,
-            assets.undershirt.as_ref(),
-            cell_uv(assets.undershirt.as_ref(), back_arm_cell),
-            skin,
-            back_pos,
-        );
+        // `:1379-1397` — the no-armour back-arm stack: skin part 7 then part 5
+        // (Hands), both under the same `hidesTopSkin` gate (false for body 0).
+        if !hides_top_skin {
+            part(
+                r,
+                &mut quads,
+                assets.arm.as_ref(),
+                cell_uv(assets.arm.as_ref(), back_arm_cell),
+                skin,
+                back_pos,
+            );
+            part(
+                r,
+                &mut quads,
+                assets.undershirt.as_ref(),
+                cell_uv(assets.undershirt.as_ref(), back_arm_cell),
+                skin,
+                back_pos,
+            );
+        }
         part(
             r,
             &mut quads,
@@ -935,9 +978,12 @@ fn draw_character_preview(
     // `DrawPlayer_28_ArmOverItemComposite` (`:3576-3736`): with a chest armour
     // the front arm keeps only the skin arm + the armour cell, and the
     // shoulder carries the armour piece alone (`PlayerDrawLayers.cs:
-    // 3661-3706`); with no armour the front shoulder stack (skin + sleeves)
-    // draws at the body anchor, then the front arm stack at the composite
-    // front-arm offset.
+    // 3661-3706`); with no armour the source loop runs `j = 0..1` with
+    // `num2 = compShoulderOverFrontArm ? 1 : 0` / `num3 = !compShoulderOverFrontArm
+    // ? 1 : 0` (`:3713-3715`). `compShoulderOverFrontArm` defaults true and is
+    // only cleared for body frames 1/2/5 (`PlayerDrawSet.cs:1966-1988`), never
+    // the preview rows, so `j = 0` emits the front ARM stack first and `j = 1`
+    // paints the front SHOULDER stack over it (`:3784-3826`).
     if let Some(tex) = armor_body_tex.as_ref() {
         part(
             r,
@@ -964,38 +1010,6 @@ fn draw_character_preview(
             torso_pos,
         );
     } else {
-        part(
-            r,
-            &mut quads,
-            assets.arm.as_ref(),
-            cell_uv(assets.arm.as_ref(), front_shoulder_cell),
-            skin,
-            torso_pos,
-        );
-        part(
-            r,
-            &mut quads,
-            assets.under_arm.as_ref(),
-            cell_uv(assets.under_arm.as_ref(), front_shoulder_cell),
-            undershirt,
-            torso_pos,
-        );
-        part(
-            r,
-            &mut quads,
-            assets.arm_shirt.as_ref(),
-            cell_uv(assets.arm_shirt.as_ref(), front_shoulder_cell),
-            shirt,
-            torso_pos,
-        );
-        part(
-            r,
-            &mut quads,
-            assets.shirt.as_ref(),
-            cell_uv(assets.shirt.as_ref(), front_shoulder_cell),
-            shirt,
-            torso_pos,
-        );
         part(
             r,
             &mut quads,
@@ -1027,6 +1041,38 @@ fn draw_character_preview(
             cell_uv(assets.shirt.as_ref(), front_arm_cell),
             shirt,
             front_pos,
+        );
+        part(
+            r,
+            &mut quads,
+            assets.arm.as_ref(),
+            cell_uv(assets.arm.as_ref(), front_shoulder_cell),
+            skin,
+            torso_pos,
+        );
+        part(
+            r,
+            &mut quads,
+            assets.under_arm.as_ref(),
+            cell_uv(assets.under_arm.as_ref(), front_shoulder_cell),
+            undershirt,
+            torso_pos,
+        );
+        part(
+            r,
+            &mut quads,
+            assets.arm_shirt.as_ref(),
+            cell_uv(assets.arm_shirt.as_ref(), front_shoulder_cell),
+            shirt,
+            torso_pos,
+        );
+        part(
+            r,
+            &mut quads,
+            assets.shirt.as_ref(),
+            cell_uv(assets.shirt.as_ref(), front_shoulder_cell),
+            shirt,
+            torso_pos,
         );
     }
     quads
@@ -1349,20 +1395,36 @@ pub fn difficulty_titles(k: usize) -> String {
     }
 }
 
+/// `MakeInfoMenu`'s culture switch (`UICharacterCreation.cs:920-939`): every
+/// culture except English, Chinese, Korean and ChineseTraditional sets
+/// `num5 = 1`, which becomes `num7 = 5` px of side padding and
+/// `textScale = 0.9`; the four exempt cultures keep 20 px and 1.0.
+fn difficulty_text_style() -> (f32, f32) {
+    use tr_core::localization::GameCulture;
+    let compact = !matches!(
+        crate::lang::active_culture(),
+        GameCulture::English
+            | GameCulture::Chinese
+            | GameCulture::Korean
+            | GameCulture::ChineseTraditional
+    );
+    if compact { (5.0, 0.9) } else { (20.0, 1.0) }
+}
+
 /// The wrapped description's max width — `UIText.InternalSetText` wraps at
 /// `GetInnerDimensions().Width` (`UIText.cs:178`), the highlight slice minus
-/// its `PaddingLeft = 20` / `PaddingRight = 20`
-/// (`UICharacterCreation.cs:906-922`). This is the `CreateWrappedText`
-/// width the source hands the description.
+/// its `PaddingLeft` / `PaddingRight` (`UICharacterCreation.cs:939,949-950`:
+/// 20 px each for the four exempt cultures, 5 px for the rest). This is the
+/// `CreateWrappedText` width the source hands the description.
 pub fn difficulty_wrap_width(l: &Layout) -> f32 {
-    l.info_highlight[2] - 40.0
+    l.info_highlight[2] - 2.0 * difficulty_text_style().0
 }
 
 /// The description pen's Y — the `UIText` is `Top 15`, `Height 100%`,
 /// `VAlign 0.5` inside the highlight (so its top is `highlight.Y + 15`) and
 /// `DrawSelf` lifts the pen `2f * scale` (`UIText.cs:138`).
 pub fn difficulty_text_y(l: &Layout) -> f32 {
-    l.info_highlight[1] + 13.0
+    l.info_highlight[1] + 15.0 - 2.0 * difficulty_text_style().1
 }
 
 /// The difficulty row colours (`:889-910`): `Color.Cyan`, `Main.mcColor`,
@@ -1605,8 +1667,10 @@ pub fn hair_scroll_update(
 /// `UIScrollbar.ViewPosition` (`UIScrollbar.cs:34-38`). The list answers
 /// `ContainsPoint` with `true` (`UIList.cs:16-19`), but the attached bar is a
 /// **sibling** (`UICharacterCreation.cs:273` appends the list, `:282` the bar)
-/// with no `ScrollWheel` override, so a notch over the 20-px track bubbles past
-/// both and scrolls nothing. Only the list rect is a wheel target here.
+/// with no `ScrollWheel` override, so a notch over the bar bubbles past both
+/// and scrolls nothing. `UIElement.GetElementAt` walks children backwards
+/// (`UIElement.cs:333-344`), so over the 2-px list/scrollbar overlap the bar
+/// wins the hit test — only the uncovered list rect scrolls.
 /// `delta` is the notch count the App's wheel arm carries
 /// (`char_select::WHEEL_STEP` px per notch). Returns whether the notch was the
 /// hair list's.
@@ -1617,6 +1681,12 @@ pub fn hair_wheel(state: &mut CreationState, l: &Layout, mouse: Vec2, delta: i32
     let view = hair_scroll_view(l);
     let max = hair_scroll_max(l);
     if !in_rect(mouse, l.hair_list) {
+        return false;
+    }
+    // The last-child hit test (`UIElement.cs:333-344`): the scrollbar owns the
+    // overlap strip, and its default `ScrollWheel` only bubbles to `Parent`
+    // (`:542-551`), never to the sibling `UIList` — no scroll there.
+    if in_rect(mouse, l.hair_scrollbar) {
         return false;
     }
     state.hair_scroll = super::char_select::scroll_wheel(state.hair_scroll, delta, view, max);
@@ -2363,7 +2433,10 @@ pub fn layout(screen: Vec2, name_w: f32) -> Layout {
         1.0,
         0.0,
         0.0,
-        f32::MAX,
+        // `MaxWidth = StyleDimension.Fill` (`UIElement.cs:33`) clamps the 187
+        // to the 90-px voice row (`UIElement.cs:318-321`), so the element is
+        // 90 wide at x = 650 + 55 + 45 - 45 = 705 (`UICharacterCreation.cs:510`).
+        voice_row_inner[2],
         [0.0; 4],
     );
 
@@ -2526,9 +2599,12 @@ pub fn lerp_rgb(a: [u8; 4], b: [u8; 4], t: f32) -> [u8; 4] {
 /// (178x16, right edge at `right_x`) and the in-bar hit rectangle
 /// `(X + 5 - 2, Y + 4, W - 4, H - 8)` (`:105-108`).
 pub fn hsl_slider_rects(right_x: f32, centre_y: f32) -> ([f32; 4], [f32; 4]) {
+    // `DrawValueBar` builds the rect with `(int)` casts (`:118-119`): the
+    // truncated `drawPosition.X - 178` / `drawPosition.Y - 8`, so the bar
+    // origin FLOORS a fractional right edge instead of keeping the half pixel.
     let bar = [
-        right_x - sliders::BAR_W,
-        centre_y - sliders::BAR_H / 2.0,
+        right_x.floor() - sliders::BAR_W,
+        centre_y.floor() - sliders::BAR_H / 2.0,
         sliders::BAR_W,
         sliders::BAR_H,
     ];
@@ -2579,6 +2655,7 @@ pub fn hsl_sliders_update(
     mouse_down: bool,
 ) -> [bool; 3] {
     let mut highlight = [false; 3];
+    state.hsl_latched = false;
     if state.category < 3 {
         // The HSL menu is only live over a colour category (`:1826`).
         state.hsl_grab = 0;
@@ -2596,15 +2673,16 @@ pub fn hsl_sliders_update(
         let [right_x, centre_y] = l.hsl_sliders[k];
         let (_, hit) = hsl_slider_rects(right_x, centre_y);
         let in_bar = in_rect(mouse, hit);
-        // `(CurrentLockedSlider == this) | wasInBar` aims this row; the lock
-        // latches only from an unlocked state (`:87-90`).
-        let active = (in_bar && state.hsl_grab == 0) || state.hsl_grab == (k + 1) as u8;
+        // `UIColoredSlider.cs:87` — the write gate is the lock held from a
+        // PREVIOUS pass; the latch lands at `:104-107`, AFTER the test, so the
+        // frame that first aims the bar writes nothing (the C# defers by one
+        // frame).
+        let locked = state.hsl_grab == (k + 1) as u8;
+        // `(CurrentLockedSlider == this) | wasInBar` aims this row.
+        let active = locked || (in_bar && state.hsl_grab == 0);
         highlight[k] = active;
         if active && mouse_down {
-            if in_bar {
-                state.hsl_grab = (k + 1) as u8;
-            }
-            if state.hsl_grab == (k + 1) as u8 {
+            if locked {
                 // `UpdateHSLValue(id, obj)` (`:1102-1124`): the one dragged
                 // component writes into the retained `_currentColorHSL`, the
                 // colour converts, `ApplyPendingColor` lands it. The other two
@@ -2614,6 +2692,10 @@ pub fn hsl_sliders_update(
                 state
                     .draft
                     .set_color_of(color_id, hsl_to_rgb_scaled(state.color_hsl));
+            } else if in_bar && state.hsl_grab == 0 {
+                // `:104-107` — latch only from an unlocked state.
+                state.hsl_grab = (k + 1) as u8;
+                state.hsl_latched = true;
             }
         }
     }
@@ -2712,29 +2794,34 @@ pub fn voice_pitch_update(
         // `if (!Main.mouseLeft) CurrentLockedSlider = null;` (`:49-52`).
         state.pitch_grab = false;
     }
-    // `(CurrentLockedSlider == this) | wasInBar` aims the bar (`:77`); the
-    // lock latches only from an unlocked state (`:94-97`).
-    let aimed = in_bar || state.pitch_grab;
+    // `(CurrentLockedSlider == this) | wasInBar` aims the bar (`:87`), off the
+    // lock captured BEFORE this pass's latch (`:104-107`).
+    let was_locked = state.pitch_grab;
+    let aimed = in_bar || was_locked;
     if aimed && mouse_down {
-        if in_bar {
-            state.pitch_grab = true;
-        }
-        if state.pitch_grab {
-            // `_slideKeyboardAction(obj)` (`:82`) — `SetPitchSlider_Keyboard`.
+        if was_locked {
+            // `_slideKeyboardAction(obj)` (`:90`) — `SetPitchSlider_Keyboard`.
+            // The write (and the usage tick) needs the lock held from a
+            // PREVIOUS pass; the latch frame below writes nothing.
             let amount = hsl_slider_value(hit, mouse.x);
             set_pitch_slider(state, amount);
             rewrote_pitch = true;
             // The usage cue is gated only by `_soundedUsage`, never by whether
-            // the value moved (`:83-88`): pressing exactly on the knob still
+            // the value moved (`:93-97`): pressing exactly on the knob still
             // plays its one Menu_Tick. The change instead arms the preview
             // debounce inside `SetPitchSlider_Keyboard` (`:691`).
             if !state.pitch_sounded_usage {
-                cues.menu_tick = true; // `PlaySound(12)` (`:85`)
+                cues.menu_tick = true; // `PlaySound(12)` (`:95`)
             }
-            state.pitch_sounded_usage = true; // `:87`
+            state.pitch_sounded_usage = true; // `:97`
+        } else {
+            // The aimed-but-unlocked frame (`:99-102`): reset `_soundedUsage`
+            // and latch at `:104-107`, AFTER the write test.
+            state.pitch_sounded_usage = false;
+            state.pitch_grab = true;
         }
     } else {
-        state.pitch_sounded_usage = false; // `:91`
+        state.pitch_sounded_usage = false; // `:101`
     }
     // The hover-edge Menu_Tick (`DrawValueBar`, `:131-143`): the highlight
     // draws while aimed; the FIRST aimed frame plays one 12.
@@ -2770,6 +2857,11 @@ pub fn voice_pitch_update(
 /// enter and a drag start can coincide on one bar, the C# plays both).
 pub fn hsl_slider_cues(state: &mut CreationState, highlight: [bool; 3], mouse_down: bool) -> u32 {
     let mut cues = 0;
+    // The pending latch of the pass just run (`UIColoredSlider.cs:104-107`):
+    // that frame aimed the bar but did not write, so it must not fire the
+    // `_soundedUsage` tick (`:90`); the first locked frame does.
+    let latched = state.hsl_latched;
+    state.hsl_latched = false;
     for k in 0..3 {
         // The hover latch (`:131-143`): `flag || lockMode == 1` is the
         // highlight the update derived.
@@ -2781,8 +2873,9 @@ pub fn hsl_slider_cues(state: &mut CreationState, highlight: [bool; 3], mouse_do
         } else {
             state.hsl_hovered[k] = false;
         }
-        // The usage latch (`:80-92`): the locked bar under a held button.
-        let dragging = mouse_down && state.hsl_grab == (k + 1) as u8;
+        // The usage latch (`:90-97`): the locked bar under a held button, off
+        // the PRE-latch lock (the latch frame writes nothing).
+        let dragging = mouse_down && state.hsl_grab == (k + 1) as u8 && !latched;
         if dragging {
             if !state.hsl_sounded[k] {
                 cues += 1; // `:85`
@@ -3673,9 +3766,10 @@ fn hair_head_visible(content_frame: u32, button_index: usize) -> bool {
 }
 
 /// `UIText.TextOriginX = 0.5` in the wrapped description (`UIText.cs:84,154`):
-/// the block's widest line centres inside the 20-px padded highlight.
+/// the block's widest line centres inside the padded highlight (20 px each
+/// side for the exempt cultures, 5 px for the rest, `:939`).
 fn difficulty_description_x(l: &Layout, max_line_w: f32) -> f32 {
-    l.info_highlight[0] + 20.0 + (difficulty_wrap_width(l) - max_line_w) * 0.5
+    l.info_highlight[0] + difficulty_text_style().0 + (difficulty_wrap_width(l) - max_line_w) * 0.5
 }
 
 /// `UIText`'s HAlign 1 + Left -12 (`UICharacterCreation.cs:494-498`): the
@@ -3718,15 +3812,11 @@ pub fn draw(
     preview_hair(&mut state.draft, state.hair_picked);
     state.draft.refresh_dirty();
     // `_charName.SetContents` is called only by a finished naming
-    // (`UICharacterCreation.cs:1684-1702`). `Click_Naming` clears
-    // `_player.name` without touching the plate (`:1659-1666`), so the plate
-    // must keep its previous text while the draft is cleared. Adopt a
-    // non-empty draft name (the keyboard submit tail writes it) and leave the
-    // text alone otherwise; the empty-submit arm is the one remaining
-    // difference (the port has no separate finish callback).
-    if !state.draft.name.is_empty() && state.name_display != state.draft.name {
-        state.name_display.clone_from(&state.draft.name);
-    }
+    // (`UICharacterCreation.cs:1684-1702`). `Click_Naming` (`:1681-1687`)
+    // never touches `_player.name`, and `OnCanceledNaming` (`:1712-1715`)
+    // restores the screen with the old name intact, so the plate always
+    // shows the committed draft name (a04/a13-flow-01-2).
+    state.name_display.clone_from(&state.draft.name);
     // The HSL bars have no live slider unless a colour category is active;
     // run only the latch reset here (`hsl_sliders_update`'s early return).
     // The drag itself runs where the source's `UIColoredSlider.DrawSelf`
@@ -3776,7 +3866,7 @@ pub fn draw(
         animated_frame_row(time),
         preview_armor,
         &colors,
-        false,
+        cloth_style_flip(state.draft.skin_variant),
         !is_male(state.draft.skin_variant),
         state.draft.hair,
     );
@@ -3887,12 +3977,14 @@ pub fn draw(
         match middle {
             MiddleMenu::Info => draw_info_menu(r, lookups, state, &l, mouse),
             MiddleMenu::Hsl { color_id } => {
-                // `UIColoredSlider.DrawSelf` writes the colour before it
-                // paints its own bar (`UIColoredSlider.cs:47-90`); this is
-                // that point in the append order, so the preview / category
-                // icons above still show the pre-drag colour for one frame.
+                // `UIColoredSlider.DrawSelf` paints the bar, the 167 blips and
+                // the knob inside `DrawValueBar` (`:121-159`), THEN applies the
+                // drag (`_slideKeyboardAction`, `:92`) — so the painted bar
+                // carries the PRE-write HSL while the hex text (a later
+                // sibling, `:1016-1029`) carries the updated one.
+                let hsl_before = state.color_hsl;
                 highlight = hsl_sliders_update(&l, state, mouse, mouse_down);
-                draw_hsl_menu(r, lookups, state, &l, color_id, mouse);
+                draw_hsl_menu(r, lookups, state, &l, color_id, mouse, hsl_before);
             }
             MiddleMenu::ClothStyles => draw_cloth_styles_menu(r, lookups, state, &l, mouse, time),
             MiddleMenu::Hairstyles => {}
@@ -3943,9 +4035,10 @@ pub fn draw(
             x = screen.x - 460.0;
         }
         // `DrawBorderStringFourWay` (±2 ring, `UICharacterCreation.cs:1992`),
-        // not `DrawBorderString`'s ±1.5. The source centre is the pulsing
-        // `Main.mouseTextColor`; that value reaches `draw()`'s caller in
-        // `flow.rs`, so the caller-owned pulse is tracked separately.
+        // not `DrawBorderString`'s ±1.5. The centre is the pulsing
+        // `Main.mouseTextColor` (`Main.cs:18494-18505`, 190..=255) — RGB and
+        // alpha both equal that byte (`:2017`), so the tint is the pulse.
+        let pulse = state.mouse_text_color as f32 / 255.0;
         draw_border_string(
             r,
             lookups,
@@ -3954,7 +4047,7 @@ pub fn draw(
             y,
             1.0,
             &TOOLTIP_FOUR_WAY,
-            [1.0; 4],
+            [pulse; 4],
             &text,
         );
     }
@@ -4003,23 +4096,26 @@ fn hover_tooltip(l: &Layout, state: &CreationState, mouse: Vec2) -> Option<Strin
                     return tooltip_for(HoverTarget::PreviewArmor(k));
                 }
             }
-            // W4-e10 — the voice row's tooltips (`:1924-1939`), in the C#'s
-            // last-match-wins order: pitch (aimed) < prev < next < play. Play
-            // is tested first so it wins the overlaps where prev/next are
-            // painted over (`UIElement.cs:160-166`, `:327-338`).
+            // W4-e10 — the voice row's tooltips (`:1949-1964`): independent
+            // `text = …` assignments in the C#'s order — pitch (`:1949-1952`),
+            // prev (`:1953-1956`), next (`:1957-1960`), play (`:1961-1964`) —
+            // so the LAST match wins: play > next > prev > pitch.
             let (_, pitch_hit) = voice_pitch_rects(l.voice_pitch);
-            let pitch_aimed = in_rect(mouse, pitch_hit) || state.pitch_grab;
-            if pitch_aimed {
-                return tooltip_for(HoverTarget::VoicePitch); // `:1924-1927`
-            }
-            if in_rect(mouse, l.voice_button) {
-                return tooltip_for(HoverTarget::VoicePlay); // `:1936-1939`
-            }
-            if in_rect(mouse, l.voice_next) {
-                return tooltip_for(HoverTarget::VoiceNext); // `:1933-1935`
+            let mut voice_target = None;
+            if in_rect(mouse, pitch_hit) || state.pitch_grab {
+                voice_target = Some(HoverTarget::VoicePitch); // `:1949-1952`
             }
             if in_rect(mouse, l.voice_prev) {
-                return tooltip_for(HoverTarget::VoicePrev); // `:1928-1932`
+                voice_target = Some(HoverTarget::VoicePrev); // `:1953-1956`
+            }
+            if in_rect(mouse, l.voice_next) {
+                voice_target = Some(HoverTarget::VoiceNext); // `:1957-1960`
+            }
+            if in_rect(mouse, l.voice_button) {
+                voice_target = Some(HoverTarget::VoicePlay); // `:1961-1964`
+            }
+            if let Some(target) = voice_target {
+                return tooltip_for(target);
             }
         }
         _ => {}
@@ -4051,8 +4147,8 @@ fn draw_info_menu(
     let text_y = l.info_name[1] + 10.0;
     border_string(r, lookups, l.info_name[0] + 10.0, text_y, [1.0; 4], &name_title());
     // `SetContents`'s text (`UICharacterNameButton.cs:85-99`) is the last
-    // committed name, not the live draft: `Click_Naming` clears the draft but
-    // leaves the plate showing the old name until the keyboard finishes.
+    // committed name: `Click_Naming` never touches it, so the plate keeps the
+    // old name while the keyboard is open and after a cancel.
     let (value, tint) = if state.name_display.is_empty() {
         (name_empty(), color::tint([128, 128, 128, 255])) // Gray (`SetContents`)
     } else {
@@ -4124,8 +4220,8 @@ fn draw_info_menu(
 
     // The description highlight (`:877-887`): the `CategoryPanelHighlight`
     // spliced 10s at `LightGray * 0.7`, with the live difficulty's description
-    // (`UpdateDifficultyDescription`, `:946-965`) inside the 20 px padding
-    // (`:926-927`).
+    // (`UpdateDifficultyDescription`, `:946-965`) inside the culture-dependent
+    // padding (`:939`).
     draw_spliced_base(
         r,
         lookups,
@@ -4134,28 +4230,36 @@ fn draw_info_menu(
         color::tint(color::mul([211, 211, 211, 255], 0.7)),
     );
     let desc = difficulty_descriptions((state.draft.difficulty % 4) as usize);
+    // `MakeInfoMenu`'s culture switch (`UICharacterCreation.cs:920-939`):
+    // `textScale = 0.9` and 5 px side padding for every culture but
+    // English/Chinese/Korean/ChineseTraditional (which keep 1.0 and 20 px).
+    let scale = difficulty_text_style().1;
     // `UIText` with `IsWrapped = true` (`UICharacterCreation.cs:906-918`):
     // `InternalSetText` wraps at `GetInnerDimensions().Width` (`UIText.cs:
-    // 178`), i.e. the highlight's width minus the 20 px left/right
-    // `PaddingLeft/PaddingRight` (`:921-922`), through
+    // 178`), i.e. the highlight's width minus the left/right
+    // `PaddingLeft/PaddingRight` (`:939,949-950`), through
     // `DynamicSpriteFont.CreateWrappedText` (`Utils.cs:860-867`). The element
     // is `Top 15` with `Height 100%` and `VAlign 0.5` (so its top is the
     // parent's top + 15), and `UIText.DrawSelf` lifts the pen `2f * scale`
-    // (`UIText.cs:138`) — net `highlight.Y + 13`.
+    // (`UIText.cs:138`).
     let wrapped = super::text_wrap::create_wrapped_text(
         lookups.ui_font.as_ref(),
         &desc,
-        difficulty_wrap_width(l),
+        // `ChatManager.LayoutSnippets` lays the glyphs out at `_textScale`
+        // (`UIText.cs:179`) before comparing to the inner width, so the
+        // unscaled builder gets the width divided by that scale.
+        difficulty_wrap_width(l) / scale,
         crate::lang::active_culture(),
     );
     // `UIText.TextOriginX` defaults to 0.5 (`UIText.cs:84`): `DrawSelf` shifts
     // the whole layout by `(innerWidth - textSize.X) * 0.5` (`:154`), where
-    // `textSize.X` is the wrapped block's widest line. The port paints the
-    // wrapped rows from one x, so the widest line centres inside the 20 px
-    // padded highlight and every shorter line shares that left edge.
+    // `textSize.X` is the wrapped block's widest line (measured at the text
+    // scale). The port paints the wrapped rows from one x, so the widest line
+    // centres inside the padded highlight and every shorter line shares that
+    // left edge.
     let max_line_w = wrapped
         .split('\n')
-        .map(|line| hud_text_width(r, lookups, line, 1.0))
+        .map(|line| hud_text_width(r, lookups, line, scale))
         .fold(0.0_f32, f32::max);
     // The wrapped description is a `UIText` too: the same ±1.5 black shadow
     // precedes the glyphs (`UIText.cs:156-159`).
@@ -4165,7 +4269,7 @@ fn draw_info_menu(
         BorderFont::Ui,
         difficulty_description_x(l, max_line_w),
         difficulty_text_y(l),
-        1.0,
+        scale,
         &BORDER_STRING_SHADOW,
         [1.0; 4],
         &wrapped,
@@ -4180,8 +4284,9 @@ fn draw_hsl_menu(
     lookups: &assets::Lookups,
     state: &CreationState,
     l: &Layout,
-    color_id: usize,
+    _color_id: usize,
     mouse: Vec2,
+    hsl_before: [f32; 3],
 ) {
     // The slider panel's chrome (`UIPanel` defaults, `:978`).
     panel::draw_panel(
@@ -4199,10 +4304,12 @@ fn draw_hsl_menu(
         color::tint(uistate::TEXT_PANEL_BORDER),
     );
 
-    // The retained `_currentColorHSL` (`:165`): written component-wise by the
-    // bars and seeded by `SelectColorPicker`; never re-derived from the draft
-    // RGB, whose 8-bit quantisation would drift the untouched knobs.
-    let hsl = state.color_hsl;
+    // The value the bar/blips/knob are PAINTED with is the pass-entry HSL:
+    // `DrawValueBar` reads `_getStatusTextAct()`/`GetHSLSliderPosition`
+    // (`:86`) before `DrawSelf` applies `_slideKeyboardAction` (`:92`), so a
+    // drag frame paints the previous frame's component (the write lands in
+    // `state.color_hsl`, which the hex text below reads).
+    let hsl = hsl_before;
 
     for k in 0..3 {
         let [right_x, centre_y] = l.hsl_sliders[k];
@@ -4271,7 +4378,10 @@ fn draw_hsl_menu(
         l.hsl_hex_panel,
         color::tint(uistate::TEXT_PANEL_BORDER),
     );
-    let hex = hex_text(state.draft.color_of(color_id).unwrap_or([255; 4]));
+    // `UpdateHSLValue`'s `UpdateHexText(ScaledHslToRgb(_currentColorHSL))`
+    // (`:1143-1150`): the hex readout is the HSL→RGB round-trip of the
+    // retained vector, not the draft byte triple (which quantises).
+    let hex = hex_text(hsl_to_rgb_scaled(state.color_hsl));
     let w = mouse_text_width(r, lookups, &hex);
     // `UIText` VAlign .5 in the 32 px hex panel: `(32 - 16)*.5 = 8`, then the
     // `-2 * scale` pen lift (`UIText.cs:138,155`) -> +6.
@@ -4910,7 +5020,7 @@ mod tests {
         // Row 5 (falling pose) picks front-arm cell (2,1) and back (2,3).
         assert_eq!(
             composite_preview_cells(false, 5),
-            ((0, 0), (0, 1), (1, 1), (2, 1), (2, 3))
+            ((1, 0), (0, 1), (1, 1), (2, 1), (2, 3))
         );
         // The female torso/shirt sheets are exactly the cells this selects:
         // `Player_4_3`/`Player_4_6` hold their chest art in columns 0/1 of
@@ -4926,6 +5036,13 @@ mod tests {
 
     #[test]
     fn difficulty_description_wraps_at_the_uit_ext_inner_width() {
+        // The wrap width and pen lift now follow the active culture
+        // (`UICharacterCreation.cs:920-939`); pin English like the sibling
+        // language-dependent tests do.
+        let _guard = crate::lang::test_lock()
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        crate::lang::init(tr_core::localization::GameCulture::English);
         // `UIText.InternalSetText` wraps at the highlight's inner width
         // (`UIText.cs:178`) after the 20 px side paddings.
         let l = layout(SCREEN, 40.0);
@@ -4934,6 +5051,12 @@ mod tests {
         // `Top 15` on a 100%-height VAlign 0.5 element, then the 2 px pen
         // lift (`UIText.cs:138`).
         assert_eq!(difficulty_text_y(&l), 392.0);
+        // The compact cultures (any but EN/ZH/KO/zh-Hant) use 5 px padding and
+        // a 0.9 scale (`:924-939`).
+        crate::lang::init(tr_core::localization::GameCulture::Russian);
+        assert_eq!(difficulty_wrap_width(&l), 270.0);
+        assert!((difficulty_text_y(&l) - (379.0 + 15.0 - 2.0 * 0.9)).abs() < 1e-4);
+        crate::lang::init(tr_core::localization::GameCulture::English);
     }
 
     #[test]
@@ -5008,6 +5131,11 @@ mod tests {
         // override (`UICharacterCreation.cs:273`/`:282`), so a notch over the
         // bar scrolls nothing.
         assert!(!hair_wheel(&mut w, &l, Vec2::new(bar[0] + 5.0, bar[1] + 20.0), -1));
+        assert_eq!(w.hair_scroll, 120.0);
+        // The 2-px list/scrollbar overlap belongs to the bar:
+        // `GetElementAt` walks the children backwards (`UIElement.cs:333-344`).
+        let overlap = Vec2::new(l.hair_list[0] + l.hair_list[2] - 1.0, bar[1] + 20.0);
+        assert!(!hair_wheel(&mut w, &l, overlap, -1));
         assert_eq!(w.hair_scroll, 120.0);
         assert!(!hair_wheel(&mut w, &l, Vec2::new(0.0, 0.0), -1));
         // Clamp at the bottom (`UIScrollbar.cs:34-38`).
@@ -5836,11 +5964,13 @@ mod tests {
         hsl_sliders_update(&l, &mut state, Vec2::new(10.0, 10.0), true);
         assert_eq!(state.hsl_grab, 0);
         assert_eq!(state.draft.hair_color, before);
-        // Pressing in the hue bar latches row 1 and writes the hue.
+        // Pressing in the hue bar latches row 1; the write waits for the lock
+        // to be held on the NEXT pass (`UIColoredSlider.cs:90-107`).
         let (_, hit) = hsl_slider_rects(l.hsl_sliders[0][0], l.hsl_sliders[0][1]);
         let mid = Vec2::new(hit[0] + hit[2] * 0.5, hit[1] + hit[3] * 0.5);
         hsl_sliders_update(&l, &mut state, mid, true);
         assert_eq!(state.hsl_grab, 1);
+        assert_eq!(state.draft.hair_color, before, "the latch frame writes nothing");
         // Holding and sliding right of the bar clamps to 1. Hue 1.0 through
         // `Main.hue2rgb` does NOT wrap to red: `c2 = 1.0` fails `c > 1` and
         // reads `t1` — the byte triple is (215, 55, 55) for the default
@@ -5864,6 +5994,8 @@ mod tests {
         let mid1 = Vec2::new(hit1[0] + hit1[2] * 0.5, hit1[1] + 1.0);
         hsl_sliders_update(&l, &mut state, mid1, true);
         assert_eq!(state.hsl_grab, 2);
+        assert_eq!(state.draft.skin_color, before, "the latch frame writes nothing");
+        hsl_sliders_update(&l, &mut state, mid1, true);
         assert_ne!(state.draft.skin_color, before);
         // rgbToHsl(255,125,90) = (0.035354, 1, 0.67647); sat -> 0.5 gives
         // `hslToRgb(0.035354, 0.5, 0.67647)` = (214, 149, 131).
@@ -6065,15 +6197,17 @@ mod tests {
         // Hand-derived from `MakeClothStylesMenu` (`:431-517`) over the
         // 1600x900 screen: the voice row (650,421,90,50), the play button
         // (669,421,52,50 — its 52 px height clamps to the row's 50), prev/next
-        // (650/708,430,32,32), the pitch element (656.5,461,187,0) and its bar/hit.
+        // (650/708,430,32,32), the pitch element (705,461,90,0 — its 187 width
+        // clamps to the 90-px `MaxWidth = Fill` parent, `UIElement.cs:33`) and
+        // its bar/hit (`UIColoredSlider.cs:85,117-121`).
         let l = layout(SCREEN, 0.0);
         assert_eq!(l.voice_button, [669.0, 421.0, 52.0, 50.0]);
         assert_eq!(l.voice_prev, [650.0, 430.0, 32.0, 32.0]);
         assert_eq!(l.voice_next, [708.0, 430.0, 32.0, 32.0]);
-        assert_eq!(l.voice_pitch, [656.5, 461.0, 187.0, 0.0]);
+        assert_eq!(l.voice_pitch, [705.0, 461.0, 90.0, 0.0]);
         let (bar, hit) = voice_pitch_rects(l.voice_pitch);
-        assert_eq!(bar, [655.5, 471.0, 178.0, 16.0]);
-        assert_eq!(hit, [658.5, 475.0, 174.0, 8.0]);
+        assert_eq!(bar, [607.0, 471.0, 178.0, 16.0]);
+        assert_eq!(hit, [610.0, 475.0, 174.0, 8.0]);
     }
 
     #[test]
@@ -6128,13 +6262,22 @@ mod tests {
     #[test]
     fn k4_difficulty_description_centres_its_widest_line() {
         // `UIText.TextOriginX .5` (`UIText.cs:84,154`) inside the highlight's
-        // 20-px left/right padding (`UICharacterCreation.cs:921-927`).
+        // culture-dependent padding (`UICharacterCreation.cs:921-939`); pin
+        // English (20 px) like the sibling language-dependent tests do.
+        let _guard = crate::lang::test_lock()
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        crate::lang::init(tr_core::localization::GameCulture::English);
         let l = layout(SCREEN, 0.0);
         let max_line = 100.0;
         let x = difficulty_description_x(&l, max_line);
         assert!((x - (756.0 + 20.0 + (240.0 - max_line) * 0.5)).abs() < 1e-4);
         // A full-width line lands on the inner-left edge.
         assert_eq!(difficulty_description_x(&l, 240.0), 776.0);
+        // The compact cultures centre inside the 5 px padded 270 px inner box.
+        crate::lang::init(tr_core::localization::GameCulture::Russian);
+        assert_eq!(difficulty_description_x(&l, 270.0), 761.0);
+        crate::lang::init(tr_core::localization::GameCulture::English);
     }
 
     #[test]
@@ -6176,6 +6319,11 @@ mod tests {
         let seeded = s.color_hsl;
         let (_, hit) = hsl_slider_rects(l.hsl_sliders[0][0], l.hsl_sliders[0][1]);
         let drag = Vec2::new(hit[0] + hit[2] * 0.75, hit[1] + 1.0);
+        // The first pass latches (`:104-107`); the second, already locked
+        // pass writes (`:90`).
+        hsl_sliders_update(&l, &mut s, drag, true);
+        assert_eq!(s.hsl_grab, 1);
+        assert_eq!(s.color_hsl, seeded, "the latch frame writes nothing");
         hsl_sliders_update(&l, &mut s, drag, true);
         assert!((s.color_hsl[0] - 0.75).abs() < 1e-6);
         assert_eq!(s.color_hsl[1], seeded[1]);
@@ -6184,30 +6332,32 @@ mod tests {
 
     #[test]
     fn w4_e10_pitch_drag_writes_the_offset_and_debounces_the_preview() {
-        // `voice_pitch_update` over the ClothStyles menu: a press in the bar
-        // latches, writes the offset, plays one Menu_Tick; the 3-tick debounce
-        // then fires the preview once.
+        // `voice_pitch_update` over the ClothStyles menu: the press frame only
+        // latches (`UIColoredSlider.cs:104-107`), the next locked frame writes
+        // the offset and plays the usage Menu_Tick; the 3-tick debounce then
+        // fires the preview once.
         let l = layout(SCREEN, 0.0);
         let mut s = CreationState::new();
         s.category = 1; // ClothStyles
         let (_, hit) = voice_pitch_rects(l.voice_pitch);
         let mid = Vec2::new(hit[0] + hit[2] * 0.5, hit[1] + hit[3] * 0.5);
-        // First held frame: latch + write + the usage/hover Menu_Tick. The
+        // First held frame: the latch + the hover-edge Menu_Tick (`:136`). The
         // bar's midpoint is 0.5 -> offset 0.0, the draft default — no change,
         // so the debounce does not arm yet.
         let cues = voice_pitch_update(&l, &mut s, mid, true);
         assert!(s.pitch_grab);
-        assert!(cues.menu_tick);
+        assert!(cues.menu_tick, "the hover edge plays its 12");
         assert_eq!(s.draft.voice_pitch_offset, 0.0); // mid -> 0.5 -> 0.0
         assert!(!s.pitch_changed);
         // The debounce counts down over the next updates; the preview fires
         // only if the offset actually changed. Drag to the right end.
         let far = Vec2::new(hit[0] + hit[2] + 40.0, hit[1] + 1.0);
-        // The held frame re-arms the cooldown (`SetPitchSlider_Keyboard`
-        // sets 3 unconditionally, `UICharacterCreation.cs:691`), so the
-        // preview fires once the drag stops.
+        // The first LOCKED frame writes and plays the one usage tick
+        // (`:90-97`); `SetPitchSlider_Keyboard` re-arms the cooldown
+        // unconditionally (`UICharacterCreation.cs:691`), so the preview fires
+        // once the drag stops.
         let held = voice_pitch_update(&l, &mut s, far, true);
-        assert!(!held.menu_tick, "the first aimed frame already played the usage tick");
+        assert!(held.menu_tick, "the first locked frame plays the usage tick");
         assert_eq!(s.draft.voice_pitch_offset, 1.0);
         let mut preview_seen = false;
         for _ in 0..4 {

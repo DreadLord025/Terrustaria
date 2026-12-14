@@ -40,8 +40,11 @@
 //!
 //! Deviations: the `Main.netMode == 2` `NetMessage.SendTileSquare` sides are
 //! MP scope; `SquareTileFrame` rides [`crate::edit::square_tile_frame_default`]
-//! on the threaded stream; `CopyPaintAndCoating` copies `meta` + the extras
-//! byte (the `grow_spike` convention, `growth.rs:678-684`). The `num24` budget
+//! on the threaded stream; `CopyPaintAndCoating` copies the block colour, the
+//! block Glow bit and the Echo bit only (`Tile.cs:867-872` — the destination's
+//! slope and wall paint/coatings stay put; `growth.rs:528`
+//! `copy_paint_and_coating` is the canonical helper, its writes inlined here
+//! because it is private to `growth`). The `num24` budget
 //! in the plain arm (`:72508-72512`) is dead in the C# (never read) and is not
 //! carried. The port-only `frame_important[vine]` write is dropped at wiring
 //! (contract §2 — C# never marks the 8 vine kinds frame-important).
@@ -144,7 +147,8 @@ fn lookup_grass(world: &World, i: i32, j: i32, grass: u16, grass2: Option<u16>) 
 /// Plant the family vine one row below the source: `type = vine`,
 /// `active(true)`, `CopyPaintAndCoating(source)`, `SquareTileFrame(i, j+1)`
 /// (the C# arms' shared write, e.g. `:72551-72555`). The paint/coating copy
-/// rides `meta` + the extras byte (the `grow_spike` convention).
+/// is `Tile.CopyPaintAndCoating` (`Tile.cs:867-872`) — colour + block Glow +
+/// Echo only, the destination's own slope and wall paint stay untouched.
 ///
 /// `rng` is the growth tick's ACTIVE `genRand` stream (contract §2/§3): the
 /// write's `SquareTileFrame` runs the vine/seaweed checks on the SAME stream
@@ -161,17 +165,40 @@ fn plant_vine(
     rng: &mut UnifiedRandom,
 ) {
     let dy = j + 1;
-    let (src_meta, src_extras) = {
-        let si = world.index(i, paint_src_y);
-        (world.tiles[si].meta, world.extras_at(si))
-    };
+    let di = world.index(i, dy);
+    let si = world.index(i, paint_src_y);
     if let Some(t) = world.tile_mut(i, dy) {
         t.kind = vine;
         t.flags |= crate::tile::FLAG_ACTIVE;
     }
-    let di = world.index(i, dy);
-    world.tiles[di].meta = src_meta;
-    world.set_extras_at(di, src_extras);
+    // `CopyPaintAndCoating(Main.tile[i, j])` (`WorldGen.cs:73361`,
+    // `Tile.cs:867-872`): the block paint colour + the Glow (fullbright) bit +
+    // the Echo bit ONLY — NOT the source's slope and NOT its wall paint /
+    // wall coatings (the former whole-`meta` + extras copy leaked all three: a
+    // sloped source grass turned the fresh vine into a slope tile — which every
+    // later 10-row look-up reads via `bottom_slope()` — the source's wall
+    // colour came along, and a Glow-painted source lost its Glow).
+    // `growth.rs::copy_paint_and_coating` (:528) is the canonical copy of this
+    // mechanic but is private to `growth`; promoting it to `pub(crate)` would
+    // edit another file, so the same three writes are inlined here.
+    let paint = world.tiles[si].paint();
+    let glow = world.tiles[si].fullbright_block();
+    let echo = world.extras_at(si) & 0x20 != 0;
+    world.tiles[di].set_paint(paint);
+    if glow {
+        world.tiles[di].flags |= crate::tile::FLAG_FULLBRIGHT;
+    } else {
+        world.tiles[di].flags &= !crate::tile::FLAG_FULLBRIGHT;
+    }
+    let wall_and_coating = world.extras_at(di);
+    world.set_extras_at(
+        di,
+        if echo {
+            wall_and_coating | 0x20
+        } else {
+            wall_and_coating & !0x20
+        },
+    );
     crate::edit::square_tile_frame_default(world, i, dy, rng);
 }
 

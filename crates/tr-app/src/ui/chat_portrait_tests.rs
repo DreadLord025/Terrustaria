@@ -52,10 +52,10 @@ fn the_provider_resolves_the_roster_and_the_conditions() {
         );
     }
     // The packing expansion covers every resolvable name exactly once
-    // (26 `NPCPortraits` rows + 26 shimmer twins + the Zoologist b pair
-    // = 54; `NPCID.cs:5894-6073`).
+    // (29 `NPCPortraits` rows + 29 shimmer twins + the Zoologist b pair
+    // = 60; `NPCID.cs:5894-6073`).
     let packed = packed_sheet_names();
-    assert_eq!(packed.len(), 54);
+    assert_eq!(packed.len(), 60);
     let mut sorted = packed.clone();
     sorted.sort();
     sorted.dedup();
@@ -86,8 +86,9 @@ fn the_shimmer_gate_needs_variation_one_and_the_transform_set() {
 }
 
 /// The anchor is the panel top-left + (-62, 62) with the hop lift on y
-/// (`Main.cs:40337` + `:40358`); frame 0 lifts the full -14, frame 80+
-/// and the num4 gate (120+) rest at 0.
+/// (`Main.cs:40337` + `:40358`); frame 0 rests at the anchor (ease 1 →
+/// lift 0 - the -14 is only the amplitude, e.g. -10.71875 at frame 10);
+/// frame 80+ clamps to 0 and the num4 gate (120+) rests at 0.
 #[test]
 fn the_anchor_rides_the_hop_lift() {
     let tl = Vec2::new(710.0, 100.0);

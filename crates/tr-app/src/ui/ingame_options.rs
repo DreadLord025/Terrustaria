@@ -6,9 +6,9 @@
 //!
 //! * the **left** column is the navigation list — `General`, `Interface`, `Video`,
 //!   `Controls`, plus the action rows `Keybinds`, `Achievements`, `Close Menu`,
-//!   `Save & Exit` (`:214-330`; the `Invite Friends` row is the social-API arm
-//!   `flag5 = SocialAPI.Network != null && SocialAPI.Network.CanInvite()`
-//!   (`:178`, `num7 = 5 + (flag5 ? 1 : 0) + 2` `:179`) and stays out — AGENTS.md
+//!   `Save & Exit` (`:214-330`; the `Invite Friends` row is gated by
+//!   `flag5 = Main.netMode != 0` (`:188`, `num9 = 5 + (flag5 ? 1 : 0) + 2`
+//!   `:190`) and stays out — AGENTS.md
 //!   non-goals, so the port's eight rows are the vanilla's no-social count);
 //! * the **right** column is the selected category's page, one row per setting
 //!   (`:400-1441`, 17/14/14/15 slots by `num11` at `:296-330`).
@@ -26,7 +26,7 @@
 //! `docs/ANALYSIS.md` "The in-game options window (M7-UI-4)".
 
 use crate::assets::Lookups;
-use crate::settings::Settings;
+use crate::settings::{ColorSliderChannel, Settings};
 use crate::ui::sliders;
 use crate::ui::text;
 use glam::Vec2;
@@ -36,19 +36,19 @@ use tr_render::SpriteRenderer;
 /// The C# panel size (`IngameOptions.cs:126`'s `new Vector2(670f, 480f)`).
 pub const PANEL_W: f32 = 670.0;
 pub const PANEL_H: f32 = 480.0;
-/// `num3 = 20` (`:127`) — the padding and the left/right layout unit.
+/// `num4 = 20` (`:142`) — the padding and the left/right layout unit.
 const PAD: f32 = 20.0;
 
 /// The left column's label anchor: `vector4.X = vector3.X + vector2.X / 4f`
-/// (`:207`) and `vector4.Y = vector3.Y + num3 * 5 / 2` (`:208`).
+/// (`:207`) and `vector4.Y = vector3.Y + num4 * 5 / 2` (`:208`).
 pub const LEFT_ANCHOR_X: f32 = PANEL_W / 4.0;
 pub const COLUMN_ANCHOR_Y: f32 = PAD * 5.0 / 2.0;
-/// The left column's row offset denominator is `num7 + 1` with
-/// `num7 = 5 + 2 = 7` (`:203-206`: the five categories + `Close Menu` + `Save &
+/// The left column's row offset denominator is `num9 + 1` with
+/// `num9 = 5 + 2 = 7` (`:190-193`: the five categories + `Close Menu` + `Save &
 /// Exit` + the achievements row, without the social invite arm).
 pub const LEFT_SLOTS: usize = 8;
 /// The right column's label anchor: `vector6.X = vector3.X + vector2.X * 3f / 4f`
-/// (`:359`), `vector6.Y = vector3.Y + num3 * 5 / 2` (`:360`).
+/// (`:359`), `vector6.Y = vector3.Y + num4 * 5 / 2` (`:360`).
 pub const RIGHT_ANCHOR_X: f32 = PANEL_W * 3.0 / 4.0;
 
 /// `num` — the 70 px the C# shoves the right column left when a value bar is
@@ -263,16 +263,17 @@ pub enum Toggle {
     PlayWhenUnfocused,
     /// `Lang.menu[220]/[221]` + `Main.ReversedUpDownArmorSetBonuses` (`:635-643`).
     ReversedArmorBonuses,
-    /// `Lang.menu[71]/[72]` + `Main.hidePlayerCraftingMenu`-style pickup text
-    /// (`:693-701`, the Interface page's first row).
+    /// `Lang.menu[71]/[72]` + `Main.showItemText` (`:705`, `:710`) — the
+    /// Interface page's first row.
     PickupText,
     /// `Lang.menu[128]/[129]` + `Main.placePreview` (`:715-723`).
     PlacementPreview,
     /// `Lang.inter[117]/[116]` + `Main.highlightNewItems` (`:724-732`).
     HighlightNewItems,
-    /// `Lang.menu[229]/[230]` + `Main.tileGrid` (`:733-741`).
+    /// `Lang.menu[229]/[230]` + `Main.MouseShowBuildingGrid` (`:745`, `:750`).
     TileGrid,
-    /// `Lang.menu[241]/[242]` + `SettingsGamepad` (`:742-750`).
+    /// `Lang.menu[241]/[242]` + `Main.GamepadDisableInstructionsDisplay`
+    /// (`:754`, `:759`).
     GamepadInstructions,
     /// The big progress bar's text (`:823-831`) → `boss_bar_text`.
     BossBarText,
@@ -710,18 +711,41 @@ pub struct IngameOptions {
     pub right_hover: i32,
     /// `IngameOptions.rightLock` (`:38`) — the sticky bar grab.
     pub right_lock: i32,
+    /// `rightLock` as it stood at the END of the previous frame's draw — the
+    /// value `:419-425` reads when it writes a held bar. `click` runs between
+    /// frames and latches `right_lock` early, so it must not feed the same
+    /// frame's write; the press frame writes nothing, like the C#.
+    right_lock_prev: i32,
     /// `IngameOptions.notBar` (`:42`) — a bar row's label (or the wide band)
     /// is hovered while no grab is held, so the bar must not follow the mouse.
     pub not_bar: bool,
+    /// `Main.temporaryGUIScaleSlider` (`Main.cs:1937`): the provisional UI
+    /// scale the held drag writes (`IngameOptions.cs:588-589`), `-1` while
+    /// unset. It reaches `Settings::ui_scale` only through
+    /// [`IngameOptions::ui_scale_update`] (`:594-598`), i.e. the frame after
+    /// the drag ends — the vanilla never applies it during the drag.
+    pub ui_scale_provisional: f32,
+    /// `Main.temporaryGUIScaleSliderUpdate` (`Main.cs:1939`): armed by the
+    /// drag, consumed on the first frame the button is no longer held.
+    pub ui_scale_update: bool,
+    /// `Main.UIScale` — the *applied* (screen-clamped) scale, sampled by
+    /// [`update`] for the UI-scale row's second argument (`:567`).
+    pub ui_scale_applied: Option<f32>,
+    /// `Main.GameViewMatrix.Zoom.X` — the live view-matrix zoom, sampled by
+    /// [`update`] for the zoom row's second argument (`:525`).
+    pub live_zoom: Option<f32>,
+    /// Whether this opening's colour sliders have been re-seeded from the
+    /// persisted bytes (`Main.cs:4892-4894`). Cleared by
+    /// [`IngameOptions::open`]/[`IngameOptions::close`] so a byte write made
+    /// while the window was closed (`menu::mod`'s legacy colour screen,
+    /// `Main.cs:51628`/`:51695`) cannot leave the bars stale.
+    pub color_state_synced: bool,
     /// `IngameOptions.leftScale` (`:22`).
     pub left_scale: [f32; LEFT_SLOTS],
     /// `IngameOptions.rightScale` (`:24`, the static ctor's `new float[20]`,
     /// `:1583-1587`) — 20 slots, so the General page's 18th row (the trailing
     /// spacer) has its own.
     pub right_scale: [f32; 20],
-    /// The action a left row asked for, drained by the caller (the vanilla calls
-    /// `IngameFancyUI.OpenKeybinds`/`OpenAchievements`/`SaveAndQuit` inline).
-    pub pending: Option<LeftAction>,
     /// `Main.exitScale` (`Main.cs:45541`): the Settings button's animated scale,
     /// `0.8` at rest and `0.96` hovered.
     pub button_scale: f32,
@@ -756,12 +780,18 @@ impl Default for IngameOptions {
             left_hover: -1,
             right_hover: -1,
             right_lock: -1,
+            right_lock_prev: -1,
             not_bar: false,
+            // `Main.cs:1937`/`:1939` — the UI-scale drag statics start unset.
+            ui_scale_provisional: -1.0,
+            ui_scale_update: false,
+            ui_scale_applied: None,
+            live_zoom: None,
+            color_state_synced: false,
             // `leftScale`/`rightScale` start at their `minscale` (`:157-199`,
             // `:333-380` subtract then clamp).
             left_scale: [LEFT_SCALE_MIN; LEFT_SLOTS],
             right_scale: [0.0; 20],
-            pending: None,
             button_scale: BUTTON_SCALE_MIN,
             button_mouse_over: false,
             button_pushed_to_side: false,
@@ -800,8 +830,11 @@ impl IngameOptions {
         self.old_left_hover = -1;
         self.old_right_hover = -1;
         self.right_lock = -1;
+        self.right_lock_prev = -1;
         self.not_bar = false;
-        self.pending = None;
+        // The colour bars re-seed from the persisted colours on the first
+        // [`update`] frame of this opening (`Main.cs:4892-4894`).
+        self.color_state_synced = false;
     }
 
     /// `IngameOptions.Open` (`:56-83`) / `Close` (`:89-101`).
@@ -816,8 +849,20 @@ impl IngameOptions {
     pub fn close(&mut self) {
         self.open = false;
         self.right_lock = -1;
-        self.pending = None;
+        self.right_lock_prev = -1;
         self.controls_open = false;
+        // `Main.SaveSettings` (`Main.cs:4475`) → `PlayerInput.Save`
+        // (`PlayerInput.cs:769-778`): the manage-controls edits persist to
+        // `input profiles.json` whenever the options window closes (every
+        // close path also runs `Settings::save`, the `config.json` half).
+        if let Some(path) = crate::input_profiles::path() {
+            if let Err(e) = self.controls.registry.save_to(&path) {
+                log::warn!("input profiles save failed: {e}");
+            }
+        }
+        // Re-seed the colour sliders on the next opening (a byte write while
+        // the window is closed must not leave the bars stale).
+        self.color_state_synced = false;
     }
 }
 
@@ -959,43 +1004,79 @@ pub fn live_borderless(fullscreen: bool, decorated: bool, pending: bool) -> bool
     if fullscreen { pending } else { !decorated }
 }
 
-/// The monitor's usable modes, ascending by area — the port's stand-in for the
-/// C#'s `GraphicsAdapter.DefaultAdapter.SupportedDisplayModes` list
-/// (`Main.cs:10675-10710` fills `Main.displayWidth/Height` from it on resize).
+/// `Main.minScreenW/H` and the HiDef `maxScreenW/H` cap (`Main.cs:768-770`,
+/// `:3922-3923`): the adapter modes `CollectDisplayResolutionsFromAdapter`
+/// keeps (`:10982`).
+const MODE_MIN_W: u32 = 800;
+const MODE_MIN_H: u32 = 600;
+const MODE_MAX_W: u32 = 4096;
+const MODE_MAX_H: u32 = 4096;
+
+/// The monitor's supported modes, in the adapter's enumeration order —
+/// `CollectDisplayResolutionsFromAdapter` (`Main.cs:10978-10987`): every
+/// `adapter.SupportedDisplayModes` entry inside `minScreenW/H..maxScreenW/H`
+/// that no earlier adapter registered, with no sort. `CacheSupportedDisplaySizes`
+/// (`:10972-10975`) registers the `minScreenW/H` fallback (800x600) only when
+/// the whole walk found nothing. winit exposes one monitor's modes per call, so
+/// the port's adapter list is the current monitor's.
 fn display_modes(window: &winit::window::Window) -> Vec<(u32, u32)> {
     let mut modes: Vec<(u32, u32)> = Vec::new();
     if let Some(monitor) = window.current_monitor() {
-        let size = monitor.size();
-        modes.push((size.width, size.height));
         for mode in monitor.video_modes() {
             let size = mode.size();
-            modes.push((size.width, size.height));
+            let (w, h) = (size.width, size.height);
+            // `:10982`: the adapter window, then the same-resolution skip
+            // (`IsModeOfSameResolutionRegistered`, `:11001-11011`).
+            if w >= MODE_MIN_W
+                && w <= MODE_MAX_W
+                && h >= MODE_MIN_H
+                && h <= MODE_MAX_H
+                && !modes.contains(&(w, h))
+            {
+                modes.push((w, h));
+            }
         }
     }
-    // The common 16:9 ladder XNA's adapter reports; only modes the monitor can
-    // show. `Main.displayWidth/Height` is a sorted adapter table in the C#.
-    for (w, h) in [
-        (1280, 720),
-        (1366, 768),
-        (1600, 900),
-        (1920, 1080),
-        (2560, 1440),
-        (3840, 2160),
-    ] {
-        if modes.is_empty() || (w <= modes[0].0 && h <= modes[0].1) {
-            modes.push((w, h));
-        }
+    if modes.is_empty() {
+        modes.push((MODE_MIN_W, MODE_MIN_H));
     }
-    modes.sort_by_key(|(w, h)| (*w as u64 * *h as u64, *w));
-    modes.dedup();
     modes
 }
 
-/// `Main.SetResolution(width, height)` (`Main.cs:66263-66360`) for the port's
-/// windowed presentation: the pending size is always recorded (and persisted —
-/// `Main.SaveSettings` writes `PreferredBackBufferWidth/Height`, `:4115-4129`),
-/// and the window follows when it is not fullscreen.
+/// `Main.maxScreenW/Height` (`Main.cs:764-768`): the clamp ceiling
+/// `SetDisplayMode` applies before the window request.
+const MAX_SCREEN_W: u32 = 1920;
+const MAX_SCREEN_H: u32 = 1200;
+
+/// `Main.SetResolution(width, height)` (`Main.cs:66263-66360`): the pending
+/// size is always recorded (and persisted — `Main.SaveSettings` writes
+/// `PreferredBackBufferWidth/Height`, `:4115-4129`), the window follows it when
+/// it is not fullscreen, and the renderer's logical screen is re-derived from
+/// it in both states (the fullscreen `ApplyChanges`, `:66374-66392`).
 pub fn set_resolution(app: &mut crate::app::App, width: u32, height: u32) {
+    // `SetDisplayMode`'s clamps (`Main.cs:68199-68222`): cap to the max
+    // screen, shrink to the live client area (the Windows arm), mask the low
+    // bit and floor at the min screen before recording.
+    let mut width = width.min(MAX_SCREEN_W);
+    let mut height = height.min(MAX_SCREEN_H);
+    if let Some(window) = app.window.as_ref() {
+        if window.fullscreen().is_none() {
+            // `if (form.ClientSize.Width < graphics.PreferredBackBufferWidth)`
+            // (`:68206-68217`): the previous applied size is the port's pending
+            // pair, so a legitimate enlargement is not clamped away.
+            let prev_w = app.ingame_options.display.width;
+            let prev_h = app.ingame_options.display.height;
+            let client = window.inner_size();
+            if client.width < prev_w {
+                width = client.width;
+            }
+            if client.height < prev_h {
+                height = client.height;
+            }
+        }
+    }
+    let width = (width & !1).max(MODE_MIN_W);
+    let height = (height & !1).max(MODE_MIN_H);
     {
         let d = &mut app.ingame_options.display;
         d.width = width;
@@ -1008,6 +1089,13 @@ pub fn set_resolution(app: &mut crate::app::App, width: u32, height: u32) {
             let _ = window.request_inner_size(winit::dpi::PhysicalSize::new(width, height));
         }
     }
+    // `Main.SetDisplayMode` sets `PreferredBackBufferWidth/Height` and calls
+    // `ApplyChanges` whether or not the display is fullscreen
+    // (`Main.cs:66374-66392`). While fullscreen the port's backbuffer is the
+    // chosen `DisplayWidth/Height`, which `App::sync_surface_size` publishes to
+    // `Gpu.config`; without this call the row only changed the label until the
+    // next window resize.
+    app.sync_surface_size();
 }
 
 /// `Main.ToggleFullScreen()` (`Main.cs:66253-66261`): flip `IsFullScreen`; the
@@ -1384,6 +1472,30 @@ pub fn right_row_rect(
     i: usize,
     scale: f32,
 ) -> [f32; 4] {
+    right_row_rect_live(
+        screen,
+        lookups,
+        settings,
+        display,
+        category,
+        i,
+        scale,
+        RowLive::default(),
+    )
+}
+
+/// [`right_row_rect`] measuring the label [`row_label_live`] draws (the live
+/// scale readouts change the percentage digits, so the hover box must follow).
+pub fn right_row_rect_live(
+    screen: Vec2,
+    lookups: &Lookups,
+    settings: &Settings,
+    display: DisplayState,
+    category: u8,
+    i: usize,
+    scale: f32,
+    live: RowLive,
+) -> [f32; 4] {
     // The hover box must follow the **drawn** label: bar rows use
     // `right_row_anchor`'s 70 px `BAR_SHIFT` (K3-1) and every row uses its
     // own pitch. `DrawRightSide` measures the box at that same anchor
@@ -1391,7 +1503,7 @@ pub fn right_row_rect(
     let a = right_row_anchor(screen, category, i);
     let base_y = right_anchor(screen, category)[1];
     let row = &page(category)[i];
-    let label = row_label(row, settings, display, lookups);
+    let label = row_label_live(row, settings, display, lookups, live);
     let draw_scale = scale * row_draw_scale(category, i);
     // `Utils.DrawBorderStringMeasured` measures the whole block
     // (`DynamicSpriteFont.MeasureString`, `DynamicSpriteFont.cs:272-318`), so a
@@ -1466,6 +1578,12 @@ fn enabled_word(on: bool) -> String {
     })
 }
 
+/// `Main.temporaryGUIScaleSlider = num16 * 1.5f + 0.5f` then truncated to two
+/// decimals (`(float)(int)(x * 100f) / 100f`, `IngameOptions.cs:588-589`).
+fn ui_scale_slider(v: f32) -> f32 {
+    ((v * 1.5 + 0.5) * 100.0).trunc() / 100.0
+}
+
 /// A bar's current `0..1` value.
 pub fn bar_value(settings: &Settings, bar: Bar) -> f32 {
     match bar {
@@ -1480,7 +1598,7 @@ pub fn bar_value(settings: &Settings, bar: Bar) -> f32 {
         // `ui_scale` is that slider's value.
         Bar::UiScale => ((settings.ui_scale - 0.5) / 1.5).clamp(0.0, 1.0),
         // `Main.bgScroll` 0..100 (`:911-945`).
-        Bar::Parallax => f32::from(settings.parallax_scroll) / 100.0,
+        Bar::Parallax => settings.parallax_scroll as f32 / 100.0,
         // `(Main.MapScale - 0.5f) / 0.5f` (`:776`): the 0.5..1.0 range.
         Bar::MapScale => ((settings.map_scale - 0.5) / 0.5).clamp(0.0, 1.0),
     }
@@ -1495,76 +1613,77 @@ pub fn set_bar_value(settings: &mut Settings, bar: Bar, v: f32) {
         Bar::Zoom => settings.zoom = 1.0 + v,
         // `Main.bgScroll = (int)(num19 * 100f)` (`:928`) — truncation, not
         // rounding.
-        Bar::Parallax => settings.parallax_scroll = (v * 100.0) as u8,
+        Bar::Parallax => settings.parallax_scroll = (v * 100.0) as i32,
         // `Main.temporaryGUIScaleSlider = num14 * 1.5f + 0.5f` then truncated
         // to two decimals (`(float)(int)(x * 100f) / 100f`, `:577-578`); the
         // provisional slider becomes `Main.UIScale` on the drop (`:585`).
-        Bar::UiScale => settings.ui_scale = ((v * 1.5 + 0.5) * 100.0).trunc() / 100.0,
+        Bar::UiScale => settings.ui_scale = ui_scale_slider(v),
         // `Main.MapScale = num16 * 0.5f + 0.5f` (`:782`).
         Bar::MapScale => settings.map_scale = v * 0.5 + 0.5,
     }
 }
 
-/// A colour bar's current `0..1` value — the HSL channel of the stored colour
-/// (`ColorSlidersSet.GetHSLVector`, `ColorSlidersSet.cs:37-40`).
-pub fn color_bar_value(settings: &Settings, bar: ColorBar) -> f32 {
-    let rgb = match bar {
-        ColorBar::MouseHue | ColorBar::MouseSat | ColorBar::MouseLum => settings.mouse_color,
-        _ => settings.mouse_border_color,
-    };
-    let (h, s, l) = crate::ui::color::rgb_to_hsl(rgb);
+/// [`bar_value`] for the drawn track: while a UI-scale drag is live the track
+/// follows the provisional slider (`DrawValueBar(sb, scale,
+/// MathHelper.Clamp((Main.temporaryGUIScaleSlider - 0.5f) / 1.5f, 0f, 1f))`,
+/// `IngameOptions.cs:582`), not the last applied `Main.UIScale`.
+fn bar_value_live(settings: &Settings, options: &IngameOptions, bar: Bar) -> f32 {
+    if bar == Bar::UiScale && options.ui_scale_provisional >= 0.0 {
+        return ((options.ui_scale_provisional - 0.5) / 1.5).clamp(0.0, 1.0);
+    }
+    bar_value(settings, bar)
+}
+
+/// The `(border, channel)` pair a colour bar edits — the cursor set
+/// (`Main.mouseColorSlider`, `:1091-1172`) or the border set
+/// (`Main.mouseBorderColorSlider`, `:1219-1336`).
+fn color_bar_channel(bar: ColorBar) -> (bool, ColorSliderChannel) {
     match bar {
-        ColorBar::MouseHue | ColorBar::BorderHue => h as f32,
-        ColorBar::MouseSat | ColorBar::BorderSat => s as f32,
+        ColorBar::MouseHue => (false, ColorSliderChannel::Hue),
+        ColorBar::MouseSat => (false, ColorSliderChannel::Saturation),
+        ColorBar::MouseLum => (false, ColorSliderChannel::Luminance),
+        ColorBar::BorderHue => (true, ColorSliderChannel::Hue),
+        ColorBar::BorderSat => (true, ColorSliderChannel::Saturation),
+        ColorBar::BorderLum => (true, ColorSliderChannel::Luminance),
+        ColorBar::BorderAlpha => (true, ColorSliderChannel::Alpha),
+    }
+}
+
+/// A colour bar's current `0..1` value — the float HSL/alpha channel of the
+/// slider set ([`Settings::color_slider_value`], `ColorSlidersSet.GetHSLVector`
+/// `ColorSlidersSet.cs:37-40` + `Alpha` `:13`), the same `hSLVector` the C#
+/// reads at the top of the frame (`:1100`, `:1225`). Reading the raw float
+/// keeps a gradual drag off the persisted bytes.
+pub fn color_bar_value(settings: &Settings, bar: ColorBar) -> f32 {
+    let (border, channel) = color_bar_channel(bar);
+    let v = settings.color_slider_value(border, channel);
+    match bar {
         // The cursor luminance bar reads `GetLerpValue(0.15f, 1f, l, clamped)`
-        // (`:1163`); the border one reads the raw luminance (`:1291`).
-        ColorBar::MouseLum => ((l as f32 - 0.15) / 0.85).clamp(0.0, 1.0),
-        ColorBar::BorderLum => l as f32,
-        ColorBar::BorderAlpha => f32::from(settings.mouse_border_color[3]) / 255.0,
+        // (`:1190`, `clamped: true`); the border one reads the raw luminance
+        // (`:1291`).
+        ColorBar::MouseLum => ((v - 0.15) / 0.85).clamp(0.0, 1.0),
+        _ => v,
     }
 }
 
 /// Write a colour bar's value back — the `hSLVector.X/Y/Z = x` arms
-/// (`:1097`, `:1133`, `:1170`, `:1225`, `:1261`, `:1297`, `:1334`) followed by
-/// `SetHSL` + `GetColor` (`:1192-1193`, `:1352-1354`). The cursor colour keeps
-/// alpha 255 (vanilla persists R/G/B only, `Main.cs:4164-4176`); the border
-/// colour's alpha rides its own bar (`ColorSlidersSet.cs:33`).
+/// (`:1124`, `:1160`, `:1197`, `:1252`, `:1288`, `:1324`, alpha `:1361`)
+/// followed by `SetHSL` + `GetColor` (`:1219-1220`, `:1379-1381`). The float
+/// channel lands in the set ([`Settings::set_color_slider_value`]) and the
+/// stored colour is re-derived from it, so only `GetColor` quantises
+/// (`ColorSlidersSet.cs:30-35`): the cursor colour keeps alpha 255 (vanilla
+/// persists R/G/B only, `Main.cs:4164-4176`), the border colour's alpha rides
+/// its own bar (`:33`).
 pub fn set_color_bar_value(settings: &mut Settings, bar: ColorBar, v: f32) {
-    let is_mouse = matches!(
-        bar,
-        ColorBar::MouseHue | ColorBar::MouseSat | ColorBar::MouseLum
-    );
-    let rgb = if is_mouse {
-        settings.mouse_color
-    } else {
-        settings.mouse_border_color
+    let (border, channel) = color_bar_channel(bar);
+    let v = match bar {
+        // `hSLVector.Z = x * 0.85f + 0.15f` (`:1197`) and the post-write floor
+        // `if (hSLVector.Z < 0.15f) hSLVector.Z = 0.15f` (`:1215-1217`) — the
+        // cursor's floored luminance; the border's is the raw `x` (`:1324`).
+        ColorBar::MouseLum => (v * 0.85 + 0.15).max(0.15),
+        _ => v,
     };
-    let (mut h, mut s, mut l) = crate::ui::color::rgb_to_hsl(rgb);
-    match bar {
-        ColorBar::MouseHue | ColorBar::BorderHue => h = v as f64,
-        ColorBar::MouseSat | ColorBar::BorderSat => s = v as f64,
-        // `hSLVector.Z = x * 0.85f + 0.15f` (`:1170`) — the cursor's floored
-        // luminance; the border's is the raw `x` (`:1297`).
-        ColorBar::MouseLum => l = (v * 0.85 + 0.15) as f64,
-        ColorBar::BorderLum => l = v as f64,
-        ColorBar::BorderAlpha => {
-            // `Alpha = x` then `A = (byte)(Alpha * 255f)` (`:1334`,
-            // `ColorSlidersSet.cs:33`) — truncation.
-            settings.mouse_border_color[3] = (v * 255.0) as u8;
-            return;
-        }
-    }
-    // `if (hSLVector.Z < 0.15f) hSLVector.Z = 0.15f` (`:1188-1191`) — the
-    // cursor's post-write floor.
-    if is_mouse && l < 0.15 {
-        l = 0.15;
-    }
-    let out = crate::ui::color::hsl_to_rgb(h, s, l, rgb[3]);
-    if is_mouse {
-        settings.mouse_color = [out[0], out[1], out[2], 255];
-    } else {
-        settings.mouse_border_color = out;
-    }
+    settings.set_color_slider_value(border, channel, v);
 }
 
 /// A toggle's current state.
@@ -1713,8 +1832,10 @@ pub fn cycle_label(settings: &Settings, c: Cycle) -> String {
             "UI.LightMode_{}",
             tr_core::lighting::LightMode::ALL[(settings.light_mode as usize).min(3)].label()
         )),
-        // `Lang.menu[59 + Main.qaStyle]` (`:964`).
-        Cycle::Quality => crate::lang::menu(59 + settings.quality as usize),
+        // `Lang.menu[59 + Main.qaStyle]` (`:964`). The C# index is unchecked
+        // (a hand-edited 4+ would throw); the port clamps the lookup to the
+        // table's four rows.
+        Cycle::Quality => crate::lang::menu(59 + settings.quality.clamp(0, 3) as usize),
         // `GameUI.WaveQuality` with the level's own word (`:1022-1028`):
         // 1 Low, 2 Medium, 3 High, anything else Off.
         Cycle::WaveQuality => crate::lang::text_args(
@@ -1888,6 +2009,36 @@ pub fn advance_cycle(settings: &mut Settings, c: Cycle) {
     }
 }
 
+/// The live readouts the scale rows print next to their stored targets
+/// (`IngameOptions.cs:525` `GameUI.GameZoom`, `:567` `GameUI.UIScale`): the
+/// provisional UI-scale slider, the applied (screen-clamped) `Main.UIScale` and
+/// the live view-matrix zoom. Every `None` means "not sampled this frame" and
+/// the label falls back to the stored setting — what the headless tests see.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct RowLive {
+    /// `Main.temporaryGUIScaleSlider` (`:563-566`), `-1`/unset when `None`.
+    pub ui_scale_slider: Option<f32>,
+    /// `Main.UIScale` — the *used* value, not `Main.UIScaleWanted` (`:567`).
+    pub ui_scale_applied: Option<f32>,
+    /// `Main.GameViewMatrix.Zoom.X` (`:525`).
+    pub zoom_applied: Option<f32>,
+}
+
+impl RowLive {
+    /// The readouts [`update`] sampled for this frame.
+    pub fn sample(options: &IngameOptions) -> Self {
+        Self {
+            ui_scale_slider: if options.ui_scale_provisional >= 0.0 {
+                Some(options.ui_scale_provisional)
+            } else {
+                None
+            },
+            ui_scale_applied: options.ui_scale_applied,
+            zoom_applied: options.live_zoom,
+        }
+    }
+}
+
 /// A right row's drawn label, with the bar percentage the C# concatenates
 /// (`Lang.menu[99].Value + " " + Math.Round(Main.musicVolume * 100f) + "%"`,
 /// `:407`). `Math.Round` is banker's rounding (`round_ties_even`).
@@ -1904,35 +2055,61 @@ pub fn row_label(
     display: DisplayState,
     lookups: &Lookups,
 ) -> String {
+    row_label_live(row, settings, display, lookups, RowLive::default())
+}
+
+/// [`row_label`] with the per-frame live readouts the two scale rows print
+/// beside the stored targets (`:525`, `:567`); [`draw_options`] and
+/// [`right_row_rect`] pass what [`update`] sampled so the box measures the
+/// drawn string.
+pub fn row_label_live(
+    row: &Row,
+    settings: &Settings,
+    display: DisplayState,
+    lookups: &Lookups,
+    live: RowLive,
+) -> String {
     match row.act {
         RowAct::Toggle(t) => return toggle_label(settings, t),
         RowAct::Cycle(c) => return cycle_label(settings, c),
         RowAct::Bar(bar) => {
             let pct = (bar_value(settings, bar) * 100.0).round_ties_even();
             let text = match bar {
-                // `GameUI.GameZoom` takes the **target zoom in percent**, not the
-                // bar's fraction (`:514`:
+                // `GameUI.GameZoom` takes the **target zoom in percent** and the
+                // live matrix zoom (`:525`:
                 // `Language.GetTextValue("GameUI.GameZoom",
                 // Math.Round(Main.GameZoomTarget * 100f),
                 // Math.Round(Main.GameViewMatrix.Zoom.X * 100f))`) while the bar
-                // itself is fed `GameZoomTarget - 1f` (`:529`). The port has no
-                // separate live matrix zoom, so both numbers are the target.
+                // itself is fed `GameZoomTarget - 1f` (`:529`).
                 Bar::Zoom => {
                     let zoom_pct = (settings.zoom * 100.0).round_ties_even();
+                    let live_pct =
+                        (live.zoom_applied.unwrap_or(settings.zoom) * 100.0).round_ties_even();
                     crate::lang::text_args(
                         "GameUI.GameZoom",
-                        &[format!("{zoom_pct}"), format!("{zoom_pct}")],
+                        &[format!("{zoom_pct}"), format!("{live_pct}")],
                     )
                 }
                 // `GameUI.UIScale` takes the provisional and the applied scale
                 // (`Math.Round(temporaryGUIScaleSlider * 100f)`,
-                // `Math.Round(Main.UIScale * 100f)`, `:556`). The port's
-                // immediate-mode bar has no separate provisional field, so both
-                // numbers are the stored (wanted) scale — the same simplification
-                // the zoom row makes above.
+                // `Math.Round(Main.UIScale * 100f)`, `:567`); the provisional
+                // slider is seeded from `Main.UIScaleWanted` while unset
+                // (`:563-566`).
                 Bar::UiScale => {
-                    let pct = (settings.ui_scale * 100.0).round_ties_even();
-                    crate::lang::text_args("GameUI.UIScale", &[format!("{pct}"), format!("{pct}")])
+                    let wanted_pct = (live
+                        .ui_scale_slider
+                        .unwrap_or(settings.ui_scale)
+                        * 100.0)
+                        .round_ties_even();
+                    let applied_pct = (live
+                        .ui_scale_applied
+                        .unwrap_or(settings.ui_scale)
+                        * 100.0)
+                        .round_ties_even();
+                    crate::lang::text_args(
+                        "GameUI.UIScale",
+                        &[format!("{wanted_pct}"), format!("{applied_pct}")],
+                    )
                 }
                 // `GameUI.MapScale` with `Math.Round(Main.MapScale * 100f)`
                 // (`:761`) — the scale in percent, not the bar fraction.
@@ -2074,6 +2251,9 @@ pub fn tick_hover(
     let mut hover = -1i32;
     let mut consumed = false;
     let band_left = panel_origin(screen)[0] + PANEL_W * 2.0 / 3.0 + PAD;
+    // The same live readouts [`draw_options`] prints, so the measured hover box
+    // follows the drawn percentage (`:525`, `:567`).
+    let live = RowLive::sample(state);
     for (i, row) in page.iter().enumerate() {
         let scale = state.right_scale[i];
         // `DrawRightSide` latches `_canConsumeHover = false` for **every** row
@@ -2083,7 +2263,7 @@ pub fn tick_hover(
         if !consumed
             && contains(
                 mouse,
-                right_row_rect(screen, lookups, settings, display, category, i, scale),
+                right_row_rect_live(screen, lookups, settings, display, category, i, scale, live),
             )
         {
             consumed = true;
@@ -2141,11 +2321,20 @@ pub fn update(app: &mut crate::app::App, mouse_down: bool) -> Option<&'static st
     if !app.ingame_options.open {
         return None;
     }
+    // The colour rows draw from the float `ColorSlidersSet` state
+    // (settings.rs; `Main.mouseColorSlider`, `Main.cs:2247`). Re-seed it from
+    // the persisted colours once per opening — `LoadSettings`'s pair
+    // (`Main.cs:4892-4894`) — so a byte write made while the window was closed
+    // cannot leave the bars stale.
+    if !app.ingame_options.color_state_synced {
+        app.settings.reseed_color_sliders();
+        app.ingame_options.color_state_synced = true;
+    }
     // The keybinds panel is a full-screen fancy UI (`IngameFancyUI.cs:56-60`):
-    // it owns the frame while up. The port's in-game options host has no wheel
-    // hook of its own (`app/loop.rs`'s wheel chain hands the notch to the
-    // inventory), so the list scrolls with PageUp/PageDown and the scrollbar
-    // click (`UIManageControls`' `UIList`, `:231-247`).
+    // it owns the frame while up. Its `UIList` scrolls with the mouse wheel —
+    // `app/loop.rs`'s wheel chain hands the notch here while `controls_open`
+    // (`UIList.ScrollWheel`, `UIList.cs:107-114`) — plus the scrollbar click
+    // (`:231-247`).
     if app.ingame_options.controls_open {
         // `IngameOptions.Close`'s click pass runs under `SetZoom_UI`, so the
         // per-frame hover/drag pass must measure in the LOGICAL (`UIScale`)
@@ -2163,29 +2352,10 @@ pub fn update(app: &mut crate::app::App, mouse_down: bool) -> Option<&'static st
         // hover-enter tick.
         let back_hover = crate::ui::in_rect(app.hud_pointer(), l.back);
         let back_tick = app.ingame_options.controls.back_hover_tick(back_hover);
-        let content = crate::ui::manage_controls::place(&app.ingame_options.controls, l.list);
-        use winit::keyboard::KeyCode;
-        let mut delta = 0.0;
-        if app.keys.contains(&KeyCode::PageDown) {
-            delta = -1.0;
-        }
-        if app.keys.contains(&KeyCode::PageUp) {
-            delta = 1.0;
-        }
-        if app.keys.contains(&KeyCode::Home) {
-            app.ingame_options.controls.scroll = 0.0;
-        }
-        if app.keys.contains(&KeyCode::End) {
-            app.ingame_options.controls.scroll =
-                crate::ui::manage_controls::scroll_max(&content, l.list);
-        }
-        if delta != 0.0 {
-            crate::ui::manage_controls::scroll_by(
-                &mut app.ingame_options.controls,
-                &content,
-                l.list,
-                delta * 5.0,
-            );
+        // `UIScrollbar.cs:118` — the handle hover's false→true edge plays
+        // sound 12; `draw_screen` latched it last frame.
+        if app.ingame_options.controls.take_scroll_hover_cue() {
+            app.audio.play_menu("Menu_Tick");
         }
         return back_tick.then_some("Menu_Tick");
     }
@@ -2200,6 +2370,54 @@ pub fn update(app: &mut crate::app::App, mouse_down: bool) -> Option<&'static st
     let (sw, sh) = app.hud_screen_size();
     let screen = Vec2::new(sw, sh);
     let mouse = app.hud_pointer();
+    let category = app.ingame_options.category;
+    // `(inBar || rightLock == i) && !notBar` gates the write (`:419-425`);
+    // with the lock held the `inBar` half is redundant, so the port's
+    // condition is `mouseLeft && rightLock == i && !notBar`. `rightLock` is
+    // read BEFORE [`tick_hover`] latches this frame's hover (`:1409-1412`), so
+    // the press frame writes nothing — vanilla's first write is the second
+    // frame of the hold (`:403-406` resets the lock while the button is up).
+    if mouse_down && !app.ingame_options.not_bar {
+        let locked = app.ingame_options.right_lock_prev;
+        if locked >= 0 && (locked as usize) < page(category).len() {
+            let i = locked as usize;
+            let cy = bar_center_y(screen, category, i);
+            match page(category)[i].act {
+                RowAct::Bar(bar) => {
+                    let (rect, _hit) =
+                        sliders::value_bar_rects_at(bar_right_x(screen), cy, BAR_SCALE);
+                    let v = sliders::value_bar_value_at(rect, mouse.x, BAR_SCALE);
+                    if bar == Bar::UiScale {
+                        // `:586-592`: the held drag writes only the provisional
+                        // slider and arms the deferred apply below — `Main.UIScale`
+                        // keeps its old value while the button is down.
+                        app.ingame_options.ui_scale_provisional = ui_scale_slider(v);
+                        app.ingame_options.ui_scale_update = true;
+                    } else {
+                        set_bar_value(&mut app.settings, bar, v);
+                        // The C# volume/parallax writes (`:435`, `:467`, `:500`,
+                        // `:928`) have no render side effect; `apply_settings`
+                        // clears `world_key`, which forces a full world redraw
+                        // (`draw.rs:2380-2389`). Only the view-scale arms need
+                        // it — zoom rides `App::zoom` there.
+                        if !matches!(
+                            bar,
+                            Bar::Music | Bar::Sound | Bar::Ambient | Bar::Parallax
+                        ) {
+                            app.apply_settings();
+                        }
+                    }
+                }
+                RowAct::ColorBar(bar) => {
+                    let (rect, _hit) =
+                        sliders::value_bar_rects_at(color_bar_right_x(screen), cy, BAR_SCALE);
+                    let v = sliders::value_bar_value_at(rect, mouse.x, BAR_SCALE);
+                    set_color_bar_value(&mut app.settings, bar, v);
+                }
+                _ => {}
+            }
+        }
+    }
     // `:163-170` sounds the left and right hover ticks independently;
     // `tick_hover` returns at most one, so re-read the pair and play the
     // second here when both changed in the same frame (`B5`).
@@ -2215,35 +2433,27 @@ pub fn update(app: &mut crate::app::App, mouse_down: bool) -> Option<&'static st
     if left_tick && right_tick {
         app.audio.play_menu("Menu_Tick");
     }
-    let category = app.ingame_options.category;
-    // `(inBar || rightLock == i) && !notBar` gates the write (`:419-425`);
-    // with the lock held the `inBar` half is redundant, so the port's
-    // condition is `mouseLeft && rightLock == i && !notBar`.
-    if mouse_down && !app.ingame_options.not_bar {
-        let locked = app.ingame_options.right_lock;
-        if locked >= 0 && (locked as usize) < page(category).len() {
-            let i = locked as usize;
-            let cy = bar_center_y(screen, category, i);
-            match page(category)[i].act {
-                RowAct::Bar(bar) => {
-                    let (rect, _hit) =
-                        sliders::value_bar_rects_at(bar_right_x(screen), cy, BAR_SCALE);
-                    let v = sliders::value_bar_value_at(rect, mouse.x, BAR_SCALE);
-                    set_bar_value(&mut app.settings, bar, v);
-                    // The renderer reads zoom/light/quality off the App, not
-                    // the settings clone (`apply_settings`).
-                    app.apply_settings();
-                }
-                RowAct::ColorBar(bar) => {
-                    let (rect, _hit) =
-                        sliders::value_bar_rects_at(color_bar_right_x(screen), cy, BAR_SCALE);
-                    let v = sliders::value_bar_value_at(rect, mouse.x, BAR_SCALE);
-                    set_color_bar_value(&mut app.settings, bar, v);
-                }
-                _ => {}
-            }
-        }
+    // The end-of-draw latch `:1409-1412`: the value next frame's write reads.
+    app.ingame_options.right_lock_prev = app.ingame_options.right_lock;
+    // `:594-598`: `if (!flag7 && Main.temporaryGUIScaleSliderUpdate &&
+    // Main.temporaryGUIScaleSlider != -1f) Main.UIScale = ...` — `flag7` is the
+    // drag-active flag, so the provisional slider only lands on the frame the
+    // button is no longer held.
+    if !mouse_down
+        && app.ingame_options.ui_scale_update
+        && app.ingame_options.ui_scale_provisional >= 0.0
+    {
+        app.settings.ui_scale = app.ingame_options.ui_scale_provisional;
+        app.ingame_options.ui_scale_update = false;
+        app.apply_settings();
     }
+    // The live values the scale rows print (`:525`, `:567`): `Main.UIScale` is
+    // the *applied* (screen-clamped) scale, sampled from the real screen like
+    // `PlayerInput.RealScreenWidth/Height`, and `Main.GameViewMatrix.Zoom.X`
+    // rides `App::zoom` (`apply_settings` copies the target into it).
+    let (pw, ph) = app.screen_size();
+    app.ingame_options.ui_scale_applied = Some(app.settings.applied_ui_scale(pw, ph));
+    app.ingame_options.live_zoom = Some(app.zoom);
     cue.map(|c| match c {
         Cue::Tick => "Menu_Tick",
         Cue::Open => "Menu_Open",
@@ -2252,9 +2462,9 @@ pub fn update(app: &mut crate::app::App, mouse_down: bool) -> Option<&'static st
 
 /// The click pass (`:128`'s `flag4`): a left row selects a category or runs an
 /// action, a right bar grabs, a toggle flips and a cycle advances. Returns
-/// `true` when the click was consumed. The bar writes its value on the press
-/// frame too (`:419-425` — `rightLock` is already latched from hover,
-/// `:1409-1412`); [`update`] keeps the held drag live.
+/// `true` when the click was consumed. The bar grab only latches `rightLock`
+/// on the press frame (`:419-425` reads the previous frame's lock); [`update`]
+/// performs the first write on the following frame.
 pub fn click(app: &mut crate::app::App, screen: Vec2, mouse: Vec2) -> bool {
     if !app.ingame_options.open {
         return false;
@@ -2273,8 +2483,18 @@ pub fn click(app: &mut crate::app::App, screen: Vec2, mouse: Vec2) -> bool {
         if app.ingame_options.controls.take_click_cue() {
             app.audio.play_menu("Menu_Tick");
         }
+        // The sp20 dash toggle / sp18 glyph button edit the C# statics
+        // `Player.Settings.DashControl` (`Player.cs:366`) and
+        // `GlyphTagHandler.GlyphStyle` (`Main.cs:4621`); mirror the screen's
+        // copies back so `config.json` persists them and the per-tick
+        // `DoCommonDashHandle` mask (`Player.cs:21722`) sees the toggle.
+        app.settings.dash_control = app.ingame_options.controls.dash_control as u8;
+        app.settings.glyph_style = app.ingame_options.controls.glyph_style;
         if back {
             app.ingame_options.close();
+            // `IngameOptions.Close`'s `Main.SaveSettings()` (`:109`) — the
+            // quiet close still persists the config.
+            let _ = app.settings.save();
             // `IngameFancyUI`'s close cue (the legacy menu's Back `:50552`).
             app.audio.play_menu("Menu_Close");
         }
@@ -2302,15 +2522,19 @@ pub fn click(app: &mut crate::app::App, screen: Vec2, mouse: Vec2) -> bool {
                 app.audio.play_menu("Menu_Open");
             }
             other => {
-                app.ingame_options.pending = Some(other);
                 match other {
                     LeftAction::Close => {
                         app.ingame_options.close();
+                        // `Close()`'s `Main.SaveSettings()` (`:109`).
+                        let _ = app.settings.save();
                         // `Close()`'s `SoundEngine.PlaySound(11)` (`:96`).
                         app.audio.play_menu("Menu_Close");
                     }
                     LeftAction::Achievements => {
                         app.ingame_options.close();
+                        // `Close()`'s `Main.SaveSettings()` (`:109`) runs before
+                        // `OpenAchievements` (`:293-295`).
+                        let _ = app.settings.save();
                         app.audio.play_menu("Menu_Close");
                         // `UIAchievementsMenu.OnActivate` → `InitializePage`
                         // (`UIAchievementsMenu.cs:28-103`) rebuilds EVERY
@@ -2332,9 +2556,21 @@ pub fn click(app: &mut crate::app::App, screen: Vec2, mouse: Vec2) -> bool {
                     // container (`UIManageControls.cs:694-705`).
                     LeftAction::Keybinds => {
                         app.audio.play_menu("Menu_Close");
-                        app.ingame_options.pending = None;
                         app.ingame_options.controls.on_activate(false);
                         app.ingame_options.controls.scroll = 0.0;
+                        // `UIManageControls` draws the C# statics
+                        // `Player.Settings.DashControl` (`Player.cs:366`,
+                        // persisted as `"DashControlMode"`, `Main.cs:4461`) and
+                        // `GlyphTagHandler.GlyphStyle` (`Main.cs:4621`); seed
+                        // the screen's copies from the persisted `config.json`
+                        // values so a saved preference survives the reopen.
+                        app.ingame_options.controls.dash_control =
+                            if app.settings.dash_control == 0 {
+                                crate::input_profiles::DashPreference::AllowDoubleTap
+                            } else {
+                                crate::input_profiles::DashPreference::OnlyThroughHotkeys
+                            };
+                        app.ingame_options.controls.glyph_style = app.settings.glyph_style;
                         app.ingame_options.controls_open = true;
                     }
                     // `IngameOptions.cs:296-305`: Close() + menuMode 10 +
@@ -2345,6 +2581,9 @@ pub fn click(app: &mut crate::app::App, screen: Vec2, mouse: Vec2) -> bool {
                         // before `WorldGen.SaveAndQuit()` (`:296-305`).
                         app.audio.play_menu("Menu_Close");
                         app.ingame_options.close();
+                        // `Close()`'s `Main.SaveSettings()` (`:109`) precedes
+                        // `WorldGen.SaveAndQuit()`.
+                        let _ = app.settings.save();
                         app.save_and_quit();
                     }
                     LeftAction::Category(_) => unreachable!(),
@@ -2373,9 +2612,10 @@ pub fn click(app: &mut crate::app::App, screen: Vec2, mouse: Vec2) -> bool {
                 // `notBar` (`:409-413` / `:430-433`) keeps the label/band from
                 // dragging the value.
                 let band_left = panel_origin(screen)[0] + PANEL_W * 2.0 / 3.0 + PAD;
+                let live = RowLive::sample(&app.ingame_options);
                 let label_hit = contains(
                     mouse,
-                    right_row_rect(
+                    right_row_rect_live(
                         screen,
                         &app.lookups,
                         &app.settings,
@@ -2383,6 +2623,7 @@ pub fn click(app: &mut crate::app::App, screen: Vec2, mouse: Vec2) -> bool {
                         category,
                         i,
                         scale,
+                        live,
                     ),
                 );
                 let band_hit = mouse.x > band_left
@@ -2413,7 +2654,7 @@ pub fn click(app: &mut crate::app::App, screen: Vec2, mouse: Vec2) -> bool {
                     app.ingame_options.not_bar = true;
                     return true;
                 }
-                let (rect, hit) = sliders::value_bar_rects_at(
+                let (_rect, hit) = sliders::value_bar_rects_at(
                     right_x,
                     cy,
                     BAR_SCALE,
@@ -2426,18 +2667,10 @@ pub fn click(app: &mut crate::app::App, screen: Vec2, mouse: Vec2) -> bool {
                     app.audio.play_menu("Menu_Tick");
                     app.ingame_options.right_lock = i as i32;
                     app.ingame_options.not_bar = false;
-                    // `:419-425`: the value is written on the PRESS frame
-                    // (`rightLock` already holds the hovered row from the
-                    // previous frame), not one `update` later.
-                    let v = sliders::value_bar_value_at(rect, mouse.x, BAR_SCALE);
-                    match row.act {
-                        RowAct::Bar(bar) => {
-                            set_bar_value(&mut app.settings, bar, v);
-                            app.apply_settings();
-                        }
-                        RowAct::ColorBar(bar) => set_color_bar_value(&mut app.settings, bar, v),
-                        _ => {}
-                    }
+                    // `:419-425` runs inside Draw against the PREVIOUS frame's
+                    // `rightLock` (`:403-406` clears it while the button is up),
+                    // so the press frame only LATCHES the grab; [`update`] makes
+                    // the first write on the frame after, matching vanilla.
                     return true;
                 }
             }
@@ -2847,10 +3080,13 @@ pub fn draw_options(
     // (`row_draw_scale`) and the bars at the window's 0.75 scale (`:116`).
     let category = options.category;
     let (rmin, rmax, _) = right_scale_band(category);
+    // The live scale readouts [`update`] sampled — the UI-scale slider/applied
+    // pair and the view-matrix zoom (`:525`, `:567`).
+    let live = RowLive::sample(options);
     for (i, row) in page(category).iter().enumerate() {
         let a = right_row_anchor(screen, category, i);
         let scale = options.right_scale[i];
-        let label = row_label(row, settings, options.display, lookups);
+        let label = row_label_live(row, settings, options.display, lookups, live);
         // Every header/spacer row passes `colorScale = 1f` (`:403`, `:507`,
         // `:510`, `:602`, `:605`, `:686`, `:1075`, `:1195`, `:1203`, `:1356`):
         // `Lerp(Gray, White, 1)` is plain White.
@@ -2878,7 +3114,7 @@ pub fn draw_options(
                     lookups,
                     bar_right_x(screen),
                     cy,
-                    bar_value(settings, bar),
+                    bar_value_live(settings, options, bar),
                     mouse,
                     BAR_SCALE,
                     sliders::color_lerp_black_to_white,
@@ -2937,11 +3173,6 @@ fn color_bar_lerp(settings: &Settings, bar: ColorBar) -> impl Fn(f32) -> [u8; 4]
         }
     }
 }
-
-/// `IngameOptions.Close(true)`'s quiet twin: the settings persist on close
-/// (the vanilla's `Main.SaveSettings` → `WriteSettings`, `Main.cs:53669+`; the
-/// port's `Settings::save` is called by the caller).
-pub fn persist() {}
 
 #[cfg(test)]
 mod tests {
@@ -3314,20 +3545,20 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
-    /// The left column's slot count is the C#'s `num7` (`:178-179`):
-    /// `flag5 = SocialAPI.Network != null && SocialAPI.Network.CanInvite()`
-    /// and `num7 = 5 + (flag5 ? 1 : 0) + 2`. Without a social API (the port's
-    /// deliberate non-goal) `flag5` is false, so the `Invite Friends` row
-    /// (`:264`) and its `num9++` (`:273-276`) never run and `num7 = 7` →
-    /// eight slots (`for j = 0; j <= num7` `:187`).
+    /// The left column's slot count is the C#'s `num9` (`:188-193`):
+    /// `flag5 = Main.netMode != 0` and `num9 = 5 + (flag5 ? 1 : 0) + 2`.
+    /// Without a multiplayer session (the port's no-social/no-net count)
+    /// `flag5` is false, so the `Invite Friends` row (`:264`) and its `num9++`
+    /// (`:273-276`) never run and `num9 = 7` → eight slots
+    /// (`for j = 0; j <= num9` `:195`).
     #[test]
-    fn the_left_column_matches_the_c_sharp_num7_without_the_invite_row() {
-        // `SocialAPI.Network == null` in the port → `flag5 == false`.
+    fn the_left_column_matches_the_c_sharp_slot_count_without_the_invite_row() {
+        // `Main.netMode == 0` in the port → `flag5 == false`.
         let flag5 = false;
-        let num7 = 5 + if flag5 { 1 } else { 0 } + 2;
-        assert_eq!(num7, 7, "`num7 = 5 + 0 + 2`");
-        // The loop `for (int j = 0; j <= num7; j++)` (`:187`) → `num7 + 1`.
-        assert_eq!(LEFT_SLOTS, num7 + 1);
+        let num9 = 5 + if flag5 { 1 } else { 0 } + 2;
+        assert_eq!(num9, 7, "`num9 = 5 + 0 + 2`");
+        // The loop `for (int j = 0; j <= num9; j++)` (`:195`) → `num9 + 1`.
+        assert_eq!(LEFT_SLOTS, num9 + 1);
         assert_eq!(LEFT_ROWS.len(), LEFT_SLOTS);
         // The invite row's label is `Lang.menu[147]` (`:264`) — no port row
         // may carry it while the social-API arm is absent.
@@ -3355,8 +3586,7 @@ mod tests {
         assert!((rspeed - 0.001).abs() < 1e-6);
     }
 
-    /// `Open`/`Close` (`:56-101`): the close clears the sticky grab and any
-    /// pending action.
+    /// `Open`/`Close` (`:56-101`): the close clears the sticky grab.
     #[test]
     fn the_window_toggles_and_resets_on_close() {
         let mut st = IngameOptions::new();
@@ -3364,11 +3594,9 @@ mod tests {
         st.toggle();
         assert!(st.open);
         st.right_lock = 3;
-        st.pending = Some(LeftAction::Close);
         st.toggle();
         assert!(!st.open, "the second toggle closes");
         assert_eq!(st.right_lock, -1, "the close clears the sticky grab");
-        assert!(st.pending.is_none(), "the close clears the pending action");
     }
 
     /// The hover pass advances the scales towards their plateaus and emits the
@@ -3635,7 +3863,7 @@ mod tests {
                 crate::lang::menu(247 + mode as usize)
             );
         }
-        for qa in 0..4u8 {
+        for qa in 0..4i32 {
             s.quality = qa;
             assert_eq!(
                 cycle_label(&s, Cycle::Quality),
@@ -3725,14 +3953,24 @@ mod tests {
     /// A category click resets the right scales, the C#'s `:307-311`.
     #[test]
     fn a_category_change_resets_the_right_scales() {
-        let mut st = IngameOptions::new();
-        st.category = 0;
-        st.right_scale[3] = 1.0;
-        // The reset the click arm performs.
-        st.right_scale = [0.0; 20];
-        st.category = 1;
-        assert_eq!(st.right_scale[3], 0.0);
-        assert_eq!(st.category, 1);
+        let _guard = crate::lang::test_lock()
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        crate::lang::init(GameCulture::English);
+        let mut app = crate::app::flow::front_flow_tests::flow_app(None, vec![], vec![]);
+        app.ingame_options.open = true;
+        app.ingame_options.category = 0;
+        app.ingame_options.right_scale[3] = 1.0;
+        let screen = Vec2::new(1600.0, 900.0);
+        // The Interface row (`LEFT_ROWS[1]`, `Lang.menu[210]`).
+        let r = left_row_rect(screen, &app.lookups, 1, LEFT_SCALE_MIN);
+        let mouse = Vec2::new(r[0] + r[2] / 2.0, r[1] + r[3] / 2.0);
+        assert!(click(&mut app, screen, mouse), "the category row consumes");
+        assert_eq!(app.ingame_options.category, 1);
+        assert_eq!(
+            app.ingame_options.right_scale[3], 0.0,
+            "the click arm reset every right scale (`:319-325`)"
+        );
     }
 
     /// Every row of every page sits inside the panel's padded rect — the
@@ -3805,17 +4043,14 @@ mod tests {
         crate::lang::init(GameCulture::English);
         let mut s = Settings::default();
         let rows = page(0);
-        // `:644-657`: the doors row cycles Disabled -> Everything -> Gamepad.
-        assert_eq!(
-            row_label(&rows[14], &s, DisplayState::default(), &Lookups::default()),
-            crate::lang::text("UI.SmartDoorsDisabled")
-        );
-        advance_cycle(&mut s, Cycle::SmartDoors);
-        assert_eq!(s.smart_doors, 2);
+        // `DoorOpeningHelper.cs:216`: the preference's default is
+        // `EnabledForEverything` (`Main.cs:4802` keeps it when the key is
+        // absent); `:644-657` cycles Everything -> Gamepad -> Disabled.
         assert_eq!(
             row_label(&rows[14], &s, DisplayState::default(), &Lookups::default()),
             crate::lang::text("UI.SmartDoorsEnabled")
         );
+        assert_eq!(s.smart_doors, 2, "a fresh config is EnabledForEverything");
         advance_cycle(&mut s, Cycle::SmartDoors);
         assert_eq!(s.smart_doors, 1, "EnabledForGamepadOnly");
         assert_eq!(
@@ -3823,7 +4058,13 @@ mod tests {
             crate::lang::text("UI.SmartDoorsGamepad")
         );
         advance_cycle(&mut s, Cycle::SmartDoors);
-        assert_eq!(s.smart_doors, 0, "back to Disabled");
+        assert_eq!(s.smart_doors, 0, "Disabled");
+        assert_eq!(
+            row_label(&rows[14], &s, DisplayState::default(), &Lookups::default()),
+            crate::lang::text("UI.SmartDoorsDisabled")
+        );
+        advance_cycle(&mut s, Cycle::SmartDoors);
+        assert_eq!(s.smart_doors, 2, "back to EnabledForEverything");
         // `:659-675`: Hold <-> Click.
         assert_eq!(
             row_label(&rows[15], &s, DisplayState::default(), &Lookups::default()),
@@ -3936,9 +4177,12 @@ mod tests {
                 );
             }
         }
-        // The General pitch is 420/18 = 23.333..., the video 420/15 - 2 = 26.
+        // The C# divisors: General 17+1, Interface 14+1, Video 14+1 (minus the
+        // 2f nudge), Controls 15+1 (`num11` at `:331-353`, `:361-365`).
         assert!((right_pitch(0) - 420.0 / 18.0).abs() < 1e-4);
+        assert!((right_pitch(1) - 420.0 / 15.0).abs() < 1e-4);
         assert!((right_pitch(2) - 26.0).abs() < 1e-4);
+        assert!((right_pitch(3) - 420.0 / 16.0).abs() < 1e-4);
     }
 
     /// K3-1: a bar row's label is **drawn** at `right_row_anchor`'s 70 px
@@ -4078,8 +4322,9 @@ mod tests {
     #[test]
     fn the_colour_bars_edit_the_hsl_channels() {
         let mut s = Settings::default();
-        // Writing a channel and reading it back returns the same fraction
-        // (within the byte quantisation of the rgb->hsl->rgb round trip).
+        // Writing a channel and reading it back returns the same float
+        // fraction: the bars now ride the `ColorSlidersSet` state, so only the
+        // stored bytes (`GetColor`) quantise, not the bar read.
         for bar in [
             ColorBar::MouseHue,
             ColorBar::MouseSat,
@@ -4100,11 +4345,13 @@ mod tests {
         // The cursor alpha never moves off 255.
         set_color_bar_value(&mut s, ColorBar::MouseHue, 0.6);
         assert_eq!(s.mouse_color[3], 255);
-        // The cursor luminance floor: a 0 write lands at L = 0.15. From a
-        // grey (S = 0) that quantises to byte 38 (round(0.15 * 255) = 38);
-        // reading it back gives (38/255 - 0.15) / 0.85 ≈ 0.0014 — the byte
-        // quantisation, not a floor miss.
+        // The cursor luminance floor: a 0 write lands at L = 0.15, which the
+        // bar reads back as 0 (the float stays 0.15 — no byte round trip);
+        // the stored colour quantises to grey 38 (`(byte)(0.15 * 255f)`).
+        // A direct byte assignment is re-seeded first, like `LoadSettings`
+        // (`Main.cs:4892-4894`) — the float state is the bars' source.
         s.mouse_color = [128, 128, 128, 255];
+        s.reseed_color_sliders();
         set_color_bar_value(&mut s, ColorBar::MouseLum, 0.0);
         assert!(color_bar_value(&s, ColorBar::MouseLum) < 0.01);
         assert!(
@@ -4114,6 +4361,37 @@ mod tests {
         // The border alpha truncates `(byte)(x * 255f)`.
         set_color_bar_value(&mut s, ColorBar::BorderAlpha, 0.5);
         assert_eq!(s.mouse_border_color[3], 127);
+    }
+
+    /// A gradual drag keeps its float channel: the bars read the
+    /// `ColorSlidersSet` state (`IngameOptions.cs:1100`, `SetHSL` `:1219`), so
+    /// editing one channel never re-derives the others from the quantised
+    /// bytes. The bytes still follow for `SaveSettings`.
+    #[test]
+    fn the_colour_bars_keep_the_float_channel_across_drags() {
+        let mut s = Settings::default();
+        let hue = 0.123_456_79;
+        set_color_bar_value(&mut s, ColorBar::MouseHue, hue);
+        assert_eq!(color_bar_value(&s, ColorBar::MouseHue), hue);
+        // A second drag of another channel keeps the first one's float value.
+        set_color_bar_value(&mut s, ColorBar::MouseSat, 0.4);
+        assert_eq!(color_bar_value(&s, ColorBar::MouseHue), hue);
+        assert_eq!(color_bar_value(&s, ColorBar::MouseSat), 0.4);
+        // The persisted bytes still move (`GetColor` truncation):
+        // `Main.cs:4164-4197` saves R/G/B only, alpha stays 255.
+        assert_eq!(s.mouse_color[3], 255);
+        let (h, sat, _l) = crate::ui::color::rgb_to_hsl(s.mouse_color);
+        assert!((h - f64::from(hue)).abs() < 0.02, "bytes track the drag: {h}");
+        assert!((sat - 0.4).abs() < 0.02, "{sat} is the dragged saturation");
+        // Border alpha: float read, truncated byte.
+        set_color_bar_value(&mut s, ColorBar::BorderAlpha, 0.5);
+        assert_eq!(color_bar_value(&s, ColorBar::BorderAlpha), 0.5);
+        assert_eq!(s.mouse_border_color[3], 127);
+        // Re-seeding (a load / an external byte write) picks the bytes back up.
+        s.mouse_border_color = [64, 64, 64, 64];
+        s.reseed_color_sliders();
+        assert!(color_bar_value(&s, ColorBar::BorderAlpha) < 0.26);
+        assert!(color_bar_value(&s, ColorBar::BorderAlpha) > 0.24);
     }
 
     /// The newly-wired cycles walk their C# ladders: the minimap frame and
@@ -4151,8 +4429,10 @@ mod tests {
 
     /// The Keybinds row opens the real `UIManageControls` panel
     /// (`IngameOptions.cs:252-256` → `IngameFancyUI.OpenKeybinds` →
-    /// `ManageControlsMenu`): the options window keeps hosting the panel (the
-    /// port has no retained `UIState` stack), the in-game container style is
+    /// `ManageControlsMenu`). Deliberate deviation (docs/ANALYSIS.md, "The
+    /// in-game options window" item 4): the C# closes the options window
+    /// first, but the port has no retained `UIState` stack so the options
+    /// window keeps hosting the panel; the in-game container style is
     /// selected (`:694-705`) and the panel's Back (`GoBackClick`, `:937-941`)
     /// returns to gameplay.
     #[test]
@@ -4446,7 +4726,10 @@ mod tests {
         let ru = row_label(&page(2)[2], &s, display, &lookups);
         assert_eq!(ru, format!("{}: 37%", crate::lang::menu(52)));
         assert!(!ru.starts_with("Parallax"), "the label is localized: {ru}");
-        assert_eq!(crate::lang::menu(52), "Смещение");
+        // The shipped ru-RU `Legacy.json:694` value (`Terraria.Localization.
+        // Content.ru-RU.Legacy.json`) — the audit's older `Смещение` literal is
+        // not in the reference data.
+        assert_eq!(crate::lang::menu(52), "Параллакс");
         crate::lang::init(GameCulture::English);
         let en = row_label(&page(2)[2], &s, display, &lookups);
         assert_eq!(en, format!("{}: 37%", crate::lang::menu(52)));

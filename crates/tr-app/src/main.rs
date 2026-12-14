@@ -41,13 +41,33 @@ mod presents;
 mod buff_effects;
 mod buff_effects_frame;
 mod buff_effects_misc;
+// `buff_effects_summons` (S1-E-7 wave D / W4-c18): its pure `SummonEffects`
+// table stays unwired and the live `player.rs::update_summon_buff_arms` /
+// `SUMMON_BUFF_ARMS` path (`Player.cs:10537-11050` — 62 at :10537, the
+// 49..161 keep-alives from :10561, 216 at :10772) stays authoritative, but
+// the companion decision cores (`abigail_status_decision` /
+// `storm_tiger_status_decision`, `Player.cs:12274-12354`) are now consumed by
+// the live `player.rs::update_abigail_status` / `update_storm_tiger_status`
+// (`:8788`/`:8809`, incl. `STORM_TIGER_IDS` at `:8840`), so the module must
+// stay compiled.
 mod buff_effects_summons;
 mod buff_effects_orbs;
-mod buff_effects_potions_sets;
+// `buff_effects_potions_sets` (S1-E-7 wave C second block, c17) is RETIRED:
+// its potion/armor-set tier arms are the duplicate `buff_effects_orbs.rs` /
+// `buff_effects_boosters.rs` implementations already routed live from
+// `buff_frame_wiring.rs:39-47` (`Player.cs:10318-10461`). The file stays on
+// disk uncompiled so `anchors.txt:1105/1766` keep resolving.
 mod buff_effects_status;
 mod buffs;
 mod buff_effects_accessory;
 mod buff_effects_boosters;
+// `buff_effects_tail` (S1-E-7 wave H) is census-only: a repo-wide grep finds
+// no production caller of `apply_tail_effect_arm`, and the live 396/62 owners
+// are `buff_effects_boosters.rs::apply_booster_effect_arm` (routed from
+// `buff_frame_wiring.rs:280`). Gated to `cfg(test)` so the 40-id census tests
+// still run while the dead table stays out of the production build; the
+// `anchors.txt:1235/1770` rows keep resolving because the file stays on disk.
+#[cfg(test)]
 mod buff_effects_tail;
 mod buff_frame_wiring;
 mod buff_inferno_aura;
@@ -962,14 +982,19 @@ fn main() -> Result<()> {
     )
     .init();
     // The release build has no console; leave evidence for any panic instead of
-    // losing the message when the window closes.
+    // losing the message when the window closes. `Program.DisplayException`
+    // (`Program.cs:248-278`) writes `client-crashlog.txt` and then always calls
+    // `MessageBox.Show(text, "Terraria: Error", ...)` (`Program.cs:263/273`), so
+    // the port keeps the log best-effort on a writable path and shows the text
+    // in a native dialog instead of discarding the write result.
     std::panic::set_hook(Box::new(|info| {
         let backtrace = std::backtrace::Backtrace::force_capture();
         let msg = format!("panic: {info}
 {backtrace}
 ");
-        let _ = std::fs::write("crash.log", &msg);
+        write_crash_log(&msg);
         eprintln!("{msg}");
+        show_crash_dialog(&msg);
     }));
 
     let args: Vec<String> = std::env::args().collect();
@@ -1033,6 +1058,16 @@ fn main() -> Result<()> {
     // screens never write it). Applied ahead of `App::new` so the boot
     // settle's `ReInit` cap (`Liquid.cs:98-101`) sees it.
     settings.apply_launch_args(&args);
+    // `if (!startFullscreen) { ...; TryPickingDefaultUIScale(currentValue3); }`
+    // (`Main.cs:4577-4585`), with the pick landing on the wanted scale
+    // (`:4746-4750`): a fresh install — or a config carrying
+    // `"ResetDefaultUIScale": true` — replaces the stored `UIScale` with
+    // `displayHeight / 1080f * 1.1f`; the `UIScaleMax` clamp stays in
+    // `Settings::applied_ui_scale` (`:2566-2571`).
+    if !settings.fullscreen {
+        let display_height = settings.display_height as f32;
+        settings.try_picking_default_ui_scale(display_height);
+    }
     let culture = crate::env::lang()
         .map(|name| tr_core::localization::GameCulture::from_name(&name))
         .unwrap_or_else(|| tr_core::localization::GameCulture::from_name(&settings.language));
@@ -1052,7 +1087,11 @@ fn main() -> Result<()> {
     app::log_atlas_diagnostics(&atlas, &lookups);
 
     let event_loop = EventLoop::new()?;
-    event_loop.set_control_flow(ControlFlow::Poll);
+    // The present cadence is the 60 Hz `Main.EndDraw` gate
+    // (`Main.cs:63362-63379`), re-armed every turn by `about_to_wait`
+    // (`App`'s `ApplicationHandler` impl, `app/loop.rs`); the initial flow only
+    // covers the pre-window turns (a13-main-01-1).
+    event_loop.set_control_flow(ControlFlow::Wait);
     // The one `Settings::load()` of the process: the value read for the culture
     // above is the master copy `App` keeps and the menu clones, so every
     // consumer sees the same config (the owner's read-once rule).
@@ -1102,3 +1141,74 @@ fn main() -> Result<()> {
     event_loop.run_app(&mut app)?;
     Ok(())
 }
+
+/// The disk half of `Program.DisplayException` (`Program.cs:263-268`): the crash
+/// text must survive even when the process has no console, so try the vanilla
+/// location (the CWD) first, then the game's own folder (a `Program Files`
+/// install may not be writable, a user copy usually is) and finally the temp
+/// dir, which always is. Failures are reported instead of discarded.
+#[allow(dead_code)]
+fn write_crash_log(msg: &str) {
+    let mut candidates: Vec<PathBuf> = Vec::new();
+    if let Ok(cwd) = std::env::current_dir() {
+        candidates.push(cwd.join("crash.log"));
+    }
+    if let Some(dir) = std::env::current_exe()
+        .ok()
+        .and_then(|p| p.parent().map(|p| p.to_path_buf()))
+    {
+        candidates.push(dir.join("crash.log"));
+    }
+    candidates.push(std::env::temp_dir().join("crash.log"));
+    for path in &candidates {
+        match std::fs::write(path, msg) {
+            Ok(()) => return,
+            Err(e) => eprintln!("crash.log: {}: {e}", path.display()),
+        }
+    }
+    eprintln!(
+        "crash.log: no writable location (tried {} paths)",
+        candidates.len()
+    );
+}
+
+/// `MessageBox.Show(text, "Terraria: Error", MessageBoxButtons.OK,
+/// MessageBoxIcon.Error)` (`Program.cs:273`) via a raw `user32` link — no new
+/// crate. Only the console-less release build needs it; dev builds keep their
+/// console (line 4) and must not block on a modal dialog.
+#[cfg(all(windows, not(feature = "debug")))]
+#[allow(dead_code)]
+fn show_crash_dialog(msg: &str) {
+    #[link(name = "user32")]
+    unsafe extern "system" {
+        fn MessageBoxW(
+            hwnd: *mut core::ffi::c_void,
+            text: *const u16,
+            caption: *const u16,
+            utype: u32,
+        ) -> i32;
+    }
+    fn wide(s: &str) -> Vec<u16> {
+        s.encode_utf16().chain(std::iter::once(0)).collect()
+    }
+    let text = wide(msg);
+    let caption = wide("Terraria: Error");
+    // MB_OK | MB_ICONERROR | MB_SETFOREGROUND — `MessageBoxButtons.OK` +
+    // `MessageBoxIcon.Error` with the dialog raised over the dead window.
+    const MB_OK_ICONERROR_FOREGROUND: u32 = 0x0001_0010;
+    // SAFETY: both pointers are NUL-terminated UTF-16 buffers that outlive the
+    // call, and a null owner is a valid `HWND` for a top-level box.
+    unsafe {
+        MessageBoxW(
+            std::ptr::null_mut(),
+            text.as_ptr(),
+            caption.as_ptr(),
+            MB_OK_ICONERROR_FOREGROUND,
+        );
+    }
+}
+
+/// Non-Windows and `--features debug` builds keep the console message only.
+#[cfg(not(all(windows, not(feature = "debug"))))]
+#[allow(dead_code)]
+fn show_crash_dialog(_msg: &str) {}

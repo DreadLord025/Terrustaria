@@ -1,6 +1,6 @@
 //! W4-d25 (aiStyle-25) — the chest/mimic family, `NPC.AI`'s
 //! `else if (this.aiStyle == 25)` block (`NPC.cs:25538-25630`), ported
-//! 1:1 as a PURE machine for the TWO unported members (code-only mode:
+//! 1:1 as a PURE machine for the TWO members (code-only mode:
 //! no compiler/tests were run on this branch; the witness tests below
 //! are written, not executed).
 //!
@@ -8,19 +8,19 @@
 //!
 //! THREE vanilla members:
 //! * Mimic 85 (`NPCID.cs` `Mimic = 85`, `SetDefaults`
-//!   `NPC.cs:9905-9925`: 24×24, dmg 80, def 30, 500 HP, kb 0.3,
+//!   `NPC.cs:9945-9965`: 24×24, dmg 80, def 30, 500 HP, kb 0.3,
 //!   NPCHit4/NPCDeath6, value 100000, rarity 4; pre-hardmode
 //!   dmg 30 / def 12 / 300 HP / value `Item.buyPrice(0, 2)` = 20000);
-//! * PresentMimic 341 (`NPC.cs:13314-13326`) — ALREADY PORTED and
+//! * PresentMimic 341 (`NPC.cs:13354`) — ALREADY PORTED and
 //!   WIRED: `npc_ai_frost_mob.rs::present_mimic_ai_retarget` (S1-D-3
 //!   W-6, the kind-gated axis arm `25 if kind == PresentMimic`).
 //!   VERIFY-ONLY here: that machine is unchanged by this census;
-//! * IceMimic 629 (`IceMimic = 629`, `NPC.cs:17085-17106`: the Mimic's
+//! * IceMimic 629 (`IceMimic = 629`, `NPC.cs:17129-17150`: the Mimic's
 //!   row + `coldDamage = true`; the same pre-hardmode fold).
-//! The port has no `NpcKind::Mimic`/`IceMimic` yet, so this module
-//! lands UNWIRED (the `npc_ai_style17.rs` pre-wiring precedent): a
-//! pure fn keyed on the vanilla type, reachable and testable before
-//! the kinds land. The wiring step adds the kinds + the axis routing.
+//! WIRED: `NpcKind::Mimic`/`IceMimic` exist and the `npc.rs` axis arm
+//! (`25 if kind == Mimic || IceMimic`) dispatches to `axis_style25`,
+//! which runs this pure fn keyed on the vanilla type then integrates.
+//! The witness tests below pin the machine.
 //!
 //! ## The machine (verbatim, the 85/629 fold)
 //!
@@ -58,19 +58,19 @@
 //!
 //! The arm draws NO `Main.rand` — `NPC.cs:25538-25630` contains no
 //! `Next`/`NextFloat`; neither does `TargetClosest`. The fn takes no
-//! RNG parameter; `the_style25_arm_draws_no_rng` pins a
-//! `UnifiedRandom` state across the idle, wake and hop ticks
-//! (written, not run).
-#![allow(dead_code)] // UNWIRED (W4-d25): the Mimic/IceMimic kinds + the axis routing are the wiring step
+//! RNG parameter; `the_style25_arm_is_deterministic` drives two bodies
+//! from identical state and pins equal outputs across the idle, wake
+//! and hop ticks (written, not run).
 
 use crate::npc::Npc;
-use crate::npc_target::{target_closest, TargetCandidate};
+use crate::npc_target::{target_closest, TargetCandidate, NO_TARGET};
 use tr_core::World;
 
 /// One member's `SetDefaults` row (the census above).
 /// `SoundID.NPCHit4`/`NPCDeath6` = `LegacySoundStyle(3, 4)`/`(4, 6)`.
-/// The pre-hardmode tier (`:9918-9924` / `:17099-17105`) is carried
+/// The pre-hardmode tier (`:9958-9964` / `:17143-17149`) is carried
 /// as the `pre_hardmode` fields (`Item.buyPrice(0, 2)` = 20000, `Item.cs`).
+#[allow(dead_code)] // census only: read by `the_defaults_rows_match_the_census`
 pub struct MimicDefaults {
     pub ty: i32,
     pub width: i32,
@@ -89,7 +89,8 @@ pub struct MimicDefaults {
     pub pre_hardmode: (i32, i32, i32, f32),
 }
 
-/// `NPC.cs:9905-9925` — `else if (this.type == 85)` (Mimic).
+/// `NPC.cs:9945-9965` — `else if (this.type == 85)` (Mimic).
+#[allow(dead_code)] // census only: read by `the_defaults_rows_match_the_census`
 pub const MIMIC: MimicDefaults = MimicDefaults {
     ty: 85,
     width: 24,
@@ -107,7 +108,8 @@ pub const MIMIC: MimicDefaults = MimicDefaults {
     pre_hardmode: (30, 12, 300, 20000.0),
 };
 
-/// `NPC.cs:17085-17106` — `else if (this.type == 629)` (IceMimic).
+/// `NPC.cs:17129-17150` — `else if (this.type == 629)` (IceMimic).
+#[allow(dead_code)] // census only: read by `the_defaults_rows_match_the_census`
 pub const ICE_MIMIC: MimicDefaults = MimicDefaults {
     ty: 629,
     width: 24,
@@ -127,14 +129,17 @@ pub const ICE_MIMIC: MimicDefaults = MimicDefaults {
 
 /// The target slot's candidate — the `npc_ai_style17.rs::target_of`
 /// fallback (an unset/stale slot reads slot 0, the documented
-/// session-player stand-in).
+/// session-player stand-in). Total: an empty/stale candidate slice
+/// yields the `npc_target::NO_TARGET` inactive dummy instead of
+/// indexing (the C# fixed `Main.player` 256-slot read, `NPC.cs:25748`,
+/// can never miss).
 fn target_of<'a>(npc: &Npc, players: &'a [TargetCandidate]) -> &'a TargetCandidate {
     let i = if npc.target >= 0 && (npc.target as usize) < players.len() {
         npc.target as usize
     } else {
         0
     };
-    &players[i]
+    players.get(i).unwrap_or(&NO_TARGET)
 }
 
 /// XNA `Rectangle.Intersects` (`Rectangle.cs`): strict `<` on both
@@ -245,7 +250,6 @@ mod tests {
     //! one C# branch against its citation (`NPC.cs:25538-25630`).
     use super::*;
     use crate::npc::NpcKind;
-    use tr_core::UnifiedRandom;
 
     /// A tall world so the layer pick's three bands are reachable
     /// (UnderworldLayer = 1200 − 200 = 1000; worldSurface = 300).
@@ -269,8 +273,8 @@ mod tests {
         }
     }
 
-    /// A stand-in body with the mimics' shared 24×24 box (the kinds
-    /// are unported; both members share the machine).
+    /// A stand-in body with the mimics' shared 24×24 box (both members
+    /// share the machine; the kind only supplies the `ai_style25` type id).
     fn chest(x: f32, y: f32) -> Npc {
         let mut n = Npc::new(NpcKind::DemonEye, x, y, 1, 0.0);
         n.size_override = Some((24.0, 24.0));
@@ -280,7 +284,7 @@ mod tests {
         n
     }
 
-    /// The `SetDefaults` rows (`NPC.cs:9905-9925` / `:17085-17106`).
+    /// The `SetDefaults` rows (`NPC.cs:9945-9965` / `:17129-17150`).
     #[test]
     fn the_defaults_rows_match_the_census() {
         for (row, ty, cold) in [(MIMIC, 85, false), (ICE_MIMIC, 629, true)] {
@@ -294,7 +298,7 @@ mod tests {
             assert_eq!(row.value, 100000.0);
             assert_eq!(row.rarity, 4);
             assert_eq!(row.cold_damage, cold);
-            // `Item.buyPrice(0, 2)` = 2 gold = 20000 copper (`NPC.cs:9917-9924`).
+            // `Item.buyPrice(0, 2)` = 2 gold = 20000 copper (`NPC.cs:9958-9964`).
             assert_eq!(row.pre_hardmode, (30, 12, 300, 20000.0));
         }
     }
@@ -449,21 +453,34 @@ mod tests {
         assert_eq!(n.vx, -0.5f32 - 0.1);
     }
 
-    /// The RNG census: the arm takes no stream and the C# block has
-    /// no `Next` — a probe stream is untouched across idle/wake/hops.
+    /// The RNG-free census: `NPC.cs:25538-25630` has no `Next`/`NextFloat`
+    /// and the arm threads no stream, so two bodies driven from identical
+    /// state by identical steps must land bit-identical — an oracle that a
+    /// hidden draw (e.g. a new global stream read) would break. (The old
+    /// clone-a-probe-stream assert was tautological: `ai_style25` has no
+    /// RNG parameter, so it could never fail.)
     #[test]
-    fn the_style25_arm_draws_no_rng() {
+    fn the_style25_arm_is_deterministic() {
         let w = air();
-        let mut rng = UnifiedRandom::new(25);
-        let probe = rng.clone();
-        let mut n = chest(1000.0, 1600.0);
         let p = cand(1050.0, 1600.0);
+        let seed = chest(1000.0, 1600.0);
+        let mut a = seed.clone();
+        let mut b = seed;
         for _ in 0..80 {
-            ai_style25(85, &mut n, &w, &[p], 0);
-            if n.vy < 0.0 {
-                n.vy = 0.0; // keep it grounded for the hop cycle
+            ai_style25(85, &mut a, &w, &[p], 0);
+            ai_style25(85, &mut b, &w, &[p], 0);
+            if a.vy < 0.0 {
+                a.vy = 0.0; // keep it grounded for the hop cycle
+            }
+            if b.vy < 0.0 {
+                b.vy = 0.0;
             }
         }
-        assert_eq!(rng, probe, "the arm never touches the stream");
+        assert_eq!((a.x, a.y, a.vx, a.vy), (b.x, b.y, b.vx, b.vy));
+        assert_eq!(
+            (a.facing, a.sprite_dir, a.net_update),
+            (b.facing, b.sprite_dir, b.net_update)
+        );
+        assert_eq!(a.ai, b.ai, "identical state must stay identical (no RNG draw)");
     }
 }

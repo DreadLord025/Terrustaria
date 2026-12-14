@@ -60,7 +60,10 @@ pub fn draw_top_strip(
     r.push_ui_sprite([range_panel[0], range_panel[1]], [range_panel[2], range_panel[3]], r.white_uv(), dark);
     let range = ui.range_text(scr);
     let rw = text::hud_text_width(r, lookups, &range, 0.8);
-    let rh = text::line_height(lookups) * 0.8;
+    // The `UIText` box height, not the font's line spacing: `InternalSetText`
+    // pins `_textSize.Y = 16f * _textScale` for the small font (`UIText.cs:187`)
+    // and `DrawSelf` centres by it (`:155`).
+    let rh = 16.0 * 0.8;
     text::hud_text(
         r,
         lookups,
@@ -78,7 +81,8 @@ pub fn draw_top_strip(
     let (sort_btn, filter_btn) = screen::sort_filter_buttons_rects(scr);
     image_button(r, lookups, sort_btn, lookups.ui_bestiary_sort_button, lookups.ui_bestiary_wide_border, in_rect(mouse, sort_btn));
     image_button(r, lookups, filter_btn, lookups.ui_bestiary_filter_button, lookups.ui_bestiary_wide_border, in_rect(mouse, filter_btn));
-    let lh = text::line_height(lookups) * 0.8;
+    // Same `UIText` 16 px box (`UIText.cs:187`), scale 0.8.
+    let lh = 16.0 * 0.8;
     let sort_label = ui.sorter.display_name();
     let p = screen::button_label_pos(sort_btn, lh);
     text::hud_text(r, lookups, p[0], p[1], 0.8, [1.0; 4], &sort_label);
@@ -113,7 +117,19 @@ fn draw_search_bar(
     // box's 12 px left padding + the 4 px vertical pin (the crafting bar's
     // `search_text_pos` form, `UITextPanel.cs:92-109`).
     let tc = color::tint(ui.search.bar.text_color());
-    text::hud_text(r, lookups, box_rect[0] + 12.0, box_rect[1] + 4.0, 0.8, tc, &ui.search.bar.display_text);
+    // `SetContents` always ends with `TrimDisplayIfOverElementDimensions(0)`
+    // (`UISearchBar.cs:83`, body `:91-114`): the DISPLAYED string is clipped to
+    // the field's `box.width - 24` (the 12 px panel padding on both sides, see
+    // `trim_search_display`), while `actualContents` keeps the untrimmed query
+    // the filter reads (`:86` passes the raw `contents` on).
+    let shown = super::crafting::trim_search_display(
+        &ui.search.bar.display_text,
+        (box_rect[2] - 24.0).max(0.0),
+        r,
+        lookups,
+        0.8,
+    );
+    text::hud_text(r, lookups, box_rect[0] + 12.0, box_rect[1] + 4.0, 0.8, tc, &shown);
     // The cancel button: never SetVisibility — 0.4 at rest, White hovered.
     let cancel_tint = if in_rect(mouse, cancel) {
         [1.0; 4]
@@ -225,7 +241,8 @@ fn draw_sorting_grid(
         // default), VAlign 0.5, Width (-10, 1) — centred in the button.
         let label = crate::lang::text(bf::step_display_name_key(screen::step_of(step)));
         let lw = text::hud_text_width(r, lookups, &label, 0.8);
-        let lh = text::line_height(lookups) * 0.8;
+        // The title `UIText`'s 16 px box (`UIText.cs:187`), scale 0.8.
+        let lh = 16.0 * 0.8;
         text::hud_text(
             r,
             lookups,

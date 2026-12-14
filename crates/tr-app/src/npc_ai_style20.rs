@@ -8,8 +8,10 @@
 //! ONE vanilla member: SpikeBall 70 (`NPCID.cs` `SpikeBall = 70`,
 //! `SetDefaults` `NPC.cs:9680-9696`: npcSlots 0.3, 34×34, dmg 32,
 //! def 100, 100 HP, kb 0, NPCHit1/NPCDeath1, noGravity + noTileCollide
-//! + dontTakeDamage, scale 1.5). The port has no `NpcKind::SpikeBall`
-//! yet — the module lands UNWIRED (the `npc_ai_style17.rs` precedent).
+//! + dontTakeDamage, scale 1.5). The kind IS wired: `NpcKind::SpikeBall`
+//! (`npc.rs`) takes its rows from `npc/data.rs` and the `axis_style20`
+//! adapter (`npc.rs`) calls this module — only the `SPIKE_BALL` const
+//! below is dead (it duplicates the `npc/data.rs` row).
 //!
 //! ## The machine — the chain-ball launch + bounce
 //!
@@ -51,7 +53,7 @@
 //! BEFORE the launch write. Every later tick draws NOTHING.
 //! `TargetClosest` (`NPC.cs:77652-77781`) draws nothing. The witnesses
 //! mirror the roll on a cloned stream and pin the draw-free bounce.
-#![allow(dead_code)] // UNWIRED (W4-d24): the SpikeBall kind + the axis claim are the wiring step
+#![allow(dead_code)] // `SPIKE_BALL` is test-only; the live row lives in `npc/data.rs`
 
 use crate::npc::Npc;
 use crate::npc_target::{target_closest, TargetCandidate};
@@ -202,11 +204,10 @@ mod tests {
         }
     }
 
-    /// A stand-in body with the SpikeBall's 34×34 box (the kind is
-    /// unported; the machine is the family's only member).
+    /// A stand-in body with the wired SpikeBall 51×51 box (the 34×34
+    /// `SetDefaults` row scaled by 1.5, `npc/data.rs`).
     fn ball(x: f32, y: f32) -> Npc {
-        let mut n = Npc::new(NpcKind::DemonEye, x, y, 1, 0.0);
-        n.size_override = Some((34.0, 34.0));
+        let mut n = Npc::new(NpcKind::SpikeBall, x, y, 1, 0.0);
         n.hp = 100;
         n.max_hp = 100;
         n
@@ -227,7 +228,7 @@ mod tests {
     }
 
     /// `:24539-24567` — the init: the pick's facing INVERTS, the body
-    /// drops 25 (34/2 + 8), the anchor latches at the post-drop centre,
+    /// drops 33 (51/2 + 8), the anchor latches at the post-drop centre,
     /// the ONE Next(15) roll sets ai[3] and the launch vy.
     #[test]
     fn the_init_flips_drops_and_rolls_once() {
@@ -241,9 +242,9 @@ mod tests {
         ai_style20(&mut n, &w, &[p], 7, &mut rng);
         assert_eq!(n.facing, -1, "the pick's +1 inverted");
         assert_eq!(n.direction_y, -1, "the pick's +1 inverted");
-        assert_eq!(n.y, 1025.0, "the 17 + 8 drop");
-        assert_eq!(n.ai[1], 1017.0, "the post-drop centre X");
-        assert_eq!(n.ai[2], 1042.0, "the post-drop centre Y");
+        assert_eq!(n.y, 1033.0, "the 25 + 8 drop");
+        assert_eq!(n.ai[1], 1025.0, "the post-drop centre X");
+        assert_eq!(n.ai[2], 1058.0, "the post-drop centre Y");
         let speed = 1.0 + roll as f32 * 0.1;
         assert_eq!(n.ai[3], speed);
         assert_eq!(n.vy, -6.0 * speed, "the away-launch");

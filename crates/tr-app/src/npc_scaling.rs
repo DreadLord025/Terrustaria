@@ -1,7 +1,7 @@
 //! Expert/Master mode stat scaling — `NPC.ScaleStats` and its whole
-//! family (`NPC.cs:18146-18739`), the difficulty curves
-//! (`DataStructures/GameDifficultyData.cs:35-92`) and the invasion-group
-//! table (`NPC.cs:78297-78412`). W4-e25, code-only mode.
+//! family (`NPC.cs:18190-18786`), the difficulty curves
+//! (`DataStructures/GameDifficultyData.cs:35-79`) and the invasion-group
+//! table (`NPC.cs:79277-79366`). W4-e25, code-only mode.
 //!
 //! Census: `docs/research/64-expert-master-scaling-census.md`. The port
 //! had NO `ScaleStats` port (the i11 deviation note, ANALYSIS "The
@@ -33,7 +33,7 @@ pub const EXPERT: f32 = 2.0;
 pub const MASTER: f32 = 3.0;
 pub const LEGENDARY: f32 = 4.0;
 
-/// `NPC.CommonMasterBossLifeReduction` (`NPC.cs:6587`, `:95269`) — 0.85.
+/// `NPC.CommonMasterBossLifeReduction` (`NPC.cs:6601`) — 0.85.
 pub const COMMON_MASTER_BOSS_LIFE_REDUCTION: f64 = 0.85;
 
 /// The NPC scalars `ScaleStats` reads/writes — the C# fields of the same
@@ -57,12 +57,12 @@ pub struct ScalingStats {
     pub boss: bool,
     pub friendly: bool,
     pub town_npc: bool,
-    /// `NPC.difficulty` — written by `ScaleStats` itself (`:18150`).
+    /// `NPC.difficulty` — written by `ScaleStats` itself (`:18194`).
     pub difficulty: f32,
     pub def_damage: i32,
     pub def_defense: i32,
     pub def_life_max: i32,
-    /// `NPC.statsAreScaledForThisManyPlayers` (`:18562`).
+    /// `NPC.statsAreScaledForThisManyPlayers` (`:18609`).
     pub stats_scaled_for_players: i32,
 }
 
@@ -83,7 +83,7 @@ pub struct ScalingEnv<'a> {
 // The ID sets (`ID/NPCID.cs`)
 // ---------------------------------------------------------------------
 
-/// `NPCID.Sets.NeedsExpertScaling` (`NPCID.cs:10447`).
+/// `NPCID.Sets.NeedsExpertScaling` (`NPCID.cs:4803`).
 pub fn needs_expert_scaling(t: i32) -> bool {
     matches!(
         t,
@@ -91,7 +91,7 @@ pub fn needs_expert_scaling(t: i32) -> bool {
     )
 }
 
-/// `NPCID.Sets.DontDoHardmodeScaling` (`NPCID.cs:10116`).
+/// `NPCID.Sets.DontDoHardmodeScaling` (`NPCID.cs:4442`).
 pub fn dont_do_hardmode_scaling(t: i32) -> bool {
     matches!(
         t,
@@ -100,12 +100,12 @@ pub fn dont_do_hardmode_scaling(t: i32) -> bool {
     )
 }
 
-/// `NPCID.Sets.ProjectileNPC` (`NPCID.cs:10448`).
+/// `NPCID.Sets.ProjectileNPC` (`NPCID.cs:4805`).
 pub fn projectile_npc(t: i32) -> bool {
     matches!(t, 25 | 30 | 665 | 33 | 112 | 666 | 261 | 265 | 371 | 516 | 519)
 }
 
-/// `NPCID.Sets.BelongsToInvasionOldOnesArmy` (`NPCID.cs:10432`).
+/// `NPCID.Sets.BelongsToInvasionOldOnesArmy` (`NPCID.cs:4773`).
 pub fn belongs_to_invasion_old_ones_army(t: i32) -> bool {
     matches!(
         t,
@@ -141,17 +141,17 @@ pub fn belongs_to_invasion_old_ones_army(t: i32) -> bool {
     )
 }
 
-/// `NPC.GetNPCInvasionGroup` (`NPC.cs:78297-78412`) — goblin 1, frost 2,
+/// `NPC.GetNPCInvasionGroup` (`NPC.cs:79277-79366`) — goblin 1, frost 2,
 /// pirate 3, martian 4, frost-moon −1, pumpkin-moon −2, OOA −3, else 0.
 pub fn get_npc_invasion_group(npc_id: i32) -> i32 {
     match npc_id {
         26 | 27 | 28 | 29 | 111 | 471 | 472 => 1,
         143 | 144 | 145 => 2,
         212 | 213 | 214 | 215 | 216 | 252 | 491 | 492 | 662 => 3,
-        381 | 382 | 383 | 385 | 386 | 387 | 388 | 389 | 390 | 391 | 394 | 395 | 520 => 4,
+        381..=395 | 520 => 4,
         338..=352 => -1,
         305..=315 | 325 | 326 | 327 | 329 | 330 => -2,
-        547 | 548 | 549 | 551..=578 => -3,
+        548 | 549 | 551..=578 => -3,
         _ => 0,
     }
 }
@@ -182,20 +182,20 @@ pub fn linear_curve_sample(keys: &[(f32, f32)], value: f32) -> f32 {
     (value - key.0) * num2 / num + key.1
 }
 
-/// `GameDifficultyData.EnemyMaxLifeMultiplier` (`GameDifficultyData.cs:83`):
+/// `GameDifficultyData.EnemyMaxLifeMultiplier` (`GameDifficultyData.cs:63`):
 /// Journey 0.5→0.5, Legendary 4→4 (a single span — Classic 1, Expert 2,
 /// Master 3).
 pub const ENEMY_MAX_LIFE_KEYS: [(f32, f32); 2] = [(0.5, 0.5), (4.0, 4.0)];
 
-/// `GameDifficultyData.EnemyDamageMultiplier` (`:84`).
+/// `GameDifficultyData.EnemyDamageMultiplier` (`:65`).
 pub const ENEMY_DAMAGE_KEYS: [(f32, f32); 3] = [(0.5, 0.5), (3.0, 3.0), (4.0, 5.3333335)];
 
-/// `GameDifficultyData.KnockbackToEnemiesMultiplier` (`:86`) — the i11
+/// `GameDifficultyData.KnockbackToEnemiesMultiplier` (`:69`) — the i11
 /// deviation's curve: Expert samples to 0.8999999761581421 in f32, NOT
 /// an exact 0.9.
 pub const KNOCKBACK_KEYS: [(f32, f32); 2] = [(1.0, 1.0), (3.0, 0.8)];
 
-/// `GameDifficultyData.EnemyMoneyDropMultiplier` (`:87`) — the expert
+/// `GameDifficultyData.EnemyMoneyDropMultiplier` (`:71`) — the expert
 /// money "drop bonus": Expert 2.5, Master 2.5, Legendary 3.5.
 pub const ENEMY_MONEY_KEYS: [(f32, f32); 4] =
     [(1.0, 1.0), (2.0, 2.5), (3.0, 2.5), (4.0, 3.5)];
@@ -246,12 +246,12 @@ pub fn lerp_f64(value1: f64, value2: f64, amount: f64) -> f64 {
     value1 + (value2 - value1) * amount
 }
 
-/// `NPC.GetKnockbackMultiplier_ScaledByDifficulty` (`NPC.cs:7031-7034`).
+/// `NPC.GetKnockbackMultiplier_ScaledByDifficulty` (`NPC.cs:7065-7068`).
 pub fn knockback_scaled(normal: f32, difficulty: f32) -> f32 {
     normal * linear_curve_sample(&KNOCKBACK_KEYS, difficulty)
 }
 
-/// `NPC.GetAttackDamage_ScaledByDifficulty` (`NPC.cs:7036-7039`) — the
+/// `NPC.GetAttackDamage_ScaledByDifficulty` (`NPC.cs:7070-7073`) - the
 /// `(int)` truncation of the scaled product.
 pub fn attack_damage_scaled(normal_damage: f32, difficulty: f32) -> i32 {
     (normal_damage * linear_curve_sample(&ENEMY_DAMAGE_KEYS, difficulty)) as i32
@@ -261,7 +261,7 @@ pub fn attack_damage_scaled(normal_damage: f32, difficulty: f32) -> i32 {
 // The player-count factors
 // ---------------------------------------------------------------------
 
-/// `NPC.GetStatScalingFactors` (`NPC.cs:18722-18739`) — `(balance,
+/// `NPC.GetStatScalingFactors` (`NPC.cs:18769-18786`) — `(balance,
 /// boost)`, all f32: per extra player `balance += boost; boost += (1f -
 /// boost) / 3f`; the >8 soft cap `(balance*2+8)/3`, the 1000 hard cap.
 pub fn get_stat_scaling_factors(num_players: i32) -> (f32, f32) {
@@ -282,7 +282,7 @@ pub fn get_stat_scaling_factors(num_players: i32) -> (f32, f32) {
     (balance, boost)
 }
 
-/// `NPC.GetActivePlayerCount` (`NPC.cs:18493-18508`) — `netMode == 0 →
+/// `NPC.GetActivePlayerCount` (`NPC.cs:18540-18555`) — `netMode == 0 →
 /// 1`; else the 255-slot `active && !ghost` scan (the caller supplies
 /// the slots' `(active, ghost)` flags).
 pub fn get_active_player_count(net_mode: i32, players: &[(bool, bool)]) -> i32 {
@@ -298,12 +298,12 @@ pub fn get_active_player_count(net_mode: i32, players: &[(bool, bool)]) -> i32 {
     num
 }
 
-/// `NPC.GetBalance` (`NPC.cs:18477-18481`) — the live balance.
+/// `NPC.GetBalance` (`NPC.cs:18524-18528`) — the live balance.
 pub fn get_balance(net_mode: i32, players: &[(bool, bool)]) -> f32 {
     get_stat_scaling_factors(get_active_player_count(net_mode, players)).0
 }
 
-/// `NPC.GetMyBalance` (`NPC.cs:18483-18491`) — the spawn-time balance;
+/// `NPC.GetMyBalance` (`NPC.cs:18530-18538`) — the spawn-time balance;
 /// `statsAreScaledForThisManyPlayers <= 1 → 1f`.
 pub fn get_my_balance(stats: &ScalingStats) -> f32 {
     if stats.stats_scaled_for_players <= 1 {
@@ -313,17 +313,17 @@ pub fn get_my_balance(stats: &ScalingStats) -> f32 {
 }
 
 // ---------------------------------------------------------------------
-// ScaleStats_ForExpertHardmode (NPC.cs:18510-18558)
+// ScaleStats_ForExpertHardmode (NPC.cs:18557-18605)
 // ---------------------------------------------------------------------
 
 /// The expert-hardmode bump for weak pre-hardmode enemies. The INT
-/// `num2 / num` division is the C# quirk (`:18549`): num 41 gives
+/// `num2 / num` division is the C# quirk (`:18596`): num 41 gives
 /// num3 = 1, not 1.95.
 pub fn scale_stats_for_expert_hardmode(s: &mut ScalingStats, env: &ScalingEnv) {
     let flag = s.npc_type >= 0 && projectile_npc(s.npc_type);
     let mut flag2 = !dont_do_hardmode_scaling(s.npc_type);
     if env.get_good_world {
-        // `:18516-18527` — the twin pairs skip the bump while the
+        // `:18561-18575` - the twin pairs skip the bump while the
         // partner is up.
         if (s.npc_type == 24 || s.npc_type == 25) && (env.any_npcs)(113) {
             flag2 = false;
@@ -350,7 +350,7 @@ pub fn scale_stats_for_expert_hardmode(s: &mut ScalingStats, env: &ScalingEnv) {
         num2 += 20;
     }
     if num < num2 {
-        let num3 = num2 / num; // INT division (`:18549`)
+        let num3 = num2 / num; // INT division (`:18596`)
         s.damage = (s.damage as f32 * num3 as f32 * 0.9) as i32;
         if !flag {
             s.defense = (s.defense as f32 * num3 as f32) as i32;
@@ -361,10 +361,10 @@ pub fn scale_stats_for_expert_hardmode(s: &mut ScalingStats, env: &ScalingEnv) {
 }
 
 // ---------------------------------------------------------------------
-// ScaleStats_ByDifficulty (NPC.cs:18171-18181) + the Tweaks table
+// ScaleStats_ByDifficulty (NPC.cs:18215-18225) + the Tweaks table
 // ---------------------------------------------------------------------
 
-/// `NPC.ScaleStats_ByDifficulty` (`NPC.cs:18171-18181`).
+/// `NPC.ScaleStats_ByDifficulty` (`NPC.cs:18215-18225`).
 pub fn scale_stats_by_difficulty(s: &mut ScalingStats, env: &ScalingEnv) {
     if s.npc_type < 0 || !projectile_npc(s.npc_type) {
         s.life_max =
@@ -377,7 +377,7 @@ pub fn scale_stats_by_difficulty(s: &mut ScalingStats, env: &ScalingEnv) {
     scale_stats_by_difficulty_tweaks(s, env);
 }
 
-/// `NPC.ScaleStats_ByDifficulty_Tweaks` (`NPC.cs:18183-18475`) — the
+/// `NPC.ScaleStats_ByDifficulty_Tweaks` (`NPC.cs:18227-18522`) - the
 /// per-type boss table. `num` = the Classic→Expert damage remap target,
 /// `num2` = the Classic→Expert life target, `num3` = the Expert→Master
 /// life target (f64 table constants, f32 remap products — the C# mix).
@@ -386,7 +386,7 @@ pub fn scale_stats_by_difficulty_tweaks(s: &mut ScalingStats, env: &ScalingEnv) 
     let mut num2 = 1.0f64;
     let mut num3 = 1.0f64;
     if env.get_good_world {
-        // `:18188-18217` — the getGoodWorld twin arms.
+        // `:18232-18261` — the getGoodWorld twin arms.
         if s.npc_type == 6 && (env.any_npcs)(13) {
             num3 *= COMMON_MASTER_BOSS_LIFE_REDUCTION;
             num2 *= 1.5;
@@ -411,7 +411,7 @@ pub fn scale_stats_by_difficulty_tweaks(s: &mut ScalingStats, env: &ScalingEnv) 
     }
     let t = s.npc_type;
     if t == 210 || t == 211 {
-        // `:18218-18223` — the bees; the 0.6000000000000001 literal kept.
+        // `:18262-18266` — the bees; the 0.6000000000000001 literal kept.
         num2 = 0.6000000000000001;
         num = 0.6;
         s.defense =
@@ -570,7 +570,7 @@ pub fn scale_stats_by_difficulty_tweaks(s: &mut ScalingStats, env: &ScalingEnv) 
     }
     let invasion_group = get_npc_invasion_group(t);
     if invasion_group == -2 || invasion_group == -1 {
-        // `:18450-18470` — the moon bosses get the deeper cut.
+        // `:18495-18514` — the moon bosses get the deeper cut.
         match t {
             315 | 325 | 327 | 344 | 345 | 346 => {
                 num2 = 0.65;
@@ -583,7 +583,7 @@ pub fn scale_stats_by_difficulty_tweaks(s: &mut ScalingStats, env: &ScalingEnv) 
             }
         }
     }
-    // `:18471-18474` — the f32 remap products, the banker's rounds.
+    // `:18515-18521` — the f32 remap products, the banker's rounds.
     let num4 = 1.0f32
         * remap_f32(s.difficulty, CLASSIC, EXPERT, 1.0, num2 as f32)
         * remap_f32(s.difficulty, EXPERT, MASTER, 1.0, num3 as f32);
@@ -593,7 +593,7 @@ pub fn scale_stats_by_difficulty_tweaks(s: &mut ScalingStats, env: &ScalingEnv) 
 }
 
 // ---------------------------------------------------------------------
-// ScaleStats_ByPlayerCount (NPC.cs:18560-18720)
+// ScaleStats_ByPlayerCount (NPC.cs:18607-18767)
 // ---------------------------------------------------------------------
 
 /// The multiplayer boss-HP scaling. The if/else structure is the C#'s
@@ -612,7 +612,7 @@ pub fn scale_stats_by_player_count(s: &mut ScalingStats, num_players: i32) {
     }
     if t == 266 || t == 267 {
         num *= balance as f64;
-        // `:18576-18584` — the kb loop: ×0.8 per 0.34 balance step,
+        // `:18623-18631` - the kb loop: ×0.8 per 0.34 balance step,
         // floored to 0 below 0.1 (the i11 deviation's second half).
         let mut num2 = 1.0f32;
         while num2 < balance {
@@ -692,7 +692,7 @@ pub fn scale_stats_by_player_count(s: &mut ScalingStats, num_players: i32) {
     if t == 370 {
         num *= balance as f64;
     }
-    // `:18686` — 522 is EXCLUDED here (unlike the Tweaks arm).
+    // `:18733` — 522 is EXCLUDED here (unlike the Tweaks arm).
     if t == 439 || t == 440 || (454..=459).contains(&t) || t == 523 {
         num *= balance as f64;
     }
@@ -702,12 +702,12 @@ pub fn scale_stats_by_player_count(s: &mut ScalingStats, num_players: i32) {
     if t == 551 {
         num *= balance as f64;
     } else if belongs_to_invasion_old_ones_army(t) {
-        // `:18700` — the f32 6/7 literal widened to double.
+        // `:18747` — the f32 6/7 literal widened to double.
         num *= lerp_f64(1.0, balance as f64, 0.8571428656578064);
     }
     let invasion_group = get_npc_invasion_group(t);
     if invasion_group == -2 || invasion_group == -1 {
-        // `:18702-18718` — the invasion mobs scale linearly; the six
+        // `:18749-18765` — the invasion mobs scale linearly; the six
         // moon-boss ids skip.
         match t {
             315 | 325 | 327 | 344 | 345 | 346 => {}
@@ -716,12 +716,12 @@ pub fn scale_stats_by_player_count(s: &mut ScalingStats, num_players: i32) {
             }
         }
     }
-    // `:18719` — the f64 product, banker's round.
+    // `:18766` — the f64 product, banker's round.
     s.life_max = tr_core::damage::round_bankers(s.life_max as f64 * num) as i32;
 }
 
 // ---------------------------------------------------------------------
-// ScaleStats (NPC.cs:18146-18169) — the entry
+// ScaleStats (NPC.cs:18190-18213) - the entry
 // ---------------------------------------------------------------------
 
 /// `NPC.ScaleStats(activePlayersCount, strengthOverride)` — the whole
@@ -804,7 +804,7 @@ mod w4_e25_scaling_tests {
 
     #[test]
     fn w4_e25_the_stat_scaling_factors_ladder() {
-        // NPC.cs:18722-18739 — the f32 ladder, exact bits.
+        // NPC.cs:18769-18786 - the f32 ladder, exact bits.
         assert_eq!(get_stat_scaling_factors(1), (1.0, 0.35));
         let (b2, bo2) = get_stat_scaling_factors(2);
         assert_eq!(b2, 1.350000023841858f32);
@@ -819,7 +819,7 @@ mod w4_e25_scaling_tests {
 
     #[test]
     fn w4_e25_the_difficulty_curves_sample_the_c_sharp_keys() {
-        // GameDifficultyData.cs:83-87 — Expert 2 / Master 3.
+        // GameDifficultyData.cs:63-71 - Expert 2 / Master 3.
         assert_eq!(linear_curve_sample(&ENEMY_MAX_LIFE_KEYS, EXPERT), 2.0);
         assert_eq!(linear_curve_sample(&ENEMY_MAX_LIFE_KEYS, MASTER), 3.0);
         assert_eq!(linear_curve_sample(&ENEMY_MONEY_KEYS, EXPERT), 2.5);
@@ -842,7 +842,7 @@ mod w4_e25_scaling_tests {
 
     #[test]
     fn w4_e25_the_attack_damage_scale_truncates() {
-        // NPC.cs:7036-7039 — (int) truncation, not a round.
+        // NPC.cs:7070-7073 — (int) truncation, not a round.
         assert_eq!(attack_damage_scaled(7.0, EXPERT), 14);
         assert_eq!(attack_damage_scaled(7.0, MASTER), 21);
         // 5 * 5.3333335 = 26.666667 → 26 (legendary).
@@ -852,7 +852,7 @@ mod w4_e25_scaling_tests {
 
     #[test]
     fn w4_e25_the_expert_hardmode_bump_uses_int_division() {
-        // NPC.cs:18537-18557 — num = damage + defense + lifeMax/4.
+        // NPC.cs:18584-18601 — num = damage + defense + lifeMax/4.
         let mut s = stats(1, 100, 10);
         s.defense = 20; // num = 10 + 20 + 25 = 55 < 80 → num3 = 80/55 = 1
         s.value = 500.0;
@@ -899,7 +899,7 @@ mod w4_e25_scaling_tests {
 
     #[test]
     fn w4_e25_the_tweaks_bankers_round_the_boss_life() {
-        // NPC.cs:18471-18474 — EoC (4): num2 0.65, num3 0.85.
+        // NPC.cs:18273-18276 — EoC (4): num2 0.65, num3 0.85.
         let mut s = stats(4, 1000, 100);
         s.difficulty = MASTER;
         scale_stats_by_difficulty_tweaks(&mut s, &env(MASTER));
@@ -935,7 +935,7 @@ mod w4_e25_scaling_tests {
 
     #[test]
     fn w4_e25_the_player_count_scale_rounds_f64_bankers() {
-        // NPC.cs:18719 — the f64 product, banker's round.
+        // NPC.cs:18766 — the f64 product, banker's round.
         let mut s = stats(4, 2800, 15);
         scale_stats_by_player_count(&mut s, 2);
         assert_eq!(s.life_max, 3780, "2800 * 1.3500000238 = 3780.00007");
@@ -978,7 +978,7 @@ mod w4_e25_scaling_tests {
 
     #[test]
     fn w4_e25_the_brain_creeper_kb_loop_and_the_hungry_arms() {
-        // NPC.cs:18576-18584 — the i11 deviation's kb loop: ×0.8 per
+        // NPC.cs:18623-18631 — the i11 deviation's kb loop: ×0.8 per
         // 0.34 balance step, floored to 0 below 0.1.
         let mut s = stats(267, 100, 10);
         s.knockback_resist = 0.8;
@@ -1054,7 +1054,7 @@ mod w4_e25_scaling_tests {
 
     #[test]
     fn w4_e25_the_gate_and_the_life_floor() {
-        // NPC.cs:18148 — friendly/townNPC/zero-damage/lifeMax<=5 skip
+        // NPC.cs:18192 — friendly/townNPC/zero-damage/lifeMax<=5 skip
         // unless NeedsExpertScaling carries the type.
         let mut s = stats(1, 25, 7);
         s.friendly = true;
@@ -1113,19 +1113,28 @@ mod w4_e25_scaling_tests {
 
     #[test]
     fn w4_e25_the_invasion_group_table() {
-        // NPC.cs:78297-78412.
+        // NPC.cs:79277-79366.
         assert_eq!(get_npc_invasion_group(26), 1);
         assert_eq!(get_npc_invasion_group(472), 1);
         assert_eq!(get_npc_invasion_group(143), 2);
         assert_eq!(get_npc_invasion_group(216), 3);
         assert_eq!(get_npc_invasion_group(662), 3);
         assert_eq!(get_npc_invasion_group(390), 4);
+        assert_eq!(get_npc_invasion_group(384), 4);
+        assert_eq!(get_npc_invasion_group(392), 4);
+        assert_eq!(get_npc_invasion_group(393), 4);
+        assert_eq!(get_npc_invasion_group(395), 4);
+        assert_eq!(get_npc_invasion_group(520), 4);
+        assert_eq!(get_npc_invasion_group(380), 0);
+        assert_eq!(get_npc_invasion_group(396), 0);
         assert_eq!(get_npc_invasion_group(338), -1);
         assert_eq!(get_npc_invasion_group(352), -1);
         assert_eq!(get_npc_invasion_group(305), -2);
         assert_eq!(get_npc_invasion_group(330), -2);
         assert_eq!(get_npc_invasion_group(551), -3);
         assert_eq!(get_npc_invasion_group(578), -3);
+        // 547 is DD2AttackerTest — NOT in BelongsToInvasionOldOnesArmy.
+        assert_eq!(get_npc_invasion_group(547), 0);
         assert_eq!(get_npc_invasion_group(1), 0);
         // The ID sets.
         assert!(needs_expert_scaling(261));

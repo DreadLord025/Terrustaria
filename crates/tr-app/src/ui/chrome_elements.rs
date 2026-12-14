@@ -4,6 +4,17 @@
 //! (`UIHeader.cs`). The draw halves are landed (`panel.rs::draw_horizontal_separator`,
 //! `world_load.rs::draw_header`); this module carries the constructor's texture
 //! pick + size, the hit-test override, and the header's `Text` setter sizing.
+//!
+//! **Witness-only** (audit `a12-s05-3`): no production call site uses any of the
+//! five items below — only this module's `#[cfg(test)]` tests do. The live paths
+//! own their own copies: `panel.rs::draw_horizontal_separator` +
+//! `panel.rs::separator_srcs` size and draw the sheet, and
+//! `world_load.rs:455-463` measures `header_w` inline instead of via
+//! `HeaderText::set_text`. Keep as the 1:1 C# record; `anchors.txt` rows
+//! 1237/1706 and 1251/2539 key on this file's markers, so a deletion has to
+//! re-point those rows in the same change.
+
+#![allow(dead_code)] // the witness structs/fns are reachable only from the tests below
 
 /// `UIHorizontalSeparator`'s constructor (`UIHorizontalSeparator.cs:16-29`):
 /// `highlightSideUp` picks `Separator1` (true, the default) or `Separator2`

@@ -294,6 +294,14 @@ pub struct LegacyLighting {
     /// re-armed on world load `WorldGen.cs:6947`) — the export gate's
     /// countdown (`ProcessArea`, `:345-348`).
     map_delay: i32,
+    /// `CaptureManager.Instance.IsCapturing` as the two `_tempLights` clear
+    /// gates see it (`Rebuild` `:223`, `PreRenderPhase` `:827`). The frame
+    /// driver mirrors it through [`Self::set_capturing`] before
+    /// `process_area`; while a camera-mode capture runs `Main.DoUpdate`
+    /// returns early (`Main.cs:17161-17165`), so no new `AddLight` calls
+    /// arrive and the retained dictionary is the only dynamic-light source —
+    /// both clears must be skipped.
+    capturing: bool,
 }
 
 impl LegacyLighting {
@@ -334,6 +342,7 @@ impl LegacyLighting {
             swipe_rng: FastRandom::new(0),
             scanner_rng: None,
             map_delay: 2,
+            capturing: false,
         }
     }
 
@@ -356,6 +365,15 @@ impl LegacyLighting {
 
     pub fn mode(&self) -> u8 {
         self.mode
+    }
+
+    /// Mirrors `CaptureManager.Instance.IsCapturing` into the engine: the two
+    /// `_tempLights` clear gates (`Rebuild` `:223-226`,
+    /// `PreRenderPhase` `:827-830`) skip while a camera-mode capture runs.
+    /// The frame driver feeds it every frame before `process_area`, beside its
+    /// `game_paused` input (`crates/tr-app/src/app/frame/draw.rs`).
+    pub fn set_capturing(&mut self, capturing: bool) {
+        self.capturing = capturing;
     }
 
     /// `ILightingEngine.GetColor` (`LegacyLighting.cs:211-219`): the presented
@@ -558,7 +576,12 @@ impl LegacyLighting {
         self.states = vec![State::default(); (num * num2) as usize];
         self.sw = num;
         self.sh = num2;
-        self.temp_lights.clear();
+        // `:223-226`: `Rebuild` re-creates the dictionary only when no
+        // capture is running — a capture keeps the retained `AddLight`
+        // entries alive across the resize.
+        if !self.capturing {
+            self.temp_lights.clear();
+        }
     }
 
     /// `UpdateLightToSkyColor` (`:435-471`): when the sky colour changed, the
@@ -977,8 +1000,9 @@ impl LegacyLighting {
                 max_y = max_y.max(ly + 1);
             }
         }
-        // `:826-829`: the dictionary survives a paused frame.
-        if !inputs.game_paused {
+        // `:826-830`: the dictionary survives a paused frame AND a camera-mode
+        // capture (`!Main.gamePaused && !CaptureManager.Instance.IsCapturing`).
+        if !inputs.game_paused && !self.capturing {
             self.temp_lights.clear();
         }
         // `:836-846`: the areas, the camera anchor, the count reset.
@@ -2112,6 +2136,35 @@ mod tests {
             engine.add_light(40 + k % 50, 40 + k / 50, [0.1; 3]);
         }
         assert!(engine.temp_lights.len() <= MAX_TEMP_LIGHTS);
+    }
+
+    /// `:826-830` — the `_tempLights` clear runs only when
+    /// `!Main.gamePaused && !CaptureManager.Instance.IsCapturing`: a capture
+    /// keeps the retained `AddLight` dictionary across its `PreRenderPhase`.
+    /// (The production feed is `engine.set_capturing(self.capture.is_capturing())`
+    /// in `draw.rs`.)
+    #[test]
+    fn a_capture_retains_the_addlight_dictionary() {
+        let w = torch_world();
+        let mut engine = LegacyLighting::new(LightMode::Retro);
+        let inputs = LegacyInputs::default();
+        engine.set_capturing(true);
+        engine.add_light(48, 48, [0.5; 3]);
+        run_cycle(&mut engine, &w, &inputs);
+        assert_eq!(engine.temp_lights.len(), 1, "a capture keeps the entries");
+        // The paused arm is the other half of the gate.
+        assert_eq!(engine.temp_lights[0].1, [0.5; 3]);
+        engine.set_capturing(false);
+        run_cycle(&mut engine, &w, &inputs);
+        assert!(engine.temp_lights.is_empty(), "the live frame clears");
+        // A paused frame also retains.
+        engine.add_light(48, 48, [0.25; 3]);
+        let paused = LegacyInputs {
+            game_paused: true,
+            ..LegacyInputs::default()
+        };
+        run_cycle(&mut engine, &w, &paused);
+        assert_eq!(engine.temp_lights.len(), 1, "a paused frame keeps them");
     }
 
     #[test]

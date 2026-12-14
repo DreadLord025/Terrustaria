@@ -1,48 +1,49 @@
 //! W4-c40 — the damaging storm-lightning strike (`WorldGen.
-//! SpawnStormLightning`, `WorldGen.cs:71864-72018`, called from
-//! `UpdateWorld` at `:71535`). The flash+thunder chain (`rain.rs::
+//! SpawnStormLightning`, `WorldGen.cs:72666-72726`, called from
+//! `UpdateWorld` at `:72303`). The flash+thunder chain (`rain.rs::
 //! thunder_step`) already landed; THIS is the damaging bolt it stood in
 //! for: the per-player strike roll, the attractor scan, the safe-spot /
 //! rain-shelter / nearby-bolt gates, and the `LightningGenerator.
 //! CanHitTarget` geometry gate before the 1091 StormLightning spawn
-//! (500 dmg, `WorldGen.cs:72016`).
+//! (500 dmg, `WorldGen.cs:72820`).
 //!
 //! C# sources read WHOLE (the golden rule):
-//! - `SpawnStormLightning` (`:71864-71922`): the seed gates, the
+//! - `SpawnStormLightning` (`:72666-72726`): the seed gates, the
 //!   `AnyDanger` ×1.5 / moreLightning ÷2 interval, the 255-player
 //!   safe-spot rects, then the per-player `Next(num3)` strike roll.
-//! - `SpawnStormLightningNearPlayer` (`:71924-71962`): the
+//! - `SpawnStormLightningNearPlayer` (`:72728-72766`): the
 //!   `MaxWorldViewSize/32` inflated view rect clamped to the world, the
 //!   400-attempt attractor scan (350 attractor-only, then 50
 //!   solid-or-liquid), the upward attractor walk, the liquid-above gate.
-//! - `IsLightningAttractor` (`:71964-71975`): `nactive &&
+//! - `IsLightningAttractor` (`:72768-72779`): `nactive &&
 //!   (GetsCheckedForLeaves || AttractsStormLightning)`.
-//! - `TrySpawnLightningBolt(safespots, x, y, ref skip)` (`:71977-72001`):
+//! - `TrySpawnLightningBolt(safespots, x, y, ref skip)` (`:72781-72805`):
 //!   the `IsSafeFromRain(x, y-1)` shelter gate, the safe-spot contains,
 //!   the 1000-projectile 800-px nearby-1091 scan.
-//! - `TrySpawnLightningBolt(x, y)` (`:72003-72018`): the
+//! - `TrySpawnLightningBolt(x, y)` (`:72807-72822`): the
 //!   `Next(MaxFloatInt+1)` seed, the liquid surface offset, the
 //!   `CanHitTarget` gate, the `NewProjectile(..., 1091, 500, 0f,
 //!   Main.myPlayer, -1f, 0f, num)` spawn.
-//! - `IsSafeFromRain` (`:72960-72968`): the `PlotTileLine` cast up the
+//! - `IsSafeFromRain` (`:73767-73788`): the `PlotTileLine` cast up the
 //!   rain fall velocity, 85 tiles, width 4, `CheckStopForSolids`.
 //!
 //! RNG contract: every draw is `Main.rand` under the `UpdateWorldGen`
 //! swap (`Main.cs:17802` wraps `UpdateWorld_WorldGenAndInvasion` →
-//! `WorldGen.UpdateWorld` → `:71535`). The port binds the
+//! `WorldGen.UpdateWorld` → `:72303`). The port binds the
 //! `RngKey::UpdateWorldGen` named stream. Draw order per player:
 //! `Next(num3)` (the strike roll), then on a hit the 400-attempt
 //! `Next(left, right+1)` / `Next(top, bottom+1)` pairs, then on a
 //! candidate the `Next(MaxFloatInt+1)` seed. The geometry's LCG draws
 //! are PRIVATE (not this stream — `lightning_generator.rs`).
 //!
-//! The 1091 projectile AI (aiStyle 203) + the `Kill()` strike are the
-//! wiring follow-up (a `projectile_storm_lightning` module + the
-//! `weather.rs` tick drain under `RngKey::UpdateWorldGen`); this module
-//! only spawns the request (the pool seam). The bolt VISUAL (the particle
-//! orchestrator) is the render lane — not drawn here. UNWIRED per the
-//! `npc_ai_sand_elemental` precedent (c40-deferred-to-f42 contract).
-#![allow(dead_code)] // wiring deferred — the 1091 AI + the UpdateWorldGen tick drain are the follow-up
+//! Wired into the fixed 60 Hz step by `world_sim/growth.rs::
+//! spawn_storm_lightning_tick` (the `WorldGen.cs:72303` call site, right
+//! before the `GetWorldUpdateRate` early return at `:72305`), which also
+//! spawns the 1091 (500 damage, `ai0 = -1`, `ai2` = the shape seed). The
+//! 1091 AI (aiStyle 203) and the `Kill()` strike live in
+//! `projectile_ai_201_210`; this module only builds the spawn requests
+//! (the pool seam). The bolt VISUAL (the particle orchestrator) is the
+//! render lane — not drawn here.
 
 use glam::Vec2;
 use tr_core::tiledata as td;
@@ -53,18 +54,18 @@ use crate::lightning_generator::LightningGenerator;
 /// `ProjectileID.StormLightning` (`ProjectileID.cs:2736`).
 pub const STORM_LIGHTNING: u16 = 1091;
 
-/// `Utils.MaxFloatInt` (`Utils.cs:2859`) — the seed draw's exclusive max
+/// `Utils.MaxFloatInt` (`Utils.cs:82`) — the seed draw's exclusive max
 /// is `MaxFloatInt + 1`.
 const MAX_FLOAT_INT: i32 = 16777216;
 
-/// `Main.MaxWorldViewSize` (`Main.cs:66714`) — 1920×1200.
+/// `Main.MaxWorldViewSize` (`Main.cs:762`) — 1920×1200.
 const MAX_WORLD_VIEW: (i32, i32) = (1920, 1200);
 
-/// `Player.AFKTimeNeededForNoLuckyStars` (`Player.cs:57103`).
+/// `Player.AFKTimeNeededForNoLuckyStars` (`Player.cs:976`) — 10800.
 const AFK_TIME_NEEDED: i32 = 10800;
 
 /// One spawned bolt request — the `NewProjectile` arguments of
-/// `WorldGen.cs:72016` (position is the C# CENTRE; the pool seam
+/// `WorldGen.cs:72820` (position is the C# CENTRE; the pool seam
 /// re-centres to the port's top-left). `seed` is `ai[2]`.
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct LightningSpawn {
@@ -106,7 +107,7 @@ pub(crate) struct StormInputs {
     pub wind_speed_current: f32,
 }
 
-/// `WorldGen.SpawnStormLightning` (`WorldGen.cs:71864-71922`). Returns
+/// `WorldGen.SpawnStormLightning` (`WorldGen.cs:72666-72726`). Returns
 /// the bolt spawn requests (the caller feeds the pool). `players` is the
 /// 255-slot roster (the port's single player + inactive padding);
 /// `existing_bolts` is the active 1091 *centres* (the nearby-bolt scan):
@@ -121,17 +122,17 @@ pub(crate) fn spawn_storm_lightning(
     rng: &mut UnifiedRandom,
 ) -> Vec<LightningSpawn> {
     let mut out = Vec::new();
-    // `:71866-71869`: noLightning alone suppresses the storm lightning.
+    // `:72668-72671`: noLightning alone suppresses the storm lightning.
     if inputs.no_lightning && !inputs.more_lightning {
         return out;
     }
-    // `:71870`: the moreLightning-only flag.
+    // `:72672`: the moreLightning-only flag.
     let flag = inputs.more_lightning && !inputs.no_lightning;
-    // `:71871-71874`: storming, or (moreLightning && raining).
+    // `:72673-72676`: storming, or (moreLightning && raining).
     if !inputs.storming && (!flag || !inputs.raining) {
         return out;
     }
-    // `:71875-71888`: the base interval.
+    // `:72677-72690`: the base interval.
     let mut num = 150i32;
     if inputs.any_danger {
         num = (1.5 * num as f64) as i32; // 225
@@ -143,11 +144,11 @@ pub(crate) fn spawn_storm_lightning(
         }
         num = (num as f32 / num2) as i32;
     }
-    // `:71889-71901`: the safe-spot rects — one per active living player,
+    // `:72691-72705`: the safe-spot rects — one per active living player,
     // the 24×24 tile rect around the player's tile centre, unioned with
     // its velocity-lead offset.
     let safespots = safe_spots(players);
-    // `:71902-71921`: the per-player strike roll.
+    // `:72706-72725`: the per-player strike roll.
     for p in players {
         if !(p.active && !p.dead && p.zone_rain && !p.zone_snow && p.afk_counter < AFK_TIME_NEEDED) {
             continue;
@@ -159,7 +160,7 @@ pub(crate) fn spawn_storm_lightning(
         if p.holding_fishing_pole {
             num3 *= 2;
         }
-        // `:71916`: `Main.rand.Next(num3) == 0`.
+        // `:72720`: `Main.rand.Next(num3) == 0`.
         if rng.next_max(num3) == 0 {
             spawn_near_player(world, &safespots, p, existing_bolts, inputs.wind_speed_current, rng, &mut out);
         }
@@ -167,11 +168,13 @@ pub(crate) fn spawn_storm_lightning(
     out
 }
 
-/// The safe-spot rects (`WorldGen.cs:71891-71901`): the 24×24
+/// The safe-spot rects (`WorldGen.cs:72698-72703`): the 24×24
 /// `CenteredRectangle` around each active living player's tile centre,
 /// unioned with the same rect offset by the clamped velocity lead
-/// `(int)(Clamp(vx, -5.75, 5.75) * 60 / 16)`. Stored as (x, y, w, h) in
-/// TILE coordinates.
+/// `(int)(Clamp(vx, -5.75, 5.75) * 60.0 / 16.0)` — the clamp is float
+/// (`Utils.Clamp` keeps the f32 velocity), the product/division run in
+/// double (`WorldGen.cs:72700-72701`). Stored as (x, y, w, h) in TILE
+/// coordinates.
 fn safe_spots(players: &[StrikePlayer]) -> Vec<(i32, i32, i32, i32)> {
     let mut out = Vec::new();
     for p in players {
@@ -181,7 +184,8 @@ fn safe_spots(players: &[StrikePlayer]) -> Vec<(i32, i32, i32, i32)> {
         let (cx, cy) = to_tile(p.center);
         // CenteredRectangle(Point(24,24), center): integer halving.
         let (rx, ry) = (cx - 24 / 2, cy - 24 / 2);
-        let lead = (p.vx.clamp(-5.75, 5.75) * 60.0 / 16.0) as i32;
+        // C# clamps the f32 velocity into a double, then multiplies in double.
+        let lead = ((p.vx.clamp(-5.75, 5.75) as f64) * 60.0 / 16.0) as i32;
         // Rectangle.Union of (rx, ry, 24, 24) and (rx+lead, ry, 24, 24).
         let (x0, x1) = (rx.min(rx + lead), (rx + 24).max(rx + lead + 24));
         let (y0, y1) = (ry, ry + 24);
@@ -190,7 +194,7 @@ fn safe_spots(players: &[StrikePlayer]) -> Vec<(i32, i32, i32, i32)> {
     out
 }
 
-/// `WorldGen.SpawnStormLightningNearPlayer` (`WorldGen.cs:71924-71962`).
+/// `WorldGen.SpawnStormLightningNearPlayer` (`WorldGen.cs:72728-72766`).
 fn spawn_near_player(
     world: &World,
     safespots: &[(i32, i32, i32, i32)],
@@ -200,7 +204,7 @@ fn spawn_near_player(
     rng: &mut UnifiedRandom,
     out: &mut Vec<LightningSpawn>,
 ) {
-    // `:71926-71928`: the view rect — CenteredRectangle(center, Point.Zero)
+    // `:72730-72732`: the view rect — CenteredRectangle(center, Point.Zero)
     // inflated by MaxWorldViewSize/32, clamped to the world with fluff 10.
     let (cx, cy) = to_tile(player.center);
     let (hw, hh) = (MAX_WORLD_VIEW.0 / 32, MAX_WORLD_VIEW.1 / 32); // 60, 37
@@ -210,16 +214,16 @@ fn spawn_near_player(
         return;
     }
     let (right, bottom) = (left + w, top + h);
-    // `:71933-71961`: the 400-attempt scan.
+    // `:72737-72765`: the 400-attempt scan.
     for i in 0..400 {
-        // `:71935-71936`: Next(Left, Right+1) / Next(Top, Bottom+1).
+        // `:72739-72740`: Next(Left, Right+1) / Next(Top, Bottom+1).
         let x = rng.next_range(left, right + 1);
         let mut y = rng.next_range(top, bottom + 1);
-        // `:71938-71941`: walk up while the tile ABOVE is an attractor.
+        // `:72742-72745`: walk up while the tile ABOVE is an attractor.
         while y > 0 && is_lightning_attractor(world, x, y - 1) {
             y -= 1;
         }
-        // `:71942-71952`: the first 350 attempts need an attractor; the
+        // `:72746-72756`: the first 350 attempts need an attractor; the
         // last 50 accept a solid-or-liquid tile.
         if i < 350 {
             if !is_lightning_attractor(world, x, y) {
@@ -233,10 +237,10 @@ fn spawn_near_player(
                 continue;
             }
         }
-        // `:71953`: the tile above must have no liquid.
+        // `:72757`: the tile above must have no liquid.
         let above_liquid = world.tile(x, y - 1).map(|t| t.liquid).unwrap_or(0);
         if y <= 0 || above_liquid == 0 {
-            // `:71955-71959`: TrySpawnLightningBolt — a spawn OR the
+            // `:72759-72763`: TrySpawnLightningBolt — a spawn OR the
             // nearby-bolt skip both break the scan.
             let mut skip = false;
             if try_spawn_bolt(world, safespots, x, y, existing_bolts, wind, rng, out, &mut skip) || skip {
@@ -246,7 +250,7 @@ fn spawn_near_player(
     }
 }
 
-/// `WorldGen.IsLightningAttractor` (`WorldGen.cs:71964-71975`):
+/// `WorldGen.IsLightningAttractor` (`WorldGen.cs:72768-72779`):
 /// `nactive && (GetsCheckedForLeaves[type] || AttractsStormLightning[type])`.
 fn is_lightning_attractor(world: &World, x: i32, y: i32) -> bool {
     let Some(t) = world.tile(x, y) else {
@@ -259,7 +263,7 @@ fn is_lightning_attractor(world: &World, x: i32, y: i32) -> bool {
 }
 
 /// `WorldGen.TrySpawnLightningBolt(safespots, x, y, ref skip)`
-/// (`WorldGen.cs:71977-72001`). Returns true on a spawn; sets `skip` when
+/// (`WorldGen.cs:72781-72805`). Returns true on a spawn; sets `skip` when
 /// a nearby 1091 suppresses this player's strike.
 #[allow(clippy::too_many_arguments)]
 fn try_spawn_bolt(
@@ -273,17 +277,17 @@ fn try_spawn_bolt(
     out: &mut Vec<LightningSpawn>,
     skip: &mut bool,
 ) -> bool {
-    // `:71979-71982`: the rain-shelter gate.
+    // `:72783-72786`: the rain-shelter gate.
     if is_safe_from_rain(world, x, y - 1, wind) {
         return false;
     }
-    // `:71983-71989`: the safe-spot contains.
+    // `:72787-72793`: the safe-spot contains.
     for &(sx, sy, sw, sh) in safespots {
         if x >= sx && x < sx + sw && y >= sy && y < sy + sh {
             return false;
         }
     }
-    // `:71990-71999`: the nearby-1091 scan (800 px). C# `Distance` is from
+    // `:72794-72803`: the nearby-1091 scan (800 px). C# `Distance` is from
     // `projectile.Center` (`Entity.cs:195-198`), so `existing_bolts` carries
     // the bolts' centres, not their top-left positions.
     let other = Vec2::new(x as f32 * 16.0 + 8.0, y as f32 * 16.0 + 2.0);
@@ -293,11 +297,11 @@ fn try_spawn_bolt(
             return false;
         }
     }
-    // `:72000`: the geometry gate + spawn.
+    // `:72804`: the geometry gate + spawn.
     try_spawn_bolt_at(world, x, y, rng, out)
 }
 
-/// `WorldGen.TrySpawnLightningBolt(x, y)` (`WorldGen.cs:72003-72018`).
+/// `WorldGen.TrySpawnLightningBolt(x, y)` (`WorldGen.cs:72807-72822`).
 fn try_spawn_bolt_at(
     world: &World,
     x: i32,
@@ -305,25 +309,25 @@ fn try_spawn_bolt_at(
     rng: &mut UnifiedRandom,
     out: &mut Vec<LightningSpawn>,
 ) -> bool {
-    // `:72005`: the seed draw — Next(MaxFloatInt + 1).
+    // `:72809`: the seed draw — Next(MaxFloatInt + 1).
     let num = rng.next_max(MAX_FLOAT_INT + 1);
-    // `:72006-72010`: the liquid surface offset.
+    // `:72810-72814`: the liquid surface offset.
     let mut num2 = 2i32;
     let liquid = world.tile(x, y).map(|t| t.liquid as i32).unwrap_or(0);
     if liquid > 0 {
         num2 += 16 * (255 - liquid) / 255;
     }
     let vector = Vec2::new(x as f32 * 16.0 + 8.0, y as f32 * 16.0 + num2 as f32);
-    // `:72012-72015`: the geometry gate.
+    // `:72816-72819`: the geometry gate.
     if !LightningGenerator::storm_lightning().can_hit_target(num as u32, vector, None, world) {
         return false;
     }
-    // `:72016`: NewProjectile(..., 1091, 500, 0f, Main.myPlayer, -1f, 0f, num).
+    // `:72820`: NewProjectile(..., 1091, 500, 0f, Main.myPlayer, -1f, 0f, num).
     out.push(LightningSpawn { center: vector, seed: num });
     true
 }
 
-/// `WorldGen.IsSafeFromRain` (`WorldGen.cs:72960-72968`): cast a width-4
+/// `WorldGen.IsSafeFromRain` (`WorldGen.cs:73767-73788`): cast a width-4
 /// tile line from the tile centre up the rain fall velocity for 85 tiles;
 /// a solid tile on the line shelters the spot. Shared with the overground
 /// growth tick's Don't-Starve watering tail (X-C2-3) in `tr_core::rain_line`.
@@ -331,7 +335,7 @@ fn is_safe_from_rain(world: &World, start_x: i32, start_y: i32, wind: f32) -> bo
     tr_core::rain_line::is_safe_from_rain(world, start_x, start_y, wind)
 }
 
-/// `Utils.PlotTileLine` (`Utils.cs:2337-2350`): the Bresenham centre line
+/// `Utils.PlotTileLine` (`Utils.cs:2452-2485`): the Bresenham centre line
 /// with the half-width perpendicular offset band — the C# overload is
 /// `Vector2D` (double) throughout: the unit vector, the perpendicular
 /// offset and the four `ToTileCoordinates` truncations all run in f64.
@@ -346,9 +350,9 @@ pub(crate) fn plot_tile_line(
     let delta = (end.0 - start.0, end.1 - start.1);
     let len = (delta.0 * delta.0 + delta.1 * delta.1).sqrt();
     let unit = (delta.0 / len, delta.1 / len);
-    // The perpendicular offset (−unit.Y, unit.X) * half (`:2342`).
+    // The perpendicular offset (−unit.Y, unit.X) * half (`Utils.cs:2477`).
     let perp = (-unit.1 * half, unit.0 * half);
-    // `Vector2D.ToTileCoordinates` (`Utils.cs:1812-1815`): `(int)v >> 4`.
+    // `Vector2D.ToTileCoordinates` (`Utils.cs:1896-1901`): `(int)v >> 4`.
     let to_tile_d = |v: (f64, f64)| ((v.0 as i32) >> 4, (v.1 as i32) >> 4);
     let p_min = to_tile_d((start.0 - perp.0, start.1 - perp.1));
     let p_max = to_tile_d((start.0 + perp.0, start.1 + perp.1));
@@ -368,7 +372,7 @@ pub(crate) fn plot_tile_line(
     })
 }
 
-/// `Utils.PlotLine` (`Utils.cs:2238-2292`) — the Bresenham walk with the
+/// `Utils.PlotLine` (`Utils.cs:2351-2405`) — the Bresenham walk with the
 /// `jump: false` double-plot on the minor-axis step (the `npc_ai_town`
 /// shape). `plot` returns false to abort.
 fn plot_line(
@@ -437,7 +441,7 @@ fn clamp_to_world(rect: (i32, i32, i32, i32), world: &World, fluff: i32) -> (i32
     (nx, ny, nr - nx, nb - ny)
 }
 
-/// `Utils.ToTileCoordinates` (`Utils.cs:1807-1810`): `(int)v >> 4`.
+/// `Utils.ToTileCoordinates` (`Utils.cs:1891-1894`): `(int)v >> 4`.
 fn to_tile(v: Vec2) -> (i32, i32) {
     ((v.x as i32) >> 4, (v.y as i32) >> 4)
 }
@@ -476,7 +480,7 @@ mod tests {
         }
     }
 
-    /// The seed gates (`:71866-71874`): noLightning alone suppresses;
+    /// The seed gates (`:72668-72676`): noLightning alone suppresses;
     /// no storm + no moreLightning suppresses; moreLightning relaxes to
     /// raining. No draws on a suppressed call (the stream stays put).
     #[test]
@@ -501,7 +505,7 @@ mod tests {
         assert_ne!(rng, pristine, "the moreLightning rain arm draws");
     }
 
-    /// `IsLightningAttractor` (`:71964-71975`): an active tree (5,
+    /// `IsLightningAttractor` (`:72768-72779`): an active tree (5,
     /// GetsCheckedForLeaves) attracts; an active solid dirt (1) does not
     /// (it is not in AttractsStormLightning); an actuated tree does not.
     #[test]
@@ -525,7 +529,7 @@ mod tests {
         assert!(is_lightning_attractor(&w, 100, 100));
     }
 
-    /// `IsSafeFromRain` (`:72960-72968`): a solid roof above the spot
+    /// `IsSafeFromRain` (`:73767-73788`): a solid roof above the spot
     /// shelters it; open air does not. The cast goes UP the rain velocity.
     #[test]
     fn w4_c40_the_rain_shelter_cast_finds_a_solid_roof() {
@@ -542,7 +546,7 @@ mod tests {
         assert!(!is_safe_from_rain(&w, 200, 200, 0.0));
     }
 
-    /// The nearby-1091 scan (`:71990-71999`): a bolt within 800 px sets
+    /// The nearby-1091 scan (`:72794-72803`): a bolt within 800 px sets
     /// the skip flag; one beyond does not. The scan centre is
     /// (x*16+8, y*16+2).
     #[test]

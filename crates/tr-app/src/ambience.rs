@@ -81,8 +81,9 @@ pub(crate) struct AmbienceCtx<'a> {
     pub player_center: Vec2,
     pub player_y: f32,
     /// The entity-update repetition per 60 Hz step (`SkyManager.Update`'s
-    /// `max(1, dayRate)` loop, `SkyManager.cs:24-46`); 1 until the sundial
-    /// (BG-21) lands.
+    /// `max(1, dayRate)` loop, `SkyManager.cs:24-46`). `World::day_rate()`
+    /// feeds 60 on a dial fast-forward, 5 while every player sleeps, else 1
+    /// (BG-21 landed).
     pub day_rate: i32,
 }
 
@@ -95,9 +96,9 @@ pub(crate) struct SkyEntity {
     pub frames: u32,
     /// Which sheet of the kind's variants this entity uses: the pixie's
     /// day/night sheet (1/2, `:398-401`), the bat sheets (1..3, `:924`),
-    /// hellbat sheets (1..3, `:814`), the EOC depth tiers (1..3,
-    /// `:1158-1167`/`:1182-1190`) and the balloon sizes (0 = Large, 1 =
-    /// Small, `:1113`). 0 where the kind has one sheet.
+    /// hellbat sheets (1..3, `:814`) and the balloon sizes (0 = Large, 1 =
+    /// Small, `:1113`). 0 where the kind has one sheet. The EOC/EOS/Crimera
+    /// tier is derived from `depth` by `texture_tier()`, not stored here.
     pub variant: u8,
     /// `FadingSkyEntity.Position`.
     pub position: Vec2,
@@ -196,10 +197,20 @@ fn virtual_camera_position(player_center: Vec2) -> Vec2 {
     player_center - VIRTUAL_CAMERA_SIZE * 0.5
 }
 
-/// `Utils.GetLerpValue(from, to, t, clamped)` (`Utils.cs:1855-1860`).
+/// `Utils.GetLerpValue(from, to, t, clamped)` (`Utils.cs:315-343`).
 fn lerp_clamped(from: f32, to: f32, t: f32) -> f32 {
     if to == from {
-        return if t >= to { 1.0 } else { 0.0 };
+        // The degenerate `from == to` case: C# takes the `from >= to` arm
+        // (`Utils.cs:330-340`) — 1 below the point, 0 above it — and at the
+        // point itself falls through to `0 / 0` (NaN). Unreachable today:
+        // every ctor has `0 < fade_in` and `fade_out < 1`.
+        return if t < from {
+            1.0
+        } else if t > from {
+            0.0
+        } else {
+            f32::NAN
+        };
     }
     ((t - from) / (to - from)).clamp(0.0, 1.0)
 }
@@ -2538,9 +2549,10 @@ fn draw_depth_range(
         // `frame` of the 1xN grid (`SourceRectangle`, `:34`).
         let scale = depth_scale / depth;
         // `SpriteFrame.GetSourceRectangle` (`SpriteFrame.cs:72-77`): the row
-        // advance is the full `texture.Height / RowCount` stride, but the
-        // drawn height subtracts `PaddingY = 2` unless `RowCount == 1`
-        // (`AmbientSky.cs:34`). The UV fractions below use the full stride.
+        // origin advances by the full `texture.Height / RowCount` stride, but
+        // the drawn height subtracts `PaddingY = 2` unless `RowCount == 1`
+        // (`AmbientSky.cs:34`). The UV V extent follows the padding-stripped
+        // height, not the full stride.
         let stride_h = sheet.h / sheet.frames as f32;
         let frame_h = if sheet.frames != 1 {
             stride_h - 2.0
@@ -2548,11 +2560,12 @@ fn draw_depth_range(
             stride_h
         };
         let rows = sheet.frames as f32;
+        let v0 = sheet.uv[1] + (sheet.uv[3] - sheet.uv[1]) * (e.frame as f32 / rows);
         let frame_uv = [
             sheet.uv[0],
-            sheet.uv[1] + (sheet.uv[3] - sheet.uv[1]) * (e.frame as f32 / rows),
+            v0,
             sheet.uv[2],
-            sheet.uv[1] + (sheet.uv[3] - sheet.uv[1]) * ((e.frame + 1) as f32 / rows),
+            v0 + (sheet.uv[3] - sheet.uv[1]) * (frame_h / sheet.h),
         ];
         // The sprite-batch transform carries the zoom, so the on-screen size
         // is `source * scale * zoom` (the batch position mapping above is the

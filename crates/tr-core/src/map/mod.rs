@@ -152,7 +152,7 @@ pub fn is_background(map_type: u16) -> bool {
     map_type >= color_table().sky_position
 }
 
-/// `MapHelper.MapColor` (`MapHelper.cs:1823-1874`).
+/// `MapHelper.MapColor` (`MapHelper.cs:1824-1875`).
 ///
 /// `paintColor(c)` is the exact byte table from [`crate::tile_light::paint_color_bytes`]
 /// — the C# `MapColor` multiplies `color.R/G/B` (bytes), so the old float
@@ -199,7 +199,7 @@ fn map_color(ty: u16, old: &mut [u8; 3], color_type: u8) {
     }
 }
 
-/// `MapHelper.GetMapTileXnaColor` (`MapHelper.cs:1876-1893`).
+/// `MapHelper.GetMapTileXnaColor` (`MapHelper.cs:1877-1894`).
 ///
 /// `i`/`j` are unused in the C# too; kept for signature parity (ruling 10).
 pub fn get_map_tile_color(t: MapTile, _i: i32, _j: i32) -> [u8; 3] {
@@ -334,7 +334,32 @@ pub fn update_map_lighting_with_scene(
 /// caller supplies the section grid's answer (the app's
 /// `map_sections::MapSections`), so an unloaded section consumes the queued
 /// flag without re-deriving, exactly like the C#.
+///
+/// The scene-less convenience wrapper: it forwards `None` to
+/// [`update_type_with_scene`]. The C# has no such case — `MapHelper.CreateMapTile`
+/// reads the live `Main.SceneMetrics` (the `461` zone option,
+/// `MapHelper.cs:2111-2124`) and the `MapHelper.sceneArea`/`sceneSnowiness`
+/// pair (`:2045-2068`), so a tile rebuilt through this form keeps option `0`
+/// and the +/-36/30 map scan. Production's queue drain
+/// (`MapUpdateQueue::update_with_loaded`, `crates/tr-app/src/map.rs`) routes
+/// through [`update_type_with_scene`] with the live snapshot (a15-map01-3);
+/// this wrapper remains for callers without a scene.
 pub fn update_type(world: &World, map: &mut [MapTile], x: i32, y: i32, tile_loaded: bool) -> bool {
+    update_type_with_scene(world, map, x, y, tile_loaded, None)
+}
+
+/// [`update_type`] with the per-frame `Main.SceneMetrics` snapshot forwarded
+/// to [`create_map_tile_with_scene`] — the live drain's tiles sit inside the
+/// scan window, so the `461` zone tint and the background snowiness read the
+/// same state the C#'s statics do.
+pub fn update_type_with_scene(
+    world: &World,
+    map: &mut [MapTile],
+    x: i32,
+    y: i32,
+    tile_loaded: bool,
+    scene: Option<&SceneMetrics>,
+) -> bool {
     if !world.in_bounds(x, y) {
         return false;
     }
@@ -356,7 +381,7 @@ pub fn update_type(world: &World, map: &mut [MapTile], x: i32, y: i32, tile_load
     }
     // `:85`: `backgroundOverride = IsBackground(mapTile.Type) ? Type : 0`.
     let bg = if is_background(map_tile.ty) { map_tile.ty } else { 0 };
-    let new = create_map_tile(world, map, x, y, map_tile.light, bg);
+    let new = create_map_tile_with_scene(world, map, x, y, map_tile.light, bg, scene);
     if new.equals_all(&map_tile) {
         return false; // :86-89
     }
@@ -401,19 +426,37 @@ pub fn section_rect(world: &World, sx: i32, sy: i32) -> (i32, i32, i32, i32) {
 /// clamped into the world inset 40 — the `DebugOptions.unlockMap == 2`
 /// pretty walk or the full `UpdateLighting(255)` sweep. The debug-option
 /// read rides the caller.
+///
+/// The scene-less wrapper (tests / headless callers): forwards `None` to
+/// [`unlock_map_section_with_scene`]. The C# instead reads
+/// `Main.SceneMetrics` inside every `CreateMapTile`.
 pub fn unlock_map_section(world: &World, map: &mut [MapTile], sx: i32, sy: i32, pretty: bool) {
+    unlock_map_section_with_scene(world, map, sx, sy, pretty, None)
+}
+
+/// [`unlock_map_section`] with the per-frame `Main.SceneMetrics` snapshot
+/// threaded through the reveal walk ([`update_map_lighting_with_scene`] or
+/// [`unlock_map_tile_pretty_with_scene`]).
+pub fn unlock_map_section_with_scene(
+    world: &World,
+    map: &mut [MapTile],
+    sx: i32,
+    sy: i32,
+    pretty: bool,
+    scene: Option<&SceneMetrics>,
+) {
     let (x0, y0, x1, y1) = section_rect(world, sx, sy);
     if pretty {
         for i in x0..x1 {
             for j in y0..y1 {
-                unlock_map_tile_pretty(world, map, i, j);
+                unlock_map_tile_pretty_with_scene(world, map, i, j, scene);
             }
         }
         return;
     }
     for k in x0..x1 {
         for l in y0..y1 {
-            update_map_lighting(world, map, k, l, u8::MAX);
+            update_map_lighting_with_scene(world, map, k, l, u8::MAX, scene);
         }
     }
 }
@@ -421,7 +464,22 @@ pub fn unlock_map_section(world: &World, map: &mut [MapTile], sx: i32, sy: i32, 
 /// `WorldMap.UnlockMapTilePretty` (`WorldMap.cs:135-174`): the 11x11
 /// Manhattan falloff reveal — solid tiles and non-lava liquid cells skip,
 /// a wall multiplies the light 0.8 and underground 0.7.
+///
+/// The scene-less wrapper: forwards `None` to
+/// [`unlock_map_tile_pretty_with_scene`].
 pub fn unlock_map_tile_pretty(world: &World, map: &mut [MapTile], x: i32, y: i32) {
+    unlock_map_tile_pretty_with_scene(world, map, x, y, None)
+}
+
+/// [`unlock_map_tile_pretty`] with the per-frame `Main.SceneMetrics` snapshot
+/// forwarded to every [`update_map_lighting_with_scene`] falloff cell.
+pub fn unlock_map_tile_pretty_with_scene(
+    world: &World,
+    map: &mut [MapTile],
+    x: i32,
+    y: i32,
+    scene: Option<&SceneMetrics>,
+) {
     // `WorldGen.InWorld(x, y, 12)` + `WorldGen.SolidTile(x, y)` (`:136-139`).
     if x < 12 || y < 12 || x >= world.width - 12 || y >= world.height - 12 {
         return;
@@ -453,7 +511,14 @@ pub fn unlock_map_tile_pretty(world: &World, map: &mut [MapTile], x: i32, y: i32
             let y2 = y + j;
             let num3 = num as f32 - (i.abs() + j.abs()) as f32;
             if num3 >= 0.0 {
-                update_map_lighting(world, map, x2, y2, (num2 * (num3 / num as f32)) as u8);
+                update_map_lighting_with_scene(
+                    world,
+                    map,
+                    x2,
+                    y2,
+                    (num2 * (num3 / num as f32)) as u8,
+                    scene,
+                );
             }
         }
     }
@@ -614,7 +679,7 @@ mod tests {
         let map = blank_map(&world);
         let j = 100;
         let mt = create_map_tile(&world, &map, 5, j, 0, 0);
-        // CalcSkyGradient (MapHelper.cs:2078): (byte)(255 * (j / worldSurface)).
+        // CalcSkyGradient (MapHelper.cs:2079): (byte)(255 * (j / worldSurface)).
         let expected =
             color_table().sky_position + (255.0 * (j as f64 / world.world_surface)) as u8 as u16;
         assert_eq!(mt.ty, expected);

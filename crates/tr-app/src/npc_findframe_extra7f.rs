@@ -1,8 +1,8 @@
 //! W4-f26 slice 7f — FindFrame extra wave 7f: the NEXT 5 TRULY
-//! unclaimed missing case ids of `NPC.FindFrame` (`NPC.cs:66684-77370`)
+//! unclaimed missing case ids of `NPC.FindFrame` (`NPC.cs:67548-78323`)
 //! after the 7e slice — **531/532/534/535/536** — the wall-crawling
 //! Desert Scorpion, the Desert Beast, the Demon Tax Collector, the
-//! Spiked Slime and The Bride (`ID/NPCID.cs:11739-11749`).
+//! Spiked Slime and The Bride (`ID/NPCID.cs:12133-12143`).
 //!
 //! The census (the 7e docs method, `docs/research/68` addendum): 117
 //! unclaimed after the pushed 7e tip `9c2b0a84`'s 5 claims; − THIS
@@ -23,25 +23,25 @@
 //! `DemonTaxCollector`/`SlimeSpiked`/`TheBride` kind in `NpcKind`).
 //!
 //! The five arms: 531 DesertScorpionWall rides the
-//! `case 165/237/238/240/531` body (`NPC.cs:73112-73145`, label
-//! `:73116`) — the wall group's `(|vx| + |vy|) * num194` band machine
-//! with the 531-ONLY `num194 = 0.4` override (`:73119-73122`; the
+//! `case 165/237/238/240/531` body (`NPC.cs:74060-74093`, label
+//! `:74064`) — the wall group's `(|vx| + |vy|) * num194` band machine
+//! with the 531-ONLY `num194 = 0.4` override (`:74067-74070`; the
 //! co-members 165 d46-self / 237/238/240 f27-WIRED(g7) keep the 0.5
 //! default — the d44 master wire-status table). 532 DesertBeast rides
-//! the `case 508/532/580/582` walking-antlion body (`:70067-70103`,
-//! label `:70068`) — the machine copied VERBATIM from the 7c module
+//! the `case 508/532/580/582` walking-antlion body (`:70982-71018`,
+//! label `:70983`) — the machine copied VERBATIM from the 7c module
 //! (the 7e ghoul ONE-group precedent) with the 8-row count
-//! (`Main.cs:67137` entry 3) widening the walk strip to rows 2..7.
+//! (`Main.cs:2102` entry 3) widening the walk strip to rows 2..7.
 //! 534 DemonTaxCollector rides the humanoid-group case list
-//! (`:68615`) → the shared fighter walk (`:68647-69655`) with the ONE
-//! per-type override `num108 = 12` (`:69528-69531` — the > 12 stride,
+//! (`:69422`) → the shared fighter walk (`:69526-70570`) with the ONE
+//! per-type override `num108 = 12` (`:70443-70446` — the > 12 stride,
 //! the f27 Fritz `num108 = 9` inline precedent: the wave-B helper
 //! hard-codes > 6, so the override lands as a verbatim inline copy).
-//! 535 SlimeSpiked rides the slime strip group (`:70818` →
-//! `:70828-70845`) — the num2-fed counter copied VERBATIM from the
+//! 535 SlimeSpiked rides the slime strip group (`:71716` →
+//! `:71743-71759`) — the num2-fed counter copied VERBATIM from the
 //! extra-3 SpikedJungleSlime machine (the wave-A slime keep-one). 536
-//! TheBride rides the zombie walker group (`:76344` →
-//! `:76347-76390`) — the machine copied VERBATIM from wave A's
+//! TheBride rides the zombie walker group (`:77276` →
+//! `:77299-77343`) — the machine copied VERBATIM from wave A's
 //! `zombie_walk_frame` (the S1-D-3z holiday-zombie precedent). Landed
 //! 5 kinds in ONE commit.
 //!
@@ -54,24 +54,24 @@
 //! copies them back (the `Npc::find_frame_wave_a` bridge precedent).
 //!
 //! RNG: NONE — all five arms draw ZERO `Main.rand` (mechanical grep
-//! over the cited ranges `:73112-73145` + `:70067-70103` +
-//! `:69489-69585` + `:70828-70845` + `:76347-76390` = ZERO). No world
+//! over the cited ranges `:74060-74093` + `:70982-71018` +
+//! `:70404-70500` + `:71743-71759` + `:77299-77343` = ZERO). No world
 //! reads either: no `Framing`/`Main.tile`, no `ai`/`localAI` reads in
 //! the ported zones. The humanoid group's `ai[0]` pose zones
-//! (`:68662-69488`, with their chat-bubble/emote `Main.rand` draws)
+//! (`:69540-70403`, with their chat-bubble/emote `Main.rand` draws)
 //! are the documented skip (the f27 extra-8 SkeletonMerchant
-//! precedent — 534 is aiStyle 3, `:15817`, no townNPC, the zones
+//! precedent — 534 is aiStyle 3, `:15857`, no townNPC, the zones
 //! never fire for it). `FrameInput` carries vx/vy + `ai_action` (the
-//! slime group's `num2` motion class, `NPC.cs:66696-66704` — the
+//! slime group's `num2` motion class, `NPC.cs:67560-67575` — the
 //! wave-A shape); `direction` rides [`FrameInput`] (the extra3/wave-A
 //! shape — this wave's copies are ±1/sign-gated, never unconditional).
 //!
 //! Row convention: the port tracks frame ROW indices, not pixels —
 //! the C#'s `num` (the sheet height / `Main.npcFrameCount[type]`,
-//! `NPC.cs:66694`) cancels out of every comparison, exactly as in
+//! `NPC.cs:67558`) cancels out of every comparison, exactly as in
 //! `npc.rs::find_frame`'s existing arms. The per-kind row counts are
-//! `Main.npcFrameCount` (`Main.cs:67082`'s 697-entry initializer,
-//! `:67137`'s 530-539 row), counted entry-by-entry in
+//! `Main.npcFrameCount` (`Main.cs:2047`'s 697-entry initializer,
+//! `:2102`'s 530-539 row), counted entry-by-entry in
 //! [`FindFrameExtra7fKind::frame_count`] and cross-checked against the
 //! port's own `render/entities.rs::NPC_FRAME_COUNT` table.
 
@@ -83,23 +83,23 @@
 /// (`ID/NPCID.cs`'s `public const short` rows).
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum FindFrameExtra7fKind {
-    /// `NPCID.DesertScorpionWall` = 531 (`NPCID.cs:11739`) — the
-    /// 165/237/238/240/531 wall group (`NPC.cs:73116`); only 531 is
+    /// `NPCID.DesertScorpionWall` = 531 (`NPCID.cs:12133`) — the
+    /// 165/237/238/240/531 wall group (`NPC.cs:74064`); only 531 is
     /// this wave's (the co-members are WIRED per the d44 table).
     DesertScorpionWall,
-    /// `NPCID.DesertBeast` = 532 (`NPCID.cs:11741`) — the
-    /// 508/532/580/582 walking-antlion group (`NPC.cs:70068`); the
+    /// `NPCID.DesertBeast` = 532 (`NPCID.cs:12135`) — the
+    /// 508/532/580/582 walking-antlion group (`NPC.cs:70983`); the
     /// 7c-deferred id (508 rides the 7c module).
     DesertBeast,
-    /// `NPCID.DemonTaxCollector` = 534 (`NPCID.cs:11745`) — the
-    /// humanoid-group case list (`NPC.cs:68615`), the `num108 = 12`
-    /// stride override (`:69528-69531`).
+    /// `NPCID.DemonTaxCollector` = 534 (`NPCID.cs:12139`) — the
+    /// humanoid-group case list (`NPC.cs:69422`), the `num108 = 12`
+    /// stride override (`:70443-70446`).
     DemonTaxCollector,
-    /// `NPCID.SlimeSpiked` = 535 (`NPCID.cs:11747`) — the slime strip
-    /// group (`NPC.cs:70818`); 537 SandSlime rides a later slice.
+    /// `NPCID.SlimeSpiked` = 535 (`NPCID.cs:12141`) — the slime strip
+    /// group (`NPC.cs:71716`); 537 SandSlime rides a later slice.
     SlimeSpiked,
-    /// `NPCID.TheBride` = 536 (`NPCID.cs:11749`) — the zombie walker
-    /// group (`NPC.cs:76344`).
+    /// `NPCID.TheBride` = 536 (`NPCID.cs:12143`) — the zombie walker
+    /// group (`NPC.cs:77276`).
     TheBride,
 }
 
@@ -115,8 +115,8 @@ impl FindFrameExtra7fKind {
         }
     }
 
-    /// `Main.npcFrameCount[type]` (`Main.cs:67082`'s initializer,
-    /// counted entry-by-entry): `:67137`'s 530-539 row — 531 = 4
+    /// `Main.npcFrameCount[type]` (`Main.cs:2047`'s initializer,
+    /// counted entry-by-entry): `:2102`'s 530-539 row — 531 = 4
     /// (entry 2), 532 = 8 (entry 3), 534 = 8 (entry 5), 535 = 2
     /// (entry 6), 536 = 3 (entry 7).
     pub fn frame_count(self) -> u32 {
@@ -153,7 +153,7 @@ pub fn find_frame_kind_extra7f(vanilla_type: i16) -> Option<FindFrameExtra7fKind
 pub struct FrameState {
     /// `frame.Y / num` — the sheet row.
     pub row: u32,
-    /// `NPC.frameCounter` (the C# field is a `double`, `NPC.cs:6485`;
+    /// `NPC.frameCounter` (the C# field is a `double`, `NPC.cs:6499`;
     /// the port's f32 is the existing `npc.rs` convention — the
     /// integer/half accumulators here are exact in both).
     pub counter: f32,
@@ -187,26 +187,26 @@ impl Default for FrameInput {
     }
 }
 
-/// `NPC.FindFrame` (`NPC.cs:66684`) for the extra-wave-7f kinds — one
+/// `NPC.FindFrame` (`NPC.cs:67548`) for the extra-wave-7f kinds — one
 /// tick.
 pub fn find_frame_extra7f(kind: FindFrameExtra7fKind, s: &mut FrameState, i: &FrameInput) {
     match kind {
-        // `case 165/237/238/240/531` (`NPC.cs:73112-73145`): the wall
+        // `case 165/237/238/240/531` (`NPC.cs:74060-74093`): the wall
         // crawlers (only 531 is this wave's). `num194` defaults 0.5
-        // (`:73118`) but 531 overrides it to 0.4 (`:73119-73122`).
+        // (`:74066`) but 531 overrides it to 0.4 (`:74067-74070`).
         // The accumulator adds `(|vx| + |vy|) * num194` EVERY tick
-        // (`:73123` — no grounded/air split, no idle branch); the
-        // <6/<12/<18/<24 bands pin rows 0/1/2/3 (`:73124-73139`);
-        // the else (`:73140-73143`) zeroes the counter WITHOUT
+        // (`:74071` — no grounded/air split, no idle branch); the
+        // <6/<12/<18/<24 bands pin rows 0/1/2/3 (`:74072-74087`);
+        // the else (`:74088-74091`) zeroes the counter WITHOUT
         // writing the row — the vanilla quirk: the row HOLDS 3 for
         // that tick, then the cycle restarts at row 0 (the extra-3
         // Moth precedent). No sprite/rotation write.
         FindFrameExtra7fKind::DesertScorpionWall => {
-            // `:73118-73122` — the 531-only 0.4 override.
+            // `:74066-74070` — the 531-only 0.4 override.
             let num194: f32 = 0.4;
-            // `:73123`.
+            // `:74071`.
             s.counter += (i.vx.abs() + i.vy.abs()) * num194;
-            // `:73124-73143`.
+            // `:74072-74091`.
             if s.counter < 6.0 {
                 s.row = 0;
             } else if s.counter < 12.0 {
@@ -216,41 +216,41 @@ pub fn find_frame_extra7f(kind: FindFrameExtra7fKind, s: &mut FrameState, i: &Fr
             } else if s.counter < 24.0 {
                 s.row = 3;
             } else {
-                // `:73142` — the row is NOT written here.
+                // `:74090` — the row is NOT written here.
                 s.counter = 0.0;
             }
         }
-        // `case 508/532/580/582` (`NPC.cs:70067-70103`): the Desert
+        // `case 508/532/580/582` (`NPC.cs:70982-71018`): the Desert
         // Beast (only 532 is this wave's — the machine copied VERBATIM
-        // from the 7c GiantWalkingAntlion). The air (`:70071-70075`)
+        // from the 7c GiantWalkingAntlion). The air (`:70986-70990`)
         // pins row 1 WITHOUT touching the counter; the idle
-        // (`:70076-70080`) pins row 0, counter untouched too; the
-        // sprite copies are SIGN-GATED (`:70081-70088` — direction
+        // (`:70991-70995`) pins row 0, counter untouched too; the
+        // sprite copies are SIGN-GATED (`:70996-71003` — direction
         // AND vx must agree, the mismatch keeps the old sprite); the
-        // walk lifts any row < 2 to 2 (`:70089-70092`), accumulates
-        // `1 + |vx| / 2` (`:70093`), the > 6 counter steps a row,
-        // wrapping at row >= the count back to 2 (`:70098-70101`) —
+        // walk lifts any row < 2 to 2 (`:71004-71007`), accumulates
+        // `1 + |vx| / 2` (`:71008`), the > 6 counter steps a row,
+        // wrapping at row >= the count back to 2 (`:71009-71017`) —
         // the 8-row count widens the walk strip to rows 2..7 (the 7c
         // 508's 6-row sheet walks 2..5). No rotation write.
         FindFrameExtra7fKind::DesertBeast => {
             if i.vy != 0.0 {
-                // `:70071-70075` — the counter is NOT touched.
+                // `:70986-70990` — the counter is NOT touched.
                 s.row = 1;
                 return;
             }
             if i.vx == 0.0 {
-                // `:70076-70080` — the counter is NOT touched.
+                // `:70991-70995` — the counter is NOT touched.
                 s.row = 0;
                 return;
             }
-            // `:70081-70088`.
+            // `:70996-71003`.
             if i.direction < 0 && i.vx < 0.0 {
                 s.sprite_dir = -1;
             }
             if i.direction > 0 && i.vx > 0.0 {
                 s.sprite_dir = 1;
             }
-            // `:70089-70101`.
+            // `:71004-71017`.
             if s.row < 2 {
                 s.row = 2;
             }
@@ -263,25 +263,25 @@ pub fn find_frame_extra7f(kind: FindFrameExtra7fKind, s: &mut FrameState, i: &Fr
                 s.row = 2;
             }
         }
-        // `case 534` in the humanoid-group case list (`NPC.cs:68615`)
-        // → the shared fighter walk (`:68647-69655`) with the ONE
+        // `case 534` in the humanoid-group case list (`NPC.cs:69422`)
+        // → the shared fighter walk (`:69526-70570`) with the ONE
         // per-type override: the walk stride `num108 = 12`
-        // (`:69528-69531` — the > 12 step, not the group's > 6; the
+        // (`:70443-70446` — the > 12 step, not the group's > 6; the
         // f27 Fritz num108=9 inline precedent — the wave-B helper
         // hard-codes > 6). NOT `isLikeATownNPC` (aiStyle 3,
-        // `:15813-15828`, no townNPC — `NPC.cs:6856-6866` gates on
+        // `:15853-15868`, no townNPC — `NPC.cs:6887-6896` gates on
         // 453 + the town flag), so `num57` = 0 and the wrap runs at
-        // the FULL 8-row count; NOT a town slime (`NPCID.cs:10119`'s
+        // the FULL 8-row count; NOT a town slime (`NPCID.cs:4448`'s
         // set = 670/678-684), so `num109` = row 2; NOT the 140/489
-        // idle-row-1 pair (`:69510`); NOT in the `:69647` air pin
-        // list — the group's air tail pins row 1 (`:69644-69645`).
+        // idle-row-1 pair (`:70425-70429`); NOT in the `:70562` air pin
+        // list — the group's air tail pins row 1 (`:70559-70560`).
         // The accumulator is the group's `|vx| * 2` THEN `++`
-        // (`:69552-69553` — not the 489 variant). The ai[0] pose
-        // zones (`:68662-69488`) are the documented skip (the f27
+        // (`:70467-70468` — not the 489 variant). The ai[0] pose
+        // zones (`:69540-70403`) are the documented skip (the f27
         // SkeletonMerchant precedent).
         FindFrameExtra7fKind::DemonTaxCollector => {
             if i.vy == 0.0 {
-                // `:68649-68656`.
+                // `:69526-69535`.
                 if i.direction == 1 {
                     s.sprite_dir = 1;
                 }
@@ -289,11 +289,11 @@ pub fn find_frame_extra7f(kind: FindFrameExtra7fKind, s: &mut FrameState, i: &Fr
                     s.sprite_dir = -1;
                 }
                 if i.vx == 0.0 {
-                    // `:69515-69519`.
+                    // `:70430-70434`.
                     s.row = 0;
                     s.counter = 0.0;
                 } else {
-                    // `:69521-69585` — num108 = 12 (the 534 override),
+                    // `:70436-70500` — num108 = 12 (the 534 override),
                     // num109 = row 2.
                     if s.row < 2 {
                         s.row = 2;
@@ -309,24 +309,24 @@ pub fn find_frame_extra7f(kind: FindFrameExtra7fKind, s: &mut FrameState, i: &Fr
                     }
                 }
             } else {
-                // `:69642-69646` — the group air tail: row 1, the
-                // counter zeroed; 534 is NOT in the `:69647` pin list.
+                // `:70557-70561` — the group air tail: row 1, the
+                // counter zeroed; 534 is NOT in the `:70562` pin list.
                 s.counter = 0.0;
                 s.row = 1;
             }
         }
-        // `case 535` in the slime strip group (`NPC.cs:70818` →
-        // `:70828-70845`; shared with 1/16/59/71/81/138/147/183/184/
+        // `case 535` in the slime strip group (`NPC.cs:71716` →
+        // `:71743-71759`; shared with 1/16/59/71/81/138/147/183/184/
         // 204/225/302/304/333-336/537/658/659/667/676): the num2-fed
         // counter — the machine copied VERBATIM from the extra-3
         // SpikedJungleSlime (the wave-A slime keep-one). The `num2`
-        // motion class (`NPC.cs:66696-66704`) doubles the counter
+        // motion class (`NPC.cs:67560-67575`) doubles the counter
         // while moving/airborne and triples it while attacking; the
         // >= 8 stride walks the FULL 2-row sheet wrapping to 0. The
         // `type == 302 || type == 304` spriteDirection snap
-        // (`:70824-70827`) is the town slimes' — 535 writes no flip.
+        // (`:71739-71742`) is the town slimes' — 535 writes no flip.
         FindFrameExtra7fKind::SlimeSpiked => {
-            // `NPC.cs:66696-66704` — the num2 motion class.
+            // `NPC.cs:67560-67575` — the num2 motion class.
             let num2 = if i.ai_action == 0 {
                 if i.vy < 0.0 {
                     2
@@ -342,7 +342,7 @@ pub fn find_frame_extra7f(kind: FindFrameExtra7fKind, s: &mut FrameState, i: &Fr
             } else {
                 0
             };
-            // `:70828-70845`.
+            // `:71743-71759`.
             s.counter += 1.0;
             if num2 > 0 {
                 s.counter += 1.0;
@@ -358,21 +358,21 @@ pub fn find_frame_extra7f(kind: FindFrameExtra7fKind, s: &mut FrameState, i: &Fr
                 s.row = 0;
             }
         }
-        // `case 536` in the zombie walker group (`NPC.cs:76344` →
-        // `:76347-76390`; shared with 3/52/53/132/161/186-189/200/223/
+        // `case 536` in the zombie walker group (`NPC.cs:77276` →
+        // `:77299-77343`; shared with 3/52/53/132/161/186-189/200/223/
         // 251/254/255/319-321/331/332/342/590/691): the machine copied
         // VERBATIM from wave A's `zombie_walk_frame` (the S1-D-3z
         // holiday-zombie precedent). The grounded ±1 flip
-        // (`:76347-76357` — 0 leaves the sprite alone); the air OR
-        // turn-around pin (`:76358-76363` — moving against the facing)
-        // zeroes the counter and pins row 2; the stand (`:76364-76369`)
+        // (`:77299-77309` — 0 leaves the sprite alone); the air OR
+        // turn-around pin (`:77310-77315` — moving against the facing)
+        // zeroes the counter and pins row 2; the stand (`:77316-77321`)
         // zeroes both to row 0; the walk accumulates `|vx|` with NO +1
-        // (`:76370`) and the <8/<16/<24/<32 bands pick rows 0/1/2/1
-        // (`:76371-76386`); the final else (`:76387-76390`) zeroes the
+        // (`:77322`) and the <8/<16/<24/<32 bands pick rows 0/1/2/1
+        // (`:77323-77338`); the final else (`:77339-77342`) zeroes the
         // counter WITHOUT writing the row — the lap HOLDS row 1 for
         // that tick (the wave-A verbatim quirk). No rotation write.
         FindFrameExtra7fKind::TheBride => {
-            // `:76347-76357`.
+            // `:77299-77309`.
             if i.vy == 0.0 {
                 if i.direction == 1 {
                     s.sprite_dir = 1;
@@ -381,7 +381,7 @@ pub fn find_frame_extra7f(kind: FindFrameExtra7fKind, s: &mut FrameState, i: &Fr
                     s.sprite_dir = -1;
                 }
             }
-            // `:76358-76390`.
+            // `:77310-77342`.
             if i.vy != 0.0 || (i.direction == -1 && i.vx > 0.0) || (i.direction == 1 && i.vx < 0.0) {
                 s.counter = 0.0;
                 s.row = 2;
@@ -400,7 +400,7 @@ pub fn find_frame_extra7f(kind: FindFrameExtra7fKind, s: &mut FrameState, i: &Fr
                     s.row = 1;
                 } else {
                     // The C# leaves `frame.Y` alone here
-                    // (`:76387-76390`).
+                    // (`:77339-77342`).
                     s.counter = 0.0;
                 }
             }
@@ -431,7 +431,7 @@ mod tests {
     }
 
     /// The frame-count table agrees with the port's verbatim
-    /// `NPC_FRAME_COUNT` (`Main.cs:67082` initializer cross-check).
+    /// `NPC_FRAME_COUNT` (`Main.cs:2047` initializer cross-check).
     #[test]
     fn f26s7f_frame_counts_match_the_port_table() {
         let table = crate::render::entities::NPC_FRAME_COUNT;
@@ -546,7 +546,7 @@ mod tests {
 
     /// The tax collector's idle zeroes BOTH row and counter (NOT the
     /// 140/489 row-1 pair); the air pins row 1 + zeroes the counter
-    /// (NOT in the :69647 row-0 pin list) with the sprite UNTOUCHED.
+    /// (NOT in the :70562 row-0 pin list) with the sprite UNTOUCHED.
     #[test]
     fn f26s7f_the_tax_collector_idle_and_air_pins() {
         let k = FindFrameExtra7fKind::DemonTaxCollector;

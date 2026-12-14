@@ -36,8 +36,11 @@
 //! Hunter floor's `hunter_active` input (`CanApplyHunterPotionEffects` =
 //! the perspective player's `detectCreature`) needs the `draw_npcs`
 //! signature threaded with the player flag — that tail is contested by
-//! c39/d70, so it stays `false` here and the exact hunk is published in
-//! research/77 §2. The behind-tiles black-out scan (`Main.cs:22922-22938`)
+//! c39/d70, so the plain [`tint_flags_from_buffs`] still passes `false`/
+//! `false`; the parameterised [`tint_flags_from_buffs_with`] is the exact
+//! seam the call site needs (a04-S05-086-3 exposes it, the wiring itself
+//! stays blocked on `render/entities.rs`). The behind-tiles black-out scan
+//! (`Main.cs:22922-22938`)
 //! that PRECEDES the chain in C# is WIRED at the same site (the ±8 px box
 //! vs zero-brightness cells, the 113/114 WoF exemption). The G6 `npc_key`
 //! is widened to hash the tint-relevant buff state (`npc.rs::render_key`,
@@ -51,10 +54,29 @@ use crate::npc::Npc;
 /// reads, via `NpcBuffs::has_buff` (the `FindBuffIndex` immune-table gate).
 /// `can_display_buffs` is false for the Golem body/head/fists (the C#
 /// `canDisplayBuffs = false` arms `NPC.cs:18008-18021`, types 245-248; the
-/// free head 249 keeps it true). `hunter_active`/`hunter_friendly` are the
-/// contested Hunter-potion inputs — `false` until the research/77 §2
-/// threading lands (the debuff arms are independent of them).
+/// free head 249 keeps it true).
+///
+/// `hunter_active`/`hunter_friendly` are the two perspective-player inputs
+/// of the chain's LAST arm (`NPC.cs:92370-92399`, the `CanApplyHunterPotion
+/// Effects() && lifeMax > 1` floor): `CanApplyHunterPotionEffects`
+/// (`:92277-92280`) is the local player's `detectCreature`, and the
+/// friendly half is `NPC.AppearsFriendlyToHunterPotion` (`:92378`, ported as
+/// `tr_core::shimmer::appears_friendly_to_hunter_potion`). This form keeps
+/// both `false` (the draw site still calls it — a04-S05-086-3).
 pub fn tint_flags_from_buffs(n: &Npc) -> NpcTintFlags {
+    tint_flags_from_buffs_with(n, false, false)
+}
+
+/// [`tint_flags_from_buffs`] with the Hunter-potion inputs supplied — the
+/// exact seams the C# reads off `Main.player[Main.myPlayer]`
+/// (`NPC.cs:92370`): `hunter_active` = `detectCreature` (the caller's
+/// `player.detect_creature`) and `hunter_friendly` =
+/// `AppearsFriendlyToHunterPotion` (`:92378`). Zero RNG either way.
+pub fn tint_flags_from_buffs_with(
+    n: &Npc,
+    hunter_active: bool,
+    hunter_friendly: bool,
+) -> NpcTintFlags {
     let b = &n.buffs;
     NpcTintFlags {
         // `NPC.cs:18008-18021` — 245/246/247/248 clear canDisplayBuffs.
@@ -79,11 +101,11 @@ pub fn tint_flags_from_buffs(n: &Npc) -> NpcTintFlags {
         dripping_slime: b.has_buff(137),       // `:92049-92052`
         dripping_sparkle_slime: b.has_buff(320), // `:92053-92056`
         ichor: b.has_buff(69),                 // `:92021-92024`
-        // The contested Hunter inputs (research/77 §2): false until the
-        // detect_creature threading + f47's friendly predicate land.
-        hunter_active: false,
+        // The Hunter-potion inputs (`NPC.cs:92370-92399`): the perspective
+        // player's `detectCreature` and the friendly predicate's result.
+        hunter_active,
         life_max_gt_1: n.max_hp > 1,
-        hunter_friendly: false,
+        hunter_friendly,
     }
 }
 
@@ -421,6 +443,30 @@ mod tests {
         // worlds keep the pre-wiring key bit-for-bit.
         let g = Npc::new(crate::npc::NpcKind::Golem, 0.0, 0.0, 1, 0.0);
         assert_eq!(tint_key(&g), 0);
+    }
+
+    /// a04-S05-086-3 — the Hunter-potion inputs ride the parameterised
+    /// fold: `detectCreature` (`hunter_active`) + the friendly predicate
+    /// (`hunter_friendly`) reach the chain (`NPC.cs:92370-92399`), the
+    /// plain `tint_flags_from_buffs` keeps both false.
+    #[test]
+    fn a04_s05_086_3_the_hunter_inputs_reach_the_fold() {
+        let n = Npc::new(crate::npc::NpcKind::DemonEye, 0.0, 0.0, 1, 0.0);
+        let plain = tint_flags_from_buffs(&n);
+        assert!(!plain.hunter_active && !plain.hunter_friendly);
+        let hostile = tint_flags_from_buffs_with(&n, true, false);
+        assert!(hostile.hunter_active && !hostile.hunter_friendly);
+        assert_eq!(
+            npc_color_tinted_by_buffs([0, 0, 0, 255], &hostile),
+            [255, 50, 50, 255],
+            "the hostile floor is reachable through the fold"
+        );
+        let friendly = tint_flags_from_buffs_with(&n, true, true);
+        assert!(friendly.hunter_friendly);
+        assert_eq!(
+            npc_color_tinted_by_buffs([0, 0, 0, 255], &friendly),
+            [50, 255, 50, 255]
+        );
     }
 
     /// The LIVE chain end-to-end: a poisoned DemonEye's light colour

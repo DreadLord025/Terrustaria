@@ -251,6 +251,11 @@ pub struct Wiring {
     snowball_cannon_cooldown: i32,
     /// `_wireSkip`: tiles already `HitWireSingle`'d in the running flood.
     skip: HashSet<(i32, i32)>,
+    /// `Wiring.CurrentUser` (`Wiring.cs:67`): the player a wire-fired device
+    /// belongs to, set by the `59 HitSwitch` shell (`SetCurrentUser(whoAmI)`
+    /// before the trip, cleared after; `MessageBuffer.cs:2758-2762`). The
+    /// cannon arm consumes it as `ai1 = owner + 1` (a14-g04-8).
+    current_user: i32,
     /// The entity half of `Collision.EmptyTile(ignoreTiles: true)`
     /// (`Collision.cs:1359-1378`, research/95 §8.1): the live player/NPC
     /// rectangles `(x, y, w, h)` in pixels, snapshotted by the app right
@@ -511,6 +516,13 @@ const TELEPORT_ROSTER_B: &[u16] = &[18, 20, 124, 178, 208, 353, 633, 663];
 impl Wiring {
     pub fn new() -> Self {
         Self::default()
+    }
+
+    /// `Wiring.SetCurrentUser` (`Wiring.cs:77-87`): the caller sets the
+    /// wire-fire's owner before `hit_switch` and clears it to 0 after
+    /// (`set_current_user(0)`), matching `MessageBuffer.cs:2758-2762`.
+    pub fn set_current_user(&mut self, user: i32) {
+        self.current_user = user;
     }
 
     /// Seeds the wiring RNG stream (call once per world load) — the port's
@@ -1776,7 +1788,7 @@ impl Wiring {
         };
         // `:50609-50613`: the bunny carries `ai0 = 1`, the explosives `ai1 = owner + 1`.
         let ai0 = if ammo == 5 { 1.0 } else { 0.0 };
-        let ai1 = if ammo == 2 { 1.0 } else { 0.0 };
+        let ai1 = if ammo == 2 { self.current_user as f32 + 1.0 } else { 0.0 };
         // `:50614-50656`: the angle table (0..8), the fixed row of 9 values.
         let (num2, num3): (f32, f32) = match angle {
             1 => (7.5, -2.5),

@@ -23,8 +23,10 @@
 //! overrides, the aim rotation with the 694 sprite flip, and the two
 //! stationary book states (`ai[3] == 3` closed / `ai[3] == 4` just-hit
 //! wake-up). The collision side is `noTileCollide` (`SetDefaults`), so
-//! the step is a raw integration (`UpdateCollision`'s dry move,
-//! `NPC.cs:92538-92540` + `:92605-92607`); `Collision_DecideFallThroughPlatforms`
+//! the step is the raw integration (`NPC.cs:91733-91741`: the
+//! `oldPosition`/`oldDirection` capture, `position += velocity`, then the
+//! `Collision.WetCollision` water strip);
+//! `Collision_DecideFallThroughPlatforms`
 //! forces `aiStyle == 10` through platforms (`NPC.cs:92924-92927`) — moot
 //! under noTileCollide.
 //!
@@ -150,9 +152,10 @@ fn safe_normalize_unit_y(x: f32, y: f32) -> (f32, f32) {
 /// `net_mode` is `Main.netMode` (0 single-player, 1 client, 2 server);
 /// `rng` is the caller's `Main.rand` stream — drawn from ONLY at
 /// `:21851` (see the module note). The step ends with the
-/// `noTileCollide` integration (`NPC.cs:92538-92540`, `:92605-92607`);
-/// the caller's own collision pass must skip these kinds, as
-/// `Npc::integrate_no_tile_collide` does for the ported flyers.
+/// `noTileCollide` integration (`NPC.cs:91712-91715`,
+/// `:91733-91741` = [`Npc::integrate_no_tile_collide`]); the caller's
+/// own collision pass must skip these kinds, as that helper does for the
+/// ported flyers.
 pub fn style10_ai(
     npc: &mut Npc,
     world: &World,
@@ -163,24 +166,16 @@ pub fn style10_ai(
     rng: &mut UnifiedRandom,
 ) -> Style10Out {
     let mut out = Style10Out::default();
-    // The `noTileCollide` half of `UpdateCollision` runs even on the
+    // The `noTileCollide` branch of the `UpdateNPC` step runs even on the
     // arm's early-return ticks — capture + integrate on every exit.
     let result = style10_core(npc, world, player, npc_type, just_hit, net_mode, rng, &mut out);
-    // `:90473-90476` — the dead-band X snap (`(double)velocity.X < 0.005 &&
-    // > -0.005 → 0`), the `UpdateNPC` step that runs BEFORE the noTileCollide
-    // integration (the axis 56/72 arms' precedent). The double compare is
-    // the C#'s own (the f32→f64 cast keeps the 0.005 band exact).
-    if (npc.vx as f64) < 0.005 && (npc.vx as f64) > -0.005 {
-        npc.vx = 0.0;
-    }
-    // `:92538-92540` — `oldVelocity` capture, the collide flags reset.
-    npc.old_vx = npc.vx;
-    npc.old_vy = npc.vy;
-    npc.collide_x = false;
-    npc.collide_y = false;
-    // `:92605-92607` — `position += velocity` (no tile collision).
-    npc.x += npc.vx;
-    npc.y += npc.vy;
+    // `:91712-91715` + `:91733-91741` — the shared `noTileCollide` tail:
+    // the X dead-band, `oldPosition`/`oldDirection`, `position +=
+    // velocity`, then the `Collision.WetCollision ->
+    // TryRemovingWaterPerishableEffects(false)` strip (24/323/120). The
+    // house helper carries all of it — no `oldVelocity`/collide-flag
+    // writes, which the C# noTileCollide branch does not touch either.
+    npc.integrate_no_tile_collide(world);
     result
 }
 
@@ -380,14 +375,16 @@ fn style10_core(
     }
     // `:21750-21766` — the aim rotation (not while charging): the
     // sprite faces the aim's opposite, the mimic flips once more.
+    // `(float)Math.Atan2` — the double widening then the f32 cast.
     if !charging {
         if aim_x > 0.0 {
             npc.sprite_dir = -1;
-            npc.rotation = aim_y.atan2(aim_x);
+            npc.rotation = (aim_y as f64).atan2(aim_x as f64) as f32;
         }
         if aim_x < 0.0 {
             npc.sprite_dir = 1;
-            npc.rotation = aim_y.atan2(aim_x) + std::f32::consts::PI;
+            npc.rotation = (aim_y as f64).atan2(aim_x as f64) as f32
+                + std::f64::consts::PI as f32;
         }
         if is_mimic {
             npc.sprite_dir *= -1;
@@ -691,13 +688,13 @@ mod tests {
         let p = player_right(&n, &w, 400.0);
         style10_ai(&mut n, &w, &p, CURSED_SKULL, false, 0, &mut rng);
         assert_eq!(n.sprite_dir, -1, "aim right (:21752-21756)");
-        assert_eq!(n.rotation, 0.0f32.atan2(1.0));
+        assert_eq!(n.rotation, (0.0f64).atan2(1.0) as f32);
         let mut n = skull(CURSED_SKULL, 1000.0, 1000.0);
         let (cx, cy) = n.center();
         let p = player_at(&w, cx - 400.0 - 10.0, cy - 21.0); // aim left
         style10_ai(&mut n, &w, &p, CURSED_SKULL, false, 0, &mut rng);
         assert_eq!(n.sprite_dir, 1, "aim left (:21757-21761)");
-        assert_eq!(n.rotation, 0.0f32.atan2(-1.0) + std::f32::consts::PI);
+        assert_eq!(n.rotation, (0.0f64).atan2(-1.0) as f32 + std::f64::consts::PI as f32);
         let mut n = skull(WATER_BOLT_MIMIC, 1000.0, 1000.0);
         let p = player_right(&n, &w, 400.0);
         style10_ai(&mut n, &w, &p, WATER_BOLT_MIMIC, false, 0, &mut rng);

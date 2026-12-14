@@ -681,63 +681,13 @@ pub(crate) fn door_item(style: i32) -> u16 {
 /// `WorldGen.GetItemDrop_Dressers` (`WorldGen.cs:49855-50037`) = the
 /// `Chest.dresserTypeToIcon` table (`Chest.cs:252-256` fills it from this
 /// fn): default 334; styles 1-3 → `646 + style`, 4 → 918, 5-15 →
-/// `2386 + style - 5`, then the per-style tail (16..64).
+/// `2386 + style - 5`, then the per-style tail (16..64). Delegates to the
+/// ONE port, [`crate::chest::get_item_drop_dressers`].
 pub(crate) fn item_drop_dressers(style: i32) -> u16 {
-    match style {
-        1..=3 => (646 + style) as u16,
-        4 => 918,
-        5..=15 => (2386 + style - 5) as u16,
-        16 => 2529,
-        17 => 2545,
-        18 => 2562,
-        19 => 2577,
-        20 => 2637,
-        21 => 2638,
-        22 => 2639,
-        23 => 2640,
-        24 => 2816,
-        25 => 3132,
-        26 => 3134,
-        27 => 3133,
-        28 => 3911,
-        29 => 3912,
-        30 => 3913,
-        31 => 3914,
-        32 => 3934,
-        33 => 3968,
-        34 => 4148,
-        35 => 4169,
-        36 => 4190,
-        37 => 4211,
-        38 => 4301,
-        39 => 4569,
-        40 => 5151,
-        41 => 5172,
-        42 => 5193,
-        43 => 5551,
-        44 => 5604,
-        45 => 5692,
-        46 => 5715,
-        47 => 5741,
-        48 => 5766,
-        49 => 5787,
-        50 => 5808,
-        51 => 5829,
-        52 => 5848,
-        53 => 5868,
-        54 => 5888,
-        55 => 5908,
-        56 => 5942,
-        57 => 5965,
-        58 => 5985,
-        59 => 6008,
-        60 => 6031,
-        61 => 6054,
-        62 => 6077,
-        63 => 6099,
-        64 => 6121,
-        _ => 334,
-    }
+    // The ONE port: `chest::get_item_drop_dressers` (`WorldGen.cs:49855-
+    // 50036`) — the chest table's `tr_core::edit::item_drop_chests` shape,
+    // so the two consumers cannot drift.
+    crate::chest::get_item_drop_dressers(style)
 }
 
 /// The dresser hover TEXT arm (§5 row 11, `Player.cs:33733-33771`): the

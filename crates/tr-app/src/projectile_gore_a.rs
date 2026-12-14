@@ -31,16 +31,40 @@
 //! later; the full 165-site census lives in docs/ANALYSIS.md
 //! "The Projectile gore sites (W4-g16)".
 //!
+//! ## Wiring status — five site fns still have no caller (tracked, not silent)
+//!
+//! Wired already: `ai503_trail` (`projectile_dust.rs:639`,
+//! `projectile.rs:18470`), `falling_star_trail` (`projectile.rs:9156`),
+//! `tombstone_landing_gore` (`projectile_gore_b.rs:156`) and
+//! `ai_style2_gore` (`special_arrows.rs:906`). The other five are deferred
+//! to the cross-file wiring round; their C# sites are open
+//! (`Projectile.cs:17463`, `:22278`, `:24187`, `:24211`, `:24230`) and the
+//! hosts still roll the same gates as dummies, so this is a missing
+//! dispatch, NOT a spawn that already happens:
+//!
+//! | fn | C# site | host holding the dummy today |
+//! | --- | --- | --- |
+//! | `enchant_seven_gore` | `:17463` | `projectile_dust.rs:3442-3456` (the `Next(40)` block) |
+//! | `super_star_trail` | `:22278` | `projectile_ai_misc.rs:1693-1699` (AI_151) |
+//! | `shadowflare_trail` | `:24187` | `projectile_dust.rs` `style5_shooting_star` (`725/726/1133`) + `projectile.rs:18515-18519` |
+//! | `ai723_trail` | `:24211` | `projectile.rs:18492-18499` + `projectile_dust.rs` (`kind == 723`) |
+//! | `ai9_trail` | `:24230` | the aiStyle-5 type-9 arm (no gate stub yet) |
+//!
+//! Each host must call the fn and drop its dummy gate, so the gate rolls
+//! exactly once in C# order.
+//!
 //! ## RNG contract (the update's stream)
 //!
 //! Every site runs inside `Main.UpdateProjectiles` (`Main.cs:34865`
 //! forward) under that pass's `Main.rand`; the caller hands the stream in
 //! and every draw hits it in C# order:
 //!
-//! * Enchant-7: the `Next(20)` dust gate (`:17441`) ALWAYS rolls (the dust
-//!   body is the documented skip); the `Next(40)` gore gate (`:17450`)
-//!   then the taken branch's `Next(276, 283)` type, the pool's two kicks
-//!   (`Gore.cs:1327-1328`) and the five post-writes' rolls (`:17453-17457`).
+//! * Enchant-7: the `Next(20)` dust gate (`:17441`) is the DUST host's and
+//!   rolls there (`projectile_dust.rs:3429`), before this fn — the gore fn
+//!   starts at the `Next(40)` gore gate (`:17450`), then the taken branch's
+//!   `Next(276, 283)` type, the pool's two kicks (`Gore.cs:1327-1328`) and
+//!   the five post-writes' rolls (`:17453-17457`). Every fn here starts at
+//!   its own gate (the ai503/ai_style2 convention).
 //! * The trail gates (`Next(6)`/`Next(24)`/`Next(20)`) roll ONLY when the
 //!   hitbox intersects the padded screen rect — the C# `&&` short-circuit;
 //!   `on_screen` is the caller-resolved stand-in (the port's screen seam).
@@ -54,8 +78,9 @@
 //!
 //! * The dust bodies around each site are the dust lanes' (the
 //!   `projectile_ai_misc.rs` census precedent); only the GORE draws ride
-//!   here. The enchant-7 dust GATE roll is consumed because it precedes
-//!   the gore gate on the same stream (`:17441`).
+//!   here. A dust gate that precedes one on the same stream is the dust
+//!   host's, not ours — the enchant-7 `Next(20)` (`:17441`) rolls inside
+//!   `projectile_dust.rs:3429`.
 //! * `Main.tenthAnniversaryWorld` (site 7) rides [`TrailCtx`] — the
 //!   second `SelectRandom` REPLACES the first's value but BOTH draws stay
 //!   on the stream (`:23975-23978`).
@@ -65,7 +90,7 @@
 //!   at wiring; the witnesses read the pool's own gate.
 //!
 //! See docs/ANALYSIS.md "The Projectile gore sites (W4-g16)".
-#![allow(dead_code)] // wiring deferred (code-only mode) — the UpdateProjectiles claim is the follow-up round
+#![allow(dead_code)] // five site fns unwired — tracked in "Wiring status" above (cross-file round)
 
 use crate::projectile::Projectile;
 use glam::Vec2;
@@ -111,9 +136,10 @@ pub fn enchant_seven_gore(
     if len > 4.0 {
         vector *= 4.0 / len;
     }
-    // `:17441` — the dust gate ALWAYS rolls; the dust body is the skip.
-    let _dust_gate = rng.next_max(20);
     // `:17450-17457` — the gore gate, then the type + kicks + five rolls.
+    // The `Next(20)` dust gate that precedes it in C# (`:17441`) is NOT
+    // re-rolled here: the dust host owns it (`projectile_dust.rs:3429`) and
+    // rolls it before this call, so exactly one draw lands on the stream.
     if rng.next_max(40) == 0 {
         let ty = rng.next_range(276, 283);
         let idx = gore.new_gore(&mut crate::projectile::DynGoreRng(rng), world, p.pos, vector, ty, 1.0);
@@ -296,20 +322,20 @@ mod tests {
         p
     }
 
-    /// `Projectile.cs:17441-17457` — the enchant-7 stream: the dust gate
-    /// ALWAYS rolls, then the gore gate; a taken branch adds the type, the
-    /// two kicks and the five post-write rolls. The twin replays the C#
-    /// argument draws + the NewGore internals on a second stream.
+    /// `Projectile.cs:17463-17471` — the enchant-7 gore stream: the dust
+    /// host's `Next(20)` gate is NOT re-rolled here (`projectile_dust.rs:3429`
+    /// owns it), so the fn starts at the gore gate; a taken branch adds the
+    /// type, the two kicks and the five post-write rolls. The twin replays
+    /// the C# argument draws + the NewGore internals on a second stream.
     #[test]
-    fn w4_g16_the_enchant_seven_gore_keeps_both_gates_on_the_stream() {
+    fn w4_g16_the_enchant_seven_gore_starts_at_the_gore_gate() {
         let w = air();
         let p = proj();
-        // Find a seed whose Next(40) (the second draw) is 0 — the taken
-        // branch — without assuming the stream's values.
+        // Find a seed whose FIRST draw — Next(40) — is 0 (the taken branch),
+        // without assuming the stream's values.
         let mut seed = 0;
         loop {
             let mut probe = UnifiedRandom::new(seed);
-            let _ = probe.next_max(20);
             if probe.next_max(40) == 0 {
                 break;
             }
@@ -319,7 +345,6 @@ mod tests {
         let mut rng = UnifiedRandom::new(seed);
         enchant_seven_gore(&p, &mut gore, &mut rng, &w);
         let mut twin = UnifiedRandom::new(seed);
-        let _ = twin.next_max(20); // the dust gate
         let _ = twin.next_max(40); // the gore gate (taken)
         let _ty = twin.next_range(276, 283);
         let _ky = twin.next_range(10, 31); // NewGore Y kick

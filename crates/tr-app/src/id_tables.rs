@@ -6,8 +6,8 @@
 /// `DustID`'s constants verbatim — `(id, const name)`; the C# leaves ids
 /// like 7/19..22/24..28 unnamed (the vanilla file's own gaps), so the walk
 /// carries the named ones with the `t_*` alias spellings
-/// (`DustID.cs` — 196 named constants + the `t_*` aliases,
-/// `DustID.Count = 332` `:423`; the vanilla file's ids 7, 19..22, 24..28,
+/// (`DustID.cs` — 184 primary named constants + the 23 `t_*`/Gem aliases,
+/// 207 rows; `DustID.Count = 332` `:373`; the vanilla file's ids 7, 19..22, 24..28,
 /// 33, 37..39, 41..42, 44..46, 48..56, 67, 71..74, 76..77, 79, 85, 92,
 /// 98..106, 108..109, 116..124, 126, 128..134, 136..137, 140..142,
 /// 144..146, 149..151, 153..155, 159, 161, 163..165, 172, 175..183, 186,
@@ -223,12 +223,14 @@ pub const DUST_ID: &[(i32, &str)] = &[
     (138, "GemAmber"),
 ];
 
-/// `DustID.Count` (`DustID.cs:423`): 332 — the dust array bounds.
+/// `DustID.Count` (`DustID.cs:373`): 332 — the dust array bounds.
 pub const DUST_COUNT: i32 = 332;
 
 /// `SoundID`'s two-arg styles — `(const name, soundId, style)`;
 /// 343 entries (`SoundID.cs`'s static ctor; the `WithVolume*` modifiers
-/// ride the S1-E-24 power where present).
+/// ride the S1-E-24 power where present). Production code resolves cues
+/// through the generated `crate::soundid::SOUND_STYLES`; this table is a
+/// witness only — the `s1_f_6` test cross-checks every row against it.
 pub const SOUND_STYLE: &[(&str, i32, i32)] = &[
     ("NPCHit1", 3, 1),
     ("NPCHit2", 3, 2),
@@ -1638,8 +1640,12 @@ pub const ARMOR_SHIELD_COUNT: i32 = 13;
 ///   (`:38208`'s per-counter flag). The Empress (636) kind + its
 ///   `ai[0] 0/10` skip arrive with d125 — the `hurt_cooldown` entry is
 ///   the split-contract API it passes `IMMUNITY_BOSS_NO_CHEESE` through.
-/// * `LegacyUnused2` 2 — NO consumer anywhere in the C# (the definition
-///   is the only reference; the retired second legacy counter).
+/// * `LegacyUnused2` 2 — the DD2-ogre slam lane, not dead: on the frame rows
+///   15..18 of types 576/577 `NPC.GetMeleeCollisionData` writes
+///   `specialHitSetter = 2` (`NPC.cs:96641-96674`), the caller passes it out
+///   (`Player.cs:31651`) and reads `hurtCooldowns[2]` (`:31687-31689`), so the
+///   slam lands through the General lane's i-frames via slot 2. Port:
+///   `npc_ai_other.rs` passes this constant at the same four rows.
 /// * `WrongBugNet` 3 — the lava-bait bug-net burn (`:44723`). Port:
 ///   `bug_net.rs`'s `LavaHurt` arm passes the id (not a Retaliate member).
 /// * `Lava` 4 — the lava hurt (`:27708`, gated `:27679`). Port: the
@@ -1769,8 +1775,10 @@ pub const ARMOR_NECK: &[(i32, &str)] = &[
 pub const ARMOR_NECK_COUNT: i32 = 15;
 
 /// W4-d115 wiring round — the `Item.neckSlot` census: EVERY `neckSlot =`
-/// assignment in `Item.cs` (the generated `ItemDef` carries no neck
-/// slot, so the table lives here — the `ARMOR_NECK` convention).
+/// assignment in `Item.cs`. The generated `ItemDef` carries the same field
+/// (`itemdata.rs`, e.g. 3224 → `neck_slot: 8`), so this table is a duplicate
+/// kept as a witness: the two must agree until `player.rs` reads the generated
+/// field instead of `item_neck_slot` — the `ARMOR_NECK` convention.
 /// `(item_id, neckSlot, Item.cs line)`:
 /// * 554 Cross Necklace → 2 (`:7992`) — the dodge family's parry item;
 /// * 862 Star Veil → 5 (`:11476`);
@@ -1817,6 +1825,36 @@ pub fn item_neck_slot(kind: u16) -> i32 {
         .map_or(-1, |&(_, s)| s)
 }
 
+/// `ItemID.Sets.TrapSigned` (`ID/ItemID.cs:1096`, `Factory.CreateBoolSet`):
+/// the wire-verified trap family — `DrawItemIcon` draws the 8x8 `Wires`
+/// badge `(4,58)` at the icon's top-right for every member
+/// (`UI/ItemSlot.cs:2941-2946`). Kept in the C# order.
+pub const ITEM_TRAP_SIGNED: &[u16] = &[
+    3665, 3666, 3667, 3668, 3669, 3670, 3671, 3672, 3673, 3674, 3675, 3676, 3677, 3678, 3679,
+    3680, 3681, 3682, 3683, 3684, 3685, 3686, 3687, 3688, 3689, 3690, 3691, 3692, 3693, 3694,
+    3695, 3696, 3697, 3698, 3699, 3700, 3701, 3703, 3702, 3704, 3705, 3706, 3886, 3887, 3950,
+    3976, 4164, 4185, 4206, 4227, 4266, 4268, 4585, 4713, 5167, 5188, 5209, 5567, 5620, 5708,
+    5731, 5754, 5776, 5797, 5818, 5839, 5857, 5878, 5897, 5918, 5952, 5974, 5995, 6018, 6041,
+    6064, 6087, 6131,
+];
+
+/// `ItemID.Sets.DrawUnsafeIndicator` (`ID/ItemID.cs:72`): the 19 kinds whose
+/// icon carries the `Extra[258]` "unsafe" badge (`UI/ItemSlot.cs:2947-2954`).
+pub const ITEM_DRAW_UNSAFE_INDICATOR: &[u16] = &[
+    5363, 5365, 5366, 5367, 5368, 5369, 5370, 5371, 5372, 5373, 5376, 5375, 5374, 3988, 5384,
+    5532, 5533, 5545, 5546,
+];
+
+/// `ItemID.Sets.TrapSigned[item.type]` (`UI/ItemSlot.cs:2941`).
+pub fn item_trap_signed(kind: u16) -> bool {
+    ITEM_TRAP_SIGNED.contains(&kind)
+}
+
+/// `ItemID.Sets.DrawUnsafeIndicator[item.type]` (`UI/ItemSlot.cs:2947`).
+pub fn item_draw_unsafe_indicator(kind: u16) -> bool {
+    ITEM_DRAW_UNSAFE_INDICATOR.contains(&kind)
+}
+
 /// `Item.faceSlot` assignments (`Item.cs:3765..:44234`) — the eighteen
 /// accessory face slots the port derives `Player.face`/`Player.faceHead`
 /// from. The C# default is −1 (`Item.cs:227`).
@@ -1861,6 +1899,17 @@ pub fn item_face_slot(kind: u16) -> i32 {
 /// `CreateBoolSet(false, 2, 3, 4, 19)`. A worn face item in one of these
 /// slots hides the hair (`GetHairSettings` `Player.cs:16905-16908`).
 pub const FACE_PREVENT_HAIR_DRAW: [i32; 4] = [2, 3, 4, 19];
+
+/// `ArmorIDs.Face.Sets.OverrideHelmet` (`ArmorIDs.cs:2182`):
+/// `CreateBoolSet(false, 2, 3, 4, 19)`. `PlayerFrame`'s face block
+/// (`Player.cs:36310-36320`) drops the head armor (`head = -1`) and the
+/// face-head slot when the worn face slot is one of these.
+pub const FACE_OVERRIDE_HELMET: [i32; 4] = [2, 3, 4, 19];
+
+/// `ArmorIDs.Face.Sets.DrawInFaceUnderHairLayer` (`ArmorIDs.cs:2184`):
+/// `CreateBoolSet(false, 5)`. The face slot survives the face block; every
+/// other non-override slot clears `face` (`Player.cs:36316-36319`).
+pub const FACE_DRAW_IN_UNDER_HAIR: [i32; 1] = [5];
 
 /// `ArmorIDs.Face.Sets.DrawInFaceHeadLayer` (`ArmorIDs.cs:2359`):
 /// `CreateBoolSet(false, 12, 10, 13, 11)`. These face slots fill
@@ -2152,6 +2201,15 @@ pub fn prevent_face_mask_draw(head: i16) -> bool {
     PREVENT_FACE_MASK_DRAW.contains(&head)
 }
 
+/// `ArmorIDs.Head.Sets.PreventFaceFlowerDraw` (`ArmorIDs.cs:22`): the heads
+/// that hide the visible face-flower accessory (`PlayerDrawLayers.cs:2841`).
+const PREVENT_FACE_FLOWER_DRAW: [i16; 2] = [92, 275];
+
+/// `ArmorIDs.Head.Sets.PreventFaceFlowerDraw[head]`.
+pub fn prevent_face_flower_draw(head: i16) -> bool {
+    PREVENT_FACE_FLOWER_DRAW.contains(&head)
+}
+
 /// `ItemID.Sets.ItemIconPulse` (`ItemID.cs:1319`): the held-item glow's
 /// `Main.essScale` pulse in `ItemSlot.GetItemLight` (`ItemSlot.cs:3782-3790`).
 pub const ITEM_ICON_PULSE: [u16; 12] = [
@@ -2321,12 +2379,13 @@ mod tests {
         }
     }
 
-    /// S1-F-6 — the walks' coverage: dust carries the C#'s 196 named
-    /// constants (the file's own gaps — 7, the 19..22 band, 24..28 — stay
-    /// unnamed; `DustID.Count = 332` bounds the array); 343 sound styles;
-    /// the sixteen armor tables' 1020 constants with their `Count` bounds;
-    /// the slot ledger reproducing `Inventory0 = 58`
-    /// (`PlayerItemSlotID.cs:175`).
+    /// S1-F-6 — the walks' coverage: dust carries the C#'s 184 primary named
+    /// constants plus the 23 `t_*`/Gem aliases (207 rows; the file's own gaps
+    /// — 7, the 19..22 band, 24..28 — stay unnamed; `DustID.Count = 332`
+    /// bounds the array); 343 sound styles; the sixteen armor tables' 1020
+    /// constants with their `Count` bounds; the slot ledger reproducing
+    /// `Inventory0 = 0` (`PlayerItemSlotID.cs:175`: the first
+    /// `AllocateSlots(58)` returns `_nextSlotId` = 0).
     #[test]
     fn s1_f_6_the_id_walks_match_the_csharp_tables() {
         assert_eq!(DUST_ID.len(), 207, "every named dust constant (the t_* aliases ride)");
@@ -2342,6 +2401,20 @@ mod tests {
             "the primary spelling stays"
         );
         assert_eq!(SOUND_STYLE.len(), 343, "the sound style walk");
+        // The table is a witness only: production resolves cues through the
+        // generated `soundid::SOUND_STYLES`, so every row must equal its
+        // counterpart there or a drift between the two tables goes unnoticed.
+        for &(name, sound_id, style) in SOUND_STYLE {
+            let row = crate::soundid::SOUND_STYLES
+                .iter()
+                .find(|r| r.name == name)
+                .unwrap_or_else(|| panic!("{name} missing from SOUND_STYLES"));
+            assert_eq!(
+                (i32::from(row.sound_id), row.style),
+                (sound_id, style),
+                "{name}"
+            );
+        }
         assert_eq!(ARMOR_HEAD.len(), 293);
         assert_eq!(ARMOR_HEAD_COUNT, 293);
         assert_eq!(ARMOR_BODY_COUNT, 262);
@@ -2906,8 +2979,11 @@ mod tests {
         ];
         assert_eq!(names, cs_fields, "the SoundID field walk, ctor order");
 
-        }    /// W4-d115 lane 19 — the ImmunityCooldownID table + the four sets
+    }
+
+    /// W4-d115 lane 19 — the ImmunityCooldownID table + the four sets
     /// verbatim (`ID/ImmunityCooldownID.cs:47-82`).
+    #[test]
     fn w4_d115_lane19_the_immunity_cooldown_table_matches_the_csharp() {
         assert_eq!(IMMUNITY_COOLDOWN_ID.len(), 7, "the seven ids");
         assert_eq!(IMMUNITY_COOLDOWN_COUNT, 6, "Count excludes General's -1");
@@ -2925,16 +3001,20 @@ mod tests {
             assert_eq!(immunity_team_damage_share(id), matches!(id, -1 | 1), "id {id}");
         // ImmuneTimerOnlyLimitsEffects = {PaladinsShield} (`:52`).
             assert_eq!(immunity_timer_only_limits_effects(id), id == 5, "id {id}");
+        }
         // The port's lane membership census: lava/tile/bug-net are NOT
         // Retaliate members (their counters never queue a retaliate).
         assert!(!immunity_retaliate(0), "TileContactDamage");
         assert!(!immunity_retaliate(3), "WrongBugNet");
         assert!(!immunity_retaliate(4), "Lava");
-        assert!(!immunity_retaliate(2), "LegacyUnused2 (no C# consumer)");
+        assert!(!immunity_retaliate(2), "LegacyUnused2 (the DD2-ogre slam lane, not Retaliate)");
+    }
+
     /// W4-d115 wiring round — the `Item.neckSlot` census: all fourteen
     /// assignments (`Item.cs:7992..:47640`), each slot in 1..15, every
     /// `ArmorIDs.Neck` slot 1..14 covered exactly once, and the lookup
     /// defaults −1 for a non-neck item.
+    #[test]
     fn w4_d115_wiring_the_neck_slot_census_covers_every_assignment() {
         assert_eq!(ITEM_NECK_SLOT.len(), 14, "the fourteen neckSlot assignments");
         let mut slots: Vec<i32> = ITEM_NECK_SLOT.iter().map(|&(_, s)| s).collect();
@@ -2948,11 +3028,14 @@ mod tests {
         assert_eq!(item_neck_slot(963), -1, "the Black Belt has no neckSlot");
         assert_eq!(item_neck_slot(0), -1);
         // Every row's item exists in the registry and is an accessory.
-        for &(kind, _) in ITEM_NECK_SLOT {
+        for &(kind, slot) in ITEM_NECK_SLOT {
             let d = crate::registry::get(kind).unwrap_or_else(|| panic!("item {kind}"));
             assert!(d.accessory, "item {kind} is an accessory");
+            // The generated `ItemDef` carries the same field (`itemdata.rs`);
+            // the table is a witness, so the two must not drift.
+            assert_eq!(d.neck_slot, slot as i16, "item {kind} neck_slot");
+        }
     }
+}
 
 // balance-close (union shared delimiter)
-}}}
-}

@@ -17,9 +17,19 @@ use crate::app::App;
 use crate::npc::{Npc, NpcKind};
 use crate::player::{self, Player};
 
-/// `SceneMetrics.TownNPCRectSize` (`SceneMetrics.cs:920`):
+/// `SceneMetrics.TownNPCRectSize` (`SceneMetrics.cs:18`):
 /// `AssumedConstantScreenSize.ToVector2() * 2f` = (3840, 2400) px.
 const TOWN_NPC_RECT_SIZE: (f32, f32) = (1920.0 * 2.0, 1200.0 * 2.0);
+
+/// The `Player.ApplyMusicBox` one-id table (`Player.cs:16107-16398`): each id
+/// maps to the next music track, `27..=99` in declaration order.
+const MUSIC_BOX_IDS: [u16; 73] = [
+    1610, 1963, 1964, 1965, 2742, 3044, 3235, 3236, 3237, 3370, 3371, 3796, 3869, 4082, 4078,
+    4079, 4077, 4080, 4081, 4237, 4356, 4357, 4358, 4421, 4606, 4979, 4985, 4990, 4991, 4992,
+    5006, 5014, 5015, 5016, 5017, 5018, 5019, 5020, 5021, 5022, 5023, 5024, 5025, 5026, 5027,
+    5028, 5029, 5030, 5031, 5032, 5033, 5034, 5035, 5036, 5037, 5038, 5039, 5040, 5044, 5112,
+    5362, 5578, 5538, 5579, 5580, 5539, 5581, 5582, 5637, 5638, 5639, 6144, 6145,
+];
 
 /// `Main.SceneMetrics.Scan(new SceneMetricsScanSettings { BiomeScanCenterPositionInWorld =
 /// player.Center … })` (`Main.cs:62533-62546`, `SceneMetrics.cs:336-351`): reset,
@@ -323,10 +333,12 @@ fn scan_npc_positions(metrics: &mut SceneMetrics, npcs: &[Npc]) {
         }
         // `:739-742`: `nPC.townNPC && CenteredRectangle(...).Contains(
         // nPC.Center.ToPoint())` — `ToPoint` truncates, `Contains` is
-        // half-open on the far edge.
+        // half-open on the far edge. The gate is the C# `townNPC` flag
+        // itself (`is_town_npc_flag`), NOT the port's narrower housing set
+        // (`is_town_npc`), which drops the moving sellers the flag counts.
         let px = cx as i32;
         let py = cy as i32;
-        if npc.kind.is_town_npc()
+        if npc.kind.is_town_npc_flag()
             && px >= rect_x
             && px < rect_x + rect_w
             && py >= rect_y
@@ -503,17 +515,18 @@ pub(crate) fn update_scene(app: &mut App, dt: f32, screen: Vec2) {
         (view_max.x / 16.0).floor() as i32 + 2 + 28,
         (view_max.y / 16.0).floor() as i32 + 2 + 28,
     );
-    // `Main.UpdateSceneMetrics`'s capture gate (`Main.cs:62518-62521`):
+    // `Main.UpdateSceneMetrics`'s capture gate (`Main.cs:64229-64232`):
     // `if (CaptureManager.Instance.IsCapturing) return;` — the metrics scan
     // freezes while a capture renders (the chunk draws read the parked
     // `Main.SceneMetrics`, not a live rescan). This is the DRAW-SIDE guard
     // (the lighting engines' ExportMetrics callers, LightingEngine.cs:93 /
     // LegacyLighting.cs:722). The UPDATE-SIDE freeze is the DoUpdate gate
-    // (`Main.cs:16886-16890`, ported in frame.rs): while capturing the whole
-    // world update — Sandstorm.EmitDust (:17247, dust RNG), SceneState.Update
-    // (:17816), the sim — skips, so update_scene is not even reached from the
-    // world branch. This guard keeps the metrics parked for any draw-side
-    // caller that still runs. S1-E-17.
+    // (`Main.cs:17161-17165`, ported at `app/frame.rs:885`): while capturing
+    // the whole world update — Sandstorm.EmitDust (:17522, dust RNG),
+    // SceneState.Update (:18096), the sim — skips, so the only production
+    // caller (`app/frame/world.rs::camera_scene_tail`) never reaches
+    // update_scene. This guard keeps the metrics parked for a direct caller
+    // (the witness); the update half below is unreachable in-game. S1-E-17.
     let capturing = app.capture.is_capturing();
     let mut metrics = if capturing {
         app.scene_metrics.clone()
@@ -578,6 +591,25 @@ pub(crate) fn update_scene(app: &mut App, dt: f32, screen: Vec2) {
             Some(3117) => metrics.zone_peace_candle = true,
             Some(5322) => metrics.zone_shadow_candle = true,
             _ => {}
+        }
+        // `SceneMetrics.AddPlayerEffects`' held music box (`:769-776`): the
+        // `Player.ApplyMusicBox` map (`Player.cs:16097-16403`). The Rust
+        // `Player` carries no `musicBox`/`musicBoxSilence` field (C#
+        // `Player.cs:2006/:2026`), so the held item is read here instead.
+        if let Some(kind) = app.inventory.get(app.selected).map(|slot| slot.kind) {
+            match kind {
+                // `:16099-16106`: the two music-box id ranges.
+                562..=574 => metrics.active_music_box = (kind - 562) as i32,
+                1596..=1609 => metrics.active_music_box = (kind - 1596 + 13) as i32,
+                // `:16399-16401`: the silence box mutes the ladder.
+                6146 => metrics.music_box_silence = true,
+                // `:16107-16398`: the explicit one-id table, 27..=99 in order.
+                _ => {
+                    if let Some(i) = MUSIC_BOX_IDS.iter().position(|&id| id == kind) {
+                        metrics.active_music_box = 27 + i as i32;
+                    }
+                }
+            }
         }
         // `ScreenDarkness.Update`'s `Main.npc[]` walk (`:17-32`): both kinds
         // with an arm — Duke Fishron (370, phase 10 or 9-with-timer) and the
@@ -747,6 +779,7 @@ pub(crate) fn update_scene(app: &mut App, dt: f32, screen: Vec2) {
             app.light_mode,
             tr_core::lighting::LightMode::Retro | tr_core::lighting::LightMode::Trippy
         ),
+        matches!(app.net, crate::app::NetRole::Host(_)),
     ));
     let mut c = back.bg;
     // `ModifyHorizonLight` (`Main.cs:63921`) — the same blend the frame's
@@ -1031,9 +1064,9 @@ mod tests {
 
     #[test]
     fn w4_e28_the_aura_proximity_window_gates_the_scan() {
-        // `ZoneScanSize` (`SceneMetrics.cs:917-919`): 169x124 tiles centred
-        // on the player's tile — a lit campfire INSIDE the window raises the
-        // aura, one OUTSIDE it does not.
+        // `ZoneScanSize` (`SceneMetrics.cs:16`, padding `:14`): 169x124 tiles
+        // centred on the player's tile — a lit campfire INSIDE the window
+        // raises the aura, one OUTSIDE it does not.
         let mut w = aura_world(215, 0, 0);
         // Move the campfire out of the ±84-tile half-width (x 100 → 195).
         let i = w.index(100, 95);
@@ -1334,13 +1367,13 @@ mod tests {
 
     #[test]
     fn thresholds_match_scene_metrics_statics() {
-        // `SceneMetrics.cs:930,934,939-941`.
+        // `SceneMetrics.cs:42,48,60,62,64`.
         assert_eq!(thresholds::SNOW_TILE_NORMAL, 1500);
         assert_eq!(thresholds::DESERT_TILE_NORMAL, 1500);
         assert_eq!(thresholds::GRAVEYARD_TILE_MIN, 16);
         assert_eq!(thresholds::GRAVEYARD_TILE_MAX, 36);
         assert_eq!(thresholds::GRAVEYARD_TILE, 28);
-        // `SceneMetrics.cs:917-919`.
+        // `SceneMetrics.cs:16` (`ZoneScanSize`).
         assert_eq!(ZONE_SCAN_SIZE, (169, 124));
     }
 
@@ -1372,15 +1405,17 @@ mod tests {
         assert_eq!(out.screen_resolution, [1280.0, 720.0]);
     }
 
-    /// The capture gate has TWO halves (`Main.cs:16886-16890` DoUpdate return
-    /// + `:62518-62521` UpdateSceneMetrics return). While capturing, the whole
-    /// world update freezes (EmitDust/SceneState.Update/sim skip — the DoUpdate
-    /// gate, ported in frame.rs), AND any draw-side update_scene caller reads
-    /// the parked metrics (this guard). This test pins the draw-side half:
-    /// update_scene called directly while capturing keeps the parked metrics
-    /// (no rescan) and still runs SceneState.Update + the driver against them.
+    /// The capture gate has TWO halves (`Main.cs:17161-17165` DoUpdate return
+    /// + `:64229-64232` UpdateSceneMetrics return). While capturing the whole
+    /// world update freezes (EmitDust/SceneState.Update/sim skip — ported at
+    /// `app/frame.rs:885`), so the production path never reaches update_scene.
+    /// This test pins only the in-function metrics guard: a direct call while
+    /// capturing keeps the parked metrics (no rescan). It deliberately does
+    /// NOT bless the update half (SceneState.Update / the driver) that still
+    /// runs on such a direct call — that combination is unreachable in-game
+    /// because `Main.DoUpdate` returns first (`:17161-17165`); a13-scan-02-3.
     #[test]
-    fn s1_e_17_capturing_freezes_the_scan_but_not_the_scene_update() {
+    fn s1_e_17_capturing_freezes_the_scan() {
         let mut app = graveyard_app();
         // Park a live graveyard scan first.
         update_scene(&mut app, 1.0 / 60.0, SCREEN);
@@ -1396,16 +1431,9 @@ mod tests {
         // Remove the tombstones: a live rescan would drop the graveyard
         // zone; the frozen scan must keep the parked metrics.
         fill(&mut app.world, 260, 30, 280, 50, 0);
-        app.scene_state.skip_transitions = true; // the load-frame snap flag
         update_scene(&mut app, 1.0 / 60.0, SCREEN);
         // The scan froze: the parked metrics survived the tile removal.
         assert_eq!(app.scene_metrics, parked, "no rescan while capturing");
-        // SceneState.Update + the driver still ran (skip flipped, output fed).
-        assert!(!app.scene_state.skip_transitions, "SceneState.Update ran");
-        assert_eq!(
-            app.filter_driver.output.expect("the driver ran").pass_index,
-            tr_render::PassId::GRAVEYARD.0,
-        );
     }
 
     #[test]
@@ -1432,7 +1460,7 @@ mod tests {
         let mut app = flow_app(None, vec![], vec![]);
         app.world = fixture_world();
         // 169x124 window of snow (tile 147) around the camera, well over the
-        // 1500-tile threshold (`SceneMetrics.cs:917-919`), on the surface.
+        // 1500-tile threshold (`SceneMetrics.cs:42`), on the surface.
         // The y span keeps clear of the world's top edge (the fixture's
         // `world_surface` is 100, the camera at 50).
         let (cx, cy) = (300, 50);
@@ -1503,6 +1531,11 @@ mod tests {
         // A non-town NPC (zombie) rides the closest table but not the count.
         let mut mob = Npc::new(NpcKind::Zombie, center[0] - 100.0, center[1], 1, 0.0);
         mob.hp = mob.max_hp;
+        // A town NPC the C# `townNPC` flag counts but the port's housing set
+        // drops: the Wizard (108) must still raise the count, so this witness
+        // distinguishes `is_town_npc_flag` from `is_town_npc`.
+        let mut wizard = Npc::new(NpcKind::Wizard, center[0] + 20.0, center[1], 1, 0.0);
+        wizard.hp = wizard.max_hp;
         let metrics = scan_scene_full(
             &world,
             center,
@@ -1510,9 +1543,18 @@ mod tests {
             false,
             false,
             None,
-            &[near.clone(), far.clone(), edge.clone(), mob.clone()],
+            &[
+                near.clone(),
+                far.clone(),
+                edge.clone(),
+                mob.clone(),
+                wizard.clone(),
+            ],
         );
-        assert_eq!(metrics.town_npc_count, 2, "the merchant and the dryad");
+        assert_eq!(
+            metrics.town_npc_count, 3,
+            "the merchant, the dryad and the wizard"
+        );
         let merchant = metrics.closest_npc_position[NpcKind::Merchant.net_id() as usize];
         assert_eq!(merchant[0], near.center().0);
         let nurse = metrics.closest_npc_position[NpcKind::Nurse.net_id() as usize];

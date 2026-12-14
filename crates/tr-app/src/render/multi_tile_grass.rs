@@ -130,7 +130,13 @@ pub(crate) fn grass_sway_2x2(
     freeze: bool,
 ) -> BulbSway {
     let col = (frame_x.rem_euclid(36) / 18) as i32;
-    let row = (frame_y / 18) as i32;
+    // Object-relative row: the 2-row family's sheet band is 36 px
+    // (`frameY = 18*row + 36*band`; 652 registers at any `frameX % 36 == 0`
+    // with no frameY test, `TileDrawing.cs:627-631`, and its framing wraps
+    // frameY by 36 — `WorldGen.cs:48888-48905`). For the kinds whose
+    // registration pins `frameY == 0` (236/238/702, 485/490, 521-527) only
+    // frameY 0/18 exist, so the modulo is a no-op there.
+    let row = ((frame_y % 36) / 18) as i32;
     let top_left_x = tx - col;
     let top_left_y = ty - row;
     // `GetWindCycle(topLeftX, topLeftY, _sunflowerWindCounter)` (`:8918`) —
@@ -162,8 +168,9 @@ pub(crate) fn grass_sway_2x2(
 
 /// The 3×2 MultiTileGrass transform (`TileDrawing.cs:8769-8774`: 530 oasis
 /// plants, 651 echo detritus, 705 echo oasis — `sizeX = 3, sizeY = 2`). The
-/// frame grid is `Style3x2` (`frameX = 54*style + 18*col`, `frameY = 18*row`,
-/// `WorldGen.PlaceJunglePlant` `:47908-47932`); the bottom-centre anchor is
+/// frame grid is `Style3x2` (`frameX = 54*style + 18*col`, `frameY = 18*row`
+/// within the object — 705 additionally carries 36-px bands, so the object's
+/// row is `(frameY % 36)/18`, `WorldGen.cs:69275`); the bottom-centre anchor is
 /// `(topLeftX*16 + 24, topLeftY*16 + 32)`. All three take the default 0.15
 /// factor. The 530 biome-row shift rides `GetTileDrawData` (already landed).
 /// The dispatcher must gate the call with [`in_multi_tile_grass_window`]:
@@ -181,7 +188,14 @@ pub(crate) fn grass_sway_3x2(
     sunflower_wind_counter: f32,
 ) -> BulbSway {
     let col = (frame_x.rem_euclid(54) / 18) as i32;
-    let row = (frame_y / 18) as i32;
+    // The object's row is object-relative, not `frameY/18`: 705 registers at
+    // `frameY % 36 == 0` (`TileDrawing.cs:651-656`) so frameY 0/36/72 are all
+    // legal object tops, and the sheet really carries 36-px bands
+    // (`frameX / 54 + frameY / 36 * 10`, `WorldGen.cs:69275`; the drawdata
+    // idiom is `y - tileFrameY % 36 / 18 + 2`, `TileDrawing.cs:4763`). The
+    // row inside the object is the band offset; 530 (`frameY == 0`, `:641-646`)
+    // is unaffected (its frameY is only 0/18).
+    let row = ((frame_y % 36) / 18) as i32;
     let top_left_x = tx - col;
     let top_left_y = ty - row;
     let cycle = wind.cycle(top_left_x, top_left_y, sunflower_wind_counter);
@@ -366,8 +380,9 @@ pub(crate) fn climb_cat_tail(world: &World, origin_x: i32, origin_y: i32) -> i32
 
 /// The 519 cattail's MultiTileGrass transform (`TileDrawing.cs:8796-8800`,
 /// `:8934-8936`): a 1-wide stem whose height is [`climb_cat_tail`]; the
-/// registered cell is the flame-top, the object's top-left shifts up by
-/// `height - 1`. The wind-place gate probes only the TOP row
+/// registered cell is the stem BASE (`frameX / 18 <= 4`, `:682-687`), the
+/// object's top-left shifts up by `height - 1`. The wind-place gate probes
+/// only the TOP row
 /// (`InAPlaceWithWind(topLeftX, topLeftY, sizeX, 1)`, `:8935`), not the full
 /// stem. The bottom-centre anchor is `(topLeftX*16 + 8, topLeftY*16 +
 /// 16*height)`; the 519 arm KEEPS `num = 0.07f` (`:8920`) — it never enters
@@ -382,9 +397,24 @@ pub(crate) fn cattail_sway(
     tile_top: i16,
     sunflower_wind_counter: f32,
 ) -> BulbSway {
-    let height = climb_cat_tail(world, tx, ty).max(1);
+    // `ClimbCatTail(x, num3)` runs from the REGISTERED special point
+    // (`TileDrawing.cs:8983-8986`), and only the base cell (`frameX / 18 <= 4`,
+    // `:682-687`) is registered; the flame top alternates its frameX as it
+    // animates, so the height must come from the stem's base, not from
+    // whichever cell is being drawn. Walk down to that base first.
+    let mut base_y = ty;
+    while let Some(below) = world.tile(tx, base_y + 1) {
+        if !below.active() || below.kind != 519 || below.frame_x >= 180 {
+            break;
+        }
+        base_y += 1;
+    }
+    let height = climb_cat_tail(world, tx, base_y).max(1);
     let top_left_x = tx;
-    let top_left_y = ty - (height - 1);
+    // `num3 -= num4 - 1` (`:8985-8986`).
+    let top_left_y = base_y - (height - 1);
+    // `num3 = 1f - (j - topLeftY + 1) / sizeY` (`:9160`) uses the ONE
+    // object-wide top-left, so the row is the drawn cell's offset into it.
     let row = ty - top_left_y;
     let cycle = wind.cycle(top_left_x, top_left_y, sunflower_wind_counter);
     // `flag = InAPlaceWithWind(topLeftX, topLeftY, sizeX, 1)` (`:8935`).
@@ -433,11 +463,19 @@ mod tests {
     /// frameX 0/18 (+36 per style) and frameY 0/18
     /// (`WorldGen.cs:47840-47855`).
     fn bulb_world(tlx: i32, tly: i32, style: i16) -> World {
+        family_world(tlx, tly, style, 238)
+    }
+
+    /// A 2×2 default-arm object of any kind. The 485 antlion larva, the 490
+    /// weather vane and the 652 echo detritus share the bulb's `Style2x2` grid
+    /// (`WorldGen.cs:47840-47855`) and only differ in their `tileTop = 2`
+    /// drawdata case (`TileDrawing.cs:4750-4752`, `:4785-4787`, `:4812-4814`).
+    fn family_world(tlx: i32, tly: i32, style: i16, kind: u16) -> World {
         let mut w = empty_world();
         for row in 0..2 {
             for col in 0..2 {
                 let i = w.index(tlx + col, tly + row);
-                w.tiles[i].kind = 238;
+                w.tiles[i].kind = kind;
                 w.tiles[i].flags = FLAG_ACTIVE;
                 w.tiles[i].frame_x = 36 * style + 18 * col as i16;
                 w.tiles[i].frame_y = 18 * row as i16;
@@ -589,17 +627,31 @@ mod tests {
     // W4-g84 follow-up witness 6 — the 2×2 default-arm family (485 antlion
     // larva, 490 weather vane, 652 echo detritus) shares the bulb's grid and
     // 0.15 factor; all carry `tileTop = 2` (the GetTileDrawData cases
-    // `:4727-4818`, `:4693-4695`), so the pivot matches the 238 bulb exactly.
+    // `:4750-4752`, `:4785-4787`, `:4812-4814`), so the top cell's anchor is
+    // the literal `(tx*16+16, ty*16+32-2)` = `[16, 30]`, exactly like the 238
+    // bulb. The fixture is a real kind-485 object (not 238), so this pins the
+    // family's pivot from the C# constants instead of comparing a function to
+    // itself.
     #[test]
     fn w4_g84_two_by_two_family_matches_the_bulb_pivot() {
         let wind = windy();
-        let world = bulb_world(10, 20, 0);
-        let bulb = grass_sway_2x2(&wind, &world, 10, 20, 0, 0, 2, 0.0, 0.15, false);
+        let cycle = wind.cycle(10, 20, 0.0);
+        assert!(cycle != 0.0, "the fixture wind must produce a live cycle");
+        let world = family_world(10, 20, 0, 485);
+        assert_eq!(world.tile(10, 20).unwrap().kind, 485);
         let larva = grass_sway_2x2(&wind, &world, 10, 20, 0, 0, 2, 0.0, 0.15, false);
-        assert_eq!(bulb.pivot, [16.0, 30.0]);
-        assert_eq!(larva.pivot, bulb.pivot);
-        assert_eq!(larva.rot, bulb.rot);
-        assert_eq!(larva.dy, bulb.dy);
+        // Literal C# anchor: bottom-centre `(tlx*16+16, tly*16+32)`, tileTop 2.
+        assert_eq!(larva.pivot, [16.0, 30.0]);
+        // Top-row num3 = 0.5 (`:8964`: 1 - (0+1)/2), 0.15 factor (`:8937`).
+        assert_eq!(larva.dy, cycle.abs() * 2.0 * 0.5);
+        assert_eq!(larva.rot, cycle * 0.15 * 0.5);
+        // Same object, bottom cell: row-1 num3 hits the 0-guard 0.1
+        // (`:8965-8968`), so dy/rot scale 5:1 with the top cell — pinning that
+        // the same tileTop 2 rides every row.
+        let larva_b = grass_sway_2x2(&wind, &world, 10, 21, 0, 18, 2, 0.0, 0.15, false);
+        assert_eq!(larva_b.pivot, [16.0, 14.0]);
+        assert!((larva.dy - larva_b.dy * 5.0).abs() < 1e-6);
+        assert!((larva.rot - larva_b.rot * 5.0).abs() < 1e-6);
     }
 
     // W4-g84 follow-up witness 7 — the dragonfly jars 521-527 freeze: the
@@ -800,6 +852,24 @@ mod tests {
         // (`:8934-8936`) overrides only the wind-place flag, never the 0.15
         // default. num3 = 1 - 3/3 -> 0.1 (`:8964-8968`).
         assert_eq!(top.rot, cycle * 0.07 * 0.1);
+        // The height and the top-left are the OBJECT's, not the drawn cell's:
+        // every cell of the stem rides the same `topLeftY = 20` / `sizeY = 3`,
+        // so the pivot walks the ladder 46 / 30 / 14 (`vector2 = j*16 +
+        // tileTop`, `vector.y = topLeftY*16 + 16*sizeY`, `:9167-9195`) and
+        // num3 the ladder 2/3, 1/3, 0.1.
+        let mid = cattail_sway(&wind, &w, 10, 21, 2, 0.0);
+        assert_eq!(mid.pivot, [8.0, 30.0]);
+        let flame = cattail_sway(&wind, &w, 10, 20, 2, 0.0);
+        assert_eq!(flame.pivot, [8.0, 46.0]);
+        let n3 = |row: i32| {
+            let mut v = 1.0f32 - (row as f32 + 1.0) / 3.0;
+            if v == 0.0 {
+                v = 0.1;
+            }
+            v
+        };
+        assert_eq!(flame.rot, cycle * 0.07 * n3(0));
+        assert_eq!(mid.rot, cycle * 0.07 * n3(1));
         // A wall blocking ONLY the top row (20) freezes the whole stem.
         let i = w.index(10, 20);
         w.tiles[i].wall = 1;

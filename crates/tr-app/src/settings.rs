@@ -6,6 +6,97 @@
 
 use std::path::PathBuf;
 
+/// `DataStructures/ColorSlidersSet.cs:5-49` — the float HSL(+A) state behind the
+/// cursor-colour and border-colour screens (`Main.mouseColorSlider`
+/// `Main.cs:2247`, `Main.mouseBorderColorSlider` `:2249`).
+///
+/// Vanilla drags the channels as `float` and quantises only in `GetColor`
+/// (`ColorSlidersSet.cs:30-35`), so a drag never round-trips through the
+/// persisted R/G/B(/A) bytes. The port keeps the two sets on [`Settings`]
+/// (seeded at load from the colours it just read, `Main.cs:4892-4894`) instead
+/// of re-deriving HSL from `mouse_color`/`mouse_border_color` on every bar
+/// read — see [`Settings::color_slider_value`] / [`Settings::set_color_slider_value`].
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct ColorSlidersSet {
+    /// `Hue` (`ColorSlidersSet.cs:7`).
+    pub hue: f32,
+    /// `Saturation` (`:9`).
+    pub saturation: f32,
+    /// `Luminance` (`:11`).
+    pub luminance: f32,
+    /// `Alpha = 1f` (`:13`); only the border set's bar drives it.
+    pub alpha: f32,
+}
+
+impl ColorSlidersSet {
+    /// The field initialisers (`ColorSlidersSet.cs:7-13`): every channel 0 with
+    /// `Alpha = 1f`.
+    pub const fn new() -> Self {
+        Self {
+            hue: 0.0,
+            saturation: 0.0,
+            luminance: 0.0,
+            alpha: 1.0,
+        }
+    }
+
+    /// `SetHSL(Color)` (`ColorSlidersSet.cs:15-21`): `Main.rgbToHsl` into H/S/L.
+    /// `Alpha` is left at its `1f` initialiser — the border seed sets it
+    /// separately (`Main.cs:4894`).
+    pub fn from_rgb(rgb: [u8; 4]) -> Self {
+        let (h, s, l) = crate::ui::color::rgb_to_hsl(rgb);
+        Self {
+            hue: h as f32,
+            saturation: s as f32,
+            luminance: l as f32,
+            ..Self::new()
+        }
+    }
+
+    /// `LoadSettings`'s seed (`Main.cs:4892-4894`): `SetHSL(color)` plus the
+    /// border set's `Alpha = (float)color.A / 255f`.
+    pub fn from_color(color: [u8; 4]) -> Self {
+        let mut me = Self::from_rgb(color);
+        me.alpha = f32::from(color[3]) / 255.0;
+        me
+    }
+
+    /// `SetHSL(Vector3)` (`ColorSlidersSet.cs:23-28`) is the same three field
+    /// assignments; the port keeps the fields public instead of a second setter.
+    ///
+    /// `GetColor` (`:30-35`): `Main.hslToRgb(Hue, Saturation, Luminance)` with
+    /// `A = (byte)(Alpha * 255f)` — the only quantisation step of the pair.
+    pub fn color(&self) -> [u8; 4] {
+        crate::ui::color::hsl_to_rgb(
+            f64::from(self.hue),
+            f64::from(self.saturation),
+            f64::from(self.luminance),
+            (self.alpha * 255.0) as u8,
+        )
+    }
+}
+
+impl Default for ColorSlidersSet {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+/// The four float fields of a [`ColorSlidersSet`] (`ColorSlidersSet.cs:7-13`),
+/// named the way the colour screens address them (`hSLVector.X/Y/Z` plus the
+/// border's alpha bar, `IngameOptions.cs:1124`/`:1160`/`:1197`/`:1334`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ColorSliderChannel {
+    /// `Hue` — the `hSLVector.X` bar.
+    Hue,
+    /// `Saturation` — the `hSLVector.Y` bar.
+    Saturation,
+    /// `Luminance` — the `hSLVector.Z` bar.
+    Luminance,
+    /// `Alpha` — the border screen's fourth bar.
+    Alpha,
+}
+
 #[derive(Clone, Debug)]
 pub struct Settings {
     /// `Language.ActiveCulture.Name` — the saved `GameCulture` name
@@ -26,6 +117,12 @@ pub struct Settings {
     pub auto_save: bool,
     /// `Main.autoPause`.
     pub auto_pause: bool,
+    /// `Main.WorldRollingBackupsCountToKeep`: how many world `.bak`/`.bak2`…
+    /// rolling backups the save path keeps. Vanilla seeds it to 2
+    /// (`Main.cs:1206`), round-trips it through the settings file as
+    /// `"WorldRollbacksToKeep"` (`Put` `Main.cs:4374`, `Get` `:4686`) and
+    /// applies the live value when the world save writes its backups.
+    pub world_rollbacks_to_keep: i32,
     /// `Main.graphics.IsFullScreen`, persisted as `"Fullscreen"` (`Put`
     /// `Main.cs:4111`) and read back into `Main.startFullscreen` (`Get`
     /// `:4292`) — the boot `Main.FullscreenStartup()` arm (`:66439-66447`).
@@ -54,13 +151,13 @@ pub struct Settings {
     /// `Main.mapEnabled`.
     pub map_enabled: bool,
     /// `Main.HidePassword`. Vanilla persists it under `"HidePasswords"` — plural
-    /// (`Put` `Main.cs:4144`, `Get` `:4422`); the port wrote the singular
+    /// (`Put` `Main.cs:4416`, `Get` `:4679`); the port wrote the singular
     /// `"HidePassword"` before this parity pass, so `parse` reads **both**
     /// spellings (vanilla-last) while `to_json` writes only the vanilla name.
     pub hide_password: bool,
     /// `Main.SettingPlayWhenUnfocused`: default **false** — `static Main()`
     /// (`Main.cs:66512`), persisted under `"PlayWhenUnfocused"` (`Put`
-    /// `Main.cs:4217`, `Get` `:4352`). The menuMode 11 row inverts it into the
+    /// `Main.cs:4468`, `Get` `:4609`). The menuMode 11 row inverts it into the
     /// "Pause When Unfocused" label ("Off" when the flag is true).
     pub play_when_unfocused: bool,
     /// `Main.showItemText`, persisted under `"ShowItemText"` (`Put`
@@ -68,9 +165,11 @@ pub struct Settings {
     pub pickup_text: bool,
     /// `Main.invasionProgressMode`: 0 off, 1 timed, 2 on; default **2** (On) —
     /// `static Main()` (`Main.cs:67080`). Vanilla persists it under
-    /// `"InvasionBarMode"` (`Put` `Main.cs:4096`, `Get` `:4332`) — the port's
-    /// old key was `"InvasionProgressMode"`.
-    pub event_progress: u8,
+    /// `"InvasionBarMode"` (`Put` `Main.cs:4368`, `Get` `:4589`) — the port's
+    /// old key was `"InvasionProgressMode"`. Kept as the raw `int` the C#
+    /// `Get(ref int)` stores (an out-of-range file value survives; the port
+    /// clamps only the `Lang.menu[124 + mode]` label lookup, `Main.cs:51268`).
+    pub event_progress: i32,
     /// `Main.placementPreview`.
     pub placement_preview: bool,
     /// `ItemSlot.Options.HighlightNewItems`.
@@ -100,7 +199,7 @@ pub struct Settings {
     /// `"BackgroundParallax"` overwrite (`Main.cs:4405-4408`). [`Settings::parse`]
     /// reproduces that order-independently by applying it only when the
     /// `"BackgroundParallax"` key did not parse.
-    pub parallax_scroll: u8,
+    pub parallax_scroll: i32,
     /// `Main.FrameSkipMode`: 0 off, 1 on, 2 subtle (`FrameSkipMode.cs:3-8`);
     /// default **2** (Subtle) — `static Main()` (`Main.cs:67204`).
     pub frame_skip: u8,
@@ -113,9 +212,10 @@ pub struct Settings {
     /// order.
     pub light_mode: u8,
     /// `Main.qaStyle`: 0 auto, 1 high, 2 medium, 3 low. Vanilla persists it
-    /// under `"GraphicsQuality"` (`Put` `Main.cs:4130`, `Get` `:4371`) — the
-    /// port's old key was `"Quality"`.
-    pub quality: u8,
+    /// under `"GraphicsQuality"` (`Put` `Main.cs:4130`, `Get` `:4628`) — the
+    /// port's old key was `"Quality"`. Kept as the raw `int` (`Get(ref int)`);
+    /// only the label match clamps.
+    pub quality: i32,
     /// `Main.Setting_UseReducedMaxLiquids` (`Main.cs:1665`): default
     /// **false** (`static Main()`, `Main.cs:67008`). NOT a config.json key
     /// — the only vanilla writer is the `slowliquids=1` command-line
@@ -128,7 +228,7 @@ pub struct Settings {
     /// `Main.BackgroundEnabled`.
     pub background: bool,
     /// `ChildSafety.Disabled` (blood and gore), persisted under
-    /// `"GoreVisualsAllowed"` (`Put` `Main.cs:4101`, `Get` `:4349`) — the port's
+    /// `"GoreVisualsAllowed"` (`Put` `Main.cs:4373`, `Get` `:4606`) — the port's
     /// old key was `"BloodAndGore"`.
     pub blood: bool,
     /// `Main.SettingsEnabled_MinersWobble`, persisted under the same name (`Put`
@@ -148,7 +248,8 @@ pub struct Settings {
     /// `Player.cs:405`), 1 SmartStackToNearbyChests. The right-click arm cycles
     /// it (`CycleQuickStackMode`, `Player.cs:374-377`; `Main.cs:41854`).
     /// Persisted under `"StackToChestsPreferredMode"` (`Main.cs:4212/:4549`).
-    pub stack_to_chests_mode: u8,
+    /// Raw `int` (the C# `Get(ref int)`), so an out-of-range file value stays.
+    pub stack_to_chests_mode: i32,
     /// `Main.GameZoomTarget` (`Zoom`): 1.0..=2.0, only changed in the settings UI.
     /// `LoadSettings` stores the persisted value **unclamped**
     /// (`Main.GameZoomTarget = configuration.Get("Zoom", 1f)`, `Main.cs:4483`);
@@ -164,20 +265,29 @@ pub struct Settings {
     /// the *used* value to `UIScaleMax` (`:2566-2571`, `:2576-2583`), so the
     /// wanted and the applied scale can differ; [`Settings::applied_ui_scale`]
     /// is the used value. A 100 %-scaling desktop's `GetScaling()` is 1.0, which
-    /// is the port's default (the vanilla's `newDefaultUIScale` pick at
-    /// `:4257-4265` is version-gated and needs a live display — see
-    /// docs/ANALYSIS.md).
+    /// is the port's default; the vanilla's `newDefaultUIScale` pick
+    /// (`:4509-4518`) is [`Settings::try_picking_default_ui_scale`] and wins
+    /// over a stored value while `shouldSetDefaultUIScale` is set.
     pub ui_scale: f32,
+    /// `Main.shouldSetDefaultUIScale` (`Main.cs:2323`, initialised **true**):
+    /// the "pick a `UIScale` from the display height" hint that
+    /// `TryPickingDefaultUIScale` consumes and clears (`:4509-4518`, the pick is
+    /// `displayHeight / 1080f * 1.1f`). Persisted as `"ResetDefaultUIScale"`:
+    /// `LoadSettings` reads the stored value straight into the flag (`:4547`),
+    /// while `SaveSettings` always writes the literal `false` (`:4364`) — the
+    /// state the boot pick leaves behind. A stored `true` therefore asks the
+    /// *next* boot to re-pick the scale.
+    pub reset_default_ui_scale: bool,
     /// `Main.musicVolume`: default **1f** — `static Main()` (`Main.cs:66857`).
-    /// Persisted under `"VolumeMusic"` (`Put` `Main.cs:4107`, `Get` `:4357`) —
+    /// Persisted under `"VolumeMusic"` (`Put` `Main.cs:4379`, `Get` `:4614`) —
     /// the port's old key was `"MusicVolume"`.
     pub music_volume: f32,
     /// `Main.soundVolume`: default **1f** — `static Main()` (`Main.cs:66859`).
-    /// Persisted under `"VolumeSound"` (`Put` `Main.cs:4105`, `Get` `:4355`) —
+    /// Persisted under `"VolumeSound"` (`Put` `Main.cs:4377`, `Get` `:4612`) —
     /// the port's old key was `"SoundVolume"`.
     pub sound_volume: f32,
     /// `Main.ambientVolume`: default **1f** — `static Main()` (`Main.cs:66858`).
-    /// Persisted under `"VolumeAmbient"` (`Put` `Main.cs:4106`, `Get` `:4356`) —
+    /// Persisted under `"VolumeAmbient"` (`Put` `Main.cs:4378`, `Get` `:4613`) —
     /// the port's old key was `"AmbientVolume"`.
     pub ambient_volume: f32,
     /// `Main.MapScale`: saved as "MapScale" (`Main.cs:4202`), load-clamped
@@ -197,6 +307,17 @@ pub struct Settings {
     /// menuMode 252 screen edits (`Main.cs:50346`). Vanilla persists R/G/B/A
     /// (`:4179-4197`, `:4462-4478`).
     pub mouse_border_color: [u8; 4],
+    /// `Main.mouseColorSlider` (`Main.cs:2247`, a `ColorSlidersSet`): the float
+    /// HSL state of the cursor-colour screen's three bars. Vanilla keeps it in
+    /// memory and seeds it from the persisted R/G/B at load
+    /// (`mouseColorSlider.SetHSL(mouseColor)`, `Main.cs:4892`), so a drag stays
+    /// float-exact instead of re-deriving HSL from the quantised bytes. NOT
+    /// persisted — `SaveSettings` writes R/G/B only (`Main.cs:4164-4176`).
+    pub mouse_color_sliders: ColorSlidersSet,
+    /// `Main.mouseBorderColorSlider` (`Main.cs:2249`): the border-colour
+    /// screen's set, seeded from the persisted RGBA at load (`:4893-4894`,
+    /// alpha included). Not persisted (`Main.cs:4179-4197`).
+    pub mouse_border_color_sliders: ColorSlidersSet,
     /// `Main.cSmartCursorModeIsToggleAndNotHold` (`Main.cs:67178`, default
     /// true): the "Smart Cursor Mode" row of menuMode 1125
     /// (`Main.cs:50269-50277`).
@@ -209,16 +330,32 @@ pub struct Settings {
     /// plain static: default false): the "Smart Block Placement" row
     /// (`Main.cs:50286-50293`).
     pub smart_blocks: bool,
-    /// `DoorOpeningHelper.PreferenceSettings` (`DoorOpeningHelper.cs:216`,
-    /// default `Disabled` = 0): the "Smart Doors" row of the in-game options
+    /// `DoorOpeningHelper.PreferenceSettings` (`DoorOpeningHelper.cs:216`):
+    /// the static initialiser is `EnabledForEverything` = 2, not the enum's
+    /// first member — `Disabled` 0, `EnabledForGamepadOnly` 1,
+    /// `EnabledForEverything` 2 (`DoorOpeningHelper.cs:10-15`). The "Smart
+    /// Doors" row of the in-game options
     /// (`IngameOptions.cs:644-657`). Persisted as `"DoorAutoOpeningMode"`
-    /// (`Main.cs:4208`/`:4545`).
-    pub smart_doors: u8,
+    /// (`Main.cs:4208`/`:4545`). Raw `int` (the C# `Get(ref int)`).
+    pub smart_doors: i32,
     /// `Player.Settings.HoverControl` (`Player.cs:362`, default
     /// `ButtonControlMode.Hold` = 0 at `Player.cs:407`): the "Hover Controls"
     /// row (`IngameOptions.cs:659-675`). Persisted as `"HoverControlMode"`
-    /// (`Main.cs:4209`/`:4546`).
-    pub hover_control: u8,
+    /// (`Main.cs:4209`/`:4546`). Raw `int` (the C# `Get(ref int)`).
+    pub hover_control: i32,
+    /// `Player.Settings.DashControl` (`Player.cs:366`, default
+    /// `AllowDoubleTap` = 0; `OnlyThroughHotkeys` = 1): the double-tap dash
+    /// gate (`Player.cs:21722`'s `flag`) and the Manage Controls "sp20"
+    /// toggle (`UIManageControls.cs:651-666`). Persisted as
+    /// `"DashControlMode"` (`Main.cs:4461`/`:4804`); like the sibling enum
+    /// bytes the load casts it unchecked (`:4804`).
+    pub dash_control: u8,
+    /// `GlyphTagHandler.GlyphStyle` (`Main.cs:4386`/`:4621-4624`, default
+    /// -1 = auto): the controller-glyph style the Manage Controls button
+    /// cycles (`UIManageControls.cs:903-921`; 0 Xbox, 1 PlayStation, 2
+    /// Switch). `LoadSettings` resets any value outside -1..=2 to -1
+    /// (`Main.cs:4622-4624`).
+    pub glyph_style: i32,
     /// `Main.SettingsEnabled_AutoReuseAllItems` (`Main.cs:261`, default false):
     /// the "Autofire" row (`IngameOptions.cs:677-684`). Persisted as
     /// `"SettingsEnabled_AutoReuseAllItems"` (`Main.cs:4158`/`:4544`).
@@ -289,8 +426,8 @@ pub struct Settings {
     /// default 0 Detailed): the `DialoguePortraitDrawOption` of the menuMode
     /// 1112 "Portraits Style" row (`Main.cs:49954-49965`) — 0 Detailed,
     /// 1 CloseUp, 2 FullBodyRetro, 3 Disabled (`Main.cs:186-189`). Vanilla key
-    /// `"PortraitPreference"` (`Put` `:4220`, `Get` `:4551`).
-    pub portrait_preference: u8,
+    /// `"PortraitPreference"` (`Put` `:4220`, `Get` `:4551`). Raw `int`.
+    pub portrait_preference: i32,
     /// `BigProgressBarSystem.ShowText` (`BigProgressBarSystem.cs:42`): the
     /// menuMode 1112 "Boss Health Bar Numbers" row (`Main.cs:49967-49971`).
     /// The default is **true** — the static constructor sets it
@@ -310,12 +447,12 @@ pub struct Settings {
     /// `Get` `:4542`). With it off the item tooltip draws its lines without
     /// the `DrawInvBG` box (`Main.cs:20398-20403`).
     pub opaque_tooltip_box: bool,
-    /// `Player.Settings.ShowLoadoutShareHint` (`Player.cs:372`, static-ctor
-    /// default **true** `:412`): the "Alt+click to share an item across
+    /// `Player.Settings.ShowLoadoutShareHint` (`Player.cs:368`, static-ctor
+    /// default **true**): the "Alt+click to share an item across
     /// loadouts" tooltip hint. `ToggleLoadoutShare`'s turn-ON arm calls
     /// `DisableLoadoutShareHint` (`ItemSlot.cs:886` → `Player.cs:394-401`),
     /// which clears it and re-saves the config. Persisted under
-    /// `"ShowLoadoutShareHint"` (`Put` `Main.cs:4219`, `Get` `:4553`). The
+    /// `"ShowLoadoutShareHint"` (`Put` `Main.cs:4470`, `Get` `:4810`). The
     /// hint LINE itself (`Main.cs:21312-21316`) rides the tooltip lane.
     pub show_loadout_share_hint: bool,
     /// `Main.cUp`..`Main.cMount` (`Main.cs:67163-67176`): the 14 gameplay
@@ -325,15 +462,26 @@ pub struct Settings {
     /// order (`Main.cs:67163-67176` assigns `cUp, cLeft, cDown, cRight`); see
     /// [`crate::input_map`], whose `Action::ALL` carries this order.
     ///
-    /// Vanilla keeps them as plain strings and reads them back from
-    /// `config.json` under the `Key*` names (`Main.LoadSettings`,
-    /// `Main.cs:4582-4595`), handing them to `PlayerInput.CurrentProfile`'s
-    /// `KeyStatus` table (`:4602-4625`). The port writes the same names so a
-    /// vanilla config round-trips. See [`crate::input_map`] for the lookups.
+    /// Vanilla keeps them as plain strings. A **pre-1.3** (`<= 162`) config's
+    /// `Key*` rows are read back by `Main.LoadSettings` (`Main.cs:4838-4879`)
+    /// into `PlayerInput.CurrentProfile`'s `KeyStatus` table
+    /// (`:4860-4879`); a current config loads binds from `input profiles.json`
+    /// via `PlayerInput.Load()` (`:4881`). The port reads/writes the same names
+    /// so a vanilla config round-trips. See [`crate::input_map`] for the lookups.
     pub keybinds: [String; crate::input_map::BIND_COUNT],
     /// `Main.cMapStyle`..`Main.cMapAlphaDown` (`Main.cs:67190-67195`): the 6
     /// map binds of the menuMode 272727 list (`:4596-4600`).
     pub map_binds: [String; crate::input_map::MAP_BIND_COUNT],
+    /// `Main._needsLanguageSelect` (`Main.cs:2453`, initialised **true**):
+    /// `LoadSettings` sets it to `!configuration.Contains("Language")`
+    /// (`:4592`) — a config without the key has to show the first-run language
+    /// picker before the title (`:10941`, menuMode 1212 = `Page::LanguageInitial`).
+    /// Derived from the file on load and never persisted (`SaveSettings` does
+    /// not `Put` it), so [`Settings::parse`] leaves this field alone and only
+    /// [`Settings::load`]'s whole-file pass sets it. `App::new` seeds
+    /// `Page::LanguageInitial` from it (`app/mod.rs`) and the pick clears it
+    /// (`menu/actions.rs`).
+    pub needs_language_select: bool,
     /// `Main._lastLoadedPacks` / `SaveResourcePacks` (`Main.cs:6523-6536`):
     /// the `"ResourcePacks"` config array — one `{FileName, Enabled,
     /// SortingOrder}` entry per pack (`ResourcePackList.ToJson`,
@@ -344,6 +492,16 @@ pub struct Settings {
     /// extracts it from the whole file and [`to_json`] writes it compact
     /// on one line (docs/ANALYSIS.md "The Workshop/ResourcePack screens").
     pub resource_packs: serde_json::Value,
+    /// `SecretSeedsTracker.GetStringsToSave` / `SetstringsFromConfig`
+    /// (`Main.cs:4472`/`:4816`, `SecretSeedsTracker.cs:16-19,57-60`): the
+    /// `"SecretSeeds"` config array — every seed's
+    /// `TextThatWasUsedToUnlock`, i.e. the rows the Advanced tab's secret-seed
+    /// list keeps offering after a restart (`SeedsForInterface`,
+    /// `SecretSeedsTracker.cs:21-40`). `SecretSeed.Enable` appends through
+    /// `AddSeedToTrack` + `Main.SaveSettings` (`WorldGen.cs:510-519`) and
+    /// `Disable` never removes (`:527-534`). A JSON array, so [`load`]
+    /// extracts it whole and [`to_json`] writes it compact on one line.
+    pub secret_seeds: Vec<String>,
 }
 
 impl Default for Settings {
@@ -352,6 +510,8 @@ impl Default for Settings {
             language: "en-US".to_string(),
             auto_save: true,
             auto_pause: false,
+            // `Main.WorldRollingBackupsCountToKeep = 2` (`Main.cs:1206`).
+            world_rollbacks_to_keep: 2,
             // The display statics: `Main.startFullscreen` is a plain bool
             // (default false, `Main.cs:2149`), `screenMaximized`/`screenBorderless`
             // are true (`Main.cs:67004-67005`); the pending resolution is the
@@ -395,6 +555,9 @@ impl Default for Settings {
             // `LoadSettings`' `Get("UIScale", GetScaling())` (`Main.cs:4487`) — a
             // 100 %-scaling desktop returns 1.0.
             ui_scale: 1.0,
+            // `Main.shouldSetDefaultUIScale = true` (`Main.cs:2323`) — the
+            // fresh-install state before the first `TryPickingDefaultUIScale`.
+            reset_default_ui_scale: true,
             // `Main.musicVolume = 1f` (`Main.cs:66857`), `Main.ambientVolume =
             // 1f` (`:66858`), `Main.soundVolume = 1f` (`:66859`) — the
             // `static Main()` values, not the 0.75 the port used before.
@@ -405,11 +568,18 @@ impl Default for Settings {
             minimap_frame: "Default".to_string(),
             mouse_color: [255, 50, 95, 255],      // Main.cs:67199
             mouse_border_color: [64, 64, 64, 64], // Main.cs:66514
+            // The same seed `LoadSettings` applies to the two `ColorSlidersSet`
+            // statics after the reads (`Main.cs:4892-4894`): `SetHSL(color)`,
+            // plus the border set's `Alpha = A / 255f`.
+            mouse_color_sliders: ColorSlidersSet::from_rgb([255, 50, 95, 255]),
+            mouse_border_color_sliders: ColorSlidersSet::from_color([64, 64, 64, 64]),
             smart_cursor_toggle: true,            // Main.cs:67178
             smart_axe_first: false,               // Player.cs:334
             smart_blocks: false,                  // Player.cs:331
-            smart_doors: 0,                       // DoorOpeningHelper.cs:216 (Disabled)
+            smart_doors: 2,                       // DoorOpeningHelper.cs:216 (EnabledForEverything)
             hover_control: 0,                     // Player.cs:407 (Hold)
+            dash_control: 0,                      // Player.cs:366 (AllowDoubleTap)
+            glyph_style: crate::input_profiles::DEFAULT_GLYPH_STYLE, // Main.cs:4621 (-1)
             auto_reuse_all: false,                // Main.cs:261
             lock_on_priority: 2,                  // Main.cs:4496-4505
             use_storm_effects: true,              // Main.cs:66572
@@ -427,12 +597,19 @@ impl Default for Settings {
             flashy_effects_interface: true,       // Main.cs:66578
             opaque_tooltip_box: true,             // Main.cs:66513
             // `Player.Settings.ShowLoadoutShareHint = true` (static ctor,
-            // `Player.cs:412`).
+            // `Player.cs:368`).
             show_loadout_share_hint: true,
             keybinds: crate::input_map::default_binds(),
             map_binds: crate::input_map::default_map_binds(),
+            // `Main._needsLanguageSelect` starts `true` (`Main.cs:2453`); a
+            // loaded file clears it when it carries a `"Language"` key (`:4592`).
+            needs_language_select: true,
             // `prefs.Get("ResourcePacks", new JArray())` (`Main.cs:6525`).
             resource_packs: serde_json::Value::Array(vec![]),
+            // `SecretSeedsTracker._seedsForConfig` starts empty
+            // (`SecretSeedsTracker.cs:8`); `PrepareInterface` fills it from the
+            // config only once something unlocked (`:21-40`).
+            secret_seeds: Vec::new(),
         }
     }
 }
@@ -453,6 +630,113 @@ impl Settings {
             .min(ui_scale_max(real_screen_w, real_screen_h))
     }
 
+    /// `Main.TryPickingDefaultUIScale` (`Main.cs:4509-4518`): the boot pick that
+    /// replaces a stored `"UIScale"` when `Main.shouldSetDefaultUIScale` is set
+    /// — a fresh install (`:2323`) or a config that asked for a reset
+    /// (`"ResetDefaultUIScale": true`, `:4547`). The pick is
+    /// `displayHeight / 1080f * 1.1f`, cleared afterwards; it lands on the
+    /// **wanted** scale (`:4513-4518`), so the `UIScaleMax` clamp stays in
+    /// [`Settings::applied_ui_scale`] (`:2566-2571`, applied at `:4746-4750`).
+    /// `startFullscreen` skips the whole pick (`:4577-4585`).
+    ///
+    /// `Settings` cannot see the boot display, so the caller runs this once
+    /// before it applies the loaded [`ui_scale`](Self::ui_scale) — the boot
+    /// call sits in `main.rs` after `Settings::load()`.
+    pub fn try_picking_default_ui_scale(&mut self, display_height: f32) {
+        if self.reset_default_ui_scale {
+            self.ui_scale = display_height / 1080.0 * 1.1;
+            self.reset_default_ui_scale = false;
+        }
+    }
+
+    /// The `Main.mouseColorSlider` / `Main.mouseBorderColorSlider` set
+    /// (`Main.cs:2247-2249`); `border` picks the second.
+    #[allow(dead_code)] // the `ui::ingame_options` colour bars delegate here next
+    pub fn color_sliders(&self, border: bool) -> &ColorSlidersSet {
+        if border {
+            &self.mouse_border_color_sliders
+        } else {
+            &self.mouse_color_sliders
+        }
+    }
+
+    /// The same set, mutable, *without* the `SetHSL` + `GetColor` commit
+    /// (`IngameOptions.cs:1219-1220`, `:1379-1381`); use
+    /// [`Settings::set_color_slider_value`] to write one channel and re-derive
+    /// the colour.
+    #[allow(dead_code)] // the `ui::ingame_options` colour bars delegate here next
+    pub fn color_sliders_mut(&mut self, border: bool) -> &mut ColorSlidersSet {
+        if border {
+            &mut self.mouse_border_color_sliders
+        } else {
+            &mut self.mouse_color_sliders
+        }
+    }
+
+    /// One raw `0..1` float channel of a set — `ColorSlidersSet.GetHSLVector`
+    /// (`ColorSlidersSet.cs:37-40`) plus the `Alpha` field (`:13`). This is the
+    /// HSL source the colour bars draw from (`IngameOptions.cs:1100`, `:1225`)
+    /// and the drop-in replacement for the `rgb_to_hsl(mouse_color)` read in
+    /// `ui/ingame_options.rs`'s `color_bar_value`.
+    #[allow(dead_code)] // the `ui::ingame_options` colour bars delegate here next
+    pub fn color_slider_value(&self, border: bool, channel: ColorSliderChannel) -> f32 {
+        let set = self.color_sliders(border);
+        match channel {
+            ColorSliderChannel::Hue => set.hue,
+            ColorSliderChannel::Saturation => set.saturation,
+            ColorSliderChannel::Luminance => set.luminance,
+            ColorSliderChannel::Alpha => set.alpha,
+        }
+    }
+
+    /// `hSLVector.X/Y/Z = x; slider.SetHSL(hSLVector); Main.mouseColor =
+    /// slider.GetColor();` (`IngameOptions.cs:1124`/`:1160`/`:1197`/`:1252`/
+    /// `:1288`/`:1324`, `:1219-1220`; the border twin at `:1379-1381`): write
+    /// one float channel of the set and re-derive that colour from it. The
+    /// cursor colour keeps alpha 255 (`GetColor` with the untouched `Alpha =
+    /// 1f`), the border colour's alpha rides its own bar (`ColorSlidersSet.cs:33`).
+    ///
+    /// The bar-fraction mapping (`x * 0.85f + 0.15f`, the `0.15f` luminance
+    /// floor, `:1170`/`:1188-1191`) stays at the call site — the set stores the
+    /// raw channel, like the C# vector.
+    #[allow(dead_code)] // the `ui::ingame_options` colour bars delegate here next
+    pub fn set_color_slider_value(
+        &mut self,
+        border: bool,
+        channel: ColorSliderChannel,
+        v: f32,
+    ) {
+        let color = {
+            let set = self.color_sliders_mut(border);
+            match channel {
+                ColorSliderChannel::Hue => set.hue = v,
+                ColorSliderChannel::Saturation => set.saturation = v,
+                ColorSliderChannel::Luminance => set.luminance = v,
+                ColorSliderChannel::Alpha => set.alpha = v,
+            }
+            set.color()
+        };
+        if border {
+            self.mouse_border_color = color;
+        } else {
+            // `GetColor`'s `A` is the set's `Alpha`, untouched at 1f for the
+            // cursor set, so the stored cursor colour stays opaque.
+            self.mouse_color = [color[0], color[1], color[2], 255];
+        }
+    }
+
+    /// Re-seed both sets from the stored colours — `LoadSettings`'s pair
+    /// (`Main.cs:4892-4894`) and the legacy menu-mode re-seeds
+    /// (`mouseColorSlider.SetHSL(mouseColor)`, `:51628`, `:51695`). Needed
+    /// whenever the bytes are assigned directly (`menu/mod.rs`'s
+    /// `draw_color_screen_chrome` copies `sel_color` in, `Main.cs:50324`/`:50346`),
+    /// so the float state never drifts from `mouse_color`/`mouse_border_color`.
+    #[allow(dead_code)] // the legacy colour screens re-seed through it next
+    pub fn reseed_color_sliders(&mut self) {
+        self.mouse_color_sliders = ColorSlidersSet::from_rgb(self.mouse_color);
+        self.mouse_border_color_sliders = ColorSlidersSet::from_color(self.mouse_border_color);
+    }
+
     /// The vanilla launch-argument arms this port consumes
     /// (`Main.cs:5079-5083`): `slowliquids=1` raises
     /// `Setting_UseReducedMaxLiquids`. The C# matches the prefix
@@ -471,24 +755,46 @@ impl Settings {
     }
 
     pub fn load() -> Self {
-        let Some(path) = Self::path() else {
+        match Self::path() {
+            Some(path) => Self::load_from(&path),
+            None => Self::default(),
+        }
+    }
+
+    /// [`Self::load`] for an explicit file (the test seam): a missing or
+    /// unreadable file is the default, like the empty-`Preferences` arm.
+    fn load_from(path: &std::path::Path) -> Self {
+        match std::fs::read_to_string(path) {
+            Ok(text) => Self::from_config_text(&text),
+            Err(_) => Self::default(),
+        }
+    }
+
+    /// One loaded `config.json`: the line walk plus the whole-file keys.
+    ///
+    /// `Preferences.Load` (`Terraria/IO/Preferences.cs:64-108`) deserialises the
+    /// file in a `try` and, on any exception, returns `false` with `_data` left
+    /// empty — `LoadSettings` ignores that boolean, so a malformed file leaves
+    /// **every** option at its default. The port mirrors that: a file the JSON
+    /// reader rejects is not partially applied, it is ignored wholesale.
+    fn from_config_text(text: &str) -> Self {
+        let Ok(v) = serde_json::from_str::<serde_json::Value>(text) else {
             return Self::default();
         };
-        let Ok(text) = std::fs::read_to_string(path) else {
-            return Self::default();
-        };
-        let mut me = Self::parse(&text);
+        let mut me = Self::parse(text);
         // `LoadResourcePacks` (`Main.cs:6523-6526`): `prefs.Get("ResourcePacks",
         // new JArray())`. The line-based [`Self::parse`] cannot walk a JSON
-        // array, so the whole-file parse extracts it here; a malformed file or
-        // a non-array value keeps the empty default (the `Get` fallback).
-        if let Ok(v) = serde_json::from_str::<serde_json::Value>(&text) {
-            if let Some(packs) = v.get("ResourcePacks") {
-                if packs.is_array() {
-                    me.resource_packs = packs.clone();
-                }
-            }
-        }
+        // array, so the whole-file parse extracts it here; a non-array value
+        // keeps the empty default (the `Get` fallback).
+        me.resource_packs = resource_packs_from_value(&v);
+        // `SecretSeedsTracker.SetstringsFromConfig` (`Main.cs:4816`): the
+        // `"SecretSeeds"` array feeds `PrepareInterface`'s row list
+        // (`SecretSeedsTracker.cs:16-40`); a missing/non-array key keeps the
+        // empty default.
+        me.secret_seeds = secret_seeds_from_value(&v);
+        // `_needsLanguageSelect = !configuration.Contains("Language")`
+        // (`Main.cs:4592`): key presence, not a usable value, decides it.
+        me.needs_language_select = v.get("Language").is_none();
         me
     }
 
@@ -497,11 +803,12 @@ impl Settings {
     ///
     /// Two spellings are accepted for the eleven keys this port renamed during the
     /// parity pass (`HidePassword`→`HidePasswords` `Main.cs:4144` plus the ten
-    /// `SaveSettings` renames `:4096-4157`): the vanilla name comes first and the
-    /// port's pre-parity name second, so a file carrying both spellings still
-    /// resolves the vanilla line (the parser's "last line wins"). None of the
-    /// eleven legacy spellings exists in the decompiled source (grep-verified),
-    /// so the alias set is purely the restore path for the port's own configs.
+    /// `SaveSettings` renames `:4096-4157`). The arm order does **not** set a
+    /// priority: like every other first-wins key here, whichever line appears
+    /// later in the file wins, and the writer emits only the vanilla spelling.
+    /// None of the eleven legacy spellings exists in the decompiled source
+    /// (grep-verified), so the alias set is purely the restore path for the
+    /// port's own configs.
     ///
     /// Boolean tokens follow `Preferences.Get<bool>`
     /// (`Terraria/IO/Preferences.cs:171-192`): a JSON `true`/`false` is taken
@@ -512,10 +819,24 @@ impl Settings {
     /// `true`-defaulting option (`craft_from_nearby_chests`, `blood`, …).
     pub fn parse(text: &str) -> Self {
         let mut me = Self::default();
-        // `LoadSettings` reads `LastLaunchedVersion` first (`Main.cs:4282`) and
-        // gates several legacy reads on it; `<= 162` enables the pre-1.3
-        // colour/`ThickMouseEdges` block (`:4566-4578`).
-        let mut last_launched_version = 0i32;
+        // `LoadSettings` reads `LastLaunchedVersion` first (`Main.cs:4539`) and
+        // gates a block of display/audio/quality/lighting/zoom reads on
+        // `currentValue >= 219` (`:4541-4551`): a pre-1.4 file's stored values
+        // for those keys are deliberately ignored and re-derived from the live
+        // device. The gate must not depend on line order, so the version is
+        // pre-scanned; `<= 162` also enables the pre-1.3 colour/`ThickMouseEdges`
+        // block (`:4824-4837`).
+        let last_launched_version = text
+            .lines()
+            .find_map(|line| {
+                let (key, value) = line.trim().trim_end_matches(',').split_once(':')?;
+                (key.trim().trim_matches('"') == "LastLaunchedVersion")
+                    .then(|| pref_num_opt::<i32>(value))
+                    .flatten()
+            })
+            .unwrap_or(0);
+        // `bool flag = currentValue < 219` (`Main.cs:4540-4544`).
+        let legacy_pre_219 = last_launched_version < 219;
         let mut legacy_thick_mouse = false;
         let mut legacy_packed_color: Option<u32> = None;
         let mut legacy_mouse_rgb: [Option<u8>; 3] = [None, None, None];
@@ -564,22 +885,46 @@ impl Settings {
             match key {
                 "AutoSave" => me.auto_save = pref_bool(value, me.auto_save),
                 "AutoPause" => me.auto_pause = pref_bool(value, me.auto_pause),
-                // `Main.cs:4111-4129` (`SaveSettings`) / `:4292-4319`
-                // (`LoadSettings`): the display block is three bools + two ints.
-                // The ints are `Preferences.Get`'s `Convert.ChangeType` parse; a
-                // malformed token keeps the default (the `Get` failure arm).
-                "Fullscreen" => me.fullscreen = pref_bool(value, me.fullscreen),
-                "WindowMaximized" => me.window_maximized = pref_bool(value, me.window_maximized),
-                "WindowBorderless" => me.window_borderless = pref_bool(value, me.window_borderless),
-                "DisplayWidth" => {
-                    if let Ok(v) = value.trim_matches(',').parse::<i32>() {
-                        me.display_width = v;
+                // `Main.cs:4374` (`Put`) / `:4686` (`Get`): the rolling-backup
+                // count round-trips as an integer (`Convert.ToInt32` on the
+                // command-line form, `:5136`/`:5231`). A malformed token keeps
+                // the current value (the port's `parse` precedent).
+                "WorldRollbacksToKeep" => {
+                    let raw = value.trim();
+                    let tok = raw
+                        .strip_prefix('"')
+                        .and_then(|rest| rest.split_once('"').map(|(s, _)| s))
+                        .unwrap_or(raw);
+                    if let Ok(n) = tok.trim().parse::<i32>() {
+                        me.world_rollbacks_to_keep = n;
                     }
                 }
-                "DisplayHeight" => {
-                    if let Ok(v) = value.trim_matches(',').parse::<i32>() {
-                        me.display_height = v;
+                // `Main.cs:4111-4129` (`SaveSettings`) / `:4545-4551`
+                // (`LoadSettings`): the display block is three bools + two ints.
+                // The bools sit inside `if (!flag)` (`currentValue >= 219`), so a
+                // pre-1.4 file's stored window state is ignored; the ints are
+                // `Preferences.Get`'s `Convert.ChangeType` parse (`:4574-4575`,
+                // **not** gated), and a malformed token keeps the default.
+                "Fullscreen" => {
+                    if !legacy_pre_219 {
+                        me.fullscreen = pref_bool(value, me.fullscreen)
                     }
+                }
+                "WindowMaximized" => {
+                    if !legacy_pre_219 {
+                        me.window_maximized = pref_bool(value, me.window_maximized)
+                    }
+                }
+                "WindowBorderless" => {
+                    if !legacy_pre_219 {
+                        me.window_borderless = pref_bool(value, me.window_borderless)
+                    }
+                }
+                "DisplayWidth" => {
+                    me.display_width = pref_num::<i32>(value, me.display_width);
+                }
+                "DisplayHeight" => {
+                    me.display_height = pref_num::<i32>(value, me.display_height);
                 }
                 // `configuration.Put("Language", Language.ActiveCulture.Name)`
                 // (`Main.cs:4099`) writes a quoted string, but `LoadSettings`
@@ -599,29 +944,25 @@ impl Settings {
                         Err(_) => bare.to_string(),
                     };
                 }
-                // `LoadSettings` reads this before anything else (`Main.cs:4282`)
+                // `LoadSettings` reads this before anything else (`Main.cs:4539`)
                 // and treats `currentValue < 219` as a pre-1.4 file; the port
-                // only needs it for the pre-1.3 legacy arms below, but stores
-                // the same value the C# `Put` writes (`:4136`, 326).
-                "LastLaunchedVersion" => {
-                    if let Ok(v) = value.parse::<i32>() {
-                        last_launched_version = v;
-                    }
-                }
+                // pre-scans it above so the gate is order-independent. Stored
+                // only to document the value the C# `Put` writes (`:4408`,
+                // `curRelease` 329 — `Main.cs:224`); the arm is a no-op.
+                "LastLaunchedVersion" => {}
                 "MapEnabled" => me.map_enabled = pref_bool(value, me.map_enabled),
                 // `configuration.Put("HidePasswords", Main.HidePassword)`
-                // (`Main.cs:4144`) and `Get` `:4422`. The port wrote the
+                // (`Main.cs:4416`) and `Get` `:4679`. The port wrote the
                 // singular `"HidePassword"` before this pass, so both spellings
-                // are read and the vanilla name comes last: a file carrying
-                // both still resolves vanilla (the file's "last line wins").
+                // are read; like every key here, the last line in the file wins
+                // and the writer emits only the vanilla name.
                 "HidePassword" => me.hide_password = pref_bool(value, me.hide_password),
                 "HidePasswords" => me.hide_password = pref_bool(value, me.hide_password),
                 // `configuration.Put("PlayWhenUnfocused",
-                // Main.SettingPlayWhenUnfocused)` (`Main.cs:4217`, read back at
-                // `:4352`). The port's old `"SettingPlayWhenUnfocused"` was its
-                // own invention and stays as the alias, with the port's name
-                // first so the vanilla spelling wins a file carrying both
-                // (the parser's "last line wins").
+                // Main.SettingPlayWhenUnfocused)` (`Main.cs:4468`, read back at
+                // `:4609`). The port's old `"SettingPlayWhenUnfocused"` was its
+                // own invention and stays as the alias; the arm order carries no
+                // priority — the last line in the file wins either way.
                 "SettingPlayWhenUnfocused" => {
                     me.play_when_unfocused = pref_bool(value, me.play_when_unfocused)
                 }
@@ -634,13 +975,15 @@ impl Settings {
                 "ShowItemText" => me.pickup_text = pref_bool(value, me.pickup_text),
                 "PickupText" => me.pickup_text = pref_bool(value, me.pickup_text),
                 // `configuration.Put("InvasionBarMode", Main.invasionProgressMode)`
-                // (`Main.cs:4096`), read back at `:4332`; the port's old key was
+                // (`Main.cs:4368`), read back at `:4589`; the port's old key was
                 // `"InvasionProgressMode"`. `LoadSettings` reads the int
-                // unchecked (no clamp), so `3..=255` is kept as stored — only
+                // unchecked (no clamp), so any stored int is kept — only
                 // `Preferences.Get`'s own parse failure keeps the default.
-                "InvasionBarMode" => me.event_progress = value.parse().unwrap_or(me.event_progress),
+                "InvasionBarMode" => {
+                    me.event_progress = pref_num::<i32>(value, me.event_progress)
+                }
                 "InvasionProgressMode" => {
-                    me.event_progress = value.parse().unwrap_or(me.event_progress)
+                    me.event_progress = pref_num::<i32>(value, me.event_progress)
                 }
                 "PlacementPreview" => me.placement_preview = pref_bool(value, me.placement_preview),
                 "HighlightNewItems" => {
@@ -663,11 +1006,12 @@ impl Settings {
                     me.gamepad_instructions = pref_bool(value, me.gamepad_instructions)
                 }
                 // `configuration.Get("BackgroundParallax", ref Main.bgScroll)`
-                // (`Main.cs:4407`); the slider only writes 0..=100 (`:51642`),
-                // but `LoadSettings` reads the int unchecked — a hand-edited
-                // 101..=255 stays as stored (a port default of 60 otherwise).
+                // (`Main.cs:4664`); the slider only writes 0..=100 (`:51642`),
+                // but `LoadSettings` reads the int unchecked — any stored int
+                // (negative included) stays as stored, and only the slider/draw
+                // consumers clamp.
                 "BackgroundParallax" => {
-                    if let Ok(v) = value.parse::<u8>() {
+                    if let Some(v) = pref_num_opt::<i32>(value) {
                         me.parallax_scroll = v;
                         background_parallax_seen = true;
                     }
@@ -677,21 +1021,21 @@ impl Settings {
                 // `"BackgroundParallax"` key overwrite it, regardless of file
                 // order. Applied after the walk (`legacy_parallax`).
                 "Parallax" => {
-                    legacy_parallax = value.parse::<f32>().ok();
+                    legacy_parallax = pref_num_opt::<f32>(value);
                 }
                 // `FrameSkipMode` is the one load value the C# **does** clamp:
-                // `if (< 0) 0; if (> 2) 2` (`Main.cs:4387-4397`), after reading
+                // `if (< 0) 0; if (> 2) 2` (`Main.cs:4646-4653`), after reading
                 // the enum default as its starting value. So a stored `-1`
-                // becomes Off (0), not the port default Subtle (2).
+                // becomes Off (0), not the port default Subtle (2). A token
+                // `Convert.ChangeType` rejects leaves the `FrameSkip`-derived
+                // value and must **not** mark the mode key seen (`:4644-4654`).
                 "FrameSkipMode" => {
-                    let v = value
-                        .parse::<i32>()
-                        .unwrap_or(i32::from(me.frame_skip))
-                        .clamp(0, 2);
-                    me.frame_skip = v as u8;
-                    frame_skip_mode_seen = true;
+                    if let Some(v) = pref_num_opt::<i32>(value) {
+                        me.frame_skip = v.clamp(0, 2) as u8;
+                        frame_skip_mode_seen = true;
+                    }
                 }
-                // The pre-1.3 bool (`Main.cs:4374-4386`): a key present at all
+                // The pre-1.3 bool (`Main.cs:4631-4643`): a key present at all
                 // wins over the default; `false` = Subtle (2), `true` = On (1).
                 // The C# applies it *before* `"FrameSkipMode"`, so a file that
                 // carries both resolves through the mode key regardless of
@@ -702,64 +1046,124 @@ impl Settings {
                     }
                 }
                 // `LoadSettings` casts the stored int to the enum unchecked —
-                // `Lighting.Mode = (LightMode)currentValue6` (`Main.cs:4403`),
-                // which would make a 9 an undefined mode. The port instead
-                // falls back to the default for anything outside the four C#
-                // members; a deliberate robustness deviation, recorded here
-                // (`LightMode.cs:3-9`).
+                // `Lighting.Mode = (LightMode)currentValue6` (`Main.cs:4655-4660`),
+                // inside the `!flag` block, which would make a 9 an undefined
+                // mode. The port instead falls back to the default for anything
+                // outside the four C# members; a deliberate robustness
+                // deviation, recorded here (`LightMode.cs:3-9`).
                 "LightingMode" => {
-                    if let Some(v) = value.parse::<u8>().ok().and_then(light_mode_from_vanilla) {
-                        me.light_mode = v;
+                    if !legacy_pre_219 {
+                        if let Some(v) = light_mode_from_vanilla(pref_u8(value, 0xff)) {
+                            me.light_mode = v;
+                        }
                     }
                 }
                 // `configuration.Put("GraphicsQuality", Main.qaStyle)`
-                // (`Main.cs:4130`), read back at `:4371`; the port's old key was
-                // `"Quality"`.
-                "GraphicsQuality" => me.quality = value.parse().unwrap_or(me.quality),
-                "Quality" => me.quality = value.parse().unwrap_or(me.quality),
-                "BackgroundEnabled" => me.background = pref_bool(value, me.background),
+                // (`Main.cs:4402`), read back at `:4628` inside `!flag`; the
+                // port's old key was `"Quality"`.
+                "GraphicsQuality" => {
+                    if !legacy_pre_219 {
+                        me.quality = pref_num::<i32>(value, me.quality)
+                    }
+                }
+                "Quality" => {
+                    if !legacy_pre_219 {
+                        me.quality = pref_num::<i32>(value, me.quality)
+                    }
+                }
+                "BackgroundEnabled" => {
+                    if !legacy_pre_219 {
+                        me.background = pref_bool(value, me.background)
+                    }
+                }
                 // `configuration.Put("GoreVisualsAllowed", ChildSafety.Disabled)`
-                // (`Main.cs:4101`), read back at `:4349`; the port's old key was
-                // `"BloodAndGore"`.
+                // (`Main.cs:4373`), read back at `:4606`; the port's old key was
+                // `"BloodAndGore"` (not version-gated).
                 "GoreVisualsAllowed" => me.blood = pref_bool(value, me.blood),
                 "BloodAndGore" => me.blood = pref_bool(value, me.blood),
                 // `configuration.Put("SettingsEnabled_MinersWobble",
-                // Main.SettingsEnabled_MinersWobble)` (`Main.cs:4153`), read back
-                // at `:4540`; the port's old key was `"MinersWobble"`.
+                // Main.SettingsEnabled_MinersWobble)` (`Main.cs:4425`), read back
+                // at `:4797`; the port's old key was `"MinersWobble"`.
                 "SettingsEnabled_MinersWobble" => {
                     me.miners_wobble = pref_bool(value, me.miners_wobble)
                 }
                 "MinersWobble" => me.miners_wobble = pref_bool(value, me.miners_wobble),
                 // `configuration.Put("SettingsEnabled_TilesSwayInWind",
-                // Main.SettingsEnabled_TilesSwayInWind)` (`Main.cs:4157`), read
-                // back at `:4543`; the port's old key was `"TilesSwayInWind"`.
+                // Main.SettingsEnabled_TilesSwayInWind)` (`Main.cs:4429`), read
+                // back at `:4800`; the port's old key was `"TilesSwayInWind"`.
                 "SettingsEnabled_TilesSwayInWind" => {
                     me.tiles_sway = pref_bool(value, me.tiles_sway)
                 }
                 "TilesSwayInWind" => me.tiles_sway = pref_bool(value, me.tiles_sway),
                 // `LoadSettings` stores the persisted zoom unclamped
-                // (`Main.cs:4483`); the 1..2 range is applied by the +/- keys
+                // (`Main.cs:4740`); the 1..2 range is applied by the +/- keys
                 // (`:16801-16813`) and the draw matrix (`:61999`). The port
-                // clamps at its use site (`app/loop.rs:381`).
-                "Zoom" => me.zoom = value.parse::<f32>().unwrap_or(me.zoom),
+                // clamps at its use site (`app/loop.rs:381`). Gated by `!flag`
+                // (`:4738`), so a pre-1.4 file keeps 1.0.
+                "Zoom" => {
+                    if !legacy_pre_219 {
+                        me.zoom = pref_num::<f32>(value, me.zoom)
+                    }
+                }
                 // `configuration.Put("UIScale", Main._uiScaleWanted)`
-                // (`Main.cs:4201`), read back by `Main.UIScale =
-                // configuration.Get("UIScale", GetScaling())` (`:4487`). The
-                // stored value is the **wanted** scale (the setter clamps only
-                // the used value, `:2563-2572`), so it is not clamped here.
-                "UIScale" => me.ui_scale = value.parse().unwrap_or(me.ui_scale),
+                // (`Main.cs:4452`), read back by `Main.UIScale =
+                // configuration.Get("UIScale", GetScaling())` (`:4744`), inside
+                // `!flag` (`:4742`). The stored value is the **wanted** scale
+                // (the setter clamps only the used value, `:2563-2572`), so it
+                // is not clamped here.
+                "UIScale" => {
+                    if !legacy_pre_219 {
+                        me.ui_scale = pref_num::<f32>(value, me.ui_scale)
+                    }
+                }
+                // `configuration.Get("ResetDefaultUIScale", ref
+                // shouldSetDefaultUIScale)` (`Main.cs:4547`), inside the
+                // `!flag` block: a pre-1.4 file keeps the static `true`
+                // (`:2323`) and a current file's stored value is read back.
+                "ResetDefaultUIScale" => {
+                    if !legacy_pre_219 {
+                        me.reset_default_ui_scale =
+                            pref_bool(value, me.reset_default_ui_scale)
+                    }
+                }
                 // The audio trio: `configuration.Put("VolumeSound", ...)`,
-                // `"VolumeAmbient"` / `"VolumeMusic"` (`Main.cs:4105-4107`), read
-                // back at `:4355-4357`; the port's old keys were
-                // `"SoundVolume"`, `"AmbientVolume"`, `"MusicVolume"` (note the
-                // swapped order of the noun and "Volume").
-                "VolumeSound" => me.sound_volume = value.parse().unwrap_or(me.sound_volume),
-                "SoundVolume" => me.sound_volume = value.parse().unwrap_or(me.sound_volume),
-                "VolumeAmbient" => me.ambient_volume = value.parse().unwrap_or(me.ambient_volume),
-                "AmbientVolume" => me.ambient_volume = value.parse().unwrap_or(me.ambient_volume),
-                "VolumeMusic" => me.music_volume = value.parse().unwrap_or(me.music_volume),
-                "MusicVolume" => me.music_volume = value.parse().unwrap_or(me.music_volume),
-                "MapScale" => me.map_scale = value.parse::<f32>().unwrap_or(1.0).clamp(0.5, 1.0),
+                // `"VolumeAmbient"` / `"VolumeMusic"` (`Main.cs:4377-4379`), read
+                // back at `:4612-4614` inside `!flag` (`:4610`); the port's old
+                // keys were `"SoundVolume"`, `"AmbientVolume"`, `"MusicVolume"`
+                // (note the swapped order of the noun and "Volume").
+                "VolumeSound" => {
+                    if !legacy_pre_219 {
+                        me.sound_volume = pref_num::<f32>(value, me.sound_volume)
+                    }
+                }
+                "SoundVolume" => {
+                    if !legacy_pre_219 {
+                        me.sound_volume = pref_num::<f32>(value, me.sound_volume)
+                    }
+                }
+                "VolumeAmbient" => {
+                    if !legacy_pre_219 {
+                        me.ambient_volume = pref_num::<f32>(value, me.ambient_volume)
+                    }
+                }
+                "AmbientVolume" => {
+                    if !legacy_pre_219 {
+                        me.ambient_volume = pref_num::<f32>(value, me.ambient_volume)
+                    }
+                }
+                "VolumeMusic" => {
+                    if !legacy_pre_219 {
+                        me.music_volume = pref_num::<f32>(value, me.music_volume)
+                    }
+                }
+                "MusicVolume" => {
+                    if !legacy_pre_219 {
+                        me.music_volume = pref_num::<f32>(value, me.music_volume)
+                    }
+                }
+                // `MathHelper.Clamp(configuration.Get("MapScale",
+                // InitialMapScale), 0.5f, 1f)` (`Main.cs:4751`) — not gated.
+                "MapScale" => me.map_scale = pref_num::<f32>(value, me.map_scale).clamp(0.5, 1.0),
                 "MinimapFrame" => {
                     // `Preferences.Put` writes `"MinimapFrame": "Default"`
                     // (`MinimapFrameManager.cs:18`); the string runs between
@@ -825,19 +1229,13 @@ impl Settings {
                     }
                 }
                 "MouseColorR" => {
-                    if let Ok(v) = value.parse::<u8>() {
-                        legacy_mouse_rgb[0] = Some(v);
-                    }
+                    legacy_mouse_rgb[0] = pref_u8_opt(value);
                 }
                 "MouseColorG" => {
-                    if let Ok(v) = value.parse::<u8>() {
-                        legacy_mouse_rgb[1] = Some(v);
-                    }
+                    legacy_mouse_rgb[1] = pref_u8_opt(value);
                 }
                 "MouseColorB" => {
-                    if let Ok(v) = value.parse::<u8>() {
-                        legacy_mouse_rgb[2] = Some(v);
-                    }
+                    legacy_mouse_rgb[2] = pref_u8_opt(value);
                 }
                 // `configuration.Put("SmartCursorToggle", ...)` (`Main.cs:4094`,
                 // read back at `:4330`).
@@ -859,11 +1257,11 @@ impl Settings {
                 "ForegroundSunlightEffects" => {
                     me.foreground_sunlight = pref_bool(value, me.foreground_sunlight)
                 }
-                // `configuration.Put("WaveQuality", ...)` (`Main.cs:4162`);
+                // `configuration.Put("WaveQuality", ...)` (`Main.cs:4434`);
                 // `LoadSettings` clamps the stored value to 0..=3 — values
-                // above 3 to 3, negatives to 0 (`:4438-4445`).
+                // above 3 to 3, negatives to 0 (`:4695-4703`).
                 "WaveQuality" => {
-                    if let Ok(v) = value.parse::<i32>() {
+                    if let Some(v) = pref_num_opt::<i32>(value) {
                         me.wave_quality = v.clamp(0, 3) as u8;
                     }
                 }
@@ -888,21 +1286,33 @@ impl Settings {
                     me.smart_blocks = pref_bool(value, me.smart_blocks)
                 }
                 // `configuration.Put("DoorAutoOpeningMode",
-                // DoorOpeningHelper.PreferenceSettings)` (`Main.cs:4208`, read
-                // back at `:4545`); the enum is Disabled/GamepadOnly/Everything.
+                // DoorOpeningHelper.PreferenceSettings)` (`Main.cs:4459`, read
+                // back at `:4802`); the enum is Disabled/GamepadOnly/Everything.
                 // `LoadSettings` casts the int unchecked, so an out-of-range
                 // value is kept (the enum arm's `_`/default decides on use).
                 "DoorAutoOpeningMode" => {
-                    if let Ok(v) = value.parse::<u8>() {
-                        me.smart_doors = v;
-                    }
+                    me.smart_doors = pref_num::<i32>(value, me.smart_doors);
                 }
                 // `configuration.Put("HoverControlMode",
-                // Player.Settings.HoverControl)` (`Main.cs:4209`/`:4546`).
+                // Player.Settings.HoverControl)` (`Main.cs:4460`/`:4803`).
                 "HoverControlMode" => {
-                    if let Ok(v) = value.parse::<u8>() {
-                        me.hover_control = v;
-                    }
+                    me.hover_control = pref_num::<i32>(value, me.hover_control);
+                }
+                // `configuration.Put("DashControlMode",
+                // Player.Settings.DashControl)` (`Main.cs:4461`, read back at
+                // `:4804`); `AllowDoubleTap` 0 / `OnlyThroughHotkeys` 1
+                // (`Player.cs:348-352`). `Get` casts the stored enum
+                // unchecked, so an out-of-range value is kept (the dash gate's
+                // `== AllowDoubleTap` arm decides on use).
+                "DashControlMode" => {
+                    me.dash_control = pref_u8(value, me.dash_control);
+                }
+                // `GlyphTagHandler.GlyphStyle = configuration.Get(
+                // "ControllerGlyphs", -1);` (`Main.cs:4621`) then the
+                // `:4622-4624` clamp: anything outside -1..=2 resets to -1.
+                "ControllerGlyphs" => {
+                    let v = pref_num::<i32>(value, me.glyph_style);
+                    me.glyph_style = if (-1..=2).contains(&v) { v } else { -1 };
                 }
                 // `configuration.Put("SettingsEnabled_AutoReuseAllItems",
                 // Main.SettingsEnabled_AutoReuseAllItems)` (`Main.cs:4158`).
@@ -917,23 +1327,20 @@ impl Settings {
                     me.craft_from_nearby_chests = pref_bool(value, me.craft_from_nearby_chests)
                 }
                 // `configuration.Get("StackToChestsPreferredMode", ...)`
-                // (`Main.cs:4549`): the quick-stack mode byte, read unchecked
+                // (`Main.cs:4806`): the quick-stack mode int, read unchecked
                 // (only the `== 1` smart arm is meaningful).
                 "StackToChestsPreferredMode" => {
-                    if let Ok(v) = value.parse::<u8>() {
-                        me.stack_to_chests_mode = v;
-                    }
+                    me.stack_to_chests_mode = pref_num::<i32>(value, me.stack_to_chests_mode);
                 }
-                // `configuration.Get("LockOnPriority", ...)` (`Main.cs:4496-4505`):
+                // `configuration.Get("LockOnPriority", ...)` (`Main.cs:4752-4766`):
                 // the stored value clamps to 0..=2 and FocusTarget (0) reloads
                 // as ThreeDS (2), so 0 never survives a boot.
                 "LockOnPriority" => {
-                    if let Ok(v) = value.parse::<u8>() {
-                        me.lock_on_priority = match v.min(2) {
-                            0 => 2,
-                            other => other,
-                        };
-                    }
+                    let v = pref_num::<i32>(value, i32::from(me.lock_on_priority)).clamp(0, 2);
+                    me.lock_on_priority = match v {
+                        0 => 2,
+                        other => other as u8,
+                    };
                 }
                 // `configuration.Put("ReverseUpDownForArmorSetBonuses",
                 // Main.ReversedUpDownArmorSetBonuses)` (`Main.cs:4145`, read
@@ -942,13 +1349,21 @@ impl Settings {
                     me.reversed_armor_bonuses = pref_bool(value, me.reversed_armor_bonuses)
                 }
                 // `configuration.Put("DisableLeftShiftTrashCan",
-                // ItemSlot.Options.DisableLeftShiftTrashCan)` (`Main.cs:4141`,
-                // read back at `:4416`) and the `"DisableQuickTrash"` twin
-                // (`:4142`, `:4420`).
+                // ItemSlot.Options.DisableLeftShiftTrashCan)` (`Main.cs:4413`,
+                // read back at `:4673`) and the `"DisableQuickTrash"` twin
+                // (`:4414`, `:4677`). Both reads sit inside `if (!flag)`
+                // (`:4671-4678`), so a pre-1.4 file keeps the statics.
                 "DisableLeftShiftTrashCan" => {
-                    me.disable_left_shift_trash = pref_bool(value, me.disable_left_shift_trash)
+                    if !legacy_pre_219 {
+                        me.disable_left_shift_trash =
+                            pref_bool(value, me.disable_left_shift_trash)
+                    }
                 }
-                "DisableQuickTrash" => me.quick_trash = pref_bool(value, me.quick_trash),
+                "DisableQuickTrash" => {
+                    if !legacy_pre_219 {
+                        me.quick_trash = pref_bool(value, me.quick_trash)
+                    }
+                }
                 // `PlayerResourceSetsManager.Configuration_OnSave` writes
                 // `"PlayerResourcesSet"` (`PlayerResourceSetsManager.cs:37`);
                 // `Configuration_OnLoad` defaults the missing key to `"New"`
@@ -975,12 +1390,12 @@ impl Settings {
                     };
                 }
                 // `configuration.Put("PortraitPreference",
-                // Main.DialoguePortraitPreference)` (`Main.cs:4220`, read back
-                // at `:4551`). `LoadSettings` reads the int unchecked; the
+                // Main.DialoguePortraitPreference)` (`Main.cs:4471`, read back
+                // at `:4808`). `LoadSettings` reads the int unchecked; the
                 // draw's switch `_` arm renders anything above 3 as Detailed
-                // (`IngameOptions.cs:808-814`), so `4..=255` must be kept.
+                // (`IngameOptions.cs:808-814`), so any stored int is kept.
                 "PortraitPreference" => {
-                    me.portrait_preference = value.parse().unwrap_or(me.portrait_preference)
+                    me.portrait_preference = pref_num::<i32>(value, me.portrait_preference)
                 }
                 // `BigProgressBarSystem.Configuration_Save` writes
                 // `"ShowBossBarHealthText"` (`BigProgressBarSystem.cs:231`),
@@ -988,27 +1403,28 @@ impl Settings {
                 // `true` (`:259`).
                 "ShowBossBarHealthText" => me.boss_bar_text = pref_bool(value, me.boss_bar_text),
                 // `configuration.Put("FlashyEffectsInterface",
-                // Main.FlashyEffectsInterface)` (`Main.cs:4216`, read back at
-                // `:4351`).
+                // Main.FlashyEffectsInterface)` (`Main.cs:4466`, read back at
+                // `:4608`).
                 "FlashyEffectsInterface" => {
                     me.flashy_effects_interface = pref_bool(value, me.flashy_effects_interface)
                 }
                 // `configuration.Put("SettingsEnabled_OpaqueBoxBehindTooltips",
-                // ...)` (`Main.cs:4155`, read back at `:4542`).
+                // ...)` (`Main.cs:4427`, read back at `:4799`).
                 "SettingsEnabled_OpaqueBoxBehindTooltips" => {
                     me.opaque_tooltip_box = pref_bool(value, me.opaque_tooltip_box)
                 }
                 // `configuration.Get("ShowLoadoutShareHint", ref
-                // Player.Settings.ShowLoadoutShareHint)` (`Main.cs:4553`);
-                // the static-ctor default true (`Player.cs:412`) survives a
+                // Player.Settings.ShowLoadoutShareHint)` (`Main.cs:4810`);
+                // the static-ctor default true (`Player.cs:368`) survives a
                 // missing key.
                 "ShowLoadoutShareHint" => {
                     me.show_loadout_share_hint = pref_bool(value, me.show_loadout_share_hint)
                 }
-                // The 14 gameplay binds (`Main.cs:4582-4595`) and the 6 map
-                // binds (`:4596-4600`). A name the reader does not know keeps
-                // the row's default, like the vanilla `Get` leaving the field
-                // untouched when the key is absent.
+                // The 14 gameplay binds (`Main.cs:4840-4859`, only for a
+                // `<= 162` config) and the 6 map binds (`:4854-4859`). A name
+                // the reader does not know keeps the row's default, like the
+                // vanilla `Get` leaving the field untouched when the key is
+                // absent.
                 "KeyUp" | "KeyLeft" | "KeyDown" | "KeyRight" | "KeyJump" | "KeyThrowItem"
                 | "KeyQuickHeal" | "KeyQuickMana" | "KeyQuickBuff" | "KeyUseHook"
                 | "KeyAutoSelect" | "KeyInventory" | "KeySmartCursor" | "KeyMount" => {
@@ -1026,10 +1442,8 @@ impl Settings {
         if !background_parallax_seen {
             if let Some(cave_parallax) = legacy_parallax {
                 // `Main.bgScroll = (int)((1f - caveParallax) * 500f)`; the C#
-                // field is an int, the port stores a u8, so saturate rather
-                // than let Rust's `as` wrap an out-of-range legacy value.
-                let scroll = ((1.0 - cave_parallax) * 500.0) as i32;
-                me.parallax_scroll = scroll.clamp(0, 255) as u8;
+                // field is an int and stores the derived value unclamped.
+                me.parallax_scroll = ((1.0 - cave_parallax) * 500.0) as i32;
             }
         }
         if last_launched_version <= 162 && legacy_thick_mouse {
@@ -1048,38 +1462,61 @@ impl Settings {
                 }
             }
         }
+        // `LoadSettings` ends by seeding the two slider sets from the colours it
+        // just read (`Main.cs:4892-4894`): `SetHSL(mouseColor)` /
+        // `SetHSL(MouseBorderColor)` plus the border set's `Alpha = A / 255f`.
+        // The cursor set's alpha keeps its `1f` field initialiser
+        // (`ColorSlidersSet.cs:13`) — the opaque 255 the screen shows.
+        me.mouse_color_sliders = ColorSlidersSet::from_rgb(me.mouse_color);
+        me.mouse_border_color_sliders = ColorSlidersSet::from_color(me.mouse_border_color);
         me
     }
 
     /// `Main.SaveSettings`: written to `config.json` next to the worlds.
     ///
     /// The key names are the **vanilla** `SaveSettings` `Put` names
-    /// (`Main.cs:4089-4231`) so a vanilla `config.json` round-trips; the port's
+    /// (`Main.cs:4364-4471`) so a vanilla `config.json` round-trips; the port's
     /// own pre-parity names are only accepted as aliases by [`Self::parse`].
     /// The order stays as written here (this port's long-standing Put order,
     /// with `LastLaunchedVersion`/`ResetDefaultUIScale` placed where the C#
     /// writes them). `LastLaunchedVersion` is what makes a vanilla install
     /// treat this file as current instead of pre-219: `LoadSettings` skips the
-    /// display/volume/quality/zoom/UIScale reads when it is below 219
-    /// (`Main.cs:4282-4295`, `:4369-4373`, `:4481-4488`).
+    /// display/volume/quality/lighting/trash/zoom/UIScale reads when it is
+    /// below 219 (`Main.cs:4545-4551`, `:4610-4630`, `:4656-4659`,
+    /// `:4671-4678`, `:4738-4744`).
     pub fn save(&self) -> std::io::Result<()> {
-        let Some(path) = Self::path() else {
-            return Ok(());
-        };
+        match Self::path() {
+            Some(path) => self.save_to(&path),
+            None => Ok(()),
+        }
+    }
+
+    /// [`Self::save`] for an explicit file (the test seam): creates the parent
+    /// directory then writes the config document.
+    fn save_to(&self, path: &std::path::Path) -> std::io::Result<()> {
         if let Some(dir) = path.parent() {
             std::fs::create_dir_all(dir)?;
         }
         std::fs::write(path, self.to_json())
     }
 
+    /// `Main.SaveSettings` (`Main.cs:4350-4473`): the C# `Clear()` + `Put` set
+    /// on the port's key list, in this port's long-standing write order.
+    ///
+    /// `ResetDefaultUIScale` stays the literal `false` the C# writes (`:4364`)
+    /// rather than [`Self::reset_default_ui_scale`]: `SaveSettings` puts that
+    /// constant, and only `LoadSettings` (`:4547`) reads a stored `true`. The
+    /// interpolated strings (language, resource set, minimap frame, the `Key*`
+    /// names) pass through [`json_escape`] so a hand-edited value cannot break
+    /// the document the line parser reads.
     pub fn to_json(&self) -> String {
         format!(
-            "{{\n  \"ResetDefaultUIScale\": false,\n  \"AutoSave\": {},\n  \"AutoPause\": {},\n  \"Language\": \"{}\",\n  \
+            "{{\n  \"ResetDefaultUIScale\": false,\n  \"AutoSave\": {},\n  \"AutoPause\": {},\n  \"WorldRollbacksToKeep\": {},\n  \"Language\": \"{}\",\n  \
              \"Fullscreen\": {},\n  \"WindowMaximized\": {},\n  \
-             \"WindowBorderless\": {},\n  \"DisplayWidth\": {},\n  \"DisplayHeight\": {},\n  \
+             \"WindowBorderless\": {},\n  \"ControllerGlyphs\": {},\n  \"DisplayWidth\": {},\n  \"DisplayHeight\": {},\n  \
              \"MapEnabled\": {},\n  \
              \"HidePasswords\": {},\n  \"PlayWhenUnfocused\": {},\n  \"ShowItemText\": {},\n  \
-             \"LastLaunchedVersion\": 326,\n  \"InvasionBarMode\": {},\n  \"PlacementPreview\": {},\n  \
+             \"LastLaunchedVersion\": 329,\n  \"InvasionBarMode\": {},\n  \"PlacementPreview\": {},\n  \
              \"HighlightNewItems\": {},\n  \"MouseShowBuildingGrid\": {},\n  \
              \"GamepadDisableInstructionsDisplay\": {},\n  \"BackgroundParallax\": {},\n  \
              \"FrameSkipMode\": {},\n  \
@@ -1095,7 +1532,7 @@ impl Settings {
              \"MouseBorderColor\": {{\"R\": {}, \"G\": {}, \"B\": {}, \"A\": {}}},\n  \
              \"SmartCursorToggle\": {},\n  \"UseSmartAxeAfterSmartPickaxe\": {},\n  \
              \"UseSmartCursorForCommonBlocks\": {},\n  \"DoorAutoOpeningMode\": {},\n  \
-             \"HoverControlMode\": {},\n  \"SettingsEnabled_AutoReuseAllItems\": {},\n  \
+             \"HoverControlMode\": {},\n  \"DashControlMode\": {},\n  \"SettingsEnabled_AutoReuseAllItems\": {},\n  \
              \"CraftFromNearbyChests\": {},\n  \
              \"StackToChestsPreferredMode\": {},\n  \
              \"LockOnPriority\": {},\n  \
@@ -1106,13 +1543,16 @@ impl Settings {
              \"SettingsEnabled_OpaqueBoxBehindTooltips\": {},\n  \
              \"ShowLoadoutShareHint\": {},\n  \
              \"ResourcePacks\": {},\n  \
+             \"SecretSeeds\": {},\n  \
              \"MinimapFrame\": \"{}\"{}\n}}\n",
             self.auto_save,
             self.auto_pause,
-            self.language,
+            self.world_rollbacks_to_keep,
+            json_escape(&self.language),
             self.fullscreen,
             self.window_maximized,
             self.window_borderless,
+            self.glyph_style,
             self.display_width,
             self.display_height,
             self.map_enabled,
@@ -1169,6 +1609,7 @@ impl Settings {
             // "Parked" because the port carried no field for them.
             self.smart_doors,
             self.hover_control,
+            self.dash_control,
             self.auto_reuse_all,
             // `configuration.Put("CraftFromNearbyChests",
             // Player.Settings.CraftFromNearbyChests)` (`Main.cs:4213`); the port
@@ -1185,7 +1626,7 @@ impl Settings {
             self.reversed_armor_bonuses,
             self.disable_left_shift_trash,
             self.quick_trash,
-            self.resource_sets,
+            json_escape(&self.resource_sets),
             self.portrait_preference,
             self.boss_bar_text,
             self.flashy_effects_interface,
@@ -1195,18 +1636,47 @@ impl Settings {
             // `ToJson` — compact on one line so [`Self::parse`]'s line walk
             // stays intact (the field's doc).
             self.resource_packs,
-            self.minimap_frame,
+            // `configuration.Put("SecretSeeds", SecretSeedsTracker.GetStringsToSave())`
+            // (`Main.cs:4472`): the tracker's unlock texts as a compact JSON
+            // array on one line (the field's doc).
+            secret_seeds_json(&self.secret_seeds),
+            json_escape(&self.minimap_frame),
             self.bind_block(),
         )
     }
 
+    /// `SecretSeedsTracker.AddSeedToTrack` (`SecretSeedsTracker.cs:47-55`):
+    /// append a newly unlocked seed's `TextThatWasUsedToUnlock` to the
+    /// `"SecretSeeds"` list. `SeedHasSecret` gates it (`:49` — an unknown input
+    /// is ignored) and an already-tracked seed is a no-op (`:49`); the caller
+    /// saves, mirroring the `Main.SaveSettings()` at `:53`. `Disable` never
+    /// removes an entry (`WorldGen.cs:527-534`), so the row survives as
+    /// disabled until the config is edited. Returns whether the list changed.
+    pub fn track_secret_seed(&mut self, text: &str) -> bool {
+        let Some(id) = tr_core::seeds::check_input_for_secret_seed(text) else {
+            return false; // `SeedHasSecret` false (`:49`)
+        };
+        let already = self.secret_seeds.iter().any(|t| {
+            tr_core::seeds::check_input_for_secret_seed(t).is_some_and(|other| other == id)
+        });
+        if already {
+            return false; // `_seedsForInterface.Contains(seed)` (`:49`)
+        }
+        self.secret_seeds.push(text.to_string());
+        true
+    }
+
     /// The `Key*` rows of `config.json`, as a comma-prefixed JSON fragment.
     ///
-    /// Vanilla reads these back (`Main.cs:4582-4600`) but never writes them
-    /// from `SaveSettings`; the port writes them because its bind table lives
-    /// in `Settings` (the vanilla keeps the authority in
-    /// `PlayerInput.CurrentProfile`, a file the port does not have). The names
-    /// are the vanilla's, so a vanilla `config.json` still parses.
+    /// Vanilla reads these rows back only for a **pre-1.3** config: the
+    /// `if (currentValue <= 162)` block at `Main.cs:4838-4879` fills the
+    /// `KeyStatus` table, while a current config loads them from
+    /// `input profiles.json` via `PlayerInput.Load()` (`:4881`). `SaveSettings`
+    /// never writes them (the runtime `Main.setKey` does). The port writes them
+    /// because its bind table lives in `Settings` (vanilla keeps the authority
+    /// in `PlayerInput.CurrentProfile`, a file the port does not have). The
+    /// names are the vanilla's, so a vanilla `config.json` still parses — even
+    /// though a modern vanilla build would ignore those rows on load.
     fn bind_block(&self) -> String {
         let mut out = String::new();
         for (i, action) in crate::input_map::Action::ALL.iter().enumerate() {
@@ -1214,7 +1684,7 @@ impl Settings {
                 ",
   \"{}\": \"{}\"",
                 crate::input_map::Action::CONFIG_KEYS[i],
-                self.keybinds[action.index()]
+                json_escape(&self.keybinds[action.index()])
             ));
         }
         for (i, action) in crate::input_map::MapAction::ALL.iter().enumerate() {
@@ -1222,7 +1692,7 @@ impl Settings {
                 ",
   \"{}\": \"{}\"",
                 crate::input_map::MapAction::CONFIG_KEYS[i],
-                self.map_binds[action.index()]
+                json_escape(&self.map_binds[action.index()])
             ));
         }
         out
@@ -1267,6 +1737,88 @@ pub fn ui_scale_max(real_screen_w: f32, real_screen_h: f32) -> f32 {
     1.0f32.max((real_screen_h / 600.0).min(real_screen_w / 800.0))
 }
 
+/// `Math.Round`'s midpoint rule, which `Convert.ToInt32(double)` uses
+/// (`MidpointRounding.ToEven`): `2.5` → 2, `3.5` → 4, negatives symmetric.
+fn round_half_even(value: f64) -> f64 {
+    let floor = value.floor();
+    let fraction = value - floor;
+    if fraction > 0.5 {
+        floor + 1.0
+    } else if fraction < 0.5 {
+        floor
+    } else if floor % 2.0 == 0.0 {
+        floor
+    } else {
+        floor + 1.0
+    }
+}
+
+/// `Convert.ChangeType`'s numeric target: `Preferences.Get<T>` converts a JSON
+/// number, a quoted number string or a bool to `T`
+/// (`Terraria/IO/Preferences.cs:201-217`); `None` is the `catch` arm's
+/// conversion failure.
+trait PrefNum: Copy {
+    fn from_f64(value: f64) -> Option<Self>;
+}
+
+impl PrefNum for i32 {
+    fn from_f64(value: f64) -> Option<Self> {
+        let rounded = round_half_even(value);
+        // `Convert.ToInt32(double)` throws (→ default) outside the i32 range.
+        if rounded >= f64::from(i32::MIN) && rounded <= f64::from(i32::MAX) {
+            Some(rounded as i32)
+        } else {
+            None
+        }
+    }
+}
+
+impl PrefNum for f32 {
+    fn from_f64(value: f64) -> Option<Self> {
+        Some(value as f32)
+    }
+}
+
+/// The numeric token `Preferences.Get` sees: the quotes of a JSON string are
+/// stripped (`'1600'`, `'1.5'`), a bool converts to 1/0, and a number parses.
+fn parse_pref_number(token: &str) -> Option<f64> {
+    let t = token.trim();
+    let t = t
+        .strip_prefix('"')
+        .and_then(|rest| rest.split_once('"').map(|(s, _)| s))
+        .unwrap_or(t)
+        .trim();
+    if t.eq_ignore_ascii_case("true") {
+        return Some(1.0);
+    }
+    if t.eq_ignore_ascii_case("false") {
+        return Some(0.0);
+    }
+    t.parse::<f64>().ok()
+}
+
+/// `Preferences.Get<T>`'s numeric arm, `None` on a failed conversion.
+fn pref_num_opt<T: PrefNum>(token: &str) -> Option<T> {
+    parse_pref_number(token).and_then(T::from_f64)
+}
+
+/// `Preferences.Get<T>`'s numeric arm with the `ref` default: a quoted number,
+/// a float stored for an int field (`.NET` rounds) or a JSON bool converts;
+/// anything `Convert.ChangeType` rejects keeps `default`.
+fn pref_num<T: PrefNum>(token: &str, default: T) -> T {
+    pref_num_opt(token).unwrap_or(default)
+}
+
+/// [`pref_num`] for a `byte` field: `Convert.ChangeType` to `byte` throws
+/// outside `0..=255`, so such a token keeps the field (the C#'s u8 consumer).
+fn pref_u8_opt(token: &str) -> Option<u8> {
+    pref_num_opt::<i32>(token).and_then(|v| u8::try_from(v).ok())
+}
+
+fn pref_u8(token: &str, default: u8) -> u8 {
+    pref_u8_opt(token).unwrap_or(default)
+}
+
 /// `Preferences.Get<bool>` (`Terraria/IO/Preferences.cs:171-192`) for one raw
 /// JSON token: a JSON bool is itself, a number is `!= 0` (both integer and
 /// floating forms, `Convert.ToBoolean`), a quoted `"true"`/`"false"` converts
@@ -1287,11 +1839,13 @@ fn pref_bool(token: &str, default: bool) -> bool {
         return n != 0.0;
     }
     // A JSON string keeps its quotes in this line parser; `Convert.ToBoolean`
-    // accepts only "True"/"False" (case-insensitive), never `"1"`.
+    // accepts only "True"/"False" (case-insensitive), never `"1"` — and it
+    // trims the string it converts (` true ` is still true).
     let inner = t
         .strip_prefix('"')
         .and_then(|rest| rest.split_once('"').map(|(s, _)| s));
     if let Some(s) = inner {
+        let s = s.trim();
         if s.eq_ignore_ascii_case("true") {
             return true;
         }
@@ -1332,6 +1886,27 @@ fn json_bare_string(value: &str) -> String {
         .to_string()
 }
 
+/// The JSON string *body* for a value [`Settings::to_json`] interpolates
+/// between its own quotes: escapes `"`, `\` and the control characters, so a
+/// hand-edited value (a `Language` with an embedded newline, a bind name) can
+/// never break the document. The writer's keys are compile-time constants and
+/// need no escaping.
+fn json_escape(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    for c in s.chars() {
+        match c {
+            '"' => out.push_str("\\\""),
+            '\\' => out.push_str("\\\\"),
+            '\n' => out.push_str("\\n"),
+            '\r' => out.push_str("\\r"),
+            '\t' => out.push_str("\\t"),
+            c if (c as u32) < 0x20 => out.push_str(&format!("\\u{:04x}", c as u32)),
+            c => out.push(c),
+        }
+    }
+    out
+}
+
 /// The stored `LightingMode` byte (`Terraria.Graphics.Light.LightMode`:
 /// White 0, Retro 1, Trippy 2, Color 3 — `LightMode.cs:3-9`) → the port's
 /// internal `LightMode` order (`Color` 0, `White` 1, `Retro` 2, `Trippy` 3,
@@ -1360,18 +1935,59 @@ fn light_mode_to_vanilla(port: u8) -> u8 {
     }
 }
 
-/// One byte of a vanilla one-line colour dict (`"MouseColor": {"R": 255, ...}`):
-/// finds `"key"` and reads the decimal number that follows it. `LoadSettings`
-/// reads the same entries individually out of the deserialized dictionary
-/// (`Main.cs:4448-4478`).
+/// `LoadResourcePacks` (`Main.cs:6523-6526`): the `"ResourcePacks"` array out
+/// of the whole-file value; a non-array (or missing) key keeps the empty
+/// `new JArray()` fallback [`Settings::default`] seeds.
+fn resource_packs_from_value(v: &serde_json::Value) -> serde_json::Value {
+    v.get("ResourcePacks")
+        .filter(|packs| packs.is_array())
+        .cloned()
+        .unwrap_or_else(|| serde_json::Value::Array(vec![]))
+}
+
+/// `SecretSeedsTracker.GetStringsToSave` (`SecretSeedsTracker.cs:57-60`) as the
+/// JSON array [`Settings::to_json`] interpolates: compact, one line, so the
+/// line-based [`Settings::parse`] walk is never confused by a multi-line array
+/// (the `"ResourcePacks"` convention).
+fn secret_seeds_json(seeds: &[String]) -> String {
+    serde_json::Value::Array(
+        seeds
+            .iter()
+            .map(|s| serde_json::Value::String(s.clone()))
+            .collect(),
+    )
+    .to_string()
+}
+
+/// `SecretSeedsTracker.SetstringsFromConfig` (`Main.cs:4816`): the
+/// `"SecretSeeds"` string array out of the whole-file value. A missing key or
+/// a non-array keeps the empty start (`SecretSeedsTracker.cs:8`).
+fn secret_seeds_from_value(v: &serde_json::Value) -> Vec<String> {
+    v.get("SecretSeeds")
+        .and_then(|seeds| seeds.as_array())
+        .map(|seeds| {
+            seeds
+                .iter()
+                .filter_map(|s| s.as_str().map(str::to_string))
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+/// One byte of a vanilla colour dict (`"MouseColor": {"R": 255, ...}`): finds
+/// `"key"` and parses the *whole* value token as an unsigned integer.
+/// `LoadSettings` deserialises the dict as `Dictionary<string, byte>`
+/// (`Main.cs:4704-4735`); `-1`, `1e3` or `300` overflow a `byte`, so
+/// `Preferences.Get`'s `try`/`catch` keeps the field (`IO/Preferences.cs:199-222`)
+/// — the port returns `None` for exactly those tokens.
 fn dict_byte(dict: &str, key: &str) -> Option<u8> {
     let rest = dict.split_once(&format!("\"{key}\""))?.1;
-    let digits: String = rest
-        .chars()
-        .skip_while(|c| !c.is_ascii_digit())
-        .take_while(|c| c.is_ascii_digit())
-        .collect();
-    digits.parse().ok()
+    // Skip the `:` between the key and its value; the value ends at the
+    // dict's `,` or `}`.
+    let rest = rest.trim_start_matches(|c: char| c == ':' || c.is_whitespace());
+    let token = rest.split([',', '}']).next()?.trim();
+    let value: i64 = token.parse().ok()?;
+    u8::try_from(value).ok()
 }
 
 #[cfg(test)]
@@ -1425,9 +2041,20 @@ mod tests {
         assert!(s.smart_cursor_toggle);
         assert!(!s.smart_axe_first);
         assert!(!s.smart_blocks);
+        // `DoorOpeningHelper.PreferenceSettings = EnabledForEverything`
+        // (`DoorOpeningHelper.cs:216`), `Player.Settings.HoverControl = Hold`
+        // (`Player.cs:358/407`), `SettingsEnabled_AutoReuseAllItems = false`
+        // (`Main.cs:261`), `StackToChestsPreferredMode =
+        // QuickStackToNearbyChests` (`Player.cs:354/405`) and
+        // `SettingsEnabled_OpaqueBoxBehindTooltips = true` (`Main.cs:272`).
+        assert_eq!(s.smart_doors, 2);
+        assert_eq!(s.hover_control, 0);
+        assert!(!s.auto_reuse_all);
+        assert_eq!(s.stack_to_chests_mode, 0);
+        assert!(s.opaque_tooltip_box);
         // `LockOnHelper.UseMode` boots into ThreeDS: `LoadSettings` clamps the
         // keyless -1 to 0 and remaps FocusTarget to ThreeDS
-        // (`Main.cs:4496-4505`).
+        // (`Main.cs:4752-4766`).
         assert_eq!(s.lock_on_priority, 2);
         // The menuMode 2008 statics (`Main.cs:66571-66576`), not the field
         // declarations (`Main.cs:427-437`).
@@ -1452,14 +2079,13 @@ mod tests {
         assert!(s.boss_bar_text, "the static ctor sets ShowText = true");
         assert!(s.flashy_effects_interface);
         // `Player.Settings.ShowLoadoutShareHint = true` (static ctor,
-        // `Player.cs:412`).
+        // `Player.cs:368`).
         assert!(s.show_loadout_share_hint);
     }
 
     /// W4-g47 — `Main.cs:5079-5083`: the `slowliquids=1` launch arm —
     /// case-insensitive prefix, exact `"1"` value; anything else leaves
-    /// the flag at its false default (`Main.cs:67008`). Written, NOT run
-    /// (code-only mode).
+    /// the flag at its false default (`Main.cs:67008`).
     #[test]
     fn slowliquids_launch_flag_sets_reduced_max_liquids() {
         let mut s = Settings::default();
@@ -1469,15 +2095,18 @@ mod tests {
         let mut s2 = Settings::default();
         s2.apply_launch_args(&["slowliquids=0".into(), "slowliquids=true".into()]);
         assert!(!s2.reduced_max_liquids, "only the exact \"1\" value fires");
-        // The flag has no config.json key: a round trip cannot resurrect it.
+        // The flag has no config.json key (`Main.Setting_UseReducedMaxLiquids`
+        // is launch-only), so the writer must not emit one.
         let mut s3 = Settings::default();
         s3.reduced_max_liquids = true;
-        let back = Settings::parse(&s3.to_json());
-        assert!(!back.reduced_max_liquids, "launch-only, never persisted");
+        assert!(
+            !s3.to_json().contains("ReducedMaxLiquids"),
+            "launch-only, never persisted"
+        );
     }
 
-    /// `Main.SaveSettings`'s display block (`Main.cs:4111-4113`, `:4128-4129`) and
-    /// `LoadSettings`'s read-back (`:4292-4320`): the vanilla key names, the
+    /// `Main.SaveSettings`'s display block (`Main.cs:4400-4401`) and
+    /// `LoadSettings`'s read-back (`:4574-4575`): the vanilla key names, the
     /// static defaults and `Preferences.Get`'s keep-the-default parse failure.
     #[test]
     fn the_display_block_reads_the_vanilla_keys() {
@@ -1489,19 +2118,29 @@ mod tests {
         assert!(d.window_maximized);
         assert!(d.window_borderless);
         assert_eq!((d.display_width, d.display_height), (1600, 900));
-        // The vanilla names.
+        // The vanilla names (a current file: the display bools are gated on
+        // `LastLaunchedVersion >= 219`, `:4545-4551`).
         let s = Settings::parse(
-            "{\n  \"Fullscreen\": true,\n  \"WindowMaximized\": false,\n  \
-             \"WindowBorderless\": false,\n  \"DisplayWidth\": 1920,\n  \
-             \"DisplayHeight\": 1080\n}\n",
+            "{\n  \"LastLaunchedVersion\": 329,\n  \"Fullscreen\": true,\n  \
+             \"WindowMaximized\": false,\n  \"WindowBorderless\": false,\n  \
+             \"DisplayWidth\": 1920,\n  \"DisplayHeight\": 1080\n}\n",
         );
         assert!(s.fullscreen);
         assert!(!s.window_maximized);
         assert!(!s.window_borderless);
         assert_eq!((s.display_width, s.display_height), (1920, 1080));
-        // A malformed int keeps the default (the `Get` Convert.ChangeType arm).
-        let bad = Settings::parse("\"DisplayWidth\": NULL,\n\"DisplayHeight\": 9.5\n");
-        assert_eq!((bad.display_width, bad.display_height), (1600, 900));
+        // A malformed int keeps the default (the `Get` Convert.ChangeType arm);
+        // a float for an int field rounds like `Convert.ToInt32` (`9.5` → 10).
+        let bad = Settings::parse(
+            "\"LastLaunchedVersion\": 329,\n\"DisplayWidth\": NULL,\n\"DisplayHeight\": 9.5\n",
+        );
+        assert_eq!(bad.display_width, 1600);
+        assert_eq!(bad.display_height, 10, "Convert.ToInt32(9.5) rounds");
+        // A quoted number is the `string` `Convert.ChangeType` parses.
+        let quoted = Settings::parse(
+            "\"LastLaunchedVersion\": 329,\n\"DisplayWidth\": \"1680\",\n\"DisplayHeight\": \"1050\"\n",
+        );
+        assert_eq!((quoted.display_width, quoted.display_height), (1680, 1050));
         // The writer emits each vanilla key exactly once.
         let json = s.to_json();
         for key in [
@@ -1531,7 +2170,7 @@ mod tests {
         let mut s = Settings::default();
         s.auto_save = false;
         s.auto_pause = true;
-        // `Main.cs:4111-4129`: the display block.
+        // `Main.cs:4400-4401`: the display block.
         s.fullscreen = true;
         s.window_maximized = false;
         s.window_borderless = false;
@@ -1561,6 +2200,11 @@ mod tests {
         s.smart_cursor_toggle = false;
         s.smart_axe_first = true;
         s.smart_blocks = true;
+        s.smart_doors = 1;
+        s.hover_control = 1;
+        s.auto_reuse_all = true;
+        s.stack_to_chests_mode = 1;
+        s.opaque_tooltip_box = false;
         s.craft_from_nearby_chests = false;
         s.lock_on_priority = 1;
         s.use_storm_effects = false;
@@ -1580,7 +2224,7 @@ mod tests {
         let back = Settings::parse(&s.to_json());
         assert_eq!(back.auto_save, s.auto_save);
         assert_eq!(back.auto_pause, s.auto_pause);
-        // `Main.cs:4111-4129`: the display block round-trips.
+        // `Main.cs:4400-4401`: the display block round-trips.
         assert_eq!(back.fullscreen, s.fullscreen);
         assert_eq!(back.window_maximized, s.window_maximized);
         assert_eq!(back.window_borderless, s.window_borderless);
@@ -1608,6 +2252,11 @@ mod tests {
         assert!(!back.smart_cursor_toggle);
         assert!(back.smart_axe_first);
         assert!(back.smart_blocks);
+        assert_eq!(back.smart_doors, 1);
+        assert_eq!(back.hover_control, 1);
+        assert!(back.auto_reuse_all);
+        assert_eq!(back.stack_to_chests_mode, 1);
+        assert!(!back.opaque_tooltip_box);
         assert!(!back.craft_from_nearby_chests);
         assert_eq!(back.lock_on_priority, 1);
         assert!(!back.use_storm_effects);
@@ -1627,8 +2276,8 @@ mod tests {
     }
 
     /// `SaveResourcePacks`/`LoadResourcePacks` (`Main.cs:6519-6536`): the
-    /// `"ResourcePacks"` array round-trips through `to_json`/`load`-style
-    /// extraction; the line parser alone cannot walk it (the field's doc).
+    /// `"ResourcePacks"` array round-trips through `to_json` + the `load`
+    /// extraction step; the line parser alone cannot walk it (the field's doc).
     #[test]
     fn resource_packs_array_round_trips_through_the_whole_file_parse() {
         let mut s = Settings::default();
@@ -1639,35 +2288,126 @@ mod tests {
         let text = s.to_json();
         // The compact one-line write keeps the line parser's other keys alive.
         assert!(text.contains("\"ResourcePacks\": [{"), "compact array line");
-        let mut back = Settings::parse(&text);
+        let back = Settings::parse(&text);
         assert_eq!(
             back.resource_packs,
             serde_json::Value::Array(vec![]),
             "the line parser leaves the array alone"
         );
-        // The `load` extraction step (`LoadResourcePacks`, `:6525`).
-        if let Ok(v) = serde_json::from_str::<serde_json::Value>(&text) {
-            if let Some(packs) = v.get("ResourcePacks") {
-                if packs.is_array() {
-                    back.resource_packs = packs.clone();
-                }
-            }
-        }
-        assert_eq!(back.resource_packs, s.resource_packs);
+        // The `load` extraction step (`LoadResourcePacks`, `:6525`) through the
+        // helper `load` itself calls, not a copy of its body.
+        let loaded = Settings::from_config_text(&text);
+        assert_eq!(loaded.resource_packs, s.resource_packs);
         // A non-array value keeps the `new JArray()` default (`:6525`).
         let v: serde_json::Value = serde_json::from_str("{\"ResourcePacks\": 7}").unwrap();
-        assert!(!v["ResourcePacks"].is_array());
+        assert_eq!(
+            resource_packs_from_value(&v),
+            serde_json::Value::Array(vec![])
+        );
+        // A readable-but-malformed file is ignored wholesale, like
+        // `Preferences.Load`'s `catch` (`IO/Preferences.cs:105-108`): no
+        // partially applied option and no half-read pack list.
+        let broken = Settings::from_config_text("{\n \"AutoSave\": false, \"ResourcePacks\": [");
+        assert!(broken.auto_save, "the truncated file is not partially applied");
+        assert_eq!(broken.resource_packs, serde_json::Value::Array(vec![]));
+        // `Settings::path()` is `config.json` under the save root (the world
+        // dir's parent, `Main.SavePath`).
+        if let Some(p) = Settings::path() {
+            assert_eq!(p.file_name().and_then(|n| n.to_str()), Some("config.json"));
+        }
+    }
+
+    /// `SecretSeedsTracker` persistence (`Main.cs:4472`/`:4816`,
+    /// `SecretSeedsTracker.cs:47-60`): the `"SecretSeeds"` array round-trips
+    /// through `to_json` + the whole-file extraction, `track_secret_seed`
+    /// dedupes by resolved registry id (`AddSeedToTrack`'s
+    /// `!_seedsForInterface.Contains(seed)`) and ignores unknown input.
+    #[test]
+    fn secret_seeds_array_round_trips_and_track_dedupes() {
+        let mut s = Settings::default();
+        // `SecretSeed.Enable` → `AddSeedToTrack` (`WorldGen.cs:518`).
+        assert!(s.track_secret_seed("pumpkin season"));
+        assert!(!s.track_secret_seed("pumpkinseason"), "same registry id");
+        assert!(!s.track_secret_seed("not a seed"), "`SeedHasSecret` false");
+        assert_eq!(s.secret_seeds, ["pumpkin season"]);
+        let text = s.to_json();
+        assert!(
+            text.contains("\"SecretSeeds\": [\"pumpkin season\"]"),
+            "compact one-line array"
+        );
+        assert_eq!(
+            Settings::parse(&text).secret_seeds,
+            Vec::<String>::new(),
+            "the line parser leaves the array alone"
+        );
+        assert_eq!(
+            Settings::from_config_text(&text).secret_seeds,
+            ["pumpkin season"]
+        );
+        // A non-array keeps the empty start (`SecretSeedsTracker.cs:8`).
+        let v: serde_json::Value = serde_json::from_str("{\"SecretSeeds\": 7}").unwrap();
+        assert!(secret_seeds_from_value(&v).is_empty());
+    }
+
+    /// a19-settings-tests-1-1 — `Settings::save`/`load` driven end to end
+    /// through a scratch file (the real `config.json` is never touched): the
+    /// document the writer emits is what the reader parses, including the
+    /// `ResourcePacks` array the line parser cannot walk.
+    #[test]
+    fn save_and_load_round_trip_through_a_file() {
+        let stamp = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_nanos())
+            .unwrap_or(0);
+        let dir = std::env::temp_dir().join(format!(
+            "terrustaria-settings-{}-{stamp}",
+            std::process::id()
+        ));
+        let path = dir.join("config.json");
+        let mut s = Settings::default();
+        s.auto_save = false;
+        s.parallax_scroll = 300; // the widened int survives the round trip
+        s.event_progress = 300; // the raw enum int too (a19-settings-load-7)
+        s.resource_packs = serde_json::json!([
+            {"FileName": "alpha", "Enabled": true, "SortingOrder": 1},
+        ]);
+        s.save_to(&path).expect("the scratch save");
+        let back = Settings::load_from(&path);
+        assert_eq!(back.auto_save, s.auto_save);
+        assert_eq!(back.parallax_scroll, 300);
+        assert_eq!(back.event_progress, 300);
+        assert_eq!(back.resource_packs, s.resource_packs);
+        assert!(
+            !back.needs_language_select,
+            "the writer emits a Language key, so the picker stays off"
+        );
+        // A missing file keeps every default (`load`'s read-failure arm).
+        let missing = Settings::load_from(&dir.join("absent.json"));
+        assert!(missing.auto_save);
+        assert!(missing.needs_language_select);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// `Main.cs:2453` / `:4592` / `:10941`: the first-run language picker is
+    /// driven by key presence, not by the value.
+    #[test]
+    fn a_config_without_a_language_key_asks_for_the_language_picker() {
+        assert!(Settings::default().needs_language_select);
+        assert!(!Settings::from_config_text("{\"Language\": \"ru-RU\"}").needs_language_select);
+        assert!(!Settings::from_config_text("{\n \"Language\": \"\"\n}").needs_language_select);
+        assert!(Settings::from_config_text("{\"AutoSave\": true}").needs_language_select);
+        assert!(Settings::from_config_text("not json").needs_language_select);
     }
 
     #[test]
     fn effect_keys_read_the_vanilla_names() {
         // The vanilla keys verified against `Main.SaveSettings`/`LoadSettings`:
-        // "UseStormEffect" is singular (`Main.cs:4159`, `:4435`),
-        // "UseHeatDistortion" (`:4160`, `:4437`),
-        // "ForegroundSunlightEffects" (`:4161`, `:4436`), "WaveQuality"
-        // (`:4162`) load-clamped to 0..=3 (`:4438-4445`),
-        // "FlashyEffectsWorld" (`:4215`, `:4350`), "UseScreenShake" (`:4218`,
-        // `:4552`).
+        // "UseStormEffect" is singular (`Main.cs:4431`, `:4692`),
+        // "UseHeatDistortion" (`:4432`, `:4694`),
+        // "ForegroundSunlightEffects" (`:4433`, `:4693`), "WaveQuality"
+        // (`:4434`) load-clamped to 0..=3 (`:4696-4703`),
+        // "FlashyEffectsWorld" (`:4466`, `:4607`), "UseScreenShake" (`:4469`,
+        // `:4809`).
         let s = Settings::parse(
             "{\n \"UseStormEffect\": false,\n \"UseHeatDistortion\": false,\n \
              \"ForegroundSunlightEffects\": false,\n \"WaveQuality\": 2,\n \
@@ -1679,7 +2419,7 @@ mod tests {
         assert_eq!(s.wave_quality, 2);
         assert!(!s.flashy_effects_world);
         assert!(!s.use_screen_shake);
-        // The load clamp (`Main.cs:4439-4445`).
+        // The load clamp (`Main.cs:4696-4703`).
         let s = Settings::parse("{\n \"WaveQuality\": 9\n}");
         assert_eq!(s.wave_quality, 3);
         let s = Settings::parse("{}");
@@ -1691,7 +2431,7 @@ mod tests {
         let s =
             Settings::parse("{\n \"Nope\": true,\n \"AutoSave\": false,\n \"LightingMode\": 9\n}");
         assert!(!s.auto_save);
-        // Vanilla would cast 9 to an undefined mode (`Main.cs:4403`); the port
+        // Vanilla would cast 9 to an undefined mode (`Main.cs:4658-4660`); the port
         // keeps the default instead (see the `"LightingMode"` arm).
         assert_eq!(s.light_mode, 0, "out of range keeps the default");
     }
@@ -1705,7 +2445,7 @@ mod tests {
         // C# ordinal, so the two directions below are the whole translation.
         let cases = [(0u8, 1u8), (1, 2), (2, 3), (3, 0)];
         for (stored, port) in cases {
-            let text = format!("{{\n \"LightingMode\": {stored}\n}}");
+            let text = format!("{{\n \"LastLaunchedVersion\": 329,\n \"LightingMode\": {stored}\n}}");
             let s = Settings::parse(&text);
             assert_eq!(s.light_mode, port, "stored {stored} reads as port {port}");
 
@@ -1718,21 +2458,18 @@ mod tests {
             );
         }
 
-        // DW-1.2's fixture: a vanilla-shaped config's Color.
-        let s = Settings::parse("{\n \"LightingMode\": 3\n}");
-        assert_eq!(s.light_mode, 0, "vanilla 3 is Color, the port's 0");
-        let json = Settings::default().to_json();
-        assert!(
-            json.contains("\"LightingMode\": 3,"),
-            "the default Color writes vanilla's 3: {json}"
-        );
+        // A non-default port mode survives a full `to_json` + `parse` round
+        // trip: Trippy (the port's 3) is written as the C# 2 and read back.
+        let mut w = Settings::default();
+        w.light_mode = 3;
+        assert_eq!(Settings::parse(&w.to_json()).light_mode, 3);
 
         // Out of range (above the enum) keeps the default — vanilla casts
-        // unchecked (`Main.cs:4398-4403`), which is the deviation this arm
-        // avoids. Only u8-parseable values reach the translation; anything the
-        // `-1` byte range cannot hold fails `parse::<u8>()` instead.
+        // unchecked (`Main.cs:4655-4660`), which is the deviation this arm
+        // avoids. Only values inside the stored byte reach the translation.
         for bad in ["4", "255", "-1", "\"x\"", "null"] {
-            let text = format!("{{\n \"LightingMode\": {bad}\n}}");
+            let text =
+                format!("{{\n \"LastLaunchedVersion\": 329,\n \"LightingMode\": {bad}\n}}");
             let s = Settings::parse(&text);
             assert_eq!(s.light_mode, 0, "{bad} falls back to the default");
         }
@@ -1741,7 +2478,8 @@ mod tests {
     #[test]
     fn craft_from_nearby_chests_round_trips_the_vanilla_key() {
         // `configuration.Put("CraftFromNearbyChests",
-        // Player.Settings.CraftFromNearbyChests)` (`Main.cs:4213`) — the field
+        // Player.Settings.CraftFromNearbyChests)` (`Main.cs:4464`, `Get`
+        // `:4807`) — the field
         // existed with no key, so it never survived a config round-trip.
         assert!(
             Settings::default().craft_from_nearby_chests,
@@ -1771,6 +2509,9 @@ mod tests {
             ("false", false),
             ("\"True\"", true),
             ("\"true\"", true),
+            // `Convert.ToBoolean` trims the converted string.
+            ("\" true \"", true),
+            ("\" false \"", false),
             ("\"False\"", false),
             ("\"false\"", false),
             ("1", true),
@@ -1791,7 +2532,7 @@ mod tests {
         }
         // A rejected token keeps the value an earlier line set, not a constant:
         // `configuration.Get(name, ref Player.Settings.CraftFromNearbyChests)`
-        // passes the field itself as the default (`Main.cs:4550`).
+        // passes the field itself as the default (`Main.cs:4807`).
         let s = Settings::parse(
             "{\n \"CraftFromNearbyChests\": false,\n \
              \"CraftFromNearbyChests\": \"maybe\"\n}",
@@ -1809,24 +2550,24 @@ mod tests {
 
     #[test]
     fn parallax_scroll_reads_the_vanilla_key() {
-        // `Main.SaveSettings` writes "BackgroundParallax" (`Main.cs:4134`) and
+        // `Main.SaveSettings` writes "BackgroundParallax" (`Main.cs:4406`) and
         // `LoadSettings` reads it back with `configuration.Get(..., ref
-        // Main.bgScroll)` (`:4407`) after seeding it from the legacy float
-        // (`:4405-4406`). That `Get` does not clamp: the slider only writes
-        // 0..=100 (`:51642`), but a hand-edited 101..=255 survives as stored.
+        // Main.bgScroll)` (`:4664`) after seeding it from the legacy float
+        // (`:4662-4665`). That `Get` does not clamp: the slider only writes
+        // 0..=100 (`:51642`), but any hand-edited int survives as stored
+        // (the i32 field keeps a 256..=9999 token too, a19-settings-parse-save-5).
         // (The wave6 c1124 pass removed the port's old non-C# `.min(100)`.)
         let s = Settings::parse("{\n \"BackgroundParallax\": 50\n}");
         assert_eq!(s.parallax_scroll, 50);
         let s = Settings::parse("{\n \"BackgroundParallax\": 200\n}");
         assert_eq!(s.parallax_scroll, 200, "no C# clamp on the persisted int");
-        // The port stores the value in a u8, so a 256+ token fails the parse
-        // and keeps the default 60 (the C# int field would keep 500).
+        // The i32 field keeps the C# int, so 256+ parses (the old u8 dropped it).
         let s = Settings::parse("{\n \"BackgroundParallax\": 500\n}");
-        assert_eq!(s.parallax_scroll, 60, "u8 parse fails, the default stays");
+        assert_eq!(s.parallax_scroll, 500, "the C# int field keeps 500");
         let s = Settings::parse("{\n \"BackgroundParallax\": 90\n}");
         assert_eq!(s.parallax_scroll, 90);
         // The pre-1.3 float still seeds the same field when the key is absent:
-        // `Main.bgScroll = (int)((1f - caveParallax) * 500f)` (`:4406`).
+        // `Main.bgScroll = (int)((1f - caveParallax) * 500f)` (`:4663`).
         let s = Settings::parse("{\n \"Parallax\": 0.5\n}");
         assert_eq!(s.parallax_scroll, 250, "legacy float seeds bgScroll");
     }
@@ -1836,7 +2577,7 @@ mod tests {
         // `Main.SaveSettings` writes one-line `"MouseColor": {"R": .., "G": ..,
         // "B": ..}` (`Main.cs:4164-4176`) and `"MouseBorderColor"` with an `A`
         // byte (`:4179-4197`); `LoadSettings` reads the entries individually
-        // and leaves the cursor colour's alpha alone (`:4448-4478`).
+        // (`:4704-4735`) and leaves the cursor colour's alpha alone.
         let s = Settings::parse(
             "{\n \"MouseColor\": {\"R\": 10, \"G\": 20, \"B\": 30},\n \
              \"MouseBorderColor\": {\"R\": 40, \"G\": 50, \"B\": 60, \"A\": 70}\n}",
@@ -1847,11 +2588,192 @@ mod tests {
         // `TryGetValue` guards.
         let s = Settings::parse("{\n \"MouseColor\": {\"G\": 90}\n}");
         assert_eq!(s.mouse_color, [255, 90, 95, 255]);
+        // A negative/exponent/over-range channel overflows `byte` in the C#
+        // deserialiser, so the `Get` failure keeps the field: `-1` must not
+        // become 1 and `1e3`/`300` must not become 1/255.
+        let s = Settings::parse("{\n \"MouseColor\": {\"R\": -1, \"G\": 1e3, \"B\": 300}\n}");
+        assert_eq!(s.mouse_color, [255, 50, 95, 255]);
+        // A JSON string for a byte channel throws in `Convert.ChangeType` too.
+        let s = Settings::parse("{\n \"MouseColor\": {\"R\": \"10\", \"G\": 20, \"B\": 30}\n}");
+        assert_eq!(s.mouse_color, [255, 20, 30, 255]);
+    }
+
+    /// The Json.NET-indented form `Preferences.Save` actually writes
+    /// (`IO/Preferences.cs:49-52`, `Formatting.Indented`): the `{` opener on the
+    /// key's line, one channel per following line, then a `}` close
+    /// (`Main.cs:4704-4735`). This is the `color_dict` state machine's only
+    /// coverage — the per-line channel arm, the cursor dict's `A` guard and the
+    /// close that clears the state.
+    #[test]
+    fn colour_keys_read_the_indented_json_net_form() {
+        let s = Settings::parse(
+            "{\n  \"MouseColor\": {\n    \"R\": 21,\n    \"G\": 22,\n    \"B\": 23,\n    \
+             \"A\": 99\n  },\n  \"MouseBorderColor\": {\n    \"R\": 24,\n    \"G\": 25,\n    \
+             \"B\": 26,\n    \"A\": 27\n  },\n  \"SmartCursorToggle\": false\n}\n",
+        );
+        // `LoadSettings` reads the cursor dict's R/G/B only and leaves its alpha
+        // alone (`Main.cs:4704-4717`); the border dict carries all four (`:4718-4735`).
+        assert_eq!(s.mouse_color, [21, 22, 23, 255], "the cursor A stays 255");
+        assert_eq!(s.mouse_border_color, [24, 25, 26, 27]);
+        // The `}` close clears `color_dict`; a stuck state would eat this key.
+        assert!(!s.smart_cursor_toggle, "the dict close resets the state");
+    }
+
+    /// `DataStructures/ColorSlidersSet.cs:5-49` — the float state the cursor and
+    /// border colour bars drag (`Main.mouseColorSlider`
+    /// `Main.cs:2247`, `Main.mouseBorderColorSlider` `:2249`). It now lives on
+    /// `Settings` and is seeded from the persisted bytes at load, exactly like
+    /// the C# statics (`Main.cs:4892-4894`).
+    #[test]
+    fn colour_sliders_keep_the_float_hsl_state() {
+        // The default seed: `Main.mouseColor = new Color(255, 50, 95)` and
+        // `Main.MouseBorderColor = new Color(64, 64, 64, 64)` (`Main.cs:67199`,
+        // `:66514`) through `SetHSL` (`LoadSettings` `:4892-4893`).
+        let s = Settings::default();
+        let (h, sat, l) = crate::ui::color::rgb_to_hsl([255, 50, 95, 255]);
+        assert!((f64::from(s.mouse_color_sliders.hue) - h).abs() < 1e-6);
+        assert!((f64::from(s.mouse_color_sliders.saturation) - sat).abs() < 1e-6);
+        assert!((f64::from(s.mouse_color_sliders.luminance) - l).abs() < 1e-6);
+        // `GetColor` (`ColorSlidersSet.cs:30-35`) needs the untouched
+        // `Alpha = 1f` (`:13`) to reproduce the opaque cursor colour.
+        assert_eq!(s.mouse_color_sliders.alpha, 1.0);
+        let col = s.mouse_color_sliders.color();
+        for (got, want) in col.iter().zip([255u8, 50, 95, 255].iter()) {
+            assert!(
+                got.abs_diff(*want) <= 1,
+                "GetColor {col:?} reproduces [255, 50, 95, 255]"
+            );
+        }
+        // The border seed also sets `Alpha = (float)A / 255f` (`Main.cs:4894`).
+        assert!((s.mouse_border_color_sliders.alpha - 64.0 / 255.0).abs() < 1e-6);
+        let border = s.mouse_border_color_sliders.color();
+        assert_eq!([border[0], border[1], border[2]], [64, 64, 64]);
+        assert!(
+            border[3].abs_diff(64) <= 1,
+            "A = (byte)(Alpha * 255f): {border:?}"
+        );
+
+        // A load re-seeds from the file's dicts: the pair runs *after* the
+        // R/G/B/A reads (`Main.cs:4892-4894`), so the sets match the bytes.
+        let s = Settings::parse(
+            "{\n \"MouseColor\": {\"R\": 10, \"G\": 20, \"B\": 30},\n \
+             \"MouseBorderColor\": {\"R\": 40, \"G\": 50, \"B\": 60, \"A\": 70}\n}",
+        );
+        let (h, sat, l) = crate::ui::color::rgb_to_hsl(s.mouse_color);
+        assert!((f64::from(s.mouse_color_sliders.hue) - h).abs() < 1e-6);
+        assert!((f64::from(s.mouse_color_sliders.saturation) - sat).abs() < 1e-6);
+        assert!((f64::from(s.mouse_color_sliders.luminance) - l).abs() < 1e-6);
+        assert!((s.mouse_border_color_sliders.alpha - 70.0 / 255.0).abs() < 1e-6);
+        // A keyless file keeps the defaults' seed.
+        let d = Settings::parse("{}");
+        assert_eq!(d.mouse_color_sliders, Settings::default().mouse_color_sliders);
+    }
+
+    /// The bar write (`IngameOptions.cs:1219-1220`, `:1379-1381`): a drag writes
+    /// the *float* channel and re-derives the colour, so the stored channel is
+    /// the exact value the user set — no HSL→byte→HSL drift between frames.
+    #[test]
+    fn colour_slider_writes_stay_float_exact() {
+        let mut s = Settings::default();
+        // `hSLVector.X = x` (`:1124`) hands the raw channel to `SetHSL`; the
+        // old per-frame `rgb_to_hsl(mouse_color)` read quantised it to a byte.
+        for v in [0.0, 0.123_456_79, 0.5, 0.999] {
+            s.set_color_slider_value(false, ColorSliderChannel::Hue, v);
+            assert_eq!(s.color_slider_value(false, ColorSliderChannel::Hue), v);
+        }
+        s.set_color_slider_value(false, ColorSliderChannel::Saturation, 0.25);
+        assert_eq!(
+            s.color_slider_value(false, ColorSliderChannel::Saturation),
+            0.25
+        );
+        // The stored luminance is the raw vector Z; the bar fraction mapping
+        // (`x * 0.85f + 0.15f`, `:1170`) belongs to the call site.
+        s.set_color_slider_value(false, ColorSliderChannel::Luminance, 0.42);
+        assert_eq!(
+            s.color_slider_value(false, ColorSliderChannel::Luminance),
+            0.42
+        );
+        // `GetColor` still commits the quantised colour (`:1220`), cursor A 255.
+        let out = crate::ui::color::hsl_to_rgb(
+            f64::from(s.mouse_color_sliders.hue),
+            f64::from(s.mouse_color_sliders.saturation),
+            f64::from(s.mouse_color_sliders.luminance),
+            255,
+        );
+        assert_eq!(s.mouse_color, out, "the cursor A stays 255");
+
+        // The border alpha bar writes the set's `Alpha` and the A byte
+        // (`ColorSlidersSet.cs:33`, truncation).
+        s.set_color_slider_value(true, ColorSliderChannel::Alpha, 0.5);
+        assert_eq!(s.color_slider_value(true, ColorSliderChannel::Alpha), 0.5);
+        assert_eq!(s.mouse_border_color[3], 127);
+
+        // A direct byte assignment is re-seeded by `reseed_color_sliders`
+        // (`Main.cs:51628`/`:51695`), so the float state cannot drift.
+        s.mouse_color = [1, 2, 3, 255];
+        s.reseed_color_sliders();
+        let (h, _, _) = crate::ui::color::rgb_to_hsl([1, 2, 3, 255]);
+        let re_hue = s.color_slider_value(false, ColorSliderChannel::Hue);
+        assert!((f64::from(re_hue) - h).abs() < 1e-6);
+
+        // The HSL state is memory-only: `SaveSettings` puts R/G/B(/A) only
+        // (`Main.cs:4164-4197`), so no new `config.json` key appears.
+        let json = Settings::default().to_json();
+        assert!(
+            !json.contains("Hue") && !json.contains("Slider") && !json.contains("Saturation"),
+            "the float slider state is not persisted: {json}"
+        );
+    }
+
+    /// The save→load round trip of a gradual drag. `SaveSettings` writes the
+    /// quantised R/G/B(/A) bytes only (`Main.cs:4164-4197`) and `LoadSettings`
+    /// re-seeds the float sets from those bytes (`:4892-4894`), so a reload
+    /// carries the drag forward at the nearest representable colour instead of
+    /// losing it — and never invents a `config.json` key of its own.
+    #[test]
+    fn colour_slider_state_round_trips_through_the_saved_bytes() {
+        let mut s = Settings::default();
+        // A mid-drag hue (no byte triple reproduces this float exactly) plus a
+        // half-open border alpha, as the bars write them (`IngameOptions.cs:1124`,
+        // `:1334`).
+        let dragged_hue = 0.123_456_79;
+        s.set_color_slider_value(false, ColorSliderChannel::Hue, dragged_hue);
+        s.set_color_slider_value(true, ColorSliderChannel::Alpha, 0.5);
+        let saved_cursor = s.mouse_color;
+        let saved_border = s.mouse_border_color;
+        assert_eq!(saved_cursor[3], 255, "the cursor set keeps alpha 1f -> 255");
+        assert_eq!(saved_border[3], 127, "GetColor truncates 0.5 * 255f");
+
+        let back = Settings::parse(&s.to_json());
+        // The persisted bytes survive the round trip ...
+        assert_eq!(back.mouse_color, saved_cursor);
+        assert_eq!(back.mouse_border_color, saved_border);
+        // ... and the loaded sets are `SetHSL(bytes)` / `A / 255f`, exactly the
+        // seed `LoadSettings` applies after the reads (`Main.cs:4892-4894`).
+        let (h, sat, l) = crate::ui::color::rgb_to_hsl(saved_cursor);
+        assert!((f64::from(back.mouse_color_sliders.hue) - h).abs() < 1e-6);
+        assert!((f64::from(back.mouse_color_sliders.saturation) - sat).abs() < 1e-6);
+        assert!((f64::from(back.mouse_color_sliders.luminance) - l).abs() < 1e-6);
+        assert_eq!(back.mouse_color_sliders.alpha, 1.0, "cursor Alpha = 1f (:13)");
+        let (h, sat, l) = crate::ui::color::rgb_to_hsl(saved_border);
+        assert!((f64::from(back.mouse_border_color_sliders.hue) - h).abs() < 1e-6);
+        assert!((f64::from(back.mouse_border_color_sliders.saturation) - sat).abs() < 1e-6);
+        assert!((f64::from(back.mouse_border_color_sliders.luminance) - l).abs() < 1e-6);
+        assert!((back.mouse_border_color_sliders.alpha - 127.0 / 255.0).abs() < 1e-6);
+        // And `GetColor` of the reloaded set reproduces the stored colour (the
+        // HSL->byte step allows the same 1-bit slack as the default seed).
+        let repainted = back.mouse_border_color_sliders.color();
+        for (got, want) in repainted.iter().zip(saved_border.iter()) {
+            assert!(
+                got.abs_diff(*want) <= 1,
+                "GetColor {repainted:?} reproduces {saved_border:?}"
+            );
+        }
     }
 
     #[test]
     fn lock_on_priority_loads_through_the_vanilla_chain() {
-        // `Main.cs:4496-4505`: the stored value clamps to 0..=2 and FocusTarget
+        // `Main.cs:4752-4766`: the stored value clamps to 0..=2 and FocusTarget
         // (0) reloads as ThreeDS (2); a missing key falls through -1 -> 0 -> 2.
         let s = Settings::parse("{}");
         assert_eq!(s.lock_on_priority, 2, "a fresh config boots into ThreeDS");
@@ -1866,14 +2788,15 @@ mod tests {
     #[test]
     fn task_5_keys_read_the_vanilla_names() {
         // Verified against the savers/loaders: "ReverseUpDownForArmorSetBonuses"
-        // (`Main.cs:4145`/`:4424`), "DisableLeftShiftTrashCan" (`:4141`/
-        // `:4416`), "DisableQuickTrash" (`:4142`/`:4420`),
+        // (`Main.cs:4417`/`:4681`), "DisableLeftShiftTrashCan" (`:4413`/
+        // `:4673`), "DisableQuickTrash" (`:4414`/`:4677`),
         // "PlayerResourcesSet" (`PlayerResourceSetsManager.cs:37`/`:28`),
-        // "PortraitPreference" (`Main.cs:4220`/`:4551`),
+        // "PortraitPreference" (`Main.cs:4471`/`:4808`),
         // "ShowBossBarHealthText" (`BigProgressBarSystem.cs:231`/`:236`),
-        // "FlashyEffectsInterface" (`Main.cs:4216`/`:4351`).
+        // "FlashyEffectsInterface" (`Main.cs:4466`/`:4608`).
         let s = Settings::parse(
-            "{\n \"ReverseUpDownForArmorSetBonuses\": true,\n \
+            "{\n \"LastLaunchedVersion\": 329,\n \
+             \"ReverseUpDownForArmorSetBonuses\": true,\n \
              \"DisableLeftShiftTrashCan\": false,\n \"DisableQuickTrash\": true,\n \
              \"PlayerResourcesSet\": \"New\",\n \"PortraitPreference\": 3,\n \
              \"ShowBossBarHealthText\": false,\n \"FlashyEffectsInterface\": false\n}",
@@ -1886,11 +2809,13 @@ mod tests {
         assert!(!s.boss_bar_text);
         assert!(!s.flashy_effects_interface);
         // `configuration.Get("PortraitPreference", ref
-        // Main.DialoguePortraitPreference)` (`Main.cs:4551`) reads the int
+        // Main.DialoguePortraitPreference)` (`Main.cs:4808`) reads the int
         // unchecked; the draw's switch `_` arm renders values above 3 as
         // Detailed (`IngameOptions.cs:808-814`), so 4..=255 must be kept.
         // (The wave6 c1124 pass removed the port's old non-C# `.min(3)`.)
-        let s = Settings::parse("{\n \"PortraitPreference\": 9\n}");
+        let s = Settings::parse(
+            "{\n \"LastLaunchedVersion\": 329,\n \"PortraitPreference\": 9\n}",
+        );
         assert_eq!(s.portrait_preference, 9);
         // `PlayerResourceSetsManager.Configuration_OnLoad` defaults a missing
         // key to "New" (`:28`); `SetActive` resolves an unknown name to the
@@ -1921,10 +2846,11 @@ mod tests {
             .collect()
     }
 
-    /// A vanilla-shaped `config.json`: the ten renames (`Main.cs:4096-4157`),
-    /// the `"HidePasswords"` spelling (`:4144`) and the already-verified keys.
+    /// A vanilla-shaped `config.json`: the ten renames (`Main.cs:4364-4471`),
+    /// the `"HidePasswords"` spelling (`:4416`) and the already-verified keys.
     fn vanilla_renamed_config() -> &'static str {
-        "{\n  \"AutoSave\": false,\n  \"AutoPause\": true,\n  \"Language\": \"ru-RU\",\n \
+        "{\n  \"LastLaunchedVersion\": 329,\n  \"AutoSave\": false,\n  \"AutoPause\": true,\n \
+         \"Language\": \"ru-RU\",\n \
          \"MapEnabled\": false,\n  \"HidePasswords\": true,\n \
          \"PlayWhenUnfocused\": true,\n  \"ShowItemText\": false,\n \
          \"InvasionBarMode\": 1,\n  \"PlacementPreview\": false,\n \
@@ -1958,17 +2884,17 @@ mod tests {
         assert!(s.auto_pause);
         assert_eq!(s.language, "ru-RU");
         assert!(!s.map_enabled);
-        // `HidePasswords` (`Main.cs:4144`, `Get` `:4422`).
+        // `HidePasswords` (`Main.cs:4416`, `Get` `:4679`).
         assert!(s.hide_password);
         assert!(s.play_when_unfocused);
-        // `ShowItemText` (`:4135`, `Get` `:4409`).
+        // `ShowItemText` (`:4407`, `Get` `:4666`).
         assert!(!s.pickup_text);
-        // `InvasionBarMode` (`:4096`, `Get` `:4332`).
+        // `InvasionBarMode` (`:4368`, `Get` `:4589`).
         assert_eq!(s.event_progress, 1);
         assert!(!s.placement_preview);
         assert!(!s.highlight_new_items);
         assert!(s.tile_grid);
-        // `GamepadDisableInstructionsDisplay` (`:4151`, `Get` `:4427`): the
+        // `GamepadDisableInstructionsDisplay` (`:4151`, `Get` `:4684`): the
         // stored flag is "disable"; the port field is "shown" (`!disable`,
         // prints `menu[242]` "On" at `:49935`), so a config `false` reads
         // back as shown = true.
@@ -1978,16 +2904,16 @@ mod tests {
         // The Phase 1 ordinal translation still rides on top of the renames:
         // vanilla's 1 is Retro, the port's 2.
         assert_eq!(s.light_mode, 2);
-        // `GraphicsQuality` (`:4130`, `Get` `:4371`).
+        // `GraphicsQuality` (`:4402`, `Get` `:4628`).
         assert_eq!(s.quality, 2);
         assert!(!s.background);
-        // `GoreVisualsAllowed` (`:4101`, `Get` `:4349`).
+        // `GoreVisualsAllowed` (`:4373`, `Get` `:4606`).
         assert!(!s.blood);
-        // `SettingsEnabled_MinersWobble` (`:4153`, `Get` `:4540`) and
-        // `SettingsEnabled_TilesSwayInWind` (`:4157`, `Get` `:4543`).
+        // `SettingsEnabled_MinersWobble` (`:4425`, `Get` `:4797`) and
+        // `SettingsEnabled_TilesSwayInWind` (`:4429`, `Get` `:4800`).
         assert!(!s.miners_wobble);
         assert!(!s.tiles_sway);
-        // The audio trio (`:4105-4107`, `Get` `:4355-4357`) — note the noun
+        // The audio trio (`:4377-4379`, `Get` `:4612-4614`) — note the noun
         // comes first, so the port's old names do not appear at all.
         assert_eq!(s.music_volume, 0.25);
         assert_eq!(s.sound_volume, 0.5);
@@ -2013,23 +2939,84 @@ mod tests {
     }
 
     #[test]
-    fn tr_zoom_clamp_stays_in_vanilla_range_s1_b_5() {
+    fn tr_zoom_load_is_not_clamped_s1_b_5() {
         // S1-B-5 / Main.cs:16801-16815: the view-zoom keys clamp
         // GameZoomTarget to 1.0..2.0, and the draw matrix clamps it again
         // (`:61999`). The persisted value itself is **not** clamped on load:
-        // `Main.GameZoomTarget = configuration.Get("Zoom", 1f)` (`:4483`)
-        // assigns the plain static float, so a hand-edited 9.0/0.1 is stored
-        // raw and only clamped at those use sites. (The wave6 c1124 pass
-        // removed the port's old non-C# `.clamp(1.0, 2.0)` on the read.)
-        assert_eq!(0.25f32.clamp(1.0, 2.0), 1.0);
-        assert_eq!(8.0f32.clamp(1.0, 2.0), 2.0);
-        assert_eq!(1.0f32.clamp(1.0, 2.0), 1.0);
-        assert_eq!(2.0f32.clamp(1.0, 2.0), 2.0);
-        assert_eq!(1.5f32.clamp(1.0, 2.0), 1.5);
-        let s = Settings::parse("{\n  \"Zoom\": 9.0\n}\n");
+        // `Main.GameZoomTarget = configuration.Get("Zoom", 1f)` (`:4740`)
+        // (gated on a `>= 219` file, `:4738`) assigns the plain static float, so
+        // a hand-edited 9.0/0.1 is stored raw and only clamped at those use
+        // sites — in the port that is where the value is copied into `App.zoom`
+        // (`app/loop.rs:381`), not here.
+        // (The wave6 c1124 pass removed the port's old non-C# `.clamp(1.0, 2.0)`
+        // on the read; the name says what the body proves.)
+        let s = Settings::parse("{\n  \"LastLaunchedVersion\": 329,\n  \"Zoom\": 9.0\n}\n");
         assert_eq!(s.zoom, 9.0, "LoadSettings stores the persisted zoom raw");
-        let s = Settings::parse("{\n  \"Zoom\": 0.1\n}\n");
+        let s = Settings::parse("{\n  \"LastLaunchedVersion\": 329,\n  \"Zoom\": 0.1\n}\n");
         assert_eq!(s.zoom, 0.1, "LoadSettings stores the persisted zoom raw");
+        let s = Settings::parse("{\n  \"LastLaunchedVersion\": 329,\n  \"Zoom\": 1.5\n}\n");
+        assert_eq!(s.zoom, 1.5, "an in-range value is untouched");
+    }
+
+    #[test]
+    fn reset_default_ui_scale_reads_the_vanilla_hint() {
+        // `Main.shouldSetDefaultUIScale` starts `true` (`Main.cs:2323`), the
+        // stored key overwrites it (`:4547`, gated on a `>= 219` file) and
+        // `SaveSettings` writes the literal `false` the boot pick leaves behind
+        // (`:4364`).
+        assert!(Settings::default().reset_default_ui_scale, "Main.cs:2323");
+        let s = Settings::parse(
+            "{\n  \"LastLaunchedVersion\": 329,\n  \"ResetDefaultUIScale\": true\n}\n",
+        );
+        assert!(s.reset_default_ui_scale, "the stored hint is read back");
+        let s = Settings::parse(
+            "{\n  \"LastLaunchedVersion\": 329,\n  \"ResetDefaultUIScale\": false\n}\n",
+        );
+        assert!(!s.reset_default_ui_scale);
+        // A missing key keeps the static default.
+        assert!(Settings::parse("{}").reset_default_ui_scale);
+        // A pre-1.4 file never reads the key (`:4545-4551`).
+        assert!(
+            Settings::parse(
+                "{\n  \"LastLaunchedVersion\": 200,\n  \"ResetDefaultUIScale\": false\n}\n"
+            )
+            .reset_default_ui_scale,
+            "the pre-219 gate keeps the static true"
+        );
+        // The writer emits the C# constant, not the loaded hint.
+        assert!(
+            Settings::default()
+                .to_json()
+                .contains("\"ResetDefaultUIScale\": false,"),
+            "SaveSettings puts the literal false (Main.cs:4364)"
+        );
+    }
+
+    /// `Main.TryPickingDefaultUIScale` (`Main.cs:4509-4518`): the fresh-install
+    /// / reset pick is `displayHeight / 1080f * 1.1f`, clamped by `UIScaleMax`,
+    /// then the flag is cleared so a second boot keeps the stored scale.
+    #[test]
+    fn try_picking_the_default_ui_scale_matches_the_c_sharp() {
+        let mut s = Settings::default();
+        s.try_picking_default_ui_scale(1080.0);
+        assert!((s.ui_scale - 1.1).abs() < 1e-6, "1080/1080*1.1");
+        assert!(!s.reset_default_ui_scale, "the pick clears the flag");
+        // The pick writes the **wanted** scale raw (`:4513-4518`); the setter
+        // only clamps a too-large value *down* to `UIScaleMax`
+        // (`:2566-2571`), never up, so the applied value is the raw pick here.
+        let mut s = Settings::default();
+        s.try_picking_default_ui_scale(720.0);
+        assert!((s.ui_scale - 720.0 / 1080.0 * 1.1).abs() < 1e-6);
+        assert!(
+            (s.applied_ui_scale(1280.0, 720.0) - s.ui_scale).abs() < 1e-6,
+            "0.733 is below the 1.2 max on a 1280x720 screen"
+        );
+        // No reset request: the stored scale survives.
+        let mut s = Settings::default();
+        s.reset_default_ui_scale = false;
+        s.ui_scale = 0.8;
+        s.try_picking_default_ui_scale(1080.0);
+        assert!((s.ui_scale - 0.8).abs() < 1e-6);
     }
 
     #[test]
@@ -2037,7 +3024,7 @@ mod tests {
         // The port's own pre-parity config (all twelve old spellings) must keep
         // every value it stored; the alias arms exist for exactly this file.
         let s = Settings::parse(
-            "{\n  \"PickupText\": false,\n  \"MusicVolume\": 0.3,\n  \
+            "{\n  \"LastLaunchedVersion\": 329,\n  \"PickupText\": false,\n  \"MusicVolume\": 0.3,\n  \
              \"SoundVolume\": 0.4,\n  \"AmbientVolume\": 0.5,\n  \"Quality\": 3,\n \
              \"BloodAndGore\": false,\n  \"MinersWobble\": false,\n \
              \"TilesSwayInWind\": false,\n  \"GamepadInstructions\": false,\n \
@@ -2061,7 +3048,7 @@ mod tests {
     #[test]
     fn test_DW_2_2_hide_password_reads_the_vanilla_and_port_names() {
         // The one alias the task spells out: `Main.HidePassword` is persisted as
-        // `"HidePasswords"` (`Main.cs:4144`, `Get` `:4422`); the port wrote the
+        // `"HidePasswords"` (`Main.cs:4416`, `Get` `:4679`); the port wrote the
         // singular before the parity pass, so both spellings load.
         for spelling in ["HidePasswords", "HidePassword"] {
             let text = format!("{{\n  \"{spelling}\": true\n}}");
@@ -2087,9 +3074,11 @@ mod tests {
         let port_last = "{\n  \"HidePasswords\": false,\n  \"HidePassword\": true\n}";
         assert!(Settings::parse(port_last).hide_password);
 
-        let vanilla_last = "{\n  \"MusicVolume\": 0.9,\n  \"VolumeMusic\": 0.1\n}";
+        let vanilla_last =
+            "{\n  \"LastLaunchedVersion\": 329,\n  \"MusicVolume\": 0.9,\n  \"VolumeMusic\": 0.1\n}";
         assert_eq!(Settings::parse(vanilla_last).music_volume, 0.1);
-        let port_last = "{\n  \"VolumeMusic\": 0.9,\n  \"MusicVolume\": 0.1\n}";
+        let port_last =
+            "{\n  \"LastLaunchedVersion\": 329,\n  \"VolumeMusic\": 0.9,\n  \"MusicVolume\": 0.1\n}";
         assert_eq!(Settings::parse(port_last).music_volume, 0.1);
 
         let vanilla_last = "{\n  \"BloodAndGore\": true,\n  \"GoreVisualsAllowed\": false\n}";
@@ -2098,10 +3087,9 @@ mod tests {
         assert!(Settings::parse(port_last).blood);
     }
 
-    #[test]
     /// M7-UI-5: the bind table round-trips through `config.json` under the
     /// vanilla `Key*` names, and a vanilla file's rows win over the defaults
-    /// (`Main.LoadSettings`, `Main.cs:4582-4600`).
+    /// (`Main.LoadSettings`, `Main.cs:4838-4879` for a `<= 162` config).
     #[test]
     fn m7_ui_5_the_binds_round_trip_through_the_config() {
         let mut s = Settings::default();
@@ -2146,17 +3134,63 @@ mod tests {
     /// W4-f28 salvage (research/128 §5-e16.4, e16
     /// `w4_e16_the_loadout_share_hint_round_trips`):
     /// `Player.Settings.ShowLoadoutShareHint` round-trips under the vanilla
-    /// key (`Main.cs:4219` Put / `:4553` Get); the static-ctor default is
-    /// true (`Player.cs:412`), a missing key keeps it.
+    /// key (`Main.cs:4470` Put / `:4810` Get); the static-ctor default is
+    /// true (`Player.cs:368`), a missing key keeps it.
     #[test]
     fn w4_f28_the_loadout_share_hint_round_trips() {
-        assert!(Settings::default().show_loadout_share_hint, "Player.cs:412");
         let s = Settings::parse("{\n \"ShowLoadoutShareHint\": false\n}");
         assert!(!s.show_loadout_share_hint);
         let mut w = Settings::default();
         w.show_loadout_share_hint = false;
         assert!(w.to_json().contains("\"ShowLoadoutShareHint\": false,"));
-        assert!(Settings::parse("{}").show_loadout_share_hint);
+        assert!(Settings::parse("{}").show_loadout_share_hint, "Player.cs:368");
+    }
+
+    /// A19-input-profiles-1 — the two Manage Controls statics persist in
+    /// `config.json`: `DashControlMode` (`Main.cs:4461`/`:4804`,
+    /// `Player.Settings.DashControl`) and `ControllerGlyphs`
+    /// (`Main.cs:4386`/`:4621-4624`, `GlyphTagHandler.GlyphStyle`) with the
+    /// load-time `-1..=2` clamp. The in-memory owner of both stays the
+    /// `ManageControlsState` statics (the C# statics' port); this struct only
+    /// owns the config round-trip.
+    #[test]
+    fn a19_dash_and_glyph_style_round_trip() {
+        assert_eq!(
+            Settings::default().dash_control,
+            0,
+            "Player.cs:366 AllowDoubleTap"
+        );
+        assert_eq!(Settings::default().glyph_style, -1, "Main.cs:4621 auto");
+        assert_eq!(
+            Settings::parse("{\n \"DashControlMode\": 1\n}").dash_control,
+            1
+        );
+        let mut w = Settings::default();
+        w.dash_control = 1;
+        w.glyph_style = 2;
+        let json = w.to_json();
+        assert!(json.contains("\"DashControlMode\": 1,"), "{json}");
+        assert!(json.contains("\"ControllerGlyphs\": 2,"), "{json}");
+        let back = Settings::parse(&json);
+        assert_eq!(back.dash_control, 1);
+        assert_eq!(back.glyph_style, 2);
+        // The load clamp (`Main.cs:4622-4624`): -1..=2 survive, else -1.
+        assert_eq!(
+            Settings::parse("{\n \"ControllerGlyphs\": 3\n}").glyph_style,
+            -1
+        );
+        assert_eq!(
+            Settings::parse("{\n \"ControllerGlyphs\": -5\n}").glyph_style,
+            -1
+        );
+        assert_eq!(
+            Settings::parse("{\n \"ControllerGlyphs\": -1\n}").glyph_style,
+            -1
+        );
+        assert_eq!(
+            Settings::parse("{\n \"ControllerGlyphs\": 0\n}").glyph_style,
+            0
+        );
     }
 
     #[test]
@@ -2166,7 +3200,7 @@ mod tests {
         // has always written; only the names changed, plus the two keys the
         // vanilla `SaveSettings` writes and the port used to omit:
         // `ResetDefaultUIScale` at the head and `LastLaunchedVersion` after
-        // `ShowItemText`, `Main.cs:4093`, `:4136`). The brace-aware reader
+        // `ShowItemText`, `Main.cs:4364`, `:4408`). The brace-aware reader
         // keeps the two colour dicts as single pairs.
         assert_eq!(
             json_keys(&json),
@@ -2174,10 +3208,16 @@ mod tests {
                 "ResetDefaultUIScale",
                 "AutoSave",
                 "AutoPause",
+                // `configuration.Put("WorldRollbacksToKeep",
+                // WorldRollingBackupsCountToKeep)`, `Main.cs:4374` (read back at
+                // `:4686`). The port writes it right after `AutoPause`, matching
+                // the port's own writer order.
+                "WorldRollbacksToKeep",
                 "Language",
                 "Fullscreen",
                 "WindowMaximized",
                 "WindowBorderless",
+                "ControllerGlyphs",
                 "DisplayWidth",
                 "DisplayHeight",
                 "MapEnabled",
@@ -2217,6 +3257,7 @@ mod tests {
                 "UseSmartCursorForCommonBlocks",
                 "DoorAutoOpeningMode",
                 "HoverControlMode",
+                "DashControlMode",
                 "SettingsEnabled_AutoReuseAllItems",
                 "CraftFromNearbyChests",
                 "StackToChestsPreferredMode",
@@ -2231,10 +3272,13 @@ mod tests {
                 "SettingsEnabled_OpaqueBoxBehindTooltips",
                 "ShowLoadoutShareHint",
                 "ResourcePacks",
+                // `configuration.Put("SecretSeeds", …)` (`Main.cs:4472`): the
+                // tracker's unlock texts, written after the pack list.
+                "SecretSeeds",
                 "MinimapFrame",
                 // `Main.cUp`..`Main.cMount` (`Main.cs:67163-67176`) and the 6
-                // map binds (`:67190-67195`), written under the names
-                // `Main.LoadSettings` reads back (`:4582-4600`).
+                // map binds (`:67190-67195`), written under the names a
+                // pre-1.3 `Main.LoadSettings` reads back (`:4838-4879`).
                 "KeyUp",
                 "KeyDown",
                 "KeyLeft",
@@ -2294,73 +3338,109 @@ mod tests {
             assert!(json.contains(new), "{new} is the vanilla spelling: {json}");
         }
         // The values sit on the new names, so a vanilla `config.json` reads back
-        // what the port wrote (the round-trip is the point of the rename).
+        // what the port wrote. This tail covers only the two aliased fields
+        // `json_round_trips` does not set (`pickup_text`,
+        // `gamepad_instructions`); the other nine renames are asserted below in
+        // `test_DW_2_1`.
         let s = Settings::parse(vanilla_renamed_config());
         let back = Settings::parse(&s.to_json());
-        assert_eq!(back.hide_password, s.hide_password);
         assert_eq!(back.pickup_text, s.pickup_text);
-        assert_eq!(back.event_progress, s.event_progress);
         assert_eq!(back.gamepad_instructions, s.gamepad_instructions);
-        assert_eq!(back.quality, s.quality);
-        assert_eq!(back.blood, s.blood);
-        assert_eq!(back.miners_wobble, s.miners_wobble);
-        assert_eq!(back.tiles_sway, s.tiles_sway);
-        assert_eq!(back.music_volume, s.music_volume);
-        assert_eq!(back.sound_volume, s.sound_volume);
-        assert_eq!(back.ambient_volume, s.ambient_volume);
     }
 
     #[test]
-    fn renamed_keys_keep_the_port_clamps_and_coercions() {
+    fn renamed_keys_are_read_unchecked() {
         // Boundary/dirty data on the renamed arms. The wave6 c1124 pass removed
         // the port's own clamps that the C# does not have (B4): `GraphicsQuality`
-        // (`Main.cs:4371`), `InvasionBarMode` (`:4332`) and `PortraitPreference`
-        // (`:4551`) all go through `Preferences.Get(name, ref field)` unchanged.
+        // (`Main.cs:4628`), `InvasionBarMode` (`:4589`) and `PortraitPreference`
+        // (`:4808`) all go through `Preferences.Get(name, ref field)` unchanged.
         // The booleans now follow `Preferences.Get<bool>`
-        // (`Terraria/IO/Preferences.cs:165-199`), not the old port-wide
+        // (`Terraria/IO/Preferences.cs:171-192`), not the old port-wide
         // "anything but `true` is false" coercion. Both spellings must agree.
-        // (The test's historical name predates those removals.)
+        // (`LastLaunchedVersion` 329 keeps the version-gated arms live.)
         for key in ["GraphicsQuality", "Quality"] {
             assert_eq!(
-                Settings::parse(&format!("{{\n \"{key}\": 9\n}}")).quality,
+                Settings::parse(&format!(
+                    "{{\n \"LastLaunchedVersion\": 329,\n \"{key}\": 9\n}}"
+                ))
+                .quality,
                 9,
                 "{key}: Main.qaStyle reads the stored int unchecked"
             );
             assert_eq!(
-                Settings::parse(&format!("{{\n \"{key}\": 255\n}}")).quality,
+                Settings::parse(&format!(
+                    "{{\n \"LastLaunchedVersion\": 329,\n \"{key}\": 255\n}}"
+                ))
+                .quality,
                 255
             );
+            // A failed conversion keeps the *earlier* line's value, not the
+            // zero default — `Get(name, ref qaStyle)` passes the field itself.
             assert_eq!(
-                Settings::parse(&format!("{{\n \"{key}\": \"x\"\n}}")).quality,
+                Settings::parse(&format!(
+                    "{{\n \"LastLaunchedVersion\": 329,\n \"{key}\": 1,\n \"{key}\": \"x\"\n}}"
+                ))
+                .quality,
+                1,
+                "a bad token keeps the value the earlier line set"
+            );
+            assert_eq!(
+                Settings::parse(&format!(
+                    "{{\n \"LastLaunchedVersion\": 329,\n \"{key}\": \"x\"\n}}"
+                ))
+                .quality,
                 0,
-                "an unparseable byte keeps the default"
+                "a lone bad token keeps the default"
             );
         }
         for key in ["InvasionBarMode", "InvasionProgressMode"] {
             assert_eq!(
-                Settings::parse(&format!("{{\n \"{key}\": 3\n}}")).event_progress,
+                Settings::parse(&format!(
+                    "{{\n \"LastLaunchedVersion\": 329,\n \"{key}\": 3\n}}"
+                ))
+                .event_progress,
                 3,
                 "{key}: Main.invasionProgressMode reads the stored int unchecked"
             );
             assert_eq!(
-                Settings::parse(&format!("{{\n \"{key}\": \"x\"\n}}")).event_progress,
+                Settings::parse(&format!(
+                    "{{\n \"LastLaunchedVersion\": 329,\n \"{key}\": \"x\"\n}}"
+                ))
+                .event_progress,
                 2,
                 "the default (On) survives"
             );
+            // a19-settings-load-7: the i32 field keeps an out-of-range int
+            // (the C# `Get(ref int)` never converts to byte).
+            assert_eq!(
+                Settings::parse(&format!(
+                    "{{\n \"LastLaunchedVersion\": 329,\n \"{key}\": 300\n}}"
+                ))
+                .event_progress,
+                300,
+                "{key}: a 300 token is kept raw, not dropped"
+            );
         }
         assert_eq!(
-            Settings::parse("{\n \"PortraitPreference\": 9\n}").portrait_preference,
+            Settings::parse("{\n \"LastLaunchedVersion\": 329,\n \"PortraitPreference\": 9\n}")
+                .portrait_preference,
             9,
             "Main.DialoguePortraitPreference reads the stored int unchecked"
         );
         for key in ["VolumeMusic", "MusicVolume"] {
             // Garbage falls back to the previous/default value, as before.
             assert_eq!(
-                Settings::parse(&format!("{{\n \"{key}\": \"loud\"\n}}")).music_volume,
+                Settings::parse(&format!(
+                    "{{\n \"LastLaunchedVersion\": 329,\n \"{key}\": \"loud\"\n}}"
+                ))
+                .music_volume,
                 1.0
             );
             assert_eq!(
-                Settings::parse(&format!("{{\n \"{key}\": 0\n}}")).music_volume,
+                Settings::parse(&format!(
+                    "{{\n \"LastLaunchedVersion\": 329,\n \"{key}\": 0\n}}"
+                ))
+                .music_volume,
                 0.0
             );
         }
@@ -2395,6 +3475,89 @@ mod tests {
             !Settings::parse("{}").hide_password,
             "`Main.HidePassword` default"
         );
+    }
+
+    /// `Preferences.Get<T>`'s numeric `Convert.ChangeType` path
+    /// (`IO/Preferences.cs:201-217`): quoted numbers, float→int rounding
+    /// (`Math.Round`'s to-even rule, `Convert.ToInt32`) and bool→0/1; a token
+    /// the conversion rejects keeps the `ref` default.
+    #[test]
+    fn numeric_arms_follow_convert_change_type() {
+        let s = Settings::parse(
+            "{\n \"LastLaunchedVersion\": 329,\n \"DisplayWidth\": \"1680\",\n \
+             \"DisplayHeight\": 1080.6,\n \"Zoom\": \"1.5\",\n \
+             \"VolumeMusic\": false,\n \"VolumeSound\": 0.25,\n \"UIScale\": true\n}",
+        );
+        assert_eq!(s.display_width, 1680, "a quoted string parses");
+        assert_eq!(s.display_height, 1081, "Convert.ToInt32 rounds .6 up");
+        assert_eq!(s.zoom, 1.5, "a quoted float parses");
+        assert_eq!(s.music_volume, 0.0, "false -> 0");
+        assert_eq!(s.sound_volume, 0.25);
+        assert_eq!(s.ui_scale, 1.0, "true -> 1");
+        // Midpoints use `Math.Round`'s to-even rule (`2.5 -> 2`, `3.5 -> 4`).
+        assert_eq!(pref_num::<i32>("2.5", 0), 2);
+        assert_eq!(pref_num::<i32>("3.5", 0), 4);
+        assert_eq!(pref_num::<i32>("-2.5", 0), -2);
+        // `Convert.ChangeType` rejections keep the default.
+        assert_eq!(pref_num::<i32>("\"x\"", 7), 7);
+        assert_eq!(pref_num::<f32>("null", 1.0), 1.0);
+        assert_eq!(pref_u8("300", 9), 9, "byte overflow throws in .NET");
+        assert_eq!(pref_u8("-1", 9), 9, "a negative byte throws in .NET");
+        assert_eq!(pref_u8("\"42\"", 9), 42, "a quoted byte parses");
+        // A malformed `FrameSkipMode` must not suppress the `FrameSkip`
+        // fallback (`Main.cs:4631-4654`): the mode arm leaves the seen flag
+        // clear, so the later bool still resolves On (1).
+        let s = Settings::parse("{\n \"FrameSkipMode\": \"x\",\n \"FrameSkip\": true\n}");
+        assert_eq!(s.frame_skip, 1, "the failed mode convert leaves FrameSkip live");
+        // A quoted mode, by contrast, converts and wins.
+        let s = Settings::parse("{\n \"FrameSkip\": true,\n \"FrameSkipMode\": \"2\"\n}");
+        assert_eq!(s.frame_skip, 2, "a quoted FrameSkipMode converts (Subtle)");
+    }
+
+    /// `Main.LoadSettings`'s `bool flag = currentValue < 219`
+    /// (`Main.cs:4540-4544`): a pre-1.4 config skips the window/audio/quality/
+    /// lighting/trash/zoom/UIScale reads (`:4545-4551`, `:4610-4630`,
+    /// `:4656-4659`, `:4671-4678`, `:4738-4744`) while `DisplayWidth/Height`
+    /// stay ungated (`:4574-4575`).
+    #[test]
+    fn pre_219_configs_skip_the_version_gated_reads() {
+        let text = "{\n \"LastLaunchedVersion\": 200,\n \"Fullscreen\": true,\n \
+                    \"WindowMaximized\": false,\n \"WindowBorderless\": false,\n \
+                    \"ResetDefaultUIScale\": false,\n \"VolumeSound\": 0.1,\n \
+                    \"VolumeAmbient\": 0.2,\n \"VolumeMusic\": 0.3,\n \
+                    \"GraphicsQuality\": 3,\n \"BackgroundEnabled\": false,\n \
+                    \"LightingMode\": 2,\n \"DisableLeftShiftTrashCan\": false,\n \
+                    \"DisableQuickTrash\": true,\n \"Zoom\": 2.0,\n \"UIScale\": 1.5,\n \
+                    \"DisplayWidth\": 1920,\n \"DisplayHeight\": 1080\n}";
+        let s = Settings::parse(text);
+        assert!(!s.fullscreen);
+        assert!(s.window_maximized);
+        assert!(s.window_borderless);
+        assert!(s.reset_default_ui_scale);
+        assert_eq!(s.sound_volume, 1.0);
+        assert_eq!(s.ambient_volume, 1.0);
+        assert_eq!(s.music_volume, 1.0);
+        assert_eq!(s.quality, 0);
+        assert!(s.background);
+        assert_eq!(s.light_mode, 0);
+        assert!(s.disable_left_shift_trash);
+        assert!(!s.quick_trash);
+        assert_eq!(s.zoom, 1.0);
+        assert_eq!(s.ui_scale, 1.0);
+        // The two resolution ints are read outside the gate.
+        assert_eq!((s.display_width, s.display_height), (1920, 1080));
+        // The same file at 329 applies every value.
+        let current = text.replace("\"LastLaunchedVersion\": 200", "\"LastLaunchedVersion\": 329");
+        let s = Settings::parse(&current);
+        assert!(s.fullscreen);
+        assert!(!s.window_maximized);
+        assert_eq!(s.music_volume, 0.3);
+        assert_eq!(s.quality, 3);
+        assert_eq!(s.light_mode, 3, "stored 2 is Trippy in the port order");
+        assert!(!s.disable_left_shift_trash);
+        assert!(s.quick_trash);
+        assert_eq!(s.zoom, 2.0);
+        assert_eq!(s.ui_scale, 1.5);
     }
 
     #[test]

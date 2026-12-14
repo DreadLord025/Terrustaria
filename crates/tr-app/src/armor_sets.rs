@@ -135,6 +135,14 @@ pub enum SetFlag {
     /// `endurance += 0.05` and summon `maxMinions += 2` stat halves ride the
     /// tr-core `SET_STATS` rows.
     Chlorophyte,
+    /// `Benefits.Angler` (`ArmorSetBonuses.cs:149-152`):
+    /// `player.anglerSetSpawnReduction = true` — the `NPC.GetSpawnRate`
+    /// rate ×1.3 / `maxSpawns` ×0.7 arm (`NPC.cs:717-721`). The registration
+    /// rows land here; the write itself is BLOCKED-CROSSFILE: the port has
+    /// no `Player` field (its declaration + `ResetEffects` clear, `:18729`,
+    /// live in `player.rs`) and the `SpawnFlags.angler_set` feed is
+    /// `world_sim/npcs.rs:14019`.
+    Angler,
 }
 
 /// One `ArmorSetBonuses.All` entry (`ArmorSetBonus.cs:128-142`): the
@@ -152,8 +160,11 @@ pub struct ArmorSetRow {
     pub flags: &'static [SetFlag],
 }
 
-/// The wave-D registration rows, in `ArmorSetBonuses.Initialize` order
-/// (`ArmorSetBonuses.cs:390-493`). Jungle/Snow/Mining carry no flags —
+/// The `ArmorSetBonuses.Initialize` registration rows (`:392-484`): the
+/// wave-D families first (in source order, with their flag halves), then
+/// the remaining tooltip-only families appended at the end — their benefit
+/// halves are `tr-core`'s `SET_STATS` rows or separate machine seams, so
+/// they carry no flags here. Jungle/Snow/Mining carry no flags either —
 /// their halves are `tr-core`'s stat/immunity tables (extended with the
 /// same mixed triples).
 pub const SETS: &[ArmorSetRow] = &[
@@ -392,7 +403,30 @@ pub const SETS: &[ArmorSetRow] = &[
     ArmorSetRow { name: "ChlorophyteSummon", text_key: "ArmorSetBonus.ChlorophyteSummon", head: 5524, body: 1004, legs: 1005, primary: PrimaryPart::Head, flags: &[SetFlag::Chlorophyte] },
     ArmorSetRow { name: "Chlorophyte", text_key: "ArmorSetBonus.Chlorophyte", head: 1003, body: 1004, legs: 1005, primary: PrimaryPart::Head, flags: &[SetFlag::Chlorophyte] },
     ArmorSetRow { name: "Chlorophyte", text_key: "ArmorSetBonus.Chlorophyte", head: 1002, body: 1004, legs: 1005, primary: PrimaryPart::Head, flags: &[SetFlag::Chlorophyte] },
-    // `:456` — Benefits.CobaltRanged (PartType.Head).
+    // `:445` — Benefits.Angler: {2367,5591}×{2368,5592}×{2369,5593}
+    // (`Create(...).Set(new int[2]{2367,5591}, ...)`, `ArmorSetBonuses.cs:445`).
+    // The benefit is `player.anglerSetSpawnReduction = true` (`:149-152`),
+    // which `NPC.GetSpawnRate` reads as rate ×1.3 / cap ×0.7 (`NPC.cs:717-721`);
+    // the spawner consumer already exists (`spawner.rs:1270-1272`).
+    // BLOCKED-CROSSFILE: arming it needs a `Player` field + its `ResetEffects`
+    // clear (`Player.cs:18729`, `crates/tr-app/src/player.rs`) and the
+    // `SpawnFlags.angler_set` feed (`world_sim/npcs.rs:14019`) — the rows below
+    // complete the registration/tooltip tables only.
+    ArmorSetRow { name: "Angler", text_key: "ArmorSetBonus.Angler", head: 2367, body: 2368, legs: 2369, primary: PrimaryPart::None, flags: &[SetFlag::Angler] },
+    ArmorSetRow { name: "Angler", text_key: "ArmorSetBonus.Angler", head: 2367, body: 2368, legs: 5593, primary: PrimaryPart::None, flags: &[SetFlag::Angler] },
+    ArmorSetRow { name: "Angler", text_key: "ArmorSetBonus.Angler", head: 2367, body: 5592, legs: 2369, primary: PrimaryPart::None, flags: &[SetFlag::Angler] },
+    ArmorSetRow { name: "Angler", text_key: "ArmorSetBonus.Angler", head: 2367, body: 5592, legs: 5593, primary: PrimaryPart::None, flags: &[SetFlag::Angler] },
+    ArmorSetRow { name: "Angler", text_key: "ArmorSetBonus.Angler", head: 5591, body: 2368, legs: 2369, primary: PrimaryPart::None, flags: &[SetFlag::Angler] },
+    ArmorSetRow { name: "Angler", text_key: "ArmorSetBonus.Angler", head: 5591, body: 2368, legs: 5593, primary: PrimaryPart::None, flags: &[SetFlag::Angler] },
+    ArmorSetRow { name: "Angler", text_key: "ArmorSetBonus.Angler", head: 5591, body: 5592, legs: 2369, primary: PrimaryPart::None, flags: &[SetFlag::Angler] },
+    ArmorSetRow { name: "Angler", text_key: "ArmorSetBonus.Angler", head: 5591, body: 5592, legs: 5593, primary: PrimaryPart::None, flags: &[SetFlag::Angler] },
+    // `:448` — Benefits.CobaltCaster (PartType.Head): `manaCost -= 0.14f` is a
+    // tr-core `SET_STATS` row, so this tooltip registration carries no flag.
+    ArmorSetRow { name: "CobaltCaster", text_key: "ArmorSetBonus.CobaltCaster", head: 371, body: 374, legs: 375, primary: PrimaryPart::Head, flags: &[] },
+    // `:449` — Benefits.CobaltMelee (PartType.Head): `meleeSpeed += 0.15f`
+    // (tr-core `SET_STATS`), no flag half.
+    ArmorSetRow { name: "CobaltMelee", text_key: "ArmorSetBonus.CobaltMelee", head: 372, body: 374, legs: 375, primary: PrimaryPart::Head, flags: &[] },
+    // `:450` — Benefits.CobaltRanged (PartType.Head).
     ArmorSetRow {
         name: "CobaltRanged",
         text_key: "ArmorSetBonus.CobaltRanged",
@@ -402,7 +436,13 @@ pub const SETS: &[ArmorSetRow] = &[
         primary: PrimaryPart::Head,
         flags: &[SetFlag::AmmoCost80],
     },
-    // `:459` — Benefits.MythrilRanged (PartType.Head).
+    // `:451` — Benefits.MythrilCaster (PartType.Head): `manaCost -= 0.17f`
+    // (tr-core `SET_STATS`), no flag half.
+    ArmorSetRow { name: "MythrilCaster", text_key: "ArmorSetBonus.MythrilCaster", head: 376, body: 379, legs: 380, primary: PrimaryPart::Head, flags: &[] },
+    // `:452` — Benefits.MythrilMelee (PartType.Head): `meleeCrit += 10` (tr-core
+    // `SET_STATS`), no flag half.
+    ArmorSetRow { name: "MythrilMelee", text_key: "ArmorSetBonus.MythrilMelee", head: 377, body: 379, legs: 380, primary: PrimaryPart::Head, flags: &[] },
+    // `:453` — Benefits.MythrilRanged (PartType.Head).
     ArmorSetRow {
         name: "MythrilRanged",
         text_key: "ArmorSetBonus.MythrilRanged",
@@ -412,7 +452,13 @@ pub const SETS: &[ArmorSetRow] = &[
         primary: PrimaryPart::Head,
         flags: &[SetFlag::AmmoCost80],
     },
-    // `:462` — Benefits.AdamantiteRanged (PartType.Head).
+    // `:454` — Benefits.AdamantiteCaster (PartType.Head): `manaCost -= 0.19f`
+    // (tr-core `SET_STATS`), no flag half.
+    ArmorSetRow { name: "AdamantiteCaster", text_key: "ArmorSetBonus.AdamantiteCaster", head: 400, body: 403, legs: 404, primary: PrimaryPart::Head, flags: &[] },
+    // `:455` — Benefits.AdamantiteMelee (PartType.Head): `meleeSpeed += 0.2f;
+    // moveSpeed += 0.2f` (tr-core `SET_STATS`), no flag half.
+    ArmorSetRow { name: "AdamantiteMelee", text_key: "ArmorSetBonus.AdamantiteMelee", head: 401, body: 403, legs: 404, primary: PrimaryPart::Head, flags: &[] },
+    // `:456` — Benefits.AdamantiteRanged (PartType.Head).
     ArmorSetRow {
         name: "AdamantiteRanged",
         text_key: "ArmorSetBonus.AdamantiteRanged",
@@ -485,6 +531,97 @@ pub const SETS: &[ArmorSetRow] = &[
         primary: PrimaryPart::None,
         flags: &[SetFlag::Vortex],
     },
+    // ------------------------------------------------------------------
+    // Tooltip-only registrations for the rest of `Initialize` (`:394-483`),
+    // so `best_worn_set` and the single-piece scan cover every
+    // `SetsContaining` row (`Main.cs:21701-21722`). Their benefit halves
+    // are `tr-core`'s `SET_STATS`/`set_bonus_defense` rows or the separate
+    // machine seams — no flags are granted here (a08-as02-2).
+    // ------------------------------------------------------------------
+    // `:394` Benefits.Shroomite: the ranged-crit/ammo halves ride the
+    // tr-core piece rows (F4-12).
+    ArmorSetRow { name: "Shroomite", text_key: "ArmorSetBonus.Shroomite", head: 1548, body: 1549, legs: 1550, primary: PrimaryPart::None, flags: &[] },
+    ArmorSetRow { name: "Shroomite", text_key: "ArmorSetBonus.Shroomite", head: 1546, body: 1549, legs: 1550, primary: PrimaryPart::None, flags: &[] },
+    ArmorSetRow { name: "Shroomite", text_key: "ArmorSetBonus.Shroomite", head: 1547, body: 1549, legs: 1550, primary: PrimaryPart::None, flags: &[] },
+    // `:396-401` Benefits.Wood: `statDefense++` is the tr-core WOOD row.
+    ArmorSetRow { name: "Wood", text_key: "ArmorSetBonus.Wood", head: 727, body: 728, legs: 729, primary: PrimaryPart::None, flags: &[] },
+    ArmorSetRow { name: "Wood", text_key: "ArmorSetBonus.Wood", head: 733, body: 734, legs: 735, primary: PrimaryPart::None, flags: &[] },
+    ArmorSetRow { name: "Wood", text_key: "ArmorSetBonus.Wood", head: 730, body: 731, legs: 732, primary: PrimaryPart::None, flags: &[] },
+    ArmorSetRow { name: "Wood", text_key: "ArmorSetBonus.Wood", head: 736, body: 737, legs: 738, primary: PrimaryPart::None, flags: &[] },
+    ArmorSetRow { name: "Wood", text_key: "ArmorSetBonus.Wood", head: 924, body: 925, legs: 926, primary: PrimaryPart::None, flags: &[] },
+    ArmorSetRow { name: "Wood", text_key: "ArmorSetBonus.Wood", head: 2509, body: 2510, legs: 2511, primary: PrimaryPart::None, flags: &[] },
+    ArmorSetRow { name: "Wood", text_key: "ArmorSetBonus.Wood", head: 2512, body: 2513, legs: 2514, primary: PrimaryPart::None, flags: &[] },
+    // `:403-405` Benefits.MetalTier1 (`+2` defense) / `:406-409`
+    // MetalTier2 (`+3`): the `set_bonus_defense` rows.
+    ArmorSetRow { name: "MetalTier1", text_key: "ArmorSetBonus.MetalTier1", head: 89, body: 80, legs: 76, primary: PrimaryPart::None, flags: &[] },
+    ArmorSetRow { name: "MetalTier1", text_key: "ArmorSetBonus.MetalTier1", head: 687, body: 688, legs: 689, primary: PrimaryPart::None, flags: &[] },
+    ArmorSetRow { name: "MetalTier1", text_key: "ArmorSetBonus.MetalTier1", head: 90, body: 81, legs: 77, primary: PrimaryPart::None, flags: &[] },
+    ArmorSetRow { name: "MetalTier1", text_key: "ArmorSetBonus.MetalTier1", head: 954, body: 81, legs: 77, primary: PrimaryPart::None, flags: &[] },
+    ArmorSetRow { name: "MetalTier2", text_key: "ArmorSetBonus.MetalTier2", head: 91, body: 82, legs: 78, primary: PrimaryPart::None, flags: &[] },
+    ArmorSetRow { name: "MetalTier2", text_key: "ArmorSetBonus.MetalTier2", head: 92, body: 83, legs: 79, primary: PrimaryPart::None, flags: &[] },
+    ArmorSetRow { name: "MetalTier2", text_key: "ArmorSetBonus.MetalTier2", head: 955, body: 83, legs: 79, primary: PrimaryPart::None, flags: &[] },
+    ArmorSetRow { name: "MetalTier2", text_key: "ArmorSetBonus.MetalTier2", head: 690, body: 691, legs: 692, primary: PrimaryPart::None, flags: &[] },
+    ArmorSetRow { name: "MetalTier2", text_key: "ArmorSetBonus.MetalTier2", head: 693, body: 694, legs: 695, primary: PrimaryPart::None, flags: &[] },
+    // `:410` Benefits.Platinum — `statDefense += 4` (tr-core PLATINUM).
+    ArmorSetRow { name: "Platinum", text_key: "ArmorSetBonus.Platinum", head: 696, body: 697, legs: 698, primary: PrimaryPart::None, flags: &[] },
+    // `:411` Benefits.Pumpkin — every class `+= 0.1f` (tr-core SET_STATS).
+    ArmorSetRow { name: "Pumpkin", text_key: "ArmorSetBonus.Pumpkin", head: 1731, body: 1732, legs: 1733, primary: PrimaryPart::None, flags: &[] },
+    // `:413` Benefits.Ninja — `moveSpeed += 0.2f` (tr-core SET_STATS).
+    ArmorSetRow { name: "Ninja", text_key: "ArmorSetBonus.Ninja", head: 256, body: 257, legs: 258, primary: PrimaryPart::None, flags: &[] },
+    // `:415` Benefits.Necro — `rangedCrit += 10`, Lang key `Bone`.
+    ArmorSetRow { name: "Necro", text_key: "ArmorSetBonus.Bone", head: 151, body: 152, legs: 153, primary: PrimaryPart::None, flags: &[] },
+    ArmorSetRow { name: "Necro", text_key: "ArmorSetBonus.Bone", head: 959, body: 152, legs: 153, primary: PrimaryPart::None, flags: &[] },
+    // `:416`/`:417` Benefits.BeetleDamage/BeetleDefense: Body-decided, the
+    // `ApplySetBonus_Beetle*` machines own the behaviour.
+    ArmorSetRow { name: "BeetleDamage", text_key: "ArmorSetBonus.BeetleDamage", head: 2199, body: 2200, legs: 2202, primary: PrimaryPart::Body, flags: &[] },
+    ArmorSetRow { name: "BeetleDefense", text_key: "ArmorSetBonus.BeetleDefense", head: 2199, body: 2201, legs: 2202, primary: PrimaryPart::Body, flags: &[] },
+    // `:418-424` Benefits.Wizard (PartType.Head; the legs slot is the `0`
+    // wildcard, any greaves complete the hat+robe pair).
+    ArmorSetRow { name: "Wizard", text_key: "ArmorSetBonus.Wizard", head: 238, body: 1282, legs: 0, primary: PrimaryPart::Head, flags: &[] },
+    ArmorSetRow { name: "Wizard", text_key: "ArmorSetBonus.Wizard", head: 238, body: 1283, legs: 0, primary: PrimaryPart::Head, flags: &[] },
+    ArmorSetRow { name: "Wizard", text_key: "ArmorSetBonus.Wizard", head: 238, body: 1284, legs: 0, primary: PrimaryPart::Head, flags: &[] },
+    ArmorSetRow { name: "Wizard", text_key: "ArmorSetBonus.Wizard", head: 238, body: 1285, legs: 0, primary: PrimaryPart::Head, flags: &[] },
+    ArmorSetRow { name: "Wizard", text_key: "ArmorSetBonus.Wizard", head: 238, body: 1286, legs: 0, primary: PrimaryPart::Head, flags: &[] },
+    ArmorSetRow { name: "Wizard", text_key: "ArmorSetBonus.Wizard", head: 238, body: 1287, legs: 0, primary: PrimaryPart::Head, flags: &[] },
+    ArmorSetRow { name: "Wizard", text_key: "ArmorSetBonus.Wizard", head: 238, body: 2279, legs: 0, primary: PrimaryPart::Head, flags: &[] },
+    ArmorSetRow { name: "Wizard", text_key: "ArmorSetBonus.Wizard", head: 238, body: 4256, legs: 0, primary: PrimaryPart::Head, flags: &[] },
+    // `:425-431` Benefits.MagicHat (PartType.Head; same `0` legs wildcard).
+    ArmorSetRow { name: "MagicHat", text_key: "ArmorSetBonus.MagicHat", head: 2275, body: 1282, legs: 0, primary: PrimaryPart::Head, flags: &[] },
+    ArmorSetRow { name: "MagicHat", text_key: "ArmorSetBonus.MagicHat", head: 2275, body: 1283, legs: 0, primary: PrimaryPart::Head, flags: &[] },
+    ArmorSetRow { name: "MagicHat", text_key: "ArmorSetBonus.MagicHat", head: 2275, body: 1284, legs: 0, primary: PrimaryPart::Head, flags: &[] },
+    ArmorSetRow { name: "MagicHat", text_key: "ArmorSetBonus.MagicHat", head: 2275, body: 1285, legs: 0, primary: PrimaryPart::Head, flags: &[] },
+    ArmorSetRow { name: "MagicHat", text_key: "ArmorSetBonus.MagicHat", head: 2275, body: 1286, legs: 0, primary: PrimaryPart::Head, flags: &[] },
+    ArmorSetRow { name: "MagicHat", text_key: "ArmorSetBonus.MagicHat", head: 2275, body: 1287, legs: 0, primary: PrimaryPart::Head, flags: &[] },
+    ArmorSetRow { name: "MagicHat", text_key: "ArmorSetBonus.MagicHat", head: 2275, body: 2279, legs: 0, primary: PrimaryPart::Head, flags: &[] },
+    ArmorSetRow { name: "MagicHat", text_key: "ArmorSetBonus.MagicHat", head: 2275, body: 4256, legs: 0, primary: PrimaryPart::Head, flags: &[] },
+    // `:446` Benefits.Cactus (`cactusThorns`) and `:447` Benefits.Turtle
+    // (`endurance/thorns/turtleThorns`) are tr-core SET_STATS rows.
+    ArmorSetRow { name: "Cactus", text_key: "ArmorSetBonus.Cactus", head: 894, body: 895, legs: 896, primary: PrimaryPart::None, flags: &[] },
+    ArmorSetRow { name: "Turtle", text_key: "ArmorSetBonus.Turtle", head: 1316, body: 1317, legs: 1318, primary: PrimaryPart::None, flags: &[] },
+    // `:465` Benefits.CrystalAssassin (Lang key `CrystalNinja`).
+    ArmorSetRow { name: "CrystalAssassin", text_key: "ArmorSetBonus.CrystalNinja", head: 4982, body: 4983, legs: 4984, primary: PrimaryPart::None, flags: &[] },
+    // `:466-469` the minion sets (Tiki/Spooky/Bee/Spider) — tr-core rows.
+    ArmorSetRow { name: "Tiki", text_key: "ArmorSetBonus.Tiki", head: 1159, body: 1160, legs: 1161, primary: PrimaryPart::None, flags: &[] },
+    ArmorSetRow { name: "Spooky", text_key: "ArmorSetBonus.Spooky", head: 1832, body: 1833, legs: 1834, primary: PrimaryPart::None, flags: &[] },
+    ArmorSetRow { name: "Bee", text_key: "ArmorSetBonus.Bee", head: 2361, body: 2362, legs: 2363, primary: PrimaryPart::None, flags: &[] },
+    ArmorSetRow { name: "Spider", text_key: "ArmorSetBonus.Spider", head: 2370, body: 2371, legs: 2372, primary: PrimaryPart::None, flags: &[] },
+    // `:472-474` the pillar sets: Nebula/Stardust/Forbidden own their
+    // machines (`setNebula`, `ApplySetBonus_Stardust`, `setForbidden`).
+    ArmorSetRow { name: "Nebula", text_key: "ArmorSetBonus.Nebula", head: 2760, body: 2761, legs: 2762, primary: PrimaryPart::None, flags: &[] },
+    ArmorSetRow { name: "Stardust", text_key: "ArmorSetBonus.Stardust", head: 3381, body: 3382, legs: 3383, primary: PrimaryPart::None, flags: &[] },
+    ArmorSetRow { name: "Forbidden", text_key: "ArmorSetBonus.Forbidden", head: 3776, body: 3777, legs: 3778, primary: PrimaryPart::None, flags: &[] },
+    // `:475-482` the DD2 sentry tiers (the `set*T2/T3` + `maxTurrets`
+    // machine halves).
+    ArmorSetRow { name: "SquireTier2", text_key: "ArmorSetBonus.SquireTier2", head: 3800, body: 3801, legs: 3802, primary: PrimaryPart::None, flags: &[] },
+    ArmorSetRow { name: "ApprenticeTier2", text_key: "ArmorSetBonus.ApprenticeTier2", head: 3797, body: 3798, legs: 3799, primary: PrimaryPart::None, flags: &[] },
+    ArmorSetRow { name: "HuntressTier2", text_key: "ArmorSetBonus.HuntressTier2", head: 3803, body: 3804, legs: 3805, primary: PrimaryPart::None, flags: &[] },
+    ArmorSetRow { name: "MonkTier2", text_key: "ArmorSetBonus.MonkTier2", head: 3806, body: 3807, legs: 3808, primary: PrimaryPart::None, flags: &[] },
+    ArmorSetRow { name: "SquireTier3", text_key: "ArmorSetBonus.SquireTier3", head: 3871, body: 3872, legs: 3873, primary: PrimaryPart::None, flags: &[] },
+    ArmorSetRow { name: "ApprenticeTier3", text_key: "ArmorSetBonus.ApprenticeTier3", head: 3874, body: 3875, legs: 3876, primary: PrimaryPart::None, flags: &[] },
+    ArmorSetRow { name: "HuntressTier3", text_key: "ArmorSetBonus.HuntressTier3", head: 3877, body: 3878, legs: 3879, primary: PrimaryPart::None, flags: &[] },
+    ArmorSetRow { name: "MonkTier3", text_key: "ArmorSetBonus.MonkTier3", head: 3880, body: 3881, legs: 3882, primary: PrimaryPart::None, flags: &[] },
+    // `:483` Benefits.ObsidianOutlaw — tr-core SET_STATS row.
+    ArmorSetRow { name: "ObsidianOutlaw", text_key: "ArmorSetBonus.ObsidianOutlaw", head: 3266, body: 3267, legs: 3268, primary: PrimaryPart::None, flags: &[] },
 ];
 
 /// `ArmorSetBonus.QueryResult` (`ArmorSetBonus.cs:43-50`).
@@ -521,15 +658,28 @@ pub fn query_count(row: &ArmorSetRow, head: i32, body: i32, legs: i32) -> QueryR
     result
 }
 
-/// `ArmorSetBonuses.GetCompleteSet` (`ArmorSetBonuses.cs:521-540`) over
-/// the wave-D table: the first row whose `QueryCount` is complete. The
-/// C# scans `SetsContaining[Head]` then `SetsContaining[Body]`; the
-/// wave-D piece ids are disjoint across sets, so the plain scan returns
-/// the same row (the `BuildLookup` overwrite quirk `:495-519` cannot
-/// bite here — see the module doc).
+/// `ArmorSetBonuses.GetCompleteSet` (`ArmorSetBonuses.cs:512-540`) over
+/// the [`SETS`] table, which mirrors all 64 `Initialize` families
+/// (`:392-484`): the first row whose `QueryCount` is complete. The C#
+/// walks `SetsContaining[HeadItem]`; every family has a distinct head id
+/// except the Beetle pair (2199), and no triple completes two families
+/// (Wizard/MagicHat share only body ids), so the plain scan returns the
+/// same row — the `BuildLookup` group-by overwrite (`:486-510`) cannot
+/// change the pick.
 pub fn complete_set(head: i32, body: i32, legs: i32) -> Option<&'static ArmorSetRow> {
     SETS.iter()
         .find(|row| query_count(row, head, body, legs).complete())
+}
+
+/// `Player.GetEffectiveArmor`'s id for one of the three armor slots
+/// (`ArmorSetBonus.cs:20-24` → `Player.cs:5687-5707`): the live `equipped`
+/// id when present, otherwise the favorited shared loadout piece.
+fn effective_armor_kind(p: &Player, slot: usize) -> i32 {
+    let live = p.equipped[slot] as i32;
+    if live != 0 {
+        return live;
+    }
+    p.get_effective_armor(slot).0.kind as i32
 }
 
 /// The wave-D hook: `Player.UpdateArmorSets` (`Player.cs:16304-16306` →
@@ -542,10 +692,17 @@ pub fn complete_set(head: i32, body: i32, legs: i32) -> Option<&'static ArmorSet
 /// equipment-flag clears (the C#'s `ResetEffects` `:25491` precedes
 /// `UpdateArmorSets`).
 pub fn apply_armor_set_bonuses(p: &mut Player) {
+    // `ArmorSetBonus.QueryContext` (`ArmorSetBonus.cs:20-24`) derives Head/Body/
+    // LegItem from `player.GetEffectiveArmor(0/1/2)`, i.e. an AIR live slot is
+    // filled by a favorited shared loadout piece (`Player.cs:5687-5707`), not by
+    // the raw `armor[]`. `effective_armor_kind` keeps the live id when it is
+    // non-air and falls through to the shared-loadout lookup otherwise (both
+    // agree when the live slot is filled, so the tests' `equipped` path stays
+    // valid).
     let (head, body, legs) = (
-        p.equipped[0] as i32,
-        p.equipped[1] as i32,
-        p.equipped[2] as i32,
+        effective_armor_kind(p, 0),
+        effective_armor_kind(p, 1),
+        effective_armor_kind(p, 2),
     );
     // F4-7 — the completed set's SCALAR rows (`set_stats`) and its
     // `statDefense` bonus (`set_bonus_defense`) belong to `UpdateArmorSets`
@@ -652,6 +809,11 @@ pub fn apply_armor_set_bonuses(p: &mut Player) {
                 p.buffs.add_buff(60, 5);
                 p.set_chlorophyte = true;
             }
+            // `ArmorSetBonuses.cs:149-152` — Benefits.Angler's
+            // `anglerSetSpawnReduction = true` (`:151`); `ResetEffects` clears
+            // it (`Player.cs:18830`) and the `SpawnFlags.angler_set` feed is
+            // `world_sim/npcs.rs`'s GetSpawnRate snapshot.
+            SetFlag::Angler => p.angler_set_spawn_reduction = true,
         }
     }
 }
@@ -665,11 +827,19 @@ pub fn apply_armor_set_bonuses(p: &mut Player) {
 /// `UpdateArmorSets` (`Player.cs:25685`); the port's ammo flags are
 /// cleared/re-derived later in the tick, so the grant lives with them.
 pub fn grant_set_ammo_flags(p: &mut Player, armor: &[ItemSlot; ARMOR]) {
-    let (head, body, legs) = (
-        armor[0].kind as i32,
-        armor[1].kind as i32,
-        armor[2].kind as i32,
-    );
+    // The C# `GrantArmorBenefits` walk reads `GetEffectiveArmor` (`Player.cs:
+    // 12919-12940`), so a loadout-shared piece fills an air live slot. `armor`
+    // is the tick's live `App.equip.armor` snapshot (same data `armor_items`
+    // holds); a non-air entry is returned verbatim, an air one asks the
+    // shared-loadout lookup.
+    let armor_kind = |slot: usize| -> i32 {
+        if armor[slot].count != 0 {
+            armor[slot].kind as i32
+        } else {
+            p.get_effective_armor(slot).0.kind as i32
+        }
+    };
+    let (head, body, legs) = (armor_kind(0), armor_kind(1), armor_kind(2));
     let Some(row) = complete_set(head, body, legs) else {
         return;
     };
@@ -682,16 +852,17 @@ pub fn grant_set_ammo_flags(p: &mut Player, armor: &[ItemSlot; ARMOR]) {
     }
 }
 
-/// `Player.ItemCheck_PayMana_ShouldSkipManaUse`'s spaceGun arm
-/// (`Player.cs:52695-52698`): the Meteor set makes the Space Gun (127),
-/// the Gray/Orange Zapinators (4347/4348) and the Laser Rifle (514)
-/// cost no mana. The same four ids skip the mana-regen delay
-/// (`ItemCheck_ApplyManaRegenDelay`, `:50587-50593`) — the port folds
-/// both into the pay path's skip (no pay, no delay). The 3269 arm
-/// (`:52691-52694`) and the turret/minion-targeting alt-fire arms
-/// (`:52699-52706`) have no port items/seam yet and stay out.
+/// `Player.ItemCheck_PayMana_ShouldSkipManaUse` (`Player.cs:53350-53359`):
+/// the Medusa Head (3269) returns `true` unconditionally (`:53352-53355`);
+/// the Meteor set makes the Space Gun (127), the Gray/Orange Zapinators
+/// (4347/4348) and the Laser Rifle (514) cost no mana (`:53356-53359`). The
+/// same ids skip the mana-regen delay (`ItemCheck_ApplyManaRegenDelay`,
+/// `:50587-50593`) — the port folds both into the pay path's skip (no pay, no
+/// delay). The turret/minion-targeting alt-fire arms (`:53360-53367`) have no
+/// port seam yet and stay out.
 pub fn space_gun_skips_mana(space_gun: bool, item_kind: u16) -> bool {
-    space_gun && matches!(item_kind, 127 | 4347 | 4348 | 514)
+    // `:53352-53355` — the 3269 arm precedes the spaceGun test.
+    item_kind == 3269 || (space_gun && matches!(item_kind, 127 | 4347 | 4348 | 514))
 }
 
 // ---------------------------------------------------------------------------
@@ -776,6 +947,13 @@ pub fn tooltip_for_worn_armor(
 /// rows containing the hovered piece, keep the first, then prefer the
 /// row with MORE pieces needed, breaking ties by MORE pieces found
 /// (`:21292-21304`). Returns the picked row and its count.
+///
+/// The scan iterates [`SETS`], which now registers all 64
+/// `ArmorSetBonuses.Initialize` families (`ArmorSetBonuses.cs:392-484`) —
+/// the same universe `SetsContaining[item.type]` covers (`:486-510`).
+/// The only shared piece ids are the Wizard/MagicHat bodies and the
+/// Beetle head pair; those never tie (the head differs / the body
+/// differs), so the pick is order-independent.
 pub fn best_worn_set(
     item_type: i32,
     head: i32,
@@ -846,6 +1024,30 @@ mod tests {
         assert!(complete_set(0, 0, 0).is_none());
     }
 
+    /// `ArmorSetBonuses.cs:445` — the Angler registration
+    /// (`Set(new int[2]{2367,5591}, new int[2]{2368,5592}, new int[2]{2369,5593})`)
+    /// expands to all eight pure/ancient combinations. The `anglerSetSpawnReduction`
+    /// write is blocked on `player.rs`/`world_sim/npcs.rs` (see the row comment).
+    #[test]
+    fn the_angler_table_expands_the_eight_piece_combinations() {
+        let rows: Vec<_> = SETS.iter().filter(|r| r.name == "Angler").collect();
+        assert_eq!(rows.len(), 8);
+        for (h, b, l) in [
+            (2367, 2368, 2369),
+            (2367, 2368, 5593),
+            (2367, 5592, 2369),
+            (2367, 5592, 5593),
+            (5591, 2368, 2369),
+            (5591, 2368, 5593),
+            (5591, 5592, 2369),
+            (5591, 5592, 5593),
+        ] {
+            let row = complete_set(h, b, l).expect("the combination completes");
+            assert_eq!(row.name, "Angler");
+            assert!(row.flags.contains(&SetFlag::Angler));
+        }
+    }
+
     /// `:443`/`:445`/`:446` — the Jungle/Snow/Mining Cartesian products.
     #[test]
     fn the_mixed_set_tables_match_the_builder_cartesian_products() {
@@ -886,9 +1088,12 @@ mod tests {
         assert!(!p.space_gun, "ResetEffects clears spaceGun (`:18364`)");
     }
 
-    /// `Player.cs:52695-52698` — the four exempt weapons.
+    /// `Player.cs:53350-53359` — the 3269 arm plus the four exempt weapons.
     #[test]
     fn the_space_gun_skip_covers_the_four_laser_weapons() {
+        // The Medusa Head skips mana unconditionally (`:53352-53355`).
+        assert!(space_gun_skips_mana(false, 3269));
+        assert!(space_gun_skips_mana(true, 3269));
         for kind in [127u16, 4347, 4348, 514] {
             assert!(space_gun_skips_mana(true, kind), "kind {kind}");
             assert!(!space_gun_skips_mana(false, kind));
@@ -922,7 +1127,7 @@ mod tests {
     /// W4-d6 residual — `:439` + `:253-257`: the Spectre Hood set grants
     /// `ghostHeal` and the −40% magic damage (tr-core SET_STATS). The Mask
     /// set (`:440` + `:259-262`) grants `ghostHurt` instead — the two heads
-    /// never co-grant. WRITTEN NOT RUN (code-only).
+    /// never co-grant.
     #[test]
     fn w4_d6_the_spectre_sets_grant_their_ghost_flags_and_the_hood_damage_cut() {
         let (w, mut p) = rig();
@@ -1132,9 +1337,17 @@ mod tests {
             (378, 379, 380, true, false),             // MythrilRanged
             (402, 403, 404, false, true),             // AdamantiteRanged
         ] {
+            // A real equipped piece is a NON-AIR `Item`: `Item.IsAir`
+            // (`Item.cs:385-395`) is `type <= 0 || stack <= 0`, so a kind
+            // with a zero stack is air and `GetEffectiveArmor`
+            // (`Player.cs:5689-5704`) would take the loadout fallback
+            // instead of the live row.
             armor[0].kind = head;
+            armor[0].count = 1;
             armor[1].kind = body;
+            armor[1].count = 1;
             armor[2].kind = legs;
+            armor[2].count = 1;
             p.ammo_cost80 = false;
             p.ammo_cost75 = false;
             crate::world_sim::player::grant_ammo_mastery(&mut p, &armor, &misc);
@@ -1213,16 +1426,65 @@ mod tests {
     #[test]
     fn the_worn_set_pick_prefers_the_deeper_count() {
         // Hovering the Cobalt breastplate while wearing the caster head:
-        // only the CobaltRanged row contains 374, count 2/3.
+        // CobaltCaster (371,374,375) completes 3/3 and beats CobaltRanged's
+        // 2/3 on the equal-needed (3) more-found tiebreak — the C# scans
+        // every `SetsContaining[374]` row, not just the ranged one.
         let (row, result) = best_worn_set(374, 371, 374, 375).expect("a row");
+        assert_eq!(row.name, "CobaltCaster");
+        assert_eq!((result.items_found, result.items_needed), (3, 3));
+        // The ranged triple picks CobaltRanged and counts 3/3.
+        let (row, result) = best_worn_set(374, 373, 374, 375).unwrap();
         assert_eq!(row.name, "CobaltRanged");
-        assert_eq!((result.items_found, result.items_needed), (2, 3));
-        // The complete triple counts 3/3.
-        let (_, result) = best_worn_set(374, 373, 374, 375).unwrap();
         assert_eq!((result.items_found, result.items_needed), (3, 3));
         assert!(result.complete());
-        // An unrelated piece has no row.
-        assert!(best_worn_set(727, 0, 0, 0).is_none());
+        // An unrelated piece has no row (727 is the Wood head; 5000 is in
+        // no registered family).
+        assert!(best_worn_set(5000, 0, 0, 0).is_none());
+    }
+
+    /// `ArmorSetBonuses.cs:392-484` — the tooltip scan covers every
+    /// `Initialize` family (the `SetsContaining` universe), not just the
+    /// original wave-D subset (a08-as02-2).
+    #[test]
+    fn the_tooltip_table_covers_every_initialize_family() {
+        // The families the subset used to drop now resolve.
+        for (h, b, l, name) in [
+            (1548, 1549, 1550, "Shroomite"),
+            (727, 728, 729, "Wood"),
+            (89, 80, 76, "MetalTier1"),
+            (91, 82, 78, "MetalTier2"),
+            (696, 697, 698, "Platinum"),
+            (1731, 1732, 1733, "Pumpkin"),
+            (256, 257, 258, "Ninja"),
+            (151, 152, 153, "Necro"),
+            (2199, 2200, 2202, "BeetleDamage"),
+            (238, 1282, 0, "Wizard"),
+            (2275, 1282, 0, "MagicHat"),
+            (894, 895, 896, "Cactus"),
+            (1316, 1317, 1318, "Turtle"),
+            (4982, 4983, 4984, "CrystalAssassin"),
+            (1159, 1160, 1161, "Tiki"),
+            (1832, 1833, 1834, "Spooky"),
+            (2361, 2362, 2363, "Bee"),
+            (2370, 2371, 2372, "Spider"),
+            (2760, 2761, 2762, "Nebula"),
+            (3381, 3382, 3383, "Stardust"),
+            (3776, 3777, 3778, "Forbidden"),
+            (3800, 3801, 3802, "SquireTier2"),
+            (3880, 3881, 3882, "MonkTier3"),
+            (3266, 3267, 3268, "ObsidianOutlaw"),
+        ] {
+            let row = complete_set(h, b, l).expect(name);
+            assert_eq!(row.name, name);
+        }
+        // The worn scan reads the same table: the Turtle greave while worn.
+        let (row, result) = best_worn_set(1318, 1316, 1317, 1318).expect("a row");
+        assert_eq!(row.name, "Turtle");
+        assert_eq!((result.items_found, result.items_needed), (3, 3));
+        // The Wizard legs wildcard completes the hat+robe pair (2/2).
+        let (row, result) = best_worn_set(1282, 238, 1282, 0).expect("a row");
+        assert_eq!(row.name, "Wizard");
+        assert_eq!((result.items_found, result.items_needed), (2, 2));
     }
 
     /// `ArmorSetBonus.cs:195-221` + the `UI.ItemSetBonus*` templates

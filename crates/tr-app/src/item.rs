@@ -3,8 +3,9 @@
 //! Blocks broken by the player spawn a small physics entity instead of teleporting into
 //! the inventory. Drops fall with gravity, bounce off solid tiles, and are magnetised to
 //! the player once they are close and old enough, then added to the first matching or
-//! empty hotbar slot. Rendering uses the tile's plain 16x16 frame (we do not extract the
-//! separate `Item_*` sprites yet) tinted by the light map.
+//! empty hotbar slot. Rendering resolves the per-item `Item_<id>` sheet through
+//! `Lookups::item_icon` / `item_icon_frame` (falling back to the pick/place tile, coin,
+//! wall or shuriken texture) and tints it by the light map.
 
 use glam::Vec2;
 use tr_core::lighting::{LightMap, LightStyle};
@@ -278,9 +279,11 @@ impl PickupSlot {
 ///   53..0 (`num = 54`, the coin rows first, `:39387-39394`).
 ///
 /// The stacking rule is `Item.CanStack` (`Item.cs:49865-49871`): same kind
-/// AND same prefix. A world drop / craft result is never favorited, so the
-/// forward favorited arm `:39375-39384` is unreachable here. The unique-stack
-/// and void-vault tails are the callers' (unported) arms.
+/// AND same prefix. The occupied arms ride `CanItemSlotAcceptPickup`
+/// (`Player.cs:39609-39624`, the `GetItem_FillIntoOccupiedSlot` gate
+/// `:39877`), so a FAVORITED `OnlyNeedOneInInventory` destination refuses the
+/// merge — [`slot_for_pickup_fav`] takes the `App::is_favorite` closure. The
+/// unique-stack and void-vault tails are the callers' (unported) arms.
 pub(crate) fn slot_for_pickup(
     inventory: &mut [ItemSlot; INV],
     coins: &mut [ItemSlot; crate::inv::COINS],
@@ -288,10 +291,36 @@ pub(crate) fn slot_for_pickup(
     kind: u16,
     prefix: u16,
 ) -> Option<PickupSlot> {
+    slot_for_pickup_fav(inventory, coins, ammo, kind, prefix, |_| false)
+}
+
+/// The favorite-aware [`slot_for_pickup`] (`fill_pickup_with_favorite`'s
+/// worker): the occupied merge arms use `Player.CanItemSlotAcceptPickup`
+/// (`Player.cs:39609-39624`, called from `GetItem_FillIntoOccupiedSlot`,
+/// `:39877`) so a FAVORITED `OnlyNeedOneInInventory` destination refuses the
+/// merge. `favorite` reads the vanilla slot index space (`crate::inv`'s
+/// `coin_slot_index`/`ammo_slot_index`); the plain [`slot_for_pickup`] passes
+/// `|_| false`, which keeps the pre-guard behaviour for callers that never
+/// favorite (a world drop / craft result is never favorited).
+pub(crate) fn slot_for_pickup_fav(
+    inventory: &mut [ItemSlot; INV],
+    coins: &mut [ItemSlot; crate::inv::COINS],
+    ammo: &mut [ItemSlot; crate::inv::AMMO],
+    kind: u16,
+    prefix: u16,
+    favorite: impl Fn(usize) -> bool,
+) -> Option<PickupSlot> {
     let max = registry::max_stack(kind);
     let is_a_coin = registry::is_coin(kind);
+    // `FillAmmo` (`Player.cs:39655-39660`) merges on the plain `CanStack`
+    // triple — no favorite guard.
     let stacks = |s: &ItemSlot| {
         s.count > 0 && s.count < max && s.kind == kind && s.prefix == prefix
+    };
+    // The occupied pass: `type > 0` (an air slot is not an occupied match)
+    // + `stack < maxStack` + `CanItemSlotAcceptPickup`.
+    let merge = |s: &ItemSlot, idx: usize| {
+        s.kind != 0 && s.count > 0 && can_item_slot_accept_pickup(s, kind, prefix, favorite(idx))
     };
     // `FillAmmo` (`Player.cs:39266-39326`).
     if fits_ammo_slot(kind) {
@@ -309,13 +338,13 @@ pub(crate) fn slot_for_pickup(
     // The occupied merge pass. Coin seed: rows 50..53 first (`:39340-39364`).
     if is_a_coin {
         for j in 0..coins.len() {
-            if stacks(&coins[j]) {
+            if merge(&coins[j], crate::inv::coin_slot_index(j)) {
                 return Some(PickupSlot::Coin(j));
             }
         }
     }
     for i in 0..INV {
-        if stacks(&inventory[i]) {
+        if merge(&inventory[i], i) {
             return Some(PickupSlot::Inventory(i));
         }
     }
@@ -358,6 +387,23 @@ pub(crate) fn fill_pickup(
     prefix: u16,
     count: u32,
 ) -> u32 {
+    fill_pickup_with_favorite(inventory, coins, ammo, kind, prefix, count, |_| false)
+}
+
+/// The favorite-aware [`fill_pickup`]: `favorite` reads the vanilla slot index
+/// space, so the occupied merge refuses a favorited `OnlyNeedOneInInventory`
+/// destination (`Player.CanItemSlotAcceptPickup`, `Player.cs:39615-39618`).
+/// The plain wrapper passes `|_| false`; the App seam (`App::is_favorite`)
+/// is the caller that must thread it.
+pub(crate) fn fill_pickup_with_favorite(
+    inventory: &mut [ItemSlot; INV],
+    coins: &mut [ItemSlot; crate::inv::COINS],
+    ammo: &mut [ItemSlot; crate::inv::AMMO],
+    kind: u16,
+    prefix: u16,
+    count: u32,
+    favorite: impl Fn(usize) -> bool,
+) -> u32 {
     let mut left = count;
     if left == 0 || kind == 0 {
         return 0;
@@ -365,7 +411,7 @@ pub(crate) fn fill_pickup(
     let max = registry::max_stack(kind);
     while left > 0 {
         let Some(target) =
-            slot_for_pickup(inventory, coins, ammo, kind, prefix)
+            slot_for_pickup_fav(inventory, coins, ammo, kind, prefix, &favorite)
         else {
             break;
         };
@@ -553,12 +599,12 @@ fn can_be_equipped(kind: u16) -> bool {
 }
 
 /// `Item.OnlyNeedOneInInventory` (`Item.cs:1176-1192`) with the
-/// `ItemID.Sets.OnlyNeedOneInInventoryOverride` table (`ItemID.cs:1387-1445`):
-/// the large gems/capture items force true, the buckets/doll/sponge force
+/// `ItemID.Sets.OnlyNeedOneInInventoryOverride` table (`ItemID.cs:1221-1279`):
+/// the large gems/capture items force true, the buckets/doll/actuator force
 /// false; otherwise a non-consumable is one-per-inventory unless it is a
 /// `useStyle 0` non-equippable material.
 pub(crate) fn only_need_one_in_inventory(kind: u16) -> bool {
-    // The `true` overrides (`ItemID.cs:1389-1432`).
+    // The `true` overrides (`ItemID.cs:1223-1266`).
     if matches!(
         kind,
         1522..=1527
@@ -581,7 +627,7 @@ pub(crate) fn only_need_one_in_inventory(kind: u16) -> bool {
     ) {
         return true;
     }
-    // The `false` overrides (`ItemID.cs:1433-1444`).
+    // The `false` overrides (`ItemID.cs:1267-1278`).
     if matches!(kind, 205 | 206 | 207 | 1128 | 267 | 849) {
         return false;
     }
@@ -598,7 +644,7 @@ pub(crate) fn only_need_one_in_inventory(kind: u16) -> bool {
 }
 
 /// `Item.CanPassivelyStackInWorld` (`Item.cs:49573-49593`) with the
-/// `CanPassivelyStackInWorldOverride` table (`ItemID.cs:1447-1471`): the
+/// `CanPassivelyStackInWorldOverride` table (`ItemID.cs:1283-1307`): the
 /// gate on `WorldItem.TryCombiningIntoNearbyItems` (`WorldItem.cs:159`).
 pub(crate) fn can_passively_stack_in_world(kind: u16) -> bool {
     let Some(d) = registry::get(kind) else {
@@ -607,7 +653,7 @@ pub(crate) fn can_passively_stack_in_world(kind: u16) -> bool {
     if d.max_stack == 1 {
         return false;
     }
-    // The overrides: coins/fallen star never, medals/buckets/sponge always.
+    // The overrides: coins/fallen star never, medals/buckets/wire always.
     if matches!(kind, 71..=74 | 75) {
         return false;
     }
@@ -1262,26 +1308,6 @@ pub struct Splash {
     pub honey: bool,
     /// `base.position` at arm time (the dust box + the sound anchor).
     pub pos: Vec2,
-
-        }/// One queued entry/exit splash burst (`WorldItem.cs:881-1035`): the drop
-/// detected the wet edge and armed `wetCount = 20`; the items pass drains
-/// this into the shared `DustPool` + the case-19 play on the `UpdateItems`
-/// stream (the g67 rain-splash contract). The kind picks the dust family:
-/// lava → 35 ×5, shimmer → 308 ×10 (the `Next(6)` colour switch), honey →
-/// 152 ×5, water → `dustWater()` ×10.
-#[derive(Clone, Debug)]
-pub(crate) struct ItemSplash {
-    /// The drop's top-left at the edge (the dust box anchors on
-    /// `position.X - 6`, `position.Y + height/2 - 8`; the water EXIT arm
-    /// drops the `- 8`, `:1011`).
-    pub pos: Vec2,
-    /// `true` = the exit edge (`:959-1035`), `false` = entry (`:881-958`).
-    pub exit: bool,
-    /// The kind flags AT the edge (post-probe, pre-clear): lava wins, then
-    /// shimmer, then honey, else water (`:886-940`/`:965-1019`).
-    pub lava: bool,
-    pub shimmer: bool,
-    pub honey: bool,
 }
 
 #[derive(Clone, Debug)]
@@ -1328,30 +1354,6 @@ pub struct ItemDrop {
     /// result here; the movement half spends it on the extra
     /// `velocity.X *= 0.8f` and clears it. Transient.
     pub repulsion_brake: bool,
-    /// The shimmered-item repulsion scan's `flag` (`WorldItem.cs:789-862`):
-    /// the items pass runs the slice-level scan before the drop's update and
-    /// parks the result here; `move_in_world` consumes it (the
-    /// `velocity.X *= 0.8f` tail, `:859-862`) and clears it. Transient.
-    pub repulsed: bool,
-    /// `Entity.wet` (`WorldItem.cs:879-958`) — `Collision.WetCollision` hit
-    /// ANY liquid. Latched: set on entry (`:956`), cleared on exit (`:961`);
-    /// the gravity head's water arm (`:392-396`) reads it.
-    /// `Entity.honeyWet` (`WorldItem.cs:870-874`) — `Collision.honey` set it;
-    /// cleared only when `!wet` (`:1039`). The honey gravity arm (`:386-391`).
-    /// `Entity.lavaWet` (`WorldItem.cs:865-869`) — `Collision.LavaCollision`
-    /// set it; cleared only when `!wet` (`:1038`). The EXIT splash arm reads
-    /// it (`:965`); the ENTRY arm reads the LOCAL probe (`:886` `!flag2`,
-    /// the SHIMMER-seal verbatim fix); lava keeps the air gravity pair (no
-    /// C# arm).
-    /// `Entity.wetCount` (`WorldItem.cs:883-1044`) — the splash cooldown: 20
-    /// on an entry/exit burst (`:885`/`:964`), 0 on the grabbed arm (`:428`),
-    /// decremented per update while > 0 (`:1042-1045`).
-    /// The entry/exit splash the last [`Self::update`] queued
-    /// (`WorldItem.cs:881-1035`): the dust + sound need the `App` (the shared
-    /// `DustPool`, the `UpdateItems` stream, the audio), so the drop queues
-    /// the request and the items pass drains it — the g67 rain-splash /
-    /// `Player::take_splash_sound` pattern. `None` = no edge this tick.
-    pub(crate) pending_splash: Option<ItemSplash>,
     /// The natural roll's prefix (`Item.NewItem`'s `prefix` argument,
     /// `Item.cs:49730`); 0 = none.
     pub prefix: u16,
@@ -1411,7 +1413,7 @@ pub struct ItemDrop {
 }
 
 // 347 §2.1 — the g15 `SplashKind` enum RETIRED with the splash third form;
-// e19's `ItemSplash` carries the resolved kind as its lava/shimmer/honey
+// the `Splash` struct carries the resolved kind as its lava/shimmer/honey
 // flags (the same `:886-954`/`:965-1033` precedence).
 
 // --- `Main.itemAnimations` / `Main.itemFrameCounter` (G1-6) ------------------
@@ -1527,14 +1529,12 @@ impl ItemDrop {
             shimmered: false,
             shimmer_pending: false,
             shimmer_wet: false,
-            repulsed: false,
             wet: false,
             honey_wet: false,
             lava_wet: false,
             wet_count: 0,
             splash_due: None,
             repulsion_brake: false,
-            pending_splash: None,
             prefix,
             pos: Vec2::new(x, y),
             vel: Vec2::new(vx, vy),
@@ -1549,12 +1549,6 @@ impl ItemDrop {
             item_frame_counter: 0,
             instanced: false,
         }
-    }
-
-    /// Takes the queued entry/exit splash (the items pass drains it into the
-    /// shared `DustPool` + the case-19 play — the g67 rain-splash pattern).
-    pub(crate) fn take_splash(&mut self) -> Option<ItemSplash> {
-        self.pending_splash.take()
     }
 
     /// `Item.IsAir` (`Item.cs:385-395`): type 0 is air, otherwise a non-positive
@@ -1613,10 +1607,6 @@ impl ItemDrop {
         if !self.over_shimmer(world) {
             return false; // `:762-769`
         }
-        // `IsRecipeIndexDecraftLocked` reads the world downed flags through the
-        // thread-local; the items step sets them for the post-loop transform
-        // apply, so refresh them here for the per-tick gate.
-        crate::shimmer::set_decraft_flags(world.downed_skeletron, world.downed_golem);
         let ctx = crate::shimmer::ShimmerContext {
             slime_rain: world.slime_rain,
             unlocked_slime_rainbow: world.unlocked_slime_rainbow_spawn,
@@ -1665,19 +1655,17 @@ impl ItemDrop {
     /// `player::wet_collision` port — the same box maths as
     /// [`Self::wet_probe`]'s `npc_ai_slime` engine, minus the kind statics).
     /// Keep-one 144: the e19 lane's `box_is_wet` name kept (its draw-feed
-    /// caller), the doc-sweep 36 deletion retired — the probe engines
-    /// agree; only the carried-flag vs fresh-probe read differs (the C#
-    /// light arms read the Entity flag; the draw feed re-probes — the
-    /// recorded S1-E-5 draw-side convention).
+    /// caller), the doc-sweep 36 deletion retired — the probe engines agree
+    /// on real-height worlds; they diverge only on worlds ≤ 40 rows tall
+    /// (this probe clamps its scan to `height - 40` per `Collision.cs:1597`,
+    /// `npc_ai_slime::wet_collision`'s `scan_bottom` keeps `height - 1` —
+    /// the cross-file unification is still open). Only the carried-flag vs
+    /// fresh-probe read differs (the C# light arms read the Entity flag; the
+    /// draw feed re-probes — the recorded S1-E-5 draw-side convention).
     pub fn box_is_wet(&self, world: &World) -> bool {
         crate::player::wet_collision(world, self.pos.x, self.pos.y, SIZE, SIZE)
     }
 
-    /// `Collision.LavaCollision(position, width, height)` (`WorldItem.cs:865`,
-    /// `Collision.cs:1653-1684`): the FULL-box probe (no inset) against the
-    /// liquid-surface-dropped lava cells — the shared player-side port
-    /// (`player.rs::lava_collision`). Doc-sweep lane 36 retired the cell-grid
-    /// stand-in (it ignored the surface drop).
     /// `Collision.LavaCollision(position, width, height)` (`WorldItem.cs:865`,
     /// `Collision.cs:1653-1684`): the FULL-box probe (no inset) against the
     /// liquid-surface-dropped lava cells — the shared player-side port
@@ -1799,8 +1787,10 @@ impl ItemDrop {
             // `amount = num2 / this.stack` AFTER the add (`:172`).
             let amount = moved as f32 / drops[i].count as f32;
             let (src_pos, src_vel) = (drops[j].pos, drops[j].vel);
-            drops[i].pos = src_pos.lerp(drops[i].pos, amount);
-            drops[i].vel = src_vel.lerp(drops[i].vel, amount);
+            // `Vector2.Lerp(position, worldItem.position, amount)` (`:172-174`)
+            // — the SURVIVOR is the lerp start, the drained drop the target.
+            drops[i].pos = drops[i].pos.lerp(src_pos, amount);
+            drops[i].vel = drops[i].vel.lerp(src_vel, amount);
             if drops[j].count == 0 {
                 drained.push(j); // `TurnToAir` (`:175-178`)
             }
@@ -1808,92 +1798,15 @@ impl ItemDrop {
         drained
     }
 
-    /// `WorldItem.MoveInWorld`'s shimmered-repulsion scan
-    /// (`WorldItem.cs:789-848`, W4-f47): a shimmered drop pushes away from
-    /// up to 50 OTHER shimmered drops whose centres are within
-    /// `(width_i + width_j) / 2` on BOTH axes. `num2 = halfWidthSum /
-    /// Distance` clamped at 10; the X push is ±0.1·num2 with the ±3·num2
-    /// self-cap and the ±3 other-cap (the equal-X arm uses ±3·num2 on the
-    /// other). Sets `repulsion_brake` (the `flag`) when any neighbour
-    /// matched — the movement half spends it on the extra ×0.8 X friction
-    /// (`:859-862`). The C# scans `Main.item[0..400]` skipping self; the
-    /// port's list order is the slot order (the recorded deviation).
-    /// RNG-free. Runs as a pre-pass over the whole list (the C# reads the
-    /// live `Main.item[]` velocities mid-scan; the port's two-phase split
-    /// reads the pre-tick velocities — the one-tick lag is the documented
-    /// pool-pass convention).
-    pub(crate) fn shimmered_repulsion(drops: &mut [ItemDrop]) {
-        // Precompute the centres (the scan reads them repeatedly).
-        let centers: Vec<Vec2> = drops.iter().map(|d| d.center()).collect();
-        for i in 0..drops.len() {
-            if !drops[i].shimmered {
-                continue;
-            }
-            let mut flag = false;
-            let mut budget = 50;
-            for j in 0..drops.len() {
-                if i == j || !drops[j].shimmered {
-                    continue;
-                }
-                if budget <= 0 {
-                    break;
-                }
-                budget -= 1;
-                // `num2 = (width + other.width) / 2` — both 16 → 16.
-                let mut num2 = (SIZE + SIZE) / 2.0;
-                let dx = (centers[i].x - centers[j].x).abs();
-                let dy = (centers[i].y - centers[j].y).abs();
-                if dx > num2 || dy > num2 {
-                    continue;
-                }
-                flag = true;
-                let dist = (centers[i] - centers[j]).length();
-                num2 /= dist;
-                if num2 > 10.0 {
-                    num2 = 10.0;
-                }
-                let push = 0.1 * num2;
-                if centers[i].x < centers[j].x {
-                    if drops[i].vel.x > -3.0 * num2 {
-                        drops[i].vel.x -= push;
-                    }
-                    if drops[j].vel.x < 3.0 {
-                        drops[j].vel.x += push;
-                    }
-                } else if centers[i].x > centers[j].x {
-                    if drops[i].vel.x < 3.0 * num2 {
-                        drops[i].vel.x += push;
-                    }
-                    if drops[j].vel.x > -3.0 {
-                        drops[j].vel.x -= push;
-                    }
-                } else if i < j {
-                    // The equal-X arm: the lower slot pushes left.
-                    if drops[i].vel.x > -3.0 * num2 {
-                        drops[i].vel.x -= push;
-                    }
-                    if drops[j].vel.x < 3.0 * num2 {
-                        drops[j].vel.x += push;
-                    }
-                }
-            }
-            drops[i].repulsion_brake = flag;
-        }
-
-        }    /// `WorldItem.MoveInWorld`'s shimmered-item repulsion scan
-    /// (`WorldItem.cs:790-847`): a shimmered drop pushes apart from every other
     /// `WorldItem.MoveInWorld`'s shimmered-item repulsion scan
-    /// (`WorldItem.cs:790-847`; W4-e19 KEEP per 379 - the keeper-agnostic
-    /// slice form; the f47 whole-list `shimmered_repulsion` pre-pass is
-    /// superseded: the C# scan runs per-drop inside MoveInWorld on the LIVE
-    /// velocities): a shimmered drop pushes apart from every other
-    /// shimmered drop whose centre lies within the half-width span on BOTH
-    /// axes, up to a 50-neighbour budget. The push scales by `span / distance`
+    /// (`WorldItem.cs:790-847`, W4-e19): the C# scan runs per-drop inside
+    /// MoveInWorld on the LIVE velocities — a shimmered drop pushes apart from
+    /// every other shimmered drop whose centre lies within the half-width span
+    /// on BOTH axes, up to a 50-neighbour budget. The push scales by `span / distance`
     /// (capped at 10) and nudges each side's `velocity.X` by `0.1 * span` toward
     /// separation, bounded at `±3 * span` for self and `±3` for the neighbour
     /// (the equal-centre tie-break uses `±3 * span` for both and only fires for
     /// the lower slot). Returns the C#'s `flag` (any neighbour touched), which
-    /// the caller parks in [`Self::repulsed`] for the `velocity.X *= 0.8f` tail
     /// the caller parks in [`Self::repulsion_brake`] for the `velocity.X *= 0.8f` tail
     /// (`:859-862`). Runs on the live slice so neighbours feel the push this
     /// tick; the port's list order stands in for `Main.item` slot order (the
@@ -1983,8 +1896,8 @@ impl ItemDrop {
     /// splash bursts (`:879-1035`) draw `Main.rand`, so they run in the
     /// dedicated `item_dust` drains at their C# positions, not here. This
     /// method keeps the flag/cooldown arithmetic (`move_in_world`'s edge
-    /// arms queue [`Self::pending_splash`] the drain reads — the 347 §2.1
-    /// keep-one: e19's `ItemSplash` form, the g15 `splash_edge` retired).
+    /// arms queue [`Self::splash_due`], which [`Self::splash`] drains —
+    /// the 347 §2.1 keep-one: e19's `Splash` form).
     pub fn update(&mut self, world: &World, dt: f32) {
         self.age += dt;
         // `WorldItem.cs:379-396` — the gravity ladder + the wetVelocity
@@ -2041,7 +1954,7 @@ impl ItemDrop {
     /// `max_fall` / `wet_vel` come from `update`'s ladder (the shimmered
     /// override already applied). The shimmered-repulsion scan runs as the
     /// items pass's per-drop slice call ([`Self::repel_shimmered`], the e19
-    /// KEEP form per 379); the flag rides `repulsion_brake` - spent here on the extra ?0.8 X friction.
+    /// KEEP form per 379); the flag rides `repulsion_brake` - spent here on the extra ×0.8 X friction.
     fn move_in_world(&mut self, world: &World, gravity: f32, max_fall: f32, wet_vel: &mut Vec2) {
         if !self.shimmered && item_no_gravity(self.kind) {
             // `:774-786` — the floater arm: both axes ×0.95 + the 0.1 snap.
@@ -2135,7 +2048,7 @@ impl ItemDrop {
         if self.wet_count > 0 {
             self.wet_count -= 1;
         }
-        // `:1046-1065` — the tile collision with ignoreAetheriumPlatforms.
+        // `:1058-1077` — the tile collision with ignoreAetheriumPlatforms.
         // The wet arm copies the blocked axes into wetVelocity; the dry arm
         // just collides.
         let pre = self.vel;
@@ -2158,14 +2071,14 @@ impl ItemDrop {
                 wet_vel.y = self.vel.y; // :1056-1059
             }
         }
-        // `ApplyMovement` (`:1074-1084`): wet integrates wetVelocity, dry
-        // the full velocity.
+        // `ApplyMovement` call (`:1078`, helper `:1086-1096`): wet
+        // integrates wetVelocity, dry the full velocity.
         if self.wet {
             self.pos += *wet_vel;
         } else {
             self.pos += self.vel;
         }
-        // `:1067-1071` — the slope pass (ignoreAetheriumPlatforms true).
+        // `:1079-1083` — the slope pass (ignoreAetheriumPlatforms true).
         let sc = crate::collision::slope_collision_opts(
             world,
             [self.pos.x, self.pos.y],
@@ -2279,8 +2192,23 @@ impl ItemDrop {
         // The cue: shimmer entry style 4 (`:913`), exit style 5 (`:992`);
         // every other arm the 3-arg overload's default style 1
         // (`SoundEngine.cs:102`).
-        let style = if s.shimmer { if s.exit { 5 } else { 4 } } else { 1 };
+        let style = Self::splash_cue_style(&s);
         audio.play_splash_sound(style, s.pos.x as i32 as f32, s.pos.y as i32 as f32, rng);
+    }
+
+    /// The `play_splash_sound` style index for an armed splash: the lava arm
+    /// keeps the 3-arg overload's default style 1 (`SoundEngine.cs:102`,
+    /// `WorldItem.cs:944-953` / `:1023-1032`) even when the sticky shimmer
+    /// flag is also set — lava wins the gate. Shimmer entry is style 4
+    /// (`:913`), shimmer exit style 5 (`:992`); everything else style 1.
+    fn splash_cue_style(s: &Splash) -> i32 {
+        if s.lava {
+            1
+        } else if s.shimmer {
+            if s.exit { 5 } else { 4 }
+        } else {
+            1
+        }
     }
 
     /// Draws the drop in world space. Vanilla has NO positional bob —
@@ -2298,7 +2226,7 @@ impl ItemDrop {
     ///   star / the mana-cloak star orbit tinted ghost copies (the
     ///   `timeSinceItemSpawned/240 + GlobalTimeWrappedHourly*0.04` phase, the
     ///   `%4`/`%5` triangle radius pulse),
-    /// * the mana-crystal pulse (`:38722-38726`): 1522-1527/3643 draw
+    /// * the large-gem/amber pulse (`:38722-38726`): 1522-1527/3643 draw
     ///   `(250,250,250, mouseTextColor/2)` at `mouseTextColor/1000 + 0.8`,
     /// * the shimmered additive second copy (`:38732-38735`): alpha 0 rides
     ///   the premultiplied pipeline as additive (the pylon-ring convention).
@@ -2386,8 +2314,8 @@ impl ItemDrop {
         // `Main.cs:38620` — `currentColor = item.inner.GetAlpha(color)`, then
         // the `:38621-38634` shimmer fade over the resulting RGBA.
         // `Main.gFade` (the ghost items 1446/1506/1507/1543-1545) is derived
-        // from the app clock at the steady-state 100..150 triangle of
-        // `Main.cs:19571-19586`; the port has no ticking `gFader` static.
+        // from the app clock at the steady-state 100..151 triangle of
+        // `Main.cs:19851-19866`; the port has no ticking `gFader` static.
         let g_fade = main_g_fade(anim_time);
         let def_alpha = registry::get(self.kind).map_or(0, |d| d.alpha);
         let lit_bytes = [
@@ -2434,9 +2362,9 @@ impl ItemDrop {
             ];
             scale *= light_scale;
         }
-        // `Main.cs:38722-38726` — the mana crystals (1522-1527) and the
-        // Celestial Starboard 3643 pulse override the colour and SET the
-        // scale (after GetItemLight).
+        // `Main.cs:38722-38726` — the large gems (1522-1527) and Large Amber
+        // (3643) pulse override the colour and SET the scale (after
+        // GetItemLight).
         if matches!(self.kind, 1522..=1527 | 3643) {
             let (c2, s2) = mana_crystal_pulse(mouse_text_color, self.shimmer_time);
             col = c2;
@@ -2522,16 +2450,16 @@ impl ItemDrop {
     }
 }
 
-/// `Main.gFade`'s steady-state 100..150 triangle (`Main.cs:19571-19586`,
+/// `Main.gFade`'s steady-state 100..151 triangle (`Main.cs:19851-19866`,
 /// ±0.1/tick with the byte cast). The port derives it from the app clock
 /// (the C# starts at 0 and ramps; that start-up tail is not reproduced).
 pub(crate) fn main_g_fade(anim_time: f32) -> u8 {
     let ticks = (anim_time.max(0.0) * 60.0) as i64;
-    let phase = ticks.rem_euclid(1020);
-    let f = if phase < 510 {
-        100.0 + phase as f32 * (50.0 / 510.0)
+    let phase = ticks.rem_euclid(1022);
+    let f = if phase < 511 {
+        99.9 + phase as f32 * 0.1
     } else {
-        150.0 - (phase - 510) as f32 * (50.0 / 510.0)
+        151.0 - (phase - 511) as f32 * 0.1
     };
     f as u8
 }
@@ -2559,8 +2487,9 @@ pub(crate) fn shimmer_fade_color(lit: [f32; 4], shimmered: bool, shimmer_time: f
     }
 }
 
-/// `Main.DrawItem`'s mana-crystal pulse (`Main.cs:38722-38726`), W4-g15
-/// lane 5: kinds 1522-1527/3643 draw `(250, 250, 250, mouseTextColor/2)`
+/// `Main.DrawItem`'s large-gem/amber pulse (`Main.cs:38722-38726`), W4-g15
+/// lane 5 (the ids are the large gems 1522-1527 / Large Amber 3643; the fn
+/// name is historical): they draw `(250, 250, 250, mouseTextColor/2)`
 /// (integer division) at scale `(int)mouseTextColor/1000 + 0.8`; a live
 /// shimmer ramp scales all four channels by `(1 - shimmerTime)` with the
 /// per-channel byte truncation (`:38724`). Returns (colour, scale).
@@ -2654,8 +2583,9 @@ pub(crate) fn aura_echo_offsets(kind: u16, age_ticks: i32, gtw: f32) -> Vec<([f3
 }
 
 /// Hash of the item list for the G6 world-range key; includes the animation
-/// step and the velocity spin's source (`Main.cs:38613`'s `velocity.X *
-/// 0.2`) so a rolling drop redraws.
+/// step, the velocity spin's source (`Main.cs:38613`'s `velocity.X * 0.2`)
+/// and its conveyor suppression (`on_conveyor` holds the spin at 0) so a
+/// rolling or released drop redraws.
 ///
 /// W4-g15 lane 5 — the new draw inputs ride the key ONLY when a drop
 /// consumes them (the waterfall/vine zero-when-absent convention):
@@ -2664,7 +2594,7 @@ pub(crate) fn aura_echo_offsets(kind: u16, age_ticks: i32, gtw: f32) -> Vec<([f3
 ///   (`anim_time % 3600`, the `:38669` phase / radius pulse) — a boss bag /
 ///   fallen star / mana-cloak star on screen animates every frame, so the
 ///   world range rebuilds every frame while one lies in view;
-/// * the mana-crystal pulse reads `mouseTextColor`, already covered by
+/// * the large-gem/amber pulse reads `mouseTextColor`, already covered by
 ///   `light_params` (`LightParams::identity` hashes it).
 pub fn render_key(items: &[ItemDrop], anim_step: u32, anim_time: f32) -> u32 {
     let mut h = items.len() as u32 ^ (anim_step << 24);
@@ -2675,6 +2605,7 @@ pub fn render_key(items: &[ItemDrop], anim_step: u32, anim_time: f32) -> u32 {
         h = h.wrapping_mul(31).wrapping_add(it.pos.y.to_bits());
         h = h.wrapping_mul(31).wrapping_add(it.count);
         h = h.wrapping_mul(31).wrapping_add(it.vel.x.to_bits());
+        h = h.wrapping_mul(31).wrapping_add(it.on_conveyor as u32);
         if it.shimmered || it.shimmer_time > 0.0 {
             h = h.wrapping_mul(31).wrapping_add(it.shimmer_time.to_bits());
         }
@@ -2738,7 +2669,7 @@ mod tests {
         assert_eq!(shimmer_fade_color([1.0; 4], true, 1.0), [0.0; 4]);
     }
 
-    /// W4-g15 lane 5 — the mana-crystal pulse (`Main.cs:38722-38726`):
+    /// W4-g15 lane 5 — the large-gem/amber pulse (`Main.cs:38722-38726`):
     /// `(250,250,250, mouseTextColor/2)` at `mouseTextColor/1000 + 0.8`.
     /// At 225: alpha `(byte)112` (225/2 integer division), scale 1.025.
     /// The shimmer ramp scales all four channels (`:38724`).
@@ -2755,6 +2686,22 @@ mod tests {
         let (c, _) = mana_crystal_pulse(225, 0.5);
         assert_eq!(c[0], 125.0 / 255.0);
         assert_eq!(c[3], 56.0 / 255.0);
+    }
+
+    /// a09-S06-2 — the `Main.gFade` triangle (`Main.cs:19851-19866`): the
+    /// ±0.1/tick ramp truncates to a 100..151 byte triangle with a ten-tick
+    /// dwell on 150 (`151 - phase*0.1` once `phase >= 511`).
+    #[test]
+    fn w4_g15_the_g_fade_triangle_is_the_100_to_151_ramp() {
+        let at = |t: u32| main_g_fade((t as f32 + 0.5) / 60.0);
+        assert_eq!(at(0), 99, "the 99.9 head truncates");
+        assert_eq!(at(1), 100);
+        assert_eq!(at(500), 149);
+        for t in 501..=510 {
+            assert_eq!(at(t), 150, "the byte-150 dwell at tick {t}");
+        }
+        assert_eq!(at(511), 151, "the peak");
+        assert_eq!(at(1020), 100, "the descending leg");
     }
 
     /// W4-g15 lane 5 — the aura echoes (`Main.cs:38667-38721`): the boss
@@ -2841,6 +2788,12 @@ mod tests {
         let k1 = render_key(&[sh.clone()], 0, 1.0);
         sh.shimmer_time = 0.4;
         assert_ne!(k1, render_key(&[sh], 0, 1.0));
+        // a09-S06-3 — the conveyor suppression rides the key even with the
+        // position and velocity held fixed (`Main.cs:38613-38617`).
+        let mut conv = ItemDrop::new(2, 1, 0, 100.0, 100.0, 3.0, 0.0, 0.0);
+        let k2 = render_key(&[conv.clone()], 0, 1.0);
+        conv.on_conveyor = true;
+        assert_ne!(k2, render_key(&[conv], 0, 1.0), "on_conveyor rides the key");
     }
 
     fn slot(kind: u16, count: u32) -> ItemSlot {
@@ -3535,10 +3488,14 @@ mod tests {
     /// runs the same box maths as `wet_probe`.)
     #[test]
     fn w4_f47ds_the_box_is_wet_probe_uses_the_liquid_surface_offset() {
-        // `Collision.WetCollision` clamps its scan bottom to
-        // `maxTilesY - 40` (`Collision.cs:1572-1651`); the module-local
-        // `ground()` is 32 tall, so the scan collapses to an empty range.
-        // Use a world tall enough for the clamp (real worlds are ≫ 40).
+        // This witness reads `player::wet_collision` (via `box_is_wet`), which
+        // clamps its scan bottom to `height - 40` (`player.rs:24461`,
+        // `Collision.cs:1572-1651`); the module-local `ground()` is 32 tall, so
+        // that scan collapses to an empty range. Use a world tall enough for
+        // the clamp (real worlds are ≫ 40). NB the `npc_ai_slime::wet_collision`
+        // engine behind `wet_probe` instead falls back to `height - 1`
+        // (`npc_ai_slime.rs:724-729`), so the two engines disagree on small
+        // worlds — the `ground()` landing witnesses still probe liquid.
         let mut w = World::new("items".into(), 32, 80);
         let j = w.index(10, 19);
         w.tiles[j] = Tile::default();
@@ -3688,6 +3645,15 @@ mod tests {
             honey: true,
             pos: d.pos,
         });
+        // a09-S03-1 — the cue style follows the WINNING arm: lava keeps the
+        // style-1 default even with the sticky shimmer flag set, so the pitch
+        // window is -10..11, not the shimmer 4/5 window (`SoundEngine.cs:102`).
+        let lava_cue = Splash { exit: true, lava: true, shimmer: true, honey: true, pos: d.pos };
+        assert_eq!(ItemDrop::splash_cue_style(&lava_cue), 1, "the lava arm's style-1 cue");
+        let shimmer_entry = Splash { exit: false, lava: false, shimmer: true, honey: false, pos: d.pos };
+        assert_eq!(ItemDrop::splash_cue_style(&shimmer_entry), 4, "the shimmer entry style");
+        let shimmer_exit = Splash { exit: true, lava: false, shimmer: true, honey: false, pos: d.pos };
+        assert_eq!(ItemDrop::splash_cue_style(&shimmer_exit), 5, "the shimmer exit style");
         d.splash(&mut pool, &ctx, &w, &mut audio, &mut rng, 0);
         let mut twin = tr_core::unified_random::UnifiedRandom::new(7);
         for _ in 0..5 {
@@ -4061,6 +4027,39 @@ mod s1_p_i47_tests {
         assert_eq!(left, 5, "nothing fit — the remainder returns");
     }
 
+    /// `GetItem_FillIntoOccupiedSlot` gates the merge on
+    /// `CanItemSlotAcceptPickup` (`Player.cs:39877` → `:39615-39618`): a
+    /// FAVORITED partial stack of a `OnlyNeedOneInInventory` kind refuses the
+    /// merge, so the fill skips it and lands in the empty reverse slot; the
+    /// unfavorited twin merges into the same stack. a09-S01-1.
+    #[test]
+    fn s1_p_i47_the_occupied_merge_honors_the_favorite_guard() {
+        let mut coins = [EMPTY_SLOT; crate::inv::COINS];
+        let mut ammo = [EMPTY_SLOT; crate::inv::AMMO];
+        // Unfavorited: the partial Large Amethyst stack merges.
+        let mut inv = empty_inv();
+        inv[3] = slot(1522, 1);
+        let left =
+            fill_pickup_with_favorite(&mut inv, &mut coins, &mut ammo, 1522, 0, 1, |_| false);
+        assert_eq!(left, 0);
+        assert_eq!(inv[3].count, 2, "unfavorited it merges");
+        // Favorited: the same stack refuses; the empty reverse scan takes it.
+        let mut inv = empty_inv();
+        inv[3] = slot(1522, 1);
+        let left = fill_pickup_with_favorite(
+            &mut inv,
+            &mut coins,
+            &mut ammo,
+            1522,
+            0,
+            1,
+            |i| i == 3,
+        );
+        assert_eq!(left, 0);
+        assert_eq!(inv[3].count, 1, "the favorited one-per-inventory refuses");
+        assert_eq!(inv[INV - 1].count, 1, "the empty reverse slot took it");
+    }
+
     /// `TryCombiningIntoNearbyItems` (`WorldItem.cs:157-186`): the 30 px
     /// Manhattan merge, the cap, the lerp and the drained-source removal.
     #[test]
@@ -4074,9 +4073,10 @@ mod s1_p_i47_tests {
         assert!(drained.is_empty(), "the source kept 10 — no TurnToAir");
         assert_eq!(drops[0].count, 9999, "the cap");
         assert_eq!(drops[1].count, 11, "20 - 9");
-        // The lerp: amount = 9/9999 toward the survivor (`:172-174`).
+        // The lerp: amount = 9/9999, the survivor lerped TOWARD the drained
+        // drop (`Vector2.Lerp(position, worldItem.position, amount)`, `:172-174`).
         let amount = 9.0f32 / 9999.0;
-        let want_x = 110.0 + (100.0 - 110.0) * amount;
+        let want_x = 100.0 + (110.0 - 100.0) * amount;
         assert!((drops[0].pos.x - want_x).abs() < 1e-4);
         assert_eq!(drops[2].count, 5, "the far drop untouched");
         // A small survivor drains the source completely.
@@ -4476,6 +4476,7 @@ mod s1_p_i47_tests {
         fast.update(&w, 1.0 / 60.0);
         assert!((fast.vel.y - 4.0).abs() < 1e-6, "shimmer cap 4: {}", fast.vel.y);
     }
+    #[test]
     fn w4_e19_the_shimmered_drop_rises_over_the_two_row_centre_scan() {
         // `WorldItem.cs:493-504` — a shimmered drop NOT shimmerWet rises when
         // either of the two centre rows is shimmer. The probe is at
@@ -4494,21 +4495,26 @@ mod s1_p_i47_tests {
         // hits even though the 16-box wet probe already latched shimmerWet).
         assert!(d.vel.y < 0.0, "the shimmered drop rises: {}", d.vel.y);
     }
+    #[test]
     fn w4_e19_the_shimmered_drop_damps_dry_with_09() {
         // `WorldItem.cs:512-515` — a shimmered drop with NO shimmer under the
         // centre scan damps vel.y *= 0.9 (not the rise).
         let w = ground(); // dry world, no shimmer
         let mut d = ItemDrop::new(2, 1, 0, 10.0 * TILE_PX, 10.0 * TILE_PX, 0.0, 2.0, 0.0);
+        d.shimmered = true; // the damp arm's gate (`:512`)
         d.update(&w, 1.0 / 60.0);
         // vel.y 2.0 * 0.9 = 1.8, then gravity 0 (shimmered) → 1.8.
         assert!((d.vel.y - 1.8).abs() < 1e-5, "the dry damp: {}", d.vel.y);
     }
+    #[test]
     fn w4_e19_the_wet_probe_uses_the_liquid_surface_offset() {
         // `Collision.cs:1610-1612` — the surface drops by (256-liquid)/32*2.
         // A half-full shimmer cell (liquid 128) has its surface 8 px down; a
         // drop whose centre-shrunk box sits in the top 8 px is NOT wet. The
         // old naive full-box overlap reported wet there.
-        let mut w = ground();
+        // `player::wet_collision` clamps its scan to `height - 40`, so the
+        // 32-row `ground()` would collapse it; use the twin fixture's 80 rows.
+        let mut w = World::new("items".into(), 32, 80);
         let j = w.index(10, 19);
         w.tiles[j] = Tile::default();
         w.tiles[j].set_liquid_kind(tr_core::tile::LiquidKind::Shimmer);
@@ -4528,6 +4534,7 @@ mod s1_p_i47_tests {
     /// Two shimmered drops 8 px apart (within the 16 span): the left one is
     /// pushed left, the right one right, by `0.1 * span/distance` capped at
     /// 10 — here distance 8, span 16/8 = 2 → each nudge 0.2.
+    #[test]
     fn w4_e19_shimmered_drops_push_apart() {
         let mut a = ItemDrop::new(2, 1, 0, 100.0, 100.0, 0.0, 0.0, 0.0);
         let mut b = ItemDrop::new(2, 1, 0, 108.0, 100.0, 0.0, 0.0, 0.0);
@@ -4548,6 +4555,7 @@ mod s1_p_i47_tests {
     }
     /// The scan's gates: non-shimmered drops never repel (`:790`/`:795`), and
     /// a neighbour beyond the span on either axis is skipped (`:804`).
+    #[test]
     fn w4_e19_the_repulsion_gates() {
         // Plain drops: no scan at all.
         let mut items = vec![
@@ -4567,6 +4575,7 @@ mod s1_p_i47_tests {
     /// The `span / distance` cap at 10 (`:810-813`): coincident centres give
     /// +inf → 10, and the equal-X tie-break (`:836-846`) pushes the lower slot
     /// left / the higher right, both bounded at `±3 * 10`.
+    #[test]
     fn w4_e19_the_repulsion_caps_the_span_at_10_and_breaks_ties_by_slot() {
         let mut a = ItemDrop::new(2, 1, 0, 100.0, 100.0, 0.0, 0.0, 0.0);
         let mut b = ItemDrop::new(2, 1, 0, 100.0, 100.0, 0.0, 0.0, 0.0);
@@ -4587,10 +4596,10 @@ mod s1_p_i47_tests {
     /// The ×0.8 damp tail (`:859-862`): `move_in_world` applies friction THEN
     /// the repulsion damp. A repulsed drop with vx 1.0: ×0.95 → 0.95, ×0.8 →
     /// 0.76. The flag clears after the tick.
+    #[test]
     fn w4_e19_the_repulsion_flag_damps_x_by_08_after_friction() {
         let w = ground();
         let mut d = ItemDrop::new(2, 1, 0, 10.0 * TILE_PX, 10.0 * TILE_PX, 1.0, 0.0, 0.0);
-        d.repulsed = true;
         d.repulsion_brake = true;
         d.update(&w, 1.0 / 60.0);
         assert!((d.vel.x - 0.76).abs() < 1e-5, "0.95 then 0.8: {}", d.vel.x);
@@ -4603,6 +4612,7 @@ mod s1_p_i47_tests {
     /// W4-e19 — the `ItemNoGravity` float (`WorldItem.cs:774-786`): a Soul of
     /// Light (520, `ItemID.cs:1320`) damps BOTH axes ×0.95 with the 0.1 snap
     /// and takes NO gravity add — it never falls.
+    #[test]
     fn w4_e19_the_no_gravity_kinds_float() {
         let w = ground();
         assert!(item_no_gravity(520) && item_no_gravity(4143) && !item_no_gravity(2));
@@ -4623,6 +4633,7 @@ mod s1_p_i47_tests {
     }
     /// The float's `!shimmered` gate (`:774`): a shimmered no-gravity kind
     /// takes the ELSE arm — gravity (0 for shimmered) + the X-only friction.
+    #[test]
     fn w4_e19_a_shimmered_no_gravity_kind_takes_the_gravity_arm() {
         let w = ground(); // dry: the shimmered drop damps Y ×0.9 (UpdateShimmer)
         let mut soul = ItemDrop::new(520, 1, 0, 10.0 * TILE_PX, 10.0 * TILE_PX, 2.0, 2.0, 0.0);
@@ -4638,25 +4649,31 @@ mod s1_p_i47_tests {
     /// integrates the free axes at the liquid fraction — shimmer-wet 0.375
     /// (`:384`), the air default 0.5 (`:379`, the water arm's stand-in until
     /// the per-drop wet flag lands).
+    #[test]
     fn w4_e19_the_wet_drop_integrates_at_the_liquid_fraction() {
         // A drop INSIDE the pool (rows 18-19), shimmerWet carried from the
-        // previous tick: gravity 0.065, wet_step 0.375.
+        // previous tick: gravity 0.065, wet_step 0.375. `update` snapshots
+        // `wetVelocity = velocity * wet_step` BEFORE the gravity/friction
+        // arms (`:379-396`), so the wet arm integrates that pre-tick
+        // snapshot, not the post-friction values.
+        let w = shimmer_pool();
         let mut d = ItemDrop::new(2, 1, 0, 10.0 * TILE_PX, 18.0 * TILE_PX + 4.0, 2.0, 0.0, 0.0);
         d.shimmer_wet = true;
         let before = d.pos;
-        // X: 2.0 ×0.95 friction = 1.9, integrated ×0.375 = 0.7125.
+        d.update(&w, 1.0 / 60.0);
+        // X: the pre-tick 2.0 × 0.375 snapshot = 0.75 (not 1.9 × 0.375).
         assert!(
-            (d.pos.x - (before.x + 1.9 * 0.375)).abs() < 1e-4,
+            (d.pos.x - (before.x + 2.0 * 0.375)).abs() < 1e-4,
             "the shimmer fraction: {}",
             d.pos.x - before.x
         );
-        // Y: gravity 0.065, integrated ×0.375 = 0.024375.
+        // Y: the pre-tick 0.0 snapshot — the wet integration skips gravity.
         assert!(
-            (d.pos.y - (before.y + 0.065 * 0.375)).abs() < 1e-4,
+            (d.pos.y - before.y).abs() < 1e-4,
             "the Y fraction: {}",
             d.pos.y - before.y
         );
-        // The velocity itself stays FULL (the collision ran at 1.9 / 0.065).
+        // The velocity itself carries the full ladder: X ×0.95, Y +0.065.
         assert!((d.vel.x - 1.9).abs() < 1e-5);
         assert!((d.vel.y - 0.065).abs() < 1e-6);
     }
@@ -4691,12 +4708,18 @@ mod s1_p_i47_tests {
     /// `wetVelocity.Y` full): a shimmer-wet drop landing on the pool floor
     /// steps flush in ONE tick and carries the residual velocity, not the
     /// dry arm's zero.
+    #[test]
     fn w4_e19_the_wet_landing_keeps_the_flush_residual() {
         // Resting one px above the floor (floor top 20*16 = 320, box 16 →
         // flush pos.y = 304): pos.y 303, falling at 2 (capped 4 → stays 2).
-        let w = ground();
+        // A full water cell in row 19 makes the centre-inset probe latch
+        // `wet`, so the blocked-Y residual takes the `:1056-1059` copy.
+        let mut w = ground();
+        let j = w.index(10, 19);
+        w.tiles[j].liquid = 255;
         let mut d = ItemDrop::new(2, 1, 0, 10.0 * TILE_PX, 303.0, 0.0, 2.0, 0.0);
         d.update(&w, 1.0 / 60.0);
+        assert!(d.wet, "the water cell latched the wet flag");
         // The blocked Y: residual 304 - 303 = 1.0, copied FULL into
         // wetVelocity.Y → the drop lands flush this tick.
         assert!((d.pos.y - 304.0).abs() < 1e-4, "flush landing: {}", d.pos.y);
@@ -4706,6 +4729,7 @@ mod s1_p_i47_tests {
     /// W4-e19 - the honey/water gravity arms (`WorldItem.cs:386-396`): the
     /// ELSE-IF chain reads the PREVIOUS tick's per-drop flags. Honey 0.05 /
     /// cap 3 / wet_step 0.25; water 0.08 / cap 5 / the 0.5 air wet_step.
+    #[test]
     fn w4_e19_the_honey_and_water_gravity_arms() {
         let w = ground(); // dry world — the flags are the carried ones
         // Honey-wet: gravity 0.05, cap 3.
@@ -4733,9 +4757,12 @@ mod s1_p_i47_tests {
         both.wet = true;
         both.update(&w, 1.0 / 60.0);
         assert!((both.vel.y - 0.065).abs() < 1e-6, "shimmer wins: {}", both.vel.y);
+    }
+
     /// The per-drop wet flags latch from the faithful probes (`:865-878`)
     /// and clear via the `!wet` tail (`:1036-1041`): a drop in a honey pool
     /// carries honeyWet + wet; parked dry, both clear.
+    #[test]
     fn w4_e19_the_wet_flags_latch_and_clear() {
         let mut w = ground();
         let j = w.index(10, 18);
@@ -4760,6 +4787,7 @@ mod s1_p_i47_tests {
         assert!(!dry.wet && !dry.honey_wet, "the dry tail cleared the flags");
     }
     /// The grabbed arm clears ALL the wet flags (`:427-431`).
+    #[test]
     fn w4_e19_the_grabbed_arm_clears_every_wet_flag() {
         let w = ground();
         let mut d = ItemDrop::new(2, 1, 0, 10.0 * TILE_PX, 10.0 * TILE_PX, 1.0, 0.0, 0.0);
@@ -4780,6 +4808,7 @@ mod s1_p_i47_tests {
     /// bursts the LAVA family when the local probe hits lava this tick: the
     /// queued splash reads `lava_now`, and the sticky flag is set by the
     /// `:866-869` arm the same tick.
+    #[test]
     fn w4_e19_the_entry_splash_gate_reads_the_local_lava_probe() {
         // A 40x80 world (the slime-engine probe clamps its scan to
         // `height - 40`), the lava pool at row 12 — the f47 entry-latch
@@ -4789,17 +4818,18 @@ mod s1_p_i47_tests {
             let j = w.index(x, 12);
             w.tiles[j].liquid = 255;
             w.tiles[j].set_liquid_kind(tr_core::tile::LiquidKind::Lava);
+        }
         w.compute_column_surface();
         w.compute_chunks();
         // Park at y 184: the inset probe (y+4..+12 = 188..196) overlaps the
         // row-12 surface (192.06); the full-box LavaCollision hits too.
         let mut d = ItemDrop::new(2, 1, 0, 30.0 * TILE_PX, 184.0, 0.0, 0.0, 0.0);
         assert!(!d.lava_wet, "the sticky flag starts false");
+        d.update(&w, 1.0 / 60.0);
         assert!(d.wet && d.lava_wet, "the :866-869 arm set the sticky flag");
-        let s = d.take_splash().expect("the entry splash armed");
+        let s = d.splash_due.take().expect("the entry splash armed");
         assert!(!s.exit && s.lava, "the gate read the LOCAL probe (:886)");
         assert_eq!(d.wet_count, 19, "20 armed, decremented same tick");
-    }
     }
     /// Folded from the f47 keep-one 144 (`w4_f47ds_the_wet_probe_is_the_
     /// centre_inset_box`, SHIMMER seal): the inset probe is 10x8 at
@@ -4809,6 +4839,7 @@ mod s1_p_i47_tests {
     /// engine is the `npc_ai_slime::wet_collision` port `move_in_world`
     /// calls (`:870`); the kind statics come from the FIRST overlapping
     /// cell.
+    #[test]
     fn w4_e19_the_wet_probe_is_the_centre_inset_box() {
         let mut w = World::new("probe".into(), 32, 80);
         let i = w.index(11, 10);
@@ -4829,6 +4860,7 @@ mod s1_p_i47_tests {
     /// (liquid 64) drops 12 px, the probe bottom TOUCHING the surface is
     /// dry. `LavaCollision` keeps the FULL box (no inset,
     /// `Collision.cs:1653-1684`) with the SAME surface drop.
+    #[test]
     fn w4_e19_the_wet_probe_respects_the_liquid_surface_drop() {
         let mut w = World::new("surf".into(), 32, 80);
         let i = w.index(10, 10);
@@ -4846,6 +4878,4 @@ mod s1_p_i47_tests {
         assert!(crate::player::lava_collision(&w, 160.0, 157.0, SIZE, SIZE));
 
     }
-
-}
 }

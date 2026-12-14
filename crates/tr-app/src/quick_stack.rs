@@ -15,9 +15,11 @@
 //! Structure mirrors the source: [`pack_quick_stackable_items`] is
 //! `PackQuickStackableItems` (`:377-402`), [`transfer`] is `Transfer`
 //! (`:404-459`) with the `DestinationHelper` metrics (`:14-98`) and the
-//! `MatchingItemTypeDestinationList` first-free-slot lookup (`:100-185`),
-//! [`quick_stack_to_nearby_inventories`] is the banks-then-chests entry
-//! (`:232-236`).
+//! `MatchingItemTypeDestinationList` first-free-slot lookup (`:100-185`).
+//! The C# `QuickStackToNearbyInventories` (`:232-236`) is the banks-then-chests
+//! entry; the port keeps its two halves as [`quick_stack_to_nearby_banks`] and
+//! [`quick_stack_to_nearby_chests`], called in that order by the caller. No
+//! `quick_stack_to_nearby_inventories` fn exists here.
 //!
 //! Faithfulness notes (W4-g21 batch 3):
 //! * The C# `SourceInventory` holds live `Item` references; the port snapshots
@@ -417,7 +419,7 @@ pub(crate) fn quick_stack_to_nearby_banks(
 /// `Player.Settings.CycleQuickStackMode` (`Player.cs:374-377`): the
 /// QuickStack ↔ SmartStack toggle (the right-click arm, `Main.cs:41854`).
 #[allow(dead_code)] // g21's button lane owns the caller
-pub(crate) fn cycle_quick_stack_mode(mode: u8) -> u8 {
+pub(crate) fn cycle_quick_stack_mode(mode: i32) -> i32 {
     if mode == 0 { 1 } else { 0 }
 }
 
@@ -534,5 +536,75 @@ mod tests {
     fn w4_g21_cycle_quick_stack_mode_toggles() {
         assert_eq!(cycle_quick_stack_mode(0), 1);
         assert_eq!(cycle_quick_stack_mode(1), 0);
+    }
+
+    /// The overflow arm: a partial merge (`FillStack`, `:526-539`) leaves a
+    /// remainder, and `InsertIntoFreeSlot` (`:560-566`) puts the whole leftover
+    /// stack into the destination's next free slot.
+    #[test]
+    fn w4_g21_transfer_overflow_takes_the_free_slot() {
+        let mut grid = [EMPTY_SLOT; crate::item::INV];
+        grid[10] = slot(9, 50); // 50 wood
+        // Room for 19 only (wood maxStack 9999): the other 31 must move whole.
+        let mut chest = [slot(9, 9980), EMPTY_SLOT];
+        let blocked = quick_stack_to_nearby_chests(QuickStackInput {
+            grid: &mut grid,
+            vault: None,
+            fav: &|_| false,
+            chests: vec![(&mut chest[..], false, (0.0, 0.0), 0)],
+            smart_stack: false,
+        });
+        assert!(blocked.is_empty());
+        assert_eq!(chest[0].count, 9999, "the partial stack filled to maxStack");
+        assert_eq!(chest[1].kind, 9);
+        assert_eq!(chest[1].count, 31, "the overflow took the free slot");
+        assert!(is_air(&grid[10]), "the source drained");
+    }
+
+    /// The smart-stack pass alone: a type the chest does not hold reaches a free
+    /// slot through `TryGetBestDestinationForCategory` (`:511-524`). Dirt and
+    /// stone are both `Last - Tiles (Common), Walls`, so the stone score routes
+    /// the source even though no stone stack exists to merge into.
+    #[test]
+    fn w4_g21_smart_stack_routes_a_foreign_type_to_a_free_slot() {
+        let mut grid = [EMPTY_SLOT; crate::item::INV];
+        grid[10] = slot(3, 99); // stone block — no stone in the chest
+        let mut chest = [slot(2, 10), EMPTY_SLOT]; // dirt block only
+        quick_stack_to_nearby_chests(QuickStackInput {
+            grid: &mut grid,
+            vault: None,
+            fav: &|_| false,
+            chests: vec![(&mut chest[..], false, (0.0, 0.0), 0)],
+            smart_stack: true,
+        });
+        assert_eq!(chest[0].count, 10, "the dirt stack is untouched");
+        assert_eq!(chest[1].kind, 3, "the stone took the free slot");
+        assert_eq!(chest[1].count, 99);
+        assert!(is_air(&grid[10]));
+    }
+
+    /// `Consolidate` (`:541-558`) with a live item: two source wood stacks, the
+    /// partial merge drains only one of them, and the later stack folds into the
+    /// first before `InsertIntoFreeSlot` moves the combined count.
+    #[test]
+    fn w4_g21_consolidate_folds_a_second_source_stack() {
+        let mut grid = [EMPTY_SLOT; crate::item::INV];
+        grid[10] = slot(9, 50); // first wood stack
+        grid[11] = slot(9, 30); // second wood stack, same type
+        // Room for 1 only: the first stack keeps 49, and grid[11]'s 30 folds
+        // into it (79) before the free-slotted move.
+        let mut chest = [slot(9, 9998), EMPTY_SLOT];
+        quick_stack_to_nearby_chests(QuickStackInput {
+            grid: &mut grid,
+            vault: None,
+            fav: &|_| false,
+            chests: vec![(&mut chest[..], false, (0.0, 0.0), 0)],
+            smart_stack: false,
+        });
+        assert_eq!(chest[0].count, 9999, "the partial stack filled to maxStack");
+        assert_eq!(chest[1].kind, 9);
+        assert_eq!(chest[1].count, 79, "both source stacks consolidated into one");
+        assert!(is_air(&grid[10]), "the source drained");
+        assert!(is_air(&grid[11]), "the second source drained");
     }
 }

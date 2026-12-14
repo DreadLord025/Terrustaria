@@ -1,16 +1,21 @@
 //! The aiStyle-121 family — the Queen Slime
-//! (`NPC.AI_121_QueenSlime`, `NPC.cs:45202-45812`, dispatched at
-//! `:41104-41107`). W4-d33, research/25 row 121, CODE-ONLY MODE (no
-//! compiler invoked; the witness tests below are written, not run).
+//! (`NPC.AI_121_QueenSlime`, `NPC.cs:45758-46373` in the 1.4.6.2 dump;
+//! dispatched at `:41569-41571`). W4-d33, research/25 row 121. The
+//! shard anchors quoted below the header are 1.4.5.8 numbering: add ≈+44
+//! at `SetDefaults`, ≈+554 inside the AI body and ≈+875 in `FindFrame`
+//! (a04-s063-3/-4).
 //!
 //! ## Census
 //!
 //! The family has exactly ONE vanilla member: the QueenSlimeBoss 657
-//! (`NPCID.QueenSlimeBoss`, `ID/NPCID.cs:11991`; `SetDefaults` row
-//! `NPC.cs:17310-17325`). The census of `this.aiStyle = 121;` returns
-//! `NPC.cs:17314` plus one projectile-space hit (`Projectile.cs:6741`,
-//! out of NPC scope). The port's roster has no queen-slime kind — the
-//! module lands UNWIRED (the `npc_ai_style73.rs` precedent).
+//! (`NPCID.QueenSlimeBoss`, `ID/NPCID.cs:11991`; the `SetDefaults` row
+//! `NPC.cs:17354-17369`, `aiStyle = 121` at `:17358`). The census of
+//! `this.aiStyle = 121;` returns that row plus one projectile-space hit
+//! (`Projectile.cs:6741`, out of NPC scope). The port is WIRED:
+//! `NpcKind::QueenSlimeBoss` exists (`npc.rs`) and the AI dispatch runs
+//! `121 => self.axis_style121(..)` into [`style121_step`]; the FindFrame
+//! arm rides `npc_findframe_extra7k` (`FindFrameExtra7kKind::
+//! QueenSlimeBoss`) — a04-s063-3.
 //!
 //! ## The machine
 //!
@@ -88,11 +93,15 @@
 //!
 //! ## FindFrame case 657
 //!
-//! `NPC.cs:66848-66959`: the phase-2/noGravity-or-rising 4..7/20..23
-//! cycles, the falling 8..10 cycle, the grounded state-5/4 row maps
-//! and the 0..3/10..12 idle cycle. `Main.npcFrameCount[657] = 16` (the
-//! sheet is 180-wide, the rows are the 24-frame strip).
-//! [`queen_find_frame`] ports the machine (the style73 convention).
+//! `NPC.cs:67723-67835` (1.4.6.2; `:66848-66959` in the 1.4.5.8 dump):
+//! the phase-2/noGravity-or-rising 4..7/20..23 cycles, the falling 8..10
+//! cycle, the grounded state-5/4 row maps and the 0..3/10..12 idle cycle.
+//! `Main.npcFrameCount[657] = 16` (the sheet is 180-wide — the
+//! `frame.Width = 180` write at `:67726` is draw-side, `render/entities.rs`;
+//! the rows are the 24-frame strip). The live machine is
+//! `npc_findframe_extra7k` (`FindFrameExtra7kKind::QueenSlimeBoss`), which
+//! the FindFrame dispatch calls (a04-s063-4: the local `queen_find_frame`
+//! duplicate was removed with this pass).
 #![allow(dead_code)] // wiring deferred — the kind + dispatch arm land with the roster wave
 
 use crate::bow_launch::safe_normalize;
@@ -158,11 +167,6 @@ pub struct Style121Env<'a> {
     pub net_mode: i32,
     /// `Main.getGoodWorld` — the hop cap / smash ramp / gel count.
     pub get_good_world: bool,
-    /// The current `noTileCollide` / `noGravity` (the `Npc` slot has no
-    /// fields — the env carries them in, the outcome carries the last
-    /// writes out).
-    pub no_tile_collide: bool,
-    pub no_gravity: bool,
     /// `Main.EverLastingTicker` for the selection's `targetSetFrame`.
     pub ticker: u64,
 }
@@ -288,7 +292,9 @@ fn queen_fly_movement(npc: &mut Npc, env: &mut Style121Env<'_>, out: &mut Style1
     let p = target_of(npc, env.players);
     let pc = Vec2::new(p.x + (p.width / 2) as f32, p.y + (p.height / 2) as f32);
     let mut desired = center; // desiredVelocity (the C# inits to Center)
-    if npc.despawn_timer > 10 {
+    // `timeLeft > 10` (`:45691`); a `-1` `despawn_timer` is the unstamped idle
+    // sentinel (`Npc::new`), i.e. alive — the King-Slime guard (npc.rs:24629).
+    if npc.despawn_timer < 0 || npc.despawn_timer > 10 {
         let sighted = crate::projectile::can_hit(
             env.world,
             npc.x,
@@ -363,6 +369,11 @@ pub fn style121_step(npc: &mut Npc, env: &mut Style121Env<'_>) -> Style121Outcom
     let mut scale = 1.0f32; // num3
     let mut hide = false; // flag
     let phase2 = npc.hp <= npc.max_hp / 2; // flag2
+    // `timeLeft` rides `despawn_timer`; the `-1` sentinel (`Npc::new`, never
+    // stamped) is the idle window, so a negative timer is NOT despawning (the
+    // King-Slime guard, npc.rs:24629 `despawn_timer < 0 || > 10`).
+    let time_left = npc.despawn_timer;
+    let despawning = time_left >= 0 && time_left <= 10;
     let (w, h) = npc.size();
     let center = Vec2::new(npc.x + w / 2.0, npc.y + h / 2.0);
     // `:45210-45216` — the spawn latch.
@@ -397,7 +408,7 @@ pub fn style121_step(npc: &mut Npc, env: &mut Style121Env<'_>) -> Style121Outcom
     {
         let p = target_of(npc, env.players);
         if !p.dead
-            && npc.despawn_timer > 10
+            && !despawning
             && !phase2
             && npc.ai[3] >= 300.0
             && npc.ai[0] == 0.0
@@ -420,11 +431,17 @@ pub fn style121_step(npc: &mut Npc, env: &mut Style121Env<'_>) -> Style121Outcom
                 }
                 // The King-Slime teleport cache (the shared candidate
                 // core). The C# returns false on the anti-cheese /
-                // no-cache fall back to the player's Bottom; the port's
-                // helper folds both into the Bottom return — the
-                // ai[3]=0 reset on the false branch is the wiring's
-                // (the helper cannot signal it; documented).
-                let p = target_of(npc, env.players);
+                // no-cache fall back to `Main.player[Player.FindClosest(
+                // position, width, height)].Bottom` (`NPC.cs:43579-43582`,
+                // `:43603-43606`) — the NEAREST live player, not `npc.target`
+                // (a04-s063-5). The ai[3]=0 reset on the false branch is the
+                // wiring's (the helper cannot signal it; documented).
+                let nearest =
+                    find_closest_player(env.players, npc.x, npc.y, w as i32, h as i32);
+                let p = match env.players.get(nearest) {
+                    Some(p) => p,
+                    None => target_of(npc, env.players),
+                };
                 let pc = Vec2::new(p.x + (p.width / 2) as f32, p.y + (p.height / 2) as f32);
                 let p_bottom = (pc.x, p.y + p.height as f32);
                 let spot = crate::npc::king_slime_find_teleport_spot_at(
@@ -468,7 +485,7 @@ pub fn style121_step(npc: &mut Npc, env: &mut Style121Env<'_>) -> Style121Outcom
         }
     }
     // `:45278-45292` — the despawn-state latch.
-    if npc.despawn_timer <= 10 && ((phase2 && npc.ai[0] != 0.0) || (!phase2 && npc.ai[0] != 3.0)) {
+    if despawning && ((phase2 && npc.ai[0] != 0.0) || (!phase2 && npc.ai[0] != 3.0)) {
         npc.ai[0] = if phase2 { 0.0 } else { 3.0 };
         npc.ai[1] = 0.0;
         npc.ai[2] = 0.0;
@@ -506,7 +523,7 @@ pub fn style121_step(npc: &mut Npc, env: &mut Style121Env<'_>) -> Style121Outcom
                     }
                 }
             }
-            if npc.despawn_timer <= 10 || (!phase2 && npc.vy != 0.0) {
+            if despawning || (!phase2 && npc.vy != 0.0) {
                 // break
             } else {
                 npc.ai[1] += 1.0;
@@ -662,7 +679,7 @@ pub fn style121_step(npc: &mut Npc, env: &mut Style121Env<'_>) -> Style121Outcom
                         npc.vx += 3.5 * npc.facing as f32;
                         npc.ai[1] = 0.0;
                         npc.ai[2] = 0.0;
-                        if npc.despawn_timer > 10 {
+                        if !despawning {
                             npc.ai[0] = 0.0;
                         } else {
                             npc.ai[1] = -60.0;
@@ -1006,102 +1023,6 @@ pub fn style121_step(npc: &mut Npc, env: &mut Style121Env<'_>) -> Style121Outcom
     out
 }
 
-/// `NPC.FindFrame` case 657 (`NPC.cs:66848-66959`) — the frame machine
-/// (the style73 convention). `frame_row` is `frame.Y / num`; `phase2`
-/// is `life <= lifeMax/2`; the noGravity flag rides the env. Returns
-/// `(row, counter)`.
-pub fn queen_find_frame(
-    frame_row: u32,
-    frame_counter: f32,
-    phase2: bool,
-    no_gravity: bool,
-    vy: f32,
-    ai0: f32,
-    ai1: f32,
-) -> (u32, f32) {
-    let mut row = frame_row as i32;
-    let mut counter = frame_counter;
-    if (phase2 && no_gravity) || vy < 0.0 {
-        // `:66853-66882` — the rising/phase-2 cycles.
-        if !(20..=23).contains(&row) {
-            if !(4..=7).contains(&row) {
-                row = 4;
-                counter = -1.0;
-            }
-            counter += 1.0;
-            if counter >= 4.0 {
-                counter = 0.0;
-                row += 1;
-                if row >= 7 {
-                    row = if !phase2 { 7 } else { 22 };
-                }
-            }
-        } else {
-            counter += 1.0;
-            if counter >= 5.0 {
-                counter = 0.0;
-                row += 1;
-                if row >= 24 {
-                    row = 20;
-                }
-            }
-        }
-    } else if vy > 0.0 {
-        // `:66883-66900` — the falling cycle.
-        if !(8..=10).contains(&row) {
-            row = 8;
-            counter = -1.0;
-        }
-        counter += 1.0;
-        if counter >= 8.0 {
-            counter = 0.0;
-            row += 1;
-            if row >= 10 {
-                row = 10;
-            }
-        }
-    } else {
-        // `:66901-66958` — the grounded arm.
-        if vy != 0.0 {
-            return (row as u32, counter);
-        }
-        if ai0 == 5.0 {
-            counter = 0.0;
-            row = match (ai1 as i32 / 3) % 3 {
-                1 => 14,
-                2 => 15,
-                _ => 13,
-            };
-        } else if ai0 == 4.0 {
-            counter = 0.0;
-            row = match ai1 as i32 / 15 {
-                1 => 11,
-                2 | 3 => 10,
-                _ => 12,
-            };
-        } else {
-            let in_idle = (10..=12).contains(&row); // flag12
-            let mut rate = 10; // num285
-            if in_idle {
-                rate = 6;
-            }
-            if !in_idle && row >= 4 {
-                row = 0;
-                counter = -1.0;
-            }
-            counter += 1.0;
-            if counter >= rate as f32 {
-                counter = 0.0;
-                row += 1;
-                if (!in_idle || row == 13) && row >= 4 {
-                    row = 0;
-                }
-            }
-        }
-    }
-    (row as u32, counter)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1196,8 +1117,6 @@ mod tests {
             players: &players,
             net_mode: 0,
             get_good_world: false,
-            no_tile_collide: false,
-            no_gravity: false,
             ticker: 7,
         };
         let _ = style121_step(&mut n, &mut env);
@@ -1206,6 +1125,37 @@ mod tests {
         assert_eq!(n.ai[1], -99.0);
         assert_eq!(n.local_ai[0], 18000.0);
         assert!(n.net_update);
+    }
+
+    /// `:45791`/`:45834`/`:45888` — the `-1` `despawn_timer` sentinel (an
+    /// unstamped `Npc::new`) is ALIVE: it must not force-latch the state
+    /// machine to the phase-1 state 3, and the idle tail must still tick.
+    #[test]
+    fn w4_d33_s121_the_unstamped_timer_is_alive() {
+        let w = air();
+        let mut pool = DustPool::new();
+        let mut gore = GorePool::new();
+        let c = menu_ctx();
+        let players = [cand(300.0, 100.0)];
+        let mut rng = UnifiedRandom::new(121);
+        let mut n = queen(100.0, 100.0);
+        n.despawn_timer = -1; // `Npc::new`'s idle sentinel
+        n.ai[0] = 0.0;
+        n.vy = 0.0;
+        let mut env = Style121Env {
+            world: &w,
+            dust: &mut pool,
+            dust_ctx: &c,
+            gore: &mut gore,
+            rng: &mut rng,
+            players: &players,
+            net_mode: 0,
+            get_good_world: false,
+            ticker: 7,
+        };
+        let _ = style121_step(&mut n, &mut env);
+        assert_eq!(n.ai[0], 0.0, "the sentinel must not latch state 3");
+        assert_eq!(n.ai[1], 1.0, "the idle tail ticks past the break");
     }
 
     /// `:45336-45382` — the phase-1 attack pick: Next(3) → 3/4/5.
@@ -1231,8 +1181,6 @@ mod tests {
             players: &players,
             net_mode: 0,
             get_good_world: false,
-            no_tile_collide: false,
-            no_gravity: false,
             ticker: 7,
         };
         let _ = style121_step(&mut n, &mut env);
@@ -1272,8 +1220,6 @@ mod tests {
             players: &players,
             net_mode: 0,
             get_good_world: false,
-            no_tile_collide: false,
-            no_gravity: false,
             ticker: 7,
         };
         let out = style121_step(&mut n, &mut env);
@@ -1312,8 +1258,6 @@ mod tests {
             players: &players,
             net_mode: 0,
             get_good_world: false,
-            no_tile_collide: false,
-            no_gravity: false,
             ticker: 7,
         };
         let out = style121_step(&mut n, &mut env);
@@ -1326,18 +1270,28 @@ mod tests {
     }
 
     /// `:45121-45124` — the dust colour: TWO NextFloat (inner then
-    /// outer).
+    /// outer). The colour itself pins the order: an outer-first swap
+    /// produces a different result.
     #[test]
     fn w4_d33_s121_the_dust_color_draws() {
         let mut rng = UnifiedRandom::new(121);
         let mut oracle = UnifiedRandom::new(121);
-        let _ = queen_dust_color(&mut rng);
-        oracle.next_float(); // inner
-        oracle.next_float(); // outer
+        let got = queen_dust_color(&mut rng);
+        // Replay the same two draws through the same maths (inner, then outer).
+        let inner = lerp_color(
+            Color::new(200, 200, 200, 255),
+            Color::new(255, 80, 255, 255),
+            oracle.next_float(),
+        );
+        let want = lerp_color(Color::new(0, 160, 255, 255), inner, oracle.next_float());
+        assert_eq!(got, want, "the inner Lerp draws before the outer");
         assert_eq!(rng.peek(), oracle.peek(), "the two-float colour");
     }
 
-    /// `:45765-45772` — the phase-transition latch at half life.
+    /// `NPC.cs:46326-46333` (1.4.6.2; `:45765-45772` in the 1.4.5.8 dump) —
+    /// the phase-transition latch: `localAI[0] = life`, `ai[0..2] = 0`,
+    /// `netUpdate`. The `>= lifeMax/2` lower bound is the operator under test
+    /// (a04-s064-4).
     #[test]
     fn w4_d33_s121_the_phase_transition() {
         let w = air();
@@ -1350,6 +1304,8 @@ mod tests {
         n.hp = 8999; // just below half
         n.local_ai[0] = 18000.0; // >= half
         n.ai[0] = 3.0;
+        n.ai[1] = 7.0; // seeded: the latch must clear both
+        n.ai[2] = 9.0;
         let mut env = Style121Env {
             world: &w,
             dust: &mut pool,
@@ -1359,36 +1315,48 @@ mod tests {
             players: &players,
             net_mode: 0,
             get_good_world: false,
-            no_tile_collide: false,
-            no_gravity: false,
             ticker: 7,
         };
         let _ = style121_step(&mut n, &mut env);
         assert_eq!(n.ai[0], 0.0, "the phase-2 reset");
+        assert_eq!(n.ai[1], 0.0, "ai[1] cleared (`:46330`)");
+        assert_eq!(n.ai[2], 0.0, "ai[2] cleared (`:46331`)");
         assert_eq!(n.local_ai[0], 8999.0);
         assert!(n.net_update);
+        // The `>=` boundary (`:46326`): `localAI[0] == lifeMax/2` latches;
+        // one below half must not (`>` would be the wrong operator).
+        for (local_ai0, hp, latched) in [(9000.0f32, 8999, true), (8999.0f32, 8000, false)] {
+            let mut pool = DustPool::new();
+            let mut gore = GorePool::new();
+            let mut rng = UnifiedRandom::new(121);
+            let mut n = queen(100.0, 100.0);
+            n.hp = hp;
+            n.local_ai[0] = local_ai0;
+            n.ai[0] = 3.0;
+            let mut env = Style121Env {
+                world: &w,
+                dust: &mut pool,
+                dust_ctx: &c,
+                gore: &mut gore,
+                rng: &mut rng,
+                players: &players,
+                net_mode: 0,
+                get_good_world: false,
+                ticker: 7,
+            };
+            let _ = style121_step(&mut n, &mut env);
+            assert_eq!(
+                n.ai[0] == 0.0,
+                latched,
+                "localAI[0] {local_ai0} vs half 9000"
+            );
+        }
     }
 
-    /// `NPC.cs:66848-66959` — the frame machine: the rising cycle, the
-    /// falling cycle, the grounded state maps.
-    #[test]
-    fn w4_d33_s121_the_find_frame() {
-        // Rising (vy<0), row out of band → 4, counter -1 then ++ → 0.
-        let (row, counter) = queen_find_frame(0, 0.0, false, false, -1.0, 0.0, 0.0);
-        assert_eq!(row, 4);
-        assert_eq!(counter, 0.0);
-        // Falling (vy>0), row out of band → 8.
-        let (row, _) = queen_find_frame(0, 0.0, false, false, 1.0, 0.0, 0.0);
-        assert_eq!(row, 8);
-        // Grounded state 5: the ai[1]/3%3 map.
-        assert_eq!(queen_find_frame(0, 0.0, false, false, 0.0, 5.0, 3.0).0, 14);
-        assert_eq!(queen_find_frame(0, 0.0, false, false, 0.0, 5.0, 6.0).0, 15);
-        assert_eq!(queen_find_frame(0, 0.0, false, false, 0.0, 5.0, 0.0).0, 13);
-        // Grounded state 4: the ai[1]/15 map.
-        assert_eq!(queen_find_frame(0, 0.0, false, false, 0.0, 4.0, 15.0).0, 11);
-        assert_eq!(queen_find_frame(0, 0.0, false, false, 0.0, 4.0, 30.0).0, 10);
-        assert_eq!(queen_find_frame(0, 0.0, false, false, 0.0, 4.0, 0.0).0, 12);
-    }
+    // `NPC.cs:67723-67835` — the frame machine now rides the live
+    // `npc_findframe_extra7k` port (`FindFrameExtra7kKind::QueenSlimeBoss`),
+    // whose witnesses pin every phase/cycle (`f26s7k_the_boss_*`); the
+    // local duplicate this module carried was removed (a04-s063-4/-s064-3).
 
     /// The full-pool stream parity: 40 ticks on the REAL dust ctx must
     /// match a cloned twin bit-for-bit (the style101 twin precedent).
@@ -1415,8 +1383,6 @@ mod tests {
                 players: &players,
                 net_mode: 0,
                 get_good_world: false,
-                no_tile_collide: false,
-                no_gravity: false,
                 ticker: 7,
             };
             let _ = style121_step(&mut a, &mut env_a);
@@ -1429,8 +1395,6 @@ mod tests {
                 players: &players,
                 net_mode: 0,
                 get_good_world: false,
-                no_tile_collide: false,
-                no_gravity: false,
                 ticker: 7,
             };
             let _ = style121_step(&mut b, &mut env_b);

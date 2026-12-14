@@ -19,9 +19,10 @@ pub struct WalkerParams {
     /// The walk speed toward the player (`npc.velocity.X`'s target).
     pub speed: f32,
     /// The jump velocity at a blocked path (`AI_003`'s `velocity.Y = -6f`
-    /// for the humanoids, `NPC.cs:60125`; the skeleton family jumps the
-    /// 3-tile walls). S1-D-3z: the old `-6.2` cite was wrong — no such
-    /// constant exists in the C# arm.
+    /// for the humanoids, `NPC.cs:60785-60834`'s probe ladder, the one-tile
+    /// wall arm at `:60820`; the skeleton family jumps the 3-tile walls).
+    /// S1-D-3z / a04-s001-4: the old `-6.2` literal has no C# source (the
+    /// only -6.28x in `NPC.cs` is `-6.2831` at `:40120`).
     pub jump: f32,
     /// The aggro radius in pixels (`AI_003`'s 80-tile × 40-tile window for
     /// the zombie; the skeletons see further).
@@ -30,19 +31,19 @@ pub struct WalkerParams {
 }
 
 impl WalkerParams {
-    /// The zombie's numbers (`AI_003_Fighters`' defaults, `NPC.cs:10586+`).
-    /// S1-D-3z: the jump is the C#'s `-6f` (`NPC.cs:60125`), not -6.2. The
-    /// 0.6 speed / 80×40 box are the legacy archetype stand-ins the
-    /// test-only `walker_step` reads; the live zombie path rides the
-    /// `num107` ladder + the despawn-discouragement gate instead.
+    /// The zombie's numbers (`AI_003_Fighters`, `NPC.cs:56496`).
+    /// S1-D-3z / a04-s001-4: the jump is the C#'s `-6f` (`NPC.cs:60820`),
+    /// not -6.2. The 0.6 speed is the legacy direct-write tunable; the 80×40
+    /// box is read only by `walker_step_ladder`'s chase-gate stand-in (the
+    /// faithful `AI_003` path is `walker_step_fighter`'s `TargetClosest`).
     pub const ZOMBIE: Self = Self {
         speed: 0.6,
         jump: -6.0,
         aggro_x: 80.0 * TILE_PX,
         aggro_y: 40.0 * TILE_PX,
     };
-    /// The town-NPC wander: the slower pace, no aggro (the direction flips
-    /// on the aiTimer).
+    /// The town-NPC wander archetype: the slower pace with a zero aggro
+    /// radius (no live caller; `walker_step` no longer reads the box).
     pub const WANDER: Self = Self {
         speed: 0.5,
         jump: -6.0,
@@ -78,8 +79,8 @@ impl FlyerParams {
     };
 }
 
-/// `AI_003_Fighters`' walk-and-jump step (`NPC.cs:10586+`, the zombie
-/// machine): walk toward the player inside the aggro window, jump the
+/// `AI_003_Fighters`' walk-and-jump step (`NPC.cs:56496`, the zombie
+/// machine): walk toward the player (the C# has no distance gate), jump the
 /// one-tile obstacles, integrate the gravity, land on the floor. The caller
 /// derives the direction (the chase or the wander) before this runs.
 ///
@@ -97,29 +98,116 @@ pub fn walker_step(
     let (w, h) = (npc_size_w(npc), npc_size_h(npc));
     let (cx, cy) = (npc.x + w * 0.5, npc.y + h * 0.5);
     let dx = target_x - cx;
-    let dy = target_y - cy;
-    let aggro = dx.abs() < params.aggro_x && dy.abs() < params.aggro_y;
-    if aggro {
-        npc.facing = if dx >= 0.0 { 1 } else { -1 };
-        // W4-g4 lane 15 — the Confused debuff (31) reverses the walk
-        // direction (`NPC.cs:77772-77775`, the SetTargetTrackingValues
-        // tail the fighter core's TargetClosest runs; the generic
-        // archetype's ad-hoc facing carries the same flip — the P3
-        // buff-31 latch convention: `buffs.find_buff_index(31)`).
-        if npc.buffs.find_buff_index(31).is_some() {
-            npc.facing *= -1;
-        }
-        // `NPC.spriteDirection` is the renderer's flip source
-        // (`Main.cs:23124-23128`) and `AI_000_Fighters`' head keeps it in
-        // lockstep with the movement direction (`NPC.cs:19867`,
-        // `:24893`/`:25607`) — BUG-07: without this write every walker froze
-        // at `spriteDirection`'s -1 default once the renderer read it.
-        npc.sprite_dir = npc.facing;
-        npc.vx = npc.facing as f32 * params.speed;
-    } else {
-        npc.vx *= 0.9;
+    // a04-s001-1: `AI_003_Fighters` has NO distance gate — the chase is
+    // gated only by `ai[3] < num58` + the despawn-discouragement test
+    // (`NPC.cs:58014`) and `TargetClosest()` never rejects on range
+    // (`:78637-78664`). The invented 80×40-tile aggro window (and its
+    // `vx *= 0.9` freeze) is gone: the caller-supplied target is always
+    // faced and chased.
+    npc.facing = if dx >= 0.0 { 1 } else { -1 };
+    // W4-g4 lane 15 — the Confused debuff (31) reverses the walk
+    // direction (`NPC.cs:78728-78731`, the SetTargetTrackingValues
+    // tail the fighter core's TargetClosest runs; the generic
+    // archetype's ad-hoc facing carries the same flip — the P3
+    // buff-31 latch convention: `buffs.find_buff_index(31)`).
+    if npc.buffs.find_buff_index(31).is_some() {
+        npc.facing *= -1;
     }
+    // `NPC.spriteDirection` is the renderer's flip source
+    // (`Main.cs:23124-23128`) and `AI_000_Fighters`' head keeps it in
+    // lockstep with the movement direction (`NPC.cs:19867`,
+    // `:24893`/`:25607`) — BUG-07: without this write every walker froze
+    // at `spriteDirection`'s -1 default once the renderer read it.
+    npc.sprite_dir = npc.facing;
+    // `NPC.cs:78712-78716` — the tracking directionY (a target centre above
+    // the NPC centre flips the vertical facing up).
+    npc.direction_y = if target_y < cy { -1 } else { 1 };
+    npc.vx = npc.facing as f32 * params.speed;
     walker_integrate(npc, world, params, gravity, max_fall);
+}
+
+/// `WorldGen.SolidTileNoPlatforms` (`WorldGen.cs:70196-70218`): an active,
+/// non-platform, solid-or-solidTop, non-actuated tile, out-of-world/null
+/// counting as SOLID (the vanilla `InWorld`/null quirk). Local twin of the
+/// `npc_ai_fighter_scan.rs` helper (that module keeps its copy private —
+/// the shard boundary; unify when the shard owners touch both).
+fn solid_no_platforms(world: &World, x: i32, y: i32) -> bool {
+    let Some(t) = world.tile(x, y) else {
+        return true;
+    };
+    let active = t.active() && !t.inactive();
+    active
+        && !tr_core::tiledata::SET_PLATFORMS.has(t.kind)
+        && (tr_core::tiledata::TILE_SOLID.has(t.kind)
+            || tr_core::tiledata::TILE_SOLID_TOP.has(t.kind))
+}
+
+/// `WorldGen.SolidTileAllowBottomSlope` (`WorldGen.cs:70167-70189`): an
+/// active solid-or-solidTop tile whose top is not a slope (the gap-leap
+/// floor test). Out-of-world/null → `true` (the same quirk); the
+/// `tr-core` helper is `pub(crate)` to its own crate, hence the twin.
+fn solid_allow_bottom_slope(world: &World, x: i32, y: i32) -> bool {
+    let Some(t) = world.tile(x, y) else {
+        return true;
+    };
+    let active = t.active() && !t.inactive();
+    let slope = t.slope();
+    active
+        && (tr_core::tiledata::TILE_SOLID.has(t.kind)
+            || tr_core::tiledata::TILE_SOLID_TOP.has(t.kind))
+        && !(slope == 1 || slope == 2)
+        && !t.half_brick()
+}
+
+/// `AI_003_Fighters`' probe jump ladder (`NPC.cs:60785-60834`) — the
+/// facing column `num200 = (position.X + width/2 + 15 * direction) / 16`
+/// (`:60645`) and the feet row `num201 = (position.Y + height - 15) / 16`
+/// (`:60646`), the `velocity points with spriteDirection` gate
+/// (`:60790`), then the -8/-7 (height >= 32), -6 (one-tile wall), -5
+/// (sunken floor) and -8 + `velocity.X *= 1.5` (gap leap, `directionY <
+/// 0`) tiers. Returns the takeoff velocity, `None` when nothing blocks
+/// the facing side. The type-425 sprite flip (`:60786-60788`), the
+/// type-624 ceiling turn (`:60807-60817`) and the flag8/flag6/expert
+/// re-hop arms name kinds this shard does not carry (the
+/// `npc_ai_fighter_scan.rs` census) and are skipped.
+fn fighter_hop(npc: &mut Npc, world: &World, w: f32, h: f32) -> Option<f32> {
+    let dir = npc.sprite_dir;
+    // `:60790` — only a walk INTO the blocked side hops.
+    if !((npc.vx < 0.0 && dir == -1) || (npc.vx > 0.0 && dir == 1)) {
+        return None;
+    }
+    let col = ((npc.x + w * 0.5 + 15.0 * dir as f32) / TILE_PX) as i32;
+    let row = ((npc.y + h - 15.0) / TILE_PX) as i32;
+    // `:60792-60803` — the 2/3-tile wall (tall bodies only).
+    if h >= 32.0 && solid_no_platforms(world, col, row - 2) {
+        return Some(if solid_no_platforms(world, col, row - 3) {
+            -8.0
+        } else {
+            -7.0
+        });
+    }
+    // `:60805-60823` — the one-tile wall: -6f (the 624 arm is unported).
+    if solid_no_platforms(world, col, row - 1) {
+        return Some(-6.0);
+    }
+    // `:60824-60828` — the sunken floor: -5f (non-sloped, > 20 px drop).
+    let sloped = world.tile(col, row).is_some_and(|t| matches!(t.slope(), 1 | 2));
+    if npc.y + h - row as f32 * TILE_PX > 20.0
+        && !sloped
+        && solid_no_platforms(world, col, row)
+    {
+        return Some(-5.0);
+    }
+    // `:60829-60834` — the gap leap: -8f and velocity.X ×1.5.
+    if npc.direction_y < 0
+        && npc.kind.cs_id() != 67
+        && !solid_allow_bottom_slope(world, col, row + 1)
+        && !solid_allow_bottom_slope(world, col + dir, row + 1)
+    {
+        npc.vx *= 1.5;
+        return Some(-8.0);
+    }
+    None
 }
 
 /// The gravity + tile-collision integration shared by [`walker_step`] and
@@ -130,8 +218,10 @@ pub fn walker_step(
 /// velocity/position latch (`:92523-92608`) and the tile move. Extracted so
 /// the ladder variant swaps only the velocity write, never the
 /// choreography. The frost mob wiring (`npc_ai_frost_mob.rs`, S1-D-3 W-6)
-/// reuses it at the AI_003 movement-tail position with the -6.2 jump
-/// stand-in.
+/// reuses it at the AI_003 movement-tail position with the -6.0 jump
+/// (`NPC.cs:60820`'s one-tile-wall `velocity.Y = -6f`; a04-s001-4 — the old
+/// -6.2 literal has no C# source; the live `WalkerParams` sites now carry
+/// the -6.0 base arm, a04-s001-4 drain).
 pub(crate) fn walker_integrate(
     npc: &mut Npc,
     world: &World,
@@ -157,7 +247,7 @@ pub(crate) fn walker_integrate(
     // R22 G4 (fix/verifier-w1): the generic `NPC.UpdateNPC` tail's ±0.005
     // X deadband (`NPC.cs:90473-90476`) — the compares are DOUBLE in the
     // C# (`(double)velocity.X < 0.005 && > -0.005`), zeroing the tiny
-    // out-of-aggro `vx *= 0.9` decay tail instead of drifting forever.
+    // residual X velocity instead of drifting forever.
     if (npc.vx as f64) < 0.005 && (npc.vx as f64) > -0.005 {
         npc.vx = 0.0;
     }
@@ -166,8 +256,29 @@ pub(crate) fn walker_integrate(
     if !crate::player::collides_rect(world, nx, npc.y, w, h) {
         npc.x = nx;
     } else if npc.on_ground {
-        npc.vy = params.jump;
-        npc.on_ground = false;
+        // a04-s001-5: the C# never hops on "any horizontal block" — the
+        // hop lives in `AI_003_Fighters`' `flag5` tail, gated on walking
+        // INTO the blocked side, and the jump height comes from the
+        // FACING column's `WorldGen.SolidTileNoPlatforms` probe rows
+        // (`NPC.cs:60790-60834`). aiStyle 25 (the Present Mimic's chest
+        // machine, `NPC.cs:25538-25630`) never auto-jumps on a horizontal
+        // wall — the generic `UpdateNPC` tail only zeroes the blocked X
+        // velocity (`Collision_MoveWhileDry`, `NPC.cs:93874-93891`).
+        let hop = if npc.kind.ai_style() == 3 {
+            fighter_hop(npc, world, w, h)
+        } else if npc.kind.ai_style() == 25 {
+            None
+        } else {
+            Some(params.jump)
+        };
+        if let Some(jump) = hop {
+            npc.vy = jump;
+            npc.on_ground = false;
+        } else {
+            // The C# leaves the velocity to `Collision_MoveWhileDry`,
+            // whose collideX latch zeroes it (`NPC.cs:93874-93891`).
+            npc.vx = 0.0;
+        }
     } else {
         npc.vx = 0.0;
     }
@@ -188,11 +299,48 @@ pub(crate) fn walker_integrate(
     }
 }
 
+/// `AI_003`'s discouraged/wander arm (`NPC.cs:58053-58079`) — the `else`
+/// of the chase gate in both [`walker_step_ladder`] and
+/// [`walker_step_fighter`]. By day above the surface it arms
+/// `EncourageDespawn(10)` (`:58055-58058`), then runs the stationary
+/// `ai[0]` two-tick facing flip (`:58059-58075`) and the
+/// `direction == 0 → 1` fixup (`:58076-58079`).
+fn fighter_discouraged_wander(npc: &mut Npc, world: &World) {
+    let id = npc.kind.cs_id();
+    // `:58055` — `Main.IsItDay() && position.Y / 16f < worldSurface &&
+    // type != 624 && type != 631`.
+    if world.day_time
+        && (npc.y as f64) / 16.0 < world.world_surface
+        && id != 624
+        && id != 631
+    {
+        npc.encourage_despawn(10);
+    }
+    // `:58059-58075` — only a fully stationary walker counts: velocity.X == 0,
+    // then velocity.Y == 0 increments `ai[0]`; two ticks flip the direction.
+    if npc.vx == 0.0 {
+        if npc.vy == 0.0 {
+            npc.ai[0] += 1.0;
+            if npc.ai[0] >= 2.0 {
+                npc.facing *= -1;
+                npc.sprite_dir = npc.facing;
+                npc.ai[0] = 0.0;
+            }
+        }
+    } else {
+        npc.ai[0] = 0.0;
+    }
+    // `:58076-58079` — a zero direction defaults to right.
+    if npc.facing == 0 {
+        npc.facing = 1;
+    }
+}
+
 /// S1-D-3 (speed table) — [`walker_step`] with the `AI_003_Fighters`
 /// per-type velocity ladder (`npc_ai3_speeds.rs`, `NPC.cs:57403-58401`)
 /// replacing the direct `vx = facing * speed` write for the aiStyle-3
-/// kinds. The facing/sprite writes, the aggro window, the gravity and the
-/// integration stay byte-identical to [`walker_step`]; a kind the ladder
+/// kinds. The facing/sprite writes, the legacy aggro gate, the gravity and
+/// the integration mirror [`walker_step`]; a kind the ladder
 /// declines (sibling-owned frost ids, the shooter-block exclusions) or a
 /// non-aiStyle-3 kind falls back to the direct write, so every existing
 /// caller's behaviour is preserved unless the C# ladder names its type.
@@ -214,26 +362,30 @@ pub fn walker_step_ladder(
     if aggro {
         npc.facing = if dx >= 0.0 { 1 } else { -1 };
         // W4-g4 lane 15 — the Confused (31) walk-direction reversal
-        // (`NPC.cs:77772-77775`), as `walker_step`'s aggro arm.
+        // (`NPC.cs:78728-78731`, the 1.4.6.2 `SetTargetTrackingValues`
+        // tail), as `walker_step`'s generic facing.
         if npc.buffs.find_buff_index(31).is_some() {
             npc.facing *= -1;
         }
         // BUG-07's lockstep write, as `walker_step` (`NPC.cs:19867`).
         npc.sprite_dir = npc.facing;
-        if !run_ai3_ladder(npc, world, target_x, target_y, gravity, target_dead) {
+        if run_ai3_ladder(npc, world, target_x, target_y, gravity, target_dead).is_none() {
             npc.vx = npc.facing as f32 * params.speed;
         }
     } else {
-        npc.vx *= 0.9;
+        fighter_discouraged_wander(npc, world);
     }
     walker_integrate(npc, world, params, gravity, max_fall);
 }
 
 /// Build the [`crate::npc_ai3_speeds::LadderCtx`] from the NPC + world +
-/// target, run the ladder and write its results back. Returns false when
-/// the kind is not aiStyle 3 or the ladder declines the type (the caller
-/// keeps its current walk). The zombie's own machine (`npc.rs`'s
-/// `update_zombie`) calls this at the C#'s ladder position too.
+/// target, run the ladder and write its results back. `None` when the kind is
+/// not aiStyle 3 or the ladder declines the type (the caller keeps its
+/// current walk). `Some(fx.hop_flag)` carries the scarecrow 305-309 arm's
+/// `flag` write (`NPC.cs:58525`) out to the fighter obstacle scan's
+/// `(velocity.Y == 0f) | flag` gate (`NPC.cs:60525`, a04-s004-4). The
+/// zombie's own machine (`npc.rs`'s `update_zombie`) calls this at the C#'s
+/// ladder position too.
 pub fn run_ai3_ladder(
     npc: &mut Npc,
     world: &World,
@@ -241,9 +393,9 @@ pub fn run_ai3_ladder(
     target_y: f32,
     _gravity: f32,
     target_dead: bool,
-) -> bool {
+) -> Option<bool> {
     if npc.kind.ai_style() != 3 {
-        return false;
+        return None;
     }
     let (w, h) = (npc_size_w(npc), npc_size_h(npc));
     let (cx, cy) = (npc.x + w * 0.5, npc.y + h * 0.5);
@@ -271,21 +423,26 @@ pub fn run_ai3_ladder(
         target_dead,
         day_time: world.day_time,
         below_surface: (npc.y as f64) > world.world_surface * 16.0,
-        // `Collision.CanHit(Center, 1, 1, …)` (`:58299`) — the port's
-        // line-ray seam (`projectile::can_hit_line`, the `CanHitLine`
-        // port) at the same 1×1 centres.
-        can_hit_target: crate::projectile::can_hit_line(
+        // `Collision.CanHit(Center, 1, 1, Main.player[target].Center, 1, 1)`
+        // (`NPC.cs:58978`, the 430 family's proximity stop) — the port's
+        // `CanHit` walk (`projectile::can_hit`, `Collision.cs:381-479`) at the
+        // same 1×1 centres; `CanHit` is a Manhattan line test, NOT `CanHitLine`.
+        can_hit_target: crate::projectile::can_hit(
             world, cx, cy, 1.0, 1.0, target_x, target_y, 1.0, 1.0,
         ),
         def_damage: npc.kind.contact_damage(),
-        // `Main.expertMode` (`Main.cs:2700`) and `Main.remixWorld`
-        // (`World.seeds`' `SeedFlags::REMIX` bit) — the two world flags the
-        // 181/489 ladder rows read (`NPC.cs:57608-57612`, `:58372`).
-        expert: matches!(world.game_mode, 1 | 2),
+        // `Main.expertMode` (`Main.cs:2899`: `Difficulty >= GameDifficultyLevel.Expert`)
+        // — `Main.Difficulty` (`:2905-2924`) maps GameMode 1→Expert, 2→Master
+        // and then does `if (getGoodWorld) num++`, so For The Worthy bumps a
+        // Classic world into Expert (the `:59052` 489 row's half) — plus
+        // `Main.remixWorld` (`World.seeds`' `SeedFlags::REMIX` bit), the other
+        // world flag the 181/489 ladder rows read (`NPC.cs:57608-57612`, `:58372`).
+        expert: matches!(world.game_mode, 1 | 2)
+            || world.seeds.contains(tr_core::seeds::SeedFlags::FOR_THE_WORTHY),
         remix: world.seeds.contains(tr_core::seeds::SeedFlags::REMIX),
     };
     let Some(((vx, vy), fx)) = crate::npc_ai3_speeds::apply_ladder(&mut ctx) else {
-        return false;
+        return None;
     };
     npc.vx = vx;
     npc.vy = vy;
@@ -302,14 +459,15 @@ pub fn run_ai3_ladder(
         // `NPC.cs:58266`/`:58308`).
         npc.damage_override = Some(v);
     }
-    // `fx.hop_flag` (the `:57847` flag) feeds the C#'s obstacle-jump scan
-    // (`:59831`) — the port's collision jump is that scan's stand-in;
-    // ANALYSIS deferral.
-    true
+    // `fx.hop_flag` (the `:57847`/`:58525` flag) feeds the C#'s obstacle-jump
+    // scan gate (`(velocity.Y == 0f) | flag`, `NPC.cs:60525`) — carried out
+    // as `Some(fx.hop_flag)` so the caller can thread it into
+    // `fighter_obstacle_scan_with_flag6` (a04-s004-4).
+    Some(fx.hop_flag)
 }
 
 /// `NPC.DespawnEncouragement_AIStyle3_Fighters_NotDiscouraged`
-/// (`NPC.cs:60300-60330`) — the aiStyle-3 chase gate. The long `&&` chain
+/// (`NPC.cs:60995-61024`) — the aiStyle-3 chase gate. The long `&&` chain
 /// is the DAY-ABOVE-SURFACE discouragement test: when it holds, the
 /// `switch` decides (the pillar/carrier cases and 528-532 stay encouraged,
 /// everything else falls to `NPCID.Sets.CritterThatCanTurnOnPlayers`,
@@ -319,8 +477,9 @@ pub fn run_ai3_ladder(
 ///
 /// Stock stand-ins (documented, ANALYSIS "The shared target selection"):
 /// `Main.dontStarveWorld` has no port field — it reads false, so its chain
-/// term passes; the `Main.remixWorld` half of `IsItDay`
-/// (`Main.cs:62825-62832`) is unported (`world.day_time` stands in).
+/// term passes. `Main.IsItDay()` is `!Main.remixWorld && Main.dayTime`
+/// (`Main.cs:64539-64546`), so the Remix half is the explicit
+/// `!world.seeds.contains(SeedFlags::REMIX)` conjunct below.
 /// `Main.player[target].ZoneGraveyard` rides the sim's pre-stamp
 /// (`Npc::target_zone_graveyard` ← `scene_metrics.zone_graveyard`, W4-g4
 /// lane 15, the W4-d22 reconcile fold — the d120 biome pass); false
@@ -330,7 +489,9 @@ pub fn fighters_not_discouraged(npc: &Npc, world: &World) -> bool {
     // `Main.player[npcInstance.target].ZoneGraveyard` — the pre-stamp.
     let zone_graveyard = npc.target_zone_graveyard;
     let chain = !world.eclipse
-        && world.day_time // `Main.IsItDay()` (`Main.cs:62825-62832`)
+        && world.day_time // `Main.IsItDay()` (`Main.cs:64539-64546`)
+        // `Main.IsItDay()` returns false under `remixWorld` — the Remix half.
+        && !world.seeds.contains(tr_core::seeds::SeedFlags::REMIX)
         && !npc.spawned_from_statue
         && !((npc.y as f64) > world.world_surface * 16.0)
         && !zone_graveyard
@@ -400,26 +561,27 @@ pub fn fighters_not_discouraged(npc: &Npc, world: &World) -> bool {
 
 /// S1-D-3p (walker migration) — [`walker_step_ladder`] with the C#'s
 /// `AI_003_Fighters` target core replacing the invented 80×40-tile aggro
-/// box: `TargetClosest()` at the C# position (`NPC.cs:57369`, under the
-/// `ai[3] < num57` gate `:57336`/`:57035-57038` and
-/// [`fighters_not_discouraged`]), the `:57370-57373` directionY bottom
+/// box: `TargetClosest()` at the C# position (`NPC.cs:58047`, under the
+/// `ai[3] < num57` gate `:58014`/`:57711-57714` and
+/// [`fighters_not_discouraged`]), the `:58048-58051` directionY bottom
 /// re-check, then the SAME velocity write (the `npc_ai3_speeds` ladder,
 /// the direct `facing * speed` fallback) and the SAME [`walker_integrate`]
-/// choreography. The discouraged arm keeps the port's `vx *= 0.9` decay
-/// (the `update_zombie` convention; the C# wander-flip arm `:57375-57401`
-/// is the full AI_003 migration's job).
+/// choreography. The discouraged arm ports the C# wander
+/// (`NPC.cs:58053-58079`): the day-above-surface `EncourageDespawn(10)`, the
+/// stationary two-tick facing flip and the `direction == 0 → 1` fixup
+/// ([`fighter_discouraged_wander`]).
 ///
 /// Equivalence (BEHAVIOUR FROZEN, tests-as-code below): inside the chase
 /// gate, for integer-aligned positions the helper's int-centre facing
-/// (`NPC.cs:77751-77755`) equals the old float-centre dx sign bit-for-bit
+/// (`NPC.cs:78707-78716`) equals the old float-centre dx sign bit-for-bit
 /// (every batch kind has an even width, the player box is 20×42), the
 /// ladder/direct velocity write reads the same inputs, and neither path
 /// draws RNG — the A/B twin-seed tests bit-compare facing/sprite_dir/
 /// velocity/position and the stream position. The deliberate differences
 /// are the C# fidelity fixes: the fractional-position truncation boundary
-/// (`:77735`), the dropped distance box (the C# chases gated by the
+/// (`:78689`, `:78707-78716`), the dropped distance box (the C# chases gated by the
 /// despawn-discouragement arm, not a range window) and the dead-target
-/// facing suppression (`:77736-77739`).
+/// facing suppression (`:78690-78693`).
 pub fn walker_step_fighter(
     npc: &mut Npc,
     world: &World,
@@ -437,16 +599,16 @@ pub fn walker_step_fighter(
         walker_step_ladder(npc, world, pcx, pcy, params, gravity, max_fall, player.dead);
         return;
     }
-    // `:55858-55861` — the unconditional bottom-aligned reset at the head of
-    // `AI_003_Fighters`, before the chase gate. The in-gate `:57370-57373`
+    // `:56500` — the unconditional bottom-aligned reset at the head of
+    // `AI_003_Fighters`, before the chase gate. The in-gate `:58048-58051`
     // recheck below subsumes it while chasing but not in the discouraged arm.
     crate::npc_ai_fighter_scan::fighter_head_direction_y(npc, player.y + player.height);
-    // `:57035-57038` — num57 (the 120 teleport arm's 180; no batch kind
+    // `:57711-57714` — num57 (the 120 teleport arm's 180; no batch kind
     // is 120, the fold keeps the gate verbatim).
     let num57 = if npc.kind.cs_id() == 120 { 180.0 } else { 60.0 };
-    // `:57336` — the chase gate.
+    // `:58014` — the chase gate.
     if npc.ai[3] < num57 && fighters_not_discouraged(npc, world) {
-        // `:57369` — the shared selection (`npc_target.rs`, the
+        // `:58047` — the shared selection (`npc_target.rs`, the
         // `update_zombie` wiring convention: one session player, stock
         // aggro/no-aggro/tank inputs, ticker 0 until the EverLastingTicker
         // plumb).
@@ -455,7 +617,7 @@ pub fn walker_step_fighter(
         // BUG-07's lockstep write, as `walker_step` (`NPC.cs:19867`) and
         // the zombie wiring.
         npc.sprite_dir = npc.facing;
-        // `:57370-57373` — `directionY > 0 && player.Center.Y <= Bottom.Y`
+        // `:58048-58051` — `directionY > 0 && player.Center.Y <= Bottom.Y`
         // flips the vertical facing back up.
         let h = npc_size_h(npc);
         if npc.direction_y > 0 && player.center().1 <= npc.y + h {
@@ -465,11 +627,11 @@ pub fn walker_step_fighter(
         // (the ladder at the C#'s post-target position, the direct-write
         // fallback for the declined kinds).
         let (pcx, pcy) = player.center();
-        if !run_ai3_ladder(npc, world, pcx, pcy, gravity, player.dead) {
+        if run_ai3_ladder(npc, world, pcx, pcy, gravity, player.dead).is_none() {
             npc.vx = npc.facing as f32 * params.speed;
         }
     } else {
-        npc.vx *= 0.9;
+        fighter_discouraged_wander(npc, world);
     }
     walker_integrate(npc, world, params, gravity, max_fall);
 }
@@ -515,28 +677,28 @@ pub fn flyer_step(
     }
 }
 
-/// `AI_005`'s per-kind rotation arm (`NPC.cs:50580-50655`) — the four
+/// `AI_005`'s per-kind rotation arm (`NPC.cs:51180-51256`) — the four
 /// shapes the fly core ends with.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum HoverRotation {
-    /// `:50643-50646` — the aim tilt (`atan2(num5, num4) - 1.57`): the
+    /// `:51245-51248` — the aim tilt (`atan2(num5, num4) - 1.57`): the
     /// types 6/94/173/619.
     Aim,
-    /// `:50580-50592` — the sprite-aim arm (type 23): the sprite direction
+    /// `:51180-51192` — the sprite-aim arm (type 23): the sprite direction
     /// follows the aim's x sign and the rotation is `atan2(num5, num4)`
     /// (+π when the aim points left).
     SpriteAim,
-    /// `:50647-50651` — the type-42/176/205/231-235 arm: the sprite
+    /// `:51249-51253` — the type-42/176/205/231-235 arm: the sprite
     /// direction follows the velocity's x sign and the rotation is
     /// `velocity.X * 0.1`.
     VelocityX,
-    /// `:50652-50655` — the else arm: the velocity tilt
+    /// `:51254-51257` — the else arm: the velocity tilt
     /// (`atan2(velocity.Y, velocity.X) - 1.57`).
     Velocity,
 }
 
 /// The hover tunables — `AI_005_EaterOfSouls`'s per-kind `num`/`num2`
-/// pairs (`NPC.cs:50302-50383`: the max speed / the acceleration) plus the
+/// pairs (`NPC.cs:50899-50980`: the max speed / the acceleration) plus the
 /// per-kind gates of the shared fly core. The table is pinned by
 /// `the_hover_presets_match_the_csharp_table`, so the anchors cannot drift
 /// again (the pre-audit HORNET carried type 205's pair).
@@ -546,73 +708,76 @@ pub struct HoverParams {
     pub max_speed: f32,
     /// `num2` — the velocity approach per tick.
     pub accel: f32,
-    /// The type-42/231-235 family arm (`NPC.cs:50341-50362`): its `num`/`num2`
+    /// The type-42/231-235 family arm (`NPC.cs:50938-50959`): its `num`/`num2`
     /// take the `2f - scale` factor and its `velocity.Y` the surface-gated
     /// ×0.97 climb/dive damping. `false` for every other hover kind, which
     /// keeps the plain `num`/`num2` and never damps.
     pub surface_damped: bool,
-    /// `flag5` (`NPC.cs:50447`) — the approach's extra add on a sign
+    /// `flag5` (`NPC.cs:51045`) — the approach's extra add on a sign
     /// reversal. It is true for the kinds **outside** {6, 42, 94, 139, 173,
     /// 619} and outside [231, 235]; the Eater of Souls (6) and the Hornet
     /// (42) are in the excluded set and never get the extra add.
     pub double_add: bool,
     /// `noTileCollide` (`SetDefaults`) — the kinds that fly through the
-    /// tiles. W4-d22: this gates the WRAPPER's integration tail (raw
-    /// `position += velocity` vs the flyer collision), NOT the bounce arm
-    /// — the C# bounce list (`:50656`) includes the noTileCollide kinds
-    /// (6/23); their arm is inert because the raw integration never
-    /// latches `collideX/Y`. The others bounce with `bounce`.
+    /// tiles (type 23 is the only hover kind whose `SetDefaults` sets it,
+    /// `NPC.cs:9103-9117`; 6/173 are `noGravity`-only, `:8773-8802` /
+    /// `:11208-11233`). W4-d22: this gates the WRAPPER's integration tail
+    /// (raw `position += velocity` vs the flyer collision), NOT the bounce
+    /// arm — the C# bounce list (`:51258`) holds the colliding kinds too,
+    /// and only the noTileCollide ones skip it because the raw integration
+    /// never latches `collideX/Y`; type 6/173 collide and take the 0.4
+    /// bounce. The others bounce with `bounce`.
     pub no_tile_collide: bool,
-    /// The tile bounce's restitution (`NPC.cs:50656-50688`): `num14` = 0.7
+    /// The tile bounce's restitution (`NPC.cs:51258-51308`): `num14` = 0.7
     /// for the family, 0.4 for the types 6/173.
     pub bounce: f32,
-    /// The per-kind rotation arm (`NPC.cs:50580-50655`).
+    /// The per-kind rotation arm (`NPC.cs:51180-51256`).
     pub rotation: HoverRotation,
-    /// `flag4`'s ±0.023 `ai[0]` bob drift (`NPC.cs:50446-50473`) with the
-    /// ALWAYS-true gate (`(num7 > 100f) | flag4`, `:50450` — `flag4` lists
-    /// 619 at `:50446`). `true` only for the BloodSquid; the num8 kinds
+    /// `flag4`'s ±0.023 `ai[0]` bob drift (`NPC.cs:51044-51071`) with the
+    /// ALWAYS-true gate (`(num7 > 100f) | flag4`, `:51048` — `flag4` lists
+    /// 619 at `:51044`). `true` only for the BloodSquid; the num8 kinds
     /// (6/94/173/205) and the other flag4 kinds run their drift through the
     /// `drift: HoverDrift` arm below, and the bees run theirs kind-locally
     /// in `update_bee_hover`.
     pub bob_drift: bool,
-    /// The <150px approach boost (`NPC.cs:50474-50478`): `velocity +=
+    /// The <150px approach boost (`NPC.cs:51072-51076`): `velocity +=
     /// num4/num5 * 0.007` on the normalized aim when the snapped distance
     /// `num7 < 150f` — the C# gate lists {6, 94, 173, 619}. Only the
     /// BloodSquid's preset uses this flag; the num8 kinds 6/94/173 carry
     /// the same blend through `drift: HoverDrift::EaterOfSouls` (205 is
     /// num8 without the near pass).
     pub close_boost: bool,
-    /// The BloodSquid's −0.3 rise (`NPC.cs:50485-50488`): the ELSE-if of
+    /// The BloodSquid's −0.3 rise (`NPC.cs:51083-51086`): the ELSE-if of
     /// the dead-target flee — `type == 619 && Center.Y > targetData.Center.Y
     /// - 200f` drops `velocity.Y` by 0.3 before the approach.
     pub hover_rise: bool,
-    /// W4-d22: the `num8 | flag4` drift arm (`NPC.cs:50448-50478`). The
+    /// W4-d22: the `num8 | flag4` drift arm (`NPC.cs:51046-51077`). The
     /// Eater of Souls (6) takes it when the raw aim distance > 100; the
     /// Hornet (42) and the bees (210/211) take it every tick (`flag4`).
     pub drift: HoverDrift,
-    /// W4-d22: the wet tail (`NPC.cs:50714-50725` for the types
-    /// 6/94/173/619, `:50739-50753` for 42/176/231-235): the sinking
+    /// W4-d22: the wet tail (`NPC.cs:51316-51327` for the types
+    /// 6/94/173/619, `:51341-51355` for 42/176/231-235): the sinking
     /// ×0.95 damp, the lift and the −2/−4 cap. The Hornet row also
-    /// re-picks the target (`:50752`) — the wrapper resolves it after
+    /// re-picks the target (`:51354`) — the wrapper resolves it after
     /// the wet lift.
     pub wet: HoverWet,
-    /// W4-d22: the per-tick dust gate (`NPC.cs:50656-50713`): the
+    /// W4-d22: the per-tick dust gate (`NPC.cs:51258-51315`): the
     /// `Main.rand.Next(N) == 0` roll consumed EVERY tick, the dust type
     /// and the colour/scale the spawn carries. `None` for the kinds the
     /// gate excludes (the Hornet, the bees). The spawn's colour is
     /// `default(Color)` — the C# passes `this.color` (the NPC field is
-    /// never written on these kinds, `NPC.cs:6489`) or the literal
+    /// never written on these kinds, `NPC.cs:6503`) or the literal
     /// default; both are the all-zero XNA colour. The scale is the
     /// NPC's `scale`.
     pub dust: Option<HoverDust>,
-    /// W4-d22: the day/dead flee exemption (`NPC.cs:50906`): the
+    /// W4-d22: the day/dead flee exemption (`NPC.cs:51512`): the
     /// `Main.IsItDay()` term is gated OFF for the listed kinds, the dead
     /// term fires for everyone. The servant (5) is NOT on the list — it
     /// flees at dawn (`velocity.Y -= 0.06`); the Meteor Head (23) IS.
     pub dawn_exempt: bool,
 }
 
-/// W4-d22: the `num8 | flag4` drift arm (`NPC.cs:50448-50478`) — the
+/// W4-d22: the `num8 | flag4` drift arm (`NPC.cs:51046-51077`) — the
 /// `ai[0]` counter's ±0.023 nudges on the velocity, ahead of the approach.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum HoverDrift {
@@ -620,36 +785,36 @@ pub enum HoverDrift {
     /// Parrot).
     None,
     /// `num8` (the Eater of Souls 6, the Crimera 173): the arm runs only
-    /// when the raw aim distance `num7 > 100` (`:50450`), and the near pass
-    /// (`num7 < 150`, `:50474-50478`) blends the velocity toward the aim by
-    /// ×0.007 (both are in the `:50474` list).
+    /// when the raw aim distance `num7 > 100` (`:51048`), and the near pass
+    /// (`num7 < 150`, `:51072-51076`) blends the velocity toward the aim by
+    /// ×0.007 (both are in the `:51072` list).
     EaterOfSouls,
     /// `num8` WITHOUT the near pass (the Moth 205 — in `num8` but not in
-    /// the `:50474` `{6, 94, 173, 619}` list): the arm runs only when
+    /// the `:51072` `{6, 94, 173, 619}` list): the arm runs only when
     /// `num7 > 100`, no close blend.
     Num8,
     /// `flag4` (the Hornet 42, the bees 210/211, the BloodSquid 619's
     /// `bob_drift` block, the Hornet variants 231-235, the Moss Hornet
     /// 176): the arm runs every tick (`(num7 > 100) | flag4` is
-    /// unconditionally true); no near pass (the `:50474` type list holds
+    /// unconditionally true); no near pass (the `:51072` type list holds
     /// only 6/94/173/619).
     Flag4,
 }
 
-/// W4-d22: the wet tail rows (`NPC.cs:50714-50753`).
+/// W4-d22: the wet tail rows (`NPC.cs:51316-51355`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum HoverWet {
     /// No wet arm (the servant, the Meteor Head).
     None,
-    /// `:50714-50725` — the Eater of Souls row: `velocity.Y > 0` damps
+    /// `:51316-51327` — the Eater of Souls row: `velocity.Y > 0` damps
     /// ×0.95, then −0.3 lift, cap −2.
     EaterOfSouls,
-    /// `:50739-50753` — the Hornet row: ×0.95, −0.5 lift, cap −4, and a
+    /// `:51341-51355` — the Hornet row: ×0.95, −0.5 lift, cap −4, and a
     /// `TargetClosest()` re-pick while wet.
     Hornet,
 }
 
-/// W4-d22: the per-tick dust gate row (`NPC.cs:50695-50712`).
+/// W4-d22: the per-tick dust gate row (`NPC.cs:51297-51315`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct HoverDust {
     /// The gate's `Main.rand.Next(N)` bound (20 for the bounce-list kinds,
@@ -659,23 +824,23 @@ pub struct HoverDust {
     /// of Souls / Meteor Head, 5 for the servant.
     pub dust_type: i32,
     /// The spawn's scale: the bounce-list arm passes `this.scale`
-    /// (`:50702`), the else arm the stock 1.0 (`:50710`).
+    /// (`:51304`), the else arm the stock 1.0 (`:51312`).
     pub use_npc_scale: bool,
     /// The `Dust.NewDust` alpha: the bounce-list arm passes the literal 75
-    /// (`:50702`, the 9-arg overload with `this.color`/`this.scale`), the
-    /// else arm keeps the 7-arg overload's default 0 (`:50710`).
+    /// (`:51304`, the 9-arg overload with `this.color`/`this.scale`), the
+    /// else arm keeps the 7-arg overload's default 0 (`:51312`).
     pub alpha: i32,
 }
 
 impl HoverParams {
-    /// The Eater of Souls (type 6; `NPC.cs:50304-50307`: num 4, num2 0.02).
-    /// `flag5` is false for it (`:50447`); its `SetDefaults` case 6
-    /// (`:8733-8762`) sets `noGravity` ONLY — no `noTileCollide` row (the
+    /// The Eater of Souls (type 6; `NPC.cs:50901-50914`: num 4, num2 0.02).
+    /// `flag5` is false for it (`:51045`); its `SetDefaults` case 6
+    /// (`:8773-8802`) sets `noGravity` ONLY — no `noTileCollide` row (the
     /// head default false, `:8522`) — so it COLLIDES with the tiles and takes
-    /// the `:50659-50661` ±0.4 bounce (the same arm the Crimera's comment
+    /// the `:51261-51263` ±0.4 bounce (the same arm the Crimera's comment
     /// names for the colliding 6/173 pair). The rotation is the aim tilt
-    /// (`:50643-50646`). The num8 drift (`:50445`, the >100px gate) and the
-    /// type-6 <150px near blend (`:50474-50478`) are NOT frozen: both run
+    /// (`:51245-51248`). The num8 drift (`:51043`, the >100px gate) and the
+    /// type-6 <150px near blend (`:51072-51076`) are NOT frozen: both run
     /// through the `drift: HoverDrift::EaterOfSouls` arm below. The separate
     /// `close_boost` flag is inert for this preset (the blend is gated by
     /// `drift`, not by `close_boost`), so it correctly stays `false`.
@@ -690,10 +855,10 @@ impl HoverParams {
         bob_drift: false,
         close_boost: false,
         hover_rise: false,
-        // W4-d22: `num8` holds type 6 (`:50445`) — the >100 drift + the
-        // <150 near blend; the wet row `:50714`; the `:50695` Next(20)
+        // W4-d22: `num8` holds type 6 (`:51043`) — the >100 drift + the
+        // <150 near blend; the wet row `:51316`; the `:51297` Next(20)
         // gate spawns type-18 dust at `this.color`/`this.scale`; type 6
-        // IS on the dawn-flee exemption list (`:50906`).
+        // IS on the dawn-flee exemption list (`:51512`).
         drift: HoverDrift::EaterOfSouls,
         wet: HoverWet::EaterOfSouls,
         dust: Some(HoverDust {
@@ -704,12 +869,12 @@ impl HoverParams {
         }),
         dawn_exempt: true,
     };
-    /// The Hornet (type 42; `NPC.cs:50341-50344`: num 3.5, num2 0.021).
-    /// Type 205 is the *other* hover kind (`NPC.cs:50364-50367`: 3.25/0.018) —
+    /// The Hornet (type 42; `NPC.cs:50938-50941`: num 3.5, num2 0.021).
+    /// Type 205 is the *other* hover kind (`NPC.cs:50961-50964`: 3.25/0.018) —
     /// this preset must not carry its pair. `flag5` is false for the Hornet
-    /// (`:50447`), it **collides** with the tiles (`SetDefaults` case 42 sets
-    /// `noGravity` only), so it takes the ×0.7 bounce (`:50658`), and its
-    /// rotation is the `velocity.X * 0.1` arm (`:50647-50651`).
+    /// (`:51045`), it **collides** with the tiles (`SetDefaults` case 42 sets
+    /// `noGravity` only), so it takes the ×0.7 bounce (`:51260`), and its
+    /// rotation is the `velocity.X * 0.1` arm (`:51249-51253`).
     pub const HORNET: Self = Self {
         max_speed: 3.5,
         accel: 0.021,
@@ -721,16 +886,16 @@ impl HoverParams {
         bob_drift: false,
         close_boost: false,
         hover_rise: false,
-        // W4-d22: `flag4` holds type 42 (`:50446`) — the every-tick drift;
-        // the wet row `:50741-50753` (the TargetClosest re-pick rides the
-        // wrapper); the `:50695` dust gate EXCLUDES type 42 (no dust);
-        // type 42 is on the dawn-flee exemption list (`:50906`).
+        // W4-d22: `flag4` holds type 42 (`:51044`) — the every-tick drift;
+        // the wet row `:51343-51355` (the TargetClosest re-pick rides the
+        // wrapper); the `:51297` dust gate EXCLUDES type 42 (no dust);
+        // type 42 is on the dawn-flee exemption list (`:51512`).
         drift: HoverDrift::Flag4,
         wet: HoverWet::Hornet,
         dust: None,
         dawn_exempt: true,
     };
-    /// The Servant of Cthulhu (type 5; `NPC.cs:50379-50382`: num 5, num2
+    /// The Servant of Cthulhu (type 5; `NPC.cs:50976-50979`: num 5, num2
     /// 0.03). The servant has its own arm now (S1-D-3k); the row stays as
     /// the record of the C#'s type-5 pair.
     pub const SERVANT_OF_CTHULHU: Self = Self {
@@ -745,9 +910,9 @@ impl HoverParams {
         close_boost: false,
         hover_rise: false,
         // W4-d22: type 5 is in neither drift set nor any wet row; it is
-        // NOT on the `:50656` bounce list, so it takes the ELSE dust arm
-        // (`:50708`): Next(40), type-5 dust, default colour/scale. It is
-        // NOT on the dawn-flee exemption list (`:50906`) — the servant
+        // NOT on the `:51258` bounce list, so it takes the ELSE dust arm
+        // (`:51310`): Next(40), type-5 dust, default colour/scale. It is
+        // NOT on the dawn-flee exemption list (`:51512`) — the servant
         // climbs away at dawn (`velocity.Y -= 0.06`).
         drift: HoverDrift::None,
         wet: HoverWet::None,
@@ -755,15 +920,15 @@ impl HoverParams {
             gate: 40,
             dust_type: 5,
             use_npc_scale: false,
-            // `:50710` — the 7-arg overload keeps the default alpha 0.
+            // `:51312` — the 7-arg overload keeps the default alpha 0.
             alpha: 0,
         }),
         dawn_exempt: false,
     };
-    /// W4-d36 — the Crimera (173, `NPC.cs:50304-50307` shares the Eater of
-    /// Souls' num 4 / num2 0.02): flag5 false (`:50447` lists 173), the
-    /// ×0.4 bounce (`:50659-50661`), the aim-tilt rotation (`:50643`).
-    /// FIX vs the in-flight stash: `SetDefaults` case 173 (`:11168-11193`)
+    /// W4-d36 — the Crimera (173, `NPC.cs:50901-50914` shares the Eater of
+    /// Souls' num 4 / num2 0.02): flag5 false (`:51045` lists 173), the
+    /// ×0.4 bounce (`:51261-51263`), the aim-tilt rotation (`:51245`).
+    /// FIX vs the in-flight stash: `SetDefaults` case 173 (`:11208-11233`)
     /// writes `noGravity` ONLY — no `noTileCollide` row (the head default
     /// false, `:8522`) — so the Crimera COLLIDES; the ×0.4 restitution
     /// arm exists precisely for the colliding 6/173 pair. (The base
@@ -780,14 +945,14 @@ impl HoverParams {
         bob_drift: false,
         close_boost: false,
         hover_rise: false,
-        // I2-2 review: the Crimera (173) is in `num8` (`:50445`) — the bob
+        // I2-2 review: the Crimera (173) is in `num8` (`:51043`) — the bob
         // runs at `num7 > 100` and the near blend at `num7 < 150` (the
-        // `{6,94,173,619}` `:50474` list).
+        // `{6,94,173,619}` `:51072` list).
         drift: HoverDrift::EaterOfSouls,
-        // 173 IS in the `:50714` wet row (the Eater of Souls' −0.3 lift).
+        // 173 IS in the `:51316` wet row (the Eater of Souls' −0.3 lift).
         wet: HoverWet::EaterOfSouls,
-        // I2-2 census: 173 is NOT on the `:50695` exclusion list, so it
-        // rolls the per-tick `Next(20)` gate; the `:50698` override makes
+        // I2-2 census: 173 is NOT on the `:51297` exclusion list, so it
+        // rolls the per-tick `Next(20)` gate; the `:51300` override makes
         // its dust type 5 (`num16 = 5`).
         dust: Some(HoverDust {
             gate: 20,
@@ -795,15 +960,15 @@ impl HoverParams {
             use_npc_scale: true,
             alpha: 75,
         }),
-        // 173 IS on the `:50906` dawn-flee exemption list.
+        // 173 IS on the `:51512` dawn-flee exemption list.
         dawn_exempt: true,
     };
-    /// W4-d36 — the Moss Hornet (176, `NPC.cs:50369-50372`: num 4 / num2
+    /// W4-d36 — the Moss Hornet (176, `NPC.cs:50966-50969`: num 4 / num2
     /// 0.017): flag5 TRUE — FIX vs the in-flight stash, which carried
-    /// false: the `:50447` exclusion list is {173, 6, 42, 231-235, 94,
+    /// false: the `:51045` exclusion list is {173, 6, 42, 231-235, 94,
     /// 139, 619} and 176 is NOT in it. It collides (`SetDefaults` case
-    /// 176 sets `noGravity` only, `:11235`), the ×0.7 family bounce
-    /// (`:50658`), the velocity-X rotation (`:50647-50650`).
+    /// 176 sets `noGravity` only, `:11263`), the ×0.7 family bounce
+    /// (`:51260`), the velocity-X rotation (`:51249-51252`).
     pub const MOSS_HORNET: Self = Self {
         max_speed: 4.0,
         accel: 0.017,
@@ -815,19 +980,19 @@ impl HoverParams {
         bob_drift: false,
         close_boost: false,
         hover_rise: false,
-        // I2-2 review: 176 is in `flag4` (`:50446`) — the bob runs EVERY
-        // tick. The wet lift is the `:50739-50751` Hornet-family row, owned
+        // I2-2 review: 176 is in `flag4` (`:51044`) — the bob runs EVERY
+        // tick. The wet lift is the `:51341-51353` Hornet-family row, owned
         // by `style5_tail` (not `params.wet`).
         drift: HoverDrift::Flag4,
         wet: HoverWet::None,
         dust: None,
-        // 176 IS on the `:50906` dawn-flee exemption list.
+        // 176 IS on the `:51512` dawn-flee exemption list.
         dawn_exempt: true,
     };
-    /// W4-d36 — the Moth (205, `NPC.cs:50364-50367`: num 3.25 / num2
-    /// 0.018): flag5 true (outside the `:50447` exclusion set), the ×0.7
-    /// bounce (`SetDefaults` case 205 sets `noGravity` only, `:11637`),
-    /// the velocity-X rotation (`:50647-50650`).
+    /// W4-d36 — the Moth (205, `NPC.cs:50961-50964`: num 3.25 / num2
+    /// 0.018): flag5 true (outside the `:51045` exclusion set), the ×0.7
+    /// bounce (`SetDefaults` case 205 sets `noGravity` only, `:11665`),
+    /// the velocity-X rotation (`:51249-51252`).
     pub const MOTH: Self = Self {
         max_speed: 3.25,
         accel: 0.018,
@@ -839,19 +1004,19 @@ impl HoverParams {
         bob_drift: false,
         close_boost: false,
         hover_rise: false,
-        // I2-2 review: 205 is in `num8` (`:50445`) — the bob runs at
-        // `num7 > 100`; 205 is NOT in the `:50474` near-blend list, so no
-        // close blend. The wet lift is `:50726-50738`, owned by
+        // I2-2 review: 205 is in `num8` (`:51043`) — the bob runs at
+        // `num7 > 100`; 205 is NOT in the `:51072` near-blend list, so no
+        // close blend. The wet lift is `:51328-51340`, owned by
         // `style5_tail`.
         drift: HoverDrift::Num8,
         wet: HoverWet::None,
         dust: None,
-        // 205 IS on the `:50906` dawn-flee exemption list.
+        // 205 IS on the `:51512` dawn-flee exemption list.
         dawn_exempt: true,
     };
-    /// The Meteor Head (type 23; `NPC.cs:50374-50377`: num 1, num2 0.03).
+    /// The Meteor Head (type 23; `NPC.cs:50971-50974`: num 1, num2 0.03).
     /// `flag5` is true for it, it flies through the tiles (`SetDefaults`
-    /// case 23) and its rotation is the sprite-aim arm (`:50580-50592`).
+    /// case 23) and its rotation is the sprite-aim arm (`:51180-51192`).
     pub const METEOR_HEAD: Self = Self {
         max_speed: 1.0,
         accel: 0.03,
@@ -873,16 +1038,16 @@ impl HoverParams {
         }),
         dawn_exempt: true,
     };
-    /// W4-d42 - the Blood Squid (type 619; `NPC.cs:50323-50327`:
-    /// num 6, num2 0.1). `flag5` is false for it (`:50447` lists
+    /// W4-d42 - the Blood Squid (type 619; `NPC.cs:50920-50923`:
+    /// num 6, num2 0.1). `flag5` is false for it (`:51045` lists
     /// 619 in the excluded set), it COLLIDES with the tiles
-    /// (`SetDefaults` 619 writes noGravity only, `:16945`) so it
-    /// takes the x0.7 bounce (`:50658`), and its rotation is the
-    /// aim tilt (`:50643-50646` lists 619). W4-d42 FINAL: the flag4
-    /// bob (`:50446-50473`, the ALWAYS-true `(num7 > 100f) | flag4`
-    /// gate `:50450`), the <150px approach boost (`:50474-50478`,
+    /// (`SetDefaults` 619 writes noGravity only, `:16977`) so it
+    /// takes the x0.7 bounce (`:51260`), and its rotation is the
+    /// aim tilt (`:51245-51248` lists 619). W4-d42 FINAL: the flag4
+    /// bob (`:51044-51071`, the ALWAYS-true `(num7 > 100f) | flag4`
+    /// gate `:51048`), the <150px approach boost (`:51072-51076`,
     /// 619 in the {6, 94, 173, 619} set) and the -0.3 rise
-    /// (`:50485-50488`, the dead-flee's else-if) are now modelled —
+    /// (`:51083-51086`, the dead-flee's else-if) are now modelled —
     /// the ANALYSIS roster-join gap CLOSED.
     pub const BLOOD_SQUID: Self = Self {
         max_speed: 6.0,
@@ -895,20 +1060,20 @@ impl HoverParams {
         bob_drift: true,
         close_boost: true,
         hover_rise: true,
-        // 619's bob is `flag4` (`:50446`) and carries the <150 near blend
-        // (`:50474`); the legacy `bob_drift` block above models that pair.
+        // 619's bob is `flag4` (`:51044`) and carries the <150 near blend
+        // (`:51072`); the legacy `bob_drift` block above models that pair.
         drift: HoverDrift::None,
-        // I2-2 review: 619 IS in the `:50714` wet row (the −0.3 lift).
+        // I2-2 review: 619 IS in the `:51316` wet row (the −0.3 lift).
         wet: HoverWet::EaterOfSouls,
         dust: None,
         dawn_exempt: true,
     };
-    /// W4-d37 — the HornetFatty (type 231; `NPC.cs:50345-50348`: num 3,
+    /// W4-d37 — the HornetFatty (type 231; `NPC.cs:50942-50945`: num 3,
     /// num2 0.017 — the type-231 override of the 42/231-235 family arm).
-    /// The family's `2f - scale` factor + surface damping (`:50350-50362`),
-    /// `flag5` false (`:50447` excludes 231-235), tile collision with the
-    /// 0.7 bounce (`:50656`), the `velocity.X * 0.1` rotation (`:50647`).
-    /// The stinger arm (`:50739+`) is the documented stand-in skip — the
+    /// The family's `2f - scale` factor + surface damping (`:50947-50959`),
+    /// `flag5` false (`:51045` excludes 231-235), tile collision with the
+    /// 0.7 bounce (`:51258`), the `velocity.X * 0.1` rotation (`:51249`).
+    /// The stinger arm (`:51341+`) is the documented stand-in skip — the
     /// base Hornet's hover precedent.
     pub const HORNET_FATTY: Self = Self {
         max_speed: 3.0,
@@ -921,8 +1086,8 @@ impl HoverParams {
         bob_drift: false,
         close_boost: false,
         hover_rise: false,
-        // I2-2 review: 231 is in `flag4` (`:50446`) — the bob runs every
-        // tick. The wet lift is the `:50739-50751` family row
+        // I2-2 review: 231 is in `flag4` (`:51044`) — the bob runs every
+        // tick. The wet lift is the `:51341-51353` family row
         // (`style5_tail`).
         drift: HoverDrift::Flag4,
         wet: HoverWet::None,
@@ -930,7 +1095,7 @@ impl HoverParams {
         dawn_exempt: true,
     };
     /// W4-d37 — the HornetHoney/Leafy/Spikey/Stingy (types 232-235;
-    /// `NPC.cs:50341-50344`: the family base num 3.5, num2 0.021 — no
+    /// `NPC.cs:50938-50941`: the family base num 3.5, num2 0.021 — no
     /// per-type override). The same family gates as HORNET_FATTY.
     pub const HORNET_VARIANT: Self = Self {
         max_speed: 3.5,
@@ -943,21 +1108,21 @@ impl HoverParams {
         bob_drift: false,
         close_boost: false,
         hover_rise: false,
-        // I2-2 review: 232-235 are in `flag4` (`:50446`) — the bob runs
-        // every tick. The wet lift is the `:50739-50751` family row
+        // I2-2 review: 232-235 are in `flag4` (`:51044`) — the bob runs
+        // every tick. The wet lift is the `:51341-51353` family row
         // (`style5_tail`).
         drift: HoverDrift::Flag4,
         wet: HoverWet::None,
         dust: None,
         dawn_exempt: true,
     };
-    /// W4-d37 — the Parrot (type 252; `NPC.cs:50328-50339`): num 6 /
+    /// W4-d37 — the Parrot (type 252; `NPC.cs:50925-50936`): num 6 /
     /// num2 0.1 when the target is hittable, else num 2 / num2 0.01. The
     /// preset carries the chase pair; `hover_step`/`hover_flee` swap to the
     /// idle pair through `parrot_pair` when `Collision.CanHit` fails.
-    /// `flag5` true (`:50447` — 252 is outside the excluded set), tile
-    /// collision with the 0.7 bounce (`:50656` — 252 is NOT in the
-    /// noTileCollide list), the else-arm velocity tilt (`:50652-50655`).
+    /// `flag5` true (`:51045` — 252 is outside the excluded set), tile
+    /// collision with the 0.7 bounce (`:51258` — 252 is NOT in the
+    /// noTileCollide list), the else-arm velocity tilt (`:51254-51257`).
     pub const PARROT: Self = Self {
         max_speed: 6.0,
         accel: 0.1,
@@ -969,10 +1134,10 @@ impl HoverParams {
         bob_drift: false,
         close_boost: false,
         hover_rise: false,
-        // I2-2 census: type 252 is NOT on the `:50656` bounce list and is
-        // explicitly excluded from both dust arms (`:50695`'s list and
-        // `:50708`'s `type != 252` gate) — no dust, no draw. 252 IS on the
-        // dawn-flee exemption list (`:50906`).
+        // I2-2 census: type 252 is NOT on the `:51258` bounce list and is
+        // explicitly excluded from both dust arms (`:51297`'s list and
+        // `:51310`'s `type != 252` gate) — no dust, no draw. 252 IS on the
+        // dawn-flee exemption list (`:51512`).
         drift: HoverDrift::None,
         wet: HoverWet::None,
         dust: None,
@@ -981,10 +1146,10 @@ impl HoverParams {
 }
 
 /// The hover AI's aim (`NPC.GetTargetData`): the centre drives the desired
-/// velocity vector (`NPC.cs:50419-50424`: `position + size/2`), the top edge
-/// drives the type-42/231-235 vertical-damping gate (`NPC.cs:50354`/`:50358`:
+/// velocity vector (`NPC.cs:51016-51024`: `position + size/2`), the top edge
+/// drives the type-42/231-235 vertical-damping gate (`NPC.cs:50951`/`:50955`:
 /// `Main.player[target].position.Y - base.position.Y` — a top-to-top
-/// comparison, taken before the 8-px grid floor at `:50421-50424`).
+/// comparison, taken before the 8-px grid floor at `:51019-51024`).
 #[derive(Clone, Copy, Debug)]
 pub struct HoverTarget {
     /// The target's centre X (`targetData.Position.X + Width/2`).
@@ -993,22 +1158,23 @@ pub struct HoverTarget {
     pub center_y: f32,
     /// The target's top edge Y (`targetData.Position.Y`) — the damping gate.
     pub top_y: f32,
-    /// The target is dead (`NPC.cs:50299` — `flag = player.dead`): the fly
-    /// core flips to the flee vector (`:50480-50484`).
+    /// The target is dead (`NPC.cs:50896` — `flag = player.dead`): the fly
+    /// core flips to the flee vector (`:51078-51082`).
     pub dead: bool,
 }
 
-/// The 8-px grid floor of the aim (`NPC.cs:50421-50424`):
+/// The 8-px grid floor of the aim (`NPC.cs:51019-51024`):
 /// `(int)(value / 8f) * 8`.
 pub(crate) fn snap8(value: f32) -> f32 {
     ((value / 8.0) as i32 * 8) as f32
 }
 
-/// `:50656`'s bounce-list membership: 6/619/23/42/94/139/173/176/205/
+/// `:51258`'s bounce-list membership: 6/619/23/42/94/139/173/176/205/
 /// 210/211/231-235. The Parrot (252) is NOT in it — the C# never enters
-/// the bounce block (and its dust arm is excluded at `:50695`/`:50708`),
-/// so it must not reflect off tiles. The noTileCollide entries (6/23) never
-/// latch `collideX/Y`, so the gate is inert for them (the C# shape).
+/// the bounce block (and its dust arm is excluded at `:51297`/`:51310`),
+/// so it must not reflect off tiles. Only type 23 (the sole noTileCollide
+/// hover kind) never latches `collideX/Y`, so the gate is inert for it;
+/// type 6/173 collide and their 0.4 bounce is live (`:51266-51277`).
 fn hover_in_bounce_list(kind: NpcKind) -> bool {
     matches!(
         kind,
@@ -1031,11 +1197,11 @@ fn hover_in_bounce_list(kind: NpcKind) -> bool {
     )
 }
 
-/// The Parrot (252) `Collision.CanHit` pair (`NPC.cs:50328-50339`): 6 / 0.1
+/// The Parrot (252) `Collision.CanHit` pair (`NPC.cs:50925-50936`): 6 / 0.1
 /// while the tracked player box is hittable, else the 2 / 0.01 idle drift.
 /// `Collision.CanHit(this, targetData)` tests the NPC box against the
 /// tracked player rectangle, which `TargetClosest` stores in
-/// `npc.target_rect` (`NPC.SetTargetTrackingValues`, `:77735`).
+/// `npc.target_rect` (`NPC.SetTargetTrackingValues`, `:78689`).
 fn parrot_pair(npc: &Npc, world: &World, w: f32, h: f32) -> (f32, f32) {
     let (rx, ry, rw, rh) = npc.target_rect;
     if crate::projectile::can_hit(
@@ -1047,38 +1213,83 @@ fn parrot_pair(npc: &Npc, world: &World, w: f32, h: f32) -> (f32, f32) {
     }
 }
 
-/// `AI_005_EaterOfSouls`'s fly core (`NPC.cs:50418-50914`) — the AI-only
+/// `NPC.cs:50901-50913` — the type 6/173 world-mode overlay on the base
+/// 4 / 0.02 pair: the Eater of Souls takes the expert `num2 = 0.035`, and
+/// the Remix world overrides BOTH (`num = 5f; num2 = 0.06f`) for the
+/// 6/173 pair. `Main.expertMode` is true for Expert AND Master (the
+/// `world.game_mode` 1/2 convention `run_ai3_ladder` uses).
+fn eos_world_pair(id: i32, world: &World, max_speed: f32, accel: f32) -> (f32, f32) {
+    if id != 6 && id != 173 {
+        return (max_speed, accel);
+    }
+    let mut max_speed = max_speed;
+    let mut accel = accel;
+    if id == 6 && matches!(world.game_mode, 1 | 2) {
+        accel = 0.035;
+    }
+    if world.seeds.contains(tr_core::seeds::SeedFlags::REMIX) {
+        max_speed = 5.0;
+        accel = 0.06;
+    }
+    (max_speed, accel)
+}
+
+/// `NPC.cs:51050-51070` — the `ai[0]` bob counter the drift arms share:
+/// `ai[0]++`, the sign-driven ±0.023 Y nudge, the ±100 band's X nudge and
+/// the 200 → -200 wrap. The C# writes these statements ONCE (inside
+/// `if (num8 | flag4)` → `if ((num7 > 100f) | flag4)`); the BloodSquid's
+/// `bob_drift` block (`:51044-51071`, `flag4`) and the `HoverDrift` arm
+/// (the num8 kinds' >100 gate) both call this helper, so the two copies
+/// cannot diverge (a04-s003-11).
+fn hover_drift(npc: &mut Npc) {
+    npc.ai[0] += 1.0;
+    if npc.ai[0] > 0.0 {
+        npc.vy += 0.023;
+    } else {
+        npc.vy -= 0.023;
+    }
+    if npc.ai[0] < -100.0 || npc.ai[0] > 100.0 {
+        npc.vx += 0.023;
+    } else {
+        npc.vx -= 0.023;
+    }
+    if npc.ai[0] > 200.0 {
+        npc.ai[0] = -200.0;
+    }
+}
+
+/// `AI_005_EaterOfSouls`'s fly core (`NPC.cs:51016-51520`) — the AI-only
 /// step: the desired velocity = the normalized target vector × `num`;
-/// the `num8 | flag4` drift (`:50448-50478`); the velocity approaches the
+/// the `num8 | flag4` drift (`:51046-51077`); the velocity approaches the
 /// aim by `num2` per tick with the `flag5`-gated double-add on the sign
-/// flips (`:50547-50578`); the per-kind rotation (`:50580-50655`); the
+/// flips (`:51147-51178`); the per-kind rotation (`:51180-51256`); the
 /// tile bounce off the PREVIOUS tick's `collideX`/`collideY` latches with
-/// `num14` (`:50656-50688`, the `npc_ai_eye` oldVelocity precedent); the
-/// wet tail (`:50714-50753`); the day/dead flee (`:50906-50910`) and the
-/// velocity-flip netUpdate tail (`:50911-50914`).
+/// `num14` (`:51258-51308`, the `npc_ai_eye` oldVelocity precedent); the
+/// wet tail (`:51316-51355`); the day/dead flee (`:51512-51516`) and the
+/// velocity-flip netUpdate tail (`:51517-51520`).
 ///
 /// W4-d22: the step no longer integrates — the C# integrates in
 /// `UpdateCollision` AFTER `AI()` (`NPC.cs:90490-90498`); the wrapper
 /// (`npc.rs::update_hover`) owns the integration tail
 /// (`integrate_flyer_collision` / `integrate_no_tile_collide`), the
 /// dust/wet half ([`hover_dust_wet`]), the Hornet's stinger ladder
-/// (`:50754-50810`) and the flee/netUpdate half ([`hover_flee`]). The
+/// (`:51356-51412`) and the flee/netUpdate half ([`hover_flee`]). The
 /// bounce reads `npc.old_vx`/`old_vy` (LAST tick's pre-collision velocity,
 /// captured by the integration tail at `NPC.cs:92538`) and the
 /// `collide_x`/`collide_y` latches it set — NOT an inline probe (the
 /// pre-W4-d22 stand-in bounced off a same-tick wall test with a mid-step
 /// velocity capture).
 ///
-/// The aim is quantised to the 8-px grid (`:50421-50424`) — the target's
+/// The aim is quantised to the 8-px grid (`:51019-51024`) — the target's
 /// centre and the NPC's own centre both floor to 8 px — and the dead-target
-/// flee vector (`:50480-50484`) replaces it AFTER the drift (the C# order:
-/// normalize `:50427-50444` → drift `:50448` → flee `:50480` → approach).
+/// flee vector (`:51078-51082`) replaces it AFTER the drift (the C# order:
+/// normalize `:51025-51042` → drift `:51046` → flee `:51078` → approach).
 pub fn hover_step(npc: &mut Npc, world: &World, target: HoverTarget, params: HoverParams) {
     let (w, h) = (npc_size_w(npc), npc_size_h(npc));
-    // The type-42/231-235 arm (`NPC.cs:50350-50351`): `num`/`num2` scale by
+    // The type-42/231-235 arm (`NPC.cs:50947-50948`): `num`/`num2` scale by
     // `2f - this.scale` (identity for a default-scale Hornet). The Parrot
     // (252) instead swaps its whole pair on `Collision.CanHit`
-    // (`:50328-50339`): the chase 6 / 0.1, or the 2 / 0.01 idle pair.
+    // (`:50925-50936`): the chase 6 / 0.1, or the 2 / 0.01 idle pair.
     let (max_speed, accel) = if npc.kind.cs_id() == 252 {
         parrot_pair(npc, world, w, h)
     } else if params.surface_damped {
@@ -1087,9 +1298,13 @@ pub fn hover_step(npc: &mut Npc, world: &World, target: HoverTarget, params: Hov
     } else {
         (params.max_speed, params.accel)
     };
-    // The same family's vertical damping (`NPC.cs:50352-50362`): only above
+    // a04-s001-3 / a04-s003-1: `NPC.cs:50901-50913` — the type 6/173
+    // expert/remix overlay on the base 4 / 0.02 pair (the Eater of Souls
+    // and the Crimera share the C# arm).
+    let (max_speed, accel) = eos_world_pair(npc.kind.cs_id() as i32, world, max_speed, accel);
+    // The same family's vertical damping (`NPC.cs:50949-50959`): only above
     // `worldSurface`, `velocity.Y *= 0.97` when the target is 300+ px below
-    // (a climb) or < 80 px below (a dive). Applied before the approach (`:50547`).
+    // (a climb) or < 80 px below (a dive). Applied before the approach (`:51147`).
     if params.surface_damped && (npc.y / TILE_PX) < world.world_surface as f32 {
         let top_dy = target.top_y - npc.y;
         if top_dy > 300.0 && npc.vy < 0.0 {
@@ -1100,18 +1315,20 @@ pub fn hover_step(npc: &mut Npc, world: &World, target: HoverTarget, params: Hov
         }
     }
     let (cx, cy) = (npc.x + w * 0.5, npc.y + h * 0.5);
-    // `:50418-50426` — the 8-px grid snap: the target's centre and the
+    // `:51016-51024` — the 8-px grid snap: the target's centre and the
     // NPC's own centre both floor to the 8-px grid, and the aim is the
     // difference of the snapped values.
     let mut aim_x = snap8(target.center_x) - snap8(cx);
     let mut aim_y = snap8(target.center_y) - snap8(cy);
-    // `:50427-50444` — the normalized aim at the `num` speed; a zero
+    // `:51025-51042` — the normalized aim at the `num` speed; a zero
     // distance keeps the current velocity (`num4 = velocity.X`). `num7`
-    // (`:50428`) keeps the PRE-normalize snapped distance for the
+    // (`:51026`) keeps the PRE-normalize snapped distance for the
     // bob/boost gates.
     // distance keeps the current velocity (`num4 = velocity.X`) — read
     // BEFORE the drift, exactly the C# order.
-    let num6 = (aim_x * aim_x + aim_y * aim_y).sqrt();
+    let num6 = ((aim_x * aim_x + aim_y * aim_y) as f64).sqrt() as f32;
+    // `NPC.cs:51025`: `float num6 = (float)Math.Sqrt(num4 * num4 + num5 * num5);`
+    // — the promoted f64 sqrt narrowed back to f32 (a04-s002-5).
     let num7 = num6;
     if num6 == 0.0 {
         aim_x = npc.vx;
@@ -1121,37 +1338,24 @@ pub fn hover_step(npc: &mut Npc, world: &World, target: HoverTarget, params: Hov
         aim_x *= scale;
         aim_y *= scale;
     }
-    // `:50445-50478` — the `bob_drift` half (the BloodSquid 619, `flag4`
-    // `:50446`): `bob_drift` is true only for 619, so the inner
-    // `(num7 > 100f) | flag4` gate (`:50450`) is ALWAYS true here and the
+    // `:51043-51077` — the `bob_drift` half (the BloodSquid 619, `flag4`
+    // `:51044`): `bob_drift` is true only for 619, so the inner
+    // `(num7 > 100f) | flag4` gate (`:51048`) is ALWAYS true here and the
     // ±0.023 bob runs every tick. Its `close_boost` carries the <150 blend
     // for 619 only; the num8 kinds (6/94/173/205) run the same drift and
     // near blend through the `HoverDrift` arm just below.
     if params.bob_drift {
-        // `:50452-50472` — ai[0]++ then the ±0.023 drift: Y by the ai[0]
-        // sign, X by the ±100 band, the 200 wrap to -200.
-        npc.ai[0] += 1.0;
-        if npc.ai[0] > 0.0 {
-            npc.vy += 0.023;
-        } else {
-            npc.vy -= 0.023;
-        }
-        if npc.ai[0] < -100.0 || npc.ai[0] > 100.0 {
-            npc.vx += 0.023;
-        } else {
-            npc.vx -= 0.023;
-        }
-        if npc.ai[0] > 200.0 {
-            npc.ai[0] = -200.0;
-        }
-        // `:50474-50478` — the <150px approach boost on the NORMALIZED
+        // `:51050-51070` — the shared `ai[0]` bob (±0.023, the ±100 band,
+        // the 200 wrap); the gate above is ALWAYS true for 619.
+        hover_drift(npc);
+        // `:51072-51076` — the <150px approach boost on the NORMALIZED
         // aim ({6, 94, 173, 619}; the BloodSquid's preset carries it).
         if params.close_boost && num7 < 150.0 {
             npc.vx += aim_x * 0.007;
             npc.vy += aim_y * 0.007;
         }
     }
-    // `:50445-50478` — the `num8 | flag4` drift (the num8 half): the
+    // `:51043-51077` — the `num8 | flag4` drift (the num8 half): the
     // ai[0] counter's ±0.023 nudges (Y by the counter's sign, X by the
     // ±100 band, the 200 wrap), gated on `num7 > 100` for the num8 kinds
     // and unconditional for flag4; then the num8 kinds' <150 near blend
@@ -1166,39 +1370,27 @@ pub fn hover_step(npc: &mut Npc, world: &World, target: HoverTarget, params: Hov
     };
     if params.drift != HoverDrift::None {
         if drift_runs {
-            npc.ai[0] += 1.0;
-            if npc.ai[0] > 0.0 {
-                npc.vy += 0.023;
-            } else {
-                npc.vy -= 0.023;
-            }
-            if npc.ai[0] < -100.0 || npc.ai[0] > 100.0 {
-                npc.vx += 0.023;
-            } else {
-                npc.vx -= 0.023;
-            }
-            if npc.ai[0] > 200.0 {
-                npc.ai[0] = -200.0;
-            }
+            // The same `:51050-51070` counter the `bob_drift` arm runs.
+            hover_drift(npc);
         }
-        // `:50474-50478` — the near blend (the num8 type list 6/94/173/619).
+        // `:51072-51076` — the near blend (the num8 type list 6/94/173/619).
         if params.drift == HoverDrift::EaterOfSouls && num7 < 150.0 {
             npc.vx += aim_x * 0.007;
             npc.vy += aim_y * 0.007;
         }
     }
-    // `:50480-50484` — a dead target: the NPC flies off along the facing
+    // `:51078-51082` — a dead target: the NPC flies off along the facing
     // direction (`num`/`2` sideways, `-num`/`2` up).
     if target.dead {
         aim_x = npc.facing as f32 * max_speed / 2.0;
         aim_y = -max_speed / 2.0;
     } else if params.hover_rise && cy > target.center_y - 200.0 {
-        // `:50485-50488` — the BloodSquid's ELSE-if rise: while its centre
+        // `:51083-51086` — the BloodSquid's ELSE-if rise: while its centre
         // is below `targetData.Center.Y - 200f` it sheds 0.3 of upward
         // velocity per tick, BEFORE the approach (the flee's else branch).
         npc.vy -= 0.3;
     }
-    // `:50547-50578` — the approach (`num2`) with the `flag5` double-add
+    // `:51147-51178` — the approach (`num2`) with the `flag5` double-add
     // on the sign flips.
     if npc.vx < aim_x {
         npc.vx += accel;
@@ -1222,31 +1414,36 @@ pub fn hover_step(npc: &mut Npc, world: &World, target: HoverTarget, params: Hov
             npc.vy -= accel;
         }
     }
-    // `:50580-50655` — the per-kind rotation arm.
+    // `:51180-51256` — the per-kind rotation arm. The C# computes
+    // `(float)Math.Atan2(...)` in DOUBLE and narrows (`:51185`/`:51190`/
+    // `:51247`/`:51256`); the f64 calls keep that rounding.
     match params.rotation {
-        HoverRotation::Aim => npc.rotation = aim_y.atan2(aim_x) - 1.57,
+        HoverRotation::Aim => npc.rotation = (aim_y as f64).atan2(aim_x as f64) as f32 - 1.57,
         HoverRotation::SpriteAim => {
             if aim_x > 0.0 {
                 npc.sprite_dir = 1;
-                npc.rotation = aim_y.atan2(aim_x);
+                npc.rotation = (aim_y as f64).atan2(aim_x as f64) as f32;
             } else if aim_x < 0.0 {
                 npc.sprite_dir = -1;
-                npc.rotation = aim_y.atan2(aim_x) + 3.14;
+                npc.rotation = (aim_y as f64).atan2(aim_x as f64) as f32 + 3.14;
             }
         }
         HoverRotation::VelocityX => {
             npc.sprite_dir = if npc.vx > 0.0 { 1 } else { -1 };
             npc.rotation = npc.vx * 0.1;
         }
-        HoverRotation::Velocity => npc.rotation = npc.vy.atan2(npc.vx) - 1.57,
+        HoverRotation::Velocity => {
+            npc.rotation = (npc.vy as f64).atan2(npc.vx as f64) as f32 - 1.57
+        }
     }
-    // `:50656-50688` — the tile bounce, gated on the kind list (the
+    // `:51258-51308` — the tile bounce, gated on the kind list (the
     // ported kinds: 6/23/42/210/211). It reads the PREVIOUS tick's
     // `collideX`/`collideY` latches and `oldVelocity` (`NPC.cs:92538`'s
     // capture, the port's integration tail) — the `npc_ai_eye` bounce
     // precedent. `num14` = 0.4 for the types 6/173, 0.7 for the rest.
-    // The noTileCollide kinds (6/23) never latch, so the arm is inert for
-    // them — the C# shape kept verbatim.
+    // The noTileCollide kind (23 — the only hover kind with that
+    // `SetDefaults` row) never latches, so the arm is inert for it;
+    // types 6/173 collide and bounce (the C# shape kept verbatim).
     if hover_in_bounce_list(npc.kind) && npc.collide_x {
         npc.net_update = true;
         npc.vx = npc.old_vx * -params.bounce;
@@ -1269,10 +1466,10 @@ pub fn hover_step(npc: &mut Npc, world: &World, target: HoverTarget, params: Hov
     }
 }
 
-/// W4-d22: `AI_005`'s dust gate + wet lift (`NPC.cs:50690-50753`) — the
+/// W4-d22: `AI_005`'s dust gate + wet lift (`NPC.cs:51292-51355`) — the
 /// first half of the post-bounce tail. Split from the flee/netUpdate half
 /// ([`hover_flee`]) so the wrapper can interleave the Hornet's stinger
-/// ladder (`:50754-50810`, between the wet lift and the flee) in the C#
+/// ladder (`:51356-51412`, between the wet lift and the flee) in the C#
 /// order. `dust`/`dust_ctx`/`rng` ride the `UpdateNPCs` stream.
 pub fn hover_dust_wet(
     npc: &mut Npc,
@@ -1283,7 +1480,7 @@ pub fn hover_dust_wet(
     dust_ctx: &tr_core::particles::SpawnCtx,
 ) {
     let (w, h) = (npc_size_w(npc), npc_size_h(npc));
-    // `:50690-50693` — the BloodSquid (619) per-tick type-5 trail:
+    // `:51292-51296` — the BloodSquid (619) per-tick type-5 trail:
     // `Dust.NewDust(position, width, height, 5, velocity.X*0.2f,
     // velocity.Y*0.2f, 100)` then `velocity *= 0.5f`. It sits at the C# bounce
     // block's tail (after the approach; before the wet lift), so it runs here
@@ -1307,16 +1504,16 @@ pub fn hover_dust_wet(
             dust.slot_mut(idx).velocity *= 0.5;
         }
     }
-    // `:50690-50713` — the per-tick dust gate. The bounce-list kinds
+    // `:51292-51315` — the per-tick dust gate. The bounce-list kinds
     // (6/23) roll `Next(20)`, the else arm (the servant) `Next(40)`; on 0
     // a dust spawns at (x, y + h*0.25) over width × (int)(h*0.5) at the
     // NPC's velocity (speedY literal 2), then velocity.X *= 0.5 /
-    // velocity.Y *= 0.1. The alpha is 75 on the bounce arm (`:50702`, the
-    // 9-arg overload) and 0 on the else arm (`:50710`, the 7-arg overload
+    // velocity.Y *= 0.1. The alpha is 75 on the bounce arm (`:51304`, the
+    // 9-arg overload) and 0 on the else arm (`:51312`, the 7-arg overload
     // default). The colour is `default(Color)` (`this.color`
     // is never written on these kinds); the scale is `this.scale` on the
     // bounce-list arm, the stock 1.0 on the else arm. The netOffset round
-    // trip (`:50689`/`:50706`) is zero in single-player — dropped.
+    // trip (`:51291`/`:51308`) is zero in single-player — dropped.
     if let Some(row) = params.dust {
         if rng.next_max(row.gate) == 0 {
             let scale = if row.use_npc_scale { npc.scale } else { 1.0 };
@@ -1341,10 +1538,10 @@ pub fn hover_dust_wet(
             }
         }
     }
-    // `:50714-50753` — the wet lift. The Eater of Souls row: the sinking
+    // `:51316-51355` — the wet lift. The Eater of Souls row: the sinking
     // ×0.95 damp, −0.3 lift, −2 cap. The Hornet row: ×0.95, −0.5 lift, −4
     // cap (the TargetClosest re-pick rides the wrapper — the solo fold:
-    // one player, `targetData` captured at `:50293` before the re-pick).
+    // one player, `targetData` captured at `:50890` before the re-pick).
     match params.wet {
         HoverWet::None => {}
         HoverWet::EaterOfSouls => {
@@ -1372,29 +1569,34 @@ pub fn hover_dust_wet(
     }
 }
 
-/// W4-d22: `AI_005`'s flee + netUpdate tail (`NPC.cs:50906-50914`) — the
+/// W4-d22: `AI_005`'s flee + netUpdate tail (`NPC.cs:51512-51520`) — the
 /// second half of the post-bounce tail, after the dust/wet half
 /// ([`hover_dust_wet`]) and (for the Hornet) the stinger ladder.
 pub fn hover_flee(npc: &mut Npc, world: &World, target: HoverTarget, params: HoverParams) {
-    // `:50906-50910` — the day/dead flee: `(IsItDay() && !exempt) | dead`
+    // `:51512-51516` — the day/dead flee: `(IsItDay() && !exempt) | dead`
     // → `velocity.Y -= num2 * 2` + `EncourageDespawn(10)`. The exemption
-    // list holds 6/23/42/210/211 (every ported kind but the servant — the
-    // servant climbs away at dawn, `num2 * 2 = 0.06`). `IsItDay()` folds
+    // list holds 6/23/42/94/173/176/205/210/211/231-235/252/619 (every
+    // ported kind but the servant — the servant climbs away at dawn,
+    // `num2 * 2 = 0.06`). `IsItDay()` folds
     // to `day_time` (remixWorld is constants-off, the classic solo env).
     let accel = if npc.kind.cs_id() == 252 {
         // The Parrot's `num2` is the per-tick `Collision.CanHit` pair
-        // (`NPC.cs:50328-50339`), not the chase constant.
+        // (`NPC.cs:50925-50936`), not the chase constant.
         parrot_pair(npc, world, npc_size_w(npc), npc_size_h(npc)).1
     } else if params.surface_damped {
         params.accel * (2.0 - npc.scale)
     } else {
         params.accel
     };
+    // a04-s003-1: the same `NPC.cs:50901-50913` type 6/173 world overlay the
+    // fly core applies to `num2` (the C# computes the pair once, so the
+    // flee's `num2 * 2` reads the overlaid value).
+    let accel = eos_world_pair(npc.kind.cs_id() as i32, world, params.max_speed, accel).1;
     if (world.day_time && !params.dawn_exempt) || target.dead {
         npc.vy -= accel * 2.0;
         npc.encourage_despawn(10);
     }
-    // `:50911-50914` — the velocity sign-flip netUpdate tail (vs the
+    // `:51517-51520` — the velocity sign-flip netUpdate tail (vs the
     // previous tick's oldVelocity, gated on !justHit).
     if ((npc.vx > 0.0 && npc.old_vx < 0.0)
         || (npc.vx < 0.0 && npc.old_vx > 0.0)
@@ -1406,16 +1608,16 @@ pub fn hover_flee(npc: &mut Npc, world: &World, target: HoverTarget, params: Hov
     }
 }
 
-// W4-f4 — `AI_005_EaterOfSouls`'s dust gate (`NPC.cs:50656-50713`, sites
-// 50702/50710) lives INLINE in [`hover_dust_wet`]: `params.dust` carries
+// W4-f4 — `AI_005_EaterOfSouls`'s dust gate (`NPC.cs:51258-51315`, sites
+// 51304/51312) lives INLINE in [`hover_dust_wet`]: `params.dust` carries
 // the arm split (`HoverDust { gate, dust_type, use_npc_scale, alpha }` —
-// the bounce arm 18/Next(20)/`this.scale`/alpha 75 (`:50702`), the servant
-// else arm 5/Next(40)/stock/alpha 0 (`:50710`), and `None` for the
-// `:50695` exclusion list). The old
+// the bounce arm 18/Next(20)/`this.scale`/alpha 75 (`:51304`), the servant
+// else arm 5/Next(40)/stock/alpha 0 (`:51312`), and `None` for the
+// `:51297` exclusion list). The old
 // `hover_dust_gate` helper was a dead duplicate (only the tests called
 // it); the I2-2 re-review removed it and retargeted the witnesses at the
 // live path. The colour census: no hover kind writes `NPC.color`
-// (`this.color` reads `default(Color)`, `:8526`), so the live path passes
+// (`this.color` reads `default(Color)`, `:6503`), so the live path passes
 // `Color::default()`. The gate rides the caller's `UpdateNPCs` stream;
 // `new_dust`'s internals roll inside (types 18/5 hit no per-type tweak,
 // `Dust.cs:214-252`).
@@ -1495,29 +1697,26 @@ mod tests {
     }
 
     #[test]
-    fn r22_g4_the_walker_deadband_zeroes_the_decay_tail() {
+    fn r22_g4_the_walker_deadband_zeroes_the_tiny_tail() {
         // R22 G4 (`NPC.cs:90473-90476`): the generic UpdateNPC tail
-        // zeroes velocity.X inside the ±0.005 DOUBLE deadband — the
-        // out-of-aggro `vx *= 0.9` tail stops dead instead of drifting
-        // forever. WRITTEN NOT RUN (code-only).
+        // zeroes velocity.X inside the ±0.005 DOUBLE deadband. a04-s001-1
+        // dropped `walker_step`'s invented `vx *= 0.9` decay arm, so this
+        // witness drives `walker_integrate` directly. WRITTEN NOT RUN
+        // (code-only).
         let w = ground();
         let mut npc = Npc::new(NpcKind::Zombie, 90.0 * 16.0, 118.0 * 16.0 - 40.0, 1, 0.0);
         npc.on_ground = true;
-        // The target outside the aggro window: the decay arm runs.
-        let far = (190.0 * 16.0, 119.0 * 16.0);
         npc.vx = 0.005; // the f32 literal widens just BELOW 0.005 in f64
-        walker_step(&mut npc, &w, far.0, far.1, WalkerParams::ZOMBIE, 0.4, 10.0);
-        // 0.005 * 0.9 = 0.0045 < 0.005 -> zeroed (the C# float->double
-        // widen of 0.005f lands below the literal too — same fold).
-        assert_eq!(npc.vx, 0.0, "the decay tail dies in the deadband");
+        walker_integrate(&mut npc, &w, WalkerParams::ZOMBIE, 0.4, 10.0);
+        assert_eq!(npc.vx, 0.0, "the sub-deadband tail dies");
         // The negative side mirrors (the compare is `> -0.005`).
         npc.vx = -0.005;
-        walker_step(&mut npc, &w, far.0, far.1, WalkerParams::ZOMBIE, 0.4, 10.0);
+        walker_integrate(&mut npc, &w, WalkerParams::ZOMBIE, 0.4, 10.0);
         assert_eq!(npc.vx, 0.0, "the negative tail dies too");
-        // Above the band the velocity survives (0.02 * 0.9 = 0.018).
+        // Above the band the velocity survives unbroken (no decay arm).
         npc.vx = 0.02;
-        walker_step(&mut npc, &w, far.0, far.1, WalkerParams::ZOMBIE, 0.4, 10.0);
-        assert!(npc.vx > 0.005, "outside the band the decay continues");
+        walker_integrate(&mut npc, &w, WalkerParams::ZOMBIE, 0.4, 10.0);
+        assert!(npc.vx > 0.005, "outside the band the velocity continues");
     }
 
     #[test]
@@ -1574,9 +1773,11 @@ mod tests {
         };
         walker_step_ladder(&mut npc, &w, 60.0 * 16.0, 119.0 * 16.0, params, 0.4, 10.0, false);
         assert_eq!(npc.vx, -2.0, "the declined kind keeps the direct write");
-        // The aggro window's outside decay is unchanged too.
+        // Outside the legacy aggro gate the C# wander arm runs
+        // (`NPC.cs:58053-58079`): a moving walker keeps its velocity (the
+        // invented `vx *= 0.9` decay is gone — a04-s001-2).
         walker_step_ladder(&mut npc, &w, 5000.0, 119.0 * 16.0, params, 0.4, 10.0, false);
-        assert_eq!(npc.vx, -2.0 * 0.9);
+        assert_eq!(npc.vx, -2.0, "the wander arm does not decay a moving walker");
     }
 
     #[test]
@@ -1597,15 +1798,15 @@ mod tests {
     // invoked). The old path is `walker_step`/`walker_step_ladder` with
     // the invented 80×40-tile aggro box; the new path is
     // `walker_step_fighter` with `TargetClosest` at the C# position
-    // (`NPC.cs:57369`). Twin seeds drive both paths tick-for-tick and
+    // (`NPC.cs:58047`). Twin seeds drive both paths tick-for-tick and
     // BIT-compare facing/sprite_dir/target + the velocity/position trace;
     // a `UnifiedRandom` pair (PartialEq over the full ring state) proves
-    // the stream position is untouched — neither path draws (`:57336-
-    // 57402`'s core is RNG-free; the sound rolls `:57340-57367` are the
+    // the stream position is untouched — neither path draws (`:58014-58052`'s
+    // core is RNG-free; the sound rolls `:58018-58045` are the
     // unported audio layer).
 
-    /// The night ground: the chase gate (`NPC.cs:57336`,
-    /// `:60300-60330`) passes for every fighter at night, so the A/B's
+    /// The night ground: the chase gate (`NPC.cs:58014`,
+    /// `:60995-61024`) passes for every fighter at night, so the A/B's
     /// equivalence domain is the whole arena.
     fn night_ground() -> World {
         let mut w = ground();
@@ -1644,7 +1845,7 @@ mod tests {
     /// box, the ad-hoc dx-sign facing) vs the new fighter step, 240
     /// ticks on the flat night ground, the player parked 30 tiles left.
     /// Every kind's width is even, so the helper's int-centre facing
-    /// (`NPC.cs:77751-77755`) equals the old float-centre dx sign on the
+    /// (`NPC.cs:78707-78716`) equals the old float-centre dx sign on the
     /// integer-aligned fixture; the ladder/direct velocity write reads
     /// the same inputs on both paths.
     fn ab_fighter_kind(kind: NpcKind, speed: f32, ladder: bool) {
@@ -1738,7 +1939,7 @@ mod tests {
 
     #[test]
     fn s1_d_3p_the_day_gate_matches_the_csharp_discouragement() {
-        // `NPC.cs:60300-60330`: by day above the surface the chain holds
+        // `NPC.cs:60995-61024`: by day above the surface the chain holds
         // and the switch decides; at night / underground it fails and
         // every fighter chases. The fixture's `world_surface` is pinned
         // ABOVE the NPC's y so "above the surface" is literal (the C#
@@ -1748,10 +1949,10 @@ mod tests {
         let mut sk = Npc::new(NpcKind::Skeleton, 1600.0, 1880.0, 1, 0.0);
         assert!(
             !fighters_not_discouraged(&sk, &w),
-            "the skeleton is day-discouraged above the surface (:60309)"
+            "the skeleton is day-discouraged above the surface (:60997)"
         );
         // The pillar switch cases stay encouraged even by day
-        // (`:60312-60326`).
+        // (`:60999-61024`).
         for kind in [
             NpcKind::StardustSpiderBig, // 409
             NpcKind::StardustSoldier,   // 411
@@ -1782,9 +1983,17 @@ mod tests {
         sk.y = 1880.0;
         w.eclipse = true;
         assert!(fighters_not_discouraged(&sk, &w));
+        // `Main.IsItDay()` (`Main.cs:64539-64546`) is false in a Remix
+        // world, so the Remix seed breaks the chain even at day.
+        w.eclipse = false;
+        w.seeds.insert(tr_core::seeds::SeedFlags::REMIX);
+        assert!(
+            fighters_not_discouraged(&sk, &w),
+            "remixWorld is never day (:64541-64544)"
+        );
     }
 
-    /// W4-g4 lane 15 — the graveyard term of the chain (`NPC.cs:60302`'s
+    /// W4-g4 lane 15 — the graveyard term of the chain (`NPC.cs:60997`'s
     /// `!Main.player[target].ZoneGraveyard`): a day-discouraged skeleton
     /// above the surface chases again when the target's zone pre-stamp
     /// is set (the sim feeds `scene_metrics.zone_graveyard`).
@@ -1797,12 +2006,12 @@ mod tests {
         sk.target_zone_graveyard = true;
         assert!(
             fighters_not_discouraged(&sk, &w),
-            "the graveyard zone breaks the chain (:60302)"
+            "the graveyard zone breaks the chain (:60997)"
         );
     }
 
     /// W4-g4 lane 15 — the confused walk-direction reversal in the
-    /// GENERIC walker arms (`NPC.cs:77772-77775`, the
+    /// GENERIC walker arms (`NPC.cs:78728-78731`, the
     /// SetTargetTrackingValues tail): the ad-hoc dx-sign facing flips
     /// under Confused (31) BEFORE the sprite lockstep and the velocity
     /// write, so the walker accelerates AWAY from the player. Both
@@ -1829,7 +2038,7 @@ mod tests {
         walker_step(&mut calm, &w, pcx, pcy, params, 0.4, 8.0);
         walker_step(&mut conf, &w, pcx, pcy, params, 0.4, 8.0);
         assert_eq!(calm.facing, -1, "the calm walker faces the player");
-        assert_eq!(conf.facing, 1, "the confused flip (:77774)");
+        assert_eq!(conf.facing, 1, "the confused flip (:78730)");
         assert_eq!(conf.sprite_dir, 1, "the lockstep rides the flip");
         assert_eq!(conf.vx.to_bits(), 1.0f32.to_bits(), "the walk reverses");
         assert_eq!(calm.vx.to_bits(), (-1.0f32).to_bits());
@@ -1850,7 +2059,7 @@ mod tests {
         assert!(calm3.vx < 0.0, "the calm ladder accelerates left");
         assert!(conf3.vx > 0.0, "the confused ladder accelerates right");
         // The fighter core keeps ONE flip (its TargetClosest already
-        // carries :77772 — the generic arms must not double it): the
+        // carries :78728 — the generic arms must not double it): the
         // confused skeleton chases away, not back toward the player.
         let mut sk = Npc::new(NpcKind::Skeleton, 90.0 * 16.0, 118.0 * 16.0 - 40.0, 1, 0.0);
         sk.on_ground = true;
@@ -1861,16 +2070,19 @@ mod tests {
     }
 
     #[test]
-    fn s1_d_3p_the_discouraged_arm_decays_instead_of_chasing() {
-        // By day above the surface the skeleton does not chase: the port
-        // keeps the zombie convention's 0.9 decay (the C# wander-flip arm
-        // `NPC.cs:57375-57401` is the full AI_003 migration's job).
+    fn s1_d_3p_the_discouraged_arm_wanders_instead_of_chasing() {
+        // By day above the surface the skeleton does not chase: the C#
+        // `else` arm (`NPC.cs:58053-58079`) arms `EncourageDespawn(10)`,
+        // then runs the stationary `ai[0]` two-tick facing flip and the
+        // `direction == 0 → 1` fixup (a04-s001-2).
         let mut w = ground(); // day
         w.world_surface = 130.0; // the NPC at y ~1880 is above the surface
         let player = parked_player(&w, 60.0 * 16.0, 118.0 * 16.0 - 42.0);
         let mut n = Npc::new(NpcKind::Skeleton, 90.0 * 16.0, 118.0 * 16.0 - 40.0, 1, 0.0);
         n.on_ground = true;
-        n.vx = 1.0;
+        n.vx = 0.0;
+        n.vy = 0.0;
+        n.ai[0] = 1.0; // one tick from the `>= 2` flip
         let params = WalkerParams {
             speed: 1.5,
             jump: -6.2,
@@ -1878,7 +2090,10 @@ mod tests {
             aggro_y: 0.0,
         };
         walker_step_fighter(&mut n, &w, &player, params, 0.4, 8.0);
-        assert_eq!(n.vx.to_bits(), (1.0f32 * 0.9).to_bits(), "the decay arm");
+        assert_eq!(n.despawn_timer, 10, "`:58057` EncourageDespawn(10)");
+        assert_eq!(n.facing, -1, "the two-tick flip reverses the facing");
+        assert_eq!(n.sprite_dir, -1, "the sprite rides the flip");
+        assert_eq!(n.ai[0], 0.0, "the counter wraps");
         assert_eq!(n.target, 255, "no selection ran — the ClearTarget default");
     }
 
@@ -1906,7 +2121,7 @@ mod tests {
 
     #[test]
     fn s1_d_3p_the_dead_target_is_tracked_not_faced() {
-        // `NPC.cs:77736-77739` — a dead picked player suppresses the
+        // `NPC.cs:78690-78693` — a dead picked player suppresses the
         // facing write; the port's velocity fallback keeps the old
         // facing's walk (the documented zombie convention).
         let w = night_ground();
@@ -1922,7 +2137,7 @@ mod tests {
         };
         walker_step_fighter(&mut n, &w, &player, params, 0.4, 8.0);
         assert_eq!(n.target, 0);
-        assert_eq!(n.facing, 1, "the facing write is suppressed (:77736)");
+        assert_eq!(n.facing, 1, "the facing write is suppressed (:78690)");
         assert_eq!(
             n.target_rect,
             (player.x as i32, player.y as i32, 20, 42),
@@ -1935,6 +2150,10 @@ mod tests {
         // The Present Mimic (aiStyle 25) rides update_skeleton as a
         // documented stand-in — walker_step_fighter must keep its legacy
         // ladder step (the 80×40 box included) byte-for-byte.
+        // a04-s003-7: a NON-default gravity/max_fall pair (the live
+        // defaults are 0.3/10.0; the fixtures used 0.4/8.0) plus a concrete
+        // first-tick facing/velocity assert, so the forwarding is exercised
+        // instead of being a same-args tautology.
         let w = night_ground();
         let player = parked_player(&w, 60.0 * 16.0, 118.0 * 16.0 - 42.0);
         let (pcx, pcy) = player.center();
@@ -1948,26 +2167,41 @@ mod tests {
         old.on_ground = true;
         let mut new = old.clone();
         for tick in 0..60 {
-            walker_step_ladder(&mut old, &w, pcx, pcy, params, 0.4, 8.0, player.dead);
-            walker_step_fighter(&mut new, &w, &player, params, 0.4, 8.0);
+            walker_step_ladder(&mut old, &w, pcx, pcy, params, 0.37, 7.0, player.dead);
+            walker_step_fighter(&mut new, &w, &player, params, 0.37, 7.0);
             assert_step_eq(&old, &new, tick);
+            if tick == 0 {
+                // The concrete expectation (the player parked 30 tiles
+                // left): the legacy ladder faces/walks left, so a mis-wired
+                // fallback cannot hide behind the same-args A/B.
+                assert_eq!(new.facing, -1, "the fallback faces the parked player");
+                assert!(new.vx < 0.0, "the fallback walks left");
+            }
         }
         assert_eq!(new.target, 255, "the stand-in never runs the selection");
     }
 
+    // a04-s003-2 — 1.4.6.2 re-base: `AI_005_EaterOfSouls` is
+    // `NPC.cs:50841-51521`; the pre-1.4.6.2 numbers used in this section
+    // are ~+598 off. Mapping: num/num2 table 50899-50980, 8-px snap
+    // 51019-51024, 8-px grid read 51025, num8/flag4 sets 51043-51047,
+    // <150 blend 51072-51076, flee/rise 51078-51086, approach 51147-51178,
+    // rotation 51180-51256, bounce 51258-51308, 619 dust 51292-51296,
+    // dust gate 51297-51315, wet 51316-51355, dawn/flip 51512-51520.
+    // The 619 `SetDefaults` box is `:16980-16981` → `:16980-16981`.
     #[test]
     fn the_hover_presets_match_the_csharp_table() {
         // The per-kind `num`/`num2` pairs, re-read from `NPC.cs` (1.4.5.8).
         // The pre-audit bug shipped type 205's pair under the Hornet, so pin
         // every row against its own C# branch (`surface_damped` = the
-        // type-42/231-235 arm at `NPC.cs:50341-50362`).
+        // type-42/231-235 arm at `NPC.cs:50938-50959`).
         let table: [(HoverParams, f32, f32, bool, &str); 7] = [
             (
                 HoverParams::EATER_OF_SOULS,
                 4.0,
                 0.02,
                 false,
-                "NPC.cs:50304-50307 (type 6)",
+                "NPC.cs:50901-50914 (type 6)",
             ),
             // W4-d36 hover batch — the census trio's pairs (the in-flight
             // stash's presets, pinned).
@@ -1976,42 +2210,42 @@ mod tests {
                 4.0,
                 0.02,
                 false,
-                "NPC.cs:50304-50307 (type 173 shares the 6 arm)",
+                "NPC.cs:50901-50914 (type 173 shares the 6 arm)",
             ),
             (
                 HoverParams::MOSS_HORNET,
                 4.0,
                 0.017,
                 false,
-                "NPC.cs:50369-50372 (type 176)",
+                "NPC.cs:50966-50969 (type 176)",
             ),
             (
                 HoverParams::MOTH,
                 3.25,
                 0.018,
                 false,
-                "NPC.cs:50364-50367 (type 205)",
+                "NPC.cs:50961-50964 (type 205)",
             ),
             (
                 HoverParams::HORNET,
                 3.5,
                 0.021,
                 true,
-                "NPC.cs:50341-50344 (type 42)",
+                "NPC.cs:50938-50941 (type 42)",
             ),
             (
                 HoverParams::SERVANT_OF_CTHULHU,
                 5.0,
                 0.03,
                 false,
-                "NPC.cs:50379-50382 (type 5)",
+                "NPC.cs:50976-50979 (type 5)",
             ),
             (
                 HoverParams::METEOR_HEAD,
                 1.0,
                 0.03,
                 false,
-                "NPC.cs:50374-50377 (type 23)",
+                "NPC.cs:50971-50974 (type 23)",
             ),
         ];
         for (p, num, num2, flap, src) in table {
@@ -2020,7 +2254,7 @@ mod tests {
             assert_eq!(p.surface_damped, flap, "{src}: the family arm");
         }
         // The regression the DONE-row re-verification caught: the Hornet
-        // carried type 205's pair (3.25/0.018, `NPC.cs:50364-50367`).
+        // carried type 205's pair (3.25/0.018, `NPC.cs:50961-50964`).
         assert_ne!(
             (HoverParams::HORNET.max_speed, HoverParams::HORNET.accel),
             (3.25, 0.018),
@@ -2028,27 +2262,62 @@ mod tests {
         );
         // W4-d36 hover batch — the flag5/bounce/collision gates the
         // in-flight stash got wrong twice, pinned against the C#:
-        // `:50447` excludes {173, 6, 42, 231-235, 94, 139, 619} — 176/205
+        // `:51045` excludes {173, 6, 42, 231-235, 94, 139, 619} — 176/205
         // are OUTSIDE it (double add TRUE); case 173 writes noGravity
-        // only (`:11168-11193`), so the Crimera collides and takes the
-        // 6/173 ×0.4 restitution (`:50659-50661`).
-        assert!(HoverParams::MOSS_HORNET.double_add, "176 is outside the :50447 exclusion set");
-        assert!(HoverParams::MOTH.double_add, "205 is outside the :50447 exclusion set");
-        assert!(!HoverParams::CRIMERA.double_add, "173 is IN the :50447 exclusion set");
-        assert!(!HoverParams::CRIMERA.no_tile_collide, "case 173 has no noTileCollide row (:11168-11193)");
-        assert_eq!(HoverParams::CRIMERA.bounce, 0.4, "the 6/173 restitution (:50659-50661)");
-        assert_eq!(HoverParams::MOSS_HORNET.bounce, 0.7, "the family restitution (:50658)");
-        assert_eq!(HoverParams::MOTH.bounce, 0.7, "the family restitution (:50658)");
-        assert!(matches!(HoverParams::CRIMERA.rotation, HoverRotation::Aim), "the :50643 arm lists 173");
-        assert!(matches!(HoverParams::MOSS_HORNET.rotation, HoverRotation::VelocityX), "the :50647 arm lists 176");
-        assert!(matches!(HoverParams::MOTH.rotation, HoverRotation::VelocityX), "the :50647 arm lists 205");
+        // only (`:11208-11233`), so the Crimera collides and takes the
+        // 6/173 ×0.4 restitution (`:51261-51263`).
+        assert!(HoverParams::MOSS_HORNET.double_add, "176 is outside the :51045 exclusion set");
+        assert!(HoverParams::MOTH.double_add, "205 is outside the :51045 exclusion set");
+        assert!(!HoverParams::CRIMERA.double_add, "173 is IN the :51045 exclusion set");
+        assert!(!HoverParams::CRIMERA.no_tile_collide, "case 173 has no noTileCollide row (:11208-11233)");
+        assert_eq!(HoverParams::CRIMERA.bounce, 0.4, "the 6/173 restitution (:51261-51263)");
+        assert_eq!(HoverParams::MOSS_HORNET.bounce, 0.7, "the family restitution (:51260)");
+        assert_eq!(HoverParams::MOTH.bounce, 0.7, "the family restitution (:51260)");
+        assert!(matches!(HoverParams::CRIMERA.rotation, HoverRotation::Aim), "the :51245 arm lists 173");
+        assert!(matches!(HoverParams::MOSS_HORNET.rotation, HoverRotation::VelocityX), "the :51249 arm lists 176");
+        assert!(matches!(HoverParams::MOTH.rotation, HoverRotation::VelocityX), "the :51249 arm lists 205");
+    }
+
+    /// a04-s003-1 — the type 6/173 world-mode overlay (`NPC.cs:50901-50913`):
+    /// the base 4 / 0.02 pair is what the preset consts carry, but the C#
+    /// rewrites `num2 = 0.035f` for the Eater of Souls under
+    /// `Main.expertMode` and `num = 5f; num2 = 0.06f` for BOTH 6 and 173 in
+    /// a Remix world. The Remix override wins over the expert one (the C#
+    /// statement order). WRITTEN NOT RUN (code-only).
+    #[test]
+    fn w4_d22_the_hover_world_overlay_pairs() {
+        let mut w = ground();
+        // Classic, no Remix: the preset pair passes through untouched.
+        assert_eq!(
+            eos_world_pair(6, &w, 4.0, 0.02),
+            (4.0, 0.02),
+            "classic keeps the base pair"
+        );
+        // Expert: only the Eater of Souls' accel moves (`:50905`).
+        w.game_mode = 1;
+        assert_eq!(eos_world_pair(6, &w, 4.0, 0.02), (4.0, 0.035), "expert EOS");
+        assert_eq!(
+            eos_world_pair(173, &w, 4.0, 0.02),
+            (4.0, 0.02),
+            "the Crimera keeps 0.02 on expert (type == 6 only)"
+        );
+        // Remix: both 6 and 173 take 5 / 0.06, overriding the expert 0.035.
+        w.seeds.insert(tr_core::seeds::SeedFlags::REMIX);
+        assert_eq!(eos_world_pair(6, &w, 4.0, 0.02), (5.0, 0.06), "remix EOS");
+        assert_eq!(
+            eos_world_pair(173, &w, 4.0, 0.02),
+            (5.0, 0.06),
+            "remix Crimera"
+        );
+        // Any other kind is untouched (the Hornet keeps its row).
+        assert_eq!(eos_world_pair(42, &w, 3.5, 0.021), (3.5, 0.021));
     }
 
     /// W4-d42 rotation census (research/238 §7) — the BloodSquid's (619)
     /// hover step WRITES the Aim tilt (`HoverParams::BLOOD_SQUID`,
-    /// `NPC.cs:50643-50646`: `rotation = atan2(num5, num4) - 1.57f`), the
+    /// `NPC.cs:51245-51248`: `rotation = atan2(num5, num4) - 1.57f`), the
     /// writer `render::entities::npc_rotation_allowed` admits. The aim is
-    /// the 8-px-snapped target vector at the num=6 speed (`:50418-50426`).
+    /// the 8-px-snapped target vector at the num=6 speed (`:51016-51024`).
     /// WRITTEN NOT RUN (code-only mode).
     #[test]
     fn w4_d42_the_blood_squid_hover_writes_the_aim_tilt() {
@@ -2063,10 +2332,14 @@ mod tests {
         hover_step(&mut n, &w, target, HoverParams::BLOOD_SQUID);
         // The aim: snap8(400) - snap8(160 + 44/2) = 400 - 176 = 224;
         // snap8(240) - snap8(160 + 44/2) = 240 - 176 = 64 (the 44x44 box
-        // — `SetDefaults` 619, `NPC.cs:16937-16938`).
+        // — `SetDefaults` 619, `NPC.cs:16980-16981`).
         let (ax, ay) = (224.0f32, 64.0f32);
-        let len = (ax * ax + ay * ay).sqrt();
-        let want = (ay * 6.0 / len).atan2(ax * 6.0 / len) - 1.57;
+        // The C# rounds through double (`:51025`/`:51247`): `(float)Math.Sqrt`
+        // of the promoted f32 sum and `(float)Math.Atan2`.
+        let len = (((ax * ax + ay * ay) as f64).sqrt()) as f32;
+        let want = ((ay * 6.0 / len) as f64)
+            .atan2((ax * 6.0 / len) as f64) as f32
+            - 1.57;
         assert!(
             (n.rotation - want).abs() < 1e-5,
             "the Aim tilt: got {} want {want}",
@@ -2075,12 +2348,16 @@ mod tests {
         assert_ne!(n.rotation, 0.0);
     }
 
-    /// W4-d42 FINAL — the BloodSquid's flag4 bob drift (`NPC.cs:50446-50473`):
-    /// the `(num7 > 100f) | flag4` gate (`:50450`) is ALWAYS true for 619
-    /// (flag4 lists it at `:50446`), so ai[0]++ + the ±0.023 drift run EVERY
+    /// W4-d42 FINAL — the BloodSquid's flag4 bob drift (`NPC.cs:51044-51071`):
+    /// the `(num7 > 100f) | flag4` gate (`:51048`) is ALWAYS true for 619
+    /// (flag4 lists it at `:51044`), so ai[0]++ + the ±0.023 drift run EVERY
     /// tick — Y by the ai[0] sign, X by the ±100 band, the >200 wrap to
-    /// -200. The drift lands BEFORE the approach (`:50547`) and BEFORE the
-    /// dead-flee/rise block (`:50480-50488`), exactly the C# order.
+    /// -200. The drift lands BEFORE the approach (`:51147`) and BEFORE the
+    /// dead-flee/rise block (`:51078-51086`), exactly the C# order.
+    /// a04-s003-5: the fixtures run `hover_step` IN ISOLATION with
+    /// `alpha = 0`; the live wrapper's 619 head block (`:50851-50889`) fires
+    /// first on a fresh `Npc::new` (alpha 255 → `vy = -6`, 35 dusts), so
+    /// these are not the game's first tick.
     /// WRITTEN NOT RUN (code-only mode).
     #[test]
     fn w4_d42_the_blood_squid_bob_drifts_every_tick_and_wraps() {
@@ -2094,9 +2371,10 @@ mod tests {
             dead: false,
         };
         let mut n = Npc::new(NpcKind::BloodSquid, 160.0, 160.0, 1, 0.0);
+        n.alpha = 0; // past the wrapper's alpha-255 launch block
         hover_step(&mut n, &w, target, HoverParams::BLOOD_SQUID);
-        // Tick 1: ai[0] 0 -> 1 (> 0: vy += 0.023; in the ±100 band:
-        // vx -= 0.023), then the rise (-0.3), then the approach.
+        // The first `hover_step`: ai[0] 0 -> 1 (> 0: vy += 0.023; in the
+        // ±100 band: vx -= 0.023), then the rise (-0.3), then the approach.
         assert_eq!(n.ai[0], 1.0);
         // The snapped aim: x = snap8(1200) - snap8(182) = 1200 - 176 = 1024;
         // y = snap8(182) - snap8(182) = 0. num7 = 1024 (> 150, no boost).
@@ -2105,7 +2383,7 @@ mod tests {
         assert!((n.vx - 0.077).abs() < 1e-6, "bob X then approach: {}", n.vx);
         assert!((n.vy - (-0.177)).abs() < 1e-6, "bob Y + rise then approach: {}", n.vy);
         // The wrap: pre-load ai[0] = 200 -> ++201 (> 100: vx += 0.023;
-        // > 0: vy += 0.023) then the > 200 wrap to -200 (`:50469-50472`).
+        // > 0: vy += 0.023) then the > 200 wrap to -200 (`:51067-51070`).
         let mut n = Npc::new(NpcKind::BloodSquid, 160.0, 160.0, 1, 0.0);
         n.ai[0] = 200.0;
         hover_step(&mut n, &w, target, HoverParams::BLOOD_SQUID);
@@ -2123,10 +2401,12 @@ mod tests {
     }
 
     /// W4-d42 FINAL — the BloodSquid's <150px approach boost
-    /// (`NPC.cs:50474-50478`: `velocity += num4/num5 * 0.007` on the
+    /// (`NPC.cs:51072-51076`: `velocity += num4/num5 * 0.007` on the
     /// NORMALIZED aim, the snapped num7 < 150 gate) and the -0.3 rise's
-    /// 200px gate (`:50485-50488`: `Center.Y > targetData.Center.Y - 200f`,
-    /// the dead-flee's ELSE-if). WRITTEN NOT RUN (code-only mode).
+    /// 200px gate (`:51083-51086`: `Center.Y > targetData.Center.Y - 200f`,
+    /// the dead-flee's ELSE-if). a04-s003-5: same in-isolation convention
+    /// (`alpha = 0`; the live 619 head block precedes the first step).
+    /// WRITTEN NOT RUN (code-only mode).
     #[test]
     fn w4_d42_the_blood_squid_close_boost_and_rise_gates() {
         let w = World::new("t".into(), 200, 200);
@@ -2139,6 +2419,7 @@ mod tests {
             dead: false,
         };
         let mut n = Npc::new(NpcKind::BloodSquid, 160.0, 160.0, 1, 0.0);
+        n.alpha = 0; // past the wrapper's alpha-255 launch block
         hover_step(&mut n, &w, near, HoverParams::BLOOD_SQUID);
         // aim = (6, 0); vx: -0.023 (drift) + 6*0.007 (boost) + 0.1 = 0.119.
         assert!((n.vx - 0.119).abs() < 1e-6, "drift + boost + approach: {}", n.vx);
@@ -2156,7 +2437,7 @@ mod tests {
         // vy: +0.023 (drift) then the approach towards aim_y = 6: +0.1.
         assert!((n.vy - 0.123).abs() < 1e-6, "the rise stays off above the gate: {}", n.vy);
         // The dead target: the flee REPLACES the aim and the rise's else-if
-        // never runs (`:50480-50484` wins). The bob still runs (it precedes
+        // never runs (`:51078-51082` wins). The bob still runs (it precedes
         // the flag block in the C#).
         let dead = HoverTarget { center_x: 278.0, center_y: 182.0, top_y: 160.0, dead: true };
         let mut n = Npc::new(NpcKind::BloodSquid, 160.0, 160.0, 1, 0.0);
@@ -2169,15 +2450,23 @@ mod tests {
         assert!((n.vy - (-0.077)).abs() < 1e-6, "the flee skips the rise: {}", n.vy);
     }
 
-    /// W4-d42 FINAL — the bob/boost/rise gates are BloodSquid-ONLY: the
-    /// four legacy presets keep them false so every pre-existing hover
+    /// W4-d42 FINAL — the bob/boost/rise gates are BloodSquid-ONLY: every
+    /// other hover preset keeps them false so every pre-existing hover
     /// kind's behaviour is frozen (the ANALYSIS gap-closure scope).
+    /// a04-s003-6: the loop now covers all eleven presets, not just the
+    /// five the pre-audit witness checked.
     /// WRITTEN NOT RUN (code-only mode).
     #[test]
     fn w4_d42_the_hover_bob_gates_are_blood_squid_only() {
         for p in [
             HoverParams::EATER_OF_SOULS,
+            HoverParams::CRIMERA,
             HoverParams::HORNET,
+            HoverParams::MOSS_HORNET,
+            HoverParams::HORNET_FATTY,
+            HoverParams::HORNET_VARIANT,
+            HoverParams::MOTH,
+            HoverParams::PARROT,
             HoverParams::SERVANT_OF_CTHULHU,
             HoverParams::METEOR_HEAD,
         ] {
@@ -2189,13 +2478,95 @@ mod tests {
         assert!(p.bob_drift && p.close_boost && p.hover_rise);
     }
 
+    /// a04-s003-11 — the Parrot's (252) `Collision.CanHit` pair
+    /// (`NPC.cs:50925-50936`): 6 / 0.1 while the tracked player box is
+    /// hittable, else the 2 / 0.01 idle drift. The pre-audit section had no
+    /// witness for either pair (only the `ai[0]` gate and the no-reflect
+    /// bounce), so the swap could rot unnoticed.
+    #[test]
+    fn w4_d42_the_parrot_pair_swaps_on_the_can_hit_test() {
+        let mut w = World::new("t".into(), 200, 200);
+        // A solid 2×10 wall at tiles x 170-171, rows 5-14 (the line of
+        // sight of both boxes runs at row ~10); the target beyond it is
+        // not line-hittable, the near one is.
+        for x in 170..172 {
+            for y in 5..15 {
+                let i = w.index(x, y);
+                w.tiles[i] = Tile {
+                    kind: 1,
+                    ..Default::default()
+                };
+                w.tiles[i].flags |= FLAG_ACTIVE;
+            }
+        }
+        let mut n = Npc::new(NpcKind::Parrot, 160.0, 160.0, 1, 0.0);
+        let (pw, ph) = n.size();
+        n.target_rect = (200, 150, 20, 42);
+        assert_eq!(
+            parrot_pair(&n, &w, pw, ph),
+            (6.0, 0.1),
+            "the CanHit chase pair (:50925-50936)"
+        );
+        n.target_rect = (2800, 150, 20, 42);
+        assert_eq!(
+            parrot_pair(&n, &w, pw, ph),
+            (2.0, 0.01),
+            "the blocked/idle pair"
+        );
+    }
+
+    /// a04-s003-11 — the flee tail the parrot/drift witnesses never reach:
+    /// `:51512-51516`'s `velocity.Y -= num2 * 2` + `EncourageDespawn(10)`,
+    /// which fires on a day tick only for a NON-exempt kind (6/23/42/210/211
+    /// are exempt) or on a dead target. The Servant (not exempt) climbs with
+    /// `0.03 * 2`; the Eater of Souls holds at dawn but flees a dead target.
+    #[test]
+    fn w4_d42_the_dawn_flee_doubles_the_accel_and_flags_despawn() {
+        let live = HoverTarget {
+            center_x: 0.0,
+            center_y: 0.0,
+            top_y: 0.0,
+            dead: false,
+        };
+        let dead = HoverTarget { dead: true, ..live };
+        let mut w = ground();
+        assert!(w.day_time, "the ground fixture is a day world");
+        // Day + the Servant (not on the `:51512` exemption list): -0.06.
+        let mut n = Npc::new(NpcKind::ServantOfCthulhu, 100.0, 60.0, 1, 0.0);
+        n.vy = 0.0;
+        hover_flee(&mut n, &w, live, HoverParams::SERVANT_OF_CTHULHU);
+        assert!((n.vy - (-0.06)).abs() < 1e-6, "0.03 × 2 = 0.06 (`:51514`)");
+        assert_eq!(n.despawn_timer, 10, "EncourageDespawn(10) (`:51515`)");
+        // Day + the exempt Eater of Souls: nothing writes.
+        let mut e = Npc::new(NpcKind::EaterOfSouls, 100.0, 60.0, 1, 0.0);
+        e.vy = 1.0;
+        hover_flee(&mut e, &w, live, HoverParams::EATER_OF_SOULS);
+        assert_eq!(e.vy, 1.0, "6 is on the `:51512` exemption list");
+        assert_eq!(e.despawn_timer, -1, "untouched (`Npc::new` seeds -1)");
+        // Night + a dead target: the dead arm fires regardless of the clock.
+        w.day_time = false;
+        let mut d = Npc::new(NpcKind::EaterOfSouls, 100.0, 60.0, 1, 0.0);
+        d.vy = 1.0;
+        hover_flee(&mut d, &w, dead, HoverParams::EATER_OF_SOULS);
+        assert!((d.vy - 0.96).abs() < 1e-6, "1 − 0.02 × 2 (`:51514`)");
+        assert_eq!(d.despawn_timer, 10);
+        // A dead target + the Parrot (252): its `num2` is the CanHit pair
+        // (`0.1` while the tracked box is hittable), so the drop is 0.2.
+        let mut parrot = Npc::new(NpcKind::Parrot, 800.0, 600.0, 1, 0.0);
+        parrot.target_rect = (810, 600, 20, 42);
+        parrot.vy = 0.0;
+        hover_flee(&mut parrot, &w, dead, HoverParams::PARROT);
+        assert!((parrot.vy - (-0.2)).abs() < 1e-6, "0.1 × 2 = 0.2 (`:51514`)");
+        assert_eq!(parrot.despawn_timer, 10);
+    }
+
     /// W4-d22: the per-kind drift / wet / dust-gate / dawn-exemption rows
-    /// re-read from `NPC.cs:50445-50447` (the num8/flag4 sets),
-    /// `:50695-50712` (the dust gate), `:50714-50753` (the wet rows) and
-    /// `:50906` (the dawn-flee exemption list).
+    /// re-read from `NPC.cs:51043-51045` (the num8/flag4/flag5 sets),
+    /// `:51297-51315` (the dust gate), `:51316-51355` (the wet rows) and
+    /// `:51512` (the dawn-flee exemption list).
     #[test]
     fn w4_d22_the_hover_drift_wet_dust_dawn_rows_match_the_csharp() {
-        // The num8 set (`:50445`) holds type 6; flag4 (`:50446`) holds
+        // The num8 set (`:51043`) holds type 6; flag4 (`:51044`) holds
         // 42/210/211; the servant (5) and Meteor Head (23) are in neither.
         assert_eq!(HoverParams::EATER_OF_SOULS.drift, HoverDrift::EaterOfSouls);
         assert_eq!(HoverParams::HORNET.drift, HoverDrift::Flag4);
@@ -2207,8 +2578,8 @@ mod tests {
         assert_eq!(HoverParams::SERVANT_OF_CTHULHU.wet, HoverWet::None);
         assert_eq!(HoverParams::METEOR_HEAD.wet, HoverWet::None);
         // The dust gates: 6/23 → Next(20)/type 18/this.scale (the
-        // bounce-list arm `:50695-50704`); 5 → Next(40)/type 5/stock 1.0
-        // (the else arm `:50708-50712`); 42 → NONE (the `:50695` type list
+        // bounce-list arm `:51297-51306`); 5 → Next(40)/type 5/stock 1.0
+        // (the else arm `:51310-51314`); 42 → NONE (the `:51297` type list
         // excludes it).
         assert_eq!(
             HoverParams::EATER_OF_SOULS.dust,
@@ -2223,7 +2594,7 @@ mod tests {
             Some(HoverDust { gate: 40, dust_type: 5, use_npc_scale: false, alpha: 0 })
         );
         assert_eq!(HoverParams::HORNET.dust, None);
-        // The dawn-flee exemption list (`:50906`) holds 6/23/42/210/211 —
+        // The dawn-flee exemption list (`:51512`) holds 6/23/42/210/211 —
         // every ported kind BUT the servant (5), which climbs away at dawn.
         assert!(HoverParams::EATER_OF_SOULS.dawn_exempt);
         assert!(HoverParams::HORNET.dawn_exempt);
@@ -2231,18 +2602,18 @@ mod tests {
         assert!(!HoverParams::SERVANT_OF_CTHULHU.dawn_exempt);
     }
 
-    // ---- W4-f4 witnesses: the hover dust gate (sites 50702/50710) ----
+    // ---- W4-f4 witnesses: the hover dust gate (sites 51304/51312) ----
     // WRITTEN NOT RUN (code-only). The mirror replays the gate draw +
     // the pool internals draw-for-draw; the colour census pins
     // `this.color` = default on every hover kind.
 
-    /// W4-f4 — site 50702 (`NPC.cs:50695-50705`): the Eater of Souls /
+    /// W4-f4 — site 51304 (`NPC.cs:51297-51307`): the Eater of Souls /
     /// Meteor Head arm. The Next(20) gate draws EVERY tick; on 0 the
     /// type-18 dust spawns at (x, y+h*0.25) over width×(int)(h*0.5),
     /// velocity (vx, 2), alpha 75, default colour, this.scale, then the
     /// ×0.5/×0.1 velocity posts. Type 18 hits no per-type tweak.
     #[test]
-    fn w4_f4_the_hover_bounce_arm_mirrors_site_50702() {
+    fn w4_f4_the_hover_bounce_arm_mirrors_site_51304() {
         let w = ground();
         let dctx = crate::npc::permissive_dust_ctx(&w);
         let mut npc = Npc::new(NpcKind::EaterOfSouls, 100.0, 100.0, 1, 0.0);
@@ -2267,10 +2638,14 @@ mod tests {
                     npc.vx, 2.0, 75,
                     tr_core::particles::Color::default(), npc.scale,
                 );
-                let dd = mirror.slot_mut(idx);
-                dd.velocity.x *= 0.5;
-                dd.velocity.y *= 0.1;
-                fired += 1;
+                // a04-s003-8: the live path guards the sentinel index
+                // (`hover_dust_wet`), so the mirror must too.
+                if idx != tr_core::particles::DUST_SENTINEL {
+                    let dd = mirror.slot_mut(idx);
+                    dd.velocity.x *= 0.5;
+                    dd.velocity.y *= 0.1;
+                    fired += 1;
+                }
             }
             hover_dust_wet(
                 &mut npc,
@@ -2297,11 +2672,11 @@ mod tests {
         }
     }
 
-    /// W4-f4 — site 50710 (`NPC.cs:50708-50712`): the servant's else arm.
+    /// W4-f4 — site 51312 (`NPC.cs:51310-51314`): the servant's else arm.
     /// The Next(40) gate, type 5, the DEFAULT alpha 0 / colour / scale 1f
     /// (the 7-arg overload — NOT the bounce arm's 75/this.scale).
     #[test]
-    fn w4_f4_the_hover_else_arm_mirrors_site_50710() {
+    fn w4_f4_the_hover_else_arm_mirrors_site_51312() {
         let w = ground();
         let dctx = crate::npc::permissive_dust_ctx(&w);
         let mut npc = Npc::new(NpcKind::ServantOfCthulhu, 100.0, 100.0, 1, 0.0);
@@ -2323,10 +2698,13 @@ mod tests {
                     npc.vx, 2.0, 0,
                     tr_core::particles::Color::default(), 1.0,
                 );
-                let dd = mirror.slot_mut(idx);
-                dd.velocity.x *= 0.5;
-                dd.velocity.y *= 0.1;
-                fired += 1;
+                // a04-s003-8: same sentinel guard as the live path.
+                if idx != tr_core::particles::DUST_SENTINEL {
+                    let dd = mirror.slot_mut(idx);
+                    dd.velocity.x *= 0.5;
+                    dd.velocity.y *= 0.1;
+                    fired += 1;
+                }
             }
             hover_dust_wet(
                 &mut npc,
@@ -2354,7 +2732,7 @@ mod tests {
         }
     }
 
-    /// W4-f4 — the `:50695` exclusion census, on the LIVE path
+    /// W4-f4 — the `:51297` exclusion census, on the LIVE path
     /// ([`hover_dust_wet`]): the Hornet (42) is in the bounce list but
     /// EXCLUDED — its `params.dust` is `None`, so the gate draws NOTHING
     /// (the `&&` short-circuits before `Main.rand`). The Probe (139) and
@@ -2364,10 +2742,17 @@ mod tests {
     fn w4_f4_the_excluded_hover_kinds_draw_nothing() {
         let w = ground();
         let dctx = crate::npc::permissive_dust_ctx(&w);
-        assert!(HoverParams::HORNET.dust.is_none(), "42 excluded (`:50695`)");
+        assert!(HoverParams::HORNET.dust.is_none(), "42 excluded (`:51297`)");
+        // a04-s003-10: the other §50695 exclusions (176/205/231-235/252)
+        // were unguarded — pin their `None` rows against the presets.
+        assert!(HoverParams::MOSS_HORNET.dust.is_none(), "176 excluded");
+        assert!(HoverParams::MOTH.dust.is_none(), "205 excluded");
+        assert!(HoverParams::HORNET_FATTY.dust.is_none(), "231 excluded");
+        assert!(HoverParams::HORNET_VARIANT.dust.is_none(), "235 excluded");
+        assert!(HoverParams::PARROT.dust.is_none(), "252 excluded");
         assert!(
             HoverParams::EATER_OF_SOULS.dust.is_some(),
-            "6 draws the `:50695` arm"
+            "6 draws the `:51297` arm"
         );
         let mut rng = UnifiedRandom::new(42);
         let before = rng.peek();
@@ -2399,7 +2784,76 @@ mod tests {
         }
         assert!(
             (0..6000).any(|i| dust.slot(i).active),
-            "the Eater of Souls (`:50695` arm) draws"
+            "the Eater of Souls (`:51297` arm) draws"
+        );
+    }
+
+    /// a04-s003-10 — the Moth (205) wet arm the `:51297` exclusion census
+    /// cannot reach: `:51328-51340` gives an in-water Moth its own buoyancy
+    /// (`×0.95` on a fall, `−0.5`, the `−4` clamp) and a `TargetClosest()`
+    /// re-pick. The arm lives in `npc_ai_style5::style5_tail`; this witness
+    /// drives that real function on a wet Moth instead of mirroring it.
+    #[test]
+    fn w4_f4_the_wet_moth_lifts_and_re_aims() {
+        let mut w = ground();
+        let mut n = Npc::new(NpcKind::Moth, 800.0, 600.0, 1, 0.0);
+        // `Entity.wet` is the same-tick liquid overlap (`npc.rs::is_wet`):
+        // fill every cell the Moth's box covers.
+        let (bw, bh) = n.size();
+        let (x0, x1) = (
+            (n.x / 16.0).floor() as i32,
+            ((n.x + bw - 0.01) / 16.0).floor() as i32,
+        );
+        let (y0, y1) = (
+            (n.y / 16.0).floor() as i32,
+            ((n.y + bh - 0.01) / 16.0).floor() as i32,
+        );
+        for ty in y0..=y1 {
+            for tx in x0..=x1 {
+                let i = w.index(tx, ty);
+                w.tiles[i].liquid = 255;
+            }
+        }
+        let cand = crate::npc_target::TargetCandidate {
+            active: true,
+            dead: false,
+            ghost: false,
+            x: 780.0,
+            y: 580.0,
+            width: 20,
+            height: 42,
+            aggro: 0,
+            item_animation: 0,
+            npc_type_no_aggro: false,
+            tank_pet: None,
+        };
+        let env = crate::npc_ai_style5::Style5TailEnv {
+            world: &w,
+            players: std::slice::from_ref(&cand),
+            ticker: 0,
+            get_good_world: false,
+            target_is_player: true,
+            target_center: (790.0, 601.0),
+            target_stealth: 0.0,
+            target_item_animation: 0,
+            net_mode: 0,
+        };
+        n.vy = 2.0;
+        n.target = 255;
+        let mut rng = UnifiedRandom::new(7);
+        let before = rng.clone();
+        let out = crate::npc_ai_style5::style5_tail(&mut n, &env, &mut rng);
+        assert!(n.wet, "the filled cells make the Moth wet");
+        assert!(
+            (n.vy - 1.4).abs() < 1e-6,
+            "2 × 0.95 − 0.5 = 1.4 (`:51330-51333`)"
+        );
+        assert_eq!(n.target, 0, "the wet Moth re-picks the target (`:51339`)");
+        assert_eq!(n.target_rect, (780, 580, 20, 42), "the re-picked rect");
+        assert_eq!(rng, before, "the Moth wet arm draws NOTHING");
+        assert!(
+            out.shot.is_none() && out.sounds.is_empty(),
+            "205 has no stinger arm (`:50739`'s family gate)"
         );
     }
 
@@ -2454,9 +2908,9 @@ mod tests {
         assert_eq!(parrot.ai[0], 0.0, "the Parrot (252) never drifts");
     }
 
-    /// I2-2 review — the `:50714` wet row (6/94/173/619) applies to the
+    /// I2-2 review — the `:51316` wet row (6/94/173/619) applies to the
     /// Crimera and the BloodSquid, and the Parrot (252, absent from
-    /// `:50656`) never takes the tile bounce.
+    /// `:51258`) never takes the tile bounce.
     #[test]
     fn i2_2_the_review_wet_rows_and_parrot_bounce() {
         let w = ground();
@@ -2499,55 +2953,74 @@ mod tests {
     }
 }
 
-/// `AI_007_TownEntities`'s melee weapon presets (`NPC.cs:55004-55054`).
+/// `AI_007_TownEntities`'s melee weapon presets (`NPC.cs:55628-55688`, the
+/// `ai[0] == 15f` swing arm). The SINGLE source for the swing table: the live
+/// arm `npc_ai_town.rs::town_attack_melee` consumes these consts.
 ///
-/// The `ai[0] == 15` swing state reads four per-type numbers: `num78` (the
-/// swing damage, later scaled by `GetAttackDamage_ForTownNPC`), `num79` (the
-/// swing knockback) and `num80`/`num81` (the swing's item width and height,
-/// which `NPC.GetSwingStats` takes).
+/// The C# locals are `num80` (the swing damage, later scaled by
+/// `GetAttackDamage_ForTownNPC((float)num80 * num2)`, `:55688`), `num81`
+/// (the swing knockback), `num82`/`num83` (the swing's item width and
+/// height, which `NPC.GetSwingStats` takes), `num79` (the attack time,
+/// `NPCID.Sets.AttackTime[type]`) and `maxValue4` (the cooldown roll width).
+/// a04-s003-4: the pre-audit doc named num78/num79 for damage/knockback and
+/// num80/num81 for the size — corrected; the Tax Collector's
+/// `GivenName == "Andrew"` ×2 damage/knockback easter egg (`:55666-55670`)
+/// lives in `town_attack_melee` (`npc_ai_town.rs`).
 #[derive(Clone, Copy, Debug)]
 pub struct TownWeaponParams {
-    /// `num78` вЂ” the swing damage before the difficulty multiplier.
+    /// `num80` — the swing damage before the difficulty multiplier.
     pub damage: i32,
-    /// `num79` вЂ” the swing knockback.
+    /// `num81` — the swing knockback.
     pub knockback: f32,
-    /// `num80` вЂ” the swing's item width (`GetSwingStats`'s `itemWidth`).
+    /// `num82` — the swing's item width (`GetSwingStats`'s `itemWidth`).
     pub width: i32,
-    /// `num81` вЂ” the swing's item height (`GetSwingStats`'s `itemHeight`).
+    /// `num83` — the swing's item height (`GetSwingStats`'s `itemHeight`).
     pub height: i32,
+    /// `num79` — the attack time (`NPCID.Sets.AttackTime[type]`).
+    pub attack_time: i32,
+    /// `maxValue4` — the idle/cooldown roll width (`Next(maxValue4)`).
+    pub cd_rand: i32,
 }
 
 impl TownWeaponParams {
-    /// The Dye Trader's exotic scimitar (`NPC.cs:55018-55025`): the damage 11,
-    /// the knockback 4.25 and the 32x32 scimitar.
+    /// The Dye Trader's exotic scimitar (`NPC.cs:55651-55658`): the damage 11,
+    /// the knockback 4.25 and the 32x32 scimitar, attack time 12 / roll 6.
     pub const DYE_TRADER: Self = Self {
         damage: 11,
         knockback: 4.25,
         width: 32,
         height: 32,
+        attack_time: 12,
+        cd_rand: 6,
     };
-    /// The Tax Collector's cane (`NPC.cs:55026-55038`): the damage 9, the
-    /// knockback 3.5 and the 28x28 cane.
+    /// The Tax Collector's cane (`NPC.cs:55659-55671`): the damage 9, the
+    /// knockback 3.5 and the 28x28 cane, attack time 9 / roll 3.
     pub const TAX_COLLECTOR: Self = Self {
         damage: 9,
         knockback: 3.5,
         width: 28,
         height: 28,
+        attack_time: 9,
+        cd_rand: 3,
     };
-    /// The Stylist's scissors (`NPC.cs:55039-55045`): the damage 10, the
-    /// knockback 5 and the 32x32 scissors.
+    /// The Stylist's scissors (`NPC.cs:55672-55679`): the damage 10, the
+    /// knockback 5 and the 32x32 scissors, attack time 15 / roll 8.
     pub const STYLIST: Self = Self {
         damage: 10,
         knockback: 5.0,
         width: 32,
         height: 32,
+        attack_time: 15,
+        cd_rand: 8,
     };
-    /// The town pets' shared row (`NPC.cs:55047-55053`): the damage 10, the
-    /// knockback 3 and the 32x32 claw.
+    /// The town pets' shared row (`NPC.cs:55680-55687`): the damage 10, the
+    /// knockback 3 and the 32x32 claw, attack time 15 / roll 8.
     pub const TOWN_PET: Self = Self {
         damage: 10,
         knockback: 3.0,
         width: 32,
         height: 32,
+        attack_time: 15,
+        cd_rand: 8,
     };
 }

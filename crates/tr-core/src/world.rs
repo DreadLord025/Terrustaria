@@ -92,6 +92,13 @@ pub struct World {
     /// `SpreadGrass` may convert dirt below `worldSurface`; cleared after the
     /// loops (`:71604`/`:71614`). Runtime-only (not persisted).
     pub grow_grass_underground: bool,
+    /// The `Liquid.tilesIgnoreWater(ignoreSolids: true)` window
+    /// (`Liquid.cs:69-73` -> `WorldGen.SetBoulderSolidity` `:11009-11019`,
+    /// `Main.tileSolid[546]`): while set, the grate 546 and the nine boulder
+    /// kinds read as non-solid in the worldgen `SolidTile` predicates — the
+    /// ShimmerCleanUp Shimmerator window (`WorldGen.cs:35162`/`:35205`) whose
+    /// `KillTile` cascade must see the boulders passable. Runtime-only.
+    pub ignore_solids: bool,
     /// `WorldGen.treeShakes`' per-day dedupe (`WorldGen.cs:63143`): the
     /// shaken tree bases (bottom x, bottom y), capped at 500. Runtime-only.
     pub tree_shakes: Vec<(i32, i32)>,
@@ -112,15 +119,25 @@ pub struct World {
     /// entrance anchor. Written by the dungeon step (the `plan_spans`
     /// `dungeon_x` + its surface row) and read from the `.wld` header; the
     /// Plantera bulb event's jungle-half rectangle keys on it
-    /// (`WorldGen.cs:74129`, W4-c31 jungle residuals). 0 = unset.
+    /// (`WorldGen.cs:74129`, W4-c31 jungle residuals). 0 = unset here, while
+    /// the C# reset sentinel is -1 (`WorldGen.cs:3182-3183`) — readers must
+    /// test `> 0`, not `>= 0` (`growth.rs:638`; the `world_sim/npcs.rs` Old
+    /// Man arm tests `> 0` too, a01-s64-4).
     pub dungeon_x: i32,
     /// `Main.dungeonY` (`Main.cs:1117`) — the dungeon anchor row (the same
     /// reset/discovery sites as [`Self::dungeon_x`]).
     pub dungeon_y: i32,
     /// `Main.worldSurface`: below this row the sun does not reach the surface.
     pub world_surface: f64,
+    /// `GenVars.worldSurfaceHigh` (`TerrainPass.cs:233`): the highest surface
+    /// row of the terrain pass. Read by the dual-dungeon underground entrance
+    /// arm (`DungeonCrawler.cs:324`).
+    pub surface_high: f64,
     /// `Main.rockLayer`: top of the underground rock layer.
     pub rock_layer: f64,
+    /// `GenVars.rockLayer` (`TerrainPass.cs:232`): the RAW running rock line
+    /// before the /6 snap. The remix lava override reads it (`:218`, A1-5).
+    pub rock_raw: f64,
     /// `GenVars.desertHiveHigh` (`WorldGen.cs:11147`): the underground desert
     /// hive's tight top row — reset to `maxTilesY` and narrowed by
     /// `UpdateDesertHiveBounds` (`:10991-10997`) as the hive carves. Published
@@ -134,6 +151,14 @@ pub struct World {
     pub time: f64,
     /// `Main.dayTime`: whether the saved world is in daylight.
     pub day_time: bool,
+    /// `Main.sunModY` (`Main.cs:2395` region): the per-world sun vertical
+    /// offset, written by the client `18 SetTime` reader
+    /// (`MessageBuffer.cs:1347`; a14-g19-7). Consumed only by the title-screen
+    /// celestial drag (`Main.cs:62983-63007`, `gameMenu && netMode != 1`), so
+    /// a client stores but never reads it — parity with the C# field.
+    pub sun_mod_y: i16,
+    /// `Main.moonModY` (`MessageBuffer.cs:1348`): the sibling moon offset.
+    pub moon_mod_y: i16,
     /// `Main.moonType` (0..8): which `Images/Moon_*` sheet is drawn.
     pub moon_type: u8,
     /// `Main.moonPhase` (0..7): the current-moon row in the sheet; advances one
@@ -228,6 +253,12 @@ pub struct World {
     /// `NPC.downedBoss2 && WorldGen.crimson`) reads it; the shop/lang/loot
     /// consumers still fold their own defaults (their lanes' rows).
     pub crimson: bool,
+    /// `GenVars.crimsonLeft` (`WorldGen.cs:11242`, drawn `Next(2)` at the
+    /// Reset): which world half carries the crimson. Independent of
+    /// [`Self::crimson`] — a corrupt world still draws a crimson side. Read by
+    /// `AddBuriedChest`'s side gate (`WorldGen.cs:36600`, ported in
+    /// `buried_chest.rs`) and the dungeon chest flags.
+    pub crimson_left: bool,
     /// `WorldGen.snowBG` (`setBG` slot 3), `desertBG` (slot 6) and `oceanBG`
     /// (slot 7) — the three style bytes the W4-g71 lane adopts. The snow slot
     /// also drives `Main.snowMntBG`, the desert slot the four
@@ -261,6 +292,14 @@ pub struct World {
     /// and for the explicit setters) rather than the "no text" default of a
     /// generated world.
     pub seed_text_known: bool,
+    /// The four world bounds the `.wld` header stores: `[left, right, top,
+    /// bottom]` (`WorldFile.cs:1245-1248` write / `:1997-2000` read, the
+    /// `Main.leftWorld/rightWorld/topWorld/bottomWorld` floats truncated to
+    /// `int`). `None` = a world that never came from a header (a generated
+    /// world): `WorldGen.setWorldSize` only assigns `right = maxTilesX * 16`
+    /// and `bottom = maxTilesY * 16` (`WorldGen.cs:6497-6503`), so the writer
+    /// falls back to that same derivation with `0` left/top.
+    pub bounds: Option<[i32; 4]>,
     /// `Main.GameMode` (`WorldFile.cs:1240` write / `:1985` read): the world's
     /// difficulty — 0 Classic / 1 Expert / 2 Master / 3 Journey
     /// (`GameModeID.cs:15-22`, `Main.IsJourneyMode` `:2634`). The expert/master
@@ -445,7 +484,7 @@ pub struct World {
     pub downed_christmas_santank: bool,
     /// W4-f39: `Main.xMas` / `Main.halloween` (`Main.cs:609`/`:611`) — the
     /// resolved season flags, re-derived at every dawn by `checkXMas` /
-    /// `checkHalloween` (`Main.cs:65390-65391`) and at world load
+    /// `checkHalloween` (`Main.cs:67231-67232`) and at world load
     /// (`WorldFile.cs:651-652`). Runtime-only: the C# does not save them
     /// (they re-derive from the date + the saved force flags).
     pub xmas: bool,
@@ -453,7 +492,8 @@ pub struct World {
     /// W4-f39: `Main.forceXMasForToday` / `Main.forceHalloweenForToday`
     /// (`Main.cs:613`/`:615`) — the moon-event temporary season (wave >= 15),
     /// re-derived at dawn by `CheckForMoonEventsStartingTemporarySeasons`
-    /// (`Main.cs:65389`). The C# saves them (`WorldFile.cs:1386-1387`) but
+    /// (`Main.cs:67230`, inside its `netMode != 1` guard `:11206`).
+    /// The C# saves them (`WorldFile.cs:1386-1387`) but
     /// the port's moon event is itself runtime-only, so these ride the same
     /// transient (ANALYSIS "The season/date gates").
     pub force_xmas_for_today: bool,
@@ -749,18 +789,14 @@ pub struct World {
     pub dd2_wave: i32,
     /// `NPC.waveKills` — the current wave's kill count.
     pub dd2_wave_kills: f32,
-    /// `DD2Event._crystalsDropping_toDrop`-family bookkeeping's port: the
-    /// event's spawn hold (`_timeLeftUntilSpawningBegins`).
+    /// `DD2Event._timeLeftUntilSpawningBegins` (`DD2Event.cs:102-113`) — the
+    /// event's spawn hold. `TimeLeftBetweenWaves` is a property over this
+    /// SAME storage, not a second counter: `SetEnemySpawningOnHold` writes it
+    /// and sends 116 with that value (`DD2Event.cs:946-952`), the client's 116
+    /// arm assigns it, and the overhead timer / skip gate read it
+    /// (`:1781`/`:1797`). The decay and the wave-break latch write this field.
+    /// W4-g50, a01-s64-2.
     pub dd2_spawn_hold: i32,
-    /// `DD2Event.TimeLeftBetweenWaves` (`DD2Event.cs:101-113`) — a property
-    /// over the SAME `_timeLeftUntilSpawningBegins` storage as
-    /// [`World::dd2_spawn_hold`], not a second counter. The `116` wire sets
-    /// it (`MessageBuffer.cs:3864`) and the client's overhead timer / skip
-    /// gate read it (`:46100-46103`, `:1781`/`:1797`). The port keeps this
-    /// field only because the client arm writes it through a field; treat it
-    /// as an alias of `dd2_spawn_hold` (whose decay/`SetEnemySpawningOnHold`
-    /// writes the shared value). W4-g50.
-    pub dd2_time_left_between_waves: i32,
     /// `NPC.ShieldStrengthTower*` (`NPC.cs:6399-6405`): the four Lunar
     /// towers' shield strengths — raised at the spawn (`WorldGen.cs:86688`),
     /// spent by damage, zeroed at the reset (`NPC.cs:95247`).
@@ -916,8 +952,11 @@ pub struct World {
     pub tax_collector: bool,
     pub saved_mech: bool,
     /// `Main.anglerQuest` (`Main.cs:1785`): the INDEX into the 41-entry
-    /// quest-fish pool (`Main.cs:67032`'s `anglerQuestItemNetIDs`).
-    pub angler_quest: u8,
+    /// quest-fish pool (`Main.cs:67032`'s `anglerQuestItemNetIDs`). The C#
+    /// field is a plain `int` (`WorldFile.cs:2192` `reader.ReadInt32()`), so
+    /// the port keeps the full i32 — a `u8` narrowing dropped the top 24 bits
+    /// (a15-tw03-3).
+    pub angler_quest: i32,
     /// `Main.anglerQuestFinished` (`Main.cs:1783`): today's quest is
     /// handed in (`NPCChatText_DoAnglerQuest`, `Main.cs:40251`); the
     /// day reset clears it (`AnglerQuestSwap`, `Main.cs:3761`).
@@ -1088,6 +1127,13 @@ pub struct World {
     /// load re-rolls it (`:2144` `-genRand.Next(8640, 86400)`), so the stored
     /// value is informational; the g69 CloudField lane owns the live machine.
     pub cloud_bg_active: i32,
+    /// `Main.noSpidersSeed` (`WorldFile.cs:1446` write / `:2537` read, gate
+    /// `version >= 328`): the persisted derived flag of the
+    /// `noSpiderCaves`/`manySpiderCaves` pair
+    /// (`WorldGen.noSpiders`, `WorldGen.cs:305-315`). The port's own
+    /// `FORMAT_VERSION` is 326, so it never writes the tail byte; a retail
+    /// 1.4.6.x `.wld` (version 328+) sets it here on import.
+    pub no_spiders_seed: bool,
     /// `Main.numClouds` (`WorldFile.cs:1327` write / `:2145` read): the cloud
     /// count (the C# casts to a short on write). The g69 CloudField lane's
     /// `update_num_clouds` walk owns the live value; the file round-trips it.
@@ -1168,6 +1214,7 @@ impl World {
             tile_object_random_cache: None,
             allowed_to_spread_infections: true,
             grow_grass_underground: false,
+            ignore_solids: false,
             tree_shakes: Vec::new(),
             // `Main.AnnouncementBoxDisabled`'s stock is false (the launch
             // switch off) and `Main.AnnouncementBoxRange`'s stock is -1
@@ -1198,7 +1245,9 @@ impl World {
             dungeon_x: 0,
             dungeon_y: 0,
             world_surface: height as f64 * 0.25,
+            surface_high: height as f64 * 0.25,
             rock_layer: height as f64 * 0.45,
+    rock_raw: height as f64 * 0.45,
             // `WorldGen.Reset` (`WorldGen.cs:11147-11148`): the desert-hive
             // sentinels maxTilesY / 0 until a hive narrows them.
             desert_hive_high: height,
@@ -1207,6 +1256,8 @@ impl World {
             day_time: true,
             moon_type: 0,
             moon_phase: 0,
+            sun_mod_y: 0,
+            moon_mod_y: 0,
             downed_slime_king: false,
             downed_queen_slime: false,
             downed_eoc: false,
@@ -1315,6 +1366,7 @@ impl World {
             hallow_bg_style: 0,
             crimson_bg_style: 0,
             crimson: false,
+            crimson_left: false,
             mushroom_bg_style: 0,
             snow_bg_style: 0,
             desert_bg_style: 0,
@@ -1326,6 +1378,7 @@ impl World {
             seed: 0,
             seed_text: String::new(),
             seed_text_known: false,
+            bounds: None,
             // `Main.GameMode`'s classic default (`WorldFile.cs:2035`'s pre-112
             // arm, `GameModeID.Normal`).
             game_mode: 0,
@@ -1375,7 +1428,6 @@ impl World {
             dd2_wave: 0,
             dd2_wave_kills: 0.0,
             dd2_spawn_hold: 0,
-            dd2_time_left_between_waves: 0,
             dd2_lost: false,
             dd2_lane_rate: crate::dd2::LANE_SPAWN_RATE,
             dd2_crystal_alive: false,
@@ -1468,6 +1520,7 @@ impl World {
             lantern_night_next_night_is_genuine: false,
             wind_speed_target: 0.0,
             cloud_bg_active: 0,
+            no_spiders_seed: false,
             num_clouds: 0,
             manifest_json: String::new(),
             saved_bartender: false,
@@ -1609,10 +1662,13 @@ impl World {
     /// sandstorm quad, the lantern quad and the meteor/coin-rain residue.
     ///
     /// The tenth anniversary keeps the genuine party except on skyblock
-    /// (`:1022-1025`). The native `.trwld` writer stores the clock and the
-    /// seed masks only, so [`crate::save`] cannot carry these fields; the load
-    /// calls this alone to re-derive the creation-time scheduler state from
-    /// the stored seeds (the `.wld` flags block carries its own copy).
+    /// (`:1022-1025`). This is the `SaveWorld(resetTime: true)` table: the C#
+    /// runs it only from `SaveNewWorld` (`WorldFile.cs:933`), never on the
+    /// load path, which restores the saved temps (`WorldFile.cs:1056`
+    /// SetTempToOngoing). The v23 `.trwld` flags block persists and restores
+    /// every one of these fields ([`crate::save`] writer/reader), exactly like
+    /// the `.wld` flags block, so a load must NOT call this — it would clobber
+    /// the saved scheduler state.
     pub fn reset_event_schedulers(&mut self) {
         self.cultist_delay = 86400;
         self.party_manual = false;
@@ -1740,33 +1796,51 @@ impl World {
         }
     }
 
-    /// W4-f39: `UpdateTime_StartDay`'s season trio (`Main.cs:65389-65391`):
+    /// W4-f39: `UpdateTime_StartDay`'s season trio (`Main.cs:67230-67232`):
     /// `CheckForMoonEventsStartingTemporarySeasons()` then `checkXMas()` then
-    /// `checkHalloween()`, ahead of `stopMoonEvent` (`:65392`) — the moon
+    /// `checkHalloween()`, ahead of `stopMoonEvent` (`:67233`) — the moon
     /// state is sampled BEFORE the caller's stop clears it. `(month, day)`
     /// is the caller-pinned wall-clock date (the `FixtureClock` seam —
     /// `tr_core::season::now_month_day()` at runtime, a fixed date in tests).
     /// The `*Forever` flags are the endless micro seeds
-    /// (`WorldGen.cs:572-578`'s `InitializeSecretSeeds` writes). Draw-free.
+    /// (`WorldGen.cs:554-561`'s `InitializeSecretSeeds` writes). Draw-free.
+    ///
+    /// Single-player (`Main.netMode == 0`), so the C# `netMode != 1` guard
+    /// (`Main.cs:11206`) passes and the temporary-season pair IS re-derived;
+    /// the multiplayer-client arm is [`Self::refresh_seasons_with_client`].
     pub fn refresh_seasons(&mut self, month: u32, day: u32) {
+        self.refresh_seasons_with_client(month, day, false);
+    }
+
+    /// [`Self::refresh_seasons`] with the `Main.netMode == 1` client arm:
+    /// `Main.CheckForMoonEventsStartingTemporarySeasons` (`Main.cs:11204-11240`)
+    /// wraps the WHOLE `force*ForToday` re-derivation in `if (netMode != 1)`,
+    /// so a client keeps the pair the server sent (`MessageBuffer` 57/58) and
+    /// only the two date checks (`:67231-67232`, outside the guard) run.
+    /// Draw-free; the flip broadcast is the caller's.
+    pub fn refresh_seasons_with_client(&mut self, month: u32, day: u32, client: bool) {
         let force_halloween_forever = self
             .micro_seeds
             .contains(crate::seeds::MicroSeedFlags::ENDLESS_HALLOWEEN);
         let force_xmas_forever = self
             .micro_seeds
             .contains(crate::seeds::MicroSeedFlags::ENDLESS_CHRISTMAS);
-        // `Main.cs:65389` — the temporary-season re-derivation reads the
-        // RUNNING event (the caller runs this before `stop_moon_event`).
-        let (h, x) = crate::season::moon_event_temporary_seasons(
-            self.pumpkin_moon,
-            self.snow_moon,
-            self.wave_number,
-            force_halloween_forever,
-            force_xmas_forever,
-        );
-        self.force_halloween_for_today = h;
-        self.force_xmas_for_today = x;
-        // `Main.cs:65390-65391` — the two checks, xMas first.
+        // `Main.cs:11206` — the `netMode != 1` guard: only the deriving arm
+        // rewrites the pair. `:67230` — the re-derivation reads the RUNNING
+        // event (the caller runs this before `stop_moon_event`).
+        if !client {
+            let (h, x) = crate::season::moon_event_temporary_seasons(
+                self.pumpkin_moon,
+                self.snow_moon,
+                self.wave_number,
+                force_halloween_forever,
+                force_xmas_forever,
+            );
+            self.force_halloween_for_today = h;
+            self.force_xmas_for_today = x;
+        }
+        // `Main.cs:67231-67232` — the two checks, xMas first, both OUTSIDE the
+        // guard: they read whatever pair the deriving arm or the server left.
         self.xmas = crate::season::check_xmas(
             month,
             day,
@@ -2107,17 +2181,14 @@ impl World {
     }
 
     /// `NPC.downedMechBossAny` (`NPC.cs:6421`) — "any of the three mech
-    /// bosses down". The C# reads the single saved byte (`WorldFile.cs:2088`);
-    /// the port's mech kill arms (`world_sim/npcs.rs:15104-15168`) currently
-    /// write only the per-boss flags, so this OR stands in for the byte and a
-    /// loaded `.wld` whose byte is false beside a true per-boss flag diverges.
-    /// Once those arms also write `downed_mech_boss_any` (as `NPC.cs:79427`/
-    /// `:79470`/`:79477` do) drop the OR.
+    /// bosses down". The C# reads the single saved byte (`WorldFile.cs:2088`),
+    /// which the port persists too (`save.rs:1427`/`:2136`) and which the mech
+    /// kill arms set beside the per-boss flags (`world_sim/npcs.rs:16218-
+    /// 16305`, as `NPC.cs:80384`/`:80427`/`:80434` do). The getter is the
+    /// stored byte ALONE (a01-s66-1) — the per-boss flags are separate C#
+    /// statics (`:6431-6433`) and are not ORed in.
     pub fn downed_mech_boss_any(&self) -> bool {
         self.downed_mech_boss_any
-            || self.downed_mech_boss1
-            || self.downed_mech_boss2
-            || self.downed_mech_boss3
     }
 
     /// `DD2Event.DownedInvasionAnyDifficulty` (`DD2Event.cs:89-99`):
@@ -2378,11 +2449,17 @@ impl World {
     /// `Tile.wallColor()` (`Tile.cs:335-343`, `bTileHeader & 0x1F`).
     #[inline]
     pub fn wall_paint(&self, x: i32, y: i32) -> u8 {
+        if !self.in_bounds(x, y) {
+            return 0;
+        }
         self.extras_at(self.index(x, y)) & 0x1f
     }
 
     #[inline]
     pub fn set_wall_paint(&mut self, x: i32, y: i32, paint: u8) {
+        if !self.in_bounds(x, y) {
+            return;
+        }
         let idx = self.index(x, y);
         let b = self.extras_at(idx);
         self.set_extras_at(idx, (b & !0x1f) | (paint & 0x1f));
@@ -2391,11 +2468,17 @@ impl World {
     /// `Tile.invisibleBlock()` (`Tile.cs:528-531`, Echo coating).
     #[inline]
     pub fn invisible_block(&self, x: i32, y: i32) -> bool {
+        if !self.in_bounds(x, y) {
+            return false;
+        }
         self.extras_at(self.index(x, y)) & 0x20 != 0
     }
 
     #[inline]
     pub fn set_invisible_block(&mut self, x: i32, y: i32, on: bool) {
+        if !self.in_bounds(x, y) {
+            return;
+        }
         let idx = self.index(x, y);
         let b = self.extras_at(idx);
         self.set_extras_at(idx, if on { b | 0x20 } else { b & !0x20 });
@@ -2404,11 +2487,17 @@ impl World {
     /// `Tile.invisibleWall()` (`Tile.cs:545-548`, Echo coating).
     #[inline]
     pub fn invisible_wall(&self, x: i32, y: i32) -> bool {
+        if !self.in_bounds(x, y) {
+            return false;
+        }
         self.extras_at(self.index(x, y)) & 0x40 != 0
     }
 
     #[inline]
     pub fn set_invisible_wall(&mut self, x: i32, y: i32, on: bool) {
+        if !self.in_bounds(x, y) {
+            return;
+        }
         let idx = self.index(x, y);
         let b = self.extras_at(idx);
         self.set_extras_at(idx, if on { b | 0x40 } else { b & !0x40 });
@@ -2417,11 +2506,17 @@ impl World {
     /// `Tile.fullbrightWall()` (`Tile.cs:718-721`, Glow coating).
     #[inline]
     pub fn fullbright_wall(&self, x: i32, y: i32) -> bool {
+        if !self.in_bounds(x, y) {
+            return false;
+        }
         self.extras_at(self.index(x, y)) & 0x80 != 0
     }
 
     #[inline]
     pub fn set_fullbright_wall(&mut self, x: i32, y: i32, on: bool) {
+        if !self.in_bounds(x, y) {
+            return;
+        }
         let idx = self.index(x, y);
         let b = self.extras_at(idx);
         self.set_extras_at(idx, if on { b | 0x80 } else { b & !0x80 });
@@ -2469,8 +2564,9 @@ impl World {
         }
     }
 
-    /// Swaps the tile's kind with `other` when the current kind is `expected`
-    /// (the 421/422 wire-lamp pair, `Wiring.cs:1013-1026`).
+    /// Sets the tile's kind to `other` when it differs (no `expected` guard —
+    /// the caller picks the 421/422 target and applies the actuator gate,
+    /// `Wiring.cs:1017-1031`).
     pub fn swap_tile_kind(&mut self, x: i32, y: i32, other: u16) {
         if let Some(t) = self.tile_mut(x, y) {
             if t.kind != other {
@@ -3221,6 +3317,17 @@ mod tests {
         // And the same 1/9 rolls in the normal window.
         let mut w = World::new("t".into(), 40, 40);
         assert!(w.roll_blood_moon(0.11, false, true, false));
+        // The 1-in-9 gate is exact: a hair below hits, the boundary misses
+        // (`:65335-65341`).
+        let mut w = World::new("t".into(), 40, 40);
+        assert!(w.roll_blood_moon(1.0 / 9.0 - 1e-12, false, true, false));
+        let mut w = World::new("t".into(), 40, 40);
+        assert!(!w.roll_blood_moon(1.0 / 9.0, false, true, false));
+        // The anniversary gate is 1-in-6 with the same boundary rule.
+        let mut w = World::new("t".into(), 40, 40);
+        assert!(w.roll_blood_moon(1.0 / 6.0 - 1e-12, true, true, false));
+        let mut w = World::new("t".into(), 40, 40);
+        assert!(!w.roll_blood_moon(1.0 / 6.0, true, true, false));
     }
 
     #[test]
@@ -3230,7 +3337,7 @@ mod tests {
         let mut w = World::new("t".into(), 40, 40);
         w.sundial_cooldown = 8;
         w.hard_mode = true;
-        w.downed_mech_boss2 = true;
+        w.downed_mech_boss_any = true; // the kill arms set the stored byte
         assert!(w.roll_eclipse(0, true, w.downed_mech_boss_any()));
         assert!(w.eclipse);
         assert_eq!((w.sundial_cooldown, w.moondial_cooldown), (0, 0));
@@ -3239,6 +3346,11 @@ mod tests {
         w.hard_mode = true;
         assert!(!w.roll_eclipse(0, true, false));
         assert!(!w.roll_eclipse(0, false, true));
+        // Any non-zero roll is a miss (`Main.cs:67261`: `Next(20) == 0`).
+        let mut w = World::new("t".into(), 40, 40);
+        w.hard_mode = true;
+        assert!(!w.roll_eclipse(1, true, true));
+        assert!(!w.roll_eclipse(19, true, true));
     }
 
     use super::*;
@@ -3563,6 +3675,37 @@ mod tests {
         assert!(w.fast_forward_to_dusk);
         assert_eq!(w.moondial_cooldown, 8);
     }
+
+    /// a17-seas-01-3: `Main.CheckForMoonEventsStartingTemporarySeasons`
+    /// (`Main.cs:11204-11240`) puts the WHOLE `force*ForToday` re-derivation
+    /// behind `if (netMode != 1)`; the two date checks (`:67231-67232`) sit
+    /// outside it. Single-player is the guard-passes arm.
+    #[test]
+    fn a17_seas_01_3_the_client_arm_keeps_the_force_pair_it_was_sent() {
+        // Client (`netMode == 1`): the stale `true` the server pushed survives
+        // a dawn that would re-derive `false` (no moon event running), and the
+        // kept pair still feeds `checkHalloween` (`:67232`).
+        let mut c = World::new("t".into(), 8, 8);
+        c.force_halloween_for_today = true;
+        c.refresh_seasons_with_client(3, 3, true);
+        assert!(
+            c.force_halloween_for_today,
+            "the netMode != 1 guard skips the re-derivation"
+        );
+        assert!(c.halloween, "the kept pair still feeds checkHalloween");
+        // Single-player (`netMode == 0`): the same dawn re-derives `false`.
+        let mut s = World::new("t".into(), 8, 8);
+        s.force_halloween_for_today = true;
+        s.refresh_seasons(3, 3);
+        assert!(!s.force_halloween_for_today, "the guard passes: re-derived");
+        assert!(!s.halloween, "Mar 3 is outside every season window");
+        // The deriving arm itself (`:11214`): a wave-15 pumpkin moon latches.
+        let mut m = World::new("t".into(), 8, 8);
+        m.pumpkin_moon = true;
+        m.wave_number = 15;
+        m.refresh_seasons(3, 3);
+        assert!(m.force_halloween_for_today && m.halloween, "wave 15 latches");
+    }
 }
 
 #[cfg(test)]
@@ -3706,6 +3849,13 @@ mod w4_d15_starfall_boost_tests {
         w2.roll_morning_invasion(&mut rng2, false);
         assert!(!w2.invasion_arm_pending, "the census gates the arm only");
         assert_eq!(w2.invasion_type, 0);
+        // The draw still happened on the failed census: a twin advanced by
+        // exactly one `Next(30)` must match. A regression to
+        // `can_start_invasion && rng.next_max(max) == 0` (C# draws first,
+        // `Main.cs:67303`) would skip the draw and leave `rng2` at the seed.
+        let mut twin = UnifiedRandom::new(seed);
+        let _ = twin.next_max(30);
+        assert_eq!(rng2, twin, "the draw rides the stream; only the arm is gated");
     }
 
     /// I9-19 — the Frost Moon wave advance carries the C# wave text
@@ -3732,5 +3882,71 @@ mod w4_d15_starfall_boost_tests {
         let tick = w.report_frost_moon_kill_full(1);
         assert!(tick.report.is_none());
         assert!(tick.wave_text.is_none());
+    }
+
+    /// I9-19b — the Pumpkin Moon walk carries its own wave text and icon 2
+    /// (`NPC.cs:79554-79608`, `ReportInvasionProgress(..., 2, wave)`,
+    /// `NPC.cs:79667`).
+    #[test]
+    fn i9_19b_the_pumpkin_walk_broadcasts_icon_two() {
+        let mut w = World::new("t".into(), 8, 8);
+        w.pumpkin_moon = true;
+        w.wave_number = 1;
+        w.wave_kills = 24.0;
+        // 305 (Scarecrow) scores 1 → 25 reaches wave 1's requirement.
+        let tick = w.report_pumpkin_moon_kill_full(305);
+        assert_eq!(w.wave_number, 2, "the wave advanced");
+        let (display, ids) = tick.wave_text.expect("the wave-2 broadcast");
+        assert_eq!(display, 2, "`GetInvasionWaveText(2, ...)`");
+        assert_eq!(ids, &[326, 305]);
+        assert_eq!(
+            tick.report,
+            Some((0, 40, 2, 2)),
+            "waveKills 0 against wave 2's 40, icon 2 (pumpkin)"
+        );
+    }
+
+    /// I9-19c — both wave-text tables are wired in pre-advance order (the
+    /// switch runs on `waveNumber` BEFORE the increment, `NPC.cs:79408-79467`
+    /// / `:79551-79609`), zero-index rows are unreachable, and spot rows
+    /// (including the terminal `-1` row) match the C# argument lists.
+    #[test]
+    fn i9_19c_the_wave_text_tables_are_wired_in_order() {
+        for wave in 1..=19i32 {
+            assert_eq!(
+                World::moon_wave_text(&World::FROST_WAVE_TEXT, wave),
+                Some(World::FROST_WAVE_TEXT[wave as usize - 1]),
+                "frost wave {wave}"
+            );
+            assert_eq!(
+                World::moon_wave_text(&World::PUMPKIN_WAVE_TEXT, wave),
+                Some(World::PUMPKIN_WAVE_TEXT[wave as usize - 1]),
+                "pumpkin wave {wave}"
+            );
+        }
+        assert!(World::moon_wave_text(&World::FROST_WAVE_TEXT, 0).is_none());
+        assert!(World::moon_wave_text(&World::FROST_WAVE_TEXT, 20).is_none());
+        // Spot rows against the C# switch argument lists. The table index is
+        // `case - 1` (index 0 holds `case 1`, `NPC.cs:79410-79412`), so
+        // `case 9` (`:79434-79436`) sits at index 8 and `case 10`
+        // (`:79437-79439`) at index 9.
+        assert_eq!(
+            World::FROST_WAVE_TEXT[8],
+            (10, &[346u16, 344, 351, 338, 347][..])
+        );
+        assert_eq!(
+            World::FROST_WAVE_TEXT[9],
+            (11, &[345u16, 352, 338, 342][..])
+        );
+        assert_eq!(World::FROST_WAVE_TEXT[18], (-1, &[345u16, 346, 344][..]));
+        assert_eq!(
+            World::PUMPKIN_WAVE_TEXT[8],
+            (10, &[327u16, 329, 326][..])
+        );
+        assert_eq!(
+            World::PUMPKIN_WAVE_TEXT[9],
+            (11, &[325u16, 330, 326][..])
+        );
+        assert_eq!(World::PUMPKIN_WAVE_TEXT[18], (-1, &[327u16, 325, 315][..]));
     }
 }

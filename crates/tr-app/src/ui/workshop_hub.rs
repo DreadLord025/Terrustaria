@@ -14,6 +14,7 @@
 //!   scope (§J.3).
 
 use glam::Vec2;
+use tr_core::localization::GameCulture;
 use tr_render::SpriteRenderer;
 
 use crate::assets;
@@ -65,9 +66,10 @@ const DESCRIPTION_KEYS: [&str; 4] = [
 /// Every static rect of the hub (`OnInitialize`, `:45-118`).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct Layout {
-    /// The 600-wide root at Top 250, Height 350 (`:48-57`).
+    /// The 600-wide root at Top 250, Height 350 (`:48-57`); 375 on the six
+    /// long-translation cultures (`:51-56`).
     pub root: [f32; 4],
-    /// The container panel, Height 260 (`:59-62`).
+    /// The container panel, Height 260 (`:59-62`); 285 localized.
     pub panel: [f32; 4],
     /// The 154 px button block (`:63-66`, `SetPadding(0)`).
     pub block: [f32; 4],
@@ -78,7 +80,8 @@ pub(crate) struct Layout {
     /// `Top 166-8 = 158`, `Width (0, 1)`, the sheet's own height.
     pub separator: [f32; 4],
     /// The description highlight (`AddDescriptionPanel`, `:113/:216-230`):
-    /// `VAlign 1`, `Top 2`, Height 74, the CategoryPanelHighlight 10-slice.
+    /// `VAlign 1`, `Top 2`, Height 74 (99 localized), the CategoryPanelHighlight
+    /// 10-slice.
     pub desc_panel: [f32; 4],
     /// The title panel (`:67-71`): 0.8 large, `Top -46`, padding 15.
     pub title: [f32; 4],
@@ -89,16 +92,46 @@ pub(crate) struct Layout {
     pub logs: [f32; 4],
 }
 
+/// `:51` — the six cultures whose translations need the 625 px root:
+/// `German || Italian || French || Spanish || Russian || Polish`.
+fn long_layout_culture(culture: GameCulture) -> bool {
+    matches!(
+        culture,
+        GameCulture::German
+            | GameCulture::Italian
+            | GameCulture::French
+            | GameCulture::Spanish
+            | GameCulture::Russian
+            | GameCulture::Polish
+    )
+}
+
 /// The hub's layout. `title_w` is the measured `UI.WorkshopHub` Death-font
 /// width; `sep_h` the Separator1 sheet height (2 fallback).
+///
+/// The root height is culture-dependent (`:51-56`), so the flag comes from
+/// the active culture, the way `ui::world_select`'s card layout takes its
+/// culture.
 pub(crate) fn layout(screen: Vec2, title_w: f32, sep_h: f32) -> Layout {
-    // `:48-57` — Width 600, Top 250, Height 600-250 = 350, HAlign 0.5.
+    layout_for(screen, title_w, sep_h, crate::lang::active_culture())
+}
+
+/// [`layout`] at an explicit culture — the C# `num` (`:51`) resolved once.
+fn layout_for(screen: Vec2, title_w: f32, sep_h: f32, culture: GameCulture) -> Layout {
+    // `:52-56` — `num5 = num ? 625 : 600`; the root, the panel and the
+    // description pane all carry the +25.
+    let num5 = if long_layout_culture(culture) {
+        625.0
+    } else {
+        600.0
+    };
+    // `:48-57` — Width 600, Top 250, Height num5-250 (350 / 375), HAlign 0.5.
     let root = uistate::resolve(
         [0.0, 0.0, screen.x, screen.y],
         Style::px(0.0),
         Style::px(250.0),
         Style::px(600.0),
-        Style::px(350.0),
+        Style::px(num5 - 250.0),
         0.5,
         0.0,
         0.0,
@@ -106,13 +139,13 @@ pub(crate) fn layout(screen: Vec2, title_w: f32, sep_h: f32) -> Layout {
         600.0,
         [0.0; 4],
     );
-    // `:59-62` — Width (0, 1), Height 600-250-90 = 260.
+    // `:59-62` — Width (0, 1), Height num5-250-90 = num5-340 (260 / 285).
     let panel = uistate::resolve(
         root,
         Style::px(0.0),
         Style::px(0.0),
         Style::new(0.0, 1.0),
-        Style::px(260.0),
+        Style::px(num5 - 340.0),
         0.0,
         0.0,
         0.0,
@@ -146,13 +179,13 @@ pub(crate) fn layout(screen: Vec2, title_w: f32, sep_h: f32) -> Layout {
     // inner, Width (0, 1), the sheet's height.
     let separator = [panel_inner[0], panel_inner[1] + 158.0, panel_inner[2], sep_h];
     // `AddDescriptionPanel` (`:216-230`): HAlign 0.5, VAlign 1, Width (0, 1),
-    // Height 260-154-12-12-8 = 74, Top 2.
+    // Height num6-154-12-12-8 = num5-526 (74 / 99), Top 2.
     let desc_panel = uistate::resolve(
         panel_inner,
         Style::px(0.0),
         Style::px(2.0),
         Style::new(0.0, 1.0),
-        Style::px(74.0),
+        Style::px(num5 - 526.0),
         0.5,
         1.0,
         0.0,
@@ -468,7 +501,8 @@ mod tests {
     /// panel, the 154 px block, the (-3, 0.5) corner buttons.
     #[test]
     fn the_layout_follows_the_oninitialize_dimensions() {
-        let l = layout(Vec2::new(1600.0, 900.0), 200.0, 2.0);
+        // English is the `num5 = 600` branch (`:55`).
+        let l = layout_for(Vec2::new(1600.0, 900.0), 200.0, 2.0, GameCulture::English);
         assert_eq!(l.root, [500.0, 250.0, 600.0, 350.0]);
         assert_eq!(l.panel, [500.0, 250.0, 600.0, 260.0]);
         // inner = (512, 262, 576, 236); block height 154.
@@ -484,6 +518,55 @@ mod tests {
         // Back/Logs: root.VAlign 1 - 50 - 20; half width - 10.
         assert_eq!(l.back, [500.0, 530.0, 290.0, 50.0]);
         assert_eq!(l.logs, [810.0, 530.0, 290.0, 50.0]);
+    }
+
+    /// `:51-56` — on the German/Italian/French/Spanish/Russian/Polish
+    /// cultures `num5 = 625`, so the root is 375 (+25), the panel 285 (+25)
+    /// and the description pane 99 (+25). The block stays 154, so the four
+    /// buttons do not move; Back/Logs ride the taller root.
+    #[test]
+    fn the_layout_grows_for_the_long_cultures() {
+        let l = layout_for(Vec2::new(1600.0, 900.0), 200.0, 2.0, GameCulture::Russian);
+        assert_eq!(l.root, [500.0, 250.0, 600.0, 375.0]);
+        assert_eq!(l.panel, [500.0, 250.0, 600.0, 285.0]);
+        // panel inner = (512, 262, 576, 261); the block is still 154 tall, so
+        // the buttons keep their English geometry.
+        assert_eq!(l.block, [512.0, 262.0, 576.0, 154.0]);
+        assert_eq!(l.buttons[BTN_IMPORT], [512.0, 262.0, 285.0, 74.0]);
+        assert_eq!(l.buttons[BTN_PUBLISH_WORLDS], [512.0, 342.0, 285.0, 74.0]);
+        // separator: inner.Y + 158; description: VAlign 1 + Top 2 of the
+        // 261-high inner with its own 99 height -> 262 + 2 + (261 - 99).
+        assert_eq!(l.separator, [512.0, 420.0, 576.0, 2.0]);
+        assert_eq!(l.desc_panel, [512.0, 426.0, 576.0, 99.0]);
+        // Back/Logs: root.VAlign 1 - 50 - 20 = 250 + 375 - 70.
+        assert_eq!(l.back, [500.0, 555.0, 290.0, 50.0]);
+        assert_eq!(l.logs, [810.0, 555.0, 290.0, 50.0]);
+    }
+
+    /// `:51` — exactly the six cultures the C# `num` ORs together; the other
+    /// six keep the 600 px root.
+    #[test]
+    fn the_long_culture_set_matches_the_csharp_or_chain() {
+        for culture in [
+            GameCulture::German,
+            GameCulture::Italian,
+            GameCulture::French,
+            GameCulture::Spanish,
+            GameCulture::Russian,
+            GameCulture::Polish,
+        ] {
+            assert!(long_layout_culture(culture), "{culture:?} should be localized");
+        }
+        for culture in [
+            GameCulture::English,
+            GameCulture::Chinese,
+            GameCulture::Portuguese,
+            GameCulture::Japanese,
+            GameCulture::Korean,
+            GameCulture::ChineseTraditional,
+        ] {
+            assert!(!long_layout_culture(culture), "{culture:?} should stay 600");
+        }
     }
 
     /// The click table: Back, Logs and the four buttons; the description

@@ -247,8 +247,19 @@ pub struct HitEffectOutcomeC {
     /// pos.Y + height)` with `SetDefaults(-2)` and the parent's velocity.
     /// `Some((x,y))` = the spawn anchor; the NPC spawn + the netUpdate are
     /// the wiring wave's. The 81 CorruptSlime's own baby-spawn seam
-    /// (`:85457-85474`, scale>=1) is likewise the wiring wave's (no gore).
+    /// (`:86584-86601`, scale>=1) is [`Self::corrupt_slime_spawn`] (no gore).
     pub slimer_spawn: Option<(f32, f32)>,
+    /// The 81 CorruptSlime's baby-slime spawn seam (`NPC.cs:86584-86601`): on
+    /// death, when `scale >= 1`, `Main.rand.Next(2)+2` type-1 slimes spawn at
+    /// `(pos.X + width/2, pos.Y + height)`, each with
+    /// `velocity.X = vx*3 + Next(-10,10)*0.1 + i*direction*0.3`,
+    /// `velocity.Y = vy - (Next(0,10)*0.1 + i)` and `ai[1] = i`.
+    /// `Some((x,y))` = the spawn anchor (both coords truncate, the width
+    /// halved as an INTEGER, like `slimer_spawn`); the consumer
+    /// (`world_sim/npcs.rs`, `apply_hit_effect_outcome_c`) runs the count
+    /// draw, the per-child Next draws, the `SetDefaults(-1)` Slimeling
+    /// spawns and the netUpdate. No gore (unlike the 121).
+    pub corrupt_slime_spawn: Option<(f32, f32)>,
 }
 
 /// `Utils.RotatedBy` (`Utils.cs:1675-1684`), centre default (0,0): the
@@ -3358,6 +3369,10 @@ fn ice_golem_death(
 /// The 225 UmbrellaSlime death (`NPC.cs:85038-85042`, site 550): the
 /// 50-dust type-4 burst (SpeedX `2*hitDirection`, SpeedY -2, alpha 100,
 /// color `(0,80,255,100)`), then the single gore 314 at position.
+/// The burst is KEEP-ONE: the g59 death-dust lane already pays the identical
+/// 50× type-4 death burst for 225 (`npc_death_dust::dust_lane_owns(225)`),
+/// so the count is gated off here (`death_dust_count`) — the gore stays
+/// unconditional, exactly like the scarecrow/pumpking siblings.
 fn umbrella_slime_death(
     npc: &Npc,
     dust: &mut DustPool,
@@ -3369,8 +3384,9 @@ fn umbrella_slime_death(
 ) {
     let (w, h) = npc.size();
     let pos = Vec2::new(npc.x, npc.y);
-    // `:85038-85041` — the 50-dust type-4 burst (blue, alpha 100).
-    for _ in 0..50 {
+    // `:85038-85041` — the 50-dust type-4 burst (blue, alpha 100); gated off
+    // when the g59 death-dust lane owns the 225's burst (keep-one).
+    for _ in 0..crate::npc_death_dust::death_dust_count(npc, 50) {
         dust.new_dust(
             rng, dust_ctx, world, pos, w as i32, h as i32, 4, 2.0 * hit_direction, -2.0, 100,
             Color::new(0, 80, 255, 100), 1.0,
@@ -3558,7 +3574,7 @@ fn ice_tortoise_death(
 /// velocity ×2 post-write), then the NPC-81 spawn seam (RETURNED) and the
 /// single gore 94 via `NewGoreDirect` with `alpha = this.alpha` post-write.
 /// The 81 CorruptSlime shares the dust burst but spawns baby slimes (no
-/// gore) — its seam is the wiring wave's.
+/// gore) — see [`corrupt_slime_death`] below.
 ///
 /// `this.color` stand-in: the 81/121 slimes set NO color in `SetDefaults`
 /// (`NPC.cs:9838-9851` / `:10466`), so the dust color is `Color::default()`;
@@ -3593,6 +3609,47 @@ fn slimer_death(
     // `:85451` — the gore 94 + the alpha copy (NewGoreDirect == new_gore).
     let idx = gore.new_gore(rng, world, pos, Vec2::new(npc.vx, npc.vy), 94, npc.scale);
     gore.slot_mut(idx).alpha = alpha;
+}
+
+/// The 81 CorruptSlime death (`NPC.cs:86561-86601`, the `type == 81` half of
+/// the shared 81/121 arm): the shared 50-dust type-14 burst (SpeedX
+/// `hitDirection`, SpeedY 0, alpha/color from the NPC, velocity ×2 post-write),
+/// then — only when `scale >= 1` — the baby-slime spawn seam (RETURNED as
+/// [`HitEffectOutcomeC::corrupt_slime_spawn`]). Unlike the 121 there is NO
+/// gore: `:86584` is an `else if (scale >= 1f)` with no `Gore.NewGore`.
+///
+/// `this.color` stand-in: the 81 sets NO color in `SetDefaults`
+/// (`NPC.cs:10466`), so the dust color is `Color::default()`; `alpha` rides
+/// `npc.alpha` (55 in SetDefaults).
+fn corrupt_slime_death(
+    npc: &Npc,
+    dust: &mut DustPool,
+    dust_ctx: &SpawnCtx,
+    rng: &mut UnifiedRandom,
+    world: &World,
+    hit_direction: f32,
+    outcome: &mut HitEffectOutcomeC,
+) {
+    let (w, h) = npc.size();
+    let pos = Vec2::new(npc.x, npc.y);
+    let alpha = npc.alpha as i32;
+    // `:86563-86568` — the 50-dust type-14 burst (velocity x2); gated when a
+    // death-dust lane owns the 81's burst (keep-one).
+    for _ in 0..crate::npc_death_dust::death_dust_count(npc, 50) {
+        let idx = dust.new_dust(
+            rng, dust_ctx, world, pos, w as i32, h as i32, 14, hit_direction, 0.0, alpha,
+            Color::default(), 1.0,
+        );
+        dust.slot_mut(idx).velocity *= 2.0;
+    }
+    // `:86584-86601` — the baby-slime spawn seam: `else if (scale >= 1f)`.
+    // The anchor is the C#'s `(int)(pos.X + width/2), (int)(pos.Y + height)`
+    // (INTEGER width/2, both coords truncate — the `slimer_spawn` rule).
+    if npc.scale >= 1.0 {
+        let anchor_x = (npc.x + (w as i32 / 2) as f32) as i32 as f32;
+        let anchor_y = (npc.y + h) as i32 as f32;
+        outcome.corrupt_slime_spawn = Some((anchor_x, anchor_y));
+    }
 }
 
 /// `NPC.HitEffect(hitDirection, dmg)` (`NPC.cs:81654+`) — wave C: the third
@@ -4017,11 +4074,15 @@ pub fn hit_effect_c(
     if npc_type == 154 && npc.hp <= 0 {
         ice_tortoise_death(npc, dust, dust_ctx, gore, rng, world);
     }
-    // `:85427-85477` — the 81/121 CorruptSlime/Slimer arm; only the 121
-    // Slimer spawns a gore (site 561) + the NPC-81 seam; the 81's baby
-    // spawn is the wiring wave's (no gore).
+    // `:85427-85477` — the 81/121 CorruptSlime/Slimer arm: both halves pay the
+    // shared 50-dust type-14 death burst; only the 121 spawns a gore (site 561)
+    // + the NPC-81 seam, and only the 81 (scale>=1) returns the baby-spawn
+    // seam (`:86584-86601`).
     if npc_type == 121 && npc.hp <= 0 {
         slimer_death(npc, dust, dust_ctx, gore, rng, world, hit_direction, &mut outcome);
+    }
+    if npc_type == 81 && npc.hp <= 0 {
+        corrupt_slime_death(npc, dust, dust_ctx, rng, world, hit_direction, &mut outcome);
     }
     outcome
 }
@@ -6378,6 +6439,34 @@ mod tests {
         assert_eq!(gore.slot(0).position, Vec2::new(100.0, 100.0));
         // The spawn anchor = (pos.X + width/2, pos.Y + height) = (120,130).
         assert_eq!(out.slimer_spawn, Some((120.0, 130.0)));
+    }
+
+    /// `NPC.cs:86584-86601` — the 81 CorruptSlime death: the shared 50-dust
+    /// type-14 velocity-x2 burst, then the scale-gated baby-slime seam. No
+    /// gore at all (the 81's arm is an `else if (scale >= 1f)`).
+    #[test]
+    fn w4_f10_the_corrupt_slime_death_gates_the_baby_seam_on_scale() {
+        let w = air();
+        let mut n = Npc::new(NpcKind::CorruptSlime, 100.0, 100.0, 1, 0.0);
+        n.hp = 0;
+        n.scale = 1.0;
+        n.alpha = 55;
+        let mut dust = DustPool::new();
+        let mut rng = UnifiedRandom::new(811);
+        let mut out = HitEffectOutcomeC::default();
+        corrupt_slime_death(&n, &mut dust, &ctx(), &mut rng, &w, 1.0, &mut out);
+        assert_eq!(dust.slots().iter().filter(|d| d.active).count(), 50);
+        // The anchor = (pos.X + width/2, pos.Y + height) = (122, 133).
+        assert_eq!(out.corrupt_slime_spawn, Some((122.0, 133.0)));
+        assert!(out.slimer_spawn.is_none());
+
+        // scale < 1: the seam stays empty (no draw, no spawn).
+        let mut small = Npc::new(NpcKind::CorruptSlime, 100.0, 100.0, 1, 0.0);
+        small.hp = 0;
+        small.scale = 0.5;
+        let mut out2 = HitEffectOutcomeC::default();
+        corrupt_slime_death(&small, &mut dust, &ctx(), &mut rng, &w, 1.0, &mut out2);
+        assert!(out2.corrupt_slime_spawn.is_none());
     }
 
     /// The f10-overrun DELETE receipt (f5 research/111 §8, re-censused at

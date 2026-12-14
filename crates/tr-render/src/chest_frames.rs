@@ -28,8 +28,10 @@ pub struct ChestFrameAdjust {
     pub height_override: Option<i16>,
     /// `drawData.glowSourceRect` for tile 21 styles 48/49 (`:4326-4329`):
     /// `(16 * (num % 2), tileFrameY + addFrY, tileWidth, tileHeight)` —
-    /// the height AFTER the clamp above. The port's glow pass is unbound
-    /// (TILE-DRAW-2), so the wiring records this without drawing it.
+    /// the height AFTER the clamp above. The caller (`render/tiles.rs`'s
+    /// BasicChest block) applies this onto the second switch's glow record,
+    /// so C# :4361's overwrite of the `case 21/467` rect is live; type 467
+    /// leaves this `None` (`:4359` gates on `typeCache == 21`).
     pub glow_src: Option<[i32; 4]>,
 }
 

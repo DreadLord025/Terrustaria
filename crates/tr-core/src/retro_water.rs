@@ -31,11 +31,18 @@ fn brightness(light: &LightMap, x: i32, y: i32) -> f32 {
 /// (`Main.cs:57472`) before the pass sequence, and the last (non-waterOnly)
 /// pass stores the triple only while it is still false (`:57932`), then
 /// sets it true (`:57938`). The caller keeps that flag across the passes.
+///
+/// `draw_to_screen` is `Main.drawToScreen` (`Main.cs:63436-63443`), which is
+/// `Lighting.UpdateEveryFrame` (`Lighting.cs:77-87`): true only while
+/// `!RenderTargetsRequired`, i.e. `GameViewMatrix...M11 == 1`
+/// (`Main.cs:2784-2793`). It selects the C# `vector` (`Main.cs:59170-59174`):
+/// `(0, 0)` on the direct-to-screen path, else `(offScreenRange, offScreenRange)`.
 pub fn ambient_lava_scan(
     world: &World,
     light: &LightMap,
     screen: ScreenInfo,
     bg: bool,
+    draw_to_screen: bool,
     drew_lava: bool,
 ) -> AmbientScan {
     // `:57555-57559`: num = strength 0, num2/num3 = 99999 sentinels,
@@ -45,16 +52,21 @@ pub fn ambient_lava_scan(
     let mut num3 = 99999.0f32;
     let mut num4 = -1i32;
     let mut num5 = -1i32;
-    // `:57560-57564`: the offScreenRange vector — 192 into the padded
-    // targets (`Main.cs:58175`), zero on the direct-to-screen path. The
-    // port draws into the padded targets, so the constant rides 192 (the
-    // `render::bg::OFF_SCREEN_RANGE` convention).
-    const OFF_SCREEN_RANGE: f32 = 192.0;
+    // `:59170-59174`: `Vector2 vector = new Vector2(offScreenRange, offScreenRange);`
+    // `if (drawToScreen) { vector = Vector2.Zero; }` — 192 (the `InitTargets`
+    // `offScreenRange`, `Main.cs:59802`) into the padded targets, zero on the
+    // direct-to-screen path. This scan is reached only from Retro/Trippy
+    // (`Main.cs:59128-59131`, `Lighting.cs:63-73`) where
+    // `drawToScreen = Lighting.UpdateEveryFrame = !RenderTargetsRequired`
+    // (`Lighting.cs:77-87`, `Main.cs:63436-63443`): true while GameViewMatrix
+    // M11 == 1 and false above it (`Main.cs:2784-2793`). The caller passes
+    // `world_zoom <= 1.0` (a03-W1-1).
+    let pad = if draw_to_screen { 0.0 } else { 192.0 };
     // `:57573-57576`: the four (int) truncating casts, margins verbatim.
-    let mut num7 = ((screen.position[0] - OFF_SCREEN_RANGE) / 16.0 - 1.0) as i32;
-    let mut num8 = ((screen.position[0] + screen.width + OFF_SCREEN_RANGE) / 16.0) as i32 + 2;
-    let mut num9 = ((screen.position[1] - OFF_SCREEN_RANGE) / 16.0 - 1.0) as i32;
-    let mut num10 = ((screen.position[1] + screen.height + OFF_SCREEN_RANGE) / 16.0) as i32 + 5;
+    let mut num7 = ((screen.position[0] - pad) / 16.0 - 1.0) as i32;
+    let mut num8 = ((screen.position[0] + screen.width + pad) / 16.0) as i32 + 2;
+    let mut num9 = ((screen.position[1] - pad) / 16.0 - 1.0) as i32;
+    let mut num10 = ((screen.position[1] + screen.height + pad) / 16.0) as i32 + 5;
     // `:57577-57592`: the 5-tile world-edge clamps.
     num7 = num7.max(5);
     num8 = num8.min(world.width - 5);
@@ -161,7 +173,7 @@ mod tests {
     fn one_lit_lava_cell_sums_full_strength_at_the_screen_centre() {
         let w = world_with_lava();
         let light = lit_map(&w);
-        let scan = ambient_lava_scan(&w, &light, screen_at(168.0 - 320.0, 168.0 - 320.0), false, false);
+        let scan = ambient_lava_scan(&w, &light, screen_at(168.0 - 320.0, 168.0 - 320.0), false, true, false);
         assert_eq!(scan.x, 168.0);
         assert_eq!(scan.y, 168.0);
         assert!((scan.strength - 1.0).abs() < 1e-6);
@@ -183,7 +195,7 @@ mod tests {
         t.flags |= FLAG_LIQUID_LAVA;
         w.tiles[i] = t;
         let light = lit_map(&w);
-        let scan = ambient_lava_scan(&w, &light, screen_at(168.0 - 320.0, 168.0 - 320.0), false, false);
+        let scan = ambient_lava_scan(&w, &light, screen_at(168.0 - 320.0, 168.0 - 320.0), false, true, false);
         // Row-major order visits (10,10) first: num3 = 0 blocks every later
         // Y update (no Y distance can beat 0) — num5 stays 168.
         assert_eq!(scan.y, 168.0);
@@ -204,7 +216,7 @@ mod tests {
         dry.world_surface = 10.0;
         let light = lit_map(&dry);
         let screen = screen_at(0.0, 0.0);
-        let empty = ambient_lava_scan(&dry, &light, screen, false, false);
+        let empty = ambient_lava_scan(&dry, &light, screen, false, true, false);
         assert_eq!(empty, AmbientScan::default());
         // Covered: an active stone ABOVE-surface with lava in the same cell
         // (the raw covered test ignores the liquid) — the cell skips.
@@ -212,20 +224,44 @@ mod tests {
         let i = w.index(10, 10);
         w.tiles[i].kind = 1;
         w.tiles[i].flags |= FLAG_ACTIVE;
-        let scan = ambient_lava_scan(&w, &lit_map(&w), screen, false, false);
+        let scan = ambient_lava_scan(&w, &lit_map(&w), screen, false, true, false);
         assert_eq!(scan, AmbientScan::default());
         // drewLava at entry: the arm skips and the store is gated.
         let w2 = world_with_lava();
-        let scan = ambient_lava_scan(&w2, &lit_map(&w2), screen, false, true);
+        let scan = ambient_lava_scan(&w2, &lit_map(&w2), screen, false, true, true);
         assert_eq!(scan, AmbientScan::default());
         // Unlit foreground: with an EMPTY light map every cell reads black
         // (`LightMap::get` returns 0 outside its range) — the fg pass skips
         // the lava cell, the bg pass ORs the brightness gate away.
         let w3 = world_with_lava();
         let dark = LightMap::new();
-        let fg = ambient_lava_scan(&w3, &dark, screen, false, false);
-        let bg = ambient_lava_scan(&w3, &dark, screen, true, false);
+        let fg = ambient_lava_scan(&w3, &dark, screen, false, true, false);
+        let bg = ambient_lava_scan(&w3, &dark, screen, true, true, false);
         assert_eq!(fg, AmbientScan::default(), "the unlit cell skips the fg pass");
         assert!(bg.strength > 0.0, "the bg pass ORs the brightness gate away");
+    }
+
+    /// a03-W1-1: the `offScreenRange` vector is zero on the direct-to-screen
+    /// path (`Main.cs:59170-59174`) — at `world_zoom <= 1.0` a lava cell just
+    /// outside the view is not scanned, while the padded (`draw_to_screen =
+    /// false`) rect at zoom > 1 reaches it.
+    #[test]
+    fn the_pad_follows_draw_to_screen() {
+        // Only a cell at tile 45: the 640 px view at x=0 covers tiles 0..40,
+        // so it sits 408 px from the centre — inside the 192 px pad, outside
+        // the direct rect.
+        let mut w = World::new("test".into(), 80, 60);
+        w.world_surface = 10.0;
+        let i = w.index(45, 10);
+        let mut t = Tile::default();
+        t.liquid = 255;
+        t.flags |= FLAG_LIQUID_LAVA;
+        w.tiles[i] = t;
+        let screen = screen_at(0.0, 0.0);
+        let dark = LightMap::new();
+        let direct = ambient_lava_scan(&w, &dark, screen, true, true, false);
+        assert_eq!(direct, AmbientScan::default(), "direct path scans the view only");
+        let padded = ambient_lava_scan(&w, &dark, screen, true, false, false);
+        assert!(padded.strength > 0.0, "the padded rect reaches tile 45");
     }
 }

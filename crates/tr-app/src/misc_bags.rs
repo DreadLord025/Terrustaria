@@ -2,7 +2,7 @@
 //! (`Player.cs:9367-9441`, the Herb Bag 3093), `Player.OpenCanofWorms`
 //! (`:9443-9455`, 4345), `Player.OpenOyster` (`:9457-9476`, 4410),
 //! `Player.OpenChilletEgg` (`:9491-9500`, the Palworld Chillet Egg
-//! 6142), `Player.OpenLockBox` (`:9330-9365`, the Golden Lock Box
+//! 6142), `Player.OpenLockBox` (`:9399-9434`, the Golden Lock Box
 //! 3085) + `Player.OpenShadowLockbox` (`:9310-9328`, the Obsidian
 //! Lockbox 4879) — the remaining `ItemID.Sets.OpenableBag` kinds
 //! (`ItemID.cs:1384`) after the boss bags (`boss_bags.rs`), the
@@ -29,7 +29,7 @@
 //! ## The recorded quirks (kept verbatim)
 //!
 //! - Both lock-box openers are `while (flag) { flag = false; ... }`
-//!   (`:9312-9316`, `:9332-9336`) — degenerate ONE-pass loops; the
+//!   (`:9312-9316`, `:9401-9405`) — degenerate ONE-pass loops; the
 //!   port keeps the single pass (no behaviour difference).
 //! - The Herb Bag's count is `Next(2,5)` + a 1/3 `++` (`:9370-9374`);
 //!   each herb's stack is `Next(2,5)` + a 1/3-gated `Next(1,5)` add
@@ -38,9 +38,10 @@
 //!   seed (`:9318-9321`); the C# draws the classic list FIRST
 //!   (unconditionally) and only then redraws the remix list, so a remix
 //!   open consumes TWO `Next(5)` draws (`UnifiedRandom.cs:1213-1216`).
-//! - The Lock Box's `Next(7)` switch: 0 and the default BOTH map to
-//!   164 (the Handgun) — 164 lands 2/7 (`:9338-9347`); case 4 swaps
-//!   157 → 2623 on remix; the getGoodWorld gate (`:9356`) draws its
+//! - The Lock Box's `Next(7)` switch: 0 is the ONLY reachable case
+//!   (the C# `_`/default arm cannot fire for `Next(7)`), so 164 (the
+//!   Handgun) lands 1/7 (`:9407-9416`); case 4 swaps
+//!   157 → 2623 on remix; the getGoodWorld gate (`:9425`) draws its
 //!   `Next(5)` ONLY when the seed flag is up.
 //! - The Oyster's pearl chain is nested INSIDE the 1/4 gate
 //!   (`:9460-9474`): 1/10 pink 4414, else 1/3 black 4413, else white
@@ -167,9 +168,10 @@ pub fn open_chillet_egg<R: PrefixRandom + ?Sized>(rng: &mut R, out: &mut Vec<Bag
     quick_spawn(rng, out, item, 1);
 }
 
-/// `Player.OpenLockBox(int lockboxItemType)` (`Player.cs:9330-9365`):
-/// the 7-way dungeon-weapon pick (0/default both 164), the 1/3 Shadow
-/// Key, the 1/8 Bone Key, the getGoodWorld-gated 1/5 and the 1/4 tails.
+/// `Player.OpenLockBox(int lockboxItemType)` (`Player.cs:9399-9434`):
+/// the 7-way dungeon-weapon pick (0 → 164; the `_` default cannot
+/// fire), the 1/3 Shadow Key, the 1/8 Ram Rune, the
+/// getGoodWorld-gated 1/5 and the 1/4 tails.
 /// The Golden Key CONSUME gate lives in the dispatch
 /// (`ItemSlot.cs:1838`), not here.
 pub fn open_lock_box<R: PrefixRandom + ?Sized>(
@@ -178,8 +180,8 @@ pub fn open_lock_box<R: PrefixRandom + ?Sized>(
     rng: &mut R,
     out: &mut Vec<BagGrant>,
 ) {
-    // `:9332-9336` — the degenerate one-pass while.
-    // `:9338-9347` — the Next(7) switch (case 4 remix-swaps).
+    // `:9401-9405` — the degenerate one-pass while.
+    // `:9407-9416` — the Next(7) switch (case 4 remix-swaps).
     let item = match rng.next_max(7) {
         1 => 3317, // Valor
         2 => 155,  // Muramasa
@@ -188,27 +190,27 @@ pub fn open_lock_box<R: PrefixRandom + ?Sized>(
             if !remix {
                 157 // Aqua Scepter
             } else {
-                2623 // Bubble Gun — the remix swap (`:9343`)
+                2623 // Bubble Gun — the remix swap (`:9412`)
             }
         }
         5 => 163, // Blue Moon
-        6 => 113, // Magic Missile (`:9345`)
+        6 => 113, // Magic Missile (`:9414`)
         _ => 164, // Handgun (0 AND the default)
     };
     quick_spawn(rng, out, item, 1);
     if rng.next_max(3) == 0 {
-        quick_spawn(rng, out, 329, 1); // Shadow Key (`:9348-9351`)
+        quick_spawn(rng, out, 329, 1); // Shadow Key (`:9417-9420`)
     }
     if rng.next_max(8) == 0 {
-        quick_spawn(rng, out, 5465, 1); // Dead Cells Ram Rune (`:9352-9355`)
+        quick_spawn(rng, out, 5465, 1); // Dead Cells Ram Rune (`:9421-9424`)
     }
-    // `:9356-9359` — the getGoodWorld gate SHORT-CIRCUITS: no draw
+    // `:9425-9428` — the getGoodWorld gate SHORT-CIRCUITS: no draw
     // when the flag is down.
     if get_good_world && rng.next_max(5) == 0 {
         quick_spawn(rng, out, 5515, 1); // Moon Lord Body (the ftw vanity)
     }
     if rng.next_max(4) == 0 {
-        quick_spawn(rng, out, 6156, 1); // Silver Bracer (`:9360-9363`)
+        quick_spawn(rng, out, 6156, 1); // Silver Bracer (`:9429-9432`)
     }
 }
 
@@ -516,7 +518,7 @@ mod tests {
         (w, r)
     }
 
-    /// The Lock Box's C# replay (`Player.cs:9330-9365`).
+    /// The Lock Box's C# replay (`Player.cs:9399-9434`).
     fn lockbox_replay(seed: i32, remix: bool, ftw: bool) -> (Vec<BagGrant>, UnifiedRandom) {
         let mut r = UnifiedRandom::new(seed);
         let mut w = Vec::new();

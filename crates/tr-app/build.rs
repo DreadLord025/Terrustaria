@@ -17,6 +17,15 @@ const FALLBACK_PNG: &[u8] = &[
 ];
 
 fn main() {
+    // The game entry runs a deep Rust call chain (`main -> event loop -> click
+    // -> swap_world -> App::new -> player-file load`) whose frames exceed the
+    // 1 MiB Windows main-thread default, while `.cargo/config.toml` already
+    // gives every spawned thread 8 MiB (`RUST_MIN_STACK`). Reserve the same
+    // 8 MiB for the PE main thread (MSVC `/STACK:reserve`); the commit grows
+    // on demand, so this changes no behaviour beyond the ceiling.
+    if std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("windows") {
+        println!("cargo:rustc-link-arg-bins=/STACK:8388608");
+    }
     let manifest = PathBuf::from(std::env::var("CARGO_MANIFEST_DIR").unwrap());
     let app_ico = manifest.join("../../app.ico");
     println!("cargo:rerun-if-changed={}", app_ico.display());

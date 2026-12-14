@@ -1,6 +1,6 @@
 //! W4-d46 FindFrame mid-band slice 1 — the FIRST 12 missing
 //! `NPC.FindFrame` cases in the vanilla-id band 150-350
-//! (`NPC.cs:66684-77370`) that neither `npc.rs::find_frame` nor the
+//! (`NPC.cs:67548-78323`) that neither `npc.rs::find_frame` nor the
 //! wave-A (`npc_findframe_a.rs`) / wave-B (`npc_findframe_b.rs`) modules
 //! carry yet. The census (ids 150-350, ascending, skipping every id that
 //! already has a ported arm — the same census d47's header cites) yields
@@ -8,18 +8,18 @@
 //!
 //! | vanilla | kind            | C# case            | rows | batch |
 //! |---------|-----------------|--------------------|------|-------|
-//! | 150     | IceBat          | `:74786-74822`     | 4    | 1     |
-//! | 151     | Lavabat         | `:74786-74822`     | 4    | 1     |
-//! | 152     | GiantFlyingFox  | `:74786-74822`     | 4    | 1     |
-//! | 156     | RedDevil        | `:73903-73915`     | 5    | 1     |
-//! | 157     | Arapaima        | `:74134-74180`     | 6    | 1     |
-//! | 158     | VampireBat      | `:74786-74822`     | 4    | 1     |
-//! | 159     | Vampire         | humanoid `:68569`  | 15   | 2     |
-//! | 160     | Truffle         | humanoid `:68570`  | 23   | 2     |
-//! | 162     | Frankenstein    | humanoid `:68571`  | 15   | 2     |
-//! | 163     | BlackRecluse    | `:73227-73267`     | 8    | 2     |
-//! | 164     | WallCreeper     | `:73083-73111`     | 5    | 2     |
-//! | 165     | WallCreeperWall | `:73112-73145`     | 4    | 2     |
+//! | 150     | IceBat          | `:75734-75770`     | 4    | 1     |
+//! | 151     | Lavabat         | `:75734-75770`     | 4    | 1     |
+//! | 152     | GiantFlyingFox  | `:75734-75770`     | 4    | 1     |
+//! | 156     | RedDevil        | `:74851-74863`     | 5    | 1     |
+//! | 157     | Arapaima        | `:75082-75128`     | 6    | 1     |
+//! | 158     | VampireBat      | `:75734-75770`     | 4    | 1     |
+//! | 159     | Vampire         | humanoid `:69448`  | 15   | 2     |
+//! | 160     | Truffle         | humanoid `:69449`  | 23   | 2     |
+//! | 162     | Frankenstein    | humanoid `:69450`  | 15   | 2     |
+//! | 163     | BlackRecluse    | `:74175-74215`     | 8    | 2     |
+//! | 164     | WallCreeper     | `:74031-74059`     | 5    | 2     |
+//! | 165     | WallCreeperWall | `:74060-74093`     | 4    | 2     |
 //!
 //! Wave split (W4): d46 (this module) takes the first 12; d47
 //! (`npc_findframe_mid2.rs`) takes the next 12 (166 SwampThing onward);
@@ -29,15 +29,16 @@
 //! the DD2/lunar families and the bosses with in-flight AI machines keep
 //! their own `npc.rs` arms and are NOT re-ported here. The tortoises
 //! 153/154 have no `FindFrame` case at all — their frames ride the
-//! aiStyle-39 post-switch tail (`NPC.cs:77292-77368`), which
+//! aiStyle-39 post-switch tail (`NPC.cs:78245-78320`), which
 //! `npc_ai_style39.rs` documents as caller-owned; they are not "missing
 //! cases" and stay out of the census.
 //!
 //! Shape: the machines are pure functions over a small
-//! [`FrameState`]/[`FrameInput`] pair, wired through the `cs_id`-keyed
-//! hook at the head of `npc.rs::find_frame` ([`find_frame_kind_for_cs_id`]
-//! + `Npc::find_frame_wave_mid1`). All twelve kinds are in `NpcKind` and
-//! dispatched today (`npc.rs:21540-21551`), so the machines are LIVE — the
+//! [`FrameState`]/[`FrameInput`] pair, dispatched by `NpcKind` in
+//! `npc.rs::find_frame_inner` (`npc.rs:22364-22375`) via
+//! `Npc::find_frame_wave_mid1`; [`find_frame_kind_for_cs_id`] is a
+//! test-only helper with no production caller. All twelve kinds are in
+//! `NpcKind` and dispatched today, so the machines are LIVE — the
 //! old "stream-inert until the roster wave adds the kinds" note was false.
 //!
 //! RNG: the machines themselves are RNG-free by construction (the
@@ -49,65 +50,67 @@
 //!
 //! Row convention: the port tracks frame ROW indices, not pixels — the
 //! C#'s `num` (the sheet height / `Main.npcFrameCount[type]`,
-//! `NPC.cs:66694`) cancels out of every comparison, exactly as in
+//! `NPC.cs:67558`) cancels out of every comparison, exactly as in
 //! `npc.rs::find_frame`'s existing arms. The per-kind row counts are
-//! `Main.npcFrameCount` (`Main.cs:67082`'s 697-entry initializer), counted
-//! entry-by-entry in [`FindFrameMid1Kind::frame_count`] and cross-checked
-//! against the port's `render::entities::NPC_FRAME_COUNT` table.
+//! `Main.npcFrameCount` (`Main.cs:2047-2073`'s 697-entry initializer),
+//! counted entry-by-entry in [`FindFrameMid1Kind::frame_count`] and
+//! cross-checked against the port's `render::entities::NPC_FRAME_COUNT`
+//! table.
 //!
 //! The bat group's dust spawns — the Lavabat's unconditional
-//! `Dust.NewDust(6)` (`NPC.cs:74791-74795`) and the IceBat's
-//! `Main.rand.Next(10) == 0`-gated `Dust.NewDust(67)` (`:74796-74802`) —
+//! `Dust.NewDust(6)` (`NPC.cs:75741-75743`) and the IceBat's
+//! `Main.rand.Next(10) == 0`-gated `Dust.NewDust(67)` (`:75744-75751`) —
 //! are ported in `npc.rs::Npc::find_frame_bat_dust` (the Lavabat path 7
 //! draws; an IceBat 1 gate draw + 6 `NewDust` draws on a hit). They stay
 //! OUT of the pure machines here (which remain RNG-free): the live
 //! `update_style_axis` tail runs the seam before `find_frame`, on the same
 //! `UpdateNPCs` stream. The humanoid arm's town `ai[0]` pose zones
-//! (`NPC.cs:68662-69488`) are carried by [`humanoid_town_pose`] for the
+//! (`NPC.cs:69541-69940`) are carried by [`humanoid_town_pose`] for the
 //! states the port's town machines assign — 23, 20-22, 2, 11 (its
 //! deterministic prefix), 5 and 7/19 (`npc_ai_town.rs:4007-4077`) — while
 //! the unported talk/attack byte-blocks (6/9/10/12-18/24/25) stay skipped.
 //! The Vampire/Frankenstein are aiStyle-3 fighters whose turn counter
 //! leaves `ai[0]` at 0/1 (`NPC.cs:57381-57397`), so the zones are inert
-//! for them. The disabled profile-texture block (`NPC.cs:68637`,
+//! for them. The disabled profile-texture block (`NPC.cs:69516`,
 //! `if (false && …)`) and the `IsTownSlime` flip inversion
-//! (`:68657-68660` — none of these kinds is a town slime) are likewise
+//! (`:69536-69539` — none of these kinds is a town slime) are likewise
 //! not carried.
 
-// The `find_frame` wiring is the live `cs_id` hook (all twelve kinds are
-// dispatched); the allow stays for the helper surface the bridge does not
-// call directly (the `npc_findframe_b.rs` precedent).
+// The `find_frame` wiring is `NpcKind` dispatch in `find_frame_inner` (all
+// twelve kinds are dispatched); the allow stays for the helper surface the
+// bridge does not call directly (the `npc_findframe_b.rs` precedent).
 #![allow(dead_code)]
 
 /// The wave mid-1 kinds, keyed by their VANILLA `NPC.type`
-/// (`ID/NPCID.cs`'s `public const short` rows — the ids the `cs_id` hook
-/// keys on; every one has an `NpcKind` row and dispatches).
+/// (`ID/NPCID.cs`'s `public const short` rows — the ids
+/// [`find_frame_kind_for_cs_id`] keys on; every one has an `NpcKind` row
+/// and dispatches).
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum FindFrameMid1Kind {
-    /// `NPCID.IceBat` = 150 (`NPCID.cs:10977`) — the bat flap group.
+    /// `NPCID.IceBat` = 150 (`NPCID.cs:11371`) — the bat flap group.
     IceBat,
-    /// `NPCID.Lavabat` = 151 (`NPCID.cs:10979`) — the bat flap group.
+    /// `NPCID.Lavabat` = 151 (`NPCID.cs:11373`) — the bat flap group.
     Lavabat,
-    /// `NPCID.GiantFlyingFox` = 152 (`NPCID.cs:10981`) — the bat flap group.
+    /// `NPCID.GiantFlyingFox` = 152 (`NPCID.cs:11375`) — the bat flap group.
     GiantFlyingFox,
-    /// `NPCID.RedDevil` = 156 (`NPCID.cs:10989`) — `case 156`.
+    /// `NPCID.RedDevil` = 156 (`NPCID.cs:11383`) — `case 156`.
     RedDevil,
-    /// `NPCID.Arapaima` = 157 (`NPCID.cs:10991`) — `case 157`.
+    /// `NPCID.Arapaima` = 157 (`NPCID.cs:11385`) — `case 157`.
     Arapaima,
-    /// `NPCID.VampireBat` = 158 (`NPCID.cs:10993`) — the bat flap group.
+    /// `NPCID.VampireBat` = 158 (`NPCID.cs:11387`) — the bat flap group.
     VampireBat,
-    /// `NPCID.Vampire` = 159 (`NPCID.cs:10995`) — the humanoid-group arm.
+    /// `NPCID.Vampire` = 159 (`NPCID.cs:11389`) — the humanoid-group arm.
     Vampire,
-    /// `NPCID.Truffle` = 160 (`NPCID.cs:10997`) — the humanoid-group arm
+    /// `NPCID.Truffle` = 160 (`NPCID.cs:11391`) — the humanoid-group arm
     /// (the town member, `ExtraFramesCount` 7).
     Truffle,
-    /// `NPCID.Frankenstein` = 162 (`NPCID.cs:11001`) — the humanoid-group arm.
+    /// `NPCID.Frankenstein` = 162 (`NPCID.cs:11395`) — the humanoid-group arm.
     Frankenstein,
-    /// `NPCID.BlackRecluse` = 163 (`NPCID.cs:11003`) — `case 163`.
+    /// `NPCID.BlackRecluse` = 163 (`NPCID.cs:11397`) — `case 163`.
     BlackRecluse,
-    /// `NPCID.WallCreeper` = 164 (`NPCID.cs:11005`) — `case 164`.
+    /// `NPCID.WallCreeper` = 164 (`NPCID.cs:11399`) — `case 164`.
     WallCreeper,
-    /// `NPCID.WallCreeperWall` = 165 (`NPCID.cs:11007`) — `case 165`.
+    /// `NPCID.WallCreeperWall` = 165 (`NPCID.cs:11401`) — `case 165`.
     WallCreeperWall,
 }
 
@@ -131,11 +134,11 @@ impl FindFrameMid1Kind {
     }
 
     /// `Main.npcFrameCount[type]` — the row counts counted entry-by-entry
-    /// out of the 697-entry initializer (`Main.cs:67082-67153`; entry
-    /// `type` sits on line `67084 + type / 10`, slot `type % 10`).
+    /// out of the 697-entry initializer (`Main.cs:2047-2073`; entry
+    /// `type` sits on line `2049 + type / 10`, slot `type % 10`).
     pub fn frame_count(self) -> u32 {
         match self {
-            // Main.cs:67099 (entries 150-159): 150/151/152 = 4, 156 = 5,
+            // Main.cs:2064 (entries 150-159): 150/151/152 = 4, 156 = 5,
             // 157 = 6, 158 = 4.
             Self::IceBat => 4,
             Self::Lavabat => 4,
@@ -143,7 +146,7 @@ impl FindFrameMid1Kind {
             Self::RedDevil => 5,
             Self::Arapaima => 6,
             Self::VampireBat => 4,
-            // Main.cs:67099-67100 (entries 159-165): 159 = 15, 160 = 23,
+            // Main.cs:2064-2065 (entries 159-165): 159 = 15, 160 = 23,
             // 162 = 15, 163 = 8, 164 = 5, 165 = 4.
             Self::Vampire => 15,
             Self::Truffle => 23,
@@ -155,8 +158,9 @@ impl FindFrameMid1Kind {
     }
 }
 
-/// The `cs_id` → [`FindFrameMid1Kind`] mapping the `npc.rs::find_frame`
-/// hook reads. Returns `None` for every id outside this wave's set.
+/// The `cs_id` → [`FindFrameMid1Kind`] mapping (test-only helper: the
+/// production dispatch is by `NpcKind` in `npc.rs::find_frame_inner`).
+/// Returns `None` for every id outside this wave's set.
 pub fn find_frame_kind_for_cs_id(cs_id: u16) -> Option<FindFrameMid1Kind> {
     Some(match cs_id {
         150 => FindFrameMid1Kind::IceBat,
@@ -192,7 +196,7 @@ pub struct FrameState {
 
 /// The per-tick inputs the arms read: `velocity`, `direction`, `wet` and
 /// the `ai` slots. `wet` is the Arapaima's dry double-increment gate
-/// (`NPC.cs:74138`); `ai` feeds the humanoid arm's town pose zones
+/// (`NPC.cs:75086`); `ai` feeds the humanoid arm's town pose zones
 /// ([`humanoid_town_pose`]) and the bat group leaves it unread.
 #[derive(Clone, Copy, Debug)]
 pub struct FrameInput {
@@ -211,11 +215,11 @@ impl Default for FrameInput {
     }
 }
 
-/// `NPC.FindFrame` (`NPC.cs:66684`) for the mid-1 kinds — one tick.
+/// `NPC.FindFrame` (`NPC.cs:67548`) for the mid-1 kinds — one tick.
 pub fn find_frame_mid1(kind: FindFrameMid1Kind, s: &mut FrameState, i: &FrameInput) {
     match kind {
         // The bat flap group (`case 150/151/152/158/226`,
-        // `NPC.cs:74786-74822`): the velocity-sign flip (0 leaves it),
+        // `NPC.cs:75734-75770`): the velocity-sign flip (0 leaves it),
         // the `vx * 0.1` tilt, and the 6-tick strip over the full 4 rows.
         // The Lavabat's unconditional dust (`:74791-74795`) and the
         // IceBat's `Next(10)`-gated dust (`:74796-74802`) are NOT drawn
@@ -243,7 +247,7 @@ pub fn find_frame_mid1(kind: FindFrameMid1Kind, s: &mut FrameState, i: &FrameInp
                 s.row = 0;
             }
         }
-        // `case 156` (`NPC.cs:73903-73915`): the RedDevil faces by
+        // `case 156` (`NPC.cs:74851-74863`): the RedDevil faces by
         // `direction` (unconditional), tilts `vx * 0.1`, and the counter
         // wraps at 20 with the row read off `(int)counter / 4` (rows
         // 0..4 of the 5-row sheet).
@@ -256,7 +260,7 @@ pub fn find_frame_mid1(kind: FindFrameMid1Kind, s: &mut FrameState, i: &FrameInp
             }
             s.row = (s.counter as i32 / 4) as u32;
         }
-        // `case 157` (`NPC.cs:74134-74180`): the Arapaima faces by
+        // `case 157` (`NPC.cs:75082-75128`): the Arapaima faces by
         // `direction`; the counter ticks once wet, TWICE dry (`:74138`);
         // the `num50 = 5` bands pick rows 0/1/2/1/3/4/5/4 and the `else`
         // resets the counter WITHOUT writing the row (a vanilla quirk —
@@ -289,29 +293,29 @@ pub fn find_frame_mid1(kind: FindFrameMid1Kind, s: &mut FrameState, i: &FrameInp
                 s.counter = 0.0;
             }
         }
-        // The humanoid-group case list (`NPC.cs:68569-68571` carries
+        // The humanoid-group case list (`NPC.cs:69448-69450` carries
         // 159/160/162) → the shared fighter/town walk
-        // (`NPC.cs:68647-69655`). None is `IsTownSlime`, so `num108` = 6
+        // (`NPC.cs:69513-70570`). None is `IsTownSlime`, so `num108` = 6
         // and `num109` = row 2 for all three. `num57` =
-        // `isLikeATownNPC ? ExtraFramesCount[type] : 0` (`:68635`): the
+        // `isLikeATownNPC ? ExtraFramesCount[type] : 0` (`:69514`): the
         // Truffle (160) is `townNPC` (`SetDefaults` `:11005`) with
-        // `ExtraFramesCount[160]` = 7 (`NPCID.cs:10464`), so its walk
+        // `ExtraFramesCount[160]` = 7 (`NPCID.cs:4837`), so its walk
         // wraps at 23 - 7 = 16; the Vampire (159) and Frankenstein (162)
         // are not town-like, so `num57` = 0 and they wrap at the full 15.
-        // The airborne pin list (`:69647`) carries 159 (row 0) but NOT
+        // The airborne pin list (`:70562`) carries 159 (row 0) but NOT
         // 160/162 (the group's row 1).
         FindFrameMid1Kind::Vampire
         | FindFrameMid1Kind::Truffle
         | FindFrameMid1Kind::Frankenstein => {
             let extra = if kind == FindFrameMid1Kind::Truffle { 7 } else { 0 };
-            // `NPCID.Sets.AttackFrameCount` (`NPCID.cs:10465`): 160 = 2,
+            // `NPCID.Sets.AttackFrameCount` (`NPCID.cs:4839`): 160 = 2,
             // the non-town fighters default to 0 — `num58` in the pose
-            // zones (`NPC.cs:68661`).
+            // zones (`NPC.cs:69540`).
             let attack = if kind == FindFrameMid1Kind::Truffle { 2 } else { 0 };
             let air_row0 = kind == FindFrameMid1Kind::Vampire;
             humanoid_frame_mid1(s, i, kind.frame_count(), extra, attack, air_row0);
         }
-        // `case 163` (`NPC.cs:73227-73267`): the BlackRecluse. The air
+        // `case 163` (`NPC.cs:74175-74215`): the BlackRecluse. The air
         // pins the counter to -12 and the row to 5 (rising) / 6
         // (falling); the ground faces by `direction`, accumulates
         // `|vx| * 1.1`, and the bands pick rows 6/7/1/2/3 with the
@@ -340,7 +344,7 @@ pub fn find_frame_mid1(kind: FindFrameMid1Kind, s: &mut FrameState, i: &FrameInp
                 }
             }
         }
-        // `case 164` (`NPC.cs:73083-73111`, shared with 236/239/530):
+        // `case 164` (`NPC.cs:74031-74059`, shared with 236/239/530):
         // the WallCreeper. The air zeroes the counter and pins row 4
         // (rising) / 0 (falling); the ground faces by `direction`,
         // accumulates `|vx| * 1.1`, and the WHILE loop steps a row per
@@ -362,7 +366,7 @@ pub fn find_frame_mid1(kind: FindFrameMid1Kind, s: &mut FrameState, i: &FrameInp
                 }
             }
         }
-        // `case 165` (`NPC.cs:73112-73145`, shared with 237/238/240/531):
+        // `case 165` (`NPC.cs:74060-74093`, shared with 237/238/240/531):
         // the WallCreeperWall. `num194` = 0.5 (the 0.4 is type 531's,
         // not this wave's); the counter accumulates
         // `(|vx| + |vy|) * 0.5` and the bands pick rows 0/1/2/3 with the
@@ -386,18 +390,18 @@ pub fn find_frame_mid1(kind: FindFrameMid1Kind, s: &mut FrameState, i: &FrameInp
     }
 }
 
-/// The humanoid-group `ai[0]` pose zones (`NPC.cs:68662-68976`,
-/// `:69016-69056`). Returns `None` when the tick falls through to the
+/// The humanoid-group `ai[0]` pose zones (`NPC.cs:69541-69857`,
+/// `:69900-69940`). Returns `None` when the tick falls through to the
 /// walk/idle tail, or `Some((row, counter))` when a zone owns the tick.
 /// `num58` is `Main.npcFrameCount[type] - NPCID.Sets.AttackFrameCount[type]`
-/// (`NPC.cs:68661`) — 160 → 21, 178 → 19.
+/// (`NPC.cs:69540`) — 160 → 21, 178 → 19.
 ///
-/// Carried: 23 (`:68662-68679`), 20-22 (`:68680-68917` — none of the
+/// Carried: 23 (`:69541-69558`), 20-22 (`:69559-69796` — none of the
 /// mid-band kinds is 637/638/656, so the switch's per-type sub-blocks do
 /// not apply and the row simply HOLDS while the walk is suppressed), 2
-/// (`:68918-68936`), 11 (`:68937-68976`), 5 (`:68977-68985`) and 7/19
-/// (`:69016-69056`). The 11 arm's `Next(4)`/`Next(30)` dust+gore block
-/// (`:68944-68963`) and its `Next(20)`-gated reset (`:68959`) are an
+/// (`:69797-69815`), 11 (`:69816-69857`), 5 (`:69858-69866`) and 7/19
+/// (`:69900-69940`). The 11 arm's `Next(4)`/`Next(30)` dust+gore block
+/// (`:69823-69838`) and its `Next(20)`-gated reset (`:69840`) are an
 /// RNG-only skip: 11 is never assigned to a mid-band kind by the port's
 /// town AI (only the Tax Collector 229, `npc_ai_town.rs:4012-4016`), and
 /// this machine is RNG-free by construction. The `== 16`/`== 160` emote
@@ -411,7 +415,7 @@ pub(crate) fn humanoid_town_pose(
 ) -> Option<(u32, f32)> {
     let last = num58.saturating_sub(1);
     // `(uint)(num58 - row - 1) > 1u && (uint)(num58 - row - 4) > 1u &&
-    // row != 0` (`:68667`/`:68762`/`:69021`): the row must be one of
+    // row != 0` (`:69546`/`:69641`/`:69905`): the row must be one of
     // 0, num58-5, num58-4, num58-1; anything else resets to row 0.
     let off_band = |row: u32| {
         let num60 = num58 as i32 - row as i32;
@@ -420,7 +424,7 @@ pub(crate) fn humanoid_town_pose(
     let mut row = row;
     let mut counter = counter;
     if ai0 == 23.0 {
-        // `:68664-68678` — the face-the-player wind-up.
+        // `:69542-69556` — the face-the-player wind-up.
         counter += 1.0;
         if off_band(row) {
             row = 0;
@@ -435,12 +439,12 @@ pub(crate) fn humanoid_town_pose(
         return Some((row, counter));
     }
     if (20.0..=22.0).contains(&ai0) {
-        // `:68680-68917` — the town-pet idle bank; for these kinds every
+        // `:69559-69796` — the town-pet idle bank; for these kinds every
         // per-type arm breaks without writing `num62`, so the row holds.
         return Some((row, counter));
     }
     if ai0 == 2.0 {
-        // `:68918-68935` — the small-talk look-around (0 ↔ last).
+        // `:69797-69814` — the small-talk look-around (0 ↔ last).
         counter += 1.0;
         if row == last && counter >= 5.0 {
             row = 0;
@@ -455,12 +459,12 @@ pub(crate) fn humanoid_town_pose(
         return Some((row, counter));
     }
     if ai0 == 11.0 {
-        // `:68937-68975` — the Tax Collector grumble. The dust/gore draws
+        // `:69816-69854` — the Tax Collector grumble. The dust/gore draws
         // at the 50-tick mark and the `Next(20)` reset are skipped (see
         // the doc above).
         counter += 1.0;
         if row == last && counter >= 50.0 {
-            // `:68944-68963` dust/gore + `:68959` `Next(20)` reset: RNG.
+            // `:69823-69838` dust/gore + `:69840` `Next(20)` reset: RNG.
         } else if row == 0 && counter >= 20.0 {
             row = last;
             counter = 0.0;
@@ -471,13 +475,13 @@ pub(crate) fn humanoid_town_pose(
         return Some((row, counter));
     }
     if ai0 == 5.0 {
-        // `:68979-68984` — the seat row.
+        // `:69860-69865` — the seat row.
         row = num58.saturating_sub(3);
         counter = 0.0;
         return Some((row, counter));
     }
     if ai0 == 7.0 || ai0 == 19.0 {
-        // `:69018-69055` — the player-facing talk blink cycle.
+        // `:69902-69939` — the player-facing talk blink cycle.
         counter += 1.0;
         if off_band(row) {
             row = 0;
@@ -486,14 +490,14 @@ pub(crate) fn humanoid_town_pose(
         let num71 = if counter < 16.0 {
             0
         } else if counter == 16.0 {
-            // `:69033` EmoteBubble only; `num71` stays 0.
+            // `:69917` EmoteBubble only; `num71` stays 0.
             0
         } else if counter < 128.0 {
             if counter % 16.0 < 8.0 { last.saturating_sub(1) } else { 0 }
         } else if counter < 160.0 {
             0
         } else if counter == 160.0 {
-            // `:69049` EmoteBubble only.
+            // `:69933` EmoteBubble only.
             0
         } else if counter < 220.0 {
             if counter % 12.0 < 6.0 { last.saturating_sub(1) } else { 0 }
@@ -509,14 +513,14 @@ pub(crate) fn humanoid_town_pose(
     None
 }
 
-/// The humanoid-group walk (`NPC.cs:68647-69655`) for the mid-1
-/// members: the grounded flip (`:68649-68656` — only `direction` ±1
+/// The humanoid-group walk (`NPC.cs:69513-70570`) for the mid-1
+/// members: the grounded flip (`:69528-69535` — only `direction` ±1
 /// writes), the pose zones ([`humanoid_town_pose`] — carried, B5), the
-/// idle snap to row 0 (`:69515-69519` — none of these is the 140/489
-/// idle-row-1 quirk), the `|vx| * 2 + 1` accumulator (`:69552-69553`)
+/// idle snap to row 0 (`:70404-70434` — none of these is the 140/489
+/// idle-row-1 quirk), the `|vx| * 2 + 1` accumulator (`:70467-70468`)
 /// stepping every > 6 (`num108` = 6) over rows 2..count-1-extra
-/// (`num109` = row 2, the wrap at `npcFrameCount - num57`, `:69581`), and
-/// the airborne row 1 → pin-0 tail (`:69642-69650`).
+/// (`num109` = row 2, the wrap at `npcFrameCount - num57`, `:70496`), and
+/// the airborne row 1 → pin-0 tail (`:70559-70565`).
 fn humanoid_frame_mid1(
     s: &mut FrameState,
     i: &FrameInput,
@@ -532,8 +536,8 @@ fn humanoid_frame_mid1(
         if i.direction == -1 {
             s.sprite_dir = -1;
         }
-        // `:68661` — `num58`; the pose chain sits BETWEEN the flip and
-        // the walk/idle tail (`:68662-69519`), so a pose tick skips the
+        // `:69540` — `num58`; the pose chain sits BETWEEN the flip and
+        // the walk/idle tail (`:69541-70434`), so a pose tick skips the
         // walk entirely.
         if let Some((row, counter)) = humanoid_town_pose(
             i.ai[0],
@@ -547,29 +551,29 @@ fn humanoid_frame_mid1(
             return;
         }
         if i.vx == 0.0 {
-            // `NPC.cs:69515-69519`: the idle row 0.
+            // `NPC.cs:70404-70434`: the idle row 0.
             s.row = 0;
             s.counter = 0.0;
         } else {
-            // `NPC.cs:69552-69553`: the accumulator.
+            // `NPC.cs:70467-70468`: the accumulator.
             s.counter += i.vx.abs() * 2.0;
             s.counter += 1.0;
-            // `:69572-69575`: the walk band's floor (row 2).
+            // `:70487-70490`: the walk band's floor (row 2).
             if s.row < 2 {
                 s.row = 2;
             }
-            // `:69576-69580`: the step.
+            // `:70491-70495`: the step.
             if s.counter > 6.0 {
                 s.row += 1;
                 s.counter = 0.0;
             }
-            // `:69581-69584`: the wrap at `npcFrameCount - num57`.
+            // `:70496-70499`: the wrap at `npcFrameCount - num57`.
             if s.row >= count.saturating_sub(extra) {
                 s.row = 2;
             }
         }
     } else {
-        // `NPC.cs:69642-69650`: the group's air row 1, then the pin list.
+        // `NPC.cs:70559-70565`: the group's air row 1, then the pin list.
         s.counter = 0.0;
         s.row = if air_row0 { 0 } else { 1 };
     }
@@ -594,7 +598,7 @@ mod tests {
     }
 
     /// The 12 `Main.npcFrameCount` rows, counted entry-by-entry out of
-    /// the `Main.cs:67082` initializer and cross-checked against the
+    /// the `Main.cs:2047-2073` initializer and cross-checked against the
     /// port's `NPC_FRAME_COUNT` table.
     #[test]
     fn the_mid1_frame_counts_match_the_main_initializer() {
@@ -624,7 +628,7 @@ mod tests {
         }
     }
 
-    /// The `cs_id` hook maps exactly the twelve ids and nothing else —
+    /// The `cs_id` helper maps exactly the twelve ids and nothing else —
     /// the inertness seam (no current kind's `cs_id` is in the set).
     #[test]
     fn the_cs_id_hook_maps_only_the_twelve_mid1_ids() {
@@ -638,7 +642,7 @@ mod tests {
         }
     }
 
-    /// The bat flap group (`NPC.cs:74786-74822`): the velocity-sign flip
+    /// The bat flap group (`NPC.cs:75734-75770`): the velocity-sign flip
     /// (0 leaves it), the 0.1 tilt, the 6-tick strip over the full 4
     /// rows. The dust spawns are count-only skips (no RNG).
     #[test]
@@ -668,7 +672,7 @@ mod tests {
         }
     }
 
-    /// The RedDevil (`NPC.cs:73903-73915`): the `direction` flip, the
+    /// The RedDevil (`NPC.cs:74851-74863`): the `direction` flip, the
     /// 0.1 tilt, the 20-tick counter wrap with the row off
     /// `(int)counter / 4` (rows 0..4).
     #[test]
@@ -686,7 +690,7 @@ mod tests {
         );
     }
 
-    /// The Arapaima (`NPC.cs:74134-74180`): the dry double-increment,
+    /// The Arapaima (`NPC.cs:75082-75128`): the dry double-increment,
     /// the `num50 = 5` bands (rows 0/1/2/1/3/4/5/4), and the `else`
     /// counter-reset that leaves the row at 4 for one tick.
     #[test]
@@ -730,7 +734,7 @@ mod tests {
     }
 
     /// The humanoid group's idle/air split: the Vampire's air row is
-    /// pinned to 0 (`NPC.cs:69647`), the Truffle/Frankenstein keep the
+    /// pinned to 0 (`NPC.cs:70562`), the Truffle/Frankenstein keep the
     /// group's row 1; the idle stands row 0; the airborne tick never
     /// writes `spriteDirection`.
     #[test]
@@ -748,7 +752,7 @@ mod tests {
         }
     }
 
-    /// The Vampire/Frankenstein walk (`NPC.cs:69552-69584`): `|vx|*2+1`
+    /// The Vampire/Frankenstein walk (`NPC.cs:70467-70499`): `|vx|*2+1`
     /// = 3 a tick at vx 1, the step at > 6 (every 3rd tick), the floor
     /// row 2 and the wrap at the full 15 back to 2 (num57 = 0).
     #[test]
@@ -770,7 +774,7 @@ mod tests {
         }
     }
 
-    /// The Truffle walk (`NPC.cs:69581`'s `num57` = ExtraFramesCount[160]
+    /// The Truffle walk (`NPC.cs:70496`'s `num57` = ExtraFramesCount[160]
     /// = 7): the wrap band stops at 23 - 7 = 16, so row 15 + one step =
     /// 16 wraps to 2 — the attack rows 16..22 are never walked.
     #[test]
@@ -789,7 +793,7 @@ mod tests {
         assert_eq!(s.sprite_dir, -1, "direction 0 leaves the flip");
     }
 
-    /// The BlackRecluse (`NPC.cs:73227-73267`): the air pins counter -12
+    /// The BlackRecluse (`NPC.cs:74175-74215`): the air pins counter -12
     /// and rows 5/6; the ground's `|vx|*1.1` bands pick rows 6/7/1/2/3
     /// from the -12 start, and the `else` reset holds the row.
     #[test]
@@ -809,7 +813,7 @@ mod tests {
             find_frame_mid1(FindFrameMid1Kind::BlackRecluse, &mut s, &ground);
             assert_eq!((s.row, s.counter), (6, -12.0));
         }
-        // The band boundaries (`:73243-73266`): preset counters ride
+        // The band boundaries (`:74191-74210`): preset counters ride
         // rows 6 (<-6), 7 (-6..0), 1 (0..6), 2 (6..12), 3 (12..18);
         // >= 18 resets the counter and HOLDS the row.
         for (counter, row) in
@@ -841,7 +845,7 @@ mod tests {
         assert_eq!(s.sprite_dir, -1);
     }
 
-    /// The WallCreeper (`NPC.cs:73083-73111`): the air pins rows 4/0
+    /// The WallCreeper (`NPC.cs:74031-74059`): the air pins rows 4/0
     /// with counter 0; the ground's WHILE loop steps a row per 6 keeping
     /// the remainder, wrapping past row 3 to 0.
     #[test]
@@ -870,7 +874,7 @@ mod tests {
         assert!((s.counter - 2.4).abs() < 1e-4, "remainder {}", s.counter);
     }
 
-    /// The WallCreeperWall (`NPC.cs:73112-73145`): the
+    /// The WallCreeperWall (`NPC.cs:74060-74093`): the
     /// `(|vx|+|vy|)*0.5` accumulator's 6/12/18/24 bands over rows
     /// 0/1/2/3, the `else` reset holding the row, no sprite write.
     #[test]

@@ -24,11 +24,13 @@ use std::collections::HashMap;
 use crate::npc::NpcKind;
 use crate::world_sim::npc_snapshot::{NpcSnapshot, NpcView};
 
-/// The bucket edge in pixels. The carrier family's only reach constant is
-/// `1600.0` (`AI_075`/`AI_093`'s link + crew scans), so one cell covers a
-/// query's whole reach in each axis: a radius-1600 disc touches at most a
-/// 3×3 cell window. The constant is an index granularity ONLY — it never
-/// enters a predicate, so it cannot change behaviour.
+/// The bucket edge in pixels. The carrier family's `1600.0` reach is a
+/// port-side stand-in for the C# spawn-time slot links (`ai`/`localAI`;
+/// NPC.cs:35877, 35916-35950, 39282-39300), which carry no distance
+/// constant, so one cell covers a query's whole reach in each axis: a
+/// radius-1600 disc touches at most a 3×3 cell window. The constant is an
+/// index granularity ONLY — it never enters a predicate, so it cannot
+/// change behaviour.
 pub(crate) const CELL_PX: f32 = 1600.0;
 
 /// The query point's cell coordinate (floor division — negative centres

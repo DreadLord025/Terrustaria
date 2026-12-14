@@ -271,13 +271,16 @@ pub fn card_at(screen: Vec2, mouse: Vec2, groups: &[EmoteGroup], scroll: f32) ->
 }
 
 /// The wheel's Back panel — `UIEmotesMenu.cs:78-84`: `Width(-10, 0.5)`,
-/// `Height(50, 0)`, `VAlign 1`, `HAlign 0.5`, `Top(-45)`. The bestiary's
-/// `back_rect` is the same box with `Top(-25)` (`UIBestiaryTest.cs:371`), so
-/// the wheel keeps its own — reusing the bestiary's put the label 20 px low.
+/// `Height(50, 0)`, `VAlign 1`, `HAlign 0.5`, `Top(-45)`. `StyleDimension`
+/// is `Pixels + Percent*parent` (`uistate.rs:20-23`), so the width is
+/// `-10 + 0.5*panelW`, not `(panelW - 10)*0.5` (5 px narrower than the box
+/// would be otherwise). The bestiary's `back_rect` is the same box with
+/// `Top(-25)` (`UIBestiaryTest.cs:371`), so the wheel keeps its own — reusing
+/// the bestiary's put the label 20 px low.
 pub fn back_rect(panel: &[f32; 4]) -> [f32; 4] {
-    let w = (panel[2] - 10.0) * 0.5;
+    let w = panel[2] * 0.5 - 10.0;
     [
-        panel[0] + panel[2] * 0.5 - w * 0.5,
+        panel[0] + (panel[2] - w) * 0.5,
         panel[1] + panel[3] - 45.0 - 50.0,
         w,
         50.0,
@@ -287,8 +290,11 @@ pub fn back_rect(panel: &[f32; 4]) -> [f32; 4] {
 /// `back_hit` against *this* panel (`UIEmotesMenu.cs:78-86`'s Back) — the
 /// bestiary twin reads the bestiary container, so the wheel keeps its own.
 pub fn back_hit(panel: &[f32; 4], mouse: Vec2) -> bool {
-    let r = back_rect(panel);
-    mouse.x >= r[0] && mouse.x <= r[0] + r[2] && mouse.y >= r[1] && mouse.y <= r[1] + r[3]
+    // `UITextPanel` is a plain `UIElement`, so the hit test is
+    // `UIElement.ContainsPoint` (`UIElement.cs:354-357`): the int-truncated,
+    // half-open `Rectangle.Contains` shared `in_rect` — not a float/inclusive
+    // four-edge compare.
+    super::in_rect(mouse, back_rect(panel))
 }
 
 // --- EmotesGroupListItem (W4-d81 census row 3) ----------------------------------
@@ -862,14 +868,17 @@ mod tests {
 
     #[test]
     fn g54_the_back_row_hangs_off_the_wheel_container() {
-        // The wheel's Back is half the *wheel* container's width and hangs
-        // at its own `Top(-45)` (`UIEmotesMenu.cs:83`) — not the bestiary's
-        // -25 (`UIBestiaryTest.cs:371`).
+        // The wheel's Back is `-10 + 0.5*` the *wheel* container's width and
+        // hangs at its own `Top(-45)` (`UIEmotesMenu.cs:83`) — not the
+        // bestiary's -25 (`UIBestiaryTest.cs:371`).
         let panel = panel_rect(Vec2::new(1600.0, 900.0), true);
         let back = back_rect(&panel);
-        assert_eq!(back[2], (590.0 - 10.0) * 0.5);
+        // `Width(-10, 0.5)` = `-10 + 0.5*590` (`StyleDimension`), not
+        // `(590 - 10)*0.5`.
+        assert_eq!(back[2], 590.0 * 0.5 - 10.0);
         assert_eq!(back[3], 50.0);
         assert_eq!(back[1], panel[1] + panel[3] - 95.0); // -45 top, 50 tall
+        assert_eq!(back[0], panel[0] + 152.5); // (590 - 285) * 0.5, 657.5
         assert_eq!(back[0] + back[2] * 0.5, panel[0] + panel[2] * 0.5);
         assert!(back_hit(&panel, Vec2::new(back[0] + 10.0, back[1] + 10.0)));
         assert!(!back_hit(&panel, Vec2::new(back[0] - 10.0, back[1] + 10.0)));

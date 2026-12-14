@@ -38,11 +38,15 @@ use tr_render::SpriteRenderer;
 // XNA byte maths (the G-3 verifier finding: TWO-step truncations)
 // ---------------------------------------------------------------------------
 
-/// XNA `Color.MultiplyRGBA` — per-channel `(a * b) >> 8` on the raw bytes
-/// (integer truncation, NOT `/255` rounding). The first of the two
+/// XNA `Color.MultiplyRGBA` (`Utils.cs:2108-2112`) — per-channel
+/// `(byte)((float)(a * b) / 255f)`, i.e. a truncating divide by 255 on the raw
+/// bytes (NOT `>> 8`: `127 * 255` gives 127, not 126). The first of the two
 /// truncation steps; the float scale ([`xna_scale_color`]) is the second.
+/// `a * b <= 65025` is exact in `f32` and the fractional part of `x / 255` is
+/// at least `1/255`, far above the `f32` rounding error, so the integer divide
+/// reproduces the C# float truncation for every byte pair.
 pub(crate) fn xna_multiply_rgba(a: [u8; 4], b: [u8; 4]) -> [u8; 4] {
-    let m = |x: u8, y: u8| ((x as i32 * y as i32) >> 8) as u8;
+    let m = |x: u8, y: u8| ((x as u32 * y as u32) / 255) as u8;
     [m(a[0], b[0]), m(a[1], b[1]), m(a[2], b[2]), m(a[3], b[3])]
 }
 
@@ -256,10 +260,12 @@ pub(crate) fn draw_sun_orb(
     mouse_text_color: u8,
     sun_circle: f32,
 ) {
-    // TileDrawing.cs:7911 — the anchor position and centre origin.
+    // TileDrawing.cs:7911 — the anchor position and centre origin. The camera
+    // enters as `(int)screenPosition.X/Y` (`:8065`), truncation toward zero —
+    // the raw float would shift the orb by up to 1 px at fractional scroll.
     let pos = [
-        (tx * 16) as f32 - screen_pos[0] + 8.0 + off[0],
-        (ty * 16) as f32 - screen_pos[1] - 36.0 + off[1],
+        (tx * 16) as f32 - screen_pos[0] as i32 as f32 + 8.0 + off[0],
+        (ty * 16) as f32 - screen_pos[1] as i32 as f32 - 36.0 + off[1],
     ];
     let origin = [(size[0] as i32 / 2) as f32, (size[1] as i32 / 2) as f32];
     let c = mouse_text_color as f32 / 255.0;
@@ -288,8 +294,8 @@ pub(crate) fn water_animal_cage_frame(x: i32, y: i32, frame_x: i16, frame_y: i16
 /// The 620 arm's halo tint (`TileDrawing.cs:8013-8017`):
 /// `new Color(127,127,127,0).MultiplyRGBA(hslToRgb((t + j/6) % 1, 1, 0.5))`,
 /// then `*= 1f - num10 * 0.5f` with `num10 = 1` (`:8009`) → `* 0.5`, then
-/// `A = 0`. TWO truncation steps: the `>> 8` byte multiply, then the
-/// `(int)(byte * 0.5)` float scale (the G-3 verifier finding).
+/// `A = 0`. TWO truncation steps: the `/255` byte multiply
+/// ([`xna_multiply_rgba`]), then the `(int)(byte * 0.5)` float scale.
 pub(crate) fn cage_halo_color(j: u32, global_time_wrapped_hourly: f32) -> [f32; 4] {
     let hsl = tr_core::tile_light::hsl_to_rgb(
         (global_time_wrapped_hourly + j as f32 / 6.0) % 1.0,
@@ -337,44 +343,11 @@ pub(crate) fn draw_butterfly_cage(
     cage_frame: i32,
     global_time_wrapped_hourly: f32,
 ) {
-    // TileDrawing.cs:8010-8012 — the base draw.
+    // TileDrawing.cs:8010-8012 — the base draw's source quad.
     let Some(uv) = sheet_uv(0.0, 34.0 * cage_frame as f32, 32.0, 32.0) else {
         return;
     };
-    let vector = [
-        (tx * 16) as f32 - screen_pos[0] + off[0],
-        (ty * 16) as f32 - screen_pos[1] + 2.0 + off[1],
-    ];
-    r.push_sprite(vector, [32.0, 32.0], uv, [1.0, 1.0, 1.0, 1.0]);
-    // TileDrawing.cs:8013-8020 — the six halo copies. `num9 = 6`,
-    // `num10 = 1` → ring radius `2*1 + 2 = 4`; `ToRotationVector2` is
-    // `(cos, sin)` (Utils.cs:1665-1668).
-    for j in 0..6u32 {
-        let angle = j as f32 / 6.0 * (std::f32::consts::PI * 2.0);
-        let position2 = [
-            vector[0] + angle.cos() * 4.0,
-            vector[1] + angle.sin() * 4.0,
-        ];
-        r.push_sprite(
-            position2,
-            [32.0, 32.0],
-            uv,
-            cage_halo_color(j, global_time_wrapped_hourly),
-        );
-    }
-    // TileDrawing.cs:8021 — `new Color(255,255,255,0) * 0.1f` → (25,25,25,0).
-    let overlay = xna_scale_color([255, 255, 255, 0], 0.1);
-    r.push_sprite(
-        vector,
-        [32.0, 32.0],
-        uv,
-        [
-            overlay[0] as f32 / 255.0,
-            overlay[1] as f32 / 255.0,
-            overlay[2] as f32 / 255.0,
-            0.0,
-        ],
-    );
+    draw_butterfly_cage_uv(r, uv, screen_pos, off, tx, ty, global_time_wrapped_hourly);
 }
 
 /// The 334 weapon-rack display decode (`TileDrawing.cs:7913-7943`):
@@ -437,9 +410,10 @@ pub(crate) fn push_weapon_rack_item(
     flip: bool,
     color: [f32; 4],
 ) {
+    // TileDrawing.cs:8100 — same `(int)screenPosition` floor on the anchor.
     let pos = [
-        (tx * 16) as f32 - screen_pos[0] + 24.0 + off[0],
-        (ty * 16) as f32 - screen_pos[1] + 8.0 + off[1],
+        (tx * 16) as f32 - screen_pos[0] as i32 as f32 + 24.0 + off[0],
+        (ty * 16) as f32 - screen_pos[1] as i32 as f32 + 8.0 + off[1],
     ];
     let origin = [(size[0] as i32 / 2) as f32, (size[1] as i32 / 2) as f32];
     let uv = if flip {
@@ -456,6 +430,171 @@ pub(crate) fn push_weapon_rack_item(
     );
 }
 
+/// [`draw_butterfly_cage`] with the frame's source UV already resolved by the
+/// caller (the frame pass resolves `Extra_202`'s `(0, 34*frame, 32, 32)` quad
+/// from the atlas once per registered cell).
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn draw_butterfly_cage_uv(
+    r: &mut SpriteRenderer,
+    uv: [f32; 4],
+    screen_pos: [f32; 2],
+    off: [f32; 2],
+    tx: i32,
+    ty: i32,
+    global_time_wrapped_hourly: f32,
+) {
+    // TileDrawing.cs:8169 — the anchor floors the camera (`(int)screenPosition`).
+    let vector = [
+        (tx * 16) as f32 - screen_pos[0] as i32 as f32 + off[0],
+        (ty * 16) as f32 - screen_pos[1] as i32 as f32 + 2.0 + off[1],
+    ];
+    r.push_sprite(vector, [32.0, 32.0], uv, [1.0, 1.0, 1.0, 1.0]);
+    // TileDrawing.cs:8171-8179 — the six halo copies. `num11 = 6`,
+    // `num12 = 1` → ring radius `2*1 + 2 = 4`; `ToRotationVector2` is
+    // `(cos, sin)` (Utils.cs:1665-1668).
+    for j in 0..6u32 {
+        let angle = j as f32 / 6.0 * (std::f32::consts::PI * 2.0);
+        let position2 = [
+            vector[0] + angle.cos() * 4.0,
+            vector[1] + angle.sin() * 4.0,
+        ];
+        r.push_sprite(
+            position2,
+            [32.0, 32.0],
+            uv,
+            cage_halo_color(j, global_time_wrapped_hourly),
+        );
+    }
+    // TileDrawing.cs:8180 — `new Color(255,255,255,0) * 0.1f` → (25,25,25,0).
+    let overlay = xna_scale_color([255, 255, 255, 0], 0.1);
+    r.push_sprite(
+        vector,
+        [32.0, 32.0],
+        uv,
+        [
+            overlay[0] as f32 / 255.0,
+            overlay[1] as f32 / 255.0,
+            overlay[2] as f32 / 255.0,
+            0.0,
+        ],
+    );
+}
+
+/// `DrawSpecialTilesLegacy(screenPosition, offSet)` (`TileDrawing.cs:8047-
+/// 8183`) over the `_specialTileX/Y` points the Draw loop registered
+/// (`CacheSpecialDraws_Part1`, `:4280-4287`) — the tail of every
+/// `Draw(solidLayer)` (`:741`).
+///
+/// The port's [`SpriteRenderer`] applies the camera transform, so the C#
+/// `(int)screenPosition`/`offSet` terms are zero here and every arm's
+/// `tx*16` anchor is a world-pixel position.
+///
+/// The 334 arm stays for parity although NOTHING registers a 334 point — in
+/// C# too (`AddSpecialLegacyPoint` is called only for 620/237 above the
+/// switch; the modern weapon rack is the TE-471 arm), so this legacy display
+/// arm is unreachable in vanilla as well.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn draw_legacy_specials(
+    r: &mut SpriteRenderer,
+    world: &tr_core::World,
+    atlas: Option<&tr_render::Atlas>,
+    lookups: &crate::assets::Lookups,
+    light: &tr_core::lighting::LightMap,
+    points: &[(i32, i32)],
+    mouse_text_color: u8,
+    sun_circle: f32,
+    global_time_wrapped_hourly: f32,
+    butterfly_frame: impl Fn(i32, i32) -> i32,
+) {
+    // `if (_specialTilesCount == 0) return;` (`:8049-8052`).
+    if points.is_empty() {
+        return;
+    }
+    let Some(atlas) = atlas else {
+        return;
+    };
+    for &(tx, ty) in points {
+        let Some(tile) = world.tile(tx, ty) else {
+            continue;
+        };
+        // `if (type == 237)` (`:8063-8066`) — the Lihzahrd sun orb.
+        if tile.kind == 237 {
+            if let Some(rect) = atlas.sheet("SunOrb") {
+                let size = [rect.width as f32, rect.height as f32];
+                if let Some(uv) = r.uv("SunOrb", 0.0, 0.0, size[0], size[1]) {
+                    draw_sun_orb(
+                        r,
+                        uv,
+                        size,
+                        [0.0, 0.0],
+                        [0.0, 0.0],
+                        tx,
+                        ty,
+                        mouse_text_color,
+                        sun_circle,
+                    );
+                }
+            }
+        }
+        // `if (type == 334 && frameX >= 5000)` (`:8067-8105`) — the legacy
+        // weapon-rack display. `netDefaults(itemType)` + `Prefix(prefix)` only
+        // feed the stats/`item.color` (default → the plain light tint) and the
+        // display scale (`item.scale` = the type default).
+        if tile.kind == 334 && tile.frame_x >= 5000 {
+            let right_frame_x = world.tile(tx + 1, ty).map_or(0, |t| t.frame_x);
+            if let Some((item_type, _prefix, flip)) = weapon_rack_decode(tile.frame_x, right_frame_x)
+            {
+                // `item.netDefaults(num5)` with `num5 = frameX % 5000 - 100`:
+                // a non-positive decode is air, which draws nothing.
+                let item_kind = (item_type > 0).then(|| item_type.min(u16::MAX as i32) as u16);
+                if let Some((uv, w, h)) = item_kind.and_then(|k| lookups.item_icon(k)) {
+                    let def_scale = crate::itemdata::ITEMS
+                        .get(item_kind.unwrap_or(0) as usize)
+                        .map_or(1.0, |d| d.scale);
+                    let scale = weapon_rack_display_scale(w as i32, h as i32, def_scale);
+                    // `Color color = Lighting.GetColor(num, num2)` (`:8099`).
+                    let l = light.get(tx, ty);
+                    push_weapon_rack_item(
+                        r,
+                        uv,
+                        [w, h],
+                        [0.0, 0.0],
+                        [0.0, 0.0],
+                        tx,
+                        ty,
+                        scale,
+                        flip,
+                        [l[0], l[1], l[2], 1.0],
+                    );
+                }
+            }
+        }
+        // `if (type == 620)` (`:8158-8180`) — the butterfly critter cage.
+        if tile.kind == 620 && atlas.sheet("Extra_202").is_some() {
+            let water_frame = water_animal_cage_frame(tx, ty, tile.frame_x, tile.frame_y);
+            // `Main.butterflyCageFrame[8, waterAnimalCageFrame]` (`:8165`).
+            let cage_frame = butterfly_frame(8, water_frame);
+            if let Some(uv) = r.uv(
+                "Extra_202",
+                0.0,
+                34.0 * cage_frame as f32,
+                32.0,
+                32.0,
+            ) {
+                draw_butterfly_cage_uv(
+                    r,
+                    uv,
+                    [0.0, 0.0],
+                    [0.0, 0.0],
+                    tx,
+                    ty,
+                    global_time_wrapped_hourly,
+                );
+            }
+        }
+    }
+}
+
 // ---------------------------------------------------------------------------
 // Tests-as-code (written, NOT run — code-only mode)
 // ---------------------------------------------------------------------------
@@ -467,9 +606,10 @@ mod tests {
     // -- XNA byte maths ------------------------------------------------------
 
     #[test]
-    fn xna_multiply_truncates_with_shift_not_rounding() {
-        // 127 * 255 = 32385, >> 8 = 126 (NOT 127 — the /255 rounding trap).
-        assert_eq!(xna_multiply_rgba([127, 127, 127, 0], [255, 0, 128, 255]), [126, 0, 63, 0]);
+    fn xna_multiply_truncates_by_255() {
+        // `(int)(127 * 255 / 255f)` = 127 (Utils.cs:2110 — NOT the `>> 8` 126);
+        // `(int)(127 * 128 / 255f)` = 63.75 truncated to 63.
+        assert_eq!(xna_multiply_rgba([127, 127, 127, 0], [255, 0, 128, 255]), [127, 0, 63, 0]);
     }
 
     #[test]
@@ -481,7 +621,7 @@ mod tests {
 
     #[test]
     fn cage_halo_is_the_two_step_truncation() {
-        // hue 0 → hsl bytes (255, 0, 0): (127*255)>>8 = 126, (int)(126*0.5)
+        // hue 0 → hsl bytes (255, 0, 0): 127*255/255 = 127, (int)(127*0.5)
         // = 63; alpha forced 0. One combined float multiply would give
         // 127*0.5 = 63.5 → a different byte after quantisation.
         let c = cage_halo_color(0, 0.0);

@@ -1,13 +1,16 @@
 //! M5-SEED-2: the `SecretSeed.FinalizeSecretSeeds` surface-conversion arms
-//! (`WorldGen.cs:589-693`): `DoSurfaceIsMushrooms`, `DoHallowOnSurface`,
+//! (`WorldGen.cs:576-680`): `DoSurfaceIsMushrooms`, `DoHallowOnSurface`,
 //! `DoWorldIsInfected`, `DoWorldIsFrozen` (+ its Finish), `DoNoInfection`,
-//! `DoStartInHardmode`, `DoPooEverywhere` and `DoSurfaceIsInSpace`. Each is
+//! `DoStartInHardmode` and `DoSurfaceIsInSpace`. Each is
 //! flag-gated and draws from its own `pass_rng` stream; a classic world's
-//! pipeline is untouched.
+//! pipeline is untouched. (`DoPooEverywhere` is NOT a FinalizeSecretSeeds
+//! arm: C# calls it from `BeachesAndOceanCleanup` (`WorldGen.cs:14962-14965`)
+//! and from the skyblock tail (`:23006-23009`) — the Beaches call lives in
+//! `pipeline::step_beaches`, the skyblock one in `skyblock.rs`.)
 //!
 //! Seam: `pipeline.rs`'s `step_seed_finish` interleaves [`run_head`], [`run`]
 //! and [`frozen_finish`] with `micro_finish::run_no_traps`/`run` in the C#
-//! `FinalizeSecretSeeds` order (`WorldGen.cs:589-693`).
+//! `FinalizeSecretSeeds` order (`WorldGen.cs:576-680`).
 //!
 //! Deviations from the C# are marked inline; the big ones, once:
 //! - `DoWorldIsInfected`/`DoHallowOnSurface`/`DoNoInfection` call
@@ -35,7 +38,7 @@ use super::pipeline::Streams;
 use super::GenOptions;
 use crate::seeds::{MicroSeedFlags, SeedFlags, active_secret_seed_count};
 
-/// The head of the `FinalizeSecretSeeds` surface block (`WorldGen.cs:591-602`):
+/// The head of the `FinalizeSecretSeeds` surface block (`WorldGen.cs:578-589`):
 /// the desert/extra-liquid/in-space arms that run before `DoActuallyNoTraps`.
 /// (`DoExtraLiquidFinish` has no port body; the extra-liquid flag is read by
 /// the passes that model it.) The order matters because the later arms read
@@ -56,18 +59,19 @@ pub(crate) fn run_head(world: &mut World, rng: &mut Rng, opts: &GenOptions) {
 }
 
 /// The rest of the `FinalizeSecretSeeds` surface-conversion arms, in the C#
-/// dispatch order (`WorldGen.cs:604-637`, after `DoActuallyNoTraps`).
+/// dispatch order (`WorldGen.cs:594-621`, after `DoActuallyNoTraps`).
 pub(crate) fn run(world: &mut World, rng: &mut Rng, opts: &GenOptions) {
     let micro = opts.micro_flags;
     let active = active_secret_seed_count(micro);
     if micro.contains(MicroSeedFlags::SURFACE_IS_MUSHROOMS) {
-        // `FinalizeSecretSeeds` (`WorldGen.cs:607-613`): `if (!noSurface)
-        // DoSurfaceIsMushrooms(); DoSurfaceIsMushrooms();` — the second call
-        // ALWAYS runs, on the SAME continuing genRand stream (W4-g42 G6).
+        // `FinalizeSecretSeeds` (`WorldGen.cs:594-601`): `if (!noSurface)
+        // DoSurfaceIsMushrooms(); DoSurfaceIsMushrooms();` — only the FIRST
+        // call sits behind the `noSurface` gate; the second ALWAYS runs, on
+        // the SAME continuing genRand stream (W4-g42 G6).
         if !micro.contains(MicroSeedFlags::NO_SURFACE) {
             surface_is_mushrooms(world, rng);
-            surface_is_mushrooms(world, rng);
         }
+        surface_is_mushrooms(world, rng);
     }
     if micro.contains(MicroSeedFlags::WORLD_IS_FROZEN) {
         world_is_frozen(world, rng, micro, active);
@@ -83,9 +87,6 @@ pub(crate) fn run(world: &mut World, rng: &mut Rng, opts: &GenOptions) {
     }
     if micro.contains(MicroSeedFlags::START_IN_HARDMODE) {
         start_in_hardmode(world, rng);
-    }
-    if micro.contains(MicroSeedFlags::POO_EVERYWHERE) {
-        poo_everywhere(world, rng, micro, active);
     }
 }
 
@@ -122,13 +123,6 @@ fn set_kind(world: &mut World, x: i32, y: i32, kind: u16) {
     }
 }
 
-/// `WorldGen.SolidTile` (`WorldGen.cs:7588-7591`) — `active && tileSolid[type]`.
-fn solid(world: &World, x: i32, y: i32) -> bool {
-    world
-        .tile(x, y)
-        .is_some_and(|t| t.active() && crate::tiledata::TILE_SOLID.has(t.kind))
-}
-
 /// `WorldGen.SolidTile3` (`WorldGen.cs:70474-70485`): `nactive &&
 /// tileSolid[type] && !tileSolidTop[type]` — a full solid block, not a
 /// platform/top tile. (The old `solid_top` helper read the wrong bit.)
@@ -148,15 +142,12 @@ const FENCE_WALLS: [u16; 12] =
 /// `Main.tileDungeon` (`Main.cs:7992-7997`): the dungeon brick types the
 /// `DoPooEverywhere` guard excludes (`WorldGen.cs:2988`).
 pub(crate) const TILE_DUNGEON: [u16; 6] = [41, 43, 44, 677, 678, 679];
-/// `Main.wallDungeon` (`Main.cs:10598-10606`): the dungeon wall types the
-/// same guard excludes.
-const WALL_DUNGEON: [u16; 9] = [7, 8, 9, 94, 95, 96, 97, 98, 99];
 
 /// `WorldGen.FindLowestCloud` (`WorldGen.cs:25362-25386`): the lowest row
 /// (`20..worldSurface`) holding an active cloud tile; 0 when none. `noSurface`
 /// pins 150 (`:25364-25367`). The C# caches it in `GenVars.lowestCloud`; the
 /// port computes it here (a single call from the desert finish).
-fn find_lowest_cloud(world: &World, no_surface: bool) -> i32 {
+pub(crate) fn find_lowest_cloud(world: &World, no_surface: bool) -> i32 {
     if no_surface {
         return 150;
     }
@@ -379,7 +370,7 @@ fn surface_is_in_space(world: &mut World) {
 /// stand-in) and the wall-15 → 80 arm. The noSurface arm (`:2094-2116`)
 /// stays the documented M5-SEED-2 skip; the skyblock early-out (`:2089-2092`)
 /// reads the classic flag the port carries.
-fn surface_is_mushrooms(world: &mut World, rng: &mut super::Rng) {
+pub(crate) fn surface_is_mushrooms(world: &mut World, rng: &mut super::Rng) {
     // `if (WorldGen.skyblockWorldGen) return` (`:2089-2092`).
     if world.seeds.contains(SeedFlags::SKYBLOCK) {
         return;
@@ -477,7 +468,18 @@ pub(crate) fn world_is_frozen(world: &mut World, rng: &mut super::Rng, _micro: M
 /// and the endless-Christmas Guide→Santa swap are chest/NPC-side — the port
 /// places chests as tiles without inventories and has no gen-time spawn
 /// reader here, so both arms are documented out (a worldgen no-op).
-fn world_is_frozen_finish(_world: &mut World, _rng: &mut super::Rng) {}
+fn world_is_frozen_finish(world: &mut World, rng: &mut super::Rng) {
+    // `DoWorldIsFrozenFinish` (`WorldGen.cs:2172-2191`): one `Next(2)` per
+    // chest record, drawn before the `item[1].stack == 0` test (the
+    // left operand of `||`, so it always advances `genRand`). The record
+    // list stands in for the `Main.chest[0..8000]` walk (the `break` on the
+    // first null entry is the record list's end). The `SetDefaults(1869)`
+    // write into the first empty slot is deferred with the stock hook, as
+    // in `finish_seeds.rs:300`/`:488`.
+    for _ in 0..world.chests.len() {
+        let _roll = rng.range(0, 2);
+    }
+}
 
 /// `DoNoInfection` (`WorldGen.cs:1905-1948`): the secret seed PURIFIES the
 /// world through `Convert(i, j, 0, 0, flag, flag2)` (`:1944`) — it never zeroes
@@ -548,7 +550,12 @@ fn hallow_on_the_surface(world: &mut World, rng: &mut super::Rng, micro: MicroSe
             let wall = wall_at(world, x, y);
             let tiles = matches!(kind, 2 | 161 | 53 | 396 | 397)
                 || (micro.contains(MicroSeedFlags::NO_SURFACE) && kind == 1);
-            if tiles {
+            // `Convert_ActuallyConvertTile` (`WorldGen.cs:56868`) re-types only
+            // ACTIVE cells (`theTile.active() && theTile.type != newType`); the
+            // `type == ...` tests above read the possibly stale kind of an
+            // inactive cell, so the write itself must be gated (`tiles: true`
+            // arms, `:1960-1981`).
+            if tiles && active_at(world, x, y) {
                 if let Some(new) = spread::convert_tile_hallow(kind) {
                     set_kind(world, x, y, new);
                 }
@@ -586,16 +593,16 @@ fn world_is_infected(world: &mut World, rng: &mut super::Rng, micro: MicroSeedFl
     } else if micro.contains(MicroSeedFlags::HALLOW_ON_THE_SURFACE) {
         start = world.world_surface as i32 - 3;
     }
-    // The drunk half split (`:2046-2052`): `GenVars.crimsonLeft` is the SECOND
+    // The drunk half split (`:2041-2048`): `GenVars.crimsonLeft` is the SECOND
     // draw of the Reset stream — `Reset` draws `GenVars.jungleHut = Next(5)`
-    // first (`:11167`) and `crimsonLeft = Next(2)` second (`:11216-11223`).
+    // first (`:11193`) and `crimsonLeft = Next(2)` second (`:11242-11249`).
     // Replaying both keeps the exact ledgers (a bare `range(0, 2)` would read
     // the jungleHut word).
     let drunk = opts.flags.contains(SeedFlags::DRUNK);
     let crimson_left = if drunk {
         let mut reset = super::pipeline::Streams::new(opts.seed).pass_rng();
-        let _jungle_hut = reset.range(0, 5); // `:11167`
-        reset.range(0, 2) == 1 // `:11216`
+        let _jungle_hut = reset.range(0, 5); // `:11193`
+        reset.range(0, 2) == 1 // `:11242`
     } else {
         false
     };
@@ -611,13 +618,17 @@ fn world_is_infected(world: &mut World, rng: &mut super::Rng, micro: MicroSeedFl
             let wall = wall_at(world, x, y);
             let tiles = !matches!(kind, 60 | 109 | 117 | 164 | 116 | 403 | 402);
             let walls = !matches!(wall, 64 | 204 | 205 | 206 | 207 | 70 | 265 | 28 | 219 | 222);
+            // `conversionType` starts at 1 (corruption) and only becomes 4 (crimson)
+            // on the crimson side — `Convert(i, j, conversionType, ...)` `:2038-2059`.
+            // `spread::convert_tile`/`convert_wall` take the CORRUPTION flag, so the
+            // crimson boolean must be complemented.
             if tiles {
-                if let Some(new) = spread::convert_tile(kind, crimson) {
+                if let Some(new) = spread::convert_tile(kind, !crimson) {
                     set_kind(world, x, y, new);
                 }
             }
             if walls {
-                if let Some(new) = spread::convert_wall(wall, crimson) {
+                if let Some(new) = spread::convert_wall(wall, !crimson) {
                     if let Some(t) = world.tile_mut(x, y) {
                         t.wall = new;
                     }
@@ -647,61 +658,6 @@ fn start_in_hardmode(world: &mut World, rng: &mut Rng) {
     // `Rng` is `noise::PassRng`, the C# Knuth `UnifiedRandom`; the inner
     // field is the exact stream `spread::initialize_hard_mode` advances.
     spread::initialize_hard_mode(world, &mut rng.0);
-}
-
-/// `DoPooEverywhere` (`WorldGen.cs:2966-2993`): the count-scaled
-/// `TileRunner(666)` blobs under the first solid of each candidate column.
-fn poo_everywhere(world: &mut World, rng: &mut super::Rng, _micro: MicroSeedFlags, active: u32) {
-    let mut count = ((world.width as f64 * world.height as f64) * 0.0002) as i32;
-    let divisor = (((2 + active as i32) / 3).max(1)) as i32;
-    // `:2975` — `num2 /= num3;` with no floor: a small world can place 0 blobs.
-    count /= divisor;
-    let border = 40;
-    for _ in 0..count {
-        let x = rng.range(border, (world.width - border).max(border + 1));
-        let mut y = rng.range(border, (world.height - border).max(border + 1));
-        // Walk down to the first solid (≤30 rows).
-        for _ in 0..30 {
-            if solid(world, x, y) {
-                break;
-            }
-            y += 1;
-        }
-        let kind = kind_at(world, x, y);
-        let wall = wall_at(world, x, y);
-        // `:2988` — `skyblockWorldGen || !active || (!tileDungeon[type] &&
-        // !wallDungeon[wall] && !Clouds[type] && wall != 73)`, then `SolidTile`.
-        let ok = (world.seeds.contains(SeedFlags::SKYBLOCK)
-            || !active_at(world, x, y)
-            || (!TILE_DUNGEON.contains(&kind)
-                && !WALL_DUNGEON.contains(&wall)
-                && !crate::tiledata::SET_CLOUDS.has(kind)
-                && wall != 73))
-            && solid(world, x, y)
-            && y < world.height - 1;
-        if ok {
-            let strength = rng.range(5, 12);
-            let steps = rng.range(10, 31);
-            // Build the opts before the mutable borrow so `for_world` can read
-            // the world's seed flags.
-            let runner_opts = super::tile_runner::TileRunnerOpts {
-                // `:2990` — `TileRunner(..., addTile: true)`.
-                add_tile: true,
-                ..super::tile_runner::TileRunnerOpts::for_world(world)
-            };
-            super::tile_runner::tile_runner(
-                world,
-                rng,
-                x,
-                y,
-                strength as f64,
-                steps,
-                666,
-                world.world_surface,
-                &runner_opts,
-            );
-        }
-    }
 }
 
 #[cfg(test)]
@@ -1122,8 +1078,8 @@ mod tests {
         assert_eq!(w.tile(10, 12).unwrap().wall, 2, "cloud wall 63 -> 2");
     }
 
-    /// F6 (`WorldGen.cs:11216-11223`): the drunk half-split uses the SECOND
-    /// Reset draw (`crimsonLeft`), not the first (`jungleHut`).
+    /// F6 (`WorldGen.cs:11242-11249`): the drunk half-split uses the SECOND
+    /// Reset draw (`crimsonLeft`), not the first (`jungleHut`, `:11193`).
     #[test]
     fn f6_crimson_left_is_the_second_reset_draw() {
         let mut distinguished = false;
@@ -1152,8 +1108,8 @@ mod tests {
             };
             let mut rng = super::super::Rng(seed);
             world_is_infected(&mut w, &mut rng, MicroSeedFlags::none(), &opts);
-            let expect_left = crate::spread::convert_tile(1, second).unwrap();
-            let expect_right = crate::spread::convert_tile(1, !second).unwrap();
+            let expect_left = crate::spread::convert_tile(1, !second).unwrap();
+            let expect_right = crate::spread::convert_tile(1, second).unwrap();
             assert_eq!(w.tile(1, 12).unwrap().kind, expect_left, "seed {seed} left");
             assert_eq!(w.tile(8, 12).unwrap().kind, expect_right, "seed {seed} right");
         }

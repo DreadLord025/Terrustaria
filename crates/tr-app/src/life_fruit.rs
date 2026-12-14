@@ -72,7 +72,7 @@ pub(crate) fn ticks_of(secs: f32) -> i32 {
 /// The held item's prefixed `useTime` in seconds — `ApplyItemTime`
 /// (`Player.cs:4416-4419` → `SetItemTime(useTime)`), the instance value
 /// (the `recall_teleport.rs::use_time_secs` convention). 1291 stocks
-/// `useTime 30 / useAnimation 30 / useStyle 4` (`itemdata.rs:1457`); the
+/// `useTime 30 / useAnimation 30 / useStyle 4` (`itemdata.rs:1558`); the
 /// crystals stock the same 30/30/4 (`Item.cs:1724-1734` / `:2669-2679`).
 /// Shared with `crystals.rs` (the `:43595`/`:43597` siblings).
 pub(crate) fn use_time_secs(held: ItemSlot) -> f32 {
@@ -188,6 +188,10 @@ pub(crate) fn permanent_upgrade_item_check(
         app.swing = app.swing_max;
         start_swing_extras(app, held.kind);
         app.attack_cd = app.swing_max;
+        // `ApplyItemAnimation`'s tail (`:4496`): reuseDelay = the PREFIXED
+        // instance value (the stock 1291/29/109 rows all carry 0).
+        app.reuse_delay = crate::prefix::prefixed_stats(held.kind, held.prefix)
+            .map_or(0.0, |s| s.reuse_delay as f32 * ONE_TICK_SECS);
         // StartActualUse leaves itemTime 0 → the grant fires THIS tick
         // (the boss-spawner precedent, `editing.rs:2021-2028`).
         app.item_time = 0.0;

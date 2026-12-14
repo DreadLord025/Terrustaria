@@ -8,11 +8,11 @@
 use crate::tiledata::TILE_SOLID;
 use crate::world::World;
 
-/// `WorldGen.maxRoomTiles` (`WorldGen.cs:86924`).
+/// `WorldGen.maxRoomTiles` (`WorldGen.cs:4168`).
 pub const MAX_ROOM_TILES: i32 = 750;
-/// `WorldGen.maxRoomSize` (`WorldGen.cs:86926`).
+/// `WorldGen.maxRoomSize` (`WorldGen.cs:4172`).
 pub const MAX_ROOM_SIZE: i32 = 100;
-/// `StartRoomCheck`'s small-room floor (`:6101-6105`).
+/// `StartRoomCheck`'s small-room floor (`WorldGen.cs:6037`).
 pub const MIN_ROOM_TILES: i32 = 60;
 
 /// `Main.wallHouse` — the FULL table (`Main.cs:9741-9789`, `:10353-10577`,
@@ -68,12 +68,12 @@ pub struct RoomScan {
     /// The distinct active tile kinds inside the room (`WorldGen.houseTile`).
     pub house_tiles: Vec<u16>,
     /// `WorldGen.roomTiles` — the tiles the room flood reached. The score
-    /// reads it through `Housing_CheckIfInRoom` (`WorldGen.cs:6031-6039`).
+    /// reads it through `Housing_CheckIfInRoom` (`WorldGen.cs:5968-5976`).
     pub room_tiles: std::collections::HashSet<(i32, i32)>,
-    /// `WorldGen.roomHasStinkbug` (`WorldGen.cs:4306`): the room holds a
+    /// `WorldGen.roomHasStinkbug` (`WorldGen.cs:4210`): the room holds a
     /// stinkbug cage (tile 630, `CheckRoom:6189-6193`).
     pub has_stinkbug: bool,
-    /// `WorldGen.roomHasEchoStinkbug` (`WorldGen.cs:4308`): the room holds an
+    /// `WorldGen.roomHasEchoStinkbug` (`WorldGen.cs:4212`): the room holds an
     /// echo stinkbug cage (tile 631, `CheckRoom:6194-6198`).
     pub has_echo_stinkbug: bool,
 }
@@ -107,7 +107,7 @@ fn can_be_home_spot(tile: &crate::tile::Tile) -> bool {
     !(tile.active() && tile.kind == 379)
 }
 
-/// `WorldGen.Housing_CheckIfInRoom` (`WorldGen.cs:6031-6039`): the room mask.
+/// `WorldGen.Housing_CheckIfInRoom` (`WorldGen.cs:5968-5976`): the room mask.
 fn housing_check_if_in_room(scan: &RoomScan, x: i32, y: i32) -> bool {
     scan.room_tiles.contains(&(x, y))
 }

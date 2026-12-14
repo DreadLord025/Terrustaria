@@ -239,8 +239,8 @@ pub fn neighbor_preferences_by_id(id: u16) -> &'static [(AffectionLevel, u16)] {
 
 /// The kind-keyed view — batch-L keep-one (research/68 §3 item 4): a
 /// DIRECT wrapper over the id table returning the VERBATIM rows (the
-/// unported-neighbor ids stay — they never match until the kind lands,
-/// and the Princess's whole-roster picks need them). g58's
+/// neighbour ids stay verbatim — they are the C# switch rows, and the
+/// Princess's whole-roster picks need them). g58's
 /// `OnceLock`/`Box::leak` filtered kind view DROPPED; the payload is f37's
 /// `i32` vanilla id (the merged `MoodFlag::NpcAffection` contract).
 pub fn neighbor_preferences(kind: NpcKind) -> &'static [(AffectionLevel, i32)] {
@@ -279,9 +279,6 @@ pub fn neighbor_preferences(kind: NpcKind) -> &'static [(AffectionLevel, i32)] {
 pub enum MoodFlag {
     NoHome,
     FarFromHome,
-    /// The name-less legacy marker — kept for the price-side callers/tests;
-    /// the mood pass emits [`MoodFlag::HateBiomeNamed`] instead.
-    HateBiomeEvil,
     /// `IsPlayerInEvilBiomes`' named row (`ShopHelper.cs:353-356`) — the
     /// evil biome carries its `BiomeName` substitute (g58's report half;
     /// f37's name-less push replaced per research/68 §3 item 7).
@@ -436,10 +433,10 @@ pub fn process_mood(
         if other.hp <= 0 || std::ptr::eq(other, npc) {
             continue;
         }
-        // `nPC.townNPC` (`:305`) — the port's town-like set plus the
-        // Tavernkeep (550, `NPC.cs`'s `townNPC = true` arm; the shared
-        // `is_town_npc_like` omits him, the mood scan must not).
-        if !other.kind.is_town_npc_like() && other.kind != NpcKind::DD2Bartender {
+        // `nPC.townNPC` (`:305`) — the port's town-like set; the Tavernkeep
+        // (550, `NPC.cs`'s `townNPC = true` arm) is already inside it via
+        // `is_town_npc` (`npc/data.rs:2726`).
+        if !other.kind.is_town_npc_like() {
             continue;
         }
         let oid = other.kind.net_id();
@@ -505,15 +502,7 @@ pub fn process_mood(
     // Dislike -50 > Hate -100, `AffectionLevel.cs:5-8`) — one multiply, not
     // one per matching row.
     let zones = shopping_zones(&pm, player_center, world);
-    let mut best: Option<&BiomePreference> = None;
-    for pref in biome_preferences(npc.kind) {
-        if biome_in(&zones, pref.biome)
-            && best.is_none_or(|b| b.level.affection_value() < pref.level.affection_value())
-        {
-            best = Some(pref);
-        }
-    }
-    if let Some(pref) = best {
+    if let Some(pref) = highest_biome_preference(npc.kind, &zones) {
         flags.push(MoodFlag::BiomeAffection(pref.level, pref.biome));
         adjustment *= pref.level.multiplier();
     }
@@ -558,12 +547,12 @@ pub fn process_mood(
     Mood { multiplier, flags }
 }
 
-/// The player's shopping-zone snapshot — the ten `AShoppingBiome.IsInBiome`
-/// inputs. Eight are plain `player.Zone*` flags; the Forest and Underground
+/// The player's shopping-zone snapshot — the eleven `AShoppingBiome.IsInBiome`
+/// inputs. Nine are plain `player.Zone*` flags; the Forest and Underground
 /// rows ride the special getters (`Player.cs:3823-3847`):
 /// `ShoppingZone_BelowSurface = Center tile Y > Main.worldSurface`,
 /// `ShoppingZone_Forest = !AnyBiome && !BelowSurface` where `AnyBiome` is
-/// any of the eight named zones (Desert included).
+/// any of the nine named zones (Desert included).
 struct ShoppingZones {
     corrupt: bool,
     crimson: bool,
@@ -611,7 +600,7 @@ fn shopping_zones(
     }
 }
 
-/// One `AShoppingBiome.IsInBiome` row over the snapshot (the ten
+/// One `AShoppingBiome.IsInBiome` row over the snapshot (the eleven
 /// `GameContent/Personalities/*Biome.cs` classes).
 fn biome_in(z: &ShoppingZones, biome: BiomeKind) -> bool {
     match biome {
@@ -627,6 +616,25 @@ fn biome_in(z: &ShoppingZones, biome: BiomeKind) -> bool {
         BiomeKind::Crimson => z.crimson,
         BiomeKind::Dungeon => z.dungeon,
     }
+}
+
+/// `BiomePreferenceListTrait.ModifyShopPrice`'s selection loop (`:41-48`):
+/// the single row with the HIGHEST `Affection` among the biomes the judge
+/// is in — `biomePreference2.Biome.IsInBiome(info.player) && (biomePreference
+/// == null || biomePreference.Affection < biomePreference2.Affection)`.
+fn highest_biome_preference(
+    kind: NpcKind,
+    zones: &ShoppingZones,
+) -> Option<&'static BiomePreference> {
+    let mut best: Option<&'static BiomePreference> = None;
+    for pref in biome_preferences(kind) {
+        if biome_in(zones, pref.biome)
+            && best.is_none_or(|b| b.level.affection_value() < pref.level.affection_value())
+        {
+            best = Some(pref);
+        }
+    }
+    best
 }
 
 /// `ShoppingSettings` (`ShoppingSettings.cs:3-14`) — the pair
@@ -767,11 +775,6 @@ pub fn happiness_report(
             MoodFlag::NoHome => append_report(&mut report, kind, transformed, "NoHome", &[]),
             MoodFlag::FarFromHome => {
                 append_report(&mut report, kind, transformed, "FarFromHome", &[])
-            }
-            MoodFlag::HateBiomeEvil => {
-                // The name-less legacy marker — no BiomeName substitute
-                // (the mood pass emits `HateBiomeNamed` instead).
-                append_report(&mut report, kind, transformed, "HateBiome", &[]);
             }
             MoodFlag::HateBiomeNamed(biome) => append_report(
                 &mut report,
@@ -1049,8 +1052,10 @@ mod tests {
                 w.tiles[i].flags |= FLAG_ACTIVE;
             }
         }
-        // The Guide stands above the patch (the column-surface cache predates
-        // the carve — the placement is manual).
+        // The PLAYER (57, 112) stands above the patch — `IsPlayerInEvilBiomes`
+        // judges `player` (ShopHelper.cs:353-356), not the Guide (parked at
+        // x=500). The column-surface cache predates the carve (the placement
+        // is manual).
         let mut guide = Npc::new(NpcKind::Guide, 500.0 * 16.0, 90.0 * 16.0, 1, 0.0);
         guide.home = Some((500, 120));
         guide.hp = guide.max_hp;
@@ -1615,13 +1620,14 @@ mod tests {
         }
 
         /// The kind-keyed view — batch-L RE-PIN (research/68 §3 item 4):
-        /// the wrapper returns the VERBATIM id rows (no unported-neighbor
-        /// drop — the ids never match until the kind lands, and the
-        /// Princess's whole-roster picks need them).
+        /// the wrapper returns the VERBATIM id rows (no id filtering — the
+        /// rows ride the C# switch verbatim, and the Princess's
+        /// whole-roster picks need them; the Steampunker 178 and Santa 142
+        /// rows stay even though both kinds now resolve).
         #[test]
-        fn the_kind_view_filters_the_unported_neighbors() {
+        fn the_kind_view_keeps_the_neighbor_rows_verbatim() {
             // The Guide (`:451-468`): Clothier like, Steampunker dislike
-            // (178 unported — the row STAYS verbatim), Painter hate,
+            // (178 — the row STAYS verbatim), Painter hate,
             // Zoologist like.
             let guide = neighbor_preferences(NpcKind::Guide);
             assert_eq!(
@@ -1632,7 +1638,7 @@ mod tests {
             let merchant = neighbor_preferences(NpcKind::Merchant);
             assert_eq!(merchant.len(), 4);
             assert_eq!(merchant[3], (H, 369));
-            // The Tax Collector's Santa hate row STAYS (142 unported).
+            // The Tax Collector's Santa hate row STAYS (142).
             let tax = neighbor_preferences(NpcKind::TaxCollector);
             assert_eq!(tax.len(), 5);
             assert!(tax.iter().any(|(_, id)| *id == 142));
@@ -1802,15 +1808,9 @@ mod tests {
             pm.zone_desert = true;
             let w = forest_world();
             let zones = shopping_zones(&pm, (500.0 * 16.0, 110.0 * 16.0), &w);
-            let mut best: Option<&BiomePreference> = None;
-            for pref in santa {
-                if biome_in(&zones, pref.biome)
-                    && best.is_none_or(|b| b.level.affection_value() < pref.level.affection_value())
-                {
-                    best = Some(pref);
-                }
-            }
-            let pick = best.expect("a row matches");
+            // The production loop is the helper `process_mood` calls.
+            let pick =
+                highest_biome_preference(NpcKind::SantaClaus, &zones).expect("a row matches");
             assert_eq!(pick.level, AffectionLevel::Love);
             assert_eq!(pick.biome, BiomeKind::Snow);
             assert_eq!(pick.level.multiplier(), 0.88, "ONE row, not 0.88×1.12");

@@ -26,9 +26,9 @@
 //! - `455` PartyMonolith     — `BirthdayParty.PartyIsUp` (TileDrawing.cs:5397-5408)
 //! - `349` MushroomStatue, `593|594` Volcanoes, `441|468` FakeContainers —
 //!   the `Animation.GetTemporaryFrame` probe (TileDrawing.cs:5332-5356,
-//!   5445-5487; Animation.cs:186-196). 441/468's first-switch probe is
-//!   scaffolded here (W4-g34, d63/d64 R13); slice A owns their second-switch
-//!   glow rows.
+//!   5445-5487; Animation.cs:186-196). The registry is unported, so the owned
+//!   arms are the probe's `false` path only (deviation below); slice A owns
+//!   441/468's second-switch glow rows.
 //!
 //! Seam: [`case_draw_data`] takes the static table's output as `base` and
 //! returns `Some` only for the kinds above — the renderer
@@ -48,11 +48,11 @@
 //!   `App::animate_tiles_phase` (`Main.cs:17150`).
 //! - `Animation.GetTemporaryFrame` reads `Animation._temporaryAnimations`
 //!   (Animation.cs:186-196); the port has no temporary-animation registry
-//!   yet, so [`temporary_frame`] returns `None` — the C# `false` path. The
-//!   349/593/594 AND 441/468 bodies are ported in full around that probe
-//!   (W4-g34: 441/468's `38 * f + num44` `frame_y_override` is scaffolded,
-//!   behaviour-neutral while the registry is empty; slice A owns those ids'
-//!   second-switch glow rows).
+//!   yet, so the 349/593/594 AND 441/468 arms carry ONLY the C# `false`
+//!   path (the former `temporary_frame` stub and its four dead `if let Some`
+//!   branches were removed — they could never fire). When the registry
+//!   lands the `36 * f`, `38 * f`, `18 * f` and `36 * f` frame overrides go
+//!   back into those arms; slice A owns 441/468's second-switch glow rows.
 //! - `579` with no local player (`player_center_x = None`, menu frames)
 //!   takes `flag2 = false`; in-game the caller always passes the player's
 //!   center (`Main.LocalPlayer` always exists in C#).
@@ -92,13 +92,6 @@ pub struct CaseEnv<'a> {
     pub wind: &'a Wind,
     pub wiring: &'a Wiring,
     pub inputs: CaseInputs,
-}
-
-/// `Animation.GetTemporaryFrame` (Animation.cs:186-196): the temporary-
-/// animation registry is not ported, so the lookup always takes the C#
-/// `false` path (deviation above). When the registry lands, plug it in here.
-fn temporary_frame(_x: i32, _y: i32) -> Option<i32> {
-    None
 }
 
 /// The slice-B dispatch arm: `Some` for the 16 owned kinds (the C# case body
@@ -296,39 +289,28 @@ pub fn case_draw_data(
             data.add_fr_y = (n31 * 54) as i16;
         }
         // `case 349` — MushroomStatue: top 2; the temporary-animation frame
-        // rewrites tileFrameX (TileDrawing.cs:5332-5341).
+        // rewrites tileFrameX (TileDrawing.cs:5332-5341) — that probe needs
+        // the unported `Animation._temporaryAnimations` registry, so this arm
+        // is its `false` path only.
         349 => {
             data.top = 2;
-            let n45 = fx % 36;
-            if let Some(f) = temporary_frame(x - n45 / 18, y - fy % 54 / 18) {
-                data.frame_x_override = Some((36 * f + n45) as i16);
-            }
         }
         // `case 441 / 468` — FakeContainers: the static half (height 18 on
-        // `tileFrameY == 18`) rides `drawdata.rs`; this is the first-switch
-        // `tileFrameY` rewrite (`TileDrawing.cs:5342-5356`), the same
-        // `GetTemporaryFrame` probe pattern as 349. W4-g34 deviation fix
-        // (d63 summary / d64 R13): the probe arm was unscaffolded — with the
-        // registry empty it is behaviour-neutral (the `None` path keeps the
-        // static arm), and when the registry lands the `38 * f + num44`
-        // override is already in place. Slice A still owns these ids'
-        // SECOND-switch glow rows (:6294-6311).
-        441 | 468 => {
-            let n43 = fx % 36;
-            let n44 = fy % 38;
-            if let Some(f) = temporary_frame(x - n43 / 18, y - n44 / 18) {
-                data.frame_y_override = Some((38 * f + n44) as i16);
-            }
-        }
+        // `tileFrameY == 18`) rides `drawdata.rs`; the first-switch
+        // `tileFrameY` rewrite (`TileDrawing.cs:5342-5356`) is the same
+        // `GetTemporaryFrame` probe as 349 — its `false` path is a no-op, so
+        // the static arm stands. Slice A still owns these ids' SECOND-switch
+        // glow rows (:6294-6311).
+        441 | 468 => {}
         // `case 593` — VolcanoSmall (TileDrawing.cs:5445-5465).
         593 => {
             if fx >= 18 {
                 data.add_fr_x = -18;
             }
             data.top = 2;
-            if let Some(f) = temporary_frame(x, y) {
-                data.add_fr_y = (18 * f) as i16;
-            } else if fx < 18 {
+            // `GetTemporaryFrame` (`:5445-5465`): the registry is unported —
+            // the C# `false` path (the `18 * f` branch is omitted).
+            if fx < 18 {
                 data.add_fr_y = (tile_frame * 18) as i16;
             } else {
                 data.add_fr_y = 0;
@@ -340,10 +322,9 @@ pub fn case_draw_data(
                 data.add_fr_x = -36;
             }
             data.top = 2;
-            let n20 = fx % 36;
-            if let Some(f) = temporary_frame(x - n20 / 18, y - fy % 36 / 18) {
-                data.add_fr_y = (36 * f) as i16;
-            } else if fx < 36 {
+            // `GetTemporaryFrame` (`:5466-5487`): the registry is unported —
+            // the C# `false` path (the `36 * f` branch is omitted).
+            if fx < 36 {
                 data.add_fr_y = (tile_frame * 36) as i16;
             } else {
                 data.add_fr_y = 0;
@@ -691,11 +672,10 @@ mod tests {
 
     #[test]
     fn temp_animation_cases_match_the_static_fallback() {
-        // 349/593/594 + 441/468 (W4-g34): the Animation registry is empty
-        // (the C# `GetTemporaryFrame == false` path), so the full bodies
-        // reproduce the static arms byte-for-byte at any tile_frame. The
-        // 441/468 first-switch probe is now scaffolded here (d63/d64 R13);
-        // their second-switch glow rows stay slice A's.
+        // 349/593/594 + 441/468: the Animation registry is unported (the C#
+        // `GetTemporaryFrame == false` path), so the arms now carry only that
+        // path and reproduce the static arms byte-for-byte at any tile_frame.
+        // Their second-switch glow rows stay slice A's.
         let w = world();
         let wind = wind();
         let wiring = Wiring::new();

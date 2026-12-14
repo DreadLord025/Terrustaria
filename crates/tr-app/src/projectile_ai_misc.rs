@@ -11,7 +11,7 @@
 //!   `WorldGen.Convert`, the 133 timeLeft cap, the ai[0] dust-scale ladder,
 //!   the 0.3┬╖direction spin). The tile conversion is
 //!   `tr_core::spread::convert_cleanse` (`WorldGen.cs:55067-55083` +
-//!   the type-0 cell `:55527-55664`), `convert_sized_hallow` (type 2,
+//!   the type-0 cell `:55527-55664`), `convert_sized_hallow_rng` (type 2,
 //!   `:55176-55260`) and `convert_sized_spray` (types 5/6/7,
 //!   `:55363-55526`) — the W4-f25 C3/C4 cells wired at the per-kind dispatch.
 //! - aiStyle 147: `AI_147_Celeb2Rocket` `:52881-53092`, `AI_147_Explosion`
@@ -147,12 +147,27 @@ pub(crate) fn ai_spray(
         match conversion {
             0 => tr_core::spread::convert_cleanse(world, tx, ty, size, gen_unified),
             1 | 4 => tr_core::spread::convert_sized(world, tx, ty, conversion, size),
-            2 => tr_core::spread::convert_sized_hallow(world, tx, ty, size),
+            // `:26834` — the C# forwards ONE `genRand` into every Convert cell;
+            // the hallowed cell forwards the same live stream as the rest.
+            2 => tr_core::spread::convert_sized_hallow_rng(world, tx, ty, size, gen_unified),
             // `:26805-26808` + g42's type-3 cell (`WorldGen.cs:55337-55358`).
-            3 => tr_core::spread::convert_sized_mushroom(world, tx, ty, size),
+            3 => tr_core::spread::convert_sized_mushroom_rng(
+                world,
+                tx,
+                ty,
+                size,
+                Some(gen_unified),
+            ),
             // `:26813-26824` + f25's type-5/6/7 cells
             // (`WorldGen.cs:55363-55526`).
-            5..=7 => tr_core::spread::convert_sized_spray(world, tx, ty, conversion, size),
+            5..=7 => tr_core::spread::convert_sized_spray_rng(
+                world,
+                tx,
+                ty,
+                conversion,
+                size,
+                Some(gen_unified),
+            ),
             _ => {}
         }
     }
@@ -577,6 +592,11 @@ pub(crate) fn betsy_arrow_death_draws(rng: &mut dyn DropRng) {
 /// `Next(10, 31)`/`Next(-20, 21)` (`Gore.cs:1327-1328`), the reposition
 /// `RotatedByRandom(π)` pair + `NextDouble` radius, and the two
 /// `Next(-10, 11)` velocity kicks. The dust/gore BODIES skip.
+/// NOTE (a07-dd-03-2): this census is RETIRED from the live path — the
+/// `projectile_death_dust.rs` `617` arm draws the whole row with live
+/// bodies, so calling both double-spends `UpdateProjectiles`. Kept only
+/// for the historical census witness.
+#[allow(dead_code)] // retired from the live path (a07-dd-03-2)
 pub(crate) fn nebula_arcanum_death_draws(rng: &mut dyn DropRng) {
     for _ in 0..4 {
         let _ = (rng.next_float(), rng.next_float());
@@ -650,13 +670,17 @@ pub(crate) fn aimed_spell_kill_resize(p: &mut Projectile, side: f32) {
 /// dust's scale float + `Next(1, 16)`. The `CloneDust`/`NewDust` internals go
 /// with the dust pool; a negative count spawns nothing (the C# loop guard).
 pub(crate) fn magic_missile_death_draws(p: &Projectile, rng: &mut dyn DropRng) {
-    for step in 0..p.old_pos.len() {
+    // `:71340` — `oldPos.Length` is the slot's per-kind ring depth
+    // (`trail_len`), never the 80-slot storage cap (the `projectile.rs`
+    // `oldPos.Length == trail_len` rule).
+    let depth = p.trail_len.min(p.old_pos.len());
+    for step in 0..depth {
         if p.old_pos[step] == Vec2::ZERO {
             break; // `:71343-71346`
         }
         let _ = rng.next_float(); // `:71347` colour
         let mut count = rng.next_range(1, 4); // `:71348`
-        let n = p.old_pos.len() as f32;
+        let n = depth as f32;
         if step as f32 >= n * 0.3 {
             count -= 1; // `:71350-71353`
         }
@@ -695,13 +719,14 @@ pub(crate) fn magic_missile_death_draws(p: &Projectile, rng: &mut dyn DropRng) {
 /// first dust's `NextVector2Circular(1, 1)` pair (`:71478`) + its fadeIn
 /// float (`:71480`); the second dust draws none.
 pub(crate) fn flamelash_death_draws(p: &Projectile, rng: &mut dyn DropRng) {
-    for step in 0..p.old_pos.len() {
+    let depth = p.trail_len.min(p.old_pos.len());
+    for step in 0..depth {
         if p.old_pos[step] == Vec2::ZERO {
             break; // `:71423-71426`
         }
         let _ = rng.next_float(); // `:71427` colour
         let mut count = rng.next_range(1, 5); // `:71428`
-        let n = p.old_pos.len() as f32;
+        let n = depth as f32;
         if step as f32 >= n * 0.3 {
             count -= 1; // `:71430-71433`
         }
@@ -740,12 +765,13 @@ pub(crate) fn flamelash_death_draws(p: &Projectile, rng: &mut dyn DropRng) {
 /// `NewDust` internals go with the dust pool.
 pub(crate) fn rainbow_rod_death_draws(p: &Projectile, rng: &mut dyn DropRng) {
     let _ = rng.next_float(); // `:71268` lead hue
-    for step in 0..p.old_pos.len() {
+    let depth = p.trail_len.min(p.old_pos.len());
+    for step in 0..depth {
         if p.old_pos[step] == Vec2::ZERO {
             break; // `:71271-71274`
         }
         let mut count = rng.next_range(1, 4); // `:71275`
-        let n = p.old_pos.len() as f32;
+        let n = depth as f32;
         if step as f32 >= n * 0.3 {
             count -= 1; // `:71278-71281`
         }
@@ -816,6 +842,18 @@ pub(crate) fn nebula_blaze_death_draws(kind: u16, rng: &mut dyn DropRng) {
     }
 }
 
+/// `Kill()`'s Nebula Blaze LEADING dust-type pick (`Projectile.cs:73269` /
+/// `:73282` in the 1.4.6.2 ref): one `Next(5)`, plus the 635's `Next(3)`
+/// re-pick. The C# rolls these BEFORE `Damage()` (`:73294`), so the box's
+/// crit/damage-var draws are #3/#4 of the arm; the 40-loop picks stay in the
+/// death-dust census (after `Damage()`).
+pub(crate) fn nebula_blaze_lead_pick(kind: u16, rng: &mut dyn DropRng) {
+    let _ = rng.next_range(0, 5);
+    if kind == 635 {
+        let _ = rng.next_range(0, 3);
+    }
+}
+
 /// `Kill()`'s Spirit Flame death census (`Projectile.cs:72512-72541`): the
 /// 30-iteration loop (`:72515-72531`) — per step one scale `NextFloat`
 /// (`:72517`); the first 15 steps add a fadeIn float + a velocity float
@@ -882,27 +920,28 @@ pub(crate) fn onyx_bolt_death_draws(rng: &mut dyn DropRng) {
 /// ring); the 410 arm is this lane's — 10 dusts on the `(int)(10f * ai[1])`
 /// box (`:72925`), the `num294 < 30` velocity arm ALWAYS taken (the loop
 /// caps at 10, so the `Next(45, 91)` else at `:72936` is dead code), one
-/// `NextDouble` colour-hue draw per dust (`:72938`). The dust BODIES and
-/// the `Dust.NewDust` internals go with the dust pool (the module's RNG
-/// note); the cue rides the slot's `wants_sound` intent (the S1-E-21h
-/// pattern — the death hook runs after the sub-step drain, so the pool
-/// forwards it at the hook itself).
-pub(crate) fn bubble_pop_kill(p: &mut Projectile, rng: &mut dyn DropRng) {
-    let count = match p.kind {
-        FLAIRON_BUBBLE => 20, // `:72853` — the fixed 10-px ring box
-        BUBBLE => 10,         // `:72923` — the ai[1]-scaled ring box
-        _ => return,
-    };
+/// `NextDouble` colour-hue draw per dust (`:72938`). The dust BODIES, the
+/// hue draw itself and the `Dust.NewDust` internals all go with the dust
+/// pool (the module's RNG note); the cue rides the slot's `wants_sound`
+/// intent (the S1-E-21h pattern — the death hook runs after the sub-step
+/// drain, so the pool forwards it at the hook itself).
+///
+/// The hue draw itself is owned by the death-dust lane: the 405/410 arms of
+/// `projectile_death_dust::death_bursts` call `chlorophyte_ring`, which
+/// draws `0.4 + NextDouble * 0.2` per dust and uses it for the dust colour
+/// (`projectile_death_dust.rs:4954-4956`). C# draws the hue exactly ONCE
+/// per dust (`Projectile.cs:74220` the 405, `:74293` the 410), so drawing
+/// it here as well would put a second, discarded draw per dust on the
+/// `UpdateProjectiles` stream. This hook therefore arms the cue only —
+/// ZERO `Main.rand` draws (`_rng` kept for the call-site signature).
+pub(crate) fn bubble_pop_kill(p: &mut Projectile, _rng: &mut dyn DropRng) {
+    if !matches!(p.kind, FLAIRON_BUBBLE | BUBBLE) {
+        return;
+    }
     // `:72851`/`:72921` — `SoundEngine.PlaySound(SoundID.Item54,
     // base.position)`: the legacy (2, 54) at the slot's top-left.
     p.wants_sound = Some((2, 54, p.pos.x, p.pos.y, 0.0, 1.0));
-    for _ in 0..count {
-        // `:72868`/`:72938` — the hslToRgb hue draw (0.4 + NextDouble *
-        // 0.2); the colour body is the dust layer's.
-        let _ = rng.next_double();
-
-        }
-        }
+}
 
 /// W4-f50 deviation 2 — the Solar Flare hurt blast's `Kill()` dust/gore
 /// burst BODIES (`Projectile.cs:72183-72224`), ported through the dust seam
@@ -1278,7 +1317,7 @@ pub(crate) fn kill_tile_dust_amount_fail(kind: u16, frame_x: i16) -> i32 {
 /// fails the gate (583-589/634/637/638 are non-solid trees, 77 Hellforge is
 /// frame-important, 171 is not solid) or draws nothing here (160/155/156);
 /// the type-19 platform `Next(3)` at `:67402` is solid-top (gated out above).
-fn kill_tile_make_tile_dust_draws(kind: u16, rng: &mut dyn DropRng) {
+pub(crate) fn kill_tile_make_tile_dust_draws(kind: u16, rng: &mut dyn DropRng) {
     match kind {
         633 => {
             let _ = rng.next_range(0, 6); // `:67065`
@@ -1403,6 +1442,12 @@ fn create_ground_explosion(
 /// caller drains it after the update (the `FlailSpawnRequest` precedent).
 /// ZERO `Main.rand` draws: the Fall's two rolls happen in the star field's
 /// own pass, on this same stream.
+///
+/// NOTE (a07-misc-03-3): the LIVE aiStyle-148 dispatch calls
+/// [`crate::projectile_ai_dd2::ai_star_spawner`] (world-backed); this copy is
+/// retained only because `anchors.txt` pins this exact marker (the anchor file
+/// may not be edited). Both bodies defer the `Star.Fall` rolls to the same
+/// `pending_starfall` seam, so there is no stream delta.
 pub(crate) fn ai_star_spawner(
     p: &mut Projectile,
     day_time: bool,
@@ -1656,7 +1701,7 @@ pub(crate) fn ai_fountain(p: &mut Projectile, world: &World, rng: &mut dyn DropR
 ///
 /// `screen` is the pool's per-tick view snapshot `(centre, size)` тАФ
 /// `Main.screenPosition + (screenWidth, screenHeight)/2` and the size
-/// (`:22152-22153`); `None` folds the hitbox test false (the C#'s
+/// (`:22275-22276`); `None` folds the hitbox test false (the C#'s
 /// off-screen short-circuit spends NO `Next(6)`).
 ///
 /// `direction` is the velocity-sign stand-in (`AutomaticallyChangesDirection`
@@ -1680,15 +1725,24 @@ pub(crate) fn ai_super_star(
     // `:22151` тАФ the spin.
     let direction = if p.vel.x < 0.0 { -1.0 } else { 1.0 };
     p.rot += (p.vel.x.abs() + p.vel.y.abs()) * 0.005 * direction;
-    // `:22152-22156` тАФ the on-screen gore gate: the hitbox against the
+    // `:22275-22276` тАФ the on-screen gore gate: the hitbox against the
     // screen rect grown 400 px (`Utils.CenteredRectangle`), THEN the
     // `Next(6)` (the `&&` order тАФ off-screen spends nothing).
     let on_screen = screen.is_some_and(|(centre, size)| {
-        let half = (size + Vec2::splat(400.0)) * 0.5;
-        let (l, t) = (centre.x - half.x, centre.y - half.y);
-        let (r, b) = (centre.x + half.x, centre.y + half.y);
+        // `CenteredRectangle` truncates both the origin and the size
+        // (`Utils.cs:963`) and `Hitbox` is the integer position + the raw
+        // width/height (`Entity.cs:175`): XNA `Rectangle.Intersects` is an
+        // integer comparison, not the float edges.
+        let size = size + Vec2::splat(400.0);
+        let (sl, st) = (
+            (centre.x - size.x * 0.5) as i32,
+            (centre.y - size.y * 0.5) as i32,
+        );
+        let (sw, sh) = (size.x as i32, size.y as i32);
+        let (hx, hy) = (p.pos.x as i32, p.pos.y as i32);
+        let (hw, hh) = (p.w as i32, p.h as i32);
         // XNA `Rectangle.Intersects` тАФ the strict edge comparisons.
-        p.pos.x < r && l < p.pos.x + p.w && p.pos.y < b && t < p.pos.y + p.h
+        sl < hx + hw && hx < sl + sw && st < hy + hh && hy < st + sh
     });
     if on_screen && rng.next_range(0, 6) == 0 {
         // `Utils.SelectRandom(Main.rand, 16, 17, 17, 17)` тАФ one `Next(4)`
@@ -1698,14 +1752,10 @@ pub(crate) fn ai_super_star(
         let _ = rng.next_range(10, 31);
         let _ = rng.next_range(-20, 21);
     }
-    // `:22157-22167` тАФ the two dust gates: the `Next(8)` draws stay, the
-    // `NewDustDirect` bodies + their internal rolls go with the dust
-    // layer (the velocity blend is deterministic тАФ no draws inside).
-    for _ in 0..2 {
-        if rng.next_range(0, 8) == 0 {
-            // The dust spawn + its ├Ч0.25 / rotated-velocity blend тАФ SKIPPED.
-        }
-    }
+    // `:22280-22291` тАФ the two type-228 dust gates are WIRED: the caller
+    // (`projectile.rs`'s aiStyle-151 dispatch) runs `super_star_dust` per
+    // iteration, and that emitter re-draws the `Next(8)` gate itself, so
+    // drawing it here as well would double it (a07-dust-05-1).
 }
 
 /// `AI_152_SuperStarSlash` (`Projectile.cs:22230-22351`) тАФ the four
@@ -2553,7 +2603,7 @@ fn set_opacity(p: &mut Projectile, opacity: f32) {
 }
 
 /// `AI_172_GetPelletStormsCount` (`Projectile.cs:45606-45609`) ╤В╨Р╨д a constant 6.
-const PELLET_STORMS_COUNT: i32 = 6;
+pub(crate) const PELLET_STORMS_COUNT: i32 = 6;
 
 /// `Utils.GetLerpValue(from, to, t)` with the 4-arg `clamped: false` shape
 /// the AI_172 sites use (`Utils.cs:315-342`): the raw `(t - from) /
@@ -2564,8 +2614,9 @@ fn get_lerp_value_unclamped(from: f32, to: f32, t: f32) -> f32 {
 
 /// `HallowBossPelletStormInfo` (`Projectile.cs:197-237`) ╤В╨Р╨д one storm's
 /// fan parameters. The port keeps the four fields the AI reads; the
-/// hitbox helper (`GetBulletHitbox`, `:233-236`) is the damage-side slice
-/// that stays with the wiring (module precedent: the empress doc).
+/// hitbox helper (`bullet_hitbox` = `GetBulletHitbox`, `:233-236`) feeds the
+/// 871 player-collision arm in `projectile.rs` (`Colliding`,
+/// `Projectile.cs:15710-15724`, a07-misc-11-1).
 pub(crate) struct PelletStormInfo {
     pub start_angle: f32,
     pub angle_per_bullet: f32,
@@ -2583,7 +2634,7 @@ impl PelletStormInfo {
     }
 
     /// `IsValid` (`Projectile.cs:218-226`) ╤В╨Р╨д progress in [0, 1].
-    fn is_valid(&self, bullet_index: i32) -> bool {
+    pub(crate) fn is_valid(&self, bullet_index: i32) -> bool {
         let progress = self.bullet_progress(bullet_index);
         progress >= 0.0 && progress <= 1.0
     }
@@ -2600,6 +2651,25 @@ impl PelletStormInfo {
         let s = (angle as f64).sin() as f32;
         center + Vec2::new(c, s) * self.storm_total_range * self.bullet_progress(bullet_index)
     }
+
+    /// `GetBulletHitbox` (`Projectile.cs:233-236`) = `Utils.CenteredRectangle(
+    /// GetBulletPosition(...), BulletSize)` (`Utils.cs:961-964`): the
+    /// `(int)` truncation of `center - size/2` per axis (Rust `as i32`
+    /// truncates toward zero too). The damage-side consumer of the fan
+    /// (`Colliding`'s 871 arm, `Projectile.cs:15710-15724`, a07-misc-11-1).
+    pub(crate) fn bullet_hitbox(
+        &self,
+        bullet_index: i32,
+        center: Vec2,
+    ) -> tr_core::whip::Rect {
+        let pos = self.bullet_position(bullet_index, center);
+        tr_core::whip::Rect::new(
+            (pos.x - self.bullet_size.x / 2.0) as i32,
+            (pos.y - self.bullet_size.y / 2.0) as i32,
+            self.bullet_size.x as i32,
+            self.bullet_size.y as i32,
+        )
+    }
 }
 
 /// `AI_172_GetPelletStormInfo` (`Projectile.cs:45611-45625`) ╤В╨Р╨д the storm
@@ -2607,7 +2677,7 @@ impl PelletStormInfo {
 /// `iтФмтХЦтХз╨Р/3 ╤В╨Ш╨в тХз╨Р/2 + iтФмтХЦтХз╨Р/5`, the 2тХз╨Р/3 per-bullet spread, 3 bullets, the
 /// progress ramp over `[10i, 90 + 10i]` of `localAI[0]`, the 500-px range
 /// and the 16тФЬ╨з16 bullet box.
-fn pellet_storm_info(storm_index: i32, age: f32) -> PelletStormInfo {
+pub(crate) fn pellet_storm_info(storm_index: i32, age: f32) -> PelletStormInfo {
     let num = 0.0 + storm_index as f32 * 10.0;
     let to = 90.0 + storm_index as f32 * 10.0;
     PelletStormInfo {
@@ -2897,8 +2967,14 @@ pub(crate) fn petal_storm_move(p: &mut Projectile, world: &World) {
     let last = p.vel;
     let nx = p.pos.x + p.vel.x;
     let ny = p.pos.y + p.vel.y;
-    let hit_x = crate::player::collides_rect(world, nx, p.pos.y, p.w, p.h);
-    let hit_y = crate::player::collides_rect(world, p.pos.x, ny, p.w, p.h);
+    // `:19989-19992` + `:17602-17603` — GetCollisionParams' `width - 12` row
+    // covers 1116 (and 1038): the collision box is `w-12 × h-12` centred
+    // (`Center - (colWidth, colHeight) * 0.5`), i.e. 6×6 for the 18×18 row.
+    let (cw, ch) = ((p.w - 12.0).max(1.0), (p.h - 12.0).max(1.0));
+    let ox = (p.w - cw) * 0.5;
+    let oy = (p.h - ch) * 0.5;
+    let hit_x = crate::player::collides_rect(world, nx + ox, p.pos.y + oy, cw, ch);
+    let hit_y = crate::player::collides_rect(world, p.pos.x + ox, ny + oy, cw, ch);
     if hit_x {
         p.vel.x = -last.x * 0.25;
     }
@@ -3434,6 +3510,11 @@ fn dead_cells_flint_particles(
             // `:1847-1870` тАФ the gore gate and its sparkle rolls.
             if num9 > 0 && rng.next_range(0, 2) != 0 {
                 let _ = rng.next_range(0, 3); // `:1850` 61 + Next(3)
+                // `Gore.cs:1401-1402` — NewGoreDirect's two internal kicks
+                // (Next(10,31) on Y then Next(-20,21) on X), drawn after the
+                // type argument evaluates and before the caller's NextFloat.
+                let _ = rng.next_range(10, 31);
+                let _ = rng.next_range(-20, 21);
                 let _ = rng.next_float(); // `:1852` the gore-Y scale
                 let _ = rng.next_range(20, 40); // `:1856` the sparkle life
                 let _ = rng.next_float(); // `:1860` sparkle scale.X
@@ -4475,7 +4556,7 @@ mod tests {
         assert_eq!(p.vel.y, 0.04, "the fall at >= 10 (`:53061-53064`)");
     }
 
-    /// The explosion censuses (`:53130-53399`): states 3/5/6's float
+    /// The explosion censuses (`:54046-54320`): states 1/3/5/6's float
     /// counts and gore rows, with the f32 loop counts computed by the
     /// C#'s own accumulation.
     #[test]
@@ -4522,6 +4603,22 @@ mod tests {
         celeb2_explosion(&p, &w, &mut rng);
         assert_eq!(rng.floats, 1 + count(0.025));
         assert_eq!(rng.ranges.len(), 21);
+        // State 1: the pop-death burst — the discarded float, the 0.0125
+        // ring's 2 floats per particle, three gore rows (21 ranges) and the
+        // ground explosion over one exposed dirt tile at the centre
+        // (4 layers x (3 + 2) floats + 4 Next(3) gates, the `:54098-54103`
+        // walk).
+        let mut w1 = world();
+        let mut p1 = proj(715);
+        p1.ai[0] = 1.0;
+        p1.pos = Vec2::new(100.0 * 16.0 - 64.0, 50.0 * 16.0 - 64.0);
+        p1.w = 128.0;
+        p1.h = 128.0;
+        put(&mut w1, 100, 50, 0); // dirt, exposed (the neighbours are air)
+        let mut rng = census();
+        celeb2_explosion(&p1, &w1, &mut rng);
+        assert_eq!(rng.floats, 1 + 2 * count(0.0125) + 4 * 5);
+        assert_eq!(rng.ranges.len(), 3 * 7 + 4);
     }
 
     /// The state-1 ground explosion (`:53401-53464`): one exposed solid
@@ -4991,32 +5088,35 @@ mod tests {
         assert!(pl.mount.ability_charging(), "the remote StartAbilityCharge");
     }
 
-    /// W4-d8 DOC-SWEEP (2) — the Bubble family's `Kill()` pop
-    /// (`:72849-72873` the 405, `:72919-72943` the 410): the Item54 cue
-    /// (2, 54) at the slot position, then the ring's per-dust hue draw —
-    /// 20 for the Flairon bubble, 10 for the Bubble Gun's. The
+    /// W4-d8 DOC-SWEEP (2) + cross-file sweep 2 — the Bubble family's
+    /// `Kill()` pop (`:72849-72873` the 405, `:72919-72943` the 410): the
+    /// Item54 cue (2, 54) at the slot position. The ring's per-dust hue
+    /// draw (20 for the Flairon bubble, 10 for the Bubble Gun's) is owned
+    /// by the death-dust lane's `chlorophyte_ring` (`a07-dd-03-6`), so this
+    /// hook draws NOTHING: the `UpdateProjectiles` stream carries the hue
+    /// exactly once per dust (C# `:74220`/`:74293`), not twice. The
     /// `num < 30` velocity arm is always taken (both loops cap below 30),
-    /// so NO `Next(45, 91)` range draw ever fires.
+    /// so NO `Next(45, 91)` range draw ever fires anywhere.
     #[test]
     fn w4_d8_the_bubble_pop_cue_and_hue_census() {
-        // The 410: 10 hue doubles, the cue at the top-left position.
+        // The 410: the cue at the top-left position, zero draws here.
         let mut p = proj(BUBBLE);
         p.pos = Vec2::new(300.0, 200.0);
         let mut rng = census();
         bubble_pop_kill(&mut p, &mut rng);
         assert_eq!(p.wants_sound, Some((2, 54, 300.0, 200.0, 0.0, 1.0)),
             "the Item54 pop (`:72921`, SoundID.cs:1437)");
-        assert_eq!(rng.doubles, 10, "the 410's ten hue draws (`:72923/72938`)");
+        assert_eq!(rng.doubles, 0, "the hue is the death-dust ring's (`a07-dd-03-6`)");
         assert!(rng.ranges.is_empty(), "the Next(45,91) else is dead (`:72930`)");
         assert!(rng.floats == 0, "no float draws in the pop");
-        // The 405 (the d7 Flairon lane's twin arm): 20 hue doubles.
+        // The 405 (the d7 Flairon lane's twin arm): the cue, zero draws.
         let mut q = proj(FLAIRON_BUBBLE);
         q.pos = Vec2::new(400.0, 100.0);
         let mut rng2 = census();
         bubble_pop_kill(&mut q, &mut rng2);
         assert_eq!(q.wants_sound, Some((2, 54, 400.0, 100.0, 0.0, 1.0)),
             "the 405's Item54 pop (`:72851`)");
-        assert_eq!(rng2.doubles, 20, "the 405's twenty hue draws (`:72853/72868`)");
+        assert_eq!(rng2.doubles, 0, "the 405's ring hue is not re-drawn here");
         assert!(rng2.ranges.is_empty(), "the 405's else is dead too (`:72860`)");
         // A non-bubble kind: no cue, no draws.
         let mut r = proj(SCUTLIX_LASER_FRIENDLY);
@@ -5024,7 +5124,6 @@ mod tests {
         bubble_pop_kill(&mut r, &mut rng3);
         assert_eq!(r.wants_sound, None);
         assert_eq!(rng3.doubles, 0);
-
     }
 
     // ---- W4-f50 deviation 2: the 608 blast burst BODIES -------------------
@@ -5441,11 +5540,18 @@ mod tests {
     #[test]
     fn w4_d20_the_petalstorm_bounce_reverses_at_quarter() {
         let mut w = world();
-        // A solid wall at tile x=102 (spans 1632..1648). The shot's right
-        // edge at 1618 + vel 20 = 1638 overlaps it тАФ the X move is blocked.
+        // A solid wall at tile x=102 (spans 1632..1648). The shot's inset
+        // destination box (`w-12`, pos+6) at 1646..1652 overlaps it -- the X move is blocked.
+        // The 1116's collision box is the INSET one (`GetCollisionParams`,
+        // `:19987-19991`: colWidth = width - 12, colHeight = height - 12; the
+        // box offset is `Center - (colWidth, colHeight) * resizeAnchor` with
+        // resizeAnchor (0.5, 0.5), `:17602-17603`), feeding the generic
+        // `Collision.TileCollision(vector, velocity, colWidth, colHeight, ...)`
+        // at `:17865`. The destination-box stand-in probes that box at the
+        // post-move x: 1620 + 20 + 6 = 1646..1652, overlapping tile 102.
         put(&mut w, 102, 50, 1);
         let mut p = proj(1116);
-        p.pos = Vec2::new(1600.0, 800.0);
+        p.pos = Vec2::new(1620.0, 800.0);
         p.vel = Vec2::new(20.0, 0.0);
         petal_storm_move(&mut p, &w);
         assert!((p.vel.x - (-20.0 * 0.25)).abs() < 1e-6, "the ├Ч0.25 reversal");
@@ -6133,13 +6239,13 @@ mod w4_d16_151_tests {
         p.vel = Vec2::new(3.0, 4.0);
         let mut rng = census();
         // Off-screen (`None`): the gore gate short-circuits BEFORE its
-        // Next(6) ╤В╨Р╨д the census sees only the cue + the two dust gates.
+        // Next(6) ╤В╨Р╨д the census sees only the cue (the dust gates ride the dispatch).
         ai_super_star(&mut p, &mut rng, None);
         assert_eq!(p.alpha, 245, "255 ╤В╨Ш╨в 10");
         assert_eq!(p.sound_delay, 20, "20 + Next(40)=0");
         assert_eq!(p.wants_sound, Some((2, 9, 1600.0, 800.0, 0.0, 1.0)), "Item9");
         assert!((p.rot - 0.035).abs() < 1e-6, "the spin: {}", p.rot);
-        assert_eq!(rng.ranges, vec![(0, 40), (0, 8), (0, 8)], "no Next(6) off-screen");
+        assert_eq!(rng.ranges, vec![(0, 40)], "no Next(6) off-screen, no AI dust gate");
         assert_eq!(rng.floats, 0);
         // The floor: alpha 105 ╤В╨Ц╨в 95 ╤В╨Ц╨в 100.
         p.alpha = 105;
@@ -6147,7 +6253,7 @@ mod w4_d16_151_tests {
         let mut rng2 = census();
         ai_super_star(&mut p, &mut rng2, None);
         assert_eq!(p.alpha, 100, "the floor");
-        assert_eq!(rng2.ranges, vec![(0, 8), (0, 8)], "the latch spends no Next(40)");
+        assert_eq!(rng2.ranges, Vec::new(), "the latch spends no Next(40) and no dust gate");
         // The negative-velocity spin mirrors (`direction = -1`).
         let mut p3 = star();
         p3.vel = Vec2::new(-3.0, 4.0);
@@ -6156,10 +6262,10 @@ mod w4_d16_151_tests {
         assert!((p3.rot + 0.035).abs() < 1e-6, "the mirrored spin");
     }
 
-    /// The on-screen gore gate (`:22152-22156`): the hitbox inside the
+    /// The on-screen gore gate (`:22275-22276`): the hitbox inside the
     /// grown screen rect ╤В╨Ц╨в `Next(6)`; on the taken branch the
     /// `SelectRandom` pick `Next(4)` + the NewGore kicks `Next(10,31)` /
-    /// `Next(-20,21)` (`Gore.cs:1327-1328`). The dust gates follow.
+    /// `Next(-20,21)` (`Gore.cs:1327-1328`). The dust gates ride the dispatch.
     #[test]
     fn w4_d16_151_the_on_screen_gore_census() {
         let mut p = star();
@@ -6169,15 +6275,15 @@ mod w4_d16_151_tests {
         ai_super_star(&mut p, &mut rng, Some((Vec2::new(1612.0, 812.0), Vec2::new(800.0, 600.0))));
         assert_eq!(
             rng.ranges,
-            vec![(0, 6), (0, 4), (10, 31), (-20, 21), (0, 8), (0, 8)],
-            "the gate, the pick, the kicks, the dust pair"
+            vec![(0, 6), (0, 4), (10, 31), (-20, 21)],
+            "the gate, the pick, the kicks"
         );
         // Far off-screen: the rect test fails, NO Next(6) (`&&` order).
         let mut p2 = star();
         p2.sound_delay = -1;
         let mut rng2 = census();
         ai_super_star(&mut p2, &mut rng2, Some((Vec2::new(9000.0, 9000.0), Vec2::new(800.0, 600.0))));
-        assert_eq!(rng2.ranges, vec![(0, 8), (0, 8)]);
+        assert_eq!(rng2.ranges, Vec::new());
     }
 
     /// The dispatch wiring: one pool update runs the arm (alpha 255╤В╨Ц╨в245,
@@ -6209,8 +6315,11 @@ mod w4_d16_151_tests {
         assert_eq!(p.alpha, 245, "one sub-step (extraUpdates 0)");
         assert_eq!(p.pos, Vec2::new(1603.0, 804.0), "the kill_step integrate");
         assert_eq!(p.time_left, 3599, "the lifetime block");
-        // screen_view None in the pool-only test: no Next(6).
-        assert_eq!(rng.ranges, vec![(0, 40), (0, 8), (0, 8)]);
+        // screen_view None in the pool-only test: no Next(6). The cue
+        // re-arm, then the first wired dust gate; the type-228 body's
+        // internal rolls follow it (a07-dust-05-1).
+        assert_eq!(rng.ranges[0], (0, 40), "the cue re-arm");
+        assert_eq!(rng.ranges[1], (0, 8), "the first dust gate");
     }
 }
 
@@ -6281,7 +6390,9 @@ mod w4_d16_152_tests {
         assert!(d.melee);
         let d = proj_data(MOON_LORD_WHIP_PROC).unwrap();
         assert_eq!((d.penetrate, d.time_left, d.extra_updates, d.alpha), (1, 48, 1, 255), "24*MaxUpdates");
-        assert!(d.melee);
+        // a07-misc-09-1 — the 1045's arm sets NO class flag (`:9944-9960`:
+        // no `melee`), unlike the two Zenith slashes above.
+        assert!(!d.melee);
     }
 
     /// The 729: the ╤В╨Ш╨в10 alpha ramp to 100, the Item9 `20 + Next(40)`
@@ -6437,7 +6548,13 @@ mod w4_d16_152_tests {
         );
         let p = &pool.slots()[slot];
         assert!(p.active);
-        assert_eq!(p.sound_delay, 20, "the first sub-step's cue re-arm");
+        // `Projectile.cs:16778-16781` ticks the cooldown down while positive
+        // BEFORE `AI()` on every sub-step, and `AI_152` re-arms it to
+        // `20 + Main.rand.Next(40)` only when it reads 0 (`:22394`/`:22412`):
+        // sub-step 1 latches 20 + Next(40)=20, sub-steps 2 and 3 tick it to
+        // 19 and 18, so one pool update exits at 18 (it never reads 0 again,
+        // hence the cue draws exactly once).
+        assert_eq!(p.sound_delay, 18, "20 re-armed, minus 2 sub-step ticks");
         assert_eq!(p.time_left, 27, "30 ╤В╨Ш╨в 3 sub-steps");
         assert!((p.pos.x - 1630.0).abs() < 1e-3, "3 тФЬ╨з 10 px");
         // The cue draws ONCE (the re-arm holds across the sub-steps).

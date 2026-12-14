@@ -91,7 +91,10 @@ pub struct ShopFlags {
     /// that opens the Princess's arrival without the full roster.
     pub unlocked_princess: bool,
     /// W4-d123: `NPC.AnyNPCs(229)` (`Chest.cs:2318`) — the Party Girl's
-    /// 3369 row. The port has no town Pirate kind yet (constants-off).
+    /// 3369 row. The Pirate IS a ported town kind (`npc/data.rs` lists
+    /// `NpcKind::Pirate` in `is_town_npc_flag()` and maps it to 229); the
+    /// `ShopFlags` feed in `world_sim/npcs.rs` scans the live roster for it
+    /// (a09-SH01-1).
     pub pirate_present: bool,
     /// W4-d123: `BirthdayParty.PartyIsUp` (`BirthdayParty.cs:25-32`) — the
     /// Party Girl's party block (`Chest.cs:2345-2358`).
@@ -508,8 +511,10 @@ pub enum StockWhen {
     /// Release Lantern 4702 row.
     LanternsUp,
     /// W4-d123: `NPC.AnyNPCs(229)` (`Chest.cs:2318`'s Party Girl 3369 row)
-    /// — the Pirate's presence; the port has no town Pirate kind yet, so
-    /// the flag stays false (constants-off, recorded in ANALYSIS).
+    /// — the Pirate's presence. The Pirate IS a ported town kind
+    /// (`npc/data.rs` lists `NpcKind::Pirate` in `is_town_npc_flag()` and maps
+    /// it to 229); the `ShopFlags` feed in `world_sim/npcs.rs` scans the live
+    /// roster (a09-SH01-1).
     PiratePresent,
     /// W4-d123: `NPC.downedGolemBoss` (`Chest.cs:2322`'s Party Girl 3546
     /// row) — the world's `downed_golem` latch.
@@ -1521,20 +1526,13 @@ fn setup_shop_with_any(
             // `:2269-2272` — the graveyard goggles.
             row(4662, StockWhen::ZoneGraveyard),
         ],
-        // The Party Girl's shop (index 13, `Chest.cs:2274-2359`): the
-        /// always rows (the food/party set), the day/night Bubble Machine
-        /// 1449 / Fog Machine 4552 pair, the lantern-night Release Lantern
-        /// row and the BirthdayParty gift block (both live scheduler
-        /// gates, W4-f41 final sweep); the golfer-score row (4743), the
-        /// graveyard goggles (4682), the HasItem(3548) row, the Pirate's
-        /// presence row (3369), the Golem's row (3546) and the hardmode
-        /// dye set (3214/2868/970-973) sit constants-off (unported gates).
         // The Party Girl's shop (index 13, `Chest.cs:2274-2358`, W4-d123):
         // the party set in the vanilla's `num` order — the golfer-score row
         // after 859, the day/night 1449/4552 split, the graveyard/lantern/
         // HasItem(3548)/Golem rows, the hardmode dye set and the
         // BirthdayParty block. The Pirate's presence row (3369, `:2318`)
-        // rides `pirate_present` (constants-off — no town Pirate kind).
+        // rides `pirate_present`, the live roster scan in `world_sim/npcs.rs`
+        // (a09-SH01-1).
         13 => vec![
             row(859, StockWhen::Always),
             // `:2277-2280` — `golferScoreAccumulated >= 500`.
@@ -2397,10 +2395,18 @@ pub fn setup_travel_shop(world: &World, luck: f32, rng: &mut UnifiedRandom) -> [
     if roll_luck(luck, 32, rng) == 0 {
         num += 1;
     }
-    // `:1299-1302`: `Main.expertMode && RollLuck(2)` — the expert difficulty
-    // spends the draw too; classic worlds skip it. `World.game_mode` is the
-    // `.wld` GameModeID (1 = Expert, `GameModeID.cs:15-22`).
-    if world.game_mode == 1 && roll_luck(luck, 2, rng) == 0 {
+    // `:1299-1302`: `Main.expertMode && RollLuck(2)` — the gate is
+    // `Main.Difficulty >= GameDifficultyLevel.Expert` (`Main.cs:2899`,
+    // `:2901-2926`), so BOTH GameMode 1 (Expert) and 2 (Master) pass it (and
+    // each spends the draw), while a Classic world only passes when the
+    // For-the-Worthy seed's `getGoodWorld` bump lifts it a level (`:2921-2924`).
+    // Journey (`game_mode == 3`) stays Classic — its difficulty override is
+    // unmodelled (see `World::moon_point_scalar`).
+    let expert_mode = matches!(world.game_mode, 1 | 2)
+        || world
+            .seeds
+            .contains(tr_core::seeds::SeedFlags::FOR_THE_WORTHY);
+    if expert_mode && roll_luck(luck, 2, rng) == 0 {
         num += 1;
     }
     // `:1303-1306` — the Peddler's Satchel's permanent extra slot (W4-a6:
@@ -2584,10 +2590,12 @@ fn get_travel_item(
     let (r0, r1, r2, r3, r4, r5) = (
         rarity[0], rarity[1], rarity[2], rarity[3], rarity[4], rarity[5],
     );
-    // `NPC.downedMechBossAny` (`NPC.cs:984`'s gates) — the port's three fields.
-    let mech_any = world.downed_mech_boss1 || world.downed_mech_boss2 || world.downed_mech_boss3;
-    // `:1022`'s Pulse Bow gate needs ALL THREE (`MechBoss1 && 2 && 3`), not
-    // the `mechAny` the 3284 row uses (`:1186`).
+    // `NPC.downedMechBossAny` (`Chest.cs:1182-1185`'s 3284 row gate) — the
+    // saved byte the C# static reads (`NPC.cs:6435`), not an OR of the three
+    // per-boss flags: a hand-edited file can differ (D5-8, `world.rs`).
+    let mech_any = world.downed_mech_boss_any();
+    // `Chest.cs:1018`'s Pulse Bow gate needs ALL THREE (`MechBoss1 && 2
+    // && 3`), not the `mechAny` the 3284 row uses (`Chest.cs:1182`).
     let mech_all = world.downed_mech_boss1 && world.downed_mech_boss2 && world.downed_mech_boss3;
     let hit = |denom: u16, rng: &mut UnifiedRandom| roll_luck(luck, denom as i32, rng) == 0;
     // `:986-997`'s first three rows.
@@ -3336,6 +3344,19 @@ pub fn prefixed_instance_value(kind: u16, prefix: u16) -> i32 {
         .unwrap_or(ITEMS[kind as usize].value)
 }
 
+/// The stock row's stored `Item.value` — `ShopEntry.value` (the `104`
+/// ShopOverride wire value, `item.value` in the C#) with the kind default as
+/// the fallback. This is what `Item.GetStoreValue()` (`Item.cs:42093-42100`)
+/// returns before `shopCustomPrice`, and therefore what the tooltip's
+/// `AddShopLines` prices (`Main.cs:20851` — `GetItemExpectedPrice(hoverItem)`).
+/// The buy charge already reads it through [`row_prices`]; the tooltip
+/// callers must fill [`ShopLineContext::instance_value`] from it for a stock
+/// hover (a09-SH08-1 — the wired tooltip still passes the hover's prefixed
+/// kind default, `ui/tooltip.rs` / `ui/mod.rs`).
+pub fn stock_row_value(entry: &ShopEntry) -> i32 {
+    entry.value.unwrap_or(ITEMS[entry.item as usize].value)
+}
+
 /// `Player.GetItemExpectedPrice` (`Player.cs:35359-35396`) — the
 /// `(calc_for_selling, calc_for_buying)` pair. The `shopSpecialCurrency
 /// != -1` early return (`:35361-35365`) lives in [`row_prices`] (the
@@ -3389,7 +3410,7 @@ pub fn get_item_expected_price(
 fn row_prices(entry: &ShopEntry, discount_available: bool, price_adjustment: f32) -> (i64, i64) {
     // The instance value the `104` override sets wins over the kind default
     // (`Item.value`); `shopCustomPrice` still wins over both.
-    let instance_value = entry.value.unwrap_or(ITEMS[entry.item as usize].value);
+    let instance_value = stock_row_value(entry);
     let store = get_store_value(instance_value, entry.shop_custom_price);
     if entry.shop_special_currency != crate::custom_currency::CURRENCY_NONE {
         return (store as i64, store as i64);
@@ -3599,13 +3620,21 @@ pub struct ShopPriceLine {
 /// context leaves it false, so the inventory hovers under an open shop
 /// print the SELL row. `instance_value` is the hover's CURRENT value (the
 /// prefixed instance); `shop_custom_price` is `Item.shopCustomPrice` (the
-/// stock rows' override, `GetStoreValue` — `Item.cs:49901-49908`).
+/// stock rows' override, `GetStoreValue` — `Item.cs:42093-42100`).
+///
+/// a09-SH08-1: `stock_row_value` is the STOCK row's stored `ShopEntry.value`
+/// (`AddShopLines` prices the grid item itself, `Main.cs:20847-20851`), which
+/// wins over the hover's prefixed `instance_value` — including the
+/// `value < 0` gate.
 #[derive(Clone, Copy)]
 pub struct ShopLineContext {
     pub buy: bool,
     pub buy_once: bool,
     pub is_a_shop_item: bool,
     pub instance_value: i32,
+    /// The stock row's stored value (`ShopEntry.value`); `None` = the hover
+    /// is not a stock row, price the prefixed instance.
+    pub stock_row_value: Option<i32>,
     pub shop_custom_price: Option<i32>,
     /// `hoverItem.shopSpecialCurrency` (`Item.shopSpecialCurrency`,
     /// `Item.cs:289`); `-1` = the plain coin purse. The Tavernkeep's medal
@@ -3634,13 +3663,16 @@ pub fn add_shop_lines(
     ctx: ShopLineContext,
 ) -> Option<ShopPriceLine> {
     // `:20450` — `Main.npcShop <= 0 || hoverItem.value < 0 ||
-    // (hoverItem.type >= 71 && hoverItem.type <= 74)`.
-    if !npc_shop || ctx.instance_value < 0 || (71..=74).contains(&kind) {
+    // (hoverItem.type >= 71 && hoverItem.type <= 74)`. a09-SH08-1: a stock row
+    // prices its OWN stored value (`ShopEntry.value`), not the hover's prefixed
+    // kind default - the gate and `GetStoreValue` both read it.
+    let value = ctx.stock_row_value.unwrap_or(ctx.instance_value);
+    if !npc_shop || value < 0 || (71..=74).contains(&kind) {
         return None;
     }
     // `:20454` — `GetItemExpectedPrice` reads `GetStoreValue` (the
     // shopCustomPrice override wins over the instance value).
-    let store = get_store_value(ctx.instance_value, ctx.shop_custom_price);
+    let store = get_store_value(value, ctx.shop_custom_price);
     // `:20456-20460` - the special-currency arm runs BEFORE the `num > 0`
     // gate. `Player.GetItemExpectedPrice` early-returns the RAW store value
     // for both halves (`Player.cs:35361-35365` -> `CustomCurrencySystem.cs:
@@ -6100,6 +6132,7 @@ mod s1_p_i44_tests {
             buy_once: false,
             is_a_shop_item: false,
             instance_value: 0,
+            stock_row_value: None,
             shop_custom_price: None,
             shop_special_currency: -1,
             shift_in_use: false,

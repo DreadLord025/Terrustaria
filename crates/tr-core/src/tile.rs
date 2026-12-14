@@ -77,6 +77,17 @@ impl Tile {
         self.wall_frame = (col & 0xf) | ((row & 0x7) << 4);
     }
 
+    /// `Tile.ClearTile` (`Tile.cs:123-128`): `ClearSlope` (slope 0, halfBrick
+    /// off) + `active(false)` + `inActive(false)`. The wall, wall frame,
+    /// liquid, liquid kind, paint and the stale kind/frames all survive — this
+    /// is deliberately NOT `Tile::default()` (`ClearEverything`, `:108-118`),
+    /// which zeroes the wall and the liquid too.
+    #[inline]
+    pub fn clear_tile(&mut self) {
+        self.set_slope(0);
+        self.flags &= !(FLAG_HALF_BRICK | FLAG_ACTIVE | FLAG_INACTIVE);
+    }
+
     /// `Tile.active()` (`Tile.cs:589-592`): the raw placed-tile bit. This is
     /// deliberately NOT `Tile.nactive()` (`Tile.cs:240-246`), which also
     /// requires the actuator bit clear; callers matching C# `nactive()`
@@ -194,6 +205,27 @@ mod tests {
         assert_eq!(t.paint(), 31);
         assert_eq!((t.wall_col(), t.wall_row()), (12, 4));
         assert_eq!(std::mem::size_of::<Tile>(), 12);
+    }
+
+    #[test]
+    fn clear_tile_keeps_wall_liquid_and_paint() {
+        let mut t = Tile::default();
+        t.kind = 53;
+        t.wall = 2;
+        t.liquid = 128;
+        t.set_liquid_kind(LiquidKind::Lava);
+        t.set_paint(5);
+        t.set_slope(3);
+        t.flags |= FLAG_ACTIVE | FLAG_INACTIVE | FLAG_HALF_BRICK | FLAG_ACTUATOR;
+        t.clear_tile();
+        assert_eq!(t.slope(), 0);
+        assert!(!t.active());
+        assert!(!t.inactive());
+        assert!(!t.half_brick());
+        assert!(t.actuator());
+        assert_eq!((t.kind, t.wall, t.liquid), (53, 2, 128));
+        assert_eq!(t.liquid_kind(), LiquidKind::Lava);
+        assert_eq!(t.paint(), 5);
     }
 }
 

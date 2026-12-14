@@ -6,9 +6,10 @@
 //! (the mount roster, the armor-slot registry resolution, `melee_swing.rs`'s
 //! hitbox/placement, the wing-slot table and `Item.GetPhaseColor`'s inputs).
 //! W4-e7 DOC-SWEEP lane 23 adds the **Snapping Stone trio** (3 more sites,
-//! `:24575-24583`) now that the flags/cooldown landed in `player.rs` — **13 of
-//! the 14** ported. The remaining **1** (the wing-27 Shroomite light) stays a
-//! cited zero-draw skip pending the f3 stealth producer (see below). Same shape
+//! `:24575-24583`) now that the flags/cooldown landed in `player.rs`. The
+//! wing-27 Shroomite light (`PlayerFrame`, `:36023-36027`) is NOT here: it
+//! rides the `PlayerFrame` walking-effect drain,
+//! `player_boot_dust.rs::drain_walk_effects`, so all 14 sites are live. Same shape
 //! as `npc_lights_b.rs`: pure fns returning `(tile_x, tile_y, rgb)` triples that
 //! the draw feed appends to the ONE [`crate::entity_lights::EntityLights`]
 //! pair (`LightingEngine.cs:36-38`, one list pair per engine, max-merged
@@ -47,28 +48,24 @@
 //!   `:45028-45032`): the mount 62-65 melee swing's `itemRectangle.Center`,
 //!   the dash colour × 0.5 (Vector3 float math, NOT byte).
 //!
-//! **What stays dropped (the last 1 of the 14):** the wing-27 Shroomite light
-//! (`PlayerFrame`, `:36023-36027`, `0.4f * stealth` at `(int)Center.X/16,
-//! (int)Center.Y/16`, gated `wings == 27 && wingsLogic == wings`). On THIS base
-//! the port's `stealth` has no producer (only ever set in a knockback witness,
-//! `player.rs`), so the light would be a constant `0.4f` — wrong. The producer
-//! LANDED on the in-flight `task/W4-f3-dust-player-3` branch (`update_stealth`,
-//! `Player.cs:25733-25899`: the Psycho-Knife/Shroomite/Vortex if-else-if chain,
-//! `stealth` default 1f, the Shroomite set grant `ArmorSetBonuses.cs:370-373` /
-//! `:392-394`); it is NOT merged here. Wiring recipe once f3 merges: add
-//! `shroomite_wing_light(p)` gated `p.wings_logic == 27 && p.has_wings` (the
-//! port's `wings`/`wingsLogic` are one field, so `wingsLogic == wings` folds
-//! true), `num4 = 0.4 * p.stealth`, rgb `[num4, num4*0.9, num4*0.2]` at the
-//! quotient-truncated centre — the `kazzymodus_wing_light` shape. The light
+//! **The wing-27 Shroomite light** (`PlayerFrame`, `:36023-36027`,
+//! `0.4f * stealth` at `(int)Center.X/16, (int)Center.Y/16`, gated
+//! `wings == 27 && wingsLogic == wings`) is NOT ported here: it sits on
+//! `PlayerFrame`, whose walking-effect drain
+//! (`player_boot_dust.rs::drain_walk_effects`) already feeds it straight into
+//! `entity_lights` from `WalkEffectDust`'s `wings`/`wings_logic`/`stealth`
+//! triple (the `update_stealth` producer, `player.rs`). One source per light —
+//! a copy here would double the C#'s single write (the 676 precedent). The light
 //! pets are Projectile.AI sites (projectile family); NightOwl sets
 //! `nightVision` only. The Snapping Stone STRIKE machine (the cooldown setter
 //! `Projectile.cs:14316` + `TryMakingSnappingStoneStrike`) landed in
 //! `snapping_stone.rs` (W4-e7 lane 23) — its lights are above.
 //!
 //! **Deliberate folds (recorded, ANALYSIS "The Player lights gap batch"):**
-//! * `vortexStealthActive` (`:31151`) has no port field — folds false, so the
-//!   armor lights are never suppressed (the Vortex set's stealth toggle is
-//!   unported). `isDisplayDollOrInanimate` folds false (no display dolls).
+//! * `vortexStealthActive` is LIVE (`player.rs`'s `vortex_stealth_active`, the
+//!   KeyDoubleTap toggle `Player.cs:57526-57529`) and gates `armor_lights`
+//!   exactly as `:31439-31442`. `isDisplayDollOrInanimate` folds false (no
+//!   display dolls).
 //! * `wings`/`wingsLogic` are the SAME port field (`player.rs:5156-5161`), so
 //!   `WingFrame`'s `flag = wingsLogic != wings` (`:29470`) folds false and the
 //!   wing-28 `!flag` gate is always open; the merman `wings = 0` clear
@@ -134,15 +131,21 @@ fn rotate_about(v: Vec2, radians: f32, center: Vec2) -> Vec2 {
     center + Vec2::new(d.x * num - d.y * num2, d.x * num2 + d.y * num)
 }
 
-/// The three armor-set lights (`UpdateArmorLights`, `Player.cs:31149-31317`).
+/// The three armor-set lights (`UpdateArmorLights`, `Player.cs:31437-31611`).
 /// `head`/`body`/`legs` are the functional armor slots' registry ids
-/// (`:25621-25623` assign them from `GetEffectiveArmor(0/1/2)` BEFORE this
-/// runs at `:25684`; the vanity override is `PlayerFrame`'s, later). The two
+/// (`:25802-25804` assign them from `GetEffectiveArmor(0/1/2)` BEFORE this
+/// runs at `:25865`; the vanity override is `PlayerFrame`'s, later). The two
 /// overwrite quirks (body 190 / legs 130 write the HEAD triplet) are kept.
 pub(crate) fn armor_lights(p: &Player) -> Vec<(i32, i32, [f32; 3])> {
-    // `:31151-31154`: `if (vortexStealthActive) return;` — folds false.
+    // `:31439-31442`: `if (vortexStealthActive) { return; }` — the Vortex
+    // set's stealth toggle suppresses every armor light.
+    if p.vortex_stealth_active {
+        return Vec::new();
+    }
+    // The slots come from `GetEffectiveArmor` (`:5687-5707`), NOT the raw
+    // `armor[]`: a favourited shared-loadout item fills an air live slot.
     let slot = |i: usize, f: fn(&crate::registry::ItemDef) -> i16| {
-        crate::registry::get(p.equipped[i]).map_or(-1, f)
+        crate::registry::get(p.get_effective_armor(i).0.kind).map_or(-1, f)
     };
     let head = slot(0, |d| d.head_slot);
     let body = slot(1, |d| d.body_slot);
@@ -433,8 +436,13 @@ pub(crate) fn phase_blade_light(
 
 /// The Chillet melee-swing light (`ItemCheck_EmitUseVisuals` tail,
 /// `Player.cs:45028-45032`): mount 62-65, a melee swing, the dash colour × 0.5
-/// (Vector3 FLOAT math) at `itemRectangle.Center`. The rect is the useStyle-1
-/// `melee_swing.rs::melee_hitbox`; `Center` is the int half-sum.
+/// (Vector3 FLOAT math) at `itemRectangle.Center`. The rect follows
+/// `ItemCheck_GetMeleeHitbox`: the useStyle-1 arc
+/// (`melee_swing::melee_hitbox`) for style 1, the un-grown scaled/flipped
+/// base rect for every other style (`:45636-45638`), and the useStyle-3
+/// spear's growth (`:45648-45665`); a style-3 swing past two thirds sets
+/// `dontAttack` (`:45640-45644`), which skips `EmitUseVisuals` and this
+/// light with it.
 pub(crate) fn chillet_swing_light(
     p: &Player,
     kind: u16,
@@ -452,27 +460,69 @@ pub(crate) fn chillet_swing_light(
     // `sItem.melee && !noMelee && !noUseGraphic` (`:45028`) — all three are
     // generated `ItemDef` columns (`item::no_melee`/`item::no_use_graphic`,
     // G3-1/G3-9). C# has NO useStyle predicate: ANY held melee item lights
-    // while mounted. The rect below stays the useStyle-1 `melee_hitbox` for
-    // every style — the true useStyle-3/5 spear/thrust `itemRectangle.Center`
-    // needs the unported use-style rect (`melee_swing.rs` out-of-scope branch),
-    // so non-style-1 weapons light at the broadsword-arc centre (approximation,
-    // the light was previously omitted entirely).
+    // while mounted.
     if !def.melee || crate::item::no_melee(kind) || crate::item::no_use_graphic(kind) {
+        return None;
+    }
+    let style = crate::item::use_style(kind);
+    let anim = (p.frame_inputs.swing_anim * 60.0) as i32;
+    let max = (p.frame_inputs.swing_anim_max * 60.0).max(1.0) as i32;
+    // `:45640-45644` — the useStyle-3 spear stops attacking past two thirds
+    // (`dontAttack = true`), which skips `EmitUseVisuals` and this light.
+    if style == 3 && (anim as f64) > (max as f64) * 0.666 {
         return None;
     }
     let loc = swing_placement(p, kind, frame_w, frame_h)?;
     let scale = crate::player::adjusted_item_scale(def.scale);
-    let rect = crate::melee_swing::melee_hitbox(
-        kind as i32,
-        (p.frame_inputs.swing_anim * 60.0) as i32,
-        (p.frame_inputs.swing_anim_max * 60.0).max(1.0) as i32,
-        p.facing,
-        1.0,
-        [loc.x, loc.y],
-        frame_w as i32,
-        frame_h as i32,
-        scale,
-    );
+    let rect = if style == 1 {
+        crate::melee_swing::melee_hitbox(
+            kind as i32,
+            anim,
+            max,
+            p.facing,
+            1.0,
+            [loc.x, loc.y],
+            frame_w as i32,
+            frame_h as i32,
+            scale,
+        )
+    } else {
+        // `:45636-45638` — every non-1 style returns after the scale/flip
+        // block with the UN-grown base rect; the useStyle-3 spear then grows
+        // it (`:45648-45665`).
+        let (num, num2) = match kind {
+            5094 | 5095 => (frame_w as i32 - 10, frame_h as i32 - 10),
+            5096 => (frame_w as i32 - 12, frame_h as i32 - 12),
+            5097 => (frame_w as i32 - 8, frame_h as i32 - 8),
+            _ => (frame_w as i32, frame_h as i32),
+        };
+        let mut r = crate::melee_swing::MeleeRect {
+            x: loc.x as i32,
+            y: loc.y as i32,
+            width: (num as f32 * scale) as i32,
+            height: (num2 as f32 * scale) as i32,
+        };
+        if p.facing == -1 {
+            r.x -= r.width;
+        }
+        r.y -= r.height; // `gravDir == 1f`
+        if style == 3 {
+            if p.facing == -1 {
+                r.x -= (r.width as f64 * 1.4 - r.width as f64) as i32;
+            }
+            r.width = (r.width as f64 * 1.4) as i32;
+            r.y += (r.height as f64 * 0.6) as i32;
+            r.height = (r.height as f64 * 0.6) as i32;
+            if kind == 946 || kind == 4707 {
+                r.height += 14;
+                r.width -= 10;
+                if p.facing == -1 {
+                    r.x += 10;
+                }
+            }
+        }
+        r
+    };
     // `Rectangle.Center` = (X + Width/2, Y + Height/2), int halves.
     let center = Vec2::new(
         (rect.x + rect.width / 2) as f32,
@@ -558,6 +608,20 @@ mod tests {
         Player::spawn(&World::new("t".into(), 64, 800))
     }
 
+    /// Equip an armor-slot item the way the tick does: the raw `equipped`
+    /// snapshot AND the live `armor_items` slot `GetEffectiveArmor` reads
+    /// (`player.rs:1430`). The armor lights resolve through the helper
+    /// (`Player.cs:25802-25804`), so `equipped` alone no longer lights.
+    fn equip_armor(p: &mut Player, slot: usize, kind: u16) {
+        p.equipped[slot] = kind;
+        p.armor_items[slot] = crate::item::ItemSlot {
+            kind,
+            name: crate::registry::name(kind),
+            count: u32::from(kind != 0),
+            prefix: 0,
+        };
+    }
+
     #[test]
     fn rudolph_trail_steps_three_tiles_by_direction() {
         // `:24493-24497`: at (160, 176), mounted height 62: num = (160+10)/16
@@ -613,9 +677,9 @@ mod tests {
         let head_kind = find(169, |d| d.head_slot).expect("a head 169 kind");
         let body_kind = find(175, |d| d.body_slot).expect("a body 175 kind");
         let legs_kind = find(110, |d| d.leg_slot).expect("a legs 110 kind");
-        p.equipped[0] = head_kind;
-        p.equipped[1] = body_kind;
-        p.equipped[2] = legs_kind;
+        equip_armor(&mut p, 0, head_kind);
+        equip_armor(&mut p, 1, body_kind);
+        equip_armor(&mut p, 2, legs_kind);
         let lights = armor_lights(&p);
         assert_eq!(lights.len(), 3, "head + body + legs");
         // All triplets (0, .36, .4) match → ×2 → (0, .72, .8).
@@ -640,7 +704,7 @@ mod tests {
         let find = |slot: i16, f: fn(&crate::registry::ItemDef) -> i16| {
             (1u16..7000).find(|&k| crate::registry::get(k).is_some_and(|d| f(d) == slot))
         };
-        p.equipped[1] = find(190, |d| d.body_slot).expect("a body 190 kind");
+        equip_armor(&mut p, 1, find(190, |d| d.body_slot).expect("a body 190 kind"));
         let lights = armor_lights(&p);
         assert_eq!(lights.len(), 1, "only the head triplet is lit");
         assert_eq!(lights[0].2, [0.9, 0.9, 0.7]);
@@ -655,10 +719,53 @@ mod tests {
         let find = |slot: i16, f: fn(&crate::registry::ItemDef) -> i16| {
             (1u16..7000).find(|&k| crate::registry::get(k).is_some_and(|d| f(d) == slot))
         };
-        p.equipped[2] = find(130, |d| d.leg_slot).expect("a legs 130 kind");
+        equip_armor(&mut p, 2, find(130, |d| d.leg_slot).expect("a legs 130 kind"));
         let lights = armor_lights(&p);
         assert_eq!(lights.len(), 1);
         assert_eq!(lights[0].2, [0.9, 0.9, 0.7]);
+    }
+
+    #[test]
+    fn armor_lights_read_the_effective_armor_slot() {
+        // `:25802-25804`: the slots come from `GetEffectiveArmor`, so a kind
+        // living in the live `armor_items` slot (the `equipped` snapshot not
+        // yet refreshed) still lights — the old `equipped`-only read missed it.
+        let mut p = player();
+        p.x = 160.0;
+        p.y = 176.0;
+        let find = |slot: i16, f: fn(&crate::registry::ItemDef) -> i16| {
+            (1u16..7000).find(|&k| crate::registry::get(k).is_some_and(|d| f(d) == slot))
+        };
+        let kind = find(169, |d| d.head_slot).expect("a head 169 kind");
+        p.armor_items[0] = crate::item::ItemSlot {
+            kind,
+            name: crate::registry::name(kind),
+            count: 1,
+            prefix: 0,
+        };
+        let lights = armor_lights(&p);
+        assert_eq!(lights.len(), 1, "the effective head slot lights");
+        assert_eq!(lights[0].2, [0.0, 0.36, 0.4]);
+    }
+
+    #[test]
+    fn armor_lights_are_suppressed_by_vortex_stealth() {
+        // `:31439-31442`: `if (vortexStealthActive) { return; }` — the full
+        // Vortex set (169/175/110) lights three tiles when visible and none
+        // while the stealth toggle is on.
+        let mut p = player();
+        p.x = 160.0;
+        p.y = 176.0;
+        p.facing = 1;
+        let find = |slot: i16, f: fn(&crate::registry::ItemDef) -> i16| {
+            (1u16..7000).find(|&k| crate::registry::get(k).is_some_and(|d| f(d) == slot))
+        };
+        equip_armor(&mut p, 0, find(169, |d| d.head_slot).expect("a head 169 kind"));
+        equip_armor(&mut p, 1, find(175, |d| d.body_slot).expect("a body 175 kind"));
+        equip_armor(&mut p, 2, find(110, |d| d.leg_slot).expect("a legs 110 kind"));
+        assert_eq!(armor_lights(&p).len(), 3, "the visible Vortex set lights");
+        p.vortex_stealth_active = true;
+        assert!(armor_lights(&p).is_empty(), "stealth suppresses every light");
     }
 
     #[test]

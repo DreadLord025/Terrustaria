@@ -75,8 +75,7 @@ pub fn icon_offsets(large: bool) -> ([f32; 2], [f32; 2]) {
 
 /// The icon's source rect (`UIAchievementListItem.cs:57-61`,
 /// `UpdateIconFrame` `:155-169`): `x = index % 8 * 66`, `y = index / 8 * 66`,
-/// 64x64; the locked copy shifts `+528` on X.
-#[allow(dead_code)] // draw_icon inlines the same maths; the pure pin is testable
+/// 64x64; the locked copy shifts `+528` on X. `draw_icon` draws through this.
 pub fn icon_frame_rect(icon_index: i32, locked: bool) -> [f32; 4] {
     let x = (icon_index % 8) as f32 * ICON_STRIDE + if locked { LOCKED_DX } else { 0.0 };
     let y = (icon_index / 8) as f32 * ICON_STRIDE;
@@ -140,6 +139,7 @@ pub const ICON: f32 = 64.0;
 const ICON_STRIDE: f32 = 66.0;
 
 /// `_iconsPerRow` = 8.
+#[allow(dead_code)] // the `icon_col_row` test pins the row-major split
 const ICONS_PER_ROW: f32 = 8.0;
 
 /// The locked icons' column offset — `_iconFrameLocked.X += 528`
@@ -553,7 +553,12 @@ pub fn draw_screen(
     let list = list_rect(&panel);
     let content = list_content_height(visible_rows(manager, categories).len());
     let alpha = if dragging || handle_hover { 1.0 } else { 0.85 };
-    super::panel::draw_scrollbar_handle_alpha(
+    // The ctor is `new UIScrollbar()` (`UIAchievementsMenu.cs:81`), so the
+    // theme is the default **Blue** (`Images/UI/Scrollbar`,
+    // `UIScrollbar.cs:61`); `Images/UI/Scrollbar2` is the Cyan theme only
+    // (`:64`). Pass `ui_scrollbar_blue` explicitly, not the helper's Cyan
+    // default, keeping the live drag/hover handle alpha (`:122`).
+    super::panel::draw_scrollbar_themed(
         r,
         lookups,
         scrollbar_rect(&panel),
@@ -561,6 +566,7 @@ pub fn draw_screen(
         content,
         scroll,
         false,
+        lookups.ui_scrollbar_blue,
         alpha,
     );
     draw_categories(r, lookups, &panel, categories, mouse);
@@ -742,7 +748,11 @@ fn draw_category_frame(
         (x0 + CAT_SIZE) / aw,
         (y0 + CAT_SIZE) / ah,
     ];
-    r.push_ui_sprite([dst[0], dst[1]], [dst[2], dst[3]], uv, tint);
+    // `UIToggleImage.DrawSelf` truncates the destination origin into the
+    // `Rectangle((int)dimensions.X, (int)dimensions.Y, …)` (`:54`); positive
+    // UI coordinates, so the cast is the C# `(int)` truncation.
+    let (dx, dy) = (dst[0] as i32 as f32, dst[1] as i32 as f32);
+    r.push_ui_sprite([dx, dy], [dst[2], dst[3]], uv, tint);
 }
 
 /// The row's category icon — `Frame(4, 2, category)` at scale 0.5
@@ -1014,10 +1024,9 @@ fn draw_icon(
         return;
     };
     let (aw, ah) = (lookups.atlas_size.0 as f32, lookups.atlas_size.1 as f32);
-    let col = icon as f32 % ICONS_PER_ROW;
-    let row = (icon as f32 / ICONS_PER_ROW).floor();
-    let x0 = sheet.x as f32 + col * ICON_STRIDE + if locked { LOCKED_DX } else { 0.0 };
-    let y0 = sheet.y as f32 + row * ICON_STRIDE;
+    let f = icon_frame_rect(icon as i32, locked);
+    let x0 = sheet.x as f32 + f[0];
+    let y0 = sheet.y as f32 + f[1];
     let uv = [
         x0 / aw,
         y0 / ah,
@@ -1197,6 +1206,18 @@ fn draw_progress(
     };
     let readout = format!("{value}/{max}");
     let readout_w = text::hud_item_text_width(r, lookups, &readout, 0.75);
+    // `DrawColorCodedStringWithShadow(..., vector6, 90f)` (`:154`): the
+    // positive maxWidth selects the snippet path (`ChatManager.cs:338`), whose
+    // `LayoutSnippets` wraps at `maxWidth / scale.X` in font space
+    // (`:153`'s `CreateWrappedText(text, scale.X, maxWidth, pos.X, …)`),
+    // stepping `LineSpacing * scale.Y` per row (`:171`). The position above
+    // still uses the full `GetStringSize` width (`:139`, no maxWidth).
+    let readout = super::text_wrap::create_wrapped_text(
+        lookups.item_font.as_ref(),
+        &readout,
+        90.0 / 0.75,
+        crate::lang::active_culture(),
+    );
     // `spot = vector5 - UnitX * num4 * 0.7f` (`:149`).
     let spot = [anchor_x - BAR_W * 0.7, anchor_y];
     let (track, fill, blip) = tracker_bar_colors(hover);

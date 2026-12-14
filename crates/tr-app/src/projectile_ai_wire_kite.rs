@@ -26,19 +26,17 @@
 //!
 //! The `Kill()` hook's `Wiring.MassWireOperation` (`Projectile.cs:72051-
 //! 72067`, the `localAI[0] == 1` release latch this arm sets at `:35720`)
-//! is WIRED to the request seam: the pool's death hook queues
-//! `(owner, ps, pe)` (`take_mass_wire_ops`) and the world-sim pass parks
-//! them on `app.pending_mass_wire_ops` (a per-tick buffer). The APPLY
-//! landed on f11's branch (`24fa39f1` + the `84ed6342b` stream close —
-//! `wiring_devices::mass_wire_operation(app, ps, pe, mode, drop_rng)`,
-//! the 58-slot stock census + the core L-walk + the ConsumeItem bill +
-//! the cut-cache drops on the CALLER's stage stream), UNMERGED here:
-//! the drain-site activation contract (the raw `WiresUI.Settings.ToolMode`
-//! — the kite does NOT strip the Actuator bit, `Wiring.cs:3241`; no
-//! cooldown gate; `drop_rng = RngKey::UpdateProjectiles` — the stream
-//! note CLOSED, f11 retire `14ca0a8d` research/235 §2) lives at
-//! `world_sim/projectiles.rs`'s drain seam. The anchors are kept so the
-//! merge wave has nothing to re-derive.
+//! is WIRED end to end: the pool's death hook queues the tile pair
+//! (`drain_mass_wire_ops`) and the world-sim pass applies it AT THE DRAIN
+//! SITE (`world_sim/projectiles.rs`, `mass_wire_operation(app, ps, pe,
+//! app.wire_tool_mode, RngKey::UpdateProjectiles)` — the 58-slot stock
+//! census + the core L-walk + the ConsumeItem bill + the cut-cache drops on
+//! the CALLER's stage stream), matching the C# `else` arm; on a client
+//! (`Main.netMode == 1`) the drain sends msg 109 instead and applies
+//! nothing locally (`Projectile.cs:73330-73345`). The activation contract:
+//! the raw `WiresUI.Settings.ToolMode` (the kite does NOT strip the Actuator
+//! bit, `Wiring.cs:3241`), no cooldown gate, `drop_rng =
+//! RngKey::UpdateProjectiles`.
 
 use glam::Vec2;
 
@@ -50,20 +48,26 @@ use crate::projectile::{Projectile, csign};
 /// (`Projectile.cs:35710`). The release flag lags one frame in the C#
 /// (`Main.cs:62458-62465` runs after Draw), so the pair's `true && true`
 /// is the PRESS tick — the world sim feeds `place_down && !place_prev_down`
-/// (the golf context's same-edge convention). The mouse WORLD point rides
-/// the dispatch's `inputs.aim` (the yoyo's `Main.MouseScreen +
-/// screenPosition` math, `gravDir = 1`).
+/// (the golf context's same-edge convention). `mouse_world` is the raw
+/// screen-space point `Main.screenPosition + (Main.mouseX, Main.mouseY)`
+/// (`Projectile.cs:36320`) converted to world coordinates (the yoyo's
+/// `Main.MouseScreen + screenPosition` math, `gravDir = 1`) — the kite
+/// assigns it to `Center` directly, so it must NOT be the normalized
+/// player→mouse direction (`a07-kite-01-1`).
 #[derive(Clone, Copy, Debug, Default)]
 pub(crate) struct WireKiteInputs {
     pub mouse_right: bool,
     pub mouse_right_release: bool,
+    pub mouse_world: Option<(f32, f32)>,
 }
 
 /// What the arm hands back to the dispatch (the pool/App writes it cannot
 /// make itself): the `Main.blockMouse` intent and the `SetDummyItemTime(2)`
 /// hold. The facing/heldProj/itemRotation writes ride the `&mut Player`
-/// link directly (the pool only simulates local-owned slots, so the link
-/// IS `Main.player[owner]`).
+/// link directly — it is `Main.player[owner]` ONLY for a locally owned
+/// slot (`self.owner == local_owner`); the dispatcher always supplies the
+/// local player (`app.player`), so the tail's writes for a foreign-owned
+/// kite are gated to keep them off the host's own player.
 #[derive(Clone, Copy, Debug, Default)]
 pub(crate) struct WireKiteTick {
     /// `Main.blockMouse = true` (`:35714`) — the right-click release kill.
@@ -82,7 +86,9 @@ fn kill(p: &mut Projectile) {
 
 impl Projectile {
     /// `AI()`'s aiStyle-125 arm (`Projectile.cs:35697-35833`). `whoami` is
-    /// the C# `base.whoAmI` the `heldProj` write stamps. A `None` player
+    /// the C# `base.whoAmI` the `heldProj` write stamps. `aim` is the raw
+    /// mouse WORLD point (`Center = Main.screenPosition + mouse`,
+    /// `:36320`), not a direction. A `None` player
     /// link holds the slot (the orphan guard, the spear precedent —
     /// unreachable in game: the kite spawns owner 0).
     pub(crate) fn ai_wire_kite(
@@ -154,19 +160,26 @@ impl Projectile {
             // Skipped — zero state, zero draws either way.
         }
         // `:35825-35832` — the owner tail (runs for every owner, dead
-        // slots included — the C# has no return after the kills).
-        let num937 = csign(pl.vx);
-        if num937 != 0.0 {
-            // `player.ChangeDir(num937)` — the facing write (the golf
-            // precedent; the pulley/composite halves are unported, the
-            // itemRotation flip is zeroed below anyway).
-            pl.facing = num937 as i32;
+        // slots included — the C# has no return after the kills). It writes
+        // `Main.player[owner]`; the dispatcher always passes the LOCAL
+        // player, so a foreign-owned kite must not write the host's own
+        // player here. `PlayerNet` carries `facing` only — heldProj /
+        // itemRotation / itemTime have no peer-draw field yet, so the
+        // foreign tail is left unwritten until it lands.
+        if self.owner == local_owner {
+            let num937 = csign(pl.vx);
+            if num937 != 0.0 {
+                // `player.ChangeDir(num937)` — the facing write (the golf
+                // precedent; the pulley/composite halves are unported, the
+                // itemRotation flip is zeroed below anyway).
+                pl.facing = num937 as i32;
+            }
+            pl.held_proj = whoami as i32;
+            // `SetDummyItemTime(2)` (`Player.cs:4432-4441`) — the item
+            // timers live on the App; the hold rides the tick out.
+            tick.dummy_hold = true;
+            pl.item_rotation = 0.0;
         }
-        pl.held_proj = whoami as i32;
-        // `SetDummyItemTime(2)` (`Player.cs:4432-4441`) — the item timers
-        // live on the App; the hold rides the tick out.
-        tick.dummy_hold = true;
-        pl.item_rotation = 0.0;
         tick
     }
 }
@@ -290,6 +303,28 @@ mod w4_d13_style125_tests {
         pl.vx = 0.0;
         let _ = p.ai_wire_kite(Some(&mut pl), None, false, false, 0, 0);
         assert_eq!(pl.facing, -1, "a zero velocity keeps the facing");
+    }
+
+    /// `:35825-35832` — the owner tail writes `Main.player[owner]`, which the
+    /// dispatcher supplies as the LOCAL player. A foreign-owned kite on the
+    /// host must leave the host's own player untouched (the local-owned path
+    /// only; `heldProj`/`itemRotation`/`itemTime` have no `PlayerNet` peer
+    /// field yet, so the foreign tail is unwritten here).
+    #[test]
+    fn w4_d13_the_tail_skips_the_local_player_for_a_foreign_owner() {
+        let w = world();
+        let mut pl = player(&w);
+        pl.facing = 1;
+        pl.vx = -2.0;
+        pl.held_proj = -1;
+        pl.item_rotation = 0.5;
+        let mut p = kite(Vec2::new(100.0, 100.0));
+        p.owner = 3; // not the local owner
+        let tick = p.ai_wire_kite(Some(&mut pl), None, false, false, 0, 12);
+        assert_eq!(pl.facing, 1, "no ChangeDir on a foreign kite");
+        assert_eq!(pl.held_proj, -1, "the local heldProj is untouched");
+        assert_eq!(pl.item_rotation, 0.5, "the local itemRotation is untouched");
+        assert!(!tick.dummy_hold, "no local SetDummyItemTime(2) hold");
     }
 
     /// `Kill()`'s type-651 arm (`Projectile.cs:72051-72067`): the

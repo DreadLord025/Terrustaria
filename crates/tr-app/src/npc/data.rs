@@ -2420,6 +2420,12 @@ impl NpcKind {
                 // true` rows (`NPC.cs:16263-16264`, g58b) — the ctor's
                 // friendly seed and the save filter admit him.
                 | NpcKind::DD2Bartender
+                // a05-S05-027-2 — the Pirate (229) carries the unconditional
+                // `townNPC = true` row (`NPC.cs:11993-12006`, flag at
+                // `:11995`): the vanilla 2-resident gate (`Main.cs:66869`)
+                // and the SceneMetrics town census count him. The housing /
+                // home filters are separate (`world_sim/npcs.rs:1849`).
+                | NpcKind::Pirate
         )
     }
 
@@ -2491,6 +2497,22 @@ impl NpcKind {
                 | NpcKind::SeekerHead
                 | NpcKind::SeekerBody
                 | NpcKind::SeekerTail
+                // a04-s158-4 — the Blood Eel chain (621-623) and the
+                // Phantasm Dragon chain (454-459) are AI_006 kinds
+                // (`ai_style()` 6). Vanilla builds their links in dedicated
+                // FIXED-budget blocks (`NPC.cs:51884-51907`: 16 links for
+                // 621; `:51798-51835`: 30 for 454) and runs them through
+                // `AI_006_Worms`, including the shared life/alpha blocks
+                // (`:51611-51635` eel, `:51590-51609` dragon).
+                | NpcKind::BloodEelHead
+                | NpcKind::BloodEelBody
+                | NpcKind::BloodEelTail
+                | NpcKind::CultistDragonHead
+                | NpcKind::CultistDragonBody1
+                | NpcKind::CultistDragonBody2
+                | NpcKind::CultistDragonBody3
+                | NpcKind::CultistDragonBody4
+                | NpcKind::CultistDragonTail
         )
     }
 
@@ -2557,6 +2579,19 @@ impl NpcKind {
                 | NpcKind::TombCrawlerHead
                 | NpcKind::TombCrawlerBody
                 | NpcKind::TombCrawlerTail
+                // a04-s158-4 — the Blood Eel chain shares the head's pool
+                // (`NPC.cs:51886-51887`/`:51899-51900`: `ai[3] = whoAmI`,
+                // `realLife = whoAmI` on the head and every link), as does
+                // the Phantasm Dragon chain (`:51800-51801`/`:51827-51828`).
+                | NpcKind::BloodEelHead
+                | NpcKind::BloodEelBody
+                | NpcKind::BloodEelTail
+                | NpcKind::CultistDragonHead
+                | NpcKind::CultistDragonBody1
+                | NpcKind::CultistDragonBody2
+                | NpcKind::CultistDragonBody3
+                | NpcKind::CultistDragonBody4
+                | NpcKind::CultistDragonTail
         )
     }
 
@@ -2593,6 +2628,37 @@ impl NpcKind {
                 // fixed-budget chain (`NPC.cs:51229-51252`), NOT the
                 // shared `:51301` budget list.
                 | NpcKind::TombCrawlerHead
+                // a05-S05-027-3 — the Digger (95) and Seeker (98) heads are
+                // on vanilla's head list (`NPC.cs:51908-51915`; the head arm
+                // `:51910` names both) with their own budget overrides
+                // (`:51938-51945`: `95 -> Next(6, 12)`, `98 -> Next(20, 26)`
+                // AFTER the mandatory `Next(8, 13)`). The init budget match
+                // (`world_sim/npcs.rs::update_worms_ctx`, the `total` match)
+                // carries both override arms.
+                | NpcKind::DiggerHead
+                | NpcKind::SeekerHead
+                // a04-s158-4 — the Blood Eel (621) and Phantasm Dragon (454)
+                // heads. Their spawn blocks are independent FIXED budgets
+                // outside the shared `:51303` list (`NPC.cs:51884-51907` /
+                // `:51798-51835`), so the init arms that must not roll belong
+                // to `world_sim/npcs.rs` (the fixed-budget remainder).
+                | NpcKind::BloodEelHead
+                | NpcKind::CultistDragonHead
+        )
+    }
+
+    /// a04-s158-4 — the Phantasm Dragon chain's kind set (454-459), whose
+    /// per-link alternation is `NPC.cs:51804-51824`'s index pattern (the
+    /// `worm_next` kind map cannot express it).
+    pub fn is_cultist_dragon(self) -> bool {
+        matches!(
+            self,
+            NpcKind::CultistDragonHead
+                | NpcKind::CultistDragonBody1
+                | NpcKind::CultistDragonBody2
+                | NpcKind::CultistDragonBody3
+                | NpcKind::CultistDragonBody4
+                | NpcKind::CultistDragonTail
         )
     }
 
@@ -2617,6 +2683,24 @@ impl NpcKind {
                 // spawns it directly; the followerless-link death gate
                 // (`:51421-51433`) reads it.
                 | NpcKind::TombCrawlerBody
+                // a05-S05-027-3 — the Digger/Seeker mid bodies (`:51350`'s
+                // body list carries 8/11/14/40/96/99/118; the 96/99 arms are
+                // the Digger/Seeker ones, `NPC.cs:51957-51961`) and their
+                // followerless-link death gate (`:52000-52042` lists 96/97/
+                // 99/100).
+                | NpcKind::DiggerBody
+                | NpcKind::SeekerBody
+                // a04-s158-4 — the Blood Eel body (`NPC.cs:51891-51906`:
+                // 15x622 + the 623 tail) and the Phantasm Dragon bodies
+                // (`:51804-51834`: 455/456 alternation before the
+                // 457/458/459 tail). The dedicated 30-link alternation is the
+                // npcs.rs remainder; the alternation itself cannot be a
+                // `worm_next` mapping (see the arm there).
+                | NpcKind::BloodEelBody
+                | NpcKind::CultistDragonBody1
+                | NpcKind::CultistDragonBody2
+                | NpcKind::CultistDragonBody3
+                | NpcKind::CultistDragonBody4
         )
     }
 
@@ -2651,12 +2735,38 @@ impl NpcKind {
             // W4-d41 — the Tomb Crawler chain (`NPC.cs:51238-51242`).
             NpcKind::TombCrawlerHead => NpcKind::TombCrawlerBody,
             NpcKind::TombCrawlerBody | NpcKind::TombCrawlerTail => NpcKind::TombCrawlerTail,
+            // a05-S05-027-3 — the Digger chain: the head spawns 96, the body
+            // self-chains while the budget holds, then 97 (`NPC.cs:51954`'s
+            // `type + 1` for the start/last link, `:51957-51964`'s body
+            // self-chain).
+            NpcKind::DiggerHead => NpcKind::DiggerBody,
+            NpcKind::DiggerBody | NpcKind::DiggerTail => NpcKind::DiggerTail,
+            // a05-S05-027-3 — the Seeker chain: 98 -> 99 -> 100
+            // (`NPC.cs:51954`).
+            NpcKind::SeekerHead => NpcKind::SeekerBody,
+            NpcKind::SeekerBody | NpcKind::SeekerTail => NpcKind::SeekerTail,
+            // a04-s158-4 — the Blood Eel chain (`NPC.cs:51893-51896`: every
+            // child but the last is 622, the last 623).
+            NpcKind::BloodEelHead => NpcKind::BloodEelBody,
+            NpcKind::BloodEelBody | NpcKind::BloodEelTail => NpcKind::BloodEelTail,
+            // a04-s158-4 — the Phantasm Dragon chain (`NPC.cs:51804-51824`):
+            // the first child is 456 (Body2), the middle alternates
+            // 455/456, and the last three links are 457/458/459. A pure kind
+            // map cannot express the alternation, so this pins only the
+            // first link and the terminal tail — the per-index 30-link arm
+            // belongs to `world_sim/npcs.rs` (cross-file remainder).
+            NpcKind::CultistDragonHead => NpcKind::CultistDragonBody2,
+            NpcKind::CultistDragonBody1
+            | NpcKind::CultistDragonBody2
+            | NpcKind::CultistDragonBody3
+            | NpcKind::CultistDragonBody4 => NpcKind::CultistDragonTail,
             _ => NpcKind::EaterOfWorldsTail,
         }
     }
 
-    /// The head's dig tunables — `num45` (the max speed) and `num46` (the
-    /// steering accel) per family (`:51670-51706`).
+    /// The head's dig tunables — `num46` (the max speed) and `num47` (the
+    /// steering accel) per family (`NPC.cs:52281-52350`, the num46/num47
+    /// overrides).
     pub fn worm_tunables(self) -> (f32, f32) {
         match self {
             // The stardust worm head's 9/0.3 (`:51740-51743`) and the
@@ -2682,6 +2792,15 @@ impl NpcKind {
             // W4-d41 — the Tomb Crawler head's 7/0.1
             // (`NPC.cs:51682-51686`).
             NpcKind::TombCrawlerHead => (7.0, 0.1),
+            // a05-S05-027-3 — the Digger head's 5.5/0.045
+            // (`NPC.cs:52283-52287`); the Seeker (98) keeps the default.
+            NpcKind::DiggerHead => (5.5, 0.045),
+            // a04-s158-4 — the Blood Eel head's 15/0.45
+            // (`NPC.cs:52336-52340`).
+            NpcKind::BloodEelHead => (15.0, 0.45),
+            // a04-s158-4 — the Phantasm Dragon head's 20/0.55
+            // (`NPC.cs:52346-52350`).
+            NpcKind::CultistDragonHead => (20.0, 0.55),
             // The wyvern head's 11/0.25 (`:51720-51724`). The kind stays
             // OUT of `is_worm`/`is_worm_head` (the StardustWormHead
             // precedent): the shared pass's budget chain + dig head are
@@ -2782,8 +2901,8 @@ impl NpcKind {
                     // W4-d34: the Old Man carries `townNPC = true`
                     // (`NPC.cs:9199`) — `isLikeATownNPC` (`NPC.cs:6856`).
                     | NpcKind::OldMan
-                    // W4-d37 — the Pirate (229) is a town NPC (`NPC.cs:11955`
-                    // `townNPC = true`) with no ported housing entry yet (the
+                    // W4-d37 — the Pirate (229) is a town NPC (`NPC.cs:11993-12006`
+                    // `townNPC = true`, flag at `:11995`) with no ported housing entry yet (the
                     // TravellingMerchant precedent). `is_friendly` reads this.
                     | NpcKind::Pirate
                     // W4-d40: the Skeleton Merchant's `isLikeATownNPC` row
@@ -4346,6 +4465,10 @@ impl NpcKind {
             NpcKind::GrayGrunt => "NPC_Killed_57",
             NpcKind::MartianEngineer => "NPC_Killed_57",
             NpcKind::GigaZapper => "NPC_Killed_57",
+            // a05-S05-031-1 — the 381/382 pair (`NPC.cs:13896-13905`: the
+            // shared `type >= 381 && type <= 382` block sets
+            // `DeathSound = SoundID.NPCDeath57` at `:13905`).
+            NpcKind::BrainScrambler | NpcKind::RayGunner => "NPC_Killed_57",
             NpcKind::MartianWalker => "NPC_Killed_14",
             NpcKind::MartianProbe => "NPC_Killed_14",
             NpcKind::MartianDrone => "NPC_Killed_44",
@@ -5790,6 +5913,13 @@ impl NpcKind {
                 // ManEater 43, `:9476-9477` Snatcher 56) alongside noGravity.
                 | NpcKind::ManEater
                 | NpcKind::Snatcher
+                // A04/s156-1 - the Sharkron pair: `SetDefaults` case 372/373
+                // writes no flag (`NPC.cs:13774-13801`), but the aiStyle-71 arm
+                // sets `noTileCollide = true;` every tick (`NPC.cs:35321-35323`),
+                // so the effective value is true. Fold it here (the F5
+                // Everscream/Santa-NK1 per-tick precedent above).
+                | NpcKind::Sharkron
+                | NpcKind::Sharkron2
                 // The Vile Spit 112 spitter (`NPC.cs:10337`).
                 | NpcKind::VileSpit
                 // The Cultist Dragon chain writes noTileCollide=true
@@ -5899,6 +6029,24 @@ impl NpcKind {
                 // `noTileCollide` rows (34/175) — kept explicit here.
                 | NpcKind::CursedSkull
                 | NpcKind::AngryTrapper
+                // a05-S05-032-1 — every body/tail segment of a segmented
+                // chain writes `noTileCollide = true` in its OWN row (40 at
+                // `NPC.cs:9295`, 96 at `:10146`, 99 at `:10185`, 511 at
+                // `:14842`, 512 at `:14861`, 514 at `:14787`, 515 at
+                // `:14806`), and so do the two fungi bulbs (259/260 at
+                // `:12375`/`:12391`); only the heads were listed.
+                | NpcKind::BoneSerpentBody
+                | NpcKind::BoneSerpentTail
+                | NpcKind::DiggerBody
+                | NpcKind::DiggerTail
+                | NpcKind::SeekerBody
+                | NpcKind::SeekerTail
+                | NpcKind::DuneSplicerBody
+                | NpcKind::DuneSplicerTail
+                | NpcKind::TombCrawlerBody
+                | NpcKind::TombCrawlerTail
+                | NpcKind::FungiBulb
+                | NpcKind::GiantFungiBulb
         )
     }
 
@@ -5913,11 +6061,11 @@ impl NpcKind {
     /// 661 EmpressButterfly, 662 PirateGhost, 690 StatueMimic. Every ported
     /// kind with a `lavaImmune = true` row is listed below (the I4-3 tail
     /// filled 62/151/156/379/380/438/534/578/620/653/654/655/657/661/662/
-    /// 690). `Collision_LavaCollision`'s strike/buff gate reads it
-    /// (`NPC.cs:93325`). The LIVE writes (the FairyCritter's per-state
-    /// flips `:48091`/`:48114`/`:48155`, Plantera's phase-2 `:60715`)
-    /// are not modelled — the `SetDefaults` row stands (the
-    /// `no_gravity`/`no_tile_collide` granularity precedent).
+    /// 690). `Collision_LavaCollision`'s strike/buff gate reads the LIVE
+    /// per-instance field [`crate::npc::Npc::live_lava_immune`]
+    /// (`NPC.cs:94608`), seeded from this row; the AI-side flips
+    /// (FairyCritter `:48671`/`:48694`/`:48735`, Plantera phase-2
+    /// `:61410`) write that field, so this row is only the spawn value.
     pub fn lava_immune(self) -> bool {
         matches!(
             self,
@@ -7252,8 +7400,8 @@ impl NpcKind {
     /// `NPC.GetNPCInvasionGroup(type)` (`NPC.cs:78297-78360`) > 0: every
     /// invasion NPC the port carries, in the vanilla group table —
     /// goblins (26/27/28/29/111/471/472), snowmen (143-145), pirates
-    /// (212-216/252/491/492/662) and martians (381/382/383/385-391/
-    /// 394/395/520). The kind's vanilla `NPC.type` is `cs_id()`.
+    /// (212-216/252/491/492/662) and martians (381-395/520). The kind's
+    /// vanilla `NPC.type` is `cs_id()`.
     pub fn is_invasion_npc(self) -> bool {
         matches!(
             self.cs_id(),
@@ -7278,6 +7426,9 @@ impl NpcKind {
                 | 381
                 | 382
                 | 383
+                // a05-S05-034-1 — group 4 also carries 384 (ForceBubble),
+                // 392 and 393 (`NPC.cs:79307-79323`).
+                | 384
                 | 385
                 | 386
                 | 387
@@ -7285,6 +7436,8 @@ impl NpcKind {
                 | 389
                 | 390
                 | 391
+                | 392
+                | 393
                 | 394
                 | 395
                 | 520
@@ -9489,6 +9642,13 @@ impl NpcKind {
                 // W4-f42 — the Antlion's `behindTiles = true` row
                 // (`NPC.cs:9678`).
                 | NpcKind::Antlion
+                // a04-s050-2 — the four sand sharks (542-545) all write
+                // `behindTiles = true` (`NPC.cs:15965`/`:15980`/`:15995`/
+                // `:16010`): they swim BEHIND the tiles, not in front.
+                | NpcKind::SandShark
+                | NpcKind::SandsharkCorrupt
+                | NpcKind::SandsharkCrimson
+                | NpcKind::SandsharkHallow
         )
     }
 
@@ -12405,7 +12565,15 @@ pub(crate) fn entry_stats(kind: NpcKind, variant: SlimeVariant) -> EntryStats {
     let mut shell = Npc::new(kind, 0.0, 0.0, 1, 0.0);
     shell.slime = variant;
     EntryStats {
-        hp: kind.max_hp(),
+        // a05-S05-040-1 — `NPCStatsReportInfoElement.cs:48` reads
+        // `instance.lifeMax` off the `SetDefaults(npcNetId)` row, so a slime
+        // entry reports ITS variant's life (Green 14 `NPC.cs:7718`, Pinky
+        // 150 `:7728`), not Blue's 25.
+        hp: if kind == NpcKind::Slime {
+            variant.stats().life
+        } else {
+            kind.max_hp()
+        },
         damage: if kind == NpcKind::Slime {
             variant.stats().damage
         } else {

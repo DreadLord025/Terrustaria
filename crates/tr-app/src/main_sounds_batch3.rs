@@ -1,37 +1,46 @@
 //! W4-g23 — the Main.cs `PlaySound` census, batch 3 of 3 (code-only).
 //!
-//! The lane split is line-order thirds over the **271** `SoundEngine.PlaySound`
+//! The lane split is line-order thirds over the **272** `SoundEngine.PlaySound`
 //! call sites of `decompiled/Terraria/Main.cs` (ascending line order, first
-//! `:3244`, last `:66248`): g21 owns sites 1-90 (`:3244`-`:43936`), g22 owns
-//! sites 91-180 (`:44118`-`:49727`), **g23 owns sites 181-271
-//! (`:49734`-`:66248`)**. All three branch from `a725acb0`. The split is the
+//! `:3456`, last `:68097`): g21 owns sites 1-90 (`:3456`-`:45076`), g22 owns
+//! sites 91-180 (`:45085`-`:51054`), **g23 owns sites 181-272
+//! (`:51067`-`:68097`)**. All three branch from `a725acb0`. The split is the
 //! W4-g21 claim (`7e8a7946`, `docs/ANALYSIS.md`).
 //!
-//! Two populations live in this window:
+//! The cues split by their C# location:
 //!
-//! 1. **The `DrawMenu` inline cues** (`:49734`-`:51052`, 75 sites). Every one
-//!    is a menu-row activation playing legacy id 10 (open), 11 (back/close) or
-//!    12 (tick/toggle). The rows and toggles themselves are ALREADY ported
-//!    (`menu/pages.rs` + `menu/actions.rs`); the per-site cue seam that
-//!    replaces the blanket `Menu_Tick` is **W4-g22's `Menu::pending_cue`**
-//!    (landed `e0f81135`, merged into this branch by the union phase). This
-//!    lane does NOT re-port that seam — it records the 75 sites as a census
-//!    ([`DRAW_MENU_CUE_CENSUS`]) the union replayed against g22's mapping
+//! 1. **The `DrawMenu` `menuMode` branch chain** (`:49734`-`:51052`, the 75
+//!    census sites). `DrawMenu` itself runs `Main.cs:49547`-`:53674`
+//!    (`protected void DrawMenu(GameTime gameTime)` up to `PostDrawMenu`) and
+//!    holds 150 `PlaySound` sites, so this census covers 75 of them, not all
+//!    150. Every census row is a menu-row activation playing legacy id 10
+//!    (open), 11 (back/close) or 12 (tick/toggle). The rows and toggles
+//!    themselves are ALREADY ported (`menu/pages.rs` + `menu/actions.rs`); the
+//!    per-site cue seam that replaces the blanket `Menu_Tick` is **W4-g22's
+//!    `Menu::pending_cue`** (landed `e0f81135`, merged into this branch by the
+//!    union phase). This lane does NOT re-port that seam — it records the 75
+//!    sites as a census ([`DRAW_MENU_CUE_CENSUS`]) the union replayed against
+//!    g22's mapping
 //!    (the W4-g18 `e8`-keeps-the-single-copy precedent): 62 rows covered by
 //!    g22's generic arms, 9 g22-missed rows ported in the union (the Video
 //!    Parallax/Effects 11-quirks, both ResetKeys 11s, the Resolution
 //!    cycle/borderless/Apply cues, the ManageControls/Steam-join 10s), 4
 //!    front-end rows documented (see the union notes in ANALYSIS.md).
 //!
-//! 2. **The tail sites** (`:51276`-`:66248`, 16 sites) outside `DrawMenu`.
-//!    Thunder (`:58761`) is landed (`rain.rs::thunder_step` +
-//!    `ambient_sound::thunder_cue_pick`); the menu-row hover tick (`:51835`)
-//!    is landed (`app/loop.rs`'s `m.hover != before`). The rest are ported
-//!    here as their *pure* cue-decision halves, unwired behind witnesses (the
-//!    `npc_ai_style59` precedent): the colour/volume hover ticks, the
+//! 2. **The rest of `DrawMenu`** — the colour focus/button and volume hover
+//!    ticks (`:51274`/`:51386`/`:51573`), the menu-row hover tick (`:51835`)
+//!    and the password/IP arms (`:51952`/`:52059`) all sit INSIDE
+//!    `:49547`-`:53674`, not outside it. The menu-row hover tick is landed
+//!    (`app/loop.rs`'s `m.hover != before`); the rest are ported here as
+//!    their *pure* cue-decision halves, unwired behind witnesses (the
+//!    `npc_ai_style59` precedent).
+//!
+//! 3. **The tail after `DrawMenu`** (`:53675`+): Thunder (`:58761`) is landed
+//!    (`rain.rs::thunder_step` + `ambient_sound::thunder_cue_pick`); the
 //!    star-game hit pair, the click-pan toggle, the unity-potion map hover,
 //!    the fullscreen-map close, the chat `NewText` tail and the
-//!    `SelectPlayer`/password/IP cue arms.
+//!    `SelectPlayer` cue arms are ported here as their pure cue-decision
+//!    halves.
 //!
 //! RNG: the only gameplay draws in this window are the star-game hit pair
 //! (`:63168` case 38 then `:63169` case 37). Both ride `Main.rand` in the
@@ -55,8 +64,10 @@ pub struct DrawMenuCueSite {
     pub ported: bool,
 }
 
-/// The 75 `DrawMenu` sites of the g23 window, in C# line order
-/// (`Main.cs:49734-51052`). Census only — the rows are landed, the cue seam is
+/// The 75-site `DrawMenu` `menuMode` branch-chain census, in C# line order
+/// (`Main.cs:49734-51052`). `DrawMenu` itself spans `:49547`-`:53674` and holds
+/// 150 `PlaySound` sites, so this census covers 75 of them, not the whole
+/// function. Census only — the rows are landed, the cue seam is
 /// g22's `pending_cue` (the union replay verified every row resolves to the
 /// id recorded here; the 9 rows g22's generic arms missed were ported in the
 /// union phase, the 4 front-end rows documented in ANALYSIS.md).
@@ -156,7 +167,7 @@ pub const DRAW_MENU_CUE_CENSUS: &[DrawMenuCueSite] = &[
 ];
 
 /// Looks up one census site by its C# line. `None` for a line outside the
-/// g23 `DrawMenu` window (the merger uses this to assert coverage).
+/// census's `menuMode` branch chain (the merger uses this to assert coverage).
 pub fn draw_menu_cue(line: u32) -> Option<&'static DrawMenuCueSite> {
     DRAW_MENU_CUE_CENSUS.iter().find(|s| s.line == line)
 }
@@ -309,15 +320,15 @@ pub fn new_text_cue() -> u32 {
     12 // `:64635` / `:64641`
 }
 
-/// `Main.SelectPlayer`'s cue arms (`Main.cs:66208-66251`): with no pending
-/// callback, the multiplayer branch plays id 10 (`:66224`) and the
-/// single-player tail plays id 10 (`:66248`). Both are the constant 10.
+/// `Main.SelectPlayer`'s cue arms (`Main.cs:68049-68100`): with no pending
+/// callback, the multiplayer branch plays id 10 (`:68066`) and the
+/// single-player tail plays id 10 (`:68097`). Both are the constant 10.
 /// **W4-g23: LANDED-BY-EQUIVALENT** — the port plays `Menu_Open` on the
 /// front-screen `CharPlay` click (`app/flow.rs:1269`), the port's
 /// `SelectPlayer` call position; no new wiring needed. Recorded for the
 /// census. `multiplayer` selects the branch (both draw nothing, both 10).
 pub fn select_player_cue(multiplayer: bool) -> u32 {
-    let _ = multiplayer; // both arms play 10 (`:66224` / `:66248`)
+    let _ = multiplayer; // both arms play 10 (`:68066` / `:68097`)
     10
 }
 
@@ -442,7 +453,7 @@ mod tests {
         assert_eq!(draw_menu_cue(50686).unwrap().cue, 10);
         // A line outside the window resolves to None.
         assert!(draw_menu_cue(49727).is_none()); // g22's last site
-        assert!(draw_menu_cue(51276).is_none()); // a tail site, not DrawMenu
+        assert!(draw_menu_cue(51276).is_none()); // inside DrawMenu, but no census row
     }
 
     #[test]
@@ -525,13 +536,13 @@ mod tests {
         assert_eq!(click_pan_toggle(true, false, true, false), None);
     }
 
-    // ---- NewText + SelectPlayer (Main.cs:64635/66224/66248) --------------
+    // ---- NewText + SelectPlayer (Main.cs:64635/68066/68097) --------------
 
     #[test]
     fn g23_the_new_text_tail_ticks_and_select_player_opens() {
         assert_eq!(new_text_cue(), 12); // :64635/:64641
-        assert_eq!(select_player_cue(true), 10); // :66224 multiplayer
-        assert_eq!(select_player_cue(false), 10); // :66248 single-player
+        assert_eq!(select_player_cue(true), 10); // :68066 multiplayer
+        assert_eq!(select_player_cue(false), 10); // :68097 single-player
     }
 
     // ---- star-game hit pair (Main.cs:63168-63169) ------------------------

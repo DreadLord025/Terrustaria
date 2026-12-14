@@ -1,24 +1,29 @@
 //! The aiStyle-83 family — the cultist ritual (`NPC.AI()`'s
-//! `else if (this.aiStyle == 83)` arm, `NPC.cs:36757-36925`). W4-d31
+//! `else if (this.aiStyle == 83)` arm, `NPC.cs:37155-37324`). W4-d31
 //! (research/25 row 83, the 75-83 census band's only MISSING family),
 //! CODE-ONLY MODE (no compiler invoked; the witness tests below are
 //! written, not run).
+//!
+//! Anchors are measured against the local 1.4.6.2 decompile: the arm
+//! spans `NPC.cs:37155-37324`, the 437/438 `SetDefaults` rows
+//! `14216-14251` and `ID/NPCID.cs` `11943/11945`; the intra-arm
+//! `:371xx`/`:372xx`/`:373xx` citations below are all 1.4.6.2 lines.
 //!
 //! ## Census
 //!
 //! `this.aiStyle = 83;` across `NPC.cs` returns exactly TWO hits — the
 //! family is:
-//! * CultistTablet **437** (`ID/NPCID.cs:11549`, `SetDefaults`
-//!   `NPC.cs:14176-14194`: 54×54, lifeMax 400, damage/defense 0, value 0,
+//! * CultistTablet **437** (`ID/NPCID.cs:11943`, `SetDefaults`
+//!   `NPC.cs:14216-14234`: 54×54, lifeMax 400, damage/defense 0, value 0,
 //!   npcSlots 0, kb 0, noGravity + noTileCollide, dontTakeDamage,
 //!   netAlways, chaseable false; HitSound NPCHit4, DeathSound NPCDeath14),
-//! * CultistDevote **438** (`ID/NPCID.cs:11551`, `:14195-14211`: 22×40,
+//! * CultistDevote **438** (`ID/NPCID.cs:11945`, `:14235-14251`: 22×40,
 //!   lifeMax 400, damage/defense 0, value 0, npcSlots 0, kb 0, lavaImmune,
 //!   netAlways, chaseable false; HitSound NPCHit1, DeathSound NPCDeath1).
 //!
 //! No dynamic `aiStyle` reassignment to 83 exists. The spawned 379
-//! (CultistArcherBlue) rides aiStyle 3 (`:13860`) and the 439
-//! (CultistBoss) rides aiStyle 84 (`:14216`, `npc_ai_cultist.rs`'s
+//! (CultistArcherBlue) rides aiStyle 3 (`:13883`) and the 439
+//! (CultistBoss) rides aiStyle 84 (`:14256`, `npc_ai_cultist.rs`'s
 //! census) — both are REQUESTS here, not this arm's kinds.
 //!
 //! ## Wiring (the W4-d31 wiring wave, the d10 activation contract)
@@ -42,85 +47,96 @@
 //!
 //! ## The machine
 //!
-//! **The tablet 437** (`:36759-36888` + the light tail `:36921-36924`):
-//! * the `localAI[3]` first-tick latch (`:36761-36792`):
+//! **The tablet 437** (`:37157-37287` + the light tail `:37320-37323`):
+//! * the `localAI[3]` first-tick latch (`:37159-37191`):
 //!   `CultistRitual.CheckFloor(Center)` finds the four ritual spots
 //!   (the ±10/±6-tile columns, `CultistRitual.cs:102-131`); a failed
 //!   floor kills the tablet (`life = 0` + HitEffect + deactivate,
-//!   `:36768-36771`). The four spawns: spots 0/3 → 379 archers (their
+//!   `:37166-37169`). The four spawns: spots 0/3 → 379 archers (their
 //!   slots ride `ai[0]`/`ai[1]`), spots 1/2 → 438 devotees (their slots
 //!   ride `localAI[1]`/`localAI[2]`); every spawn's `ai[3] =
 //!   -(whoAmI + 1)` (the owner link) + netUpdate. `NewNPC` places by
-//!   `Bottom = (X, Y)` (`NPC.cs:80770`); the spawn Y is
-//!   `spot.Y * 16 - 48` (three tiles up, `:36779`).
-//! * the devotee-release block (`:36793-36804`): a struck devotee sets
-//!   the tablet's `localAI[0] = 1` (`:36911-36914`); the tablet then
+//!   `Bottom = (X, Y)` (`NPC.cs:81749`); the spawn Y is
+//!   `spot.Y * 16 - 48` (three tiles up, `:37178`).
+//! * the devotee-release block (`:37192-37202`): a struck devotee sets
+//!   the tablet's `localAI[0] = 1` (`:37310-37313`); the tablet then
 //!   latches it to 2 and releases BOTH devotees (`ai[1] = 1`, the
 //!   devotee's own despawn counter) and BOTH archers (`ai[3] = 0` — the
 //!   owner link drops — then `TargetClosest()`).
-//! * the boss-summon block (`:36805-36846`): while `ai[0] != -1`, when
+//! * the boss-summon block (`:37204-37244`): while `ai[0] != -1`, when
 //!   all four ritual NPCs are gone (the active+type scan), the tablet
 //!   arms `ai[0] = -1`, rolls ONE `Next(2)` for the ±11-tile side
-//!   (`ToDirectionInt`: 0 → -1, `Utils.cs:2010-2017`), scans the
+//!   (`ToDirectionInt`: 0 → -1, `Utils.cs:2123-2130`), scans the
 //!   -5..11 row window for the first `SolidTile` with a clear 3×3 body
-//!   (the `:36835-36838` last-row fallback), spawns the 439 boss at
+//!   (the `:37234-37237` last-row fallback), spawns the 439 boss at
 //!   `(col * 16 + 10, row * 16 - 2)` facing the tablet
 //!   (`Math.Sign(Center.X - col * 16 - 10)`), stores its slot in
 //!   `ai[2]`, and calls `CultistRitual.TabletDestroyed()` (the 43200
-//!   respawn delay, `CultistRitual.cs:54-57` — the port's
+//!   respawn delay, `CultistRitual.cs:56-59` — the port's
 //!   `world_events::tablet_destroyed`).
-//! * the dissolve (`:36847-36887`): `ai[3]` counts up; at >300 the
-//!   tablet dies (`HitEffect(0, 9999.0)`) and fires the death volley —
-//!   SIX 526 particles on the full random ring (3 draws each: speed
-//!   `NextFloat`, then `RotatedByRandom(TAU)`'s two `NextDouble`s),
-//!   then TWENTY gated rolls (`Next(2) != 0` → 3 more draws + one
-//!   `NextFloat` radius, the -20 Y launch); every 10th tick past 120
-//!   (`ai[3] % 10 == 1`) fires ONE ring particle at the 25-px radius.
-//!   All 526s aim at the boss's centre (`Main.npc[ai[2]].Center` rides
-//!   the trailing `ai0`/`ai1` payload).
-//! * the light tail (`:36921-36924`): the constant
+//! * the dissolve (`:37246-37286`): `ai[3]` counts up; at >300 the
+//!   tablet dies (`HitEffect(0, 9999.0)`, whose 437/9999 gore lane
+//!   burns 12 `NextDouble`s FIRST — see RNG order) and fires the death
+//!   volley — SIX 526 particles on the full random ring (3 draws each:
+//!   speed `NextFloat`, then `RotatedByRandom(TAU)`'s two
+//!   `NextDouble`s), then TWENTY gated rolls (`Next(2) != 0` → 3 more
+//!   draws + one `NextFloat` radius, the -20 Y launch); every 10th tick
+//!   past 120 (`ai[3] % 10 == 1`) fires ONE ring particle at the 25-px
+//!   radius. All 526s aim at the boss's centre
+//!   (`Main.npc[ai[2]].Center` rides the trailing `ai0`/`ai1` payload).
+//! * the light tail (`:37320-37323`): the constant
 //!   `AddLight(Center, 0.8, 0.75, 0.55)` — it runs even on the
 //!   spawn/dissolve ticks (only the failed-floor and devotee-orphan
 //!   paths `return` before it).
 //!
-//! **The devotee 438** (`:36889-36920`): the ×0.93 X decay with the
-//! ±0.1 snap (the double-compare, `:36891-36895`); the owner slot
+//! **The devotee 438** (`:37288-37319`): the ×0.93 X decay with the
+//! ±0.1 snap (the double-compare, `:37290-37294`); the owner slot
 //! `(int)(0 - ai[3] - 1)` — a -1 result (the link was never set) kills
-//! the devotee (`:36897-36903`); the face-the-owner flip
+//! the devotee (`:37296-37302`); the face-the-owner flip
 //! (`Math.Sign(owner.Center.X - Center.X)`, zero keeps the old
-//! direction, `:36904-36910`); a `justHit` while the owner's
+//! direction, `:37303-37309`); a `justHit` while the owner's
 //! `localAI[0] == 0` sets it to 1 (the release request,
-//! `:36911-36914`); the `ai[0]` 300-tick pose cycle (`:36915-36919`).
+//! `:37310-37313`); the `ai[0]` 300-tick pose cycle (`:37314-37318`).
 //!
 //! ## RNG order (by construction)
 //!
 //! Every `Main.rand` draw the arm makes is consumed here, in C# textual
 //! order, on the caller's stream:
-//! 1. the boss-summon side (`:36824`): ONE `Next(2)` — only on the
+//! 1. the boss-summon side (`:37223`): ONE `Next(2)` — only on the
 //!    all-four-gone tick.
-//! 2. the dissolve death volley (`:36857-36876`, the `ai[3] > 300`
-//!    tick): per ring particle `NextFloat()` (speed) THEN
+//! 2. the dissolve death (`:37251-37253`, the `ai[3] > 300` tick):
+//!    `HitEffect(0, 9999.0)`'s 437/9999 lane first draws SIX
+//!    `UnitY.RotatedByRandom(TAU)` gore velocities (`NPC.cs:83715-83718`,
+//!    TWO `NextDouble`s each = 12 draws, `Utils.cs:1777-1780`) — burned
+//!    in place ahead of the volley; then the volley (`:37256-37275`):
+//!    per ring particle `NextFloat()` (speed) THEN
 //!    `RotatedByRandom(6.2831854820251465)`'s TWO `NextDouble()`s
-//!    (`Utils.cs:1697-1700`, left operand first) — 3 draws × 6; then
+//!    (`Utils.cs:1777-1780`, left operand first) — 3 draws × 6; then
 //!    20 × `Next(2)`, each non-zero gate drawing 3 more (speed + the
 //!    rotation pair) + ONE `NextFloat()` (the 45..90 radius,
-//!    `:36873`) — the gate draw is consumed even when it rejects.
-//! 3. the dissolve trickle (`:36879-36886`): the same 3-draw shape,
+//!    `:37272`) — the gate draw is consumed even when it rejects.
+//! 3. the dissolve trickle (`:37278-37285`): the same 3-draw shape,
 //!    ONE particle per `ai[3] % 10 == 1 && ai[3] > 120` tick.
 //!
 //! The 438 devotee block draws NOTHING. `TargetClosest` is the
 //! deterministic Manhattan scan (`npc_target.rs`, S1-D-3p) — no draws.
 //! `NewNPC`/`CheckFloor`/`SolidTile`/`SolidTiles`/`TabletDestroyed`/
 //! `Lighting.AddLight` draw nothing. `HitEffect()`'s dust/gore is the
-//! cosmetic skip (the style73 precedent — the death burst's draws ride
-//! the death pass when it lands, NOT this arm).
+//! cosmetic skip (the style73 precedent): the 437/9999 lane's 12
+//! ARGUMENT draws are burned in `style83_step` at the C# position (item
+//! 2 above) and the six 728-733 gores themselves are not emitted; the
+//! tick-tail death pass' identical lane is gated off by dropping the
+//! counter back to 300 (`death_hit_effect_dispatch` keys its 9999 dmg
+//! off `ai[3] > 300`, `world_sim/npcs.rs:2600`). The 438 orphan's own
+//! `HitEffect()` burst (30 × dust-5 + gores 900/901/901) rides the death
+//! pass unchanged.
 //!
 //! ## Wiring seams (WIRED — the W4-d31 wiring wave, the d10 contract)
 //!
 //! * The pool is slot-aligned (`npcs[me]` is `Main.npc[whoAmI]`, the
 //!   `npc_ai_style37.rs` convention); `ai[0..1]`/`localAI[1..2]` hold
 //!   slot + 1 and `ai[2]` the boss slot + 1 (the port's carrier-link
-//!   convention; the C#'s `ai[2]` holds the RAW slot, `:36842` — the
+//!   convention; the C#'s `ai[2]` holds the RAW slot, `:37241` — the
 //!   sim's `ritual_link_prepass` owns the uid→slot+1 translation).
 //!   `active` ≈ `hp > 0`; a 0 link is an inactive slot (the wiring
 //!   guards below skip it — behaviour-identical to the C#'s
@@ -139,7 +155,12 @@
 //!   row + its projectile arm are the projectile family's obligation
 //!   (`ProjectileID.CultistBossParticle`, `ID/ProjectileID.cs`).
 //! * `HitEffect` + `active = false` ride the `died` flag (the port's
-//!   `hp = 0` death convention); the caller owes the deactivation.
+//!   `hp = 0` death convention); the caller owes the deactivation. The
+//!   tablet's 437/9999 gore-ARGUMENT draws are burned in-step (RNG
+//!   order, see above) and its 728-733 gore sprites are the cosmetic
+//!   skip; the failed-floor tablet burst (no matching lane for 437 at
+//!   `dmg != 9999`) and the devotee-orphan burst (30 × dust-5 +
+//!   900/901/901) still ride the death pass.
 //! * `CultistRitual.TabletDestroyed()` rides
 //!   [`Style83Out::tablet_destroyed`] — the caller runs
 //!   `world_events::tablet_destroyed` (the delay machine is already
@@ -156,10 +177,10 @@ use crate::npc_target::{target_closest, TargetCandidate};
 use tr_core::unified_random::UnifiedRandom;
 use tr_core::World;
 
-/// `NPC.SetDefaults` type 437 (`NPC.cs:14176-14194`), verbatim, with
-/// the head defaults the branch leaves untouched (`:8507`
-/// `dontTakeDamage = false` — overridden true at `:14191`, `:8525`
-/// `alpha = 0`, `:8536` `scale = 1`, `:8553` `canGhostHeal = true`).
+/// `NPC.SetDefaults` type 437 (`NPC.cs:14216-14234`), verbatim, with
+/// the head defaults the branch leaves untouched (`:8547`
+/// `dontTakeDamage = false` — overridden true at `:14231`, `:8565`
+/// `alpha = 0`, `:8576` `scale = 1`, `:8593` `canGhostHeal = true`).
 pub struct CultistTabletDefaults {
     pub width: i32,
     pub height: i32,
@@ -181,7 +202,7 @@ pub struct CultistTabletDefaults {
     pub chaseable: bool,
 }
 
-/// `NPC.cs:14176-14194` — `else if (this.type == 437)`.
+/// `NPC.cs:14216-14234` — `else if (this.type == 437)`.
 pub const CULTIST_TABLET: CultistTabletDefaults = CultistTabletDefaults {
     width: 54,
     height: 54,
@@ -201,7 +222,7 @@ pub const CULTIST_TABLET: CultistTabletDefaults = CultistTabletDefaults {
     chaseable: false,
 };
 
-/// `NPC.SetDefaults` type 438 (`NPC.cs:14195-14211`), verbatim.
+/// `NPC.SetDefaults` type 438 (`NPC.cs:14235-14251`), verbatim.
 pub struct CultistDevoteDefaults {
     pub width: i32,
     pub height: i32,
@@ -221,7 +242,7 @@ pub struct CultistDevoteDefaults {
     pub chaseable: bool,
 }
 
-/// `NPC.cs:14195-14211` — `else if (this.type == 438)`.
+/// `NPC.cs:14235-14251` — `else if (this.type == 438)`.
 pub const CULTIST_DEVOTE: CultistDevoteDefaults = CultistDevoteDefaults {
     width: 22,
     height: 40,
@@ -239,8 +260,8 @@ pub const CULTIST_DEVOTE: CultistDevoteDefaults = CultistDevoteDefaults {
     chaseable: false,
 };
 
-/// One `NPC.NewNPC` request (`:36779` / `:36840`) — the caller
-/// allocates the slot, places by `Bottom = (x, y)` (`NPC.cs:80770`)
+/// One `NPC.NewNPC` request (`:37178` / `:37239`) — the caller
+/// allocates the slot, places by `Bottom = (x, y)` (`NPC.cs:81749`)
 /// and presets the fields.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct RitualSpawn {
@@ -248,11 +269,11 @@ pub struct RitualSpawn {
     pub npc_type: i32,
     pub x: f32,
     pub y: f32,
-    /// `ai[3] = -(whoAmI + 1)` on the four ritual spawns (`:36783`/
-    /// `:36788`); 0 on the boss.
+    /// `ai[3] = -(whoAmI + 1)` on the four ritual spawns (`:37182`/
+    /// `:37187`); 0 on the boss.
     pub ai3: f32,
     /// The boss's `direction = spriteDirection = Math.Sign(...)`
-    /// (`:36841`); `None` on the ritual four.
+    /// (`:37240`); `None` on the ritual four.
     pub facing: Option<i32>,
 }
 
@@ -262,13 +283,13 @@ pub struct RitualSpawn {
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct RitualLinks {
     /// `ai[0] = spawn0 + 1`, `ai[1] = spawn3 + 1` (the two archers —
-    /// spawn indices 0 and 3; `:36787`).
+    /// spawn indices 0 and 3; `:37186`).
     pub archers: [Option<usize>; 2],
     /// `localAI[1] = spawn1 + 1`, `localAI[2] = spawn2 + 1` (the two
-    /// devotees — spawn indices 1 and 2; `:36782`).
+    /// devotees — spawn indices 1 and 2; `:37181`).
     pub devotees: [Option<usize>; 2],
     /// `ai[2] = boss spawn index + 1` (the port's slot+1 link
-    /// convention — the C# writes the RAW slot at `:36842`; the
+    /// convention — the C# writes the RAW slot at `:37241`; the
     /// wiring's uid translation owns the +1, the Moon Lord parts'
     /// carrier convention).
     pub boss: Option<usize>,
@@ -283,20 +304,20 @@ pub struct Style83Out {
     pub links: RitualLinks,
     /// The 526 `CultistBossParticle` requests in C# order; the
     /// boss-centre aim rides `ai0`/`ai1` (the trailing
-    /// `NewProjectile` arguments, `:36863`/`:36874`/`:36885`).
+    /// `NewProjectile` arguments, `:37262`/`:37273`/`:37284`).
     pub shots: Vec<HostileShotAi>,
     /// The release block's archer `TargetClosest()` calls
-    /// (`:36801`) — the pool slots to retarget, in order.
+    /// (`:37200`) — the pool slots to retarget, in order.
     pub retargets: Vec<usize>,
-    /// `life = 0` + `HitEffect` + `active = false` ran (`:36768-36770`
-    /// / `:36852-36854` / `:36899-36901`); the caller owes the
+    /// `life = 0` + `HitEffect` + `active = false` ran (`:37166-37168`
+    /// / `:37251-37253` / `:37298-37300`); the caller owes the
     /// HitEffect/deactivation pair (the style72 pop precedent).
     pub died: bool,
-    /// `CultistRitual.TabletDestroyed()` (`:36844`) — the caller runs
+    /// `CultistRitual.TabletDestroyed()` (`:37243`) — the caller runs
     /// `world_events::tablet_destroyed` (delay = 43200).
     pub tablet_destroyed: bool,
     /// The tablet's constant `AddLight(Center, 0.8, 0.75, 0.55)`
-    /// (`:36923`) — `(cx, cy, [r, g, b])` for the `EntityLights` feed.
+    /// (`:37322`) — `(cx, cy, [r, g, b])` for the `EntityLights` feed.
     /// `None` on the early-return ticks and on the 438.
     pub light: Option<(f32, f32, [f32; 3])>,
 }
@@ -312,7 +333,7 @@ fn sign(v: f32) -> i32 {
     }
 }
 
-/// `Utils.ToDirectionInt` (`Utils.cs:2010-2017`): false → -1, true → 1.
+/// `Utils.ToDirectionInt` (`Utils.cs:2123-2130`): false → -1, true → 1.
 fn to_direction_int(b: bool) -> i32 {
     if b {
         1
@@ -321,13 +342,13 @@ fn to_direction_int(b: bool) -> i32 {
     }
 }
 
-/// `Vector2.ToTileCoordinates` (`Utils.cs:1807-1810`): the `(int)`
+/// `Vector2.ToTileCoordinates` (`Utils.cs:1891-1893`): the `(int)`
 /// truncation THEN the arithmetic `>> 4` (the floor for negatives).
 fn to_tile(v: f32) -> i32 {
     (v as i32) >> 4
 }
 
-/// `WorldGen.SolidTile` (`WorldGen.cs:70111-70132`) — the active +
+/// `WorldGen.SolidTile` (`WorldGen.cs:70872-70893`) — the active +
 /// solid + !solidTop + !halfBrick + slopeless + !actuated test (the
 /// `npc_ai_style52.rs` precedent).
 fn solid_tile(world: &World, x: i32, y: i32) -> bool {
@@ -343,7 +364,7 @@ fn solid_tile(world: &World, x: i32, y: i32) -> bool {
 }
 
 /// `Collision.SolidTiles(startX, endX, startY, endY)`
-/// (`Collision.cs:3455-3488`): out-of-bounds counts as SOLID (the four
+/// (`Collision.cs:3468-3501`): out-of-bounds counts as SOLID (the four
 /// early returns), the per-tile test is
 /// `active && !inActive && tileSolid && !tileSolidTop` (the
 /// `npc_ai_caster.rs` precedent).
@@ -415,7 +436,7 @@ pub fn check_floor(world: &World, center: (f32, f32)) -> Option<[(i32, i32); 4]>
     Some(array)
 }
 
-/// `Utils.RotatedByRandom(maxRadians)` (`Utils.cs:1697-1700`):
+/// `Utils.RotatedByRandom(maxRadians)` (`Utils.cs:1777-1780`):
 /// `RotatedBy(NextDouble() * max - NextDouble() * max)` — TWO draws,
 /// left operand first (the `npc_ai_cultist.rs` precedent).
 fn rotated_by_random(px: f32, py: f32, max_radians: f64, rng: &mut UnifiedRandom) -> (f32, f32) {
@@ -423,7 +444,7 @@ fn rotated_by_random(px: f32, py: f32, max_radians: f64, rng: &mut UnifiedRandom
     rotated_by(px, py, angle, 0.0, 0.0)
 }
 
-/// One 526 ring particle (`:36859-36863` / `:36881-36885`): the speed
+/// One 526 ring particle (`:37258-37262` / `:37280-37284`): the speed
 /// `3 + NextFloat() * 6`, the `UnitY.RotatedByRandom(TAU)` spin (the
 /// float-widened `6.2831854820251465` literal the decompiler shows),
 /// the `radius`-px offset from the centre, the velocity along the
@@ -455,7 +476,7 @@ fn ring_particle(
 /// (`ai[0..1]`/`localAI[1..2]`/`ai[2]`, all slot + 1 — the port's
 /// carrier convention, the C#'s `ai[2]` raw slot translated by the
 /// wiring) index the same slice. `type_of` resolves a pool NPC's
-/// vanilla `NPC.type` (the `:36810`/`:36814` active+type scans read
+/// vanilla `NPC.type` (the `:37209`/`:37213` active+type scans read
 /// `Main.npc[slot].type` — the `npc_ai_style52.rs` seam): the wired
 /// callers pass `kind.cs_id()`, and the 379/438 kinds have landed, so
 /// the summon gate reads the real types (the witnesses pass a stand-in
@@ -476,23 +497,23 @@ pub fn style83_step(
     let (cx, cy) = npcs[me].center();
     if npc_type == 437 {
         // The latch tick's summon-scan fold: the C#'s NewNPC is
-        // synchronous, so the `:36805` scan on the SAME tick reads the
+        // synchronous, so the `:37204` scan on the SAME tick reads the
         // four fresh (living) ritual NPCs and flag94 stays false. The
         // port's links resolve after the tick — the scan is skipped
         // on the spawn tick (behaviour-identical: the ritual four are
         // alive; the style75 carrier-spawn one-tick fold precedent).
         let mut spawned_this_tick = false;
-        // `:36761-36792` — the first-tick latch (netMode != 1 folds true).
+        // `:37159-37191` — the first-tick latch (netMode != 1 folds true).
         if npcs[me].local_ai[3] == 0.0 {
             npcs[me].local_ai[3] = 1.0;
             npcs[me].net_update = true;
             let Some(spots) = check_floor(world, (cx, cy)) else {
-                // `:36768-36771` — the failed floor kills the tablet.
+                // `:37166-37169` — the failed floor kills the tablet.
                 npcs[me].hp = 0;
                 out.died = true;
                 return out;
             };
-            // `:36773-36791` — the four spawns: 0/3 archers, 1/2 devotees.
+            // `:37171-37190` — the four spawns: 0/3 archers, 1/2 devotees.
             spawned_this_tick = true;
             let mut ai_idx = 0usize; // num1166
             let mut local_idx = 1usize; // num1167
@@ -516,11 +537,11 @@ pub fn style83_step(
                 }
             }
         }
-        // `:36793-36804` — the devotee release. WIRING GUARD (the d31
+        // `:37192-37202` — the devotee release. WIRING GUARD (the d31
         // wiring wave): a 0 link is an INACTIVE slot in the port (the
         // vec culls the dead; the uid pre-pass writes 0 for a missing
         // ritual NPC). The C#'s writes to an inactive slot are
-        // unobservable (`SetDefaults` resets on reuse, `NPC.cs:80768`)
+        // unobservable (`SetDefaults` resets on reuse, `NPC.cs:81747`)
         // — skipping them is behaviour-identical; `TargetClosest` on
         // an inactive NPC never runs in the C# either (the slot's
         // `active` gate is the update loop's, the release writes land
@@ -544,7 +565,7 @@ pub fn style83_step(
                     let a = a - 1;
                     if let Some(n) = npcs.get_mut(a) {
                         n.ai[3] = 0.0;
-                        // `:36801` — TargetClosest() (faceTarget default true).
+                        // `:37200` — TargetClosest() (faceTarget default true).
                         target_closest(n, world, players, true, 3, ticker);
                         n.net_update = true;
                         out.retargets.push(a);
@@ -552,7 +573,7 @@ pub fn style83_step(
                 }
             }
         }
-        // `:36805-36846` — the boss summon.
+        // `:37204-37244` — the boss summon.
         if npcs[me].ai[0] != -1.0 && !spawned_this_tick {
             let mut flag94 = true;
             for k in 0..2 {
@@ -562,7 +583,7 @@ pub fn style83_step(
                 let d = npcs[me].local_ai[k + 1] as usize;
                 if d > 0 {
                     let d = d - 1;
-                    // `:36810-36813` — active && type == 438.
+                    // `:37209-37212` — active && type == 438.
                     if let Some(n) = npcs.get(d) {
                         if n.hp > 0 && type_of(n) == 438 {
                             flag94 = false;
@@ -572,7 +593,7 @@ pub fn style83_step(
                 let a = npcs[me].ai[k] as usize;
                 if a > 0 {
                     let a = a - 1;
-                    // `:36814-36817` — active && type == 379.
+                    // `:37213-37216` — active && type == 379.
                     if let Some(n) = npcs.get(a) {
                         if n.hp > 0 && type_of(n) == 379 {
                             flag94 = false;
@@ -584,10 +605,10 @@ pub fn style83_step(
                 npcs[me].ai[0] = -1.0;
                 npcs[me].ai[1] = 0.0;
                 npcs[me].ai[3] = 0.0;
-                // `:36824` — the ONE side roll.
+                // `:37223` — the ONE side roll.
                 let col =
                     cx as i32 / 16 + 11 * to_direction_int(rng.next_max(2) == 0);
-                // `:36825-36839` — the floor scan with the last-row
+                // `:37225-37238` — the floor scan with the last-row
                 // fallback.
                 let mut row = 0;
                 for j in -5..12 {
@@ -602,7 +623,7 @@ pub fn style83_step(
                         row = y;
                     }
                 }
-                // `:36840-36844` — the boss spawn + the facing + the
+                // `:37239-37243` — the boss spawn + the facing + the
                 // ritual-delay reset.
                 let bx = (col * 16 + 10) as f32;
                 let by = (row * 16 - 2) as f32;
@@ -618,7 +639,7 @@ pub fn style83_step(
                 out.tablet_destroyed = true;
             }
         }
-        // `:36847-36887` — the dissolve.
+        // `:37246-37286` — the dissolve.
         if npcs[me].ai[0] == -1.0 {
             npcs[me].ai[3] += 1.0;
             // The boss-centre aim: the C# reads
@@ -637,20 +658,36 @@ pub fn style83_step(
                 npcs.first().map_or((cx, cy), |n| n.center())
             };
             if npcs[me].ai[3] > 300.0 {
-                // `:36852-36854` — the death.
+                // `:37251-37253` — the death.
                 npcs[me].hp = 0;
                 out.died = true;
-                // `:36857-36864` — the six ring particles.
+                // `:37252` — `HitEffect(0, 9999.0)` runs BEFORE the volley.
+                // Its 437/9999 lane (`NPC.cs:83715-83718`) draws SIX
+                // `UnitY.RotatedByRandom(TAU)` gore velocities — TWO
+                // `NextDouble`s each, 12 draws — on this stream. Burn them
+                // here so the volley below starts where the C# stream does
+                // (the port's death pass replays the lane at the tick tail,
+                // long after the volley). The counter then drops to 300 so
+                // that replay's `dmg == 9999.0` gate (`death_hit_effect_dispatch`
+                // keys it off `ai[3] > 300`, `world_sim/npcs.rs:2600`) stays
+                // shut — no second draw pair, no double gores. The six
+                // 728-733 gore SPRITES are the documented cosmetic HitEffect
+                // skip (the style73 precedent).
+                for _ in 0..6 {
+                    let _ = rotated_by_random(0.0, 1.0, 6.2831854820251465, rng);
+                }
+                npcs[me].ai[3] = 300.0;
+                // `:37256-37262` — the six ring particles.
                 for _ in 0..6 {
                     ring_particle(&mut out, (cx, cy), 30.0, boss_center, rng);
                 }
-                // `:36865-36876` — the twenty gated launches.
+                // `:37264-37275` — the twenty gated launches.
                 for _ in 0..20 {
                     if rng.next_max(2) != 0 {
                         let speed = 3.0f32 + rng.next_float() * 6.0f32;
                         let (sx, sy) =
                             rotated_by_random(0.0, 1.0, 6.2831854820251465, rng);
-                        // `:36873` — the radius draw AFTER the spin.
+                        // `:37272` — the radius draw AFTER the spin.
                         let radius = rng.next_float() * 45.0f32 + 45.0f32;
                         let tx = cx + sx * radius;
                         let ty = cy + sy * radius + 20.0;
@@ -668,18 +705,18 @@ pub fn style83_step(
                     }
                 }
             } else if npcs[me].ai[3] % 10.0 == 1.0 && npcs[me].ai[3] > 120.0 {
-                // `:36879-36886` — the trickle.
+                // `:37278-37285` — the trickle.
                 ring_particle(&mut out, (cx, cy), 25.0, boss_center, rng);
             }
         }
     }
     if npc_type == 438 {
-        // `:36891-36895` — the X decay + the double-compare snap.
+        // `:37290-37294` — the X decay + the double-compare snap.
         npcs[me].vx *= 0.93;
         if (npcs[me].vx as f64) > -0.1 && (npcs[me].vx as f64) < 0.1 {
             npcs[me].vx = 0.0;
         }
-        // `:36896-36903` — the owner slot; -1 kills the devotee.
+        // `:37295-37302` — the owner slot; -1 kills the devotee.
         let owner = (0.0 - npcs[me].ai[3] - 1.0) as i32;
         if owner == -1 {
             npcs[me].hp = 0;
@@ -687,7 +724,7 @@ pub fn style83_step(
             return out;
         }
         let owner = owner as usize;
-        // `:36904-36910` — the face-the-owner flip (zero keeps).
+        // `:37303-37309` — the face-the-owner flip (zero keeps).
         let dir = sign(npcs[owner].center().0 - cx);
         if dir != npcs[me].facing {
             npcs[me].vx = 0.0;
@@ -695,11 +732,11 @@ pub fn style83_step(
             npcs[me].sprite_dir = dir;
             npcs[me].net_update = true;
         }
-        // `:36911-36914` — the release request.
+        // `:37310-37313` — the release request.
         if just_hit && npcs[owner].local_ai[0] == 0.0 {
             npcs[owner].local_ai[0] = 1.0;
         }
-        // `:36915-36919` — the 300-tick pose cycle.
+        // `:37314-37318` — the 300-tick pose cycle.
         npcs[me].ai[0] += 1.0;
         if npcs[me].ai[0] >= 300.0 {
             npcs[me].ai[0] = 0.0;
@@ -707,7 +744,7 @@ pub fn style83_step(
         }
     }
     if npc_type == 437 {
-        // `:36921-36924` — the constant light (the early-return paths
+        // `:37320-37323` — the constant light (the early-return paths
         // above skipped it, exactly as the C#'s returns skip the tail).
         out.light = Some((cx, cy, [0.8, 0.75, 0.55]));
     }
@@ -784,7 +821,7 @@ mod tests {
         n.max_hp
     }
 
-    /// `NPC.cs:14176-14194` / `:14195-14211` — the SetDefaults rows.
+    /// `NPC.cs:14216-14234` / `:14235-14251` — the SetDefaults rows.
     #[test]
     fn the_defaults_rows_match_the_csharp() {
         let t = &CULTIST_TABLET;
@@ -792,16 +829,16 @@ mod tests {
         assert_eq!(t.ai_style, 83);
         assert_eq!(t.life_max, 400);
         assert_eq!((t.damage, t.defense), (0, 0));
-        assert_eq!(t.hit_sound, (3, 4), "NPCHit4 :14184");
-        assert_eq!(t.death_sound, (4, 14), "NPCDeath14 :14185");
+        assert_eq!(t.hit_sound, (3, 4), "NPCHit4 :14224");
+        assert_eq!(t.death_sound, (4, 14), "NPCDeath14 :14225");
         assert!(t.no_gravity && t.no_tile_collide && t.dont_take_damage);
         assert!(t.net_always && !t.chaseable);
         let d = &CULTIST_DEVOTE;
         assert_eq!((d.width, d.height), (22, 40));
         assert_eq!(d.ai_style, 83);
         assert_eq!(d.life_max, 400);
-        assert_eq!(d.hit_sound, (3, 1), "NPCHit1 :14203");
-        assert_eq!(d.death_sound, (4, 1), "NPCDeath1 :14204");
+        assert_eq!(d.hit_sound, (3, 1), "NPCHit1 :14243");
+        assert_eq!(d.death_sound, (4, 1), "NPCDeath1 :14244");
         assert!(d.lava_immune && d.net_always && !d.chaseable);
     }
 
@@ -831,7 +868,7 @@ mod tests {
         assert!(check_floor(&w, (100.0 * 16.0 + 8.0, 20.0 * 16.0)).is_none());
     }
 
-    /// `:36761-36792` — the latch spawns 379/438/438/379 in order with
+    /// `:37159-37191` — the latch spawns 379/438/438/379 in order with
     /// the owner links; the failed floor kills the tablet.
     #[test]
     fn the_latch_spawns_the_ritual_four() {
@@ -859,10 +896,10 @@ mod tests {
         let out2 = style83_step(&mut pool2, 0, &w, &[cand(1600.0, 480.0)], 437, &tagged_type, false, 0, &mut rng);
         assert!(out2.died);
         assert_eq!(pool2[0].hp, 0);
-        assert!(out2.light.is_none(), "the early return skips the tail (:36771)");
+        assert!(out2.light.is_none(), "the early return skips the tail (:37169)");
     }
 
-    /// `:36793-36804` + `:36911-36914` — a struck devotee requests the
+    /// `:37192-37202` + `:37310-37313` — a struck devotee requests the
     /// release; the tablet releases both devotees (ai[1] = 1) and both
     /// archers (ai[3] = 0 + TargetClosest).
     #[test]
@@ -883,7 +920,7 @@ mod tests {
         pool[0].local_ai[2] = 5.0; // devotee slot 4 + 1
         pool[1].ai[3] = -1.0;
         pool[2].ai[3] = -1.0;
-        pool[3].ai[3] = -1.0; // owner = tablet slot 0 (:36896)
+        pool[3].ai[3] = -1.0; // owner = tablet slot 0 (:37295)
         pool[4].ai[3] = -1.0;
         // The type tags for the summon gate's active+type scan.
         tag(&mut pool[0], 437);
@@ -894,21 +931,21 @@ mod tests {
         let mut rng = UnifiedRandom::new(83);
         // The devotee's justHit sets the tablet's localAI[0] = 1.
         let out = style83_step(&mut pool, 3, &w, &[cand(1600.0, 480.0)], 438, &tagged_type, true, 0, &mut rng);
-        assert_eq!(pool[0].local_ai[0], 1.0, "the release request (:36913)");
+        assert_eq!(pool[0].local_ai[0], 1.0, "the release request (:37312)");
         assert!(!out.died);
         // The tablet's next tick runs the release.
         let out2 = style83_step(&mut pool, 0, &w, &[cand(1600.0, 480.0)], 437, &tagged_type, false, 0, &mut rng);
-        assert_eq!(pool[0].local_ai[0], 2.0, "the release latch (:36795)");
-        assert_eq!(pool[3].ai[1], 1.0, "devotee 0 released (:36798)");
+        assert_eq!(pool[0].local_ai[0], 2.0, "the release latch (:37194)");
+        assert_eq!(pool[3].ai[1], 1.0, "devotee 0 released (:37197)");
         assert_eq!(pool[4].ai[1], 1.0, "devotee 1 released");
-        assert_eq!(pool[1].ai[3], 0.0, "archer 0 link dropped (:36800)");
+        assert_eq!(pool[1].ai[3], 0.0, "archer 0 link dropped (:37199)");
         assert_eq!(pool[2].ai[3], 0.0, "archer 1 link dropped");
         assert_eq!(out2.retargets, vec![1, 2], "the TargetClosest order");
-        assert!(out2.spawns.is_empty(), "the living ritual blocks the summon (:36810-36817)");
+        assert!(out2.spawns.is_empty(), "the living ritual blocks the summon (:37209-37216)");
         assert_eq!(rng.peek(), UnifiedRandom::new(83).peek(), "the release draws nothing");
     }
 
-    /// `:36805-36846` — all four gone: the ONE Next(2) side roll, the
+    /// `:37204-37244` — all four gone: the ONE Next(2) side roll, the
     /// floor scan, the 439 spawn with the facing, the TabletDestroyed
     /// request. The mirrored stream pins the draw.
     #[test]
@@ -938,9 +975,9 @@ mod tests {
         let mut mirror = UnifiedRandom::new(83);
         let out = style83_step(&mut pool, 0, &w, &[cand(1600.0, 480.0)], 437, &tagged_type, false, 0, &mut rng);
         let side = to_direction_int(mirror.next_max(2) == 0);
-        assert_eq!(rng.peek(), mirror.peek(), "exactly ONE Next(2) (:36824)");
+        assert_eq!(rng.peek(), mirror.peek(), "exactly ONE Next(2) (:37223)");
         assert_eq!(pool[0].ai[0], -1.0);
-        assert_eq!(pool[0].ai[3], 1.0, "the dissolve counter restarts and the SAME tick's :36849 increments it");
+        assert_eq!(pool[0].ai[3], 1.0, "the dissolve counter restarts and the SAME tick's :37248 increments it");
         assert_eq!(out.spawns.len(), 1);
         let boss = &out.spawns[0];
         assert_eq!(boss.npc_type, 439);
@@ -949,10 +986,10 @@ mod tests {
         assert_eq!(boss.y, (40 * 16 - 2) as f32, "the floor row 40");
         assert_eq!(boss.facing, Some(sign(100.0 * 16.0 + 8.0 - (col * 16) as f32 - 10.0)));
         assert_eq!(out.links.boss, Some(0));
-        assert!(out.tablet_destroyed, "CultistRitual.TabletDestroyed (:36844)");
+        assert!(out.tablet_destroyed, "CultistRitual.TabletDestroyed (:37243)");
     }
 
-    /// `:36879-36886` — the trickle: ONE 3-draw particle per
+    /// `:37278-37285` — the trickle: ONE 3-draw particle per
     /// `ai[3] % 10 == 1 && ai[3] > 120` tick, at the 25-px radius.
     #[test]
     fn the_dissolve_trickle_draws_three_per_tenth_tick() {
@@ -989,9 +1026,10 @@ mod tests {
         assert_eq!(rng.peek(), before);
     }
 
-    /// `:36852-36876` — the death volley census: 6 × 3 draws, then
-    /// 20 × (Next(2) + gated 4). The mirrored replay pins the whole
-    /// stream and the shot count.
+    /// `:37251-37275` — the death volley census: 12 HitEffect gore
+    /// draws (`:83715-83718`), then 6 × 3 draws, then 20 × (Next(2) +
+    /// gated 4). The mirrored replay pins the whole stream and the shot
+    /// count.
     #[test]
     fn the_death_volley_replays_the_full_census() {
         let w = arena();
@@ -1005,6 +1043,16 @@ mod tests {
         let out = style83_step(&mut pool, 0, &w, &[cand(1600.0, 480.0)], 437, &tagged_type, false, 0, &mut rng);
         assert!(out.died);
         assert_eq!(pool[0].hp, 0);
+        assert_eq!(
+            pool[0].ai[3], 300.0,
+            "the death pass' 437/9999 gore lane is gated off"
+        );
+        // `:37252` — HitEffect(0, 9999.0)'s SIX gore velocities first:
+        // `UnitY.RotatedByRandom(TAU)` per gore = 2 NextDouble.
+        for _ in 0..6 {
+            let _ = mirror.next_double();
+            let _ = mirror.next_double();
+        }
         // The six ring particles.
         let mut gated = 0;
         for _ in 0..6 {
@@ -1024,14 +1072,14 @@ mod tests {
         }
         assert_eq!(rng.peek(), mirror.peek(), "the death-volley census");
         assert_eq!(out.shots.len(), 6 + gated);
-        // The gated launches ride vy = -20 (:36874).
+        // The gated launches ride vy = -20 (:37273).
         for s in &out.shots[6..] {
             assert_eq!(s.vy, -20.0);
         }
         assert!(out.light.is_some(), "the tail light runs on the death tick");
     }
 
-    /// `:36889-36920` — the devotee: the ×0.93 decay + snap, the
+    /// `:37288-37319` — the devotee: the ×0.93 decay + snap, the
     /// orphan kill, the facing flip, the 300-tick cycle. ZERO draws.
     #[test]
     fn the_devotee_decays_faces_and_cycles() {
@@ -1042,9 +1090,9 @@ mod tests {
         pool[1].facing = -1; // facing away from the owner at 1627
         let mut rng = UnifiedRandom::new(83);
         let out = style83_step(&mut pool, 1, &w, &[cand(1600.0, 480.0)], 438, &tagged_type, false, 0, &mut rng);
-        // The decay ran, then the flip zeroed it (:36907).
+        // The decay ran, then the flip zeroed it (:37306).
         assert_eq!(pool[1].vx, 0.0);
-        assert_eq!(pool[1].facing, 1, "faces the owner (:36904-36908)");
+        assert_eq!(pool[1].facing, 1, "faces the owner (:37303-37307)");
         assert_eq!(pool[1].sprite_dir, 1);
         assert_eq!(pool[1].ai[0], 1.0, "the pose counter");
         assert!(!out.died);
@@ -1052,11 +1100,11 @@ mod tests {
         // The snap: a small velocity zeroes without a flip.
         pool[1].vx = 0.05;
         style83_step(&mut pool, 1, &w, &[cand(1600.0, 480.0)], 438, &tagged_type, false, 0, &mut rng);
-        assert_eq!(pool[1].vx, 0.0, "the ±0.1 snap (:36892-36895)");
+        assert_eq!(pool[1].vx, 0.0, "the ±0.1 snap (:37291-37294)");
         // The 300-wrap.
         pool[1].ai[0] = 299.0;
         style83_step(&mut pool, 1, &w, &[cand(1600.0, 480.0)], 438, &tagged_type, false, 0, &mut rng);
-        assert_eq!(pool[1].ai[0], 0.0, "the 300-tick wrap (:36915-36918)");
+        assert_eq!(pool[1].ai[0], 0.0, "the 300-tick wrap (:37314-37317)");
         // The orphan: ai[3] = 0 → owner -1 → death + early return.
         pool[1].ai[3] = 0.0;
         let out2 = style83_step(&mut pool, 1, &w, &[cand(1600.0, 480.0)], 438, &tagged_type, false, 0, &mut rng);
@@ -1083,7 +1131,7 @@ mod tests {
         let mut rng = UnifiedRandom::new(83);
         let out = style83_step(&mut pool, 0, &w, &[cand(1600.0, 480.0)], 437, &tagged_type, false, 0, &mut rng);
         // The release latch advanced but NO retarget ran (all links 0).
-        assert_eq!(pool[0].local_ai[0], 2.0, "the release latch (:36795)");
+        assert_eq!(pool[0].local_ai[0], 2.0, "the release latch (:37194)");
         assert!(out.retargets.is_empty(), "the 0 links skip TargetClosest");
         // The summon scan reads all-gone (every link inactive) → the boss
         // summon arms (ONE Next(2) side roll). The 0-link guard must not

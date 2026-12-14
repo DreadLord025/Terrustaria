@@ -73,17 +73,18 @@
 //!   both inner tests (`:25746`/`:25801`); the live scans have neither
 //!   it nor the defensive `catch` (`:25751-25754`, effectively
 //!   unreachable once InWorld passes — documented, not emulated).
-//! * **Missing TargetClosest + dead-player nearest-active pick** — the
-//!   C# calls `TargetClosest()` and, when the target is dead, scans the
-//!   active players by Euclidean `Distance` for the direction sign
-//!   (`:25899-25921`); the live arm faces by the session player's x.
+//! * **Missing TargetClosest + dead-player direction pick** — the C# calls
+//!   `TargetClosest()` and, when the target is dead, reads the sign toward
+//!   that SAME `Main.player[target]` slot (`:26076-26091`; the loop
+//!   re-reads one slot, it is not a nearest-active scan); the live arm
+//!   faces by the session player's x.
 //! * **Missing TargetClosest_WOF** — `dead || !gross` re-picks among
 //!   living horrified players (`:25933-25936`, `NPC.cs:77668-77682`);
 //!   the live arm never re-targets (single-player port: the abandon
 //!   outcome matches, but the pick's facing/rect writes are missing).
 //! * **INT-division quirk** — `num355 = (Bottom + Top) / 2 - height / 2`
 //!   (`:25843`) divides two INTs (the statics are `int`,
-//!   `Main.cs:757`/`:759`); the live arm uses f32 halves
+//!   `Main.cs:840`/`:842`); the live arm uses f32 halves
 //!   (`npc.rs:7386`) — odd sums pin 0.5 px off.
 //! * **Rotation drops the num363 scale** — the C# multiplies BOTH aim
 //!   deltas by the distance `num363` BEFORE the Atan2 (`:25960-25963`);
@@ -98,9 +99,14 @@
 //!   (`:25716-25721`) are skipped as "cosmetic" — but they DRAW from
 //!   `Main.rand` every tick, so skipping them desynchronises every
 //!   later draw in the shared stream.
-//! * **Missing localAI[0] == 0 band reset** — the first tick sets
-//!   `wofDrawAreaBottom/Top = -1` (`:25642-25647`); the live arm relies
-//!   on the World's initial −1 and never re-arms it for a second wall.
+//! * **Missing localAI[0] == 0 band reset** — the arm's first tick writes
+//!   `wofDrawAreaBottom/Top = -1` (`:25811-25816`); the -1 is NOT a C#
+//!   static initializer (`wofDrawAreaTop/Bottom` are plain `int` = 0,
+//!   `Main.cs:840`/`:842`) — it comes from `NPC.OnSpawn`'s type-113 branch
+//!   (`:8440-8447`) and this reset. The port seeds
+//!   `World.wof_draw_top/bottom = -1` at construction (`world.rs:1418-1419`)
+//!   and re-arms them in the same reset; the OnSpawn branch itself is not
+//!   ported.
 //! * **Missing expert arms** — the five expert speed bonuses + the
 //!   `*1.35f + 0.35f` scale (`:25871-25894`) and the respawn roll
 //!   (`:25983-26039`) are absent (documented as out, but the arm claims
@@ -122,23 +128,31 @@
 //!
 //! Faithfulness notes (documented deviations, same conventions as the
 //! sibling style-28/29 rounds):
-//! * `this.active = false` (`:25639`) → the port's deactivation request
+//! * `this.active = false` (`:25809`) → the port's deactivation request
 //!   `despawn_timer = 0` (the `despawn_expired` cull): the wall leaves the
 //!   roster with `life` intact, so no death/loot. The edge kill does NOT
 //!   return in the C# — the corpse keeps running the tick; kept. The
-//!   abandonment kill (`:25944`, `life = 0`) stays the port's hp-0 death.
+//!   abandonment kill (`:26115-26116`, `life = 0; active = false`) is the
+//!   SAME deactivation — `NPC.checkDead` bails on `!active`, so the
+//!   abandoned wall drops nothing and fires no death events (no Hardmode,
+//!   no progression, no loot).
 //! * `NetUpdateLowPriority` (`:25641`) sets
 //!   `netUpdatePendingFullSpamCooldown` — the port's `net_update` flag
 //!   stands in here; the real cooldown lives on `NpcNetState`
 //!   (`net_npc_sync.rs`) and is not reachable from the sim `Npc`.
-//! * `SoundEngine.PlaySound(4, ...)` (`:25720`/`:25942`) — the roar /
+//! * `SoundEngine.PlaySound(4, ...)` (`:25890`/`:26114`) — the roar /
 //!   death cues queue on `wants_sound` (S1-D-3 W-1d, the S1-E-21g
 //!   drain): the int killed overload style 10, one case-4 pitch draw
-//!   at the slot's own turn on the `UpdateNPCs` stream. The RNG draws
-//!   around them were always kept.
+//!   (`LegacySoundPlayer.cs:692-693`) at the slot's own turn on the
+//!   `UpdateNPCs` stream. KNOWN DEVIATION: the draw is deferred to the
+//!   per-NPC tail drain (`audio.rs::npc_death_play`, AFTER the AI body),
+//!   so it lands after the expert cadence draw (`:26172`) instead of at
+//!   the call site (`:25890` < `:26172`); the stream is otherwise
+//!   unchanged. BLOCKED-CROSSFILE: the in-arm pre-draw needs a pitch
+//!   field on `NpcSoundRequest` (`npc.rs`) and an `Audio` seam.
 //! * `Main.wofNPCIndex = whoAmI` (`:25724`) → `ctx.wof_npc_index` is an
 //!   out-field the caller writes back to the World presence seam.
-//! * The band statics are INTs in the C# (`Main.cs:757`/`:759`); the
+//! * The band statics are INTs in the C# (`Main.cs:840`/`:842`); the
 //!   context carries them as `i32` and the caller owns the write-back
 //!   (S1-D-3 W-1 converted `World.wof_draw_top/bottom` f32 → i32; the
 //!   sim copies the arm's staged values right after the wall's update).
@@ -148,16 +162,19 @@
 //!   the exact `Bottom` payload + `Start`/`ai0` arguments; the
 //!   `CountNPCS` gates (`:25710` < 10 leeches, `:25648` < 4 demons,
 //!   `:26005`/`:26012` < 10 Hungries) ride the caller's live counts.
-//! * `getGoodWorld` demon spawn (`:25648-25679`) is ported verbatim
-//!   behind `ctx.get_good_world` incl. the 1000-attempt column walk;
-//!   the wiring passes false (single-difficulty classic port).
+//! * `getGoodWorld` FireImp spawn (`:25648-25679`) is ported verbatim
+//!   behind `ctx.get_good_world` incl. the 1000-attempt column walk; the
+//!   wiring derives the flag from the `FOR_THE_WORTHY` seed
+//!   (`npc.rs::ai_027_wof_family`) and feeds a live `CountNPCS(24)`
+//!   (a04-s085-4), and the drain resolves the type-24 request to
+//!   `NpcKind::FireImp`.
 //! * `Player.gross` (Horrified) has no `TargetCandidate` field yet —
 //!   `ctx.player_gross` is the parallel per-slot slice the wiring fills
 //!   from `Player.gross` (`player.rs:1270`, S1-E-7c).
 //! * The arm does NOT integrate `position += velocity` — the wall is
 //!   `noTileCollide` (`:10354`), `UpdateNPC` owns the step (the live
 //!   arm integrates inline; the wiring moves it out).
-#![allow(dead_code)] // WIRED (S1-D-3 W-1); the expert/getGood arms stay parked behind the classic flags
+#![allow(dead_code)] // WIRED (S1-D-3 W-1); the expert/getGood arms ride the live world flags (npc_expert_mode / FOR_THE_WORTHY)
 
 use crate::npc::Npc;
 use crate::npc_target::{target_closest, TargetCandidate};
@@ -187,9 +204,9 @@ pub struct Style27Spawn {
 /// caller. The band fields are IN-OUT: the arm eases/clamps them in
 /// place exactly like the C# mutates `Main.wofDrawAreaTop/Bottom`.
 pub struct Style27Context<'a> {
-    /// `Main.wofDrawAreaTop` (`Main.cs:757`) — INT, in-out.
+    /// `Main.wofDrawAreaTop` (`Main.cs:840`) - INT, in-out.
     pub wof_draw_top: &'a mut i32,
-    /// `Main.wofDrawAreaBottom` (`Main.cs:759`) — INT, in-out.
+    /// `Main.wofDrawAreaBottom` (`Main.cs:842`) - INT, in-out.
     pub wof_draw_bottom: &'a mut i32,
     /// `Main.wofNPCIndex` out-write (`:25724`) — the caller stores the
     /// wall's slot here (the port's presence seam).
@@ -324,10 +341,13 @@ pub fn style27_step(npc: &mut Npc, world: &World, ctx: &mut Style27Context) {
     npc.local_ai[3] += 1.0;
     if npc.local_ai[3] >= (600 + ctx.rng.next_max(1000)) as f32 {
         npc.local_ai[3] = -ctx.rng.next_max(200) as f32;
-        // `:25720` — SoundEngine.PlaySound(4, (int)position.X,
+        // `:25890` — SoundEngine.PlaySound(4, (int)position.X,
         // (int)position.Y, 10): the int killed overload, style 10. The
         // cue queues on `wants_sound` and drains at the slot's own turn
-        // on the UpdateNPCs stream (the case-4 pitch draw, S1-E-21g).
+        // on the UpdateNPCs stream — AFTER the AI body, so the case-4
+        // pitch draw (`LegacySoundPlayer.cs:692-693`) is deferred past
+        // the expert cadence draw (`:26172`); a known deviation (see the
+        // header), the arm itself does not draw it here.
         npc.wants_sound.push(crate::npc::NpcSoundRequest {
             cue: crate::npc::NpcSoundCue::NpcDeath(10),
             x: npc.x,
@@ -453,32 +473,24 @@ pub fn style27_step(npc: &mut Npc, world: &World, ctx: &mut Style27Context) {
     if ctx.get_good_world {
         num356 = num356 * 1.1 + 0.2;
     }
-    // `:25899-25922` — the direction pick: TargetClosest, then the
-    // dead-target nearest-ACTIVE-player Euclidean scan for the sign.
+    // `:26071-26094` — the direction pick: TargetClosest, then, when the
+    // target is dead, the sign toward THAT slot. The C# loop `:26078`
+    // iterates 255 times but re-reads `Main.player[this.target]` every
+    // iteration (`:26080`), so the metric is the single target slot's
+    // distance and the sign is `Center.X < player.Center.X` (`:26087`);
+    // if that slot is inactive `num384` stays 0 (`:26076`).
     if npc.vx == 0.0 {
         target_closest(npc, world, ctx.players, true, 27, ctx.ticker);
         let tp_dead = target_player(ctx.players, npc.target)
             .map(|p| p.dead)
             .unwrap_or(false);
         if tp_dead {
-            let mut num357 = f32::INFINITY;
             let mut num358 = 0;
-            let (cx, cy) = npc.center();
-            // `:25906-25918` — the C# loops 255 slots but re-reads
-            // `Main.player[this.target]` each iteration (a decompiler
-            // artifact of the inlined scan); the effective behaviour
-            // is the nearest active player by `Distance` (Euclidean,
-            // `Entity.Distance` → `Vector2.Distance`). The port scans
-            // the slice in slot order with the same strict `>` pick.
-            for p in ctx.players.iter() {
+            if let Some(p) = target_player(ctx.players, npc.target) {
                 if p.active {
+                    let (cx, _cy) = npc.center();
                     let pcx = p.x + p.width as f32 / 2.0;
-                    let pcy = p.y + p.height as f32 / 2.0;
-                    let num360 = ((pcx - cx) * (pcx - cx) + (pcy - cy) * (pcy - cy)).sqrt();
-                    if num357 > num360 {
-                        num357 = num360;
-                        num358 = if cx < pcx { 1 } else { -1 };
-                    }
+                    num358 = if cx < pcx { 1 } else { -1 };
                 }
             }
             npc.facing = num358;
@@ -510,9 +522,9 @@ pub fn style27_step(npc: &mut Npc, world: &World, ctx: &mut Style27Context) {
     if tp_dead {
         npc.local_ai[1] += 1.0 / 180.0;
         if npc.local_ai[1] >= 1.0 {
-            // `:25942` — SoundEngine.PlaySound(4, (int)position.X,
+            // `:26114` — SoundEngine.PlaySound(4, (int)position.X,
             // (int)position.Y, 10): the abandonment death cry, queued
-            // BEFORE the life=0 kill (the C#'s order). The corpse's
+            // BEFORE the deactivation (the C#'s order). The corpse's
             // `wants_sound` still drains at the slot's tail — the sim's
             // drain loop runs for every slot, dead included.
             npc.wants_sound.push(crate::npc::NpcSoundRequest {
@@ -520,7 +532,16 @@ pub fn style27_step(npc: &mut Npc, world: &World, ctx: &mut Style27Context) {
                 x: npc.x,
                 y: npc.y,
             });
-            npc.hp = 0; // `life = 0; active = false`
+            // `:26115-26116` — `life = 0; active = false;`. `checkDead`
+            // bails on its first line for an inactive NPC (`!active ||
+            // life > 0`), so the abandoned wall drops NOTHING and fires no
+            // death events. The port models `active = false` as the
+            // `despawn_timer = 0` cull (same as the edge kill at `:25809`);
+            // the C#'s `life = 0` is the port's `hp = 0`, and the cull
+            // (world_sim/npcs.rs:11519) runs BEFORE the death retain
+            // (`:11938`), so the zeroed wall is removed without loot.
+            npc.hp = 0;
+            npc.encourage_despawn(0);
             return;
         }
     } else {
@@ -697,13 +718,15 @@ fn target_player<'a>(players: &'a [TargetCandidate], target: i32) -> Option<&'a 
     players.get(target_slot(target))
 }
 
-/// `WorldGen.SolidTile(int i, int j, bool noDoors = false)` (`WorldGen.cs:70111`):
+/// `WorldGen.SolidTile(int i, int j, bool noDoors = false)` (`WorldGen.cs:70872`):
 /// active + solid-set, excluding solid-tops (platforms), half-bricks,
 /// slopes and actuated tiles. `noDoors` is false at both walk call sites.
-/// A missing tile reads `false` (the C# `null`/`catch` effective result).
+/// A missing tile reads `true` (the C# `if (Main.tile[i, j] == null)
+/// return true;` head, `WorldGen.cs:70876-70879`; only the exception
+/// path returns false, `:70889-70892`).
 fn solid_tile(world: &World, x: i32, y: i32) -> bool {
     let Some(t) = world.tile(x, y) else {
-        return false;
+        return true;
     };
     t.active()
         && tr_core::tiledata::TILE_SOLID.has(t.kind)
@@ -832,12 +855,26 @@ mod tests {
         assert_eq!(h.spawns.len(), 13);
         assert_eq!(h.spawns[0].npc_type, 114);
         assert_eq!(h.spawns[0].ai0, 1.0);
+        // `:26217`/`:26219`/`:26221` — the top eye halves against the TOP
+        // band, the bottom eye and all 11 Hungries against the BOTTOM band,
+        // each `(int)`-truncated and placed through `NewNPC`'s Bottom.
+        let center_y = n.y + 60.0;
+        assert_eq!(h.spawns[0].x, 1000);
+        assert_eq!(h.spawns[0].y, ((center_y + h.top as f32) / 2.0) as i32);
         assert_eq!(h.spawns[1].npc_type, 114);
         assert_eq!(h.spawns[1].ai0, -1.0);
+        assert_eq!(h.spawns[1].x, 1000);
+        assert_eq!(h.spawns[1].y, ((center_y + h.bottom as f32) / 2.0) as i32);
         for i in 0..11 {
             assert_eq!(h.spawns[2 + i].npc_type, 115);
             assert_eq!(h.spawns[2 + i].ai0, i as f32 * 0.1 - 0.05);
             assert_eq!(h.spawns[2 + i].start, 7);
+            assert_eq!(h.spawns[2 + i].x, 1000);
+            assert_eq!(
+                h.spawns[2 + i].y,
+                ((center_y + h.bottom as f32) / 2.0) as i32,
+                "the Hungries ride the BOTTOM band row"
+            );
         }
         h.spawns.clear();
         h.step(&mut n, &w, &players);
@@ -866,9 +903,12 @@ mod tests {
         assert_eq!(h.index, 7);
     }
 
-    /// The band clamps (`:25833-25842`): both statics stay inside
-    /// [num346*16, num347*16] and the band is at least 160 px — two
-    /// close statics get pushed apart by the `:25835-25838` arm.
+    /// The band clamps (`:26003-26012`): the 160-px rule pushes two close
+    /// statics apart. NOTE — the rule runs AFTER the clamp and is NOT
+    /// re-clamped, so the pair is only inside [num346*16, num347*16]
+    /// when the rule does not fire (this fixture pushes `top` to 4312,
+    /// still in range); see `the_160px_rule_runs_after_the_clamp` for the
+    /// out-of-range case.
     #[test]
     fn the_band_clamps_hold_the_160px_minimum() {
         let w = underworld();
@@ -881,7 +921,35 @@ mod tests {
         h.step(&mut n, &w, &players);
         assert!(h.top >= 3360 && h.top <= 4480);
         assert!(h.bottom >= 3360 && h.bottom <= 4480);
-        assert!(h.bottom - h.top >= 160);
+        assert_eq!(h.bottom - h.top, 160, "the rule closes the band to 160");
+    }
+
+    /// The clamp-then-rule order (`:26003-26012`): the 160-px rule is NOT
+    /// followed by a re-clamp, so `top` ends 80 px BELOW the clamp floor
+    /// (3280 < 3360). A rule-then-clamp order (or a re-clamp) would leave
+    /// `top` at 3360.
+    #[test]
+    fn the_160px_rule_runs_after_the_clamp() {
+        let mut w = underworld();
+        // Solid rows 210-211 (the clamp floor = num346*16 = 3360) across
+        // the wall's 9 columns: the bottom walk stops at 211 → (211+4)*16
+        // = 3440; the top walk breaks at num346 → (210-4)*16 = 3296.
+        for x in 0..200 {
+            for y in [210, 211] {
+                if let Some(t) = w.tile_mut(x, y) {
+                    t.flags |= FLAG_ACTIVE;
+                    t.kind = 1; // stone — TILE_SOLID
+                }
+            }
+        }
+        // num350 = (3172 + 60)/16 = 202 → the bottom walk starts testing
+        // at row 210 (the first row >= num346).
+        let mut n = wall(1000.0, 202.0 * 16.0 - 60.0);
+        let players = [cand(1200.0, 202.0 * 16.0)];
+        let mut h = Harness::new(1); // localAI[0] = 0: the reset snaps -1 to target
+        h.step(&mut n, &w, &players);
+        assert_eq!(h.bottom, 3440);
+        assert_eq!(h.top, 3280, "the 160-px rule pushes top below the clamp floor");
     }
 
     /// The Y pin uses INT halves (`:25843`): an odd band sum truncates
@@ -907,17 +975,22 @@ mod tests {
         assert_eq!(n.vy, 0.0);
     }
 
-    /// The speed ladder (`:25854-25870`): the classic rows sum
+    /// The speed ladder (`:26024-26040`): the classic rows sum
     /// 1.5/1.75/2.15/2.65/3.25 at the 75/50/25/10% thresholds, f64
-    /// compares against the raw ints.
+    /// compares against the raw ints. 0.75/0.5/0.25 are exactly
+    /// representable, so the exact boundaries 6000/4000/2000 pin the
+    /// STRICT `<` (an inclusive `<=` would fire one bonus early).
     #[test]
     fn the_classic_speed_ladder_matches_the_thresholds() {
         let w = underworld();
         let players = [cand(1200.0, 220.0 * 16.0)];
         for (hp, want) in [
             (8000, 1.5f32),
+            (6000, 1.5), // 8000*0.75 boundary: strict < → no bonus
             (5999, 1.75),
+            (4000, 1.75), // 8000*0.5 boundary
             (3999, 2.15),
+            (2000, 2.15), // 8000*0.25 boundary
             (1999, 2.65),
             (799, 3.25),
         ] {
@@ -1085,7 +1158,11 @@ mod tests {
         n.vx = 1.0;
         let mut h = Harness::new(1);
         h.step(&mut n, &w, &players);
-        assert_eq!(n.hp, 0);
+        assert_eq!(n.despawn_timer, 0, "`active = false` → the despawn cull");
+        assert_eq!(
+            n.hp, 0,
+            "`life = 0` (`:26115`); the timer-0 cull beats the death retain"
+        );
         // Recovery: two living ticks off 1.0 → 1 − 2/30.
         let live = [cand(1200.0, 220.0 * 16.0)];
         let mut n2 = wall(1000.0, 220.0 * 16.0);
@@ -1097,6 +1174,43 @@ mod tests {
         h2.step(&mut n2, &w, &live);
         assert!((n2.local_ai[1] - (1.0 - 2.0 / 30.0)).abs() < 1e-6);
         assert!(n2.hp > 0);
+    }
+
+    /// The dead-target facing pick (`:26076-26091`): the C# loop re-reads
+    /// the SAME `Main.player[target]` slot 255 times, so the direction is
+    /// the sign toward that slot — not the nearest active player — and an
+    /// inactive target slot leaves `direction = 0` (`:26076`).
+    #[test]
+    fn the_dead_target_facing_uses_the_target_slot_only() {
+        let w = underworld();
+        // Slot 0 is the target (far LEFT); slot 1 is a NEARER dead player
+        // on the right. The decompile faces slot 0; the old nearest-active
+        // scan would have faced slot 1.
+        let mut far_left = cand(400.0, 220.0 * 16.0);
+        far_left.dead = true;
+        let mut near_right = cand(1100.0, 220.0 * 16.0);
+        near_right.dead = true;
+        let players = [far_left, near_right];
+        let mut n = wall(1000.0, 220.0 * 16.0);
+        n.local_ai[0] = 2.0;
+        let mut h = Harness::new(1);
+        h.step(&mut n, &w, &players);
+        assert_eq!(n.target, 0, "no living player: target stays slot 0");
+        assert_eq!(n.facing, -1, "the target slot is to the left");
+        assert!(n.vx < 0.0, "the speed lock keeps the -1 side");
+        // An INACTIVE target slot leaves direction 0 → the speed lock
+        // re-faces +1 (the C# `velocity.X == 0` else arm).
+        let mut off = cand(400.0, 220.0 * 16.0);
+        off.dead = true;
+        off.active = false;
+        let off_players = [off];
+        let mut n2 = wall(1000.0, 220.0 * 16.0);
+        n2.local_ai[0] = 2.0;
+        let mut h2 = Harness::new(1);
+        h2.step(&mut n2, &w, &off_players);
+        assert_eq!(n2.target, 0);
+        assert_eq!(n2.facing, 1, "inactive target: direction 0 → faces +1");
+        assert!((n2.vx - 1.5).abs() < 1e-5);
     }
 
     /// The rotation (`:25956-25982`): the scaled-delta Atan2 + the
@@ -1172,6 +1286,12 @@ mod tests {
             assert_eq!(h.spawns.len(), 1);
             assert_eq!(h.spawns[0].npc_type, 115);
             assert_eq!(h.spawns[0].ai0, pick as f32 * 0.1 - 0.05);
+            // `:26209` — `NewNPC(..., (int)position.X, (int)num381, 115,
+            // whoAmI, ...)`: the respawn Y is the pinned num381 and the
+            // Start argument is the wall's own slot.
+            assert_eq!(h.spawns[0].x, 1000);
+            assert_eq!(h.spawns[0].y, (h.bottom + h.top) / 2 - 60, "the num381 pin");
+            assert_eq!(h.spawns[0].start, 7, "Start = whoAmI");
         } else {
             assert!(h.spawns.is_empty());
         }
@@ -1217,8 +1337,10 @@ mod tests {
     }
 
     /// Stream-clone witness (WRITTEN NOT RUN in code-only mode): two
-    /// identical inputs + cloned streams produce identical NPC state,
-    /// identical band statics and identical spawn lists over 300 ticks.
+    /// identical inputs + cloned streams produce identical NPC state
+    /// (including every write the arm makes: facing, sprite_dir, hp, vy,
+    /// net_update, despawn_timer and the sound queue), identical band
+    /// statics, an identical NON-EMPTY spawn list and the same stream.
     #[test]
     fn the_arm_is_deterministic_under_a_cloned_stream() {
         let w = underworld();
@@ -1242,13 +1364,34 @@ mod tests {
         assert_eq!(a.ai, b.ai);
         assert_eq!(a.local_ai, b.local_ai);
         assert_eq!(a.rotation, b.rotation);
+        assert_eq!(a.facing, b.facing);
+        assert_eq!(a.sprite_dir, b.sprite_dir);
+        assert_eq!(a.hp, b.hp);
+        assert_eq!(a.vy, b.vy);
+        assert_eq!(a.net_update, b.net_update);
+        assert_eq!(a.despawn_timer, b.despawn_timer);
+        assert_eq!(a.wants_sound.len(), b.wants_sound.len());
+        for (ra, rb) in a.wants_sound.iter().zip(b.wants_sound.iter()) {
+            assert!(matches!(
+                (ra.cue, rb.cue),
+                (
+                    crate::npc::NpcSoundCue::NpcDeath(x),
+                    crate::npc::NpcSoundCue::NpcDeath(y)
+                ) if x == y
+            ));
+            assert_eq!(ra.x, rb.x);
+            assert_eq!(ra.y, rb.y);
+        }
         assert_eq!(ha.top, hb.top);
         assert_eq!(ha.bottom, hb.bottom);
+        // The init MUST fire: a stub arm or one whose spawn writes were
+        // dropped would otherwise pass every equality above.
+        assert!(!ha.spawns.is_empty(), "the init emitted requests on tick 1");
         assert_eq!(ha.spawns, hb.spawns);
         assert_eq!(ha.rng, hb.rng);
     }
 
-    /// S1-D-3 W-1d — the roar cue (`:25720`): when the cadence fires,
+    /// S1-D-3 W-1d — the roar cue (`:25890`): when the cadence fires,
     /// the arm queues `PlaySound(4, (int)position.X, (int)position.Y,
     /// 10)` on `wants_sound` — the int killed overload, style 10. The
     /// two cadence draws still ride the stream in the cited order.
@@ -1262,15 +1405,15 @@ mod tests {
         n.vx = 1.0;
         let mut h = Harness::new(1);
         let before = h.rng.clone();
-        // `:25720` reads the PRE-pin position: the arm re-pins
-        // `position.Y = num355` later (`:25843-25853`).
+        // `:25890` reads the PRE-pin position: the arm re-pins
+        // `position.Y = num381` later (`:26013-26023`).
         let sound_y = n.y;
         h.step(&mut n, &w, &players);
         assert_eq!(n.wants_sound.len(), 1, "the roar fired");
         let req = n.wants_sound[0];
         assert!(matches!(req.cue, crate::npc::NpcSoundCue::NpcDeath(10)));
         assert_eq!(req.x, n.x);
-        assert_eq!(req.y, sound_y, ":25720 reads the pre-pin Y; :25853 re-pins after");
+        assert_eq!(req.y, sound_y, ":25890 reads the pre-pin Y; :26023 re-pins after");
         // The stream order: Next(1000) then the re-arm Next(200).
         let mut probe = before.clone();
         let _threshold = probe.next_max(1000);
@@ -1286,9 +1429,12 @@ mod tests {
         assert!(n2.wants_sound.is_empty(), "localAI[3] = 1 < 600");
     }
 
-    /// S1-D-3 W-1d — the abandonment cry (`:25942`): the kill tick
-    /// queues the same style-10 cue BEFORE `life = 0` (the C#'s order)
-    /// and returns; the corpse's queue drains at the slot's tail.
+    /// S1-D-3 W-1d — the abandonment cry (`:26114`): the kill tick
+    /// queues the same style-10 cue BEFORE the deactivation (the C#'s
+    /// order) and returns. `:26115-26116` sets `life = 0; active = false`
+    /// — the port writes both (`hp = 0` + the `despawn_timer = 0` cull),
+    /// and the timer-0 retain drops the slot BEFORE the death sweep, so
+    /// the wall still yields no loot / Hardmode / progression.
     #[test]
     fn the_abandonment_kill_queues_the_cue_before_dying() {
         let w = underworld();
@@ -1301,7 +1447,11 @@ mod tests {
         n.vx = 1.0;
         let mut h = Harness::new(1);
         h.step(&mut n, &w, &players);
-        assert_eq!(n.hp, 0, "the abandonment kill");
+        assert_eq!(n.despawn_timer, 0, "`active = false` → the despawn cull");
+        assert_eq!(
+            n.hp, 0,
+            "`life = 0; active = false` (`NPC.cs:26115-26116`); the cull precedes the death retain"
+        );
         assert_eq!(n.wants_sound.len(), 1);
         assert!(matches!(
             n.wants_sound[0].cue,

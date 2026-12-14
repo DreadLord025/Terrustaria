@@ -1,15 +1,15 @@
 //! The aiStyle-99 family — the Solar Goop (`NPC.AI()`'s
-//! `else if (this.aiStyle == 99)` arm, `NPC.cs:39927-39990`). W4-d33,
+//! `else if (this.aiStyle == 99)` arm, `NPC.cs:40361-40427`). W4-d33,
 //! research/25 row 99, CODE-ONLY MODE (no compiler invoked; the witness
 //! tests below are written, not run).
 //!
 //! ## Census
 //!
 //! The family has exactly ONE vanilla member: the SolarGoop 519
-//! (`NPCID.SolarGoop`, `SetDefaults` row `NPC.cs:15409-15423`). The
+//! (`NPCID.SolarGoop`, `SetDefaults` row `NPC.cs:15449-15463`). The
 //! census of `this.aiStyle = 99;` across the decompiled tree returns
-//! exactly two hits: `NPC.cs:15413` (the `type == 519` branch) and
-//! `Projectile.cs:10766` (a projectile-space machine, out of NPC
+//! exactly two hits: `NPC.cs:15449` (the `type == 519` branch) and
+//! `Projectile.cs:10822` (a projectile-space machine, out of NPC
 //! scope). No dynamic reassignment; no second NPC kind rides it.
 //!
 //! The port's roster has no `NpcKind::SolarGoop` and `update_rng`'s
@@ -19,18 +19,18 @@
 //!
 //! ## The machine
 //!
-//! A one-shot falling blob. The landing latch (`:39929-39935`):
+//! A one-shot falling blob. The landing latch (`:40363-40369`):
 //! `velocity.Y == 0 && ai[0] == 0` arms the 5-tick dissolve
 //! (`ai[0] = 1`, `ai[1] = 0`, `netUpdate`) and RETURNS. The dissolve
-//! (`:39936-39947`): velocity zeroed, position snapped back to
+//! (`:40370-40381`): velocity zeroed, position snapped back to
 //! `oldPosition` every tick, `ai[1]++`; at 5 the `HitEffect(0, 9999.0)`
 //! + `active = false` pair fires and the arm RETURNS. Otherwise the
-//! fall (`:39948-39953`): `vy += 0.2` capped at 12, rotation =
+//! fall (`:40382-40387`): `vy += 0.2` capped at 12, rotation =
 //! `velocity.ToRotation() - π/2` — the row's `noGravity = true` means
 //! this manual gravity is the ONLY fall force (the caller's
 //! `UpdateNPC` gravity tail is gated off).
 //!
-//! The 519-only dust (`:39954-39989`): the first fall tick
+//! The 519-only dust (`:40388-40426`): the first fall tick
 //! (`localAI[0] == 0`) latches `localAI[0] = 1` and spawns the 13-dust
 //! type-6 burst (`vx*0.5, vy*0.5`, alpha 90, scale 2.5; each
 //! `noGravity`, `fadeIn = 1`, velocity ×4, `noLight`). EVERY fall tick
@@ -44,12 +44,12 @@
 //! ## RNG order (by construction)
 //!
 //! The arm's explicit draws per fall tick: 3 × `Next(3)` gates, each
-//! passing gate adding the `NewDust` internals (`Dust.cs:75-256`, the
+//! passing gate adding the `NewDust` internals (`Dust.cs:76-263`, the
 //! ported `DustPool::new_dust`) then one `Next(6)` pick. The
 //! first-tick burst adds 13 `NewDust` internals BEFORE the trail.
 //! The dissolve's `HitEffect(0, 9999.0)` runs the type-519 arm
-//! (`NPC.cs:83008-83022`): the `oldPos` trail sampled at indices
-//! 0/3/6/9 (`oldPos.Length = 10`, `NPC.cs:6119`, step 3), 5 dusts per
+//! (`NPC.cs:84063-84081`): the `oldPos` trail sampled at indices
+//! 0/3/6/9 (`oldPos.Length = 10`, `NPC.cs:6133`, step 3), 5 dusts per
 //! site, each `Utils.SelectRandom(Main.rand, 6, 259, 158)` (ONE
 //! `Next(3)`, `Utils.cs`'s `choices[Next(len)]`) evaluated BEFORE the
 //! `NewDust` internals, then `scale += NextFloat()`. The port's `Npc`
@@ -58,14 +58,15 @@
 //! witnesses pass the zero trail.
 //!
 //! `HitEffect`'s other gates draw nothing for 519: not a town NPC, no
-//! daybreak, none of the type arms at `:81660-82655` match, and the
-//! generic else-chain (`:85534-89832`) has no 519 row (the final else
-//! returns at `:89813-89815`). The `HitSound`/`DeathSound` are both
-//! null (`:15417-15418`) — no sound cue on either path.
+//! daybreak, no other `type ==` arm matches (the arm at `:84063-84081`
+//! is the method's only 519 row), and the generic else-chain that
+//! follows (`:86692-91093`) has no 519 row (its trailing else returns
+//! at `:91073-91075`). The `HitSound`/`DeathSound` are both
+//! null (`:15457-15458`) — no sound cue on either path.
 //!
 //! ## FindFrame
 //!
-//! `NPC.FindFrame` (`NPC.cs:66684`) has NO case 519 — the frame never
+//! `NPC.FindFrame` (`NPC.cs:67548`) has NO case 519 — the frame never
 //! advances (`Main.npcFrameCount[519] = 1`, the 510-519 row
 //! `1, 1, 1, 1, 1, 1, 4, 1, 10, 1`, `Main.cs`'s `npcFrameCount`
 //! array). Nothing to port.
@@ -76,10 +77,10 @@ use glam::Vec2;
 use tr_core::particles::{Color, DustPool, SpawnCtx};
 use tr_core::{UnifiedRandom, World};
 
-/// The type-519 `SetDefaults` row (`NPC.cs:15409-15423`), verbatim,
-/// with the head defaults the branch leaves untouched (`:8510`
-/// `npcSlots = 1`, `:8533` overridden 0, `:8536` `scale = 1`,
-/// `:8544` `value = 0`).
+/// The type-519 `SetDefaults` row (`NPC.cs:15449-15463`), verbatim,
+/// with the head defaults the branch leaves untouched (`:8550`
+/// `npcSlots = 1`, `:8576` `scale = 1`, `:8584` `value = 0`; `:8573`
+/// `knockBackResist = 1` is the one head default the row overrides, to 0).
 pub struct SolarGoopDefaults {
     pub width: i32,
     pub height: i32,
@@ -87,7 +88,7 @@ pub struct SolarGoopDefaults {
     pub damage: i32,
     pub defense: i32,
     pub life_max: i32,
-    /// Both `HitSound` and `DeathSound` are null (`:15417-15418`).
+    /// Both `HitSound` and `DeathSound` are null (`:15457-15458`).
     pub hit_sound: Option<(i32, i32)>,
     pub death_sound: Option<(i32, i32)>,
     pub knock_back_resist: f32,
@@ -97,7 +98,7 @@ pub struct SolarGoopDefaults {
     pub value: f32,
 }
 
-/// `NPC.cs:15409-15423` — `else if (this.type == 519)`.
+/// `NPC.cs:15449-15463` — `else if (this.type == 519)`.
 pub const SOLAR_GOOP: SolarGoopDefaults = SolarGoopDefaults {
     width: 26,
     height: 26,
@@ -123,9 +124,9 @@ pub const SOLAR_GOOP_FRAME_COUNT: u32 = 1;
 pub struct Style99Env<'a> {
     /// The read-only world `NewDust` reads.
     pub world: &'a World,
-    /// `Main.dust` — the shared 6001-slot pool (`Dust.cs:75-256`).
+    /// `Main.dust` — the shared 6001-slot pool (`Dust.cs:76-263`).
     pub dust: &'a mut DustPool,
-    /// The `Main` statics `NewDust` reads (`Dust.cs:77-98`).
+    /// The `Main` statics `NewDust` reads (`Dust.cs:78-98`).
     pub dust_ctx: &'a SpawnCtx,
     /// The `Main.rand` stream — every draw cited in the module header
     /// rides it.
@@ -135,7 +136,7 @@ pub struct Style99Env<'a> {
 /// The arm's per-tick side effects beyond the NPC state.
 #[derive(Default, Debug, PartialEq)]
 pub struct Style99Outcome {
-    /// The dissolve expiry (`:39943-39944`): the `HitEffect(0, 9999.0)`
+    /// The dissolve expiry (`:40377-40378`): the `HitEffect(0, 9999.0)`
     /// already ran INSIDE the step (the oldPos trail dusts); the
     /// caller owes only the `active = false` deactivation (the port's
     /// pool has no `active` field — the style72 pop precedent).
@@ -155,7 +156,7 @@ fn normalize_xna(x: f32, y: f32) -> (f32, f32) {
     (x * num, y * num)
 }
 
-/// The `HitEffect(0, 9999.0)` type-519 arm (`NPC.cs:83008-83022`),
+/// The `HitEffect(0, 9999.0)` type-519 arm (`NPC.cs:84063-84081`),
 /// verbatim: the `oldPos` trail at indices 0/3/6/9, 5 dusts per site
 /// (`SelectRandom(6, 259, 158)` — one `Next(3)` BEFORE the `NewDust`
 /// internals — at the `(int)`-truncated trail point, box-sized, speed
@@ -164,21 +165,21 @@ fn normalize_xna(x: f32, y: f32) -> (f32, f32) {
 /// passes 0).
 pub fn goop_hit_effect(
     npc: &Npc,
-    old_pos: &[Vec2; 10],
+    old_pos: &[Vec2],
     hit_direction: i32,
     env: &mut Style99Env<'_>,
 ) {
     let (w, h) = npc.size();
-    // `:83011` — `for (num123 = 0; num123 < oldPos.Length; num123 += 3)`.
+    // `:84066` — `for (num126 = 0; num126 < oldPos.Length; num126 += 3)`.
     let mut i = 0;
     while i < old_pos.len() {
-        // `:83013-83014` — `hitbox2.X = (int)oldPos[num123].X` /
+        // `:84068-84069` — `hitbox2.X = (int)oldPos[num126].X` /
         // `.Y = (int)...`: the box origin is the TRUNCATED oldPos
         // (`Rectangle.TopLeft()`), not the stored float.
         let site = old_pos[i];
         let site = Vec2::new(site.x as i32 as f32, site.y as i32 as f32);
         for _ in 0..5 {
-            // `:83017` — the SelectRandom argument draw precedes NewDust.
+            // `:84072` — the SelectRandom argument draw precedes NewDust.
             let dust_type = [6, 259, 158][env.rng.next_max(3) as usize];
             let idx = env.dust.new_dust(
                 env.rng,
@@ -205,7 +206,7 @@ pub fn goop_hit_effect(
     }
 }
 
-/// One fixed step of the aiStyle-99 arm (`NPC.cs:39927-39990`), in C#
+/// One fixed step of the aiStyle-99 arm (`NPC.cs:40361-40427`), in C#
 /// order. `npc_type` is the vanilla id (519) until the roster kind
 /// lands; `old_pos` is `NPC.oldPos` (the wiring seam — module docs).
 /// The caller owns the raw movement integration after `AI()` (the
@@ -214,18 +215,18 @@ pub fn goop_hit_effect(
 pub fn style99_step(
     npc: &mut Npc,
     npc_type: i32,
-    old_pos: &[Vec2; 10],
+    old_pos: &[Vec2],
     env: &mut Style99Env<'_>,
 ) -> Style99Outcome {
     let mut out = Style99Outcome::default();
-    // `:39929-39935` — the landing latch.
+    // `:40363-40369` — the landing latch.
     if npc.vy == 0.0 && npc.ai[0] == 0.0 {
         npc.ai[0] = 1.0;
         npc.ai[1] = 0.0;
         npc.net_update = true;
         return out;
     }
-    // `:39936-39947` — the 5-tick dissolve.
+    // `:40370-40381` — the 5-tick dissolve.
     if npc.ai[0] == 1.0 {
         npc.vx = 0.0;
         npc.vy = 0.0;
@@ -238,18 +239,21 @@ pub fn style99_step(
         }
         return out;
     }
-    // `:39948-39953` — the manual fall + the velocity-aligned tilt.
+    // `:40382-40387` — the manual fall + the velocity-aligned tilt.
     npc.vy += 0.2;
     if npc.vy > 12.0 {
         npc.vy = 12.0;
     }
-    npc.rotation = npc.vy.atan2(npc.vx) - std::f32::consts::FRAC_PI_2;
-    // `:39954-39957` — only the 519 draws.
+    // XNA `Vector2.ToRotation()` is `(float)Math.Atan2(Y, X)`: the atan2
+    // itself runs in double and is truncated to float (the tr-core
+    // `gore.rs` `to_rotation` shape).
+    npc.rotation = (npc.vy as f64).atan2(npc.vx as f64) as f32 - std::f32::consts::FRAC_PI_2;
+    // `:40388-40391` — only the 519 draws.
     if npc_type != 519 {
         return out;
     }
     let (w, h) = npc.size();
-    // `:39958-39969` — the first-tick 13-dust burst.
+    // `:40392-40404` — the first-tick 13-dust burst.
     if npc.local_ai[0] == 0.0 {
         npc.local_ai[0] = 1.0;
         for _ in 0..13 {
@@ -276,7 +280,7 @@ pub fn style99_step(
             }
         }
     }
-    // `:39970-39989` — the every-tick 3-iteration trail.
+    // `:40405-40426` — the every-tick 3-iteration trail.
     for _ in 0..3 {
         if env.rng.next_max(3) < 2 {
             let idx = env.dust.new_dust(
@@ -299,12 +303,12 @@ pub fn style99_step(
                 d.velocity *= 0.2;
                 d.fade_in = 1.0;
                 if env.rng.next_max(6) == 0 {
-                    // `:39980-39982` — the fast variant.
+                    // `:40417-40419` — the fast variant.
                     d.velocity *= 30.0;
                     d.no_gravity = false;
                     d.no_light = true;
                 } else {
-                    // `:39986` — DirectionFrom(dust.position) * Length().
+                    // `:40423` — DirectionFrom(dust.position) * Length().
                     let len = sqrt_f32(d.velocity.x, d.velocity.y);
                     let (cx, cy) = npc.center();
                     let (nx, ny) = normalize_xna(cx - d.position.x, cy - d.position.y);
@@ -348,7 +352,7 @@ mod tests {
         }
     }
 
-    /// The menu ctx: `NewDust` refuses BEFORE any draw (`Dust.cs:77`)
+    /// The menu ctx: `NewDust` refuses BEFORE any draw (`Dust.cs:78`)
     /// — isolates the arm's EXPLICIT Next draws (the style86 fixture).
     fn menu_ctx() -> SpawnCtx {
         SpawnCtx {
@@ -357,7 +361,7 @@ mod tests {
         }
     }
 
-    /// `NPC.cs:15409-15423` — the SetDefaults row, field by field.
+    /// `NPC.cs:15449-15463` — the SetDefaults row, field by field.
     #[test]
     fn w4_d33_s99_the_defaults_row() {
         let d = &SOLAR_GOOP;
@@ -373,7 +377,7 @@ mod tests {
         assert_eq!(SOLAR_GOOP_FRAME_COUNT, 1);
     }
 
-    /// `:39929-39935` — the landing latch arms the dissolve and
+    /// `:40363-40369` — the landing latch arms the dissolve and
     /// returns without touching the velocity.
     #[test]
     fn w4_d33_s99_the_landing_latch_arms_the_dissolve() {
@@ -394,7 +398,7 @@ mod tests {
         assert_eq!(rng.peek(), UnifiedRandom::new(99).peek(), "draw-free");
     }
 
-    /// `:39936-39947` — the dissolve freezes at oldPosition, counts 5
+    /// `:40370-40381` — the dissolve freezes at oldPosition, counts 5
     /// ticks, then fires the HitEffect + death seam. Under the menu
     /// ctx each NewDust refuses BEFORE its internals, but the HitEffect's
     /// own `SelectRandom` + `NextFloat` still draw: 4 sites × 5 = 40.
@@ -419,7 +423,7 @@ mod tests {
             assert_eq!(n.ai[1], tick as f32);
             assert_eq!(out.died, tick == 5, "the death fires at 5 only");
         }
-        // `:83011-83022` — the tick-5 HitEffect: 4 oldPos sites (0/3/6/9),
+        // `:84066-84081` — the tick-5 HitEffect: 4 oldPos sites (0/3/6/9),
         // 5 dusts each, each dust drawing `SelectRandom(6,259,158)`'s
         // Next(3) and `scale += NextFloat()`. NewDust itself refuses on
         // the menu ctx before any internal draw.
@@ -433,7 +437,7 @@ mod tests {
         assert_eq!(rng.peek(), oracle.peek(), "the tick-5 HitEffect draws");
     }
 
-    /// `:39948-39953` — the fall accelerates 0.2/tick, caps at 12,
+    /// `:40382-40387` — the fall accelerates 0.2/tick, caps at 12,
     /// and the rotation tracks the velocity minus π/2.
     #[test]
     fn w4_d33_s99_the_fall_caps_at_twelve() {
@@ -447,7 +451,10 @@ mod tests {
         let mut env = Style99Env { world: &w, dust: &mut pool, dust_ctx: &c, rng: &mut rng };
         let _ = style99_step(&mut n, 516, &trail, &mut env); // non-519: no dust
         assert_eq!(n.vy, 0.2);
-        assert_eq!(n.rotation, (0.2f32).atan2(0.0) - std::f32::consts::FRAC_PI_2);
+        assert_eq!(
+            n.rotation,
+            (0.2f32 as f64).atan2(0.0f64) as f32 - std::f32::consts::FRAC_PI_2
+        );
         for _ in 0..100 {
             let _ = style99_step(&mut n, 516, &trail, &mut env);
         }
@@ -455,7 +462,7 @@ mod tests {
         assert_eq!(rng.peek(), UnifiedRandom::new(99).peek(), "516 draws nothing");
     }
 
-    /// `:39958-39989` — the 519 FIRST fall tick's explicit draw census
+    /// `:40392-40426` — the 519 FIRST fall tick's explicit draw census
     /// under the menu ctx: the 13-burst is NewDust-internals-only (no
     /// explicit draws), then 3 Next(3) gates, each passing gate adding
     /// one Next(6). The mirrored oracle replays the exact sequence.
@@ -481,11 +488,11 @@ mod tests {
         assert_eq!(rng.peek(), oracle.peek(), "the trail draw order");
     }
 
-    /// `:83008-83022` — the HitEffect trail census: 4 sites × (one
-    /// Next(3) SelectRandom + one NextFloat) = 8 explicit draws under
-    /// the menu ctx, in site order.
+    /// `:84063-84081` — the HitEffect trail census: 4 sites × 5 dusts ×
+    /// (one Next(3) SelectRandom + one NextFloat) = 40 explicit draws
+    /// under the menu ctx, in site order.
     #[test]
-    fn w4_d33_s99_the_hit_effect_trail_draws_eight() {
+    fn w4_d33_s99_the_hit_effect_trail_draws_forty() {
         let w = air();
         let mut pool = DustPool::new();
         let c = menu_ctx();

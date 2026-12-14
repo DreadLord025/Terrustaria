@@ -1,19 +1,19 @@
 //! W4-d2 — the aiStyle-13 chain weapons: the Harpoon (23), the Golem Fist
 //! (262), the Boxing Glove (271), the Chain Knife (273) and the Chain
 //! Guillotine (481). `AI()`'s `else if (this.aiStyle == 13)`
-//! (`Projectile.cs:24636-24829`), the style's whole body, plus the
+//! (`Projectile.cs:24866-25062`), the style's whole body, plus the
 //! movement half (`HandleMovement`'s shared 3/13/69/109 arm,
-//! `:19512-19571`) and the on-hit return arm (`Damage_PVE_Inner`
-//! `:14148-14164`, wired in `projectile.rs::damage_pve`).
+//! `:19531-19592`) and the on-hit return arm (`Damage_PVE_Inner`
+//! `:14140-14157`, wired in `projectile.rs::damage_pve`).
 //!
 //! Census verdicts (the C# the port now matches):
 //!
-//! * **The head** (`:24638-24673`): owner dead OR `(Center −
+//! * **The head** (`:24868-24905`): owner dead OR `(Center −
 //!   base.Center).Length() > 2000` → `Kill()`; `SetDummyItemTime(5)`
 //!   for every kind but the 481; the `alpha == 0` facing flip
 //!   (`ChangeDir` by the centre-X comparison); the 481's dynamic
 //!   `extraUpdates` (1 outbound / 2 returning).
-//! * **The outbound state** (`ai[0] == 0`, `:24682-24767`): the
+//! * **The outbound state** (`ai[0] == 0`, `:24914-24999`): the
 //!   distance flips — the C# else-if chain is ported VERBATIM: the 23
 //!   flips at >1000, the GENERIC >700 arm fires next, then the per-type
 //!   262 >500 / 271 >200 / 273 >150 (remix >300) / 481 >525 arms catch
@@ -27,42 +27,42 @@
 //!   262/271 sprite follows the X sign; the 262's `ai[0] != 0 →
 //!   localAI[0] = -1` runs AFTER the flip (live when the flip fired
 //!   this tick).
-//! * **The return state** (`ai[0] == 1`, `:24768-24817`): the 262's
+//! * **The return state** (`ai[0] == 1`, `:25000-25049`): the 262's
 //!   `localAI[0] == 0` one-shot — inside 150 px it pins −1, else it
 //!   arms the 200-radius hitbox (`localAI[0] = 200`, consumed by
-//!   `Damage_GetHitbox` `:14978-14983`, already ported in
+//!   `Damage_GetHitbox` `:14985-14989`, already ported in
 //!   `projectile.rs::damage_hitbox`) + `HitTilesInACircle` (effectOnly
 //!   dust — zero explicit rand, skipped with the layer) + the Item14
 //!   cue. `tileCollide = false`; `rotation = atan2(dy, dx) − 1.57f`;
 //!   the <50 px catch kills; the seek normalizes to 20 (262: 30); the
 //!   262/271 sprite INVERTS against the X sign.
-//! * **The tail** (`:24818-24828`): the 23 calls
+//! * **The tail** (`:25051-25061`): the 23 calls
 //!   `AI_AdjustPlayerItemRotationToFaceProjectile(-1, 50f)` only while
 //!   outbound; the 262/273/481/271 call the default overload. The
-//!   helper (`:22518-22543`) gates on `alpha == 0` + the held item's
+//!   helper (`:22655-22680`) gates on `alpha == 0` + the held item's
 //!   `shoot == type`, then aims `itemRotation` at the owner's
 //!   MountedCenter (+gfxOffY) with the left-side π flip.
-//! * **The movement** (`HandleMovement` `:19512-19571`): a blocked
+//! * **The movement** (`HandleMovement` `:19531-19592`): a blocked
 //!   move zeroes the blocked axis (`Collision.TileCollision`'s
 //!   effect, the port's per-axis probe stand-in — the M4-PROJ-3
-//!   deviation), then the 23 zeroes BOTH axes (the stick, `:19520-
-//!   19523`), every other kind keeps the collision velocity; all set
+//!   deviation), then the 23 zeroes BOTH axes (the stick, `:19539-
+//!   19542`), every other kind keeps the collision velocity; all set
 //!   `ai[0] = 1` (the return — NO velocity reversal for style 13,
-//!   `:19561-19568`) + the Dig thud (`PlaySound(0)` `:19571`). The
-//!   world-edge flag (`:17900`) is aiStyle-3-ONLY — style 13 probes
+//!   `:19583-19588`) + the Dig thud (`PlaySound(0)` `:19591`). The
+//!   world-edge flag (`:17916`) is aiStyle-3-ONLY — style 13 probes
 //!   tiles only. `UpdatePosition` integrates the POST-bounce
-//!   velocity (`:20445`); `AutomaticallyChangesDirection` (`:17283`)
+//!   velocity (`:20466`); `AutomaticallyChangesDirection` (`:17292`)
 //!   excludes 13 at `ai[0] == 1` — the direction follows the X sign
 //!   only while outbound.
-//! * **The on-hit return** (`Damage_PVE_Inner` `:14148-14164`): the
+//! * **The on-hit return** (`Damage_PVE_Inner` `:14140-14157`): the
 //!   23's own arm (penetrate ≤ 0 → the outbound zero + penetrate −1 +
 //!   return) precedes the generic aiStyle-13 `ai[0] = 1` — wired in
 //!   `damage_pve`'s post-decrement tail. The 262/23 `StatusNPC`
-//!   debuffs (`:11282-11288`: the Confused 1/3 roll, the Bleeding
+//!   debuffs (`:11218-11225`: the Confused 1/3 roll, the Bleeding
 //!   duration roll) ride the same seam.
 //!
 //! RNG by construction: the AI body draws ZERO `Main.rand` (the 262's
-//! `HitTilesInACircle` is effectOnly dust — `WorldGen.cs:63704-63707`
+//! `HitTilesInACircle` is effectOnly dust — `Collision.cs:3029-3075`
 //! returns after the dust loop, whose rolls are pool-gated internals,
 //! the ai026_a precedent). The two on-hit debuff rolls are HIT-time
 //! draws on the pass's `UpdateProjectiles` stream (wired in
@@ -75,12 +75,12 @@
 //! Deliberate skips (ANALYSIS "The aiStyle-13 chain weapons"): the
 //! dust visuals, `netUpdate` (the field rides, the wire is the
 //! single-player no-op), the wet/shimmer movement half (the generic
-//! Update wet block is unported for these kinds — the `:5473`
-//! precedent; the Shimmer kill `:22467-22470` is unreachable without
-//! it), the PVP hit arm (`:14704-14708`, no PVP in the port), the
+//! Update wet block is unported for these kinds — the `:16807`
+//! precedent; the Shimmer kill `:22604-22607` is unreachable without
+//! it), the PVP hit arm (`:14702-14706`, no PVP in the port), the
 //! `HitTiles`/`HitTilesInACircle` cell scans (effectOnly dust, no
 //! state). Style 13 is NOT wind-eligible (`ShouldUseWindPhysics`
-//! `:22110-22132`).
+//! `:22224-22259`).
 
 use glam::Vec2;
 use tr_core::World;
@@ -90,17 +90,17 @@ use crate::projectile::{
     Projectile, BOXING_GLOVE, CHAIN_GUILLOTINE, CHAIN_KNIFE, GOLEM_FIST, HARPOON,
 };
 
-/// The aiStyle-13 kinds (`Projectile.cs:1057-1068`/`:3463-3473`/
-/// `:3567-3577`/`:3588-3597`/`:5561-5571` — the style's whole
+/// The aiStyle-13 kinds (`Projectile.cs:1072-1083`/`:3497-3507`/
+/// `:3601-3611`/`:3622-3631`/`:5599-5609` — the style's whole
 /// SetDefaults census).
 pub(crate) const CHAIN_KINDS: [u16; 5] =
     [HARPOON, GOLEM_FIST, BOXING_GLOVE, CHAIN_KNIFE, CHAIN_GUILLOTINE];
 
 /// The player-side writes one chain tick requests (the `FlailTick`
-/// write-back precedent): `ChangeDir` (`:24656`/`:24660`),
-/// `SetDummyItemTime(5)` (`:24650`) and the
+/// write-back precedent): `ChangeDir` (`:24888`/`:24892`),
+/// `SetDummyItemTime(5)` (`:24882`) and the
 /// `AI_AdjustPlayerItemRotationToFaceProjectile` itemRotation
-/// (`:24818-24828`).
+/// (`:25051-25061`).
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub(crate) struct ChainTick {
     pub facing: Option<i32>,
@@ -132,7 +132,7 @@ pub(crate) fn chain_step(
     };
     let center = Vec2::new(p.pos.x + p.w * 0.5, p.pos.y + p.h * 0.5);
     let (pcx, pcy) = pl.center();
-    // `:24638-24647` — flag6 = dead || the 2000-px leash.
+    // `:24868-24877` — flag6 = dead || the 2000-px leash.
     let leash = Vec2::new(pcx - center.x, pcy - center.y).length() > 2000.0;
     if pl.dead || leash {
         p.kill_time_left = p.time_left;
@@ -140,30 +140,30 @@ pub(crate) fn chain_step(
         p.time_left = 0;
         return tick;
     }
-    // `:24648-24651` — SetDummyItemTime(5) for every kind but the 481.
+    // `:24879-24882` — SetDummyItemTime(5) for every kind but the 481.
     if p.kind != CHAIN_GUILLOTINE {
         tick.dummy_item_time = Some(5);
     }
-    // `:24652-24662` — the alpha-0 facing flip (the C# compares the
+    // `:24884-24893` — the alpha-0 facing flip (the C# compares the
     // INTEGER box halves; 20/2 and 42/2 are exact either way).
     if p.alpha == 0 {
         tick.facing = Some(if center.x > pcx { 1 } else { -1 });
     }
-    // `:24663-24673` — the 481's dynamic extraUpdates.
+    // `:24895-24905` — the 481's dynamic extraUpdates.
     if p.kind == CHAIN_GUILLOTINE {
         p.extra_updates = if p.ai[0] == 0.0 { 1 } else { 2 };
     }
-    // `:24674-24677` — vector12 / num113 / num114 / num115: the owner
+    // `:24906-24909` — vector12 / num113 / num114 / num115: the owner
     // delta off the INTEGER player box halves.
     let mut dx = pl.x + (pl.width as i32 / 2) as f32 - center.x;
     let mut dy = pl.y + (pl.height as i32 / 2) as f32 - center.y;
     let mut dist = (dx * dx + dy * dy).sqrt();
-    // `:24678-24681` — the harpoon's button-release flip.
+    // `:24910-24913` — the harpoon's button-release flip.
     if p.kind == HARPOON && p.ai[1] > 10.0 && !control_use_item {
         p.ai[0] = 1.0;
     }
     if p.ai[0] == 0.0 {
-        // `:24682-24710` — the outbound distance flips, the C# else-if
+        // `:24914-24942` — the outbound distance flips, the C# else-if
         // chain verbatim (the generic >700 arm precedes the per-type
         // sub-700 arms).
         if p.kind == HARPOON {
@@ -181,20 +181,20 @@ pub(crate) fn chain_step(
         } else if p.kind == CHAIN_GUILLOTINE && dist > 525.0 {
             p.ai[0] = 1.0;
         }
-        // `:24711` — the velocity-pointing rotation.
+        // `:24943` — the velocity-pointing rotation.
         p.rot = p.vel.y.atan2(p.vel.x) + 1.57;
-        // `:24712-24716` — the age + the fade-in.
+        // `:24944-24948` — the age + the fade-in.
         p.ai[1] += 1.0;
         if p.ai[1] > 5.0 {
             p.alpha = 0;
         }
-        // `:24717-24732` — the melee chains' 8-tick cap.
+        // `:24949-24964` — the melee chains' 8-tick cap.
         if matches!(p.kind, GOLEM_FIST | BOXING_GLOVE | CHAIN_KNIFE | CHAIN_GUILLOTINE)
             && p.ai[1] > 8.0
         {
             p.ai[1] = 8.0;
         }
-        // `:24733-24746` — the harpoon's gravity tail vs the generic
+        // `:24965-24978` — the harpoon's gravity tail vs the generic
         // one (the capped melee chains never reach it — verbatim).
         if p.kind == HARPOON {
             if p.ai[1] >= 17.0 {
@@ -206,22 +206,22 @@ pub(crate) fn chain_step(
             p.ai[1] = 15.0;
             p.vel.y += 0.3;
         }
-        // `:24747-24762` — the 262/271 outbound sprite.
+        // `:24979-24994` — the 262/271 outbound sprite.
         if matches!(p.kind, GOLEM_FIST | BOXING_GLOVE) {
             p.sprite_direction = if p.vel.x < 0.0 { -1 } else { 1 };
         }
-        // `:24763-24766` — the 262's post-flip localAI pin (live when
+        // `:24995-24998` — the 262's post-flip localAI pin (live when
         // the distance flip fired THIS tick).
         if p.kind == GOLEM_FIST && p.ai[0] != 0.0 {
             p.local_ai[0] = -1.0;
         }
     } else if p.ai[0] == 1.0 {
-        // `:24770-24783` — the 262's one-shot return burst.
+        // `:25002-25016` — the 262's one-shot return burst.
         if p.kind == GOLEM_FIST && p.local_ai[0] == 0.0 {
             if center.distance(Vec2::new(pcx, pcy)) < 150.0 {
                 p.local_ai[0] = -1.0;
             } else {
-                // `:24778-24781` — the 200-radius hitbox latch (the
+                // `:25010-25015` — the 200-radius hitbox latch (the
                 // damage_hitbox inflate consumes it), the
                 // HitTilesInACircle effectOnly dust (skipped — zero
                 // explicit rand) and the Item14 cue.
@@ -229,10 +229,10 @@ pub(crate) fn chain_step(
                 p.wants_sound = Some((2, 14, p.pos.x, p.pos.y, 0.0, 1.0));
             }
         }
-        // `:24784-24785` — the return flies through tiles.
+        // `:25017-25018` — the return flies through tiles.
         p.tile_collide = false;
         p.rot = dy.atan2(dx) - 1.57;
-        // `:24786-24795` — num117 = 20 (262: 30); the <50 catch kills.
+        // `:25019-25028` — num117 = 20 (262: 30); the <50 catch kills.
         let speed = if p.kind == GOLEM_FIST { 30.0 } else { 20.0 };
         if dist < 50.0 {
             p.kill_time_left = p.time_left;
@@ -240,19 +240,19 @@ pub(crate) fn chain_step(
             p.time_left = 0;
             return tick;
         }
-        // `:24796-24800` — the normalized seek.
+        // `:25029-25033` — the normalized seek.
         dist = speed / dist;
         dx *= dist;
         dy *= dist;
         p.vel.x = dx;
         p.vel.y = dy;
-        // `:24801-24816` — the 262/271 return sprite INVERTS.
+        // `:25034-25049` — the 262/271 return sprite INVERTS.
         if matches!(p.kind, GOLEM_FIST | BOXING_GLOVE) {
             p.sprite_direction = if p.vel.x < 0.0 { 1 } else { -1 };
         }
     }
-    // `:24818-24828` — the itemRotation tail
-    // (AI_AdjustPlayerItemRotationToFaceProjectile, `:22518-22543`).
+    // `:25051-25061` — the itemRotation tail
+    // (AI_AdjustPlayerItemRotationToFaceProjectile, `:22655-22680`).
     if p.kind == HARPOON {
         if p.ai[0] == 0.0 {
             tick.item_rotation = adjust_item_rotation(p, pl, held_shoot, center, 50.0);
@@ -261,21 +261,35 @@ pub(crate) fn chain_step(
         tick.item_rotation = adjust_item_rotation(p, pl, held_shoot, center, 0.0);
     }
     // The movement half (`HandleMovement`'s 3/13/69/109 arm,
-    // `:19512-19571`): the blocked-move probe (the port's
+    // `:19531-19592`): the blocked-move probe (the port's
     // `collides_rect` stand-in for `Collision.TileCollision`, which
     // zeroes the blocked axis — the M4-PROJ-3 deviation), the 23's
-    // stick and the shared return arm. The world-edge flag (`:17900`)
+    // stick and the shared return arm. The world-edge flag (`:17916`)
     // is aiStyle-3-ONLY — style 13 probes tiles only (the out-of-world
     // guard at the sub-step head handles the edge). The RETURN state
     // keeps `tileCollide = false` — no probe, the free move.
     if p.tile_collide {
         let nx = p.pos.x + p.vel.x;
         let ny = p.pos.y + p.vel.y;
-        let hit_x = crate::player::collides_rect(world, nx, p.pos.y, p.w, p.h);
-        let hit_y = crate::player::collides_rect(world, p.pos.x, ny, p.w, p.h);
+        // `GetCollisionParams` (`:19887-19981`): the four melee chains
+        // (`:19977-19981`, the 262/271/273/481 row) collide on a 10x10
+        // box with the default 0.5 anchor — `Center - (colWidth,
+        // colHeight) * 0.5` (`:17603`) — while the harpoon's default
+        // 4x4 box reproduces `position` exactly. `Collision.TileCollision`
+        // is then run on that box (`:17865`).
+        let (cw, ch, bx, by) = if matches!(
+            p.kind,
+            GOLEM_FIST | BOXING_GLOVE | CHAIN_KNIFE | CHAIN_GUILLOTINE
+        ) {
+            (10.0, 10.0, p.pos.x + p.w * 0.5 - 5.0, p.pos.y + p.h * 0.5 - 5.0)
+        } else {
+            (p.w, p.h, p.pos.x, p.pos.y)
+        };
+        let hit_x = crate::player::collides_rect(world, nx + (bx - p.pos.x), by, cw, ch);
+        let hit_y = crate::player::collides_rect(world, bx, ny + (by - p.pos.y), cw, ch);
         if hit_x || hit_y {
             // `Collision.TileCollision` zeroes the blocked axis
-            // (`Collision.cs:299-330`); the probe stand-in applies the
+            // (`Collision.cs:2299-2461`); the probe stand-in applies the
             // same zeroing.
             if hit_x {
                 p.vel.x = 0.0;
@@ -284,16 +298,16 @@ pub(crate) fn chain_step(
                 p.vel.y = 0.0;
             }
             if p.kind == HARPOON {
-                // `:19520-19523` — the harpoon sticks: BOTH axes zero.
+                // `:19539-19542` — the harpoon sticks: BOTH axes zero.
                 p.vel = Vec2::ZERO;
             }
-            // `:19548` — the other kinds' Collision.HitTiles is
+            // `:19568` — the other kinds' Collision.HitTiles is
             // effectOnly dust (skipped, zero explicit rand).
-            // `:19561-19568` — style 13 arms the return WITHOUT a
+            // `:19583-19588` — style 13 arms the return WITHOUT a
             // velocity reversal (only 3/109 reverse).
             p.ai[0] = 1.0;
             p.net_update = true;
-            // `:19571` — the Dig thud (the int-id overload). The C#
+            // `:19591` — the Dig thud (the int-id overload). The C#
             // plays it unconditionally after the AI body, so never gate
             // on an empty slot: the only in-module cue the tick can
             // park is the 262's Item14 burst, which lives in the return
@@ -302,9 +316,9 @@ pub(crate) fn chain_step(
             p.wants_sound = Some((0, 0, p.pos.x, p.pos.y, 0.0, 1.0));
         }
     }
-    // `UpdatePosition` (`:20445`): integrate the POST-bounce velocity.
+    // `UpdatePosition` (`:20466`): integrate the POST-bounce velocity.
     p.pos += p.vel;
-    // `AutomaticallyChangesDirection` (`:17283`): 13 at ai[0] == 1 is
+    // `AutomaticallyChangesDirection` (`:17292`): 13 at ai[0] == 1 is
     // EXCLUDED — the direction follows the X sign only outbound.
     if p.ai[0] != 1.0 {
         p.direction = if p.vel.x < 0.0 { -1 } else { 1 };
@@ -313,7 +327,7 @@ pub(crate) fn chain_step(
 }
 
 /// `AI_AdjustPlayerItemRotationToFaceProjectile`
-/// (`Projectile.cs:22518-22543`): the alpha gate, the held-shoot gate,
+/// (`Projectile.cs:22655-22680`): the alpha gate, the held-shoot gate,
 /// the MountedCenter (+gfxOffY) aim with the left-side π flip and the
 /// minSpeed dead zone. `None` = no write (the C#'s early returns).
 fn adjust_item_rotation(
@@ -323,21 +337,21 @@ fn adjust_item_rotation(
     center: Vec2,
     min_speed: f32,
 ) -> Option<f32> {
-    // `:22520-22523` — `!ignoreAlphaCheck && alpha > 0` (every caller
+    // `:22657-22660` — `!ignoreAlphaCheck && alpha > 0` (every caller
     // here passes the default false).
     if p.alpha > 0 {
         return None;
     }
-    // `:22525-22528` — HeldItem.shoot == this.type (the itemID argument
+    // `:22662-22665` — HeldItem.shoot == this.type (the itemID argument
     // is -1 for every style-13 caller — no type check).
     if held_shoot != Some(p.kind) {
         return None;
     }
-    // `:22532-22533` — the MountedCenter aim (+ gfxOffY on Y).
+    // `:22669-22670` — the MountedCenter aim (+ gfxOffY on Y).
     let (mx, my) = pl.mounted_center();
     let x = mx - center.x;
     let y = my + pl.gfx_off_y - center.y;
-    // `:22534-22542` — the minSpeed dead zone, then the left-side flip.
+    // `:22671-22678` — the minSpeed dead zone, then the left-side flip.
     if min_speed > 0.0 && x.abs() + y.abs() <= min_speed {
         return None;
     }
@@ -387,7 +401,7 @@ mod tests {
 
     #[test]
     fn the_chain_rows_match_set_defaults() {
-        // `Projectile.cs:1057-1068` — the harpoon: 4x4, pen 3, alpha
+        // `Projectile.cs:1072-1083` — the harpoon: 4x4, pen 3, alpha
         // 255, ranged, local immunity 12.
         let d = proj_data(HARPOON).unwrap();
         assert_eq!((d.w, d.h), (4.0, 4.0));
@@ -397,21 +411,21 @@ mod tests {
         assert!(d.ranged && !d.melee);
         assert!(d.uses_local_immunity);
         assert_eq!(d.local_hit_cooldown, 12);
-        // `:3463-3473` — the golem fist: 30x30, pen −1, melee, extra 1.
+        // `:3497-3507` — the golem fist: 30x30, pen −1, melee, extra 1.
         let d = proj_data(GOLEM_FIST).unwrap();
         assert_eq!((d.w, d.h), (30.0, 30.0));
         assert_eq!(d.penetrate, -1);
         assert_eq!(d.alpha, 255);
         assert!(d.melee);
         assert_eq!(d.extra_updates, 1);
-        // `:3567-3577` — the boxing glove: 20x20, scale 1.2.
+        // `:3601-3611` — the boxing glove: 20x20, scale 1.2.
         let d = proj_data(BOXING_GLOVE).unwrap();
         assert_eq!((d.w, d.h), (20.0, 20.0));
         assert_eq!(d.scale, 1.2);
         assert!(d.melee);
-        // `:3588-3597` — the chain knife: 26x26.
+        // `:3622-3631` — the chain knife: 26x26.
         assert_eq!((proj_data(CHAIN_KNIFE).unwrap().w, proj_data(CHAIN_KNIFE).unwrap().h), (26.0, 26.0));
-        // `:5561-5571` — the chain guillotine: 22x22, extra 0.
+        // `:5599-5609` — the chain guillotine: 22x22, extra 0.
         let d = proj_data(CHAIN_GUILLOTINE).unwrap();
         assert_eq!((d.w, d.h), (22.0, 22.0));
         assert_eq!(d.extra_updates, 0);
@@ -423,7 +437,7 @@ mod tests {
 
     #[test]
     fn the_dead_owner_and_the_leash_kill() {
-        // `:24638-24647`.
+        // `:24868-24877`.
         let mut p = chain(HARPOON);
         let mut pl = owner();
         pl.dead = true;
@@ -444,7 +458,7 @@ mod tests {
 
     #[test]
     fn the_dummy_hold_and_the_alpha_facing_flip() {
-        // `:24648-24662` — SetDummyItemTime(5) (not the 481); the
+        // `:24879-24893` — SetDummyItemTime(5) (not the 481); the
         // facing flip only at alpha 0.
         let mut p = chain(BOXING_GLOVE);
         let pl = owner(); // centre (330, 341); the proj centre (330, 330)
@@ -465,7 +479,7 @@ mod tests {
 
     #[test]
     fn the_guillotine_extra_updates_follow_the_state() {
-        // `:24663-24673` — 1 outbound, 2 returning.
+        // `:24895-24905` — 1 outbound, 2 returning.
         let mut p = chain(CHAIN_GUILLOTINE);
         let pl = owner();
         chain_step(&mut p, &air_world(), Some(&pl), true, None, false);
@@ -479,7 +493,7 @@ mod tests {
 
     #[test]
     fn the_outbound_fade_in_and_the_melee_cap() {
-        // `:24712-24732` — ai[1] counts, alpha clears past 5, the
+        // `:24944-24964` — ai[1] counts, alpha clears past 5, the
         // melee chains cap at 8 (so the generic >=10 gravity NEVER
         // fires for them — the verbatim quirk).
         let mut p = chain(GOLEM_FIST);
@@ -504,7 +518,7 @@ mod tests {
 
     #[test]
     fn the_harpoon_gravity_tail_caps_at_seventeen() {
-        // `:24733-24741` — ai[1] >= 17 → 17, vy += 0.6, vx *= 0.995.
+        // `:24965-24973` — ai[1] >= 17 → 17, vy += 0.6, vx *= 0.995.
         let mut p = chain(HARPOON);
         let pl = owner();
         p.ai[1] = 16.0;
@@ -523,7 +537,7 @@ mod tests {
 
     #[test]
     fn the_harpoon_release_flips_the_return() {
-        // `:24678-24681` — ai[1] > 10 && !controlUseItem → ai[0] = 1.
+        // `:24910-24913` — ai[1] > 10 && !controlUseItem → ai[0] = 1.
         let mut p = chain(HARPOON);
         let pl = owner();
         p.ai[1] = 11.0;
@@ -532,13 +546,13 @@ mod tests {
         p.pos = Vec2::new(330.0 + 100.0 - p.w * 0.5, 341.0 - p.h * 0.5);
         chain_step(&mut p, &air_world(), Some(&pl), false, None, false);
         assert_eq!(p.ai[0], 1.0);
-        assert!(!p.tile_collide, "the return flies through tiles (:24784)");
+        assert!(!p.tile_collide, "the return flies through tiles (:25017)");
         assert!(p.active, "100 px out — the catch has not fired");
     }
 
     #[test]
     fn the_distance_flips_use_the_per_type_thresholds() {
-        // `:24682-24710` — the glove flips past 200, the knife past 150
+        // `:24914-24942` — the glove flips past 200, the knife past 150
         // (remix 300), the guillotine past 525, the fist past 500.
         let pl = owner(); // centre (330, 341)
         let mut p = chain(BOXING_GLOVE);
@@ -561,7 +575,7 @@ mod tests {
 
     #[test]
     fn the_return_seek_normalizes_and_the_catch_kills() {
-        // `:24786-24800` — speed 20 (fist 30); dist < 50 kills.
+        // `:25019-25033` — speed 20 (fist 30); dist < 50 kills.
         let pl = owner();
         let mut p = chain(BOXING_GLOVE);
         p.ai[0] = 1.0;
@@ -570,7 +584,7 @@ mod tests {
         chain_step(&mut p, &air_world(), Some(&pl), true, None, false);
         assert!((p.vel.x + 20.0).abs() < 1e-4, "the seek points home at 20");
         assert!(p.vel.y.abs() < 1e-4);
-        assert_eq!(p.sprite_direction, 1, "the return sprite inverts (:24809)");
+        assert_eq!(p.sprite_direction, 1, "the return sprite inverts (:25042)");
         // The catch.
         let mut q = chain(CHAIN_KNIFE);
         q.ai[0] = 1.0;
@@ -588,7 +602,7 @@ mod tests {
 
     #[test]
     fn the_fist_return_burst_latches_the_hitbox_radius() {
-        // `:24770-24783` — outside 150: localAI[0] = 200 + Item14;
+        // `:25002-25016` — outside 150: localAI[0] = 200 + Item14;
         // inside 150: −1, no cue.
         let pl = owner();
         let mut p = chain(GOLEM_FIST);
@@ -596,7 +610,7 @@ mod tests {
         p.pos = Vec2::new(330.0 + 200.0 - p.w * 0.5, 341.0 - p.h * 0.5);
         chain_step(&mut p, &air_world(), Some(&pl), true, None, false);
         assert_eq!(p.local_ai[0], 200.0);
-        // The cue rides the PRE-integration position (`:24781` plays
+        // The cue rides the PRE-integration position (`:25014` plays
         // before UpdatePosition): spawn (515, 326), the seek moves −30.
         assert_eq!(p.wants_sound, Some((2, 14, 515.0, 326.0, 0.0, 1.0)));
         // Inside 150 the pin is −1 (the second tick reads localAI != 0
@@ -611,7 +625,7 @@ mod tests {
 
     #[test]
     fn the_blocked_move_arms_the_return_without_reversing() {
-        // `:19512-19571` — style 13 sets ai[0] = 1, NO reversal; the
+        // `:19531-19592` — style 13 sets ai[0] = 1, NO reversal; the
         // harpoon zeroes both axes; the Dig thud queues.
         let mut w = air_world();
         // A solid wall at tile x = 22 (px 352..368).
@@ -642,7 +656,7 @@ mod tests {
 
     #[test]
     fn the_item_rotation_tail_gates_on_alpha_and_held_shoot() {
-        // `:22518-22543` — alpha > 0 or a foreign held shoot: no write.
+        // `:22655-22680` — alpha > 0 or a foreign held shoot: no write.
         let pl = owner();
         let mut p = chain(CHAIN_KNIFE);
         p.alpha = 255;
@@ -664,7 +678,7 @@ mod tests {
 
     #[test]
     fn the_return_direction_freezes() {
-        // `:17283` — ai[0] == 1 excludes the flip; outbound follows X.
+        // `:17292` — ai[0] == 1 excludes the flip; outbound follows X.
         let pl = owner();
         let mut p = chain(CHAIN_KNIFE);
         p.alpha = 0;

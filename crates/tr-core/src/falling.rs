@@ -4,8 +4,8 @@
 //! (`:86514-86570`). The tile-fall flight is `Projectile.AI_010`'s
 //! `ai[0] == 1f` mode (`velocity.Y += 0.41f` per tick).
 //!
-//! The `TileID.Sets.Falling` kinds: 53 sand, 234 ebonsand, 112 crimsand,
-//! 116 sandstone, 224, 123 silt, 330-333 the snow variants, 495 — verbatim.
+//! The `TileID.Sets.Falling` kinds: 53 sand, 112 ebonsand, 234 crimsand,
+//! 116 pearlsand, 224, 123 silt, 330-333 the snow variants, 495 — verbatim.
 //!
 //! The trigger runs from the tile-change path (the C# `TileFrame`'s
 //! `:81380` check); the spawned projectile rides the app pool's data path
@@ -124,12 +124,28 @@ pub fn check_falling(world: &World, x: i32, y: i32) -> Option<FallSpawn> {
     })
 }
 
+/// `WorldGen.SpawnFallingBlockProjectile`'s client refusal (`WorldGen.cs:87635-
+/// 87638`): `if (Main.netMode == 1) return false;` — a client-side break never
+/// spawns a local sandfall projectile (the host's spawn is replicated). The
+/// pure [`check_falling`] carries no net-mode input (the projectile probe and
+/// the tests use it), so the tile-frame/edit callers go through this guard.
+pub fn check_falling_for_net(world: &World, x: i32, y: i32, net_mode: u8) -> Option<FallSpawn> {
+    if net_mode == 1 {
+        return None;
+    }
+    check_falling(world, x, y)
+}
+
 // W4-d1 retired the frozen-tail flight helpers when the natural-fall
-// spawner moved to the data path (`projectile_ai_falling` owns that arm's
-// gravity ladder and `death_place` owns its landing). The union keeps the
-// other branch's `falling_tile` projectile mode, which still rides the
-// per-sub-step 0.41 gravity + the bottom-edge landing probes, so the
-// helpers stay: both mechanics are lossless in the merged tree.
+// spawner moved to the data path: `projectile_ai_falling` owns that arm's
+// gravity ladder and `death_place` owns its landing (the C# placement gate
+// is the plain `!Main.tile[x, y].active()` at `Projectile.cs:79255` plus the
+// below-tile 314/421/422 + `BlockBelowMakesSandFall` refusals, `:79261-
+// 79282`). The old `landed`/`can_place_back` predicates were dead — the
+// `falling_tile` field stays `None` on every slot
+// (`projectile_ai_falling.rs:20-21`) — and contradicted that gate, so they
+// are removed. The two data constants below stay (`TIME_LEFT_DEFAULT` is the
+// app's `SetDefaults` timeLeft).
 
 /// The tile-fall flight: `AI_010`'s `ai[0] == 1f` mode — `velocity.Y +=
 /// 0.41f` per tick, the landing when the tile below is solid.
@@ -137,34 +153,6 @@ pub const TILE_FALL_GRAVITY: f32 = 0.41;
 
 /// The falling projectile's `SetDefaults` `timeLeft` (3600).
 pub const TIME_LEFT_DEFAULT: i32 = 3600;
-
-/// Whether the falling block at the pixel position has landed (the tile
-/// below its bottom edge is solid).
-pub fn landed(world: &World, x: f32, y: f32) -> bool {
-    // The 10×10 sand ball box; the bottom edge's tile row.
-    let bottom = y + 10.0;
-    let tx = (x / 16.0) as i32;
-    let ty = (bottom / 16.0) as i32;
-    world
-        .tile(tx, ty)
-        .is_some_and(|t| t.active() && crate::tiledata::TILE_SOLID.has(t.kind))
-}
-
-/// Whether the tile can be placed back at the landing position (the C#
-/// `WorldGen.PlaceTile`'s occupied check).
-pub fn can_place_back(world: &World, x: f32, y: f32, tile_kind: u16) -> bool {
-    let tx = (x / 16.0) as i32;
-    let ty = (y / 16.0) as i32;
-    if !world.in_bounds(tx, ty) {
-        return false;
-    }
-    let Some(t) = world.tile(tx, ty) else {
-        return false;
-    };
-    // The landing spot must be free (or hold the liquid the block sinks
-    // into) and not solid.
-    !t.active() || (!crate::tiledata::TILE_SOLID.has(t.kind) && t.kind != tile_kind)
-}
 
 #[cfg(test)]
 mod tests {
@@ -217,6 +205,7 @@ mod tests {
         assert_eq!(sandfall_proj_data(112), (56, 10));
         assert_eq!(sandfall_proj_data(59), (39, 10));
         assert_eq!(sandfall_proj_data(234), (241, 10));
+        assert_eq!(sandfall_proj_data(116), (67, 10), "pearlsand");
         assert_eq!(sandfall_proj_data(330), (411, 0), "the snow variants dmg 0");
         assert_eq!(sandfall_proj_data(333), (414, 0));
         assert_eq!(sandfall_proj_data(495), (812, 10));
@@ -264,24 +253,5 @@ mod tests {
         }
         assert!(!is_falling_kind(1));
         assert!(TILE_SOLID.has(53), "the sand is solid");
-    }
-
-    #[test]
-    fn the_landing_check_uses_the_solid_below() {
-        let mut w = world();
-        put(&mut w, 10, 24, 1);
-        // The falling block's bottom edge at y px 394 sits inside the solid
-        // tile row 24 → landed.
-        assert!(landed(&w, 160.0, 384.0));
-        // Higher up: not landed.
-        assert!(!landed(&w, 160.0, 300.0));
-    }
-
-    #[test]
-    fn the_placement_needs_a_free_spot() {
-        let mut w = world();
-        put(&mut w, 10, 25, 1);
-        assert!(!can_place_back(&w, 160.0, 400.0, 53), "the solid spot");
-        assert!(can_place_back(&w, 160.0, 300.0, 53), "the air spot");
     }
 }

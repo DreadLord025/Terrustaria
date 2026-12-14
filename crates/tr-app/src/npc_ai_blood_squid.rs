@@ -1,9 +1,9 @@
 //! W4-d11 DOC-SWEEP — the BloodSquid (619)'s `AI_005_EaterOfSouls` branches
-//! (`NPC.cs:50244-50725`): the type-619 arms inside the shared hover family,
+//! (`NPC.cs:50841-51521`): the type-619 arms inside the shared hover family,
 //! split out so the family machine (`npc_ai.rs::hover_step`) stays the
 //! generic body. The C# order, verbatim:
 //!
-//! * `:50254-50292` — the head block: the daytime rise (-0.3 vy) +
+//! * `:50851-50889` — the head block: the daytime rise (-0.3 vy) +
 //!   `EncourageDespawn(60)`, the alpha-255 first-tick launch (spriteDir =
 //!   direction, vy = -6, the 35-dust burst), the -15 alpha fade and the
 //!   2-dust per-tick trail while alpha != 0. The burst's 35 `NewDustDirect`
@@ -11,19 +11,18 @@
 //!   4 more; this duplicate consumes NONE of them (it takes no RNG), so a
 //!   caller must replay them on the shared stream — `npc.rs::update_hover`
 //!   does exactly that.
-//! * `:50323-50327` — the parameter pair: num 6, num2 0.1.
-//! * `:50446`/`:50447` — flag4 true / flag5 false: the drift block runs
-//!   EVERY tick (`:50450`'s `(num7 > 100) | flag4`), the ±0.023 ai[0]
+//! * `:50920-50924` — the parameter pair: num 6, num2 0.1.
+//! * `:51044`/`:51045` — flag4 true / flag5 false: the drift block runs
+//!   EVERY tick (`:51048`'s `(num7 > 100) | flag4`), the ±0.023 ai[0]
 //!   wander with the ±100/200 clamps; inside 150 px the aim adds
-//!   `num4/num5 * 0.007` (`:50474-50478`).
-//! * `:50485-50488` — below the target's centre - 200: vy -= 0.3.
-//! * `:50547-50578` — the plain approach (flag5 false: no double-add).
-//! * `:50643-50646` — the aim rotation (atan2 - 1.57).
-//! * `:50656-50694` — the tile bounce at 0.7 with the small-velocity
-//!   clamps + the per-tick 5-dust trail (also not reproduced: the kill
-//!   carries its own `NewDust` jitter draw, so this duplicate stays
-//!   draw-neutral).
-//! * `:50714-50725` — the wet rise: vy>0 ×0.95, -0.3, floor -2.
+//!   `num4/num5 * 0.007` (`:51072-51076`).
+//! * `:51083-51086` — below the target's centre - 200: vy -= 0.3.
+//! * `:51147-51178` — the plain approach (flag5 false: no double-add).
+//! * `:51245-51248` — the aim rotation (atan2 - 1.57).
+//! * `:51258-51296` — the tile bounce at 0.7 with the small-velocity
+//!   clamps + ONE type-5 dust (`:51292-51296`: not reproduced, so this
+//!   duplicate stays draw-neutral).
+//! * `:51316-51327` — the wet rise: vy>0 ×0.95, -0.3, floor -2.
 //!
 //! Deviations (recorded): this standalone copy does NOT reproduce the dust
 //! at all — neither the bodies nor their `NewDustDirect` position/velocity
@@ -34,43 +33,54 @@
 //! `npc.rs::update_hover` owns the burst/trail draws. `Lighting.AddLight`
 //! is not on the 619 path. The `netOffset` add/subtract pairs are no-ops
 //! in the single-player port (`net_offset` is zero on the host).
+//!
+//! Dead-shard note (audit a04-s008-3): this copy has NO live caller — the
+//! real 619 path is `npc.rs::update_hover` + `blood_squid_attack` +
+//! `npc_ai::hover_flee`. Two C# blocks of the 619 arm are therefore not
+//! reproduced here either: the `localAI[0]` volley (`NPC.cs:51480-51510`,
+//! implemented live in `blood_squid_attack`) and the dead-target despawn
+//! (`NPC.cs:51512-51516` — 619 is exempt from the `Main.IsItDay()` arm, so
+//! only `| flag` applies: `velocity.Y -= num2 * 2`, `EncourageDespawn(10)`).
+//! Deleting the shard instead would drop the `pub fn blood_squid_step`
+//! marker pinned by `anchors.txt` (`crates/tr-core/build.rs` fails on a
+//! missing marker), so the copy stays as documentation.
 
 use crate::npc::Npc;
 use crate::npc_ai::{snap8, HoverTarget};
 use tr_core::World;
 
-/// The 619 arm of `AI_005_EaterOfSouls` (`NPC.cs:50244-50725`).
+/// The 619 arm of `AI_005_EaterOfSouls` (`NPC.cs:50841-51521`).
 /// `day_time` is `Main.dayTime`; the target is the family's
 /// `GetTargetData` snapshot (the caller ran `TargetClosest` —
-/// `:50250-50253` — before the arm).
+/// `:50847-50849` — before the arm).
 pub fn blood_squid_step(npc: &mut Npc, _world: &World, target: HoverTarget, day_time: bool) {
     debug_assert_eq!(npc.kind, crate::npc::NpcKind::BloodSquid);
     let (w, h) = npc.size();
-    // `:50254-50260` — the daytime rise + the despawn encouragement.
+    // `:50853-50857` — the daytime rise + the despawn encouragement.
     if day_time {
         npc.vy -= 0.3;
         npc.encourage_despawn(60);
     }
-    // `:50262-50274` — the alpha-255 launch tick. The 35-dust burst (and
+    // `:50859-50871` — the alpha-255 launch tick. The 35-dust burst (and
     // its 70 `NextFloat` draws) is not reproduced here — see the header's
     // draw-skip note.
     if npc.alpha == 255 {
         npc.sprite_dir = npc.facing;
         npc.vy = -6.0;
     }
-    // `:50275-50279` — the fade (the u8 saturating form of `alpha -= 15;
+    // `:50872-50876` — the fade (the u8 saturating form of `alpha -= 15;
     // if (alpha < 0) alpha = 0`).
     npc.alpha = npc.alpha.saturating_sub(15);
-    // `:50280-50290` — the 2-dust trail while fading: not reproduced.
-    // `:50323-50327` — num 6, num2 0.1.
+    // `:50877-50887` — the 2-dust trail while fading: not reproduced.
+    // `:50920-50924` — num 6, num2 0.1.
     let (num, num2) = (6.0f32, 0.1f32);
-    // `:50418-50428` — the 8-px grid aim (the family's snap).
+    // `:51016-51026` — the 8-px grid aim (the family's snap).
     let (cx, cy) = (npc.x + w * 0.5, npc.y + h * 0.5);
     let mut num4 = snap8(target.center_x) - snap8(cx);
     let mut num5 = snap8(target.center_y) - snap8(cy);
     let num6 = (num4 * num4 + num5 * num5).sqrt();
     let num7 = num6;
-    // `:50434-50444` — the zero-distance keeps the velocity; else scale
+    // `:51032-51042` — the zero-distance keeps the velocity; else scale
     // to num.
     if num6 == 0.0 {
         num4 = npc.vx;
@@ -80,7 +90,7 @@ pub fn blood_squid_step(npc: &mut Npc, _world: &World, target: HoverTarget, day_
         num4 *= s;
         num5 *= s;
     }
-    // `:50446-50473` — flag4 true: the drift runs every tick.
+    // `:51046-51071` — flag4 true: the drift runs every tick.
     npc.ai[0] += 1.0;
     if npc.ai[0] > 0.0 {
         npc.vy += 0.023;
@@ -95,19 +105,19 @@ pub fn blood_squid_step(npc: &mut Npc, _world: &World, target: HoverTarget, day_
     if npc.ai[0] > 200.0 {
         npc.ai[0] = -200.0;
     }
-    // `:50474-50478` — the close-range aim add.
+    // `:51072-51076` — the close-range aim add.
     if num7 < 150.0 {
         npc.vx += num4 * 0.007;
         npc.vy += num5 * 0.007;
     }
-    // `:50480-50488` — the dead-target flee, else the below-target rise.
+    // `:51078-51086` — the dead-target flee, else the below-target rise.
     if target.dead {
         num4 = npc.facing as f32 * num / 2.0;
         num5 = -num / 2.0;
     } else if cy > target.center_y - 200.0 {
         npc.vy -= 0.3;
     }
-    // `:50547-50578` — the approach (flag5 false: no double-add).
+    // `:51147-51178` — the approach (flag5 false: no double-add).
     if npc.vx < num4 {
         npc.vx += num2;
     } else if npc.vx > num4 {
@@ -118,9 +128,9 @@ pub fn blood_squid_step(npc: &mut Npc, _world: &World, target: HoverTarget, day_
     } else if npc.vy > num5 {
         npc.vy -= num2;
     }
-    // `:50643-50646` — the aim rotation.
+    // `:51245-51248` — the aim rotation.
     npc.rotation = num5.atan2(num4) - 1.57;
-    // `:50656-50688` — the tile bounce (num14 = 0.7, `:50658`). AI_005 does
+    // `:51258-51290` — the tile bounce (num14 = 0.7, `:51260`). AI_005 does
     // NOT integrate movement (the C# runs `UpdateCollision` AFTER `AI()`,
     // `:90490-90498`), so the bounce reads the PREVIOUS tick's
     // `collideX`/`collideY` latches and `oldVelocity` (`:92538` capture) —
@@ -145,9 +155,10 @@ pub fn blood_squid_step(npc: &mut Npc, _world: &World, target: HoverTarget, day_
             npc.vy = -2.0;
         }
     }
-    // `:50690-50694` — the per-tick 5-dust trail: not reproduced (no body,
-    // no draws — see the header's draw-skip note).
-    // `:50714-50725` — the wet rise (the C# runs it BEFORE `UpdateCollision`).
+    // `:51292-51296` — ONE type-5 dust per tick, not reproduced (the
+    // `NewDust` position/velocity args are all read from the NPC, so this
+    // duplicate stays draw-neutral).
+    // `:51316-51327` — the wet rise (the C# runs it BEFORE `UpdateCollision`).
     if npc.wet {
         if npc.vy > 0.0 {
             npc.vy *= 0.95;
@@ -157,10 +168,11 @@ pub fn blood_squid_step(npc: &mut Npc, _world: &World, target: HoverTarget, day_
             npc.vy = -2.0;
         }
     }
-    // The family tail's facing write (`npc_ai.rs::hover_step`'s
-    // `:50418`-derived facing — the C# AI_005 has no facing write of its
-    // own for 619; the port's hover family sets it from the target).
-    npc.facing = if target.center_x >= cx { 1 } else { -1 };
+    // No facing write: `AI_005_EaterOfSouls` never assigns `direction`
+    // (reads only, at `NPC.cs:50861`, `:51080`, `:51269`/`:51273`), and
+    // `npc_ai.rs::hover_step` does not write `facing` either — so the
+    // bounce clamps and the dead-flee vector above read the NPC's own
+    // `facing`, exactly as the C# does.
 }
 
 // ---------------------------------------------------------------------------
@@ -219,7 +231,7 @@ mod tests {
         assert_eq!(n.kind.net_id(), 619);
     }
 
-    /// `:50262-50279` — the alpha-255 launch tick sets vy = -6 and
+    /// `:50859-50876` — the alpha-255 launch tick sets vy = -6 and
     /// spriteDir = direction; the fade runs -15/tick and floors at 0
     /// (255 -> 240 on the launch tick itself).
     #[test]
@@ -240,7 +252,7 @@ mod tests {
         assert_eq!(n.alpha, 0, "the floor holds");
     }
 
-    /// `:50254-50260` — by day the rise runs and EncourageDespawn(60)
+    /// `:50853-50857` — by day the rise runs and EncourageDespawn(60)
     /// caps the despawn timer; by night neither runs.
     #[test]
     fn w4_d11_sweep_the_daytime_rise_and_despawn_cap() {
@@ -255,7 +267,7 @@ mod tests {
         assert_eq!(m.despawn_timer, 750, "no encouragement by night");
     }
 
-    /// `:50446-50473` — flag4: the drift runs EVERY tick (ai[0]++ then
+    /// `:51046-51071` — flag4: the drift runs EVERY tick (ai[0]++ then
     /// the ±0.023 pair), and ai[0] wraps 200 -> -200.
     #[test]
     fn w4_d11_sweep_the_drift_runs_every_tick_and_wraps() {
@@ -269,10 +281,10 @@ mod tests {
         assert_eq!(n.ai[0], 1.0, "the drift counter runs at any range");
         n.ai[0] = 200.0;
         blood_squid_step(&mut n, &w, t, false);
-        assert_eq!(n.ai[0], -200.0, "201 wraps to -200 (:50469-50472)");
+        assert_eq!(n.ai[0], -200.0, "201 wraps to -200 (:51067-51070)");
     }
 
-    /// `:50714-50725` — the wet rise: vy>0 damps ×0.95, then -0.3, and
+    /// `:51316-51327` — the wet rise: vy>0 damps ×0.95, then -0.3, and
     /// the -2 floor holds.
     #[test]
     fn w4_d11_sweep_the_wet_rise_floors_at_minus_two() {

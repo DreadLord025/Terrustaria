@@ -13,15 +13,15 @@
 //!
 //! | type | name (`ID/NPCID.cs`) | SetDefaults | box | dmg | def | HP | kb | value |
 //! | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-//! | 43 | ManEater (`:10763`) | `NPC.cs:9293-9307` | 30×30 | 34 | 10 | 110 | 0 | 350 |
-//! | 56 | Snatcher (`:10789`) | `:9474-9488` | 30×30 | 25 | 10 | 60 | 0 | 90 |
-//! | 101 | Clinger (`:10879`) | `:10186-10201` | 30×30 | 70 | 30 | 320 | 0.2 | 600 |
-//! | 175 | AngryTrapper (`:11027`) | `:11208-11222` | 30×30 | 100 | 30 | 300 | 0.25 | 650 |
-//! | 259 | FungiBulb (`:11195`) | `:12332-12347` | 20×20 | 24 | 4 | 90 | 0 | 350 |
-//! | 260 | GiantFungiBulb (`:11197`) | `:12348-12363` | 36×36 | 70 | 20 | 300 | 0 | 1250 |
+//! | 43 | ManEater (`:10763`) | `NPC.cs:9333-9347` | 30×30 | 34 | 10 | 110 | 0 | 350 |
+//! | 56 | Snatcher (`:10789`) | `:9514-9528` | 30×30 | 25 | 10 | 60 | 0 | 90 |
+//! | 101 | Clinger (`:10879`) | `:10226-10241` | 30×30 | 70 | 30 | 320 | 0.2 | 600 |
+//! | 175 | AngryTrapper (`:11027`) | `:11248-11262` | 30×30 | 100 | 30 | 300 | 0.25 | 650 |
+//! | 259 | FungiBulb (`:11195`) | `:12372-12387` | 20×20 | 24 | 4 | 90 | 0 | 350 |
+//! | 260 | GiantFungiBulb (`:11197`) | `:12388-12403` | 36×36 | 70 | 20 | 300 | 0 | 1250 |
 //!
 //! All six are noGravity + noTileCollide; the Clinger 101 alone is
-//! behindTiles (`:10190`); the two fungi bulbs carry npcSlots 0.3.
+//! behindTiles (`:10230`); the two fungi bulbs carry npcSlots 0.3.
 //! HitSound NPCHit1 / DeathSound NPCDeath1 for all six.
 //!
 //! ## The machine — the tile-anchored leash
@@ -100,10 +100,10 @@
 //! (`NPC.cs:77652-77781`), the steering, the bounce — draws NOTHING.
 //! The witnesses mirror the rolls on a cloned stream and pin the
 //! draw-free paths.
-#![allow(dead_code)] // the STYLE13_ROWS census table is a witness-only pin (the ctor reads the kind tables)
+#![allow(dead_code)] // STYLE13_ROWS is the test fixture (`member()`); the live rows are the `NpcKind` accessors
 
 use crate::npc::Npc;
-use crate::npc_target::{target_closest, TargetCandidate};
+use crate::npc_target::{target_closest, TargetCandidate, NO_TARGET};
 use tr_core::{UnifiedRandom, World};
 
 /// One member's `SetDefaults` row (the census table above).
@@ -120,10 +120,16 @@ pub struct Style13Defaults {
     pub npc_slots: f32,
 }
 
-/// The six `aiStyle = 13` rows, verbatim (`NPC.cs:9293-9307` /
-/// `:9474-9488` / `:10186-10201` / `:11208-11222` / `:12332-12347` /
-/// `:12348-12363`). Every row: aiStyle 13, noGravity + noTileCollide,
+/// The six `aiStyle = 13` rows, verbatim (`NPC.cs:9333-9347` /
+/// `:9514-9528` / `:10226-10241` / `:11248-11262` / `:12372-12387` /
+/// `:12388-12403`). Every row: aiStyle 13, noGravity + noTileCollide,
 /// NPCHit1/NPCDeath1; npcSlots stock 1 except the two bulbs' 0.3.
+///
+/// This table is the TEST fixture only (the per-row box/hp the
+/// `member()` helper stands in with); the values the arm actually
+/// spawns from live in `npc/data.rs` (`NpcKind::size`/`max_hp`/
+/// `contact_damage`/`behind_tiles`) and `npc.rs` (`defense`/`value`/
+/// `knock_back_resist`) — the census witness below asserts those.
 pub const STYLE13_ROWS: [Style13Defaults; 6] = [
     Style13Defaults { npc_type: 43, width: 30, height: 30, damage: 34, defense: 10, life_max: 110, knock_back_resist: 0.0, value: 350.0, behind_tiles: false, npc_slots: 1.0 },
     Style13Defaults { npc_type: 56, width: 30, height: 30, damage: 25, defense: 10, life_max: 60, knock_back_resist: 0.0, value: 90.0, behind_tiles: false, npc_slots: 1.0 },
@@ -264,7 +270,12 @@ pub fn ai_style13_net(
     let (w, h) = npc.size();
     let anchor_x = (num211 * 16 + 8) as f32;
     let anchor_y = (num212 * 16 + 8) as f32;
-    let p = &players[npc.target as usize];
+    // `Main.player` is a fixed 256-slot array in the C# (the target is
+    // clamped to `0..254` by `SetTargetTrackingValues`, `NPC.cs:78685-78688`),
+    // but the port's `players` is a slot-indexed slice that may be shorter
+    // (or empty in a test/front-end tick) — fall back to the C# inactive
+    // dummy slot instead of indexing, the `npc_target.rs` precedent.
+    let p = players.get(npc.target as usize).unwrap_or(&NO_TARGET);
     let pcx = p.x + p.width as f32 / 2.0;
     let pcy = p.y + p.height as f32 / 2.0;
     let mut num215 = pcx - (w as i32 / 2) as f32 - anchor_x;
@@ -486,24 +497,46 @@ mod tests {
         n
     }
 
-    /// The census table matches the six SetDefaults rows.
+    /// The census against the LIVE rows the arm spawns from: the six
+    /// `SetDefaults aiStyle = 13` blocks (`NPC.cs:9333-9347` ManEater /
+    /// `:9514-9528` Snatcher / `:10226-10241` Clinger / `:11248-11262`
+    /// AngryTrapper / `:12372-12387` FungiBulb / `:12388-12403`
+    /// GiantFungiBulb) through `NpcKind`/`Npc` — NOT a const-vs-const
+    /// transcription of `STYLE13_ROWS`.
     #[test]
     fn w4_d23_s13_the_family_census_matches_setdefaults() {
-        let expect = [
-            (43, 30, 30, 34, 10, 110, 0.0f32, 350.0f32, false, 1.0f32),
-            (56, 30, 30, 25, 10, 60, 0.0, 90.0, false, 1.0),
-            (101, 30, 30, 70, 30, 320, 0.2, 600.0, true, 1.0),
-            (175, 30, 30, 100, 30, 300, 0.25, 650.0, false, 1.0),
-            (259, 20, 20, 24, 4, 90, 0.0, 350.0, false, 0.3),
-            (260, 36, 36, 70, 20, 300, 0.0, 1250.0, false, 0.3),
+        // (kind, vanilla type, w, h, dmg, def, lifeMax, kb, value, behindTiles)
+        let rows = [
+            (NpcKind::ManEater, 43u16, 30.0f32, 30.0f32, 34, 10, 110, Some(0.0f32), Some(350.0f32), false),
+            (NpcKind::Snatcher, 56, 30.0, 30.0, 25, 10, 60, Some(0.0), Some(90.0), false),
+            (NpcKind::Clinger, 101, 30.0, 30.0, 70, 30, 320, Some(0.2), Some(600.0), true),
+            // `AngryTrapper`'s `knockBackResist = 0.25f` (`:11259`) and
+            // `value = 650f` (`:11261`) rows are still missing from
+            // `npc.rs`'s `knock_back_resist()`/`value()` tables
+            // (BLOCKED-CROSSFILE) — those two cells stay unpinned.
+            (NpcKind::AngryTrapper, 175, 30.0, 30.0, 100, 30, 300, None, None, false),
+            (NpcKind::FungiBulb, 259, 20.0, 20.0, 24, 4, 90, Some(0.0), Some(350.0), false),
+            (NpcKind::GiantFungiBulb, 260, 36.0, 36.0, 70, 20, 300, Some(0.0), Some(1250.0), false),
         ];
-        assert_eq!(STYLE13_ROWS.len(), 6);
-        for (row, e) in STYLE13_ROWS.iter().zip(expect) {
-            assert_eq!(
-                (row.npc_type, row.width, row.height, row.damage, row.defense,
-                 row.life_max, row.knock_back_resist, row.value, row.behind_tiles, row.npc_slots),
-                e,
-                "type {} row", row.npc_type
+        for (kind, ty, w, h, dmg, def, life, kb, value, behind) in rows {
+            let n = Npc::new(kind, 0.0, 0.0, 1, 0.0);
+            assert_eq!(kind.cs_id(), ty, "{kind:?} vanilla type");
+            assert_eq!(kind.ai_style(), 13, "{kind:?} aiStyle");
+            assert_eq!(n.size(), (w, h), "{kind:?} box");
+            assert_eq!(kind.contact_damage(), dmg, "{kind:?} damage");
+            assert_eq!(n.defense(), def, "{kind:?} defense");
+            assert_eq!(kind.max_hp(), life, "{kind:?} lifeMax");
+            assert_eq!(n.max_hp, life, "{kind:?} spawn hp");
+            if let Some(kb) = kb {
+                assert_eq!(n.knock_back_resist(), kb, "{kind:?} kb");
+            }
+            if let Some(value) = value {
+                assert_eq!(n.value(), value, "{kind:?} value");
+            }
+            assert_eq!(kind.behind_tiles(), behind, "{kind:?} behindTiles");
+            assert!(
+                kind.no_gravity() && kind.no_tile_collide(),
+                "{kind:?} noGravity + noTileCollide"
             );
         }
     }

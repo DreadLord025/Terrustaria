@@ -1,4 +1,4 @@
-//! S1-E-7 wave F — the `Player.UpdateBuffs` FRAME (`Player.cs:9855-12069`):
+//! S1-E-7 wave F — the `Player.UpdateBuffs` FRAME (`Player.cs:9930-12143`):
 //! the statements AROUND the arm chain that no arm-wave's range includes.
 //!
 //! Claim + live-set census: `docs/research/28f-wave-f-claim.md`. Every one
@@ -6,52 +6,56 @@
 //! landed waves A-D or the in-flight c17/c18/d71/d73/d74 claims — this
 //! wave re-ports NO arm id. The genuinely unclaimed remainder is the frame:
 //!
-//! - the soulDrain head (`:9857-9860`): `AddBuff(151, 2)` while the
+//! - the soulDrain head (`:9932-9935`): `AddBuff(151, 2)` while the
 //!   Spirit Flame's drain counter runs;
-//! - the DontStarve head (`:9861-9864`): `UpdateStarvingState(true)`
-//!   (helper `:12152-12182`) — the 332 Well Fed re-grant when no fed-state
+//! - the DontStarve head (`:9936-9939`): `UpdateStarvingState(true)`
+//!   (helper `:12228-12258`) — the 332 Well Fed re-grant when no fed-state
 //!   buff is live;
-//! - the per-tick `UpdateHungerBuffs()` tail (`:12046`, helper
-//!   `:12098-12150`) — the 332→333→334 expiry ladder. The helper's slot
+//! - the per-tick `UpdateHungerBuffs()` tail (`:12121`, helper
+//!   `:12174-12226`) — the 332→333→334 expiry ladder. The helper's slot
 //!   logic is the keep-one survivor in `potions.rs` (the drink path's
 //!   `try_to_reset_hunger_to_neutral` already calls it); this module adds
 //!   only the missing PER-TICK call site + the emote/sound requests the
 //!   potions port deferred;
-//! - the luckPotion diff tail (`:12047-12051`): `luckNeedsSync` +
+//! - the luckPotion diff tail (`:12122-12126`): `luckNeedsSync` +
 //!   `oldLuckPotion` bookkeeping;
-//! - the lavaOpacity fade ladder (`:12052-12067`): the 0.04/tick fade
+//! - the lavaOpacity fade ladder (`:12127-12142`): the 0.04/tick fade
 //!   between 0.4 (lavaVision + lavaWet) and 1.0.
 //!
-//! The loop preamble (`:9865-9874`, the slot skip + the
+//! The loop preamble (`:9940-9949`, the slot skip + the
 //! `TimeLeftDoesNotDecrease` decrement) is ALREADY live
 //! (`buffs.rs::update_buffs_tick`) — witness-only here, not re-ported.
 //!
 //! Disjoint-wave design (the wave-B/C/D/E/G/H seam pattern): a PURE
 //! accumulator — `run_buff_frame` folds one tick's frame writes into
 //! `FrameEffects` + `FrameState`; the hunger slot writes run on
-//! `BuffSlots` through the `potions.rs` keep-one helper. Wiring into the
-//! live tick rides the waves' merge step — until then the module is
-//! test-only: no runtime behaviour change, no RNG or fixed-step-order
-//! change. `player.rs` is untouched.
+//! `BuffSlots` through the `potions.rs` keep-one helper. The merge step has
+//! landed: the frame tails run LIVE every tick through
+//! `buff_frame_wiring::update_buff_frame` (`player.rs:14865`, inside
+//! `update_with_grapple`) — the soulDrain/DontStarve head grants, the
+//! per-tick hunger call, the luck diff and the lava fade all execute. The
+//! persistent fields live in `Player.frame_state` (`player.rs:4350`, reset
+//! to `lava_opacity = 1.0` at `player.rs:5307`). The frame itself draws no
+//! RNG and adds no fixed-step stage, so the tick order is unchanged.
 //!
-//! RNG census of the frame: ZERO direct `Main.rand` draws (`:9857-9864`,
-//! `:12046-12067`, `:12098-12182` scanned). `AddBuff` draws no rand
+//! RNG census of the frame: ZERO direct `Main.rand` draws (`:9932-9939`,
+//! `:12121-12142`, `:12174-12258` scanned). `AddBuff` draws no rand
 //! (`buffs.rs::add_buff` is the verbatim port); the emote makes are
 //! deterministic (`emotes.rs::new_bubble` mirrors `EmoteBubble.NewBubble`
 //! `:116-131`) — recorded as REQUESTS; the `SoundID.Hungry` play
-//! (`:12138`, `SoundID.cs:1711`'s trackable) rides the audio seam —
+//! (`:12214`, `SoundID.cs:1711`'s trackable) rides the audio seam —
 //! recorded as a REQUEST.
 
 use crate::buffs::{BuffSlots, MAX_BUFFS};
 
-/// `Player.lavaOpacity`'s initial value (`Player.cs:1534`: `= 1f`).
+/// `Player.lavaOpacity`'s initial value (`Player.cs:1518`: `= 1f`).
 pub const LAVA_OPACITY_INITIAL: f32 = 1.0;
-/// The fade floor while lavaVision + lavaWet (`Player.cs:12052-12057`).
+/// The fade floor while lavaVision + lavaWet (`Player.cs:12127-12132`).
 pub const LAVA_OPACITY_FLOOR: f32 = 0.4;
-/// The fade step per tick, both directions (`Player.cs:12054`/`:12062`).
+/// The fade step per tick, both directions (`Player.cs:12129`/`:12137`).
 pub const LAVA_OPACITY_STEP: f32 = 0.04;
 /// The Well Fed grant while no fed-state buff is live
-/// (`Player.cs:12171`/`:12175`): 18000 normally, 28800 under remix+dontStarve.
+/// (`Player.cs:12247`/`:12251`): 18000 normally, 28800 under remix+dontStarve.
 pub const STARVING_FED_TIME: i32 = 18_000;
 pub const STARVING_FED_TIME_REMIX: i32 = 28_800;
 
@@ -60,14 +64,14 @@ pub const STARVING_FED_TIME_REMIX: i32 = 28_800;
 /// matching every other ported `UpdateBuffs` piece.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct FrameContext {
-    /// `Player.soulDrain` (`Player.cs:820`) — the Spirit Flame's drain
-    /// counter; the head grants buff 151 while it is positive (`:9857`).
+    /// `Player.soulDrain` (`Player.cs:806`) — the Spirit Flame's drain
+    /// counter; the head grants buff 151 while it is positive (`:9932`).
     pub soul_drain: i32,
     /// `Main.dontStarveWorld` — the seed flag (`SeedFlags::DONT_STARVE`).
     pub dont_starve: bool,
     /// `Main.remixWorld` — the seed flag (`SeedFlags::REMIX`).
     pub remix: bool,
-    /// `Player.luckPotion` (`Player.cs:1134`) — the buff-257 tier the
+    /// `Player.luckPotion` (`Player.cs:1120`) — the buff-257 tier the
     /// wave-A scan derived this tick (`player.rs:6684`).
     pub luck_potion: u8,
     /// `Player.lavaVision` — the Lava Shark mount / Obsidian Rose grant.
@@ -77,8 +81,8 @@ pub struct FrameContext {
 }
 
 /// The persistent frame fields the port lacks — the C# `Player` fields
-/// `oldLuckPotion` (`Player.cs:1136`, a byte) and `lavaOpacity`
-/// (`Player.cs:1534`, `= 1f`). Neither is cleared by `ResetEffects`; the
+/// `oldLuckPotion` (`Player.cs:1122`, a byte) and `lavaOpacity`
+/// (`Player.cs:1518`, `= 1f`). Neither is cleared by `ResetEffects`; the
 /// caller keeps one of these per player across ticks.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct FrameState {
@@ -92,7 +96,7 @@ impl Default for FrameState {
     fn default() -> Self {
         Self {
             old_luck_potion: 0,
-            lava_opacity: LAVA_OPACITY_INITIAL, // `:1534`
+            lava_opacity: LAVA_OPACITY_INITIAL, // `:1518`
         }
     }
 }
@@ -103,14 +107,14 @@ impl Default for FrameState {
 /// `EmoteSystem`/audio seams (the wave-C pet-spawn precedent).
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct FrameEffects {
-    /// `Player.luckNeedsSync = true` (`:12049`) — the tier changed; the
+    /// `Player.luckNeedsSync = true` (`:12124`) — the tier changed; the
     /// packet-134 send itself is net-only (`luck.rs`'s documented seam).
     pub luck_needs_sync: bool,
     /// `EmoteBubble.MakeLocalPlayerEmote(N)` requests in C# order:
-    /// 146 (the starving re-grant, `:12179`), 147 (332 expiry, `:12118`),
-    /// 148 (333 expiry, `:12137`).
+    /// 146 (the starving re-grant, `:12255`), 147 (332 expiry, `:12194`),
+    /// 148 (333 expiry, `:12213`).
     pub emotes: Vec<i32>,
-    /// `SoundEngine.PlaySound(SoundID.Hungry)` (`:12138`) — one request
+    /// `SoundEngine.PlaySound(SoundID.Hungry)` (`:12214`) — one request
     /// per 333 expiry; the trackable id rides the audio seam.
     pub hungry_sounds: u32,
 }
@@ -122,14 +126,14 @@ fn is_fed_state(buff_type: i32) -> bool {
     matches!(buff_type, 26 | 206 | 207 | 332 | 333 | 334)
 }
 
-/// `Player.UpdateStarvingState` (`Player.cs:12152-12182`), verbatim: when
+/// `Player.UpdateStarvingState` (`Player.cs:12228-12258`), verbatim: when
 /// NO live fed-state buff exists, grant Well Fed 332 (28800 under
-/// remix+dontStarve `:12169-12171`, else 18000 `:12175`) and — with
-/// `withEmote` — request emote 146 (`:12177-12180`). The myPlayer gate
-/// (`:12154`) always holds in the single-player port.
+/// remix+dontStarve `:12245-12247`, else 18000 `:12251`) and — with
+/// `withEmote` — request emote 146 (`:12253-12256`). The myPlayer gate
+/// (`:12230`) always holds in the single-player port.
 ///
 /// Returns true when the grant was made. The grant carries the FULL
-/// `:12171`/`:12175` time, exactly like the C# before its `:9865-9874` loop
+/// `:12247`/`:12251` time, exactly like the C# before its `:9940-9949` loop
 /// tick: a caller whose timer head already ran (the live wiring) must call
 /// [`tick_new_head_grants`] so the just-granted slot is decremented once.
 pub fn update_starving_state(
@@ -141,7 +145,7 @@ pub fn update_starving_state(
 ) -> bool {
     let mut fed = false;
     for i in 0..MAX_BUFFS {
-        // `:12161`: `buffTime[i] > 0 && IsFedState[buffType[i]]` — the C#
+        // `:12237`: `buffTime[i] > 0 && IsFedState[buffType[i]]` — the C#
         // reads no `buffType > 0` here (0 is not fed-state either way).
         if slots.buff_time[i] > 0 && is_fed_state(slots.buff_type[i]) {
             fed = true;
@@ -150,13 +154,13 @@ pub fn update_starving_state(
     }
     if !fed {
         let t = if remix && dont_starve {
-            STARVING_FED_TIME_REMIX // `:12171`
+            STARVING_FED_TIME_REMIX // `:12247`
         } else {
-            STARVING_FED_TIME // `:12175`
+            STARVING_FED_TIME // `:12251`
         };
         slots.add_buff(332, t);
         if with_emote {
-            e.emotes.push(146); // `:12179`
+            e.emotes.push(146); // `:12255`
         }
         true
     } else {
@@ -164,8 +168,8 @@ pub fn update_starving_state(
     }
 }
 
-/// The `UpdateBuffs` loop's effect on the two HEAD grants (`:9865-9874`):
-/// after the soulDrain 151 / starving 332 grants (`:9857-9864`), the C#
+/// The `UpdateBuffs` loop's effect on the two HEAD grants (`:9940-9949`):
+/// after the soulDrain 151 / starving 332 grants (`:9932-9939`), the C#
 /// loop decrements every live non-`TimeLeftDoesNotDecrease` slot. The live
 /// wiring's timer head (`buffs.rs::update_buffs_tick`) already ran before
 /// this module, so those two grants are the only live slots it has not
@@ -179,24 +183,24 @@ pub fn tick_new_head_grants(
 ) {
     if soul_drain_granted {
         if let Some(i) = slots.find_buff_index(151) {
-            slots.buff_time[i] -= 1; // `:9873`
+            slots.buff_time[i] -= 1; // `:9948`
         }
     }
     if starving_granted {
         if let Some(i) = slots.find_buff_index(332) {
-            slots.buff_time[i] -= 1; // `:9873`
+            slots.buff_time[i] -= 1; // `:9948`
         }
     }
 }
 
-/// The per-tick `UpdateHungerBuffs()` tail (`Player.cs:12046`): the slot
+/// The per-tick `UpdateHungerBuffs()` tail (`Player.cs:12121`): the slot
 /// ladder is the `potions.rs` keep-one helper (the drink path's
 /// `try_to_reset_hunger_to_neutral` already calls it — no second copy);
 /// this wrapper adds the emote/sound REQUESTS the potions port deferred
 /// ("the emote/sound halves are UI/audio seams", `potions.rs:231-232`).
 ///
 /// The requests are emitted from INSIDE the mutating ladder at the exact
-/// C# statement slot (`:12118` / `:12137-12138`, right after each expiry's
+/// C# statement slot (`:12194` / `:12213-12214`, right after each expiry's
 /// `AddBuff`), not from a pre-ladder snapshot: an earlier iteration's
 /// fed-state `AddBuff` can delete a later fed slot (`:5277-5286`), and the
 /// C# only emits for the slots the loop actually visits.
@@ -209,17 +213,17 @@ pub fn update_hunger_buffs_frame(
     crate::potions::update_hunger_buffs_slots_effects(slots, dont_starve, remix, e);
 }
 
-/// The luckPotion diff tail (`Player.cs:12047-12051`): on a tier change,
+/// The luckPotion diff tail (`Player.cs:12122-12126`): on a tier change,
 /// raise `luckNeedsSync` and latch `oldLuckPotion`. The packet send is
 /// net-only (`luck.rs:16-17`); the bookkeeping is the ported half.
 pub fn luck_potion_diff_tail(ctx: &FrameContext, s: &mut FrameState, e: &mut FrameEffects) {
     if ctx.luck_potion != s.old_luck_potion {
-        e.luck_needs_sync = true; // `:12049`
-        s.old_luck_potion = ctx.luck_potion; // `:12050`
+        e.luck_needs_sync = true; // `:12124`
+        s.old_luck_potion = ctx.luck_potion; // `:12125`
     }
 }
 
-/// The lavaOpacity fade ladder (`Player.cs:12052-12067`), verbatim: while
+/// The lavaOpacity fade ladder (`Player.cs:12127-12142`), verbatim: while
 /// lavaVision AND lavaWet AND above the 0.4 floor, fade DOWN 0.04/tick
 /// (clamped at 0.4); otherwise, while below 1.0, fade UP 0.04/tick
 /// (clamped at 1.0). The f32 arithmetic keeps the C# float drift (0.04 is
@@ -227,43 +231,43 @@ pub fn luck_potion_diff_tail(ctx: &FrameContext, s: &mut FrameState, e: &mut Fra
 /// mid-fade, exactly like the source).
 pub fn lava_opacity_ladder(ctx: &FrameContext, s: &mut FrameState) {
     if ctx.lava_vision && ctx.lava_wet && s.lava_opacity > LAVA_OPACITY_FLOOR {
-        s.lava_opacity -= LAVA_OPACITY_STEP; // `:12054`
+        s.lava_opacity -= LAVA_OPACITY_STEP; // `:12129`
         if s.lava_opacity < LAVA_OPACITY_FLOOR {
-            s.lava_opacity = LAVA_OPACITY_FLOOR; // `:12055-12058`
+            s.lava_opacity = LAVA_OPACITY_FLOOR; // `:12130-12133`
         }
     } else if s.lava_opacity < 1.0 {
-        s.lava_opacity += LAVA_OPACITY_STEP; // `:12062`
+        s.lava_opacity += LAVA_OPACITY_STEP; // `:12137`
         if s.lava_opacity > 1.0 {
-            s.lava_opacity = 1.0; // `:12063-12066`
+            s.lava_opacity = 1.0; // `:12138-12141`
         }
     }
 }
 
 /// One tick of the `UpdateBuffs` frame, in the C# statement order:
-/// the soulDrain head (`:9857-9860`), the DontStarve head (`:9861-9864`),
+/// the soulDrain head (`:9932-9935`), the DontStarve head (`:9936-9939`),
 /// [the arm chain — owned by waves A-H, NOT here], the per-tick hunger
-/// tail (`:12046`), the luck diff (`:12047-12051`), the lava fade
-/// (`:12052-12067`).
+/// tail (`:12121`), the luck diff (`:12122-12126`), the lava fade
+/// (`:12127-12142`).
 ///
 /// The live wiring runs the loop-preamble timer decrement
 /// (`buffs.rs::update_buffs_tick`) BEFORE this helper, so the C# head
-/// (`:9857-9864`) lands after it and the two just-granted slots would skip
+/// (`:9932-9939`) lands after it and the two just-granted slots would skip
 /// their first decrement. `buff_frame_wiring::update_buff_frame` therefore
 /// calls [`tick_new_head_grants`] immediately after the grants to apply the
-/// `:9865-9874` loop tick they are owed. This test-only fold models the head
+/// `:9940-9949` loop tick they are owed. This test-only fold models the head
 /// statements alone (the grant + the emote request), not that caller-side
 /// tick.
 pub fn run_buff_frame(ctx: &FrameContext, slots: &mut BuffSlots, s: &mut FrameState) -> FrameEffects {
     let mut e = FrameEffects::default();
     if ctx.soul_drain > 0 {
-        slots.add_buff(151, 2); // `:9859`
+        slots.add_buff(151, 2); // `:9934`
     }
     if ctx.dont_starve {
-        update_starving_state(slots, &mut e, ctx.dont_starve, ctx.remix, true); // `:9863`
+        update_starving_state(slots, &mut e, ctx.dont_starve, ctx.remix, true); // `:9938`
     }
-    update_hunger_buffs_frame(slots, &mut e, ctx.dont_starve, ctx.remix); // `:12046`
-    luck_potion_diff_tail(ctx, s, &mut e); // `:12047-12051`
-    lava_opacity_ladder(ctx, s); // `:12052-12067`
+    update_hunger_buffs_frame(slots, &mut e, ctx.dont_starve, ctx.remix); // `:12121`
+    luck_potion_diff_tail(ctx, s, &mut e); // `:12122-12126`
+    lava_opacity_ladder(ctx, s); // `:12127-12142`
     e
 }
 
@@ -275,7 +279,7 @@ mod tests {
         FrameContext::default()
     }
 
-    // ---- the soulDrain head (:9857-9860) --------------------------------
+    // ---- the soulDrain head (:9932-9935) --------------------------------
 
     #[test]
     fn s1_e_7f_soul_drain_head_grants_151_for_two_ticks() {
@@ -285,7 +289,7 @@ mod tests {
         let mut s = FrameState::default();
         let _ = run_buff_frame(&c, &mut slots, &mut s);
         let i = slots.find_buff_index(151).expect("the head grants 151");
-        assert_eq!(slots.buff_time[i], 2, ":9859 AddBuff(151, 2)");
+        assert_eq!(slots.buff_time[i], 2, ":9934 AddBuff(151, 2)");
     }
 
     #[test]
@@ -293,7 +297,7 @@ mod tests {
         let mut slots = BuffSlots::default();
         let mut s = FrameState::default();
         let _ = run_buff_frame(&ctx(), &mut slots, &mut s);
-        assert!(slots.find_buff_index(151).is_none(), ":9857 gate is > 0");
+        assert!(slots.find_buff_index(151).is_none(), ":9932 gate is > 0");
     }
 
     #[test]
@@ -311,7 +315,7 @@ mod tests {
         assert_eq!(slots.buff_time[i], 2, "the 2-tick pin, not 10");
     }
 
-    // ---- UpdateStarvingState (:12152-12182) ------------------------------
+    // ---- UpdateStarvingState (:12228-12258) ------------------------------
 
     #[test]
     fn s1_e_7f_starving_state_grants_well_fed_when_no_fed_buff() {
@@ -319,8 +323,8 @@ mod tests {
         let mut e = FrameEffects::default();
         update_starving_state(&mut slots, &mut e, true, false, true);
         let i = slots.find_buff_index(332).expect("the 332 re-grant");
-        assert_eq!(slots.buff_time[i], 18_000, ":12175 (no remix)");
-        assert_eq!(e.emotes, vec![146], ":12179 withEmote");
+        assert_eq!(slots.buff_time[i], 18_000, ":12251 (no remix)");
+        assert_eq!(e.emotes, vec![146], ":12255 withEmote");
     }
 
     #[test]
@@ -329,7 +333,7 @@ mod tests {
         let mut e = FrameEffects::default();
         update_starving_state(&mut slots, &mut e, true, true, true);
         let i = slots.find_buff_index(332).unwrap();
-        assert_eq!(slots.buff_time[i], 28_800, ":12171 remix AND dontStarve");
+        assert_eq!(slots.buff_time[i], 28_800, ":12247 remix AND dontStarve");
     }
 
     #[test]
@@ -349,7 +353,7 @@ mod tests {
 
     #[test]
     fn s1_e_7f_starving_state_dead_fed_slot_does_not_block() {
-        // :12161 reads buffTime > 0 — a zeroed fed slot is not live.
+        // :12237 reads buffTime > 0 — a zeroed fed slot is not live.
         let mut slots = BuffSlots::default();
         slots.add_buff(26, 100);
         let i = slots.find_buff_index(26).unwrap();
@@ -365,12 +369,12 @@ mod tests {
         let mut e = FrameEffects::default();
         update_starving_state(&mut slots, &mut e, true, false, false);
         assert!(slots.find_buff_index(332).is_some());
-        assert!(e.emotes.is_empty(), "withEmote=false (:12177 gate)");
+        assert!(e.emotes.is_empty(), "withEmote=false (:12253 gate)");
     }
 
     #[test]
     fn s1_e_7f_dont_starve_head_only_runs_under_the_seed() {
-        // :9861 gates the whole head on Main.dontStarveWorld.
+        // :9936 gates the whole head on Main.dontStarveWorld.
         let mut slots = BuffSlots::default();
         let mut s = FrameState::default();
         let _ = run_buff_frame(&ctx(), &mut slots, &mut s);
@@ -381,7 +385,7 @@ mod tests {
         assert!(slots.find_buff_index(332).is_some(), "the seed arms the head");
     }
 
-    // ---- the per-tick UpdateHungerBuffs tail (:12046 + :12098-12150) -----
+    // ---- the per-tick UpdateHungerBuffs tail (:12121 + :12174-12226) -----
 
     #[test]
     fn s1_e_7f_hunger_tail_expires_332_into_333_with_emote_147() {
@@ -392,9 +396,9 @@ mod tests {
         let mut e = FrameEffects::default();
         update_hunger_buffs_frame(&mut slots, &mut e, false, false);
         let i = slots.find_buff_index(333).expect("the expiry ladder runs");
-        assert_eq!(slots.buff_time[i], 18_000, ":12116");
+        assert_eq!(slots.buff_time[i], 18_000, ":12192");
         assert!(slots.find_buff_index(332).is_none(), "the fed cleanup took it");
-        assert_eq!(e.emotes, vec![147], ":12118");
+        assert_eq!(e.emotes, vec![147], ":12194");
         assert_eq!(e.hungry_sounds, 0, "the sound is the 333 expiry only");
     }
 
@@ -405,23 +409,23 @@ mod tests {
         let mut e = FrameEffects::default();
         update_hunger_buffs_frame(&mut slots, &mut e, false, false);
         let i = slots.find_buff_index(334).expect("333 → 334");
-        assert_eq!(slots.buff_time[i], 5, ":12131/:12135 both arms 5");
-        assert_eq!(e.emotes, vec![148], ":12137");
-        assert_eq!(e.hungry_sounds, 1, ":12138 SoundID.Hungry");
+        assert_eq!(slots.buff_time[i], 5, ":12207/:12211 both arms 5");
+        assert_eq!(e.emotes, vec![148], ":12213");
+        assert_eq!(e.hungry_sounds, 1, ":12214 SoundID.Hungry");
     }
 
     #[test]
     fn s1_e_7f_hunger_tail_remix_row_and_dont_starve_hold() {
-        // remix+dontStarve: the 332 expiry grants 28800 (:12112) and the
-        // blind zeroing is gated off (:12120) — the fed cleanup still
+        // remix+dontStarve: the 332 expiry grants 28800 (:12188) and the
+        // blind zeroing is gated off (:12196) — the fed cleanup still
         // deletes the 332 as the 333 lands (the potions.rs witness).
         let mut slots = BuffSlots::default();
         slots.add_buff(332, 2);
         let mut e = FrameEffects::default();
         update_hunger_buffs_frame(&mut slots, &mut e, true, true);
         let i = slots.find_buff_index(333).unwrap();
-        assert_eq!(slots.buff_time[i], 28_800, ":12112");
-        // Under dontStarve the 334 keeps its timer (:12145 gate).
+        assert_eq!(slots.buff_time[i], 28_800, ":12188");
+        // Under dontStarve the 334 keeps its timer (:12221 gate).
         let mut q = BuffSlots::default();
         q.add_buff(334, 5);
         let mut e2 = FrameEffects::default();
@@ -436,7 +440,7 @@ mod tests {
         slots.add_buff(334, 5);
         let mut e = FrameEffects::default();
         update_hunger_buffs_frame(&mut slots, &mut e, false, false);
-        assert!(slots.find_buff_index(334).is_none(), ":12147 zeroes it");
+        assert!(slots.find_buff_index(334).is_none(), ":12223 zeroes it");
         assert!(e.emotes.is_empty(), "no emote on the 334 arm");
     }
 
@@ -445,7 +449,7 @@ mod tests {
         let mut slots = BuffSlots::default();
         slots.add_buff(332, 10_000);
         let mut e = FrameEffects::default();
-        // `Player.cs:12108-12123`: the 332 row is dontStarve-world only —
+        // `Player.cs:12182-12200`: the 332 row is dontStarve-world only —
         // outside it the `if (!Main.dontStarveWorld) buffTime[i] = 0` arm
         // zeroes even a 10 000-timer. The fixture arms the world that owns
         // the buff, so the long timer is the thing under test.
@@ -456,7 +460,7 @@ mod tests {
         assert!(e.hungry_sounds == 0);
     }
 
-    // ---- the luckPotion diff tail (:12047-12051) -------------------------
+    // ---- the luckPotion diff tail (:12122-12126) -------------------------
 
     #[test]
     fn s1_e_7f_luck_diff_raises_sync_on_change_and_latches() {
@@ -467,8 +471,8 @@ mod tests {
         assert!(!e.luck_needs_sync, "0 == 0: no diff");
         c.luck_potion = 2;
         luck_potion_diff_tail(&c, &mut s, &mut e);
-        assert!(e.luck_needs_sync, ":12049 the tier changed");
-        assert_eq!(s.old_luck_potion, 2, ":12050 the latch");
+        assert!(e.luck_needs_sync, ":12124 the tier changed");
+        assert_eq!(s.old_luck_potion, 2, ":12125 the latch");
         let mut e2 = FrameEffects::default();
         luck_potion_diff_tail(&c, &mut s, &mut e2);
         assert!(!e2.luck_needs_sync, "the latch holds: no second sync");
@@ -479,7 +483,7 @@ mod tests {
         assert_eq!(s.old_luck_potion, 0);
     }
 
-    // ---- the lavaOpacity ladder (:12052-12067) ---------------------------
+    // ---- the lavaOpacity ladder (:12127-12142) ---------------------------
 
     #[test]
     fn s1_e_7f_lava_opacity_fades_down_to_the_floor() {
@@ -487,17 +491,17 @@ mod tests {
         c.lava_vision = true;
         c.lava_wet = true;
         let mut s = FrameState::default();
-        assert_eq!(s.lava_opacity, 1.0, ":1534 the initial value");
+        assert_eq!(s.lava_opacity, 1.0, ":1518 the initial value");
         let mut min = 1.0f32;
         for _ in 0..100 {
             lava_opacity_ladder(&c, &mut s);
             min = min.min(s.lava_opacity);
         }
-        // `Player.cs:12052-12066`: the down arm's clamp pins 0.4, but the
+        // `Player.cs:12127-12142`: the down arm's clamp pins 0.4, but the
         // `else if (lavaOpacity < 1f)` up arm does NOT re-check the pair —
         // so at the floor the next frame rises one step. The ladder is a
         // 0.40 <-> 0.44 bounce; an even 100 down-frames ends on 0.44.
-        assert_eq!(min, 0.4, "the :12057 clamp holds at 0.4");
+        assert_eq!(min, 0.4, "the :12132 clamp holds at 0.4");
         assert_eq!(s.lava_opacity, 0.44, "the next frame's unconditional up step");
     }
 
@@ -512,7 +516,7 @@ mod tests {
         for _ in 0..100 {
             lava_opacity_ladder(&c, &mut s);
         }
-        assert_eq!(s.lava_opacity, 1.0, "the :12065 clamp holds at 1.0");
+        assert_eq!(s.lava_opacity, 1.0, "the :12140 clamp holds at 1.0");
     }
 
     #[test]
@@ -522,15 +526,15 @@ mod tests {
         c.lava_wet = true;
         let mut s = FrameState::default();
         lava_opacity_ladder(&c, &mut s);
-        assert_eq!(s.lava_opacity, 1.0f32 - 0.04f32, ":12054 one step");
+        assert_eq!(s.lava_opacity, 1.0f32 - 0.04f32, ":12129 one step");
         let mut up = FrameState { lava_opacity: 0.5, ..FrameState::default() };
         lava_opacity_ladder(&ctx(), &mut up);
-        assert_eq!(up.lava_opacity, 0.5f32 + 0.04f32, ":12062 one step up");
+        assert_eq!(up.lava_opacity, 0.5f32 + 0.04f32, ":12137 one step up");
     }
 
     #[test]
     fn s1_e_7f_lava_opacity_at_floor_with_pair_is_stable() {
-        // `Player.cs:12052-12066`: the down arm needs `> 0.4f`; at exactly
+        // `Player.cs:12127-12142`: the down arm needs `> 0.4f`; at exactly
         // 0.4 its else-if (`lavaOpacity < 1f`, with NO pair re-check) runs
         // the up arm, so the floor steps to 0.44 — the source's one-frame
         // bounce, not a fixed point.
@@ -548,7 +552,7 @@ mod tests {
     fn s1_e_7f_frame_order_head_before_hunger_tail() {
         // The DontStarve head grants 332 at 18000; the SAME tick's hunger
         // tail must see it as long-lived (no expiry, no emote 147) — the
-        // C# statement order (:9863 before :12046).
+        // C# statement order (:9938 before :12121).
         let mut c = ctx();
         c.dont_starve = true;
         let mut slots = BuffSlots::default();
@@ -561,7 +565,7 @@ mod tests {
 
     #[test]
     fn s1_e_7f_preamble_decrement_is_the_live_buffs_tick() {
-        // Witness-only: the loop preamble (:9865-9874) is buffs.rs's
+        // Witness-only: the loop preamble (:9940-9949) is buffs.rs's
         // update_buffs_tick — 151 ticks down, the TimeLeftDoesNotDecrease
         // ids (28/334/29/159/150/93/348/366, BuffID.cs:47) never do.
         let mut slots = BuffSlots::default();
@@ -569,9 +573,9 @@ mod tests {
         slots.add_buff(334, 5);
         slots.update_buffs_tick();
         let i = slots.find_buff_index(151).unwrap();
-        assert_eq!(slots.buff_time[i], 1, ":9873 the decrement");
+        assert_eq!(slots.buff_time[i], 1, ":9948 the decrement");
         let j = slots.find_buff_index(334).unwrap();
-        assert_eq!(slots.buff_time[j], 5, ":9871 the never-tick set");
+        assert_eq!(slots.buff_time[j], 5, ":9946 the never-tick set");
     }
 
     #[test]

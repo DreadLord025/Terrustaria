@@ -54,7 +54,7 @@ pub struct FontPage {
     pub format: i32,
     pub width: u32,
     pub height: u32,
-    /// Mip 0 in the shipped compressed form (BC2 blocks, `w * h / 2` bytes).
+    /// Mip 0 in the shipped compressed form (BC2 blocks, `w * h` bytes).
     pub mip0: Vec<u8>,
     pub glyphs: Vec<Glyph>,
 }
@@ -181,11 +181,14 @@ fn read_page(d: &[u8], p: &mut usize) -> Result<FontPage> {
 }
 
 fn expected_surface_bytes(format: i32, w: u32, h: u32) -> Option<usize> {
-    let px = w as usize * h as usize;
+    // DXT surfaces are stored as whole 4x4 blocks (XNA pads the edges up to the
+    // block boundary), so the size is the block count, not `w * h` — they agree
+    // only when both dimensions are multiples of 4.
+    let blocks = (w as usize).div_ceil(4) * (h as usize).div_ceil(4);
     match format {
-        0 => Some(px * 4),
-        4 => Some(px / 2),
-        5 | 6 => Some(px),
+        0 => Some(w as usize * h as usize * 4),
+        4 => Some(blocks * 8),
+        5 | 6 => Some(blocks * 16),
         _ => None,
     }
 }
@@ -254,7 +257,16 @@ fn read_rect_list(
         let w = i32_at(d, p)?;
         let h = i32_at(d, p)?;
         if let Some((pw, ph)) = page {
-            if x < 0 || y < 0 || w <= 0 || h <= 0 || x + w > pw as i32 || y + h > ph as i32 {
+            // Compare in i64: `x + w` / `y + h` are attacker-controlled i32s and
+            // would overflow in i32 (panic in debug, wrap negative in release,
+            // which silently passes the guard).
+            if x < 0
+                || y < 0
+                || w <= 0
+                || h <= 0
+                || (x as i64) + (w as i64) > pw as i64
+                || (y as i64) + (h as i64) > ph as i64
+            {
                 bail!("glyph rect {x},{y} {w}x{h} outside the {pw}x{ph} page");
             }
         }

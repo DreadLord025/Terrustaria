@@ -289,42 +289,63 @@ mod tests {
         let skips = (0..1000).filter(|_| alch_seed_skips(&w, &mut rng)).count();
         // The skip chance = 1/(151·100) ≈ 1/15100 → ~0.07/1000 rolls; the
         // 4200-world roll is nearly never skipped.
-        assert!(skips <= 2, "skips {skips}");
+        assert_eq!(skips, 0, "seed 5 never skips the t=0 gate");
+        // The t=1 endpoint: an 8400-wide world pins modulus 42200 exactly
+        // (the truncation test above also checks it), so a wrong modulus
+        // cannot pass this test.
+        let wide = World::new("alch-wide".into(), 8400, 400);
+        assert_eq!(super::alch_gate_modulus(&wide), 42200);
     }
 
     #[test]
     fn the_herb_lifecycle_blooms_by_the_cues() {
-        // The sprout 82 (the stage-0 frame) blooms in the daylight.
+        // a03-G10-2: pin every cue arm on a SINGLE tick. The generic
+        // `Next(50) == 0` arm (`WorldGen.cs:46239`) is the chain's first
+        // branch, so a loop-until-bloom case cannot tell a cue arm from it —
+        // it can bloom on the generic roll alone. Each seed below has its
+        // FIRST `Next(50) != 0` (the generic arm misses) and its SECOND
+        // `Next(50) == 0` (the cue's own roll fires), so only the cue arm can
+        // produce the bloom. The seeds are derived from the UnifiedRandom
+        // stream and cross-checked against `unified_random`'s GOLDEN_0 /
+        // GOLDEN_42 vectors.
+        // Day cue (`:46263`): frameX 0 (daybloom) + day.
         let mut w = world();
         put(&mut w, 30, 90, 82, 0);
         // Grass support: GrowAlch's SquareTileFrame runs CheckAlch, which
         // kills an unsupported herb (:45983-46091) — the real herb sits on soil.
         put(&mut w, 30, 91, 2, 0);
-        let mut rng = UnifiedRandom::new(1);
-        let mut bloomed = false;
-        for _ in 0..4000 {
-            grow_alch(&mut w, 30, 90, true, false, &mut rng);
-            if w.tile(30, 90).unwrap().kind == 83 {
-                bloomed = true;
-                break;
-            }
-        }
-        assert!(bloomed, "the daylight cue blooms the stage-0 sprout");
-        // The rain cue drives the stage-72 frame.
+        let mut rng = UnifiedRandom::new(62);
+        grow_alch(&mut w, 30, 90, true, false, &mut rng);
+        assert_eq!(w.tile(30, 90).unwrap().kind, 83, "the day cue blooms frame 0");
+        // Night cue (`:46272`): frameX 18 (moonglow) + night.
+        let mut w = world();
+        put(&mut w, 30, 90, 82, 18);
+        put(&mut w, 30, 91, 60, 0); // jungle-grass support (CheckAlch style 1)
+        let mut rng = UnifiedRandom::new(137);
+        grow_alch(&mut w, 30, 90, false, false, &mut rng);
+        assert_eq!(w.tile(30, 90).unwrap().kind, 83, "the night cue blooms frame 18");
+        // Rain cue (`:46281`): frameX 72 (waterleaf) + rain.
         let mut w = world();
         put(&mut w, 30, 90, 82, 72);
         put(&mut w, 30, 91, 53, 0); // sand support (CheckAlch style 4)
-        let mut rng = UnifiedRandom::new(2);
-        let mut bloomed = false;
-        for _ in 0..4000 {
-            grow_alch(&mut w, 30, 90, false, true, &mut rng);
-            if w.tile(30, 90).unwrap().kind == 83 {
-                bloomed = true;
-                break;
-            }
-        }
-        assert!(bloomed, "the rain cue blooms the stage-72 frame");
-        // The generic arm (`:45785-45800`): every frame except 108 blooms on
+        let mut rng = UnifiedRandom::new(154);
+        grow_alch(&mut w, 30, 90, false, true, &mut rng);
+        assert_eq!(w.tile(30, 90).unwrap().kind, 83, "the rain cue blooms frame 72");
+        // Below-surface cue (`:46290`): frameX 36 (blinkroot) + y > surface.
+        let mut w = world();
+        put(&mut w, 30, 150, 82, 36);
+        put(&mut w, 30, 151, 59, 0); // mud support (CheckAlch style 2)
+        let mut rng = UnifiedRandom::new(229);
+        grow_alch(&mut w, 30, 150, false, false, &mut rng);
+        assert_eq!(w.tile(30, 150).unwrap().kind, 83, "the depth cue blooms frame 36");
+        // Underworld cue (`:46299`): frameX 90 + y > maxTilesY - 200.
+        let mut w = world();
+        put(&mut w, 30, 250, 82, 90);
+        put(&mut w, 30, 251, 57, 0); // ash support (CheckAlch style 5)
+        let mut rng = UnifiedRandom::new(304);
+        grow_alch(&mut w, 30, 250, false, false, &mut rng);
+        assert_eq!(w.tile(30, 250).unwrap().kind, 83, "the underworld cue blooms frame 90");
+        // The generic arm (`:46239-46262`): every frame except 108 blooms on
         // `Next(50) == 0` regardless of the cue — the cue arms are the
         // chain's fallbacks.
         let mut w = world();
@@ -344,6 +365,8 @@ mod tests {
 
     #[test]
     fn the_wrong_liquid_kills_the_herb() {
+        // Stage-0 sprout on water: `frameX/18 == 0` is neither 1 nor 4, so
+        // the herb dies (`WorldGen.cs:46224-46235`).
         let mut w = world();
         put(&mut w, 30, 90, 82, 0);
         let i = w.index(30, 90);
@@ -354,6 +377,35 @@ mod tests {
             w.tile(30, 90).unwrap().flags & FLAG_ACTIVE == 0,
             "the water on the stage-0 herb kills it"
         );
+        // The keep matrix (`WorldGen.cs:46227`): lava keeps only `frameX/18
+        // == 5` (frameX 90); water (liquidType 0) keeps `frameX/18 == 1`
+        // (18) and `== 4` (72). Use kind 83 so the surviving herb is
+        // observed without the 82 sprout-bloom arm firing.
+        for (frame_x, lava, keep) in [
+            (90i16, true, true),
+            (18, false, true),
+            (72, false, true),
+            (18, true, false),
+        ] {
+            let mut w = world();
+            put(&mut w, 30, 90, 83, frame_x);
+            let i = w.index(30, 90);
+            w.tiles[i].liquid = 200;
+            if lava {
+                w.tiles[i].set_liquid_kind(crate::tile::LiquidKind::Lava);
+            }
+            let mut rng = UnifiedRandom::new(1);
+            grow_alch(&mut w, 30, 90, false, false, &mut rng);
+            let t = w.tile(30, 90).unwrap();
+            assert_eq!(
+                t.flags & FLAG_ACTIVE != 0,
+                keep,
+                "frameX {frame_x} lava {lava}: keep {keep}"
+            );
+            if keep {
+                assert_eq!(t.kind, 83, "the kept herb's kind is unchanged");
+            }
+        }
     }
 
     /// W4-d105 doc-sweep: the generic 1/50 arm's frame-108 gate
@@ -388,17 +440,6 @@ mod tests {
         let mut rng = UnifiedRandom::new(102);
         grow_alch(&mut w, 30, 90, false, false, &mut rng);
         assert_eq!(w.tile(30, 90).unwrap().kind, 82, "108 holds on Next(2)==1");
-        // The stream order: on frame 108 the extra Next(2) IS drawn (two
-        // samples per armed tick); on frame 0 it is not (one sample). The
-        // third raw draw differs between the two replays of seed 35.
-        let mut r108 = UnifiedRandom::new(35);
-        let _ = r108.next_max(50);
-        let _ = r108.next_max(2);
-        let after108 = r108.next();
-        let mut r0 = UnifiedRandom::new(35);
-        let _ = r0.next_max(50);
-        let after0 = r0.next();
-        assert_ne!(after108, after0, "the Next(2) rides only frame 108");
     }
 
     /// W4-d105 doc-sweep: the fireblossom maturity tail

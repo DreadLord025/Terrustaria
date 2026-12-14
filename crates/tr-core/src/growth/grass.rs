@@ -223,10 +223,23 @@ pub(crate) fn use_block_colors(world: &mut World, x: i32, y: i32, color: BlockCo
     world.set_invisible_block(x, y, color.echo);
 }
 
+/// `SpecialSeedFeatures.RainbowSandAndBlackSandWalls`
+/// (`SpecialSeedFeatures.cs:93`) — the shimmer-ocean paint seed feature, read
+/// by `SpreadGrass`'s `UseBlockColors` gate (`WorldGen.cs:76058`). It is
+/// `Main.onlyShimmerOceanWorlds`, a world mode the port does not generate
+/// (`worldgen/finish_seeds.rs:60`, `edit/replace.rs:332`), so it is off in
+/// every port world; the gate stays here as the single place to flip it.
+fn rainbow_sand_walls() -> bool {
+    false
+}
+
 /// `WorldGen.SpreadGrass` (`WorldGen.cs:75146-75257`), the worldgen/legacy
-/// entry: no `color` cache and no `SquareTileFrame` re-frame (the worldgen
-/// passes and the frozen unit fixtures call this; the runtime growth path
-/// uses [`spread_grass_colored`]).
+/// entry: no `color` cache (so `UseBlockColors` is skipped on the top cell,
+/// the `default(TileColorCache)` of a worldgen caller) while the
+/// `SquareTileFrame` re-frame and the recursive `UseBlockColors` runs are
+/// unconditional, as in the C# (the worldgen passes and the frozen unit
+/// fixtures call this; the runtime growth path uses
+/// [`spread_grass_colored`]).
 pub fn spread_grass(world: &mut World, i: i32, j: i32, dirt: u16, grass: u16) {
     // The C# default `repeat: true` and the generation-time flag: the two
     // worldgen callers (`not_the_bees.rs`, `spider_gem_moss.rs`) recurse.
@@ -311,12 +324,30 @@ fn spread_grass_impl(
     // The surface rule (`:75154-75165`): the C# `else if` is
     // `(isGeneratingOrLoadingWorld || grass ∉ {199,23,661,662})
     //  && (j >= worldSurface && dirt == 0) && !growGrassUnderground`.
-    // The generation-time 23/199 branch above it (`:75154-75161`, the
-    // beach/centre exclusion) is not modelled: no port worldgen caller
-    // spreads 23/199, and this entry carries no `isGenerating` flag — the
-    // branch would refuse any fixture (`beachDistance` 380). Generation-time
-    // 23/199 therefore keeps the previous surface-rule-exempt behaviour.
+    // The generation-time 23/199 branch above it (`:75986-75993`) refuses the
+    // interior 45-55 % band (non-anniversary) and the beach margins, and every
+    // other 23/199 cell skips this surface rule.
     let gen_infection = generating && matches!(grass, 23 | 199);
+    if gen_infection {
+        // `WorldGen.beachDistance` (`:86914`) — the port carries the fixed 380
+        // the other worldgen slices use (`map/option.rs:20`). The exclusion
+        // only means something on a full-size map: the unit fixtures are
+        // <= 200 wide, where a 380 margin would swallow the whole map, and C#
+        // never generates such a world.
+        const BEACH_DISTANCE: i32 = 380;
+        let width = world.width;
+        if width >= 2 * BEACH_DISTANCE {
+            let tenth_anniversary = world
+                .seeds
+                .contains(crate::seeds::SeedFlags::TENTH_ANNIVERSARY);
+            let in_centre_band = !tenth_anniversary
+                && i as f64 > width as f64 * 0.45
+                && i as f64 <= width as f64 * 0.55;
+            if in_centre_band || i < BEACH_DISTANCE || i >= width - BEACH_DISTANCE {
+                return;
+            }
+        }
+    }
     if !gen_infection
         && (generating || !matches!(grass, 23 | 199 | 661 | 662))
         && !world.grow_grass_underground
@@ -327,14 +358,15 @@ fn spread_grass_impl(
     }
     // The +-1 enclosure scan with the lava exception (:75186-75201): the C#'s
     // `flag` starts true, ANY non-solid tile in the 3x3 clears it, and a lava
-    // tile re-arms it and breaks the scan. The spread proceeds only while
-    // `flag` is cleared — a fully-solid 3x3 refuses. (The earlier slice had
-    // this inverted — it refused when the box was all-empty instead of
-    // all-solid, so the growth tick refused exactly the conversions the C#
+    // tile re-arms it and breaks the INNER row loop only (`:76030`'s plain
+    // `break`), so a later `k` row can clear `flag` again. The spread proceeds
+    // only while `flag` is cleared — a fully-solid 3x3 refuses. (The earlier
+    // slice had this inverted — it refused when the box was all-empty instead
+    // of all-solid, so the growth tick refused exactly the conversions the C#
     // allows. `worldgen/biomes.rs`'s `spread_jungle_grass` carries the C#
     // semantics already.)
     let mut enclosed = true;
-    'enclosure: for k in (i - 1)..=(i + 1) {
+    for k in (i - 1)..=(i + 1) {
         for l in (j - 1)..=(j + 1) {
             let Some(n) = world.tile(k, l) else {
                 continue;
@@ -344,7 +376,7 @@ fn spread_grass_impl(
             }
             if n.liquid > 0 && n.liquid_kind() == crate::tile::LiquidKind::Lava {
                 enclosed = true;
-                break 'enclosure;
+                break;
             }
         }
     }
@@ -374,26 +406,29 @@ fn spread_grass_impl(
     // kill.
     let conversion_dirt = matches!(dirt, 2 | 23 | 199 | 109 | 477 | 492);
     if conversion_dirt && matches!(grass, 23 | 661) {
-        crate::spread::convert_cell_flavor(
+        crate::spread::convert_cell_flavor_rng(
             world,
             i,
             j,
             crate::spread::ConversionFlavor::Corruption,
             false,
+            &mut *rng,
         );
     } else if conversion_dirt && matches!(grass, 199 | 662) {
-        crate::spread::convert_cell_flavor(
+        crate::spread::convert_cell_flavor_rng(
             world,
             i,
             j,
             crate::spread::ConversionFlavor::Crimson,
             false,
+            &mut *rng,
         );
     } else if conversion_dirt && grass == 109 {
         // `:75216-75219` — `Convert(i, j, 2, tiles: true, walls: false)`:
         // the W4-f25 C3 type-2 cell, tiles-only (the full ladder incl. the
-        // torch/golf/mud-adjacency rows the flavor map lacked).
-        crate::spread::convert_hallow_cell_halves(world, i, j, true, false);
+        // torch/golf/mud-adjacency rows the flavor map lacked). The cell's
+        // tree cross-kill / frame rolls ride the caller's stream (a03-P1-2).
+        crate::spread::convert_hallow_cell_halves_rng(world, i, j, true, false, &mut *rng);
     } else {
         kill_invalid_tree_above(world, i, j, grass, &mut *rng);
         // `Main.tile[i, j].type = (ushort)grass` (`:75223`) — a FIELD write:
@@ -408,26 +443,35 @@ fn spread_grass_impl(
         // which is not C# state (the flag would also route the converted grass
         // away from `reframe_area` and feed the frame-important tree gates in
         // `worldgen::seed_tails`). The write is gone.
-        // `WorldGen.SquareTileFrame(i, j)` (`:75224`) — the runtime path only
-        // ([`spread_grass_colored`]). The port's solid-tile reframe lives in
-        // `framing::reframe_area` (the `SquareTileFrame` object cascade in
-        // `edit::square_tile_frame` only handles object/plant cells); this is
-        // the same `reframe_area(world, x, y, 1, true)` the moss conversion
-        // arm uses, so spread grass merges with the surrounding fringe.
-        if color.is_some() {
-            crate::framing::reframe_area(world, i, j, 1, true);
-        }
+        // `WorldGen.SquareTileFrame(i, j)` (`:76056`) — unconditional after
+        // the plain write (only the `UseBlockColors` call below carries the
+        // colour/seed gate). `SquareTileFrame` is the TILE half only: the
+        // port's `framing::reframe_tiles_area` is exactly that (the doc there
+        // says to use it for "tile edits, growth arms"), so the converted
+        // cell's wall frame is left alone — the C# never calls
+        // `SquareWallFrame` from `SpreadGrass`, and the W4-g42 witness pins
+        // that the wall frame survives the plain write.
+        crate::framing::reframe_tiles_area(world, i, j, 1, true);
     }
-    // `Main.tile[i, j].UseBlockColors(color)` (`:75228`) — runs for EVERY
+    // `Main.tile[i, j].UseBlockColors(color)` (`:76058-76061`) — runs for EVERY
     // conversion branch (the plain write and the flavour converts): the
-    // converted cell inherits the spread source's paint + coatings.
+    // converted cell inherits the spread source's paint + coatings. The six
+    // grasses (`num6`) skip it on the `RainbowSandAndBlackSandWalls` seed
+    // feature, which [`rainbow_sand_walls`] reports off (the port has no
+    // shimmer-ocean mode to enable it).
+    let grassy = matches!(grass, 23 | 661 | 199 | 662 | 109 | 492);
     if let Some(color) = color {
-        use_block_colors(world, i, j, color);
+        if !grassy || !rainbow_sand_walls() {
+            use_block_colors(world, i, j, color);
+        }
     }
     // The `repeat` recursion (`:75238-75252`): after the spread, re-run
     // `SpreadGrass` over the same 3x3 for every neighbour still of type
-    // `dirt`, bounded by `grassSpread < 1000`. The C# recursive call uses the
-    // defaults (`color: default` / `repeat: true`).
+    // `dirt`, bounded by `grassSpread < 1000`. The C# recursive call
+    // (`:76076`) uses the parameter defaults — `color: default(TileColorCache)`
+    // (an all-zero cache that still runs `UseBlockColors`, clearing the child's
+    // paint/coating) and `repeat: true` — so the port passes an explicit
+    // all-zero [`BlockColor`] rather than `None`.
     if repeat {
         for m in (i - 1)..=(i + 1) {
             for n in (j - 1)..=(j + 1) {
@@ -446,7 +490,7 @@ fn spread_grass_impl(
                         n,
                         dirt,
                         grass,
-                        None,
+                        Some(BlockColor::default()),
                         generating,
                         true,
                         grass_spread,
@@ -1054,9 +1098,8 @@ pub fn spread_grass_walls(
         SPREADS_HALLOW_WALLS.contains(&wall) || (active && SPREADS_HALLOW.contains(&kind));
     // `(conversion type, the neighbour wall gate, the source set)`: the
     // crimson and corruption arms accept any natural wall in the 63..=68 band
-    // (`:74900-74906` / `:74927-74933`), while the hallow arm accepts only
-    // 63/65/66/68 (`:74957-74961` — the C# `(wall != 63 && != 65 && != 66 &&
-    // != 68)` chain).
+    // (`:75727` / `:75756`), while the hallow arm accepts only 63/65/66/68
+    // (`:75789` — the C# `(wall != 63 && != 65 && != 66 && != 68)` chain).
     let arm: Option<(u8, &[u16], &[u16])> = if crimson {
         Some((4, &[63, 64, 65, 66, 67, 68], &crimson_set_slice()))
     } else if corrupt {
@@ -1070,13 +1113,19 @@ pub fn spread_grass_walls(
         return;
     };
     let (x, y) = (i + rng.next_range(-2, 3), j + rng.next_range(-2, 3));
-    if x < 10 || y < 10 || x >= world.width - 10 || y >= world.height - 10 {
-        return;
-    }
     let Some(neighbour) = world.tile(x, y) else {
         return;
     };
     let neighbour = neighbour.wall;
+    // `:75789`: the hallow arm folds the margin-10 test into its gate — an
+    // out-of-margin rolled cell still proceeds when its own wall is 65/66/68
+    // (`(!InWorld || wall != 63) && wall != 65 && wall != 66 && wall != 68`
+    // is false only for those three), while the crimson (`:75727`) and
+    // corruption (`:75756`) arms return on the margin first.
+    let out_of_margin = x < 10 || y < 10 || x >= world.width - 10 || y >= world.height - 10;
+    if out_of_margin && (conversion_type != 2 || neighbour == 63) {
+        return;
+    }
     if !gate.contains(&neighbour) {
         return;
     }
@@ -1240,8 +1289,9 @@ mod tests {
             "the enclosed box refused"
         );
 
-        // The lava exception: a lava tile in the box re-arms the flag and the
-        // conversion refuses even though the box is open.
+        // The lava exception's LAST-scanned-row case: lava in the final k row
+        // of the box re-arms the flag and the conversion refuses even though
+        // the box is open (`WorldGen.cs:76027-76031`).
         let mut w = World::new("t".into(), 40, 40);
         w.world_surface = 35.0;
         let i = w.index(10, 20);
@@ -1263,6 +1313,33 @@ mod tests {
         assert!(
             w.tile(10, 20).is_some_and(|t| t.kind == 0),
             "the lava box refused"
+        );
+
+        // The case that separates the C#'s inner-loop `break` (`:76027-76031`,
+        // which exits only the `l` loop) from a whole-scan break: lava in an
+        // EARLIER k row re-arms `flag` for that row alone, the later rows still
+        // scan and clear it, so the conversion PROCEEDS. A labelled/whole-scan
+        // break would end with `flag` set and refuse here.
+        let mut w = World::new("t".into(), 40, 40);
+        w.world_surface = 35.0;
+        let i = w.index(10, 20);
+        w.tiles[i] = crate::tile::Tile {
+            kind: 0,
+            ..Default::default()
+        };
+        w.tiles[i].flags |= FLAG_ACTIVE;
+        let i = w.index(9, 20); // k = i - 1, an earlier row than the target
+        w.tiles[i] = crate::tile::Tile {
+            kind: 0,
+            liquid: 255,
+            ..Default::default()
+        };
+        w.tiles[i].flags |= FLAG_ACTIVE;
+        w.tiles[i].set_liquid_kind(crate::tile::LiquidKind::Lava);
+        spread_grass(&mut w, 10, 20, 0, 2);
+        assert!(
+            w.tile(10, 20).is_some_and(|t| t.kind == 2),
+            "the later rows clear the flag - the spread proceeds"
         );
     }
 
@@ -1448,9 +1525,16 @@ mod tests {
         for seed in 1..64u64 {
             let mut rng = UnifiedRandom::new(seed as i32);
             spread_grass_walls(&mut w, 3, 102, 203, &mut rng);
-            // Any wall that left the natural family counts.
-            converted = (100..110).any(|x| {
-                (200..205).any(|y| w.tile(x, y).is_some_and(|t| t.wall != 63))
+            // A converted *other* cell counts: the corrupt arm turns the
+            // natural grass wall (63) into its corruption wall (69 — `Convert`'s
+            // grass-wall ladder, type 1 set 0). The source cell (102, 203)
+            // already carries wall 69 by construction, so it is excluded —
+            // otherwise the assert could never separate converted from
+            // unconverted state.
+            converted = (100..105).any(|x| {
+                (201..205).any(|y| {
+                    (x, y) != (102, 203) && w.tile(x, y).is_some_and(|t| t.wall == 69)
+                })
             });
             if converted {
                 break;
@@ -1577,10 +1661,22 @@ mod tests {
         w.tiles[idx] = Tile { kind: 2, flags: FLAG_ACTIVE, ..Default::default() };
         spread_grass(&mut w, 10, 20, 2, 23);
         assert_eq!(w.tile(10, 20).unwrap().kind, 23, "the corruption map lands");
-        let wall_idx = w.index(11, 21);
-        w.tiles[wall_idx].wall = 1;
-        spread_grass(&mut w, 10, 20, 2, 23);
-        assert_eq!(w.tile(11, 21).unwrap().wall, 1, "the walls stay (walls: false)");
+        // The `walls: false` half needs a cell that CONVERTS: (10, 20) is now
+        // 23, so re-entering `spread_grass` on it returns at the dirt gate and
+        // asserts nothing. Re-seed a fresh dirt cell that carries its own wall
+        // and check the type converts while the wall survives
+        // (`Convert(i, j, 1, tiles: true, walls: false)`, `:76042`).
+        let mut w2 = World::new("t".into(), 64, 64);
+        w2.world_surface = 30.0;
+        let walled = w2.index(10, 20);
+        w2.tiles[walled] = Tile { kind: 2, flags: FLAG_ACTIVE, wall: 1, ..Default::default() };
+        spread_grass(&mut w2, 10, 20, 2, 23);
+        assert_eq!(w2.tile(10, 20).unwrap().kind, 23, "the conversion ran");
+        assert_eq!(
+            w2.tile(10, 20).unwrap().wall,
+            1,
+            "the walls stay (walls: false)"
+        );
     }
 
     /// W4-f25 wiring: the hallow dispatch (`:75216-75219`) rides the C3
@@ -1659,23 +1755,39 @@ mod tests {
             let idx = w.index(x, y);
             w.tiles[idx] = Tile { kind: 1, flags: FLAG_ACTIVE, ..Default::default() };
         }
-        // Drive the arm with the gate roll forced: the arm's first draw is the
-        // NextDouble < 0.5 gate — a seeded stream may refuse, so run enough
-        // attempts that at least one converts.
-        let mut rng = UnifiedRandom::new(7);
-        let mut converted = 0;
-        for _ in 0..64 {
-            grow_moss_arm(&mut w, 10, 20, 9, 11, 19, 21, &mut rng);
-            converted += w
-                .tiles
+        // Drive the arm: the first draw is the NextDouble < 0.5 gate
+        // (`WorldGen.cs:73178`), so a seeded stream may refuse — run enough
+        // attempts that one call demonstrably converts a dirt neighbour.
+        // Count ONLY the four box neighbours: a re-count of the pre-existing
+        // moss source at (10, 20) would otherwise make an accumulation look
+        // like a conversion even when the arm converted nothing.
+        let neighbours = [(9, 20), (10, 19), (11, 20), (10, 21)];
+        let moss_neighbours = |w: &World| {
+            neighbours
                 .iter()
-                .filter(|t| matches!(t.kind, 179) && t.active())
-                .count();
-            if converted > 1 {
+                .filter(|&&(x, y)| w.tile(x, y).is_some_and(|t| t.active() && t.kind == 179))
+                .count()
+        };
+        let mut rng = UnifiedRandom::new(7);
+        let mut converted = false;
+        for _ in 0..64 {
+            let before = moss_neighbours(&w);
+            grow_moss_arm(&mut w, 10, 20, 9, 11, 19, 21, &mut rng);
+            if moss_neighbours(&w) > before {
+                converted = true;
                 break;
             }
         }
-        assert!(converted > 1, "the moss arm spreads the 179 onto a dirt neighbour");
+        assert!(
+            converted,
+            "the moss arm spreads the 179 onto a dirt neighbour"
+        );
+        assert!(
+            neighbours
+                .iter()
+                .any(|&(x, y)| w.tile(x, y).is_some_and(|t| t.kind == 179)),
+            "a converted neighbour carries the moss 179"
+        );
         // The conversion leaves the moss source itself and the moss tile
         // unique-source intact.
         assert_eq!(w.tile(10, 20).unwrap().kind, 179);
@@ -1937,6 +2049,73 @@ mod tests {
         assert!(
             t.frame_x != 234 || t.frame_y != 234,
             "SquareTileFrame re-derived the stale frame"
+        );
+
+        // The LEGACY/worldgen entry (`spread_grass`, no colour cache) still
+        // re-frames: the C# `SquareTileFrame(i, j)` (`:76056`) is
+        // unconditional, only `UseBlockColors` (`:76058-76061`) carries a gate,
+        // so the port must not gate the re-frame on `color.is_some()`.
+        let mut w = World::new("c2_14_legacy".into(), 200, 200);
+        w.world_surface = 150.0;
+        let below = w.index(100, 101);
+        w.tiles[below] = Tile {
+            kind: 1,
+            flags: FLAG_ACTIVE,
+            ..Default::default()
+        };
+        let i = w.index(100, 100);
+        w.tiles[i] = Tile {
+            kind: 0,
+            frame_x: 234,
+            frame_y: 234,
+            flags: FLAG_ACTIVE,
+            ..Default::default()
+        };
+        spread_grass(&mut w, 100, 100, 0, 2);
+        let t = *w.tile(100, 100).unwrap();
+        assert_eq!(t.kind, 2, "the legacy entry converted");
+        assert!(
+            t.frame_x != 234 || t.frame_y != 234,
+            "the plain spread_grass write re-frames the cell (`:76056`)"
+        );
+    }
+
+    /// a03-G1-3 (`WorldGen.cs:76073-76078`): the recursive `SpreadGrass` call
+    /// passes the default `TileColorCache`, so a cell the recursion converts
+    /// runs `UseBlockColors` (clearing whatever paint/Glow/Echo it carried) and
+    /// the unconditional `SquareTileFrame` — not the legacy entry's `None`.
+    #[test]
+    fn a03_g1_3_the_recursive_spread_clears_the_child_colours() {
+        let mut w = World::new("g13".into(), 200, 200);
+        w.world_surface = 150.0;
+        // Solid support below so both frames survive the re-frame.
+        for x in [100, 101] {
+            let below = w.index(x, 101);
+            w.tiles[below] = Tile {
+                kind: 1,
+                flags: FLAG_ACTIVE,
+                ..Default::default()
+            };
+        }
+        let src = w.index(100, 100);
+        w.tiles[src] = Tile { kind: 0, flags: FLAG_ACTIVE, ..Default::default() };
+        let child = w.index(101, 100);
+        w.tiles[child] = Tile {
+            kind: 0,
+            frame_x: 234,
+            frame_y: 234,
+            flags: FLAG_ACTIVE,
+            ..Default::default()
+        };
+        w.tiles[child].set_paint(9);
+        spread_grass(&mut w, 100, 100, 0, 2);
+        assert_eq!(w.tile(100, 100).unwrap().kind, 2, "the source converted");
+        let t = *w.tile(101, 100).unwrap();
+        assert_eq!(t.kind, 2, "the recursive pass converted the child");
+        assert_eq!(t.paint(), 0, "the default TileColorCache clears the child paint");
+        assert!(
+            t.frame_x != 234 || t.frame_y != 234,
+            "the child re-frames through the recursion too"
         );
     }
 

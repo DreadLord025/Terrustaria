@@ -1,4 +1,4 @@
-//! Liquid placement: the forest lake, the ocean shores and lava puddles,
+//! Liquid placement: the forest lake,
 //! the Waterfalls pass's liquid-edge half-brick sweep (W4-d103), and
 //! the generation-time settle machinery (`QuickWater`/`WaterCheck`/the
 //! quick-settle loop) the `Settle Liquids` and `Settle Liquids Again`
@@ -9,7 +9,6 @@ use super::noise::Rng;
 use super::terrain::{Layers, SurfaceMap};
 use crate::liquid::LiquidSystem;
 use crate::tile::{FLAG_ACTIVE, FLAG_LIQUID_HONEY, FLAG_LIQUID_LAVA, Tile};
-use crate::tiledata as td;
 use crate::world::World;
 
 /// Depth of the lake floor below the water line: 1 tile at the shore, 6 at the
@@ -90,29 +89,44 @@ fn carve_lake(
     }
 }
 
-/// Carves the lake bowl into the finished terrain, then drips lava onto cave
-/// floors. Lowers the lake columns of the surface map to the carved floor so
-/// the later surface passes dress the bowl, not the old bank.
+/// Carves the lake bowl into the finished terrain. Lowers the lake columns of
+/// the surface map to the carved floor so the later surface passes dress the
+/// bowl, not the old bank.
 ///
 /// C-2: `tunnel_x`/`num_tunnels` is the Tunnels anchor ledger. The C# Lakes
 /// pass refuses a candidate within 100 tiles of any anchor
 /// (`WorldGen.cs:14607-14614`); the port's deterministic near-spawn lake runs
 /// the same veto before the carve.
+///
+/// The pass body is gated by `!Skyblock.denyAllGeneration &&
+/// !SecretSeed.noSurface.Enabled` (`WorldGen.cs:14626`): a skyblock or
+/// noSurface world places no lake. The port's Lakes step is draw-free (the
+/// deterministic near-spawn lake; vanilla's lake-placement rolls are not
+/// ported). The gate reads `world.seeds`/`world.micro_seeds`, which the
+/// runner copies from `opts` before the pass loop (`pipeline.rs:6311-6312`),
+/// so no signature change is needed.
 pub(crate) fn place_liquids(
     world: &mut World,
-    rng: &mut Rng,
+    _rng: &mut Rng,
     map: &mut SurfaceMap,
-    layers: &Layers,
+    _layers: &Layers,
     width: i32,
     tunnel_x: &[i32],
     num_tunnels: i32,
 ) {
+    // `WorldGen.cs:14626` — `!Skyblock.denyAllGeneration &&
+    // !SecretSeed.noSurface.Enabled`: skip the whole Lakes body.
+    if world.seeds.contains(crate::seeds::SeedFlags::SKYBLOCK)
+        || world
+            .micro_seeds
+            .contains(crate::seeds::MicroSeedFlags::NO_SURFACE)
+    {
+        return;
+    }
     // --- liquids ------------------------------------------------------------
     let lake_center = map.lake_center;
     let lake_half = map.lake_half;
     let lake_level = map.lake_level;
-    let avg_surface = layers.avg_surface;
-    let hell_top = layers.hell_top;
     // `WorldGen.cs:14607-14614`: `for (l < numTunnels) if (Abs(x -
     // tunnelX[l]) < 100) flag = true`.
     let lake_blocked = tunnel_x
@@ -126,33 +140,6 @@ pub(crate) fn place_liquids(
     // faithful `Beaches` pass (`WorldGen.cs:14888`) carves the ocean prism
     // and owns the water; the compact flood would double-place it inside
     // the carved columns.
-    // Lava puddles on cave floors.
-    for _ in 0..700 {
-        let x = rng.range(10, width - 10);
-        let y = rng.range((avg_surface as i32) + 110, hell_top - 4);
-        let floor_solid = world
-            .tile(x, y + 1)
-            .is_some_and(|t| t.active() && td::TILE_SOLID.has(t.kind));
-        let air_here = world
-            .tile(x, y)
-            .is_some_and(|t| !t.active() && t.liquid == 0);
-        if !floor_solid || !air_here {
-            continue;
-        }
-        let depth = rng.range(1, 4);
-        for d in 0..depth {
-            let yy = y - d;
-            if yy < 1 {
-                break;
-            }
-            let i = world.index(x, yy);
-            if world.tiles[i].active() || world.tiles[i].liquid != 0 {
-                break;
-            }
-            world.tiles[i].liquid = 255;
-            world.tiles[i].flags |= FLAG_LIQUID_LAVA;
-        }
-    }
 }
 
 /// `WorldGen.SolidTile` inside the Waterfalls pass's
@@ -641,6 +628,36 @@ mod tests {
         assert_eq!(lake_floor_depth(0, half), 6);
         assert_eq!(lake_floor_depth(half, half), 1);
         assert_eq!(lake_floor_depth(-half, half), 1);
+    }
+
+    /// `WorldGen.cs:14626` — `!Skyblock.denyAllGeneration &&
+    /// !SecretSeed.noSurface.Enabled` skips the whole Lakes body: no bowl
+    /// carve and no surface-map lowering (the step draws nothing either way).
+    #[test]
+    fn a02_the_lakes_gate_skips_skyblock_and_no_surface() {
+        for case in 0..2 {
+            let (mut world, mut map, layers) = lake_carve_fixture();
+            if case == 0 {
+                world.seeds =
+                    crate::seeds::SeedFlags::from(crate::seeds::SeedFlags::SKYBLOCK);
+            } else {
+                world.micro_seeds = crate::seeds::MicroSeedFlags::from(
+                    crate::seeds::MicroSeedFlags::NO_SURFACE,
+                );
+            }
+            let before_tiles = world.tiles.clone();
+            let before_heights = map.heights.clone();
+            let width = world.width;
+            let mut rng = Rng(0x5EED);
+            let before_rng = rng.0.clone();
+            place_liquids(&mut world, &mut rng, &mut map, &layers, width, &[], 0);
+            assert_eq!(world.tiles, before_tiles, "case {case}: the gated pass carved nothing");
+            assert_eq!(
+                map.heights, before_heights,
+                "case {case}: the gated pass left the surface map alone"
+            );
+            assert_eq!(rng.0, before_rng, "case {case}: the gated pass draws nothing");
+        }
     }
 
     // --- W4-d106 R2 witnesses (written NOT run — code-only branch) ----------

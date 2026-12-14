@@ -14,10 +14,16 @@
 //! in-flight in its worktree) AND the `ProjectilePool::update` ->
 //! `update_dust` plumbing + the `particles.rs` generic-RNG widening. This
 //! lane reproduces that plumbing byte-compatibly (the keep-one-at-merge
-//! precedent, the d51/e2 co-lanes) and wires ONLY its own dispatch arms —
-//! the aiStyle-11/12/14/18/20/21/22/23/24/25/27 set, disjoint from e3's
-//! 2/4/5/6/8/152. The g63/g64/g65 trail/death lanes are reserved (no pushed
-//! claims) and untouched.
+//! precedent, the d51/e2 co-lanes) and owns the aiStyle-11/12/14/18/20/21/
+//! 22/23/24/25/27 emitter set, disjoint from e3's 2/4/5/6/8/152.
+//! WIRING STATUS (code-only audit v2, a07-dust3-01/02): only
+//! `style14_flame_480` (`projectile_ai_darts.rs:557`) and
+//! `style24_shard_burst` (`projectile.rs:10513`) are reached from a live
+//! arm; the current live arms are otherwise gate-only stubs, so the
+//! 11/12/18/20/21/22/23/24-puff/27 emitters below stay latent until their
+//! `projectile.rs` arms are wired (that edit is outside this file). The
+//! g63/g64/g65 trail/death lanes are reserved (no pushed claims) and
+//! untouched.
 //!
 //! The seam is LOCAL (the d50 dust-type-table lane has not landed): the pool
 //! threads its live `DustPool` + the frame's `SpawnCtx` through
@@ -47,6 +53,18 @@
 //! 1114 Daybloom Staff) — their kinds have no `proj_data` row, so the arm
 //! never reaches them; the site is recorded here and stays latent until the
 //! kind row lands (the d51 ungrantered-arm precedent).
+//!
+//! C# ANCHOR NOTE (a07-dust3-03-1): the bare `:NNNNN` cites below were
+//! transcribed from the 1.4.5.8 source; the `decompiled/` checkout is
+//! 1.4.6.2, where the same blocks sit later by a non-uniform amount (the
+//! drift is +216 at the aiStyle-12 trail but +248 at the aiStyle-14 sites,
+//! because 1.4.6 inserted lines inside the style-12 body). Resolved against
+//! this tree: `:24522-24540` golden trail -> `:24738-24763` (3x dust-170
+//! inset 14 + the `Next(8)` sparkle); `:24575-24580` lava burst ->
+//! `:24798-24804`; `:25230-25244` 480 flame -> `:25478-25495`; `:25896-25928`
+//! eye fire -> `:26165-26205`; `:26461-26468` hostile trident trail ->
+//! `:26749-26762`. The remaining per-arm cites keep the 1.4.5.8 numbering;
+//! add the verified per-site delta before trusting them.
 
 use glam::Vec2;
 use tr_core::loot::DropRng;

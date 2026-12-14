@@ -1,10 +1,10 @@
-//! The live cloud field — `Terraria.Cloud` (`Cloud.cs:9-451`) ported 1:1:
+//! The live cloud field — `Terraria.Cloud` (`Cloud.cs:9-456`) ported 1:1:
 //! the 200-slot pool, `addCloud`'s spawn recipe in its exact RNG order, the
 //! per-tick `Update` (wind drift, alpha ramps, rotation jitter, retire bounds),
 //! `UpdateClouds`' bubble pass + spawn/kill balance, `UpdateCloudParallax`'s
 //! camera-delta shift and `resetClouds`. Also the two `Main` walkers that feed
-//! it: `updateCloudLayer` (`Main.cs:13174-13231`, the `cloudBGActive` state
-//! machine) and `UpdateWeather`'s `numCloudsTemp` walk (`Main.cs:58952-59036`).
+//! it: `updateCloudLayer` (`Main.cs:13443-13500`, the `cloudBGActive` state
+//! machine) and `UpdateWeather`'s `numCloudsTemp` walk (`Main.cs:60592-60672`).
 //!
 //! RNG: `Cloud.rand` is a PRIVATE static `UnifiedRandom` (`Cloud.cs:35`,
 //! `:447-450`) — separate from `Main.rand`. The C# seeds it with OS entropy
@@ -16,7 +16,7 @@
 //! (`NamedRngs::global`).
 //!
 //! Draw side: `render/sky.rs`'s three `DrawClouds_*` passes consume this pool
-//! (`Main.cs:59644-59703` + `NextHorizonRenderer.DrawCloud` `:241-252`);
+//! (`Main.cs:61002-61382` + `NextHorizonRenderer.DrawCloud` `:241-252`);
 //! W4-g69 wired them plus the tick glue — `updateCloudLayer`/the numClouds
 //! tail/`UpdateClouds` ride `world_sim::weather::update_world_tick`,
 //! `UpdateCloudParallax` + the `DrawBG` `resetClouds` latch ride the draw head
@@ -30,16 +30,16 @@ use crate::assets;
 /// `Main.cloud[200]` (`Main.cs:66843`).
 pub(crate) const CLOUD_SLOTS: usize = 200;
 
-/// The load-time weather stream's seed mixed into the world seed. `:761`'s
-/// `weatherCounter` draw and `:2144`'s `cloudBGActive` re-roll share this one
+/// The load-time weather stream's seed mixed into the world seed. `:777`'s
+/// `weatherCounter` draw and `:2170`'s `cloudBGActive` re-roll share this one
 /// stream (`WorldGen.genRand` in the C# — the recorded NamedRngs deviation).
 const LOAD_WEATHER_SEED: u64 = 0x5745_4154_4845_5221;
 
-/// `CloudID.Sets.RareClouds_Normal` (`CloudID.cs:18-22`).
+/// `CloudID.Sets.RareClouds_Normal` (`CloudID.cs:11-15`).
 const RARE_NORMAL: [i32; 20] = [
     22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41,
 ];
-/// `CloudID.Sets.RareClouds_Celebration` (`CloudID.cs:23-27`).
+/// `CloudID.Sets.RareClouds_Celebration` (`CloudID.cs:17-21`).
 const RARE_CELEBRATION: [i32; 16] = [
     22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 41,
 ];
@@ -93,7 +93,7 @@ pub(crate) struct CloudEnv {
     pub downed_boss3: bool,
     pub crimson: bool,
     pub hard_mode: bool,
-    /// The drunk-menu type override's flags (`Cloud.cs:342-382`):
+    /// The drunk-menu type override's flags (`Cloud.cs:352-392`):
     /// `WorldGen.drunkWorldGenText && Main.gameMenu` gates the whole arm.
     pub drunk_world_text: bool,
     pub dont_starve_gen: bool,
@@ -108,7 +108,9 @@ impl CloudEnv {
     /// `NPC.downedBoss2` folds to `downed_eow`, which covers BOTH orb bosses
     /// (the EoW and the Brain share the flag — `world_sim/npcs.rs`'s death
     /// hooks, `NPC.cs:79443-79458`'s shared case 13/14/15/266). The
-    /// drunk-menu arm's gen flags stay false in-world (`gameMenu` false).
+    /// drunk-menu arm is fed from the world's seed flags (a17-cld-01-4),
+    /// including `Main.onlyShimmerOceanWorlds`, whose pure-flag test is the
+    /// menu's `audio::shimmer_ocean_generation`.
     pub(crate) fn gather(
         world: &World,
         screen: Vec2,
@@ -135,10 +137,16 @@ impl CloudEnv {
             downed_boss3: world.downed_skeletron,
             crimson: world.crimson,
             hard_mode: world.hard_mode,
-            drunk_world_text: false,
-            dont_starve_gen: false,
-            get_good_gen: false,
-            only_shimmer_ocean: false,
+            // a17-cld-01-4 — the drunk-menu type override's inputs
+            // (`Cloud.cs:352-392`): feed the world's seed flags instead of the
+            // four `false` literals. `Main.onlyShimmerOceanWorlds`
+            // (`Main.cs:2873-2883`) is the pure-flag test the menu's
+            // `shimmer_ocean_generation` already ports (same `drunk &&
+            // tenthAnniversary && !remix && !zenith && !notTheBees`).
+            drunk_world_text: world.seeds.contains(SeedFlags::DRUNK),
+            dont_starve_gen: world.seeds.contains(SeedFlags::DONT_STARVE),
+            get_good_gen: world.seeds.contains(SeedFlags::FOR_THE_WORTHY),
+            only_shimmer_ocean: crate::audio::shimmer_ocean_generation(world.seeds),
         }
     }
 }
@@ -154,7 +162,7 @@ fn tex_size(lookups: &assets::Lookups, kind: i32) -> (f32, f32) {
         .unwrap_or((0.0, 0.0))
 }
 
-/// `Cloud.GetParallax` (`Cloud.cs:318-338`) — verbatim, including the DOUBLE
+/// `Cloud.GetParallax` (`Cloud.cs:326-348`) — verbatim, including the DOUBLE
 /// compare on the 1.15 bucket edge (`(double)scale <= 1.15`): a float 1.15f
 /// promotes to 1.14999997… which is `<= 1.15`, so scale 1.15f lands in the
 /// middle bucket here while `DrawClouds_Closest`'s FLOAT `>= 1.15f` also
@@ -171,8 +179,8 @@ pub(crate) fn cloud_parallax(scale: f32) -> f32 {
 }
 
 /// The three `DrawClouds_*` bucket gates, verbatim:
-/// distant `scale < 1f` (`Main.cs:59697`), closer `(double)scale < 1.15 &&
-/// scale >= 1f` (`:59674`), closest `scale >= 1.15f` (`:59655`).
+/// distant `scale < 1f` (`Main.cs:61375`), closer `(double)scale < 1.15 &&
+/// scale >= 1f` (`:61351`), closest `scale >= 1.15f` (`:61331`).
 pub(crate) fn cloud_in_bucket(scale: f32, pass: u8) -> bool {
     match pass {
         1 => scale < 1.0,
@@ -181,7 +189,7 @@ pub(crate) fn cloud_in_bucket(scale: f32, pass: u8) -> bool {
     }
 }
 
-/// `Cloud.cloudColor` (`Cloud.cs:227-235`): every channel (alpha included) is
+/// `Cloud.cloudColor` (`Cloud.cs:231-243`): every channel (alpha included) is
 /// `(byte)(float)(int)((float)(int)bg * min(scale*Alpha, 1))` — the XNA byte
 /// truncation, the `render/gore.rs` convention.
 pub(crate) fn cloud_color(scale: f32, alpha: f32, bg: [u8; 4]) -> [u8; 4] {
@@ -193,7 +201,7 @@ pub(crate) fn cloud_color(scale: f32, alpha: f32, bg: [u8; 4]) -> [u8; 4] {
     [ch(bg[0]), ch(bg[1]), ch(bg[2]), ch(bg[3])]
 }
 
-/// `NextHorizonRenderer.OriginalColorsForCloud` (`NextHorizonRenderer.cs:254-263`):
+/// `NextHorizonRenderer.OriginalColorsForCloud` (`NextHorizonRenderer.cs:259-268`):
 /// the distant pass pulls red/green down through the same byte cast.
 pub(crate) fn original_colors_for_cloud(color: &mut [u8; 4], scale: f32, pass: u8) {
     if pass == 1 {
@@ -213,21 +221,25 @@ pub(crate) struct CloudField {
     pub rand: UnifiedRandom,
     /// `Cloud.lastCameraCenter` (`Cloud.cs:37`).
     last_camera_center: Option<Vec2>,
-    /// `Main.numClouds` (`Main.cs:1259`) — init 200 (`Main.cs:66839-66840`
-    /// copies it to `numCloudsTemp`). The C# then re-rolls it
-    /// `Main.rand.Next(200)` at content load (`Main.cs:10876`); the port
-    /// keeps the ctor 200 — a documented init deviation (docs/research/117).
+    /// `Main.numClouds` (`Main.cs:1358`) — init 200. The C# sets it from
+    /// worldgen (`WorldGen.cs:7720` `genRand.Next(10, 200)`) and restores it
+    /// from the save (`WorldFile.cs:2171`); the port seeds the live field from
+    /// `World.num_clouds` on install (`app/mod.rs`, a17-cld-01-2) and from the
+    /// save in [`CloudField::load_from_world`]; the ctor's 200 is only the
+    /// pre-install default.
     pub num_clouds: i32,
-    /// `Main.numCloudsTemp` (`Main.cs:1261`).
+    /// `Main.numCloudsTemp` (`Main.cs:1360`).
     pub num_clouds_temp: i32,
-    /// `Main.weatherCounter` (`Main.cs:1257`) — the jump cadence. The ctor's
+    /// `Main.weatherCounter` (`Main.cs:1356`) — the jump cadence. The ctor's
     /// 0 is only the static default; [`CloudField::arm_weather_counter`] runs
-    /// the world-load re-arm (`WorldFile.cs:761`) before the first tick.
+    /// the world-load re-arm (`WorldFile.cs:777`) before the first tick, and
+    /// [`CloudField::load_from_world`] supersedes it with the C# stream-order
+    /// sample on a file load (a20-s25-3).
     pub weather_counter: i32,
     /// `Main.cloudBGActive` (`Main.cs:551`) — the overcast state machine's
     /// value: >0 active (≥1 while the deck shows), <0 the cooldown climb.
     pub cloud_bg_active: f32,
-    /// `Main.resetClouds` (`Main.cs:1281`, set at `:66845`, consumed by
+    /// `Main.resetClouds` (`Main.cs:1380`, set at `:66845`, consumed by
     /// `DrawBG` `:63980-63984`).
     pub reset_pending: bool,
 }
@@ -246,57 +258,72 @@ impl CloudField {
         }
     }
 
-    /// `WorldFile.LoadWorld`'s weather re-arm (`WorldFile.cs:761`):
+    /// `WorldFile.LoadWorld`'s weather re-arm (`WorldFile.cs:777`):
     /// `Main.weatherCounter = WorldGen.genRand.Next(3600, 18000)`. The C#
     /// draws from `WorldGen.genRand` (the world-generation stream); the port
     /// has no live `genRand` at world install, so a dedicated load-time stream
     /// stands in — it must NOT advance the cloud deck's own `rand` (whose
     /// draws the frame witnesses pin) nor the bare global stream. Without
     /// this the counter starts 0, the first `UpdateClouds` tick decrements to
-    /// −1 and runs the 1–3-minute jump (`Main.cs:59007-59032`) on frame 1.
+    /// −1 and runs the 1–3-minute jump (`Main.cs:60647-60671`) on frame 1.
     pub(crate) fn arm_weather_counter(&mut self, world_seed: u64) {
         let mut rng = UnifiedRandom::new((world_seed ^ LOAD_WEATHER_SEED) as i32);
         self.weather_counter = rng.next_range(3600, 18000);
     }
 
-    /// `WorldFile.cs:2142-2147`: on load the C# derives `cloudBGAlpha` from
+    /// `WorldFile.cs:2168-2173`: on load the C# derives `cloudBGAlpha` from
     /// the saved `cloudBGActive`, then **re-rolls** the countdown
     /// (`-genRand.Next(8640, 86400)`), reads `numClouds` and copies
     /// `windSpeedTarget` into `windSpeedCurrent`. The port's live cloud machine
     /// is this field (not `World`), so without this it started with the
     /// ctor's `num_clouds = 200` and the saved `numClouds` was dead (D5-15).
-    /// The saved `cloudBGActive` only feeds `Main.cloudBGAlpha` in the C# —
-    /// the port's alpha is `rain::Rain::cloud_bg`, which nothing here seeds
-    /// (B8); the countdown below is always re-rolled, exactly like `:2144`.
+    /// The saved `cloudBGActive` feeds `Main.cloudBGAlpha` in the C# — the
+    /// port's alpha is `rain::Rain::cloud_bg`, seeded from the same saved
+    /// value on the install path (`app/mod.rs`, a17-cld-01-3); the countdown
+    /// below is always re-rolled, exactly like `:2170`.
     ///
-    /// The re-roll draws on a dedicated world-seeded stream: the first draw
-    /// repeats `:761`'s `weatherCounter` (already armed by
-    /// [`CloudField::arm_weather_counter`]) and the second is the
-    /// `cloudBGActive` value, matching the C# genRand order. The port has no
+    /// The re-roll draws on a dedicated world-seeded stream in the C#'s
+    /// `WorldGen.genRand` load order: `LoadWorldFlags`' `:2170`
+    /// `cloudBGActive` draw comes FIRST (that flags block is read early, from
+    /// `LoadHeader`, `WorldFile.cs:1978`/`2007-2168`) and `:777`'s
+    /// `weatherCounter` draw comes LAST, at the tail of `LoadWorld` — so the
+    /// countdown below is the stream's first sample and the `weatherCounter`
+    /// the second (assigned here, superseding the first-sample value
+    /// [`CloudField::arm_weather_counter`] armed; a20-s25-3). The port has no
     /// live `WorldGen.genRand` at install time (the recorded NamedRngs
-    /// deviation, same as L1-7).
+    /// deviation, same as L1-7). Order fix (a20-s25-3): every load now rolls a
+    /// different `cloud_bg_active` than the swapped pre-fix code — the C#
+    /// value.
     pub(crate) fn load_from_world(&mut self, world: &World) {
-        // `0` is the pre-v23 absent default (a `.trwld` written before T21-3)
-        // and also what a freshly generated world carries: the generator does
-        // replay `RandomizeWeather`'s `Next(10, 200)` roll (`worldgen/mod.rs`),
-        // but the rolled value is not stamped on `World` yet (c0273), so keep
-        // the ctor's 200 rather than forcing an empty sky; a v23 file's real 0
-        // is the only loss.
-        if world.num_clouds > 0 {
-            self.num_clouds = world.num_clouds;
-            self.num_clouds_temp = world.num_clouds;
-        }
-        // `:2143`: the C# turns the saved `cloudBGActive` into
+        // a17-cld-01-1: honour the saved `numClouds` unconditionally —
+        // `WorldFile.cs:2171` reads it as-is (`Main.numClouds = reader.ReadInt16()`),
+        // so a legal saved 0 must stay 0 (clear sky). The old `> 0` guard
+        // swallowed it. A fresh world now carries `RandomizeWeather`'s
+        // `Next(10, 200)` roll on `World.num_clouds` (a17-cld-01-2), so the
+        // guard is no longer needed to paper over the pre-stamp zero; only a
+        // pre-v23 `.trwld` (no such field in the file, `save.rs` default 0)
+        // now loads an empty deck instead of 200.
+        self.num_clouds = world.num_clouds;
+        // `Main.numCloudsTemp` is NOT assigned by `WorldFile.LoadWorld` — the
+        // C# leaves it at the static ctor default 200 (`Main.cs:1360`) until
+        // the `UpdateWeather` walk runs, so the load must not copy the saved
+        // `numClouds` into it (the old copy started the walk off the saved
+        // value instead of the default).
+        // `:2169`: the C# turns the saved `cloudBGActive` into
         // `Main.cloudBGAlpha` (1 for an active bank, else 0) and ramps it in
-        // `DrawSurfaceBG` (`Main.cs:59358-59373`). The port's alpha lives on
-        // `Rain` (`rain::Rain::cloud_bg`, `cloud_bg_draw_step`) and nothing
-        // here seeds it; wiring the saved value through needs the install path
-        // (`app/mod.rs`) and `rain.rs` (B8 — outside this file). The
+        // `DrawSurfaceBG` (`Main.cs:61027-61042`). The port's alpha lives on
+        // `Rain` (`rain::Rain::cloud_bg`); the install path seeds it from
+        // `World.cloud_bg_active` (`app/mod.rs`, a17-cld-01-3). The
         // `cloud_bg_active` written below is only the re-rolled countdown,
-        // exactly like `:2144`.
+        // exactly like `:2170`.
         let mut rng = UnifiedRandom::new((world.seed ^ LOAD_WEATHER_SEED) as i32);
-        let _ = rng.next_range(3600, 18000); // `:761`'s weatherCounter draw
-        self.cloud_bg_active = -rng.next_range(8640, 86400) as f32; // `:2144`
+        // `:2170` (LoadWorldFlags) precedes `:777` (LoadWorld tail) on the
+        // shared genRand stream — the draws must run in that order.
+        self.cloud_bg_active = -rng.next_range(8640, 86400) as f32; // `:2170`
+        // `:777`: `Main.weatherCounter = WorldGen.genRand.Next(3600, 18000)` —
+        // the stream's SECOND load sample, so assign it here (a20-s25-3). This
+        // supersedes the first-sample value `arm_weather_counter` armed.
+        self.weather_counter = rng.next_range(3600, 18000); // `:777`
         self.reset_pending = true; // `Cloud.resetClouds` (`:762`)
     }
 
@@ -459,7 +486,7 @@ impl CloudField {
         }
     }
 
-    /// `Cloud.UpdateClouds` (`Cloud.cs:242-293`): the per-slot update + alive
+    /// `Cloud.UpdateClouds` (`Cloud.cs:250-301`): the per-slot update + alive
     /// count, the two-neighbour bubble pass (note `j > 1`, not `j > 0` —
     /// verbatim), then ONE add or ONE kill-mark per tick to track `numClouds`.
     pub(crate) fn update_clouds(&mut self, env: &CloudEnv, lookups: &assets::Lookups) {
@@ -505,7 +532,7 @@ impl CloudField {
         }
     }
 
-    /// `Cloud.UpdateCloudParallax` (`Cloud.cs:295-316`): each active cloud
+    /// `Cloud.UpdateCloudParallax` (`Cloud.cs:303-324`): each active cloud
     /// shifts against the camera's X delta by its own `GetParallax` fraction.
     /// Runs per draw, right after the camera update (`Main.cs:61832-61833`).
     pub(crate) fn update_parallax(&mut self, center: Vec2) {
@@ -524,13 +551,13 @@ impl CloudField {
         }
     }
 
-    /// `Cloud.Update` (`Cloud.cs:340-445`) for one slot — verbatim order:
+    /// `Cloud.Update` (`Cloud.cs:350-455`) for one slot — verbatim order:
     /// the drunk-menu type override, the bucket-edge nudges, the wind drift,
     /// the ocean kill, the alpha ramps, the retire bounds, the rotation
     /// jitter draw, the clamps, the size caches, the cirrus storm kill.
     fn update_one(&mut self, i: usize, env: &CloudEnv, lookups: &assets::Lookups) {
         let c = &mut self.slots[i];
-        // `:342-382`: the drunk-world menu override (inert in-world).
+        // `:352-392`: the drunk-world menu override (inert in-world).
         if env.drunk_world_text && env.game_menu {
             if env.only_shimmer_ocean {
                 c.kind = 29;
@@ -550,7 +577,7 @@ impl CloudField {
                 c.kind = 28;
             }
         }
-        // `:383-390`: the float `== 1f` nudge fires; the DOUBLE `== 1.15`
+        // `:393-400`: the float `== 1f` nudge fires; the DOUBLE `== 1.15`
         // compare never matches a float 1.15f (1.14999997… != 1.15) — dead in
         // the C#, kept verbatim.
         if c.scale == 1.0 {
@@ -559,16 +586,16 @@ impl CloudField {
         if (c.scale as f64) == 1.15 {
             c.scale -= 0.0001;
         }
-        // `:391`: the wind drift — `windSpeedCurrent * 9 * GetParallax * dayRate`.
+        // `:401`: the wind drift — `windSpeedCurrent * 9 * GetParallax * dayRate`.
         c.position.x +=
             env.wind_speed_current * 9.0 * cloud_parallax(c.scale) * env.day_rate as f32;
-        // `:392-397`: the ocean front layer retires low clouds faster.
+        // `:402-407`: the ocean front layer retires low clouds faster.
         let num = 600.0;
         if env.bg_alpha_front_4 == 1.0 && c.position.y > 200.0 {
             c.kill = true;
             c.alpha -= 0.005 * env.day_rate as f32;
         }
-        // `:398-416`: the fade-in / fade-out ramps.
+        // `:409-426`: the fade-in / fade-out ramps.
         if !c.kill {
             if c.alpha < 1.0 {
                 c.alpha += 0.001 * env.day_rate as f32;
@@ -582,12 +609,12 @@ impl CloudField {
                 c.active = false;
             }
         }
-        // `:417-420`: retire 600 px off either side.
+        // `:427-430`: retire 600 px off either side.
         let (tw, th) = tex_size(lookups, c.kind);
         if c.position.x + tw * c.scale < 0.0 - num || c.position.x > env.screen.x + num {
             c.active = false;
         }
-        // `:421-429`: one rotation-jitter draw per active cloud per tick.
+        // `:431-439`: one rotation-jitter draw per active cloud per tick.
         c.r_speed += self.rand.next_range(-10, 11) as f32 * 2E-05;
         if (c.r_speed as f64) > 0.0002 {
             c.r_speed = 0.0002;
@@ -595,7 +622,7 @@ impl CloudField {
         if (c.r_speed as f64) < -0.0002 {
             c.r_speed = -0.0002;
         }
-        // `:430-438`: clamp BEFORE integrating (verbatim order).
+        // `:440-448`: clamp BEFORE integrating (verbatim order).
         if (c.rotation as f64) > 0.02 {
             c.rotation = 0.02;
         }
@@ -603,17 +630,17 @@ impl CloudField {
             c.rotation = -0.02;
         }
         c.rotation += c.r_speed;
-        // `:439-440`.
+        // `:449-450`.
         c.width = (tw * c.scale) as i32;
         c.height = (th * c.scale) as i32;
-        // `:441-444`: the clear-weather wisps die when rain/overcast arrives.
+        // `:451-454`: the clear-weather wisps die when rain/overcast arrives.
         if (9..=13).contains(&c.kind) && (env.cloud_alpha > 0.0 || self.cloud_bg_active >= 1.0)
         {
             c.kill = true;
         }
     }
 
-    /// `Main.updateCloudLayer` (`Main.cs:13174-13231`) — the `cloudBGActive`
+    /// `Main.updateCloudLayer` (`Main.cs:13443-13500`) — the `cloudBGActive`
     /// overcast state machine, on the bare `Main.rand` stream. `netMode == 1`
     /// (client) and the single-player main menu skip it; the port's session
     /// is netMode 0 in-world.
@@ -668,7 +695,7 @@ impl CloudField {
         }
     }
 
-    /// `UpdateWeather`'s cloud-count tail (`Main.cs:58952-59036`) — runs once
+    /// `UpdateWeather`'s cloud-count tail (`Main.cs:60592-60672`) — runs once
     /// per dayRate iteration, on the bare `Main.rand` stream.
     /// `cloud_bg_alpha` is `Main.cloudBGAlpha` (the port's `Rain::cloud_bg`).
     pub(crate) fn update_num_clouds(
@@ -737,7 +764,7 @@ impl CloudField {
     }
 }
 
-/// `Cloud.RollRareCloud` (`Cloud.cs:180-225`): re-roll until the picked rare
+/// `Cloud.RollRareCloud` (`Cloud.cs:184-229`): re-roll until the picked rare
 /// type's progression gate passes. The 28/37-40 arms draw their own 1-in-10
 /// (the dontStarve arm short-circuits the draw). Free fn so `add_cloud` can
 /// call it while a slot borrow is live (disjoint `rand` field).
@@ -810,7 +837,7 @@ mod tests {
 
     #[test]
     fn parallax_buckets_are_the_csharp_formula() {
-        // `Cloud.cs:318-338`: 0.07*((s+1.15)/2)^2 / 0.19*(s-0.075)^2 /
+        // `Cloud.cs:326-348`: 0.07*((s+1.15)/2)^2 / 0.19*(s-0.075)^2 /
         // 0.23*(s-0.225)^2.
         let p = cloud_parallax(0.8);
         assert!((p - 0.07 * (0.975f32 * 0.975)).abs() < 1e-7);
@@ -826,7 +853,7 @@ mod tests {
 
     #[test]
     fn bucket_gates_keep_the_double_float_edge_quirk() {
-        // `Main.cs:59655/59674/59697`: scale 1.15f passes BOTH the closer
+        // `Main.cs:61331/61351/61375`: scale 1.15f passes BOTH the closer
         // (double < 1.15) and closest (float >= 1.15f) gates — drawn twice.
         assert!(cloud_in_bucket(1.15, 2));
         assert!(cloud_in_bucket(1.15, 3));
@@ -838,13 +865,13 @@ mod tests {
 
     #[test]
     fn cloud_color_truncates_every_channel_through_the_byte_cast() {
-        // `Cloud.cs:227-235`: (byte)(float)(int)(bg * min(scale*Alpha, 1)).
+        // `Cloud.cs:231-243`: (byte)(float)(int)(bg * min(scale*Alpha, 1)).
         let c = cloud_color(0.5, 1.0, [200, 100, 50, 255]);
         assert_eq!(c, [100, 50, 25, 127]);
         // scale*Alpha > 1 clamps at 1 (no wrap).
         let c = cloud_color(1.3, 1.0, [200, 100, 50, 255]);
         assert_eq!(c, [200, 100, 50, 255]);
-        // The distant pull (`NextHorizonRenderer.cs:254-263`), byte-truncated.
+        // The distant pull (`NextHorizonRenderer.cs:259-268`), byte-truncated.
         let mut c = [200u8, 100, 50, 255];
         original_colors_for_cloud(&mut c, 0.8, 1);
         assert_eq!(c[0], (200.0f32 * (0.8 * 0.8)) as i32 as u8);
@@ -932,9 +959,18 @@ mod tests {
                 if (18..22).contains(&c.kind) {
                     dark += 1;
                     if c.scale >= 1.15 {
-                        // Spawn band floor -180-72, minus 300, plus the <=100
-                        // lift for scale > 1.2.
-                        assert!(c.position.y <= 108.0 - 300.0 + 100.0);
+                        // The FIRST -150 lift is gated on the DOUBLE compare
+                        // (`Cloud.cs:119`): a float 1.15f promotes to
+                        // 1.14999997, so the exact edge takes only the
+                        // `scale >= 1f` lift (`:123`) — -150, not -300.
+                        if (c.scale as f64) >= 1.15 {
+                            // Both lifts; the +100 lift for scale > 1.2
+                            // (band floor -180-72, minus 300, plus 100).
+                            assert!(c.position.y <= 108.0 - 300.0 + 100.0);
+                        } else {
+                            // The 1.15f edge: one -150 lift only.
+                            assert!(c.position.y <= 108.0 - 150.0);
+                        }
                     }
                 }
             }
@@ -972,9 +1008,9 @@ mod tests {
 
     #[test]
     fn update_drifts_by_wind_times_parallax_and_draws_one_jitter() {
-        // `Cloud.cs:391` + `:421`: x += wind*9*GetParallax*dayRate; exactly
-        // one Next(-10,11) per active cloud per tick. numClouds 0 keeps the
-        // balance arm from spawning (one jitter draw only).
+        // `Cloud.cs:401` + `:431`: x += wind*9*GetParallax*dayRate; exactly
+        // one Next(-10,11) per active cloud per tick. numClouds 1 = the alive
+        // count: num == numClouds, so neither balance arm runs.
         let l = lookups();
         let e = env();
         let mut f = field();
@@ -988,7 +1024,7 @@ mod tests {
         };
         let mut r = f.rand.clone();
         let jitter = r.next_range(-10, 11) as f32 * 2E-05;
-        // scale == 1f nudges to 0.9999 BEFORE the drift (`:383-386`).
+        // scale == 1f nudges to 0.9999 BEFORE the drift (`:393-396`).
         let expected_scale = 1.0f32 - 0.0001;
         let expected_x = 100.0 + e.wind_speed_current * 9.0 * cloud_parallax(expected_scale);
         f.update_clouds(&e, &l);
@@ -1002,8 +1038,10 @@ mod tests {
 
     #[test]
     fn update_alpha_ramps_and_kill_fade() {
-        // `Cloud.cs:398-416`: +0.001*dayRate capped at 1; kill -0.001*dayRate
-        // deactivates at <= 0. numClouds 2 = the alive count: no balance draw.
+        // `Cloud.cs:409-426`: +0.001*dayRate capped at 1; kill -0.001*dayRate
+        // deactivates at <= 0. numClouds 2 is above the alive count (1: slot 1
+        // deactivated while kill stays set), so addCloud runs; slot 0's ramp is
+        // unaffected.
         let l = lookups();
         let mut e = env();
         e.day_rate = 2;
@@ -1033,7 +1071,7 @@ mod tests {
 
     #[test]
     fn update_retires_past_the_600px_bounds_and_ocean_kills_low_clouds() {
-        // `Cloud.cs:417-420` + `:393-397`.
+        // `Cloud.cs:427-430` + `:403-407`.
         let l = lookups();
         let mut e = env();
         e.bg_alpha_front_4 = 1.0;
@@ -1065,7 +1103,7 @@ mod tests {
 
     #[test]
     fn cirrus_wisps_die_when_rain_arrives() {
-        // `Cloud.cs:441-444`: types 9..13 kill on cloudAlpha > 0 or overcast.
+        // `Cloud.cs:451-454`: types 9..13 kill on cloudAlpha > 0 or overcast.
         let l = lookups();
         let mut e = env();
         e.cloud_alpha = 0.2;
@@ -1090,7 +1128,7 @@ mod tests {
 
     #[test]
     fn bubble_pass_skips_slot_zero_and_orders_by_scale() {
-        // `Cloud.cs:264`: `j > 1` — slot 1 never pulls into slot 0; slot 2
+        // `Cloud.cs:272`: `j > 1` — slot 1 never pulls into slot 0; slot 2
         // swaps down when slot 1 is bigger by > 0.02.
         let l = lookups();
         let mut f = field();
@@ -1122,7 +1160,7 @@ mod tests {
 
     #[test]
     fn kill_balance_marks_one_cloud_when_over_target() {
-        // `Cloud.cs:282-292`: num > numClouds -> one Next(num) pick (re-rolled
+        // `Cloud.cs:290-300`: num > numClouds -> one Next(num) pick (re-rolled
         // while already killed), kill = true.
         let l = lookups();
         let mut f = field();
@@ -1146,7 +1184,7 @@ mod tests {
 
     #[test]
     fn camera_parallax_shifts_each_cloud_by_its_own_fraction() {
-        // `Cloud.cs:295-316`: first call only latches; the delta call shifts
+        // `Cloud.cs:303-324`: first call only latches; the delta call shifts
         // x -= dx * GetParallax(scale); inactive slots untouched.
         let mut f = field();
         f.slots[0] = Cloud {
@@ -1175,7 +1213,7 @@ mod tests {
     }
 
     /// L1-7 — `WorldFile.LoadWorld` re-arms the counter with
-    /// `WorldGen.genRand.Next(3600, 18000)` (`WorldFile.cs:761`); the load
+    /// `WorldGen.genRand.Next(3600, 18000)` (`WorldFile.cs:777`); the load
     /// stream is the dedicated stand-in and never advances the deck's own
     /// `rand` (the frame witnesses pin its draws).
     #[test]
@@ -1203,7 +1241,7 @@ mod tests {
 
     #[test]
     fn clear_sky_clamps_the_count_walk_at_100() {
-        // `Main.cs:58980-58982`: cloudBGActive <= 0 && temp > 100 &&
+        // `Main.cs:60620-60622`: cloudBGActive <= 0 && temp > 100 &&
         // cloudAlpha == 0 -> temp = 100 (before the weatherCounter jump).
         let mut f = field();
         f.num_clouds_temp = 150;
@@ -1216,7 +1254,7 @@ mod tests {
 
     #[test]
     fn rain_surge_lifts_num_clouds_to_the_200_alpha_band() {
-        // `Main.cs:58988-59001`: while numClouds < 200*cloudAlpha, += Next(30)
+        // `Main.cs:60628-60641`: while numClouds < 200*cloudAlpha, += Next(30)
         // capped at 200, temp follows.
         let mut f = field();
         f.num_clouds = 0;
@@ -1229,8 +1267,8 @@ mod tests {
     }
 
     /// W4-g69 doc-sweep — the SPAWN-CADENCE verify: the whole
-    /// `Main.cs:58952-59036` tail replays draw-for-draw on an independent
-    /// stream, INCLUDING the `weatherCounter` jump (`:59007-59032`): the
+    /// `Main.cs:60592-60672` tail replays draw-for-draw on an independent
+    /// stream, INCLUDING the `weatherCounter` jump (`:60647-60671`): the
     /// 50/50 arm's `Next(250)`/`Next(100)` bump, the 0..200 clamp, the
     /// `numClouds = numCloudsTemp` copy and the `Next(3600, 10800)` re-arm.
     #[test]
@@ -1267,13 +1305,13 @@ mod tests {
             temp += r.next_range(1, 3);
         }
         if temp > 100 {
-            temp = 100; // cloudBGActive <= 0 && cloudAlpha == 0 (`:58980`)
+            temp = 100; // cloudBGActive <= 0 && cloudAlpha == 0 (`:60620`)
         }
         if temp < -20 {
             temp = -20;
         }
-        // cloudAlpha 0: no surge loop (`:58988`).
-        // weatherCounter 1 -> 0: the jump (`:59012-59032`).
+        // cloudAlpha 0: no surge loop (`:60628`).
+        // weatherCounter 1 -> 0: the jump (`:60647-60671`).
         if r.next_max(2) == 0 {
             if r.next_max(2) == 0 {
                 temp += r.next_max(250);
@@ -1294,7 +1332,7 @@ mod tests {
 
     #[test]
     fn overcast_active_value_decays_to_one_and_holds() {
-        // `Main.cs:13183-13201`: >1 decays by dayRate/num3, floors at 1; the
+        // `Main.cs:13454-13464`: >1 decays by dayRate/num3, floors at 1; the
         // end-roll replays on an independent stream (state pin).
         let mut f = field();
         f.cloud_bg_active = 1.5;
@@ -1313,7 +1351,7 @@ mod tests {
 
     #[test]
     fn overcast_cooldown_climbs_faster_while_raining() {
-        // `Main.cs:13203-13214`: += dayRate*num3, +2*dayRate*num3 more while
+        // `Main.cs:13472-13478`: += dayRate*num3, +2*dayRate*num3 more while
         // raining, clamped at 0. num3 = 1 + 4*cloudAlpha.
         let mut f = field();
         f.cloud_bg_active = -100.0;

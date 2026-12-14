@@ -9,7 +9,7 @@
 /// `Utils.TrimUserString` (`Utils.cs:2839-2850`): truncate to `length`
 /// **UTF-16 code units** (C# `string.Length`), backing off one unit when the
 /// cut would leave a dangling high surrogate (`:2845-2848`). Shared by the
-/// search bars and `UITextBox.SetText` (`UITextBox.cs:64-68`).
+/// search bars and `UITextBox.SetText` (`UITextBox.cs:44-49`).
 pub fn trim_user_string(s: &str, length: usize) -> String {
     let units: Vec<u16> = s.encode_utf16().collect();
     if units.len() <= length {
@@ -84,8 +84,12 @@ impl SearchBar {
     /// contents swap, an empty string shows the placeholder in Gray, a
     /// non-empty one goes through the box's max-length trim and reads back
     /// (`:81` `actualContents = _text.Text`). Returns `true` when the
-    /// change event fires. The caller runs
-    /// [`Self::trim_display_if_over_dimensions`] after (`:83`).
+    /// change event fires. This is only the `:67-82` half of the body: the
+    /// `:83` `TrimDisplayIfOverElementDimensions(0)` needs the caller's
+    /// measurement, so [`Self::set_contents_trimmed`] is the one-call port for
+    /// callers that can measure at set time; the bestiary instead clips only
+    /// the drawn copy in `bestiary_screen_draw::draw_search_bar`
+    /// (`crafting::trim_search_display`, `a10-s12-1`).
     pub fn set_contents(&mut self, contents: &str, forced: bool) -> bool {
         if self.actual_contents == contents && !forced {
             return false; // `:69`
@@ -95,10 +99,34 @@ impl SearchBar {
             self.display_text = self.empty_text.clone(); // `:74-75`
         } else {
             // `SetText` → `Utils.TrimUserString(text, _maxLength)`
-            // (`UITextBox.cs:64-68`), then the read-back (`:81`).
+            // (`UITextBox.cs:44-49`), then the read-back (`:81`).
             self.display_text = trim_user_string(&self.actual_contents, self.max_input_length);
             self.actual_contents = self.display_text.clone();
         }
+        true // `:84-87` OnContentsChanged
+    }
+
+    /// `SetContents` (`:67-89`) **as a whole**: the contents swap and then
+    /// the `:83` `TrimDisplayIfOverElementDimensions(0)`, in the C# order —
+    /// the trim runs inside the `if` (no trim on the `:69` same-string
+    /// no-op) and before the caller dispatches `OnContentsChanged`
+    /// (`:84-87`), so the event's payload is still the raw `contents`
+    /// (`:86`). Returns `true` when the change event fires.
+    /// [`Self::set_contents`] stays available for callers that can only
+    /// measure at draw time.
+    pub fn set_contents_trimmed(
+        &mut self,
+        contents: &str,
+        forced: bool,
+        elem_rect: [f32; 4],
+        text_x: f32,
+        padding: i32,
+        measure: impl FnMut(&str) -> f32,
+    ) -> bool {
+        if !self.set_contents(contents, forced) {
+            return false; // `:69` — no content change, no trim
+        }
+        self.trim_display_if_over_dimensions(elem_rect, text_x, padding, measure);
         true // `:84-87` OnContentsChanged
     }
 
@@ -234,6 +262,28 @@ impl WrappedSearchBar {
         changed
     }
 
+    /// `UIWrappedSearchBar.SetContents` (`:56-59`) with the inner
+    /// `UISearchBar.SetContents` trim (`UISearchBar.cs:83`) — the trim runs
+    /// before `UpdateSearchContents` (`:213-220`), so `search_string` keeps
+    /// the **raw** payload while the inner box's display/contents carry the
+    /// trimmed text (exactly as C# splits `_searchString` from `_text.Text`).
+    pub fn set_contents_trimmed(
+        &mut self,
+        contents: &str,
+        forced: bool,
+        elem_rect: [f32; 4],
+        text_x: f32,
+        padding: i32,
+        measure: impl FnMut(&str) -> f32,
+    ) -> bool {
+        let changed = self.set_contents(contents, forced);
+        if changed {
+            self.bar
+                .trim_display_if_over_dimensions(elem_rect, text_x, padding, measure);
+        }
+        changed
+    }
+
     /// `OnStartTakingInput`/`OnEndTakingInput` (`:199-211`): the border
     /// swaps to `Main.OurFavoriteColor` (255, 231, 69) while writing, back
     /// to the theme colour after. Call after the inner bar's toggle.
@@ -363,6 +413,30 @@ mod wrapped_tests {
         assert!(!w.bar.is_writing_text, "the go-back closes the latch");
         assert_eq!(w.border_color, [35, 40, 83, 255]);
     }
+
+    /// `UIWrappedSearchBar.SetContents` (`:56-59`) delegates to the inner
+    /// `UISearchBar.SetContents` (`UISearchBar.cs:67-89`), whose `:83` trim
+    /// precedes `UpdateSearchContents` (`:213-220`) — the raw payload lands
+    /// in `search_string`, the trimmed text in the box.
+    #[test]
+    fn the_wrapped_trim_keeps_the_raw_search_string() {
+        let mut w = WrappedSearchBar::new("Name:", SearchTheme::Blue);
+        // Element right = 100, text at x=0, 10 px per char: "abcdefghijk"
+        // (110) does not fit, so the `:83` trim drops one character.
+        assert!(w.set_contents_trimmed(
+            "abcdefghijk",
+            false,
+            [0.0, 0.0, 100.0, 20.0],
+            0.0,
+            0,
+            |t| t.len() as f32 * 10.0
+        ));
+        assert_eq!(w.bar.display_text, "abcdefghij", "the `:83` trim");
+        assert_eq!(
+            w.search_string, "abcdefghijk",
+            "the raw payload (`:215`) is not trimmed"
+        );
+    }
 }
 
 #[cfg(test)]
@@ -431,6 +505,37 @@ mod tests {
             t.len() as f32 * 10.0
         });
         assert_eq!(bar.display_text, "abcd");
+    }
+
+    /// `SetContents` (`:67-89`) **as a whole**: the `:83`
+    /// `TrimDisplayIfOverElementDimensions(0)` runs inside the changed
+    /// branch (so the `:69` no-op skips it) and leaves the `:111` write-back
+    /// in `actualContents`, before the change event would fire.
+    #[test]
+    fn set_contents_trimmed_runs_the_display_trim_only_on_change() {
+        let mut bar = SearchBar::new("", 1.0);
+        // Element right = 100, text at x=0, 10 px per char: "abcdefghijk"
+        // (110) does not fit, so the `:83` trim drops one character.
+        assert!(bar.set_contents_trimmed(
+            "abcdefghijk",
+            false,
+            [0.0, 0.0, 100.0, 20.0],
+            0.0,
+            0,
+            |t| t.len() as f32 * 10.0
+        ));
+        assert_eq!(bar.display_text, "abcdefghij", "the `:83` trim");
+        assert_eq!(bar.actual_contents, "abcdefghij", "the write-back (`:111`)");
+        // Same string without `forced`: the `:69` no-op skips the trim too.
+        assert!(!bar.set_contents_trimmed(
+            "abcdefghij",
+            false,
+            [0.0, 0.0, 100.0, 20.0],
+            0.0,
+            0,
+            |t| t.len() as f32 * 10.0
+        ));
+        assert_eq!(bar.display_text, "abcdefghij");
     }
 
     /// The input latch (`:169-196`): toggle flips, deactivate only fires

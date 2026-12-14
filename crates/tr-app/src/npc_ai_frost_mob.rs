@@ -899,10 +899,32 @@ pub(crate) fn frost_mob_step(
             if s.ai[3] < 60.0 && !discouraged {
                 retarget_state(npc, world, player, &mut s, 3);
             } else {
-                // `:57375-57379` — the day-above-surface despawn nudge.
-                if world.day_time && (npc.y as f64 / 16.0) < world.world_surface {
+                // `:57375-57379` — the day-above-surface despawn nudge,
+                // gated on `Main.IsItDay()` (false on a remix world,
+                // `Main.cs:64539-64546`).
+                if world.day_time
+                    && !world.seeds.contains(tr_core::seeds::SeedFlags::REMIX)
+                    && (npc.y as f64 / 16.0) < world.world_surface
+                {
                     npc.encourage_despawn(10);
                     s.despawn_timer = npc.despawn_timer;
+                }
+                // `:58059-58079` — the stationary two-tick facing flip and
+                // the `direction == 0 → 1` fixup.
+                if s.vx == 0.0 {
+                    if s.vy == 0.0 {
+                        s.ai[0] += 1.0;
+                        if s.ai[0] >= 2.0 {
+                            s.direction *= -1;
+                            s.sprite_direction = s.direction;
+                            s.ai[0] = 0.0;
+                        }
+                    }
+                } else {
+                    s.ai[0] = 0.0;
+                }
+                if s.direction == 0 {
+                    s.direction = 1;
                 }
             }
             if let Some((vx, vy)) =
@@ -940,8 +962,14 @@ pub(crate) fn frost_mob_step(
 /// the snowMoon exemption covers 343/350 only (neither rides this arm),
 /// the invasion/dontStarve terms cannot fire for 348/349, and neither id
 /// is on the always-active exclusion list. `Main.IsItDay()` is false on a
-/// remix world (`Main.cs:62825-62832`), and the graveyard term rides the
+/// remix world (`Main.cs:64539-64546`), and the graveyard term rides the
 /// sim's `Npc::target_zone_graveyard` pre-stamp (`NPC.cs:60302`).
+///
+/// Cross-file note (a04-s027-3): the generic sibling
+/// `crate::npc_ai::fighters_not_discouraged` still reads bare
+/// `world.day_time` (its Remix half is marked unported there), so the same
+/// C# predicate answers differently for its walkers until that file gains
+/// the `!world.seeds.contains(tr_core::seeds::SeedFlags::REMIX)` conjunct.
 fn ai3_discouraged(npc: &Npc, world: &World) -> bool {
     !world.eclipse
         && world.day_time
@@ -1673,8 +1701,9 @@ mod tests {
         let mut p = wired_player(&w);
         // The player within 200px of the Flocko's aim point so the spin
         // latch fires: Flocko at (960, 960), centre (987, 987), aim point
-        // (967, 993) (facing -1 after the latch); player centre (1002, 981)
-        // → dist ≈ 37 < 200.
+        // (1007, 993) (`NPC.cs:34333` builds it from the PRE-latch facing,
+        // 1 on a fresh `Npc::new`); player centre (1002, 981) → dist ≈ 13
+        // < 200.
         p.x = 62.0 * TILE_PX;
         p.y = 60.0 * TILE_PX;
         let mut n = wired_npc(NpcKind::Flocko, 60.0, 60.0);

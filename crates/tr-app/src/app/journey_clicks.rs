@@ -46,6 +46,20 @@ impl App {
             && self.journey_available()
     }
 
+    /// `PlayerInput.IgnoreMouseInterface` (`PlayerInput.cs:406-413`):
+    /// `Main.LocalPlayer.UsingOrReusingItem && !UsingGamepad &&
+    /// !Main.gamePaused`. The port never reports a gamepad, so only the
+    /// item-use summary and the pause gate survive. The summary is the same
+    /// one `try_switching_loadout` builds (`app/mod.rs:2800-2803`:
+    /// itemAnimation > 0, reuseDelay > 0, `pendingItemReuse`, `Player.channel`).
+    fn ignoring_mouse_interface(&self) -> bool {
+        let using_or_reusing = self.swing > 0.0
+            || self.reuse_delay > 0.0
+            || self.pending_item_reuse
+            || self.player.as_ref().is_some_and(|p| p.channel);
+        using_or_reusing && !self.game_paused
+    }
+
     /// `CreativeUI.ToggleMenu` (`CreativeUI.cs:198-217`): the flip, sound 12,
     /// the open arm closes crafting/chest; the close arm returns the
     /// sacrifice slot's item (`GetOrDropItem`, `:211-216`).
@@ -104,6 +118,25 @@ impl App {
         self.journey.sacrifice = EMPTY_SLOT;
     }
 
+    /// `Player.GetItem(sacrifice, ReturnItemFromSlot)` (`CreativeUI.cs:322`) —
+    /// the sacrifice path's excess return: fills what fits and leaves the
+    /// unplaced remainder **in the sacrifice slot**. Unlike
+    /// [`App::return_sacrifice_slot`] it never drops the leftover into the
+    /// world; the `GetOrDropItem` shape is the `ToggleMenu` close arm only
+    /// (`CreativeUI.cs:211-216`).
+    fn return_sacrifice_to_inventory(&mut self) {
+        let slot = self.journey.sacrifice;
+        if slot.count == 0 {
+            return;
+        }
+        let left = self.fill_pickup(slot.kind, slot.prefix, slot.count);
+        self.journey.sacrifice = if left == 0 {
+            EMPTY_SLOT
+        } else {
+            ItemSlot { count: left, ..slot }
+        };
+    }
+
     /// `Player.ToggleCreativeMenu` (`Player.cs:5091-5105`) — the `C` key
     /// (`PlayerInput.cs:2087`): alive + Journey; with the inventory open and
     /// unblocked it toggles directly, else it opens the inventory first.
@@ -143,6 +176,13 @@ impl App {
         if self.active_player_difficulty() != 3 {
             self.journey.enabled = false;
         }
+        // `UISliderBase.CurrentLockedSlider` dies with the physical button or
+        // an ignored interface (`UIVerticalSlider.cs:42-45`). Cleared here,
+        // ahead of every early return, so a closed menu cannot keep a stale
+        // drag lock alive into the next open.
+        if !self.mine_down || self.ignoring_mouse_interface() {
+            self.journey.slider_lock = false;
+        }
         // `DrawInterface_27_Inventory` (`Main.cs:45643-45664`): a chest open
         // or the inventory closed force-closes the menu.
         if !self.inventory_open || self.open_container() >= 0 {
@@ -155,8 +195,10 @@ impl App {
         // `CreativeUI.cs:171`): sound 12 on the hover-enter edge. `DrawToggleButton`
         // runs whenever `!Blocked` (`:102-112`), INCLUDING while the menu is
         // closed (`!Enabled`), so the tick must sit before the closed-menu
-        // early-return. W6-UI-CRAFT.
-        if self.journey_available() {
+        // early-return — but only inside `DrawInventory`'s `if (playerInventory)`
+        // pass (`Main.cs:46869-46877`), so the inventory gate comes first.
+        // W6-UI-CRAFT.
+        if self.inventory_open && self.journey_available() && !self.ignoring_mouse_interface() {
             let hovered = crate::ui::in_rect(self.hud_pointer(), l.toggle);
             if hovered && !self.journey.toggle_hovered {
                 self.audio.play("Menu_Tick");
@@ -361,14 +403,24 @@ impl App {
             self.journey.search_cancel_hovered = cancel;
         }
         // The time slider's held drag (`UIVerticalSlider.cs:54-70`): while
-        // the left button holds over the bar, the value follows the pointer.
+        // the left button holds, the value follows the pointer; the
+        // `CurrentLockedSlider` latch (`:42-45,71-74`) keeps the drag alive
+        // after the pointer leaves the 20px bar — the locked frame then
+        // reports `sliderValueThatWasSet == 0` (`:83`, filled at `:135-140`
+        // only under `flag`) and the C# pushes that 0 (`:57-65`).
         if self.journey.category == j::CATEGORY_TIME
             && self.journey.time_sub == 1
             && self.mine_down
         {
             let bar = j::time_slider_bar(j::time_slider_panel(&l));
-            if crate::ui::in_rect(self.hud_pointer(), j::slider_hit_rect(bar)) {
-                let v = j::slider_value_at(bar, self.hud_pointer().y);
+            let on_bar = crate::ui::in_rect(self.hud_pointer(), j::slider_hit_rect(bar));
+            self.journey.slider_lock |= on_bar && !self.ignoring_mouse_interface();
+            if self.journey.slider_lock {
+                let v = if on_bar {
+                    j::slider_value_at(bar, self.hud_pointer().y)
+                } else {
+                    0.0
+                };
                 if v != self.journey.time_rate_cache {
                     self.journey.time_rate_cache = v;
                     self.creative_powers.set(
@@ -379,15 +431,25 @@ impl App {
             }
         }
         // The weather sliders' held drags — the same `UIVerticalSlider`
-        // machine. The wind slider writes the target directly
+        // machine and the same lock: off-bar frames push cache 0. The wind
+        // slider writes the target directly
         // (`ModifyWindDirectionAndStrength.UpdateInfoFromSliderValueCache`,
         // `CreativePowers.cs:1188-1191`); the rain slider runs the full
         // StartRain/StopRain ladder (`:1320-1330`).
-        if self.journey.category == j::CATEGORY_WEATHER && self.mine_down {
+        if self.journey.category == j::CATEGORY_WEATHER
+            && self.mine_down
+            && matches!(self.journey.weather_sub, 1 | 2)
+        {
             let panel = j::weather_slider_panel(&l);
             let bar = j::slider_bar(panel);
-            if crate::ui::in_rect(self.hud_pointer(), j::slider_hit_rect(bar)) {
-                let v = j::slider_value_at(bar, self.hud_pointer().y);
+            let on_bar = crate::ui::in_rect(self.hud_pointer(), j::slider_hit_rect(bar));
+            self.journey.slider_lock |= on_bar && !self.ignoring_mouse_interface();
+            if self.journey.slider_lock {
+                let v = if on_bar {
+                    j::slider_value_at(bar, self.hud_pointer().y)
+                } else {
+                    0.0
+                };
                 match self.journey.weather_sub {
                     1 => {
                         let target = crate::creative::wind_target_from_cache(v);
@@ -421,8 +483,14 @@ impl App {
             && self.mine_down
         {
             let bar = j::slider_bar(j::spawn_slider_panel(&l));
-            if crate::ui::in_rect(self.hud_pointer(), j::slider_hit_rect(bar)) {
-                let v = j::slider_value_at(bar, self.hud_pointer().y);
+            let on_bar = crate::ui::in_rect(self.hud_pointer(), j::slider_hit_rect(bar));
+            self.journey.slider_lock |= on_bar && !self.ignoring_mouse_interface();
+            if self.journey.slider_lock {
+                let v = if on_bar {
+                    j::slider_value_at(bar, self.hud_pointer().y)
+                } else {
+                    0.0
+                };
                 if v != self.journey.spawn_rate_cache {
                     self.journey.spawn_rate_cache = v;
                     self.creative_powers
@@ -435,8 +503,14 @@ impl App {
         // `:1018-1028`).
         if self.journey.category == 5 && self.mine_down {
             let bar = j::slider_bar(j::difficulty_slider_panel(&l));
-            if crate::ui::in_rect(self.hud_pointer(), j::slider_hit_rect(bar)) {
-                let v = j::slider_value_at(bar, self.hud_pointer().y);
+            let on_bar = crate::ui::in_rect(self.hud_pointer(), j::slider_hit_rect(bar));
+            self.journey.slider_lock |= on_bar && !self.ignoring_mouse_interface();
+            if self.journey.slider_lock {
+                let v = if on_bar {
+                    j::slider_value_at(bar, self.hud_pointer().y)
+                } else {
+                    0.0
+                };
                 if v != self.journey.difficulty_cache {
                     self.journey.difficulty_cache = v;
                     self.creative_powers.set(
@@ -524,6 +598,14 @@ impl App {
         if !self.journey_available() {
             return false;
         }
+        // `DrawToggleButton` is only reached from `DrawInventory`, which
+        // `DrawInterface_27_Inventory` calls under `if (playerInventory)`
+        // (`Main.cs:46869-46877`): with the inventory closed the toggle is
+        // neither drawn nor clickable (the else arm only runs
+        // `CreativeMenu.CloseMenu()`, `:46890`).
+        if !self.inventory_open {
+            return false;
+        }
         let left = self.ui_left_press;
         let right = self.ui_right_press || self.place_down;
         let (sw, sh) = self.hud_screen_size();
@@ -531,8 +613,11 @@ impl App {
         let (ts, ps, pis) = j::sheet_sizes(&self.lookups);
         let l = j::layout(screen, self.journey.enabled, ts, ps, pis);
         // The toggle button (`DrawToggleButton`, `CreativeUI.cs:153-170`):
-        // the press edge flips the menu, hovered or not enabled.
-        if left && crate::ui::in_rect(self.hud_pointer(), l.toggle) {
+        // the press edge flips the menu, hovered or not enabled — but only
+        // while `!PlayerInput.IgnoreMouseInterface` (the hitbox arm at
+        // `:153`, which also owns the `:166` press).
+        if left && !self.ignoring_mouse_interface() && crate::ui::in_rect(self.hud_pointer(), l.toggle)
+        {
             self.journey_toggle_menu();
             self.ui_left_press = false;
             return true;
@@ -590,9 +675,10 @@ impl App {
             // of its own — the thunk/chime ride the animation.
             let excess = j::sacrifice_confirm(&mut self.journey, &mut self.research);
             if excess {
-                // `CreativeUI.cs:320-323`: the leftover stack returns to the
-                // inventory (`Player.GetItem`, ReturnItemFromSlot).
-                self.return_sacrifice_slot();
+                // `CreativeUI.cs:320-323`: the leftover stack returns through
+                // `Player.GetItem(ReturnItemFromSlot)` — what does not fit
+                // stays in the sacrifice slot (no world drop).
+                self.return_sacrifice_to_inventory();
             }
             return true;
         }
@@ -1182,14 +1268,16 @@ impl App {
 
     /// `OverrideLeftClick`'s cursor-9 research arm (`ItemSlot.cs:815-820`):
     /// `SwapItem` into the sacrifice slot, sound 7, then
-    /// `SacrificeItemInSacrificeSlot` — the whole stack sacrifices at once.
+    /// `SacrificeItemInSacrificeSlot` — the whole stack sacrifices at once
+    /// (the excess returns via `GetItem`, staying in the slot when it does
+    /// not fit).
     pub(crate) fn journey_shift_sacrifice(&mut self, slot: usize) {
         std::mem::swap(&mut self.inventory[slot], &mut self.journey.sacrifice);
         // `SoundEngine.PlaySound(7)` (`:818`).
         self.audio.play_grab_sound(-1.0, -1.0, self.rngs.global());
         let excess = j::sacrifice_confirm(&mut self.journey, &mut self.research);
         if excess {
-            self.return_sacrifice_slot();
+            self.return_sacrifice_to_inventory();
         }
     }
 }
@@ -1410,6 +1498,68 @@ mod tests {
         app.journey_tick();
         assert!(!app.journey.enabled);
         assert_eq!(app.journey.anim_left, 0, "StopPlayingSacrificeAnimations");
+    }
+
+    /// `DrawToggleButton` only exists inside `DrawInventory`, which
+    /// `DrawInterface_27_Inventory` calls under `if (playerInventory)`
+    /// (`Main.cs:46869-46877`) — with the inventory closed the toggle is
+    /// neither drawn (no hover tick) nor clickable (the press passes through).
+    #[test]
+    fn the_closed_inventory_disables_the_toggle() {
+        let mut app = journey_app();
+        app.journey.enabled = false;
+        app.inventory_open = false;
+        app.journey_tick(); // establishes the closed-menu layout
+        let l = lay(&app);
+        // The hover latch never sees the pointer.
+        app.mouse_pos = centre(l.toggle);
+        let before = app.audio.played_count();
+        app.journey_tick();
+        assert_eq!(app.audio.played_count() - before, 0, "no hover tick");
+        assert!(!app.journey.toggle_hovered);
+        // The press is not consumed and the menu does not flip.
+        app.ui_left_press = true;
+        assert!(!app.handle_journey_clicks());
+        assert!(!app.journey.enabled);
+        assert!(app.ui_left_press, "the press reaches the inventory handler");
+    }
+
+    /// `CreativeUI.SacrificeItem` (`CreativeUI.cs:320-323`): the excess
+    /// returns through `Player.GetItem(ReturnItemFromSlot)` — what does not
+    /// fit stays in the sacrifice slot. Only the `ToggleMenu` close arm
+    /// (`:213`, `GetOrDropItem`) drops the leftover into the world.
+    #[test]
+    fn the_confirm_keeps_unfittable_excess_in_the_slot() {
+        let mut app = journey_app();
+        app.journey.category = j::CATEGORY_RESEARCH;
+        app.research.register_sacrifice(8, 90); // needs 10 more torches
+        app.journey.sacrifice = ItemSlot { kind: 8, name: "Torch", count: 25, prefix: 0 };
+        // No room anywhere: a different, non-stackable kind in every
+        // inventory/coin/ammo slot.
+        let filler = ItemSlot { kind: 2, name: "Dirt Block", count: 1, prefix: 0 };
+        for s in app.inventory.iter_mut() {
+            *s = filler;
+        }
+        for s in app.equip.coins.iter_mut() {
+            *s = filler;
+        }
+        for s in app.equip.ammo.iter_mut() {
+            *s = filler;
+        }
+        let l = lay(&app);
+        app.mouse_pos = centre(l.confirm);
+        app.ui_left_press = true;
+        let drops_before = app.items.len();
+        assert!(app.handle_journey_clicks());
+        assert_eq!(app.research.sacrificed(8), 100);
+        // The 15 excess stays in the slot; nothing is dropped into the world.
+        assert_eq!(app.journey.sacrifice.kind, 8);
+        assert_eq!(app.journey.sacrifice.count, 15);
+        assert_eq!(
+            app.items.len(),
+            drops_before,
+            "GetItem never drops the remainder"
+        );
     }
 
     /// The shift-click research route (`ItemSlot.cs:815-820`): the swap +
@@ -1839,5 +1989,71 @@ mod tests {
         app.mouse_pos = Vec2::new(0.0, 0.0);
         app.journey_tick();
         assert_eq!(app.audio.played_count() - before, 1, "icon leave ticks");
+    }
+
+    /// `UIVerticalSlider.DrawSelf` (:42-45, :54-70, :83, :135-140): the
+    /// `CurrentLockedSlider` latch keeps the held drag alive after the pointer
+    /// leaves the bar, and a locked off-bar frame pushes `sliderValueThatWasSet
+    /// == 0`. The old stateless arm froze on the last in-bar value instead.
+    #[test]
+    fn the_held_slider_keeps_writing_zero_off_the_bar() {
+        let mut app = journey_app();
+        app.journey.category = j::CATEGORY_TIME;
+        app.journey.time_sub = 1;
+        let l = lay(&app);
+        let bar = j::time_slider_bar(j::time_slider_panel(&l));
+        let hit = j::slider_hit_rect(bar);
+        // Press inside the bar, upper half → a cache well above 0.
+        app.mine_down = true;
+        app.mouse_pos = Vec2::new(hit[0] + hit[2] * 0.5, hit[1] + hit[3] * 0.25);
+        app.journey_tick();
+        assert!(app.journey.slider_lock, "the press arms the lock");
+        let in_bar = app.journey.time_rate_cache;
+        assert!(in_bar > 0.5, "the in-bar value tracks the pointer: {in_bar}");
+        // Held but far off the bar: the lock survives and the frame writes 0.
+        app.mouse_pos = Vec2::new(1.0, 1.0);
+        app.journey_tick();
+        assert_eq!(app.journey.time_rate_cache, 0.0, "off-bar cache 0 (:83)");
+        assert_eq!(
+            app.creative_powers.slider(PowerId::TimeRate),
+            j::time_rate_from_cache(0.0),
+            "the power follows the 0 push (:59)"
+        );
+        // The button release drops the latch (`:42-44`); the next tick holds.
+        app.mine_down = false;
+        app.journey_tick();
+        assert!(!app.journey.slider_lock, "release clears the lock");
+        assert_eq!(app.journey.time_rate_cache, 0.0, "the release writes nothing");
+    }
+
+    /// `DrawToggleButton` (`CreativeUI.cs:153`) only sets
+    /// `Main.LocalPlayer.creativeInterface` — and only that flag reaches the
+    /// `:171` tick and the `:166` press — when
+    /// `!PlayerInput.IgnoreMouseInterface` (`PlayerInput.cs:406-413`).
+    #[test]
+    fn the_toggle_ignores_the_pointer_while_an_item_is_in_use() {
+        let mut app = journey_app();
+        let l = lay(&app);
+        // One off-button tick first, so the animation's own first-frame noise
+        // cannot pollute the tick count.
+        app.mouse_pos = Vec2::new(0.0, 0.0);
+        app.journey_tick();
+        app.swing = 1.0; // UsingOrReusingItem
+        app.mouse_pos = centre(l.toggle);
+        let before = app.audio.played_count();
+        app.journey_tick();
+        assert_eq!(app.audio.played_count() - before, 0, "no hover tick");
+        assert!(!app.journey.toggle_hovered, "creativeInterface stays false");
+        app.ui_left_press = true;
+        assert!(!app.handle_journey_clicks(), "the press is not consumed");
+        assert!(app.journey.enabled, "the menu is not flipped");
+        // `!Main.gamePaused` is the other half of the gate: paused → the
+        // interface is NOT ignored.
+        app.game_paused = true;
+        app.ui_left_press = true;
+        app.journey_tick();
+        assert!(app.journey.toggle_hovered, "paused restores the hover");
+        assert!(app.handle_journey_clicks());
+        assert!(!app.journey.enabled, "paused clicks flip the menu");
     }
 }

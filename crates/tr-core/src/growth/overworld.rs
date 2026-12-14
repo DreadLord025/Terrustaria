@@ -215,7 +215,7 @@ fn place_flower_above(
     }
 }
 
-/// `WorldGen.PlaceTile`'s flower arm (`WorldGen.cs:59507-59581`, kinds
+/// `WorldGen.PlaceTile`'s flower arm (`WorldGen.cs:60104-60178`, kinds
 /// 3/24/110/201/637): the `IsFitToPlaceFlowerIn` soil gate, the thorn
 /// conversions (24→32 / 201→352 at `Next(13)`), the planter-box style list,
 /// the wall-gated odd-frame rolls and the plain `Next(6)` frame. RNG order
@@ -229,16 +229,25 @@ pub(crate) fn place_flower_tile(
     num: u16,
     rng: &mut UnifiedRandom,
 ) {
-    // `:59454-59470`: the PlaceTile liquid gate — 3/24/201/637 sit in the
-    // `:59468` refusal list (110 does NOT). The overworld caller already
-    // proved the cell dry; the underground slice's roll has no liquid gate.
+    // `:60051-60069`: the PlaceTile liquid gate — 3/24/201/637 sit in the
+    // `:60065` refusal list (110 does NOT). KNOWN DEVIATION (audit v2
+    // a03-G6-2): the C# gate is `tile.liquid > 0 || tile.checkingLiquid()`;
+    // the port's `Tile` (12 bytes, every flag bit taken; `tile.rs:3-38`)
+    // carries no transient checking-liquid bit — it lives on the runtime
+    // `LiquidSystem` (`liquid.rs:91-92`, private `is_checking` at `:563`), and
+    // no growth caller receives that system (the grass dispatcher
+    // `grass.rs:80` and the worldgen callers have none). Only the
+    // `liquid > 0` disjunct is modelled, so a liquid==0 cell with the
+    // schedule flag set would reach the flower ladder here instead of
+    // refusing. Closing it needs the checking bit threaded from the
+    // world_sim liquid tick through `grass.rs`/`growth.rs` (4+ files).
     if matches!(num, 3 | 24 | 201 | 637) && world.tile(i, j).is_some_and(|t| t.liquid > 0) {
         return;
     }
     if !is_fit_to_place_flower_in(world, i, j, num) {
         return;
     }
-    // `:59511-59522`: the thorn conversions draw Next(13) for 24/201 only.
+    // `:60108-60119`: the thorn conversions draw Next(13) for 24/201 only.
     if num == 24 && rng.next_max(13) == 0 {
         write_plant(world, i, j, 32, 0);
         return;
@@ -247,7 +256,7 @@ pub(crate) fn place_flower_tile(
         write_plant(world, i, j, 352, 0);
         return;
     }
-    // `:59523-59542`: the planter boxes 78/380/579 — the 22-style list, the
+    // `:60120-60139`: the planter boxes 78/380/579 — the 22-style list, the
     // 21+ multiples re-roll Next(3).
     let below_kind = world.tile(i, j + 1).map(|t| t.kind).unwrap_or(0);
     if matches!(below_kind, 78 | 380 | 579) {
@@ -260,7 +269,7 @@ pub(crate) fn place_flower_tile(
         write_plant(world, i, j, num, (num2 * 18) as i16);
         return;
     }
-    // `:59543-59578`: the wall arm — both the cell's and the soil's wall in
+    // `:60140-60176`: the wall arm — both the cell's and the soil's wall in
     // `WallID.Sets.AllowsPlantsToGrow`.
     let wall_ok = world
         .tile(i, j)
@@ -269,7 +278,7 @@ pub(crate) fn place_flower_tile(
             .tile(i, j + 1)
             .is_some_and(|t| super::trees::allows_plants_to_grow(t.wall));
     if wall_ok {
-        // `:59545`: `Next(50) == 0 || ((24 || 201) && Next(40) == 0)` — the
+        // `:60142`: `Next(50) == 0 || ((24 || 201) && Next(40) == 0)` — the
         // second draw only for the evil flowers when the first misses.
         if rng.next_max(50) == 0 || (matches!(num, 24 | 201) && rng.next_max(40) == 0) {
             let fx = if num == 201 { 270 } else { 144 };
@@ -277,7 +286,7 @@ pub(crate) fn place_flower_tile(
         } else if rng.next_max(35) == 0
             || world.tile(i, j).is_some_and(|t| (63..=70).contains(&t.wall))
         {
-            // `:59558-59571`: the per-flower style lists.
+            // `:60159-60167`: the per-flower style lists.
             let mut num3 = rng.next_from_slice(&[6, 7, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20]);
             if num == 201 {
                 num3 = rng.next_from_slice(&[
@@ -289,7 +298,7 @@ pub(crate) fn place_flower_tile(
             }
             write_plant(world, i, j, num, (num3 * 18) as i16);
         } else {
-            // `:59573-59578`: the plain frame roll.
+            // `:60174`: the plain frame roll.
             let fx = (rng.next_max(6) * 18) as i16;
             write_plant(world, i, j, num, fx);
         }
@@ -298,7 +307,7 @@ pub(crate) fn place_flower_tile(
 
 /// The plant cell write (`PlaceTile`'s `tile.active(true); tile.type = num;
 /// tile.frameX = …`): the dispatcher's free-above gate proved the cell
-/// inactive, so the C# `:59473-59476` `Clear(Tile | TilePaint | Slope)` ran
+/// inactive, so the C# `:60070-60073` `Clear(Tile | TilePaint | Slope)` ran
 /// first — the frames/paint/slope reset, the wall and liquid survive.
 pub(super) fn write_plant(world: &mut World, i: i32, j: i32, kind: u16, frame_x: i16) {
     let idx = world.index(i, j);
@@ -313,7 +322,7 @@ pub(super) fn write_plant(world: &mut World, i: i32, j: i32, kind: u16, frame_x:
     world.frame_important[kind as usize] = true;
 }
 
-/// `WorldGen.IsFitToPlaceFlowerIn` (`WorldGen.cs:58231-58251`): the soil
+/// `WorldGen.IsFitToPlaceFlowerIn` (`WorldGen.cs:58820-58840`): the soil
 /// below must be active, flat and of the flower's own family (the planter
 /// boxes count for the plain flower 3); the ash soil 633 accepts only 637.
 pub fn is_fit_to_place_flower_in(world: &World, x: i32, y: i32, num: u16) -> bool {
@@ -366,16 +375,17 @@ pub(super) fn overworld_jungle_growth(
     if !in_world_10(world, i, j) {
         return;
     }
-    // The callers gate on `nactive()` (`:72216`/`:73252`).
-    if world.tile(i, j).is_some_and(|t| t.inactive()) {
-        return;
-    }
+    // The C# arm (`:75101-75106`) has no `nactive()` test of its own: the
+    // `liquid > 32` call site (`:72987-73002`) gates only `active()`, and the
+    // `nactive()` restriction lives in the dispatcher's grass pass
+    // (`growth.rs:1288`). An actuated (FLAG_INACTIVE) kind-60 tile under deep
+    // liquid therefore still grows — the old arm-level guard diverged.
     // `:74785`: the mud→jungle-grass conversions inherit the source colours.
     let color = block_color_at(world, i, j);
     let above_active = world.tile(i, min_j).is_some_and(|t| t.active());
     // `:74754`: `!active && Next(7) == 0` → PlaceTile(61).
     if !above_active && rng.next_max(7) == 0 {
-        // The `WorldGen.PlaceTile` num-61 arm (`:59582-59629`): the flat
+        // The `WorldGen.PlaceTile` num-61 arm (`:60179-60227`): the flat
         // 60/226 soil gate, then the thorn/bamboo/flower frame ladder.
         // The `:74757-74759` paint copy is gated on the cell taking.
         place_jungle_plant_tile(world, i, min_j, rng);
@@ -416,7 +426,7 @@ pub(super) fn overworld_jungle_growth(
     }
 }
 
-/// `WorldGen.PlaceTile`'s num-61 arm (`WorldGen.cs:59582-59629`): the jungle
+/// `WorldGen.PlaceTile`'s num-61 arm (`WorldGen.cs:60179-60227`): the jungle
 /// plant 61 on flat jungle grass 60 / jungle-plant 226 soil. The frame
 /// ladder: the thorn 69 at `Next(16)` (surface-only, not on 226), the
 /// bamboo-tip frames 144/162 at `Next(60)`/`Next(230)` (the `&` conjunction
@@ -444,13 +454,13 @@ pub(super) fn place_jungle_plant_tile(world: &mut World, i: i32, j: i32, rng: &m
     if flag {
         flag2 = false;
     }
-    // `:59592`: the thorn conversion — Next(16) drawn only above the world
+    // `:60189`: the thorn conversion — Next(16) drawn only above the world
     // surface and not on 226 (the `&&` order: roll, surface, !flag).
     if rng.next_max(16) == 0 && (j as f64) > world.world_surface && !flag {
         write_plant(world, i, j, 69, 0);
         return;
     }
-    // `:59598-59609`: the `&` conjunctions — BOTH draws happen regardless of
+    // `:60195-60206`: the `&` conjunctions — BOTH draws happen regardless of
     // flag2 (the C# `&` is non-short-circuiting).
     if (rng.next_max(60) == 0) & flag2 {
         write_plant(world, i, j, 61, 144);
@@ -460,7 +470,7 @@ pub(super) fn place_jungle_plant_tile(world: &mut World, i: i32, j: i32, rng: &m
         write_plant(world, i, j, 61, 162);
         return;
     }
-    // `:59610-59628`: the odd-frame arm, then the plain frame.
+    // `:60207-60225`: the odd-frame arm, then the plain frame.
     if rng.next_max(15) == 0 && !flag {
         let fx = if rng.next_max(3) != 0 {
             (rng.next_max(2) * 18 + 108) as i16
@@ -489,10 +499,11 @@ pub(super) fn overworld_jungle_plant_growth(
     if !in_world_10(world, i, j) {
         return;
     }
-    // The callers gate on `nactive()` (`:72216`/`:73252`).
-    if world.tile(i, j).is_some_and(|t| t.inactive()) {
-        return;
-    }
+    // The C# arm (`:74815-74828`) has no `nactive()` test of its own: the
+    // `liquid > 32` call site (`:72987-73002`) gates only `active()`, and the
+    // `nactive()` restriction lives in the dispatcher's grass pass
+    // (`growth.rs:1288`). An actuated kind-226 tile under deep liquid still
+    // grows — the old arm-level guard diverged.
     if !world.tile(i, min_j).is_some_and(|t| t.active())
         && rng.next_max(7) == 0
         && !super::jungle::too_many_jungle_plants_nearby(world, i, min_j, 2)
@@ -574,7 +585,7 @@ mod tests {
 
     /// W4-g42 D2: the overworld kind-2 plant roll is `Next(12)` (NOT the
     /// underground table's maxValue 1) and the flower write rides the
-    /// `PlaceTile` flower ladder (`:59507-59578`). Wall 0 IS in
+    /// `PlaceTile` flower ladder (`:60104-60176`). Wall 0 IS in
     /// `WallID.Sets.AllowsPlantsToGrow` (`WallID.cs:97`), so the wall arm
     /// runs even with no wall: `Next(50)` → (miss) `Next(35)` → (miss)
     /// `Next(6)` plain frame. Stream-pinned per seed.
@@ -591,18 +602,29 @@ mod tests {
             if roll == 0 {
                 // The flower ladder: Next(50), then Next(35) on the miss,
                 // then the plain Next(6) frame (wall 0 is not 63..70).
+                // The written frame per arm (`WorldGen.cs:60152`/`:60159-60168`
+                // /`:60174`): 144 on the Next(50) hit, `style * 18` on the
+                // Next(35) hit's 14-item list, `Next(6) * 18` otherwise.
                 let odd = witness.next_max(50);
+                let mut expected_fx = 144i16;
                 if odd != 0 {
                     let listed = witness.next_max(35);
                     if listed != 0 {
-                        let _frame = witness.next_max(6);
+                        expected_fx = (witness.next_max(6) * 18) as i16;
                     } else {
-                        let _style = witness.next_max(14); // the 14-item list
+                        const STYLE: [i32; 14] =
+                            [6, 7, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20];
+                        expected_fx = (STYLE[witness.next_max(14) as usize] * 18) as i16;
                     }
                 }
                 assert!(
                     w.tile(100, 199).is_some_and(|t| t.active() && t.kind == 3),
                     "seed {seed}: the hit places the flower 3"
+                );
+                assert_eq!(
+                    w.tile(100, 199).unwrap().frame_x,
+                    expected_fx,
+                    "seed {seed}: the flower frame matches the branch that hit"
                 );
                 placed = true;
             } else {
@@ -764,8 +786,10 @@ mod tests {
     /// W4-g42 GROWTH FINAL: the `:74271` InWorld(i,j,10) entry guard binds
     /// the OVERWORLD switch too (it sits before the `if (underground)`
     /// split) — a grass cell at the margin draws NOTHING. The `nactive()`
-    /// caller gate (`:72216`/`:73252`) folds in as well: an actuated grass
-    /// grows nothing through the arm.
+    /// caller gate (`:72216`/`:73252`) folds in as well for the grass arm:
+    /// an actuated grass grows nothing through it (the arm-level guard is
+    /// redundant with the dispatcher's `!inactive`, but the C# has no
+    /// arm-level test, so the liquid-branch jungle arms below do grow).
     #[test]
     fn w4_g42_final_the_overworld_entry_guards_skip_margin_and_actuated() {
         // The margin: the kind-2 cell at (100, 9) — outside InWorld(10).
@@ -786,5 +810,27 @@ mod tests {
         overworld_grass_growth(&mut w, 100, 200, 99, 102, 199, 202, true, &mut rng);
         assert_eq!(rng, witness, "the actuated cell draws nothing");
         assert_eq!(w.tile(101, 200).unwrap().kind, 0, "no spread off the actuated grass");
+        // The liquid-arm control: an actuated (FLAG_INACTIVE) kind-60 cell is
+        // still grown by the arm — the C# `liquid > 32` branch (`:72987-73002`)
+        // gates only `active()`, and `UpdateWorld_GrassGrowth` itself
+        // (`:75101-75106`) has no `nactive()` test. With a stone above the
+        // Next(7) gate short-circuits and the chain is Next(500) → Next(25) +
+        // the rose styles (`:74754-74791`); the old arm-level guard skipped it.
+        let mut wl = world();
+        put(&mut wl, 100, 200, 60);
+        let idx = wl.index(100, 200);
+        wl.tiles[idx].liquid = 64; // the `liquid > 32` branch
+        wl.tiles[idx].flags |= crate::tile::FLAG_INACTIVE;
+        put(&mut wl, 100, 199, 1); // a stone block above — the plant gate misses
+        let mut rngl = UnifiedRandom::new(5);
+        let mut witnessl = UnifiedRandom::new(5);
+        overworld_jungle_growth(&mut wl, 100, 200, 99, 102, 199, 202, &mut rngl);
+        let _tree = witnessl.next_max(500);
+        let rose = witnessl.next_max(25);
+        if rose == 0 {
+            let _s3 = witnessl.next_max(8);
+            let _s2 = witnessl.next_max(12);
+        }
+        assert_eq!(rngl, witnessl, "the actuated kind-60 under deep liquid still grows");
     }
 }

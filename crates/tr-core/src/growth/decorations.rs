@@ -6,6 +6,11 @@
 //! Abigail's flower (`TryGrowingAbigailsFlower` `:73049-73073` + its ground
 //! and distance rules `:73026-73046`/`:73076-73095`). The public seams stay
 //! re-exported from `growth`.
+//!
+//! Two C# stream splits are deliberately collapsed onto the caller's single
+//! genRand stream (ANALYSIS, M5-SPREAD-1): Abigail's `Main.rand` gate vs the
+//! `genRand` spot draws, and `plantDye`'s exotic `genRand.Next(8, 12)` arm vs
+//! the `Main.rand` normal rolls.
 
 use crate::tile::FLAG_ACTIVE;
 use crate::UnifiedRandom;
@@ -29,6 +34,42 @@ fn nactive(t: &crate::tile::Tile) -> bool {
     t.active() && !t.inactive()
 }
 
+/// `WorldGen.TileFrame(i, j, resetFrame: true)` on ONE cell — `GrowWeb`'s
+/// framing tail (`WorldGen.cs:74933`). Unlike `SquareTileFrame` this frames the
+/// centre cell only and never runs `Framing.WallFrame`; the body is the
+/// `reframe_area_inner` active/non-important path for a single centre: the
+/// five-tile edge guard (`:81330`), the inactive clear (`:81338-81343`), the
+/// `tileFrameImportant` early return and the variant roll + `frameX/frameY`
+/// write. The port drops `TileFrame`'s `Liquid.AddWater` wake (no liquid
+/// engine here — the same standing visual skip as the edit path).
+fn tile_frame_single(world: &mut World, x: i32, y: i32) {
+    if x <= 5 || y <= 5 || x >= world.width - 5 || y >= world.height - 5 {
+        return;
+    }
+    let Some(t) = cell(world, x, y) else { return };
+    if !t.active() {
+        if let Some(t) = world.tile_mut(x, y) {
+            t.flags &= !crate::tile::FLAG_HALF_BRICK;
+            t.set_paint(0);
+            t.flags &= !crate::tile::FLAG_FULLBRIGHT;
+            t.set_slope(0);
+        }
+        world.set_invisible_block(x, y, false);
+        return;
+    }
+    if world.frame_important.get(t.kind as usize).copied().unwrap_or(false) {
+        return;
+    }
+    let variant = world.frame_rng.next_range(0, 3) as usize;
+    let idx = world.index(x, y);
+    world.set_frame_number(idx, variant as u8);
+    if let Some((fx, fy)) = crate::framing::frame_of_variant(world, x, y, variant) {
+        let t = &mut world.tiles[idx];
+        t.frame_x = fx;
+        t.frame_y = fy;
+    }
+}
+
 /// `WorldGen.CheckCatTail` (`WorldGen.cs:58744-58930`): the cattail (519)
 /// validity sweep. It walks the stalk's column — down to the ground, back up
 /// through the water — and marks the run invalid when the water column is too
@@ -36,8 +77,16 @@ fn nactive(t: &crate::tile::Tile) -> bool {
 /// [`CAT_TAIL_DISTANCE`] above the water, the ground type has no frame row, or
 /// the tip frames disagree; an invalid run is killed whole (a 4-tile look-back
 /// above the stalk start through the ground), a valid one gets its soil frame
-/// row in `frameY`.
-pub fn check_cat_tail(world: &mut World, x: i32, j: i32, rng: &mut UnifiedRandom) {
+/// row in `frameY`. Each `KillTile(x, i)` (`:58886`, default `noItem = false`)
+/// pushes its [`crate::edit::TileKill`] onto `kills` — the caller's loot queue
+/// (the `SetSlowlyDiesInWater` seam, `growth.rs`'s `C1-2` rows).
+pub fn check_cat_tail(
+    world: &mut World,
+    x: i32,
+    j: i32,
+    rng: &mut UnifiedRandom,
+    mut kills: Option<&mut Vec<crate::edit::TileKill>>,
+) {
     if cell(world, x, j).is_none() {
         return;
     }
@@ -169,8 +218,13 @@ pub fn check_cat_tail(world: &mut World, x: i32, j: i32, rng: &mut UnifiedRandom
             if cell(world, x, i).is_some_and(|t| t.active() && t.kind == 519) {
                 // W4-g83: the cascade rides the caller's ACTIVE genRand
                 // stream (the growth tick's UpdateWorldGen).
-                crate::edit::kill_tile(world, x, i, false, rng);
-                crate::framing::reframe_area(world, x, i, 1, true);
+                if let Some(kill) = crate::edit::kill_tile(world, x, i, false, rng) {
+                    if let Some(q) = kills.as_deref_mut() {
+                        q.push(kill);
+                    }
+                }
+                // `SquareTileFrame(x, i)` (`:59488`) — tiles only, no wall half.
+                crate::framing::reframe_tiles_area(world, x, i, 1, true);
             }
         }
     } else {
@@ -262,7 +316,7 @@ pub fn grow_cat_tail(world: &mut World, x: i32, j: i32, rng: &mut UnifiedRandom)
         if let Some(t) = world.tile_mut(x, num) {
             t.frame_x = 18;
         }
-        crate::framing::reframe_area(world, x, num, 1, true);
+        crate::framing::reframe_tiles_area(world, x, num, 1, true);
     } else if frame_x == 18 {
         // `:59013-59030`: the stalk grows its paired tip cell above.
         let len = 18 * rng.next_range(2, 5) as i16;
@@ -270,7 +324,7 @@ pub fn grow_cat_tail(world: &mut World, x: i32, j: i32, rng: &mut UnifiedRandom)
             t.frame_x = len;
         }
         place_above(world, 90);
-        crate::framing::reframe_area(world, x, num, 1, true);
+        crate::framing::reframe_tiles_area(world, x, num, 1, true);
     } else if frame_x == 90 {
         // `:59031-59078`: the tip arms — the submerged arm takes the 108 tip,
         // the dry arm dies at `Next(3)` or takes a 126/144/162 tip with its
@@ -286,7 +340,7 @@ pub fn grow_cat_tail(world: &mut World, x: i32, j: i32, rng: &mut UnifiedRandom)
                 }
                 place_above(world, 90);
                 // `SquareTileFrame(x, num)` (`:59050`).
-                crate::framing::reframe_area(world, x, num, 1, true);
+                crate::framing::reframe_tiles_area(world, x, num, 1, true);
             } else {
                 let pick = rng.next_max(3) as i16;
                 if let Some(t) = world.tile_mut(x, num) {
@@ -294,7 +348,7 @@ pub fn grow_cat_tail(world: &mut World, x: i32, j: i32, rng: &mut UnifiedRandom)
                 }
                 place_above(world, 180 + pick * 18);
                 // `SquareTileFrame(x, num)` (`:59063`).
-                crate::framing::reframe_area(world, x, num, 1, true);
+                crate::framing::reframe_tiles_area(world, x, num, 1, true);
             }
         } else {
             if let Some(t) = world.tile_mut(x, num) {
@@ -302,14 +356,48 @@ pub fn grow_cat_tail(world: &mut World, x: i32, j: i32, rng: &mut UnifiedRandom)
             }
             place_above(world, 90);
             // `SquareTileFrame(x, num)` (`:59076`).
-            crate::framing::reframe_area(world, x, num, 1, true);
+            crate::framing::reframe_tiles_area(world, x, num, 1, true);
         }
     }
     // `:59080`: the final reframe of the cell pair, `resetFrame: false`.
-    crate::framing::reframe_area(world, x, num - 1, 1, false);
+    crate::framing::reframe_tiles_area(world, x, num - 1, 1, false);
 }
 
-/// `WorldGen.GrowCheckSeaweed` (`WorldGen.cs:58917-58973`): the seaweed (549)
+/// `WorldGen.PlaceUnderwaterPlant` (`WorldGen.cs:59113-59131`) at its
+/// `PlaceTile` call site (`:60246`): the guarded underwater-plant write — the
+/// `CanUnderwaterPlantGrowHere` gate, the floor's slope/half-brick clear, the
+/// floor's paint/coating copy (`Tile.BlockColorAndCoating` → `UseBlockColors`),
+/// the active/frame-0 write and `SquareTileFrame(x, y)` (tiles only).
+fn place_underwater_plant_runtime(world: &mut World, kind: u16, x: i32, y: i32) {
+    if !crate::vine_checks::can_underwater_plant_grow_here(world, kind, x, y, false) {
+        return;
+    }
+    let paint = cell(world, x, y + 1).map(|t| t.paint()).unwrap_or(0);
+    let glow = cell(world, x, y + 1).is_some_and(|t| t.fullbright_block());
+    let echo = world.invisible_block(x, y + 1);
+    if let Some(below) = world.tile_mut(x, y + 1) {
+        below.set_slope(0);
+        below.flags &= !crate::tile::FLAG_HALF_BRICK;
+    }
+    if let Some(t) = world.tile_mut(x, y) {
+        t.flags |= FLAG_ACTIVE;
+        t.kind = kind;
+        t.frame_x = 0;
+        t.frame_y = 0;
+        t.set_slope(0);
+        t.flags &= !crate::tile::FLAG_HALF_BRICK;
+        t.set_paint(paint);
+        if glow {
+            t.flags |= crate::tile::FLAG_FULLBRIGHT;
+        } else {
+            t.flags &= !crate::tile::FLAG_FULLBRIGHT;
+        }
+    }
+    world.set_invisible_block(x, y, echo);
+    crate::framing::reframe_tiles_area(world, x, y, 1, true);
+}
+
+/// `WorldGen.GrowCheckSeaweed` (`WorldGen.cs:59512-59570`): the seaweed (549)
 /// on sand. Out of water (`liquid < 200` on the cell or the one above) a stand
 /// dies at `genRand.Next(2)`; in water the arm stands down on an occupied or
 /// over-dense neighbourhood (the 9×13 box's 30-cap) and otherwise places the
@@ -360,13 +448,11 @@ pub fn grow_check_seaweed(world: &mut World, x: i32, y: i32, rng: &mut UnifiedRa
     }
     // `:58962-58968`: the `17 - Next(20)` window and the write.
     if k - y < 17 - rng.next_max(20) {
-        if let Some(t) = world.tile_mut(x, y - 1) {
-            if !t.active() {
-                t.kind = 549;
-                t.flags |= FLAG_ACTIVE;
-            }
-        }
-        crate::framing::reframe_area(world, x, y - 1, 1, false);
+        // `PlaceTile(x, y - 1, 549, mute: true)` (`:58964`) → the 549 arm
+        // (`:60246`) → `PlaceUnderwaterPlant`, NOT a bare field poke: the
+        // gate + the `Clear(Tile|TilePaint|Slope)` of the seat the prior
+        // version skipped (leaving stale frames/paint/slope on the empty cell).
+        place_underwater_plant_runtime(world, 549, x, y - 1);
     }
 }
 
@@ -403,7 +489,8 @@ pub(super) fn grow_web(world: &mut World, i: i32, j: i32, rng: &mut UnifiedRando
             t.kind = 51;
             t.flags |= FLAG_ACTIVE;
         }
-        crate::framing::reframe_area(world, i, j, 1, true);
+        // `TileFrame(i, j, resetFrame: true)` (`:74933`) — one cell, tiles only.
+        tile_frame_single(world, i, j);
     }
 }
 
@@ -541,7 +628,15 @@ pub(super) fn try_growing_abigails_flower(world: &mut World, i: i32, j: i32, rng
 /// tile below is active, its type is the mushroom grass 70, the ash grass 633
 /// or a `Conversion.Grass` member, and that tile is solid allowing a bottom
 /// slope.
-fn has_valid_ground_for_abigails_flower_below_spot(world: &World, x: i32, y: i32) -> bool {
+///
+/// `pub(crate)`: the `num == 624 || num == 700` arm of `PlaceTile`
+/// (`WorldGen.cs:60080-60091`) writes only when this passes, so `edit::place`
+/// reuses it instead of duplicating the test.
+pub(crate) fn has_valid_ground_for_abigails_flower_below_spot(
+    world: &World,
+    x: i32,
+    y: i32,
+) -> bool {
     // `WorldGen.InWorld(x, y, 2)` (`WorldGen.cs:3106-3115`).
     if x < 2 || x > world.width - 3 || y < 2 || y > world.height - 3 {
         return false;
@@ -584,6 +679,12 @@ fn no_nearby_abigails_flower(world: &World, i: i32, j: i32) -> bool {
 /// and then dispatches on the soil kind to a style (2 dirt/109, 60 jungle,
 /// 53 sand in full water, 80 mushroom grass, 0/1/59 dirt/stone/clay, the
 /// full-water 5, the exotic `Next(8, 12)`).
+///
+/// a03-G5-6 deviation: the C# picks `genRand` for the exotic arm's
+/// `Next(8, 12)` (`:72092`/`:72171`) and `isGeneratingOrLoadingWorld ? genRand
+/// : Main.rand` (`:72056`) for the normal `Next(4)`/`Next(2)` rolls; the port
+/// feeds every draw of this runtime tick from the one caller stream, exactly
+/// like the Abigail gate above (ANALYSIS, M5-SPREAD-1).
 pub fn plant_dye(world: &mut World, i: i32, j: i32, exotic: bool, rng: &mut UnifiedRandom) {
     let Some(here) = cell(world, i, j) else { return };
     if !here.active() || i < 95 || i > world.width - 95 || j < 95 || j > world.height - 95 {
@@ -774,8 +875,12 @@ mod tests {
             put(&mut w, 100, 201, 519, 0);
             let i = w.index(100, 201);
             w.tiles[i].liquid = 200;
+            // a03-G9-3: a NON-zero sentinel frameY so the soil-2 → row-0 case
+            // also proves the writeback loop ran (a default 0 already equals
+            // the expected row, and `:58891-58892` would early-return).
+            w.tiles[i].frame_y = 0x7FFF;
             let mut rng = UnifiedRandom::new(7);
-            check_cat_tail(&mut w, 100, 201, &mut rng);
+            check_cat_tail(&mut w, 100, 201, &mut rng, None);
             assert_eq!(
                 w.tile(100, 201).map(|t| t.frame_y),
                 Some(row),
@@ -799,6 +904,12 @@ mod tests {
             let i = w.index(100, y);
             w.tiles[i].liquid = 200;
         }
+        // A non-default colour + frameY on the base so the tip's
+        // `CopyPaintAndCoating` / `frameY = tile[x, num].frameY` copies
+        // (`:59616-59625`) are observable.
+        let bi = w.index(100, 201);
+        w.tiles[bi].set_paint(7);
+        w.tiles[bi].frame_y = 22;
         let mut rng = UnifiedRandom::new(11);
         for _ in 0..4 {
             grow_cat_tail(&mut w, 100, 201, &mut rng);
@@ -813,6 +924,16 @@ mod tests {
             [36i16, 54, 72].contains(&base),
             "the base takes a 36/54/72 row, got {base}"
         );
+        // The tip cell above the stalk: the `18 -> 18*Next(2,5)` arm
+        // activates it with `frameX = 90`, the base's frameY and the copied
+        // paint/coating (`:59616-59625`; every later call walks the tip).
+        let top_y = (190..=201)
+            .find(|&y| w.tile(100, y).is_some_and(|t| t.active() && t.kind == 519))
+            .expect("a stalk cell");
+        let top = w.tile(100, top_y).unwrap();
+        assert_eq!(top.frame_x, 90, "the tip cell's frameX (`:59622`)");
+        assert_eq!(top.frame_y, 22, "frameY copied from the base");
+        assert_eq!(top.paint(), 7, "CopyPaintAndCoating colour");
     }
 
     #[test]
@@ -825,7 +946,7 @@ mod tests {
         put(&mut w, 100, 201, 519, 0); // the stalk
         let mut rng = UnifiedRandom::new(5);
         for _ in 0..64 {
-            check_cat_tail(&mut w, 100, 201, &mut rng);
+            check_cat_tail(&mut w, 100, 201, &mut rng, None);
             if !w.tile(100, 201).is_some_and(|t| t.active() && t.kind == 519) {
                 break;
             }
@@ -846,6 +967,11 @@ mod tests {
         w.frame_important = vec![false; crate::tiledata::TILE_COUNT];
         w.frame_important[549] = true;
         put(&mut w, 100, 210, 53, 0); // the sand floor
+        // The existing stalk cell at `y` (the C# caller passes a live 549):
+        // `PlaceUnderwaterPlant`'s gate requires the cell BELOW the new plant
+        // to be `nactive` and (sand || the same kind), so a bare water cell at
+        // 209 would refuse the write (`:58561-58569`).
+        put(&mut w, 100, 209, 549, 0);
         for y in 200..=209 {
             let i = w.index(100, y);
             w.tiles[i].liquid = 255;
@@ -970,6 +1096,40 @@ mod tests {
             seen.contains(&102) && seen.contains(&136),
             "the dirt pair takes both 3 (102) and 4 (136), saw {seen:?}"
         );
+
+        // a03-G9-9: the band-1 pair is `type == 2 || type == 109` (`:72095`,
+        // the `Next(4) == 0 ? 4 : 3` roll) — 109 is hallow grass. Type 0
+        // (dirt) is NOT in that arm: it has no band-1 weed at all and only
+        // reaches band 2's 0/1/59 arm below the surface.
+        let mut w109 = world();
+        w109.world_surface = 250.0;
+        put(&mut w109, 100, 220, 109, 0);
+        let mut hallow = Vec::new();
+        for k in 0..2048u64 {
+            let seed = k.wrapping_mul(0x9E37_79B9_7F4A_7C15);
+            let mut rng = UnifiedRandom::new(seed as i32);
+            plant_dye(&mut w109, 100, 220, false, &mut rng);
+            hallow.push(w109.tile(100, 219).map(|t| t.frame_x).unwrap_or(0));
+            if let Some(t) = w109.tile_mut(100, 219) {
+                t.flags &= !FLAG_ACTIVE;
+            }
+        }
+        assert!(
+            hallow.contains(&102) && hallow.contains(&136),
+            "hallow grass 109 rolls the same 3/4 pair, saw {hallow:?}"
+        );
+        let mut w0 = world();
+        w0.world_surface = 250.0;
+        put(&mut w0, 100, 220, 0, 0); // dirt above the surface
+        for k in 0..512u64 {
+            let seed = k.wrapping_mul(0x9E37_79B9_7F4A_7C15);
+            let mut rng = UnifiedRandom::new(seed as i32);
+            plant_dye(&mut w0, 100, 220, false, &mut rng);
+            assert!(
+                !w0.tile(100, 219).is_some_and(|t| t.active() && t.kind == 227),
+                "dirt (0) has no band-1 weed (seed {k})"
+            );
+        }
 
         // The jungle grass 60 rolls style 2 or 4.
         let mut w2 = world();
@@ -1099,29 +1259,31 @@ mod tests {
             w.tile(100, 219).is_some_and(|t| t.active() && t.kind == 227),
             "remix: band 1 runs below the surface"
         );
-        // The underground gate's remix half (`:71378`): on a classic world
-        // an above-surface cell returns before band 2; on remix band 1
-        // runs first. An exotic plant on a dirt cell above the surface:
-        // classic band 1 refuses, band 2 runs the exotic arm (one
-        // Next(8,12) draw + write); remix runs band 1's exotic arm and
-        // band 2 bails on the fresh 227 (one draw + write). Same stream
-        // position, same cell — the write side both paths must reach.
+        // The underground gate's remix half (`:72146`):
+        // `(j < worldSurface && !remixWorldGen) || j >= UnderworldLayer`
+        // returns before band 2. A stone cell (kind 1) belongs to no band-1
+        // arm, so band 2's 0/1/59 arm is the only writer: classic returns at
+        // the gate (nothing plants); remix must carry the `&& !remixWorldGen`
+        // bypass to reach the arm (one Next(2) draw + a style 0/1 write).
         let mut classic = world();
         classic.world_surface = 250.0;
-        put(&mut classic, 100, 220, 0, 0);
+        put(&mut classic, 100, 170, 1, 0);
+        let mut r1 = UnifiedRandom::new(9);
+        plant_dye(&mut classic, 100, 170, false, &mut r1);
+        assert!(
+            !classic.tile(100, 169).is_some_and(|t| t.active() && t.kind == 227),
+            "classic: the underground gate refuses the below-surface cell"
+        );
         let mut remix = world();
         remix.world_surface = 250.0;
         remix.seeds |= crate::seeds::SeedFlags::REMIX;
-        put(&mut remix, 100, 220, 0, 0);
-        let mut r1 = UnifiedRandom::new(9);
+        put(&mut remix, 100, 170, 1, 0);
         let mut r2 = UnifiedRandom::new(9);
-        plant_dye(&mut classic, 100, 220, true, &mut r1);
-        plant_dye(&mut remix, 100, 220, true, &mut r2);
-        assert_eq!(r1.next(), r2.next(), "the exotic draw count matches");
+        plant_dye(&mut remix, 100, 170, false, &mut r2);
+        let fx = remix.tile(100, 169).map(|t| t.frame_x);
         assert!(
-            classic.tile(100, 219).is_some_and(|t| t.active() && t.kind == 227)
-                && remix.tile(100, 219).is_some_and(|t| t.active() && t.kind == 227),
-            "both worlds plant the exotic style"
+            matches!(fx, Some(0) | Some(34)),
+            "remix: band 2's 0/1/59 arm plants through the bypass, got {fx:?}"
         );
     }
 
@@ -1282,6 +1444,22 @@ mod tests {
                 has_valid_ground_for_abigails_flower_below_spot(&w, 200, 150),
                 ok,
                 "ground kind {kind}"
+            );
+        }
+        // a03-G9-5: the `SolidTileAllowBottomSlope(x, y + 1)` half of the gate
+        // (`:70928-70944`) — the type set passes but the ground is a half
+        // brick, a non-platform top slope or actuated; all three refuse.
+        for (label, kind_of_defect) in [("half brick", 0u8), ("top slope", 1), ("actuated", 2)] {
+            put(&mut w, 200, 151, 2, 0);
+            let i = w.index(200, 151);
+            match kind_of_defect {
+                0 => w.tiles[i].flags |= crate::tile::FLAG_HALF_BRICK,
+                1 => w.tiles[i].set_slope(1),
+                _ => w.tiles[i].flags |= crate::tile::FLAG_INACTIVE,
+            }
+            assert!(
+                !has_valid_ground_for_abigails_flower_below_spot(&w, 200, 150),
+                "the {label} ground refuses"
             );
         }
         // Air below is no ground, and the 2-tile margin is refused

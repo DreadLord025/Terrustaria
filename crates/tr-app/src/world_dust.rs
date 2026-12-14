@@ -1,9 +1,11 @@
 //! W4-d54 — WorldGen editing-lane dust SUPPLEMENT WITNESSES.
-//! The bodies (cutter/unlock-door/paint/coat/ash-shake) moved to their
-//! canonical tr-core home `tr_core::worldgen_dust` (g14's port,
-//! research/66 union exec): d54's `ash_shake` DROPPED the gore
+//! The bodies (cutter/unlock-door/paint/coat/ash-shake) live in
+//! `tr_core::worldgen_dust` (g14's port, research/66 union exec); that
+//! copy is the ORACLE/unwired one — the live ash path is
+//! `App::tree_grow_fx_ash_shake`/`world_gore_a`, which netglue does not
+//! delegate to. d54's `ash_shake` DROPPED the gore
 //! sibling's ARGUMENT draws (`RandomVector2(-40,40)` + `61+Next(3)`,
-//! `WorldGen.cs:29669`), breaking the !hitTree stream by 3 draws/row —
+//! `WorldGen.cs:29971`), breaking the !hitTree stream by 3 draws/row —
 //! g14 consumes them (the g17 argument/body hand-off) and its census
 //! witnesses are the authority. The LIVE cutter seams
 //! (`editing/wiring.rs`) call `kill_actuator_dust`/`kill_wire_dust`
@@ -14,41 +16,42 @@
 //! census oracle ADAPTED to replay the gore argument draws g14
 //! consumes. WRITTEN NOT RUN (code-only).
 
-//! W4-f6 batch 4 — the small world-file dust sites (13): the chest unlock
-//! (`Chest.cs:420`), `Utils.PoofOfSmoke` (`Utils.cs:1089`), the pylon
-//! teleport dust (`TeleportPylonsSystem.cs:390`), the void-lens pair
+//! W4-f6 batch 4 — the small world-file dust sites still owned here (the
+//! poof/rain-splash duplicates were dropped by a18-wd1-5): the chest
+//! unlock (`Chest.cs:420`), the pylon teleport dust
+//! (`TeleportPylonsSystem.cs:390`), the void-lens pair
 //! (`VoidLensHelper.cs:48`/`:63`), the fancy item-text flash
 //! (`PopupText.cs:461`/`:470`/`:479`/`:488`), the lava bubbles
-//! (`LiquidRenderer.cs:560`/`:564`), the rain splash (`Rain.cs:122`) and the
-//! nebula level-up beam (`MessageBuffer.cs:3697`).
+//! (`LiquidRenderer.cs:560`/`:564`) and the nebula level-up beam
+//! (`MessageBuffer.cs:3697`).
 //!
-//! STAGED emitters (the e2 Skeletron/Brain precedent): every enclosing
-//! machine here is unported or draw-side — `Chest.Unlock`'s dust half is
+//! STAGED emitters (the e2 Skeletron/Brain precedent): the enclosing
+//! machines here are unported or draw-side — `Chest.Unlock`'s dust half is
 //! explicitly out of `chest.rs::unlock_chest` ("no spawn context on this
-//! route"), `Utils.PoofOfSmoke` is the standing gore/dust gap, the pylon
-//! `SpawnInWorldDust` / void-lens `SpawnVoidLensDust` are the pylons.rs
-//! documented skips, `PopupText` has no port (the combat-text lane is the
-//! damage numbers, not the item popups), the `LiquidRenderer` lava bubbles
-//! are draw-side, the rain splash is the rain.rs stand-in's gap, and the
-//! nebula level-up is an MP-only net message. Each fn takes the snapshot at
-//! the C# read moment; the wiring wave calls them on the cited pass.
+//! route"), the pylon `SpawnInWorldDust` / void-lens `SpawnVoidLensDust`
+//! are the pylons.rs documented skips, `PopupText` has no port (the
+//! combat-text lane is the damage numbers, not the item popups), the
+//! `LiquidRenderer` lava bubbles are draw-side, and the nebula level-up is
+//! an MP-only net message. Each fn takes the snapshot at the C# read
+//! moment; the wiring wave calls them on the cited pass.
 //!
-//! RNG passes (one slot per C# pass, S1-A-10): the chest unlock + the
-//! poof + the nebula beam ride the bare `Main.rand` (the `UpdateInventory`
-//! / net-dispatch paths run outside every `SwapRandom`, the clicks.rs /
-//! netglue.rs `NamedRngs::global()` convention); the pylon dust rides its
-//! caller's pass (`Main.TeleportEffect` = the g11/g12 lane's,
+//! The dropped duplicates live in their wired homes:
+//! `npc_spawn_visuals::poof_of_smoke` (called from `bug_net.rs`) and the
+//! `rain.rs` splash.
+//!
+//! RNG passes (one slot per C# pass, S1-A-10): the chest unlock rides
+//! `RngKey::UpdatePlayers` (`chest.rs:1287` — the live caller passes it,
+//! not the bare global the staged map guessed); the nebula beam rides the
+//! bare `Main.rand` (the net-dispatch path runs outside every
+//! `SwapRandom`, the clicks.rs / netglue.rs `NamedRngs::global()`
+//! convention); the pylon dust rides its caller's pass
+//! (`Main.TeleportEffect` = the g11/g12 lane's,
 //! `Player.UpdateTeleportVisuals` = `UpdatePlayers`); the void-lens rides
-//! `UpdateProjectiles` (`Projectile.cs:52195`); the fancy flash rides
-//! `UpdateFloatingText` (`Main.cs:17791`); the lava bubbles ride the
-//! renderer's PRIVATE `_random` (`LiquidRenderer.cs:132`, a distinct
-//! `UnifiedRandom` — documented, NOT a swap key); the rain splash rides the
-//! draw's bare `Main.rand` (`Main.DrawItems` :38821, no swap).
-//!
-//! Gore siblings: `Utils.PoofOfSmoke`'s 3-7 gores (`Utils.cs:1083`) are
-//! W4-d55's lane — their ARGUMENT draws (the `NextFloat` angle + the
-//! `Next(11, 14)` type per gore) are consumed here in order, the `NewGore`
-//! bodies are d55's (the e2 spin hand-off split).
+//! the draw path (`DrawVoidLenses`, the bare global at per-DRAW cadence —
+//! `render/pylons.rs:713-734`, `TileDrawing.cs:8895-8907`); the fancy
+//! flash rides `UpdateFloatingText` (`Main.cs:17791`); the lava bubbles
+//! ride the renderer's PRIVATE `_random` (`LiquidRenderer.cs:132`, a
+//! distinct `UnifiedRandom` — documented, NOT a swap key).
 //!
 //! WRITTEN NOT RUN (code-only mode): the witnesses below are compiled by
 //! the merge-verify wave, not executed here.
@@ -57,23 +60,6 @@ use crate::bow_launch::rotated_by;
 use glam::Vec2;
 use tr_core::particles::{Color, DustPool, SpawnCtx};
 use tr_core::{UnifiedRandom, World};
-
-/// `Dust.dustWater()` (`Dust.cs:402-418`): the water-style → dust-type map.
-pub fn dust_water(water_style: i32) -> i32 {
-    match water_style {
-        2 => 98,
-        3 => 99,
-        4 => 100,
-        5 => 101,
-        6 => 102,
-        7 => 103,
-        8 => 104,
-        9 => 105,
-        10 => 123,
-        12 => 288,
-        _ => 33,
-    }
-}
 
 /// Site 420 — the chest unlock's 4-per-tile dust (`Chest.cs:408-424`):
 /// after the `PlaySound(22)`, every 2×2 tile whose type matches the
@@ -107,44 +93,6 @@ pub fn chest_unlock_dust(
             }
             idx += 1;
         }
-    }
-}
-
-/// Site 1089 — `Utils.PoofOfSmoke`'s 10-dust tail (`Utils.cs:1078-1093`):
-/// the `Next(3, 7)` gore count + the per-gore `NextFloat` angle +
-/// `Next(11, 14)` type ARGUMENT draws run FIRST (the `NewGore` bodies are
-/// d55's), then 10 `NewDust(position, 14, 14, 16, 0, 0, 100, default,
-/// 1.5)`; each `position += (5, 5)`, `velocity =
-/// (NextFloat()*2π).ToRotationVector2() * (2, 0.7) * 0.7 * (0.5 +
-/// 0.5*NextFloat())`. The gore velocity's `*0.7` and the dust's are the
-/// same shape; the gore `scale = 0.7` / `velocity *= 0.5` writes are d55's.
-pub fn poof_of_smoke(
-    position: Vec2,
-    rng: &mut UnifiedRandom,
-    dust: &mut DustPool,
-    ctx: &SpawnCtx,
-    world: &World,
-) {
-    // `:1080-1086` — the gore loop's ARGUMENT draws (d55 bodies).
-    let gore_count = rng.next_range(3, 7);
-    for _ in 0..gore_count {
-        let _angle = rng.next_float() * (std::f32::consts::PI * 2.0); // `:1083`
-        let _gore_type = rng.next_range(11, 14); // `:1083`
-    }
-    // `:1087-1092` — the 10-dust loop (site 1089).
-    for _ in 0..10 {
-        let idx = dust.new_dust(
-            rng, ctx, world, position, 14, 14, 16, 0.0, 0.0, 100, Color::default(), 1.5,
-        );
-        let d = dust.slot_mut(idx);
-        d.position += Vec2::new(5.0, 5.0); // `:1090`
-        // `:1091` — the angle NextFloat, then the scale NextFloat.
-        let angle = rng.next_float() * (std::f32::consts::PI * 2.0);
-        let unit = Vec2::new(
-            (angle as f64).cos() as f32,
-            (angle as f64).sin() as f32,
-        );
-        d.velocity = unit * Vec2::new(2.0, 0.7) * 0.7 * (0.5 + 0.5 * rng.next_float());
     }
 }
 
@@ -361,7 +309,11 @@ pub fn fancy_flash_dust(
 /// `NewDust((i*16, j*16), 16, 8, 35, 0, 0, 50, White, 1.5)` (site 564) with
 /// `velocity *= 0.8`, `velocity.X *= 2`, `velocity.Y -= Next(1, 7)*0.1`, a
 /// `Next(10) == 0` ? `velocity.Y *= Next(2, 5)`, `noGravity`. BOTH gates
-/// draw every tile (the `if`s are independent). The `_random` stream is the
+/// draw every tile (the `if`s are independent). The per-tile gate also
+/// carries `FocusHelper.AllowMiscDustEffects` (`:564`); the live caller
+/// (`render/tiles.rs`) threads it via [`lava_bubbles_gated`] and the
+/// `allow_misc_dust` input, so `lava_bubbles` (the always-roll wrapper) is
+/// kept only for the UnitTests. The `_random` stream is the
 /// renderer's PRIVATE `UnifiedRandom` (`:132`), NOT a swap key — the caller
 /// passes it. `lava_bubbles` is the live `Dust.lavaBubbles` count (the
 /// pool's `lava_bubbles`, reset per `UpdateDust` pass); the fn reads it but
@@ -375,8 +327,23 @@ pub fn lava_bubbles(
     ctx: &SpawnCtx,
     world: &World,
 ) -> i32 {
-    if lava_bubbles >= 200 {
-        return 0; // `:556` — the counter gate, no draws.
+    lava_bubbles_gated(tile, lava_bubbles, true, rng, dust, ctx, world)
+}
+
+/// [`lava_bubbles`] with the `FocusHelper.AllowMiscDustEffects` half of the
+/// C# gate (`LiquidRenderer.cs:564`): `allow_misc = false` (a draw that
+/// already ran this tick's world update) skips both rolls without drawing.
+pub fn lava_bubbles_gated(
+    tile: (i32, i32),
+    lava_bubbles: i32,
+    allow_misc: bool,
+    rng: &mut UnifiedRandom,
+    dust: &mut DustPool,
+    ctx: &SpawnCtx,
+    world: &World,
+) -> i32 {
+    if !allow_misc || lava_bubbles >= 200 {
+        return 0; // `:564`/`:556` — the allow-misc + counter gate, no draws.
     }
     let (i, j) = tile;
     let pos = Vec2::new((i * 16) as f32, (j * 16) as f32);
@@ -406,44 +373,7 @@ pub fn lava_bubbles(
     spawned
 }
 
-/// Site 122 — the rain splash (`Rain.cs:117-131`): on the drop's death
-/// (solid/below-screen/wet), a `Next(100) < gfxQuality*100` gate spawns ONE
-/// `NewDust(position - velocity, 2, 2, dustWater())`; `position.X -= 2`,
-/// `position.Y += 2`, `alpha = 38`, `velocity *= 0.1`,
-/// `velocity += -velocity*0.025`, `velocity.Y -= 2`, `scale = 0.6`,
-/// `noGravity`. `position`/`velocity` are the drop's POST-move state
-/// (`:102` `position += velocity` ran first); `water_style` feeds
-/// `dustWater()`. Returns whether the gate fired.
-pub fn rain_splash(
-    position: Vec2,
-    velocity: Vec2,
-    water_style: i32,
-    gfx_quality: f32,
-    rng: &mut UnifiedRandom,
-    dust: &mut DustPool,
-    ctx: &SpawnCtx,
-    world: &World,
-) -> bool {
-    if !((rng.next_max(100) as f32) < gfx_quality * 100.0) {
-        return false; // `:120` — the gate draw still ran.
-    }
-    let idx = dust.new_dust(
-        rng, ctx, world, position - velocity, 2, 2, dust_water(water_style),
-        0.0, 0.0, 0, Color::default(), 1.0,
-    );
-    let d = dust.slot_mut(idx);
-    d.position.x -= 2.0; // `:123`
-    d.position.y += 2.0; // `:124`
-    d.alpha = 38; // `:125`
-    d.velocity *= 0.1; // `:126`
-    d.velocity += -velocity * 0.025; // `:127`
-    d.velocity.y -= 2.0; // `:128`
-    d.scale = 0.6; // `:129`
-    d.no_gravity = true; // `:130`
-    true
-}
-
-/// Site 3697 — the nebula level-up beam (`MessageBuffer.cs:3652-3706`,
+/// Site 3697 — the nebula level-up beam (`MessageBuffer.cs:3747-3798`,
 /// case 102): per nearby teammate (`Distance(other) < 700`), the
 /// `player11.Center - player12.Center` direction (normalized, the NaN guard
 /// skips), the buff-type → dust-type pick (179→86, 173→90, 176→88, else
@@ -544,8 +474,10 @@ mod tests {
     /// (`Dust.cs:153-193`): the two position `Next(box-4)` rolls (the box
     /// clamps to >= 5), the velocity `Next(-20,21)` pair, the frame
     /// `Next(3)`, the scale `Next(-20,21)`; then the per-type tweak — the
-    /// 6/228 family adds one `Next(-10,6)` (`Dust.cs:214-220`); 50/11/
-    /// 143/31 add nothing. ChildSafety is disabled (the pool default).
+    /// full `Dust.cs:221-226` id set (6, 29, 59..=65, 75, 135, 158, 169,
+    /// 228, 242, 269, 279, 293..=298, 302, 307, 310) adds one
+    /// `Next(-10,6)`; every other id adds nothing. ChildSafety is disabled
+    /// (the pool default).
     fn block(r: &mut UnifiedRandom, dust_type: i32, box_w: i32, box_h: i32) {
         r.next_max(box_w.max(5) - 4);
         r.next_max(box_h.max(5) - 4);
@@ -553,7 +485,10 @@ mod tests {
         r.next_range(-20, 21);
         r.next_max(3);
         r.next_range(-20, 21);
-        if matches!(dust_type, 6 | 228) {
+        if matches!(
+            dust_type,
+            6 | 29 | 59..=65 | 75 | 135 | 158 | 169 | 228 | 242 | 269 | 279 | 293..=298 | 302 | 307 | 310
+        ) {
             r.next_range(-10, 6);
         }
     }
@@ -577,7 +512,7 @@ mod tests {
         }
     }
 
-    /// `WorldGen.cs:58032-58035` — the cutter burst is exactly five
+    /// `WorldGen.cs:58621-58624` — the cutter burst is exactly five
     /// type-50 default blocks, no post draws; the actuator and wire
     /// entry points share the body (the wiring.rs seams).
     #[test]
@@ -602,7 +537,7 @@ mod tests {
         assert_ne!(rng.peek(), UnifiedRandom::new(54).peek(), "the burst drew");
     }
 
-    /// `WorldGen.cs:37615-37626` — the unlock burst is 3 rows × 4
+    /// `WorldGen.cs:38031-38042` — the unlock burst is 3 rows × 4
     /// type-11 blocks; the puffs land at the row's tile corner + the
     /// default block's `Next(12)+4` offsets.
     #[test]
@@ -740,13 +675,13 @@ mod tests {
         assert_eq!(coating_color(9), Color::TRANSPARENT);
     }
 
-    /// `WorldGen.cs:29642-29671` — the ash-shake's full draw census:
+    /// `WorldGen.cs:29941-29974` — the ash-shake's full draw census:
     /// per row the two short-circuit `Next(3)` gates, then per puff the
     /// position `RandomVector2` (2), the type-6 scale argument (1, before
     /// the block), the 4×4→5-clamped default block (+ the type-6
     /// `Next(-10,6)` tweak), the velocity `Circular` (2) and the ember's
     /// `Next(2)` gate; then the !hitTree gore sibling's ARGUMENT draws
-    /// (`RandomVector2(-40,40)` = 2 NextDouble + `Next(3)`, `:29669` —
+    /// (`RandomVector2(-40,40)` = 2 NextDouble + `Next(3)`, `:29971` —
     /// ADAPTED per research/66: g14 consumes them, d54's original
     /// oracle lacked them). Both `hitTree` arms replayed from several
     /// seeds.
@@ -780,7 +715,7 @@ mod tests {
                         }
                     }
                     if !hit_tree {
-                        // `:29669` — the gore argument draws (g17's body).
+                        // `:29971` — the gore argument draws (g17's body).
                         rv2(&mut probe);
                         probe.next_max(3);
                     }
@@ -796,7 +731,7 @@ mod tests {
         }
     }
 
-    /// `WorldGen.cs:29657-29664` — the ember's post writes: velocity is
+    /// `WorldGen.cs:29959-29966` — the ember's post writes: velocity is
     /// the Circular + (0,-0.6) overwrite (the spawn's own velocity is
     /// dead), the `Next(2)` pass doubles it and lifts gravity, then the
     /// constant `(0, hitTree ? -1 : -2)` lift always lands. The gore
@@ -806,13 +741,29 @@ mod tests {
     fn w4_d54_ash_shake_writes_the_ember_fields() {
         let w = World::new("t".into(), 200, 200);
         let ctx = dust_ctx(&w);
-        let mut rng = UnifiedRandom::new(54);
+        // height 1: row 0 passes BOTH position gates. Search a seed whose
+        // type-31 gate AND ember (type-6) gate both pass, so the first spawn
+        // is a type-31 puff and the ember lane starts at index 5
+        // (hitTree=false); otherwise the witness is vacuous.
+        let mut chosen = 0;
+        loop {
+            let mut p = UnifiedRandom::new(chosen);
+            if p.next_max(3) != 0 {
+                for _ in 0..5 {
+                    rv2(&mut p);
+                    block(&mut p, 31, 4, 4);
+                    circular(&mut p);
+                }
+                if p.next_max(3) != 0 {
+                    break;
+                }
+            }
+            chosen += 1;
+        }
+        let mut rng = UnifiedRandom::new(chosen);
         let mut dust = DustPool::new();
-        // height 1: row 0 passes BOTH position gates; find a seed whose
-        // first gate passes so the first spawn is a type-31 puff and the
-        // ember lane starts at index 5 (hitTree=false).
         tree_grow_fx_ash_shake(100, 100, 1, false, &mut rng, &mut dust, &ctx, &w);
-        let mut probe = UnifiedRandom::new(54);
+        let mut probe = UnifiedRandom::new(chosen);
         let gate31 = probe.next_max(3) != 0;
         let mut idx = 0usize;
         if gate31 {
@@ -824,6 +775,8 @@ mod tests {
             }
         }
         let gate6 = probe.next_max(3) != 0;
+        assert!(gate31, "seed must pass the position gate");
+        assert!(gate6, "seed must reach the ember lane");
         if gate6 {
             // First ember: replay its draws to recover the velocity.
             rv2(&mut probe);
@@ -889,43 +842,6 @@ mod tests {
         assert_eq!(nrng.next(), probe.next());
     }
 
-    /// W4-f6 — site 1089: the gore argument draws (Next(3,7) count + per-gore
-    /// NextFloat + Next(11,14)) run before the 10 dusts; each dust draws the
-    /// angle NextFloat then the scale NextFloat. The mirror replays the
-    /// whole chain.
-    #[test]
-    fn w4_f6_poof_mirrors_the_gore_then_dust_order() {
-        let w = world();
-        let c = ctx();
-        let pos = Vec2::new(500.0, 500.0);
-        let mut pool = DustPool::new();
-        let mut rng = UnifiedRandom::new(83);
-        poof_of_smoke(pos, &mut rng, &mut pool, &c, &w);
-        let mut mpool = DustPool::new();
-        let mut mirror = UnifiedRandom::new(83);
-        let gore_count = mirror.next_range(3, 7);
-        for _ in 0..gore_count {
-            let _ = mirror.next_float() * (std::f32::consts::PI * 2.0);
-            let _ = mirror.next_range(11, 14);
-        }
-        for _ in 0..10 {
-            let idx = mpool.new_dust(&mut mirror, &c, &w, pos, 14, 14, 16, 0.0, 0.0, 100, Color::default(), 1.5);
-            let md = mpool.slot_mut(idx);
-            md.position += Vec2::new(5.0, 5.0);
-            let angle = mirror.next_float() * (std::f32::consts::PI * 2.0);
-            let unit = Vec2::new((angle as f64).cos() as f32, (angle as f64).sin() as f32);
-            md.velocity = unit * Vec2::new(2.0, 0.7) * 0.7 * (0.5 + 0.5 * mirror.next_float());
-        }
-        assert_eq!(active(&pool).len(), 10);
-        for i in 0..10 {
-            assert_eq!(pool.slot(i).position, mpool.slot(i).position);
-            assert_eq!(pool.slot(i).velocity, mpool.slot(i).velocity);
-            assert_eq!(pool.slot(i).dust_type, 16);
-            assert_eq!(pool.slot(i).alpha, 100);
-        }
-        assert_eq!(rng.next(), mirror.next());
-    }
-
     /// W4-f6 — site 390: the per-style colour, one type-43 dust, the
     /// velocity ×0.1 / Y-0.2 chain. The Snow style's 1.2 blue clamps at 255.
     #[test]
@@ -942,17 +858,24 @@ mod tests {
         assert_eq!(d.alpha, 254);
         assert_eq!(d.color, Color::new(255, 255, 255, 255)); // 1.2 blue clamps
         // The scale is the pool's default-block roll (1 + Next(-20,21)*0.01)
-        // times the 0.5 argument — the mirror below pins the exact value.
-        // The mirror: one NewDust + the velocity chain.
-        let mut mpool = DustPool::new();
-        let mut mirror = UnifiedRandom::new(97);
-        let idx = mpool.new_dust(&mut mirror, &c, &w, tl, 30, 52, 43, 0.0, 0.0, 254, Color::new(255, 255, 255, 255), 0.5);
-        let md = mpool.slot_mut(idx);
-        md.velocity *= 0.1;
-        md.velocity.y -= 0.2;
-        assert_eq!(pool.slot(0).velocity, mpool.slot(0).velocity);
-        assert_eq!(pool.slot(0).scale, mpool.slot(0).scale);
-        assert_eq!(rng.next(), mirror.next());
+        // times the 0.5 argument. Pin it with an independent oracle: replay
+        // the default block's raw draws (`Dust.cs:177-197`) using literal
+        // arithmetic, NOT a pool cell rebuilt through the same `new_dust`
+        // (that would be tautological at the pool layer).
+        let mut probe = UnifiedRandom::new(97);
+        let dx = probe.next_max(30 - 4) as f32 + 4.0;
+        let dy = probe.next_max(52 - 4) as f32 + 4.0;
+        let vx = probe.next_range(-20, 21) as f32 * 0.1;
+        let vy = probe.next_range(-20, 21) as f32 * 0.1;
+        let _frame_y = probe.next_max(3);
+        let scale = (1.0 + probe.next_range(-20, 21) as f32 * 0.01) * 0.5;
+        // The pylon post-writes: velocity *= 0.1, velocity.Y -= 0.2.
+        let want_pos = tl + Vec2::new(dx, dy);
+        let want_vel = Vec2::new(vx * 0.1, vy * 0.1 - 0.2);
+        assert_eq!(pool.slot(0).position, want_pos);
+        assert!((pool.slot(0).velocity - want_vel).length() < 1e-5);
+        assert!((pool.slot(0).scale - scale).abs() < 1e-6);
+        assert_eq!(rng.next(), probe.next());
         // The Jungle style's colour differs.
         let mut jpool = DustPool::new();
         let mut jrng = UnifiedRandom::new(97);
@@ -960,26 +883,12 @@ mod tests {
         assert_eq!(jpool.slot(0).color, Color::new(178, 204, 12, 255));
     }
 
-    /// W4-f6 — sites 48/63: the Next(3) gate, the Next(2) arm pick, the
-    /// RotatedByRandom two-NextDouble, the SelectRandom(86,88) type, the
-    /// per-arm Next range + rotation. The mirror replays the full chain.
-    #[test]
-    fn w4_f6_void_lens_mirrors_both_arms() {
-        let w = world();
-        let c = ctx();
-        let pos = Vec2::new(500.0, 500.0);
-        // Find a seed whose Next(3) == 0 (the gate fires).
-        let mut seed = 0;
-        loop {
-            let mut p = UnifiedRandom::new(seed);
-            if p.next_max(3) == 0 {
-                break;
-            }
-            seed += 1;
-        }
+    /// Replay `void_lens_dust`'s full chain for one seed and pin the record;
+    /// returns the arm taken (`Next(2) == 0` → A). Asserts the gate fired.
+    fn void_lens_arm(seed: i32, pos: Vec2, w: &World, c: &SpawnCtx) -> bool {
         let mut pool = DustPool::new();
         let mut rng = UnifiedRandom::new(seed);
-        assert!(void_lens_dust(pos, &mut rng, &mut pool, &c, &w));
+        assert!(void_lens_dust(pos, &mut rng, &mut pool, c, w));
         let mut mpool = DustPool::new();
         let mut mirror = UnifiedRandom::new(seed);
         let _ = mirror.next_max(3);
@@ -989,7 +898,7 @@ mod tests {
         let mut vector = rotated_by(Vec2::new(0.0, 1.0), angle);
         vector *= Vec2::new(0.5, 1.0);
         let ty = mirror.next_from_slice(&[86, 88]);
-        let idx = mpool.new_dust_direct(&mut mirror, &c, &w, pos - vector * 30.0, 0, 0, ty, 0.0, 0.0, 0, Color::default(), 1.0);
+        let idx = mpool.new_dust_direct(&mut mirror, c, w, pos - vector * 30.0, 0, 0, ty, 0.0, 0.0, 0, Color::default(), 1.0);
         let md = mpool.slot_mut(idx);
         md.no_gravity = true;
         md.no_light_emittance = true;
@@ -1007,9 +916,42 @@ mod tests {
         assert_eq!(pool.slot(0).scale, mpool.slot(0).scale);
         assert_eq!(pool.slot(0).dust_type, ty);
         assert!(pool.slot(0).no_gravity && pool.slot(0).no_light_emittance);
+        // The arm alone sets the ×2 / ×3 velocity multiplier (the rotation
+        // preserves length), so this pins the branch without the mirror.
+        let want_len = if arm_a { 2.0 } else { 3.0 } * vector.length();
+        assert!((pool.slot(0).velocity.length() - want_len).abs() < 1e-4);
         assert_eq!(rng.next(), mirror.next());
+        arm_a
+    }
+
+    /// W4-f6 — sites 48/63: the Next(3) gate, the Next(2) arm pick, the
+    /// RotatedByRandom two-NextDouble, the SelectRandom(86,88) type, the
+    /// per-arm Next range + rotation. Each arm gets its own seed so BOTH
+    /// branches of the `if arm_a {..} else {..}` are asserted.
+    #[test]
+    fn w4_f6_void_lens_mirrors_both_arms() {
+        let w = world();
+        let c = ctx();
+        let pos = Vec2::new(500.0, 500.0);
+        // Search one seed per arm (a single seed only ever runs one branch).
+        let mut arm_a_seed: Option<i32> = None;
+        let mut arm_b_seed: Option<i32> = None;
+        let mut seed = 0;
+        while arm_a_seed.is_none() || arm_b_seed.is_none() {
+            let mut p = UnifiedRandom::new(seed);
+            if p.next_max(3) == 0 {
+                if p.next_max(2) == 0 {
+                    let _ = arm_a_seed.get_or_insert(seed);
+                } else {
+                    let _ = arm_b_seed.get_or_insert(seed);
+                }
+            }
+            seed += 1;
+        }
+        assert!(void_lens_arm(arm_a_seed.unwrap(), pos, &w, &c), "arm A (×2)");
+        assert!(!void_lens_arm(arm_b_seed.unwrap(), pos, &w, &c), "arm B (×3)");
         // A failed gate spawns nothing, one draw.
-        let mut fseed = seed;
+        let mut fseed = arm_a_seed.unwrap();
         loop {
             let mut p = UnifiedRandom::new(fseed);
             if p.next_max(3) != 0 {
@@ -1072,6 +1014,44 @@ mod tests {
         assert_eq!(pool.slot(0).velocity, mpool.slot(0).velocity);
         assert_eq!(pool.slot(0).scale, mpool.slot(0).scale);
         assert_eq!(rng.next(), mirror.next());
+        // Intensity 5: num = 6+2 = 8, num2 = (2)*4 = 8, num -= 8 -> 0, so
+        // loop 1 is empty and loop 2 runs all 8 (the site-479/488 path),
+        // which the intensity-3 call above never reaches.
+        let mut p2 = DustPool::new();
+        let mut r2 = UnifiedRandom::new(107);
+        fancy_flash_dust(pos, hitbox, 5, false, color, &mut r2, &mut p2, &c, &w);
+        let mut m2 = DustPool::new();
+        let mut mr2 = UnifiedRandom::new(107);
+        let mut total2 = 0;
+        for _ in 0..8 {
+            let num4 = -0.1 + 1.2 * mr2.next_float();
+            let p = Vec2::new(pos.x + hitbox.x * num4, pos.y + hitbox.y * (0.6 + 0.4 * (num4 * std::f32::consts::PI).sin()));
+            let vel = Vec2::new(0.0, mr2.next_float_direction());
+            let idx = m2.new_dust_perfect(&mut mr2, &c, &w, p, 306, Some(vel), 0, color, 2.0);
+            let md = m2.slot_mut(idx);
+            md.no_light = true;
+            md.no_light_emittance = true;
+            let spin = mr2.next_float_direction() * (std::f32::consts::PI * 2.0);
+            md.velocity.x = rotated_by(md.velocity, spin as f64).x;
+            md.velocity.y += -2.0;
+            md.fade_in = 2.4 * (1.0 + 0.4 * mr2.next_float());
+            md.scale = 0.6 + 0.4 * mr2.next_float();
+            total2 += 1;
+            if md.scale >= 0.9 {
+                let cidx = m2.clone_dust(&mut mr2, &c, &w, idx);
+                let cd = m2.slot_mut(cidx);
+                cd.color = Color::WHITE;
+                cd.scale *= 0.65;
+                cd.fade_in = 1.1;
+                total2 += 1;
+            }
+        }
+        assert!(total2 >= 8, "loop 2 runs at least 8 dusts");
+        assert_eq!(active(&p2).len(), total2);
+        assert_eq!(p2.slot(0).dust_type, 306);
+        assert_eq!(p2.slot(0).velocity, m2.slot(0).velocity);
+        assert_eq!(p2.slot(0).scale, m2.slot(0).scale);
+        assert_eq!(r2.next(), mr2.next());
         // The Potion style zeroes both loops: nothing spawns, no draws.
         let mut pp = DustPool::new();
         let mut pr = UnifiedRandom::new(103);
@@ -1082,109 +1062,109 @@ mod tests {
     }
 
     /// W4-f6 — sites 560/564: both gates draw every tile; the counter gate
-    /// (>= 200) skips both. The big bubble's velocity chain mirrors.
+    /// (>= 200) skips both, the 199 boundary still rolls them, and
+    /// `FocusHelper.AllowMiscDustEffects` (audit `a18-wd1-2`) gates the cell.
     #[test]
     fn w4_f6_lava_bubbles_gates_and_mirror() {
         let w = world();
         let c = ctx();
+
+        // The raw draw chain of one visible cell (`LiquidRenderer.cs:564-580`)
+        // on a private mirror stream — the oracle for every case below.
+        fn replay(seed: i32, pool: &mut DustPool, c: &SpawnCtx, w: &World) -> (i32, UnifiedRandom) {
+            let pos = Vec2::new(160.0, 160.0);
+            let mut mirror = UnifiedRandom::new(seed);
+            let mut spawned = 0i32;
+            if mirror.next_max(700) == 0 {
+                pool.new_dust(&mut mirror, c, w, pos, 16, 16, 35, 0.0, 0.0, 0, Color::WHITE, 1.0);
+                spawned += 1;
+            }
+            if mirror.next_max(350) == 0 {
+                let idx = pool.new_dust(&mut mirror, c, w, pos, 16, 8, 35, 0.0, 0.0, 50, Color::WHITE, 1.5);
+                let md = pool.slot_mut(idx);
+                md.velocity *= 0.8;
+                md.velocity.x *= 2.0;
+                md.velocity.y -= mirror.next_range(1, 7) as f32 * 0.1;
+                if mirror.next_max(10) == 0 {
+                    md.velocity.y *= mirror.next_range(2, 5) as f32;
+                }
+                md.no_gravity = true;
+                spawned += 1;
+            }
+            (spawned, mirror)
+        }
+
         // Counter >= 200: no draws.
         let mut full = DustPool::new();
         let mut frng = UnifiedRandom::new(109);
         assert_eq!(lava_bubbles((10, 10), 200, &mut frng, &mut full, &c, &w), 0);
         let mut probe = UnifiedRandom::new(109);
         assert_eq!(frng.next(), probe.next());
-        // Find a seed where the Next(350) == 0 (the big bubble fires).
-        let mut seed = 0;
+
+        // The 199 boundary still rolls BOTH gates (a wrong `>=` guard would
+        // return before the first roll and desync the mirror).
+        let mut pool199 = DustPool::new();
+        let mut rng199 = UnifiedRandom::new(11);
+        let n199 = lava_bubbles((10, 10), 199, &mut rng199, &mut pool199, &c, &w);
+        let mut mpool199 = DustPool::new();
+        let (m199, mut mrng199) = replay(11, &mut mpool199, &c, &w);
+        assert_eq!(n199, m199);
+        assert_eq!(rng199.next(), mrng199.next(), "199 still draws both gates");
+
+        // `AllowMiscDustEffects` off: no draw AND no roll.
+        let mut none = DustPool::new();
+        let mut nrng = UnifiedRandom::new(11);
+        assert_eq!(
+            lava_bubbles_gated((10, 10), 199, false, &mut nrng, &mut none, &c, &w),
+            0
+        );
+        assert_eq!(nrng.next(), UnifiedRandom::new(11).next(), "gated cell draws nothing");
+
+        // Small bubble only: `Next(700) == 0` with `Next(350) != 0`.
+        let mut small_seed = 0;
         loop {
-            let mut p = UnifiedRandom::new(seed);
-            let _ = p.next_max(700);
-            if p.next_max(350) == 0 {
+            let mut p = UnifiedRandom::new(small_seed);
+            if p.next_max(700) == 0 && p.next_max(350) != 0 {
                 break;
             }
-            seed += 1;
+            small_seed += 1;
         }
-        let mut pool = DustPool::new();
-        let mut rng = UnifiedRandom::new(seed);
-        let n = lava_bubbles((10, 10), 0, &mut rng, &mut pool, &c, &w);
-        assert!(n >= 1);
-        let mut mpool = DustPool::new();
-        let mut mirror = UnifiedRandom::new(seed);
-        let pos = Vec2::new(160.0, 160.0);
-        let mut spawned = 0;
-        if mirror.next_max(700) == 0 {
-            mpool.new_dust(&mut mirror, &c, &w, pos, 16, 16, 35, 0.0, 0.0, 0, Color::WHITE, 1.0);
-            spawned += 1;
-        }
-        if mirror.next_max(350) == 0 {
-            let idx = mpool.new_dust(&mut mirror, &c, &w, pos, 16, 8, 35, 0.0, 0.0, 50, Color::WHITE, 1.5);
-            let md = mpool.slot_mut(idx);
-            md.velocity *= 0.8;
-            md.velocity.x *= 2.0;
-            md.velocity.y -= mirror.next_range(1, 7) as f32 * 0.1;
-            if mirror.next_max(10) == 0 {
-                md.velocity.y *= mirror.next_range(2, 5) as f32;
+        let mut spool = DustPool::new();
+        let mut srng = UnifiedRandom::new(small_seed);
+        let ns = lava_bubbles((10, 10), 0, &mut srng, &mut spool, &c, &w);
+        let mut mspool = DustPool::new();
+        let (mns, mut msrng) = replay(small_seed, &mut mspool, &c, &w);
+        assert_eq!(ns, 1, "only the small bubble");
+        assert_eq!(ns, mns);
+        assert_eq!(active(&spool).len(), 1);
+        assert_eq!(srng.next(), msrng.next(), "the small-bubble seed draws");
+
+        // Big bubble + the `Next(10) == 0` sub-branch: `Next(700) != 0`,
+        // `Next(350) == 0`, `Next(10) == 0`.
+        let mut big_seed = 0;
+        loop {
+            let mut p = UnifiedRandom::new(big_seed);
+            if p.next_max(700) != 0 && p.next_max(350) == 0 && p.next_max(10) == 0 {
+                break;
             }
-            md.no_gravity = true;
-            spawned += 1;
+            big_seed += 1;
         }
-        assert_eq!(n, spawned);
-        assert_eq!(active(&pool).len(), spawned as usize);
-        // The big bubble (last spawned) mirrors the velocity chain.
-        let big = &pool.slot(spawned as usize - 1);
-        let mbig = &mpool.slot(spawned as usize - 1);
+        let mut bpool = DustPool::new();
+        let mut brng = UnifiedRandom::new(big_seed);
+        let nb = lava_bubbles((10, 10), 0, &mut brng, &mut bpool, &c, &w);
+        let mut mbpool = DustPool::new();
+        let (mnb, mut mbrng) = replay(big_seed, &mut mbpool, &c, &w);
+        assert_eq!(nb, 1, "only the big bubble");
+        assert_eq!(nb, mnb);
+        assert_eq!(active(&bpool).len(), 1);
+        let big = bpool.slot(0);
+        let mbig = mbpool.slot(0);
         assert_eq!(big.velocity, mbig.velocity);
         assert!(big.no_gravity);
-        assert_eq!(rng.next(), mirror.next());
+        assert_eq!(brng.next(), mbrng.next(), "the Next(10) sub-branch drew");
     }
 
-    /// W4-f6 — site 122: the Next(100) < gfxQuality*100 gate, the dustWater
-    /// type, the position/velocity chain. The mirror replays the spawn.
-    #[test]
-    fn w4_f6_rain_splash_gates_and_mirrors() {
-        let w = world();
-        let c = ctx();
-        let pos = Vec2::new(500.0, 500.0);
-        let vel = Vec2::new(1.0, 8.0);
-        // gfxQuality 1.0: Next(100) < 100 always fires.
-        let mut pool = DustPool::new();
-        let mut rng = UnifiedRandom::new(113);
-        assert!(rain_splash(pos, vel, 0, 1.0, &mut rng, &mut pool, &c, &w));
-        let mut mpool = DustPool::new();
-        let mut mirror = UnifiedRandom::new(113);
-        let _ = mirror.next_max(100);
-        let idx = mpool.new_dust(&mut mirror, &c, &w, pos - vel, 2, 2, 33, 0.0, 0.0, 0, Color::default(), 1.0);
-        let md = mpool.slot_mut(idx);
-        md.position.x -= 2.0;
-        md.position.y += 2.0;
-        md.alpha = 38;
-        md.velocity *= 0.1;
-        md.velocity += -vel * 0.025;
-        md.velocity.y -= 2.0;
-        md.scale = 0.6;
-        md.no_gravity = true;
-        assert_eq!(active(&pool).len(), 1);
-        assert_eq!(pool.slot(0).position, mpool.slot(0).position);
-        assert_eq!(pool.slot(0).velocity, mpool.slot(0).velocity);
-        assert_eq!(pool.slot(0).alpha, 38);
-        assert_eq!(pool.slot(0).scale, 0.6);
-        assert_eq!(pool.slot(0).dust_type, 33); // waterStyle 0 -> 33
-        assert!(pool.slot(0).no_gravity);
-        assert_eq!(rng.next(), mirror.next());
-        // gfxQuality 0: the gate never fires, one draw.
-        let mut zp = DustPool::new();
-        let mut zr = UnifiedRandom::new(113);
-        assert!(!rain_splash(pos, vel, 0, 0.0, &mut zr, &mut zp, &c, &w));
-        assert!(active(&zp).is_empty());
-        let mut probe = UnifiedRandom::new(113);
-        let _ = probe.next_max(100);
-        assert_eq!(zr.next(), probe.next());
-        // dustWater map: style 10 -> 123, style 12 -> 288.
-        assert_eq!(dust_water(10), 123);
-        assert_eq!(dust_water(12), 288);
-        assert_eq!(dust_water(7), 103);
-    }
-
-    /// W4-f6 — site 3697: the deterministic beam — (int)(length/6) dusts,
+    /// W4-f6 — site 3697: the deterministic beam — ceil(length/6) dusts,
     /// the climbing fadeIn + angle, the type pick. Zero rand outside the
     /// pool internals; the mirror lands identical records.
     #[test]
@@ -1202,7 +1182,7 @@ mod tests {
         let dir = value2.normalize_or_zero();
         let mut angle = 0.0f32;
         let mut fade = 0.0f32;
-        let count = (value2.length() / 6.0) as i32;
+        let count = (value2.length() / 6.0).ceil() as i32;
         for i in 0..count {
             let p = target + dir * (6.0 * i as f32) + rotated_by(Vec2::new(0.0, -8.0), angle as f64) + Vec2::new(-3.0, -3.0);
             angle += std::f32::consts::PI / 15.0;
@@ -1226,6 +1206,13 @@ mod tests {
         // The fadeIn climbs 0.005 per dust.
         assert!((pool.slot(9).fade_in - 0.05).abs() < 1e-6);
         assert_eq!(rng.next(), mirror.next());
+        // A 61-unit beam: the C# loop bound `(float)i < length/6f`
+        // (`MessageBuffer.cs:3789`) is a ceil, so 61/6 -> 11 dusts
+        // (truncation would give 10 — this pins the difference).
+        let mut p61 = DustPool::new();
+        let mut r61 = UnifiedRandom::new(131);
+        nebula_levelup_beam(source, Vec2::new(561.0, 500.0), 179, &mut r61, &mut p61, &c, &w);
+        assert_eq!(active(&p61).len(), 11, "ceil(61/6) == 11");
         // The NaN guard: a zero-length beam spawns nothing.
         let mut zp = DustPool::new();
         let mut zr = UnifiedRandom::new(127);

@@ -3,19 +3,23 @@
 //!
 //! Three pieces of `Terraria.GameContent.Drawing.TileDrawing` live here:
 //!
-//! * [`tile_flame_data`] — `GetTileFlameData` (`TileDrawing.cs:1847-2677`), the
+//! * [`tile_flame_data`] — `GetTileFlameData` (`TileDrawing.cs:1870-2705`), the
 //!   per-type flame sheet / count / colour / spread table.
 //! * [`flame_quads`] — the inline flame branch of `DrawSingleTile_Flames`
-//!   (`TileDrawing.cs:2826-3462`), which duplicates the type→sheet switch and
+//!   (`TileDrawing.cs:2849-3487`), which duplicates the type→sheet switch and
 //!   hard-codes its own per-style loops. The two C# tables disagree in a few
 //!   places (colour of style 13/14, discarded offsets for sheet 7); both are
 //!   ported literally and kept separate on purpose.
 //! * [`glow_quads`] — the remaining `DrawSingleTile_Flames` branches
-//!   (`TileDrawing.cs:2684-2825`, `:3463-3491`): the per-type glow-mask /
-//!   jar / campfire / sundial overlays. Not ported here: type 85's graveyard
-//!   flames (`:2724-2750`) need `Main.GraveyardVisualIntensity`, which is
-//!   modelled as `SceneState::graveyard_visual_intensity` but not carried by
-//!   [`FlameEnv`], and the separate
+//!   (`TileDrawing.cs:2707-2848`, `:3488-3514`): the per-type glow-mask /
+//!   jar / campfire / sundial overlays. Type 85's graveyard flames
+//!   (`:2747-2773`) have no arm because they draw nothing upstream: the branch
+//!   reads `GetTileFlameData`, which bails at `:1897`
+//!   (`if (!Main.tileFlame[type]) return default;`) and `Main.tileFlame[85]` is
+//!   never set (`Main.cs:9586-9598`), so `flameCount == 0` at `:2761` and the
+//!   draw loop never runs (its `flameTexture` would be null too). The port
+//!   therefore needs no `Main.GraveyardVisualIntensity` in [`FlameEnv`]. The
+//!   separate
 //!   `Main.tileGlowMask` table (`Main.cs:10024+`, consumed inside
 //!   `DrawSingleTile` at `TileDrawing.cs:1178`) is its own wide task.
 //!
@@ -70,10 +74,11 @@ pub fn random_int(seed: &mut u64, min: i32, max: i32) -> i32 {
 }
 
 /// `Main.TileFrameSeed ^ ((long)tileX << 32 | (uint)tileY)`
-/// (`TileDrawing.cs:1878`, consumed at `:2828` as well).
+/// (`TileDrawing.cs:1901`, repeated at `:2752`, `:2781` and `:2851`).
+/// `(uint)tileY` zero-extends, so the high word never depends on `tileY`'s sign.
 #[inline]
 pub fn frame_seed_for(tile_frame_seed: u64, tile_x: i32, tile_y: i32) -> u64 {
-    tile_frame_seed ^ (((tile_x as i64) << 32) as u64 | tile_y as i32 as u64)
+    tile_frame_seed ^ (((tile_x as i64) << 32) as u64 | (tile_y as u32) as u64)
 }
 
 /// `Main.DoDraw`'s seed schedule (`Main.cs:61716-61721`) rebuilt as a pure
@@ -139,7 +144,9 @@ const TILE_FLAME: &[u16] = &[4, 33, 34, 35, 42, 49, 93, 98, 100, 173, 174, 372, 
 
 /// The tile types with a glow branch in `DrawSingleTile_Flames` outside the
 /// `Main.tileFlame` table (`TileDrawing.cs:2686-2825`, `:3463-3491`). Type 85
-/// (the graveyard tombstone flames, `:2724-2750`) is excluded — see
+/// (the graveyard tombstone flames, `:2747-2773`) is excluded because that
+/// branch is a no-op upstream — `Main.tileFlame[85]` is false, so
+/// `GetTileFlameData` returns `default` with `flameCount == 0` — see
 /// [`glow_quads`].
 const GLOW_BRANCH: &[u16] = &[
     548, 613, 614, 593, 594, 215, 356, 663, 286, 582, 391, 619, 270, 271, 581, 316, 317, 318,
@@ -240,7 +247,7 @@ fn wrapped_lerp(value1: f32, value2: f32, percent: f32) -> f32 {
     value1 + (value2 - value1) * num
 }
 
-/// `TileDrawing.GetFallenStarFurnitureFlameColor` (`TileDrawing.cs:1809-1814`).
+/// `TileDrawing.GetFallenStarFurnitureFlameColor` (`TileDrawing.cs:1830-1835`).
 fn fallen_star_furniture_flame_color(global_time: f32) -> [f32; 4] {
     let num = (150.0 * wrapped_lerp(0.5, 1.0, global_time % 2.0 / 2.0)) as i32;
     [
@@ -251,7 +258,7 @@ fn fallen_star_furniture_flame_color(global_time: f32) -> [f32; 4] {
     ]
 }
 
-/// `TileDrawing.GetHallowedFurnitureFlameColor` (`TileDrawing.cs:1816-1820`).
+/// `TileDrawing.GetHallowedFurnitureFlameColor` (`TileDrawing.cs:1837-1842`).
 fn hallowed_furniture_flame_color(global_time: f32) -> [f32; 4] {
     let num = (170.0 * wrapped_lerp(0.5, 1.0, global_time % 2.0 / 2.0)) as i32;
     [
@@ -262,13 +269,15 @@ fn hallowed_furniture_flame_color(global_time: f32) -> [f32; 4] {
     ]
 }
 
-/// `TileDrawing.GetWrappedFurnitureFlameColor` (`TileDrawing.cs:1841-1845`):
+/// `TileDrawing.GetWrappedFurnitureFlameColor` (`TileDrawing.cs:1864-1868`):
 /// `baseColor * WrappedLerp(min, max, GlobalTimeWrappedHourly % 2 / 2)`.
-/// C# multiplies byte colours with truncation; the port multiplies the
-/// normalized floats (at most 1/255 per channel apart).
+/// XNA's `Color * float` builds a new `Color` through `(int)(channel * num)`,
+/// so each channel truncates through a byte — mirrored here (e.g. `255 * 0.75`
+/// is 191/255, not the float 0.75).
 fn wrapped_furniture_flame_color(base: [f32; 4], global_time: f32, min: f32) -> [f32; 4] {
     let w = wrapped_lerp(min, 1.0, global_time % 2.0 / 2.0);
-    [base[0] * w, base[1] * w, base[2] * w, base[3] * w]
+    let quantize = |c: f32| (c * 255.0 * w) as i32 as f32 / 255.0;
+    [quantize(base[0]), quantize(base[1]), quantize(base[2]), quantize(base[3])]
 }
 
 /// `GetCloudFurnitureFlameColor` (`:1822-1825`), `GetLibrarianFurnitureFlameColor`
@@ -317,7 +326,7 @@ fn zero_range(d: &mut TileFlameData, color: [f32; 4]) {
     set(d, 1, color, (0, 0), (0, 0), 0.0, 0.0);
 }
 
-/// `TileDrawing.GetTileFlameData` (`TileDrawing.cs:1847-2677`).
+/// `TileDrawing.GetTileFlameData` (`TileDrawing.cs:1870-2705`).
 ///
 /// `frame_x`/`frame_y` are `Main.tile[tileX, tileY].frameX/frameY` (the C#
 /// method reads them straight off the tile except for the `tileFrameY`
@@ -363,11 +372,11 @@ pub fn tile_flame_data(
         }
         _ => {}
     }
-    // `TileDrawing.cs:1876-1879`: `if (!Main.tileFlame[type]) return default;`
+    // `TileDrawing.cs:1897-1900`: `if (!Main.tileFlame[type]) return default;`
     if !tile_flame(kind) {
         return TileFlameData::default();
     }
-    // `TileDrawing.cs:1878`.
+    // `TileDrawing.cs:1901`.
     let seed = frame_seed_for(tile_frame_seed, tile_x, tile_y);
     let sheet = flame_sheet(kind);
     let mut d = TileFlameData {
@@ -375,7 +384,7 @@ pub fn tile_flame_data(
         seed,
         ..Default::default()
     };
-    // `TileDrawing.cs:1923-2677`.
+    // `TileDrawing.cs:1903-2704`.
     match sheet {
         // `TileDrawing.cs:1925-1934` — sheet 7 (candelabra, type 35).
         7 => set(&mut d, 4, col(50, 50, 50, 0), (-10, 11), (-10, 10), 0.0, 0.0),
@@ -517,7 +526,7 @@ pub struct FlameQuad {
 }
 
 /// The inline flame branch of `DrawSingleTile_Flames`
-/// (`TileDrawing.cs:2826-3462`). Callers draw every quad on
+/// (`TileDrawing.cs:2849-3487`). Callers draw every quad on
 /// `TextureAssets.Flames[flame_sheet(kind)]` at the anchor plus `(dx, dy)`
 /// with the tile's own frame rectangle shifted by `(src_x, src_y)`.
 ///
@@ -790,15 +799,17 @@ pub fn flame_quads(
 }
 
 // ---------------------------------------------------------------------------
-// `DrawSingleTile_Flames`' glow branches (`TileDrawing.cs:2684-2825`,
-// `:3463-3491`). Every branch draws on the shared anchor
+// `DrawSingleTile_Flames`' glow branches (`TileDrawing.cs:2707-2848`,
+// `:3488-3514`). Every branch draws on the shared anchor
 // `(tileX * 16 - (tileWidth - 16) / 2, tileY * 16 + tileTop)` with a source
 // rectangle built from the tile's own frame, except the teleporter pulse
-// (`:3471`), which centres on `tileX * 16 - tileWidth / 2`, rises 10 px and
-// samples the whole sheet. Type 85 (`:2724-2750`, the graveyard tombstone
-// flames) is not ported: it needs `Main.GraveyardVisualIntensity`, which is
-// modelled as `SceneState::graveyard_visual_intensity` but not carried by
-// `FlameEnv`.
+// (`:3496`), which centres on `tileX * 16 - tileWidth / 2`, rises 10 px and
+// samples the whole sheet. Type 85 (`:2747-2773`, the graveyard tombstone
+// flames) has no arm because it renders nothing upstream: the branch is gated
+// on `Main.GraveyardVisualIntensity > 0` but takes its data from
+// `GetTileFlameData`, which returns `default` for type 85 (`Main.tileFlame[85]`
+// is never set, `Main.cs:9586-9598`), so `flameCount == 0` (`:2761`) and the
+// draw loop is skipped.
 
 /// Which sheet a [`GlowQuad`] samples.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -828,8 +839,8 @@ pub struct GlowQuad {
     pub color: [f32; 4],
 }
 
-/// The glow overlays of one flame-capable tile (`TileDrawing.cs:2684-2825`,
-/// `:3463-3491`). `dd` carries the `GetTileDrawData` metrics (anchor offset,
+/// The glow overlays of one flame-capable tile (`TileDrawing.cs:2707-2848`,
+/// `:3488-3514`). `dd` carries the `GetTileDrawData` metrics (anchor offset,
 /// `addFrX`/`addFrY`); `env` the `Main` state the branches read.
 #[allow(clippy::too_many_arguments)]
 pub fn glow_quads(
@@ -842,10 +853,12 @@ pub fn glow_quads(
     env: &FlameEnv,
 ) -> Vec<GlowQuad> {
     let mut out = Vec::new();
-    // The standard anchor terms (`TileDrawing.cs:2687` and peers), baked into
-    // every quad so the renderer only adds the cell origin.
-    let ax = -((dd.width as f32 - 16.0) * 0.5);
-    let ay = dd.top as f32;
+    // `dx`/`dy` are cell-origin-relative: the renderer's anchor already
+    // applies `-(tileWidth - 16) / 2` and `tileTop`
+    // (`crates/tr-app/src/render/tiles.rs:4730-4733`), so a plain quad sits on
+    // `(tileX * 16, tileY * 16)` and only the jitter below (and the
+    // teleporter's own `-tileWidth / 2` centring) offsets it.
+    let (dx0, dy0) = (0.0f32, 0.0f32);
     let (fx, fy) = (frame_x as i32, frame_y as i32);
     let (w, h) = (dd.width as i32, dd.height as i32);
     // The source-rectangle shapes the branches build: the frame shifted by
@@ -859,19 +872,19 @@ pub fn glow_quads(
 
     // `TileDrawing.cs:2686-2710` — the five per-type glow-mask sheets.
     if kind == 548 && fx / 54 > 6 {
-        out.push(GlowQuad { sheet: GlowSheet::GlowMask(297), src: full, dx: ax, dy: ay, color: opaque });
+        out.push(GlowQuad { sheet: GlowSheet::GlowMask(297), src: full, dx: dx0, dy: dy0, color: opaque });
     }
     if kind == 613 {
-        out.push(GlowQuad { sheet: GlowSheet::GlowMask(298), src: full, dx: ax, dy: ay, color: opaque });
+        out.push(GlowQuad { sheet: GlowSheet::GlowMask(298), src: full, dx: dx0, dy: dy0, color: opaque });
     }
     if kind == 614 {
-        out.push(GlowQuad { sheet: GlowSheet::GlowMask(299), src: full, dx: ax, dy: ay, color: opaque });
+        out.push(GlowQuad { sheet: GlowSheet::GlowMask(299), src: full, dx: dx0, dy: dy0, color: opaque });
     }
     if kind == 593 {
-        out.push(GlowQuad { sheet: GlowSheet::GlowMask(295), src: full, dx: ax, dy: ay, color: opaque });
+        out.push(GlowQuad { sheet: GlowSheet::GlowMask(295), src: full, dx: dx0, dy: dy0, color: opaque });
     }
     if kind == 594 {
-        out.push(GlowQuad { sheet: GlowSheet::GlowMask(296), src: full, dx: ax, dy: ay, color: opaque });
+        out.push(GlowQuad { sheet: GlowSheet::GlowMask(296), src: full, dx: dx0, dy: dy0, color: opaque });
     }
     // `TileDrawing.cs:2706-2723` — the trophy pedestal's `Flames[15]`
     // overlay, colour-switched on `tileFrameX / 54`.
@@ -887,7 +900,7 @@ pub fn glow_quads(
             15 => col(255, 255, 255, 200),
             _ => col(255, 255, 255, 0),
         };
-        out.push(GlowQuad { sheet: GlowSheet::Flames(15), src: add_fr_y, dx: ax, dy: ay, color });
+        out.push(GlowQuad { sheet: GlowSheet::Flames(15), src: add_fr_y, dx: dx0, dy: dy0, color });
     }
     // `TileDrawing.cs:2751-2765` — the sundial's seven-jitter glow. The seed
     // mixes the tile's own cell minus the frame offset
@@ -905,8 +918,8 @@ pub fn glow_quads(
             out.push(GlowQuad {
                 sheet: GlowSheet::GlowMask(325),
                 src: add_fr_y,
-                dx: ax + dx,
-                dy: ay + dy,
+                dx: dx0 + dx,
+                dy: dy0 + dy,
                 color: col(100, 100, 100, 0),
             });
         }
@@ -919,32 +932,32 @@ pub fn glow_quads(
         out.push(GlowQuad {
             sheet: GlowSheet::GlowMask(335),
             src: [fx, fy + dd.add_fr_y as i32 + 54 * env.moon_phase as i32, w, h],
-            dx: ax,
-            dy: ay,
+            dx: dx0,
+            dy: dy0,
             color: [m, m, m, m],
         });
     }
     // `TileDrawing.cs:2773-2804` — the static per-type overlays.
     if kind == 286 {
-        out.push(GlowQuad { sheet: GlowSheet::Named("GlowSnail"), src: full, dx: ax, dy: ay, color: col(75, 100, 255, 0) });
+        out.push(GlowQuad { sheet: GlowSheet::Named("GlowSnail"), src: full, dx: dx0, dy: dy0, color: col(75, 100, 255, 0) });
     }
     if kind == 582 {
-        out.push(GlowQuad { sheet: GlowSheet::GlowMask(293), src: full, dx: ax, dy: ay, color: col(200, 100, 100, 0) });
+        out.push(GlowQuad { sheet: GlowSheet::GlowMask(293), src: full, dx: dx0, dy: dy0, color: col(200, 100, 100, 0) });
     }
     if kind == 391 {
-        out.push(GlowQuad { sheet: GlowSheet::GlowMask(131), src: full, dx: ax, dy: ay, color: col(250, 250, 250, 200) });
+        out.push(GlowQuad { sheet: GlowSheet::GlowMask(131), src: full, dx: dx0, dy: dy0, color: col(250, 250, 250, 200) });
     }
     if kind == 619 {
-        out.push(GlowQuad { sheet: GlowSheet::GlowMask(300), src: full, dx: ax, dy: ay, color: col(75, 100, 255, 0) });
+        out.push(GlowQuad { sheet: GlowSheet::GlowMask(300), src: full, dx: dx0, dy: dy0, color: col(75, 100, 255, 0) });
     }
     if kind == 270 {
-        out.push(GlowQuad { sheet: GlowSheet::Named("FireflyJar"), src: no_add_y, dx: ax, dy: ay, color: col(200, 200, 200, 0) });
+        out.push(GlowQuad { sheet: GlowSheet::Named("FireflyJar"), src: no_add_y, dx: dx0, dy: dy0, color: col(200, 200, 200, 0) });
     }
     if kind == 271 {
-        out.push(GlowQuad { sheet: GlowSheet::Named("LightningBugJar"), src: no_add_y, dx: ax, dy: ay, color: col(200, 200, 200, 0) });
+        out.push(GlowQuad { sheet: GlowSheet::Named("LightningBugJar"), src: no_add_y, dx: dx0, dy: dy0, color: col(200, 200, 200, 0) });
     }
     if kind == 581 {
-        out.push(GlowQuad { sheet: GlowSheet::GlowMask(291), src: no_add_y, dx: ax, dy: ay, color: col(200, 200, 200, 0) });
+        out.push(GlowQuad { sheet: GlowSheet::GlowMask(291), src: no_add_y, dx: dx0, dy: dy0, color: col(200, 200, 200, 0) });
     }
     // `TextureAssets.JellyfishBowl[type - 316]` = `Images/jellyfishBowl{1..3}`
     // (`AssetInitializer.cs:329-330`).
@@ -954,11 +967,11 @@ pub fn glow_quads(
             317 => "jellyfishBowl2",
             _ => "jellyfishBowl3",
         };
-        out.push(GlowQuad { sheet: GlowSheet::Named(name), src: full, dx: ax, dy: ay, color: col(200, 200, 200, 0) });
+        out.push(GlowQuad { sheet: GlowSheet::Named(name), src: full, dx: dx0, dy: dy0, color: col(200, 200, 200, 0) });
     }
     // `TileDrawing.cs:2805-2808` — the Christmas-light strand's lit bulbs.
     if kind == 149 && frame_x < 54 {
-        out.push(GlowQuad { sheet: GlowSheet::Named("XmasLight"), src: plain, dx: ax, dy: ay, color: col(200, 200, 200, 0) });
+        out.push(GlowQuad { sheet: GlowSheet::Named("XmasLight"), src: plain, dx: dx0, dy: dy0, color: col(200, 200, 200, 0) });
     }
     // `TileDrawing.cs:2809-2825` — the campfire variants on `Flames[9..12]`.
     if matches!(kind, 300 | 302 | 303 | 306) {
@@ -968,16 +981,16 @@ pub fn glow_quads(
             306 => 12,
             _ => 9,
         };
-        out.push(GlowQuad { sheet: GlowSheet::Flames(sheet), src: add_fr_y, dx: ax, dy: ay, color: col(200, 200, 200, 0) });
+        out.push(GlowQuad { sheet: GlowSheet::Flames(sheet), src: add_fr_y, dx: dx0, dy: dy0, color: col(200, 200, 200, 0) });
     }
     // `TileDrawing.cs:3463-3470` — the timer face and the sun altar.
     if kind == 144 {
-        out.push(GlowQuad { sheet: GlowSheet::Named("Timer"), src: plain, dx: ax, dy: ay, color: col(200, 200, 200, 0) });
+        out.push(GlowQuad { sheet: GlowSheet::Named("Timer"), src: plain, dx: dx0, dy: dy0, color: col(200, 200, 200, 0) });
     }
     if kind == 237 {
         // `new Color(Main.mouseTextColor / 2, ..., 0)` — integer division.
         let m = (env.mouse_text_color / 2) as f32 / 255.0;
-        out.push(GlowQuad { sheet: GlowSheet::Named("SunAltar"), src: plain, dx: ax, dy: ay, color: [m, m, m, 0.0] });
+        out.push(GlowQuad { sheet: GlowSheet::Named("SunAltar"), src: plain, dx: dx0, dy: dy0, color: [m, m, m, 0.0] });
     }
     // `TileDrawing.cs:3471-3491` — the teleporter pulse: only the top-left
     // cell of the 3x3 frame draws, on the whole `Glow_334` sheet, 10 px up
@@ -999,8 +1012,11 @@ pub fn glow_quads(
                 // `src = [0, 0, 0, 0]`: the renderer resolves the whole-sheet
                 // frame (`value3.Frame()`).
                 src: [0, 0, 0, 0],
-                dx: -(dd.width as f32) * 0.5,
-                dy: ay - 10.0,
+                // The caller's anchor already subtracts `(tileWidth - 16) / 2`;
+                // the C# pulse centres on `-tileWidth / 2`, so the remainder
+                // here is `-tileWidth/2 + (tileWidth-16)/2` = -8 px.
+                dx: -(dd.width as f32) * 0.5 + (dd.width as f32 - 16.0) * 0.5,
+                dy: dy0 - 10.0,
                 color,
             });
         }
@@ -1045,6 +1061,9 @@ mod tests {
         assert_eq!(frame_seed_for(0x1234, 10, 10), 0x1234 ^ 0xA_0000_000A);
         // Negative X sign-extends into the high word, like the C# `(long)x << 32`.
         assert_eq!(frame_seed_for(0, -1, 0), 0xFFFF_FFFF_0000_0000);
+        // `(uint)tileY` zero-extends, so a negative Y only fills the low word
+        // (the sundial seeds `tileY - tileFrameY / 18`, negative near the top).
+        assert_eq!(frame_seed_for(0, 0, -1), 0x0000_0000_FFFF_FFFF);
         assert_eq!(frame_seed_for(0, 1, 5), 1 << 32 | 5);
     }
 
@@ -1220,6 +1239,21 @@ mod tests {
         // Hallowed: base (170,170,170,75); t = 1.0 → scale 1.0.
         let d = tile_flame_data(10, 10, 33, 0, 45 * 22, TILE_FRAME_SEED_INIT, 1.0, [0, 0, 0]);
         assert_eq!(d.color, [170.0 / 255.0, 170.0 / 255.0, 170.0 / 255.0, 75.0 / 255.0]);
+        // `GetWrappedFurnitureFlameColor` (`TileDrawing.cs:1864-1868`) applies
+        // `WrappedLerp(min, 1f, GlobalTimeWrappedHourly % 2f / 2f)` and XNA's
+        // `Color * float` truncates every channel through a byte. The triangle
+        // peaks at t = 1.0 (percent 0.5 → num 1.0 → scale 1.0), so the
+        // truncation is only visible on a ramp: t = 0.5 → percent 0.25 →
+        // num 0.5 → scale 0.875 (cloud, min 0.75) and 0.625 (librarian /
+        // forbidden / boulder, min 0.25), i.e. bytes 223/255 and 159/255 —
+        // not the float 0.875 / 0.625.
+        let c = wrapped_white_furniture_flame_color(0, 0.5);
+        assert_eq!(c, [223.0 / 255.0, 223.0 / 255.0, 223.0 / 255.0, 0.0]);
+        let c = wrapped_white_furniture_flame_color(1, 0.5);
+        assert_eq!(c, [159.0 / 255.0, 159.0 / 255.0, 159.0 / 255.0, 0.0]);
+        // At the peak every channel is already 255, so no truncation loss.
+        let c = wrapped_white_furniture_flame_color(0, 1.0);
+        assert_eq!(c, [1.0, 1.0, 1.0, 0.0]);
     }
 
     #[test]
@@ -1397,6 +1431,10 @@ mod tests {
         // Non-glow tiles stay empty.
         assert!(glow_quads(4, 10, 10, 0, 0, &dd, &e).is_empty());
         assert!(glow_quads(1, 10, 10, 0, 0, &dd, &e).is_empty());
+        // `:2747-2773`: type 85's graveyard branch emits nothing even at full
+        // `GraveyardVisualIntensity`, because `GetTileFlameData(85)` is
+        // `default` (`Main.tileFlame[85]` is false → `flameCount == 0`, `:2761`).
+        assert!(glow_quads(85, 10, 10, 0, 0, &dd, &e).is_empty());
     }
 
     #[test]
@@ -1454,7 +1492,9 @@ mod tests {
         assert_eq!(q.len(), 1);
         assert_eq!(q[0].sheet, GlowSheet::GlowMask(334));
         assert_eq!(q[0].src, [0, 0, 0, 0]);
-        assert_eq!((q[0].dx, q[0].dy), (-24.0, -10.0));
+        // The renderer anchor already carries `-(tileWidth - 16) / 2`, so the
+        // quad only adds the remaining `-8` (`-tileWidth/2 + (tileWidth-16)/2`).
+        assert_eq!((q[0].dx, q[0].dy), (-8.0, -10.0));
         assert_eq!(q[0].color, [m, m, m, 0.0]);
         // Top-right cell is row 0 too and draws the same pulse.
         let q = glow_quads(658, 10, 10, 36, 0, &dd, &e);

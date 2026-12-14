@@ -20,7 +20,10 @@
 //!   (`:33644`, one `Next(2)` each — `Utils.cs:2459-2462`);
 //! * the Kill arm's `RotatedByRandom(π)` pairs (two `NextDouble` each,
 //!   `Utils.cs:1697-1700`) + the first two loops' radius `NextDouble`
-//!   (`:72486`/`:72491`; the third loop `:72498` has NO radius draw).
+//!   (`:72486`/`:72491`; the third loop `:72498` has NO radius draw) —
+//!   each loop iteration's `Dust.NewDust(…, 60, 60, …)` internals come
+//!   FIRST (`Dust.cs:177-197`, six draws, the projection-arm
+//!   `new_dust_60_box`).
 //!
 //! `num805 = ai[1] / 180f * 2π` (`:33616`) is computed and never read in
 //! the 596 branch — dead, dropped with this citation.
@@ -68,20 +71,25 @@ pub fn curse_ai(p: &mut Projectile, world: &World, player: Option<&Player>, rng:
 
 /// `Kill()`'s 596 arm (`Projectile.cs:72470-72501`): the 60×60 recentre +
 /// damage 30/22 (the caller applies the boxed player hit and the Item14
-/// cue), then the three dust loops' EXPLICIT draw census — 4×3 + 20×3 +
-/// 10×2 = 92 `NextDouble` draws (the `RotatedByRandom(π)` pairs + the
-/// first two loops' radius rolls; the third loop's placement
+/// cue), then the three dust loops' draw census — each iteration opens with
+/// its `Dust.NewDust(position, 60, 60, …)` (`:73795`/`:73800`/`:73808`),
+/// whose internals spend six `Main.rand` draws (`Dust.cs:177-197`), and
+/// only then the `RotatedByRandom(π)` pairs. Census: 4×9 + 20×9 + 10×8 =
+/// 296 draws (the six NewDust internals + two `RotatedByRandom` rolls per
+/// iteration + the first two loops' radius roll; the third loop's placement
 /// `UnitX.RotatedByRandom(π).RotatedBy(velocity.ToRotation()) * width/2`
 /// carries no radius draw). The dust bodies are the module-doc skip.
 pub fn curse_kill_draws(rng: &mut dyn DropRng) {
     // `:72483-72487` — the four alpha-100 scale-1.5 dust-31s.
     for _ in 0..4 {
+        new_dust_60_box(rng);
         let _ = rng.next_double(); // RotatedByRandom's first roll
         let _ = rng.next_double(); // …second roll
         let _ = rng.next_double(); // `NextDouble() * width / 2` radius
     }
     // `:72488-72494` — the twenty noGravity scale-2.5 dust-27s (×2 vel).
     for _ in 0..20 {
+        new_dust_60_box(rng);
         let _ = rng.next_double();
         let _ = rng.next_double();
         let _ = rng.next_double();
@@ -89,9 +97,26 @@ pub fn curse_kill_draws(rng: &mut dyn DropRng) {
     // `:72495-72501` — the ten noGravity scale-1.5 dust-31s (×2 vel), the
     // velocity-rotated ring — two rolls each, NO radius draw.
     for _ in 0..10 {
+        new_dust_60_box(rng);
         let _ = rng.next_double();
         let _ = rng.next_double();
     }
+}
+
+/// The six `Main.rand` internals a `Dust.NewDust(position, 60, 60, type, …)`
+/// spends (`Dust.cs:177`/`178`/`179`/`180`/`182`/`197`, the
+/// `DustPool::new_dust` port order): position X/Y `Next(60 - 4)`, velocity
+/// X/Y `Next(-20, 21)`, frame.Y `Next(3)`, scale `Next(-20, 21)`. Types
+/// 31/27 are not `ChildSafety.DangerousDust` (`Disabled` anyway), so no
+/// extra redraw; the pool-pressure gates (`:121-155`) only advance once a
+/// slot passes 60 % of `maxDustToDraw` and are the pool's business.
+fn new_dust_60_box(rng: &mut dyn DropRng) {
+    let _ = rng.next_max(56); // position.X — `Next(width - 4)`, width 60
+    let _ = rng.next_max(56); // position.Y — `Next(height - 4)`, height 60
+    let _ = rng.next_range(-20, 21); // velocity.X
+    let _ = rng.next_range(-20, 21); // velocity.Y
+    let _ = rng.next_max(3); // frame.Y
+    let _ = rng.next_range(-20, 21); // scale
 }
 
 /// The Kill arm's resize + damage (`Projectile.cs:72472-72480`): the
@@ -290,15 +315,17 @@ mod tests {
     }
 
     #[test]
-    fn the_kill_census_is_92_double_draws() {
-        // `:72483-72501` — 4×3 + 20×3 + 10×2 = 92 NextDouble draws.
+    fn the_kill_census_is_296_double_draws() {
+        // `:72483-72501` — 4×9 + 20×9 + 10×8 = 296 draws: each iteration's
+        // six `Dust.NewDust` internals (`Dust.cs:177-197`) + its two
+        // `RotatedByRandom` rolls (+ the first two loops' radius roll).
         let mut a = UnifiedRandom::new(7);
         let mut b = UnifiedRandom::new(7);
         curse_kill_draws(&mut a);
-        for _ in 0..92 {
+        for _ in 0..296 {
             let _ = b.next_double();
         }
-        // The streams agree iff the census consumed exactly 92 draws.
+        // The streams agree iff the census consumed exactly 296 draws.
         assert_eq!(a.next_double(), b.next_double());
     }
 

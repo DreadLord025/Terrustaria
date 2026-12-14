@@ -1,5 +1,5 @@
 //! Section 11 (pointer 10): creative powers —
-//! `WorldFile.SaveCreativePowers:3412` / `WorldFile.LoadCreativePowers:3418`,
+//! `WorldFile.SaveCreativePowers:3474` / `WorldFile.LoadCreativePowers:3480`,
 //! whose bytes are `CreativePowerManager.SaveToWorld:125-137` /
 //! `LoadFromWorld:139-151` over the powers that implement
 //! `IPersistentPerWorldContent` (`IPersistentPerWorldContent.cs:5-14`).
@@ -9,9 +9,9 @@
 //! terminates. The payload depends on the id, not on a length:
 //! the four toggles (`FreezeTime` 0, `FreezeRainPower` 9,
 //! `FreezeWindDirectionAndStrength` 10, `StopBiomeSpreadPower` 13) write
-//! `bool Enabled` (`CreativePowers.cs:1458`/`:1524`/`:1491`/`:1557`), the two
+//! `bool Enabled` (`CreativePowers.cs:1477`/`:1545`/`:1511`/`:1579`), the two
 //! sliders (`ModifyTimeRate` 8, `DifficultySliderPower` 12) write the raw
-//! `f32 _sliderCurrentValueCache` (`:967`/`:1162`). The id is
+//! `f32 _sliderCurrentValueCache` (`:972`/`:1181`). The id is
 //! `CreativePowerManager.Register`'s registration-order counter
 //! (`CreativePowerManager.cs:35-55`) handed out by `Initialize`
 //! (`CreativePowerManager.cs:86-104`) — **not** the port's own `PowerId`
@@ -36,12 +36,12 @@
 //!
 //! The slider values are remapped here, not stored verbatim
 //! The two slider records' payload is `ASharedSliderPower._sliderCurrentValue
-//! Cache` — a float in **[0,1]** (`ModifyTimeRate.Save:967`,
-//! `DifficultySliderPower.Save:1162`) that the C# turns into its gameplay
+//! Cache` — a float in **[0,1]** (`ModifyTimeRate.Save:972`,
+//! `DifficultySliderPower.Save:1181`) that the C# turns into its gameplay
 //! quantity on load through `UpdateInfoFromSliderValueCache`
-//! (`ModifyTimeRate.UpdateInfoFromSliderValueCache:877-880` =
+//! (`ModifyTimeRate.UpdateInfoFromSliderValueCache:882-885` =
 //! `(int)Math.Round(Utils.Remap(cache, 0, 1, 1, 24))`, so cache 0.5 is **x12**
-//! and cache 1 is **x24**; the difficulty slider's is at `:1018-1027`). The
+//! and cache 1 is **x24**; the difficulty slider's is at `:1023-1035`). The
 //! port's state owner (`tr_app::creative::PowerState::Slider`) carries that
 //! *derived* quantity — the time rate 1..24, the difficulty strength
 //! 0.5..3 — so the codec remaps in both directions; this module is the
@@ -96,12 +96,12 @@ pub fn implemented() -> bool {
 /// `ModifyRainPower` (7) are sliders that do not implement the interface — so
 /// `SaveToWorld` never writes them and `LoadFromWorld` aborts on them.
 const PERSISTENT_IDS: [(u16, PayloadKind); 6] = [
-    (0, PayloadKind::Bool),  // `FreezeTime.Save:1458` — `writer.Write(Enabled)`
-    (8, PayloadKind::F32),   // `ModifyTimeRate.Save:967` — `writer.Write(_sliderCurrentValueCache)`
-    (9, PayloadKind::Bool),  // `FreezeRainPower.Save:1524`
-    (10, PayloadKind::Bool), // `FreezeWindDirectionAndStrength.Save:1491`
-    (12, PayloadKind::F32),  // `DifficultySliderPower.Save:1162` — the same [0,1] cache
-    (13, PayloadKind::Bool), // `StopBiomeSpreadPower.Save:1557`
+    (0, PayloadKind::Bool),  // `FreezeTime.Save:1477` — `writer.Write(Enabled)`
+    (8, PayloadKind::F32),   // `ModifyTimeRate.Save:972` — `writer.Write(_sliderCurrentValueCache)`
+    (9, PayloadKind::Bool),  // `FreezeRainPower.Save:1545`
+    (10, PayloadKind::Bool), // `FreezeWindDirectionAndStrength.Save:1511`
+    (12, PayloadKind::F32),  // `DifficultySliderPower.Save:1181` — the same [0,1] cache
+    (13, PayloadKind::Bool), // `StopBiomeSpreadPower.Save:1579`
 ];
 
 /// The two halves of `Utils.Remap:345-348` for the one slider whose ported
@@ -115,12 +115,12 @@ fn remap(value: f32, from_min: f32, from_max: f32, to_min: f32, to_max: f32) -> 
 }
 
 /// `ModifyTimeRate` (id 8): the wire cache in [0,1] ↔ the ported
-/// `TargetTimeRate` 1..24 (`UpdateInfoFromSliderValueCache:877-880`).
+/// `TargetTimeRate` 1..24 (`UpdateInfoFromSliderValueCache:882-885`).
 const TIME_RATE_MIN: f32 = 1.0;
 const TIME_RATE_MAX: f32 = 24.0;
 
 /// `DifficultySliderPower.UpdateInfoFromSliderValueCache`
-/// (`CreativePowers.cs:1018-1028`): the two-segment remap + the
+/// (`CreativePowers.cs:1023-1035`): the two-segment remap + the
 /// banker's-rounded 1/20 quantisation. Shared with the state owner
 /// (`tr_app::creative::difficulty_strength_from_cache` delegates here so
 /// the wire and the UI derive the same strength).
@@ -150,7 +150,7 @@ fn difficulty_cache_from_strength(strength: f32) -> f32 {
 }
 
 /// The wire cache → the ported value for the id's slider payload
-/// (`ModifyTimeRate.Load:970-975` / `DifficultySliderPower.Load:1167-1171`'s
+/// (`ModifyTimeRate.Load:977-981` / `DifficultySliderPower.Load:1186-1190`'s
 /// `UpdateInfoFromSliderValueCache` calls). `None` = the id's payload rides
 /// the file verbatim (a toggle).
 fn slider_from_wire(id: u16, cache: f32) -> Option<f32> {
@@ -171,8 +171,8 @@ fn slider_from_wire(id: u16, cache: f32) -> Option<f32> {
     }
 }
 
-/// The ported value → the wire cache (`ModifyTimeRate.Save:967` /
-/// `DifficultySliderPower.Save:1162`'s inverse: the cache whose
+/// The ported value → the wire cache (`ModifyTimeRate.Save:972` /
+/// `DifficultySliderPower.Save:1181`'s inverse: the cache whose
 /// `UpdateInfoFromSliderValueCache` reads back as the ported value).
 fn slider_to_wire(id: u16, value: f32) -> f32 {
     match id {
@@ -237,7 +237,7 @@ pub fn write(w: &mut Writer, data: &SectionData, _version: i32) {
         match value {
             WldCreativeValue::Bool(v) => w.boolean(v),
             // The slider's cache, not the ported value
-            // (`ModifyTimeRate.Save:967`'s inverse — the module header).
+            // (`ModifyTimeRate.Save:972`'s inverse — the module header).
             WldCreativeValue::F32(v) => w.f32(slider_to_wire(id, v)),
         }
     }
@@ -257,7 +257,9 @@ pub fn payload(value: WldCreativePowers) -> SectionPayload {
 mod tests {
     use super::*;
 
-    /// Format version the current C# writes (`SaveFileFormatHeader:1174`).
+    /// Version the port writes (`wld::FORMAT_VERSION` = 326); the restored C#
+    /// writes 329 (`SaveFileFormatHeader:1187-1223`, `writer.Write(329)` at
+    /// :1191).
     const VER: i32 = 326;
 
     fn u16_bytes(v: u16) -> Vec<u8> {
@@ -340,8 +342,8 @@ mod tests {
     #[test]
     fn test_DW_7_6_a_hand_built_vanilla_slider_record_reads_as_the_rate() {
         // F3 (Phase-6 review N1): a vanilla file carries the [0,1]
-        // `_sliderCurrentValueCache` (`ModifyTimeRate.Save:967`), which the C#
-        // derives its rate from (`UpdateInfoFromSliderValueCache:877-880` =
+        // `_sliderCurrentValueCache` (`ModifyTimeRate.Save:972`), which the C#
+        // derives its rate from (`UpdateInfoFromSliderValueCache:882-885` =
         // round(Remap(cache, 0, 1, 1, 24))). A record of 0.5 is x12, not 0.5x.
         let mut bytes = record(8, &WldCreativeValue::F32(0.5));
         bytes.push(0); // the terminator
@@ -402,7 +404,7 @@ mod tests {
     fn test_DW_6_3_a_hard_coded_c_sharp_layout_parses_identically() {
         // Hand-computed `SaveToWorld:131-137` for the same three powers:
         // `true, ushort 0, true`, `true, ushort 8, f32 1.0` (the cache of
-        // x24 — `ModifyTimeRate.Save:967` writes `_sliderCurrentValueCache`,
+        // x24 — `ModifyTimeRate.Save:972` writes `_sliderCurrentValueCache`,
         // not the rate), `true, ushort 13, false`, `false`. 1.0f = 0x3F800000.
         let mut want = Vec::new();
         want.push(1);
@@ -541,7 +543,7 @@ mod tests {
     fn test_DW_6_3_an_unported_vanilla_id_round_trips_through_the_codec() {
         // Freeze-rain (9) and freeze-wind (10) are per-world toggles; the
         // difficulty slider (12) decodes its cache into the derived strength
-        // (`UpdateInfoFromSliderValueCache:1018-1028`) — cache 0.33 is the
+        // (`UpdateInfoFromSliderValueCache:1023-1035`) — cache 0.33 is the
         // segment seam, strength 1.0. Build the records hand-written from the
         // C#: id 12's payload is the raw [0,1] cache, NOT the derived strength,
         // so `section()` (which applies the strength→cache inverse) would
@@ -566,12 +568,12 @@ mod tests {
 
     #[test]
     fn test_DW_7_6_the_difficulty_slider_cache_remaps_to_the_strength() {
-        // `DifficultySliderPower.Save:1162` writes the [0,1] cache;
-        // `Load:1167-1171` derives `StrengthMultiplierToGiveNPCs`
-        // (`UpdateInfoFromSliderValueCache:1018-1028`). Cache 0.75 →
+        // `DifficultySliderPower.Save:1181` writes the [0,1] cache;
+        // `Load:1186-1190` derives `StrengthMultiplierToGiveNPCs`
+        // (`UpdateInfoFromSliderValueCache:1023-1035`). Cache 0.75 →
         // Remap(0.33,1,1,3) = 2.2537313 → *20 = 45.07 → round 45 → 2.25.
         // Hand-build the raw cache record: the wire payload is the slider's
-        // [0,1] `_sliderCurrentValueCache` (`DifficultySliderPower.Save:1162`),
+        // [0,1] `_sliderCurrentValueCache` (`DifficultySliderPower.Save:1181`),
         // not the derived strength, so `section()` would apply the inverse.
         let mut bytes = record(12, &WldCreativeValue::F32(0.75));
         bytes.push(0); // terminator
@@ -654,8 +656,8 @@ mod tests {
         // The DW item's named anchors, in the house style. The probe reads the
         // whole file, so the anchors must sit in the prose/comments above —
         // this function's own body is a deliberately tiny corner of `src`.
-        assert!(src.contains("WorldFile.cs:3412"), "the writer's anchor");
-        assert!(src.contains("WorldFile.cs:3418"), "the reader's anchor");
+        assert!(src.contains("WorldFile.cs:3474"), "the writer's anchor");
+        assert!(src.contains("WorldFile.cs:3480"), "the reader's anchor");
         assert!(
             src.contains("CreativePowerManager.cs:86-104"),
             "the registration order"
@@ -670,11 +672,11 @@ mod tests {
             "`CreativePowerManager.Register`'s registration-order counter",
             // F3's anchors: the [0,1] cache and the two directions of its
             // derivation (`ModifyTimeRate` + `DifficultySliderPower`).
-            "`ModifyTimeRate.Save:967`",
-            "`DifficultySliderPower.Save:1162`",
-            "`ModifyTimeRate.UpdateInfoFromSliderValueCache:877-880`",
-            "`ModifyTimeRate.Load:970-975`",
-            "`:1018-1027`",
+            "`ModifyTimeRate.Save:972`",
+            "`DifficultySliderPower.Save:1181`",
+            "`ModifyTimeRate.UpdateInfoFromSliderValueCache:882-885`",
+            "`ModifyTimeRate.Load:977-981`",
+            "`:1023-1035`",
             "`Utils.Remap:345-348`",
         ] {
             assert!(src.contains(anchor), "missing {anchor}");

@@ -9,16 +9,17 @@
 //! returns exactly ONE assignment: `NPC.cs:15606`, the
 //! `else if (this.type == 477)` row (`:15600-15615`) — the Mothron
 //! (`ID/NPCID.cs:11627`). No dynamic `aiStyle` reassignment to 88
-//! exists. The kind has no `NpcKind` yet — the module lands UNWIRED
-//! (the style73/style86 precedent); the machine keys on the vanilla
-//! `npc_type` until the roster wave.
+//! exists. The kind IS wired: `NpcKind::Mothron` (id 477,
+//! `npc/data.rs`), `ai_style()` → 88, and the axis match dispatches
+//! `88 => self.axis_style88(...)` (`npc.rs:9025`), which builds the
+//! env and drains the outcome (`npc.rs:14574-14614`).
 //!
 //! ## The machine
 //!
 //! The head (`:37829-37833`): `num1229 = 7` (the egg+spawn brood
 //! cap), `noTileCollide = false`, `noGravity = true`, kb =
 //! `GetKnockbackMultiplier_ScaledByDifficulty(0.2)` (`NPC.cs:7031`),
-//! `damage = defDamage` (the 80 row).
+//! `damage = defDamage` (the difficulty-scaled 80 row, `NPC.cs:18209`).
 //!
 //! The eclipse gate (`:37834-37866`): no eclipse → state −1 (the
 //! flee); a dead/inactive/absent target retargets, dead-or->3000 px
@@ -110,14 +111,14 @@
 //!   (`GetAvailableNPCSlot`, `NPC.cs:80797-80828`) with no port
 //!   analogue: the sim appends into a compacted vec.
 //! * The `damage` writes ride [`Style88Outcome::damage`] (the
-//!   port's `damage_override` seam); `defDamage` is the 80 row.
+//!   port's `damage_override` seam); `defDamage` is the scaled 80 row.
 //! * The gravity-off flight integrates raw (the caller's movement
 //!   step, the style74 split); the collideX/Y bounces read the
 //!   PREVIOUS tick's latches + `oldVelocity` (the port's
 //!   `old_vx`/`old_vy`).
 //!
 //! See docs/ANALYSIS.md "The Mothron (W4-d32 aiStyle-88, code-only)".
-#![allow(dead_code)] // wiring deferred — the kind + dispatch arm land with the roster wave
+#![allow(dead_code)] // the defaults-row fields + `egg_spawn_net_update` await their roster/spawn drains
 
 use crate::npc::Npc;
 use crate::npc_target::{target_closest, TargetCandidate};
@@ -306,7 +307,10 @@ fn bounce(v: f32, old_v: f32) -> f32 {
 /// requests.
 pub fn style88_step(npc: &mut Npc, env: &mut Style88Env<'_>) -> Style88Outcome {
     let num1229 = 7;
-    let def_damage = MOTHRON.damage;
+    // `NPC.cs:18209` — `defDamage = damage` AFTER `ScaleStats_ByDifficulty`
+    // (`:18199`/`:18222`); the head/ram/dash writes inherit the scaling.
+    let def_damage =
+        crate::npc_scaling::attack_damage_scaled(MOTHRON.damage as f32, env.difficulty);
     let mut out = Style88Outcome {
         no_gravity: true,
         damage: def_damage,

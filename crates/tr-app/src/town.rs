@@ -5,7 +5,7 @@
 //! Also the two world-file states that ride this module (M6-SAVE-1's section
 //! 6/9): `TownRooms` = `WorldGen.TownManager` (`TownRoomManager.cs`) with the
 //! load-path `FixAgainstExploits` home re-validation, and `ShimmeredTownNpcs`
-//! = `NPC.ShimmeredTownNPCs` (`NPC.cs:6071`).
+//! = `NPC.ShimmeredTownNPCs` (`NPC.cs:6085`).
 
 use tr_core::housing::{check_room, room_needs, start_room_check};
 use tr_core::wld::sections::npcs::NPCID_COUNT;
@@ -509,10 +509,10 @@ impl Default for TownRooms {
     }
 }
 
-/// `NPC.ShimmeredTownNPCs` (`NPC.cs:6071`, `NPC.cs:95163`): the
+/// `NPC.ShimmeredTownNPCs` (`NPC.cs:6085`): the
 /// `bool[NPCID.Count]` bitmap the section's first list persists as truth
 /// indices (`SaveNPCs:1705-1713`). `AI_007_TownEntities` writes it per tick
-/// (`NPC.cs:52967`); the file only says which are set.
+/// (`NPC.cs:53580`); the file only says which are set.
 #[derive(Clone, Debug, PartialEq)]
 pub struct ShimmeredTownNpcs(Vec<bool>);
 
@@ -549,7 +549,7 @@ impl ShimmeredTownNpcs {
     }
 
     /// `NPC.ShimmeredTownNPCs[this.type] = this.IsShimmerVariant`
-    /// (`NPC.cs:52967`); out-of-range ids are ignored (the C# would throw).
+    /// (`NPC.cs:53580`); out-of-range ids are ignored (the C# would throw).
     pub fn set_shimmered(&mut self, npc_id: i32, value: bool) {
         if (0..NPCID_COUNT as i32).contains(&npc_id) {
             self.0[npc_id as usize] = value;
@@ -605,7 +605,7 @@ pub fn fix_town_npc_homes(world: &World, npcs: &mut [Npc], rooms: &mut TownRooms
 
 /// `WorldGen.kickOut` (`WorldGen.cs:4869-4879`): the NPC goes homeless and is
 /// barred from looking for a room for `NPC.KickOutLookForHomeTimeout` ticks
-/// (3600 — `NPC.cs:95267`), and its registered room is dropped. The net-mode
+/// (3600 — `NPC.cs:6563`), and its registered room is dropped. The net-mode
 /// arm (`:4871-4875`) is the dedicated server's; the port runs single-player.
 pub fn kick_out(rooms: &mut TownRooms, npc: &mut Npc) {
     npc.home = None;
@@ -615,7 +615,7 @@ pub fn kick_out(rooms: &mut TownRooms, npc: &mut Npc) {
     rooms.kick_out_npc(npc.kind.net_id());
 }
 
-/// `NPC.KickOutLookForHomeTimeout` (`NPC.cs:95267`): one minute of 60 Hz ticks.
+/// `NPC.KickOutLookForHomeTimeout` (`NPC.cs:6563`): one minute of 60 Hz ticks.
 pub const KICK_OUT_LOOK_FOR_HOME_TIMEOUT: i32 = 3600;
 
 /// `WorldGen.moveRoom` (`WorldGen.cs:4843-4855`): the NPC is marked homeless
@@ -1364,7 +1364,7 @@ mod tests {
         let src = include_str!("town.rs");
         assert!(src.contains("WorldFile.FixAgainstExploits:1864"));
         assert!(src.contains("`TownRoomManager.cs:11-13`"));
-        assert!(src.contains("`NPC.cs:6071`"));
+        assert!(src.contains("`NPC.cs:6085`"));
         assert!(src.contains("// `SetRoom(npcID, X, Y)` (`TownRoomManager.cs:57-64`)"));
     }
 

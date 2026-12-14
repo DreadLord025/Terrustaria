@@ -366,15 +366,18 @@ fn dd2_kobold_death(
 
 /// The 551 DD2 crystal's `DD2Event.CheckProgress` gate
 /// (`NPC.cs:82174-82177`): the strike crossed a whole-life percent —
-/// `(int)(life/(float)lifeMax*100f) != (int)((life+dmg)/(double)
-/// (float)lifeMax*100.0)` — AND `life > 0`; netMode != 1 (the
-/// single-player port runs it). Pure predicate. `HitEffect` is reached on
-/// the HIT path through the strike snapshots, so the live hit-dust drain
-/// runs the ported walk (`world_sim/npcs.rs`, the `wants_hit_dust` loop);
-/// the death batch (life <= 0, dmg 0.0) cannot cross, exactly like the C#.
+/// `(int)Math.Floor((float)life/(float)lifeMax*100f)` !=
+/// `(int)Math.Floor(((float)life+(float)dmg)/(float)lifeMax*100f)` — AND
+/// `life > 0`; netMode != 1 (the single-player port runs it). Both sides are
+/// the C# all-f32 chain; the `as i32` truncation equals `Math.Floor` over the
+/// admitted range (`life > 0`, `dmg >= 0`). Pure predicate. `HitEffect` is
+/// reached on the HIT path through the strike snapshots, so the live hit-dust
+/// drain runs the ported walk (`world_sim/npcs.rs`, the `wants_hit_dust`
+/// loop); the death batch (life <= 0, dmg 0.0) cannot cross, exactly like
+/// the C#.
 pub fn dd2_crystal_crossed_percent(life: i32, life_max: i32, dmg: f64) -> bool {
     let before = (life as f32 / life_max as f32 * 100.0) as i32;
-    let after = ((life as f64 + dmg) / (life_max as f32 as f64) * 100.0) as i32;
+    let after = (((life as f32) + (dmg as f32)) / (life_max as f32) * 100.0_f32) as i32;
     before != after && life > 0
 }
 
@@ -450,7 +453,10 @@ pub(crate) fn hit_effect_b(
         skeleton_667_death(npc, hit_direction, gore, dust, dust_ctx, rng, world);
     }
     // `:82079-82109` — the 552-554 DD2 goblin death (sites 52-56). The
-    // 676 block (`:82058-82078`) is dust-only — the wiring wave's pass.
+    // 676 block (`:83080-83101`) is dust-only and is NOT emitted here: its
+    // live 8 is npc_hit_dust's `s.life > 0` arm and its death 40-burst is
+    // `npc_death_dust`'s 676 arm (`lane_covers` carries 676, so the outer
+    // `dust_lane_owns` keep-one gate routes it away from this wave).
     if matches!(npc_type, 552 | 553 | 554) && npc.hp <= 0 {
         dd2_goblin_death(npc, npc_type, hit_direction, gore, dust, dust_ctx, rng, world);
     }
@@ -784,8 +790,8 @@ mod tests {
         }
     }
 
-    /// `NPC.cs:82174` — the percent-crossing gate: the float-100 cast on
-    /// the before side, the double/(float)lifeMax on the after side, the
+    /// `NPC.cs:82174` — the percent-crossing gate: the all-float chain on
+    /// both sides (`((float)life+(float)dmg)/(float)lifeMax*100f`), the
     /// life > 0 term.
     #[test]
     fn w4_e5_the_crystal_percent_gate_matches_the_csharp() {

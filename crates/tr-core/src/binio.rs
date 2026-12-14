@@ -107,8 +107,10 @@ impl<'a> Reader<'a> {
         Some(String::from_utf8_lossy(self.cs_string_bytes()?).into_owned())
     }
 
-    /// [`Reader::cs_string_lossy`], but `None` on invalid UTF-8: the `.map`
-    /// prefix rejects foreign files instead of lossy-decoding their names.
+    /// [`Reader::cs_string_lossy`], but `None` on invalid UTF-8. The `.map`
+    /// reader now uses the lossy form (`.NET BinaryReader.ReadString`'s
+    /// replacement fallback, `a15-binio01-4`); this strict variant remains for
+    /// tests and any caller that must reject a foreign name outright.
     pub fn cs_string(&mut self) -> Option<String> {
         String::from_utf8(self.cs_string_bytes()?.to_vec()).ok()
     }
@@ -136,13 +138,21 @@ impl<'a> Reader<'a> {
 /// format, not a decompiled constant.
 pub const TRWLD_MAGIC: &[u8; 8] = b"TRWLD01\0";
 
+/// The header plausibility ceiling — `save::parse`'s own private
+/// `MAX_TILES_X`/`MAX_TILES_Y` (`save.rs:1505-1506`, applied at `:1526-1528`)
+/// mirrored here: a `.trwld` the loader would bail on must not list as valid.
+/// Keep in sync with `save.rs`.
+const MAX_TILES_X: i32 = 8400;
+const MAX_TILES_Y: i32 = 2400;
+
 /// The `.trwld` header prefix — the part of the save header every consumer
 /// needs before the tile body (magic, version, seed, name, size).
 ///
 /// The port's own container format (`tr_core::save`), not a decompiled layout:
-/// `save.rs:126-142` writes/reads it, `Main.cs` has no counterpart — the
-/// listing stands in for `WorldFileData` (`WorldFileData.cs:75`'s `IsValid`
-/// is `LoadStatus == Ok`, the port's `valid` below).
+/// `save.rs:740-747` writes it and `save.rs:1508-1528` reads it, `Main.cs` has
+/// no counterpart — the listing stands in for `WorldFileData`
+/// (`WorldFileData.cs:75`'s `IsValid` is `LoadStatus == Ok`, the port's `valid`
+/// below).
 #[derive(Clone, Debug, PartialEq, Default)]
 pub struct TrwldHeader {
     /// The world name; `None` when the prefix is truncated before it.
@@ -180,7 +190,7 @@ pub struct TrwldHeader {
 }
 
 /// Reads the `.trwld` header prefix over `data`, applying the same guards
-/// `tr_core::save::parse` applies (`save.rs:126-142`): the 8-byte magic, a
+/// `tr_core::save::parse` applies (`save.rs:1508-1528`): the 8-byte magic, a
 /// version of 0 or beyond `version_ceiling` refused (vanilla refuses later
 /// versions the same way, `WorldFile.cs:190-194`, `StatusID.LaterVersion`),
 /// and the width/height plausibility band. The tile body is never read.
@@ -203,19 +213,23 @@ pub fn read_trwld_header(data: &[u8], version_ceiling: u32) -> TrwldHeader {
     let Some(name_len) = r.u32() else {
         return TrwldHeader { name: None, width: 1, game_mode: 0, valid: false, ..Default::default() };
     };
-    let name = r
-        .take(name_len as usize)
-        .map(String::from_utf8_lossy)
-        .map(|s| s.into_owned());
+    let name = match r.take(name_len as usize) {
+        Some(bytes) => Some(String::from_utf8_lossy(bytes).into_owned()),
+        // An over-long name is fatal, like `save.rs:1518-1519`'s `r.take(name_len)?`
+        // (and the C# `ReadString`, `WorldFile.cs:1981`): a failed take leaves the
+        // cursor unmoved, so parsing on would read the size out of the name bytes
+        // and could still answer `valid`.
+        None => return TrwldHeader { name: None, width: 1, game_mode: 0, valid: false, ..Default::default() },
+    };
     let Some(width) = r.i32() else {
         return TrwldHeader { name, width: 1, game_mode: 0, valid: false, ..Default::default() };
     };
     let Some(height) = r.i32() else {
         return TrwldHeader { name, width: 1, game_mode: 0, valid: false, ..Default::default() };
     };
-    // The plausibility guard `save.rs:140-142` — a world the port cannot load
+    // The plausibility guard `save.rs:1522-1528` — a world the port cannot load
     // stays listed but not valid.
-    if width <= 0 || height <= 0 || width > 20_000 || height > 20_000 {
+    if width <= 0 || height <= 0 || width > MAX_TILES_X || height > MAX_TILES_Y {
         return TrwldHeader { name, width: 1, game_mode: 0, valid: false, ..Default::default() };
     }
     // v19: `Main.GameMode` (`WorldFile.cs:1240`/`:1985`); a pre-v19 header
@@ -244,8 +258,8 @@ pub fn read_trwld_header(data: &[u8], version_ceiling: u32) -> TrwldHeader {
             }
             // A truncated v22 flag block fails the header (the listing falls
             // back to `FromInvalidWorld`'s defaults, like every other prefix
-            // miss above).
-            _ => return TrwldHeader { name, width, game_mode, valid: false, ..Default::default() },
+            // miss above), so the parsed width/GameMode are discarded with it.
+            _ => return TrwldHeader { name, width: 1, game_mode: 0, valid: false, ..Default::default() },
         }
     }
     // v23: the listing dates in the fixed prefix (the C# loader's
@@ -260,9 +274,10 @@ pub fn read_trwld_header(data: &[u8], version_ceiling: u32) -> TrwldHeader {
                 last_played = p as i64;
             }
             // A truncated identity block fails the header like every other
-            // prefix miss (the listing falls back to `FromInvalidWorld`).
+            // prefix miss (the listing falls back to `FromInvalidWorld`, so the
+            // parsed width/GameMode are discarded with it).
             _ => {
-                return TrwldHeader { name, width, game_mode, valid: false, ..Default::default() }
+                return TrwldHeader { name, width: 1, game_mode: 0, valid: false, ..Default::default() }
             }
         }
     }
@@ -358,10 +373,16 @@ impl Writer {
 }
 
 /// One byte addressed as eight LSB-first flags — the port of `Terraria.BitsByte`
-/// (`BitsByte.cs:7-47`): `this[key]` is `value & (1 << key)`, so bit 0 is the
-/// first flag and bit 7 the last. The C# indexer accepts only 0..7; reads
-/// outside that range answer `false` (a byte has no such bit) and writes are
-/// dropped, matching the C# byte shift results.
+/// (`BitsByte.cs:7-52`): `this[key]` is `value & (1 << key)`, so bit 0 is the
+/// first flag and bit 7 the last. C#'s shift is a 32-bit `int` masked to five
+/// bits and cast back to `byte`, so `bb[32]` is bit 0 and `bb[32] = true` sets
+/// it, while a key whose masked count is 8..=31 reads `false` and its write is
+/// dropped (the cast clears those bits). This type mirrors that.
+///
+/// The bool ctor / `Retrieve` overloads / `ComposeBitsBytesChain` /
+/// `DecomposeBitsBytesChain` helpers are omitted on purpose: no 1.4.5.8 caller
+/// uses them. The `net` wire code keeps its own `get`/`set` copy
+/// (`net.rs:961`), because the save-file and network cursors are separate.
 #[derive(Clone, Copy, Default, Debug, PartialEq, Eq)]
 pub struct BitsByte(pub u8);
 
@@ -373,27 +394,32 @@ impl BitsByte {
 
     /// `this[key]` (`BitsByte.cs:13-20`).
     pub fn bit(self, key: usize) -> bool {
-        key < 8 && self.0 & (1 << key) != 0
+        // C# masks the `int` shift count to five bits (`bb[32]` is bit 0).
+        let k = key & 31;
+        k < 8 && self.0 & (1u8 << k) != 0
     }
 
     /// `this[key] = value` (`BitsByte.cs:20-29`).
     pub fn set(&mut self, key: usize, value: bool) {
-        if key >= 8 {
+        // Same five-bit mask as `bit`; keys whose masked count is 8..=31 stay a
+        // no-op after C#'s `(byte)` cast.
+        let k = key & 31;
+        if k >= 8 {
             return;
         }
         if value {
-            self.0 |= 1 << key;
+            self.0 |= 1u8 << k;
         } else {
-            self.0 &= !(1 << key);
+            self.0 &= !(1u8 << k);
         }
     }
 
-    /// `ClearAll` (`BitsByte.cs:44`).
+    /// `ClearAll` (`BitsByte.cs:44-47`).
     pub fn clear_all(&mut self) {
         self.0 = 0;
     }
 
-    /// `SetAll` (`BitsByte.cs:48`).
+    /// `SetAll` (`BitsByte.cs:49-52`).
     pub fn set_all(&mut self) {
         self.0 = u8::MAX;
     }
@@ -507,11 +533,19 @@ mod tests {
         all.clear_all();
         assert_eq!(u8::from(all), 0);
         assert!(!(0..8).any(|b| all.bit(b)));
-        // Out-of-range keys answer false and are dropped (the C# byte shift).
+        // Keys whose masked count is 8..=31 answer false and are dropped
+        // (C#'s `(byte)` cast of `1 << key`).
         assert!(!BitsByte::new().bit(8));
         let mut bb = BitsByte(0xFF);
         bb.set(8, false);
         assert_eq!(u8::from(bb), 0xFF);
+        // A key past 31 wraps like the C# `int` shift mask: `bb[32]` is bit 0.
+        assert!(!BitsByte::new().bit(32));
+        let mut wrap = BitsByte(0b1);
+        assert!(wrap.bit(32));
+        wrap.set(33, true);
+        assert_eq!(u8::from(wrap), 0b11);
+        assert!(!wrap.bit(40), "masked count 8 -> no such byte bit");
     }
 
     #[test]
@@ -650,10 +684,35 @@ mod tests {
         // (`save.rs:131-134`, `WorldFile.cs:190-194`'s `StatusID.LaterVersion`).
         assert!(!read_trwld_header(&trwld_header_bytes(0, "X", 4200, 1200), 4).valid);
         assert!(!read_trwld_header(&trwld_header_bytes(5, "X", 4200, 1200), 4).valid);
-        // Implausible sizes fail the plausibility guard (`save.rs:140-142`).
+        // Implausible sizes fail the plausibility guard (`save.rs:1522-1528`):
+        // the same ceiling `save::parse` applies, so a listed-valid header can
+        // never be one the loader bails on (8400x2400 is the largest accepted).
         assert!(!read_trwld_header(&trwld_header_bytes(2, "X", 0, 1800), 4).valid);
         assert!(!read_trwld_header(&trwld_header_bytes(2, "X", 4200, 0), 4).valid);
         assert!(!read_trwld_header(&trwld_header_bytes(2, "X", 20_001, 1800), 4).valid);
+        assert!(!read_trwld_header(&trwld_header_bytes(2, "X", 8_401, 1800), 4).valid);
+        assert!(!read_trwld_header(&trwld_header_bytes(2, "X", 4200, 2_401), 4).valid);
+        let large = read_trwld_header(&trwld_header_bytes(2, "X", 8_400, 2_400), 4);
+        assert!(large.valid, "the engine's largest selectable world still lists");
+        assert_eq!(large.width, 8_400);
+    }
+
+    /// An over-promised name length is a fatal miss (the `save.rs:1519`
+    /// `r.take(name_len)?`), not a silent shift: the size block that follows
+    /// the short name must not be read as the name's replacement.
+    #[test]
+    fn trwld_header_rejects_an_over_promised_name_length() {
+        let mut buf = Vec::new();
+        buf.extend_from_slice(b"TRWLD01\0");
+        buf.extend_from_slice(&2u32.to_le_bytes());
+        buf.extend_from_slice(&0u64.to_le_bytes());
+        buf.extend_from_slice(&12u32.to_le_bytes()); // promises 12 name bytes
+        buf.extend_from_slice(&6400i32.to_le_bytes()); // only 8 present
+        buf.extend_from_slice(&1800i32.to_le_bytes());
+        let h = read_trwld_header(&buf, 4);
+        assert!(!h.valid, "an over-long name fails the header");
+        assert_eq!(h.name, None);
+        assert_eq!(h.width, 1, "the width parsed out of the name bytes is not kept");
     }
 
     #[test]

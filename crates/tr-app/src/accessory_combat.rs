@@ -99,14 +99,21 @@ fn flesh_knuckles(p: &mut Player) {
 fn power_glove(p: &mut Player) {
     p.kb_glove = true;
     p.auto_reuse_glove = true;
+    // `Player.cs:15404`: `meleeScaleGlove = true` (the `GetAdjustedItemScale`
+    // x1.1 melee arm, `player::adjusted_item_scale`).
+    p.melee_scale_glove = true;
     p.melee_speed_bonus += 0.12;
 }
 
 /// The Mechanical Glove (`Player.cs:15369-15376`): the Power Glove's
-/// rows plus `meleeDamage += 0.12f`.
+/// rows plus `meleeDamage += 0.12f`. As with the Power Glove, the C#
+/// `meleeScaleGlove = true` row (`:15374`) has no port field or
+/// consumer — documented and skipped like the other glove arms.
 fn mechanical_glove(p: &mut Player) {
     p.kb_glove = true;
     p.auto_reuse_glove = true;
+    // `Player.cs:15474`: `meleeScaleGlove = true`.
+    p.melee_scale_glove = true;
     p.melee_speed_bonus += 0.12;
     p.melee_damage += 0.12;
 }
@@ -120,6 +127,8 @@ fn mechanical_glove(p: &mut Player) {
 fn berserker_glove(p: &mut Player) {
     p.kb_glove = true;
     p.auto_reuse_glove = true;
+    // `Player.cs:14507`: `meleeScaleGlove = true`.
+    p.melee_scale_glove = true;
     p.melee_speed_bonus += 0.12;
     p.aggro += 400;
 }
@@ -127,11 +136,14 @@ fn berserker_glove(p: &mut Player) {
 /// The Fire Gauntlet (`Player.cs:15306-15314`): the Mechanical Glove's
 /// rows plus `magmaStone = true` (S1-P-i10 — the melee OnFire3 consumer
 /// is `melee_on_hit.rs::status_to_npc`, `:6552-6566`; the projectile
-/// consumers stay unported). `autoReuseGlove`/`meleeScaleGlove` have no
-/// port fields yet — skipped like the Mechanical Glove's arm.
+/// consumers stay unported). `autoReuseGlove` IS ported (see the Power
+/// Glove arm); only `meleeScaleGlove = true` (`:15411`) has no port
+/// field or consumer — documented and skipped like the other glove arms.
 fn fire_gauntlet(p: &mut Player) {
     p.kb_glove = true;
     p.auto_reuse_glove = true;
+    // `Player.cs:15411`: `meleeScaleGlove = true`.
+    p.melee_scale_glove = true;
     p.melee_speed_bonus += 0.12;
     p.melee_damage += 0.12;
     p.magma_stone = true;

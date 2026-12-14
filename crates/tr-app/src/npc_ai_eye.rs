@@ -1,5 +1,5 @@
 //! S1-D-3 (eye re-port, audit A-1 seed A1-3): `AI_002_FloatingEye`
-//! (`NPC.cs:52274-52731`) ported WHOLE as a pure step + `EyeEnv` seam.
+//! (`NPC.cs:52885-53342`) ported WHOLE as a pure step + `EyeEnv` seam.
 //! W4-d36 E4 batch 3: the PIGRON trio (170/171/180) is WIRED —
 //! `npc.rs::ai_002_pigron_family` feeds this machine (the phase latch
 //! rides `local_ai[1]`, the moan cue `wants_sound`'s `FighterMoan(9)`);
@@ -15,7 +15,7 @@
 //! `0.12`-accel / `±3`-clamp chase plus an invented `sin(anim*3)*0.4`
 //! position bob — **`FlyerParams::FLOATING_EYE {0.12, 3.0}`'s citation of
 //! `AI_002` is FALSE**: neither constant appears anywhere in
-//! `:52274-52731`. The real machine is axis-separated direction-driven
+//! `:52885-53342`. The real machine is axis-separated direction-driven
 //! steering (`4/1.5 × (2 − scale)` caps), `oldVelocity × −0.5` bounce
 //! kicks with direction-gated minimum floors, the dawn-flee
 //! `EncourageDespawn(10)` gate, per-kind branches and the wet tail.
@@ -24,12 +24,12 @@
 //!
 //! | type | kind | SetDefaults (`aiStyle = 2` line) | arm |
 //! |---|---|---|---|
-//! | 2 | DemonEye | `NPC.cs:8590` | default `:52639-52708` |
-//! | 116 | TheHungryII | `:10397` | own `:52425-52500` |
-//! | 133 | WanderingEye | `:10650` | half-life `:52502-52637` |
-//! | 170/171/180 | Pigron trio | `:11132`/`:11145`/`:11283` | phasing `:52326-52423` |
-//! | 190-194 | Cataract/Sleepy/Dialated/Green/PurpleEye | `:11431`/`:11444`/`:11457`/`:11470`/`:11483` | default |
-//! | 317/318 | DemonEyeOwl/Spaceship | `:13011`/`:13024` | default |
+//! | 2 | DemonEye | `NPC.cs:8630` | default `:53250-53319` |
+//! | 116 | TheHungryII | `:10437` | own `:53036-53111` |
+//! | 133 | WanderingEye | `:10690` | half-life `:53113-53248` |
+//! | 170/171/180 | Pigron trio | `:11172`/`:11185`/`:11323` | phasing `:52937-53034` |
+//! | 190-194 | Cataract/Sleepy/Dialated/Green/PurpleEye | `:11471`/`:11484`/`:11497`/`:11510`/`:11523` | default |
+//! | 317/318 | DemonEyeOwl/Spaceship | `:13051`/`:13064` | default |
 //!
 //! (`ID/NPCID.cs:10681`/`:10909`/`:10943`/`:11017-11037`/`:11057-11065`/
 //! `:11311-11313`.) The port's seven `NpcKind`s (DemonEye 2, WanderingEye
@@ -46,18 +46,18 @@
 //! ## RNG order (by construction)
 //!
 //! The arm's `Main.rand` draws, in C# order, per tick:
-//! 1. `:52276` — types 170/171/180 ONLY: `Next(1000) == 0` gates the
+//! 1. `:52887` — types 170/171/180 ONLY: `Next(1000) == 0` gates the
 //!    `SoundEngine.PlaySound(29)` moan. The draw runs FIRST, before the
 //!    bounce kicks; the sound cue rides `EyeOut::pigron_moan` (the sound
 //!    task's skip — the DRAW is not skipped).
-//! 2. `:52493` — type 116 ONLY: `Next(40) == 0` gates its dust burst,
+//! 2. `:53104` — type 116 ONLY: `Next(40) == 0` gates its dust burst,
 //!    inside its branch (after the steering).
-//! 3. `:52710` — types 2/133/190-194 ONLY: `Next(40) == 0` gates the
+//! 3. `:53321` — types 2/133/190-194 ONLY: `Next(40) == 0` gates the
 //!    family dust burst. The C# `&&` short-circuits on the type list, so
 //!    116/170/171/180/317/318 draw NOTHING here.
 //!
-//! The dawn-flee predicate (`:52752-52763`), `EncourageDespawn`
-//! (`:7249-7256`), `TargetClosest` (`npc_target.rs`, RNG-free) and every
+//! The dawn-flee predicate (`:53364-53375`), `EncourageDespawn`
+//! (`:7283-7290`), `TargetClosest` (`npc_target.rs`, RNG-free) and every
 //! steering branch draw no RNG. So each ported eye kind consumes exactly
 //! ONE `Next(40)` per tick; the Pigrons exactly ONE `Next(1000)`; 116 one
 //! `Next(40)`; 317/318 ZERO. The `Dust.NewDust` INTERNAL draws
@@ -69,13 +69,13 @@
 //!
 //! ## Folds (documented, ANALYSIS "The eye aiStyle-2 re-port (S1-D-3)")
 //!
-//! * `this.noGravity = true` (`:52280`) — `Npc` has no `noGravity` field;
+//! * `this.noGravity = true` (`:52891`) — `Npc` has no `noGravity` field;
 //!   the port's flyer arms never apply gravity (the caller's integration
 //!   tail is flyer-shaped). The write is a no-op fold.
 //! * `noTileCollide` — no `Npc` field either: the bounce gate reads
 //!   `EyeEnv::no_tile_collide` (false for every ported eye kind) and the
 //!   Pigron phase write rides `EyeOut::no_tile_collide`.
-//! * `Main.IsItDay()` (`Main.cs:62825-62832`) — `remixWorld` has no
+//! * `Main.IsItDay()` (`Main.cs:64539-64546`) — `remixWorld` has no
 //!   runtime flag in the port; the gate reads `world.day_time` (the
 //!   non-remix arm), the same fold every dawn gate uses.
 //! * `Main.player[target].ZoneGraveyard` — no player field yet; the
@@ -87,7 +87,11 @@
 //! * The arm does NOT integrate position: `NPC.Update`'s generic tail is
 //!   the caller's (the `npc_ai_style31.rs` precedent). The lens drops are
 //!   FAITHFUL already (`loot_db_gen.rs:540`, audit §2d) — untouched.
-#![allow(dead_code)] // WIRED (W4-b2b: the aiStyle-2 axis claims 2); the EyeOut/EyeDust feed fields stay parked until the dust/sound/light passes (the style27/28/29 precedent)
+// The `EyeOut`/`EyeDust` feed halves stay parked until the dust/sound/light
+// passes (the style27/28/29 precedent): the arm FILLS them, but only the
+// inline witnesses read `light`/`dust` today, so those items carry a
+// targeted `expect(dead_code)` (non-test builds only) instead of a file-wide
+// `allow` (rust-skills `lint-expect-over-allow`).
 
 use crate::npc::Npc;
 use crate::npc_target::{target_closest, TargetCandidate, NO_TARGET};
@@ -109,7 +113,7 @@ pub const DEMON_EYE_OWL: i32 = 317;
 pub const DEMON_EYE_SPACESHIP: i32 = 318;
 
 /// `NPC.DespawnEncouragement_AIStyle2_FloatingEye_IsDiscouraged`
-/// (`NPC.cs:52752-52763`): day (`Main.IsItDay()`) && the NPC's top-left
+/// (`NPC.cs:53364-53375`): day (`Main.IsItDay()`) && the NPC's top-left
 /// Y at or above the surface line (`(double)npcPosition.Y <=
 /// Main.worldSurface * 16.0`) && the TARGET player not in a graveyard,
 /// for types 2/133/190-194/317/318. Every other type returns false.
@@ -121,9 +125,9 @@ pub fn despawn_discouraged(
     is_day: bool,
     target_zone_graveyard: bool,
 ) -> bool {
-    // `:52754` — the three shared terms, in the C#'s order.
+    // `:53366` — the three shared terms, in the C#'s order.
     if !target_zone_graveyard && is_day && (npc_y as f64) <= world_surface * 16.0 {
-        // `:52756-52760` — the type list; the odd `return npcID == 318`
+        // `:53368-53372` — the type list; the odd `return npcID == 318`
         // tail is the C#'s own shape (317 is in the != chain, 318 is the
         // final equality) — ported verbatim.
         if npc_type != DEMON_EYE
@@ -142,12 +146,16 @@ pub fn despawn_discouraged(
     false
 }
 
-/// The family dust burst's arguments (`:52713-52715` / `:52496-52498`):
+/// The family dust burst's arguments (`:53324-53326` / `:53107-53109`):
 /// `Dust.NewDust((position.X, position.Y + height * 0.25f), width,
 /// (int)(height * 0.5f), 5, velocity.X, 2f)` inside the `netOffset`
 /// bracket, then `dust.velocity.X *= 0.5f; dust.velocity.Y *= 0.1f`.
 /// The dust-feed wiring consumes this; the visual is the documented skip.
 #[derive(Clone, Copy, Debug)]
+#[cfg_attr(
+    not(test),
+    expect(dead_code, reason = "the S1-E-1 dust feed is the only consumer; the witnesses read it")
+)]
 pub struct EyeDust {
     /// The burst box's top-left, INCLUDING `netOffset` (the C# brackets
     /// the position add/remove around the `NewDust` call).
@@ -169,19 +177,24 @@ pub struct EyeDust {
 #[derive(Clone, Copy, Debug, Default)]
 pub struct EyeOut {
     /// `SoundEngine.PlaySound(29, (int)position.X, (int)position.Y, 9)`
-    /// (`:52278`) — true on the Pigron moan tick (the `Next(1000) == 0`
+    /// (`:52889`) — true on the Pigron moan tick (the `Next(1000) == 0`
     /// gate fired). The sound feed is the wiring's; the draw already ran.
     pub pigron_moan: bool,
-    /// The Pigron phase's `noTileCollide` write (`:52350`/`:52356`) —
+    /// The Pigron phase's `noTileCollide` write (`:52961`/`:52967`) —
     /// the caller's integration tail reads it (`Npc` has no field).
     /// `None` for every non-Pigron type (the branch never runs).
     pub no_tile_collide: Option<bool>,
     /// Type 116's `Lighting.AddLight((int)(position.X + (float)(width /
     /// 2)) / 16, (int)(position.Y + (float)(height / 2)) / 16, 0.3f,
-    /// 0.2f, 0.1f)` (`:52428`) — INTEGER halves and INTEGER division,
-    /// the `npc_lights.rs` convention. The light feed is S1-E-5's.
+    /// 0.2f, 0.1f)` (`:53039`) — INTEGER halves and INTEGER division,
+    /// the `npc_lights.rs` convention. `Npc::ai_002_eye_family` feeds it
+    /// into the sim's `wants_ai_light` drain.
     pub light: Option<(i32, i32, [f32; 3])>,
     /// The family/116 dust burst when its `Next(40)` gate fired.
+    #[cfg_attr(
+        not(test),
+        expect(dead_code, reason = "the S1-E-1 dust feed is unwired; only the witnesses read it")
+    )]
     pub dust: Option<EyeDust>,
 }
 
@@ -190,10 +203,10 @@ pub struct EyeEnv<'a> {
     pub world: &'a World,
     /// The `Main.player[]` slots as `TargetClosest` sees them (the
     /// `npc_target.rs` seam, S1-D-3p). Indexed by `npc.target` after the
-    /// scan, like the C#'s `Main.player[this.target]` (`:52328`).
+    /// scan, like the C#'s `Main.player[this.target]` (`:52939`).
     pub players: &'a [TargetCandidate],
     /// `Main.player[j].ZoneGraveyard` per slot — the dawn gate's term
-    /// (`:52754`). No player field yet: the wiring passes false (the
+    /// (`:53366`). No player field yet: the wiring passes false (the
     /// module fold note); slot 255 folds to false (inactive player).
     pub player_graveyards: &'a [bool],
     /// `this.noTileCollide` at entry — false for every ported eye kind
@@ -204,7 +217,7 @@ pub struct EyeEnv<'a> {
     pub ticker: u64,
 }
 
-/// `AI_002_FloatingEye` (`NPC.cs:52274-52731`), whole. `npc_type` is the
+/// `AI_002_FloatingEye` (`NPC.cs:52885-53342`), whole. `npc_type` is the
 /// vanilla `NPCID` (the wiring passes `npc.kind.net_id()`); the machine
 /// never reads `npc.kind` (the style10 convention). The position
 /// integration is the caller's generic `NPC.Update` tail — this step
@@ -213,20 +226,20 @@ pub fn floating_eye_ai(npc: &mut Npc, npc_type: i32, env: &EyeEnv<'_>, rng: &mut
     let mut out = EyeOut::default();
     let (w, h) = npc.size();
     let pigron = npc_type == PIGRON_CORRUPTION || npc_type == PIGRON_HALLOW || npc_type == PIGRON_CRIMSON;
-    // `:52276-52279` — the Pigron moan gate: the Next(1000) draw runs
+    // `:52887-52890` — the Pigron moan gate: the Next(1000) draw runs
     // FIRST every tick for 170/171/180 (short-circuit: other types draw
     // nothing). The PlaySound cue rides EyeOut (the sound task's skip).
     if pigron && rng.next_max(1000) == 0 {
         out.pigron_moan = true;
     }
-    // `:52280` — `this.noGravity = true`: the no-field fold (module note).
-    // `:52281-52307` — the bounce kicks, gated on !noTileCollide. The
-    // kick reads oldVelocity (LAST tick's velocity, `NPC.cs:92603-92604`
+    // `:52891` — `this.noGravity = true`: the no-field fold (module note).
+    // `:52892-52918` — the bounce kicks, gated on !noTileCollide. The
+    // kick reads oldVelocity (LAST tick's velocity, `NPC.cs:93821`
     // — the port's `old_vx`/`old_vy`), NOT the current one, and floors
     // the result away from the wall so eyes never stick to ceilings.
     if !env.no_tile_collide {
         if npc.collide_x {
-            // `:52285-52293`.
+            // `:52896-52904`.
             npc.vx = npc.old_vx * -0.5;
             if npc.facing == -1 && npc.vx > 0.0 && npc.vx < 2.0 {
                 npc.vx = 2.0;
@@ -236,7 +249,7 @@ pub fn floating_eye_ai(npc: &mut Npc, npc_type: i32, env: &EyeEnv<'_>, rng: &mut
             }
         }
         if npc.collide_y {
-            // `:52297-52305` — no direction gate on Y, both signs floor.
+            // `:52908-52916` — no direction gate on Y, both signs floor.
             npc.vy = npc.old_vy * -0.5;
             if npc.vy > 0.0 && npc.vy < 1.0 {
                 npc.vy = 1.0;
@@ -246,7 +259,7 @@ pub fn floating_eye_ai(npc: &mut Npc, npc_type: i32, env: &EyeEnv<'_>, rng: &mut
             }
         }
     }
-    // `:52308-52325` — the dawn flee. The predicate reads the CURRENT
+    // `:52919-52936` — the dawn flee. The predicate reads the CURRENT
     // target's graveyard zone (before the else's TargetClosest re-pick).
     let graveyard = env
         .player_graveyards
@@ -255,12 +268,12 @@ pub fn floating_eye_ai(npc: &mut Npc, npc_type: i32, env: &EyeEnv<'_>, rng: &mut
         .unwrap_or(false);
     // `Main.IsItDay()` — the remix fold reads world.day_time (module note).
     if despawn_discouraged(npc_type, npc.y, env.world.world_surface, env.world.day_time, graveyard) {
-        // `EncourageDespawn(10)` (`NPC.cs:7249-7256`) — the port's
-        // despawn-timer seam (`npc.rs:1855-1859`, the zombie wiring's
+        // `EncourageDespawn(10)` (`NPC.cs:7283-7290`) — the port's
+        // despawn-timer seam (`Npc::encourage_despawn`, the zombie wiring's
         // mapping of the C# timeLeft clamp).
         npc.encourage_despawn(10);
         npc.direction_y = -1;
-        // `:52312-52320` — the C#'s own dead-store quirk, ported
+        // `:52923-52931` — the C#'s own dead-store quirk, ported
         // VERBATIM: `if (vy > 0) direction = 1;` is immediately
         // overwritten by `direction = -1;`, then `if (vx > 0)
         // direction = 1;`. Net effect: facing = vx > 0 ? 1 : -1, but
@@ -273,24 +286,24 @@ pub fn floating_eye_ai(npc: &mut Npc, npc_type: i32, env: &EyeEnv<'_>, rng: &mut
             npc.facing = 1;
         }
     } else {
-        // `:52324` — TargetClosest (RNG-free, the S1-D-3p core).
+        // `:52935` — TargetClosest (RNG-free, the S1-D-3p core).
         target_closest(npc, env.world, env.players, true, 2, env.ticker);
     }
     if pigron {
-        // `:52326-52423` — the phasing machine (no NpcKind yet; ported
+        // `:52937-53034` — the phasing machine (no NpcKind yet; ported
         // in full for the wiring round).
         pigron_phase(npc, npc_type, env, &mut out, w, h);
     } else if npc_type == THE_HUNGRY_II {
-        // `:52425-52500` — The Hungry II's own arm (no NpcKind yet).
+        // `:53036-53111` — The Hungry II's own arm (no NpcKind yet).
         hungry_ii(npc, env, rng, &mut out, w, h);
     } else if npc_type == WANDERING_EYE {
-        // `:52502-52637` — the half-life enrage.
+        // `:53113-53248` — the half-life enrage.
         wandering_eye_steer(npc);
     } else {
-        // `:52639-52708` — the default arm (2/190-194/317/318).
+        // `:53250-53319` — the default arm (2/190-194/317/318).
         default_steer(npc);
     }
-    // `:52710-52717` — the family dust gate. The C# `&&` short-circuits:
+    // `:53321-53328` — the family dust gate. The C# `&&` short-circuits:
     // ONLY 2/133/190-194 draw the Next(40); the burst itself is the
     // documented skip (the request rides EyeOut).
     if (npc_type == DEMON_EYE
@@ -304,7 +317,7 @@ pub fn floating_eye_ai(npc: &mut Npc, npc_type: i32, env: &EyeEnv<'_>, rng: &mut
     {
         out.dust = Some(family_dust(npc, w, h));
     }
-    // `:52718-52730` — the wet tail (every type EXCEPT the Pigrons):
+    // `:53329-53341` — the wet tail (every type EXCEPT the Pigrons):
     // falling drag ×0.95, the −0.5/tick buoyancy, the −4 rise cap, and
     // one more TargetClosest.
     if npc.wet && !pigron {
@@ -320,7 +333,7 @@ pub fn floating_eye_ai(npc: &mut Npc, npc_type: i32, env: &EyeEnv<'_>, rng: &mut
     out
 }
 
-/// The default steering arm (`NPC.cs:52639-52708`): axis-separated,
+/// The default steering arm (`NPC.cs:53250-53319`): axis-separated,
 /// direction-driven — NO normalization, NO sqrt, NO bob. `num2 = 4f`,
 /// `num3 = 1.5f`, both `*= 1f + (1f - scale)` (the `2 − scale` factor).
 /// X: −0.1 toward `direction`, an EXTRA −0.1 while over the opposite
@@ -328,13 +341,13 @@ pub fn floating_eye_ai(npc: &mut Npc, npc_type: i32, env: &EyeEnv<'_>, rng: &mut
 /// Y: −0.04 toward `directionY`, extra −0.05 over-cap, +0.03 wrong-sign,
 /// clamp ±num3. The `0.12`/`3.0` pair appears NOWHERE here.
 fn default_steer(npc: &mut Npc) {
-    // `:52641-52644` — the multiply order is the C#'s (base, then the
+    // `:53252-53255` — the multiply order is the C#'s (base, then the
     // scale factor), not a folded `4 * (2 - scale)`.
     let mut num2 = 4.0f32;
     let mut num3 = 1.5f32;
     num2 *= 1.0 + (1.0 - npc.scale);
     num3 *= 1.0 + (1.0 - npc.scale);
-    // `:52645-52660` — leftward.
+    // `:53256-53271` — leftward.
     if npc.facing == -1 && npc.vx > 0.0 - num2 {
         npc.vx -= 0.1;
         if npc.vx > num2 {
@@ -346,7 +359,7 @@ fn default_steer(npc: &mut Npc) {
             npc.vx = 0.0 - num2;
         }
     } else if npc.facing == 1 && npc.vx < num2 {
-        // `:52661-52676` — rightward (the mirror).
+        // `:53272-53287` — rightward (the mirror).
         npc.vx += 0.1;
         if npc.vx < 0.0 - num2 {
             npc.vx += 0.1;
@@ -357,7 +370,7 @@ fn default_steer(npc: &mut Npc) {
             npc.vx = num2;
         }
     }
-    // `:52677-52692` — upward.
+    // `:53288-53303` — upward.
     if npc.direction_y == -1 && npc.vy > 0.0 - num3 {
         npc.vy -= 0.04;
         if npc.vy > num3 {
@@ -369,7 +382,7 @@ fn default_steer(npc: &mut Npc) {
             npc.vy = 0.0 - num3;
         }
     } else if npc.direction_y == 1 && npc.vy < num3 {
-        // `:52693-52708` — downward.
+        // `:53304-53319` — downward.
         npc.vy += 0.04;
         if npc.vy < 0.0 - num3 {
             npc.vy += 0.05;
@@ -382,7 +395,7 @@ fn default_steer(npc: &mut Npc) {
     }
 }
 
-/// The Wandering Eye's half-life arm (`NPC.cs:52502-52637`): under 50%
+/// The Wandering Eye's half-life arm (`NPC.cs:53113-53248`): under 50%
 /// life (`(double)life < (double)lifeMax * 0.5` — the f64 compare) the
 /// caps jump to 6 (X) / 4 (Y) with 0.1/0.1 accel and 0.1/0.1 over-cap
 /// brakes; at or above half it runs 4/1.5 caps with 0.1/0.04 accel —
@@ -391,7 +404,7 @@ fn default_steer(npc: &mut Npc) {
 /// folded). Both halves keep the same if-else shape as the default.
 fn wandering_eye_steer(npc: &mut Npc) {
     if (npc.hp as f64) < (npc.max_hp as f64) * 0.5 {
-        // `:52506-52537` — the enraged X (±6, 0.1 accel).
+        // `:53117-53148` — the enraged X (±6, 0.1 accel).
         if npc.facing == -1 && npc.vx > -6.0 {
             npc.vx -= 0.1;
             if npc.vx > 6.0 {
@@ -413,7 +426,7 @@ fn wandering_eye_steer(npc: &mut Npc) {
                 npc.vx = 6.0;
             }
         }
-        // `:52538-52569` — the enraged Y (±4, 0.1 accel).
+        // `:53149-53180` — the enraged Y (±4, 0.1 accel).
         if npc.direction_y == -1 && npc.vy > -4.0 {
             npc.vy -= 0.1;
             if npc.vy > 4.0 {
@@ -436,7 +449,7 @@ fn wandering_eye_steer(npc: &mut Npc) {
             }
         }
     } else {
-        // `:52573-52604` — the healthy X (±4, 0.1 accel).
+        // `:53184-53215` — the healthy X (±4, 0.1 accel).
         if npc.facing == -1 && npc.vx > -4.0 {
             npc.vx -= 0.1;
             if npc.vx > 4.0 {
@@ -458,7 +471,7 @@ fn wandering_eye_steer(npc: &mut Npc) {
                 npc.vx = 4.0;
             }
         }
-        // `:52605-52636` — the healthy Y (±1.5, 0.04 accel; the C#'s
+        // `:53216-53247` — the healthy Y (±1.5, 0.04 accel; the C#'s
         // `(double)` casts on the gate/over-cap compares).
         if npc.direction_y == -1 && (npc.vy as f64) > -1.5 {
             npc.vy -= 0.04;
@@ -484,21 +497,21 @@ fn wandering_eye_steer(npc: &mut Npc) {
     }
 }
 
-/// The Hungry II's arm (`NPC.cs:52425-52500`): a second TargetClosest,
+/// The Hungry II's arm (`NPC.cs:53036-53111`): a second TargetClosest,
 /// the centre light (INTEGER halves + INTEGER /16), ±6 X caps with
 /// 0.1/0.1/0.2 ramps, the ASYMMETRIC Y gates (`directionY == -1 &&
 /// vy > -2.5` vs `directionY == 1 && vy < 1.5` — the fall gate is 1.5,
 /// not 2.5, the C#'s own asymmetry) with 0.04 accel and ±2.5 clamps,
-/// then its own `Next(40)` dust gate (`:52493`).
+/// then its own `Next(40)` dust gate (`:53104`).
 fn hungry_ii(npc: &mut Npc, env: &EyeEnv<'_>, rng: &mut UnifiedRandom, out: &mut EyeOut, w: f32, h: f32) {
-    // `:52427`.
+    // `:53038`.
     target_closest(npc, env.world, env.players, true, 2, env.ticker);
-    // `:52428` — `(int)(position.X + (float)(width / 2)) / 16`: the
+    // `:53039` — `(int)(position.X + (float)(width / 2)) / 16`: the
     // half is INTEGER division, the sum truncates, then INTEGER /16.
     let lx = ((npc.x + (w as i32 / 2) as f32) as i32) / 16;
     let ly = ((npc.y + (h as i32 / 2) as f32) as i32) / 16;
     out.light = Some((lx, ly, [0.3, 0.2, 0.1]));
-    // `:52429-52460` — X.
+    // `:53040-53071` — X.
     if npc.facing == -1 && npc.vx > -6.0 {
         npc.vx -= 0.1;
         if npc.vx > 6.0 {
@@ -520,7 +533,7 @@ fn hungry_ii(npc: &mut Npc, env: &EyeEnv<'_>, rng: &mut UnifiedRandom, out: &mut
             npc.vx = 6.0;
         }
     }
-    // `:52461-52492` — Y (the asymmetric gates; `(double)` casts).
+    // `:53072-53103` — Y (the asymmetric gates; `(double)` casts).
     if npc.direction_y == -1 && (npc.vy as f64) > -2.5 {
         npc.vy -= 0.04;
         if (npc.vy as f64) > 2.5 {
@@ -542,14 +555,14 @@ fn hungry_ii(npc: &mut Npc, env: &EyeEnv<'_>, rng: &mut UnifiedRandom, out: &mut
             npc.vy = 2.5;
         }
     }
-    // `:52493-52500` — the 116 dust gate (its own Next(40), inside the
-    // branch; the family gate at :52710 excludes 116).
+    // `:53104-53111` — the 116 dust gate (its own Next(40), inside the
+    // branch; the family gate at :53321 excludes 116).
     if rng.next_max(40) == 0 {
         out.dust = Some(family_dust(npc, w, h));
     }
 }
 
-/// The Pigron phasing machine (`NPC.cs:52326-52423`): visible while the
+/// The Pigron phasing machine (`NPC.cs:52937-53034`): visible while the
 /// target has line of sight (`Collision.CanHit`), otherwise `ai[0]`
 /// counts up; at 300 unseen ticks `ai[1] = 1` — the phase: alpha 200,
 /// `noTileCollide = true`, `wet = false`. Re-sighting while phased AND
@@ -558,12 +571,12 @@ fn hungry_ii(npc: &mut Npc, env: &EyeEnv<'_>, rng: &mut UnifiedRandom, out: &mut
 /// (0.08/0.04/0.2) and ±2.5 Y (0.1/0.05/0.15) with the PLAYER-BOX
 /// overlap gates (not just the sign).
 fn pigron_phase(npc: &mut Npc, _npc_type: i32, env: &EyeEnv<'_>, out: &mut EyeOut, w: f32, h: f32) {
-    // `:52328`/`:52360` — `Main.player[this.target]`: the C# array is a
+    // `:52939`/`:52971` — `Main.player[this.target]`: the C# array is a
     // fixed 256 slots, so the 255 sentinel is a legal inactive-slot read;
     // the port's slice may be shorter, so fall back to the same dummy
     // shape (`npc_target::NO_TARGET`) instead of indexing.
     let p = env.players.get(npc.target as usize).unwrap_or(&NO_TARGET);
-    // `:52328-52340` — the sight gate. `Collision.CanHit` rides the
+    // `:52939-52951` — the sight gate. `Collision.CanHit` rides the
     // port's Manhattan walk (`projectile::can_hit`, the style42
     // convention); `Collision.SolidCollision` rides
     // `Player::solid_collision` (`Collision.cs:2715`'s port).
@@ -576,13 +589,13 @@ fn pigron_phase(npc: &mut Npc, _npc_type: i32, env: &EyeEnv<'_>, out: &mut EyeOu
     } else if npc.ai[1] == 0.0 {
         npc.ai[0] += 1.0;
     }
-    // `:52341-52346` — the 300-tick phase trigger.
+    // `:52952-52957` — the 300-tick phase trigger.
     if npc.ai[0] >= 300.0 {
         npc.ai[1] = 1.0;
         npc.ai[0] = 0.0;
         npc.net_update = true;
     }
-    // `:52347-52357` — the phase state writes.
+    // `:52958-52968` — the phase state writes.
     if npc.ai[1] == 0.0 {
         npc.alpha = 0;
         out.no_tile_collide = Some(false);
@@ -591,13 +604,13 @@ fn pigron_phase(npc: &mut Npc, _npc_type: i32, env: &EyeEnv<'_>, out: &mut EyeOu
         npc.alpha = 200;
         out.no_tile_collide = Some(true);
     }
-    // `:52358-52359` — the tilt + the second TargetClosest.
+    // `:52969-52970` — the tilt + the second TargetClosest.
     npc.rotation = npc.vy * 0.1 * npc.facing as f32;
     target_closest(npc, env.world, env.players, true, 2, env.ticker);
-    // Second `Main.player[this.target]` read (`:52360`) — same slot-safe
+    // Second `Main.player[this.target]` read (`:52971`) — same slot-safe
     // get, because the TargetClosest above may have set the 255 sentinel.
     let p = env.players.get(npc.target as usize).unwrap_or(&NO_TARGET);
-    // `:52360-52391` — X: the gate also needs the boxes NOT overlapping
+    // `:52971-53002` — X: the gate also needs the boxes NOT overlapping
     // on the approach axis.
     if npc.facing == -1 && npc.vx > -4.0 && npc.x > p.x + p.width as f32 {
         npc.vx -= 0.08;
@@ -620,7 +633,7 @@ fn pigron_phase(npc: &mut Npc, _npc_type: i32, env: &EyeEnv<'_>, out: &mut EyeOu
             npc.vx = 4.0;
         }
     }
-    // `:52392-52423` — Y (the `(double)` casts; ±2.5, 0.1 accel).
+    // `:53003-53034` — Y (the `(double)` casts; ±2.5, 0.1 accel).
     if npc.direction_y == -1 && (npc.vy as f64) > -2.5 && npc.y > p.y + p.height as f32 {
         npc.vy -= 0.1;
         if (npc.vy as f64) > 2.5 {
@@ -644,7 +657,7 @@ fn pigron_phase(npc: &mut Npc, _npc_type: i32, env: &EyeEnv<'_>, out: &mut EyeOu
     }
 }
 
-/// The shared dust burst arguments (`:52712-52716` / `:52495-52499`):
+/// The shared dust burst arguments (`:53323-53327` / `:53106-53110`):
 /// the `netOffset` bracket, the quarter-height offset, the INTEGER
 /// `(int)(height * 0.5f)` box height, type 5, `(vx, 2f)` speeds, the
 /// `×0.5`/`×0.1` post-spawn velocity scales.
@@ -697,7 +710,7 @@ mod tests {
         EyeEnv { world: w, players: cands, player_graveyards: graves, no_tile_collide: false, ticker: 0 }
     }
 
-    /// The default arm from rest (`:52645-52708`): facing −1 draws
+    /// The default arm from rest (`:53256-53319`): facing −1 draws
     /// vx to −0.1 (NOT −0.12), directionY 1 draws vy to +0.04. No bob:
     /// the position never moves inside the arm.
     #[test]
@@ -712,7 +725,7 @@ mod tests {
     }
 
     /// The over-cap extra brake and the wrong-sign brake
-    /// (`:52647-52655`): vx = 5 (> num2 = 4) with facing −1 loses
+    /// (`:53258-53266`): vx = 5 (> num2 = 4) with facing −1 loses
     /// 0.1 + 0.1 = 0.2; vx = 1 (wrong sign, under cap) loses 0.1 but
     /// gains 0.05 back.
     #[test]
@@ -729,7 +742,7 @@ mod tests {
         assert!((m.vx - 0.95).abs() < 1e-5, "wrong-sign: 1 - 0.1 + 0.05 = 0.95, got {}", m.vx);
     }
 
-    /// The scale factor (`:52641-52644`): scale 0.5 doubles the caps
+    /// The scale factor (`:53252-53255`): scale 0.5 doubles the caps
     /// to 6 / 2.25 (`4 * (1 + (1 - 0.5))`); the clamp fires at −6.
     #[test]
     fn s1_d_3_eye_the_caps_take_the_two_minus_scale_factor() {
@@ -747,7 +760,7 @@ mod tests {
         assert_eq!(m.vy, 2.25, "the 0.5-scale Y cap is 2.25");
     }
 
-    /// The bounce kicks read OLD velocity (`:52285-52305`): old_vx −3
+    /// The bounce kicks read OLD velocity (`:52896-52916`): old_vx −3
     /// with facing −1 kicks to +1.5 → floored to 2; old_vy −1 kicks to
     /// +0.5 → floored to 1; a zero old velocity is NOT floored (0 is
     /// neither > 0 nor < 0).
@@ -784,7 +797,7 @@ mod tests {
         assert!((z.vx - -0.1).abs() < 1e-5, "kick 0 (no floor), steer -0.1, got {}", z.vx);
     }
 
-    /// The dawn flee (`:52308-52321` + `:52752-52763`): day + at/above
+    /// The dawn flee (`:52919-52932` + `:53364-53375`): day + at/above
     /// the surface + no graveyard → EncourageDespawn(10), directionY −1,
     /// and the dead-store quirk's net facing (vx > 0 → 1, else −1).
     #[test]
@@ -816,7 +829,7 @@ mod tests {
         assert_eq!(b.despawn_timer, -1, "below the line the gate is off");
     }
 
-    /// The predicate's terms (`:52752-52763`): graveyard cancels, night
+    /// The predicate's terms (`:53364-53375`): graveyard cancels, night
     /// cancels, the type list (2/133/190-194/317/318 in; 116/170 out).
     #[test]
     fn s1_d_3_eye_the_discouraged_predicate_terms_and_type_list() {
@@ -832,7 +845,7 @@ mod tests {
         }
     }
 
-    /// The Wandering Eye's half-life enrage (`:52502-52637`): the f64
+    /// The Wandering Eye's half-life enrage (`:53113-53248`): the f64
     /// compare is STRICT (< half): at exactly half the healthy arm runs
     /// (0.04 Y accel); one hp under it the enraged 0.1 fires.
     #[test]
@@ -858,7 +871,7 @@ mod tests {
         assert_eq!(n.vx, 6.0);
     }
 
-    /// The wet tail (`:52718-52730`): falling drag then buoyancy then
+    /// The wet tail (`:53329-53341`): falling drag then buoyancy then
     /// the −4 cap; the Pigrons are exempt.
     #[test]
     fn s1_d_3_eye_the_wet_tail_drags_buoys_and_caps() {
@@ -945,7 +958,7 @@ mod tests {
         let cands = [session_candidate(&p)];
         let graves = [false];
         let mut n = eye(NpcKind::DemonEye, 1000.0, 3000.0); // vehicle kind; the machine keys on npc_type
-        n.size_override = Some((44.0, 36.0)); // the Pigron box (`NPC.cs:11129-11130`)
+        n.size_override = Some((44.0, 36.0)); // the Pigron box (`NPC.cs:11170-11171`)
         let mut rng = UnifiedRandom::new(42);
         let mut oracle = rng.clone();
         let moan = oracle.next_max(1000) == 0;
@@ -955,7 +968,7 @@ mod tests {
         assert!(out.dust.is_none(), "the family dust gate excludes the Pigrons");
     }
 
-    /// The Pigron phase machine (`:52337-52357`): 300 unseen ticks flip
+    /// The Pigron phase machine (`:52948-52968`): 300 unseen ticks flip
     /// ai[1] to 1 — alpha 200, noTileCollide true, wet cleared; the
     /// re-sight (CanHit true, not solid) resets both counters.
     #[test]
@@ -996,7 +1009,7 @@ mod tests {
         assert_eq!(out2.no_tile_collide, Some(false));
     }
 
-    /// The Hungry II arm (`:52425-52500`): the integer-division light
+    /// The Hungry II arm (`:53036-53111`): the integer-division light
     /// tile + (0.3, 0.2, 0.1), the asymmetric fall gate (vy < 1.5, not
     /// 2.5), one Next(40) and NO family-gate draw.
     #[test]
@@ -1006,8 +1019,8 @@ mod tests {
         let cands = [session_candidate(&p)];
         let graves = [false];
         let mut n = eye(NpcKind::DemonEye, 160.0, 176.0);
-        n.size_override = Some((30.0, 32.0)); // `NPC.cs:10394-10395`
-        // The arm's own TargetClosest (:52427) re-aims: the player below
+        n.size_override = Some((30.0, 32.0)); // `NPC.cs:10435-10436`
+        // The arm's own TargetClosest (:53038) re-aims: the player below
         // and right → facing 1, directionY 1.
         n.vy = 1.6; // above the fall gate's 1.5: NO Y steer this tick
         let mut rng = UnifiedRandom::new(42);
@@ -1021,7 +1034,7 @@ mod tests {
         assert_eq!(out.dust.is_some(), gate);
     }
 
-    /// The bounce gate is `!noTileCollide` (`:52281`): a phased Pigron
+    /// The bounce gate is `!noTileCollide` (`:52892`): a phased Pigron
     /// (env flag true) keeps its velocity through a collision tick.
     #[test]
     fn s1_d_3_eye_the_no_tile_collide_flag_skips_the_kicks() {
@@ -1046,7 +1059,7 @@ mod tests {
     }
 
     /// The dust request carries the C#'s exact NewDust arguments
-    /// (`:52712-52716`): the netOffset bracket, the quarter-height
+    /// (`:53323-53327`): the netOffset bracket, the quarter-height
     /// offset, the INTEGER half-height box, type 5, (vx, 2) speeds and
     /// the ×0.5/×0.1 post scales.
     #[test]

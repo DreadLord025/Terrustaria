@@ -1,38 +1,38 @@
 //! The aiStyle-46 family — `NPC.AI()`'s `else if (this.aiStyle == 46)`
-//! arm (`NPC.cs:31129-31346`), S1-D-3 (aiStyle-46 round). The Golem's
+//! arm (`NPC.cs:31389-31611`), S1-D-3 (aiStyle-46 round). The Golem's
 //! ATTACHED head: the ONLY style-46 user is type 246 `NPCID.GolemHead`
-//! (`SetDefaults` case 246, `NPC.cs:12179-12192`: `noGravity`, 70×70,
-//! aiStyle 46 `:12184`, dmg 64, def 20, 25000 HP, `HitSound` NPCHit4,
+//! (`SetDefaults` case 246, `NPC.cs:12219-12232`: `noGravity`, 70×70,
+//! aiStyle 46 `:12224`, dmg 64, def 20, 25000 HP, `HitSound` NPCHit4,
 //! `DeathSound = null`, knockBackResist 0, `alpha = 255` — the silent
 //! death). The detached head (249) is aiStyle 48, the fists (247/248)
 //! aiStyle 47 — separate arms, separate rounds.
 //!
 //! The machine: the balance factor `num675` (`GetMyBalance` solo 1f,
-//! `NPC.cs:18483-18491`; ftw +3; the temple/jungle/surface enrage ×2,
-//! `:31131-31139`), the hard dock tether to the body's centre
+//! `NPC.cs:18530-18538`; ftw +3; the temple/jungle/surface enrage ×2,
+//! `:31391-31399`), the hard dock tether to the body's centre
 //! `(-3, -57) * scale` (snap inside 100, else normalize to 100 with the
-//! `velocity.X * 0.1` tilt, `:31146-31164`), the 26-tick alpha fade that
-//! pins `ai[1] = 30` (`:31165-31173`), the phase-0 fireball cycle (the
+//! `velocity.X * 0.1` tilt, `:31406-31424`), the 26-tick alpha fade that
+//! pins `ai[1] = 30` (`:31426-31434`), the phase-0 fireball cycle (the
 //! 300 cadence with the balance-scaled window adds, the 8-speed 258 at
-//! dmg 18, `:31174-31206`), the phase-1 machine (the every-tick
+//! dmg 18, `:31435-31468`), the phase-1 machine (the every-tick
 //! `TargetClosest`, the three-way `localAI[1]` head turn with the ±40
 //! muzzle, the `num688 = (num675+3)/4` cadence with the 40%/20% DOUBLE
-//! life tiers, the dmg-24 fireball, `:31207-31260`), the eye-beam volley
+//! life tiers, the dmg-24 fireball, `:31469-31523`), the eye-beam volley
 //! (the `num688` cadence with the 1/3, 1/4, 1/5 INTEGER life tiers, the
 //! `!CanHit` +4, the `60 + Main.rand.Next(600)` gate, the in-band
 //! two-shot ±18 / side single ±30 259s at dmg 28 with the 3-tick lead
-//! and `timeLeft = 300`, `:31261-31336`) and the tail phase gate
-//! (`life < lifeMax / 2`, INTEGER, `:31338-31345`).
+//! and `timeLeft = 300`, `:31524-31601`) and the tail phase gate
+//! (`life < lifeMax / 2`, INTEGER, `:31603-31610`).
 //!
 //! ## RNG order (by construction)
 //!
 //! The arm has EXACTLY ONE `Main.rand` call site: `Main.rand.Next(600)`
 //! inside the beam gate `this.ai[2] > (float)(60 + Main.rand.Next(600))`
-//! (`NPC.cs:31278`). The comparison is reached on EVERY phase-1
+//! (`NPC.cs:31541`). The comparison is reached on EVERY phase-1
 //! (`ai[0] == 1f`) tick and C# evaluates the right-hand side
 //! unconditionally — one `Next(600)` draw per phase-1 tick, whether or
 //! not the volley fires. Phase 0 draws NOTHING. `TargetClosest`
-//! (`NPC.cs:77652-77781`) draws nothing; the fireball/beam
+//! (`NPC.cs:78605-78737`) draws nothing; the fireball/beam
 //! `Projectile.NewProjectile` calls draw inside the projectile's own
 //! `SetDefaults`/AI, which the port's pool owns (the `wants_hostile_shot`
 //! seam, the S1-D-3 convention) — not this arm's stream. Witness:
@@ -40,7 +40,7 @@
 //!
 //! ## Host-path folds (documented in ANALYSIS "The Golem head's aiStyle-46 machine")
 //!
-//! - `GetMyBalance()` (`:18483-18491`): the port has one session player
+//! - `GetMyBalance()` (`:18530-18538`): the port has one session player
 //!   (`statsAreScaledForThisManyPlayers <= 1`) → the 1f base; the
 //!   multiplayer scaling table stays unported (the fists' precedent).
 //! - `Main.getGoodWorld` rides the world's FOR_THE_WORTHY seed flag (the
@@ -50,23 +50,23 @@
 //!   golem body arm's precedent); the flags struct keeps the gate
 //!   complete for the pure witnesses. While `target == 255` (the
 //!   reserved empty slot the attached head spawns with) the arm uses
-//!   that slot's false zone flags and (0,0) centre, per `NPC.cs:31136`;
-//!   the GLOBAL `Main.getGoodWorld` term (`:31132-31135`) still rides
+//!   that slot's false zone flags and (0,0) centre, per `NPC.cs:31396`;
+//!   the GLOBAL `Main.getGoodWorld` term (`:31392-31395`) still rides
 //!   the live world (the empty slot only owns the zones and centre).
-//! - `this.noTileCollide = true` (`:31140`): the port models it as the
+//! - `this.noTileCollide = true` (`:31400`): the port models it as the
 //!   raw `position += velocity` integration at the tail (the
 //!   `integrate_no_tile_collide` shape); `Npc` has no runtime flag.
-//! - `StrikeNPCNoInteraction(9999, 0f, 0)` (`:31143`): the
+//! - `StrikeNPCNoInteraction(9999, 0f, 0)` (`:31403`): the
 //!   no-interaction kill folds to `hp = 0` (the `world_sim/npcs.rs`
 //!   golemBoss-gone precedent — no gore/loot/kill credit).
-//! - `Main.netMode != 1` (`:31201`/`:31256`/`:31304`/`:31330`): the port
+//! - `Main.netMode != 1` (`:31463`/`:31519`/`:31568`/`:31595`): the port
 //!   is single-player-hostile — the shots always request.
 //! - `GetSpawnSource_ForProjectile()`: unported spawn-source tracking,
 //!   the standing fold of every `wants_hostile_shot` arm.
-//! - The beams' `timeLeft = 300` (`:31307`/`:31333`) rides the sim's
+//! - The beams' `timeLeft = 300` (`:31571`/`:31598`) rides the sim's
 //!   timed-spawn resolution (`world_sim/npcs.rs`'s DESTROYER_LASER list
 //!   at the shot drain) — GOLEM_EYE_BEAM is ON that list (the style-48
-//!   free head's `:31568` beams carry the same override, so the row
+//!   free head's `:31836` beams carry the same override, so the row
 //!   serves both rounds; the golem-audit merge landed it).
 //!
 //! ## WIRED (W4-c5, the S1-D-3 golem family's merge step)
@@ -81,36 +81,36 @@
 //! the player's zone scan. The fists/body/free-head arms are untouched.
 
 use crate::npc::Npc;
-use crate::npc_target::{target_closest, TargetCandidate};
+use crate::npc_target::{session_candidate_for, target_closest};
 use crate::player::Player;
-use tr_core::{UnifiedRandom, World, TILE_PX};
+use tr_core::{UnifiedRandom, World};
 
 /// The world/player flags the arm's balance block reads
-/// (`NPC.cs:31132-31139`). See the module header for the parked wiring.
+/// (`NPC.cs:31392-31399`). See the module header for the parked wiring.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct Style46Flags {
-    /// `Main.getGoodWorld` (`:31132`).
+    /// `Main.getGoodWorld` (`:31392`).
     pub get_good_world: bool,
-    /// `Main.player[this.target].ZoneLihzhardTemple` (`:31136`).
+    /// `Main.player[this.target].ZoneLihzhardTemple` (`:31396`).
     pub player_zone_temple: bool,
-    /// `Main.player[this.target].ZoneJungle` (`:31136`).
+    /// `Main.player[this.target].ZoneJungle` (`:31396`).
     pub player_zone_jungle: bool,
 }
 
-/// The balance factor `num675` (`NPC.cs:31131-31139`): `GetMyBalance()`
-/// (solo 1f, `:18485-18488`), `+3f` under `getGoodWorld` (`:31134`),
+/// The balance factor `num675` (`NPC.cs:31391-31399`): `GetMyBalance()`
+/// (solo 1f, `:18532-18535`), `+3f` under `getGoodWorld` (`:31394`),
 /// then `*2f` when the target is out of BOTH the temple and the jungle
 /// OR above the surface line — the C# compares
-/// `(double)player.Center.Y < Main.worldSurface * 16.0` (`:31136`), a
+/// `(double)player.Center.Y < Main.worldSurface * 16.0` (`:31396`), a
 /// DOUBLE comparison against the f64 surface row.
 pub fn balance_factor(flags: Style46Flags, player_center_y: f32, world_surface: f64) -> f32 {
-    // `:31131` — the solo GetMyBalance fold.
+    // `:31391` — the solo GetMyBalance fold.
     let mut num675 = 1.0f32;
-    // `:31132-31135`.
+    // `:31392-31395`.
     if flags.get_good_world {
         num675 += 3.0;
     }
-    // `:31136-31139`.
+    // `:31396-31399`.
     if (!flags.player_zone_temple && !flags.player_zone_jungle)
         || (player_center_y as f64) < world_surface * 16.0
     {
@@ -119,10 +119,10 @@ pub fn balance_factor(flags: Style46Flags, player_center_y: f32, world_surface: 
     num675
 }
 
-/// `NPC.AI()`'s aiStyle-46 arm (`NPC.cs:31129-31346`) — the attached
+/// `NPC.AI()`'s aiStyle-46 arm (`NPC.cs:31389-31611`) — the attached
 /// Golem head's whole tick. `world.golem_present/golem_x/golem_y` carry
 /// `NPC.golemBoss` + `Main.npc[golemBoss].Center` (the sim's
-/// write-through, `NPC.cs:19507`); the head's tether does NOT fold the
+/// write-through, `NPC.cs:19558`); the head's tether does NOT fold the
 /// body's velocity (the fists' `golem_vx` term is aiStyle-47 only,
 /// `World.golem_vx`'s doc).
 pub fn golem_head_step(
@@ -133,13 +133,13 @@ pub fn golem_head_step(
     rng: &mut UnifiedRandom,
 ) {
     let (pcx, pcy) = player.center();
-    // `:31131-31139` — the balance factor reads `Main.player[this.target]`.
+    // `:31391-31399` — the balance factor reads `Main.player[this.target]`.
     // The attached head spawns with `target = 255`, the reserved EMPTY
-    // player (`NPC.cs:261`/`:5251-5253`/`:19524`), whose zone flags are
+    // player (`NPC.cs:262`/`:5253`/`:19575`), whose zone flags are
     // both false and whose centre is the (0,0) default: the enrage `*2`
     // therefore rides EVERY opening tick until the first `TargetClosest`
-    // inside the phase-0 fire block (`:31190`). The `+3` good-world term
-    // is GLOBAL (`Main.getGoodWorld`, `:31132-31135`), independent of the
+    // inside the phase-0 fire block (`:31451`). The `+3` good-world term
+    // is GLOBAL (`Main.getGoodWorld`, `:31392-31395`), independent of the
     // target slot, so it must survive the empty-slot branch: only the two
     // zone flags and the centre Y belong to the empty target. Feeding the
     // branch the session player's zones instead shifts the whole opening
@@ -157,8 +157,8 @@ pub fn golem_head_step(
     } else {
         balance_factor(flags, pcy, world.world_surface)
     };
-    // `:31140` — `noTileCollide = true`: the raw integration at the tail.
-    // `:31141-31145` — the body-gone kill: StrikeNPCNoInteraction(9999,
+    // `:31400` — `noTileCollide = true`: the raw integration at the tail.
+    // `:31401-31405` — the body-gone kill: StrikeNPCNoInteraction(9999,
     // 0f, 0) folds to hp = 0, and the C# RETURNS before any velocity or
     // counter write.
     if !world.golem_present {
@@ -168,29 +168,29 @@ pub fn golem_head_step(
     let (w, _h) = npc.size();
     let (cx, cy) = npc.center();
     let scale = npc.scale;
-    // `:31146-31164` — the dock tether. num676 = 100f; the dock is the
+    // `:31406-31424` — the dock tether. num676 = 100f; the dock is the
     // body's centre offset (-3, -57) * scale (the X offset subtracted
-    // AFTER the delta, `:31150` — same result, kept in the C#'s order).
+    // AFTER the delta, `:31411` — same result, kept in the C#'s order).
     let num676 = 100.0f32;
     let mut num677 = world.golem_x - cx;
     let num678 = world.golem_y - cy - 57.0 * scale;
     num677 -= 3.0 * scale;
     let mut num679 = (num677 * num677 + num678 * num678).sqrt();
     if num679 < num676 {
-        // `:31152-31157` — inside the 100 ring: the RAW delta velocity
+        // `:31413-31418` — inside the 100 ring: the RAW delta velocity
         // (a hard snap, not an approach), rotation zeroed.
         npc.rotation = 0.0;
         npc.vx = num677;
         npc.vy = num678;
     } else {
-        // `:31158-31164` — outside: normalize to the 100 speed, the
+        // `:31419-31424` — outside: normalize to the 100 speed, the
         // tilt rides the WRITTEN velocity.X * 0.1f.
         num679 = num676 / num679;
         npc.vx = num677 * num679;
         npc.vy = num678 * num679;
         npc.rotation = npc.vx * 0.1;
     }
-    // `:31165-31173` — the spawn fade: alpha -= 10 floored at 0 (the
+    // `:31426-31434` — the spawn fade: alpha -= 10 floored at 0 (the
     // u8 saturating_sub is the C#'s `if (alpha < 0) alpha = 0`), and
     // ai[1] pinned at 30 every fade tick.
     if npc.alpha > 0 {
@@ -198,40 +198,29 @@ pub fn golem_head_step(
         npc.ai[1] = 30.0;
     }
     // The session-player candidate for the arm's TargetClosest calls
-    // (`NPC.cs:77652-77781` via npc_target) — the zombie wiring's stock
-    // aggro/noAggro/tank fields (S1-D-3p: the stealth/tank systems are
-    // unported). The ticker is 0 until the caller migration (the
-    // zombie precedent).
-    let cand = TargetCandidate {
-        active: true,
-        dead: player.dead,
-        ghost: false,
-        x: player.x,
-        y: player.y,
-        width: crate::player::WIDTH as i32,
-        height: crate::player::HEIGHT as i32,
-        aggro: 0,
-        item_animation: player.frame_inputs.swing_anim as i32,
-        npc_type_no_aggro: false,
-        tank_pet: None,
-    };
+    // (`NPC.cs:78605-78737` via npc_target) — the shared slot-0 seam
+    // reads the LIVE `Player.aggro` (`:78641`), the per-kind
+    // `npcTypeNoAggro[246]` (`:78642`), `itemAnimation > 0` via
+    // `swing_active` (`:78703`), the 20×42 box and the tank-pet slot. The
+    // ticker is 0 until the caller migration (the zombie precedent).
+    let cand = session_candidate_for(player, crate::npc::NpcKind::GolemHead);
     if npc.ai[0] == 0.0 {
-        // `:31174-31206` — phase 0: the plain ++ then the balance-scaled
+        // `:31435-31468` — phase 0: the plain ++ then the balance-scaled
         // window adds. num680 = 300; the window is the first/last 20
         // (`ai[1] < 20f || ai[1] > (float)(num680 - 20)`, both STRICT).
         npc.ai[1] += 1.0;
         let num680 = 300;
         if npc.ai[1] < 20.0 || npc.ai[1] > (num680 - 20) as f32 {
-            // `:31180-31181` — 2f * (num675 - 1f) / 3f, mouth open.
+            // `:31441-31442` — 2f * (num675 - 1f) / 3f, mouth open.
             npc.ai[1] += 2.0 * (num675 - 1.0) / 3.0;
             npc.local_ai[0] = 1.0;
         } else {
-            // `:31185-31186` — 1f * (num675 - 1f) / 2f, mouth closed.
+            // `:31446-31447` — 1f * (num675 - 1f) / 2f, mouth closed.
             npc.ai[1] += 1.0 * (num675 - 1.0) / 2.0;
             npc.local_ai[0] = 0.0;
         }
         if npc.ai[1] >= num680 as f32 {
-            // `:31188-31205` — the fireball: TargetClosest FIRST, the
+            // `:31449-31466` — the fireball: TargetClosest FIRST, the
             // counter reset, then the 8-speed aim from Center + (0, 10).
             target_closest(npc, world, &[cand], true, 46, 0);
             npc.ai[1] = 0.0;
@@ -243,7 +232,7 @@ pub fn golem_head_step(
             let num684 = num681 / (num682 * num682 + num683 * num683).sqrt();
             num682 *= num684;
             num683 *= num684;
-            // `:31199-31203` — 258 (GolemFireball), dmg 18, knockback 0.
+            // `:31461-31465` — 258 (GolemFireball), dmg 18, knockback 0.
             npc.wants_hostile_shot.push((
                 crate::projectile::GOLEM_FIREBALL,
                 sx,
@@ -254,9 +243,9 @@ pub fn golem_head_step(
             ));
         }
     } else if npc.ai[0] == 1.0 {
-        // `:31207-31260` — phase 1: TargetClosest EVERY tick, then the
+        // `:31469-31523` — phase 1: TargetClosest EVERY tick, then the
         // three-way head turn about Center.X ± width (the FULL width,
-        // not half — `:31211`/`:31216`) with the ±40 muzzle offset.
+        // not half — `:31473`/`:31478`) with the ±40 muzzle offset.
         target_closest(npc, world, &[cand], true, 46, 0);
         let mut sx84 = cx;
         let sy84 = cy + 10.0 * scale;
@@ -269,10 +258,10 @@ pub fn golem_head_step(
         } else {
             npc.local_ai[1] = 0.0;
         }
-        // The FindFrame/render mirror (`NPC.cs:72953-72959` reads
+        // The FindFrame/render mirror (`NPC.cs:73901-73907` reads
         // localAI[1]; the port's case-246 arm reads head_turn).
         npc.head_turn = npc.local_ai[1] as i32;
-        // `:31225-31234` — num688 = (num675 + 3f) / 4f; the fireball
+        // `:31487-31496` — num688 = (num675 + 3f) / 4f; the fireball
         // cadence doubles/triples under the 40%/20% life tiers — DOUBLE
         // comparisons (`(double)life < (double)lifeMax * 0.4`).
         let num688 = (num675 + 3.0) / 4.0;
@@ -283,7 +272,7 @@ pub fn golem_head_step(
         if (npc.hp as f64) < (npc.max_hp as f64) * 0.2 {
             npc.ai[1] += num688;
         }
-        // `:31235-31243` — the mouth window on the post-add counter.
+        // `:31497-31505` — the mouth window on the post-add counter.
         let num689 = 300;
         if npc.ai[1] < 20.0 || npc.ai[1] > (num689 - 20) as f32 {
             npc.local_ai[0] = 1.0;
@@ -291,7 +280,7 @@ pub fn golem_head_step(
             npc.local_ai[0] = 0.0;
         }
         if npc.ai[1] >= num689 as f32 {
-            // `:31244-31259` — the second TargetClosest of the fire
+            // `:31506-31522` — the second TargetClosest of the fire
             // tick, the reset, the 8-speed 258 at dmg 24 from the
             // turn-offset muzzle (vector84 computed at the phase head).
             target_closest(npc, world, &[cand], true, 46, 0);
@@ -311,11 +300,11 @@ pub fn golem_head_step(
                 24,
             ));
         }
-        // `:31261-31277` — the beam cadence: num688 per tick, +num688
+        // `:31524-31540` — the beam cadence: num688 per tick, +num688
         // at each of the life < lifeMax/3, /4, /5 tiers — INTEGER
         // divisions (`this.life < this.lifeMax / 3`, int/int), NOT the
         // fireball's double tiers; +4f while the 1×1 centre walk
-        // cannot hit the player (`Collision.CanHit`, `:31274`).
+        // cannot hit the player (`Collision.CanHit`, `:31537`).
         npc.ai[2] += num688;
         if npc.hp < npc.max_hp / 3 {
             npc.ai[2] += num688;
@@ -329,14 +318,14 @@ pub fn golem_head_step(
         if !crate::projectile::can_hit(world, cx, cy, 1.0, 1.0, pcx, pcy, 1.0, 1.0) {
             npc.ai[2] += 4.0;
         }
-        // `:31278` — the gate: ai[2] > (float)(60 + Main.rand.Next(600)).
+        // `:31541` — the gate: ai[2] > (float)(60 + Main.rand.Next(600)).
         // The draw happens EVERY phase-1 tick (the C# evaluates the
         // right-hand side unconditionally) — the arm's ONLY rand call.
         if npc.ai[2] > (60 + rng.next_max(600)) as f32 {
             npc.ai[2] = 0.0;
-            // `:31281-31282` — 259 (GolemEyeBeam), dmg 28.
+            // `:31544-31545` — 259 (GolemEyeBeam), dmg 28.
             if npc.local_ai[1] == 0.0 {
-                // `:31283-31310` — in-band: TWO shots from ±18 * scale
+                // `:31546-31574` — in-band: TWO shots from ±18 * scale
                 // at the 11 speed, the 3-tick lead, timeLeft = 300.
                 for num699 in 0..2 {
                     let mut sx = cx;
@@ -362,7 +351,7 @@ pub fn golem_head_step(
                     ));
                 }
             } else if npc.local_ai[1] != 0.0 {
-                // `:31311-31335` — a side turn: ONE shot from ±30 *
+                // `:31575-31599` — a side turn: ONE shot from ±30 *
                 // scale at the 12 speed, the same lead + timeLeft.
                 let mut sx = cx;
                 let sy = cy - 22.0 * scale;
@@ -388,7 +377,7 @@ pub fn golem_head_step(
             }
         }
     }
-    // `:31338-31345` — the tail phase gate: life < lifeMax / 2, an
+    // `:31603-31610` — the tail phase gate: life < lifeMax / 2, an
     // INTEGER division (25000/2 is exact, but the odd-max_hp scaling
     // rows floor — keep int/int).
     if npc.hp < npc.max_hp / 2 {
@@ -396,20 +385,17 @@ pub fn golem_head_step(
     } else {
         npc.ai[0] = 0.0;
     }
-    // The arm (`:31129-31346`) never writes `direction`/`spriteDirection`;
+    // The arm (`:31389-31611`) never writes `direction`/`spriteDirection`;
     // the `TargetClosest` calls own `facing`, and `sprite_dir` keeps the
-    // ctor's `-1` (`NPC.cs:6515`), so the head is never horizontally
-    // mirrored (FindFrame case 246 writes only `frame.Y`, `:72931-72961`).
-    // `noTileCollide` integration (`NPC.Update`'s position += velocity,
-    // the `integrate_no_tile_collide` shape) + the port-local below-world
-    // kill. No C# counterpart was found (`NPC.cs`/`Main.cs`; audit B4 is
-    // ambiguous about a `Main.UpdateNPCs` site), so it is kept only as the
-    // golem family's standing guard, unreachable for the body-tethered head.
+    // ctor's `-1` (`NPC.cs:6529`), so the head is never horizontally
+    // mirrored (FindFrame case 246 writes only `frame.Y`, `:73879-73910`).
+    // `:31400` — `noTileCollide = true`: `NPC.Update`'s `position +=
+    // velocity` integration (`NPC.cs:91733-91742`, the
+    // `integrate_no_tile_collide` shape). Despawn is `CheckActive()`
+    // (`NPC.cs:91753`) — the arm itself (`:31389-31611`) kills only on
+    // `golemBoss < 0` (`:31401-31405`), never on depth.
     npc.x += npc.vx;
     npc.y += npc.vy;
-    if npc.y > world.height as f32 * TILE_PX + 400.0 {
-        npc.hp = 0;
-    }
 }
 
 #[cfg(test)]
@@ -442,7 +428,7 @@ mod tests {
         Style46Flags::default()
     }
 
-    /// `NPC.cs:31146-31157` — inside the 100 ring the tether writes the
+    /// `NPC.cs:31406-31418` — inside the 100 ring the tether writes the
     /// RAW delta (a snap, not the old stand-in's accel toward it) and
     /// zeroes the rotation; the dock is the body centre + (-3, -57) *
     /// scale.
@@ -471,7 +457,7 @@ mod tests {
         assert_eq!(h2.vy, 0.0);
     }
 
-    /// `NPC.cs:31158-31164` — outside the ring the velocity normalizes
+    /// `NPC.cs:31419-31424` — outside the ring the velocity normalizes
     /// to exactly 100 and the rotation is velocity.X * 0.1f.
     #[test]
     fn s1_d_3_s46_the_far_tether_caps_at_100_and_tilts() {
@@ -485,7 +471,7 @@ mod tests {
         assert_eq!(head.rotation, -6.0, "velocity.X * 0.1");
     }
 
-    /// `NPC.cs:31165-31173` + SetDefaults `:12191` — the 255 alpha
+    /// `NPC.cs:31426-31434` + SetDefaults `:12231` — the 255 alpha
     /// fades by 10 a tick (26 ticks to zero) and pins ai[1] = 30 each
     /// fade tick BEFORE the phase machine adds to it.
     #[test]
@@ -506,7 +492,7 @@ mod tests {
         assert_eq!(head.ai[1], 33.0, "the pin lifts after the fade");
     }
 
-    /// `NPC.cs:31141-31145` — golemBoss < 0: the 9999 no-interaction
+    /// `NPC.cs:31401-31405` — golemBoss < 0: the 9999 no-interaction
     /// strike (the hp = 0 fold) and the RETURN before any write.
     #[test]
     fn s1_d_3_s46_the_body_gone_arm_kills_without_moving() {
@@ -523,7 +509,7 @@ mod tests {
         assert_eq!(head.x, 1597.0 - 35.0 + 50.0, "no integration");
     }
 
-    /// `NPC.cs:31338-31345` — the tail gate is life < lifeMax / 2
+    /// `NPC.cs:31603-31610` — the tail gate is life < lifeMax / 2
     /// (INTEGER): at exactly half the head stays phase 0.
     #[test]
     fn s1_d_3_s46_the_phase_gate_is_integer_half_life() {
@@ -541,7 +527,7 @@ mod tests {
         assert_eq!(head.ai[0], 0.0);
     }
 
-    /// `NPC.cs:31188-31204` — the phase-0 fireball: 258 at dmg 18, the
+    /// `NPC.cs:31449-31465` — the phase-0 fireball: 258 at dmg 18, the
     /// 8-speed NORMALIZED aim (the old stand-in passed the raw delta),
     /// the spawn at Center + (0, 10 * scale), the counter reset.
     #[test]
@@ -561,14 +547,14 @@ mod tests {
         assert_eq!(kind, crate::projectile::GOLEM_FIREBALL);
         assert_eq!(dmg, 18, "the phase-0 damage");
         assert_eq!(sx, cx, "the muzzle x");
-        assert_eq!(sy, cy + 10.0, "the muzzle y (:31192)");
+        assert_eq!(sy, cy + 10.0, "the muzzle y (:31453)");
         let speed = (vx * vx + vy * vy).sqrt();
         assert!((speed - 8.0).abs() < 1e-3, "the 8 speed ({speed})");
         assert_eq!(head.ai[1], 0.0, "the reset");
-        assert_eq!(head.target, 0, "TargetClosest ran (:31190)");
+        assert_eq!(head.target, 0, "TargetClosest ran (:31451)");
     }
 
-    /// `NPC.cs:31207-31259` — phase 1: the three-way turn about
+    /// `NPC.cs:31469-31522` — phase 1: the three-way turn about
     /// Center.X ± the FULL width, the ±40 muzzle, the dmg-24 fireball.
     #[test]
     fn s1_d_3_s46_the_phase1_fireball_takes_the_side_offset() {
@@ -595,7 +581,7 @@ mod tests {
         }
         let ((_, sx, sy, vx, vy, dmg), cx, cy) = fired.expect("the phase-1 fireball");
         assert_eq!(dmg, 24);
-        assert_eq!(sx, cx + 40.0, "the +40 side muzzle (:31219)");
+        assert_eq!(sx, cx + 40.0, "the +40 side muzzle (:31481)");
         assert_eq!(sy, cy + 10.0);
         let speed = (vx * vx + vy * vy).sqrt();
         assert!((speed - 8.0).abs() < 1e-3, "the 8 speed");
@@ -609,8 +595,8 @@ mod tests {
         assert_eq!(h2.head_turn, -1);
     }
 
-    /// `NPC.cs:31178-31186` / `:31236-31243` — localAI[0] (the mouth
-    /// flag FindFrame case 246 reads, `:72934`/`:72945`) is written by
+    /// `NPC.cs:31439-31447` / `:31498-31505` — localAI[0] (the mouth
+    /// flag FindFrame case 246 reads, `:73882`/`:73893`) is written by
     /// the AI on the first/last 20 of the 300 cadence, both phases.
     #[test]
     fn s1_d_3_s46_the_mouth_flag_rides_the_window() {
@@ -644,7 +630,7 @@ mod tests {
         assert_eq!(head.local_ai[0], 1.0, "297.5 > 280");
     }
 
-    /// `NPC.cs:31261-31273` — the beam tiers are INTEGER divisions:
+    /// `NPC.cs:31524-31536` — the beam tiers are INTEGER divisions:
     /// 25000/3 = 8333, so hp == 8333 takes NO tier add (the float
     /// 8333.33 comparison would); hp == 8332 takes exactly one.
     #[test]
@@ -677,7 +663,7 @@ mod tests {
         assert_eq!(head.ai[2], 5.0);
     }
 
-    /// `NPC.cs:31274-31277` — the blocked 1×1 centre walk adds 4f to
+    /// `NPC.cs:31537-31540` — the blocked 1×1 centre walk adds 4f to
     /// the beam cadence.
     #[test]
     fn s1_d_3_s46_the_beam_gate_adds_four_when_blocked() {
@@ -700,7 +686,7 @@ mod tests {
         assert_eq!(head.ai[2], 1.25 + 4.0, "num688 + the blocked +4");
     }
 
-    /// `NPC.cs:31278-31335` — the volley: ai[2] preset past the max
+    /// `NPC.cs:31541-31599` — the volley: ai[2] preset past the max
     /// threshold (659) fires regardless of the draw; in-band TWO 259s
     /// at dmg 28 / speed 11 from ±18 with the 3-tick lead; a side turn
     /// ONE at speed 12 from ±30.
@@ -790,7 +776,7 @@ mod tests {
         }
     }
 
-    /// `NPC.cs:31131-31139` — the balance table: solo 1, the enrage x2
+    /// `NPC.cs:31391-31399` — the balance table: solo 1, the enrage x2
     /// out of the zones OR above the surface, the ftw +3 BEFORE the x2.
     #[test]
     fn s1_d_3_s46_the_balance_enrage_table() {

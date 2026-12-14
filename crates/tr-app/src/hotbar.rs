@@ -117,7 +117,11 @@ impl SelectionState {
         self.buffered = -1;
         self.overridden = -1;
         // `:536-539`: an air hold at 10+ falls back to the hotbar slot.
-        if sel >= 10 && inv.get(sel).is_some_and(|s| s.count == 0) {
+        // `sel` may be a coins/ammo carry index (50..57) that this seam
+        // cannot read (`inv` is the 50-slot grid only) — treat it as air so
+        // the fallback always runs and a carry index is never returned to
+        // the unchecked `App.selected` readers.
+        if sel >= 10 && (sel >= INV || inv[sel].is_air()) {
             sel = self.hotbar;
         }
         // `:540-543` -> `OverrideSelection` (`:464-484`): the override
@@ -136,6 +140,12 @@ impl SelectionState {
                 sel = item;
             }
         }
+        // A coins/ammo carry index (50..57) can never reach the live slot —
+        // every reader indexes the 50-slot grid unchecked; fall to the latch.
+        if sel >= INV {
+            sel = self.hotbar;
+        }
+        debug_assert!(sel < INV);
         if sel != old {
             // `:544-547`: `OnSelectionChanged(hasBufferedChange &&
             // !HasActiveOverride)` — the override state is read AFTER the
@@ -704,7 +714,7 @@ mod tests {
         inv[1] = slot(282, 5); // the glowstick
         inv[6] = slot(8, 10); // the torch
         let (coins, ammo) = empty_carry();
-        // The mouse stays within 200 px of the centre (168, 181).
+        // The mouse stays within 200 px of the centre (170, 181).
         let c = ctx(&w, &inv, &coins, &ammo, (176.0, 176.0), false);
         assert_eq!(smart_select_lookup(&c, true, 0), Some(6));
     }

@@ -163,6 +163,20 @@ pub struct JourneyMenu {
     /// `UIScrollbar._isHoveringOverHandle` (`UIScrollbar.cs:25,113-120`) for the
     /// duplication scrollbar's handle tint + hover sound.
     pub scroll_hover: bool,
+    /// `UISliderBase.CurrentLockedSlider` (`UISliderBase.cs:13`) — the
+    /// frame-to-frame drag latch of `UIVerticalSlider` (`UIVerticalSlider.cs:
+    /// 41-74`): `:42-45` clears it on `!Main.mouseLeft || IgnoreMouseInterface`,
+    /// `:71-74` locks the aimed (hovered) slider while the latch is free, and
+    /// `:54-70` then writes `_slideKeyboardAction(sliderValueThatWasSet)` every
+    /// held frame even off the bar — note `sliderValueThatWasSet` is the `out`
+    /// param that stays `0f` when the bar is not hovered (`:83,135-140`), so
+    /// the off-bar held frames re-apply the bottom, not the pointer value.
+    /// Only one slider panel is open at a time (`time_sub` / `weather_sub` /
+    /// `personal_sub` / category 5), so a single bool replaces the C#
+    /// element-identity comparison; each held-drag arm keeps its own panel
+    /// guard. `false` = no press captured the slider. a13-jour-01-2.
+    #[allow(dead_code)] // the held-drag arms live in `crate::app::journey_clicks`
+    pub slider_lock: bool,
 }
 
 impl Default for JourneyMenu {
@@ -197,6 +211,7 @@ impl Default for JourneyMenu {
             confirm_hovered: false,
             hovered_difficulty_icon: -1,
             scroll_hover: false,
+            slider_lock: false,
         }
     }
 }
@@ -431,10 +446,16 @@ pub(crate) fn mouse_over_chrome(l: &Layout, m: &JourneyMenu, mouse: Vec2) -> boo
         return true;
     }
     match m.category {
-        // The `_infiniteItemsWindow` panel (duplication/research), which also
-        // contains the filter strip (`:151-158`,
-        // `UICreativeItemsInfiniteFilteringOptions.cs:40-44`).
-        CATEGORY_DUPLICATION | CATEGORY_RESEARCH => in_rect(mouse, l.window),
+        // The research page blocks only on its 170x170 sacrifice panel: the
+        // Hover handlers are attached to that UIPanel alone
+        // (`UICreativeInfiniteItemsDisplay.cs:209-217`) and
+        // `UICreativeInfiniteItemsDisplay_OnUpdate` appends no other rect on
+        // this page (`:548-551`), so the rest of the 480-px window is inert.
+        CATEGORY_RESEARCH => in_rect(mouse, l.research_panel),
+        // The duplication page blocks on its background panel (`:167-171`)
+        // and on the filter strip, which overhangs the panel's top
+        // (`UICreativeItemsInfiniteFilteringOptions.cs:40-44`).
+        CATEGORY_DUPLICATION => in_rect(mouse, l.dup_panel) || in_rect(mouse, l.filter_strip),
         CATEGORY_TIME => {
             in_rect(mouse, time_strip(l))
                 || (m.time_sub == 1 && in_rect(mouse, time_slider_panel(l)))
@@ -1250,15 +1271,31 @@ pub fn grid_items(
             .cmp(&rank(b))
             .then_with(|| creative_group_order(a).cmp(&creative_group_order(b)))
             // `Alphabetical.Compare` (`SortingSteps.cs:143-146`) is
-            // `x.Name.CompareTo(y.Name)` — culture-sensitive collation. The
-            // port compares ordinal `str` order: std carries no locale
-            // collation and the crate has no ICU dependency, so this is the
-            // same deliberate deviation as `save_list::sort_players` /
-            // `workshop_publish` (only same-cell ties with mixed-case or
-            // non-ASCII localised names can order differently).
-            .then_with(|| crate::lang::item_name(a).cmp(&crate::lang::item_name(b)))
+            // `x.Name.CompareTo(y.Name)` — culture-sensitive collation
+            // (`CompareOptions.None`). std carries no locale collation and the
+            // crate has no ICU dependency, so [`compare_culture`] approximates
+            // it; full NLS/ICU parity remains out of scope (see the note in
+            // `docs/ANALYSIS.md`).
+            .then_with(|| compare_culture(&crate::lang::item_name(a), &crate::lang::item_name(b)))
     });
     items
+}
+
+/// `string.CompareTo`'s culture-sensitive collation (`CompareOptions.None`),
+/// approximated without an ICU dependency: the primary key is the case-folded
+/// name with the apostrophe/hyphen removed (a linguistic collation gives them
+/// a near-zero primary weight), the secondary key is the raw names, so a
+/// lower/upper-case pair of one word still orders by case. Accented letters
+/// fall back to code-point order. Deliberate deviation, recorded on
+/// [`grid_items`].
+fn compare_culture(a: &str, b: &str) -> std::cmp::Ordering {
+    let key = |s: &str| -> String {
+        s.chars()
+            .filter(|&c| c != '\'' && c != '-')
+            .flat_map(|c| c.to_lowercase())
+            .collect()
+    };
+    key(a).cmp(&key(b)).then_with(|| a.cmp(b))
 }
 
 /// `ItemFilters.BySearch.FitsFilter` (`ItemFilters.cs:28-48`) + the
@@ -1323,9 +1360,15 @@ fn contains_ordinal_ignore_case(haystack: &str, needle: &str) -> bool {
     hay.windows(needle.len()).any(|w| w == needle.as_slice())
 }
 
-/// `char.ToUpperInvariant` (`OrdinalIgnoreCase`'s per-char fold).
+/// `char.ToUpperInvariant` (`OrdinalIgnoreCase`'s per-char fold): a strict
+/// one-to-one map, so a character whose uppercase form expands to several
+/// scalars ('ß' -> "SS") is left unchanged instead of keeping the first.
 fn fold_invariant(c: char) -> char {
-    c.to_uppercase().next().unwrap_or(c)
+    let mut upper = c.to_uppercase();
+    match (upper.next(), upper.next()) {
+        (Some(one), None) => one,
+        _ => c,
+    }
 }
 
 /// `UIDynamicItemCollection.UpdateSize` (`UIDynamicItemCollection.cs:160-165`):
@@ -1636,6 +1679,9 @@ fn draw_research_page(
     tracker: &ResearchTracker,
     mouse: Vec2,
     hover: &mut Hover,
+    // a10-s04-2: the live HUD pulse, so the sacrifice slot's animated item icon
+    // steps with `Main.Update`'s item-animation clock like C# `ItemSlot.Draw`.
+    pulse: super::UiPulse,
 ) {
     // The panel (`CreateBasicPanel`, `:149-156`): the default blue at *0.8.
     let bg = color::tint(color::mul(color::mul([63, 82, 151, 255], 0.7), 0.8));
@@ -1668,7 +1714,7 @@ fn draw_research_page(
         false,
         INVENTORY_SCALE,
         [1.0; 4],
-        super::UiPulse::default(),
+        pulse,
         // ctx 30 draws no background and takes no CoinSlot state; the cursor
         // is treated as air (no dim) and carries no dye.
         None,
@@ -1911,7 +1957,7 @@ fn draw_duplication_page(
                 false,
                 GRID_SCALE,
                 grid_tint(ctx),
-                super::UiPulse::default(),
+                pulse,
                 None,
                 -1,
                 true,
@@ -1932,7 +1978,7 @@ fn draw_duplication_page(
                 false,
                 GRID_SCALE,
                 grid_tint(ctx),
-                super::UiPulse::default(),
+                pulse,
                 None,
                 -1,
                 true,
@@ -1942,15 +1988,26 @@ fn draw_duplication_page(
     }
     r.pop_clip();
     // The scrollbar (`UIScrollbar.DrawSelf`): AutoHide is NOT set here
-    // (unlike crafting) — the bar always draws. The handle brightens to
-    // `White` while dragging or hovered (`:122`).
+    // (unlike crafting) — the bar always draws. The bar is a default
+    // `UIScrollbar` (`UICreativeInfiniteItemsDisplay.cs:187-194`), whose ctor
+    // picks `ColorTheme.Blue` -> the `Images/UI/Scrollbar` track
+    // (`UIScrollbar.cs:56-61`), not the Cyan `Scrollbar2`. The handle
+    // brightens to `White` while dragging or hovered (`:122`).
     let alpha = if m.scroll_drag.is_some() || m.scroll_hover {
         1.0
     } else {
         0.85
     };
-    panel::draw_scrollbar_handle_alpha(
-        r, lookups, l.scrollbar, view, max_view, scroll, false, alpha,
+    panel::draw_scrollbar_themed(
+        r,
+        lookups,
+        l.scrollbar,
+        view,
+        max_view,
+        scroll,
+        false,
+        lookups.ui_scrollbar_blue,
+        alpha,
     );
 
     // The Blue filter strip (`UICreativeItemsInfiniteFilteringOptions`,
@@ -2080,7 +2137,7 @@ pub fn draw(
     // The open category's window / strips.
     match m.category {
         CATEGORY_RESEARCH => {
-            draw_research_page(r, lookups, &l, m, tracker, mouse, &mut hover);
+            draw_research_page(r, lookups, &l, m, tracker, mouse, &mut hover, pulse);
             if in_rect(mouse, l.confirm) {
                 // `research_OnUpdate` (`:289-295`).
                 super::tooltip::draw_mouse_text(
@@ -2511,12 +2568,12 @@ fn draw_slider_chrome(
     r.push_ui_rect([fill[0], fy], [fill[2], fh], color::tint(filled));
     // The knob (`:100-104`): a (w+16)x4 white bar centred on the fill top
     // (+1 x), with a 2 px black inflate behind it. `destinationRectangle.
-    // Center.X` is the INTEGER `X + Width/2` (XNA `Rectangle`), so the
-    // half-width is truncated before the centring — sub-pixel parity.
-    // W6-UI-CRAFT.
+    // Center.X` is the INTEGER `X + Width/2` (XNA `Rectangle`), and
+    // `Utils.CenteredRectangle`'s `(int)` cast truncates its x — the whole
+    // expression, not just the half-width. W6-UI-CRAFT.
     let kw = fill[2] + 16.0;
     let cx = fill[0] + (fill[2] * 0.5).trunc();
-    let kx = cx + 1.0 - kw * 0.5;
+    let kx = (cx + 1.0 - kw * 0.5).trunc();
     r.push_ui_rect([kx - 2.0, fy - 4.0], [kw + 4.0, 8.0], [0.0, 0.0, 0.0, 1.0]);
     r.push_ui_rect([kx, fy - 2.0], [kw, 4.0], [1.0; 4]);
 }
@@ -2666,7 +2723,14 @@ fn draw_difficulty_slider(
     let rects = difficulty_icon_rects(panel, icon_size);
     for (i, sheet) in [3usize, 2, 1, 0].iter().enumerate() {
         if let Some(s) = lookups.wc_difficulty_icons[*sheet] {
-            super::push_whole(r, lookups, &s, rects[i], [1.0; 4]);
+            // `AddIndication` sets `RemoveFloatingPointsFromDrawPosition = true`
+            // (`CreativePowers.cs:1087`), and `UIImage.DrawSelf` floors the DRAW
+            // position (`UIImage.cs:98-101`) - the layout rect stays fractional
+            // for the hover/click test (`:2195`). Only y is fractional here.
+            let mut d = rects[i];
+            d[0] = d[0].floor();
+            d[1] = d[1].floor();
+            super::push_whole(r, lookups, &s, d, [1.0; 4]);
         }
     }
 }
@@ -3043,6 +3107,15 @@ mod tests {
         assert_eq!(m.remembered, (8, 100, 100));
         // A full row refuses (`:298-301`).
         assert_eq!(sacrifice_amounts(8, 15, &t), None);
+    }
+
+    #[test]
+    fn a_fresh_menu_holds_no_slider_lock() {
+        // a13-jour-01-2 — `UISliderBase.CurrentLockedSlider` (`UISliderBase.cs:13`)
+        // is null until a press aims a slider (`UIVerticalSlider.cs:71-74`) and
+        // is released on `!Main.mouseLeft` (`:42-45`).
+        let m = JourneyMenu::default();
+        assert!(!m.slider_lock);
     }
 
     #[test]

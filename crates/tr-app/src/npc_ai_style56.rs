@@ -132,7 +132,14 @@ pub fn style56_step(npc: &mut Npc, env: &mut Style56Env<'_>) {
     // `:32745-32747` — both centres through Entity.Center's FLOAT
     // halves (`Entity.cs:50-55`).
     let (cx, cy) = npc.center();
-    let p = &env.players[npc.target as usize];
+    // `:32745` — `Main.player[target]` is a fixed 255-slot array in the C#
+    // (always populated), so the port falls back to the inactive dummy slot
+    // instead of panic-indexing a shorter slice — same seam as
+    // npc_target.rs:282.
+    let p = env
+        .players
+        .get(npc.target as usize)
+        .unwrap_or(&crate::npc_target::NO_TARGET);
     let mut num832 = p.x + p.width as f32 / 2.0 - cx;
     let mut num833 = p.y + p.height as f32 / 2.0 - cy;
     // `:32748` — 12f / (float)Math.Sqrt(f32 sum of squares): the sqrt

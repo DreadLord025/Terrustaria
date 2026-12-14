@@ -32,7 +32,7 @@
 //! and witnessed against the source line-by-line.
 
 /// The style-pick inputs — the `Main` statics + `SceneMetrics` fields
-/// `DrawBackground_PickUndergroundBackgroundStyle` reads (`Main.cs:54033-54095`).
+/// `DrawBackground_PickUndergroundBackgroundStyle` reads (`Main.cs:55495-55580`).
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct BgStylePickInput {
     /// `Main.screenPosition` (unscaled screen-space top-left).
@@ -47,13 +47,13 @@ pub(crate) struct BgStylePickInput {
     pub rock_layer: f64,
     /// `Main.maxTilesY`.
     pub max_tiles_y: i32,
-    /// The `magmaLayer` local `DrawBackground` computes (`Main.cs:52814-52815`).
+    /// The `magmaLayer` local `DrawBackground` computes (`Main.cs:54274-54276`).
     pub magma_layer: f64,
     /// `Main.SceneMetrics.SnowTileCount` / `JungleTileCount`.
     pub snow_tile_count: i32,
     pub jungle_tile_count: i32,
     /// `SceneMetrics.SnowTileThreshold` (`SceneMetrics.cs:154-163`: 1500 normal,
-    /// 300 Skyblock — the caller picks; the port has no Skyblock scan yet).
+    /// 300 Skyblock — the caller picks via `scene::snow_tile_threshold`).
     pub snow_tile_threshold: i32,
     /// `SceneMetrics.JungleTileThreshold` (`SceneMetrics.cs:928`: 140).
     pub jungle_tile_threshold: i32,
@@ -67,15 +67,15 @@ pub(crate) struct BgStylePickInput {
     pub zone_glowshroom: bool,
 }
 
-/// `Main.DrawBackground_PickUndergroundBackgroundStyle` (`Main.cs:54033-54095`),
+/// `Main.DrawBackground_PickUndergroundBackgroundStyle` (`Main.cs:55495-55580`),
 /// verbatim: the cave-band pick, the snow/jungle count overrides, the beach and
 /// deep-cavern evil arms, and the glowshroom trump. No RNG.
 pub(crate) fn pick_underground_background_style(i: &BgStylePickInput) -> i32 {
-    // Main.cs:54035: the probe column is the screen CENTRE — `screenWidth / 2`
+    // Main.cs:55497: the probe column is the screen CENTRE — `screenWidth / 2`
     // is INTEGER division (both ints) before the float cast, then cast-after-
     // divide on the sum.
     let num = ((i.screen_pos[0] + (i.screen[0] as i32 / 2) as f32) / 16.0) as i32;
-    // Main.cs:54036-54037: `num2 = 3` is a dead store; the ternary chain picks
+    // Main.cs:55498-55499: `num2 = 3` is a dead store; the ternary chain picks
     // the band style and adds 3 (the classic cave sets are styles 3..10).
     let mut num2 = if num <= i.cave_back_x[0] {
         i.cave_back_style[0]
@@ -86,14 +86,14 @@ pub(crate) fn pick_underground_background_style(i: &BgStylePickInput) -> i32 {
     } else {
         i.cave_back_style[2]
     } + 3;
-    // Main.cs:54038-54041: the snow count override — STRICT `>` on the count and
+    // Main.cs:55512-55515: the snow count override — STRICT `>` on the count and
     // STRICT `<` on the depth gate, +1200 px lookahead, `maxTilesY - 250`.
     if i.snow_tile_count > i.snow_tile_threshold
         && (i.screen_pos[1] + i.screen[1] + 1200.0) / 16.0 < (i.max_tiles_y - 250) as f32
     {
         num2 = 1;
     }
-    // Main.cs:54042-54055: jungle beats snow only when it OUT-COUNTS it.
+    // Main.cs:55516-55529: jungle beats snow only when it OUT-COUNTS it.
     if i.jungle_tile_count > i.jungle_tile_threshold {
         if num2 == 1 {
             if i.jungle_tile_count > i.snow_tile_count {
@@ -103,7 +103,7 @@ pub(crate) fn pick_underground_background_style(i: &BgStylePickInput) -> i32 {
             num2 = 11;
         }
     }
-    // Main.cs:54056-54089: the beach arm trumps the depth arm (else-if).
+    // Main.cs:55530-55574: the beach arm trumps the depth arm (else-if).
     if i.zone_beach {
         num2 = if i.zone_corrupt {
             19
@@ -117,7 +117,7 @@ pub(crate) fn pick_underground_background_style(i: &BgStylePickInput) -> i32 {
     } else if ((i.screen_pos[1] / 16.0) as f64) > i.rock_layer + 60.0
         && ((i.screen_pos[1] / 16.0) as f64) < i.magma_layer - 60.0
     {
-        // Main.cs:54060: `(double)(Main.screenPosition.Y / 16f)` — the divide
+        // Main.cs:55545: `(double)(Main.screenPosition.Y / 16f)` — the divide
         // runs in f32 FIRST, then widens to f64 for both compares.
         if i.zone_snow {
             if i.zone_corrupt {
@@ -135,7 +135,7 @@ pub(crate) fn pick_underground_background_style(i: &BgStylePickInput) -> i32 {
             num2 = 14;
         }
     }
-    // Main.cs:54090-54093: glowshroom trumps everything.
+    // Main.cs:55575-55578: glowshroom trumps everything.
     if i.zone_glowshroom {
         num2 = 2;
     }
@@ -147,9 +147,9 @@ pub(crate) fn pick_underground_background_style(i: &BgStylePickInput) -> i32 {
 /// owned since phases 7-8) and the frame's `SceneMetrics` scan. `screen_pos`
 /// is `Main.screenPosition` (the caller's `camera - screen*0.5`, unscaled —
 /// the backdrop's identity `BackgroundViewMatrix`), `magma_layer` the
-/// `DrawBackground` local (`Main.cs:52812-52813`, `bg.rs::magma_layer_of`).
-/// The Skyblock snow-threshold variant (300, `SceneMetrics.cs:154-163`) is
-/// not ported — the normal 1500 always applies (the existing deviation).
+/// `DrawBackground` local (`Main.cs:54274-54276`, `bg.rs::magma_layer_of`).
+/// The Skyblock snow-threshold variant (300, `SceneMetrics.cs:154-163`) is read
+/// from `World.skyblock_low_tiles` via `tr_core::scene::snow_tile_threshold`.
 pub(crate) fn bg_style_pick_input(
     world: &tr_core::World,
     metrics: &tr_core::scene::SceneMetrics,
@@ -167,7 +167,9 @@ pub(crate) fn bg_style_pick_input(
         magma_layer,
         snow_tile_count: metrics.snow_tile_count,
         jungle_tile_count: metrics.jungle_tile_count,
-        snow_tile_threshold: tr_core::scene::thresholds::SNOW_TILE_NORMAL,
+        // SceneMetrics.cs:154-163: `SnowTileThreshold` = 300 when
+        // `WorldGen.Skyblock.lowTiles` (rides `World.skyblock_low_tiles`), else 1500.
+        snow_tile_threshold: tr_core::scene::snow_tile_threshold(world.skyblock_low_tiles),
         jungle_tile_threshold: tr_core::scene::thresholds::JUNGLE_TILE,
         zone_beach: metrics.zone_beach,
         zone_corrupt: metrics.zone_corrupt,
@@ -181,10 +183,10 @@ pub(crate) fn bg_style_pick_input(
 
 /// One style's `_drawBackground_tempBack[0..7]` sheet table —
 /// `Main.DrawBackground_UpdateBackgroundStyles`'s switch body
-/// (`Main.cs:53812-54008`), verbatim. The C# runs the whole switch twice
-/// (`undergroundBackground` then `oldUndergroundBackground`, `:53804-53810`);
+/// (`Main.cs:55274-55470`), verbatim. The C# runs the whole switch twice
+/// (`undergroundBackground` then `oldUndergroundBackground`, `:55266-55272`);
 /// the port exposes one pure call per style. Slots the switch never writes
-/// stay 0 (`Array.Clear`, `:53811`); `LoadBackground(0)` (`Main.cs:59039-59045`)
+/// stay 0 (`Array.Clear`, `:55273`); `LoadBackground(0)` (`Main.cs:60679-60685`)
 /// still runs for them — `Background_0` is the sky gradient sheet, so the
 /// width/height statics get its dims, but no draw arm consumes slot 0's id.
 pub(crate) fn background_style_sheets(
@@ -194,10 +196,10 @@ pub(crate) fn background_style_sheets(
     hell_back_style: i32,
     world_id: i32,
 ) -> [i32; 7] {
-    let mut back = [0i32; 7]; // Main.cs:53811: Array.Clear(tempBack)
+    let mut back = [0i32; 7]; // Main.cs:55273: Array.Clear(tempBack)
     match style {
         0 => {
-            // Main.cs:53814-53821: the classic set.
+            // Main.cs:55276-55283: the classic set.
             back[0] = 1;
             back[1] = 2;
             back[2] = 4;
@@ -206,7 +208,7 @@ pub(crate) fn background_style_sheets(
             back[5] = 5; // dead store: the hellBackStyle tail overrides it
         }
         1 => {
-            // Main.cs:53822-53852: the ice cavern, four iceBackStyle variants.
+            // Main.cs:55284-55314: the ice cavern, four iceBackStyle variants.
             // NOTE the write ORDER: [1], [3], [0], [2] — kept verbatim.
             match ice_back_style {
                 0 => {
@@ -237,7 +239,7 @@ pub(crate) fn background_style_sheets(
             back[4] = 128 + hell_back_style;
         }
         2 => {
-            // Main.cs:53853-53859: glowshroom.
+            // Main.cs:55315-55321: glowshroom.
             back[0] = 62;
             back[1] = 63;
             back[2] = 64;
@@ -245,7 +247,7 @@ pub(crate) fn background_style_sheets(
             back[4] = 143 + hell_back_style;
         }
         3 => {
-            // Main.cs:53860-53866.
+            // Main.cs:55322-55328.
             back[0] = 66;
             back[1] = 67;
             back[2] = 68;
@@ -253,7 +255,7 @@ pub(crate) fn background_style_sheets(
             back[4] = 128 + hell_back_style;
         }
         4 => {
-            // Main.cs:53867-53873: shares the 68 band with style 3.
+            // Main.cs:55329-55335: shares the 68 band with style 3.
             back[0] = 70;
             back[1] = 71;
             back[2] = 68;
@@ -261,7 +263,7 @@ pub(crate) fn background_style_sheets(
             back[4] = 128 + hell_back_style;
         }
         5 => {
-            // Main.cs:53874-53880.
+            // Main.cs:55336-55342.
             back[0] = 73;
             back[1] = 74;
             back[2] = 75;
@@ -269,7 +271,7 @@ pub(crate) fn background_style_sheets(
             back[4] = 131 + hell_back_style;
         }
         6 => {
-            // Main.cs:53881-53887.
+            // Main.cs:55343-55349.
             back[0] = 77;
             back[1] = 78;
             back[2] = 79;
@@ -277,7 +279,7 @@ pub(crate) fn background_style_sheets(
             back[4] = 134 + hell_back_style;
         }
         7 => {
-            // Main.cs:53888-53894: style 6 with the 81/82 rock pair.
+            // Main.cs:55350-55356: style 6 with the 81/82 rock pair.
             back[0] = 77;
             back[1] = 81;
             back[2] = 79;
@@ -285,7 +287,7 @@ pub(crate) fn background_style_sheets(
             back[4] = 134 + hell_back_style;
         }
         8 => {
-            // Main.cs:53895-53901.
+            // Main.cs:55357-55363.
             back[0] = 83;
             back[1] = 84;
             back[2] = 85;
@@ -293,7 +295,7 @@ pub(crate) fn background_style_sheets(
             back[4] = 137 + hell_back_style;
         }
         9 => {
-            // Main.cs:53902-53908.
+            // Main.cs:55364-55370.
             back[0] = 83;
             back[1] = 87;
             back[2] = 88;
@@ -301,7 +303,7 @@ pub(crate) fn background_style_sheets(
             back[4] = 137 + hell_back_style;
         }
         10 => {
-            // Main.cs:53909-53915.
+            // Main.cs:55371-55377.
             back[0] = 121;
             back[1] = 122;
             back[2] = 123;
@@ -309,7 +311,7 @@ pub(crate) fn background_style_sheets(
             back[4] = 140 + hell_back_style;
         }
         11 => {
-            // Main.cs:53916-53933: jungle, two jungleBackStyle variants.
+            // Main.cs:55378-55395: jungle, two jungleBackStyle variants.
             if jungle_back_style == 0 {
                 back[0] = 153;
                 back[1] = 147;
@@ -325,55 +327,55 @@ pub(crate) fn background_style_sheets(
             }
         }
         12 | 13 | 14 => {
-            // Main.cs:53934-53953: the deep evil caverns — style 3's sheets with
+            // Main.cs:55396-55415: the deep evil caverns — style 3's sheets with
             // a worldID-rolled evil rock row. [3] is written AFTER [4] here.
             back[0] = 66;
             back[1] = 67;
             back[2] = 68;
             back[4] = 128 + hell_back_style;
             back[3] = match style {
-                12 => 193 + world_id % 4, // Main.cs:53944
-                13 => 188 + world_id % 5, // Main.cs:53947
-                _ => 197 + world_id % 3,  // Main.cs:53950 (style 14)
+                12 => 193 + world_id % 4, // Main.cs:55406
+                13 => 188 + world_id % 5, // Main.cs:55409
+                _ => 197 + world_id % 3,  // Main.cs:55412 (style 14)
             };
         }
         15..=17 => {
-            // Main.cs:53955-53974: the deep snow evil caverns — ice style 0's
+            // Main.cs:55417-55436: the deep snow evil caverns — ice style 0's
             // sheets with an evil ice rock row.
             back[0] = 40;
             back[1] = 33;
             back[2] = 34;
             back[4] = 128 + hell_back_style;
             back[3] = match style {
-                15 => 200,                    // Main.cs:53964
-                16 => 201 + world_id % 2,     // Main.cs:53967
-                _ => 203 + world_id % 4,      // Main.cs:53970 (style 17)
+                15 => 200,                    // Main.cs:55426
+                16 => 201 + world_id % 2,     // Main.cs:55429
+                _ => 203 + world_id % 4,      // Main.cs:55432 (style 17)
             };
         }
         18 => {
-            // Main.cs:53977-53980: the ocean caverns — ONLY [0]/[1]; the rock
+            // Main.cs:55439-55442: the ocean caverns — ONLY [0]/[1]; the rock
             // slots stay 0 (no rock/magma passes draw for these styles).
             back[0] = 290;
             back[1] = 291;
         }
         19 => {
-            // Main.cs:53981-53984.
+            // Main.cs:55443-55446.
             back[0] = 292;
             back[1] = 293;
         }
         20 => {
-            // Main.cs:53985-53988.
+            // Main.cs:55447-55450.
             back[0] = 294;
             back[1] = 295;
         }
         21 => {
-            // Main.cs:53989-53992.
+            // Main.cs:55451-55454.
             back[0] = 296;
             back[1] = 297;
         }
-        _ => {} // Main.cs:53954/53975: unmatched styles keep the cleared table
+        _ => {} // Main.cs:55416/55437: unmatched styles keep the cleared table
     }
-    // Main.cs:53996-54007: the three sequential ifs (NOT else-if) — a
+    // Main.cs:55458-55469: the three sequential ifs (NOT else-if) — a
     // hellBackStyle outside 0..2 leaves the switch's own [5] store standing.
     if hell_back_style == 0 {
         back[5] = 125;
@@ -384,13 +386,13 @@ pub(crate) fn background_style_sheets(
     if hell_back_style == 2 {
         back[5] = 127;
     }
-    back[6] = 185 + hell_back_style; // Main.cs:54008
+    back[6] = 185 + hell_back_style; // Main.cs:55470
     back
 }
 
 /// The `DrawBackground` head's style latch + cross-fade decay
-/// (`Main.cs:52823-52841`), verbatim. `shimmer_alpha == 1` short-circuits the
-/// whole pass with `ugBackTransition = 0` (`:52800-52805`) — the caller owns
+/// (`Main.cs:54286-54303`), verbatim. `shimmer_alpha == 1` short-circuits the
+/// whole pass with `ugBackTransition = 0` (`:54260-54265`) — the caller owns
 /// that early return; this step runs only when the pass proceeds.
 pub(crate) struct UgBackState {
     /// `Main.undergroundBackground`.
@@ -407,17 +409,17 @@ pub(crate) fn ug_back_step(
     picked: i32,
     shimmer_alpha: f32,
 ) {
-    // Main.cs:52823-52829: a style change latches the old style and re-arms 1.
+    // Main.cs:54286-54292: a style change latches the old style and re-arms 1.
     if picked != state.style {
         state.old_style = state.style;
         state.style = picked;
         state.transition = 1.0;
     }
-    // Main.cs:52830-52833: ANY shimmer kills the cross-fade outright.
+    // Main.cs:54292-54295: ANY shimmer kills the cross-fade outright.
     if shimmer_alpha > 0.0 {
         state.transition = 0.0;
     }
-    // Main.cs:52834-52841: decay 0.25 per draw, clamped at 0.
+    // Main.cs:54296-54303: decay 0.25 per draw, clamped at 0.
     if state.transition > 0.0 {
         state.transition -= 0.25;
     }
@@ -456,7 +458,7 @@ mod bg_style_tests {
 
     #[test]
     fn the_band_pick_walks_the_three_edges_and_adds_three() {
-        // Main.cs:54035-54037: centre column = (screenX + w/2)/16 cast to int.
+        // Main.cs:55497-55499: centre column = (screenX + w/2)/16 cast to int.
         let mut i = input();
         // centre 2050 -> band 1 (<= 2100) -> style 1 + 3 = 4.
         i.screen_pos[0] = 2050.0 * 16.0 - 800.0;
@@ -474,7 +476,7 @@ mod bg_style_tests {
 
     #[test]
     fn snow_and_jungle_counts_override_with_strict_compares() {
-        // Main.cs:54038-54055.
+        // Main.cs:55512-55529.
         let mut i = input();
         i.snow_tile_count = 1500; // == threshold: NOT >
         assert_ne!(pick_underground_background_style(&i), 1);
@@ -499,7 +501,7 @@ mod bg_style_tests {
 
     #[test]
     fn beach_trumps_the_deep_cavern_evil_arm() {
-        // Main.cs:54056-54089: the beach arm is the if, the depth arm the else.
+        // Main.cs:55530-55574: the beach arm is the if, the depth arm the else.
         let mut i = input();
         // Deep enough for the cavern arm: Y/16 in (576, 940).
         i.screen_pos[1] = 700.0 * 16.0;
@@ -518,7 +520,7 @@ mod bg_style_tests {
 
     #[test]
     fn the_deep_snow_evil_ladder_and_the_glowshroom_trump() {
-        // Main.cs:54062-54076 + :54090-54093.
+        // Main.cs:55547-55560 + :55575-55578.
         let mut i = input();
         i.screen_pos[1] = 700.0 * 16.0;
         i.zone_snow = true;
@@ -555,7 +557,7 @@ mod bg_style_tests {
 
     #[test]
     fn the_ice_and_jungle_variants_pick_their_sheet_quartets() {
-        // Main.cs:53822-53852 (ice) + :53916-53933 (jungle).
+        // Main.cs:55284-55314 (ice) + :55378-55395 (jungle).
         assert_eq!(
             background_style_sheets(1, 0, 0, 0, 0),
             [40, 33, 34, 32, 128, 125, 185]
@@ -581,7 +583,7 @@ mod bg_style_tests {
 
     #[test]
     fn the_world_id_rolls_pick_the_evil_rock_rows() {
-        // Main.cs:53944/53947/53950 + :53964/53967/53970. C# `%` on a negative
+        // Main.cs:55406/55409/55412 + :55426/55429/55432. C# `%` on a negative
         // worldID stays negative — the port's i32 `%` matches sign-for-sign.
         assert_eq!(background_style_sheets(12, 0, 0, 0, 7)[3], 193 + 3);
         assert_eq!(background_style_sheets(13, 0, 0, 0, 7)[3], 188 + 2);
@@ -597,7 +599,7 @@ mod bg_style_tests {
 
     #[test]
     fn the_ocean_styles_leave_the_rock_slots_cleared() {
-        // Main.cs:53977-53992: only [0]/[1]; [2..4] stay 0, the hell tail still
+        // Main.cs:55439-55454: only [0]/[1]; [2..4] stay 0, the hell tail still
         // writes [5]/[6] (the magma pass never runs without a rock sheet, but
         // the TABLE carries the slots — verbatim).
         assert_eq!(
@@ -617,7 +619,7 @@ mod bg_style_tests {
 
     #[test]
     fn the_crossfade_latches_decays_and_dies_under_shimmer() {
-        // Main.cs:52823-52841.
+        // Main.cs:54286-54303.
         let mut s = UgBackState { style: 0, old_style: 0, transition: 0.0 };
         // Same style: nothing latches, nothing decays.
         ug_back_step(&mut s, 0, 0.0);

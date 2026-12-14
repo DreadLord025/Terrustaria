@@ -107,9 +107,9 @@
 //! The witness tests pin each order against a same-seeded probe stream.
 
 // S1-F-13c wiring landed: the style axis (`npc.rs::update_rng_dust`) claims
-// 344/346 through `frost_boss_b_step` below. The seam constants stay
-// test-pinned, so the module keeps the dead-code allowance.
-#![allow(dead_code)]
+// 344/346 through `frost_boss_b_step` below. Only the two `aiStyle`
+// constants stay test-pinned; they carry a per-item `expect` instead of a
+// file-wide dead-code allowance.
 
 use glam::Vec2;
 use tr_core::particles::{Color, DustPool, SpawnCtx};
@@ -122,10 +122,18 @@ use crate::player::Player;
 pub const EVERSCREAM_TYPE: u16 = 344;
 /// The C#'s `this.aiStyle` for 344 — `NPC.cs:13359` (shared with the
 /// pumpkin MourningWood 325; the type-344 branches are this module's).
+#[cfg_attr(
+    not(test),
+    expect(dead_code, reason = "pinned to the C# aiStyle; read by the defaults test")
+)]
 pub const EVERSCREAM_AI_STYLE: u8 = 57;
 /// `NPCID.SantaNK1` — `NPCID.cs:11369`.
 pub const SANTA_NK1_TYPE: u16 = 346;
 /// The C#'s `this.aiStyle` for 346 — `NPC.cs:13390`.
+#[cfg_attr(
+    not(test),
+    expect(dead_code, reason = "pinned to the C# aiStyle; read by the defaults test")
+)]
 pub const SANTA_NK1_AI_STYLE: u8 = 61;
 
 /// The AI-relevant `SetDefaults` inputs `(width, height, lifeMax)` —
@@ -987,6 +995,7 @@ pub fn frost_boss_b_step(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::npc::NpcKind;
 
     fn air() -> World {
         let mut w = World::new("t".into(), 200, 120);
@@ -1039,7 +1048,6 @@ mod tests {
             let mut dust = DustPool::new();
             everscream_ai(&mut s, &w, &t, &mut rng, &mut shots, &mut dust, &dust_ctx());
             let pick = probe.next_range(1, 3);
-            assert!((1..=2).contains(&pick));
             assert_eq!(s.ai[0], pick as f32, "frac {frac}");
             assert_eq!(s.ai[1], 0.0);
             // Exactly ONE draw this tick; the streams stay aligned.
@@ -1057,6 +1065,47 @@ mod tests {
             everscream_ai(&mut s, &w, &t, &mut rng, &mut shots, &mut dust, &dust_ctx());
             assert_eq!(s.ai[1], step, "frac {frac}");
         }
+    }
+
+    /// `:32840-32844` / `:32869-32892` — the phase boundaries: the
+    /// phase-1 180-tick reset fires its needle FIRST (180 % 5 == 0) and
+    /// only then zeroes both ai, and the ornament lob's upper bound is
+    /// the STRICT `< 240` (240 also satisfies `% 15`, so a `<=` would
+    /// fire there).
+    #[test]
+    fn everscream_phase_boundaries_fire_then_reset() {
+        let w = air();
+        let t = target(1100.0, 700.0);
+        let ctx = dust_ctx();
+        // Phase 1: 179 → 180 (a firing tick) → one 345 AND the reset.
+        let mut s = FrostBossBState::everscream(1000.0, 600.0);
+        s.ai[0] = 1.0;
+        s.ai[1] = 179.0;
+        let mut rng = UnifiedRandom::new(5);
+        let mut shots = Vec::new();
+        let mut dust = DustPool::new();
+        everscream_ai(&mut s, &w, &t, &mut rng, &mut shots, &mut dust, &ctx);
+        assert_eq!(shots.len(), 1, "180 % 5 == 0 still fires");
+        assert_eq!(shots[0].kind, 345);
+        assert_eq!((s.ai[0], s.ai[1]), (0.0, 0.0), "fire-then-reset");
+        // Phase 2: 239 → 240 fails the strict `< 240` → nothing, no reset.
+        let mut s2 = FrostBossBState::everscream(1000.0, 600.0);
+        s2.ai[0] = 2.0;
+        s2.ai[1] = 239.0;
+        let mut rng2 = UnifiedRandom::new(5);
+        let mut shots2 = Vec::new();
+        everscream_ai(&mut s2, &w, &t, &mut rng2, &mut shots2, &mut dust, &ctx);
+        assert!(shots2.is_empty(), "240 is excluded by the strict <");
+        assert_eq!((s2.ai[0], s2.ai[1]), (2.0, 240.0), "no phase end yet");
+        // Phase 2: 299 → 300 ends the phase with no shot (300 fails `<`).
+        let mut s3 = FrostBossBState::everscream(1000.0, 600.0);
+        s3.ai[0] = 2.0;
+        s3.ai[1] = 299.0;
+        let mut rng3 = UnifiedRandom::new(5);
+        let mut shots3 = Vec::new();
+        everscream_ai(&mut s3, &w, &t, &mut rng3, &mut shots3, &mut dust, &ctx);
+        assert!(shots3.is_empty());
+        assert_eq!((s3.ai[0], s3.ai[1]), (0.0, 0.0));
     }
 
     /// `:32821-32838` — the pine-needle spray: the per-tick Next(5)
@@ -1306,6 +1355,73 @@ mod tests {
         assert_eq!(s3.vy, 10.0);
     }
 
+    /// `:33062` + `:33292-33298` / `:34071` + `:34206-34212` — the attack
+    /// arms set the damp flag (`flag61`/`flag63`), so a moving boss stops
+    /// drifting while it attacks; `:33063-33070` / `:34030-34041` pick the
+    /// approach speed from the hp bands (`num891`=3/4, `num980`=3/4/5).
+    #[test]
+    fn floater_damp_flags_and_hp_bands() {
+        let w = air();
+        let far = target(5000.0, 2000.0); // >50px: only the arm's flag damps
+        // Everscream phase 1 (`ai[0] == 1`): `flag61` damps a far target.
+        let mut s = FrostBossBState::everscream(1000.0, 600.0);
+        s.ai[0] = 1.0;
+        s.ai[1] = 1.0; // 2 % 5 != 0 — no shot, the arm still damps
+        s.vx = 3.0;
+        let mut rng = UnifiedRandom::new(1);
+        let mut shots = Vec::new();
+        let mut dust = DustPool::new();
+        everscream_ai(&mut s, &w, &far, &mut rng, &mut shots, &mut dust, &dust_ctx());
+        assert_eq!(s.vx, 3.0 * 0.9, "phase-1 damp (`flag61`)");
+        // Everscream phase 2 (`ai[0] == 2`): the ornament arm damps too.
+        let mut s2 = FrostBossBState::everscream(1000.0, 600.0);
+        s2.ai[0] = 2.0;
+        s2.ai[1] = 61.0; // 62: >60 but % 15 != 0 — no shot
+        s2.vx = 3.0;
+        let mut rng2 = UnifiedRandom::new(1);
+        let mut shots2 = Vec::new();
+        let mut dust2 = DustPool::new();
+        everscream_ai(&mut s2, &w, &far, &mut rng2, &mut shots2, &mut dust2, &dust_ctx());
+        assert_eq!(s2.vx, 3.0 * 0.9, "phase-2 damp (`flag61`)");
+        // Santa's volley (`ai[0] == 1`): `flag63` damps a far target (the
+        // damp is unconditional, `flag64` only gates the shot).
+        let mut k = FrostBossBState::santa_nk1(1000.0, 600.0);
+        k.ai[0] = 1.0;
+        k.ai[1] = 15.0;
+        k.vx = 3.0;
+        let mut rng3 = UnifiedRandom::new(1);
+        let mut shots3 = Vec::new();
+        santa_nk1_ai(&mut k, &w, &far, &mut rng3, &mut shots3);
+        assert_eq!(k.vx, 3.0 * 0.9, "volley damp (`flag63`)");
+        // The hp bands pick the approach speed on a far, unmatched phase:
+        // Everscream <75% = 3, <50% = 4 (no <25% band); Santa adds 5.
+        for (frac, ever_vx, santa_vx) in [
+            (1.0f32, -2.0 / 21.0, -2.0 / 21.0),
+            (0.6, -3.0 / 21.0, -3.0 / 21.0),
+            (0.4, -4.0 / 21.0, -4.0 / 21.0),
+            (0.2, -4.0 / 21.0, -5.0 / 21.0),
+        ] {
+            let mut e = FrostBossBState::everscream(1000.0, 600.0);
+            e.life = (e.life_max as f32 * frac) as i32;
+            e.ai[0] = 5.0; // an unmatched phase: only the tail runs
+            e.direction = -1;
+            let mut rng4 = UnifiedRandom::new(1);
+            let mut shots4 = Vec::new();
+            let mut dust4 = DustPool::new();
+            everscream_ai(&mut e, &w, &far, &mut rng4, &mut shots4, &mut dust4, &dust_ctx());
+            assert_eq!(e.vx, ever_vx, "Everscream num891 at {frac}");
+            let mut n = FrostBossBState::santa_nk1(1000.0, 600.0);
+            n.life = (n.life_max as f32 * frac) as i32;
+            n.ai[0] = 0.0; // idle: no damp flag
+            n.ai[1] = 100.0;
+            n.direction = -1;
+            let mut rng5 = UnifiedRandom::new(1);
+            let mut shots5 = Vec::new();
+            santa_nk1_ai(&mut n, &w, &far, &mut rng5, &mut shots5);
+            assert_eq!(n.vx, santa_vx, "Santa num980 at {frac}");
+        }
+    }
+
     // ---- SantaNK1 (NPC.cs:33681-33921) ----
 
     /// The test-side transcription of Santa's attack block
@@ -1418,19 +1534,25 @@ mod tests {
     /// The shared Santa witness: run one tick against a same-seeded
     /// probe that replays the volley (when applicable) then the whole
     /// attack block; assert the exact shot list, both windows and the
-    /// stream alignment for 8 further draws.
+    /// stream alignment for 8 further draws. `flag64` is derived here
+    /// from the same box the impl reads (`:33691-33692`) instead of
+    /// being supplied by the caller.
     fn santa_tick_witness(
         s: &mut FrostBossBState,
         w: &World,
         t: &FrostBossBTarget,
         seed: i32,
         volley: Option<f32>,
-        flag64: bool,
     ) {
         let mut rng = UnifiedRandom::new(seed);
         let mut probe = UnifiedRandom::new(seed);
         let mut shots = Vec::new();
         let before = *s;
+        let (wcx, wcy) = before.center();
+        let (wpcx, wpcy) = t.center();
+        let (wdx, wdy) = (wcx - wpcx, wcy - wpcy);
+        let flag64 =
+            t.active && !t.dead && ((wdx * wdx + wdy * wdy) as f64).sqrt() as f32 <= 2000.0;
         santa_nk1_ai(s, w, t, &mut rng, &mut shots);
         let mut expected = Vec::new();
         if let Some(cadence) = volley {
@@ -1477,12 +1599,12 @@ mod tests {
         let t = target(1100.0, 700.0);
         let mut s = FrostBossBState::santa_nk1(1000.0, 600.0);
         s.ai[1] = 299.0;
-        santa_tick_witness(&mut s, &w, &t, 42, None, true);
+        santa_tick_witness(&mut s, &w, &t, 42, None);
         assert_eq!((s.ai[0], s.ai[1]), (1.0, 0.0));
         // A mid-idle tick keeps the state and still rolls.
         let mut s2 = FrostBossBState::santa_nk1(1000.0, 600.0);
         s2.ai[1] = 100.0;
-        santa_tick_witness(&mut s2, &w, &t, 43, None, true);
+        santa_tick_witness(&mut s2, &w, &t, 43, None);
         assert_eq!((s2.ai[0], s2.ai[1]), (0.0, 101.0));
     }
 
@@ -1500,19 +1622,19 @@ mod tests {
             s.ai[0] = 1.0;
             s.ai[1] = cadence - 1.0; // increments onto the cadence
             s.direction = 1;
-            santa_tick_witness(&mut s, &w, &t, 99, Some(cadence), true);
+            santa_tick_witness(&mut s, &w, &t, 99, Some(cadence));
             // A non-cadence tick fires no volley (the block still rolls).
             let mut s2 = FrostBossBState::santa_nk1(1000.0, 600.0);
             s2.life = (s2.life_max as f32 * frac) as i32;
             s2.ai[0] = 1.0;
             s2.ai[1] = 1.0;
-            santa_tick_witness(&mut s2, &w, &t, 100, None, true);
+            santa_tick_witness(&mut s2, &w, &t, 100, None);
         }
         // The volley end: ai[1] 240 → 241 > 240 resets both, no volley.
         let mut s3 = FrostBossBState::santa_nk1(1000.0, 600.0);
         s3.ai[0] = 1.0;
         s3.ai[1] = 240.0;
-        santa_tick_witness(&mut s3, &w, &t, 101, None, true);
+        santa_tick_witness(&mut s3, &w, &t, 101, None);
         assert_eq!((s3.ai[0], s3.ai[1]), (0.0, 0.0));
     }
 
@@ -1530,15 +1652,36 @@ mod tests {
         s.ai[1] = 15.0; // 16 % 16 == 0 would fire if flag64
         s.local_ai[1] = 11.0; // the Missile window would fire too
         s.local_ai[2] = 8.0; // the Present window fires regardless
-        santa_tick_witness(&mut s, &w, &t, 11, None, false);
+        santa_tick_witness(&mut s, &w, &t, 11, None);
         // The >2000px arm of flag64: same suppression (the witness
-        // recomputes flag64 from the same box).
+        // derives flag64 from the same box).
         let far = target(9000.0, 700.0);
         let mut s2 = FrostBossBState::santa_nk1(1000.0, 600.0);
         s2.ai[0] = 1.0;
         s2.ai[1] = 15.0;
         s2.local_ai[2] = 8.0;
-        santa_tick_witness(&mut s2, &w, &far, 11, None, false);
+        santa_tick_witness(&mut s2, &w, &far, 11, None);
+    }
+
+    /// `:33691-33692` — the flag64 radius bound: a target whose centre
+    /// sits at exactly 2000px still fires (`<=`); at 2001px nothing in
+    /// the volley/Missile arms draws. Santa's centre is (1056, 670) and
+    /// the target's is `(x + 10, y + 21)`, so the boxes below place the
+    /// centres at 2000 and 2001 px on a pure +X line (exact in f32).
+    #[test]
+    fn santa_flag64_radius_is_inclusive_at_2000() {
+        let w = air();
+        let t_near = target(1056.0 + 2000.0 - 10.0, 670.0 - 21.0);
+        let mut s = FrostBossBState::santa_nk1(1000.0, 600.0);
+        s.ai[0] = 1.0;
+        s.ai[1] = 15.0; // 16 % 16 == 0, the volley cadence
+        santa_tick_witness(&mut s, &w, &t_near, 21, Some(16.0));
+        let t_far = target(1056.0 + 2001.0 - 10.0, 670.0 - 21.0);
+        let mut s2 = FrostBossBState::santa_nk1(1000.0, 600.0);
+        s2.ai[0] = 1.0;
+        s2.ai[1] = 15.0;
+        s2.local_ai[1] = 11.0; // would fire the Missile at 12 if flag64
+        santa_tick_witness(&mut s2, &w, &t_far, 21, None);
     }
 
     /// `:33792-33798` — the Spike: on Next(600)==0 the behind-origin
@@ -1555,7 +1698,7 @@ mod tests {
             .expect("a Next(600)==0 seed exists");
         let mut s = FrostBossBState::santa_nk1(1000.0, 600.0);
         s.direction = -1;
-        santa_tick_witness(&mut s, &w, &t, seed, None, true);
+        santa_tick_witness(&mut s, &w, &t, seed, None);
         // The Spike is the FIRST shot the block can produce; the
         // witness already asserted the exact list — re-derive its head
         // here for the payload pin.
@@ -1592,16 +1735,16 @@ mod tests {
         let t = target(1100.0, 700.0);
         let mut s = FrostBossBState::santa_nk1(1000.0, 600.0);
         s.local_ai[1] = 11.0; // increments to 12 → fires
-        santa_tick_witness(&mut s, &w, &t, 77, None, true);
+        santa_tick_witness(&mut s, &w, &t, 77, None);
         // The window end: localAI[1] 99 → 100 → 0 (unless re-triggered,
         // which the witness covers).
         let mut s2 = FrostBossBState::santa_nk1(1000.0, 600.0);
         s2.local_ai[1] = 99.0;
-        santa_tick_witness(&mut s2, &w, &t, 3, None, true);
+        santa_tick_witness(&mut s2, &w, &t, 3, None);
         // A fresh trigger on a quiet tick: localAI[1] 0 → (trigger?)
         // 1 → 2 on the same tick — the witness asserts the C# shape.
         let mut s3 = FrostBossBState::santa_nk1(1000.0, 600.0);
-        santa_tick_witness(&mut s3, &w, &t, 78, None, true);
+        santa_tick_witness(&mut s3, &w, &t, 78, None);
     }
 
     /// `:33825-33846` — the Present window: the trigger sets
@@ -1616,27 +1759,40 @@ mod tests {
         t.dead = true; // the window ignores flag64
         let mut s = FrostBossBState::santa_nk1(1000.0, 600.0);
         s.local_ai[2] = 8.0; // increments to 9 → fires
-        santa_tick_witness(&mut s, &w, &t, 555, None, false);
+        santa_tick_witness(&mut s, &w, &t, 555, None);
         // The window end: localAI[2] 99 → 100 → 0 (unless re-triggered).
         let mut s2 = FrostBossBState::santa_nk1(1000.0, 600.0);
         s2.local_ai[2] = 99.0;
-        santa_tick_witness(&mut s2, &w, &t, 556, None, false);
+        santa_tick_witness(&mut s2, &w, &t, 556, None);
     }
 
     /// `:33711-33719` — the day flee: EncourageDespawn(10), speed 8,
     /// the 0.1f X nudge when vx==0 — and the three attack rolls STILL
-    /// fire by day (the block sits OUTSIDE the day/phase chain).
+    /// fire by day (the block sits OUTSIDE the day/phase chain), while
+    /// the day arm PRE-EMPTS the `ai[0] == 1` volley chain.
     #[test]
     fn santa_day_flee_still_rolls_the_attacks() {
         let mut w = air();
         w.day_time = true;
         let t = target(5000.0, 700.0);
         let mut s = FrostBossBState::santa_nk1(1000.0, 600.0);
-        santa_tick_witness(&mut s, &w, &t, 8, None, true);
+        // 5000px away: the witness derives flag64 = false from the box,
+        // so the volley and the Missile window stay suppressed here.
+        santa_tick_witness(&mut s, &w, &t, 8, None);
         assert_eq!(s.time_left, 10);
         assert!(s.despawn_encouraged);
         // vx nudged to 0.1, then the approach: (0.1*20 + 8)/21.
         assert_eq!(s.vx, (0.1f32 * 20.0 + 8.0) / 21.0);
+        // `:34048-34056` — a NEAR target (flag64 true) with the volley
+        // state armed on a day tick: the day arm pre-empts the volley
+        // chain, so 16 % 16 draws no shot and the state is untouched,
+        // while the three attack rolls still fire.
+        let near = target(1100.0, 700.0);
+        let mut s2 = FrostBossBState::santa_nk1(1000.0, 600.0);
+        s2.ai[0] = 1.0;
+        s2.ai[1] = 15.0; // would fire at night (16 % 16 == 0)
+        santa_tick_witness(&mut s2, &w, &near, 8, None);
+        assert_eq!((s2.ai[0], s2.ai[1]), (1.0, 15.0), "day arm skips the volley state");
     }
 
     /// `:33774-33791` — the hp-scaled denominators: <25% halves
@@ -1650,7 +1806,7 @@ mod tests {
         for frac in [1.0f32, 0.6, 0.4, 0.2] {
             let mut s = FrostBossBState::santa_nk1(1000.0, 600.0);
             s.life = (s.life_max as f32 * frac) as i32;
-            santa_tick_witness(&mut s, &w, &t, 123, None, true);
+            santa_tick_witness(&mut s, &w, &t, 123, None);
         }
     }
 
@@ -1699,5 +1855,105 @@ mod tests {
         let k = FrostBossBState::santa_nk1(0.0, 0.0);
         assert_eq!((k.width, k.height, k.life, k.life_max), (112.0, 140.0, 18000, 18000));
         assert_eq!(k.center(), (56.0, 70.0));
+    }
+
+    // ---- the live wiring seam (`frost_boss_b_step`) ----
+
+    /// `:33058-33061` / `:34023-34026` (the night-only retarget),
+    /// `:34060-34065` (the Santa idle→volley flip + its second
+    /// `TargetClosest`), `:34050` + `:33081` (the day `EncourageDespawn(10)`
+    /// write-back) and `NPC.cs:90495-90498` (the raw velocity
+    /// integration). `:33854-33863` — the shot-lane split.
+    #[test]
+    fn frost_boss_b_step_wires_target_flip_despawn_and_integration() {
+        let w = air();
+        let ctx = dust_ctx();
+        // Night, far player: the Everscream retargets, does not despawn and
+        // integrates the raw velocity (the phase-1 damp gives vx a value).
+        let mut p = Player::spawn(&w);
+        p.x = 3000.0;
+        p.y = 600.0;
+        let mut rng = UnifiedRandom::new(3);
+        let mut dust = DustPool::new();
+        let mut e = Npc::new(NpcKind::Everscream, 1000.0, 600.0, 1, 0.0);
+        e.hp = e.max_hp;
+        e.ai[0] = 1.0;
+        e.ai[1] = 4.0; // 5 % 5 == 0 → one needle
+        e.vx = 3.0;
+        let x0 = e.x;
+        frost_boss_b_step(&mut e, &w, &p, &mut rng, &mut dust, &ctx);
+        assert_eq!(e.target, 0, "the night TargetClosest picked slot 0");
+        assert_eq!(e.despawn_timer, -1, "night never encourages despawn");
+        assert_eq!(e.vx, 3.0 * 0.9, "the arm's damp survived the copy-back");
+        assert_eq!(e.x, x0 + e.vx, "the raw integration (`npc.x += npc.vx`)");
+        let needles = e.wants_hostile_shot.iter().filter(|s| s.0 == 345).count()
+            + e.wants_hostile_shot_ai.iter().filter(|s| s.kind == 345).count();
+        assert_eq!(needles, 1, "the needle drained");
+        if let Some(s) = e.wants_hostile_shot_ai.iter().find(|s| s.kind == 345) {
+            assert_eq!(s.damage, 43);
+            assert!((0.0..31.0).contains(&s.ai0));
+        } else {
+            let s = e.wants_hostile_shot.iter().find(|s| s.0 == 345).unwrap();
+            assert_eq!(s.5, 43);
+        }
+        // The ai0 payload split: a needle whose `Next(0, 31)` draw is 0 rides
+        // the plain lane, a non-zero one the ai lane (`Projectile.cs:10862-10863`).
+        let mut saw_ai_lane = false;
+        let mut saw_plain_lane = false;
+        for seed in 0..512 {
+            let mut rng2 = UnifiedRandom::new(seed);
+            let mut n = Npc::new(NpcKind::Everscream, 1000.0, 600.0, 1, 0.0);
+            n.hp = n.max_hp;
+            n.ai[0] = 1.0;
+            n.ai[1] = 4.0;
+            frost_boss_b_step(&mut n, &w, &p, &mut rng2, &mut dust, &ctx);
+            if n.wants_hostile_shot_ai.iter().any(|s| s.kind == 345) {
+                let s = n.wants_hostile_shot_ai.iter().find(|s| s.kind == 345).unwrap();
+                assert_ne!(s.ai0, 0.0, "a non-zero ai0 rides the ai lane");
+                saw_ai_lane = true;
+            }
+            if n.wants_hostile_shot.iter().any(|s| s.0 == 345) {
+                saw_plain_lane = true;
+            }
+            if saw_ai_lane && saw_plain_lane {
+                break;
+            }
+        }
+        assert!(saw_ai_lane, "the ai0-bearing needle rides the ai lane");
+        assert!(saw_plain_lane, "a zero-ai0 needle rides the plain lane");
+        // The Santa flip: `ai[0]==0, ai[1]==299` at night → (1, 0).
+        let mut santa = Npc::new(NpcKind::SantaNK1, 1000.0, 600.0, 1, 0.0);
+        santa.hp = santa.max_hp;
+        santa.ai[1] = 299.0;
+        let mut rng3 = UnifiedRandom::new(9);
+        frost_boss_b_step(&mut santa, &w, &p, &mut rng3, &mut dust, &ctx);
+        assert_eq!((santa.ai[0], santa.ai[1]), (1.0, 0.0), "the idle→volley flip");
+        assert_eq!(santa.target, 0, "the flip's second TargetClosest");
+        // The Santa volley (180, no ai payload) rides the plain lane.
+        let mut close = Player::spawn(&w);
+        close.x = 1100.0;
+        close.y = 640.0;
+        let mut s2 = Npc::new(NpcKind::SantaNK1, 1000.0, 600.0, 1, 0.0);
+        s2.hp = s2.max_hp;
+        s2.ai[0] = 1.0;
+        s2.ai[1] = 15.0; // 16 % 16 == 0 at full hp
+        let mut rng4 = UnifiedRandom::new(4);
+        frost_boss_b_step(&mut s2, &w, &close, &mut rng4, &mut dust, &ctx);
+        assert!(
+            s2.wants_hostile_shot.iter().any(|s| s.0 == 180),
+            "the volley rides the plain lane"
+        );
+        assert!(!s2.wants_hostile_shot_ai.iter().any(|s| s.kind == 180));
+        // The day arm: `despawn_timer == -1` reads as the fresh 750 and the
+        // write-back `encourage_despawn(10)` lands as `despawn_timer == 10`.
+        let mut day = air();
+        day.day_time = true;
+        let mut n = Npc::new(NpcKind::SantaNK1, 1000.0, 600.0, 1, 0.0);
+        n.hp = n.max_hp;
+        n.despawn_timer = -1;
+        let mut rng5 = UnifiedRandom::new(9);
+        frost_boss_b_step(&mut n, &day, &p, &mut rng5, &mut dust, &ctx);
+        assert_eq!(n.despawn_timer, 10, "the day EncourageDespawn(10)");
+        assert_eq!(n.target, 255, "day never retargets");
     }
 }

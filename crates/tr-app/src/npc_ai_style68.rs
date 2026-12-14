@@ -108,7 +108,8 @@ pub struct Style68Outcome {
     pub transform: Option<(i32, f32)>,
     /// The arm's last `noGravity` write (`:34635` true, `:34638` false in
     /// the perch arm, `:34670` true again in the swim) — the `Npc` slot has
-    /// no `noGravity` field yet.
+    /// no `noGravity` field yet. The dry landing's `Transform` clears it
+    /// through `SetDefaults` (`:8575`), so that branch yields false too.
     pub no_gravity: bool,
 }
 
@@ -162,7 +163,9 @@ fn select_target(npc: &mut Npc, world: &World, cands: &[TargetCandidate], ticker
 /// rows: 22×26, aiStyle 7, lifeMax 5 (`NPC.cs:13613-13624`/`:13637-13648`/
 /// `:16739-16750`/`:16809-16820`). The value/knockback/sound/visual halves
 /// (`TransformVisuals`, `GiveTownUniqueDataToNPCsThatNeedIt`) are the
-/// wiring's full-`Transform` job — recorded in ANALYSIS.
+/// wiring's full-`Transform` job — recorded in ANALYSIS. `SetDefaults` also
+/// clears `noGravity` (`:8575`); that is not a slot write here — the caller
+/// clears `Style68Outcome::no_gravity` on the transform branch.
 fn transform_core(npc: &mut Npc, world: &World, cands: &[TargetCandidate], ticker: u64, ai1: f32) {
     let (_, old_h) = npc.size();
     let old_life = npc.hp;
@@ -387,6 +390,13 @@ pub fn ai_style_68(
                     if (ty == 363 || ty == 365 || ty == 603 || ty == 609) && !npc.wet {
                         let ai1 = 200.0 + rng.next_max(200) as f32;
                         transform_core(npc, world, &cands, ctx.ticker, ai1);
+                        // `SetDefaults(newType)` (`NPC.cs:82076` → `:8575`)
+                        // clears `noGravity`; none of the four walker rows
+                        // (`:13653-13664`/`:13677-13688`/`:16780-16791`/
+                        // `:16851-16862`) re-arms it, so the transform tick
+                        // accrues gravity (`:91704-91710`) — the arm's
+                        // `noGravity = true` (`:34994`) does NOT survive.
+                        out.no_gravity = false;
                         out.transform = Some((ty - 1, ai1));
                     }
                     npc.net_update = true; // :34762
@@ -870,6 +880,10 @@ mod tests {
             assert!(n.net_update);
             assert_eq!(n.target, 0, "the Transform's TargetClosest (:81101)");
             assert_eq!(n.target_set_frame, 7, "the ticker stamp");
+            // SetDefaults clears noGravity (:8575); the arm's `:34994` true
+            // does not survive the transform, so the adapter's gravity gate
+            // (`npc.rs:14062`) runs on this tick.
+            assert!(!out.no_gravity, "SetDefaults' noGravity = false (:8575)");
         }
     }
 

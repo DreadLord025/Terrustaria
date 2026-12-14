@@ -81,7 +81,7 @@ pub(crate) fn should_normal_events_be_able_to_start(app: &App) -> bool {
 /// the `statLifeMax > 120` gate (`Main.cs:65342-65349`).
 ///
 /// W4-f39: `date` is the caller-pinned wall-clock `(month, day)` the dawn
-/// season checks read (`Main.checkXMas`/`checkHalloween`, `Main.cs:65390-65391`)
+/// season checks read (`Main.checkXMas`/`checkHalloween`, `Main.cs:67231-67232`)
 /// — the `FixtureClock` seam: the runtime passes `season::now_month_day()`,
 /// a witness pins any date. The season re-derivation is draw-free.
 ///
@@ -139,6 +139,9 @@ pub(crate) fn advance_time_with_bosses(
         stop_events,
         false,
         false,
+        // The bare-World seam has no net role; the natural EoC/mech/blood
+        // rolls run exactly as the single-player C# (`netMode != 1`).
+        false,
     )
 }
 
@@ -160,24 +163,32 @@ fn advance_time_with_bosses_inner(
     stop_events: bool,
     dusk_prelude_done: bool,
     dawn_prelude_done: bool,
+    is_client: bool,
 ) -> ((bool, bool), NightBossEvents) {
     let mut blood_moon_started = false;
     let mut eclipse_started = false;
     let mut boss_events = NightBossEvents::default();
-    // `Main.cs:64962-64965`: `UpdateTimeRate()` picks the rate, then the full
-    // `dt * 60 * dayRate` add lands before the boundary checks read the
-    // post-add value. The 0.1 s dt clamp (`frame.rs`) caps the add at 360 —
-    // far below the 32400 night length, so one call crosses at most one boundary.
+    // `Main.cs:64962-64965`: `UpdateTimeRate()` picks the rate, then the
+    // per-tick `time += dayRate` add lands before the boundary checks read the
+    // post-add value. The seam's `dt` is in seconds, so quantize it to whole
+    // 60 Hz ticks: the C# adds the INTEGER `dayRate` once per tick, never the
+    // f32 `0.1 s`-widened `(double)(float)0.1 * 60 * 60 = 360.0000054`.
+    // The seam's 0.1 s frame clamp (`frame.rs`) caps a batched call at 6 ticks
+    // x dayRate 60 = 360; the runtime caller is the 60 Hz `FixedStepper`
+    // (`app/frame/world.rs`, `step.rs`), so a real call advances one tick
+    // (at most 60 at the dial's 60x rate). Either way this is far below the
+    // 32400 night length, so one call crosses at most one boundary (a20-s07-3).
     let rate = f64::from(world.day_rate());
-    let mut t = world.time + dt as f64 * 60.0 * rate;
+    let ticks = (dt as f64 * 60.0).round();
+    let mut t = world.time + ticks * rate;
     if world.day_time {
-        // `Main.cs:65145-65148` (the `UpdateTime` day branch, beside the
+        // `Main.cs:66978-66990` (the `UpdateTime` day branch, beside the
         // blood-moon clear): `stopMoonEvent` runs before the dusk check — the
         // port carried the blood moon's clear to the dawn boundary
         // (`advance_time_with_events`), so the day branch stops the moon
         // event alone. No-op unless a flag is up during the day.
         world.stop_moon_event();
-        // `Main.cs:65145-65146` — the day branch clears the pending natural
+        // `Main.cs:66986-66988` - the day branch clears the pending natural
         // boss spawns too (`spawnHardBoss = 0; spawnEye = false;`).
         world.spawn_hard_boss = 0;
         world.spawn_eye = false;
@@ -185,7 +196,7 @@ fn advance_time_with_bosses_inner(
         // The dawn boundary already cleared it (`:65387`), so this is the
         // redundant-but-faithful C# line (B8).
         world.blood_moon = false;
-        // `Main.cs:65148`: `if (Main.time > 54000.0)` — STRICT, so a clock
+        // `Main.cs:66990`: `if (Main.time > 54000.0)` — STRICT, so a clock
         // resting exactly on 54000.0 is still the day.
         if t > 54000.0 {
             (blood_moon_started, boss_events) = start_night(
@@ -195,10 +206,11 @@ fn advance_time_with_bosses_inner(
                 boss,
                 stop_events,
                 dusk_prelude_done,
+                is_client,
             );
             t = 0.0;
         }
-    // `Main.cs:65137`: `if (Main.time > 32400.0)` — STRICT the other way too.
+    // `Main.cs:66978`: `if (Main.time > 32400.0)` — STRICT the other way too.
     } else if t > 32400.0 {
         eclipse_started = start_day(
             world,
@@ -207,6 +219,7 @@ fn advance_time_with_bosses_inner(
             can_start_invasion,
             stop_events,
             dawn_prelude_done,
+            is_client,
         );
         t = 0.0;
     }
@@ -214,11 +227,28 @@ fn advance_time_with_bosses_inner(
     ((blood_moon_started, eclipse_started), boss_events)
 }
 
+/// `WorldGen.Skyblock.noAltars` (`WorldGen.cs:3104-3122`) read live: no
+/// active altar (tile 26) inside the `ScanTiles` 40 px edge band
+/// (`WorldGen.cs:3191-3218`). The C# caches the census and only ever clears it
+/// (`NPC.cs:80574` drops an altar), so a live scan is equivalent at a dusk
+/// boundary; it stops at the first altar found.
+fn has_any_altar(world: &World) -> bool {
+    let x_end = world.width - 40;
+    let y_end = world.height - 40;
+    let w = world.width as usize;
+    (40..x_end).any(|x| {
+        (40..y_end).any(|y| {
+            let t = &world.tiles[y as usize * w + x as usize];
+            t.active() && t.kind == 26
+        })
+    })
+}
+
 /// `Main.UpdateTime_StartNight` (`Main.cs:65208-65362`) — the world-level
 /// half: the dial/cooldowns, the daily latches, `Star.NightSetup`'s boost
 /// roll, the blood-moon roll and the clock reset. Shared by the natural
 /// dusk wrap ([`advance_time`]) and `Main.SkipToTime`
-/// (`Main.cs:65178-65197`, the Journey set-night buttons), which loops the
+/// (`Main.cs:67019-67040`, the Journey set-night buttons), which loops the
 /// same `UpdateTime_Start*` calls.
 fn start_night(
     world: &mut World,
@@ -227,6 +257,7 @@ fn start_night(
     boss: NightBossCtx,
     stop_events: bool,
     prelude_done: bool,
+    is_client: bool,
 ) -> (bool, NightBossEvents) {
     // `Main.cs:65210-65220`: the moondial's flag clears and its cooldown
     // ticks down before the clock reset.
@@ -255,19 +286,28 @@ fn start_night(
     // draw is the C#'s short-circuit order:
     let mut events = NightBossEvents::default();
     let bosses_keep_spawning = world.seeds.bosses_keep_spawning();
-    // The port's `Skyblock.noAltars` stand-in: a skyblock world carries no
-    // altars unless the generator placed one (`WorldGen.cs:3149-3172`); the
-    // runtime altar census has no port field, so the seed identity stands
-    // in (the same fold the loot conditions use).
-    let skyblock_no_altars = world.seeds.contains(tr_core::seeds::SeedFlags::SKYBLOCK);
     // `Main.cs:65251`: `if (!Main.IsFastForwardingTime() && !stopEvents)`
     // gates the whole natural cluster (EoC / mech / blood moon). I9-17.
     let mut blood_moon_started = false;
     if !world.is_fast_forwarding() && !stop_events {
+        // `netMode != 1` gates the natural EoC/mech spawn rolls
+        // (`Main.cs:67094` `… && netMode != 1`, `:67127` `netMode != 1 && …`):
+        // a multiplayer client never draws or arms them. The blood-moon roll
+        // below still consumes its sample on a client (the C#
+        // `rand.Next(maxValue2)` precedes the `netMode` operand at `:67179`);
+        // only its state write is host-only.
+        if !is_client {
         // `:65253-65284` — the Eye of Cthulhu arm. The `flag && Next(max)` reads
         // left-to-right: the draw only happens when the 200-life/10-defence
         // player exists.
-        if !world.downed_eoc || bosses_keep_spawning || skyblock_no_altars {
+        // `WorldGen.Skyblock.noAltars` (`WorldGen.cs:3104-3122`): the census
+        // starts true and any active tile 26 unsets it. The C# caches it
+        // (`ScanTiles` `:3191-3220`, `Skyblock.Calculate`) and keeps it false
+        // once an altar drops (`NPC.cs:80574`); the port has no such field, so
+        // read the live census. The `||` short-circuit means the scan only runs
+        // when the first two operands are false, and it stops at the first
+        // altar found.
+        if !world.downed_eoc || bosses_keep_spawning || !has_any_altar(world) {
         let max_value = if world.skyblock_low_tiles { 10 } else { 3 };
         if boss.eoc_ready && rng.next_max(max_value) == 0 && boss.town_npc_count >= 4 {
             world.spawn_eye = true;
@@ -315,6 +355,7 @@ fn start_night(
             }
         }
     }
+        } // `!is_client`: the natural EoC/mech spawn rolls (`Main.cs:67094`/`:67127`)
     // `UpdateTime_StartNight`'s blood-moon roll (`Main.cs:65333-65352`):
     // one `Main.rand` draw at the boundary (`Next(maxValue)` in the C#; the
     // port's uniform-threshold form), through the named `UpdateTime` stream
@@ -328,7 +369,13 @@ fn start_night(
         .contains(tr_core::seeds::SeedFlags::TENTH_ANNIVERSARY);
     blood_moon_started = if !world.spawn_eye && world.moon_phase != 4 {
         let roll = rng.next_double();
-        world.roll_blood_moon(roll, anniversary, any_player_life_over_120, world.spawn_eye)
+        // `Main.cs:67179`: the draw precedes the `netMode != 1` operand, so a
+        // client still consumes the sample; only the host raises the flag.
+        if !is_client {
+            world.roll_blood_moon(roll, anniversary, any_player_life_over_120, world.spawn_eye)
+        } else {
+            false
+        }
     } else {
         false
     };
@@ -351,6 +398,7 @@ fn start_day(
     can_start_invasion: bool,
     stop_events: bool,
     prelude_done: bool,
+    is_client: bool,
 ) -> bool {
     // `Main.cs:65366`: `WorldGen.ResetTreeShakes()` (the port re-rolls shakes
     // through the random pass; no world field).
@@ -361,14 +409,20 @@ fn start_day(
     // `Main.cs:65376-65379`: `invasionDelay--` at dawn (the post-invasion
     // cooldown).
     world.invasion_delay = world.invasion_delay.saturating_sub(1);
-    // W4-f39: `UpdateTime_StartDay`'s season trio (`Main.cs:65389-65391`)
+    // W4-f39: `UpdateTime_StartDay`'s season trio (`Main.cs:67230-67232`)
     // — `CheckForMoonEventsStartingTemporarySeasons()` + `checkXMas()` +
-    // `checkHalloween()`, BEFORE `stopMoonEvent` (`:65392`) clears the moon
+    // `checkHalloween()`, BEFORE `stopMoonEvent` (`:67233`) clears the moon
     // state the temporary-season check reads. Draw-free; the date is the
     // caller-pinned seam.
-    world.refresh_seasons(date.0, date.1);
-    // `Main.cs:65382`/`:65389`: `Main.time = 0.0; Main.dayTime = true;`.
-    // `UpdateTime_StartDay`'s `Main.stopMoonEvent()` (`Main.cs:65392`): the
+    //
+    // `Main.cs:11206`: the temporary-season re-derivation sits inside the
+    // C#'s `if (netMode != 1)` — a multiplayer client skips that whole block
+    // (its `force*ForToday` pair keeps the values the server sent) and runs
+    // only the two unguarded date checks (`:67231-67232`). `is_client` is
+    // the call site's `Main.netMode == 1` ([`App::is_client`]).
+    world.refresh_seasons_with_client(date.0, date.1, is_client);
+    // `Main.cs:67223`/`:67234`: `Main.time = 0.0; Main.dayTime = true;`.
+    // `UpdateTime_StartDay`'s `Main.stopMoonEvent()` (`Main.cs:67233`): the
     // moon events end at dawn — the flag clears are unconditional, the
     // point/wave resets are single-player (both run here).
     world.stop_moon_event();
@@ -381,7 +435,7 @@ fn start_day(
     } else {
         world.moon_phase + 1
     };
-    // `Main.cs:65403-65406`: the drunk world flips the evil flavour at EVERY
+    // `Main.cs:67244-67247`: the drunk world flips the evil flavour at EVERY
     // dawn (`WorldGen.crimson = !WorldGen.crimson`) — W4-g69 doc-sweep:
     // `World.crimson` is live now, so the flip lands. No RNG draw; the
     // `netMode != 1` guard is the single-player session.
@@ -445,8 +499,9 @@ pub(crate) fn advance_time_with_events(
     );
     let was_day = app.world.day_time;
     // I9-20: snapshot the `force*ForToday` pair BEFORE `start_day`'s
-    // `refresh_seasons` (the C# `CheckForMoonEventsStartingTemporarySeasons`
-    // captures the old values, then broadcasts the flip).
+    // `refresh_seasons_with_client` (the C#
+    // `CheckForMoonEventsStartingTemporarySeasons` captures the old values,
+    // then broadcasts the flip).
     let force_seasons_before = (
         app.world.force_halloween_for_today,
         app.world.force_xmas_for_today,
@@ -467,13 +522,16 @@ pub(crate) fn advance_time_with_events(
     // top of `UpdateTime`, BEFORE either boundary half; `StartNight` then ORs
     // `LanternNight.LanternsUp` after its `CheckNight` (`:65238-65241`).
     let mut stop_events = should_normal_events_be_able_to_start(app);
-    // `Main.cs:65222-65237`: on a dusk cross the whole StartNight pre-roll runs
+    // `Main.cs:65230-65237`: on a dusk cross the whole StartNight pre-roll runs
     // before the natural cluster — freeCake (`:65222`), `Star.NightSetup`
     // (`:65223`), `NPC.setFireFlyChance` (`:65224`), the BirthdayParty/
     // LanternNight `CheckNight` pair (`:65225-65226`) and the meteor
     // `Next(50)` (`:65230-65237`). `start_night` then skips its duplicate
     // Star roll (`dusk_prelude_done`).
     let dusk_prelude_done = crosses_dusk(&app.world, dt);
+    // `Main.netMode == 1` (the port's [`App::is_client`]): the natural
+    // EoC/mech spawn rolls are host-only (`Main.cs:67094`/`:67127`).
+    let is_client = app.is_client();
     if dusk_prelude_done {
         start_night_prelude(app);
         if crate::world_events::lanterns_up(&app.world_events) {
@@ -509,6 +567,7 @@ pub(crate) fn advance_time_with_events(
             stop_events,
             dusk_prelude_done,
             dawn_prelude_done,
+            is_client,
         )
     };
     if was_day && !app.world.day_time {
@@ -526,7 +585,7 @@ pub(crate) fn advance_time_with_events(
                 let _ = app.notify_progression_net(2);
             }
         }
-        // `Main.cs:65388-65389`: the moon-score row, then the season-flip rows,
+        // `Main.cs:67229-67230`: the moon-score row, then the season-flip rows,
         // ride AFTER the party row and the achievement fan-out (the C# order).
         moon_event_score(app, moon_score.0, moon_score.1, moon_score.2);
         apply_force_season_rows(app, force_seasons_before);
@@ -536,7 +595,7 @@ pub(crate) fn advance_time_with_events(
     // `:65406-65409`, both `netMode == 2` only): the header carries the new
     // day flag + the cleared event flags to every client. The send rides
     // AFTER the eclipse/blood-moon clears above — the C# `stopMoonEvent`
-    // (`:65246`/`:65392`) runs before its `SendData(7)`, so a stale event
+    // (`:66989`/`:67233`) runs before its `SendData(7)`, so a stale event
     // flag must never ride the boundary header (the dusk witness pins it).
     if was_day != app.world.day_time {
         app.net_world_repush();
@@ -546,7 +605,7 @@ pub(crate) fn advance_time_with_events(
 
 /// The app-level `UpdateTime_StartNight` tail: the achievement fan-out and
 /// the eclipse clear (`Main.cs:65242-65246`/`:65348-65353`). Split out so
-/// `Main.SkipToTime` (`Main.cs:65178-65197`) — the Journey set-night buttons
+/// `Main.SkipToTime` (`Main.cs:67019-67040`) — the Journey set-night buttons
 /// — replays exactly the same boundary as the natural dusk wrap. The
 /// pre-roll block (the `freeCake` clear and the `CheckNight` pair) lives in
 /// [`start_night_prelude`], which must run BEFORE the rolls — I9-17b.
@@ -654,7 +713,7 @@ fn start_day_angler_swap(app: &mut App) {
 /// `Next(3)` arm hits → else 3 draws; then the `Next(3)` arm + one pick).
 /// `fireFly*`/`stinkBugChance` have no `World` slot yet (the spawner bands are
 /// unported); `butterfly_chance` is written because the Ambience gate reads it.
-fn set_firefly_chances(world: &mut World, rng: &mut UnifiedRandom) {
+pub(crate) fn set_firefly_chances(world: &mut World, rng: &mut UnifiedRandom) {
     let gen_rng = &mut world.frame_rng;
     if gen_rng.next_max(9) == 0 {
         let _ = rng.next_range(5, 10);
@@ -668,6 +727,10 @@ fn set_firefly_chances(world: &mut World, rng: &mut UnifiedRandom) {
         let _ = rng.next_range(6, 30);
     }
     if rng.next_max(3) == 0 {
+        // `NPC.cs:94661-94665`: the if-arm forces `butterflyChance = 999999`
+        // before the stink-bug draws — the stale value kept the butterflies
+        // ambience alive (`a13-clock-02-1`/`a20-s04-2`).
+        world.butterfly_chance = 999999;
         let _ = rng.next_range(1, 14); // stinkBugChance
         let _ = gen_rng.next_max(5);
     } else {
@@ -702,7 +765,7 @@ pub(crate) fn meteor_night_roll(world: &mut World, rng: &mut UnifiedRandom, is_c
 }
 
 /// The dusk boundary this call is about to cross: `Main.time`'s `> 54000`
-/// test (`Main.cs:65148`) on the same post-add value
+/// test (`Main.cs:66990`) on the same post-add value
 /// [`advance_time_with_bosses`] computes (`Main.time += dt * 60 * dayRate`;
 /// the 0.1 s clamp lives at the caller, `app/frame.rs`). Used by
 /// [`advance_time_with_events`] so [`start_night_prelude`] runs only on a
@@ -714,7 +777,7 @@ fn crosses_dusk(world: &World, dt: f32) -> bool {
 }
 
 /// The dawn boundary this call is about to cross: `Main.time`'s `> 32400`
-/// test (`Main.cs:65137`) on the same post-add value
+/// test (`Main.cs:66978`) on the same post-add value
 /// [`advance_time_with_bosses`] computes. Used by
 /// [`advance_time_with_events`] so the pending EoC/mech block runs at the C#
 /// position (before `UpdateTime_StartDay`) on the exact crossing tick.
@@ -732,7 +795,7 @@ fn crosses_dawn(world: &World, dt: f32) -> bool {
 /// (`:65385`, id 5), `YOU_CAN_DO_IT` (`:65415`, id 1) and the eclipse id 2.
 /// The caller runs the eclipse/invasion rolls after this tail (they were
 /// moved out of [`start_day`] so the party draw precedes them, B3), then emits
-/// the moon-score row (`:65388`) and the season flips (`:65389`).
+/// the moon-score row (`:67229`) and the season flips (`:67230`).
 fn apply_start_day(
     app: &mut App,
     blood_moon_was_up: bool,
@@ -804,10 +867,10 @@ fn apply_start_day(
 }
 
 /// `Main.cs:10928-10935` (`CheckForMoonEventsStartingTemporarySeasons`, run at
-/// `:65389`): each `force*ForToday` flip broadcasts its keyed
+/// `:67230`): each `force*ForToday` flip broadcasts its keyed
 /// `Misc.*Victory*` row in `ChatColors.World`. I9-20. Lifted out of
 /// [`apply_start_day`] so the caller emits it AFTER the moon-score row
-/// (`:65388`), matching the C# order (party → moon score → season flips).
+/// (`:67229`), matching the C# order (party → moon score → season flips).
 fn apply_force_season_rows(app: &mut App, before: (bool, bool)) {
     if before.0 != app.world.force_halloween_for_today {
         let key = if app.world.force_halloween_for_today {
@@ -890,7 +953,7 @@ pub(crate) fn broadcast_eclipse_start(app: &mut App) {
 /// via [`crosses_dawn`]) and again right after the clock advance on the other
 /// ticks (`app/frame/world.rs`). The post-advance call is a no-op on the
 /// crossing tick because `day_time` has already flipped. The C# day branch
-/// that clears the flags (`:65145-65146`) runs on the *next* tick, after this
+/// that clears the flags (`:66986-66988`) runs on the *next* tick, after this
 /// spawn block — it is not the boundary reset.
 pub(crate) fn spawn_pending_night_bosses(app: &mut App) {
     if app.world.day_time || app.world.time <= 4860.0 {
@@ -916,6 +979,12 @@ pub(crate) fn spawn_pending_night_bosses(app: &mut App) {
         None => false,
     };
     if !player_ok {
+        // `Main.cs:66920-66957`: the armed spawn is discarded even when no
+        // player qualifies — the C# `WorldGen.spawnHardBoss = 0` sits outside
+        // the candidate loops (the early return skipped it).
+        if app.world.spawn_hard_boss > 0 {
+            app.world.spawn_hard_boss = 0;
+        }
         return;
     }
     if app.world.spawn_eye {
@@ -1019,7 +1088,7 @@ fn moon_event_score(app: &mut App, pumpkin_moon: bool, snow_moon: bool, points: 
     crate::chat::broadcast_death_text(&mut app.chat, &text, crate::chat::COLOR_BOSS_OR_EVENT);
 }
 
-/// `Main.SkipToTime` (`Main.cs:65178-65197`) — the Journey Set-Dawn/Noon/
+/// `Main.SkipToTime` (`Main.cs:67019-67040`) — the Journey Set-Dawn/Noon/
 /// Dusk/Midnight buttons (`CreativePowers.cs:769-860`): `while (setIsDayTime !=
 /// Main.dayTime) UpdateTime_StartNight/StartDay`, then `Main.time = timeToSet`.
 /// The port reuses the natural boundary halves so every side effect lands —
@@ -1034,6 +1103,10 @@ pub(crate) fn skip_to_time(app: &mut App, day: bool, time: f64) {
         let any_over_120 = app.player.as_ref().is_some_and(|p| p.max_hp > 120);
         let can_start_invasion = can_start_invasion(app);
         let boss = night_boss_ctx(app);
+        // `Main.netMode == 1`: the natural EoC/mech rolls are host-only
+        // (`Main.cs:67094`/`:67127`); the SkipToTime StartNight half is a host
+        // creative action, but keep the role gate for symmetry.
+        let is_client = app.is_client();
         let eclipse_was_up = app.world.eclipse;
         let blood_moon_was_up = app.world.blood_moon;
         let force_seasons_before = (
@@ -1067,6 +1140,7 @@ pub(crate) fn skip_to_time(app: &mut App, day: bool, time: f64) {
                     boss,
                     stop_events,
                     true,
+                    is_client,
                 )
             };
             apply_start_night(app, eclipse_was_up, blood_moon_started);
@@ -1087,7 +1161,15 @@ pub(crate) fn skip_to_time(app: &mut App, day: bool, time: f64) {
             start_day_angler_swap(app);
             let _ = {
                 let rng = app.rngs.stream(crate::app::RngKey::UpdateTime);
-                start_day(&mut app.world, rng, date, can_start_invasion, stop_events, true)
+                start_day(
+                    &mut app.world,
+                    rng,
+                    date,
+                    can_start_invasion,
+                    stop_events,
+                    true,
+                    is_client,
+                )
             };
             // `Main.cs:65374-65387`: the party draw and the fan-out run before
             // the eclipse/invasion cluster.
@@ -1138,10 +1220,10 @@ pub(crate) fn update_taxes(world: &mut tr_core::World, day_rate: i32) {
     collect_taxes(world);
 }
 
-/// `Player.CollectTaxes` (`Player.cs:24129-24155`): 50 copper per housed,
+/// `Player.CollectTaxes` (`Player.cs:24305-24331`): 50 copper per housed,
 /// living, non-pet town NPC per collection, capped at 25 gold
 /// (`Item.buyPrice(0, 25)`). On the tenth-anniversary world BOTH the
-/// per-payer rate and the cap double (`:24133-24137`:
+/// per-payer rate and the cap double (`:24305-24309`:
 /// `num2 *= 2; num *= 2;` under `Main.tenthAnniversaryWorld` — the port's
 /// `SeedFlags::TENTH_ANNIVERSARY`, the `world_sim/editing.rs:756` feed).
 /// The `>= cap` early return (`:24138`) reads the DOUBLED cap, and the
@@ -1217,7 +1299,7 @@ pub(crate) fn advance_disco(app: &mut App) {
 
 #[cfg(test)]
 mod tests {
-    /// W4-g69 doc-sweep — `Main.cs:65403-65406`: the drunk world flips
+    /// W4-g69 doc-sweep — `Main.cs:67244-67247`: the drunk world flips
     /// `WorldGen.crimson` at every dawn; a classic world never flips.
     #[test]
     fn w4_g69_the_drunk_dawn_flips_the_world_evil() {
@@ -1324,8 +1406,13 @@ mod tests {
         w.day_time = false;
         w.time = 32399.0;
         w.hard_mode = true;
+        // `Main.cs:67261` reads `NPC.downedMechBossAny`, the stored byte the
+        // kill arms set (`NPC.cs:80384`/`:80427`/`:80434`); the per-boss flags
+        // are separate statics (`NPC.cs:6437-6441`) and do not OR into it.
+        w.downed_mech_boss_any = true;
         w.downed_mech_boss1 = true;
         w.sundial_cooldown = 6;
+        w.moondial_cooldown = 5;
         // The roll in the 1-in-20 window (`Next(20) == 0`).
         let mut rng = stream_with_first_maxes(&[20], &[0]);
         let (blood, eclipse) = advance_time(&mut w, 5.0, &mut rng, true, true, (6, 1));
@@ -1334,6 +1421,7 @@ mod tests {
         assert!(w.eclipse);
         assert!(w.day_time);
         assert_eq!(w.sundial_cooldown, 0, "the eclipse force-resets it");
+        assert_eq!(w.moondial_cooldown, 0, "the eclipse force-resets it");
     }
 
     use super::*;
@@ -1341,7 +1429,7 @@ mod tests {
     // --- S1-F-13 Phase 1: the moon events stop at both boundaries ---
 
     /// DW-1.2: the dawn boundary (`UpdateTime_StartDay`'s `stopMoonEvent`,
-    /// `Main.cs:65392`) stops the running event and zeroes the points/waves.
+    /// `Main.cs:67233`) stops the running event and zeroes the points/waves.
     #[test]
     fn the_dawn_boundary_stops_the_moon_event() {
         let mut w = World::new("t".into(), 40, 40);
@@ -1355,7 +1443,7 @@ mod tests {
         assert!(w.day_time, "the dawn transition ran");
         assert!(
             !w.snow_moon && !w.pumpkin_moon,
-            "Main.cs:65392 stops the event"
+            "Main.cs:67233 stops the event"
         );
         assert_eq!(
             (w.wave_number, w.wave_kills, w.total_invasion_points),
@@ -1364,7 +1452,7 @@ mod tests {
         );
     }
 
-    /// DW-1.2: the dusk side — `Main.cs:65147-65148`'s day-branch
+    /// DW-1.2: the dusk side - `Main.cs:66988-66990`'s day-branch
     /// `stopMoonEvent`, which runs beside the blood-moon clear and before the
     /// `time > 54000` boundary that turns night.
     #[test]
@@ -1381,7 +1469,7 @@ mod tests {
         assert!(!w.day_time, "dusk ran");
         assert!(
             !w.pumpkin_moon && !w.snow_moon,
-            "Main.cs:65147-65148 stops the event at the dusk boundary"
+            "Main.cs:66988-66990 stops the event at the dusk boundary"
         );
         assert_eq!(
             (w.wave_number, w.wave_kills, w.total_invasion_points),
@@ -1434,17 +1522,17 @@ mod tests {
 
     #[test]
     fn dw_1_1_ff_to_dawn_crosses_day_boundary() {
-        // DW-1.1 (`Main.cs:64962-64965`, `:65137-65140`): armed 360 below the
-        // night boundary, the max one-call add (dt 0.1 × 60 × dayRate 60) lands
+        // DW-1.1 (`Main.cs:64962-64965`, `:66978-66981`): armed 359 below the
+        // night boundary, the max one-call add (6 ticks x dayRate 60) lands
         // past it, so StartDay runs on this very tick.
         let mut w = World::new("t".into(), 8, 8);
         w.day_time = false;
-        w.time = 32040.0;
+        w.time = 32041.0;
         w.moon_phase = 3;
         w.fast_forward_to_dawn = true;
         advance_time(&mut w, 0.1, &mut UnifiedRandom::new(0), false, true, (6, 1));
         assert!(w.day_time, "StartDay ran on the crossing tick");
-        // `Main.cs:65382`/`:65389`: `Main.time = 0.0; Main.dayTime = true;` —
+        // `Main.cs:67223`/`:67234`: `Main.time = 0.0; Main.dayTime = true;` -
         // the overshoot is discarded, not wrapped into the new half.
         assert_eq!(w.time, 0.0);
         // `Main.cs:65398-65401`: the moon phase advances on the dawn tick.
@@ -1453,10 +1541,10 @@ mod tests {
 
     #[test]
     fn dw_1_1_ff_to_dusk_crosses_dusk_boundary() {
-        // DW-1.1 mirror (`Main.cs:65148-65151` -> `UpdateTime_StartNight`).
+        // DW-1.1 mirror (`Main.cs:66990-66993` -> `UpdateTime_StartNight`).
         let mut w = World::new("t".into(), 8, 8);
         w.day_time = true;
-        w.time = 53640.0;
+        w.time = 53641.0;
         w.moon_phase = 2;
         w.fast_forward_to_dusk = true;
         advance_time(&mut w, 0.1, &mut UnifiedRandom::new(0), false, true, (6, 1));
@@ -1545,16 +1633,20 @@ mod tests {
 
     #[test]
     fn boundary_max_add_crosses_at_most_one_boundary() {
-        // Test Plan [Boundary]: the dt clamp is 0.1 s (`frame.rs`), so the max
-        // one-call add is 0.1 × 60 × dayRate 60 = 360 — pinned below the
-        // 32400 night length (the fast-forward must be armed to reach it).
-        let max_add = 0.1_f64 * 60.0 * 60.0;
+        // Test Plan [Boundary]: the clock ticks at 1/60 s, so one real call
+        // adds `dayRate` (rate 60 under the dial fast-forward = 60 per tick);
+        // the 0.1 s frame clamp (`frame.rs`) lets the seam model six ticks at
+        // once, i.e. 6 x 60 = 360 — pinned below the 32400 night length (the
+        // fast-forward must be armed to reach it).
+        let max_add = 6.0_f64 * 60.0;
         assert!(max_add < 32400.0, "one call cannot cross two boundaries");
-        // 360 below the night boundary the max add crosses exactly one
-        // boundary: the day flips once (a second flip would return to night).
+        // Exactly `max_add` below the night boundary the STRICT
+        // `time > 32400.0` (Main.cs:66978) is still false, so pin one tick
+        // inside: 359 below, the max add crosses exactly one boundary and the
+        // day flips once (a second flip would return to night).
         let mut w = World::new("t".into(), 8, 8);
         w.day_time = false;
-        w.time = 32400.0 - 360.0;
+        w.time = 32400.0 - (max_add - 1.0);
         w.fast_forward_to_dawn = true;
         advance_time(&mut w, 0.1, &mut UnifiedRandom::new(0), false, true, (6, 1));
         assert!(w.day_time, "exactly one transition fired");
@@ -1650,8 +1742,9 @@ mod tests {
             .unwrap_or_else(|e| e.into_inner());
         crate::lang::init(tr_core::localization::GameCulture::English);
         let mut app = crate::app::flow::front_flow_tests::flow_app(None, vec![], vec![]);
-        // Five partyable towns: the Party Girl plus four Guides (the
-        // `CanNPCParty` gates — townNPC, aiStyle != 0, not 37/453/441).
+        // Five partyable towns: the Party Girl plus a Guide, Merchant, Nurse
+        // and Dryad (the `CanNPCParty` gates — townNPC, aiStyle != 0, not
+        // 37/453/441).
         let mut kinds = [crate::npc::NpcKind::PartyGirl; 5];
         kinds[1] = crate::npc::NpcKind::Guide;
         kinds[2] = crate::npc::NpcKind::Merchant;
@@ -1664,55 +1757,26 @@ mod tests {
             n.given_name = format!("Name{i}");
             app.npcs.push(n);
         }
-        // The party's own draws: Next(10)==0, Next(5,11)=6, the celebrant
-        // count roll (1), then one Next() per candidate for the OrderBy.
-        let mut seq = [0i32, 6, 1, 4, 3, 2, 1, 0].into_iter();
-        app.world.day_time = false;
-        app.world.time = 32399.0;
-        // Drive the scheduler directly with the pinned party stream — the
-        // boundary's own roll rides the named stream (the eclipse/blood-moon
-        // gates are off: no hardmode, no 120+ player).
-        let party_girl = app
-            .npcs
-            .iter()
-            .any(|n| n.hp > 0 && n.kind == crate::npc::NpcKind::PartyGirl);
-        let partyable: Vec<bool> = app
-            .npcs
-            .iter()
-            .map(|n| {
-                n.hp > 0 && n.kind.is_town_npc() && n.kind != crate::npc::NpcKind::TaxCollector
-            })
-            .collect();
-        let party_up = crate::world_events::check_morning_party(
-            &mut app.world_events,
-            party_girl,
-            &partyable,
-            false,
-            &mut |lo, _hi| seq.next().unwrap_or(lo),
-        );
-        assert!(party_up, "the pinned sequence lands a genuine party");
-        assert!(app.world_events.free_cake);
-        // The start broadcast — the clock's dawn arm formats it from the
-        // celebrants; mirror the same call here (the boundary walk below
-        // exercises the dusk side).
-        let names: Vec<String> = app
-            .world_events
-            .celebrating_npcs
-            .iter()
-            .filter_map(|&i| app.npcs.get(i))
-            .map(crate::npc_names::given_or_type_name)
-            .collect();
-        let key = format!("Game.BirthdayParty_{}", names.len());
-        let text = crate::lang::text_args(&key, &names);
-        crate::chat::broadcast_death_text(&mut app.chat, &text, [255, 0, 160]);
+        // The party's draw rides the production dawn tail: pin the
+        // `UpdateTime` stream to a seed whose first `Next(10)` is 0 and let
+        // `apply_start_day` run `BirthdayParty.CheckMorning` plus the
+        // `Game.BirthdayParty_{n}` broadcast. (The old witness called
+        // `check_morning_party` itself and re-implemented the broadcast
+        // inline, so it stayed green even if production dropped the send.)
+        let seed = (0..10_000)
+            .find(|&s| UnifiedRandom::new(s).next_max(10) == 0)
+            .expect("a seed with a first Next(10) == 0");
+        *app.rngs.stream(crate::app::RngKey::UpdateTime) = UnifiedRandom::new(seed);
+        apply_start_day(&mut app, false, false, (false, false));
         assert!(
-            app.chat
-                .messages
-                .iter()
-                .any(|m| m.text.starts_with("Looks like Name")
-                    && m.text.ends_with("is throwing a party")
-                    && m.color == [255, 0, 160]),
-            "the Game.BirthdayParty_1 start broadcast: {text}"
+            app.world_events.free_cake,
+            "the fresh party raises NPC.freeCake"
+        );
+        assert!(
+            app.chat.messages.iter().any(|m| m.text.starts_with("Looks like Name")
+                && m.text.contains("throwing a party")
+                && m.color == [255, 0, 160]),
+            "the production Game.BirthdayParty_{{n}} start broadcast"
         );
         // The dusk boundary: the farewell + the freeCake clear.
         app.world.day_time = true;
@@ -1735,7 +1799,7 @@ mod tests {
 
     #[test]
     fn day_cycle_lengths_and_the_strict_boundaries() {
-        // `Main.cs:65137`/`:65148`: the two boundary tests are STRICT —
+        // `Main.cs:66978`/`:66990`: the two boundary tests are STRICT -
         // `Main.time > 32400.0` starts the day, `Main.time > 54000.0` starts
         // the night — so a clock resting exactly ON the boundary is still the
         // old half (the naive `>=` flips one tick early).
@@ -1796,11 +1860,10 @@ mod tests {
     }
 
     /// W4-f37 doc-sweep — `Player.CollectTaxes`'s anniversary pair
-    /// W4-f37 doc-sweep - `Player.CollectTaxes`'s anniversary pair
-    /// (`Player.cs:24133-24137`): on `Main.tenthAnniversaryWorld` BOTH the
-    /// 50-copper rate and the 25-gold cap double (`num2 *= 2; num *= 2;`).
-    /// The `>= cap` early return (`:24138`) and the strict `>` clamp
-    /// (`:24151-24153`) read the DOUBLED cap.
+    /// (`Player.cs:24305-24331`): on `Main.tenthAnniversaryWorld` BOTH the
+    /// 50-copper rate and the 25-gold cap double (`:24309-24313`,
+    /// `num2 *= 2; num *= 2;`). The `>= cap` early return (`:24314`) and the
+    /// strict `>` clamp (`:24327-24330`) read the DOUBLED cap.
     #[test]
     fn the_anniversary_world_doubles_the_tax_rate_and_the_cap() {
         // The plain world: 50 per payer, 250000 cap (the standing witness).
@@ -1848,7 +1911,7 @@ mod tests {
 
     #[test]
     fn w4_f39_the_dawn_check_opens_the_halloween_window() {
-        // `Main.cs:65391` (`checkHalloween`) at the dawn crossing: Oct 10-31
+        // `Main.cs:67232` (`checkHalloween`) at the dawn crossing: Oct 10-31
         // + Nov 1 open `Main.halloween`; the edges are inclusive.
         for (date, want) in [
             ((10u32, 9u32), false),
@@ -1868,7 +1931,7 @@ mod tests {
 
     #[test]
     fn w4_f39_the_dawn_check_opens_the_xmas_window() {
-        // `Main.cs:65390` (`checkXMas`): Dec 15-31 open `Main.xMas`.
+        // `Main.cs:67231` (`checkXMas`): Dec 15-31 open `Main.xMas`.
         for (date, want) in [
             ((12u32, 14u32), false),
             ((12, 15), true),
@@ -1901,8 +1964,8 @@ mod tests {
 
     #[test]
     fn w4_f39_the_moon_wave_15_raises_the_temporary_season_before_the_stop() {
-        // `CheckForMoonEventsStartingTemporarySeasons` (`Main.cs:65389`) reads
-        // the RUNNING moon event (wave >= 15) BEFORE `stopMoonEvent` (`:65392`)
+        // `CheckForMoonEventsStartingTemporarySeasons` (`Main.cs:67230`) reads
+        // the RUNNING moon event (wave >= 15) BEFORE `stopMoonEvent` (`:67233`)
         // clears it — a pumpkin moon at wave 15 forces halloween for the day
         // even out of window, and the event itself stops at dawn.
         let mut w = night_at_dawn_edge();
@@ -1948,11 +2011,56 @@ mod tests {
         assert!(seeded.halloween && !plain.halloween, "only the state differs");
     }
 
+    /// a17-seas-01-3 — `Main.cs:11206`: `CheckForMoonEventsStartingTemporarySeasons`
+    /// wraps its whole `force*ForToday` re-derivation in `if (netMode != 1)`, so
+    /// a multiplayer client keeps the pair the server sent through the dawn; the
+    /// two unguarded date checks (`:67231-67232`) still run. `start_day`'s
+    /// `is_client` is the call site's `Main.netMode == 1` flag.
+    #[test]
+    fn a17_seas_01_3_the_client_dawn_skips_the_temporary_season_refresh() {
+        // Client: a running wave-15 pumpkin moon must NOT latch the pair.
+        let mut w = World::new("t".into(), 8, 8);
+        w.start_pumpkin_moon();
+        w.wave_number = 15;
+        let mut rng = UnifiedRandom::new(1);
+        let _ = start_day(&mut w, &mut rng, (3, 3), true, false, true, true);
+        assert!(
+            !w.force_halloween_for_today,
+            "netMode == 1 skips the re-derivation"
+        );
+        assert!(!w.halloween, "no kept pair, no halloween");
+        // Client: the pair the server pushed survives a non-event dawn.
+        let mut w = World::new("t".into(), 8, 8);
+        w.force_halloween_for_today = true;
+        let mut rng = UnifiedRandom::new(1);
+        let _ = start_day(&mut w, &mut rng, (3, 3), true, false, true, true);
+        assert!(w.force_halloween_for_today, "the sent pair survives");
+        assert!(w.halloween, "checkHalloween still reads the kept pair");
+        assert!(!w.xmas, "the xmas window stays shut");
+        // Single player (`netMode == 0`): the same dawn re-derives the pair.
+        let mut s = World::new("t".into(), 8, 8);
+        s.force_halloween_for_today = true;
+        let mut rng = UnifiedRandom::new(1);
+        let _ = start_day(&mut s, &mut rng, (3, 3), true, false, true, false);
+        assert!(
+            !s.force_halloween_for_today,
+            "the guard passes: the pair is re-derived (no moon event)"
+        );
+        assert!(!s.halloween);
+    }
+
     /// W4-d15 final phase: the dusk boundary runs `Star.NightSetup`
-    /// (`Main.cs:65223`) BEFORE the blood-moon roll (`:65336`) — the
-    /// twin replays the NightSetup draws then the boundary's
-    /// `NextDouble`, and the stream equality pins the order. WRITTEN
-    /// NOT RUN (code-only round).
+    /// (`Main.cs:67064`) BEFORE the blood-moon roll (`:67178`) — the twin
+    /// replays the NightSetup draws then the boundary's `NextDouble`, and the
+    /// stream equality pins the order.
+    ///
+    /// SEAM SCOPE: `advance_time` runs `UpdateTime_StartNight`'s world-level
+    /// tail only. The equality with a NightSetup+NextDouble twin is exactly
+    /// the proof that this seam does NOT run `start_night_prelude`'s other
+    /// C# draws (setFireFlyChance's 2-5 picks and the meteor `Next(50)`,
+    /// `Main.cs:67065`/`:67071`): the app path (`advance_time_with_events`)
+    /// runs those first, witnessed by `i9_17b_the_dusk_party_farewell_precedes_the_night_roll`.
+    /// A normal `#[test]`.
     #[test]
     fn the_dusk_boundary_rolls_the_starfall_boost_before_the_blood_moon() {
         let mut w = World::new("t".into(), 8, 8);
@@ -1978,6 +2086,12 @@ mod tests {
     }
 
     // ---- b3 / I9-14: the dawn eclipse/invasion `if/else` (RNG order) ----
+    // These are BARE-SEAM witnesses (`advance_time`): they pin the
+    // eclipse/invasion sub-cluster's draws only. The full C# `StartDay` draws
+    // `AnglerQuestSwap` first (`Main.cs:67214`); the app path runs that in
+    // `start_day_angler_swap`, and
+    // `i9_17_stop_events_skips_the_dawn_eclipse_and_invasion_draws` covers
+    // the full order.
 
     /// A fresh stream whose successive `next_max(widths[i])` results equal
     /// `wants[i]` — the witness pins the C# `Next(n)` draw shape.
@@ -2012,9 +2126,14 @@ mod tests {
     fn i9_14_a_hardmode_eclipse_hit_draws_once_and_blocks_the_invasion_rolls() {
         let mut w = night_at_dawn_edge();
         w.hard_mode = true;
+        w.downed_mech_boss_any = true; // `Main.cs:67261`: the stored byte
         w.downed_mech_boss1 = true;
         w.shadow_orb_smashed = true;
         w.altars_smashed = 1; // the pirate gate would otherwise pass
+        // Seed both dials so the eclipse branch's `Main.cs:67263-67264`
+        // force-reset is observable (both default to 0).
+        w.sundial_cooldown = 6;
+        w.moondial_cooldown = 4;
         let mut rng = stream_with_first_maxes(&[20], &[0]);
         let before = rng.clone();
         let (_, eclipse) = advance_time(&mut w, 5.0, &mut rng, true, true, (6, 1));
@@ -2033,6 +2152,7 @@ mod tests {
     fn i9_14_a_hardmode_eclipse_miss_falls_through_to_the_invasion_rolls() {
         let mut w = night_at_dawn_edge();
         w.hard_mode = true;
+        w.downed_mech_boss_any = true; // `Main.cs:67261`: the stored byte
         w.downed_mech_boss1 = true;
         w.shadow_orb_smashed = true;
         w.altars_smashed = 1;
@@ -2071,6 +2191,13 @@ mod tests {
     /// (`roll_eclipse(roll, ...)` + `roll_morning_invasion(roll)`). The C#
     /// `else` arm draws nothing when `shadowOrbSmashed` is false, so the
     /// stream must be untouched.
+    ///
+    /// SEAM SCOPE: this drives the bare `advance_time`, which models the
+    /// eclipse/invasion sub-cluster only. The full C# `UpdateTime_StartDay`
+    /// starts with `AnglerQuestSwap()` (`Main.cs:67214`), whose draw the app
+    /// path performs in `start_day_angler_swap` before this cluster — see
+    /// `i9_17_stop_events_skips_the_dawn_eclipse_and_invasion_draws` for the
+    /// full-order witness.
     #[test]
     fn i9_14_a_classic_dawn_without_an_orb_consumes_no_draws() {
         let mut w = night_at_dawn_edge(); // classic, no hardmode, no orb
@@ -2079,7 +2206,10 @@ mod tests {
         let (_, eclipse) = advance_time(&mut w, 5.0, &mut rng, false, true, (6, 1));
         assert!(!eclipse);
         assert!(!w.invasion_arm_pending);
-        assert_eq!(rng, before, "no orb -> no draw at all (the old shared draw)");
+        assert_eq!(
+            rng, before,
+            "no orb -> the seam's eclipse/invasion cluster draws nothing"
+        );
     }
 
     /// The classic 1/3 hit arms a GOBLIN (type 1) — one draw, no pirate.
@@ -2140,7 +2270,11 @@ mod tests {
 
     /// The mirror (`Main.cs:65454/65462`): a goblin hit WITH a qualifying
     /// player sets `invasionType`, so the pirate gate sees a live type and
-    /// the pirate draw is skipped.
+    /// the pirate draw is skipped. The bare seam defers the successful
+    /// `StartInvasion` body (its `Next(2)` side roll rides the `UpdateTime`
+    /// stream in the app pass, `resolve_pending_invasion`); replay that body
+    /// here so the assertion pins the C# two-sample order
+    /// `Next(3)` then `Next(2)` (`Main.cs:66295`).
     #[test]
     fn i9_14_a_goblin_hit_with_a_qualifying_player_suppresses_the_pirate_draw() {
         let mut w = night_at_dawn_edge();
@@ -2152,7 +2286,16 @@ mod tests {
         advance_time(&mut w, 5.0, &mut rng, false, true, (6, 1));
         assert!(w.invasion_arm_pending);
         assert_eq!(w.invasion_arm_pending_type, 1);
-        assert_eq!(rng, replayed(&before, &[3]), "one Next(3) only");
+        // The seam left exactly the goblin `Next(3)` consumed.
+        assert_eq!(rng, replayed(&before, &[3]), "the seam draws only the goblin roll");
+        // The deferred `StartInvasion` body draws its own `Next(2)` next.
+        assert!(crate::world_sim::npcs::start_invasion(&mut w, 1, 1, &mut rng));
+        assert_eq!(w.invasion_type, 1, "the goblins start");
+        assert_eq!(
+            rng,
+            replayed(&before, &[3, 2]),
+            "Next(3) then StartInvasion's Next(2) (the two C# samples)"
+        );
     }
 
     /// `Main.cs:65444-65447`: a running DD2 event refuses the invasion
@@ -2171,7 +2314,7 @@ mod tests {
         assert_eq!(rng, before, "the DD2 gate draws nothing");
         assert!(!w.invasion_arm_pending);
     }
-    /// f2 L1-5 — `Main.SkipToTime` (`Main.cs:65178-65197`): the Journey
+    /// f2 L1-5 — `Main.SkipToTime` (`Main.cs:67019-67040`): the Journey
     /// Set-Dawn button from a night runs the FULL `UpdateTime_StartDay`
     /// (moon-phase bump, angler request, blood-moon clear) and then sets the
     /// requested clock; the old port only wrote `(dayTime, time)`.
@@ -2237,7 +2380,9 @@ mod tests {
 
     // ---- I9-15/I9-16: the natural EoC / mech night-start rolls ----
 
-    /// A fresh dusk stream whose first post-starfall roll satisfies `pred`.
+    /// A fresh dusk stream whose first post-starfall roll satisfies `pred`
+    /// (the bare seam `advance_time` / `advance_time_with_bosses`, which runs
+    /// `UpdateTime_StartNight` without the app prelude).
     fn stream_with_night_roll(pred: impl Fn(&mut UnifiedRandom) -> bool) -> UnifiedRandom {
         for seed in 0..20_000 {
             let mut r = UnifiedRandom::new(seed);
@@ -2248,6 +2393,27 @@ mod tests {
             }
         }
         panic!("no seed in 0..20_000 matches the night-roll predicate");
+    }
+
+    /// A fresh dusk stream whose first roll AFTER the whole app-path prelude
+    /// (`start_night_prelude`: Star.NightSetup, `setFireFlyChance`'s 2-5
+    /// `UpdateTime` picks and the meteor `Next(50)`) satisfies `pred`. The
+    /// probe world is a default `World` so its `frame_rng` (the genRand gate
+    /// stand-in) matches the test app's.
+    fn stream_with_app_night_roll(pred: impl Fn(&mut UnifiedRandom) -> bool) -> UnifiedRandom {
+        for seed in 0..20_000 {
+            let mut r = UnifiedRandom::new(seed);
+            let mut probe = World::new("probe".into(), 200, 200);
+            probe.roll_starfall_night_setup(false, &mut r);
+            set_firefly_chances(&mut probe, &mut r);
+            // The lantern check draws nothing here (no Moon Lord) and the
+            // meteor roll draws unconditionally (`Next(50)` is leftmost).
+            let _ = tr_core::worldgen::meteor::night_roll(&mut r, probe.downed_eow);
+            if pred(&mut r) {
+                return UnifiedRandom::new(seed);
+            }
+        }
+        panic!("no seed in 0..20_000 matches the post-prelude night-roll predicate");
     }
 
     /// I9-17 — `stopEvents` (`Main.cs:65063`, `:65238-65241`) suppresses the
@@ -2306,7 +2472,9 @@ mod tests {
             downed_boss3: app.world.downed_skeletron,
             downed_slime_king: app.world.downed_slime_king,
             downed_queen_bee: app.world.downed_queen_bee,
-            has_world_surface: true,
+            // `Main.isThereAWorldSurface` (`Main.cs:2788`): `worldSurface > 50`
+            // (the production `resolve_angler_swap` reads the same live value).
+            has_world_surface: app.world.world_surface > 50.0,
         };
         let _ = crate::angler::angler_quest_swap(&gates, &mut expected);
         assert_eq!(
@@ -2399,11 +2567,16 @@ mod tests {
         assert!(w.spawn_eye, "`WorldGen.spawnEye = true`");
         assert!(events.eye_spawned);
         assert!(!w.day_time, "the dusk boundary ran");
-        // The `>= 4` town gate: three NPCs refuse the arm.
+        // The `>= 4` town gate: three NPCs refuse the arm — but the C# draws
+        // `Next(3)` BEFORE reading `num >= 4` (`Main.cs:67110-67124`), so the
+        // stream must still advance by that one sample. Compare against a
+        // control stream that replays NightSetup + the EoC `Next(3)`, then the
+        // unarmed spawnEye path's blood-moon `NextDouble` draw.
         let mut w2 = World::new("t".into(), 40, 40);
         w2.day_time = true;
         w2.time = 53999.0;
         let mut rng2 = stream_with_night_roll(|r| r.next_max(3) == 0);
+        let before2 = rng2.clone();
         let (_, ev2) = advance_time_with_bosses(
             &mut w2,
             5.0,
@@ -2419,6 +2592,19 @@ mod tests {
             false,
         );
         assert!(!w2.spawn_eye && !ev2.eye_spawned);
+        let mut control = before2;
+        {
+            let mut probe = World::new("probe".into(), 8, 8);
+            probe.roll_starfall_night_setup(false, &mut control);
+        }
+        assert_eq!(control.next_max(3), 0, "the EoC roll hit");
+        // The refused arm leaves `spawnEye` false, so the blood-moon roll
+        // below still consumes its sample (`Main.cs:67179`).
+        let _ = control.next_double();
+        assert_eq!(
+            rng2, control,
+            "the draw happens before the `town_npc_count >= 4` gate refuses the arm"
+        );
     }
 
     /// `Main.cs:65286-65332`: the hardmode mech roll (`Next(10) == 0`) arms
@@ -2654,11 +2840,14 @@ mod tests {
         app.world.day_time = true;
         app.world.time = 53999.0;
         app.world.downed_eoc = false;
-        // The first post-starfall roll lands the EoC; the lantern check draws
-        // nothing (no Moon Lord, no armed lantern night), so the prelude's
-        // zero draws do not shift this seed.
+        // The EoC `Next(maxValue)` is the 4th-9th `UpdateTime` sample of the
+        // dusk, not the first: `start_night_prelude` spends Star.NightSetup
+        // (1-3), `setFireFlyChance` (2-5) and the meteor `Next(50)` before
+        // `UpdateTime_StartNight`'s natural cluster. The helper replays that
+        // whole prelude (the old `stream_with_night_roll` replayed NightSetup
+        // only — green by luck on a seed with zeroes at both offsets).
         *app.rngs.stream(crate::app::RngKey::UpdateTime) =
-            stream_with_night_roll(|r| r.next_max(3) == 0);
+            stream_with_app_night_roll(|r| r.next_max(3) == 0);
         let (_, _, events) = advance_time_with_events(&mut app, 5.0, true);
         assert!(events.eye_spawned, "the EoC roll fired");
         // The app layer emits the night-roll broadcasts after the boundary.

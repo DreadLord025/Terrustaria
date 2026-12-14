@@ -120,8 +120,11 @@ fn target_closest(npc: &mut Npc, world: &World, player: &Player) {
         ghost: false,
         x: player.x,
         y: player.y,
-        width: crate::player::WIDTH as i32,
-        height: crate::player::HEIGHT as i32,
+        // A04/s107-2 — the live instance box (the C# `SetTargetTracking
+        // Values` reads `Main.player[target].width/height`, `NPC.cs:
+        // 78667-78678`); a mount resizes it, so the constants were wrong.
+        width: player.width as i32,
+        height: player.height as i32,
         aggro: 0,
         item_animation: player.frame_inputs.swing_anim as i32,
         npc_type_no_aggro: false,
@@ -197,7 +200,7 @@ pub fn angry_nimbus_ai(npc: &mut Npc, world: &World, player: &Player, rng: &mut 
     // path (`Main.netMode != 1` folds true — see the module doc).
     let (w, h) = npc.size();
     if npc.x + w > player.x
-        && npc.x < player.x + crate::player::WIDTH
+        && npc.x < player.x + player.width
         && npc.y + h < player.y
         && crate::projectile::can_hit(
             world,
@@ -207,8 +210,8 @@ pub fn angry_nimbus_ai(npc: &mut Npc, world: &World, player: &Player, rng: &mut 
             h,
             player.x,
             player.y,
-            crate::player::WIDTH,
-            crate::player::HEIGHT,
+            player.width,
+            player.height,
         )
     {
         npc.ai[0] += 1.0;
@@ -229,8 +232,8 @@ pub fn angry_nimbus_ai(npc: &mut Npc, world: &World, player: &Player, rng: &mut 
     }
 }
 
-/// The generic movement tail the arm rides in `UpdateNPC` — the dry path
-/// for type 250: `Collision_MoveNormal` (`NPC.cs:92723-92726` — plain
+/// The generic movement tail the arm rides in `UpdateNPC` — the dry/wet
+/// move for type 250: `Collision_MoveNormal` (`NPC.cs:92723-92726` — plain
 /// `Collision.TileCollision`, 250 has no special arm in
 /// `ApplyTileCollision` `:92612-92627`) + `Collision_MoveWhileDry`
 /// (`:92591-92607`: the `Collision.up` 0.01f nudge, the
@@ -241,8 +244,11 @@ pub fn angry_nimbus_ai(npc: &mut Npc, world: &World, player: &Player, rng: &mut 
 /// and `fall2` (`:92725`) — so the cloud drops through platforms; the
 /// shared [`crate::collision::tile_collision`] port models that here.
 ///
-/// The slope/wet/conveyor layers (`:92545-92578`) are unported engine
-/// work; this is the dry, no-slope path.
+/// The wet layer (`Collision_MoveWhileWet`, `:94068-94088`) and the
+/// slope/stair passes (`Collision_WalkDownSlopes` `:93807` +
+/// `Collision_MoveSlopesAndStairFall(true)` `:93857`) are ported here; the
+/// conveyor pass never runs for the 250 (`ConveyorBeltCollision`
+/// `:93865-93872` is false for it).
 pub fn nimbus_step(npc: &mut Npc, world: &World, player: &Player, rng: &mut UnifiedRandom) {
     angry_nimbus_ai(npc, world, player, rng);
     let (w, h) = npc.size();
@@ -251,6 +257,13 @@ pub fn nimbus_step(npc: &mut Npc, world: &World, player: &Player, rng: &mut Unif
     if (npc.vx as f64) < 0.005 && (npc.vx as f64) > -0.005 {
         npc.vx = 0.0;
     }
+    // `Collision_WalkDownSlopes` (`:93807`, `:94625-94633`) — the
+    // velocity-only slope snap BEFORE the clip. The 250's gravity is the
+    // stock `0.3f` (`NPC.cs:92137`; the default row sets none), and the
+    // helper's `vel.Y == gravity` gate matches `Collision.cs:1688`.
+    let v = crate::collision::walk_down_slope(world, [npc.x, npc.y], [npc.vx, npc.vy], w, h, 0.3);
+    npc.vx = v[0];
+    npc.vy = v[1];
     // `:92538` — oldVelocity, captured after the dead-band.
     let old_vx = npc.vx;
     let old_vy = npc.vy;
@@ -263,20 +276,79 @@ pub fn nimbus_step(npc: &mut Npc, world: &World, player: &Player, rng: &mut Unif
         crate::collision::tile_collision(world, [npc.x, npc.y], [npc.vx, npc.vy], w, h, true, true);
     npc.vx = tc.vel[0];
     npc.vy = tc.vel[1];
-    // `Collision_MoveWhileDry` (`:92593-92596`) — the ceiling nudge; the
-    // 0.01f keeps the cloud pressed to the ceiling instead of stalling
-    // at vy 0.
-    if tc.up {
-        npc.vy = 0.01;
+    // `:93808-93845` — `Collision_LavaCollision`/`Collision_WaterCollision`
+    // re-probe at the CURRENT position before the move, so the dry/wet
+    // branch reads a fresh flag (not the pre-AI latch). The town-pet
+    // tail's `wet_collision` twin: `(wet, honey_wet, shimmer_wet)`.
+    let (wet, honey_wet, shimmer_wet) = crate::npc_ai_slime::wet_collision(
+        world,
+        npc.x,
+        npc.y,
+        w as i32,
+        h as i32,
+    );
+    npc.wet = wet;
+    npc.honey_wet = honey_wet;
+    npc.shimmer_wet = shimmer_wet;
+    // `:93828-93849` — `Collision_MoveWhileWet(oldDryVelocity, speed)` for
+    // a wet cloud, `Collision_MoveWhileDry()` otherwise.
+    let (mut mx, mut my) = (npc.vx, npc.vy);
+    if npc.wet {
+        // `:94068-94088` — the ceiling 0.01 nudge, the FREE axes scaled
+        // by the per-liquid speed (shimmer 0.375 / honey 0.25 / water
+        // 0.5, `NPC.cs:6015-6021`), a CLIPPED axis at its full clipped
+        // speed, and the collide latch on any velocity change.
+        if tc.up {
+            npc.vy = 0.01;
+        }
+        let slow = if npc.shimmer_wet {
+            0.375
+        } else if npc.honey_wet {
+            0.25
+        } else {
+            0.5
+        };
+        mx = npc.vx * slow;
+        my = npc.vy * slow;
+        if npc.vx != old_vx {
+            mx = npc.vx;
+        }
+        if npc.vy != old_vy {
+            my = npc.vy;
+        }
+        npc.collide_x = npc.vx != old_vx;
+        npc.collide_y = npc.vy != old_vy;
+    } else {
+        // `Collision_MoveWhileDry` (`:92591-92607`) — the ceiling nudge
+        // (the 0.01f keeps the cloud pressed to the ceiling instead of
+        // stalling at vy 0) and the full-speed integration.
+        if tc.up {
+            npc.vy = 0.01;
+        }
+        npc.collide_x = npc.vx != old_vx;
+        npc.collide_y = npc.vy != old_vy;
+        mx = npc.vx;
+        my = npc.vy;
     }
-    // `:92597-92604` — the collide latches compare oldVelocity.
-    npc.collide_x = old_vx != npc.vx;
-    npc.collide_y = old_vy != npc.vy;
     // `:92605-92607` — the stamps + the integration.
     npc.old_x = npc.x;
     npc.old_y = npc.y;
-    npc.x += npc.vx;
-    npc.y += npc.vy;
+    npc.x += mx;
+    npc.y += my;
+    // `:93855-93857` + `:93964-93984` — `Collision_MoveSlopesAndStairFall`
+    // (`Collision_DecideFallThroughPlatforms` is TRUE for aiStyle 49,
+    // `:94235-94238`, and `stairFall` is latched true before the call).
+    // `GetTileCollisionParameters` is the identity box for the 250.
+    let sc =
+        crate::collision::slope_collision(world, [npc.x, npc.y], [npc.vx, npc.vy], w, h, true);
+    if sc.stair && (sc.pos[1] - npc.y).abs() > 8.0 {
+        npc.gfx_off_y -= sc.pos[1] - npc.y;
+        npc.step_speed = 2.0;
+    }
+    npc.x = sc.pos[0];
+    npc.y = sc.pos[1];
+    npc.vx = sc.vel[0];
+    npc.vy = sc.vel[1];
 }
 
 /// `FindFrame`'s `case 250` (`NPC.cs:72884-72897`, shared with the Rain

@@ -1,4 +1,4 @@
-//! The `Dunes` pass (`DunesAndPyramidLocations`, `WorldGen.cs:11517-11579`)
+//! The `Dunes` pass (`DunesAndPyramidLocations`, `WorldGen.cs:11551-11613`)
 //! with `DunesBiome` (`GameContent/Biomes/DunesBiome.cs`) — the surface dune
 //! carver and the pyramid-slot anchors, ported under the golden rule.
 //!
@@ -7,12 +7,12 @@
 //! one stream, in the order the C# makes them):
 //!
 //! ```text
-//! Dunes (WorldGen.cs:11517) — Count groups, each two dune carvers
+//! Dunes (WorldGen.cs:11551) — Count groups, each two dune carvers
 //!   ├── DunesBiome.Place (:53-64)            — two heights + two width rolls
-//!   │     └── PlaceSingle (:66-83)           — ridge hills + centre hills
-//!   │           └── PlaceHill (:85-104)      — the 3-point quadratic Bézier
-//!   │                 └── PlaceCurvedLine (:106-138) — the crest + sand fill
-//!   └── the pyramid slot (:11564-11579)      — the column's first active row
+//!   │     └── PlaceSingle (:66-87)           — ridge hills + centre hills
+//!   │           └── PlaceHill (:89-108)      — the 3-point quadratic Bézier
+//!   │                 └── PlaceCurvedLine (:110-161) — the crest + sand fill
+//!   └── the pyramid slot (:11597-11610)      — the column's first active row
 //! ```
 //!
 //! Deviation: the port's per-pass `pass_rng` stream replaces the C# global
@@ -133,9 +133,9 @@ impl DunesDescription {
     }
 }
 
-/// `DunesAndPyramidLocations` (`WorldGen.cs:11517-11579`): the pass body — the
+/// `DunesAndPyramidLocations` (`WorldGen.cs:11551-11613`): the pass body — the
 /// `Count` dune groups over the map, each two carvers, plus the pyramid-slot
-/// anchors (`GenVars.PyrX/PyrY/numPyr`, `:11570-11572`). Returns the anchors;
+/// anchors (`GenVars.PyrX/PyrY/numPyr`, `:11604-11606`). Returns the anchors;
 /// the driver appends them to `gv`.
 pub(crate) fn dunes(
     world: &mut World,
@@ -148,32 +148,36 @@ pub(crate) fn dunes(
     let mut anchors = Vec::new();
     let width = world.width;
     let height = world.height;
-    // `GenVars.snowOriginLeft/Right` (`WorldGen.cs:11550`, drawn in Reset
-    // `:11401-11414`): the two-origin snow band, published by `reset_genvars`.
+    // `GenVars.snowOriginLeft/Right` (`WorldGen.cs:11584`, drawn in Reset
+    // `:11445-11446`): the two-origin snow band, published by `reset_genvars`.
     let snow_left = gv.snow_origin_left;
     let snow_right = gv.snow_origin_right;
     for _ in 0..count {
-        // `RandomWorldPoint(0, 500, 0, 500)` (`WorldGen.cs:27106-27113`) with
-        // the jungle/centre/snow rejections (`:11539-11561`).
+        // `RandomWorldPoint(0, 500, 0, 500)` (`WorldGen.cs:11581`) with the
+        // jungle/centre/snow rejections (`:11582-11594`).
         let mut origin = (0i32, 0i32);
         let mut tries = 0;
         loop {
-            // `RandomWorldPoint(0, 500, 0, 500)` (`WorldGen.cs:27106-27113`) —
-            // the C# `Next(min, max)` degenerates to a value under `min` when
+            // `RandomWorldPoint(top: 0, right: 500, bottom: 0, left: 500)`
+            // (`WorldGen.cs:27386-27388`): `genRand.Next(left, maxTilesX -
+            // right)` for X, then `genRand.Next(top, maxTilesY - bottom)` for
+            // Y — so X sits in the 500-inset band while Y spans the whole map.
+            // The C# `Next(min, max)` degenerates to a value under `min` when
             // `max < min` (a sub-vanilla 512 test world); the port's `range`
-            // requires `hi >= lo`, so the guard keeps the draw well-formed.
+            // requires `hi >= lo`, so the X draw keeps that guard. `height` is
+            // always > 0, so the Y draw needs none.
             origin = (
                 rng.range(500, (width - 500).max(500)),
-                rng.range(500, (height - 500).max(500)),
+                rng.range(0, height),
             );
-            // The three independent veto flags (`WorldGen.cs:11548-11550`);
+            // The three independent veto flags (`WorldGen.cs:11582-11584`);
             // the retry relaxation below clears exactly the one C# clears.
             let mut near_jungle =
                 (origin.0 - gv.jungle_origin_x).abs() < (600.0 * (width as f64 / 4200.0)) as i32;
             let near_center = (origin.0 - width / 2).abs() < 300;
             let mut near_snow = origin.0 > snow_left - 300 && origin.0 < snow_right + 300;
             tries += 1;
-            // `:11551-11559`: at `maxTilesX` the jungle veto lifts; at
+            // `:11586-11592`: at `maxTilesX` the jungle veto lifts; at
             // `2*maxTilesX` the snow veto lifts (the centre veto never does).
             if tries >= width {
                 near_jungle = false;
@@ -186,7 +190,7 @@ pub(crate) fn dunes(
             }
         }
         dunes_biome_place(world, origin, world_surface, rng);
-        // The pyramid slot (`:11564-11579`).
+        // The pyramid slot (`:11597-11610`).
         if rng.next_f64() <= chance_of_pyramid {
             let num4 = rng.range(origin.0 - 200, origin.0 + 200);
             for j in 0..height {
@@ -224,7 +228,7 @@ fn dunes_biome_place(world: &mut World, origin: (i32, i32), world_surface: f64, 
     place_single(world, &right, world_surface, rng);
 }
 
-/// `PlaceSingle` (`DunesBiome.cs:66-83`): the `Next(3)+8` ridge hills with the
+/// `PlaceSingle` (`DunesBiome.cs:66-87`): the `Next(3)+8` ridge hills with the
 /// triangular scale profile, then the `Next(2)+1` centre hills at 0.8.
 fn place_single(world: &mut World, desc: &DunesDescription, world_surface: f64, rng: &mut Rng) {
     let num = rng.range(0, 3) + 8;
@@ -245,7 +249,7 @@ fn place_single(world: &mut World, desc: &DunesDescription, world_surface: f64, 
     }
 }
 
-/// `PlaceHill` (`DunesBiome.cs:85-104`): the 3-point Bézier — surface
+/// `PlaceHill` (`DunesBiome.cs:89-108`): the 3-point Bézier — surface
 /// endpoints around a wind-jittered apex lifted `35 * scale`, walked by two
 /// `PlaceCurvedLine` halves.
 fn place_hill(
@@ -263,7 +267,7 @@ fn place_hill(
     let apex_y = (start.1 + end.1) / 2 - (35.0 * scale) as i32;
     let num = (end.0 - apex_x) / 4;
     let min_value = (end.0 - apex_x) / 16;
-    // The wind offset roll rides the C# global `genRand` (`:95-99`), the same
+    // The wind offset roll rides the C# global `genRand` (`:96-103`), the same
     // stream as every other roll here (`GenBase._random` IS `genRand`).
     let offset = rng.range(min_value, num + 1);
     if desc.wind_left {
@@ -278,9 +282,12 @@ fn place_hill(
     place_curved_line(world, apex, end, if desc.wind_left { handle_mirror } else { handle }, desc, world_surface);
 }
 
-/// `PlaceCurvedLine` (`DunesBiome.cs:106-138`): the quadratic Bézier walk —
+/// `PlaceCurvedLine` (`DunesBiome.cs:110-161`): the quadratic Bézier walk —
 /// clears the non-sand roof notch 10 rows above the crest, then fills sand
 /// from the crest down to `Surface[x] + (int)(sqrt(distFromCentre) * 3.0)`.
+/// The skirt distance goes negative on the outer ridge column, so C# takes
+/// `Sqrt` of a negative: NaN, cast to `int.MinValue`, and the fill loop is
+/// empty (`DunesBiome.cs:147-148`, [`csharp_int_cast_f64`]).
 fn place_curved_line(
     world: &mut World,
     start: (i32, i32),
@@ -305,14 +312,20 @@ fn place_curved_line(
         if p != previous {
             previous = p;
             let num3 = desc.area.w / 2 - (p.0 - desc.area.center_x()).abs();
-            // `:125` truncates **after** the multiply (`(int)(Math.Sqrt(num3) * 3.0)`),
-            // so the skirt depth rounds down once, not `sqrt` then `* 3`.
-            let num4 = desc.surface.height(p.0) + ((num3.max(0) as f64).sqrt() * 3.0) as i32;
-            // The roof notch (`:126-132`): non-sand tiles above the crest clear.
+            // `:148` truncates **after** the multiply (`(int)(Math.Sqrt(num3) * 3.0)`),
+            // so the skirt depth rounds down once, not `sqrt` then `* 3`. `num3`
+            // goes negative on the outer ridge column (the hill starts up to ~11
+            // tiles left of `Area.Left`), so C# takes `Sqrt` of a negative — NaN —
+            // and the unchecked cast yields `int.MinValue`; the add wraps and the
+            // fill `for (j = Y; j < num4)` is simply empty there. Hence no
+            // `.max(0)`: that clamp would carve skirt sand C# never places.
+            let skirt = (num3 as f64).sqrt() * 3.0;
+            let num4 = desc.surface.height(p.0).wrapping_add(csharp_int_cast_f64(skirt));
+            // The roof notch (`:149-155`): non-sand tiles above the crest clear.
             for i in (p.1 - 10)..p.1 {
                 if let Some(t) = world.tile(p.0, i) {
                     if t.active() && t.kind != TILE_SAND {
-                        // `GenBase._tiles[..].ClearEverything()` (`DunesBiome.cs:130`,
+                        // `GenBase._tiles[..].ClearEverything()` (`DunesBiome.cs:153`,
                         // `Tile.cs:110-121`): type, wall, liquid, every header bit,
                         // both frames and `bTileHeader3` (the wall autotile cell).
                         if let Some(t) = world.tile_mut(p.0, i) {
@@ -328,7 +341,7 @@ fn place_curved_line(
                     }
                 }
             }
-            // The sand fill (`:135`): `ResetToType(53)` down to the skirt.
+            // The sand fill (`:156-159`): `ResetToType(53)` down to the skirt.
             for j in p.1..num4 {
                 if let Some(t) = world.tile_mut(p.0, j) {
                     t.kind = TILE_SAND;
@@ -345,7 +358,22 @@ fn place_curved_line(
     let _ = world_surface;
 }
 
-/// The quadratic Bézier point at `t` (`Vector2D.Lerp` twice, `DunesBiome.cs:118`).
+/// The C# unchecked `(int)` double cast (ECMA-335 `conv.i4`): NaN and any
+/// out-of-range value (incl. ±inf) become `int.MinValue` on the x86
+/// `cvttsd2si` the vanilla runs — NOT Rust's saturating `as i32`
+/// (`particles.rs::csharp_int_cast` is the f32 twin). `PlaceCurvedLine` feeds
+/// it `Math.Sqrt(num3) * 3.0` where `num3` can be negative
+/// (`DunesBiome.cs:147-148`).
+fn csharp_int_cast_f64(x: f64) -> i32 {
+    // The in-range window: [-2^31, 2^31). NaN fails `contains`.
+    if (-2147483648.0..2147483648.0).contains(&x) {
+        x as i32
+    } else {
+        i32::MIN
+    }
+}
+
+/// The quadratic Bézier point at `t` (`Vector2D.Lerp` twice, `DunesBiome.cs:139-141`).
 /// C# keeps the two `Vector2D.Lerp` results as doubles and truncates **once**
 /// at `ToPoint()` (`Utils.cs:1822-1825`); truncating each leg early would move
 /// a crest column at fractional `t`.
@@ -419,7 +447,7 @@ mod tests {
     fn the_sqrt_skirt_deepens_the_centre_columns() {
         // One hill over a flat surface: the sand depth follows
         // `Surface[x] + (int)(sqrt(W/2 - |x - centreX|) * 3.0)` — deepest at the
-        // dune centre (`DunesBiome.cs:134-137`).
+        // dune centre (`DunesBiome.cs:147-148`).
         let (mut world, _) = flat(400, 400);
         let surface = DuneSurface::from_area(&mut world, 0, 400);
         let desc = DunesDescription {
@@ -448,9 +476,9 @@ mod tests {
 
     #[test]
     fn dunes_are_deterministic_for_a_seed() {
-        // A 4200×1200 world: the origin rolls need the `Next(500, W-500)`
-        // range the C# makes (`RandomWorldPoint`), so the fixture is the
-        // default-world size.
+        // A 4200×1200 world: the origin X rolls need the `Next(500, W-500)`
+        // band the C# `RandomWorldPoint(0, 500, 0, 500)` makes, so the fixture
+        // is the default-world size (Y spans the whole map, `Next(0, H)`).
         let (mut a, ga) = flat(4200, 1200);
         let (mut b, gb) = flat(4200, 1200);
         let mut ra = Rng(0xD1CE);

@@ -28,8 +28,11 @@ pub const SIGIL_COUNTDOWN: i32 = 720;
 /// `TowerActive*` flags, `LunarApocalypseIsUp` and the four
 /// `ShieldStrengthTower*` (to `ShieldStrengthTowerMax`) raise.
 ///
-/// Deviations: the remix/no-surface branch (`:86644-86658`) is
-/// constants-off (the port has no remix worlds); the net-sync and the
+/// The remix+for-the-worthy / no-surface arm (`:88239-88252`) is modelled:
+/// the pair (or `!isThereAWorldSurface`, i.e. `worldSurface <= 50`,
+/// `Main.cs:2788`) takes the single y draw — with the `rockLayer` override
+/// draw when there is no surface — and checks only the four `PlayerLOS`
+/// probes, never `Collision.SolidTiles`. Deviations: the net-sync and the
 /// sound are unmodelled.
 /// `players` is the `PlayerLOS` roster snapshot
 /// `(active, x, y, width, height)` ([`tr_core::tree::player_los`]) the slot
@@ -59,10 +62,43 @@ pub fn trigger_lunar_apocalypse(
     for (j, kind) in picked.iter().enumerate() {
         let center = span * (1 + j as i32);
         let mut spot: Option<(i32, i32)> = None;
+        // `Main.isThereAWorldSurface` (`Main.cs:2788`: `worldSurface > 50`)
+        // and the remix+for-the-worthy pair (`:88240`).
+        let no_surface = world.world_surface <= 50.0;
+        let remix_worthy = world.seeds.contains(tr_core::seeds::SeedFlags::REMIX)
+            && world.seeds.contains(tr_core::seeds::SeedFlags::FOR_THE_WORTHY);
         for _attempt in 0..30 {
             // `Main.rand.Next(-100, 101)` (`WorldGen.cs:86643`).
             let jitter = rng.next_range(-100, 101);
-            let x = (center + jitter).clamp(2, width - 3);
+            // The C# passes the RAW `num3 + num4` (no clamp) and refuses an
+            // out-of-bounds slot through `Collision.SolidTiles`' bounds test.
+            let x = center + jitter;
+            // `:88240-88252` — the remix+FTW / no-surface arm: one y draw
+            // (plus the `rockLayer` override draw when there is no surface)
+            // and only the four `PlayerLOS` probes.
+            if remix_worthy || no_surface {
+                // `Next((int)worldSurface, maxTilesY - 350)`, then the
+                // `!isThereAWorldSurface` override `Next((int)rockLayer, …)`
+                // — two draws in the no-surface case, in this order. The
+                // `top` clamps only guard degenerate tiny worlds (the C#
+                // worlds are always taller than 350 tiles).
+                let top = (world.height - 350).max(world.world_surface as i32);
+                let mut y = rng.next_range((world.world_surface as i32).min(top), top);
+                if no_surface {
+                    let top = (world.height - 350).max(world.rock_layer as i32);
+                    y = rng.next_range((world.rock_layer as i32).min(top), top);
+                }
+                if !tr_core::tree::player_los(x - 10, y, players)
+                    && !tr_core::tree::player_los(x + 10, y, players)
+                    && !tr_core::tree::player_los(x - 10, y - 20, players)
+                    && !tr_core::tree::player_los(x + 10, y - 20, players)
+                {
+                    spot = Some((x, y));
+                    break;
+                }
+                // `continue` in the C#: the surface scan is skipped.
+                continue;
+            }
             // `:86663`'s downward scan from the world surface.
             let mut y = world.world_surface as i32;
             while y > 100 {
@@ -234,6 +270,16 @@ pub fn update_moon_lord_countdown(app: &mut App) {
         app.world.width as f32 * TILE_PX * 0.5,
         app.world.world_surface as f32 * TILE_PX,
     ));
+    // `NPC.SpawnOnPlayer`'s case-398 arm (`NPC.cs:81534`) is wrapped in
+    // `if (!AnyNPCs(npcType))`: with a live core the countdown is consumed
+    // silently — no second core and no `Announcement.HasAwoken`.
+    if app
+        .npcs
+        .iter()
+        .any(|n| n.kind == NpcKind::MoonLordCore && n.hp > 0)
+    {
+        return;
+    }
     let (w, h) = NpcKind::MoonLordCore.size();
     let mut core = Npc::new(NpcKind::MoonLordCore, px - w * 0.5, py - 150.0 - h, 1, 0.0);
     core.hp = core.max_hp;
@@ -296,18 +342,11 @@ fn tower_slot_clear(
     ty: i32,
     players: &[(bool, f32, f32, f32, f32)],
 ) -> bool {
-    for bx in (tx - 10)..=(tx + 10) {
-        for by in (ty - 20)..=(ty + 15) {
-            if !(0..world.width).contains(&bx) || !(0..world.height).contains(&by) {
-                continue;
-            }
-            if world
-                .tile(bx, by)
-                .is_some_and(|t| t.active() && tr_core::tiledata::TILE_SOLID.has(t.kind))
-            {
-                return false;
-            }
-        }
+    // `WorldGen.cs:86665` — `!Collision.SolidTiles(x-10, x+10, y-20, y+15)`,
+    // the faithful twin of `Collision.cs:3455-3485`: the OOB refusal, the
+    // `!inActive()` and the `!tileSolidTop[type]` exclusions included.
+    if tr_core::tree::solid_tiles(world, tx - 10, tx + 10, ty - 20, ty + 15) {
+        return false;
     }
     // `:86665`'s four `PlayerLOS` refusals.
     !tr_core::tree::player_los(tx - 10, ty, players)
@@ -489,5 +528,40 @@ mod tests {
         assert_eq!(last.color, crate::chat::COLOR_WORLD);
         assert_eq!(app.world.moon_lord_countdown, NATURAL_COUNTDOWN);
         assert!(!app.world.lunar_apocalypse_is_up);
+    }
+
+    /// a20-s15-2 — `Collision.SolidTiles`' bounds refusal
+    /// (`Collision.cs:3470-3485`): a clearance box reaching past the world
+    /// edge counts as solid, so the slot is refused (the old inline scan
+    /// silently skipped the out-of-bounds cells instead).
+    #[test]
+    fn a20_s15_2_the_slot_test_refuses_an_out_of_bounds_box() {
+        let w = World::new("t".into(), 200, 200);
+        let far = [(true, 99999.0, 99999.0, 20.0, 42.0)];
+        assert!(!tower_slot_clear(&w, 5, 100, &far), "x-10 < 0 refuses");
+        assert!(!tower_slot_clear(&w, 195, 100, &far), "x+10 >= width refuses");
+    }
+
+    /// a20-s15-4 — `SpawnOnPlayer`'s `if (!AnyNPCs(398))`
+    /// (`NPC.cs:81534-81539`): a live core swallows the countdown spawn and
+    /// its `Announcement.HasAwoken` line.
+    #[test]
+    fn a20_s15_4_a_live_core_swallows_the_countdown_spawn() {
+        let mut app = flow_app(None, vec![], vec![]);
+        app.npcs.push(tower(NpcKind::MoonLordCore));
+        let before = app.chat.messages.len();
+        app.world.moon_lord_countdown = 1;
+        app.world.max_moon_lord_countdown = NATURAL_COUNTDOWN;
+        update_moon_lord_countdown(&mut app);
+        assert_eq!(
+            app.npcs
+                .iter()
+                .filter(|n| n.kind == NpcKind::MoonLordCore)
+                .count(),
+            1,
+            "no second core"
+        );
+        assert_eq!(app.chat.messages.len(), before, "no awoken line");
+        assert_eq!(app.world.moon_lord_countdown, 0, "the countdown is spent");
     }
 }

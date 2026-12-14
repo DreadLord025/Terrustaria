@@ -9,7 +9,7 @@
 //! Neither `select` nor `apply` consumes anything world-mutating — the
 //! conditions are pure functions of the seed flags (`ItemVariants.cs:112-117`).
 
-use crate::itemdata::{ItemDef, ItemVariant, SeedCondition, VariantOverride, VARIANT_OVERRIDES};
+use crate::itemdata::{ItemDef, ItemVariant, SeedCondition, VARIANT_OVERRIDES};
 
 /// The four world flags the C# conditions read (`ItemVariants.cs:112-117`):
 /// `Main.remixWorld`, `Main.getGoodWorld`, `SpecialSeedFeatures.Mechdusa`,

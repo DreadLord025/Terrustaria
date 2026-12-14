@@ -12,8 +12,15 @@
 //! — no projectile-space user. The arm's `type == 576 || type == 577`
 //! dust-gate branch (`:66279`) is DEAD for the style's own member (the
 //! Ogres ride aiStyle 107) — ported verbatim behind the `npc_type`
-//! parameter anyway. The port's roster has no lightning-bug kind — the
-//! module lands UNWIRED (the `npc_ai_style73.rs` precedent).
+//! parameter anyway. The kind IS wired: the `npc.rs` variant
+//! `NpcKind::DD2LightningBug` (cs_id 578 at `npc/data.rs:985`;
+//! `ai_style() == 111` at `npc/data.rs:6685`) reaches
+//! [`style111_step`] through the `111 => self.axis_style111(...)` arm of
+//! `Npc::update_ai` (fn `npc.rs::axis_style111`), and the live FindFrame
+//! case 578 is the `NpcKind::DD2LightningBug` arm of `npc.rs::find_frame`.
+//! Only the neighbourhood feed (the arm passes
+//! `neighbors: &[]`) and the sound drain (`let _ = out.sounds;`) are
+//! stubbed.
 //!
 //! ## The machine
 //!
@@ -95,12 +102,14 @@
 //!
 //! ## FindFrame case 578
 //!
-//! `NPC.cs:67875-67886`: `rotation = vx * 0.1` (the frame pass
+//! `NPC.cs:68753-68764`: `rotation = vx * 0.1` (the frame pass
 //! OVERWRITES the AI's `|vx|*direction*0.1` — both ported, each in its
 //! own pass); `++frameCounter >= 4` advances the row, wrapping at
 //! `Main.npcFrameCount[578] = 4` (`Main.cs:67141`, the 570-579 row).
-//! [`bug_find_frame`] ports the counter pair (the style73 convention).
-#![allow(dead_code)] // wiring deferred — the kind + dispatch arm land with the roster wave
+//! The port is the `NpcKind::DD2LightningBug` arm of
+//! `npc.rs::find_frame` (the `NpcKind::DD2LightningBug` arm), which writes the
+//! rotation and steps the counter in one place.
+#![allow(dead_code)] // the defaults row / frame constant / BugNeighbor scaffolding feed the witness tests only; the live wiring is npc.rs::axis_style111
 
 use crate::bow_launch::safe_normalize;
 use crate::npc::Npc;
@@ -487,7 +496,9 @@ pub fn style111_step(npc: &mut Npc, npc_type: i32, env: &mut Style111Env<'_>) ->
                 let d = env.dust.slot_mut(i1);
                 d.velocity *= 1.1;
                 d.no_gravity = true;
-                // `customData = this` — the dropped field (module docs).
+                // `customData = this` — the dropped field (module docs);
+                // the type-272 NPC follower (`Dust.cs:2405-2409`) stays
+                // missing until tr-core carries the tag (S1-E-3).
             }
             let i2 = env.dust.new_dust_perfect(
                 env.rng,
@@ -666,23 +677,6 @@ pub fn style111_step(npc: &mut Npc, npc_type: i32, env: &mut Style111Env<'_>) ->
         }
     }
     out
-}
-
-/// `NPC.FindFrame` case 578 (`NPC.cs:67875-67886`) — the counter pair
-/// (the style73 convention). The frame pass ALSO writes
-/// `rotation = vx * 0.1` (`:67876`), overwriting the AI's tilt — the
-/// wiring caller applies it after this pair.
-pub fn bug_find_frame(frame_row: u32, frame_counter: f32) -> (u32, f32) {
-    let mut counter = frame_counter + 1.0; // `++this.frameCounter`
-    let mut row = frame_row;
-    if counter >= 4.0 {
-        row += 1;
-        counter = 0.0;
-        if row >= LIGHTNING_BUG_FRAME_COUNT {
-            row = 0;
-        }
-    }
-    (row, counter)
 }
 
 #[cfg(test)]
@@ -973,14 +967,6 @@ mod tests {
         };
         let _ = style111_step(&mut n, 578, &mut env);
         assert!(n.vy >= -10.0, "the -10 cap, got {}", n.vy);
-    }
-
-    /// `NPC.cs:67875-67886` — the 4-tick row advance wraps at 4.
-    #[test]
-    fn w4_d33_s111_the_find_frame_wraps_at_four() {
-        assert_eq!(bug_find_frame(0, 2.0), (0, 3.0));
-        assert_eq!(bug_find_frame(0, 3.0), (1, 0.0));
-        assert_eq!(bug_find_frame(3, 3.0), (0, 0.0), "the wrap");
     }
 
     /// The full-pool stream parity: 40 ticks on the REAL dust ctx must

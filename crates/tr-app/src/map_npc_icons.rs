@@ -1,10 +1,10 @@
 //! The map's NPC head overlays — `Main.DrawNPCMapIcons`/`2`/`3`
-//! (`Main.cs:56099-56292`), the boss half (`DrawNPCHeadBoss`, `:56562-56565`
+//! (`Main.cs:57631-57839`), the boss half (`DrawNPCHeadBoss`, `:58167-58170`
 //! → `OutlinedTextureRenderer.DrawWithOutlines`) and the town half
-//! (`DrawNPCHeadFriendly`, `:56553-56560`). The head-index resolvers are
+//! (`DrawNPCHeadFriendly`, `:58158-58165`). The head-index resolvers are
 //! `NPC.GetBossHeadTextureIndex`/`GetBossHeadRotation`/
-//! `GetBossHeadSpriteEffects` (`NPC.cs:7557-7642`) over
-//! `NPCID.Sets.BossHeadTextures` (`NPCID.cs:10479`) and
+//! `GetBossHeadSpriteEffects` (`NPC.cs:7591-7677`) over
+//! `NPCID.Sets.BossHeadTextures` (`NPCID.cs:4867`) and
 //! `TownNPCProfiles.GetHeadIndexSafe` (`TownNPCProfiles.cs:200-207`).
 //!
 //! W4-e17 (the f29 census's first half, items 3+4). The render-target
@@ -23,7 +23,7 @@ use crate::npc::{Npc, NpcKind};
 
 /// The vanilla `NPC.type` of a boss-head kind — the head table is keyed by
 /// the C# type, NOT the folded bestiary net id (the Golem parts fold onto
-/// 245, but only the 246/249 heads draw; `NPCID.cs:10479` has no 245 row).
+/// 245, but only the 246/249 heads draw; `NPCID.cs:4867` has no 245 row).
 fn boss_head_type(kind: NpcKind) -> Option<i32> {
     Some(match kind {
         NpcKind::EyeOfCthulhu => 4,
@@ -70,7 +70,7 @@ fn boss_head_type(kind: NpcKind) -> Option<i32> {
     })
 }
 
-/// `NPCID.Sets.BossHeadTextures` (`NPCID.cs:10479`), the `CreateIntSet(-1,
+/// `NPCID.Sets.BossHeadTextures` (`NPCID.cs:4867`), the `CreateIntSet(-1,
 /// ...)` pairs verbatim. Unlisted types answer -1.
 fn boss_head_base(ty: i32) -> i32 {
     match ty {
@@ -113,7 +113,7 @@ fn boss_head_base(ty: i32) -> i32 {
     }
 }
 
-/// `NPC.GetBossHeadTextureIndex` (`NPC.cs:7557-7606`): the table row plus
+/// `NPC.GetBossHeadTextureIndex` (`NPC.cs:7591-7640`): the table row plus
 /// the seven type overrides. -1 = no head draws.
 pub(crate) fn boss_head_texture_index(n: &Npc) -> i32 {
     let Some(ty) = boss_head_type(n.kind) else {
@@ -121,16 +121,16 @@ pub(crate) fn boss_head_texture_index(n: &Npc) -> i32 {
     };
     let mut result = boss_head_base(ty);
     match ty {
-        // `:7562-7567`: the Eye's second phase swaps to the torn head.
+        // `:7596-7601`: the Eye's second phase swaps to the torn head.
         4 if n.ai[0] >= 2.0 => result = 1,
-        // `:7568-7573`: the Brain's illusion/teleport states hide the head.
+        // `:7602-7607`: the Brain's illusion/teleport states hide the head.
         266 if n.ai[0] < 0.0 || n.local_ai[2] > 0.0 => result = -1,
-        // `:7574-7579`: Plantera's second phase — INTEGER lifeMax/2.
+        // `:7608-7613`: Plantera's second phase — INTEGER lifeMax/2.
         262 if n.hp <= n.max_hp / 2 => result = 12,
-        // `:7580-7591`: the twins' laser/spit phases.
+        // `:7614-7625`: the twins' laser/spit phases.
         125 if n.ai[0] >= 3.0 => result = 16,
         126 if n.ai[0] >= 3.0 => result = 21,
-        // `:7592-7603`: the Cultist's clone swap (439 hides at ai0 5 +
+        // `:7626-7637`: the Cultist's clone swap (439 hides at ai0 5 +
         // alpha 255; 440 — unported — shows only there).
         439 if n.ai[0] == 5.0 && n.alpha == 255 => result = -1,
         440 if n.ai[0] != 5.0 || n.alpha == 255 => result = -1,
@@ -139,7 +139,7 @@ pub(crate) fn boss_head_texture_index(n: &Npc) -> i32 {
     result
 }
 
-/// `NPC.GetBossHeadRotation` (`NPC.cs:7608-7632`): only the spinning bosses
+/// `NPC.GetBossHeadRotation` (`NPC.cs:7642-7666`): only the spinning bosses
 /// tilt the head, and only in their spin states.
 pub(crate) fn boss_head_rotation(n: &Npc) -> f32 {
     let Some(ty) = boss_head_type(n.kind) else {
@@ -153,7 +153,7 @@ pub(crate) fn boss_head_rotation(n: &Npc) -> f32 {
     }
 }
 
-/// `NPC.GetBossHeadSpriteEffects` (`NPC.cs:7634-7642`): the Flying
+/// `NPC.GetBossHeadSpriteEffects` (`NPC.cs:7668-7677`): the Flying
 /// Dutchman flips when `spriteDirection == 1`.
 pub(crate) fn boss_head_flip(n: &Npc) -> bool {
     boss_head_type(n.kind) == Some(491) && n.sprite_dir == 1
@@ -228,12 +228,12 @@ pub(crate) fn town_head_index(n: &Npc) -> i32 {
         682 => 51,
         683 => 52,
         684 => 53,
-        // No profile: `NPC.TypeToDefaultHeadIndex` (`NPC.cs:7510-7553`).
+        // No profile: `NPC.TypeToDefaultHeadIndex` (`NPC.cs:7544-7589`).
         _ => crate::ui::housing::type_to_head_index(ty),
     }
 }
 
-/// `NPC.FullName` (`NPC.cs:6729-6739`): the given name + the type name via
+/// `NPC.FullName` (`NPC.cs:6760-6770`): the given name + the type name via
 /// `Game.NPCTitle` ("{0} the {1}"), or the bare `TypeName` when unnamed.
 pub(crate) fn full_name(n: &Npc) -> String {
     let type_name = crate::lang::npc_name(n.kind.net_id());
@@ -244,7 +244,7 @@ pub(crate) fn full_name(n: &Npc) -> String {
     }
 }
 
-/// `NPC.GivenOrTypeName` (`NPC.cs:6743-6753`).
+/// `NPC.GivenOrTypeName` (`NPC.cs:6774-6784`).
 pub(crate) fn given_or_type_name(n: &Npc) -> String {
     if n.given_name.is_empty() {
         crate::lang::npc_name(n.kind.net_id())
@@ -253,7 +253,7 @@ pub(crate) fn given_or_type_name(n: &Npc) -> String {
     }
 }
 
-/// The Destroyer head's segment-average centre (`Main.cs:56125-56137`):
+/// The Destroyer head's segment-average centre (`Main.cs:57662-57675`):
 /// `center = head.Center`, then up to 14 more links while the `ai[0]` chain
 /// stays active and in 134..=136, `vector2 = center / num2`. The C# walks
 /// the `Main.npc[(int)ai[0]]` slot chain; the port's stable chain identity
@@ -292,14 +292,14 @@ pub(crate) fn destroyer_head_center(npcs: &[Npc], head: usize) -> [f32; 2] {
 }
 
 /// The head's draw anchor: `Center + (0, gfxOffY) + netOffset`
-/// (`Main.cs:56113`/`:56124` and siblings).
+/// (`Main.cs:57645`/`:57701`/`:57782` and siblings).
 fn head_anchor(n: &Npc) -> [f32; 2] {
     let (cx, cy) = n.center();
     [cx + n.net_offset.x, cy + n.gfx_off_y + n.net_offset.y]
 }
 
 /// The hover rect's half extents — the C# reads `(float)(Width() / 2)`:
-/// INTEGER division of the sheet width first (`Main.cs:56243-56246`).
+/// INTEGER division of the sheet width first (`Main.cs:57789-57792`).
 fn hover_half(w: u32, h: u32, head_scale: f32) -> [f32; 2] {
     [(w / 2) as f32 * head_scale, (h / 2) as f32 * head_scale]
 }
@@ -341,11 +341,18 @@ fn push_centered(
 /// `AnOutlinedDrawRenderTargetContent` rings: 8 black copies at Manhattan
 /// radius 4 (`:38-49`), 4 border copies at radius 2 (`:50-60`), then the
 /// head (`:62`). The rings are baked at full alpha and the whole target is
-/// blitted with `Color(alpha, alpha, alpha, alpha)` (`Main.cs:56555`/
-/// `:56564`), so every pass rides the single alpha multiply — the border
-/// is White × the tint, the black ring keeps rgb 0. `pos` is the head
-/// centre; the ring offsets are target pixels scaled by `head_scale` and
-/// rotated with the blit.
+/// blitted with `Color(alpha, alpha, alpha, alpha)` (`Main.cs:58160`/
+/// `:58169`), so every pass rides the single alpha multiply — the black ring
+/// keeps rgb 0.
+///
+/// PORT DEVIATION (audit `a05-S05-091-1`, BLOCKED-CROSSFILE): vanilla
+/// switches the target to the `ColorOnly` pass (`:37`, never reset until
+/// `:61`), so the radius-2 border copy is a FLAT WHITE head silhouette.
+/// tr-render has no colour-only path (`push_ui_sprite` multiplies the baked
+/// head bytes by the tint), so the port's ring is a head-coloured fringe;
+/// fixing it needs a silhouette flag in `tr-render`.
+/// `pos` is the head centre; the ring offsets are target pixels scaled by
+/// `head_scale` and rotated with the blit.
 #[allow(clippy::too_many_arguments)]
 fn draw_head_outlined(
     r: &mut SpriteRenderer,
@@ -398,10 +405,10 @@ fn draw_head_outlined(
 }
 
 /// `Utils.DrawNotificationIcon` (`Utils.cs:442-461`) at the head's
-/// `(x, y - 20)` (`Main.cs:56558`): the quickicon bubble sways
+/// `(x, y - 20)` (`Main.cs:58163`): the quickicon bubble sways
 /// `sin(t % 2 / 2 * 2π) * 2π * 0.035` and its alpha lerps White ↔ White/2
 /// by `sin(2π * (t % 1)) * 0.5 + 0.5`; origin `(w/2, h - 4)`, scale 1.
-/// The `nextDialogue.ShowIndicator` gate (`Main.cs:56556`) is the town
+/// The `nextDialogue.ShowIndicator` gate (`Main.cs:58161`) is the town
 /// dialogue system's — unported, so the caller passes the flag (false
 /// until that system lands).
 fn draw_notification_icon(
@@ -432,7 +439,7 @@ fn draw_notification_icon(
     r.push_ui_sprite_rot(tl, [w, h], uv, tint, rot);
 }
 
-/// `Main.DrawNPCHeadFriendly` (`Main.cs:56553-56560`): the outlined town
+/// `Main.DrawNPCHeadFriendly` (`Main.cs:58158-58165`): the outlined town
 /// head plus the notification bubble when the NPC has a pending dialogue.
 #[allow(clippy::too_many_arguments)]
 fn draw_head_friendly(
@@ -454,7 +461,7 @@ fn draw_head_friendly(
     }
 }
 
-/// `Main.DrawNPCHeadBoss` (`Main.cs:56562-56565`): the outlined boss head.
+/// `Main.DrawNPCHeadBoss` (`Main.cs:58167-58170`): the outlined boss head.
 #[allow(clippy::too_many_arguments)]
 fn draw_head_boss(
     r: &mut SpriteRenderer,
@@ -492,17 +499,17 @@ pub(crate) struct NpcIconView {
 }
 
 /// The town-half gate: `active && townNPC && DrawNPCMapIcon_CanBeSeen_Townie`
-/// (`Main.cs:56103` — the townie visibility fn is a flat `true`, `:56294-56297`).
+/// (`Main.cs:57635`/`:57772` — the townie visibility fn is a flat `true`, `:57841-57844`).
 fn town_visible(n: &Npc) -> bool {
     n.hp > 0 && n.kind.is_town_npc_like()
 }
 
-/// `Main.DrawNPCMapIcons` (`Main.cs:56222-56292`) — the fullscreen map's
+/// `Main.DrawNPCMapIcons` (`Main.cs:57768-57839`) — the fullscreen map's
 /// head pass. `origin` is `num`/`num2` (the map's screen origin); the heads
 /// ride `v/16*scale + origin - 10*scale`. Returns the hovered NPC's text
 /// (the C# `ref mouseTextString`): town hover `FullName`, boss hover
 /// `GivenOrTypeName`; the boss head draws BEFORE its hover test
-/// (`:56281-56289`), the town hover runs BEFORE its draw (`:56247-56251`).
+/// (`:57828-57836`), the town hover runs BEFORE its draw (`:57793-57797`).
 pub(crate) fn draw_npc_map_icons_fullscreen(
     r: &mut SpriteRenderer,
     lookups: &assets::Lookups,
@@ -565,10 +572,10 @@ pub(crate) fn draw_npc_map_icons_fullscreen(
     text
 }
 
-/// `Main.DrawNPCMapIcons2` (`Main.cs:56144-56220`) — the minimap's head
+/// `Main.DrawNPCMapIcons2` (`Main.cs:57687-57766`) — the minimap's head
 /// pass: `(v/16 - left)*scale + X2 + xOff`, the y rides `- 2*scale/5`, and
 /// both halves clip to `(miniMapX+12, miniMapY+10, W-16, H-14)` with the
-/// C#'s strict `>`/`<` edges (`:56165`/`:56206`). Hover runs BEFORE the
+/// C#'s strict `>`/`<` edges (`:57709`/`:57752`). Hover runs BEFORE the
 /// draw on both halves here.
 pub(crate) fn draw_npc_map_icons_minimap(
     r: &mut SpriteRenderer,
@@ -586,7 +593,7 @@ pub(crate) fn draw_npc_map_icons_minimap(
     let (x2, y2) = (panel_origin[0], panel_origin[1]);
     let (xoff, yoff) = (view.sub_offset[0], view.sub_offset[1]);
     let (scale, hs, a) = (view.map_scale, view.head_scale, view.alpha);
-    // `Main.cs:56165`/`:56206`: the clip is compared in the C# pre-`MapScale`
+    // `Main.cs:57709`/`:57752`: the clip is compared in the C# pre-`MapScale`
     // transform space, so the raw inset constants must ride the same
     // `Main.MapScale` as the already-`scale_rect`-multiplied panel. The panel
     // is the 240 px minimap rect, so `MapScale == mw / 240`.
@@ -652,15 +659,11 @@ pub(crate) fn draw_npc_map_icons_minimap(
     text
 }
 
-/// `Main.DrawNPCMapIcons3` (`Main.cs:56099-56142`) — the map-style-2
-/// overlay's head pass: the fullscreen geometry without any hover text.
-/// WIRED at the re-folded style-2 branch's `:55645` call (research/84
-/// §10.3 step 2 / research/140 §11.1 — the D18 draw arm landed via the
-/// compose-step-0 re-fold, this overlay pick inserts the icon block).
-/// UNWIRED: the port's `mapStyle == 2` branch draws nothing (the P4 plan's
-/// Uncertainty 7, `app/frame/draw.rs`); the fn rides the same helpers so
-/// the overlay branch can call it when it lands.
-#[allow(dead_code)]
+/// `Main.DrawNPCMapIcons3` (`Main.cs:57631-57685`, called at `:57163`) —
+/// the map-style-2 overlay's head pass: the fullscreen geometry without
+/// any hover text. Live: `app/frame/draw.rs:4372` calls
+/// `draw_npc_map_icons_overlay` from the style-2 branch (research/140
+/// §11.1 — the D18 draw arm landed; this overlay pick inserts the block).
 pub(crate) fn draw_npc_map_icons_overlay(
     r: &mut SpriteRenderer,
     lookups: &assets::Lookups,
@@ -709,10 +712,10 @@ mod tests {
         n
     }
 
-    /// W4-e17 — `NPCID.Sets.BossHeadTextures` (`NPCID.cs:10479`): the base
+    /// W4-e17 — `NPCID.Sets.BossHeadTextures` (`NPCID.cs:4867`): the base
     /// rows the port's kinds resolve to, and the unlisted types' -1.
     #[test]
-    fn w4_e17_the_boss_head_table_matches_npcid_10479() {
+    fn w4_e17_the_boss_head_table_matches_npcid_4867() {
         for (kind, head) in [
             (NpcKind::EyeOfCthulhu, 0),
             (NpcKind::EaterOfWorldsHead, 2),
@@ -753,7 +756,7 @@ mod tests {
     }
 
     /// W4-e17 — `GetBossHeadTextureIndex`'s seven overrides
-    /// (`NPC.cs:7560-7604`).
+    /// (`NPC.cs:7594-7638`).
     #[test]
     fn w4_e17_the_boss_head_overrides_follow_the_state() {
         // The Eye: ai0 >= 2 swaps to head 1.
@@ -795,8 +798,8 @@ mod tests {
         assert_eq!(boss_head_texture_index(&cultist), -1);
     }
 
-    /// W4-e17 — `GetBossHeadRotation` (`NPC.cs:7608-7632`) and
-    /// `GetBossHeadSpriteEffects` (`:7634-7642`).
+    /// W4-e17 — `GetBossHeadRotation` (`NPC.cs:7642-7666`) and
+    /// `GetBossHeadSpriteEffects` (`:7668-7677`).
     #[test]
     fn w4_e17_the_boss_head_rotation_and_flip_gates() {
         // Plantera always tilts.
@@ -859,7 +862,7 @@ mod tests {
     }
 
     /// W4-e17 — the Destroyer's segment-average centre
-    /// (`Main.cs:56125-56137`): head + up to 14 active links, divided by
+    /// (`Main.cs:57662-57675`): head + up to 14 active links, divided by
     /// the count; an inactive link ends the walk.
     #[test]
     fn w4_e17_the_destroyer_head_averages_its_chain() {
@@ -914,7 +917,7 @@ mod tests {
         assert_eq!(got[0], sum / 15.0);
     }
 
-    /// W4-e17 — `NPC.FullName`/`GivenOrTypeName` (`NPC.cs:6729-6753`):
+    /// W4-e17 — `NPC.FullName`/`GivenOrTypeName` (`NPC.cs:6760-6784`):
     /// the unnamed NPC answers its type name; the named one formats
     /// `Game.NPCTitle` ("{0} the {1}") / answers the given name.
     #[test]
@@ -929,9 +932,9 @@ mod tests {
         assert_eq!(given_or_type_name(&guide), "Andrew");
     }
 
-    /// W4-e17 — the hover rect's INTEGER half-width (`Main.cs:56243`:
+    /// W4-e17 — the hover rect's INTEGER half-width (`Main.cs:57789`:
     /// `(float)(Width() / 2)`) and the head anchor's gfxOffY/netOffset add
-    /// (`Main.cs:56236`).
+    /// (`Main.cs:57782`).
     #[test]
     fn w4_e17_the_hover_half_truncates_and_the_anchor_offsets() {
         // A 25-px-wide sheet halves to 12, not 12.5.
@@ -946,7 +949,7 @@ mod tests {
 
     /// W4-e17 — the minimap clip is the C#'s strict-edged
     /// `(miniMapX+12, miniMapY+10, W-16, H-14)` window
-    /// (`Main.cs:56165`/`:56206`): the edges themselves are OUT.
+    /// (`Main.cs:57709`/`:57752`): the edges themselves are OUT.
     #[test]
     fn w4_e17_the_minimap_clip_edges_are_strict() {
         let (mx, my, mw, mh) = (100.0f32, 50.0f32, 240.0f32, 240.0f32);

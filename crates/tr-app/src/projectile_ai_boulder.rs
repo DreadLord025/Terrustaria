@@ -89,8 +89,8 @@
 //!   `TrailCacheLength[1047] = 25` (`ProjectileID.cs:522`) — the kill-arm
 //!   draw census walks the port ring (the 640 moonlord-trail precedent);
 //! * the 1054 spider spawn (`Kill_SpiderBoulder_SpawnSpider`
-//!   `:70618-70639`) drops: the WallCreeper 164/165 are unported NPC kinds
-//!   (the statue precedent); the arm's own reads are RNG-free;
+//!   `:70618-70639`) parks a WallCreeper 164 / WallCreeperWall 165 on the bee
+//!   channel ([`spider_boulder_spawn`]); the arm's own reads are RNG-free;
 //! * the bee-hive slot cap folds `GetAvailableAmountOfNPCsToSpawnUpToSlot`
 //!   (`NPC.cs:80635-80654`) onto `100 - npcs.len()` (the port's Vec roster
 //!   has no 200-slot array);
@@ -141,6 +141,14 @@ impl DustRng for DustDraw<'_> {
         self.0.next_float()
     }
 }
+
+/// The PreventSpam death-body latch (a07-bld-01-1): `rainbow_smart_bounce`
+/// runs the 1047 kill arm's dust at its C# `Kill()` point (inline, BEFORE the
+/// rest of the AI tick's draws) and stamps `ai[2]` with this value so the
+/// pool's later `boulder_kill` 1047 arm skips the duplicate body. The 1047
+/// uses only `ai[0]` (the `:26336` first-tick latch) and `ai[1]` (the flight
+/// time), so `ai[2]` is free for the corpse flag.
+pub(crate) const RAINBOW_DEATH_CONSUMED: f32 = -1.0;
 
 /// `Utils.NextVector2Unit` (`Utils.cs:1261-1264`): one `NextFloat` angle,
 /// `ToRotationVector2` = the double-angle float cos/sin.
@@ -384,7 +392,7 @@ fn rainbow_highlight_treasure(p: &Projectile, world: &World, rng: &mut dyn DropR
     }
 }
 
-/// `RainbowBoulder_GetTreasureCoords` (`Projectile.cs:20258-20315`): the
+/// `RainbowBoulder_GetTreasureCoords` (`Projectile.cs:20279-20336`): the
 /// play-area tile scan (the 40-tile world-margin clamp), the ore-finder
 /// priority pick with the 7×7 same-kind `>= 40` ore-cluster gate; ties go
 /// to the strictly closer tile. Returns the treasure tile.
@@ -393,12 +401,14 @@ fn rainbow_treasure_coords(
     world: &World,
     play: (i32, i32, i32, i32),
 ) -> Option<(i32, i32)> {
-    // `:20249-20253` — the play area /16 (C# int division), intersected
-    // with the world box inflated −40.
+    // `:20170-20174` — the play area /16 divides the Rectangle's origin
+    // and size SEPARATELY (`X /= 16`, `Width /= 16`), then
+    // `Right = X + Width` (`:20291`); `(right) / 16` truncates the sum
+    // instead and is off by one when the origin is negative.
     let mut l = play.0 / 16;
     let mut t = play.1 / 16;
-    let mut r = play.2 / 16;
-    let mut b = play.3 / 16;
+    let mut r = play.0 / 16 + (play.2 - play.0) / 16;
+    let mut b = play.1 / 16 + (play.3 - play.1) / 16;
     l = l.max(40);
     t = t.max(40);
     r = r.min(world.width - 40);
@@ -484,10 +494,11 @@ fn rainbow_jump_to(p: &mut Projectile, target: Vec2, target_vel: Vec2, local_own
     let _ = local_owner; // the particle gate's only read (body skipped)
 }
 
-/// `RainbowBoulder_PerformSmartBounce` (`Projectile.cs:20112-20162`): the
-/// spam guard, the treasure highlight, then the target pick — the FARTHEST
-/// chaseable NPC in the play area (the C#'s `num <= num3` keeps the max, a
-/// verbatim quirk), else the treasure tile, else the player within 3000 px.
+/// `RainbowBoulder_PerformSmartBounce` (`Projectile.cs:20132-20183`): the
+/// spam guard, the treasure highlight, then the target pick — the NEAREST
+/// chaseable NPC in the play area (the C#'s `!(num <= num3)` replaces only
+/// on a strictly smaller distance), else the treasure tile, else the player
+/// within 3000 px.
 fn rainbow_smart_bounce(
     p: &mut Projectile,
     world: &World,
@@ -496,16 +507,28 @@ fn rainbow_smart_bounce(
     rng: &mut dyn DropRng,
     local_owner: u8,
     spam_survives: bool,
+    dust: &mut DustPool,
+    dust_ctx: &SpawnCtx,
 ) {
-    // `:20114-20118` — PreventSpam kills and the `!active` return.
+    // `:20114-20118` — PreventSpam kills and the `!active` return. The C#
+    // `PreventSpam()` calls `Kill()` inline, so the 1047 death arm's draws
+    // (`:72382-72407`) land HERE, ahead of the caller's remaining tick draws
+    // (`:26394` Next(180) / the ShimmerBlock edge) — not at the pool's later
+    // `boulder_kill`. `Kill()`'s `!active` head (`:70644-70648`) makes a
+    // second gate's PreventSpam a no-op; the `ai[2]` latch suppresses the
+    // pool arm's duplicate body.
     if !spam_survives {
-        p.kill_now();
+        if p.active {
+            rainbow_boulder_death(p, rng, dust, dust_ctx, world);
+            p.ai[2] = RAINBOW_DEATH_CONSUMED;
+            p.kill_now();
+        }
         return;
     }
     rainbow_highlight_treasure(p, world, rng);
     let (cp, play, close) = rainbow_areas(p, player);
-    let mut farthest: Option<Vec2> = None;
-    let mut far_dist = f32::INFINITY;
+    let mut nearest: Option<Vec2> = None;
+    let mut best_dist = f32::INFINITY;
     let mut near_outside_dist = f32::INFINITY;
     let mut near_outside = false;
     for n in npcs {
@@ -518,19 +541,19 @@ fn rainbow_smart_bounce(
         }
         let nc = npc_center(n);
         let dist = cp.center.distance(nc);
-        // `:20133` — `if (!(num <= num3))`: strictly greater replaces.
-        if far_dist <= dist {
+        // `:20153` — `if (!(num <= num3))`: strictly smaller replaces.
+        if best_dist <= dist {
             continue;
         }
-        far_dist = dist;
-        farthest = Some(nc);
+        best_dist = dist;
+        nearest = Some(nc);
         if !rect_hits_box(close, n.x, n.y, nw, nh) && near_outside_dist > dist {
             near_outside_dist = dist;
             near_outside = true;
         }
     }
     let _ = near_outside; // nPC2 only gates the branch; the jump reads nPC.
-    if let Some(nc) = farthest {
+    if let Some(nc) = nearest {
         // `RainbowBoulder_JumpToEnemy` (`:20206-20209`): the NPC's velocity
         // is the intercept lead — the port's Npc carries (vx, vy).
         let lead = npcs
@@ -572,6 +595,8 @@ fn rainbow_check_bounce(
     rng: &mut dyn DropRng,
     local_owner: u8,
     spam_survives: bool,
+    dust: &mut DustPool,
+    dust_ctx: &SpawnCtx,
 ) {
     let mut fx = 0.95f32;
     let mut fy = 0.95f32;
@@ -611,7 +636,9 @@ fn rainbow_check_bounce(
         p.wants_sound = Some((42, 274, p.pos.x, p.pos.y, 0.0, 1.0));
     }
     if bounced {
-        rainbow_smart_bounce(p, world, npcs, player, rng, local_owner, spam_survives);
+        rainbow_smart_bounce(
+            p, world, npcs, player, rng, local_owner, spam_survives, dust, dust_ctx,
+        );
     }
 }
 
@@ -793,13 +820,17 @@ fn ai_boulder(
             if rng.next_range(0, 4) == 0 {
                 let (_, play, _) = rainbow_areas(p, player);
                 if !rect_hits_box(play, p.pos.x, p.pos.y, p.w, p.h) {
-                    rainbow_smart_bounce(p, world, npcs, player, rng, local_owner, spam_survives);
+                    rainbow_smart_bounce(
+                        p, world, npcs, player, rng, local_owner, spam_survives, dust, dust_ctx,
+                    );
                 }
             }
             // `:26106-26109` — the owner-gated Next(180) wander (the C#
             // `&&` draws only for the local owner).
             if p.owner == local_owner && rng.next_range(0, 180) == 0 {
-                rainbow_smart_bounce(p, world, npcs, player, rng, local_owner, spam_survives);
+                rainbow_smart_bounce(
+                    p, world, npcs, player, rng, local_owner, spam_survives, dust, dust_ctx,
+                );
             }
         }
         // `:26111-26115` — the ShimmerBlock particle settings'
@@ -1183,7 +1214,9 @@ fn bounce_ladder(
         }
         // `:19078-19081` — the 1047 smart bounce.
         RAINBOW_BOULDER => {
-            rainbow_check_bounce(p, last, world, npcs, player, rng, local_owner, spam_survives);
+            rainbow_check_bounce(
+                p, last, world, npcs, player, rng, local_owner, spam_survives, dust, dust_ctx,
+            );
         }
         // `:19082-19125` — the 727 RollingCactus.
         ROLLING_CACTUS => {
@@ -1262,12 +1295,15 @@ fn bounce_ladder(
                     );
                 }
                 // `:19247-19254` — the 2+Next(2) PooFly particles: the
-                // count draw + per-particle rectangle pair DRAWN, bodies
-                // skipped (the ParticleOrchestrator layer — `Spawn_PooFly`
+                // bound is re-rolled on EVERY loop test (the C# puts
+                // `Main.rand.Next(2)` in the for-condition), interleaved with
+                // each iteration's rectangle pair; bodies skipped (the
+                // ParticleOrchestrator layer — `Spawn_PooFly`
                 // `ParticleOrchestrator.cs:2317` draws no settings RNG).
-                let flies = 2 + rng.next_range(0, 2);
-                for _ in 0..flies {
+                let mut flies = 0i32;
+                while flies < 2 + rng.next_range(0, 2) {
                     let _ = (rng.next_float(), rng.next_float());
+                    flies += 1;
                 }
             }
             if p.vel.length() < 0.1 && p.local_ai[0] > 50.0 {
@@ -1686,9 +1722,9 @@ pub(crate) fn player_contact(
 /// stream (the bobber-catch precedent).
 pub(crate) type BoulderDrop = (u16, i32, f32, f32);
 
-/// One parked bee spawn (`:75116-75118`): `(kind 210/211, x, y, vx, vy)` —
-/// `NewNPC`'s Bottom placement, the world sim resolves it (the Queen-Bee
-/// volley precedent).
+/// One parked bee/spider spawn (`:75116-75118`, `:70618-70639`):
+/// `(kind 210/211/164/165, x, y, vx, vy)` — `NewNPC`'s Bottom placement, the
+/// world sim resolves it (the Queen-Bee volley / WallCreeper precedent).
 pub(crate) type BoulderBee = (u16, f32, f32, f32, f32);
 
 /// `BoulderExplosion` (`Projectile.cs:70563-70575`, the getGoodWorld 99
@@ -1720,7 +1756,8 @@ pub(crate) fn boulder_explosion(p: &Projectile, rng: &mut dyn DropRng) -> Vec<(f
 /// The two RainbowRodHit particles (`:71242-71249`) carry no settings draws —
 /// their BODIES skip (the ParticleOrchestrator layer; `Spawn_RainbowRodHit`
 /// `ParticleOrchestrator.cs:3444` draws its own internals, unported). The ring
-/// is the port's 10 entries (the C#'s 25 — the module-doc deviation).
+/// depth is the C# `oldPos.Length` — `trail_cache_length(1047)` = 25
+/// (`ProjectileID.cs:387`).
 ///
 /// CENSUS: this arm spawns **zero** `Gore.NewGore` — the "rainbow shards" are
 /// dust 267/66 + particles, NOT gore (the family's only gore is the 1053 lava
@@ -1733,11 +1770,18 @@ pub(crate) fn rainbow_boulder_death(
     dust_ctx: &SpawnCtx,
     world: &World,
 ) {
+    // The PreventSpam path already ran the body at its C# `Kill()` point and
+    // latched `ai[2]` (a07-bld-01-1); the pool arm then skips the duplicate.
+    if p.ai[2] == RAINBOW_DEATH_CONSUMED {
+        return;
+    }
     let target_start = center(p);
     let hue_seed = rng.next_float(); // `:71196`
-    let len = p.old_pos.len() as f32;
+    // `:72384` — the C# loops `num56 < oldPos.Length`, the per-kind
+    // `TrailCacheLength` depth (the port's `trail_len`), never the storage cap.
+    let len = p.trail_len as f32;
     let mut target3 = target_start;
-    for (i, &op) in p.old_pos.iter().enumerate() {
+    for (i, &op) in p.old_pos[..p.trail_len.min(p.old_pos.len())].iter().enumerate() {
         if op == Vec2::ZERO {
             break;
         }
@@ -1885,11 +1929,85 @@ pub(crate) fn lava_boulder_explosion(p: &Projectile, world: &mut World) {
 /// (`DelegateMethods.cs:468-498`): the Poulder's death spreads the 666 poop
 /// pyramid (size 2) from the centre tile (pushed up one row off a
 /// half-brick). The BFS expands only through cells the pyramid plot accepts
-/// (the C# flood-fill's `plot` gate); the dust bodies skip (no explicit
-/// draws). `TryKillingReplaceableTile` (`WorldGen.cs:59312-59340`): the
-/// tileCut/breakable/drip cut with the below-tile planter refusal (the 666
-/// is not an alch soil, so the herb exception never fires).
+/// (the C# flood-fill's `plot` gate). `TryKillingReplaceableTile`
+/// (`WorldGen.cs:59312-59340`): the tileCut/breakable/drip cut with the
+/// below-tile planter refusal (the 666 is not an alch soil, so the herb
+/// exception never fires). This entry keeps the dust-free shape; the death
+/// path's `SpreadTile` dust body (`DelegateMethods.cs:520-530`) rides
+/// [`poulder_death_spread`].
+#[allow(dead_code)] // the death path uses [`poulder_death_spread`]; this stays the dust-free witness entry
 pub(crate) fn poulder_spread(p: &Projectile, world: &mut World) {
+    poulder_spread_cells(p, world, |_, _, _| {});
+}
+
+/// [`poulder_spread`] with `SpreadTile`'s place-success dust body
+/// (`DelegateMethods.cs:520-530`): per placed 666 cell, three iterations of a
+/// type-322 at scale 2.2 (`noGravity`, `velocity.y -= 1.2`, `velocity *= 4`)
+/// followed by a type-322 at scale 1.3 (`velocity.y -= 1.2`,
+/// `velocity *= 2`). Each
+/// `Dust.NewDustDirect(position, 16, 16, 322, 0, 0, 100, Transparent, scale)`
+/// is six `Main.rand` draws (the g64 seam's box X/Y, the two velocity kicks,
+/// `frame.Y` and the scale), so a visible death adds 36 draws per placed cell
+/// at its C# position — between the family dust loop
+/// (`Projectile.cs:76473-76482`) and the next kill arm. The pool's POULDER
+/// arm (`Projectile.cs:76494-76497`) calls THIS entry, not
+/// [`poulder_spread`].
+pub(crate) fn poulder_death_spread(
+    p: &Projectile,
+    world: &mut World,
+    rng: &mut dyn DropRng,
+    dust: &mut DustPool,
+    dust_ctx: &SpawnCtx,
+) {
+    poulder_spread_cells(p, world, |w, x, y| {
+        spread_tile_dust(w, x, y, rng, dust, dust_ctx);
+    });
+}
+
+/// `SpreadTile`'s place-success dust block (`DelegateMethods.cs:520-530`): the
+/// caller has just placed the tile at `(x, y)`. Two `NewDustDirect` calls per
+/// iteration (scales 2.2 then 1.3), each post-written exactly as the C#
+/// (`dust.noGravity = true` on the first only, the `-1.2` Y kick, the
+/// `*4` / `*2` compound). The colour is `Color.Transparent` — all-zero in the
+/// port (the `particles` convention, `Dust.cs:79`).
+#[allow(dead_code)] // reached only through [`poulder_death_spread`]'s seam
+fn spread_tile_dust(
+    world: &World,
+    x: i32,
+    y: i32,
+    rng: &mut dyn DropRng,
+    dust: &mut DustPool,
+    dust_ctx: &SpawnCtx,
+) {
+    let position = Vec2::new((x * 16) as f32, (y * 16) as f32);
+    for _ in 0..3 {
+        let idx = dust.new_dust_direct(
+            &mut DustDraw(rng), dust_ctx, world,
+            position, 16, 16, 322,
+            0.0, 0.0, 100, Color::default(), 2.2,
+        );
+        let d = dust.slot_mut(idx);
+        d.no_gravity = true;
+        d.velocity.y -= 1.2;
+        d.velocity *= 4.0;
+        let idx = dust.new_dust_direct(
+            &mut DustDraw(rng), dust_ctx, world,
+            position, 16, 16, 322,
+            0.0, 0.0, 100, Color::default(), 1.3,
+        );
+        let d = dust.slot_mut(idx);
+        d.velocity.y -= 1.2;
+        d.velocity *= 2.0;
+    }
+}
+
+/// The shared `FloodFillTile` BFS behind [`poulder_spread`] /
+/// [`poulder_death_spread`]: `on_placed` fires per cell whose `PlaceTile(666)`
+/// succeeded (the C# dust block's own gate, `DelegateMethods.cs:501`).
+fn poulder_spread_cells<F>(p: &Projectile, world: &mut World, mut on_placed: F)
+where
+    F: FnMut(&World, i32, i32),
+{
     let c = center(p);
     let mut px = (c.x / 16.0) as i32;
     let mut py = (c.y / 16.0) as i32;
@@ -1945,7 +2063,31 @@ pub(crate) fn poulder_spread(p: &Projectile, world: &mut World) {
                 let _ = tr_core::edit::kill_tile_legacy(world, x, y, false);
             }
         }
-        let _ = tr_core::edit::place_tile(world, x, y, 666);
+        // `DelegateMethods.cs:501-530` — the dust body sits inside the
+        // `if (PlaceTile(...))` success arm.
+        let placed = tr_core::edit::place_tile(world, x, y, 666);
+        if placed {
+            on_placed(&*world, x, y);
+        }
+        // `DelegateMethods.cs:586-600` — SpreadTile's tail return value:
+        // a failed placement on a solid non-platform tile refuses (380
+        // expands); an empty / non-solid cell expands. `Utils.FloodFillTile`
+        // (`Utils.cs:2559-2580`) only enqueues a cell's four neighbours when
+        // `plot(...)` returned true, so this gates the BFS.
+        let spread = if placed {
+            true
+        } else {
+            world.tile(x, y).is_some_and(|t| {
+                if t.active() && td::TILE_SOLID.has(t.kind) && !td::SET_PLATFORMS.has(t.kind) {
+                    t.kind == 380
+                } else {
+                    true
+                }
+            })
+        };
+        if !spread {
+            continue;
+        }
         for (nx, ny) in [(x - 1, y), (x + 1, y), (x, y - 1), (x, y + 1)] {
             if (nx - px).abs() > radius || (ny - py).abs() > radius {
                 continue;
@@ -2089,6 +2231,34 @@ pub(crate) fn lava_death_dust(
         );
         dust.slot_mut(idx).velocity *= 3.0;
     }
+}
+
+/// `Projectile.Kill_SpiderBoulder_SpawnSpider` (`Projectile.cs:70618-70639`):
+/// the 1054's death parks one WallCreeper (164 — no wall under the centre) or
+/// WallCreeperWall (165 — a wall at `Center.X/Bottom.Y`), at the
+/// bottom-centre shifted by `velocity * 2`, with the
+/// `Collision.TryChangingSizeFromBottomCenter` geometry override
+/// (`(50,20)` on open ground, `(36,36)` against a wall). Consumes no
+/// `Main.rand`; the world sim drains the payload (the bee channel).
+pub(crate) fn spider_boulder_spawn(p: &Projectile, world: &World) -> (u16, f32, f32) {
+    let c = center(p);
+    let bottom_y = p.pos.y + p.h;
+    let mut x = (c.x - p.vel.x * 2.0) as i32;
+    let mut y = (bottom_y - p.vel.y * 2.0) as i32;
+    let wall = world
+        .tile((c.x / 16.0) as i32, (bottom_y / 16.0) as i32)
+        .is_some_and(|t| t.wall > 0);
+    let (num, num2) = if wall { (36, 36) } else { (50, 20) };
+    if let Some(top_left) = crate::collision::try_changing_size_from_bottom_center(
+        world,
+        [p.pos.x, p.pos.y],
+        [p.w, p.h],
+        [num as f32, num2 as f32],
+    ) {
+        x = top_left[0] as i32 + num / 2;
+        y = top_left[1] as i32 + num2;
+    }
+    (if wall { 165 } else { 164 }, x as f32, y as f32)
 }
 
 /// The 1054 spider death's dust (`Projectile.cs:74921-74927`): 20× type-30
@@ -2674,8 +2844,10 @@ mod tests {
         let c = ctx();
         let mut p = proj(RAINBOW_BOULDER);
         p.pos = Vec2::new(1600.0, 1600.0);
-        // Three filled entries (the port's 10-ring): steps 0, 1, 2 — all
-        // below the 0.3×10 = 3 threshold, so no decrements.
+        // The live depth is the kind's `TrailCacheLength` row (a07-bld-04-1:
+        // `ProjectileID.cs:387` `1047, 25`). Three filled entries: steps
+        // 0, 1, 2 — all below the 0.3×25 = 7.5 threshold, so no decrements.
+        p.trail_len = crate::projectile::trail_cache_length(RAINBOW_BOULDER);
         p.old_pos[0] = Vec2::new(1590.0, 1600.0);
         p.old_pos[1] = Vec2::new(1595.0, 1600.0);
         p.old_pos[2] = Vec2::new(1598.0, 1600.0);
@@ -2687,9 +2859,9 @@ mod tests {
         // The mirror: the same pool calls in the same order (the count draws
         // are read from the mirror so the branches match).
         let hue_seed = mirror.next_float();
-        let len = p.old_pos.len() as f32;
+        let len = p.trail_len as f32;
         let mut target3 = center(&p);
-        for (i, &op) in p.old_pos.iter().enumerate() {
+        for (i, &op) in p.old_pos[..p.trail_len.min(p.old_pos.len())].iter().enumerate() {
             if op == Vec2::ZERO {
                 break;
             }
@@ -2780,6 +2952,42 @@ mod tests {
         assert!(!w.tile(101, 99).unwrap().active());
         // Beyond the pyramid: (103, 100) — |3| > 2 × (1 − 0.5) = 1.
         assert!(!w.tile(103, 100).unwrap().active());
+    }
+
+    /// `SpreadTile`'s place-success dust block (`DelegateMethods.cs:520-530`,
+    /// a07-bld-03-1): three iterations of the 2.2-scale + 1.3-scale type-322
+    /// pair per placed 666 cell, each `NewDustDirect`
+    /// `Dust.cs:153-193` six draws — so exactly 36 stream draws per placed
+    /// cell (the count is the property; the cells are the witness's own).
+    #[test]
+    fn w4_d3_the_poulder_spread_dust_body_draws_thirty_six_per_cell() {
+        struct CountRng {
+            draws: usize,
+        }
+        impl DropRng for CountRng {
+            fn next_range(&mut self, min: i32, max: i32) -> i32 {
+                self.draws += 1;
+                (min + max) / 2
+            }
+            fn next_float(&mut self) -> f32 {
+                self.draws += 1;
+                0.0
+            }
+        }
+        let mut w = world();
+        let c = ctx();
+        let mut dust = DustPool::new();
+        let mut p = proj(POULDER);
+        p.pos = Vec2::new(1600.0, 1600.0);
+        let mut rng = CountRng { draws: 0 };
+        poulder_death_spread(&p, &mut w, &mut rng, &mut dust, &c);
+        let placed = (0..200)
+            .flat_map(|x| (0..200).map(move |y| (x, y)))
+            .filter(|&(x, y)| w.tile(x, y).is_some_and(|t| t.active() && t.kind == 666))
+            .count();
+        // The apex at least (the pyramid test above pins the shape).
+        assert!(placed > 0);
+        assert_eq!(rng.draws, 36 * placed);
     }
 
     /// The hostile-lane set: every boulder except the 1047 hurts the player
@@ -2901,9 +3109,13 @@ mod tests {
             let v23 = next_vector2_from_rect(&mut mirror, 1600.0, 1600.0, 31.0, 31.0);
             mpool.new_dust(&mut mirror, &c, &w, v23 - Vec2::ONE, 2, 2, 322, -bv.x * 0.5, -bv.y * 0.5, 0, Color::default(), 1.0);
         }
-        let flies = 2 + mirror.next_max(2);
-        for _ in 0..flies {
+        // `:19266` — the C# bound is `2 + Main.rand.Next(2)` INSIDE the
+        // for-condition, so the count is re-rolled on EVERY loop test; the
+        // mirror must re-roll identically (the module's `while` form).
+        let mut flies = 0i32;
+        while flies < 2 + mirror.next_max(2) {
             let _ = (mirror.next_float(), mirror.next_float());
+            flies += 1;
         }
         let act: Vec<usize> = (0..6000).filter(|&i| dust.slot(i).active).collect();
         let mact: Vec<usize> = (0..6000).filter(|&i| mpool.slot(i).active).collect();

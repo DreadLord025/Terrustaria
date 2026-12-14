@@ -19,11 +19,16 @@ using System.Text.RegularExpressions;
 
 const int TileCount = 754;
 
-var root = args.Length > 0 ? args[0] : @"C:\Users\DreadLord\Desktop\Terraria-Rust";
+var check = args.Contains("--check");
+// `--check` is a flag, not a path: strip it before the positional args so it can
+// never be mistaken for the root directory (the old `args[0]` read made
+// `--check` the root and crashed on `--check/decompiled/...`).
+var positional = args.Where(a => !a.StartsWith("--", StringComparison.Ordinal)).ToArray();
+var root = positional.Length > 0 ? positional[0] : @"C:\Users\DreadLord\Desktop\Terraria-Rust";
 var decompiled = Path.Combine(root, "decompiled");
-// Optional second arg: output path override (used to diff a regeneration
-// against the committed file without touching it).
-var outFile = args.Length > 1 ? args[1] : Path.Combine(root, "crates", "tr-core", "src", "tiledata.rs");
+// Optional second positional arg: output path override (used to diff a
+// regeneration against the committed file without touching it).
+var outFile = positional.Length > 1 ? positional[1] : Path.Combine(root, "crates", "tr-core", "src", "tiledata.rs");
 
 // The decompiler writes nested directories (`Terraria/ID/`, `Terraria/Graphics/Light/`).
 var tileIdSrc = File.ReadAllText(Path.Combine(decompiled, "Terraria", "ID", "TileID.cs"));
@@ -31,8 +36,9 @@ var mainSrc = File.ReadAllText(Path.Combine(decompiled, "Terraria", "Main.cs"));
 var worldGenSrc = File.ReadAllText(Path.Combine(decompiled, "Terraria", "WorldGen.cs"));
 
 // Guard against the decompiled game version drifting from TileCount: `TileID.cs`
-// assigns `TileID.Count = <n>;` in its static constructor.
-var declaredCount = Regex.Match(tileIdSrc, @"TileID\.Count\s*=\s*(\d+)\s*;");
+// declares `public static readonly ushort Count = <n>;` (1.4.6.2; the older
+// `TileID.Count = <n>;` static-ctor assignment is accepted too).
+var declaredCount = Regex.Match(tileIdSrc, @"(?:TileID\.)?\bCount\s*=\s*(\d+)\s*;");
 if (!declaredCount.Success || int.Parse(declaredCount.Groups[1].Value) != TileCount)
     throw new Exception(
         $"decompiled TileID.Count {(declaredCount.Success ? declaredCount.Groups[1].Value : "?")} != TileCount {TileCount}");
@@ -82,7 +88,7 @@ foreach (Match m in Regex.Matches(tileIdSrc,
     valueSets[name] = table;
 }
 foreach (Match m in Regex.Matches(tileIdSrc,
-             @"Sets\.(\w+)\s*=\s*new List<int>\s*\{(?<body>[^}]*)\}\s*;",
+             @"(?:\w+\.)*(\w+)\s*=\s*new List<int>\s*\{(?<body>[^}]*)\}\s*;",
              RegexOptions.Singleline))
 {
     var name = m.Groups[1].Value;
@@ -112,6 +118,31 @@ foreach (Match m in Regex.Matches(tileIdSrc,
     }
     valueSets[name] = table;
 }
+// `TileID.Sets.Conversion` (TileID.cs:10) holds the dirt/sand/stone/moss
+// conversion sets. In the decompiler tree they are declared as bare members of
+// that nested class, so their `CreateBoolSet` left side carries no `Conversion.`
+// qualifier — collect the member names up front so the loop below can restore
+// the committed `SET_CONVERSION_*` names.
+var conversionStart = -1;
+var conversionEnd = -1;
+{
+    var ci = tileIdSrc.IndexOf("class Conversion", StringComparison.Ordinal);
+    if (ci >= 0)
+    {
+        int d = 0;
+        bool started = false;
+        for (int i = ci; i < tileIdSrc.Length; i++)
+        {
+            if (tileIdSrc[i] == '{') { started = true; d++; }
+            else if (tileIdSrc[i] == '}')
+            {
+                d--;
+                if (started && d == 0) { conversionEnd = i; break; }
+            }
+        }
+        conversionStart = ci;
+    }
+}
 foreach (Match m in Regex.Matches(tileIdSrc,
              @"((?:\w+\.)*\w+)\s*=\s*(?:[\w.]+\.)?Factory\.CreateBoolSet\((?<args>[^;]*?)\)\s*;",
              RegexOptions.Singleline))
@@ -121,6 +152,14 @@ foreach (Match m in Regex.Matches(tileIdSrc,
     // their last segment (`Sets.Dirt` → `Dirt`, `TileID.Sets.AllTiles` →
     // `AllTiles`).
     var left = m.Groups[1].Value;
+    // The decompiler tree nests the conversion table in
+    // `public static class Conversion` (TileID.cs:10), so its assignment left
+    // side is a BARE member name (`Stone = ...`). Re-attach the class name so
+    // the committed `SET_CONVERSION_*` spellings survive (the consumers'
+    // re-exports in `tiledata/mod.rs` are hand-written).
+    if (!left.Contains('.') && conversionStart >= 0
+        && m.Index > conversionStart && m.Index < conversionEnd)
+        left = "Conversion." + left;
     // The committed tables' names: the `Conversion.Sand`/`Conversion.Stone`/
     // `Conversion.Moss` family rides SET_CONVERSION_* (the wanted list's
     // `dot-to-underscore`), while `Conversion.Grass` and
@@ -458,8 +497,10 @@ var stone = mainBools["tileStone"];
 // accumulated until the first arm statement. Arms that set only some components
 // (`case 237: R = 0.1f; G = 0.1f;`) commit the unset components as 0 when the arm
 // breaks; arms with conditionally assigned components are still approximated away.
-// Frame-dependent / conditional branches (torches, campfires...) are approximated in
-// `crates/tr-core/src/lighting.rs` instead.
+// Frame-dependent / conditional branches (torches, campfires, gem tiles...) are not
+// baked here: they are ported procedurally in `crate::tile_light::apply_tile_light`
+// (`crates/tr-core/src/tile_light/scanner.rs`), which reads the packed frameX/frameY
+// bits per tile.
 var scannerSrc = File.ReadAllLines(Path.Combine(decompiled, "Terraria", "Graphics",
                                                "Light", "TileLightScanner.cs"));
 var emissive = new float[TileCount, 3];
@@ -644,7 +685,7 @@ for (int i = atl; i <= atlEnd; i++)
 // here; if the emitted item set changes, update its re-exports.
 // Optional second arg: output base directory override (used to diff a
 // regeneration against the committed files without touching them).
-var outDir = args.Length > 1 && args[1] != "--check" ? args[1] : Path.Combine(root, "crates", "tr-core", "src");
+var outDir = positional.Length > 1 ? positional[1] : Path.Combine(root, "crates", "tr-core", "src");
 var tiledataDir = Path.Combine(outDir, "tiledata");
 Directory.CreateDirectory(tiledataDir);
 
@@ -712,7 +753,7 @@ foreach (Match m in Regex.Matches(mainSrc,
     obsidianKill[int.Parse(m.Groups[1].Value)] = m.Groups[2].Value == "true";
 }
 foreach (Match m in Regex.Matches(mainSrc,
-             @"^\s*Main\.AddEchoFurnitureTile\((\d+)\)\s*;",
+             @"^\s*(?:Main\.)?AddEchoFurnitureTile\((\d+)\)\s*;",
              RegexOptions.Multiline))
 {
     obsidianKill[int.Parse(m.Groups[1].Value)] = true;
@@ -756,7 +797,7 @@ foreach (var (name, table) in valueSets.OrderBy(kv => kv.Key, StringComparer.Ord
 {
     var oreFinder = new short[TileCount];
     foreach (Match m in Regex.Matches(mainSrc,
-                 @"^\s*Main\.tileOreFinderPriority\[(\d+)\]\s*=\s*(\d+)\s*;",
+                 @"^\s*(?:Main\.)?tileOreFinderPriority\[(\d+)\]\s*=\s*(\d+)\s*;",
                  RegexOptions.Multiline))
     {
         var idx = int.Parse(m.Groups[1].Value);
@@ -790,7 +831,9 @@ sbLight.AppendLine("];");
 
 sbLight.AppendLine();
 sbLight.AppendLine("/// Constant emissive light per tile type, from `TileLightScanner.ApplyTileLight`.");
-sbLight.AppendLine("/// Types with frame-dependent light are handled procedurally in `lighting.rs`.");
+sbLight.AppendLine("/// Types with frame-dependent light are handled procedurally in");
+sbLight.AppendLine("/// [`crate::tile_light::apply_tile_light`] (it reads the packed");
+sbLight.AppendLine("/// frameX/frameY bits), not by this constant table.");
 sbLight.AppendLine("pub static EMISSIVE: [[f32; 3]; TILE_COUNT] = [");
 for (int i = 0; i < TileCount; i++)
 {
@@ -872,37 +915,37 @@ sbMerge.AppendLine("}");
 // `TileMergeAttempt(-2, …)` calls collected above.
 var baseLayout = new (string[] Comments, (int Src, string[] Looks)[] Rows)[]
 {
-    (new[] { "// WorldGen.cs:81973 - case 58/75/76 (`TileID.Sets.Ash`, {57})." },
+    (new[] { "// WorldGen.cs:83484 - case 58/75/76 (`TileID.Sets.Ash`, {57})." },
         new[]
         {
             (58, new[] { "TileID.Sets.Ash" }),
             (75, new[] { "TileID.Sets.Ash" }),
             (76, new[] { "TileID.Sets.Ash" }),
         }),
-    (new[] { "// WorldGen.cs:81976 - case 57." },
+    (new[] { "// WorldGen.cs:83487 - case 57." },
         new[] { (57, new[] { "1" }) }),
-    (new[] { "// WorldGen.cs:81998 - case 211 (`TileID.Sets.Mud`, {59})." },
+    (new[] { "// WorldGen.cs:83509 - case 211 (`TileID.Sets.Mud`, {59})." },
         new[] { (211, new[] { "TileID.Sets.Mud" }) }),
-    (new[] { "// WorldGen.cs:82002 - case 225/226 (Mud)." },
+    (new[] { "// WorldGen.cs:83513 - case 225/226 (Mud)." },
         new[]
         {
             (225, new[] { "TileID.Sets.Mud" }),
             (226, new[] { "TileID.Sets.Mud" }),
         }),
-    (new[] { "// WorldGen.cs:82011,82015 - case 196/460." },
+    (new[] { "// WorldGen.cs:83522,83526 - case 196/460." },
         new[]
         {
             (196, new[] { "189" }),
             (460, new[] { "189" }),
         }),
-    (new[] { "// WorldGen.cs:82019-82028 - case 717/718/719." },
+    (new[] { "// WorldGen.cs:83530-83539 - case 717/718/719." },
         new[]
         {
             (717, new[] { "189" }),
             (718, new[] { "189" }),
             (719, new[] { "189" }),
         }),
-    (new[] { "// WorldGen.cs:82038 - case 161/163/164/200/224." },
+    (new[] { "// WorldGen.cs:83549 - case 161/163/164/200/224." },
         new[]
         {
             (161, new[] { "147" }),
@@ -913,17 +956,17 @@ var baseLayout = new (string[] Comments, (int Src, string[] Looks)[] Rows)[]
         }),
     (new[]
         {
-            "// WorldGen.cs:82041 - case 162 (`TileID.Sets.IcesSnow`,",
+            "// WorldGen.cs:83552 - case 162 (`TileID.Sets.IcesSnow`,",
             "// {161, 200, 163, 164, 147}).",
         },
         new[] { (162, new[] { "TileID.Sets.IcesSnow" }) }),
-    (new[] { "// WorldGen.cs:82074,82081 - case 191/383." },
+    (new[] { "// WorldGen.cs:83585,83592 - case 191/383." },
         new[]
         {
             (191, new[] { "192" }),
             (383, new[] { "384" }),
         }),
-    (new[] { "// WorldGen.cs:82085-82122 - the 396-404/407 pair family." },
+    (new[] { "// WorldGen.cs:83596-83633 - the 396-404/407 pair family." },
         new[]
         {
             (396, new[] { "397", "53" }),
@@ -937,9 +980,9 @@ var baseLayout = new (string[] Comments, (int Src, string[] Looks)[] Rows)[]
             (404, new[] { "396" }),
             (407, new[] { "404" }),
         }),
-    (new[] { "// WorldGen.cs:82157 - case 747." },
+    (new[] { "// WorldGen.cs:83668 - case 747." },
         new[] { (747, new[] { "53" }) }),
-    (new[] { "// WorldGen.cs:82166,82174 - `TileID.Sets.Snow` ({147}) for 170/738." },
+    (new[] { "// WorldGen.cs:83677,83685 - `TileID.Sets.Snow` ({147}) for 170/738." },
         new[]
         {
             (170, new[] { "TileID.Sets.Snow" }),
@@ -951,13 +994,13 @@ sbMerge.AppendLine();
 sbMerge.AppendLine("/// `-2` base-material markers from `WorldGen.TileFrameCosmetic`'s");
 sbMerge.AppendLine("/// `TileMergeAttempt(-2, lookfor, …)` calls: while framing tile `a`, a");
 sbMerge.AppendLine("/// neighbour id listed for `a` is rewritten to the `-2` sentinel instead of");
-sbMerge.AppendLine("/// `a`, and the generic transition tables (`WorldGen.cs:83419-83797`) read");
+sbMerge.AppendLine("/// `a`, and the generic transition tables (`WorldGen.cs:84932-85752`) read");
 sbMerge.AppendLine("/// that sentinel. The relation is not keyed by `MERGE` (`-2` is a marker, not");
 sbMerge.AppendLine("/// a replacement id), so it lives in this separate sparse table.");
 sbMerge.AppendLine("///");
-sbMerge.AppendLine("/// Hand-added from the decompiled calls (`WorldGen.cs:81973-82174`); the");
-sbMerge.AppendLine("/// `tileMergeDirt` arm (`TileMergeAttempt(-2, Sets.Dirt)`, `:81956`) and the");
-sbMerge.AppendLine("/// rock-layer-gated `case 59` `-2 -> 1` arm (`:81981-81984`) stay in the");
+sbMerge.AppendLine("/// Hand-added from the decompiled calls (`WorldGen.cs:83484-83685`); the");
+sbMerge.AppendLine("/// `tileMergeDirt` arm (`TileMergeAttempt(-2, Sets.Dirt)`, `:83467`) and the");
+sbMerge.AppendLine("/// rock-layer-gated `case 59` `-2 -> 1` arm (`:83491-83494`) stay in the");
 sbMerge.AppendLine("/// framing merge chain.");
 sbMerge.AppendLine("#[allow(dead_code)] // no consumer yet: framing.rs still carries hand-coded arms");
 sbMerge.AppendLine("static BASE_MARKERS: &'static [(u16, &'static [u16])] = &[");
@@ -1014,7 +1057,7 @@ sbMerge.AppendLine("}");
 // S1-F-8: `--check` mode — regenerate into memory and compare with the
 // committed tables, exiting 1 on drift (the AGENTS "regen must produce an
 // empty diff" pattern; a hand-edited or lossy-merged table fails here).
-if (args.Contains("--check"))
+if (check)
 {
     var committed = new (string path, string fresh)[]
     {

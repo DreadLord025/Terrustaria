@@ -1,5 +1,5 @@
 //! W4-f26 slice 6 — FindFrame extra wave 6: the NEXT unclaimed missing
-//! case ids of `NPC.FindFrame` (`NPC.cs:66684-77370`), counted off the
+//! case ids of `NPC.FindFrame` (`NPC.cs:67548-78323`), counted off the
 //! ascending census after the d44-d49/e13/e14/f26/f27 claims (the
 //! pushed branches read: d44 owns 37/43/46/47/48/56/57/61/62/63/64/67,
 //! d45 69/73/74/83/84/93/94/101/102/103/116/120, d46
@@ -30,22 +30,23 @@
 //! the 306+ band (its pushed claim doc read); the in-band remainder
 //! 297..304 rides a later slice. Landed 5 kinds per commit.
 //!
-//! Shape: the kinds are NOT in `NpcKind` yet (their AI/spawn machines
-//! are later rounds), so — like `npc_findframe_a.rs` /
-//! `npc_findframe_b.rs` (S1-D-3 waves A/B) and the f26/f27 extra waves —
-//! the frame machines land first as pure functions over a small
-//! [`FrameState`]/[`FrameInput`] pair. The wiring seam is
-//! [`find_frame_kind_extra6`] (the f27 precedent): when a kind joins
-//! `NpcKind`, its `find_frame` arm copies `row`/`counter`/`sprite_dir`
-//! out, runs one tick and copies them back (the
-//! `Npc::find_frame_wave_a` bridge precedent). No arm draws
-//! `Main.rand`, so the wiring cannot move a stream.
+//! Status: RETIRED — witness only. The kinds ARE in `NpcKind`
+//! (npc.rs:1171-1202, 1505-1588) and each one is wired by a live inline
+//! `NpcKind::*` arm in `npc.rs::find_frame` — e.g. `BoneLee` →
+//! `humanoid_town_frame` (npc.rs:20919), the caster machine
+//! (`DiabolistWhite`, npc.rs:20909-20917) and `AngryBonesBigMuscle`
+//! (npc.rs:20904); the d44 witnesses tag them `287 - extra6 (WIRED d44)`
+//! (npc.rs:55756/55758). The pure functions below are the shipped frame
+//! maths kept as a cross-check, not the production call path: the d44
+//! wiring consumed them inline, and the `find_frame_wave_extra6` bridge
+//! (npc.rs:35767) has zero call sites. Do not re-wire the module. No arm
+//! draws `Main.rand`, so the witnesses cannot move a stream.
 //!
 //! Row convention: the port tracks frame ROW indices, not pixels —
 //! the C#'s `num` (the sheet height / `Main.npcFrameCount[type]`,
-//! `NPC.cs:66694`) cancels out of every comparison, exactly as in
+//! `NPC.cs:67551-67558`) cancels out of every comparison, exactly as in
 //! `npc.rs::find_frame`'s existing arms. The per-kind row counts are
-//! `Main.npcFrameCount` (`Main.cs:67082`'s 697-entry initializer),
+//! `Main.npcFrameCount` (`Main.cs:2047`'s 697-entry initializer),
 //! counted entry-by-entry in [`FindFrameExtra6Kind::frame_count`] and
 //! cross-checked against the port's own `render/entities.rs::
 //! NPC_FRAME_COUNT` table.
@@ -53,24 +54,26 @@
 //! Deliberate skips (recorded in docs/ANALYSIS.md "W4-f26 FindFrame
 //! extra wave 6"):
 //! * the Armored Bones group's `type == 140` idle row-1 branch
-//!   (`NPC.cs:75849-75853`) is DEAD inside the 269..280 case list (140
-//!   has its own humanoid-group label, `:68562`, wave-B's
+//!   (`NPC.cs:76801-76805`) is DEAD inside the 269..280 case list (140
+//!   has its own humanoid-group label, `:69446`, wave-B's
 //!   PossessedArmor) — not carried; the group's idle always snaps
 //!   row 0 (the slice-5 note);
 //! * the caster group's `type == 32 && localAI[3] == 1` +3-row bank
-//!   (`NPC.cs:77050-77053`) is DEAD inside the 281..286 case list (32
-//!   is the DarkCaster, its own label `:77020` — the port's
+//!   (`NPC.cs:78002-78005`) is DEAD inside the 281..286 case list (32
+//!   is the DarkCaster, its own label `:77972` — the port's
 //!   `npc.rs::find_frame` DarkCaster arm carries the bank) — not
 //!   carried;
-//! * the humanoid group's town `ai[0]` pose zones (`NPC.cs:68662-
-//!   69488`) are unreachable for the aiStyle-3 fighters 287/295 (the
+//! * the humanoid group's town `ai[0]` pose zones (`NPC.cs:69541-
+//!   70403`) are unreachable for the aiStyle-3 fighters 287/295 (the
 //!   wave-B `humanoid_fighter_frame` keep-one, the extra-3 delegate
 //!   precedent);
 //! * none of this wave's arms writes `rotation` — the field is not
 //!   even in [`FrameState`] (the slice-5 shape).
 
-// The wiring is a later round (the kinds are not in `NpcKind` yet) —
-// the `npc_findframe_a.rs`/`npc_findframe_b.rs` precedent.
+// RETIRED — witness only: the kinds are in `NpcKind` and the live inline
+// d44 arms in `npc.rs::find_frame` own the production path. Nothing but
+// this module's tests and the (uncalled) `find_frame_wave_extra6` bridge
+// calls in here, hence the `allow(dead_code)`.
 #![allow(dead_code)]
 
 /// The extra-wave-6 kinds, keyed by their VANILLA `NPC.type`
@@ -78,50 +81,50 @@
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum FindFrameExtra6Kind {
     /// `NPCID.HellArmoredBonesSpikeShield` = 278 (`NPCID.cs:11233`) —
-    /// the 269..280 Armored Bones group (`NPC.cs:75834`).
+    /// the 269..280 Armored Bones group (`NPC.cs:76786`).
     HellArmoredBonesSpikeShield,
     /// `NPCID.HellArmoredBonesMace` = 279 (`NPCID.cs:11235`) — the
-    /// same group (`NPC.cs:75835`).
+    /// same group (`NPC.cs:76787`).
     HellArmoredBonesMace,
     /// `NPCID.HellArmoredBonesSword` = 280 (`NPCID.cs:11237`) — the
-    /// same group (`NPC.cs:75836`).
+    /// same group (`NPC.cs:76788`).
     HellArmoredBonesSword,
     /// `NPCID.RaggedCaster` = 281 (`NPCID.cs:11239`) — the caster
-    /// pose group (`NPC.cs:77023`).
+    /// pose group (`NPC.cs:77975`).
     RaggedCaster,
     /// `NPCID.RaggedCasterOpenCoat` = 282 (`NPCID.cs:11241`) — the
-    /// same caster group (`NPC.cs:77024`).
+    /// same caster group (`NPC.cs:77976`).
     RaggedCasterOpenCoat,
     /// `NPCID.Necromancer` = 283 (`NPCID.cs:11243`) — the same caster
-    /// group (`NPC.cs:77025`).
+    /// group (`NPC.cs:77977`).
     Necromancer,
     /// `NPCID.NecromancerArmored` = 284 (`NPCID.cs:11245`) — the same
-    /// caster group (`NPC.cs:77026`).
+    /// caster group (`NPC.cs:77978`).
     NecromancerArmored,
     /// `NPCID.DiabolistRed` = 285 (`NPCID.cs:11247`) — the same
-    /// caster group (`NPC.cs:77027`).
+    /// caster group (`NPC.cs:77979`).
     DiabolistRed,
     /// `NPCID.DiabolistWhite` = 286 (`NPCID.cs:11249`) — the same
-    /// caster group (`NPC.cs:77028`).
+    /// caster group (`NPC.cs:77980`).
     DiabolistWhite,
     /// `NPCID.BoneLee` = 287 (`NPCID.cs:11251`) — the humanoid-group
-    /// fighter walk (`NPC.cs:68590`, the wave-B keep-one delegate).
+    /// fighter walk (`NPC.cs:69469`, the wave-B keep-one delegate).
     BoneLee,
     /// `NPCID.Paladin` = 290 (`NPCID.cs:11257`) — `case 290`
-    /// (`NPC.cs:75963-76016`).
+    /// (`NPC.cs:76915-76968`).
     Paladin,
     /// `NPCID.SkeletonSniper` = 291 (`NPCID.cs:11259`) — the
-    /// sniper/tactical draw group (`NPC.cs:76139`).
+    /// sniper/tactical draw group (`NPC.cs:77091`).
     SkeletonSniper,
     /// `NPCID.TacticalSkeleton` = 292 (`NPCID.cs:11261`) — the same
-    /// draw group (`NPC.cs:76140`).
+    /// draw group (`NPC.cs:77092`).
     TacticalSkeleton,
     /// `NPCID.SkeletonCommando` = 293 (`NPCID.cs:11263`) — the
-    /// 110/214/215/216 archer group (`NPC.cs:76021`).
+    /// 110/214/215/216 archer group (`NPC.cs:76973`).
     SkeletonCommando,
     /// `NPCID.AngryBonesBigMuscle` = 295 (`NPCID.cs:11267`) — the
-    /// humanoid-group fighter walk (`NPC.cs:68592`, the wave-B
-    /// keep-one delegate, the `:69647` air pin-0 member).
+    /// humanoid-group fighter walk (`NPC.cs:69471`, the wave-B
+    /// keep-one delegate, the `:70562` air pin-0 member).
     AngryBonesBigMuscle,
 }
 
@@ -147,8 +150,8 @@ impl FindFrameExtra6Kind {
         }
     }
 
-    /// `Main.npcFrameCount[type]` (`Main.cs:67082`'s initializer,
-    /// entry `type` on line `67084 + type/10`, slot `type % 10`) —
+    /// `Main.npcFrameCount[type]` (`Main.cs:2047`'s initializer,
+    /// entry `type` on line `2049 + type/10`, slot `type % 10`) —
     /// cross-checked against `render/entities.rs::NPC_FRAME_COUNT`.
     pub fn frame_count(self) -> u32 {
         match self {
@@ -233,69 +236,69 @@ impl Default for FrameInput {
     }
 }
 
-/// `NPC.FindFrame` (`NPC.cs:66684`) for the extra-wave-6 kinds — one
+/// `NPC.FindFrame` (`NPC.cs:67548`) for the extra-wave-6 kinds — one
 /// tick.
 pub fn find_frame_extra6(kind: FindFrameExtra6Kind, s: &mut FrameState, i: &FrameInput) {
     match kind {
-        // `case 278..280` in the Armored Bones group (`NPC.cs:75825-
-        // 75882`, the 269..280 list — the slice-5 nine are the SAME
+        // `case 278..280` in the Armored Bones group (`NPC.cs:76777-
+        // 76834`, the 269..280 list — the slice-5 nine are the SAME
         // machine, keep-one at the merge): the grounded ±1 flip
-        // (`:75839-75846`); the grounded idle snaps row 0 + zeroes
-        // the counter (`:75847-75859` — the `type == 140` row-1
+        // (`:76791-76798`); the grounded idle snaps row 0 + zeroes
+        // the counter (`:76799-76812` — the `type == 140` row-1
         // branch is DEAD inside this case list, the header's skip);
-        // the walk lifts any row < 2 to 2 FIRST (`:75861-75864`),
-        // then accumulates `|vx| * 2` PLUS 1 (`:75865-75866`), the
-        // > 6 counter steps a row (`:75867-75871`), wrapping at the
-        // sheet's full count back to row 2 (`:75872-75875`); the AIR
-        // branch zeroes the counter and pins row 0 (`:75877-75881`).
+        // the walk lifts any row < 2 to 2 FIRST (`:76813-76816`),
+        // then accumulates `|vx| * 2` PLUS 1 (`:76817-76818`), the
+        // > 6 counter steps a row (`:76819-76823`), wrapping at the
+        // sheet's full count back to row 2 (`:76824-76827`); the AIR
+        // branch zeroes the counter and pins row 0 (`:76829-76833`).
         // No rotation write.
         FindFrameExtra6Kind::HellArmoredBonesSpikeShield
         | FindFrameExtra6Kind::HellArmoredBonesMace
         | FindFrameExtra6Kind::HellArmoredBonesSword => {
             if i.vy == 0.0 {
-                // `:75839-75846`.
+                // `:76791-76798`.
                 if i.direction == 1 {
                     s.sprite_dir = 1;
                 }
                 if i.direction == -1 {
                     s.sprite_dir = -1;
                 }
-                // `:75847-75859` — the dead 140 branch not carried.
+                // `:76799-76812` — the dead 140 branch not carried.
                 if i.vx == 0.0 {
                     s.row = 0;
                     s.counter = 0.0;
                     return;
                 }
-                // `:75861-75864`.
+                // `:76813-76816`.
                 if s.row < 2 {
                     s.row = 2;
                 }
-                // `:75865-75871`.
+                // `:76817-76823`.
                 s.counter += i.vx.abs() * 2.0;
                 s.counter += 1.0;
                 if s.counter > 6.0 {
                     s.row += 1;
                     s.counter = 0.0;
                 }
-                // `:75872-75875`.
+                // `:76824-76827`.
                 if s.row >= kind.frame_count() {
                     s.row = 2;
                 }
             } else {
-                // `:75877-75881`.
+                // `:76829-76833`.
                 s.counter = 0.0;
                 s.row = 0;
             }
         }
-        // `case 281/282` in the caster pose group (`NPC.cs:77020-
-        // 77054`, shared with 32/45/172/693 — the port's
+        // `case 281/282` in the caster pose group (`NPC.cs:77971-
+        // 78006`, shared with 32/45/172/693 — the port's
         // GoblinSorcerer/Tim/DarkCaster arm `npc.rs:8066-8078` is the
         // same machine, keep-one at the merge): the grounded ±1 flip
-        // (`:77030-77040`); the row snaps to 0 EVERY tick
-        // (`:77041`), then the air lifts to row 2 (`:77042-77045`)
+        // (`:77982-77992`); the row snaps to 0 EVERY tick
+        // (`:77993`), then the air lifts to row 2 (`:77994-77997`)
         // ELSE the `ai[1] > 0` cast windup lifts to row 1
-        // (`:77046-77049`). The `type == 32 && localAI[3] == 1`
-        // +3-row bank (`:77050-77053`) is DEAD inside this case list
+        // (`:77998-78001`). The `type == 32 && localAI[3] == 1`
+        // +3-row bank (`:78002-78005`) is DEAD inside this case list
         // (the header's skip). The counter is NEVER touched; no
         // rotation write.
         FindFrameExtra6Kind::RaggedCaster
@@ -304,7 +307,7 @@ pub fn find_frame_extra6(kind: FindFrameExtra6Kind, s: &mut FrameState, i: &Fram
         | FindFrameExtra6Kind::NecromancerArmored
         | FindFrameExtra6Kind::DiabolistRed
         | FindFrameExtra6Kind::DiabolistWhite => {
-            // `:77030-77040`.
+            // `:77982-77992`.
             if i.vy == 0.0 {
                 if i.direction == 1 {
                     s.sprite_dir = 1;
@@ -313,7 +316,7 @@ pub fn find_frame_extra6(kind: FindFrameExtra6Kind, s: &mut FrameState, i: &Fram
                     s.sprite_dir = -1;
                 }
             }
-            // `:77041-77049` — the dead 32 bank not carried.
+            // `:77993-78001` — the dead 32 bank not carried.
             s.row = 0;
             if i.vy != 0.0 {
                 s.row = 2;
@@ -321,19 +324,19 @@ pub fn find_frame_extra6(kind: FindFrameExtra6Kind, s: &mut FrameState, i: &Fram
                 s.row = 1;
             }
         }
-        // The humanoid-group case list (`NPC.cs:68590`/`:68592`
-        // carries 287/295) → the shared fighter walk (`NPC.cs:68647-
-        // 69655`) via the wave-B keep-one helper (the extra-3
+        // The humanoid-group case list (`NPC.cs:69469`/`:69471`
+        // carries 287/295) → the shared fighter walk (`NPC.cs:69526-
+        // 70500`) via the wave-B keep-one helper (the extra-3
         // SnowFlinx/Nymph/Lihzahrd delegate precedent). Neither is
-        // `isLikeATownNPC` (`NPC.cs:6856-6866` — only 453 + the town
-        // flag; their SetDefaults arms `:12724-12737`/`:12838-12850`
+        // `isLikeATownNPC` (`NPC.cs:6887-6897` — only 453 + the town
+        // flag; their SetDefaults arms `:12764-12777`/`:12878-12890`
         // set aiStyle 3, no townNPC), so `num57` = 0 and the walk
         // wraps at the FULL `npcFrameCount` (287 = 16, 295 = 15);
         // neither is a town slime, so `num108` = 6 and `num109` =
-        // row 2. The airborne pin list (`:69647`) carries 295 (row
+        // row 2. The airborne pin list (`:70562`) carries 295 (row
         // 0, with wave-B's 294/296) but NOT 287 (the group's row 1).
         // Neither is the 140/489 idle-row-1 pair (the idle snaps
-        // row 0, `:69510-69518`).
+        // row 0, `:70425-70434`).
         FindFrameExtra6Kind::BoneLee | FindFrameExtra6Kind::AngryBonesBigMuscle => {
             let bi = crate::npc_findframe_b::FrameInput {
                 vx: i.vx,
@@ -348,7 +351,7 @@ pub fn find_frame_extra6(kind: FindFrameExtra6Kind, s: &mut FrameState, i: &Fram
                 sprite_dir: s.sprite_dir,
                 rotation: 0.0,
             };
-            // 287 holds the group's air row 1; 295 IS in the `:69647`
+            // 287 holds the group's air row 1; 295 IS in the `:70562`
             // pin list (with wave-B's 294/296) — the air snaps row 0.
             let air_row0 = kind == FindFrameExtra6Kind::AngryBonesBigMuscle;
             crate::npc_findframe_b::humanoid_fighter_frame(
@@ -362,29 +365,29 @@ pub fn find_frame_extra6(kind: FindFrameExtra6Kind, s: &mut FrameState, i: &Fram
             s.counter = bs.counter;
             s.sprite_dir = bs.sprite_dir;
         }
-        // `case 290` (`NPC.cs:75963-76016`): the Paladin. The
-        // grounded ±1 flip (`:75965-75973`); the `ai[2] > 0` hammer
-        // pose (`:75974-75989`) picks the row off `ai[1]`: < 10 row
+        // `case 290` (`NPC.cs:76915-76968`): the Paladin. The
+        // grounded ±1 flip (`:76917-76925`); the `ai[2] > 0` hammer
+        // pose (`:76926-76941`) picks the row off `ai[1]`: < 10 row
         // 11, < 20 row 10, else row 9 — and BREAKS (the counter is
         // untouched). The idle snaps row 0 + zeroes the counter
-        // (`:75990-75995`); the walk lifts any row < 2 to 2
-        // (`:75996-75999`), accumulates `|vx| * 1` — NO +1
-        // (`:76000`, unlike the bones/humanoid walkers), the > 6
-        // counter steps a row (`:76001-76005`), and the wrap is the
-        // STRICT `frame.Y > num * 8` (`:76006-76009` — row 9 wraps
+        // (`:76942-76947`); the walk lifts any row < 2 to 2
+        // (`:76948-76951`), accumulates `|vx| * 1` — NO +1
+        // (`:76952`, unlike the bones/humanoid walkers), the > 6
+        // counter steps a row (`:76953-76957`), and the wrap is the
+        // STRICT `frame.Y > num * 8` (`:76958-76961` — row 9 wraps
         // to 2, NOT the sheet's full 12 rows: rows 9..11 are the
         // hammer poses). The air zeroes the counter and pins row 1
-        // (`:76011-76015`). No rotation write.
+        // (`:76963-76967`). No rotation write.
         FindFrameExtra6Kind::Paladin => {
             if i.vy == 0.0 {
-                // `:75965-75973`.
+                // `:76917-76925`.
                 if i.direction == 1 {
                     s.sprite_dir = 1;
                 }
                 if i.direction == -1 {
                     s.sprite_dir = -1;
                 }
-                // `:75974-75989`.
+                // `:76926-76941`.
                 if i.ai[2] > 0.0 {
                     s.row = if i.ai[1] < 10.0 {
                         11
@@ -395,57 +398,57 @@ pub fn find_frame_extra6(kind: FindFrameExtra6Kind, s: &mut FrameState, i: &Fram
                     };
                     return;
                 }
-                // `:75990-75995`.
+                // `:76942-76947`.
                 if i.vx == 0.0 {
                     s.counter = 0.0;
                     s.row = 0;
                     return;
                 }
-                // `:75996-75999`.
+                // `:76948-76951`.
                 if s.row < 2 {
                     s.row = 2;
                 }
-                // `:76000-76005`.
+                // `:76952-76957`.
                 s.counter += i.vx.abs();
                 if s.counter > 6.0 {
                     s.row += 1;
                     s.counter = 0.0;
                 }
-                // `:76006-76009` — the strict > 8 wrap.
+                // `:76958-76961` — the strict > 8 wrap.
                 if s.row > 8 {
                     s.row = 2;
                 }
             } else {
-                // `:76011-76015`.
+                // `:76963-76967`.
                 s.counter = 0.0;
                 s.row = 1;
             }
         }
-        // `case 291/292` (`NPC.cs:76139-76178`): the Sniper/Tactical
-        // draw walk. The grounded ±1 flip (`:76142-76150`); the
-        // `ai[2] > 0` draw pose (`:76151-76157`) copies `direction`
+        // `case 291/292` (`NPC.cs:77091-77130`): the Sniper/Tactical
+        // draw walk. The grounded ±1 flip (`:77094-77102`); the
+        // `ai[2] > 0` draw pose (`:77103-77109`) copies `direction`
         // UNCONDITIONALLY (0 included — not the ±1 gate) and pins
         // row `(int)ai[2] - 1`, counter zeroed, BREAK. The walk
-        // lifts any row < 7 to 7 (`:76158-76161`), accumulates
-        // `|vx| * 3.3` (`:76162`), the > 6 counter steps a row
-        // (`:76163-76167`), wrapping at the FULL 21 rows back to 7
-        // (`:76168-76171` — rows 0..6 are the aim/draw poses). The
-        // air zeroes the counter and pins row 6 (`:76173-76177`).
+        // lifts any row < 7 to 7 (`:77110-77113`), accumulates
+        // `|vx| * 3.3` (`:77114`), the > 6 counter steps a row
+        // (`:77115-77119`), wrapping at the FULL 21 rows back to 7
+        // (`:77120-77123` — rows 0..6 are the aim/draw poses). The
+        // air zeroes the counter and pins row 6 (`:77125-77129`).
         // No rotation write.
         FindFrameExtra6Kind::SkeletonSniper | FindFrameExtra6Kind::TacticalSkeleton => {
             if i.vy == 0.0 {
-                // `:76142-76150`.
+                // `:77094-77102`.
                 if i.direction == 1 {
                     s.sprite_dir = 1;
                 }
                 if i.direction == -1 {
                     s.sprite_dir = -1;
                 }
-                // `:76151-76157`.
+                // `:77103-77109`.
                 if i.ai[2] > 0.0 {
                     s.sprite_dir = i.direction;
                     // The C# writes `(int)ai[2] - 1` outright
-                    // (`:76154`); the draw AI only ever sets whole
+                    // (`:77106`); the draw AI only ever sets whole
                     // 1.. poses, so the saturate guards the
                     // fractional-edge negative row the row-index
                     // port cannot carry (the ElfArcher 350
@@ -454,28 +457,28 @@ pub fn find_frame_extra6(kind: FindFrameExtra6Kind, s: &mut FrameState, i: &Fram
                     s.counter = 0.0;
                     return;
                 }
-                // `:76158-76161`.
+                // `:77110-77113`.
                 if s.row < 7 {
                     s.row = 7;
                 }
-                // `:76162-76167`.
+                // `:77114-77119`.
                 s.counter += i.vx.abs() * 3.3;
                 if s.counter > 6.0 {
                     s.row += 1;
                     s.counter = 0.0;
                 }
-                // `:76168-76171`.
+                // `:77120-77123`.
                 if s.row >= kind.frame_count() {
                     s.row = 7;
                 }
             } else {
-                // `:76173-76177`.
+                // `:77125-77129`.
                 s.counter = 0.0;
                 s.row = 6;
             }
         }
         // `case 293` in the 110/214/215/216 archer group (`NPC.cs:
-        // 76017-76059`): the SAME machine as wave-B's SkeletonArcher
+        // 76969-77011`): the SAME machine as wave-B's SkeletonArcher
         // (110) / IcyMerman (206) arms (`npc_findframe_b.rs:434-463`)
         // — the keep-one delegate (the extra-3 humanoid precedent).
         // Both sheets are 20 rows (`Main.cs:67095` entry 110 =
@@ -562,7 +565,7 @@ mod tests {
     /// The Hell bones walk at vx 3 steps EVERY tick (3*2+1 = 7 > 6):
     /// the first tick lifts idle row 0 to 2 then steps to 3, the
     /// stride reaches row 14 and the 13th tick wraps 15 → 2
-    /// (`NPC.cs:75861-75875`, replay-derived).
+    /// (`NPC.cs:76813-76827`, replay-derived).
     #[test]
     fn f26s6_the_hell_bones_stride_from_2_and_wrap_at_15() {
         for k in [
@@ -598,7 +601,7 @@ mod tests {
         assert_eq!(s.sprite_dir, -1);
     }
 
-    /// The caster pose machine (`NPC.cs:77041-77049`): row 0 stands,
+    /// The caster pose machine (`NPC.cs:77993-78001`): row 0 stands,
     /// `ai[1] > 0` winds up on row 1, ANY nonzero vy pins row 2 (the
     /// air wins over the windup); the counter is NEVER touched.
     #[test]
@@ -628,10 +631,10 @@ mod tests {
     }
 
     /// The Bone Lee rides the wave-B humanoid fighter walk on the
-    /// 16-row sheet (`NPC.cs:69521-69585`): vx 3 steps every tick
+    /// 16-row sheet (`NPC.cs:69526-70500`): vx 3 steps every tick
     /// (3*2+1 = 7 > 6), the stride lifts idle row 0 to 2 then steps
     /// to 3, reaches row 15 and the 14th tick wraps 16 → 2; the air
-    /// holds row 1 (287 is NOT in the `:69647` pin list); the idle
+    /// holds row 1 (287 is NOT in the `:70562` pin list); the idle
     /// snaps row 0 (not the 140/489 pair).
     #[test]
     fn f26s6_the_bone_lee_walks_the_16_row_sheet() {
@@ -650,10 +653,10 @@ mod tests {
         assert_eq!(rows_over(k, input(1.0, 0.0), 7), vec![2, 2, 3, 3, 3, 4, 4]);
     }
 
-    /// The Paladin's hammer pose ladder (`NPC.cs:75974-75989`):
+    /// The Paladin's hammer pose ladder (`NPC.cs:76926-76941`):
     /// ai[2] > 0 picks row 11 / 10 / 9 off the ai[1] < 10 / < 20
     /// bands, the counter UNTOUCHED; the walk accumulates |vx| with
-    /// NO +1 and wraps at the STRICT row > 8 (`:76000-76009` — rows
+    /// NO +1 and wraps at the STRICT row > 8 (`:76952-76961` — rows
     /// 9..11 are hammer-only); the air pins row 1, the idle row 0.
     #[test]
     fn f26s6_the_paladin_hammer_ladder_and_strict_8_wrap() {
@@ -682,7 +685,7 @@ mod tests {
         assert_eq!((s.row, s.counter), (0, 0.0), "idle row 0");
     }
 
-    /// The Sniper/Tactical draw walk (`NPC.cs:76151-76177`): the
+    /// The Sniper/Tactical draw walk (`NPC.cs:77103-77129`): the
     /// ai[2] > 0 pose pins row (int)ai[2]-1 with the UNCONDITIONAL
     /// direction copy (0 included) and zeroes the counter; the walk
     /// lifts to 7 and accumulates |vx|*3.3 (vx 2 → 6.6 > 6 steps
@@ -716,7 +719,7 @@ mod tests {
     /// The Commando is the wave-B archer machine keep-one: both
     /// sheets are 20 rows, the shot pose pins row (int)ai[2] with
     /// NO -1 (unlike 291/292), the walk climbs 6..19 at |vx|*3, the
-    /// air holds row 0 (`NPC.cs:76032-76057`).
+    /// air holds row 0 (`NPC.cs:76984-77009`).
     #[test]
     fn f26s6_the_commando_delegates_to_the_wave_b_archer() {
         let k = FindFrameExtra6Kind::SkeletonCommando;
@@ -732,7 +735,7 @@ mod tests {
         find_frame_extra6(k, &mut s, &shot);
         assert_eq!((s.row, s.counter, s.sprite_dir), (4, 0.0, -1), "no -1");
         // vx 2 → +6/tick never > 6: the row holds at the lift-to-6.
-        // vx 2 -> +6/tick: tick 2's 12 > 6 steps (`NPC.cs:76048-76053`),
+        // vx 2 -> +6/tick: tick 2's 12 > 6 steps (`NPC.cs:77000-77005`),
         // so the lift-to-6 holds one tick, then rows 7/7.
         assert_eq!(rows_over(k, input(2.0, 0.0), 3), vec![6, 7, 7]);
         // vx 3 → +9/tick steps every tick: 7..19 then wrap 20 → 6.
@@ -745,7 +748,7 @@ mod tests {
         assert_eq!((s.row, s.counter), (0, 0.0), "air row 0");
     }
 
-    /// The Angry Bones Big Muscle is the `:69647` air pin-0 member:
+    /// The Angry Bones Big Muscle is the `:70562` air pin-0 member:
     /// the air snaps row 0 (the Bone Lee twin holds row 1), the walk
     /// wraps at the 15-row sheet, the idle snaps row 0.
     #[test]

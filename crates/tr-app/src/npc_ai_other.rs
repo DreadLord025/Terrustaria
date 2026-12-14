@@ -13,13 +13,15 @@
 //! gravity/dead-band block, gated on
 //! `Main.netMode != 1 && this.type != 37 && (this.friendly ||
 //! NPCID.Sets.TakesDamageFromHostilesWithoutBeingFriendly[this.type])`
-//! (`:90477-90489`). The port has no `Main.npc[]` slice inside the
-//! per-NPC `&mut self` step, so the whole pass runs once over the list at
-//! the sim tail (after the slot loop, before the death retain). The
-//! per-NPC draw order inside the pass is the C# order; the phase is
-//! shifted to the pass tail (documented deviation — the AI-phase RNG of
-//! an individual slot is otherwise unchanged).
+//! (`:90477-90489`). a04-s033-8: the port runs the block at each NPC's own
+//! slot turn from the fixed-step slot loop
+//! ([`hostile_regen_drown_slot`], `world_sim/npcs.rs`), so the block's
+//! `UpdateNPCs` draws land before the next slot's `AI()`. Residual: the
+//! port's slot tail runs after the item's `UpdateCollision`, the C# block
+//! before it (same slot, one position delta).
 
+use glam::Vec2;
+use tr_core::particles::{Color, DustPool, SpawnCtx};
 use tr_core::{UnifiedRandom, World};
 
 use crate::npc::{Npc, NpcKind};
@@ -132,8 +134,10 @@ fn takes_damage_from_hostiles(cs: i32) -> bool {
     )
 }
 
-/// `NPCID.Sets.HurtingBees` (`NPCID.cs:10439`).
-fn hurting_bees(cs: i32) -> bool {
+/// `NPCID.Sets.HurtingBees` (`NPCID.cs:10439`). `pub(crate)` so the sim can
+/// take the tick-start `npcsFoundForCheckActive[210]/[211]` snapshot
+/// (`NPC.cs:7255-7273`, a04-s033-8).
+pub(crate) fn hurting_bees(cs: i32) -> bool {
     cs == 210 || cs == 211
 }
 
@@ -187,21 +191,6 @@ fn intersects(a: (f32, f32, f32, f32), b: (f32, f32, f32, f32)) -> bool {
     a.0 < b.0 + b.2 && a.0 + a.2 > b.0 && a.1 < b.1 + b.3 && a.1 + a.3 > b.1
 }
 
-/// `Dust.NewDust`'s six draws under the empty-pool assumption
-/// (`Dust.cs:170-175`, `:190`): the two box `Next(w-4)`/`Next(h-4)`
-/// (clamped to 5), the velocity `Next(-20,21)` pair, the frame `Next(3)`,
-/// and the scale `Next(-20,21)`. Type 34 adds none (`:244-252`).
-fn new_dust_draws(rng: &mut UnifiedRandom, width: i32, height: i32) {
-    let w = width.max(5);
-    let h = height.max(5);
-    rng.next_max(w - 4);
-    rng.next_max(h - 4);
-    rng.next_range(-20, 21);
-    rng.next_range(-20, 21);
-    rng.next_max(3);
-    rng.next_range(-20, 21);
-}
-
 /// `NPC.GetMeleeCollisionData` (`NPC.cs:94952-95007`): the attacker's
 /// melee rect differs for a handful of types. `npc_rect` starts as the
 /// full `Hitbox` and a special body strip only REPLACES it when the victim
@@ -211,6 +200,8 @@ fn new_dust_draws(rng: &mut UnifiedRandom, width: i32, height: i32) {
 /// The per-row `damageMultiplier` (`:94967`, `:94981`, `:94999`, `:95008`,
 /// `:95023`, `:95076`, `:95092` - 1.25/1.35/1.75) and the 576/577
 /// `specialHitSetter = 2` override (`:95037`-`:95055`) ride the same read.
+/// The chain's final `else` is the Deerclops (668): an unconditional
+/// 80 px height trim plus the frame-15 64x180 leg strip (`:96710-96751`).
 pub(crate) fn melee_rect(
     npc: &Npc,
     victim_hitbox: (f32, f32, f32, f32),
@@ -272,28 +263,28 @@ pub(crate) fn melee_rect(
         let (mut rw, mut rh, mut off_x, mut off_y) = (30.0f32, 8.0f32, 0.0f32, 0.0f32);
         let flag = match npc.frame as i32 {
             15 => {
-                special_override = Some(2);
+                special_override = Some(crate::id_tables::IMMUNITY_LEGACY_UNUSED2);
                 rw = 120.0;
                 rh = 30.0;
                 off_y = 24.0;
                 true
             }
             16 => {
-                special_override = Some(2);
+                special_override = Some(crate::id_tables::IMMUNITY_LEGACY_UNUSED2);
                 rw = 120.0;
                 rh = 60.0;
                 off_x = 10.0;
                 true
             }
             17 => {
-                special_override = Some(2);
+                special_override = Some(crate::id_tables::IMMUNITY_LEGACY_UNUSED2);
                 rw = 100.0;
                 rh = 90.0;
                 off_x = 50.0;
                 true
             }
             18 => {
-                special_override = Some(2);
+                special_override = Some(crate::id_tables::IMMUNITY_LEGACY_UNUSED2);
                 rw = 100.0;
                 rh = 50.0;
                 off_x = 90.0;
@@ -330,6 +321,24 @@ pub(crate) fn melee_rect(
         if intersects(victim_hitbox, r) {
             rect = r;
             damage_multiplier *= 1.35;
+        }
+    } else if cs == 668 {
+        // `:96710-96751` — the Deerclops. The final `else` trims the top
+        // 80 px off the full hitbox unconditionally for the 668, then lets
+        // the 64x180 leg strip (frame row 15, except `ai[0] == 4`) replace
+        // the rect when the victim touches it. No `damageMultiplier` row.
+        rect.3 -= 80.0;
+        if npc.frame == 15 && npc.ai[0] != 4.0 {
+            let (cx, cy) = npc.center();
+            // `num5 = -42`, `num6 = 80`: X = Center.X + 42*direction
+            // (minus the 64 width facing left), Y = Center.Y - 100.
+            let mut r = (cx + 42.0 * npc.facing as f32, cy - 100.0, 64.0, 180.0);
+            if npc.facing < 0 {
+                r.0 -= r.2;
+            }
+            if intersects(victim_hitbox, r) {
+                rect = r;
+            }
         }
     }
     Some((rect, damage_multiplier, special_override))
@@ -467,14 +476,22 @@ pub fn check_life_regen(n: &mut Npc) {
         if n.friendly_regen > 180 {
             n.friendly_regen = 0;
             n.hp += 1;
-            // `NetUpdateLowPriority` (`NPC.cs:80963`): the change test.
-            n.net_update = true;
+            // `NetUpdateLowPriority` (`NPC.cs:93785`): the change test —
+            // it only arms the low-priority latch, NOT the full `netUpdate`
+            // (a04-s033-7; `NPC.cs:90578-90581`).
+            n.net_update_low = true;
         }
     }
 }
 
-/// `NPC.CheckDrowning` (`NPC.cs:94897-94942`).
-pub fn check_drowning(n: &mut Npc, world: &World, rng: &mut UnifiedRandom) {
+/// `NPC.CheckDrowning` (`NPC.cs:96512-96557`).
+pub fn check_drowning(
+    n: &mut Npc,
+    world: &World,
+    dust: &mut DustPool,
+    ctx: &SpawnCtx,
+    rng: &mut UnifiedRandom,
+) {
     let (w, h) = n.size();
     // `NPC.cs:94899` calls `Collision.DrownCollision(..., 1f)` — the shared
     // port passes `grav_dir = 1` (probe at the body TOP, the solid-floor
@@ -497,7 +514,9 @@ pub fn check_drowning(n: &mut Npc, world: &World, rng: &mut UnifiedRandom) {
                 n.friendly_regen = 0;
                 n.breath = 0;
                 n.hp -= 2;
-                n.net_update = true;
+                // `NetUpdateLowPriority()` (`NPC.cs:96528`) — the low lane
+                // (a04-s033-7), not the full-priority `netUpdate`.
+                n.net_update_low = true;
                 if n.hp <= 0 {
                     n.hp = 1;
                     // `StrikeNPCNoInteraction(2, 0f, 0)` (`:94917`) — the
@@ -526,54 +545,99 @@ pub fn check_drowning(n: &mut Npc, world: &World, rng: &mut UnifiedRandom) {
         }
         n.breath_counter = 0;
     }
-    // `:94932-94941` — the bubble-dust gate. Past the `Next(20)` gate the
-    // C# `Dust.NewDust(..., width-8, 8, 34, ...)` spends six draws
-    // (position X/Y, velocity X/Y, frame `Next(3)`, scale); type 34 adds
-    // none (`Dust.cs:170-175,190`, `:244-252`). Consume them so the
-    // `UpdateNpcs` stream stays aligned; the bubble visual itself is
-    // render-side only.
+    // `:96547-96556` — the bubble-dust gate. Past the `Next(20)` roll the
+    // C# calls the real `Dust.NewDust(position + ((10+num)*direction,
+    // num2+4), width-8, 8, 34, 0, 0, 0, default, 1.2f)`: the six internals
+    // (position X/Y, velocity X/Y, frame `Next(3)`, scale) and the
+    // off-screen / `netMode` / pool-pressure gates all live in
+    // [`DustPool::new_dust`] (`Dust.cs:75-256`), so an off-screen NPC no
+    // longer burns six draws (a04-s033-5).
     if flag
         && rng.next_max(20) == 0
         && !n.lava_wet
         && !n.honey_wet
         && !n.shimmer_wet
     {
-        new_dust_draws(rng, w as i32 - 8, 8);
+        // `:96551-96554` — the 369/663 (Princess/Zoologist) lift the spawn
+        // 8 px up (`num2 = 8`); every other town NPC keeps 0.
+        let num2 = if matches!(n.kind.cs_id(), 369 | 663) {
+            8.0
+        } else {
+            0.0
+        };
+        let pos = Vec2::new(n.x + 10.0 * n.facing as f32, n.y + num2 + 4.0);
+        dust.new_dust(
+            rng,
+            ctx,
+            world,
+            pos,
+            w as i32 - 8,
+            8,
+            34,
+            0.0,
+            0.0,
+            0,
+            Color::default(),
+            1.2,
+        );
     }
 }
 
-/// The I1-2 pass over the whole list, run at the sim tail. Mirrors the C#
-/// per-slot order (the RNG draws within one slot are the C# order) while
-/// moving the whole block after the AI phase (see the module docs).
+/// The I1-2 pass over the whole list. Kept as the test/whole-list entry: it
+/// now just folds [`hostile_regen_drown_slot`] over every slot in order.
+///
+/// `bees_active` is the TICK-START snapshot (`Main.npcsFoundForCheckActive
+/// [210]/[211]`, `NPC.cs:7255-7273` + `:91725`), computed by the caller
+/// BEFORE the NPC loop — not a live scan of the post-AI list (a04-s033-8).
 pub fn hostile_regen_drown_pass(
     npcs: &mut [Npc],
     world: &World,
+    dust: &mut DustPool,
+    ctx: &SpawnCtx,
+    bees_active: bool,
     rng: &mut UnifiedRandom,
 ) {
-    let bees_active = npcs
-        .iter()
-        .any(|n| n.hp > 0 && hurting_bees(n.kind.cs_id() as i32));
     for i in 0..npcs.len() {
-        if npcs[i].hp <= 0 {
-            continue;
+        hostile_regen_drown_slot(&mut *npcs, i, world, &mut *dust, ctx, bees_active, &mut *rng);
+    }
+}
+
+/// One slot's share of [`hostile_regen_drown_pass`] — the phase-correct
+/// entry (a04-s033-8): the C# runs this block at the NPC's OWN slot turn,
+/// between the gravity step (`NPC.cs:91704-91715`) and `UpdateCollision`
+/// (`:91729-91742`), so the drowning-dust and hurt-reflect draws land on
+/// the `UpdateNPCs` stream BEFORE the next slot's `AI()` instead of at the
+/// sim tail. `npcs` is the whole live list (the hurt scan reads the
+/// siblings — slots before `i` are already post-update, slots after `i` are
+/// still pre-AI, exactly like `Main.npc[]`).
+pub fn hostile_regen_drown_slot(
+    npcs: &mut [Npc],
+    i: usize,
+    world: &World,
+    dust: &mut DustPool,
+    ctx: &SpawnCtx,
+    bees_active: bool,
+    rng: &mut UnifiedRandom,
+) {
+    if npcs[i].hp <= 0 {
+        return;
+    }
+    let ty = npcs[i].kind.cs_id() as i32;
+    // `:90477-90485` — the friendly / takes-damage gate (netMode 0,
+    // type != 37 Old Man).
+    if ty != 37 && (npcs[i].friendly || takes_damage_from_hostiles(ty)) {
+        if is_town_npc_flag(npcs[i].kind) {
+            check_drowning(&mut npcs[i], world, &mut *dust, ctx, &mut *rng);
         }
-        let ty = npcs[i].kind.cs_id() as i32;
-        // `:90477-90485` — the friendly / takes-damage gate (netMode 0,
-        // type != 37 Old Man).
-        if ty != 37 && (npcs[i].friendly || takes_damage_from_hostiles(ty)) {
-            if is_town_npc_flag(npcs[i].kind) {
-                check_drowning(&mut npcs[i], world, rng);
-            }
-            check_life_regen(&mut npcs[i]);
-            get_hurt_by_other_npcs(npcs, i, |_| true, rng);
-        }
-        // `:90486-90489` — the bee lane.
-        if bees_active
-            && can_be_hurt_by_bees(ty)
-            && (ty != 1 || (npcs[i].ai[1] != 1124.0 && npcs[i].ai[1] != 1125.0))
-        {
-            get_hurt_by_other_npcs(npcs, i, hurting_bees, rng);
-        }
+        check_life_regen(&mut npcs[i]);
+        get_hurt_by_other_npcs(&mut *npcs, i, |_| true, &mut *rng);
+    }
+    // `:90486-90489` — the bee lane.
+    if bees_active
+        && can_be_hurt_by_bees(ty)
+        && (ty != 1 || (npcs[i].ai[1] != 1124.0 && npcs[i].ai[1] != 1125.0))
+    {
+        get_hurt_by_other_npcs(&mut *npcs, i, hurting_bees, &mut *rng);
     }
 }
 
@@ -604,7 +668,13 @@ mod tests {
         check_life_regen(&mut n);
         assert_eq!(n.hp, n.max_hp - 9, "the 186th point heals");
         assert_eq!(n.friendly_regen, 0);
-        assert!(n.net_update, "NetUpdateLowPriority");
+        assert!(n.net_update_low, "NetUpdateLowPriority arms the low lane");
+        assert!(!n.net_update, "a low-priority heal is NOT a full netUpdate");
+    }
+
+    /// The pre-AI spawn ctx the drowning/`new_dust` path needs.
+    fn dust_ctx(w: &World) -> SpawnCtx {
+        crate::npc::permissive_dust_ctx(w)
     }
 
     /// The Dryad's ward (`:92485-92488`) adds 10: 11 per tick.
@@ -640,11 +710,13 @@ mod tests {
         n.y = 40.0 * 16.0;
         n.breath = 1;
         let mut rng = UnifiedRandom::new(1);
+        let mut dust = DustPool::new();
+        let ctx = dust_ctx(&w);
         for _ in 0..6 {
-            check_drowning(&mut n, &w, &mut rng);
+            check_drowning(&mut n, &w, &mut dust, &ctx, &mut rng);
         }
         assert_eq!(n.breath, 1, "the 7th tick hasn't landed");
-        check_drowning(&mut n, &w, &mut rng);
+        check_drowning(&mut n, &w, &mut dust, &ctx, &mut rng);
         assert_eq!(n.breath, 0, "one breath lost");
         assert_eq!(n.hp, n.max_hp - 2, "the drowning 2-life loss");
     }
@@ -656,7 +728,9 @@ mod tests {
         n.breath = 10;
         n.breath_counter = 5;
         let mut rng = UnifiedRandom::new(1);
-        check_drowning(&mut n, &w, &mut rng);
+        let mut dust = DustPool::new();
+        let ctx = dust_ctx(&w);
+        check_drowning(&mut n, &w, &mut dust, &ctx, &mut rng);
         assert_eq!(n.breath, 13);
         assert_eq!(n.breath_counter, 0);
     }
@@ -674,14 +748,16 @@ mod tests {
         attacker.y = 100.0;
         let mut npcs = vec![victim, attacker];
         let mut rng = UnifiedRandom::new(7);
+        let mut dust = DustPool::new();
+        let ctx = dust_ctx(&w);
         let before = npcs[0].hp;
-        hostile_regen_drown_pass(&mut npcs, &w, &mut rng);
+        hostile_regen_drown_pass(&mut npcs, &w, &mut dust, &ctx, false, &mut rng);
         assert!(npcs[0].hp < before, "the friendly guide took hostile damage");
         assert_eq!(npcs[0].immune[255], 30, "the per-source window");
         // The immunity gate: a second pass while immune[255] != 0 does
         // not hurt again.
         let after = npcs[0].hp;
-        hostile_regen_drown_pass(&mut npcs, &w, &mut rng);
+        hostile_regen_drown_pass(&mut npcs, &w, &mut dust, &ctx, false, &mut rng);
         assert_eq!(npcs[0].hp, after, "immune[255] suppresses the next hit");
     }
 
@@ -697,8 +773,10 @@ mod tests {
         bee.y = 100.0;
         let mut npcs = vec![victim, bee];
         let mut rng = UnifiedRandom::new(9);
+        let mut dust = DustPool::new();
+        let ctx = dust_ctx(&w);
         let (vh, bh) = (npcs[0].hp, npcs[1].hp);
-        hostile_regen_drown_pass(&mut npcs, &w, &mut rng);
+        hostile_regen_drown_pass(&mut npcs, &w, &mut dust, &ctx, true, &mut rng);
         assert!(npcs[0].hp < vh, "the bee stung the zombie");
         assert!(npcs[1].hp < bh, "the zombie's contact damage reflected");
     }

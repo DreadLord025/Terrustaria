@@ -87,7 +87,9 @@ pub(crate) struct WofDrawCtx<'a> {
 }
 
 /// `Main.DrawWoF` (`Main.cs:38377-38398`), one frame. Returns the quad
-/// count pushed (the tile pass's stats).
+/// count pushed (the tile pass's stats) and whether the BODY was drawn —
+/// the C# ticks the mouth clock inside `DrawWOFBody` only after its
+/// early-outs, so the caller must not tick on the tongue/rope quads.
 pub(crate) fn draw_wof(
     r: &mut SpriteRenderer,
     sheets: &WofSheets,
@@ -98,10 +100,10 @@ pub(crate) fn draw_wof(
     camera: glam::Vec2,
     zoom: f32,
     screen: glam::Vec2,
-) -> u32 {
+) -> (u32, bool) {
     // `:38379-38382` — no living wall: the whole pass returns.
     if ctx.world.wof_npc_index < 0 || !ctx.world.wof_present || ctx.world.wof_life <= 0 {
-        return 0;
+        return (0, false);
     }
     // The wall NPC itself (the body's X/direction/spriteDirection reads,
     // `:38416-38425`). The sim's mirror carries the index; the pool scan
@@ -109,7 +111,7 @@ pub(crate) fn draw_wof(
     // R-34: the C# gates on `active` (`Main.cs:38392`); the port has no
     // `active` field, so `hp > -1` keeps the death-animation frames alive.
     let Some(wall) = ctx.npcs.iter().find(|n| n.kind == NpcKind::WallOfFlesh && n.hp > -1) else {
-        return 0;
+        return (0, false);
     };
     let mut quads = 0;
     // `:38383-38389` — the tongue chains (active && tongued && !dead).
@@ -125,8 +127,10 @@ pub(crate) fn draw_wof(
         }
     }
     // `:38397` — the body sweep LAST (the C#'s order).
-    quads += draw_wof_body(r, sheets, ctx, wall, light, style, anim_time, camera, zoom, screen);
-    quads
+    let (body_quads, body_drawn) =
+        draw_wof_body(r, sheets, ctx, wall, light, style, anim_time, camera, zoom, screen);
+    quads += body_quads;
+    (quads, body_drawn)
 }
 
 /// The link-chain walk shared by the rope and the tongue: the C#'s
@@ -205,11 +209,21 @@ fn chain_walk(
         }
         // XNA: `Draw(vector, rect, color, rotation, origin = (Chain4.W/2,
         // Chain4.H/2), scale)` — the origin is the FULL link's centre
-        // (14 px down), in source pixels, scaled.
+        // (14 px down), in source pixels, scaled. `push_sprite_origin_rot`
+        // takes the UNROTATED top-left, so the snapped anchor loses the
+        // origin first (`pos = anchor - origin*scale`, sprite.rs:1503-1509);
+        // passing the anchor as `pos` displaced the link by `+origin`.
         let size = [chain4_w * scale, height * scale];
         let origin = [chain4_w * 0.5 * scale, (chain12.h * 0.5) * scale];
         let pos = snap_to_screen_pub([vx, vy], camera, zoom, screen);
-        r.push_sprite_origin_rot(pos, size, uv, tint, rotation, origin);
+        r.push_sprite_origin_rot(
+            [pos[0] - origin[0], pos[1] - origin[1]],
+            size,
+            uv,
+            tint,
+            rotation,
+            origin,
+        );
         quads += 1;
         if dist < threshold {
             break; // the final link drawn (rope) — the walk ends
@@ -304,7 +318,11 @@ fn draw_tongue_to_player(
     )
 }
 
-/// `Main.DrawWOFBody` (`Main.cs:38400-38446`) — the mouth sweep.
+/// `Main.DrawWOFBody` (`Main.cs:38400-38446`) — the mouth sweep. Returns the
+/// quad count and whether the body survived its early-outs: the C# advances
+/// `wofDrawFrameIndex` INSIDE this body, after the `num4 > 12` bail
+/// (`:39445`/`:39465`), so the caller must tick on `body_drawn`, never on the
+/// summed tongue/rope quad count.
 #[allow(clippy::too_many_arguments)]
 fn draw_wof_body(
     r: &mut SpriteRenderer,
@@ -317,9 +335,9 @@ fn draw_wof_body(
     camera: glam::Vec2,
     zoom: f32,
     screen: glam::Vec2,
-) -> u32 {
+) -> (u32, bool) {
     let Some(body) = sheets.body else {
-        return 0;
+        return (0, false);
     };
     // `:38402` — num = Height() / 3 (the 140-px row).
     let row_h = (body.h as i32 / 3) as f32;
@@ -336,7 +354,7 @@ fn draw_wof_body(
     let view_top = camera.y - screen.y * 0.5;
     // `:38406-38415` — the row alignment (the pure helper below).
     let Some(mut top) = body_row_start(top, view_top, row_h) else {
-        return 0; // num4 > 12: the body is off-screen below
+        return (0, false); // num4 > 12: the body is off-screen below
     };
     // `:38416-38420` — the column X (−80 when direction > 0).
     let mut col_x = wall.x;
@@ -380,7 +398,7 @@ fn draw_wof_body(
         }
         i += row_h;
     }
-    quads
+    (quads, true)
 }
 
 /// `DrawWOFBody`'s row alignment (`Main.cs:38406-38415`): `num4 =

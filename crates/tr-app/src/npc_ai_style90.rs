@@ -1,14 +1,14 @@
 //! The aiStyle-90 machine — the Mothron Spawn / Baby Mothron
 //! (`NPC.AI()`'s `else if (this.aiStyle == 90)` arm,
-//! `NPC.cs:38394-38628`). W4-d32, research/25 row 90 (MISSING →
+//! `NPC.cs:38812-39047`). W4-d32, research/25 row 90 (MISSING →
 //! ported), CODE-ONLY MODE (no compiler invoked; the witness tests
 //! below are written, not run).
 //!
 //! ## Census
 //!
 //! The census of `this.aiStyle = 90;` across the decompiled tree
-//! returns exactly ONE assignment: `NPC.cs:15634`, the
-//! `else if (this.type == 479)` row (`:15630-15643`) — the
+//! returns exactly ONE assignment: `NPC.cs:15674`, the
+//! `else if (this.type == 479)` row (`:15670-15683`) — the
 //! MothronSpawn (`ID/NPCID.cs:11631`). No dynamic `aiStyle`
 //! reassignment to 90 exists (the egg's `Transform(479)` lands on
 //! this row). The kind has no `NpcKind` yet — the module lands
@@ -16,50 +16,50 @@
 //!
 //! ## The machine
 //!
-//! The head (`:38396-38399`): `noTileCollide = false`, kb =
-//! `GetKnockbackMultiplier_ScaledByDifficulty(0.4)` (`NPC.cs:7031`),
+//! The head (`:38814-38817`): `noTileCollide = false`, kb =
+//! `GetKnockbackMultiplier_ScaledByDifficulty(0.4)` (`NPC.cs:7065`),
 //! `noGravity = true`, the ×9/10 rotation ease (0.1).
 //!
-//! The eclipse gate (`:38400-38410`): no eclipse →
+//! The eclipse gate (`:38818-38828`): no eclipse →
 //! `EncourageDespawn(5)` (the port's despawn timer), vy −0.2 capped
 //! −8, noTileCollide, RETURN (the rest of the arm skips).
 //!
-//! The sibling repulsion (`:38411-38427`): states 0/1 only — every
+//! The sibling repulsion (`:38829-38846`): states 0/1 only — every
 //! OTHER active same-type NPC within `width + height` (76 px) of
 //! the centre pushes both bodies along the normalized delta ×−0.1
 //! (the pool step mutates the sibling too — the style86 precedent).
 //!
-//! The target gates (`:38428-38444`): dead/inactive/absent →
+//! The target gates (`:38847-38863`): dead/inactive/absent →
 //! retarget, dead-or->3000 → −1; else >1000 while `ai[0] > 1` → 1.
 //! (NO netUpdate writes anywhere in this arm — verbatim.)
 //!
-//! State −1 flee (`:38445-38451`): the (0,−8) ×9/10 steer,
+//! State −1 flee (`:38864-38870`): the (0,−8) ×9/10 steer,
 //! noTileCollide + dontTakeDamage.
 //!
-//! State 0 hover (`:38452-38510`): retarget, spriteDirection, the
+//! State 0 hover (`:38871-38929`): retarget, spriteDirection, the
 //! collideX/Y bounces (the literal `v × −oldV × 0.5`, ±4 caps — the
 //! style88 shape); the RAW player delta: >800 → 1, >200 → the
 //! `5.5 + len/100 + ai[1]/15` ×40-weight steer, else the 0.95/1.05
 //! speed band; `ai[1]++`, at ≥90 → state 2 (ai[1] reset).
 //!
-//! State 1 chase (`:38511-38545`): collide flags cleared,
+//! State 1 chase (`:38930-38964`): collide flags cleared,
 //! noTileCollide + kb 0, the retarget guard, the vx direction, the
 //! ×9/10 rotation (0.08), the <300 + free-space return to 0,
 //! `ai[2] += 1/60`, the `5.5 + ai[2] + len/150` ×35-weight steer.
 //!
-//! State 2 swoop (`:38546-38591`): the vx direction, the ×7/8
+//! State 2 swoop (`:38965-39010`): the vx direction, the ×7/8
 //! rotation, kb 0 + noTileCollide, the (player −8 Y) ×9 / 8-weight
 //! steer, the direction re-pick, `ai[1]++`, >10 →
 //! `velocity = vector187` verbatim, state 2.1, ai[1] = 0.
 //!
-//! State 2.1 dash (`:38592-38627`): the vx direction, velocity
+//! State 2.1 dash (`:39011-39046`): the vx direction, velocity
 //! ×1.01, kb 0 + noTileCollide, `ai[1]++`; >45: free-space → 0,
 //! else >90 → 1 (both zero ai[1]/ai[2]).
 //!
 //! ## RNG census (by construction)
 //!
 //! The arm draws NOTHING — no `Main.rand` call exists in
-//! `:38394-38628` (TargetClosest/CanHit-free/SolidCollision and the
+//! `:38812-39047` (TargetClosest/CanHit-free/SolidCollision and the
 //! steers are deterministic). The witnesses pin the zero-draw
 //! census over the full state cycle.
 //!
@@ -78,10 +78,10 @@
 #![allow(dead_code)] // wiring deferred — the kind + dispatch arm land with the roster wave
 
 use crate::npc::Npc;
-use crate::npc_target::{target_closest, TargetCandidate};
+use crate::npc_target::{target_closest, TargetCandidate, NO_TARGET};
 use tr_core::World;
 
-/// The type-479 `SetDefaults` row (`NPC.cs:15630-15643`), verbatim.
+/// The type-479 `SetDefaults` row (`NPC.cs:15670-15683`), verbatim.
 pub struct MothronSpawnDefaults {
     pub width: i32,
     pub height: i32,
@@ -98,7 +98,7 @@ pub struct MothronSpawnDefaults {
     pub npc_slots: f32,
 }
 
-/// `NPC.cs:15630-15643` — `else if (this.type == 479)`.
+/// `NPC.cs:15670-15683` — `else if (this.type == 479)`.
 pub const MOTHRON_SPAWN: MothronSpawnDefaults = MothronSpawnDefaults {
     width: 46,
     height: 30,
@@ -119,9 +119,9 @@ pub struct Style90Env<'a> {
     pub world: &'a World,
     pub players: &'a [TargetCandidate],
     pub ticker: u64,
-    /// `this.difficulty` (`NPC.cs:7033`).
+    /// `this.difficulty` (`NPC.cs:6549`).
     pub difficulty: f32,
-    /// `Main.eclipse` (`:38400`).
+    /// `Main.eclipse` (`:38818`).
     pub eclipse: bool,
 }
 
@@ -130,11 +130,11 @@ pub struct Style90Env<'a> {
 pub struct Style90Outcome {
     pub knock_back_resist: Option<f32>,
     pub no_tile_collide: bool,
-    /// The head's `noGravity = true` (`:38398`) — every tick.
+    /// The head's `noGravity = true` (`:38816`) — every tick.
     pub no_gravity: bool,
-    /// The −1 flee's `dontTakeDamage = true` (`:38450`).
+    /// The −1 flee's `dontTakeDamage = true` (`:38869`).
     pub dont_take_damage: Option<bool>,
-    /// The eclipse exit's `EncourageDespawn(5)` (`:38402`).
+    /// The eclipse exit's `EncourageDespawn(5)` (`:38820`).
     pub encourage_despawn: Option<i32>,
 }
 
@@ -150,7 +150,7 @@ fn normalize_xna(x: f32, y: f32) -> (f32, f32) {
     (x * num, y * num)
 }
 
-/// `NPC.GetKnockbackMultiplier_ScaledByDifficulty` (`NPC.cs:7031`)
+/// `NPC.GetKnockbackMultiplier_ScaledByDifficulty` (`NPC.cs:7065-7067`)
 /// over the Classic/Master curve (the style87 seam).
 fn knockback_scaled(normal: f32, difficulty: f32) -> f32 {
     let m = if difficulty <= 1.0 {
@@ -163,14 +163,16 @@ fn knockback_scaled(normal: f32, difficulty: f32) -> f32 {
     normal * m
 }
 
-/// The target slot's candidate — the style74 `target_of` fallback.
+/// The target slot's candidate — the style55 `target_of` fallback:
+/// a slot the slice does not cover (including an empty slice) yields
+/// the C# inactive-stock dummy ([`NO_TARGET`]) instead of indexing.
 fn target_of<'a>(npc: &Npc, players: &'a [TargetCandidate]) -> &'a TargetCandidate {
     let i = if npc.target >= 0 && (npc.target as usize) < players.len() {
         npc.target as usize
     } else {
         0
     };
-    &players[i]
+    players.get(i).unwrap_or(&NO_TARGET)
 }
 
 fn candidate_center(p: &TargetCandidate) -> (f32, f32) {
@@ -194,7 +196,7 @@ fn bounce(v: f32, old_v: f32) -> f32 {
     r
 }
 
-/// One fixed step of the aiStyle-90 arm (`NPC.cs:38394-38628`), in
+/// One fixed step of the aiStyle-90 arm (`NPC.cs:38812-39047`), in
 /// C# order. `npcs` is the slot-aligned pool, `me` this NPC's slot,
 /// `types` the slot-aligned vanilla type table (the style86 seam).
 /// The caller owns the raw flight integration and drains the
@@ -209,11 +211,11 @@ pub fn style90_step(
         no_gravity: true,
         ..Default::default()
     };
-    // `:38396-38399` — the head.
+    // `:38814-38817` — the head.
     out.no_tile_collide = false;
     out.knock_back_resist = Some(knockback_scaled(0.4, env.difficulty));
     npcs[me].rotation = (npcs[me].rotation * 9.0 + npcs[me].vx * 0.1) / 10.0;
-    // `:38400-38410` — the eclipse exit (the C# `return`).
+    // `:38818-38828` — the eclipse exit (the C# `return`).
     if !env.eclipse {
         out.encourage_despawn = Some(5);
         npcs[me].vy -= 0.2;
@@ -223,7 +225,7 @@ pub fn style90_step(
         out.no_tile_collide = true;
         return out;
     }
-    // `:38411-38427` — the sibling repulsion (states 0/1 only).
+    // `:38829-38846` — the sibling repulsion (states 0/1 only).
     if npcs[me].ai[0] == 0.0 || npcs[me].ai[0] == 1.0 {
         let ty = types[me];
         let (w, h) = npcs[me].size();
@@ -245,7 +247,7 @@ pub fn style90_step(
             }
         }
     }
-    // `:38428-38444` — the target gates.
+    // `:38847-38863` — the target gates.
     {
         let p = target_of(&npcs[me], env.players);
         // The C# indexes `Main.player[this.target]` — an unset 255
@@ -271,14 +273,14 @@ pub fn style90_step(
         }
     }
     if npcs[me].ai[0] == -1.0 {
-        // `:38445-38451` — the flee.
+        // `:38864-38870` — the flee.
         npcs[me].vx = (npcs[me].vx * 9.0 + 0.0) / 10.0;
         npcs[me].vy = (npcs[me].vy * 9.0 + -8.0) / 10.0;
         out.no_tile_collide = true;
         npcs[me].dont_take_damage = true;
         out.dont_take_damage = Some(true);
     } else if npcs[me].ai[0] == 0.0 {
-        // `:38452-38510` — the hover.
+        // `:38871-38929` — the hover.
         target_closest(&mut npcs[me], env.world, env.players, true, 90, env.ticker);
         npcs[me].sprite_dir = npcs[me].facing;
         if npcs[me].collide_x {
@@ -321,7 +323,7 @@ pub fn style90_step(
             npcs[me].ai[0] = 2.0;
         }
     } else if npcs[me].ai[0] == 1.0 {
-        // `:38511-38545` — the chase.
+        // `:38930-38964` — the chase.
         npcs[me].collide_x = false;
         npcs[me].collide_y = false;
         out.no_tile_collide = true;
@@ -361,7 +363,7 @@ pub fn style90_step(
         npcs[me].vx = (npcs[me].vx * (35.0 - 1.0) + nx * num1260) / 35.0;
         npcs[me].vy = (npcs[me].vy * (35.0 - 1.0) + ny * num1260) / 35.0;
     } else if npcs[me].ai[0] == 2.0 {
-        // `:38546-38591` — the swoop.
+        // `:38965-39010` — the swoop.
         if npcs[me].vx < 0.0 {
             npcs[me].facing = -1;
         } else if npcs[me].vx > 0.0 {
@@ -391,7 +393,7 @@ pub fn style90_step(
             npcs[me].ai[1] = 0.0;
         }
     } else if npcs[me].ai[0] == 2.1 {
-        // `:38592-38627` — the dash.
+        // `:39011-39046` — the dash.
         if npcs[me].vx < 0.0 {
             npcs[me].facing = -1;
         } else if npcs[me].vx > 0.0 {
@@ -465,7 +467,7 @@ mod tests {
         }
     }
 
-    /// `NPC.cs:15630-15643` — the SetDefaults row, field by field.
+    /// `NPC.cs:15670-15683` — the SetDefaults row, field by field.
     #[test]
     fn w4_d32_s90_the_defaults_row() {
         let d = &MOTHRON_SPAWN;
@@ -479,7 +481,7 @@ mod tests {
         assert_eq!(d.npc_slots, 0.1);
     }
 
-    /// `:38396-38410` — the head + the eclipse exit: the scaled 0.4
+    /// `:38814-38828` — the head + the eclipse exit: the scaled 0.4
     /// kb, the rotation ease, then EncourageDespawn(5) + the −0.2
     /// capped −8 climb + noTileCollide + the RETURN (no state run).
     #[test]
@@ -499,7 +501,7 @@ mod tests {
         assert_eq!(npcs[0].ai[0], 2.0, "the return skips the states");
     }
 
-    /// `:38411-38427` — the sibling repulsion: two same-type bodies
+    /// `:38829-38846` — the sibling repulsion: two same-type bodies
     /// within 76 px push apart symmetrically along the normalized
     /// delta ×−0.1; a different type is ignored; state 2 skips it.
     #[test]
@@ -520,7 +522,7 @@ mod tests {
         assert_eq!(npcs2[1].vx, 0.0, "state 2 skips the repulsion");
     }
 
-    /// `:38452-38510` — the hover's 90-tick timer flips to the
+    /// `:38871-38929` — the hover's 90-tick timer flips to the
     /// swoop; the >800 bail flips to the chase.
     #[test]
     fn w4_d32_s90_the_hover_timer_and_the_far_bail() {
@@ -540,7 +542,7 @@ mod tests {
         assert_eq!(npcs2[0].ai[0], 1.0);
     }
 
-    /// `:38546-38591` — the swoop exit: >10 ticks → velocity = the
+    /// `:38965-39010` — the swoop exit: >10 ticks → velocity = the
     /// ×9 aim verbatim, state 2.1, ai[1] = 0.
     #[test]
     fn w4_d32_s90_the_swoop_exit_latches_the_aim() {
@@ -561,7 +563,7 @@ mod tests {
         assert_eq!(npcs[0].vy, ny * 9.0);
     }
 
-    /// `:38592-38627` — the dash: ×1.01 per tick, >45 free-space →
+    /// `:39011-39046` — the dash: ×1.01 per tick, >45 free-space →
     /// 0; the solid + >90 leg → 1 (the air world is free, so the
     /// first exit fires at 46).
     #[test]
@@ -596,5 +598,22 @@ mod tests {
         // The cycle visited the swoop and came back (the 90-tick
         // timer + the 11-tick swoop + the 46-tick dash).
         assert!(npcs[0].ai[0] == 0.0 || npcs[0].ai[0] == 1.0 || npcs[0].ai[0] == 2.0);
+    }
+
+    /// The empty-slice guard: the C# `Main.player` is a fixed non-empty
+    /// array, so `Main.player[target]` never misses; the port's slice
+    /// may be empty, and `target_of` then yields the inactive-stock
+    /// dummy ([`NO_TARGET`]) instead of indexing `players[0]` (the
+    /// style55 shape). The gate sees an inactive target and retargets;
+    /// the dummy is close, so the hover runs unchanged.
+    #[test]
+    fn w4_d32_s90_an_empty_player_slice_does_not_panic() {
+        let w = air();
+        let players: [TargetCandidate; 0] = [];
+        let mut npcs = [spawn(100.0, 100.0)];
+        let e = env(&w, &players);
+        let out = style90_step(&mut npcs, 0, &[479], &e);
+        assert_eq!(out.encourage_despawn, None);
+        assert_eq!(npcs[0].ai[0], 0.0, "the near dummy keeps the hover");
     }
 }

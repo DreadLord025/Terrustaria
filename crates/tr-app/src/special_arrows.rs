@@ -243,9 +243,11 @@ pub(crate) fn step_dust(
             rng, dust, dust_ctx, world,
         );
     }
-    // The 469's water kill (`:54012-54015`, `wet && !honeyWet &&
-    // !shimmerWet`) needs the world's liquid flags — it rides the pool's
-    // dispatch seam (`bee_water_kill` below), NOT the flight step.
+    // The 469's water kill (1.4.6.2 `:54952`, `wet && !honeyWet &&
+    // !shimmerWet`) needs the world's liquid flags, so it rides the pool's
+    // dispatch seam (`bee_water_kill` below). It is applied AFTER this step
+    // — the AI_001 head (the PhoenixQuivered `Next(3)`) precedes it, and the
+    // C# `Kill()` only flips `active` while the rest of the arm still runs.
 
     // ---- 2. The flight counter (`:55945-56041`) ---------------------------
     let count_flight = !matches!(p.kind, JESTERS_ARROW | BEE_ARROW);
@@ -377,40 +379,98 @@ pub(crate) fn step_dust(
 
 /// The Bee Arrow's water kill (`Projectile.cs:54012-54015`): `type == 469
 /// && base.wet && !base.honeyWet && !base.shimmerWet` → `Kill()`. The
-/// port probes the tile liquid flags directly (the pool carries no wet
-/// state — the `is_wet` precedent): any overlapping liquid tile arms
-/// `wet`; a HONEY or SHIMMER tile suppresses the kill (the C# flags are
-/// per-tick sticky, the port's probe is instantaneous — a bee leaving
+/// port has no `wet`/`honeyWet`/`shimmerWet` fields, so it replays
+/// `Collision.WetCollision`'s exact geometry (`Collision.cs:1575-1655`):
+/// the CENTRED `min(10, w) × min(h/2, h)` probe rect, the per-tile
+/// `(256 - liquid) / 32 * 2` surface offset with the matching reduced
+/// height, and the FIRST intersecting tile decides (only THAT tile's
+/// honey/shimmer flag is read — C# returns from the loop) in the C#
+/// x-outer / y-inner walk order (`:1600-1602`). The C# flags
+/// are per-tick sticky, the port's probe is instantaneous — a bee leaving
 /// honey into water kills a tick earlier than the C#'s flag decay;
-/// recorded in ANALYSIS). Lava does NOT suppress (`!honeyWet &&
+/// recorded in ANALYSIS. Lava does NOT suppress (`!honeyWet &&
 /// !shimmerWet` only — a lava-wet bee dies, the C# arm names no lava).
+///
+/// The `liquid == 0` arm (`:1630-1650`) is the sloped-solid case: an
+/// active sloped tile with liquid directly above it counts as a full
+/// (16 px) probe body and takes its honey/shimmer from the tile ABOVE,
+/// with honey tested first and shimmer only as the else-if (unlike the
+/// liquid arm's two independent flags).
 pub(crate) fn bee_water_kill(p: &Projectile, world: &World) -> bool {
     if p.kind != BEE_ARROW {
         return false;
     }
-    let x0 = (p.pos.x / 16.0).floor() as i32;
-    let x1 = ((p.pos.x + p.w - 0.01) / 16.0).floor() as i32;
-    let y0 = (p.pos.y / 16.0).floor() as i32;
-    let y1 = ((p.pos.y + p.h - 0.01) / 16.0).floor() as i32;
-    let mut wet = false;
-    let mut honey = false;
-    let mut shimmer = false;
-    for ty in y0..=y1 {
-        for tx in x0..=x1 {
-            if let Some(t) = world.tile(tx, ty) {
-                if t.liquid > 0 {
-                    wet = true;
-                    if t.flags & tr_core::tile::FLAG_LIQUID_HONEY != 0 {
-                        honey = true;
-                    }
-                    if t.flags & tr_core::tile::FLAG_LIQUID_SHIMMER != 0 {
-                        shimmer = true;
-                    }
+    // `:1579-1590` — the centred probe rect. `Width / 2` and `num / 2` are
+    // the C# INTEGER divisions; `num2` starts at `Height / 2`.
+    let w = p.w as i32;
+    let h = p.h as i32;
+    let num = 10.min(w);
+    let num2 = (h / 2).min(h);
+    let rx = p.pos.x + (w / 2) as f32 - (num / 2) as f32;
+    let ry = p.pos.y + (h / 2) as f32 - (num2 / 2) as f32;
+    // `:1591-1598` — the scan box with the ±1/+2 margins, clamped to the
+    // world (the C# `Utils.Clamp(value, 0, Main.maxTilesY - 40)`).
+    let x0 = ((p.pos.x / 16.0) as i32 - 1).clamp(0, world.width - 1);
+    let x1 = (((p.pos.x + p.w) / 16.0) as i32 + 2).clamp(0, world.width - 1);
+    let y0 = ((p.pos.y / 16.0) as i32 - 1).clamp(0, world.height - 40);
+    let y1 = (((p.pos.y + p.h) / 16.0) as i32 + 2).clamp(0, world.height - 40);
+    // `:1600-1602`: the C# nests `for (i = x) { for (j = y) }`, and the
+    // FIRST intersecting tile decides — so the walk order is x outer, y
+    // inner (a y-outer walk would return a different tile's flags).
+    for (tx, ty) in (x0..x1).flat_map(|tx| (y0..y1).map(move |ty| (tx, ty))) {
+        let t = match world.tile(tx, ty) {
+            Some(t) => t,
+            None => continue,
+        };
+        if t.liquid > 0 {
+            // `:1610-1617` — the liquid surface offset + the reduced
+            // probe body, then the overlap test.
+            let sx = (tx * 16) as f32;
+            let surface = (256 - t.liquid as i32) as f32 / 32.0;
+            let sy = (ty * 16) as f32 + surface * 2.0;
+            let body = (16 - (surface * 2.0) as i32) as f32;
+            if rx + num as f32 > sx
+                && rx < sx + 16.0
+                && ry + num2 as f32 > sy
+                && ry < sy + body
+            {
+                // `:1619-1627` — the FIRST hit decides the flags and
+                // returns; honey/shimmer are independent here.
+                let honey = t.flags & tr_core::tile::FLAG_LIQUID_HONEY != 0;
+                let shimmer = t.flags & tr_core::tile::FLAG_LIQUID_SHIMMER != 0;
+                return !honey && !shimmer;
+            }
+        } else {
+            // `:1632-1650` — the sloped-solid arm: an active sloped
+            // tile with liquid directly above it is a full probe body;
+            // its flags come from the tile ABOVE (honey first, shimmer
+            // as the else).
+            if !t.active() || t.slope() == 0 || ty <= 0 {
+                continue;
+            }
+            let above = match world.tile(tx, ty - 1) {
+                Some(a) => a,
+                None => continue,
+            };
+            if above.liquid <= 0 {
+                continue;
+            }
+            let sx = (tx * 16) as f32;
+            let sy = (ty * 16) as f32;
+            if rx + num as f32 > sx
+                && rx < sx + 16.0
+                && ry + num2 as f32 > sy
+                && ry < sy + 16.0
+            {
+                let honey = above.flags & tr_core::tile::FLAG_LIQUID_HONEY != 0;
+                if honey {
+                    return false;
                 }
+                return above.flags & tr_core::tile::FLAG_LIQUID_SHIMMER == 0;
             }
         }
     }
-    wet && !honey && !shimmer
+    false
 }
 
 /// The Chlorophyte Arrow's bounce (`HandleMovement` `:18539-18561`): on a
@@ -487,6 +547,9 @@ fn chlorophyte_move(p: &mut Projectile, world: &World, npcs: &[Npc]) {
             Vec2::new(0.0, -1.0)
         };
         p.vel = dir * speed;
+        // `Projectile.cs:18577` — a successful bounce retarget flags the net
+        // update so the client sees the new velocity (`a07-arrows-01-3`).
+        p.net_update = true;
     }
     // `UpdatePosition(wetVelocity)` (`:19858` → `:20433-20446`) runs
     // UNCONDITIONALLY after the collision chain: `base.wet ? wetVelocity :
@@ -510,27 +573,91 @@ fn phoenix_quivered(p: &Projectile) -> bool {
     crate::projectile_harpy_charm::bits(p) & crate::projectile_harpy_charm::PHOENIX_QUIVERED != 0
 }
 
-/// `StatusNPC`'s projectile-level head (`Projectile.cs:11173-11179`, the
+/// The `Main.player[owner]` half of `StatusNPC` (`Projectile.cs:11107`): the
+/// accessory/set flags the C# reads off the owning player on EVERY hit.
+/// `Player.frostBurn` (`ArmorSetBonuses.cs:271`), `Player.catalystBand`
+/// (`Player.cs:14618`) and `Player.accPoisonBarb` (`Player.cs:1158`, the
+/// Poison Barb 6165) are all ported fields; the live damage path fills
+/// `acc_poison_barb` + `catalyst_band` (a07-arrows-02-3) and leaves
+/// `frost_burn` at [`PlayerHitFlags::NONE`] until its own head is threaded.
+/// `Projectile.noEnchantments` (`Projectile.cs:445`) has no port field, so
+/// the C#'s `!noEnchantments` gate stays open.
+#[derive(Clone, Copy, Default)]
+pub(crate) struct PlayerHitFlags {
+    /// `Player.accPoisonBarb` (`Projectile.cs:11114`) — buff 20, 1/100.
+    pub acc_poison_barb: bool,
+    /// `Player.catalystBand` (`Projectile.cs:11123`) — buff 398/300.
+    pub catalyst_band: bool,
+    /// `Player.frostBurn` (`Projectile.cs:11456`) — buff 324 for
+    /// `60 * Next(5, 15)`.
+    pub frost_burn: bool,
+}
+
+impl PlayerHitFlags {
+    /// The all-false snapshot: a hit whose owner is not the local player (or
+    /// whose player slice is missing) draws none of the three heads.
+    pub(crate) const NONE: Self = Self {
+        acc_poison_barb: false,
+        catalyst_band: false,
+        frost_burn: false,
+    };
+}
+
+/// `StatusNPC`'s projectile-level head (`Projectile.cs:11107-11127`, the
 /// F2-S1 W5 arm): `aiStyle == 1 && PhoenixQuivered` applies Hellfire
 /// (323) for 300 ticks on EVERY hit, above the per-type chain. The port
 /// dispatches `StatusNPC` for every landed projectile, so the aiStyle
 /// gate is read from the row (the C# `this.aiStyle`). Draw-free.
 /// Then [`status_npc`]'s per-type chain runs in the C# order.
 pub(crate) fn status_npc_projectile(p: &Projectile, npc: &mut Npc, rng: &mut dyn DropRng) {
+    status_npc_projectile_flags(p, npc, rng, PlayerHitFlags::NONE);
+}
+
+/// [`status_npc_projectile`] with the owner's flags threaded (the C#
+/// `Main.player[owner]`): the `accPoisonBarb` roll, the `catalystBand` 398
+/// and — inside the type chain, after the 495 arm — `frostBurn`'s 324.
+/// `npcProj` is false by construction on the `Damage_PVE_Inner` seam (a
+/// player-owned shot into an NPC), so the C#'s `!npcProj` gate folds off
+/// (the [`hellfire_kill_resize`] `owner == Main.myPlayer` precedent).
+///
+/// RNG: the poison `Next(100)` is drawn FIRST (`:11118`), before the 495
+/// `Next(120, 300)` and the `frostBurn` `Next(5, 15)` — the C# order.
+pub(crate) fn status_npc_projectile_flags(
+    p: &Projectile,
+    npc: &mut Npc,
+    rng: &mut dyn DropRng,
+    flags: PlayerHitFlags,
+) {
     if crate::projectile::proj_data(p.kind).map_or(0, |d| d.ai_style) == 1 && phoenix_quivered(p) {
         npc.buffs.add_buff(323, 300);
     }
-    status_npc(p.kind, npc, rng);
+    // `:11114-11121` — `arrow && !npcProj && Main.player[owner].accPoisonBarb
+    // && !noEnchantments`: `int num = 100; if (Main.rand.Next(100) < num)`
+    // AddBuff(20, 90). The roll is unconditional (it always lands, the num
+    // equals the roll's span), so the DRAW is the part that must ride the
+    // pass stream.
+    if p.arrow && flags.acc_poison_barb {
+        let num = 100;
+        if rng.next_range(0, 100) < num {
+            npc.buffs.add_buff(20, 90);
+        }
+    }
+    // `:11123-11127` — `!npcProj && catalystBand && !noEnchantments`:
+    // AddBuff(398, 300) — no roll.
+    if flags.catalyst_band {
+        npc.buffs.add_buff(398, 300);
+    }
+    status_npc_flags(p.kind, npc, rng, p.melee || p.ranged, flags);
 }
 
 /// The arrow-family arms of `StatusNPC`, in the C#'s own statement order.
 /// Called from `damage_pve`'s landed block at the `StatusNPC(victimIndex)`
 /// site (`:13580`) — AFTER the strike, BEFORE the penetrate decrement.
-/// Only the arms whose kinds the port rows are ported; the accessory
-/// chains (`accPoisonBarb` `:11180`, `meleeEnchant` `:11192`, the
-/// `frostBurn`/`magmaStone` set bonuses `:11518-11536`) are gated on
-/// player flags the port carries — the melee-only ones never fire for an
-/// arrow (`this.melee` false) and are skipped by construction.
+/// Only the arms whose kinds the port rows are ported; the per-hit accessory
+/// heads ride [`PlayerHitFlags`] (`accPoisonBarb` `:11114`, `catalystBand`
+/// `:11123`, `frostBurn` `:11456`), and the `meleeEnchant` `:11128` /
+/// `magmaStone` `:11460` chains are melee-only — they never fire for an arrow
+/// (`this.melee` false) and are skipped by construction.
 ///
 /// RNG draws, in order (all on the caller's `UpdateProjectiles` stream):
 /// 1. 495 Shadowflame: `Next(120, 300)` — the ShadowFlame duration
@@ -545,12 +672,50 @@ pub(crate) fn status_npc_projectile(p: &Projectile, npc: &mut Npc, rng: &mut dyn
 /// The flame arrow's roll is INDEPENDENT of the 172 chain (a separate
 /// `if`, `:11552`), so a FlameArrow hit draws `Next(3)` once; a Frostburn
 /// hit draws `Next(3)` once; Cursed/Ichor/Venom hits draw nothing.
+///
+/// The owner-flag arms (the [`PlayerHitFlags`] snapshot) add, in position:
+/// the `accPoisonBarb` `Next(100)` BEFORE the 495 arm (`:11118`) and the
+/// `frostBurn` `Next(5, 15)` between the 495 and flame arms (`:11458`).
 pub(crate) fn status_npc(kind: u16, npc: &mut Npc, rng: &mut dyn DropRng) {
+    status_npc_flags(kind, npc, rng, false, PlayerHitFlags::NONE);
+}
+
+/// [`status_npc`] with the owner flags + the slot's `melee || ranged` row
+/// (the C# `(melee || ranged)` gate on the frostBurn arm): arms the per-type
+/// chain in the C#'s statement order.
+pub(crate) fn status_npc_flags(
+    kind: u16,
+    npc: &mut Npc,
+    rng: &mut dyn DropRng,
+    melee_or_ranged: bool,
+    flags: PlayerHitFlags,
+) {
+    // `:11218-11220` — the Golem fist (262): `Main.rand.Next(3) == 0` then
+    // Confused (31) for `60 * (int)(Next(10, 21) * 0.1)` ticks (60–120).
+    // The draw order is gate-then-duration, and the duration draw rides the
+    // gate only.
+    if kind == 262 && rng.next_range(0, 3) == 0 {
+        let d = rng.next_range(10, 21);
+        npc.buffs.add_buff(31, 60 * ((d as f64) * 0.1) as i32);
+    }
+    // `:11222-11224` — the harpoon (23): Poisoned (30) for
+    // `60 * Next(8, 13)` ticks on EVERY hit.
+    if kind == 23 {
+        npc.buffs.add_buff(30, 60 * rng.next_range(8, 13));
+    }
     // `:11458-11461` — the Shadowflame Arrow: ShadowFlame (153) for
     // `Next(120, 300)` ticks.
     if kind == SHADOWFLAME_ARROW {
         let time = rng.next_range(120, 300);
         npc.buffs.add_buff(153, time);
+    }
+    // `:11456-11459` — `(melee || ranged) && !npcProj && frostBurn &&
+    // !noEnchantments`: AddBuff(324, 60 * Main.rand.Next(5, 15)). The C#
+    // slot sits AFTER the 495 arm and BEFORE the flame arrow's roll, so the
+    // draw order is 495 → frostBurn → flame.
+    if melee_or_ranged && flags.frost_burn {
+        let time = 60 * rng.next_range(5, 15);
+        npc.buffs.add_buff(324, time);
     }
     // `:11552-11555` — the FlameArrow (2, the Flaming Arrow item's shot
     // and the Molten Fury/Molten Quiver conversion): 1/3 OnFire (24) 180.
@@ -768,9 +933,9 @@ pub(crate) fn falling_star_step(
     rng: &mut dyn DropRng,
     dust: &mut tr_core::particles::DustPool,
     dust_ctx: &tr_core::particles::SpawnCtx,
-    // PP1: the `:24058-24061` gore half. `None` keeps the two gate/type
-    // draws on the stream (the scratch-pool convention), so a missing
-    // live pool never desyncs the RNG.
+    // PP1: the `:24058-24061` gore half. `None` keeps the four
+    // gate/type/NewGore draws on the stream (the scratch-pool convention), so
+    // a missing live pool never desyncs the RNG.
     gore: Option<&mut tr_core::gore::GorePool>,
 ) {
     // `:23858-23864` — the 92 arm: below the spawn floor the star
@@ -817,9 +982,12 @@ pub(crate) fn falling_star_step(
     if let Some(g) = gore {
         crate::projectile_gore_a::ai_style2_gore(p, g, rng, world);
     } else if rng.next_range(0, 20) == 0 {
-        // No live pool: keep the gate + type draws on the stream (the
-        // call-site census convention used by the other gore lanes).
+        // No live pool: keep the gate + type + both `Gore.NewGore` draws on
+        // the stream (the call-site census convention used by the other gore
+        // lanes): `Next(10,31)` then `Next(-20,21)` (Gore.cs:1401-1402).
         let _ = rng.next_range(16, 18);
+        let _ = rng.next_range(10, 31);
+        let _ = rng.next_range(-20, 21);
     }
     // Movement: the star keeps the generic `HandleMovement` default —
     // free fall until tileCollide arms, then kill-on-contact
@@ -1143,15 +1311,57 @@ mod tests {
         assert_eq!(n.buffs.buff_time[i], 600);
         let i = n.buffs.find_buff_index(395).expect("potent acid");
         assert_eq!(n.buffs.buff_time[i], 120);
-        // The plain arrows draw nothing and apply nothing.
+        // The flags-off owner snapshot (the `.NONE` default the live call
+        // still passes): the plain arrows draw nothing and apply nothing,
+        // and the three accessory arms stay cold.
         for kind in [WOODEN_ARROW, UNHOLY_ARROW, JESTERS_ARROW, HOLY_ARROW,
                      HELLFIRE_ARROW, BONE_ARROW, FROST_ARROW, CHLOROPHYTE_ARROW,
                      BEE_ARROW, SHIMMER_ARROW] {
             let mut n = npc_at(0.0, 0.0);
             let mut r = ScriptRng::new(vec![]);
-            status_npc(kind, &mut n, &mut r);
+            let mut p = shot(kind);
+            p.ranged = true; // the ranged row alone must not arm any head
+            status_npc_projectile_flags(&p, &mut n, &mut r, PlayerHitFlags::NONE);
             assert!(r.ranges.is_empty(), "kind {kind} draws nothing");
+            assert!(n.buffs.find_buff_index(20).is_none(), "kind {kind}: no barb");
+            assert!(n.buffs.find_buff_index(324).is_none(), "kind {kind}: no frost");
+            assert!(n.buffs.find_buff_index(398).is_none(), "kind {kind}: no catalyst");
         }
+        // The flagged owner (C# `:11114-11127`, `:11456-11459`): the poison
+        // Next(100) FIRST, then the 495 Next(120, 300), then the frost
+        // Next(5, 15); the catalystBand 398 is draw-free and lands anyway.
+        let flags = PlayerHitFlags {
+            acc_poison_barb: true,
+            catalyst_band: true,
+            frost_burn: true,
+        };
+        let mut n = npc_at(0.0, 0.0);
+        let mut r = ScriptRng::new(vec![50, 200, 5]);
+        let mut p = shot(SHADOWFLAME_ARROW);
+        p.ranged = true;
+        status_npc_projectile_flags(&p, &mut n, &mut r, flags);
+        assert_eq!(r.ranges, vec![(0, 100), (120, 300), (5, 15)]);
+        let i = n.buffs.find_buff_index(20).expect("poisoned");
+        assert_eq!(n.buffs.buff_time[i], 90);
+        let i = n.buffs.find_buff_index(398).expect("accelerated poisons");
+        assert_eq!(n.buffs.buff_time[i], 300);
+        let i = n.buffs.find_buff_index(153).expect("shadowflame");
+        assert_eq!(n.buffs.buff_time[i], 200);
+        let i = n.buffs.find_buff_index(324).expect("frostburn2");
+        assert_eq!(n.buffs.buff_time[i], 300, "60 * 5");
+        // The per-arm gates: a non-arrow shot skips the barb roll and a slot
+        // that is neither melee nor ranged skips the frost arm; the catalyst
+        // has no gate but the (seam-folded) `!npcProj`.
+        let mut n = npc_at(0.0, 0.0);
+        let mut r = ScriptRng::new(vec![]);
+        let mut p = shot(WOODEN_ARROW);
+        p.arrow = false;
+        status_npc_projectile_flags(&p, &mut n, &mut r, flags);
+        assert!(r.ranges.is_empty(), "neither gate armed → no draws");
+        let i = n.buffs.find_buff_index(398).expect("catalyst still lands");
+        assert_eq!(n.buffs.buff_time[i], 300);
+        assert!(n.buffs.find_buff_index(20).is_none());
+        assert!(n.buffs.find_buff_index(324).is_none());
     }
 
     /// The Hellfire clamp (`:13252-13255`): the first hit pins timeLeft

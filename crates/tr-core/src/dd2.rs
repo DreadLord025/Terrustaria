@@ -49,6 +49,9 @@ pub fn required_wave_kills(wave: i32, current_kills: &mut i32, dark_mage_t1: boo
         1 => 60,
         2 => 80,
         3 => 100,
+        // `:992`: `_deadGoblinSpots.Clear()` has no counterpart — the
+        // goblin-raise subsystem (`AnnounceGoblinDeath` `:694-697`,
+        // `RaiseGoblins` `:717`) is unported; the budget 120 matches.
         4 => 120,
         5 => {
             if !dark_mage_t1 && *current_kills > 139 {
@@ -171,7 +174,10 @@ pub fn monster_points_worth_expert(
 /// `NPC.waveKills` / `totalInvasionPoints`' advance (`:363-370`) — the
 /// wave's check runs while the event is on, no wave break is active and
 /// nothing is decided yet. Returns the wave number that started (if a
-/// wave completed on this kill).
+/// wave completed on this kill). The two counter writes ride the caller:
+/// the live driver `dd2_report_kill` (`world_sim/npcs.rs`) accumulates
+/// `NPC.totalInvasionPoints += num` (`:373`), and this helper only decides
+/// the advance from the pre-kill `NPC.waveKills`.
 pub fn check_progress(
     ongoing: bool,
     lost: bool,
@@ -186,10 +192,15 @@ pub fn check_progress(
     if !ongoing || lost || won || spawn_hold != 0 {
         return None;
     }
-    let mut current_kills = wave_kills as i32 + worth as i32;
+    // `GetInvasionStatus` (`:369`, `:522`) reads `(int)NPC.waveKills` BEFORE
+    // `CheckProgress` adds the worth (`:370-374`), so the wave-5 cap clamps
+    // the PRE-kill count (`:994-998`).
+    let mut current_kills = wave_kills as i32;
     let mut current_wave = wave;
     let required = required_wave_kills(wave, &mut current_kills, dark_mage_t1);
     if wave_kills + worth >= required as f32 && required != 0 {
+        // `NPC.totalInvasionPoints += num` (`:373`) is the driver's write
+        // (`dd2_report_kill`): this helper owns neither live counter.
         let _ = points;
         Some(current_wave)
     } else {
@@ -301,7 +312,7 @@ pub fn required_wave_kills_t2(wave: i32, current_kills: &mut i32, ogre_t2: bool)
 
 /// `DD2Event.Difficulty_3_GetRequiredWaveKills` (`:1468-1500`) — the
 /// tier-3 budgets: 60/80/100/120/140/180 then the wave-7 Betsy HP bucket
-/// (`100 - life/max*100`), the wave-8 win sentinel. `betsy` is the
+/// (`100 - ceil(life/max*100)`, `:1495`), the wave-8 win sentinel. `betsy` is the
 /// Betsy's live life ratio (`NPC.FindFirstNPC(551)`, `:1487-1494`):
 /// `None` — no Betsy on the field — takes the C#'s `return 1` arm. The
 /// `-1` wave is the only 0 (`:1472-1473`); wave 0 is the `default` 10.
@@ -319,10 +330,10 @@ pub fn required_wave_kills_t3(wave: i32, current_kills: &mut i32, betsy: Option<
                 // `NPC.FindFirstNPC(551) == -1` → the wave's budget is 1.
                 return 1;
             };
-            // `:1493`: the percentage truncates FIRST, then the subtraction
-            // — `100 - (int)(ratio * 100)`, not `(100 - ratio * 100) as i32`
-            // (a 40.7 % Betsy reads 60, never 59).
-            *current_kills = 100 - (ratio * 100.0) as i32;
+            // `:1495`: `100 - (int)Math.Ceiling(ratio * 100f)` — the
+            // percentage is ROUNDED UP first, then the subtraction (a 40.7 %
+            // Betsy reads 59, never 60).
+            *current_kills = 100 - (ratio * 100.0).ceil() as i32;
             100
         }
         8 => 1,

@@ -149,7 +149,7 @@ pub const BOUNCY_GRENADE: u16 = 517;
 /// `:73921-73951`).
 pub const MOLOTOV_COCKTAIL: u16 = 399;
 /// `ProjectileID.Ale` (669) — the Ale Throwing Glove's (item 3821) thrown
-/// mug, aiStyle 68 (`Projectile.cs:7163-7173`), W4-d7 wiring (F4). Shares the
+/// mug, aiStyle 68 (`Projectile.cs:7205-7215`), W4-d7 wiring (F4). Shares the
 /// molotov's spin/fade/gravity/prime flight; its own `flag35` dust branch,
 /// Tipsy debuff and death burst differ.
 pub const ALE: u16 = 669;
@@ -173,8 +173,8 @@ pub const GIANT_BEE: u16 = 566;
 /// `ProjectileID.BoneJavelin` (598) — the thrown aiStyle-113 sticking javelin
 /// (`Projectile.cs:6470-6480`).
 pub const BONE_JAVELIN: u16 = 598;
-/// `ProjectileID.Javelin` (507) — the Javelin item's (3094) thrown aiStyle-1
-/// spear, the `AI_001` 507/508/662/680/685 gravity group (`Projectile.cs:5770-5778`,
+/// `ProjectileID.JavelinFriendly` (507, `ProjectileID.cs:1466`) — the Javelin item's (3094) thrown aiStyle-1
+/// spear, the `AI_001` 507/508/662/680/685 gravity group (`Projectile.cs:5807-5815`,
 /// `:57471-57478`).
 pub const JAVELIN: u16 = 507;
 /// `ProjectileID.Meowmere` (502, `ProjectileID.cs:1558`) — the Meowmere
@@ -242,14 +242,16 @@ pub const CHAIN_GUILLOTINE: u16 = 481;
 /// (`Projectile.cs:10153-10162`); the disco light rides `ProjLight`
 /// (`:16434-16439`). S1-P-i42.
 pub const RAINBOW_GLOWSTICK: u16 = 1089;
-/// `ProjectileID.Snowball` (166) — the thrown aiStyle-2 kind with the
-/// 20-tick/`+0.3f` ladder (`Projectile.cs:2549-2557`, `:23566-23596`).
+/// `ProjectileID.SnowBallFriendly` (166, `ProjectileID.cs:784`) — the thrown
+/// aiStyle-2 kind with the
+/// 20-tick/`+0.3f` ladder (`Projectile.cs:2583-2591`, `:23566-23596`).
 pub const SNOWBALL: u16 = 166;
 /// `ProjectileID.WandOfSparkingSpark` (954) — the starting magic weapon's
 /// spark, aiStyle 2 with the 20-tick alpha-out kill (`Projectile.cs:9002-9011`,
 /// `:23520-23556`).
 pub const SPARK: u16 = 954;
-/// `ProjectileID.WoodenArrow` (`Projectile.cs:807-815`).
+/// `ProjectileID.WoodenArrowFriendly` (1, `ProjectileID.cs:454`,
+/// `Projectile.cs:822-831`).
 pub const WOODEN_ARROW: u16 = 1;
 /// `ProjectileID.WoodenArrowHostile` (`ProjectileID.cs:716`) — the
 /// Goblin Archer's shot; the box/flight mirror the wooden arrow.
@@ -276,10 +278,11 @@ pub const JESTERS_ARROW: u16 = 5;
 pub const HELLFIRE_ARROW: u16 = 41;
 /// `ProjectileID.HolyArrow` (`ProjectileID.cs:736`).
 pub const HOLY_ARROW: u16 = 91;
-/// `ProjectileID.FallingStar` (92) — the Holy Arrow's death spawn
+/// `ProjectileID.HallowStar` (92, `ProjectileID.cs:636`) — the Holy Arrow's
+/// death spawn
 /// (`Projectile.cs:75212-75248`, aiStyle 5).
 pub const FALLING_STAR: u16 = 92;
-/// `ProjectileID.FallingStar` (12, `ProjectileID.cs:578`) — the natural
+/// `ProjectileID.FallingStar` (12, `ProjectileID.cs:476`) — the natural
 /// night-sky falling star (aiStyle 5, `Projectile.cs:924-938`): 18×18,
 /// penetrate −1, alpha 50, light 1, trap; the remix seed turns it hostile
 /// (`:929-932`). Distinct from the Holy Arrow's death spawn 92.
@@ -321,7 +324,8 @@ pub const CLOAK_STAR_KINDS: [u16; 5] =
 /// `ProjectileID.FallingStar` (12) — the natural night starfall's star
 /// (`Projectile.cs:924-938`, aiStyle 5; W4-g70 lane 8). Distinct from 92:
 /// 18x18, `trap = true`, `light = 1f`, the day-kill at damage 1000.
-pub const NATURAL_FALLING_STAR: u16 = 12;
+/// One const per id (a06-d090-4): the alias of [`FALLING_STAR_NATURAL`].
+pub use FALLING_STAR_NATURAL as NATURAL_FALLING_STAR;
 /// `ProjectileID.FallingStarSpawner` (720) — the invisible spawner the
 /// starfall roll spawns (`Projectile.cs:7617-7625`, aiStyle 148); its
 /// `AI_148_StarSpawner` (`:53094-53128`) calls `Star.StarFall` once and
@@ -400,11 +404,12 @@ pub const QUEEN_BEE_STINGER: u16 = 719;
 /// velocity/damage/knockback; `Projectile.cs:10078-10086`: 10x10,
 /// aiStyle 200, alpha 255, penetrate -1, ignoreWater). W4-c10.
 pub const BIRD_DROPPINGS: u16 = 1080;
-/// `ProjectileID.Stinger` (55, `ProjectileID.cs`) — the Hornet's shot
+/// `ProjectileID.Stinger` (55, `ProjectileID.cs:562`) — the Hornet's shot
 /// (`NPC.cs:50796`'s type 55, dmg `(int)(10*scale)`, the post-spawn
-/// `timeLeft = 300` `:50797`; `Projectile.cs:1375-1383`: 10×10, hostile,
+/// `timeLeft = 300` `:50797`; `Projectile.cs:1405-1413`: 10×10, hostile,
 /// aiStyle 1, penetrate −1, tileCollide; the `flag3 = false` flight list
-/// `:55954` keeps the counter at rest — dead-straight, no gravity).
+/// `:56908-57000` (case 55 at `:56917`) keeps the counter at rest —
+/// dead-straight, no gravity).
 pub const HORNET_STINGER: u16 = 55;
 /// `ProjectileID.SalamanderSpit` (572, `ProjectileID.cs`'s 572) — the
 /// salamanders' shooter-block shot (`NPC.cs:59454`'s `num170 = 572`,
@@ -413,8 +418,9 @@ pub const SALAMANDER_SPIT: u16 = 572;
 /// `ProjectileID.EyeLaser` (83) — the Retinazer's phase-1 laser
 /// (`NPC.cs:26628`'s `num412`).
 pub const EYE_LASER: u16 = 83;
-/// `ProjectileID.DeathLaser` (84) — the Probe's laser (`NPC.cs:50619`'s
-/// `num11 = 84`; `Projectile.cs:1646-1659`: 4×4, aiStyle 1, hostile,
+/// `ProjectileID.PinkLaser` (84, `ProjectileID.cs:620`) — the Probe's laser
+/// (`NPC.cs:50619`'s
+/// `num11 = 84`; `Projectile.cs:1677-1690`: 4×4, aiStyle 1, hostile,
 /// penetrate 3, extraUpdates 2, timeLeft 600).
 pub const PROBE_LASER: u16 = 84;
 /// `ProjectileID.CursedFlameHostile` (96) — the Spazmatism's phase-1 spit
@@ -461,15 +467,6 @@ pub const SCRAMBLER_SHOT: u16 = 436;
 /// (`Projectile.cs:5081-5089`: 8x8, aiStyle 1, hostile, alpha 255,
 /// extraUpdates 3, ignoreWater).
 pub const MARTIAN_RAY: u16 = 438;
-/// `ProjectileID.Arrow`-family hostile arrow (180) — the pirate Deadeye's
-/// (`Projectile.cs:3922-3933`: 4x4, aiStyle 1, hostile, penetrate -1,
-/// light 0.5, alpha 255, scale 1.2).
-/// `ProjectileID.PhantasmalEye` (452) — the Moon Lord hand's eye
-/// volley (`Projectile.cs:5240-5249`: 14x14, aiStyle 82, hostile,
-/// timeLeft 600).
-/// `ProjectileID.DarkDividingDart`-family hostile dart (581) — the
-/// VortexHunter's shot (`Projectile.cs:6306-6315`: 10x10, aiStyle 1,
-/// hostile, penetrate -1).
 pub const STARDUST_MARK: u16 = 540;
 pub const NEBULA_EYE: u16 = 574;
 /// `ProjectileID.MedusaHeadRay` (536) — the Medusa head's gaze ray,
@@ -515,10 +512,7 @@ pub const SPORE_GAS_3: u16 = 571;
 /// sphere, aiStyle 107 (`Projectile.cs:6219-6229`: 24x24, hostile,
 /// penetrate -1, tileCollide false, timeLeft 420, alpha 255). W4-d11.
 pub const NEBULA_SPHERE: u16 = 575;
-/// `ProjectileID.DesertDjinnCurse` (596) — the djinn's curse flame,
-/// aiStyle 107 (`Projectile.cs:6450-6460`: 8x8, hostile, alpha 255,
-/// ignoreWater, timeLeft 180, tileCollide false). W4-d11.
-/// `ProjectileID.MechanicWrench` (582) — the Mechanic's thrown wrench,
+/// `ProjectileID.MechanicWrench` (582, `ProjectileID.cs:1616`) — the Mechanic's thrown wrench,
 /// aiStyle 109 (`Projectile.cs:6316-6324`: 20x20, friendly, penetrate
 /// -1, MaxUpdates 2 = extraUpdates 1). W4-d11.
 pub const MECHANIC_WRENCH: u16 = 582;
@@ -528,19 +522,11 @@ pub const MECHANIC_WRENCH: u16 = 582;
 pub const NURSE_SYRINGE_HEAL: u16 = 584;
 pub const VORTEX_LIGHTNING: u16 = 578;
 pub const VORTEX_PORTAL: u16 = 579;
-/// `ProjectileID.DesertDjinnCurse` (596) — the djinn's curse flame,
-/// aiStyle 107 (`Projectile.cs:6450-6460`: 8x8, hostile, alpha 255,
-/// ignoreWater, timeLeft 180, tileCollide false). W4-g64 (the d11
-/// e0395afc row port — the bool-seam activation).
-/// `ProjectileID.BloodNautilusTears` (813) — the Blood Nautilus' tear
+/// `ProjectileID.BloodNautilusTears` (813, `ProjectileID.cs:2078`) — the Blood Nautilus' tear
 /// ritual marker, aiStyle 108 (`Projectile.cs:6282-6293`: the shared
 /// 32x32 row with the 578/579, friendly + hostile, alpha 255,
 /// tileCollide false, ignoreWater, drawLayer 1). W4-g64 (the d11
 /// e0395afc row port — the four-phase machine's dust wiring).
-/// `ProjectileID.BloodNautilusTears` (813) — the Blood Nautilus' tear
-/// ritual marker, aiStyle 108 (`Projectile.cs:6282-6293`: the shared
-/// 32x32 row with the 578/579, friendly + hostile, alpha 255,
-/// tileCollide false, ignoreWater, drawLayer 1). W4-d11.
 pub const BLOOD_NAUTILUS_TEARS: u16 = 813;
 pub const VORTEX_RITUAL_BOLT: u16 = 580;
 /// `ProjectileID.CultistBossLightningOrbArc` (466) — the Lunatic Cultist's
@@ -568,13 +554,19 @@ pub const STARDUST_SOLDIER_LASER: u16 = 537;
 /// melee). F8-1: the aiStyle-30 907 arm + its scan emitter
 /// (`:26682-26721`).
 pub const ORNAMENT_STAR: u16 = 907;
-/// `ProjectileID.OrnamentStarShrapnel` (335) — the 907 star's coloured shard
-/// (`Projectile.cs:4278-4286`: 22x22, aiStyle 30, friendly, penetrate 1,
+/// `ProjectileID.OrnamentFriendly` (335, `ProjectileID.cs:1122`) — the 907 star's coloured shard
+/// (`Projectile.cs:4312-4320`: 22x22, aiStyle 30, friendly, penetrate 1,
 /// melee). The 907 arm spawns it every 10 ticks (`:26707-26711`); F8-1 wires
 /// the shard's own aiStyle-30 branch (`:26722-26774`).
 pub const ORNAMENT_STAR_SHARD: u16 = 335;
 pub const TOWER_DAMAGE_BOLT: u16 = 629;
+/// `ProjectileID.VortexAcid` (581, `ProjectileID.cs:1614`) — the
+/// VortexHunter's hostile dart (`Projectile.cs:6346-6355`: 10x10,
+/// aiStyle 1, hostile, penetrate -1, alpha 255).
 pub const VORTEX_DART: u16 = 581;
+/// `ProjectileID.PhantasmalEye` (452, `ProjectileID.cs:1356`) — the Moon
+/// Lord hand's eye volley (`Projectile.cs:5277-5286`: 14x14, aiStyle 82,
+/// hostile, penetrate -1, alpha 255, timeLeft 600).
 pub const PHANTASMAL_EYE: u16 = 452;
 /// `ProjectileID.PhantasmalSphere` (454) — the flood orb
 /// (`Projectile.cs:5259-5269`: 40x40, aiStyle 83, hostile,
@@ -640,6 +632,10 @@ pub const MOONLORD_ARROW: u16 = 639;
 /// timeLeft 90, penetrate 4, the local-immunity −1 pair). The `ai[1]`
 /// spawn-delay countdown (`:16679-16683`) is pool-side.
 pub const MOONLORD_ARROW_TRAIL: u16 = 640;
+/// `ProjectileID.BulletDeadeye` (180, `ProjectileID.cs:812`) — the pirate
+/// Deadeye's hostile arrow
+/// (`Projectile.cs:3922-3933`: 4x4, aiStyle 1, hostile, penetrate -1,
+/// light 0.5, alpha 255, scale 1.2).
 pub const PIRATE_ARROW: u16 = 180;
 /// `ProjectileID.DD2JavelinHostile` (662) — the javelin throwers' spear
 /// (`Projectile.cs:7122-7130`: 16x16, aiStyle 1, hostile, penetrate -1;
@@ -678,8 +674,8 @@ pub const QUEEN_SLIME_SMASH: u16 = 922;
 /// 1.35, penetrate -1, alpha 255, tileCollide false, ignoreWater, the
 /// local-immunity 12 pair); `AI_140_MonkStaffT1` `:69416-69600`.
 pub const MONK_STAFF_T1: u16 = 697;
-/// `ProjectileID.DD2DarkMageShot` (675) — the Dark Mage's shadowflame
-/// (`Projectile.cs:7221-7230`: 10x10, aiStyle 1, alpha 255, penetrate -1).
+/// `ProjectileID.DD2DarkMageBolt` (675, `ProjectileID.cs:1802`) — the Dark Mage's shadowflame
+/// (`Projectile.cs:7263-7272`: 10x10, aiStyle 1, alpha 255, penetrate -1).
 pub const DARK_MAGE_FLAME: u16 = 675;
 /// `ProjectileID.DD2BetsyBreath` (687) — Betsy's breath
 /// (`Projectile.cs:7315-7324`: 30x30, aiStyle 136, alpha 255, penetrate -1,
@@ -760,8 +756,8 @@ pub const SKY_DRAGONS_FURY_SHOT: u16 = 709;
 /// (`Projectile.cs:9659-9666`, `AI_195_JimsDrone` `:40923-41067`; the
 /// `SoundID.JimsDrone` engine loop, W4-d80).
 // (const deduped into the d76 JIMS_DRONE definition above — same id 1020.)
-/// `ProjectileID.PirateCannonBall`-family shell (240) — the Dutchman
-/// cannon's (`Projectile.cs:3219-3228`: 16x16, aiStyle 2, hostile,
+/// `ProjectileID.CannonballHostile` (240, `ProjectileID.cs:932`) — the Dutchman
+/// cannon's (`Projectile.cs:3253-3260`: 16x16, aiStyle 2, hostile,
 /// penetrate -1, alpha 255).
 pub const DUTCHMAN_SHELL: u16 = 240;
 /// `ProjectileID.DeerclopsIceSpike` (961) — the ice-spike volley
@@ -795,7 +791,8 @@ pub use PRESENT as SANTA_PRESENT;
 /// `ProjectileID.Spike` (352) — SantaNK1's ornament spike
 /// (`NPC.cs:33798`, the aiStyle-14 alpha/scale pulse). Alias of `SPIKE`.
 pub use SPIKE as SANTA_SPIKE;
-/// `ProjectileID.DeerclopsIceChunk` (962, `Projectile.cs:9199-9206`) — the
+/// `ProjectileID.DeerclopsRangedProjectile` (962, `ProjectileID.cs:2376`,
+/// `Projectile.cs:9143-9153`) — the
 /// Deerclops' rubble chunk (the aiStyle-1 flight).
 pub const DEERCLOPS_ICE_CHUNK: u16 = 962;
 /// `ProjectileID.FlamingWood` (325, `Projectile.cs:3249-3259`) — the
@@ -852,7 +849,7 @@ pub const SHADOW_HAND: u16 = 965;
 /// `ProjectileID.BombSkeletronPrime` (102) — the Prime cannon's bombs
 /// (`NPC.cs:28665`'s `num528`; classic damage 0).
 pub const BOMB_SKELETRON: u16 = 102;
-/// `ProjectileID.FlameArrow` (`Projectile.cs:817-827`).
+/// `ProjectileID.FireArrow` (2, `ProjectileID.cs:456`, `Projectile.cs:832-842`).
 pub const FLAME_ARROW: u16 = 2;
 /// `ProjectileID.Bullet` — the musket ball (`Projectile.cs:950-961`).
 pub const MUSKET_BALL: u16 = 14;
@@ -920,8 +917,8 @@ pub const EXPLODING_BULLET: u16 = 286;
 /// Bullet: inflicts Midas 72 (`Projectile.cs:3758-3771`, `StatusNPC`
 /// `:11537-11540`). S1-P-i18.
 pub const GOLDEN_BULLET: u16 = 287;
-/// `ProjectileID.SilverBullet` (981, `ProjectileID.cs:2516`) — the Silver
-/// Bullet's shot (aiStyle 1, `Projectile.cs:9340-9353`): 4x4, friendly,
+/// `ProjectileID.SilverBullet` (981, `ProjectileID.cs:2414`) — the Silver
+/// Bullet's shot (aiStyle 1, `Projectile.cs:9394-9406`): 4x4, friendly,
 /// ranged, penetrate 1, light 0.5, alpha 255, scale 1.2, timeLeft 600,
 /// extraUpdates 1. W4-g2d rowless-rider batch (the e3e flag): a plain
 /// bullet — the generic aiStyle-1 flight is its whole AI (the only
@@ -937,20 +934,6 @@ pub const SILVER_BULLET: u16 = 981;
 /// the riders and the moon-lord set. 90 CrystalShard is aiStyle 24 (the
 /// existing `ai_crystal_storm` arm) and 638 MoonlordBullet is S1-D-4's — both
 /// excluded here.
-/// `ProjectileID.SilverBullet` (981, `ProjectileID.cs:2516`) — the Silver
-/// Bullet: the Werewolf-bane aiStyle-1 shot (`Projectile.cs:9340-9353`,
-/// the resting counter `:56030`, the `Next(6)` drip gate `:56746-56752`,
-/// the ×3 damage vs the Werewolf `Damage_PVE_Inner` `:13385-13388`, the
-/// ProjLight 0.7/0.7 tint `:16343-16347`). W4-d1 SEAL — the e3/d75-flagged
-/// unrowed kind (the e3 RETIRE census's 345-branch scan; the
-/// `ai001_silver_bullet_drip_981` emitter's fade-chain slot `:56746`
-/// between the 265/355 arms `:56728` and the 357 trail `:56753`).
-/// The special-bullet kind set S1-P-i18 owns (the aiStyle-1 arms in
-/// `projectile_special_bullets`). Disjoint from the ai001 A/B/C kind lists,
-/// the riders and the moon-lord set. 90 CrystalShard is aiStyle 24 (the
-/// existing `ai_crystal_storm` arm) and 638 MoonlordBullet is S1-D-4's — both
-/// excluded here. W4-d1 SEAL adds the 981 SilverBullet (the e3/d75-flagged
-/// unrowed sibling; the module's drip gate + Werewolf-bane arms).
 pub const SPECIAL_BULLET_KINDS: [u16; 12] = [
     METEOR_SHOT,
     CRYSTAL_BULLET,
@@ -974,8 +957,9 @@ pub const SPECIAL_BULLET_KINDS: [u16; 12] = [
 /// callers). The `_Old` body's 16/34/79 branches are dead for the only
 /// reachable kind 491 — kept verbatim (the census-F2 convention).
 pub const FLYING_KNIFE: u16 = 491;
-/// `ProjectileID.PoisonDartBlowgun`-family dart the Dart Trap fires
-/// (`Projectile.cs:1823-1832` — the Wiring emission uses 98, `Wiring.cs:1785`).
+/// `ProjectileID.PoisonDart` (98, `ProjectileID.cs:648`) — the dart the Dart
+/// Trap fires (`Projectile.cs:1854-1863` — the Wiring emission uses 98,
+/// `Wiring.cs:1786`).
 pub const TRAP_DART: u16 = 98;
 /// The Super Dart Trap's projectile (`Projectile.cs:2707-2716`).
 pub const TRAP_SUPERDART: u16 = 184;
@@ -1028,9 +1012,10 @@ pub const TRAP_VENOM_DART: u16 = 980;
 /// `ProjectileID.Explosives` (108) — the explosives tile's blast
 /// (`Projectile.cs:1953-1965`; aiStyle 16, the bomb family).
 pub const EXPLOSIVES_BLAST: u16 = 108;
-/// The land mine's explosion (164, `Projectile.cs:2524-2535`) — aiStyle 16,
-/// 128×128, a ported shape with no vanilla constant name (`ProjectileID.cs`
-/// calls it simply `Mine`).
+/// The land mine's explosion (`ProjectileID.Landmine`, 164,
+/// `ProjectileID.cs:780`, `Projectile.cs:2560-2571`) — aiStyle 16, 128×128,
+/// friendly + hostile, `penetrate = -1`, `tileCollide = false`, alpha 255,
+/// `timeLeft` 2.
 pub const LANDMINE_BLAST: u16 = 164;
 /// The flail family (aiStyle 15 — `AI_015_Flails` `Projectile.cs:43724-44169`).
 /// Every row rides `DefaultToFlail()` (`:10753-10762`: aiStyle 15, drawLayer 7,
@@ -1143,7 +1128,10 @@ pub const NORTH_POLE_FLAKE: u16 = 344;
 pub const SWORDFISH_BONE_1: u16 = 1107;
 pub const SWORDFISH_BONE_2: u16 = 1108;
 pub const SWORDFISH_BONE_3: u16 = 1109;
-/// `ProjectileID.Bomb`-family cannon ammo (178, `Projectile.cs:2641-2649`).
+/// `ProjectileID.ConfettiGun` (178, `ProjectileID.cs:808`,
+/// `Projectile.cs:2675-2683`) — the confetti cannon's shot: 10x10, aiStyle 1,
+/// alpha 255, penetrate -1, timeLeft 2. The legacy const name (cannon ammo)
+/// is the port's; the rename is deferred (a06-d091-2).
 pub const CANNON_BOMB: u16 = 178;
 /// The Portal Gun's bolt (601 = C# `ProjectileID.PortalGunBolt`,
 /// `ProjectileID.cs:1756`; `Projectile.cs:6502-6510` — aiStyle 1, 10×10,
@@ -1210,7 +1198,8 @@ pub const MEDUSA_HEAD: u16 = 535;
 // the LITERAL 536 (`spawn_with_data_ai_owned(536, …)`) so this branch
 // compiles standalone (the no-row spawn declines) AND merges without a
 // const collision — d11's const is the one definition.
-/// `ProjectileID.LeafBlower` (`Projectile.cs:2937-2945`): the Leaf Blower's
+/// `ProjectileID.Leaf` (206, `ProjectileID.cs:864`, `Projectile.cs:2971-2980`):
+/// the Leaf Blower's
 /// 14x14 petal, aiStyle 40 (`AI_040_LeafBlower` `:38003-38082`).
 pub const LEAF_BLOWER: u16 = 206;
 
@@ -1230,7 +1219,8 @@ pub const POISON_DART: u16 = 645;
 pub const ENCHANTED_BOOMERANG: u16 = 6;
 /// `ProjectileID.WoodenBoomerang` (`Projectile.cs:1345-1353`).
 pub const WOODEN_BOOMERANG: u16 = 52;
-/// `ProjectileID.FrostBoomerang` — the Ice Boomerang (`Projectile.cs:2012-2022`).
+/// `ProjectileID.IceBoomerang` (113, `ProjectileID.cs:678`) — the Ice
+/// Boomerang (`Projectile.cs:2043-2052`).
 pub const ICE_BOOMERANG: u16 = 113;
 /// `ProjectileID.LightDisc` (106, `Projectile.cs:1936-1945`) — the Light Disc
 /// (S1-P-i08): the stack-limit boomerang variant, up to 6 in flight
@@ -1347,8 +1337,6 @@ pub const VOLCANO: u16 = 978;
 /// 10114`, `AI_201_ThrownMelee` `:39954-39983`).
 pub const ANTLION_CLAW: u16 = 1082;
 pub const STYLIST_SCISSORS: u16 = 1083;
-/// `ProjectileID.TorchGodHelper` (1084) — aiStyle 202 (`:10115-10124`,
-/// `AI_202_TorchGodHelper` `:39912-39952`).
 /// `ProjectileID.StormLightning` (1091, the trap) / `LightningStrikeShot`
 /// (1117, the weapon) / `ArcSurge` (1122) — aiStyle 203 (`:10175-10185`,
 /// `:10427-10449`, `AI_203_StormLightning` `:39641-39855`).
@@ -1360,8 +1348,6 @@ pub const ARC_SURGE: u16 = 1122;
 /// `:38463-38801`).
 pub const DIGTOISE: u16 = 1098;
 pub const TRUSTY_DIGTOISE: u16 = 1123;
-/// `ProjectileID.RemoteControlCar` (1105) — aiStyle 205 (`:10294-10302`,
-/// `AI_205_RemoteControlCar` `:38076-38461`).
 /// `ProjectileID.GlacierFangShot` (1115) — aiStyle 208 (`:10401-10412`,
 /// `AI_208_GlacierFangShot` `:36903-37049`).
 pub const GLACIER_FANG_SHOT: u16 = 1115;
@@ -1442,7 +1428,6 @@ pub const LUNATIC_CULTIST_PET: u16 = 893;
 pub const TITANIUM_STORM_SHARD: u16 = 908;
 
 // ===== W4-d18: the aiStyle-176 edgy lightning =====
-/// `ProjectileID.ScytheWhipProj` (916, `ProjectileID.cs:2386`) — the
 
 /// The projectile kinds `proj_data` carries — the set the atlas packs
 /// `Images/Projectile_{id}` for. Derived from the table itself rather than a
@@ -1511,12 +1496,12 @@ pub const FLAMELASH: u16 = 34;
 /// ai[0]==2 override steers (`Projectile.cs:1131-1140`: 10x10, hostile,
 /// penetrate −1, knockBack 6). W4-g8 lane 1 batch 1.
 /// `ProjectileID.PinkLaser` (84) — the Gastropod's hostile laser
-/// (`NPC.cs:24818`), the aiStyle-1 bullet (`Projectile.cs:1646-1659`:
+/// (`NPC.cs:24818`), the aiStyle-1 bullet (`Projectile.cs:1677-1690`:
 /// 4x4, hostile, penetrate 3, extraUpdates 2, timeLeft 600). W4-g8 lane 1.
 pub const PINK_LASER: u16 = 84;
 /// `ProjectileID.FrostBlastHostile` (128) — the IceElemental's hostile
-/// frost blast (`NPC.cs:24894`), the aiStyle-28 bolt (`Projectile.cs:2169-2179`:
-/// 14x14, hostile, penetrate −1, coldDamage). W4-g8 lane 1.
+/// frost blast (`NPC.cs:24894`), the aiStyle-28 bolt (`Projectile.cs:2200-2210`:
+/// 14x14, hostile, penetrate −1, alpha 255, coldDamage). W4-g8 lane 1.
 pub const FROST_BLAST_HOSTILE: u16 = 128;
 /// `ProjectileID.WebSpit` (472) — the wall-crawler's expert web spit
 /// (`NPC.cs:29863`), the aiStyle-1 bullet (`Projectile.cs:5463-5473`:
@@ -1535,19 +1520,20 @@ pub const DEMON_SICKLE: u16 = 44;
 /// 14x14, hostile, penetrate −1, tileCollide; the arm writes aiStyle 0
 /// then 1 — the final 1 stands). W4-g8 machine round.
 pub const HARPY_FEATHER: u16 = 38;
-/// `ProjectileID.Stinger` (55, `ProjectileID.cs:664`) — the Hornet family's
+/// `ProjectileID.Stinger` (55, `ProjectileID.cs:562`) — the Hornet family's
 /// hostile shot (`NPC.cs:50796`, the aiStyle-5 tail's volley): 10x10,
-/// aiStyle 1 on the `flag3 = false` skip list (`Projectile.cs:55954` — the
-/// resting counter, straight flight), `penetrate = -1`, tileCollide; the
+/// aiStyle 1 on the `flag3 = false` skip list (`Projectile.cs:56908-57000`,
+/// case 55 at `:56917` — the resting counter, straight flight),
+/// `penetrate = -1`, tileCollide; the
 /// stock 3600 life the volley overrides to 300 post-spawn (`NPC.cs:50797`,
 /// the sim's timed-shot list). W4-d36 E4 item 4 (`npc_ai_style5.rs`).
 pub const STINGER: u16 = 55;
-/// `ProjectileID.BloodShot` (811) — the BloodSquid's volley (`NPC.cs:50892`).
-/// The C# `SetDefaults` has NO 811 arm, so the stock reset rows stand: the
-/// 0x0 Entity box, aiStyle 0, `penetrate = 1`, tileCollide, stock 3600
-/// life (the 811 AI/draw arms `Projectile.cs:56360`/`:72705` remain the
-/// projectile wave's). Minimal spawn row so the NPC-side volley is not
-/// dropped by the pool.
+/// `ProjectileID.BloodShot` (811, `ProjectileID.cs:2074`) — the BloodSquid's
+/// volley (`NPC.cs:50892`). The `type == 811 || type == 814` arm
+/// (`Projectile.cs:7970-7983`) sets 10x10, aiStyle 1, alpha 255,
+/// `penetrate = -1` and hostile (only 814 clears tileCollide); the stock 3600
+/// life stands. The 811 AI/draw arms (`:56360`/`:72705`) remain the
+/// projectile wave's.
 pub const BLOOD_SHOT: u16 = 811;
 /// `ProjectileID.DemonScythe` (45) — the Demon Scythe's shot.
 pub const DEMON_SCYTHE: u16 = 45;
@@ -1714,14 +1700,14 @@ pub const BOBBER_KINDS: [u16; 19] = [
     BOBBER_HOTLINE,
     BOBBER_BLOOD,
     BOBBER_SCARAB,
-    986,
+    BOBBER_GLOW_START,
     987,
     988,
     989,
     990,
     991,
     992,
-    993,
+    BOBBER_GLOW_END,
 ];
 /// `ProjectileID.AmberBolt` (597) — the Amber Staff's gem bolt.
 pub const GEM_BOLT_AMBER: u16 = 597;
@@ -2574,8 +2560,8 @@ pub struct ProjData {
     pub minion: bool,
     pub sentry: bool,
     /// `Projectile.minionSlots` — the per-tick slot budget the pool's
-    /// accumulate block adds (`:16719`); 0.5 for the spider family (never
-    /// rounded to an integer count).
+    /// accumulate block adds (`:16719`); 1.0 for the Retanimini (387), 0.0
+    /// for the Spazmamini (388) — each slot value is a whole number.
     pub minion_slots: f32,
     /// `Projectile.netImportant` (`:706`'s stock false) — carried on the
     /// summon rows (the plan constraint); the MP bookkeeping consumer is out
@@ -2930,9 +2916,8 @@ pub(crate) fn set_defaults_light(kind: u16) -> f32 {
         BALL_OF_FROST => 0.8,                  // `:3364`
         MAGNET_SPHERE_BALL => 0.5,             // `:3376`
         GOLEM_EYE_BEAM => 0.3,                 // `:3436`
-        FLAMING_SCYTHE => 0.25,                // `:4219` (W4-c6 style-59)
+        FLAMING_SCYTHE => 0.25,                // `:4219` (W4-c6 style-59, dup dropped)
         CHRISTMAS_HOOK => 0.5,                 // `:4256`
-        FLAMING_SCYTHE => 0.25,                // `:4219` (W4-d6)
         VAMPIRE_KNIFE => 0.2,                  // `:3961` (W4-d6 residual 5)
         MINI_RETINA_LASER => 0.75,             // `:4736`
         ANTI_GRAVITY_HOOK => 0.7,              // `:5186`
@@ -2957,15 +2942,11 @@ pub(crate) fn set_defaults_light(kind: u16) -> f32 {
         GOLDEN_BULLET => 0.5,                  // `:3765`
         // W4-d1 — `Projectile.cs:5678`: the Crystal Vile Shard pair's light.
         CRYSTAL_VILE_HEAD | CRYSTAL_VILE_SHAFT => 0.2,
-        // W4-d1 — `Projectile.cs:936`: the natural FallingStar's `light = 1f`.
-        FALLING_STAR_NATURAL => 1.0,
-        SILVER_BULLET => 0.5,                  // `:9347` (W4-g2d)
         // S1-P-i35 — the glow bobbers 987-993 (`Projectile.cs:9430-9434`):
         // `light = 1f` (the 986 plain override keeps the stock 0).
+        // (The duplicate kind-12 / 981 arms dropped — a06-d090-4/a06-d093-1:
+        // 12 rides NATURAL_FALLING_STAR above, 981 the SILVER_BULLET arm.)
         987..=993 => 1.0,
-        // W4-d15 — the natural FallingStar's `light = 1f`
-        // (`Projectile.cs:936`).
-        NATURAL_FALLING_STAR => 1.0,
         // data_3074 — the newly rowed kinds' `SetDefaults` light writes:
         // the MagicDagger (`Projectile.cs:1767`), the IceSickle/DeathSickle
         // pair (`:3479`/`:3603`) and the SniperBullet (`:3934`).
@@ -3023,12 +3004,16 @@ pub(crate) fn set_defaults_no_enchantments(kind: u16) -> bool {
 /// = true` writes — the outer `Update` gate (`:16700`) that skips
 /// `UpdateEnchantmentVisuals` wholesale. The 1128 arm writes it twice
 /// (`:10575`/`:10578`, a verbatim source quirk); the set is the same.
+/// The shared range arms set the flag for the WHOLE span —
+/// `type >= 400 && type <= 402` (`:4847-4870`) and
+/// `type >= 1107 && type <= 1109` (`:10371-10394`) — so those four extra
+/// kinds (400/402/1107/1109) suppress too (a07-dust-04-1).
 /// NO runtime writes; the kind-derived flag is exact.
 pub(crate) fn set_defaults_no_enchantment_visuals(kind: u16) -> bool {
     matches!(
         kind,
-        181 | 228 | 229 | 344 | 399 | 401 | 504 | 566 | 611 | 669 | 697 | 698 | 709
-            | 732 | 933 | 954 | 979 | 1100 | 1108 | 1128 | 1129
+        181 | 228 | 229 | 344 | 399 | 400 | 401 | 402 | 504 | 566 | 611 | 669 | 697 | 698 | 709
+            | 732 | 933 | 954 | 979 | 1100 | 1107 | 1108 | 1109 | 1128 | 1129
     )
 }
 /// `TextureAssets.GlowMask` sheet index the projectile draw pass overlays
@@ -3077,14 +3062,18 @@ pub(crate) fn set_defaults_glow_mask(kind: u16) -> i16 {
 pub fn proj_data(kind: u16) -> Option<ProjData> {
     let (w, h, ai_style, penetrate, time_left, extra_updates, tile_collide, arrow, trap, state) =
         match kind {
-            // `Projectile.cs:807-815` / `:817-827` (the flame arrow shares the
+            // `Projectile.cs:822-831` / `:832-842` (the flame arrow shares the
             // box; `timeLeft = 1200` on both).
             WOODEN_ARROW | FLAME_ARROW => {
                 (10.0, 10.0, 1, 1, 1200, 0, true, true, false, RESET_STATE)
             }
-            // `:817-827`'s hostile twin — the same 10x10 box, the aiStyle-1
-            // flight, `timeLeft = 1200`.
-            WOODEN_ARROW_HOSTILE => (10.0, 10.0, 1, 1, 1200, 0, true, true, false, RESET_STATE),
+            // `Projectile.cs:1649-1655` — the hostile WoodenArrow (81): the
+            // 10x10 box and aiStyle 1 only. Unlike the friendly type-1 row it
+            // inherits the stock `arrow = false` (`:717`) and `timeLeft =
+            // 3600` (`:787`) — the arm writes neither (a06-d094-1).
+            WOODEN_ARROW_HOSTILE => {
+                (10.0, 10.0, 1, 1, TIME_LEFT_DEFAULT, 0, true, false, false, RESET_STATE)
+            }
             // `Projectile.cs:1625-1631` — the hostile FlamingArrow (82):
             // 10x10, aiStyle 1, hostile; the stock penetrate 1 (`:774`),
             // tileCollide (`:775`), timeLeft 3600 (`:787`) — the type arm
@@ -3259,35 +3248,45 @@ pub fn proj_data(kind: u16) -> Option<ProjData> {
                 (true, -1, false, -1, 255, 1.0),
             ),
             // W4-d10 — the Toxic Cloud trio (`Projectile.cs:5805-5840`):
-            // 32×32 / 40×38 / 30×28, aiStyle 92, penetrate −1, scale 1.1,
-            // magic, alpha 255, `UseGroupStaticImmunity(511)` (the shared
-            // identity below). The stock tileCollide stands at spawn — the
-            // AI clears it every tick (`:32567`).
+            // 35×35 / 44×41 / 33×30 — the POST-SCALE boxes: the arms'
+            // 32×32 / 40×38 / 30×28 literals with the 1.1 folded in by the
+            // `SetDefaults` tail `width = (int)((float)width * scale)` /
+            // `height = ...` (`Projectile.cs:10727-10728`). aiStyle 92,
+            // penetrate −1, scale 1.1, magic, alpha 255,
+            // `UseGroupStaticImmunity(511)` (the shared identity below). The
+            // stock tileCollide stands at spawn — the AI clears it every tick
+            // (`:32567`).
             TOXIC_CLOUD => (
-                32.0, 32.0, 92, -1, TIME_LEFT_DEFAULT, 0, true, false, false,
+                35.0, 35.0, 92, -1, TIME_LEFT_DEFAULT, 0, true, false, false,
                 (false, -2, true, 10, 255, 1.1),
             ),
             TOXIC_CLOUD_2 => (
-                40.0, 38.0, 92, -1, TIME_LEFT_DEFAULT, 0, true, false, false,
+                44.0, 41.0, 92, -1, TIME_LEFT_DEFAULT, 0, true, false, false,
                 (false, -2, true, 10, 255, 1.1),
             ),
             TOXIC_CLOUD_3 => (
-                30.0, 28.0, 92, -1, TIME_LEFT_DEFAULT, 0, true, false, false,
+                33.0, 30.0, 92, -1, TIME_LEFT_DEFAULT, 0, true, false, false,
                 (false, -2, true, 10, 255, 1.1),
             ),
             // W4-d10 — the Gas Trap's poison gas (`Projectile.cs:9558-9569`):
-            // 50×50, aiStyle 92, hostile AND friendly, penetrate −1, scale
-            // 1.1, trap, hide (no port field — the draw layer).
+            // 55×55 POST-SCALE (the 50×50 literal folded through the
+            // `SetDefaults` tail, `:10727-10728`), aiStyle 92, hostile AND
+            // friendly, penetrate −1, scale 1.1, trap, hide (no port field —
+            // the draw layer). The AI re-derives the box each tick from
+            // `50f * scale` (`:33132-33133`).
             GAS_TRAP => (
-                50.0, 50.0, 92, -1, TIME_LEFT_DEFAULT, 0, true, false, true,
+                55.0, 55.0, 92, -1, TIME_LEFT_DEFAULT, 0, true, false, true,
                 (false, -2, false, -1, 0, 1.1),
             ),
             // W4-d10 — the Chlorophyte Claymore's spore cloud
-            // (`Projectile.cs:10565-10579`): 30×30, aiStyle 92, melee,
-            // penetrate −1, scale 1.1, tileCollide false, the idStatic-30
-            // pair (the double noEnchantmentVisuals write is one flag).
+            // (`Projectile.cs:10565-10579`): 33×33 POST-SCALE (the 30×30
+            // literal folded through the `SetDefaults` tail, `:10727-10728`),
+            // aiStyle 92, melee, penetrate −1, scale 1.1, tileCollide false,
+            // the idStatic-30 pair (the double noEnchantmentVisuals write is
+            // one flag). The AI shrinks the box with the bloom scale
+            // (`30f * scale / 1.1f`, `:33141`).
             SPORE_CLOUD => (
-                30.0, 30.0, 92, -1, TIME_LEFT_DEFAULT, 0, false, false, false,
+                33.0, 33.0, 92, -1, TIME_LEFT_DEFAULT, 0, false, false, false,
                 (false, -2, true, 30, 0, 1.1),
             ),
             // W4-d10 — the Nail Gun's nail (`Projectile.cs:5841-5850`):
@@ -3607,10 +3606,10 @@ pub fn proj_data(kind: u16) -> Option<ProjData> {
                 false,
                 (false, -2, false, -1, 255, 1.0),
             ),
-            // W4-d7 wiring (F4) — `Projectile.cs:7163-7173` (669 Ale): 14x14,
-            // aiStyle 68, friendly, `alpha = 255`, melee (the overlay below),
-            // `noEnchantmentVisuals` (no port field — dropped), `penetrate =
-            // -1`. The stock `timeLeft = 3600` / tileCollide true.
+            // W4-d7 wiring (F4) — `Projectile.cs:7205-7215` (669 Ale): 14x14,
+            // aiStyle 68, friendly, `alpha = 255`, ranged (`:7212`; NO melee —
+            // a07-thr-03-1), `noEnchantmentVisuals` (no port field — dropped),
+            // `penetrate = -1`. The stock `timeLeft = 3600` / tileCollide true.
             ALE => (
                 14.0,
                 14.0,
@@ -3725,7 +3724,7 @@ pub fn proj_data(kind: u16) -> Option<ProjData> {
             DEAD_CELLS_KILLING_DECK_CARD => {
                 (16.0, 16.0, 113, -1, TIME_LEFT_DEFAULT, 1, true, false, false, (true, -1, false, -1, 255, 1.0))
             }
-            // `Projectile.cs:5770-5778` — the Javelin (507): 16x16, aiStyle 1,
+            // `Projectile.cs:5807-5815` — the Javelin (507): 16x16, aiStyle 1,
             // `penetrate = 3`, friendly+ranged; the stock `timeLeft = 3600`
             // (`:787`) and `tileCollide` (`:775`). The flight is the `AI_001`
             // 507/508/662/680/685 gravity arm (`:57471-57478`, the 60-tick then
@@ -3823,10 +3822,10 @@ pub fn proj_data(kind: u16) -> Option<ProjData> {
             // (`:1640`) and `scale = 1.7f` (`:1642`).
             EYE_LASER => (4.0, 4.0, 1, 3, 600, 2, true, false, false,
                 (false, -2, false, -1, 255, 1.7)),
-            // `Projectile.cs:1646-1659` — the Probe's DeathLaser: the same
+            // `Projectile.cs:1677-1690` — the Probe's PinkLaser: the same
             // 4x4 aiStyle-1 flight, penetrate 3, extraUpdates 2, timeLeft
-            // 600, hostile, `alpha = 255` (`:1654`) and `scale = 1.2f`
-            // (`:1656`).
+            // 600, hostile, `alpha = 255` (`:1685`) and `scale = 1.2f`
+            // (`:1687`).
             PROBE_LASER => (4.0, 4.0, 1, 3, 600, 2, true, false, false,
                 (false, -2, false, -1, 255, 1.2)),
             // `Projectile.cs:1803-1815` — the CursedFlameHostile: 16x16,
@@ -3844,8 +3843,8 @@ pub fn proj_data(kind: u16) -> Option<ProjData> {
                 false,
                 (false, -2, false, -1, 100, 1.3),
             ),
-            // `Projectile.cs:1885-1895` — the EyeFire: 6x6, aiStyle 23,
-            // penetrate -1, extraUpdates 3, hostile.
+            // `Projectile.cs:1916-1926` — the EyeFire: 6x6, aiStyle 23,
+            // penetrate -1, extraUpdates 3, hostile, `alpha = 255` (a06-d095-2).
             EYE_FIRE => (
                 6.0,
                 6.0,
@@ -3856,7 +3855,7 @@ pub fn proj_data(kind: u16) -> Option<ProjData> {
                 true,
                 false,
                 false,
-                RESET_STATE,
+                (false, -2, false, -1, 255, 1.0),
             ),
             // `Projectile.cs:2752-2763` — the FlamesTrap (188): 6x6, aiStyle
             // 23, friendly + hostile, alpha 255, penetrate -1, extraUpdates 2,
@@ -3893,9 +3892,7 @@ pub fn proj_data(kind: u16) -> Option<ProjData> {
             // `Projectile.cs:5064-5071` — the Scrambler's bolt (436): 10x10,
             // aiStyle 1, hostile, ignoreWater. (`SCRAMBLER_SHOT` is the
             // same-id alias — S1-D-5 deleted its duplicate arm.) The
-            // ignoreWater flag has no row slot yet (the resolver derives it
-            // for summons/Vilethorn only); recorded in ANALYSIS "The
-            // projectile data-row deviations (S1-D-5)".
+            // `ignoreWater` overlay below carries the flag (a06-d103-1).
             BRAIN_SCRAMBLER => (
                 10.0,
                 10.0,
@@ -3947,9 +3944,22 @@ pub fn proj_data(kind: u16) -> Option<ProjData> {
                 false,
                 RESET_STATE,
             ),
-            // `Projectile.cs:1826-1837` — the laser: 5x5, aiStyle 1,
-            // extraUpdates 1, timeLeft 600.
-            SAUCER_LASER => (5.0, 5.0, 1, 1, 600, 1, true, false, false, RESET_STATE),
+            // `Projectile.cs:5245-5256` — the SaucerLaser (449): 5x5,
+            // aiStyle 1, hostile, `alpha = 255`, extraUpdates 1, timeLeft 600,
+            // ignoreWater. The reset alpha 0 made the laser fade in from
+            // invisible instead of spawning opaque (a06-d095-1).
+            SAUCER_LASER => (
+                5.0,
+                5.0,
+                1,
+                1,
+                600,
+                1,
+                true,
+                false,
+                false,
+                (false, -2, false, -1, 255, 1.0),
+            ),
             // M2-MOUNT-4 — `Projectile.cs:6530-6541` — the Scutlix mount's
             // laser (606): 5x5, aiStyle 1, friendly, alpha 255,
             // extraUpdates 2, timeLeft 600, ignoreWater; the stock
@@ -4278,7 +4288,7 @@ pub fn proj_data(kind: u16) -> Option<ProjData> {
             // S1-D-4 doc-fix; the arm is ai001 slice C's) — 10x10, aiStyle 1,
             // `penetrate = -1`, `tileCollide = false`, `extraUpdates = 5`,
             // the local-immunity -1 pair.
-            // `Projectile.cs:2937-2945` — the Leaf Blower petal: 14x14,
+            // `Projectile.cs:2971-2981` — the Leaf Blower petal: 14x14,
             // aiStyle 40, penetrate 1, `alpha = 255` (the AI fades it in) and
             // the 360-tick lifetime.
             LEAF_BLOWER => (
@@ -4372,15 +4382,18 @@ pub fn proj_data(kind: u16) -> Option<ProjData> {
                 false,
                 (true, 14, false, -1, 255, 1.0),
             ),
-            // The wiring.device arms (M7-WIRE-2): the explosives 141's
-            // explosion (`Projectile.cs:1953-1965` — aiStyle 16, 260×260,
-            // `timeLeft` 2, `tileCollide = false`, trap), the land mine's
-            // (`:2524-2535` — aiStyle 16, 128×128, `timeLeft` 2, trap-less),
-            // and the cannon ammo 178 (`:2641-2649` — aiStyle 1, 10×10,
-            // `timeLeft` 2, penetrate −1).
-            EXPLOSIVES_BLAST => (260.0, 260.0, 16, -1, 2, 0, false, false, true, RESET_STATE),
-            LANDMINE_BLAST => (128.0, 128.0, 16, -1, 2, 0, false, false, false, RESET_STATE),
-            CANNON_BOMB => (10.0, 10.0, 1, -1, 2, 0, true, false, false, RESET_STATE),
+            // The wiring.device arms (M7-WIRE-2): the explosives 108's
+            // explosion (`Projectile.cs:1984-1995` — aiStyle 16, 260×260,
+            // `timeLeft` 2, `tileCollide = false`, alpha 255, trap), the land
+            // mine's 164 (`:2560-2571` — aiStyle 16, 128×128, `timeLeft` 2,
+            // alpha 255) and the confetti cannon's 178 (`:2675-2683` —
+            // aiStyle 1, 10×10, `timeLeft` 2, penetrate −1, alpha 255).
+            EXPLOSIVES_BLAST => (260.0, 260.0, 16, -1, 2, 0, false, false, true,
+                (false, -2, false, -1, 255, 1.0)),
+            LANDMINE_BLAST => (128.0, 128.0, 16, -1, 2, 0, false, false, false,
+                (false, -2, false, -1, 255, 1.0)),
+            CANNON_BOMB => (10.0, 10.0, 1, -1, 2, 0, true, false, false,
+                (false, -2, false, -1, 255, 1.0)),
             // PROJ-171 retire cross-note (d6-lane, NOT fixed here): 601 is
             // C# `PortalGunBolt` (`ProjectileID.cs:1756`), aiStyle 1
             // (`Projectile.cs:6506`) — NOT cannon ammo. This M7-WIRE-2 row
@@ -4413,7 +4426,7 @@ pub fn proj_data(kind: u16) -> Option<ProjData> {
                 false,
                 (false, -2, false, -1, 255, 1.0),
             ),
-            // `:864-873` / `:1345-1353` / `:2012-2022`: the boomerangs —
+            // `:879-888` / `:1375-1383` / `:2043-2053`: the boomerangs —
             // 22×22, aiStyle 3, `penetrate = -1`, melee.
             ENCHANTED_BOOMERANG | WOODEN_BOOMERANG | ICE_BOOMERANG => (
                 22.0,
@@ -4530,6 +4543,8 @@ pub fn proj_data(kind: u16) -> Option<ProjData> {
                 false,
                 RESET_STATE,
             ),
+            // `Projectile.cs:10051-10058` — the Flairon (1058): `DefaultToFlail`
+            // then `alpha = 255`; 26x26, aiStyle 15, penetrate -1 (a06-d095-3).
             FLAIRON => (
                 26.0,
                 26.0,
@@ -4540,7 +4555,7 @@ pub fn proj_data(kind: u16) -> Option<ProjData> {
                 true,
                 false,
                 false,
-                RESET_STATE,
+                (false, -2, false, -1, 255, 1.0),
             ),
             // The flail family's helpers: the Drippler's extra ball 928
             // (`:8793` — 34×34, aiStyle 14, `penetrate = 2`, `timeLeft = 250`),
@@ -4701,9 +4716,23 @@ pub fn proj_data(kind: u16) -> Option<ProjData> {
             MINECART_MECH_LASER => {
                 (8.0, 8.0, 101, -1, TIME_LEFT_DEFAULT, 0, false, false, false, RESET_STATE)
             }
-            // `:6754-6766`'s TowerDamageBolt (the 629): 8x8, aiStyle 122,
-            // ignoreWater, extraUpdates 2.
-            TOWER_DAMAGE_BOLT => (8.0, 8.0, 122, -1, TIME_LEFT_DEFAULT, 2, false, false, true, RESET_STATE),
+            // `Projectile.cs:6795-6807` — the TowerDamageBolt (629): 8x8,
+            // aiStyle 122, `alpha = 255`, ignoreWater (the overlay below),
+            // tileCollide false, extraUpdates 2; never a trap (the arm writes
+            // no `trap`), so the row's old `true` was an ignoreWater snapshot
+            // in the wrong slot (a06-d096-2).
+            TOWER_DAMAGE_BOLT => (
+                8.0,
+                8.0,
+                122,
+                -1,
+                TIME_LEFT_DEFAULT,
+                2,
+                false,
+                false,
+                false,
+                (false, -2, false, -1, 255, 1.0),
+            ),
             // `:6282-6293`'s ritual markers (the 578 lightning + the 579
             // portal + the 813 Blood Nautilus tears, W4-g64/d11/d13): 32x32,
             // portal + the 813 Blood Nautilus tears, W4-d11/g64/d13): 32x32,
@@ -4768,10 +4797,26 @@ pub fn proj_data(kind: u16) -> Option<ProjData> {
             // F8-1 — `Projectile.cs:4278-4286` (335): 22x22, aiStyle 30,
             // penetrate 1, melee; stock tileCollide true / timeLeft 3600.
             ORNAMENT_STAR_SHARD => (22.0, 22.0, 30, 1, TIME_LEFT_DEFAULT, 0, true, false, false, RESET_STATE),
-            PHANTASMAL_EYE => (14.0, 14.0, 82, -1, 600, 0, true, false, false, RESET_STATE),
-            PHANTASMAL_SPHERE => (40.0, 40.0, 83, -1, 600, 0, false, false, false, RESET_STATE),
-            PHANTASMAL_DEATHRAY => (36.0, 36.0, 84, -1, 600, 0, false, false, false, RESET_STATE),
-            MOON_LEECH => (16.0, 16.0, 85, -1, 600, 0, false, false, false, RESET_STATE),
+            // `Projectile.cs:5277-5327` — the Moon Lord's Phantasm family
+            // (452/454/455/456). Each arm sets `alpha = 255` (no fade-in); the
+            // rows carry it explicitly (a06-d096-1). The 454 AI derives its
+            // scale from alpha, so the reset 0 also mis-scaled the sphere.
+            PHANTASMAL_EYE => (
+                14.0, 14.0, 82, -1, 600, 0, true, false, false,
+                (false, -2, false, -1, 255, 1.0),
+            ),
+            PHANTASMAL_SPHERE => (
+                40.0, 40.0, 83, -1, 600, 0, false, false, false,
+                (false, -2, false, -1, 255, 1.0),
+            ),
+            PHANTASMAL_DEATHRAY => (
+                36.0, 36.0, 84, -1, 600, 0, false, false, false,
+                (false, -2, false, -1, 255, 1.0),
+            ),
+            MOON_LEECH => (
+                16.0, 16.0, 85, -1, 600, 0, false, false, false,
+                (false, -2, false, -1, 255, 1.0),
+            ),
             // W4-d9 — `Projectile.cs:5229-5239`: the InfluxWaver (451): 16x16,
             // aiStyle 81, melee, penetrate 3, alpha 255, friendly. The stock
             // tileCollide true (`:775`) / timeLeft 3600 (`:787`) stand; the
@@ -4831,7 +4876,11 @@ pub fn proj_data(kind: u16) -> Option<ProjData> {
             // C# ids (`ProjectileID.cs:1478`/`:1798`) — separate rows, not
             // aliases; the duplicate arms the moon-lord merge appended were
             // unreachable copies, deleted.
-            PHANTASMAL_BOLT => (8.0, 8.0, 1, 1, 3600, 3, false, false, true, (false, -2, false, -1, 255, 1.0)),
+            // `Projectile.cs:5366-5376` — the PhantasmalBolt (462): 8x8,
+            // aiStyle 1, alpha 255, extraUpdates 3, tileCollide false,
+            // `ignoreWater` (the overlay below); the arm never sets `trap`
+            // (a06-d096-3 — the row's old `true` was an ignoreWater snapshot).
+            PHANTASMAL_BOLT => (8.0, 8.0, 1, 1, 3600, 3, false, false, false, (false, -2, false, -1, 255, 1.0)),
             // `Projectile.cs:6691-6698` — the death-drama smoke (622): 10x10,
             // aiStyle 1, `alpha = 255`, extraUpdates 2. S1-D-5 carries the
             // C# alpha — the smoke is INVISIBLE for its whole 69-tick life
@@ -4928,12 +4977,15 @@ pub fn proj_data(kind: u16) -> Option<ProjData> {
                 false,
                 RESET_STATE,
             ),
+            // `Projectile.cs:7305-7314` — the DD2GoblinBomb (681): 14x14,
+            // aiStyle 16, hostile, penetrate -1, `timeLeft = 600` (a06-d096-5;
+            // the spawn path forces it to 0, `projectile.rs`).
             DD2_BOMB => (
                 14.0,
                 14.0,
                 16,
                 -1,
-                TIME_LEFT_DEFAULT,
+                600,
                 0,
                 true,
                 false,
@@ -5008,7 +5060,7 @@ pub fn proj_data(kind: u16) -> Option<ProjData> {
                 false,
                 (false, -2, false, -1, 255, 1.0),
             ),
-            // `Projectile.cs:7221-7230` — the Dark Mage's flame (675): the
+            // `Projectile.cs:7263-7272` — the Dark Mage's flame (675): the
             // SetDefaults arm writes `alpha = 255` (the slice-C fade-20
             // `:56468` fades IN from 255 — the reset 0 lost the fade).
             DARK_MAGE_FLAME => (
@@ -5057,15 +5109,15 @@ pub fn proj_data(kind: u16) -> Option<ProjData> {
                 false,
                 (false, -2, false, -1, 255, 1.0),
             ),
-            // W4-d80 — the Phantom Phoenix shot (706, `Projectile.cs:7461-
-            // 7473`): 66x66, aiStyle 1, friendly, alpha 255, timeLeft 300,
+            // W4-d80 — the Phantom Phoenix shot (706, `Projectile.cs:7505-
+            // 7517`): 66x66, aiStyle 1, friendly, alpha 255, timeLeft 120,
             // ranged, penetrate -1, usesLocalNPCImmunity + cooldown 10.
             PHANTOM_PHOENIX => (
                 66.0,
                 66.0,
                 1,
                 -1,
-                300,
+                120,
                 0,
                 true,
                 false,
@@ -5350,7 +5402,7 @@ pub fn proj_data(kind: u16) -> Option<ProjData> {
             ENCHANTED_BEAM => (16.0, 16.0, 27, 1, TIME_LEFT_DEFAULT, 0, true, false, false, (false, -2, false, -1, 255, 1.0)),
             // S1-D-5: the `LEAF` arm that sat here is deleted — `LEAF` =
             // 206 = `LEAF_BLOWER` (the same-id alias), and its tuple was
-            // value-identical to the live `:2937-2945` row above (only the
+            // value-identical to the live `:2971-2981` row above (only the
             // formatting differed). Unreachable behind that winner; one row
             // per id. The alias const stays for its callers.
             // `:3826-3837` LostSoulHostile — 12x12, aiStyle 51, alpha 255,
@@ -5406,9 +5458,10 @@ pub fn proj_data(kind: u16) -> Option<ProjData> {
             // 60, alpha 255, `penetrate = -1`, `extraUpdates = 2`,
             // ignoreWater.
             SHIMMER_GUN_STREAM => (18.0, 18.0, 60, -1, TIME_LEFT_DEFAULT, 2, true, false, false, (false, -2, false, -1, 255, 1.0)),
-            // `:4903-4915` Typhoon — 30x30, aiStyle 71, `penetrate = -1`,
+            // `:4938-4950` Typhoon — 30x30, aiStyle 71, `penetrate = -1`,
             // alpha 255, `timeLeft = 300`, `extraUpdates = 2`, `ignoreWater`
-            // dropped.
+            // (the overlay below — a06-d097-3; the old "dropped" note was
+            // stale).
             TYPHOON => (30.0, 30.0, 71, -1, 300, 2, true, false, false, (false, -2, false, -1, 255, 1.0)),
             // W4-d12 — `:6358-6366` DryadsWardCircle — 26x26, aiStyle 111,
             // alpha 255, friendly, `penetrate = -1`; the stock 3600 life
@@ -5538,7 +5591,10 @@ pub fn proj_data(kind: u16) -> Option<ProjData> {
             }
             // `CrystalShardMelee` (`:10636-10650`): 6×6, aiStyle 24,
             // `penetrate = 1`, `timeLeft = 600`, idStatic-20.
-            CRYSTAL_SHARD_MELEE => (6.0, 6.0, 24, 1, 600, 0, false, false, false, RESET_STATE),
+            // `Projectile.cs:10692-10702` — the CrystalShardMelee (1134): 6x6,
+            // aiStyle 24, penetrate 1, light 0.5, `alpha = 50`, `scale = 1.2`,
+            // timeLeft 600, idStatic-20 (a06-d097-2).
+            CRYSTAL_SHARD_MELEE => (6.0, 6.0, 24, 1, 600, 0, false, false, false, (false, -2, false, -1, 50, 1.2)),
             // `KrakenWave` (`:10656-10667`): 100×100, aiStyle 210,
             // `timeLeft = 600`, `penetrate = -1`, idStatic-10.
             KRAKEN_WAVE => (100.0, 100.0, 210, -1, 600, 0, false, false, false, RESET_STATE),
@@ -5796,8 +5852,12 @@ pub fn proj_data(kind: u16) -> Option<ProjData> {
             // rows their `ranged` write back). The launcher rockets
             // (`Projectile.cs:2222-2338`) — 14x14, aiStyle 16 (the bomb
             // family), `penetrate = -1`; 133/136/139/142 add the
-            // local-immunity pair (the overlay below).
-            133..=144 => (14.0, 14.0, 16, -1, TIME_LEFT_DEFAULT, 0, true, false, false, RESET_STATE),
+            // local-immunity pair (the overlay below) and the 180-tick fuse
+            // (`timeLeft = 180`, `:2263`/`:2293`/`:2323`/`:2353`).
+            133 | 136 | 139 | 142 => (14.0, 14.0, 16, -1, 180, 0, true, false, false, RESET_STATE),
+            134 | 135 | 137 | 138 | 140 | 141 | 143 | 144 => {
+                (14.0, 14.0, 16, -1, TIME_LEFT_DEFAULT, 0, true, false, false, RESET_STATE)
+            }
             // The Snowman Cannon's four rockets (`:4308-4320`) — the same row;
             // their `scale = 0.9f` is dropped (no consumer), so the port keeps
             // the full 14x14 box.
@@ -5811,6 +5871,23 @@ pub fn proj_data(kind: u16) -> Option<ProjData> {
             // The cluster shrapnel 779/783 carry the `NewProjectileSetup`
             // fuse seed `timeLeft = 60` (`Projectile.cs:11053-11060`) — the
             // row folds it like the bomb rows fold their 180/300 seeds.
+            // a06-d097-1 — `Projectile.cs:7992-7997`: the eight launcher
+            // rockets that ALSO set the 180-tick fuse (`timeLeft = 180`)
+            // next to the local-immunity pair. The catch-all below carried
+            // the stock 3600 — the two immunity lines were transcribed, the
+            // third was dropped.
+            777 | 781 | 785 | 788 | 791 | 794 | 797 | 800 => (
+                14.0,
+                14.0,
+                16,
+                -1,
+                180,
+                0,
+                true,
+                false,
+                false,
+                RESET_STATE,
+            ),
             779 | 783 => (14.0, 14.0, 16, -1, 60, 0, true, false, false, RESET_STATE),
             776..=801 | 803..=810 => (
                 14.0,
@@ -5901,12 +5978,15 @@ pub fn proj_data(kind: u16) -> Option<ProjData> {
             // overrides ride the NPC shot drain (`NPC.cs:24463-24464`).
             SAND_BALL_FALLING => (10.0, 10.0, 10, -1, TIME_LEFT_DEFAULT, 0, true, false, false, RESET_STATE),
             // W4-g8 lane 1 batch 2 — the Gastropod's PinkLaser (84,
-            // `Projectile.cs:1646-1659`): 4x4, aiStyle 1, penetrate 3,
+            // `Projectile.cs:1677-1690`): 4x4, aiStyle 1, penetrate 3,
             // extraUpdates 2, timeLeft 600; the IceElemental's FrostBlast
             // (128, `:2169-2179`): 14x14, aiStyle 28, penetrate −1, the
             // stock tileCollide + 3600 life.
 
-            FROST_BLAST_HOSTILE => (14.0, 14.0, 28, -1, TIME_LEFT_DEFAULT, 0, true, false, false, RESET_STATE),
+            // `Projectile.cs:2200-2210` — the FrostBlast (128): `alpha = 255`
+            // (`:2205`), penetrate -1, aiStyle 28, hostile (a06-d092-4).
+            FROST_BLAST_HOSTILE => (14.0, 14.0, 28, -1, TIME_LEFT_DEFAULT, 0, true, false, false,
+                (false, -2, false, -1, 255, 1.0)),
             // W4-g8 lane 1 batch 2 — the wall-crawler's WebSpit (472,
             // `Projectile.cs:5463-5473`): 8x8, aiStyle 1, penetrate −1,
             // tileCollide, timeLeft 60 (the expert spit, constants-off).
@@ -6140,7 +6220,8 @@ pub fn proj_data(kind: u16) -> Option<ProjData> {
             1088 => (20.0, 20.0, 16, -1, TIME_LEFT_DEFAULT, 0, true, false, false, RESET_STATE),
             // The Fairy Queen's shot 932 (`:8842-8856`): 10x10, aiStyle 181,
             // arrow, `penetrate = 5`, `timeLeft = 120`, `alpha = 0` and
-            // `ignoreWater` dropped — its local-immunity pair
+            // `ignoreWater` (the overlay below — a06-d098-1); its
+            // local-immunity pair
             // (`localNPCHitCooldown = 60`) rides the overlay below.
             HORNET => (24.0, 26.0, 62, -1, 18000, 0, false, false, false, RESET_STATE),
             FLYING_IMP => (34.0, 26.0, 62, -1, 18000, 0, false, false, false, RESET_STATE),
@@ -6148,8 +6229,8 @@ pub fn proj_data(kind: u16) -> Option<ProjData> {
             UFO_MINION => (28.0, 28.0, 62, -1, 18000, 0, true, false, false, RESET_STATE),
             STARDUST_CELL => (24.0, 24.0, 62, -1, 18000, 0, true, false, false, RESET_STATE),
             ABIGAIL => (30.0, 48.0, 62, -1, 18000, 0, false, false, false, RESET_STATE),
-            // The 0.5-slot spider minions (`Projectile.cs:4707` Retanimini,
-            // `:4723` Spazmamini) — aiStyle 66, the slot budget halves.
+            // The spider minions (`Projectile.cs:4741` Retanimini = 1 slot,
+            // `:4757` Spazmamini = 0) — aiStyle 66.
             RETANIMINI | SPAZMAMINI => (40.0, 20.0, 66, -1, 18000, 0, false, false, false, RESET_STATE),
             // `Projectile.cs:4730-4741` (389 MiniRetinaLaser) — the Retanimini's
             // bolt: 4x4, aiStyle 1, `light = 0.75f` (no port consumer, the
@@ -6334,8 +6415,8 @@ pub fn proj_data(kind: u16) -> Option<ProjData> {
             // `Projectile.cs:6729-6753` (625-628, the Stardust Dragon chain):
             // 24x24, aiStyle 121, penetrate -1, `timeLeft *= 5`, tileCollide
             // false, ignoreWater, alpha 255, the LOCAL pair (7); the 626/627
-            // BODY segments carry 0.5 slots, the 625 head / 628 tail 0 (the
-            // slot block excludes them, `:16709`). The chain AI is the 121
+            // BODY segments are 1 slot (`:6778`) / 0 (unset), the 625 head / 628
+            // tail 0 (the slot block excludes them, `:16709`). The chain AI is the 121
             // arm (`dragon_step`, `AI_121_StardustDragon` `:42824-43080`).
             STARDUST_DRAGON_HEAD | STARDUST_DRAGON_TAIL => (24.0, 24.0, 121, -1, 18000, 0, false, false, false, (true, 7, false, -1, 255, 1.0)),
             STARDUST_DRAGON_BODY_1 | STARDUST_DRAGON_BODY_2 => (24.0, 24.0, 121, -1, 18000, 0, false, false, false, (true, 7, false, -1, 255, 1.0)),
@@ -6791,6 +6872,9 @@ pub fn proj_data(kind: u16) -> Option<ProjData> {
             // 40x38 / 30x28, aiStyle 92, friendly, penetrate -1, scale
             // 1.1, magic (the overlay), alpha 255,
             // `UseGroupStaticImmunity(511)` (the identity overlay below).
+            // a07-clouds-02-1 — the live rows above store the POST-SCALE
+            // boxes (35x35 / 44x41 / 33x30, 55x55, 33x33; the `:10727-10728`
+            // tail); the literals here are the arm's pre-scale values.
             // The stock `tileCollide = true` stands — the arm clears it
             // on the first tick (`:32567`).
 
@@ -6929,11 +7013,12 @@ pub fn proj_data(kind: u16) -> Option<ProjData> {
             // flight), `tileCollide = true`; the stock 3600 life (the
             // AI_043 arm overrides to 300 post-spawn, `NPC.cs:30743`).
             QUEEN_BEE_STINGER => (10.0, 10.0, 1, -1, TIME_LEFT_DEFAULT, 0, true, false, false, RESET_STATE),
-            // W4-d22 — `Projectile.cs:1375-1383`: the Hornet's stinger
+            // W4-d22 — `Projectile.cs:1405-1413`: the Hornet's stinger
             // (55): 10x10, hostile, `penetrate = -1`, aiStyle 1,
             // `tileCollide = true`; the stock 3600 life (the AI_005 arm
             // overrides to 300 post-spawn, `NPC.cs:50797`). It is on the
-            // `flag3 = false` flight-counter list (`:55954`), so it flies
+            // `flag3 = false` flight-counter list (`:56908-57000`, case 55
+            // at `:56917`), so it flies
             // dead straight (no gravity) — the `ai_hornet_stinger` arm.
             HORNET_STINGER => (10.0, 10.0, 1, -1, TIME_LEFT_DEFAULT, 0, true, false, false, RESET_STATE),
             // I2-2 re-review — `ProjectileID.BloodShot` (811): the BloodSquid's
@@ -6956,11 +7041,12 @@ pub fn proj_data(kind: u16) -> Option<ProjData> {
                 false,
                 (false, -2, false, -1, 255, 1.0),
             ),
-            // `Projectile.cs:1375-1383` — the Hornet family's Stinger (55):
+            // `Projectile.cs:1405-1413` — the Hornet family's Stinger (55):
             // 10x10, hostile, `penetrate = -1`, aiStyle 1, `tileCollide =
             // true`; the stock 3600 life (the aiStyle-5 volley overrides to
             // 300 post-spawn, `NPC.cs:50797` — the sim's timed-shot list).
-            // The `flag3 = false` skip-list membership (`:55954`) rides
+            // The `flag3 = false` skip-list membership (`:56908-57000`,
+            // case 55 at `:56917`) rides
             // `AI_STYLE_1_RIDERS` — the resting counter, straight flight
             // (W4-d36 E4 item 4, `npc_ai_style5.rs`).
 
@@ -7348,43 +7434,48 @@ pub fn proj_data(kind: u16) -> Option<ProjData> {
             // drawLayer 7). The stock `timeLeft = 3600` (`:787`),
             // `extraUpdates = 0`, NO local/idStatic immunity slice. The
             // per-kind boxes/scales/alphas are the `SetDefaults` arms; the
-            // `ownerHitCheck` damage gate is keyed on `SPEAR_KINDS` in
-            // `damage_pve` (the only ported ownerHitCheck family here).
-            // `:1296-1302` — Dark Lance (46): 20x20, scale 1.1.
-            DARK_LANCE => (20.0, 20.0, 19, -1, TIME_LEFT_DEFAULT, 0, false, false, false, (false, -2, false, -1, 0, 1.1)),
-            // `:1303-1309` — Trident (47): 18x18, scale 1.1.
-            TRIDENT => (18.0, 18.0, 19, -1, TIME_LEFT_DEFAULT, 0, false, false, false, (false, -2, false, -1, 0, 1.1)),
-            // `:1319-1325` — Spear (49): 18x18, scale 1.2.
-            SPEAR => (18.0, 18.0, 19, -1, TIME_LEFT_DEFAULT, 0, false, false, false, (false, -2, false, -1, 0, 1.2)),
-            // `:1442-1448` — Mythril Halberd (64): 18x18, scale 1.25.
-            MYTHRIL_HALBERD => (18.0, 18.0, 19, -1, TIME_LEFT_DEFAULT, 0, false, false, false, (false, -2, false, -1, 0, 1.25)),
-            // `:1460-1466` — Adamantite Glaive (66): 18x18, scale 1.27.
-            ADAMANTITE_GLAIVE => (18.0, 18.0, 19, -1, TIME_LEFT_DEFAULT, 0, false, false, false, (false, -2, false, -1, 0, 1.27)),
-            // `:1816-1822` — Cobalt Naginata (97): 18x18, scale 1.1.
-            COBALT_NAGINATA => (18.0, 18.0, 19, -1, TIME_LEFT_DEFAULT, 0, false, false, false, (false, -2, false, -1, 0, 1.1)),
-            // `:1929-1935` — Gungnir (105): 18x18, scale 1.3.
-            GUNGNIR => (18.0, 18.0, 19, -1, TIME_LEFT_DEFAULT, 0, false, false, false, (false, -2, false, -1, 0, 1.3)),
-            // `:2191-2197` — Mushroom Spear (130): 22x22, scale 1.2.
-            MUSHROOM_SPEAR => (22.0, 22.0, 19, -1, TIME_LEFT_DEFAULT, 0, false, false, false, (false, -2, false, -1, 0, 1.2)),
-            // `:2411-2417` — The Rotted Fork (153): 18x18, scale 1.1.
-            THE_ROTTED_FORK => (18.0, 18.0, 19, -1, TIME_LEFT_DEFAULT, 0, false, false, false, (false, -2, false, -1, 0, 1.1)),
-            // `:3004-3010` — Palladium Pike (212): 18x18, scale 1.12.
-            PALLADIUM_PIKE => (18.0, 18.0, 19, -1, TIME_LEFT_DEFAULT, 0, false, false, false, (false, -2, false, -1, 0, 1.12)),
-            // `:3024-3030` — Orichalcum Halberd (215): 18x18, scale 1.27.
-            ORICHALCUM_HALBERD => (18.0, 18.0, 19, -1, TIME_LEFT_DEFAULT, 0, false, false, false, (false, -2, false, -1, 0, 1.27)),
-            // `:3045-3051` — Titanium Trident (218): 18x18, scale 1.28.
-            TITANIUM_TRIDENT => (18.0, 18.0, 19, -1, TIME_LEFT_DEFAULT, 0, false, false, false, (false, -2, false, -1, 0, 1.28)),
-            // `:3079-3085` — Chlorophyte Partisan (222): 18x18, scale 1.3.
-            CHLOROPHYTE_PARTISAN => (18.0, 18.0, 19, -1, TIME_LEFT_DEFAULT, 0, false, false, false, (false, -2, false, -1, 0, 1.3)),
-            // `:4318-4325` — North Pole (342): 22x2, scale 1.1, coldDamage
-            // (the cold flag has no port consumer — the debuff layer is out
-            // of scope, ANALYSIS).
-            NORTH_POLE => (22.0, 2.0, 19, -1, TIME_LEFT_DEFAULT, 0, false, false, false, (false, -2, false, -1, 0, 1.1)),
-            // `:4517-4523` — Obsidian Swordfish (367): 18x18, scale 1.1.
-            OBSIDIAN_SWORDFISH => (18.0, 18.0, 19, -1, TIME_LEFT_DEFAULT, 0, false, false, false, (false, -2, false, -1, 0, 1.1)),
-            // `:4524-4529` — Swordfish (368): 18x18, NO scale line (stock 1f).
+            // boxes below are POST-SCALE — the `SetDefaults` tail
+            // `width = (int)((float)width * scale)` / `height = ...`
+            // (`:10727-10728`) folds each row's `scale` into its literal, so
+            // the stored pair is `(int)(w * scale)` and `d.scale` keeps the
+            // factor for the AI/draw. The `ownerHitCheck` damage gate is keyed
+            // on `SPEAR_KINDS` in `damage_pve` (the only ported ownerHitCheck
+            // family here).
+            // `:1326-1332` — Dark Lance (46): 22x22 (20x20 x 1.1), scale 1.1.
+            DARK_LANCE => (22.0, 22.0, 19, -1, TIME_LEFT_DEFAULT, 0, false, false, false, (false, -2, false, -1, 0, 1.1)),
+            // `:1333-1339` — Trident (47): 19x19 (18x18 x 1.1), scale 1.1.
+            TRIDENT => (19.0, 19.0, 19, -1, TIME_LEFT_DEFAULT, 0, false, false, false, (false, -2, false, -1, 0, 1.1)),
+            // `:1349-1355` — Spear (49): 21x21 (18x18 x 1.2), scale 1.2.
+            SPEAR => (21.0, 21.0, 19, -1, TIME_LEFT_DEFAULT, 0, false, false, false, (false, -2, false, -1, 0, 1.2)),
+            // `:1472-1478` — Mythril Halberd (64): 22x22 (18x18 x 1.25), scale 1.25.
+            MYTHRIL_HALBERD => (22.0, 22.0, 19, -1, TIME_LEFT_DEFAULT, 0, false, false, false, (false, -2, false, -1, 0, 1.25)),
+            // `:1490-1496` — Adamantite Glaive (66): 22x22 (18x18 x 1.27), scale 1.27.
+            ADAMANTITE_GLAIVE => (22.0, 22.0, 19, -1, TIME_LEFT_DEFAULT, 0, false, false, false, (false, -2, false, -1, 0, 1.27)),
+            // `:1847-1853` — Cobalt Naginata (97): 19x19 (18x18 x 1.1), scale 1.1.
+            COBALT_NAGINATA => (19.0, 19.0, 19, -1, TIME_LEFT_DEFAULT, 0, false, false, false, (false, -2, false, -1, 0, 1.1)),
+            // `:1960-1966` — Gungnir (105): 23x23 (18x18 x 1.3), scale 1.3.
+            GUNGNIR => (23.0, 23.0, 19, -1, TIME_LEFT_DEFAULT, 0, false, false, false, (false, -2, false, -1, 0, 1.3)),
+            // `:2222-2228` — Mushroom Spear (130): 26x26 (22x22 x 1.2), scale 1.2.
+            MUSHROOM_SPEAR => (26.0, 26.0, 19, -1, TIME_LEFT_DEFAULT, 0, false, false, false, (false, -2, false, -1, 0, 1.2)),
+            // `:2445-2451` — The Rotted Fork (153): 19x19 (18x18 x 1.1), scale 1.1.
+            THE_ROTTED_FORK => (19.0, 19.0, 19, -1, TIME_LEFT_DEFAULT, 0, false, false, false, (false, -2, false, -1, 0, 1.1)),
+            // `:3038-3044` — Palladium Pike (212): 20x20 (18x18 x 1.12), scale 1.12.
+            PALLADIUM_PIKE => (20.0, 20.0, 19, -1, TIME_LEFT_DEFAULT, 0, false, false, false, (false, -2, false, -1, 0, 1.12)),
+            // `:3058-3064` — Orichalcum Halberd (215): 22x22 (18x18 x 1.27), scale 1.27.
+            ORICHALCUM_HALBERD => (22.0, 22.0, 19, -1, TIME_LEFT_DEFAULT, 0, false, false, false, (false, -2, false, -1, 0, 1.27)),
+            // `:3079-3085` — Titanium Trident (218): 23x23 (18x18 x 1.28), scale 1.28.
+            TITANIUM_TRIDENT => (23.0, 23.0, 19, -1, TIME_LEFT_DEFAULT, 0, false, false, false, (false, -2, false, -1, 0, 1.28)),
+            // `:3113-3119` — Chlorophyte Partisan (222): 23x23 (18x18 x 1.3), scale 1.3.
+            CHLOROPHYTE_PARTISAN => (23.0, 23.0, 19, -1, TIME_LEFT_DEFAULT, 0, false, false, false, (false, -2, false, -1, 0, 1.3)),
+            // `:4352-4359` — North Pole (342): 24x2 (22x2 x 1.1), scale 1.1,
+            // coldDamage (the cold flag has no port consumer — the debuff
+            // layer is out of scope, ANALYSIS).
+            NORTH_POLE => (24.0, 2.0, 19, -1, TIME_LEFT_DEFAULT, 0, false, false, false, (false, -2, false, -1, 0, 1.1)),
+            // `:4551-4557` — Obsidian Swordfish (367): 19x19 (18x18 x 1.1), scale 1.1.
+            OBSIDIAN_SWORDFISH => (19.0, 19.0, 19, -1, TIME_LEFT_DEFAULT, 0, false, false, false, (false, -2, false, -1, 0, 1.1)),
+            // `:4558-4563` — Swordfish (368): 18x18, NO scale line (stock 1f).
             SWORDFISH => (18.0, 18.0, 19, -1, TIME_LEFT_DEFAULT, 0, false, false, false, RESET_STATE),
-            // `:7688-7693` — Thunder Spear (730): 18x18, stock scale 1f.
+            // `:7732-7737` — Thunder Spear (730): 18x18, stock scale 1f.
             THUNDER_SPEAR => (18.0, 18.0, 19, -1, TIME_LEFT_DEFAULT, 0, false, false, false, RESET_STATE),
             // `:8430-8437` — the jousting lances (877/878/879): 25x25,
             // `alpha = 255`, `netImportant` (the MP flag has no single-player
@@ -7393,8 +7484,8 @@ pub fn proj_data(kind: u16) -> Option<ProjData> {
             JOUSTING_LANCE | SHADOW_JOUSTING_LANCE | HALLOW_JOUSTING_LANCE => {
                 (25.0, 25.0, 19, -1, TIME_LEFT_DEFAULT, 0, false, false, false, (false, -2, false, -1, 255, 1.0))
             }
-            // `:10282-10289` — Slime Spear (1103): 18x18, scale 1.2, alpha 90.
-            SLIME_SPEAR => (18.0, 18.0, 19, -1, TIME_LEFT_DEFAULT, 0, false, false, false, (false, -2, false, -1, 90, 1.2)),
+            // `:10337-10344` — Slime Spear (1103): 21x21 (18x18 x 1.2), scale 1.2, alpha 90.
+            SLIME_SPEAR => (21.0, 21.0, 19, -1, TIME_LEFT_DEFAULT, 0, false, false, false, (false, -2, false, -1, 90, 1.2)),
             // ---- The spear family's sub-shots (S1-P-i06). They ride their
             // own aiStyles (the `AI_019_Spears` spawns, `:45891-45936`).
             // `:2198-2208` — the Mushroom Spear's spore (131): 22x22,
@@ -7669,12 +7760,13 @@ pub fn proj_data(kind: u16) -> Option<ProjData> {
             ZENITH_GRASS_SLASH => {
                 (20.0, 20.0, 152, 2, 60, 0, false, false, false, (true, -1, false, -1, 0, 1.0))
             }
-            // W4-d16 — `Projectile.cs:9890-9907` (1045, the Moon Lord
+            // W4-d16 — `Projectile.cs:9944-9960` (1045, the Moon Lord
             // whip's proc slash): 20x20, aiStyle 152, friendly,
-            // tileCollide false, ignoreWater, melee, penetrate 1, the
-            // LOCAL pair (-1), extraUpdates 1, timeLeft 24*MaxUpdates =
-            // 48, alpha 255 (`:9905`); armorPenetration 50 (`:9906`,
-            // dropped); the scale roll (`:9902`) is spawn-time.
+            // tileCollide false, ignoreWater, penetrate 1 (NO class flag —
+            // a07-misc-09-1), the LOCAL pair (-1), extraUpdates 1,
+            // timeLeft 24*MaxUpdates = 48, alpha 255 (`:9958`);
+            // armorPenetration 50 (`:9959`, dropped); the scale roll
+            // (`:9955`) is spawn-time.
             MOON_LORD_WHIP_PROC => {
                 (20.0, 20.0, 152, 1, 48, 1, false, false, false, (true, -1, false, -1, 255, 1.0))
             }
@@ -7893,10 +7985,14 @@ pub fn proj_data(kind: u16) -> Option<ProjData> {
             313 => (
                 30.0, 30.0, 26, -1, 18000, 0, true, false, false, RESET_STATE,
             ),
+            // a06-d103-2 — `Projectile.cs:10091-10099`: the DartTrap shot
+            // PoisonDartShotFromSlimes (1073): 10x10, aiStyle 1, hostile,
+            // penetrate -1, trap; the stock 3600 life / tileCollide.
+            1073 => (10.0, 10.0, 1, -1, TIME_LEFT_DEFAULT, 0, true, false, true, RESET_STATE),
             _ => return None,
         };
     let (state_local, state_local_cooldown) = match kind {
-        133 | 136 | 139 | 142 | 777 | 781 | 785 | 788 | 794 | 797 | 800 => (true, -1),
+        133 | 136 | 139 | 142 | 777 | 781 | 785 | 788 | 791 | 794 | 797 | 800 => (true, -1),
         85 => (true, -1),
         932 => (true, 60),
         // `Projectile.cs:4019-4020` — the Frost Hydra's Frost Blast (309).
@@ -7936,19 +8032,25 @@ pub fn proj_data(kind: u16) -> Option<ProjData> {
         HORNET | FLYING_IMP | TEMPEST | UFO_MINION | STARDUST_CELL | BABY_BIRD
         | SLIME_MINION | DEADLY_SPHERE | ONE_EYED_PIRATE | SOULSCOURGE_PIRATE
         | PIRATE_CAPTAIN | VAMPIRE_FROG => (true, false, 1.0),
-        RETANIMINI | SPAZMAMINI => (true, false, 0.5),
+        // `Projectile.cs:4741`/`:4757` — the Twins' minions: Retanimini takes
+        // one slot, Spazmamini none (a06-d098-2).
+        RETANIMINI => (true, false, 1.0),
+        SPAZMAMINI => (true, false, 0.0),
         STARDUST_GUARDIAN | STORM_TIGER_1 | STORM_TIGER_2 | STORM_TIGER_3 | ABIGAIL => {
             (true, false, 0.0)
         }
         // S1-P-i25: the summon-staff minions' missing identification rows —
         // every one a full slot (`minionSlots = 1f`, the cited `SetDefaults`
-        // arms), the dragon BODY segments (626/627) half a slot
-        // (`Projectile.cs:6735-6738`), the head/tail (625/628) zero (the slot
-        // block excludes them, `:16709`).
+        // arms), the dragon BODY segments 626/627 (one slot / none,
+        // `Projectile.cs:6778`; a06-d098-2), the head/tail (625/628) zero (the
+        // slot block excludes them, `:16709`).
         191 | 192 | 193 | 194 | 317 | 390 | 391 | 392 | 755 | 831 | 864 | 946 | 951
         | 970 | 1022 | 1093 | 1094 | 1112 | 1113 | 1118 | 1119 => (true, false, 1.0),
         STARDUST_DRAGON_HEAD | STARDUST_DRAGON_TAIL => (true, false, 0.0),
-        STARDUST_DRAGON_BODY_1 | STARDUST_DRAGON_BODY_2 => (true, false, 0.5),
+        // `Projectile.cs:6778` — the Stardust Dragon's body segments: 626 one
+        // slot, 627 unset (a06-d098-2).
+        STARDUST_DRAGON_BODY_1 => (true, false, 1.0),
+        STARDUST_DRAGON_BODY_2 => (true, false, 0.0),
         FROST_HYDRA | QUEEN_SPIDER | MOONLORD_TURRET | RAINBOW_CRYSTAL | FLAME_BURST_TOWER_1
         | FLAME_BURST_TOWER_2 | FLAME_BURST_TOWER_3 | BALLISTRA_TOWER_1 | BALLISTRA_TOWER_2
         | BALLISTRA_TOWER_3 | LIGHTNING_AURA_1 | LIGHTNING_AURA_2 | LIGHTNING_AURA_3
@@ -8065,8 +8167,9 @@ pub fn proj_data(kind: u16) -> Option<ProjData> {
             // W4-g2 (d5 F5): the Blood Rain's two clouds set `netImportant`
             // (`Projectile.cs:3257`/`:3265`); the drop 245 keeps false.
             || matches!(kind, BLOOD_CLOUD_MOVING | BLOOD_CLOUD_RAINING)
-            // W4-d10 — the Coin Portal sets `netImportant` (`:5881`).
-            || kind == COIN_PORTAL
+            // a07-s91-04-1 — the Coin Portal (518) sets NO `netImportant`
+            // (`Projectile.cs:5918-5927`); the old `:5881` cite was the 514
+            // Nail arm (`:5878-5887`, which sets none either).
             // W4-d12 — `Projectile.cs:6519`: the Portal gate's
             // `netImportant = true`.
             || kind == PORTAL_GUN_GATE
@@ -8512,6 +8615,27 @@ pub fn proj_data(kind: u16) -> Option<ProjData> {
             || matches!(kind, VORTEX_LIGHTNING | VORTEX_PORTAL | BLOOD_NAUTILUS_TEARS)
             // W4-d80 — the Sky Dragon's Fury shot (709, `:7516`).
             || kind == SKY_DRAGONS_FURY_SHOT
+            // a06-d096-2 — `Projectile.cs:6795-6807`: the TowerDamageBolt
+            // (629) sets `ignoreWater = true` (hostile, so the derived gate
+            // misses it).
+            || kind == TOWER_DAMAGE_BOLT
+            // a06-d103-1 — `Projectile.cs:5098`/`:5106`: the Martian turret
+            // bolt (435) and the Scrambler's bolt (436) set `ignoreWater`;
+            // both are hostile, so the derived gate misses them.
+            || matches!(kind, MARTIAN_TURRET_BOLT | BRAIN_SCRAMBLER)
+            // a06-d096-3 — `Projectile.cs:5374`: the PhantasmalBolt (462)
+            // sets `ignoreWater = true` (hostile, so the derived gate misses).
+            || kind == PHANTASMAL_BOLT
+            // a06-d097-3 — `Projectile.cs:4950`: the Typhoon (409) sets
+            // `ignoreWater = true` (its sibling electrosphere 443 already
+            // rides the overlay above).
+            || kind == TYPHOON
+            // a06-d098-1 — `Projectile.cs:8907`: the Fairy Queen's shot (932)
+            // sets `ignoreWater = true`.
+            || kind == 932
+            // a06-d095-1 — `Projectile.cs:5255`: the SaucerLaser (449) sets
+            // `ignoreWater = true`.
+            || kind == SAUCER_LASER
             // S1-E-21h d76 DOC-SWEEP — `Projectile.cs:10085`: the Bird
             // Droppings (1080) sets `ignoreWater = true`.
             || kind == BIRD_DROPPINGS,
@@ -8576,8 +8700,9 @@ pub fn proj_data(kind: u16) -> Option<ProjData> {
             || is_counterweight(kind)
             || FLAIL_KINDS.contains(&kind)
             // W4-d17 — `DefaultToShortsword` sets melee (`Projectile.cs:10783`):
-            // the rapier-stab family (802/842/938-945/1127).
-            || matches!(kind, GLADIUS_STAB | RULER_STAB | SHORTSWORD_STAB_FIRST..=SHORTSWORD_STAB_LAST | CHLOROPHYTE_SABER_STAB)
+            // the rapier-stab family (802/842/938-945/1127) — the shared
+            // helper's set (a06-d092-2).
+            || is_rapier_stab(kind)
             // W4-d17 — `Projectile.cs:8227`: the First Fractal (857) sets
             // `melee = true`.
             || kind == FIRST_FRACTAL
@@ -8632,9 +8757,6 @@ pub fn proj_data(kind: u16) -> Option<ProjData> {
                     // W4-d7 wiring — the Flairon recall head's `melee = true`
                     // (`Projectile.cs:4855`).
                     | FLAIRON_HEAD
-                    // W4-d7 wiring (F4) — the Ale's `melee = true`
-                    // (`Projectile.cs:7170`).
-                    | ALE
                     // W4-d21 — the thrown melee weapons (1082/1083,
                     // `:10102`/`:10112`) + the blade slam (1129, `:10593`).
                     | ANTLION_CLAW | STYLIST_SCISSORS | CHLOROPHYTE_CLAYMORE_BLADE_SLAM
@@ -8674,10 +8796,11 @@ pub fn proj_data(kind: u16) -> Option<ProjData> {
                     // (`:7427`) and the volley shot (`:7514`).
                     | MONK_STAFF_T1_EXPLOSION | MONK_STAFF_T2 | MONK_STAFF_T2_GHAST
                     | MONK_STAFF_T3 | MONK_STAFF_T3_ALT | MONK_STAFF_T3_ALT_SHOT
-                    // W4-d16 — the three melee aiStyle-152 slashes: the
-                    // Muramasa (`:9216`), the Blade of Grass (`:9278`),
-                    // the Moon Lord whip proc (`:9898`).
-                    | ZENITH_MURAMASA_SLASH | ZENITH_GRASS_SLASH | MOON_LORD_WHIP_PROC
+                    // W4-d16 — the two melee aiStyle-152 slashes: the
+                    // Muramasa (`:9216`) and the Blade of Grass (`:9278`).
+                    // a07-misc-09-1 — the Moon Lord whip proc (1045) sets
+                    // NO class flag (`Projectile.cs:9944-9960`).
+                    | ZENITH_MURAMASA_SLASH | ZENITH_GRASS_SLASH
                     // W4-d19 — the Zenith illusions (`:8863`/`:10271`) and
                     // the seven aiStyle-190 slashes (`:9304`/`:9360`/
                     // `:9377`/`:9394`/`:9472`/`:9864`/`:10549`).
@@ -8757,6 +8880,9 @@ pub fn proj_data(kind: u16) -> Option<ProjData> {
             // :3295`), its shrapnel (249, `:3320`) and the Bone Shard (1124,
             // `:10523`). All three rows carry the C# `this.ranged = true`.
                 | STYNGER | STYNGER_SHRAPNEL | BONE_SHARD
+            // a07-thr-03-1 — the Ale (669) sets `ranged = true` and NO
+            // `melee` (`Projectile.cs:7205-7215`, `:7212`).
+                | ALE
         ),
         magic: matches!(
             kind,
@@ -8781,6 +8907,9 @@ pub fn proj_data(kind: u16) -> Option<ProjData> {
                 // W4-d1 — `Projectile.cs:5677`: the Crystal Vile Shard pair's
                 // `magic = true` (the shared `:5667-5680` arm).
                 | CRYSTAL_VILE_HEAD | CRYSTAL_VILE_SHAFT
+                // a06-d101-1 — `Projectile.cs:1675`/`:1689`: the hostile
+                // EyeLaser (83) and PinkLaser (84) set `magic = true` too.
+                | EYE_LASER | PROBE_LASER
                 | BALL_OF_FIRE | MAGIC_MISSILE | GREEN_LASER | WATER_BOLT | FLAMELASH
                 | DEMON_SCYTHE | RAINBOW_ROD_BULLET | ICE_BLOCK | PURPLE_LASER
                 | CRYSTAL_STORM | CURSED_FLAME_FRIENDLY
@@ -8967,10 +9096,12 @@ pub const STARDUST_GUARDIAN: u16 = 623;
 /// the aiStyle-121 steering half (`Projectile.cs:42862-42992`), a 0-slot summon.
 pub const STARDUST_DRAGON_HEAD: u16 = 625;
 /// `ProjectileID.StardustDragon2` (626) — the first BODY segment
-/// (`ProjectileID.cs:1806`): 0.5 slots, the key-linked follow half.
+/// (`ProjectileID.cs:1806`): 1.0 slot (`minionSlots = 1`), the key-linked
+/// follow half.
 pub const STARDUST_DRAGON_BODY_1: u16 = 626;
 /// `ProjectileID.StardustDragon3` (627) — the second BODY segment
-/// (`ProjectileID.cs:1808`): 0.5 slots, the key-linked follow half.
+/// (`ProjectileID.cs:1808`): 0 slots (SetDefaults leaves it unset), the
+/// key-linked follow half.
 pub const STARDUST_DRAGON_BODY_2: u16 = 627;
 /// `ProjectileID.StardustDragon4` (628) — the chain TAIL (`ProjectileID.cs:1810`):
 /// 0 slots; its contact with the HEAD kills both (`Projectile.cs:43022-43027`).
@@ -9140,8 +9271,8 @@ pub const LIGHT_PET_PROJ: &[u16] = &[18, 500, 72, 87, 86, 211, 492, 650, 702, 89
 /// W4-d9 wiring: the 3043 MagicLantern light-pet arm (`:53242-53245`) joins
 /// the list — the same `AddBuff(sItem.buffType, 3600)` grant.
 pub const MINION_STAFF_PET_BUFF_ITEMS: &[u16] = &[
-    1157, 1309, 1802, 2364, 2365, 2535, 2551, 2584, 2621, 2749, 3043, 3249, 3474, 3531, 4269, 4273,
-    4281, 4607, 4758, 5005, 5069, 5114, 5456, 5663, 5664, 6148, 6149, 6161, 6164,
+    1157, 1309, 1802, 2364, 2365, 2535, 2551, 2584, 2587, 2621, 2749, 3043, 3249, 3474, 3531,
+    4269, 4273, 4281, 4607, 4758, 5005, 5069, 5114, 5456, 5663, 5664, 6148, 6149, 6161, 6164,
 ];
 
 /// W4-d13 — `ItemCheck_ApplyPetBuffs`' PET-item rows: the same use-start
@@ -10246,8 +10377,13 @@ mod tests {
             assert!(spawnable_kinds().contains(&kind), "kind {kind} packs");
         }
         // The 1073 DartTrap shot is NOT a phaseblade (`:10038-10046`:
-        // 10x10 aiStyle 1 hostile trap — a different lane's row).
-        assert!(proj_data(1073).is_none(), "the 1073 stays out of the set");
+        // 10x10 aiStyle 1 hostile trap) — but it has its own row (a06-d103-2).
+        let dart = proj_data(1073).expect("the 1073 row");
+        assert_eq!((dart.w, dart.h), (10.0, 10.0), ":10093-10094");
+        assert_eq!(dart.ai_style, 1, ":10095");
+        assert_eq!(dart.penetrate, -1, ":10097");
+        assert!(dart.trap, ":10098");
+        assert!(!dart.ignore_water, "the arm sets none");
     }
 
     /// W4-g2 reconciliation — the four sibling rows the first census missed
@@ -10290,8 +10426,9 @@ mod tests {
         assert!(bolt.tile_collide, "the stock :775");
         assert!(!bolt.arrow && !bolt.trap);
         let bomb = proj_data(CANNON_BOMB).expect("the 178 row");
-        assert_eq!(bomb.penetrate, -1, ":2647");
-        assert_eq!(bomb.time_left, 2, ":2648");
+        assert_eq!(bomb.penetrate, -1, ":2681");
+        assert_eq!(bomb.time_left, 2, ":2682");
+        assert_eq!(bomb.alpha, 255, ":2680");
         // The aiStyle-1 slice-B fade consumes the 255 spawn: 255 - 17*15 = 0
         // clamps on tick 18 (`:54096-54100`); the trailing-mode row keeps 0
         // (`ProjectileID.cs:521` lists 601 -> 0).
@@ -10599,10 +10736,9 @@ mod tests {
         let d = proj_data(MARTIAN_TURRET_BOLT).expect("the 435 row");
         assert_eq!((d.w, d.h), (10.0, 10.0), ":5058-5059");
         assert_eq!(d.ai_style, 1, ":5060");
-        // `:5062` sets `ignoreWater = true`, but the port derives the field
-        // for minions/sentries only (no per-row slot yet — the documented
-        // S1-D-5 deviation). Pin the current value so the gap stays visible.
-        assert!(!d.ignore_water, ":5062 (unmodeled, S1-D-5)");
+        // `:5062` sets `ignoreWater = true`; the explicit overlay carries it
+        // (a06-d103-1) even though 435 is hostile rather than a minion.
+        assert!(d.ignore_water, ":5062");
         assert_eq!(d.penetrate, 1, ":774 stock");
         assert!(d.tile_collide, ":775 stock");
         assert_eq!(d.time_left, 3600, ":787 stock");
@@ -10613,9 +10749,8 @@ mod tests {
         // `Main.projFrames[435] = 4` (`Main.cs:8532`) — the sheet slices 4.
         assert_eq!(proj_frames(MARTIAN_TURRET_BOLT), 4);
         // The Scrambler twin (436) has the identical `SetDefaults` shape
-        // (both arms write 10x10/aiStyle 1/hostile; the unmodeled
-        // ignoreWater is the documented S1-D-5 gap), so the two data rows
-        // are equal by construction.
+        // (both arms write 10x10/aiStyle 1/hostile/ignoreWater), so the two
+        // data rows are equal by construction.
         assert_eq!(proj_data(MARTIAN_TURRET_BOLT), proj_data(BRAIN_SCRAMBLER));
     }
 

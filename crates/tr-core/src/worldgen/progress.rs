@@ -25,7 +25,7 @@
 /// One executed step's progress message — the `progress.Message` assignment
 /// inside the pass's `AddGenerationPass` body. `Gen(i)` is `Lang.gen[i]`
 /// (`LegacyWorldGen.i`), `Key(k)` is `Language.GetTextValue(k)`.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum PassMessage {
     Gen(u32),
     Key(&'static str),
@@ -52,7 +52,17 @@ impl PassMessage {
 /// (Terrain ×2, Micro Biomes ×2, Shell Piles ×2) share the pass's message —
 /// the C# sets it once per pass, the port's split steps re-set the same
 /// string (a no-op on the drawn text).
-pub fn step_message(step: &str) -> Option<PassMessage> {
+///
+/// One arm per step: `unreachable_patterns` is denied here so a duplicate row
+/// (an unreachable arm with the same value) fails the build instead of
+/// silently rotting the table (`a01-s55-3`'s eleven copy-paste rows).
+///
+/// This is the CLASSIC (seed-blind) feed. The special-seed passes reassign
+/// `progress.Message` later in the same pass body; [`step_message_with_flags`]
+/// carries those overrides (`a01-s55-4`), and [`step_message`] delegates here
+/// with no seed flags so existing callers keep the classic text.
+#[deny(unreachable_patterns)]
+fn classic_step_message(step: &str) -> Option<PassMessage> {
     Some(match step {
         // TerrainPass.cs:59 — both terrain steps are the one TerrainPass.
         "terrain height map" | "terrain fill" => PassMessage::Gen(0),
@@ -133,8 +143,6 @@ pub fn step_message(step: &str) -> Option<PassMessage> {
         "clean up dirt" => PassMessage::Gen(25),
         // WorldGen.cs:15180.
         "ocean caves" => PassMessage::Gen(90),
-        // WorldGen.cs:15256 (W4-g36 A2).
-        "clean up dirt" => PassMessage::Gen(25),
         // WorldGen.cs:17845 (Jungle Trees).
         "underground jungle trees" => PassMessage::Gen(83),
         // WorldGen.cs:17215.
@@ -160,19 +168,17 @@ pub fn step_message(step: &str) -> Option<PassMessage> {
         // W4-g37 B1/B2/B3/B4/B5 KEEP-ONE (matrix-88 §2.7-2.11): the statues /
         // surface chests / water chests / cave walls / floating island houses
         // arms are d103/g44-owned (the d103 arms sit below) — g37's duplicate
-        // rows dropped. B6/B7/B8/B9 (quick cleanup / hellforge / spreading
-        // grass / surface ore and stone) are d104-owned, unmerged at this gate;
-        // the arms stay for the loading feed when d104 lands.
+        // rows dropped. B6/B7/B8 (quick cleanup / hellforge / spreading grass)
+        // are d104-owned, unmerged at this gate; the arms stay for the loading
+        // feed when d104 lands. B9 (surface ore and stone) sets only
+        // `progress.Set(1.0)` — no message (`WorldGen.cs:18576-18641`) — so it
+        // is absent from the table and the feed keeps the previous gen[37].
         // WorldGen.cs:17879 (W4-g37 B6).
         "quick cleanup" => PassMessage::Key("WorldGeneration.QuickCleanup"),
         // WorldGen.cs:18191 (W4-g37 B7).
         "hellforge" => PassMessage::Gen(36),
         // WorldGen.cs:18241 (W4-g37 B8).
         "spreading grass" => PassMessage::Gen(37),
-        // WorldGen.cs:18447 (W4-g37 B9 — the pass sets progress.Set(1.0) with
-        // no message; the slot keeps the prior step's message in vanilla, so
-        // the port maps it to the same Gen(37) row for the loading feed).
-        "surface ore and stone" => PassMessage::Gen(37),
         // WorldGen.cs:18524 (FallenLogsAndWaterFeatures - Lang.gen[85]).
         "fallen log" => PassMessage::Gen(85),
         // WorldGen.cs:18663 (Traps - Lang.gen[34]; the no-traps seed's
@@ -225,41 +231,20 @@ pub fn step_message(step: &str) -> Option<PassMessage> {
         "statues" => PassMessage::Gen(29),
         // WorldGen.cs:17134 (Surface Chests).
         "surface chests" => PassMessage::Gen(31),
-        // WorldGen.cs:17249 (Water Chests / UnderwaterChests).
-        "water chests" => PassMessage::Gen(33),
         // WorldGen.cs:17718 (Cave Walls / CaveWallsInEnclosedSpaces).
         "cave walls" => PassMessage::Gen(63),
         // WorldGen.cs:15480.
         "living trees" => PassMessage::Key("WorldGeneration.LivingTrees"),
         // WorldGen.cs:15721 (W4-g36 A4 — the same LivingTrees message).
         "wood tree walls" => PassMessage::Key("WorldGeneration.LivingTrees"),
-        // WorldGen.cs:17863 (Floating Island Houses, W4-d104).
-        "floating island houses" => PassMessage::Key("WorldGeneration.FloatingIslandHouses"),
-        // WorldGen.cs:17879 (Quick Cleanup, W4-d104).
-        "quick cleanup" => PassMessage::Key("WorldGeneration.QuickCleanup"),
-        // WorldGen.cs:18191 — Lang.gen[36] (Hellforge, W4-d104).
-        "hellforge" => PassMessage::Gen(36),
-        // WorldGen.cs:18241 — Lang.gen[37] (Spreading Grass, W4-d104).
-        "spreading grass" => PassMessage::Gen(37),
-        // WorldGen.cs:18451 — the pass sets only progress.Set(1.0), no
-        // message (Surface Ore and Stone, W4-d104): absent from the table.
+        // Surface Ore and Stone (W4-d104) sets only `progress.Set(1.0)` — no
+        // message (`WorldGen.cs:18576-18641`): absent from the table.
         // WorldGen.cs:18524 — Lang.gen[85] (Place Fallen Log, W4-d104).
         "place fallen log" => PassMessage::Gen(85),
-        // WorldGen.cs:18663 — Lang.gen[34] (Traps, W4-d104; the noTraps
-        // Lang.gen[91] arm is the seed lane's).
-        "traps" => PassMessage::Gen(34),
-        // WorldGen.cs:18792 — Lang.gen[89] (Piles, W4-d104).
-        "piles" => PassMessage::Gen(89),
         // WorldGen.cs:19460 — the Spawn Point pass sets only
         // progress.Set(1.0), no message (W4-d104): absent from the table.
-        // WorldGen.cs:15721 (W4-d102) — the same key as Living Trees.
-        "wood tree walls" => PassMessage::Key("WorldGeneration.LivingTrees"),
         // WorldGen.cs:19944.
         "trees" => PassMessage::Gen(40),
-        // WorldGen.cs:19902 (SunflowersPart2).
-        "sunflowers" => PassMessage::Gen(39),
-        // WorldGen.cs:19973 (AlchemyHerbs).
-        "herbs" => PassMessage::Gen(41),
         // WorldGen.cs:19981-19994 (DyePlants) sets no progress.Message —
         // only progress.Set(1.0) — so the step carries none (the C# keeps
         // the previous pass's message).
@@ -281,9 +266,214 @@ pub fn step_message(step: &str) -> Option<PassMessage> {
         "remove broken traps" => PassMessage::Gen(82),
         // WorldGen.cs:22145 — `Lang.gen[86]`.
         "final cleanup" => PassMessage::Gen(86),
-        // WorldGen.cs:22489 — the GenerateWorld tail's own message
-        // (the port's world-tail step is that tail's stand-in).
+        // WorldGen.cs:22339 — the same FinalCleanup head (`Lang.gen[86]`): the
+        // port splits that one pass into `final cleanup` + `seed finish`, so
+        // the Finish*/ShimmerCleanUp/LiquidCheck work re-asserts gen[86]. The
+        // C# raises gen[87] only as the pass's LAST statement (`:22687`) —
+        // after that work — which is what the `world tail` row carries.
+        "seed finish" => PassMessage::Gen(86),
+        // WorldGen.cs:22687 - `Lang.gen[87]`, the LAST statement of the
+        // FinalCleanup pass (after `FinalizeSecretSeeds`, `ShimmerCleanUp`
+        // and the LiquidCheck sweep). The port's `world tail` step carries the
+        // GenerateWorld tail and runs AFTER `seed finish` in
+        // `EXECUTED_PIPELINE` (a01-s23-2), so the text now appears exactly at
+        // the C#'s point: after the sweep, never during it.
         "world tail" => PassMessage::Gen(87),
         _ => return None,
     })
+}
+
+/// The classic feed with no seed flags — what [`step_message`] resolves to.
+pub fn step_message(step: &str) -> Option<PassMessage> {
+    classic_step_message(step)
+}
+
+/// The seed-aware feed (`a01-s55-4`): the special-seed lanes that reassign
+/// `progress.Message` AFTER the pass's classic assignment. Only the steps
+/// whose C# pass has a seed-dependent later write are overridden; every other
+/// step falls through to [`classic_step_message`].
+///
+/// The last assignment wins, so every arm below is the C# pass's FINAL
+/// message for that lane:
+/// * `traps` — `:18792` `Lang.gen[34]`, then `:18793-18795`
+///   `Lang.gen[91]` under `noTrapsWorldGen`.
+/// * `settle liquids` / `settle liquids again` — `:16241-16245` /
+///   `:21432-21435` raise `WorldGeneration.WaterFeatures` after
+///   `Lang.gen[27]` when `SecretSeed.extraLiquid.Enabled`.
+/// * `place fallen log` — `:18646-18653`: the extra-liquid arm first (also
+///   gated on `!roundLandmasses`), then `Lang.gen[85]` only when the surface
+///   exists; `NO_SURFACE` keeps the earlier text (or none).
+/// * `spike pits` / `shell piles` — the shared
+///   `ShellPilesMarblePilesAndSpikePits` pass: `MarblePiles` (`:16371`,
+///   `dontStarveWorldGen`), then `AddSpikeCaves`'s `SpikeCaves` (`:16404`,
+///   `noTrapsAndForTheWorthyNoCelebration`, `:24350`), then `ShellPiles`
+///   (`:16408`, only when `!notTheBees`, so it wins when written).
+pub fn step_message_with_flags(
+    step: &str,
+    flags: crate::seeds::SeedFlags,
+    micro_flags: crate::seeds::MicroSeedFlags,
+) -> Option<PassMessage> {
+    use crate::seeds::{MicroSeedFlags, SeedFlags};
+    match step {
+        "traps" if flags.contains(SeedFlags::NO_TRAPS) => Some(PassMessage::Gen(91)),
+        "settle liquids" | "settle liquids again"
+            if micro_flags.contains(MicroSeedFlags::EXTRA_LIQUID) =>
+        {
+            Some(PassMessage::Key("WorldGeneration.WaterFeatures"))
+        }
+        "place fallen log" => {
+            // `:18651-18653` — the surface arm writes LAST, so it wins
+            // whenever the surface exists; the `:18646-18648` extra-liquid
+            // text stands only on a surface-less world.
+            if !micro_flags.contains(MicroSeedFlags::NO_SURFACE) {
+                Some(PassMessage::Gen(85))
+            } else if micro_flags.contains(MicroSeedFlags::EXTRA_LIQUID)
+                && !micro_flags.contains(MicroSeedFlags::ROUND_LANDMASSES)
+            {
+                Some(PassMessage::Key("WorldGeneration.WaterFeatures"))
+            } else {
+                None
+            }
+        }
+        "spike pits" | "shell piles" => {
+            if !flags.contains(SeedFlags::NOT_THE_BEES) {
+                Some(PassMessage::Key("WorldGeneration.ShellPiles"))
+            } else if flags.no_traps_and_for_the_worthy_no_celebration() {
+                Some(PassMessage::Key("WorldGeneration.SpikeCaves"))
+            } else if flags.contains(SeedFlags::DONT_STARVE) {
+                Some(PassMessage::Key("WorldGeneration.MarblePiles"))
+            } else {
+                None
+            }
+        }
+        _ => classic_step_message(step),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The dedupe witnesses: the eleven formerly duplicated rows resolve to
+    /// their single surviving arm, and Surface Ore and Stone — which sets only
+    /// `progress.Set(1.0)` in the C# — stays off the table, so the feed keeps
+    /// the previous step's `gen[37]`.
+    #[test]
+    fn step_message_table_has_one_arm_per_step() {
+        let cases = [
+            ("clean up dirt", PassMessage::Gen(25)),
+            (
+                "quick cleanup",
+                PassMessage::Key("WorldGeneration.QuickCleanup"),
+            ),
+            ("hellforge", PassMessage::Gen(36)),
+            ("spreading grass", PassMessage::Gen(37)),
+            ("traps", PassMessage::Gen(34)),
+            ("piles", PassMessage::Gen(89)),
+            ("sunflowers", PassMessage::Gen(39)),
+            ("herbs", PassMessage::Gen(41)),
+            ("water chests", PassMessage::Gen(33)),
+            (
+                "floating island houses",
+                PassMessage::Key("WorldGeneration.FloatingIslandHouses"),
+            ),
+            (
+                "wood tree walls",
+                PassMessage::Key("WorldGeneration.LivingTrees"),
+            ),
+        ];
+        for (name, want) in cases {
+            assert_eq!(step_message(name), Some(want), "{name}");
+        }
+        assert!(step_message("surface ore and stone").is_none());
+        assert!(step_message("not a step").is_none());
+        // The FinalCleanup split (`a01-s23-2`): the `seed finish` step is the
+        // pass's Finish*/ShimmerCleanUp/LiquidCheck tail, so it keeps gen[86];
+        // gen[87] rides the `world tail` row (`WorldGen.cs:22687`).
+        assert_eq!(step_message("seed finish"), Some(PassMessage::Gen(86)));
+        assert_eq!(step_message("world tail"), Some(PassMessage::Gen(87)));
+    }
+
+    /// `a01-s55-4`: the seed-dependent last writes — the classic table stays
+    /// untouched (`step_message`), and the flagged feed takes the C# pass's
+    /// final assignment for each lane.
+    #[test]
+    fn step_message_with_flags_takes_the_seed_override() {
+        use crate::seeds::{MicroSeedFlags, SeedFlags};
+        let none = SeedFlags::none();
+        let no_micro = MicroSeedFlags::none();
+        // Classic flags resolve exactly like the seed-blind table.
+        for step in ["traps", "settle liquids", "place fallen log", "shell piles"] {
+            assert_eq!(
+                step_message_with_flags(step, none, no_micro),
+                step_message(step),
+                "{step}"
+            );
+        }
+        // Traps: `noTrapsWorldGen` rewrites gen[34] to gen[91] (`:18793`).
+        assert_eq!(
+            step_message_with_flags("traps", SeedFlags::from(SeedFlags::NO_TRAPS), no_micro),
+            Some(PassMessage::Gen(91))
+        );
+        // Settle: `extraLiquid` rewrites gen[27] to WaterFeatures (`:16241`,
+        // `:21432`).
+        let liquid = MicroSeedFlags::from_sum(MicroSeedFlags::EXTRA_LIQUID);
+        for step in ["settle liquids", "settle liquids again"] {
+            assert_eq!(
+                step_message_with_flags(step, none, liquid),
+                Some(PassMessage::Key("WorldGeneration.WaterFeatures")),
+                "{step}"
+            );
+        }
+        // Place Fallen Log: the surface arm writes LAST (`:18653`), so an
+        // extra-liquid world WITH a surface still ends on gen[85]; only the
+        // surface-less world keeps the earlier WaterFeatures text
+        // (`:18646-18648`).
+        assert_eq!(
+            step_message_with_flags("place fallen log", none, liquid),
+            Some(PassMessage::Gen(85))
+        );
+        let liquid_no_surface = MicroSeedFlags::from_sum(
+            MicroSeedFlags::EXTRA_LIQUID | MicroSeedFlags::NO_SURFACE,
+        );
+        assert_eq!(
+            step_message_with_flags("place fallen log", none, liquid_no_surface),
+            Some(PassMessage::Key("WorldGeneration.WaterFeatures"))
+        );
+        let dry_no_surface = MicroSeedFlags::from_sum(MicroSeedFlags::NO_SURFACE);
+        assert_eq!(
+            step_message_with_flags("place fallen log", none, dry_no_surface),
+            None
+        );
+        // Shell/spike: `!notTheBees` writes ShellPiles last (`:16408`); a
+        // not-the-bees no-traps FTW world gets SpikeCaves (`:16404`, gate at
+        // `:11152`: `noTrapsWorld && getGoodWorld && !tenthAnniversaryWorld`);
+        // a not-the-bees Don't Starve world gets MarblePiles (`:16371`, written
+        // before AddSpikeCaves and left standing only when `notTheBees`
+        // suppresses the `:16408` ShellPiles write).
+        assert_eq!(
+            step_message_with_flags("shell piles", none, no_micro),
+            Some(PassMessage::Key("WorldGeneration.ShellPiles"))
+        );
+        let bees_no_traps_ftw = SeedFlags::from(
+            SeedFlags::NOT_THE_BEES | SeedFlags::FOR_THE_WORTHY | SeedFlags::NO_TRAPS,
+        );
+        assert_eq!(
+            step_message_with_flags("spike pits", bees_no_traps_ftw, no_micro),
+            Some(PassMessage::Key("WorldGeneration.SpikeCaves"))
+        );
+        assert_eq!(
+            step_message_with_flags(
+                "shell piles",
+                SeedFlags::from(SeedFlags::DONT_STARVE | SeedFlags::NOT_THE_BEES),
+                no_micro
+            ),
+            Some(PassMessage::Key("WorldGeneration.MarblePiles"))
+        );
+        // not-the-bees with no spike-cave lane keeps the pass silent.
+        assert_eq!(
+            step_message_with_flags("shell piles", SeedFlags::from(SeedFlags::NOT_THE_BEES), no_micro),
+            None
+        );
+    }
 }

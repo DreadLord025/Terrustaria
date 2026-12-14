@@ -36,11 +36,15 @@
 //!
 //! RNG by construction:
 //! - The fairy head consumes exactly ONE `Next(6)` per tick (`:24395`);
-//!   on a hit the `Dust.NewDust` call's INTERNAL rolls are pool-occupancy
-//!   gated (`Dust.cs:114-152`) and skip with the unported dust layer —
-//!   the `projectile_ai026_a` wisp-dust precedent (its module doc), NOT
-//!   the empress six-draw form. The `velocity *= 0.3f` / shader writes
-//!   (`:24407-24408`) are dust-visual state, skipped with it.
+//!   on a hit the `Dust.NewDust` default block adds SIX draws that run on
+//!   every spawn regardless of `Main.dust` occupancy — the two box
+//!   `Next(w-4)`/`Next(h-4)` (`Dust.cs:177-178`; dimensions clamped to 5,
+//!   `:160-169`), the velocity `Next(-20, 21)` pair (`:179-180`), the
+//!   frame `Next(3)` (`:182`) and the scale `Next(-20, 21)` (`:197`). The
+//!   pool-pressure bands (`:121-155`) only ADD draws. The `velocity *=
+//!   0.3f` / shader writes (`:24407-24408`) are dust-visual state, skipped
+//!   with the unported dust layer; the six draws are consumed by
+//!   `new_dust_draws` (the `projectile_ai_geyser` helper).
 //! - The orb arm draws NOTHING.
 //!
 //! CODE-ONLY MODE (W4-d2): the witness tests at the bottom are WRITTEN
@@ -61,6 +65,25 @@ use crate::projectile::{safe_normalize, Projectile, BLUE_FAIRY, GREEN_FAIRY, PIN
 /// The aiStyle-11 kinds (`Projectile.cs:993-1007`/`:1522-1535`/
 /// `:1674-1701` — the style's whole SetDefaults census).
 pub(crate) const LIGHT_PET_KINDS: [u16; 4] = [SHADOW_ORB, BLUE_FAIRY, PINK_FAIRY, GREEN_FAIRY];
+
+/// `Dust.NewDust`'s six default-block draws (`Dust.cs:177-182`, `:197`):
+/// the two box `Next(w-4)`/`Next(h-4)` (dimensions clamped to 5,
+/// `:160-169`), the velocity `Next(-20, 21)` pair, the frame `Next(3)`,
+/// then the scale `Next(-20, 21)`. The call at `:24624` runs these on
+/// EVERY hit regardless of pool pressure (the occupancy bands `:121-155`
+/// only add draws), so the draws must ride the pass's stream. The dust
+/// body itself is a skipped visual; the ChildSafety re-type (`:201-220`)
+/// stays with the dust layer (`ChildSafety.Disabled == true`).
+fn new_dust_draws(rng: &mut dyn DropRng, width: i32, height: i32) {
+    let w = width.max(5);
+    let h = height.max(5);
+    let _ = rng.next_max(w - 4); // `:177` position.X
+    let _ = rng.next_max(h - 4); // `:178` position.Y
+    let _ = rng.next_range(-20, 21); // `:179` velocity.X
+    let _ = rng.next_range(-20, 21); // `:180` velocity.Y
+    let _ = rng.next_max(3); // `:182` frame.Y
+    let _ = rng.next_range(-20, 21); // `:197` scale
+}
 
 /// One aiStyle-11 tick: the AI body (`Projectile.cs:24371-24500`) plus
 /// the free-move integration and the direction flip. `player` is the
@@ -96,10 +119,16 @@ pub(crate) fn light_pet_step(p: &mut Projectile, player: Option<&Player>, rng: &
             p.frame = 0;
         }
         // `:24395-24409` — the 1-in-6 dust gate. The explicit Next(6)
-        // rides the pass's stream; the NewDust internals skip with the
+        // rides the pass's stream; a hit then runs the SAME
+        // `Dust.NewDust(base.position, width, height, num80, 0f, 0f, 200,
+        // default, 0.8f)` call (`:24624`), whose six default-block draws
+        // are unconditional, so `new_dust_draws` consumes them here too.
+        // The dust slot / `velocity *= 0.3f` / shader writes stay with the
         // dust layer (module doc).
         if rng.next_range(0, 6) == 0 {
             // num81 = 56 / 73 (86) / 74 (87) — the dust type, visual only.
+            // `width`/`height` are the projectile box (18×18 fairies).
+            new_dust_draws(rng, p.w as i32, p.h as i32);
         }
     } else {
         // `:24413` — the orb's spin.
@@ -321,8 +350,9 @@ mod tests {
 
     #[test]
     fn the_fairy_dust_gate_mirrors_the_unified_stream() {
-        // `:24395` — ONE Next(6) per fairy tick, in tick order; the
-        // mirror consumes the identical stream (the rabid-roll pattern).
+        // `:24395` — ONE Next(6) per fairy tick, in tick order; on a hit
+        // the six `Dust.NewDust` default-block draws follow (`:24624`).
+        // The mirror consumes the identical stream (the rabid-roll pattern).
         let mut p = pet(GREEN_FAIRY);
         let pl = owner();
         let mut rng = UnifiedRandom::new(1234);
@@ -340,7 +370,24 @@ mod tests {
         // The arm itself consumes exactly one (0,6) per tick.
         let mut rec = Recorder { draws: Vec::new(), next: 1 };
         light_pet_step(&mut p, Some(&pl), &mut rec);
-        assert_eq!(rec.draws, vec![(0, 6)]);
+        assert_eq!(rec.draws, vec![(0, 6)], "a miss ends the tick's draws");
+        // A HIT runs `Dust.NewDust` (`:24624`): its six default-block draws
+        // are unconditional (`Dust.cs:177-182`, `:197`), never skipped.
+        let mut hit = Recorder { draws: Vec::new(), next: 0 };
+        light_pet_step(&mut p, Some(&pl), &mut hit);
+        assert_eq!(
+            hit.draws,
+            vec![
+                (0, 6),    // `:24613` the 1-in-6 gate
+                (0, 14),   // `Dust.cs:177` position.X (18 − 4)
+                (0, 14),   // `:178` position.Y (18 − 4)
+                (-20, 21), // `:179` velocity.X
+                (-20, 21), // `:180` velocity.Y
+                (0, 3),    // `:182` frame.Y
+                (-20, 21), // `:197` scale
+            ],
+            "a hit tick adds the six NewDust default-block draws"
+        );
         let _ = hits;
     }
 

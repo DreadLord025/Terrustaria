@@ -45,7 +45,10 @@
 //!
 //! Determinism — the machine's own AI body is RNG-free:
 //! [`assemble_wyvern_chain`], [`wyvern_head_step`] and
-//! [`wyvern_follower_step`] draw NOTHING, and the witness test pins that.
+//! [`wyvern_follower_step`] take no RNG parameter and read no global
+//! generator. No test can pin that absence (an unchanged-`UnifiedRandom`
+//! assertion around a call that never receives the stream is vacuous —
+//! the old witness was removed); the death half is the death pass's.
 //! The 87-92 arm of `AI_006_Worms` itself has no `Main.rand` draw: the 117
 //! leech dust (`:50974`), the 454-459/621-623 fade dust
 //! (`:50993`/`:51015`/`:51024`), the 402 stardust burst (`:51043-51058`),
@@ -62,16 +65,16 @@
 //! death half (`:88921-88932`) — 10 `Dust.NewDust` calls at six draws each
 //! (two box, two velocity, frame, scale; `ChildSafety.Disabled` skips the
 //! seventh) = 60 draws, then `Next(1,4)` and one `Next(11,14)` per gore
-//! (1..=3) → 62-64 draws per dying link. The port models the orphan death
-//! as `hp = 0` without spawning the dust/gore (the recorded cosmetic skip,
-//! ANALYSIS "The Wyvern family"), so every link death leaves the global
-//! `Main.rand` stream 62-64 draws short of the C# (14+1 per boss). The RNG
-//! is not threaded through this module because the caller's `UpdateNpcs`
-//! stream lives in `world_sim/npcs.rs` (another lane). So
-//! [`assemble_wyvern_chain`], [`wyvern_head_step`] and
-//! [`wyvern_follower_step`] take no RNG parameter; the witness test pins a
-//! seeded `UnifiedRandom` bit-identical across them (it does not exercise
-//! the orphan death).
+//! (1..=3) → 62-64 draws per dying link. The port models the orphan death as
+//! `hp = 0` and pays the death half on the death retain instead of inside the
+//! AI: `npc_death_dust::death_dust`'s `87` arm (the 88-92 segments fold onto
+//! the head's cs_id, `NPC.cs:88909`) draws the 10 dust puffs, and
+//! `npc_hit_effect_d::wyvern_death` draws the gore tail (`Next(1,4)` + one
+//! `Next(11,14)` per gore). Every link death
+//! therefore consumes the same 62-64 draws as the C#, one batched tick later
+//! than the C#'s within-AI call (the recorded S1-E-21c batch deviation).
+//! This module holds no RNG: the machine is RNG-free and the draws live in
+//! the death pass.
 //!
 //! Pool indices: the C# links are `Main.npc` slot indices (`ai[0]` the
 //! follower, `ai[1]` the leader, `ai[3]`/`realLife` the head). The port's
@@ -97,8 +100,8 @@
 //! 1`, runs the orphan deaths (`:51425-51433` / `:51468-51475`) and the
 //! noGravity/noTileCollide integration tail (`NPC.cs:90494-90498`). The
 //! `realLife` mirror rides `shares_carrier_life` + `carrier_index` (the
-//! pool already carries it); the death-gore draws stay the documented
-//! cosmetic skip (ANALYSIS).
+//! pool already carries it); the death half's draws are the death pass's
+//! (`npc_death_dust` + `npc_hit_effect_d::wyvern_death`).
 
 use crate::npc::{Npc, NpcKind};
 use crate::npc_target::{target_closest, TargetCandidate};
@@ -166,9 +169,10 @@ pub const WYVERN_ACCEL: f32 = 0.25;
 /// assembly time (the sim assembles on the spawn tick), so the copy is
 /// the identity; the wiring re-copies if it ever assembles later.
 ///
-/// Returns the number of links pushed (always 14 — the port's Vec has no
-/// slot cap; the C#'s `NewNPC` can return `Main.maxNPCs` on a full pool,
-/// `:80794`, which the wiring must guard before calling).
+/// Returns the number of links actually pushed. The C#'s `NewNPC` returns
+/// `Main.maxNPCs` (200) when the pool is full (`:80794`), truncating the
+/// chain; a 200-slot budget mirrors that here, so a nearly full pool gets
+/// a shorter chain instead of an unbounded one.
 pub fn assemble_wyvern_chain(npcs: &mut Vec<Npc>, head: usize, next_worm_id: &mut u32) -> u32 {
     // The id-less head takes the next chain id (the port's stable
     // identity — the `update_worms_in` init convention).
@@ -187,7 +191,11 @@ pub fn assemble_wyvern_chain(npcs: &mut Vec<Npc>, head: usize, next_worm_id: &mu
     let spawn_x = (npcs[head].x + hw * 0.5).trunc();
     let spawn_y = (npcs[head].y + hh).trunc();
     let mut leader = head;
-    for m in 0..WYVERN_CHAIN_LINKS {
+    // `Main.maxNPCs` = 200: the pool budget the C#'s NewNPC loop cannot
+    // exceed (`NPC.cs:80794`).
+    let free = 200usize.saturating_sub(npcs.len());
+    let mut pushed = 0u32;
+    for m in 0..WYVERN_CHAIN_LINKS.min(free as u32) {
         let kind = wyvern_chain_kind(m);
         let (cw, ch) = kind.size();
         // `NewNPC`'s Bottom placement (`:80770`, `Entity.cs:130`).
@@ -203,8 +211,9 @@ pub fn assemble_wyvern_chain(npcs: &mut Vec<Npc>, head: usize, next_worm_id: &mu
         // `:51186` — the leader's ai[0] points at the new link.
         npcs[leader].ai[0] = slot as f32;
         leader = slot;
+        pushed += 1;
     }
-    WYVERN_CHAIN_LINKS
+    pushed
 }
 
 /// The per-NPC inputs the machine reads that live on `Main` in the C#.
@@ -532,6 +541,16 @@ fn steer_toward_aim(
 /// the pre-branch aim — the caller passes None and this fn skips the
 /// snap (the orphan death is the wiring's, `:51425-51433`).
 pub fn wyvern_follower_step(npc: &mut Npc, leader: Option<&Npc>) {
+    // `NPC.cs:52227-52236` — the pre-branch velocity-sign sprite flip runs
+    // for every 87-92 link, followers included, BEFORE the leader dispatch
+    // (the follower branch zeroes the velocity afterwards and re-flips from
+    // the scaled step sign below). A struck segment still carries the
+    // knockback velocity on this tick.
+    if npc.vx < 0.0 {
+        npc.sprite_dir = 1;
+    } else if npc.vx > 0.0 {
+        npc.sprite_dir = -1;
+    }
     let Some(leader) = leader else { return };
     let (cx, cy) = center(npc);
     let (lcx, lcy) = center(leader);
@@ -559,49 +578,6 @@ pub fn wyvern_follower_step(npc: &mut Npc, leader: Option<&Npc>) {
     } else if num48 > 0.0 {
         npc.sprite_dir = -1;
     }
-}
-
-/// The wyvern HitEffect plan (`NPC.cs:88909-88933`, the `type >= 87 &&
-/// type <= 92` arm) — count-only, the dust/gore visuals are the port's
-/// documented skip class. The HIT half (life > 0) is the dmg-scaled
-/// dust loop, bound `dmg / lifeMax * 50.0` in DOUBLE precision (the C#'s
-/// `(double)num738 < dmg / (double)this.lifeMax * 50.0`); the DEATH half
-/// is 10 dusts + `Next(1, 4)` gores, each gore's type a further
-/// `Next(11, 14)` draw. The gore draws are REAL RNG, but no caller feeds
-/// them today: the orphan-death switch that calls `HitEffect` in the C#
-/// (`:51428`/`:51471`) is modelled as `hp = 0` here (the cosmetic skip),
-/// so this plan stays RNG-free and `gores` never carries the draw.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub enum WyvernHitDust {
-    /// The hit half (`:88911-88919`): `count` dusts, no gore, no draws.
-    Hit { count: u32 },
-    /// The death half (`:88921-88932`): 10 dusts. The C# then draws
-    /// `Next(1, 4)` gores (`Next(11, 14)` per gore); this plan is
-    /// RNG-free by contract and no caller resolves the draw (the
-    /// documented cosmetic skip), so `gores` is always 0.
-    Death { dust: u32, gores: u32 },
-}
-
-/// The dust/gore counts for one strike (`NPC.cs:88909-88933`). `life`
-/// is `this.life` AT THE CALL (the death path passes <= 0 after
-/// `life = 0`); `dmg` the strike's damage, `life_max` the 4000 pool.
-/// Pure — the gore RNG draws belong to the C# call site the port skips.
-pub fn wyvern_hit_dust_plan(life: i32, dmg: f64, life_max: i32) -> WyvernHitDust {
-    if life > 0 {
-        // `:88913` — the double-precision loop bound, counted exactly as
-        // the C# for-loop runs it.
-        let bound = dmg / life_max as f64 * 50.0;
-        let mut count = 0u32;
-        while (count as f64) < bound {
-            count += 1;
-        }
-        return WyvernHitDust::Hit { count };
-    }
-    // `:88921-88932` — the flat 10 dusts. The `Next(1, 4)` gore draw
-    // (1..=3, then `Next(11, 14)` per gore) belongs to the orphan-death
-    // `HitEffect` call the wiring models as `hp = 0` (the cosmetic
-    // skip), so this RNG-free plan leaves `gores` at 0.
-    WyvernHitDust::Death { dust: 10, gores: 0 }
 }
 
 /// The orphan switches' slot read (`NPC.cs:51425`/`:51468`): the linked
@@ -639,15 +615,14 @@ fn wyvern_link_alive(npcs: &[Npc], wid: u32, seg: u32) -> bool {
 /// The orphan deaths write `hp = 0` (the port's `active = false`
 /// convention); the death retain + the death-sound pass own the rest.
 /// The C#'s `checkDead` runs per slot there — the port batches it (the
-/// recorded S1-E-21c deviation); the HitEffect death-gore draws
-/// (`:88921-88932`, `Next(1,4)` + per-gore `Next(11,14)`) ride the
-/// documented cosmetic skip (ANALYSIS "The Wyvern family").
+/// recorded S1-E-21c deviation); the HitEffect death half is paid on that
+/// retain (`npc_death_dust`'s 87 arm + `npc_hit_effect_d::wyvern_death`),
+/// not inside this pass.
 ///
 /// The step takes no RNG parameter: [`wyvern_head_step`],
-/// [`wyvern_follower_step`] and [`assemble_wyvern_chain`] draw nothing.
-/// The C#'s orphan-death `HitEffect` (62-64 draws per link) is the one
-/// draw site this pass skips (`hp = 0` stands in for it), so the caller's
-/// `UpdateNpcs` stream is short those draws — module docs.
+/// [`wyvern_follower_step`] and [`assemble_wyvern_chain`] draw nothing, so
+/// no caller stream is needed here (the death half draws on the
+/// `UpdateNpcs` stream from the death pass).
 pub fn wyvern_family_step(
     npcs: &mut Vec<Npc>,
     world: &World,
@@ -656,6 +631,15 @@ pub fn wyvern_family_step(
     next_worm_id: &mut u32,
     ticker: u64,
 ) {
+    // The C# reads `Main.player[target]` from the fixed 255-slot array (an
+    // absent slot is an inactive, non-dead player at the origin,
+    // `NPC.cs:52386-52387`); vanilla wyverns keep flying with no player on
+    // the map. The port's slice must hold at least the session player, and
+    // the guard sits BEFORE every mutation so a fresh chain is never built
+    // and then frozen.
+    if players.is_empty() {
+        return;
+    }
     // 1. The chain assembly at the head's first AI turn (`ai[0] == 0`
     // under netMode != 1 — the exact `:51154-51156` gates). The request
     // comes from the same step the head runs below; draining it here
@@ -705,12 +689,6 @@ pub fn wyvern_family_step(
     }
     // 3. The machine pass, ascending slot order (the worm pass's
     // heads-first convention — one chain's head precedes its links).
-    // The C# always reads `Main.player[target]` (the 255-slot array);
-    // the port's slice must hold at least the session player — the
-    // caller guards (the destroyer driver's convention).
-    if players.is_empty() {
-        return;
-    }
     for i in 0..npcs.len() {
         if !is_wyvern_family(npcs[i].kind) || npcs[i].hp <= 0 {
             continue;
@@ -801,16 +779,16 @@ pub fn wyvern_family_step(
         }
         // The noGravity/noTileCollide integration tail (`NPC.cs:90473-
         // 90476` + `:90494-90498`): the dead-band X snap (the DOUBLE
-        // compare), the oldPosition/oldDirection stamps, the raw move.
+        // compare), then the raw move. `integrate_no_tile_collide` itself
+        // re-runs the same X snap and stamps `oldPosition`/`oldDirection`
+        // (`NPC.cs:91735-91737`), so the stamps live only there (the C#
+        // keeps them INSIDE the noTileCollide integration, after the snap).
         // The WetCollision water-perishable tail (`:90499-90502`) serves
         // no wyvern buff (the [31] On Fire! immunity is the family's
         // only row) — cited, elided.
         if (npcs[i].vx as f64) < 0.005 && (npcs[i].vx as f64) > -0.005 {
             npcs[i].vx = 0.0;
         }
-        npcs[i].old_x = npcs[i].x;
-        npcs[i].old_y = npcs[i].y;
-        npcs[i].old_direction = npcs[i].facing;
         npcs[i].integrate_no_tile_collide(world);
     }
 }
@@ -818,7 +796,6 @@ pub fn wyvern_family_step(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use tr_core::UnifiedRandom;
 
     fn cand(x: f32, y: f32) -> TargetCandidate {
         TargetCandidate {
@@ -957,6 +934,15 @@ mod tests {
         // (int)(1000.9 + 16) = 1016; (int)(500.7 + 32) = 532.
         assert_eq!(npcs[1].x, 1016.0 - 16.0);
         assert_eq!(npcs[1].y, 532.0 - 32.0);
+        // The C#'s cast is a TRUNCATION toward zero, not `.floor()`: west of
+        // x = 0 / north of y = 0 the two differ. (int)(-1000.9 + 16) =
+        // (int)(-984.9) = -984 (floor: -985); (int)(-500.7 + 32) =
+        // (int)(-468.7) = -468 (floor: -469).
+        let mut neg = vec![head(-1000.9, -500.7)];
+        let mut id = 1u32;
+        assemble_wyvern_chain(&mut neg, 0, &mut id);
+        assert_eq!(neg[1].x, -984.0 - 16.0);
+        assert_eq!(neg[1].y, -468.0 - 32.0);
     }
 
     /// `NPC.cs:52055-52062` — the reversal turn-boost: an opposing aim
@@ -1146,44 +1132,30 @@ mod tests {
         assert!(!ev.wants_chain);
     }
 
-    /// `NPC.cs:88909-88933` — the HitEffect plan: the hit half counts
-    /// the double-precision dmg/lifeMax*50 loop; the death half is the
-    /// flat 10 dusts (the gore count is the wiring's Next(1,4) draw).
+    /// `NPC.cs:51154` (the assembly gate) and `:52480-52488` (the client
+    /// try/catch swallow): under `netMode == 1` the driver neither
+    /// assembles nor runs the orphan switches — a broken chain keeps
+    /// flying instead of unzipping. Covers both a missing follower (the
+    /// head's `:51468` check) and a missing leader (the link's `:51425`
+    /// check) in the same pass.
     #[test]
-    fn the_hit_dust_plan_counts_the_csharp_loop() {
-        // 100 dmg / 4000 * 50 = 1.25 → 2 iterations (0, 1 < 1.25).
-        assert_eq!(wyvern_hit_dust_plan(4000, 100.0, 4000), WyvernHitDust::Hit { count: 2 });
-        // 80/4000*50 = 1.0 → 1 iteration (0 < 1, 1 !< 1).
-        assert_eq!(wyvern_hit_dust_plan(1, 80.0, 4000), WyvernHitDust::Hit { count: 1 });
-        // The death half: life <= 0.
-        assert_eq!(
-            wyvern_hit_dust_plan(0, 100.0, 4000),
-            WyvernHitDust::Death { dust: 10, gores: 0 }
-        );
-    }
-
-    /// The RNG witness (module docs): the head step, the follower step
-    /// and the assembly draw NOTHING — a seeded `UnifiedRandom`'s full
-    /// state is bit-identical across 120 ticks of a full chain, so no
-    /// `UpdateNpcs` stream can shift when the wiring lands.
-    #[test]
-    fn the_wyvern_machine_draws_no_rng() {
+    fn the_client_arm_keeps_the_chain_flying_with_missing_links() {
         let w = air();
-        let rng = UnifiedRandom::new(12345);
-        let witness = rng.clone();
+        let players = [cand(2400.0, 400.0)];
         let mut npcs = vec![head(1600.0, 400.0)];
         let mut id = 1u32;
         assemble_wyvern_chain(&mut npcs, 0, &mut id);
-        let players = [cand(2400.0, 400.0)];
-        for tick in 0..120u64 {
-            let _ = wyvern_head_step(&mut npcs[0], &w, &players, &ctx(), tick);
-            for i in 1..npcs.len() {
-                let (leader, rest) = npcs.split_at_mut(i);
-                wyvern_follower_step(&mut rest[0], Some(&leader[i - 1]));
-            }
-            let _ = wyvern_hit_dust_plan(npcs[0].hp, 80.0, 4000);
-        }
-        assert_eq!(rng, witness, "no Next/NextFloat anywhere in the machine");
+        // Drop seg 1: the head loses its follower, seg 2 loses its leader.
+        npcs.remove(1);
+        assert_eq!(npcs.len(), 14);
+        let head_before = (npcs[0].x, npcs[0].y);
+        let client = WyvernCtx { net_mode: 1, world_surface: 50.0 };
+        wyvern_family_step(&mut npcs, &w, &players, &client, &mut id, 0);
+        assert!(npcs.iter().all(|n| n.hp > 0), "no orphan death on a client");
+        assert_eq!(npcs.len(), 14, "the client never re-assembles");
+        // The head's machine still runs (it steers toward the player and
+        // the integration tail moves it).
+        assert_ne!((npcs[0].x, npcs[0].y), head_before, "the head keeps flying");
     }
 
     /// The protocol round-trip: the six kinds encode/decode through the
@@ -1369,16 +1341,15 @@ mod tests {
 
     /// N16 — the dead-target discouragement reaches EVERY segment
     /// (`:51141-51148`'s family-wide `player.dead` term), not just the
-    /// head; the RNG witness holds across the driver too (the census).
+    /// head. No RNG assertion here: the driver takes no stream, so an
+    /// unchanged-`UnifiedRandom` check would be vacuous.
     #[test]
-    fn the_family_driver_encourages_despawn_family_wide_and_draws_nothing() {
+    fn the_family_driver_encourages_despawn_family_wide() {
         let w = air();
         let mut p = cand(2400.0, 400.0);
         p.dead = true;
         let mut npcs = vec![head(1600.0, 400.0)];
         let mut id = 1u32;
-        let rng = UnifiedRandom::new(987654);
-        let witness = rng.clone();
         wyvern_family_step(&mut npcs, &w, &[p], &ctx(), &mut id, 0);
         for _ in 0..60u64 {
             wyvern_family_step(&mut npcs, &w, &[p], &ctx(), &mut id, 1);
@@ -1386,6 +1357,5 @@ mod tests {
         for n in &npcs {
             assert!(n.despawn_timer > 0, "{:?} discouragement", n.kind);
         }
-        assert_eq!(rng, witness, "the driver draws NOTHING (the census)");
     }
 }

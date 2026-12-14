@@ -1,10 +1,10 @@
 //! The aiStyle-9 family — `NPC.AI()`'s `if (this.aiStyle == 9)` arm
-//! (`NPC.cs:21377-21571`), S1-D-3 (aiStyle-9 round). The caster-sphere
-//! family: the Burning Sphere 25 (`SetDefaults` `NPC.cs:9093-9107`), the
-//! Water Sphere 33 (`:9135-9149`), the Chaos Ball 30 (`:15699-15713`) and
-//! its Tim clone 665 (`:17403-17417`, folded into `NpcKind::ChaosBall` —
-//! identical stats), the Vile Spits 112/666 (`:10326-10341`,
-//! `:17418-17433`) and the Solar Flare 516 (`:15394-15408`).
+//! (`NPC.cs:21472-21675`), S1-D-3 (aiStyle-9 round). The caster-sphere
+//! family: the Burning Sphere 25 (`SetDefaults` `NPC.cs:9133-9147`), the
+//! Water Sphere 33 (`:9175-9189`), the Chaos Ball 30 (`:15739-15753`) and
+//! its Tim clone 665 (`:17447-17461`, folded into `NpcKind::ChaosBall` —
+//! identical stats), the Vile Spits 112/666 (`:10366-10381`,
+//! `:17462-17477`) and the Solar Flare 516 (`:15434-15448`).
 //!
 //! The ported kinds are the three spheres (25/30+665/33), the Solar Flare
 //! 516 and the Vile Spits 112/666 (I2-1 wiring; the per-type branches are
@@ -14,22 +14,22 @@
 //! ## RNG order (by construction)
 //!
 //! The arm's `Main.rand` draws, in C# order:
-//! 1. type 516's first launch (`:21395-21400`): `RotatedByRandom(π/2)`
-//!    draws `NextDouble()` then `NextDouble()` (`Utils.cs:1697-1700`,
+//! 1. type 516's first launch (`:21490-21495`): `RotatedByRandom(π/2)`
+//!    draws `NextDouble()` then `NextDouble()` (`Utils.cs:1777-1780`,
 //!    `d1 * max - d2 * max`), then `NextFloat()` for the 6..10 speed.
-//! 2. the 112/666 `ai[0] == 2` burst (`:21481-21487`): 20 × `Dust.NewDust`
+//! 2. the 112/666 `ai[0] == 2` burst (`:21572-21585`): 20 × `Dust.NewDust`
 //!    (each draws its own `Main.rand` rolls inside `Dust.cs`).
-//! 3. the two-iteration dust loop (`:21517-21567`): per iteration, the
+//! 3. the two-iteration dust loop (`:21615-21671`): per iteration, the
 //!    per-type `NewDust` rolls; type 33 adds `Main.rand.Next(5)` AFTER its
-//!    3 `NewDust` calls (`:21545`) and a conditional 4th `NewDust`.
+//!    3 `NewDust` calls (`:21646`) and a conditional 4th `NewDust`.
 //!
 //! The dust emissions are WIRED (W4-d52, I2-1) through the live `DustPool`
 //! on the caller's `UpdateNPCs` stream: the two-iteration dust loop emits for
 //! the ported kinds (30/665 type 27, 33 type 172 + the Next(5) gate, 112/666
-//! type 18 alpha 80, 25 the else group's type 6). The 112/666
-//! `ai[0] == 2` 20-dust burst stays the documented skip (the sound cue is
-//! wired); the 516 helper keeps the exact 3-draw launch order (witnessed by
-//! `solar_flare_launch_draws_two_doubles_then_a_float`).
+//! type 18 alpha 80, 25 the else group's type 6), and the 112/666
+//! `ai[0] == 2` 20-dust type-18 burst (120 `Main.rand` draws) is wired
+//! beside its sound cue; the 516 helper keeps the exact 3-draw launch order
+//! (witnessed by `solar_flare_launch_draws_two_doubles_then_a_float`).
 
 use crate::npc::{Npc, NpcKind};
 use crate::npc_target::{target_closest, TargetCandidate};
@@ -37,29 +37,31 @@ use crate::player::Player;
 use tr_core::{UnifiedRandom, World, TILE_PX};
 
 /// The world flags the arm's `getGoodWorld` branches read
-/// (`NPC.cs:21419-21437`, `:21450-21464`). The port has no `getGoodWorld`
-/// runtime flag yet (the seed only rides worldgen — `SeedFlags::
-/// FOR_THE_WORTHY`), so the wiring passes all-false and the ftw rows stay
-/// unreachable until the flag lands; the table itself is complete.
+/// (`NPC.cs:21514-21532`, `:21545-21558`). `get_good_world` rides the
+/// world seed (`SeedFlags::FOR_THE_WORTHY`, the `npc_scaling`/`npc_ai_bat`
+/// convention — the family seam derives it, npc.rs); the sibling-pool flags
+/// ride the sim's live-presence mirrors (the `npc_ai_bat` convention:
+/// `world.skeletron_head_present` stands for `AnyNPCs(35)`,
+/// `world.wof_present` for `AnyNPCs(113)`), so the boss rows are live.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct Style9Flags {
     /// `Main.getGoodWorld`.
     pub get_good_world: bool,
-    /// `NPC.AnyNPCs(35)` — a live Skeletron head (`:21421`, `:21452`).
+    /// `NPC.AnyNPCs(35)` — a live Skeletron head (`:21516`, `:21547`).
     pub skeletron_head_alive: bool,
-    /// `NPC.AnyNPCs(113)` — a live Wall of Flesh (`:21429`, `:21456`).
+    /// `NPC.AnyNPCs(113)` — a live Wall of Flesh (`:21524`, `:21551`).
     pub wall_of_flesh_alive: bool,
-    /// `this.RedHatSkeletronAdjustmentsEnabled()` (`:21379`'s `flag9`,
-    /// read at `:21424`) — the caller passes the NPC's own predicate.
+    /// `this.RedHatSkeletronAdjustmentsEnabled()` (`:21474`'s `flag9`,
+    /// read at `:21519`) — the caller passes the NPC's own predicate.
     pub red_hat: bool,
 }
 
-/// The launch speed `num120` (`NPC.cs:21410-21437`): 6 default, the
+/// The launch speed `num120` (`NPC.cs:21505-21532`): 6 default, the
 /// Burning Sphere 25 → 5, the Vile Spits 112/666 → 7; the `getGoodWorld`
 /// overrides — 33 with a live Skeletron head → 10 (8 with the red hat),
 /// 25 with a live Wall of Flesh → 14, 666 → 10.
 pub fn launch_speed(npc_type: i32, flags: Style9Flags) -> i32 {
-    // `:21410-21418`.
+    // `:21505-21513`.
     let mut speed = 6;
     if npc_type == 25 {
         speed = 5;
@@ -67,7 +69,7 @@ pub fn launch_speed(npc_type: i32, flags: Style9Flags) -> i32 {
     if npc_type == 112 || npc_type == 666 {
         speed = 7;
     }
-    // `:21419-21437` — the ftw overrides, in the C#'s order (the 666 row
+    // `:21514-21532` — the ftw overrides, in the C#'s order (the 666 row
     // runs last and overwrites the 112/666 base 7).
     if flags.get_good_world {
         if npc_type == 33 && flags.skeletron_head_alive {
@@ -86,10 +88,10 @@ pub fn launch_speed(npc_type: i32, flags: Style9Flags) -> i32 {
     speed
 }
 
-/// The `getGoodWorld` invulnerability block (`NPC.cs:21450-21464`): the
+/// The `getGoodWorld` invulnerability block (`NPC.cs:21545-21558`): the
 /// Water Sphere behind a live Skeletron head, the Burning Sphere behind a
 /// live Wall of Flesh, and the Vile Spit EoW above the surface
-/// (`Center.Y / 16 < Main.worldSurface`, a DOUBLE comparison — `:21460`).
+/// (`Center.Y / 16 < Main.worldSurface`, a DOUBLE comparison — `:21555`).
 /// Returns whether `dontTakeDamage` should latch true (the C# never
 /// clears it here).
 pub fn good_world_latches_invulnerability(
@@ -113,14 +115,15 @@ pub fn good_world_latches_invulnerability(
     false
 }
 
-/// The Vile Spits' `ai[0]` counter (`NPC.cs:21472-21488`): increment,
+/// The Vile Spits' `ai[0]` counter (`NPC.cs:21567-21572`): increment,
 /// clamp at 3, and the `ai[0] == 2` tick doubles the move
 /// (`position += velocity` ahead of the generic integration) beside the
-/// 20-dust burst (a documented skip). Returns the new counter and whether
-/// the extra move fires. The damage rows (`:21467-21471`) are written by the
-/// caller's `damage_override` (112 restores `defDamage`, 666 rides the
-/// classic `GetAttackDamage_CappedAtMaster(32f)` endpoint 32;
-/// `NPC.cs:7041-7045`).
+/// 20-dust burst (wired by the caller; `:21576-21584`). Returns the new
+/// counter and whether the extra move fires. The damage rows
+/// (`:21560-21566`) are written by the caller's `damage_override` (112
+/// restores `defDamage`; 666 rides
+/// `GetAttackDamage_CappedAtMaster(32f)` = 32/64/96 at classic/expert/
+/// master, `NPC.cs:7075-7079`).
 pub fn vile_spit_counter_tick(ai0: f32) -> (f32, bool) {
     let mut ai0 = ai0 + 1.0;
     if ai0 > 3.0 {
@@ -130,15 +133,15 @@ pub fn vile_spit_counter_tick(ai0: f32) -> (f32, bool) {
 }
 
 /// W4-f2 reconcile (e9 union, research/94 §3) — the Vile Spits'
-/// `ai[0] == 2` tick sound (`NPC.cs:21478-21480`): AFTER the double move
+/// `ai[0] == 2` tick sound (`NPC.cs:21575`): AFTER the double move
 /// (`position += velocity`) the arm plays
 /// `PlaySound(4, (int)position.X, (int)position.Y, 9)` — the int overload
 /// (`SoundEngine.cs:102-108`, NO NextFloat), case 4's one pitch draw on
 /// the `UpdateNPCs` stream. Queues on `wants_sound` at the MOVED position
 /// (the C# reads `base.position` after the `+=`); the 20-dust burst
-/// (`:21481-21487`) stays the documented skip. RNG-free (the push draws
-/// nothing). The 112/666 kinds' wiring calls this on the counter's
-/// double-move tick ([`vile_spit_counter_tick`]'s `true`).
+/// (`:21576-21584`) is emitted by the caller after this cue. RNG-free (the
+/// push draws nothing). The 112/666 kinds' wiring calls this on the
+/// counter's double-move tick ([`vile_spit_counter_tick`]'s `true`).
 pub fn vile_spit_queue_cry(npc: &mut Npc) {
     let (sx, sy) = (npc.x, npc.y);
     npc.wants_sound.push(crate::npc::NpcSoundRequest {
@@ -148,7 +151,7 @@ pub fn vile_spit_queue_cry(npc: &mut Npc) {
     });
 }
 
-/// `Utils.RotatedBy` (`Utils.cs:1675-1684`) about the origin: the f32
+/// `Utils.RotatedBy` (`Utils.cs:1744-1753`) about the origin: the f32
 /// cos/sin of the f64 angle, the XNA rotation direction.
 fn rotated_by(v: (f32, f32), radians: f64) -> (f32, f32) {
     let num = radians.cos() as f32;
@@ -156,20 +159,20 @@ fn rotated_by(v: (f32, f32), radians: f64) -> (f32, f32) {
     (v.0 * num - v.1 * num2, v.0 * num2 + v.1 * num)
 }
 
-/// The Solar Flare's first-launch velocity (`NPC.cs:21386-21400`): the
+/// The Solar Flare's first-launch velocity (`NPC.cs:21481-21495`): the
 /// normalized player delta (NaN → `-UnitY`), `RotatedByRandom(π/2)`
-/// (`Utils.cs:1697-1700` — `NextDouble() * max - NextDouble() * max`, TWO
+/// (`Utils.cs:1777-1780` — `NextDouble() * max - NextDouble() * max`, TWO
 /// draws in that order), `RotatedBy(-π/4)`, the `Y > 0.2` clamp, then
 /// `6f + NextFloat() * 4f` (the THIRD draw). `dir` is the already
 /// normalized `player.Center - npc.Center`.
 pub fn solar_flare_launch_velocity(dir: (f32, f32), rng: &mut UnifiedRandom) -> (f32, f32) {
-    // `:21391-21394` — `Vector2.HasNaNs()` → `-Vector2.UnitY`.
+    // `:21486-21489` — `Vector2.HasNaNs()` → `-Vector2.UnitY`.
     let mut v = if dir.0.is_nan() || dir.1.is_nan() {
         (0.0, -1.0)
     } else {
         dir
     };
-    // `:21395` — RotatedByRandom(1.5707963705062866) then
+    // `:21490` — RotatedByRandom(1.5707963705062866) then
     // RotatedBy(-0.7853981852531433). The two NextDouble draws happen
     // left-to-right inside the subtraction (C# operand order).
     let d1 = rng.next_double();
@@ -177,16 +180,16 @@ pub fn solar_flare_launch_velocity(dir: (f32, f32), rng: &mut UnifiedRandom) -> 
     let angle = d1 * 1.5707963705062866 - d2 * 1.5707963705062866;
     v = rotated_by(v, angle);
     v = rotated_by(v, -0.7853981852531433);
-    // `:21396-21399`.
+    // `:21491-21494`.
     if v.1 > 0.2 {
         v.1 = 0.2;
     }
-    // `:21400` — the speed draw comes AFTER both rotation draws.
+    // `:21495` — the speed draw comes AFTER both rotation draws.
     let speed = 6.0 + rng.next_float() * 4.0;
     (v.0 * speed, v.1 * speed)
 }
 
-/// The Solar Flare's per-tick homing steer (`NPC.cs:21499-21513`): the
+/// The Solar Flare's per-tick homing steer (`NPC.cs:21597-21611`): the
 /// rotation `0.1 * direction`, then the velocity blend
 /// `(velocity * 14 + aim * (|velocity| + 1/12)) / 15` with the NaN aim
 /// falling back to `(direction, 0)`, and the `|velocity| < 6` → `×1.05`
@@ -198,21 +201,21 @@ pub fn solar_flare_steer(
     direction: i32,
     rotation: f32,
 ) -> ((f32, f32), f32) {
-    // `:21499`.
+    // `:21596`.
     let rotation = rotation + 0.1 * direction as f32;
-    // `:21505-21508` — the NaN fallback.
+    // `:21603-21606` — the NaN fallback.
     let aim = if aim.0.is_nan() || aim.1.is_nan() {
         (direction as f32, 0.0)
     } else {
         aim
     };
-    // `:21500-21509` — num126 = 15, num127 = 1/12.
+    // `:21597-21607` — num126 = 15, num127 = 1/12.
     let len = (vel.0 * vel.0 + vel.1 * vel.1).sqrt();
     let mut out = (
         (vel.0 * (15.0 - 1.0) + aim.0 * (len + 1.0 / 12.0)) / 15.0,
         (vel.1 * (15.0 - 1.0) + aim.1 * (len + 1.0 / 12.0)) / 15.0,
     );
-    // `:21510-21513` — the length test reads the BLEND's length.
+    // `:21608-21611` — the length test reads the BLEND's length.
     if (out.0 * out.0 + out.1 * out.1).sqrt() < 6.0 {
         out.0 *= 1.05;
         out.1 *= 1.05;
@@ -220,19 +223,19 @@ pub fn solar_flare_steer(
     (out, rotation)
 }
 
-/// One fixed step of the aiStyle-9 arm — `NPC.cs:21377-21571`. The ported
+/// One fixed step of the aiStyle-9 arm — `NPC.cs:21472-21675`. The ported
 /// kinds are the spheres (25/30+665/33), the Vile Spits (112/666) and the
 /// Solar Flare (516). The dust/light emissions are the documented skips
 /// (see the module header for the exact rand order); the 516 launch's three
 /// draws and the 33 `Next(5)` dust gate are the only rand sites (the latter
 /// stays skipped with its dust).
-/// W4-d41 — the Solar Flare's aiStyle-9 arm (`NPC.cs:21380-21406` +
-/// `:21497-21515`). The alpha ramp (`:21382-21385`, +40 to 220), the
-/// one-shot RotatedByRandom launch (`:21386-21401`, the
+/// W4-d41 — the Solar Flare's aiStyle-9 arm (`NPC.cs:21475-21501` +
+/// `:21594-21613`). The alpha ramp (`:21477-21480`, +40 to 220), the
+/// one-shot RotatedByRandom launch (`:21481-21496`, the
 /// `solar_flare_launch_velocity` helper's exact 3-draw order), the
-/// collide/proximity self-strike (`:21402-21405`), the shared
-/// `EncourageDespawn(100)` (`:21496`) and the 15-blend homing steer
-/// (`:21497-21514`, the `solar_flare_steer` helper). The
+/// collide/proximity self-strike (`:21497-21500`), the shared
+/// `EncourageDespawn(100)` (`:21593`) and the 15-blend homing steer
+/// (`:21594-21612`, the `solar_flare_steer` helper). The
 /// `noTileCollide = false` row means the flare collides — the
 /// integration is the axis-separated tile move (the blocked axes latch
 /// collideX/Y for the next tick's self-strike).
@@ -243,13 +246,13 @@ fn solar_flare_step(
     flags: Style9Flags,
     rng: &mut UnifiedRandom,
 ) {
-    // `:21382-21385` — the alpha ramp.
+    // `:21477-21480` — the alpha ramp.
     if npc.alpha < 220 {
         npc.alpha = (npc.alpha as u16 + 40).min(255) as u8;
     }
     let (cx, cy) = npc.center();
     let (pcx, pcy) = player.center();
-    // `:21386-21401` — the one-shot launch.
+    // `:21481-21496` — the one-shot launch.
     if npc.ai[0] == 0.0 {
         npc.ai[0] = 1.0;
         let (dx, dy) = (pcx - cx, pcy - cy);
@@ -259,7 +262,7 @@ fn solar_flare_step(
         npc.vx = vx;
         npc.vy = vy;
     }
-    // `:21402-21405` — the collide/proximity self-strike
+    // `:21497-21500` — the collide/proximity self-strike
     // (`StrikeNPCNoInteraction(9999)` — the port's hp = 0). The C# does NOT
     // return here, so the retarget / `EncourageDespawn` / homing steer /
     // integration still run on this same tick.
@@ -267,13 +270,13 @@ fn solar_flare_step(
     if npc.collide_x || npc.collide_y || dist < 20.0 {
         npc.hp = 0;
     }
-    // `:21407-21449` — the shared one-shot retarget + straight-aim velocity
+    // `:21502-21544` — the shared one-shot retarget + straight-aim velocity
     // (the flare's target is the spawner's, but the 255 sentinel re-picks and
-    // C# then overwrites `velocity = normalized_delta * num120`, `:21438-21448`).
+    // C# then overwrites `velocity = normalized_delta * num120`, `:21533-21543`).
     if npc.target == 255 {
         let cand = crate::npc_target::session_candidate(player);
         target_closest(npc, world, &[cand], true, 9, 0);
-        // `:21438-21448` — `num120 / dist` FIRST, then the per-axis multiply,
+        // `:21533-21543` — `num120 / dist` FIRST, then the per-axis multiply,
         // with the `dist <= 0 → 1` guard (`num120` is 6 for 516).
         let speed = launch_speed(npc.kind.cs_id() as i32, flags) as f32;
         let (rcx, rcy) = npc.center();
@@ -288,9 +291,9 @@ fn solar_flare_step(
         npc.vx = rdx * scale;
         npc.vy = rdy * scale;
     }
-    // `:21496` — the shared despawn encouragement.
+    // `:21593` — the shared despawn encouragement.
     npc.encourage_despawn(100);
-    // `:21497-21514` — the homing steer.
+    // `:21594-21612` — the homing steer.
     let (dx, dy) = (pcx - cx, pcy - cy);
     let d = (dx * dx + dy * dy).sqrt();
     let aim = if d > 0.0 { (dx / d, dy / d) } else { (npc.facing as f32, 0.0) };
@@ -329,20 +332,20 @@ fn solar_flare_step(
 }
 
 /// One fixed step of the aiStyle-9 arm for the ported sphere kinds
-/// (25/30+665/33) — `NPC.cs:21377-21571` minus the Solar Flare branch (516
+/// (25/30+665/33) — `NPC.cs:21472-21675` minus the Solar Flare branch (516
 /// dispatches to [`solar_flare_step`] above; the 112/666 counter/damage
-/// `:21465-21495` is ported below); W4-d52 wires the dust loop through the
-/// live pool (the `:21561` light stays the visual lane's cited skip — see
+/// `:21560-21592` is ported below); W4-d52 wires the dust loop through the
+/// live pool (the `:21665` light stays the visual lane's cited skip — see
 /// the module header for the exact rand order).
 /// Solar Flare (516, W4-d23). W4-d52 wires the dust loop through the live
-/// pool (the `:21561` light stays the visual lane's cited skip — see the
+/// pool (the `:21665` light stays the visual lane's cited skip — see the
 /// module header for the exact rand order); the 516 launch's three draws
 /// ride the caller's stream.
 ///
 /// The seam: `TargetClosest` rides `npc_target::target_closest` (the
 /// `EverLastingTicker` is not plumbed into `Npc::update` yet — the 0
 /// stamp, the S1-D-3p zombie precedent); the position integration is the
-/// generic `noGravity`/`noTileCollide` step (`NPC.cs:90495-90498`) the
+/// generic `noGravity`/`noTileCollide` step (`NPC.cs:91704-91732`) the
 /// port runs inside each family arm; the off-world guard is the port's
 /// existing world-edge stop (the pre-axis `sphere_step`'s guard).
 pub fn sphere_family_step(
@@ -354,10 +357,10 @@ pub fn sphere_family_step(
     dust: &mut tr_core::particles::DustPool,
     dust_ctx: &tr_core::particles::SpawnCtx,
 ) {
-    // W4-d41 — the Solar Flare's 516 branches (`NPC.cs:21380-21406` +
-    // `:21497-21515`): the alpha ramp, the RotatedByRandom launch, the
+    // W4-d41 — the Solar Flare's 516 branches (`NPC.cs:21475-21501` +
+    // `:21594-21613`): the alpha ramp, the RotatedByRandom launch, the
     // collide/proximity self-strike, the 15-blend homing steer. The
-    // flare's `noTileCollide = false` (`NPC.cs:15405`) means it collides
+    // flare's `noTileCollide = false` (`NPC.cs:15445`) means it collides
     // — the integration is the axis-separated tile move, not the
     // spheres' straight-through step.
     if npc.kind == NpcKind::SolarFlare {
@@ -372,9 +375,9 @@ pub fn sphere_family_step(
     // `cs_id`" note). `to_u16` is the port's INTERNAL protocol space and
     // would mis-route the speed ladder too (MERGER-L7 first-run fix).
     let npc_type = npc.kind.cs_id() as i32;
-    // `:21407-21449` — the ONE-SHOT launch: only while `target == 255`
-    // (the SetDefaults sentinel). `TargetClosest()` (`:21409`,
-    // `NPC.cs:77652-77666`) picks and faces the player first.
+    // `:21502-21544` — the ONE-SHOT launch: only while `target == 255`
+    // (the SetDefaults sentinel). `TargetClosest()` (`:21504`,
+    // `NPC.cs:78605-78619`) picks and faces the player first.
     if npc.target == 255 {
         let cand = TargetCandidate {
             active: true,
@@ -394,7 +397,7 @@ pub fn sphere_family_step(
         };
         target_closest(npc, world, &[cand], true, 9, 0);
         let speed = launch_speed(npc_type, flags) as f32;
-        // `:21438-21448` — the normalized delta × speed, with the C#'s
+        // `:21533-21543` — the normalized delta × speed, with the C#'s
         // multiply order (`num123 = speed / dist` FIRST, then the
         // per-axis multiply) and the `dist <= 0 → 1` guard.
         let (cx, cy) = npc.center();
@@ -409,34 +412,70 @@ pub fn sphere_family_step(
         npc.vx = dx * scale;
         npc.vy = dy * scale;
     }
-    // `:21450-21464` — the ftw invulnerability latch (never cleared).
+    // `:21545-21558` — the ftw invulnerability latch (never cleared).
     if !npc.dont_take_damage {
         let (_, cy) = npc.center();
         if good_world_latches_invulnerability(npc_type, cy, world.world_surface, flags) {
             npc.dont_take_damage = true;
         }
     }
-    // `:21465-21489` — the Vile Spits' counter: the damage restore (112 →
-    // `defDamage`; 666 → `GetAttackDamage_CappedAtMaster(32f)`, whose
-    // classic endpoint is `(int)(32f * 1.0f) = 32` — the difficulty scale
-    // is unported, so the classic value is written directly), the `ai[0]`
+    // `:21560-21586` — the Vile Spits' counter: the damage restore (112 →
+    // `defDamage`; 666 → `GetAttackDamage_CappedAtMaster(32f)` =
+    // `(int)(32f * EnemyDamageMultiplier.Sample(min(difficulty, Master)))`
+    // — 32 / 64 / 96 classic / expert / master), the `ai[0]`
     // ++/clamp and the `ai[0] == 2` double-move (`position += velocity`
     // ahead of the generic integration) + the wired `PlaySound(4, x, y, 9)`
-    // cry. Only the 20-dust burst stays the documented skip (the module
-    // header's rand order).
+    // cry and the 20-dust type-18 burst (`:21576-21584`).
     if npc_type == 112 || npc_type == 666 {
-        // `:21467-21471` — `damage = defDamage` (the `None` fallback
+        // `:21562-21566` — `damage = defDamage` (the `None` fallback
         // restores the kind's classic constant), then 666's capped-32
         // override, re-applied every tick through the override seam.
-        npc.damage_override = if npc_type == 666 { Some(32) } else { None };
+        npc.damage_override = if npc_type == 666 {
+            Some(crate::npc_scaling::attack_damage_scaled(
+                32.0,
+                npc.difficulty.min(crate::npc_scaling::MASTER),
+            ))
+        } else {
+            None
+        };
         let (counter, extra_move) = vile_spit_counter_tick(npc.ai[0]);
         npc.ai[0] = counter;
         if extra_move {
             npc.x += npc.vx;
             npc.y += npc.vy;
-            // `:21478-21480` — the `ai[0] == 2` tick's
+            // `:21575` — the `ai[0] == 2` tick's
             // `PlaySound(4, x, y, 9)` at the MOVED position.
             vile_spit_queue_cry(npc);
+            // `:21576-21584` — the 20-dust type-18 burst at the MOVED
+            // position (`position.X, position.Y + 2f` + `netOffset`, which
+            // nets to zero single-player). Each `NewDust` takes the six
+            // default-block rolls; type 18 has no per-type tweak draw
+            // (`Dust.cs:221-259` excludes it), so the burst is exactly 120
+            // `Main.rand` draws on this tick.
+            let (bw, bh) = npc.size();
+            let (bwi, bhi) = (bw as i32, bh as i32);
+            let burst_pos = glam::Vec2::new(npc.x, npc.y + 2.0);
+            let (bvx, bvy) = (npc.vx, npc.vy);
+            for _ in 0..20 {
+                let idx = dust.new_dust(
+                    rng,
+                    dust_ctx,
+                    world,
+                    burst_pos,
+                    bwi,
+                    bhi,
+                    18,
+                    0.0,
+                    0.0,
+                    100,
+                    tr_core::particles::Color::default(),
+                    1.8,
+                );
+                let d = dust.slot_mut(idx);
+                d.velocity *= 1.3;
+                d.velocity += glam::Vec2::new(bvx, bvy);
+                d.no_gravity = true;
+            }
         }
     }
     // `:21490-21495` — a Vile Spit inside a solid tile dies
@@ -448,32 +487,32 @@ pub fn sphere_family_step(
             npc.hp = 0;
         }
     }
-    // `:21496` — `EncourageDespawn(100)` (`NPC.cs:7249-7256`): the port's
+    // `:21593` — `EncourageDespawn(100)` (`NPC.cs:7283-7290`): the port's
     // `encourage_despawn` keeps the -1 sentinel semantics.
     npc.encourage_despawn(100);
-    // `:21516-21567` — the dust loop. The emissions (and their rand
-    // draws, incl. type 33's `Next(5)` at `:21545`) are the documented
+    // `:21615-21671` — the dust loop. The emissions (and their rand
+    // draws, incl. type 33's `Next(5)` at `:21646`) are the documented
     // skip; the loop's only STATE write is the Chaos Ball's `alpha = 255`
-    // (`:21519-21521`, types 30/665 — idempotent across the 2 iterations,
+    // (`:21619-21621`, types 30/665 — idempotent across the 2 iterations,
     // so one write is exact). The `netOffset` add/subtract pair
-    // (`:21516`/`:21569`) brackets only the dust and nets to zero.
+    // (`:21614`/`:21673`) brackets only the dust and nets to zero.
     if npc.kind == NpcKind::ChaosBall || npc.kind == NpcKind::ChaosBallTim {
         npc.alpha = 255;
     }
-    // `:21516-21567` — the dust loop. W4-d52 wires the ported kinds'
+    // `:21615-21671` — the dust loop. W4-d52 wires the ported kinds'
     // emissions through the live pool on the caller's stream: 30/665 the
-    // alpha write + 2×2 type-27 dusts (`:21519-21529`, site 21524), 33 the
+    // alpha write + 2×2 type-27 dusts (`:21619-21629`, site 21622), 33 the
     // 2×(3 type-172 dusts + the Next(5) gate + the conditional 4th)
-    // (`:21531-21551`, site 21538), 25 the else group's 2 type-6 dusts
-    // (`:21559-21566`; the `:21561` centre AddLight(1, 0.3, 0.1) is the
+    // (`:21630-21655`, site 21637), 25 the else group's 2 type-6 dusts
+    // (`:21663-21670`; the `:21665` centre AddLight(1, 0.3, 0.1) is the
     // visual lane's cited skip — `npc_lights` covers only the aiStyle-8
     // tail, and the light draws no RNG). The netOffset add/subtract pair
-    // (`:21516`/`:21569`) nets to zero single-player.
+    // (`:21614`/`:21673`) nets to zero single-player.
     sphere_dust_loop(npc, npc_type, rng, dust, dust_ctx, world);
-    // `:21568` — the spin rides `base.direction` (the facing the
+    // `:21672` — the spin rides `base.direction` (the facing the
     // TargetClosest launch wrote; the C# never re-faces afterwards).
     npc.rotation += 0.4 * npc.facing as f32;
-    // The generic integration (`NPC.cs:90495-90498`): noGravity +
+    // The generic integration (`NPC.cs:91704-91732`): noGravity +
     // noTileCollide — straight through everything.
     npc.x += npc.vx;
     npc.y += npc.vy;
@@ -483,14 +522,14 @@ pub fn sphere_family_step(
     }
 }
 
-/// W4-d52 — the sphere family's two-iteration dust loop (`NPC.cs:21516-
-/// 21567`): per iteration, the Chaos Ball (30/665) writes alpha 255 and
-/// spawns 2 type-27 dusts (`:21519-21529`, site 21524); the Water Sphere
+/// W4-d52 — the sphere family's two-iteration dust loop (`NPC.cs:21615-
+/// 21671`): per iteration, the Chaos Ball (30/665) writes alpha 255 and
+/// spawns 2 type-27 dusts (`:21619-21629`, site 21622); the Water Sphere
 /// (33) spawns 3 type-172 dusts with the velocity/3 × iteration position
-/// offset, then the `Next(5)==0` gate opens a 4th (`:21531-21551`, site
-/// 21538); the else group (25) spawns one type-6 dust (`:21559-21566`;
-/// the `:21561` centre light is the visual lane's cited skip, zero RNG);
-/// the 112/666 arm (`:21553-21558`) spawns one type-18 dust (alpha 80,
+/// offset, then the `Next(5)==0` gate opens a 4th (`:21630-21655`, site
+/// 21637); the else group (25) spawns one type-6 dust (`:21663-21670`;
+/// the `:21665` centre light is the visual lane's cited skip, zero RNG);
+/// the 112/666 arm (`:21656-21662`) spawns one type-18 dust (alpha 80,
 /// scale 1.3, ×0.3, noGravity — no tweak draw). Dispatch is by the vanilla
 /// `npc_type`, so the folded kinds (VileSpitEoW/EaterOfWorlds → 666,
 /// ChaosBallTim → 665) hit their C# rows.
@@ -508,9 +547,9 @@ fn sphere_dust_loop(
     let pos = glam::Vec2::new(npc.x, npc.y + 2.0);
     for num128 in 0..2 {
         if npc_type == 30 || npc_type == 665 {
-            // `:21519-21521` — alpha = 255 (idempotent across iterations).
+            // `:21619-21621` — alpha = 255 (idempotent across iterations).
             npc.alpha = 255;
-            // `:21522-21529` — the two type-27 dusts.
+            // `:21622-21629` — the two type-27 dusts.
             for _ in 0..2 {
                 let idx = dust.new_dust(
                     rng, ctx, world, pos, wi, hi, 27, npc.vx * 0.2, npc.vy * 0.2, 100,
@@ -523,7 +562,7 @@ fn sphere_dust_loop(
                 d.velocity.y -= npc.vy * 0.2;
             }
         } else if npc_type == 33 {
-            // `:21533-21544` — the three type-172 dusts with the
+            // `:21632-21645` — the three type-172 dusts with the
             // velocity/3 × iteration position offset.
             for _num131 in 0..3 {
                 let num132 = npc.vx / 3.0 * num128 as f32;
@@ -550,7 +589,7 @@ fn sphere_dust_loop(
                 d.position.x -= num132;
                 d.position.y -= num133;
             }
-            // `:21545-21551` — the Next(5) gate + the conditional 4th.
+            // `:21646-21654` — the Next(5) gate + the conditional 4th.
             if rng.next_max(5) == 0 {
                 let num136 = 2;
                 let idx = dust.new_dust(
@@ -572,9 +611,9 @@ fn sphere_dust_loop(
                 d.velocity += glam::Vec2::new(npc.vx * 0.5, npc.vy * 0.5);
             }
         } else if npc_type == 112 || npc_type == 666 {
-            // `:21553-21558` — the Vile Spits' type-18 dust: alpha 80,
+            // `:21656-21662` — the Vile Spits' type-18 dust: alpha 80,
             // scale 1.3, velocity *= 0.3, noGravity. Type 18 carries no
-            // per-type tweak draw (`Dust.cs:214-252`'s chain excludes it;
+            // per-type tweak draw (`Dust.cs:221-259`'s chain excludes it;
             // the Rust chain is `particles.rs:617-625`), so the stream stays
             // exact (vs the else arm's type-6, which
             // adds `Next(-10, 6)`).
@@ -596,7 +635,7 @@ fn sphere_dust_loop(
             d.velocity *= 0.3;
             d.no_gravity = true;
         } else {
-            // `:21559-21566` — the else group (25): the `:21561` centre
+            // `:21663-21670` — the else group (25): the `:21665` centre
             // AddLight is the visual lane's cited skip (npc_lights covers
             // only the aiStyle-8 tail; zero RNG); the type-6 dust rides
             // the pool.
@@ -659,7 +698,7 @@ mod tests {
         sphere_family_step(npc, w, player, Style9Flags::default(), rng, &mut dust, &ctx);
     }
 
-    /// `NPC.cs:21410-21437` — the full speed table, classic and ftw.
+    /// `NPC.cs:21505-21532` — the full speed table, classic and ftw.
     #[test]
     fn s1_d_3_s9_the_launch_speed_table_matches_the_csharp() {
         let classic = Style9Flags::default();
@@ -694,7 +733,7 @@ mod tests {
         assert_eq!(launch_speed(33, hat_only), 6);
     }
 
-    /// `NPC.cs:21450-21464` — the ftw invulnerability rows, incl. the
+    /// `NPC.cs:21545-21558` — the ftw invulnerability rows, incl. the
     /// 666 double-precision surface comparison.
     #[test]
     fn s1_d_3_s9_the_ftw_invulnerability_rows_match() {
@@ -715,7 +754,7 @@ mod tests {
         assert!(!good_world_latches_invulnerability(30, 0.0, 100.0, ftw));
     }
 
-    /// `NPC.cs:21472-21488` — the Vile Spit counter: ++, clamp 3, the
+    /// `NPC.cs:21567-21575` — the Vile Spit counter: ++, clamp 3, the
     /// ==2 double-move tick.
     #[test]
     fn s1_d_3_s9_the_vile_spit_counter_clamps_and_double_moves() {
@@ -725,7 +764,7 @@ mod tests {
         assert_eq!(vile_spit_counter_tick(3.0), (3.0, false));
     }
 
-    /// W4-f2 reconcile (e9 union, research/94 §5) — `NPC.cs:21478-21480`:
+    /// W4-f2 reconcile (e9 union, research/94 §5) — `NPC.cs:21574-21575`:
     /// the double-move tick queues ONE int-death style-9 cry at the MOVED
     /// position (`position += velocity` precedes the play), and the push
     /// draws nothing. The counter's other ticks queue nothing.
@@ -753,7 +792,7 @@ mod tests {
         assert!(!double_move);
     }
 
-    /// `NPC.cs:21395-21400` + `Utils.cs:1697-1700` — the launch consumes
+    /// `NPC.cs:21490-21495` + `Utils.cs:1777-1780` — the launch consumes
     /// EXACTLY three draws in the order NextDouble, NextDouble,
     /// NextFloat: replaying the same seed manually must reproduce the
     /// velocity bit-for-bit, and the stream position must match.
@@ -777,7 +816,7 @@ mod tests {
         assert_eq!(rng.next_double(), replay.next_double());
     }
 
-    /// `NPC.cs:21396-21399` — the Y clamp caps a downward launch.
+    /// `NPC.cs:21491-21494` — the Y clamp caps a downward launch.
     #[test]
     fn solar_flare_launch_clamps_y_to_02() {
         // Straight down: any rotation in ±π/2 - π/4 keeps Y >= cos(3π/4)
@@ -791,7 +830,7 @@ mod tests {
         }
     }
 
-    /// `NPC.cs:21499-21513` — the homing blend maths and the <6 boost.
+    /// `NPC.cs:21597-21611` — the homing blend maths and the <6 boost.
     #[test]
     fn solar_flare_steer_blends_and_boosts() {
         // A fast velocity aimed straight at the player: the blend keeps
@@ -812,7 +851,7 @@ mod tests {
         assert_eq!(ny, 0.0);
     }
 
-    /// `NPC.cs:21407-21449` — the launch fires ONCE (the target == 255
+    /// `NPC.cs:21502-21544` — the launch fires ONCE (the target == 255
     /// gate), aims at the player with the C#'s multiply order, and the
     /// velocity never re-aims.
     #[test]
@@ -834,14 +873,14 @@ mod tests {
             step_solo(&mut ball, &w, &player, &mut rng);
         }
         assert_eq!((ball.vx, ball.vy), v);
-        // The Burning Sphere's 5 (`:21411-21414`).
+        // The Burning Sphere's 5 (`:21506-21509`).
         let mut sphere = Npc::new(NpcKind::BurningSphere, 80.0 * 16.0, 100.0 * 16.0, 1, 0.0);
         step_solo(&mut sphere, &w, &player, &mut rng);
         let speed = (sphere.vx * sphere.vx + sphere.vy * sphere.vy).sqrt();
         assert!((speed - 5.0).abs() < 0.01, "burning speed {speed}");
     }
 
-    /// `NPC.cs:21442-21445` — the coincident-centre guard: dist <= 0 → 1,
+    /// `NPC.cs:21537-21540` — the coincident-centre guard: dist <= 0 → 1,
     /// so the launch writes zero velocity instead of NaN.
     #[test]
     fn s1_d_3_s9_the_coincident_launch_guard() {
@@ -862,7 +901,7 @@ mod tests {
         assert_eq!(ball.vy, 0.0);
     }
 
-    /// `NPC.cs:21496` + `:21519-21521` + `:21568` — the per-tick state:
+    /// `NPC.cs:21593` + `:21619-21621` + `:21672` — the per-tick state:
     /// EncourageDespawn(100), the Chaos Ball's alpha 255, the 0.4 spin.
     #[test]
     fn s1_d_3_s9_the_per_tick_state_writes() {
@@ -887,9 +926,9 @@ mod tests {
     /// The RNG-order witness (W4-d52 re-derivation): the dust-wired arm
     /// draws through the live pool. The oracle replays the EXACT draw
     /// sequence from the same seed: per tick, per dust, `NewDust`'s six
-    /// default-block rolls (`Dust.cs:170-175,190` — the empty/low pool
+    /// default-block rolls (`Dust.cs:177-182,197` — the empty/low pool
     /// takes no pressure-band draws, ChildSafety is disabled), plus the
-    /// type-6 tweak's one `Next(-10,6)` (`Dust.cs:214-220`) and the Water
+    /// type-6 tweak's one `Next(-10,6)` (`Dust.cs:221-226`) and the Water
     /// Sphere's `Next(5)` gate + conditional 4th dust. Any extra or
     /// reordered draw desynchronizes the probe.
     #[test]
@@ -907,17 +946,17 @@ mod tests {
         // One NewDust's six default-block draws (the pool stays under the
         // 50% pressure band for 100 ticks: <= 800 active slots). The
         // sphere boxes are 16x16 (`data.rs`); the Water Sphere's inset
-        // dusts ride 12x12 (`:21538`'s width - 2*2).
+        // dusts ride 12x12 (`:21637`'s width - 2*2).
         let new_dust_draws = |r: &mut UnifiedRandom, dust_type: i32, box_px: i32| {
             let n = box_px.max(5) - 4;
-            r.next_max(n); // position X (`Dust.cs:170`)
-            r.next_max(n); // position Y (`:171`)
+            r.next_max(n); // position X (`Dust.cs:177`)
+            r.next_max(n); // position Y (`:178`)
             r.next_range(-20, 21);
             r.next_range(-20, 21);
             r.next_max(3);
             r.next_range(-20, 21);
             if dust_type == 6 {
-                r.next_range(-10, 6); // the type-6 tweak (`Dust.cs:214-220`)
+                r.next_range(-10, 6); // the type-6 tweak (`Dust.cs:221-226`)
             }
         };
         for kind in [NpcKind::ChaosBall, NpcKind::BurningSphere, NpcKind::WaterSphere] {
@@ -954,10 +993,10 @@ mod tests {
 
     /// W4-d52 — the post-spawn field mirror: replay the first tick's rolls
     /// from the same seed and assert slot 0's exact writes — the Chaos
-    /// Ball's `:21525-21528` noGravity + *0.3 - v*0.2, the Water Sphere's
-    /// `:21539-21541` inset box + *0.1 + v*0.5, the Burning Sphere's
-    /// `:21563-21565` noGravity + per-axis *0.3 on top of the type-6
-    /// tweak's Y overwrite (`Dust.cs:214-218`).
+    /// Ball's `:21623-21627` noGravity + *0.3 - v*0.2, the Water Sphere's
+    /// `:21637-21642` inset box + *0.1 + v*0.5, the Burning Sphere's
+    /// `:21667-21669` noGravity + per-axis *0.3 on top of the type-6
+    /// tweak's Y overwrite (`Dust.cs:221-225`).
     #[test]
     fn w4_d52_sphere_dust_writes_the_post_fields() {
         let w = arena();
@@ -1022,5 +1061,81 @@ mod tests {
                 }
             }
         }
+    }
+
+    /// `NPC.cs:21576-21584` — the Vile Spits' `ai[0] == 2` 20-dust type-18
+    /// burst: 20 `NewDust`s at the MOVED position (`y + 2`), each taking
+    /// the six default-block rolls (type 18 has no per-type tweak), then
+    /// `velocity *= 1.3`, `velocity += npc.velocity`, `noGravity = true`.
+    /// 120 draws on the tick (plus the wired dust loop's 12).
+    #[test]
+    fn s9_the_vile_spit_burst_emits_twenty_type18_dusts() {
+        let w = arena();
+        let player = player_at(&w, 100.0 * 16.0, 110.0 * 16.0);
+        let ctx = tr_core::particles::SpawnCtx {
+            game_menu: false,
+            game_paused: false,
+            generating: false,
+            screen_position: glam::Vec2::ZERO,
+            screen_size: glam::Vec2::new(w.width as f32 * TILE_PX, w.height as f32 * TILE_PX),
+            max_dust_to_draw: 6000,
+        };
+        let mut rng = UnifiedRandom::new(5);
+        let mut probe = UnifiedRandom::new(5);
+        let mut dust = tr_core::particles::DustPool::new();
+        let mut npc = Npc::new(NpcKind::VileSpit, 80.0 * 16.0, 100.0 * 16.0, 1, 0.0);
+        npc.ai[0] = 1.0; // the next tick lands on == 2
+        let (pre_x, pre_y) = (npc.x, npc.y);
+        let (bw, _bh) = npc.size();
+        let n = (bw as i32).max(5) - 4;
+        let new_dust_draws = |r: &mut UnifiedRandom| {
+            r.next_max(n);
+            r.next_max(n);
+            r.next_range(-20, 21);
+            r.next_range(-20, 21);
+            r.next_max(3);
+            r.next_range(-20, 21);
+        };
+        sphere_family_step(
+            &mut npc,
+            &w,
+            &player,
+            Style9Flags::default(),
+            &mut rng,
+            &mut dust,
+            &ctx,
+        );
+        // The 112/666 launch draws nothing (`:21502-21543` is Rand-free —
+        // only 516's launch rolls); the burst follows immediately.
+        let (vx, vy) = (npc.vx, npc.vy);
+        let (mx, my) = (pre_x + vx, pre_y + vy); // the double move
+        let px = probe.next_max(n);
+        let py = probe.next_max(n);
+        let rvx = probe.next_range(-20, 21) as f32;
+        let rvy = probe.next_range(-20, 21) as f32;
+        let _frame = probe.next_max(3);
+        let _rs = probe.next_range(-20, 21) as f32;
+        let d = dust.slot(0);
+        assert!(d.active, "the burst spawned slot 0");
+        assert_eq!(d.dust_type, 18);
+        assert!(d.no_gravity);
+        assert_eq!(d.position.x, mx + px as f32 + 4.0);
+        assert_eq!(d.position.y, my + 2.0 + py as f32 + 4.0);
+        assert_eq!(d.velocity.x, rvx * 0.1 * 1.3 + vx);
+        assert_eq!(d.velocity.y, rvy * 0.1 * 1.3 + vy);
+        // The remaining 19 burst dusts, then the two-iteration dust loop.
+        for _ in 0..19 {
+            new_dust_draws(&mut probe);
+        }
+        for _iter in 0..2 {
+            new_dust_draws(&mut probe);
+        }
+        assert_eq!(rng.peek(), probe.peek(), "132 draws on the burst tick");
+        let type18 = dust
+            .slots()
+            .iter()
+            .filter(|s| s.active && s.dust_type == 18)
+            .count();
+        assert_eq!(type18, 20 + 2, "20 burst + 2 loop dusts");
     }
 }

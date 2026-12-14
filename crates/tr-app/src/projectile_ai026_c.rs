@@ -80,8 +80,9 @@
 //! * `OwnerMinionAttackTargetNPC` (`Projectile.cs:566-576`) -> the
 //!   owner's `minion_attack_target_npc` whip mark, exactly the property.
 //! * `Collision.TileCollision(..., ignoreDoors: Main.projPet[266] =
-//!   true, Main.cs:8739)` -> the port's `tile_collision` carries the
-//!   fall pair only - doors block it (the `pirate_movement` precedent).
+//!   true, Main.cs:9025)` -> `tile_collision_ignore_doors` (the shared
+//!   `tile_collision` + the `ignoreDoors` arm, `Collision.cs:2335-2338`):
+//!   a CLOSED door is non-solid for the pet.
 //! * `base.wet` is LIVE on the projectile row (`Projectile.wet`, written
 //!   by the generic wet machine; the 266 is not `ignoreWater`), so the
 //!   wet-swim branch (`:64475-64489`) runs: owner feet above the pet's
@@ -93,18 +94,18 @@
 //!   `:20454-20463` fall list) and the full box (`GetCollisionParams`
 //!   anchor 0.5/0.5, `:19869-19871`).
 //! * `netUpdate` -> the single-player no-op (the pool's convention).
-//! * The petting flag (`flag9`, `:58118`) is
+//! * The petting flag (`flag9`, `:59093`) is
 //!   `player.petting.is_petting && player.petting.proj == whoAmI`; the
-//!   `ai026_c_tick` seam carries no pool index (no `who_am_i` field on
-//!   the slot), so it folds false and the `(ai[1] != 0) | flag9`
-//!   direction clear (`:62005-62009`) keeps its `ai[1]` half (threading
-//!   the index is a call-site signature change; see the audit report).
+//!   pool index rides [`ai026_c_tick`]'s `slot` and the
+//!   `(ai[1] != 0) | flag9` direction clear (`:63013`) consumes it (the
+//!   266 never reaches the 1094/1113 `:59119` or the `:64755` uses,
+//!   which are other types' arms).
 //! * `Main.player[owner].slime` IS live (`player.rs:505` - the buff-216
 //!   grant side); the keep-alive clear/pin is exact.
 //! * A blocked move only STOPS the minion: the default
 //!   `position += velocity; Kill()` (`:19851-19852`) sits inside the
 //!   `!correctSlopeCollision` gate (`:18398`), which the 266's
-//!   `Main.projPet[266] = true` (`Main.cs:8739` -> `:707`) closes (the
+//!   `Main.projPet[266] = true` (`Main.cs:9025` -> `:707`) closes (the
 //!   `pirate_movement` precedent).
 
 use glam::Vec2;
@@ -169,6 +170,7 @@ impl OwnerView {
 /// integrate (`ground_movement`).
 pub(crate) fn ai026_c_tick(
     p: &mut Projectile,
+    slot: i32,
     world: &World,
     npcs: &[Npc],
     player: Option<&mut Player>,
@@ -204,6 +206,9 @@ pub(crate) fn ai026_c_tick(
         p.time_left = 2;
     }
     let owner = OwnerView::capture(player);
+    // `:59093` - `flag9`: the owner is petting THIS projectile (the slot
+    // is `whoAmI`; `PlayerPettingInfo.proj`).
+    let flag9 = player.petting.is_petting && player.petting.proj == slot;
     // `:58196-58198` - the 266's head `num = 60 + 30 * minionPos`
     // (the band half-width), then `:58948-58950` re-pins `num = 10`
     // for the direction band itself - the 60+30 value is dead for the
@@ -229,10 +234,10 @@ pub(crate) fn ai026_c_tick(
         flag2 = false;
         flag3 = false;
     }
-    ground_machine(p, world, npcs, &owner, flag2, flag3, flag11);
+    ground_machine(p, world, npcs, &owner, flag9, flag2, flag3, flag11);
     // `:17013` - `base.oldPosition = base.position` latches BETWEEN
     // `AI()` (`:16775`) and `HandleMovement` (`:17015`): the machine's
-    // `flag32` (`:62318`) read the PREVIOUS tick's latch (last tick's
+    // `flag33` (`:63326`) read the PREVIOUS tick's latch (last tick's
     // pre-movement position), and this tick's AI writes (the >2000
     // teleport `:60317-60318`, `StepUp`'s lift `:62197`) land before
     // the new latch - exactly the C# order.
@@ -271,8 +276,8 @@ fn center(p: &Projectile) -> Vec2 {
 /// The ground machine (`Projectile.cs:60254-65015`) with every
 /// non-266 arm folded out - the folds are cited at each site. The
 /// `flag6`/`flag7`/`flag8`/`flag10` type groups are all false for the
-/// 266 (`:58115-58119`), `flag9` (petting) folds false (the seam has no
-/// `whoAmI`), and `flag` (the Chester interactable pin, `:58182-58186`)
+/// 266 (`:58115-58119`), `flag9` (petting) is the owner's live pet
+/// state, and `flag` (the Chester interactable pin, `:58182-58186`)
 /// is 960-only.
 #[allow(clippy::too_many_arguments)]
 fn ground_machine(
@@ -280,6 +285,7 @@ fn ground_machine(
     world: &World,
     npcs: &[Npc],
     owner: &OwnerView,
+    flag9: bool,
     mut flag2: bool,
     mut flag3: bool,
     flag11: bool,
@@ -567,9 +573,10 @@ fn ground_machine(
             p.friendly = false;
         }
     }
-    // `:62005-62013` - the attack-cooldown direction clear (flag9
-    // folds false); the flag10 direction pin is the pygmies'/Pals'.
-    if p.ai[1] != 0.0 {
+    // `:63013` - the attack-cooldown direction clear: `(ai[1] != 0) | flag9`
+    // (the petting flag clears the direction too); the flag10 direction pin
+    // is the pygmies'/Pals'.
+    if p.ai[1] != 0.0 || flag9 {
         flag2 = false;
         flag3 = false;
     }
@@ -719,8 +726,10 @@ fn ground_machine(
     if p.vel.x < 0.0 - num173 {
         p.vel.x = 0.0 - num173;
     }
-    // `:62284-62302` - flag31 folds true: the direction follows the
-    // motion, then the accel-sign pins.
+    // `:63292-63310` - `flag32` folds true for the 266 (set at `:63022`,
+    // cleared only when `ai[1] != 0 && flag8`, and `flag8` is
+    // `type == 1094 || type == 1113` at `:59092`): the direction follows
+    // the motion, then the accel-sign pins.
     if p.vel.x < 0.0 {
         p.direction = -1;
     }
@@ -742,10 +751,10 @@ fn ground_machine(
     if p.direction == 1 {
         p.sprite_direction = -1;
     }
-    // `:62318` - flag32: the X stall against the PREVIOUS tick's
-    // pre-movement latch (`oldPosition` updates after the AI, `:17013`
-    // - the tick-head order note in `ai026_c_tick`).
-    let flag32 = p.pos.x - p.old_position.x == 0.0;
+    // `:63326` - `flag33` (`stalled_x`): the X stall against the
+    // PREVIOUS tick's pre-movement latch (`oldPosition` updates after
+    // the AI, `:17013` - the tick-head order note in `ai026_c_tick`).
+    let stalled_x = p.pos.x - p.old_position.x == 0.0;
     // `:62319-63803` - the per-type frame chains: the 266 matches none
     // of the early type arms, flag6/flag8 are false, the 268/269/313
     // arms are other types', flag7 is false - it lands on its own arm
@@ -766,7 +775,7 @@ fn ground_machine(
         // `:64450-64474` - grounded: the idle sprite faces the owner
         // when stalled; the 8-tick counter steps frames 5/6/7 (the
         // airborne rows 1-4 and 8+ fold to 0, the 1 -> 5 jump).
-        if flag32 {
+        if stalled_x {
             p.sprite_direction = -1;
             if owner.center.x < p.pos.x + p.w * 0.5 {
                 p.sprite_direction = 1;
@@ -874,9 +883,8 @@ fn ladder_solid_tile(world: &World, x: i32, y: i32) -> bool {
 /// `fall = false`). SKIPPED (ANALYSIS): the inner `SlopeCollision`
 /// passes (`correctSlopeCollision` true), the `SwitchTiles` plate
 /// presses (`:17788-17791`/`:19859-19864`, no plate layer), the
-/// tile-cut bodies (`:17910-17985`, no cutting layer - the ROLL stays)
-/// and the `ignoreDoors` parameter (the port's `tile_collision` carries
-/// the fall pair only).
+/// tile-cut bodies (`:17910-17985`, no cutting layer - the ROLL stays).
+/// The `ignoreDoors = Main.projPet[266]` pass rides `tile_collision_ignore_doors`.
 fn ground_movement(p: &mut Projectile, world: &World, owner_bottom: f32, rng: &mut dyn DropRng) {
     if !p.tile_collide {
         // `:17476`'s gate - no tile pass, just the integrate (the
@@ -892,10 +900,18 @@ fn ground_movement(p: &mut Projectile, world: &World, owner_bottom: f32, rng: &m
     // `:17702-17710` - the step size clamp.
     let num2 = (p.w.min(p.h) as i32).clamp(3, 16) as f32;
     if p.vel.length() > num2 {
-        // `:17711-17846` - the hoik step loop.
-        let tc = crate::collision::tile_collision(
+        // `:17711-17846` - the hoik step loop. `:17603`/`:17728` - the C#
+        // query anchor `vector` (`Center - (colWidth, colHeight) *
+        // resizeAnchor`, the 0.5/0.5 full box puts it ON `position`) is a
+        // LOCAL: the sub-steps query against it and advance it, while the
+        // real `position` stays untouched (the `!correctSlopeCollision`
+        // writes at `:17797`/`:17857` are skipped for the 266), so the
+        // single move is `UpdatePosition`'s `position += velocity`
+        // (`:20466`) below.
+        let mut anchor = Vec2::new(p.pos.x, p.pos.y);
+        let tc = crate::collision::tile_collision_ignore_doors(
             world,
-            [p.pos.x, p.pos.y],
+            [anchor.x, anchor.y],
             [p.vel.x, p.vel.y],
             p.w,
             p.h,
@@ -918,9 +934,9 @@ fn ground_movement(p: &mut Projectile, world: &World, owner_bottom: f32, rng: &m
             let num6 = num3.min(num4);
             num3 -= num6;
             let step_vel = vector8 * num6;
-            let tc = crate::collision::tile_collision(
+            let tc = crate::collision::tile_collision_ignore_doors(
                 world,
-                [p.pos.x, p.pos.y],
+                [anchor.x, anchor.y],
                 [step_vel.x, step_vel.y],
                 p.w,
                 p.h,
@@ -928,11 +944,17 @@ fn ground_movement(p: &mut Projectile, world: &World, owner_bottom: f32, rng: &m
                 fall,
             );
             let vector10 = Vec2::new(tc.vel[0], tc.vel[1]);
-            p.pos += vector10;
+            // `:17757` - `vector += vector11`: the anchor advances, NOT
+            // `position` (the 266 keeps `correctSlopeCollision` true).
+            anchor += vector10;
             p.vel = vector10;
             zero += p.vel;
         }
         p.vel = zero;
+        // `:17819-17862` - the `!correctSlopeCollision` slope writes are
+        // skipped for the 266, so the C# anchor `vector` is dead here and
+        // `position` was never moved; the integrate below is the one move.
+        let _ = anchor;
         // `:17795-17802` - the last-velocity snap.
         if (p.vel.x - last_velocity.x).abs() < 0.0001 {
             p.vel.x = last_velocity.x;
@@ -942,7 +964,7 @@ fn ground_movement(p: &mut Projectile, world: &World, owner_bottom: f32, rng: &m
         }
     } else {
         // `:17849` - the single collision pass.
-        let tc = crate::collision::tile_collision(
+        let tc = crate::collision::tile_collision_ignore_doors(
             world,
             [p.pos.x, p.pos.y],
             [p.vel.x, p.vel.y],
@@ -1154,7 +1176,7 @@ mod tests {
             slot.kind = kind;
             let before = slot.clone();
             let mut rng = RecordRng::default();
-            assert!(!ai026_c_tick(&mut slot, &w, &[], Some(&mut p), &mut rng));
+            assert!(!ai026_c_tick(&mut slot, 0, &w, &[], Some(&mut p), &mut rng));
             assert_eq!(slot.pos, before.pos);
             assert_eq!(slot.vel, before.vel);
             assert_eq!(slot.time_left, before.time_left);
@@ -1169,7 +1191,7 @@ mod tests {
         let w = world();
         let mut slot = slime(480.0, 480.0);
         let mut rng = RecordRng::default();
-        assert!(ai026_c_tick(&mut slot, &w, &[], None, &mut rng));
+        assert!(ai026_c_tick(&mut slot, 0, &w, &[], None, &mut rng));
         assert!(!slot.active);
         assert!(rng.draws.is_empty());
     }
@@ -1188,11 +1210,11 @@ mod tests {
         let mut slot = slime(cx - 40.0 - 12.0, cy - 8.0);
         p.slime = true;
         let mut rng = RecordRng::default();
-        assert!(ai026_c_tick(&mut slot, &w, &[], Some(&mut p), &mut rng));
+        assert!(ai026_c_tick(&mut slot, 0, &w, &[], Some(&mut p), &mut rng));
         assert_eq!(slot.time_left, 2, "the standing flag pins");
         slot.time_left = 18000;
         p.dead = true;
-        assert!(ai026_c_tick(&mut slot, &w, &[], Some(&mut p), &mut rng));
+        assert!(ai026_c_tick(&mut slot, 0, &w, &[], Some(&mut p), &mut rng));
         assert!(!p.slime, "death clears");
         assert_eq!(slot.time_left, 18000, "the cleared flag does not pin");
     }
@@ -1209,7 +1231,7 @@ mod tests {
             let mut slot = slime(cx - 40.0 - 12.0, cy - 8.0);
             slot.ai[0] = state;
             let mut rng = RecordRng::default();
-            assert!(ai026_c_tick(&mut slot, &w, &[], Some(&mut p), &mut rng));
+            assert!(ai026_c_tick(&mut slot, 0, &w, &[], Some(&mut p), &mut rng));
             assert_eq!(slot.time_left, 2, "ai[0] = {state}");
             if expect_walk {
                 assert!(slot.vel.x > 0.0, "flag12 walks right");
@@ -1238,7 +1260,7 @@ mod tests {
         let mut slot = slime(400.0, 640.0 - 16.0);
         slot.vel = Vec2::ZERO;
         let mut rng = RecordRng::default();
-        assert!(ai026_c_tick(&mut slot, &w, &[], Some(&mut p), &mut rng));
+        assert!(ai026_c_tick(&mut slot, 0, &w, &[], Some(&mut p), &mut rng));
         // The hop impulse -6 + the 0.4 gravity = -5.6; the collision
         // pass keeps it (moving up, away from the floor).
         assert!(
@@ -1262,13 +1284,13 @@ mod tests {
         let mut slot = slime(400.0, 640.0 - 16.0);
         let npc = target_npc(450.0, 640.0 - 24.0);
         let mut rng = RecordRng::default();
-        assert!(ai026_c_tick(&mut slot, &w, &[npc], Some(&mut p), &mut rng));
+        assert!(ai026_c_tick(&mut slot, 0, &w, &[npc], Some(&mut p), &mut rng));
         assert!(slot.friendly, "the attack window is friendly");
         assert_eq!(slot.local_ai[0], 60.0, "the attack cooldown");
         // No NPC -> the else arm clears friendly (`:61999-62002`).
         let mut idle = slime(400.0, 640.0 - 16.0);
         idle.friendly = true;
-        assert!(ai026_c_tick(&mut idle, &w, &[], Some(&mut p), &mut rng));
+        assert!(ai026_c_tick(&mut idle, 0, &w, &[], Some(&mut p), &mut rng));
         assert!(!idle.friendly, "no target -> friendly false");
         assert!(rng.draws.is_empty(), "the scan draws no rand");
     }
@@ -1285,7 +1307,7 @@ mod tests {
         let (cx, cy) = p.center();
         let mut slot = slime(cx + 2500.0 - 12.0, cy - 8.0);
         let mut rng = RecordRng::default();
-        assert!(ai026_c_tick(&mut slot, &w, &[], Some(&mut p), &mut rng));
+        assert!(ai026_c_tick(&mut slot, 0, &w, &[], Some(&mut p), &mut rng));
         // The teleport snaps the center; the decision does NOT set
         // ai[0] (flag23 stays false), so the GROUND arm runs on the
         // snapped position: the band walks it left (the formation slot
@@ -1332,7 +1354,7 @@ mod tests {
         let mut slot = slime(400.0, 640.0 - 16.0);
         slot.vel = Vec2::new(-3.0, 0.0);
         let mut rng = RecordRng::default();
-        assert!(ai026_c_tick(&mut slot, &w, &[], Some(&mut p), &mut rng));
+        assert!(ai026_c_tick(&mut slot, 0, &w, &[], Some(&mut p), &mut rng));
         assert_eq!(
             rng.draws,
             vec!["range(0,3)".to_string()],

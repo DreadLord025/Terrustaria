@@ -1,14 +1,14 @@
 //! Section 8 (pointer 7): weighted pressure plates —
-//! `WorldFile.cs:3359` (`SaveWeightedPressurePlates`) /
-//! `WorldFile.cs:3373` (`LoadWeightedPressurePlates`).
+//! `WorldFile.cs:3421` (`SaveWeightedPressurePlates`) /
+//! `WorldFile.cs:3435` (`LoadWeightedPressurePlates`).
 //!
 //! Wire shape: `i32 count`, then per pressed plate **only `i32 X, i32 Y`** —
-//! the pressure arrays never persist (`WorldFile.cs:3377-3382` rebuilds a fresh
+//! the pressure arrays never persist (`WorldFile.cs:3439-3444` rebuilds a fresh
 //! `bool[255]` per plate), so the section is a point list.
 //!
 //! The store is `World.pressure_plates`: the pressed points in file order,
 //! which is the order the C# `Dictionary<Point, bool[]>` enumerates
-//! (`SaveWeightedPressurePlates:3363-3368`). The load half below writes
+//! (`SaveWeightedPressurePlates:3425-3430`). The load half below writes
 //! `World` directly — this section has no app-level glue.
 //!
 //! **Save-side contract:** `write` reads [`SectionData`] (the frozen
@@ -19,7 +19,7 @@ use super::{SectionData, SectionPayload};
 use crate::binio::{Reader, Writer};
 use crate::world::World;
 
-/// One pressed plate: just its tile position (`WorldFile.cs:3366-3367`).
+/// One pressed plate: just its tile position (`WorldFile.cs:3428-3429`).
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct WldPressurePlate {
     pub x: i32,
@@ -30,26 +30,29 @@ pub fn implemented() -> bool {
     true
 }
 
-/// `LoadWeightedPressurePlates:3373-3384`: `Reset()` (the caller's fresh
+/// `LoadWeightedPressurePlates:3435-3445`: `Reset()` (the caller's fresh
 /// store replaces any earlier one — see [`apply_loaded`]) and
 /// `NeedsFirstUpdate = true` are load-time state the port has no system for,
 /// so this half is the count and the points.
 ///
 /// A repeated point is refused: the C#'s `PressurePlatesPressed.Add` would
-/// throw `ArgumentException` on the duplicate key (`:3381`), so a stream
+/// throw `ArgumentException` on the duplicate key (`:3443`), so a stream
 /// carrying one is not a stream the vanilla reader finishes.
 pub fn read(r: &mut Reader, _version: i32) -> Option<Vec<WldPressurePlate>> {
+    // `for (int i = 0; i < num; i++)` (`:3440`) — a negative count is an empty
+    // range, not an error; the C# loop simply runs zero times.
     let count = r.i32()?;
-    if count < 0 {
-        return None; // a hostile count (no C# collection is negative)
-    }
     let mut plates: Vec<WldPressurePlate> = Vec::new();
+    // `PressurePlatesPressed.Add` is a dictionary insert — an O(1) hash probe that
+    // throws on a repeated key (`WorldFile.cs:3443`) — so the duplicate check is a
+    // set lookup, not a scan of the ordered output.
+    let mut seen: std::collections::HashSet<(i32, i32)> = std::collections::HashSet::new();
     for _ in 0..count {
         let plate = WldPressurePlate {
             x: r.i32()?,
             y: r.i32()?,
         };
-        if plates.contains(&plate) {
+        if !seen.insert((plate.x, plate.y)) {
             return None;
         }
         plates.push(plate);
@@ -57,20 +60,20 @@ pub fn read(r: &mut Reader, _version: i32) -> Option<Vec<WldPressurePlate>> {
     Some(plates)
 }
 
-/// `SaveWeightedPressurePlates:3359-3372` — the write half. The C# writer
+/// `SaveWeightedPressurePlates:3421-3433` — the write half. The C# writer
 /// iterates the dictionary under `EntityCreationLock` and writes every key's
 /// `X` then `Y`.
 pub fn write(w: &mut Writer, data: &SectionData, _version: i32) {
-    // `writer.Write(PressurePlateHelper.PressurePlatesPressed.Count)` (`:3364`).
+    // `writer.Write(PressurePlateHelper.PressurePlatesPressed.Count)` (`:3425`).
     w.i32(data.pressure_plates.len() as i32);
     for plate in &data.pressure_plates {
-        // `writer.Write(item.Key.X)` / `.Y` (`:3366-3367`).
+        // `writer.Write(item.Key.X)` / `.Y` (`:3428-3429`).
         w.i32(plate.x);
         w.i32(plate.y);
     }
 }
 
-/// `LoadWeightedPressurePlates:3374-3383`'s store half: `Reset()` followed by
+/// `LoadWeightedPressurePlates:3435-3445`'s store half: `Reset()` followed by
 /// one `Add(key, new bool[255])` per record. The pressure arrays are runtime
 /// state (no ported system reads them yet — the mechanic itself is a
 /// follow-up), so the store is the points alone and the replace is the whole
@@ -79,7 +82,7 @@ pub fn apply_loaded(world: &mut World, records: &[WldPressurePlate]) {
     world.pressure_plates = records.to_vec();
 }
 
-/// `SaveWeightedPressurePlates:3359-3372`'s input: the live store, in the order
+/// `SaveWeightedPressurePlates:3421-3433`'s input: the live store, in the order
 /// it was built (the dictionary's enumeration order).
 pub fn from_world(world: &World) -> Vec<WldPressurePlate> {
     world.pressure_plates.clone()
@@ -144,7 +147,7 @@ mod tests {
 
     #[test]
     fn test_DW_5_2_the_hand_computed_points_match_the_c_sharp_layout() {
-        // Hand-computed `SaveWeightedPressurePlates:3366-3367`: count 2 then
+        // Hand-computed `SaveWeightedPressurePlates:3428-3429`: count 2 then
         // the two points, x before y, nothing else.
         let want = [
             &2i32.to_le_bytes()[..],
@@ -184,7 +187,7 @@ mod tests {
 
     #[test]
     fn a_duplicate_point_is_refused() {
-        // `PressurePlatesPressed.Add` throws on an existing key (`:3381`), so
+        // `PressurePlatesPressed.Add` throws on an existing key (`:3443`), so
         // the reader refuses rather than silently dropping the second point.
         let bytes = [
             &2i32.to_le_bytes()[..],
@@ -198,8 +201,12 @@ mod tests {
     }
 
     #[test]
-    fn a_negative_count_is_refused() {
-        assert!(read_at(&(-1i32).to_le_bytes()).0.is_none());
+    fn a_negative_count_is_an_empty_section() {
+        // `for (int i = 0; i < num; i++)` (`:3440`) runs zero times for num < 0:
+        // the section reads clean and the world loads with no pressed plates.
+        let (plates, pos) = read_at(&(-1i32).to_le_bytes());
+        assert_eq!(plates, Some(Vec::new()));
+        assert_eq!(pos, 4, "only the count was consumed");
     }
 
     #[test]
@@ -219,11 +226,11 @@ mod tests {
     #[test]
     fn test_DW_5_5_the_citations_are_present() {
         let src = include_str!("pressure_plates.rs");
-        assert!(src.contains("WorldFile.cs:3359"), "the writer's anchor");
-        assert!(src.contains("WorldFile.cs:3373"), "the reader's anchor");
+        assert!(src.contains("WorldFile.cs:3421"), "the writer's anchor");
+        assert!(src.contains("WorldFile.cs:3435"), "the reader's anchor");
         for anchor in [
-            "// `SaveWeightedPressurePlates:3359-3372`",
-            "// `LoadWeightedPressurePlates:3373-3384`",
+            "// `SaveWeightedPressurePlates:3421-3433`",
+            "// `LoadWeightedPressurePlates:3435-3445`",
         ] {
             assert!(src.contains(anchor), "missing {anchor}");
         }

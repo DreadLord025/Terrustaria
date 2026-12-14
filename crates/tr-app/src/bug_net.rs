@@ -54,8 +54,8 @@
 //! `KillTile` draws (the port's `break_tile` seam, its own pinned order).
 //! The release's 148 penguin variant roll (`NPC.cs:80133`, `Next(2)`) draws
 //! on the same stream. The statue-poof/frog `Utils.PoofOfSmoke` draws
-//! (`Utils.cs:1078-1093`) join it through the g61 module's
-//! `poof_of_smoke` at `Center - (20,20)` (`:79883`/`:79912`) — the
+//! (`Utils.cs:1105-1120`) join it through the g61 module's
+//! `poof_of_smoke` at `Center - (20,20)` (`:80855`/`:80884`) — the
 //! gore/dust pools + the `UpdatePlayers` stream, W4-g61 wiring.
 //!
 //! Deviations (docs/ANALYSIS.md "The bug net (S1-P-i36)"): the mystic frog's
@@ -838,8 +838,8 @@ pub(crate) fn catch_npc(app: &mut App, i: usize, who: u8) -> bool {
             // found (`AI_AttemptToFindTeleportSpot` is unported — kind
             // 687 has no roster row), else both arms poof + deactivate
             // with NO item. W4-g61 wiring: the `Utils.PoofOfSmoke`
-            // visuals (`Utils.cs:1078-1093`) drain through the g61
-            // module at `Center - (20,20)` (`:79883`/`:79912`) on the
+            // visuals (`Utils.cs:1105-1120`) drain through the g61
+            // module at `Center - (20,20)` (`:80855`/`:80884`) on the
             // `UpdatePlayers` stream — the catch runs inside
             // `Player.ItemCheck` under the `Main.cs:17754` swap (the
             // Convert arm's item spawn rides the same stream). The

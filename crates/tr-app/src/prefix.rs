@@ -140,6 +140,21 @@ pub(crate) fn can_have_prefixes(kind: u16) -> bool {
     rollable_prefixes(kind).is_some()
 }
 
+/// `Item.CanRollPrefix` (`Item.cs:615-622`) applied as the `Prefix(int)`
+/// reset (`Item.cs:501-610`): an inapplicable wire prefix resets to 0. The
+/// `18 SetTime`-style `21`/`90` ItemDrop reader applies `Prefix(num159)`
+/// (`MessageBuffer.cs:1530-1533`), so a bad prefix never sticks on the peer
+/// drop (a14-g09-6).
+pub(crate) fn sanitize_prefix(kind: u16, prefix: u16) -> u16 {
+    if prefix == 0 {
+        return 0;
+    }
+    match rollable_prefixes(kind) {
+        Some(set) if set.contains(&prefix) => prefix,
+        _ => 0,
+    }
+}
+
 /// `Item.GetRollablePrefixes` (`Item.cs:1101-1137`): the check order decides
 /// the table for kinds that sit in several sets.
 pub(crate) fn rollable_prefixes(kind: u16) -> Option<&'static [u16]> {
@@ -198,18 +213,6 @@ struct Multipliers {
 }
 
 impl Multipliers {
-    const IDENTITY: Multipliers = Multipliers {
-        dmg: 1.0,
-        kb: 1.0,
-        spd: 1.0,
-        size: 1.0,
-        shtspd: 1.0,
-        mcst: 1.0,
-        crt: 0,
-        tagdmg: 0,
-        arpen: 0,
-    };
-
     fn stat_switch(prefix: u16) -> Multipliers {
         let (dmg, kb, spd, size, shtspd, mcst, crt, tagdmg, arpen) = match prefix {
             1 => (1.0, 1.0, 1.0, 1.12, 1.0, 1.0, 0, 0, 0),
@@ -1075,8 +1078,10 @@ mod tests {
         // attempt takes only Next(40) (rolled starts at -2, so the `Next(4)`
         // natural gate short-circuits — `Item.cs:544`); each rejection retry
         // re-enters with rolled == -1 and takes Next(4) (result overwritten
-        // by the `prefixWeWant < -1` arm, `:548-551`) + Next(40). Never a
-        // Next(3) — replayed on a twin stream.
+        // by the `prefixWeWant < -1` arm, `:548-551`) + Next(40). The replay
+        // pins one draw per attempt and the picked ids value-for-value; every
+        // draw consumes one internal sample, so the end-state equality alone
+        // cannot tell a Next(3) from a Next(4) (both take a single step).
         let mut a = test_rng(77);
         let mut b = test_rng(77);
         let iron = crate::registry::item(1).unwrap();
@@ -1096,7 +1101,7 @@ mod tests {
                 }
             }
         }
-        assert_eq!(a.peek(), b.peek(), "-2 takes Next(40) (+Next(4) per retry), never Next(3)");
+        assert_eq!(a.peek(), b.peek(), "-2 takes one Next(40) per attempt (+Next(4) per retry)");
     }
 
     #[test]
@@ -1181,9 +1186,10 @@ mod tests {
             none > 6_000 && none < 12_000,
             "no-prefix share {none} must sit in the rejection-funnel band"
         );
-        // The reduced set (18 of the 40 sword-table ids) survives the 1/3
-        // gate AND absorbs the rejection retries, so the share runs far past
-        // the naive 1/18×1/3 — pin it visible but below half the landings.
+        // The reduced set (12 of the 40 sword-table ids; 18 members overall)
+        // survives the 1/3 gate AND absorbs the rejection retries, so the
+        // share runs far past the naive 12/40×1/3 — pin it visible but below
+        // half the landings.
         assert!(reduced > 500 && reduced < 10_000, "reduced share {reduced}");
     }
 
@@ -1485,8 +1491,9 @@ mod tests {
         // RainbowRodHit body 272) + 3×(settings circular 2 + BestReforge body
         // 16) = 2×274 + 3×18 = 602 gameplay draws. The non-top tail
         // (`Main.cs:41931`): Item37's case-2 pitch roll = 1 draw. Each helper
-        // is replayed against a hand-built draw sequence on a twin stream —
-        // state equality pins both the count AND the order.
+        // is replayed against a hand-built draw sequence on a twin stream in
+        // the C#'s call order; every draw advances one internal sample, so the
+        // state equality pins the COUNT, not the order.
         // RainbowRodHit body: 2 + 6×7 + 12×19 = 272 (ParticleOrchestrator.cs
         // :3446-3491).
         let mut a = test_rng(0x7A11);
@@ -1506,22 +1513,27 @@ mod tests {
         for _ in 0..12 {
             b.next_float(); // :3478 hue
             b.next_float(); // :3478 lightness
-            for _ in 0..2 {
-                // NewDust + CloneDust's NewDust, 6 each.
-                b.next_max(1);
-                b.next_max(1);
-                b.next_range(-20, 21);
-                b.next_range(-20, 21);
-                b.next_max(3);
-                b.next_range(-20, 21);
-            }
+            // :3478 — NewDust's 6: position x/y, velocity x/y, frame, scale.
+            b.next_max(1);
+            b.next_max(1);
+            b.next_range(-20, 21);
+            b.next_range(-20, 21);
+            b.next_max(3);
+            b.next_range(-20, 21);
             b.next_float(); // :3479 circular unit
             b.next_float(); // :3479 circular radius
             b.next_float_direction(); // :3480
             b.next_float(); // :3482 scale
             b.next_float(); // :3483 fadeIn
+            // :3486 — CloneDust re-runs NewDust: 6 more (19 per iteration).
+            b.next_max(1);
+            b.next_max(1);
+            b.next_range(-20, 21);
+            b.next_range(-20, 21);
+            b.next_max(3);
+            b.next_range(-20, 21);
         }
-        assert_eq!(a, b, "Spawn_RainbowRodHit = 272 draws in the cited order");
+        assert_eq!(a, b, "Spawn_RainbowRodHit consumes 272 draws (replay mirrors the cited order)");
         // Spawn_BestReforge: 8×NextVector2Circular(2) = 16.
         let mut a = test_rng(123);
         let mut b = test_rng(123);
@@ -1553,17 +1565,39 @@ mod tests {
     #[test]
     fn the_reforge_tail_branches_on_top_tier() {
         // The non-top branch plays Item37 (one case-2 pitch draw on the
-        // gameplay stream); the top branch plays BestReforge (no gameplay
-        // sound draw) + the particle draws. Both run on the caller's stream.
+        // gameplay stream); the top branch plays BestReforge (the id-42
+        // trackable — no gameplay sound draw) + the particle draws. Both run
+        // on the caller's stream, so each branch is pinned end-to-end against
+        // a known draw sequence: a swapped or miscounted tail fails.
         let mut audio = crate::audio::Audio::new(None);
+        // Non-top: exactly Item37's case-2 pitch roll, `Main.rand.Next(-6, 7)`
+        // (`Main.cs:43029`, `LegacySoundPlayer.cs:632`).
         let mut rng = test_rng(0xB0B);
-        let before = rng.peek();
+        let mut twin = test_rng(0xB0B);
         reforge_presentation_tail(false, &mut rng, &mut audio);
-        assert_ne!(rng.peek(), before, "Item37's case-2 pitch roll drew");
-        // The top branch draws far more (the particle tail).
+        twin.next_range(-6, 7);
+        assert_eq!(rng, twin, "the non-top tail is exactly one Next(-6,7)");
+        // Top: `Main.cs:43005-43025` — 2×(settings circular 2 + RainbowRodHit
+        // 272) + 3×(settings circular 2 + BestReforge 16) = 548 + 54 = 602,
+        // the composition replayed helper-for-helper (the helper bodies are
+        // pinned against hand-built draws in the test above).
         let mut rng_top = test_rng(0xB0B);
+        let mut twin_top = test_rng(0xB0B);
         reforge_presentation_tail(true, &mut rng_top, &mut audio);
-        // The two branches diverge (different draw counts).
-        assert_ne!(rng, rng_top, "the top-tier tail draws the particles");
+        for _ in 0..2 {
+            reforge_circular_draws(&mut twin_top);
+            reforge_rainbow_rod_hit_draws(&mut twin_top);
+        }
+        for _ in 0..3 {
+            reforge_circular_draws(&mut twin_top);
+            reforge_best_reforge_particle_draws(&mut twin_top);
+        }
+        assert_eq!(rng_top, twin_top, "the top-tier tail is the cited structure");
+        // And the literal count: 602 single-sample draws from the same seed.
+        let mut six02 = test_rng(0xB0B);
+        for _ in 0..602 {
+            six02.next_float(); // one internal sample each
+        }
+        assert_eq!(rng_top, six02, "the top-tier tail is 2×274 + 3×18 = 602 draws");
     }
 }

@@ -1,14 +1,14 @@
 //! The aiStyle-113 family — the Windy Balloon
-//! (`NPC.AI_113_WindyBalloon`, `NPC.cs:47888-48065`, dispatched at
-//! `:41072-41075`). W4-d33, research/25 row 113, CODE-ONLY MODE (no
+//! (`NPC.AI_113_WindyBalloon`, `NPC.cs:48468-48646`, dispatched at
+//! `:41539`). W4-d33, research/25 row 113, CODE-ONLY MODE (no
 //! compiler invoked; the witness tests below are written, not run).
 //!
 //! ## Census
 //!
 //! The family has exactly ONE vanilla member: the WindyBalloon 594
-//! (`NPCID.WindyBalloon`, `ID/NPCID.cs:11865`; `SetDefaults` row
-//! `NPC.cs:16707-16719`). The census of `this.aiStyle = 113;` returns
-//! exactly that one hit (`:16711`) — no projectile-space user. WIRED
+//! (`NPCID.WindyBalloon`, `ID/NPCID.cs:12259`; `SetDefaults` row
+//! `NPC.cs:16747-16759`). The census of `this.aiStyle = 113;` returns
+//! exactly that one hit (`:16751`) — no projectile-space user. WIRED
 //! by W4-d33 (the 594 kind + the axis' 113 arm): `Npc::ai_113_balloon`
 //! feeds the session player + the sim-stamped `balloon_slave_view`
 //! (the carrier_uid link) + the `wind_speed_target` stamp; the sim
@@ -20,25 +20,25 @@
 //! The balloon carries a SLAVE slime (type 1, `ai[0] = -999`) on a
 //! string; the pair drifts with the wind and pops on contact.
 //!
-//! The first tick (`:47890-47913`, non-client, `localAI[0] == 0`):
+//! The first tick (`:48470-48493`, non-client, `localAI[0] == 0`):
 //! TargetClosest; `ai[2] = Next(7) + 1` (the colour 1-7); the slave
 //! spawn request (type 1 at the truncated position — `NPC.NewNPC`
-//! draws `Next(3)` on a For-the-Worthy world, `:80752`); the variant
+//! draws `Next(3)` on a For-the-Worthy world, `:81731`); the variant
 //! chain — `Next(180) == 0` → SetDefaults(-4), ELSE `Next(10) == 0` →
 //! -7, ELSE `Next(3) == 0` → -3 (the SHORT-CIRCUIT chain: a passing
 //! roll skips the later draws); the slave's `ai[0] = -999` +
 //! netUpdate; `ai[3] = slot`; `ai[1] = slave.scale`.
 //!
-//! The size round trip (`:47914-47917`): `position = Center; Size =
+//! The size round trip (`:48494-48497`): `position = Center; Size =
 //! (20,20) * ai[1]; scale = ai[1]; Center = position` — the box
 //! re-centres on the OLD centre at the slave's scale.
 //!
 //! The slave gate ([`balloon_slave_check`],
-//! `AI_113_WindyBalloon_GetSlaveNPC` `:48067-48086`): the `ai[3]` slot
+//! `AI_113_WindyBalloon_GetSlaveNPC` `:48647-48666`): the `ai[3]` slot
 //! must hold an active type-1 with `ai[0] == -999`; a stale slot
 //! resets `ai[3] = -1` + netUpdate.
 //!
-//! With the slave (`:47920-48046`): `rotation = vx * 0.05`; the
+//! With the slave (`:48500-48626`): `rotation = vx * 0.05`; the
 //! target's Bottom-relative vector — the above-target tile count
 //! `(int)dy / -16` (zeroed when the facing disagrees with the sign);
 //! the pop gate (`wet || slave.wet || collideX || (collideY &&
@@ -55,13 +55,13 @@
 //! slave rides `Bottom + (0,-8) + (0, 56*ai[1])` at the balloon's
 //! velocity.
 //!
-//! Without the slave (`:48047-48064`): the free drift — `vy - 0.2`
+//! Without the slave (`:48627-48644`): the free drift — `vy - 0.2`
 //! clamped ±8, `vx + windSpeedTarget*0.3` clamped ±4; the collide pop
 //! (the same rewind/flip/death, no RETURN — the arm ends).
 //!
 //! ## The HitEffect 594 arm
 //!
-//! `NPC.cs:81789-81812` (the `life <= 0` gate — both pop paths set
+//! `NPC.cs:82792-82819` (the `life <= 0` gate — both pop paths set
 //! `life = -1` first): THREE gores of type `1125 + (ai[2]-1)*3 +
 //! Next(3)` at `Bottom + (0,-50).RotatedBy(rotation) +
 //! NextVector2Circular(15,15)`, velocity `NextVector2Circular(2,2)`
@@ -74,7 +74,7 @@
 //!
 //! ## The collision box
 //!
-//! `GetTileCollisionParameters` (`NPC.cs:92812-92820`): the balloon's
+//! `GetTileCollisionParameters` (`NPC.cs:94090-94102`): the balloon's
 //! box extends DOWN over the string — `num = (int)(44 + 20*ai[1])`;
 //! `Y += num; height += num`; the width re-centres to
 //! `(int)(6 + 26*ai[1])`. [`balloon_collision_box`] ports it, and
@@ -91,7 +91,7 @@
 //!
 //! ## FindFrame case 594
 //!
-//! `NPC.cs:67993-67997`: `spriteDirection = 1`; `frame.Y = (int)ai[2]`
+//! `NPC.cs:68872-68876`: `spriteDirection = 1`; `frame.Y = (int)ai[2]`
 //! — the colour pick is a raw byte offset into the 32-wide sheet
 //! (`frame.Width = 32`), NOT a row index; no counter. The wiring
 //! caller applies it directly (documented, no pair function).
@@ -105,7 +105,7 @@ use tr_core::gore::GorePool;
 use tr_core::tiledata::TILE_SOLID;
 use tr_core::{UnifiedRandom, World};
 
-/// The type-594 `SetDefaults` row (`NPC.cs:16707-16719`), verbatim.
+/// The type-594 `SetDefaults` row (`NPC.cs:16747-16759`), verbatim.
 /// The row writes NO HitSound (null — the balloon only pops).
 pub struct WindyBalloonDefaults {
     pub width: i32,
@@ -114,14 +114,14 @@ pub struct WindyBalloonDefaults {
     pub damage: i32,
     pub defense: i32,
     pub life_max: i32,
-    /// `(SoundType, Style)` — `SoundID.NPCDeath63` (`SoundID.cs:1377`).
+    /// `(SoundType, Style)` — `SoundID.NPCDeath63` (`SoundID.cs:402`).
     pub death_sound: (i32, i32),
     pub knock_back_resist: f32,
     pub value: f32,
     pub no_gravity: bool,
 }
 
-/// `NPC.cs:16707-16719` — `else if (this.type == 594)`.
+/// `NPC.cs:16747-16759` — `else if (this.type == 594)`.
 pub const WINDY_BALLOON: WindyBalloonDefaults = WindyBalloonDefaults {
     width: 20,
     height: 20,
@@ -136,7 +136,7 @@ pub const WINDY_BALLOON: WindyBalloonDefaults = WindyBalloonDefaults {
 };
 
 /// The slave slot's view — `Main.npc[(int)ai[3]]` as
-/// `AI_113_WindyBalloon_GetSlaveNPC` reads it (`:48067-48086`). The
+/// `AI_113_WindyBalloon_GetSlaveNPC` reads it (`:48647-48666`). The
 /// wiring caller fills it from the pool; the pure module never
 /// indexes the pool itself.
 #[derive(Clone, Copy, Debug)]
@@ -148,7 +148,7 @@ pub struct BalloonSlave {
     pub ai0: f32,
     /// `Main.npc[slot].scale` — the first tick's `ai[1]` seed.
     pub scale: f32,
-    /// `Main.npc[slot].wet` — the pop gate reads it (`:47939`).
+    /// `Main.npc[slot].wet` — the pop gate reads it (`:48519`).
     pub wet: bool,
 }
 
@@ -170,7 +170,7 @@ pub struct Style113Env<'a> {
     pub ticker: u64,
 }
 
-/// The first tick's slave spawn request (`:47895-47912`): the wiring
+/// The first tick's slave spawn request (`:48475-48492`): the wiring
 /// caller runs `NPC.NewNPC(source, (int)x, (int)y, 1)`, applies the
 /// variant `SetDefaults(-4/-7/-3)` when set, writes `ai[0] = -999` +
 /// netUpdate, and resolves the slot (re-stamped into `ai[3]` by the
@@ -192,19 +192,19 @@ pub struct BalloonSpawn {
 pub struct Style113Outcome {
     /// The first tick's slave spawn request.
     pub spawn: Option<BalloonSpawn>,
-    /// The pop (`:47947-47951` / `:48058-48062`): `life = -1` +
+    /// The pop (`:48527-48531` / `:48638-48642`): `life = -1` +
     /// HitEffect (the gore burst ran INSIDE the step) + `active =
     /// false`. The caller owes the pool removal.
     pub died: bool,
     /// The pop's `SoundEngine.PlaySound(this.DeathSound, position)`
-    /// (`:47951` / `:48062`) — `(type, style, x, y)` = NPCDeath63
+    /// (`:48531` / `:48642`) — `(type, style, x, y)` = NPCDeath63
     /// `(4, 63)` at the post-rewind position; the audio family owns
     /// the pitch draws.
     pub sounds: Vec<(i32, i32, f32, f32)>,
-    /// The slave's per-tick ride (`:48044-48045`): the new centre +
+    /// The slave's per-tick ride (`:48624-48625`): the new centre +
     /// the balloon's velocity — the wiring writes the pool slot.
     pub slave_ride: Option<(Vec2, Vec2)>,
-    /// The HitEffect slave release (`:48105-48111` → `:81805-81811`):
+    /// The HitEffect slave release (`:82813-82819`):
     /// `ai[0] = 0`, `position.Y -= 10`, netUpdate.
     pub slave_release: bool,
     /// The X-rewind amount (`oldVx + direction*8`) applied to BOTH
@@ -229,14 +229,14 @@ fn math_sign(v: f32) -> i32 {
     }
 }
 
-/// `Utils.NextVector2Unit` (`Utils.cs:1261-1264`) — ONE NextFloat;
+/// `Utils.NextVector2Unit` (`Utils.cs:1288-1291`) — ONE NextFloat;
 /// the float angle then the double cos/sin (the empress port).
 fn next_vector2_unit(rng: &mut UnifiedRandom) -> Vec2 {
     let angle = std::f32::consts::PI * 2.0 * rng.next_float();
     Vec2::new((angle as f64).cos() as f32, (angle as f64).sin() as f32)
 }
 
-/// `Utils.NextVector2Circular` (`Utils.cs:1266-1269`) — the unit draw
+/// `Utils.NextVector2Circular` (`Utils.cs:1293-1296`) — the unit draw
 /// THEN a second NextFloat radius scale.
 fn next_vector2_circular(rng: &mut UnifiedRandom, half_w: f32, half_h: f32) -> Vec2 {
     let unit = next_vector2_unit(rng);
@@ -244,7 +244,7 @@ fn next_vector2_circular(rng: &mut UnifiedRandom, half_w: f32, half_h: f32) -> V
     Vec2::new(unit.x * half_w * r, unit.y * half_h * r)
 }
 
-/// `AI_113_WindyBalloon_GetSlaveNPC` (`NPC.cs:48067-48086`): the
+/// `AI_113_WindyBalloon_GetSlaveNPC` (`NPC.cs:48647-48666`): the
 /// `ai[3]` slot must hold an active type-1 with `ai[0] == -999`; a
 /// stale IN-RANGE slot resets `ai[3] = -1` + netUpdate (an
 /// out-of-range index leaves `ai[3]` untouched — verbatim).
@@ -269,20 +269,20 @@ fn balloon_slave_check(npc: &mut Npc, env: &Style113Env<'_>) -> Option<BalloonSl
     }
 }
 
-/// The HitEffect type-594 arm (`NPC.cs:81789-81812`) — the `life <= 0`
+/// The HitEffect type-594 arm (`NPC.cs:82792-82819`) — the `life <= 0`
 /// gore burst. The caller sets `life = -1` (the port's `hp`) BEFORE
 /// calling, exactly like the two pop paths.
 fn balloon_hit_effect(npc: &Npc, env: &mut Style113Env<'_>, out: &mut Style113Outcome) {
     if npc.hp > 0 {
-        return; // the `life <= 0` gate (`:81789`)
+        return; // the `life <= 0` gate (`:82792`)
     }
     let (w, h) = npc.size();
     let bottom = Vec2::new(npc.x + w / 2.0, npc.y + h);
-    // `:81791-81792` — the colour gore base + the rotated anchor.
+    // `:82794-82796` — the colour gore base + the rotated anchor.
     let gore_base = 1125 + (npc.ai[2] as i32 - 1) * 3;
     let (rx, ry) = rotated_by(0.0, -50.0, npc.rotation as f64, 0.0, 0.0);
     let anchor = bottom + Vec2::new(rx, ry);
-    // `:81793-81798` — the three colour gores.
+    // `:82797-82804` — the three colour gores.
     for _ in 0..3 {
         let pos = anchor + next_vector2_circular(env.rng, 15.0, 15.0);
         let vel = next_vector2_circular(env.rng, 2.0, 2.0);
@@ -294,7 +294,7 @@ fn balloon_hit_effect(npc: &Npc, env: &mut Style113Env<'_>, out: &mut Style113Ou
         g.velocity.y -= env.rng.next_float();
         g.velocity *= 4.0;
     }
-    // `:81799-81804` — the single 1146 gore (the (5,5) circle).
+    // `:82805-82812` — the single 1146 gore (the (5,5) circle).
     let pos = anchor + next_vector2_circular(env.rng, 5.0, 5.0);
     let vel = next_vector2_circular(env.rng, 2.0, 2.0);
     let idx = env
@@ -303,13 +303,13 @@ fn balloon_hit_effect(npc: &Npc, env: &mut Style113Env<'_>, out: &mut Style113Ou
     let g = env.gore.slot_mut(idx);
     g.velocity.y -= env.rng.next_float();
     g.velocity *= 4.0;
-    // `:81805-81811` — the slave release (the caller's seam).
+    // `:82813-82819` — the slave release (the caller's seam).
     if balloon_slave_view(npc, env).is_some() {
         out.slave_release = true;
     }
 }
 
-/// The HitEffect's own slave re-read (`:81805` calls
+/// The HitEffect's own slave re-read (`:82813` calls
 /// `AI_113_WindyBalloon_GetSlaveNPC` again) — the same gate, but the
 /// pure module does not re-write `ai[3]` here (the pop path already
 /// resolved it; the C# re-check is idempotent on the same tick).
@@ -323,7 +323,7 @@ fn balloon_slave_view(npc: &Npc, env: &Style113Env<'_>) -> Option<BalloonSlave> 
     }
 }
 
-/// The shared pop sequence (`:47941-47951` / `:48053-48062`): the
+/// The shared pop sequence (`:48521-48531` / `:48633-48642`): the
 /// X-rewind, the no-face retarget, the facing flip + vx re-arm,
 /// `life = -1`, HitEffect, the death flag + the DeathSound cue.
 fn pop(npc: &mut Npc, env: &mut Style113Env<'_>, out: &mut Style113Outcome) {
@@ -344,7 +344,7 @@ fn pop(npc: &mut Npc, env: &mut Style113Env<'_>, out: &mut Style113Outcome) {
 }
 
 /// `NPC.GetTileCollisionParameters`'s 594 arm
-/// (`NPC.cs:92812-92820`): the string-extended collision box.
+/// (`NPC.cs:94090-94102`): the string-extended collision box.
 pub fn balloon_collision_box(x: f32, y: f32, w: i32, h: i32, ai1: f32) -> (f32, f32, i32, i32) {
     let num = (44.0 + 20.0 * ai1) as i32;
     let cy = y + num as f32;
@@ -357,41 +357,52 @@ pub fn balloon_collision_box(x: f32, y: f32, w: i32, h: i32, ai1: f32) -> (f32, 
 
 /// The fresh slave's `scale` — the C# `NPC.NewNPC(..., 1)` returns the
 /// Blue Slime (scale 1) and the variant chain then runs
-/// `SetDefaults(-4/-7/-3)` (`NPC.cs:47896-47907`), whose
+/// `SetDefaults(-4/-7/-3)` (`NPC.cs:48476-48487`), whose
 /// `SetDefaultsFromNetId` rows set the size scale. `ai[1]` is seeded
-/// from it in the SAME first tick (`NPC.cs:47912`).
-fn spawn_slave_scale(variant: i32) -> f32 {
+/// from it in the SAME first tick (`NPC.cs:48492`).
+///
+/// On a For-the-Worthy world the row's `sizeScaleOverride` is re-curved
+/// BEFORE it becomes `scale` — `SetDefaults` (`NPC.cs:8466-8471`) runs
+/// `spawnparams.sizeScaleOverride = (s + s*s) / 2f`, then `:17842`
+/// assigns `scale = spawnparams.sizeScaleOverride.Value`. The variant
+/// scales therefore become 0.48 / 0.855 / 1.32 (not 0.6 / 0.9 / 1.2).
+fn spawn_slave_scale(variant: i32, ftw: bool) -> f32 {
     let v = match variant {
         -4 => SlimeVariant::Pinky,
         -7 => SlimeVariant::Purple,
         -3 => SlimeVariant::Green,
         _ => SlimeVariant::Blue,
     };
-    v.stats().scale
+    let s = v.stats().scale;
+    if ftw {
+        (s + s * s) / 2.0
+    } else {
+        s
+    }
 }
 
-/// One fixed step of the aiStyle-113 arm (`NPC.cs:47888-48065`), in C#
+/// One fixed step of the aiStyle-113 arm (`NPC.cs:48468-48646`), in C#
 /// order. The caller owns the movement integration
 /// (`Npc::integrate_flyer_collision`, which applies
 /// [`balloon_collision_box`] for type 594) and drains
 /// [`Style113Outcome`].
 pub fn style113_step(npc: &mut Npc, env: &mut Style113Env<'_>) -> Style113Outcome {
     let mut out = Style113Outcome::default();
-    // `:47890-47913` — the first tick.
+    // `:48470-48493` — the first tick.
     if npc.local_ai[0] == 0.0 && env.net_mode != 1 {
         if !env.players.is_empty() {
             target_closest(npc, env.world, env.players, true, 113, env.ticker);
         }
         npc.local_ai[0] = 1.0;
         npc.ai[2] = (env.rng.next_max(7) + 1) as f32;
-        // `NPC.NewNPC`'s For-the-Worthy roll (`NPC.cs:80752`): one
+        // `NPC.NewNPC`'s For-the-Worthy roll (`NPC.cs:81731`): one
         // `Next(3)` before the variant chain. The type only remaps
         // 46/62, so for the type-1 slave the draw is the whole effect.
-        if env
+        let ftw = env
             .world
             .seeds
-            .contains(tr_core::seeds::SeedFlags::FOR_THE_WORTHY)
-        {
+            .contains(tr_core::seeds::SeedFlags::FOR_THE_WORTHY);
+        if ftw {
             let _ = env.rng.next_max(3);
         }
         // The slave spawn request — the wiring resolves the slot.
@@ -403,29 +414,45 @@ pub fn style113_step(npc: &mut Npc, env: &mut Style113Env<'_>) -> Style113Outcom
         } else if env.rng.next_max(3) == 0 {
             variant = -3;
         }
+        let spawn_x = npc.x as i32;
+        let spawn_y = npc.y as i32;
         out.spawn = Some(BalloonSpawn {
             npc_type: 1,
-            x: npc.x as i32,
-            y: npc.y as i32,
+            x: spawn_x,
+            y: spawn_y,
             variant,
         });
-        // `:47908`/`:47912` — the fresh slave is leashed and `ai[1]`
+        // `:48488`/`:48492` — the fresh slave is leashed and `ai[1]`
         // is seeded from its `scale` BEFORE the size round trip and
-        // the arm choice. The slot write (`ai[3] = num`, `:47910`)
+        // the arm choice. The slot write (`ai[3] = num`, `:48490`)
         // rides the wiring's next-tick `carrier_uid` pre-pass; the
         // spawn drain creates the actual slave after this tick.
-        let slave_scale = spawn_slave_scale(variant);
+        let slave_scale = spawn_slave_scale(variant, ftw);
         npc.ai[1] = slave_scale;
+        // `NPC.NewNPC` sets the fresh collidable NPC's `wet` from
+        // `Collision.WetCollision(position, 24, 18)` (`NPC.cs:81754`) at
+        // `Bottom = (X, Y)` with the type-1 row's box (`NPC.cs:8614-8615`)
+        // — the variant `SetDefaults(-4/-7/-3)` runs AFTER that, so the
+        // probe box is the un-scaled blue-slime one. The pop gate reads
+        // `nPC.wet` in the SAME tick (`:48519`), so a slave spawned in
+        // liquid pops the balloon at once.
+        let (slave_wet, _, _) = crate::npc_ai_slime::wet_collision(
+            env.world,
+            (spawn_x - 24) as f32,
+            (spawn_y - 18) as f32,
+            24,
+            18,
+        );
         env.slave = Some(BalloonSlave {
             active: true,
             npc_type: 1,
             ai0: -999.0,
             scale: slave_scale,
-            wet: false,
+            wet: slave_wet,
         });
         npc.net_update = true;
     }
-    // `:47914-47917` — the size round trip.
+    // `:48494-48497` — the size round trip.
     let (w0, h0) = npc.size();
     let old_center = Vec2::new(npc.x + w0 / 2.0, npc.y + h0 / 2.0);
     let new_w = 20.0 * npc.ai[1];
@@ -438,7 +465,7 @@ pub fn style113_step(npc: &mut Npc, env: &mut Style113Env<'_>) -> Style113Outcom
     let slave = balloon_slave_check(npc, env);
     npc.rotation = npc.vx * 0.05;
     if let Some(s) = slave {
-        // `:47922-47938` — the target's Bottom-relative vector.
+        // `:48502-48518` — the target's Bottom-relative vector.
         let mut dist = f32::INFINITY; // num2
         let mut extra_depth = 0i32; // num3
         if npc.target >= 0 && (npc.target as usize) < env.players.len() {
@@ -456,19 +483,19 @@ pub fn style113_step(npc: &mut Npc, env: &mut Style113Env<'_>) -> Style113Outcom
                 }
             }
         }
-        // `:47939-47953` — the pop gate.
+        // `:48519-48533` — the pop gate.
         if npc.wet || s.wet || npc.collide_x || (npc.collide_y && npc.old_vy < 0.0) {
             pop(npc, env, &mut out);
             return out;
         }
-        // `:47954-47958` — the collideY snap.
+        // `:48534-48538` — the collideY snap.
         if npc.collide_y {
             npc.vy = if npc.old_vy > 0.0 { 1.0 } else { -1.0 };
             if !env.players.is_empty() {
                 target_closest(npc, env.world, env.players, false, 113, env.ticker);
             }
         }
-        // `:47959-47978` — the wind cruise.
+        // `:48539-48558` — the wind cruise.
         let cap = 2.0 + env.wind_speed_target.abs() * 2.0; // num5
         if math_sign(npc.vx) != npc.facing || npc.vx.abs() < cap {
             npc.vx += npc.facing as f32 * 0.01;
@@ -482,7 +509,7 @@ pub fn style113_step(npc: &mut Npc, env: &mut Style113Env<'_>) -> Style113Outcom
                 npc.vx = npc.facing as f32 * cap;
             }
         }
-        // `:47979-47999` — the ground scan (8 + num3 deep).
+        // `:48559-48579` — the ground scan (8 + num3 deep).
         let col = ((npc.x + (w as i32 / 2) as f32) / 16.0) as i32 + npc.facing;
         let row = ((npc.y + h) / 16.0) as i32;
         let mut no_ground = true; // flag
@@ -500,7 +527,7 @@ pub fn style113_step(npc: &mut Npc, env: &mut Style113Env<'_>) -> Style113Outcom
                 break;
             }
         }
-        // `:48000-48043` — the hover OR the gravity ladder.
+        // `:48580-48623` — the hover OR the gravity ladder.
         let p = if npc.target >= 0 && (npc.target as usize) < env.players.len() {
             Some(&env.players[npc.target as usize])
         } else {
@@ -552,12 +579,12 @@ pub fn style113_step(npc: &mut Npc, env: &mut Style113Env<'_>) -> Style113Outcom
                 npc.vy = -4.0;
             }
         }
-        // `:48044-48045` — the slave ride.
+        // `:48624-48625` — the slave ride.
         let bottom = Vec2::new(npc.x + w / 2.0, npc.y + h);
         let ride = bottom + Vec2::new(0.0, -8.0) + Vec2::new(0.0, 56.0 * npc.ai[1]);
         out.slave_ride = Some((ride, Vec2::new(npc.vx, npc.vy)));
     } else {
-        // `:48047-48064` — the free drift.
+        // `:48627-48644` — the free drift.
         npc.vy = (npc.vy - 0.2).clamp(-8.0, 8.0);
         npc.vx = (npc.vx + env.wind_speed_target * 0.3).clamp(-4.0, 4.0);
         if npc.collide_x || npc.collide_y {
@@ -616,7 +643,7 @@ mod tests {
         World::new("t".into(), 400, 300)
     }
 
-    /// `NPC.cs:16707-16719` — the SetDefaults row, field by field.
+    /// `NPC.cs:16747-16759` — the SetDefaults row, field by field.
     #[test]
     fn w4_d33_s113_the_defaults_row() {
         let d = &WINDY_BALLOON;
@@ -629,7 +656,22 @@ mod tests {
         assert!(d.no_gravity);
     }
 
-    /// `:47890-47913` — the first tick: Next(7)+1 colour, the
+    /// `NPC.cs:8466-8471` — the For-the-Worthy `sizeScaleOverride`
+    /// re-curve `(s + s*s) / 2` before `scale` is assigned (`:17842`):
+    /// the variant slave scales become 0.48 / 0.855 / 1.32.
+    #[test]
+    fn w4_d33_s113_the_ftw_slave_scale() {
+        assert!((spawn_slave_scale(-4, false) - 0.6).abs() < 1e-6);
+        assert!((spawn_slave_scale(-3, false) - 0.9).abs() < 1e-6);
+        assert!((spawn_slave_scale(-7, false) - 1.2).abs() < 1e-6);
+        assert!((spawn_slave_scale(-4, true) - 0.48).abs() < 1e-6);
+        assert!((spawn_slave_scale(-3, true) - 0.855).abs() < 1e-6);
+        assert!((spawn_slave_scale(-7, true) - 1.32).abs() < 1e-6);
+        assert!((spawn_slave_scale(0, false) - 1.0).abs() < 1e-6);
+        assert!((spawn_slave_scale(0, true) - 1.0).abs() < 1e-6);
+    }
+
+    /// `:48470-48493` — the first tick: Next(7)+1 colour, the
     /// short-circuit variant chain (a passing Next(180) skips the
     /// Next(10)/Next(3)), the spawn request at the truncated position.
     #[test]
@@ -671,7 +713,67 @@ mod tests {
         assert!(n.net_update);
     }
 
-    /// `:47914-47917` — the size round trip: the box re-centres on the
+    /// `NPC.cs:81754` + `:48519` / `:48624`: `NPC.NewNPC` sets the fresh
+    /// collidable slave's `wet` from `Collision.WetCollision(position,
+    /// 24, 18)` at `Bottom = (X, Y)` (the type-1 row's box, `:8614-8615`),
+    /// and the pop gate reads `nPC.wet` in the SAME tick — a slave
+    /// spawned in liquid pops the balloon at once.
+    #[test]
+    fn w4_d33_s113_the_fresh_slave_wet_from_the_spawn_cell() {
+        let players = [cand(100000.0, 100000.0)];
+        let mut rng = UnifiedRandom::new(113);
+        let mut gore = GorePool::new();
+        // Dry air: the slave spawns and rides.
+        let dry = air();
+        let mut n = balloon(100.5, 100.5);
+        n.local_ai[0] = 0.0;
+        let mut env = Style113Env {
+            world: &dry,
+            gore: &mut gore,
+            rng: &mut rng,
+            players: &players,
+            wind_speed_target: 0.0,
+            net_mode: 0,
+            slave: None,
+            ticker: 7,
+        };
+        let out = style113_step(&mut n, &mut env);
+        assert!(out.spawn.is_some(), "the slave request");
+        assert!(!out.died, "dry spawn cell: no pop");
+        assert!(out.slave_ride.is_some(), "the dry slave rides");
+        assert!(!env.slave.unwrap().wet, "the dry spawn cell is not wet");
+
+        // The slave's spawn box — Bottom (100, 100), the type-1 row's
+        // 24x18 — sits in liquid: wet → the pop gate fires on the same
+        // tick (`:48519`).
+        let mut wet_world = air();
+        wet_world.tile_mut(5, 5).unwrap().liquid = 255;
+        let mut rng2 = UnifiedRandom::new(113);
+        let mut gore2 = GorePool::new();
+        let mut n2 = balloon(100.5, 100.5);
+        n2.local_ai[0] = 0.0;
+        let mut env2 = Style113Env {
+            world: &wet_world,
+            gore: &mut gore2,
+            rng: &mut rng2,
+            players: &players,
+            wind_speed_target: 0.0,
+            net_mode: 0,
+            slave: None,
+            ticker: 7,
+        };
+        let out2 = style113_step(&mut n2, &mut env2);
+        assert!(
+            env2.slave.unwrap().wet,
+            "the spawn cell under the slave is liquid"
+        );
+        assert!(out2.spawn.is_some(), "the spawn precedes the gate");
+        assert!(out2.died, "the same-tick wet pop (:48519)");
+        assert_eq!(n2.hp, -1, "life = -1 (:48527)");
+        assert!(out2.slave_ride.is_none(), "the pop RETURNs (:48532)");
+    }
+
+    /// `:48494-48497` — the size round trip: the box re-centres on the
     /// OLD centre at 20×ai[1]; scale = ai[1].
     #[test]
     fn w4_d33_s113_the_size_round_trip() {
@@ -698,7 +800,7 @@ mod tests {
         assert_eq!((n.x, n.y), (105.0, 105.0));
     }
 
-    /// `:48067-48086` — the stale slave resets ai[3] = -1 + netUpdate;
+    /// `:48647-48666` — the stale slave resets ai[3] = -1 + netUpdate;
     /// the free drift then runs (vy - 0.2, the wind vx).
     #[test]
     fn w4_d33_s113_the_stale_slave_and_the_free_drift() {
@@ -728,7 +830,7 @@ mod tests {
         assert_eq!(n.vx, 0.3, "the wind drift");
     }
 
-    /// `:47939-47953` — the pop: the rewind, the facing flip, life -1,
+    /// `:48519-48533` — the pop: the rewind, the facing flip, life -1,
     /// the gore burst (4 gores × 5 argument draws), the slave release,
     /// the death flag. The wet slave pops it.
     #[test]
@@ -770,7 +872,7 @@ mod tests {
             if g < 3 {
                 oracle.next_max(3);
             }
-            // `Gore.cs:1327-1328` — NewGore's own velocity nudges:
+            // `Gore.cs:1401-1402` — NewGore's own velocity nudges:
             // Next(10, 31) then Next(-20, 21), BEFORE the caller's vy.
             oracle.next_range(10, 31);
             oracle.next_range(-20, 21);
@@ -779,7 +881,7 @@ mod tests {
         assert_eq!(rng.peek(), oracle.peek(), "the gore argument order");
     }
 
-    /// `:47959-47978` — the wind cruise: the 2 + |wind|*2 cap, the
+    /// `:48539-48558` — the wind cruise: the 2 + |wind|*2 cap, the
     /// 0.01 accel, the against-sign 0.05 double-accel.
     #[test]
     fn w4_d33_s113_the_wind_cruise() {
@@ -810,7 +912,7 @@ mod tests {
         );
     }
 
-    /// `:48044-48045` — the slave ride: Bottom + (0,-8) + (0,56*ai[1]).
+    /// `:48624-48625` — the slave ride: Bottom + (0,-8) + (0,56*ai[1]).
     #[test]
     fn w4_d33_s113_the_slave_ride() {
         let w = air();
@@ -836,7 +938,7 @@ mod tests {
         assert_eq!(vel, Vec2::new(n.vx, n.vy));
     }
 
-    /// `NPC.cs:92812-92820` — the string-extended collision box.
+    /// `NPC.cs:94090-94102` — the string-extended collision box.
     #[test]
     fn w4_d33_s113_the_collision_box() {
         // ai1 = 1: num = 64, width = 32.
@@ -851,7 +953,7 @@ mod tests {
         assert_eq!(x, 100.0 + 10.0 - 9.0);
     }
 
-    /// `:48051-48063` — the free-drift collide pop (no slave): the
+    /// `:48631-48643` — the free-drift collide pop (no slave): the
     /// same death sequence, no return-after (the arm ends).
     #[test]
     fn w4_d33_s113_the_free_drift_pop() {

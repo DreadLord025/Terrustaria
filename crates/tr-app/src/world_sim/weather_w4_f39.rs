@@ -60,9 +60,15 @@ fn w4_f39_the_clock_decays_before_the_rain_section_and_stops_on_update_time() {
     let mut app = ready_app();
     app.world.slime_rain = true;
     app.world.slime_rain_time = 1.0; // one dayRate-1 tick expires it
+    app.world.slime_rain_kills = 9; // a nonzero seed so the survival check is meaningful
     let mut twin = UnifiedRandom::new(app.world.seed as i32);
     let want_cooldown = -(twin.next_range(3024, 6048) as f64) * 100.0;
+    let cloud_bg = app.cloud_field.cloud_bg_active;
     update_world_tick(&mut app, STEP);
+    // The rain section's start arms (`Main.cs:66726-66761`) follow the slime
+    // clock on the same stream: the stopped clock cleared `Main.slimeRain`,
+    // so the ×5.75 roll draws (the ready player keeps the `>= 120` gate open).
+    twin_rain_start_arms(weather_day_rate(&app), cloud_bg, &mut twin);
     // scene_1509: `Sandstorm.UpdateTime` (`Main.cs:64966`) follows the slime
     // block on the shared stream, ahead of the travel roll. The stopped
     // clock is negative, so the morning roll's `slimeRainTime == 0` gate
@@ -82,7 +88,7 @@ fn w4_f39_the_clock_decays_before_the_rain_section_and_stops_on_update_time() {
     );
     // The kill counter survives the stop (`Main.cs:64787-64820` clears
     // only the flag/clock/warning — the counter resets in StartSlimeRain).
-    assert_eq!(app.world.slime_rain_kills, 0);
+    assert_eq!(app.world.slime_rain_kills, 9, "the stop keeps the counter");
 }
 
 #[test]
@@ -105,8 +111,12 @@ fn w4_f39_the_negative_cooldown_climbs_and_snaps_to_zero() {
     let mut app = ready_app();
     app.world.slime_rain_time = -100.0;
     let mut twin = UnifiedRandom::new(app.world.seed as i32);
+    let cloud_bg = app.cloud_field.cloud_bg_active;
     update_world_tick(&mut app, STEP);
     assert_eq!(app.world.slime_rain_time, -99.0);
+    // The rain start arms (`Main.cs:66726-66761`) draw on the same stream
+    // ahead of the sandstorm: `Main.slimeRain` is down, the player is ready.
+    twin_rain_start_arms(weather_day_rate(&app), cloud_bg, &mut twin);
     // scene_1509: the `Sandstorm.UpdateTime` baseline (`:64966`) leads the
     // travel roll; the negative clock keeps the morning roll closed.
     twin_sandstorm(&app, &mut twin);
@@ -135,10 +145,18 @@ fn w4_f39_a_rain_ending_this_tick_does_not_open_the_slime_roll() {
     app.world.day_time = false;
     app.world.downed_slime_king = true; // num3 = 450000 at dayRate 1
     app.rain.arm_raining_for_test(1, 0.8); // expires this tick (drain 1 → 0)
-    // Find a seed whose FIRST UpdateTime draw hits Next(450000) == 0 —
-    // if the roll ran this tick it would fire; the ladder must refuse it.
+    // The next tick enters NOT raining, so the rain start arms
+    // (`Main.cs:66726-66761`) draw BEFORE the slime roll; pick a seed whose
+    // arms all miss and whose slime roll (`:66782`) then hits. `day_time =
+    // false` above kept this tick's travel roll gated.
+    let day_rate = weather_day_rate(&app);
+    let cloud_bg = app.cloud_field.cloud_bg_active;
     let fire = (1..2_000_000i32)
-        .find(|&s| UnifiedRandom::new(s).next_max(450_000) == 0)
+        .find(|&s| {
+            let mut probe = UnifiedRandom::new(s);
+            !twin_rain_start_arms(day_rate, cloud_bg, &mut probe)
+                && probe.next_max(450_000) == 0
+        })
         .expect("a fire seed exists");
     app.rngs.reset(fire);
     update_world_tick(&mut app, STEP);
@@ -162,6 +180,10 @@ fn w4_f39_a_rain_ending_this_tick_does_not_open_the_slime_roll() {
     update_world_tick(&mut app, STEP);
     assert!(app.world.slime_rain, "the next tick's roll fired");
     let mut twin = UnifiedRandom::new(fire);
+    assert!(
+        !twin_rain_start_arms(day_rate, cloud_bg, &mut twin),
+        "the arms miss (the fire seed pays them first)"
+    );
     let _hit = twin.next_max(450_000);
     let _duration = twin.next_range(32400, 54000);
     twin_sandstorm(&app, &mut twin);
@@ -244,7 +266,8 @@ fn w4_f39_the_morning_roll_gates_are_the_busy_invasion_set() {
     // `Main.cs:64925` + `NPC.cs:7022-7029`: the roll refuses while any of
     // the BusyWithAnyInvasionOfSorts flags is up, in the afternoon, at
     // night, or with a spent/cooldown slime clock. Each gate consumes NO
-    // UpdateTime draw beyond the travel roll (the roll's `&&` chain
+    // UpdateTime draw beyond the rain start arm (`Main.cs:66749`), the
+    // sandstorm gate and the travel roll (the roll's `&&` chain
     // short-circuits before `Next(num3)`).
     for gate in [
         "blood_moon",
@@ -271,8 +294,13 @@ fn w4_f39_the_morning_roll_gates_are_the_busy_invasion_set() {
             _ => unreachable!(),
         }
         let mut twin = UnifiedRandom::new(app.world.seed as i32);
+        let cloud_bg = app.cloud_field.cloud_bg_active;
         update_world_tick(&mut app, STEP);
         assert!(!app.world.slime_rain, "{gate} refused the roll");
+        // The rain start arms (`Main.cs:66726-66761`) draw on the shared
+        // stream between the (refused) roll and the sandstorm: the fixture is
+        // not raining and its 200-HP player keeps `statLifeMax >= 120` open.
+        twin_rain_start_arms(weather_day_rate(&app), cloud_bg, &mut twin);
         // scene_1509: `Sandstorm.UpdateTime` (`:64966`) always draws on the
         // shared stream between the (refused) roll and the travel roll.
         twin_sandstorm(&app, &mut twin);
@@ -301,6 +329,11 @@ fn w4_f39_the_ready_gate_edges_are_exclusive_and_the_not_ready_arm_draws_nothing
         app.player.as_mut().unwrap().stat_defense = def;
         app.world.downed_slime_king = true;
         let mut twin = UnifiedRandom::new(app.world.seed as i32);
+        let cloud_bg = app.cloud_field.cloud_bg_active;
+        // The rain start arms (`Main.cs:66726-66761`) precede the slime roll:
+        // all three fixtures keep `statLifeMax >= 120` (140/141), so the
+        // ×5.75 roll draws whatever the King-Slime ready flag says.
+        twin_rain_start_arms(weather_day_rate(&app), cloud_bg, &mut twin);
         // `Main.cs:64945`'s `Next(num3) == 0` draws only when ready (the
         // `flag3 || expertMode` gate); a hit then `StartSlimeRain`'s
         // `Next(32400, 54000)` (`:64767`).

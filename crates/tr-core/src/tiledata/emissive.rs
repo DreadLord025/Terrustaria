@@ -22,7 +22,9 @@ pub static WALL_LIGHT: [bool; WALL_COUNT] = [
 ];
 
 /// Constant emissive light per tile type, from `TileLightScanner.ApplyTileLight`.
-/// Types with frame-dependent light are handled procedurally in `lighting.rs`.
+/// Types with frame-dependent light are handled procedurally in
+/// [`crate::tile_light::apply_tile_light`] (it reads the packed
+/// frameX/frameY bits), not by this constant table.
 pub static EMISSIVE: [[f32; 3]; TILE_COUNT] = [
     [0.0, 0.0, 0.0],
     [0.0, 0.0, 0.0],

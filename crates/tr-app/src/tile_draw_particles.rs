@@ -83,9 +83,10 @@
 //!   `ParticleOrchestraType.cs:36/54/53/58`) return
 //!   [`ParticleRequest`]s carrying the net-module byte kind
 //!   (`app/netmodules.rs::Particles`).
-//! * **`Tile.invisibleBlock`** — the `bTileHeader3` bit is unported
-//!   (the S1-G-1e deviation); [`is_visible`] reads it as `false`, so
-//!   only the 19-row-48 / 541 / 631 arms can hide a tile.
+//! * **`Tile.invisibleBlock`** — the Echo-coating bit now rides
+//!   `World::invisible_block` into [`is_visible`] (`:1433`), so a coated
+//!   tile takes the post-gate early return like the C#; the 19-row-48 /
+//!   541 / 631 arms force the flag on regardless.
 //! * **`Main.tileFrame[type]`** (the 452 balloon colour row) — the
 //!   animator is unported (`drawdata.rs` convention: 0 until then);
 //!   the caller passes the live row as `EmitCtx::tile_frame_anim`.
@@ -231,6 +232,16 @@ pub struct ParticleRequest {
 /// `tr_core::worldgen_dust_tile::kill_tile_make_tile_dust`; replay it in
 /// `count` order, each with the same `(i, j, tile)` and the described
 /// post-spawn adjustments.
+///
+/// **Consumer (verified 2026-12-13):** the replay is landed — it is the
+/// `render/tiles.rs:1954-1974` arm of the d54 drain, running the `count`
+/// bodies with the three post-writes above. It fires after this battery
+/// returns, i.e. after the 238/139 arms, whereas the C# body sits inside
+/// the gate itself (`TileDrawing.cs:7071-7084`, before the `if (!flag)
+/// return` at `:7086`); the body's `Main.rand`/`genRand` draws therefore
+/// land late by that window. Moving the replay to its C# position needs a
+/// `gen_rng` parameter on [`draw_tiles_emit_particles`] — a `render/tiles.rs`
+/// call-site edit, not one this module can make alone.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct RubbleDustPlan {
     pub count: i32,
@@ -403,14 +414,13 @@ fn solid_tile3(world: &World, x: i32, y: i32) -> bool {
 
 /// `WorldGen.SolidTile(Tile)` (`WorldGen.cs:69957-69974`): the STRICT
 /// test — null counts solid; active, not framed off, solid, not a
-/// solid-top, not a half brick, not sloped. The 192 living-wood
-/// exemption is the post-worldgen `tileSolid[192] = false`
-/// (`WorldGen.cs:16607`), the `gore.rs::solid_tile` convention.
+/// solid-top, not a half brick, not sloped. No per-type exemption: the
+/// runtime `Main.tileSolid` snapshot (`TILE_SOLID`) ends worldgen with
+/// 192 true (`WorldGen.cs:19609`).
 fn solid_tile(tile: Option<&Tile>) -> bool {
     let Some(t) = tile else { return true };
     t.active()
         && !t.inactive()
-        && t.kind != 192
         && td::TILE_SOLID.has(t.kind)
         && !td::TILE_SOLID_TOP.has(t.kind)
         && !t.half_brick()
@@ -466,10 +476,16 @@ fn next_vector2_circular_edge(rng: &mut UnifiedRandom, hw: f32, hh: f32) -> Vec2
     Vec2::from_angle(angle) * Vec2::new(hw, hh)
 }
 
-/// `TileDrawing.IsVisible` (`TileDrawing.cs:1411-1432`). The
-/// `invisibleBlock()` bit is unported (module docs) — read as false.
-pub fn is_visible(tile: &Tile, should_show_invisible_blocks: bool) -> bool {
-    let mut flag = false; // tile.invisibleBlock() — unported bit
+/// `TileDrawing.IsVisible` (`TileDrawing.cs:1411-1432`). `invisible_block`
+/// is `Tile.invisibleBlock()` — the Echo-coating bit
+/// (`World::invisible_block`); `should_show_invisible_blocks` is
+/// `_shouldShowInvisibleBlocks`.
+pub fn is_visible(
+    tile: &Tile,
+    invisible_block: bool,
+    should_show_invisible_blocks: bool,
+) -> bool {
+    let mut flag = invisible_block; // bool flag = tile.invisibleBlock(); :1433
     match tile.kind {
         19 => {
             if tile.frame_y as i32 / 18 == 48 {
@@ -515,7 +531,11 @@ pub fn draw_tiles_emit_particles(
     out: &mut EmitOut,
 ) {
     let ty = tile.kind;
-    let flag = is_visible(tile, ctx.should_show_invisible_blocks); // :6690
+    let flag = is_visible(
+        tile,
+        world.invisible_block(i, j),
+        ctx.should_show_invisible_blocks,
+    ); // :6690
     let max_value = ctx.leaf_frequency / 4; // :6691
     let px = (i * 16) as f32;
     let py = (j * 16) as f32;
@@ -1493,15 +1513,13 @@ fn ambient_dust_tail(
         }
     } else if tile_shine(ty) > 0 {
         shine_arm(world, i, j, tile, fx, light, ctx, rand, main_rand, dust, dust_ctx);
-    } else if ty != 192
-        && td::TILE_SOLID.has(ty)
+    } else if td::TILE_SOLID.has(ty)
         && ctx.shimmer_alpha > 0.0
         && (light.r > 20 || light.b > 20 || light.g > 20)
     {
-        // The C# reads runtime `Main.tileSolid[tileCache.type]` (`:7530`),
-        // which worldgen sets false for 192 (`WorldGen.cs:16607`) — the
-        // `solid_tile` exemption (other runtime toggles are a cross-module
-        // table issue; see the module docs).
+        // The C# reads runtime `Main.tileSolid[tileCache.type]` (`:7530`);
+        // `TILE_SOLID` is that runtime snapshot (192 included —
+        // `WorldGen.cs:19609`).
         let num47 = light.r.max(light.g).max(light.b) as i32;
         if (rand.next_max(500) as f32) < 2.0 * ctx.shimmer_alpha {
             let scale = (num47 as f32 / 255.0 + 1.0) / 2.0;
@@ -1553,7 +1571,10 @@ fn shine_arm(
             snap_top_left(world, &mut x, &mut y, 3, 4, 18, 18);
             let mut num44 = y;
             let mid = world.tile(x + 1, y + 1).copied().unwrap_or_default();
-            if !is_visible(&mid, ctx.should_show_invisible_blocks) {
+            let mid_echo = world
+                .tile(x + 1, y + 1)
+                .is_some_and(|_| world.invisible_block(x + 1, y + 1));
+            if !is_visible(&mid, mid_echo, ctx.should_show_invisible_blocks) {
                 num44 = y + 3;
             }
             if j >= num44 {
@@ -1776,7 +1797,9 @@ mod tests {
         assert!(!makes_rubble_dust(21));
     }
 
-    /// `TileDrawing.cs:1411-1432` — the visibility arms.
+    /// `TileDrawing.cs:1411-1432` — the visibility arms. The Echo coating
+    /// bit (`invisibleBlock`) hides an ordinary block unless sight is
+    /// granted; the 19-row-48 / 541 / 631 arms force the flag on.
     #[test]
     fn is_visible_hides_the_19_row48_and_the_541_631_pair() {
         let mut t = Tile {
@@ -1784,16 +1807,20 @@ mod tests {
             frame_y: 48 * 18,
             ..Default::default()
         };
-        assert!(!is_visible(&t, false));
-        assert!(is_visible(&t, true));
+        assert!(!is_visible(&t, false, false));
+        assert!(is_visible(&t, false, true));
         t.frame_y = 0;
-        assert!(is_visible(&t, false));
-        t.kind = 541;
-        assert!(!is_visible(&t, false));
-        t.kind = 631;
-        assert!(!is_visible(&t, false));
+        assert!(is_visible(&t, false, false));
+        // The Echo coating alone hides an ordinary block (`:1433`).
         t.kind = 1;
-        assert!(is_visible(&t, false));
+        assert!(!is_visible(&t, true, false));
+        assert!(is_visible(&t, true, true));
+        t.kind = 541;
+        assert!(!is_visible(&t, false, false));
+        t.kind = 631;
+        assert!(!is_visible(&t, false, false));
+        t.kind = 1;
+        assert!(is_visible(&t, false, false));
     }
 
     // --- RNG census --------------------------------------------------------

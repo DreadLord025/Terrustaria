@@ -554,6 +554,9 @@ pub(crate) fn update_projectiles(app: &mut App, dt: f32) {
             zone_beach: m.zone_beach,
             downed_boss3: app.world.downed_skeletron,
             combat_book_was_used: app.world.combat_book_was_used,
+            // `Main.myPlayer` — the `bobber_step` owner gates (`:54653`/
+            // `:54749`) read it (`a06-x106-1`).
+            local_owner: app.local_id as u8,
         }
     });
     app.projectiles.set_bobber_inputs(bobber_inputs);
@@ -654,18 +657,35 @@ pub(crate) fn update_projectiles(app: &mut App, dt: f32) {
     // (`Main.cs:62458-62465` runs after Draw), so the pair's `true && true`
     // is the PRESS tick — the golf context's same-edge convention. The
     // mouse world point rides `inputs.aim` (the yoyo's math, gravDir = 1).
+    //
+    // AUDIT a07-kite-01-2 (the pre-refresh edge): `update_editing` refreshes
+    // `place_prev_down` earlier this frame (`editing.rs:2679`, the frame
+    // runs it at `frame/world.rs:440` and this pass at `:717`), so reading
+    // `!app.place_prev_down` here compares the button against ITSELF and the
+    // pair could never be true. Feed the press edge the players phase
+    // captured before `update_editing` (`frame/world.rs:430`,
+    // `place_down && !place_prev_down`): under the consumer's
+    // `mouse_right && mouse_right_release` gate that is the C#
+    // `Main.mouseRight && Main.mouseRightRelease` value for the tick
+    // (`Projectile.cs:36304`). The slot-hover term the snapshot carries
+    // (`!over_ui_slot`, the dropItemCheck stand-in) is the one residual
+    // deviation — C# has no `mouseInterface` term on this gate.
     app.projectiles.set_wire_kite_inputs(Some(crate::projectile_ai_wire_kite::WireKiteInputs {
         mouse_right: app.place_down,
-        mouse_right_release: !app.place_prev_down,
+        mouse_right_release: app.drop_right_edge,
+        // `:36320`/`:36325-36328` - `Center = Main.screenPosition +
+        // (Main.mouseX, Main.mouseY)` is the RAW world point, not the
+        // normalized direction the whip/flail arms take (`a07-kite-01-1`).
+        mouse_world: inputs.aim,
     }));
     // W4-d16 — the aiStyle-151 SuperStar's on-screen gore gate
-    // (`Projectile.cs:22152-22153`): the screen rect in world px. The
-    // port's camera IS the screen centre (`Main.screenPosition +
-    // (screenWidth, screenHeight)/2` at zoom 1); the world-space size
-    // divides the pixel size by the zoom (the golf mouse-world conversion).
+    // (`Projectile.cs:22152-22153`): the C# builds the rect from RAW screen
+    // pixels `new Vector2(Main.screenWidth, Main.screenHeight)` with no zoom
+    // divide (`Projectile.cs:22275-22276`), so the feed passes the pixel size
+    // undivided (`a07-misc-03-1`).
     let screen_view = Some((
         Vec2::new(app.camera.x, app.camera.y),
-        Vec2::new(sw / app.zoom, sh / app.zoom),
+        Vec2::new(sw, sh),
     ));
     app.projectiles.set_screen_view(screen_view);
     // W4-d16 — the paper airplane's / kite's wind + scene clocks
@@ -789,6 +809,19 @@ pub(crate) fn update_projectiles(app: &mut App, dt: f32) {
             // UpdateProjectiles stream (the active genRand, contract §2).
         );
     });
+    // `Projectile.cs:54608` — `player.afkCounterForKiting = 0` every tick a
+    // bobber lives. C# `AI_061` runs only on the owner's machine
+    // (`Update`'s `Main.myPlayer == owner` gate), so the local-owner bobber
+    // is the port's equivalent; the arm cannot reach the player, this pool
+    // seam can (`player` is the same `Option<&mut Player>` the arms get).
+    let any_local_bobber = app.projectiles.slots().iter().any(|s| {
+        s.active && crate::projectile_bobber::handles(s.kind) && s.owner == local_owner
+    });
+    if any_local_bobber {
+        if let Some(pl) = app.player.as_mut() {
+            pl.afk_counter_for_kiting = 0;
+        }
+    }
     // W4-d3 — the gore pool writeback: the boulder Kill arms spawned into it.
     if let Some(pool) = app.projectiles.take_gore_pool() {
         app.gore = pool;
@@ -800,9 +833,9 @@ pub(crate) fn update_projectiles(app: &mut App, dt: f32) {
     // `UpdateProjectiles` stream the AI walk consumed (`Main.cs:17775`).
     if let Some(x) = app.projectiles.take_starfall() {
         let right_world = app.world.width as f32 * 16.0;
-        // `SecretSeed.anySecretSeedIsActive` (`WorldGen.cs:429`): the
-        // classic OR micro seed count — either bitset non-empty.
-        let any_seed = app.world.seeds.bits() != 0 || app.world.micro_seeds.bits() != 0;
+        // `SecretSeed.anySecretSeedIsActive` (`WorldGen.cs:419`): only the 37
+        // registered MICRO seeds increment the counter (`a17-star-01-2`).
+        let any_seed = app.world.micro_seeds.bits() != 0;
         app.stars.star_fall(
             x,
             right_world,
@@ -1261,6 +1294,12 @@ pub(crate) fn update_projectiles(app: &mut App, dt: f32) {
             // style call from d77's kill-tail int `(4, 6)` — the sentinel
             // keeps BOTH overload paths live.
             app.audio.play_npc_death_style(6, x, y, app.rngs.stream(crate::app::RngKey::UpdateProjectiles));
+        } else if id == 3 && style == 9 {
+            // AUDIT-19 `a19-audio-proj-tracked-25` — the Crimson Whip's tip
+            // cue (`Projectile.cs:47724`, `PlaySound(SoundID.NPCHit9, ...)`):
+            // the STYLE overload, so case 3's `Next(-10, 11)` pitch rides the
+            // audio-only stream after the attenuation gate.
+            app.audio.play_npc_hit_sound("NPC_Hit_9", x, y, app.rngs.stream(crate::app::RngKey::UpdateProjectiles));
         } else if id == 4 {
             // S1-E-21h d77 — the kill-tail death cries: the Sharknado bolt
             // (`Projectile.cs:73763`, `PlaySound(4, Center, 19)`), the
@@ -1268,7 +1307,7 @@ pub(crate) fn update_projectiles(app: &mut App, dt: f32) {
             // (`:72571`, style 7): the int-overload case-4 façade (one
             // `Next(-10, 11)` pitch after the gate, the 10 playing guard,
             // NO GetRandomPitch).
-            app.audio.play_npc_death_int(style, x, y, app.rngs.stream(crate::app::RngKey::UpdateProjectiles));
+            app.audio.play_npc_death_int_scaled(style, x, y, volume_scale, app.rngs.stream(crate::app::RngKey::UpdateProjectiles));
         } else if id == 37 {
             // S1-E-21h d75 part 4 — the 502 Meowmere star's bounce chime
             // (`Projectile.cs:18209`, `PlaySound(37, x, y, 5 + ai[0])`):
@@ -1432,11 +1471,17 @@ pub(crate) fn update_projectiles(app: &mut App, dt: f32) {
         n.slime = slime;
         n.hp = n.max_hp;
         n.net_update = true;
-        let idx = app.npcs.len();
+        // The C#'s `this.ai[1] = NPC.NewNPC(...)` (`:32350`/`:32354`) stores
+        // a FIXED `Main.npc` slot index. The port's NPC vec is compacted on
+        // every death (`world_sim/npcs.rs`'s `retain`), so the marker stores
+        // the spawned host's stable `uid` instead — the `:32895`
+        // `Main.npc[ai[1]].active` read resolves it back by identity
+        // (`projectile_ai_style89::ai_cultist_ritual`, a07-st8789-01-2).
+        let uid = app.next_npc_uid;
+        app.next_npc_uid += 1;
+        n.uid = uid;
         app.npcs.push(n);
-        // The C#'s `this.ai[1] = NPC.NewNPC(...)` — the host-validity arm
-        // (`Projectile.cs:32362-32381`) reads the index next tick.
-        app.projectiles.set_ai1(slot, idx as f32);
+        app.projectiles.set_ai1(slot, uid as f32);
     }
     // W4-d11 DOC-SWEEP — the 584's catch `HealEffect`
     // (`Projectile.cs:34089` → `NPC.HealEffect`, `NPC.cs:77433-77448`):
@@ -1568,14 +1613,17 @@ pub(crate) fn update_projectiles(app: &mut App, dt: f32) {
     // the growth draws `WorldGen.genRand`, so the pool arm parked the
     // requests and the pass resolves them on the `UpdateWorldGen` stream
     // (the `palm_frame_rolls` deferral precedent, `world_sim/editing.rs`).
-    // The `treeHeightAddon` / `ignoreWalls` args park in the growth port
-    // today (`growth/trees.rs`, M5-SEED-1) — the request carries them.
-    for (x, y, underground, _addon) in app.projectiles.drain_sapling_grows() {
-        let _ = tr_core::growth::attempt_grow_tree_from_sapling(
+    // The `treeHeightAddon` / `ignoreWalls` args are threaded through
+    // (`attempt_grow_tree_from_sapling_ext`): the C# calls pass the parked
+    // addon and `ignoreWalls: true` (`Projectile.cs:24425/24427`).
+    for (x, y, underground, addon) in app.projectiles.drain_sapling_grows() {
+        let _ = tr_core::growth::attempt_grow_tree_from_sapling_ext(
             &mut app.world,
             x,
             y,
             underground,
+            addon,
+            true,
             app.rngs.stream(crate::app::RngKey::UpdateWorldGen),
         );
     }
@@ -1625,6 +1673,15 @@ pub(crate) fn update_projectiles(app: &mut App, dt: f32) {
     // 20801`): `HandleSpecialEvent(19)` → GO_LAVA_FISHING's "Do".
     if app.projectiles.drain_lava_fishing_achievement() {
         let _ = app.achievements.complete_condition("GO_LAVA_FISHING", "Do");
+    }
+    // `Projectile.cs:72013-72015` — the Jim's Drone altitude kill's
+    // `Kill_Inner` 1020 arm: `TO_INFINITY_AND_BEYOND`/"Do" when the drone
+    // dies above `Y - height <= 640` on the local owner. The AI arm sets the
+    // intent before its inline kill (the GO_LAVA_FISHING precedent above).
+    if app.projectiles.drain_to_infinity_achievement() {
+        let _ = app
+            .achievements
+            .complete_condition("TO_INFINITY_AND_BEYOND", "Do");
     }
     // S1-P-i35 — the bobber `DoASplash` drain (`Projectile.cs:53893-53905`)
     // + W4-d53 batch 4's wet-machine edge plays (`:16871`/`:16885`/`:16898`/
@@ -1867,6 +1924,9 @@ pub(crate) fn update_projectiles(app: &mut App, dt: f32) {
             app.rngs.stream(crate::app::RngKey::UpdateProjectiles),
             &ctx,
             &app.world,
+            // The 949 id-66 kill burst's `color = new
+            // Color(Main.DiscoR, Main.DiscoG, Main.DiscoB)` (`:72154`).
+            app.disco,
         );
     }
     // W4-d20 — the aiStyle-192 jumino's completion gift (`AI_192_JuminoAnimation`
@@ -2100,7 +2160,9 @@ pub(crate) fn update_projectiles(app: &mut App, dt: f32) {
         let npc_kind = match kind {
             210 => crate::npc::NpcKind::Bee,
             211 => crate::npc::NpcKind::BeeSmall,
-            _ => unreachable!("the hive burst draws only 210/211"),
+            164 => crate::npc::NpcKind::WallCreeper,
+            165 => crate::npc::NpcKind::WallCreeperWall,
+            _ => unreachable!("the hive burst / spider death draw only 210/211/164/165"),
         };
         let (bw, bh) = npc_kind.size();
         let mut bee = crate::npc::Npc::new(npc_kind, x - bw * 0.5, y - bh, 1, 0.0);
@@ -2195,6 +2257,23 @@ pub(crate) fn update_projectiles(app: &mut App, dt: f32) {
     // (research/382 §3 — d13's pool seam is the keep-one; the apply call
     // here is the same c42 fn either way).
     for (ps, pe) in app.projectiles.drain_mass_wire_ops() {
+        // `Projectile.cs:73330-73345` — `Kill()`'s latch: `if (Main.netMode
+        // == 1) NetMessage.SendData(109, ...)` and NOTHING is applied
+        // locally; the SP/host arm runs `Wiring.MassWireOperation`. The
+        // client therefore sends msg 109 (the body is already round-tripped
+        // in `net.rs`) and skips the local apply.
+        if let crate::app::NetRole::Client(client) = &app.net {
+            client.send(&crate::net::C2s::MassWireOperation(
+                crate::net::MassWireOperation {
+                    start_x: ps.0 as i16,
+                    start_y: ps.1 as i16,
+                    end_x: pe.0 as i16,
+                    end_y: pe.1 as i16,
+                    tool_mode: app.wire_tool_mode,
+                },
+            ));
+            continue;
+        }
         crate::world_sim::wiring::mass_wire_operation(
             app,
             ps,
@@ -2433,10 +2512,15 @@ mod w4_d4_death_drop_tests {
         assert_eq!(app.items.len(), 1, "the ball returns");
         let d = &app.items[0];
         assert_eq!((d.kind, d.count), (859, 1), "`:77622`");
-        // The 44×44 ball's centre: (54, 54.1) — the death hook reads the
-        // post-integrate slot (the dry gravity tail's 0.1 dead-tick move,
-        // the pool-wide hook timing deviation).
-        assert!((d.center().x - 54.0).abs() < 1e-3 && (d.center().y - 54.1).abs() < 1e-3);
+        // The 44×44 ball's centre: (54, 54) — `Kill()`'s request queues at the
+        // AI's zero-velocity arm BEFORE the `:27019-27043` gravity/drag tail
+        // (`Projectile.cs:27002-27005`), so the recorded `base.Center` is the
+        // pre-tail one (no dead-tick gravity move).
+        assert!(
+            (d.center().x - 54.0).abs() < 1e-3 && (d.center().y - 54.0).abs() < 1e-3,
+            "the pre-tail center, got {:?}",
+            d.center()
+        );
         assert!(
             d.vel.x == 0.0 && d.vel.y == 0.0,
             "Vector2.Zero — the HasValue arm sets (0,0)"
@@ -2958,8 +3042,11 @@ mod w4_c19_ai_light_drain_tests {
         for l in lights {
             assert_eq!(l.rgb, [0.1, 0.4, 0.6]);
         }
-        // The twin: replay the six sub-steps' gate draws (the taken branch
-        // adds the 6 × (NextDouble, Next(3,8)) dust-ring pairs).
+        // The twin: replay the six sub-steps' gate draws (a taken branch adds
+        // the 6-dust ring's full argument set, `Projectile.cs:30799`): the
+        // `NextDouble` + `Next(3, 8)` velocity/scale pair, the two `Next(0, 1)`
+        // dust-type picks, the two `Next(-20, 21)` velocity jitters, the
+        // `Next(0, 3)` and the final `Next(-20, 21)` — eight draws per dust.
         let mut twin = UnifiedRandom::new(0);
         let mut taken = 0;
         for _ in 0..6 {
@@ -2968,6 +3055,12 @@ mod w4_c19_ai_light_drain_tests {
                 for _ in 0..6 {
                     let _ = twin.next_double();
                     let _ = twin.next_range(3, 8);
+                    let _ = twin.next_range(0, 1);
+                    let _ = twin.next_range(0, 1);
+                    let _ = twin.next_range(-20, 21);
+                    let _ = twin.next_range(-20, 21);
+                    let _ = twin.next_range(0, 3);
+                    let _ = twin.next_range(-20, 21);
                 }
             }
         }
@@ -3529,9 +3622,9 @@ mod s1_p_i09_yoyo_snapshot_tests {
 /// W4-d9 wiring — the aiStyle-89 ritual's 300-tick dragon/squid spawn drain
 /// (`Projectile.cs:32346-32356`): the VANILLA ids 454/521 resolve through
 /// `kind_from_net_id` into real NPC spawns (the d40 dragon rows + the
-/// ported 521 squidhead), and the returned NPC index writes back into the
-/// marker's `ai[1]` (the C#'s `this.ai[1] = NPC.NewNPC(...)`). WRITTEN, NOT
-/// RUN (code-only mode).
+/// ported 521 squidhead), and the spawned host's stable uid writes back into
+/// the marker's `ai[1]` (the C#'s `this.ai[1] = NPC.NewNPC(...)`). WRITTEN,
+/// NOT RUN (code-only mode).
 #[cfg(test)]
 mod w4_d9_ritual_spawn_drain_tests {
     use super::*;
@@ -3622,12 +3715,13 @@ mod w4_f49_prism_flower_pass_tests {
             .expect("the 454 resolved through kind_from_net_id");
         assert_eq!((dragon.x, dragon.y), (44.0, 48.0), "NPC.NewNPC's Bottom = (X, Y)");
         assert_eq!(dragon.hp, dragon.max_hp, "the spawn is at full life");
-        // The marker's ai[1] carries the returned NPC index (the host-
-        // validity arm reads it next tick).
+        // The marker's ai[1] carries the spawned host's STABLE uid (the
+        // host-validity arm resolves it by identity — the vec index shifts
+        // on the per-tick retain, a07-st8789-01-2).
         let marker = app.projectiles.slots().iter().find(|p| p.active && p.kind == CULTIST_RITUAL)
             .expect("the marker lives (its host is valid)");
-        let idx = app.npcs.iter().position(|n| n.kind == crate::npc::NpcKind::CultistDragonHead).unwrap();
-        assert_eq!(marker.ai[1], idx as f32, "the ai[1] write-back");
+        assert_ne!(dragon.uid, 0, "the drain assigns a fresh uid");
+        assert_eq!(marker.ai[1], dragon.uid as f32, "the ai[1] write-back");
         assert!(marker.wants_ritual_npc_spawn.is_none(), "the intent drained");
     }
 
@@ -3716,9 +3810,20 @@ mod f32_lucky_coin_drain_tests {
             .find(|s| s.active && s.kind == LAST_PRISM)
             .expect("ManaV2: the holder lives");
         assert_eq!(holder.wants_prism_flower_drink, None, "the drain took it");
-        // The silent mana-potion drink is draw-free on BOTH keys (the
-        // w4_f49 stream-key witness's shape, now through the real pass).
+        // The silent mana-potion drink spends NO sound draw (the muted gate),
+        // but the C#'s `CheckMana` flower lane still runs `QuickMana` →
+        // `ApplyLifeAndOrMana` → `ManaEffect` (`Player.cs:52610`), i.e.
+        // `CombatText.NewText`, whose two position jitters draw on `Main.rand`
+        // (`CombatText.cs:88-89`) — the pass's `UpdateProjectiles` stream. The
+        // player box is 20×42, so the pair is `Next(-10, 11)` / `Next(-21, 22)`.
+        // Every other key stays pristine.
+        let mut witness = tr_core::UnifiedRandom::new(0);
+        let _ = witness.next_range(-10, 11);
+        let _ = witness.next_range(-21, 22);
         for key in crate::app::RngKey::ALL {
+            if key == crate::app::RngKey::UpdateProjectiles {
+                continue;
+            }
             assert_eq!(
                 *app.rngs.stream(key),
                 tr_core::UnifiedRandom::new(0),
@@ -3726,6 +3831,11 @@ mod f32_lucky_coin_drain_tests {
                 key.name()
             );
         }
+        assert_eq!(
+            *app.rngs.stream(crate::app::RngKey::UpdateProjectiles),
+            witness,
+            "the HealMana text's two jitter draws, nothing else"
+        );
         // Full bar: the interval pays cleanly, NO drink, NO intent.
         let mut app = prism_flower_app(20, true);
         update_projectiles(&mut app, 1.0 / 60.0);

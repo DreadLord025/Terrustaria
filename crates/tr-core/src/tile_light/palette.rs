@@ -116,7 +116,7 @@ impl FastRandom {
     }
 }
 
-/// `TorchID.TorchColor` (`TorchID.cs:165`) — base colour per torch id. Ids 7
+/// `TorchID.TorchColor` (`TorchID.cs:164`) — base colour per torch id. Ids 7
 /// (demon), 14 (disco) and 23 (shimmer) are animated and resolved by
 /// [`torch_color`].
 pub const TORCH_LIGHT: [[f32; 3]; 24] = [
@@ -133,7 +133,7 @@ pub const TORCH_LIGHT: [[f32; 3]; 24] = [
     [1.0, 1.6, 0.5],
     [0.75, 0.85, 1.4],
     [1.0, 0.5, 0.0],
-    // 1.3499999f (`TorchID.cs:150`) — one f32 ULP below 1.35 (W4-d66).
+    // 1.3499999f (`TorchID.cs:149`) — one f32 ULP below 1.35 (W4-d66).
     [1.4, 1.4, 0.7],
     [0.75, 1.3499999, 1.5],
     [0.95, 0.75, 1.3],
@@ -151,7 +151,7 @@ pub const TORCH_LIGHT: [[f32; 3]; 24] = [
     [0.7, 0.55, 0.9],
 ];
 
-/// `TorchID.TorchColor(torchID, out R, out G, out B)` (`TorchID.cs:165`), including
+/// `TorchID.TorchColor(torchID, out R, out G, out B)` (`TorchID.cs:164`), including
 /// the animated providers (`DemonTorchLight`, `DiscoTorchLight`, `ShimmerTorchLight`).
 pub fn torch_color(id: i32, p: &LightParams) -> [f32; 3] {
     if !(0..TORCH_LIGHT.len() as i32).contains(&id) {
@@ -200,7 +200,7 @@ fn hue2rgb(mut c: f64, t1: f64, t2: f64) -> f64 {
     t1
 }
 
-/// `Main.hslToRgb(Hue, Saturation, Luminosity)` (`Main.cs:47890`) — byte-quantised
+/// `Main.hslToRgb(Hue, Saturation, Luminosity)` (`Main.cs:49226`) — byte-quantised
 /// like the original (`Math.Round`, which is banker's rounding in .NET; Rust's
 /// `round` is half-away from zero, so the .NET `Math.Round(double)` overload is
 /// reproduced explicitly).
@@ -222,7 +222,7 @@ pub fn hsl_to_rgb(hue: f32, saturation: f32, luminosity: f32) -> [f32; 3] {
         lum * (1.0 + sat)
     } else {
         // `>= 0.5` arm is `(double)(Luminosity + Saturation - Luminosity * Saturation)`
-        // (`Main.cs:47904`): every operand is a float, so the sum/product round to f32
+        // (`Main.cs:49240`): every operand is a float, so the sum/product round to f32
         // before the widening. Keep the f64 subtraction/multiply order and widen only
         // the finished f32 value.
         ((lum as f32) + (sat as f32) - (lum as f32) * (sat as f32)) as f64
@@ -238,7 +238,7 @@ pub fn hsl_to_rgb(hue: f32, saturation: f32, luminosity: f32) -> [f32; 3] {
     ]
 }
 
-/// `WorldGen.paintColor(color)` (`WorldGen.cs:43921`) — the byte table itself:
+/// `WorldGen.paintColor(color)` (`WorldGen.cs:44359`) — the byte table itself:
 /// the C# builds a `Color` from these exact bytes (never floats), so every
 /// consumer that reads `color.R/G/B` must read these, not a re-quantisation.
 pub fn paint_color_bytes(color: u8) -> [u8; 3] {
@@ -266,14 +266,14 @@ pub fn paint_color_bytes(color: u8) -> [u8; 3] {
     .into()
 }
 
-/// `WorldGen.paintColor(color)` (`WorldGen.cs:43921`) — the paint colour used when a
+/// `WorldGen.paintColor(color)` (`WorldGen.cs:44359`) — the paint colour used when a
 /// lamp is painted, normalised to the scanner's float space.
 pub fn paint_color(color: u8) -> [f32; 3] {
     let [r, g, b] = paint_color_bytes(color);
     [r as f32 / 255.0, g as f32 / 255.0, b as f32 / 255.0]
 }
 
-/// `LiquidRenderer.GetShimmerWave` (`LiquidRenderer.cs:754-757`): the C#
+/// `LiquidRenderer.GetShimmerWave` (`LiquidRenderer.cs:762-765`): the C#
 /// computes `(x + y/6)/10` in f32, subtracts `timeForVisualEffects / 360.0`
 /// in DOUBLE, multiplies by `6.2831854820251465` and takes the double sin
 /// before narrowing to f32 (W4-d66 — the old all-f32 `mul_add(TAU)` drifted
@@ -285,7 +285,7 @@ fn shimmer_wave(x: f32, y: f32, time: f32) -> f32 {
 
 /// `LiquidRenderer.GetShimmerBaseColor(x, y)`: a lerp between two purples driven by
 /// the shimmer wave, sampled at tile coordinates. The lerp amount is f32
-/// (`0.1f + wave * 0.4f`, `LiquidRenderer.cs:796`), the endpoints are f32
+/// (`0.1f + wave * 0.4f`, `LiquidRenderer.cs:807`), the endpoints are f32
 /// divisions — `14f/15f` included (W4-d66: 0.93333334, not double 14/15).
 pub fn shimmer_base_color(x: i32, y: i32, time: f32) -> [f32; 3] {
     let w = shimmer_wave(x as f32, y as f32, time);
@@ -311,18 +311,47 @@ mod tests {
 
     #[test]
     fn fast_random_matches_the_original_stream() {
-        // `FastRandom(0)` -> `NextBits` values from the LCG
-        // (seed * 25214903917 + 11) & 0xFFFFFFFFFFFF.
-        let mut r = FastRandom::new(0);
-        let first = r.next_range(0, 100);
-        let mut r2 = FastRandom::new(0);
-        assert_eq!(first, r2.next_range(0, 100));
-        assert!((0..100).contains(&first));
-        // WithModifier is a pure function of the seed and the position.
+        // Golden draws of the C# LCG: `Seed = (Seed * 25214903917 + 11) &
+        // 0xFFFFFFFFFFFF`, `NextBits(bits) = Seed >> (48 - bits)`
+        // (`FastRandom.cs:42-52`); literals evaluated from the C# expression.
+        let mut bits = FastRandom::new(0);
+        assert_eq!(bits.next_bits(31), 0);
+        assert_eq!(bits.next_bits(31), 2_116_118);
+        assert_eq!(bits.next_bits(31), 89_401_895);
+        assert_eq!(bits.next_bits(31), 379_337_186);
+        // `Next(100)` from seed 0 is that first draw (`0 * ... >> 31`), and one
+        // `NextSeed` advances the LCG from 0 to 0x0B.
+        let mut one = FastRandom::new(0);
+        assert_eq!(one.next(100), 0);
+        assert_eq!(one.seed, 0x0B);
+        // `NextFloat` from seed 0: `NextBits(24) * 5.9604645E-08f`.
+        let mut floats = FastRandom::new(0);
+        assert_eq!(floats.next_float(), 0.0);
+        assert_eq!(floats.next_float(), 0.000985384);
+        assert_eq!(floats.next_float(), 0.041630983);
+        // Seed 12345: `Next(100)`, then `NextFloat`, then `NextDouble`.
+        let mut mixed = FastRandom::new(12345);
+        assert_eq!(mixed.next(100), 37);
+        assert_eq!(mixed.next_float(), 0.7982597);
+        assert_eq!(mixed.next_double(), 0.03211791440844536);
+        // The `NextRange(0, 100)` sequence from seed 0 (one or more 31-bit draws
+        // per call, so it diverges from the raw `NextBits` stream).
+        let mut range = FastRandom::new(0);
+        assert_eq!(range.next_range(0, 100), 0);
+        assert_eq!(range.next_range(0, 100), 18);
+        assert_eq!(range.next_range(0, 100), 95);
+        assert_eq!(range.next_range(0, 100), 86);
+        assert_eq!(range.next_range(0, 100), 66);
+        // WithModifier is a pure function of the seed and the position; the mixed
+        // seed is the C# `NextSeed(modifier) ^ Seed` (`FastRandom.cs:27-32`).
         let a = FastRandom::new(7).with_modifier(11, 13);
         let b = FastRandom::new(7).with_modifier(11, 13);
         assert_eq!(a.seed, b.seed);
-        assert_ne!(a.seed, FastRandom::new(7).with_modifier(11, 14).seed);
+        assert_eq!(a.seed, 0xF91F_8C68_8601);
+        assert_eq!(
+            FastRandom::new(7).with_modifier(11, 14).seed,
+            0xFA97_47A2_2141
+        );
     }
 
     #[test]
@@ -338,8 +367,13 @@ mod tests {
         // `Next(max)` is the same draw as `Next(0, max)` (`FastRandom.cs:78-81`).
         let mut a = FastRandom::new(0xDEAD_BEEF);
         let mut b = FastRandom::new(0xDEAD_BEEF);
-        for n in [1, 2, 3, 5, 8, 121] {
+        // Golden C# values for the sequential draws on one seed 0xDEADBEEF
+        // instance (they interleave: non-power-of-two ranges retry, so each
+        // `Next` consumes a different number of 31-bit draws).
+        let golden = [(1, 0), (2, 0), (3, 2), (5, 3), (8, 2), (121, 16)];
+        for (n, want) in golden {
             let v = a.next(n);
+            assert_eq!(v, want, "n = {n}");
             assert_eq!(v, b.next_range(0, n), "n = {n}");
             assert!((0..n).contains(&v), "n = {n}, v = {v}");
         }
@@ -350,7 +384,7 @@ mod tests {
         }
     }
 
-    /// W4-d66 witness: `TorchID.cs:150` seeds UltraBright with `1.3499999f` —
+    /// W4-d66 witness: `TorchID.cs:149` seeds UltraBright with `1.3499999f` —
     /// one f32 ULP BELOW 1.35. The old table folded it to 1.35.
     #[test]
     fn ultra_bright_torch_green_keeps_the_ulp() {
@@ -358,7 +392,7 @@ mod tests {
         assert_ne!(TORCH_LIGHT[12][1].to_bits(), 1.35f32.to_bits());
     }
 
-    /// W4-d66 witness: `GetShimmerWave` (`LiquidRenderer.cs:756`) subtracts
+    /// W4-d66 witness: `GetShimmerWave` (`LiquidRenderer.cs:762`) subtracts
     /// `timeForVisualEffects / 360.0` in DOUBLE and sins in double before the
     /// f32 narrowing. Values pinned from an f32/f64-split reference evaluation
     /// of the C# expression; the old all-f32 wave drifted at large tick counts

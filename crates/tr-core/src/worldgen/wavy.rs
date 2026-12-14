@@ -24,7 +24,10 @@
 //!   seed-keyed `pass_rng()` stream the terrain step used
 //!   (`pipeline.rs:2418-2434`: `(rockLayer + maxTilesY) / 2 +
 //!   Next(-100, 20)`) — the identical value, no extra draw on the live
-//!   stream (the pass then opens its own fresh stream for the corridor).
+//!   stream (the corridor itself runs on the stream handed to
+//!   [`lava_layer_caverer_from`]; the current seam still supplies a fresh
+//!   seed-keyed one — drain a01-s68-1's remaining half is to pass the
+//!   Dungeon pass's advanced `genRand` here instead).
 
 use crate::seeds::SeedFlags;
 use crate::tile::{FLAG_ACTIVE, LiquidKind, Tile};
@@ -243,18 +246,42 @@ fn wavy_caverer(
 /// lava into the gaps with a 1-in-15 roll, unifies the dungeon walls the band
 /// crosses and fills lava into the wet column below them.
 pub(crate) fn lava_layer_caverer(world: &mut World, streams: &mut Streams, opts: &GenOptions) {
+    // The fallback seam (a skipped Dungeon step): a fresh seed-keyed stream.
+    // The live chain goes through `lava_layer_caverer_from` with the Dungeon
+    // pass's post-walk `genRand` (`pipeline.rs`'s `dungeon_tail_rng`), as the
+    // C# calls `LavaLayerCaverer()` at the Dungeon pass tail
+    // (`WorldGen.cs:14939`).
+    let mut rng = streams.pass_rng();
+    lava_layer_caverer_from(world, &mut rng, streams, opts);
+}
+
+/// The body of [`lava_layer_caverer`] with the corridor's `genRand`
+/// supplied by the caller — the C# single-pass tail call: `LavaLayerCaverer()`
+/// runs inside the Dungeon pass (`WorldGen.cs:14939`), so its corridor draws
+/// continue that pass's `genRand`, already advanced by
+/// `SetupDungeonDataVariables` (`:14835`) and the whole `MakeDungeon` walk.
+/// `pipeline.rs`'s `step_dungeon` parks the post-walk stream in
+/// `GenVars.dungeon_tail_rng` and `step_constant_lava_layer` hands it here.
+pub(crate) fn lava_layer_caverer_from(
+    world: &mut World,
+    rng: &mut Rng,
+    streams: &mut Streams,
+    opts: &GenOptions,
+) {
     // The Dungeon-tail guard (`WorldGen.cs:14868-14870`): a Constant that is
-    // not also the anniversary or remix world. The pipeline seam gates the
-    // call on the Constant alone (`pipeline.rs`'s `step_constant_lava_layer`),
-    // so the C#'s two negations live here — the only place the call-site
-    // condition can still be honoured.
+    // not also the anniversary or remix world, nested inside the Dungeon
+    // pass body's own `if (!Skyblock.denyAllGeneration)` (`:14829`). The
+    // pipeline seam gates the call on the Constant alone (`pipeline.rs`'s
+    // `step_constant_lava_layer`), so the C#'s negations live here — the only
+    // place the call-site condition can still be honoured. A skyblock world
+    // never runs the Dungeon pass, so it never reaches the caverer.
     if !opts.flags.contains(SeedFlags::DONT_STARVE)
         || opts.flags.contains(SeedFlags::TENTH_ANNIVERSARY)
         || opts.flags.contains(SeedFlags::REMIX)
+        || opts.flags.contains(SeedFlags::SKYBLOCK)
     {
         return;
     }
-    let mut rng = streams.pass_rng();
     // The port's re-derivation of `GenVars.waterLine` (`TerrainPass.cs:211-236`
     // via `pipeline.rs:2418-2434`): a fresh seed-keyed `pass_rng()` stream
     // whose first draw is the offset — the identical value the terrain step
@@ -490,7 +517,8 @@ mod tests {
     /// of the sweep, lava spilling into the gaps, the column tail turning
     /// the wet cells and the thin ice below the band into lava and stone —
     /// and the anniversary/remix variants of the Constant draw nothing
-    /// (`WorldGen.cs:14868-14870`).
+    /// (`WorldGen.cs:14868-14870`), as does a skyblock world (the Dungeon
+    /// pass body's own `!Skyblock.denyAllGeneration` nest, `:14829`).
     #[test]
     fn lava_layer_caverer_cuts_the_two_row_band() {
         let (w, h) = (400, 600);
@@ -605,9 +633,10 @@ mod tests {
         assert_eq!(at(210, snow_below).kind, TILE_DIRT, "snow block → dirt");
         assert_eq!(at(230, ice_above).kind, TILE_ICE, "the ice above the band survives");
 
-        // The call-site guard (`:14868-14870`): a Constant that is also the
-        // anniversary or the remix world does not run the caver.
-        for flags in [CONSTANT | 8, CONSTANT | 32] {
+        // The call-site guard (`:14868-14870` + the `:14829` skyblock nest):
+        // a Constant that is also the anniversary or remix world does not run
+        // the caver, and neither does a skyblock Constant (256).
+        for flags in [CONSTANT | 8, CONSTANT | 32, CONSTANT | 256] {
             let mut other = stone(w, h);
             lava_layer_caverer(&mut other, &mut Streams::new(seed), &opts(flags));
             assert_eq!(carved(&other), 0, "flags {flags} draw no lava caver");

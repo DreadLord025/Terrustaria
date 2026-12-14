@@ -12,9 +12,17 @@
 //! playtime.
 //!
 //! Plan deviations carried here: no cloud button (`SocialAPI.Cloud == null`,
-//! plan §J.2 — `Rename` takes its `Left` 52) and no seed button
-//! (`WorldGeneratorVersion == 0` for every `.trwld` the port writes — the
-//! field does not exist on `save_list::WorldEntry`, plan Task 4's card table).
+//! plan §J.2 — `Rename` takes its `Left` 52) and no live seed button — the
+//! ctor walk is modelled by [`conditional_button_lefts`] and
+//! [`card_layout_for`]'s `has_seed`, but `save_list::WorldEntry` carries no
+//! `WorldGeneratorVersion` (`a11-wsel-01-1`). The port DOES stamp a nonzero
+//! generator version for every world it creates (`wld::WORLD_GENERATOR_VERSION`,
+//! `save.rs`), so the C# button should exist and `Rename`/the label should sit
+//! at 76/104; the value lives in the post-tile `[71..79]` identity block, which
+//! the listing deliberately never reads (`HEADER_READ_CAP` + the header-only
+//! prefix). Closing it needs the value in the fixed prefix (a save-format
+//! version bump) or a body scan, plus the seed button's `PART_SEED` hit slot,
+//! click (clipboard `UI.SeedCopied`) and hover label — a cross-file follow-up.
 //! The `IconCompletion`/`IconMixedSeed` overlays stay off (no Moon Lord /
 //! mixed-seed data); their geometry is pinned by [`overlay_rects`].
 //!
@@ -46,7 +54,10 @@ use super::in_rect;
 use super::panel;
 use super::push_whole;
 use super::save_list;
-use super::text::{border_string, hud_text_width, large_text_width};
+use super::text::{
+    border_string, draw_border_string_faded, hud_text_width, large_text_width, BorderFont,
+    BORDER_STRING_SHADOW,
+};
 use super::uistate::{self, Style};
 use crate::assets;
 
@@ -478,16 +489,19 @@ pub struct CardLayout {
     pub play: [f32; 4],
     /// `ButtonFavorite*` 22x22, `Left 28` (`:103-112`).
     pub favorite: [f32; 4],
-    /// `ButtonRename` 22x22, `Left 52` — the cloud (`:113-124`) and seed
-    /// (`:125-136`) slots are skipped, so rename takes `num` 52.
+    /// `ButtonSeed` 22x22, `Left 52` (`:126-136`) — present only when
+    /// `_data.WorldGeneratorVersion != 0L` (`WorldFileData.HasValidSeed`,
+    /// `WorldEntry::has_seed`); the slot's `num += 24f` pushes rename/label.
+    pub seed: Option<[f32; 4]>,
+    /// `ButtonRename` 22x22, `Left num` (`:138-140`) — 52 without the seed
+    /// slot, 76 with it (the cloud `:118` slot stays skipped).
     pub rename: [f32; 4],
     /// `ButtonDelete` 22x22, `HAlign 1` + `VAlign 1` (`:146-158`).
     pub delete: [f32; 4],
-    /// The hover label, `Left num` where the ctor's `num` walk is
-    /// 4 (`:94`) + 24 (`:103`) + 24 (`:112`) + 24 (`:145`) + 4 (`:159`) = 80 —
-    /// every slot's `num += 24` fires even though the cloud/seed buttons
-    /// themselves are skipped — `Top -3`, `VAlign 1` (`:160-164`); the empty
-    /// `UIText` is 0 wide and 16 tall (`UIText.cs:186-189`).
+    /// The hover label, `Left num` (`:161-163`) — 80 without the seed slot,
+    /// 104 with it (4 `:94` + 24 `:103` + 24 `:112` + [24 seed `:136`] + 24
+    /// `:146` + 4 `:160`), `Top -3`, `VAlign 1`; the empty `UIText` is 0 wide
+    /// and 16 tall (`UIText.cs:186-189`).
     pub label: [f32; 4],
     /// The delete hover label, `Left -30`, `HAlign 1`, `Top -3`, `VAlign 1`
     /// (`:165-170`) — its right edge is the anchor; the text grows leftward.
@@ -524,18 +538,22 @@ pub struct CardLayout {
 /// The runtime draw calls [`card_layout_for`] with the active culture; the
 /// hit-test does not use these three info rects, so it keeps this arm.
 pub fn card_layout(row_rect: [f32; 4], index: usize, has_been_played: bool) -> CardLayout {
-    card_layout_for(row_rect, index, has_been_played, false)
+    card_layout_for(row_rect, index, has_been_played, false, false)
 }
 
 /// Row `index`'s card geometry. `non_english` is
 /// `!GameCulture.FromCultureName(English).IsActive` (`UIWorldListItem.cs:517`):
 /// it widens only the size panel (`num3 += 40`) and shifts the created panel's
-/// left edge by the same 40 px. See [`CardLayout`] for the field-by-field cites.
+/// left edge by the same 40 px. `has_seed` is
+/// `_data.WorldGeneratorVersion != 0L` (`:126`): it adds the seed slot's
+/// `num += 24f` (`:136`) ahead of rename/label. See [`CardLayout`] for the
+/// field-by-field cites.
 pub fn card_layout_for(
     row_rect: [f32; 4],
     index: usize,
     has_been_played: bool,
     non_english: bool,
+    has_seed: bool,
 ) -> CardLayout {
     let shift = index as f32 * CARD_PITCH; // 96 px card + 5 px ListPadding
     let card = [row_rect[0], row_rect[1] + shift, row_rect[2], CARD_H]; // `:226-227`
@@ -550,10 +568,11 @@ pub fn card_layout_for(
     let icon_right = icon[0] + icon[2]; // DrawSelf's `num` (`:499`)
 
     // The ctor's `num` walk (`:94-159`): 4 (play), +24 (favorite at 28),
-    // +24 (rename at 52; the cloud slot's `:123` and the seed slot's `:135`
-    // `num += 24f` are skipped with their buttons), +24 (`:145`, the slot
-    // after rename), +4 (`:159`) -> the label at 80.
-    let num = 4.0 + 24.0 + 24.0 + 24.0 + 4.0;
+    // then the conditional slots — the cloud `:124` (skipped, no
+    // `SocialAPI.Cloud`) and the seed `:136` (only for `has_seed`) — then
+    // rename at the walked `num` (`:140`), +24 (`:146`) and +4 (`:160`) ->
+    // the label. Rename 52 / label 80 without the seed, 76 / 104 with it.
+    let (_, seed_left, rename_left, label_left) = conditional_button_lefts(false, has_seed);
     // `UIText` is 16 tall at scale 1 and 0 wide while empty (`UIText.cs:186-189`).
     let label_h = 16.0;
     let label_y = bottom - label_h - 3.0; // `Top.Set(-3f)` + `VAlign 1`
@@ -582,10 +601,12 @@ pub fn card_layout_for(
         // The 22x22 image buttons, `VAlign 1` (`:96/:105/:138/:148`).
         play: [ix + 4.0, bottom - 22.0, 22.0, 22.0],
         favorite: [ix + 28.0, bottom - 22.0, 22.0, 22.0],
-        rename: [ix + 52.0, bottom - 22.0, 22.0, 22.0],
+        // `:126-136` — the seed slot, conditional on `HasValidSeed`.
+        seed: seed_left.map(|left| [ix + left, bottom - 22.0, 22.0, 22.0]),
+        rename: [ix + rename_left, bottom - 22.0, 22.0, 22.0],
         // `HAlign = 1f` + `VAlign = 1f` (`:148-149`).
         delete: [ix + iw - 22.0, bottom - 22.0, 22.0, 22.0],
-        label: [ix + num, label_y, 0.0, label_h],
+        label: [ix + label_left, label_y, 0.0, label_h],
         // `Left.Set(-30f)` + `HAlign 1` (`:166-168`) — the right edge anchors.
         delete_label: [ix + iw - 30.0, label_y, 0.0, label_h],
         played_icon,
@@ -630,16 +651,17 @@ pub fn card_layout_for(
 /// sibling of the played icon with the played draw's `num2 -= 24` ahead of it
 /// (`:187-200`; the played twin is `:173-185`).
 ///
-/// **`draw` never draws them**: `save_list::WorldEntry` carries no Moon Lord /
-/// seed-flag data (the newly-generated pin is Task 8's), so the overlays stay
-/// unconditionally off (plan Task 4 step 3's documented deviation). This pins
-/// the geometry for the record — including the `MaxWidth`/`MaxHeight =
-/// StyleDimension.Fill` clamp (`UIElement.cs:33-34`, `StyleDimension.cs:39-43`)
-/// that squeezes the completion overlay's *element box* to the 60x58 icon
-/// inner, while `UIImage.DrawSelf` still draws the texture at its own size
-/// from that box's position.
-pub fn overlay_rects(icon: [f32; 4], has_been_played: bool) -> [[f32; 4]; 3] {
-    overlay_rects_impl(icon, has_been_played, icon[0] + icon[2])
+/// Both status icons are appended to the CARD (`Append(uIImage)` `:185`,
+/// `Append(uIImage2)` `:200`), so their `HAlign = 1` resolves against the
+/// card's inner width — the anchor the old icon-anchored variant got wrong
+/// (`a11-wsel-03-1`); `card` is required for the same reason
+/// [`overlay_rects_for`] exists.
+pub fn overlay_rects(
+    card: [f32; 4],
+    icon: [f32; 4],
+    has_been_played: bool,
+) -> [[f32; 4]; 3] {
+    overlay_rects_for(card, icon, has_been_played)
 }
 
 /// The live draw's overlay rects: the same trio with the newly-generated badge
@@ -805,9 +827,9 @@ const MONTHS: [&str; 12] = [
 /// `modified()`, so the "Created:" panel changed on every save/rename; the
 /// creation stamp does not. A v23+ `.trwld` uses its header value first
 /// (`WorldFile.cs:1250`); this is the loader's own `:305-310` arm.
-/// `None` without a file (a fake entry) or an unreadable clock. The date is
-/// still rendered in UTC (the shared `civil_from_days` stand-in documented in
-/// `season.rs`); vanilla's `DateTime` is local.
+/// `None` without a file (a fake entry) or an unreadable clock. The stamp is
+/// UTC; [`created_text`] shifts it to the host's local calendar day before
+/// formatting (`a11-wsel-01-6`), matching vanilla's local `DateTime`.
 pub fn creation_time(path: Option<&std::path::Path>) -> Option<u64> {
     let metadata = std::fs::metadata(path?).ok()?;
     // Some filesystems do not expose a creation stamp; the C# falls back to
@@ -858,8 +880,10 @@ fn short_date(
     match culture {
         // en-US, the one arm the card never uses.
         C::English => format!("{month}/{day}/{year}"),
+        // pl-PL `d.MM.yyyy` (the day is NOT padded, `a11-wsel-03-2`).
+        C::Polish => format!("{day}.{month:02}.{year}"),
         // dd.MM.yyyy
-        C::German | C::Russian | C::Polish => format!("{day:02}.{month:02}.{year}"),
+        C::German | C::Russian => format!("{day:02}.{month:02}.{year}"),
         // yyyy/M/d (the CJK short patterns keep the unpadded fields).
         C::Chinese | C::ChineseTraditional => format!("{year}/{month}/{day}"),
         // yyyy/MM/dd
@@ -870,6 +894,80 @@ fn short_date(
         C::Italian | C::French | C::Spanish | C::Portuguese => {
             format!("{day:02}/{month:02}/{year}")
         }
+    }
+}
+
+/// `(year, month, day)` -> days since 1970-01-01 (Hinnant's
+/// `days_from_civil`, the inverse of [`civil_from_days`]).
+fn days_from_civil(year: i64, month: u32, day: u32) -> i64 {
+    let y = if month <= 2 { year - 1 } else { year };
+    let era = if y >= 0 { y } else { y - 399 } / 400;
+    let yoe = y - era * 400; // [0, 399]
+    let m = i64::from(month);
+    let doy = (153 * (if m > 2 { m - 3 } else { m + 9 }) + 2) / 5 + i64::from(day) - 1; // [0, 365]
+    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy; // [0, 146096]
+    era * 146_097 + doe - 719_468
+}
+
+/// `a11-wsel-01-6`: Unix seconds -> the host's LOCAL calendar day, so the
+/// card prints the same date vanilla's Local-kind `CreationTime` does. On
+/// Windows the conversion is the OS's own (`SystemTimeToTzSpecificLocalTime`,
+/// which applies that date's DST rule); other targets keep the documented UTC
+/// stand-in (no time zone database in `std`). The time-of-day rides along
+/// unchanged in its local form; only the day matters to the card.
+fn local_unix_secs(secs: u64) -> u64 {
+    #[cfg(windows)]
+    {
+        /// `SYSTEMTIME` (`minwinbase.h`): eight consecutive `WORD`s.
+        type SystemTime = [u16; 8];
+
+        #[link(name = "kernel32")]
+        unsafe extern "system" {
+            /// `BOOL SystemTimeToTzSpecificLocalTime(const TIME_ZONE_INFORMATION *,
+            /// const SYSTEMTIME *, LPSYSTEMTIME)` — `system` ABI; a null zone
+            /// asks for the host's current zone (the `DateTime.Now` rule).
+            fn SystemTimeToTzSpecificLocalTime(
+                time_zone: *const core::ffi::c_void,
+                universal: *const SystemTime,
+                local: *mut SystemTime,
+            ) -> i32;
+        }
+
+        let days = (secs / 86_400) as i64;
+        let (year, month, day) = civil_from_days(days);
+        if !(1..=9999).contains(&year) {
+            return secs; // out of SYSTEMTIME's year range: keep the UTC value
+        }
+        let rem = secs % 86_400;
+        let utc: SystemTime = [
+            year as u16,
+            month as u16,
+            0, // day of week: the API ignores it on input
+            day as u16,
+            (rem / 3600) as u16,
+            ((rem / 60) % 60) as u16,
+            (rem % 60) as u16,
+            0,
+        ];
+        let mut local: SystemTime = [0; 8];
+        // SAFETY: both pointers name live `SYSTEMTIME` buffers for the call; the
+        // API keeps no reference afterwards, and a null zone-info pointer is the
+        // documented "current time zone" request.
+        let ok = unsafe { SystemTimeToTzSpecificLocalTime(core::ptr::null(), &utc, &mut local) };
+        if ok == 0 || local[1] == 0 {
+            return secs; // unreadable clock: the UTC fallback
+        }
+        let local_days = days_from_civil(
+            i64::from(local[0]),
+            u32::from(local[1]),
+            u32::from(local[3]),
+        );
+        let tod = u64::from(local[4]) * 3600 + u64::from(local[5]) * 60 + u64::from(local[6]);
+        (local_days * 86_400 + tod as i64).max(0) as u64
+    }
+    #[cfg(not(windows))]
+    {
+        secs
     }
 }
 
@@ -945,7 +1043,40 @@ pub fn card_hit(
     mouse: Vec2,
     double_click: bool,
 ) -> (Option<usize>, Option<CardAction>) {
-    let table = elements(l, favorites, mixed);
+    card_hit_impl(l, favorites, mixed, &[], &[], &[], mouse, double_click)
+}
+
+/// [`card_hit`] fed from the live list instead of the pre-mixed flag slices:
+/// `is_favorite` supplies the delete gate, `mixed_seed_overlay` the overlay
+/// row, and `has_been_played`/`newly_generated` the two status icons that
+/// must swallow the double click (`a11-wsel-02-5`/`03-3`). The App still
+/// routes through the flag-slice form until its call site passes the
+/// entries (`app/flow.rs`).
+pub fn card_hit_worlds(
+    l: &Layout,
+    worlds: &[save_list::WorldEntry],
+    mouse: Vec2,
+    double_click: bool,
+) -> (Option<usize>, Option<CardAction>) {
+    let favorites: Vec<bool> = worlds.iter().map(|e| e.is_favorite).collect();
+    let mixed: Vec<bool> = worlds.iter().map(mixed_seed_overlay).collect();
+    let played: Vec<bool> = worlds.iter().map(|e| e.has_been_played).collect();
+    let newly: Vec<bool> = worlds.iter().map(|e| e.newly_generated).collect();
+    let seed: Vec<bool> = worlds.iter().map(|e| e.has_seed).collect();
+    card_hit_impl(l, &favorites, &mixed, &played, &newly, &seed, mouse, double_click)
+}
+
+fn card_hit_impl(
+    l: &Layout,
+    favorites: &[bool],
+    mixed: &[bool],
+    played: &[bool],
+    newly: &[bool],
+    seed: &[bool],
+    mouse: Vec2,
+    double_click: bool,
+) -> (Option<usize>, Option<CardAction>) {
+    let table = elements_with(l, favorites, mixed, played, newly, seed);
     let Some(id) = super::framework::get_element_at(&table, mouse) else {
         return (None, None);
     };
@@ -963,10 +1094,17 @@ pub fn card_hit(
     if id == select_hit::SCROLLBAR {
         return (None, None);
     }
-    // The mixed-seed overlay is a child of the icon, not the card panel:
-    // `OnLeftDoubleClick`'s `PlayGame` never fires on it (`:69`), and the
-    // single click bubbles to the card as a plain selection.
+    // The mixed-seed overlay is a child of the icon, and the two status icons
+    // are the card's last children — none is the panel `PlayGame`'s listener
+    // was registered on (`:69`), so `listeningElement == evt.Target` fails and
+    // the double click never starts the world: `OnLeftDoubleClick`'s
+    // `PlayGame` never fires on it (`:69`); the single click bubbles to the
+    // card as a plain selection.
     let overlay_base = select_hit::mixed_overlay(0, favorites.len());
+    let status_base = played_icon_id(0, favorites.len());
+    if id >= status_base {
+        return (Some(((id - status_base) / 2) as usize), None);
+    }
     if id >= overlay_base {
         return (Some((id - overlay_base) as usize), None);
     }
@@ -995,6 +1133,19 @@ pub fn card_hit(
     (Some(card), action)
 }
 
+/// The played-before icon's element id for card `i` in a list of `cards` rows:
+/// the block after the mixed-seed overlay's (`select_hit::mixed_overlay`),
+/// two ids per card (`UIWorldListItem.cs:171-186`).
+pub const fn played_icon_id(card: usize, cards: usize) -> u32 {
+    select_hit::mixed_overlay(cards, cards) + card as u32 * 2
+}
+
+/// The newly-generated badge's element id for card `i` — the sibling slot
+/// after [`played_icon_id`] (`UIWorldListItem.cs:187-200`).
+pub const fn newly_generated_id(card: usize, cards: usize) -> u32 {
+    played_icon_id(card, cards) + 1
+}
+
 /// The screen's flat element list in the C# append order. The rows carry the
 /// `UIList`'s viewport: `GetElementAt` cannot descend into a row whose ancestors
 /// do not contain the point (`UIElement.cs:327-341`) and the draw clips at the
@@ -1002,13 +1153,35 @@ pub fn card_hit(
 /// list's bottom edge is neither painted nor clickable, while a row straddling
 /// the edge is half-painted and still hit above it.
 fn elements(l: &Layout, favorites: &[bool], mixed: &[bool]) -> Vec<super::framework::Element> {
+    elements_with(l, favorites, mixed, &[], &[], &[])
+}
+
+/// [`elements`] plus the two status-icon children (`a11-wsel-02-5`/`03-3`):
+/// the played-before icon and the newly-generated badge are plain `UIImage`s
+/// appended to the card (`UIWorldListItem.cs:171-200`) with only hover
+/// handlers. They are hit-testable (`IgnoresMouseInteraction` defaults to
+/// false, `UIElement.cs:43`) but are not the panel `PlayGame`'s listener was
+/// registered on, so a double click there bubbles to the card WITHOUT
+/// matching `PART_BODY`'s `DoubleClickPlay` arm (`:363`
+/// `listeningElement == evt.Target`). `played`/`newly` carry the per-card
+/// status flags; an empty slice means "no icon" for every row.
+fn elements_with(
+    l: &Layout,
+    favorites: &[bool],
+    mixed: &[bool],
+    played: &[bool],
+    newly: &[bool],
+    seed: &[bool],
+) -> Vec<super::framework::Element> {
     let mut out =
         Vec::with_capacity(favorites.len() * (select_hit::PARTS as usize + 1) + 3);
     // The rows ride on the translated inner list (`UIList.cs:181`); the
     // viewport stays the `UIList`'s own rect (`UIList.cs:59`).
     let rows = l.inner_list();
     for i in 0..favorites.len() {
-        let c = card_layout(rows, i, false);
+        let played_i = played.get(i).copied().unwrap_or(false);
+        let has_seed = seed.get(i).copied().unwrap_or(false);
+        let c = card_layout_for(rows, i, played_i, false, has_seed);
         // The body first: the buttons are the card's appended children
         // (`UIWorldListItem.cs:94-158`), so the reverse walk tests them before
         // the panel they sit on. Each button carries the panel as its `Parent`
@@ -1021,7 +1194,7 @@ fn elements(l: &Layout, favorites: &[bool], mixed: &[bool]) -> Vec<super::framew
         // handler listens on (row 13 of `reviews/deep_ui_world.md`).
         if mixed.get(i).copied().unwrap_or(false) {
             out.push(super::framework::Element::row_child(
-                overlay_rects(c.icon, false)[1],
+                overlay_rects(c.card, c.icon, false)[1],
                 select_hit::mixed_overlay(i, favorites.len()),
                 body,
                 l.list,
@@ -1051,6 +1224,27 @@ fn elements(l: &Layout, favorites: &[bool], mixed: &[bool]) -> Vec<super::framew
             body,
             l.list,
         ));
+        // The status icons are the card's last appended children
+        // (`UIWorldListItem.cs:171-200`), so the reverse walk meets them
+        // before the body; their ids sit in the block after the mixed-seed
+        // overlay's. Element box (not the `ImageScale` draw) for the hit
+        // rect: `ContainsPoint` reads `_dimensions` (`UIElement.cs:354-357`).
+        if let Some(rect) = c.played_icon {
+            out.push(super::framework::Element::row_child(
+                unshrink_draw(rect),
+                played_icon_id(i, favorites.len()),
+                body,
+                l.list,
+            ));
+        }
+        if newly.get(i).copied().unwrap_or(false) {
+            out.push(super::framework::Element::row_child(
+                unshrink_draw(overlay_rects_for(c.card, c.icon, played_i)[2]),
+                newly_generated_id(i, favorites.len()),
+                body,
+                l.list,
+            ));
+        }
     }
     // The header is appended after the container (the list/cards) and before
     // Back/New (`UIWorldSelect.cs:62-67`), so it wins the ~3.6 px overlap over
@@ -1074,9 +1268,42 @@ pub fn hit_element(
     super::framework::get_element_at(&elements(l, favorites, mixed), mouse)
 }
 
+/// [`hit_element`] fed from the live list so the seeded rename slot's hit rect
+/// matches the drawn one (`WorldEntry::has_seed`). The flag-slice form keeps
+/// the seed-less walk for callers that only carry favourites/overlays.
+pub fn hit_element_worlds(
+    l: &Layout,
+    worlds: &[save_list::WorldEntry],
+    mouse: Vec2,
+) -> Option<u32> {
+    let favorites: Vec<bool> = worlds.iter().map(|e| e.is_favorite).collect();
+    let mixed: Vec<bool> = worlds.iter().map(mixed_seed_overlay).collect();
+    let seed: Vec<bool> = worlds.iter().map(|e| e.has_seed).collect();
+    if let Some(handle) = super::char_select::scrollbar_hit(l, favorites.len(), mouse) {
+        return Some(handle);
+    }
+    super::framework::get_element_at(&elements_with(l, &favorites, &mixed, &[], &[], &seed), mouse)
+}
+
 /// The rect of the element `id` in the live hit table (`UserInterface.cs:246`).
 pub fn element_rect(l: &Layout, favorites: &[bool], mixed: &[bool], id: u32) -> Option<[f32; 4]> {
     elements(l, favorites, mixed)
+        .into_iter()
+        .find(|e| e.id == id)
+        .map(|e| e.rect)
+}
+
+/// [`element_rect`] fed from the live list, so the seeded rename slot's rect
+/// matches the drawn one (the `hit_element_worlds` twin).
+pub fn element_rect_worlds(
+    l: &Layout,
+    worlds: &[save_list::WorldEntry],
+    id: u32,
+) -> Option<[f32; 4]> {
+    let favorites: Vec<bool> = worlds.iter().map(|e| e.is_favorite).collect();
+    let mixed: Vec<bool> = worlds.iter().map(mixed_seed_overlay).collect();
+    let seed: Vec<bool> = worlds.iter().map(|e| e.has_seed).collect();
+    elements_with(l, &favorites, &mixed, &[], &[], &seed)
         .into_iter()
         .find(|e| e.id == id)
         .map(|e| e.rect)
@@ -1109,7 +1336,16 @@ fn draw_card(
     mouse: Vec2,
     anim_time: f32,
 ) {
-    let c = card_layout_for(l.inner_list(), index, entry.has_been_played, non_english);
+    // `_data.WorldGeneratorVersion != 0L` (`:126`) — the port's `has_seed`
+    // (see `WorldEntry::has_seed`: the `.trwld` fixed prefix carries no
+    // generator version, so a valid header stands in for the non-zero case).
+    let c = card_layout_for(
+        l.inner_list(),
+        index,
+        entry.has_been_played,
+        non_english,
+        entry.has_seed,
+    );
     // K5-9/K5-10 — the v22 header flags the card's difficulty/icon read.
     let flags = WorldIconFlags::from_entry(entry);
     // `MouseOver` only reaches an element that `GetElementAt` returns
@@ -1130,18 +1366,16 @@ fn draw_card(
     // DrawSelf extras (`:494-532`).
     // The name: `GetWorldName(allowCropping: true)` runs the 494 px
     // `DynamicSpriteFont.CreateCroppedText` (`WorldFileData.cs:109-121`) before
-    // `Utils.DrawBorderString` at `(num + 6, dimensions.Y - 2)` (K5-15); an
-    // invalid world draws Gray (`:502-505`) — the port carries no `StatusID`
-    // name for the prefix, so like the character card the Gray arm draws the
-    // bare name.
-    let (name_tint, name_raw) = if entry.valid {
-        ([1.0; 4], entry.name.as_str())
-    } else {
-        (color::tint(GRAY), entry.name.as_str())
-    };
-    let name = create_cropped_text(name_raw, WORLD_NAME_CROP_WIDTH, |s| {
+    // `Utils.DrawBorderString` at `(num + 6, dimensions.Y - 2)` (K5-15). An
+    // invalid world prefixes `"(" + StatusID.Search.GetName(LoadStatus) + ") "`
+    // AFTER the crop and draws Gray (`UIWorldListItem.cs:493-499`,
+    // `a11-wsel-01-5`); the status is the entry's own `LoadStatus` (`:494`),
+    // which the header reader records (1 = LaterVersion, 2 = UnknownError).
+    let cropped = create_cropped_text(&entry.name, WORLD_NAME_CROP_WIDTH, |s| {
         hud_text_width(r, lookups, s, 1.0)
     });
+    let (name, is_gray) = super::char_select::card_name_text(&cropped, entry.load_status);
+    let name_tint = if is_gray { color::tint(GRAY) } else { [1.0; 4] };
     border_string(r, lookups, c.name_pos[0], c.name_pos[1], name_tint, &name);
     // The `Divider` 8x4 stretched to the card's outer right (`:508`).
     if let Some(sheet) = lookups.ui_divider {
@@ -1159,11 +1393,23 @@ fn draw_card(
     // the v22 header carries the seed bitmask.
     let (diff_text, diff_color) = difficulty_text_with_ftw(entry.difficulty, flags.ftw);
     let diff_w = hud_text_width(r, lookups, &diff_text, 1.0);
-    border_string(
+    // `UIWorldListItem.cs:503-510`: `num2 = 100f`, `num3 = num2 - 6f`, scale
+    // `num4 = num3 / x` when the text overflows, centred with the scaled width
+    // (`num2 * 0.5 - x * num4 * 0.5`) and drawn at `num4` (`a11-wsel-01-2`).
+    let diff_max_w = c.difficulty_panel[2] - 6.0;
+    let diff_scale = if diff_w > diff_max_w {
+        diff_max_w / diff_w
+    } else {
+        1.0
+    };
+    draw_border_string_faded(
         r,
         lookups,
-        c.difficulty_panel[0] + c.difficulty_panel[2] * 0.5 - diff_w * 0.5,
+        BorderFont::Ui,
+        c.difficulty_panel[0] + c.difficulty_panel[2] * 0.5 - diff_w * diff_scale * 0.5,
         c.difficulty_panel[1] + 3.0,
+        diff_scale,
+        &BORDER_STRING_SHADOW,
         color::tint(diff_color),
         &diff_text,
     );
@@ -1183,7 +1429,8 @@ fn draw_card(
     );
     // Created panel (`:525-530`): `"Created: {CreationTime, …}"`, White — the
     // v23 header's stored CreationTime, or the fs fallback for a pre-v23 file
-    // (K5-8); UTC date (documented); a disk-less entry draws an empty panel.
+    // (K5-8); the date is the host's local calendar day (`a11-wsel-01-6`); a
+    // disk-less entry draws an empty panel.
     draw_inner_panel(
         r,
         lookups,
@@ -1234,6 +1481,7 @@ fn draw_card(
     // sheets resolve through [`button_sheet`], never a raw ordinal.
     let play_hover = hovered && in_rect(mouse, c.play);
     let fav_hover = hovered && in_rect(mouse, c.favorite);
+    let seed_hover = c.seed.is_some_and(|r| hovered && in_rect(mouse, r));
     let rename_hover = hovered && in_rect(mouse, c.rename);
     let delete_hover = hovered && in_rect(mouse, c.delete);
     draw_card_button(
@@ -1254,6 +1502,20 @@ fn draw_card(
         fav_hover,
         if entry.is_favorite { 0.8 } else { 0.4 },
     );
+    // `:126-136` — the seed button (sheet 5, `UI/ButtonSeed`), card-local:
+    // the click/label need `GetFullSeedText` (the seed TEXT lives in the
+    // post-header metadata, not in the listing prefix), so the button draws
+    // and the hover latch exists; a click bubbles to the card body.
+    if let Some(seed_rect) = c.seed {
+        draw_card_button(
+            r,
+            lookups,
+            lookups.card_buttons[5],
+            seed_rect,
+            seed_hover,
+            0.4,
+        );
+    }
     // Rename is ctor ordinal 2 but sheet 3 — the favourite's second sheet
     // shifts everything after it ([`button_sheet`], the Task 3b review fix 1).
     draw_card_button(
@@ -1364,9 +1626,15 @@ fn header_created_secs(binary: i64) -> Option<u64> {
 /// a pre-v23 or invalid entry falls back to the filesystem stamp (the C#
 /// loader's own pre-141 arm, `:305-310`). `non_english` selects
 /// `ToShortDateString()` over `"d MMMM yyyy"` (`:528`).
-fn created_text(entry: &save_list::WorldEntry, non_english: bool) -> String {
+///
+/// `pub(crate)`: the workshop import list's `Created` plate is the same
+/// recipe (`UIWorkshopImportWorldListItem.cs:200`, a11-wpub-01-5).
+pub(crate) fn created_text(entry: &save_list::WorldEntry, non_english: bool) -> String {
+    // `a11-wsel-01-6`: the stored/fs stamps are UTC; vanilla prints its
+    // Local-kind `CreationTime`, so shift the day to the host's local calendar.
     let secs = header_created_secs(entry.creation_time)
-        .or_else(|| creation_time(entry.path.as_deref()));
+        .or_else(|| creation_time(entry.path.as_deref()))
+        .map(local_unix_secs);
     match secs {
         Some(secs) if non_english => {
             format_created_for(secs, crate::lang::active_culture())
@@ -1430,7 +1698,26 @@ pub fn draw(
     // `UIList.UpdateScrollbar` fed it (`UIList.cs:130-136`).
     let content_h = list_content_height(worlds.len());
     if scrollbar_attaches(l.list[3], content_h) {
-        panel::draw_scrollbar(r, lookups, l.scrollbar, l.list[3], content_h, l.scroll, false);
+        // `UIWorldSelect.cs:57`'s `new UIScrollbar()` is the default Blue
+        // `ColorTheme` (`Images/UI/Scrollbar`, `UIScrollbar.cs:56-66`), not
+        // Scrollbar2. The handle tint is `Color.White * ((_isDragging ||
+        // _isHoveringOverHandle) ? 1f : 0.85f)` (`:122`); the hover half rides
+        // the attached handle's own hit test, while the drag latch lives on the
+        // App side (`App.front_scroll_drag`) and is not an argument of this
+        // draw yet (`a11-wsel-01-3`).
+        let handle_hover = super::char_select::scrollbar_hit(&l, worlds.len(), mouse).is_some();
+        let handle_alpha = if handle_hover { 1.0 } else { 0.85 };
+        panel::draw_scrollbar_themed(
+            r,
+            lookups,
+            l.scrollbar,
+            l.list[3],
+            content_h,
+            l.scroll,
+            false,
+            lookups.ui_scrollbar_blue,
+            handle_alpha,
+        );
     }
 
     // The header never hovers — no `OnMouseOver` is subscribed (`:62-66`).
@@ -1472,16 +1759,16 @@ pub fn draw(
 // geometry/colours/click table above are the landed halves; the port's
 // screen still skips the cloud/seed buttons (no SocialAPI.Cloud, and the
 // save-list entries carry no WorldGeneratorVersion — documented deviation
-// at `card_layout`), so these pins are parked for the data to arrive.
+// at `card_layout`), so the render call sites pass `has_seed = false` and
+// the seed-copy pins stay parked for the data to arrive.
 
 /// The ctor's conditional button slots (`UIWorldListItem.cs:113-136`): the
 /// cloud button exists only when `SocialAPI.Cloud != null`, the seed button
 /// only when `WorldGeneratorVersion != 0`. Each present slot takes the
 /// running `num` and advances it 24; rename follows at the walked `num`,
-/// and the label sits 24 + 4 past rename (`:145`, `:159`). Returns
+/// and the label sits 24 + 4 past rename (`:146`, `:160`). Returns
 /// `(cloud_left, seed_left, rename_left, label_left)` relative to the inner
 /// left — the base walk is play 4, favorite 28 (`:94-112`).
-#[allow(dead_code)] // parked: the screen skips both slots until the data lands
 pub fn conditional_button_lefts(has_cloud: bool, has_seed: bool) -> (Option<f32>, Option<f32>, f32, f32) {
     // `:94-112`: play at 4, favorite at 28; the conditional slots start at 52.
     let mut num = 4.0 + 24.0 + 24.0;
@@ -1842,12 +2129,30 @@ mod tests {
     }
 
     #[test]
+    fn card_layout_seed_slot_takes_the_renames_left() {
+        // `:126-140` — `WorldGeneratorVersion != 0` adds the seed button's
+        // `num += 24f` ahead of rename, and the label sits 4 past the delete
+        // (`:160`): rename 76 / label 104 inside a 6 px-padded card, i.e.
+        // 493 + 76 = 569 and 493 + 104 = 597, both `VAlign 1` (y 300/303).
+        // The seeded walk is already `card_layout_for`'s `has_seed`; only the
+        // `save_list::WorldEntry.generator_version` data field is missing
+        // (`a11-wsel-03-4`).
+        let c = card_layout_for([487.0, 232.0, 626.0, 96.0], 0, false, false, true);
+        assert_eq!(c.rename, [569.0, 300.0, 22.0, 22.0]);
+        assert_eq!(c.label, [597.0, 303.0, 0.0, 16.0]);
+        // The unseeded arm keeps the landed 545 / 573.
+        let plain = card_layout([487.0, 232.0, 626.0, 96.0], 0, false);
+        assert_eq!(plain.rename, [545.0, 300.0, 22.0, 22.0]);
+        assert_eq!(plain.label, [573.0, 303.0, 0.0, 16.0]);
+    }
+
+    #[test]
     fn overlay_rects_pin_the_not_drawn_icon_overlays() {
         // `UIWorldListItem.cs:71-93` + `:187-200`, children/siblings of the
-        // icon element (497, 238, 60, 58). All stay undrawn (no Moon Lord /
-        // mixed-seed / newly-generated data) — this pins the geometry for the
-        // record.
-        let o = overlay_rects([497.0, 238.0, 60.0, 58.0], true);
+        // icon element (497, 238, 60, 58) inside the test's card
+        // (487, 232, 626, 96). All stay undrawn (no Moon Lord / mixed-seed /
+        // newly-generated data) — this pins the geometry for the record.
+        let o = overlay_rects([487.0, 232.0, 626.0, 96.0], [497.0, 238.0, 60.0, 58.0], true);
         // IconCompletion: `HAlign/VAlign 0.5, Top -10, Left -3` (`:75-78`) —
         // the element box clamps to the 60x58 parent (`MaxWidth`/`MaxHeight =
         // Fill`, `UIElement.cs:33-34`), so x = 497 - 3 + 0.5*(60-60) = 494 and
@@ -1859,15 +2164,17 @@ mod tests {
         assert_eq!(o[1], [497.0, 278.0, 22.0, 18.0]);
         // IconNewlyGenerated (`:187-200`): `HAlign 1, Left = num2 - 2` with
         // the played icon's `num2 -= 24` ahead (`:185` — both icons, the
-        // plan's correction), `Top -6`, `ImageScale 0.75` — the element box
-        // is x = 557 - 24 - 26 = 507, y = 232; the 24x28 texture draws 18x21
-        // from the shrunk-around-centre origin (24*0.125 / 28*0.125 in).
-        assert_eq!(o[2], [510.0, 235.5, 18.0, 21.0]);
+        // plan's correction), `Top -6`, `ImageScale 0.75`. It is appended to
+        // the CARD, so `HAlign 1` resolves against the card's inner right
+        // (493 + 614 = 1107): element x = 1107 - 24 - 24 - 2 = 1057, y = 232;
+        // the 24x28 texture draws 18x21 from the shrunk-around-centre origin
+        // (24*0.125 / 28*0.125 in) -> 1060 / 235.5.
+        assert_eq!(o[2], [1060.0, 235.5, 18.0, 21.0]);
         // Without the played icon (`_hasBeenPlayedByActivePlayer == false`) the
         // `num2 -= 24` never runs, so the badge sits 24 px further right
-        // (510 -> 534: `557 - 24 - 2 + 3`).
-        let o = overlay_rects([497.0, 238.0, 60.0, 58.0], false);
-        assert_eq!(o[2], [534.0, 235.5, 18.0, 21.0]);
+        // (1060 -> 1084: `1107 - 24 - 2 + 3`).
+        let o = overlay_rects([487.0, 232.0, 626.0, 96.0], [497.0, 238.0, 60.0, 58.0], false);
+        assert_eq!(o[2], [1084.0, 235.5, 18.0, 21.0]);
     }
 
     #[test]
@@ -2362,7 +2669,18 @@ mod tests {
             path: Some(file),
             ..save_list::WorldEntry::default()
         };
-        assert_eq!(created_text(&header_entry, false), "18 November 2026");
+        // The header value 2026-11-18T00:00:00Z now prints on the HOST's local
+        // calendar day (`a11-wsel-01-6`), so the day is 17 or 18 depending on
+        // the zone (±14 h max) and the month/year stay put.
+        let header_text = created_text(&header_entry, false);
+        assert!(
+            header_text.ends_with("November 2026"),
+            "the header date wins over the fs stamp: {header_text}"
+        );
+        assert!(
+            header_text.starts_with("17 ") || header_text.starts_with("18 "),
+            "the local day rides the UTC instant within a day: {header_text}"
+        );
         crate::test_world_helpers::remove_scratch(&dir);
     }
 
@@ -2379,7 +2697,7 @@ mod tests {
         assert_eq!(format_created_for(secs, C::Spanish), "06/12/2026");
         assert_eq!(format_created_for(secs, C::Portuguese), "06/12/2026");
         assert_eq!(format_created_for(secs, C::Italian), "06/12/2026");
-        assert_eq!(format_created_for(secs, C::Polish), "06.12.2026");
+        assert_eq!(format_created_for(secs, C::Polish), "6.12.2026");
         assert_eq!(format_created_for(secs, C::Chinese), "2026/12/6");
         assert_eq!(format_created_for(secs, C::ChineseTraditional), "2026/12/6");
         assert_eq!(format_created_for(secs, C::Japanese), "2026/12/06");
@@ -2391,7 +2709,7 @@ mod tests {
         // `UIWorldListItem.cs:516-520`: `num3 = 150f; if (!English) num3 += 40f;`
         // and the created panel starts `num3 + 5` later.
         let en = card_layout([487.0, 232.0, 626.0, 96.0], 0, true);
-        let de = card_layout_for([487.0, 232.0, 626.0, 96.0], 0, true, true);
+        let de = card_layout_for([487.0, 232.0, 626.0, 96.0], 0, true, true, false);
         assert_eq!(en.size_panel, [668.0, 267.0, 150.0, 27.0]);
         assert_eq!(en.created_panel, [823.0, 267.0, 284.0, 27.0]);
         assert_eq!(de.size_panel, [668.0, 267.0, 190.0, 27.0]);
@@ -2426,7 +2744,7 @@ mod tests {
         let l = resolved_layout(SCREEN, 100.0, 1);
         let c = card_layout(l.list, 0, false);
         let p = {
-            let r = overlay_rects(c.icon, false)[1];
+            let r = overlay_rects(c.card, c.icon, false)[1];
             Vec2::new(r[0] + r[2] * 0.5, r[1] + r[3] * 0.5)
         };
         assert_eq!(

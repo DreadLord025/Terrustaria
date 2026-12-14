@@ -31,12 +31,59 @@ impl PackVersion {
     }
 }
 
+/// Json.NET `JToken.Value<string>()` (`ResourcePack.cs:130-132`): a string is
+/// returned as-is; a number or boolean is its Json.NET text form (`123` ->
+/// `"123"`, `true` -> `"True"`). A non-primitive token yields `None` (the C#
+/// cast raises, so the caller skips the pack).
+fn json_text(v: &serde_json::Value) -> Option<String> {
+    match v {
+        serde_json::Value::String(s) => Some(s.clone()),
+        serde_json::Value::Bool(b) => Some(if *b { "True" } else { "False" }.to_string()),
+        serde_json::Value::Number(n) => Some(n.to_string()),
+        _ => None,
+    }
+}
+
+/// Json.NET `ToObject<int>` for one scalar: an integer, or an integral float
+/// such as `2.0`, that fits `i32`. A non-numeric or out-of-range value makes
+/// the C# `ToObject` raise (skipping the pack / voiding the saved list), so it
+/// maps to `None` here instead of wrapping like a bare `as` cast.
+fn json_integer(v: &serde_json::Value) -> Option<i32> {
+    let serde_json::Value::Number(n) = v else {
+        return None;
+    };
+    if let Some(i) = n.as_i64() {
+        return i32::try_from(i).ok();
+    }
+    if let Some(u) = n.as_u64() {
+        return i32::try_from(u).ok();
+    }
+    let f = n.as_f64()?;
+    if f.fract() == 0.0 && f >= i32::MIN as f64 && f <= i32::MAX as f64 {
+        Some(f as i32)
+    } else {
+        None
+    }
+}
+
+/// `ResourcePackEntry.SortingOrder` (`ResourcePackList.cs:14-20`): Json.NET
+/// reads the whole saved array as `List<ResourcePackEntry>`, so an
+/// out-of-range or non-numeric `SortingOrder` raises and voids the saved list
+/// (`CreatePackEntryListFromJson`, `:182-198`). A missing/null member is the
+/// default `0`.
+fn entry_sorting_order(e: &serde_json::Value) -> Option<i32> {
+    match e.get("SortingOrder") {
+        None | Some(serde_json::Value::Null) => Some(0),
+        Some(v) => json_integer(v),
+    }
+}
+
 /// One `ResourcePackVersion` member (`ResourcePackVersion.cs:10-14`).
 /// Json.NET deserialises with `GetClosestMatchProperty`, which tries the exact
 /// name and then case-insensitively, and leaves a missing/null member at the
 /// field's default `0` (`ResourcePack.cs:128`). A present member that is not an
-/// integer makes `ToObject<ResourcePackVersion>` throw, so the caller skips the
-/// pack (`None`).
+/// integer (or an integral float) or does not fit `int` makes
+/// `ToObject<ResourcePackVersion>` throw, so the caller skips the pack (`None`).
 fn version_member(ver: &serde_json::Value, name: &str) -> Option<i32> {
     let map = ver.as_object()?;
     match map.iter().find(|(k, _)| k.as_str().eq_ignore_ascii_case(name)) {
@@ -45,7 +92,7 @@ fn version_member(ver: &serde_json::Value, name: &str) -> Option<i32> {
             if value.is_null() {
                 Some(0)
             } else {
-                value.as_i64().map(|n| n as i32)
+                json_integer(value)
             }
         }
     }
@@ -86,10 +133,12 @@ impl ResourcePack {
         let v: serde_json::Value = serde_json::from_str(&text).ok()?;
         // `jObject["Name"].Value<string>()` etc. (`:125-128`) — a missing
         // key throws in the C# (NullReferenceException), caught by the
-        // list's try/catch: the pack is skipped here too.
-        let name = v.get("Name")?.as_str()?.to_string();
-        let description = v.get("Description")?.as_str()?.to_string();
-        let author = v.get("Author")?.as_str()?.to_string();
+        // list's try/catch: the pack is skipped here too. A primitive value
+        // is coerced to text (`Value<string>`: `123` -> `"123"`, `true` ->
+        // `"True"`), not only a JSON string.
+        let name = json_text(v.get("Name")?)?;
+        let description = json_text(v.get("Description")?)?;
+        let author = json_text(v.get("Author")?)?;
         let ver = v.get("Version")?;
         let version = PackVersion {
             major: version_member(ver, "major")?,
@@ -116,11 +165,16 @@ pub(crate) fn pack_icon_sheet_name(file_name: &str) -> String {
     format!("ResourcePackIcon/{file_name}")
 }
 
-/// The decoded `icon.png` images of every directory pack, ready to pack into
-/// the UI atlas (`CreateIcon`'s `Texture2D.FromStream`, `IO/ResourcePack.cs:
-/// 103-111`). A pack without the file keeps the fallback (`:105-107`). K9-13.
+/// The decoded `icon.png` images of every parsed directory pack, ready to pack
+/// into the UI atlas (`CreateIcon`'s `Texture2D.FromStream`, `IO/ResourcePack.cs:
+/// 103-111`). Only a folder whose `pack.json` parses contributes — `CreateIcon`
+/// is reachable only from a live `ResourcePack` (`:66-85`). A pack without the
+/// file keeps the fallback (`:105-107`). K9-13.
 pub(crate) fn icon_images() -> Vec<tr_render::AtlasImage> {
-    let Some(dir) = resource_packs_dir() else {
+    // The atlas path must not touch the filesystem beyond reading: use the
+    // pure path builder and bail when the folder is absent, instead of
+    // creating it here (that write belongs to the screen-open callers).
+    let Some(dir) = resource_packs_path() else {
         return Vec::new();
     };
     let Ok(entries) = std::fs::read_dir(&dir) else {
@@ -130,6 +184,12 @@ pub(crate) fn icon_images() -> Vec<tr_render::AtlasImage> {
     for entry in entries.filter_map(|e| e.ok()) {
         let path = entry.path();
         if !path.is_dir() {
+            continue;
+        }
+        // `CreateIcon` runs per `ResourcePack`, i.e. only for a folder whose
+        // manifest parsed; a folder that failed its manifest (or is unrelated)
+        // contributes no icon.
+        if ResourcePack::from_dir(&path).is_none() {
             continue;
         }
         let icon = path.join("icon.png");
@@ -235,13 +295,17 @@ impl ResourcePackList {
         if !search_path.is_dir() {
             return out;
         }
-        // `CreatePackEntryListFromJson` (`:182-196`): a non-array or empty
+        // `CreatePackEntryListFromJson` (`:182-198`): a non-array or empty
         // value is the empty entry list. Newtonsoft deserialises the whole
         // array as `List<ResourcePackEntry>`; an element that is not an object
-        // throws and drops the *entire* saved list (the directory pass below
-        // still runs). Mirror that: a structurally malformed element voids all
-        // saved entries instead of skipping only the bad one.
-        if let Some(entries) = saved.as_array().filter(|a| a.iter().all(|e| e.is_object())) {
+        // or whose `SortingOrder` overflows `int` throws and drops the
+        // *entire* saved list (the directory pass below still runs). Mirror
+        // that: a malformed element voids all saved entries instead of
+        // skipping only the bad one.
+        if let Some(entries) = saved
+            .as_array()
+            .filter(|a| a.iter().all(|e| e.is_object() && entry_sorting_order(e).is_some()))
+        {
             for e in entries {
                 let Some(file_name) = e.get("FileName").and_then(|v| v.as_str()) else {
                     continue; // `item.FileName == null` (`:86-89`)
@@ -254,8 +318,7 @@ impl ResourcePackList {
                 }
                 if let Some(mut pack) = ResourcePack::from_dir(&path) {
                     pack.is_enabled = e.get("Enabled").and_then(|v| v.as_bool()).unwrap_or(false);
-                    pack.sorting_order =
-                        e.get("SortingOrder").and_then(|v| v.as_i64()).unwrap_or(0) as i32;
+                    pack.sorting_order = entry_sorting_order(e).unwrap_or(0);
                     out.packs.push(pack);
                 }
             }
@@ -340,15 +403,27 @@ impl ResourcePackList {
     }
 }
 
+/// `Main.SavePath/ResourcePacks` (`AssetInitializer.cs:79`): the port's
+/// `Terrustaria/ResourcePacks` beside `Worlds/` (`settings::path()`'s root).
+/// Pure path builder — performs no I/O.
+fn resource_packs_path() -> Option<PathBuf> {
+    Some(
+        tr_core::save::default_world_dir()?
+            .parent()?
+            .join("ResourcePacks"),
+    )
+}
+
 /// `AssetInitializer.GetResourcePacksFolderPathAndConfirmItExists`
-/// (`Initializers/AssetInitializer.cs:58-63`): `Main.SavePath/ResourcePacks`
-/// — the port's `Terrustaria/ResourcePacks` beside `Worlds/`
-/// (`settings::path()`'s root), created on demand (`TryCreatingDirectory`).
+/// (`Initializers/AssetInitializer.cs:74-81`): `Main.SavePath/ResourcePacks`,
+/// created on demand (`Utils.TryCreatingDirectory`). A creation failure is
+/// logged (the C# swallows it silently); the screen-open callers still get the
+/// path so the UI keeps working.
 pub(crate) fn resource_packs_dir() -> Option<PathBuf> {
-    let dir = tr_core::save::default_world_dir()?
-        .parent()?
-        .join("ResourcePacks");
-    let _ = std::fs::create_dir_all(&dir);
+    let dir = resource_packs_path()?;
+    if let Err(e) = std::fs::create_dir_all(&dir) {
+        log::warn!("failed to create the ResourcePacks folder {dir:?}: {e}");
+    }
     Some(dir)
 }
 

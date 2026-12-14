@@ -3,10 +3,10 @@
 //! `denySomeGeneration` pass gates the C# reads inside each pass body.
 //!
 //! W4-f24 lane A (the gated `Skyblock` pass, `WorldGen.cs:11511`). The C#
-//! `Skyblock.denyAllGeneration => WorldGen.skyblockWorldGen` (`:3131`) is
+//! `Skyblock.denyAllGeneration => WorldGen.skyblockWorldGen` (`WorldGen.cs:3084`) is
 //! true for EVERY skyblock world, so the 75 passes whose body opens with
-//! `if (!Skyblock.denyAllGeneration …)` never run; the 22 `denySomeGeneration`
-//! passes (`:3133-3147`) run only when one of the eight listed micro-seeds
+//! `if (!Skyblock.denyAllGeneration …)` never run; the 21 `denySomeGeneration`
+//! passes (`WorldGen.cs:3086-3100`) run only when one of the eight listed micro-seeds
 //! is on (or extraLivingTrees with none of them). The port models this as a
 //! pruning table consulted by `pass_disabled_by_special_seeds` — the same
 //! seam the dualDungeons pruning uses (`pipeline.rs`).
@@ -27,7 +27,7 @@ use crate::tile::FLAG_ACTIVE;
 use crate::tiledata::{TILE_COUNT, WALL_COUNT};
 use crate::world::World;
 
-/// `Skyblock.denyAllGeneration` (`WorldGen.cs:3131`) — true for every
+/// `Skyblock.denyAllGeneration` (`WorldGen.cs:3084`) — true for every
 /// skyblock world. The 75 passes whose body gates on it (the C# anchor
 /// census, `AddPasses` `:11502-22143`, mapped to the port's `VANILLA_CHAIN`
 /// names). TerrainPass is a class pass with no inline gate (it always runs;
@@ -110,7 +110,7 @@ pub(crate) const SKYBLOCK_DENY_ALL_PASSES: &[&str] = &[
     "Water Plants",                   // :21973
 ];
 
-/// `Skyblock.denySomeGeneration` (`WorldGen.cs:3133-3147`) — the 21 passes
+/// `Skyblock.denySomeGeneration` (`WorldGen.cs:3086-3100`) — the 21 passes
 /// whose body gates on it. They run under a skyblock world ONLY when one of
 /// the eight micro-seeds below is on, or extraLivingTrees with none of them.
 /// `SmoothWorld` (`:16419`) is NOT one of them: its body has no
@@ -358,12 +358,33 @@ impl SkyblockState {
 /// `WorldGen.beachDistance` (`WorldGen.cs:86914`) = 380.
 const BEACH_DISTANCE: i32 = 380;
 
+/// `LandmassDataType` (`WorldBuilding/LandmassDataType.cs:3-8`) — the kind
+/// tag on a [`LandmassData`] ledger entry.
+#[allow(clippy::enum_variant_names)]
+#[allow(dead_code)] // `ExtraLiquidBubbleSquare` belongs to the bubble pass, not this lane.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum LandmassDataType {
+    /// `LandmassDataType.RoundLandmass` (`:5`) — the `DoRoundLandMasses`
+    /// circles (`WorldGen.cs:2878`, `:2926`; the pushes in
+    /// [`super::micro_grass`]).
+    RoundLandmass,
+    /// `LandmassDataType.SkyblockIsland` (`:6`) — the island placer
+    /// (`WorldGen.cs:23812`; the push in `skyblock_island`).
+    SkyblockIsland,
+    /// `LandmassDataType.ExtraLiquidBubbleSquare` (`:7`) — the extra-liquid
+    /// pass (`WorldGen.cs:1784`), not written by this lane.
+    ExtraLiquidBubbleSquare,
+}
+
 /// `LandmassData` (`WorldBuilding/LandmassData.cs:5-28`) — the skyblock
 /// island ledger entry (`GenVars.landmassData`, `WorldGen.cs:23546-23554`).
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct LandmassData {
-    /// `LandmassDataType.SkyblockIsland` (`LandmassDataType.cs:6`) — the only
-    /// type this lane writes; the enum's other arms belong to other passes.
+    /// `LandmassData.DataType` (`LandmassData.cs:7`) — which pass wrote the
+    /// entry: the island placer writes
+    /// [`LandmassDataType::SkyblockIsland`] (`WorldGen.cs:23812`), the
+    /// round-mass pass [`LandmassDataType::RoundLandmass`] (`:2878`, `:2926`).
+    pub data_type: LandmassDataType,
     pub position: (f32, f32),
     pub radius_or_half_size: i32,
     pub style: i32,
@@ -375,12 +396,13 @@ fn in_world(world: &World, x: i32, y: i32, fluff: i32) -> bool {
     x >= fluff && x < world.width - fluff && y >= fluff && y < world.height - fluff
 }
 
-/// `WorldGen.SolidTile(int, int)` (`WorldGen.cs:70111-70132`) — the strict
+/// `WorldGen.SolidTile(int, int)` (`WorldGen.cs:70872-70893`) — the strict
 /// solid test (active + tileSolid + !tileSolidTop + !halfBrick + slope 0 +
-/// !inActive); a null/out-of-bounds tile reads as solid.
+/// !inActive); a null tile reads as solid, an out-of-bounds tile as not solid
+/// (the C# index throw is caught and falls through to `return false`).
 fn solid_tile(world: &World, x: i32, y: i32) -> bool {
     let Some(t) = world.tile(x, y) else {
-        return true;
+        return false;
     };
     t.active()
         && crate::tiledata::TILE_SOLID.has(t.kind)
@@ -1071,6 +1093,7 @@ pub(crate) fn skyblock_island(
     }
     // `:23546-23554`: the landmass ledger entry.
     landmass.push(LandmassData {
+        data_type: LandmassDataType::SkyblockIsland, // `:23812`.
         position: (i as f32, j as f32),
         radius_or_half_size: 10,
         style: island_style,
@@ -1561,7 +1584,7 @@ mod tests {
     use super::*;
 
     /// The denyAll gate prunes every listed pass under skyblock and nothing
-    /// on a classic world (`WorldGen.cs:3131`).
+    /// on a classic world (`WorldGen.cs:3084`).
     #[test]
     fn w4_f24_deny_all_prunes_under_skyblock() {
         let sky = SeedFlags::from(SeedFlags::SKYBLOCK);
@@ -1578,7 +1601,7 @@ mod tests {
 
     /// denySomeGeneration: the eight micro-seeds each open the denySome
     /// passes; extraLivingTrees alone opens them; none of them prunes
-    /// (`WorldGen.cs:3133-3147`).
+    /// (`WorldGen.cs:3086-3100`).
     #[test]
     fn w4_f24_deny_some_reads_the_eight_seeds() {
         let sky = SeedFlags::from(SeedFlags::SKYBLOCK);

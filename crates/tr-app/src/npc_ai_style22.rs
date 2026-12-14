@@ -1,8 +1,8 @@
 //! W4-d24 (aiStyle-22) — the ghost/hover family, `NPC.AI`'s
-//! `else if (this.aiStyle == 22)` block (`NPC.cs:24666-25234`), ported
-//! 1:1 as a PURE machine for the EIGHT unported members (code-only mode:
-//! no compiler/tests were run on this branch; the witness tests below
-//! are written, not executed).
+//! `else if (this.aiStyle == 22)` block (`NPC.cs:24666-25234`), ported 1:1.
+//! WIRED: the seven `Style22Arm::Eight` kinds (75/82/122/169/182/253/268)
+//! run through [`ai_022_arm`] via `Npc::ai_022_eight` (npc.rs:26809), and
+//! the `#[cfg(test)]` witness tests below run under `cargo test`.
 //!
 //! ## Family census (`SetDefaults` `aiStyle = 22` rows, whole-file grep)
 //!
@@ -10,8 +10,12 @@
 //! their own modules (this module does NOT re-port them):
 //! * Poltergeist 330 (`NPC.cs:13188-13203`) → `npc_ai_poltergeist.rs`;
 //! * Drippler 490 (`:14618-14631`) → `npc_ai_drippler.rs`.
-//! The EIGHT this module ports (none has a `NpcKind` yet — UNWIRED, the
-//! `npc_ai_style17.rs` precedent):
+//! The seven `aiStyle = 22` census rows this module documents, all live
+//! via `ai_022_eight`. Ghost 316 is the eighth family member and is live in
+//! its own `npc_ai_ghost.rs` module — the second (unreachable) 316 machine
+//! this module used to carry was deleted (a04-s030-2: the 22 router is
+//! total, `NpcKind::Ghost => Style22Arm::Ghost` → `npc_ai_ghost::ghost_ai`,
+//! and the `Eight(ty)` arm only ever receives 75/82/122/169/182/253/268).
 //! * Pixie 75 (`:9772-9785`: 20×20, dmg 55, def 20, 150 HP, kb 0.6,
 //!   NPCHit5/NPCDeath7, value 350, noGravity);
 //! * Wraith 82 (`:9852-9866`: 24×44, dmg 65, def 16, 160 HP, kb 0.7,
@@ -26,18 +30,13 @@
 //! * Reaper 253 (`:15450-15465`: 24×44, dmg 80, def 22, 700 HP, kb 0.6,
 //!   NPCHit49/NPCDeath51, alpha 100, value 1500, noGravity+noTileCollide);
 //! * IchorSticker 268 (`:12470-12483`: 28×56, dmg 55, def 20, 340 HP,
-//!   kb 0.6, NPCHit13/NPCDeath19, value 450, noGravity);
-//! * Ghost 316 (`:12991-13006`: 24×44, dmg 15, def 4, 50 HP, kb 0.5,
-//!   NPCHit1/NPCDeath6, alpha 100, value 90, noGravity+noTileCollide).
+//!   kb 0.6, NPCHit13/NPCDeath19, value 450, noGravity).
 //!
 //! ## The machine (the shared structure, verbatim)
 //!
 //! * the flee gates (`:24668-24681`): 330 outside the Pumpkin Moon /
 //!   253 outside the Eclipse / 490 by day arm `flag31`.
 //! * `justHit` zeroes `ai[2]` (`:24682-24685`).
-//! * the Ghost 316 far-player arm (`:24686-24713`): the `ai[3]==1`
-//!   fade (the one-shot NPCDeath55 cry, `Opacity -= 0.025`, the
-//!   `active = false` at 0) vs the `EncourageDespawn(10)` retreat.
 //! * the dwell/dash state (`:24714-24788`): the flee drift (the ONE
 //!   `Next(-1,2)*1.5` when parked), the ±16/±40 anchor window with the
 //!   60-tick flip into the −200 dash, the 253 +2 / 330 +0.1 / generic
@@ -52,21 +51,23 @@
 //! * the shared movement tails (`:24958-25233`): the 490 distance
 //!   probe, the below-player floor scan (330 skips), the no-aggro
 //!   directionY re-pick, the 169/268 roof scan (flag30), the gravity
-//!   ladder (75/169 0.2/2, 490 0.03/0.75, generic 0.1/3 with the 316
-//!   flee −0.05/6), the rise brakes, the 75 wet lift, the collideX/Y
+//!   ladder (75/169 0.2/2, 490 0.03/0.75, generic 0.1/3), the rise brakes, the 75 wet lift, the collideX/Y
 //!   oldVelocity bounces (−0.4/−0.25 with the ±1 clamps), the num320
 //!   X cap ladder (2 / 75→3 / 253→4 / 490→1.5 / 330→4 + the alpha-0 +
 //!   re-aim/despawn + the 0.9 opposite damp) and the ±0.1/0.05 X + the
 //!   1.5/1 Y ±0.04/0.05/0.03 approach tails.
 //!
-//! Seam: writes velocity, `ai[0..3]`, `localAI[1]`/`localAI[3]`,
+//! Seam: writes velocity, `ai[0..3]`, `localAI[1]`,
 //! `direction`/`directionY`, `spriteDirection`, `rotation`, `alpha`,
-//! `collideX` (the dash clear), `netUpdate`; the Ghost `Opacity` rides
-//! the caller's `&mut f32` (no `Npc` field yet). Does NOT integrate.
-//! Shots → [`Ai22Effects::shots`] (`HostileShotAi`); sounds →
-//! `sounds` (`(style, x, y)`); lights → `lights`; the Ghost
-//! deactivation → `deactivate` (the `active = false` → hp-0 convention);
-//! `EncourageDespawn(10)` → `encourage_despawn`. The dust runs IN-STEP
+//! `collideX` (the dash clear), `netUpdate`. `opacity` is a caller-owned
+//! `&mut f32` slot kept for the `npc.rs` seam: the seven kinds here never
+//! touch it (the Ghost's `Opacity` lives in `npc_ai_ghost.rs`). Does NOT
+//! integrate. Shots → [`Ai22Effects::shots`] (`HostileShotAi`); sounds →
+//! `sounds` (`(style, x, y)`); lights → `lights`; the
+//! `deactivate`/`EncourageDespawn(10)` fields stay in the effects struct
+//! for the caller's seams but the seven live kinds never set them (the
+//! Ghost's `active = false` → hp-0 fold and the 490 retreat are the
+//! `npc_ai_ghost`/`npc_ai_drippler` modules'). The dust runs IN-STEP
 //! on the caller's pool + stream (the `npc_ai_style75` convention).
 //! `Main.netMode != 1` folds true; `npcTypeNoAggro` rides the candidate.
 //!
@@ -84,7 +85,7 @@
 //!    `Next(-30,21)` (`:24948-24949`) BEFORE the normalize.
 //! `TargetClosest`, `AI_GlobalFiringDistanceCheck`, `Collision.CanHit`
 //! draw nothing. The witnesses mirror each on a cloned stream.
-#![allow(dead_code)] // UNWIRED (W4-d24): the eight kinds + the axis claim are the wiring step
+#![allow(dead_code)] // `GhostDefaults`/`GHOST_ROWS` are the census, read by the tests only; the `deactivate`/`encourage_despawn` effect fields are reserved for the caller seams
 
 use glam::Vec2;
 use tr_core::particles::{Color, DustPool, SpawnCtx};
@@ -109,8 +110,8 @@ pub struct GhostDefaults {
     pub no_tile_collide: bool,
 }
 
-/// The eight rows, verbatim (all noGravity; the citations in the header).
-pub const GHOST_ROWS: [GhostDefaults; 8] = [
+/// The seven rows, verbatim (all noGravity; the citations in the header).
+pub const GHOST_ROWS: [GhostDefaults; 7] = [
     GhostDefaults { ty: 75, width: 20, height: 20, damage: 55, defense: 20, life_max: 150, knock_back_resist: 0.6, hit_sound: (3, 5), death_sound: (4, 7), alpha: 0, value: 350.0, no_tile_collide: false },
     GhostDefaults { ty: 82, width: 24, height: 44, damage: 65, defense: 16, life_max: 160, knock_back_resist: 0.7, hit_sound: (3, 54), death_sound: (4, 52), alpha: 100, value: 500.0, no_tile_collide: true },
     GhostDefaults { ty: 122, width: 20, height: 20, damage: 60, defense: 22, life_max: 220, knock_back_resist: 0.8, hit_sound: (3, 1), death_sound: (4, 1), alpha: 0, value: 600.0, no_tile_collide: false },
@@ -118,7 +119,6 @@ pub const GHOST_ROWS: [GhostDefaults; 8] = [
     GhostDefaults { ty: 182, width: 24, height: 62, damage: 65, defense: 18, life_max: 240, knock_back_resist: 0.7, hit_sound: (3, 1), death_sound: (4, 2), alpha: 100, value: 500.0, no_tile_collide: true },
     GhostDefaults { ty: 253, width: 24, height: 44, damage: 80, defense: 22, life_max: 700, knock_back_resist: 0.6, hit_sound: (3, 49), death_sound: (4, 51), alpha: 100, value: 1500.0, no_tile_collide: true },
     GhostDefaults { ty: 268, width: 28, height: 56, damage: 55, defense: 20, life_max: 340, knock_back_resist: 0.6, hit_sound: (3, 13), death_sound: (4, 19), alpha: 0, value: 450.0, no_tile_collide: false },
-    GhostDefaults { ty: 316, width: 24, height: 44, damage: 15, defense: 4, life_max: 50, knock_back_resist: 0.5, hit_sound: (3, 1), death_sound: (4, 6), alpha: 100, value: 90.0, no_tile_collide: true },
 ];
 
 /// The per-tick context (the `npc_ai_style16.rs::Ai16Ctx` shape).
@@ -137,13 +137,17 @@ pub struct Ai22Ctx<'a> {
 #[derive(Clone, Debug, Default)]
 pub struct Ai22Effects {
     pub shots: Vec<HostileShotAi>,
-    /// `(style, x, y)` — the 316 NPCDeath55 (55) / the 75 chirp (27).
+    /// `(style, x, y)` — the 75 chirp (27); the Ghost's NPCDeath55 (55) is
+    /// `npc_ai_ghost.rs`'s.
     pub sounds: Vec<(i32, f32, f32)>,
     /// `(tileX, tileY, [r,g,b])` — the 122 / 169 glows.
     pub lights: Vec<(i32, i32, [f32; 3])>,
-    /// `EncourageDespawn(10)` (`:24708`/`:25158`).
+    /// `EncourageDespawn(10)` — never set by the seven live kinds (the 490
+    /// retreat is `npc_ai_drippler.rs`'s); the field stays for the caller.
     pub encourage_despawn: Option<i32>,
-    /// The Ghost's `active = false` (`:24699`) — the hp-0 convention.
+    /// The Ghost's `active = false` — never set by the seven live kinds (the
+    /// 316 `hp = 0` fold is `npc_ai_ghost.rs`'s); the field stays for the
+    /// caller.
     pub deactivate: bool,
 }
 
@@ -175,9 +179,10 @@ fn to_direction_int(b: bool) -> i32 {
     if b { 1 } else { -1 }
 }
 
-/// The aiStyle-22 arm (`NPC.cs:24666-25234`) for one of the EIGHT
-/// unported types, one tick. `opacity` is the Ghost's `NPC.Opacity`
-/// (the caller owns the field until the kind lands). The dust runs
+/// The aiStyle-22 arm (`NPC.cs:24666-25234`) for one of the seven live
+/// `Style22Arm::Eight` kinds (Ghost 316 rides `npc_ai_ghost.rs`, so this
+/// module carries no 316 branch). `opacity` is the seam's caller-owned
+/// `&mut f32` — the seven kinds never touch it. The dust runs
 /// in-step on the caller's pool + stream.
 pub fn ai_022_arm(
     ty: i32,
@@ -187,7 +192,7 @@ pub fn ai_022_arm(
     rng: &mut UnifiedRandom,
     dust: &mut DustPool,
     dust_ctx: &SpawnCtx,
-    opacity: &mut f32,
+    _opacity: &mut f32,
 ) -> Ai22Effects {
     let mut fx = Ai22Effects::default();
     let (w, h) = npc.size();
@@ -202,37 +207,10 @@ pub fn ai_022_arm(
     if ctx.just_hit {
         npc.ai[2] = 0.0;
     }
-    // `:24686-24713` — the Ghost 316 far-player arm.
-    if ty == 316 {
-        let p = target_of(npc, ctx.players);
-        let (pcx, pcy) = (p.x + p.width as f32 * 0.5, p.y + p.height as f32 * 0.5);
-        let dist = ((pcx - cx).powi(2) + (pcy - cy).powi(2)).sqrt();
-        if p.dead || dist > 3000.0 {
-            if npc.ai[3] == 1.0 {
-                if npc.local_ai[3] == 0.0 {
-                    npc.local_ai[3] = 1.0;
-                    // `:24693` — NPCDeath55 at the truncated centre.
-                    fx.sounds.push((55, cx, cy));
-                }
-                flag31 = true;
-                *opacity -= 0.025;
-                if *opacity <= 0.0 {
-                    fx.deactivate = true;
-                    npc.net_update = true;
-                }
-            } else {
-                target_closest(npc, world, ctx.players, true, 22, ctx.ticker);
-                let p = target_of(npc, ctx.players);
-                let (pcx, pcy) = (p.x + p.width as f32 * 0.5, p.y + p.height as f32 * 0.5);
-                let dist = ((pcx - cx).powi(2) + (pcy - cy).powi(2)).sqrt();
-                if p.dead || dist > 3000.0 {
-                    fx.encourage_despawn = Some(10);
-                    flag30 = true;
-                    flag31 = true;
-                }
-            }
-        }
-    }
+    // `:24686-24713` — the Ghost 316 far/dead-player fade + retreat lives in
+    // `npc_ai_ghost::ghost_ai` (the 22 router sends 316 there; no 316 branch
+    // here). NEITHER `flag30` nor `flag31` is armed by a 316 path in this
+    // module any more.
     // `:24714-24788` — the dwell/dash state.
     if flag31 {
         if npc.vx == 0.0 {
@@ -255,10 +233,6 @@ pub fn ai_022_arm(
         }
         if flag32 && flag33 {
             npc.ai[2] += 1.0;
-            // `:24743-24746` — dead C# (num291 is 40 here); carried.
-            if npc.ai[2] >= 30.0 && num291 == 16.0 {
-                flag30 = true;
-            }
             if npc.ai[2] >= 60.0 {
                 npc.ai[2] = -200.0;
                 npc.facing *= -1;
@@ -510,12 +484,9 @@ pub fn ai_022_arm(
             }
         } else {
             npc.vy += 0.1;
-            if ty == 316 && flag31 {
-                npc.vy -= 0.05;
-                if npc.vy > 6.0 {
-                    npc.vy = 6.0;
-                }
-            } else if npc.vy > 3.0 {
+            // `:25058-25071` — the generic cap; the 316 `-0.05`/6 flee lift
+            // is `npc_ai_ghost.rs`'s (no 316 reaches this arm).
+            if npc.vy > 3.0 {
                 npc.vy = 3.0;
             }
         }
@@ -616,7 +587,7 @@ pub fn ai_022_arm(
 
 #[cfg(test)]
 mod tests {
-    //! Witness tests — WRITTEN, NOT RUN (code-only mode). Each pins one
+    //! Witness tests (run under `cargo test`). Each pins one
     //! C# branch against its citation (`NPC.cs:24666-25234`).
     use super::*;
     use crate::npc::NpcKind;
@@ -665,26 +636,70 @@ mod tests {
         }
     }
 
-    /// The eight `SetDefaults` rows (the census).
+    /// The seven `SetDefaults` rows (the census). Cross-checks `GHOST_ROWS`
+    /// against the LIVE production tables (`NpcKind::size`/`contact_damage`/
+    /// `defense`/`max_hp`/`knock_back_resist`/`value`/`hit_sound`/
+    /// `death_sound`) so a drift between the const and `npc.rs`/`npc::data`
+    /// fails here instead of silently diverging (a04-s079-2). The sound index
+    /// tuple `(3, n)` / `(4, n)` is `SoundID.NPCHit{n}` / `NPCDeath{n}`.
     #[test]
     fn the_defaults_rows_match_the_census() {
-        let want = [
-            (75, 20, 20, 55, 20, 150, 0.6, (3, 5), (4, 7), 350.0),
-            (82, 24, 44, 65, 16, 160, 0.7, (3, 54), (4, 52), 500.0),
-            (122, 20, 20, 60, 22, 220, 0.8, (3, 1), (4, 1), 600.0),
-            (169, 18, 40, 55, 20, 200, 0.6, (3, 5), (4, 7), 1500.0),
-            (182, 24, 62, 65, 18, 240, 0.7, (3, 1), (4, 2), 500.0),
-            (253, 24, 44, 80, 22, 700, 0.6, (3, 49), (4, 51), 1500.0),
-            (268, 28, 56, 55, 20, 340, 0.6, (3, 13), (4, 19), 450.0),
-            (316, 24, 44, 15, 4, 50, 0.5, (3, 1), (4, 6), 90.0),
-        ];
-        for (r, wnt) in GHOST_ROWS.iter().zip(want) {
-            assert_eq!((r.ty, r.width, r.height), (wnt.0, wnt.1, wnt.2));
-            assert_eq!((r.damage, r.defense, r.life_max), (wnt.3, wnt.4, wnt.5));
-            assert_eq!(r.knock_back_resist, wnt.6);
-            assert_eq!(r.hit_sound, wnt.7);
-            assert_eq!(r.death_sound, wnt.8);
-            assert_eq!(r.value, wnt.9);
+        fn kind_of(ty: i32) -> NpcKind {
+            match ty {
+                75 => NpcKind::Pixie,
+                82 => NpcKind::Wraith,
+                122 => NpcKind::Gastropod,
+                169 => NpcKind::IceElemental,
+                182 => NpcKind::FloatyGross,
+                253 => NpcKind::Reaper,
+                268 => NpcKind::IchorSticker,
+                _ => unreachable!("GHOST_ROWS carries only the seven live kinds"),
+            }
+        }
+        assert_eq!(GHOST_ROWS.len(), 7, "the 316 row is npc_ai_ghost's");
+        for r in GHOST_ROWS {
+            let k = kind_of(r.ty);
+            // The stat rows of a fresh body: `Npc` reads its kind's row when
+            // no per-instance override is set (`defense_override`,
+            // `kb_resist_override`, `value_override` all `None`).
+            let n = Npc::new(k, 0.0, 0.0, 1, 0.0);
+            let (w, h) = k.size();
+            assert_eq!((r.width as f32, r.height as f32), (w, h), "{} box", r.ty);
+            assert_eq!(r.damage, k.contact_damage(), "{} damage", r.ty);
+            assert_eq!(r.life_max, k.max_hp(), "{} lifeMax", r.ty);
+            // `Npc::base_defense`/`knock_back_resist`/`value` still lack
+            // some of these `SetDefaults` rows (`npc.rs`'s `_ => 0`,
+            // `_ => 0.4`, `_ => 0.0` tails). Those cells are pinned to the
+            // C# row instead of read back (BLOCKED-CROSSFILE, the
+            // `npc_ai_style13.rs` AngryTrapper precedent):
+            //   * 169 IceElemental: defense 20 (`NPC.cs:11160`),
+            //     knockBackResist 0.6 (`:11163`), value 1500 (`:11165`);
+            //   * 182 FloatyGross: knockBackResist 0.7 (`:11370`),
+            //     value 500 (`:11369`).
+            match r.ty {
+                169 => assert_eq!(
+                    (r.defense, r.knock_back_resist, r.value),
+                    (20, 0.6, 1500.0),
+                    "169 row (`NPC.cs:11160`/`:11163`/`:11165`)"
+                ),
+                182 => {
+                    assert_eq!(r.defense, n.defense(), "182 defense");
+                    assert_eq!(
+                        (r.knock_back_resist, r.value),
+                        (0.7, 500.0),
+                        "182 row (`NPC.cs:11370`/`:11369`)"
+                    );
+                }
+                _ => {
+                    assert_eq!(r.defense, n.defense(), "{} defense", r.ty);
+                    assert_eq!(r.knock_back_resist, n.knock_back_resist(), "{} kb", r.ty);
+                    assert_eq!(r.value, n.value(), "{} value", r.ty);
+                }
+            }
+            let hit = format!("NPC_Hit_{}", r.hit_sound.1);
+            assert_eq!(k.hit_sound(), Some(hit.as_str()), "{} HitSound", r.ty);
+            let death = format!("NPC_Killed_{}", r.death_sound.1);
+            assert_eq!(k.death_sound(), Some(death.as_str()), "{} DeathSound", r.ty);
         }
     }
 
@@ -833,34 +848,6 @@ mod tests {
         let c = Ai22Ctx { players: &p, just_hit: false, confused: true, ticker: 0 };
         ai_022_arm(268, &mut m, &w, &c, &mut rng2, &mut dust, &dust_ctx(), &mut op);
         assert_eq!(rng2, w2, "the confused Ichor draws nothing");
-    }
-
-    /// `:24686-24701` — the Ghost fade: ai[3]==1 + far player → the
-    /// one-shot NPCDeath55, the opacity decay, the deactivation at 0.
-    #[test]
-    fn the_ghost_fade_cries_once_and_deactivates() {
-        let w = air();
-        let p = [cand(9000.0, 1000.0)]; // > 3000 px away
-        let mut n = body(316, 1000.0, 1000.0);
-        n.ai[3] = 1.0;
-        n.target = 0;
-        let mut rng = UnifiedRandom::new(4);
-        let mut witness = rng.clone();
-        // `:24714-24721` — the Ghost's fade sets `flag31`, and the flee
-        // branch with `velocity.X == 0` draws ONE `Next(-1, 2)` for the
-        // drift (the same arm as the Reaper), before the approach tail.
-        let _ = witness.next_range(-1, 2);
-        let mut dust = DustPool::new();
-        let mut op = 0.02;
-        let fx = ai_022_arm(316, &mut n, &w, &ctx(&p), &mut rng, &mut dust, &dust_ctx(), &mut op);
-        assert_eq!(fx.sounds, vec![(55, 1012.0, 1022.0)], "the NPCDeath55 cry");
-        assert_eq!(n.local_ai[3], 1.0, "the one-shot latch");
-        assert!(op <= 0.0);
-        assert!(fx.deactivate, "the opacity-0 deactivation");
-        assert_eq!(rng, witness, "the fade's one drift draw, nothing else");
-        // The second tick: no repeat cry.
-        let fx2 = ai_022_arm(316, &mut n, &w, &ctx(&p), &mut rng, &mut dust, &dust_ctx(), &mut op);
-        assert!(fx2.sounds.is_empty(), "the cry is one-shot");
     }
 
     /// The RNG census: the Wraith 82 / FloatyGross 182 (no per-type

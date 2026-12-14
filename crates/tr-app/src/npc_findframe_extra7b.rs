@@ -1,5 +1,5 @@
 //! W4-f26 slice 7b — FindFrame extra wave 7b: the NEXT unclaimed
-//! missing case ids of `NPC.FindFrame` (`NPC.cs:66684-77370`), counted
+//! missing case ids of `NPC.FindFrame` (`NPC.cs:67548-78323`), counted
 //! off the ascending census after the d44-d49/e13/e14/f26/f27 claims
 //! AND the landed d38/d40 roster arms (the pushed branches read: d44
 //! owns 37/43/46/47/48/56/57/61/62/63/64/67, d45
@@ -30,7 +30,7 @@
 //! 484/485/486/487/488** — the four Big Mimics, Mothron + its spawn,
 //! Medusa, the Greek Skeleton, the Granite Golem/Flyer, the Enchanted
 //! Nightcrawler, the Grubby/Sluggy/Buggy trio and the Target Dummy
-//! (`ID/NPCID.cs:11619-11649`). 478 MothronEgg has NO case label in
+//! (`ID/NPCID.cs:12013-12043`). 478 MothronEgg has NO case label in
 //! the switch (the egg holds its single frame) — skipped with cite.
 //! Landed 5 kinds per commit.
 //!
@@ -47,26 +47,26 @@
 //!
 //! Row convention: the port tracks frame ROW indices, not pixels —
 //! the C#'s `num` (the sheet height / `Main.npcFrameCount[type]`,
-//! `NPC.cs:66694`) cancels out of every comparison, exactly as in
+//! `NPC.cs:67558`) cancels out of every comparison, exactly as in
 //! `npc.rs::find_frame`'s existing arms. The per-kind row counts are
-//! `Main.npcFrameCount` (`Main.cs:67082`'s 697-entry initializer),
+//! `Main.npcFrameCount` (`Main.cs:2047`'s 697-entry initializer),
 //! counted entry-by-entry in [`FindFrameExtra7bKind::frame_count`] and
 //! cross-checked against the port's own `render/entities.rs::
 //! NPC_FRAME_COUNT` table.
 //!
 //! Deliberate skips (recorded in docs/ANALYSIS.md "W4-f26 FindFrame
 //! extra wave 7b"):
-//! * the crawler/grub group's tile-slope probe (`NPC.cs:72807-72826`/
-//!   `:72862-72881` — `Framing.GetTileSafely` at the center/position
+//! * the crawler/grub group's tile-slope probe (`NPC.cs:73753-73772`/
+//!   `:73809-73828` — `Framing.GetTileSafely` at the center/position
 //!   tile with the +1 fall-through) is a WORLD read: the pure machine
 //!   takes the RESOLVED slope as [`FrameInput::slope`] (0 = none, 1/2
 //!   = the two diagonal overrides); the bridge owns the two-tile
 //!   probe;
 //! * the Target Dummy's `Framing.GetTileSafely(ai[0], ai[1]).frameX
-//!   >= 36` sign flip (`NPC.cs:70850-70853`) is the same kind of world
+//!   >= 36` sign flip (`NPC.cs:71765-71768`) is the same kind of world
 //!   read — the bridge passes [`FrameInput::frame_x36`];
 //! * the mimic group's `ai[0]` values outside {0,1,2,3,4,4.1,5,6,7,8}
-//!   BREAK with no write (`NPC.cs:71287-71290`) — carried verbatim.
+//!   BREAK with no write (`NPC.cs:72205-72208`) — carried verbatim.
 
 // The wiring is a later round (the kinds are not in `NpcKind` yet) —
 // the `npc_findframe_a.rs`/`npc_findframe_b.rs` precedent.
@@ -76,50 +76,50 @@
 /// (`ID/NPCID.cs`'s `public const short` rows).
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum FindFrameExtra7bKind {
-    /// `NPCID.BigMimicCorruption` = 473 (`NPCID.cs:11619`) — the
-    /// 473..476 Big Mimic group (`NPC.cs:71159`).
+    /// `NPCID.BigMimicCorruption` = 473 (`NPCID.cs:12013`) — the
+    /// 473..476 Big Mimic group (`NPC.cs:72077`).
     BigMimicCorruption,
-    /// `NPCID.BigMimicCrimson` = 474 (`NPCID.cs:11621`) — the same
-    /// group (`NPC.cs:71160`).
+    /// `NPCID.BigMimicCrimson` = 474 (`NPCID.cs:12015`) — the same
+    /// group (`NPC.cs:72078`).
     BigMimicCrimson,
-    /// `NPCID.BigMimicHallow` = 475 (`NPCID.cs:11623`) — the same
-    /// group (`NPC.cs:71161`).
+    /// `NPCID.BigMimicHallow` = 475 (`NPCID.cs:12017`) — the same
+    /// group (`NPC.cs:72079`).
     BigMimicHallow,
-    /// `NPCID.BigMimicJungle` = 476 (`NPCID.cs:11625`) — the same
-    /// group (`NPC.cs:71162`).
+    /// `NPCID.BigMimicJungle` = 476 (`NPCID.cs:12019`) — the same
+    /// group (`NPC.cs:72080`).
     BigMimicJungle,
-    /// `NPCID.Mothron` = 477 (`NPCID.cs:11627`) — `case 477`
-    /// (`NPC.cs:71330-71342`).
+    /// `NPCID.Mothron` = 477 (`NPCID.cs:12021`) — `case 477`
+    /// (`NPC.cs:72248-72260`).
     Mothron,
-    /// `NPCID.MothronSpawn` = 479 (`NPCID.cs:11631`) — `case 479`
-    /// (`NPC.cs:71343-71368`). 478 MothronEgg has NO case label.
+    /// `NPCID.MothronSpawn` = 479 (`NPCID.cs:12025`) — `case 479`
+    /// (`NPC.cs:72261-72286`). 478 MothronEgg has NO case label.
     MothronSpawn,
-    /// `NPCID.Medusa` = 480 (`NPCID.cs:11633`) — `case 480`
-    /// (`NPC.cs:75103-75167`).
+    /// `NPCID.Medusa` = 480 (`NPCID.cs:12027`) — `case 480`
+    /// (`NPC.cs:76053-76117`).
     Medusa,
-    /// `NPCID.GreekSkeleton` = 481 (`NPCID.cs:11635`) — `case 481`
-    /// (`NPC.cs:71454-71515`).
+    /// `NPCID.GreekSkeleton` = 481 (`NPCID.cs:12029`) — `case 481`
+    /// (`NPC.cs:72372-72433`).
     GreekSkeleton,
-    /// `NPCID.GraniteGolem` = 482 (`NPCID.cs:11637`) — `case 482`
-    /// (`NPC.cs:75202-75258`).
+    /// `NPCID.GraniteGolem` = 482 (`NPCID.cs:12031`) — `case 482`
+    /// (`NPC.cs:76152-76208`).
     GraniteGolem,
-    /// `NPCID.GraniteFlyer` = 483 (`NPCID.cs:11639`) — `case 483`
-    /// (`NPC.cs:75168-75201`).
+    /// `NPCID.GraniteFlyer` = 483 (`NPCID.cs:12033`) — `case 483`
+    /// (`NPC.cs:76118-76151`).
     GraniteFlyer,
-    /// `NPCID.EnchantedNightcrawler` = 484 (`NPCID.cs:11641`) — the
-    /// 357/448/606 crawler group (`NPC.cs:72776`).
+    /// `NPCID.EnchantedNightcrawler` = 484 (`NPCID.cs:12035`) — the
+    /// 357/448/606 crawler group (`NPC.cs:73720-73723`).
     EnchantedNightcrawler,
-    /// `NPCID.Grubby` = 485 (`NPCID.cs:11643`) — the 485..487 grub
-    /// group (`NPC.cs:72829`).
+    /// `NPCID.Grubby` = 485 (`NPCID.cs:12037`) — the 485..487 grub
+    /// group (`NPC.cs:73776`).
     Grubby,
-    /// `NPCID.Sluggy` = 486 (`NPCID.cs:11645`) — the same grub group
-    /// (`NPC.cs:72830`).
+    /// `NPCID.Sluggy` = 486 (`NPCID.cs:12039`) — the same grub group
+    /// (`NPC.cs:73777`).
     Sluggy,
-    /// `NPCID.Buggy` = 487 (`NPCID.cs:11647`) — the same grub group
-    /// (`NPC.cs:72831`).
+    /// `NPCID.Buggy` = 487 (`NPCID.cs:12041`) — the same grub group
+    /// (`NPC.cs:73778`).
     Buggy,
-    /// `NPCID.TargetDummy` = 488 (`NPCID.cs:11649`) — `case 488`
-    /// (`NPC.cs:70847-70878`).
+    /// `NPCID.TargetDummy` = 488 (`NPCID.cs:12043`) — `case 488`
+    /// (`NPC.cs:71762-71793`).
     TargetDummy,
 }
 
@@ -145,26 +145,26 @@ impl FindFrameExtra7bKind {
         }
     }
 
-    /// `Main.npcFrameCount[type]` (`Main.cs:67082`'s initializer,
-    /// entry `type` on line `67084 + type/10`, slot `type % 10`) —
+    /// `Main.npcFrameCount[type]` (`Main.cs:2047`'s initializer,
+    /// entry `type` on line `2049 + type/10`, slot `type % 10`) —
     /// cross-checked against `render/entities.rs::NPC_FRAME_COUNT`.
     pub fn frame_count(self) -> u32 {
         match self {
-            // Main.cs:67131 (entries 473..476): 14, 14, 14, 14.
+            // Main.cs:2096 (entries 473..476): 14, 14, 14, 14.
             Self::BigMimicCorruption => 14,
             Self::BigMimicCrimson => 14,
             Self::BigMimicHallow => 14,
             Self::BigMimicJungle => 14,
-            // Main.cs:67131 (entry 477): 6.
+            // Main.cs:2096 (entry 477): 6.
             Self::Mothron => 6,
-            // Main.cs:67131 (entry 479): 3.
+            // Main.cs:2096 (entry 479): 3.
             Self::MothronSpawn => 3,
-            // Main.cs:67132 (entries 480..483): 25, 19, 20, 22.
+            // Main.cs:2097 (entries 480..483): 25, 19, 20, 22.
             Self::Medusa => 25,
             Self::GreekSkeleton => 19,
             Self::GraniteGolem => 20,
             Self::GraniteFlyer => 22,
-            // Main.cs:67132 (entries 484..488): 2, 4, 4, 4, 11.
+            // Main.cs:2097 (entries 484..488): 2, 4, 4, 4, 11.
             Self::EnchantedNightcrawler => 2,
             Self::Grubby => 4,
             Self::Sluggy => 4,
@@ -233,11 +233,11 @@ pub struct FrameInput {
     pub direction: i32,
     pub ai: [f32; 4],
     /// The RESOLVED tile slope at the crawler/grub probe (the C#'s
-    /// two-tile fall-through, `NPC.cs:72807-72815`): 0 none, 1/2 the
+    /// two-tile fall-through, `NPC.cs:73753-73761`): 0 none, 1/2 the
     /// diagonal overrides. Only the crawler/grub arms read it.
     pub slope: i32,
     /// `Framing.GetTileSafely(ai[0], ai[1]).frameX >= 36` — the Target
-    /// Dummy's sign-flip probe (`NPC.cs:70850`). Only the dummy reads
+    /// Dummy's sign-flip probe (`NPC.cs:71765`). Only the dummy reads
     /// it.
     pub frame_x36: bool,
 }
@@ -255,42 +255,42 @@ impl Default for FrameInput {
     }
 }
 
-/// `NPC.FindFrame` (`NPC.cs:66684`) for the extra-wave-7b kinds — one
+/// `NPC.FindFrame` (`NPC.cs:67548`) for the extra-wave-7b kinds — one
 /// tick.
 pub fn find_frame_extra7b(kind: FindFrameExtra7bKind, s: &mut FrameState, i: &FrameInput) {
     match kind {
-        // `case 473..476` (`NPC.cs:71159-71329`): the Big Mimic state
+        // `case 473..476` (`NPC.cs:72077-72247`): the Big Mimic state
         // machine. The grounded flip copies `direction`
-        // UNCONDITIONALLY (`:71163-71166`, 0 included). States 0/7
-        // snap row 0 + zero rotation/counter (`:71167-71172`); state
+        // UNCONDITIONALLY (`:72081-72084`, 0 included). States 0/7
+        // snap row 0 + zero rotation/counter (`:72085-72090`); state
         // 1 is the ai[1] <6/<12/<18/<24/<30 windup ladder rows 1..6
-        // (`:71173-71202`); state 8 ticks the counter with the >= 24
+        // (`:72091-72120`); state 8 ticks the counter with the >= 24
         // wrap and pins row min(6, max(3, 3 + (int)c/6))
-        // (`:71203-71212`); states 2/6 are the hop cycle
-        // (`:71213-71262` — the grounded row<7 lift to 12, the row<10
+        // (`:72121-72130`); states 2/6 are the hop cycle
+        // (`:72131-72180` — the grounded row<7 lift to 12, the row<10
         // >8-step with the row==10 counter=12 re-kick, the
         // <6/<12/<18 bands rows 12/11/10 and the >= 23 reset; the air
         // pins row 13); state 3 decays one row per >6 tick while
-        // row > 7 (`:71263-71275`); states 4/5 pin row 13 (state 4
-        // zeroes rotation only when ai[2] == 1, `:71276-71284`);
+        // row > 7 (`:72181-72193`); states 4/5 pin row 13 (state 4
+        // zeroes rotation only when ai[2] == 1, `:72194-72202`);
         // state 4.1 is the 4-tick landing ladder rows 6/5/4/3/4/5
-        // with the >= 23 reset (`:71285-71328`); every OTHER state
-        // BREAKS with no write (`:71287-71290`).
+        // with the >= 23 reset (`:72203-72246`); every OTHER state
+        // BREAKS with no write (`:72205-72208`).
         FindFrameExtra7bKind::BigMimicCorruption
         | FindFrameExtra7bKind::BigMimicCrimson
         | FindFrameExtra7bKind::BigMimicHallow
         | FindFrameExtra7bKind::BigMimicJungle => {
-            // `:71163-71166`.
+            // `:72081-72084`.
             if i.vy == 0.0 {
                 s.sprite_dir = i.direction;
             }
             if i.ai[0] == 0.0 || i.ai[0] == 7.0 {
-                // `:71167-71172`.
+                // `:72085-72090`.
                 s.rotation = 0.0;
                 s.counter = 0.0;
                 s.row = 0;
             } else if i.ai[0] == 1.0 {
-                // `:71173-71202`.
+                // `:72091-72120`.
                 s.rotation = 0.0;
                 s.counter = 0.0;
                 s.row = if i.ai[1] < 6.0 {
@@ -307,7 +307,7 @@ pub fn find_frame_extra7b(kind: FindFrameExtra7bKind, s: &mut FrameState, i: &Fr
                     6
                 };
             } else if i.ai[0] == 8.0 {
-                // `:71203-71212`.
+                // `:72121-72130`.
                 s.rotation = 0.0;
                 s.counter += 1.0;
                 if s.counter >= 24.0 {
@@ -315,10 +315,10 @@ pub fn find_frame_extra7b(kind: FindFrameExtra7bKind, s: &mut FrameState, i: &Fr
                 }
                 s.row = (3 + (s.counter as i32) / 6).max(3).min(6) as u32;
             } else if i.ai[0] == 2.0 || i.ai[0] == 6.0 {
-                // `:71213-71262`.
+                // `:72131-72180`.
                 s.rotation = 0.0;
                 if i.vy == 0.0 {
-                    // `:71216-71256`.
+                    // `:72134-72174`.
                     s.counter += 1.0;
                     if s.row < 7 {
                         s.row = 12;
@@ -344,12 +344,12 @@ pub fn find_frame_extra7b(kind: FindFrameExtra7bKind, s: &mut FrameState, i: &Fr
                         }
                     }
                 } else {
-                    // `:71257-71261`.
+                    // `:72175-72179`.
                     s.row = 13;
                     s.counter = 0.0;
                 }
             } else if i.ai[0] == 3.0 {
-                // `:71263-71275`.
+                // `:72181-72193`.
                 s.rotation = 0.0;
                 s.counter += 1.0;
                 if s.counter > 6.0 {
@@ -359,14 +359,14 @@ pub fn find_frame_extra7b(kind: FindFrameExtra7bKind, s: &mut FrameState, i: &Fr
                     }
                 }
             } else if i.ai[0] == 4.0 || i.ai[0] == 5.0 {
-                // `:71276-71284`.
+                // `:72194-72202`.
                 if i.ai[0] == 4.0 && i.ai[2] == 1.0 {
                     s.rotation = 0.0;
                 }
                 s.row = 13;
                 s.counter = 0.0;
             } else {
-                // `:71285-71328` — every other state breaks.
+                // `:72203-72246` — every other state breaks.
                 if i.ai[0] != 4.1 {
                     return;
                 }
@@ -401,38 +401,38 @@ pub fn find_frame_extra7b(kind: FindFrameExtra7bKind, s: &mut FrameState, i: &Fr
                 }
             }
         }
-        // `case 477` (`NPC.cs:71330-71342`): Mothron. The counter
-        // accumulates `velocity.Length() / 4` PLUS 1 (`:71331-71332`
+        // `case 477` (`NPC.cs:72248-72260`): Mothron. The counter
+        // accumulates `velocity.Length() / 4` PLUS 1 (`:72249-72250`
         // — the sqrt of vx²+vy², the Vector2.Length), the >= 6
-        // counter steps a row + zeroes (`:71333-71337`), wrapping at
-        // the STRICT row > 5 back to 0 (`:71338-71341` — the full
+        // counter steps a row + zeroes (`:72251-72255`), wrapping at
+        // the STRICT row > 5 back to 0 (`:72256-72259` — the full
         // 6-row sheet). No sprite/rotation write.
         FindFrameExtra7bKind::Mothron => {
-            // `:71331-71332`.
+            // `:72249-72250`.
             s.counter += (i.vx * i.vx + i.vy * i.vy).sqrt() / 4.0;
             s.counter += 1.0;
-            // `:71333-71337`.
+            // `:72251-72255`.
             if s.counter >= 6.0 {
                 s.counter = 0.0;
                 s.row += 1;
             }
-            // `:71338-71341`.
+            // `:72256-72259`.
             if s.row > 5 {
                 s.row = 0;
             }
         }
-        // `case 479` (`NPC.cs:71343-71368`): the Mothron Spawn's
-        // 4-tick flutter. The counter ticks FIRST (`:71345`), then
-        // the < 4 / < 8 / < 12 bands pin rows 0/1/2 (`:71347-71358`),
-        // the < 15 band pin row 1 AGAIN (`:71359-71362` — the fourth
+        // `case 479` (`NPC.cs:72261-72286`): the Mothron Spawn's
+        // 4-tick flutter. The counter ticks FIRST (`:72263`), then
+        // the < 4 / < 8 / < 12 bands pin rows 0/1/2 (`:72265-72276`),
+        // the < 15 band pin row 1 AGAIN (`:72277-72280` — the fourth
         // band's upper edge is 4*4-1 = 15, NOT 16), and the >= 15
-        // else zeroes the counter WITHOUT a row write (`:71363-
-        // 71366` — the reset tick HOLDS row 1, the Moth 251
+        // else zeroes the counter WITHOUT a row write (`:72281-
+        // 72284` — the reset tick HOLDS row 1, the Moth 251
         // reset-tick row-hold quirk). No sprite/rotation write.
         FindFrameExtra7bKind::MothronSpawn => {
-            // `:71345`.
+            // `:72263`.
             s.counter += 1.0;
-            // `:71347-71366`.
+            // `:72265-72284`.
             if s.counter < 4.0 {
                 s.row = 0;
             } else if s.counter < 8.0 {
@@ -445,20 +445,20 @@ pub fn find_frame_extra7b(kind: FindFrameExtra7bKind, s: &mut FrameState, i: &Fr
                 s.counter = 0.0;
             }
         }
-        // `case 480` (`NPC.cs:75103-75167`): Medusa. The grounded ±1
-        // flip (`:75106-75113`); the `ai[2] < 0` gaze strip
-        // (`:75114-75130`) ticks the counter with the > 3 step and
+        // `case 480` (`NPC.cs:76053-76117`): Medusa. The grounded ±1
+        // flip (`:76056-76063`); the `ai[2] < 0` gaze strip
+        // (`:76064-76080`) ticks the counter with the > 3 step and
         // BOTH clamps snap row 21 (>= the 25-row count OR < 21 —
-        // rows 21..24 are the gaze strip); the idle (`:75131-75143`)
+        // rows 21..24 are the gaze strip); the idle (`:76081-76093`)
         // ticks with the > 4 step over rows 0..7 with the STRICT
-        // > 7 wrap; the walk (`:75144-75160`) accumulates 1 + |vx|
+        // > 7 wrap; the walk (`:76094-76110`) accumulates 1 + |vx|
         // (NO 0.5), the > 6 counter steps a row, and BOTH clamps
         // snap row 10 (>= count-4 = 21 OR < 10 — rows 10..20 are the
         // walk strip); the air zeroes the counter and pins row 8
-        // (`:75162-75166`). No rotation write.
+        // (`:76112-76116`). No rotation write.
         FindFrameExtra7bKind::Medusa => {
             if i.vy == 0.0 {
-                // `:75106-75113`.
+                // `:76056-76063`.
                 if i.direction == 1 {
                     s.sprite_dir = 1;
                 }
@@ -466,7 +466,7 @@ pub fn find_frame_extra7b(kind: FindFrameExtra7bKind, s: &mut FrameState, i: &Fr
                     s.sprite_dir = -1;
                 }
                 if i.ai[2] < 0.0 {
-                    // `:75114-75130`.
+                    // `:76064-76080`.
                     s.counter += 1.0;
                     if s.counter > 3.0 {
                         s.row += 1;
@@ -478,7 +478,7 @@ pub fn find_frame_extra7b(kind: FindFrameExtra7bKind, s: &mut FrameState, i: &Fr
                         s.row = 21;
                     }
                 } else if i.vx == 0.0 {
-                    // `:75131-75143`.
+                    // `:76081-76093`.
                     s.counter += 1.0;
                     if s.counter > 4.0 {
                         s.row += 1;
@@ -488,7 +488,7 @@ pub fn find_frame_extra7b(kind: FindFrameExtra7bKind, s: &mut FrameState, i: &Fr
                         s.row = 0;
                     }
                 } else {
-                    // `:75144-75160`.
+                    // `:76094-76110`.
                     s.counter += 1.0 + i.vx.abs();
                     if s.counter > 6.0 {
                         s.row += 1;
@@ -501,27 +501,27 @@ pub fn find_frame_extra7b(kind: FindFrameExtra7bKind, s: &mut FrameState, i: &Fr
                     }
                 }
             } else {
-                // `:75162-75166`.
+                // `:76112-76116`.
                 s.counter = 0.0;
                 s.row = 8;
             }
         }
-        // `case 481` (`NPC.cs:71454-71515`): the Greek Skeleton. The
-        // grounded ±1 flip (`:71457-71464`); the `ai[2] > 0` attack
-        // pose (`:71465-71487`) copies `direction` UNCONDITIONALLY
+        // `case 481` (`NPC.cs:72372-72433`): the Greek Skeleton. The
+        // grounded ±1 flip (`:72375-72382`); the `ai[2] > 0` attack
+        // pose (`:72383-72405`) copies `direction` UNCONDITIONALLY
         // and pins row 15 + num28 off the ai[1] bands: < 22 → -14
         // (row 1), < 28 → 3 (row 18), < 34 → 2 (row 17), < 40 → 1
         // (row 16), else 0 (row 15) — the counter ZEROED (no break;
         // the else-if chain falls through to the end of the grounded
-        // arm). The idle (`:71488-71491`) pins row 1 and does NOT
-        // touch the counter; the walk (`:71492-71508`) lifts any
+        // arm). The idle (`:72406-72409`) pins row 1 and does NOT
+        // touch the counter; the walk (`:72410-72426`) lifts any
         // row < 2 to 2, accumulates `|vx| * 2` — NO +1 — the > 6
         // counter steps a row, wrapping at row >= 15 back to 2
         // (rows 15..18 are the attack poses). The air zeroes the
-        // counter and pins row 0 (`:71510-71514`). No rotation write.
+        // counter and pins row 0 (`:72428-72432`). No rotation write.
         FindFrameExtra7bKind::GreekSkeleton => {
             if i.vy == 0.0 {
-                // `:71457-71464`.
+                // `:72375-72382`.
                 if i.direction == 1 {
                     s.sprite_dir = 1;
                 }
@@ -529,7 +529,7 @@ pub fn find_frame_extra7b(kind: FindFrameExtra7bKind, s: &mut FrameState, i: &Fr
                     s.sprite_dir = -1;
                 }
                 if i.ai[2] > 0.0 {
-                    // `:71465-71487`.
+                    // `:72383-72405`.
                     s.sprite_dir = i.direction;
                     let num28 = if i.ai[1] < 22.0 {
                         -14
@@ -545,10 +545,10 @@ pub fn find_frame_extra7b(kind: FindFrameExtra7bKind, s: &mut FrameState, i: &Fr
                     s.row = (15 + num28) as u32;
                     s.counter = 0.0;
                 } else if i.vx == 0.0 {
-                    // `:71488-71491` — the counter is NOT touched.
+                    // `:72406-72409` — the counter is NOT touched.
                     s.row = 1;
                 } else {
-                    // `:71492-71508`.
+                    // `:72410-72426`.
                     if s.row < 2 {
                         s.row = 2;
                     }
@@ -562,26 +562,26 @@ pub fn find_frame_extra7b(kind: FindFrameExtra7bKind, s: &mut FrameState, i: &Fr
                     }
                 }
             } else {
-                // `:71510-71514`.
+                // `:72428-72432`.
                 s.counter = 0.0;
                 s.row = 0;
             }
         }
-        // `case 482` (`NPC.cs:75202-75258`): the Granite Golem. The
-        // grounded ±1 flip (`:75205-75212`); the `ai[2] < 0` gaze
-        // strip (`:75213-75229`) ticks with the > 3 step and BOTH
+        // `case 482` (`NPC.cs:76152-76208`): the Granite Golem. The
+        // grounded ±1 flip (`:76155-76162`); the `ai[2] < 0` gaze
+        // strip (`:76163-76179`) ticks with the > 3 step and BOTH
         // clamps snap row 11 (>= the 20-row count OR < 11 — rows
-        // 11..19 are the gaze strip); the idle (`:75230-75234`)
+        // 11..19 are the gaze strip); the idle (`:76180-76184`)
         // TICKS the counter but snaps row 0 EVERY tick (no wrap —
-        // the counter free-runs); the walk (`:75235-75251`)
+        // the counter free-runs); the walk (`:76185-76201`)
         // accumulates 0.2 + |vx| (the 0.2 drift, NOT the +1), the
         // > 8 counter steps a row, and BOTH clamps snap row 2
         // (>= count-10 = 10 OR < 2 — rows 2..9 are the walk strip);
-        // the air zeroes the counter and pins row 1 (`:75253-75257`).
+        // the air zeroes the counter and pins row 1 (`:76203-76207`).
         // No rotation write.
         FindFrameExtra7bKind::GraniteGolem => {
             if i.vy == 0.0 {
-                // `:75205-75212`.
+                // `:76155-76162`.
                 if i.direction == 1 {
                     s.sprite_dir = 1;
                 }
@@ -589,7 +589,7 @@ pub fn find_frame_extra7b(kind: FindFrameExtra7bKind, s: &mut FrameState, i: &Fr
                     s.sprite_dir = -1;
                 }
                 if i.ai[2] < 0.0 {
-                    // `:75213-75229`.
+                    // `:76163-76179`.
                     s.counter += 1.0;
                     if s.counter > 3.0 {
                         s.row += 1;
@@ -601,11 +601,11 @@ pub fn find_frame_extra7b(kind: FindFrameExtra7bKind, s: &mut FrameState, i: &Fr
                         s.row = 11;
                     }
                 } else if i.vx == 0.0 {
-                    // `:75230-75234` — the counter ticks, row 0 snaps.
+                    // `:76180-76184` — the counter ticks, row 0 snaps.
                     s.counter += 1.0;
                     s.row = 0;
                 } else {
-                    // `:75235-75251`.
+                    // `:76185-76201`.
                     s.counter += 0.2 + i.vx.abs();
                     if s.counter > 8.0 {
                         s.row += 1;
@@ -618,22 +618,22 @@ pub fn find_frame_extra7b(kind: FindFrameExtra7bKind, s: &mut FrameState, i: &Fr
                     }
                 }
             } else {
-                // `:75253-75257`.
+                // `:76203-76207`.
                 s.counter = 0.0;
                 s.row = 1;
             }
         }
-        // `case 483` (`NPC.cs:75168-75201`): the Granite Flyer's two
-        // strips. The `ai[0] == -1` charged state (`:75169-75186`)
+        // `case 483` (`NPC.cs:76118-76151`): the Granite Flyer's two
+        // strips. The `ai[0] == -1` charged state (`:76119-76136`)
         // ticks with the > 4 step over rows 13..21 with BOTH clamps
         // (> 21 snaps 21, < 13 snaps 13) and ACCUMULATES the tilt
-        // `rotation += vx * 0.2`; the normal state (`:75187-75200`)
+        // `rotation += vx * 0.2`; the normal state (`:76137-76150`)
         // ticks with the > 4 step over rows 0..11 with the STRICT
         // > 11 wrap to 0 and SNAPS `rotation = vx * 0.1`. No sprite
         // write.
         FindFrameExtra7bKind::GraniteFlyer => {
             if i.ai[0] == -1.0 {
-                // `:75169-75186`.
+                // `:76119-76136`.
                 s.counter += 1.0;
                 if s.counter > 4.0 {
                     s.row += 1;
@@ -646,7 +646,7 @@ pub fn find_frame_extra7b(kind: FindFrameExtra7bKind, s: &mut FrameState, i: &Fr
                 }
                 s.rotation += i.vx * 0.2;
             } else {
-                // `:75187-75200`.
+                // `:76137-76150`.
                 s.counter += 1.0;
                 if s.counter > 4.0 {
                     s.row += 1;
@@ -659,30 +659,30 @@ pub fn find_frame_extra7b(kind: FindFrameExtra7bKind, s: &mut FrameState, i: &Fr
             }
         }
         // `case 484` in the 357/448/606 crawler group (`NPC.cs:
-        // 72774-72828` — d48's 357 Worm / d40's 448 GoldWorm / the
+        // 73720-73774` — d48's 357 Worm / d40's 448 GoldWorm / the
         // 606 Maggot are the SAME machine, keep-one at the merge):
-        // `localAI[0] = -2` FIRST (`:72779`); the grounded branch
-        // zeroes the rotation (`:72782`), the idle pins row 1 +
-        // zeroes the counter (`:72783-72787`), the walk ticks the
+        // `localAI[0] = -2` FIRST (`:73725`); the grounded branch
+        // zeroes the rotation (`:73728`), the idle pins row 1 +
+        // zeroes the counter (`:73729-73733`), the walk ticks the
         // counter with the > 12 step and the STRICT row > 1 wrap to
-        // 0 (`:72788-72800` — the 2-row sheet's rows 0/1); the air
+        // 0 (`:73734-73746` — the 2-row sheet's rows 0/1); the air
         // ACCUMULATES the tilt `rotation += direction * 0.1` and
-        // pins row 1 WITHOUT touching the counter (`:72802-72806`);
-        // the resolved slope probe (`:72807-72826`, the header's
+        // pins row 1 WITHOUT touching the counter (`:73748-73752`);
+        // the resolved slope probe (`:73753-73772`, the header's
         // skip) snaps rotation ±0.785 and re-latches `localAI[0]`
         // to 0. No sprite write.
         FindFrameExtra7bKind::EnchantedNightcrawler => {
-            // `:72779`.
+            // `:73725`.
             s.local_ai[0] = -2.0;
             if i.vy == 0.0 {
-                // `:72782`.
+                // `:73728`.
                 s.rotation = 0.0;
                 if i.vx == 0.0 {
-                    // `:72783-72787`.
+                    // `:73729-73733`.
                     s.row = 1;
                     s.counter = 0.0;
                 } else {
-                    // `:72788-72800`.
+                    // `:73734-73746`.
                     s.counter += 1.0;
                     if s.counter > 12.0 {
                         s.counter = 0.0;
@@ -693,11 +693,11 @@ pub fn find_frame_extra7b(kind: FindFrameExtra7bKind, s: &mut FrameState, i: &Fr
                     }
                 }
             } else {
-                // `:72802-72806`.
+                // `:73748-73752`.
                 s.rotation += i.direction as f32 * 0.1;
                 s.row = 1;
             }
-            // `:72807-72826` — the resolved slope probe.
+            // `:73753-73772` — the resolved slope probe.
             if i.slope == 1 {
                 s.rotation = 0.785;
                 s.local_ai[0] = 0.0;
@@ -706,29 +706,29 @@ pub fn find_frame_extra7b(kind: FindFrameExtra7bKind, s: &mut FrameState, i: &Fr
                 s.local_ai[0] = 0.0;
             }
         }
-        // `case 485..487` (`NPC.cs:72829-72883`): the Grubby/Sluggy/
+        // `case 485..487` (`NPC.cs:73776-73830`): the Grubby/Sluggy/
         // Buggy trio — the crawler shape PLUS the UNCONDITIONAL
-        // direction copy (`:72833`) and the |vx*5| accumulator
-        // (`:72845` — Math.Abs(vx * 5), NOT |vx| * 5 after the abs,
+        // direction copy (`:73780`) and the |vx*5| accumulator
+        // (`:73792` — Math.Abs(vx * 5), NOT |vx| * 5 after the abs,
         // identical for reals but cited verbatim) with the > 10
-        // step and the STRICT row > 3 wrap to 0 (`:72846-72854` —
+        // step and the STRICT row > 3 wrap to 0 (`:73793-73801` —
         // the 4-row sheet); the air tilt/pin and the slope probe
-        // are the crawler group's (`:72857-72881`).
+        // are the crawler group's (`:73804-73828`).
         FindFrameExtra7bKind::Grubby
         | FindFrameExtra7bKind::Sluggy
         | FindFrameExtra7bKind::Buggy => {
-            // `:72833-72834`.
+            // `:73780-73781`.
             s.sprite_dir = i.direction;
             s.local_ai[0] = -2.0;
             if i.vy == 0.0 {
-                // `:72837`.
+                // `:73784`.
                 s.rotation = 0.0;
                 if i.vx == 0.0 {
-                    // `:72838-72842`.
+                    // `:73785-73789`.
                     s.row = 1;
                     s.counter = 0.0;
                 } else {
-                    // `:72843-72855`.
+                    // `:73790-73802`.
                     s.counter += (i.vx * 5.0).abs();
                     if s.counter > 10.0 {
                         s.counter = 0.0;
@@ -739,11 +739,11 @@ pub fn find_frame_extra7b(kind: FindFrameExtra7bKind, s: &mut FrameState, i: &Fr
                     }
                 }
             } else {
-                // `:72857-72861`.
+                // `:73804-73808`.
                 s.rotation += i.direction as f32 * 0.1;
                 s.row = 1;
             }
-            // `:72862-72881` — the resolved slope probe.
+            // `:73809-73828` — the resolved slope probe.
             if i.slope == 1 {
                 s.rotation = 0.785;
                 s.local_ai[0] = 0.0;
@@ -752,26 +752,26 @@ pub fn find_frame_extra7b(kind: FindFrameExtra7bKind, s: &mut FrameState, i: &Fr
                 s.local_ai[0] = 0.0;
             }
         }
-        // `case 488` (`NPC.cs:70847-70878`): the Target Dummy's
+        // `case 488` (`NPC.cs:71762-71793`): the Target Dummy's
         // recoil clock. `num134 = (int)localAI[1]` (the hit
-        // direction, NPCHit `:82694`), NEGATED when the weapon-rack
-        // tile probe reads frameX >= 36 (`:70849-70853`, the
+        // direction, NPCHit `:83735`), NEGATED when the weapon-rack
+        // tile probe reads frameX >= 36 (`:71764-71768`, the
         // header's resolved [`FrameInput::frame_x36`] skip);
-        // `localAI[0]` (the recoil magnitude, NPCHit `:82685-82693`
+        // `localAI[0]` (the recoil magnitude, NPCHit `:83724-83735`
         // clamps it 20..120) clamps to 24 FIRST then decrements
-        // toward 0 (`:70854-70865`); the row is the CEIL of
+        // toward 0 (`:71769-71780`); the row is the CEIL of
         // `localAI[0] / num135` where num135 = 4 for the negated
-        // direction else 6 (`:70866-70871`), PLUS 5 when nonzero
-        // and the direction is +1 (`:70872-70875` — rows 6..10 are
+        // direction else 6 (`:71781-71786`), PLUS 5 when nonzero
+        // and the direction is +1 (`:71787-71790` — rows 6..10 are
         // the right-facing recoil, rows 1..6 the left). No counter/
         // sprite/rotation write.
         FindFrameExtra7bKind::TargetDummy => {
-            // `:70849-70853`.
+            // `:71764-71768`.
             let mut num134 = s.local_ai[1] as i32;
             if i.frame_x36 {
                 num134 *= -1;
             }
-            // `:70854-70865`.
+            // `:71769-71780`.
             if s.local_ai[0] > 24.0 {
                 s.local_ai[0] = 24.0;
             }
@@ -781,13 +781,13 @@ pub fn find_frame_extra7b(kind: FindFrameExtra7bKind, s: &mut FrameState, i: &Fr
             if s.local_ai[0] < 0.0 {
                 s.local_ai[0] = 0.0;
             }
-            // `:70866-70871`.
+            // `:71781-71786`.
             let num135 = if num134 == -1 { 4 } else { 6 };
             let mut num136 = (s.local_ai[0] as i32) / num135;
             if s.local_ai[0] % num135 as f32 != 0.0 {
                 num136 += 1;
             }
-            // `:70872-70875`.
+            // `:71787-71790`.
             if num136 != 0 && num134 == 1 {
                 num136 += 5;
             }
@@ -815,7 +815,7 @@ mod tests {
     }
 
     /// The frame-count table agrees with the port's verbatim
-    /// `NPC_FRAME_COUNT` (`Main.cs:67082` initializer cross-check).
+    /// `NPC_FRAME_COUNT` (`Main.cs:2047` initializer cross-check).
     #[test]
     fn f26s7b_frame_counts_match_the_port_table() {
         let table = crate::render::entities::NPC_FRAME_COUNT;
@@ -846,7 +846,7 @@ mod tests {
     }
 
     /// The mimic states 0/7 snap row 0; state 1 is the ai[1] windup
-    /// ladder rows 1..6 (`NPC.cs:71167-71202`); the grounded flip is
+    /// ladder rows 1..6 (`NPC.cs:72085-72120`); the grounded flip is
     /// the UNCONDITIONAL direction copy (0 included), the air leaves
     /// the sprite alone.
     #[test]
@@ -874,7 +874,7 @@ mod tests {
             }
             // The air leaves the flip alone (the vy == 0 gate): the last
             // grounded windup tick copied its default direction 1
-            // (`NPC.cs:71163-71166`), so the airborne tick keeps 1.
+            // (`NPC.cs:72081-72084`), so the airborne tick keeps 1.
             let mut air = input(0.0, -2.0);
             air.direction = -1;
             find_frame_extra7b(k, &mut s, &air);
@@ -882,11 +882,11 @@ mod tests {
         }
     }
 
-    /// The mimic state 8 strip (`NPC.cs:71203-71212`): the counter
+    /// The mimic state 8 strip (`NPC.cs:72121-72130`): the counter
     /// ticks with the >= 24 wrap, row = min(6, max(3, 3 + c/6)) —
     /// rows 3 (c 1..5), 4 (6..11), 5 (12..17), 6 (18..23), then the
     /// 24th tick resets to row 3 (replay-derived). State 3 decays one
-    /// row per >6 tick while row > 7 and then HOLDS (`:71263-71275`).
+    /// row per >6 tick while row > 7 and then HOLDS (`:72181-72193`).
     #[test]
     fn f26s7b_the_mimic_state8_strip_and_state3_decay() {
         let k = FindFrameExtra7bKind::BigMimicCorruption;
@@ -913,10 +913,10 @@ mod tests {
     }
 
     /// The mimic states 4/5 pin row 13 (state 4 zeroes rotation only
-    /// when ai[2] == 1; state 5 never touches it, `NPC.cs:71276-
-    /// 71284`); state 4.1 is the 4-tick landing ladder with the >= 23
-    /// reset (`:71291-71327`); every other state BREAKS with no write
-    /// (`:71287-71290`).
+    /// when ai[2] == 1; state 5 never touches it, `NPC.cs:72194-
+    /// 72202`); state 4.1 is the 4-tick landing ladder with the >= 23
+    /// reset (`:72209-72245`); every other state BREAKS with no write
+    /// (`:72205-72208`).
     #[test]
     fn f26s7b_the_mimic_landing_ladder_and_dead_states() {
         let k = FindFrameExtra7bKind::BigMimicHallow;
@@ -948,7 +948,7 @@ mod tests {
         assert_eq!((s.row, s.counter, s.sprite_dir, s.rotation), (4, 3.0, -1, 0.5));
     }
 
-    /// The mimic state 2/6 hop cycle (`NPC.cs:71216-71256`): from
+    /// The mimic state 2/6 hop cycle (`NPC.cs:72134-72174`): from
     /// idle row 0 the row<7 lift snaps to 12, the <6/<12/<18 bands
     /// hold rows 12/11/10, the else branch holds 11 with the >= 23
     /// counter reset — the 24-tick replay; the air pins row 13.
@@ -970,7 +970,7 @@ mod tests {
             find_frame_extra7b(k, &mut s, &air);
             assert_eq!((s.row, s.counter), (13, 0.0), "{k:?} air row 13");
             // The row<10 >8-step with the row==10 counter re-kick
-            // (`:71226-71233`): row 9 + counter 8 steps to 10 and
+            // (`:72144-72151`): row 9 + counter 8 steps to 10 and
             // re-kicks the counter to 12.
             let mut s = FrameState { row: 9, counter: 8.0, ..Default::default() };
             find_frame_extra7b(k, &mut s, &hop);
@@ -978,7 +978,7 @@ mod tests {
         }
     }
 
-    /// Mothron's length-fed stepper (`NPC.cs:71331-71341`): vx 3 →
+    /// Mothron's length-fed stepper (`NPC.cs:72249-72259`): vx 3 →
     /// +1.75/tick steps every 4th tick over the 6-row sheet, the 24th
     /// tick wraps row 6 → 0 (replay-derived); vy-only velocity feeds
     /// the same sqrt (vx 0, vy 4 → +2/tick, a 3-tick step).
@@ -994,7 +994,7 @@ mod tests {
         assert_eq!(rows_over(k, input(0.0, 0.0), 6), vec![0, 0, 0, 0, 0, 1]);
     }
 
-    /// The Mothron Spawn's 4-tick flutter (`NPC.cs:71345-71366`):
+    /// The Mothron Spawn's 4-tick flutter (`NPC.cs:72263-72284`):
     /// the bands 0/1/2/1 over counters 1..14 and the >= 15 reset
     /// tick HOLDS row 1 (the fourth band's edge is 4*4-1 = 15, NOT
     /// 16 — the reset tick writes no row; replay-derived 15 ticks).
@@ -1010,7 +1010,7 @@ mod tests {
         assert_eq!((s.row, s.counter), (2, 0.0), "the reset tick holds the row");
     }
 
-    /// Medusa's three grounded strips (`NPC.cs:75114-75160`): the
+    /// Medusa's three grounded strips (`NPC.cs:76064-76110`): the
     /// ai[2] < 0 gaze strip pins rows 21..24 (both clamps snap 21,
     /// the > 3 step wraps 25 → 21); the idle walks rows 0..7 with
     /// the > 4 step and the strict > 7 wrap; the walk lifts to 10
@@ -1039,7 +1039,7 @@ mod tests {
         assert_eq!((s.row, s.counter, s.sprite_dir), (8, 0.0, 1), "air row 8, no flip");
     }
 
-    /// The Greek Skeleton's attack ladder (`NPC.cs:71465-71487`):
+    /// The Greek Skeleton's attack ladder (`NPC.cs:72383-72405`):
     /// ai[2] > 0 pins row 15 + {-14, 3, 2, 1, 0} off the ai[1]
     /// < 22 / < 28 / < 34 / < 40 bands with the UNCONDITIONAL
     /// direction copy; the idle pins row 1 WITHOUT touching the
@@ -1074,7 +1074,7 @@ mod tests {
         assert_eq!((s.row, s.counter), (0, 0.0), "air row 0");
     }
 
-    /// The Granite Golem (`NPC.cs:75213-75257`): the gaze strip
+    /// The Granite Golem (`NPC.cs:76163-76207`): the gaze strip
     /// rows 11..19 (both clamps snap 11, the > 3 step wraps 20 →
     /// 11); the idle TICKS the counter but snaps row 0 every tick
     /// (the free-running counter); the walk accumulates 0.2+|vx|
@@ -1104,7 +1104,7 @@ mod tests {
         assert_eq!((s.row, s.counter), (1, 0.0), "air row 1");
     }
 
-    /// The Granite Flyer's two strips (`NPC.cs:75169-75200`): the
+    /// The Granite Flyer's two strips (`NPC.cs:76119-76150`): the
     /// normal > 4 step over rows 0..11 with the strict > 11 wrap
     /// and the vx*0.1 tilt SNAP; the ai[0] == -1 charged strip
     /// clamps rows 13..21 and ACCUMULATES the vx*0.2 tilt.
@@ -1133,7 +1133,7 @@ mod tests {
         assert_eq!(s.counter, 0.0, "the step zeroed the counter");
     }
 
-    /// The Enchanted Nightcrawler (`NPC.cs:72779-72826`): the
+    /// The Enchanted Nightcrawler (`NPC.cs:73725-73772`): the
     /// localAI[0] = -2 latch every tick, the grounded idle row 1,
     /// the > 12 walk step alternating rows 0/1 on the 2-row sheet
     /// (the 13th tick steps, the 26th wraps), the air tilt
@@ -1166,7 +1166,7 @@ mod tests {
         assert_eq!((s.rotation, s.local_ai[0]), (-0.785, 0.0), "slope 2");
     }
 
-    /// The Grubby/Sluggy/Buggy trio (`NPC.cs:72833-72881`): the
+    /// The Grubby/Sluggy/Buggy trio (`NPC.cs:73780-73828`): the
     /// UNCONDITIONAL direction copy (0 included), the |vx*5|
     /// accumulator with the > 10 step over the 4-row sheet (vx 3 →
     /// +15/tick steps EVERY tick, rows 1/2/3/0 cycling; vx 1 →
@@ -1193,12 +1193,12 @@ mod tests {
         }
     }
 
-    /// The Target Dummy's recoil clock (`NPC.cs:70849-70876`): the
+    /// The Target Dummy's recoil clock (`NPC.cs:71764-71791`): the
     /// localAI[0] 24-clamp + decrement, the ceil(localAI[0]/num135)
     /// row with num135 = 4 (negated hit dir) / 6, the +5 bank for
     /// the +1 direction (rows 6..10 right, 1..6 left), and the
     /// frameX >= 36 probe's sign flip. NPCHit seeds localAI[0]
-    /// 20..120 (`:82685-82693`).
+    /// 20..120 (`:83724-83735`).
     #[test]
     fn f26s7b_the_target_dummy_recoil_banks() {
         let k = FindFrameExtra7bKind::TargetDummy;

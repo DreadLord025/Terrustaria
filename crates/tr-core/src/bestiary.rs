@@ -1120,6 +1120,23 @@ pub fn banner_effect_classic(banner: i32) -> (f32, f32) {
     }
 }
 
+/// `BannerEffect.DamageDealt`/`DamageReceived.Sample(Main.Difficulty)`
+/// (`ItemID.cs:23-31` + `GameDifficultyData.LinearCurve`): the same pair
+/// sampled at the given difficulty. Expert (`true`) samples the curve's
+/// Expert key — dealt `1 + strength`, received `1/(strength+1)`; Classic the
+/// first key — dealt `1 + strength*0.5`, received `(1 + 1/(strength+1))/2`.
+/// The ten DD2 banners carry `Reduced` (strength 0.2), every other 1.0.
+pub fn banner_effect(banner: i32, expert: bool) -> (f32, f32) {
+    let item = banner_to_item(banner);
+    let strength = if (3837..=3846).contains(&item) { 0.2 } else { 1.0 };
+    let received_expert = 1.0 / (strength + 1.0);
+    if expert {
+        (1.0 + strength, received_expert)
+    } else {
+        (1.0 + strength * 0.5, (1.0 + received_expert) / 2.0)
+    }
+}
+
 /// `ItemID.Count` (`ItemID.cs:14861`) — the length of the
 /// `ItemID.Sets.BannerStrength` array (`new SetFactory(ItemID.Count)`,
 /// `ItemID.cs:329`), i.e. the `IndexInRange` bound the C# buff gate tests.

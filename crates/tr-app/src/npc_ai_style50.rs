@@ -31,9 +31,9 @@
 //! `Next`/`NextFloat`; neither does `TargetClosest`/`TryTrackingTarget`/
 //! `SetTargetTrackingValues` (`NPC.cs:77652-77781`, the `npc_target.rs`
 //! port) nor `EncourageDespawn` (`NPC.cs:7249-7256`). So [`ai_style50`]
-//! takes NO RNG parameter; the witness test
-//! `the_style50_arm_draws_no_rng` pins a `UnifiedRandom` state across
-//! the calls.
+//! takes NO RNG parameter — the absence of the parameter IS the pin (the
+//! vacuous witness test that compared a seeded `UnifiedRandom` with its own
+//! clone was removed by the a04-s109-4 drain).
 //!
 //! The draws that DO exist around the arm, in C# update order:
 //! 1. `UpdateNPC_CastLights` (`NPC.cs:90320`, BEFORE `AI()` at
@@ -92,7 +92,7 @@ use glam::Vec2;
 
 use crate::entity_lights::{tile_x, tile_y, XAnchor};
 use crate::npc::Npc;
-use crate::npc_target::{target_closest, TargetCandidate};
+use crate::npc_target::{target_closest, TargetCandidate, NO_TARGET};
 use tr_core::unified_random::UnifiedRandom;
 use tr_core::World;
 
@@ -179,7 +179,9 @@ pub struct Style50Outcome {
 /// is a parameter so the expert maths stay pinned); `players`/`ticker`
 /// feed `TargetClosest()` (`:31670`, faceTarget true) through the
 /// shared `npc_target.rs` port (`NPC.cs:77652-77781`). `players` is
-/// non-empty (the C# always has the 255 `Main.player` slots).
+/// slot-indexed and may be shorter than 255 (or empty in a test tick):
+/// the target read below falls back to `npc_target::NO_TARGET`, the C#
+/// inactive `Main.player[255]` shape.
 pub fn ai_style50(
     npc: &mut Npc,
     world: &World,
@@ -215,7 +217,11 @@ pub fn ai_style50(
     npc.vy += 0.02;
     // `:31670` — TargetClosest() (faceTarget defaults true).
     target_closest(npc, world, players, true, 50, ticker);
-    let p = &players[npc.target as usize];
+    // `:78685-78689` — the C# `Main.player` is a fixed 256-slot array, so
+    // the `Main.player[this.target]` read cannot miss; the port's slice is
+    // slot-indexed and may be empty/shorter, so fall back to the C# inactive
+    // dummy slot (the `npc_target.rs` convention) instead of indexing.
+    let p = players.get(npc.target as usize).unwrap_or(&NO_TARGET);
     // `:31671-31674` — rising while the player is >100px BELOW: damp.
     // Strict `>`; the position read is the post-TargetClosest target.
     if npc.vy < 0.0 && p.y > npc.y + 100.0 {
@@ -650,6 +656,26 @@ mod tests {
         assert_eq!(n.facing, -1);
     }
 
+    /// `NPC.cs:78685-78689` — the C# read indexes the fixed 256-slot
+    /// `Main.player` array and cannot miss; the port's `players` is a
+    /// slot-indexed slice that may be shorter (or empty in a test tick), so
+    /// a stale `target` falls back to the inactive dummy slot instead of
+    /// panicking.
+    #[test]
+    fn the_target_read_falls_back_to_the_inactive_slot() {
+        let w = air();
+        let empty: [TargetCandidate; 0] = [];
+        let mut n = spore(265, 1000.0, 1000.0);
+        n.target = 3;
+        let out = ai_style50(&mut n, &w, &empty, 265, false, 0);
+        assert!(!out.died_on_contact);
+        assert_eq!(n.hp, 1, "no target slot, no crash");
+        // NO_TARGET is the (0, 0) 20x42 dummy: strictly left, so the mirror
+        // branch applies its single -0.1 accel (no damp, vx starts at 0).
+        assert!((n.vx - -0.1).abs() < 1e-6);
+        assert!((n.vy - 0.02).abs() < 1e-6, "+0.02, no damp (vy >= 0)");
+    }
+
     /// `NPC.cs:92384-92396` — the FungiSpore light: ONE Next(28, 42)
     /// draw, the mouseTextColor pulse term, the 0.35 scale, the
     /// truncated centre tile. The RNG state after the call equals a
@@ -696,25 +722,5 @@ mod tests {
             SporeHitDust::FungiSpore { count } => assert_eq!(count, 20),
             _ => panic!("the death arm is the flat 20"),
         }
-    }
-
-    /// The RNG witness (module docs): the AI step and the dust plan
-    /// draw NOTHING — a seeded `UnifiedRandom`'s full state is
-    /// bit-identical across 120 ticks of both kinds, expert on and off,
-    /// so no stream can shift when the wiring lands.
-    #[test]
-    fn the_style50_arm_draws_no_rng() {
-        let w = air();
-        let rng = UnifiedRandom::new(12345);
-        let witness = rng.clone();
-        let mut f = spore(261, 1000.0, 1000.0);
-        let mut s = spore(265, 1000.0, 1000.0);
-        for tick in 0..120 {
-            let _ = ai_style50(&mut f, &w, &[cand(1200.0, 1100.0)], 261, false, tick);
-            let _ = ai_style50(&mut s, &w, &[cand(800.0, 1100.0)], 265, true, tick);
-            let _ = spore_hit_dust_plan(261, f.hp, 100.0, 1);
-            let _ = spore_hit_dust_plan(265, -1, 100.0, 1);
-        }
-        assert_eq!(rng, witness, "no Next/NextFloat anywhere in the arm");
     }
 }

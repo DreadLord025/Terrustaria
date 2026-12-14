@@ -15,12 +15,12 @@
 //! * CrimsonAxe 179 (`CrimsonAxe = 179`, `NPC.cs:11266-11278`: the
 //!   same row).
 //! None writes `noGravity`/`noTileCollide` in `SetDefaults` — the ARM
-//! owns both flags (`:25237-25238`, true every tick). The port has no
-//! `NpcKind::CursedHammer`/`EnchantedSword`/`CrimsonAxe` yet, so this
-//! module lands UNWIRED (the `npc_ai_style17.rs` pre-wiring precedent):
-//! a pure fn keyed on the vanilla type, reachable and testable before
-//! the kinds land. The wiring step adds the kinds + the style-axis
-//! claim.
+//! owns both flags (`:25237-25238`, true every tick). WIRED: the three
+//! `NpcKind` members exist (`npc.rs`, the data wave), the style table
+//! maps them to aiStyle 23 (`(NpcKind::CursedHammer, 23)` /
+//! `(NpcKind::EnchantedSword, 23)`), and `Npc::axis_style23`
+//! (`npc.rs`, the `23 => self.axis_style23` arm) rides this fn with the
+//! per-type light + the raw both-flags integration.
 //!
 //! ## The machine
 //!
@@ -60,7 +60,7 @@
 //! the witness `the_style23_arm_draws_no_rng` pins a `UnifiedRandom`
 //! state across the launch, drift, spin and justHit ticks (written,
 //! not run).
-#![allow(dead_code)] // UNWIRED (W4-d25): the three kinds + the axis claim are the wiring step
+#![allow(dead_code)] // data rows only (the three WeaponDefaults consts)
 
 use crate::npc::Npc;
 use crate::npc_target::{target_closest, TargetCandidate};
@@ -262,8 +262,9 @@ mod tests {
         }
     }
 
-    /// A stand-in body with the weapons' shared 40×40 box (the kinds
-    /// are unported; the machine is stat-identical across the three).
+    /// A stand-in body with the weapons' shared 40×40 box (the witness
+    /// drives the pure fn by vanilla type id; the machine is
+    /// stat-identical across the three kinds).
     fn weapon(x: f32, y: f32) -> Npc {
         let mut n = Npc::new(NpcKind::DemonEye, x, y, 1, 0.0);
         n.size_override = Some((40.0, 40.0));

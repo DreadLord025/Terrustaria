@@ -47,12 +47,12 @@ pub const UNBREAKABLE_WALL: u16 = 350;
 /// global passes the port runs are named; every other feature falls through
 /// `Other` (no entrance refuses it).
 ///
-/// The chest gate is the only caller today; the other identities are kept so
-/// the term mirrors the C# override table and a future pass can opt in without
-/// re-deriving it.
+/// The chest, bookshelf, painting and spike gates pass their identity here;
+/// the remaining arms are kept so the term mirrors the C# override table and a
+/// future pass can opt in without re-deriving it.
 #[expect(
     dead_code,
-    reason = "only the basic-chest gate threads its feature identity today"
+    reason = "the chest/bookshelf/painting/spike gates construct their identities; the remaining arms only mirror the C# override table"
 )]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum FeatureKind {
@@ -62,6 +62,42 @@ pub(crate) enum FeatureKind {
     Paintings,
     Spikes,
     Other,
+}
+
+/// [`DungeonFootprint::can_generate_at_feature`]'s inputs beyond the footprint:
+/// `DungeonData.dungeonEntrance`'s bounds + type (`DungeonData.cs:134-137`) and
+/// the room-style veto a `DungeonRoom` contributes to
+/// `CanGenerateFeatureAt` (`DungeonData.cs:157-164`).
+///
+/// The live `generate_dungeon` call site predates this threading
+/// (`dungeon.rs:2995` passes neither), so [`place_spikes`] runs with the neutral
+/// default — the C# term then reduces to `true`, exactly the old behaviour. A
+/// caller that has the entrance/room records must use
+/// [`place_spikes_scoped`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct SpikeGate {
+    /// `data.dungeonEntrance.Bounds` — `right`/`bottom` exclusive.
+    pub entrance: Option<(i32, i32, i32, i32)>,
+    /// `data.dungeonEntrance`'s concrete type; Dome/Tower refuse
+    /// `DungeonGlobalSpikes` inside their box (`DomeDungeonEntrance.cs:31-38`,
+    /// `TowerDungeonEntrance.cs:31-38`).
+    pub entrance_type: super::dungeon::DungeonEntranceType,
+    /// `DungeonRoom.CanGenerateFeatureAt`'s style term: LivingWood / Beehive
+    /// rooms return `false` for `DungeonGlobalSpikes`
+    /// (`DungeonGenerationStyles.cs:27-31`, `:41-51`). The port's crawler never
+    /// materialises room records for this pass, so the caller collapses the
+    /// per-room test to this flag.
+    pub room_refuses_spikes: bool,
+}
+
+impl Default for SpikeGate {
+    fn default() -> Self {
+        Self {
+            entrance: None,
+            entrance_type: super::dungeon::DungeonEntranceType::Legacy,
+            room_refuses_spikes: false,
+        }
+    }
 }
 
 /// The dungeon's bounding box, as `DungeonBounds` tracks it — `Left`/`Right`/
@@ -89,7 +125,9 @@ impl DungeonFootprint {
     /// hall/room *outer* boxes (`LegacyDungeonHall.cs:598-605`,
     /// `LegacyDungeonRoom.cs:160-168`), which `dungeon::generate_dungeon` now
     /// carries out directly (`accumulated_dungeon_bounds`). This wall-cell
-    /// bounding box is retained only as a scan-region helper.
+    /// bounding box is retained only as a scan-region helper. It follows the
+    /// exclusive `DungeonBounds` convention the callers use
+    /// (`r.range(fp.left, fp.right)`): `right`/`bottom` are the max cell + 1.
     pub fn scan(
         world: &World,
         region: (i32, i32, i32, i32),
@@ -103,9 +141,12 @@ impl DungeonFootprint {
             for x in x0.max(0)..x1.min(world.width) {
                 if world.tiles[world.index(x, y)].wall == wall {
                     left = left.min(x);
-                    right = right.max(x);
+                    // `DungeonBounds` stores the exclusive right/bottom
+                    // (`DungeonBounds.cs:53-99`); place_spikes consumes the
+                    // box as `r.range(fp.left, fp.right)`.
+                    right = right.max(x + 1);
                     top = top.min(y);
-                    bottom = bottom.max(y);
+                    bottom = bottom.max(y + 1);
                 }
             }
         }
@@ -174,11 +215,11 @@ impl DungeonFootprint {
             return false;
         }
         // `Main.tileFrameImportant[tile.type]` is a *static* TileID table in
-        // the C#; the port's `World.frame_important` is a per-world mirror of
-        // the placed objects (`framing.rs` clones it), and the dungeon's own
-        // `fill_brick` marks every brick it writes in it. Ask the tile data
-        // table instead, so a brick is (correctly) not frame-important.
-        if frame_important_kind(t.kind) || crate::tileobject::tile_cut(t.kind) {
+        // the C# (`DungeonGlobalSpikes.cs:237`); the port's boot truth for it
+        // is `tileobject::frame_important`, NOT the per-world
+        // `World.frame_important` mirror (`framing.rs` clones it, and the
+        // dungeon's own `fill_brick` marks every brick it writes in it).
+        if crate::tileobject::frame_important(t.kind) || crate::tileobject::tile_cut(t.kind) {
             return false;
         }
         // `DungeonUtils.IsConsideredCrackedDungeonTile` (`DungeonGlobalSpikes.cs:240`)
@@ -209,11 +250,6 @@ fn entrance_allows(
         }
         super::dungeon::DungeonEntranceType::Legacy => true,
     }
-}
-
-/// `Main.tileFrameImportant[type]` from the port's static tile-object table.
-fn frame_important_kind(kind: u16) -> bool {
-    crate::tileobject::def_for_tile(kind).is_some_and(|d| d.frame_important)
 }
 
 fn in_world(world: &World, x: i32, y: i32, margin: i32) -> bool {
@@ -255,8 +291,13 @@ fn make_spike(world: &mut World, x: i32, y: i32, kind: u16) {
     mark_important(world, kind);
 }
 
+/// Mirrors `Main.tileFrameImportant` into the world's per-world
+/// `frame_important` table, but only for kinds the static table marks: the
+/// C# spike write (`DungeonGlobalSpikes.cs:81-92`) never touches
+/// `Main.tileFrameImportant`, so 48/232 must not appear in the mirror
+/// (`registry.rs` `FRAME_IMPORTANT[48]`/`[232]` are false).
 fn mark_important(world: &mut World, kind: u16) {
-    if world.frame_important.len() > kind as usize {
+    if crate::tileobject::frame_important(kind) && world.frame_important.len() > kind as usize {
         world.frame_important[kind as usize] = true;
     }
 }
@@ -285,7 +326,18 @@ fn mark_important(world: &mut World, kind: u16) {
 /// either way, the double-draw quirk kept verbatim). A classic world
 /// burns the same single draw per attempt as before.
 ///
+/// `data.Type == DungeonType.DualDungeon` widens the scan cell's wall test to
+/// `DungeonUtils.IsConsideredDungeonWall` and turns the wall-87 (Temple) cell
+/// into a wooden spike with the two-tile tail suppressed (`:49-58`, ceiling
+/// twin `:146-155`). The port reads the same `dualDungeons` micro-seed flag
+/// `generate_dungeon` derives `dual` from (`dungeon.rs`, the
+/// `MicroSeedFlags::DUAL_DUNGEONS` read in `generate_dungeon_with_setup`).
+///
 /// Returns the number of runs placed (the C#'s `num5`), for tests.
+///
+/// Without the `dungeonEntrance`/room records this is the neutral gate
+/// ([`SpikeGate::default`]); [`place_spikes_scoped`] carries the full
+/// `DungeonData.CanGenerateFeatureAt` terms.
 pub fn place_spikes(
     world: &mut World,
     fp: &DungeonFootprint,
@@ -297,16 +349,54 @@ pub fn place_spikes(
     gen_pos_y: i32,
     r: &mut HallSeed,
 ) -> usize {
+    place_spikes_scoped(
+        world,
+        fp,
+        world_surface,
+        global_feature_scalar,
+        good_world,
+        drunk,
+        no_surface,
+        gen_pos_y,
+        SpikeGate::default(),
+        r,
+    )
+}
+
+/// [`place_spikes`] with the `DungeonData` context the C# gate reads:
+/// the entrance box/type and the room-style veto ([`SpikeGate`]).
+#[allow(clippy::too_many_arguments)]
+pub fn place_spikes_scoped(
+    world: &mut World,
+    fp: &DungeonFootprint,
+    world_surface: f64,
+    global_feature_scalar: f64,
+    good_world: bool,
+    drunk: bool,
+    no_surface: bool,
+    gen_pos_y: i32,
+    gate: SpikeGate,
+    r: &mut HallSeed,
+) -> usize {
     if fp.right <= fp.left || fp.bottom <= fp.top {
         return 0;
     }
-    if (world_surface as i32) + 25 >= fp.bottom {
-        return 0; // the C# would draw `Next(lo, hi)` with `lo >= hi`.
-    }
-    // The redrawn range's own empty-range guard (the same convention).
-    if (drunk || no_surface) && gen_pos_y + 25 >= fp.bottom {
+    // `Next(lo, hi)` with `lo > hi` throws in the C# (`UnifiedRandom.cs:121-126`);
+    // the port bails there. `lo == hi` does NOT bail: the C# still burns one
+    // `Sample()` draw and returns `lo` (`:127-133`, the port's
+    // `unified_random::next_range`), so the equal case falls through and
+    // `r.range(surface + 25, bottom)` consumes the draw like the reference.
+    if (world_surface as i32) + 25 > fp.bottom {
         return 0;
     }
+    // The redrawn range's own `lo > hi` guard (the C# throws there too; the
+    // equal range is drawn).
+    if (drunk || no_surface) && gen_pos_y + 25 > fp.bottom {
+        return 0;
+    }
+    let dual = world
+        .micro_seeds
+        .contains(crate::seeds::MicroSeedFlags::DUAL_DUNGEONS);
     let num2 = world.width as f32 / 4200.0;
     // `(int)((double)(42f * num2) * Math.Max(1.0, scalar * 0.25))` — the
     // constant product is computed in f32 (`DungeonGlobalSpikes.cs:31`), then
@@ -316,12 +406,44 @@ pub fn place_spikes(
     if good_world {
         num6 *= 3;
     }
-    let mut total = spikes_floor(world, fp, world_surface, num6, drunk || no_surface, gen_pos_y, r);
-    total += spikes_ceiling(world, fp, world_surface, num6, no_surface, gen_pos_y, r);
+    let mut total = spikes_floor(
+        world,
+        fp,
+        world_surface,
+        num6,
+        drunk || no_surface,
+        gen_pos_y,
+        dual,
+        gate,
+        r,
+    );
+    total += spikes_ceiling(world, fp, world_surface, num6, no_surface, gen_pos_y, dual, gate, r);
     total
 }
 
+/// The C#'s `data.CanGenerateFeatureAt(this, x, y)` inside a spike arm: the
+/// `DungeonEntrance` term (`DungeonData.cs:134-137`) plus the room-style veto
+/// (`DungeonData.cs:157-164`).
+fn spike_arm_allows(
+    world: &World,
+    fp: &DungeonFootprint,
+    x: i32,
+    y: i32,
+    gate: SpikeGate,
+) -> bool {
+    !gate.room_refuses_spikes
+        && fp.can_generate_at_feature(
+            world,
+            x,
+            y,
+            FeatureKind::Spikes,
+            gate.entrance,
+            gate.entrance_type,
+        )
+}
+
 /// The C#'s first `while (num5 < num6)` — floor spikes (`:36-129`).
+#[allow(clippy::too_many_arguments)]
 fn spikes_floor(
     world: &mut World,
     fp: &DungeonFootprint,
@@ -329,6 +451,8 @@ fn spikes_floor(
     num6: i32,
     redraw_from_gen_pos: bool,
     gen_pos_y: i32,
+    dual: bool,
+    gate: SpikeGate,
     r: &mut HallSeed,
 ) -> usize {
     let mut num3 = 0;
@@ -347,10 +471,16 @@ fn spikes_floor(
         let start_x = x0;
         let mut kind = SPIKE;
         let mut flag = true;
-        let flag2 = wall_is(world, x0, y, fp.wall);
-        if wall_is(world, x0, y, 87) {
-            kind = WOODEN_SPIKE;
-            flag = false;
+        let mut flag2 = wall_is(world, x0, y, fp.wall);
+        // `:49-58`: only a dual dungeon widens the wall test and turns the
+        // Temple wall (87) into a wooden spike with the two-tile tail off.
+        if dual {
+            flag2 = in_world(world, x0, y, 0)
+                && is_dungeon_wall(world.tiles[world.index(x0, y)].wall);
+            if wall_is(world, x0, y, 87) {
+                kind = WOODEN_SPIKE;
+                flag = false;
+            }
         }
         if flag2 && !active(world, x0, y) {
             let mut step = 1;
@@ -378,7 +508,9 @@ fn spikes_floor(
                     && !active(world, x, y - step)
                     && budget > 0
                 {
-                    if !fp.can_generate_at(world, x, y) || !fp.can_generate_at(world, x, y - step) {
+                    if !spike_arm_allows(world, fp, x, y, gate)
+                        || !spike_arm_allows(world, fp, x, y - step, gate)
+                    {
                         x -= 1;
                         budget = 0;
                         continue;
@@ -403,7 +535,9 @@ fn spikes_floor(
                     && !active(world, x, y - step)
                     && budget > 0
                 {
-                    if !fp.can_generate_at(world, x, y) || !fp.can_generate_at(world, x, y - step) {
+                    if !spike_arm_allows(world, fp, x, y, gate)
+                        || !spike_arm_allows(world, fp, x, y - step, gate)
+                    {
                         x += 1;
                         budget = 0;
                         continue;
@@ -430,6 +564,7 @@ fn spikes_floor(
 
 /// The C#'s second `while (num5 < num6)` — ceiling spikes (`:133-244`): the
 /// scan tile walks *horizontally* to a wall and the run grows vertically.
+#[allow(clippy::too_many_arguments)]
 fn spikes_ceiling(
     world: &mut World,
     fp: &DungeonFootprint,
@@ -437,6 +572,8 @@ fn spikes_ceiling(
     num6: i32,
     no_surface: bool,
     gen_pos_y: i32,
+    dual: bool,
+    gate: SpikeGate,
     r: &mut HallSeed,
 ) -> usize {
     let mut num3 = 0;
@@ -457,10 +594,15 @@ fn spikes_ceiling(
         let start_y = y0;
         let mut kind = SPIKE;
         let mut flag = true;
-        let flag2 = wall_is(world, x, y0, fp.wall);
-        if wall_is(world, x, y0, 87) {
-            kind = WOODEN_SPIKE;
-            flag = false;
+        let mut flag2 = wall_is(world, x, y0, fp.wall);
+        // `:146-155`: the ceiling half's twin of the dual-dungeon gate.
+        if dual {
+            flag2 = in_world(world, x, y0, 0)
+                && is_dungeon_wall(world.tiles[world.index(x, y0)].wall);
+            if wall_is(world, x, y0, 87) {
+                kind = WOODEN_SPIKE;
+                flag = false;
+            }
         }
         if flag2 && !active(world, x, y0) {
             let mut step = 1;
@@ -488,7 +630,9 @@ fn spikes_ceiling(
                     && !active(world, x - step, y)
                     && budget > 0
                 {
-                    if !fp.can_generate_at(world, x, y) || !fp.can_generate_at(world, x - step, y) {
+                    if !spike_arm_allows(world, fp, x, y, gate)
+                        || !spike_arm_allows(world, fp, x - step, y, gate)
+                    {
                         y -= 1;
                         budget = 0;
                         continue;
@@ -513,7 +657,9 @@ fn spikes_ceiling(
                     && !active(world, x - step, y)
                     && budget > 0
                 {
-                    if !fp.can_generate_at(world, x, y) || !fp.can_generate_at(world, x - step, y) {
+                    if !spike_arm_allows(world, fp, x, y, gate)
+                        || !spike_arm_allows(world, fp, x - step, y, gate)
+                    {
                         y += 1;
                         budget = 0;
                         continue;
@@ -763,6 +909,82 @@ fn place_chand(world: &mut World, x: i32, y: i32, kind: u16, style: i32) {
     }
 }
 
+/// `Main.tile[x, y]` when the cell is inside the world.
+fn tile_opt(world: &World, x: i32, y: i32) -> Option<&Tile> {
+    if in_world(world, x, y, 0) {
+        Some(&world.tiles[world.index(x, y)])
+    } else {
+        None
+    }
+}
+
+/// `TileFrameImportant`'s switch arm (`WorldGen.cs:86500-86568`): the switch's
+/// `frameX` follows its anchor — `0` with a solid floor below, `18` on a left
+/// wall/beam, `36` on a right wall/beam, and `54` on the bare dungeon wall.
+/// `frameY` stays 0 (`PlaceTile`'s case 136 falls to the inner default
+/// `WorldGen.cs:60831-60833`, leaving the fresh tile's `frameY`).
+fn switch_frame_x(world: &World, x: i32, y: i32) -> i16 {
+    // `:86521-86551`: `num` is only taken from an nactive, unsloped,
+    // non-half-brick below tile, and it must be a solid, non-solid-top floor.
+    if let Some(below) = tile_opt(world, x, y + 1) {
+        if below.active()
+            && !below.inactive()
+            && !below.half_brick()
+            && !below.top_slope()
+            && solid_kind(below.kind)
+            && !crate::torch::no_attach_pub(below.kind)
+            && (below.slope() == 0 || below.bottom_slope())
+        {
+            return 0;
+        }
+    }
+    // `:86553-86556`: the left wall (solid, beam, or the tree-trunk triple).
+    let left = tile_opt(world, x - 1, y);
+    if let Some(left) = left {
+        let solid_left = left.active()
+            && !left.inactive()
+            && (left.left_slope() || left.slope() == 0)
+            && !left.half_brick()
+            && solid_kind(left.kind)
+            && !crate::torch::no_attach_pub(left.kind);
+        let beam_left = left.active()
+            && !left.inactive()
+            && crate::tiledata::SET_IS_BEAM.has(left.kind);
+        let tree_left = left.active()
+            && !left.inactive()
+            && crate::torch::is_tree_type(left.kind as i32)
+            && crate::torch::is_tree_type(kind_at(world, x - 1, y - 1) as i32)
+            && crate::torch::is_tree_type(kind_at(world, x - 1, y + 1) as i32);
+        if solid_left || beam_left || tree_left {
+            return 18;
+        }
+    }
+    // `:86557-86560`: the right wall (solid, beam, or the tree-trunk triple).
+    let right = tile_opt(world, x + 1, y);
+    if let Some(right) = right {
+        let solid_right = right.active()
+            && !right.inactive()
+            && (right.right_slope() || right.slope() == 0)
+            && !right.half_brick()
+            && solid_kind(right.kind)
+            && !crate::torch::no_attach_pub(right.kind);
+        let beam_right = right.active()
+            && !right.inactive()
+            && crate::tiledata::SET_IS_BEAM.has(right.kind);
+        let tree_right = right.active()
+            && !right.inactive()
+            && crate::torch::is_tree_type(right.kind as i32)
+            && crate::torch::is_tree_type(kind_at(world, x + 1, y - 1) as i32)
+            && crate::torch::is_tree_type(kind_at(world, x + 1, y + 1) as i32);
+        if solid_right || beam_right || tree_right {
+            return 36;
+        }
+    }
+    // `:86561-86564`: `wall > 0`, which the caller's dungeon-wall test
+    // guarantees (the C# kills the tile on the `wall == 0` arm instead).
+    54
+}
+
 /// `DungeonGlobalLights.Lights_GenerateSwitch` (`DungeonGlobalLights.cs:187-211`):
 /// find a reachable spot below the light, place a switch (136), wire the
 /// L-shaped path to the light's tile and sometimes flip the light's frames
@@ -787,10 +1009,11 @@ fn lights_generate_switch(world: &mut World, x: i32, y: i32, r: &mut HallSeed) {
             && (is_dungeon_tile(kind_at(world, sx - 1, sy))
                 || is_dungeon_tile(kind_at(world, sx + 1, sy)))
         {
+            let frame_x = switch_frame_x(world, sx, sy);
             let i = world.index(sx, sy);
             world.tiles[i].kind = SWITCH;
             world.tiles[i].flags |= FLAG_ACTIVE;
-            world.tiles[i].frame_x = 0;
+            world.tiles[i].frame_x = frame_x;
             world.tiles[i].frame_y = 0;
             mark_important(world, SWITCH);
         }
@@ -879,7 +1102,13 @@ pub fn place_lights(
                 let mut flag = false;
                 for i in (x - 15)..(x + 15) {
                     for j in (y2 - 15)..(y2 + 15) {
-                        if in_world(world, i, j, 0) && matches!(kind_at(world, i, j), LANTERN | CHANDELIER)
+                        // `DungeonGlobalLights.cs:48` requires `i > 0 && j > 0`
+                        // (the C# also bounds the far side; `in_world` covers
+                        // that) — column/row 0 are never seeded.
+                        if i > 0
+                            && j > 0
+                            && in_world(world, i, j, 0)
+                            && matches!(kind_at(world, i, j), LANTERN | CHANDELIER)
                         {
                             flag = true;
                             break;
@@ -1109,8 +1338,21 @@ fn solid_for_trap(world: &World, x: i32, y: i32) -> bool {
     solid(world, x, y)
 }
 
-/// `WorldGen.Place1x2Top`'s sibling for a 1x1 frame-important object:
-/// `WorldGen.PlaceTile(x, y, kind, style)` writes `frame_x = style * 18`.
+/// `WorldGen.SolidTile2` (`WorldGen.cs:71253-71266`): active, solid, unsloped,
+/// not a half brick and not actuated. A null (out-of-world) tile counts as
+/// solid in the C#.
+fn solid_tile_2(world: &World, x: i32, y: i32) -> bool {
+    let Some(t) = tile_opt(world, x, y) else {
+        return true;
+    };
+    t.active() && solid_kind(t.kind) && t.slope() == 0 && !t.half_brick() && !t.inactive()
+}
+
+/// `WorldGen.Place1x1`'s frame arm (`WorldGen.cs:45656-45671`): the three
+/// vertical-style tiles put the style in `frame_x`; everything else — the 135
+/// plates and 137 dart traps this pass writes — puts it in `frame_y` and
+/// leaves `frame_x` alone, so a plate is read back from `frameY / 18`
+/// (`WorldGen.cs:66205-66206`).
 fn place_1x1(world: &mut World, x: i32, y: i32, kind: u16, style: u16) {
     if !in_world(world, x, y, 0) {
         return;
@@ -1118,8 +1360,15 @@ fn place_1x1(world: &mut World, x: i32, y: i32, kind: u16, style: u16) {
     let i = world.index(x, y);
     world.tiles[i].kind = kind;
     world.tiles[i].flags |= FLAG_ACTIVE;
-    world.tiles[i].frame_x = (style * 18) as i16;
-    world.tiles[i].frame_y = 0;
+    match kind {
+        36 | 144 | 239 => {
+            world.tiles[i].frame_x = (style * 18) as i16;
+            world.tiles[i].frame_y = 0;
+        }
+        _ => {
+            world.tiles[i].frame_y = (style * 18) as i16;
+        }
+    }
     mark_important(world, kind);
 }
 
@@ -1205,6 +1454,14 @@ fn nactive(world: &World, x: i32, y: i32) -> bool {
 /// (137) in the wall found 5..50 tiles to one side, and the wire run between
 /// them.
 pub fn place_dart_trap(world: &mut World, x2: i32, y2: i32, r: &mut HallSeed) -> bool {
+    // `WorldGen.cs:8874-8877`: `SecretSeed.Variations.actuallyNoTrapsForRealIMeanIt`
+    // short-circuits `placeTrap` to a counted success (nothing is placed).
+    if world
+        .micro_seeds
+        .contains(crate::seeds::MicroSeedFlags::ACTUALLY_NO_TRAPS)
+    {
+        return true;
+    }
     if !trap_can_continue(world, x2, y2) {
         return false;
     }
@@ -1230,8 +1487,11 @@ pub fn place_dart_trap(world: &mut World, x2: i32, y2: i32, r: &mut HallSeed) ->
         }
     }
     num -= 1;
-    // A boulder (70) within 20 tiles already owns this corner.
-    if is_tile_nearby(world, x2, num, 70, 20) {
+    // A boulder (70) within 20 tiles already owns this corner — unless the
+    // No-Traps seed disabled the boulder pass (`WorldGen.cs:8914`:
+    // `!noTrapsWorldGen && IsTileNearby(x2, num, 70, 20)`).
+    let no_traps = world.seeds.contains(crate::seeds::SeedFlags::NO_TRAPS);
+    if !no_traps && is_tile_nearby(world, x2, num, 70, 20) {
         return false;
     }
     if !in_world(world, x2, num, 0) {
@@ -1342,15 +1602,32 @@ pub fn place_dart_trap(world: &mut World, x2: i32, y2: i32, r: &mut HallSeed) ->
     } else {
         r.range(2, 4) as u16
     };
-    place_1x1(world, x2, num, PRESSURE_PLATE, plate_style);
-    // `WorldGen.KillTile(wall_x, num11)` — the dart carves its own niche.
-    {
-        let i = world.index(wall_x, num11);
-        let wall = world.tiles[i].wall;
-        world.tiles[i] = Tile::default();
-        world.tiles[i].wall = wall;
+    // `WorldGen.Place1x1`'s seat gate (`WorldGen.cs:45652`): the plate only
+    // lands on a `SolidTile2` seat in an inactive cell. The dart below goes
+    // through `PlaceTile`'s case-137 default arm, which has no such gate.
+    if in_world(world, x2, num, 2) && !active(world, x2, num) && solid_tile_2(world, x2, num + 1) {
+        place_1x1(world, x2, num, PRESSURE_PLATE, plate_style);
     }
+    // `PlaceTile`'s case-135 arm runs `SquareTileFrame(i, j)` right after
+    // `Place1x1` (`WorldGen.cs:60727-60736`), regardless of whether the seat
+    // gate inside `Place1x1` placed anything; for 135 it dispatches `Check1x1`
+    // (`:87162`).
+    crate::edit::square_tile_frame_default_legacy(world, x2, num);
+    // `WorldGen.KillTile(wall_x, num11)` (`WorldGen.cs:9110`) — the dart
+    // carves its own niche. `KillTile` only clears `type`/`active` and keeps
+    // the wall and the liquid state (`WorldGen.cs:64145-64160`), unlike a
+    // `Tile::default()` wipe, which would drop the liquid/flags.
+    crate::edit::kill_tile_legacy(world, wall_x, num11, true);
+    // `KillTile` leaves `frameX = -1`/`frameY = -1` (`WorldGen.cs:64516-64517`).
+    // `PlaceTile` opens with `tile.Clear(TileDataType.Tile)` on the inactive
+    // cell (`:60073-60075`), which resets them to the fresh-tile 0; mirror that
+    // before the case-137 arm writes `frameY = 18 * style` (`:60347-60351`).
+    let wall_i = world.index(wall_x, num11);
+    world.tiles[wall_i].frame_x = 0;
     place_1x1(world, wall_x, num11, DART_TRAP, 0);
+    // `PlaceTile`'s trailing `SquareTileFrame(i, j)` (`WorldGen.cs:60852-
+    // 60854`), before the caller's facing nudge below.
+    crate::edit::square_tile_frame_default_legacy(world, wall_x, num11);
     if from_left {
         let i = world.index(wall_x, num11);
         world.tiles[i].frame_x += 18;
@@ -1551,6 +1828,11 @@ pub fn place_banners(
         let idx = idx * 2 + r.next(2) as usize;
         let style = banner_styles[idx.min(banner_styles.len() - 1)];
         place_banner(world, x, y, BANNER, style);
+        // `WorldGen.PlaceTile(..., 91, ...)` runs `SquareTileFrame(i, j)` after
+        // `PlaceBanner` (`WorldGen.cs:60713-60716`); for 91 that dispatches
+        // `CheckBanner` (`:87292-87294`), a support test `place_banner` already
+        // passed.
+        crate::edit::square_tile_frame_default_legacy(world, x, y);
         if kind_at(world, x, y) == BANNER {
             placed += 1;
         }
@@ -1640,15 +1922,22 @@ mod tests {
 
     /// `DungeonGlobalSpikes.Spikes`: the floor half grows runs on the floor
     /// line (`:68-91`) — the support rows stay brick and the spikes stand one
-    /// and two tiles above them.
+    /// and two tiles above them — while its reverse `step = -1` walk climbs to
+    /// the ceiling brick and grows the run down (`:61-68`). `spikes_ceiling`
+    /// cannot place in this flat room (no wall column for its horizontal walk)
+    /// and has its own witness in
+    /// `the_ceiling_spike_run_grows_from_the_horizontal_walk`.
     #[test]
     fn the_floor_spike_run_stands_on_the_floor() {
         let (mut w, fp) = room(4200, 80);
         let mut r = HallSeed::new(0x5EED);
         let placed = place_spikes(&mut w, &fp, 40.0, 1.0, false, false, false, 40, &mut r);
-        assert!(placed > 0, "the pass places runs");
+        // `42 * 4200 / 4200` runs for each half; both halves reach the budget
+        // (the ceiling half cannot place in this flat room, so its timeout arm
+        // keeps counting up to 42), i.e. `DungeonGlobalSpikes.cs:37`/`:134`.
+        assert_eq!(placed, 84, "two halves of 42 runs");
         let mut on_floor = 0;
-        let mut on_ceiling = 0;
+        let mut on_reverse_floor = 0;
         for y in 0..w.height {
             for x in 0..w.width {
                 let t = w.tiles[w.index(x, y)];
@@ -1660,19 +1949,128 @@ mod tests {
                         );
                         on_floor += 1;
                     } else {
-                        // The ceiling half's runs (`:157-235`) sit one and two
-                        // tiles *below* the ceiling row.
+                        // These are the floor half's reverse `step = -1` runs
+                        // (`:61-68` -> `:68-91`), NOT the ceiling half: the
+                        // walk climbs to the ceiling brick (=26) and grows the
+                        // run down, so 26..28 is the ceiling row and the two
+                        // tiles below it.
                         assert!(
                             (26..=28).contains(&y),
-                            "a ceiling spike at ({x},{y}) is off the ceiling line"
+                            "a reverse floor spike at ({x},{y}) is off the ceiling row"
                         );
-                        on_ceiling += 1;
+                        on_reverse_floor += 1;
                     }
                 }
             }
         }
         assert!(on_floor > 0, "the floor half writes its runs");
-        assert!(on_ceiling > 0, "and the ceiling half writes its own");
+        assert!(
+            on_reverse_floor > 0,
+            "the floor half's reverse step = -1 walk writes the ceiling-row runs"
+        );
+    }
+
+    /// `DungeonData.CanGenerateFeatureAt`'s entrance term
+    /// (`DungeonData.cs:134-137`): a Dome/Tower entrance refuses
+    /// `DungeonGlobalSpikes` inside its box (`DomeDungeonEntrance.cs:31-38`,
+    /// `TowerDungeonEntrance.cs:31-38`), so the arms stop before writing even
+    /// though the run itself is still counted (the C# `num5++` precedes the
+    /// per-cell gate, `DungeonGlobalSpikes.cs:66-71`).
+    #[test]
+    fn a_dome_entrance_refuses_the_spike_arms() {
+        let (mut w, fp) = room(4200, 80);
+        let mut r = HallSeed::new(0x5EED);
+        let gate = SpikeGate {
+            entrance: Some((0, 0, 4200, 120)),
+            entrance_type: crate::worldgen::dungeon::DungeonEntranceType::Dome,
+            room_refuses_spikes: false,
+        };
+        let placed =
+            place_spikes_scoped(&mut w, &fp, 40.0, 1.0, false, false, false, 40, gate, &mut r);
+        assert_eq!(placed, 84, "the runs are still counted");
+        assert_eq!(spike_count(&w), 0, "but no arm cell is written inside the Dome box");
+    }
+
+    /// The Legacy entrance refuses only the biome-chest pass
+    /// (`DungeonEntrance.cs:39-46`), so the spike pass behaves exactly as the
+    /// neutral gate.
+    #[test]
+    fn a_legacy_entrance_still_allows_the_spike_arms() {
+        let (mut w, fp) = room(4200, 80);
+        let mut r = HallSeed::new(0x5EED);
+        let gate = SpikeGate {
+            entrance: Some((0, 0, 4200, 120)),
+            entrance_type: crate::worldgen::dungeon::DungeonEntranceType::Legacy,
+            room_refuses_spikes: false,
+        };
+        let placed =
+            place_spikes_scoped(&mut w, &fp, 40.0, 1.0, false, false, false, 40, gate, &mut r);
+        assert_eq!(placed, 84, "the Legacy entrance refuses only biome chests");
+        assert!(spike_count(&w) > 0, "the arms write their runs");
+    }
+
+    /// The room-style term (`DungeonData.cs:157-164`): LivingWood / Beehive
+    /// rooms return `false` for `DungeonGlobalSpikes`
+    /// (`DungeonGenerationStyles.cs:27-31`, `:41-51`).
+    #[test]
+    fn a_spike_hostile_room_style_refuses_the_spike_arms() {
+        let (mut w, fp) = room(4200, 80);
+        let mut r = HallSeed::new(0x5EED);
+        let gate = SpikeGate {
+            room_refuses_spikes: true,
+            ..SpikeGate::default()
+        };
+        let placed =
+            place_spikes_scoped(&mut w, &fp, 40.0, 1.0, false, false, false, 40, gate, &mut r);
+        assert_eq!(placed, 84, "the runs are still counted");
+        assert_eq!(spike_count(&w), 0, "but a LivingWood/Beehive room vetoes every arm cell");
+    }
+
+    /// `DungeonGlobalSpikes.Spikes`: the ceiling half (`:133-244`) walks the
+    /// scan tile HORIZONTALLY to a wall column and grows the run vertically
+    /// along it. A flat room has no columns, so the fixture gets the same
+    /// three-wide pillars `w4_f24_r3` uses; the spikes on those columns can
+    /// only come from this pass.
+    #[test]
+    fn the_ceiling_spike_run_grows_from_the_horizontal_walk() {
+        let (mut w, fp) = room(4200, 80);
+        for bx in (200..4000).step_by(150) {
+            for dx in 0..3 {
+                for y in 27..80 {
+                    let i = w.index(bx + dx, y);
+                    w.tiles[i].kind = 41;
+                    w.tiles[i].flags |= FLAG_ACTIVE;
+                }
+            }
+        }
+        let mut r = HallSeed::new(0xCE11);
+        assert_eq!(
+            spikes_ceiling(
+                &mut w,
+                &fp,
+                40.0,
+                42,
+                false,
+                40,
+                false,
+                SpikeGate::default(),
+                &mut r
+            ),
+            42,
+            "the ceiling half completes its 42-run budget"
+        );
+        let mut on_wall = 0;
+        for bx in (200..4000).step_by(150) {
+            for dx in 0..3 {
+                for y in 0..w.height {
+                    let t = w.tiles[w.index(bx + dx, y)];
+                    if t.kind == SPIKE && t.active() {
+                        on_wall += 1;
+                    }
+                }
+            }
+        }
+        assert!(on_wall > 0, "the ceiling half writes its own runs on the wall columns");
     }
 
     /// `DungeonGlobalLights.Lights`: a lantern hangs two rows under a dungeon
@@ -1683,7 +2081,9 @@ mod tests {
         let mut r = HallSeed::new(0x11);
         let styles = DungeonLightStyles::roll(fp.wall, 27, &mut r);
         let placed = place_lights(&mut w, &fp, None, &styles, 1.0, &mut r);
-        assert!(placed > 0, "the pass places lights");
+        // `(int)(28f * 4200 / 4200 * 1.0)`, and the attempt timeout
+        // (`DungeonGlobalLights.cs:153-157`) makes the count exact.
+        assert_eq!(placed, 28, "the 4200-wide light budget");
         let mut lanterns = 0;
         for y in 0..w.height {
             for x in 0..w.width {
@@ -1755,6 +2155,16 @@ mod tests {
         );
         // Both flanks are dungeon brick (the nook test).
         assert!(w.tiles[w.index(sx - 1, sy)].kind == 41 && w.tiles[w.index(sx + 1, sy)].kind == 41);
+        // The switch's frame follows its anchor, not a hard-coded 0
+        // (`WorldGen.cs:86521-86524` finds no solid below, `:86553-86555`
+        // takes the solid left neighbour -> frameX 18; `PlaceTile`'s case 136
+        // never writes frameY).
+        let placed_switch = w.tiles[w.index(sx, sy)];
+        assert_eq!(
+            placed_switch.frame_x, 18,
+            "the left-wall anchor picks frameX 18"
+        );
+        assert_eq!(placed_switch.frame_y, 0, "case 136 leaves frameY 0");
         // The wire walk sets the switch's cell and walks x-then-y to the
         // light's tile (`DungeonGlobalLights.cs:203-216`; the light sits at
         // (30, 62)).
@@ -1786,6 +2196,29 @@ mod tests {
         let pink = DungeonLightStyles::roll(9, 29, &mut r);
         assert_eq!(pink.wall_variants, [9, 96, 97]);
         assert_eq!(pink.chandelier_style, 29);
+        // The draw ledger (`DungeonCrawler.cs:571-579`): shelf styles FIRST
+        // (`roll_shelf_styles`, 3+ `Next(9, 13)` with dedupe), then the three
+        // `Next(7)` lantern styles with their dedupe loops, then the single
+        // `Next(4)` skewed-entrance roll. Mirror that order on a fresh stream
+        // so reordering the shelf draw or dropping `Next(4)` fails here.
+        let mut oracle = HallSeed::new(5);
+        let shelf = crate::worldgen::dungeon_room_content::roll_shelf_styles(&mut oracle);
+        let mut lantern = [0i32; 3];
+        lantern[0] = oracle.next(7) as i32;
+        lantern[1] = oracle.next(7) as i32;
+        while lantern[1] == lantern[0] {
+            lantern[1] = oracle.next(7) as i32;
+        }
+        lantern[2] = oracle.next(7) as i32;
+        while lantern[2] == lantern[0] || lantern[2] == lantern[1] {
+            lantern[2] = oracle.next(7) as i32;
+        }
+        let use_skewed = oracle.next(4) == 0;
+        let mut paced = HallSeed::new(5);
+        let blue2 = DungeonLightStyles::roll(7, 27, &mut paced);
+        assert_eq!(blue2.shelf, shelf, "the shelf draw comes first");
+        assert_eq!(blue2.lantern, lantern, "the lantern draws follow the shelf");
+        assert_eq!(blue2.use_skewed, use_skewed, "Next(4) closes the ledger");
     }
 
     /// `WorldGen.PlaceChand`'s 3x3 write with its frame math
@@ -1852,7 +2285,22 @@ mod tests {
         let mut r = HallSeed::new(0x7A11);
         let styles = DungeonLightStyles::roll(fp.wall, 27, &mut r);
         assert_eq!(styles.wall_variants, [7, 94, 95]);
+        // The documented ledger is five rounds x three variants x three draws
+        // = 45 (`DungeonGlobalWallVariants.cs:29-35`): an oracle clone
+        // advanced exactly 45 draws must leave the same stream position the
+        // pass does. One round (9 draws) would diverge here.
+        let mut oracle = r.clone();
+        for _ in 0..45 {
+            oracle.next(1);
+        }
         let seeds = wall_variants(&mut w, &fp, None, styles.wall_variants, 40.0, &mut r);
+        for _ in 0..8 {
+            assert_eq!(
+                r.next(1_000_000),
+                oracle.next(1_000_000),
+                "the five-round, 45-draw ledger"
+            );
+        }
         assert!(seeds > 0, "the pass seeds fills inside the dungeon");
         let mut painted = 0usize;
         let mut stray = 0usize;
@@ -1867,9 +2315,10 @@ mod tests {
         assert_eq!(stray, 0, "no other colour's variants");
     }
 
-    /// The entrance keeps its own brick wall (`:93-101`): a fill seeded
-    /// outside the entrance never repaints a cell inside it whose wall is not
-    /// the base brick wall.
+    /// The entrance keeps its own brick wall (`DungeonGlobalWallVariants.cs:86-96`):
+    /// a fill seeded OUTSIDE the entrance must cross into it, and inside the
+    /// box only the entrance's own brick wall converts — a cell on a foreign
+    /// wall keeps it.
     #[test]
     fn the_entrance_keeps_the_wall_it_was_built_with() {
         let (mut w, fp) = corridor(120);
@@ -1884,7 +2333,14 @@ mod tests {
         }
         let i = w.index(20, 61);
         w.tiles[i].wall = 95;
-        spread_wall_dungeon(&mut w, &fp, entrance, 20, 62, 94, true);
+        // Seed left of the entrance (x = 5 < 10): the fill has to cross the
+        // box border, exercising BOTH arms of the C#'s entrance branch.
+        spread_wall_dungeon(&mut w, &fp, entrance, 5, 61, 94, true);
+        assert_eq!(
+            w.tiles[w.index(12, 61)].wall,
+            94,
+            "the fill crosses into the entrance on the base wall"
+        );
         assert_eq!(
             w.tiles[w.index(20, 61)].wall,
             95,
@@ -1894,13 +2350,30 @@ mod tests {
     }
 
 
+    /// `World::new` leaves the frame-important mirror empty (`world.rs:1189`
+    /// pushes `Vec::new()`), but the C#'s `Main.tileFrameImportant` is a boot
+    /// static populated before `WorldGen.Reset` (`Main.cs:7663-7687`), and the
+    /// port's generated worlds size/populate it in
+    /// `worldgen::pipeline::boot_statics`. A fixture that runs the faithful
+    /// `PlaceTile` tail must mirror that boot: `TileFrame` KEEPS a
+    /// frame-important object's stored frames and only autotiles ordinary
+    /// blocks (`WorldGen.cs:82863-82877`), so an empty mirror turns the
+    /// just-placed banner/plate/dart (91/135/137, `PlaceTile` cases at
+    /// `WorldGen.cs:60713-60716`/`:60727-60736`, trailing `:60852-60854`) into
+    /// a block frame inside `SquareTileFrame`.
+    fn framed_world(name: &str, width: i32, height: i32) -> World {
+        let mut w = World::new(name.to_string(), width, height);
+        w.frame_important = vec![false; crate::tiledata::TILE_COUNT];
+        w
+    }
+
     /// A corridor with the vertical brick pillars a dart trap needs on its
     /// sides: air rows 61-80, brick floor from row 81, brick pillars every
     /// `pillar` columns through the air band. The world is 400 rows tall so the
     /// trap's `maxTilesY - 300` underworld guard stays out of the way (the real
     /// dungeon sits far above it).
     fn trap_corridor(width: i32, pillar: i32) -> (World, DungeonFootprint) {
-        let mut w = World::new("trap-test".into(), width, 400);
+        let mut w = framed_world("trap-test", width, 400);
         for x in 0..width {
             for y in 0..400 {
                 let i = w.index(x, y);
@@ -1963,7 +2436,7 @@ mod tests {
             "the dart sits in a pillar ({dart:?})"
         );
         assert!(
-            (77..=80).contains(&dart.1),
+            (78..=80).contains(&dart.1),
             "at the plate's own row band ({dart:?})"
         );
         let t = w.tiles[w.index(dart.0, dart.1)];
@@ -1972,11 +2445,34 @@ mod tests {
             "the trap's facing frame ({})",
             t.frame_x
         );
-        let wires = (0..w.height)
-            .flat_map(|y| (0..w.width).map(move |x| (x, y)))
-            .filter(|&(x, y)| w.wires.get(x, y, crate::wiring::WireColor::Red))
-            .count();
-        assert!(wires > 0, "the plate and the trap are wired ({wires})");
+        // The plate and the dart are the two ends of ONE red-wire run
+        // (`WorldGen.cs:9129-9152`): walk the wire cells 4-connected from the
+        // plate's cell to the dart's cell. Counting wires anywhere in the
+        // world would not prove this specific pair is wired.
+        let mut frontier = vec![(plate.0, plate.1)];
+        let mut seen = std::collections::HashSet::new();
+        let mut wired_together = false;
+        while let Some((x, y)) = frontier.pop() {
+            if (x, y) == (dart.0, dart.1) {
+                wired_together = true;
+                break;
+            }
+            if !seen.insert((x, y)) {
+                continue;
+            }
+            for (nx, ny) in [(x - 1, y), (x + 1, y), (x, y - 1), (x, y + 1)] {
+                if in_world(&w, nx, ny, 0)
+                    && !seen.contains(&(nx, ny))
+                    && w.wires.get(nx, ny, crate::wiring::WireColor::Red)
+                {
+                    frontier.push((nx, ny));
+                }
+            }
+        }
+        assert!(
+            wired_together,
+            "the plate and the dart share one wire run ({plate:?} -> {dart:?})"
+        );
     }
 
     /// The trap refuses a room narrower than the dart's 5-tile minimum reach
@@ -2005,15 +2501,16 @@ mod tests {
         assert_eq!(placed, 8, "the 4200-wide budget");
         let darts = w.tiles.iter().filter(|t| t.kind == DART_TRAP && t.active()).count();
         assert!(darts > 0, "and at least one dart trap lands ({darts})");
-        // Every dart trap sits behind a plate's wire run.
+        // Aggregate sanity only: the specific plate<->dart wire run is
+        // witnessed by `a_dart_trap_lands_with_its_plate_and_wire`. A later
+        // trap's plate can land on an earlier trap's dart cell (the C# has no
+        // cross-trap protection either), so every dart comes from a plate but
+        // a plate may outlive its dart.
         let plates = w
             .tiles
             .iter()
             .filter(|t| t.kind == PRESSURE_PLATE && t.active())
             .count();
-        // A later trap's plate can land on an earlier trap's dart cell (the
-        // C# has no cross-trap protection either), so every dart comes from a
-        // plate but a plate may outlive its dart.
         assert!(
             plates >= darts && darts > 0,
             "each dart has a plate ({plates} vs {darts})"
@@ -2024,7 +2521,7 @@ mod tests {
     /// A corridor tall enough for banners: air rows 61-70, brick ceiling
     /// 58-60, brick floor 71+, dungeon wall 7 throughout.
     fn banner_corridor(width: i32) -> (World, DungeonFootprint) {
-        let mut w = World::new("banner-test".into(), width, 200);
+        let mut w = framed_world("banner-test", width, 200);
         for x in 0..width {
             for y in 0..200 {
                 let i = w.index(x, y);
@@ -2060,25 +2557,50 @@ mod tests {
             assert_eq!(t.frame_x, 13 * 18, "the style column");
             assert_eq!(t.frame_y as i32, row * 18, "row {row} of the sheet");
         }
-        // A banner needs a solid ceiling: mid-air and on the floor it refuses.
+        // A banner needs a solid ceiling; mid-air it refuses.
         place_banner(&mut w, 25, 65, BANNER, 13);
         assert_eq!(w.tiles[w.index(25, 65)].kind, 0, "no ceiling, no banner");
+        // Give (26,69) a solid ceiling at row 68: the three-row body then
+        // runs into the floor brick at row 71, so the `y + 2` term
+        // (`WorldGen.cs:46741`) is what refuses it.
+        let i = w.index(26, 68);
+        w.tiles[i].kind = 41;
+        w.tiles[i].flags |= FLAG_ACTIVE;
         place_banner(&mut w, 26, 69, BANNER, 13);
-        assert_eq!(w.tiles[w.index(26, 69)].kind, 0, "the floor blocks it");
+        assert_eq!(
+            w.tiles[w.index(26, 69)].kind,
+            0,
+            "the floor two rows below blocks it"
+        );
     }
 
     /// `DungeonGlobalBanners.Banners` (`DungeonGlobalBanners.cs:29-103`): the
-    /// banners hang under the dungeon's ceilings in the colour's styles
-    /// (`bannerStyles` 10..15 selected by the wall variant).
+    /// banners hang under the dungeon's ceilings in the colour's styles, and the
+    /// style index is `wall variant * 2 + Next(2)` (`:84-95`).
     #[test]
     fn the_banner_pass_hangs_the_dungeon_banners() {
         let (mut w, fp) = banner_corridor(4200);
+        // Three wall bands: the base wall and the two painted variants.
+        for x in 0..w.width {
+            let wall = if x < w.width / 3 {
+                7
+            } else if x < 2 * w.width / 3 {
+                94
+            } else {
+                95
+            };
+            for y in 0..w.height {
+                let i = w.index(x, y);
+                w.tiles[i].wall = wall;
+            }
+        }
+        // Sentinel styles so the wall -> index mapping is readable.
+        const STYLES: [i32; 6] = [100, 101, 102, 103, 104, 105];
         let mut r = HallSeed::new(0xBA);
-        const STYLES: [i32; 6] = [10, 11, 12, 13, 14, 15];
         let placed = place_banners(&mut w, &fp, [7, 94, 95], STYLES, 1.0, &mut r);
         assert!(placed > 0, "banners land");
-        assert!(placed <= 200, "the 4200-wide budget is 200 ({placed})");
         let mut cells = 0usize;
+        let mut per_wall = std::collections::HashMap::new();
         for y in 0..w.height {
             for x in 0..w.width {
                 let t = w.tiles[w.index(x, y)];
@@ -2087,7 +2609,18 @@ mod tests {
                 }
                 cells += 1;
                 let style = t.frame_x as i32 / 18;
-                assert!(STYLES.contains(&style), "a dungeon banner style ({style})");
+                let pair = match t.wall {
+                    7 => [100, 101],
+                    94 => [102, 103],
+                    95 => [104, 105],
+                    other => panic!("a banner on a non-dungeon wall ({other})"),
+                };
+                assert!(
+                    pair.contains(&style),
+                    "wall {} picks the styles {pair:?}, got {style}",
+                    t.wall
+                );
+                *per_wall.entry(t.wall).or_insert(0usize) += 1;
                 assert!(
                     (0..3).contains(&(t.frame_y as i32 / 18)),
                     "one of its three rows"
@@ -2095,16 +2628,127 @@ mod tests {
             }
         }
         assert_eq!(cells, placed * 3, "three cells per banner ({cells})");
+        // ~1/3 of the 200 attempts sample each band and ~10/31 of those reach
+        // the ceiling, so every band holds a banner (P(miss) ~ e^-21).
+        assert_eq!(per_wall.len(), 3, "all three wall variants are sampled");
+        assert!(per_wall.values().all(|&n| n > 0));
     }
 
-    /// The budget scales with the world width (`:18`).
+    /// A 21-wide banner fixture — `(int)(200f * 21 / 4200)` = 1 attempt — whose
+    /// whole box is a valid banner spot on `wall`: row 79 is the ceiling, row
+    /// 80 the banner row, `fp.top == 80`.
+    fn banner_probe(wall: u16) -> (World, DungeonFootprint) {
+        let mut w = framed_world("banner-probe", 21, 120);
+        for x in 0..21 {
+            for y in 0..120 {
+                let i = w.index(x, y);
+                w.tiles[i].wall = wall;
+                if y == 79 {
+                    w.tiles[i].kind = 41;
+                    w.tiles[i].flags |= FLAG_ACTIVE;
+                }
+            }
+        }
+        let fp = DungeonFootprint {
+            left: 8,
+            right: 13,
+            top: 80,
+            bottom: 81,
+            wall,
+            cracked: 481,
+        };
+        (w, fp)
+    }
+
+    /// The `wall variant * 2 + Next(2)` half of the banner style roll
+    /// (`DungeonGlobalBanners.cs:84-95`): the one-attempt probe exposes the
+    /// exact expected index from the same stream, so both the `* 2` and the
+    /// `Next(2)` term are witnessed on every wall variant.
+    #[test]
+    fn the_banner_style_follows_the_wall_variant() {
+        const STYLES: [i32; 6] = [100, 101, 102, 103, 104, 105];
+        for (wall, base) in [(7u16, 0usize), (94, 2), (95, 4)] {
+            let (mut w, fp) = banner_probe(wall);
+            let mut expose = HallSeed::new(0x5A);
+            let x = expose.range(fp.left as u32, fp.right as u32) as i32;
+            let _y = expose.range(fp.top as u32, fp.bottom as u32);
+            let arm = expose.next(2) as usize;
+            let mut r = HallSeed::new(0x5A);
+            assert_eq!(
+                place_banners(&mut w, &fp, [7, 94, 95], STYLES, 1.0, &mut r),
+                1,
+                "the one-attempt budget places on wall {wall}"
+            );
+            let banner = w.tiles[w.index(x, fp.top)];
+            assert_eq!(banner.kind, BANNER, "wall {wall}");
+            assert_eq!(
+                banner.frame_x as i32 / 18,
+                STYLES[base + arm],
+                "wall {wall} picks bannerStyles[{base} + {arm}]"
+            );
+        }
+    }
+
+    /// The banner budget is an ATTEMPT count (`DungeonGlobalBanners.cs:27-30`),
+    /// so it is the stream length, not the success count, that pins it. The
+    /// probe fixture never seats a banner (rows 40..58 are free, the walk stops
+    /// on the row-13 ceiling and the active row-14 torch trips the placement
+    /// guard), so each attempt burns exactly the two scan draws — no retry, no
+    /// style roll. A doubled budget moves the stream position.
+    fn banner_budget_probe(width: i32) -> (World, DungeonFootprint) {
+        let mut w = World::new("banner-budget".into(), width, 120);
+        for x in 0..width {
+            for y in 0..120 {
+                let i = w.index(x, y);
+                w.tiles[i].wall = 7;
+                if y == 13 {
+                    w.tiles[i].kind = 41;
+                    w.tiles[i].flags |= FLAG_ACTIVE;
+                }
+                if y == 14 {
+                    // Active but not solid (a torch): the walk stops on row 13
+                    // and the guard rejects the occupied row below it.
+                    w.tiles[i].kind = 4;
+                    w.tiles[i].flags |= FLAG_ACTIVE;
+                }
+            }
+        }
+        let fp = DungeonFootprint {
+            left: 8,
+            right: width - 8,
+            top: 40,
+            bottom: 58,
+            wall: 7,
+            cracked: 481,
+        };
+        (w, fp)
+    }
+
+    /// The budget scales with the world width (`:18`) and is an attempt count:
+    /// 200 attempts at 4200 and 20 at 420.
     #[test]
     fn the_banner_budget_scales_with_the_world() {
-        let mut r = HallSeed::new(7);
-        let (mut small, fp_small) = banner_corridor(420);
         const STYLES: [i32; 6] = [10, 11, 12, 13, 14, 15];
-        let small_placed = place_banners(&mut small, &fp_small, [7, 94, 95], STYLES, 1.0, &mut r);
-        assert!(small_placed <= 20, "a tenth of the budget ({small_placed})");
+        for (width, budget) in [(4200usize, 200usize), (420, 20)] {
+            let (mut w, fp) = banner_budget_probe(width as i32);
+            let mut r = HallSeed::new(7);
+            assert_eq!(
+                place_banners(&mut w, &fp, [7, 94, 95], STYLES, 1.0, &mut r),
+                0,
+                "the probe fixture seats no banner"
+            );
+            let mut oracle = HallSeed::new(7);
+            for _ in 0..2 * budget {
+                oracle.next(1);
+            }
+            for _ in 0..8 {
+                assert_eq!(
+                    r.next(1_000_000),
+                    oracle.next(1_000_000),
+                    "width {width}: {budget} attempts, two draws each"
+                );
+            }
+        }
     }
 
     /// The same seed replays the same tiles — the pass draws only from its own
@@ -2143,8 +2787,9 @@ mod tests {
         assert_eq!(spike_count(&w), 0);
     }
 
-    /// `world_surface + 25` above the box's bottom: the C# would draw an empty
-    /// `Next(lo, hi)` range, so the pass does nothing.
+    /// `world_surface + 25` above the box's bottom: the C# throws for
+    /// `Next(lo, hi)` with `lo > hi` (`UnifiedRandom.cs:121-126`), so the pass
+    /// bails without a draw.
     #[test]
     fn a_box_above_the_surface_scan_places_nothing() {
         let (mut w, fp) = room(120, 80);
@@ -2159,10 +2804,10 @@ mod tests {
         let (mut w, fp) = room(8400, 80);
         let mut r = HallSeed::new(3);
         let placed = place_spikes(&mut w, &fp, 30.0, 1.0, false, false, false, 30, &mut r);
-        assert!(
-            (40..=200).contains(&placed),
-            "two passes of 84 runs each, with timeouts: {placed}"
-        );
+        // `42 * 8400 / 4200 = 84` runs per half (`DungeonGlobalSpikes.cs:31-32,
+        // :37/:134`); the timeout arm still counts a run, so both halves are
+        // exact.
+        assert_eq!(placed, 168, "two halves of 84 runs");
     }
 
     /// W4-f24 R3: the drunk/noSurface scan-row arms change the world
@@ -2240,9 +2885,11 @@ mod tests {
         }
     }
 
-    /// W4-f24 R3: the redrawn range's empty-range guard burns NO draw (the
-    /// port's `Next(lo, hi)` convention) — `gen_pos_y + 25 >= bottom`
-    /// returns 0 with the stream untouched. Written NOT run (code-only).
+    /// W4-f24 R3: the redrawn range's `lo > hi` guard burns NO draw (the C#
+    /// throws at `UnifiedRandom.cs:121-126`, so there is nothing to draw) —
+    /// `gen_pos_y + 25 > bottom` returns 0 with the stream untouched. The
+    /// equal range is NOT guarded: it takes the one `Sample()` draw the C#
+    /// makes (`:127-133`). Written NOT run (code-only).
     #[test]
     fn w4_f24_r3_the_redraw_empty_range_guard_is_draw_free() {
         let (mut w, fp) = room(4200, 80);

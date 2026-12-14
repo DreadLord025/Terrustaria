@@ -1,10 +1,11 @@
 //! `Terraria.Star` (`Star.cs`) — the live 200..400-slot star field
 //! (W4-g70 DOC-SWEEP lane 8). The static BG-11/16 field is retired: the
 //! pool spawns through `Star.SpawnStars` (`:86-158`), ticks through
-//! `Star.Update`/`UpdateStars` (`:171-317`), rolls the night's starfall
-//! boost at dusk (`NightSetup`, `:41-60`) and converts a sky star into a
-//! shooting-star trail when the starfall spawner calls `StarFall`
-//! (`:62-84`). The draw side (`Main.DrawStarsInBackground`/`DrawStar`,
+//! `Star.Update`/`UpdateStars` (`:171-317`); the night's starfall boost
+//! is rolled at dusk by `World::roll_starfall_night_setup` (`NightSetup`,
+//! `:41-60`). It converts a sky star into a shooting-star trail when the
+//! starfall spawner calls `StarFall` (`:62-84`). The draw side
+//! (`Main.DrawStarsInBackground`/`DrawStar`,
 //! `Main.cs:63030-63173`) lives in `render::sky`.
 //!
 //! RNG contract: the C# spawns seed a fresh OS-random `FastRandom` per
@@ -64,19 +65,15 @@ impl Default for Star {
 }
 
 /// The star field: `Main.star[200]` + `Main.numStars` (`Main.cs:1251`)
-/// plus the `Star` statics (`dayCheck`/`starfallBoost`/`starFallCount`,
-/// `Star.cs:33-37`).
+/// plus `Star.dayCheck` (`Star.cs:33`). The `Star.starfallBoost` static
+/// lives on `World` (`roll_starfall_night_setup`); `Star.starFallCount`
+/// is write-only in the source and dropped.
 pub struct StarField {
     pub stars: Vec<Star>,
     /// `Star.dayCheck` (`Star.cs:33`): the decompile never sets it true
     /// (the only writes are the two `false` resets, `:245`/`:321`), so the
     /// noon respawn scan runs on EVERY day tick past 27000 — kept verbatim.
     pub day_check: bool,
-    /// `Star.starfallBoost` (`Star.cs:35`): the night's meteor-rate
-    /// multiplier (`WorldGen.cs:71834`).
-    pub starfall_boost: f32,
-    /// `Star.starFallCount` (`Star.cs:37`).
-    pub star_fall_count: i32,
     /// The spawn-stream counter: each `SpawnStars` call mixes it into the
     /// world seed (the OS-seed stand-in, module doc).
     spawn_counter: u64,
@@ -91,8 +88,6 @@ impl StarField {
         let mut f = Self {
             stars: Vec::new(),
             day_check: false,
-            starfall_boost: 1.0,
-            star_fall_count: 0,
             spawn_counter: 0,
             seed,
         };
@@ -180,21 +175,6 @@ impl StarField {
         }
     }
 
-    /// `Star.NightSetup` (`Star.cs:41-60`), called from
-    /// `UpdateTime_StartNight` (`Main.cs:65223`): the boost rolls 1-in-10
-    /// (1-in-5 on the anniversary) for 3..5×, else 1-in-3 (1-in-2) for
-    /// 1..1.5×; the fall count resets. `rng` is the `UpdateTime` stream.
-    pub fn night_setup(&mut self, rng: &mut tr_core::UnifiedRandom, anniversary: bool) {
-        self.starfall_boost = 1.0;
-        let (max1, max2) = if anniversary { (5, 2) } else { (10, 3) };
-        if rng.next_range(0, max1) == 0 {
-            self.starfall_boost = rng.next_range(300, 501) as f32 * 0.01;
-        } else if rng.next_range(0, max2) == 0 {
-            self.starfall_boost = rng.next_range(100, 151) as f32 * 0.01;
-        }
-        self.star_fall_count = 0;
-    }
-
     /// `Star.StarFall(float positionX)` (`Star.cs:62-84`): the nearest
     /// live non-falling star to the spawner's world X (mapped into the
     /// 1920 design space through `rightWorld`, `WorldGen.cs:6554`) starts
@@ -208,7 +188,6 @@ impl StarField {
         rng: &mut tr_core::UnifiedRandom,
         any_secret_seed: bool,
     ) {
-        self.star_fall_count += 1;
         let target = position_x / right_world * 1920.0;
         let mut best: Option<usize> = None;
         let mut best_d = -1.0f32;
@@ -240,10 +219,18 @@ impl StarField {
     /// (0.6..1, speed sign-flip at the rails) and the rotation (6.28 wrap).
     fn update_star(s: &mut Star, day_rate: i32) {
         if s.falling && !s.hidden {
+            // `Main.cs:64858`: `theStar.fadeIn = 0f;` runs in DrawStar's falling
+            // arm before the trail is drawn (`Star.cs:207`'s falling branch
+            // returns before the fadeIn decay, so nothing else clears it). The
+            // draw loop holds `stars` immutably, so the equivalent clear rides
+            // the sim tick that precedes the first falling draw.
+            s.fade_in = 0.0;
             s.fall_time += day_rate;
-            let k = (day_rate + 99) as f32 / 100.0;
-            s.x += s.fall_speed_x * k;
-            s.y += s.fall_speed_y * k;
+            // `Star.cs:176`: `position += fallSpeed * (dayRate + 99) / 100f`
+            // — multiply the full vector, then divide (left-to-right).
+            let n = (day_rate + 99) as f32;
+            s.x += s.fall_speed_x * n / 100.0;
+            s.y += s.fall_speed_y * n / 100.0;
             if s.y > 1500.0 {
                 s.hidden = true;
             }
@@ -397,7 +384,6 @@ mod tests {
         // (the hidden 950 is skipped).
         let mut rng = tr_core::UnifiedRandom::new(3);
         f.star_fall(9600.0, 19200.0, &mut rng, false);
-        assert_eq!(f.star_fall_count, 1);
         assert!(!f.stars[0].falling);
         assert!(f.stars[1].falling);
         assert!(!f.stars[2].falling);
@@ -408,50 +394,14 @@ mod tests {
     }
 
     #[test]
-    fn secret_seeds_block_the_fall_but_count_it() {
+    fn secret_seeds_block_the_fall() {
         // `Star.cs:162`: `!anySecretSeedIsActive || starGame` — the port
-        // has no starGame, so a secret seed skips the Fall body; the
-        // count still bumps (`:64`).
+        // has no starGame, so a secret seed skips the Fall body.
         let mut f = StarField::new(7);
         f.stars = vec![Star { x: 100.0, ..Default::default() }];
         let mut rng = tr_core::UnifiedRandom::new(3);
         f.star_fall(1000.0, 19200.0, &mut rng, true);
-        assert_eq!(f.star_fall_count, 1);
         assert!(!f.stars[0].falling);
-    }
-
-    #[test]
-    fn night_setup_boost_windows() {
-        // `Star.cs:41-60`: the 1-in-10 → 3..5× window, else 1-in-3 →
-        // 1..1.5×. A stream pinned to hit the first window: Next(10) == 0
-        // then Next(300,501).
-        let mut f = StarField::new(1);
-        // Scan seeds for one whose first Next(10) is 0 (the boost path).
-        let mut hit = None;
-        for seed in 0..1000 {
-            let mut rng = tr_core::UnifiedRandom::new(seed);
-            if rng.next_range(0, 10) == 0 {
-                hit = Some(seed);
-                break;
-            }
-        }
-        let seed = hit.expect("a 1-in-10 seed exists below 1000");
-        let mut rng = tr_core::UnifiedRandom::new(seed);
-        f.night_setup(&mut rng, false);
-        assert!((3.0..=5.0).contains(&f.starfall_boost));
-        assert_eq!(f.star_fall_count, 0);
-        // The anniversary narrows the first window to 1-in-5.
-        let mut hit5 = None;
-        for seed in 0..1000 {
-            let mut rng = tr_core::UnifiedRandom::new(seed);
-            if rng.next_range(0, 5) == 0 {
-                hit5 = Some(seed);
-                break;
-            }
-        }
-        let mut rng = tr_core::UnifiedRandom::new(hit5.unwrap());
-        f.night_setup(&mut rng, true);
-        assert!((3.0..=5.0).contains(&f.starfall_boost));
     }
 
     #[test]

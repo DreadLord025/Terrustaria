@@ -1,19 +1,25 @@
 //! Player-side `Gore.NewGore*` sites, wave D: the death confetti + the
 //! item-use visuals (`Player.cs:38869-45027`). WIRED (W4-g17 wiring
-//! wave): the KillMe confetti rides `world_sim::npcs`' death seam (the
-//! tenth-anniversary seed gate, the `UpdatePlayers` stream); the
-//! item-use arms (65 / 3065 / meleeEnchant-7 / 1304) ride
+//! wave) for the item-use arms only: 65 / 3065 / meleeEnchant-7 / 1304
+//! ride
 //! `world_sim::editing::item_use_visuals_tick` — the per-tick ItemCheck
 //! drain resolves the melee rect through the shared `melee_swing` ports
 //! and runs the gates in C# order on the same stream. The dust-only
 //! item arms (989/2880/44-46/273/723/190/213/…) and the other enchant
 //! rows stay the dust lane's (documented).
 //!
+//! The KillMe confetti is WIRED (a08-pgd01-1): the death seam in
+//! `world_sim::npcs` (`:14368-14403`) calls `death_confetti_gores` after
+//! `on_player_death_attributed` (the `DropItems`/`PlayDeathSound` pair,
+//! `Player.cs:39242-39247`) and before the head/body/leg velocity rolls
+//! (`:39275-39280`), behind the tenth-anniversary seed gate, on the
+//! `UpdatePlayers` stream — the C# position `Player.cs:39248-39274`.
+//!
 //! ## Scope — this commit's sites (source order)
 //!
 //! | # | C# site | arm |
 //! | --- | --- | --- |
-//! | 1 | `:38884` | `KillMe` tenth-anniversary — 40× Next(276,283) |
+//! | 1 | `:39248` | `KillMe` tenth-anniversary — 40× Next(276,283) |
 //! | 2 | `:44804` | `ItemCheck_EmitUseVisuals` type 65 — Next(16,18) |
 //! | 3 | `:44813` | type 3065 — gore 16 |
 //! | 4 | `:45001` | meleeEnchant 7 — Next(276,283) |
@@ -51,7 +57,7 @@
 //! ## Documented drops / stand-ins (this wave)
 //!
 //! * `KillMe`'s drop/coin/tombstone/respawn pipeline is `death.rs`'s —
-//!   this module runs ONLY the confetti visual (`:38869-38893`).
+//!   this module runs ONLY the confetti visual (`:39248-39274`).
 //! * The `ItemCheck_EmitUseVisuals` item-type gates, the melee
 //!   `!noMelee && !noUseGraphic` flags and `meleeEnchant > 0` are the
 //!   caller's; `itemRectangle` rides the state (the swing hitbox the
@@ -61,7 +67,8 @@
 //!   convention). netMode: single-player port.
 //!
 //! See docs/ANALYSIS.md "The player gore sites (W4-g17, wave D)".
-// W4-g17 wiring: the confetti + the four item-use arms are live.
+// W4-g17 wiring: the four item-use arms are live; the KillMe confetti is
+// wired at the death seam (a08-pgd01-1, world_sim/npcs.rs:14368-14403).
 
 use glam::Vec2;
 use tr_core::gore::GorePool;
@@ -77,7 +84,7 @@ pub struct DeathConfettiState {
     pub height: i32,
 }
 
-/// `Player.KillMe`'s tenth-anniversary confetti (`Player.cs:38869-38893`):
+/// `Player.KillMe`'s tenth-anniversary confetti (`Player.cs:39248-39274`):
 /// the 85 type-`Next(139,143)` dusts then the 40 gores (site 1), types
 /// `Next(276,283)` at the death spot with velocity `(0, -10)`.
 pub fn death_confetti_gores(
@@ -88,7 +95,7 @@ pub fn death_confetti_gores(
     rng: &mut UnifiedRandom,
     world: &World,
 ) {
-    // `:38871-38881` — the 85 dusts.
+    // `:39250-39261` — the 85 dusts.
     for _ in 0..85 {
         let ty = rng.next_range(139, 143);
         let idx = dust.new_dust(
@@ -104,7 +111,7 @@ pub fn death_confetti_gores(
         d.velocity.y += rng.next_range(-50, 51) as f32 * 0.05;
         d.scale *= 1.0 + rng.next_range(-30, 31) as f32 * 0.01;
     }
-    // `:38882-38892` — the 40 gores.
+    // `:39262-39273` — the 40 gores.
     for _ in 0..40 {
         let ty = rng.next_range(276, 283);
         let idx = gore.new_gore(
@@ -294,7 +301,7 @@ mod tests {
         let _scale = r.next_range(-20, 21);
     }
 
-    /// `Player.cs:38871-38892` — the confetti: 85×(type + 6 + 7) dust
+    /// `Player.cs:39250-39273` — the confetti: 85×(type + 6 + 7) dust
     /// draws then 40×(type + 2 kicks + 7) gore draws.
     #[test]
     fn w4_g17_the_death_confetti_draws_eighty_five_dusts_then_forty_gores() {

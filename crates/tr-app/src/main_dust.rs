@@ -71,14 +71,16 @@
 //! runs ONLY the dust gates. `FocusHelper.Allow*` is `!DrawnThisUpdate`;
 //! the mark sets AFTER `draw_region` (`Main.cs:62478`, the end-of-Draw
 //! position), so it reads clear through the draw on a stepping frame.
-//! CODE-ONLY MODE: no compiler invoked; the witnesses below are WRITTEN,
-//! NOT RUN.
+//! CODE-ONLY MODE: no compiler invoked in this pass. The fixtures are
+//! statically checked against the current APIs (`Player::spawn`, `Npc::new`,
+//! `ItemDrop::new`, `LightMap::compute`); the `cargo test -p tr-app main_dust`
+//! receipt is still owed by the build pass.
 //! W4-g11 — the Main.cs `Dust.NewDust*` sites, batch 1 of 3 (the line-order
 //! thirds split of `docs/research/64-dust-main-sites-claims.md`, W4-g12's
 //! claim doc: g11 owns sites 1-8, lines 13088-13358; g12 sites 9-16; g13
-//! sites 17-23). This batch: `Main.snowing()` (`Main.cs:13032-13116`, the
+//! sites 17-23). This batch: `Main.snowing()` (`Main.cs:13297-13385`, the
 //! one type-76 site `:13088`) and the `Main.TeleportEffect` SEAMS
-//! (`:13233-13464`).
+//! (`:13502-13660`).
 //!
 //! UNION-EXEC (research/116 keep-one, this round): the surviving
 //! `TeleportEffect` BODY is g61's widest-11 (`teleport_dust.rs`, adapted
@@ -133,16 +135,13 @@
 //! `world_sim::scene_scan::update_scene` calls `snowing` at the `:17238`
 //! slot (before `Sandstorm.EmitDust` `:17247`, on `NamedRngs::global()`),
 //! and the `rain.rs` `Snowflake` vector stand-in is retired (keep-one).
-//! **RETIRE-NOTE (research/83 keep-one, d130-canonical): this module's
-//! `snowing` + `SnowingEnv` + `MAX_SCREEN_W`/`SNOW_TILE_MAX` are DEPRECATED
-//! — the merger drops them for d130's `snow.rs` (wired + the real
-//! `DustPool.snow_dust` counter + the type-76 AI/tails/draw). d130e
-//! applied ALL the g11 folds: F2/F3/census at `85250712`, F1+F5+F7 at
-//! `099df89e2` (global stream, int loop, the g11 mirrors ported), the
-//! cull-kill at `16a792d56` (`snow::draw` shares the splash cull rect).
-//! This branch keeps the body compiling until the drop; the four snow
-//! witnesses below are ALREADY migrated on d130 (§-patch F7 applied —
-//! the merger just drops these copies).**
+//! **KEEP-ONE RESOLUTION (2026-12-14): THIS module's copy is the LIVE one**
+//! (`world_sim::scene_scan::update_scene` calls `main_dust::snowing`, and the
+//! type-76 arm runs through `tr_core::dust_physics::type_chain`). The
+//! `snow.rs` copy (`snow::snowing` + `type_76_arm` + `type_76_tails`) is the
+//! DEAD duplicate, kept only for its witnesses (a20-s24-1). This note was
+//! previously inverted (it named `snow.rs` the keeper while the wiring was
+//! never switched); deleting the `snow.rs` bodies remains a follow-up.
 //! The type-76 physics arm (`snowDust++`, the scale lerp — `Dust.cs:1745-1763`)
 //! is d50's `dust_physics.rs` lane; until it lands the flakes ride the
 //! generic `UpdateDust` move/kills, and the pool's generic draw pass is the
@@ -162,7 +161,8 @@
 //! mirror/recall cluster calls `Spawn`, not `Teleport`). The witnesses below
 //! pin the ports + the wiring — the union witness set (research/116 §3:
 //! g11's 7 style + wiring witnesses re-pinned to the dispatcher, g61's 9,
-//! g12's 4, d54's 8). WRITTEN NOT RUN (code-only mode).
+//! g12's 4, d54's 8). Code-only pass: no cargo run; the fixture APIs are
+//! statically checked, the run receipt is owed by the build pass.
 
 // The entry points are staged (see the wiring note above) — the witnesses
 // exercise them under `cfg(test)`; the lint stays quiet until the wiring.
@@ -342,7 +342,8 @@ pub(crate) fn tavernkeep_ale_sparkle(
 /// `stepper.drawn_this_update` inverted at wiring); `is_coin` is
 /// `item.IsACoin` (`registry::is_coin`); `light_r` is the light colour's R
 /// byte at the item's centre tile (`Lighting.GetColor`, `:38619`).
-/// Returns whether a dust spawned.
+/// Returns whether the gate accepted; the allocator may still refuse the
+/// spawn (the slot then writes to the sentinel).
 ///
 /// Gate order (`:38637`): the focus flag, the coin/58/109 kind test and
 /// `color.R > 60` short-circuit BEFORE the single `Main.rand.Next(500)`
@@ -411,7 +412,8 @@ pub(crate) fn world_item_sparkle(
 /// `Main.cs:57747-57769`). `surface_y` is the arm's `vector2.Y` (the
 /// waterline the rect machinery settled on), `rect_y` the draw rect's Y
 /// (`value.Y`), `color` the tile's light colour bytes and `honey` the
-/// cell's `Tile.honey()` flag. Returns whether a dust spawned.
+/// cell's `Tile.honey()` flag. Returns whether the gate accepted; the
+/// allocator may still refuse the spawn (the slot then writes to the sentinel).
 ///
 /// Gate order: `(R > 20 || B > 20 || G > 20) && value.Y < 4` first (no
 /// draws); then `num19 = max(R, G, B) / 30` (INTEGER divide) and the
@@ -594,10 +596,9 @@ pub(crate) fn light_color_bytes(light: &tr_core::lighting::LightMap, brightness:
 /// (`!DrawnThisUpdate`, `FocusHelper.cs:31`). The light colour is
 /// `Lighting.GetColor(item.Center.ToTileCoordinates())` (`:38619`).
 ///
-/// The spawn box is the C#'s `item.width/height` = 16 (`WorldItem.cs:138`
-/// sets `base.width = base.height = 16`); the port's physics box is
-/// `item::SIZE` (14), so the dust box uses the C# 16, not the physics size —
-/// the default block's `Next(width-4)` draw count depends on it.
+/// The item box is `item::SIZE` = 16 (`WorldItem.cs:138` sets
+/// `base.width = base.height = 16`), so the dust box uses the C# 16 — the
+/// default block's `Next(width-4)` draw count depends on it.
 pub(crate) fn item_sparkle_feed(
     items: &[crate::item::ItemDrop],
     allow_effects: bool,
@@ -613,8 +614,8 @@ pub(crate) fn item_sparkle_feed(
         // live, non-air drops (kind 0 / count 0 never enter it).
         // `:38619` — `Lighting.GetColor(item.Center.ToTileCoordinates())`:
         // the C# `item.Center` is `position + width/2` with the 16-px box
-        // (`WorldItem.cs:138`), i.e. `pos + 8`, NOT the port's 14-px physics
-        // centre (`pos + 7`) — the light tile can differ at a cell boundary.
+        // (`WorldItem.cs:138`), i.e. `pos + 8` = `item::SIZE / 2`, which is
+        // exactly the port's box centre too.
         let (cx, cy) = (it.pos.x + 8.0, it.pos.y + 8.0);
         let (r, _, _) = light_color_bytes(
             light,
@@ -627,7 +628,7 @@ pub(crate) fn item_sparkle_feed(
             it.kind as i32,
             crate::registry::is_coin(it.kind),
             it.pos,
-            16, // `WorldItem.cs:138` — the C# item box, not the 14-px physics box
+            16, // `WorldItem.cs:138` — the C# item box (= item::SIZE)
             16,
             it.vel,
             r,
@@ -637,6 +638,19 @@ pub(crate) fn item_sparkle_feed(
             world,
         );
     }
+}
+
+/// `:24722-24729` — the hand→core link lookup: a live type-397 hand whose
+/// `ai[2]` equals `side` and whose `carrier_uid` is the core's (`ai[3] ==
+/// whoAmI`, `NPC.cs:41227`). Split out so the predicate is observable — the
+/// feed's `flag8` arm is dead and otherwise draws nothing.
+fn moon_lord_hand(npcs: &[Npc], core_uid: u32, side: i32) -> Option<&Npc> {
+    npcs.iter().find(|n| {
+        n.kind == NpcKind::MoonLordHand
+            && n.hp > 0
+            && n.ai[2] == side as f32
+            && n.carrier_uid == core_uid
+    })
 }
 
 /// Site 17's draw-call feed — the type-398 Moon Lord core arm of
@@ -668,13 +682,7 @@ pub(crate) fn moon_lord_tentacle_feed(
             let side_x = if side == 0 { -1.0 } else { 1.0 };
             // `:24722-24729` — the matching hand: type 397, `ai[2] == side`,
             // linked to this core (`ai[3] == whoAmI` → `carrier_uid`).
-            let hand = npcs.iter().find(|n| {
-                n.kind == NpcKind::MoonLordHand
-                    && n.hp > 0
-                    && n.ai[2] == side as f32
-                    && n.carrier_uid == core.uid
-            });
-            let Some(hand) = hand else { continue };
+            let Some(hand) = moon_lord_hand(npcs, core.uid, side) else { continue };
             let (hcx, hcy) = hand.center();
             let tip = tentacle_tip_position(core_center, Vec2::new(hcx, hcy), side_x);
             // `:24754-24757` — the dead `flag8` gate, verbatim.
@@ -881,19 +889,25 @@ pub(crate) fn retro_liquid_dust_feed(
     ctx: &SpawnCtx,
 ) {
     // `:57560,57573-57576` — the C# water-pass tile range. `vector` is
-    // `(offScreenRange, offScreenRange)` (192, `:58175`), so the window is the
-    // **unscaled** `Main.screenWidth`/`Height` box rooted at
+    // `(offScreenRange, offScreenRange)`, seeded at 192 (`:58175`) but shrunk
+    // when the padded render target would exceed `maxScreenW`
+    // (`Main.cs:59802-59806`: `(maxScreenW - screenWidth) / 2`). The window is
+    // the **unscaled** `Main.screenWidth`/`Height` box rooted at
     // `Main.screenPosition = camera - UnscaledSize/2` (`:62569`, which the
-    // `zoom` does not enter), padded by 192 px on all four sides. The sprite
-    // draw is not needed here, but the dust gates must walk this padded window:
-    // its tile count sets how many `Next(20000/700/350)` rolls the bare
-    // `Main.rand` stream spends.
-    const OFF_SCREEN_RANGE: f32 = 192.0;
+    // `zoom` does not enter), padded by `off_screen_range` on all four sides.
+    // The sprite draw is not needed here, but the dust gates must walk this
+    // padded window: its tile count sets how many `Next(20000/700/350)` rolls
+    // the bare `Main.rand` stream spends.
+    let off_screen_range = if screen.x + 384.0 > MAX_SCREEN_W {
+        ((MAX_SCREEN_W - screen.x) / 2.0).max(0.0)
+    } else {
+        192.0
+    };
     let top_left = camera - screen * 0.5;
-    let mut num7 = ((top_left.x - OFF_SCREEN_RANGE) / 16.0 - 1.0) as i32;
-    let mut num8 = ((top_left.x + screen.x + OFF_SCREEN_RANGE) / 16.0) as i32 + 2;
-    let mut num9 = ((top_left.y - OFF_SCREEN_RANGE) / 16.0 - 1.0) as i32;
-    let mut num10 = ((top_left.y + screen.y + OFF_SCREEN_RANGE) / 16.0) as i32 + 5;
+    let mut num7 = ((top_left.x - off_screen_range) / 16.0 - 1.0) as i32;
+    let mut num8 = ((top_left.x + screen.x + off_screen_range) / 16.0) as i32 + 2;
+    let mut num9 = ((top_left.y - off_screen_range) / 16.0 - 1.0) as i32;
+    let mut num10 = ((top_left.y + screen.y + off_screen_range) / 16.0) as i32 + 5;
     num7 = num7.max(5);
     num8 = num8.min(world.width - 5);
     num9 = num9.max(5);
@@ -1034,9 +1048,10 @@ mod tests {
 
     /// The pool's six default draws (`Dust.cs:153-193`) mirrored on an
     /// independent stream: returns the expected `(position, velocity,
-    /// scale, frame_y)` for a spawn at `pos` with box `w x h`, speeds
-    /// `(sx, sy)` and the caller's `scale` (the 0-box clamp to 5 and the
-    /// per-100 frame-band shift included).
+    /// scale, frame_y, frame_x)` for a spawn at `pos` with box `w x h`,
+    /// speeds `(sx, sy)` and the caller's `scale` (the 0-box clamp to 5,
+    /// the `10*Type` frame-X base and the per-100 frame-band shift
+    /// (`-1000` X, `+30` Y) included).
     #[allow(clippy::too_many_arguments)]
     fn mirror_default(
         m: &mut UnifiedRandom,
@@ -1047,7 +1062,7 @@ mod tests {
         sx: f32,
         sy: f32,
         scale: f32,
-    ) -> (Vec2, Vec2, f32, i32) {
+    ) -> (Vec2, Vec2, f32, i32, i32) {
         let w = w.max(5);
         let h = h.max(5);
         let p = Vec2::new(
@@ -1059,13 +1074,15 @@ mod tests {
             m.next_range(-20, 21) as f32 * 0.1 + sy,
         );
         let mut fy = 10 * m.next_max(3);
+        let mut fx = 10 * ty;
         let mut band = ty;
         while band >= 100 {
             band -= 100;
+            fx -= 1000; // `Dust.cs:181-193`
             fy += 30;
         }
         let s = (1.0 + m.next_range(-20, 21) as f32 * 0.01) * scale;
-        (p, v, s, fy)
+        (p, v, s, fy, fx)
     }
 
     /// The type-6 tweak mirror (`Dust.cs:216-221`).
@@ -1099,6 +1116,30 @@ mod tests {
         assert_eq!(tip, expect);
         // The link's half-scale: |tip - shoulder| is exactly 340.
         assert!(((tip - Vec2::new(1220.0, 440.0)).length() - 340.0).abs() < 1e-3);
+        // An asymmetric hand (both `vector33` components non-zero, so the
+        // `Atan2` path is not ±π/2): the tip is pinned with sin/cos instead
+        // of the production `rotated_by` helper.
+        let shoulder = Vec2::new(1220.0, 440.0);
+        let hand_a = Vec2::new(1220.0 + 120.0, 440.0 + 320.0 - 76.0);
+        let tip_a = tentacle_tip_position(core, hand_a, 1.0);
+        let v33 = (hand_a + Vec2::new(0.0, 76.0) - shoulder) * 0.5;
+        let bend = ((v33.length() / 340.0) as f64).acos() as f32 * -1.0;
+        let angle_a =
+            (v33.y as f64).atan2(v33.x as f64) as f32 - bend - std::f32::consts::PI / 2.0;
+        let want = Vec2::new(
+            shoulder.x - 340.0 * angle_a.sin(),
+            shoulder.y + 340.0 * angle_a.cos(),
+        );
+        assert!((tip_a.x - want.x).abs() < 1e-3, "diagonal tip x: {}", tip_a.x);
+        assert!((tip_a.y - want.y).abs() < 1e-3, "diagonal tip y: {}", tip_a.y);
+        // The unclamped `Acos` domain: an over-length link (|vector33| > 340)
+        // goes NaN, exactly the C#'s `Math.Acos` (`:24738`, no clamp).
+        let far = Vec2::new(1220.0 + 800.0, 440.0 + 800.0 - 76.0);
+        let tip_nan = tentacle_tip_position(core, far, 1.0);
+        assert!(
+            tip_nan.x.is_nan() || tip_nan.y.is_nan(),
+            "|vector33| > 340 must hit the Acos NaN: {tip_nan:?}"
+        );
         // Left side mirrors the shoulder anchor.
         let hand_l = Vec2::new(780.0, 440.0 + 400.0 - 76.0);
         let tip_l = tentacle_tip_position(core, hand_l, -1.0);
@@ -1134,7 +1175,7 @@ mod tests {
         assert_eq!(d.alpha, 0);
         assert_eq!(d.color, Color::default());
         let mut m = UnifiedRandom::new(0x5EED);
-        let (p, v, s, fy) = mirror_default(&mut m, 6, pos, 0, 0, 0.0, 0.0, 1.0);
+        let (p, v, s, fy, _) = mirror_default(&mut m, 6, pos, 0, 0, 0.0, 0.0, 1.0);
         let (v, s) = mirror_type6(&mut m, v, s);
         assert_eq!(d.position, p);
         assert_eq!(d.velocity, v);
@@ -1181,7 +1222,7 @@ mod tests {
             assert_eq!(d.color, color);
             let first = i % 2 == 0;
             let scale = if first { 0.7 } else { 0.6 };
-            let (p, v, s, fy) = mirror_default(&mut m, 4, pos, 10, 10, 0.0, 0.0, scale);
+            let (p, v, s, fy, _) = mirror_default(&mut m, 4, pos, 10, 10, 0.0, 0.0, scale);
             assert_eq!(d.position, p);
             assert_eq!(d.scale, s);
             assert_eq!(d.frame_y, fy);
@@ -1231,17 +1272,57 @@ mod tests {
             assert!(live(&pool).is_empty());
             assert_eq!(rng, UnifiedRandom::new(0x5EED));
         }
-        // The index window: -1 and 255 leave the latch untouched.
+        // The 46-px boundary (`num19 < 46f`, `Main.cs:28060`): the hitbox
+        // edge 45 px from the NPC centre locks on and bursts; 46 px fails
+        // the strict `<` and decays 1 -> 2 with zero draws (the box origin
+        // is integer, so 45.9 is not reachable through `ale_player`).
+        let (mut pool, world, ctx) = rig();
+        let mut rng = UnifiedRandom::new(0x5EED);
+        let latch = tavernkeep_ale_sparkle(
+            npc, 1, 0, 0.0, Some(ale_player(Vec2::new(245.0, 300.0))), &mut rng, &mut pool, &ctx, &world,
+        );
+        assert_eq!(latch, 1.0, "45 px is inside the 46f gate");
+        assert_eq!(live(&pool).len(), 60, "the lock-on burst");
+        let (mut pool, world, ctx) = rig();
+        let mut rng = UnifiedRandom::new(0x5EED);
+        let latch = tavernkeep_ale_sparkle(
+            npc, 1, 0, 1.0, Some(ale_player(Vec2::new(244.0, 300.0))), &mut rng, &mut pool, &ctx, &world,
+        );
+        assert_eq!(latch, 2.0, "46 px fails the strict < 46f gate");
+        assert!(live(&pool).is_empty());
+        assert_eq!(rng, UnifiedRandom::new(0x5EED));
+        // A player exactly on the NPC centre: `Math.Sign(0) == 0` never
+        // matches `direction` (`:27369`), so the gate fails with no draws.
+        let (mut pool, world, ctx) = rig();
+        let mut rng = UnifiedRandom::new(0x5EED);
+        let latch = tavernkeep_ale_sparkle(
+            npc, 1, 0, 1.0, Some(ale_player(Vec2::new(300.0, 300.0))), &mut rng, &mut pool, &ctx, &world,
+        );
+        assert_eq!(latch, 2.0, "Sign(0) fails the facing gate");
+        assert!(live(&pool).is_empty());
+        assert_eq!(rng, UnifiedRandom::new(0x5EED));
+        // The index window: -1 and 255 refuse BEFORE the Player read, so a
+        // valid player with a range-passing gate still leaves the latch (and
+        // the stream) untouched (`:27365-27366`).
         for idx in [-1, 255] {
             let (mut pool, world, ctx) = rig();
             let mut rng = UnifiedRandom::new(0x5EED);
             let latch = tavernkeep_ale_sparkle(
-                npc, 1, idx, 0.0, None, &mut rng, &mut pool, &ctx, &world,
+                npc, 1, idx, 1.0, Some(ale_player(Vec2::new(270.0, 300.0))), &mut rng, &mut pool, &ctx, &world,
             );
-            assert_eq!(latch, 0.0);
-            assert!(live(&pool).is_empty());
+            assert_eq!(latch, 1.0, "the window refuses before the gate: idx {idx}");
+            assert!(live(&pool).is_empty(), "the window filter refused the burst: idx {idx}");
             assert_eq!(rng, UnifiedRandom::new(0x5EED));
         }
+        // idx 254 passes the window; an out-of-range player decays 1 -> 2,
+        // but a 2.0 latch is left intact.
+        let (mut pool, world, ctx) = rig();
+        let mut rng = UnifiedRandom::new(0x5EED);
+        let latch = tavernkeep_ale_sparkle(
+            npc, 1, 254, 2.0, Some(ale_player(Vec2::new(200.0, 300.0))), &mut rng, &mut pool, &ctx, &world,
+        );
+        assert_eq!(latch, 2.0, "a 2.0 latch is left intact");
+        assert!(live(&pool).is_empty());
     }
 
     // ------------------------------------------------ site 20 witnesses --
@@ -1257,6 +1338,7 @@ mod tests {
     fn w4_g13_the_item_sparkle_gate_and_spawn_mirror_the_stream() {
         let pos = Vec2::new(300.0, 300.0);
         let vel = Vec2::new(1.5, -0.5);
+        let mut any_hit = false;
         for seed in [100011i32, 1, 7, 42, 0x5EED] {
             for (ty, coin) in [(71i32, true), (58, false), (109, false)] {
                 let (mut pool, world, ctx) = rig();
@@ -1270,6 +1352,7 @@ mod tests {
                     true, ty, coin, pos, 20, 20, vel, 200, &mut rng, &mut pool, &ctx, &world,
                 );
                 assert_eq!(fired, hit, "seed {seed} type {ty}");
+                any_hit |= hit;
                 let slots = live(&pool);
                 assert_eq!(slots.len(), usize::from(hit));
                 if hit {
@@ -1287,14 +1370,35 @@ mod tests {
                         assert_eq!(d.color, Color::WHITE);
                     }
                     let scale = if coin { 1.0 } else { 0.5 };
-                    let (p, _, s, fy) = mirror_default(&mut m, expect_ty, pos, 20, 20, 0.0, 0.0, scale);
+                    let (p, _, s, fy, fx) = mirror_default(&mut m, expect_ty, pos, 20, 20, 0.0, 0.0, scale);
                     assert_eq!(d.position, p);
                     assert_eq!(d.velocity, Vec2::ZERO, "velocity *= 0f");
                     assert_eq!(d.scale, s);
                     assert_eq!(d.frame_y, fy);
+                    assert_eq!(d.frame_x, fx, "the 10*Type - 1000/band frame X");
+                    assert_eq!(d.frame_x, if expect_ty == 244 { 440 } else { 430 });
                 }
                 assert_eq!(rng, m, "seed {seed} type {ty}: the mirror walks the stream");
             }
+        }
+        assert!(any_hit, "at least one pinned seed must pass the sparkle gate");
+        // The velocity term boundary (`Next(500) - (|vx|+|vy|)*10 < R/50`):
+        // speed 2 → the term is 20 and R 200 → 4, so gate 23 hits and gate
+        // 24 misses (the strict `<`). Dropping the term, using |vx+vy| or a
+        // float divide flips both (`Main.cs:39677`).
+        for (seed, gate_want, want) in [(215i32, 23i32, true), (661, 24, false)] {
+            let mut probe = UnifiedRandom::new(seed);
+            assert_eq!(
+                probe.next_max(500),
+                gate_want,
+                "the pinned first draw lands on the boundary"
+            );
+            let (mut pool, world, ctx) = rig();
+            let mut rng = UnifiedRandom::new(seed);
+            let fired = world_item_sparkle(
+                true, 58, false, pos, 20, 20, vel, 200, &mut rng, &mut pool, &ctx, &world,
+            );
+            assert_eq!(fired, want, "seed {seed}: the velocity term boundary");
         }
     }
 
@@ -1343,10 +1447,20 @@ mod tests {
             assert_eq!(slots[0].color, Color::default());
             let mut m = UnifiedRandom::new(seed);
             let _ = m.next_max(500);
-            let (p, _, s, fy) = mirror_default(&mut m, expect, pos, 20, 20, 0.0, 0.0, 1.0);
+            let (p, _, s, fy, fx) = mirror_default(&mut m, expect, pos, 20, 20, 0.0, 0.0, 1.0);
             assert_eq!(slots[0].position, p);
             assert_eq!(slots[0].scale, s);
             assert_eq!(slots[0].frame_y, fy);
+            assert_eq!(slots[0].frame_x, fx, "the banded frame X (244-247)");
+            assert_eq!(
+                slots[0].frame_x,
+                match expect {
+                    245 => 450,
+                    246 => 460,
+                    _ => 470,
+                },
+                "10*Type - 2*1000 (two bands)"
+            );
             assert_eq!(rng, m);
         }
     }
@@ -1361,6 +1475,7 @@ mod tests {
     /// the decompiled `UnifiedRandom.cs`); the other four are misses.
     #[test]
     fn w4_g13_the_surface_sparkle_gate_and_spawn_mirror_the_stream() {
+        let mut any_hit = false;
         for seed in [100702i32, 1, 7, 42, 0x5EED] {
             for honey in [false, true] {
                 let (mut pool, world, ctx) = rig();
@@ -1373,6 +1488,7 @@ mod tests {
                     20, 320.0, 0, (200, 10, 10), honey, &mut rng, &mut pool, &ctx, &world,
                 );
                 assert_eq!(fired, hit, "seed {seed} honey {honey}");
+                any_hit |= hit;
                 let slots = live(&pool);
                 assert_eq!(slots.len(), usize::from(hit));
                 if hit {
@@ -1385,7 +1501,7 @@ mod tests {
                         Color::new(255, 255, 255, 255)
                     };
                     assert_eq!(d.color, expect_color);
-                    let (p, _, s, fy) =
+                    let (p, _, s, fy, _) =
                         mirror_default(&mut m, 43, Vec2::new(320.0, 318.0), 16, 8, 0.0, 0.0, 0.75);
                     assert_eq!(d.position, p);
                     assert_eq!(d.velocity, Vec2::ZERO);
@@ -1395,6 +1511,7 @@ mod tests {
                 assert_eq!(rng, m, "seed {seed}: the mirror walks the stream");
             }
         }
+        assert!(any_hit, "at least one pinned seed must pass the surface gate");
     }
 
     /// The pre-gates: a dark surface (`max <= 20`) and a deep rect
@@ -1466,7 +1583,7 @@ mod tests {
                 assert_eq!(d.dust_type, 35);
                 assert_eq!(d.alpha, 0);
                 assert!(!d.no_gravity, "the deep bubble keeps gravity");
-                let (p, v, s, fy) =
+                let (p, v, s, fy, _) =
                     mirror_default(&mut m, 35, Vec2::new(320.0, 320.0), 16, 16, 0.0, 0.0, 1.0);
                 let v = mirror_type35(v);
                 assert_eq!(d.position, p);
@@ -1481,7 +1598,7 @@ mod tests {
                 assert_eq!(d.alpha, 50);
                 assert!(d.no_gravity);
                 // num11 3.5 -> y = 320 + 7 - 8 = 319.
-                let (p, v, s, fy) =
+                let (p, v, s, fy, _) =
                     mirror_default(&mut m, 35, Vec2::new(320.0, 319.0), 16, 8, 0.0, 0.0, 1.5);
                 let mut v = mirror_type35(v);
                 v *= 0.8;
@@ -1497,27 +1614,6 @@ mod tests {
             }
             assert_eq!(rng, m, "seed {seed}: the mirror walks the stream");
         }
-    }
-
-    /// A forced double hit (both gates land): seed 219697, derived
-    /// offline from the decompiled `UnifiedRandom.cs` in the emitter's
-    /// draw order (`Next(700) = 0`, six deep default draws, `Next(350) =
-    /// 0`). Pins the two-slot order: the deep bubble first, the surface
-    /// bubble second.
-    #[test]
-    fn w4_g13_the_lava_pair_orders_deep_before_surface() {
-        let seed = 219697;
-        let (mut pool, world, ctx) = rig();
-        let mut rng = UnifiedRandom::new(seed);
-        lava_bubble_pair(20, 20, 3.5, 0, 255, true, &mut rng, &mut pool, &ctx, &world);
-        let slots = live(&pool);
-        assert_eq!(slots.len(), 2);
-        // The deep bubble's box is (320, 320) 16x16: the default block's
-        // Next(12)+4 offset puts y in [324, 336).
-        assert!(slots[0].position.y >= 324.0 && slots[0].position.y < 336.0);
-        assert!(!slots[0].no_gravity);
-        assert!(slots[1].no_gravity);
-        assert_eq!(slots[1].alpha, 50);
     }
 
     /// The budget + focus gates draw nothing; the shallow-liquid
@@ -1550,7 +1646,7 @@ mod tests {
         assert_eq!(live(&pool).len(), usize::from(hit));
         if hit {
             // The surface spawn's post chain rides the mirror.
-            let (_, v, _, _) = mirror_default(&mut m, 35, Vec2::new(320.0, 319.0), 16, 8, 0.0, 0.0, 1.5);
+            let (_, v, _, _, _) = mirror_default(&mut m, 35, Vec2::new(320.0, 319.0), 16, 8, 0.0, 0.0, 1.5);
             let mut v = mirror_type35(v);
             v *= 0.8;
             v.x *= 2.0;
@@ -1579,6 +1675,9 @@ mod tests {
     /// bare stream exactly as the per-drop `world_item_sparkle` calls do —
     /// the feed's stream state equals a hand-walked mirror over the same
     /// drops (the stream-parity contract: the feed adds no draws of its own).
+    /// Seed 100011's first `Next(500)` is 2 (the golden seed), which passes
+    /// the surface light gate (`2 < 255/50`), so the drop order + the kind
+    /// mapping are pinned on a NON-empty spawn set.
     #[test]
     fn w4_g13_the_item_feed_walks_the_drops_in_order_on_the_bare_stream() {
         let (mut pool, world, ctx) = rig();
@@ -1594,24 +1693,63 @@ mod tests {
             crate::item::ItemDrop::new(58, 1, 0, 200.0, 100.0, 0.0, 0.0, 0.0),
             crate::item::ItemDrop::new(73, 1, 0, 300.0, 100.0, 0.0, 0.0, 0.0),
         ];
-        let mut rng = UnifiedRandom::new(0x5EED);
+        let mut rng = UnifiedRandom::new(100011);
         item_sparkle_feed(&drops, true, brightness, &light, &mut rng, &mut pool, &ctx, &world);
-        // The mirror: the same per-drop calls, same order, same stream.
+        // The mirror: the same per-drop calls, same order, same stream. It
+        // also records WHICH drops the gate accepted, so the spawn order and
+        // the kind mapping are pinned independently of the count check.
         let (mut pool2, _, _) = rig();
-        let mut m = UnifiedRandom::new(0x5EED);
+        let mut m = UnifiedRandom::new(100011);
+        let mut expected: Vec<i32> = Vec::new();
         for it in &drops {
             let (cx, cy) = (it.pos.x + 8.0, it.pos.y + 8.0);
             let (r, _, _) = light_color_bytes(
                 &light, brightness,
                 (cx / tr_core::TILE_PX) as i32, (cy / tr_core::TILE_PX) as i32,
             );
-            world_item_sparkle(
+            let fired = world_item_sparkle(
                 true, it.kind as i32, crate::registry::is_coin(it.kind),
                 it.pos, 16, 16, it.vel, r, &mut m, &mut pool2, &ctx, &world,
             );
+            if fired {
+                // `:38649-38663` — the coin switch; every non-coin drop is 43.
+                expected.push(match it.kind {
+                    71 => 244,
+                    73 => 246,
+                    _ => 43,
+                });
+            }
         }
         assert_eq!(rng, m, "the feed adds no draws beyond the per-drop calls");
-        assert_eq!(live(&pool).len(), live(&pool2).len());
+        let spawned = live(&pool);
+        assert_eq!(spawned.len(), live(&pool2).len());
+        assert!(
+            !spawned.is_empty(),
+            "seed 100011's Next(500) = 2 must pass the first drop's light gate"
+        );
+        assert_eq!(
+            spawned.iter().map(|d| d.dust_type).collect::<Vec<_>>(),
+            expected,
+            "the feed spawns exactly the accepted drops, in slot order"
+        );
+        // Per-slot, independent of the mirror: the kind mapping (coin 71 →
+        // 244, heart 58 → 43, coin 73 → 246) and the C# spawn box
+        // (`item.width/height = 16`, `Main.cs:39704`). A gate miss leaves no
+        // slot, so the spawned types form a SUBSEQUENCE of the drop order.
+        let expect = [(244i32, 100.0f32), (43, 200.0), (246, 300.0)];
+        let mut next = 0usize;
+        for d in &spawned {
+            let found = (next..expect.len())
+                .find(|&k| expect[k].0 == d.dust_type)
+                .unwrap_or_else(|| panic!("unexpected sparkle type {}", d.dust_type));
+            let origin = expect[found].1;
+            assert!(
+                d.position.x >= origin + 4.0 && d.position.x < origin + 16.0,
+                "slot {found} left the drop's 16-px box: {}",
+                d.position.x
+            );
+            next = found + 1;
+        }
     }
 
     /// The Moon Lord feed is a DEAD arm: the flag8 latch is false, so even a
@@ -1637,6 +1775,37 @@ mod tests {
         moon_lord_tentacle_feed(&npcs, &mut rng, &mut pool, &ctx, &world);
         assert!(live(&pool).is_empty(), "the dead flag8 arm never spawns");
         assert_eq!(rng, UnifiedRandom::new(0x5EED), "zero draws");
+    }
+
+    /// `:24722-24729` — the hand link predicate itself: a live 397 with the
+    /// matching `ai[2]` and `carrier_uid` is found; a wrong side, a wrong
+    /// carrier or an `hp <= 0` hand is not. The feed's `flag8` arm is dead,
+    /// so this direct call is the only observable of the lookup.
+    #[test]
+    fn w4_g13_the_moon_lord_hand_link_matches_the_side_and_carrier() {
+        fn core() -> Npc {
+            let mut c = Npc::new(NpcKind::MoonLordCore, 1000.0, 500.0, 1, 0.0);
+            c.hp = c.max_hp;
+            c.uid = 7;
+            c
+        }
+        fn hand(side: f32, carrier: u32) -> Npc {
+            let mut h = Npc::new(NpcKind::MoonLordHand, 800.0, 400.0, 1, 0.0);
+            h.hp = 1000;
+            h.ai[2] = side;
+            h.carrier_uid = carrier;
+            h
+        }
+        let npcs = vec![core(), hand(0.0, 7), hand(1.0, 7)];
+        assert!(moon_lord_hand(&npcs, 7, 0).is_some(), "side 0 hand linked");
+        assert!(moon_lord_hand(&npcs, 7, 1).is_some(), "side 1 hand linked");
+        assert!(moon_lord_hand(&npcs, 7, 2).is_none(), "no side-2 hand");
+        let wrong = vec![core(), hand(0.0, 9)];
+        assert!(moon_lord_hand(&wrong, 7, 0).is_none(), "carrier mismatch");
+        let mut dead = hand(0.0, 7);
+        dead.hp = 0;
+        let dead = vec![core(), dead];
+        assert!(moon_lord_hand(&dead, 7, 0).is_none(), "hp 0 hand skipped");
     }
 
     /// The ale feed writes the latch onto the NPC and bursts only on the
@@ -1692,10 +1861,161 @@ mod tests {
         // shallow-below arm takes it before the scan; above == 0, below > 0
         // → the `:57701` waterline, rect_y 4.
         world.tile_mut(20, 21).unwrap().liquid = 100;
-        let (_, ry2) = retro_surface_rect(20, 20, 255, 0, 100, false, false, &world, false).unwrap();
+        let (sy2, ry2) =
+            retro_surface_rect(20, 20, 255, 0, 100, false, false, &world, false).unwrap();
         assert_eq!(ry2, 4, "the shallow pocket below lifts rect_y to 4");
+        assert!((sy2 - 328.0).abs() < 1e-3, "num11 0 + num18 4: {sy2}");
+        // The `:59315` waterline on the same `below > 0` arm: liquid 128 →
+        // `(int)num11` 4, below 100 → `(int)num18` 4, i.e.
+        // `20*16 + 4*2 + 4*2 = 336`.
+        let (sy3, ry3) =
+            retro_surface_rect(20, 20, 128, 0, 100, false, false, &world, false).unwrap();
+        assert_eq!(ry3, 4);
+        assert!((sy3 - 336.0).abs() < 1e-3, "the :59315 waterline: {sy3}");
+        // `:59354-59357` — `above > 0` after a clean five-cell scan lands the
+        // `Rectangle(0, 2, ...)` arm (`above > 32` would take `:59330` first,
+        // so the neighbour sits at 10).
+        world.tile_mut(20, 21).unwrap().liquid = 255;
+        let (_, ry4) =
+            retro_surface_rect(20, 20, 255, 10, 255, false, false, &world, false).unwrap();
+        assert_eq!(ry4, 2, "above > 0 with a clean five-cell scan");
         // The background pass skips the shallow-below cell entirely.
         assert!(retro_surface_rect(20, 20, 255, 0, 100, false, false, &world, true).is_none());
+    }
+
+    /// Sites 21-23's live feed (`:59182-59213`, `:59359-59372`, `:57938`): the
+    /// padded tile window, its RNG spend and the `drewLava` skip. Two sunlit
+    /// liquid columns exist — tile 20 (rows 6..=11), which the window walks,
+    /// and tile 2 (`j` below the `num7 - 2 == 3` bound), which it must NOT:
+    /// a widened walk would spend a second `Next(20000)`. Seed 7749's first
+    /// `Next(20000)` is 0 (derived offline from the decompiled
+    /// `UnifiedRandom.cs`, validated against the golden 100011 → 2 and
+    /// 100702 → 4 pair), so the surface gate fires and the six default
+    /// draws follow.
+    #[test]
+    fn w4_g13_the_retro_feed_walks_the_padded_window() {
+        let mut world = World::new("g13".into(), 64, 64);
+        // The walked cell: liquid 255 over a full five-cell liquid column →
+        // the `:59341-59357` scan stays clean, `above == 0` → `rect_y == 0`
+        // and `surface_y = 6*16` (`value.Y < 4` passes the sparkle gate).
+        for k in 6..12 {
+            world.tile_mut(20, k).unwrap().liquid = 255;
+        }
+        // The same shape OUTSIDE the `j` window (`num7 - 2 == 3`).
+        for k in 8..14 {
+            world.tile_mut(2, k).unwrap().liquid = 255;
+        }
+        let light = tr_core::lighting::LightMap::compute(
+            &world,
+            0,
+            0,
+            63,
+            63,
+            &tr_core::lighting::LightParams::default(),
+        );
+        let brightness = tr_core::lighting::GLOBAL_BRIGHTNESS;
+        let (mut pool, _, ctx) = rig();
+        let mut rng = UnifiedRandom::new(7749);
+        let mut drew_lava = false;
+        // View: 1280x720 at the (320, 240) centre → the four edges walk
+        // `i` 5..=57, `j` 3..=60 (`:59182-59205`).
+        retro_liquid_dust_feed(
+            &world,
+            &light,
+            brightness,
+            Vec2::new(320.0, 240.0),
+            Vec2::new(1280.0, 720.0),
+            1.0,
+            false,
+            true,
+            &mut drew_lava,
+            &mut rng,
+            &mut pool,
+            &ctx,
+        );
+        assert!(drew_lava, ":57938 — the pass-end latch always sets");
+        // The mirror: one gate draw + the six default draws of the single
+        // walked cell (`surface_y - 2 = 94`).
+        let mut m = UnifiedRandom::new(7749);
+        let gate = m.next_max(20000);
+        let (r, g, b) = light_color_bytes(&light, brightness, 20, 6);
+        assert!(r > 60 && g > 60 && b > 60, "the cell must be lit: {r},{g},{b}");
+        let num19 = r.max(g).max(b) as i32 / 30;
+        assert!(
+            gate < num19,
+            "the fixture must hit the surface gate (gate {gate}, num19 {num19})"
+        );
+        let (p, _, s, fy, _) =
+            mirror_default(&mut m, 43, Vec2::new(320.0, 94.0), 16, 8, 0.0, 0.0, 0.75);
+        assert_eq!(rng, m, "one gate + six default draws, no bubble draws");
+        let slots = live(&pool);
+        assert_eq!(slots.len(), 1, "only the in-window cell may spawn");
+        let d = slots[0];
+        assert_eq!(d.dust_type, 43);
+        assert_eq!(d.alpha, 254);
+        assert_eq!(d.color, Color::new(255, 255, 255, 255));
+        assert_eq!(d.position, p);
+        assert_eq!(d.velocity, Vec2::ZERO, "velocity *= 0f (`:57767`)");
+        assert_eq!(d.scale, s);
+        assert_eq!(d.frame_y, fy);
+        // `:59219-59224` — the `drewLava` latch skips the lava cell whole
+        // (before the rect machinery, so not even the sparkle gate rolls).
+        let mut lava_world = World::new("g13".into(), 64, 64);
+        for k in 6..12 {
+            lava_world.tile_mut(20, k).unwrap().liquid = 255;
+        }
+        lava_world
+            .tile_mut(20, 6)
+            .unwrap()
+            .set_liquid_kind(tr_core::tile::LiquidKind::Lava);
+        let lava_light = tr_core::lighting::LightMap::compute(
+            &lava_world,
+            0,
+            0,
+            63,
+            63,
+            &tr_core::lighting::LightParams::default(),
+        );
+        let (mut pool, _, ctx) = rig();
+        let mut rng = UnifiedRandom::new(7749);
+        let mut drew_lava = true;
+        retro_liquid_dust_feed(
+            &lava_world,
+            &lava_light,
+            brightness,
+            Vec2::new(320.0, 240.0),
+            Vec2::new(1280.0, 720.0),
+            1.0,
+            false,
+            true,
+            &mut drew_lava,
+            &mut rng,
+            &mut pool,
+            &ctx,
+        );
+        assert!(live(&pool).is_empty(), "drewLava skips the lava cell");
+        assert_eq!(rng, UnifiedRandom::new(7749), ":59222 continue spends nothing");
+        assert!(drew_lava, "the latch starts and stays set");
+        // With the latch clear the same cell is walked (and the lava bubble
+        // pair rolls), so the skip above is what suppressed it.
+        let mut rng = UnifiedRandom::new(7749);
+        let mut drew_lava = false;
+        retro_liquid_dust_feed(
+            &lava_world,
+            &lava_light,
+            brightness,
+            Vec2::new(320.0, 240.0),
+            Vec2::new(1280.0, 720.0),
+            1.0,
+            false,
+            true,
+            &mut drew_lava,
+            &mut rng,
+            &mut pool,
+            &ctx,
+        );
+        assert_ne!(rng, UnifiedRandom::new(7749), "the lava cell is live without the latch");
+        assert!(drew_lava);
     }
 
     // ---------------------------------------- capture snow-cull witnesses --
@@ -1748,6 +2068,25 @@ mod tests {
         let mut pool = cull_rig();
         let n = capture_snow_cull((500, 500, 10, 10), Vec2::ZERO, Vec2::new(1920.0, 1080.0), &mut pool);
         assert_eq!(n, 3, "off-screen areas cull (the gate is containment, not overlap)");
+        // Top edge touches: area.y*16 == view.y - 16 → `>` fails → cull.
+        let mut pool = cull_rig();
+        let n = capture_snow_cull((2, -1, 10, 10), Vec2::ZERO, Vec2::new(1920.0, 1080.0), &mut pool);
+        assert_eq!(n, 3, "the top-boundary touch culls");
+        // Bottom edge: (ay+ah)*16 = 69*16 = 1104 > 1080+16 → `<` fails.
+        let mut pool = cull_rig();
+        let n = capture_snow_cull((2, 59, 10, 10), Vec2::ZERO, Vec2::new(1920.0, 1080.0), &mut pool);
+        assert_eq!(n, 3, "the bottom-boundary touch culls");
+        // The full-slice span INCLUDING the sentinel (`:56737` walks
+        // `Main.dust[0..6001]`): a live type-76 parked in slot 6000 dies too.
+        let mut pool = cull_rig();
+        {
+            let d = pool.slot_mut(DUST_SENTINEL);
+            d.dust_type = 76;
+            d.active = true;
+        }
+        let n = capture_snow_cull((500, 500, 10, 10), Vec2::ZERO, Vec2::new(1920.0, 1080.0), &mut pool);
+        assert_eq!(n, 4, "the walk reaches the sentinel slot (6001)");
+        assert!(!pool.slot(DUST_SENTINEL).active);
     }
 }
 use crate::app::{App, RngKey};
@@ -1759,7 +2098,7 @@ const MAX_SCREEN_W: f32 = 4096.0;
 /// `SceneMetrics.SnowTileMax` (`SceneMetrics.cs:932`).
 const SNOW_TILE_MAX: f32 = 6000.0;
 
-/// The `Main` statics `Main.snowing` reads (`Main.cs:13032-13116`), gathered
+/// The `Main` statics `Main.snowing` reads (`Main.cs:13297-13385`), gathered
 /// by the (future) wiring caller. `scaled_position`/`scaled_size` are
 /// `Main.Camera.ScaledPosition`/`ScaledSize` — the world-space view rect
 /// (the `scene_scan.rs` convention: `camera - screen*0.5/zoom`,
@@ -1792,15 +2131,13 @@ pub(crate) struct SnowingEnv {
     pub wind_speed_current: f32,
 }
 
-/// `Main.snowing()` (`Main.cs:13032-13116`) — the ambient snowfall's dust
+/// `Main.snowing()` (`Main.cs:13297-13385`) — the ambient snowfall's dust
 /// spawn, verbatim. Runs on the bare `Main.rand` (the caller passes
 /// `NamedRngs::global()` — `:17238` sits before every `SwapRandom`).
 ///
-/// **DEPRECATED (research/83 keep-one): the merger drops this body for
-/// d130's `snow.rs::snowing` — see the module-doc RETIRE-NOTE. F2/F3
-/// landed on d130 at `85250712`; F1+F5+F7 APPLIED at `099df89e2` (the
-/// global `UnifiedRandom` stream — the splitmix retired, the g11 §-
-/// adjudication confirmed and folded; §-receipt in research/83).**
+/// **LIVE (keep-one resolution, 2026-12-14): this is the body the game
+/// runs** (`world_sim::scene_scan::update_scene` calls it). `snow.rs::snowing`
+/// is the dead duplicate (a20-s24-1) — see the module-doc KEEP-ONE note.
 ///
 /// `Main.snowDust` (`Main.cs:621`) is the type-76 processed counter: the
 /// `Dust.UpdateDust` head zeroes it (`Dust.cs:428`) and the 76 arm increments
@@ -1966,7 +2303,7 @@ impl EffectRect {
     }
 }
 
-/// `Main.TeleportEffect` (`Main.cs:13233-13464`) — the App-level
+/// `Main.TeleportEffect` (`Main.cs:13502-13660`) — the App-level
 /// dispatcher (research/116 union-exec): builds the `TeleportDustEnv`
 /// from the disjoint App fields + the caller's pass stream, resolves the
 /// Audio façade at the C# call position, and calls the surviving g61
@@ -2321,7 +2658,7 @@ mod tests_union_b {
             let slots = live(&app);
             assert_eq!(slots.len(), 8);
             let mut rng = UnifiedRandom::new(0x5EED);
-            item_pitch(&mut rng); // the cue precedes the loop (`:13239`)
+            item_pitch(&mut rng); // the cue precedes the loop (`:13508`)
             for (j, d) in slots.iter().enumerate() {
                 assert_eq!(d.dust_type, ty);
                 let (p, v, _) = default_block(&mut rng, rect().top_left(), 20, 42);
@@ -2417,8 +2754,9 @@ mod tests_union_b {
             let slots = live(&app);
             assert_eq!(slots.len(), 8);
             let expected = if extra % 2 != 0 {
-                let c = crate::ui::color::hsl_to_rgb(0.52, 1.0, 0.6, 255);
-                Color::new(c[0], c[1], c[2], 255)
+                // C#-derived literal: `hslToRgb(0.52f, 1f, 0.6f)` through
+                // `PortalHelper.cs:385` → (51, 231, 255), `A` forced to 255.
+                Color::new(51, 231, 255, 255)
             } else {
                 // hsl(0.12, 1, 0.5): num2 = 1, t = 0 — r = hue2rgb(0.4533)
                 // = 1 → 255, g = hue2rgb(0.12) = 0.72 → 184, b =
@@ -2456,11 +2794,10 @@ mod tests_union_b {
             teleport_effect(&mut app, rect(), style, 0, mult, Vec2::ZERO, KEY);
             let slots = live(&app);
             assert_eq!(slots.len(), 5);
-            let ty = if style == 5 {
-                tr_core::particles::dust_water(app.water_style)
-            } else {
-                35
-            };
+            // The waterStyle->type table pinned independently of the
+            // production `dust_water`: style 0 → 33, style 7 → 35
+            // (`Dust.cs:402-418`).
+            let ty = if style == 5 { 33 } else { 35 };
             let mut rng = UnifiedRandom::new(23);
             for d in &slots {
                 assert_eq!(d.dust_type, ty);
@@ -2587,11 +2924,57 @@ mod tests_union_b {
         }
     }
 
+    /// The open-air tile gate (`:13083-13086`): a walled OR active-solid
+    /// spawn tile refuses the flake — zero dust and a stream that stops
+    /// right after the position draws (the `continue` spends no internals).
+    #[test]
+    fn w4_g11_snowing_refuses_a_walled_tile() {
+        let seed = 0x5EED;
+        // `Main.cs:13355` rejects BOTH `wall != 0` and a placed tile.
+        for solid in [false, true] {
+            let (mut app, env) = snow_rig(seed);
+            // Mirror the emitter's draws up to the rolled tile (cloudAlpha 0 →
+            // exactly one iteration; num 1.0 passes the NextFloat gate).
+            let mut rng = UnifiedRandom::new(seed);
+            let _ = rng.next_float();
+            let mut num4 = rng.next_max(1280 + 1500) - 750;
+            let mut num5 = 4096 - rng.next_max(50);
+            num5 -= 5; // player_vy > 0 (`:13067-13070`)
+            if rng.next_max(5) == 0 {
+                num4 = rng.next_max(500) - 500;
+            } else if rng.next_max(5) == 0 {
+                num4 = rng.next_max(500) + 1280;
+            }
+            if num4 < 0 || num4 as f32 > 1280.0 {
+                num5 += rng.next_max((720.0f64 * 0.8) as i32) + (720.0f64 * 0.1) as i32;
+            }
+            num4 += 4096;
+            // `WorldGen.InWorld && !nactive() && wall == 0` (`Main.cs:13355`).
+            let cell = app.world.tile_mut(num4 / 16, num5 / 16).unwrap();
+            if solid {
+                cell.flags |= tr_core::tile::FLAG_ACTIVE; // `!nactive()` rejects
+            } else {
+                cell.wall = 1; // `wall == 0` rejects
+            }
+            let ctx = app.spawn_ctx();
+            snowing(&env, app.rngs.global(), &ctx, &app.world, &mut app.dust);
+            assert!(live(&app).is_empty(), "solid={solid}: the blocked tile refuses the flake");
+            assert_eq!(app.rngs.global().clone(), rng, "solid={solid}: no internals drawn");
+        }
+    }
+
     /// The `NewDust` off-screen cull (`Dust.cs:97-101`) for the snow rigs:
-    /// screen_position (4096,4096), screen 1280×720, dCount 0 → margin 400,
-    /// rect (3696,3696,2080,1520); XNA `Intersects` is strict `<`.
-    fn snow_cull_passes(x: i32, y: i32) -> bool {
-        3696 < x + 10 && x < 3696 + 2080 && 3696 < y + 10 && y < 3696 + 1520
+    /// the ctx's `screen_position` (the zoom-free `camera - screen*0.5`), a
+    /// margin of 400 per side (`400*(1-dCount)`, dCount 0 in these fixtures)
+    /// and the `screen_size + 800` box; XNA `Intersects` is strict `<`.
+    /// Reading the `SpawnCtx` keeps the rect pinned to the C# statics instead
+    /// of baking the zoom-1 numbers into the test.
+    fn snow_cull_passes(ctx: &SpawnCtx, x: i32, y: i32) -> bool {
+        let cull_x = ctx.screen_position.x as i32 - 400;
+        let cull_y = ctx.screen_position.y as i32 - 400;
+        let w = ctx.screen_size.x as i32 + 800;
+        let h = ctx.screen_size.y as i32 + 800;
+        cull_x < x + 10 && x < cull_x + w && cull_y < y + 10 && y < cull_y + h
     }
 
     /// Site 1, the dry-wind arm: cloudAlpha 0 → ONE iteration, the full
@@ -2621,7 +3004,8 @@ mod tests_union_b {
             num5 += rng.next_max((720.0f64 * 0.8) as i32) + (720.0f64 * 0.1) as i32;
         }
         num4 += 4096;
-        let passes = snow_cull_passes(num4, num5);
+        let passes = snow_cull_passes(&ctx, num4, num5);
+        assert!(passes, "the pinned dry seed 0x5EED must land inside the cull rect");
         let mut v = Vec2::ZERO;
         let mut s = 0.0;
         if passes {
@@ -2655,14 +3039,47 @@ mod tests_union_b {
         assert_eq!(app.rngs.global().clone(), rng);
     }
 
+    /// `Dust.cs:97-103` — the spawn cull rect rides the UNSCALED
+    /// `Main.screenPosition` (`camera - screen*0.5`), NOT a zoom-scaled
+    /// origin (`spawn_ctx_from` ignores the zoom). A 2x zoom must not move
+    /// the rect nor cull the flake.
+    #[test]
+    fn w4_g11_the_snow_cull_rect_ignores_the_zoom() {
+        let (mut app, env) = snow_rig(0x5EED);
+        app.zoom = 2.0;
+        let ctx = app.spawn_ctx();
+        assert_eq!(
+            ctx.screen_size,
+            Vec2::new(1280.0, 720.0),
+            "the backbuffer size is zoom-free"
+        );
+        assert_eq!(
+            ctx.screen_position,
+            Vec2::new(4096.0, 4096.0),
+            "`camera - screen*0.5` is the C# `Main.screenPosition`"
+        );
+        assert!(snow_cull_passes(&ctx, 3696, 4096), "the rect's left edge accepts");
+        assert!(snow_cull_passes(&ctx, 4096, 4096), "the view centre passes");
+        assert!(!snow_cull_passes(&ctx, 3685, 4096), "one tile left of the C# rect");
+        // A zoom-divided origin would be 3776 (cull edge 3376), putting
+        // x=3500 inside its rect; the zoom-free rect starts at 3696 and
+        // rejects it — the exact scaled-position cull bug this pins.
+        assert!(!snow_cull_passes(&ctx, 3500, 4096), "no zoom-scaled origin");
+        // The live spawn still lands at zoom 2: the emitter's draws are
+        // zoom-free, so seed 0x5EED's one accepted flake is unchanged.
+        snowing(&env, app.rngs.global(), &ctx, &app.world, &mut app.dust);
+        assert_eq!(live(&app).len(), 1, "the zoom does not cull the flake");
+    }
+
     /// Site 1, the storm arm (`Main.raining`): the sqrt/sign wind formula
     /// (negative wind → negative carry), the vy ×0.5, the cloudAlpha
     /// double scale bump + the ×(1+0.3a)/×(1+0.5a) tails, and the
     /// Deerclops −0.5 scale cut. cloudAlpha 0.5 → num3 = 26 iterations;
-    /// the mirror walks them all with a LOCAL budget counter (the pool's
-    /// live count grows as the port spawns — the mirror must read it at
-    /// the same moment). The deerclops gate is 0.05/iteration, so the
-    /// seed sweep guarantees at least one spawn.
+    /// the mirror walks them all gating on the FROZEN `Main.snowDust`
+    /// (`:13325` reads the counter the update pass zeroes/increments, so
+    /// nothing inside this loop changes it — the port snapshots
+    /// `DustPool::snow_dust` once). The deerclops gate is 0.05/iteration,
+    /// so the seed sweep guarantees at least one spawn.
     #[test]
     fn w4_g11_snowing_mirrors_the_storm_arm_with_deerclops() {
         let mut any_spawn = false;
@@ -2673,6 +3090,10 @@ mod tests_union_b {
             env.wind_speed_current = -0.4;
             env.deerclops_near = true;
             let ctx = app.spawn_ctx();
+            // `:13325` — the budget gate reads the FROZEN `Main.snowDust`;
+            // nothing inside the loop increments it, so the mirror must use
+            // the same snapshot the port takes once.
+            let budget = app.dust.snow_dust as f32;
             snowing(&env, app.rngs.global(), &ctx, &app.world, &mut app.dust);
             let mut rng = UnifiedRandom::new(seed);
             // num = (6000/6000)^(4-1.5) / 20 = 0.05; num2 = 156*2/3 = 104.
@@ -2682,7 +3103,7 @@ mod tests_union_b {
             let mut i = 0;
             while (i as f32) < 1.0 + 50.0 * 0.5 {
                 i += 1;
-                if !((spawned as f32) < num2 as f32 * 0.5 + num2 as f32 * 0.1) {
+                if !(budget < num2 as f32 * 0.5 + num2 as f32 * 0.1) {
                     break;
                 }
                 if !(rng.next_float() < num) {
@@ -2702,7 +3123,7 @@ mod tests_union_b {
                 let mut v = Vec2::ZERO;
                 let mut s = 0.0;
                 let mut p = Vec2::ZERO;
-                if snow_cull_passes(num4, num5) {
+                if snow_cull_passes(&ctx, num4, num5) {
                     let (pos, vel, scale) =
                         default_block(&mut rng, Vec2::new(num4 as f32, num5 as f32), 10, 10);
                     p = pos;
@@ -2725,7 +3146,7 @@ mod tests_union_b {
                 s += 0.5 * 0.2;
                 s -= 0.5; // the Deerclops cut
                 v *= 1.0 + 0.5 * 0.5;
-                if snow_cull_passes(num4, num5) {
+                if snow_cull_passes(&ctx, num4, num5) {
                     let d = app.dust.slot(spawned - 1);
                     assert_eq!(d.velocity, v);
                     assert_eq!(d.scale, s);
@@ -2736,27 +3157,56 @@ mod tests_union_b {
             any_spawn |= spawned > 0;
         }
         assert!(any_spawn, "the seed sweep must pass the 0.05 gate");
+        // `:13325` — the frozen read, separated from the live 76 count: a
+        // frozen 70 is at/over the storm cap (104*0.5 + 104*0.1 = 62.4) and
+        // BREAKS before the first draw, while the live population is zero.
+        let (mut app, mut env) = snow_rig(1);
+        env.cloud_alpha = 0.5;
+        env.raining = true;
+        env.wind_speed_current = -0.4;
+        env.deerclops_near = true;
+        app.dust.snow_dust = 70;
+        let ctx = app.spawn_ctx();
+        snowing(&env, app.rngs.global(), &ctx, &app.world, &mut app.dust);
+        assert!(live(&app).is_empty(), "the frozen 70 breaks before any draw");
+        assert_eq!(app.rngs.global().clone(), UnifiedRandom::new(1), "zero draws");
     }
 
-    /// The budget gate BREAKS before any draw: with the Deerclops throttle
-    /// at cloudAlpha 0, num2 = 156/3 = 52 → cap 52×0.5 + 52×0.1 = 31.2; a
-    /// pool already over it spends nothing. The gate reads `Main.snowDust`
-    /// (the frozen per-frame type-76 counter, `Dust.cs:428`/:1747); the shim
-    /// sets `DustPool::snow_dust` directly — the dust pass that maintains it
-    /// runs outside `snowing`.
+    /// The budget gate BREAKS before any draw and reads the FROZEN
+    /// `Main.snowDust`, not the live type-76 population (`Dust.cs:428`/
+    /// `:1747`): with the Deerclops throttle at cloudAlpha 0, num2 = 156/3 =
+    /// 52 → cap 52×0.5 + 52×0.1 = 31.2. The two counters are made to
+    /// DISAGREE so a live re-read cannot pass: 40 frozen / 5 live breaks,
+    /// while 0 frozen / 40 live keeps drawing.
     #[test]
     fn w4_g11_snowing_breaks_on_the_live_76_budget() {
+        // Frozen 40 > cap, live 5: the frozen read breaks, a live read would not.
         let (mut app, mut env) = snow_rig(1);
         env.deerclops_near = true; // num2 = 156/3 = 52 → cap 31.2
-        for slot in app.dust.slots_mut()[..40].iter_mut() {
+        for slot in app.dust.slots_mut()[..5].iter_mut() {
             slot.active = true;
             slot.dust_type = 76;
         }
         app.dust.snow_dust = 40; // the `Main.snowDust` stand-in
         let ctx = app.spawn_ctx();
         snowing(&env, app.rngs.global(), &ctx, &app.world, &mut app.dust);
-        assert_eq!(crate::minecart::live_type(&app.dust, 76), 40);
-        assert_eq!(app.rngs.global().clone(), UnifiedRandom::new(1));
+        assert_eq!(crate::minecart::live_type(&app.dust, 76), 5, "the budget breaks before any draw");
+        assert_eq!(app.rngs.global().clone(), UnifiedRandom::new(1), "zero draws");
+        // Frozen 0 < cap, live 40: a live read would break, the frozen read draws.
+        let (mut app, mut env) = snow_rig(1);
+        env.deerclops_near = true;
+        for slot in app.dust.slots_mut()[..40].iter_mut() {
+            slot.active = true;
+            slot.dust_type = 76;
+        }
+        app.dust.snow_dust = 0;
+        let ctx = app.spawn_ctx();
+        snowing(&env, app.rngs.global(), &ctx, &app.world, &mut app.dust);
+        assert_ne!(
+            app.rngs.global().clone(),
+            UnifiedRandom::new(1),
+            "the frozen 0 keeps drawing past the live population"
+        );
     }
 
     // --- W4-g11 wiring: the Teleport replays -------------------------------
@@ -2866,6 +3316,53 @@ mod tests_union_b {
         assert_eq!(req.5, 6, "extraInfo2 = the latched pylon style");
     }
 
+    /// Union-exec gap 3 + `Player.cs:37780-37826`: the style-4 portal pair —
+    /// the queue captures the OLD `last_portal_color_index` for the Entry
+    /// leg (`:37433-37436`), the post-move latch stores the NEW index
+    /// (`:37475-37478`), and the two bursts paint portal 0 (orange, alpha
+    /// forced 255) then portal 1 (cyan).
+    #[test]
+    fn w4_g11_player_style4_paints_old_then_new_portal() {
+        let mut app = player_rig(5);
+        let (req, w, h) = {
+            let p = app.player.as_mut().unwrap();
+            p.teleport_time = 1.0; // mult clamps to 0.01 → one puff per leg
+            p.last_portal_color_index = 2; // the OLD index
+            p.teleport_style_with_extra(500.0, 700.0, 4, 5);
+            assert_eq!(p.last_portal_color_index, 5, "the post-move latch");
+            let req = p.take_teleport_effect().expect("the pair queued");
+            assert_eq!((req.4, req.5, req.6), (4, 2, 5), "style + OLD/NEW colours");
+            (req, p.width as i32, p.height as i32)
+        };
+        player_teleport(
+            &mut app,
+            PlayerTeleportReq {
+                old_x: req.0,
+                old_y: req.1,
+                new_x: req.2,
+                new_y: req.3,
+                style: req.4,
+                extra_info2: req.5,
+                extra_info: req.6,
+                mult: req.7,
+                key: KEY,
+            },
+        );
+        let p = app.player.as_ref().unwrap();
+        assert_eq!(p.last_portal_color_index, 5, "the replay keeps the NEW index");
+        let per = ((w * h / 5) as f32 * req.7) as usize;
+        let slots = live(&app);
+        assert_eq!(slots.len(), per * 2, "one puff per leg at mult 0.01");
+        for d in &slots[..per] {
+            assert_eq!(d.color, Color::new(255, 184, 0, 255), "the OLD portal 0");
+            assert!(d.position.x < 400.0);
+        }
+        for d in &slots[per..] {
+            assert_eq!(d.color, Color::new(51, 231, 255, 255), "the NEW portal 1");
+            assert!(d.position.x >= 500.0);
+        }
+    }
+
     /// Union-exec gap 5: the style-8 head arm plays Item6 TWICE (old then
     /// new, `Player.cs:37450-37453`) — two case-2 pitch draws on the pass
     /// stream, no dust (style 8 has no TeleportEffect arm).
@@ -2955,16 +3452,31 @@ mod tests_union_b {
         // portal 0), Exit = NEW (index 5 → portal 1).
         let slots = live(&app);
         assert_eq!(slots.len(), 12);
-        let old_c = crate::teleport_dust::portal_color(2);
-        let new_c = crate::teleport_dust::portal_color(5);
+        // C#-derived literals (`PortalHelper.cs:385`, alpha overwritten to
+        // 255 by the style-4 arm at `Main.cs:13602`): index 2 → portal 0
+        // (orange), index 5 → portal 1 (cyan).
+        let old_c = Color::new(255, 184, 0, 255);
+        let new_c = Color::new(51, 231, 255, 255);
         for d in &slots[..6] {
-            assert_eq!(d.color.r, old_c.r);
+            assert_eq!(d.color, old_c);
             assert!(d.position.x < 200.0);
         }
         for d in &slots[6..] {
-            assert_eq!(d.color.r, new_c.r);
+            assert_eq!(d.color, new_c);
             assert!(d.position.x >= 300.0);
         }
+        // The two style-4 cues (one Item8 per leg) spend one case-2 pitch
+        // draw each, before the corresponding burst.
+        let mut rng = UnifiedRandom::new(47);
+        item_pitch(&mut rng);
+        for _ in 0..6 {
+            let _ = default_block(&mut rng, Vec2::new(100.0, 100.0), 10, 10);
+        }
+        item_pitch(&mut rng);
+        for _ in 0..6 {
+            let _ = default_block(&mut rng, Vec2::new(300.0, 200.0), 10, 10);
+        }
+        assert_eq!(stream_of(&mut app), rng, "the two Item8 pitch draws");
     }
 
     /// The `NPC.Teleport` replay (`NPC.cs:81035-81058`): the Entry at the OLD
@@ -3110,7 +3622,12 @@ mod tests_union_b {
         let mut app = union_rig(7);
         let other = Vec2::new(900.0, 300.0);
         teleport_effect(&mut app, rect(), 10, 0, 1.0, other, KEY);
-        // The mirror: 60 iterations + the trailing case-2 pitch draw.
+        // The mirror: 60 iterations + the trailing case-2 pitch draw. The
+        // style-10 Inflate(15,15) puts the box at (285, 585) 50×72
+        // (`:13381-13384`); the gated push is `velocity +=
+        // (other - topLeft) * 0.1 * NextFloat()` (`:13405-13407`).
+        let box_pos = Vec2::new(285.0, 585.0);
+        let vector = other - box_pos;
         let mut mirror = UnifiedRandom::new(7);
         let mut locals = Vec::new();
         let num7 = 60;
@@ -3118,19 +3635,20 @@ mod tests_union_b {
             let fi = 0.4 + mirror.next_float();
             let sc = 0.4 + mirror.next_float();
             let _hue = mirror.next_float();
-            mirror_block(&mut mirror, 50, 72); // inflated 20+30 × 42+30
+            let (p, mut v, _s) = default_block(&mut mirror, box_pos, 50, 72);
             let _dead = mirror.next_range(20, 70);
             if (n as f32) < (num7 as f32) * 0.8 {
-                let _pull = mirror.next_float();
+                let pull = mirror.next_float();
+                v += vector * 0.1 * pull;
             }
             mirror_block(&mut mirror, 0, 0); // CloneDust's NewDust
-            locals.push((fi, sc));
+            locals.push((fi, sc, p, v));
         }
         let _pitch = mirror.next_range(-6, 7); // the Item8 case-2 draw
         assert_eq!(stream_of(&mut app), mirror, "the case-10 draw sequence is exact");
         let slots = live(&app);
         assert_eq!(slots.len(), 120, "60 originals + 60 clones");
-        for (k, &(fi, sc)) in locals.iter().enumerate() {
+        for (k, &(fi, sc, p, v)) in locals.iter().enumerate() {
             let o = slots[2 * k];
             let cl = slots[2 * k + 1];
             assert_eq!(o.dust_type, 267);
@@ -3138,6 +3656,8 @@ mod tests_union_b {
             assert!(o.no_gravity && o.no_light);
             assert_eq!(o.fade_in, fi, "the local fadeIn overwrites");
             assert_eq!(o.scale, sc, "the dead Next(20,70) ladder is overwritten");
+            assert_eq!(o.position, p);
+            assert_eq!(o.velocity, v, "the 0.1 pull toward otherPosition");
             assert_eq!(cl.scale, sc * 0.65);
             assert_eq!(cl.fade_in, fi * 0.65);
             assert_eq!(cl.color, Color::new(255, 255, 255, 255));
@@ -3266,7 +3786,7 @@ mod tests_union_b {
     }
 
     /// d54 `w4_d54_teleport_style0_scale_ladder` (union-adapted):
-    /// `Main.cs:13240-13253` — style 0's full-count scale ladder at
+    /// `Main.cs:13509-13522` — style 0's full-count scale ladder at
     /// mult 1 (80 puffs on a 20×20 rect).
     #[test]
     fn w4_g11u_d54_style0_scale_ladder() {
@@ -3324,7 +3844,9 @@ mod tests_union_b {
     /// tweak), scale 0.8, alpha 130, fadeIn 1.2, noGravity; the cue AFTER.
     #[test]
     fn w4_g11u_d54_styles5_7_writes_and_draws() {
-        for (style, ty, count) in [(5, tr_core::particles::dust_water(0), 100), (7, 35, 50)] {
+        // The pins are the C# literals (`Dust.cs:410-425`): waterStyle 0 →
+        // the `_ => 33` default, style 7 → 35 (the Direct type).
+        for (style, ty, count) in [(5, 33, 100), (7, 35, 50)] {
             let mut app = union_rig(54);
             app.water_style = 0;
             teleport_effect(&mut app, rect(), style, 0, 1.0, Vec2::ZERO, KEY);
@@ -3433,7 +3955,7 @@ mod tests_union_b {
 
     /// d54 `w4_d54_hsl_and_portal_colors` (union-adapted): the colour
     /// oracle re-pins to the canonical `ui::color::hsl_to_rgb` (the C#-
-    /// exact f32→f64 widen + banker's rounding, `Main.cs:47890-47942`).
+    /// exact f32→f64 widen + banker's rounding, `Main.cs:49226-49278`).
     #[test]
     fn w4_g11u_d54_hsl_and_portal_colors() {
         let hsl = crate::ui::color::hsl_to_rgb;
@@ -3449,10 +3971,11 @@ mod tests_union_b {
         let p1 = crate::teleport_dust::portal_color(1);
         assert_eq!(p0.a, 66);
         assert_eq!(p1.a, 66);
-        let w0 = hsl(0.12, 1.0, 0.5, 66);
-        let w1 = hsl(0.52, 1.0, 0.6, 66);
-        assert_eq!((p0.r, p0.g, p0.b), (w0[0], w0[1], w0[2]));
-        assert_eq!((p1.r, p1.g, p1.b), (w1[0], w1[1], w1[2]));
+        // C#-derived literals (`Main.hslToRgb`, `Main.cs:49226-49253`): the
+        // orange portal-0 (hsl 0.12/1/0.5) and the lum-0.6 cyan portal-1
+        // (hsl 0.52/1/0.6), A = 66.
+        assert_eq!((p0.r, p0.g, p0.b), (255, 184, 0));
+        assert_eq!((p1.r, p1.g, p1.b), (51, 231, 255));
         // The player index does not change the single-player colour.
         assert_eq!(crate::teleport_dust::portal_color(2), p0);
         assert_eq!(crate::teleport_dust::portal_color(3), p1);

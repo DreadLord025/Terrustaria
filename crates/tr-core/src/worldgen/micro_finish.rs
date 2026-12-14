@@ -1,25 +1,26 @@
 //! M5-SEED-2: the `SecretSeed.FinalizeSecretSeeds` paint/coat/trap arms —
 //! the `Do*` sweeps the micro seeds run after the whole chain
-//! (`WorldGen.cs:589-693`): the `actuallyNoTraps` spike sweeps, the
+//! (`WorldGen.cs:576-680`): the `actuallyNoTraps` spike sweeps, the
 //! `noSpiderCaves` wall sweep and the `paintEverything*` /
 //! `coatEverything*` families with their `Variations` gates.
 //!
 //! Seam: `pipeline.rs`'s `step_seed_finish` dispatches [`run`] after the
-//! classic Finish tails, matching the C# call order (`Finish()`'s classic
-//! `Finish*` calls `:22431-22444`, then `FinalizeSecretSeeds` `:22467`).
+//! classic Finish tails, matching the C# call order (`FinalizeSecretSeeds`
+//! `:576-680`, dispatched at `:22665`).
 //! Every body is flag-gated and draws from its own `pass_rng` stream, so a
 //! classic world's pipeline is untouched.
 //!
-//! The `Variations` gates (`WorldGen.cs:43-337`) are the derived
+//! The `Variations` gates (`WorldGen.cs:43-325`) are the derived
 //! predicates below — none of them is a stored flag, they read the seed
 //! flags plus `activeSecretSeedCount`, which the port computes with
 //! [`active_secret_seed_count`] (micro objects only; the classic
 //! `WorldSeedOption_*` registry never touches the C# counter — A5-1/A10-4).
 //!
-//! Deviations: the chest rows the C# adds inside these passes (echo's
-//! 1-in-25 item 4409, the frozen finish's Present 1869, the portal-gun
-//! 3384) are chest-side; the port generates chests as tiles without
-//! inventories, so those arms are documented no-ops here.
+//! Deviations: of the chest rows the C# adds inside these passes, the echo
+//! 1-in-25 item 4409 row and the rainbow 1-in-3 dye row ARE replayed
+//! against `World.chests` (the record list carries the inventory when the
+//! stocking hook is installed); the frozen finish's Present 1869 and the
+//! portal-gun 3384 stay draw-only arms in their own modules.
 
 use std::collections::HashSet;
 
@@ -27,13 +28,14 @@ use crate::edit::kill_tile;
 use crate::world::World;
 use super::micro_surface::{TILE_DUNGEON, solid_tile3};
 use super::noise::Rng;
+use super::place_helpers::place_2x2;
 use super::pipeline::Streams;
 use super::GenOptions;
-use crate::seeds::{MicroSeedFlags, active_secret_seed_count};
+use crate::seeds::{MicroSeedFlags, SeedFlags, active_secret_seed_count};
 
-/// `DoActuallyNoTraps` (`WorldGen.cs:603-606`), the one secret-seed arm that
+/// `DoActuallyNoTraps` (`WorldGen.cs:590-593`), the one secret-seed arm that
 /// runs between the surface head (desert/in-space) and the mushrooms/frozen
-/// block. The spider-cave wall sweep (`:688`) runs inside the spider pass.
+/// block. The spider-cave wall sweep (`:17536-17538`) runs inside the spider pass.
 pub(crate) fn run_no_traps(world: &mut World, rng: &mut Rng, opts: &GenOptions) {
     let micro = opts.micro_flags;
     if micro.contains(MicroSeedFlags::ACTUALLY_NO_TRAPS) {
@@ -42,13 +44,13 @@ pub(crate) fn run_no_traps(world: &mut World, rng: &mut Rng, opts: &GenOptions) 
 }
 
 /// The `FinalizeSecretSeeds` paint/coat arms, in the C#'s dispatch order
-/// (`WorldGen.cs:639-662`: echo and illuminant first, then gray, negative,
+/// (`WorldGen.cs:626-649`: echo and illuminant first, then gray, negative,
 /// rainbow).
 pub(crate) fn run(world: &mut World, rng: &mut Rng, opts: &GenOptions) {
     let micro = opts.micro_flags;
     let count = active_secret_seed_count(micro);
     if micro.contains(MicroSeedFlags::COAT_EVERYTHING_ECHO) {
-        coat_everything_echo(world, micro, count);
+        coat_everything_echo(world, rng, micro, count);
     }
     if micro.contains(MicroSeedFlags::COAT_EVERYTHING_ILLUMINANT) {
         coat_everything_illuminant(world, rng, micro, count);
@@ -60,7 +62,7 @@ pub(crate) fn run(world: &mut World, rng: &mut Rng, opts: &GenOptions) {
         paint_everything_negative(world, rng, micro, count);
     }
     if micro.contains(MicroSeedFlags::RAINBOW_STUFF) {
-        rainbow_stuff(world, rng, micro, count);
+        rainbow_stuff(world, rng, micro);
     }
 }
 
@@ -120,7 +122,7 @@ fn coat_just_inner_blocks(micro: MicroSeedFlags, count: u32) -> bool {
             || count >= 3)
 }
 
-/// `Variations.coatEverythingIlluminantJustSomeThings` (`:141-151`).
+/// `Variations.coatEverythingIlluminantJustSomeThings` (`:153-167`).
 fn illuminant_just_some_things(micro: MicroSeedFlags, count: u32) -> bool {
     micro.contains(MicroSeedFlags::COAT_EVERYTHING_ECHO)
         && if count < 3 && !micro.contains(MicroSeedFlags::PAINT_EVERYTHING_GRAY) {
@@ -130,7 +132,7 @@ fn illuminant_just_some_things(micro: MicroSeedFlags, count: u32) -> bool {
         }
 }
 
-/// `Variations.coatEverythingIlluminantJustRandomSpots` (`:153-167`).
+/// `Variations.coatEverythingIlluminantJustRandomSpots` (`:141-151`).
 fn illuminant_just_random_spots(micro: MicroSeedFlags, count: u32) -> bool {
     !illuminant_just_some_things(micro, count) && micro.contains(MicroSeedFlags::COAT_EVERYTHING_ECHO)
 }
@@ -147,6 +149,11 @@ fn wall_at(world: &World, x: i32, y: i32) -> u16 {
 
 fn active_at(world: &World, x: i32, y: i32) -> bool {
     world.tile(x, y).is_some_and(|t| t.active())
+}
+
+/// `WorldGen.InWorld(x, y, fluff)` (`WorldGen.cs:9640-9647`).
+fn in_world(world: &World, x: i32, y: i32, pad: i32) -> bool {
+    x >= pad && x < world.width - pad && y >= pad && y < world.height - pad
 }
 
 fn set_kind(world: &mut World, x: i32, y: i32, kind: u16) {
@@ -185,7 +192,7 @@ fn is_dungeon_wall(wall: u16) -> bool {
 
 // --- arms ------------------------------------------------------------------
 
-/// `DoActuallyNoTraps` (`WorldGen.cs:2641-2705`).
+/// `DoActuallyNoTraps` (`WorldGen.cs:2636-2700`).
 fn actually_no_traps(world: &mut World, rng: &mut super::Rng, micro: MicroSeedFlags, count: u32) {
     // W4-g83 contract §2: the spike kills' framing dispatch threads the
     // worldgen genRand stand-in (`UnifiedRandom(worldSeed)`, the
@@ -194,7 +201,7 @@ fn actually_no_traps(world: &mut World, rng: &mut super::Rng, micro: MicroSeedFl
     let mut gen_rng = crate::UnifiedRandom::new(world.seed as i32);
     let border = 20;
     if count < 4 {
-        // `Variations.actuallyNoTrapsForRealIMeanIt` (`:293-303`): every
+        // `Variations.actuallyNoTrapsForRealIMeanIt` (`:269-279`): every
         // Spikes (48) and WoodenSpikes (232) is killed outright.
         for x in 0..world.width {
             for y in 0..world.height {
@@ -251,19 +258,19 @@ fn actually_no_traps(world: &mut World, rng: &mut super::Rng, micro: MicroSeedFl
     }
 }
 
-/// `DoActuallyNoTraps_IsConsideredTreasure` (`WorldGen.cs:2632-2639`).
+/// `DoActuallyNoTraps_IsConsideredTreasure` (`WorldGen.cs:2627-2634`).
 fn is_treasure(kind: u16) -> bool {
     matches!(kind, 21 | 467 | 12 | 639 | 665)
 }
 
-/// `DoPaintEverythingGray` (`WorldGen.cs:773-812`).
+/// `DoPaintEverythingGray` (`WorldGen.cs:760-799`).
 fn paint_everything_gray(world: &mut World, rng: &mut super::Rng, micro: MicroSeedFlags, count: u32) {
     let surface = gray_just_the_surface(micro);
     let treasure = gray_just_treasure_count(micro, count);
     let paint = if gray_use_white(micro) { 26u8 } else { 27 };
     let border = 5;
     for x in border..(world.width - border).max(border + 1) {
-        // `WorldGen.cs:775-784`: the default row bound is `maxTilesY` (not
+        // `WorldGen.cs:762-771`: the default row bound is `maxTilesY` (not
         // `maxTilesY - 5`); the surface-only arm re-bounds it per column.
         let mut rows = world.height;
         if surface {
@@ -272,8 +279,8 @@ fn paint_everything_gray(world: &mut World, rng: &mut super::Rng, micro: MicroSe
         for y in border..rows {
             let kind = kind_at(world, x, y);
             if treasure {
-                // `WorldGen.cs:800-806`: the ore/gem/178 subset paints only
-                // the tile; the full arm (`:807-811`) also paints the wall.
+                // `WorldGen.cs:787-793`: the ore/gem/178 subset paints only
+                // the tile; the full arm (`:794-798`) also paints the wall.
                 if !(crate::tiledata::SET_ORE.has(kind)
                     || crate::tiledata::SET_GEMS.has(kind)
                     || kind == 178)
@@ -289,7 +296,7 @@ fn paint_everything_gray(world: &mut World, rng: &mut super::Rng, micro: MicroSe
     }
 }
 
-/// `DoPaintEverythingNegative` (`WorldGen.cs:814-893`).
+/// `DoPaintEverythingNegative` (`WorldGen.cs:801-880`).
 fn paint_everything_negative(world: &mut World, rng: &mut super::Rng, micro: MicroSeedFlags, count: u32) {
     let underground = negative_just_underground(micro, count);
     let some = negative_just_some_things(micro, count);
@@ -305,7 +312,7 @@ fn paint_everything_negative(world: &mut World, rng: &mut super::Rng, micro: Mic
             let kind = kind_at(world, x, y);
             let wall = wall_at(world, x, y);
             if some {
-                // `WorldGen.cs:838-887`: the six independent arms, in source
+                // `WorldGen.cs:825-874`: the six independent arms, in source
                 // order. `Main.tileDungeon` (41/43/44/677/678/679) and
                 // `TileID.Sets.CrackedBricks` (481-483) are separate sets.
                 if is_dungeon_brick(kind) {
@@ -356,8 +363,13 @@ fn paint_everything_negative(world: &mut World, rng: &mut super::Rng, micro: Mic
     }
 }
 
-/// `DoCoatEverythingEcho` (`WorldGen.cs:895-995`).
-fn coat_everything_echo(world: &mut World, micro: MicroSeedFlags, count: u32) {
+/// `DoCoatEverythingEcho` (`WorldGen.cs:882-922`).
+fn coat_everything_echo(
+    world: &mut World,
+    rng: &mut super::Rng,
+    micro: MicroSeedFlags,
+    count: u32,
+) {
     let some = echo_just_some_things(count);
     let inner = coat_just_inner_blocks(micro, count);
     let error = micro.contains(MicroSeedFlags::ERROR_WORLD);
@@ -366,10 +378,11 @@ fn coat_everything_echo(world: &mut World, micro: MicroSeedFlags, count: u32) {
         for y in border..(world.height - border).max(border + 1) {
             if some {
                 // The C#'s list: spikes 48/232, the dart trap 137, the
-                // boulder family (minus 665/711), 141/135/443.
+                // boulder family (`TileID.Sets.Boulders` minus 665/711), 141/135/443.
+                // `TileID.cs:195`: Boulders = 138, 484, 664, 665, 711,
+                // 712, 713, 714, 715, 716.
                 let kind = kind_at(world, x, y);
-                let boulder = matches!(kind, 138 | 140 | 141 | 147 | 148 | 149 | 150 | 151)
-                    && !matches!(kind, 665 | 711);
+                let boulder = matches!(kind, 138 | 484 | 664 | 712 | 713 | 714 | 715 | 716);
                 if matches!(kind, 48 | 232 | 137 | 141 | 135 | 443) || boulder {
                     world.set_invisible_block(x, y, true);
                 }
@@ -377,7 +390,7 @@ fn coat_everything_echo(world: &mut World, micro: MicroSeedFlags, count: u32) {
                 let mut enclosed = true;
                 for i in x - 1..=x + 1 {
                     for j in y - 1..=y + 1 {
-                        // `WorldGen.cs:957` — `SolidTile3` (`solid &&
+                        // `WorldGen.cs:944` — `SolidTile3` (`solid &&
                         // !solidTop`), not the solid-top table.
                         if !solid_tile3(world, i, j) {
                             enclosed = false;
@@ -405,7 +418,7 @@ fn coat_everything_echo(world: &mut World, micro: MicroSeedFlags, count: u32) {
                         t.flags &= !crate::tile::FLAG_ACTIVE;
                     }
                 }
-                // `WorldGen.cs:991` — the error-world wall clear also tests
+                // `WorldGen.cs:978` — the error-world wall clear also tests
                 // `SolidTile3`, not the solid-top table.
                 if world.invisible_wall(x, y) || solid_tile3(world, x, y) {
                     if let Some(t) = world.tile_mut(x, y) {
@@ -415,11 +428,40 @@ fn coat_everything_echo(world: &mut World, micro: MicroSeedFlags, count: u32) {
             }
         }
     }
-    // The 1-in-25 chest row (item 4409) is chest-side — documented out
-    // (the port generates chests as tiles without inventories).
+    // `:902-921` — the 8000-chest 1-in-25 SpectreGoggles row. The `Next(25)`
+    // is the left operand of `||`, so it runs for EVERY chest record (before
+    // the slot-1 gate); a hit with slot 1 non-empty fills the first empty
+    // slot from index 1 with item 4409 (`Item.SetDefaults`, stack 1).
+    let max_items = crate::wld::sections::chests::DEFAULT_MAX_ITEMS as usize;
+    for chest in world.chests.iter_mut().take(8000) {
+        if rng.range(0, 25) != 0 {
+            continue;
+        }
+        if chest.slots.get(1).is_none_or(|s| s.stack == 0) {
+            continue;
+        }
+        let empty = (1..max_items).find(|&k| chest.slots.get(k).is_none_or(|s| s.stack == 0));
+        if let Some(k) = empty {
+            if k >= chest.slots.len() {
+                chest.slots.resize(
+                    k + 1,
+                    crate::save::ChestItem {
+                        stack: 0,
+                        kind: 0,
+                        prefix: 0,
+                    },
+                );
+            }
+            chest.slots[k] = crate::save::ChestItem {
+                stack: 1,
+                kind: 4409,
+                prefix: 0,
+            };
+        }
+    }
 }
 
-/// `DoCoatEverythingIlluminant` (`WorldGen.cs:997-1036`).
+/// `DoCoatEverythingIlluminant` (`WorldGen.cs:984-1023`).
 fn coat_everything_illuminant(world: &mut World, rng: &mut super::Rng, micro: MicroSeedFlags, count: u32) {
     let some = illuminant_just_some_things(micro, count);
     let spots = illuminant_just_random_spots(micro, count);
@@ -450,23 +492,25 @@ fn coat_everything_illuminant(world: &mut World, rng: &mut super::Rng, micro: Mi
     }
 }
 
-/// `DoRainbowStuff` (`WorldGen.cs:2707-2781`): the whole-map re-type sweep,
-/// arms in source order. The `Main.tileSolid[379] = false` prologue is a
-/// global table mutation the generated `TILE_SOLID` cannot express (379 is
-/// already non-solid there).
-fn rainbow_stuff(world: &mut World, rng: &mut super::Rng, micro: MicroSeedFlags, count: u32) {
+/// `DoRainbowStuff` (`WorldGen.cs:2702-2838`): the whole-map re-type sweep,
+/// arms in source order, then the decorative DiscoBall scatter, the chest
+/// dye row and `OverGrownDungeonWithRainbowMoss`. The
+/// `Main.tileSolid[379] = false` prologue (`:2704`) / restore (`:2837`) is a
+/// global table mutation the generated `TILE_SOLID` cannot express: 379
+/// (Bubble, `TileID.cs:1195`) is solid there (`Main.cs:9754`), so the C#
+/// reads it non-solid for the whole pass — including the DiscoBall guard's
+/// `SolidTile` / `Place2x2` probes (the port keeps the static table there).
+fn rainbow_stuff(world: &mut World, rng: &mut super::Rng, micro: MicroSeedFlags) {
     let extra_liquid = micro.contains(MicroSeedFlags::EXTRA_LIQUID);
     let round = micro.contains(MicroSeedFlags::ROUND_LANDMASSES);
-    // `:2710`: `flag = !extraLiquid || !roundLandmasses` gates the half-brick arm.
+    // `:2705`: `flag = !extraLiquid || !roundLandmasses` gates the half-brick arm.
     let flag = !extra_liquid || !round;
-    // `:2782-2790`: the decorative count is `maxTilesX * 2`, doubled when
-    // `!flag` (extraLiquid && roundLandmasses; the skyblock halving is not
-    // modelled here). The extra sweep itself stays unported.
-    let multiplier = if !flag { 2 } else { 1 };
-    let border = 5;
     let surface = world.world_surface as i32;
-    for x in border..(world.width - border).max(border + 1) {
-        for y in border..(world.height - border).max(border + 1) {
+    // `:2706-2708` — the C# scans the full `0..maxTilesX` / `0..maxTilesY`
+    // domain (no outer-frame skip); out-of-edge neighbour reads resolve to
+    // `None` in the port, as the C# only touches `i±1` behind a half-brick.
+    for x in 0..world.width {
+        for y in 0..world.height {
             let mut kind = kind_at(world, x, y);
             if kind == 189 {
                 set_kind(world, x, y, 719);
@@ -478,7 +522,7 @@ fn rainbow_stuff(world: &mut World, rng: &mut super::Rng, micro: MicroSeedFlags,
                 }
                 clear_block_paint_and_coating(world, x, y);
             }
-            // `:2724-2736`: the half-brick -> 160 water-conduit conversion.
+            // `:2719-2731`: the half-brick -> 160 water-conduit conversion.
             if flag && world.tile(x, y).is_some_and(|t| t.half_brick()) {
                 let left = world.tile(x - 1, y);
                 let right = world.tile(x + 1, y);
@@ -507,7 +551,7 @@ fn rainbow_stuff(world: &mut World, rng: &mut super::Rng, micro: MicroSeedFlags,
                     kind = 160;
                 }
             }
-            // `:2737-2747`: the 138 -> 2x2 711 gate (frame (0,0) + Next(4)).
+            // `:2732-2742`: the 138 -> 2x2 711 gate (frame (0,0) + Next(4)).
             let frame_ok = world
                 .tile(x, y)
                 .is_some_and(|t| t.frame_x == 0 && t.frame_y == 0);
@@ -523,7 +567,7 @@ fn rainbow_stuff(world: &mut World, rng: &mut super::Rng, micro: MicroSeedFlags,
                 clear_block_paint_and_coating(world, x, y);
                 kind = 692;
             }
-            // `:2753-2757`: the wall 82 -> 346 arm (the C# clears the BLOCK
+            // `:2748-2752`: the wall 82 -> 346 arm (the C# clears the BLOCK
             // paint/coating here, not the wall's).
             if wall_at(world, x, y) == 82 {
                 if let Some(t) = world.tile_mut(x, y) {
@@ -531,7 +575,7 @@ fn rainbow_stuff(world: &mut World, rng: &mut super::Rng, micro: MicroSeedFlags,
                 }
                 clear_block_paint_and_coating(world, x, y);
             }
-            // `:2758-2769`: the 91 -> three-cell frame writes. The `Next(5)`
+            // `:2753-2764`: the 91 -> three-cell frame writes. The `Next(5)`
             // is drawn first; the surface `Next(2)` only when it misses.
             let frame_y = world.tile(x, y).map_or(0, |t| t.frame_y);
             if kind == 91
@@ -565,13 +609,195 @@ fn rainbow_stuff(world: &mut World, rng: &mut super::Rng, micro: MicroSeedFlags,
             }
         }
     }
-    let _ = (world.width * 2 * multiplier, count);
+    // `:2777-2785` — the decorative DiscoBall count: `maxTilesX * 2`, the
+    // skyblock halving, else the `!flag` doubling.
+    let mut num = world.width * 2;
+    if world.seeds.contains(SeedFlags::SKYBLOCK) {
+        num /= 2;
+    } else if !flag {
+        num *= 2;
+    }
+    // `:2786-2811` — the DiscoBall (126) scatter: `Next(40, dim - 40)` for
+    // the anchor pair, an upward scan to the first solid, then the
+    // empty-right-cell / SolidTile / spike / nearby guard chain. The 2x2
+    // ceiling placement is `Place2x2(126)`; the paint clears ride the
+    // placement success (the C# `PlaceTile(...)` return).
+    let pad = 40;
+    for _ in 0..num {
+        let x = rng.range(pad, world.width - pad);
+        let mut y = rng.range(pad, world.height - pad);
+        if active_at(world, x, y) {
+            continue;
+        }
+        while !active_at(world, x, y) {
+            y -= 1;
+            if !in_world(world, x, y, pad) {
+                break;
+            }
+        }
+        y += 1;
+        let can_place = !active_at(world, x + 1, y)
+            && kind_at(world, x + 1, y) != 162
+            && crate::edit::solid_tile(world, x - 1, y - 1)
+            && crate::edit::solid_tile(world, x, y - 1)
+            && kind_at(world, x - 1, y - 1) != 48
+            && kind_at(world, x, y - 1) != 48
+            && kind_at(world, x - 1, y - 1) != 232
+            && kind_at(world, x, y - 1) != 232
+            && !super::traps::is_tile_nearby(world, x, y, 126, 20);
+        if can_place {
+            place_2x2(world, x, y, 126, 0);
+            // `Place2x2` has no return; the C# `PlaceTile` result is true iff
+            // the (x, y) cell is active afterwards (the cell was empty above).
+            if active_at(world, x, y) && kind_at(world, x, y) == 126 {
+                clear_block_paint_and_coating(world, x - 1, y);
+                clear_block_paint_and_coating(world, x, y);
+                clear_block_paint_and_coating(world, x - 1, y + 1);
+                clear_block_paint_and_coating(world, x, y + 1);
+            }
+        }
+    }
+    // `:2812-2835` — the 8000-chest 1-in-3 dye row: `Next(3)` per chest
+    // record (left operand of `||`), a hit with slot 1 non-empty fills the
+    // first empty slot from index 1 with `NextFromList({3556, 2870, 1067,
+    // 1066, 5075, 4469})`, and a dye's stack becomes 3 (`:2828-2831`).
+    let dye_items: [u16; 6] = [3556, 2870, 1067, 1066, 5075, 4469];
+    let max_items = crate::wld::sections::chests::DEFAULT_MAX_ITEMS as usize;
+    for chest in world.chests.iter_mut().take(8000) {
+        if rng.range(0, 3) != 0 {
+            continue;
+        }
+        if chest.slots.get(1).is_none_or(|s| s.stack == 0) {
+            continue;
+        }
+        let empty = (1..max_items).find(|&k| chest.slots.get(k).is_none_or(|s| s.stack == 0));
+        if let Some(k) = empty {
+            let kind = dye_items[rng.range(0, 6) as usize];
+            // RainbowDye 1066, IntenseRainbowDye 1067, LivingRainbowDye 2870,
+            // MidnightRainbowDye 3556 carry `dye > 0`; the Minecart 4469 and
+            // the Cursor 5075 do not (`ItemID.cs`).
+            let stack = if matches!(kind, 1066 | 1067 | 2870 | 3556) { 3 } else { 1 };
+            if k >= chest.slots.len() {
+                chest.slots.resize(
+                    k + 1,
+                    crate::save::ChestItem {
+                        stack: 0,
+                        kind: 0,
+                        prefix: 0,
+                    },
+                );
+            }
+            chest.slots[k] = crate::save::ChestItem {
+                stack,
+                kind,
+                prefix: 0,
+            };
+        }
+    }
+    // `:2836` — the rainbow-moss dungeon overgrowth tail.
+    over_grown_dungeon_with_rainbow_moss(world, rng);
 }
 
-/// `DoNoSpiderCavesILiedMoreSpiderCaves` (`WorldGen.cs:2618-2630`): the wall
-/// sweep for the `noSpiderCaves` seed with ≥ 4 secrets — dispatched from the
-/// spider pass in the C# (the `ILied` arm of the SpiderCaves pass,
-/// `:17422-17425`), so it is exposed here for that host.
+/// `WorldGen.OverGrownDungeonWithRainbowMoss` (`WorldGen.cs:24302-24346`):
+/// `maxTilesX / 2` attempts at a random dungeon-wall anchor (a Left draw
+/// always, then the Right overwrite when the dungeon is on the right — the
+/// port's layout is Right, read off `Main.dungeonX`), then a
+/// `Next(4, 13)`-radius box whose dungeon bricks with an open neighbour
+/// become rainbow moss brick 628 and grow moss 184 (style 10) on every open
+/// side.
+fn over_grown_dungeon_with_rainbow_moss(world: &mut World, rng: &mut super::Rng) {
+    let (width, height) = (world.width, world.height);
+    // `GenVars.CurrentDungeonGenVars.dungeonSide >= DungeonSide.Right` — the
+    // same `dungeonX`-vs-half derivation `structures.rs`/`temple.rs` use.
+    let dungeon_right = world.dungeon_x > width / 2;
+    for _ in 0..width / 2 {
+        // `:24307-24311` — the Left anchor draw, then the Right overwrite.
+        let mut x = rng.range(50, width / 2);
+        if dungeon_right {
+            x = rng.range(width / 2, width - 50);
+        }
+        let y = rng.range(50, height - 50);
+        if !is_dungeon_wall(wall_at(world, x, y)) {
+            continue;
+        }
+        let radius = rng.range(4, 13);
+        for j in x - radius..=x + radius {
+            for k in y - radius..=y + radius {
+                if !TILE_DUNGEON.contains(&kind_at(world, j, k)) {
+                    continue;
+                }
+                // `:24322` — the open-neighbour OR (the C# lists (j+1, k-1)
+                // twice and never (j+1, k+1); the duplicate is equivalent).
+                let open = !active_at(world, j - 1, k - 1)
+                    || !active_at(world, j, k - 1)
+                    || !active_at(world, j + 1, k - 1)
+                    || !active_at(world, j - 1, k)
+                    || !active_at(world, j + 1, k)
+                    || !active_at(world, j - 1, k + 1)
+                    || !active_at(world, j, k + 1);
+                if !open {
+                    continue;
+                }
+                set_kind(world, j, k, 628);
+                clear_block_paint_and_coating(world, j, k);
+                // `:24326-24341` — `PlaceTile(..., 184, style: 10)` on the
+                // open sides, in the C# order (the writes update the next
+                // test, as in the source).
+                if !active_at(world, j, k - 1) {
+                    place_moss_184(world, j, k - 1, 10, rng);
+                }
+                if !active_at(world, j, k + 1) {
+                    place_moss_184(world, j, k + 1, 10, rng);
+                }
+                if !active_at(world, j - 1, k) {
+                    place_moss_184(world, j - 1, k, 10, rng);
+                }
+                if !active_at(world, j + 1, k) {
+                    place_moss_184(world, j + 1, k, 10, rng);
+                }
+            }
+        }
+    }
+}
+
+/// `WorldGen.PlaceTile(..., 184, style)`'s arm (`WorldGen.cs:60300-60317`):
+/// a solid neighbour carrying moss (`Main.tileMoss`) or a moss brick
+/// (`TileID.Sets.tileMossBrick`) lets the cell become moss 184 with
+/// `frameX = style * 18` and `frameY = Next(3) * 18`. The two support sets
+/// are tested independently, so a cell supported by both writes — and
+/// draws — twice (the C# shape).
+fn place_moss_184(world: &mut World, x: i32, y: i32, style: i32, rng: &mut super::Rng) -> bool {
+    let mut placed = false;
+    for brick in [false, true] {
+        let supported = [(-1, 0), (1, 0), (0, -1), (0, 1)].iter().any(|&(dx, dy)| {
+            let (nx, ny) = (x + dx, y + dy);
+            world.tile(nx, ny).is_some_and(|t| {
+                if brick {
+                    crate::tiledata::SET_TILE_MOSS_BRICK.has(t.kind)
+                } else {
+                    crate::tiledata::TILE_MOSS.has(t.kind)
+                }
+            }) && crate::edit::solid_tile(world, nx, ny)
+        });
+        if !supported {
+            continue;
+        }
+        let frame_y = (rng.next_max(3) * 18) as i16;
+        if let Some(t) = world.tile_mut(x, y) {
+            t.flags |= crate::tile::FLAG_ACTIVE;
+            t.kind = 184;
+            t.frame_x = (style * 18) as i16;
+            t.frame_y = frame_y;
+        }
+        placed = true;
+    }
+    placed
+}
+
+/// `DoNoSpiderCavesILiedMoreSpiderCaves` (`WorldGen.cs:2613-2625`): the
+/// ungated full-map wall retype (204/205/206/207/180/178/86/15 -> 62) that
+/// the SpiderCaves pass runs when `manySpiderCaves.Enabled`
+/// (`:17536-17539`), so it is exposed here for that host.
 pub(crate) fn no_spider_caves_i_lied(world: &mut World) {
     let border = 5;
     for x in border..(world.width - border).max(border + 1) {
@@ -587,9 +813,9 @@ pub(crate) fn no_spider_caves_i_lied(world: &mut World) {
 
 // --- Quick Cleanup (W4-d104 pass 29) -----------------------------------------
 
-/// `WorldGen.beachDistance` = 380 (`WorldGen.cs:4154`) +
-/// `WorldGen.oceanLevel` (`:4447`: `(worldSurface + rockLayer) / 2 + 40`)
-/// — the `oceanDepths` probe (`:10963-10973`), the evil.rs copy's twin.
+/// `WorldGen.beachDistance` = 380 (`WorldGen.cs:4058`) +
+/// `WorldGen.oceanLevel` (`:4351`: `(worldSurface + rockLayer) / 2 + 40`)
+/// — the `oceanDepths` probe (`:10989-10999`), the evil.rs copy's twin.
 fn ocean_depths_qc(world: &World, x: i32, y: i32, ocean_level: f64) -> bool {
     if y as f64 > ocean_level {
         return false;
@@ -597,12 +823,12 @@ fn ocean_depths_qc(world: &World, x: i32, y: i32, ocean_level: f64) -> bool {
     x < 380 || x > world.width - 380
 }
 
-/// `WorldGen.SolidTile(i, j)` (`WorldGen.cs:70111-70132`) under the Quick
+/// `WorldGen.SolidTile(i, j)` (`WorldGen.cs:70872-70893`) under the Quick
 /// Cleanup window: the pass flips `tileSolid[137]` (Traps) and
 /// `tileSolid[130]` (ActiveStoneBlock) false for the sweep and restores
-/// them after (`:17884-17885`, `:17991-17992`). The port's table is
+/// them after (`:18011-18012`, `:18118-18119`). The port's table is
 /// static, so the window rides the predicate (the temple `spike_solid`
-/// precedent). A null tile reads solid (`:70116`).
+/// precedent). A null tile reads solid (`:70876`).
 fn solid_tile_qc(world: &World, x: i32, y: i32) -> bool {
     let Some(t) = world.tile(x, y) else {
         return true;
@@ -618,14 +844,14 @@ fn solid_tile_qc(world: &World, x: i32, y: i32) -> bool {
         && !t.inactive()
 }
 
-/// The `Quick Cleanup` pass (`WorldGen.cs:17875-17993`, W4-d104 pass 29):
+/// The `Quick Cleanup` pass (`WorldGen.cs:18001-18120`, W4-d104 pass 29):
 /// the full-world tidy sweep — the ocean lava→water swap, the beach sand
 /// drip (the per-iteration `Next(4, 7)` condition draw — the C# re-rolls
 /// the loop bound on EVERY condition check), the sandstone/hardened-sand
 /// wall retypes + liquid arms, the surface-sand wall inheritance, and the
 /// slope/half-brick clear family. The `Skyblock.denyAllGeneration` gate
-/// (`:3131`: skyblock) rides the step adapter; the `NotTheBees()` call
-/// (`:17881-17883`) is the seed lane's (the whole-world hive conversion
+/// (`:18003`: skyblock) rides the step adapter; the `NotTheBees()` call
+/// (`:18007-18010`) is the seed lane's (the whole-world hive conversion
 /// is unported — biomes.rs's documented scope).
 pub(crate) fn pass_quick_cleanup(
     world: &mut World,
@@ -640,7 +866,7 @@ pub(crate) fn pass_quick_cleanup(
     let dual_dungeons = world.micro_seeds.contains(MicroSeedFlags::DUAL_DUNGEONS);
     for i in 20..(world.width - 20) {
         for j in 20..(world.height - 20) {
-            // `:17892-17896`: the ocean non-water liquid → water.
+            // `:18019-18022`: the ocean non-water liquid -> water.
             if ocean_depths_qc(world, i, j, ocean_level) {
                 if let Some(t) = world.tile_mut(i, j) {
                     if t.liquid > 0 && t.liquid_kind() != crate::tile::LiquidKind::Water {
@@ -648,7 +874,7 @@ pub(crate) fn pass_quick_cleanup(
                     }
                 }
             }
-            // `:17897-17909`: the beach sand drip — the surface sand over
+            // `:18023-18036`: the beach sand drip - the surface sand over
             // open air fills dirt downward. The C# condition draws
             // `Next(4, 7)` on EVERY check (the bound is inside the for's
             // condition), so the port re-rolls per iteration too.
@@ -689,7 +915,7 @@ pub(crate) fn pass_quick_cleanup(
                     k += 1;
                 }
             }
-            // `:17910-17929`: the sandstone/hardened-sand wall family.
+            // `:18037-18059`: the sandstone/hardened-sand wall family.
             let wall = world.tile(i, j).map(|t| t.wall).unwrap_or(0);
             if wall == 187 || wall == 216 {
                 if let Some(t) = world.tile_mut(i, j) {
@@ -706,7 +932,7 @@ pub(crate) fn pass_quick_cleanup(
                     }
                 }
             }
-            // `:17930-17951`: the surface-sand wall inheritance — the ±3
+            // `:18060-18083`: the surface-sand wall inheritance — the ±3
             // box's LAST walled column wins (the C# `break` exits only the
             // inner loop).
             let inherits = (j as f64) < world_surface
@@ -735,7 +961,7 @@ pub(crate) fn pass_quick_cleanup(
                     }
                 }
             }
-            // `:17952-17988`: the slope/half-brick clear family.
+            // `:18084-18115`: the slope/half-brick clear family.
             let (active, kind, top, half, bottom) = {
                 let Some(t) = world.tile(i, j) else {
                     continue;
@@ -820,7 +1046,7 @@ mod tests {
         assert_eq!(invisible(&w), 0);
     }
 
-    /// `paintEverythingGray` paints the tiles AND walls 27 (`:789-797`).
+    /// `paintEverythingGray` paints the tiles AND walls 27 (`:794-798`).
     #[test]
     fn the_gray_world_paints_everything() {
         let w = crate::worldgen::generate(&opts(MicroSeedFlags::from(
@@ -829,7 +1055,7 @@ mod tests {
         assert!(painted(&w, 27) > 0, "the gray paint landed: {}", painted(&w, 27));
     }
 
-    /// `paintEverythingNegative` paints 30 (`:889-892`).
+    /// `paintEverythingNegative` paints 30 (`:875-879`).
     #[test]
     fn the_negative_world_paints_the_negative_paint() {
         let w = crate::worldgen::generate(&opts(MicroSeedFlags::from(
@@ -838,7 +1064,7 @@ mod tests {
         assert!(painted(&w, 30) > 0, "the negative paint landed: {}", painted(&w, 30));
     }
 
-    /// `coatEverythingEcho` makes the world invisible (`:924-975`).
+    /// `coatEverythingEcho` makes the world invisible (`:924-965`).
     #[test]
     fn the_echo_world_coats_everything() {
         let w = crate::worldgen::generate(&opts(MicroSeedFlags::from(
@@ -870,7 +1096,7 @@ mod tests {
     }
 
     /// `actuallyNoTraps` with < 4 secrets kills every spike tile
-    /// (`:2643-2660`).
+    /// (`:2638-2654`).
     #[test]
     fn the_no_traps_world_kills_the_spikes() {
         let traps = crate::worldgen::generate(&opts(MicroSeedFlags::from(
@@ -880,7 +1106,7 @@ mod tests {
     }
 
     /// The `JustTreasure` Variation narrows the gray sweep to the ores and
-    /// the exposed gems (`:800-806`) — the count ≥ 4 gate.
+    /// the exposed gems (`:787-793`) — the count ≥ 4 gate.
     #[test]
     fn the_treasure_variation_narrows_the_gray_sweep() {
         // One seed: the full sweep. Four seeds: the ore/gem subset.
@@ -903,7 +1129,7 @@ mod tests {
     }
 
     /// `DoNoSpiderCavesILiedMoreSpiderCaves` — the spider-family walls
-    /// become 62 (`:2622-2629`), on a hand-built world so the sweep's
+    /// become 62 (`:2619-2621`), on a hand-built world so the sweep's
     /// scope is exact.
     #[test]
     fn the_spider_lie_sweep_rewrites_the_walls() {
@@ -954,17 +1180,17 @@ mod tests {
         let mut a = qc_world();
         let mut b = qc_world();
         for w in [&mut a, &mut b] {
-            // A mud block under a sandstone wall (`:17912-17914`).
+            // A mud block under a sandstone wall (`:18039-18041`).
             let i = w.index(450, 70);
             w.tiles[i].kind = 59;
             w.tiles[i].wall = 187;
-            // An unsupported top-slope stone over air (`:17960-17970`).
+            // An unsupported top-slope stone over air (`:18090-18103`).
             let i = w.index(460, 40);
             w.tiles[i].kind = 1;
             w.tiles[i].flags |= crate::tile::FLAG_ACTIVE;
             w.tiles[i].set_slope(1);
             // A lava pocket under the sandstone wall below rockLayer
-            // (`:17924-17927` — the full-lava arm).
+            // (`:18053-18057` — the full-lava arm).
             let i = w.index(470, 100);
             w.tiles[i].wall = 216;
             w.tiles[i].liquid = 40;
@@ -980,7 +1206,7 @@ mod tests {
         assert_eq!(lava.liquid_kind(), crate::tile::LiquidKind::Lava, "as lava");
     }
 
-    /// W4-d104 pass 29: the ocean lava→water swap (`:17892-17896`) fires
+    /// W4-d104 pass 29: the ocean lava→water swap (`:18019-18022`) fires
     /// inside the beach band above the ocean level only.
     #[test]
     fn w4_d104_29_the_ocean_lava_becomes_water() {

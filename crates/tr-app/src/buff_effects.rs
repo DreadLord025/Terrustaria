@@ -13,6 +13,12 @@
 //! onto the live fields (the wiring is wave A's merge step, not this wave's).
 //! Nothing here touches `BuffSlots` — the timer engine (`buffs.rs`) is
 //! untouched.
+//!
+//! Not every arm dispatches: `buff_frame_wiring.rs` skips the ids its inline
+//! wave-A match (`INLINE_OWNED`) or the summon pass (`SUMMON_OWNED`) owns, so
+//! those arms are witness copies pinned to the C# ids rather than live
+//! readers (321 is not even owned here — `buff_effects_boosters.rs` holds its
+//! one implementation).
 
 /// The per-tick context the arms read besides `buffType`/`buffTime`
 /// (`Player.cs:10200` reads `statLifeMax`; `:10218` reads `infernoCounter`).
@@ -22,7 +28,11 @@
 pub struct DebuffEffectContext {
     /// `statLifeMax` — the base (pre-`statLifeMax2`) life cap for Lifeforce.
     pub stat_life_max: i32,
-    /// `infernoCounter` — the Inferno aura's 60-tick damage cadence.
+    /// `infernoCounter` — the Inferno aura's 60-tick damage cadence
+    /// (`Player.cs:10218`). No arm reads it any more: the live cadence
+    /// consumer is `world_sim/player.rs`/`buff_inferno_aura.rs`, which
+    /// re-derive `infernoCounter % 60 == 0`; the field stays for the
+    /// dispatcher's C#-context parity.
     pub inferno_counter: i32,
 }
 
@@ -79,29 +89,27 @@ pub struct DebuffEffects {
     pub max_minions: i32,       // 110/150 ++, `:10173-10180`
     pub max_turrets: i32,       // 348 ++, `:10181-10184`
     pub endurance: f32,         // 114 +0.1, `:10202-10205`
-    pub melee_crit: i32,        // 115 +10, `:10206-10211`; 321 +10, `:9940-9947`
-    pub ranged_crit: i32,       // 115 +10; 321 +10
-    pub magic_crit: i32,        // 115 +10; 321 +10
+    pub melee_crit: i32,        // 115 +10, `:10206-10211`
+    pub ranged_crit: i32,       // 115 +10
+    pub magic_crit: i32,        // 115 +10
     pub melee_damage: f32,      // 117 +0.1, `:10265-10271`
     pub ranged_damage: f32,     // 117 +0.1
     pub magic_damage: f32,      // 117 +0.1
-    pub minion_damage: f32,     // 117 +0.1; 321 +0.1, `:9946`
+    pub minion_damage: f32,     // 117 +0.1
     pub life_regen: i32,        // 165 +6, `:10305`
     pub luck_potion: i32,       // 257 tier, `:10285-10302`
-    /// `talkNPC = -1` — Stinky breaks the open dialogue (`:10278`).
+    /// `talkNPC = -1` — Stinky breaks the open dialogue (`:10353`).
+    /// Set by the 120 arm but NOT consumed here: the LIVE wiring is the
+    /// inline 120 arm in `player.rs` (`talk_npc_reset = true`,
+    /// `Player.cs:10351-10355`) whose flag the world-sim tick drains into
+    /// `app.talk_npc = None` (`world_sim/player.rs`, next to the
+    /// `pending_frame_emotes` drain). This copy is the module's witness
+    /// half of the same C# arm (id 120 is inline-owned, not dispatched).
     pub talk_npc_reset: bool,
     /// Dryad's Ward thorns add (`:10308-10311`): +0.5 only while `thorns < 1`.
     /// The accumulator carries the CURRENT thorns so the clamp is per-slot,
     /// matching the chain's sequential writes.
     pub thorns: f32,
-    /// `Lighting.AddLight` requests the arms make (tile coords come from the
-    /// caller — this table only records the RGB, `:10215` / `:10316`).
-    pub inferno_light: Option<[f32; 3]>,
-    pub electrified_light: Option<[f32; 3]>,
-    /// The Inferno aura's damage tick: `infernoCounter % 60 == 0`
-    /// (`:10218`). The NPC/PvP scan itself needs the world and rides with
-    /// the wiring step (recorded in ANALYSIS as deferred).
-    pub inferno_damage_tick: bool,
 }
 
 /// The Inferno aura constants (`Player.cs:10216-10219`): the debuff it spreads
@@ -146,6 +154,11 @@ pub fn apply_debuff_effect_arm(
         314 => e.summoner_weapon_speed_bonus += 0.12, // `:10118-10121`
         312 => e.cool_whip_buff = true, // `:10122-10125`
         365 => e.cob_whip_buff = true,  // `:10126-10129`
+        // `:10130-10133` — Panic: `moveSpeed++` (BuffID.Panic, 63).
+        // WITNESS ONLY (drain `a08-be01-2`): the live reader is the
+        // per-slot `buff == 63` arm in `buff_frame_wiring::update_buff_frame`
+        // (the C# `Player.cs:10205-10208` slot position, so the Sunflower
+        // 146 multiply sees it in order); this arm is not dispatched.
         63 => e.move_speed += 1, // `:10130-10133` (Well Fed's neighbour: `moveSpeed++`)
         104 => e.pick_speed -= 0.25, // `:10134-10137` (Mining: pickSpeed is a delay)
         105 => e.life_magnet = true, // `:10138-10141`
@@ -184,32 +197,20 @@ pub fn apply_debuff_effect_arm(
             e.magic_crit += 10;
         }
         116 => {
-            // `:10212-10264` — Inferno: the flag, the light and the 60-tick
-            // cadence. The NPC aura scan (`:10224-10238`, AddBuff 323/120 +
-            // 20 damage on the cadence) and the PvP twin (`:10243-10263`)
-            // need the world roster — deferred to the wiring step; the
-            // constants ride above so the scan ports verbatim.
+            // `:10212-10264` — Inferno: the flag only. The C# also emits
+            // `Lighting.AddLight(..., 0.65f, 0.4f, 0.1f)` (`:10215`) and runs
+            // its NPC/PvP aura scan on the `infernoCounter % 60 == 0` cadence
+            // (`:10218`); both have live consumers that re-derive them each
+            // tick — `player_lights.rs` (the same RGB) and
+            // `buff_inferno_aura.rs`/`world_sim/player.rs` (the cadence) — so
+            // this table carries neither.
             e.inferno = true;
-            e.inferno_light = Some([0.65, 0.4, 0.1]); // `:10215`
-            e.inferno_damage_tick = ctx.inferno_counter % 60 == 0; // `:10218`
         }
         117 => {
             // `:10265-10271` — Wrath: +10% damage to all four classes.
             e.melee_damage += 0.1;
             e.ranged_damage += 0.1;
             e.magic_damage += 0.1;
-            e.minion_damage += 0.1;
-        }
-        // W4-d115 lane 19 — `:9940-9947`: buff 321 (the brain dodge's
-        // BrainOfConfusionBuff cooldown) grants +10 crit to the three
-        // non-summon classes + 0.10 minion damage. The arm sits in the
-        // C#'s pre-debuff chain (between 158 and 2); the table matches
-        // by id so the position is free. The live scan's copy rides
-        // `player.rs` (the 59-arm neighbour).
-        321 => {
-            e.melee_crit += 10;
-            e.ranged_crit += 10;
-            e.magic_crit += 10;
             e.minion_damage += 0.1;
         }
         119 => e.love_struck = true, // `:10272-10275`
@@ -241,12 +242,10 @@ pub fn apply_debuff_effect_arm(
             }
         }
         144 => {
-            // `:10313-10317` — Electrified: the flag + the light. (The C#
-            // passes `(int)Center.X / 16` — int-then-divide, unlike Inferno's
-            // `(int)(Center.X / 16f)`; the caller's tile coords differ when
-            // Center is negative — noted for the wiring step.)
+            // `:10313-10317` — Electrified: the flag. The C# `AddLight` at
+            // `:10316` (`0.3f, 0.8f, 1.1f`) is re-derived by
+            // `player_lights.rs` each tick, so no light is recorded here.
             e.electrified = true;
-            e.electrified_light = Some([0.3, 0.8, 1.1]); // `:10316`
         }
         _ => return false,
     }
@@ -395,17 +394,9 @@ mod tests {
     }
 
     #[test]
-    fn s1_e_7b_inferno_light_cadence_and_constants() {
-        let mut e = DebuffEffects::default();
-        let ctx = DebuffEffectContext { inferno_counter: 120, ..Default::default() };
-        apply_debuff_effect_arm(&mut e, 116, 600, &ctx);
+    fn s1_e_7b_inferno_flag_and_constants() {
+        let e = apply(116);
         assert!(e.inferno);
-        assert_eq!(e.inferno_light, Some([0.65, 0.4, 0.1])); // `:10215`
-        assert!(e.inferno_damage_tick); // 120 % 60 == 0, `:10218`
-        let mut e = DebuffEffects::default();
-        let ctx = DebuffEffectContext { inferno_counter: 121, ..Default::default() };
-        apply_debuff_effect_arm(&mut e, 116, 600, &ctx);
-        assert!(!e.inferno_damage_tick);
         // The aura constants (`:10216-10219`, `:10231`).
         assert_eq!(INFERNO_DEBUFF_ID, 323);
         assert_eq!(INFERNO_RADIUS, 200.0);
@@ -448,36 +439,19 @@ mod tests {
     }
 
     #[test]
-    fn s1_e_7b_electrified_flag_and_light() {
+    fn s1_e_7b_electrified_flag() {
         let e = apply(144); // `:10313-10317`
         assert!(e.electrified);
-        assert_eq!(e.electrified_light, Some([0.3, 0.8, 1.1])); // `:10316`
-    }
-
-    /// W4-d115 lane 19 — buff 321 (BrainOfConfusionBuff): +10 crit ×3
-    /// + 0.10 minion damage (`Player.cs:9940-9947`), per-slot adds.
-    #[test]
-    fn w4_d115_lane19_the_brain_confusion_buff_grants_crit_and_minion_damage() {
-        let e = apply(321);
-        assert_eq!(e.melee_crit, 10);
-        assert_eq!(e.ranged_crit, 10);
-        assert_eq!(e.magic_crit, 10);
-        assert!((e.minion_damage - 0.1).abs() < 1e-6);
-        // Per-slot stacking like the C# chain (two live slots add twice).
-        let mut e2 = DebuffEffects::default();
-        let ctx = DebuffEffectContext::default();
-        apply_debuff_effect_arm(&mut e2, 321, 240, &ctx);
-        apply_debuff_effect_arm(&mut e2, 321, 240, &ctx);
-        assert_eq!(e2.melee_crit, 20);
-        assert!((e2.minion_damage - 0.2).abs() < 1e-6);
     }
 
     #[test]
     fn s1_e_7b_out_of_range_ids_are_not_handled() {
         let mut e = DebuffEffects::default();
         let ctx = DebuffEffectContext::default();
-        // Wave A's potion ids and the DoT family stay with their owners.
-        for id in [1, 2, 3, 5, 14, 20, 24, 39, 94, 0, 401] {
+        // Wave A's potion ids and the DoT family stay with their owners; 321
+        // is owned by `buff_effects_boosters.rs` (the d73 dispatch at
+        // `buff_frame_wiring.rs:280`), so this table must refuse it.
+        for id in [1, 2, 3, 5, 14, 20, 24, 39, 94, 0, 321, 401] {
             assert!(!apply_debuff_effect_arm(&mut e, id, 600, &ctx), "id {id}");
         }
         assert_eq!(e, DebuffEffects::default());

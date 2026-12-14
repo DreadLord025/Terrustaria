@@ -12,20 +12,17 @@
 //!   `CheckStalactite` follow-up (`:38320-38323`) is ported below but its
 //!   `KillTile` failure arm is the port's field-clear (the worldgen kill
 //!   cascade's loot side is out of scope — no items exist at gen time).
-//! - The gem trees ride a local `GrowTreeWithSettings` port on the pass's
-//!   xorshift stream (the `biome_detail::grow_underground_tree` /
-//!   `ocean::grow_palm_tree` precedent — `growth/trees.rs`'s port draws on
-//!   `UnifiedRandom`, a different stream contract). Two fidelity repairs
-//!   the shared growth port parks land here because the shimmer arm needs
-//!   them: the `settings.WallTest` delegate (`GemTreeWallTest`,
-//!   `:30269-30302`) and the `nactive()` side-ground gate (`:30688-30694`).
-//! - The `RangeFrame` closing arm (`:30841`) is the runtime framer's job
-//!   (the gem trunks 583-589 are frame-important from boot).
+//! - The gem-tree speckle rides the shared `growth::try_growing_tree_by_type`
+//!   port (the `WorldGenRand`-generic entry, so the pass's own stream drives
+//!   it); that port carries the gem profiles 583-589, the `settings.WallTest`
+//!   delegate (`GemTreeWallTest`, `:30269-30302`), the `nactive()` side-ground
+//!   gate (`:30688-30694`) and the closing `RangeFrame` over the trunk box
+//!   (`:30841`). The former local `grow_gem_tree` duplicate is gone
+//!   (a02-SH1-5).
 //! - The tenth-anniversary depth arm (`:15217-15228`) is modelled; the
 //!   `tenthAnniversaryWorldGen` colour roll inside the tree grow
 //!   (`:30414-30417`) draws nothing at gen time (`isGeneratingOrLoadingWorld`).
 
-use super::biome_detail::empty_tile_check;
 use super::spider_gem_moss::place_tight;
 use super::Rng;
 use crate::tile::{Tile, FLAG_ACTIVE, FLAG_HALF_BRICK, FLAG_LIQUID_SHIMMER, LiquidKind};
@@ -43,11 +40,11 @@ const TILE_LARVA: u16 = 231;
 /// `WorldGen.shimmerSafetyDistance` (`WorldGen.cs:86915`, static ctor).
 pub(crate) const SHIMMER_SAFETY_DISTANCE: f64 = 150.0;
 
-/// `WorldGen.SolidTile` (`WorldGen.cs:70111-70131`) — out-of-bounds reads
-/// as solid; no RNG.
+/// `WorldGen.SolidTile` (`WorldGen.cs:70111-70131`) — an out-of-bounds read
+/// throws into the C# `catch` and answers false (`:70889-70892`); no RNG.
 fn solid_tile(world: &World, x: i32, y: i32) -> bool {
     let Some(t) = world.tile(x, y) else {
-        return true;
+        return false;
     };
     t.active()
         && TILE_SOLID.has(t.kind)
@@ -60,11 +57,6 @@ fn solid_tile(world: &World, x: i32, y: i32) -> bool {
 /// `WorldGen.InWorld(x, y, fluff)` (`WorldGen.cs:9688-9695`).
 fn in_world(world: &World, x: i32, y: i32, fluff: i32) -> bool {
     x >= fluff && x < world.width - fluff && y >= fluff && y < world.height - fluff
-}
-
-/// `Tile.anyShimmer` (`Tile.cs:428-435`): liquid > 0 AND the shimmer bit.
-fn any_shimmer(t: &Tile) -> bool {
-    t.liquid > 0 && t.flags & FLAG_LIQUID_SHIMMER != 0
 }
 
 /// The pass body (`WorldGen.cs:15195-15245`). `dungeon_side` is the C#'s
@@ -346,7 +338,7 @@ fn shimmer_make_biome(world: &mut World, x: i32, y: i32, rng: &mut Rng) -> bool 
         let ty = rng.range(y - 2, y + 3);
         let tree = 583 + rng.range(0, 7) as u16;
         if solid_tile(world, tx - 1, ty) && solid_tile(world, tx + 1, ty) {
-            grow_gem_tree(world, tree, tx, ty, rng);
+            crate::growth::try_growing_tree_by_type(world, tree, tx, ty, rng);
         }
     }
     true
@@ -409,182 +401,12 @@ fn shimmer_make_biome_opening(
     }
 }
 
-// --- the gem-tree grow (the shimmer speckle's settings arm) -------------------
+// The gem-tree grow (the shimmer speckle's settings arm) rides the shared
+// `growth::try_growing_tree_by_type` port (the gem profiles 583-589 below).
 
-/// `WorldGen.GemTreeWallTest` (`WorldGen.cs:30269-30302`):
-/// `DefaultTreeWallTest` (`WallID.Sets.AllowsPlantsToGrow`, the
-/// `growth/trees.rs` transcription) plus the dirt/cave-wall family.
-fn gem_tree_wall_test(wall: u16) -> bool {
-    const ALLOWS_PLANTS_TO_GROW: [u16; 27] = [
-        0, 150, 138, 145, 107, 152, 140, 139, 141, 106, 245, 315, 317, 63, 64, 65, 66, 67, 68,
-        69, 81, 70, 264, 268, 265, 74, 80,
-    ];
-    ALLOWS_PLANTS_TO_GROW.contains(&wall)
-        || matches!(
-            wall,
-            2 | 54 | 55 | 56 | 57 | 58 | 59 | 61 | 185 | 196 | 197 | 198 | 199 | 208 | 209
-                | 210 | 211 | 212 | 213 | 214 | 215
-        )
-}
-
-/// `WorldGen.GemTreeGroundTest` (`WorldGen.cs:30304-30315`): the stone or
-/// moss conversion tiles.
-fn gem_tree_ground_test(kind: u16) -> bool {
-    crate::tiledata::SET_CONVERSION_STONE.has(kind) || crate::tiledata::SET_CONVERSION_MOSS.has(kind)
-}
-
-/// One gem-tree cell write — `active(true)` + type + `UseBlockColors`
-/// (the ground's paint) + the frame pair (`:30434-30436` et al.).
-fn write_tree_cell(world: &mut World, x: i32, y: i32, kind: u16, paint: u8, fx: i32, fy: i32) {
-    let idx = world.index(x, y);
-    let t = &mut world.tiles[idx];
-    t.flags |= FLAG_ACTIVE;
-    t.kind = kind;
-    t.set_paint(paint);
-    t.frame_x = fx as i16;
-    t.frame_y = fy as i16;
-}
-
-/// `WorldGen.GrowTreeWithSettings` (`WorldGen.cs:30388-30847`) on the
-/// worldgen stream — the gem profiles only (`:3930-4001`: heights 7..12,
-/// padding 4, sapling 590). The `TryGrowingTreeByType` dispatch
-/// (`:30343-30387`) maps 583..589 onto these; the tenth-anniversary colour
-/// roll draws nothing at gen time and the errorWorld height arm is a
-/// secret-seed branch (the caller's flag gates it out — classic only).
-fn grow_gem_tree(world: &mut World, tree: u16, checked_x: i32, checked_y: i32, rng: &mut Rng) -> bool {
-    // The sapling-stack walk (`:30390-30393`) — the C#'s quirk: the active
-    // test reads `checkedY` (fixed), the kind test reads the walking `num`.
-    let mut num = checked_y;
-    while world.tile(checked_x, checked_y).is_some_and(|t| t.active())
-        && world.tile(checked_x, num).is_some_and(|t| t.kind == 590)
-    {
-        num += 1;
-    }
-    // The liquid gate (`:30395-30398`).
-    for dx in [-1i32, 0, 1] {
-        if world.tile(checked_x + dx, num - 1).is_some_and(|t| t.liquid != 0) {
-            return false;
-        }
-    }
-    // The ground gate (`:30399-30408`): nactive, no half-brick/slope,
-    // GemTreeGroundTest + GemTreeWallTest.
-    let Some(ground) = world.tile(checked_x, num) else {
-        return false;
-    };
-    if !ground.active() || ground.inactive() || ground.half_brick() || ground.slope() != 0 {
-        return false;
-    }
-    let paint = ground.paint();
-    let wall = world.tile(checked_x, num - 1).map_or(0, |t| t.wall);
-    if !gem_tree_ground_test(ground.kind) || !gem_tree_wall_test(wall) {
-        return false;
-    }
-    // The side grounds (`:30409-30412`).
-    let side = |dx: i32| {
-        world
-            .tile(checked_x + dx, num)
-            .is_some_and(|t| t.active() && gem_tree_ground_test(t.kind))
-    };
-    if !side(-1) && !side(1) {
-        return false;
-    }
-    // The height roll + the clear box (`:30418-30427`).
-    let height = rng.range(7, 13);
-    if !empty_tile_check(world, checked_x - 2, checked_x + 2, num - (height + 4), num - 1, 20) {
-        return false;
-    }
-    // The trunk loop (`:30431-30685`): per row the variant Next(3), the
-    // shape Next(10) (top/bottom forced 0, the same-side re-roll), the
-    // frame table, then the branch arms with their two draws each.
-    let mut left_last = false;
-    let mut right_last = false;
-    for i in (num - height)..num {
-        let mut num4 = rng.range(0, 3);
-        let mut num5 = rng.range(0, 10);
-        if i == num - 1 || i == num - height {
-            num5 = 0;
-        }
-        while ((num5 == 5 || num5 == 7) && left_last) || ((num5 == 6 || num5 == 7) && right_last) {
-            num5 = rng.range(0, 10);
-        }
-        left_last = num5 == 5 || num5 == 7;
-        right_last = num5 == 6 || num5 == 7;
-        let dy = num4 * 22;
-        let (fx, fy) = match num5 {
-            1 => (0, 66 + dy),
-            2 => (22, dy),
-            3 => (44, 66 + dy),
-            4 => (22, 66 + dy),
-            5 => (88, dy),
-            6 => (66, 66 + dy),
-            7 => (110, 66 + dy),
-            _ => (0, dy),
-        };
-        write_tree_cell(world, checked_x, i, tree, paint, fx, fy);
-        if left_last {
-            num4 = rng.range(0, 3);
-            let (fx, fy) = if rng.range(0, 3) < 2 {
-                (44, 198 + num4 * 22)
-            } else {
-                (66, num4 * 22)
-            };
-            write_tree_cell(world, checked_x - 1, i, tree, paint, fx, fy);
-        }
-        if right_last {
-            num4 = rng.range(0, 3);
-            let (fx, fy) = if rng.range(0, 3) < 2 {
-                (66, 198 + num4 * 22)
-            } else {
-                (88, 66 + num4 * 22)
-            };
-            write_tree_cell(world, checked_x + 1, i, tree, paint, fx, fy);
-        }
-    }
-    // The side-ground caps (`:30686-30747`): `nactive()` — active AND not
-    // framed-off (the shared growth port's `!active` reads the decompile's
-    // `nactive` name wrong; the shimmer arm needs the faithful gate).
-    let side_ground = |dx: i32| {
-        world.tile(checked_x + dx, num).is_some_and(|t| {
-            t.active() && !t.inactive() && !t.half_brick() && t.slope() == 0
-                && crate::growth::is_tile_type_fit_for_tree(t.kind)
-        })
-    };
-    let mut flag4 = side_ground(-1);
-    let mut flag5 = side_ground(1);
-    if rng.range(0, 3) == 0 {
-        flag4 = false;
-    }
-    if rng.range(0, 3) == 0 {
-        flag5 = false;
-    }
-    if flag5 {
-        let num4 = rng.range(0, 3);
-        write_tree_cell(world, checked_x + 1, num - 1, tree, paint, 22, 132 + num4 * 22);
-    }
-    if flag4 {
-        let num4 = rng.range(0, 3);
-        write_tree_cell(world, checked_x - 1, num - 1, tree, paint, 44, 132 + num4 * 22);
-    }
-    // The centre cap (`:30748-30802`) — the Next(3) draws even when no
-    // side ground passed (the else-if chain then writes nothing).
-    let num4 = rng.range(0, 3);
-    if flag4 && flag5 {
-        write_tree_cell(world, checked_x, num - 1, tree, paint, 88, 132 + num4 * 22);
-    } else if flag4 {
-        write_tree_cell(world, checked_x, num - 1, tree, paint, 0, 132 + num4 * 22);
-    } else if flag5 {
-        write_tree_cell(world, checked_x, num - 1, tree, paint, 66, 132 + num4 * 22);
-    }
-    // The top cap (`:30803-30840`): the Next(13) column pick draws FIRST,
-    // then the Next(3) variant inside the chosen arm.
-    let wide = rng.range(0, 13) != 0;
-    let num4 = rng.range(0, 3);
-    let fx = if wide { 22 } else { 0 };
-    write_tree_cell(world, checked_x, num - height, tree, paint, fx, 198 + num4 * 22);
-    // `RangeFrame` (`:30841`) — the runtime framer's job (583-589 are
-    // frame-important from boot, `pipeline::boot_statics`).
-    true
-}
+// Deleted: the local `grow_gem_tree` duplicate (a02-SH1-5). The speckle calls
+// the shared `growth::try_growing_tree_by_type`, which carries the same gem
+// profiles, the same draw schedule and the `RangeFrame` tail (a02-SH1-4).
 
 
 // --- ShimmerCleanUp (the Final Cleanup tail arm, WorldGen.cs:34716-34821) -----
@@ -617,7 +439,7 @@ const BOULDER_SOLIDS: [u16; 9] = [138, 484, 664, 711, 712, 713, 714, 715, 716];
 /// plus the nine-kind + 546 exemption (`liquid.rs::tile_is_solid`'s window arm).
 fn solid_tile_ignore_water(world: &World, x: i32, y: i32) -> bool {
     let Some(t) = world.tile(x, y) else {
-        return true;
+        return false;
     };
     if t.kind == 546 || BOULDER_SOLIDS.contains(&t.kind) {
         return false;
@@ -627,8 +449,8 @@ fn solid_tile_ignore_water(world: &World, x: i32, y: i32) -> bool {
 
 /// `Tile.shimmer()` (`Tile.cs:379-382`): the liquid TYPE is shimmer — the two
 /// header bits `(bTileHeader & 0x60) == 96`, independent of the amount. The
-/// port's `liquid_kind()` reads the same two bits (the `any_shimmer` helper
-/// above is the amount-gated `anyShimmer`, a different C# method).
+/// port's `liquid_kind()` reads the same two bits (`Tile::any_shimmer` is the
+/// amount-gated `Tile.anyShimmer`, a different C# method with no caller here).
 fn tile_shimmer(t: &Tile) -> bool {
     t.liquid_kind() == LiquidKind::Shimmer
 }
@@ -686,7 +508,9 @@ fn shimmer_remove_water(world: &mut World, cx: i32, cy: i32) {
 /// deterministic — the a == b contract. `CountedTiles` is a `HashSet`
 /// (membership only — the C# `Dictionary<Point, bool>`'s value is always
 /// `true`); `order` records the insertion sequence for the write loop.
-fn shimmerator(world: &mut World, x: i32, y: i32) {
+/// `Shimminate`'s `KillTile` cascade draws the caller's `genRand` on this
+/// stream (`:35506-35508`, W4-g83 §2), so `rng` threads through both kills.
+fn shimmerator(world: &mut World, x: i32, y: i32, rng: &mut Rng) {
     let mut counted: std::collections::HashSet<(i32, i32)> = std::collections::HashSet::new();
     let mut order: Vec<(i32, i32)> = Vec::new();
     let mut stack: Vec<(i32, i32)> = vec![(x, y)];
@@ -738,7 +562,9 @@ fn shimmerator(world: &mut World, x: i32, y: i32) {
         }
         let kind = world.tile(px, py).map_or(0, |t| t.kind);
         if kind == 5 || kind == 56 || (crate::tileobject::tile_cut(kind) && kind != 28) {
-            crate::edit::kill_tile_legacy(world, px, py, true);
+            // `KillTile(key.X, key.Y)` (`:35508`) draws the continuing
+            // `genRand` — not a per-call `UnifiedRandom(world.seed)` reseed.
+            crate::edit::kill_tile(world, px, py, true, &mut rng.0);
         }
     }
 }
@@ -836,10 +662,12 @@ pub fn shimmer_clean_up(
         }
     }
     // `:34764-34788` — the pool refill walk. `Liquid.tilesIgnoreWater(true)`
-    // (`:34767`) only affects the liquid solidity reads, which this arm does
-    // not make (it writes liquid directly); the window is a no-op here and is
-    // documented rather than modelled (the `liquid.rs` ignore_solids seam is
-    // the runtime pass's, §3.3).
+    // (`:34767`) opens the ignore-solids window that must stay open through
+    // the Shimmerator tail below: it strips the grate 546 and the nine
+    // boulders from the worldgen `SolidTile` reads, which the refill walk
+    // never makes (it writes liquid directly) but the `KillTile` cascade of
+    // `Shimmerator` -> `Shimminate` does (`:35162`/`:35205`).
+    world.ignore_solids = true;
     let mut num7 = cx;
     let mut num8 = cy;
     let mut b: u8 = 127;
@@ -909,13 +737,14 @@ pub fn shimmer_clean_up(
                     }
                 }
                 if t.liquid > 0 && !tile_shimmer(&t) && !tile_honey(&t) {
-                    shimmerator(world, k, l);
+                    shimmerator(world, k, l, rng);
                 }
             }
         }
     }
-    // `:34810` — Liquid.tilesIgnoreWater(false): the window closes (no-op here,
-    // documented above).
+    // `:34810` — Liquid.tilesIgnoreWater(false): the window closes before the
+    // tree-kill sweep (the C# restores `Main.tileSolid` here).
+    world.ignore_solids = false;
     // `:34811-34820` — the tree-under-shimmer kill: every active tree 5 holding
     // shimmer liquid in the 10-margin box dies.
     for m in 10..(world.width - 10) {
@@ -924,7 +753,8 @@ pub fn shimmer_clean_up(
                 continue;
             };
             if t.liquid > 0 && tile_shimmer(&t) && t.kind == 5 {
-                crate::edit::kill_tile_legacy(world, m, n, true);
+                // `KillTile(m, n)` (`:35212`) — the continuing pass stream.
+                crate::edit::kill_tile(world, m, n, true, &mut rng.0);
             }
         }
     }

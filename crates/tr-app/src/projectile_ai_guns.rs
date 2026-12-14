@@ -73,7 +73,7 @@ use crate::projectile::{Projectile, SHIMMER_GUN_STREAM, SLIME_GUN, WATER_GUN};
 /// `TorchID.Sets.IsABiomeTorch` (`TorchID.cs:17`):
 /// `CreateBoolSet(false, 0, 18, 19, 20, 21, 23, 13, 7, 9, 22, 16)` — the
 /// listed styles TRUE (`SetFactory.cs:97-109`), every other style false.
-fn is_a_biome_torch(style: i32) -> bool {
+pub(crate) fn is_a_biome_torch(style: i32) -> bool {
     matches!(style, 0 | 7 | 9 | 13 | 16 | 18 | 19 | 20 | 21 | 22 | 23)
 }
 

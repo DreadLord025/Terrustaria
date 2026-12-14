@@ -26,7 +26,7 @@
 //!   lands, these two arms move to it (the RGBs already agree).
 //! * **The Jellyfish Necklace family** — `UpdateEquips`' accessory walk
 //!   (`Player.cs:15224-15262`, reached by the slot-3..10
-//!   `ApplyEquipFunctional` loop `:12946-12952`): 1303 / 1860 light
+//!   `ApplyEquipFunctional` loop `:13029-13035`): 1303 / 1860 light
 //!   (0.225, 0.05, 0.15) dry and (1.8, 0.4, 1.2) wet; 1861 the arctic pair.
 //!   `(int)Center.X / 16` truncates **before** dividing
 //!   ([`XAnchor::CenterTruncated`]).
@@ -87,8 +87,9 @@
 //!   `accSnappingStoneLightUp`), and the phase-blade held light
 //!   (`:44916`, needs `Item.GetPhaseColor`). The gemspark `essScale`
 //!   rows are WorldItem's (already documented).
-//!   `Mount.UpdateFrame`'s row `emitsLight` (`Mount.cs:3632-3636`, W7) is now
-//!   fed by [`mount_light`] above.
+//!   `Mount.UpdateFrame`'s row `emitsLight` (`Mount.cs:3662-3666`, W7) and
+//!   the Pixie's unconditional case-61 fairy light (`:3669-3673`) are fed by
+//!   [`mount_light`] above.
 //! * `happyFunTorchTime` (the Torch God event, W4-f33) now has a port field
 //!   (`p.torch_god.happy_fun_torch_time`): the held-torch light gate
 //!   (`Player.cs:49817`) reads it — during the event the held torch emits
@@ -96,12 +97,10 @@
 //!   (`Player.cs:3950-3959`) is `unlockedBiomeTorches &&
 //!   builderAccStatus[11] == 0`; the port reads
 //!   `p.using_biome_torches()` — both halves wired, the builder toggle
-//!   flips on the `DrawTorchBiomeSwapIcon` click (W4-g21 batch 5 host 73,
-//!   `Main.cs:42585`; the old "toggle folds to 0" deviation retired).
-//!   builderAccStatus[11] == 0`; the port reads the property
-//!   (`p.using_biome_torches()`, W4-f33 — the 5043 use arms both halves).
-//!   The builder-toggle CLICK is unported (`Main.cs:42532-42585`), so the
-//!   slot stays at the ctor's 0 (on) in play — documented deviation.
+//!   flips on the live `DrawTorchBiomeSwapIcon` click
+//!   (`app/clicks.rs:4875-4876`, mirroring `Main.cs:43691`'s
+//!   `builderAccStatus[11] = enabled ? 1 : 0`; the old "toggle folds to 0"
+//!   deviation retired).
 
 use glam::Vec2;
 use tr_core::lighting::LightParams;
@@ -111,13 +110,19 @@ use tr_core::TILE_PX;
 use crate::entity_lights::{tile_x, tile_y, XAnchor};
 use crate::player::{Player, WIDTH};
 
-/// The `AddLight` gate of `Player.ItemCheck` (`Player.cs:42847`):
+/// The `AddLight` gate of `Player.ItemCheck` (`Player.cs:43257`):
 /// `!JustDroppedAnItem && IsAllowedToHoldItems`. `JustDroppedAnItem` is
-/// ported now (S1-P-i51: the drop sets it, `Player.cs:5213`, the animation
-/// expiry clears it, `:43338-43339` — `p.just_dropped_an_item`);
-/// `IsAllowedToHoldItems` is only cleared by the unported webbed/stoned
-/// visuals and folds to true — recorded here so the fold is discoverable.
-const HELD_LIGHT_ALLOWED: bool = true;
+/// ported (S1-P-i51: the drop sets it, `Player.cs:5213`, the animation
+/// expiry clears it, `:43338-43339` — `p.just_dropped_an_item`).
+/// `IsAllowedToHoldItems` initialises true and `ResetEffects` re-sets it
+/// true (`Player.cs:2412`/`:18378`); the ONLY writers that clear it are
+/// the mount rows 55/56/61 (`Mount.cs:5203`/`:5208`, which also set
+/// `noItems`) — webbed/stoned do NOT touch it and Cursed only sets
+/// `noItems` (`:11808`). The port mirrors that with the mount-kind check
+/// in [`held_items_allowed`]; the flag itself is not a Player field.
+fn held_items_allowed(p: &Player) -> bool {
+    !(p.mount.is_active() && matches!(p.mount.kind(), 55 | 56 | 61))
+}
 
 /// `Player.BiomeTorchHoldStyle` (`Player.cs:40291-40346`): the plain torch
 /// (8) becomes the biome torch while `UsingBiomeTorches`
@@ -125,7 +130,7 @@ const HELD_LIGHT_ALLOWED: bool = true;
 /// the port reads `p.using_biome_torches()`, the builder toggle wired by
 /// the `DrawTorchBiomeSwapIcon` click, W4-g21 batch 5 host 73). The caller
 /// passes `p.using_biome_torches()` (W4-f33 — the builder toggle click is
-/// unported so the slot stays 0/on, ANALYSIS deviation). The arm order is
+/// LIVE, `app/clicks.rs:4875-4876`). The arm order is
 /// the C#'s verbatim — ALL twelve arms now live (W4-f33:
 /// `ZoneShimmer` `:40297` and `ZoneUndergroundDesert` `:40337` were skipped
 /// while the `Zones` snapshot dropped the flags; the snapshot carries them
@@ -413,9 +418,10 @@ fn light_tile(v: Vec2) -> (i32, i32) {
 /// * Inferno 116 (`:10215`) / Ice Barrier 62 (`:10466`):
 ///   `(int)(Center.X / 16f)` — truncate the quotient.
 /// * Electrified 144 (`:10316`): `(int)Center.X / 16` — truncate first.
-/// * Ice Barrier's half-life gate (`:10464`): `statLife <= statLifeMax2 *
-///   0.5`; the port's single `max_hp` stands in for both caps (the
-///   `player.rs:2376` fold).
+/// * Ice Barrier's half-life gate (`:10539`): `statLife <= statLifeMax2 *
+///   0.5` — the buff-modified EFFECTIVE cap (`stat_life_max2`, the stat
+///   `buff_effects_boosters.rs` reads; Lifeforce raises it above `max_hp`),
+///   not the base `max_hp`.
 pub(crate) fn player_buff_lights(p: &Player) -> Vec<(i32, i32, [f32; 3])> {
     let mut out = Vec::new();
     let pos = Vec2::new(p.x, p.y);
@@ -447,7 +453,7 @@ pub(crate) fn player_buff_lights(p: &Player) -> Vec<(i32, i32, [f32; 3])> {
             }
             // `:10462-10466` — Ice Barrier, only at half life or below.
             62 => {
-                if p.hp as f64 <= p.max_hp as f64 * 0.5 {
+                if p.hp as f64 <= p.stat_life_max2 as f64 * 0.5 {
                     let x = tile_x(pos, WIDTH, XAnchor::Center);
                     let y = tile_y(pos, p.height, XAnchor::Center);
                     out.push((x, y, [0.1, 0.2, 0.45]));
@@ -463,8 +469,11 @@ pub(crate) fn player_buff_lights(p: &Player) -> Vec<(i32, i32, [f32; 3])> {
 /// (`Player.UpdateEquips`, `Player.cs:15224-15262`): one light per worn
 /// kind, `(int)Center.X / 16` (truncate first), dry/wet colour pairs.
 /// The C# reaches `ApplyEquipFunctional` through the **slot-3..10**
-/// accessory loop (`:12946-12952`, `IsItemSlotUnlockedAndUsable` folds
-/// true like `doll_flags`); the port's `equipped` array is the same
+/// accessory loop (`:13029-13035`), gated per slot by
+/// `IsItemSlotUnlockedAndUsable(m)`: slot 8 needs the Demon Heart's
+/// `extraAccessory` plus expert mode, slot 9 needs master mode (the port
+/// has no master difficulty, so slot 9 never lights —
+/// `player.rs:10806-10815`). The port's `equipped` array is the same
 /// `Player.armor` slot order (`world_sim/player.rs:541-543`), so the walk
 /// reads `equipped[3..10]` — armor slots 0..2 and the vanity rows never
 /// light.
@@ -473,7 +482,13 @@ pub(crate) fn player_accessory_lights(p: &Player) -> Vec<(i32, i32, [f32; 3])> {
     let pos = Vec2::new(p.x, p.y);
     let x = tile_x(pos, WIDTH, XAnchor::CenterTruncated);
     let y = tile_y(pos, p.height, XAnchor::CenterTruncated);
-    for &kind in &p.equipped[3..10] {
+    for (i, &kind) in p.equipped[3..10].iter().enumerate() {
+        // `:13031` — `IsItemSlotUnlockedAndUsable(m)`; the port does NOT
+        // fold this true (slot 8 is Demon-Heart/expert-gated, slot 9 is
+        // master-mode-gated, `player.rs:10806`).
+        if !p.is_item_slot_unlocked_and_usable(3 + i) {
+            continue;
+        }
         let rgb = match kind {
             // `:15224-15234` — the Jellyfish Necklace.
             1303 => {
@@ -523,7 +538,7 @@ pub(crate) fn held_item_lights(
     params: &LightParams,
 ) -> Vec<(i32, i32, [f32; 3])> {
     let mut out = Vec::new();
-    if kind == 0 || !HELD_LIGHT_ALLOWED || p.just_dropped_an_item || p.pulley {
+    if kind == 0 || !held_items_allowed(p) || p.just_dropped_an_item || p.pulley {
         // Every arm below gates on `!this.pulley` (`:49817` etc.); the
         // one exception (4952) gates on it too (`:50174`).
         return out;
@@ -603,9 +618,14 @@ pub(crate) fn held_item_lights(
         );
     }
     if kind == 3002 {
-        // `:50088` / `:50092` — the Spelunker Glowstick: (1.05, .95, .55).
-        // The `spelunkerTimer` half (`:50094-50099`) is the ore-spot
-        // helper, not a light — unported, no RNG.
+        // `:50761-50763` / `:50088` / `:50092` — the Spelunker Glowstick:
+        // (1.05, .95, .55). The `spelunkerTimer` half (`:50765-50770`)
+        // is the ore-spot helper, NOT a light: the ported
+        // `SpelunkerProjectileHelper::held_3002_tick`
+        // (`spelunker_helper.rs:218`) is ATTACH-READY but UNWIRED — the
+        // `spelunker_timer` field and its ItemCheck call site live in
+        // `world_sim/player.rs` (cross-file), so this arm emits only the
+        // light.
         let off = if dir < 0.0 { -16.0 } else { 6.0 };
         emit(
             Vec2::new(loc.x + off + p.vx, loc.y - 14.0) + pos,
@@ -687,23 +707,56 @@ pub(crate) fn player_lights(
     out
 }
 
-/// `Mount.UpdateFrame`'s `emitsLight` block (`Mount.cs:3632-3636`): the active
+/// `Mount.UpdateFrame`'s `emitsLight` block (`Mount.cs:3662-3666`): the active
 /// mount row's `lightColor` at the player's `Center` tile. Rows 8 (Drill),
 /// 45 (Spooky Wood) and 49 (LavaShark) set it. RNG-free.
+///
+/// The per-type switch below it (`:3667-3673`) — case 61 (Pixie) — adds an
+/// UNCONDITIONAL light the row's `emitsLight` does not cover:
+/// `GetFairyQueenWeaponsColorFull(whoAmI, Center, 0.41f, 1f, 0.1f).ToVector3()
+/// * 0.55f` (opacity 1, luminance the 0.5 default). The helper's
+/// `player_name` half is the local character's name (`App.player_name`),
+/// which this feed does not carry, so the non-dev default path is used; the
+/// dev-name easter-egg tints would need the name plumbed in.
 fn mount_light(p: &Player) -> Option<(i32, i32, [f32; 3])> {
     if !p.mount.is_active() {
         return None;
     }
-    let row = crate::mount::mount_data(p.mount.kind())?;
-    if !row.emits_light {
-        return None;
-    }
+    let kind = p.mount.kind();
+    let row = crate::mount::mount_data(kind)?;
     let (cx, cy) = p.center();
-    Some((
-        (cx / 16.0) as i32,
-        (cy / 16.0) as i32,
-        [row.light_color.0, row.light_color.1, row.light_color.2],
-    ))
+    let (tx, ty) = ((cx / 16.0) as i32, (cy / 16.0) as i32);
+    if row.emits_light {
+        return Some((
+            tx,
+            ty,
+            [row.light_color.0, row.light_color.1, row.light_color.2],
+        ));
+    }
+    if kind == 61 {
+        // `:3669-3673` — the Pixie's fairy light: the weapon colour × 0.55.
+        let c = crate::mount_dust::fairy_queen_weapons_color_full(
+            "Player",
+            true,
+            Vec2::new(cx, cy),
+            Vec2::new(cx, cy),
+            0.41,
+            1.0,
+            0.1,
+            1.0,
+            0.5,
+        );
+        return Some((
+            tx,
+            ty,
+            [
+                c.r as f32 / 255.0 * 0.55,
+                c.g as f32 / 255.0 * 0.55,
+                c.b as f32 / 255.0 * 0.55,
+            ],
+        ));
+    }
+    None
 }
 
 #[cfg(test)]
@@ -758,6 +811,7 @@ mod tests {
             temple: false,
             shimmer: false,
             underground_desert: false,
+            ..Default::default()
         }
     }
 
@@ -833,11 +887,40 @@ mod tests {
         p.buffs.buff_type[0] = 62;
         p.buffs.buff_time[0] = 600;
         p.max_hp = 200;
+        p.stat_life_max2 = 200; // the effective cap the gate reads (`:10539`)
         p.hp = 150; // above half — the C# would DelBuff; no light.
         assert!(player_buff_lights(&p).is_empty());
         p.hp = 100; // exactly half — `<=` gates it on.
         let lights = player_buff_lights(&p);
         assert_eq!(lights, vec![(10, 12, [0.1, 0.2, 0.45])]);
+        // Lifeforce raises the effective cap above `max_hp` (`stat_life_max2`
+        // 240 vs `max_hp` 200): hp 110 is above half of `max_hp` but inside
+        // half of the effective cap, so the gate opens — the old `max_hp`
+        // form refused it.
+        p.stat_life_max2 = 240;
+        p.hp = 110;
+        assert_eq!(player_buff_lights(&p).len(), 1);
+    }
+
+    #[test]
+    fn the_pixie_mount_emits_its_frame_light() {
+        // `Mount.cs:3662-3673` — the rows that set `emitsLight` keep their
+        // `lightColor`; the Pixie (61) adds the fairy light even though its
+        // row's `emitsLight` is false. Mounts with neither stay dark.
+        let mut p = player();
+        p.x = 160.0;
+        p.y = 176.0;
+        assert!(mount_light(&p).is_none(), "no mount → no light");
+        p.mount.set_mount(61, false);
+        let light = mount_light(&p).expect("the Pixie lights");
+        assert_eq!((light.0, light.1), (10, 12), "the Center tile");
+        assert!(light.2.iter().all(|c| *c > 0.0 && *c <= 0.55));
+        // A row without `emitsLight` and not the Pixie stays dark.
+        p.mount.set_mount(52, false);
+        assert!(mount_light(&p).is_none());
+        // The Drill (8) keeps its row colour.
+        p.mount.set_mount(8, false);
+        assert_eq!(mount_light(&p), Some((10, 12, [0.3, 0.3, 0.4])));
     }
 
     #[test]
@@ -873,16 +956,27 @@ mod tests {
     #[test]
     fn only_the_accessory_slots_3_to_9_light() {
         // The C# reaches the arms through the slot-3..10 loop
-        // (`:12946-12952`) — a necklace kind in an armor slot (0..2) or a
-        // later row never lights.
+        // (`:13029-13035`) gated by `IsItemSlotUnlockedAndUsable(m)` — a
+        // necklace kind in an armor slot (0..2), a later row, or a locked
+        // accessory slot 8/9 never lights.
         let mut p = player();
         p.x = 160.0;
         p.y = 176.0;
         p.equipped[0] = 1303;
         p.equipped[10] = 1303;
         assert!(player_accessory_lights(&p).is_empty());
-        p.equipped[9] = 1303;
+        // Slot 7 is always usable.
+        p.equipped[7] = 1303;
         assert_eq!(player_accessory_lights(&p).len(), 1);
+        // Slot 8 needs the Demon Heart + expert mode (`player.rs:10806`).
+        p.equipped[8] = 1303;
+        assert_eq!(player_accessory_lights(&p).len(), 1);
+        p.extra_accessory = true;
+        p.buffs.expert_mode = true;
+        assert_eq!(player_accessory_lights(&p).len(), 2);
+        // Slot 9 needs master mode — unported, so it stays locked.
+        p.equipped[9] = 1303;
+        assert_eq!(player_accessory_lights(&p).len(), 2);
     }
 
     #[test]
@@ -946,7 +1040,6 @@ mod tests {
     /// W4-f33 — the RESTORED hold arms: shimmer (`:40297-40300`, the Aether
     /// torch 5353 → id 23) shadows everything; the underground-desert half
     /// of `:40337` converts below the surface line without the remix seed.
-    /// WRITTEN NOT RUN (code-only).
     #[test]
     fn w4_f33_the_shimmer_and_underground_desert_hold_arms() {
         let mut p = player();
@@ -1015,9 +1108,9 @@ mod tests {
     /// (`Player.cs:3958`): the unlock alone is not enough —
     /// `builderAccStatus[11] == 1` (the toggle OFF) keeps the plain torch
     /// plain even with the favor used. The 5043 use sets the slot to 0
-    /// (`:45232` → the setter `:3960-3963`); the toggle click
-    /// (`Main.cs:42532-42585`) is unported, so this pins the property's
-    /// gate shape for when it lands. WRITTEN NOT RUN (code-only).
+    /// (`:45232` → the setter `:3960-3963`); the toggle click is LIVE
+    /// (`app/clicks.rs:4875-4876` mirroring `Main.cs:43691`), so this
+    /// pins the current gate, not a future shape.
     #[test]
     fn w4_f33_the_builder_toggle_gates_the_hold_conversion() {
         let mut p = player();
@@ -1204,6 +1297,19 @@ mod tests {
         p.pulley = true;
         assert!(held_item_lights(&p, 8, 20.0, zones(), &w, &params()).is_empty());
         assert!(held_item_lights(&p, 4952, 20.0, zones(), &w, &params()).is_empty());
+    }
+
+    #[test]
+    fn the_hold_lock_mounts_refuse_the_held_light() {
+        // `Player.cs:43257` — `IsAllowedToHoldItems`; only the mount rows
+        // 55/56/61 clear it (`Mount.cs:5203`/`:5208`). A mounted Pixie
+        // (61) at rest still holds no item light; a Drill (8) does.
+        let mut p = player();
+        let w = World::new("t".into(), 64, 800);
+        p.mount.set_mount(61, false);
+        assert!(held_item_lights(&p, 8, 20.0, zones(), &w, &params()).is_empty());
+        p.mount.set_mount(8, false);
+        assert_eq!(held_item_lights(&p, 8, 20.0, zones(), &w, &params()).len(), 1);
     }
 
     /// W4-d21 fold 2 — the petting gate on the 4952 light (`:50174`):

@@ -42,11 +42,13 @@ fn solid_tile2_tile(world: &World, x: i32, y: i32) -> bool {
 /// COORDINATE overload every placement wrapper calls — the Tile terms plus
 /// the platform exemption: a platform (`TileID.Sets.Platforms`) passes with
 /// a half brick OR a top slope (slope 1/2, `Tile.cs`) instead of slope 0.
-/// A null tile reads solid (an out-of-range read throws to the C# catch and
-/// returns false; `world.tile` cannot distinguish the two).
+/// An in-bounds null tile reads solid, but an out-of-range read throws into
+/// the C# `catch` and returns FALSE. The port's grid is dense (no in-bounds
+/// null cells), so `world.tile` is `None` exactly out of bounds — the `None`
+/// arm is `false`.
 fn solid_tile2(world: &World, x: i32, y: i32) -> bool {
     let Some(t) = world.tile(x, y) else {
-        return true;
+        return false;
     };
     t.active()
         && TILE_SOLID.has(t.kind)
@@ -278,10 +280,12 @@ fn solid_tile_t(t: Option<&crate::tile::Tile>) -> bool {
 
 /// `WorldGen.SolidTile(int, int)` (`WorldGen.cs:70111-70132`, `noDoors`
 /// default false): the coordinate overload — the Tile terms PLUS the
-/// `inActive()` veto. Out-of-world reads solid.
+/// `inActive()` veto. An out-of-world read throws into the C# `catch` and
+/// returns FALSE; the port's `None` is exactly out of bounds, so it is
+/// `false` (in-bounds null cells do not exist in the port's dense grid).
 fn solid_tile(world: &World, x: i32, y: i32) -> bool {
     let Some(t) = world.tile(x, y) else {
-        return true;
+        return false;
     };
     t.active()
         && TILE_SOLID.has(t.kind)
@@ -1275,15 +1279,16 @@ pub(crate) fn solid_tile_allow_platform_top_frame(world: &World, x: i32, y: i32)
 }
 
 /// `WorldGen.SolidTileAllowTopSlope` (`WorldGen.cs:70320-70338`): NO
-/// `InWorld` gate in the C# (a null tile reads solid; an out-of-bounds
-/// read throws into the catch and returns FALSE — the port's `None`
-/// stands in for null only). Active + (`tileSolid` OR the minecart track
+/// `InWorld` gate in the C# — an in-bounds null tile reads solid, but an
+/// out-of-bounds read throws into the catch and returns FALSE. The port's
+/// dense grid makes `None` exactly that out-of-bounds case, so the `None`
+/// arm is `false`. Active + (`tileSolid` OR the minecart track
 /// bump 380) + the slope split: a non-platform must not be a bottomSlope
 /// (slope 3/4, `Tile.cs` bottomSlope), a platform must be a half brick;
 /// not actuated-inactive. Top slopes (1/2) pass for non-platforms.
 pub(crate) fn solid_tile_allow_top_slope(world: &World, x: i32, y: i32) -> bool {
     let Some(t) = world.tile(x, y) else {
-        return true;
+        return false;
     };
     let platform = crate::tiledata::SET_PLATFORMS.has(t.kind);
     t.active()
@@ -1293,13 +1298,14 @@ pub(crate) fn solid_tile_allow_top_slope(world: &World, x: i32, y: i32) -> bool 
 }
 
 /// `WorldGen.SolidTileAllowLeftSlope` (`WorldGen.cs:70340-70358`): no
-/// `InWorld` gate (null reads solid). Active + `tileSolid` + no half
-/// brick + NOT a rightSlope (slope 1/3, `Tile.cs:320-328`) + not a
-/// platform + not actuated-inactive — the floor for objects leaning on a
-/// LEFT slope (2/4).
+/// `InWorld` gate — an out-of-bounds read throws into the C# catch and
+/// returns FALSE, which is the port's `None` arm (`false`). Active +
+/// `tileSolid` + no half brick + NOT a rightSlope (slope 1/3,
+/// `Tile.cs:320-328`) + not a platform + not actuated-inactive — the floor
+/// for objects leaning on a LEFT slope (2/4).
 pub(crate) fn solid_tile_allow_left_slope(world: &World, x: i32, y: i32) -> bool {
     let Some(t) = world.tile(x, y) else {
-        return true;
+        return false;
     };
     t.active()
         && TILE_SOLID.has(t.kind)
@@ -1311,10 +1317,10 @@ pub(crate) fn solid_tile_allow_left_slope(world: &World, x: i32, y: i32) -> bool
 
 /// `WorldGen.SolidTileAllowRightSlope` (`WorldGen.cs:70360-70378`): the
 /// mirror — NOT a leftSlope (slope 2/4, `Tile.cs:310-318`); every other
-/// term matches `SolidTileAllowLeftSlope`.
+/// term matches `SolidTileAllowLeftSlope` (out-of-world is FALSE).
 pub(crate) fn solid_tile_allow_right_slope(world: &World, x: i32, y: i32) -> bool {
     let Some(t) = world.tile(x, y) else {
-        return true;
+        return false;
     };
     t.active()
         && TILE_SOLID.has(t.kind)
@@ -1839,6 +1845,13 @@ mod tests {
         // Out-of-world reads solid for the gated pair.
         assert!(solid_tile_no_platforms(&w, -1, 20));
         assert!(solid_tile_allow_platform_top_frame(&w, -1, 20));
+        // The ungated readers have no `InWorld` gate: an out-of-bounds read
+        // hits the C# catch and is FALSE, so the port's `None` arm is too.
+        assert!(!solid_tile2(&w, -1, 20));
+        assert!(!solid_tile(&w, -1, 20));
+        assert!(!solid_tile_allow_top_slope(&w, -1, 20));
+        assert!(!solid_tile_allow_left_slope(&w, -1, 20));
+        assert!(!solid_tile_allow_right_slope(&w, -1, 20));
         // AllowTopSlope: a top-sloped (1) stone passes, a bottom-sloped
         // (3) stone refuses; a platform needs the half brick.
         set(&mut w, 16, 1, 1, false, 0);

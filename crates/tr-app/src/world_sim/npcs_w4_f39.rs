@@ -1,7 +1,7 @@
-// W4-f39 census — `NPC.DoDeathEvents_AdvanceSlimeRain` (`NPC.cs:79080-
-// 79096`): the per-death `slimeRain && slimeRainNPC[type] && !AnyNPCs(50)`
+// W4-f39 census — `NPC.DoDeathEvents_AdvanceSlimeRain` (`NPC.cs:80037-
+// 80053`): the per-death `slimeRain && slimeRainNPC[type] && !AnyNPCs(50)`
 // gate, the 150/75 threshold + the `-num/2` hysteresis, the type-1 colour
-// filter, and the King-death `StopSlimeRain` order (`NPC.cs:79405-79410`).
+// filter, and the King-death `StopSlimeRain` order (`NPC.cs:80362-80378`).
 // Written-not-run (code-only lane).
 
 use super::*;
@@ -44,7 +44,7 @@ fn dead_slime(app: &mut App, variant: SlimeVariant) {
 
 #[test]
 fn w4_f39_the_counter_climbs_to_150_then_flips_negative_75() {
-    // `NPC.cs:79084-79093`: `num = 150` before the first King; each
+    // `NPC.cs:80039-80051`: `num = 150` before the first King; each
     // qualifying death `slimeRainKillCount++`; at `>= num` the King spawns
     // and the counter flips to `-num / 2` (= -75). The climb is one death
     // per tick here so the per-death gate is exercised each time.
@@ -61,7 +61,7 @@ fn w4_f39_the_counter_climbs_to_150_then_flips_negative_75() {
 
 #[test]
 fn w4_f39_the_threshold_halves_to_75_after_the_first_king() {
-    // `NPC.cs:79085-79088`: `if (downedSlimeKing) num /= 2` — 75 after the
+    // `NPC.cs:80042-80045`: `if (downedSlimeKing) num /= 2` — 75 after the
     // first King, and the flip is `-75 / 2` = -37 (integer division).
     let mut app = ground_app();
     app.world.downed_slime_king = true;
@@ -74,7 +74,7 @@ fn w4_f39_the_threshold_halves_to_75_after_the_first_king() {
 
 #[test]
 fn w4_f39_every_colour_variant_counts_the_type_1_filter() {
-    // `Main.cs:8864`: `slimeRainNPC[1] = true` — the ONLY set slot. Every
+    // `Main.cs:9150`: `slimeRainNPC[1] = true` — the ONLY set slot. Every
     // colour variant shares vanilla type 1 (`NPCID.FromNetId` maps -3/-4/
     // -7/-9 all to 1), so Blue/Green/Pink/Yellow all count; a non-slime
     // (type != 1) does not.
@@ -102,7 +102,7 @@ fn w4_f39_every_colour_variant_counts_the_type_1_filter() {
 
 #[test]
 fn w4_f39_a_live_king_closes_the_gate_for_every_death() {
-    // `NPC.cs:79082`'s `!NPC.AnyNPCs(50)`: while a King lives, NO slime
+    // `NPC.cs:80039`'s `!NPC.AnyNPCs(50)`: while a King lives, NO slime
     // death counts — the counter stays put across a whole batch.
     let mut app = ground_app();
     app.world.slime_rain_kills = 10;
@@ -119,7 +119,7 @@ fn w4_f39_a_live_king_closes_the_gate_for_every_death() {
 #[test]
 fn w4_f39_a_king_spawned_mid_batch_closes_the_gate_for_later_deaths() {
     // W4-f39's per-death fix: the C# re-evaluates `!AnyNPCs(50)` for EACH
-    // death (`:79082`). Two slimes die in one tick with the counter at
+    // death (`:80039`). Two slimes die in one tick with the counter at
     // 149: the FIRST hits 150, spawns the King and flips to -75; the
     // SECOND sees the now-live King and does NOT count (the pre-fix port
     // checked the gate once before the loop and would have counted it,
@@ -142,13 +142,13 @@ fn w4_f39_a_king_spawned_mid_batch_closes_the_gate_for_later_deaths() {
 
 #[test]
 fn w4_f39_the_king_death_stops_the_rain_and_the_counter_survives() {
-    // `NPC.cs:79405-79410` (case 50): the King's death while the rain is
+    // `NPC.cs:80362-80378` (case 50): the King's death while the rain is
     // up calls `StopSlimeRain` (the negative cooldown) and fires
     // progression 16. The kill counter is NOT cleared by the stop
-    // (`Main.cs:64787-64820`). The port runs the counter pass ahead of the
-    // boss-death `checkDead` pass, so a slime dying in the SAME tick as
-    // the King still counts (the C# interleaves per-NPC; the loop split is
-    // the recorded deviation) — the counter here advances 42 → 43.
+    // (`Main.cs:66623-66656`). The death batch runs in slot order with the
+    // per-NPC `AdvanceSlimeRain` (`NPC.cs:79199`), so the King's
+    // `StopSlimeRain` closes the gate for the slime dying in the SAME tick
+    // — the slime does not count (drain `a05-S05-097-9`): 42 stays 42.
     let mut app = ground_app();
     app.world.slime_rain_kills = 42;
     let mut king = Npc::new(NpcKind::KingSlime, 200.0 * TILE_PX, 198.0 * TILE_PX, 1, 0.0);
@@ -159,7 +159,10 @@ fn w4_f39_the_king_death_stops_the_rain_and_the_counter_survives() {
     assert!(app.world.downed_slime_king, "the boss flag raised");
     assert!(!app.world.slime_rain, "the King's death stopped the rain");
     assert!(app.world.slime_rain_time < 0.0, "the negative cooldown");
-    assert_eq!(app.world.slime_rain_kills, 43, "the slime counted; the stop keeps it");
+    assert_eq!(
+        app.world.slime_rain_kills, 42,
+        "the King (earlier slot) stopped the rain first; the slime does not count"
+    );
 }
 
 #[test]
@@ -169,8 +172,8 @@ fn w4_f39_end_to_end_rain_then_150_kills_then_the_king_appears() {
     // every time — no King alive), and at the 150th the King APPEARS in
     // the roster via the real `SpawnOnPlayer` scan (not just the counter
     // flip). The King lands on the ground row (bottom-centre anchor at
-    // y*16, `NPC.cs:80770`), targets the player and carries the
-    // `timeLeft *= 20` window (`:80686`).
+    // y*16, `NPC.cs:81749`), targets the player and carries the
+    // `timeLeft *= 20` window (`:81665`).
     let mut app = ground_app();
     // The HasAwoken line reads the shipped English resources (the
     // producer tests' init convention + the culture lock — the emotes
@@ -206,8 +209,8 @@ fn w4_f39_end_to_end_rain_then_150_kills_then_the_king_appears() {
     assert_eq!(king.despawn_timer, 937 * 20, "timeLeft *= 20");
     assert!(king.boss, "SetDefaults case 50's boss flag");
     // King Slime announces through `NPC.NewNPC`'s type-50 arm
-    // (`NPC.cs:80787-80790`); the `SpawnBoss` switch then lists 50 as silent
-    // (`:80705`), so exactly ONE localized line is emitted — not the old
+    // (`NPC.cs:81766-81768`); the `SpawnBoss` switch then lists 50 as silent
+    // (`:81684-81691`), so exactly ONE localized line is emitted — not the old
     // English literal (LOC-3).
     let want = crate::lang::text_args(
         "Announcement.HasAwoken",
@@ -224,12 +227,12 @@ fn w4_f39_end_to_end_rain_then_150_kills_then_the_king_appears() {
 
 #[test]
 fn w4_f39_the_spawn_scan_lands_off_screen_and_the_stream_advances() {
-    // `SpawnOnPlayer`'s scan (`NPC.cs:80577-80628`): the candidate tiles
+    // `SpawnOnPlayer`'s scan (`NPC.cs:81451-81612`): the candidate tiles
     // draw `Next(spawnArea.Left, Right)` + `Next(Top, Bottom)` pairs on
     // the caller's stream; the accepted tile is OFF the player's
-    // inflated screen rect (`CheckNotSpawningOnScreen`, `:5436-5450`).
+    // inflated screen rect (`CheckNotSpawningOnScreen`, `:5451-5467`).
     // The player sits at tile 200; the rect spans ±(960+62) px (the
-    // safe ranges ride RAW as pixels, `:5444`) → tiles ~135..265. The
+    // safe ranges ride RAW as pixels, `:5461`) → tiles ~135..265. The
     // King must land outside it.
     let mut app = ground_app();
     let p = app.player.as_ref().unwrap();
@@ -257,7 +260,7 @@ fn w4_f39_the_spawn_scan_lands_off_screen_and_the_stream_advances() {
 #[test]
 fn w4_f39_a_walled_world_refuses_the_scan_and_the_counter_still_flips() {
     // The C# `SpawnOnPlayer` can find NO tile (every candidate refused);
-    // `:79093` still flips the counter — the spawn is best-effort, the
+    // `:80050` still flips the counter — the spawn is best-effort, the
     // hysteresis is not. A world whose every column is solid from row 0
     // leaves no open candidate cell: the scan spends its draws and
     // returns None.

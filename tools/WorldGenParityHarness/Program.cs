@@ -263,7 +263,7 @@ internal class Program
             ["tileStone"] = t.stone,
         };
         // Direct literal assignments.
-        foreach (Match m in Regex.Matches(src, @"Main\.(tileFrameImportant|tileSolid|tileSolidTop|tileCut|tileStone)\[(\d+)\]\s*=\s*true"))
+        foreach (Match m in Regex.Matches(src, @"(?:Main\.)?(tileFrameImportant|tileSolid|tileSolidTop|tileCut|tileStone)\[(\d+)\]\s*=\s*true"))
             byName[m.Groups[1].Value][int.Parse(m.Groups[2].Value)] = true;
         // For-loop ranges: capture the loop var + bounds, then the body's
         // `Main.<table>[var] = true` lines (the body may set several tables).
@@ -273,14 +273,16 @@ internal class Program
             string v = m.Groups[1].Value;
             int a = int.Parse(m.Groups[2].Value), b = int.Parse(m.Groups[3].Value);
             string body = m.Groups[4].Value;
-            foreach (Match bm in Regex.Matches(body, @"Main\.(tileFrameImportant|tileSolid|tileSolidTop|tileCut|tileStone)\[" + v + @"\]\s*=\s*true"))
+            foreach (Match bm in Regex.Matches(body, @"(?:Main\.)?(tileFrameImportant|tileSolid|tileSolidTop|tileCut|tileStone)\[" + v + @"\]\s*=\s*true"))
             {
                 bool[] arr = byName[bm.Groups[1].Value];
                 for (int i = a; i <= b; i++) arr[i] = true;
             }
         }
         // AddEchoFurnitureTile(n) sets tileFrameImportant[n] (Main.cs helper).
-        foreach (Match m in Regex.Matches(src, @"Main\.AddEchoFurnitureTile\((\d+)\)"))
+        // The 1.4.6.2 Main.cs calls it bare (`AddEchoFurnitureTile(647);`);
+        // older dumps spelled `Main.` — accept both.
+        foreach (Match m in Regex.Matches(src, @"(?:Main\.)?AddEchoFurnitureTile\((\d+)\)\s*;"))
             t.frameImportant[int.Parse(m.Groups[1].Value)] = true;
         return t;
     }

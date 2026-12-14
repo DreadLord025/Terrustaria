@@ -1,13 +1,13 @@
 //! The town NPC arrival gates — `Main.UpdateTime_SpawnTownNPCs`
-//! (`Main.cs:65542-66116`).
+//! (`Main.cs:67383-67957`).
 //!
 //! The vanilla checks every `7200 / WorldGen.GetWorldUpdateRate()` ticks
-//! (`:65548-65555`): it counts the live residents of each town type, clears
+//! (`:67389-67396`): it counts the live residents of each town type, clears
 //! `Main.townNPCCanSpawn`, sets one `canSpawn` entry per kind whose condition
-//! holds *and* which has no resident yet (`:65800-65956`), and then picks the
+//! holds *and* which has no resident yet (`:67641-67797`), and then picks the
 //! first entry of a fixed priority ladder into
-//! `WorldGen.prioritizedTownNPCType` (`:65957-66114`). The consumer
-//! (`WorldGen.IsThereASpawnablePrioritizedTownNPC`, `WorldGen.cs:4880-4920`)
+//! `WorldGen.prioritizedTownNPCType` (`:67798-67954`). The consumer
+//! (`WorldGen.IsThereASpawnablePrioritizedTownNPC`, `WorldGen.cs:4788-4826`)
 //! walks the `canSpawn` table in type order and returns the first kind whose
 //! room is ready, preferring `prioritizedTownNPCType`.
 //!
@@ -26,17 +26,17 @@ use tr_core::world::World;
 pub(crate) const NPCID_COUNT: usize = 697;
 
 /// The town kinds the port can actually place, in the exact order of the C#
-/// priority ladder (`Main.cs:65957-66116`). Every entry beyond the ladder's
+/// priority ladder (`Main.cs:67798-67955`). Every entry beyond the ladder's
 /// first few is only reachable once its own condition holds. W4-f43b: the
 /// eleven g10 town-pet kinds join at the ladder's tail seats
-/// (`Main.cs:66066-66113` — Princess, Copper, Blue, Green, Old, Purple,
+/// (`Main.cs:67907-67954` — Princess, Copper, Blue, Green, Old, Purple,
 /// RED, Yellow, RAINBOW, Bunny, Cat, Dog; the Red-before-Rainbow quirk is
 /// the C# order, NOT the canSpawn write order). I8-6 adds the six missing
 /// seller seats at their C# ladder positions: Steampunker 178 after the
-/// Witch Doctor (`:66002`), Cyborg 209 after the Angler (`:66014`), Pirate
-/// 229 after the Cyborg (`:66018`), Santa 142 after the Party Girl
-/// (`:66042`), Bartender 550 after Santa (`:66046`), Truffle 160 after the
-/// Tax Collector (`:66058`). The Travelling Merchant (368) has no C# ladder
+/// Witch Doctor (`:67843`), Cyborg 209 after the Angler (`:67855`), Pirate
+/// 229 after the Cyborg (`:67859`), Santa 142 after the Party Girl
+/// (`:67883`), Bartender 550 after Santa (`:67887`), Truffle 160 after the
+/// Tax Collector (`:67899`). The Travelling Merchant (368) has no C# ladder
 /// arm (his arrival is the separate travel system) but keeps a canSpawn seat
 /// at the tail for the table's `condition_holds` fallback.
 pub(crate) const LADDER: [NpcKind; 38] = [
@@ -66,7 +66,7 @@ pub(crate) const LADDER: [NpcKind; 38] = [
     NpcKind::Truffle,
     NpcKind::Zoologist,
     NpcKind::Princess,
-    // `Main.cs:66070-66113` — the pet/slime tail (W4-f43b).
+    // `Main.cs:67911-67954` — the pet/slime tail (W4-f43b).
     NpcKind::TownSlimeCopper,
     NpcKind::TownSlimeBlue,
     NpcKind::TownSlimeGreen,
@@ -92,7 +92,7 @@ pub(crate) struct ArrivalState {
     pub(crate) prioritized: Option<NpcKind>,
     /// I8-19 — the `prioritized` value the 7200-check saw BEFORE it
     /// rewrote the slot. In the C# the homeless block runs earlier in
-    /// `Main.UpdateTime` (`Main.cs:65043-65062` vs `:65153`), so it gates
+    /// `Main.UpdateTime` (`Main.cs:66884-66900` vs `:66994`), so it gates
     /// on the PRE-check value; the port's phases run the check first.
     /// `update_time_spawn_town_npcs` snapshots it on the check tick and
     /// the weather homeless arm swaps it in for the duration of
@@ -132,7 +132,7 @@ impl ArrivalState {
     }
 
     /// `Main.townNPCCanSpawn[type] = true` — the table write
-    /// (`Main.cs:65800-65956`); a kind outside the LADDER has no entry.
+    /// (`Main.cs:67641-67797`); a kind outside the LADDER has no entry.
     pub(crate) fn set_can_spawn(&mut self, kind: NpcKind) {
         if let Some(i) = LADDER.iter().position(|k| *k == kind) {
             self.can_spawn[i] = true;
@@ -140,7 +140,7 @@ impl ArrivalState {
     }
 
     /// `Main.townNPCCanSpawn[type] = false` — the resident clear
-    /// (`WorldGen.cs:4903`, `:5454`, `:5562`).
+    /// (`WorldGen.cs:4809`, `:5363`, `:5472`).
     pub(crate) fn clear_can_spawn(&mut self, kind: NpcKind) {
         if let Some(i) = LADDER.iter().position(|k| *k == kind) {
             self.can_spawn[i] = false;
@@ -149,17 +149,17 @@ impl ArrivalState {
 }
 
 /// `ItemID.Sets.ItemsThatCountAsBombsForDemolitionistToSpawn`
-/// (`ItemID.cs:343`) — the bomb/bomb-adjacent ids the Demolitionist's gate
+/// (`ItemID.cs:66`) — the bomb/bomb-adjacent ids the Demolitionist's gate
 /// scans for.
 pub(crate) const BOMB_IDS: [u16; 21] = [
     168, 2586, 3116, 166, 235, 3115, 167, 2896, 3547, 3196, 4423, 1130, 1168, 4824, 4825, 4826,
     4827, 4908, 4909, 5594, 5595,
 ];
 
-/// `AmmoID.Bullet` (`AmmoID.cs:164`).
+/// `AmmoID.Bullet` (`AmmoID.cs:122`).
 pub(crate) const AMMOID_BULLET: i32 = 97;
 
-/// `NPC.SpawnAllowed_Merchant` (`NPC.cs:7175-7212`): 5000 copper across the
+/// `NPC.SpawnAllowed_Merchant` (`NPC.cs:7209-7246`): 5000 copper across the
 /// inventory (`unlockedMerchantSpawn` overrides; the port has no unlock, so
 /// the money is the whole gate). The copper sum itself is
 /// [`crate::spawner::spawn_allowed_merchant`]'s — one implementation, whose
@@ -173,13 +173,13 @@ pub(crate) fn spawn_allowed_merchant(inventory: &[ItemSlot]) -> bool {
     crate::spawner::spawn_allowed_merchant(&pairs)
 }
 
-/// `NPC.SpawnAllowed_Nurse` (`NPC.cs:7158-7173`): any player at
+/// `NPC.SpawnAllowed_Nurse` (`NPC.cs:7192-7207`): any player at
 /// `statLifeMax / 20 > 5`, i.e. above the 100-HP start.
 pub(crate) fn spawn_allowed_nurse(max_hp: i32) -> bool {
     max_hp / 20 > 5
 }
 
-/// `NPC.SpawnAllowed_ArmsDealer` (`NPC.cs:7092-7115`): a bullet in hand —
+/// `NPC.SpawnAllowed_ArmsDealer` (`NPC.cs:7126-7149`): a bullet in hand —
 /// either the ammo itself (`Item.ammo == AmmoID.Bullet`) or a weapon that
 /// consumes it (`Item.useAmmo == AmmoID.Bullet`).
 pub(crate) fn spawn_allowed_arms_dealer(inventory: &[ItemSlot]) -> bool {
@@ -190,7 +190,7 @@ pub(crate) fn spawn_allowed_arms_dealer(inventory: &[ItemSlot]) -> bool {
     })
 }
 
-/// `NPC.SpawnAllowed_Demolitionist` (`NPC.cs:7067-7090`): any item of the
+/// `NPC.SpawnAllowed_Demolitionist` (`NPC.cs:7101-7124`): any item of the
 /// `ItemsThatCountAsBombsForDemolitionistToSpawn` set.
 pub(crate) fn spawn_allowed_demolitionist(inventory: &[ItemSlot]) -> bool {
     inventory
@@ -199,9 +199,9 @@ pub(crate) fn spawn_allowed_demolitionist(inventory: &[ItemSlot]) -> bool {
         .any(|s| BOMB_IDS.contains(&s.kind))
 }
 
-/// `NPC.SpawnAllowed_DyeTrader` (`NPC.cs:7117-7156`): an inventory item with
+/// `NPC.SpawnAllowed_DyeTrader` (`NPC.cs:7151-7190`): an inventory item with
 /// `item.dye > 0` (`ItemDef::dye`, e.g. Red Dye 1007) or one of the literal
-/// dye-material / Strange Plant id bands (`NPC.cs:7133`), or an equipped dye
+/// dye-material / Strange Plant id bands (`NPC.cs:7167`), or an equipped dye
 /// with `dye > 0` (`:7138-7153`, the `GetEffectiveDye`/`miscDyes` half).
 /// I8-5: the `dye > 0` term was missing, so carrying any real dye never
 /// opened the gate.
@@ -217,7 +217,7 @@ pub(crate) fn spawn_allowed_dye_trader(inventory: &[ItemSlot], equipped_dyes: &[
             .any(|s| crate::registry::get(s.kind).is_some_and(|d| d.dye > 0))
 }
 
-/// The live resident count per kind (`Main.cs:65563-65760`'s `num2..num40`).
+/// The live resident count per kind (`Main.cs:67404-67610`'s `num2..num40`).
 fn resident_counts(npcs: &[Npc]) -> impl Fn(NpcKind) -> i32 + '_ {
     move |kind| npcs.iter().filter(|n| n.hp > 0 && n.kind == kind).count() as i32
 }
@@ -229,22 +229,22 @@ pub(crate) struct ArrivalContext<'a> {
     pub(crate) equipped_dyes: &'a [ItemSlot],
     pub(crate) max_hp: i32,
     /// `Main.rand.Next(40) == 0` for the Party Girl's roll, evaluated once per
-    /// check like the C# (`Main.cs:65785-65789`).
+    /// check like the C# (`Main.cs:67626-67630`).
     pub(crate) party_roll: bool,
     /// `num40` — the live town-resident total, the `>= 8` / `>= 20` terms the
-    /// C# reads inline (`Main.cs:65880`, `:65790`).
+    /// C# reads inline (`Main.cs:67721`, `:67631`).
     pub(crate) residents: i32,
-    /// `WorldGen.GetWorldUpdateRate()` (`WorldGen.cs:72020-72030`): the
+    /// `WorldGen.GetWorldUpdateRate()` (`WorldGen.cs:72824-72832`): the
     /// check interval is `7200 / rate` and a zero rate skips the whole
-    /// function (`Main.cs:65544-65552`, W4-d119 phase 2b).
+    /// function (`Main.cs:67385-67395`, W4-d119 phase 2b).
     pub(crate) world_update_rate: i32,
     /// `Main.GetBestiaryProgressReport().CompletionPercent`
-    /// (`Main.cs:65770`, the Zoologist's `>= 0.1f` gate `:65896-65899` /
-    /// `:66062-66065`, W4-d119 phase 2b). The vampire-seed lead term
-    /// (`vampireSeed && !infectedSeed`) stays constants-off — the
-    /// special-seed lane's claim (f43 census).
+    /// (`Main.cs:67618`, the Zoologist's `>= 0.1f` gate `:67737-67740` /
+    /// `:67903-67906`, W4-d119 phase 2b). The vampire-seed lead term
+    /// (`vampireSeed && !infectedSeed`, `:67737`) is wired too — see the
+    /// Zoologist arm's `MicroSeedFlags::VAMPIRISM` test (a05-S05-093-2).
     pub(crate) bestiary_completion: f32,
-    /// `BirthdayParty.GenuineParty` (`Main.cs:65795`) — flag8's first term,
+    /// `BirthdayParty.GenuineParty` (`Main.cs:67636`) — flag8's first term,
     /// the TownSlimeGreen 678 gate (W4-d119 seal: the f41 census's remaining
     /// tail). NOT `PartyIsUp` — a manual monolith party does not open it.
     pub(crate) genuine_party: bool,
@@ -261,24 +261,31 @@ pub(crate) struct ArrivalContext<'a> {
     pub(crate) princess_flag9: bool,
 }
 
-/// The `flag`/`flag2`… set of `Main.cs:65772-65799`, keyed by kind.
+/// The `flag`/`flag2`… set of `Main.cs:67613-67640`, keyed by kind.
 pub(crate) fn condition_holds(kind: NpcKind, ctx: &ArrivalContext<'_>) -> bool {
     let w = ctx.world;
     match kind {
-        // `num6 < 1` — the Guide is the unconditional one (`:65802`).
+        // `num6 < 1` — the Guide is the unconditional one (`:67641`).
         NpcKind::Guide => true,
         // W4-f45: the `unlocked*Spawn` overrides short-circuit the gates
-        // (`NPC.SpawnAllowed_*`, `NPC.cs:7069/7094/7119/7160/7177`).
+        // (`NPC.SpawnAllowed_*`, `NPC.cs:7103/7128/7153/7194/7211`).
         NpcKind::Merchant => w.unlocked_merchant_spawn || spawn_allowed_merchant(ctx.inventory),
         // `flag3 && num3 < 1 && num2 > 0`: the Nurse needs a resident
-        // Merchant as well as the life gate (`:65810`).
+        // Merchant as well as the life gate (`:67649`).
         NpcKind::Nurse => w.unlocked_nurse_spawn || spawn_allowed_nurse(ctx.max_hp),
         NpcKind::ArmsDealer => {
             w.unlocked_arms_dealer_spawn || spawn_allowed_arms_dealer(ctx.inventory)
         }
         // `num4 < 1` and any of the first three bosses (or the infected
-        // seed) (`:65814`).
-        NpcKind::Dryad => w.downed_eoc || w.downed_eow || w.downed_skeletron,
+        // seed): `(infectedSeed || downedBoss1 || downedBoss2 ||
+        // downedBoss3) && num4 < 1` (`:67657-67660`).
+        NpcKind::Dryad => {
+            w.micro_seeds
+                .contains(tr_core::seeds::MicroSeedFlags::WORLD_IS_INFECTED)
+                || w.downed_eoc
+                || w.downed_eow
+                || w.downed_skeletron
+        }
         // `flag5 && num2 > 0` — the Demolitionist also wants a Merchant.
         NpcKind::Demolitionist => {
             w.unlocked_demolitionist_spawn || spawn_allowed_demolitionist(ctx.inventory)
@@ -288,8 +295,8 @@ pub(crate) fn condition_holds(kind: NpcKind, ctx: &ArrivalContext<'_>) -> bool {
         NpcKind::Wizard => w.saved_wizard,
         NpcKind::Mechanic => w.saved_mech,
         NpcKind::WitchDoctor => w.downed_queen_bee,
-        // I8-6 (`Main.cs:65856`): the tenth-anniversary override or any mech
-        // boss. NOTE the ladder arm (`:66002`) omits the anniversary term —
+        // I8-6 (`Main.cs:67697`): the tenth-anniversary override or any mech
+        // boss. NOTE the ladder arm (`:67843`) omits the anniversary term —
         // [`ladder_condition_holds`] keeps that asymmetry.
         NpcKind::Steampunker => {
             (w.seeds.contains(tr_core::seeds::SeedFlags::TENTH_ANNIVERSARY)
@@ -297,40 +304,49 @@ pub(crate) fn condition_holds(kind: NpcKind, ctx: &ArrivalContext<'_>) -> bool {
                 || w.downed_mech_boss_any()
         }
         NpcKind::Angler => w.saved_angler,
-        // I8-6 (`Main.cs:65876-65878`/`:66014-66016`).
+        // I8-6 (`Main.cs:67717-67719`/`:67855-67857`).
         NpcKind::Cyborg => w.hard_mode && w.downed_plant_boss,
-        // I8-6 (`Main.cs:65868-65870`/`:66018-66020`).
+        // I8-6 (`Main.cs:67709-67711`/`:67859-67861`).
         NpcKind::Pirate => w.downed_pirates,
         NpcKind::Stylist => w.saved_stylist,
         NpcKind::TaxCollector => w.saved_tax_collector,
         NpcKind::Golfer => w.saved_golfer,
-        // I8-6 (`Main.cs:65872-65874`/`:66058-66060`): hardmode — the
+        // I8-6 (`Main.cs:67713-67715`/`:67899-67901`): hardmode — the
         // mushroom-house condition rides `CheckSpecialTownNPCSpawningConditions`
         // inside `IsThereASpawnablePrioritizedTownNPC`/`SpawnTownNPC`.
         NpcKind::Truffle => w.hard_mode,
         // W4-f45: `unlockedDyeTraderSpawn` OR the gate (`NPC.SpawnAllowed_DyeTrader`).
-        // W4-d119 phase 2b adds the four-resident term (`Main.cs:65860-65863`).
+        // W4-d119 phase 2b adds the four-resident term (`Main.cs:67701-67704`).
         NpcKind::DyeTrader => {
             w.unlocked_dye_trader_spawn
                 || (spawn_allowed_dye_trader(ctx.inventory, ctx.equipped_dyes)
                     && ctx.residents >= 4)
         }
-        // `num40 >= 8` residents (`:65929`).
+        // `num40 >= 8` residents (`:67721`).
         NpcKind::Painter => ctx.residents >= 8,
         // `flag7 = (rand.Next(40) == 0) && num40 >= 20`, with
-        // `unlockedPartyGirlSpawn` forcing the flag true (`:65785-65799`).
+        // `unlockedPartyGirlSpawn` forcing the flag true (`:67626-67640`).
         NpcKind::PartyGirl => {
             (ctx.party_roll && ctx.residents >= 20) || w.unlocked_party_girl
         }
-        // I8-6 (`Main.cs:65852-65854`/`:66042-66044`): Frost Moon downed and
+        // I8-6 (`Main.cs:67693-67695`/`:67883-67885`): Frost Moon downed and
         // the Christmas season (`Main.xMas`, the tail's resolved flag).
         NpcKind::SantaClaus => ctx.tail.downed_frost && ctx.tail.x_mas,
-        // I8-6 (`Main.cs:65888-65890`/`:66046-66048`).
+        // I8-6 (`Main.cs:67729-67731`/`:67887-67889`).
         NpcKind::DD2Bartender => w.saved_bartender,
-        // W4-d119 phase 2b: `(vampireSeed && !infectedSeed) || bestiary >= 0.1`
-        // (`Main.cs:65896-65899`) — the bestiary term wired.
-        NpcKind::Zoologist => ctx.bestiary_completion >= 0.1,
-        // W4-f43b — flag9's full form (`Main.cs:65944-65952`): ALL 24 roster
+        // `Main.cs:67737-67740`: `(vampireSeed && !infectedSeed) ||
+        // bestiary >= 0.1` — both terms wired (the vampire one rides
+        // `MicroSeedFlags::VAMPIRISM`, the ladder arm `:67903-67906` keeps
+        // the bestiary term alone, hence the pre-ladder seat below).
+        NpcKind::Zoologist => {
+            (w.micro_seeds
+                .contains(tr_core::seeds::MicroSeedFlags::VAMPIRISM)
+                && !w
+                    .micro_seeds
+                    .contains(tr_core::seeds::MicroSeedFlags::WORLD_IS_INFECTED))
+                || ctx.bestiary_completion >= 0.1
+        }
+        // W4-f43b — flag9's full form (`Main.cs:67785-67793`): ALL 24 roster
         // types resident, OR the tenth-anniversary override (unless
         // getGoodWorld), OR the debug unlock. W4-f39 supplies the anniversary
         // term; the base `unlocked_princess` stands.
@@ -342,12 +358,12 @@ pub(crate) fn condition_holds(kind: NpcKind, ctx: &ArrivalContext<'_>) -> bool {
         }
         NpcKind::TravellingMerchant => false,
         // W4-f43b — the census tail's pet/slime arms
-        // (`Main.cs:65900-65943`), through the pure `tail_can_spawn` rows.
+        // (`Main.cs:67741-67784`), through the pure `tail_can_spawn` rows.
         NpcKind::TownCat => ctx.tail.bought_cat,
         NpcKind::TownDog => ctx.tail.bought_dog,
         NpcKind::TownBunny => ctx.tail.bought_bunny,
         NpcKind::TownSlimeBlue => ctx.tail.unlocked_slime_blue,
-        // flag8 = GenuineParty || unlockedSlimeGreenSpawn (`:65795-65799`).
+        // flag8 = GenuineParty || unlockedSlimeGreenSpawn (`:67636-67640`).
         NpcKind::TownSlimeGreen => ctx.tail.genuine_party || ctx.tail.unlocked_slime_green,
         NpcKind::TownSlimeOld => ctx.tail.unlocked_slime_old,
         NpcKind::TownSlimePurple => ctx.tail.unlocked_slime_purple,
@@ -361,10 +377,10 @@ pub(crate) fn condition_holds(kind: NpcKind, ctx: &ArrivalContext<'_>) -> bool {
 
 /// The ladder arm's predicate where it diverges from the canSpawn one: the
 /// Steampunker's tenth-anniversary term opens `townNPCCanSpawn[178]`
-/// (`Main.cs:65856`) but the ladder arm (`:66002`) reads only
+/// (`Main.cs:67697`) but the ladder arm (`:67843`) reads only
 /// `downedMechBossAny`. Every other arm shares [`condition_holds`]. (The
-/// infected-seed Dryad and vampire-seed Zoologist pre-ladder arms are the
-/// documented special-seed fold.)
+/// vampire-seed Zoologist pre-ladder seat and the infected-seed Dryad one
+/// both live in [`update_time_spawn_town_npcs`].)
 fn ladder_condition_holds(kind: NpcKind, ctx: &ArrivalContext<'_>) -> bool {
     match kind {
         NpcKind::Steampunker => ctx.world.downed_mech_boss_any(),
@@ -372,10 +388,10 @@ fn ladder_condition_holds(kind: NpcKind, ctx: &ArrivalContext<'_>) -> bool {
     }
 }
 
-/// `flag8` (`Main.cs:65795-65799`): `BirthdayParty.GenuineParty`, forced true
+/// `flag8` (`Main.cs:67636-67640`): `BirthdayParty.GenuineParty`, forced true
 /// by `NPC.unlockedSlimeGreenSpawn`. The TownSlimeGreen 678 gate — the
-/// canSpawn arm (`:65916-65919`, `flag8 && num32 < 1`) and the ladder arm
-/// (`:66078-66081`, `((num42 == 0) & flag8) && num32 < 1`, the C#'s
+/// canSpawn arm (`:67757-67760`, `flag8 && num32 < 1`) and the ladder arm
+/// (`:67919-67922`, `((num42 == 0) & flag8) && num32 < 1`, the C#'s
 /// non-short-circuit `&`; both sides are pure so the shape is behaviourally
 /// identical to `&&`). ZERO draws.
 ///
@@ -393,7 +409,7 @@ pub(crate) fn slime_green_flag8(genuine_party: bool, unlocked_slime_green: bool)
 }
 
 /// The 678 canSpawn/ladder gate: `flag8 && num32 < 1`
-/// (`Main.cs:65916-65919`/`:66078-66081`). `count_678` is the live
+/// (`Main.cs:67757-67760`/`:67919-67922`). `count_678` is the live
 /// TownSlimeGreen resident count and `unlocked_slime_green` the
 /// `NPC.unlockedSlimeGreenSpawn` flag — the port's world carries neither yet
 /// (only the rainbow/red slime flags, `world.rs:303-307`; the f43 census's
@@ -408,7 +424,7 @@ pub(crate) fn slime_green_can_spawn(
     slime_green_flag8(ctx.genuine_party, unlocked_slime_green) && count_678 < 1
 }
 
-/// `Main.UpdateTime_SpawnTownNPCs` (`Main.cs:65542-66116`).
+/// `Main.UpdateTime_SpawnTownNPCs` (`Main.cs:67383-67957`).
 ///
 /// Returns the type the C# parks in `WorldGen.prioritizedTownNPCType` once the
 /// ladder has a winner, or `None` while the 7200-tick gate is closed, the
@@ -423,13 +439,13 @@ pub(crate) fn update_time_spawn_town_npcs(
     state: &mut ArrivalState,
     ctx: &ArrivalContext<'_>,
     npcs: &[Npc],
-    // The C# ladder has no room term (`Main.cs:65957-66114`): it parks the
+    // The C# ladder has no room term (`Main.cs:67798-67954`): it parks the
     // first open `townNPCCanSpawn` entry in `prioritizedTownNPCType` and the
     // room is judged later by the consumer (`HasRoomQuick`,
-    // `WorldGen.cs:4905`). Kept as the caller's placement seam; unused here.
+    // `WorldGen.cs:4812`). Kept as the caller's placement seam; unused here.
     _rooms_ready: &dyn Fn(NpcKind) -> bool,
 ) -> Option<NpcKind> {
-    // `:65544-65555` — the client early return (the caller gates it), the
+    // `:67389-67396` — the client early return (the caller gates it), the
     // rate-0 skip and the tick gate: `checkForSpawns < 7200 /
     // worldUpdateRate` (W4-d119 phase 2b — the landed core folded the rate
     // to 1; the journey time-rate slider / all-asleep x5 now divide it).
@@ -451,36 +467,66 @@ pub(crate) fn update_time_spawn_town_npcs(
     let count = resident_counts(npcs);
     state.can_spawn = [false; LADDER.len()];
 
-    // `:65800-65956` — the canSpawn table. The C# sets an entry when the
+    // `:67641-67797` — the canSpawn table. The C# sets an entry when the
     // condition holds AND the kind has no resident yet.
     for (i, kind) in LADDER.iter().enumerate() {
         if count(*kind) < 1 && condition_holds(*kind, ctx) {
             state.can_spawn[i] = true;
         }
     }
-    // The two gates that also require another resident (`:65808`, `:65820`).
+    // The two gates that also require another resident (`:67649`, `:67661`).
     state.can_spawn[LADDER_POS_NURSE] &= count(NpcKind::Merchant) > 0;
     state.can_spawn[LADDER_POS_DEMOLITIONIST] &= count(NpcKind::Merchant) > 0;
-    // `:65944-65956` — the Princess at one of every other town type; the
+    // `:67785-67797` — the Princess at one of every other town type; the
     // full flag9 roster is the f43 lane's pushed claim
     // (`town_arrival_pets::princess_flag9`, UNWIRED); the unlock-only stub
     // stays until that splice. The Zoologist's bestiary term is wired above.
-    // `:65916-65919` — the TownSlimeGreen 678 flag8 arm has NO LADDER entry
+    // `:67757-67760` — the TownSlimeGreen 678 flag8 arm has NO LADDER entry
     // (no ported kind — d43's kinds lane); its gate lands as the pure
     // `slime_green_can_spawn` above, fed `ctx.genuine_party`, folding into
     // f43's `tail_can_spawn` row at the splice (ONE gate, research/333).
 
-    // `:65957-66114` — the priority ladder: the first eligible kind wins.
-    // `:65927-65933` — the Zoologist opens at 10% bestiary completion; the
-    // port does not model the completion percent yet, so his arm stays
-    // closed rather than guessing. The Princess's flag9 IS live now
-    // (W4-f43b — `ctx.princess_flag9`, the full 24-type roster walk +
-    // the anniversary/unlock overrides).
+    // `:67798-67802` — the pre-ladder seat: `num42 == 0 && infectedSeed &&
+    // num4 < 1` parks the Dryad (20) BEFORE every ladder arm, ahead of the
+    // Guide's seat (`:67807-67810`). The ladder's own Dryad arm (`:67831`)
+    // carries only the three bosses, so the seed needs this seat.
+    if count(NpcKind::Dryad) < 1
+        && ctx
+            .world
+            .micro_seeds
+            .contains(tr_core::seeds::MicroSeedFlags::WORLD_IS_INFECTED)
+    {
+        state.prioritized = Some(NpcKind::Dryad);
+        return Some(NpcKind::Dryad);
+    }
 
-    // `:65957-66116` — the priority ladder: the first eligible kind wins.
-    // The C# picks purely on the condition table; no room term (`WorldGen.cs:4905`
-    // is the consumer's `HasRoomQuick`). The winner is parked in
-    // `prioritizedTownNPCType` even when no room is ready.
+    // `:67803-67806` — the vampire seat: `num42 == 0 && vampireSeed &&
+    // !infectedSeed && num27 < 1` parks the Zoologist (633) right after the
+    // Dryad's seat and before the Guide's (`:67807-67810`). The ladder's own
+    // arm (`:67903-67906`) carries the bestiary term only, so the seed needs
+    // this seat. ZERO draws.
+    if count(NpcKind::Zoologist) < 1
+        && ctx
+            .world
+            .micro_seeds
+            .contains(tr_core::seeds::MicroSeedFlags::VAMPIRISM)
+        && !ctx
+            .world
+            .micro_seeds
+            .contains(tr_core::seeds::MicroSeedFlags::WORLD_IS_INFECTED)
+    {
+        state.prioritized = Some(NpcKind::Zoologist);
+        return Some(NpcKind::Zoologist);
+    }
+
+    // `:67798-67954` — the priority ladder: the first eligible kind wins.
+    // The C# picks purely on the condition table; no room term
+    // (`WorldGen.cs:4812` is the consumer's `HasRoomQuick`). The winner is
+    // parked in `prioritizedTownNPCType` even when no room is ready. The
+    // Zoologist's canSpawn table entry also carries the vampire term
+    // (`:67737-67740`); his ladder arm reads the bestiary term only. The
+    // Princess's flag9 IS live (W4-f43b — `ctx.princess_flag9`, the full
+    // 24-type roster walk + the anniversary/unlock overrides).
     for (i, kind) in LADDER.iter().enumerate() {
         if state.can_spawn[i] && ladder_condition_holds(*kind, ctx) {
             state.prioritized = Some(*kind);
@@ -523,7 +569,7 @@ mod tests {
         }
     }
 
-    /// `Main.cs:65548-65555`: the check runs every 7200 ticks and then resets
+    /// `Main.cs:67389-67396`: the check runs every 7200 ticks and then resets
     /// the counter — `check_ran` is the per-call gate flag the C# body's
     /// `checkForSpawns == 0` arm sets (`state.check_for_spawns` itself is the
     /// live countdown, so it is 0 on every tick between checks too).
@@ -544,7 +590,7 @@ mod tests {
         assert_eq!(state.check_for_spawns, 0, "the counter resets on the check");
     }
 
-    /// `NPC.cs:7181-7206`: the Merchant's 5000-copper gate (through the
+    /// `NPC.cs:7215-7240`: the Merchant's 5000-copper gate (through the
     /// inventory adapter — the coin maths itself is `spawner`'s).
     #[test]
     fn the_merchant_gate_counts_the_coins() {
@@ -554,14 +600,14 @@ mod tests {
         assert!(!spawn_allowed_merchant(&[EMPTY_SLOT]));
     }
 
-    /// `NPC.cs:7158-7173`: `statLifeMax / 20 > 5` — above the 100-HP start.
+    /// `NPC.cs:7192-7207`: `statLifeMax / 20 > 5` — above the 100-HP start.
     #[test]
     fn the_nurse_gate_is_the_life_maximum() {
         assert!(!spawn_allowed_nurse(100), "the starting 100 HP waits");
         assert!(spawn_allowed_nurse(120), "a life crystal opens it");
     }
 
-    /// W4-f39: `Main.cs:65945-65948` — the tenth-anniversary world (not
+    /// W4-f39: `Main.cs:67786-67789` — the tenth-anniversary world (not
     /// getGood) forces the Princess's `flag9` true, so she arrives without
     /// the full town roster; the getGood seed cancels it.
     #[test]
@@ -581,7 +627,7 @@ mod tests {
         assert!(condition_holds(NpcKind::Princess, &ctx(&w, &inv)));
     }
 
-    /// `NPC.cs:7092-7115`: a bullet or a bullet-firing weapon.
+    /// `NPC.cs:7126-7149`: a bullet or a bullet-firing weapon.
     #[test]
     fn the_arms_dealer_gate_wants_a_bullet() {
         // 97 = the Musket Ball (`AmmoID.Bullet`), 96 = the Musket (uses it).
@@ -598,8 +644,8 @@ mod tests {
         assert!(!spawn_allowed_arms_dealer(&[slot(1, 99)]), "dirt is not a gun");
     }
 
-    /// `NPC.cs:7067-7090` over the `ItemsThatCountAsBombsForDemolitionistToSpawn`
-    /// set (`ItemID.cs:343`).
+    /// `NPC.cs:7101-7124` over the `ItemsThatCountAsBombsForDemolitionistToSpawn`
+    /// set (`ItemID.cs:66`).
     #[test]
     fn the_demolitionist_gate_wants_a_bomb() {
         assert!(spawn_allowed_demolitionist(&[slot(166, 1)]), "a bomb");
@@ -607,7 +653,7 @@ mod tests {
         assert!(!spawn_allowed_demolitionist(&[slot(71, 999)]), "coins are not");
     }
 
-    /// I8-5: `SpawnAllowed_DyeTrader`'s `item.dye > 0` term (`NPC.cs:7133`).
+    /// I8-5: `SpawnAllowed_DyeTrader`'s `item.dye > 0` term (`NPC.cs:7167`).
     /// Red Dye 1007 sits outside both literal id bands, so only the dye field
     /// opens the gate; the equipped half reads only `dye > 0` (`:7138-7153`).
     #[test]
@@ -628,7 +674,7 @@ mod tests {
         assert!(!spawn_allowed_dye_trader(&[], &[slot(1, 1)]));
     }
 
-    /// I8-5 second half — `NPC.cs:7138-7153`: the equipped loops (the
+    /// I8-5 second half — `NPC.cs:7172-7187`: the equipped loops (the
     /// `GetEffectiveDye(0..10)` and `miscDyes(0..5)` halves the caller hands
     /// over as one slice) read ONLY `stack > 0 && dye > 0` — no id band.
     /// The last misc slot opens the gate; an empty-but-dyed slot does not;
@@ -642,52 +688,52 @@ mod tests {
         equipped.push(slot(1007, 1));
         assert!(
             spawn_allowed_dye_trader(&[], &equipped),
-            "NPC.cs:7146-7152 — a miscDye with dye > 0 opens the gate"
+            "NPC.cs:7180-7186 — a miscDye with dye > 0 opens the gate"
         );
-        // `item2.stack > 0` is required (`:7149`).
+        // `item2.stack > 0` is required (`:7183`).
         assert!(!spawn_allowed_dye_trader(&[], &[slot(1007, 0)]));
         // The equipped half has no literal-band term: Sky Blue Flower 1109 is
-        // in `1107..=1120` but `dye == 0`, so it stays closed (`:7141/:7149`).
+        // in `1107..=1120` but `dye == 0`, so it stays closed (`:7175/:7183`).
         assert!(!spawn_allowed_dye_trader(&[], &[slot(1109, 1)]));
-        // The same band item DOES open the inventory loop (`:7133`).
+        // The same band item DOES open the inventory loop (`:7167`).
         assert!(spawn_allowed_dye_trader(&[slot(1109, 1)], &[]));
     }
 
     /// I8-6 — the six seller arrival arms the ladder was missing
-    /// (`Main.cs:65852-65876` / the ladder twins `:66002-66058`).
+    /// (`Main.cs:67693-67717` / the ladder twins `:67843-67899`).
     #[test]
     fn the_six_seller_arrival_arms_exist() {
         let mut w = World::new("t".into(), 50, 50);
         let inv: [ItemSlot; 0] = [];
-        // Truffle (`:65872`/`:66058`): hardmode.
+        // Truffle (`:67713`/`:67899`): hardmode.
         assert!(!condition_holds(NpcKind::Truffle, &ctx(&w, &inv)));
         w.hard_mode = true;
         assert!(condition_holds(NpcKind::Truffle, &ctx(&w, &inv)));
-        // Cyborg (`:65876`/`:66014`): hardmode + Plantera.
+        // Cyborg (`:67717`/`:67855`): hardmode + Plantera.
         assert!(!condition_holds(NpcKind::Cyborg, &ctx(&w, &inv)));
         w.downed_plant_boss = true;
         assert!(condition_holds(NpcKind::Cyborg, &ctx(&w, &inv)));
-        // Pirate (`:65868`/`:66018`): downedPirates.
+        // Pirate (`:67709`/`:67859`): downedPirates.
         assert!(!condition_holds(NpcKind::Pirate, &ctx(&w, &inv)));
         w.downed_pirates = true;
         assert!(condition_holds(NpcKind::Pirate, &ctx(&w, &inv)));
-        // Steampunker (`:65856`/`:66002`): any mech boss.
+        // Steampunker (`:67697`/`:67843`): any mech boss.
         assert!(!condition_holds(NpcKind::Steampunker, &ctx(&w, &inv)));
-        w.downed_mech_boss1 = true;
+        w.downed_mech_boss_any = true; // the stored byte the getter reads
         assert!(condition_holds(NpcKind::Steampunker, &ctx(&w, &inv)));
         assert!(ladder_condition_holds(NpcKind::Steampunker, &ctx(&w, &inv)));
-        // Bartender (`:65888`/`:66046`): savedBartender.
+        // Bartender (`:67729`/`:67887`): savedBartender.
         assert!(!condition_holds(NpcKind::DD2Bartender, &ctx(&w, &inv)));
         w.saved_bartender = true;
         assert!(condition_holds(NpcKind::DD2Bartender, &ctx(&w, &inv)));
-        // Santa (`:65852`/`:66042`): downedFrost + the season (`Main.xMas`).
+        // Santa (`:67693`/`:67883`): downedFrost + the season (`Main.xMas`).
         assert!(!condition_holds(NpcKind::SantaClaus, &ctx(&w, &inv)));
         let mut c = ctx(&w, &inv);
         c.tail.downed_frost = true;
         c.tail.x_mas = true;
         assert!(condition_holds(NpcKind::SantaClaus, &c));
         // The anniversary term opens the Steampunker's canSpawn entry
-        // (`:65856`) but NOT his ladder pick (`:66002`).
+        // (`:67697`) but NOT his ladder pick (`:67843`).
         let mut w2 = World::new("t".into(), 50, 50);
         w2.seeds.insert(tr_core::seeds::SeedFlags::TENTH_ANNIVERSARY);
         assert!(condition_holds(NpcKind::Steampunker, &ctx(&w2, &inv)));
@@ -733,7 +779,7 @@ mod tests {
     }
 
     /// The Nurse and the Demolitionist want a resident Merchant as well as
-    /// their own condition (`Main.cs:65810`, `:65818`).
+    /// their own condition (`Main.cs:67649`, `:67661`).
     #[test]
     fn the_second_tier_gates_want_a_merchant_first() {
         let world = World::new("t".into(), 50, 50);
@@ -784,7 +830,7 @@ mod tests {
         assert!(!state.can_spawn(NpcKind::Merchant));
     }
 
-    /// W4-d119 phase 2b — `Main.cs:65544-65552`: the interval is
+    /// W4-d119 phase 2b — `Main.cs:67385-67395`: the interval is
     /// `7200 / GetWorldUpdateRate()`; at rate 5 (all-asleep) the check fires
     /// on tick 1440, and at rate 0 (FreezeTime) the counter never advances.
     #[test]
@@ -812,8 +858,8 @@ mod tests {
         assert_eq!(state.check_for_spawns, 0, "the frozen clock never counts");
     }
 
-    /// W4-d119 phase 2b — `Main.cs:65860-65863`: the DyeTrader's gate needs
-    /// `num40 >= 4` residents on top of the dye; `:65896-65899`: the
+    /// W4-d119 phase 2b — `Main.cs:67701-67704`: the DyeTrader's gate needs
+    /// `num40 >= 4` residents on top of the dye; `:67737-67740`: the
     /// Zoologist opens at `CompletionPercent >= 0.1f`.
     #[test]
     fn the_dye_trader_wants_four_residents_and_the_zoologist_the_bestiary() {
@@ -837,13 +883,13 @@ mod tests {
         assert!(state.can_spawn(NpcKind::Zoologist), "10% bestiary opens her");
     }
 
-    /// W4-d119 seal (the f41e census × f43 compose) — `Main.cs:65795-65799`:
+    /// W4-d119 seal (the f41e census × f43 compose) — `Main.cs:67636-67640`:
     /// flag8 = GenuineParty || unlockedSlimeGreenSpawn, the four-row truth
-    /// table; `:65916-65919`/`:66078-66081`: the 678 arm also needs num32 < 1.
+    /// table; `:67757-67760`/`:67919-67922`: the 678 arm also needs num32 < 1.
     /// ZERO draws — the gate never touches the party Next(40) slot.
     #[test]
     fn the_slime_green_flag8_gate_is_party_or_unlock_and_no_resident() {
-        // The flag8 truth table (`:65795-65799`).
+        // The flag8 truth table (`:67636-67640`).
         assert!(!slime_green_flag8(false, false));
         assert!(slime_green_flag8(true, false), "a genuine party opens it");
         assert!(slime_green_flag8(false, true), "the unlock forces it true");
@@ -887,5 +933,84 @@ mod tests {
         // But the 678 predicate itself flips on the feed.
         assert!(!slime_green_can_spawn(&ca, false, 0));
         assert!(slime_green_can_spawn(&cb, false, 0));
+    }
+
+    /// a05-S05-093-1 — `Main.cs:67657-67660`: `(infectedSeed || downedBoss1
+    /// || downedBoss2 || downedBoss3) && num4 < 1` opens the Dryad's canSpawn
+    /// arm; `:67798-67802`: the infected-seed seat parks her BEFORE the
+    /// ladder (ahead of the Guide's seat at `:67807-67810`). ZERO draws.
+    #[test]
+    fn the_infected_seed_opens_the_dryad_before_the_guide() {
+        let mut world = World::new("t".into(), 50, 50);
+        world
+            .micro_seeds
+            .insert(tr_core::seeds::MicroSeedFlags::WORLD_IS_INFECTED);
+        let inv: [ItemSlot; 0] = [];
+        assert!(condition_holds(NpcKind::Dryad, &ctx(&world, &inv)));
+        let mut state = ArrivalState::new();
+        state.check_for_spawns = 7199;
+        assert_eq!(
+            update_time_spawn_town_npcs(&mut state, &ctx(&world, &inv), &[], &|_| false),
+            Some(NpcKind::Dryad),
+            "the infected seat outranks the Guide's arm"
+        );
+        // `num4 < 1`: a resident Dryad closes the seat and the Guide leads.
+        let mut dryad = Npc::new(NpcKind::Dryad, 0.0, 0.0, 1, 0.0);
+        dryad.hp = dryad.max_hp;
+        state.check_for_spawns = 7199;
+        assert_eq!(
+            update_time_spawn_town_npcs(&mut state, &ctx(&world, &inv), &[dryad], &|_| false),
+            Some(NpcKind::Guide)
+        );
+        // Without the seed (and no boss) the Dryad stays closed.
+        let plain = World::new("t".into(), 50, 50);
+        assert!(!condition_holds(NpcKind::Dryad, &ctx(&plain, &inv)));
+    }
+
+    /// a05-S05-093-2 — `Main.cs:67737-67740`: the Zoologist's canSpawn arm is
+    /// `(vampireSeed && !infectedSeed) || bestiary >= 0.1`; `:67803-67806`:
+    /// the vampire seat parks him after the Dryad's seat and ahead of the
+    /// Guide's. ZERO draws (both terms are pure reads).
+    #[test]
+    fn the_vampire_seed_opens_the_zoologist_before_the_guide() {
+        let mut world = World::new("t".into(), 50, 50);
+        let inv: [ItemSlot; 0] = [];
+        // A classic world: no bestiary progress, no vampire seed — closed.
+        assert!(!condition_holds(NpcKind::Zoologist, &ctx(&world, &inv)));
+        // The vampire seed opens the canSpawn arm.
+        world
+            .micro_seeds
+            .insert(tr_core::seeds::MicroSeedFlags::VAMPIRISM);
+        assert!(condition_holds(NpcKind::Zoologist, &ctx(&world, &inv)));
+        // And the pre-ladder seat wins the check ahead of the Guide's arm.
+        let mut state = ArrivalState::new();
+        state.check_for_spawns = 7199;
+        assert_eq!(
+            update_time_spawn_town_npcs(&mut state, &ctx(&world, &inv), &[], &|_| false),
+            Some(NpcKind::Zoologist),
+            "the vampire seat outranks the Guide's arm"
+        );
+        // `num27 < 1`: a resident Zoologist closes the seat and the Guide leads.
+        let mut zoo = Npc::new(NpcKind::Zoologist, 0.0, 0.0, 1, 0.0);
+        zoo.hp = zoo.max_hp;
+        state.check_for_spawns = 7199;
+        assert_eq!(
+            update_time_spawn_town_npcs(&mut state, &ctx(&world, &inv), &[zoo], &|_| false),
+            Some(NpcKind::Guide)
+        );
+        // `!infectedSeed` cancels the vampire term...
+        let mut infected = World::new("t".into(), 50, 50);
+        infected
+            .micro_seeds
+            .insert(tr_core::seeds::MicroSeedFlags::VAMPIRISM);
+        infected
+            .micro_seeds
+            .insert(tr_core::seeds::MicroSeedFlags::WORLD_IS_INFECTED);
+        assert!(!condition_holds(NpcKind::Zoologist, &ctx(&infected, &inv)));
+        // ...while the bestiary term alone still opens the canSpawn arm
+        // (the ladder arm `:67903-67906`).
+        let mut bestiary = ctx(&infected, &inv);
+        bestiary.bestiary_completion = 0.1;
+        assert!(condition_holds(NpcKind::Zoologist, &bestiary));
     }
 }

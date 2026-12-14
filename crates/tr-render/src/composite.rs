@@ -59,9 +59,11 @@ impl SpriteRenderer {
     /// full-size quad sampling `view`, drawn into `dst` with `LoadOp::Load`
     /// (the composite sites draw OVER the frame, `Main.cs:62196` etc.).
     ///
-    /// `position` is the site's destination (the caller computes it with
-    /// [`crate::targets::layer_composite_position`]); `camera`/`zoom` are the
-    /// frame's world transform (`Main.Transform`), `screen` the backbuffer.
+    /// `position` is the site's destination — already the C# screen-relative
+    /// `target.Position - screenPosition` (the caller computes it with
+    /// [`crate::targets::layer_composite_position`]), so it is projected with
+    /// the half-screen origin at `zoom`, not with the world view centre;
+    /// `camera` is the degenerate-zoom fallback, `screen` the backbuffer.
     /// The target's own size drives the quad and the uv half-texel inset.
     #[allow(clippy::too_many_arguments)]
     pub fn draw_target(
@@ -110,6 +112,80 @@ impl SpriteRenderer {
         time: f32,
         load: wgpu::LoadOp<wgpu::Color>,
     ) {
+        let sampler = self.sampler.clone();
+        self.draw_target_bound(
+            compositor,
+            gpu,
+            &sampler,
+            dst,
+            view,
+            target_size,
+            position,
+            camera,
+            zoom,
+            screen,
+            time,
+            load,
+        );
+    }
+
+    /// [`Self::draw_target_with`] through the LINEAR clamp sampler:
+    /// `CaptureCamera._downscaleSampleState = SamplerState.AnisotropicClamp`
+    /// (`CaptureCamera.cs:107`) is the sampler of the capture's only
+    /// downscale draw (`_spriteBatch.Begin(..., _downscaleSampleState, ...)`
+    /// / `Draw(_frameBuffer, ...)`, `:198-199`) — the atlas `PointClamp`
+    /// would alias the minified chunk.
+    #[allow(clippy::too_many_arguments)]
+    pub fn draw_target_scaled_with(
+        &mut self,
+        compositor: &mut TargetCompositor,
+        gpu: &Gpu,
+        dst: &wgpu::TextureView,
+        view: &wgpu::TextureView,
+        target_size: (u32, u32),
+        position: [f32; 2],
+        camera: [f32; 2],
+        zoom: f32,
+        screen: [f32; 2],
+        time: f32,
+        load: wgpu::LoadOp<wgpu::Color>,
+    ) {
+        let sampler = self.linear_sampler.clone();
+        self.draw_target_bound(
+            compositor,
+            gpu,
+            &sampler,
+            dst,
+            view,
+            target_size,
+            position,
+            camera,
+            zoom,
+            screen,
+            time,
+            load,
+        );
+    }
+
+    /// The shared target-composite body; `sampler` selects the atlas
+    /// `PointClamp` ([`Self::draw_target_with`]) or the capture downscale's
+    /// linear clamp ([`Self::draw_target_scaled_with`]).
+    #[allow(clippy::too_many_arguments)]
+    fn draw_target_bound(
+        &mut self,
+        compositor: &mut TargetCompositor,
+        gpu: &Gpu,
+        sampler: &wgpu::Sampler,
+        dst: &wgpu::TextureView,
+        view: &wgpu::TextureView,
+        target_size: (u32, u32),
+        position: [f32; 2],
+        camera: [f32; 2],
+        zoom: f32,
+        screen: [f32; 2],
+        time: f32,
+        load: wgpu::LoadOp<wgpu::Color>,
+    ) {
         let device = &gpu.device;
         // The globals buffer carries the TARGET size so the shader's
         // half-texel inset matches the sampled texture, not the atlas.
@@ -122,19 +198,34 @@ impl SpriteRenderer {
         let bind = Self::mk_bind(
             device,
             &self.bgl,
-            &self.sampler,
+            sampler,
             &globals,
             view,
             &self.dye_table,
             &self.font_view,
             "bg-target",
         );
+        // The C# batch maps a drawn coordinate `q` through
+        // `GameViewMatrix.TransformationMatrix` = `(q - translation) * zoom`
+        // with `translation = screen/2 - screen/(2*zoom)`
+        // (`SpriteViewMatrix.cs:149-156`), i.e. a composite drawn at
+        // `q = Position - screenPosition` lands at
+        // `(q - screen/(2*zoom)) * zoom + screen/2` — exactly the vertex
+        // stage's `(world - cam) * zoom + screen*0.5` with
+        // `cam = screen/(2*zoom)`. `position` is already that screen-relative
+        // `q`, so the world view centre here would subtract the camera a
+        // second time and push the layer off-screen (`Main.cs:63901`).
+        let cam = if zoom > 0.0 {
+            [screen[0] * 0.5 / zoom, screen[1] * 0.5 / zoom]
+        } else {
+            camera
+        };
         gpu.queue.write_buffer(
             &globals,
             0,
             bytemuck::bytes_of(&Globals {
                 screen,
-                cam: camera,
+                cam,
                 zoom,
                 time,
                 aberration: 0.0,

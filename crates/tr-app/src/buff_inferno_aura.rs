@@ -6,6 +6,7 @@
 //!
 //! The flag / light / cadence halves ride `buff_effects.rs` (wave B) and
 //! `player_lights.rs`; this module is the roster scan the wiring deferred.
+//!
 //! The PvP twin (`:10239-10263`) is single-player dead code (`hostile`
 //! defaults false, no second player) — the `!hostile` early-out is kept.
 //!
@@ -20,6 +21,7 @@
 
 use crate::npc::Npc;
 use crate::player::Player;
+use glam::Vec2;
 
 /// One landed aura strike — the caller drains it onto the app seams (the
 /// Destroyer probe launch + the hit sound need `&mut App`, which the scan's
@@ -69,7 +71,8 @@ fn is_critter_that_is_hostile_to_players(n: &Npc) -> bool {
 /// player. The `!this.hostile` PvP gate (`:10239-10242`) returns before the
 /// player ring; the port has one player, so the twin is unreachable.
 pub fn inferno_aura_scan(
-    p: &Player,
+    p: &mut Player,
+    projectiles: &mut crate::projectile::ProjectilePool,
     npcs: &mut [Npc],
     damage_tick: bool,
     metrics: &tr_core::scene::SceneMetrics,
@@ -130,8 +133,12 @@ pub fn inferno_aura_scan(
         // `this.ApplyDamageToNPC(nPC, damage, 0f, 0, crit: false, null, 2348)`
         // (`:10235`) — the `:20437-20461` core, RNG-exact:
         //   1. the banner buff scales the damage (`:20439-20442`),
-        //   2. `OnHit` (`:20443`) — the on-hit accessory families are
-        //      unported player flags (recorded in ANALYSIS), no draws here,
+        //   2. `OnHit` (`:20443`) — the ported families run below, before the
+        //      armour-pen add, in the melee lane's exact order
+        //      (`world_sim/editing.rs:14535-14565`): the dodge grant, the
+        //      Titanium Storm spawn (908), the Orichalcum petal and the
+        //      Crystal Leaf. The pool + `&mut Player` are the scan's own
+        //      arguments (a08-bia01-1),
         //   3. `checkArmorPenetration(GetArmorPenetration(melee: false), 0f)`
         //      (`:20444`) — the ichor/broken-armor/Betsy bonuses join the
         //      player's flat pen,
@@ -140,6 +147,29 @@ pub fn inferno_aura_scan(
         let mut dmg = base_damage;
         if let Some((dealt, _)) = crate::banners::banner_buff_for(metrics, net_id) {
             dmg = (dmg as f32 * dealt) as i32;
+        }
+        // `Player.cs:20443` — `OnHit(npc.Center.X, npc.Center.Y, npc)` between
+        // the banner scale and `checkArmorPenetration`, called
+        // UNCONDITIONALLY by `ApplyDamageToNPC` (`:20588`; the `life > 5`
+        // guard belongs to the melee `PlayerAttack` copy at `:44843`, not
+        // here). The scan already skipped dead NPCs. Its draws (the petal's
+        // `Next(screenHeight)` + two jitters + the scale) ride the caller's
+        // stream, so they precede the strike exactly like the melee lane's.
+        if npcs[idx].hp > 0 {
+            let victim_chaseable = crate::projectile::chaseable(&npcs[idx]);
+            let victim_vel = Vec2::new(npcs[idx].vx, npcs[idx].vy);
+            let victim_blocked =
+                npcs[idx].spawned_from_statue || npcs[idx].kind.net_id() == 488;
+            p.on_hit_dodge_grant();
+            let cooldown_blocked = p.titanium_storm_cooldown > 0;
+            if p.titanium_storm_on_hit(victim_blocked || cooldown_blocked) {
+                let (cx, cy) = p.center();
+                projectiles.spawn_with_data_ai_owned(
+                    908, 0, cx, cy, 0.0, 0.0, 50, 15.0, 0.0, 0.0,
+                );
+            }
+            projectiles.petal_on_hit(p, ncx, ncy, rng);
+            projectiles.crystal_leaf_on_hit(p, ncx, ncy, victim_chaseable, victim_vel);
         }
         let n_defense = npcs[idx].defense();
         let ichor = npcs[idx].buffs.has_buff(69);
@@ -188,13 +218,22 @@ pub fn inferno_aura_scan(
             );
         }
         // The strike itself: the `realLife` pool arm + the interaction flag
-        // + the knockback (`Npc::strike_projectile_with_hit_direction` — the
-        // aura is not a melee swing, so no `hurt_cd` gate; knockback 0,
+        // + the knockback (`Npc::strike_projectile_with_hit_direction` —
+        // the aura is not a melee swing, so no `hurt_cd` gate; knockback 0,
         // crit false, owner the local player). `Player.cs:10235` passes
         // `direction = 0`, so the hit dust is symmetric rather than the
         // player-centre comparison's ±1.
+        //
+        // The shared pool arms the port-only 0.18 s melee lockout
+        // (`npc.rs`, `strike_pooled`'s `hurt_cd = 0.18`); the C# aura never
+        // writes the per-player hit immunity — `ApplyDamageToNPC`
+        // (`Player.cs:20582-20606`) and `StrikeNPC` (`:82172-82320`) leave
+        // `npc.immune[whoAmI]` alone (only `PlayerAttack`/`TryHittingNPC`/
+        // `CollideWithNPCs` write it) — so the pre-strike value is restored
+        // after the hit (`just_hit` and the dust stay, `hurt_cd` does not).
         let me = 0u8; // `Main.myPlayer` folds to 0 in the single-player port
         let expert = p.buffs.expert_mode;
+        let prev_hurt_cd = npcs[idx].hurt_cd;
         let landed = Npc::strike_projectile_with_hit_direction(
             npcs,
             idx,
@@ -206,6 +245,9 @@ pub fn inferno_aura_scan(
             0,
         );
         if landed {
+            // The aura must not lock the target's melee window
+            // (`Player.cs:20592` has no `immune` write).
+            npcs[idx].hurt_cd = prev_hurt_cd;
             strikes.push(InfernoStrike { idx });
         }
     }
@@ -245,7 +287,7 @@ mod tests {
         let mut texts = Vec::new();
         let mut rng = UnifiedRandom::new(0);
         let strikes = inferno_aura_scan(
-            &p, &mut npcs, false, &metrics(), &mut rng, &mut texts, None,
+            &mut p, &mut crate::projectile::ProjectilePool::new(), &mut npcs, false, &metrics(), &mut rng, &mut texts, None,
         );
         assert!(strikes.is_empty(), "no strike off the cadence");
         assert!(npcs[0].buffs.has_buff(323), "Hellfire spreads (`:10231`)");
@@ -266,7 +308,7 @@ mod tests {
         let mut texts = Vec::new();
         let mut rng = UnifiedRandom::new(0);
         let strikes = inferno_aura_scan(
-            &p, &mut npcs, true, &metrics(), &mut rng, &mut texts, None,
+            &mut p, &mut crate::projectile::ProjectilePool::new(), &mut npcs, true, &metrics(), &mut rng, &mut texts, None,
         );
         assert_eq!(strikes.len(), 1, "one landed strike");
         assert_eq!(npcs[0].hp, hp0 - 17, "20 − 6/2 = 17 (`NPC.cs:81239`)");
@@ -285,7 +327,7 @@ mod tests {
         let mut texts = Vec::new();
         let mut rng = UnifiedRandom::new(0);
         let strikes = inferno_aura_scan(
-            &p, &mut npcs, true, &metrics(), &mut rng, &mut texts, None,
+            &mut p, &mut crate::projectile::ProjectilePool::new(), &mut npcs, true, &metrics(), &mut rng, &mut texts, None,
         );
         assert!(strikes.is_empty());
         assert!(!npcs[0].buffs.has_buff(323), "out of the ring");
@@ -309,7 +351,7 @@ mod tests {
         let mut texts = Vec::new();
         let mut rng = UnifiedRandom::new(0);
         let strikes = inferno_aura_scan(
-            &p, &mut npcs, true, &metrics(), &mut rng, &mut texts, None,
+            &mut p, &mut crate::projectile::ProjectilePool::new(), &mut npcs, true, &metrics(), &mut rng, &mut texts, None,
         );
         assert!(strikes.is_empty(), "every gate refuses");
         assert!(npcs.iter().all(|n| !n.buffs.has_buff(323)));
@@ -330,7 +372,7 @@ mod tests {
         let mut texts = Vec::new();
         let mut rng = UnifiedRandom::new(0);
         let strikes = inferno_aura_scan(
-            &p, &mut npcs, true, &metrics(), &mut rng, &mut texts, None,
+            &mut p, &mut crate::projectile::ProjectilePool::new(), &mut npcs, true, &metrics(), &mut rng, &mut texts, None,
         );
         assert!(strikes.is_empty(), "the book refuses the critter");
         // Without the book the same goldfish reaches the critter gate. In
@@ -341,7 +383,7 @@ mod tests {
         npcs[0].friendly = false;
         p.dont_hurt_critters = false;
         let strikes = inferno_aura_scan(
-            &p, &mut npcs, true, &metrics(), &mut rng, &mut texts, None,
+            &mut p, &mut crate::projectile::ProjectilePool::new(), &mut npcs, true, &metrics(), &mut rng, &mut texts, None,
         );
         assert_eq!(strikes.len(), 1, "no book -> the critter is hittable");
     }
@@ -359,9 +401,68 @@ mod tests {
         let hp0 = npcs[0].hp;
         let mut texts = Vec::new();
         let mut rng = UnifiedRandom::new(0);
-        inferno_aura_scan(&p, &mut npcs, true, &metrics(), &mut rng, &mut texts, None);
+        inferno_aura_scan(&mut p, &mut crate::projectile::ProjectilePool::new(), &mut npcs, true, &metrics(), &mut rng, &mut texts, None);
         // pen = min(15, 6)/2 = 3; dmg = 20 + 3 = 23; strike = 23 − 3 = 20.
         assert_eq!(npcs[0].hp, hp0 - 20, "the ichor pen lifts the strike");
+    }
+
+    /// `Player.cs:20582-20606` + `:20592`: the aura's `ApplyDamageToNPC`
+    /// never writes the per-player hit immunity (`npc.immune[whoAmI]` is
+    /// only armed by `PlayerAttack`/`TryHittingNPC`/`CollideWithNPCs`), so
+    /// the strike must not leave the port's shared 0.18 s melee lockout
+    /// (`npc.rs`, `strike_pooled`) armed — and must not refresh a window
+    /// another lane already set.
+    #[test]
+    fn w4_f12_inferno_strike_arms_no_hurt_cd() {
+        let mut p = player();
+        p.inferno = true;
+        let (cx, cy) = p.center();
+        let mut texts = Vec::new();
+        let mut rng = UnifiedRandom::new(0);
+        let mut npcs = vec![zombie_at(cx - 10.0, cy - 10.0)];
+        let strikes = inferno_aura_scan(
+            &mut p, &mut crate::projectile::ProjectilePool::new(), &mut npcs, true, &metrics(), &mut rng, &mut texts, None,
+        );
+        assert_eq!(strikes.len(), 1, "the strike landed");
+        assert_eq!(npcs[0].hurt_cd, 0.0, "the aura arms no melee lockout");
+        let mut npcs = vec![zombie_at(cx - 10.0, cy - 10.0)];
+        npcs[0].hurt_cd = 0.05;
+        let strikes = inferno_aura_scan(
+            &mut p, &mut crate::projectile::ProjectilePool::new(), &mut npcs, true, &metrics(), &mut rng, &mut texts, None,
+        );
+        assert_eq!(strikes.len(), 1, "the strike still lands");
+        assert_eq!(npcs[0].hurt_cd, 0.05, "the other lane's window survives");
+    }
+
+    /// `Player.cs:20588` — the aura's `ApplyDamageToNPC` runs `OnHit` on the
+    /// same strike: the Palladium regen arm (buff 58) fires on the damage
+    /// tick and never on the debuff-only pass (`a08-bia01-1`).
+    #[test]
+    fn w4_f12_inferno_strike_runs_the_on_hit_families() {
+        let mut p = player();
+        p.inferno = true;
+        p.on_hit_regen = true; // the `OnHit` Palladium arm (`:6942-6945`)
+        let (cx, cy) = p.center();
+        let mut npcs = vec![zombie_at(cx - 10.0, cy - 10.0)];
+        let mut texts = Vec::new();
+        let mut rng = UnifiedRandom::new(0);
+        let mut pool = crate::projectile::ProjectilePool::new();
+        let strikes = inferno_aura_scan(
+            &mut p, &mut pool, &mut npcs, false, &metrics(), &mut rng, &mut texts, None,
+        );
+        assert!(strikes.is_empty());
+        assert!(
+            p.buffs.find_buff_index(58).is_none(),
+            "no OnHit off the damage cadence"
+        );
+        let strikes = inferno_aura_scan(
+            &mut p, &mut pool, &mut npcs, true, &metrics(), &mut rng, &mut texts, None,
+        );
+        assert_eq!(strikes.len(), 1, "the strike landed");
+        assert!(
+            p.buffs.find_buff_index(58).is_some(),
+            "the OnHit Palladium arm ran (`:20588`)"
+        );
     }
 
     /// The scan draws nothing off the cadence; on the cadence the combat
@@ -376,9 +477,9 @@ mod tests {
         let mut texts = Vec::new();
         let mut rng = UnifiedRandom::new(0);
         let pristine = UnifiedRandom::new(0);
-        inferno_aura_scan(&p, &mut npcs, false, &metrics(), &mut rng, &mut texts, None);
+        inferno_aura_scan(&mut p, &mut crate::projectile::ProjectilePool::new(), &mut npcs, false, &metrics(), &mut rng, &mut texts, None);
         assert_eq!(rng, pristine, "the debuff-only pass draws nothing");
-        inferno_aura_scan(&p, &mut npcs, true, &metrics(), &mut rng, &mut texts, None);
+        inferno_aura_scan(&mut p, &mut crate::projectile::ProjectilePool::new(), &mut npcs, true, &metrics(), &mut rng, &mut texts, None);
         assert_ne!(rng, pristine, "the strike's combat text draws");
     }
 }

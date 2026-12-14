@@ -93,22 +93,29 @@ fn counts_flight(kind: u16) -> bool {
     kind == PINE_NEEDLE_HOSTILE
 }
 
-/// The shared flight tail — a verbatim replication of
+/// The shared flight tail — a replication of
 /// `Projectile::ai_style1_flight`'s body below the gravity
-/// (projectile.rs:5250-5266): the `> 16` Y clamp (the `< -16` arm is
-/// `flag4`-gated, 1006-only — false for all four kinds), the default rotation
-/// (`AI_001`'s `:57750` `atan2(vy, vx) + 1.57f` — none of the four kinds
-/// has a per-kind rotation tail: 345/348/349/350 appear in no arm of the
-/// `:57582-57751` chain) and the kill-on-tile integration (the port's
-/// `HandleMovement` stand-in, the slice-B `finish_flight` precedent).
+/// (projectile.rs:5250-5266): the default rotation (`AI_001`'s
+/// `rotation = (float)Math.Atan2(velocity.Y, velocity.X) + 1.57f`,
+/// `Projectile.cs:58713-58716` — none of the four kinds has a per-kind
+/// rotation tail: 345/348/349/350 appear in no arm of the
+/// `:58547-58717` chain), then the `> 16` Y clamp (the `< -16` arm is
+/// `flag4`-gated, 1006-only — false for all four kinds) and the
+/// kill-on-tile integration (the port's `HandleMovement` stand-in, the
+/// slice-B `finish_flight` precedent). NOTE the order: C# writes `rotation`
+/// FIRST and clamps `velocity.Y` afterwards (`:58715`, then `:58730-58733`),
+/// so the rotation must read the PRE-clamp velocity. The shared replica
+/// `Projectile::ai_style1_flight` (projectile.rs) still clamps first.
 fn finish_flight(p: &mut Projectile, world: &World) {
-    // `:57760-57767` — `flag8` is true (none of the four is 577) and
-    // `flag4` is 1006-only (`:56034-56036`), so only the `> 16` arm runs:
-    // a fast upward shot is NOT clamped at -16.
+    // `:57750`/`:58715` — the default rotation, from the UNCLAMPED velocity
+    // (C# sets `rotation` at 58715, before the `flag8` clamp below).
+    p.rot = p.vel.y.atan2(p.vel.x) + 1.57;
+    // `:57760-57767`/`:58724-58734` — `flag8` is true (none of the four is
+    // 577) and `flag4` is 1006-only (`:56034-56036`), so only the `> 16` arm
+    // runs: a fast upward shot is NOT clamped at -16.
     if p.vel.y > 16.0 {
         p.vel.y = 16.0;
     }
-    p.rot = p.vel.y.atan2(p.vel.x) + 1.57;
     if p.tile_collide {
         let nx = p.pos.x + p.vel.x;
         let ny = p.pos.y + p.vel.y;
@@ -119,8 +126,9 @@ fn finish_flight(p: &mut Projectile, world: &World) {
             p.time_left = 0;
         } else {
             // S1-P-i57 — the `ai_style1_flight` swap rides here too (the
-            // replica stays byte-identical): `:20441`'s `wet ? wetVelocity :
-            // velocity` via `wet_velocity` (the `:17612-17655` drag wet).
+            // tail mirrors it apart from the rotation/clamp order above):
+            // `:20441`'s `wet ? wetVelocity : velocity` via `wet_velocity`
+            // (the `:17612-17655` drag wet).
             p.pos += crate::projectile_wet::wet_velocity(p, world);
         }
     } else {

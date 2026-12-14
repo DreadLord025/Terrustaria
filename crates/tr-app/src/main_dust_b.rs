@@ -106,8 +106,10 @@ pub fn bone_arm_sprites(
     for j in 0..2 {
         let (pos, dx, dy, norm) =
             bone_arm_leg(&mut v, j, side, head_x, head_y, head_width, head_height);
-        // `:22725`/`:22810` — the arm's rotation about its centre.
-        out[j] = (pos, dy.atan2(dx) - 1.57);
+        // `:22725`/`:22810` — the arm's rotation about its centre;
+        // C# `(float)Math.Atan2(num15, num14) - 1.57f` (`Main.cs:23155`)
+        // is a DOUBLE atan2 narrowed to f32, not an f32 atan2.
+        out[j] = (pos, (dy as f64).atan2(dx as f64) as f32 - 1.57);
         // `:22735-22738`/`:22811-22814` — the j == 0 midpoint advance
         // (the second leg's anchor starts half a hop further along).
         if j == 0 {
@@ -555,7 +557,8 @@ mod tests {
             let norm = reach / ((dx * dx + dy * dy) as f64).sqrt() as f32;
             v.x += dx * norm;
             v.y += dy * norm;
-            want[j] = (v, dy.atan2(dx) - 1.57);
+            // `(float)Math.Atan2(...)` — f64 atan2 narrowed (`Main.cs:23155`).
+            want[j] = (v, (dy as f64).atan2(dx as f64) as f32 - 1.57);
             if j == 0 {
                 v.x += dx * norm / 2.0;
                 v.y += dy * norm / 2.0;

@@ -21,7 +21,7 @@
 //! position: the C# arm ends before `UpdateCollision`. The
 //! `active = false` despawn (`:32661`) leaves as an
 //! [`Ai55Effects::deactivate`] request — the port's `Npc` has no `active`
-//! field (the sim's `update_brain_state` pass, `world_sim/npcs.rs:1038-1041`,
+//! field (the sim's `update_brain_state` pass, `world_sim/npcs.rs:2410-2412`,
 //! currently retains the Creepers away when the Brain dies).
 //!
 //! The live routing (S1-D-3 W-2): the aiStyle axis runs
@@ -67,7 +67,7 @@ pub struct Ai55Ctx<'a> {
     /// `Main.npc[NPC.crimsonBoss].Center` (`:32669-32670`, `:32716-32717`)
     /// — `None` is `NPC.crimsonBoss < 0` (`:32659`). The sim's
     /// `update_brain_state` pass writes the Brain's centre anchor
-    /// (`world_sim/npcs.rs:993-995`); [`brain_anchor`] reads it.
+    /// (`world_sim/npcs.rs:2407-2409`); [`brain_anchor`] reads it.
     pub crimson_boss_center: Option<(f32, f32)>,
     /// `Main.expertMode` (`:32686`, `:32700`).
     pub expert_mode: bool,
@@ -95,7 +95,7 @@ pub struct Ai55Effects {
 }
 
 /// The `NPC.crimsonBoss` centre as the sim's World anchor carries it
-/// (`world_sim/npcs.rs:993-995` — the Brain's `position + size/2`, the
+/// (`world_sim/npcs.rs:2407-2409` — the Brain's `position + size/2`, the
 /// `Entity.Center` shape, `Entity.cs:50-55`).
 pub fn brain_anchor(world: &World) -> Option<(f32, f32)> {
     if world.brain_present {
@@ -735,7 +735,7 @@ mod tests {
     }
 
     /// `brain_anchor` — the World anchor the sim's `update_brain_state`
-    /// writes (`world_sim/npcs.rs:993-995`, `:1039`).
+    /// writes (`world_sim/npcs.rs:2407-2409`, `:2411-2412`).
     #[test]
     fn s1_d_3_s55_the_brain_anchor_reads_the_world_flag() {
         let mut w = air();

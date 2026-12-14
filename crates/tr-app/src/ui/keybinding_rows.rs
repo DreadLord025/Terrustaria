@@ -318,10 +318,11 @@ impl KeybindingRow {
         }
     }
 
-    /// The `DrawSelf` plan (`:43-78`): the listening flag swaps the title
+    /// The `DrawSelf` plan (`:43-87`): the listening flag swaps the title
     /// base to Gold; an empty bind text reads `Lang.menu[195]` ("Unbound")
-    /// dimmed to `(80, 80, 80)` unless listening; the gamepad pair shifts the
-    /// value up 3 and draws its glyphs at 0.85.
+    /// whose VALUE dims to `(80, 80, 80)` unless listening (the title keeps
+    /// its colour, `:67` before `:76`); the gamepad pair shifts the value up
+    /// 3 and draws its glyphs at 0.85.
     pub fn draw_plan(
         &self,
         rect: [f32; 4],
@@ -330,30 +331,38 @@ impl KeybindingRow {
         keys: &[String],
         value_width: f32,
     ) -> KeybindDraw {
-        let mut base_color = row_base_color(hovering, listening); // `:52`
-        let mut text = self.gen_input(keys); // `:60`
+        let base_color = row_base_color(hovering, listening); // `:52-61`
+        let mut value_color = base_color;
+        let mut text = self.gen_input(keys); // `:70`
         if text.is_empty() {
-            text = crate::lang::menu(195); // `:63`
+            text = crate::lang::menu(195); // `:73`
             if !listening {
-                base_color = [80, 80, 80, 255]; // `:66`
+                // `:76` - only the VALUE turns (80,80,80); the title keeps
+                // the `:67` colour it was drawn with.
+                value_color = [80, 80, 80, 255];
             }
         }
         KeybindDraw {
             geometry: row_geometry(rect, value_width, self.mode.is_gamepad()),
             base_color,
+            value_color,
             panel_tint: row_panel_tint(self.color, hovering),
             text,
-            value_glyphs_scale: 0.85, // `:75-77`
+            value_glyphs_scale: 0.85, // `:85`
         }
     }
 }
 
-/// The key row's draw outputs (`UIKeybindingListItem.cs:50-77`).
+/// The key row's draw outputs (`UIKeybindingListItem.cs:50-87`).
 pub struct KeybindDraw {
     pub geometry: RowGeometry,
+    /// The title's colour (`:67` - drawn BEFORE the empty-bind fallback).
     pub base_color: [u8; 4],
+    /// The value's colour (`:86`); dims to (80,80,80) on an unbound,
+    /// non-listening row (`:76`), while the title keeps `base_color`.
+    pub value_color: [u8; 4],
     pub panel_tint: [u8; 4],
-    /// The value string after the empty-bind fallback (`:60-68`).
+    /// The value string after the empty-bind fallback (`:70-78`).
     pub text: String,
     pub value_glyphs_scale: f32,
 }
@@ -614,21 +623,25 @@ mod tests {
         assert_eq!(row.on_click(None, false), Some(None));
     }
 
-    /// The draw's colour arms (`:52`, `:60-68`): an unbound row reads the
-    /// menu[195] key dimmed (80,80,80); listening keeps the Gold lerp; a
-    /// bound row keeps the shared pair. The friendly-name table maps the
-    /// trigger to its Lang key and falls back to the raw name (`:174`).
+    /// The draw's colour arms (`:52-86`): an unbound row reads the menu[195]
+    /// key with only its VALUE dimmed (80,80,80) (`:76` runs after the title
+    /// was drawn at `:67`); listening keeps the Gold lerp; a bound row keeps
+    /// the shared pair on both. The friendly-name table maps the trigger to
+    /// its Lang key and falls back to the raw name (`:174`).
     #[test]
     fn the_unbound_row_dims_and_the_friendly_name_maps_keys() {
         let _guard = crate::lang::test_lock().lock().unwrap_or_else(|e| e.into_inner());
         crate::lang::init(tr_core::localization::GameCulture::English);
         let row = KeybindingRow::new("Jump", InputMode::Keyboard, [63, 65, 151, 255]);
         let d = row.draw_plan([0.0, 0.0, 400.0, 30.0], false, false, &[], 40.0);
-        assert_eq!(d.base_color, [80, 80, 80, 255]);
+        assert_eq!(d.value_color, [80, 80, 80, 255]);
+        // The title was drawn before the dim arm, so it keeps (192,192,192).
+        assert_eq!(d.base_color, [192, 192, 192, 255]);
         // The loaded en-US `LegacyMenu.195` row is `<Unbound>`.
         assert_eq!(d.text, "<Unbound>");
         let listening = row.draw_plan([0.0, 0.0, 400.0, 30.0], true, true, &[], 40.0);
         assert_eq!(listening.base_color, [255, 235, 127, 255]);
+        assert_eq!(listening.value_color, [255, 235, 127, 255]);
         let bound = row.draw_plan(
             [0.0, 0.0, 400.0, 30.0],
             false,
@@ -638,6 +651,7 @@ mod tests {
         );
         assert_eq!(bound.text, "Space");
         assert_eq!(bound.base_color, [192, 192, 192, 255]);
+        assert_eq!(bound.value_color, [192, 192, 192, 255]);
         let name = row.friendly_name();
         assert!(name == "Jump" || name == "LegacyMenu.152", "got {name}");
         let raw = KeybindingRow::new("SomeModdedTrigger", InputMode::Mouse, [0, 0, 0, 255]);

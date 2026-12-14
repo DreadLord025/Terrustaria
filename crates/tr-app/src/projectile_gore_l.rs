@@ -18,6 +18,20 @@
 //! | 130 | `:77172` | `Kill()` 370 gores ×30 (331, sticky off) |
 //! | 131 | `:77189` | `Kill()` 371 gores ×30 (435-437, ×0.4 vector) |
 //!
+//! ## Wiring status (`projectile.rs`)
+//!
+//! WIRED: `ProjectilePool::child_spawn_kill`'s `STYNGER` arm calls
+//! [`kill246_gore`] at its head, before the 150 re-centre
+//! (`Projectile.cs:78676-78680`), and its `STYNGER_SHRAPNEL` arm calls
+//! [`kill249_gore`] before the 100 re-centre (`:78727-78731`), so the gore's
+//! `Next(61, 64)` + kicks precede the shrapnel's shared-rng `Next(2, 6)`.
+//! `gore_death_arms` has the `312` arm: `resize 22`, the eight gores, then the
+//! 128 resizes + `damage_pve_boxed` (`:78621-78655`).
+//!
+//! STILL OPEN: the 370/371 duck gores ([`duck_gores`]) have no host arm yet —
+//! those two kinds remain in `gore_death_arms`'s "cited deferrals" list
+//! (`:77172`/`:77189`).
+//!
 //! ## RNG notes specific to this wave
 //!
 //! * The 312 block (120-127): TWO passes (`num916` 0/1), each four corners;
@@ -33,7 +47,7 @@
 //!   type draws `Next(435,438)` AFTER the speed (argument order).
 //!
 //! See docs/ANALYSIS.md "The Projectile gore sites (W4-g16)".
-#![allow(dead_code)] // wiring deferred (code-only mode)
+#![allow(dead_code)] // the 370/371 `duck_gores` host arm is still open — see "Wiring status"
 
 use crate::projectile::Projectile;
 use crate::projectile_gore_g::kill483_gore;

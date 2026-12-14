@@ -1,5 +1,5 @@
 //! S1-D-3 FindFrame coverage wave A — the LOW-id kinds of
-//! `NPC.FindFrame` (`NPC.cs:66684-77370`) that the port's `npc.rs`
+//! `NPC.FindFrame` (`NPC.cs:67548-78323`) that the port's `npc.rs`
 //! `find_frame` match does not carry yet: the nine slime variants, the
 //! five demon-eye variants and the ten zombie/rare walkers.
 //!
@@ -27,18 +27,18 @@
 //!
 //! Row convention: the port tracks frame ROW indices, not pixels — the
 //! C#'s `num` (the sheet height / `Main.npcFrameCount[type]`,
-//! `NPC.cs:66694`) cancels out of every comparison, exactly as in
+//! `NPC.cs:67558`) cancels out of every comparison, exactly as in
 //! `npc.rs::find_frame`'s existing arms. The per-kind row counts are
-//! `Main.npcFrameCount` (`Main.cs:67082`'s 697-entry initializer), counted
+//! `Main.npcFrameCount` (`Main.cs:2047`'s 697-entry initializer), counted
 //! entry-by-entry in [`FindFrameKind::frame_count`].
 //!
 //! Deliberate skips (recorded in docs/ANALYSIS.md "S1-D-3 FindFrame wave
 //! A"): the slime group's `type == 302 || type == 304` spriteDirection
-//! snap (`NPC.cs:70824-70827` — the town slimes are not this wave's
-//! kinds), the eye group's type-23 dust spawn (`:74007-74013`), the
-//! 121/660 `localAI[0]` init (`:74014-74018`), the 660-only 6-tick
-//! cadence (`:74046-74049`) and the dead second flip branch
-//! (`:74032-74043` — its `type == 2` arm is shadowed by the first `if`,
+//! snap (`NPC.cs:71739-71742` — the town slimes are not this wave's
+//! kinds), the eye group's type-23 dust spawn (`:74955-74961`), the
+//! 121/660 `localAI[0]` init (`:74962-74966`), the 660-only 6-tick
+//! cadence (`:74994-74997`) and the dead second flip branch
+//! (`:74980-74991` — its `type == 2` arm is shadowed by the first `if`,
 //! and 121/660 are not this wave's kinds).
 
 // The wiring landed with S1-D-3ff (`npc.rs::find_frame_wave_a`); the
@@ -53,79 +53,79 @@
 pub enum FindFrameKind {
     // The slime group — `FindFrame`'s case 1/16/59/71/81/138/147/183/
     // 184/204/225/302/304/333-336/535/537/658/659/667/676 arm
-    // (`NPC.cs:70801-70846`); this wave takes its nine LOW-id members
+    // (`NPC.cs:71716-71761`); this wave takes its nine LOW-id members
     // (the base Slime 1 is already in `npc.rs`).
-    /// `NPCID.MotherSlime` = 16 (`NPCID.cs:10709`).
+    /// `NPCID.MotherSlime` = 16 (`NPCID.cs:11103`).
     MotherSlime,
-    /// `NPCID.LavaSlime` = 59 (`NPCID.cs:10795`).
+    /// `NPCID.LavaSlime` = 59 (`NPCID.cs:11189`).
     LavaSlime,
-    /// `NPCID.DungeonSlime` = 71 (`NPCID.cs:10819`).
+    /// `NPCID.DungeonSlime` = 71 (`NPCID.cs:11213`).
     DungeonSlime,
-    /// `NPCID.CorruptSlime` = 81 (`NPCID.cs:10839`).
+    /// `NPCID.CorruptSlime` = 81 (`NPCID.cs:11233`).
     CorruptSlime,
-    /// `NPCID.IlluminantSlime` = 138 (`NPCID.cs:10953`).
+    /// `NPCID.IlluminantSlime` = 138 (`NPCID.cs:11347`).
     IlluminantSlime,
-    /// `NPCID.IceSlime` = 147 (`NPCID.cs:10971`).
+    /// `NPCID.IceSlime` = 147 (`NPCID.cs:11365`).
     IceSlime,
-    /// `NPCID.Crimslime` = 183 (`NPCID.cs:11043`).
+    /// `NPCID.Crimslime` = 183 (`NPCID.cs:11437`).
     Crimslime,
-    /// `NPCID.SpikedIceSlime` = 184 (`NPCID.cs:11045`).
+    /// `NPCID.SpikedIceSlime` = 184 (`NPCID.cs:11439`).
     SpikedIceSlime,
-    /// `NPCID.SpikedJungleSlime` = 204 (`NPCID.cs:11085`) — W4-d36 E4
-    /// batch 5: the slime-group case list carries 204 (`NPC.cs:70810`),
+    /// `NPCID.SpikedJungleSlime` = 204 (`NPCID.cs:11479`) — W4-d36 E4
+    /// batch 5: the slime-group case list carries 204 (`NPC.cs:71725`),
     /// the same 2-row hop strip.
     SpikedJungleSlime,
-    /// `NPCID.UmbrellaSlime` = 225 (`NPCID.cs:11127`).
+    /// `NPCID.UmbrellaSlime` = 225 (`NPCID.cs:11521`).
     UmbrellaSlime,
     // The eye group — `FindFrame`'s case 2/23/121/169/190-194/317/318/
-    // 660 arm (`NPC.cs:73994-74059`); this wave takes its five LOW-id
+    // 660 arm (`NPC.cs:74942-75007`); this wave takes its five LOW-id
     // demon-eye variants (2/23 are already in `npc.rs`).
-    /// `NPCID.CataractEye` = 190 (`NPCID.cs:11057`).
+    /// `NPCID.CataractEye` = 190 (`NPCID.cs:11451`).
     CataractEye,
-    /// `NPCID.SleepyEye` = 191 (`NPCID.cs:11059`).
+    /// `NPCID.SleepyEye` = 191 (`NPCID.cs:11453`).
     SleepyEye,
-    /// `NPCID.DialatedEye` = 192 (`NPCID.cs:11061`).
+    /// `NPCID.DialatedEye` = 192 (`NPCID.cs:11455`).
     DialatedEye,
-    /// `NPCID.GreenEye` = 193 (`NPCID.cs:11063`).
+    /// `NPCID.GreenEye` = 193 (`NPCID.cs:11457`).
     GreenEye,
-    /// `NPCID.PurpleEye` = 194 (`NPCID.cs:11065`).
+    /// `NPCID.PurpleEye` = 194 (`NPCID.cs:11459`).
     PurpleEye,
     // The walker group — `FindFrame`'s case 3/52/53/132/161/186-189/
     // 200/223/251/254/255/319-321/331/332/342/536/590/691 arm
-    // (`NPC.cs:76324-76391`); this wave takes its ten LOW-id members
+    // (`NPC.cs:77276-77343`); this wave takes its ten LOW-id members
     // (the base Zombie 3 is already in `npc.rs::walker_frame`).
-    /// `NPCID.DoctorBones` = 52 (`NPCID.cs:10781`).
+    /// `NPCID.DoctorBones` = 52 (`NPCID.cs:11175`).
     DoctorBones,
-    /// `NPCID.TheGroom` = 53 (`NPCID.cs:10783`).
+    /// `NPCID.TheGroom` = 53 (`NPCID.cs:11177`).
     TheGroom,
-    /// `NPCID.BaldZombie` = 132 (`NPCID.cs:10941`).
+    /// `NPCID.BaldZombie` = 132 (`NPCID.cs:11335`).
     BaldZombie,
-    /// `NPCID.ZombieEskimo` = 161 (`NPCID.cs:10999`).
+    /// `NPCID.ZombieEskimo` = 161 (`NPCID.cs:11393`).
     ZombieEskimo,
-    /// `NPCID.PincushionZombie` = 186 (`NPCID.cs:11049`).
+    /// `NPCID.PincushionZombie` = 186 (`NPCID.cs:11443`).
     PincushionZombie,
-    /// `NPCID.SlimedZombie` = 187 (`NPCID.cs:11051`).
+    /// `NPCID.SlimedZombie` = 187 (`NPCID.cs:11445`).
     SlimedZombie,
-    /// `NPCID.SwampZombie` = 188 (`NPCID.cs:11053`).
+    /// `NPCID.SwampZombie` = 188 (`NPCID.cs:11447`).
     SwampZombie,
-    /// `NPCID.TwiggyZombie` = 189 (`NPCID.cs:11055`).
+    /// `NPCID.TwiggyZombie` = 189 (`NPCID.cs:11449`).
     TwiggyZombie,
-    /// `NPCID.FemaleZombie` = 200 (`NPCID.cs:11077`).
+    /// `NPCID.FemaleZombie` = 200 (`NPCID.cs:11471`).
     FemaleZombie,
-    /// `NPCID.ZombieRaincoat` = 223 (`NPCID.cs:11123`).
+    /// `NPCID.ZombieRaincoat` = 223 (`NPCID.cs:11517`).
     ZombieRaincoat,
     // S1-D-3z — the five holiday zombies join the SAME case-3 walker arm
-    // (`NPC.cs:76338-76342` lists 319-321/331-332); the 3-row stand/walk
-    // strip (`Main.npcFrameCount` 3, `Main.cs:67115`/`:67116`/`:67117`).
-    /// `NPCID.ZombieDoctor` = 319 (`NPCID.cs:11315`).
+    // (`NPC.cs:77290-77294` lists 319-321/331-332); the 3-row stand/walk
+    // strip (`Main.npcFrameCount` 3, `Main.cs:2080`/`:2081`/`:2082`).
+    /// `NPCID.ZombieDoctor` = 319 (`NPCID.cs:11709`).
     ZombieDoctor,
-    /// `NPCID.ZombieSuperman` = 320 (`NPCID.cs:11317`).
+    /// `NPCID.ZombieSuperman` = 320 (`NPCID.cs:11711`).
     ZombieSuperman,
-    /// `NPCID.ZombiePixie` = 321 (`NPCID.cs:11319`).
+    /// `NPCID.ZombiePixie` = 321 (`NPCID.cs:11713`).
     ZombiePixie,
-    /// `NPCID.ZombieXmas` = 331 (`NPCID.cs:11339`).
+    /// `NPCID.ZombieXmas` = 331 (`NPCID.cs:11733`).
     ZombieXmas,
-    /// `NPCID.ZombieSweater` = 332 (`NPCID.cs:11341`).
+    /// `NPCID.ZombieSweater` = 332 (`NPCID.cs:11735`).
     ZombieSweater,
 }
 
@@ -168,55 +168,55 @@ impl FindFrameKind {
     }
 
     /// `Main.npcFrameCount[type]` — the row counts counted entry-by-entry
-    /// out of the 697-entry initializer (`Main.cs:67082-67153`; entry
-    /// `type` sits on line `67084 + type / 10`, slot `type % 10`). Every
+    /// out of the 697-entry initializer (`Main.cs:2047-2118`; entry
+    /// `type` sits on line `2049 + type / 10`, slot `type % 10`). Every
     /// slime and eye variant shares the base kind's 2-row hop/aim strip;
     /// every walker shares the Zombie's 3-row stand/walk strip.
     pub fn frame_count(self) -> u32 {
         match self {
-            // Main.cs:67085 (entry 16): 2.
+            // Main.cs:2050 (entry 16): 2.
             Self::MotherSlime => 2,
-            // Main.cs:67089 (entry 59): 2.
+            // Main.cs:2054 (entry 59): 2.
             Self::LavaSlime => 2,
-            // Main.cs:67091 (entry 71): 2.
+            // Main.cs:2056 (entry 71): 2.
             Self::DungeonSlime => 2,
-            // Main.cs:67092 (entry 81): 2.
+            // Main.cs:2057 (entry 81): 2.
             Self::CorruptSlime => 2,
-            // Main.cs:67097 (entry 138): 2.
+            // Main.cs:2062 (entry 138): 2.
             Self::IlluminantSlime => 2,
-            // Main.cs:67098 (entry 147): 2.
+            // Main.cs:2063 (entry 147): 2.
             Self::IceSlime => 2,
-            // Main.cs:67102 (entries 183/184): 2, 2.
+            // Main.cs:2067 (entries 183/184): 2, 2.
             Self::Crimslime => 2,
             Self::SpikedIceSlime => 2,
-            // Main.cs:67104 (entry 204): 2 — W4-d36 E4 batch 5.
+            // Main.cs:2069 (entry 204): 2 — W4-d36 E4 batch 5.
             Self::SpikedJungleSlime => 2,
-            // Main.cs:67106 (entry 225): 2.
+            // Main.cs:2071 (entry 225): 2.
             Self::UmbrellaSlime => 2,
-            // Main.cs:67103 (entries 190-194): 2, 2, 2, 2, 2.
+            // Main.cs:2068 (entries 190-194): 2, 2, 2, 2, 2.
             Self::CataractEye => 2,
             Self::SleepyEye => 2,
             Self::DialatedEye => 2,
             Self::GreenEye => 2,
             Self::PurpleEye => 2,
-            // Main.cs:67089 (entries 52/53): 3, 3.
+            // Main.cs:2054 (entries 52/53): 3, 3.
             Self::DoctorBones => 3,
             Self::TheGroom => 3,
-            // Main.cs:67097 (entry 132): 3.
+            // Main.cs:2062 (entry 132): 3.
             Self::BaldZombie => 3,
-            // Main.cs:67100 (entry 161): 3.
+            // Main.cs:2065 (entry 161): 3.
             Self::ZombieEskimo => 3,
-            // Main.cs:67102 (entries 186-189): 3, 3, 3, 3.
+            // Main.cs:2067 (entries 186-189): 3, 3, 3, 3.
             Self::PincushionZombie => 3,
             Self::SlimedZombie => 3,
             Self::SwampZombie => 3,
             Self::TwiggyZombie => 3,
-            // Main.cs:67104 (entry 200): 3.
+            // Main.cs:2069 (entry 200): 3.
             Self::FemaleZombie => 3,
-            // Main.cs:67106 (entry 223): 3.
+            // Main.cs:2071 (entry 223): 3.
             Self::ZombieRaincoat => 3,
-            // S1-D-3z — Main.cs:67115 (entry 319): 3; Main.cs:67116
-            // (entries 320-321): 3, 3; Main.cs:67117 (entries 331-332): 3, 3.
+            // S1-D-3z — Main.cs:2080 (entry 319): 3; Main.cs:2081
+            // (entries 320-321): 3, 3; Main.cs:2082 (entries 331-332): 3, 3.
             Self::ZombieDoctor => 3,
             Self::ZombieSuperman => 3,
             Self::ZombiePixie => 3,
@@ -284,7 +284,7 @@ pub struct FrameState {
 
 /// The per-tick inputs the arms read: `velocity`, `direction` and
 /// `aiAction`. Unlike wave B, the slime group DOES read the `num2`
-/// motion class (`NPC.cs:66696-66704`), so `ai_action` is carried; the
+/// motion class (`NPC.cs:67560-67570`), so `ai_action` is carried; the
 /// eye/walker arms never read it (nor `ai`/`wet`/`localAI` — none of
 /// this wave's kinds touches those in `FindFrame`).
 #[derive(Clone, Copy, Debug)]
@@ -304,10 +304,10 @@ impl Default for FrameInput {
     }
 }
 
-/// `NPC.FindFrame` (`NPC.cs:66684`) for the wave-A kinds — one tick.
+/// `NPC.FindFrame` (`NPC.cs:67548`) for the wave-A kinds — one tick.
 pub fn find_frame_a(kind: FindFrameKind, s: &mut FrameState, i: &FrameInput) {
     let count = kind.frame_count();
-    // The `num2` motion class (`NPC.cs:66696-66704`): aiAction 0 maps
+    // The `num2` motion class (`NPC.cs:67560-67570`): aiAction 0 maps
     // the velocity (rising 2, falling 3, moving 1, idle 0), aiAction 1
     // is the attack class 4; any other aiAction leaves it 0. Only the
     // slime group consumes it.
@@ -326,10 +326,10 @@ pub fn find_frame_a(kind: FindFrameKind, s: &mut FrameState, i: &FrameInput) {
         num2 = 4;
     }
     match kind {
-        // The slime group (`NPC.cs:70801-70846`): the 8-tick hop strip
+        // The slime group (`NPC.cs:71716-71761`): the 8-tick hop strip
         // over the 2-row sheet, doubled while moving/airborne and
         // tripled while attacking. The `type == 302 || type == 304`
-        // spriteDirection snap (`:70824-70827`) belongs to the town
+        // spriteDirection snap (`:71739-71742`) belongs to the town
         // slimes — not this wave's kinds — so no flip/rotation write.
         FindFrameKind::MotherSlime
         | FindFrameKind::LavaSlime
@@ -340,7 +340,7 @@ pub fn find_frame_a(kind: FindFrameKind, s: &mut FrameState, i: &FrameInput) {
         | FindFrameKind::Crimslime
         | FindFrameKind::SpikedIceSlime
         // W4-d36 E4 batch 5 — the Spiked Jungle Slime rides the same
-        // slime-group arm (`NPC.cs:70810`).
+        // slime-group arm (`NPC.cs:71725`).
         | FindFrameKind::SpikedJungleSlime
         | FindFrameKind::UmbrellaSlime => {
             s.counter += 1.0;
@@ -358,15 +358,15 @@ pub fn find_frame_a(kind: FindFrameKind, s: &mut FrameState, i: &FrameInput) {
                 s.row = 0;
             }
         }
-        // The eye group (`NPC.cs:73994-74059`): the five variants ride
-        // the FIRST aim branch (`:74019-74031` — the type list carries
+        // The eye group (`NPC.cs:74942-75007`): the five variants ride
+        // the FIRST aim branch (`:74967-74979` — the type list carries
         // 190-194): `spriteDirection` mirrors the flight sign and
         // `rotation = atan2(vy, vx)`, `+ 3.14f` (the literal, not PI)
         // when moving left; both freeze while `vx == 0`. The 8-tick
-        // strip (`num142` = 8; the 6 is type 660's, `:74046-74049`)
+        // strip (`num142` = 8; the 6 is type 660's, `:74994-74997`)
         // cycles the 2 rows. The 23 dust spawn and the 121/660
         // `localAI[0]` init are other kinds'; the second flip branch
-        // (`:74032-74043`) is unreachable for these five.
+        // (`:74980-74991`) is unreachable for these five.
         FindFrameKind::CataractEye
         | FindFrameKind::SleepyEye
         | FindFrameKind::DialatedEye
@@ -390,7 +390,7 @@ pub fn find_frame_a(kind: FindFrameKind, s: &mut FrameState, i: &FrameInput) {
                 s.row = 0;
             }
         }
-        // The walker group (`NPC.cs:76324-76391`): the plain 3-row
+        // The walker group (`NPC.cs:77276-77343`): the plain 3-row
         // stand/walk strip shared with the base Zombie (`npc.rs`'s
         // `walker_frame` ports the same arm for type 3).
         FindFrameKind::DoctorBones
@@ -414,11 +414,11 @@ pub fn find_frame_a(kind: FindFrameKind, s: &mut FrameState, i: &FrameInput) {
     }
 }
 
-/// The plain walker arm (`NPC.cs:76347-76390`): the grounded flip
-/// (`:76347-76357` — only `direction` ±1 writes), the air/turn pin to
-/// row 2 (`:76358-76363`), the stand row 0 (`:76364-76369`), and the
+/// The plain walker arm (`NPC.cs:77299-77342`): the grounded flip
+/// (`:77299-77309` — only `direction` ±1 writes), the air/turn pin to
+/// row 2 (`:77310-77315`), the stand row 0 (`:77316-77321`), and the
 /// `|vx|` accumulator's 8/16/24/32 bands stepping rows 0/1/2/1
-/// (`:76370-76390`). In the final `else` the C# only zeroes the counter
+/// (`:77322-77342`). In the final `else` the C# only zeroes the counter
 /// and leaves `frame.Y` alone (the lap holds row 1) — kept verbatim,
 /// the `npc.rs::walker_frame` precedent.
 fn zombie_walk_frame(s: &mut FrameState, i: &FrameInput) {
@@ -447,7 +447,7 @@ fn zombie_walk_frame(s: &mut FrameState, i: &FrameInput) {
         } else if s.counter < 32.0 {
             s.row = 1;
         } else {
-            // The C# leaves `frame.Y` alone here (`:76387-76390`).
+            // The C# leaves `frame.Y` alone here (`:77339-77342`).
             s.counter = 0.0;
         }
     }
@@ -472,7 +472,7 @@ mod tests {
     }
 
     /// The 24 `Main.npcFrameCount` rows, counted entry-by-entry out of
-    /// the `Main.cs:67082` initializer (the line/slot arithmetic in
+    /// the `Main.cs:2047` initializer (the line/slot arithmetic in
     /// `frame_count`'s doc), cross-checked against the port's existing
     /// anchors (slime 1 = 2, demon eye 2 = 2, zombie 3 = 3).
     #[test]
@@ -516,7 +516,7 @@ mod tests {
         }
     }
 
-    /// The idle slime hop (`NPC.cs:70828-70845`): +1 a tick, the row
+    /// The idle slime hop (`NPC.cs:71743-71760`): +1 a tick, the row
     /// steps at >= 8 and wraps at the 2-row sheet — 8 ticks a row.
     #[test]
     fn the_idle_slime_hops_every_eight_ticks() {
@@ -541,7 +541,7 @@ mod tests {
         }
     }
 
-    /// The airborne/moving slime doubles the clock (`NPC.cs:70829-70832`
+    /// The airborne/moving slime doubles the clock (`NPC.cs:71744-71747`
     /// — `num2 > 0` adds a second tick): rising (num2 = 2), falling
     /// (num2 = 3) and grounded-moving (num2 = 1) all step every 4 ticks.
     #[test]
@@ -552,7 +552,7 @@ mod tests {
         }
     }
 
-    /// The attacking slime triples the clock (`NPC.cs:70833-70836` —
+    /// The attacking slime triples the clock (`NPC.cs:71748-71751` —
     /// `aiAction == 1` gives num2 = 4, which adds BOTH extra ticks):
     /// +3 a tick, the step at 9 zeroes the counter (no remainder kept).
     #[test]
@@ -569,7 +569,7 @@ mod tests {
     }
 
     /// The slime arm writes neither `spriteDirection` nor `rotation`
-    /// (`NPC.cs:70824-70827`'s snap is types 302/304 only).
+    /// (`NPC.cs:71739-71742`'s snap is types 302/304 only).
     #[test]
     fn the_slime_arm_leaves_the_flip_and_rotation_alone() {
         let mut s = FrameState { sprite_dir: -1, rotation: 0.5, ..Default::default() };
@@ -578,7 +578,7 @@ mod tests {
         assert_eq!(s.rotation, 0.5);
     }
 
-    /// The eye aim (`NPC.cs:74019-74031`): vx > 0 faces +1 with
+    /// The eye aim (`NPC.cs:74967-74979`): vx > 0 faces +1 with
     /// `atan2(vy, vx)`; vx < 0 faces -1 with `atan2 + 3.14f` (the
     /// literal); vx == 0 freezes BOTH the flip and the rotation.
     #[test]
@@ -605,7 +605,7 @@ mod tests {
         }
     }
 
-    /// The eye strip (`NPC.cs:74044-74058`): +1 a tick regardless of
+    /// The eye strip (`NPC.cs:74992-75006`): +1 a tick regardless of
     /// motion (no num2 read), the row steps at >= 8 over the 2 rows.
     #[test]
     fn the_eye_strip_cycles_every_eight_ticks() {
@@ -613,9 +613,9 @@ mod tests {
         assert_eq!(rows, [0, 0, 0, 0, 0, 0, 0, 1, 1, 1, 1, 1, 1, 1, 1, 0]);
     }
 
-    /// The walker stand (`NPC.cs:76364-76369`): vx == 0 on the ground
+    /// The walker stand (`NPC.cs:77316-77321`): vx == 0 on the ground
     /// pins row 0 and zeroes the counter; the grounded flip only writes
-    /// on `direction` ±1 (`:76349-76356`).
+    /// on `direction` ±1 (`:77301-77308`).
     #[test]
     fn the_walker_stands_on_row_zero_and_flips_only_on_pm_one() {
         let mut s = FrameState { row: 2, counter: 12.0, sprite_dir: -1, ..Default::default() };
@@ -627,7 +627,7 @@ mod tests {
         assert_eq!(s.sprite_dir, -1, "direction 0 leaves the flip alone");
     }
 
-    /// The air/turn pin (`NPC.cs:76358-76363`): airborne OR facing
+    /// The air/turn pin (`NPC.cs:77310-77315`): airborne OR facing
     /// against the velocity pins row 2 and zeroes the counter; the
     /// airborne tick never writes `spriteDirection`.
     #[test]
@@ -646,7 +646,7 @@ mod tests {
         assert_eq!(s.row, 2);
     }
 
-    /// The walk bands (`NPC.cs:76370-76390`): at vx 2 the counter laps
+    /// The walk bands (`NPC.cs:77322-77342`): at vx 2 the counter laps
     /// 2..32 — rows 0 (2/4/6), 1 (8..14), 2 (16..22), 1 (24..30), and
     /// the 32-tick only zeroes the counter, HOLDING row 1 (the vanilla
     /// no-write quirk); the next lap restarts at row 0.
@@ -667,7 +667,7 @@ mod tests {
     }
 
     /// Every walker shares the one arm — pin the band entry row across
-    /// all fifteen kinds (`NPC.cs:76324-76346`'s case list, incl. the
+    /// all fifteen kinds (`NPC.cs:77276-77298`'s case list, incl. the
     /// S1-D-3z holiday zombies 319-321/331-332).
     #[test]
     fn all_fifteen_walkers_share_the_zombie_arm() {

@@ -1,12 +1,12 @@
 //! The dynamic item grid — W4-d82 (research/18b row 30):
 //! `UIDynamicItemCollection<TEntry>`
-//! (`GameContent/UI/Elements/UIDynamicItemCollection.cs:15-166`), the abstract
+//! (`GameContent/UI/Elements/UIDynamicItemCollection.cs:14-171`), the abstract
 //! 44×44-slot grid `UICreativeItemGrid` (row 23) and the bestiary/creative
 //! collections subclass. The port carries the *geometry + draw budget* as pure
 //! code; the per-entry `DrawSlot` stays the subclass's seam.
 //!
 //! The grid centres its columns in the element rect, culls rows against the
-//! parent `UIList`'s view area (`GetViewCullingArea`, `UIElement.cs:359-362`),
+//! parent `UIList`'s view area (`GetViewCullingArea`, `UIElement.cs:365-368`),
 //! and budgets texture loads per frame: one slot per column for draws, four
 //! per load for the prefetch pass (`:44-70`).
 //!
@@ -14,13 +14,13 @@
 //! 32×32 single-item icon element whose whole draw is one context-31
 //! `ItemSlot.DrawItemIcon` call.
 
-/// `sizePerEntryX`/`sizePerEntryY` (`UIDynamicItemCollection.cs:21-23`).
+/// `sizePerEntryX`/`sizePerEntryY` (`UIDynamicItemCollection.cs:20-22`).
 pub const SLOT: i32 = 44;
 
-/// `SnapPointName_ItemSlot` (`:13`) — the gamepad anchor name (gamepad unported).
+/// `SnapPointName_ItemSlot` (`:12`) — the gamepad anchor name (gamepad unported).
 pub const SNAP_POINT_NAME: &str = "DynamicItemCollectionSlot";
 
-/// `DrawSelf`'s scale pin (`:40`): `Main.inventoryScale = 3465f / 4095f`.
+/// `DrawSelf`'s scale pin (`:41`): `Main.inventoryScale = 3465f / 4095f`.
 pub fn inventory_scale() -> f32 {
     3465.0 / 4095.0
 }
@@ -30,7 +30,7 @@ fn cdiv(a: i32, b: i32) -> i32 {
     a / b
 }
 
-/// `UpdateSize` (`:160-165`): `_itemsPerLine = rect.Width / 44` (the rect is
+/// `UpdateSize` (`:165-170`): `_itemsPerLine = rect.Width / 44` (the rect is
 /// `ToRectangle()`, so the width is already truncated), `MinHeight =
 /// 44 * ceil(count / itemsPerLine)`. Returns `(items_per_line, min_height_px)`.
 /// A width under 44 gives 0 columns — the C# then throws in the `Ceiling`
@@ -44,7 +44,7 @@ pub fn update_size(rect_w: f32, count: usize) -> (i32, f32) {
     (per_line, (SLOT as f32) * rows)
 }
 
-/// `GetGridParameters` (`:81-97`) — the visible window. `rect` is the element's
+/// `GetGridParameters` (`:85-102`) — the visible window. `rect` is the element's
 /// `ToRectangle()` (truncated ints), `cull` the parent's view-culling rect.
 /// Returns `(start_x, start_y, start_item_index, end_item_index)`.
 pub fn grid_parameters(
@@ -53,8 +53,8 @@ pub fn grid_parameters(
     items_per_line: i32,
     count: usize,
 ) -> (i32, i32, i32, i32) {
-    // `:85` — Center.X is the float centre (`CalculatedStyle.cs:27`), the
-    // half-width cast truncates: `(int)(44 * perLine * 0.5f)`.
+    // `:89` — Center.X is XNA `Rectangle.Center` (int), the half-width
+    // cast truncates: `(int)(44 * perLine * 0.5f)`.
     let center_x = rect[0] as f32 + rect[2] as f32 * 0.5;
     let start_x = center_x as i32 - ((SLOT * items_per_line) as f32 * 0.5) as i32;
     let mut start_y = rect[1];
@@ -73,7 +73,7 @@ pub fn grid_parameters(
     (start_x, start_y, start_index, end_index)
 }
 
-/// `GetItemSlotHitbox` (`:75-79`): slot `i`'s 44×44 rect in the visible window.
+/// `GetItemSlotHitbox` (`:77-83`): slot `i`'s 44×44 rect in the visible window.
 pub fn item_slot_hitbox(
     start_x: i32,
     start_y: i32,
@@ -195,7 +195,7 @@ mod tests {
         assert_eq!(t2, [0, 0, 0, 255], "blackedOut draws Color.Black (`:24`)");
     }
 
-    /// `UpdateSize` (`:160-165`): 400 px holds 9 columns; 20 entries need 3 rows.
+    /// `UpdateSize` (`:165-170`): 400 px holds 9 columns; 20 entries need 3 rows.
     #[test]
     fn the_size_pins_columns_and_min_height() {
         assert_eq!(update_size(400.0, 20), (9, 132.0));
@@ -208,7 +208,7 @@ mod tests {
         assert_eq!(inventory_scale(), 3465.0 / 4095.0);
     }
 
-    /// `GetGridParameters` (`:81-97`): a 400-wide rect centred at x=300 with 9
+    /// `GetGridParameters` (`:85-102`): a 400-wide rect centred at x=300 with 9
     /// columns starts at 300 - 198 = 102; a view scrolled 88 px (2 rows) into
     /// the list skips 18 entries and shifts the grid down 88.
     #[test]
@@ -226,7 +226,7 @@ mod tests {
         assert_eq!((sx2, sy2, si2), (102, 0, 0));
     }
 
-    /// `GetItemSlotHitbox` (`:75-79`): row-major 44 px cells.
+    /// `GetItemSlotHitbox` (`:77-83`): row-major 44 px cells.
     #[test]
     fn the_hitboxes_are_row_major_44_cells() {
         assert_eq!(item_slot_hitbox(102, 0, 0, 0, 9), [102, 0, 44, 44]);

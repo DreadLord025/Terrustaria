@@ -1,4 +1,4 @@
-//! `WorldGen.IsSafeFromRain` (`WorldGen.cs:72960-72968`) and the
+//! `WorldGen.IsSafeFromRain` (`WorldGen.cs:73767-73788`) and the
 //! `Utils.PlotTileLine` / `Utils.PlotLine` / `Utils.SafeNormalize` helpers it
 //! rides. Two consumers read the same C# static: the storm-lightning safe-spot
 //! gate (`tr-app::storm_lightning`) and the Don't-Starve watering tail of the
@@ -10,12 +10,12 @@ use glam::Vec2;
 use crate::tiledata as td;
 use crate::world::World;
 
-/// `WorldGen.IsSafeFromRain` (`WorldGen.cs:72960-72968`): cast a width-4
+/// `WorldGen.IsSafeFromRain` (`WorldGen.cs:73767-73788`): cast a width-4
 /// tile line from the tile centre up the rain fall velocity for 85 tiles;
 /// a solid tile on the line shelters the spot.
 pub fn is_safe_from_rain(world: &World, start_x: i32, start_y: i32, wind: f32) -> bool {
-    // `Rain.GetRainFallVelocity()` (`Rain.cs:91-94`): (wind*18, 14) — the
-    // float velocity, normalized in FLOAT (`Utils.cs:1837-1844`), THEN
+    // `Rain.GetRainFallVelocity()` (`Rain.cs:94-97`): (wind*18, 14) — the
+    // float velocity, normalized in FLOAT (`Utils.cs:1928-1935`), THEN
     // widened to the Vector2D line (`:72962`'s `.ToVector2D()`).
     let fall = Vec2::new(wind * 18.0, 14.0);
     // `-fall.SafeNormalize((0,1))` — the up-rain direction.
@@ -31,7 +31,7 @@ pub fn is_safe_from_rain(world: &World, start_x: i32, start_y: i32, wind: f32) -
     // is `DelegateMethods.CheckResultOut`, set true when a solid is hit.
     let mut hit = false;
     plot_tile_line(start, end, 4.0, &mut |x, y| {
-        // `DelegateMethods.CheckStopForSolids` (`DelegateMethods.cs:743-759`):
+        // `DelegateMethods.CheckStopForSolids` (`DelegateMethods.cs:746-762`):
         // out-of-world/null → false (abort); a solid → set the flag, false;
         // else true (keep plotting).
         if x < 0 || x >= world.width || y < 0 || y >= world.height {
@@ -53,7 +53,7 @@ pub fn is_safe_from_rain(world: &World, start_x: i32, start_y: i32, wind: f32) -
     hit
 }
 
-/// `Utils.PlotTileLine` (`Utils.cs:2337-2350`): the Bresenham centre line
+/// `Utils.PlotTileLine` (`Utils.cs:2452-2485`): the Bresenham centre line
 /// with the half-width perpendicular offset band — the C# overload is
 /// `Vector2D` (double) throughout: the unit vector, the perpendicular
 /// offset and the four `ToTileCoordinates` truncations all run in f64.
@@ -70,7 +70,7 @@ fn plot_tile_line(
     let unit = (delta.0 / len, delta.1 / len);
     // The perpendicular offset (−unit.Y, unit.X) * half (`:2342`).
     let perp = (-unit.1 * half, unit.0 * half);
-    // `Vector2D.ToTileCoordinates` (`Utils.cs:1812-1815`): `(int)v >> 4`.
+    // `Vector2D.ToTileCoordinates` (`Utils.cs:1896-1901`): `(int)v >> 4`.
     let to_tile_d = |v: (f64, f64)| ((v.0 as i32) >> 4, (v.1 as i32) >> 4);
     let p_min = to_tile_d((start.0 - perp.0, start.1 - perp.1));
     let p_max = to_tile_d((start.0 + perp.0, start.1 + perp.1));
@@ -90,7 +90,7 @@ fn plot_tile_line(
     })
 }
 
-/// `Utils.PlotLine` (`Utils.cs:2238-2292`) — the Bresenham walk with the
+/// `Utils.PlotLine` (`Utils.cs:2351-2405`) — the Bresenham walk with the
 /// `jump: false` double-plot on the minor-axis step (the `npc_ai_town`
 /// shape). `plot` returns false to abort.
 fn plot_line(
@@ -144,7 +144,7 @@ fn plot_line(
     true
 }
 
-/// `Utils.SafeNormalize` (`Utils.cs:1837-1844`): the zero/NaN fallback.
+/// `Utils.SafeNormalize` (`Utils.cs:1928-1935`): the zero/NaN fallback.
 fn safe_normalize(v: Vec2, default: Vec2) -> Vec2 {
     if v == Vec2::ZERO || v.x.is_nan() || v.y.is_nan() {
         default

@@ -14,24 +14,28 @@
 //! through the static-generic raised arm — no wind lean, no platform lift,
 //! no jar glow / lid / item-icon specials.
 //!
-//! The port keeps the fused row-major tile pass and draws each cell inline
-//! with the special pass's per-cell transform (the sunflower / bulb
-//! precedent, the documented z-order approximation). The object's top-left
+//! The port keeps the fused row-major tile pass, but the walk only RECORDS
+//! each cell's transform there (the RNG rolls stay in the walk, stream order
+//! unchanged); the recorded cells replay at the
+//! `PostDrawTiles(solidLayer: false)` seam (`TileDrawing.cs:426`, the
+//! `render/tiles.rs` `deferred_vines` list) with the special pass's per-cell
+//! transform — a16-mv1-1. The object's top-left
 //! is reconstructed from the frame grid (`col = frameX/18 % sizeX`,
 //! `row = frameY/18 % sizeY` — the `CheckChand`/`Check2xX`/`CheckSuper`
 //! pattern, `WorldGen.cs:52808-52842`/`:38001-38028`/`:48140-48141`).
 //!
 //! Deviations (ANALYSIS "The MultiTileVines roster (W4-g84 follow-up)"):
-//! - the deferred special-point ordering is approximated inline;
+//! - the bucket replays in the walk's row-major order, not the C# bucket's
+//!   x-outer / y-inner order (same cells, same transforms);
 //! - the `DrawAnimatedTile_AdjustForVisionChangers` /
 //!   `DrawTiles_GetLightOverride` chain (`:9487-9488`) is the d56 unwired
 //!   lane — identity outside the unported vision potions + Glow coating;
 //! - the `_rand.Next(4)` flag5 roll + dust (`:9485-9492`) are the d60
 //!   unwired lane — adding the roll would change the `_rand` stream order;
 //! - the shared flame seed (`:9457`/`:9590-9594`) latches the object's
-//!   first cell in the C#'s x-outer/y-inner walk (the top-left); the inline
-//!   pass derives it from the top-left cell directly (same value, the
-//!   z-order approximation);
+//!   first VISIBLE cell with a non-zero seed in the C#'s x-outer/y-inner
+//!   walk; the recording pass scans the same cells at the walk's seed base
+//!   and replays the value (`render/tiles.rs`);
 //! - the 698 item icon's `ItemSlot.DrawItemIcon` colour chain
 //!   (`GetItemLight`/`GetAlpha`/glowMask, `:9580`) is the d57 furniture
 //!   lane — the icon draws with the environment light tint only.
@@ -64,6 +68,33 @@ pub(crate) fn is_multi_tile_vine(kind: u16) -> bool {
         34 | 95 | 126 | 444 | 454 | 42 | 270 | 271 | 572 | 581 | 660 | 91 | 465 | 591 | 592
             | 698
     )
+}
+
+/// The per-kind frame-origin gate of the registration switch
+/// (`TileDrawing.cs:554-604`): C# registers ONLY the object's origin cell as
+/// the `TileCounterType.MultiTileVine` special point and unconditionally
+/// `continue`s every other cell of the kind (`:555-559` /
+/// `:567-582` / `:584-604`), so an orphan cell of a broken or edge object
+/// never draws. Each arm is `frameX % w == 0 && frameY % h == 0`; the 698 jar
+/// keeps the C# exact-zero test `frameY == 0` (`:561`). Returns `true` when
+/// the cell is the object's origin cell.
+///
+/// The call site (`render/tiles.rs`'s vine arm) is the other half of
+/// a16-mv1-3: it skips a non-origin cell (and one whose reconstructed anchor
+/// is missing / of another kind) before recording the deferred draw.
+pub(crate) fn multi_tile_vine_origin(kind: u16, frame_x: i16, frame_y: i16) -> bool {
+    let (fw, fh) = match kind {
+        34 => (54, 54),
+        454 => (72, 54),
+        42 | 270 | 271 | 572 | 581 | 660 => (18, 36),
+        91 => (18, 54),
+        95 | 126 | 444 => (36, 36),
+        465 | 591 | 592 => (36, 54),
+        // `case 698: if (frameX % 18 == 0 && frameY == 0)` (`:561`).
+        698 => return frame_x % 18 == 0 && frame_y == 0,
+        _ => return false,
+    };
+    frame_x % fw == 0 && frame_y % fh == 0
 }
 
 /// The object's top-left reconstructed from the cell's frame grid:
@@ -421,8 +452,8 @@ pub(crate) fn draw_vine_cell(
         if let Some(extra) = extra_uv {
             // `hue = ((i+j)%200 * 0.11 + timeForVisualEffects/360) % 1`
             // (`:9516`); `hslToRgb(hue, 1, 0.8)`, A=127 (`:9517`).
-            let hue = (((tx + ty) % 200) as f32 * 0.11 + params.time_for_visuals / 360.0) % 1.0;
-            let hsl = tr_core::tile_light::hsl_to_rgb(hue, 1.0, 0.8);
+            let hue = (((tx + ty) % 200) as f64 * 0.11 + params.time_for_visuals / 360.0) % 1.0;
+            let hsl = tr_core::tile_light::hsl_to_rgb(hue as f32, 1.0, 0.8);
             r.push_sprite_origin_rot(
                 sw.pos, [dw, dh], extra, [hsl[0], hsl[1], hsl[2], 127.0 / 255.0],
                 sw.rot, sw.origin,
@@ -715,6 +746,47 @@ mod tests {
         assert!(!is_multi_tile_vine(549)); // ReverseVine, bucket 7
         assert!(!is_multi_tile_vine(52)); // VineThreads strip
         assert!(!is_multi_tile_vine(238)); // MultiTileGrass
+    }
+
+    // a16-mv1-3 witness — the per-kind registration gate
+    // (`TileDrawing.cs:554-604`): C# registers ONLY the origin cell (its
+    // `if (frameX % w == 0 && frameY % h == 0)`) and `continue`s every other
+    // cell of the kind, so an orphan cell of a broken/edge object never
+    // reaches `DrawMultiTileVines`.
+    #[test]
+    fn a16_mv1_3_vine_origin_gate() {
+        // 34 chandelier: 54/54.
+        assert!(multi_tile_vine_origin(34, 0, 0));
+        assert!(multi_tile_vine_origin(34, 54 * 2, 54 * 37));
+        assert!(!multi_tile_vine_origin(34, 18, 0));
+        assert!(!multi_tile_vine_origin(34, 0, 18));
+        // 454 pigronata: 72/54.
+        assert!(multi_tile_vine_origin(454, 72, 54));
+        assert!(!multi_tile_vine_origin(454, 18, 0));
+        // 42/270/271/572/581/660: 18/36.
+        for k in [42, 270, 271, 572, 581, 660] {
+            assert!(multi_tile_vine_origin(k, 0, 0), "kind {k}");
+            assert!(multi_tile_vine_origin(k, 0, 36), "kind {k}");
+            assert!(!multi_tile_vine_origin(k, 0, 18), "kind {k} orphan row");
+        }
+        // 91 banner: 18/54.
+        assert!(multi_tile_vine_origin(91, 0, 54));
+        assert!(!multi_tile_vine_origin(91, 0, 36));
+        // 95/126/444: 36/36.
+        for k in [95, 126, 444] {
+            assert!(multi_tile_vine_origin(k, 36, 36), "kind {k}");
+            assert!(!multi_tile_vine_origin(k, 18, 0), "kind {k} orphan column");
+        }
+        // 465/591/592: 36/54.
+        for k in [465, 591, 592] {
+            assert!(multi_tile_vine_origin(k, 0, 54), "kind {k}");
+            assert!(!multi_tile_vine_origin(k, 18, 54), "kind {k} orphan column");
+        }
+        // 698 dead-cells jar: 18/0 — the C# exact-zero `frameY == 0`.
+        assert!(multi_tile_vine_origin(698, 18 * 3, 0));
+        assert!(!multi_tile_vine_origin(698, 18, 18));
+        // Not a MultiTileVine kind (`549` is the ReverseVine bucket).
+        assert!(!multi_tile_vine_origin(549, 0, 0));
     }
 
     // W4-g84 witness V2 — the top-left reconstruction: every cell of a 3×3

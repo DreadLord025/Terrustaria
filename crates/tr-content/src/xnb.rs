@@ -70,7 +70,9 @@ pub struct XnbFile {
 
 impl XnbFile {
     pub fn read(raw: &[u8]) -> Result<XnbFile> {
-        if raw.len() < HEADER_SIZE || raw[0..3] != *b"XNB" {
+        // The common case is the 10-byte plain header; a compressed file needs the extra
+        // 4-byte decompressed size, which is checked in the compressed branch below.
+        if raw.len() < PLAIN_HEADER_SIZE || raw[0..3] != *b"XNB" {
             bail!("not an XNB file");
         }
         let _platform = raw[3]; // 'w' = Windows
@@ -90,6 +92,9 @@ impl XnbFile {
         let compressed_size = i32::from_le_bytes(raw[6..10].try_into().unwrap());
         if compressed_size < 0 || compressed_size as usize > raw.len() {
             bail!("bad compressed size {compressed_size} for a {} byte file", raw.len());
+        }
+        if compressed && raw.len() < HEADER_SIZE {
+            bail!("compressed XNB is shorter than its 14-byte header");
         }
         let decompressed_size = if compressed {
             i32::from_le_bytes(raw[10..14].try_into().unwrap())

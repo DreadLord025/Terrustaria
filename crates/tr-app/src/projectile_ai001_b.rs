@@ -47,7 +47,9 @@
 //!   `ai_style1_rider`, projectile.rs:5109-5127), but the explicit draws
 //!   that keep the UpdateProjectiles stream aligned ARE consumed: the 686
 //!   Betsy's two dust-gate rolls (`Next(4)` / `Next(3)`, `:56519` /
-//!   `:56525`) plus the six of each gate's hit, the 462 Phantasmal Bolt's
+//!   `:56525`) plus the six of each gate's hit, the 606 Scutlix beam's
+//!   first-ramp 4× dust-182 burst (`:54804-54813`, 24 draws once per
+//!   life — audit a06-x113-1), the 462 Phantasmal Bolt's
 //!   per-tick `NewDust` six (`:54862`) and its `Next(5, 10)` latch count +
 //!   each `Dust.NewDust`'s six internal draws (`:55281-55289`), the 601
 //!   portal window's 4× `NewDust` + `Utils.RandomVector2` (32 draws,
@@ -145,6 +147,18 @@ fn counts_flight(kind: u16) -> bool {
 /// pressure-band draw (`Dust.cs:114-152`) depends on the live pool slot the
 /// slice-B arms do not model; the audit counts only these six (B483-3/4/5).
 /// The dust bodies stay skipped — only the stream step is reproduced.
+///
+/// NOT modelled — audit **a06-x113-2** (BLOCKED-CROSSFILE, deliberately left
+/// as a doc note): `Dust.NewDust`'s `Dust.cs:103-108` off-screen early-out
+/// (`return 6000` BEFORE any draw when the padded screen rect misses the
+/// position) and the `Dust.cs:121-155` pressure-band `Next(k)` gate both need
+/// inputs this seam does not receive — the screen rect (`Main.screenPosition`
+/// / `screenWidth` / `screenHeight`, i.e. `ProjectilePool::screen_width` in
+/// this port) and the live dust-pool occupancy. `step`'s only call site
+/// (projectile.rs:38381) passes `(p, world, owner, rng)`, and the helper is
+/// also shared with `projectile_ai001_c`. So every replay here spends the six
+/// draws even where the C# would have spent ZERO; closing that needs the
+/// `step` signature (projectile.rs) widened, not this file alone.
 pub(crate) fn consume_new_dust_draws(rng: &mut dyn DropRng) {
     let _ = rng.next_max(1); // position.X (`num2 - 4`, `:170`)
     let _ = rng.next_max(1); // position.Y (`num3 - 4`, `:171`)
@@ -164,7 +178,7 @@ pub(crate) fn consume_new_dust_draws(rng: &mut dyn DropRng) {
 /// `+16` bound applies (`-16` is 1006-only). The per-kind rotation tails
 /// overwrite `rot` AFTER this call, exactly as `ai_style1_rider` does
 /// (projectile.rs:5154-5157); they must read the pre-clamp velocity.
-fn finish_flight(p: &mut Projectile, world: &World) {
+fn finish_flight(p: &mut Projectile, world: &World, rng: &mut dyn DropRng) {
     // `:57582-57750` — the rotation tail runs first, before the clamp.
     p.rot = p.vel.y.atan2(p.vel.x) + 1.57;
     // `:57753-57768` — `flag8` is true and `flag4` false for every
@@ -210,6 +224,20 @@ fn finish_flight(p: &mut Projectile, world: &World) {
                 p.pos += p.vel;
                 // velocity = lastVelocity: unchanged (the probe never wrote).
             } else {
+                // `:73763-73779` — the 601 `Kill()` census (a06-x113-5):
+                // six dust-263 at `Center`, each spending the
+                // `UnitY.RotatedByRandom(2π)` NextFloat, the
+                // `3f * NextFloat()` radius and the `NewDust` six = 8
+                // draws (48 per death). The bodies stay unspawned (the
+                // port's kill-without-draws convention; the 449/606
+                // `Kill()` censuses ride the same documented skip).
+                if p.kind == CANNON_EXPLOSIVE {
+                    for _ in 0..6 {
+                        let _ = rng.next_float();
+                        let _ = rng.next_float();
+                        consume_new_dust_draws(rng);
+                    }
+                }
                 p.active = false;
                 p.time_left = 0;
             }
@@ -222,6 +250,11 @@ fn finish_flight(p: &mut Projectile, world: &World) {
     } else {
         p.pos += p.vel;
     }
+    // `:17016-17026` — `AutomaticallyChangesDirection()` is true for
+    // aiStyle 1, so `direction` takes `velocity.X`'s sign AFTER the
+    // movement (zero maps to +1, the C# `else`). The NEXT tick's AI reads
+    // it: `Update` runs `AI()` before `HandleMovement` (a06-x113-6).
+    p.direction = if p.vel.x < 0.0 { -1 } else { 1 };
 }
 
 /// `AI_001`'s slice-B body for one slot, in the C#'s own block order.
@@ -286,9 +319,8 @@ pub(crate) fn step(
     // `:54150-54174` — the Brain Scrambler (436): the ai[1] sound latch
     // (Item12 skipped), the alpha fade 40, `spriteDirection = direction`,
     // the 4-frame cycle at 3 ticks/frame, the light (`:54173`, skipped).
-    // `base.direction` tracks velocity.X's sign after each movement step;
-    // the port's stand-in is the velocity sign (the `ai_book_of_skulls`
-    // convention, projectile.rs:4355).
+    // `base.direction` is the persisted facing (updated after each
+    // `HandleMovement`); the AI reads the PREVIOUS tick's value.
     if p.kind == BRAIN_SCRAMBLER {
         if p.ai[1] == 0.0 {
             p.ai[1] = 1.0;
@@ -298,7 +330,7 @@ pub(crate) fn step(
         if p.alpha < 0 {
             p.alpha = 0;
         }
-        p.sprite_direction = if p.vel.x < 0.0 { -1 } else { 1 };
+        p.sprite_direction = if p.direction < 0 { -1 } else { 1 };
         p.frame_counter += 1;
         if p.frame_counter >= 3 {
             p.frame += 1;
@@ -316,8 +348,9 @@ pub(crate) fn step(
     // W4-d8 DOC-SWEEP (3): the 606 Scutlix beam joins the group — the same
     // fade 25, its light (`:54792`, skipped), the ramp at `num54 = 150` /
     // `num55 = 5` (`:54796-54800`), and the one-shot `localAI[0] == 5`
-    // four-dust-182 burst (`:54804-54813`, the dust BODIES + NewDust
-    // internals skip — zero explicit draws, the slice-B RNG note).
+    // four-dust-182 burst (`:54804-54813`; the dust BODIES stay skipped,
+    // the four `NewDust` six-draw blocks are consumed — 24 draws once per
+    // life, audit a06-x113-1).
     // `:54772-54828` — the Martian laser group (440/449/606); 449 and 606
     // are the slice-B members (M2-MOUNT-4 adds the Scutlix mount's 606):
     // the alpha fade 25, the light (`:54784-54793`, skipped), the
@@ -325,8 +358,8 @@ pub(crate) fn step(
     // num54, `:54794-54800`: 449 → 100/3, 606 → 150/5), −num55/tick once
     // ai[1] != 0 with the `Kill(); return` at ≤ 0 (`:54822-54826`). The
     // 606's first-tick 4× dust-182 (`:54804-54812`, `localAI[0] == num55`)
-    // is SKIPPED with the dust (the slice-B zero-RNG convention — the
-    // `NewDust` args are constants, no explicit call-site draw); its
+    // keeps its bodies skipped but consumes each `NewDust`'s six draws (24
+    // once per life, audit a06-x113-1); its
     // `Kill()` dust census (`:73563-73572`, the `Next(3, 7)` count + the
     // dust-182 loop) rides the same skip (the 449 sibling's `:73573` arm
     // is skipped identically — the port's death is `active = false`).
@@ -344,10 +377,17 @@ pub(crate) fn step(
         };
         if p.ai[1] == 0.0 {
             p.local_ai[0] += step;
-            // `:54804-54813` — the 606's first-ramp-tick dust burst (the
-            // bodies skip; no explicit Main.rand draw gates it).
+            // `:54804-54813` — the 606's first-ramp-tick dust burst: four
+            // `Dust.NewDust(Center - velocity / 2f, 0, 0, 182, 0f, 0f, 100,
+            // default, 1.4f)` bodies (0×0 → the 5×5 clamp, `Dust.cs:160-168`)
+            // stay unspawned, but each spends the six default draws
+            // (`Dust.cs:177-197`) = 24 stream steps, ONCE per life — on the
+            // tick `localAI[0]` first reaches `num57` (5). RNG order: after
+            // the ramp add, before the cap.
             if p.local_ai[0] == step && p.kind == SCUTLIX_LASER {
-                // four dust-182 at Center - velocity/2 (skipped bodies)
+                for _ in 0..4 {
+                    consume_new_dust_draws(rng);
+                }
             }
 
             if p.local_ai[0] > cap {
@@ -530,7 +570,7 @@ pub(crate) fn step(
     // type 1097 (`:56538-56541`), not 686 — do not emit Item20 here.
     // Then the alpha fade 25 from ai[0] >= 2 (BEFORE this tick's gravity —
     // the counter already rode above) and the two dust-gate rolls
-    // (`Main.rand.Next(4)` / `Next(3)` + the oldPos[9] gate,
+    // (`Main.rand.Next(4)` / `Next(3)` + the `oldPos[9]` gate,
     // `:56519-56531`): the dust-55 bodies stay unspawned, but both gate
     // draws ride every tick and a hit consumes the body's six draws.
     if p.kind == BETSY_FIREBALL {
@@ -545,12 +585,14 @@ pub(crate) fn step(
             }
         }
         // `:56519` / `:56525` — both gates roll unconditionally each tick
-        // (`Next(3)` precedes the `oldPos[9] != Vector2.Zero` test); a hit
-        // spends the body's six `NewDust` draws.
+        // (`Next(4)`/`Next(3)` precede the `oldPos[9] != Vector2.Zero`
+        // test); the FIRST arm has no oldPos gate, the SECOND's body (six
+        // `NewDust` draws) only runs once the ring's 9-back entry is
+        // filled (a06-x113-3: the C# `:57488` `&& oldPos[9] != Zero`).
         if rng.next_range(0, 4) == 0 {
             consume_new_dust_draws(rng);
         }
-        if rng.next_range(0, 3) == 0 {
+        if rng.next_range(0, 3) == 0 && p.old_pos[9] != Vec2::ZERO {
             consume_new_dust_draws(rng);
         }
     }
@@ -677,13 +719,17 @@ pub(crate) fn step(
     // `:57753` clamp follows it in the C#), so capture y here for the
     // per-kind overwrites below: `finish_flight` clamps it.
     let pre_clamp_y = p.vel.y;
-    finish_flight(p, world);
+    // `:17016-17026` — the C# `Update` runs `AI()` BEFORE `HandleMovement`,
+    // so the rotation tails read the PREVIOUS tick's `direction`;
+    // `finish_flight` writes this tick's sign at its tail, hence the
+    // snapshot here (a06-x113-6).
+    let pre_direction = p.direction;
+    finish_flight(p, world, rng);
     // `:57597-57608` — the 270/601 group: `spriteDirection = direction`,
-    // the rotation faces the flight (the direction < 0 flip). The
-    // velocity-sign stand-in for `base.direction` as above.
+    // the rotation faces the flight (the direction < 0 flip).
     if p.kind == SKULL || p.kind == CANNON_EXPLOSIVE {
-        p.sprite_direction = if p.vel.x < 0.0 { -1 } else { 1 };
-        p.rot = if p.vel.x < 0.0 {
+        p.sprite_direction = if pre_direction < 0 { -1 } else { 1 };
+        p.rot = if pre_direction < 0 {
             (0.0 - pre_clamp_y).atan2(0.0 - p.vel.x)
         } else {
             pre_clamp_y.atan2(p.vel.x)
@@ -692,7 +738,7 @@ pub(crate) fn step(
         // `:57662-57670` — the velocity angle + π, plus another π when
         // direction == −1.
         p.rot = pre_clamp_y.atan2(p.vel.x) + std::f32::consts::PI;
-        if p.vel.x < 0.0 {
+        if pre_direction < 0 {
             p.rot += std::f32::consts::PI;
         }
     } else if p.kind == FLAMING_WOOD {
@@ -857,6 +903,10 @@ mod tests {
         assert!((p.rot - std::f32::consts::PI).abs() < 1e-5);
         let mut left = shot(BRAIN_SCRAMBLER);
         left.vel = Vec2::new(-10.0, 0.0);
+        // `:17016-17026`: the AI reads the direction written by the
+        // PREVIOUS tick's `HandleMovement` — a leftward-flying shot has
+        // been flipped for at least one tick by the time AI_001 runs.
+        left.direction = -1;
         step(&mut left, &w, None, &mut tr_core::unified_random::UnifiedRandom::new(0));
         // angle(−10, 0) = π; + π + π = 3π.
         assert!((left.rot - 3.0 * std::f32::consts::PI).abs() < 1e-5);

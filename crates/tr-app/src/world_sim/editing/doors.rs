@@ -742,9 +742,12 @@ pub(super) fn interact_tile(app: &mut App, tx: i32, ty: i32) -> bool {
     // with `-direction` while the cell is still a closed door
     // (`Player.cs:32841-32852`). The read-only twin of `open_door`'s
     // pre-write gates tells us whether the first attempt changed the cell —
-    // needed to tell the first-attempt byte from the mirrored one below.
-    let first_open_ok =
-        door_pre_kind == Some(10) && edit::open_door_would_succeed(&app.world, tx, ty, direction);
+    // opened OR its validate-kill removed it (`:32842`) — needed to tell the
+    // first-attempt byte from the mirrored one below; `CleanupOnly` also
+    // counts (a18-e4-2).
+    let first_open_ok = door_pre_kind == Some(10)
+        && edit::open_door_would_succeed(&app.world, tx, ty, direction)
+            != edit::DoorPrediction::Refused;
     // The entity half of `Collision.EmptyTile` (`Collision.cs:1359`): the
     // closing column must be free of the player and NPCs. Disjoint field
     // borrows - the world write happens inside `interact_at`.
@@ -965,6 +968,7 @@ pub(super) fn interact_tile(app: &mut App, tx: i32, ty: i32) -> bool {
             return true;
         }
         edit::TileInteraction::StationBuff {
+            kind,
             buff_type,
             buff_time,
         } => {
@@ -1005,6 +1009,13 @@ pub(super) fn interact_tile(app: &mut App, tx: i32, ty: i32) -> bool {
                     app.rngs.stream(crate::app::RngKey::UpdatePlayers),
                 );
             }
+            // The C# arm does NOT stop at the grant: `TileInteractionsUse` is
+            // ONE if/else-if chain followed by the UNCONDITIONAL
+            // `GetCraftingFilterForTile` tail (`Player.cs:33597-33603`), so a
+            // buff station that is also a recipe station (125/464/354/699 —
+            // `TileUsedInRecipes`) grants the buff AND opens/filters the
+            // crafting UI (a18-e2-1).
+            let _ = crafting_filter_tail(app, *kind);
             app.world_key = None;
             return true;
         }
@@ -1019,7 +1030,12 @@ pub(super) fn interact_tile(app: &mut App, tx: i32, ty: i32) -> bool {
             app.world_key = None;
             return true;
         }
-        edit::TileInteraction::RightClickToggle { x, y, kind } => {
+        edit::TileInteraction::RightClickToggle {
+            x,
+            y,
+            kind,
+            object_drops,
+        } => {
             // W4-e10 — the five right-click toggle arms
             // (`Player.cs:32228-32284`): ALL play `PlaySound(28,
             // myX * 16, myY * 16, 0)` at the CLICKED cell's top-left
@@ -1075,6 +1091,19 @@ pub(super) fn interact_tile(app: &mut App, tx: i32, ty: i32) -> bool {
                 // dispatch (`edit::interact_at`'s inline arm).
                 _ => {}
             }
+            // a18-e2-2 — the campfire's `ValidateTileSquareIsActiveAndOfType`
+            // cleanup killed every matching cell of a mismatching 3×2
+            // (`WorldGen.cs:38294-38330`, `Player.cs:32545`); the C#
+            // `KillTile_DropItems` side effect spawns each at the rect CENTRE
+            // (ED-06, the g78 convention). The tile use runs in
+            // `Player.ItemCheck` — the `UpdatePlayers` stream (`Main.cs:17754`).
+            for d in object_drops {
+                if let Some(id) = crate::registry::object_drop(d.tile_kind, d.style) {
+                    let (px, py) = d.spawn_center_px();
+                    let rng = app.rngs.stream(crate::app::RngKey::UpdatePlayers);
+                    spawn_item_drop_px(&mut app.items, rng, id, 1, Vec2::new(px, py));
+                }
+            }
             app.world_key = None;
             return true;
         }
@@ -1127,44 +1156,19 @@ pub(super) fn interact_tile(app: &mut App, tx: i32, ty: i32) -> bool {
         // Item_2 stand-in; f41's pitched seam stays research/70 §1f's
         // recorded follow-up). f41c `f1f95be4` is canonical.
         edit::TileInteraction::StationInteract { kind } => {
-            // `Player.cs:33279-33284` (the `TileInteractionsUse` tail): the
-            // clicked tile's filter lands in `CraftingUI._lastFilter` via
-            // `OpenCloseFilter` (`:33301`/`:33297`); `this.AdjTiles()`
-            // (`:33282`) — the port recomputes the adjacency per query. A
-            // resolved filter consumes the click (`flag2 = true`); a tile
-            // that is neither a station nor a water source leaves it false,
-            // so the place path takes over.
-            let Some(filter) = crate::craft::get_crafting_filter_for_tile(*kind) else {
+            // `Player.cs:33597-33603` (the `TileInteractionsUse` tail — the
+            // 1.4.5.8 `:33279-33284`): the clicked tile's filter lands in
+            // `CraftingUI._lastFilter` via `OpenCloseFilter`; `this.AdjTiles()`
+            // — the port recomputes the adjacency per query. A resolved filter
+            // consumes the click (`flag2 = true`); a tile that is neither a
+            // station nor a water source leaves it false, so the place path
+            // takes over.
+            let consumed = crafting_filter_tail(app, *kind);
+            if !consumed {
                 app.craft_filter = None;
-                return false;
-            };
-            // `NewCraftingUI.OpenCloseFilter` (`NewCraftingUI.cs:932-958`):
-            // a station click on a hidden panel OPENS it (`Open(filter)`,
-            // sound 10, playerInventory=true, `_openedWithoutFilter=false`);
-            // a different station re-filters (12); if the state was entered
-            // without a filter the same station clears the filter
-            // (`SetFilter(null)`, `:949-953`, 12); otherwise the same station
-            // closes it (`Close(returnToInventory: true)`, 11). This is the
-            // modern panel's reversible open path (K2-8 review).
-            if !app.crafting_open {
-                app.craft_filter = Some(filter);
-                app.craft_opened_without_filter = false; // `Open(filter)` → `:903`
-                app.crafting_open = true;
-                app.inventory_open = true; // `Open`: `Main.playerInventory = true` (`:885`)
-                app.audio.play("Menu_Open"); // `SoundEngine.PlaySound(10)` (`:896`)
-            } else if app.craft_filter != Some(filter) {
-                app.craft_filter = Some(filter);
-                app.audio.play("Menu_Tick"); // `SoundEngine.PlaySound(12)` (`:946`)
-            } else if app.craft_opened_without_filter {
-                // `:949-953`: `_openedWithoutFilter` → `SetFilter(null)` + 12.
-                app.craft_filter = None;
-                app.audio.play("Menu_Tick");
-            } else {
-                app.crafting_open = false;
-                app.audio.play("Menu_Close"); // `Close`: sound 11 (`:872`)
             }
             app.world_key = None;
-            return true;
+            return consumed;
         }
         _ => {}
     }
@@ -1281,6 +1285,42 @@ fn within_snapping_range(p: &crate::player::Player, tx: i32, ty: i32, distance: 
     let dx = cx - (p.x + crate::player::WIDTH * 0.5);
     let dy = cy - (p.y + p.height - 16.0);
     (dx * dx + dy * dy).sqrt() <= distance
+}
+
+/// `Player.cs:33597-33603` (the unconditional `TileInteractionsUse` tail) →
+/// `InteractWithCraftingStation` (`:33611-33616`) → `NewCraftingUI.
+/// OpenCloseFilter` (`NewCraftingUI.cs:932-958`): a station click on a hidden
+/// panel OPENS it (`Open(filter)`, sound 10, playerInventory=true,
+/// `_openedWithoutFilter=false`); a different station re-filters (12); if the
+/// state was entered without a filter the same station clears the filter
+/// (`SetFilter(null)`, `:949-953`, 12); otherwise the same station closes it
+/// (`Close(returnToInventory: true)`, 11). Returns true when a filter
+/// resolved — the C#'s `flag2 = true` under the non-null check; a tile that
+/// resolves no filter (neither station nor water source) leaves the UI state
+/// alone. Both the `StationInteract` probe and the `StationBuff`
+/// grant-fall-through call it (a18-e2-1).
+fn crafting_filter_tail(app: &mut App, kind: u16) -> bool {
+    let Some(filter) = crate::craft::get_crafting_filter_for_tile(kind) else {
+        return false;
+    };
+    if !app.crafting_open {
+        app.craft_filter = Some(filter);
+        app.craft_opened_without_filter = false; // `Open(filter)` → `:903`
+        app.crafting_open = true;
+        app.inventory_open = true; // `Open`: `Main.playerInventory = true` (`:885`)
+        app.audio.play("Menu_Open"); // `SoundEngine.PlaySound(10)` (`:896`)
+    } else if app.craft_filter != Some(filter) {
+        app.craft_filter = Some(filter);
+        app.audio.play("Menu_Tick"); // `SoundEngine.PlaySound(12)` (`:946`)
+    } else if app.craft_opened_without_filter {
+        // `:949-953`: `_openedWithoutFilter` → `SetFilter(null)` + 12.
+        app.craft_filter = None;
+        app.audio.play("Menu_Tick");
+    } else {
+        app.crafting_open = false;
+        app.audio.play("Menu_Close"); // `Close`: sound 11 (`:872`)
+    }
+    true
 }
 
 /// The App-free half of [`interact_tile`]: maps the dispatcher result to the
@@ -1990,8 +2030,22 @@ mod tests {
         player.x = 4.0 * 16.0;
         player.y = 18.0 * 16.0;
         app.player = Some(player);
-        // Open: one pitch draw on UpdateNpcs, the door turns to 11.
-        let mut witness = tr_core::unified_random::UnifiedRandom::new(0);
+        // Open: ONE pitch draw on UpdateNpcs, the door turns to 11. The
+        // witness is the caller's OWN pristine stream advanced by the single
+        // C# draw — `SoundEngine.PlaySound(8, i*16, j*16)` (`WorldGen.cs:
+        // 38143`) → `LegacySoundPlayer` case 8's
+        // `Main.rand.Next(-20, 21) * 0.01f` (`Audio/LegacySoundPlayer.cs:736`,
+        // the close twin `:747`), reached only after the attenuation gate
+        // (`:369-436`), under `Main.cs:18047`'s `SwapRandom("UpdateNPCs")`
+        // (`Main.cs:18047-18050`). Cloning the live stream (instead of a
+        // hard-coded `new(0)`) keeps the pin about the draw COUNT/SEQUENCE:
+        // the registry's seeding is `app/rng.rs`'s concern (`Main.cs:3424`'s
+        // `_sessionRngSeed ^ key.GetHashCode()` vs the port's documented
+        // world-seed deviation), not the door adapter's.
+        let mut witness = app
+            .rngs
+            .stream(crate::app::RngKey::UpdateNpcs)
+            .clone();
         let _ = witness.next_range(-20, 21);
         let before = app.audio.played_count();
         assert!(AppTownDoors { app: &mut app }.open_door(10, 18, 1));
@@ -2209,7 +2263,16 @@ mod tests {
         let p = app.player.as_ref().unwrap();
         let slot = p.buffs.find_buff_index(29).expect("Clairvoyance granted");
         assert_eq!(p.buffs.buff_time[slot], 108000);
-        assert_eq!(app.audio.played_count(), played0 + 1, "one cue played");
+        // The arm's Item4 (`:32598`) PLUS the unconditional
+        // `GetCraftingFilterForTile` tail (`:33597-33603`): the crystal ball is
+        // a `TileUsedInRecipes` station (27 recipes require 125), so the panel
+        // opens with `SoundEngine.PlaySound(10)` (`NewCraftingUI.cs:896`).
+        assert_eq!(app.audio.played_count(), played0 + 2, "Item4 + Menu_Open");
+        assert_eq!(
+            app.craft_filter,
+            Some(crate::craft::CraftingFilter::Station { tile: 125 }),
+            "the fall-through station tail"
+        );
         assert_eq!(app.world.tile(10, 19).unwrap().kind, 125, "no world write");
     }
 
@@ -2327,7 +2390,9 @@ mod tests {
         // `Player.cs:32600-32617`: tile 621 grants buff 192 (Sugar Rush) for
         // 7200 ticks + Item2; tile 464 grants 348 (War Table) for 108000 +
         // Item4; tile 699 grants 366 for 108000 + Item179. Each consumes the
-        // click, plays ONE cue at the player position and writes no world.
+        // click, plays its Item cue at the player position and writes no world.
+        // 699 is ALSO a `TileUsedInRecipes` station (through `TileCountsAs`
+        // 699→13), so `:33597-33603` adds the panel's `PlaySound(10)`.
         for (kind, buff, time) in [(621u16, 192, 7_200), (464, 348, 108_000), (699, 366, 108_000)]
         {
             let mut app = station_app(kind);
@@ -2336,7 +2401,12 @@ mod tests {
             let p = app.player.as_ref().unwrap();
             let slot = p.buffs.find_buff_index(buff).expect("the grant");
             assert_eq!(p.buffs.buff_time[slot], time, "tile {kind}'s duration");
-            assert_eq!(app.audio.played_count(), played0 + 1, "one cue");
+            let cues = if kind == 699 { 2 } else { 1 };
+            assert_eq!(
+                app.audio.played_count(),
+                played0 + cues,
+                "tile {kind}'s Item cue + the 699 station tail"
+            );
             assert_eq!(app.world.tile(10, 19).unwrap().kind, kind, "no world write");
         }
     }
@@ -2970,26 +3040,50 @@ mod tests {
             let _ = mirror.next_range(-6, 7); // the one case-2 pitch draw
             let before = app.audio.played_count();
             assert!(interact_tile(&mut app, 10, 19), "tile {kind} fires");
-            assert_eq!(app.audio.played_count(), before + 1, "tile {kind}'s chime");
+            // `Player.cs:32594-32635` is ONE if/else-if chain followed by the
+            // UNCONDITIONAL `GetCraftingFilterForTile` tail (`:33597-33603`),
+            // so a buff station that is also a recipe station (`TileUsedInRecipes`
+            // — of these seven only 125 and 699, the latter through the
+            // `TileCountsAs` 699→13 link) plays the Item chime AND the
+            // panel's `SoundEngine.PlaySound(10)` (`:896`).
+            let recipe_station = matches!(kind, 125 | 699);
+            let cues = if recipe_station { 2 } else { 1 };
+            assert_eq!(
+                app.audio.played_count(),
+                before + cues,
+                "tile {kind}'s chime + the crafting-station tail"
+            );
             assert_eq!(
                 *app.rngs.stream(crate::app::RngKey::UpdatePlayers),
                 mirror,
                 "tile {kind}: the one case-2 pitch draw, nothing else"
             );
+            assert_eq!(
+                app.craft_filter,
+                recipe_station.then_some(crate::craft::CraftingFilter::Station { tile: kind }),
+                "tile {kind}: the fall-through station filter (`:33597-33603`)"
+            );
             let p = app.player.as_ref().unwrap();
             let slot = p.buffs.find_buff_index(buff).expect("the buff granted");
             assert_eq!(p.buffs.buff_time[slot], time, "tile {kind}'s duration");
         }
-        // 699 also counts as a Bone Welder (`TileCountsAs` 699→13), but the
-        // buff arm wins the click BEFORE the crafting-station tail — the
-        // craft filter stays unset.
+        // 699 also counts as a Bone Welder (`TileCountsAs` 699→13), so once
+        // the buff arm consumes the click the chain STILL falls through to the
+        // unconditional `GetCraftingFilterForTile` tail (`Player.cs:33597-33603`
+        // — `AdjTiles()` + `InteractWithCraftingStation`) and opens the station
+        // filter. The grant and the filter are both live.
         let mut w = object_world();
         set_tile(&mut w, 10, 19, 699);
         let mut app = flow_app(None, vec![], vec![]);
         app.world = w;
         app.player = Some(Player::spawn(&app.world));
         assert!(interact_tile(&mut app, 10, 19));
-        assert!(app.craft_filter.is_none(), "the buff arm wins over the station tail");
+        assert_eq!(
+            app.craft_filter,
+            Some(crate::craft::CraftingFilter::Station { tile: 699 }),
+            "the unconditional station tail runs after the buff arm"
+        );
+        assert!(app.crafting_open, "the station tail opened the panel");
         // The silent twin: volume 0 refuses the draw, but the buff still lands
         // (the C# `AddBuff` runs before the play, `:32597` < `:32598`).
         let mut w = object_world();
@@ -3009,7 +3103,16 @@ mod tests {
         let rng_before = app.rngs.stream(crate::app::RngKey::UpdatePlayers).clone();
         let before = app.audio.played_count();
         assert!(interact_tile(&mut app, 10, 19));
-        assert_eq!(app.audio.played_count(), before, "volume 0 plays nothing");
+        // The POSITIONED `SoundID.Item4` (`:32598`) is attenuation-gated and
+        // refuses at SFX volume 0, but the f124/699-style station tail's
+        // `SoundEngine.PlaySound(10)` is the 2D int overload (`Audio::play` =
+        // `play_at(.., -1.0, -1.0, ..)`, no position → no attenuation), so the
+        // panel cue still counts: exactly ONE cue (a leaked Item4 would make 2).
+        assert_eq!(
+            app.audio.played_count(),
+            before + 1,
+            "the panel's 2D Menu_Open; the positioned Item4 is refused"
+        );
         assert_eq!(
             *app.rngs.stream(crate::app::RngKey::UpdatePlayers),
             rng_before,

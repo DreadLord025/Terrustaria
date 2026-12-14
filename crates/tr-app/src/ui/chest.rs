@@ -7,14 +7,14 @@
 //! State shape: the C# panel reads `Main.*`/`Chest` statics; the port threads
 //! them through [`PanelState`], built once per frame at the `draw_hud` call
 //! site (`app/frame.rs`). The click dispatch inside `ChestUI.DrawButton`
-//! (`:281-308`) is `app/clicks.rs`'s — the rename pair (5/6) landed with
+//! (`:277-303`) is `app/clicks.rs`'s — the rename pair (5/6) landed with
 //! phase 5, the M3-STORE-2 transfers (0-3) with M3-CHEST-INT, and Sort (4)
 //! with S1-H-8. The per-slot
-//! `ItemSlot.Handle` hover dispatch (`:385`) is phase 4. The inline-edit
-//! caret arm of `DrawName` (`:165-184`) is phase 5's rename flow.
+//! `ItemSlot.Handle` hover dispatch (`:381`) is phase 4. The inline-edit
+//! caret arm of `DrawName` (`:160-179`) is phase 5's rename flow.
 //!
 //! Out of this phase: the bank contexts (4/32, M3-STORE-1), the quick-stack
-//! glow (`ItemSlot.PrepareForChest`, `ItemSlot.cs:467-481` — a glow-array
+//! glow (`ItemSlot.PrepareForChest`, `ItemSlot.cs:439-464` — a glow-array
 //! resize the port's glow system does not carry), tooltips (M7-UI-6).
 
 use glam::Vec2;
@@ -27,46 +27,46 @@ use crate::audio;
 use crate::chest::DEFAULT_MAX_ITEMS;
 use crate::item::{EMPTY_SLOT, ItemSlot};
 
-/// `ChestUI.ButtonID.Count` (`ChestUI.cs:36-41`): LootAll 0, DepositAll 1,
+/// `ChestUI.ButtonID.Count` (`ChestUI.cs:36`): LootAll 0, DepositAll 1,
 /// QuickStack 2, Restock 3, Sort 4, RenameChest 5, RenameChestCancel 6.
 pub(crate) const BUTTON_COUNT: usize = 7;
 /// `ChestUI.ButtonID.Sort` (`ChestUI.cs:30`) — the button id the chest Sort
-/// row dispatches to `ItemSorting.SortChest` (`ChestUI.cs:304-306`).
+/// row dispatches to `ItemSorting.SortChest` (`ChestUI.cs:299-301`).
 pub(crate) const BUTTON_SORT: usize = 4;
 /// `ChestUI.ButtonID.RenameChest` (`ChestUI.cs:32`).
 pub(crate) const BUTTON_RENAME: usize = 5;
 /// `ChestUI.ButtonID.RenameChestCancel` (`ChestUI.cs:34`).
 pub(crate) const BUTTON_RENAME_CANCEL: usize = 6;
 
-/// `Main.instance.invBottom` (`Main.cs:6608`, set once at world load) — the
+/// `Main.instance.invBottom` (`Main.cs:6893`, set once at world load) — the
 /// panel's base row. The port's trash slot reads the same constant
-/// (`ui/inventory.rs` `TRASH_Y`, `Main.cs:42353`).
+/// (`ui/inventory.rs` `TRASH_Y`, `Main.cs:43486`).
 pub(crate) const INV_BOTTOM: f32 = 258.0;
-/// `ChestUI.cs:88`/`:363`: `Main.inventoryScale = 0.755f` for the whole panel.
+/// `ChestUI.cs:83`/`:358`: `Main.inventoryScale = 0.755f` for the whole panel.
 pub(crate) const CHEST_SCALE: f32 = 0.755;
-/// `ChestUI.cs:331-332`: `num = 10` columns, `num2 = 4` visible rows.
+/// `ChestUI.cs:326-327`: `num = 10` columns, `num2 = 4` visible rows.
 const COLS: usize = 10;
 const VISIBLE_ROWS: usize = 4;
-/// `ChestUI.cs:379`: the grid origin x; the 56 px layout pitch rides in the
-/// position formulas (`:379-380`).
+/// `ChestUI.cs:375`: the grid origin x; the 56 px layout pitch rides in the
+/// position formulas (`:375-376`).
 const GRID_X: f32 = 73.0;
 const PITCH: f32 = 56.0;
-/// `ChestUI.cs:44-46`: `buttonScaleMinimum` / `buttonScaleMaximum`.
+/// `ChestUI.cs:39-41`: `buttonScaleMinimum` / `buttonScaleMaximum`.
 pub(crate) const BUTTON_SCALE_MIN: f32 = 0.75;
 const BUTTON_SCALE_MAX: f32 = 1.0;
-/// `Main.cs:66748`: `Main.OurFavoriteColor = new Color(255, 231, 69)` — the
-/// hovered button's tint (`ChestUI.cs:243`).
+/// `Main.cs:892`: `Main.OurFavoriteColor = new Color(255, 231, 69)` — the
+/// hovered button's tint (`ChestUI.cs:238`).
 const OUR_FAVORITE_COLOR: [f32; 4] = [1.0, 231.0 / 255.0, 69.0 / 255.0, 1.0];
 /// The retail `Inventory_Back` sheet is 52×52 — the hit-test cell the C#
-/// derives from `TextureAssets.InventoryBack.Width()` (`ChestUI.cs:382`; the
+/// derives from `TextureAssets.InventoryBack.Width()` (`ChestUI.cs:378`; the
 /// `52.0` fallback is `ui/slot.rs`'s `SLOT_FALLBACK_PX` precedent).
 const CELL_PX: f32 = 52.0;
 /// The built-in bitmap font's per-glyph advance (px): the `8` in `SpriteRenderer::new(…, 8, …)`
 /// (`app/loop.rs:353`) and `atlas.rs::font_sheet`'s 8-px glyph. The draw fallback
 /// (`SpriteRenderer::text_width`) multiplies the char count by this — the hit test must match
-/// (`ChestUI.cs:230` measures once and uses it for both).
+/// (`ChestUI.cs:225` measures once and uses it for both).
 const BITMAP_GLYPH_PX: f32 = 8.0;
-/// `Main.cs:67274`: `Main.inventoryBack = new Color(220, 220, 220, 220)` — the
+/// `Main.cs:2549`: `Main.inventoryBack = new Color(220, 220, 220, 220)` — the
 /// slot background tint (`ItemSlot.cs`'s `color2` default). Shared with the
 /// inventory panel (`ui/inventory.rs` `INVENTORY_BACK`).
 const SLOT_TINT: [f32; 4] = [220.0 / 255.0; 4];
@@ -79,69 +79,70 @@ const SLOT_TINT: [f32; 4] = [220.0 / 255.0; 4];
 /// per-frame mutable button state cannot re-enter `&mut App` from inside
 /// `draw_hud`.
 pub(crate) struct PanelState<'a> {
-    /// `Main.player[Main.myPlayer].chest` (`Player.cs:2876`) — the unified
+    /// `Main.player[Main.myPlayer].chest` (`Player.cs:2860`) — the unified
     /// open-container index (M3-CHEST-INT): `-1` closed, `-2..-5` the banks
     /// (whose panel is the STORE-1 row — this one draws for `>= 0` only),
     /// `>= 0` the world-chest store index.
     pub(crate) chest: i32,
-    /// `Player.chestX/chestY` (`Player.cs:2878`/:2880`) — the 2×2's origin.
+    /// `Player.chestX/chestY` (`Player.cs:2862`/:2864`) — the 2×2's origin.
     pub(crate) origin: (i32, i32),
     /// The active tile at the origin: `(kind, frameX)` — the name default's
-    /// lookup piece (`ChestUI.cs:124-139`).
+    /// lookup piece (`ChestUI.cs:119-135`).
     pub(crate) tile: Option<(u16, i16)>,
     /// `Main.chest[chest].item` while a world chest is open (`chest > -1`) —
     /// full `ItemSlot`s since the M3-CHEST-INT upgrade. The bank slots
     /// (`chest < -1`) are M3-STORE-1's.
     pub(crate) slots: Option<&'a [ItemSlot]>,
-    /// `NewCraftingUI.Visible` — the covering-crafting gate (`ChestUI.cs:86`).
+    /// `NewCraftingUI.Visible` — the covering-crafting gate (`ChestUI.cs:81`).
     pub(crate) crafting_open: bool,
-    /// `Main.editChest` (`Main.cs:1747`) — the live chest-rename editor (the
+    /// `Main.editChest` (`Main.cs:1848`) — the live chest-rename editor (the
     /// port's shape: the chest-rename keyboard session is open).
     pub(crate) editing: bool,
     /// `Main.chest[chest].name` while a world chest is open (`ChestUI.cs:
-    /// 115-122`) — the `WorldChest` entity's own name (the M6-SAVE-1 phase-3
+    /// 113-116`) — the `WorldChest` entity's own name (the M6-SAVE-1 phase-3
     /// fold retired the `App.chest_names` side map), "" until renamed. A
     /// `.wld` load restores it from the file.
     pub(crate) name: &'a str,
-    /// `Main.chest[chest].maxItems` (`Chest.cs:78`) — the per-chest slot count
-    /// the grid window and the scroll clamp measure (`ChestUI.cs:376-377`):
+    /// `Main.chest[chest].maxItems` (`Chest.cs:62`) — the per-chest slot count
+    /// the grid window and the scroll clamp measure (`ChestUI.cs:357`/`:373`):
     /// the file's own value for a loaded chest, the default 40 otherwise.
     pub(crate) max_items: u32,
-    /// `Main.npcChatText` while the editor is live (`ChestUI.cs:113` — the
+    /// `Main.npcChatText` while the editor is live (`ChestUI.cs:108` — the
     /// keyboard's live text, `UIVirtualKeyboard.cs:1061-1067`'s sync).
     pub(crate) edit_text: &'a str,
-    /// `Main.instance.textBlinkerCount/State` (`Main.cs:2287-2289`) — the
+    /// `Main.instance.textBlinkerCount/State` (`Main.cs:2469-2471`) — the
     /// DrawName caret's blinker, advanced only while the editor draws.
     pub(crate) blinker: &'a mut TextBlinker,
-    /// `ChestUI.StartingRowForDrawing` (`ChestUI.cs:52`).
+    /// `ChestUI.StartingRowForDrawing` (`ChestUI.cs:47`).
     pub(crate) scroll_row: &'a mut i32,
-    /// `ChestUI.ButtonScale` (`ChestUI.cs:48`; the static ctor's
-    /// `new float[7]` starts at **0.0**, `:1306` — the first drawn frame sits
+    /// `ChestUI.ButtonScale` (`ChestUI.cs:43`; the field initializer's
+    /// `new float[7]` starts at **0.0** — the first drawn frame sits
     /// at 0 before `UpdateHover` clamps to 0.75, kept 1:1).
     pub(crate) button_scales: &'a mut [f32; BUTTON_COUNT],
-    /// `ChestUI.ButtonHovered` (`ChestUI.cs:50`).
+    /// `ChestUI.ButtonHovered` (`ChestUI.cs:45`).
     pub(crate) button_hovered: &'a mut [bool; BUTTON_COUNT],
-    /// W4-g56 — the chest-glow state (`ItemSlot.Draw:2314-2326`): the open
+    /// W4-g56 — the chest-glow state (`ItemSlot.Draw:2297-2310`): the open
     /// world chest's per-slot glow time/hue (context 3). `None` keeps the
     /// plain background.
     pub(crate) glow: Option<&'a crate::ui::glow::GlowState>,
-    /// The `SoundEngine.PlaySound(12)` cues (`ChestUI.cs:64`/:325).
+    /// The `SoundEngine.PlaySound(12)` cues (`ChestUI.cs:59`/:320).
     pub(crate) audio: &'a mut audio::Audio,
     /// The `CoinSlot` machine (`ui/coin_slot.rs`): the chest slots draw at
     /// context 3, so `ItemSlot.Draw`'s `CoinSlot.UpdateDrawState`
-    /// (`ItemSlot.cs:2349`) feeds the chest array (W4-d122 S1-H-9 follow-up).
+    /// (`ItemSlot.cs:2333`) feeds the chest array (W4-d122 S1-H-9 follow-up).
     pub(crate) coin_slot: &'a mut super::coin_slot::CoinSlotState,
 }
 
-/// `ChestUI.Draw` (`ChestUI.cs:84-105`): the whole panel runs while a chest
+/// `ChestUI.Draw` (`ChestUI.cs:79-100`): the whole panel runs while a chest
 /// is open and the crafting panel is closed (`!NewCraftingUI.Visible`; the
 /// gamepad `PipsUseGrid` arm is unported). Closed — or covered — every
-/// button decays back to its idle state (`:99-104`). The C# gate is
+/// button decays back to its idle state (`:92-99`). The C# gate is
 /// `chest != -1` for every container kind; the port's panel is the
 /// world-chest surface (the STORE-1 two-panel shape — the banks keep their
-/// `ui/inventory.rs` row), so the gate is `chest >= 0` and the bank values
-/// fall to the idle reset.
-/// The panel's visibility gate (`ChestUI.cs:86`'s `chest != -1` read through
+/// `ui/inventory.rs` row), so the gate is `chest >= 0`. An open BANK keeps the
+/// shared button pair for `ui/inventory.rs`'s row to animate, so only a
+/// closed chest / the crafting overlay resets it here (a10-s03-2).
+/// The panel's visibility gate (`ChestUI.cs:81`'s `chest != -1` read through
 /// the port's two-panel ownership, Phase-1 decision #2): the world-chest
 /// surface draws (and dispatches) for `chest >= 0` only, and never under the
 /// crafting panel — the bank values fall to the idle reset.
@@ -160,8 +161,13 @@ pub(crate) fn draw(
         draw_name(r, lookups, &mut p, pulse);
         draw_buttons(r, lookups, &mut p, pulse, mouse);
         draw_slots(r, lookups, &mut p, pulse);
-    } else {
-        // `ChestUI.cs:99-104` — the closed reset.
+    } else if p.chest == crate::bank::CHEST_CLOSED || p.crafting_open {
+        // `ChestUI.cs:92-99` — the closed reset. `Main.ChestUI.Draw`'s
+        // condition is `chest != -1`, so an open BANK (`-2..-5`) is NOT the
+        // reset arm: its transfer row lives in `ui/inventory.rs` and animates
+        // this same shared `ButtonScale` pair (one static array in the C#,
+        // `ChestUI.cs:43-45`). Only a closed chest or the crafting overlay
+        // resets here (a10-s03-2).
         for i in 0..BUTTON_COUNT {
             p.button_scales[i] = BUTTON_SCALE_MIN;
             p.button_hovered[i] = false;
@@ -169,19 +175,30 @@ pub(crate) fn draw(
     }
 }
 
-/// `Main.instance.textBlinkerCount/State` (`Main.cs:2287-2289`) — the caret
-/// blinker the DrawName edit arm advances (the port's chat keeps its own
-/// `blink_timer`, `ui/mod.rs:410`; the chest editor owns this one).
+/// `Main.instance.textBlinkerCount/State` (`Main.cs:2469`/`:2471`) — the caret
+/// blinker `ChestUI.DrawName`'s edit arm advances once per drawn frame
+/// (`ChestUI.cs:170-174`).
+///
+/// In the C# those two ints are **one** instance-wide pair: this chest rename,
+/// the chat input (`Main.cs:42019-42030`), the NPC chat (`:49900-49911`,
+/// `:50023-50034`) and sign text (`:52192-52203`) all advance and read the
+/// same counter, so the blink phase carries across editors. The port still
+/// gives each editor its own blinker (`App::text_blinker` here,
+/// `App::sign_text_blinker`, chat's own timer at `ui/mod.rs:410`) — a known
+/// divergence (a10-s11-1). Unifying it means advancing this one
+/// `App::text_blinker` from the chat update and dropping
+/// `App::sign_text_blinker` (`app/frame/draw.rs` + `chat.rs`), i.e. outside
+/// this module.
 #[derive(Clone, Copy, Debug, Default)]
 pub(crate) struct TextBlinker {
     /// `textBlinkerCount`.
     pub(crate) count: u32,
-    /// `textBlinkerState` — the caret draws while `true` (`:180`).
+    /// `textBlinkerState` — the caret draws while `true` (`:175`).
     pub(crate) on: bool,
 }
 
 impl TextBlinker {
-    /// `ChestUI.cs:175-179`: `if (++textBlinkerCount >= 20) { toggle
+    /// `ChestUI.cs:170-174`: `if (++textBlinkerCount >= 20) { toggle
     /// textBlinkerState; textBlinkerCount = 0; }` — the 20-frame half-period
     /// of the 40-frame blink.
     pub(crate) fn advance(&mut self) {
@@ -193,9 +210,9 @@ impl TextBlinker {
     }
 }
 
-/// `ChestUI.DrawName`'s text chain (`ChestUI.cs:110-141`): the live edit text
-/// while `Main.editChest` (:111-114), else the stored `Chest.name`, else the
-/// tile-style default (:115-141).
+/// `ChestUI.DrawName`'s text chain (`ChestUI.cs:106-153`): the live edit text
+/// while `Main.editChest` (:106-109), else the stored `Chest.name`, else the
+/// tile-style default (:113-135).
 pub(crate) fn draw_name_text(
     editing: bool,
     edit_text: &str,
@@ -206,7 +223,7 @@ pub(crate) fn draw_name_text(
         return edit_text.to_string();
     }
     if !name.is_empty() {
-        return name.to_string(); // `:115-122`
+        return name.to_string(); // `:113-116`
     }
     match tile {
         Some((kind, frame_x)) => crate::chest::default_chest_name(kind, frame_x),
@@ -214,7 +231,7 @@ pub(crate) fn draw_name_text(
     }
 }
 
-/// `ChestUI.DrawName` (`ChestUI.cs:107-185`): the chest's name line at
+/// `ChestUI.DrawName` (`ChestUI.cs:102-180`): the chest's name line at
 /// (504, invBottom) — the stored name, else the tile-style default, and the
 /// inline edit text with the blinking caret while `Main.editChest` is live.
 fn draw_name(
@@ -224,19 +241,19 @@ fn draw_name(
     pulse: super::UiPulse,
 ) {
     let text = draw_name_text(p.editing, p.edit_text, p.name, p.tile);
-    // `ChestUI.cs:159-161`: `Color.White * (1f - (255f - mouseTextColor) / 255f
+    // `ChestUI.cs:154-156`: `Color.White * (1f - (255f - mouseTextColor) / 255f
     // * 0.5f)` with the alpha forced back to opaque — `pulse.text` is
     // `Main.mouseTextColor / 255`.
     let f = 1.0 - (1.0 - pulse.text) * 0.5;
-    // `ChestUI.cs:163-164`: `DrawColorCodedStringWithShadow(..., (504, invBottom),
+    // `ChestUI.cs:158-159`: `DrawColorCodedStringWithShadow(..., (504, invBottom),
     // origin zero, scale one, spread 1.5)`.
     hud_text_shadowed(r, lookups, 504.0, INV_BOTTOM, 1.0, [f, f, f, 1.0], &text);
     if p.editing {
-        // `ChestUI.cs:165-184` — the caret after the text (`vector.X +=
-        // MeasureString(text).X`); the IME panel/composition arms (:168-174)
+        // `ChestUI.cs:160-179` — the caret after the text (`vector.X +=
+        // MeasureString(text).X`); the IME panel/composition arms (:163-169)
         // are out per plan. The blinker advances once per editing draw
-        // (:175-179) and the caret draws while `textBlinkerState == 1`
-        // (:180-183) in the text's own colour.
+        // (:170-174) and the caret draws while `textBlinkerState == 1`
+        // (:175-178) in the text's own colour.
         p.blinker.advance();
         if p.blinker.on {
             let x = 504.0 + text::hud_text_width(r, lookups, &text, 1.0);
@@ -245,8 +262,8 @@ fn draw_name(
     }
 }
 
-/// `ChestUI.DrawButtons` (`ChestUI.cs:187-193`): every button anchor sits at
-/// (506, invBottom + 40) plus `ID * 26` rows (`:203`).
+/// `ChestUI.DrawButtons` (`ChestUI.cs:182-188`): every button anchor sits at
+/// (506, invBottom + 40) plus `ID * 26` rows (`:198`).
 fn draw_buttons(
     r: &mut SpriteRenderer,
     lookups: &assets::Lookups,
@@ -259,10 +276,10 @@ fn draw_buttons(
     }
 }
 
-/// `ChestUI.DrawButton` (`ChestUI.cs:195-309`): one text button — the
-/// visibility rules (`:198-202`), the centred label, the hover rect + the
-/// `OurFavoriteColor` tint (`:236-243`) and the `UpdateHover` animation. The
-/// click dispatch (`:281-308`) is `app/clicks.rs`'s (the rename pair landed
+/// `ChestUI.DrawButton` (`ChestUI.cs:190-304`): one text button — the
+/// visibility rules (`:193-197`), the centred label, the hover rect + the
+/// `OurFavoriteColor` tint (`:231-238`) and the `UpdateHover` animation. The
+/// click dispatch (`:277-303`) is `app/clicks.rs`'s (the rename pair landed
 /// with phase 5, the M3-STORE-2 transfers with M3-CHEST-INT).
 fn draw_button(
     r: &mut SpriteRenderer,
@@ -274,36 +291,36 @@ fn draw_button(
     x: f32,
     y: f32,
 ) {
-    // `ChestUI.cs:198-202`: the rename pair's visibility — rename hides for
+    // `ChestUI.cs:193-197`: the rename pair's visibility — rename hides for
     // the bank slots (`chest < -1`, M3-STORE-1) and cancel hides unless the
     // rename editor is live (phase 5's `Main.editChest`).
     if !button_visible(id, p.chest, p.editing) {
         update_hover(p, id, false);
         return;
     }
-    // `ChestUI.cs:203`: the per-id row advance. Every id in `button_label`'s
+    // `ChestUI.cs:198`: the per-id row advance. Every id in `button_label`'s
     // table draws — Sort 4 (`inter[122]`) included; the `None` arm below only
     // catches ids outside the table (none in `BUTTON_COUNT`), keeping the
     // hover/scale state alive without drawing.
-    let y = y + id as f32 * 26.0; // `ChestUI.cs:203`
+    let y = y + id as f32 * 26.0; // `ChestUI.cs:198`
     let Some(label) = button_label(id, p.editing) else {
         update_hover(p, id, false);
         return;
     };
     let num = p.button_scales[id];
-    // `ChestUI.cs:230`: `MeasureString(text)`.
+    // `ChestUI.cs:225`: `MeasureString(text)`.
     let w = text::hud_text_width(r, lookups, label, 1.0);
     let h = font_height(lookups);
-    // `ChestUI.cs:231-233`: `Color.White * 0.97f * (1 - (255 - mouseTextColor)
+    // `ChestUI.cs:226-228`: `Color.White * 0.97f * (1 - (255 - mouseTextColor)
     // / 255 * 0.5)`, alpha forced opaque.
     let f = 0.97 * (1.0 - (1.0 - pulse.text) * 0.5);
     let mut color = [f, f, f, 1.0];
-    // `ChestUI.cs:234-235`: `num2 = (int)(vector.X * num / 2)` — the X advance
+    // `ChestUI.cs:229-230`: `num2 = (int)(vector.X * num / 2)` — the X advance
     // and the `origin = vector / 2` draw cancel, so the label's left edge sits
     // on x=506 and it is vertically centred on the row anchor.
     let num2 = (w * num / 2.0) as i32 as f32;
     let x = x + num2;
-    // `ChestUI.cs:236-240`: the hover rect, widened once already hovered (the
+    // `ChestUI.cs:231-235`: the hover rect, widened once already hovered (the
     // re-hover rect keeps the edge-hugging cursor on the button).
     let rect = if p.button_hovered[id] {
         [x - num2 - 10.0, y - 12.0, w * num + 16.0, 24.0]
@@ -312,9 +329,9 @@ fn draw_button(
     };
     let hovering = float_contains(mouse, rect);
     if hovering {
-        color = OUR_FAVORITE_COLOR; // `ChestUI.cs:243`
+        color = OUR_FAVORITE_COLOR; // `ChestUI.cs:238`
     }
-    // `ChestUI.cs:245`: the centred draw — top-left
+    // `ChestUI.cs:240`: the centred draw — top-left
     // `(X, Y) - vector/2 * num`.
     hud_text_shadowed(
         r,
@@ -325,19 +342,19 @@ fn draw_button(
         color,
         label,
     );
-    // `ChestUI.cs:271-276` + `UpdateHover` (`:58-82`): the hover-start edge
+    // `ChestUI.cs:266-271` + `UpdateHover` (`:53-77`): the hover-start edge
     // plays 12 (`SoundID.MenuTick`, `SoundID.cs:46`). (The click dispatch
-    // `:282-308` joins phase 5 / M3-STORE-2.)
+    // `:277-303` joins phase 5 / M3-STORE-2.)
     let sound = update_hover(p, id, hovering);
     if sound != 0 {
         p.audio.play_menu("Menu_Tick");
     }
 }
 
-/// `ChestUI.DrawSlots` (`ChestUI.cs:329-391`): the 10×4 slot window over the
+/// `ChestUI.DrawSlots` (`ChestUI.cs:324-387`): the 10×4 slot window over the
 /// chest's items — context 3, the `(int)`-truncated cell positions, the
-/// per-frame scroll clamp (`:368-370`) and the `num4 < item.Length` bound
-/// (`:377`; the array length is [`crate::chest::DEFAULT_MAX_ITEMS`] until M6-SAVE-2's
+/// per-frame scroll clamp (`:364-366`) and the `num4 < item.Length` bound
+/// (`:373`; the array length is [`crate::chest::DEFAULT_MAX_ITEMS`] until M6-SAVE-2's
 /// `Resize`, decision #3).
 fn draw_slots(
     r: &mut SpriteRenderer,
@@ -350,11 +367,11 @@ fn draw_slots(
     let Some(slots) = p.slots else {
         return;
     };
-    // `ChestUI.cs:368-370`: the per-frame window clamp.
+    // `ChestUI.cs:364-366`: the per-frame window clamp.
     *p.scroll_row = clamp_scroll_row(*p.scroll_row, p.max_items);
     for i in 0..COLS {
         for j in 0..VISIBLE_ROWS {
-            // `ChestUI.cs:376-377`: the absolute chest slot; `item.Length` is
+            // `ChestUI.cs:372-373`: the absolute chest slot; `item.Length` is
             // the chest's own `maxItems` (`p.max_items`) — the 40-slot default
             // until a `.wld` record resizes it.
             let abs = i + j * COLS + *p.scroll_row as usize * COLS;
@@ -367,7 +384,7 @@ fn draw_slots(
             // `slots.len()` are the C#'s air items (the `chest.rs` indexed
             // encoding).
             let view = slots.get(abs).copied().unwrap_or(EMPTY_SLOT);
-            // W4-g56 — the chest-glow entries (`ItemSlot.Draw:2314-2326`):
+            // W4-g56 — the chest-glow entries (`ItemSlot.Draw:2297-2310`):
             // the world-chest context (3) glows when the Sort feedback armed
             // it; the chest slots cannot favorite, so the favorite flag is
             // always false here.
@@ -396,37 +413,37 @@ fn draw_slots(
     }
 }
 
-/// `ChestUI.UpdateHover` (`ChestUI.cs:58-82`): the ±0.05 scale animation
+/// `ChestUI.UpdateHover` (`ChestUI.cs:53-77`): the ±0.05 scale animation
 /// between [`BUTTON_SCALE_MIN`] and [`BUTTON_SCALE_MAX`] and the hover-start
-/// `SoundEngine.PlaySound(12)` (`:64`). Returns the legacy sound id the C#
+/// `SoundEngine.PlaySound(12)` (`:59`). Returns the legacy sound id the C#
 /// plays — 12 on the hover edge, 0 for silence — so the caller plays it and
 /// the tests pin it (the phase-2 `toggle_open` pattern).
 fn update_hover(p: &mut PanelState<'_>, id: usize, hovering: bool) -> u32 {
     if hovering {
-        let edge = !p.button_hovered[id]; // `:62-64` — the hover-start arm
+        let edge = !p.button_hovered[id]; // `:57-60` — the hover-start arm
         p.button_hovered[id] = true;
-        p.button_scales[id] = (p.button_scales[id] + 0.05).min(BUTTON_SCALE_MAX); // `:67-71`
+        p.button_scales[id] = (p.button_scales[id] + 0.05).min(BUTTON_SCALE_MAX); // `:62-66`
         if edge {
-            return 12; // `:64` — `SoundEngine.PlaySound(12)`
+            return 12; // `:59` — `SoundEngine.PlaySound(12)`
         }
         0
     } else {
         p.button_hovered[id] = false;
-        p.button_scales[id] = (p.button_scales[id] - 0.05).max(BUTTON_SCALE_MIN); // `:76-80`
+        p.button_scales[id] = (p.button_scales[id] - 0.05).max(BUTTON_SCALE_MIN); // `:71-75`
         0
     }
 }
 
-/// `Main.DoScrollingInInventory`'s chest arm (`Main.cs:17435-17452`) +
-/// `ChestUI.Scroll` (`ChestUI.cs:311-327`): wheel notches scroll the slot
+/// `Main.DoScrollingInInventory`'s chest arm (`Main.cs:17689-17741`) +
+/// `ChestUI.Scroll` (`ChestUI.cs:306-322`): wheel notches scroll the slot
 /// window while a chest is open, the window can move (`LastHighestChestRow >
 /// 0`) and the pointer is inside [`display_rectangle`]; a changed row plays
-/// 12 (`:325`). Returns whether the wheel was consumed — the C# `flag = false`
-/// that stops the crafting-list scroll (`Main.cs:17443`).
+/// 12 (`:320`). Returns whether the wheel was consumed — the C# `flag = false`
+/// that stops the crafting-list scroll (`Main.cs:17723`).
 pub(crate) fn scroll(app: &mut crate::app::App, notches: i32, mouse: Vec2) -> bool {
-    // `Main.cs:17436` — `chest != -1 && ChestUI.LastHighestChestRow > 0`. The
+    // `Main.cs:17712` — `chest != -1 && ChestUI.LastHighestChestRow > 0`. The
     // row count is a pure function of the open chest's `maxItems`
-    // (`ChestUI.cs:301-302`'s `Main.chest[chest].maxItems`) — the default 40
+    // (`ChestUI.cs:357`'s `Main.chest[chest].maxItems`) — the default 40
     // makes the gate dead, exactly like the C#'s for a full-size chest. The
     // port's scrollable grid is the world-chest panel's — bank values refuse
     // (the STORE-1 two-panel shape, `ui::chest::draw`'s gate).
@@ -434,23 +451,23 @@ pub(crate) fn scroll(app: &mut crate::app::App, notches: i32, mouse: Vec2) -> bo
     if app.open_container() < 0 || highest_scroll_row(max_items) <= 0 {
         return false;
     }
-    // `Main.cs:17442` — `LastChestDisplayRectangle.Contains(MouseScreen)`.
+    // `Main.cs:17721` — `LastChestDisplayRectangle.Contains(MouseScreen)`.
     if !super::in_rect(mouse, display_rectangle()) {
         return false;
     }
-    // `ChestUI.cs:313-321`: wheel up scrolls up one row per notch (the C#
+    // `ChestUI.cs:309-316`: wheel up scrolls up one row per notch (the C#
     // `while num != 0 { Scroll(num); num -= sign }` loop — only the sign
     // reaches `Scroll`).
     for _ in 0..notches.unsigned_abs() {
         if scroll_notch(&mut app.chest_scroll_row, notches > 0, max_items) {
-            // `ChestUI.cs:325` — `SoundEngine.PlaySound(12)`.
+            // `ChestUI.cs:320` — `SoundEngine.PlaySound(12)`.
             app.audio.play_menu("Menu_Tick");
         }
     }
-    true // `Main.cs:17443` — `flag = false`
+    true // `Main.cs:17723` — `flag = false`
 }
 
-/// `ChestUI.Scroll` (`ChestUI.cs:311-327`) for one wheel notch: ∓1 row,
+/// `ChestUI.Scroll` (`ChestUI.cs:306-322`) for one wheel notch: ∓1 row,
 /// clamped to `0..=ceil(maxItems/10) - 4`; `true` when the row changed (the
 /// caller plays 12). `max_items` rides in for the tests and M6-SAVE-2's
 /// `Resize`.
@@ -461,7 +478,7 @@ fn scroll_notch(row: &mut i32, wheel_up: bool, max_items: u32) -> bool {
     *row != before
 }
 
-/// `ChestUI.cs:364`: `LastChestDisplayRectangle = new Rectangle(73,
+/// `ChestUI.cs:359`: `LastChestDisplayRectangle = new Rectangle(73,
 /// invBottom, (int)(10*56*scale), (int)(4*56*scale))` — the wheel gate and
 /// phase 4's click area. `[x, y, w, h]`.
 pub(crate) fn display_rectangle() -> [f32; 4] {
@@ -473,12 +490,12 @@ pub(crate) fn display_rectangle() -> [f32; 4] {
     ]
 }
 
-/// `ChestUI.cs:376-386`: the grid hit-test — the absolute chest slot under the
+/// `ChestUI.cs:372-383`: the grid hit-test — the absolute chest slot under the
 /// cursor, `None` off-grid. The C# tests the drawn (truncated) cells, unlike
 /// the inventory panel's untruncated math (`app/clicks.rs:24-34`).
 ///
-/// `max_items` is the open chest's `maxItems` (`Chest.cs:78`) — the same window
-/// bound [`draw_slots`] paints and shows (`ChestUI.cs:376-377`'s `item.Length`),
+/// `max_items` is the open chest's `maxItems` (`Chest.cs:62`) — the same window
+/// bound [`draw_slots`] paints and shows (`ChestUI.cs:372-373`'s `item.Length`),
 /// so the hit test answers exactly the drawn cells: a `< 40`-slot chest's
 /// unpainted cells are not clickable and a `> 40`-slot chest's later rows are.
 pub(crate) fn slot_at_with_max_items(
@@ -486,20 +503,20 @@ pub(crate) fn slot_at_with_max_items(
     scroll_row: i32,
     max_items: u32,
 ) -> Option<usize> {
-    // `ChestUI.cs:368-370`: the C# clamps `StartingRowForDrawing` to `0..=…` in
+    // `ChestUI.cs:364-366`: the C# clamps `StartingRowForDrawing` to `0..=…` in
     // `DrawSlots` before `ItemSlot.Handle`; a negative row here would wrap to a
     // huge `usize` and silently disable the whole grid.
     let scroll_row = scroll_row.max(0) as usize;
     for i in 0..COLS {
         for j in 0..VISIBLE_ROWS {
             let abs = i + j * COLS + scroll_row * COLS;
-            // `ChestUI.cs:377`: `num4 < item.Length` — the chest's own count,
+            // `ChestUI.cs:373`: `num4 < item.Length` — the chest's own count,
             // not the 40-slot default (the draw uses the same bound).
             if abs >= max_items as usize {
                 continue;
             }
             let p = slot_pos(i, j);
-            // `ChestUI.cs:382`: `Utils.FloatIntersect` against the drawn cell
+            // `ChestUI.cs:378`: `Utils.FloatIntersect` against the drawn cell
             // (`InventoryBack.Size() * scale` — the 52×52 retail sheet).
             if float_contains(
                 mouse,
@@ -519,10 +536,10 @@ pub(crate) fn slot_at(mouse: Vec2, scroll_row: i32) -> Option<usize> {
     slot_at_with_max_items(mouse, scroll_row, DEFAULT_MAX_ITEMS)
 }
 
-/// `ChestUI.cs:236-240` + the click dispatch `:281-308`: the button row's
+/// `ChestUI.cs:231-235` + the click dispatch `:277-303`: the button row's
 /// hit-test for `handle_chest_clicks` — every visible, labelled button's rect
 /// (the transfers 0-3, Sort 4, the rename pair 5/6). Generalised from the
-/// rename pair's test (the same rect + widen rules, `:236-240`): the C#
+/// rename pair's test (the same rect + widen rules, `:231-235`): the C#
 /// answers the possibly widened re-hover rect (`flag`) per visible button, in
 /// the `DrawButtons` id order.
 pub(crate) fn chest_button_hit(
@@ -535,7 +552,7 @@ pub(crate) fn chest_button_hit(
 ) -> Option<usize> {
     for id in 0..BUTTON_COUNT {
         if !button_visible(id, chest, editing) {
-            continue; // `ChestUI.cs:198-202`
+            continue; // `ChestUI.cs:193-197`
         }
         let Some(label) = button_label(id, editing) else {
             continue; // ids outside `button_label`'s table take no clicks
@@ -543,9 +560,9 @@ pub(crate) fn chest_button_hit(
         let w = button_text_width(lookups, label);
         let (_, y) = button_anchor(id);
         let num = scales[id];
-        // `ChestUI.cs:236-240`: `(X - num2, Y - 12, vector.X * num, 24)` — the
+        // `ChestUI.cs:231-235`: `(X - num2, Y - 12, vector.X * num, 24)` — the
         // X advance cancels against the centred draw, so the rect's left edge
-        // is x=506; the already-hovered rect widens by (−10, +16) (`:239`).
+        // is x=506; the already-hovered rect widens by (−10, +16) (`:234`).
         let rect = if hovered[id] {
             [506.0 - 10.0, y - 12.0, w * num + 16.0, 24.0]
         } else {
@@ -560,79 +577,79 @@ pub(crate) fn chest_button_hit(
 
 // --- Shared pieces -----------------------------------------------------------
 
-/// `ChestUI.cs:191`/`:203`: the button anchor — `(506, invBottom + 40 +
+/// `ChestUI.cs:186`/`:198`: the button anchor — `(506, invBottom + 40 +
 /// ID * 26)`.
 fn button_anchor(id: usize) -> (f32, f32) {
     (506.0, INV_BOTTOM + 40.0 + id as f32 * 26.0)
 }
 
-/// `ChestUI.cs:198-202`: the rename pair's visibility — rename hides for the
+/// `ChestUI.cs:193-197`: the rename pair's visibility — rename hides for the
 /// bank slots (`chest < -1`, M3-STORE-1), cancel hides unless the rename
 /// editor is live.
 fn button_visible(id: usize, chest: i32, editing: bool) -> bool {
     !((id == BUTTON_RENAME && chest < -1) || (id == BUTTON_RENAME_CANCEL && !editing))
 }
 
-/// `ChestUI.cs:205-229`: the text buttons' labels. The transfers 0-3 are the
+/// `ChestUI.cs:201-224`: the text buttons' labels. The transfers 0-3 are the
 /// `Lang.inter[29]/[30]/[31]/[82]` en-US strings the bank row already
-/// hardcodes (`ui/inventory.rs`'s M3-STORE-1 row — `:209`/:212/:215/:218);
-/// Sort (4) is `Lang.inter[122]` (`ChestUI.cs:227`). The rename strings are
+/// hardcodes (`ui/inventory.rs`'s M3-STORE-1 row — `:203`/:206/:209/:212);
+/// Sort (4) is `Lang.inter[122]` (`ChestUI.cs:221`). The rename strings are
 /// the vanilla en-US localization (`Lang.inter[Main.editChest ? 47 : 61]`/`Lang.inter[63]`,
-/// `:221`/:224 — inter[47] "Save", inter[61] "Rename", inter[63] "Cancel"),
+/// `:215-216`/:218 — inter[47] "Save", inter[61] "Rename", inter[63] "Cancel"),
 /// carried like the port's hardcoded "Inventory"/"Coins"/"Ammo" labels.
 fn button_label(id: usize, editing: bool) -> Option<&'static str> {
     match id {
-        // `Lang.inter[29]` (:209).
+        // `Lang.inter[29]` (:203).
         0 => Some("Loot All"),
-        // `Lang.inter[30]` (:212).
+        // `Lang.inter[30]` (:206).
         1 => Some("Deposit All"),
-        // `Lang.inter[31]` (:215).
+        // `Lang.inter[31]` (:209).
         2 => Some("Quick Stack"),
-        // `Lang.inter[82]` (:218).
+        // `Lang.inter[82]` (:212).
         3 => Some("Restock"),
-        // `Lang.inter[122]` (:227).
+        // `Lang.inter[122]` (:221).
         BUTTON_SORT => Some("Sort"),
         // `Lang.inter[Main.editChest ? 47 : 61]` (:221).
         BUTTON_RENAME => Some(if editing { "Save" } else { "Rename" }),
-        // `Lang.inter[63]` (:224).
+        // `Lang.inter[63]` (:218).
         BUTTON_RENAME_CANCEL => Some("Cancel"),
         _ => None,
     }
 }
 
-/// `FontAssets.MouseText.Value.MeasureString(text).Y` (`ChestUI.cs:230`) — the
+/// `FontAssets.MouseText.Value.MeasureString(text).Y` (`ChestUI.cs:225`) — the
 /// port's font metrics carry the line spacing; the bitmap-font fallback (the
 /// PNG-only screenshot runs) reads a nominal 20 px line.
 fn font_height(lookups: &assets::Lookups) -> f32 {
     lookups.ui_font.as_ref().map_or(20.0, |f| f.line_spacing)
 }
 
-/// `ChestUI.cs:230` (`MeasureString`) without a renderer — the hit tests read
+/// `ChestUI.cs:225` (`MeasureString`) without a renderer — the hit tests read
 /// the font directly so event-time routing (phase 5) needs no draw pass; the
 /// bitmap-font fallback estimates the built-in advance.
 pub(crate) fn button_text_width(lookups: &assets::Lookups, label: &str) -> f32 {
     match lookups.ui_font.as_ref() {
         Some(f) => text::font_width(f, label, 1.0),
-        // `ChestUI.cs:230`: the same measure feeds the rect and the draw; the
+        // `ChestUI.cs:225`: the same measure feeds the rect and the draw; the
         // bitmap-font fallback's advance is [`BITMAP_GLYPH_PX`], not a guess.
         None => BITMAP_GLYPH_PX * label.chars().count() as f32,
     }
 }
 
-/// `ChestUI.cs:368-370`: the per-frame window clamp —
+/// `ChestUI.cs:364-366`: the per-frame window clamp —
 /// `Utils.Clamp(StartingRowForDrawing, 0, ceil(maxItems/10) - 4)`.
 fn clamp_scroll_row(row: i32, max_items: u32) -> i32 {
     row.clamp(0, highest_scroll_row(max_items))
 }
 
-/// `ChestUI.cs:368`: `num3 = (int)Math.Max(0.0, Math.Ceiling(maxItems / 10f)
+/// `ChestUI.cs:364`: `num3 = (int)Math.Max(0.0, Math.Ceiling(maxItems / 10f)
 /// - 4.0)` — the last scroll row (0 while every row fits on screen). Reads
 /// `maxItems` dynamically (decision #3).
 fn highest_scroll_row(max_items: u32) -> i32 {
     ((max_items as f32 / COLS as f32).ceil() - VISIBLE_ROWS as f32).max(0.0) as i32
 }
 
-/// `ChestUI.cs:379-380`: a slot cell's top-left — `(int)(73 + i*56*scale)` and
+/// `ChestUI.cs:375-376`: a slot cell's top-left — `(int)(73 + i*56*scale)` and
 /// `(int)(invBottom + j*56*scale)`.
 pub(crate) fn slot_pos(i: usize, j: usize) -> Vec2 {
     Vec2::new(
@@ -641,8 +658,8 @@ pub(crate) fn slot_pos(i: usize, j: usize) -> Vec2 {
     )
 }
 
-/// `Utils.FloatIntersect` with the zero-size mouse rect (`ChestUI.cs:89`,
-/// `:236`, `:382`): a degenerate rect touching the edge still intersects, so
+/// `Utils.FloatIntersect` with the zero-size mouse rect (`ChestUI.cs:84`,
+/// `:231`, `:378`): a degenerate rect touching the edge still intersects, so
 /// the test is inclusive on every edge — unlike `ui::in_rect`'s
 /// `Rectangle.Contains`.
 fn float_contains(mouse: Vec2, rect: [f32; 4]) -> bool {
@@ -680,14 +697,14 @@ mod tests {
 
     #[test]
     fn dw_3_2_row_scroll_math_from_max_items() {
-        // `ChestUI.cs:368`: `(int)Math.Max(0.0, Math.Ceiling(maxItems / 10f) - 4.0)`.
+        // `ChestUI.cs:364`: `(int)Math.Max(0.0, Math.Ceiling(maxItems / 10f) - 4.0)`.
         // 40 → 0 scroll; 80 → the clamp bound 4; the boundary 41 → 1.
         assert_eq!(highest_scroll_row(40), 0);
         assert_eq!(highest_scroll_row(41), 1);
         assert_eq!(highest_scroll_row(80), 4);
         assert_eq!(highest_scroll_row(1), 0);
         assert_eq!(highest_scroll_row(0), 0);
-        // `ChestUI.cs:369` / `:322`: `Utils.Clamp(row, 0, num3)` — the draw
+        // `ChestUI.cs:365` / `:317`: `Utils.Clamp(row, 0, num3)` — the draw
         // and the wheel share the clamp.
         assert_eq!(clamp_scroll_row(-1, 80), 0);
         assert_eq!(clamp_scroll_row(9, 80), 4);
@@ -699,7 +716,7 @@ mod tests {
 
     #[test]
     fn dw_3_2_scroll_notch_moves_and_clamps_the_window() {
-        // `ChestUI.cs:311-327` — one wheel notch per call, clamped, `true`
+        // `ChestUI.cs:306-322` — one wheel notch per call, clamped, `true`
         // only when the row moved (the sound condition).
         let mut row = 0;
         assert!(scroll_notch(&mut row, false, 80)); // wheel down → row 1
@@ -713,7 +730,7 @@ mod tests {
         assert_eq!(row, 4);
         assert!(scroll_notch(&mut row, true, 80));
         assert_eq!(row, 3);
-        // A full default 40-item chest cannot scroll (`:368`'s bound is 0).
+        // A full default 40-item chest cannot scroll (`:364`'s bound is 0).
         let mut row = 0;
         assert!(!scroll_notch(&mut row, false, 40));
         assert_eq!(row, 0);
@@ -721,7 +738,7 @@ mod tests {
 
     #[test]
     fn dw_3_2_scroll_wheel_gate_matches_doscrollingininventory() {
-        // `Main.cs:17435-17452`: the gate is `chest != -1 &&
+        // `Main.cs:17689-17741`: the gate is `chest != -1 &&
         // LastHighestChestRow > 0` and the pointer inside the grid rect;
         // with the default 40-item chest the row gate is dead, so the wheel
         // is not consumed even inside the rect (it falls through to the
@@ -739,7 +756,7 @@ mod tests {
 
     #[test]
     fn dw_3_4_rename_buttons_render_at_id_slot_positions() {
-        // `ChestUI.cs:191`/`:203`: x=506, y = invBottom + 40 + ID * 26.
+        // `ChestUI.cs:186`/`:198`: x=506, y = invBottom + 40 + ID * 26.
         assert_eq!(
             button_anchor(BUTTON_RENAME),
             (506.0, 258.0 + 40.0 + 5.0 * 26.0)
@@ -774,7 +791,7 @@ mod tests {
             hit(Vec2::new(510.0, 454.0), &idle, true),
             Some(BUTTON_RENAME_CANCEL)
         );
-        // The already-hovered rect widens by (−10, +16) (`ChestUI.cs:239`).
+        // The already-hovered rect widens by (−10, +16) (`ChestUI.cs:234`).
         let mut hovered = [false; BUTTON_COUNT];
         hovered[BUTTON_RENAME] = true;
         assert_eq!(
@@ -785,7 +802,7 @@ mod tests {
     }
 
     /// DW-3.5 — the transfer buttons 0-3 and Sort (4) draw their labels
-    /// (`ChestUI.cs:206-227`, the en-US strings the bank row already carries
+    /// (`ChestUI.cs:201-224`, the en-US strings the bank row already carries
     /// plus `inter[122]`), at the reserved anchors, and their hit regions
     /// answer.
     #[test]
@@ -798,7 +815,7 @@ mod tests {
         assert_eq!(button_label(3, false), Some("Restock"));
         assert_eq!(button_label(4, false), Some("Sort"));
         // The anchors are the reserved rows: (506, invBottom + 40 + ID*26)
-        // (`ChestUI.cs:203`).
+        // (`ChestUI.cs:198`).
         assert_eq!(button_anchor(0), (506.0, 298.0));
         assert_eq!(button_anchor(3), (506.0, 376.0));
         // The hit regions fire at each row (idle scale 0.75, a few px in —
@@ -838,7 +855,7 @@ mod tests {
 
     #[test]
     fn dw_3_4_cancel_hidden_unless_editing() {
-        // `ChestUI.cs:198-202`.
+        // `ChestUI.cs:193-197`.
         assert!(button_visible(BUTTON_RENAME, 0, false));
         assert!(button_visible(BUTTON_RENAME, -1, false));
         assert!(!button_visible(BUTTON_RENAME, -2, false)); // the bank rule
@@ -848,18 +865,18 @@ mod tests {
 
     #[test]
     fn slot_positions_match_chestui() {
-        // `ChestUI.cs:379-380`: `(int)(73 + i*56*0.755)`,
+        // `ChestUI.cs:375-376`: `(int)(73 + i*56*0.755)`,
         // `(int)(258 + j*56*0.755)`.
         assert_eq!(slot_pos(0, 0), Vec2::new(73.0, 258.0));
         assert_eq!(slot_pos(1, 0), Vec2::new(115.0, 258.0)); // 73 + 42.28 → 115
         assert_eq!(slot_pos(9, 3), Vec2::new(453.0, 384.0)); // 453.52 / 384.84
-        // `ChestUI.cs:364`: the display rectangle (73, 258, 422, 169).
+        // `ChestUI.cs:359`: the display rectangle (73, 258, 422, 169).
         assert_eq!(display_rectangle(), [73.0, 258.0, 422.0, 169.0]);
     }
 
     #[test]
     fn slot_at_scrolls_with_the_window() {
-        // `ChestUI.cs:376-386`: the drawn cell's rect holds the absolute
+        // `ChestUI.cs:372-383`: the drawn cell's rect holds the absolute
         // chest slot.
         assert_eq!(slot_at(Vec2::new(75.0, 260.0), 0), Some(0));
         assert_eq!(slot_at(Vec2::new(160.0, 310.0), 0), Some(12)); // cell (2,1)
@@ -867,7 +884,7 @@ mod tests {
         assert_eq!(slot_at(Vec2::new(60.0, 260.0), 0), None); // left of the grid
         assert_eq!(slot_at(Vec2::new(200.0, 250.0), 0), None); // above the grid
         // A scrolled window shows the later slots: cell (0,0) of row 1 is
-        // chest slot 10. The `num4 < item.Length` bound (`:377`) still cuts
+        // chest slot 10. The `num4 < item.Length` bound (`:373`) still cuts
         // the cells past 40 — row 1's bottom-right cell would be slot 49.
         assert_eq!(slot_at(Vec2::new(75.0, 260.0), 1), Some(10));
         assert_eq!(slot_at(Vec2::new(460.0, 390.0), 1), None);
@@ -875,9 +892,9 @@ mod tests {
 
     #[test]
     fn update_hover_ramps_the_scale_and_pins_the_hover_edge_menu_tick() {
-        // `ChestUI.UpdateHover` (`ChestUI.cs:58-82`): the ±0.05 scale
+        // `ChestUI.UpdateHover` (`ChestUI.cs:53-77`): the ±0.05 scale
         // animation with its clamps and the hover-start
-        // `SoundEngine.PlaySound(12)` (`:64`) — the helper returns the legacy
+        // `SoundEngine.PlaySound(12)` (`:59`) — the helper returns the legacy
         // id so the test pins it (the phase-2 `toggle_open` pattern).
         let mut app = flow_app(None, vec![], vec![]);
         let mut p = PanelState {
@@ -898,21 +915,21 @@ mod tests {
             audio: &mut app.audio,
             coin_slot: &mut app.coin_slot,
         };
-        // The static ctor's `new float[7]` (`ChestUI.cs:1306`): scale 0.0.
+        // The field initializer's `new float[7]` (`ChestUI.cs:43`): scale 0.0.
         assert_eq!(p.button_scales[BUTTON_RENAME], 0.0);
-        // Entering the rect is the edge: sound 12 (`:64`), +0.05.
+        // Entering the rect is the edge: sound 12 (`:59`), +0.05.
         assert_eq!(update_hover(&mut p, BUTTON_RENAME, true), 12);
         assert_eq!(p.button_scales[BUTTON_RENAME], 0.05);
         // Holding the hover ramps without another sound.
         assert_eq!(update_hover(&mut p, BUTTON_RENAME, true), 0);
         assert_eq!(p.button_scales[BUTTON_RENAME], 0.1);
-        // The ramp clamps at `buttonScaleMaximum` (`:68-71`).
+        // The ramp clamps at `buttonScaleMaximum` (`:63-66`).
         for _ in 0..20 {
             assert_eq!(update_hover(&mut p, BUTTON_RENAME, true), 0);
         }
         assert_eq!(p.button_scales[BUTTON_RENAME], BUTTON_SCALE_MAX);
         // Un-hovering decays 0.05 per frame, clamped at `buttonScaleMinimum`
-        // (`:76-80`) — never below 0.75, never another sound.
+        // (`:71-75`) — never below 0.75, never another sound.
         for _ in 0..30 {
             assert_eq!(update_hover(&mut p, BUTTON_RENAME, false), 0);
         }
@@ -924,9 +941,9 @@ mod tests {
 
     #[test]
     fn draw_name_text_follows_the_draw_name_chain() {
-        // `ChestUI.cs:110-141`: the edit text while `Main.editChest`
-        // (:111-114), else the stored name (:115-122), else the tile-style
-        // default (:124-140). The lang lock pins the manager for the
+        // `ChestUI.cs:106-153`: the edit text while `Main.editChest`
+        // (:106-109), else the stored name (:113-116), else the tile-style
+        // default (:119-135). The lang lock pins the manager for the
         // localized default (`Dead Man's Chest`, S1-P-i43).
         let _guard = crate::lang::test_lock().lock().unwrap_or_else(|e| e.into_inner());
         crate::lang::init(tr_core::localization::GameCulture::English);
@@ -940,21 +957,21 @@ mod tests {
 
     #[test]
     fn button_label_shows_save_while_editing() {
-        // `ChestUI.cs:221` — `Lang.inter[Main.editChest ? 47 : 61]`:
+        // `ChestUI.cs:215-216` — `Lang.inter[Main.editChest ? 47 : 61]`:
         // inter[47] "Save", inter[61] "Rename" (the en-US localization;
         // the dispatch's "Cancel" note was the pre-verification guess).
         assert_eq!(button_label(BUTTON_RENAME, false), Some("Rename"));
         assert_eq!(button_label(BUTTON_RENAME, true), Some("Save"));
-        // `Lang.inter[63]` (:224) — the cancel button's label never changes.
+        // `Lang.inter[63]` (:218) — the cancel button's label never changes.
         assert_eq!(button_label(BUTTON_RENAME_CANCEL, false), Some("Cancel"));
         assert_eq!(button_label(BUTTON_RENAME_CANCEL, true), Some("Cancel"));
     }
 
     #[test]
     fn text_blinker_toggles_every_twentieth_edit_frame() {
-        // `ChestUI.cs:175-183` — `++textBlinkerCount >= 20` flips
+        // `ChestUI.cs:170-178` — `++textBlinkerCount >= 20` flips
         // `textBlinkerState`; the caret draws only while the state is 1. The
-        // counter starts at 0/state 0 (`Main.cs:2287-2289`'s zero init), so
+        // counter starts at 0/state 0 (`Main.cs:2469-2471`'s zero init), so
         // the first 20 editing draws show no caret.
         let mut b = TextBlinker::default();
         assert!(!b.on);

@@ -115,8 +115,9 @@ pub fn skips_light_tint(string_color_id: i32) -> bool {
 }
 
 /// The `stringColor` an item sets (`Item.cs:30220-30255`): the string
-/// items 3293-3308 and `Item.cs:43716`'s 30. `None` = the item has no
-/// string colour (the plain white path).
+/// items 3293-3308 and the Strung Counterweight 5547's 30
+/// (`Item.cs:36980-36982`, the 1.4.5.8 line the old `43716` meant).
+/// `None` = the item has no string colour (the plain white path).
 pub fn string_color_for_item(kind: u16) -> Option<i32> {
     match kind {
         3305 => Some(28),
@@ -124,14 +125,14 @@ pub fn string_color_for_item(kind: u16) -> Option<i32> {
         3307 => Some(27),
         3308 => Some(13),
         3293..=3304 => Some(1 + kind as i32 - 3293),
-        43716 => Some(30),
+        5547 => Some(30),
         _ => None,
     }
 }
 
 /// One `FishingLine` segment (`Main.cs:28037-28045`'s per-segment draw
 /// state): the world position the slice's top-centre anchors at, the
-/// rotation (`Atan2(dy, dx) - π/2`) and the slice's length (`num5`).
+/// rotation (`Atan2(dy, dx) - 1.57f`) and the slice's length (`num5`).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct StringSegment {
     pub x: f32,
@@ -237,7 +238,7 @@ pub fn string_segments(
             }
         }
         // `:28036` — the rotation toward the (sagged) target.
-        let rot = dy.atan2(dx) - std::f32::consts::FRAC_PI_2;
+        let rot = dy.atan2(dx) - 1.57f32;
         segments.push(StringSegment {
             x: px,
             y: py,
@@ -316,7 +317,7 @@ mod tests {
         assert_eq!(string_color_for_item(3306), Some(14));
         assert_eq!(string_color_for_item(3307), Some(27));
         assert_eq!(string_color_for_item(3308), Some(13));
-        assert_eq!(string_color_for_item(43716), Some(30));
+        assert_eq!(string_color_for_item(5547), Some(30), "the Strung Counterweight");
         assert_eq!(string_color_for_item(3292), None);
     }
 
@@ -380,7 +381,7 @@ mod tests {
         assert_eq!(segs[0].len, 12.0);
         assert!(segs[3].len < 12.0 && segs[3].len > 0.0, "the -8f tail");
         for s in &segs {
-            assert!((s.rot + std::f32::consts::FRAC_PI_2).abs() < 0.2);
+            assert!((s.rot + 1.57).abs() < 0.2);
         }
         // 30 px: three points, the final length is `num6 - 8`.
         let partial = string_segments((0.0, 0.0), (30.0, 0.0), 0.0, 0.0, (0.0, 0.0));
@@ -399,7 +400,7 @@ mod tests {
     fn the_diagonal_string_rotates_with_the_direction() {
         let segs = string_segments((0.0, 0.0), (30.0, 30.0), 0.0, 0.0, (0.0, 0.0));
         assert!(!segs.is_empty());
-        let want = std::f32::consts::FRAC_PI_4 - std::f32::consts::FRAC_PI_2;
+        let want = std::f32::consts::FRAC_PI_4 - 1.57;
         for s in &segs {
             assert!(s.rot.is_finite());
         }

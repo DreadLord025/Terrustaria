@@ -1,8 +1,8 @@
 //! The crafting recipe table + the availability machine (M3-CRAFT-2):
 //! `Recipe` / `RecipeGroup` / `PlayerMeetsEnvironmentConditions` /
 //! `CollectItemsToCraftWithFrom` ported from `Recipe.cs` over the items the
-//! registry actually has. The full ~15k-line `SetupRecipes` extraction is a
-//! separate task (`tools/GenRecipes` candidate).
+//! registry actually has. The full `SetupRecipes` table is GENERATED into
+//! `recipes_gen.rs` by `tools/gen_recipes.py` (see [`RECIPES`]).
 //!
 //! Item ids reference [`crate::registry`]; station ids are `TileID` values the
 //! player must stand near (`Player.AdjTiles`, `Player.cs:35661`).
@@ -18,8 +18,10 @@
 //! player's bank `-2..=-5`; `useVoidBag`'s `bank4` is added too
 //! (`Recipe.cs:382-385`), so [`collect_owned`]/[`try_craft`] read the bank
 //! slot arrays through the same index space. `NearbyChests.GetBanksInRangeOf`'s
-//! nearby bank tiles / container projectiles (`Recipe.cs:388-394`) are still
-//! not part of the scan — their indices would ride the same arm.
+//! nearby bank tiles (`Recipe.cs:388-394`) ride the same arm (the `-2..=-5`
+//! container indices); its container-projectile half and the `-5` closed-Void-
+//! Bag guard (`NearbyChests.cs:118-129`) stay unported — they need state this
+//! scan does not carry.
 
 use std::collections::HashMap;
 
@@ -716,27 +718,47 @@ fn ingredient_discount(
 /// `NearbyChests.GetChestsInRangeOf`'s default range (`NearbyChests.cs:14`).
 pub(crate) const CHEST_RANGE_PX: f32 = 600.0;
 
-/// The world chest tiles the range scan counts (`GetChestsInRangeOf` walks
-/// `Main.chest[]` — the port scans the tile kinds instead): `TileID.Sets.
-/// BasicChest` = {21 `Containers`, 467 `Containers2`} (`TileID.cs:570`,
-/// `:671`/:1563). 341 is `LivingDemonFire` (`TileID.cs:1311`), a fire block,
-/// not a chest — the former `[21, 341]` pair never matched a real chest.
-pub(crate) const CHEST_TILES: [u16; 2] = [21, 467];
+/// The chest-bearing tile kinds the range scan's fast filter admits
+/// (`GetChestsInRangeOf` walks `Main.chest[]`; the authoritative "has a
+/// chest" test below is the store lookup): `TileID.Sets.BasicChest` =
+/// {21 `Containers`, 467 `Containers2`} (`TileID.cs:570`, `:671`/:1563) plus
+/// 88 `Dressers` (`TileID.cs:613`) — `WorldGen.PlaceDresserDirect` registers
+/// its chest in `Main.chest[]` (`WorldGen.cs:58473`), so a dresser anchors a
+/// chest too. 341 is `LivingDemonFire` (`TileID.cs:1311`), never a chest.
+pub(crate) const CHEST_TILES: [u16; 3] = [21, 467, 88];
+
+/// `NearbyChests.GetBanksInRangeOf`'s tile arm (`NearbyChests.cs:68-86`): the
+/// bank furniture kinds and the `Player.chest` container index each answers
+/// (`ContainerIndexToPlayerBank`, `:105-134`). The C# reads
+/// `Main.tile[j, k].type` with no `active()` test — the type is the gate.
+fn bank_tile_container(kind: u16) -> Option<i32> {
+    match kind {
+        29 => Some(-2),  // `TileID.PiggyBank` (`:70-72`)
+        97 => Some(-3),  // `TileID.Safe` (`:73-75`)
+        463 => Some(-4), // `TileID.DefendersForge` (`:76-78`)
+        491 => Some(-5), // `TileID.VoidVault` (`:79-81`)
+        _ => None,
+    }
+}
 
 /// The open container, the Void Bag and the tile chests whose center is
-/// within [`CHEST_RANGE_PX`] of the player's feet (`GetChestsInRangeOf(
-/// player.position)`, `Recipe.cs:395`), in the C#'s addition order
+/// within [`CHEST_RANGE_PX`] of the player's hitbox top-left
+/// (`GetChestsInRangeOf(player.position)`, `Recipe.cs:395`), in the C#'s addition order
 /// (`CollectItemsFromChests`, `:375-401`): the open container (`:377-380`,
 /// independent of the nearby toggle — a world chest store index `>= 0`, or
 /// the bank container index `-2..=-5` of `Player.chest`), then the Void
-/// Bag's `bank4` (`:382-385`, `-5`), then the nearby world chests in raster
-/// order (the vanilla iterates `Main.chest[]`'s instance order; the port has
-/// no instance registry — the deviation is recorded in `docs/ANALYSIS.md`).
+/// Bag's `bank4` (`:382-385`, `-5`), then the nearby bank tiles
+/// (`GetBanksInRangeOf`, `-2..=-5`, see [`bank_tile_container`]), then the
+/// nearby world chests in raster order (the vanilla iterates `Main.chest[]`'s
+/// instance order; the port has no instance registry — the deviation is
+/// recorded in `docs/ANALYSIS.md`).
 /// The negative container indices resolve through
 /// [`crate::bank::bank_for_chest`] in [`collect_owned`]/[`try_craft`].
-/// `NearbyChests.GetBanksInRangeOf`'s nearby bank tiles / container
-/// projectiles (`:388-394`) stay unported; their indices would ride the
-/// same arm.
+/// `NearbyChests.GetBanksInRangeOf`'s container-projectile half and the `-5`
+/// `ContainerIndexToPlayerBank` closed-Void-Bag guard
+/// (`NearbyChests.cs:118-129`) stay unported: the port has no
+/// `TryGetContainerIndex`, and the guard reads the `App` inventory — neither is
+/// part of this signature.
 /// The `!item2.chest.IsLockedOrInUse()` gate (`Recipe.cs:397`) drops locked
 /// chests and the chest another player is browsing — single-player: a chest
 /// other than the local player's own open one (`Chest.IsPlayerInChest`,
@@ -769,6 +791,26 @@ pub(crate) fn chests_in_range(
     }
     if !from_nearby {
         return out;
+    }
+    // `Recipe.cs:388-394` → `NearbyChests.GetBanksInRangeOf` (`:33-91`): the
+    // nearby bank tiles answer with the `-2..=-5` container indices, added
+    // BEFORE the world chests and deduped against `_recipeChests` (`:390`).
+    // The rect is `(range / 16 + 2)` tiles around `player.Center`'s tile
+    // (`:41-43`; `Utils.cs:1893`'s `(int)Coord >> 4`), inclusive both edges.
+    let (pcx, pcy) = player.center();
+    let bank_reach = (CHEST_RANGE_PX / 16.0 + 2.0) as i32;
+    let bcx = (pcx as i32) >> 4;
+    let bcy = (pcy as i32) >> 4;
+    for i in bcx - bank_reach..=bcx + bank_reach {
+        for j in bcy - bank_reach..=bcy + bank_reach {
+            let Some(t) = world.tile(i, j) else { continue };
+            let Some(idx) = bank_tile_container(t.kind) else {
+                continue;
+            };
+            if !out.contains(&idx) {
+                out.push(idx);
+            }
+        }
     }
     let px = player.x;
     let py = player.y;
@@ -858,8 +900,10 @@ pub(crate) fn collect_owned(
 
 /// `Recipe.PlayerMeetsEnvironmentConditions` (`Recipe.cs:322-358`): the
 /// stations (with the `TileCountsAs` inheritance), the liquid flags and the
-/// biome zones. `needTorchGodsFavor`/`needMechdusa` have no port systems (the
-/// torch-god event, the getfixedboi seed) — no subset recipe sets them.
+/// biome zones. Three rows set `needTorchGodsFavor`/`needMechdusa` (5573
+/// TorchGodPotion, 5638 MusicBoxTorchGod, 5334 MechdusaSummon); the gates are
+/// applied by `Gates`/`gates_allow`, not here — the torch-god/mechdusa unlock
+/// triggers themselves are not yet modelled.
 pub(crate) fn meets_environment(recipe: &Recipe, adj: &Adjacent, zones: &Zones) -> bool {
     recipe
         .stations
@@ -1083,8 +1127,8 @@ pub(crate) fn available_with_gates(
 /// finds its new position (`:479-486`), and the two clamps (`:487-494`) pin
 /// a stale focus to the last row, or to 0 when the list emptied. The C#
 /// array is zero-filled past `numAvailableRecipes` (`ClearAvailableRecipes`
-/// `:468-475`), so an out-of-range old focus reads recipe 0 — which never
-/// enters the available list (`:248-251` breaks on `createItem.type == 0`)
+/// `:468-475`), so an out-of-range old focus reads the zero-filled recipe 0
+/// (the Torch row) — the walk simply won't find it unless it is available —
 /// and falls through to the clamps; the caller passes 0 for that case.
 pub(crate) fn try_refocusing_recipe(available: &[usize], old_recipe: usize, focus: i32) -> i32 {
     let mut focus = focus;
@@ -1425,9 +1469,11 @@ pub(crate) fn try_craft(
 }
 
 /// The full recipe table - GENERATED from the decompiled `Recipe.cs`
-/// `SetupRecipes` (1.4.5.8) by `tools/gen_recipes.py` (2764 rows: the main
-/// body, the furniture helpers, the critter statues, the loop ranges and the
-/// derived reverse platform/wall recipes, in the C# registration order).
+/// `SetupRecipes` (decompiler tree 1.4.6.2; the port targets 1.4.5.8) by
+/// `tools/gen_recipes.py` (3603 rows: 3292
+/// authored + 311 derived reverse — the main body, the furniture helpers, the
+/// critter statues, the loop ranges and the derived reverse platform/wall
+/// recipes, in the C# registration order).
 /// Do not edit by hand - rerun the generator.
 pub(crate) static RECIPES: &[Recipe] = include!("recipes_gen.rs");
 
@@ -1686,8 +1732,9 @@ mod tests {
     #[test]
     fn test_dw_1_1_table_integrity() {
         // Every create/required item id resolves in the registry; counts are
-        // positive; group entries' authored items are group members; no
-        // duplicate create ids; the maxRequirements cap.
+        // positive; group entries' authored items are group members; the
+        // maxRequirements cap (the create ids are NOT unique — the variant
+        // rows repeat them).
         assert!(!RECIPES.is_empty());
         let mut seen = Vec::new();
         for r in RECIPES {
@@ -1798,8 +1845,8 @@ mod tests {
         // `RequiredItemEntry.Matches` (`Recipe.cs:36-43`).
         let req = Requirement::group(9, RecipeGroups::WOOD, 10);
         assert!(req.matches(9));
-        assert!(req.matches(619), "Rich Mahogany");
-        assert!(req.matches(2503), "Palm Wood");
+        assert!(req.matches(619), "Ebonwood");
+        assert!(req.matches(2503), "Boreal Wood");
         assert!(!req.matches(3), "Stone is not wood");
         let plain = Requirement::item(23, 1);
         assert!(plain.matches(23));
@@ -1809,8 +1856,9 @@ mod tests {
     #[test]
     fn station_inheritance_walks_the_counts_as_chain() {
         // `Recipe.SetupTileInheritance` (`Recipe.cs:559-571`) +
-        // `Player.SetAdjTile`'s recursion: near a work bench (17) satisfies a
-        // sawmill (215) requirement; the 302→17→215 walk covers three hops.
+        // `Player.SetAdjTile`'s recursion: near a furnace (17) satisfies a
+        // campfire (215) requirement; the 302 (Glass Kiln)→17 (Furnace)→215
+        // (Campfire) walk covers three hops.
         assert!(satisfies_station(17, 17));
         assert!(satisfies_station(215, 17));
         assert!(satisfies_station(215, 302));
@@ -1844,7 +1892,7 @@ mod tests {
         let wb = recipe_by_create(36);
         let inv = inv_with(&[(9, 10)]);
         assert!(can_craft(&inv, &empty_equip(), &[], &no_banks(), &[], wb, &adj, &zones));
-        // Not enough wood -> false. Rich Mahogany (619) does NOT substitute -
+        // Not enough wood -> false. Ebonwood (619) does NOT substitute -
         // the bench row has no group (`Recipe.cs:4751-4754`).
         let inv = inv_with(&[(9, 9)]);
         assert!(!can_craft(&inv, &empty_equip(), &[], &no_banks(), &[], wb, &adj, &zones));
@@ -1857,7 +1905,7 @@ mod tests {
         assert!(can_craft(&inv, &empty_equip(), &[], &no_banks(), &[], torch, &adj, &zones));
         let inv = inv_with(&[(23, 1), (619, 1)]);
         assert!(can_craft(&inv, &empty_equip(), &[], &no_banks(), &[], torch, &adj, &zones));
-        // 1 gel + a mix of two woods: the group fold reaches 1.
+        // 1 gel and no wood: the wood group stays empty.
         let inv = inv_with(&[(23, 1)]);
         assert!(!can_craft(&inv, &empty_equip(), &[], &no_banks(), &[], torch, &adj, &zones));
     }
@@ -1965,7 +2013,8 @@ mod tests {
     #[test]
     fn the_chest_range_scan_finds_tile_chests_in_600px() {
         // `NearbyChests.GetChestsInRangeOf` (`NearbyChests.cs:10-31`): the
-        // chest center within 600 px of the player's feet.
+        // chest center within 600 px of the player's hitbox top-left
+        // (`player.position`).
         let mut w = World::new("t".into(), 120, 120);
         let mut p = Player::spawn(&w);
         p.x = 40.0 * 16.0;
@@ -1990,12 +2039,70 @@ mod tests {
                 max_items: DEFAULT_MAX_ITEMS as usize,
                 ..Default::default()
             },
+            // The (80,80) tile is inside the scan rectangle but beyond the
+            // distance gate: without its store entry the radius test below
+            // could never fail (`a09-C04-1`).
+            WorldChest {
+                tile: (80, 80),
+                slots: Vec::new(),
+                name: String::new(),
+                max_items: DEFAULT_MAX_ITEMS as usize,
+                ..Default::default()
+            },
         ];
         let found = chests_in_range(&w, &p, &chests, true, false);
         assert_eq!(found.len(), 2, "the far chest (80,80) is out of 600 px");
+        assert!(
+            !found.iter().any(|&i| chests[i as usize].tile == (80, 80)),
+            "the distance gate drops the (80,80) chest"
+        );
         assert!(found.iter().any(|&i| chests[i as usize].tile == (45, 45)));
         // The toggle off: an empty list (`Player.Settings.CraftFromNearbyChests`).
         assert!(chests_in_range(&w, &p, &chests, false, false).is_empty());
+    }
+
+    #[test]
+    fn the_bank_tiles_in_range_ride_the_container_indices() {
+        // `NearbyChests.GetBanksInRangeOf` (`NearbyChests.cs:61-91`): the
+        // bank tiles 29/97/463/491 map to `Player.chest`'s -2..=-5 in the
+        // `(600/16 + 2)`-tile rect around `player.Center`, deduped against the
+        // containers already added (`Recipe.cs:390`).
+        let mut w = World::new("t".into(), 120, 120);
+        let mut p = Player::spawn(&w);
+        p.x = 40.0 * 16.0;
+        p.y = 40.0 * 16.0;
+        for (x, kind) in [(45i32, 29u16), (46, 97), (47, 463), (48, 491)] {
+            let i = w.index(x, 45);
+            w.tiles[i].kind = kind;
+            w.tiles[i].flags |= tr_core::tile::FLAG_ACTIVE;
+        }
+        // A Piggy Bank tile outside the rect (the scan spans x 1..=79 here).
+        let far = w.index(100, 45);
+        w.tiles[far].kind = 29;
+        w.tiles[far].flags |= tr_core::tile::FLAG_ACTIVE;
+        assert_eq!(chests_in_range(&w, &p, &[], true, false), [-2, -3, -4, -5]);
+        // The open container is added first (`:377-380`); the tile arm dedupes.
+        p.chest = -2;
+        assert_eq!(chests_in_range(&w, &p, &[], true, false), [-2, -3, -4, -5]);
+        // The nearby toggle off: only the open container is left. `Recipe.cs:378-381`
+        // gates `_recipeChests.Add(player.GetCurrentContainer())` on `player.chest
+        // != -1` alone — NOT on `Player.Settings.CraftFromNearbyChests` (that guard
+        // starts at `:386`), and `GetCurrentContainer` answers the open bank
+        // (`Player.cs:33814-33821`, `-2 => bank`). So with `p.chest == -2` the
+        // toggle-off list is `[-2]`, not empty.
+        assert_eq!(
+            chests_in_range(&w, &p, &[], false, false),
+            [-2],
+            "the open bank stays a craft source with the nearby toggle off"
+        );
+        // Closed container + toggle off: nothing at all. The nearby bank tiles
+        // live entirely inside `if (Player.Settings.CraftFromNearbyChests)`
+        // (`Recipe.cs:386-402` → `NearbyChests.GetBanksInRangeOf`).
+        p.chest = -1;
+        assert!(
+            chests_in_range(&w, &p, &[], false, false).is_empty(),
+            "no open container and the toggle off = no chest sources"
+        );
     }
 
     #[test]
@@ -3272,20 +3379,26 @@ mod tests {
 
     /// WRONG A — the nearby-chest scan's tile kinds are `TileID.Sets.
     /// BasicChest` = {21 Containers, 467 Containers2} (`TileID.cs:570`,
-    /// `:671`/:1563). 341 is `LivingDemonFire` (`TileID.cs:1311`), a fire
-    /// block, not a chest — the former `[21, 341]` pair never matched a real
-    /// chest. `GetChestsInRangeOf` walks `Main.chest[]` (`NearbyChests.cs:18-28`),
-    /// whose world-chest tiles are exactly the BasicChest pair.
+    /// `:671`/:1563) plus 88 `Dressers` (`TileID.cs:613`): a dresser also
+    /// registers its chest in `Main.chest[]` (`WorldGen.cs:58473`), so it is a
+    /// craft source. 341 is `LivingDemonFire` (`TileID.cs:1311`), a fire
+    /// block, not a chest. `GetChestsInRangeOf` walks `Main.chest[]`
+    /// (`NearbyChests.cs:18-28`), so the store lookup is the authority.
     #[test]
-    fn the_nearby_scan_matches_the_basic_chest_tile_kinds() {
-        assert_eq!(CHEST_TILES, [21, 467], "TileID.Sets.BasicChest (TileID.cs:570)");
+    fn the_nearby_scan_matches_the_chest_anchor_kinds() {
+        assert_eq!(
+            CHEST_TILES,
+            [21, 467, 88],
+            "BasicChest (TileID.cs:570) + Dressers (:613)"
+        );
         let mut w = World::new("t".into(), 120, 120);
         let mut p = Player::spawn(&w);
         p.x = 40.0 * 16.0;
         p.y = 40.0 * 16.0;
-        // A Containers2 (467) chest tile in reach, and a LivingDemonFire (341)
-        // tile beside it — the fire is NOT a chest and must not answer.
-        for (x, kind) in [(45i32, 467u16), (46, 341)] {
+        // A Containers2 (467) chest tile, a Dressers (88) tile and a
+        // LivingDemonFire (341) tile in reach — only the first two anchor a
+        // chest record; the fire is NOT a chest and must not answer.
+        for (x, kind) in [(45i32, 467u16), (46, 88), (47, 341)] {
             let i = w.index(x, 45);
             w.tiles[i].kind = kind;
             w.tiles[i].flags |= tr_core::tile::FLAG_ACTIVE;
@@ -3307,24 +3420,29 @@ mod tests {
             },
         ];
         let found = chests_in_range(&w, &p, &chests, true, false);
-        assert_eq!(found.len(), 1, "only the 467 chest answers, not the 341 fire");
+        assert_eq!(
+            found.len(),
+            2,
+            "the 467 chest and the 88 dresser answer, not the record-less 341 fire"
+        );
         assert_eq!(chests[found[0] as usize].tile, (45, 45));
+        assert_eq!(chests[found[1] as usize].tile, (46, 45));
     }
 
     /// WRONG B — the ingredient drain is one flat slot-order pass matching
     /// `RequiredItemEntry.Matches` (`ConsumeItemsFrom`,
     /// `CraftingRequests.cs:258-290`), NOT a per-member walk. When member[1]
-    /// (RichMahogany 619) sits in an EARLIER slot than member[0] (Wood 9), the
+    /// (Ebonwood 619) sits in an EARLIER slot than member[0] (Wood 9), the
     /// C# drains the earlier slot first; the former per-member walk drained all
     /// of member[0] (Wood) before touching member[1], emptying the wrong slots.
     #[test]
     fn the_group_drain_walks_slots_in_index_order_not_members() {
         // The torch (8): 1 Gel + 1 of any wood (`Recipe.cs:610-615`, the Wood
-        // group). Stock: slot1 RichMahogany x5 (member[1]) FIRST, slot2 Wood x5
+        // group). Stock: slot1 Ebonwood x5 (member[1]) FIRST, slot2 Wood x5
         // (member[0]) SECOND. Craft two torches -> need 2 wood.
         let mut inv = [crate::item::EMPTY_SLOT; INV];
         inv[0] = chest_slot(23, 2); // Gel
-        inv[1] = chest_slot(619, 5); // RichMahogany (member[1]) FIRST
+        inv[1] = chest_slot(619, 5); // Ebonwood (member[1]) FIRST
         inv[2] = chest_slot(9, 5); // Wood (member[0]) SECOND
         let mut equip = empty_equip();
         let mut chests: Vec<WorldChest> = Vec::new();
@@ -3345,11 +3463,11 @@ mod tests {
             2,
         );
         assert_eq!(made.len(), 2);
-        // Slot-order: slot1 RichMahogany drains 2 (leaves 3), slot2 Wood untouched.
-        assert_eq!(count_kind(&inv, 619), 3, "the FIRST slot (RichMahogany) drained");
+        // Slot-order: slot1 Ebonwood drains 2 (leaves 3), slot2 Wood untouched.
+        assert_eq!(count_kind(&inv, 619), 3, "the FIRST slot (Ebonwood) drained");
         assert_eq!(count_kind(&inv, 9), 5, "the later Wood slot untouched");
         // The per-member walk would have drained Wood (member[0]) first,
-        // leaving RichMahogany x5 + Wood x3 — the opposite.
+        // leaving Ebonwood x5 + Wood x3 — the opposite.
     }
 
     /// WRONG C — the nearby scan drops the locked / in-use chest
@@ -3570,7 +3688,7 @@ mod tests {
         assert!(!plain.matches(21));
         let wood = Requirement::group(9, RecipeGroups::WOOD, 10);
         assert!(wood.matches(9));
-        assert!(wood.matches(5215), "the LAST member (Shadewood) matches");
+        assert!(wood.matches(5215), "the LAST member (AshWood) matches");
         assert!(!wood.matches(22), "a non-member never matches");
         // The group branch reads membership only — the authored item id is
         // not consulted (the C# stores the group, not an item, in the entry).
@@ -3597,7 +3715,7 @@ mod tests {
             RecipeGroups::WOOD,
             "the wood entry is group-expanded"
         );
-        // Palm Wood (2503) is the second-to-last member — the craft works
+        // Boreal Wood (2503) is the second-to-last member — the craft works
         // with no plain Wood (9) in stock at all.
         let inv = inv_with(&[(23, 1), (2503, 1)]);
         assert!(

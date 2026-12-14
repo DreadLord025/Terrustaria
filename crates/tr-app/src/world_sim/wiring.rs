@@ -2184,8 +2184,6 @@ mod tests {
                 wet_count: 0,
                 splash_due: None,
                 repulsion_brake: false,
-                repulsed: false,
-                pending_splash: None,
                 prefix: 0,
                 pos: Vec2::new(160.0, 320.0),
                 vel: Vec2::ZERO,

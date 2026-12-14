@@ -2333,7 +2333,11 @@ mod tests {
     struct Recorder {
         ranges: Vec<(i32, i32)>,
         floats: usize,
-        /// The value every range draw returns (the gate-forcing knob).
+        /// The value every range draw returns verbatim (the gate-forcing
+        /// knob). Keep it inside the drawn `[min, max)` — roll 0 is only
+        /// valid for the `Next(n)` gates, while e.g. `Next(1, 10)` is
+        /// 1..9, so an out-of-domain roll would feed the emitter an
+        /// impossible value.
         roll: i32,
     }
     impl Recorder {
@@ -2801,15 +2805,16 @@ mod tests {
         let c = ctx(&w);
         let p = slot(Vec2::new(100.0, 100.0), Vec2::new(4.0, 0.0));
         let mut dust = DustPool::new();
-        let mut rng = Recorder::new(0);
+        let mut rng = Recorder::new(1);
         venom_arrow_dust(&p, &mut rng, &mut dust, &c, &w);
         assert_eq!(live(&dust), 1);
         assert_eq!(dust.slot(0).dust_type, 171);
         assert!(dust.slot(0).no_gravity);
         assert!((dust.slot(0).fade_in - 1.5).abs() < 1e-6);
         assert!(rng.ranges.contains(&(1, 10)), "the scale draw");
-        // roll 0 → Next(1,10) returns 0 → scale 0 (the C# draw range).
-        assert!((dust.slot(0).scale - 0.0).abs() < 1e-6);
+        // roll 1 → Next(1,10) is 1..9 → scale = 1 * 0.1 = 0.1
+        // (`Projectile.cs:55955` — the C# scale is never 0).
+        assert!((dust.slot(0).scale - 0.1).abs() < 1e-6);
     }
 
     /// W4-g63 — the 120 Frost trail: dust 67 at position − velocity,
@@ -3100,11 +3105,13 @@ mod tests {
         let c = ctx(&w);
         let p = slot(Vec2::new(100.0, 100.0), Vec2::new(4.0, 0.0));
         let mut dust = DustPool::new();
-        let mut rng = Recorder::new(0);
+        let mut rng = Recorder::new(1);
         smoke_bomb_burst(&p, &mut rng, &mut dust, &c, &w);
         assert_eq!(rng.ranges[0], (1, 3), "the count draw first");
-        // roll 0 → Next(1,3) returns 0 → 0 dusts (the C# count is the
-        // draw value, 0..2). Verify the count gate draws.
+        // roll 1 → Next(1,3) is 1..2 → one dust (`Projectile.cs:25137`:
+        // the count is the draw value, never 0). Verify the count gate
+        // draws.
+        assert_eq!(live(&dust), 1, "one dust for the count");
         assert!(rng.ranges.contains(&(1, 3)));
     }
 

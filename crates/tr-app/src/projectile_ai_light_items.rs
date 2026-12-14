@@ -43,11 +43,12 @@
 //!   (`:27130-27134`). The stick itself is `HandleMovement`'s aiStyle-33
 //!   block (`:18619-18634`): wet → `position += lastVelocity / 2`, dry →
 //!   `+= lastVelocity`, `velocity *= 0`, `localAI[0] = 1`.
-//! * **aiStyle 170** (`AI_170_FairyGlowstick`, `Projectile.cs:45662-45716`):
+//! * **aiStyle 170** (`AI_170_FairyGlowstick`, `Projectile.cs:46478-46534`):
 //!   the fairy's post-bounce hover — the Item28 one-shot + X-zero
-//!   (`:45670-45675`), the 4-frame animation (`:45676-45685`), the 10-tick
-//!   solid-tile repulsion field (`:45686-45708`), the `×0.95` drag and the
-//!   <1 snap-to-zero (`:45709-45715`).
+//!   (`:46486-46491`), the 4-frame animation (`:46492-46501`), the 10-tick
+//!   solid-tile repulsion field (`:46502-46526`, the edge cells non-solid via
+//!   `WorldGen.SolidTile`'s try/catch), the `×0.95` drag and the
+//!   <1 snap-to-zero (`:46527-46533`).
 //!
 //! RNG by construction (ANALYSIS "The light-item projectile family"):
 //! - The AI arms draw ZERO `Main.rand` on the UNWIRED path (the dust spawns
@@ -77,7 +78,7 @@
 //! Deliberate skips (ANALYSIS): dust (the flare trail + the fairy's), the
 //! spelunker spot helper, `netUpdate`,
 //! Deliberate skips (ANALYSIS): dust (the flare trail + the fairy's), sound
-//! (the fairy's Item28 `:45672`), `netUpdate`,
+//! (the fairy's Item28 `:46488`), `netUpdate`,
 //! the wet movement half (the slot carries no liquid-wet flags — the dry
 //! integrate stands, the `wet` stick branch folds dry), the inner
 //! `SlopeCollision` passes (`correctSlopeCollision` is false for these kinds
@@ -488,8 +489,8 @@ fn light_bounce(p: &mut Projectile, last: Vec2) {
     }
 }
 
-/// `AI_170_FairyGlowstick` (`Projectile.cs:45662-45716`): the post-bounce
-/// hover. The Item28 sound (`:45672`) is the documented skip; the X-zero +
+/// `AI_170_FairyGlowstick` (`Projectile.cs:46478-46534`): the post-bounce
+/// hover. The Item28 sound (`:46488`) is the documented skip; the X-zero +
 /// `ai[1] = 2` latch, the 4-frame animation, the 10-tick solid-tile repulsion
 /// field, the `×0.95` drag and the <1 snap-to-zero are 1:1. The movement
 /// half stays [`light_movement`]'s (the C# runs HandleMovement after AI()
@@ -500,15 +501,15 @@ fn fairy_glowstick_hover(p: &mut Projectile, world: &World) {
     let cy = p.pos.y + p.h * 0.5;
     let px = (cx / 16.0) as i32;
     let py = (cy / 16.0) as i32;
-    // `:45670-45675` — the one-shot: `ai[1] == 1` plays SoundID.Item28 at
-    // base.position (S1-E-21h d76, `:45672` — BEFORE the X-zero/latch), then
+    // `:46486-46491` — the one-shot: `ai[1] == 1` plays SoundID.Item28 at
+    // base.position (S1-E-21h d76, `:46488` — BEFORE the X-zero/latch), then
     // zeroes X and latches 2.
     if p.ai[1] == 1.0 {
         p.wants_sound = Some((2, 28, p.pos.x, p.pos.y, 0.0, 1.0));
         p.vel.x = 0.0;
         p.ai[1] = 2.0;
     }
-    // `:45676-45685` — the 4-frame animation (`Main.projFrames[870] = 4`,
+    // `:46492-46501` — the 4-frame animation (`Main.projFrames[870] = 4`,
     // `Main.cs:8667`).
     p.frame_counter += 1;
     if p.frame_counter > 4 {
@@ -518,7 +519,7 @@ fn fairy_glowstick_hover(p: &mut Projectile, world: &World) {
             p.frame = 0;
         }
     }
-    // `:45686-45708` — the repulsion field: every 10th tick while moving
+    // `:46502-46526` — the repulsion field: every 10th tick while moving
     // (`velocity.Length() > 1`), the ±10-cell solid scan sums the
     // away-from-tile vectors weighted `(10 - dist) * 3`, averaged over the
     // count; a sum longer than 1 becomes the new velocity.
@@ -527,9 +528,11 @@ fn fairy_glowstick_hover(p: &mut Projectile, world: &World) {
         let mut count = 0;
         for i in px - 10..=px + 10 {
             for j in py - 10..=py + 10 {
-                // `WorldGen.SolidTile(i, j)` (`:45692`) — out-of-world reads
-                // solid (`:70115-70117`), the port's `solid_tile` matches.
-                if crate::projectile::solid_tile(world, i, j) {
+                // `WorldGen.SolidTile(i, j)` (`:46508`; `WorldGen.cs:70872-70892`)
+                // — the C# try/catch answers `false` for an out-of-world index,
+                // hence the `in_bounds` guard (the shared `solid_tile` reads a
+                // missing tile as solid for its other callers).
+                if world.in_bounds(i, j) && crate::projectile::solid_tile(world, i, j) {
                     let v = Vec2::new(px as f32 - i as f32, py as f32 - j as f32);
                     let len = v.length();
                     let dir = if len > 0.0 { v / len } else { Vec2::ZERO };
@@ -545,7 +548,7 @@ fn fairy_glowstick_hover(p: &mut Projectile, world: &World) {
             p.vel = sum;
         }
     }
-    // `:45709-45715` — the drag, the rotation reset, the <1 snap-to-zero.
+    // `:46527-46533` — the drag, the rotation reset, the <1 snap-to-zero.
     p.vel *= 0.95;
     p.rot = 0.0;
     if p.vel != Vec2::ZERO && p.vel.length() < 1.0 {
@@ -939,12 +942,12 @@ mod tests {
         assert_eq!(p.vel, Vec2::new(-4.0, 2.0));
         assert_eq!(p.ai[1], 1.0);
         // The next head tick routes to the hover: ai[1] == 1 zeroes X and
-        // latches 2 (`:45670-45675`).
+        // latches 2 (`:46486-46491`).
         let w = air();
         fairy_glowstick_hover(&mut p, &w);
         assert_eq!(p.vel.x, 0.0);
         assert_eq!(p.ai[1], 2.0);
-        // S1-E-21h d76 (`:45672`): the one-shot queues Item28 at base.position.
+        // S1-E-21h d76 (`:46488`): the one-shot queues Item28 at base.position.
         assert_eq!(
             p.wants_sound,
             Some((2, 28, p.pos.x, p.pos.y, 0.0, 1.0)),

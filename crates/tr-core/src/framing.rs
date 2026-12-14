@@ -226,6 +226,38 @@ impl Nb {
     }
 }
 
+/// `WorldGen.GetTileMergeCulling` + `TileMergeCullCache.Cull`
+/// (`WorldGen.cs:86349-86368`, `:3965-4000`): with echo blocks HIDDEN
+/// (`!Main.ShouldShowInvisibleBlocksAndWalls()`), a neighbour whose
+/// `invisibleBlock()` differs from the centre's is dropped from the merge
+/// slots (`-1`), so an echo-hidden block never merges with a visible one.
+/// The port stores the Echo bit in the world extras byte
+/// (`World::invisible_block`); an out-of-bounds/null neighbour is never culled
+/// (`tileTopCache != null`).
+fn cull_invisible_slots(n: &mut [i32; 8], world: &World, x: i32, y: i32) {
+    /// `up, down, left, right, upLeft, upRight, downLeft, downRight`.
+    const OFFSETS: [(i32, i32); 8] = [
+        (0, -1),
+        (0, 1),
+        (-1, 0),
+        (1, 0),
+        (-1, -1),
+        (1, -1),
+        (-1, 1),
+        (1, 1),
+    ];
+    let centre = world.invisible_block(x, y);
+    for (slot, (dx, dy)) in n.iter_mut().zip(OFFSETS) {
+        let (nx, ny) = (x + dx, y + dy);
+        if *slot < 0 || nx < 0 || ny < 0 || nx >= world.width || ny >= world.height {
+            continue;
+        }
+        if world.invisible_block(nx, ny) != centre {
+            *slot = -1;
+        }
+    }
+}
+
 /// `TileMergeAttempt(myType, lookfor, ref …)` — the eight-slot int overload
 /// (WorldGen.cs:81035): every slot equal to `lookfor` becomes `myType`.
 fn merge_eq(n: &mut Nb, my: i32, lookfor: i32) {
@@ -252,6 +284,50 @@ fn is_grass_family(num: u16) -> bool {
         || td::TILE_MOSS.has(num)
         || td::SET_NEEDS_GRASS_FRAMING.has(num)
         || td::SET_TILE_MOSS_BRICK.has(num)
+}
+
+/// The `exclude` argument of the `TileMergeAttempt` overloads
+/// (`WorldGen.cs:82616-82686`). The generated `td::merges` relation resolves
+/// only `lookfor` (`tools/GenTileData/Program.cs:368`), so every excluded id
+/// must be filtered here: without it IceBlock 161 folds SnowBlock 147 (and
+/// cobweb 51 folds every `tileNoAttach` neighbour) before the `-2` transition
+/// arms below can ever match, so those blend arms went dead (a16-fr3-1).
+#[inline]
+fn merge_excluded(me: i32, other: i32) -> bool {
+    let (me, other) = (me as u16, other as u16);
+    match me {
+        // `TileMergeAttempt(num, Main.tileBrick, TileID.Sets.DontMergeWithSnow)`
+        // — `WorldGen.cs:83029`; `TileID.cs:193` = {161, 200, 163, 164, 224,
+        // 170, 738}.
+        147 => matches!(other, 161 | 200 | 163 | 164 | 224 | 170 | 738),
+        // `TileMergeAttempt(num, Main.tileBrick, TileID.Sets.Snow)`
+        // — `WorldGen.cs:83035`, `:83041`; `TileID.cs:291` = {147}.
+        161 | 163 | 164 | 200 | 738 => other == 147,
+        // `TileMergeAttempt(num, Main.tileBrick, TileID.Sets.IcesSnow)`
+        // — `WorldGen.cs:83038`; `TileID.cs:297`.
+        162 => matches!(other, 161 | 200 | 163 | 164 | 147),
+        // `TileMergeAttempt(num, Main.tileBrick, 53)` — `WorldGen.cs:83044`.
+        747 => other == 53,
+        // `TileMergeAttempt(num, Main.tileBrick, TileID.Sets.Mud)`
+        // — `WorldGen.cs:83055`; `TileID.cs:287` = {59}. The mud base must
+        // survive so the grass chains can compare against it.
+        60 | 70 | 661 | 662 => other == 59,
+        // `TileMergeAttempt(num, Main.tileBrick, TileID.Sets.Ash)`
+        // — `WorldGen.cs:83058`; `TileID.cs:289` = {57}.
+        633 => other == 57,
+        // `TileMergeAttempt(num, TileID.Sets.AllTiles, Main.tileNoAttach)`
+        // — `WorldGen.cs:83579`: cobweb 51 joins every kind that is not a
+        // no-attach tile.
+        51 => crate::torch::no_attach_pub(other),
+        // The 4-ref (side-only) calls of the later switch. Their rows land in
+        // `td::merges` with the wrong arity, and the 60/211 pair with the
+        // wrong framed tile (`ResolveMy` takes the literal `59`, not the
+        // `case` id), so they are kept out of the eight-slot directed pass and
+        // re-applied on the sides only: `WorldGen.cs:83504` (59 <- Dirt, below
+        // the rock layer), `:83508` (211 <- 60), `:83516` (60 <- 211).
+        59 => matches!(other, 0 | 668 | 211),
+        _ => false,
+    }
 }
 
 /// The `-2` side/corner transition tables of `TileFrameCosmetic`
@@ -415,10 +491,16 @@ fn grass_frame_of(x: i32, y: i32, num: i32, variant: usize, n: &mut Nb) -> (i16,
     // `TileMergeAttempt(0, TileID.Sets.Dirt, …)` (WorldGen.cs:81516): every
     // dirt-family neighbour counts as plain dirt before the type logic.
     merge_set(n, 0, |v| td::SET_DIRT.has(v));
-    // Per-type pre-merges of the big `switch (num)` (WorldGen.cs:82004-82006):
-    // only jungle grass has a case among the grass ids.
+    // Per-type pre-merges of the big `switch (num)` (`WorldGen.cs:83516`):
+    // only jungle grass has a case among the grass ids, and it is the 4-ref
+    // (side-only) overload — a 211 neighbour on a SIDE becomes the mud base
+    // 59; the corners stay untouched (a16-fr1-1).
     if num == 60 {
-        merge_eq(n, 59, 211);
+        for v in n.sides() {
+            if *v == 211 {
+                *v = 59;
+            }
+        }
     }
     // Moss/brick vs dirt (WorldGen.cs:82131-82142; the dirt/stone arms concern
     // other tiles and stay in the generic path).
@@ -1251,7 +1333,7 @@ pub fn frame_of_variant(world: &World, x: i32, y: i32, variant: usize) -> Option
         return None;
     }
     // B19: the five liquid-drip kinds became frame-important at boot
-    // (`Main.cs:9491-9496`); their draw arm only emits drops
+    // (`Main.cs:9777-9782`); their draw arm only emits drops
     // (`TileDrawing.cs:688-694`) and never reads a frame, so the canonical
     // frame is 0/0. Saves written before the boot-statics fix framed them as
     // ordinary blocks — returning 0/0 here lets `frame_world` heal them on
@@ -1334,9 +1416,13 @@ pub fn frame_of_variant(world: &World, x: i32, y: i32, variant: usize) -> Option
     // C# orders :81731+ after :81562-81700. The only order-sensitive arm is the
     // half-brick own-side test at :81685-81694: half-brick 147 next to full 38
     // must already read `left == 147` (C# case 147 folds the brick), not the raw
-    // 38. Grass ids return into `grass_frame_of` before the generic families,
-    // so the directed phase is skipped for them there (that path re-runs its own
-    // `TileMergeAttempt(0, Dirt)` + chains).
+    // 38. The directed phase runs for EVERY tile, grass included: the C#
+    // pre-merge (`TileMergeAttempt(num, Main.tileBrick, …)`, `WorldGen.cs:83047`)
+    // has no grass gate, and every grass id is `Main.tileBrick` (`merges(2,1)`,
+    // `merges(2,38)`, `merges(2,59)`, …), so grass enters `grass_frame_of` with
+    // the folded slots exactly like the C# grass chains (a16-fr1-1). The
+    // per-call `exclude` sets the generator cannot carry are applied by
+    // `merge_excluded` (a16-fr3-1).
     let mut dir = [
         up,
         down,
@@ -1347,17 +1433,19 @@ pub fn frame_of_variant(world: &World, x: i32, y: i32, variant: usize) -> Option
         dl.map_or(-1, neighbour),
         dr.map_or(-1, neighbour),
     ];
-    if !is_grass_family(me) {
-        for v in dir.iter_mut() {
-            if *v >= 0 && *v != num && td::merges(me, *v as u16) {
-                *v = num;
-            }
+    for v in dir.iter_mut() {
+        if *v >= 0
+            && *v != num
+            && td::merges(me, *v as u16)
+            && !merge_excluded(num, *v)
+        {
+            *v = num;
         }
-        up = dir[0];
-        down = dir[1];
-        left = dir[2];
-        right = dir[3];
     }
+    up = dir[0];
+    down = dir[1];
+    left = dir[2];
+    right = dir[3];
 
     // `WorldGen.cs:81562-81700` — the pre-merge block that runs after the
     // directed phase and before the per-type/grass switches. It operates on the
@@ -1487,19 +1575,25 @@ pub fn frame_of_variant(world: &World, x: i32, y: i32, variant: usize) -> Option
     // carry the pre-merge block's writes; the corners keep the directed-phase
     // verdicts from `dir` (the pre-merge block never touches corners).
     let n = [up, down, left, right, dir[4], dir[5], dir[6], dir[7]];
-    // The grass family branches off here with the raw neighbour types
-    // (WorldGen.cs:82184): its chains compare against the bare base-dirt id,
-    // which the generic merges below would fold away.
+    // The grass family branches off here with the neighbour types the directed
+    // phase left (`WorldGen.cs:82184`): its chains compare against the bare
+    // base-dirt id, which the generic merges below would fold away.
     if is_grass_family(me) {
+        // `WorldGen.cs:83726` — the grass path culls echo-hidden neighbours
+        // after its merge attempts (`a16-fr1-3`). A culled slot is `-1`, and
+        // `merge_set` never resurrects a `-1`, so culling before the chain is
+        // observation-identical to the C# cull-after chain.
+        let mut slots = n;
+        cull_invisible_slots(&mut slots, world, x, y);
         let mut nb = Nb {
-            up: n[0],
-            down: n[1],
-            left: n[2],
-            right: n[3],
-            ul: n[4],
-            ur: n[5],
-            dl: n[6],
-            dr: n[7],
+            up: slots[0],
+            down: slots[1],
+            left: slots[2],
+            right: slots[3],
+            ul: slots[4],
+            ur: slots[5],
+            dl: slots[6],
+            dr: slots[7],
         };
         return Some(grass_frame_of(x, y, num, variant, &mut nb));
     }
@@ -1539,7 +1633,7 @@ pub fn frame_of_variant(world: &World, x: i32, y: i32, variant: usize) -> Option
         // (`:81858-81860`) write the literal dirt id `0` (668's framing type
         // is normalised to 0 above), while the `tileMergeDirt`/147 side merges
         // and the ForcedDirtMerging / MergesWithDirtInASpecialWay arms write
-        // `num` (`:81745-81700`, `:81861-81895`).
+        // `num` (`:83256-83319`, `:81861-81895`).
         merge(&mut n, 0, |v| td::SET_DIRT.has(v) || v == 191);
         merge(&mut n, num, |v| {
             td::TILE_MERGE_DIRT.has(v)
@@ -1563,7 +1657,7 @@ pub fn frame_of_variant(world: &World, x: i32, y: i32, variant: usize) -> Option
             // `WorldGen.cs:81957-81964` — the stone arms are
             // `TileMergeAttemptFrametest` calls: the neighbour is re-framed and
             // only joins when its own frame marks this cell with `-2`.
-            // * ash (57) marks stone `-2` unconditionally (`:81975-81978`), so
+            // * ash (57) marks stone `-2` unconditionally (`:83486-83488`), so
             //   the test always passes; merge it directly.
             // * mud (59) marks stone `-2` only when it sits below the rock
             //   layer (`:81980-81984`). The frametest then only distinguishes
@@ -1636,18 +1730,41 @@ pub fn frame_of_variant(world: &World, x: i32, y: i32, variant: usize) -> Option
     // `TileMergeAttemptFrametest` arms of the same switch stay unconditional
     // through the set merges above (the documented F4 approximation).
     match me {
-        // `:81970-81974` — ash blocks mark ash neighbours.
+        // `:83481-83484` — hellstone (58/75/76) marks the ash set.
         58 | 75 | 76 => merge(&mut n, -2, |v| td::SET_ASH.has(v)),
-        // `:81975-81978` — hellstone marks stone.
+        // `:83486-83488` — ash (57) marks stone.
         57 => merge(&mut n, -2, |v| v == 1),
         // `:81980-81984` — mud marks stone below the rock layer.
         59 => {
             if y as f64 > world.rock_layer {
                 merge(&mut n, -2, |v| v == 1);
             }
+            // `:83498-83504` — the 4-ref `TileMergeAttempt(num, Sets.Dirt)` in
+            // the `else` of `j < rockLayer` folds a dirt (0/668) neighbour on
+            // the SIDES only, so the corners stay open. Excluded from the
+            // eight-slot directed pass by `merge_excluded` (a16-fr1-1).
+            if y as f64 >= world.rock_layer {
+                for v in n[..4].iter_mut() {
+                    if *v >= 0 && td::SET_DIRT.has(*v as u16) {
+                        *v = num;
+                    }
+                }
+            }
         }
         // `:81998-82002` — mossy/hardened mud mark mud.
-        211 | 225 | 226 => merge(&mut n, -2, |v| td::SET_MUD.has(v)),
+        211 | 225 | 226 => {
+            // `WorldGen.cs:83508` — the 4-ref `TileMergeAttempt(59, 60)`
+            // folds a jungle-grass neighbour into the mud base on the sides
+            // only, before the `-2` marker below.
+            if me == 211 {
+                for v in n[..4].iter_mut() {
+                    if *v == 60 {
+                        *v = 59;
+                    }
+                }
+            }
+            merge(&mut n, -2, |v| td::SET_MUD.has(v));
+        }
         // `:82010-82028` — cloud bricks mark the cloud 189.
         196 | 460 | 717 | 718 | 719 => merge(&mut n, -2, |v| v == 189),
         // `:82033-82038` — ice/snow bricks mark the slush 147.
@@ -1774,6 +1891,9 @@ pub fn frame_of_variant(world: &World, x: i32, y: i32, variant: usize) -> Option
                 *v = -1;
             }
         }
+        // `WorldGen.cs:84929` — `tileMergeCulling.Cull` after the open loops:
+        // echo-hidden neighbours do not take part in the blend (`a16-fr1-3`).
+        cull_invisible_slots(&mut n, world, x, y);
         let nb = Nb {
             up: n[0],
             down: n[1],
@@ -1822,6 +1942,9 @@ pub fn frame_of_variant(world: &World, x: i32, y: i32, variant: usize) -> Option
     } else if let Some(rect) = slope_frame {
         rect
     } else {
+        // `WorldGen.cs:85907` — the fallback path opens the non-solid slots and
+        // runs `tileMergeCulling.Cull` before the rule mask (`a16-fr1-3`).
+        cull_invisible_slots(&mut n, world, x, y);
         let mut mask = 0u8;
         for (i, bit) in [
             UP, DOWN, LEFT, RIGHT, UP_LEFT, UP_RIGHT, DOWN_LEFT, DOWN_RIGHT,
@@ -2043,16 +2166,17 @@ fn wall_reset_variant(rng: &mut crate::unified_random::UnifiedRandom, wall: u16)
 /// joins the mask when it carries a wall OR is an active `TruncatesWalls`
 /// tile (`TileID.cs:595`: 54/328/459/748 — glass & co. cut the wall edge), and
 /// is not echo-coated invisible (`tile2.invisibleWall()`, `Tile.cs:545-548`).
-/// The `Main.ShouldShowInvisibleBlocksAndWalls()` override (`Main.cs:58023-
-/// 58030`: the EchoMonolith / the 4409 accessory) is unmodelled — the port
-/// reads it as false (the `render/tile_cracks.rs` precedent), so an invisible
-/// wall never joins a neighbour's mask.
-fn wall_mask_neighbour(world: &World, x: i32, y: i32) -> bool {
+/// `show_invisible` is `Main.ShouldShowInvisibleBlocksAndWalls()` (`Main.cs:
+/// 58023-58030`: the EchoMonolith / the 4409 accessory); the signal lives in
+/// the app layer, so the plain entry points read it as false (the
+/// `render/tile_cracks.rs` precedent) and the visible-wall mask is reachable
+/// through [`wall_frame_of_showing_invisible`].
+fn wall_mask_neighbour(world: &World, x: i32, y: i32, show_invisible: bool) -> bool {
     let Some(t) = world.tile(x, y) else {
         return false;
     };
     (t.wall != 0 || (t.active() && td::SET_TRUNCATES_WALLS.has(t.kind)))
-        && !world.invisible_wall(x, y)
+        && (show_invisible || !world.invisible_wall(x, y))
 }
 
 /// `Framing.WallFrame`'s head gates (`Framing.cs:328-342`), the mutating
@@ -2062,6 +2186,13 @@ fn wall_mask_neighbour(world: &World, x: i32, y: i32) -> bool {
 /// invisible bits; the port's extras byte 0x1f/0x80/0x40). Returns whether
 /// the tile still carries a wall to frame.
 fn wall_frame_head(world: &mut World, x: i32, y: i32) -> bool {
+    // `Framing.cs:328` — the C# head returns before any mutation on the world
+    // border (`i <= 0 || j <= 0 || i >= maxTilesX-1 || j >= maxTilesY-1`);
+    // without this the section loop's `x0 - 1` (`x == 0`) columns cleared wall
+    // paint/coatings the C# never touches.
+    if x <= 0 || y <= 0 || x >= world.width - 1 || y >= world.height - 1 {
+        return false;
+    }
     let Some(t) = world.tile_mut(x, y) else {
         return false;
     };
@@ -2081,7 +2212,13 @@ fn wall_frame_head(world: &mut World, x: i32, y: i32) -> bool {
 /// variant (the reset roll or the stored read). Returns the 36 px cell and the
 /// effective variant (the large-frame lookups replace it), which the caller
 /// stores. `None` when there is no wall.
-fn wall_frame_of_variant(world: &World, x: i32, y: i32, variant: usize) -> Option<((u8, u8), usize)> {
+fn wall_frame_of_variant(
+    world: &World,
+    x: i32,
+    y: i32,
+    variant: usize,
+    show_invisible: bool,
+) -> Option<((u8, u8), usize)> {
     let tile = world.tile(x, y)?;
     if tile.wall == 0 || tile.wall as usize >= td::WALL_COUNT {
         // The clamp/reset mutation lives in `wall_frame_head`; this pure
@@ -2089,16 +2226,16 @@ fn wall_frame_of_variant(world: &World, x: i32, y: i32, variant: usize) -> Optio
         return None;
     }
     let mut mask = 0u8;
-    if wall_mask_neighbour(world, x, y - 1) {
+    if wall_mask_neighbour(world, x, y - 1, show_invisible) {
         mask |= 1;
     }
-    if wall_mask_neighbour(world, x - 1, y) {
+    if wall_mask_neighbour(world, x - 1, y, show_invisible) {
         mask |= 2;
     }
-    if wall_mask_neighbour(world, x + 1, y) {
+    if wall_mask_neighbour(world, x + 1, y, show_invisible) {
         mask |= 4;
     }
-    if wall_mask_neighbour(world, x, y + 1) {
+    if wall_mask_neighbour(world, x, y + 1, show_invisible) {
         mask |= 8;
     }
     if mask == 15 {
@@ -2110,9 +2247,21 @@ fn wall_frame_of_variant(world: &World, x: i32, y: i32, variant: usize) -> Optio
 
 /// `Framing.WallFrame(i, j)` with `resetFrame: false` (`Framing.cs:399`) — the
 /// stored `wallFrameNumber` variant is reused. `None` when there is no wall.
+/// `Main.ShouldShowInvisibleBlocksAndWalls()` is read as false here; see
+/// [`wall_frame_of_showing_invisible`] for the echo-monolith mask.
 pub fn wall_frame_of(world: &World, x: i32, y: i32) -> Option<(u8, u8)> {
     let variant = world.wall_frame_number(world.index(x, y)) as usize;
-    Some(wall_frame_of_variant(world, x, y, variant)?.0)
+    Some(wall_frame_of_variant(world, x, y, variant, false)?.0)
+}
+
+/// [`wall_frame_of`] with `Main.ShouldShowInvisibleBlocksAndWalls()` threaded
+/// (`Framing.cs:344/348`): echo-coated invisible walls join the neighbour
+/// mask instead of being culled (`a16-fr4-1`). The app layer owns the signal
+/// (`render/tile_cracks.rs`-style `show_invisible`), so the callers that hold
+/// it pass it here; the plain entry stays the hidden-echo path.
+pub fn wall_frame_of_showing_invisible(world: &World, x: i32, y: i32) -> Option<(u8, u8)> {
+    let variant = world.wall_frame_number(world.index(x, y)) as usize;
+    Some(wall_frame_of_variant(world, x, y, variant, true)?.0)
 }
 
 /// Re-frames a small square after a tile edit. Only the affected area is touched, so
@@ -2138,6 +2287,7 @@ pub fn reframe_area(world: &mut World, cx: i32, cy: i32, radius: i32, reset: boo
         reset,
         true,
         true,
+        false,
     )
 }
 
@@ -2160,6 +2310,7 @@ pub fn reframe_tiles_area(world: &mut World, cx: i32, cy: i32, radius: i32, rese
         reset,
         true,
         false,
+        false,
     )
 }
 
@@ -2179,6 +2330,7 @@ pub fn reframe_walls_area(world: &mut World, cx: i32, cy: i32, radius: i32, rese
         reset,
         false,
         true,
+        false,
     )
 }
 
@@ -2188,9 +2340,10 @@ pub fn reframe_walls_area(world: &mut World, cx: i32, cy: i32, radius: i32, rese
 /// `WorldUtils.TileFrame(i, j, frameNeighbors: true)` on every cell. The band is
 /// not square (`Hive.Height` ≈ 2·`Hive.Width`), so a single radius cannot cover
 /// it — this entry walks the explicit rectangle with the same per-cell mechanics
-/// as [`reframe_area`]. As with `reframe_area`, the variant reset happens once at
-/// the rectangle's centre; the C# resets every cell, the per-cell approximation
-/// `reframe_area` already carries.
+/// as [`reframe_area`]. `SquareWallFrame`/`SquareTileFrame` default
+/// `resetFrame = true`, so the C# re-rolls the variant of EVERY cell (each cell
+/// is the centre of its own 3×3 square); the pass therefore sets
+/// `reset_every_cell`, not a single rectangle-centre reset (`a16-fr4-2`).
 pub fn reframe_rect(
     world: &mut World,
     x0: i32,
@@ -2199,8 +2352,50 @@ pub fn reframe_rect(
     y1: i32,
     reset: bool,
 ) -> Vec<crate::torch::TorchKill> {
-    let centre = ((x0 + x1) / 2, (y0 + y1) / 2);
-    reframe_area_inner(world, x0, y0, x1, y1, Some(centre), reset, true, true)
+    reframe_area_inner(world, x0, y0, x1, y1, None, reset, true, true, true)
+}
+
+/// `WorldUtils.TileFrame(i, j, frameNeighbors: true)` (`WorldUtils.cs:79-89`)
+/// plus the `SquareWallFrame` centre (`DesertBiome.cs:59-69`): every cell runs
+/// its own wall reset and FIVE `WorldGen.TileFrame(resetFrame: true)` visits —
+/// the centre and its four cardinals — so the C# re-rolls a shared cell once
+/// per visiting neighbour and frames a one-cell ring outside the walked rect.
+/// Audit a01-s39-3: a bulk [`reframe_rect`] rolls a single variant per cell,
+/// so the draw count (and the ring) did not match the reference.
+pub fn reframe_rect_cross(
+    world: &mut World,
+    x0: i32,
+    y0: i32,
+    x1: i32,
+    y1: i32,
+) -> Vec<crate::torch::TorchKill> {
+    let mut torch_kills = Vec::new();
+    for y in y0..=y1 {
+        for x in x0..=x1 {
+            // `DesertBiome.cs:62` — `i > 0 && i < maxTilesX - 1`, likewise j.
+            if x <= 0 || y <= 0 || x >= world.width - 1 || y >= world.height - 1 {
+                continue;
+            }
+            // `:63` — `WorldGen.SquareWallFrame(i, j)` (the centre wall reset).
+            reframe_area_inner(world, x, y, x, y, Some((x, y)), true, false, true, false);
+            // `:64` — `WorldUtils.TileFrame(i, j, frameNeighbors: true)`.
+            for (cx, cy) in [(x, y), (x + 1, y), (x - 1, y), (x, y + 1), (x, y - 1)] {
+                torch_kills.extend(reframe_area_inner(
+                    world,
+                    cx,
+                    cy,
+                    cx,
+                    cy,
+                    Some((cx, cy)),
+                    true,
+                    true,
+                    false,
+                    false,
+                ));
+            }
+        }
+    }
+    torch_kills
 }
 
 /// `WorldGen.TileFrame`'s five-tile edge guard (`WorldGen.cs:81330`): no
@@ -2232,6 +2427,7 @@ fn reframe_area_inner(
     reset: bool,
     with_tiles: bool,
     with_walls: bool,
+    reset_every_cell: bool,
 ) -> Vec<crate::torch::TorchKill> {
     let important = world.frame_important.clone();
     let mut walls = Vec::new();
@@ -2245,8 +2441,10 @@ fn reframe_area_inner(
             let (active, kind) = (t.active(), t.kind);
             // `SquareTileFrame`'s centre-only reset: the roll happens where the
             // C# passes `resetFrame` — the centre tile/wall — and is consumed
-            // from `world.frame_rng` (the port's `genRand` stand-in).
-            let is_centre = centre == Some((x, y));
+            // from `world.frame_rng` (the port's `genRand` stand-in). A bulk
+            // rectangle pass (`reframe_rect`) is 3×3-per-cell in the C#, so
+            // every cell is a centre there (`a16-fr4-2`).
+            let is_centre = reset_every_cell || centre == Some((x, y));
             // `:81330` — `TileFrame` returns inside the five-tile edge: no
             // frame, no inactive clear, no torch check. The wall half
             // (`SquareWallFrame`) has no such guard and still runs below.
@@ -2294,7 +2492,7 @@ fn reframe_area_inner(
                         world.wall_frame_number(idx) as usize
                     };
                     if let Some(((col, row), effective)) =
-                        wall_frame_of_variant(world, x, y, variant)
+                        wall_frame_of_variant(world, x, y, variant, false)
                     {
                         // The large-frame lookups re-store their value even on
                         // the resetFrame=false path (`Framing.cs:378-388` runs
@@ -2392,7 +2590,9 @@ pub fn section_tile_frame(
             if wall_frame_head(world, x, y) {
                 let wall = world.tiles[idx].wall;
                 let rolled = wall_reset_variant(&mut world.frame_rng, wall);
-                if let Some(((col, row), effective)) = wall_frame_of_variant(world, x, y, rolled) {
+                if let Some(((col, row), effective)) =
+                    wall_frame_of_variant(world, x, y, rolled, false)
+                {
                     world.set_wall_frame_number(idx, effective as u8);
                     walls.push((x, y, (col, row)));
                 }
@@ -2488,7 +2688,7 @@ pub fn frame_walls(world: &mut World) -> usize {
                         wall_reset_variant(&mut rng, wall)
                     };
                     if let Some((cell, variant)) =
-                        wall_frame_of_variant(world, x as i32, y as i32, rolled)
+                        wall_frame_of_variant(world, x as i32, y as i32, rolled, false)
                     {
                         row[x] = (cell, variant as u8);
                     }
@@ -3424,10 +3624,10 @@ mod tests {
 
     /// S1-K-2 wave C: the thin ice (162) carries the `IcesSnow` merge arm
     /// — `WorldGen.cs:82040-82042`'s `TileMergeAttempt(-2, IcesSnow, …)`
-    /// marks the 147/161 neighbours `-2` (the generic merge table may
-    /// already fold them, exactly as the C# runs both). The arm keeps the
-    /// C# structure; the port's generic path reads `-2` slots as open
-    /// sides (the compiled generic -2 blend tables stay the grass
+    /// marks the 147/161 neighbours `-2` (the C# `Snow`/`IcesSnow` exclude
+    /// sets keep 147 out of the directed merge, `merge_excluded`). The arm
+    /// keeps the C# structure; the port's generic path reads `-2` slots as
+    /// open sides (the compiled generic -2 blend tables stay the grass
     /// family's — the same documented approximation the 383/384 arms
     /// carry). The test pins the structural invariant: a 162 mass frames
     /// without panic, its interior cell takes the plain frame, and the

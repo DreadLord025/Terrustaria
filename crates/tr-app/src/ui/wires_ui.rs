@@ -471,16 +471,18 @@ impl WiresRadial {
     }
 }
 
-/// `Color.Lerp(c, Color.Black, 0.65)` == `c * 0.35` per byte — the exact
-/// XNA form is `c + (0 - c) * 0.65` truncated; `color::mul`'s `(byte *
-/// 0.35) as u8` can differ by one ULP from the lerp form on rounding
-/// boundaries, so the badge dim uses the verbatim lerp arithmetic.
+/// `Color.Lerp(c, Color.Black, 0.65)` — `Color.Black` is `(0, 0, 0, 255)`,
+/// so each RGB byte lerps toward 0 (`c * 0.35`) while the alpha lerps
+/// toward 255 and therefore stays opaque. The exact XNA form is
+/// `c + (target - c) * 0.65` truncated; `color::mul`'s `(byte * 0.35) as
+/// u8` can differ by one ULP from the lerp form on rounding boundaries,
+/// so the badge dim uses the verbatim lerp arithmetic.
 fn lerp_to_black_65(c: [u8; 4]) -> [u8; 4] {
     [
         (c[0] as f32 + (0.0 - c[0] as f32) * 0.65) as u8,
         (c[1] as f32 + (0.0 - c[1] as f32) * 0.65) as u8,
         (c[2] as f32 + (0.0 - c[2] as f32) * 0.65) as u8,
-        (c[3] as f32 + (0.0 - c[3] as f32) * 0.65) as u8,
+        (c[3] as f32 + (255.0 - c[3] as f32) * 0.65) as u8,
     ]
 }
 
@@ -626,10 +628,11 @@ mod tests {
 
     #[test]
     fn the_off_badge_dims_by_the_verbatim_lerp() {
-        // `Color.Lerp((253,58,61,255), Black, 0.65)`: 253*0.35 = 88.55 →
-        // 88, 58*0.35 = 20.3 → 20, 61*0.35 = 21.35 → 21, 255*0.35 =
-        // 89.25 → 89 (XNA truncates the lerp result per byte).
-        assert_eq!(lerp_to_black_65([253, 58, 61, 255]), [88, 20, 21, 89]);
+        // `Color.Lerp((253,58,61,255), Black, 0.65)` with `Color.Black` =
+        // `(0,0,0,255)`: 253*0.35 = 88.55 → 88, 58*0.35 = 20.3 → 20,
+        // 61*0.35 = 21.35 → 21, and the alpha lerps 255→255, staying 255
+        // (XNA truncates the lerp result per byte).
+        assert_eq!(lerp_to_black_65([253, 58, 61, 255]), [88, 20, 21, 255]);
     }
 
     #[test]

@@ -161,12 +161,21 @@ fn permanent_upgrade_item_check(
     if held.kind != kind || held.count == 0 {
         return false;
     }
-    // `:42598-42603` CCed → the animation zeroes and ItemCheck returns; the
-    // dead player runs UpdateDead instead (the recall machine's head).
+    // `:42597-42603` CCed → ItemCheck zeroes the animation and returns
+    // BEFORE the `itemTime` countdown (`:42836`), so `itemTime` is neither
+    // reset nor drained on CCed ticks; it resumes once the CC ends. The dead
+    // player runs UpdateDead instead (the recall machine's head).
     if app.player.as_ref().is_some_and(|p| p.dead || p.cced()) {
         app.swing = 0.0;
         app.swing_max = 0.0;
-        app.item_time = 0.0;
+        return false;
+    }
+    // `Player.cs:43257` — the `ItemCheck_OwnerOnlyCode` head gate
+    // `!JustDroppedAnItem && IsAllowedToHoldItems` wraps the whole use ladder
+    // (`:43595-43607`), so a drop-tick press starts and pays nothing
+    // (a08-pw01-1; `IsAllowedToHoldItems` folds true — only mounts 55/56/61
+    // clear it, and they also set `noItems`).
+    if app.player.as_ref().is_some_and(|p| p.just_dropped_an_item) {
         return false;
     }
     if ticks_of(app.swing) > 0 {
@@ -279,8 +288,10 @@ pub(crate) fn minecart_powerup_item_check(app: &mut App, press_edge: bool) -> bo
 /// vault as the LAST resort (`:39395-39398`, `PickupItemFromWorld`'s
 /// `CanGoIntoVoidVault: true`, `GetItemSettings.cs:57`), and the overflow
 /// spawns a world drop at `base.Center` with the prefix PRESERVED
-/// (`Item.RequestNewItem`, `:7196-7199` — no fresh roll; the reforge-return
-/// overflow precedent's velocity/phase triplet). The a6 `bb36e6ee`
+/// (`Item.RequestNewItem`, `:7196-7199` — no fresh roll; the shared
+/// `items::spawn_item_drop_centre_prefix` seam does the C# two integer
+/// velocity draws, the `centre − SIZE/2` box and the 400-slot pool). The a6
+/// `bb36e6ee`
 /// fold-input shape (research/263): the C# rolls `Prefix(-1)` ONCE on the
 /// fresh instance (`:7176`) under the use's `UpdatePlayers` swap
 /// (`Item.cs:528`'s `Main.rand`) — the Minecart Mech is in NO prefixable set
@@ -337,17 +348,20 @@ fn quick_spawn_item(app: &mut App, kind: u16, stack: u32) {
         );
         remaining -= taken;
     }
-    // `GetOrDropItem`'s overflow leg (`:7196-7199`): the remainder becomes a
-    // world drop at `base.Center`, prefix preserved (no fresh roll — the
-    // port's pinned velocity/phase triplet on the UpdatePlayers stream).
+    // `GetOrDropItem`'s overflow leg (`:7196-7199`, `Item.RequestNewItem`
+    // `:49730-49752`): the remainder becomes a world drop at `base.Center`,
+    // prefix preserved (no fresh roll). The corrected seam does the two
+    // integer velocity draws and the `centre − SIZE/2` box with the 400-slot
+    // `push_world_drop` pool (a08-pw01-2/-3).
     if remaining > 0 {
-        let rng = rngs.stream(crate::app::RngKey::UpdatePlayers);
-        let vx = (rng.next_float() * 2.0 - 1.0) * 1.2;
-        let vy = -1.5 - rng.next_float();
-        let phase = rng.next_float() * std::f32::consts::TAU;
-        app.items.push(crate::item::ItemDrop::new(
-            kind, remaining, prefix, center.0, center.1, vx, vy, phase,
-        ));
+        crate::world_sim::items::spawn_item_drop_centre_prefix(
+            &mut app.items,
+            rngs.stream(crate::app::RngKey::UpdatePlayers),
+            kind,
+            remaining,
+            glam::Vec2::new(center.0, center.1),
+            prefix,
+        );
     }
 }
 
@@ -436,10 +450,12 @@ pub(crate) fn pet_license_item_check(app: &mut App, press_edge: bool) -> bool {
     if held.count == 0 {
         return false;
     }
+    // `:42597-42603` CCed → ItemCheck zeroes only the animation and returns
+    // BEFORE the `itemTime` countdown (`:42836`), so `itemTime` is neither
+    // reset nor drained on CCed ticks.
     if app.player.as_ref().is_some_and(|p| p.dead || p.cced()) {
         app.swing = 0.0;
         app.swing_max = 0.0;
-        app.item_time = 0.0;
         return false;
     }
     if ticks_of(app.swing) > 0 {

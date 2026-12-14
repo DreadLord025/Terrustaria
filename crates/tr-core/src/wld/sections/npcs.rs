@@ -1,7 +1,7 @@
-//! Section 6 (pointer 5): NPCs — `WorldFile.SaveNPCs:1703` (write) /
-//! `WorldFile.LoadNPCs:2884` (read).
+//! Section 6 (pointer 5): NPCs — `WorldFile.SaveNPCs:1729` (write) /
+//! `WorldFile.LoadNPCs:2918` (read).
 //!
-//! Wire shape (`SaveNPCs:1703-1749`): three lists sharing one slot cursor.
+//! Wire shape (`SaveNPCs:1729-1775`): three lists sharing one slot cursor.
 //! 1. The shimmered town-NPC bitmap's truth indices (`>= 268`): an `i32`
 //!    count followed by that many `i32` indices out of `bool[NPCID.Count]`.
 //! 2. The town NPCs — **terminator-delimited**: every record starts with the
@@ -13,42 +13,44 @@
 //! 3. The `SavesAndLoads` non-town NPCs (the four lunar towers): `bool active,
 //!    i32 netID, Vector2`, terminator-delimited (`>= 140`).
 //!
-//! The file is untrusted input: a shimmer count or index outside
-//! `0..=NPCID.Count`, a record count past the 201 `Main.npc` slots or any
-//! short read is refused rather than trusted, no record pre-allocates from a
-//! hostile length, and every arm mirrors a C# branch so a crafted stream
-//! cannot desynchronise the cursor. The app-side halves of this section
+//! The file is untrusted input: a shimmer count above `NPCID.Count`, a truth
+//! index outside `0..NPCID.Count`, a record count past the 201 `Main.npc`
+//! slots or any short read is refused rather than trusted; no record
+//! pre-allocates from a hostile length, and every arm mirrors a C# branch so a
+//! crafted stream cannot desynchronise the cursor. (C# itself bounds these only
+//! by throwing on the out-of-range array write; a negative shimmer count is a
+//! no-op in both, `while (num-- > 0)`.) The app-side halves of this section
 //! (`crate::npc::from_wld` / `to_wld`, the world-dependent `FixAgainstExploits`
 //! re-validation and the town rooms) live in the `tr-app` owner modules.
 //!
-//! One load-side block of `LoadNPCs` is deliberately not ported: the
-//! `version < 251` recompute of the eight `unlocked*Spawn` flags
-//! (`LoadNPCs:2943-2954`) is live spawning state, which this phase leaves
-//! untouched — a `<251` file loads with those flags at their defaults.
+//! The `version < 251` recompute of the eight `unlocked*Spawn` flags
+//! (`LoadNPCs:2977-2987`) is live spawning state, so it sits with the other
+//! app-side load glue in `tr_app::app::mod` (`app/mod.rs:6212-6225`), not in
+//! this codec.
 
 use super::{SectionData, SectionPayload};
 use crate::binio::{BitsByte, Reader, Writer};
 
 /// `Main.maxNPCs` — the `Main.npc[]` array `SaveNPCs`/`LoadNPCs` index; the
 /// town and tower lists share its 201 slots in file order
-/// (`LoadNPCs:2890`, `:2928`). A file carrying more records than slots is not
+/// (`LoadNPCs:2932`, `:2963`). A file carrying more records than slots is not
 /// a vanilla file (the C# would throw `IndexOutOfRangeException`).
 pub const MAX_NPC_SLOTS: usize = 201;
-/// `NPCID.Count` (`NPCID.cs:12581`): the length of both `NPC.ShimmeredTownNPCs`
-/// (`NPC.cs:95163`) and `TownRoomManager._hasRoom` (`TownRoomManager.cs:12`).
+/// `NPCID.Count` (`NPCID.cs:12465`): the length of both `NPC.ShimmeredTownNPCs`
+/// (`NPC.cs:6085`) and `TownRoomManager._hasRoom` (`TownRoomManager.cs:15`).
 pub const NPCID_COUNT: usize = 697;
-/// `NPCID.Sets.SavesAndLoads` (`NPCID.cs:10449`): the four lunar towers
+/// `NPCID.Sets.SavesAndLoads` (`NPCID.cs:4807`): the four lunar towers
 /// (422 Vortex, 507 Nebula, 493 Stardust, 517 Solar) — the only non-town NPCs
 /// the section persists.
 pub const SAVES_AND_LOADS: [i32; 4] = [422, 507, 493, 517];
 /// `NPCID.TravellingMerchant` (368): the town NPC the save loop excludes
-/// (`SaveNPCs:1718`); the port has no such kind, so the gate is a documented
-/// no-op there.
+/// (`SaveNPCs:1743`, `nPC.type != 368`); the app glue carries that same gate by
+/// comparing against this constant in `crate::npc::to_wld` (`tr-app/src/npc.rs`).
 pub const TRAVELLING_MERCHANT: i32 = 368;
 
-/// One town-NPC record (`SaveNPCs:1714-1735`). The wire form starts with the
+/// One town-NPC record (`SaveNPCs:1745-1760`). The wire form starts with the
 /// record-leading `active` bool, which doubles as the list terminator
-/// (`LoadNPCs:2895`); the surrounding list is what terminates, so the flag
+/// (`LoadNPCs:2929`); the surrounding list is what terminates, so the flag
 /// itself is not a field of the stored record.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct WldTownNpc {
@@ -56,32 +58,32 @@ pub struct WldTownNpc {
     /// — [`WldTownNpc::legacy_name`] — which the app glue maps).
     pub net_id: i32,
     /// The `< 190` name-string form of the net id (`NPCID.FromLegacyName`'s
-    /// input, `LoadNPCs:2897-2900`). `Some` only on a legacy file — where
+    /// input, `LoadNPCs:2933-2940`). `Some` only on a legacy file — where
     /// `net_id` stays 0; the modern record leaves it `None`.
     pub legacy_name: Option<String>,
-    /// `NPC.GivenName` (`SaveNPCs:1719`) — never null on the wire, so the glue
+    /// `NPC.GivenName` (`SaveNPCs:1747`) — never null on the wire, so the glue
     /// writes an empty string for an NPC that never got one.
     pub given_name: String,
-    /// `NPC.position` in world pixels (`SaveNPCs:1722-1723`).
+    /// `NPC.position` in world pixels (`SaveNPCs:1748-1749`).
     pub x: f32,
     pub y: f32,
-    /// `NPC.homeless` (`SaveNPCs:1724`). Independent of the home pair: a
+    /// `NPC.homeless` (`SaveNPCs:1750`). Independent of the home pair: a
     /// homeless record may still carry the (now stale) home tiles.
     pub homeless: bool,
     pub home_x: i32,
     pub home_y: i32,
-    /// `BitsByte` bit 0 — `nPC.townNPC` (`SaveNPCs:1726`). Town-list records
+    /// `BitsByte` bit 0 — `nPC.townNPC` (`SaveNPCs:1754`). Town-list records
     /// always have it set; the bit's presence is what gates the variation
     /// index, so the flag is carried on the record.
     pub town_npc: bool,
-    /// `nPC.townNpcVariationIndex` (`SaveNPCs:1731`), read only when bit 0 is
+    /// `nPC.townNpcVariationIndex` (`SaveNPCs:1758`), read only when bit 0 is
     /// set and the file is `>= 213`.
     pub variation_index: i32,
-    /// `NPC.homelessDespawn` (read `>= 315`, `LoadNPCs:2917-2920`).
+    /// `NPC.homelessDespawn` (read `>= 315`, `LoadNPCs:2951-2954`).
     pub homeless_despawn: bool,
 }
 
-/// One `SavesAndLoads` non-town NPC (a lunar tower, `SaveNPCs:1738-1747`).
+/// One `SavesAndLoads` non-town NPC (a lunar tower, `SaveNPCs:1764-1772`).
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct WldTower {
     pub net_id: i32,
@@ -91,14 +93,14 @@ pub struct WldTower {
     pub y: f32,
 }
 
-/// The three lists in write order (`SaveNPCs:1703-1749`).
+/// The three lists in write order (`SaveNPCs:1729-1775`).
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct WldNpcs {
     /// `NPC.ShimmeredTownNPCs` truth indices, `>= 268`
-    /// (`SaveNPCs:1705-1713`).
+    /// (`SaveNPCs:1731-1739`).
     pub shimmered: Vec<i32>,
     pub town: Vec<WldTownNpc>,
-    /// `>= 140` (`SaveNPCs:1738-1748`).
+    /// `>= 140` (`SaveNPCs:1764-1774`).
     pub towers: Vec<WldTower>,
 }
 
@@ -116,17 +118,20 @@ pub fn payload(value: WldNpcs) -> SectionPayload {
     SectionPayload::Npcs(value)
 }
 
-/// `LoadNPCs:2884-2955`. The town list's leading bool is both a record's
+/// `LoadNPCs:2918-2988`. The town list's leading bool is both a record's
 /// `active` and the list's terminator, and the tower list is absent below 140
 /// — those two gates are the whole version story of this section.
 pub fn read(r: &mut Reader, version: i32) -> Option<WldNpcs> {
     let mut data = WldNpcs::default();
-    // `LoadNPCs:2886-2893` — the shimmered bitmap.
+    // `LoadNPCs:2920-2926` — the shimmered bitmap.
     if version >= 268 {
         let count = r.i32()?;
-        if !(0..=NPCID_COUNT as i32).contains(&count) {
+        if count > NPCID_COUNT as i32 {
             return None; // `array.Count(value: true)` cannot exceed the array
         }
+        // A negative count reads zero indices and the load continues:
+        // `while (num-- > 0)` (`LoadNPCs:2923`) is false immediately.
+        let count = count.max(0);
         for _ in 0..count {
             let index = r.i32()?;
             if !(0..NPCID_COUNT as i32).contains(&index) {
@@ -135,14 +140,14 @@ pub fn read(r: &mut Reader, version: i32) -> Option<WldNpcs> {
             data.shimmered.push(index);
         }
     }
-    // `LoadNPCs:2894-2922`: a `true` starts a record, a `false` ends the list.
+    // `LoadNPCs:2929-2957`: a `true` starts a record, a `false` ends the list.
     while r.boolean()? {
         data.town.push(read_town_record(r, version)?);
         if data.town.len() > MAX_NPC_SLOTS {
             return None; // `Main.npc[num2]` has 201 slots
         }
     }
-    // `LoadNPCs:2923-2942`: the same shape for the towers.
+    // `LoadNPCs:2958-2975`: the same shape for the towers.
     if version >= 140 {
         while r.boolean()? {
             data.towers.push(read_tower_record(r, version)?);
@@ -154,7 +159,7 @@ pub fn read(r: &mut Reader, version: i32) -> Option<WldNpcs> {
     Some(data)
 }
 
-/// One town record (`LoadNPCs:2896-2921`).
+/// One town record (`LoadNPCs:2932-2956`).
 fn read_town_record(r: &mut Reader, version: i32) -> Option<WldTownNpc> {
     let (net_id, legacy_name) = read_npc_id(r, version)?;
     let given_name = r.cs_string_lossy()?;
@@ -163,7 +168,7 @@ fn read_town_record(r: &mut Reader, version: i32) -> Option<WldTownNpc> {
     let homeless = r.boolean()?;
     let home_x = r.i32()?;
     let home_y = r.i32()?;
-    // `LoadNPCs:2906-2909`: the BitsByte only exists from 213, and bit 0 is
+    // `LoadNPCs:2947-2950`: the BitsByte only exists from 213, and bit 0 is
     // what tells the reader whether the variation index follows.
     let mut town_npc = false;
     let mut variation_index = 0;
@@ -190,7 +195,7 @@ fn read_town_record(r: &mut Reader, version: i32) -> Option<WldTownNpc> {
     })
 }
 
-/// One tower record (`LoadNPCs:2924-2935`): the net id and the position.
+/// One tower record (`LoadNPCs:2963-2974`): the net id and the position.
 fn read_tower_record(r: &mut Reader, version: i32) -> Option<WldTower> {
     let (net_id, legacy_name) = read_npc_id(r, version)?;
     Some(WldTower {
@@ -201,7 +206,7 @@ fn read_tower_record(r: &mut Reader, version: i32) -> Option<WldTower> {
     })
 }
 
-/// `LoadNPCs:2897-2901` / `:2929-2933`: the record's net id — an `i32` from
+/// `LoadNPCs:2933-2940` / `:2964-2971`: the record's net id — an `i32` from
 /// version 190, a legacy name below it (`NPCID.FromLegacyName`'s input).
 fn read_npc_id(r: &mut Reader, version: i32) -> Option<(i32, Option<String>)> {
     if version >= 190 {
@@ -211,20 +216,20 @@ fn read_npc_id(r: &mut Reader, version: i32) -> Option<(i32, Option<String>)> {
     }
 }
 
-/// `SaveNPCs:1703-1749`. The C# writer is single-version (it always emits the
+/// `SaveNPCs:1729-1775`. The C# writer is single-version (it always emits the
 /// current shape); the `version` parameter keeps this half honest for the
 /// older layouts the reader accepts, which is what the round-trip tests
 /// exercise. Which live NPCs are town NPCs / towers is the app glue's half and
 /// lives in `crate::npc::to_wld`.
 pub fn write(w: &mut Writer, data: &SectionData, version: i32) {
-    // `SaveNPCs:1705-1713`: the truth indices of the shimmered bitmap.
+    // `SaveNPCs:1731-1739`: the truth indices of the shimmered bitmap.
     if version >= 268 {
         w.i32(data.npcs.shimmered.len() as i32);
         for &index in &data.npcs.shimmered {
             w.i32(index);
         }
     }
-    // `SaveNPCs:1714-1735`: the town records.
+    // `SaveNPCs:1740-1762`: the town records.
     for npc in &data.npcs.town {
         w.boolean(true); // the record's leading bool
         write_npc_id(w, npc.net_id, npc.legacy_name.as_deref(), version);
@@ -234,7 +239,7 @@ pub fn write(w: &mut Writer, data: &SectionData, version: i32) {
         w.boolean(npc.homeless);
         w.i32(npc.home_x);
         w.i32(npc.home_y);
-        // `SaveNPCs:1725-1733`: bit 0 gates the variation index.
+        // `SaveNPCs:1753-1759`: bit 0 gates the variation index.
         let mut bits = BitsByte::default();
         bits.set(0, npc.town_npc);
         if version >= 213 {
@@ -243,13 +248,13 @@ pub fn write(w: &mut Writer, data: &SectionData, version: i32) {
                 w.i32(npc.variation_index);
             }
         }
-        // `SaveNPCs:1734`.
+        // `SaveNPCs:1760`.
         if version >= 315 {
             w.boolean(npc.homeless_despawn);
         }
     }
-    w.boolean(false); // `SaveNPCs:1736`: the town list's terminator
-    // `SaveNPCs:1737-1748`: the towers.
+    w.boolean(false); // `SaveNPCs:1763`: the town list's terminator
+    // `SaveNPCs:1764-1774`: the towers.
     if version >= 140 {
         for tower in &data.npcs.towers {
             w.boolean(true);
@@ -257,11 +262,11 @@ pub fn write(w: &mut Writer, data: &SectionData, version: i32) {
             w.f32(tower.x);
             w.f32(tower.y);
         }
-        w.boolean(false); // `SaveNPCs:1748`
+        w.boolean(false); // `SaveNPCs:1774`
     }
 }
 
-/// `SaveNPCs:1718` / `:1739`: the record's net id — an `i32` from 190, the
+/// `SaveNPCs:1746` / `:1770`: the record's net id — an `i32` from 190, the
 /// legacy name below it (an empty string when the struct carries none).
 fn write_npc_id(w: &mut Writer, net_id: i32, legacy_name: Option<&str>, version: i32) {
     if version >= 190 {
@@ -279,7 +284,9 @@ pub fn empty(data: &SectionData) -> bool {
 mod tests {
     use super::*;
 
-    /// Format version the current C# writes (`SaveFileFormatHeader:1174`).
+    /// Format version the codec is exercised at — past every gate in this
+    /// section (`>= 315`); the header's version write is
+    /// `SaveFileFormatHeader:1191`.
     const VER: i32 = 326;
 
     /// A `.NET`-style string: 7-bit length prefix + UTF-8 payload.
@@ -404,7 +411,7 @@ mod tests {
 
     #[test]
     fn test_DW_4_1_the_town_record_bytes_are_hand_computed() {
-        // `SaveNPCs:1716-1734` for one Merchant: active, netID 17, "Bob",
+        // `SaveNPCs:1745-1760` for one Merchant: active, netID 17, "Bob",
         // (100.5, 200.25), homeless false, home (60, 100), bit0 → variation 3,
         // homelessDespawn — then the list terminator.
         let npcs = WldNpcs {
@@ -431,7 +438,7 @@ mod tests {
 
     #[test]
     fn test_DW_4_1_the_shimmered_list_is_the_truth_indices() {
-        // `SaveNPCs:1706-1713`: the count of true entries, then their indices.
+        // `SaveNPCs:1732-1739`: the count of true entries, then their indices.
         let bytes = section(
             &data(WldNpcs {
                 shimmered: vec![4, 68, 300],
@@ -488,7 +495,7 @@ mod tests {
     #[test]
     fn test_DW_4_2_the_terminator_terminates_the_town_list() {
         // The zero-NPC file: an immediate `false` is the whole town list
-        // (`LoadNPCs:2894-2895`), and nothing distinguishes it from a file
+        // (`LoadNPCs:2929-2930`), and nothing distinguishes it from a file
         // whose records were all dropped.
         let bytes = empty_bytes(VER);
         let (npcs, pos) = read_at(&bytes, VER);
@@ -510,7 +517,7 @@ mod tests {
 
     #[test]
     fn test_DW_4_2_a_legacy_name_file_reads_the_name_field() {
-        // `LoadNPCs:2897-2901` below 190: the record's net id is a name. The
+        // `LoadNPCs:2933-2940` below 190: the record's net id is a name. The
         // hand-built v189 layout, then the round-trip at that version (no
         // BitsByte below 213, no `homelessDespawn` below 315, no tower list
         // below 140).
@@ -524,7 +531,7 @@ mod tests {
         bytes.extend_from_slice(&i32_bytes(10));
         bytes.extend_from_slice(&i32_bytes(20));
         bytes.push(0); // the town list's terminator
-        bytes.push(0); // the tower list's terminator (`LoadNPCs:2924`, >= 140)
+        bytes.push(0); // the tower list's terminator (`LoadNPCs:2958`, >= 140)
         let (npcs, pos) = read_at(&bytes, 189);
         assert_eq!(pos, bytes.len());
         let want = WldNpcs {
@@ -550,7 +557,7 @@ mod tests {
     #[test]
     fn test_DW_4_2_the_213_variation_gate() {
         // Below 213 the BitsByte is not on the wire, so a record with bit 0
-        // set carries no variation index at all (`LoadNPCs:2906-2909`).
+        // set carries no variation index at all (`LoadNPCs:2947-2950`).
         for (version, want_variation) in [(326, 3), (213, 3), (212, 0)] {
             let npcs = WldNpcs {
                 town: vec![town(17, "x", 0.0, 0.0, false, (0, 0), 3, false)],
@@ -570,7 +577,7 @@ mod tests {
     #[test]
     fn test_DW_4_2_a_cleared_town_npc_bit_reads_no_variation() {
         // A foreign file may clear bit 0: the record is still a town record,
-        // but no variation index follows (`SaveNPCs:1727` gates the write on
+        // but no variation index follows (`SaveNPCs:1756` gates the write on
         // the same bit).
         let mut npcs = WldNpcs {
             town: vec![town(17, "x", 0.0, 0.0, false, (0, 0), 3, false)],
@@ -584,14 +591,14 @@ mod tests {
         assert!(!record.town_npc, "bit 0 cleared");
         assert_eq!(record.variation_index, 0, "no index on the wire");
         // The stored index does not survive: the writer follows the bit, as
-        // `SaveNPCs:1727` does, so the record comes back without it.
+        // `SaveNPCs:1756` does, so the record comes back without it.
         npcs.town[0].variation_index = 0;
         assert_eq!(read_back, Some(npcs));
     }
 
     #[test]
     fn test_DW_4_2_the_315_homeless_despawn_gate() {
-        // `LoadNPCs:2917-2920`: the field only exists from 315.
+        // `LoadNPCs:2951-2954`: the field only exists from 315.
         for (version, present) in [(326, true), (315, true), (314, false)] {
             let npcs = WldNpcs {
                 town: vec![town(17, "x", 0.0, 0.0, true, (0, 0), 0, true)],
@@ -610,9 +617,9 @@ mod tests {
 
     #[test]
     fn test_DW_4_2_the_tower_list_is_absent_below_140() {
-        // Below 140 the tower list is not written at all (`SaveNPCs:1738`'s
-        // `LoadNPCs:2923` gate). The record itself is the pre-190 name form
-        // (`LoadNPCs:2929-2932`): a pre-190 file has no net id field, so the
+        // Below 140 the tower list is not written at all (`SaveNPCs:1764`'s
+        // `LoadNPCs:2958` gate). The record itself is the pre-190 name form
+        // (`LoadNPCs:2964-2971`): a pre-190 file has no net id field, so the
         // name is the whole record and the codec leaves `net_id` at 0 — the
         // app glue resolves the kind from the name.
         let npcs = WldNpcs {
@@ -641,7 +648,7 @@ mod tests {
         assert_eq!(pos, at_140.len());
         // Below 140 the tower list is not read at all: the same stream stops
         // right after the town terminator and leaves the tower bytes
-        // unconsumed (`LoadNPCs:2923`'s gate) — which is why a section's
+        // unconsumed (`LoadNPCs:2958`'s gate) — which is why a section's
         // version and its bytes must agree.
         let (read_back, pos) = read_at(&at_140, 139);
         assert_eq!(read_back, Some(WldNpcs::default()));
@@ -693,12 +700,38 @@ mod tests {
     #[test]
     fn an_implausible_shimmer_count_is_refused() {
         // `NPC.ShimmeredTownNPCs` has 697 entries: a count above that is not
-        // a vanilla file (`array.Count(value: true)` cannot produce it), and
-        // a negative one is a hostile count.
+        // a vanilla file (`array.Count(value: true)` cannot produce it). The
+        // upper bound is a deliberate Rust-only guard — the C# would only
+        // throw when the stray index is written (`LoadNPCs:2925`).
         let mut bytes = i32_bytes(698);
         bytes.extend_from_slice(&zeros(4 * 698));
         assert!(read_at(&bytes, VER).0.is_none());
-        assert!(read_at(&i32_bytes(-1), VER).0.is_none());
+    }
+
+    #[test]
+    fn a_negative_shimmer_count_reads_no_indices_and_keeps_loading() {
+        // `while (num-- > 0)` (`LoadNPCs:2923`): a negative count makes the
+        // condition false at once, so zero indices are read and the town list
+        // that follows is still parsed.
+        let mut bytes = i32_bytes(-1);
+        bytes.push(1); // a town record starts
+        bytes.extend_from_slice(&i32_bytes(22));
+        bytes.extend_from_slice(&cs_string("A"));
+        bytes.extend_from_slice(&0.0f32.to_le_bytes());
+        bytes.extend_from_slice(&0.0f32.to_le_bytes());
+        bytes.push(0); // homeless
+        bytes.extend_from_slice(&i32_bytes(0));
+        bytes.extend_from_slice(&i32_bytes(0));
+        bytes.push(1); // the BitsByte: bit 0
+        bytes.extend_from_slice(&i32_bytes(0)); // variation index
+        bytes.push(0); // homelessDespawn
+        bytes.push(0); // the town list's terminator
+        bytes.push(0); // the tower list's terminator
+        let (npcs, pos) = read_at(&bytes, VER);
+        let npcs = npcs.expect("a negative count is not a refusal");
+        assert!(npcs.shimmered.is_empty());
+        assert_eq!(npcs.town.len(), 1, "the town list is still read");
+        assert_eq!(pos, bytes.len(), "the cursor consumes the whole stream");
     }
 
     #[test]
@@ -732,7 +765,7 @@ mod tests {
     #[test]
     fn a_hostile_string_prefix_does_not_allocate() {
         // A 7-bit prefix claiming 4 MB with no payload: a short read, never a
-        // multi-megabyte allocation (`LoadNPCs:2902`'s `ReadString`).
+        // multi-megabyte allocation (`LoadNPCs:2941`'s `ReadString`).
         let mut bytes = zeros(4);
         bytes.push(1);
         bytes.extend_from_slice(&i32_bytes(22));
@@ -743,7 +776,7 @@ mod tests {
     #[test]
     fn the_position_floats_survive_the_wire() {
         // f32 round-trips bit-exactly, negative and full-range alike
-        // (`SaveNPCs:1722-1723` writes the raw `Vector2`).
+        // (`SaveNPCs:1748-1749` writes the raw `Vector2`).
         let npcs = WldNpcs {
             town: vec![town(17, "p", -1.5, 65536.0, false, (0, 0), 0, false)],
             ..Default::default()
@@ -763,15 +796,15 @@ mod tests {
     fn test_DW_4_5_the_citations_are_present() {
         let src = include_str!("npcs.rs");
         // The DW item's named anchors, in the house style.
-        assert!(src.contains("WorldFile.SaveNPCs:1703"), "the writer's anchor");
-        assert!(src.contains("WorldFile.LoadNPCs:2884"), "the reader's anchor");
+        assert!(src.contains("WorldFile.SaveNPCs:1729"), "the writer's anchor");
+        assert!(src.contains("WorldFile.LoadNPCs:2918"), "the reader's anchor");
         for anchor in [
-            "// `LoadNPCs:2886-2893` — the shimmered bitmap.",
-            "// `LoadNPCs:2894-2922`: a `true` starts a record",
-            "// `SaveNPCs:1705-1713`: the truth indices of the shimmered bitmap.",
-            "// `SaveNPCs:1725-1733`: bit 0 gates the variation index.",
-            "// `SaveNPCs:1736`: the town list's terminator",
-            "// `SaveNPCs:1737-1748`: the towers.",
+            "// `LoadNPCs:2920-2926` — the shimmered bitmap.",
+            "// `LoadNPCs:2929-2957`: a `true` starts a record",
+            "// `SaveNPCs:1731-1739`: the truth indices of the shimmered bitmap.",
+            "// `SaveNPCs:1753-1759`: bit 0 gates the variation index.",
+            "// `SaveNPCs:1763`: the town list's terminator",
+            "// `SaveNPCs:1764-1774`: the towers.",
         ] {
             assert!(src.contains(anchor), "missing {anchor}");
         }

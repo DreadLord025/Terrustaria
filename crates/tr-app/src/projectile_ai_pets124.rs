@@ -31,9 +31,11 @@
 //! (`:35483-35497`) gating the bounce cycle's `Next(150)` rest roll.
 //!
 //! Deviations (the standing pool precedents, ANALYSIS): the 650/895/896
-//! `Utils.PlotTileLine` light casts (`:35008-35043`) have no per-frame port
-//! layer; the 957's `SoundID.GlommerBounce` (`:35524`) is a TRACKABLE cue
-//! deferred with the D3 trackable pool (the Item42 precedent);
+//! `Utils.PlotTileLine` open-light casts (`:35602-35634`) are WIRED — the
+//! arm accumulates their `CastLightOpen` writes on `wants_ai_lights`, which
+//! the pool forwards into `pending_ai_lights` each tick; the 957's
+//! `SoundID.GlommerBounce` (`:36113-36116`) queues its `(42, 263)` cue at
+//! `Bottom` on the `wants_sound` seam;
 //! `Main.screenWidth` rides the pool's `set_screen_width` seam (the
 //! `set_disco` pattern). The pet flags ride `Player.pet_flags[kind]` (the
 //! `buff_effects_accessory` granters: buff 190 → 650, the `PET_FLAG_ARMS`
@@ -43,26 +45,14 @@
 //! 204 dust bodies (`:35231`/`:35295`/`:35601`/`:35681`) carry no explicit
 //! arm-level draw and are skipped whole.
 //!
-//! Deviations (the standing pool precedents, ANALYSIS): the 650/895/896
-//! `Utils.PlotTileLine` light casts (`:35008-35043`) have no per-frame port
-//! layer — the pets carry ZERO `light` amount (none of the seven
-//! `SetDefaults` rows sets it, so the `ProjLight` chain's `light > 0f`
-//! gate never fires) and ZERO `AddLight` sites (the c19/e6 107-site
-//! family has nothing of these kinds — the light is the light-map WRITE
-//! layer, the 870 `FloodFillTile` deferral precedent; the colours/widths
-//! are censused in ANALYSIS "The activation wave" (4) for that layer's
-//! row); the 882/888/898/957 cast nothing — dark in the C# too. The
-//! RETIRE declaration (research/336 §4): the family is CLOSED for the
-//! light lanes — c19's landed register (`a160ad9ff`) confirms the zero
-//! from its side, the item-use 3600 grants are complete (the classic
-//! arms included, `PET_ITEM_BUFF_GRANTS`), and the PlotTileLine rows
-//! wait on the ONE standing light-map-write task. The
-//! 957's `SoundID.GlommerBounce` (`:35524`) is a TRACKABLE cue
-//! (`SoundID.cs:1703`, `CreateTrackable("glommer_bounce", 2)`) — deferred
-//! with the D3 trackable pool (the Item42 precedent); `Main.screenWidth`
-//! rides the pool's `set_screen_width` seam (the `set_disco` pattern). The
-//! pet flags ride `Player.pet_flags[kind]` (the `buff_effects_accessory`
-//! granters: buff 190 → 650, the `PET_FLAG_ARMS` table → the six flyers).
+//! Deviations (the standing pool precedents, ANALYSIS): the 895/896
+//! `!Lighting.NotRetro` `*0.8` never applies — the stock light mode is Color
+//! (`not_retro = true`) and the fixed step cannot read the render mode (the
+//! recorded fold); the 882/888/898/957 cast nothing — dark in the C# too.
+//! `Main.screenWidth` rides the pool's `set_screen_width` seam (the
+//! `set_disco` pattern). The pet flags ride `Player.pet_flags[kind]` (the
+//! `buff_effects_accessory` granters: buff 190 → 650, the `PET_FLAG_ARMS`
+//! table → the six flyers).
 
 use glam::Vec2;
 use tr_core::World;
@@ -106,6 +96,32 @@ fn is_tile_spelunkable(kind: u16, frame_x: i16, frame_y: i16) -> bool {
         return true;
     }
     false
+}
+
+/// One `Utils.PlotTileLine(.., DelegateMethods.CastLightOpen)` walk
+/// (`:35602-35634`): every OPEN tile on the width-band line writes one
+/// `Lighting.AddLight` through the shared W4-e8 delegate
+/// (`tile_lights::cast_light_open`). `rgb` is the C# `DelegateMethods.v3_1`
+/// the caller set before the walk.
+fn cast_line_light(
+    world: &World,
+    start: Vec2,
+    end: Vec2,
+    width: f32,
+    rgb: [f32; 3],
+    out: &mut Vec<(i32, i32, [f32; 3])>,
+) {
+    let env = crate::tile_lights::CastLightEnv {
+        rgb,
+        origin: Vec2::ZERO,
+        range: 0.0,
+    };
+    crate::storm_lightning::plot_tile_line(
+        (start.x as f64, start.y as f64),
+        (end.x as f64, end.y as f64),
+        width as f64,
+        &mut |x, y| crate::tile_lights::cast_light_open(world, x, y, &env, out),
+    );
 }
 
 /// The flight machines' rotation blend (`:35128-35141` and its five twins):
@@ -220,8 +236,50 @@ impl Projectile {
         // `:35007` — `base.direction = (this.spriteDirection = player.direction)`.
         self.direction = pl.facing;
         self.sprite_direction = pl.facing;
-        // `:35008-35043` — the 650/895/896 `PlotTileLine` light casts are
-        // SKIPPED (no per-frame light layer, the module doc).
+        // `:35598-35634` — the 650/895/896 `PlotTileLine` open-light casts
+        // (four `CastLightOpen` walks each: own Center→`+velocity*6`, own
+        // Left→Right, owner Center→`+velocity*6`, owner Left→Right). Every
+        // open tile writes one `Lighting.AddLight` — the same list the
+        // `wants_ai_light` seam feeds — so the whole walk accumulates on
+        // `wants_ai_lights` (the single-slot `wants_ai_light` cannot carry a
+        // walk). `Main.netMode != 2 && !Lighting.NotRetro` folds FALSE here:
+        // the port is a client and its stock light mode is Color
+        // (`not_retro = true`), so the 895/896 `*0.8` never runs.
+        let p_center = Vec2::new(pl.center().0, pl.center().1);
+        let p_vel = Vec2::new(pl.vx, pl.vy);
+        let p_left = Vec2::new(pl.x, pl.y + pl.height * 0.5);
+        let p_right = Vec2::new(pl.x + pl.width, pl.y + pl.height * 0.5);
+        let own_center = Vec2::new(self.pos.x + self.w * 0.5, self.pos.y + self.h * 0.5);
+        let own_left = Vec2::new(self.pos.x, self.pos.y + self.h * 0.5);
+        let own_right = Vec2::new(self.pos.x + self.w, self.pos.y + self.h * 0.5);
+        match self.kind {
+            SUSPICIOUS_TENTACLE => {
+                // `:35600` — `new Vector3(0.5f, 0.9f, 1f) * 2f`.
+                let rgb = [1.0, 1.8, 2.0];
+                cast_line_light(world, own_center, own_center + self.vel * 6.0, 20.0, rgb, &mut self.wants_ai_lights);
+                cast_line_light(world, own_left, own_right, 20.0, rgb, &mut self.wants_ai_lights);
+                cast_line_light(world, p_center, p_center + p_vel * 6.0, 40.0, rgb, &mut self.wants_ai_lights);
+                cast_line_light(world, p_left, p_right, 40.0, rgb, &mut self.wants_ai_lights);
+            }
+            FAIRY_QUEEN_PET | PUMPKING_PET => {
+                // `:35607-35609`/`:35621-35623` — the base vector is
+                // (`1, 0.6, 1`) for 895 and (`1, 0.7, 0.05`) for 896, ×1.5.
+                let base = if self.kind == FAIRY_QUEEN_PET {
+                    [1.5, 0.9, 1.5]
+                } else {
+                    [1.5, 1.05, 0.075]
+                };
+                // `:35611-35617`/`:35625-35631` — `v3_1 = vector * 1.5` for
+                // the pet's own walks, `* 0.75` for the owner pair.
+                let pet_rgb = [base[0] * 1.5, base[1] * 1.5, base[2] * 1.5];
+                let owner_rgb = [base[0] * 0.75, base[1] * 0.75, base[2] * 0.75];
+                cast_line_light(world, own_center, own_center + self.vel * 6.0, 30.0, pet_rgb, &mut self.wants_ai_lights);
+                cast_line_light(world, own_left, own_right, 20.0, pet_rgb, &mut self.wants_ai_lights);
+                cast_line_light(world, p_center, p_center + p_vel * 6.0, 40.0, owner_rgb, &mut self.wants_ai_lights);
+                cast_line_light(world, p_left, p_right, 40.0, owner_rgb, &mut self.wants_ai_lights);
+            }
+            _ => {}
+        }
         // `:35044-35091` — the home-spot ladder.
         let mut num882 = 30.0f32;
         let mut y10 = -20.0f32;
@@ -571,9 +629,16 @@ impl Projectile {
                                         self.frame = 0;
                                     }
                                     if self.frame == 32 {
-                                        // `:35524` — GlommerBounce is a
-                                        // trackable cue: deferred (the
-                                        // module doc).
+                                        // `:36113-36116` — the bounce cue at
+                                        // `Bottom` (`position.Y + height`).
+                                        // SoundID.GlommerBounce is the
+                                        // (42, 263) row (`soundid.rs:472`);
+                                        // the queue's id-42 arm plays the
+                                        // non-274 trackable (`npcs.rs`-side
+                                        // drain, the one-shot overload).
+                                        let bx = self.pos.x + self.w * 0.5;
+                                        let by = self.pos.y + self.h;
+                                        self.wants_sound = Some((42, 263, bx, by, 0.0, 1.0));
                                     }
                                 }
                             } else {

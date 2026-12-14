@@ -17,7 +17,7 @@ a source change cannot be silently dropped):
   * `array[id][v] = name;`                      table cell from a local
   * `array[id][v] = array[id2][v2];`            table cell copy
   * `array[id][v] = Color.Black|Gray|LightGray;` named XNA colours
-  * `array[id][v] = MapHelper.MultiplyMapColor(cell, factor);`
+  * `array[id][v] = MultiplyMapColor(cell, factor);` (optionally `MapHelper.`-qualified)
   * `Color[] tmp = array[row]; ... for (...) tmp[i] = array[src][i];`  row copy
   * `for (int i = 0; i < array[row].Length; i++) array[dst][i] = array[src][i];`
   * `array4[...]` equivalents for wall colours
@@ -25,9 +25,14 @@ a source change cannot be silently dropped):
 
 Ignored: the `array`/`array4` declarations + allocation loops, the
 `array3`/`array5` gradient blocks, and the trailing `Lang.BuildMapAtlas()`.
+
+Usage: `python tools/gen_map_colors.py` rewrites `mapdata.rs`;
+`python tools/gen_map_colors.py --check` only verifies it is up to date (exits
+non-zero if the table drifted, without writing).
 """
 from pathlib import Path
 import re
+import sys
 
 ROOT = Path(__file__).resolve().parent.parent
 MAPHELPER = ROOT / "decompiled/Terraria/Map/MapHelper.cs"
@@ -57,27 +62,67 @@ def read_lines(path):
 
 
 def read_count(path, prefix, label):
-    """Read `Prefix.Count = <n>;` / `public const ushort Count = <n>;`."""
+    """Read the id-table count from `<Prefix>.Count` or the bare `Count` field.
+
+    The decompiled source declares it as
+    `public static readonly ushort Count = 754;` (TileID.cs:1945) /
+    `public static readonly ushort Count = 367;` (WallID.cs:803), so the
+    qualifier pattern covers `static`, `readonly` and `const` modifiers.
+    """
     text = path.read_text(encoding="utf-8")
     m = re.search(r"%s\.Count = (\d+);" % re.escape(prefix), text)
     if not m:
-        m = re.search(r"public const ushort Count = (\d+);", text)
+        m = re.search(
+            r"public (?:static )?(?:(?:readonly|const) )?ushort Count = (\d+);", text
+        )
     if not m:
         fail("could not find %s count in %s" % (label, path))
     return int(m.group(1))
 
 
 def multiply(color, factor):
-    """Port of `MapHelper.MultiplyMapColor` (MapHelper.cs:1791).
+    """Port of `MapHelper.MultiplyMapColor` (MapHelper.cs:1792-1798).
 
-    `color *= multiplier` is XNA's `Color * float` (each channel truncated to
-    an int), then the original alpha is restored.
+    The C# saves alpha, runs `color *= multiplier`, restores A. `Color *
+    float` is FNA's operator:
+
+        public static Color operator *(Color value, float scale) {
+            return new Color((int)(value.R * scale), (int)(value.G * scale),
+                             (int)(value.B * scale), (int)(value.A * scale));
+        }
+
+    i.e. a float multiply per channel TRUNCATED towards zero by the `(int)`
+    cast (not rounded, not `Math.Round`), and the port below matches that with
+    `int(channel * factor)`. The assumption is load-bearing: the source
+    applies the operator 18 times (three 0.95f at :1269-1271, fifteen 0.5f at
+    :1645-1661) and 11 result cells differ between truncation and
+    round-half-even — TILE_COLORS[749]/[750] (121 vs 122 per channel), [753]
+    (137/76/80 vs 138/77/81), and WALL_COLORS[351][0].g, [352][0].r,
+    [353][0].r, [355][0].g, [356][0].b, [357][0].b, [361][0].g,
+    [364][0].r. The generated table pins the truncating answer: see
+    `multiplied_tile_colors_are_scaled` / `multiplied_wall_colors_are_scaled`
+    (mapdata.rs, the TESTS template below). `decompiled-libs/` (FNA) is not
+    in this checkout, so the operator body above is a transcription and
+    cannot be re-diffed here.
     """
     r, g, b, a = color
     return (int(r * factor), int(g * factor), int(b * factor), a)
 
 
-def main():
+def main(argv=None):
+    """Run the generator; `--check` verifies `mapdata.rs` without writing it."""
+    check = False
+    args = sys.argv[1:] if argv is None else list(argv)
+    for arg in args:
+        if arg == "--check":
+            check = True
+        elif arg in ("-h", "--help"):
+            print("usage: python tools/gen_map_colors.py [--check]")
+            print("  --check  fail if crates/tr-core/src/mapdata.rs is stale")
+            return
+        else:
+            fail("unknown argument %r (usage: gen_map_colors.py [--check])" % arg)
+
     tile_count = read_count(TILEID, "TileID", "tile")
     wall_count = read_count(WALLID, "WallID", "wall")
     if tile_count != 754:
@@ -261,7 +306,7 @@ def main():
             continue
 
         m = re.fullmatch(
-            r"(array\d*)\[(\d+)\]\[(\d+)\] = MapHelper\.MultiplyMapColor\("
+            r"(array\d*)\[(\d+)\]\[(\d+)\] = (?:MapHelper\.)?MultiplyMapColor\("
             r"(array\d*)\[(\d+)\]\[(\d+)\], ([\d.]+)f\);",
             t,
         )
@@ -272,7 +317,7 @@ def main():
             continue
 
         m = re.fullmatch(
-            r"(array\d*)\[(\d+)\]\[(\d+)\] = MapHelper\.MultiplyMapColor\("
+            r"(array\d*)\[(\d+)\]\[(\d+)\] = (?:MapHelper\.)?MultiplyMapColor\("
             r"(array\d*)\[(\d+)\]\[(\d+)\], (\w+)\);",
             t,
         )
@@ -332,7 +377,18 @@ def main():
     out.append("/// Canonical definitions live in [`crate::tiledata`] (`TileID.Count` / `WallID.Count`).\n")
     out.append("pub use crate::tiledata::{TILE_COUNT, WALL_COUNT};\n\n")
     out.append(TESTS)
-    OUT.write_text("".join(out), encoding="utf-8", newline="\n")
+    text = "".join(out)
+
+    if check:
+        if not OUT.exists():
+            fail("%s is missing; re-run tools/gen_map_colors.py" % OUT)
+        current = OUT.read_text(encoding="utf-8").replace("\r\n", "\n")
+        if current != text:
+            fail("%s is stale; re-run tools/gen_map_colors.py" % OUT)
+        print("up to date: %s (%d tile rows, %d wall rows)" % (OUT, tile_count, wall_count))
+        return
+
+    OUT.write_text(text, encoding="utf-8", newline="\n")
 
     print("defined tile entries: %d" % defined_tiles)
     print("defined wall entries: %d" % defined_walls)

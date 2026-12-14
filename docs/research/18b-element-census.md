@@ -19,7 +19,7 @@ The lane task ("missing UIElement classes", research/18 gap list) covers the
 - **8 are already ported** (directly or as faithful immediate halves), excluded
   from the split: `UIList`+`UIInnerList` (S1-H-13, select-screen `Layout`),
   `UIScrollbar` (S1-H-13 `panel::scrollbar_*`), `UIPanel` (`panel.rs`),
-  `UITextPanel`/`UIImageButton`/`UIColoredImageButton` (`uistate.rs:290-527`),
+  `UITextPanel`/`UIImageButton`/`UIColoredImageButton` (`uistate.rs:461-826`),
   `UIItemSlot` (`slot.rs`, ports `ItemSlot.Draw` directly — the *element* wrapper
   stays a documented deviation).
 

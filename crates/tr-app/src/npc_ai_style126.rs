@@ -1,16 +1,17 @@
 //! The aiStyle-126 family — the Statue Mimic
-//! (`NPC.AI_126_StatueMimic`, `NPC.cs:43439-43681`, dispatched at
-//! `:41124-41127`). W4-d33, research/25 row 126, CODE-ONLY MODE (no
+//! (`NPC.AI_126_StatueMimic`, `NPC.cs:43933-44175`, dispatched at
+//! `NPC.cs:41589-41591`). W4-d33, research/25 row 126, CODE-ONLY MODE (no
 //! compiler invoked; the witness tests below are written, not run).
 //!
 //! ## Census
 //!
 //! The family has exactly ONE vanilla member: the StatueMimic 690
-//! (`NPCID.StatueMimic`, `ID/NPCID.cs:12057`; `SetDefaults` row
-//! `NPC.cs:17680-17695`). The census of `this.aiStyle = 126;` returns
-//! exactly that one hit (`:17687`) — no projectile-space user. The
-//! port's roster has no statue-mimic kind — the module lands UNWIRED
-//! (the `npc_ai_style73.rs` precedent).
+//! (`NPCID.StatueMimic`, `ID/NPCID.cs:12451`; `SetDefaults` row
+//! `NPC.cs:17724-17739`). The census of `this.aiStyle = 126;` returns
+//! exactly that one hit (`:17731`) — no projectile-space user. The
+//! port's roster declares `NpcKind::StatueMimic` (`npc.rs`), maps it to
+//! 690 (`npc/data.rs`) and dispatches the arm live:
+//! `126 => self.axis_style126(...)` (`npc.rs:9053`).
 //!
 //! ## The machine
 //!
@@ -18,9 +19,9 @@
 //! teleports to unseen floor near the player, and reveals when the
 //! player comes within 96 px; state 1 it hops after the player.
 //!
-//! The `noTileCollide` wet-clear (`:43441-43444`).
+//! The `noTileCollide` wet-clear (`:43935-43938`).
 //!
-//! State 0 (`:43445-43555`): `timeLeft = 60`; TargetClosest;
+//! State 0 (`:43939-44049`): `timeLeft = 60`; TargetClosest;
 //! `direction = oldDirection`; the client RETURNS. The
 //! `localAI[1] == 0` statue-style latch — `ai[1] =
 //! GetRandomStatueStyleForStatueMimics()` (the `genRand.Next(83)`
@@ -35,7 +36,7 @@
 //! CLOSER to the player than the current spot; the teleport faces the
 //! destination, netUpdate. RETURN.
 //!
-//! State 1 (`:43556-43680`): `immortal = false`, `dontTakeDamage =
+//! State 1 (`:44050-44175`): `immortal = false`, `dontTakeDamage =
 //! false`; the `localAI[2] == 0` scare cue. The hop triggers — falling
 //! below the player's Bottom AND in solid (the jump cue), OR grounded
 //! with the `ai[2]` 20-tick countdown (the jump cue at 20). The
@@ -58,8 +59,8 @@
 //! ## FindFrame
 //!
 //! No case 690 exists in `NPC.FindFrame`;
-//! `Main.npcFrameCount[690] = 1`. Nothing to port.
-#![allow(dead_code)] // wiring deferred — the kind + dispatch arm land with the roster wave
+//! `Main.npcFrameCount[690] = 1` (`Main.cs:2118`). Nothing to port.
+#![allow(dead_code)] // live wiring: the StatueMimic kind + the 126 dispatch arm exist
 
 use crate::npc::Npc;
 use crate::npc_target::{target_closest, TargetCandidate};
@@ -67,7 +68,7 @@ use glam::Vec2;
 use tr_core::tiledata::{SET_PLATFORMS, TILE_SOLID};
 use tr_core::{UnifiedRandom, World};
 
-/// The type-690 `SetDefaults` row (`NPC.cs:17680-17695`), verbatim.
+/// The type-690 `SetDefaults` row (`NPC.cs:17724-17739`), verbatim.
 pub struct StatueMimicDefaults {
     pub width: i32,
     pub height: i32,
@@ -75,9 +76,9 @@ pub struct StatueMimicDefaults {
     pub damage: i32,
     pub defense: i32,
     pub life_max: i32,
-    /// `(SoundType, Style)` — `SoundID.NPCHit58` (`SoundID.cs:1314`).
+    /// `(SoundType, Style)` — `SoundID.NPCHit58` (`SoundID.cs:276`).
     pub hit_sound: (i32, i32),
-    /// `(SoundType, Style)` — `SoundID.NPCDeath67` (`SoundID.cs:1381`).
+    /// `(SoundType, Style)` — `SoundID.NPCDeath67` (`SoundID.cs:410`).
     pub death_sound: (i32, i32),
     pub knock_back_resist: f32,
     pub npc_slots: f32,
@@ -86,7 +87,7 @@ pub struct StatueMimicDefaults {
     pub dont_take_damage: bool,
 }
 
-/// `NPC.cs:17680-17695` — `else if (this.type == 690)`.
+/// `NPC.cs:17724-17739` — `else if (this.type == 690)`.
 pub const STATUE_MIMIC: StatueMimicDefaults = StatueMimicDefaults {
     width: 28,
     height: 38,
@@ -103,10 +104,10 @@ pub const STATUE_MIMIC: StatueMimicDefaults = StatueMimicDefaults {
     dont_take_damage: true,
 };
 
-/// `Main.npcFrameCount[690]` = 1 (`Main.cs:67153`, the 690-696 row).
+/// `Main.npcFrameCount[690]` = 1 (`Main.cs:2118`, the 690-696 row).
 pub const STATUE_MIMIC_FRAME_COUNT: u32 = 1;
 
-/// `NPC.sWidth` / `NPC.sHeight` (`NPC.cs:6767-6769`) — the screen box.
+/// `NPC.sWidth` / `NPC.sHeight` (`NPC.cs:6798`/`6800`) — the screen box.
 pub const S_WIDTH: i32 = 1920;
 pub const S_HEIGHT: i32 = 1200;
 
@@ -123,11 +124,16 @@ pub struct Style126Env<'a> {
     pub players: &'a [TargetCandidate],
     /// `Main.netMode`.
     pub net_mode: i32,
-    /// The current `noTileCollide` (the `Npc` slot has no field - the
-    /// env carries it in, the outcome carries the last write out).
+    /// The current `noTileCollide`. The `Npc` slot has no field, so the
+    /// adapter (`npc.rs:15611`) re-seeds this from the kind default every
+    /// tick: the env carries it in, [`Style126Outcome::no_tile_collide`]
+    /// carries the last write out, and that write reaches the integration
+    /// step only. C#'s `noTileCollide` is a real field that survives ticks
+    /// (`NPC.cs:43935`, `:44117`, `:44162-44173`); persisting it across
+    /// ticks needs an `Npc` field — see audit `a04-s067-2` (cross-file).
     pub no_tile_collide: bool,
     /// The pre-AI depth-scaled `NPC.gravity` (`UpdateNPC_UpdateGravity`,
-    /// `NPC.cs:90878-90936`) the state-1 fall adds at `:43654`.
+    /// `NPC.cs:90878-90936`) the state-1 fall adds at `:44148`.
     pub gravity: f32,
     /// `Main.EverLastingTicker` for the selection's `targetSetFrame`.
     pub ticker: u64,
@@ -137,9 +143,9 @@ pub struct Style126Env<'a> {
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Style126Outcome {
     /// The `SoundEngine.PlaySound` trackable cues in C# order —
-    /// `(name, x, y)`: `statuemimic_scare` (`:43562`),
-    /// `statuemimic_jump` (`:43569`/`:43580`), `statuemimic_laugh`
-    /// (`:43608`). The audio family owns the pitch draws.
+    /// `(name, x, y)`: `statuemimic_scare` (`:44056`),
+    /// `statuemimic_jump` (`:44063`/`:44074`), `statuemimic_laugh`
+    /// (`:44102`). The audio family owns the pitch draws.
     pub sounds: Vec<(&'static str, f32, f32)>,
     /// The last `noTileCollide` write (the per-state flips).
     pub no_tile_collide: bool,
@@ -178,7 +184,7 @@ fn solid_tile2(world: &World, x: i32, y: i32) -> bool {
         && !t.inactive()
 }
 
-/// `NPC.CanAnyPlayerSeeThisTile` (`NPC.cs:43416-43428`): any active
+/// `NPC.CanAnyPlayerSeeThisTile` (`NPC.cs:43910-43921`): any active
 /// player's `getRect()` intersects the tile's screen box (the
 /// `sWidth+32` × `sHeight+32` rect centred on the tile).
 fn can_any_player_see_tile(env: &Style126Env<'_>, x: i32, y: i32) -> bool {
@@ -200,7 +206,7 @@ fn can_any_player_see_tile(env: &Style126Env<'_>, x: i32, y: i32) -> bool {
     false
 }
 
-/// `NPC.IsThisAGoodPlaceForAStatueMimic` (`NPC.cs:43430-43437`): the
+/// `NPC.IsThisAGoodPlaceForAStatueMimic` (`NPC.cs:43924-43931`): the
 /// SolidTile2 pair + the 3-row headroom over BOTH columns.
 fn is_good_place_for_statue_mimic(world: &World, x: i32, y: i32) -> bool {
     if !solid_tile2(world, x, y) || !solid_tile2(world, x + 1, y) {
@@ -208,8 +214,16 @@ fn is_good_place_for_statue_mimic(world: &World, x: i32, y: i32) -> bool {
     }
     for dy in 1..=3 {
         for dx in 0..=1 {
-            if world.tile(x + dx, y - dy).is_some_and(|t| t.active()) {
-                return false;
+            // The source indexes `Main.tile[x(+1), y-1..3]` with no bounds
+            // guard: an out-of-range cell throws, so such a spot is never
+            // selected. A `None` cell (out of bounds) counts as occupied.
+            match world.tile(x + dx, y - dy) {
+                Some(t) => {
+                    if t.active() {
+                        return false;
+                    }
+                }
+                None => return false,
             }
         }
     }
@@ -227,20 +241,20 @@ fn get_random_statue_style(gen_rand: &mut UnifiedRandom) -> i32 {
     num
 }
 
-/// One fixed step of the aiStyle-126 arm (`NPC.cs:43439-43681`), in C#
+/// One fixed step of the aiStyle-126 arm (`NPC.cs:43933-44175`), in C#
 /// order. The caller owns the movement integration and drains
 /// [`Style126Outcome`].
 pub fn style126_step(npc: &mut Npc, env: &mut Style126Env<'_>) -> Style126Outcome {
     let mut out = Style126Outcome::default();
     let mut no_tile_collide = env.no_tile_collide;
-    // `:43441-43444` — the wet clear.
+    // `:43935-43938` — the wet clear.
     if no_tile_collide {
         npc.wet = false;
     }
     let (w, h) = npc.size();
     let center = Vec2::new(npc.x + w / 2.0, npc.y + h / 2.0);
     if npc.ai[0] == 0.0 {
-        // `:43445-43555` — the lurk.
+        // `:43939-44049` — the lurk.
         npc.despawn_timer = 60; // timeLeft = 60
         if !env.players.is_empty() {
             target_closest(npc, env.world, env.players, true, 126, env.ticker);
@@ -288,7 +302,7 @@ pub fn style126_step(npc: &mut Npc, env: &mut Style126Env<'_>) -> Style126Outcom
                 out.no_tile_collide = no_tile_collide;
                 return out;
             }
-            // `:43481-43515` — the column/row ranges.
+            // `:43975-44009` — the column/row ranges.
             let num = 0;
             let (mut num2, mut num3) = (-1i32, -1i32);
             if (pc.x - center.x).abs() < (S_WIDTH / 2) as f32 {
@@ -312,7 +326,7 @@ pub fn style126_step(npc: &mut Npc, env: &mut Style126Env<'_>) -> Style126Outcom
                 num4 = (center.y / 16.0) as i32;
                 num5 = ((pc.y - (S_HEIGHT / 2) as f32 - num as f32) / 16.0) as i32;
             }
-            // `:43516-43552` — the 10 teleport attempts.
+            // `:44010-44045` — the 10 teleport attempts.
             for _ in (0..10).rev() {
                 // `Next(num2, num3)` / `Next(num4, num5)` verbatim —
                 // the C# asserts min <= max (an inverted range throws);
@@ -352,7 +366,7 @@ pub fn style126_step(npc: &mut Npc, env: &mut Style126Env<'_>) -> Style126Outcom
         out.no_tile_collide = no_tile_collide;
         return out;
     }
-    // `:43556-43680` — the revealed hop.
+    // `:44050-44175` — the revealed hop.
     npc.immortal = false;
     npc.dont_take_damage = false;
     let mut hop = false; // flag2
@@ -368,7 +382,7 @@ pub fn style126_step(npc: &mut Npc, env: &mut Style126Env<'_>) -> Style126Outcom
         if crate::player::Player::solid_collision(env.world, npc.x, npc.y, w, h) {
             hop = true;
             out.sounds.push(("statuemimic_jump", center.x, center.y));
-            // `:43570-43572` — the empty `if (!(... > 480)) {}` block
+            // `:44064-44066` — the empty `if (!(... > 480)) {}` block
             // (the decompiler residue, no effect).
         }
     } else if npc.vy == 0.0 {
@@ -384,7 +398,7 @@ pub fn style126_step(npc: &mut Npc, env: &mut Style126Env<'_>) -> Style126Outcom
             npc.net_update = true;
         }
     }
-    // `:43591-43603` — the over-player overlap.
+    // `:44085-44097` — the over-player overlap.
     let mut over = false; // flag3
     let right = npc.x + w;
     let left = npc.x;
@@ -399,7 +413,7 @@ pub fn style126_step(npc: &mut Npc, env: &mut Style126Env<'_>) -> Style126Outcom
         }
         over = true;
     }
-    // `:43604-43620` — the dead-player laugh.
+    // `:44098-44114` — the dead-player laugh.
     if p.dead {
         if npc.ai[3] == 0.0 {
             out.sounds.push(("statuemimic_laugh", center.x, center.y));
@@ -413,7 +427,7 @@ pub fn style126_step(npc: &mut Npc, env: &mut Style126Env<'_>) -> Style126Outcom
         npc.ai[3] -= 1.0;
     }
     if hop {
-        // `:43621-43635` — the hop launch.
+        // `:44115-44129` — the hop launch.
         no_tile_collide = true;
         if !env.players.is_empty() {
             target_closest(npc, env.world, env.players, true, 126, env.ticker);
@@ -429,7 +443,7 @@ pub fn style126_step(npc: &mut Npc, env: &mut Style126Env<'_>) -> Style126Outcom
         npc.vx = (4.0 + side) * npc.facing as f32;
         npc.net_update = true;
     } else {
-        // `:43636-43680` — the air tail.
+        // `:44130-44174` — the air tail.
         if npc.vy == 0.0 {
             out.no_tile_collide = no_tile_collide;
             return out;
@@ -506,7 +520,7 @@ mod tests {
         World::new("t".into(), 400, 300)
     }
 
-    /// `NPC.cs:17680-17695` — the SetDefaults row, field by field.
+    /// `NPC.cs:17724-17739` — the SetDefaults row, field by field.
     #[test]
     fn w4_d33_s126_the_defaults_row() {
         let d = &STATUE_MIMIC;
@@ -522,7 +536,7 @@ mod tests {
         assert_eq!((S_WIDTH, S_HEIGHT), (1920, 1200));
     }
 
-    /// `:43454-43459` — the statue-style latch: the genRand Next(83)
+    /// `:43948-43953` — the statue-style latch: the genRand Next(83)
     /// re-roll while 43..=49 (the SEPARATE stream).
     #[test]
     fn w4_d33_s126_the_statue_style_latch() {
@@ -556,7 +570,7 @@ mod tests {
         assert_eq!(rng.peek(), UnifiedRandom::new(126).peek());
     }
 
-    /// `:43461-43469` — the near-player reveal: within 96 px AND
+    /// `:43955-43963` — the near-player reveal: within 96 px AND
     /// sighted → state 1.
     #[test]
     fn w4_d33_s126_the_near_reveal() {
@@ -581,7 +595,7 @@ mod tests {
         assert!(n.net_update);
     }
 
-    /// `:43556-43563` — the reveal clears immortal/dontTakeDamage and
+    /// `:44050-44057` — the reveal clears immortal/dontTakeDamage and
     /// plays the scare cue once.
     #[test]
     fn w4_d33_s126_the_reveal_scare() {
@@ -610,7 +624,7 @@ mod tests {
         assert_eq!(n.local_ai[2], 1.0);
     }
 
-    /// `:43575-43590` + `:43621-43635` — the grounded countdown hop:
+    /// `:44069-44084` + `:44115-44129` — the grounded countdown hop:
     /// ai[2] 1 → 0 resets to 20, the hop launches vy -9.01-lift.
     #[test]
     fn w4_d33_s126_the_countdown_hop() {
@@ -653,7 +667,7 @@ mod tests {
         }
     }
 
-    /// `NPC.cs:43430-43437` — the good-place check: the solid pair +
+    /// `NPC.cs:43924-43931` — the good-place check: the solid pair +
     /// the 3-row headroom.
     #[test]
     fn w4_d33_s126_the_good_place_check() {

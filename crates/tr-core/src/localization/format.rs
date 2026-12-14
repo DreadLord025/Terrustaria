@@ -81,7 +81,8 @@ struct Condition {
 }
 
 impl VariableText {
-    /// `VariableText.TryCreate`, with the same `{(?!?)?([a-zA-Z][\w\.]*)}` shape.
+    /// `VariableText.TryCreate`, with the same `{(?!?)?([a-zA-Z][\w\.]*)}` shape
+    /// (the leading char is ASCII; the `\w` body is Unicode letters/digits plus `_`).
     pub(super) fn try_create(s: &str) -> Option<VariableText> {
         let chars: Vec<char> = s.chars().collect();
         let mut format = String::new();
@@ -188,7 +189,8 @@ fn parse_substitution(chars: &[char], start: usize) -> Option<(&'static str, Str
     }
     let name_start = j;
     while let Some(c) = chars.get(j) {
-        if c.is_ascii_alphanumeric() || *c == '_' || *c == '.' {
+        // .NET `\w` is Unicode: letters, decimal digits and connector punctuation.
+        if c.is_alphanumeric() || *c == '_' || *c == '.' {
             j += 1;
         } else {
             break;
@@ -205,15 +207,17 @@ fn parse_substitution(chars: &[char], start: usize) -> Option<(&'static str, Str
 }
 
 /// C# `string.Format` (`LocalizedText.cs:166-169`) with string arguments:
-/// `{0}`, `{0:spec}`, and the `{{` / `}}` escapes. A spec is either the .NET
-/// standard numeric formatter the substitutions can reach (`D`, `F`, `N`, `G`,
-/// `E`, `P`, `X`, invariant `.`/`,` separators — the default English culture,
-/// while the C# uses the thread culture `LanguageManager.cs:95` sets) or the
-/// custom positive;negative;zero grammar Terraria's tooltip rows use
+/// `{index[,alignment][:spec]}`, and the `{{` / `}}` escapes. A spec is either
+/// the .NET standard numeric formatter the substitutions can reach (`D`, `F`,
+/// `N`, `G`, `E`, `P`, `X`, invariant `.`/`,` separators — the default English
+/// culture, while the C# uses the thread culture `LanguageManager.cs:95` sets)
+/// or the custom positive;negative;zero grammar Terraria's tooltip rows use
 /// (`{0:+0;-#}`, `CommonItemTooltip.PrefixArmorPenetration`/`PrefixTagDamage`).
 /// Any other spec keeps the argument unchanged instead of throwing
-/// `FormatException`. Decimal rounding is Rust's (ties to even); .NET rounds
-/// half away from zero, so only an exact-tie input can differ.
+/// `FormatException`. Decimal rounding follows .NET Framework: the value is
+/// first rounded to 15 significant decimal digits and that decimal is then
+/// rounded half away from zero, so `2.675` prints "2.68" (Rust's `{:.2}`
+/// rounds the exact binary value ties-to-even and would print "2.67").
 ///
 /// An out-of-range index keeps the original token instead of throwing
 /// `FormatException`, so a malformed language file cannot crash the renderer.
@@ -243,8 +247,39 @@ pub fn format_net(format: &str, args: &[String]) -> String {
                     i += 1;
                     continue;
                 }
-                // Collect an optional format specifier.
-                let spec_start = if chars.get(j) == Some(&':') { j + 1 } else { j };
+                // Collect an optional alignment and the format specifier:
+                // `{index[,alignment][:format]}`. A positive width right-aligns
+                // (space padding before), a negative one left-aligns.
+                let mut spec_start = j;
+                let mut alignment: Option<isize> = None;
+                if chars.get(j) == Some(&',') {
+                    let mut k = j + 1;
+                    let mut negative = false;
+                    if chars.get(k) == Some(&'-') {
+                        negative = true;
+                        k += 1;
+                    }
+                    let mut width = String::new();
+                    while let Some(c) = chars.get(k) {
+                        if c.is_ascii_digit() {
+                            width.push(*c);
+                            k += 1;
+                        } else {
+                            break;
+                        }
+                    }
+                    if !width.is_empty() {
+                        if let Ok(w) = width.parse::<isize>() {
+                            alignment = Some(if negative { -w } else { w });
+                        }
+                        j = k;
+                        spec_start = j;
+                    }
+                }
+                if chars.get(j) == Some(&':') {
+                    j += 1;
+                    spec_start = j;
+                }
                 while let Some(c) = chars.get(j) {
                     if *c == '}' {
                         break;
@@ -258,7 +293,18 @@ pub fn format_net(format: &str, args: &[String]) -> String {
                 }
                 let spec: String = chars[spec_start..j].iter().collect();
                 match digits.parse::<usize>().ok().and_then(|n| args.get(n)) {
-                    Some(a) => out.push_str(&apply_format_spec(a, &spec)),
+                    Some(a) => {
+                        let rendered = apply_format_spec(a, &spec);
+                        let width = alignment.map(isize::unsigned_abs).unwrap_or(0);
+                        let pad = width.saturating_sub(rendered.chars().count());
+                        if alignment.is_some_and(|w| w > 0) {
+                            out.extend(std::iter::repeat(' ').take(pad));
+                            out.push_str(&rendered);
+                        } else {
+                            out.push_str(&rendered);
+                            out.extend(std::iter::repeat(' ').take(pad));
+                        }
+                    }
                     None => out.extend(chars[i..=j].iter()),
                 }
                 i = j + 1;
@@ -383,13 +429,54 @@ fn group_digits(digits: &str) -> String {
 }
 
 /// A non-negative finite value with exactly `precision` decimals (the `F`/`N`
-/// body). Rust rounds ties to even; .NET rounds half away from zero — a
-/// tie-only difference the shipped rows never reach.
+/// body). .NET Framework first rounds the value to 15 significant decimal
+/// digits and then rounds that decimal half away from zero, so `2.675` prints
+/// "2.68" (it is not an exact binary tie, unlike Rust's `{:.2}` ties-to-even).
 fn format_fixed_magnitude(value: f64, precision: usize, group: bool) -> String {
-    let fixed = format!("{:.*}", precision, value);
-    let (int_digits, frac_digits) = match fixed.split_once('.') {
+    if let Some(special) = format_net_special(value) {
+        return special.to_string();
+    }
+    // 15 significant digits, `d.dddddddddddddd` and a decimal exponent.
+    let sci = format!("{:.14e}", value);
+    let (mantissa, exponent) = sci.split_once('e').unwrap_or((sci.as_str(), "0"));
+    let exponent: i32 = exponent.parse().unwrap_or(0);
+    let significand: u128 = mantissa
+        .chars()
+        .filter(|c| c.is_ascii_digit())
+        .collect::<String>()
+        .parse()
+        .unwrap_or(0);
+    // `value ≈ significand × 10^(exponent - 14)`; `scaled` is
+    // `value × 10^precision` rounded to an integer half away from zero.
+    let shift = exponent - 14 + precision as i32;
+    let mut scaled = if shift >= 0 {
+        let mut s = significand.to_string();
+        s.push_str(&"0".repeat(shift as usize));
+        s
+    } else {
+        match 10u128.checked_pow((-shift) as u32) {
+            Some(divisor) => {
+                let mut q = significand / divisor;
+                if (significand % divisor) * 2 >= divisor {
+                    q += 1;
+                }
+                q.to_string()
+            }
+            // More than ~38 decimal places down: below 0.5, so it rounds to 0.
+            None => "0".to_string(),
+        }
+    };
+    if precision > 0 {
+        if scaled.len() <= precision {
+            let pad = precision + 1 - scaled.len();
+            scaled.insert_str(0, &"0".repeat(pad));
+        }
+        let split = scaled.len() - precision;
+        scaled.insert(split, '.');
+    }
+    let (int_digits, frac_digits) = match scaled.split_once('.') {
         Some((int_digits, frac_digits)) => (int_digits, frac_digits),
-        None => (fixed.as_str(), ""),
+        None => (scaled.as_str(), ""),
     };
     let mut out = String::new();
     if group {
@@ -580,9 +667,15 @@ fn apply_standard_spec(arg: &str, spec: &str) -> Option<String> {
         'G' | 'g' => {
             // .NET formats `G` through the same general rule as a double
             // (even for an integral argument: `long.MaxValue.ToString("G15")`
-            // is `9.22337203685478E+18`).
+            // is `9.22337203685478E+18`). A zero precision means the type's
+            // default precision, not zero significant digits
+            // (`(1234.5).ToString("G0")` is "1234.5").
+            let p = match precision {
+                Some(0) | None => 15,
+                Some(p) => p,
+            };
             let value: f64 = arg.parse().ok()?;
-            Some(format_net_general(value, precision.unwrap_or(15)))
+            Some(format_net_general(value, p))
         }
         'P' | 'p' => format_net_percent(arg, precision.unwrap_or(2)),
         _ => None,
@@ -596,11 +689,13 @@ fn apply_standard_spec(arg: &str, spec: &str) -> Option<String> {
 /// (`CommonItemTooltip.PrefixArmorPenetration` / `PrefixTagDamage`,
 /// `Main.cs:21141`/`:21148`): up to three `;`-separated sections
 /// (positive;negative;zero), each a literal run with `0` mandatory digit holes
-/// and `#` optional-digit holes, filled right-to-left. With one section the
-/// sign prints outside it; with a negative section the magnitude prints
-/// WITHOUT the sign (the section's literals carry it). A non-numeric argument
-/// or an unrecognised spec passes through unchanged (the port's defensive
-/// stand-in for C#'s `FormatException`).
+/// and `#` optional-digit holes, filled right-to-left. A `,` between integer
+/// digit holes is the group separator (`(1234).ToString("#,#")` = "1,234").
+/// With one section the sign prints outside it; with a negative section the
+/// magnitude prints WITHOUT the sign (the section's literals carry it). A
+/// literal-only spec renders its literals (`(5).ToString("abc")` = "abc"). A
+/// non-numeric argument or an unrecognised spec passes through unchanged (the
+/// port's defensive stand-in for C#'s `FormatException`).
 fn apply_format_spec(arg: &str, spec: &str) -> String {
     if spec.is_empty() {
         return arg.to_string();
@@ -623,9 +718,6 @@ fn apply_format_spec(arg: &str, spec: &str) -> String {
     let Ok(value) = arg.parse::<i64>() else {
         return arg.to_string();
     };
-    if !spec.contains(['0', '#']) && !multi_section {
-        return arg.to_string();
-    }
     let sections: Vec<&str> = spec.split(';').collect();
     let (section, magnitude, sign) = if sections.len() >= 2 {
         if value > 0 {
@@ -633,9 +725,17 @@ fn apply_format_spec(arg: &str, spec: &str) -> String {
         } else if value < 0 {
             (sections[1], value.unsigned_abs(), "")
         } else {
-            // .NET: an empty third section prints nothing; a missing one
-            // reuses the positive section.
-            (sections.get(2).copied().unwrap_or(sections[0]), 0u64, "")
+            // .NET: an empty third section behaves as if it were absent, so
+            // zero reuses the positive section (`(0).ToString("a;b;;")` = "a").
+            (
+                sections
+                    .get(2)
+                    .filter(|s| !s.is_empty())
+                    .copied()
+                    .unwrap_or(sections[0]),
+                0u64,
+                "",
+            )
         }
     } else if value < 0 {
         (sections[0], value.unsigned_abs(), "-")
@@ -652,7 +752,14 @@ fn apply_format_spec(arg: &str, spec: &str) -> String {
     if holes.is_empty() {
         return format!("{sign}{section}");
     }
-    let digits = magnitude.to_string();
+    let digits = if magnitude == 0 {
+        // .NET's custom formatter has no significant digits for zero, so no
+        // '#' hole is filled: `(0).ToString("##")` is "", not "0" (a '0' hole
+        // still pads below).
+        String::new()
+    } else {
+        magnitude.to_string()
+    };
     // Fill the holes right-to-left; a '0' hole past the digit run's left edge
     // pads a zero, a '#' hole stays empty. Digits LEFT of the leftmost hole
     // prepend before it (.NET's custom-format overflow rule: "0" on 123 is
@@ -667,24 +774,55 @@ fn apply_format_spec(arg: &str, spec: &str) -> String {
             fill[k] = Some('0');
         }
     }
+    // A ',' between integer digit holes is the group-separator placeholder,
+    // not a literal: `(1234).ToString("#,#")` is "1,234". A ',' outside that
+    // position (after the decimal place, or with no hole to its right) stays a
+    // literal.
+    let decimal_at = sec.iter().position(|c| *c == '.');
+    let in_integer_part = |i: usize| decimal_at.map_or(true, |d| i < d);
+    let is_group_marker = |i: usize| {
+        sec[i] == ','
+            && in_integer_part(i)
+            && holes.iter().any(|h| *h > i && in_integer_part(*h))
+    };
+    let grouping = (0..sec.len()).any(|i| is_group_marker(i));
     let overflow = &digits[..di];
     let mut rendered = String::new();
+    // With grouping the integer digits are collected separately so the
+    // separators land inside the whole integer run (overflow plus holes).
+    let mut integer_digits = String::new();
+    let mut integer_at: Option<usize> = None;
     let mut k = 0usize;
     let mut overflow_done = false;
     for (i, c) in sec.iter().enumerate() {
+        let integer_slot = grouping && in_integer_part(i);
         match c {
             '0' | '#' => {
                 if !overflow_done && i == holes[0] {
-                    rendered.push_str(overflow);
+                    if integer_slot {
+                        integer_at.get_or_insert(rendered.len());
+                        integer_digits.push_str(overflow);
+                    } else {
+                        rendered.push_str(overflow);
+                    }
                     overflow_done = true;
                 }
                 if let Some(d) = fill[k] {
-                    rendered.push(d);
+                    if integer_slot {
+                        integer_at.get_or_insert(rendered.len());
+                        integer_digits.push(d);
+                    } else {
+                        rendered.push(d);
+                    }
                 }
                 k += 1;
             }
+            ',' if is_group_marker(i) => {}
             literal => rendered.push(*literal),
         }
+    }
+    if let Some(at) = integer_at {
+        rendered.insert_str(at, &group_digits(&integer_digits));
     }
     format!("{sign}{rendered}")
 }
@@ -739,5 +877,70 @@ mod w4_f28_tests {
         // Digits left of the leftmost hole prepend (.NET overflow rule).
         assert_eq!(format_net("{0:0}", &["123".into()]), "123");
         assert_eq!(format_net("{0:+0;-#}", &["-12".into()]), "-12");
+    }
+
+    /// .NET's custom formatter has no significant digits for zero, so `#` holes
+    /// stay empty (`(0).ToString("##")` = "") while `0` holes still pad.
+    #[test]
+    fn zero_fills_no_optional_hole() {
+        assert_eq!(format_net("{0:##}", &["0".into()]), "");
+        assert_eq!(format_net("{0:#,#}", &["0".into()]), "");
+        assert_eq!(format_net("{0:#,##0}", &["0".into()]), "0");
+        assert_eq!(format_net("{0:000}", &["0".into()]), "000");
+    }
+
+    /// A `,` between integer digit holes is the group separator
+    /// (`(1234).ToString("#,#")` = "1,234"), not a literal.
+    #[test]
+    fn comma_groups_the_integer_digits() {
+        assert_eq!(format_net("{0:#,#}", &["1234".into()]), "1,234");
+        assert_eq!(format_net("{0:#,##0}", &["1234".into()]), "1,234");
+        assert_eq!(format_net("{0:#,##0}", &["5".into()]), "5");
+    }
+
+    /// A literal-only spec renders its literals, and an empty trailing section
+    /// behaves as if absent (`(0).ToString("a;b;;")` = "a").
+    #[test]
+    fn literal_only_and_empty_sections_follow_dotnet() {
+        assert_eq!(format_net("{0:a;b;}", &["0".into()]), "a");
+        assert_eq!(format_net("{0:+0;-#;}", &["0".into()]), "+0");
+        assert_eq!(format_net("{0:+0;-#;}", &["5".into()]), "+5");
+        assert_eq!(format_net("{0:+0;-#;}", &["-5".into()]), "-5");
+    }
+
+    /// `G0` means the default precision, and `F`/`N` round .NET Framework's
+    /// 15-significant-digit decimal half away from zero.
+    #[test]
+    fn standard_precision_and_rounding_follow_dotnet() {
+        assert_eq!(format_net("{0:G0}", &["1234.5".into()]), "1234.5");
+        assert_eq!(format_net("{0:G0}", &["1234".into()]), "1234");
+        assert_eq!(format_net("{0:F2}", &["2.675".into()]), "2.68");
+        assert_eq!(format_net("{0:F2}", &["0.125".into()]), "0.13");
+        assert_eq!(format_net("{0:F2}", &["0.135".into()]), "0.14");
+        assert_eq!(format_net("{0:N0}", &["2.5".into()]), "3");
+    }
+
+    /// `{(?!?)?([a-zA-Z][\w\.]*)}`: the name body is Unicode `\w`, so a
+    /// non-ASCII substitution name is a token (`VariableText.cs:29`).
+    #[test]
+    fn unicode_substitution_names_match_the_csharp_regex() {
+        use super::{Substitution, VariableText};
+        let text = VariableText::try_create("{Grüßer}").expect("token");
+        let formatted =
+            text.try_format(&|name: &str| Some(Substitution::Text(name.to_string())));
+        assert_eq!(formatted.as_deref(), Some("Grüßer"));
+    }
+
+    /// `{index[,alignment][:spec]}`: `alignment` is the total field width, so a
+    /// positive width right-aligns and a negative one left-aligns
+    /// (`String.Format("{0,5}", 42)` = "   42"; `Main.cs:41953` pads a
+    /// one-digit candidate with `"{0,2}"` = " 1").
+    #[test]
+    fn alignment_pads_the_argument() {
+        assert_eq!(format_net("{0,5}", &["42".into()]), "   42");
+        assert_eq!(format_net("{0,3}", &["42".into()]), " 42");
+        assert_eq!(format_net("{0,-5}", &["42".into()]), "42   ");
+        assert_eq!(format_net("{0,5:N0}", &["1234".into()]), "1,234");
+        assert_eq!(format_net("{0,-6:N0}", &["1234".into()]), "1,234 ");
     }
 }

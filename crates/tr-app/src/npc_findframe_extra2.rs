@@ -8,7 +8,7 @@
 //! Clinger, the Angler Fish, the Green Jellyfish, the Hungry II, the
 //! Chaos Elemental, the Slimer, the Illuminant Bat, the Toxic Sludge,
 //! Santa Claus, the two Penguins and the Face Monster
-//! (`ID/NPCID.cs:10845-11039`). It is NOT wired: the bridge
+//! (`ID/NPCID.cs:11239-11433`). It is NOT wired: the bridge
 //! (`Npc::find_frame_wave_extra2`, `npc.rs`) has zero call sites, the 7
 //! tail ids (121/137/141/142/148/149/181) are dispatched LIVE to the
 //! verbatim `npc_findframe_extra1` arms, and the 8 head ids (84..120)
@@ -58,7 +58,7 @@
 //!   20-22 zone (`:68680-68917`) has no case block for 142: the current
 //!   row is held, so [`find_frame_extra2`] carries that hold; the
 //!   walk/idle/air tail (`:69489-69655`) is carried too, with Santa's
-//!   `ExtraFramesCount[142]` = 9 wrap (`NPCID.cs:10464`,
+//!   `ExtraFramesCount[142]` = 9 wrap (`NPCID.cs:4837`,
 //!   `townNPC = true` `NPC.cs:10793`) vs the fighters' 0;
 //! * the cursed-hammer group's 83/179 siblings (`:74622-74624`) — the
 //!   Enchanted Sword 84 shares the spin/bonk arm (179 rides d47).
@@ -72,44 +72,44 @@
 /// (`ID/NPCID.cs`'s `public const short` rows).
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum FindFrameExtra2Kind {
-    /// `NPCID.EnchantedSword` = 84 (`NPCID.cs:10845`) — `case 84`
+    /// `NPCID.EnchantedSword` = 84 (`NPCID.cs:11239`) — `case 84`
     /// (the 83/179 cursed-hammer group).
     EnchantedSword,
-    /// `NPCID.GiantBat` = 93 (`NPCID.cs:10863`) — `case 93` (the
+    /// `NPCID.GiantBat` = 93 (`NPCID.cs:11257`) — `case 93` (the
     /// 48/49/51/60/82/… bat/floater group).
     GiantBat,
-    /// `NPCID.Corruptor` = 94 (`NPCID.cs:10865`) — `case 94`.
+    /// `NPCID.Corruptor` = 94 (`NPCID.cs:11259`) — `case 94`.
     Corruptor,
-    /// `NPCID.Clinger` = 101 (`NPCID.cs:10879`) — `case 101`.
+    /// `NPCID.Clinger` = 101 (`NPCID.cs:11273`) — `case 101`.
     Clinger,
-    /// `NPCID.AnglerFish` = 102 (`NPCID.cs:10881`) — `case 102` (the
+    /// `NPCID.AnglerFish` = 102 (`NPCID.cs:11275`) — `case 102` (the
     /// 55/57/58/… fish group).
     AnglerFish,
-    /// `NPCID.GreenJellyfish` = 103 (`NPCID.cs:10883`) — `case 103`
+    /// `NPCID.GreenJellyfish` = 103 (`NPCID.cs:11277`) — `case 103`
     /// (the 63/64/242/256 jellyfish group).
     GreenJellyfish,
-    /// `NPCID.TheHungryII` = 116 (`NPCID.cs:10909`) — `case 116`.
+    /// `NPCID.TheHungryII` = 116 (`NPCID.cs:11303`) — `case 116`.
     TheHungryII,
-    /// `NPCID.ChaosElemental` = 120 (`NPCID.cs:10917`) — `case 120`
+    /// `NPCID.ChaosElemental` = 120 (`NPCID.cs:11311`) — `case 120`
     /// (the humanoid fighter group).
     ChaosElemental,
-    /// `NPCID.Slimer` = 121 (`NPCID.cs:10919`) — `case 121` (the
+    /// `NPCID.Slimer` = 121 (`NPCID.cs:11313`) — `case 121` (the
     /// case-2 eye group).
     Slimer,
-    /// `NPCID.IlluminantBat` = 137 (`NPCID.cs:10951`) — `case 137`
+    /// `NPCID.IlluminantBat` = 137 (`NPCID.cs:11345`) — `case 137`
     /// (the bat/floater group).
     IlluminantBat,
-    /// `NPCID.ToxicSludge` = 141 (`NPCID.cs:10959`) — `case 141`.
+    /// `NPCID.ToxicSludge` = 141 (`NPCID.cs:11353`) — `case 141`.
     ToxicSludge,
-    /// `NPCID.SantaClaus` = 142 (`NPCID.cs:10961`) — `case 142` (the
+    /// `NPCID.SantaClaus` = 142 (`NPCID.cs:11355`) — `case 142` (the
     /// humanoid TOWN group, `townNPC = true`).
     SantaClaus,
-    /// `NPCID.Penguin` = 148 (`NPCID.cs:10973`) — `case 148` (the
+    /// `NPCID.Penguin` = 148 (`NPCID.cs:11367`) — `case 148` (the
     /// 149/168/470 penguin group).
     Penguin,
-    /// `NPCID.PenguinBlack` = 149 (`NPCID.cs:10975`) — `case 149`.
+    /// `NPCID.PenguinBlack` = 149 (`NPCID.cs:11369`) — `case 149`.
     PenguinBlack,
-    /// `NPCID.FaceMonster` = 181 (`NPCID.cs:11039`) — `case 181`
+    /// `NPCID.FaceMonster` = 181 (`NPCID.cs:11433`) — `case 181`
     /// (the humanoid fighter group).
     FaceMonster,
 }
@@ -157,35 +157,35 @@ impl FindFrameExtra2Kind {
     }
 
     /// `Main.npcFrameCount[type]` — the row counts counted entry-by-entry
-    /// out of the 697-entry initializer (`Main.cs:67082-67153`; entry
-    /// `type` sits on line `67084 + type / 10`, slot `type % 10`),
+    /// out of the 697-entry initializer (`Main.cs:2047-2119`; entry
+    /// `type` sits on line `2049 + type / 10`, slot `type % 10`),
     /// cross-checked against `render/entities.rs::NPC_FRAME_COUNT`.
     pub fn frame_count(self) -> u32 {
         match self {
-            // Main.cs:67092 (entries 80-89): 84 = 6.
+            // Main.cs:2057 (entries 80-89): 84 = 6.
             Self::EnchantedSword => 6,
-            // Main.cs:67093 (entries 90-99): 93 = 4, 94 = 3.
+            // Main.cs:2058 (entries 90-99): 93 = 4, 94 = 3.
             Self::GiantBat => 4,
             Self::Corruptor => 3,
-            // Main.cs:67094 (entries 100-109): 101 = 5, 102 = 6,
+            // Main.cs:2059 (entries 100-109): 101 = 5, 102 = 6,
             // 103 = 7.
             Self::Clinger => 5,
             Self::AnglerFish => 6,
             Self::GreenJellyfish => 7,
-            // Main.cs:67095 (entries 110-119): 116 = 6.
+            // Main.cs:2060 (entries 110-119): 116 = 6.
             Self::TheHungryII => 6,
-            // Main.cs:67096 (entries 120-129): 120 = 15, 121 = 4.
+            // Main.cs:2061 (entries 120-129): 120 = 15, 121 = 4.
             Self::ChaosElemental => 15,
             Self::Slimer => 4,
-            // Main.cs:67097 (entries 130-139): 137 = 4.
+            // Main.cs:2062 (entries 130-139): 137 = 4.
             Self::IlluminantBat => 4,
-            // Main.cs:67098 (entries 140-149): 141 = 3, 142 = 25,
+            // Main.cs:2063 (entries 140-149): 141 = 3, 142 = 25,
             // 148/149 = 12.
             Self::ToxicSludge => 3,
             Self::SantaClaus => 25,
             Self::Penguin => 12,
             Self::PenguinBlack => 12,
-            // Main.cs:67102 (entries 180-189): 181 = 16.
+            // Main.cs:2067 (entries 180-189): 181 = 16.
             Self::FaceMonster => 16,
         }
     }
@@ -559,7 +559,7 @@ pub fn find_frame_extra2(kind: FindFrameExtra2Kind, s: &mut FrameState, i: &Fram
         // (`NPC.cs:68543-68633`) → the shared TOWN walk
         // (`NPC.cs:68647-69655`). Santa IS `isLikeATownNPC`
         // (`townNPC = true`, `NPC.cs:10793`), so `num57` =
-        // `ExtraFramesCount[142]` = 9 (`NPCID.cs:10464`) and the walk
+        // `ExtraFramesCount[142]` = 9 (`NPCID.cs:4837`) and the walk
         // band wraps at row 25 - 9 = 16 (rows 2..15). He is not a town
         // slime (`num108` = 6, `num109` = row 2), not the 140/489
         // idle-row-1 pair (idle snaps to row 0), and NOT in the

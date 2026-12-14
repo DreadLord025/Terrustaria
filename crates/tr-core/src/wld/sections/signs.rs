@@ -1,15 +1,15 @@
-//! Section 5 (pointer 4): signs — `WorldFile.cs:1678` (`SaveSigns`) /
-//! `WorldFile.cs:2828` (`LoadSigns`).
+//! Section 5 (pointer 4): signs — `WorldFile.cs:1704` (`SaveSigns`) /
+//! `WorldFile.cs:2862` (`LoadSigns`).
 //!
 //! Wire shape: `i16 count` of the placed signs, then per sign **`string text,
 //! i32 x, i32 y`** — the text comes before the position
-//! (`WorldFile.cs:1695-1697`), over `Main.sign[0..31999]` filtered
+//! (`WorldFile.cs:1721-1723`), over `Main.sign[0..31999]` filtered
 //! `text != null`.
 //!
 //! The store is `World.signs`: a `Vec<WldSign>` holding exactly the non-null
 //! signs in slot order. `LoadSigns` defines every one of the 32 000 slots it
-//! walks (a record writes its slot or nulls it, `:2831-2842`, and the tail is
-//! nulled at `:2869-2873`), so the array's whole observable state is that
+//! walks (a record writes its slot or nulls it, `:2867-2884`, and the tail is
+//! nulled at `:2902-2905`), so the array's whole observable state is that
 //! subsequence — a `Vec<Option<_>>` would mirror the C# array shape while
 //! carrying 32 000 nulls, and a map would lose the slot order the writer
 //! walks. The two halves below are the section's load fix-ups and save filter;
@@ -25,20 +25,20 @@
 //! text prefix overruns, or any short read is refused rather than trusted,
 //! and no record pre-allocates from a hostile length. A negative count is
 //! **not** refused: the C# `for (i = 0; i < num; i++)` runs zero times for
-//! it (`WorldFile.cs:2832`), i.e. "no signs", and the load continues.
+//! it (`WorldFile.cs:2866`), i.e. "no signs", and the load continues.
 
 use super::{SectionData, SectionPayload};
 use crate::binio::{Reader, Writer};
 use crate::world::World;
 
-/// `Sign.maxSigns` (`Sign.cs:8`): the length of the `Main.sign[]` array
+/// `Sign.maxSigns` (`Sign.cs:5`): the length of the `Main.sign[]` array
 /// `SaveSigns`/`LoadSigns` count and walk. A file carrying more signs than
-/// slots is not a vanilla file (`LoadSigns:2841` would throw
+/// slots is not a vanilla file (`LoadSigns:2884` would throw
 /// `IndexOutOfRangeException`).
 pub const MAX_SIGNS: i16 = 32_000;
 
 /// One sign record: `(string text, i32 x, i32 y)` — text first
-/// (`WorldFile.cs:1695-1697`).
+/// (`WorldFile.cs:1721-1723`).
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct WldSign {
     pub text: String,
@@ -46,7 +46,7 @@ pub struct WldSign {
     pub y: i32,
 }
 
-/// `Main.tileSign` (`Main.cs:10081-10084`): the tile kinds a sign text may sit
+/// `Main.tileSign` (`Main.cs:10367-10370`): the tile kinds a sign text may sit
 /// on (55 Sign, 85 Tombstones, 425 Announcement Box, 573 Tattered Wood Sign).
 /// Hand-transcribed exactly as `chest.rs:65-67`'s
 /// `is_tile_container` — the set is not in the generated tables.
@@ -58,16 +58,16 @@ pub fn implemented() -> bool {
     true
 }
 
-/// `LoadSigns:2828-2843`: the count, then each record's text and position.
+/// `LoadSigns:2862-2884`: the count, then each record's text and position.
 /// The per-record tile check and the duplicate/tail passes need the world and
 /// live in [`apply_loaded`].
 pub fn read(r: &mut Reader, _version: i32) -> Option<Vec<WldSign>> {
     let count = r.i16()?;
     if count > MAX_SIGNS {
-        return None; // `Main.sign[i]` has 32 000 slots (`LoadSigns:2841`)
+        return None; // `Main.sign[i]` has 32 000 slots (`LoadSigns:2884`)
     }
     // A negative count is "no signs": `for (i = 0; i < num; i++)`
-    // (`WorldFile.cs:2832`) runs zero times, then the tail pass nulls every
+    // (`WorldFile.cs:2866`) runs zero times, then the tail pass nulls every
     // slot — the port's empty store.
     let mut signs: Vec<WldSign> = Vec::new();
     for _ in 0..count {
@@ -80,44 +80,44 @@ pub fn read(r: &mut Reader, _version: i32) -> Option<Vec<WldSign>> {
     Some(signs)
 }
 
-/// `SaveSigns:1678-1699` — the write half only. The C# writer walks
+/// `SaveSigns:1704-1726` — the write half only. The C# writer walks
 /// `Main.sign` in slot order and emits the non-null signs, which is exactly
 /// what the caller's `from_world` list holds.
 pub fn write(w: &mut Writer, data: &SectionData, _version: i32) {
-    // `writer.Write(num)` (`WorldFile.cs:1693`) — the counted survivors.
+    // `writer.Write(num)` (`WorldFile.cs:1715`) — the counted survivors.
     w.i16(data.signs.len() as i16);
     for sign in &data.signs {
-        // `writer.Write(sign.text)` (`WorldFile.cs:1695`).
+        // `writer.Write(sign.text)` (`WorldFile.cs:1721`).
         w.cs_string(&sign.text);
         w.i32(sign.x);
         w.i32(sign.y);
     }
 }
 
-/// `LoadSigns:2831-2873`: the section's load fix-ups against the live world.
+/// `LoadSigns:2866-2905`: the section's load fix-ups against the live world.
 /// Three passes, mirroring the C# one for one:
 /// 1. a record survives only if the tile at its position is active and is a
-///    sign tile (`LoadSigns:2838`, `tile.active() && Main.tileSign[tile.type]`);
+///    sign tile (`LoadSigns:2873`, `tile.active() && Main.tileSign[tile.type]`);
 /// 2. the survivors are walked in slot order and a later sign on an already
-///    seen position is nulled (`LoadSigns:2845-2865` — the first wins);
-/// 3. the tail past the last record is cleared (`LoadSigns:2869-2873`).
+///    seen position is nulled (`LoadSigns:2887-2901` — the first wins);
+/// 3. the tail past the last record is cleared (`LoadSigns:2902-2905`).
 /// Because the C# array is fully defined by this load, replacing the store
 /// wholesale (2+3) is exactly the C#'s array rewrite.
 pub fn apply_loaded(world: &mut World, records: &[WldSign]) {
     let mut kept: Vec<WldSign> = Vec::with_capacity(records.len());
     let mut seen: Vec<(i32, i32)> = Vec::new();
     for sign in records {
-        // `Tile tile = Main.tile[num2, num3]` (`LoadSigns:2837`): a position
+        // `Tile tile = Main.tile[num2, num3]` (`LoadSigns:2871`): a position
         // outside the world has no tile, so it drops like a removed one (the
         // C# would throw).
         let Some(tile) = world.tile(sign.x, sign.y) else {
             continue;
         };
         if !tile.active() || !is_sign_tile(tile.kind) {
-            continue; // `sign = null` (`LoadSigns:2847`)
+            continue; // `sign = null` (`LoadSigns:2882`)
         }
         if seen.contains(&(sign.x, sign.y)) {
-            continue; // `Main.sign[j] = null` (`LoadSigns:2861`)
+            continue; // `Main.sign[j] = null` (`LoadSigns:2894`)
         }
         seen.push((sign.x, sign.y));
         kept.push(sign.clone());
@@ -125,7 +125,7 @@ pub fn apply_loaded(world: &mut World, records: &[WldSign]) {
     world.signs = kept;
 }
 
-/// `SaveSigns:1670-1691`'s filter over the live store: every stored sign is a
+/// `SaveSigns:1706-1719`'s filter over the live store: every stored sign is a
 /// non-null `Sign` whose text is a string (an empty text still rides the file
 /// — `Sign.ReadSign` creates signs with `text = ""`, `Sign.cs:52`).
 pub fn from_world(world: &World) -> Vec<WldSign> {
@@ -148,11 +148,13 @@ mod tests {
     /// Format version the current C# writes (`SaveFileFormatHeader:1174`).
     const VER: i32 = 326;
 
-    /// A `.NET`-style string: 7-bit length prefix + UTF-8 payload.
+    /// A `.NET`-style string: 7-bit length prefix + UTF-8 payload (the
+    /// production encoder — a hand-rolled single-byte prefix mis-encodes
+    /// any 128+ byte text, `a15-sec05-6`).
     fn cs_string(s: &str) -> Vec<u8> {
-        let mut v = vec![s.len() as u8];
-        v.extend_from_slice(s.as_bytes());
-        v
+        let mut w = Writer::new();
+        w.cs_string(s);
+        w.into_inner()
     }
 
     fn sign(text: &str, x: i32, y: i32) -> WldSign {
@@ -218,7 +220,7 @@ mod tests {
 
     #[test]
     fn test_DW_5_1_the_hand_computed_record_bytes() {
-        // Hand-computed `SaveSigns:1693-1697`: count 2, then the two records
+        // Hand-computed `SaveSigns:1715-1723`: count 2, then the two records
         // with the text before the position.
         let want = [
             &2i16.to_le_bytes()[..],
@@ -240,7 +242,7 @@ mod tests {
 
     #[test]
     fn test_DW_5_1_a_sign_on_a_non_sign_tile_is_dropped_on_load() {
-        // `LoadSigns:2838`: only an active sign tile keeps its record.
+        // `LoadSigns:2873`: only an active sign tile keeps its record.
         let mut world = world_with(5, 5, false);
         apply_loaded(&mut world, &[sign("x", 5, 5)]);
         assert!(world.signs.is_empty(), "a rock tile holds no sign text");
@@ -262,7 +264,7 @@ mod tests {
 
     #[test]
     fn test_DW_5_1_a_later_duplicate_position_is_nulled() {
-        // `LoadSigns:2845-2865`: the ascending walk keeps the first sign on a
+        // `LoadSigns:2887-2901`: the ascending walk keeps the first sign on a
         // position and nulls the later ones.
         let mut world = world_with(3, 3, true);
         apply_loaded(
@@ -311,7 +313,7 @@ mod tests {
 
     #[test]
     fn test_DW_5_1_the_tail_is_cleared_and_the_store_replaced() {
-        // `LoadSigns:2869-2873` nulls every slot past the record count, so a
+        // `LoadSigns:2902-2905` nulls every slot past the record count, so a
         // store already holding signs is replaced, not merged.
         let mut world = world_with(3, 3, true);
         let i = world.index(20, 20);
@@ -353,12 +355,12 @@ mod tests {
     #[test]
     fn a_sign_count_past_the_array_is_refused() {
         // `Main.sign[i]` has 32 000 slots; a count past it is not a vanilla
-        // file (`LoadSigns:2841` would index past the array).
+        // file (`LoadSigns:2884` would index past the array).
         let mut bytes = 32_001i16.to_le_bytes().to_vec();
         bytes.extend_from_slice(&vec![0u8; 32_001 * 8]);
         assert!(read_at(&bytes).0.is_none());
         // A negative count is "no signs", NOT a refusal: the C# loop is
-        // `for (i = 0; i < num; i++)` (`WorldFile.cs:2832`), so it runs zero
+        // `for (i = 0; i < num; i++)` (`WorldFile.cs:2866`), so it runs zero
         // times and the load continues (c1135 B3). The port returns the empty
         // store the whole-store tail replace would leave.
         assert_eq!(read_at(&(-1i16).to_le_bytes()).0, Some(Vec::new()));
@@ -399,21 +401,35 @@ mod tests {
         assert_eq!(pos, 2 + 1 + 8);
     }
 
+    #[test]
+    fn a_long_sign_text_uses_the_seven_bit_length_prefix() {
+        // `BinaryWriter.Write(string)` is a 7-bit encoded length (`binio`),
+        // so 130 bytes needs TWO prefix bytes (0x82 0x01) — the hand-rolled
+        // single-byte helper encoded `0x82` alone and desynced the reader.
+        let text = "x".repeat(130);
+        let bytes = section(&[sign(&text, 1, 2)]);
+        assert_eq!(&bytes[..2], &[1, 0], "the count");
+        assert_eq!(&bytes[2..4], &[0x82, 0x01], "130 = 0x82 0x01");
+        let (back, inst) = read_at(&bytes);
+        assert_eq!(back.unwrap()[0].text, text);
+        assert_eq!(inst, bytes.len(), "the cursor lands past the text");
+    }
+
     /// The house rule's citation probe: the source carries the anchors the
     /// golden rule demands for every ported block.
     #[test]
     fn test_DW_5_5_the_citations_are_present() {
         let src = include_str!("signs.rs");
         // The DW item's named anchors, in the house style.
-        assert!(src.contains("WorldFile.cs:1678"), "the writer's anchor");
-        assert!(src.contains("WorldFile.cs:2828"), "the reader's anchor");
+        assert!(src.contains("WorldFile.cs:1704"), "the writer's anchor");
+        assert!(src.contains("WorldFile.cs:2862"), "the reader's anchor");
         for anchor in [
-            "// `LoadSigns:2828-2843`",
-            "// `SaveSigns:1678-1699`",
-            "// `LoadSigns:2831-2873`",
-            "// `LoadSigns:2845-2865`",
-            "// `SaveSigns:1670-1691`'s filter",
-            "// `Main.tileSign` (`Main.cs:10081-10084`)",
+            "// `LoadSigns:2862-2884`",
+            "// `SaveSigns:1704-1726`",
+            "// `LoadSigns:2866-2905`",
+            "// `LoadSigns:2887-2901`",
+            "// `SaveSigns:1706-1719`'s filter",
+            "// `Main.tileSign` (`Main.cs:10367-10370`)",
         ] {
             assert!(src.contains(anchor), "missing {anchor}");
         }

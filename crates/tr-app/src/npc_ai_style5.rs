@@ -4,23 +4,28 @@
 //! dmg `(int)(30f*scale)` for 176 / `(int)(10f*scale)` otherwise).
 //!
 //! Status: WIRED (the `ai_005_hover_family` rng thread landed with the E4
-//! batch-2 walker completion — the axis caller at `npc.rs`'s style-5 arm
-//! holds the live `UpdateNPCs` stream and calls `style5_tail` after the
-//! `update_hover` arms, draining `out.shot` → `wants_hostile_shot` and
-//! `out.sounds` → `wants_item_sounds` → the sim drain). The projectile-side
-//! data IS live: `projectile::STINGER` (55) carries its `proj_data` row
-//! (`Projectile.cs:1375-1383`) and rides `AI_STYLE_1_RIDERS` (the
-//! `flag3 = false` skip list, `Projectile.cs:55954` — resting counter,
-//! straight flight). The sim's timed-shot list (`world_sim/npcs.rs`) carries
+//! batch-2 walker completion — the live caller is `npc.rs::update_hover`
+//! (reached through `ai_005_hover_family`'s `Style5Arm::Hover` arm; the call
+//! sits at `npc.rs:25697`), which holds the live `UpdateNPCs` stream and calls
+//! `style5_tail` inside `update_hover`, after `hover_dust_wet` and before the
+//! flee tail (`hover_flee`), draining `out.shot` → `wants_hostile_shot` and
+//! `out.sounds` → `wants_sound` (`NpcSoundCue::Item17`) → the sim drain).
+//! The projectile-side data IS live: `projectile::STINGER` (55) carries its
+//! `proj_data` row (`Projectile.cs:1405-1413`) and rides `AI_STYLE_1_RIDERS`
+//! (the `flag3 = false` skip list, `Projectile.cs:56908-57000`, case 55 at
+//! `:56917` — resting counter, straight flight). The sim's timed-shot list
+//! (`world_sim/npcs.rs`) carries
 //! the `|| kind == crate::projectile::STINGER` row for the C#'s
 //! `timeLeft = 300` post-spawn override (`NPC.cs:50797`).
 //!
-//! ## Wiring (LANDED — `npc.rs::ai_005_hover_family`, the E4 batch-2 pass)
+//! ## Wiring (LANDED — `npc.rs::update_hover`, the E4 batch-2 pass)
 //!
-//! The family arm carries the `rng` parameter (the `ai_009_sphere_family`
-//! signature precedent) and calls `style5_tail` AFTER the kind match (the
-//! C# runs these arms at the END of `AI_005`, after the collision/dust
-//! block `:50656-50713`); the frozen A/B twin
+//! `update_hover` carries the `rng` parameter (the `ai_009_sphere_family`
+//! signature precedent) and calls `style5_tail` inside its family kind arm
+//! (the Moth + the MossHornet/231-235 variants; the base Hornet keeps the
+//! landed `hornet_stinger_ladder`), after `hover_dust_wet` and before
+//! `hover_flee` (the C# runs these arms at the END of `AI_005`, after the
+//! collision/dust block `:50656-50713`); the frozen A/B twin
 //! (`s1_d_2_the_style_axis_keeps_the_hover_behaviour`) calls the tail too,
 //! so the axis-vs-kind-dispatch equivalence holds. The landed shape:
 //!
@@ -33,14 +38,21 @@
 //!     target_is_player: true, // the port is single-player, slot 0 live
 //!     target_center: player.center(),
 //!     target_stealth: player.stealth,
-//!     target_item_animation: player.frame_inputs.swing_anim as i32,
+//!     // The gate reads `players[0].item_animation` (the session
+//!     // candidate's `swing_active as i32`); this field is the box-less
+//!     // fallback only.
+//!     target_item_animation: crate::npc_ai_style5::item_animation_ticks(
+//!         player.frame_inputs.swing_anim,
+//!     ),
 //!     net_mode: 0, // the port is the host (the update_cave_bat convention)
 //! };
 //! let out = crate::npc_ai_style5::style5_tail(self, &env, rng);
 //! if let Some(s) = out.shot {
 //!     self.wants_hostile_shot.push((crate::projectile::STINGER, s.x, s.y, s.vx, s.vy, s.damage));
 //! }
-//! self.wants_item_sounds.extend(out.sounds);
+//! for (_style, x, y) in out.sounds {
+//!     self.wants_sound.push(NpcSoundRequest { cue: NpcSoundCue::Item17, x, y });
+//! }
 //! ```
 //!
 //! The sim's timed-shot list carries `|| kind == crate::projectile::STINGER`
@@ -59,7 +71,7 @@
 //!   `:386-478`) over the session candidate's full box, matching the
 //!   base-Hornet path (`npc.rs`'s `hornet_stinger_ladder`); it is not the
 //!   DDA `can_hit_line` and not a centre-point probe.
-//! * The `Item17` cue rides `wants_item_sounds` → the sim's POST-TICK drain
+//! * The `Item17` cue rides `wants_sound` → the sim's POST-TICK drain
 //!   (the W-10 unicorn-tails placement), NOT the C#'s mid-AI call position
 //!   (`:50756`, before the same tick's charge rolls): the cue's pitch draw
 //!   lands after this NPC's later draws and the tick's other queue drains.
@@ -106,10 +118,37 @@ pub struct Style5TailEnv<'a> {
     pub target_center: (f32, f32),
     /// `player2.stealth` (`:50773`).
     pub target_stealth: f32,
-    /// `player2.itemAnimation` (`:50773`).
+    /// `player2.itemAnimation` (`:50773`) — a TICK countdown (`:51375`), 0 =
+    /// idle. **FALLBACK ONLY**: for a `target_is_player` env the tail reads
+    /// `players[0].item_animation` instead — the session candidate's
+    /// `swing_active as i32`, i.e. exactly `itemAnimation > 0`
+    /// (`npc_target.rs`, `player.rs:786`) — because the C#'s `player2` and
+    /// `targetData` are the same `Main.player[target]` (`:51374-51375`), and
+    /// the candidate slice IS that snapshot (it also supplies the volley's
+    /// `CanHit` box). This field is read only when no candidate box is
+    /// carried. Feed it TICKS if you do: [`item_animation_ticks`] over the
+    /// seconds seam; `frame_inputs.swing_anim` is `itemAnimation / 60`
+    /// (`player.rs`), so a bare `swing_anim as i32` truncates every swing
+    /// shorter than 60 ticks to 0 — the still-player read.
     pub target_item_animation: i32,
     /// `Main.netMode` (`:50759`) — the port is the host (0).
     pub net_mode: i32,
+}
+
+/// The C#'s `Player.itemAnimation` tick count from the port's SECONDS seam:
+/// `frame_inputs.swing_anim` is `itemAnimation / 60` (`player.rs`), so a tick
+/// count is `swing_anim * 60` (the `world_sim/projectiles.rs:428` rounding
+/// convention). `i32::from(frame_inputs.swing_active)` (`player.rs:786`) is
+/// the equivalent boolean form of the C# gate
+/// `player2.itemAnimation == 0` (`NPC.cs:51375`); `swing_anim as i32` is NOT
+/// — it truncates every swing under 60 ticks (every vanilla `useAnimation`
+/// row) to 0.
+///
+/// The live gate does not depend on this seam any more: [`style5_tail`]
+/// reads the target candidate's `item_animation` (the `swing_active` bool)
+/// and only falls back to this value when the env carries no player box.
+pub fn item_animation_ticks(swing_anim: f32) -> i32 {
+    (swing_anim * 60.0).round() as i32
 }
 
 /// The stinger request (`NPC.cs:50796-50797`): proj 55 from `vector4` with
@@ -138,7 +177,7 @@ pub struct Style5TailOut {
 /// `AI_005_EaterOfSouls`' tail (`NPC.cs:50726-50812`) — one tick, for the
 /// kinds the arms name (205 / 42 / 176 / 231-235; every other style-5 kind
 /// is a no-op, the C#'s type gates). Refreshes `NPC.wet` first (the
-/// `update_cave_bat` wrapper's `is_wet` seam, `npc.rs:10619` — the C#'s
+/// `update_cave_bat` wrapper's `is_wet` seam, `npc.rs:22` — the C#'s
 /// `Entity.wet` is the same-tick liquid overlap).
 pub fn style5_tail(npc: &mut Npc, env: &Style5TailEnv<'_>, rng: &mut UnifiedRandom) -> Style5TailOut {
     let mut out = Style5TailOut::default();
@@ -180,9 +219,22 @@ pub fn style5_tail(npc: &mut Npc, env: &Style5TailEnv<'_>, rng: &mut UnifiedRand
     if env.get_good_world {
         npc.ai[1] += rng.next_range(5, 20) as f32 * 0.1 * npc.scale;
     }
-    // `:50770-50777` — a still, unstealthed player suppresses the charge
-    // (`player2 != null` folds to the live session candidate).
-    if env.target_is_player && env.target_stealth == 0.0 && env.target_item_animation == 0 {
+    // `:50770-50777` — a still, unstealthed player suppresses the charge.
+    // The C# reads `player2 = Main.player[target]` (`:51374`) and its
+    // `itemAnimation` (`:51375`); the env's `players` slice is that same
+    // `Main.player[target]` snapshot (it supplies the volley's `CanHit` box
+    // below), and its `item_animation` field is already the TICK/boolean
+    // form (`swing_active as i32`, `npc_target.rs`). Reading the candidate
+    // FIRST keeps the gate on the C# semantics even when a caller hands the
+    // seconds seam (the live `npc.rs` caller's `swing_anim as i32`, which
+    // truncates every sub-60-tick swing to 0 — a swinging player would read
+    // as idle and the family would never charge). `target_item_animation`
+    // stays the fallback for an env with no candidate box.
+    let target_item_animation = env
+        .players
+        .first()
+        .map_or(env.target_item_animation, |p| p.item_animation);
+    if env.target_is_player && env.target_stealth == 0.0 && target_item_animation == 0 {
         npc.ai[1] = 0.0;
     }
     if npc.ai[1] < 130.0 {
@@ -285,6 +337,9 @@ mod tests {
         World::new("t".into(), 200, 120)
     }
 
+    /// The session candidate mid-swing: `item_animation` is the
+    /// `swing_active as i32` tick/boolean form (`npc_target.rs`), which the
+    /// tail's still-player gate reads (`NPC.cs:51375`).
     fn cand(x: f32, y: f32) -> TargetCandidate {
         TargetCandidate {
             active: true,
@@ -295,9 +350,17 @@ mod tests {
             width: 20,
             height: 42,
             aggro: 0,
-            item_animation: 0,
+            item_animation: 1,
             npc_type_no_aggro: false,
             tank_pet: None,
+        }
+    }
+
+    /// The same candidate with `itemAnimation == 0` (idle).
+    fn cand_idle(x: f32, y: f32) -> TargetCandidate {
+        TargetCandidate {
+            item_animation: 0,
+            ..cand(x, y)
         }
     }
 
@@ -378,13 +441,17 @@ mod tests {
 
     /// The still-player suppression (`NPC.cs:50770-50777`): stealth 0 AND
     /// itemAnimation 0 zeroes the charge AFTER the rolls (the draws still
-    /// run — the C#'s order).
+    /// run — the C#'s order). The gate reads the CANDIDATE's
+    /// `item_animation` (the `Main.player[target]` snapshot, `:51374`), so a
+    /// stale `target_item_animation` cannot keep a still player's charge
+    /// alive.
     #[test]
     fn w4_d36_the_still_player_suppresses_the_charge() {
         let w = air();
-        let players = [cand(1600.0, 1000.0)];
+        let players = [cand_idle(1600.0, 1000.0)];
         let mut e = env(&w, &players, (1610.0, 1021.0));
-        e.target_item_animation = 0;
+        // The fallback field says "mid-swing": the candidate still wins.
+        e.target_item_animation = item_animation_ticks(0.9);
         let mut rng = UnifiedRandom::new(3);
         let mut oracle = rng.clone();
         let mut n = Npc::new(NpcKind::MossHornet, 800.0, 600.0, 1, 0.0);
@@ -400,6 +467,59 @@ mod tests {
         n2.ai[1] = 120.0;
         style5_tail(&mut n2, &e, &mut rng);
         assert!(n2.ai[1] > 120.0, "stealth keeps the charge (:50773)");
+    }
+
+    /// The tick seam (`NPC.cs:51372-51379`): the gate reads `itemAnimation`
+    /// as a TICK countdown, so the port's SECONDS form must be converted —
+    /// `swing_anim as i32` truncates every swing under 60 ticks to 0 and the
+    /// family would read a swinging player as idle (never charging). The live
+    /// path no longer depends on that conversion: the gate reads the session
+    /// candidate's `item_animation` (`Main.player[target]`, `:51374`), and the
+    /// env field is only the box-less fallback.
+    #[test]
+    fn w4_d36_the_item_animation_gate_reads_ticks_not_seconds() {
+        assert_eq!(item_animation_ticks(0.0), 0, "idle = itemAnimation 0");
+        assert_eq!(item_animation_ticks(0.2), 12, "a 12-tick swing (:51375)");
+        assert_eq!(
+            item_animation_ticks(1.0 / 60.0),
+            1,
+            "the shortest swing is 1 tick, not 0"
+        );
+        assert_eq!(0.2f32 as i32, 0, "the raw seconds cast reads as idle");
+        // A mid-swing candidate keeps the charge even when the caller hands
+        // the gate the truncated seconds value (`0.2 as i32 == 0`): the
+        // candidate's own `itemAnimation` is the C#'s read.
+        let w = air();
+        let players = [cand(1600.0, 1000.0)];
+        let mut e = env(&w, &players, (1610.0, 1021.0));
+        e.target_item_animation = 0.2f32 as i32;
+        let mut rng = UnifiedRandom::new(4);
+        let mut n = Npc::new(NpcKind::Hornet, 800.0, 600.0, 1, 0.0);
+        n.ai[1] = 120.0;
+        style5_tail(&mut n, &e, &mut rng);
+        assert!(
+            n.ai[1] > 120.0,
+            "the candidate's mid-swing beats the seconds cast (:51372)"
+        );
+        // An idle candidate suppresses, whatever the fallback field says.
+        let idle = [cand_idle(1600.0, 1000.0)];
+        let mut e_idle = env(&w, &idle, (1610.0, 1021.0));
+        e_idle.target_item_animation = item_animation_ticks(0.2);
+        let mut n_idle = Npc::new(NpcKind::Hornet, 800.0, 600.0, 1, 0.0);
+        n_idle.ai[1] = 120.0;
+        style5_tail(&mut n_idle, &e_idle, &mut rng);
+        assert_eq!(n_idle.ai[1], 0.0, "an idle candidate suppresses (:51375)");
+        // No candidate box (the fallback): the field is read as TICKS.
+        let none: [TargetCandidate; 0] = [];
+        let mut e_fb = env(&w, &none, (1610.0, 1021.0));
+        e_fb.target_item_animation = item_animation_ticks(0.2);
+        let mut n_fb = Npc::new(NpcKind::Hornet, 800.0, 600.0, 1, 0.0);
+        n_fb.ai[1] = 120.0;
+        style5_tail(&mut n_fb, &e_fb, &mut rng);
+        assert!(
+            n_fb.ai[1] > 120.0,
+            "the box-less fallback reads the converted tick count"
+        );
     }
 
     /// The fire tick (`NPC.cs:50778-50799`): at ai[1] >= 130 with the
@@ -509,10 +629,10 @@ mod tests {
     }
 
     /// The projectile-side infrastructure pins: the 55 row
-    /// (`Projectile.cs:1375-1383` — 10x10, aiStyle 1, penetrate −1,
+    /// (`Projectile.cs:1405-1413` — 10x10, aiStyle 1, penetrate −1,
     /// tileCollide, the stock 3600 life the sim's timed list overrides to
     /// 300, `NPC.cs:50797`) and the rider membership (the `flag3 = false`
-    /// skip list, `Projectile.cs:55954`).
+    /// skip list, `Projectile.cs:56908-57000`, case 55 at `:56917`).
     #[test]
     fn w4_d36_the_stinger_row_matches_the_csharp_defaults() {
         let d = crate::projectile::proj_data(crate::projectile::STINGER)

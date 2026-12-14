@@ -1,25 +1,38 @@
 //! W4-g22 — the Main.cs `PlaySound` census, batch 2 of 3 (code-only).
 //!
-//! The lane split is line-order thirds over the **271** `SoundEngine.PlaySound`
+//! The lane split is line-order thirds over the **272** `SoundEngine.PlaySound`
 //! call sites of `decompiled/Terraria/Main.cs` (recursive `Select-String
-//! "SoundEngine\.PlaySound"`): g21 owns sites 1-90 (`:3244`-`:43936`), **g22
-//! owns sites 91-180 (`:44118`-`:49727`)**, g23 owns sites 181-271
-//! (`:49734`-`:66248`). At probe time neither co-lane had pushed a claim
+//! "SoundEngine\.PlaySound"`): g21 owns sites 1-90 (`:3456`-`:45076`), **g22
+//! owns sites 91-180 (`:45085`-`:51054`)**, g23 owns sites 181-272
+//! (`:51067`-`:68097`). At probe time neither co-lane had pushed a claim
 //! (`git ls-remote --heads origin "*sounds-main*"` empty; both worktrees clean
 //! at the wave-3 base `a725acb0`), so the thirds are computed from the raw
 //! line-ordered site list, not from a shared ledger.
 //!
 //! This module ports the *pure* halves of the g22 window that have no live
 //! Rust seam yet — the hair-window scroll machine (`Main.DrawHairWindow`,
-//! `Main.cs:43709-44138`), the clothes-window open/cancel/save state machine
-//! (`Main.cs:44140-44200`) and the builder-accessory toggle cycles
-//! (`Main.DrawBuilderAccToggles`, `Main.cs:47353-47574`) — plus the case-20
-//! female-hit slot pick (`LegacySoundPlayer.cs:911-923`). The cue plays ride
-//! the existing audio seams (`Menu::pending_cue` drained by `app/loop.rs`,
-//! `Audio::play`); the in-game windows themselves stay unported (the dresser
-//! UI is the documented `chest.rs` out-of-scope, the stylist hair window has
-//! no screen), so their machines land unwired behind witnesses, the
+//! `Main.cs:44856-45294`), the clothes-window open/cancel/save state machine
+//! (`Main.cs:45295-45356`), the builder-accessory toggle cycles
+//! (`Main.DrawBuilderAccToggles`, `Main.cs:48665-48917`) and the world-select /
+//! delete-world cue arms (`Main.cs:50963-51057`). The menu cue ids 10/11/12
+//! ride the existing audio seams (`Menu::pending_cue` drained by `app/loop.rs`,
+//! `Audio::play`, `Audio::play_menu` for the id-12 ticks) — EXCEPT the clothes
+//! save's case-7 Grab: its faithful facade is `Audio::play_grab_sound(-1.0,
+//! -1.0, rng)`, which owns the one `Main.rand.Next(-10, 11)` pitch draw
+//! (`LegacySoundPlayer.cs:725`). `Audio::play_single_voice`/`Audio::play`
+//! deliberately refuse case 7, and `chest::play_menu_sound` maps only
+//! 10/11/12. The case-20 female-hit slot pick lives in
+//! `audio::female_hit_play` (`sound::play_sound(20)` then one `Next(3)`), not
+//! as a pure helper here. The in-game windows themselves stay unported (the
+//! dresser UI is the documented `chest.rs` out-of-scope, the stylist hair
+//! window has no screen), so their machines land unwired behind witnesses, the
 //! `npc_ai_style59` precedent.
+//!
+//! Census overlap (read this before trusting the lane split): the ported
+//! windows reach past both lane edges. The hair-window wheel/arrow cues
+//! (`:44883`/`:44888`/`:44907`/`:44921` = sites 84-87) are g21's, and the
+//! menuMode 11 settings hub (`:51085`-`:51135` = sites 182-189) is g23's; the
+//! remaining g22 sites stay unported here and are other shards' business.
 #![allow(dead_code)] // wiring deferred - the in-game windows land with their UI waves
 //!
 //! RNG: every g22 site is a draw-free legacy id (10/11/12 menu, 7 grab,
@@ -33,19 +46,22 @@
 //! their rolls on the caller's stream behind the audibility gate, and the
 //! unwired machines draw nothing at all.
 
-/// `Main.DrawHairWindow`'s scroll state (`Main.cs:43726-43785`): the wheel
+/// `Main.DrawHairWindow`'s scroll state (`Main.cs:44873-44933`): the wheel
 /// steps `hairStart` by 5 per 120-delta notch (one sound 12 per notch,
-/// `:43735`/`:43740`), the left/right buttons step by 15 on the press edge
-/// (`:43758-43759`/`:43772-43773`, one sound 12 each), and the tail clamps
-/// `hairStart` into `[0, count - 15]` (`:43778-43785`). Returns
+/// `:44883`/`:44888`), the left/right buttons step by 15 on the press edge
+/// (`:44906`/`:44920`, one sound 12 each), and the tail clamps
+/// `hairStart` into `[0, count - 15]` (`:44926-44933`). Returns
 /// `(new_start, tick_count)` — the C# plays the cue inside the loop/branch,
 /// so the count is the number of `PlaySound(12)` sites hit, in order.
 ///
-/// `wheel_delta` is `PlayerInput.ScrollWheelDelta` (`:43728` divides by 120
+/// `wheel_delta` is `PlayerInput.ScrollWheelDelta` (`:44875` divides by 120
 /// and negates); the button edges are the `mouseLeftRelease && mouseLeft`
-/// reads of `:43756`/`:43770`, already gated by their hover rects and the
-/// `hairStart >= 1` / `hairStart + 15 < count` visibility arms (`:43751`,
-/// `:43764`) — the caller passes `false` when the button is not drawn.
+/// reads of `:44904`/`:44918` — only the hover rect and the edge are the
+/// caller's. The `hairStart >= 1` / `hairStart + 15 < count` visibility arms
+/// (`:44899`, `:44912`) are evaluated HERE, after the wheel and the left step
+/// have moved `hairStart`, in the C# order: on a frame where the wheel lands
+/// on 0 (or on the last page) an arrow edge is ignored exactly as the C# would
+/// ignore it, because that arrow is not even drawn (`:44900`/`:44913`).
 pub fn hair_window_scroll(
     hair_start: i32,
     count: i32,
@@ -56,7 +72,7 @@ pub fn hair_window_scroll(
 ) -> (i32, u32) {
     let mut start = hair_start;
     let mut ticks = 0u32;
-    // `:43726-43744`: the wheel only acts while the pointer is inside the
+    // `:44873-44891`: the wheel only acts while the pointer is inside the
     // HairStyleBack rect; `num7 = -(delta / 120)`, one 5-step + one cue per
     // unit, sign-strided (`num8 = Math.Sign(num7)`).
     if wheel_over_panel {
@@ -64,27 +80,28 @@ pub fn hair_window_scroll(
         let num8 = num7.signum();
         while num7 != 0 {
             if num7 < 0 {
-                start -= 5; // `:43734`
+                start -= 5; // `:44882`
             } else {
-                start += 5; // `:43739`
+                start += 5; // `:44887`
             }
-            ticks += 1; // `PlaySound(12)` `:43735`/`:43740`
-            num7 -= num8; // `:43742`
+            ticks += 1; // `PlaySound(12)` `:44883`/`:44888`
+            num7 -= num8; // `:44890`
         }
     }
-    // `:43751-43761`: the left button draws only at `hairStart >= 1`; its
-    // press edge steps -15 and plays 12. The visibility gate is the caller's
-    // (the edge arrives false when the button is absent).
-    if left_button_edge {
-        start -= 15; // `:43758`
-        ticks += 1; // `:43759`
+    // `:44899-44911`: the left button draws only at `hairStart >= 1`; its
+    // press edge steps -15 and plays 12. The gate reads the start the wheel
+    // just wrote.
+    if left_button_edge && start >= 1 {
+        start -= 15; // `:44906`
+        ticks += 1; // `:44907`
     }
-    // `:43764-43775`: the right button draws only at `hairStart + 15 < count`.
-    if right_button_edge {
-        start += 15; // `:43772`
-        ticks += 1; // `:43773`
+    // `:44912-44924`: the right button draws only at `hairStart + 15 < count`;
+    // the gate reads the start the wheel and the left step just wrote.
+    if right_button_edge && start + 15 < count {
+        start += 15; // `:44920`
+        ticks += 1; // `:44921`
     }
-    // `:43778-43785`: the clamp tail — upper first, then lower, no cues.
+    // `:44926-44933`: the clamp tail — upper first, then lower, no cues.
     if start + 15 >= count {
         start = count - 15;
     }
@@ -118,24 +135,24 @@ pub fn hair_cell_pick(
 
 /// The clothes-window state machine's sound decisions
 /// (`Main.OpenClothesWindow`/`CancelClothesWindow`/`SaveClothesWindow`,
-/// `Main.cs:44140-44200`). The window itself is unported (the dresser UI is
+/// `Main.cs:45295-45356`). The window itself is unported (the dresser UI is
 /// `chest.rs`'s documented out-of-scope); these are the pure cue arms the
 /// wiring wave will call.
 ///
-/// `open_clothes_window` (`:44140-44167`): an already-open window routes to
-/// `CancelClothesWindow()` (`:44144`, the loud cancel — sound 11) and
-/// returns; otherwise the open plays sound 10 (`:44152`). Returns the cue
+/// `open_clothes_window` (`:45295-45322`): an already-open window routes to
+/// `CancelClothesWindow()` (`:45299`, the loud cancel — sound 11) and
+/// returns; otherwise the open plays sound 10 (`:45307`). Returns the cue
 /// id, or `None` never (both arms play).
 pub fn open_clothes_window_cue(already_open: bool) -> u32 {
     if already_open {
-        11 // `:44144` -> `CancelClothesWindow(quiet: false)` -> `:44176`
+        11 // `:45299` -> `CancelClothesWindow(quiet: false)` -> `:45331`
     } else {
-        10 // `:44152`
+        10 // `:45307`
     }
 }
 
-/// `Main.CancelClothesWindow` (`:44169-44192`): the close plays sound 11
-/// (`:44176`) only when the window was open AND `!quiet` (`:44171-44177`);
+/// `Main.CancelClothesWindow` (`:45324-45347`): the close plays sound 11
+/// (`:45331`) only when the window was open AND `!quiet` (`:45326-45332`);
 /// the colour restore runs regardless of `quiet` but only while open.
 pub fn cancel_clothes_window_cue(open: bool, quiet: bool) -> Option<u32> {
     if open && !quiet {
@@ -145,8 +162,14 @@ pub fn cancel_clothes_window_cue(open: bool, quiet: bool) -> Option<u32> {
     }
 }
 
-/// `Main.SaveClothesWindow` (`:44194-44200`): the save plays sound 7 (the
-/// Grab cue, `:44197`) unconditionally — no open gate, the C# has none.
+/// `Main.SaveClothesWindow` (`:45349-45355`): the save plays sound 7 (the
+/// Grab cue, `:45352`) unconditionally — no open gate, the C# has none.
+///
+/// The 7 is NOT a menu cue: it must ride `Audio::play_grab_sound(-1.0, -1.0,
+/// rng)` — the one `Main.rand.Next(-10, 11)` pitch draw of
+/// `LegacySoundPlayer.cs:725` after the attenuation gate — not
+/// `Menu::pending_cue`/`Audio::play` (whose `play_single_voice` refuses
+/// Grab). Id 7 rolls `Main.rand`, so the caller's stream is hit exactly once.
 pub fn save_clothes_window_cue() -> u32 {
     7
 }
@@ -196,34 +219,23 @@ pub fn info_acc_hide_toggle(hidden: bool) -> bool {
     !hidden // `:47203`
 }
 
-/// One `LegacySoundPlayer.PlaySound` case-20 (female hurt) play's slot pick
-/// (`LegacySoundPlayer.cs:911-923`): `Main.rand.Next(3)` (`:913`) selects
-/// the `SoundFemaleHit[0..2]` slot — NO pitch draw (the case sets
-/// Volume/Pan only, `:919-920`). The C# reaches the switch only after the
-/// attenuation walk passed (`:390-436`), so the caller must gate on
-/// audibility BEFORE drawing. The `Main.cs:49045` site is the menuMode 2
-/// gender toggle's male->female arm (`:49043-49047`); the female->male arm
-/// plays case 1 (`:49050`, `sound::player_hit_case1`).
-pub fn female_hit_case20(rng: &mut dyn FnMut(i32, i32) -> i32) -> i32 {
-    rng(0, 3)
-}
-
 /// The menuMode 2 gender toggle's cue + state decision (`Main.cs:
-/// 49041-49052`): the male->female arm plays case 20 (`:49045`) and sets
-/// `Male = false`; the female->male arm plays case 1 (`:49050`) and sets
+/// 50387-50397`): the male->female arm plays case 20 (`:50391`) and sets
+/// `Male = false`; the female->male arm plays case 1 (`:50396`) and sets
 /// `Male = true`. Returns `(new_male, cue_id)`. The `Player.Male` setter
 /// remaps `skinVariant` to the alt-gender reference (`Player.cs:
 /// 3411-3424`) — the caller applies it through `char_creation::set_male`.
 /// Both plays are unpositioned previews (`PlayVoicePreview` parks the
 /// player at `(-1, -1)`, `UICharacterCreation.cs:1522-1524`); the case-20
-/// slot pick rides `female_hit_case20`, the case-1 pick
+/// slot pick is the `audio::female_hit_play` tail (`sound::play_sound(20)`
+/// + ONE `Next(3)`, `LegacySoundPlayer.cs:911-923`) and the case-1 pick is
 /// `sound::player_hit_case1`, each ONE `Next(3)` on the caller's stream
 /// AFTER the audibility gate.
 pub fn gender_toggle_cue(male: bool) -> (bool, u32) {
     if male {
-        (false, 20) // `:49045-49046`
+        (false, 20) // `:50391-50392`
     } else {
-        (true, 1) // `:49050-49051`
+        (true, 1) // `:50396-50397`
     }
 }
 
@@ -314,30 +326,40 @@ pub fn cycle_clothing_style(skin_variant: i32, male: bool) -> i32 {
     variant
 }
 
-/// The menuMode 2 char-creation row cues (`Main.cs:48985-49123`): the
+/// The menuMode 2 char-creation row cues (`Main.cs:50331-50469`): the
 /// legacy preview screen's per-row `PlaySound` ids, superseded by the 888
 /// `UICharacterCreation` in the port (the rows are unwired — this pins the
 /// census). Row indices are the C# `selectedMenu`:
 ///  * 0/1/2/3 — the Hair/Eyes/Skin/Clothes colour opens play 10
-///    (`:48991`/`:48997`/`:49003`/`:49009`);
+///    (`:50337`/`:50343`/`:50349`/`:50355`);
 ///  * 4 — the gender toggle plays 20 (male->female) or 1 (female->male)
-///    (`:49045`/`:49050`), see [`gender_toggle_cue`];
-///  * 5 — the difficulty open plays 10 (`:49070`, -> mode 222);
-///  * 6 — the Create/name row plays 10 (`:49119`, -> mode 3);
-///  * 7 — the Randomize row plays 12 (`:49075`);
-///  * 8 — the Back row plays 11 (`:49114`, -> mode 1).
-/// Returns the cue id for the row, or `None` for the gender row (its cue
-/// is gender-dependent — the caller uses [`gender_toggle_cue`]).
-pub fn char_creation_row_cue(row: i32) -> Option<u32> {
-    match row {
-        0 | 1 | 2 | 3 => Some(10), // `:48991`/`:48997`/`:49003`/`:49009`
-        4 => None,                 // gender-dependent, `:49045`/`:49050`
-        5 => Some(10),             // `:49070`
-        6 => Some(10),             // `:49119`
-        7 => Some(12),             // `:49075`
-        8 => Some(11),             // `:49114`
-        _ => None,
-    }
+///    (`:50391`/`:50396`), see [`gender_toggle_cue`];
+///  * 5 — the difficulty open plays 10 (`:50416`, -> mode 222);
+///  * 6 — the Create/name row plays 10 (`:50465`, -> mode 3);
+///  * 7 — the Randomize row plays 12 (`:50421`);
+///  * 8 — the Back row plays 11 (`:50460`, -> mode 1).
+/// Returns `[row_cue, back_cue]` in play order: the row cue, or `None` for
+/// the gender row (its cue is gender-dependent — the caller uses
+/// [`gender_toggle_cue`]); and the Back cue 11 of the arm
+/// `(selectedMenu == 8) | flag5` (`:50457`). That Back arm is an `if` sitting
+/// BELOW the row blocks (`:50457` follows the row-7 block `:50419`), so the
+/// `flag5` shortcut co-fires 11 with any row cue in the same frame — rows
+/// 0-5/7 keep their id — except the Create row 6, which is the Back arm's
+/// `else if` (`:50463`) and is therefore suppressed by `flag5`. The caller
+/// clears `flag5` when it plays the Back cue (`:50459`).
+pub fn char_creation_row_cue(row: i32, flag5: bool) -> [Option<u32>; 2] {
+    let back = if row == 8 || flag5 { Some(11) } else { None }; // `:50457-50460`
+    let cue = match row {
+        0 | 1 | 2 | 3 => Some(10), // `:50337`/`:50343`/`:50349`/`:50355`
+        4 => None,                 // gender-dependent, `:50391`/`:50396`
+        5 => Some(10),             // `:50416`
+        // `:50463-50465` — the Create row is the Back arm's `else if`, so the
+        // `flag5` shortcut suppresses it.
+        6 if !flag5 => Some(10),
+        7 => Some(12),             // `:50421`
+        _ => None,                 // row 8 is the Back arm above; row 6 + flag5
+    };
+    [cue, back]
 }
 
 /// The menuMode 222 difficulty-select row cues (`Main.cs:49125-49169`):
@@ -355,12 +377,17 @@ pub fn difficulty_select_cue(_row: i32) -> Option<u32> {
 /// play 10 (`:49176`/`:49182`/`:49188`/`:49195`); the Style cycle row
 /// (`selectedMenu == 4`) plays 12 (`:49205`) then `CycleClothingStyle`;
 /// the Back row (`selectedMenu == 5` | flag5) plays 11 (`:49200`).
-pub fn clothes_colour_row_cue(row: i32) -> Option<u32> {
+/// Returns `[first, second]` in play order. The Back `if`
+/// (`:50543`, `(selectedMenu == 5) | flag5`) is independent of the row
+/// blocks and sits BETWEEN them: rows 0-3 (`:50519-50542`) cue before it and
+/// the Style row (`:50549`) cues after it, so a `flag5` frame on row 4 plays
+/// 11 then 12, and on rows 0-3/5 plays the row cue then 11.
+pub fn clothes_colour_row_cue(row: i32, flag5: bool) -> [Option<u32>; 2] {
+    let back = if row == 5 || flag5 { Some(11) } else { None }; // `:50543-50546`
     match row {
-        0 | 1 | 2 | 3 => Some(10), // `:49176`/`:49182`/`:49188`/`:49195`
-        4 => Some(12),             // `:49205` — the Style cycle
-        5 => Some(11),             // `:49200` — Back
-        _ => None,
+        0 | 1 | 2 | 3 => [Some(10), back], // `:49176`/`:49182`/`:49188`/`:49195`
+        4 => [back, Some(12)],             // `:49205` — the Style cycle, after Back
+        _ => [None, back],                 // row 5 (Back) + no-arm rows
     }
 }
 
@@ -425,12 +452,15 @@ pub fn colour_screen_back_cue() -> u32 {
 /// `selectedMenu` 2/3/4) set `GameMode` and play 10 (`:49506`/`:49516`/
 /// `:49526`) then open mode 7 (or -71 when `SettingsUnlock_WorldEvil`);
 /// the Back row (`selectedMenu == 5` | flag5) plays 11 (`:49536`) and
-/// returns to mode 16. `row` is the C# `selectedMenu`.
-pub fn world_difficulty_row_cue(row: i32) -> Option<u32> {
+/// returns to mode 16. `row` is the C# `selectedMenu`. Returns
+/// `[row_cue, back_cue]` in play order; the Back arm is the last `else if` of
+/// the same chain (`:50868-50903`), so a difficulty row WINS and never
+/// co-fires Back, while any other row with `flag5` plays 11 alone.
+pub fn world_difficulty_row_cue(row: i32, flag5: bool) -> [Option<u32>; 2] {
     match row {
-        2 | 3 | 4 => Some(10), // `:49506`/`:49516`/`:49526`
-        5 => Some(11),         // `:49536` — Back
-        _ => None,
+        2 | 3 | 4 => [Some(10), None], // `:49506`/`:49516`/`:49526`
+        _ if row == 5 || flag5 => [None, Some(11)], // `:50898-50901` — Back
+        _ => [None, None],
     }
 }
 
@@ -440,22 +470,25 @@ pub fn world_difficulty_row_cue(row: i32) -> Option<u32> {
 /// 0/1/-1) are `selectedMenu` 1/2/3 and play 10 (`:49558`/`:49566`/`:49574`)
 /// then open mode 7; the Back row is `selectedMenu` 4 and plays 11 (`:49582`),
 /// returning to mode -7. Row 0 is the title and never cues (`None`).
-pub fn world_evil_row_cue(row: i32) -> Option<u32> {
+/// Returns `[row_cue, back_cue]` in play order; the Back `if`
+/// (`:50944`, `(selectedMenu == 4) | flag5`) is independent of the three evil
+/// rows, so `flag5` co-fires 11 after an evil row's 10.
+pub fn world_evil_row_cue(row: i32, flag5: bool) -> [Option<u32>; 2] {
+    let back = if row == 4 || flag5 { Some(11) } else { None }; // `:50944-50947`
     match row {
-        1 | 2 | 3 => Some(10), // `:49558`/`:49566`/`:49574`
-        4 => Some(11),         // `:49582` — Back
-        _ => None,
+        1 | 2 | 3 => [Some(10), back], // `:50923`/`:50931`/`:50939`
+        _ => [None, back],             // row 0 title / row 4 Back
     }
 }
 
-/// The menuMode 8 world-select scroll machine (`Main.cs:49643-49672`): the
+/// The menuMode 8 world-select scroll machine (`Main.cs:51008-51025`): the
 /// up-arrow row (`selectedMenu == 0`, drawn only at `menuSkip > 0`) plays
-/// 12 and steps `menuSkip -= 5`, clamping at 0 (`:49645-49650`); the
+/// 12 and steps `menuSkip -= 5`, clamping at 0 (`:51008-51016`); the
 /// down-arrow row (`selectedMenu == 6`, drawn only at
 /// `menuSkip < WorldList.Count - 7`) plays 12 and steps `menuSkip += 5`
-/// (`:49654-49659`). The C# clamp quirk: the down-step's overflow guard
-/// reads `PlayerList.Count - 7` (`:49556`) but clamps to
-/// `WorldList.Count - 7` (`:49658`) — a vanilla bug the port keeps (the
+/// (`:51017-51025`). The C# clamp quirk: the down-step's overflow guard
+/// reads `PlayerList.Count - 7` (`:51021`) but clamps to
+/// `WorldList.Count - 7` (`:51023`) — a vanilla bug the port keeps (the
 /// two lists differ in length, so the guard can fire early/late). Returns
 /// `(new_skip, tick_count)` — the cue count is the number of `PlaySound(12)`
 /// sites hit (0 or 1; the rows are mutually exclusive `else if`).
@@ -471,37 +504,97 @@ pub fn world_select_scroll(
     let mut skip = menu_skip;
     let mut ticks = 0u32;
     if up_edge && skip > 0 {
-        ticks += 1; // `:49645`
-        skip -= 5; // `:49646`
+        ticks += 1; // `:51010`
+        skip -= 5; // `:51011`
         if skip < 0 {
-            skip = 0; // `:49649`
+            skip = 0; // `:51014`
         }
     } else if down_edge && skip < world_count - 7 {
-        ticks += 1; // `:49654`
-        skip += 5; // `:49655`
+        ticks += 1; // `:51019`
+        skip += 5; // `:51020`
         // The C# quirk: the guard reads PlayerList, the clamp writes WorldList.
         if skip >= player_count - 7 {
-            skip = world_count - 7; // `:49658`
+            skip = world_count - 7; // `:51023`
         }
     }
     (skip, ticks)
 }
 
-/// The menuMode 112 settings-page forward rows (`Main.cs:49716-49764`):
-/// General (`:49720`), Interface (`:49727`), Video (`:49734`), Cursor
-/// (`:49748`), Keybindings (`:49755`), Language (`:49762`) all play 10 on
-/// the forward open; the Volume row (`:49741`) is the 11 quirk (a forward
-/// open with the close cue) and the Back row (`:49770`) plays 11. `row` is
-/// the C# `num20` walk (0 General, 1 Interface, 2 Video, 3 Volume, 4 Cursor,
-/// 5 Keybindings, 6 Language, 7 Back). The port's `Act::Nav` parent relation
-/// already wires these (batch 2); this pins the census ids.
-pub fn settings_page_row_cue(row: i32) -> Option<u32> {
-    match row {
-        0 | 1 | 2 | 4 | 5 | 6 => Some(10), // `:49720`/`:49727`/`:49734`/`:49748`/`:49755`/`:49762`
-        3 => Some(11),                     // `:49741` — the Volume quirk
-        7 => Some(11),                     // `:49770` — Back
-        _ => None,
+/// The menuMode 8 world-select row cue (`Main.cs:51008-51037`): the scroll
+/// rows' 12s (`:51010` up / `:51019` down, modelled by
+/// [`world_select_scroll`]'s ticks), the Back row's 11 (`:51029`,
+/// `(selectedMenu == 7) | flag5`, `flag5` cleared by the caller at
+/// `:51028`) and the open-world 10 (`:51035`, `selectedMenu >= 0` ->
+/// `selectedWorld = selectedMenu + menuSkip`, mode 9). The four arms are ONE
+/// `if`/`else if` chain, so at most one cue fires per frame; `row` is the C#
+/// `selectedMenu`.
+///
+/// The arrow arms carry their visibility gates: row 0 cues only at
+/// `menuSkip > 0` (`:51008`) and row 6 only at
+/// `menuSkip < WorldList.Count - 7` (`:51017`). An arrow row whose gate
+/// fails therefore FALLS THROUGH to the open arm below it — vanilla quirk
+/// the port keeps (the row is not drawn at that scroll position, so the
+/// click cannot really land there).
+pub fn world_select_row_cue(
+    row: i32,
+    flag5: bool,
+    menu_skip: i32,
+    world_count: i32,
+) -> Option<u32> {
+    if row == 0 && menu_skip > 0 {
+        Some(12) // `:51010` — the up-arrow tick
+    } else if row == 6 && menu_skip < world_count - 7 {
+        Some(12) // `:51019` — the down-arrow tick
+    } else if row == 7 || flag5 {
+        Some(11) // `:51029` — Back (mode 6)
+    } else if row >= 0 {
+        Some(10) // `:51035` — open the selected world (mode 9)
+    } else {
+        None
     }
+}
+
+/// The menuMode 9 delete-world confirmation cues (`Main.cs:51046-51056`):
+/// row 1 runs `EraseWorld(selectedWorld)` and plays 10 (`:51049`, mode 6);
+/// row 2 (`| flag5`) plays 11 (`:51054`, mode 6). One `else if` chain — at
+/// most one cue, and the Erase row beats the flag5 Back shortcut. `row` is
+/// the C# `selectedMenu`; the confirmation's title row 0 is silent.
+pub fn delete_world_row_cue(row: i32, flag5: bool) -> Option<u32> {
+    if row == 1 {
+        Some(10) // `:51049` — EraseWorld
+    } else if row == 2 || flag5 {
+        Some(11) // `:51054` — Back
+    } else {
+        None
+    }
+}
+
+/// The menuMode 11 settings-hub rows (`Main.cs:51071-51139`): General
+/// (`:51085` -> mode 112), Interface (`:51092` -> 1112), Video (`:51099` ->
+/// 1111), Cursor (`:51113` -> 1125), Keybindings (`:51120` -> 1127),
+/// Language (`:51127` -> 1213) all play 10 on the forward open; the Volume
+/// row (`:51106` -> mode 26) is the 11 quirk (a forward open with the close
+/// cue) and the Back row (`:51132-51135`, `(selectedMenu == 7) | flag5`)
+/// plays 11 and saves. `row` is the C# `num20` walk (0 General,
+/// 1 Interface, 2 Video, 3 Volume, 4 Cursor, 5 Keybindings, 6 Language,
+/// 7 Back).
+///
+/// Not menuMode 112: that is the General *page* (`:51140-51235`), six toggle
+/// rows that all play 12 plus its own Back 11 (`:51233`) — this table is the
+/// hub it opens from. Returns `[row_cue, back_cue]` in play order; the hub's
+/// Back arm is an independent `if` below the row arms, so `flag5` co-fires 11
+/// with any row cue (including the Volume row's own 11).
+///
+/// The port's `Act::Nav` parent relation already wires these (batch 2); this
+/// pins the census ids.
+pub fn settings_page_row_cue(row: i32, flag5: bool) -> [Option<u32>; 2] {
+    let back = if row == 7 || flag5 { Some(11) } else { None }; // `:51132-51135`
+    let cue = match row {
+        0 | 1 | 2 | 4 | 5 | 6 => Some(10), // `:51085`/`:51092`/`:51099`/`:51113`/`:51120`/`:51127`
+        3 => Some(11),                     // `:51106` — the Volume quirk
+        _ => None,                         // row 7 is the Back arm above
+    };
+    [cue, back]
 }
 
 /// `Main.DrawSettingButton`'s hover-enter cue (`Main.cs:45595-45616`): the
@@ -545,34 +638,51 @@ pub fn clothes_window_text_hover(hovered: bool, latched: bool) -> u32 {
 mod tests {
     use super::*;
 
-    // ---- hair window scroll (Main.cs:43726-43785) -------------------------
+    // ---- hair window scroll (Main.cs:44873-44933) -------------------------
 
     #[test]
     fn g22_the_wheel_steps_five_per_notch_with_one_tick_each() {
-        // delta -240 -> num7 = 2 -> two +5 steps, two cues (:43739-43740).
+        // delta -240 -> num7 = 2 -> two +5 steps, two cues (:44887-44888).
         let (start, ticks) = hair_window_scroll(10, 100, -240, true, false, false);
         assert_eq!((start, ticks), (20, 2));
-        // delta +120 -> num7 = -1 -> one -5 step, one cue (:43734-43735).
+        // delta +120 -> num7 = -1 -> one -5 step, one cue (:44882-44883).
         let (start, ticks) = hair_window_scroll(10, 100, 120, true, false, false);
         assert_eq!((start, ticks), (5, 1));
     }
 
     #[test]
     fn g22_the_wheel_is_dead_outside_the_panel_rect() {
-        // :43726's rect gate — no steps, no cues while the pointer is out.
+        // :44873's rect gate — no steps, no cues while the pointer is out.
         let (start, ticks) = hair_window_scroll(10, 100, -360, false, false, false);
         assert_eq!((start, ticks), (10, 0));
     }
 
     #[test]
     fn g22_the_buttons_step_fifteen_and_the_tail_clamps() {
-        // Left edge at start 20: -15 -> 5 (:43758), one cue.
+        // Left edge at start 20: -15 -> 5 (:44906), one cue.
         assert_eq!(hair_window_scroll(20, 100, 0, false, true, false), (5, 1));
         // Right edge at start 80 with count 100: +15 -> 95, then the
-        // 95 + 15 >= 100 clamp pins count - 15 = 85 (:43778-43781).
+        // 95 + 15 >= 100 clamp pins count - 15 = 85 (:44926-44929).
         assert_eq!(hair_window_scroll(80, 100, 0, false, false, true), (85, 1));
-        // The lower clamp: start 5, left edge -> -10 -> 0 (:43782-43785).
+        // The lower clamp: start 5, left edge -> -10 -> 0 (:44930-44933).
         assert_eq!(hair_window_scroll(5, 100, 0, false, true, false), (0, 1));
+    }
+
+    #[test]
+    fn g22_the_arrow_gates_read_the_start_the_wheel_just_wrote() {
+        // The C# tests the arrow visibility AFTER the wheel moved hairStart
+        // (:44899 / :44912 follow :44878), so an edge at a start the arrow
+        // would not be drawn for is IGNORED — no step, no extra tick.
+        // Left arrow at start 0 (not drawn): the edge does nothing.
+        assert_eq!(hair_window_scroll(0, 100, 0, false, true, false), (0, 0));
+        // Right arrow at the last page (85 + 15 >= 100): edge ignored.
+        assert_eq!(hair_window_scroll(85, 100, 0, false, false, true), (85, 0));
+        // The wheel lands on 0, then the left edge finds start < 1: one tick
+        // (the wheel's), not two.
+        assert_eq!(hair_window_scroll(5, 100, 120, true, true, false), (0, 1));
+        // The wheel lands past the last page, so the right edge is dead:
+        // one wheel tick, no arrow tick, then the clamp to 85.
+        assert_eq!(hair_window_scroll(85, 100, -120, true, false, true), (85, 1));
     }
 
     #[test]
@@ -589,17 +699,17 @@ mod tests {
 
     #[test]
     fn g22_the_clothes_open_plays_ten_and_the_reopen_cancels_loud() {
-        assert_eq!(open_clothes_window_cue(false), 10); // :44152
-        // :44144 routes an open window through CancelClothesWindow(false).
+        assert_eq!(open_clothes_window_cue(false), 10); // :45307
+        // :45299 routes an open window through CancelClothesWindow(false).
         assert_eq!(open_clothes_window_cue(true), 11);
     }
 
     #[test]
     fn g22_the_clothes_cancel_is_quiet_gated_and_the_save_grabs() {
-        assert_eq!(cancel_clothes_window_cue(true, false), Some(11)); // :44176
-        assert_eq!(cancel_clothes_window_cue(true, true), None); // :44174 quiet
-        assert_eq!(cancel_clothes_window_cue(false, false), None); // :44171
-        assert_eq!(save_clothes_window_cue(), 7); // :44197, unconditional
+        assert_eq!(cancel_clothes_window_cue(true, false), Some(11)); // :45331
+        assert_eq!(cancel_clothes_window_cue(true, true), None); // :45329 quiet
+        assert_eq!(cancel_clothes_window_cue(false, false), None); // :45326
+        assert_eq!(save_clothes_window_cue(), 7); // :45352, unconditional
     }
 
     // ---- builder toggles (Main.cs:47395-47562) ----------------------------
@@ -670,27 +780,13 @@ mod tests {
         assert!(!clothes_window_click(true, false, true));
     }
 
-    // ---- case 20 (LegacySoundPlayer.cs:911-923) ---------------------------
-
-    #[test]
-    fn g22_the_female_hit_draws_one_next3_and_no_pitch() {
-        let mut draws = Vec::new();
-        let slot = female_hit_case20(&mut |lo, hi| {
-            draws.push((lo, hi));
-            2
-        });
-        assert_eq!(slot, 2);
-        // Exactly one draw, the Next(3) half-open range — no pitch roll.
-        assert_eq!(draws, vec![(0, 3)]);
-    }
-
     // ---- char-creation legacy preview (Main.cs:49041-49259) --------------
 
     #[test]
     fn g22_the_gender_toggle_splits_case20_and_case1() {
-        // male->female: case 20, Male=false (:49045-49046).
+        // male->female: case 20, Male=false (:50391-50392).
         assert_eq!(gender_toggle_cue(true), (false, 20));
-        // female->male: case 1, Male=true (:49050-49051).
+        // female->male: case 1, Male=true (:50396-50397).
         assert_eq!(gender_toggle_cue(false), (true, 1));
     }
 
@@ -762,17 +858,23 @@ mod tests {
     fn g22_the_mode2_rows_cue_ten_twelve_eleven_and_gender_splits() {
         // The four colour opens play 10 (:48991/:48997/:49003/:49009).
         for row in 0..4 {
-            assert_eq!(char_creation_row_cue(row), Some(10));
+            assert_eq!(char_creation_row_cue(row, false), [Some(10), None]);
         }
         // The gender row is gender-dependent (None here; gender_toggle_cue).
-        assert_eq!(char_creation_row_cue(4), None);
+        assert_eq!(char_creation_row_cue(4, false), [None, None]);
         // Difficulty open 10 (:49070), Create/name 10 (:49119).
-        assert_eq!(char_creation_row_cue(5), Some(10));
-        assert_eq!(char_creation_row_cue(6), Some(10));
+        assert_eq!(char_creation_row_cue(5, false), [Some(10), None]);
+        assert_eq!(char_creation_row_cue(6, false), [Some(10), None]);
         // Randomize 12 (:49075), Back 11 (:49114).
-        assert_eq!(char_creation_row_cue(7), Some(12));
-        assert_eq!(char_creation_row_cue(8), Some(11));
-        assert_eq!(char_creation_row_cue(9), None);
+        assert_eq!(char_creation_row_cue(7, false), [Some(12), None]);
+        assert_eq!(char_creation_row_cue(8, false), [None, Some(11)]);
+        assert_eq!(char_creation_row_cue(9, false), [None, None]);
+        // The flag5 shortcut (:50457) is an `if` below the row blocks, so it
+        // co-fires 11 AFTER the row cue — except the Create row 6, which is
+        // the Back arm's `else if` (:50463) and is therefore suppressed.
+        assert_eq!(char_creation_row_cue(7, true), [Some(12), Some(11)]);
+        assert_eq!(char_creation_row_cue(0, true), [Some(10), Some(11)]);
+        assert_eq!(char_creation_row_cue(6, true), [None, Some(11)]);
     }
 
     #[test]
@@ -787,12 +889,18 @@ mod tests {
     fn g22_the_mode20_colour_rows_cue_ten_and_the_style_cycle_twelve() {
         // The four colour opens play 10 (:49176/:49182/:49188/:49195).
         for row in 0..4 {
-            assert_eq!(clothes_colour_row_cue(row), Some(10));
+            assert_eq!(clothes_colour_row_cue(row, false), [Some(10), None]);
         }
         // Style cycle 12 (:49205), Back 11 (:49200).
-        assert_eq!(clothes_colour_row_cue(4), Some(12));
-        assert_eq!(clothes_colour_row_cue(5), Some(11));
-        assert_eq!(clothes_colour_row_cue(6), None);
+        assert_eq!(clothes_colour_row_cue(4, false), [None, Some(12)]);
+        assert_eq!(clothes_colour_row_cue(5, false), [None, Some(11)]);
+        assert_eq!(clothes_colour_row_cue(6, false), [None, None]);
+        // The Back `if` (:50543) sits BETWEEN the rows and the Style block:
+        // with flag5 on row 4 the frame plays 11 then 12, on row 1 it plays
+        // 10 then 11.
+        assert_eq!(clothes_colour_row_cue(4, true), [Some(11), Some(12)]);
+        assert_eq!(clothes_colour_row_cue(1, true), [Some(10), Some(11)]);
+        assert_eq!(clothes_colour_row_cue(6, true), [None, Some(11)]);
     }
 
     // ---- hair-style screen + colour Backs + world creation (151-165) -----
@@ -829,11 +937,15 @@ mod tests {
     fn g22_the_world_difficulty_rows_cue_ten_and_back_eleven() {
         // Classic/Expert/Master (rows 2/3/4) play 10 (:49506/:49516/:49526).
         for row in 2..5 {
-            assert_eq!(world_difficulty_row_cue(row), Some(10));
+            assert_eq!(world_difficulty_row_cue(row, false), [Some(10), None]);
         }
         // Back (row 5) plays 11 (:49536).
-        assert_eq!(world_difficulty_row_cue(5), Some(11));
-        assert_eq!(world_difficulty_row_cue(0), None);
+        assert_eq!(world_difficulty_row_cue(5, false), [None, Some(11)]);
+        assert_eq!(world_difficulty_row_cue(0, false), [None, None]);
+        // The Back arm is the chain's last `else if` (:50898), so a difficulty
+        // row wins and never co-fires Back — even with flag5.
+        assert_eq!(world_difficulty_row_cue(3, true), [Some(10), None]);
+        assert_eq!(world_difficulty_row_cue(0, true), [None, Some(11)]);
     }
 
     #[test]
@@ -842,21 +954,33 @@ mod tests {
         // evil rows are selectedMenu 1/2/3 and play 10
         // (`:49558`/`:49566`/`:49574`).
         for row in 1..4 {
-            assert_eq!(world_evil_row_cue(row), Some(10), "evil row {row}");
+            assert_eq!(
+                world_evil_row_cue(row, false),
+                [Some(10), None],
+                "evil row {row}"
+            );
         }
         // Back (row 4) plays 11 (:49582).
-        assert_eq!(world_evil_row_cue(4), Some(11));
-        assert_eq!(world_evil_row_cue(0), None, "the title row never cues");
-        assert_eq!(world_evil_row_cue(5), None);
+        assert_eq!(world_evil_row_cue(4, false), [None, Some(11)]);
+        assert_eq!(
+            world_evil_row_cue(0, false),
+            [None, None],
+            "the title row never cues"
+        );
+        assert_eq!(world_evil_row_cue(5, false), [None, None]);
+        // The Back `if` (:50944) is independent of the three evil rows, so
+        // flag5 adds 11 after an evil row's 10.
+        assert_eq!(world_evil_row_cue(2, true), [Some(10), Some(11)]);
+        assert_eq!(world_evil_row_cue(0, true), [None, Some(11)]);
     }
 
     // ---- world-select scroll + settings rows (166-180) -------------------
 
     #[test]
     fn g22_the_world_scroll_steps_five_and_clamps_at_zero() {
-        // Up-arrow at skip 10: -5 -> 5, one cue (:49645-49646).
+        // Up-arrow at skip 10: -5 -> 5, one cue (:51010-51011).
         assert_eq!(world_select_scroll(10, 20, 20, true, false), (5, 1));
-        // Up-arrow at skip 3: -5 -> -2 -> clamp 0 (:49647-49649).
+        // Up-arrow at skip 3: -5 -> -2 -> clamp 0 (:51012-51014).
         assert_eq!(world_select_scroll(3, 20, 20, true, false), (0, 1));
         // Up-arrow at skip 0: the row is not drawn (skip > 0 gate) — no cue.
         assert_eq!(world_select_scroll(0, 20, 20, true, false), (0, 0));
@@ -864,10 +988,10 @@ mod tests {
 
     #[test]
     fn g22_the_world_scroll_down_keeps_the_playerlist_guard_quirk() {
-        // Down-arrow at skip 0 with 20 worlds: +5 -> 5, one cue (:49654-49655).
+        // Down-arrow at skip 0 with 20 worlds: +5 -> 5, one cue (:51019-51020).
         // The guard reads player_count - 7 = 13; 5 < 13, no clamp.
         assert_eq!(world_select_scroll(0, 20, 20, false, true), (5, 1));
-        // The C# quirk (:49656-49658): the guard reads PlayerList.Count - 7
+        // The C# quirk (:51021-51023): the guard reads PlayerList.Count - 7
         // but the clamp writes WorldList.Count - 7. With 20 worlds and only
         // 10 players: skip 5 + 5 = 10 >= 10 - 7 = 3 -> clamp to 20 - 7 = 13.
         assert_eq!(world_select_scroll(5, 20, 10, false, true), (13, 1));
@@ -876,14 +1000,46 @@ mod tests {
     }
 
     #[test]
+    fn g22_the_world_select_rows_cue_one_arm_of_the_chain() {
+        // The up tick (:51010) only fires while the arrow is drawn.
+        assert_eq!(world_select_row_cue(0, false, 5, 20), Some(12));
+        // At the top the up row's gate fails and it falls through to the
+        // open arm (:51035) — the vanilla else-if quirk.
+        assert_eq!(world_select_row_cue(0, false, 0, 20), Some(10));
+        // The down tick (:51019) only fires while more worlds follow.
+        assert_eq!(world_select_row_cue(6, false, 0, 20), Some(12));
+        assert_eq!(world_select_row_cue(6, false, 13, 20), Some(10));
+        // Back row 7 (:51029) and the flag5 shortcut.
+        assert_eq!(world_select_row_cue(7, false, 0, 20), Some(11));
+        assert_eq!(world_select_row_cue(3, true, 0, 20), Some(11));
+        // Open the world (:51035).
+        assert_eq!(world_select_row_cue(3, false, 0, 20), Some(10));
+        assert_eq!(world_select_row_cue(-1, false, 0, 20), None);
+    }
+
+    #[test]
+    fn g22_the_delete_world_rows_erase_ten_and_back_eleven() {
+        assert_eq!(delete_world_row_cue(1, false), Some(10)); // :51049
+        assert_eq!(delete_world_row_cue(2, false), Some(11)); // :51054
+        assert_eq!(delete_world_row_cue(0, true), Some(11)); // flag5 Back
+        // The chain: the Erase row wins over the flag5 Back shortcut.
+        assert_eq!(delete_world_row_cue(1, true), Some(10));
+        assert_eq!(delete_world_row_cue(0, false), None); // the title row
+    }
+
+    #[test]
     fn g22_the_settings_forward_rows_cue_ten_and_volume_back_eleven() {
         // General/Interface/Video/Cursor/Keybindings/Language play 10.
         for row in [0, 1, 2, 4, 5, 6] {
-            assert_eq!(settings_page_row_cue(row), Some(10));
+            assert_eq!(settings_page_row_cue(row, false), [Some(10), None]);
         }
-        // The Volume quirk (row 3) plays 11 (:49741), Back (row 7) 11 (:49770).
-        assert_eq!(settings_page_row_cue(3), Some(11));
-        assert_eq!(settings_page_row_cue(7), Some(11));
-        assert_eq!(settings_page_row_cue(8), None);
+        // The Volume quirk (row 3) plays 11 (:51106), Back (row 7) 11 (:51135).
+        assert_eq!(settings_page_row_cue(3, false), [Some(11), None]);
+        assert_eq!(settings_page_row_cue(7, false), [None, Some(11)]);
+        assert_eq!(settings_page_row_cue(8, false), [None, None]);
+        // The hub's Back arm (:51132) is independent of the row arms: flag5
+        // co-fires 11 after the row cue (and the Volume row plays 11 twice).
+        assert_eq!(settings_page_row_cue(0, true), [Some(10), Some(11)]);
+        assert_eq!(settings_page_row_cue(3, true), [Some(11), Some(11)]);
     }
 }

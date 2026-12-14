@@ -38,6 +38,7 @@ use crate::player;
 use crate::registry;
 use crate::ui::keyboard::{self, Context, Request};
 use tr_core::{TILE_PX, World};
+use tr_core::tile_entities::{TeData, TeItem, TeKind};
 use tr_core::wld::sections::{WldChest, WldChestSlot};
 
 /// `Main.maxChests` (`Main.cs:1033`), the array size (`Main.cs:66994`) and the
@@ -225,10 +226,13 @@ pub(crate) fn find_empty_chest(chests: &[WorldChest], x: i32, y: i32) -> Option<
 /// (`Chest.cs:104-119`): claim the first empty slot for the coords and store
 /// the fresh (empty) chest. The C# `-1` failure (coords taken, store full —
 /// `Chest.cs:595-597`) is caller-visible through [`find_empty_chest`]'s
-/// `None`; this is the second step of the find-first sequence the open path
-/// uses (`find` → `Some` → open, `None` → create), so its failure paths are
-/// caller-contract violations and panic with the invariant (the house
-/// `expect` pattern, `craft.rs:443`).
+/// `None`; this is the second step of the find-first sequence the store
+/// callers use (`find` → `Some` → open, `None` → create). The open path
+/// ([`try_open_chest_at_cursor`]) takes [`try_create_chest`] directly and
+/// treats its `None` as the C# `-1` (consume, no open); the remaining callers
+/// are find-first by construction, so a failure here is a caller-contract
+/// violation and panics with the invariant (the house `expect` pattern,
+/// `craft.rs:443`).
 pub(crate) fn create_chest(chests: &mut Vec<WorldChest>, x: i32, y: i32) -> usize {
     try_create_chest(chests, x, y).expect(
         "create_chest follows a find-first miss; a taken coord or full store \
@@ -366,67 +370,14 @@ pub(crate) fn campfire_item_drop(style: i32) -> u16 {
     }
 }
 
-/// `WorldGen.GetItemDrop_Dressers(style)` (`WorldGen.cs:49855-50037`): the
-/// dresser item. The default is 334; styles 1-3 are 646+style, 5-15 are
-/// 2386+style-5, the rest a verbatim ladder.
+/// `WorldGen.GetItemDrop_Dressers(style)` (`WorldGen.cs:50376-50558`): the
+/// dresser item a refused placement drops. The table itself is the ONE port,
+/// [`get_item_drop_dressers`] (netglue.rs/registry.rs read it); this name is
+/// kept because net_apply.rs's destroy arm calls it — it forwards so the two
+/// cannot drift (the chest table's `tr_core::edit::item_drop_chests` shape).
+/// The third copy in `world_sim/cursor_item_icon.rs` now delegates here too.
 pub(crate) fn item_drop_dressers(style: i32) -> u16 {
-    if (1..=3).contains(&style) {
-        return (646 + style) as u16;
-    }
-    match style {
-        4 => 918,
-        5..=15 => (2386 + style - 5) as u16,
-        16 => 2529,
-        17 => 2545,
-        18 => 2562,
-        19 => 2577,
-        20 => 2637,
-        21 => 2638,
-        22 => 2639,
-        23 => 2640,
-        24 => 2816,
-        25 => 3132,
-        26 => 3134,
-        27 => 3133,
-        28 => 3911,
-        29 => 3912,
-        30 => 3913,
-        31 => 3914,
-        32 => 3934,
-        33 => 3968,
-        34 => 4148,
-        35 => 4169,
-        36 => 4190,
-        37 => 4211,
-        38 => 4301,
-        39 => 4569,
-        40 => 5151,
-        41 => 5172,
-        42 => 5193,
-        43 => 5551,
-        44 => 5604,
-        45 => 5692,
-        46 => 5715,
-        47 => 5741,
-        48 => 5766,
-        49 => 5787,
-        50 => 5808,
-        51 => 5829,
-        52 => 5848,
-        53 => 5868,
-        54 => 5888,
-        55 => 5908,
-        56 => 5942,
-        57 => 5965,
-        58 => 5985,
-        59 => 6008,
-        60 => 6031,
-        61 => 6054,
-        62 => 6077,
-        63 => 6099,
-        64 => 6121,
-        _ => 334,
-    }
+    get_item_drop_dressers(style)
 }
 
 /// `WorldGen.PlaceChestDirect(x, y, type, style, id)` (`WorldGen.cs:57848-
@@ -813,6 +764,103 @@ fn can_roll_prefix(kind: u16, prefix: u16) -> bool {
     crate::prefix::rollable_prefixes(kind).is_some_and(|set| set.contains(&prefix))
 }
 
+/// `Item.FixAgainstExploit` (`Item.cs:41680-41695`) for one *tile-entity* slot
+/// (`TeItem`: an item frame's/weapon rack's/food platter's held item, a hat
+/// rack or display doll slot). The same one-decision-per-item order as
+/// [`fix_against_exploit`], but the item tables (`registry::max_stack`,
+/// `prefix::rollable_prefixes`) live in `tr-app` — tr-core's
+/// `TileEntities::on_world_loaded` can only run the banned arm, so the clamp
+/// and the prefix reset are this app-side seam. Air (the tr-core `None`) and
+/// an unregistered kind short-circuit like the C#'s `TurnToAir` + `return`.
+pub(crate) fn fix_against_exploit_te(slot: &mut Option<TeItem>) {
+    let dead = slot
+        .as_ref()
+        .is_some_and(|item| registry::get(item.kind).is_none() || banned_in_inventory(item.kind));
+    if dead {
+        *slot = None; // `TurnToAir(); return;`
+        return;
+    }
+    let Some(item) = slot.as_mut() else {
+        return;
+    };
+    let max = registry::max_stack(item.kind).min(u32::from(u16::MAX)) as u16;
+    if item.stack > max {
+        item.stack = max; // `if (stack > maxStack) { stack = maxStack; }`
+    }
+    if item.prefix != 0 && !can_roll_prefix(item.kind, u16::from(item.prefix)) {
+        item.prefix = 0; // `ResetPrefix()`
+    }
+}
+
+/// `TELeashedEntityAnchorWithItem.OnWorldLoaded` (`TELeashedEntityAnchorWithItem.cs:38-45`),
+/// the `FitsItem` re-check `LoadTileEntities` runs over `ByID`
+/// (`WorldFile.cs:3415-3418`): a kite anchor keeps only
+/// `ItemID.Sets.IsAKite` ids, a critter anchor only items whose
+/// `ContentSamples.ItemsByType[t].makeNPC > 0`; any other type is cleared
+/// to 0. The leashed-entity respawn half (`RespawnLeashedEntity`) is
+/// M7-TE-2 and is not run here.
+pub(crate) fn on_world_loaded_anchors(world: &mut World) {
+    // `ItemID.Sets.IsAKite` (`ID/ItemID.cs`): the 24 kite item ids.
+    const IS_A_KITE: [i32; 24] = [
+        4367, 4368, 4369, 4370, 4371, 4379, 4610, 4611, 4612, 4613, 4648, 4649, 4650, 4651, 4669,
+        4670, 4671, 4674, 4675, 4676, 4677, 4681, 4683, 4684,
+    ];
+    let ids: Vec<u32> = world.tile_entities.live_entities().map(|e| e.id).collect();
+    for id in ids {
+        let Some(entity) = world.tile_entities.by_id_mut(id) else {
+            continue;
+        };
+        let kind = entity.kind;
+        if let TeData::Anchor(item_type) = &mut entity.data {
+            let fits = match kind {
+                TeKind::KiteAnchor => IS_A_KITE.contains(item_type),
+                TeKind::CritterAnchor => registry::make_npc(*item_type as u16) > 0,
+                _ => true,
+            };
+            if !fits {
+                *item_type = 0;
+            }
+        }
+    }
+}
+
+/// `LoadWorld_LastMinuteFixes` → `FixAgainstExploits` (`WorldFile.cs:1877-1902`)
+/// over the tile entities' `IFixLoadedData` holders: every held slot runs
+/// [`fix_against_exploit_te`]. The match arm set is
+/// [`tr_core::tile_entities::TileEntities::on_world_loaded`]'s twin
+/// (`TEItemFrame`/`TEWeaponsRack`/`TEFoodPlatter`/`TEDeadCellsDisplayJar` are
+/// all `TeData::Item`; `TEHatRack` → `HatRack`; `TEDisplayDoll` →
+/// `DisplayDoll`), so the two passes together are the C# loop. Call it once
+/// after `tr_core::wld::sections::tile_entities::apply_loaded` in the app's
+/// load path (`crates/tr-app/src/app/mod.rs`, `load_world`).
+pub(crate) fn fix_loaded_tile_entities(world: &mut World) {
+    // `by_id` is tr-core-private; `live_entities` hands out the ids, and
+    // tombstoned id slots carry `TeData::None` (no arm matches).
+    let ids: Vec<u32> = world.tile_entities.live_entities().map(|e| e.id).collect();
+    for id in ids {
+        let Some(entity) = world.tile_entities.by_id_mut(id) else {
+            continue;
+        };
+        match &mut entity.data {
+            TeData::Item(slot) => fix_against_exploit_te(slot),
+            TeData::HatRack(items, dyes) => {
+                for slot in items.iter_mut().chain(dyes.iter_mut()) {
+                    fix_against_exploit_te(slot);
+                }
+            }
+            TeData::DisplayDoll {
+                equip, dye, misc, ..
+            } => {
+                for slot in equip.iter_mut().chain(dye.iter_mut()) {
+                    fix_against_exploit_te(slot);
+                }
+                fix_against_exploit_te(misc);
+            }
+            _ => {}
+        }
+    }
+}
+
 /// `FixDresserChests:3269-3282`, run by `LoadChests:2801-2804` when the file's
 /// version is below 115: every dresser anchor (tile 88 at a `frameX % 54 == 0`
 /// / `frameY % 36 == 0` corner) gets a chest through
@@ -1018,11 +1066,14 @@ fn chest_type_name(style: i32, kind: u16) -> String {
 // `Main.stackSplit = 600` (`:33117`/:33232), the void-bag key fallback
 // (`:33200-33221`) and the `editedChestName` client flush
 // (`:33097-33101`/:32883-32887). The bank tiles 29/97/463/491 ride
-// editing.rs's `BankOpen` arm (M3-STORE-1). Out: the net `52 LockAndUnlock`
-// key-walk sends (`:33195-33198`/:33216-33219 — no port message), the
-// death-achievement window (`:33257`) and the dresser path's
-// `HandleSpecialEvent(16)` shadow band (the world-chest toggle fires `Peek`;
-// `NotifyProgressionEvent(19/20)` rides `unlock_progression`).
+// editing.rs's `BankOpen` arm (M3-STORE-1). The net `52 LockAndUnlock`
+// key-walk sends (`:33195-33198`/:33216-33219) ride
+// [`try_open_chest_at_cursor`] under the Client role. Also landed here: the
+// `:33257` 600-tick dead-man's-chest death window (the client ask and the
+// SP/rigged arms both arm it) and the `HandleSpecialEvent(16)` band, which
+// [`toggle_open`] fires kind-gated on the basic-chest styles (`Player.cs:
+// 33561` sits in the basic-chest block; the C# dresser path has no such
+// band); `NotifyProgressionEvent(19/20)` rides `unlock_progression`.
 
 /// `TileID.Sets.BasicChest` (`TileID.cs:570`) — the world-chest tiles the
 /// open/lock paths serve. The bank families (29/97/463/491) ride the
@@ -1349,7 +1400,7 @@ fn open_chest(app: &mut App, x: i32, y: i32, new_chest: i32) {
 /// `Player.cs:33230-33252` — the open toggle shared by every container kind
 /// (the bank tiles land here from editing.rs's `BankOpen` arm, the world
 /// chests from [`try_open_chest_at_cursor`]): the same index closes (sound
-/// 11), a fresh open plays 10 (the `frameX 36..72` Shadow-chest special
+/// 11), a fresh open plays 10 (the `frameX 36..72` gold-chest style-1 special
 /// event 16 arm `:33243-33246` fires I_AM_LOOT's `Peek`), a re-open with
 /// another container already open plays 12. `Main.stackSplit = 600`
 /// (`:33232`) arms the transfer cooldown for EVERY resolved container,
@@ -1378,15 +1429,16 @@ pub(crate) fn toggle_open(app: &mut App, x: i32, y: i32, new_chest: i32) -> u32 
     let was_closed = current == -1; // `:33239`
     open_chest(app, x, y, new_chest);
     if was_closed {
-        // `Player.cs:33243-33246`: the Shadow-chest frame band (36 <=
+        // `Player.cs:33243-33246`: the gold-chest style-1 frame band (36 <=
         // frameX < 72) fires `AchievementsHelper.HandleSpecialEvent(16)`,
         // which completes I_AM_LOOT's `Peek` flag
-        // (`AchievementsHelper.cs:346-348`).
-        if app
-            .world
-            .tile(x, y)
-            .is_some_and(|t| (36..72).contains(&i32::from(t.frame_x)))
-        {
+        // (`AchievementsHelper.cs:346-348`). The band lives in the
+        // basic-chest block only — the dresser (`:33228-33232`) and bank
+        // arms play 10 with no event, and tile 88's frame pitch (54) puts a
+        // style-1 dresser inside 36..72, so the kind gate is load-bearing.
+        if app.world.tile(x, y).is_some_and(|t| {
+            is_basic_chest(t.kind) && (36..72).contains(&i32::from(t.frame_x))
+        }) {
             // W4-c36: the row-targeted `GetCondition("I_AM_LOOT", "Peek")
             // .Complete()` (`AchievementsHelper.cs:346-348`) — the broadcast
             // form would also close any future "Peek" row.
@@ -1496,6 +1548,11 @@ pub(crate) fn try_open_chest_at_cursor(app: &mut App, world_pos: Vec2) -> bool {
         // the chest — the void-bag fallback's gate (`:33200`).
         let mut unlocked_by_inventory = false;
         let mut inventory_unlock_dust = false;
+        // `:33113-33116`/`:33534-33537`: whether a key unlocked — the single
+        // `52 LockAndUnlock` send below. The C# sends inside the walk, but
+        // `Chest.Unlock` answers false on the second key, so exactly one
+        // unlock (and one send) ever happens.
+        let mut unlocked_any = false;
         for (slot, is_trash) in app
             .inventory
             .iter_mut()
@@ -1522,6 +1579,7 @@ pub(crate) fn try_open_chest_at_cursor(app: &mut App, world_pos: Vec2) -> bool {
                 continue;
             }
             unlocked_by_inventory = true; // `:33182` — `flag15 = true`
+            unlocked_any = true;
             if let Some(id) = progression {
                 unlocked_progression = Some(id);
             }
@@ -1583,6 +1641,7 @@ pub(crate) fn try_open_chest_at_cursor(app: &mut App, world_pos: Vec2) -> bool {
                 if let Some(id) = progression {
                     unlocked_progression = Some(id);
                 }
+                unlocked_any = true;
                 app.audio.play_single_voice(
                     "Unlock",
                     ox as f32 * 16.0,
@@ -1600,6 +1659,19 @@ pub(crate) fn try_open_chest_at_cursor(app: &mut App, world_pos: Vec2) -> bool {
             if void_unlock_dust {
                 // Deferred past the bank borrow.
                 unlock_dust(app, ox, oy);
+            }
+        }
+        // `:33113-33116`/`:33534-33537` — the MP client reports a successful
+        // unlock to the host (`52 LockAndUnlock`, action 1 = `Chest.Unlock`,
+        // `net.rs:2998-3009`). Deferred past the inventory/bank borrows: one
+        // key unlocks, so one send.
+        if unlocked_any {
+            if let crate::app::NetRole::Client(client) = &app.net {
+                client.send(&crate::net::C2s::LockAndUnlock(crate::net::LockAndUnlock {
+                    action: 1,
+                    x: ox as i16,
+                    y: oy as i16,
+                }));
             }
         }
         if let Some(id) = unlocked_progression {
@@ -1643,7 +1715,13 @@ pub(crate) fn try_open_chest_at_cursor(app: &mut App, world_pos: Vec2) -> bool {
         }
         let new_chest = match find_chest(&app.world_chests, ox, oy) {
             Some(i) => i,
-            None => create_chest(&mut app.world_chests, ox, oy),
+            // `:33103-33119` — the C# `num77 == -1` path (a full store, the
+            // `Chest.CreateChest` `-1`: `Chest.cs:595-597`): the click is
+            // consumed with no open, never a panic.
+            None => match try_create_chest(&mut app.world_chests, ox, oy) {
+                Some(i) => i,
+                None => return true,
+            },
         };
         // `:33230-33252` — the open toggle (`Main.stackSplit = 600` `:33232`
         // rides inside `toggle_open`, S1-P-i43).
@@ -1921,10 +1999,9 @@ pub(crate) fn chest_change_events(app: &mut App) {
 /// `SendData(34/23)` + `SendTileSquare` relays are the server arms — dropped.
 /// ROSTER ACTIVATION (W4-g61 final): the big-mimic kinds 473-476 LANDED on
 /// `task/W4-d40-npc-kinds-421-490` (`4860cd88b`, batch 9 — own bestiary
-/// entries 473/474/475/476), so `kind_from_net_id` resolves them at the
-/// d40 merge and the NPC + smoke arms AUTO-ACTIVATE (the gate below reads
-/// the bestiary ENTRIES table — no g61 edit needed then). Until d40 lands
-/// the chest still clears and the gate refuses (the standing parity).
+/// entries 473/474/475/476), and `kind_from_net_id` resolves them (the gate
+/// below reads the bestiary ENTRIES table): the NPC + smoke arms spawn on
+/// every arm.
 /// Returns whether the summon fired (the C# always returns false — the
 /// port's bool is the test seam).
 pub(crate) fn big_mimic_summon_check(app: &mut App, x: i32, y: i32) -> bool {
@@ -2041,11 +2118,11 @@ pub(crate) fn big_mimic_summon_check(app: &mut App, x: i32, y: i32) -> bool {
         473
     };
     // `:77599-77602`: `NewNPC` at the bottom-center anchor `(x*16+16, y*16+32)`,
-    // then `BigMimicSpawnSmoke`. The d40 kind rows (473-476, `4860cd88b`)
-    // auto-activate this gate at their merge — `kind_from_net_id` reads the
-    // bestiary ENTRIES, no edit here needed.
+    // then `BigMimicSpawnSmoke`. The d40 kind rows (473-476, `4860cd88b`) are
+    // landed, so `kind_from_net_id` (the bestiary-ENTRY read) resolves every
+    // arm; the `else` is the unreachable guard.
     let Some((kind, _slime)) = crate::npc::kind_from_net_id(kind_id) else {
-        return true; // the chest cleared; the kind row hasn't merged yet
+        return true; // defensive: an unrostered kind leaves the chest cleared
     };
     let (w, h) = kind.size();
     let spawn_x = (bx * 16 + 16) as f32 - w * 0.5;
@@ -2203,6 +2280,11 @@ pub(crate) fn set_chest_slot(
             ..value
         }
     };
+    if slot >= chest.max_items {
+        // `Chest.cs:114-126`: the C# `item[]` array is fixed at `maxItems`;
+        // an out-of-range slot write is ignored, never grown (a14-g16-10).
+        return false;
+    }
     if slot >= chest.slots.len() {
         chest.slots.resize(slot + 1, EMPTY_SLOT);
     }
@@ -2250,10 +2332,14 @@ pub(crate) fn can_share_at(context: i32) -> bool {
 
 /// `ItemSlot.retainFavoriteOnMoveAt` (`ItemSlot.cs:390-394`): the contexts
 /// whose `MouseItemSwap` keeps the favorite flag (`:1255-1263` — every other
-/// context clears it on both sides). Context 3 is not in the table, so
-/// moving an item out of a chest clears `favorited` — the port's `ItemSlot`
-/// carries no favorite field yet (item.rs:52-57), so the clear is a no-op
-/// with this citation until M7-UI-2 lands the flag.
+/// context clears it on both sides). Context 3 (chest ↔ inventory) is not in
+/// the table, so moving an item out of a chest clears `favorited`. The port
+/// tracks favorites positionally (`App.favorite_slots`, app/mod.rs:308-310)
+/// rather than on the `ItemSlot` (item.rs:130-139), so the clear is a
+/// positional index removal on the ctx-3 swap path — that removal (and the
+/// stale `clicks.rs:83-85` "no favorite field yet" note) is the remaining
+/// cross-file half. This predicate is the table it reads
+/// (also the favorited-frame draw gate, ui/slot.rs:102).
 pub(crate) fn retain_favorite_on_move_at(context: i32) -> bool {
     matches!(context, 0 | 1 | 2 | 32 | 5)
 }
@@ -2275,12 +2361,15 @@ pub(crate) fn use_void_bag(app: &App) -> bool {
 /// `IsAPickup` bypass, the grid scan with the favorited one-per-inventory
 /// guard (`CanItemSlotAcceptPickup`, `:39220-39235`), the `ammo > 0`
 /// FillAmmo arm (`:39175-39184`), the ungated ammo merge scan
-/// (`:39185-39191`) and the Cofveve void scan (`:39192-39195`). The caller
-/// holds no prefix (the cursor probe), so the probe stacks unprefixed.
+/// (`:39185-39191`) and the Cofveve void scan (`:39192-39195`).
+/// `prefix` is the item's own prefix (`Item.prefix`): `CanItemSlotAcceptPickup`
+/// only merges into a slot with the SAME prefix (`slot.prefix == prefix`,
+/// item.rs:657), so an unprefixed probe under-reports room for a prefixed
+/// source. [`inventory_has_room_for`] is the kind-only wrapper.
 /// S1-P-i43's coin half (`:39163-39167`): a coin's `ItemSpace` scans the
 /// coin rows too (pInv 50-53), so a free coin row answers true even with
 /// a full grid.
-pub(crate) fn inventory_has_room_for(app: &App, kind: u16) -> bool {
+pub(crate) fn inventory_has_room_for_prefixed(app: &App, kind: u16, prefix: u16) -> bool {
     if kind == 0 {
         return false;
     }
@@ -2290,7 +2379,7 @@ pub(crate) fn inventory_has_room_for(app: &App, kind: u16) -> bool {
         &app.inventory,
         &app.equip.ammo,
         kind,
-        0,
+        prefix,
         |idx| app.is_favorite(idx),
         if vault_enabled { vault } else { None },
         |i| app.player.as_ref().is_some_and(|p| p.vault_favorites[i]),
@@ -2309,6 +2398,14 @@ pub(crate) fn inventory_has_room_for(app: &App, kind: u16) -> bool {
             .coins
             .iter()
             .any(|s| s.count == 0 || (s.kind == kind && s.count < max))
+}
+
+/// Kind-only [`inventory_has_room_for_prefixed`] probe (prefix 0). The live
+/// shift-out cursor passes the real `item.prefix` (chest.rs:2360-2363,
+/// `app/clicks.rs`'s equip-unequip arm), so this wrapper is the test/unit
+/// convenience form only.
+pub(crate) fn inventory_has_room_for(app: &App, kind: u16) -> bool {
+    inventory_has_room_for_prefixed(app, kind, 0)
 }
 
 /// `ChestUI.TryPlacingInChest` (`ChestUI.cs:1209-1289`) — the shift-in
@@ -2499,9 +2596,18 @@ pub(crate) fn try_placing_from(app: &mut App, from: Source, just_check: bool) ->
 pub(crate) fn quick_transfer_from_slot(app: &mut App, chest_slot_idx: usize) {
     /// `GetItem_FillIntoOccupiedSlot`'s merge step (`Player.cs:39485-39524`):
     /// as much of `remainder` as a partial slot accepts — the accept gate is
-    /// `CanItemSlotAcceptPickup` (`Player.cs:39487`), i.e. `Item.CanStack`
-    /// (same kind AND same prefix, `Item.cs:49865-49871`).
-    fn merge_into(s: &mut ItemSlot, item: &ItemSlot, remainder: &mut u32) -> u32 {
+    /// `CanItemSlotAcceptPickup` (`Player.cs:39487`): the favorited
+    /// one-per-inventory refusal (`:39615-39618`) plus `Item.CanStack` (same
+    /// kind AND same prefix, `Item.cs:49865-49871`).
+    fn merge_into(
+        s: &mut ItemSlot,
+        item: &ItemSlot,
+        favorited: bool,
+        remainder: &mut u32,
+    ) -> u32 {
+        if favorited && crate::item::only_need_one_in_inventory(s.kind) {
+            return 0; // `:39615-39618` — a favorited single-copy slot refuses
+        }
         let max = registry::max_stack(item.kind);
         if s.count > 0 && can_stack(s, item) && s.count < max && *remainder > 0 {
             let moved = (max - s.count).min(*remainder);
@@ -2552,6 +2658,7 @@ pub(crate) fn quick_transfer_from_slot(app: &mut App, chest_slot_idx: usize) {
         equip,
         audio,
         world_chests,
+        favorite_slots,
         ..
     } = app;
     // `Player.cs:39345-39352` — the `FitsAmmoSlot`/`FillAmmo` pre-pass: an
@@ -2601,7 +2708,12 @@ pub(crate) fn quick_transfer_from_slot(app: &mut App, chest_slot_idx: usize) {
             if remainder == 0 {
                 break;
             }
-            if merge_into(&mut slots[i], &src, &mut remainder) > 0 {
+            if merge_into(
+                &mut slots[i],
+                &src,
+                favorite_slots.contains(&i),
+                &mut remainder,
+            ) > 0 {
                 audio.play_pickup_sound(true, &mut pickup_rng); // `:39491`
                 crate::item::do_coins(&mut slots, i); // `:39503`/`:39519`
             }
@@ -2619,8 +2731,8 @@ pub(crate) fn quick_transfer_from_slot(app: &mut App, chest_slot_idx: usize) {
             }
         }
     } else {
-        for s in inventory[..INV].iter_mut() {
-            if merge_into(s, &src, &mut remainder) > 0 {
+        for (i, s) in inventory[..INV].iter_mut().enumerate() {
+            if merge_into(s, &src, favorite_slots.contains(&i), &mut remainder) > 0 {
                 audio.play_pickup_sound(false, &mut pickup_rng); // `:39491`
             }
             if remainder == 0 {
@@ -2874,14 +2986,16 @@ pub(crate) fn flush_edited_chest_name(app: &mut App) {
     }
 }
 
-/// `ChestUI.RenameChestCancel` (`ChestUI.cs:863-869`): sound 12, the editor
-/// closes without writing (`editChest = false`, `npcChatText = ""`). The
-/// port's modal shape closes the keyboard screen with the edit — the C#
-/// panel-cancel (ID 6) leaves the keyboard open (recorded deviation).
-/// `Main.blockKey` (`:868`) has no port route.
+/// `ChestUI.RenameChestCancel` (`ChestUI.cs:859-865`): sound 12, the editor
+/// closes without writing (`editChest = false`, `npcChatText = ""` — the live
+/// keyboard sync parks the typed name in `App.npc_chat_text`, so the cancel
+/// must clear it). The port's modal shape closes the keyboard screen with the
+/// edit — the C# panel-cancel (ID 6) leaves the keyboard open (recorded
+/// deviation). `Main.blockKey` (`:864`) has no port route.
 pub(crate) fn rename_cancel(app: &mut App) -> u32 {
-    app.audio.play_menu("Menu_Tick"); // `:865`
+    app.audio.play_menu("Menu_Tick"); // `:861`
     app.front = None;
+    app.npc_chat_text.clear(); // `:863` — `Main.npcChatText = string.Empty`
     12
 }
 
@@ -3344,11 +3458,13 @@ mod tests {
         assert_eq!(app.player.as_ref().unwrap().chest, 0);
     }
 
-    /// The Shadow-chest frame band (`Player.cs:33243-33246`,
+    /// The gold-chest style-1 frame band (`Player.cs:33243-33246`,
     /// `AchievementsHelper.cs:346-348`) completes I_AM_LOOT's `Peek` flag on a
-    /// fresh open.
+    /// fresh open. frameX 36..72 is the plain Gold Chest (`default_chest_name
+    /// (21, 36) == "Gold Chest"`); the locked style-2 frame starts at 72 and
+    /// the Shadow chest is style 4 (frameX 144-178).
     #[test]
-    fn opening_a_shadow_chest_frame_fires_i_am_loot_peek() {
+    fn opening_a_gold_chest_frame_fires_i_am_loot_peek() {
         let mut w = world();
         place_chest(&mut w, 10, 18, 21, 36); // style 1: frameX 36..72
         let mut app = interact_app(w);
@@ -3768,8 +3884,18 @@ mod tests {
         assert!(try_open_chest_at_cursor(&mut app, click(60, 10)));
         assert!(progression(&app, 20), "BIG_BOOTY's Plantera-gated arm");
 
-        // A refused unlock never credits anything: no key, still locked.
-        assert!(!progression(&app, 19));
+        // A refused unlock never credits anything and leaves the chest
+        // locked: the same style 23 with the Plantera flag OFF holds the
+        // biome key, stays locked and fires neither id (`Chest.Unlock`
+        // answers false at `Chest.cs:376-379`).
+        let mut w = world();
+        place_chest(&mut w, 80, 10, 21, 828);
+        let mut app = interact_app(w);
+        app.inventory[0] = slot(1533, 1);
+        assert!(try_open_chest_at_cursor(&mut app, click(80, 10)));
+        assert!(is_locked(&app.world, 80, 10), "the gate refused the unlock");
+        assert_eq!(app.inventory[0].count, 1, "the key is not consumed");
+        assert!(!progression(&app, 19) && !progression(&app, 20));
     }
 
     /// Whether the `PROGRESSION_EVENT_<id>` condition (the C# condition's
@@ -3878,8 +4004,10 @@ mod tests {
     /// DW-2.5 — `Chest.Unlock`/`Chest.Lock`'s frame tables
     /// (`Chest.cs:346-496`): −36/+36 for the plain styles, ∓180 for the
     /// Plantera-gated ones, the 2×2 shifts as a whole, the unsupported
-    /// styles refuse, and the gate reads the flag parameter (the world flag
-    /// has no home yet — the recorded fallback).
+    /// styles refuse, and the gate reads `World.downed_plant_boss`
+    /// (tr-core world.rs:390, the live `NPC.downedPlantBoss` player):
+    /// [`unlock_chest`]/[`lock_chest`] take that bool from the caller, which
+    /// reads the world flag.
     #[test]
     fn dw_2_5_lock_unlock_shift_frames_per_style_with_the_plant_boss_gate() {
         let mut w = world();
@@ -4739,8 +4867,8 @@ mod tests {
             "",
             4,
             vec![
-                wld_slot(58, 99, 7),    // banned (ItemID.cs:345) + oversized + prefixed
-                wld_slot(619, 9999, 0), // a normal item past its maxStack
+                wld_slot(58, 99, 7),   // banned (ItemID.cs:345) + oversized + prefixed
+                wld_slot(71, 999, 0),  // copper coins past their maxStack (100)
                 wld_slot(9, 5, 1),      // wood carries no rollable prefix
                 wld_slot(24, 4, 3),     // a valid prefixed item stays untouched
             ],
@@ -4750,8 +4878,8 @@ mod tests {
         assert_eq!(slots[0], EMPTY_SLOT, "banned wins — the item is air");
         assert_eq!(
             slots[1].count,
-            registry::max_stack(619),
-            "the stack clamps to maxStack"
+            registry::max_stack(71),
+            "the stack clamps to maxStack (999 -> 100)"
         );
         assert_eq!(slots[2].prefix, 0, "an unrollable prefix resets");
         assert_eq!(slots[2].count, 5, "the prefix reset keeps the stack");
@@ -4803,6 +4931,14 @@ mod tests {
     fn test_DW_3_3_the_pre_pass_destroys_chests_with_dead_anchors() {
         let mut w = world();
         place_chest(&mut w, 10, 18, 21, 0); // a live 2x2 anchor
+        // An active, non-`tileContainer` 2x2 (stone, kind 1) under the second
+        // chest, so its anchor dies through `!Main.tileContainer[tile.type]`
+        // alone (`:1653`) rather than through the inert-air arm.
+        for dx in 0..2 {
+            for dy in 0..2 {
+                set_tile(&mut w, 30 + dx, 40 + dy, 1, 0);
+            }
+        }
         let mut chests = vec![
             chest_at(10, 18, "Kept"),
             chest_at(30, 40, "NotAContainer"),
@@ -4931,12 +5067,18 @@ mod tests {
             assert!(here.contains(anchor), "missing anchor {anchor}");
         }
         let codec = include_str!("../../tr-core/src/wld/sections/chests.rs");
+        // The codec's header carries the corrected 1.4.6.2 line numbers:
+        // `//! Section 4 (pointer 3): chests — `WorldFile.SaveChests:1632` (write) /
+        //  `//! `WorldFile.LoadChests:2754` (read).` They match
+        // `decompiled/Terraria/IO/WorldFile.cs`, where `public static int
+        // SaveChests(BinaryWriter writer)` is at 1632 and `public static void
+        // LoadChests(BinaryReader reader)` is at 2754.
         assert!(
-            codec.contains("WorldFile.SaveChests:1606"),
+            codec.contains("WorldFile.SaveChests:1632"),
             "codec write anchor"
         );
         assert!(
-            codec.contains("WorldFile.LoadChests:2723"),
+            codec.contains("WorldFile.LoadChests:2754"),
             "codec read anchor"
         );
     }
@@ -5395,12 +5537,15 @@ mod tests {
     fn summon_app(slots: Vec<ItemSlot>) -> App {
         let mut w = world();
         w.hard_mode = true;
-        // The 2×2 chest body: frameX 0/36 (col 0/1), frameY 0/36 (row 0/1).
+        // The 2×2 chest body on the 18-px sheet pitch (`NPC.cs:78513`:
+        // `frameX % 36 != 0 → x--` means a style's right cell is +18, the
+        // same 18-px step `place_chest` writes): frameX 0/18 (col 0/1),
+        // frameY 0/18 (row 0/1).
         for dx in 0..2 {
             for dy in 0..2 {
-                set_tile(&mut w, 10 + dx, 18 + dy, 21, (dx * 36) as i16);
+                set_tile(&mut w, 10 + dx, 18 + dy, 21, (dx * 18) as i16);
                 let i = w.index(10 + dx, 18 + dy);
-                w.tiles[i].frame_y = (dy * 36) as i16;
+                w.tiles[i].frame_y = (dy * 18) as i16;
             }
         }
         let mut app = interact_app(w);
@@ -5418,9 +5563,8 @@ mod tests {
     }
 
     /// `NPC.cs:77552` — exactly one Light Key (3092) and nothing else fires the
-    /// summon: the chest clears + the 2×2 body clears, the store entry removes.
-    /// The big-mimic kind 475 is roster-gapped (the d40 kind lane), so no NPC
-    /// spawns yet — the chest-clear half is the live observable.
+    /// summon: the chest clears + the 2×2 body clears, the store entry removes,
+    /// and the kind 475 (BigMimicHallow) NPC spawns (`NPC.cs:78552-78555`).
     #[test]
     fn w4_g61_the_light_key_summon_clears_the_chest() {
         let mut app = summon_app(vec![slot(3092, 1)]);
@@ -5494,8 +5638,7 @@ mod tests {
 
     /// `NPC.cs:77594-77598` — the Night Key (3091) on a CORRUPTION world
     /// (`World.crimson == false`, the ctor default) picks the corrupt kind
-    /// 473. The chest clears the same way; the kind row rides d40
-    /// (`4860cd88b`) — until it merges, the gate refuses and no NPC spawns.
+    /// 473. The chest clears and the corrupt big mimic spawns (`:78552-78555`).
     #[test]
     fn w4_g61_the_night_key_summon_clears_the_chest() {
         let mut app = summon_app(vec![slot(3091, 1)]);
@@ -5508,11 +5651,10 @@ mod tests {
     /// world the Night Key picks 474. W4-g61 final: the constants-off
     /// stand-in retired — the pick reads the LIVE `World.crimson` (the g69
     /// field, `20d0380f` shape). Both arms clear the chest identically (the
-    /// kind decision is AFTER the clear); the kind-row gate is the d40
-    /// merge's. The witness pins the world-flag read: flipping `crimson`
-    /// flips the resolved kind id once the rows land — today both arms
-    /// refuse at `kind_from_net_id`, so the observable is the chest-clear
-    /// parity plus the flag plumbing (no panic, no stream draw on refusal).
+    /// kind decision is AFTER the clear) and both spawn their big mimic
+    /// (`:78552-78555`). The witness pins the world-flag read: flipping
+    /// `crimson` flips the resolved kind (473 vs 474) and the spawn smoke
+    /// draws the `UpdatePlayers` stream.
     #[test]
     fn w4_g61_the_crimson_night_key_clears_and_reads_the_world_evil() {
         let mut app = summon_app(vec![slot(3091, 1)]);

@@ -57,7 +57,8 @@
 //! point): the 638's proximity burst `Next(15, 31)` (`:55889`), the 640's
 //! `Next(extraUpdates)` / `Next(2|6)` / `Next(2)` / `NextDouble` / `Next(10)`
 //! dust gates (`:55453-55470`) and its `numUpdates == 1` trail dust
-//! (`:55473-55481`, no `numUpdates` field in the port). (The 639/640
+//! (`:55473-55481`; the port's `num_updates` field mirrors the C#
+//! `numUpdates`, projectile.rs:933). (The 639/640
 //! `Kill()` dust `Next(5, 10)` (`:73433`) was RECLAIMED by W4-g65 batch 16
 //! and the 638 `Kill()` dust `Next(2, 5)` (`:76123`) by batch 24 — the
 //! death-dust drain now runs the real bodies + those draws,
@@ -69,10 +70,12 @@
 //! Other deliberate skips (ANALYSIS "The Moon Lord projectile family"):
 //! - Dust, light, sound, `netUpdate` — no such layers in the pool.
 //! - The 638's `base.wet = false` (`:16786-16789`) — no wet state.
-//! - The 640's `TrailCacheLength` is 20 (`ProjectileID.cs:522`); the port's
-//!   history ring is fixed 10 and shifts once per update call (the recorded
-//!   trail-density deviation, projectile.rs `shift_trailing_history`). The
-//!   all-equal kill check reads the port's 10-entry ring.
+//! - The 640's `TrailCacheLength` is 20 (`ProjectileID.Sets.TrailCacheLength`,
+//!   `ProjectileID.cs:387`); the port's ring depth is PER-KIND
+//!   (`trail_cache_length`, projectile.rs:21612) over an 80-slot storage cap
+//!   (`TRAIL_RING_CAP`), and the shift runs per sub-step inside the
+//!   `numUpdates` loop (projectile.rs:45288). The all-equal kill check reads
+//!   the slot's live `trail_len` (20 for the 640).
 
 use glam::Vec2;
 use tr_core::World;
@@ -121,27 +124,32 @@ fn finish_flight(p: &mut Projectile, world: &World, npcs: &[Npc], immune: &[i32]
     // producer's `arrow` gate charms it); the 638 is not.
     crate::projectile_harpy_charm::charm_tail(p, world, npcs, immune);
     if p.tile_collide {
-        let nx = p.pos.x + p.vel.x;
-        let ny = p.pos.y + p.vel.y;
-        let hit_x = crate::player::collides_rect(world, nx, p.pos.y, p.w, p.h);
-        let hit_y = crate::player::collides_rect(world, p.pos.x, ny, p.w, p.h);
-        if hit_x || hit_y {
-            // `:19851-19852` — `position += base.velocity` with the
-            // `TileCollision`-resolved vector (`:17849`): a blocked axis is
-            // zero, so the kill step is the permitted amount, not the
-            // requested one.
-            let mut step = p.vel;
-            if hit_x {
-                step.x = 0.0;
-            }
-            if hit_y {
-                step.y = 0.0;
-            }
-            p.vel = step;
+        // `Projectile.cs:17865` — the dry `TileCollision` residual: the move
+        // becomes the collision-CLIPPED vector (the free gap to the wall), not
+        // a zeroed axis.
+        let tc = crate::collision::tile_collision(
+            world,
+            [p.pos.x, p.pos.y],
+            [p.vel.x, p.vel.y],
+            p.w,
+            p.h,
+            true,
+            true,
+        );
+        let clipped = Vec2::new(tc.vel[0], tc.vel[1]);
+        if clipped != p.vel {
+            // `Projectile.cs:19869-19872` — the default aiStyle-1 arm
+            // `position += velocity; Kill();` with `velocity` the clipped
+            // residual (Kill does NOT zero it), then `HandleMovement` ALWAYS
+            // calls `UpdatePosition` (`:19878`) whose dry branch
+            // `position += velocity` (`:20466`) adds the SAME clipped vector
+            // again — the corpse advances by it twice.
+            p.vel = clipped;
             p.pos += crate::projectile_wet::wet_velocity(p, world);
             p.kill_time_left = p.time_left;
             p.active = false;
             p.time_left = 0;
+            p.pos += crate::projectile_wet::wet_velocity(p, world);
         } else {
             // S1-P-i57 — the `ai_style1_flight` swap rides here too (the
             // replica stays byte-identical): `:20441`'s `wet ? wetVelocity :
@@ -198,7 +206,7 @@ pub(crate) fn step(p: &mut Projectile, world: &World, npcs: &[Npc], immune: &[i3
     // `Next(extraUpdates)` roll, the `Next(2|6)` at-rest roll, the two
     // `Next(2)` sign picks + `NextDouble` speeds, the `Next(10)` dust-31
     // roll) and the `numUpdates == 1` trail dust (`:55473-55481`) are
-    // SKIPPED — dust-only draws, no `numUpdates` field in the port.
+    // SKIPPED — dust-only draws, no observable state.
     if p.kind == MOONLORD_ARROW_TRAIL {
         p.alpha -= 25;
         if p.alpha < 0 {
@@ -207,8 +215,8 @@ pub(crate) fn step(p: &mut Projectile, world: &World, npcs: &[Npc], immune: &[i3
         if p.vel == Vec2::ZERO {
             p.ai[0] = 0.0;
             // The C# scans `1..oldPos.Length` (`:55441`) — the slot's live
-            // depth (the 640 keeps the port's 10-entry ring, its own
-            // recorded TrailCacheLength-20 deviation, module doc).
+            // depth `trail_len`, which is 20 for the 640
+            // (`TrailCacheLength`, `ProjectileID.cs:387`).
             let settled = p.old_pos[1..p.trail_len].iter().all(|&q| q == p.old_pos[0]);
             if settled {
                 p.kill_time_left = p.time_left;
@@ -506,7 +514,7 @@ mod tests {
         p.time_left = 90; // the row's stock life (the Kill() capture)
         // The live pool shifts the ring per update; this direct-step fixture
         // seeds the settled ring by hand (every entry equal to the centre).
-        p.old_pos = [Vec2::new(1600.0, 800.0); 80];
+        p.old_pos = [Vec2::new(1600.0, 800.0); 120];
         p.old_pos[..p.trail_len].fill(Vec2::new(1600.0, 800.0));
         step(&mut p, &w, &[], &[]);
         assert!(!p.active, "the all-equal Kill (`:55450`)");
@@ -575,7 +583,13 @@ mod tests {
             .iter()
             .find(|p| p.active && p.kind == MOONLORD_ARROW_TRAIL)
             .expect("the Kill() trail spawn (`:73451`)");
-        assert_eq!(trail.pos, Vec2::new(1625.0, 805.0), "the latched centre");
+        // The C# passes the latched Centre (`localAI[0..1]`, `:74848`) and
+        // `NewProjectile` recentres it to the top-left
+        // (`position = X - width * 0.5f`, `Projectile.cs:10943-10944`), so the
+        // ghost's `pos` is (1625, 805) − (5, 5) — the port's `pos` is the box
+        // origin, not the centre (the arrow's spawn box, since the latch runs
+        // before its last step).
+        assert_eq!(trail.pos, Vec2::new(1620.0, 800.0), "the latched centre, recentred");
         assert_eq!(trail.vel, Vec2::new(10.0, 0.0), "the latched velocity");
         assert_eq!(trail.damage, 25);
         assert_eq!(trail.knock_back, 3.0);

@@ -5,21 +5,16 @@
 //! `:18156-18167`, `NPC.cs:81566-81652`) and the torch-luck scan
 //! (`Player.cs:17731-18088`).
 //!
-//! Everything the port cannot drive yet is a *neutral-default input* in
-//! [`LuckState`]: `usedGalaxyPearl` (no player-file writer). The W4-e26
-//! census wired the rest: the lantern-night flag copies
-//! `world_events::lanterns_up` per tick, the garden-gnome flag copies the
-//! SceneMetrics tile-567 marker, the equipment bonus accumulates the
-//! clover/horseshoe/lucky-coin tail (`Player.cs:13050-13069`), and the
-//! ladybug kill/nearby/town-death setters ride the fishing-bait, NPC and
-//! death passes. The formula applies them in the original order — the
+//! The only input still on a neutral default is `coin_luck` (no shimmer
+//! writer yet). The rest are mirrored per tick: the lantern-night flag copies
+//! `world_events::lanterns_up` (`world_sim/player.rs:936`), the garden-gnome
+//! flag copies the SceneMetrics tile-567 marker (`world_sim/player.rs:931`),
+//! `used_galaxy_pearl` mirrors `Player.used_galaxy_pearl` before every
+//! recalculation (`update_luck`, `player.rs:23284`), the equipment bonus
+//! accumulates the clover/horseshoe/lucky-coin tail (`Player.cs:13050-13069`),
+//! and the ladybug kill/nearby/town-death setters ride the fishing-bait, NPC
+//! and death passes. The formula applies them in the original order — the
 //! M2-BUFF-2 pattern.
-//! [`LuckState`]: `usedGalaxyPearl` (no player-file writer), the garden-gnome
-//! flag (tile 567, M4 content) and the equipment bonus (M3-EQUIP). The formula
-//! already applies them in the original order, so those tasks only fill the
-//! inputs — the M2-BUFF-2 pattern. The lantern-night flag IS driven now
-//! (W4-f40): `world_sim/player.rs` snapshots `LanternNight.LanternsUp` beside
-//! the auras/zones each tick (`Player.cs:29146-29149`).
 //!
 //! The value is **never clamped** — the −0.7/1.0 caps are UI-only
 //! (`NormalizedLuck`, `Player.cs:4107-4122`); only `torchLuck` floors at 0
@@ -74,8 +69,12 @@ pub struct LuckState {
     /// while the timer runs (`:29166-29182`).
     pub broken_mirror_bad_luck: bool,
     /// `Player.brokenMirrorBadLuckTime` (`Player.cs:2078`) — set to 25200 by
-    /// the PrettyMirror projectile (`Projectile.cs:70921`); no writer in the
-    /// port yet, the decay still runs.
+    /// the PrettyMirror (type 1085) shatter: the projectile rect inflated by
+    /// 150 px must intersect the local player's rect, under `Main.netMode != 2`
+    /// (`Projectile.cs:72078-72084`; the gate folds true in the single-player
+    /// port). Written at the pool's death hook (`projectile.rs`,
+    /// `kind == PRETTY_MIRROR` beside `kill_tail_cue`) — the field's only
+    /// writer, matching the C# `Main.player[Main.myPlayer]` target.
     pub broken_mirror_bad_luck_time: i32,
     /// `Player.equipmentBasedLuckBonus` (`Player.cs:2774`) — ResetEffects
     /// zeroes it (`:18812`), `UpdateEquips` accumulates the clover/horseshoe/
@@ -627,6 +626,14 @@ pub fn on_town_npc_death(luck: &mut LuckState, npc_type: i32, player_dead: bool)
 /// that slot's remaining ticks. RNG slots: `Next(num)` FIRST, then the
 /// luck roll — the `DelBuff`/clamp run between them in the C# but draw
 /// nothing.
+///
+/// The C# also requests the `ParticleOrchestraType.Digestion` burst at the
+/// player's `MountedCenter` BEFORE `Item.RequestNewItem`
+/// (`Player.cs:19034-19038`, `MovementVector = new Vector2(-direction, 0)`,
+/// spending `Main.rand.Next(4)` + `Next(30)` plus the gore arm) — unported:
+/// neither this fn nor its `player.rs` caller emits the DIGESTION (id 29)
+/// request, so the arm exists (`orch_dispatch.rs`, `orch_dust_town.rs`) but
+/// nothing requests it.
 pub fn try_to_poop_stack(
     rng: &mut dyn tr_core::loot::DropRng,
     luck: f32,
@@ -668,8 +675,12 @@ pub fn try_to_poop_stack(
 /// no draw; a negative-luck gate hit rolls `Next(1)` = 0 and then the
 /// pitch offset `Next(-50, 51) * 0.01` (`:46677`). The cue ladder
 /// (`:46679-46702`): range > 5/6 → Item49, > 4/6 → Item48, > 3/6 →
-/// Item47, > 2/6 → Item51, > 1/6 → Item52, else Item50. Returns
-/// `(cue, pitch_offset)`; the caller plays it at the player's Centre.
+/// Item47, > 2/6 → Item51, > 1/6 → Item52, else Item50. Those four-digit
+/// names are the **legacy sound INT ids** the C# passes to
+/// `SoundEngine.PlaySound(47..52, ...)`, NOT `SoundID.Item47..52` — the
+/// legacy player remaps them to `Item_133..138` (`LegacySoundPlayer.cs`),
+/// and `world_sim/editing.rs` reads them through `play_instrument_int`.
+/// Returns `(cue, pitch_offset)`; the caller plays it at the player's Centre.
 pub fn guitar_chord_cue(
     rng: &mut dyn tr_core::loot::DropRng,
     luck: f32,
@@ -694,22 +705,6 @@ pub fn guitar_chord_cue(
         "Item50"
     };
     (cue, pitch_offset)
-}
-
-/// The `SOUND_STYLES` index of an `Item<N>` cue, looked up by name (the
-/// ctor-order table is not contiguous: `Item113_Quiet` (`SoundID.cs:1497`)
-/// occupies an extra slot, so `ItemN` is *not* `125 + N` past 113 — e.g.
-/// `Item1` is 126 for the Copper Pickaxe's `use_sound: Some(126)`). The
-/// guitar chord's `play_use_sound` seam reads it.
-pub fn item_sound_style_index(cue: &str) -> Option<u16> {
-    // Only `Item*` cue names resolve here; a non-item name stays `None`.
-    if !cue.starts_with("Item") {
-        return None;
-    }
-    crate::soundid::SOUND_STYLES
-        .iter()
-        .position(|s| s.name == cue)
-        .and_then(|i| u16::try_from(i).ok())
 }
 
 #[cfg(test)]
@@ -1729,14 +1724,10 @@ mod tests {
     }
 
     #[test]
-    fn f32_item_sound_style_index_matches_the_table() {
-        // The ctor-order table: Item1 at 126 (the Copper Pickaxe's
-        // use_sound), Item47 at 172 — the chord cues resolve.
-        assert_eq!(item_sound_style_index("Item1"), Some(126));
-        assert_eq!(item_sound_style_index("Item47"), Some(172));
-        assert_eq!(item_sound_style_index("Item49"), Some(174));
-        assert_eq!(item_sound_style_index("Item52"), Some(177));
-        assert_eq!(item_sound_style_index("NPCHit1"), None);
+    fn the_item_sound_style_table_keeps_its_ctor_order() {
+        // The ctor-order table: the six guitar-chord cues sit at 172..177
+        // (Item47..Item52); the chord seam is `play_instrument_int`, so the
+        // dead `item_sound_style_index` lookup was removed.
         for (cue, idx) in [("Item47", 172u16), ("Item48", 173), ("Item49", 174), ("Item50", 175), ("Item51", 176), ("Item52", 177)] {
             assert_eq!(crate::soundid::SOUND_STYLES[idx as usize].name, cue);
         }

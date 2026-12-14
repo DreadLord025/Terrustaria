@@ -6,7 +6,9 @@
 //! `mod.rs` carries only the shared counters, the bitset type and the
 //! re-exports.
 
-/// Number of tile types (`TileID.Count`).
+/// Number of tile types (`TileID.Count`) — `public static readonly ushort
+/// Count = 754;` (`TileID.cs:1945`); the `tools/GenTileObjectData` preflight
+/// asserts the same value against the decompile (`TileID.Count drift`).
 pub const TILE_COUNT: usize = 754;
 
 /// Number of wall types (`WallID.Count`).
@@ -99,52 +101,52 @@ mod s1_f_8_tests {
     }
 
     /// B2-1 — the static constructors assign `Main.tile*` from counted `for`
-    /// loops too; the generator expands them (`Main.cs:10334-10342` gemspark
-    /// 255-268, `:9970-9974` team blocks 727-732, `:9986-9995` team platforms
+    /// loops too; the generator expands them (`Main.cs:10620-10628` gemspark
+    /// 255-268, `:10256-10260` team blocks 727-732, `:10272-10281` team platforms
     /// 435-439). The literal-only tables missed exactly these ids, which made
     /// `is_solid`/`is_solid_top` false and broke every `CanPlace` anchor that
     /// reads them (`TileObject.cs:388,402,453,461,556,642`).
     #[test]
     fn b2_1_loop_assigned_tile_bitsets_are_generated() {
-        // `Main.cs:10334-10337` — gemspark `tileSolid`; `:10338-10341` — the
+        // `Main.cs:10620-10628` — gemspark `tileSolid`; `:10623-10627` — the
         // `if (num3 > 261)` guarded `tileLighted`/`tileShine2`.
         for id in 255..=268 {
-            assert!(TILE_SOLID.has(id), "gemspark {id} tileSolid (:10336)");
+            assert!(TILE_SOLID.has(id), "gemspark {id} tileSolid (:10622)");
         }
         for id in 262..=268 {
-            assert!(TILE_LIGHTED.has(id), "gemspark {id} tileLighted (:10340)");
+            assert!(TILE_LIGHTED.has(id), "gemspark {id} tileLighted (:10626)");
         }
         for id in 255..=261 {
-            assert!(!TILE_LIGHTED.has(id), "gemspark {id} stays unlit (:10338)");
+            assert!(!TILE_LIGHTED.has(id), "gemspark {id} stays unlit (:10623)");
         }
-        // `Main.cs:9970-9974` — team blocks.
+        // `Main.cs:10256-10260` — team blocks.
         for id in 727..=732 {
-            assert!(TILE_SOLID.has(id), "team block {id} tileSolid (:9972)");
+            assert!(TILE_SOLID.has(id), "team block {id} tileSolid (:10258)");
             assert!(
                 TILE_BLOCK_LIGHT.has(id),
-                "team block {id} tileBlockLight (:9973)"
+                "team block {id} tileBlockLight (:10259)"
             );
         }
-        // `Main.cs:9986-9995` — team platforms: solid AND solid-top, lava death.
+        // `Main.cs:10272-10281` — team platforms: solid AND solid-top, lava death.
         for id in 435..=439 {
-            assert!(TILE_SOLID.has(id), "team platform {id} tileSolid (:9989)");
+            assert!(TILE_SOLID.has(id), "team platform {id} tileSolid (:10276)");
             assert!(
                 TILE_SOLID_TOP.has(id),
-                "team platform {id} tileSolidTop (:9988)"
+                "team platform {id} tileSolidTop (:10275)"
             );
             assert!(
                 TILE_LAVA_DEATH.has(id),
-                "team platform {id} tileLavaDeath (:9992)"
+                "team platform {id} tileLavaDeath (:10279)"
             );
         }
         // `SetupTileMerge` derives BlockMergesWithMergeAllBlock from the now
-        // complete `tileSolid`/`tileSolidTop` (`Main.cs:3613-3616`): gemspark
+        // complete `tileSolid`/`tileSolidTop` (`Main.cs:3828`): gemspark
         // and team blocks merge, the solid-top team platforms do not.
         assert!(MERGES_WITH_ALL.has(255), "gemspark merges with all");
         assert!(MERGES_WITH_ALL.has(727), "team block merges with all");
         assert!(!MERGES_WITH_ALL.has(435), "solid-top team platform does not");
         // The obsidian-kill table is the `tileLavaDeath` snapshot taken BEFORE
-        // the 435-439 loop (`Main.cs:8263-8269` precedes `:9986-9995`).
+        // the 435-439 loop (`Main.cs:8549-8555` precedes `:10272-10281`).
         assert!(
             !TILE_OBSIDIAN_KILL.has(435),
             "the obsidian copy predates the team-platform loop"

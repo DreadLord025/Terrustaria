@@ -61,6 +61,10 @@ pub(crate) struct LayerFrame<'a> {
     pub not_retro: bool,
     /// `Main.BackgroundEnabled` — the "Backgrounds" settings gate.
     pub background_enabled: bool,
+    /// `Lighting.GlobalBrightness` (`Lighting.cs:109-116`): 1.2, or 1.0 while
+    /// the local player is blinded — the underground backdrop's ramp base
+    /// (`Main.cs:54282`).
+    pub global_brightness: f32,
     pub tile_anim: &'a tr_core::drawdata_anim::TileAnimator,
     /// `LiquidRenderer._animationFrame` / `_waterfallAnimationFrame`
     /// (`LiquidRenderer.cs:844-845`) — the frame's liquid texture clock.
@@ -121,6 +125,10 @@ pub(crate) struct LayerFrame<'a> {
     pub main_rand: &'a mut tr_core::UnifiedRandom,
     /// `TileDrawing._isActiveAndNotPaused` (`TileDrawing.cs:469`).
     pub emit_effects: bool,
+    /// `FocusHelper.AllowMiscDustEffects` = `!WorldUpdateStepper.DrawnThisUpdate`
+    /// (`FocusHelper.cs:39`, `Main.cs:22741`/`:23253`) — the bone-arm tip
+    /// puff gate (a18-mb1-1). Distinct from [`Self::emit_effects`].
+    pub allow_misc_dust: bool,
     /// `Main.SceneMetrics` — the g72e 14-arg `draw_background`'s style-pick
     /// input (W4-g72 closeout delta 64d §2). `show_invisible_blocks` above
     /// is the TILE-pass flag; the bg call reads `env::show_invisible()`
@@ -218,6 +226,20 @@ pub(crate) fn render_layer_targets(
     composite_one(gpu, renderer, family, compositor, SceneLayer::Background, frame, screen_position, camera_center, dst, now_secs);
     // `DoDraw_WallsAndBlacks` (`Main.cs:63447`).
     composite_one(gpu, renderer, family, compositor, SceneLayer::Wall, frame, screen_position, camera_center, dst, now_secs);
+    // a13-layer-01-2 - `DrawCachedNPCs(DrawCacheNPCsBehindNonSolidTiles,
+    // behindTiles: true)` (`Main.cs:64997`), which the C# paints BEFORE the
+    // non-solid tile composite (`DoDraw_Tiles_NonSolid`, `:64998`) so those
+    // NPCs sit UNDER the non-solid tiles. It moved out of the `ScreenExtras`
+    // block below (which used to run it after this composite).
+    draw_direct_screen(
+        gpu,
+        renderer,
+        frame,
+        TileFilter::ScreenBehindNonSolid,
+        dst,
+        now_secs,
+        &mut stats,
+    );
     // `DoDraw_Tiles_NonSolid` (`Main.cs:63367`).
     composite_one(gpu, renderer, family, compositor, SceneLayer::Tile2, frame, screen_position, camera_center, dst, now_secs);
     // The extras block between the tile2 and tile composites:
@@ -311,14 +333,16 @@ fn composite_one(
         camera_center,
         frame.cave_parallax,
     );
-    // The background halves draw under `BackgroundViewMatrix` (zoom =
-    // `ForcedMinimumZoom`, `Main.cs:62102`/`:62213`); the world layers draw
-    // under `Main.Transform` (the world zoom).
-    let zoom = if matches!(layer, SceneLayer::Background | SceneLayer::BackWater) {
-        frame.sky_zoom
-    } else {
-        frame.zoom
-    };
+    // Every layer composite runs inside the one batch opened at
+    // `Main.cs:63851` (`spriteBatch.Begin(..., Transform)`), where
+    // `Transform => GameViewMatrix.TransformationMatrix` (`Main.cs:2942`)
+    // and `GameViewMatrix.Zoom = ForcedMinimumZoom * Clamp(GameZoomTarget,
+    // 1, 2)` (`Main.cs:63704`) — i.e. the WORLD zoom, not
+    // `BackgroundViewMatrix.Zoom` (`ForcedMinimumZoom`, `:63703`). The
+    // background halves are plain `spriteBatch.Draw(backgroundTarget...)`
+    // (`Main.cs:63901`/`:63919`), so they scale by `frame.zoom` like the
+    // rest. Only the sky backdrop (and the layer-target CONTENT, zoom 1,
+    // `WorldSceneLayerTarget.cs:52`) uses `sky_zoom`.
     renderer.draw_target_with(
         compositor,
         gpu,
@@ -327,7 +351,7 @@ fn composite_one(
         target.size(),
         position,
         frame.camera.to_array(),
-        zoom,
+        frame.zoom,
         frame.screen.to_array(),
         now_secs,
         wgpu::LoadOp::Load,
@@ -502,6 +526,7 @@ fn render_one_layer(
                 &mut hell_bottom,
                 crate::env::show_invisible(), frame.metrics, frame.ug_back, 0.0,
                 frame.background_enabled,
+                frame.global_brightness,
             );
             renderer.render_back(gpu, view, layer_cam.to_array(), 1.0, frame.anim_time, None);
             renderer.restore_back(parked_back);
@@ -559,6 +584,7 @@ fn draw_tile_pass(
         frame.gore,
         frame.main_rand,
         frame.emit_effects,
+        frame.allow_misc_dust,
         frame.vine_wind_counter,
         frame.wiring,
         frame.party_is_up,

@@ -1,9 +1,9 @@
 //! W4-d102 — the second slice of unexecuted worldgen passes, in C# anchor
 //! order (the lane's range declaration: `docs/research/12a-d102-passes-2.md`):
-//! Silt (`WorldGen.cs:13143`), Webs (`:13607`), Slush (`:14697`), Mountain
-//! Caves (`:14873`), Gems (`:15050`), Clean Up Dirt (`:15246`), Dirt Rock
-//! Wall Runner (`:15461`) and Wood Tree Walls (`:15717`). The Shimmer pass
-//! (`:15195`) lives in its own module (`worldgen/shimmer.rs`).
+//! Silt (`WorldGen.cs:13203`), Webs (`:13670`), Slush (`:14767`), Mountain
+//! Caves (`:11820`), Gems (`:15120`), Clean Up Dirt (`:15321`), Dirt Rock
+//! Wall Runner (`:15547`) and Wood Tree Walls (`:15803`). The Shimmer pass
+//! (`:15267`) lives in its own module (`worldgen/shimmer.rs`).
 //!
 //! Every pass draws from its own `pass_rng("<vanilla name>")` stream (the
 //! port's per-pass re-seed model, `pipeline.rs`'s `Streams::pass_rng`), so
@@ -24,11 +24,11 @@ use crate::world::World;
 /// `TileID.SiltBlock` (`TileID.cs`) — the Silt pass's runner kind.
 const TILE_SILT: i32 = 123;
 /// `WallID.Sandstone` = 187 / `WallID.HardenedSand` = 216 — the desert walls
-/// the Silt candidates skip (`WorldGen.cs:13159`, `:13174`).
+/// the Silt candidates skip (`WorldGen.cs:13220`, `:13236`).
 const WALL_SANDSTONE: u16 = 187;
 const WALL_HARDENED_SAND: u16 = 216;
 
-/// The Silt pass (`WorldGen.cs:13143-13181`): two TileRunner loops over the
+/// The Silt pass (`WorldGen.cs:13203-13243`): two TileRunner loops over the
 /// rock layer, kind 123. The first runs `(int)((float)area * 0.0001f)` big
 /// blobs (`Next(5, 12)` strength, `Next(15, 50)` steps), the second
 /// `(int)((float)area * 0.0005f)` small ones (`Next(2, 5)` × `Next(2, 5)`).
@@ -45,7 +45,7 @@ pub(crate) fn pass_silt(
 ) {
     let remix = world.seeds.contains(SeedFlags::REMIX);
     let opts = TileRunnerOpts::for_world(world);
-    // `:13149` — the float multiply is the C#'s `(float)` cast, kept in f32.
+    // `:13209` — the float multiply is the C#'s `(float)` cast, kept in f32.
     let area = (world.width * world.height) as f32;
     let num = (area * 0.0001f32) as i32;
     for _ in 0..num {
@@ -71,7 +71,7 @@ pub(crate) fn pass_silt(
             );
         }
     }
-    // `:13164` — the small-blob loop.
+    // `:13225` — the small-blob loop.
     let num = (area * 0.0005f32) as i32;
     for _ in 0..num {
         let x = rng.range(0, world.width);
@@ -124,7 +124,7 @@ fn walled(world: &World, x: i32, y: i32) -> bool {
         .is_some_and(|t| t.wall > 0 && !BASELINE_WALLS.contains(&t.wall))
 }
 
-/// The Webs pass (`WorldGen.cs:13607-13644`): `(int)(area * 0.0006)`
+/// The Webs pass (`WorldGen.cs:13670-13707`): `(int)(area * 0.0006)`
 /// ceiling-hugging cobweb runners. Each candidate draws x (`Next(20,
 /// maxTilesX - 20)`) then y (`Next(worldSurfaceHigh, maxTilesY - 20)`);
 /// the first `GenVars.numMCaves` iterations take the mountain-cave anchors
@@ -207,7 +207,7 @@ pub(crate) fn pass_webs(
 }
 
 /// The Slush pass (`StoneToIceAndSiltPlusMudIntoSlush`,
-/// `WorldGen.cs:14697-14752`): the snow-rect retype sweep — silt 123 →
+/// `WorldGen.cs:14767-14822`): the snow-rect retype sweep — silt 123 →
 /// slush 224, mud 59 → slush 224 gated on the 7×7 jungle-grass scan (the
 /// C#'s inner `break` leaves only the inner loop — the scan keeps walking
 /// the outer columns, and a later hit still clears the flag), stone 1 →
@@ -267,7 +267,7 @@ const TILE_DUNGEON: [u16; 6] = [41, 43, 44, 677, 678, 679];
 const WALL_DUNGEON: [u16; 9] = [7, 8, 9, 94, 95, 96, 97, 98, 99];
 
 /// The Mountain Caves pass (`MountainCaveOpenings`,
-/// `WorldGen.cs:14873-14887`): per `GenVars.mCaveX/mCaveY` anchor, a
+/// `WorldGen.cs:11820-11893`): per `GenVars.mCaveX/mCaveY` anchor, a
 /// `CaveOpenater` surface-opening walk then a recursive `Cavinator` with
 /// `Next(40, 50)` recursion budget (the argument draws BEFORE the
 /// Cavinator's own draws). A no-op until d101's Mount Caves producer
@@ -450,7 +450,7 @@ fn gem_band_count(i: i32, width: i32) -> f64 {
     num
 }
 
-/// The Gems pass (`WorldGen.cs:15050-15137`): the six gem-kind TileRunner
+/// The Gems pass (`WorldGen.cs:15120-15208`): the six gem-kind TileRunner
 /// bands (63..68, densities 0.3/0.1/0.25/0.45/0.5/0.05 × width × 0.2) with
 /// the 3-attempt stone-site do-while, then the two-direction sand-edge
 /// slide (the desert rect's columns are exempt). The C#'s
@@ -571,7 +571,7 @@ fn in_world(world: &World, x: i32, y: i32, fluff: i32) -> bool {
     x >= fluff && x < world.width - fluff && y >= fluff && y < world.height - fluff
 }
 
-/// The Clean Up Dirt pass (`DirtWallCleanup`, `WorldGen.cs:15246-15359`):
+/// The Clean Up Dirt pass (`DirtWallCleanup`, `WorldGen.cs:15321-15436`):
 /// the two surface wall-scrub sweeps — left-to-right (`i` in `3..width-3`)
 /// then right-to-left (`width-5..=5`), each column walking `j` from 0 while
 /// `(double)j < worldSurface`. While `flag` is set the centre wall
@@ -710,7 +710,7 @@ fn do_no_surface_fill_the_top(world: &mut World, rng: &mut Rng) {
     }
 }
 
-/// The Dirt Rock Wall Runner pass (`WorldGen.cs:15461-15475`): one
+/// The Dirt Rock Wall Runner pass (`WorldGen.cs:15547-15561`): one
 /// candidate per world column — x `Next(10, width-10)` then y
 /// `Next(10, (int)worldSurface)`, both drawn BEFORE the wall test; only a
 /// wall-2 cell fires `DirtyRockRunner`. The pass sets no progress message
@@ -789,7 +789,7 @@ fn dirty_rock_runner(world: &mut World, rng: &mut Rng, i: i32, j: i32) {
     }
 }
 
-/// The Wood Tree Walls pass (`LivingTreeWalls`, `WorldGen.cs:15717-15749`):
+/// The Wood Tree Walls pass (`LivingTreeWalls`, `WorldGen.cs:15803-15835`):
 /// the living-tree interior wall sweep — `i` in `25..width-25`, `j` from
 /// 25 while `(double)j < worldSurface`. The trigger reads `tile.type`
 /// WITHOUT an active gate on the five cross cells (centre, up, left,
@@ -877,7 +877,7 @@ mod tests {
 
     #[test]
     fn the_desert_walls_skip_every_candidate() {
-        // `:13159`/`:13174`: wall 187/216 candidates skip the runner — a
+        // `:13220`/`:13236`: wall 187/216 candidates skip the runner — a
         // fully sandstone-walled band places nothing and draws only the
         // x/y pairs.
         let mut w = stone_world(600, 600);

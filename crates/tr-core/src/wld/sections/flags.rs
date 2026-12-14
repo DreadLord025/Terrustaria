@@ -1,6 +1,6 @@
 //! Section 2 (pointer 1), flags half: the world header + flags block —
-//! `SaveWorldFlags` (`WorldFile.cs:1238-1430`, write) and `LoadWorldFlags`
-//! (`WorldFile.cs:1981-2517`, read).
+//! `SaveWorldFlags` (`WorldFile.cs:1255-1448`, write) and `LoadWorldFlags`
+//! (`WorldFile.cs:2007-2545`, read).
 //!
 //! The writer runs unconditionally: C# writes its current format (v326), no
 //! version gates. The load half keeps the C# gates because the reader meets
@@ -26,8 +26,8 @@ pub fn implemented() -> bool {
     true
 }
 
-/// Ports `SaveWorldFlags:1238-1430` field-by-field. The snapshot rule
-/// (`WorldFile.cs:1040`, `SetTempToOngoing`) needs no separate step here: C#'s
+/// Ports `SaveWorldFlags:1255-1448` field-by-field. The snapshot rule
+/// (`WorldFile.cs:1056`, `SetTempToOngoing`) needs no separate step here: C#'s
 /// `_temp*` writes exist because its loader fills the statics from them, while
 /// the port writes the live [`World`] fields directly.
 pub fn write(w: &mut Writer, world: &World) {
@@ -129,7 +129,7 @@ pub fn write(w: &mut Writer, world: &World) {
         w.cs_string(name);
     }
     w.boolean(world.saved_angler); // savedAngler
-    w.i32(world.angler_quest as i32); // anglerQuest
+    w.i32(world.angler_quest); // anglerQuest (the C# int, `WorldFile.cs:2192`)
     w.boolean(world.saved_stylist); // savedStylist
     w.boolean(world.saved_tax_collector); // savedTaxCollector
     w.boolean(world.saved_golfer); // savedGolfer
@@ -297,6 +297,12 @@ pub fn write(w: &mut Writer, world: &World) {
     w.boolean(world.micro_seeds.contains(crate::seeds::MicroSeedFlags::DUAL_DUNGEONS)); // dualDungeonsSeed (`:567-570`)
     w.boolean(world.micro_seeds.contains(crate::seeds::MicroSeedFlags::MORE_LIGHTNING)); // moreLightningSeed (`:579-582`)
     w.boolean(world.micro_seeds.contains(crate::seeds::MicroSeedFlags::NO_LIGHTNING)); // noLightningSeed (`:583-586`)
+    // `:1446` writes `Main.noSpidersSeed` here in 1.4.6.x; the port's
+    // FORMAT_VERSION is 326, so this writer must NOT emit the byte (its own
+    // files stay 326-byte-aligned) - the reader still consumes it for a
+    // retail 328+ import (`World::no_spiders_seed`). The
+    // `FixNoSpidersWorlds` migration (`:3342-3362`) stays unported
+    // (a15-wld05-4).
     // WorldFile.cs:1429: `WorldGen.Manifest.Serialize()` (`WorldManifest.cs:
     // 31-50`) as a .NET string. A port-generated world has no manifest (empty
     // string, the fresh-world arm); a retail `.wld`'s JSON survives the
@@ -307,8 +313,8 @@ pub fn write(w: &mut Writer, world: &World) {
 /// WorldFile.cs:1240-1249: the game mode and the nine world-flavour bools
 /// (drunk / get-good / tenth anniversary / don't starve / not the bees / remix /
 /// no traps / zenith / skyblock) — `World.seeds` owns them (M5-SEED), each at its
-/// introduction version (`SaveWorldFlags:1238-1250` / `LoadWorldFlags:1981-2041`);
-/// the pre-267 zenith back-compat inference is the reader's job (`:2020`).
+/// introduction version (`SaveWorldFlags:1257-1266` / `LoadWorldFlags:2011-2050`);
+/// the pre-267 zenith back-compat inference is the reader's job (`:2040-2047`).
 fn write_world_flavour(w: &mut Writer, world: &World) {
     w.i32(world.game_mode); // Main.GameMode (W4-f45; the e25 scaling lane reads it)
     for (min_version, flag) in [
@@ -360,7 +366,7 @@ fn write_downed_flags(w: &mut Writer, world: &World) {
     w.boolean(world.downed_pirates);
 }
 
-/// Ports `LoadWorldFlags:1981-2517` as the exact inverse walk: every field in
+/// Ports `LoadWorldFlags:2007-2545` as the exact inverse walk: every field in
 /// C# order, the C#'s version gates, the port-owned fields read into [`World`]
 /// and the rest skip-read. The function returns early at the same points the
 /// C# does (its `version < X` guards), so an old-version block ends where C#
@@ -380,22 +386,26 @@ pub(crate) fn read(r: &mut Reader, world: &mut World, version: i32) -> Result<()
             (267, crate::seeds::SeedFlags::ZENITH),
             (302, crate::seeds::SeedFlags::SKYBLOCK),
         ] {
-            // `LoadWorldFlags:1981-2041` reads the nine `Main.*` seed booleans in
+            // `LoadWorldFlags:2011-2050` reads the nine `Main.*` seed booleans in
             // `SaveWorldFlags` order, each gated on its introduction version — the
             // M5-SEED flags ride here (main's ANALYSIS "Persistence" entry).
             if version >= min_version && r.u8()? != 0 {
                 world.seeds.insert(flag);
             }
         }
-        // The pre-267 back-compat inference (`WorldFile.cs:2020`): a world that
-        // carries remix && drunk but has no zenith byte is a get-fixed-boi world.
+        // The pre-267 back-compat inference (`WorldFile.cs:2044-2047`): a world
+        // that carries remix && drunk but has no zenith byte is a get-fixed-boi
+        // world.
         if version < 267
             && world.seeds.contains(crate::seeds::SeedFlags::REMIX)
             && world.seeds.contains(crate::seeds::SeedFlags::DRUNK)
         {
-            world.seeds.insert(
-                crate::seeds::SeedFlags::ZENITH | crate::seeds::SeedFlags::EVERYTHING_DEPS,
-            );
+            // C# sets ONE bool — `Main.zenithWorld = Main.remixWorld &&
+            // Main.drunkWorld` (`WorldFile.cs:2044-2047`); getGood/notTheBees/
+            // dontStarve/... stay their own file bytes, so insert only ZENITH
+            // here. The `SeedFlags::from_seed_text` EVERYTHING_DEPS fan-out is
+            // the seed-UI option behaviour, not a file-load one.
+            world.seeds.insert(crate::seeds::SeedFlags::ZENITH);
         }
     } else {
         // WorldFile.cs:2029-2040 — the pre-209 game mode: a bool (expert) from
@@ -512,16 +522,20 @@ pub(crate) fn read(r: &mut Reader, world: &mut World, version: i32) -> Result<()
     world.crimson_bg_style = r.u8()?; // setBG(5) crimsonBG
     world.desert_bg_style = r.u8()?; // setBG(6) desertBG
     world.ocean_bg_style = r.u8()?; // setBG(7) oceanBG
-    // stored value, then `:2144` re-rolls cloudBGActive (`-genRand.Next(8640,
-    // 86400)`) — the load does NOT restore the stored timer (the g69 lane's
-    // live machine re-rolls it), so the port reads it into the World mirror
-    // for the round-trip but the App keeps its own re-roll. numClouds (`:2145`)
-    // restores as-is.
-    world.cloud_bg_active = r.i32()?; // cloudBGActive (`:2142`)
-    world.num_clouds = r.i16()? as i32; // numClouds (`:2145`)
-    // W4-f45: the wind target lands; `:2147` sets `windSpeedCurrent` to it
+    // `WorldFile.cs:2168-2173`: the C# reads the stored countdown (`:2168`),
+    // derives `Main.cloudBGAlpha` from it (`:2169`) and then OVERWRITES the
+    // countdown with `-WorldGen.genRand.Next(8640, 86400)` (`:2170`). This
+    // reader keeps the raw stored value for the re-save round-trip; the
+    // countdown re-roll lives in the App on its own `LOAD_WEATHER_SEED` stream
+    // (documented deviation, `cloud.rs`), and the alpha derivation seeds
+    // `Rain::cloud_bg` from this value at install (`app/mod.rs`). numClouds
+    // (`:2171`) restores as-is. [a15-sec02-6: the in-reader re-roll needs the
+    // live `WorldGen.genRand` threaded into `read` — cross-file.]
+    world.cloud_bg_active = r.i32()?; // cloudBGActive (`:2168`)
+    world.num_clouds = r.i16()? as i32; // numClouds (`:2171`)
+    // W4-f45: the wind target lands; `:2173` copies it to `windSpeedCurrent`
     // (the App restores both from this one field, `app/mod.rs`).
-    world.wind_speed_target = r.f32()?; // windSpeedTarget (`:2146`)
+    world.wind_speed_target = r.f32()?; // windSpeedTarget (`:2172`)
     if version < 95 {
         return Ok(());
     }
@@ -539,7 +553,7 @@ pub(crate) fn read(r: &mut Reader, world: &mut World, version: i32) -> Result<()
     if version < 101 {
         return Ok(());
     }
-    world.angler_quest = r.i32()? as u8; // anglerQuest (the 0..40 pool index)
+    world.angler_quest = r.i32()?; // anglerQuest (`WorldFile.cs:2192`, a plain int)
     if version < 104 {
         return Ok(());
     }
@@ -711,7 +725,13 @@ pub(crate) fn read(r: &mut Reader, world: &mut World, version: i32) -> Result<()
         // count (D5-5), so the cursor must stay exactly here too.
         let count = tops.clamp(0, TREE_TOP_VARIATIONS) as usize;
         for i in 0..count {
-            world.tree_tops[i] = r.i32()? as u8;
+            // The C# `_variations[i] = reader.ReadInt32()` (`TreeTopsInfo.cs:58-62`)
+            // is an int; the port's `World::tree_tops` is `[u8; 13]`, so an
+            // out-of-range wire value is an error instead of a silent wrap.
+            let v = r.i32()?;
+            world.tree_tops[i] = u8::try_from(v).map_err(|_| {
+                anyhow::anyhow!("tree-top variation {v} outside u8 (TreeTopsInfo.cs:61)")
+            })?;
         }
     } else {
         // `TreeTopsInfo.cs:58-62` carries no tree-top block for a pre-211 file;
@@ -864,6 +884,21 @@ pub(crate) fn read(r: &mut Reader, world: &mut World, version: i32) -> Result<()
             world.micro_seeds.insert(crate::seeds::MicroSeedFlags::NO_LIGHTNING); // noLightningSeed
         }
     }
+    // `:2537` - `Main.noSpidersSeed = version >= 328 && reader.ReadBoolean();`
+    // (a15-sec02-1): the byte exists ONLY in 1.4.6.x files, so it must be
+    // consumed here or the manifest read shifts one byte on import. The port
+    // writes FORMAT_VERSION 326 (see the write-side note above).
+    if version >= 328 {
+        world.no_spiders_seed = r.bool()?;
+    }
+    // `FixNoSpidersWorlds` (`WorldFile.cs:3342-3362`): the 1.4.6 migration
+    // that runs right after the seed-flag block (`:2538`). A file written
+    // BEFORE 329 whose seed text names `noSpiderCaves` either latches
+    // `noSpidersSeed` (fewer than four seed tokens) or rewrites the text to
+    // the `creepy crawlies` replacement and re-derives the seed number.
+    if version <= 328 {
+        fix_no_spiders_worlds(world);
+    }
     // WorldFile.cs:2499-2501 — the legacy u32 only 299..312 read.
     if (299..313).contains(&version) {
         r.skip(4)?;
@@ -875,6 +910,63 @@ pub(crate) fn read(r: &mut Reader, world: &mut World, version: i32) -> Result<()
         world.manifest_json = r.string()?;
     }
     Ok(())
+}
+
+/// `WorldGen.FixNoSpidersWorlds` (`WorldFile.cs:3342-3362`): on a load of a
+/// file older than 329, a seed text naming `noSpiderCaves` either latches
+/// `Main.noSpidersSeed` (when fewer than four seed tokens are present) or
+/// rewrites that one token to `creepy crawlies` and re-derives the seed number
+/// through `WorldFileData.SetSeed` (text + `TranslateSeed`). The token walk is
+/// `SecretSeed.TryGet` (`WorldGen.cs:468-486`, the normalised plaintext
+/// compare — the port's registry ids normalise the same way).
+fn fix_no_spiders_worlds(world: &mut World) {
+    if world.seed_text.is_empty() {
+        return;
+    }
+    let tokens: Vec<&str> = world.seed_text.split('|').collect();
+    let code_of = |token: &str| -> Option<&'static str> {
+        let norm: String = token
+            .to_lowercase()
+            .chars()
+            .filter(|c| c.is_ascii_alphanumeric())
+            .collect();
+        if norm.is_empty() {
+            return None;
+        }
+        crate::seeds::MICRO_SEED_ORDER
+            .iter()
+            .find(|(id, _)| {
+                let n: String = id
+                    .to_lowercase()
+                    .chars()
+                    .filter(|c| c.is_ascii_alphanumeric())
+                    .collect();
+                n == norm
+            })
+            .map(|(id, _)| *id)
+    };
+    let codes: Vec<&str> = tokens.iter().filter_map(|t| code_of(*t)).collect();
+    if !codes.contains(&"noSpiderCaves") {
+        return;
+    }
+    if codes.len() < 4 {
+        world.no_spiders_seed = true;
+        return;
+    }
+    let rewritten: String = tokens
+        .iter()
+        .map(|t| {
+            if code_of(*t) == Some("noSpiderCaves") {
+                "creepy crawlies"
+            } else {
+                *t
+            }
+        })
+        .collect::<Vec<_>>()
+        .join("|");
+    world.set_seed_text(rewritten.clone());
+    // `WorldFileData.SetSeed` (`:383-387`): `_seed = TranslateSeed(text)`.
+    world.seed = crate::seeds::translate_seed(&rewritten) as i64 as u64;
 }
 
 /// `Main.FakeLoadInvasionStart` (`Main.cs:64488-64514`): the pre-107 load's

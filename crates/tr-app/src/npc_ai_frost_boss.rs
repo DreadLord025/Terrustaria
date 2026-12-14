@@ -531,8 +531,8 @@ fn target_closest(npc: &mut Npc, world: &World, player: &Player, ai_style: i32) 
         ghost: false,
         x: player.x,
         y: player.y,
-        width: crate::player::WIDTH as i32,
-        height: crate::player::HEIGHT as i32,
+        width: player.width as i32,
+        height: player.height as i32,
         aggro: 0,
         item_animation: player.frame_inputs.swing_anim as i32,
         npc_type_no_aggro: false,
@@ -586,7 +586,7 @@ pub fn ice_queen_step(npc: &mut Npc, world: &World, player: &Player, rng: &mut U
     let target = FrostBossTarget {
         x: player.x,
         y: player.y,
-        width: crate::player::WIDTH,
+        width: player.width,
         height: player.height,
     };
     let mut shots = Vec::new();
@@ -623,6 +623,13 @@ pub fn ice_queen_step(npc: &mut Npc, world: &World, player: &Player, rng: &mut U
     // `oldPosition`/`oldDirection` stamp consumed by the caller's
     // `switch_tiles` pass, the raw position add, and the
     // `Collision.WetCollision` water-perishable buff strip.
+    // The shared `UpdateNPC` ±0.005 X dead-band (`NPC.cs:91712-91715`)
+    // runs before the branch in the C#; `integrate_no_tile_collide` does
+    // not carry it, so the style tail applies it here (as the sibling
+    // style modules do, e.g. `npc_ai.rs:164-166`).
+    if (npc.vx as f64) < 0.005 && (npc.vx as f64) > -0.005 {
+        npc.vx = 0.0;
+    }
     npc.integrate_no_tile_collide(world);
 }
 

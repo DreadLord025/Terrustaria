@@ -1,18 +1,22 @@
 //! The aiStyle-117 family — the Blood Nautilus
-//! (`NPC.AI_117_BloodNautilus`, `NPC.cs:47127-47472`, dispatched at
-//! `:41088-41091`). W4-d33, research/25 row 117, CODE-ONLY MODE (no
-//! compiler invoked; the witness tests below are written, not run).
+//! (`NPC.AI_117_BloodNautilus`, `NPC.cs:47703-48051`, dispatched at
+//! `:41553-41556`). W4-d33, research/25 row 117. The kind, the dispatch
+//! and the render row are all landed (see Census), so the `#[cfg(test)]`
+//! witnesses below compile and run under the tr-app bin target.
 //!
 //! ## Census
 //!
 //! The family has exactly ONE vanilla member: the BloodNautilus 618
-//! (`NPCID.BloodNautilus`, `ID/NPCID.cs:11913`; `SetDefaults` row
-//! `NPC.cs:16918-16933`). The census of `this.aiStyle = 117;` across
-//! the decompiled tree returns `NPC.cs:16923` plus five
-//! projectile-space hits (`Projectile.cs:6558`/`:6588`/`:6721`/
-//! `:8992`/`:9879` — the 608/612/624/953/1044 rows, a different
-//! machine, out of NPC scope). The port's roster has no nautilus kind
-//! — the module lands UNWIRED (the `npc_ai_style73.rs` precedent).
+//! (`NPCID.BloodNautilus`, `ID/NPCID.cs:12307`; `SetDefaults` row
+//! `NPC.cs:16961-16976`). The census of `this.aiStyle = 117;` across
+//! the decompiled tree returns `NPC.cs:16966` plus five
+//! projectile-space hits (`Projectile.cs:6599`/`:6629`/`:6762`/
+//! `:9046`/`:9933` — the 608/612/624/953/1044 rows, a different
+//! machine, out of NPC scope). The port's roster carries the kind:
+//! `NpcKind::BloodNautilus` → aiStyle 117 in `npc/data.rs`, the
+//! `117 => self.axis_style117(...)` dispatch in `npc.rs`, the
+//! `generic_anchor(618)` draw row in `render/entities.rs`, and
+//! `mod npc_ai_style117;` in `main.rs`.
 //!
 //! ## The machine
 //!
@@ -21,7 +25,7 @@
 //! the call-for-help. `ai[3]` counts the attacks; every 7th is a call
 //! (`% 7 == 3`), the evens a charge, the odds a spit.
 //!
-//! The head (`:47139-47176`): the `localAI[0] == 0` spawn latch
+//! The head (`:47715-47752`): the `localAI[0] == 0` spawn latch
 //! (alpha 255, the non-client `ai[0] = -1`); the `ai[0] != -1 &&
 //! Next(4) == 0` blood drip (type 5 at position+(5,5), box (w-10,
 //! h-10), velocity ×0.5 with the negative-vy flip, alpha 120, scale
@@ -84,7 +88,7 @@
 //! state-1 windup only).
 //!
 //! [`nautilus_call_for_help`] (`BloodNautilus_CallForHelp`,
-//! `:47474-47516`): the client / dead / >2000-px / `CountNPCS(619) >=
+//! `:48053-48095`): the client / dead / >2000-px / `CountNPCS(619) >=
 //! 3` gates; up to 100 `Next(±20)` tile rolls — accepted outside the
 //! 8-box AND the 3-box, inactive, no lava, no `SolidTiles(±2)`, and
 //! `CanHitLine` to the player — spawn ONE type-813 BloodNautilusTears
@@ -102,10 +106,10 @@
 //!
 //! ## FindFrame case 618
 //!
-//! `NPC.cs:67000-67010`: `++frameCounter >= 5` advances the row,
+//! `NPC.cs:67875-67885`: `++frameCounter >= 5` advances the row,
 //! wrapping at `Main.npcFrameCount[618] = 4`. [`nautilus_find_frame`]
 //! ports the pair (the style73 convention).
-#![allow(dead_code)] // wiring deferred — the kind + dispatch arm land with the roster wave
+#![allow(dead_code)] // the per-kind machine halves stay private; `nautilus_find_frame` is wired in npc.rs `find_frame_inner` (case 618)
 
 use crate::npc::Npc;
 use crate::npc_ai_fishron::simple_fly_movement;
@@ -118,7 +122,7 @@ use tr_core::tile::LiquidKind;
 use tr_core::tiledata::{TILE_SOLID, TILE_SOLID_TOP};
 use tr_core::{UnifiedRandom, World};
 
-/// The type-618 `SetDefaults` row (`NPC.cs:16918-16933`), verbatim.
+/// The type-618 `SetDefaults` row (`NPC.cs:16961-16976`), verbatim.
 pub struct BloodNautilusDefaults {
     pub width: i32,
     pub height: i32,
@@ -138,7 +142,7 @@ pub struct BloodNautilusDefaults {
     pub rarity: i32,
 }
 
-/// `NPC.cs:16918-16933` — `else if (this.type == 618)`.
+/// `NPC.cs:16961-16976` - `else if (this.type == 618)`.
 pub const BLOOD_NAUTILUS: BloodNautilusDefaults = BloodNautilusDefaults {
     width: 100,
     height: 100,
@@ -155,7 +159,7 @@ pub const BLOOD_NAUTILUS: BloodNautilusDefaults = BloodNautilusDefaults {
     rarity: 1,
 };
 
-/// `Main.npcFrameCount[618]` = 4 (`Main.cs:67145`, the 610-619 row:
+/// `Main.npcFrameCount[618]` = 4 (`Main.cs:2110`, the 610-619 row:
 /// `6, 13, 5, 5, 7, 5, 14, 14, 4, 6` — index 618 is the 9th entry).
 pub const BLOOD_NAUTILUS_FRAME_COUNT: u32 = 4;
 
@@ -271,7 +275,7 @@ fn get_lerp_value_unclamped(from: f32, to: f32, t: f32) -> f32 {
 }
 
 /// `BloodNautilus_GetMouthPositionAndRotation`
-/// (`NPC.cs:66416-66425`): the rotation + the 0.47123894 sprite tilt
+/// (`NPC.cs:67278-67287`): the rotation + the 0.47123894 sprite tilt
 /// (the -1 π-shift), the unit direction, the Centre + dir*50 mouth.
 fn mouth(npc: &Npc) -> (Vec2, Vec2) {
     let (w, h) = npc.size();
@@ -324,7 +328,7 @@ fn target_of<'a>(npc: &Npc, players: &'a [TargetCandidate]) -> &'a TargetCandida
 
 /// `NPC.GetTargetData` for 618 (NOT in `UsesNewTargeting` —
 /// player-only): the target player's centre, or the `default` (0,0)
-/// when invalid OR the day / non-blood-moon blanking (`:47172-47176`).
+/// when invalid OR the day / non-blood-moon blanking (`:47749-47752`).
 fn nautilus_target(npc: &Npc, env: &Style117Env<'_>) -> Vec2 {
     if env.day_time || !env.blood_moon {
         return Vec2::ZERO;
@@ -338,7 +342,7 @@ fn nautilus_target(npc: &Npc, env: &Style117Env<'_>) -> Vec2 {
     Vec2::ZERO
 }
 
-/// `NPC.BloodNautilus_CallForHelp` (`NPC.cs:47474-47516`): the gates,
+/// `NPC.BloodNautilus_CallForHelp` (`NPC.cs:48053-48095`): the gates,
 /// then up to 100 tile rolls for the tears spawn. The
 /// `Main.tile[x,y].nactive()` null read is the port's `None` →
 /// inactive (the documented widening, the style114 precedent).
@@ -401,7 +405,7 @@ fn nautilus_call_for_help(npc: &Npc, env: &mut Style117Env<'_>, out: &mut Style1
     }
 }
 
-/// One fixed step of the aiStyle-117 arm (`NPC.cs:47127-47472`), in C#
+/// One fixed step of the aiStyle-117 arm (`NPC.cs:47703-48051`), in C#
 /// order. The caller owns the movement integration (the row's
 /// noGravity/noTileCollide are true) and drains [`Style117Outcome`].
 pub fn style117_step(npc: &mut Npc, env: &mut Style117Env<'_>) -> Style117Outcome {
@@ -665,6 +669,9 @@ pub fn style117_step(npc: &mut Npc, env: &mut Style117Env<'_>) -> Style117Outcom
             } else if npc.ai[1] < charge_windup + charge_dash {
                 npc.x += npc.net_offset.x;
                 npc.y += npc.net_offset.y;
+                // `Center` is a live property in the C# (`position + Size/2`) —
+                // the 47892/47894 reads sit AFTER the 47889 netOffset shift.
+                let center = Vec2::new(npc.x + w / 2.0, npc.y + h / 2.0);
                 npc.rotation = angle_lerp(npc.rotation, aim, 0.05);
                 let (m, dir) = mouth(npc);
                 if distance(center, target) > 150.0 {
@@ -927,6 +934,9 @@ pub fn style117_step(npc: &mut Npc, env: &mut Style117Env<'_>) -> Style117Outcom
             if npc.ai[1] < call_ticks {
                 npc.x += npc.net_offset.x;
                 npc.y += npc.net_offset.y;
+                // `Center` is live (`position + Size/2`): the 48013 light and
+                // the 48016 dust read it AFTER the 48005 netOffset shift.
+                let center = Vec2::new(npc.x + w / 2.0, npc.y + h / 2.0);
                 // `:47428-47429` — the Lerp is computed then ZEROED
                 // (the dead computation, verbatim order).
                 let clamped = (1.0 - npc.ai[1] / call_ticks * 1.5).clamp(0.0, 1.0);
@@ -996,7 +1006,7 @@ pub fn style117_step(npc: &mut Npc, env: &mut Style117Env<'_>) -> Style117Outcom
     out
 }
 
-/// `NPC.FindFrame` case 618 (`NPC.cs:67000-67010`) — the 5-tick row
+/// `NPC.FindFrame` case 618 (`NPC.cs:67875-67885`) — the 5-tick row
 /// advance over the 4-row sheet (the style73 convention).
 pub fn nautilus_find_frame(frame_row: u32, frame_counter: f32) -> (u32, f32) {
     let mut counter = frame_counter + 1.0;
@@ -1069,7 +1079,7 @@ mod tests {
         }
     }
 
-    /// `NPC.cs:16918-16933` — the SetDefaults row, field by field.
+    /// `NPC.cs:16961-16976` — the SetDefaults row, field by field.
     #[test]
     fn w4_d33_s117_the_defaults_row() {
         let d = &BLOOD_NAUTILUS;
@@ -1120,7 +1130,7 @@ mod tests {
         assert_eq!(n.ai[0], 0.0, "the client keeps the state");
     }
 
-    /// `:47172-47176` — the day / non-blood-moon blanking: the aim
+    /// `:47749-47752` — the day / non-blood-moon blanking: the aim
     /// collapses to (0,0), so the hover flies to the world origin's
     /// offset instead of the player.
     #[test]
@@ -1148,6 +1158,12 @@ mod tests {
         let _ = style117_step(&mut n, &mut env);
         // The blanked target (0,0) is LEFT of the nautilus → face -1.
         assert_eq!(n.facing, -1);
+        // The blanked coordinate itself, not just the facing sign: the
+        // state-0 hover destination is `target + (-ai[2]*300, -200)`
+        // (`:47232-47241`), so from (150,150) the blanked (0,0) target
+        // sends the velocity up-left — both signs negative.
+        assert_eq!(nautilus_target(&n, &env), Vec2::ZERO);
+        assert!(n.vx < 0.0 && n.vy < 0.0, "the hover heads for (0,-200)");
     }
 
     /// `:47252-47271` — the attack pick: ai[3] % 7 == 3 → call (3),
@@ -1333,18 +1349,17 @@ mod tests {
         assert!((rgb[1] - 0.5).abs() < 1e-6);
     }
 
-    /// `:47474-47516` — CallForHelp's gates: the count cap and the
-    /// client skip draw NOTHING.
+    /// `:48053-48095` — CallForHelp: the `CountNPCS(619) >= 3` cap and
+    /// the client skip draw NOTHING; the open path spawns ONE type-813
+    /// at `tile*16+8` and consumes the scan's `Next(±20)` draws.
     #[test]
     fn w4_d33_s117_the_call_for_help_gates() {
         let w = air();
-        let mut pool = DustPool::new();
         let c = menu_ctx();
         let players = [cand(200.0, 100.0)];
+        let n = nautilus(100.0, 100.0);
+        let mut pool = DustPool::new();
         let mut rng = UnifiedRandom::new(117);
-        let mut n = nautilus(100.0, 100.0);
-        n.ai[0] = 3.0;
-        n.ai[1] = 10.0; // a call tick
         let mut env = Style117Env {
             world: &w,
             dust: &mut pool,
@@ -1355,19 +1370,46 @@ mod tests {
             day_time: false,
             blood_moon: true,
             difficulty: 1.0,
-            nautilus_count: 3,
+            nautilus_count: 0,
             ticker: 7,
         };
+        // The success path: every gate passes over the all-air world, so
+        // the 100-roll scan lands one tears spawn.
         let before = env.rng.peek();
-        let out = style117_step(&mut n, &mut env);
-        // The head drip + the state-3 dust still draw; the CALL itself
-        // adds nothing (the cap). Pin via a twin with count 0 minus
-        // the call's rolls — simpler: assert no 813 shot.
+        let mut out = Style117Outcome::default();
+        nautilus_call_for_help(&n, &mut env, &mut out);
+        assert_eq!(out.shots.len(), 1, "one tears spawn per call");
+        let shot = &out.shots[0];
+        assert_eq!(shot.projectile_type, 813);
+        // `tile*16+8`, inside the ±20-tile window around the centre tile
+        // (150,150) → (9,9), i.e. tx/ty in -11..=29.
+        assert_eq!((shot.x - 8.0) % 16.0, 0.0, "tile*16+8");
+        assert_eq!((shot.y - 8.0) % 16.0, 0.0, "tile*16+8");
+        assert!(shot.x >= -168.0 && shot.x <= 472.0, "the ±20 window");
+        assert!(shot.y >= -168.0 && shot.y <= 472.0, "the ±20 window");
+        assert_eq!((shot.vx, shot.vy), (0.0, 0.0));
+        // The scan's per-attempt `Next(px-20, px+21)` + `Next(py-20,
+        // py+21)` pair moved the stream.
+        assert_ne!(env.rng.peek(), before, "the tile scan drew");
+
+        // The `:48055` cap: no roll, no shot, no RNG.
+        env.nautilus_count = 3;
+        let capped_at = env.rng.peek();
+        let mut capped = Style117Outcome::default();
+        nautilus_call_for_help(&n, &mut env, &mut capped);
+        assert!(capped.shots.is_empty(), "the cap blocks the scan");
+        assert_eq!(env.rng.peek(), capped_at, "the cap consumes no RNG");
+
+        // The full state-3 tick still takes the cap gate (the head drip
+        // and the state-3 dust draw; the CALL adds no 813).
+        let mut n3 = nautilus(100.0, 100.0);
+        n3.ai[0] = 3.0;
+        n3.ai[1] = 10.0; // a call tick
+        let out = style117_step(&mut n3, &mut env);
         assert!(out.shots.iter().all(|s| s.projectile_type != 813));
-        let _ = before;
     }
 
-    /// `NPC.cs:67000-67010` — the 5-tick row advance wraps at 4.
+    /// `NPC.cs:67875-67885` — the 5-tick row advance wraps at 4.
     #[test]
     fn w4_d33_s117_the_find_frame_wraps_at_four() {
         assert_eq!(nautilus_find_frame(0, 3.0), (0, 4.0));

@@ -110,8 +110,10 @@ pub fn ogre_stomp_tile_gore(
 }
 
 /// Site 43 — `AI_136_BetsyBreath`'s gore (`Projectile.cs:68826-68831`):
-/// the `Next(5)` gate (the caller ALSO gates `ai[0] >= 15` — the C# `&&`
-/// evaluates Next(5) FIRST); `NewGoreDirect` at `Center +
+/// the gate is `Main.rand.Next(5) == 0 && ai[0] >= 15f` — the `&&`
+/// short-circuits, so the `Next(5)` is drawn FIRST and the `ai[0]` test
+/// cannot be pushed to the caller without losing that early draw;
+/// `NewGoreDirect` at `Center +
 /// rotation.ToRotationVector2()*300 - RandomVector2(-20,20)` (TWO
 /// NextDouble), type `61 + Next(3)`, scale 0.5; post `velocity *= 0.3`,
 /// `velocity += rotvec * 4`.
@@ -122,6 +124,10 @@ pub fn betsy_breath_gore(
     world: &World,
 ) {
     if rng.next_max(5) != 0 {
+        return;
+    }
+    // `&& ai[0] >= 15f` (`Projectile.cs:69888`) — tested AFTER the draw.
+    if p.ai[0] < 15.0 {
         return;
     }
     // `rotation.ToRotationVector2()` (`Utils.cs:1665-1668`): cos/sin of the
@@ -274,13 +280,14 @@ mod tests {
         }
     }
 
-    /// `Projectile.cs:68826-68831` — the Betsy gore: Next(5) gate, TWO
-    /// NextDouble (RandomVector2), Next(3) type, kicks; the post-writes
-    /// draw nothing.
+    /// `Projectile.cs:68826-68831` — the Betsy gore: `Next(5)` gate then the
+    /// `ai[0] >= 15f` test (both must pass), TWO NextDouble (RandomVector2),
+    /// Next(3) type, kicks; the post-writes draw nothing.
     #[test]
     fn w4_g16_the_betsy_gore_jitters_with_two_doubles() {
         let w = air();
-        let p = proj();
+        let mut p = proj();
+        p.ai[0] = 15.0; // a legal gore frame (`ai[0] >= 15f`, `:69888`)
         let mut seed = 0;
         while UnifiedRandom::new(seed).next_max(5) != 0 {
             seed += 1;

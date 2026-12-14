@@ -44,15 +44,13 @@
 //! `DustPool::new_dust` (`Dust.cs:75-256`), then the post-spawn writes
 //! (which read `Main.dust[6000]` when the pool refuses — the sentinel
 //! slot exists and takes the writes exactly like the C#). The gore
-//! BODIES are NOT drawn here (the d55/e5/f10 gore lane owns `NewGore`):
-//! where a gore call carries ARGUMENT draws (`Main.rand.Next(...)` in
-//! the call, incl. the conditional-gore gates), those draws ARE consumed
-//! here in C# order — the e2 lane's split — so the stream stays
-//! faithful. Since the dispatch early-return was removed, the GORE lanes
-//! own the gore-argument draws (each arm's `gore.new_gore` and its
-//! argument picks); this feed pays the DUST only, so one C# statement
-//! keeps one draw. Constant-argument gore calls draw nothing outside the
-//! pool. The `SoundEngine...Stop()` calls
+//! BODIES are NOT drawn here (the d55/e5/f10 gore lane owns `NewGore`),
+//! and neither are their ARGUMENT draws (`Main.rand.Next(...)` in the
+//! call, incl. the conditional-gore gates): since the dispatch
+//! early-return was removed, each gore arm's `gore.new_gore` pays its own
+//! picks (the e2 lane's split) and this feed pays the DUST only, so one
+//! C# statement keeps one draw. Constant-argument gore calls draw nothing
+//! outside the pool. The `SoundEngine...Stop()` calls
 //! (572-575, `:82230-82231`/`:82255`) draw nothing.
 //!
 //! # Keep-one census vs the d55/e5/f10/f5 gore dispatchers (wiring EXECUTED)
@@ -100,8 +98,10 @@
 //! 384/402/410/533 — dust-only arms no gore lane carries because there
 //! is nothing to carry; g60's feed is their whole port).
 //! **ZERO gore bodies are unclaimed — g60 ports NO gore bodies here**;
-//! the ARG draws stay consumed by this feed, exactly once. The strip
-//! surface grows: f10's pushed continuation adds 24 overlap kinds
+//! the ARG draws are the gore lanes' (sweep-2 dedupe — each gore arm's
+//! `gore.new_gore` pays its own next-picks), so every C# draw is
+//! consumed exactly once. The strip surface grows: f10's pushed
+//! continuation adds 24 overlap kinds
 //! (305-314/325/327/344/385-387/389/391/392-395/399/520), f5's wave-D
 //! claim adds 32 (the 11 PUSHED re-draws 338-340/342/343/348-351/489/
 //! 490 — f5 batches 14/15/24/25/31/32 — + 21 claimed-not-pushed arms
@@ -190,18 +190,19 @@
 //!
 //! | C# type(s) | port kind(s) | death arm | shape |
 //! | --- | --- | --- | --- |
-//! | 87 | WyvernHead | `:88921-88932` | 10× type-16 vel×2 + gore ARG draws |
+//! | 87 | WyvernHead | `:88921-88932` | 10× type-16 vel×2 (gore args: f5's) |
 //! | 106/107/108 | BoundWizard/GoblinTinkerer/Wizard | `:87880-87883` | 50× type-5, 2.5×dir/-2.5 |
 //! | 111 | GoblinArcher | `:89560-89563` | 50× type-5, 2.5×dir/-2.5 |
 //! | 117 | LeechHead | `:87446-87449` | 10× type-5, dir/-1 |
 //! | 123/124 | BoundMechanic/Mechanic | `:87912-87915` | 50× type-5, 2.5×dir/-2.5 |
 //! | 190/191 | CataractEye/SleepyEye | `:86459-86462` | 50× type-5, 2×dir/-2 |
 //!
-//! The Wyvern (87) is the FIRST arm with gore ARGUMENT draws: the
-//! `Next(1,4)` gore count + the per-gore `Next(11,14)` type roll
-//! (`:88927-88930`) are consumed in order here; the `NewGore` bodies +
-//! kicks stay d55's (the g63 claim's gore-sibling rule). The other
-//! batch-5 tails draw no arguments.
+//! The Wyvern's (87) gore-argument rolls - the `Next(1,4)` count + the
+//! per-gore `Next(11,14)` type roll (`NPC.cs:90102-90105`) - are the
+//! wired gore lane's (`npc_hit_effect_d::wyvern_death`), NOT consumed
+//! here (sweep-2 dedupe); this feed pays the dust only. The `NewGore`
+//! bodies + kicks stay d55's (the g63 claim's gore-sibling rule). The
+//! other batch-5 tails draw no arguments.
 //!
 //! ## Scope — batch 6 (the eye trio, the dye/party girls, the pirates)
 //!
@@ -705,7 +706,7 @@ pub(crate) fn lane_covers(ty: u16) -> bool {
         ty,
         668 | 552..=554 | 561..=563 | 555..=557 | 551 | 558..=560 | 566 | 567
             | 576 | 577 | 564 | 565 | 572..=575 | 570 | 571 | 568 | 569 | 550 | 441
-            | 588 | 589 | 633 | 368 | 353 | 354 | 369 | 376 | 663 | 342
+            | 588 | 589 | 633 | 368 | 353 | 354 | 369 | 376 | 662 | 663 | 676 | 342
             | 338..=340 | 343 | 348 | 349 | 350 | 351 | 489 | 490 | 305..=314
             | 352 | 327 | 325 | 326 | 330 | 329 | 315 | 250 | 261 | 288
             | 344 | 262..=264 | 265 | 266 | 267 | 370 | 372 | 373
@@ -1238,6 +1239,41 @@ pub(crate) fn death_dust_draws(fx: &mut DeathFx) {
                 }
             }
         }
+        // `NPC.cs:90189-90213` - the Pirate Ghost (662) death else-branch:
+        // 50x dust-180 at `(velocity.X, velocity.Y)`, then velocity x2 +
+        // noGravity + scale = 1.4 (OVERWRITE - the rolled scale is
+        // consumed but replaced; the 288 Dungeon Spirit arm above is the
+        // identical statement). The `life > 0` half (`:90191-90201`, the
+        // `dmg/lifeMax*100` own-velocity burst) is npc_hit_dust's 662 arm.
+        662 => {
+            for _ in 0..50 {
+                let i = fx.d(180, fx.vel.x, fx.vel.y);
+                let d = fx.dust.slot_mut(i);
+                d.velocity *= 2.0;
+                d.no_gravity = true;
+                d.scale = 1.4;
+            }
+        }
+        // `NPC.cs:83080-83101` - the Shimmer Slime (676) death half: 40x
+        // dust-310 at `(2*hitDirection, -1)`, alpha 80, scale 1.5 (the
+        // death value of `num41`), then per dust `Next(3) != 0` ->
+        // noGravity, velocity x1.5 and the `+= velocity * 0.1` add. The
+        // `life > 0` half (flat 8, alpha 80, scale 1.1, the same Next(3)
+        // gate) is npc_hit_dust's, gated on `s.life > 0` there.
+        676 => {
+            for _ in 0..40 {
+                let i = fx.d_full(
+                    fx.pos, fx.w, fx.h, 310, 2.0 * hd, -1.0, 80,
+                    Color::default(), 1.5,
+                );
+                if fx.rng.next_max(3) != 0 {
+                    fx.dust.slot_mut(i).no_gravity = true;
+                }
+                let d = fx.dust.slot_mut(i);
+                d.velocity *= 1.5;
+                d.velocity += fx.vel * 0.1;
+            }
+        }
         _ => {}
     }
 }
@@ -1602,6 +1638,98 @@ mod tests {
         assert_eq!(rng, r, "50×6 internals, nothing else");
         assert!(pool.slot(49).active);
         assert!(!pool.slot(50).active);
+    }
+
+    /// `NPC.cs:90189-90213` — the Pirate Ghost (662) death else-branch:
+    /// 50 type-180 dusts at the NPC's own velocity, velocity ×2,
+    /// noGravity, scale pinned 1.4 (the roll is consumed, then
+    /// overwritten). The 288 Dungeon Spirit arm is the same statement.
+    #[test]
+    fn w4_g60_the_pirate_ghost_death_burst_replays_50_spawns() {
+        let w = air();
+        let c = ctx();
+        let mut pool = DustPool::new();
+        let mut rng = UnifiedRandom::new(662);
+        let peek = rng.clone();
+        let mut fx = DeathFx {
+            ty: 662,
+            pos: Vec2::new(100.0, 100.0),
+            w: 18,
+            h: 40,
+            vel: Vec2::new(1.5, -0.5),
+            hit_dir: 1,
+            old_pos: [Vec2::ZERO; 60],
+            trail_len: 10,
+            rng: &mut rng,
+            dust: &mut pool,
+            ctx: &c,
+            world: &w,
+        };
+        death_dust_draws(&mut fx);
+        let mut r = peek;
+        let rolls = replay_spawn(&mut r, 18, 40);
+        let d = pool.slot(0);
+        assert_eq!(d.dust_type, 180);
+        assert_eq!(d.scale, 1.4, "assignment, not the rolled scale");
+        assert_eq!(d.velocity.x, (rolls[2] as f32 * 0.1 + 1.5) * 2.0);
+        assert_eq!(d.velocity.y, (rolls[3] as f32 * 0.1 - 0.5) * 2.0);
+        assert!(d.no_gravity);
+        for _ in 1..50 {
+            replay_spawn(&mut r, 18, 40);
+        }
+        assert_eq!(rng, r, "50×6 internals, no gore draws");
+        assert!(pool.slot(49).active);
+        assert!(!pool.slot(50).active);
+    }
+
+    /// `NPC.cs:83080-83101` — the Shimmer Slime (676) death half: 40
+    /// type-310 dusts at `(2*hitDirection, -1)`, alpha 80, scale 1.5,
+    /// each followed by the `Next(3) != 0` noGravity gate, then the
+    /// velocity ×1.5 + `+= velocity * 0.1` post (the live 8 is
+    /// npc_hit_dust's).
+    #[test]
+    fn w4_g60_the_shimmer_slime_death_burst_replays_40_gated_spawns() {
+        let w = air();
+        let c = ctx();
+        let mut pool = DustPool::new();
+        let mut rng = UnifiedRandom::new(676);
+        let peek = rng.clone();
+        let mut fx = DeathFx {
+            ty: 676,
+            pos: Vec2::new(100.0, 100.0),
+            w: 24,
+            h: 18,
+            vel: Vec2::new(0.5, 1.0),
+            hit_dir: -1,
+            old_pos: [Vec2::ZERO; 60],
+            trail_len: 10,
+            rng: &mut rng,
+            dust: &mut pool,
+            ctx: &c,
+            world: &w,
+        };
+        death_dust_draws(&mut fx);
+        let mut r = peek;
+        for _ in 0..40 {
+            replay_spawn(&mut r, 24, 18);
+            // The type-310 per-type tweak INSIDE `Dust.NewDust`
+            // (`Dust.cs:221-226`): `velocity.Y = Next(-10,6) * 0.1`,
+            // `velocity.X *= 0.3`, `scale *= 0.7` — one extra roll per
+            // spawn, BEFORE the HitEffect's `Next(3)` gate.
+            r.next_range(-10, 6);
+            r.next_max(3);
+        }
+        assert_eq!(
+            rng, r,
+            "40×(6 spawn internals + the 310 tweak roll) + 40 Next(3) gates"
+        );
+        for i in 0..40 {
+            let d = pool.slot(i);
+            assert_eq!(d.dust_type, 310);
+            assert_eq!(d.alpha, 80);
+        }
+        assert!(pool.slot(39).active);
+        assert!(!pool.slot(40).active);
     }
 
     /// `NPC.cs:89065-89079` — the Fungi Spore: 20×165 alpha 50 scale
@@ -2723,9 +2851,11 @@ pub fn death_dust(
         }
         // ---- batch 5 (the wyvern/eye/town families + the leech).
         // `NPC.cs:88921-88932` — the Wyvern head (87): 10 type-16 puffs
-        // (scale 1.5, vel×2, noGravity), then the gore tail's ARGUMENT
-        // draws — Next(1,4) count + Next(11,14) per gore (the bodies +
-        // kicks are d55's; the g63 claim's gore-sibling rule). The 88-92
+        // (scale 1.5, vel×2, noGravity), then the gore tail's rolls —
+        // Next(1,4) count + Next(11,14) per gore — belong to
+        // `npc_hit_effect_d::wyvern_death` (the wired gore lane); this
+        // feed pays the dust only (sweep-2 dedupe). The bodies + kicks
+        // stay d55's (the g63 claim's gore-sibling rule). The 88-92
         // Hide-fold segments ride the head's cs_id 87 (the base's
         // bestiary fold — the feed sees 87, the C# `:88909` arm covers
         // 87-92 with the same burst; batch 16 records the fold).
@@ -2739,10 +2869,11 @@ pub fn death_dust(
                 d.velocity *= 2.0;
                 d.no_gravity = true;
             }
-            let count = rng.next_range(1, 4);
-            for _ in 0..count {
-                let _gore_type = rng.next_range(11, 14);
-            }
+            // The gore tail's argument rolls (`NPC.cs:90102` Next(1,4) +
+            // `:90105` Next(11,14) per gore) are `npc_hit_effect_d::
+            // wyvern_death`'s: the wired gore lane consumes them on this
+            // same death pass (sweep-2 dedupe - this feed paid them a
+            // second time before).
         }
         // `NPC.cs:87880-87883` — the Bound Wizard (106) / Goblin Tinkerer
         // (107) / Wizard (108): 50 type-5 puffs at 2.5×dir/-2.5 (the
@@ -3991,17 +4122,21 @@ mod tests_union_b {
     }
 
     /// `NPC.cs:88921-88932` — the Wyvern head: 10 type-16 puffs (scale
-    /// 1.5, vel×2, noGravity) then the gore tail's ARGUMENT draws — the
-    /// Next(1,4) count + Next(11,14) per gore. The hand-rolled ladder
-    /// pins the exact draw order (the gore bodies are d55's, NOT drawn).
+    /// 1.5, vel×2, noGravity), then the gore tail's ARGUMENT draws — the
+    /// Next(1,4) count + Next(11,14) per gore. Those argument rolls are
+    /// `npc_hit_effect_d::wyvern_death`'s (the wired gore lane; its own
+    /// witness is `w4_f5d_the_wyvern_count_the_mummy_and_the_82_smoke`),
+    /// so THIS feed pays the dust internals only (sweep-2 dedupe). The
+    /// hand-rolled ladder pins the exact draw order (the gore bodies are
+    /// d55's, NOT drawn).
     #[test]
-    fn w4_g59_the_wyvern_death_consumes_the_gore_argument_draws() {
+    fn w4_g59_the_wyvern_death_pays_the_dust_only() {
         let w = air();
         let n = corpse(NpcKind::WyvernHead);
         let mut dust = DustPool::new();
         let mut rng = UnifiedRandom::new(89);
         assert!(death_dust(&n, 87, &mut dust, &ctx(), &mut rng, &w));
-        // The twin: the dust ladder + the gore argument draws by hand.
+        // The twin: the dust ladder by hand (no gore-argument rolls).
         let (ww, wh) = n.size();
         let (ww, wh) = (ww as i32, wh as i32);
         let mut twin = UnifiedRandom::new(89);
@@ -4013,11 +4148,7 @@ mod tests_union_b {
             let _row = twin.next_max(3);
             let _scale = twin.next_range(-20, 21);
         }
-        let count = twin.next_range(1, 4);
-        for _ in 0..count {
-            let _ty = twin.next_range(11, 14);
-        }
-        assert_eq!(rng, twin, "the wyvern spends the dust + gore-arg ladder");
+        assert_eq!(rng, twin, "the wyvern feed spends the dust internals only");
         let live: Vec<_> = dust.slots().iter().filter(|d| d.active).collect();
         assert_eq!(live.len(), 10);
         assert!(live.iter().all(|d| d.dust_type == 16 && d.no_gravity));

@@ -133,11 +133,15 @@ pub fn skeletron_trail(
         Color::default(),
         2.0,
     );
-    let d = dust.slot_mut(idx);
-    d.no_gravity = true; // `:22286`
-    d.velocity.x *= 1.3; // `:22287`
-    d.velocity.x += vx * 0.4; // `:22288`
-    d.velocity.y += 2.0 + vy; // `:22289`
+    // `Dust.cs:206` refusal sentinel: the C# post-writes land in the
+    // never-scanned `Main.dust[6000]` spare (`Main.cs:1716`); a scratch
+    // pool skips them (a04-s091-4, the twin_drip convention).
+    if let Some(d) = dust.slots_mut().get_mut(idx) {
+        d.no_gravity = true; // `:22286`
+        d.velocity.x *= 1.3; // `:22287`
+        d.velocity.x += vx * 0.4; // `:22288`
+        d.velocity.y += 2.0 + vy; // `:22289`
+    }
     // `:22290-22296` — two box dusts at (x, y + 120), (width, 60),
     // speeds (vx, vy), scale 2; noGravity, velocity -= (vx, vy), then
     // velocity.Y += 5.
@@ -146,10 +150,11 @@ pub fn skeletron_trail(
             rng, ctx, world, Vec2::new(x, y + 120.0), width, 60, 5, vx, vy, 0,
             Color::default(), 2.0,
         );
-        let d = dust.slot_mut(idx);
-        d.no_gravity = true;
-        d.velocity -= Vec2::new(vx, vy);
-        d.velocity.y += 5.0;
+        if let Some(d) = dust.slots_mut().get_mut(idx) {
+            d.no_gravity = true;
+            d.velocity -= Vec2::new(vx, vy);
+            d.velocity.y += 5.0;
+        }
     }
 }
 
@@ -189,9 +194,18 @@ pub fn twin_drip(
         Color::default(),
         1.0,
     );
-    let d = dust.slot_mut(idx);
-    d.velocity.x *= 0.5;
-    d.velocity.y *= 0.1;
+    // On a refused spawn `new_dust` returns the sentinel 6000 (`Dust.cs:105-107`
+    // cull / `:206` ChildSafety / passim) and the C# then writes its
+    // never-scanned `Main.dust[6000]` (`public static Dust[] dust = new
+    // Dust[6001]`, `Main.cs:1716`). The full pool keeps that sentinel slot, so
+    // this hits it exactly like the C#. A `DustPool::with_slots(n)` scratch
+    // pool has no slot 6000: skip the unobservable write instead of panicking
+    // (the `new_dust_perfect`/`clone_dust`/`quick_dust` convention,
+    // particles.rs:838-846).
+    if let Some(d) = dust.slots_mut().get_mut(idx) {
+        d.velocity.x *= 0.5;
+        d.velocity.y *= 0.1;
+    }
 }
 
 /// Sites 26755/27369 — the twins' spin hand-off burst
@@ -309,13 +323,14 @@ pub fn dutchman_trail(
             rng, ctx, world, Vec2::new(cx, cy), 0, 0, 228, 0.0, 0.0, 0,
             Color::default(), 1.0,
         );
-        let d = dust.slot_mut(idx);
-        d.position = Vec2::new(cx + rx, cy + ry);
-        d.velocity = Vec2::ZERO;
-        d.no_gravity = true;
-        d.no_light = true;
-        d.fade_in = 1.5;
-        d.scale = 0.5;
+        if let Some(d) = dust.slots_mut().get_mut(idx) {
+            d.position = Vec2::new(cx + rx, cy + ry);
+            d.velocity = Vec2::ZERO;
+            d.no_gravity = true;
+            d.no_light = true;
+            d.fade_in = 1.5;
+            d.scale = 0.5;
+        }
     }
 }
 
@@ -359,18 +374,19 @@ pub fn stardust_cell_ring(
             rng, ctx, world, Vec2::new(px - 12.0, py - 12.0), 24, 24, 226,
             vx / 2.0, vy / 2.0, 0, Color::default(), 1.0,
         );
-        let d = dust.slot_mut(idx);
-        d.position -= Vec2::new(2.0, 2.0);
-        let (mut nx, mut ny) = (cx - px, cy - py);
-        let len = (nx * nx + ny * ny).sqrt();
-        if len > 0.0 {
-            nx /= len;
-            ny /= len;
+        if let Some(d) = dust.slots_mut().get_mut(idx) {
+            d.position -= Vec2::new(2.0, 2.0);
+            let (mut nx, mut ny) = (cx - px, cy - py);
+            let len = (nx * nx + ny * ny).sqrt();
+            if len > 0.0 {
+                nx /= len;
+                ny /= len;
+            }
+            let k = 1.5 * (10.0 - (num1319 * 2) as f32) / 10.0;
+            d.velocity = Vec2::new(nx * k, ny * k);
+            d.no_gravity = true;
+            d.scale = scale;
         }
-        let k = 1.5 * (10.0 - (num1319 * 2) as f32) / 10.0;
-        d.velocity = Vec2::new(nx * k, ny * k);
-        d.no_gravity = true;
-        d.scale = scale;
     }
 }
 
@@ -1256,6 +1272,27 @@ mod tests {
         // vx' = (4 + jitter) * 0.5 -- `Dust.cs:172` jitters by
         // Next(-20,21)*0.1 = [-2.0, 2.0], so vx' in [1.0, 3.0].
         assert!(d.velocity.x >= 1.0 && d.velocity.x <= 3.0);
+    }
+
+    /// a04-s091-4 (cross-file sweep 2) — a REFUSED spawn returns the
+    /// `DUST_SENTINEL` 6000 (`Dust.cs:105-107` / `:206`), which exists only on
+    /// the full `Main.dust` pool (`public static Dust[] dust = new
+    /// Dust[6001]`, `Main.cs:1716`). On a `with_slots(n)` scratch pool there
+    /// is no slot 6000: the post-spawn damp must skip instead of indexing past
+    /// the array (the `particles.rs:838-846` convention).
+    #[test]
+    fn w4_e2_twin_drip_skips_the_damp_on_a_refused_scratch_pool_spawn() {
+        let w = world();
+        let c = ctx();
+        // One usable slot (`with_slots(1)` = indices 0..=1): occupying it
+        // forces the refusal; the damp used to index slot 6000 and panic.
+        let mut pool = DustPool::with_slots(1);
+        let mut rng = UnifiedRandom::new(5);
+        pool.slot_mut(0).active = true;
+        twin_drip(true, 500.0, 500.0, 100, 110.0, 4.0, &mut rng, &mut pool, &c, &w);
+        assert!(pool.slot(0).active, "the occupied slot stays untouched");
+        assert_eq!(pool.slot(0).velocity, Vec2::ZERO);
+        assert!(!pool.slot(1).active, "the refused spawn writes no body");
     }
 
     /// W4-e2 — sites 26755/27369 + 26760/27374: the burst is 20 dusts,

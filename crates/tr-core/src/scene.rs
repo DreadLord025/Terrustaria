@@ -313,6 +313,14 @@ pub struct Auras {
 /// 1200/16 + 25*2 - 1 = 124 tall.
 pub const ZONE_SCAN_SIZE: (i32, i32) = (1920 / 16 + 25 * 2 - 1, 1200 / 16 + 25 * 2 - 1);
 
+/// `SceneMetrics.NPCEventZoneRadius` (`SceneMetrics.cs:130`): the 4000 px
+/// event-NPC radius behind the four `CloseEnoughTo*Tower` flags and
+/// `CloseEnoughToDD2LanePortal` (`SceneMetrics.cs:276-284`). `Player.cs:16818-16822`
+/// copies those into `ZoneTowerSolar/Vortex/Nebula/Stardust` (zone2 bits 1-4)
+/// and `ZoneOldOneArmy` (zone4 bit 0) — so the net zone snapshot
+/// (`NetMessage.cs:945-950`) needs them (a14-g24-11).
+pub const NPC_EVENT_ZONE_RADIUS: i32 = 4000;
+
 /// The biome-zone flags the player reads as a Copy snapshot — the torch-luck
 /// verdict table's inputs (`Player.ZoneSnow`-family, `Player.cs:17924-18036`).
 /// `ZoneLihzhardTemple` rides `SceneMetrics.zone_lihzhard_temple` since
@@ -346,6 +354,53 @@ pub struct Zones {
     /// below the surface line) — the second half of the desert conversion
     /// arm (`Player.cs:40280`/`:40337`, W4-f33).
     pub underground_desert: bool,
+    // — the `36 SyncPlayerZone` bit set (`NetMessage.cs:945-949` writes all
+    //   five BitsBytes; `a14-g24-11`). The C# property slot is each flag's
+    //   `Player.cs` getter line. —
+    /// `ZoneMeteor` (`Player.cs:3450-3458`, zone1 bit 3).
+    pub meteor: bool,
+    /// `ZoneWaterCandle` (`Player.cs:3498-3508`, zone1 bit 7).
+    pub water_candle: bool,
+    /// `ZonePeaceCandle` (`Player.cs:3510-3518`, zone2 bit 0).
+    pub peace_candle: bool,
+    /// `ZoneTowerSolar` (`Player.cs:3522-3530`, zone2 bit 1) — the 4000 px
+    /// `CloseEnoughToSolarTower` probe (`SceneMetrics.cs:276`).
+    pub tower_solar: bool,
+    /// `ZoneTowerVortex` (`Player.cs:3534-3542`, zone2 bit 2).
+    pub tower_vortex: bool,
+    /// `ZoneTowerNebula` (`Player.cs:3546-3554`, zone2 bit 3).
+    pub tower_nebula: bool,
+    /// `ZoneTowerStardust` (`Player.cs:3558-3566`, zone2 bit 4).
+    pub tower_stardust: bool,
+    /// `ZoneSkyHeight` (`Player.cs:3606-3616`, zone3 bit 0).
+    pub sky_height: bool,
+    /// `ZoneOverworldHeight` (`Player.cs:3618-3628`, zone3 bit 1).
+    pub overworld_height: bool,
+    /// `ZoneDirtLayerHeight` (`Player.cs:3630-3640`, zone3 bit 2).
+    pub dirt_layer_height: bool,
+    /// `ZoneRockLayerHeight` (`Player.cs:3642-3652`, zone3 bit 3).
+    pub rock_layer_height: bool,
+    /// `ZoneUnderworldHeight` (`Player.cs:3654-3664`, zone3 bit 4).
+    pub underworld_height: bool,
+    /// `ZoneBeach` (`Player.cs:3666-3676`, zone3 bit 5).
+    pub beach: bool,
+    /// `ZoneRain` (`Player.cs:3678-3688`, zone3 bit 6).
+    pub rain: bool,
+    /// `ZoneSandstorm` (`Player.cs:3690-3700`, zone3 bit 7).
+    pub sandstorm: bool,
+    /// `ZoneOldOneArmy` (`Player.cs:3702-3712`, zone4 bit 0) — the
+    /// `CloseEnoughToDD2LanePortal` probe (`SceneMetrics.cs:284`).
+    pub old_one_army: bool,
+    /// `ZoneGranite` (`Player.cs:3714-3722`, zone4 bit 1).
+    pub granite: bool,
+    /// `ZoneMarble` (`Player.cs:3726-3734`, zone4 bit 2).
+    pub marble: bool,
+    /// `ZoneHive` (`Player.cs:3738-3746`, zone4 bit 3).
+    pub hive: bool,
+    /// `ZoneGemCave` (`Player.cs:3750-3758`, zone4 bit 4).
+    pub gem_cave: bool,
+    /// `ZoneShadowCandle` (`Player.cs:3786-3794`, zone4 bit 7).
+    pub shadow_candle: bool,
 }
 
 /// The static thresholds from `SceneMetrics`'s static ctor (`:922-943`).
@@ -406,7 +461,7 @@ pub fn should_show_invisible_blocks_and_walls(
     true
 }
 
-/// `TileDrawing.IsVisible` (`TileDrawing.cs:1411-1432`), verbatim: the
+/// `TileDrawing.IsVisible` (`TileDrawing.cs:1431-1451`), verbatim: the
 /// Echo-coating flag (`tile.invisibleBlock()` — the port's sparse
 /// `World.extras` bit) hides the cell unless sight is granted; the
 /// martian-conduit platform row 48 (`frameY / 18 == 48`) and the two
@@ -508,6 +563,42 @@ impl SceneMetrics {
         let dx = pos[0] - self.center[0];
         let dy = pos[1] - self.center[1];
         (dx * dx + dy * dy) as f64 <= range * range
+    }
+
+    /// `SceneMetrics.CloseEnoughToSolarTower` (`SceneMetrics.cs:276`): the
+    /// Solar Pillar (NPC 517) within `NPCEventZoneRadius` of the scan centre.
+    /// `Player.cs:16818` copies it to `Player.ZoneTowerSolar` — zone2 bit 1 of
+    /// the net zone send (a14-g24-11).
+    pub fn close_enough_to_solar_tower(&self) -> bool {
+        self.within_range_of_npc(517, NPC_EVENT_ZONE_RADIUS as f64)
+    }
+
+    /// `SceneMetrics.CloseEnoughToVortexTower` (`SceneMetrics.cs:278`): the
+    /// Vortex Pillar (NPC 422). `Player.cs:16819` → `ZoneTowerVortex`
+    /// (zone2 bit 2).
+    pub fn close_enough_to_vortex_tower(&self) -> bool {
+        self.within_range_of_npc(422, NPC_EVENT_ZONE_RADIUS as f64)
+    }
+
+    /// `SceneMetrics.CloseEnoughToNebulaTower` (`SceneMetrics.cs:280`): the
+    /// Nebula Pillar (NPC 507). `Player.cs:16820` → `ZoneTowerNebula`
+    /// (zone2 bit 3).
+    pub fn close_enough_to_nebula_tower(&self) -> bool {
+        self.within_range_of_npc(507, NPC_EVENT_ZONE_RADIUS as f64)
+    }
+
+    /// `SceneMetrics.CloseEnoughToStardustTower` (`SceneMetrics.cs:282`): the
+    /// Stardust Pillar (NPC 493). `Player.cs:16821` → `ZoneTowerStardust`
+    /// (zone2 bit 4).
+    pub fn close_enough_to_stardust_tower(&self) -> bool {
+        self.within_range_of_npc(493, NPC_EVENT_ZONE_RADIUS as f64)
+    }
+
+    /// `SceneMetrics.CloseEnoughToDD2LanePortal` (`SceneMetrics.cs:284`): the
+    /// Old One's Army lane portal (NPC 549). `Player.cs:16822` →
+    /// `ZoneOldOneArmy` (zone4 bit 0).
+    pub fn close_enough_to_dd2_lane_portal(&self) -> bool {
+        self.within_range_of_npc(549, NPC_EVENT_ZONE_RADIUS as f64)
     }
 
     /// `SceneMetrics.Reset` — zeroed counts and flags.
@@ -623,7 +714,8 @@ impl SceneMetrics {
         }
     }
 
-    /// The zone-flag snapshot the torch-luck table consumes (see [`Zones`]).
+    /// The zone-flag snapshot the torch-luck table consumes (see [`Zones`])
+    /// and the `36 SyncPlayerZone` body packs (`a14-g24-11`).
     pub fn zones(&self) -> Zones {
         Zones {
             snow: self.zone_snow,
@@ -638,6 +730,27 @@ impl SceneMetrics {
             temple: self.zone_lihzhard_temple,
             shimmer: self.zone_shimmer,
             underground_desert: self.zone_underground_desert,
+            meteor: self.zone_meteor,
+            water_candle: self.zone_water_candle,
+            peace_candle: self.zone_peace_candle,
+            tower_solar: self.close_enough_to_solar_tower(),
+            tower_vortex: self.close_enough_to_vortex_tower(),
+            tower_nebula: self.close_enough_to_nebula_tower(),
+            tower_stardust: self.close_enough_to_stardust_tower(),
+            sky_height: self.zone_sky_height,
+            overworld_height: self.zone_overworld_height,
+            dirt_layer_height: self.zone_dirt_layer_height,
+            rock_layer_height: self.zone_rock_layer_height,
+            underworld_height: self.zone_underworld_height,
+            beach: self.zone_beach,
+            rain: self.zone_rain,
+            sandstorm: self.zone_sandstorm,
+            old_one_army: self.close_enough_to_dd2_lane_portal(),
+            granite: self.zone_granite,
+            marble: self.zone_marble,
+            hive: self.zone_hive,
+            gem_cave: self.zone_gem_cave,
+            shadow_candle: self.zone_shadow_candle,
         }
     }
 
@@ -3355,7 +3468,7 @@ mod tests {
         assert!(!m.echo_monolith);
     }
 
-    /// `TileDrawing.IsVisible` (`TileDrawing.cs:1411-1432`): the coating bit
+    /// `TileDrawing.IsVisible` (`TileDrawing.cs:1431-1451`): the coating bit
     /// hides unless sight; the platform row 48 and 541/631 ride the flag
     /// REGARDLESS of the bit; every other kind with no coating always draws.
     #[test]

@@ -50,6 +50,12 @@ fn every_landed_feature_is_still_in_the_tree() {
             missing.push(format!("malformed anchors.txt row: {line}"));
             continue;
         };
+        // Trim the marker exactly like `crates/tr-core/build.rs` does: a row
+        // authored with spaces around the separators (`a.rs | fn x | feature`)
+        // would otherwise search for " fn x " and report the row missing
+        // forever, while the build-time canary accepts it. The two checkers
+        // must read the same list the same way.
+        let marker = marker.trim();
         let file = root.join(path.trim());
         match std::fs::read_to_string(&file) {
             Ok(text) => {

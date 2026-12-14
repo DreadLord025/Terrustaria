@@ -5,14 +5,35 @@
 //! Disjoint-wave design (waves A/B/C own `player.rs` + `buff_effects.rs`):
 //! this module is a PURE effect table — `apply_misc_effect_arm` matches one
 //! `buffType[j]` id and folds its writes into a `MiscEffects` accumulator,
-//! exactly like the C# arm writes into the `Player` fields. The `player.rs`
-//! `UpdateBuffs` scan wires it later by copying the accumulator onto the
-//! live fields (the wiring is the merge step, not this wave's). Nothing here
-//! touches `BuffSlots` — the timer engine (`buffs.rs`) is untouched.
+//! exactly like the C# arm writes into the `Player` fields.
+//!
+//! LIVE SURFACE (read before trusting any field below): the ONLY caller is
+//! `buff_frame_wiring.rs:320`, and it runs solely for the eleven ids of its
+//! `MISC_DISPATCH` (`70, 397, 20, 24, 137, 67, 68, 39, 323, 44, 324`,
+//! `buff_frame_wiring.rs:100-102`); `apply_misc_slot` (`:495-517`) folds
+//! ONLY `buff_time_set`, those DoT flags and `delete_buff` onto the live
+//! `Player`. Everything else written here — `PET_ARMS`/`pet_flags`/
+//! `pet_spawns`/`crystal_leaf_dedupe`, `mount_type` + the six mount flags,
+//! `buff_grants` (Rabid), `shimmering`/`frozen`/`fall_start_set`, `webbed*`/
+//! `no_knockback`/`remove_grappling_hooks`, `well_fed`/`hungry`/`starving`,
+//! `tipsy`, `melee_enchant`, `potion_delay`, `blind`/`blackout`/`no_items`/
+//! `cursed`, the `stat_*`/crit deltas and `immune_*` — is a witness-only
+//! record of the C# arm that NO production code reads. The live twins are
+//! the `player.rs` inline match (`:12936-12948` mount re-affirm,
+//! `:14479-14532` WellFed/Webbed), `buff_effects_status.rs` (the live
+//! Shimmering/Werewolf/feed/hunger chain) and `buff_effects_accessory.rs`
+//! (the pet spawns, the 152 lantern, the Rabid roll and the flasks). Do NOT
+//! add a fold for those here — it would double-grant a second time.
+//!
+//! Nothing here touches `BuffSlots` — the timer engine (`buffs.rs`) is
+//! untouched.
 //!
 //! RNG: the only draw in the block is Rabid (148)'s `Main.rand` triple
 //! (`Player.cs:11324-11327`); it rides the caller's `UnifiedRandom` in the
 //! exact C# order — `Next(1200)`, then (on 0) `Next(6)`, then `Next(60,100)`.
+//! 148 is not dispatched, so that stream is consumed only by the witness
+//! test; the live Rabid roll is `buff_effects_accessory.rs`.
+//!
 
 use tr_core::unified_random::UnifiedRandom;
 
@@ -56,8 +77,11 @@ pub struct MiscEffectContext<'a> {
 
 /// The `Player` pet/light-pet flag fields the block's arms set. One variant
 /// per C# field name (the `ref bool` argument of
-/// `BuffHandle_SpawnPetIfNeededAndSetTime`, `Player.cs:12227`); the wiring
-/// step maps each onto the live `Player` field.
+/// `BuffHandle_SpawnPetIfNeededAndSetTime`, `Player.cs:12227`). WITNESS-ONLY:
+/// nothing folds these onto a live field — the live pets ride
+/// `Player::pet_flags` (indexed by pet projectile id) in
+/// `buff_effects_accessory.rs`, and 152 owns the dedicated
+/// `Player.magic_lantern` bool there (`Player.cs:11447`), not a pet flag.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum PetFlag {
     LightOrb,                   // 19, `Player.cs:11008`
@@ -122,7 +146,6 @@ pub enum PetFlag {
     GreenFairy,                 // `:11295`
     Bunny,                      // 40, `:11310`
     Penguin,                    // 41, `:11358`
-    MagicLantern,               // 152, `:11372`
     Puppy,                      // 91, `:11381`
     Grinch,                     // 92, `:11395`
     BlackCat,                   // 84, `:11409`
@@ -153,6 +176,14 @@ pub enum PetFlag {
 /// (`Player.cs:11005-11252`, `:11355-11706`) or the inline copy of that
 /// helper (`buffTime[j] = 18000; flag = true; spawn if count == 0`). The
 /// helper's default `buffTimeToGive` is 18000 (`:12227`).
+///
+/// WITNESS-ONLY / not dispatched: every row here is a faithful trace of the
+/// C# arm, but `MISC_DISPATCH` never contains a pet id, so no production
+/// code reads `pet_flags`/`pet_spawns`. The live spawns are
+/// `buff_effects_accessory.rs` (`PET_BUFF_ARMS`, same ids).
+/// 152 (Magic Lantern) is NOT a row: the C# arm sets the dedicated
+/// `magicLantern` bool (`Player.cs:11447`) and owns no pet flag, so it lives
+/// in `buff_effects_accessory.rs:356-` with `Player.magic_lantern`.
 pub const PET_ARMS: &[(i32, u16, PetFlag)] = &[
     (19, 18, PetFlag::LightOrb),                    // `Player.cs:11005-11018`
     (155, 500, PetFlag::CrimsonHeart),              // `:11019-11032`
@@ -213,7 +244,6 @@ pub const PET_ARMS: &[(i32, u16, PetFlag)] = &[
     (190, 650, PetFlag::SuspiciouslookingTentacle), // `:11254-11267`
     (40, 111, PetFlag::Bunny),                      // `:11307-11320`
     (41, 112, PetFlag::Penguin),                    // `:11355-11368`
-    (152, 492, PetFlag::MagicLantern),              // `:11369-11377` (`== 0` gate)
     (91, 334, PetFlag::Puppy),                      // `:11378-11391`
     (92, 353, PetFlag::Grinch),                     // `:11392-11405`
     (84, 319, PetFlag::BlackCat),                   // `:11406-11419`
@@ -241,6 +271,10 @@ pub const PET_ARMS: &[(i32, u16, PetFlag)] = &[
 /// One tick's accumulated writes of the mount/pet/misc block. Flags OR,
 /// stats ADD per slot exactly like the C# chain; the `Option` setters are
 /// assignments (`buffTime[j] = …`, `meleeEnchant = …`).
+///
+/// Only `buff_time_set`, the DoT flags (`:11707-11783`) and `delete_buff`
+/// have a live reader (`apply_misc_slot`); every other field below is a
+/// witness-only record of the C# arm (module header, "LIVE SURFACE").
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct MiscEffects {
     /// `DelBuff(j)` (`:11744`, `:11797`, `:11823`, `:11907`).
@@ -578,10 +612,13 @@ fn apply_hunger_arm(e: &mut MiscEffects, starving: bool) {
 
 /// One arm of the `UpdateBuffs` mount/pet/misc block. Returns `true` when
 /// the id is handled (the caller's `else if` chain stops), `false` for ids
-/// outside this wave's range — the dispatch hook the `player.rs` scan wires
-/// per active slot, in slot order. `buff_time` is the slot's CURRENT time
-/// (after the timer head's decrement, `:9871-9874`); the Werewolf delete
-/// sets `rescan_slot` for the C# `j--` (`:11908`).
+/// outside this wave's range. Its ONLY caller is `buff_frame_wiring.rs:320`
+/// and it runs for the `MISC_DISPATCH` ids only — so in production the arms
+/// below the DoT tail (mount/pet/fairy/341/Rabid/Shimmering/Webbed/Werewolf/
+/// fed/flask) never fire; they are kept as C#-faithful witnesses and their
+/// live twins are named in the module header. `buff_time` is the slot's
+/// CURRENT time (after the timer head's decrement, `:9871-9874`); the
+/// Werewolf delete sets `rescan_slot` for the C# `j--` (`:11908`).
 pub fn apply_misc_effect_arm(
     e: &mut MiscEffects,
     ctx: &MiscEffectContext,
@@ -1195,7 +1232,10 @@ mod tests {
         let c = counts();
         let mut e = MiscEffects::default();
         let mut rng = UnifiedRandom::new(1);
-        for buff in [0, 1, 2, 14, 46, 59, 110, 156, 216, 999] {
+        // 152 (Magic Lantern) is owned by `buff_effects_accessory.rs:356-`
+        // (`magicLantern` bool + proj 492, `Player.cs:11447`), so this table
+        // must fall through for it.
+        for buff in [0, 1, 2, 14, 46, 59, 110, 152, 156, 216, 999] {
             assert!(
                 !apply_misc_effect_arm(&mut e, &ctx(&c), &mut rng, buff, 5),
                 "buff {buff} must fall through"

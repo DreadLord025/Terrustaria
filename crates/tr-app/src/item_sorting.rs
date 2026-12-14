@@ -25,9 +25,10 @@
 //!   `setup_whitelists_covers_every_item` test asserts the same invariant.
 //! * `withFeedback` drives `ItemSlot.SetGlow` (`:1584-1587`); the resulting
 //!   order is identical without it. Both the chest path and the
-//!   player-inventory path (`sort_inventory`) now return the glow pairs for
-//!   the caller's `slot_glow` (the inventory arm passes `chest = false`);
-//!   the ammo-row glow remains unported (B4).
+//!   player-inventory path (`sort_inventory`) return the glow pairs for the
+//!   caller's `slot_glow` (the inventory arm passes `chest = false`), and
+//!   `FillAmmoFromInventory`'s four `SetGlow(i, 0.31f)` arm calls (`:1639`)
+//!   ride the same vector ahead of the Sort feedback.
 
 use std::cmp::Ordering;
 use std::sync::OnceLock;
@@ -36,8 +37,9 @@ use crate::buffs;
 use crate::item::{ItemSlot, EMPTY_SLOT};
 use crate::itemdata::ItemDef;
 use crate::lang;
+use crate::projectile_id::is_hook_projectile;
 use crate::sortdata::{
-    IntSet, IS_BASIC_FISH, IS_FISHING_CRATE, IS_FOOD, MOUNT_CART, PROJ_HOOK,
+    IntSet, IS_BASIC_FISH, IS_FISHING_CRATE, IS_FOOD, MOUNT_CART,
     SORTING_PRIORITY_EXTRACTIBLES, SORTING_PRIORITY_FOOD_BUFFS, SORTING_PRIORITY_MATERIALS,
     SORTING_PRIORITY_MISC_ACORNS, SORTING_PRIORITY_MISC_BOSS_BAGS, SORTING_PRIORITY_MISC_GEMS,
     SORTING_PRIORITY_MISC_HERBS_AND_SEEDS, SORTING_PRIORITY_MISC_IMPORTANTS,
@@ -425,7 +427,12 @@ static SETUP_LAYERS: [Layer; 52] = [
     // 22 — Equip - Grapple (`:620-638`)
     Layer {
         name: "Equip - Grapple",
-        filter: |s| PROJ_HOOK.get(def(s.kind).projectile.unwrap_or(0)),
+        filter: |s| {
+            // `Main.projHook` is the `Projectile.aiStyle == 7` set
+            // (`Main.cs:6905-6907`); read the aiStyle-7 predicate, not the
+            // stale hand table (a13-equip-01-1).
+            is_hook_projectile(def(s.kind).projectile.unwrap_or(0) as i32)
+        },
         compare: |a, b| {
             let (da, db) = (def(a.kind), def(b.kind));
             db.rare.cmp(&da.rare).then(a.kind.cmp(&b.kind))
@@ -1144,13 +1151,19 @@ fn coins_split(count: i64) -> [i64; 4] {
     out
 }
 
-/// `ItemSorting.SortCoins` (`ItemSorting.cs:1770-1879`): consolidate every
+/// `ItemSorting.SortCoins` (`ItemSorting.cs:1715-1820`): consolidate every
 /// coin stack into the fewest stacks, coin rows first then the grid; the
 /// 100-iteration guard's overflow tail `QuickSpawnItem`s the remainder
-/// (`:1870-1876`). Returns the overflow spawns as `(kind, count)` pairs for
+/// (`:1811-1817`). Returns the overflow spawns as `(kind, count)` pairs for
 /// the caller to drop at the player's centre (`Player.QuickSpawnItem` →
-/// `GetOrDropItem`, `Player.cs:7187-7200`). The Coin Gun 905 gate is the
-/// caller's (`SortInventory`, `:1620`).
+/// `GetOrDropItem`, `Player.cs:7180-7187`). The Coin Gun 905 gate is the
+/// caller's (`SortInventory`, `:1564`).
+///
+/// The clear pass (`:1749-1755`) is `TurnToAir`, which also clears the item's
+/// `favorited` bit (`SetDefaults(0)` → `ResetStats`, `Item.cs:42080`, `:41237`);
+/// the port's `EMPTY_SLOT` cannot reach `App.favorite_slots`, so the caller owns
+/// that half (`app/clicks.rs::sort_inventory_click` records the coin indexes
+/// before the sort and prunes `favorite_slots`, a09-IS04-1).
 fn sort_coins(inv: &mut InvView<'_>) -> Vec<(u16, u32)> {
     let count = coins_count(inv);
     let common_max = crate::item::COMMON_MAX_STACK as i64; // 9999
@@ -1239,8 +1252,71 @@ fn sort_coins(inv: &mut InvView<'_>) -> Vec<(u16, u32)> {
     overflow
 }
 
-/// `ItemSorting.RefillItemStack` (`ItemSorting.cs:1881-1911`): pull same-type
+/// `Player.DoCoins` (`Player.cs:39635-39651`): a copper/silver/gold stack that
+/// has just reached exactly 100 upgrades to ONE of the next tier and that unit
+/// merges into the first other slot of the new tier below 54 with room. The
+/// C# loop keeps walking after the `TurnToAir`, but `inventory[i].type` is 0 by
+/// then, so no further slot can match — the first match is the only one.
+fn do_coins(inv: &mut InvView<'_>, i: usize) {
+    let s = *inv.get(i);
+    if s.count != 100 || !(71..=73).contains(&s.kind) {
+        return;
+    }
+    let kind = s.kind + 1;
+    inv.set(i, ItemSlot { kind, name: crate::registry::name(kind), count: 1, prefix: 0 });
+    for j in 0..54 {
+        let jk = inv.get(j).kind;
+        if jk == kind && j != i && inv.get(j).count < def(jk).max_stack {
+            let n = inv.get(j).count + 1;
+            inv.set(j, ItemSlot { kind: jk, name: crate::registry::name(jk), count: n, prefix: 0 });
+            inv.set(i, EMPTY_SLOT);
+            do_coins(inv, j);
+            break;
+        }
+    }
+}
+
+/// `Player.GetItem`'s coin arm for the `SortCoins` overflow tail
+/// (`Player.cs:39719-39789`): `num = 54`, `num2 = -4`, so the occupied merge
+/// walks the coin rows 50..54 first and then the grid 0..50
+/// (`GetItem_FillIntoOccupiedSlot`, `:39875-39914`, with `DoCoins(i)` after
+/// every fill, `:39893`), and the empty-slot fill scans 53 down to 0
+/// (`:39776-39782`). Returns the remainder `GetOrDropItem` would spawn
+/// (`:39800-39806`).
+fn deposit_coin_overflow(inv: &mut InvView<'_>, kind: u16, count: u32) -> u32 {
+    let max = def(kind).max_stack;
+    let mut left = count;
+    // The occupied merge (`num2 = -4 .. 50` → slots 50..54 then 0..50).
+    for i in (50..54).chain(0..50) {
+        if left == 0 {
+            return 0;
+        }
+        let s = *inv.get(i);
+        if s.kind == kind && s.prefix == 0 && s.count < max {
+            let moved = left.min(max - s.count);
+            inv.set(i, ItemSlot { kind, name: crate::registry::name(kind), count: s.count + moved, prefix: 0 });
+            left -= moved;
+            do_coins(inv, i);
+        }
+    }
+    if left == 0 {
+        return 0;
+    }
+    // The empty fill, descending 53..0 (`:39776-39782`).
+    for i in (0..54).rev() {
+        if is_empty(inv.get(i)) {
+            inv.set(i, ItemSlot { kind, name: crate::registry::name(kind), count: left, prefix: 0 });
+            return 0;
+        }
+    }
+    left
+}
+
+/// `ItemSorting.RefillItemStack` (`ItemSorting.cs:1822-1852`): pull same-type
 /// non-favorited stacks from `[start, end)` into `target` up to its maxStack.
+/// The C# passes `itemToRefill` by reference, so when the loop reaches the
+/// target slot itself the `+= num2` / `-= num2` pair is a net no-op that only
+/// spends `num` (`:1839-1841`) — mirrored here instead of losing the count.
 fn refill_item_stack(inv: &mut InvView<'_>, target: usize, start: usize, end: usize, fav: &dyn Fn(usize) -> bool) {
     let kind = inv.get(target).kind;
     let max = def(kind).max_stack;
@@ -1250,6 +1326,17 @@ fn refill_item_stack(inv: &mut InvView<'_>, target: usize, start: usize, end: us
     }
     for i in start..end {
         let s = *inv.get(i);
+        if i == target {
+            // The C# self-reference (`itemToRefill` == `inv[i]`): same writes
+            // cancel, only `num` shrinks. The `!favorited` term gates it too.
+            if !fav(i) {
+                room = room.saturating_sub(s.count.min(room));
+                if room == 0 {
+                    break;
+                }
+            }
+            continue;
+        }
         if s.count >= 1 && s.kind == kind && !fav(i) {
             let take = s.count.min(room);
             room -= take;
@@ -1299,15 +1386,19 @@ fn clear_ammo_slot_spaces(inv: &mut InvView<'_>, fav: &dyn Fn(usize) -> bool) {
     }
 }
 
-/// `ItemSorting.FillAmmoFromInventory` (`ItemSorting.cs:1688-1748`): refill the
+/// `ItemSorting.FillAmmoFromInventory` (`ItemSorting.cs:1632-1692`): refill the
 /// occupied ammo stacks from the grid, then fill the empty ammo rows — first
 /// with grid stacks of an already-accepted ammo type, then with any
 /// `FitsAmmoSlot` kind. The C# arms `ItemSlot.SetGlow(i, 0.31f, chest: false)`
-/// on the four ammo rows (`:1695`); that emission is not wired yet (B4).
-fn fill_ammo_from_inventory(inv: &mut InvView<'_>, fav: &dyn Fn(usize) -> bool) {
+/// on the four ammo rows (`:1639`); the pairs ride the returned vector so the
+/// caller's `slot_glow` can arm them with `chest = false`.
+fn fill_ammo_from_inventory(inv: &mut InvView<'_>, fav: &dyn Fn(usize) -> bool) -> Vec<(usize, f32)> {
     let mut accepted: Vec<u16> = Vec::new();
     let mut empty: Vec<usize> = Vec::new();
+    let mut glow: Vec<(usize, f32)> = Vec::with_capacity(4);
     for i in 54..58 {
+        // `:1639` — the glow is the first statement of the ammo-row loop.
+        glow.push((i, 0.31));
         let s = *inv.get(i);
         if is_empty(&s) {
             empty.push(i);
@@ -1319,9 +1410,9 @@ fn fill_ammo_from_inventory(inv: &mut InvView<'_>, fav: &dyn Fn(usize) -> bool) 
         }
     }
     if empty.is_empty() {
-        return;
+        return glow;
     }
-    // Pass 1 (`:1714-1728`): grid stacks of an accepted type.
+    // Pass 1 (`:1661-1671`): grid stacks of an accepted type.
     for j in 0..50 {
         let s = *inv.get(j);
         if s.count >= 1
@@ -1333,14 +1424,14 @@ fn fill_ammo_from_inventory(inv: &mut InvView<'_>, fav: &dyn Fn(usize) -> bool) 
             inv.swap(j, num);
             refill_item_stack(inv, num, 0, 50, fav);
             if empty.is_empty() {
-                break;
+                return glow;
             }
         }
     }
     if empty.is_empty() {
-        return;
+        return glow;
     }
-    // Pass 2 (`:1733-1747`): any FitsAmmoSlot kind.
+    // Pass 2 (`:1677-1691`): any FitsAmmoSlot kind.
     for k in 0..50 {
         let s = *inv.get(k);
         if s.count >= 1
@@ -1352,25 +1443,29 @@ fn fill_ammo_from_inventory(inv: &mut InvView<'_>, fav: &dyn Fn(usize) -> bool) 
             inv.swap(k, num);
             refill_item_stack(inv, num, 0, 50, fav);
             if empty.is_empty() {
-                break;
+                return glow;
             }
         }
     }
+    glow
 }
 
-/// `ItemSorting.SortAmmo` (`ItemSorting.cs:1682-1686`).
-fn sort_ammo(inv: &mut InvView<'_>, fav: &dyn Fn(usize) -> bool) {
+/// `ItemSorting.SortAmmo` (`ItemSorting.cs:1626-1630`): the clear pass then the
+/// fill pass; the fill's four-row glow vector passes through.
+fn sort_ammo(inv: &mut InvView<'_>, fav: &dyn Fn(usize) -> bool) -> Vec<(usize, f32)> {
     clear_ammo_slot_spaces(inv, fav);
-    fill_ammo_from_inventory(inv, fav);
+    fill_ammo_from_inventory(inv, fav)
 }
 
-/// `ItemSorting.SortInventory` (`ItemSorting.cs:1616-1627`) — the player Sort
+/// `ItemSorting.SortInventory` (`ItemSorting.cs:1560-1571`) — the player Sort
 /// button (`Main.cs:41886`). The `HasLockedInventory` gate is the caller's;
 /// `HasItem(905)` (the Coin Gun) suppresses the coin consolidation. The grid
 /// sort ignores the hotbar 0..9 and the coin/ammo rows 50..57 (`:1625`), so
-/// only the storage rows 10..49 reorder. Returns the coin-overflow spawns and
-/// the `withFeedback` glow pairs (`ItemSlot.SetGlow`, `ItemSorting.cs:1584-1586`)
-/// for the caller to arm on `slot_glow` with `chest = false` (F6).
+/// only the storage rows 10..49 reorder. Returns the coin-overflow spawns that
+/// did not fit (the caller's `GetOrDropItem` world drop) and the glow pairs —
+/// the ammo-row `0.31` arm calls (`:1639`) first, then the `withFeedback` Sort
+/// pairs (`:1584-1586`) — for the caller to arm on `slot_glow` with
+/// `chest = false` (F6).
 pub fn sort_inventory(
     grid: &mut [ItemSlot; crate::item::INV],
     coins: &mut [ItemSlot; crate::inv::COINS],
@@ -1382,14 +1477,24 @@ pub fn sort_inventory(
     let mut inv = InvView { grid, coins, ammo };
     let mut overflow = Vec::new();
     if !has_coin_gun {
-        overflow = sort_coins(&mut inv);
+        // The `QuickSpawnItem` overflow tail (`ItemSorting.cs:1811-1817`) runs
+        // inside `SortCoins`, i.e. BEFORE `SortAmmo`/`Sort` (`:1566-1569`), and
+        // its `GetItem` (`Player.cs:39719-39789`) deposits the coins straight
+        // back into the coin rows/grid — so whatever fits is sorted with the
+        // rest. Only the true remainder goes back to the caller (a world drop).
+        for (kind, count) in sort_coins(&mut inv) {
+            let left = deposit_coin_overflow(&mut inv, kind, count);
+            if left > 0 {
+                overflow.push((kind, left));
+            }
+        }
     }
-    sort_ammo(&mut inv, fav);
+    let mut glow = sort_ammo(&mut inv, fav);
     // The grid sort over the storage rows only: build a 50-slot view with the
     // hotbar/coin/ammo rows ignored. The C# passes the whole 59-slot array with
     // ignoreSlots {0..9, 50..58}; the port sorts the grid slice with {0..9}.
     let ignore: Vec<usize> = (0..10).collect();
-    let glow = sort_fav(inv.grid, &ignore, true, mult, &|i| fav(i));
+    glow.extend(sort_fav(inv.grid, &ignore, true, mult, &|i| fav(i)));
     (overflow, glow)
 }
 
@@ -1427,6 +1532,80 @@ mod tests {
         assert_eq!(inv.get(50).count, 1);
         assert_eq!(inv.get(51).kind, 71);
         assert_eq!(inv.get(51).count, 50);
+    }
+
+    /// The `FillAmmoFromInventory` glow (`ItemSorting.cs:1639`): every ammo row
+    /// arms `ItemSlot.SetGlow(i, 0.31f, chest: false)` at the head of the loop,
+    /// ahead of the Sort feedback pairs.
+    #[test]
+    fn w4_drain_sort_inventory_arms_the_ammo_row_glow() {
+        let mut grid = [EMPTY_SLOT; crate::item::INV];
+        let mut coins = [EMPTY_SLOT; crate::inv::COINS];
+        let mut ammo = [EMPTY_SLOT; crate::inv::AMMO];
+        grid[10] = slot(2, 30);
+        let (_overflow, glow) =
+            sort_inventory(&mut grid, &mut coins, &mut ammo, &|_| false, false, [1.0; 4]);
+        for i in 54..58 {
+            assert!(glow.contains(&(i, 0.31)), "ammo row {i} must arm the 0.31 glow");
+        }
+    }
+
+    /// `RefillItemStack` passes the target by reference (`ItemSorting.cs:1822-1852`):
+    /// reaching its own slot is a net no-op that only spends `num`, not a stack
+    /// loss (the `+= num2` / `-= num2` pair cancels on the same Item).
+    #[test]
+    fn w4_drain_refill_item_stack_self_target_is_a_no_op() {
+        let mut grid = [EMPTY_SLOT; crate::item::INV];
+        let mut coins = [EMPTY_SLOT; crate::inv::COINS];
+        let mut ammo = [EMPTY_SLOT; crate::inv::AMMO];
+        ammo[0] = slot(2, 10);
+        let mut inv = InvView { grid: &mut grid, coins: &mut coins, ammo: &mut ammo };
+        refill_item_stack(&mut inv, 54, 54, 58, &|_| false);
+        assert_eq!(inv.get(54).kind, 2);
+        assert_eq!(inv.get(54).count, 10, "the self slot kept its stack");
+    }
+
+    /// The overflow tail's `GetItem` coin arm (`Player.cs:39719-39789`,
+    /// `num2 = -4` / `num = 54`): the occupied merge walks the coin rows 50..54
+    /// before the grid, and the empty fill scans 53 down to 0 (never the ammo
+    /// rows).
+    #[test]
+    fn w4_drain_coin_overflow_merges_then_fills_coin_rows_first() {
+        let mut grid = [EMPTY_SLOT; crate::item::INV];
+        let mut coins = [EMPTY_SLOT; crate::inv::COINS];
+        let mut ammo = [EMPTY_SLOT; crate::inv::AMMO];
+        grid[3] = slot(71, 90);
+        {
+            let mut inv = InvView { grid: &mut grid, coins: &mut coins, ammo: &mut ammo };
+            assert_eq!(deposit_coin_overflow(&mut inv, 71, 5), 0, "all five merged");
+            assert_eq!(inv.get(3).count, 95);
+            // No silver stack anywhere: the empty fill takes the top coin row
+            // (index 53 = the fourth coin slot).
+            assert_eq!(deposit_coin_overflow(&mut inv, 72, 7), 0);
+            // `Item.Name` is `Lang.GetItemNameValue(type)` (`Item.cs:331`;
+            // `_nameOverride` is null for coins — `ResetStats` clears it,
+            // `:41214`), so a live coin slot's name is the lang entry, not "".
+            // The empty fill assigns the whole item (`inventory[i] = returnItem`,
+            // `Player.cs:39951`), so the slot is a normal silver-coin item.
+            assert_eq!(
+                *inv.get(53),
+                ItemSlot {
+                    kind: 72,
+                    name: crate::registry::name(72),
+                    count: 7,
+                    prefix: 0,
+                },
+                "the empty fill put a silver stack in coin row 53, named per Item.Name"
+            );
+        }
+        // Every grid/coin slot full at max: the ammo rows are outside
+        // `GetItem`'s `num = 54` scan, so the remainder is a world drop.
+        let mut grid = [slot(71, 100); crate::item::INV];
+        let mut coins = [slot(71, 100); crate::inv::COINS];
+        {
+            let mut inv = InvView { grid: &mut grid, coins: &mut coins, ammo: &mut ammo };
+            assert_eq!(deposit_coin_overflow(&mut inv, 71, 5), 5);
+        }
     }
 
     /// `SortCoins` bails when the occupied coin slots are fewer than the

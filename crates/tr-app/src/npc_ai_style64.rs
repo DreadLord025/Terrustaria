@@ -1,7 +1,7 @@
 //! S1-D-3 (aiStyle-64) — the firefly family, `NPC.AI`'s
 //! `else if (this.aiStyle == 64)` block (`NPC.cs:34019-34248`), ported 1:1
-//! as a PURE velocity machine (code-only mode: no compiler/tests were run
-//! on this branch; the witness tests below are written, not executed).
+//! as a PURE velocity machine (the witnesses below are a normal
+//! `#[cfg(test)]` module and run with the crate's tests).
 //!
 //! Family identity, verified from the C# `SetDefaults` census (the four
 //! `this.aiStyle = 64;` rows in `NPC.cs`; NOT the projectile family —
@@ -34,16 +34,14 @@
 //! (the sim at the slot turn, the solo wrapper via `wants_ai_light`).
 //! The integration tail is `Npc::ai_064_integrate` (the dead-band snap +
 //! the noTileCollide/`UpdateCollision` split, `NPC.cs:90473-90503`).
-//! The port has no `NpcKind` for the 355/358/654 trio yet (W4-c7's kind
-//! wave), so those three stay UNWIRED; the Shimmerfly 677 landed with
-//! **W4-c9 (2026-11-21)** — `NpcKind::Shimmerfly` claims the kind-gated
-//! aiStyle-64 axis arm (`npc.rs::ai_064_shimmerfly`): the sim pre-pass
-//! stamps the slot-ordered threat views (`shimmerfly_threat_views`),
-//! the solo path runs the scan over the empty list (the style75 solo
-//! fold), and the noGravity/noTileCollide tail is the raw integration.
-//! The wiring step for the trio adds their kinds + the glow feed.
-//! (W4-g62 adopts the c9 rowing + wiring verbatim for the TRAILCACHE
-//! WIDENING's 677→60 row — the merge dedupes.)
+//! All four kinds are WIRED through the kind-less `else if style == 64`
+//! pool branch above — W4-c7's kind wave landed the 355/358/654 trio on
+//! the same pass as the Shimmerfly 677. The sim pre-pass stamps the
+//! slot-ordered threat views (`shimmerfly_threat_views`), the solo path
+//! runs the scan over the empty list (the style75 solo fold), and the
+//! noGravity/noTileCollide tail is the raw integration.
+//! (W4-g62 adopts the c9 rowing for the TRAILCACHE WIDENING's 677→60
+//! row — the merge dedupes.)
 //! W4-c9's kind-gated Shimmerfly arm + `shimmerfly_threat_views`
 //! pre-pass DEDUPED to this routing at the batch-E merge (keep-one,
 //! research/349 §5); c9's shimmer Transform(677) wiring survives on
@@ -74,11 +72,13 @@
 //!   the behaviour). The firefly itself is in the C# loop but its
 //!   `damage == 0` excludes it (`:34123`); the caller may include or drop
 //!   its own view — both are byte-identical.
-//! * `Main.tileSolid[type]` is the RUNTIME table: `WorldGen.cs:15714`
-//!   clears `[192]` (living-tree leaves) after generation, so the scan
-//!   excludes 192 (the `collision.rs::solid_kind` precedent). Platforms
-//!   are `tileSolidTop`, NOT `tileSolid` — they do not bounce a firefly;
-//!   liquid does (`:34197`'s `|| liquid > 0`, the down-scan only).
+//! * `Main.tileSolid[type]` is the RUNTIME table: `SmoothWorld` clears
+//!   `[192]` (living-tree leaves, `WorldGen.cs:16708`) but the later
+//!   `Piles` pass restores it (`:19609`), so 192 IS solid at runtime —
+//!   the scan includes it (the `collision.rs::solid_kind` precedent,
+//!   `TILE_SOLID` verbatim). Platforms are `tileSolidTop`, NOT
+//!   `tileSolid` — they do not bounce a firefly; liquid does (`:34197`'s
+//!   `|| liquid > 0`, the down-scan only).
 //!
 //! ## Faithfulness traps kept (each witnessed below)
 //!
@@ -136,8 +136,6 @@
 //! stream; the witnesses mirror the cited `Next` calls on a cloned
 //! stream and compare state (`PartialEq`), so a drifted order or a
 //! skipped draw fails by construction.
-
-#![allow(dead_code)] // WIRED by W4-c7 (the pool pass + axis 64); the witnesses stay as the audit cross-check
 
 use crate::npc::Npc;
 use crate::npc_target::{target_closest, TargetCandidate, NO_TARGET};
@@ -213,12 +211,13 @@ fn in_world2(world: &World, x: i32, y: i32) -> bool {
 }
 
 /// The arm's `Main.tileSolid[type]` read — the RUNTIME table: the
-/// generated `TILE_SOLID` minus the living-tree leaves (192) that
-/// `WorldGen.cs:15714` clears after generation (the
-/// `collision.rs::solid_kind` precedent). `tileSolidTop` (platforms) is
-/// NOT in this set.
+/// generated `TILE_SOLID` verbatim. `SmoothWorld` clears the living-tree
+/// leaves (`WorldGen.cs:16708`, `tileSolid[192] = false`) but the later
+/// `Piles` pass restores them (`:19609`, `tileSolid[192] = true`), so 192
+/// IS solid at runtime (the `collision.rs::solid_kind` precedent).
+/// `tileSolidTop` (platforms) is NOT in this set.
 fn tile_solid_runtime(kind: u16) -> bool {
-    TILE_SOLID.has(kind) && kind != 192
+    TILE_SOLID.has(kind)
 }
 
 /// `Tile.nactive()` (`Tile.cs:240-247`): active AND not actuated-off
@@ -291,7 +290,7 @@ pub(crate) fn rect_distance(rx: i32, ry: i32, rw: i32, rh: i32, px: f32, py: f32
 /// The family entry — `NPC.AI`'s `else if (this.aiStyle == 64)`
 /// (`NPC.cs:34019-34248`). `ty` is the vanilla `NPC.type`; `npc` must
 /// carry the kind's `SetDefaults` box (10×10, or the Lightning Bug's
-/// 12×12) — until the kinds land, the caller pins it via
+/// 12×12) — a caller that drives a spare kind pins it via
 /// `size_override` (the tentacle precedent).
 pub fn ai_064_step(
     ty: i32,
@@ -609,7 +608,8 @@ pub fn ai_064_step(
 
 #[cfg(test)]
 mod tests {
-    //! Witness tests — WRITTEN, NOT RUN (code-only mode). Each pins one
+    //! Witness tests — a normal `#[cfg(test)]` module (they run with the
+    //! crate's tests). Each pins one
     //! C# branch against its citation; the RNG witnesses mirror the
     //! cited `Next` calls on a cloned `UnifiedRandom` and compare the
     //! stream state (`PartialEq`) so a drifted draw order fails by
@@ -637,11 +637,11 @@ mod tests {
         }
     }
 
-    /// A stand-in firefly body: no aiStyle-64 kind exists yet, so the
-    /// witnesses drive `ai_064_step(ty, ...)` on a spare kind with the
-    /// C#'s 10×10 box (`NPC.cs:13519-13520`) pinned via `size_override`
-    /// — the kinds themselves land at wiring. `ai[3]` pre-latched so
-    /// the scale draw stays out of the way unless a test wants it.
+    /// A stand-in firefly body: the witnesses drive `ai_064_step(ty, ...)`
+    /// on a spare kind with the C#'s 10×10 box (`NPC.cs:13519-13520`)
+    /// pinned via `size_override` (the four real kinds exist now; the
+    /// spare keeps the fixture minimal). `ai[3]` pre-latched so the
+    /// scale draw stays out of the way unless a test wants it.
     fn fly(x: f32, y: f32) -> Npc {
         let mut n = Npc::new(crate::npc::NpcKind::Slime, x, y, 1, 0.0);
         n.size_override = Some((10.0, 10.0));
@@ -941,6 +941,7 @@ mod tests {
         let players = [cand(1610.0, 1500.0)]; // right on top of the fly
         let mut n = fly(1600.0, 1500.0);
         n.local_ai[1] = 7.0;
+        n.vx = 4.0; // a non-zero seed so the 79/80 blend is observable
         let before_vx = n.vx;
         let mut rng = UnifiedRandom::new(2);
         ai_064_step(SHIMMERFLY, &mut n, &w, &ctx(&players, &[]), &mut rng);

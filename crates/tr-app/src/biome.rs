@@ -117,19 +117,57 @@ fn calculate_water_style_impl(
 /// `Main.DrawBG`. Delay is 60 frames when entering a forest style, 30 otherwise;
 /// after the switch `bgDelay` becomes -60 and holds a 60-frame cooldown.
 ///
-/// Remainder (W4-g70): the C#'s instant-swap arm (`Main.cs:64067-64073`) is not
-/// ported. It fires when both styles are forest AND
-/// `GetCurrentBackgroundOfStyle` matches (both slots resolve to the same
-/// `treeBG`), setting `instantBGTransitionCounter = 1` and returning. It needs
-/// the four tree styles threaded in and is transition-timing, not parallax.
+/// The C#'s instant-swap arm (`Main.cs:65793-65802`) lives in
+/// [`advance_bg_style_with_instant`]: gated on both styles forest
+/// (`SurfaceBackgroundID.Sets.IsForest`) AND
+/// `WorldGen.GetCurrentBackgroundOfStyle` equal (`WorldGen.cs:8044-8062`: slot
+/// 0→`treeBG1`, 10→`treeBG2`, 11→`treeBG3`, 12→`treeBG4`), it sets
+/// `instantBGTransitionCounter = 1` and returns, so the same-frame
+/// `instantBGTransitionCounter > 0` block (`Main.cs:65763-65768`) adopts the
+/// style with `backgroundLayerTransitionSpeed = 1f`. The handler only runs on
+/// `preferred != bgStyle` (`Main.cs:65719-65722`) — where the arm sits here.
 /// The forest slots 10/11/12 *are* preferred (`WorldGen.RandomizeTreeStyle`
-/// rolls real `treeX` bands for 4200/6400/8400 worlds), but the arm is still
-/// unreachable on generated worlds because `WorldGen.RandomizeBackgrounds`
-/// keeps `treeBG1..4` pairwise-distinct (`WorldGen.cs:7949-7964`, mirrored by
-/// `worldgen/bg_rolls.rs`), so two different forest styles never share a
-/// `treeBG`. It becomes live only for imported/edited worlds whose `treeBG`
-/// values collide.
+/// rolls real `treeX` bands for 4200/6400/8400 worlds), but on a generated
+/// world the arm stays unreachable because `WorldGen.RandomizeBackgrounds`
+/// keeps `treeBG1..4` pairwise-distinct (`WorldGen.cs:7895-7914`, mirrored by
+/// `worldgen/bg_rolls.rs`); it goes live on imported/edited worlds whose
+/// `treeBG` values collide.
+///
+/// [`advance_bg_style`] is the pre-a13 seam its single caller
+/// (`app::update_bg_visibility`, `app/mod.rs:3398`) still uses: it has no
+/// instant counter / tree slots, so it passes distinct stand-in slots and the
+/// instant arm stays unreachable — the remaining a13-mod-04-3 wiring half.
 pub(crate) fn advance_bg_style(style: &mut i32, delay: &mut i32, preferred: i32) {
+    let mut instant = 0;
+    advance_bg_style_with_instant(style, delay, preferred, &mut instant, [0, 1, 2, 3]);
+}
+
+/// `WorldGen.GetCurrentBackgroundOfStyle` (`WorldGen.cs:8044-8062`) for the
+/// four forest slots; every other style falls to the `-1` default (the instant
+/// arm is forest-gated before it reads this).
+fn current_bg_of_style(style: i32, forest_bgs: [i32; 4]) -> i32 {
+    match style {
+        0 => forest_bgs[0],
+        10 => forest_bgs[1],
+        11 => forest_bgs[2],
+        12 => forest_bgs[3],
+        _ => -1,
+    }
+}
+
+/// The full `DrawBG_HandleBackgroundTransition` port: the forest instant-swap
+/// arm (`Main.cs:65793-65802`) plus the delay path. `instant` is
+/// `Main.instantBGTransitionCounter` (`App::bg_instant`), `forest_bgs` is
+/// `WorldGen.treeBG1..4` (`World::forest_bg_styles`); the caller adopts a set
+/// counter on the same frame (`Main.cs:65763-65768`).
+#[allow(dead_code)] // caller swap at app/mod.rs:3398 is the a13-mod-04-3 remainder
+pub(crate) fn advance_bg_style_with_instant(
+    style: &mut i32,
+    delay: &mut i32,
+    preferred: i32,
+    instant: &mut i32,
+    forest_bgs: [i32; 4],
+) {
     // `SurfaceBackgroundID.Sets.IsForest`: 0 and the four forest set styles.
     fn is_forest(style: i32) -> bool {
         matches!(style, 0 | 10 | 11 | 12)
@@ -137,6 +175,15 @@ pub(crate) fn advance_bg_style(style: &mut i32, delay: &mut i32, preferred: i32)
     if *delay < 0 {
         *delay += 1;
     } else if preferred != *style {
+        // `Main.cs:65791-65802` — both forest with the same current background
+        // means the swap is instant; the delay never accrues.
+        if is_forest(*style)
+            && is_forest(preferred)
+            && current_bg_of_style(*style, forest_bgs) == current_bg_of_style(preferred, forest_bgs)
+        {
+            *instant = 1;
+            return;
+        }
         let new_is_forest = is_forest(preferred);
         let wait = if new_is_forest { 60 } else { 30 };
         *delay += 1;
@@ -509,6 +556,25 @@ mod bg_transition_tests {
             advance_bg_style(&mut style, &mut delay, 0);
         }
         assert_eq!(style, 0);
+    }
+
+    #[test]
+    fn colliding_tree_bg_slots_swap_a_forest_style_instantly() {
+        // `Main.cs:65793-65802`: both styles forest AND the same
+        // `GetCurrentBackgroundOfStyle` → `instantBGTransitionCounter = 1`,
+        // no delay accrued. Slots 1 and 2 collide (an imported/edited world).
+        let (mut style, mut delay, mut instant) = (10, 0, 0);
+        advance_bg_style_with_instant(&mut style, &mut delay, 11, &mut instant, [3, 7, 7, 9]);
+        assert_eq!((style, delay, instant), (10, 0, 1));
+    }
+
+    #[test]
+    fn distinct_tree_bg_slots_keep_the_forest_delay() {
+        // The generated-world case: `treeBG1..4` are pairwise distinct
+        // (`WorldGen.cs:7895-7914`), so 10 → 11 waits the 60 frames.
+        let (mut style, mut delay, mut instant) = (10, 0, 0);
+        advance_bg_style_with_instant(&mut style, &mut delay, 11, &mut instant, [3, 4, 7, 9]);
+        assert_eq!((style, delay, instant), (10, 1, 0));
     }
 
     #[test]

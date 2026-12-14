@@ -23,6 +23,8 @@ use std::collections::BTreeMap;
 
 use tr_core::bestiary;
 
+use crate::app::netmodules::ModuleBody;
+
 /// `Item.CommonMaxStack` (`Item.cs:49966`) — the claimable-banner cap
 /// (`AddNPCKillBy`'s `claimableBanners[num] < Item.CommonMaxStack` gate,
 /// `BannerSystem.cs:243`). The port's `crate::item::COMMON_MAX_STACK` is the
@@ -513,13 +515,32 @@ pub fn banner_buff_for(
 
 /// `BannerSystem.RequestBannerClaim` (`BannerSystem.cs:280-284`): the client
 /// half of a claim — `FakeCursorItem.Add(BannerToItem(banner), amount)` arms
-/// the pending-claim cursor overlay, then the request goes to the server (the
-/// port's single-player loopback applies the server half immediately, see
-/// [`claim_banner`]). The `SoundEngine.PlaySound(7)` grab cue rides the
-/// caller (`BannerClaimingUI.SendRequestForBanner`, `BannerClaimingUI.cs`).
+/// the pending-claim cursor overlay, then
+/// `NetManager.Instance.SendToServerOrLoopback(WriteClaimRequest(...))`
+/// (`:283`) sends the request. A multiplayer client sends the module-11
+/// `ClaimRequest` to the host and waits for the reply (applied by
+/// [`handle_banner_claim_response`]); the host/offline loopback applies the
+/// server half immediately (see [`claim_banner`]). The
+/// `SoundEngine.PlaySound(7)` grab cue rides the caller
+/// (`BannerClaimingUI.SendRequestForBanner`, `BannerClaimingUI.cs`).
 pub fn request_banner_claim(app: &mut crate::app::App, banner: i32, amount: u16) {
     let item = bestiary::banner_to_item(banner);
     app.fake_cursor.add(item, amount as i32, 0);
+    // `SendToServerOrLoopback`: a client packetizes the claim (the C#
+    // `NetBannersModule.WriteClaimRequest`, `:50-57`); the host arm
+    // (`netmodules.rs`) runs `HandleBannerClaimRequest` and answers with
+    // `ClaimResponse`, which [`handle_banner_claim_response`] applies.
+    if let crate::app::NetRole::Client(_) = &app.net {
+        app.send_module(
+            crate::app::netmodules::module_id::BANNERS,
+            &crate::app::netmodules::BannerMessage::ClaimRequest {
+                banner: banner as i16,
+                amount,
+            }
+            .encode(),
+        );
+        return;
+    }
     // The loopback: the server half runs, then only the GRANTED response
     // loops back (the C# `SendToServerOrLoopback` + `SendToClientOrLoopback`,
     // `BannerSystem.cs:283,318`). The refused remainder leaves through the

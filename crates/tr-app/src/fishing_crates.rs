@@ -24,9 +24,11 @@
 //!
 //! ## The recorded quirks (kept verbatim)
 //!
-//! - The Wooden bar pick draws `Next(4)` but its switch maps SIX cases
-//!   (`Player.cs:8111-8126`) — cases 2/3 (11/700) are dead, only
-//!   12/699 ever land before the hardmode re-pick.
+//! - The Wooden bar pick draws `Next(4)` over FOUR live cases
+//!   (`Player.cs:8118-8133`: 12/699/11/700), then the
+//!   `(Next(2) == 0) & flag` re-pick (`:8134-8146`). The dead-case switch
+//!   is the wooden ORE arm (`Player.cs:8153-8180`): `Next(4)` over eight
+//!   cases — 4..7 (21/705/19/706) are unreachable.
 //! - The Wooden bar pick's hardmode re-pick draws `Next(2)` INSIDE the
 //!   `(Next(2) == 0) & flag` gate — a miss consumes NO pick draw
 //!   (`:8127-8139`), unlike the iron/golden gates.
@@ -45,14 +47,16 @@
 //!   (the grant is the fixed 3017/906).
 //! - The Ocean weapon arm draws `Next(4)` BEFORE the 1/10 Water Bolt
 //!   gate (`:8601-8602`) — the pick draw happens even when 863 lands.
-//! - `WorldGen.Skyblock.lowTiles` (`:9153`) is the gen-time active-tile
-//!   census (`WorldGen.cs:3209-3217`) — the port carries no such scan;
-//!   [`CrateEnv::skyblock_low_tiles`] is the seam (wiring passes false,
-//!   the e25-style constants-off note).
+//! - `WorldGen.Skyblock.lowTiles` (`Player.cs:9216`,
+//!   `WorldGen.cs:3209-3217`) is the gen-time active-tile census. The scan
+//!   is ported — `World::scan_skyblock_low_tiles`
+//!   (`tr-core/src/world.rs:2195`), run at load/generation
+//!   (`app/mod.rs:7945`) — and [`CrateEnv::skyblock_low_tiles`] is the seam
+//!   the live dispatch fills (`app/clicks.rs:3722`).
 //!
 //! Census: `docs/research/184-expert-drop-trees-census.md`.
 
-#![allow(dead_code)] // the clicks.rs dispatch lands with the wiring commit
+#![allow(dead_code)] // seam guard; the clicks.rs dispatch is live (app/clicks.rs:3715-3724)
 
 use crate::boss_bags::{BagGrant, quick_spawn, range};
 use crate::prefix::PrefixRandom;
@@ -63,9 +67,9 @@ pub struct CrateEnv {
     /// `Main.remixWorld` (`Player.cs:8688`) — the Frozen crate's Ice
     /// Blade 1319 → Ice Bow 725 swap.
     pub remix: bool,
-    /// `WorldGen.Skyblock.lowTiles` (`:9153`) — the Sky crate's
-    /// Sky Mill 2197 tail. The gen-time tile-census seam (the module
-    /// header); the wiring passes false.
+    /// `WorldGen.Skyblock.lowTiles` (`Player.cs:9216`) — the Sky crate's
+    /// Sky Mill 2197 tail. `app/clicks.rs:3722` feeds it from
+    /// `World::skyblock_low_tiles` (`tr-core/src/world.rs:2195`).
     pub skyblock_low_tiles: bool,
 }
 
@@ -179,8 +183,8 @@ fn wooden_crate<R: PrefixRandom + ?Sized>(flag: bool, rng: &mut R, out: &mut Vec
         }
         // `:8109-8202` — the 1/7 bars, else the 1/8 ores (the else-if).
         if rng.next_max(7) == 0 {
-            // `:8111-8126` — Next(4) but SIX switch cases: 11/700 are
-            // dead (the module header's quirk).
+            // `:8118-8133` — Next(4) over four cases (12/699/11/700), all
+            // live; the switch with dead cases is the ore arm at `:8153`.
             let mut num5 = [12, 699, 11, 700][rng.next_max(4) as usize];
             // `:8127-8139` — the gate draws ONE Next(2); the pick
             // Next(2) only inside a hit.
@@ -1464,9 +1468,13 @@ mod tests {
         assert_eq!(out[2].stack, 10, "the RE-DRAWN stack, not the first");
     }
 
-    /// The shared-loop + tails C# replay (`Player.cs:8595-9249`) on a
-    /// twin `UnifiedRandom` — the verbatim expression order for the 20
-    /// non-base crates.
+    /// A SECOND transcription of the shared loop + tails
+    /// (`Player.cs:8595-9249`) on a twin `UnifiedRandom`, kept only as a
+    /// drift check against `shared_crate_loop`/`shared_crate_tails`: it
+    /// restates the production expressions, so it is NOT an independent
+    /// C# oracle. The independent witnesses are the hand-traced
+    /// literal rows — the all-zero `ScriptRng` census and the
+    /// `(seed 42, kind 3207/3986)` golden grants + stream fingerprint.
     fn shared_replay(seed: i32, kind: u16, env: &CrateEnv) -> (Vec<BagGrant>, UnifiedRandom) {
         let mut r = UnifiedRandom::new(seed);
         let mut w = Vec::new();
@@ -1885,9 +1893,11 @@ mod tests {
     }
 
     #[test]
-    fn w4_f35_every_shared_crate_replays_the_csharp_draw_order() {
+    fn w4_f35_shared_replay_mirrors_the_production_draw_order() {
         // The 20 non-base crates × 5 seeds × the classic env: the
-        // grants AND the final stream state match the verbatim replay.
+        // grants AND the final stream state match the second
+        // transcription — a production-vs-transcription drift guard, not
+        // an independent C# oracle (see the `shared_replay` doc).
         let kinds = [
             3203u16, 3982, 3204, 3983, 3205, 3984, 3206, 3985, 3207, 3986, 3208, 3987, 4405,
             4406, 4407, 4408, 4877, 4878, 5002, 5003,
@@ -1920,6 +1930,46 @@ mod tests {
                 assert_eq!(rng, r2, "env seed {seed} kind {kind} stream state");
             }
         }
+    }
+
+    #[test]
+    fn w4_f35_shared_crate_golden_rows_are_literal_and_independent() {
+        // NOT derived from `shared_replay`: these grants and the post-open
+        // stream fingerprint were traced from `Player.cs:8595-9249` on a
+        // standalone seed-42 `UnifiedRandom` (the `tr-core` golden vector),
+        // so they catch a drift both the port and its transcription share.
+        //
+        // 3207 (Hallowed, classic). Loop: gold Next(4)=2 miss, bars
+        // Next(7)=0 → pick Next(8)=1 → 699, gate Next(2)=1 (no re-pick),
+        // Next(16)+20 = 22; ore gate Next(4)=1 → continue, loop ends.
+        // Tails: potion Next(4)=2 miss, lesser Next(2)=1 miss, bait
+        // Next(2)=0 + Next(2)=1 → 2675, Next(5)+2 = 3.
+        let mut rng = UnifiedRandom::new(42);
+        let mut out = Vec::new();
+        open_fishing_crate(3207, &CrateEnv::default(), &mut rng, &mut out);
+        assert_eq!(items(&out), vec![699, 2675], "kind 3207 grants");
+        let stacks: Vec<u32> = out.iter().map(|g| g.stack).collect();
+        assert_eq!(stacks, vec![22, 3], "kind 3207 stacks");
+        assert_eq!(
+            [rng.next_max(1000), rng.next_max(1000), rng.next_max(1000)],
+            [257, 505, 320],
+            "kind 3207 post-open stream fingerprint"
+        );
+
+        // 3986 (Hallowed hardmode) rides the same 11 draws, then the two
+        // soul gates: 520 ×(range(2,6) = Next(4)+2 = 4) and 502 ×(the
+        // discarded Next(4)+2 = 3, then the range(4,11) = Next(7)+4 = 5).
+        let mut rng = UnifiedRandom::new(42);
+        let mut out = Vec::new();
+        open_fishing_crate(3986, &CrateEnv::default(), &mut rng, &mut out);
+        assert_eq!(items(&out), vec![699, 2675, 520, 502], "kind 3986 grants");
+        let stacks: Vec<u32> = out.iter().map(|g| g.stack).collect();
+        assert_eq!(stacks, vec![22, 3, 4, 5], "kind 3986 stacks");
+        assert_eq!(
+            [rng.next_max(1000), rng.next_max(1000), rng.next_max(1000)],
+            [517, 35, 814],
+            "kind 3986 post-open stream fingerprint"
+        );
     }
 }
 

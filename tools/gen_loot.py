@@ -1,7 +1,8 @@
 #!/usr/bin/env python
 """Generate `crates/tr-app/src/loot_db_gen.rs` from the decompiled
-`Terraria/GameContent/ItemDropRules/ItemDropDatabase.cs` `Populate()` (1.4.5.8)
-- the full per-NPC loot registration table (643 register sites).
+`Terraria/GameContent/ItemDropRules/ItemDropDatabase.cs` `Populate()`
+(decompiler tree 1.4.6.2; the port targets 1.4.5.8) - the full per-NPC loot
+registration table (643 register sites).
 
 Sources (the decompiled tree is a local untracked reference in the main
 checkout):
@@ -20,23 +21,18 @@ Handled forms (everything else is skipped with a warning):
   RULE := ItemDropRule.<ctor>(args) | new <RuleClass>(args) | rule.OnSuccess(R) |
           rule.OnFailedRoll(R)
 
-Skipped (no port system yet): nothing — the NamedNPC/RedHatSkeletron conditions
-and the FromOptionsWithoutRepeats/MechBossSpawners/SlimeBody/StatueMimic rule
-classes emit since S1-E-14. Every `RegisterBoss_X` the C# `RegisterBosses`
-calls splices through the `Populate → RegisterBosses → RegisterBoss_X`
-two-level nesting (FOLLOW_METHODS, S1-E-14a — all 22 boss methods), INCLUDING
-the boss methods' rule-local patterns: `LeadingConditionRule x = ...` +
-post-registration `x.OnSuccess(...)` mutations, `IItemDropRule r = ...`
-value/register-bound locals, local-into-local aliasing (Plantera/Twins), the
-C# chain RETURN semantics (`.OnSuccess(A).OnFailedRoll(B)` chains B onto A,
-`Chains.cs:93-103` — KingSlime/Skeletron/FrostMoon), `OneFromRulesRule`
-(the chanceDenominator ctor arg, `OneFromRulesRule.cs:13-18`) and the Lunar
-Towers' `DropOneByOne.Parameters` struct copy + `(int)(x * 1.5f)` casts
-(`ItemDropDatabase.cs:615-634`). The `hideLootReport: true` named arg is
-dropped (the port's ChainRule does not model it — ANALYSIS). Only the
-pre-existing non-boss skips remain (RegisterIceMimic's pool helper, the
-NeverTrue 594 locals, OneFromOptions rows whose items the port's item table
-does not carry — those still emit with a warning).
+Skipped (the committed `loot_db_gen.rs` carries these rows by hand, marked
+`// manual:`; a regeneration drops them until the generator learns the non-boss
+rule-local aliases):
+  * the whole `RegisterIceMimic()` / 629 block (`ItemDropDatabase.cs:233-257`) —
+    its `RegisterToMultipleNPCs(..., poolHelper)` entry is built through a
+    helper the statement parser cannot resolve;
+  * `RegisterEclipse`'s (`ItemDropDatabase.cs:199-205`) 477 `rule`/`rule2`
+    post-registration `OnSuccess` mutations (rows 1570 / 2770 / 3292) and its
+    463 `DropBasedOnExpertMode` subtree (rows 3107 / 3108);
+  * the pre-existing non-boss skips: the Ice-Mimic pool helper, the NeverTrue
+    594 locals and the `OneFromOptions` rows whose items the port's item table
+    does not carry (those emit today with a warning).
 """
 import re
 import sys
@@ -148,7 +144,9 @@ def body_of(src, sig):
 def load_net_families():
     """NPCID.NetIdMap: net id -(i+1) -> type; group into type -> [net ids]."""
     src = (DECOMP / "ID" / "NPCID.cs").read_text(encoding="utf-8")
-    m = re.search(r"NPCID\.NetIdMap = new int\[\d+\]\s*\{(.*?)\};", src, re.S)
+    m = re.search(r"(?:NPCID\.)?NetIdMap\s*=\s*new int\[\d+\]\s*\{(.*?)\};", src, re.S)
+    if not m:
+        raise SystemExit("gen_loot: NPCID.NetIdMap not found")
     vals = [int(x) for x in re.findall(r"-?\d+", m.group(1))]
     fam = {}
     for i, t in enumerate(vals):
@@ -183,8 +181,11 @@ def split_statements(body):
 
 
 def match_call(expr, name):
-    """Match `<expr-prefix>this.<name>(<args>);` -> args string, or None."""
-    m = re.fullmatch(r"this\.%s\((.*)\);" % re.escape(name), expr, re.S)
+    """Match `<expr-prefix>(this.)?<name>(<args>);` -> args string, or None.
+
+    The 1.4.6.2 decompilation drops the `this.` qualifier on instance calls, so
+    it is optional here."""
+    m = re.fullmatch(r"(?:this\.)?%s\((.*)\);" % re.escape(name), expr, re.S)
     return m.group(1) if m else None
 
 
@@ -334,8 +335,9 @@ class Gen:
         # `this._masterModeDropRng` (`ItemDropDatabase.cs:15`, the private
         # field = 4): every `MasterModeDropOnAllPlayers` call passes it as
         # the chanceDenominator — resolve it to its literal value so the
-        # master pet/mount rows keep the 1/4 gate (W4-f35 doc-sweep).
-        a = ["4" if x == "this._masterModeDropRng" else x for x in a]
+        # master pet/mount rows keep the 1/4 gate (W4-f35 doc-sweep). The
+        # 1.4.6.2 tree writes it without the `this.` qualifier.
+        a = ["4" if x in ("this._masterModeDropRng", "_masterModeDropRng") else x for x in a]
         inta = []
         for x in a:
             try:
@@ -739,7 +741,7 @@ class Gen:
                     expand, f"chain_on_success(leading_condition(Cond::RemixSeed), {rule})", gen
                 )
             return
-        m = re.fullmatch(r"this\.RemoveFromMultipleNPCs\(this\.(RegisterToMultipleNPCs(?:NotRemixSeed|RemixSeed)?|RegisterToNPC)\((.*)\), (.*)\);", expr + ";", re.S)
+        m = re.fullmatch(r"(?:this\.)?RemoveFromMultipleNPCs\((?:this\.)?(RegisterToMultipleNPCs(?:NotRemixSeed|RemixSeed)?|RegisterToNPC)\((.*)\), (.*)\);", expr + ";", re.S)
         if m:
             # Register-then-remove: the net registration is the first id set
             # minus the second (`RegisterSlimeFamily`'s gel splits).
@@ -914,7 +916,7 @@ def process_stream(g, statements, gen, locals_, src=None, boss_scope=False):
         if m:
             locals_[m.group(1)] = int(m.group(2))
             continue
-        m = re.fullmatch(r"this\.(\w+)\(\);", st)
+        m = re.fullmatch(r"(?:this\.)?(\w+)\(\);", st)
         if m and src is not None and m.group(1) in FOLLOW_METHODS:
             # The two-level nesting (`Populate → RegisterBosses →
             # RegisterBoss_X`): the followed methods splice with a fresh
@@ -984,10 +986,10 @@ def handle_boss_local(g, st, gen, locals_, src):
             return True
         return False
     # IItemDropRule local bound to a register call (register + bind the entry).
-    m = re.fullmatch(r"IItemDropRule (\w+) = (this\.RegisterTo(?:NPC|MultipleNPCs)\(.*\));", st)
+    m = re.fullmatch(r"IItemDropRule (\w+) = ((?:this\.)?RegisterTo(?:NPC|MultipleNPCs)\(.*\));", st)
     if m:
         name, rhs = m.group(1), m.group(2)
-        inner = rhs[len("this."):-1]               # strip `this.` and trailing `)`
+        inner = rhs[len("this."):-1] if rhs.startswith("this.") else rhs[:-1]
         call, args = inner.split("(", 1)
         a = split_args(args)
         if call == "RegisterToNPC":
@@ -1051,10 +1053,19 @@ def main():
     g = Gen()
     gen = [
         "// GENERATED by `tools/gen_loot.py` from the decompiled",
-        "// `ItemDropDatabase.cs` `Populate()` (1.4.5.8) - do not edit by hand;",
+        "// `ItemDropDatabase.cs` `Populate()` (1.4.6.2) - do not edit by hand;",
         "// rerun `python tools/gen_loot.py`. The registrations are in the C#",
         "// order; the type ids expand to the negative net-id families via",
         "// `NPCID.NetIdMap` (the C# `RegisterToNPC` expansion).",
+        "//",
+        "// BLOCKED-CROSSFILE: tools/gen_loot.py - the generator silently drops",
+        "// blocks that this file therefore carries by hand (marked `// manual:`):",
+        "// the whole `RegisterIceMimic()`/629 block, `RegisterEclipse`'s",
+        "// `rule`/`rule2` post-registration `OnSuccess` mutations (477: 1570 /",
+        "// 2770 / 3292) and its 463 `DropBasedOnExpertMode` subtree (3107/3108),",
+        "// on top of the documented skips (the Ice-Mimic pool helper, the",
+        "// NeverTrue 594 locals, the unknown-item rows). Rerunning the generator",
+        "// drops the manual rows until it learns non-boss rule-local aliases.",
         "",
         "use tr_core::loot::{",
         "    by_condition, boss_bag, boss_bag_by_condition, common, cond, drop_nothing,",
@@ -1074,7 +1085,7 @@ def main():
     ]
 
     for st in split_statements(populate):
-        m = re.fullmatch(r"this\.(\w+)\(\);", st)
+        m = re.fullmatch(r"(?:this\.)?(\w+)\(\);", st)
         if m and m.group(1) in ("PrepareNPCNetIDsByTypeDictionary", "TrimDuplicateRulesForNegativeIDs"):
             continue
         if m:
@@ -1096,7 +1107,7 @@ def main():
         print(f"check ok ({g.emitted} registrations)")
         return 0
 
-    OUT.write_text(text, encoding="utf-8", newline="\n")
+    OUT.write_text(text, encoding="utf-8", newline="\r\n")
     print(f"wrote {OUT} ({g.emitted} registrations)")
     print(f"skipped: {g.skipped}")
     for w in g.warnings[:30]:

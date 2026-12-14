@@ -1,42 +1,30 @@
-//! `AI_026_Unicorns` (`NPC.cs:62366-62924`) — the aiStyle-26 machine for the
-//! Pumpkin Moon's Headless Horseman (315) and Hellhound (329), S1-F-13b2
-//! slice A, plus W4-d41's Tumbleweed (546, the angry tumbler). The C#
-//! machine also serves the Unicorn (155) and the lunar pillar mobs
-//! (410's kamikaze, 423's NebulaBeast charge); 155/410 are not in the
-//! port's roster and 423 rides its own ported machine
-//! (`npc.rs::update_nebula_beast`, M4-EVENT-9), so the 315/329/546 arms
-//! are ported here — the shared core is verbatim, the other types'
-//! branches are cited and skipped. The 546 arms: the sibling-spread +
-//! `num2 = 4` (`:62378-62408`), the hop-over + desert despawn gate
-//! (`:62565-62580`), the wind-driven walk cap (`:62703-62716`), the
-//! step-up `spriteDirection` inversion (`:62864-62868`) and the
-//! rotation tail (`:62919-62923`).
-//! slice A. The C# machine also serves the Wolf (155 — W4-d36 E4 landed
-//! its hop-over/turnaround arms), the lunar
-//! pillar mobs (410's kamikaze, 423's NebulaBeast charge) and the Sand
-//! Elemental (546). 410/546 are not in the port's roster and 423
-//! rides its own ported machine (`npc.rs::update_nebula_beast`,
-//! M4-EVENT-9), so only the 315/329/155 arms are ported here — the shared
-//! core is verbatim, the other types' branches are cited and skipped.
-//! Elemental (546). 155/546 are not in the port's roster and 410/423
-//! ride their own ported machines (`npc.rs::update_stardust_spider_small`
-//! / `update_nebula_beast`, M4-EVENT-9; W4-g9 moved both onto the
-//! kind-gated aiStyle-26 axis arms), so only the 315/329 arms are ported
-//! here — the shared core is verbatim, the other types' branches are
-//! cited and skipped.
+//! `AI_026_Unicorns` (`NPC.cs:63112-63673`) — the aiStyle-26 machine for
+//! the Pumpkin Moon's Headless Horseman (315) and Hellhound (329), S1-F-13b2
+//! slice A, plus W4-d41's Tumbleweed (546, the angry tumbler). 315/329/546
+//! are the ported arms — the shared core is verbatim, the other types'
+//! branches are cited and skipped. The other C# riders: the Wolf (155) and
+//! the Unicorn (86) both ride `npc_ai_style26::ai_style26` via
+//! `ai_026_gallop_family` (`npc.rs`), NOT this machine; 410's kamikaze and
+//! 423's NebulaBeast charge ride their own machines
+//! (`npc.rs::update_nebula_beast`, M4-EVENT-9). The 546 arms: the
+//! sibling-spread + `num2 = 4` (`:63124-63153`), the hop-over + desert
+//! despawn gate (`:63314-63329`), the wind-driven walk cap
+//! (`:63452-63465`), the step-up `spriteDirection` inversion
+//! (`:63613-63618`) and the rotation tail (`:63668-63672`).
 //!
 //! RNG (`Main.rand` rides the `UpdateNPCs` stream —
 //! `Main.cs:17767-17769`'s `SwapRandom("UpdateNPCs")` around
 //! `NPC.UpdateNPC`): the machine's only draws are the Horseman's
-//! gallop-dust arm (`NPC.cs:62431-62438`: `Next(3)`, then the two
+//! gallop-dust arm (`NPC.cs:63175-63187`: `Next(3)`, then the two
 //! `NextFloat()` position jitters) and its 480-tick pumpkin lob
-//! (`:62417`: `NextVector2Circular(40, 40)` = two `NextFloat()` draws —
+//! (`:63165`: `NextVector2Circular(40, 40)` = two `NextFloat()` draws —
 //! `Utils.cs:1261-1269` — then `NextFloatDirection()`), plus the
-//! SetDefaults scale roll `Next(51)` (`Projectile.cs:9518`) as the
-//! fourth draw (S1-D-4 W-10). The gallop dust (`:62421-62439`) draws
-//! its `Next(3)` gate ALWAYS on rows 4..7 and the taken branch's two
-//! jitter `NextFloat`s in-step; the pool spawn rides the sim drain
-//! (`wants_gallop_dust`). The Hellhound draws nothing.
+//! SetDefaults scale roll `Next(51)` (`Projectile.cs:9573`) as the
+//! fourth draw (S1-D-4 W-10). The gallop dust (`:63175-63187`) runs
+//! FULLY in-step on the live path (`horseman_gallop_dust`: the `Next(3)`
+//! gate on rows 4..7, the taken branch's two `NextFloat` jitters and the
+//! pool's seven internals); the `wants_gallop_dust` queue only serves the
+//! pool-less witnesses. The Hellhound draws nothing.
 //!
 //! Wired by S1-D-4 W-10 (slice B union): the gallop dust queue, the
 //! `FindFrame` case-315/329 sprite arms (`npc.rs::find_frame`), the
@@ -131,15 +119,34 @@ fn cand_of(player: &Player) -> TargetCandidate {
 /// `AI_026_Unicorns`, one fixed step. Called from `Npc::update_rng`'s
 /// kind-gated aiStyle-26 axis arm (W4-g9; the 315/329 kind-match arm is
 /// an `unreachable!` marker now) with the caller's `UpdateNPCs` stream.
+/// The pool-less entry: production callers pass the sim dust pool through
+/// [`unicorn_step_with_dust`]; this form is the unit witnesses' entry.
+#[allow(dead_code)] // the pool-less witness entry (production uses the dust form)
 pub(crate) fn unicorn_step(
     npc: &mut Npc,
     world: &World,
     player: &Player,
     rng: &mut UnifiedRandom,
 ) {
+    unicorn_step_with_dust(npc, world, player, rng, None);
+}
+
+/// [`unicorn_step`] with the sim's dust pool: the Horseman's gallop dust then
+/// spawns in-step (the C# `Dust.NewDustPerfect`, `NPC.cs:63181`), so its seven
+/// pool-internal `Main.rand` draws land on the `UpdateNPCs` stream at the C#
+/// position. Pool-less callers (the unit witnesses) keep the queue replay.
+pub(crate) fn unicorn_step_with_dust(
+    npc: &mut Npc,
+    world: &World,
+    player: &Player,
+    rng: &mut UnifiedRandom,
+    dust: Option<(
+        &mut tr_core::particles::DustPool,
+        &tr_core::particles::SpawnCtx,
+    )>,
+) {
     let horseman = npc.kind == NpcKind::HeadlessHorseman;
     let tumbler = npc.kind == NpcKind::Tumbleweed;
-    let tumbleweed = tumbler;
     let (w, h) = npc.size();
     // `int num = 30; int num2 = 10;` (`NPC.cs:62368-62369`) — the 30-tick
     // stuck window and its 10x wander bound. `flag` (`:62370`) is only
@@ -158,9 +165,12 @@ pub(crate) fn unicorn_step(
     // `:62378-62408` — the 546 head: num2 = 4, the sibling-spread scan
     // (every OTHER active 546 inside one width of Manhattan distance
     // nudges ±0.05 on both axes, slot order), then the grounded vy = 0
-    // snap. The scan needs the sibling slots — the sim's pre-pass stamps
-    // `tumbler_siblings`; outside the sim the slice is empty and only the
-    // snap runs (documented seam, ANALYSIS).
+    // snap. The C# samples each sibling's LIVE `Main.npc[i].position`
+    // inside the AI (`NPC.cs:63128-63148`), so lower slots have already
+    // moved and higher slots have not; the sim re-stamps
+    // `tumbler_siblings` from the live `app.npcs` at the Tumbleweed's own
+    // slot turn (`world_sim/npcs.rs`, a04-s146-6) — the tick-start
+    // pre-pass list stays only as the non-sim caller's fallback.
     if tumbler {
         num2 = 4.0;
         let flag4 = npc.vy == 0.0;
@@ -204,8 +214,10 @@ pub(crate) fn unicorn_step(
                 // double Math.Cos/Sin cast to f32), scaled by a third
                 // NextFloat. Draw order: angle, radius, then the lob's
                 // `NextFloatDirection() * 3f` vertical velocity.
-                let angle = (std::f64::consts::PI * 2.0) * rng.next_float() as f64;
-                let unit = (angle.cos() as f32, angle.sin() as f32);
+                // C# `Utils.cs:1288-1291`: `rotationRange * NextFloat()` is
+                // an f32 product (`(float)Math.PI * 2f`), THEN Math.Cos/Sin.
+                let angle = (std::f32::consts::PI * 2.0) * rng.next_float();
+                let unit = ((angle as f64).cos() as f32, (angle as f64).sin() as f32);
                 let radial = rng.next_float();
                 let px = cx + unit.0 * 40.0 * radial;
                 let py = cy + unit.1 * 40.0 * radial;
@@ -241,13 +253,36 @@ pub(crate) fn unicorn_step(
         // `npc.frame` here is still LAST tick's FindFrame row (the port
         // runs find_frame after the AI, the C# reads `this.frame`
         // mid-AI — same value). The taken branch's two jitter draws
-        // (x then y, the Vector2 ctor order, `:62433`) are arm-level —
-        // consumed HERE; the pool spawn + its internal draws ride the
-        // sim drain (`wants_gallop_dust`, the hostile-shot drain
-        // convention; the internal-draw placement is the recorded
-        // deviation, ANALYSIS "W-10 unicorn tails").
+        // (x then y, the Vector2 ctor order, `:62433`) are arm-level, as are
+        // the `NewDust` pool internals — every draw below lands on this
+        // stream at the C# position.
+        //
+        // SWEEP a04-s148-1 - FIXED: the pool path now spawns this dust IN
+        // STEP. The `Some((pool, ctx))` branch below calls the one helper
+        // (`npc_ai_unicorn_b.rs::horseman_gallop_dust`, `NPC.cs:62421-62439`)
+        // so the gate, the two jitters AND the seven `Dust.NewDustPerfect`
+        // internals all land on the `UpdateNPCs` stream at the C# position.
+        // Both production callers pass the pool (`npc.rs`'s 315/329 kind
+        // arm in `update_style_axis` and its 546 Tumbleweed arm in
+        // `update_kind_ai`); only the pool-less witnesses (`unicorn_step`)
+        // take the `else` queue branch, so the `GallopDustAi` replay can
+        // never double-spawn.
         if (4..=7).contains(&npc.frame) {
-            if rng.next_max(3) != 0 {
+            if let Some((pool, ctx)) = dust {
+                // `Dust.NewDustPerfect` (`NPC.cs:63181`): the gate, the two
+                // jitters and the pool's seven internal draws all run HERE,
+                // in-step, through the one helper (`npc_ai_unicorn_b.rs:240`).
+                // `Bottom` is `base.Bottom` (the helper subtracts `(-30, -8)`).
+                crate::npc_ai_unicorn_b::horseman_gallop_dust(
+                    &mut *rng,
+                    pool,
+                    ctx,
+                    world,
+                    npc.frame,
+                    glam::Vec2::new(npc.x + w * 0.5, npc.y + h),
+                    glam::Vec2::new(npc.vx, npc.vy),
+                );
+            } else if rng.next_max(3) != 0 {
                 let jx = rng.next_float() * 60.0;
                 let jy = rng.next_float() * 8.0;
                 // `base.Bottom + (-30, -8)` (`Entity.cs:122-125`): the
@@ -277,13 +312,14 @@ pub(crate) fn unicorn_step(
     } else if npc.ai[3] > 0.0 {
         npc.ai[3] -= 1.0;
     }
-    // `:62450-62461` — the 300 cap, the justHit reset (the port's hurt
-    // cooldown stands in for `justHit`, the house convention), the
-    // netUpdate at exactly 30.
+    // `:62450-62461` — the 300 cap, the justHit reset (the ONE-TICK
+    // `Npc::just_hit` strike flag — armed by every accepted hit, cleared
+    // once per NPC update, `NPC.cs:6453`/`:90516`; NOT the ~11-tick
+    // `hurt_cd` cooldown), the netUpdate at exactly 30.
     if npc.ai[3] > num * num2 {
         npc.ai[3] = 0.0;
     }
-    if npc.hurt_cd > 0.0 {
+    if npc.just_hit {
         npc.ai[3] = 0.0;
     }
     if npc.ai[3] == num {
@@ -294,10 +330,7 @@ pub(crate) fn unicorn_step(
     // num8 the Euclidean length; inside 200 px a moving NPC clears the
     // stuck counter.
     let p = target_player(npc, player);
-    let (pcx, _) = (
-        p.x + crate::player::WIDTH * 0.5,
-        p.y + crate::player::HEIGHT * 0.5,
-    );
+    let pcx = p.x + crate::player::WIDTH * 0.5;
     let cx = npc.x + w * 0.5;
     let cy = npc.y + h * 0.5;
     let num6 = pcx - cx;
@@ -309,13 +342,7 @@ pub(crate) fn unicorn_step(
     // `:62558-62564` — the 155/329 hop-over: grounded, target inside
     // 100 px, |vx| > 3 and rolling toward the player's centre → a -4 hop.
     // The centres use INTEGER half-widths (`width / 2`, `:62560`).
-    if !horseman
-        && !tumbleweed
-        && !tumbler
-        && npc.vy == 0.0
-        && num8 < 100.0
-        && npc.vx.abs() > 3.0
-    {
+    if !horseman && !tumbler && npc.vy == 0.0 && num8 < 100.0 && npc.vx.abs() > 3.0 {
         // The integer-half centres (`width / 2`, `:62560`); the two
         // one-sided tests live in a block so the `<`/`>` comparisons
         // never parse as const generics.
@@ -328,7 +355,7 @@ pub(crate) fn unicorn_step(
     // `:62565-62569` — the 546 hop-over: grounded, |vx| > 3, rolling
     // toward the player's FLOAT centre (no distance gate) → -4 plus the
     // `PlaySound(3, Center, 11)` hop cue.
-    if tumbleweed
+    if tumbler
         && npc.vy == 0.0
         && npc.vx.abs() > 3.0
         && ((cx < pcx && npc.vx > 0.0) || (cx > pcx && npc.vx < 0.0))
@@ -345,7 +372,7 @@ pub(crate) fn unicorn_step(
     // ai[3] to the stuck window (the wander tail below runs) and restore
     // the pre-retarget direction. The single-player seam: the port's
     // session player IS the target (the `zone_desert` pre-stamp).
-    if tumbleweed && !npc.zone_desert {
+    if tumbler && !npc.zone_desert {
         let num9 = npc.facing;
         target_closest(npc, world, &[cand_of(p)], true, 26, 0);
         if !npc.zone_desert {
@@ -402,7 +429,7 @@ pub(crate) fn unicorn_step(
             || (npc.vx <= 0.0 && npc.facing < 0)
             || (npc.vx >= 0.0 && npc.facing > 0))
     {
-        if tumbleweed {
+        if tumbler {
             // W4-f42 — `:62703-62715` — the 546 arm: the 0.92 turnaround
             // damping, the wind-driven cap `4 + num12 * direction * 3`
             // (num12 = Lerp(0.6, 1, |windSpeedTarget|) * sign, zeroed
@@ -444,18 +471,11 @@ pub(crate) fn unicorn_step(
                     npc.vx = 0.0 - num10;
                 }
             }
-        } else if npc.kind == NpcKind::Wolf {
-            // `:62621-62631` — the 155 arm (W4-d36 E4): the 0.95
-            // turnaround damping ONLY — no ±3 band nudge (the 329 arm's
-            // rows below are not the Wolf's); the shared block still
-            // accelerates to the 6 cap.
-            if npc.vx > 0.0 && npc.facing < 0 {
-                npc.vx *= 0.95;
-            }
-            if npc.vx < 0.0 && npc.facing > 0 {
-                npc.vx *= 0.95;
-            }
         } else {
+            // The C# `type == 155` row (`:63370-63380`, the 0.95-only arm)
+            // never reaches this machine: the live Wolf (155) rides
+            // `npc_ai_style26::ai_style26` (`npc.rs`'s aiStyle-26 axis
+            // arm, `NpcKind::Wolf`) — its copy implements the arm itself.
             // `:62632-62650` — the 329 arm: the 0.9 turnaround damping
             // and the ±3 soft band's ±0.1 nudge (the shared block below
             // still accelerates to the 6 cap). W4-f42: the 546 arm above
@@ -638,6 +658,12 @@ pub(crate) fn unicorn_step(
     // I2-5 — the depth-scaled `UpdateNPC_UpdateGravity` (`NPC.cs:90926-
     // 90955`) replaces the flat surface pair.
     npc.apply_depth_gravity(world);
+    // `NPC.cs:91712-91715` — the ±0.005 X deadband between the gravity add
+    // and `UpdateCollision()` (the house tails carry it too, `npc_ai.rs:251`
+    // and `npc.rs:7514`).
+    if (npc.vx as f64) < 0.005 && (npc.vx as f64) > -0.005 {
+        npc.vx = 0.0;
+    }
     // I1-14 — the pre-move oldPosition latch (`NPC.cs:92605`).
     npc.old_x = npc.x;
     npc.old_y = npc.y;
@@ -759,9 +785,9 @@ mod tests {
         n.unicorn_stuck_x = anchor;
         unicorn_step(&mut n, &w, &p, &mut rng);
         assert_eq!(n.ai[3], 0.0, "301 wraps to 0");
-        // The justHit reset (`:62454-62457`, the hurt_cd stand-in).
+        // The justHit reset (`:62454-62457`, the ONE-TICK `just_hit` flag).
         n.ai[3] = 120.0;
-        n.hurt_cd = 0.18;
+        n.just_hit = true;
         n.unicorn_stuck_x = n.x - 5.0; // moving: no frozen-x increment
         unicorn_step(&mut n, &w, &p, &mut rng);
         assert_eq!(n.ai[3], 0.0, "justHit zeroes the counter");
@@ -769,7 +795,7 @@ mod tests {
         // player clears the counter.
         let near = player_at(&w, 62.0, 99.0);
         n.ai[3] = 10.0;
-        n.hurt_cd = 0.0;
+        n.just_hit = false;
         n.unicorn_stuck_x = n.x - 5.0;
         n.vx = 1.0;
         unicorn_step(&mut n, &w, &near, &mut rng);
@@ -936,7 +962,7 @@ mod tests {
         n.vx = 4.0;
         let mut rng = UnifiedRandom::new(0);
         unicorn_step(&mut n, &w, &p, &mut rng);
-        // The hop's -4 then the gravity tail's +0.4 → -3.6 airborne.
+        // The hop's -4 then the 0.3 gravity tail → -3.7 airborne.
         assert!(n.vy < 0.0, "the hound hopped (vy {})", n.vy);
         // The Horseman has NO hop arm (the 315 block is dust/light only).
         let mut hh = grounded(NpcKind::HeadlessHorseman, &w, 60.0, 1);
@@ -971,7 +997,8 @@ mod tests {
             n.sprite_dir = 1;
             n.direction_y = -1;
             unicorn_step(&mut n, &w, &p, &mut rng);
-            // The probe fires before the gravity tail: vy = want + 0.4.
+            // The probe fires before the gravity tail: vy = want + GRAVITY
+            // (0.3, `NPC.cs:92136-92137`).
             assert!(
                 (n.vy - (want + GRAVITY)).abs() < 1e-4,
                 "a {wall_h}-tall wall jumps {want}, got vy {}",
@@ -1054,7 +1081,7 @@ mod tests {
         let mut witness = UnifiedRandom::new(42);
         // The 480 prior ticks drew nothing (row 0 keeps the dust gate
         // shut), so the witness is still at its seed.
-        let angle = (std::f64::consts::PI * 2.0) * witness.next_float() as f64;
+        let angle = (std::f32::consts::PI * 2.0) * witness.next_float();
         let radial = witness.next_float();
         let dir = witness.next_float_direction();
         let scale = 1.0 + witness.next_max(51) as f32 * 0.01;
@@ -1067,8 +1094,8 @@ mod tests {
         assert_eq!(shot.vx, 2.5, "the lob rides the body's vx");
         assert_eq!(shot.ai0, 0.0, "ai0 carries the target slot");
         assert_eq!(shot.scale, Some(scale), "the W-10 scale roll rides the queue");
-        let want_x = cx + (angle.cos() as f32) * 40.0 * radial;
-        let want_y = cy + (angle.sin() as f32) * 40.0 * radial;
+        let want_x = cx + ((angle as f64).cos() as f32) * 40.0 * radial;
+        let want_y = cy + ((angle as f64).sin() as f32) * 40.0 * radial;
         assert!((shot.x - want_x).abs() < 1e-3, "the circular x draw");
         assert!((shot.y - want_y).abs() < 1e-3, "the circular y draw");
         assert!((shot.vy - dir * 3.0).abs() < 1e-4, "the direction draw");
@@ -1092,7 +1119,9 @@ mod tests {
     /// S1-D-4 W-10 — the gallop dust (`NPC.cs:62421-62439`): rows 4..7
     /// gate ALL draws; inside them the `Next(3)` ALWAYS fires and the
     /// taken branch adds exactly the two jitter `NextFloat`s (x then y)
-    /// plus the queued spawn. WRITTEN NOT RUN (code-only mode).
+    /// plus the queued spawn. The row-band stream coverage lives in
+    /// `s1_f_13b2_the_machine_keeps_the_stream_untouched_between_lobs`
+    /// (`frame = 5` through the band).
     #[test]
     fn s1_d_4_w10_the_gallop_dust_gate_draws_in_step() {
         let w = ground();
@@ -1133,27 +1162,53 @@ mod tests {
         assert_eq!(rng.next(), witness.next(), "gate + two jitters, no more");
     }
 
-    /// The Hellhound never draws RNG and never lobs; the Horseman's
-    /// non-fire ticks draw nothing either (the dust arm is skipped with
-    /// its draws) — the UpdateNPCs stream stays byte-identical.
+    /// The Hellhound never draws RNG and never lobs; the Horseman draws
+    /// only inside the gallop-dust band (rows 4..7) — the UpdateNPCs stream
+    /// stays byte-identical everywhere else (S1-F-13b2, a04-s147-7).
     #[test]
     fn s1_f_13b2_the_machine_keeps_the_stream_untouched_between_lobs() {
         let w = ground();
         let p = player_at(&w, 150.0, 95.0);
         let mut rng = UnifiedRandom::new(9);
         let mut witness = UnifiedRandom::new(9);
-        for kind in [NpcKind::HeadlessHorseman, NpcKind::Hellhound] {
-            let mut n = grounded(kind, &w, 60.0, 1);
-            for _ in 0..200 {
-                unicorn_step(&mut n, &w, &p, &mut rng);
-            }
-            assert!(n.wants_hostile_shot_ai.is_empty(), "{kind:?} lobbed early");
+        // The Hellhound: no AI draws at all, even inside the row band.
+        let mut hd = grounded(NpcKind::Hellhound, &w, 60.0, 1);
+        for _ in 0..200 {
+            hd.frame = 5;
+            hd.local_ai[0] = 0.0;
+            unicorn_step(&mut hd, &w, &p, &mut rng);
         }
+        assert!(hd.wants_hostile_shot_ai.is_empty(), "the Hellhound lobs nothing");
+        assert!(hd.wants_gallop_dust.is_empty(), "the Hellhound spawns no dust");
+        assert_eq!(rng.next(), witness.next(), "the Hellhound drew from the stream");
+        // The Horseman on row 5: the band is entered — the gate ALWAYS
+        // fires and the taken branch adds the two jitter NextFloats
+        // (x then y, `NPC.cs:63179-63181`).
+        let mut hh = grounded(NpcKind::HeadlessHorseman, &w, 60.0, 1);
+        let mut took = 0usize;
+        for _ in 0..200 {
+            hh.frame = 5;
+            hh.local_ai[0] = 0.0; // the 480-tick lob stays shut
+            unicorn_step(&mut hh, &w, &p, &mut rng);
+            let gate = witness.next_max(3);
+            let queued = hh.wants_gallop_dust.len();
+            hh.wants_gallop_dust.clear();
+            if gate != 0 {
+                witness.next_float();
+                witness.next_float();
+                assert_eq!(queued, 1, "the taken gate queues exactly one spawn");
+                took += 1;
+            } else {
+                assert_eq!(queued, 0, "gate 0 spawns nothing");
+            }
+        }
+        assert!(took > 0, "the 2-in-3 gate fired inside the band");
+        assert!(hh.wants_hostile_shot_ai.is_empty(), "the Horseman lobbed early");
         for _ in 0..16 {
             assert_eq!(
                 rng.next(),
                 witness.next(),
-                "the machine drew from the stream outside the lob"
+                "the band's draws are the machine's only ones"
             );
         }
     }
@@ -1209,12 +1264,9 @@ mod tests {
         unicorn_step(&mut n, &w, &p, &mut rng);
         // The spread's -0.05, the 546 arm's 0.92 turnaround damping
         // (sign(-0.05) = -1 != facing 1), then the shared +0.05 accel:
-        // -0.05 * 0.92 + 0.05 = 0.004.
-        assert!(
-            (n.vx - 0.004).abs() < 1e-5,
-            "the spread -0.05, the 0.92 damping, the +0.05 accel, got {}",
-            n.vx
-        );
+        // -0.05 * 0.92 + 0.05 = 0.004, inside the ±0.005 X deadband
+        // (`NPC.cs:91712`) → zeroed before the move.
+        assert_eq!(n.vx, 0.0, "the 0.004 result is dead-banded to 0");
         assert_eq!(n.vy, 0.0, "the grounded snap");
         // The num2 = 4 cap: ai[3] = 120 → the frozen-x tick 121 wraps.
         n.ai[3] = 120.0;

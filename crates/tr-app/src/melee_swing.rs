@@ -64,66 +64,6 @@ pub(crate) fn is_claw(item_type: i32) -> bool {
     item_type == 1827
 }
 
-/// `ItemID.Sets.NoMeleeSpeedBonus` (`ItemID.cs:64`, `:340`):
-/// `Factory.CreateBoolSet(false, 3821)` — the Terragrim alone.
-pub(crate) fn no_melee_speed_bonus(item_type: i32) -> bool {
-    item_type == 3821
-}
-
-/// `ItemID.Sets.BonusMeleeSpeedMultiplier` (`ItemID.cs:256`, `:1350`):
-/// `CreateFloatSet(1f, 1827f, 0.5f, 3013f, 0.25f, 3106f, 0.33f, 757f,
-/// 0.75f)` — the Bladed Glove, the Fetid Baghnakhs, the Psycho Knife and
-/// the Beam Sword scale only a fraction of the player's melee-speed bonus
-/// (`Player.cs:25912`).
-pub(crate) fn bonus_melee_speed_multiplier(item_type: i32) -> f32 {
-    match item_type {
-        1827 => 0.5,
-        3013 => 0.25,
-        3106 => 0.33,
-        757 => 0.75,
-        _ => 1.0,
-    }
-}
-
-/// `Player.TurnAttackSpeedToUseTimeMultiplier` (`Player.cs:29028-29039`),
-/// the `CapAttackSpeeds` fold (`:29021-29026`): the accumulated attack-speed
-/// bonus (1 + sum) caps at 3 then INVERTS into the use-time multiplier —
-/// faster attacks mean a SHORTER animation.
-pub(crate) fn attack_speed_to_use_time_multiplier(speed: f32) -> f32 {
-    let mut speed = speed;
-    if speed > 3.0 {
-        speed = 3.0;
-    }
-    if speed != 0.0 {
-        speed = 1.0 / speed;
-    }
-    speed
-}
-
-/// `Player.ApplyItemAnimation`'s melee arm (`Player.cs:4463-4497` →
-/// `SetItemAnimation(baseFrames, multiplier)`, `:4453-4461`): a melee item
-/// outside `NoMeleeSpeedBonus` swings `useAnimation * meleeSpeed` ticks,
-/// `(int)` truncated and floored at 1 when the base is positive. The
-/// per-item bonus fold (`:25912`: `meleeSpeed = 1 + (meleeSpeed - 1) *
-/// BonusMeleeSpeedMultiplier[type]`) applies BEFORE the cap/invert — the
-/// caller passes the accumulated 1+bonus and the held type. Returns the
-/// animation tick count (`itemAnimation = itemAnimationMax = val`,
-/// `:4449-4450`).
-pub(crate) fn melee_animation_frames(
-    item_type: i32,
-    use_animation: i32,
-    melee_speed_accumulated: f32,
-) -> i32 {
-    let speed = 1.0
-        + (melee_speed_accumulated - 1.0) * bonus_melee_speed_multiplier(item_type);
-    let multiplier = attack_speed_to_use_time_multiplier(speed);
-    let mut val = (use_animation as f32 * multiplier) as i32;
-    if use_animation > 0 {
-        val = val.max(1);
-    }
-    val
-}
-
 /// `Player.GetAdjustedItemScale` (`Player.cs:42566-42574`) +
 /// `ApplyMeleeScale` (`:42576-42582`): `item.scale`, times 1.1 only when the
 /// item is melee AND `meleeScaleGlove` (the port has no glove flag owner —
@@ -521,56 +461,13 @@ pub(crate) fn point_on_swung_item_path(
     (loc, outward)
 }
 
-/// `Player.meleeNPCHitCooldown` (`Player.cs:44212-44239`) — the per-NPC i-frame
-/// mirror the melee hit gate reads (`CanHitNPCWithMeleeHit`, `:44231-44234`:
-/// `meleeNPCHitCooldown[npcIndex] <= 0`). `Main.maxNPCs = 200`
-/// (`InitData.cs:9`).
-#[derive(Clone, Debug)]
-pub(crate) struct MeleeHitCooldowns {
-    slots: [i32; 200],
-}
-
-impl Default for MeleeHitCooldowns {
-    fn default() -> Self {
-        Self { slots: [0; 200] }
-    }
-}
-
-impl MeleeHitCooldowns {
-    /// `ResetMeleeHitCooldowns` (`Player.cs:44212-44218`), called by
-    /// `ItemCheck_StartActualUse` (`:51679`) — every new swing clears the
-    /// array (the myPlayer gate is the local player, always true here).
-    pub(crate) fn reset(&mut self) {
-        self.slots = [0; 200];
-    }
-
-    /// `UpdateMeleeHitCooldowns` (`Player.cs:44220-44229`): every slot
-    /// decrements unconditionally (negative slots keep counting down), once
-    /// per `ItemCheck` melee block entry (`:43664`) — NOT once per hit.
-    pub(crate) fn update(&mut self) {
-        for slot in self.slots.iter_mut() {
-            *slot -= 1;
-        }
-    }
-
-    /// `CanHitNPCWithMeleeHit` (`Player.cs:44231-44234`).
-    pub(crate) fn can_hit(&self, npc_index: usize) -> bool {
-        self.slots[npc_index] <= 0
-    }
-
-    /// `SetMeleeHitCooldown` (`Player.cs:44236-44239`) — the hit site passes
-    /// the CURRENT `itemAnimation` (`:44414`), so the NPC is immune for the
-    /// rest of this swing.
-    pub(crate) fn set(&mut self, npc_index: usize, time_in_frames: i32) {
-        self.slots[npc_index] = time_in_frames;
-    }
-
-    /// `Player.ApplyAttackCooldown()` (`Player.cs:44428-44431`):
-    /// `attackCD = Math.Max(1, (int)(itemAnimationMax * 0.33))` — the double
-    /// product truncated once.
-    pub(crate) fn attack_cooldown_frames(item_animation_max: i32) -> i32 {
-        1.max((item_animation_max as f64 * 0.33) as i32)
-    }
+/// `Player.ApplyAttackCooldown()` (`Player.cs:44428-44431`):
+/// `attackCD = Math.Max(1, (int)(itemAnimationMax * 0.33))` — the double
+/// product truncated once. (The C# `meleeNPCHitCooldown` array is the
+/// player's uid-keyed `melee_npc_hit_cooldown` map; this module only owns
+/// the cooldown length formula.)
+pub(crate) fn attack_cooldown_frames(item_animation_max: i32) -> i32 {
+    1.max((item_animation_max as f64 * 0.33) as i32)
 }
 
 // ---------------------------------------------------------------------------
@@ -917,37 +814,14 @@ mod tests {
     }
 
     #[test]
-    fn the_cooldowns_tick_reset_and_gate() {
-        // `Player.cs:44212-44239` + the hit site `:44414`.
-        let mut cd = MeleeHitCooldowns::default();
-        assert!(cd.can_hit(3));
-        cd.set(3, 12); // SetMeleeHitCooldown(3, itemAnimation)
-        assert!(!cd.can_hit(3));
-        assert!(cd.can_hit(4));
-        // UpdateMeleeHitCooldowns decrements EVERY slot (`:44226`), including
-        // the untouched ones (they go negative — `can_hit` stays true).
-        for _ in 0..12 {
-            cd.update();
-        }
-        assert!(cd.can_hit(3), "12 ticks drain the 12-frame immunity");
-        cd.set(3, 5);
-        cd.update();
-        assert!(!cd.can_hit(3));
-        // ResetMeleeHitCooldowns (`:44216`, called at StartActualUse
-        // `:51679`) clears the array mid-swing.
-        cd.reset();
-        assert!(cd.can_hit(3));
-    }
-
-    #[test]
     fn the_attack_cooldown_is_a_third_of_the_animation() {
         // `Player.cs:44430`: Math.Max(1, (int)(itemAnimationMax * 0.33)).
-        assert_eq!(MeleeHitCooldowns::attack_cooldown_frames(20), 6);
-        assert_eq!(MeleeHitCooldowns::attack_cooldown_frames(35), 11);
-        assert_eq!(MeleeHitCooldowns::attack_cooldown_frames(8), 2);
+        assert_eq!(attack_cooldown_frames(20), 6);
+        assert_eq!(attack_cooldown_frames(35), 11);
+        assert_eq!(attack_cooldown_frames(8), 2);
         // The floor: max 3 → (int)0.99 = 0 → 1.
-        assert_eq!(MeleeHitCooldowns::attack_cooldown_frames(3), 1);
-        assert_eq!(MeleeHitCooldowns::attack_cooldown_frames(0), 1);
+        assert_eq!(attack_cooldown_frames(3), 1);
+        assert_eq!(attack_cooldown_frames(0), 1);
     }
 
     #[test]
@@ -956,36 +830,6 @@ mod tests {
         assert!((adjusted_item_scale(1.15, true, false) - 1.15).abs() < 1e-6);
         assert!((adjusted_item_scale(1.0, true, true) - 1.1).abs() < 1e-6);
         assert!((adjusted_item_scale(1.0, false, true) - 1.0).abs() < 1e-6);
-    }
-
-    #[test]
-    fn the_melee_speed_shortens_the_animation() {
-        // `Player.cs:29028-29039` (cap 3, invert) + `:4453-4461` (the
-        // truncated product, floored at 1) + `:4470-4473` (the melee arm).
-        // No bonus: 20 ticks stay 20.
-        assert_eq!(melee_animation_frames(4, 20, 1.0), 20);
-        // +20% melee speed: 1/1.2 = 0.8333, 20 * 0.8333 = 16.67 → 16.
-        assert_eq!(melee_animation_frames(4, 20, 1.2), 16);
-        // The cap: accumulated 4.0 → speed caps at 3 → 1/3, 20/3 = 6.67 → 6.
-        assert_eq!(melee_animation_frames(4, 20, 4.0), 6);
-        // The floor: a 1-tick base at any speed stays >= 1.
-        assert_eq!(melee_animation_frames(4, 1, 3.0), 1);
-        // The Terragrim (3821) is NoMeleeSpeedBonus (`ItemID.cs:340`) — the
-        // CALLER skips the melee arm for it (`:4470`); the set predicate:
-        assert!(no_melee_speed_bonus(3821));
-        assert!(!no_melee_speed_bonus(4));
-        // The Bladed Glove's half-bonus fold (`:25912`, `ItemID.cs:1350`):
-        // accumulated 1.2 → 1 + 0.2*0.5 = 1.1 → 1/1.1, 8 * 0.909 = 7.27 → 7.
-        assert_eq!(melee_animation_frames(1827, 8, 1.2), 7);
-        // The Fetid Baghnakhs' quarter fold: 1 + 0.2*0.25 = 1.05 → 8/1.05 =
-        // 7.62 → 7.
-        assert_eq!(melee_animation_frames(3013, 8, 1.2), 7);
-        // The Psycho Knife's 0.33 fold: 1 + 0.2*0.33 = 1.066 → the f32
-        // product 20 * (1/1.066) lands a hair under 18.7617 → 18.
-        assert_eq!(melee_animation_frames(3106, 20, 1.2), 18);
-        // The zero-speed hole is verbatim (`:29034`): speed 0 stays 0 →
-        // the product truncates to 0 → the floor lifts it to 1.
-        assert_eq!(melee_animation_frames(4, 20, 0.0), 1);
     }
 
     #[test]
@@ -1082,9 +926,6 @@ mod tests {
             let (loc, _) = placement(4, anim, 20, 1, 24.0, 28.0);
             let _ = melee_hitbox(4, anim, 20, 1, 1.0, loc, 24, 28, 1.0);
         }
-        let mut cd = MeleeHitCooldowns::default();
-        cd.update();
-        cd.set(0, 19);
         let _ = tr_core::damage::damage_var(&mut c, 12.0, 0.0);
         assert_eq!(c, a, "the swing math consumed no draws");
     }

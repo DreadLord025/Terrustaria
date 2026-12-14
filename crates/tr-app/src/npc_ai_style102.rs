@@ -11,12 +11,15 @@
 //! decompiled tree returns four hits: `NPC.cs:15902` (the `type == 541`
 //! branch) and `Projectile.cs:6146`/`:6234`/`:6243` (the projectile-space
 //! 539/573/574 rows — a different machine, out of NPC scope). The port's
-//! roster has no `NpcKind::SandElemental` — the module lands UNWIRED (the
-//! `npc_ai_style73.rs` precedent), keyed on the vanilla `npc_type` until
-//! the roster wave. The W4-d33 wiring note (f42's roster-wave routing):
-//! when the kind lands, the axis' 102 arm feeds `cs_id()` to
-//! `style102_step` — the ai_style AXIS dispatch, NOT a kind match (the
-//! 112/113/114 arms' precedent).
+//! roster DOES carry the kind — `NpcKind::SandElemental` (`npc.rs`), with
+//! `npc/data.rs:6919` mapping it to the `102` axis and
+//! `npc/data.rs:12088` to cs_id 541 — so this module is the LIVE arm:
+//! `npc.rs:9167`'s `102 => self.axis_style102` dispatch reaches
+//! [`style102_step`] via `Npc::axis_style102` (`npc.rs:15151`). The
+//! ai_style AXIS dispatch feeds `cs_id()`, NOT a kind match (the
+//! 112/113/114 arms' precedent). The twin
+//! `npc_ai_sand_elemental.rs::sand_elemental_step` has no caller outside
+//! its own tests — the dead duplicate of this arm.
 //!
 //! ## The machine
 //!
@@ -93,7 +96,9 @@
 //! (one `Next(px-30, px+31)` per attempt, ONLY at `ai[0] == 54` on a
 //! non-client within 900 px — `ExpandVertically` and
 //! `CanSpawnSandstormHostile` are draw-free); the trail dusts (per dust:
-//! the `NewDust` internals then TWO `NextDouble`). `TargetClosest` is
+//! the `NewDust` internals then TWO `NextDouble`) — on the volley tick
+//! the freshly spawned marks are already in the list (`:40711` scans
+//! after `:40697`), so that tick draws their dusts too. `TargetClosest` is
 //! RNG-free (`NPC.cs:77652-77781`); the probes, the stuck block, the
 //! bounces and the accel arms draw NOTHING.
 //!
@@ -107,7 +112,7 @@
 //! machine is `npc_findframe_extra10` (`FindFrameExtra10Kind::SandElemental`);
 //! `elemental_find_frame` only adapts that arm to the `(row, counter)` pair
 //! the in-file witness uses.
-#![allow(dead_code)] // wiring deferred — the kind + dispatch arm land with the roster wave
+#![allow(dead_code)] // the census/test-only surface (SAND_ELEMENTAL*, SandnadoMark, elemental_find_frame); style102_step + Style102Env are live
 
 use crate::npc::Npc;
 use crate::npc_ai_sand_elemental::catmull_rom;
@@ -174,6 +179,8 @@ pub struct Style102Env<'a> {
     /// The active type-658 marks' centres in `Main.projectile` slot
     /// order (`:40270-40277` scans the 1000 slots) — the wiring caller
     /// gathers them; the pure module never touches the projectile pool.
+    /// This is the PRE-step snapshot: the step re-adds its own volley's
+    /// marks (`Style102Outcome::shots`) as `NPC.cs:40711-40719` does.
     pub marks: &'a [Vec2],
     /// `Main.netMode` — the placement fires on `!= 1` (`:40223`); the
     /// trail runs on clients too.
@@ -220,28 +227,6 @@ fn distance(a: Vec2, b: Vec2) -> f32 {
     ((dx * dx + dy * dy) as f64).sqrt() as f32
 }
 
-/// `StrayMethods.CanSpawnSandstormHostile` (`StrayMethods.cs:47-63`):
-/// the three columns `x-1..=x+1` each expand 15 up / 15 down; the free
-/// span (`topY+1 .. bottomY-1`) must be ≥ 20 rows in EVERY column.
-/// Draw-free.
-fn can_spawn_sandstorm_hostile(
-    world: &World,
-    position: Vec2,
-    expand_up: i32,
-    expand_down: i32,
-) -> bool {
-    // `ToTileCoordinates` (`Utils.cs:1807-1810`): `(int)v >> 4`.
-    let px = position.x as i32 >> 4;
-    let py = position.y as i32 >> 4;
-    for i in -1..=1 {
-        let (top_y, bottom_y) = expand_vertically(world, px + i, py, expand_up, expand_down);
-        if (bottom_y - 1) - (top_y + 1) < 20 {
-            return false;
-        }
-    }
-    true
-}
-
 /// The target slot's candidate — the style16 `target_of` fallback
 /// (`SetTargetTrackingValues`, `NPC.cs:77731-77734`). The C# reads the
 /// fixed 256-slot `Main.player` array, so an empty or short port slice
@@ -268,7 +253,9 @@ fn probe_blocked(world: &World, x: i32, y: i32) -> bool {
 
 /// The sandnado placement (`NPC.cs:40223-40265`) — the `ai[0] == 54 &&
 /// netMode != 1` arm. Returns the marks; the out-of-range arm's
-/// `ai[0] = -200` + netUpdate writes the NPC in place.
+/// `ai[0] = -200` + netUpdate writes the NPC in place. The headroom gate
+/// is the shared `tr_core::stray::can_spawn_sandstorm_hostile`
+/// (`StrayMethods.cs:47-63`, `stray.rs:184-225`).
 fn place_sandnados(npc: &mut Npc, env: &mut Style102Env<'_>, out: &mut Style102Outcome) {
     let p = target_of(npc, env.players);
     let pvx = if npc.target >= 0 && (npc.target as usize) < env.players_vx.len() {
@@ -302,7 +289,12 @@ fn place_sandnados(npc: &mut Npc, env: &mut Style102Env<'_>, out: &mut Style102O
             let (_, bottom_y) = expand_vertically(env.world, col, pty - 20, 1, 51);
             // `:40249-40252` — the headroom gate at (col, bottomY-15).
             let spot = Vec2::new(col as f32, (bottom_y - 15) as f32) * 16.0;
-            if can_spawn_sandstorm_hostile(env.world, spot, 15, 15) {
+            if tr_core::stray::can_spawn_sandstorm_hostile(
+                env.world,
+                (spot.x, spot.y),
+                15,
+                15,
+            ) {
                 list.push((col, bottom_y - 15));
             }
         }
@@ -324,17 +316,20 @@ fn place_sandnados(npc: &mut Npc, env: &mut Style102Env<'_>, out: &mut Style102O
 /// The sandnado trail (`NPC.cs:40266-40309`) — the `0 < ai[0] < 114`
 /// window. `mouth` is `vector217`; the dead `vector219` (`:40266`) and
 /// `num1397` (`:40286-40290`) locals are documented omissions (computed,
-/// never read).
-fn sandnado_trail(npc: &Npc, env: &mut Style102Env<'_>, mouth: Vec2) {
+/// never read). `marks` is the C#'s `list2`: the caller's snapshot of the
+/// active 658 centres PLUS this tick's fresh volley marks (`:40711-40719`
+/// rebuilds `list2` by scanning `Main.projectile` AFTER `:40697` spawns
+/// the volley, so the same-tick marks are already in it).
+fn sandnado_trail(npc: &Npc, env: &mut Style102Env<'_>, mouth: Vec2, marks: &[Vec2]) {
     // `:40278-40279` — the spline's vertical handle + the phase.
     let handle = Vec2::new(0.0, 1500.0);
     let t = (npc.ai[0] - 54.0) / 30.0;
     if !(t < 0.95 && t >= 0.0) {
         return;
     }
-    // `:40282-40307` — one spline per active mark (the env slice keeps
-    // the C#'s projectile-slot order).
-    for &mark in env.marks {
+    // `:40282-40307` — one spline per active mark (the caller's slice
+    // keeps the C#'s projectile-slot order, this tick's volley first).
+    for &mark in marks {
         let v3 = catmull_rom(mouth + handle, mouth, mark, mark + handle, t);
         let v4 = catmull_rom(mouth + handle, mouth, mark, mark + handle, t + 0.05);
         // `:40291-40299` — the 2/3/4 density by the arc step.
@@ -375,8 +370,8 @@ fn sandnado_trail(npc: &Npc, env: &mut Style102Env<'_>, mouth: Vec2) {
 }
 
 /// One fixed step of the aiStyle-102 arm (`NPC.cs:40147-40542`), in C#
-/// order. `npc_type` is the vanilla id (541) until the roster kind
-/// lands (the style100 convention). The caller owns the movement
+/// order. `npc_type` is the vanilla id (`cs_id()`, 541 —
+/// `npc/data.rs:12088`). The caller owns the movement
 /// integration after `AI()` and drains [`Style102Outcome`].
 pub fn style102_step(npc: &mut Npc, npc_type: i32, env: &mut Style102Env<'_>) -> Style102Outcome {
     let mut out = Style102Outcome::default();
@@ -493,7 +488,19 @@ pub fn style102_step(npc: &mut Npc, npc_type: i32, env: &mut Style102Env<'_>) ->
                 place_sandnados(npc, env, &mut out);
             }
             if npc.ai[0] < 114.0 && npc.ai[0] > 0.0 {
-                sandnado_trail(npc, env, mouth);
+                // `:40697-40719` — the C# rebuilds `list2` from the LIVE
+                // projectile pool AFTER the volley, so the 658s spawned on
+                // this very tick are already trail marks. The port spawns
+                // nothing itself (it only queues `out.shots`), so the
+                // fresh requests are folded in here, ahead of the
+                // caller's pre-gathered snapshot. `Center` is position
+                // + (7, 7): the type-658 row is 14x14
+                // (`Projectile.cs:7115-7116`).
+                let mut marks: Vec<Vec2> =
+                    Vec::with_capacity(out.shots.len() + env.marks.len());
+                marks.extend(out.shots.iter().map(|s| Vec2::new(s.x + 7.0, s.y + 7.0)));
+                marks.extend_from_slice(env.marks);
+                sandnado_trail(npc, env, mouth, &marks);
             }
             // `:40310-40311` — `_ = this.ai[0]; _ = 100f;` decompiler
             // residue, no effect.
@@ -1006,6 +1013,10 @@ mod tests {
         let mut oracle = UnifiedRandom::new(102);
         let mut n = elemental(280.0, 120.0 * 16.0 - 76.0);
         n.ai[0] = 53.0;
+        // The trail mouth (`:40222`, vector214) — position is unchanged by
+        // the head (a zero netOffset), so the pre-step centre is exact.
+        let (cx, cy) = n.center();
+        let mouth = Vec2::new(cx + 50.0, cy - 6.0);
         let mut env = Style102Env {
             world: &w,
             dust: &mut pool,
@@ -1049,11 +1060,33 @@ mod tests {
             let (_, bottom_y) =
                 expand_vertically(&w, col, ((120.0 * 16.0 - 21.0) as i32 >> 4) - 20, 1, 51);
             let spot = Vec2::new(col as f32, (bottom_y - 15) as f32) * 16.0;
-            if can_spawn_sandstorm_hostile(&w, spot, 15, 15) {
+            if tr_core::stray::can_spawn_sandstorm_hostile(&w, (spot.x, spot.y), 15, 15) {
                 accepted.push(col);
             }
         }
         assert_eq!(out.shots.len(), accepted.len(), "the roll oracle count");
+        // `:40709-40749` — the trail runs on the SAME tick and the fresh
+        // marks are already in `list2` (`:40711` scans after `:40697`
+        // spawns), so each one draws its dust ladder: t = 0, the 1500-px
+        // handle puts the arc step > 10 → FOUR dusts, TWO NextDouble each
+        // after the (menu-ctx no-op) NewDust.
+        let handle = Vec2::new(0.0, 1500.0);
+        for s in &out.shots {
+            let mark = Vec2::new(s.x + 7.0, s.y + 7.0); // Center of a 14x14
+            let v3 = catmull_rom(mouth + handle, mouth, mark, mark + handle, 0.0);
+            let v4 = catmull_rom(mouth + handle, mouth, mark, mark + handle, 0.05);
+            let count = if distance(v3, v4) > 10.0 {
+                4
+            } else if distance(v3, v4) > 5.0 {
+                3
+            } else {
+                2
+            };
+            for _ in 0..count {
+                oracle.next_double();
+                oracle.next_double();
+            }
+        }
         assert_eq!(env.rng.peek(), oracle.peek(), "the placement draw order");
         // The client never fires.
         let mut n = elemental(280.0, 120.0 * 16.0 - 76.0);

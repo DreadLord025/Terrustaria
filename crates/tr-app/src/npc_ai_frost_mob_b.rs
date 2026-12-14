@@ -104,23 +104,22 @@
 //! collapse them or copy field-by-field). The dispatch
 //! ([`elf_archer_ai_step`]) keys on the vanilla type id 350 only. The
 //! wiring worker runs `npc_target::target_closest` at the C#'s
-//! `TargetClosest()` site (`:59206`, every stopped tick) and passes the
+//! `TargetClosest()` sites — the `AI_003` head (`:58014`/`:58047`, EVERY
+//! tick) and the stopped-arm re-lock (`:59206`) — and passes the
 //! picked slot as [`FrostArcherTarget`] (which widens the sibling's
 //! `FrostTarget` box with `dead`/`stealth`/`item_animation` — the entry
 //! gates read them; `Player.stealth` defaults to 1f, `Player.cs:1562`).
 //! `justHit`/`confused` ride [`ArcherTick`] — the wiring feeds the
 //! one-tick `Npc::just_hit` strike flag and the confusion debuff.
 
-// The wiring lands with the defaults workers; until then the dispatch is
-// exercised by this module's tests only.
-#![allow(dead_code)]
-
 use tr_core::{UnifiedRandom, World};
 
 /// `NPCID.ElfArcher` — `NPCID.cs:11377`.
 pub const ELF_ARCHER_TYPE: u16 = 350;
 /// The C#'s `this.aiStyle` for 350 — `NPC.cs:13448` (3; the shooter block
-/// runs inside `AI_003_Fighters` after the shared core).
+/// runs inside `AI_003_Fighters` after the shared core). No runtime term
+/// reads it yet; the defaults row is the consumer when it lands.
+#[cfg(test)]
 pub const ELF_ARCHER_AI_STYLE: u8 = 3;
 /// `num162` — the 110-tick shot cycle (`NPC.cs:59111-59114`).
 const SHOT_CYCLE: i32 = 110;
@@ -153,8 +152,9 @@ pub struct FrostMobBState {
     pub vx: f32,
     pub vy: f32,
     /// `NPC.ai[0..3]` — the shooter owns `ai[1]` (the cycle timer) and
-    /// `ai[2]` (the aim octant 1..5); `ai[0]`/`ai[3]` are untouched by
-    /// the 350 path (the shared AI_003 core owns them — S1-D-3p).
+    /// `ai[2]` (the aim octant 1..5); `ai[0]`/`ai[3]` are never written by
+    /// the 350 path (`ai[3]` is only READ by the head stuck gate, `:58014`;
+    /// the shared AI_003 core owns both — S1-D-3p).
     pub ai: [f32; 4],
     /// `NPC.localAI[0..3]` — untouched on the 350 path (the 216/520
     /// terms are other kinds'); carried for seam compatibility.
@@ -167,12 +167,15 @@ pub struct FrostMobBState {
     pub rotation: f32,
     /// `NPC.life`/`lifeMax` — carried for seam compatibility (the 350
     /// shooter path reads neither).
+    #[allow(dead_code)] // seam compat: SetDefaults inputs, no 350 term reads them
     pub life: i32,
+    #[allow(dead_code)] // seam compat: SetDefaults input
     pub life_max: i32,
     /// `Entity.width`/`height` (the `SetDefaults` box, `NPC.cs:13445-13446`).
     pub width: f32,
     pub height: f32,
     /// `NPC.scale` — carried for seam compatibility.
+    #[allow(dead_code)] // seam compat: SetDefaults input, no 350 term reads it
     pub scale: f32,
     /// `NPC.timeLeft` — the sibling's `despawn_timer` convention (-1 =
     /// unset); untouched by the 350 path.
@@ -182,9 +185,11 @@ pub struct FrostMobBState {
 impl FrostMobBState {
     /// A fresh ElfArcher at (x, y) with the `SetDefaults` AI inputs
     /// (`NPC.cs:13444-13456`: 18×40, scale 1, lifeMax 900 — they must
-    /// agree with defaults worker B's row) and the C#'s field defaults
-    /// (`ai`/`localAI` zeroed, direction 1). Same shape as the sibling's
-    /// `FrostMobState::new(FrostMobKind::ElfArcher, x, y)`.
+    /// agree with defaults worker B's row). `ai`/`localAI` are zeroed like
+    /// the C# fields; `direction` starts at 1 as the first-tick walk
+    /// convention (`NPC.cs:58076-58079`), while the raw field defaults are
+    /// `direction = 0` (`:8392`) and `spriteDirection = -1` (`:6529`).
+    /// Same shape as the sibling's `FrostMobState::new(FrostMobKind::ElfArcher, x, y)`.
     pub fn elf_archer(x: f32, y: f32) -> Self {
         Self {
             x,
@@ -194,7 +199,7 @@ impl FrostMobBState {
             ai: [0.0; 4],
             local_ai: [0.0; 4],
             direction: 1,
-            sprite_direction: 1,
+            sprite_direction: -1,
             rotation: 0.0,
             life: 900,
             life_max: 900,
@@ -255,6 +260,8 @@ pub struct ArcherTick {
 /// carried. Field-compatible with the sibling's `FrostShot`.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct FrostArcherShot {
+    #[allow(dead_code)] // seam compat: the 350 shot is always SHOT_KIND; the
+    // wiring maps `kind` to `FLAMING_ARROW_HOSTILE` today.
     pub kind: u16,
     pub x: f32,
     pub y: f32,
@@ -300,11 +307,12 @@ pub fn elf_archer_ai(
     elf_archer_ai_retarget(s, world, target, tick, rng, shots, &mut |_| {});
 }
 
-/// The wired form (S1-D-3 W-6): `retarget` runs at the C# `TargetClosest()`
-/// site (`NPC.cs:59206`, every stopped tick — `flag18` is true for 350) and
-/// syncs the picked facing back into `s.direction`. The pure
-/// [`elf_archer_ai`] passes a no-op so the module tests keep the
-/// resolved-target form.
+/// The wired form (S1-D-3 W-6): `retarget` runs at BOTH C# `TargetClosest()`
+/// sites — the `AI_003` head (`NPC.cs:58014`/`:58047`, EVERY tick; the gate
+/// is `ai[3] < num58` with `num58 = 60` for 350, `:57711`) and the
+/// stopped-arm re-lock (`:59206`, every stopped tick) — and syncs the picked
+/// facing back into `s.direction`. The pure [`elf_archer_ai`] passes a no-op
+/// so the module tests keep the resolved-target form.
 pub fn elf_archer_ai_retarget(
     s: &mut FrostMobBState,
     world: &World,
@@ -314,7 +322,21 @@ pub fn elf_archer_ai_retarget(
     shots: &mut Vec<FrostArcherShot>,
     retarget: &mut dyn FnMut(&mut FrostMobBState),
 ) {
-    // `:59086-59089` — the cycle timer decrements first.
+    // a04-s029-1 — `:58014`/`:58047`: the AI_003 HEAD runs `TargetClosest()`
+    // on EVERY tick, not only the stopped ones. The gate is `ai[3] < num58`
+    // (`num58` is 60 for 350 — only type 120 raises it to 180,
+    // `:57711-57714`) AND `DespawnEncouragement_AIStyle3_Fighters_NotDiscouraged`
+    // (`:60995-61025`); a live Frost-Moon archer never enters that function's
+    // discouraged block (the `:60997` snowMoon term and the night-time
+    // `IsItDay()` both fail the guard), so the carried gate is the stuck
+    // counter alone. `target_closest` draws no RNG, so this adds no draws.
+    // Without it the WALKING archer never re-faces its target: the movement
+    // tail (`walker_integrate`) never derives `facing`, and the stopped arm
+    // below is the only other seam call.
+    if s.ai[3] < 60.0 {
+        retarget(s);
+    }
+    // `:59086-59089` — the cycle timer decrements at the shooter block's head.
     if s.ai[1] > 0.0 {
         s.ai[1] -= 1.0;
     }
@@ -331,8 +353,9 @@ pub fn elf_archer_ai_retarget(
     }
     // `:59202-59629` — the stopped arm.
     if s.ai[2] > 0.0 {
-        // `:59204-59207` — flag18 is true for 350: TargetClosest() every
-        // stopped tick.
+        // `:59206` — the SECOND TargetClosest() (the head call above is the
+        // first): `flag19` is true for 350 (`flag18` is the 426 row), so the
+        // re-lock runs every stopped tick.
         retarget(s);
         if s.ai[1] == FIRE_TICK as f32 {
             // `:59279` — the muzzle starts at Center (no 350 offset in
@@ -466,6 +489,7 @@ pub fn elf_archer_ai_retarget(
 /// routes 350 here instead of its no-op arm). `rng` is consumed ONLY by
 /// the two cited draw sites — every other path leaves the stream
 /// untouched (the witness tests pin both halves).
+#[allow(dead_code)] // dispatch seam: npc.rs routes 350 straight to archer_step
 pub fn elf_archer_ai_step(
     type_id: u16,
     s: &mut FrostMobBState,
@@ -869,5 +893,49 @@ mod tests {
             assert!(!elf_archer_ai_step(id, &mut s2, &w, &t, ArcherTick::default(), &mut rng, &mut shots));
             assert_eq!((s2.vx, s2.ai[1]), before);
         }
+    }
+
+    // ---- the AI_003 head retarget (a04-s029-1) ----
+
+    /// `:58014`/`:58047` — the head `TargetClosest()` runs on EVERY tick,
+    /// not just the stopped ones (the walking archer re-faces), and honours
+    /// the `ai[3] < num58` stuck gate (`num58` = 60 for 350, `:57711`). A
+    /// far, dead target keeps the entry arm out of the way, so a walking
+    /// tick shows exactly the one head call.
+    #[test]
+    fn walking_ticks_run_the_head_retarget() {
+        let w = air();
+        let mut t = target(5000.0, 600.0);
+        t.dead = true;
+        let mut rng = UnifiedRandom::new(7);
+        let mut shots = Vec::new();
+        let mut calls = 0u32;
+        let mut s = FrostMobBState::elf_archer(1000.0, 600.0);
+        elf_archer_ai_retarget(
+            &mut s,
+            &w,
+            &t,
+            ArcherTick::default(),
+            &mut rng,
+            &mut shots,
+            &mut |_st: &mut FrostMobBState| calls += 1,
+        );
+        assert_eq!(s.ai[2], 0.0, "still walking");
+        assert_eq!(calls, 1, "the head retarget runs while walking");
+        // `ai[3] >= num58` suppresses the head call (the C# takes the
+        // `else if` at `:58053` instead).
+        let mut s2 = FrostMobBState::elf_archer(1000.0, 600.0);
+        s2.ai[3] = 60.0;
+        let mut calls2 = 0u32;
+        elf_archer_ai_retarget(
+            &mut s2,
+            &w,
+            &t,
+            ArcherTick::default(),
+            &mut rng,
+            &mut shots,
+            &mut |_st: &mut FrostMobBState| calls2 += 1,
+        );
+        assert_eq!(calls2, 0, "the stuck gate suppresses the head retarget");
     }
 }

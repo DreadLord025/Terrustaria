@@ -75,6 +75,9 @@ pub(crate) struct WorldGenJob {
     /// read (`UIWorldLoad.cs:93-116`) — resolved from the draft's seed at
     /// start (`WorldGen.Reset`, `WorldGen.cs:11115-11138`).
     pub flags: WorldLoadFlags,
+    /// The classic `SeedFlags` the draft resolved (`opts.flags`) — the debug
+    /// pass-list's real-flag skip count (a01-s16-3).
+    pub seed_flags: tr_core::seeds::SeedFlags,
     /// `WorldGen.crimson` / `generatingRandomEvil`
     /// (`WorldGen.cs:11305-11316`) — the bar's colour pick
     /// (`UIGenProgressBar.cs:61-62`).
@@ -103,6 +106,12 @@ struct WorkerHook {
     /// `WorldGen.Manifest.GenPassResults.Count` (`UIWorldGenDebug.cs:247`) —
     /// the completed-step count, bumped by `end_step`.
     completed_steps: Arc<std::sync::atomic::AtomicUsize>,
+    /// The seed flags the `progress.Message` overrides read (`a01-s55-4`:
+    /// `noTrapsWorldGen` → `Lang.gen[91]`, `dontStarve` → `MarblePiles`, …).
+    flags: tr_core::seeds::SeedFlags,
+    /// The micro-seed flags the same table reads (`EXTRA_LIQUID`,
+    /// `NO_SURFACE`, `ROUND_LANDMASSES` — `WorldGeneration.WaterFeatures`).
+    micro_flags: tr_core::seeds::MicroSeedFlags,
 }
 
 impl GenProgressHook for WorkerHook {
@@ -113,7 +122,11 @@ impl GenProgressHook for WorkerHook {
     fn begin_step(&mut self, name: &str, weight: f64) {
         let mut p = self.progress.lock().unwrap();
         p.start(weight);
-        if let Some(msg) = tr_core::worldgen::progress::step_message(name) {
+        if let Some(msg) = tr_core::worldgen::progress::step_message_with_flags(
+            name,
+            self.flags,
+            self.micro_flags,
+        ) {
             // The pass body's `progress.Message = Lang.gen[i].Value` /
             // `Language.GetTextValue(key)` — the language manager is the
             // process-global mutex, safe from the worker thread.
@@ -239,6 +252,7 @@ impl WorldGenJob {
             queued_abort: queued_abort.clone(),
             result: result.clone(),
             flags,
+            seed_flags: opts.flags,
             crimson,
             random_evil,
             current_step: current_step.clone(),
@@ -246,6 +260,8 @@ impl WorldGenJob {
             micro_flags,
         };
         let remix = opts.flags.contains(tr_core::seeds::SeedFlags::REMIX);
+        let step_flags = opts.flags;
+        let step_micro = opts.micro_flags;
         let seed = opts.seed;
         std::thread::spawn(move || {
             // `worldGenCallback` (`WorldGen.cs:6591-6605`): GenerateWorld,
@@ -255,6 +271,8 @@ impl WorldGenJob {
                 queued_abort,
                 current_step,
                 completed_steps,
+                flags: step_flags,
+                micro_flags: step_micro,
             };
             let mut chest_stock = crate::chest_gen::chest_stock_hook(seed, remix);
             let (mut world, outcome) = tr_core::worldgen::generate_with_progress(
@@ -288,6 +306,11 @@ impl WorldGenJob {
                     // and the party/lantern/sandstorm/weather clears over the
                     // generator's noon clock (L6-4).
                     world.reset_temps_to_day_time();
+                    // a11-save-01-8: `SaveWorldFlags` writes
+                    // `DateTime.UtcNow.ToBinary()` on every save
+                    // (`WorldFile.cs:1268`), so the fresh world stamps
+                    // `LastPlayed` before the write.
+                    world.last_played = tr_core::clock::utc_now_binary();
                     // `WorldGen.SavedOreTiers` (`WorldGen.cs:3283-3297`): the
                     // generation-time metal rolls (`:11266-11297`) ride the
                     // save's flags block (`WorldFile.cs:1315-1317` +
@@ -296,11 +319,54 @@ impl WorldGenJob {
                     // its own roll (worldgen_job_281). Same layout as
                     // `saveglue.rs`'s `Some([...])` quartet.
                     let ore = world.ore_tiers;
+                    // W4-g38 C5 / a01-s64-1: the gen-time starter town NPCs
+                    // ride the save's native section (the SpawnStarterNPCs
+                    // pass). `World.starter_npcs` is a dead seam — the ledger
+                    // the pass actually fills is `world.gen_npcs` (vanilla
+                    // netIDs; `starter_npcs.rs:168`), decoded here through
+                    // `kind_from_net_id` exactly as the load materialisation
+                    // does (`app/mod.rs:5934-5966`). A record stores the port's
+                    // internal kind id (`NpcKind::to_u16`) and the top-left
+                    // position; the ledger carries `NPC.NewNPC`'s bottom-centre
+                    // anchor, so shift by the kind's size. Kinds the bestiary
+                    // lacks skip (same as the load path).
+                    let npcs: Vec<tr_core::save::NpcRecord> = world
+                        .gen_npcs
+                        .iter()
+                        .filter_map(|rec| {
+                            let (kind, _) = crate::npc::kind_from_net_id(rec.kind as i32)?;
+                            let (w, h) = kind.size();
+                            Some(tr_core::save::NpcRecord {
+                                kind: kind.to_u16(),
+                                // `getNewNPCName`: a fixed key (the anniversary
+                                // arms) resolves through the language table,
+                                // otherwise the rolled category pick.
+                                given_name: if rec.given_name_key.is_empty() {
+                                    super::starter_npc_name(rec.kind, rec.name_roll)
+                                } else {
+                                    crate::lang::text(rec.given_name_key)
+                                },
+                                x: rec.x - w * 0.5,
+                                y: rec.y - h,
+                                // Every starter spawn is homeless
+                                // (`NPC.homeless = true` on each worldgen
+                                // write; `home_x`/`home_y` are the independent
+                                // fallback, not a housed anchor).
+                                homeless: true,
+                                home_x: rec.home_x,
+                                home_y: rec.home_y,
+                                // -1 is the "untouched" sentinel; the C#
+                                // `SaveNPCs` writes 0 for a default
+                                // `townNpcVariationIndex`.
+                                variation_index: rec.variation.max(0),
+                            })
+                        })
+                        .collect();
                     let side = tr_core::save::WorldSide {
                         chests: world.chests.clone(),
                         // W4-g38 C5: the gen-time starter town NPCs ride the
                         // save's native section (the SpawnStarterNPCs pass).
-                        npcs: world.starter_npcs.clone(),
+                        npcs,
                         ore_tiers: Some([
                             ore.copper,
                             ore.iron,

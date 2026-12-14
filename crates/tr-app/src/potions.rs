@@ -59,19 +59,28 @@
 //! RNG order (the drink-path draws, both Strange Brew 3001):
 //! 1. `ApplyPotionDelay`: `Main.rand.Next(2400, 4200 + 1)` (`:51857`) —
 //!    drawn at the use START (`:42758`), BEFORE the heal;
-//! 2. `ApplyLifeAndOrMana`: `Main.rand.Next(healLife, 120 + 1)` (`:51895`)
+//! 2. the `ItemCheck_StartActualUse` sound's pitch draw (`:51680-51698`);
+//! 3. the mouth particles (`ItemCheck_EmitFoodParticles` /
+//!    `EmitDrinkParticles`, called at `:43260-43261` BEFORE the mid-swing
+//!    window): the food gate `Next(2)` + 5 argument draws (`:44149-44157`)
+//!    and/or the drink's 5 (`:44168-44175`), then each
+//!    `Dust.NewDustPerfect`'s six `NewDust` internals;
+//! 4. `ApplyLifeAndOrMana`: `Main.rand.Next(healLife, 120 + 1)` (`:51895`)
 //!    then `Main.rand.NextFloat()` (`:51898`, the i-frame roll 240/120/60
-//!    at ≤0.1 / ≤0.3 / ≤0.6).
+//!    at <=0.1 / <=0.3 / <=0.6).
 //! The QuickBuff path adds ONE `Main.rand.Next(3)` per buff-27 (fairy)
 //! candidate (`:5901`, unconditional — even on a refused pet), then the
 //! tail use-sound's pitch draw. All ride the `UpdatePlayers` named stream
 //! (`Player.ItemCheck` under the `Main.cs:17754` swap); the callers hand
 //! it in.
-//! NOT ported here: `ItemCheck_EmitFoodParticles`/`EmitDrinkParticles`
-//! (`Player.cs:42850-42851`, bodies `:43717-43749`) — the C# stream draws
-//! ~5 `Main.rand` per animation tick on the mouth particles; those ticks are
-//! folded away in the port, so this list covers the press-tick draws only.
+//! Mouth particles: the C# calls both emitters on EVERY animation tick
+//! (`itemAnimation >= 1`, `:43260-43261`); the port folds those ticks onto
+//! the press tick and emits ONCE per use — the bodies (tables, gate, mouth
+//! draws, type-284 dust) are verbatim, the draw COUNT is reduced (see
+//! `emit_food_particles` / `emit_drink_particles`).
 
+use glam::Vec2;
+use tr_core::particles::Color;
 use tr_core::UnifiedRandom;
 
 use crate::app::App;
@@ -183,12 +192,14 @@ pub fn apply_potion_delay(
     }
 }
 
-/// `Player.ApplyLifeAndOrMana` (`Player.cs:51888-51952`): the heal/mana
+/// `Player.ApplyLifeAndOrMana` (`Player.cs:52545-52612`): the heal/mana
 /// restore with the max clamps, the Strange Brew's random heal + i-frame
 /// roll, the HealLife combat text and the Mana Sickness grant. Returns the
-/// queued heal-text amount (`HealEffect`, `:51929-51932`) — the caller owns
-/// `Main.combatText`; the mana text rides the existing
-/// `pending_mana_effect` seam (`ManaEffect`, `:51950`).
+/// two text amounts `(HealEffect, ManaEffect)` (`:52588-52591`,
+/// `:52604-52611`) — the caller owns `Main.combatText` and spawns them
+/// INLINE, in that order (the C# calls the two spawns from inside this
+/// body; the port has no `&mut App` here, so it hands the amounts back
+/// instead of queueing the mana one on the next-tick drain).
 ///
 /// RNG order: the Strange Brew heal roll `Next(healLife, 121)` (`:51895`)
 /// THEN the i-frame `NextFloat()` (`:51898`). Both only for type 3001.
@@ -196,7 +207,7 @@ pub fn apply_life_and_or_mana(
     p: &mut Player,
     def: &ItemDef,
     rng: &mut UnifiedRandom,
-) -> Option<i32> {
+) -> (Option<i32>, Option<i32>) {
     let mut num = def.heal_life; // `:51890`
     let mut heal_mana = def.heal_mana; // `:51891`
     if def.id == 3001 {
@@ -234,20 +245,20 @@ pub fn apply_life_and_or_mana(
         None
     };
     if heal_mana <= 0 {
-        return heal_text; // `:51933-51936`
+        return (heal_text, None); // `:52592-52595`
     }
     p.mana_potion_delay = 0; // `:51937`
     p.buffs.add_buff(MANA_SICKNESS, MANA_SICK_TIME); // `:51938`
     // `:51939-51943`: `DebugOptions.ManaPotionDelay` is false (static ctor
     // `Testing/DebugOptions.cs:86`) — the 8*60 delay + re-grant stay
     // constants-off.
-    // `:51944-51951`: `ManaEffect(healMana)` queues the HealMana text. The
-    // `DebugOptions.ManaV2 && slowMagicUse` -> `UndoSlowMagicUse` arm
-    // (`:51946-51948`) IS live in the shipped build (ManaV2 true, `:85`) but
-    // `slowMagicUse`/the animation rescale are the i19 mana worker's fields
-    // — that half lands with its `CheckMana` fold (coordination note).
-    p.queue_mana_effect(heal_mana); // `:51950`
-    heal_text
+    // `:52604-52611`: `ManaEffect(healMana)` spawns the HealMana text INLINE
+    // in the source. The caller returns the raw amount to spawn it on the
+    // same tick/stream (no `pending_mana_effect` queue on the potion path).
+    // The `DebugOptions.ManaV2 && slowMagicUse` -> `UndoSlowMagicUse` arm
+    // (`:52606-52609`) is the CALLER's (`use_potion_item`/`quick_mana_on`),
+    // which run it before this text draw, like the C# order.
+    (heal_text, Some(heal_mana)) // `:52610`
 }
 
 /// `Player.TryToResetHungerToNeutral` (`Player.cs:12081-12096`): zero the
@@ -540,7 +551,9 @@ pub const FORBIDDEN_STORM_MANA: i32 = 20;
 /// Whether the held kind rides the potion/buff drink arm: a `potion`-flagged
 /// item, one carrying healLife/healMana, or a buff consumable in the
 /// EatFood/DrinkLiquid styles (2/9). The summon staffs carry buffType too
-/// but use style 5 and are handled by the shoot path (`:42764`'s gate).
+/// but use style 1 (the pet staffs are style 1/4, none is a 2/9 drink
+/// style) and are not `consumable` — the shoot path owns them (`:42764`'s
+/// gate; `Item.cs:13616-13628` = `useStyle = 1;` on the Slime Staff).
 /// The WellFed food kinds (26/206/207) are the FOOD arm's (editing.rs's
 /// `can_eat` branch runs first and owns the 14400 fallback) — excluded here
 /// so a well-fed player's food never re-consumes through the drink seam.
@@ -639,18 +652,24 @@ pub fn use_potion_item(app: &mut App, held: ItemSlot) -> bool {
         .map_or(0.0, |s| s.reuse_delay as f32 / 60.0);
     app.mine_target = None;
     app.mine_timer = 0.0;
+    // `:43260-43261`: the mouth-particle pair runs from `ItemCheck`'s
+    // animation block, AFTER the arming/`itemAnimation--` and BEFORE the
+    // mid-swing heal window (`:43279`) — one emission on the folded press
+    // tick (see the module header's mouth-particle note).
+    emit_food_particles(app, def);
+    emit_drink_particles(app, def);
     // Phase 2 — the mid-swing window folded onto this tick: the heal/mana
     // restore (`:42867-42875`), the buff grant (`:42876-42883`) and the
     // Bottled Water drowning check (`:42871-42874`).
-    let (heal_text, drowning) = {
+    let (heal_text, mana_text, drowning) = {
         let Some(p) = app.player.as_mut() else {
             return false;
         };
         let rng = app.rngs.stream(crate::app::RngKey::UpdatePlayers);
-        let heal_text = if def.heal_life > 0 || def.heal_mana > 0 {
+        let (heal_text, mana_text) = if def.heal_life > 0 || def.heal_mana > 0 {
             apply_life_and_or_mana(p, def, rng)
         } else {
-            None
+            (None, None)
         };
         let drowning = def.id == 126 && p.breath == 0;
         // The buffTime 0 fallback is NOT applied here — the C# passes
@@ -693,10 +712,13 @@ pub fn use_potion_item(app: &mut App, held: ItemSlot) -> bool {
                 }
             }
         }
-        (heal_text, drowning)
+        (heal_text, mana_text, drowning)
     };
-    // The HealLife text (`HealEffect`, `:4522-4529`) + the ManaEffect text
-    // (the pending seam the world_sim player pass drains).
+    // The HealLife text (`HealEffect`, `Player.cs:52588-52591`) and then,
+    // after the `UndoSlowMagicUse` arm below, the HealMana text
+    // (`ManaEffect`, `:52610`) — both INLINE on the drink tick in source
+    // order (the mana text no longer rides the next-tick
+    // `pending_mana_effect` drain).
     if let Some(amount) = heal_text {
         spawn_heal_text(app, amount);
     }
@@ -711,6 +733,9 @@ pub fn use_potion_item(app: &mut App, held: ItemSlot) -> bool {
     // a no-op there, exactly like the C#'s use-start order.
     if def.heal_mana > 0 {
         undo_slow_magic_use(app);
+    }
+    if let Some(amount) = mana_text {
+        spawn_mana_text_on(app, amount, crate::app::RngKey::UpdatePlayers);
     }
     // `:43280-43326`: the generic consumable tail — one per use; the
     // ForceConsumption set (`ItemID.cs:413-427`) does not touch the drink
@@ -932,7 +957,7 @@ pub fn quick_heal(app: &mut App) -> bool {
         .world
         .seeds
         .contains(tr_core::seeds::SeedFlags::REMIX);
-    let (heal_text, drowning, hungry) = {
+    let (heal_text, mana_text, hungry) = {
         let Some(p) = app.player.as_mut() else {
             return false;
         };
@@ -957,19 +982,20 @@ pub fn quick_heal(app: &mut App) -> bool {
         let rng = app.rngs.stream(crate::app::RngKey::UpdatePlayers);
         let mut hungry = false;
         if def.potion {
-            hungry = apply_potion_delay(p, def, &times, rng, dont_starve, remix); // `:5517-5520`
+            hungry = apply_potion_delay(p, def, &times, rng, dont_starve, remix); // `:5512-5515`
         }
-        let heal_text = apply_life_and_or_mana(p, def, rng); // `:5521`
+        let (heal_text, mana_text) = apply_life_and_or_mana(p, def, rng); // `:5516`
         if def.id == 5 {
-            hungry |= try_to_reset_hunger_to_neutral(p, dont_starve, remix); // `:5522-5525`
+            hungry |= try_to_reset_hunger_to_neutral(p, dont_starve, remix); // `:5517-5520`
         }
-        // `:5526-5534`: the buff grant WITH the buffTime 0 → 3600 fallback.
+        // `:5521-5529`: the buff grant WITH the buffTime 0 → 3600 fallback.
         if def.buff_type > 0 {
             let time = if def.buff_time == 0 { 3600 } else { def.buff_time };
             p.buffs.add_buff(def.buff_type, time);
         }
-        let drowning = def.id == 126 && p.breath == 0; // `:5543-5546`
-        (heal_text, drowning, hungry)
+        // `:5538`: the drowning test reads the item AFTER the consume below
+        // (see the post-consume arm) — not this pre-consume snapshot.
+        (heal_text, mana_text, hungry)
     };
     // W4-e10 — the reset's 333-expiry gate. Always false: the reset zeroes
     // the 333 timer (`Player.cs:12088`) before its ladder call, whose
@@ -983,10 +1009,18 @@ pub fn quick_heal(app: &mut App) -> bool {
     if let Some(amount) = heal_text {
         spawn_heal_text(app, amount);
     }
-    // `:5535-5542`: `CanConsumeConsumableItem` is true → stack--, TurnToAir.
+    if let Some(amount) = mana_text {
+        spawn_mana_text_on(app, amount, crate::app::RngKey::UpdatePlayers);
+    }
+    // `:5530-5537`: `CanConsumeConsumableItem` is true → stack--, TurnToAir.
     loc.consume(app);
+    // `:5538`: the source consumes FIRST and then tests the MUTATED item —
+    // `TurnToAir` zeroes `item.type`, so the last Bottled Water of a stack
+    // never fires the event. Read the live slot after the consume.
+    let drowning = app.player.as_ref().is_some_and(|p| p.breath == 0)
+        && loc.slot(app).kind == 126;
     if drowning {
-        // `:5543-5546` → HandleSpecialEvent(25), the row-targeted form
+        // `:5538-5541` → HandleSpecialEvent(25), the row-targeted form
         // (`AchievementsHelper.cs:370-372`, W4-c36 — the quick-heal sip must
         // not close the other "Use" rows).
         let _ = app
@@ -1046,7 +1080,7 @@ pub fn quick_mana_on(app: &mut App, key: crate::app::RngKey) -> bool {
         .world
         .seeds
         .contains(tr_core::seeds::SeedFlags::REMIX);
-    let (heal_text, hungry) = {
+    let (heal_text, mana_text, hungry) = {
         let Some(p) = app.player.as_mut() else {
             return false;
         };
@@ -1068,7 +1102,8 @@ pub fn quick_mana_on(app: &mut App, key: crate::app::RngKey) -> bool {
         } else {
             false
         };
-        (apply_life_and_or_mana(p, def, rng), hungry) // `:5618`
+        let (heal_text, mana_text) = apply_life_and_or_mana(p, def, rng); // `:5618`
+        (heal_text, mana_text, hungry)
     };
     // W4-e10 — the reset's 333-expiry gate. Always false (the reset zeroes
     // the timer before its ladder call, `Player.cs:12088` + `:12102-12105`);
@@ -1082,23 +1117,30 @@ pub fn quick_mana_on(app: &mut App, key: crate::app::RngKey) -> bool {
         spawn_heal_text_on(app, amount, key);
     }
     // `:5618` → `ApplyLifeAndOrMana`'s ManaV2 `UndoSlowMagicUse` arm
-    // (`:51946-51948`) — the QuickMana drink rides it too (the i19 fold).
+    // (`:52606-52609`) — the QuickMana drink rides it too (the i19 fold).
     if def.heal_mana > 0 {
         undo_slow_magic_use(app);
+    }
+    // `:5618` → the inline `ManaEffect(healMana)` (`:52610`), on the
+    // caller's stream (the prism flower drink's key included).
+    if let Some(amount) = mana_text {
+        spawn_mana_text_on(app, amount, key);
     }
     loc.consume(app); // `:5619-5626`
     true
 }
 
-/// `Player.UndoSlowMagicUse` (`Player.cs:51954-51966`): the ManaV2
+/// `Player.UndoSlowMagicUse` (`Player.cs:52614-52626`): the ManaV2
 /// mid-swing mana-potion drink stretches the four use timers back by
 /// `GetSlowMagicUseRate()` (= 1/2.5 while the flag is armed — the caller
-/// gates on `slowMagicUse`, `:51946`), int-truncated and floored at 2
+/// gates on `slowMagicUse`, `:52606`), int-truncated and floored at 2
 /// ticks, then clears the flag. The `itemAnimation != 0 && itemTime != 0`
 /// gate keeps the press-tick drink (no action timer yet) a no-op. The
 /// port's `app.swing`/`app.swing_max`/`app.item_time` stand in for the
-/// C# timers (`itemTimeMax` has no port field — the cadence re-arms off
-/// `useTime` at the next shot).
+/// C# `itemAnimation`/`itemAnimationMax`/`itemTime`; the fourth timer
+/// `itemTimeMax` (`:52622`) has no port field (the cadence re-arms off
+/// `useTime` at the next shot) — scaling it needs an `App::item_time_max`
+/// in `app/mod.rs` (cross-file, not part of this edit).
 pub fn undo_slow_magic_use(app: &mut App) {
     let Some(p) = app.player.as_mut() else {
         return;
@@ -1107,12 +1149,15 @@ pub fn undo_slow_magic_use(app: &mut App) {
         return;
     }
     if app.swing > 0.0 && app.item_time > 0.0 {
-        // `:51958-51963`: each timer is an int tick count, scaled and then
-        // `(int)Math.Max(2, …)` — truncate to ticks here, floor at 2, and
-        // convert back to the port's seconds representation.
+        // `:52618-52623`: each timer is an int tick count, scaled and then
+        // `(int)Math.Max(2, …)`. The port stores seconds, so ROUND the
+        // second->tick conversion (the C# scales `itemAnimationMax` = 25
+        // ticks; `(25/60)*60` in f32 is 24.99999940 and a truncation would
+        // give 24 -> 9 instead of the source's 25 -> 10), scale the tick
+        // count, floor at 2, and convert back to seconds.
         let rate = 1.0 / crate::regen::SLOW_MAGIC_MULTIPLIER;
         let scaled = |secs: f32| -> f32 {
-            ((((secs * 60.0) as i32) as f32 * rate).max(2.0) as i32) as f32 / 60.0
+            ((((secs * 60.0).round() as i32) as f32 * rate).max(2.0) as i32) as f32 / 60.0
         };
         app.swing_max = scaled(app.swing_max);
         app.swing = scaled(app.swing);
@@ -1135,6 +1180,42 @@ fn spawn_heal_text_on(app: &mut App, amount: i32, key: crate::app::RngKey) {
     let mut rng = app.rngs.stream(key).clone();
     spawn_heal_text_with(app, amount, &mut rng);
     *app.rngs.stream(key) = rng;
+}
+
+/// The HealMana combat-text spawn (`Player.ManaEffect`, `Player.cs:4520-
+/// 4539` called at `:52610`): the player hitbox rect, the HealMana colour,
+/// the drink's stream. `ApplyLifeAndOrMana` spawns it INLINE in the source,
+/// so the drink paths call this on the drink tick — the same body the
+/// `pending_mana_effect` drain (`world_sim/player.rs`) runs for the OTHER
+/// queued sources (cuffs `:38291`, the star pickups).
+fn spawn_mana_text_on(app: &mut App, amount: i32, key: crate::app::RngKey) {
+    let Some(p) = app.player.as_ref() else {
+        return;
+    };
+    let (x, y, width, height) = (p.x, p.y, p.width, p.height);
+    let text = amount.to_string();
+    let size = match app.lookups.combat_text_font.as_ref() {
+        Some(f) => [crate::ui::text::font_width(f, &text, 1.0), f.line_spacing],
+        None => [text.chars().count() as f32 * 8.0, 10.0],
+    };
+    let location = crate::combat_text::Rect {
+        x,
+        y,
+        width,
+        height,
+    };
+    let rng = app.rngs.stream(key);
+    crate::combat_text::spawn_amount(
+        &mut app.combat_texts,
+        location,
+        crate::combat_text::HEAL_MANA,
+        amount,
+        false,
+        false,
+        size,
+        1.0,
+        rng,
+    );
 }
 
 /// W4-f37 — [`spawn_heal_text`] with the caller's stream — the nurse-heal
@@ -1555,7 +1636,439 @@ pub fn quick_buff(app: &mut App) -> bool {
     used
 }
 
-// ---- witnesses (S1-P-i37) — WRITTEN NOT RUN (code-only swarm, no compiler) ----
+// ---- the `ItemCheck` mouth-particle emitters (a08-po01-1) ------------------
+//
+// `Player.ItemCheck` calls `ItemCheck_EmitFoodParticles` /
+// `ItemCheck_EmitDrinkParticles` from its animation block (`:43260-43261`,
+// after the `itemAnimation--` at `:43224` and BEFORE the mid-swing heal
+// window at `:43279`) once per tick while `itemAnimation >= 1` (`:44144` /
+// `:44163` return on 0). The port folds the mid-swing ticks onto the press
+// tick, so each emitter runs ONCE per use: the per-call body (the colour
+// row, the gate, the mouth draws, the type-284 dust) is verbatim, while a
+// 17-tick drink emits one particle instead of ~17 — a documented reduction
+// in the draw COUNT, not in the per-call draw order.
+
+/// `Player.MouthPosition` (`Player.cs:4159-4174`), default arm: the mount
+/// override (52/54) has no port seam, so
+/// `RotatedRelativePoint(MountedCenter) + (direction*8, -gravDir*4).RotatedBy(fullRotation)`
+/// with the port's `gravDir == 1`.
+fn mouth_position(p: &Player) -> Vec2 {
+    let (mcx, mcy) = p.mounted_center();
+    let base = p.rotated_relative_point(Vec2::new(mcx, mcy), 0);
+    let spin = Vec2::new(p.facing as f32 * 8.0, -4.0).rotate(Vec2::from_angle(p.full_rotation));
+    base + spin
+}
+
+/// `:44144` / `:44163`: `itemAnimation < 1` returns. The C# decremented the
+/// just-armed animation (`:43224`) before the emitters, so only a >= 2-tick
+/// animation reaches them.
+fn particles_animation_live(app: &App) -> bool {
+    (app.swing_max * 60.0).round() as i32 > 1
+}
+
+/// The sparse colour-row lookup (`ItemID.Sets.FoodParticleColors` /
+/// `DrinkParticleColors`, both `Factory.CreateCustomSet(new Color[0], ...)`):
+/// an absent kind is the C# empty default row.
+fn particle_colors(table: &'static [(u16, &'static [Color])], kind: u16) -> &'static [Color] {
+    table
+        .iter()
+        .find(|entry| entry.0 == kind)
+        .map_or(&[], |&(_, row)| row)
+}
+
+/// The shared `Dust.NewDustPerfect(..., 284, ..., 0, colour, scale).fadeIn =
+/// 0f` spawn (`:44156` / `:44175`). The argument draws (the jitter pair, the
+/// rotated velocity, the colour index and the scale) are the caller's; the
+/// six `NewDust` internals ride the pool.
+fn mouth_particle(app: &mut App, pos: Vec2, velocity: Vec2, color: Color, scale: f32) {
+    let ctx = app.spawn_ctx();
+    let rng = app.rngs.stream(crate::app::RngKey::UpdatePlayers);
+    let idx = app.dust.new_dust_perfect(
+        rng,
+        &ctx,
+        &app.world,
+        pos,
+        284,
+        Some(velocity),
+        0,
+        color,
+        scale,
+    );
+    // `:44156` / `:44175`: `.fadeIn = 0f` (the default block already writes
+    // 0; the explicit write keeps the source shape).
+    app.dust.slot_mut(idx).fade_in = 0.0;
+}
+
+/// `Player.ItemCheck_EmitFoodParticles` (`Player.cs:44142-44159`): the
+/// `Next(2)` gate over the row, then the `NextVector2Square(-4, 4)` mouth
+/// jitter, the `direction`/`-0.8` velocity turned by `pi/5 * dir`, the colour
+/// `Next(len)` and the `0.8 + 0.2 * NextFloat` scale.
+fn emit_food_particles(app: &mut App, def: &ItemDef) {
+    if !particles_animation_live(app) {
+        return;
+    }
+    let colors = particle_colors(FOOD_PARTICLE_COLORS, def.id);
+    if colors.is_empty() {
+        return; // `:44148-44149`: no row (or an empty one) draws nothing
+    }
+    let Some((mouth, facing)) = app
+        .player
+        .as_ref()
+        .map(|p| (mouth_position(p), p.facing as f32))
+    else {
+        return;
+    };
+    let rng = app.rngs.stream(crate::app::RngKey::UpdatePlayers);
+    if rng.next_max(2) == 0 {
+        return; // `:44149`: the short-circuited 1/2 gate
+    }
+    let jitter = Vec2::new(rng.next_float() * 8.0 - 4.0, rng.next_float() * 8.0 - 4.0);
+    let spin = Vec2::new(facing, -0.8)
+        .rotate(Vec2::from_angle(std::f32::consts::PI / 5.0 * rng.next_float_direction()));
+    let color = colors[rng.next_max(colors.len() as i32) as usize];
+    let scale = 0.8 + 0.2 * rng.next_float();
+    mouth_particle(app, mouth + jitter, spin * 1.3, color, scale);
+}
+
+/// `Player.ItemCheck_EmitDrinkParticles` (`Player.cs:44161-44178`): no
+/// `Next(2)` gate (the row alone decides), then the same jitter pair, the
+/// `(direction*0.1, -0.1)` velocity turned by `-pi/5 * dir`, the colour
+/// `Next(len) * 0.7f` and the `0.8 + 0.2 * NextFloat` scale.
+fn emit_drink_particles(app: &mut App, def: &ItemDef) {
+    if !particles_animation_live(app) {
+        return;
+    }
+    let colors = particle_colors(DRINK_PARTICLE_COLORS, def.id);
+    if colors.is_empty() {
+        return; // `:44167-44168`
+    }
+    let Some((mouth, facing)) = app
+        .player
+        .as_ref()
+        .map(|p| (mouth_position(p), p.facing as f32))
+    else {
+        return;
+    };
+    let rng = app.rngs.stream(crate::app::RngKey::UpdatePlayers);
+    let jitter = Vec2::new(rng.next_float() * 8.0 - 4.0, rng.next_float() * 8.0 - 4.0);
+    let spin = Vec2::new(facing * 0.1, -0.1).rotate(Vec2::from_angle(
+        -(std::f32::consts::PI / 5.0) * rng.next_float_direction(),
+    ));
+    let base = colors[rng.next_max(colors.len() as i32) as usize];
+    // `array[...] * 0.7f` (`:44175`): the XNA `Color * float` truncating
+    // scale, alpha included.
+    let color = Color::new(
+        (base.r as f32 * 0.7) as u8,
+        (base.g as f32 * 0.7) as u8,
+        (base.b as f32 * 0.7) as u8,
+        (base.a as f32 * 0.7) as u8,
+    );
+    let scale = 0.8 + 0.2 * rng.next_float();
+    mouth_particle(app, mouth + jitter, spin * 1.3, color, scale);
+}
+
+/// `ItemID.Sets.FoodParticleColors` (`ItemID.cs:264-582`): the sparse
+/// `Factory.CreateCustomSet(new Color[0], ...)` rows - a kind absent from
+/// the table has an empty row, and an empty row means no food particle.
+static FOOD_PARTICLE_COLORS: &[(u16, &[Color])] = &[
+    (357, &[Color::new(253, 209, 77, 255), Color::new(253, 178, 78, 255)]),
+    (1787, &[Color::new(215, 146, 96, 255), Color::new(250, 160, 15, 255),
+        Color::new(226, 130, 33, 255)]),
+    (1911, &[Color::new(219, 219, 213, 255), Color::new(255, 228, 133, 255),
+        Color::new(237, 159, 85, 255), Color::new(207, 32, 51, 255)]),
+    (1919, &[Color::new(206, 168, 119, 255), Color::new(73, 182, 126, 255),
+        Color::new(230, 89, 92, 255), Color::new(228, 238, 241, 255)]),
+    (1920, &[Color::new(218, 167, 69, 255), Color::new(204, 209, 219, 255),
+        Color::new(204, 22, 40, 255), Color::new(0, 212, 47, 255)]),
+    (2267, &[Color::new(229, 129, 82, 255), Color::new(255, 223, 126, 255),
+        Color::new(190, 226, 65, 255)]),
+    (2268, &[Color::new(250, 232, 220, 255), Color::new(216, 189, 157, 255),
+        Color::new(190, 226, 65, 255)]),
+    (2425, &[Color::new(199, 166, 129, 255), Color::new(127, 105, 81, 255),
+        Color::new(128, 151, 43, 255), Color::new(193, 14, 7, 255)]),
+    (2426, &[Color::new(246, 187, 165, 255), Color::new(255, 134, 86, 255)]),
+    (2427, &[Color::new(235, 122, 128, 255), Color::new(216, 193, 186, 255),
+        Color::new(252, 108, 40, 255)]),
+    (3195, &[Color::new(139, 86, 218, 255), Color::new(218, 86, 104, 255),
+        Color::new(218, 182, 86, 255), Color::new(36, 203, 185, 255)]),
+    (3532, &[Color::new(218, 113, 90, 255), Color::new(183, 65, 68, 255)]),
+    (4009, &[Color::new(221, 67, 87, 255), Color::new(255, 252, 217, 255)]),
+    (4011, &[Color::new(224, 143, 91, 255), Color::new(214, 170, 105, 255)]),
+    (4012, &[Color::new(255, 236, 184, 255), Color::new(242, 183, 236, 255),
+        Color::new(215, 137, 122, 255), Color::new(242, 70, 88, 255)]),
+    (4013, &[Color::new(216, 93, 61, 255), Color::new(159, 48, 28, 255)]),
+    (4014, &[Color::new(216, 93, 61, 255), Color::new(205, 150, 71, 255),
+        Color::new(123, 72, 27, 255)]),
+    (4015, &[Color::new(197, 136, 85, 255), Color::new(143, 86, 59, 255),
+        Color::new(100, 156, 58, 255), Color::new(216, 93, 61, 255)]),
+    (4016, &[Color::new(241, 167, 70, 255), Color::new(215, 121, 64, 255)]),
+    (4017, &[Color::new(200, 133, 84, 255), Color::new(141, 71, 19, 255),
+        Color::new(103, 54, 18, 255)]),
+    (4019, &[Color::new(248, 234, 196, 255), Color::new(121, 92, 18, 255),
+        Color::new(128, 151, 43, 255)]),
+    (4020, &[Color::new(237, 243, 248, 255), Color::new(255, 200, 82, 255)]),
+    (4021, &[Color::new(255, 221, 119, 255), Color::new(241, 167, 70, 255),
+        Color::new(215, 121, 64, 255)]),
+    (4022, &[Color::new(255, 249, 181, 255), Color::new(203, 179, 73, 255),
+        Color::new(216, 93, 61, 255)]),
+    (4023, &[Color::new(94, 0, 53, 255), Color::new(61, 0, 28, 255)]),
+    (4024, &[Color::new(217, 134, 83, 255), Color::new(179, 80, 54, 255)]),
+    (4025, &[Color::new(229, 114, 63, 255), Color::new(255, 184, 51, 255),
+        Color::new(197, 136, 85, 255)]),
+    (4026, &[Color::new(245, 247, 250, 255), Color::new(142, 96, 60, 255),
+        Color::new(204, 209, 219, 255), Color::new(234, 85, 79, 255)]),
+    (4028, &[Color::new(255, 250, 184, 255), Color::new(217, 123, 0, 255),
+        Color::new(209, 146, 33, 255)]),
+    (4029, &[Color::new(255, 250, 184, 255), Color::new(167, 57, 68, 255),
+        Color::new(209, 146, 33, 255), Color::new(220, 185, 152, 255)]),
+    (4030, &[Color::new(247, 237, 127, 255), Color::new(215, 187, 59, 255),
+        Color::new(174, 139, 43, 255)]),
+    (4031, &[Color::new(255, 198, 134, 255), Color::new(219, 109, 68, 255),
+        Color::new(160, 83, 63, 255)]),
+    (4032, &[Color::new(228, 152, 107, 255), Color::new(170, 81, 57, 255),
+        Color::new(128, 49, 49, 255)]),
+    (4033, &[Color::new(190, 226, 65, 255), Color::new(63, 69, 15, 255),
+        Color::new(173, 50, 37, 255)]),
+    (4034, &[Color::new(255, 134, 86, 255), Color::new(193, 57, 37, 255),
+        Color::new(186, 155, 130, 255), Color::new(178, 206, 46, 255)]),
+    (4035, &[Color::new(234, 244, 82, 255), Color::new(255, 182, 121, 255),
+        Color::new(205, 89, 0, 255), Color::new(240, 157, 81, 255)]),
+    (4036, &[Color::new(223, 207, 74, 255), Color::new(189, 158, 36, 255),
+        Color::new(226, 45, 38, 255), Color::new(131, 9, 0, 255)]),
+    (4037, &[Color::new(195, 109, 68, 255), Color::new(162, 69, 59, 255),
+        Color::new(209, 194, 189, 255)]),
+    (4282, &[Color::new(237, 169, 78, 255), Color::new(211, 106, 62, 255)]),
+    (4283, &[Color::new(242, 235, 172, 255), Color::new(254, 247, 177, 255),
+        Color::new(255, 230, 122, 255)]),
+    (4284, &[Color::new(59, 81, 114, 255), Color::new(105, 62, 118, 255),
+        Color::new(35, 22, 57, 255)]),
+    (4285, &[Color::new(231, 115, 68, 255), Color::new(212, 42, 55, 255),
+        Color::new(168, 16, 37, 255)]),
+    (4286, &[Color::new(185, 27, 68, 255), Color::new(124, 17, 53, 255)]),
+    (4287, &[Color::new(199, 163, 121, 255), Color::new(250, 245, 218, 255),
+        Color::new(252, 250, 235, 255)]),
+    (4288, &[Color::new(209, 44, 90, 255), Color::new(83, 83, 83, 255),
+        Color::new(245, 245, 245, 255), Color::new(250, 250, 250, 255)]),
+    (4289, &[Color::new(59, 81, 114, 255), Color::new(105, 62, 118, 255),
+        Color::new(35, 22, 57, 255)]),
+    (4290, &[Color::new(247, 178, 52, 255), Color::new(221, 60, 96, 255),
+        Color::new(225, 83, 115, 255)]),
+    (4291, &[Color::new(254, 231, 67, 255), Color::new(253, 239, 117, 255)]),
+    (4292, &[Color::new(231, 121, 68, 255), Color::new(216, 139, 33, 255),
+        Color::new(251, 220, 77, 255)]),
+    (4293, &[Color::new(242, 153, 80, 255), Color::new(248, 208, 52, 255)]),
+    (4294, &[Color::new(253, 208, 17, 255), Color::new(253, 239, 117, 255)]),
+    (4295, &[Color::new(192, 47, 129, 255), Color::new(247, 178, 52, 255),
+        Color::new(251, 220, 77, 255)]),
+    (4296, &[Color::new(212, 42, 55, 255), Color::new(250, 245, 218, 255),
+        Color::new(252, 250, 235, 255)]),
+    (4297, &[Color::new(253, 239, 117, 255), Color::new(254, 247, 177, 255)]),
+    (4403, &[Color::new(255, 134, 86, 255), Color::new(193, 57, 37, 255),
+        Color::new(242, 202, 174, 255), Color::new(128, 151, 43, 255)]),
+    (4411, &[Color::new(191, 157, 174, 255), Color::new(222, 196, 197, 255)]),
+    (4625, &[Color::new(255, 230, 122, 255), Color::new(216, 69, 33, 255),
+        Color::new(128, 151, 43, 255)]),
+    (5092, &[Color::new(247, 178, 52, 255), Color::new(221, 60, 96, 255),
+        Color::new(225, 83, 115, 255)]),
+    (5093, &[Color::new(197, 136, 85, 255), Color::new(143, 86, 59, 255),
+        Color::new(100, 156, 58, 255), Color::new(216, 93, 61, 255),
+        Color::new(255, 200, 40, 255), Color::new(50, 160, 30, 255)]),
+    (5277, &[Color::new(255, 204, 130, 255), Color::new(238, 102, 70, 255),
+        Color::new(206, 47, 47, 255)]),
+    (5278, &[Color::new(255, 204, 130, 255), Color::new(215, 67, 51, 255),
+        Color::new(150, 30, 84, 255)]),
+    (5537, &[Color::new(241, 163, 120, 255), Color::new(166, 87, 48, 255),
+        Color::new(72, 28, 23, 255)]),
+    (5645, &[Color::new(255, 255, 255, 255), Color::new(120, 207, 238, 255),
+        Color::new(33, 184, 115, 255), Color::new(238, 200, 75, 255),
+        Color::new(233, 115, 255, 255), Color::new(245, 46, 48, 255)]),
+];
+
+/// `ItemID.Sets.DrinkParticleColors` (`ItemID.cs:584-1066`): the sparse
+/// `Factory.CreateCustomSet(new Color[0], ...)` rows (the `* 0.5f` /
+/// `* 0.3f` rows are the XNA `Color * float` truncation baked in).
+static DRINK_PARTICLE_COLORS: &[(u16, &[Color])] = &[
+    (28, &[Color::new(164, 16, 47, 255), Color::new(246, 34, 79, 255),
+        Color::new(255, 95, 129, 255)]),
+    (110, &[Color::new(16, 45, 152, 255), Color::new(11, 61, 245, 255),
+        Color::new(93, 127, 255, 255)]),
+    (126, &[Color::new(9, 61, 191, 255), Color::new(30, 84, 220, 255),
+        Color::new(51, 107, 249, 255)]),
+    (188, &[Color::new(164, 16, 47, 255), Color::new(246, 34, 79, 255),
+        Color::new(255, 95, 129, 255)]),
+    (189, &[Color::new(16, 45, 152, 255), Color::new(11, 61, 245, 255),
+        Color::new(93, 127, 255, 255)]),
+    (226, &[Color::new(200, 25, 116, 255), Color::new(229, 30, 202, 255),
+        Color::new(254, 149, 210, 255)]),
+    (227, &[Color::new(200, 25, 116, 255), Color::new(229, 30, 202, 255),
+        Color::new(254, 149, 210, 255)]),
+    (288, &[Color::new(58, 48, 102, 255), Color::new(90, 72, 168, 255),
+        Color::new(132, 116, 199, 255)]),
+    (289, &[Color::new(174, 13, 97, 255), Color::new(255, 156, 209, 255),
+        Color::new(255, 56, 162, 255)]),
+    (290, &[Color::new(83, 137, 13, 255), Color::new(100, 164, 16, 255),
+        Color::new(134, 230, 10, 255)]),
+    (291, &[Color::new(13, 74, 137, 255), Color::new(16, 89, 164, 255),
+        Color::new(10, 119, 230, 255)]),
+    (292, &[Color::new(164, 159, 16, 255), Color::new(230, 222, 10, 255),
+        Color::new(255, 252, 159, 255)]),
+    (293, &[Color::new(137, 13, 86, 255), Color::new(230, 10, 139, 255),
+        Color::new(255, 144, 210, 255)]),
+    (294, &[Color::new(66, 13, 137, 255), Color::new(103, 10, 230, 255),
+        Color::new(163, 95, 255, 255)]),
+    (295, &[Color::new(13, 106, 137, 255), Color::new(10, 176, 230, 255),
+        Color::new(146, 229, 255, 255)]),
+    (296, &[Color::new(146, 102, 14, 255), Color::new(225, 185, 22, 255),
+        Color::new(250, 213, 64, 255)]),
+    (297, &[Color::new(9, 101, 110, 255), Color::new(15, 164, 177, 255),
+        Color::new(34, 229, 246, 255)]),
+    (298, &[Color::new(133, 137, 13, 255), Color::new(222, 230, 10, 255),
+        Color::new(252, 254, 161, 255)]),
+    (299, &[Color::new(92, 137, 13, 255), Color::new(121, 184, 11, 255),
+        Color::new(189, 255, 73, 255)]),
+    (300, &[Color::new(81, 60, 120, 255), Color::new(127, 96, 184, 255),
+        Color::new(165, 142, 208, 255)]),
+    (301, &[Color::new(112, 137, 13, 255), Color::new(163, 202, 7, 255),
+        Color::new(204, 246, 34, 255)]),
+    (302, &[Color::new(12, 63, 131, 255), Color::new(16, 79, 164, 255),
+        Color::new(34, 124, 246, 255)]),
+    (303, &[Color::new(164, 96, 16, 255), Color::new(230, 129, 10, 255),
+        Color::new(255, 200, 134, 255)]),
+    (304, &[Color::new(137, 63, 13, 255), Color::new(197, 87, 13, 255),
+        Color::new(230, 98, 10, 255)]),
+    (305, &[Color::new(69, 13, 131, 255), Color::new(134, 34, 246, 255),
+        Color::new(170, 95, 255, 255)]),
+    (499, &[Color::new(164, 16, 47, 255), Color::new(246, 34, 79, 255),
+        Color::new(255, 95, 129, 255)]),
+    (500, &[Color::new(16, 45, 152, 255), Color::new(11, 61, 245, 255),
+        Color::new(93, 127, 255, 255)]),
+    (678, &[Color::new(254, 0, 38, 255), Color::new(199, 29, 15, 255)]),
+    (967, &[Color::new(221, 226, 229, 255), Color::new(180, 189, 194, 255)]),
+    (969, &[Color::new(150, 99, 69, 255), Color::new(219, 170, 132, 255),
+        Color::new(251, 244, 240, 255)]),
+    (1134, &[Color::new(235, 144, 10, 255), Color::new(254, 194, 20, 255),
+        Color::new(254, 246, 37, 255)]),
+    (1340, &[Color::new(151, 79, 162, 255), Color::new(185, 128, 193, 255),
+        Color::new(240, 185, 217, 255)]),
+    (1353, &[Color::new(77, 227, 45, 255), Color::new(218, 253, 9, 255),
+        Color::new(96, 248, 2, 255)]),
+    (1354, &[Color::new(235, 36, 1, 255), Color::new(255, 127, 39, 255),
+        Color::new(255, 203, 83, 255)]),
+    (1355, &[Color::new(148, 126, 24, 255), Color::new(233, 207, 137, 255),
+        Color::new(255, 249, 183, 255)]),
+    (1356, &[Color::new(253, 152, 0, 255), Color::new(254, 202, 80, 255),
+        Color::new(255, 251, 166, 255)]),
+    (1357, &[Color::new(106, 107, 134, 255), Color::new(118, 134, 207, 255),
+        Color::new(120, 200, 226, 255)]),
+    (1358, &[Color::new(202, 0, 147, 255), Color::new(255, 66, 222, 255),
+        Color::new(255, 170, 253, 255)]),
+    (1359, &[Color::new(45, 174, 76, 255), Color::new(112, 218, 138, 255),
+        Color::new(182, 236, 195, 255)]),
+    (1977, &[Color::new(221, 0, 0, 255), Color::new(146, 17, 17, 255),
+        Color::new(51, 21, 21, 255)]),
+    (1978, &[Color::new(24, 92, 248, 255), Color::new(97, 112, 169, 255),
+        Color::new(228, 228, 228, 255)]),
+    (1979, &[Color::new(128, 128, 128, 255), Color::new(151, 107, 75, 255),
+        Color::new(13, 101, 36, 255), Color::new(28, 216, 94, 255)]),
+    (1980, &[Color::new(122, 92, 10, 255), Color::new(185, 164, 23, 255),
+        Color::new(241, 227, 75, 255)]),
+    (1981, &[Color::new(255, 186, 0, 255), Color::new(87, 20, 170, 255)]),
+    (1982, &[Color::new(218, 183, 59, 255), Color::new(59, 218, 85, 255),
+        Color::new(59, 149, 218, 255), Color::new(218, 59, 59, 255)]),
+    (1983, &[Color::new(208, 80, 80, 255), Color::new(109, 106, 174, 255),
+        Color::new(143, 215, 29, 255), Color::new(30, 150, 72, 255)]),
+    (1984, &[Color::new(255, 9, 172, 255), Color::new(219, 4, 121, 255),
+        Color::new(111, 218, 171, 255), Color::new(72, 175, 130, 255)]),
+    (1985, &[Color::new(176, 101, 239, 255), Color::new(101, 238, 239, 255),
+        Color::new(221, 0, 0, 255), Color::new(62, 235, 137, 255)]),
+    (1986, &[Color::new(55, 246, 211, 255), Color::new(20, 223, 168, 255),
+        Color::new(0, 181, 128, 255)]),
+    (1990, &[Color::new(254, 254, 254, 255), Color::new(214, 232, 240, 255),
+        Color::new(234, 242, 246, 255)]),
+    (2209, &[Color::new(16, 45, 152, 255), Color::new(11, 61, 245, 255),
+        Color::new(93, 127, 255, 255)]),
+    (2322, &[Color::new(55, 92, 95, 255), Color::new(84, 149, 154, 255),
+        Color::new(149, 196, 200, 255)]),
+    (2323, &[Color::new(91, 8, 106, 255), Color::new(184, 9, 131, 255),
+        Color::new(250, 64, 188, 255)]),
+    (2324, &[Color::new(21, 40, 138, 255), Color::new(102, 101, 201, 255),
+        Color::new(122, 147, 196, 255)]),
+    (2325, &[Color::new(100, 67, 50, 255), Color::new(141, 93, 68, 255),
+        Color::new(182, 126, 97, 255)]),
+    (2326, &[Color::new(159, 224, 124, 255), Color::new(92, 175, 46, 255),
+        Color::new(51, 95, 27, 255)]),
+    (2327, &[Color::new(95, 194, 255, 255), Color::new(12, 109, 167, 255),
+        Color::new(13, 76, 115, 255)]),
+    (2328, &[Color::new(215, 241, 109, 255), Color::new(150, 178, 31, 255),
+        Color::new(105, 124, 25, 255)]),
+    (2329, &[Color::new(251, 105, 29, 255), Color::new(220, 73, 4, 255),
+        Color::new(140, 33, 10, 255)]),
+    (2344, &[Color::new(166, 166, 166, 255), Color::new(255, 186, 0, 255),
+        Color::new(165, 58, 0, 255)]),
+    (2345, &[Color::new(239, 17, 0, 255), Color::new(209, 15, 0, 255),
+        Color::new(136, 9, 0, 255)]),
+    (2346, &[Color::new(156, 157, 153, 255), Color::new(99, 99, 99, 255),
+        Color::new(63, 62, 58, 255)]),
+    (2347, &[Color::new(243, 11, 11, 255), Color::new(255, 188, 55, 255),
+        Color::new(252, 136, 58, 255)]),
+    (2348, &[Color::new(255, 227, 0, 255), Color::new(255, 135, 0, 255),
+        Color::new(226, 56, 0, 255)]),
+    (2349, &[Color::new(120, 36, 30, 255), Color::new(216, 73, 63, 255),
+        Color::new(233, 125, 117, 255)]),
+    (2351, &[Color::new(255, 95, 252, 255), Color::new(147, 0, 240, 255),
+        Color::new(67, 0, 150, 255)]),
+    (2354, &[Color::new(117, 233, 164, 255), Color::new(40, 199, 103, 255),
+        Color::new(30, 120, 66, 255)]),
+    (2355, &[Color::new(217, 254, 161, 255), Color::new(69, 110, 9, 255),
+        Color::new(135, 219, 11, 255)]),
+    (2356, &[Color::new(233, 175, 117, 255), Color::new(199, 120, 40, 255),
+        Color::new(143, 89, 36, 255)]),
+    (2359, &[Color::new(255, 51, 0, 255), Color::new(248, 184, 0, 255),
+        Color::new(255, 215, 0, 255)]),
+    (2756, &[Color::new(178, 236, 255, 255), Color::new(92, 214, 255, 255),
+        Color::new(184, 96, 163, 255), Color::new(255, 78, 178, 255)]),
+    (2863, &[Color::new(97, 199, 224, 255), Color::new(98, 152, 177, 255),
+        Color::new(26, 232, 249, 255)]),
+    (3001, &[Color::new(104, 25, 103, 255), Color::new(155, 32, 154, 255),
+        Color::new(190, 138, 223, 255)]),
+    (3259, &[Color::new(40, 20, 66, 255), Color::new(186, 68, 255, 255),
+        Color::new(26, 8, 49, 255), Color::new(255, 122, 255, 255)]),
+    (3544, &[Color::new(164, 16, 47, 255), Color::new(246, 34, 79, 255),
+        Color::new(255, 95, 129, 255)]),
+    (353, &[Color::new(102, 76, 1, 255), Color::new(120, 104, 44, 255),
+        Color::new(125, 121, 107, 255)]),
+    (1912, &[Color::new(237, 159, 85, 255), Color::new(255, 228, 133, 255),
+        Color::new(149, 97, 45, 255)]),
+    (2266, &[Color::new(69, 69, 65, 255)]),
+    (4018, &[Color::new(107, 85, 52, 255), Color::new(90, 66, 36, 255)]),
+    (4027, &[Color::new(242, 183, 236, 255), Color::new(245, 242, 193, 255),
+        Color::new(226, 133, 217, 255), Color::new(242, 70, 88, 255)]),
+    (4477, &[Color::new(161, 192, 220, 255), Color::new(143, 154, 201, 255)]),
+    (4478, &[Color::new(40, 60, 70, 255), Color::new(26, 27, 36, 255)]),
+    (4479, &[Color::new(224, 0, 152, 255), Color::new(137, 13, 126, 255)]),
+    (4614, &[Color::new(153, 62, 2, 255), Color::new(208, 166, 59, 255)]),
+    (4615, &[Color::new(164, 88, 178, 255), Color::new(124, 64, 152, 255)]),
+    (4616, &[Color::new(255, 245, 109, 255), Color::new(235, 210, 89, 255)]),
+    (4617, &[Color::new(245, 247, 250, 255), Color::new(255, 250, 133, 255)]),
+    (4618, &[Color::new(255, 175, 133, 255), Color::new(237, 93, 85, 255)]),
+    (4619, &[Color::new(247, 245, 224, 255), Color::new(232, 214, 179, 255)]),
+    (4620, &[Color::new(181, 215, 0, 255), Color::new(255, 112, 4, 255)]),
+    (4621, &[Color::new(242, 134, 81, 255), Color::new(153, 2, 42, 255)]),
+    (4622, &[Color::new(90, 62, 123, 255), Color::new(59, 49, 104, 255)]),
+    (4623, &[Color::new(255, 175, 152, 255), Color::new(147, 255, 228, 255),
+        Color::new(231, 247, 150, 255)]),
+    (4624, &[Color::new(155, 0, 67, 255), Color::new(208, 124, 59, 255)]),
+    (5009, &[Color::new(210, 130, 10, 255), Color::new(255, 195, 20, 255)]),
+    (5041, &[Color::new(221, 226, 229, 255), Color::new(180, 189, 194, 255)]),
+    (5042, &[Color::new(70, 43, 21, 255), Color::new(142, 96, 60, 255)]),
+    (5275, &[Color::new(70, 43, 21, 255), Color::new(142, 96, 60, 255)]),
+    (5496, &[Color::new(164, 16, 47, 255), Color::new(246, 34, 79, 255),
+        Color::new(255, 95, 129, 255)]),
+    (5211, &[Color::new(255, 206, 237, 255), Color::new(253, 160, 197, 255),
+        Color::new(251, 126, 73, 255)]),
+];
+
+// ---- witnesses (S1-P-i37) ----
 //
 // The RNG expectations below were derived from a JS mirror of
 // `tr_core::UnifiedRandom` (the .NET subtractive stream) validated against
@@ -1598,6 +2111,49 @@ mod tests {
             server: false,
         });
         app
+    }
+
+    /// The folded press-tick mouth-particle ledger (`ItemCheck`
+    /// `:43260-43261` -> `:44142-44178`): the food row's `Next(2)` gate, then
+    /// its 5 argument draws + the 6 `Dust.NewDust` internals when the gate
+    /// passes, then the drink row's 5 + 6 (no gate). The `*_colors` arguments
+    /// are the ROW LENGTHS, so a kind with an empty row draws nothing for
+    /// that arm (and the food arm's gate is only drawn when its row exists).
+    fn replay_mouth_particles(rng: &mut UnifiedRandom, food_colors: usize, drink_colors: usize) {
+        if food_colors > 0 && rng.next_max(2) != 0 {
+            let _ = rng.next_float(); // NextVector2Square(-4, 4) x
+            let _ = rng.next_float(); // NextVector2Square(-4, 4) y
+            let _ = rng.next_float_direction();
+            let _ = rng.next_max(food_colors as i32);
+            let _ = rng.next_float();
+            new_dust_draws(rng);
+        }
+        if drink_colors > 0 {
+            let _ = rng.next_float();
+            let _ = rng.next_float();
+            let _ = rng.next_float_direction();
+            let _ = rng.next_max(drink_colors as i32);
+            let _ = rng.next_float();
+            new_dust_draws(rng);
+        }
+    }
+
+    /// The six `Dust.NewDust` internals one 0x0-box spawn draws on a free
+    /// early slot: `Next(1)` x2 (the 5-min jitter box), `Next(-20,21)` x2
+    /// (the velocity), `Next(3)` (the frame row) and `Next(-20,21)` (the
+    /// scale) — `Dust.cs:153-193`.
+    fn new_dust_draws(rng: &mut UnifiedRandom) {
+        let _ = rng.next_max(1);
+        let _ = rng.next_max(1);
+        let _ = rng.next_range(-20, 21);
+        let _ = rng.next_range(-20, 21);
+        let _ = rng.next_max(3);
+        let _ = rng.next_range(-20, 21);
+    }
+
+    /// The emitter's colour-row length for a kind (`0` = no row).
+    fn drink_row_len(kind: u16) -> usize {
+        particle_colors(DRINK_PARTICLE_COLORS, kind).len()
     }
 
     fn player_with(kind: u16) -> Player {
@@ -1719,8 +2275,9 @@ mod tests {
         let mut p = Player::spawn(&w);
         p.hp = 90;
         let mut rng = UnifiedRandom::new(0);
-        let got = apply_life_and_or_mana(&mut p, registry::get(188).unwrap(), &mut rng);
-        assert_eq!(got, Some(100), "the TEXT keeps the raw num (`:51929`)");
+        let (got, mana_text) = apply_life_and_or_mana(&mut p, registry::get(188).unwrap(), &mut rng);
+        assert_eq!(got, Some(100), "the TEXT keeps the raw num (`:52590`)");
+        assert_eq!(mana_text, None, "a life-only potion has no ManaEffect");
         assert_eq!(p.hp, 100, "the life clamps at statLifeMax2 (`:51921`)");
         assert!(p.buffs.find_buff_index(MANA_SICKNESS).is_none());
         assert_eq!(rng, UnifiedRandom::new(0), "a flat heal draws NOTHING");
@@ -1735,7 +2292,7 @@ mod tests {
         p.mana = 0;
         p.mana_max = 200;
         let mut rng = UnifiedRandom::new(0);
-        let got = apply_life_and_or_mana(&mut p, registry::get(110).unwrap(), &mut rng);
+        let (got, mana_text) = apply_life_and_or_mana(&mut p, registry::get(110).unwrap(), &mut rng);
         assert_eq!(got, None, "healLife 0 -> no HealLife text");
         assert_eq!(p.mana, 50);
         assert_eq!(p.mana_potion_delay, 0, "`:51937` (ManaPotionDelay off)");
@@ -1744,7 +2301,8 @@ mod tests {
             .find_buff_index(MANA_SICKNESS)
             .expect("buff 94, NOT 89");
         assert_eq!(p.buffs.buff_time[i], MANA_SICK_TIME);
-        assert_eq!(p.take_mana_effect(), Some(50), "the ManaEffect queue");
+        assert_eq!(mana_text, Some(50), "the inline ManaEffect amount (`:52610`)");
+        assert_eq!(p.take_mana_effect(), None, "no next-tick queue on the drink path");
         assert_eq!(p.potion_delay, 0, "no Potion Sickness from a mana potion");
         // The clamp arm (`:51925-51928`).
         let mut q = Player::spawn(&w);
@@ -1778,7 +2336,7 @@ mod tests {
             false,
             false,
         );
-        let got = apply_life_and_or_mana(&mut p, registry::get(3001).unwrap(), &mut rng);
+        let (got, _mana_text) = apply_life_and_or_mana(&mut p, registry::get(3001).unwrap(), &mut rng);
         assert_eq!(got, Some(93));
         assert_eq!(p.hp, 103);
         assert_eq!(twin.next_range(2400, 4201), 3170);
@@ -1895,11 +2453,14 @@ mod tests {
         assert!(p.mana_sick);
         // buffTime decremented to 299 before the scan read it.
         assert!((p.mana_sick_reduction - 0.25 * 299.0 / 300.0).abs() < 1e-5);
-        // Expiry: the flag drops on the next tick (`ResetEffects` `:18592`).
+        // Expiry tick: the decremented slot still runs its arm with time 0
+        // (`Player.cs:9940-9950`, `:10393-10401`), so the flag is set with a
+        // zero reduction this tick and drops on the next one.
         let i = p.buffs.find_buff_index(MANA_SICKNESS).unwrap();
         p.buffs.buff_time[i] = 1;
         p.update(&w, PlayerInput::default());
-        assert!(!p.mana_sick, "the expired 94 grants nothing");
+        assert!(p.mana_sick, "the expiry tick still runs the 94 arm");
+        assert_eq!(p.mana_sick_reduction, 0.0, "0.25 * 0 / 300");
     }
 
     #[test]
@@ -1948,15 +2509,110 @@ mod tests {
         assert_eq!(app.inventory[0].count, 2);
         assert!(app.swing > 0.0, "the swing seam armed");
         assert!(app.attack_cd > 0.0);
-        // The HealLife text spawned (silent listener: only the 2 jitter
-        // draws moved the stream — seed 0: 5 then 14).
+        // The HealLife text spawned (silent listener: no pitch draw; the
+        // folded press-tick mouth particle (`:43260-43261`) draws its 11,
+        // then the text's 2 jitters — see `replay_mouth_particles`).
         let t = app.combat_texts.iter().find(|t| t.active).expect("heal text");
         assert_eq!(t.color, crate::combat_text::HEAL_LIFE);
         assert_eq!(t.text, "100");
         let mut twin = UnifiedRandom::new(0);
+        replay_mouth_particles(&mut twin, 0, drink_row_len(188));
         twin.next_range(-10, 11);
         twin.next_range(-21, 22);
         assert_eq!(*app.rngs.stream(crate::app::RngKey::UpdatePlayers), twin);
+    }
+
+    /// a08-po01-1 — `ItemCheck_EmitDrinkParticles` (`Player.cs:44161-44178`):
+    /// the folded press-tick emission spawns ONE type-284 dust near the mouth
+    /// (`MouthPosition` + `NextVector2Square(-4, 4)`) with the row's colour
+    /// scaled by 0.7 (alpha included), `fadeIn = 0` and the
+    /// `(direction*0.1, -0.1)` velocity turned by `-pi/5 * dir` and scaled
+    /// 1.3. Seed 0 picks row index 1 (`Next(3) = 1`).
+    #[test]
+    fn the_drink_emits_one_type_284_mouth_particle() {
+        let mut app = drink_app();
+        app.inventory[0] = slot(188, 3);
+        app.selected = 0;
+        app.player.as_mut().unwrap().hp = 50;
+        let mouth = {
+            let p = app.player.as_ref().unwrap();
+            mouth_position(p)
+        };
+        let held = app.inventory[0];
+        assert!(use_potion_item(&mut app, held));
+        let dust: Vec<_> = app
+            .dust
+            .slots()
+            .iter()
+            .filter(|d| d.active && d.dust_type == 284)
+            .collect();
+        assert_eq!(dust.len(), 1, "exactly one mouth particle");
+        let d = dust[0];
+        assert!(
+            (d.position.x - mouth.x).abs() <= 4.0 && (d.position.y - mouth.y).abs() <= 4.0,
+            "the jitter stays in the -4..4 mouth square: {:?} vs {mouth:?}",
+            d.position
+        );
+        // `array[Next(3)] * 0.7f` on the 188 row (164,16,47) / (246,34,79) /
+        // (255,95,129): the XNA truncating `Color * float`, alpha included.
+        assert!(
+            [
+                Color::new(114, 11, 32, 178),
+                Color::new(172, 23, 55, 178),
+                Color::new(178, 66, 90, 178),
+            ]
+            .contains(&d.color),
+            "the row colour * 0.7, got {:?}",
+            d.color
+        );
+        assert_eq!(d.fade_in, 0.0, "`:44175` .fadeIn = 0f");
+        // `1.3f * (direction*0.1, -0.1).RotatedBy(-pi/5 * dir)`: the
+        // rotation preserves the length, so |v| = 1.3 * sqrt(0.02).
+        let speed = (d.velocity.x * d.velocity.x + d.velocity.y * d.velocity.y).sqrt();
+        assert!(
+            (speed - 1.3 * (0.02f32).sqrt()).abs() < 1e-4,
+            "drink velocity magnitude {speed}"
+        );
+    }
+
+    /// a08-po01-1 — `ItemCheck_EmitFoodParticles` (`Player.cs:44142-44159`):
+    /// a strict 1/2 gate, then one type-284 dust in the row's RAW colour (no
+    /// 0.7 scale) with the `(direction, -0.8)` velocity turned by
+    /// `pi/5 * dir` and scaled 1.3. Seed 0 passes the gate (and row 357's
+    /// two colours are the only legal picks).
+    #[test]
+    fn the_food_emitter_gates_on_one_half_and_spawns_the_row_colour() {
+        let mut app = drink_app();
+        // The `ItemCheck` arm sets the animation; `:44144` needs >= 1 after
+        // the `:43224` decrement (every food row is a 17-tick use).
+        app.swing_max = 17.0 / 60.0;
+        app.swing = app.swing_max;
+        let def = registry::get(357).expect("the food row exists");
+        emit_food_particles(&mut app, def);
+        let dust: Vec<_> = app
+            .dust
+            .slots()
+            .iter()
+            .filter(|d| d.active && d.dust_type == 284)
+            .collect();
+        assert_eq!(dust.len(), 1, "seed 0 passes the Next(2) gate");
+        let d = dust[0];
+        assert!(
+            [
+                Color::new(253, 209, 77, 255),
+                Color::new(253, 178, 78, 255),
+            ]
+            .contains(&d.color),
+            "the raw food row colour, got {:?}",
+            d.color
+        );
+        // `1.3f * (direction, -0.8).RotatedBy(pi/5 * dir)`:
+        // |v| = 1.3 * sqrt(1 + 0.64).
+        let speed = (d.velocity.x * d.velocity.x + d.velocity.y * d.velocity.y).sqrt();
+        assert!(
+            (speed - 1.3 * (1.64f32).sqrt()).abs() < 1e-4,
+            "food velocity magnitude {speed}"
+        );
     }
 
     #[test]
@@ -2050,7 +2706,7 @@ mod tests {
     }
 
     #[test]
-    fn use_mana_potion_grants_94_and_queues_the_mana_text() {
+    fn use_mana_potion_grants_94_and_spawns_the_mana_text() {
         let mut app = drink_app();
         app.inventory[0] = slot(110, 2);
         app.selected = 0;
@@ -2059,11 +2715,27 @@ mod tests {
         p.mana_max = 200;
         let held = app.inventory[0];
         assert!(use_potion_item(&mut app, held));
-        let p = app.player.as_mut().unwrap();
-        assert_eq!(p.mana, 50);
-        assert!(p.buffs.find_buff_index(MANA_SICKNESS).is_some());
-        assert_eq!(p.take_mana_effect(), Some(50));
-        assert_eq!(p.potion_delay, 0);
+        assert_eq!(app.player.as_ref().unwrap().mana, 50);
+        assert!(app
+            .player
+            .as_ref()
+            .unwrap()
+            .buffs
+            .find_buff_index(MANA_SICKNESS)
+            .is_some());
+        // `:52610`: the HealMana text spawns INLINE on the drink tick.
+        let spawned = app
+            .combat_texts
+            .iter()
+            .find(|t| t.active && t.color == crate::combat_text::HEAL_MANA)
+            .expect("the HealMana combat text");
+        assert_eq!(spawned.text, "50");
+        assert_eq!(
+            app.player.as_mut().unwrap().take_mana_effect(),
+            None,
+            "no next-tick queue"
+        );
+        assert_eq!(app.player.as_ref().unwrap().potion_delay, 0);
         assert_eq!(app.inventory[0].count, 1);
     }
 
@@ -2079,11 +2751,13 @@ mod tests {
     }
 
     #[test]
-    fn strange_brew_use_draws_delay_pitch_heal_float_jitter_in_order() {
+    fn strange_brew_use_draws_delay_pitch_particles_heal_float_jitter_in_order() {
         // AUDIBLE listener pinned on the player: the Item3 pitch draw
-        // `Next(-6,7)` sits BETWEEN the delay roll and the heal roll
-        // (`:42758` -> `:51680` -> `:42869`). Seed 0 (JS-mirror derived):
-        // 3707, 4, 109, 0.558 (-> 60 i-frames), -6, 3.
+        // `Next(-6,7)` sits BETWEEN the delay roll and the press-tick mouth
+        // particle (`:42758` -> `:51680` -> `:43260` -> `:43279`). Seed 0
+        // (mirror-derived): delay 3707, pitch 4, the drink emitter's 11
+        // draws (row 3001), heal 93, i-frame float 0.982 (NO arm), jitters
+        // -10 / 16.
         let mut app = drink_app();
         let (px, py) = {
             let p = app.player.as_ref().unwrap();
@@ -2109,16 +2783,18 @@ mod tests {
         assert!(use_potion_item(&mut app, held));
         let p = app.player.as_ref().unwrap();
         assert_eq!(p.potion_delay, 3707);
-        assert_eq!(p.hp, 119, "10 + the rolled 109");
-        assert_eq!(p.immune_time, 60, "0.3 < 0.558 <= 0.6");
+        assert_eq!(p.hp, 103, "10 + the rolled 93");
+        assert_eq!(p.immune_time, 0, "0.982 > 0.6 grants no i-frames");
+        assert!(!p.immune);
         let mut twin = UnifiedRandom::new(0);
         assert_eq!(twin.next_range(2400, 4201), 3707);
         assert_eq!(twin.next_range(-6, 7), 4);
-        assert_eq!(twin.next_range(70, 121), 109);
+        replay_mouth_particles(&mut twin, 0, drink_row_len(3001));
+        assert_eq!(twin.next_range(70, 121), 93);
         let f = twin.next_float();
-        assert!(f > 0.3 && f <= 0.6);
-        assert_eq!(twin.next_range(-10, 11), -6);
-        assert_eq!(twin.next_range(-21, 22), 3);
+        assert!(f > 0.6, "the particle draws move the heal float past 0.6: {f}");
+        assert_eq!(twin.next_range(-10, 11), -10);
+        assert_eq!(twin.next_range(-21, 22), 16);
         assert_eq!(*app.rngs.stream(crate::app::RngKey::UpdatePlayers), twin);
     }
 
@@ -2204,10 +2880,15 @@ mod tests {
         let p = app.player.as_mut().unwrap();
         p.hp = 50;
         app.equip.ammo[2] = slot(188, 1);
+        // Synthetic scan-order witness: a potion can never sit in an ammo
+        // slot in the game (the ammo row admits ammo only), so this arm is
+        // unreachable via the UI — it still pins the `inventory[0..58]` loop
+        // (`:5549-5552`) covering the ammo row. The REACHABLE positives are
+        // the void-bag cases below.
         assert_eq!(
             quick_heal_get_item_to_use(&app),
             Some(QuickSlot::Ammo(2)),
-            "the 58-slot inventory spans the ammo row"
+            "the 58-slot loop must still span the ammo row (unreachable via UI)"
         );
         // The void bag only when enabled (`useVoidBag`, `:23171-23181`).
         let mut app2 = drink_app();
@@ -2353,7 +3034,7 @@ mod tests {
         }
     }
 
-    // ---- QuickBuff phase 1 (W4-a5, Player.cs:5766-5870) — WRITTEN NOT RUN ----
+    // ---- QuickBuff phase 1 (W4-a5, Player.cs:5766-5870) ----
 
     /// The food floor: a live tier blocks equal/lower foods, only a
     /// strictly higher tier re-feeds (`:5922-5932` num = priority + 1).
@@ -2491,7 +3172,7 @@ mod tests {
         assert_eq!(app5.inventory[0].count, 1);
     }
 
-    // ---- QuickBuff phase 2 (W4-a5, Player.cs:5866-6017) — WRITTEN NOT RUN ----
+    // ---- QuickBuff phase 2 (W4-a5, Player.cs:5866-6017) ----
 
     /// The ShouldBother exclusions (`:5976-6017`): the exact-id refusal,
     /// the well-fed family, the melee-flask family, the fairy trio and the
@@ -2765,8 +3446,9 @@ mod tests {
         // The Eggnog delay is a constant (2400, no roll) and its heal is
         // the fixed 80 (`ApplyLifeAndOrMana` rolls ONLY for the Strange
         // Brew 3001) — the gameplay draws are the Item128 use-sound's
-        // case-2 default pitch (`:51680`), then the heal text's jitter
-        // pair. The silent reset adds NOTHING.
+        // case-2 default pitch (`:51680`), the folded press-tick drink
+        // particle (`:43261`, row 1912), then the heal text's jitter pair.
+        // The silent reset adds NOTHING.
         let held = app.inventory[0];
         assert!(use_potion_item(&mut app, held));
         assert_eq!(
@@ -2791,9 +3473,10 @@ mod tests {
             p.buffs.find_buff_index(334).is_none(),
             "no 334: the zeroed slot never reaches the expiry arm"
         );
-        // The gameplay stream twin: pitch draw, then the heal-text jitter
-        // pair — NO draw for the silent reset.
+        // The gameplay stream twin: pitch draw, the drink particle's 11,
+        // then the heal-text jitter pair — NO draw for the silent reset.
         let _ = mirror.next_range(-6, 7); // the Item128 use pitch (default arm)
+        replay_mouth_particles(&mut mirror, 0, drink_row_len(1912));
         let _ = mirror.next_range(-10, 11); // the heal text jitter x
         let _ = mirror.next_range(-21, 22); // the heal text jitter y
         assert_eq!(
@@ -2802,7 +3485,8 @@ mod tests {
             "the reset adds no gameplay draw"
         );
         // The silent twin: the gate refuses both plays, the stream matches
-        // the draw-free chain (no pitch, the jitter pair only).
+        // the draw-free chain (no pitch; the drink particle + the jitter
+        // pair only).
         let mut app2 = drink_app();
         app2.inventory[0] = slot(1912, 2);
         app2.selected = 0;
@@ -2814,6 +3498,7 @@ mod tests {
         let mut mirror2 = app2.rngs.stream(crate::app::RngKey::UpdatePlayers).clone();
         assert!(use_potion_item(&mut app2, held2));
         assert_eq!(app2.audio.played_count(), before2, "silent: no plays");
+        replay_mouth_particles(&mut mirror2, 0, drink_row_len(1912));
         let _ = mirror2.next_range(-10, 11);
         let _ = mirror2.next_range(-21, 22);
         assert_eq!(
@@ -2871,7 +3556,6 @@ mod tests {
     }
 
     // ---- W4-f49: the mana-flower auto-drink lane + the sickness stacking ----
-    // WRITTEN NOT RUN (code-only mode, no compiler invoked).
 
     /// `Player.CheckMana`'s flower lane (`Player.cs:52588-52609`): a short
     /// bar with the Mana Flower armed drinks the FIRST healMana potion
@@ -2985,6 +3669,25 @@ mod tests {
         assert!((app.item_time - 0.5).abs() < 1e-6);
     }
 
+    /// MED fix witness — `UndoSlowMagicUse` scales the int TICK count, not
+    /// the f32 seconds image (`Player.cs:52620-52623`): a 25-tick timer is
+    /// `25 * 0.4 = 10` in the source, while `(25/60f32)*60 = 24.99999940`
+    /// truncated would give 24 -> 9. The round-trip must keep 25.
+    #[test]
+    fn undo_slow_magic_use_rounds_the_second_to_tick_conversion() {
+        let mut app = drink_app();
+        app.swing_max = 25.0 / 60.0;
+        app.swing = 25.0 / 60.0;
+        app.item_time = 25.0 / 60.0;
+        app.player.as_mut().unwrap().slow_magic_use = true;
+        undo_slow_magic_use(&mut app);
+        let tick = 1.0 / 60.0;
+        assert_eq!((app.swing_max / tick).round() as i32, 10, "25 -> 10, not 24 -> 9");
+        assert_eq!((app.swing / tick).round() as i32, 10);
+        assert_eq!((app.item_time / tick).round() as i32, 10);
+        assert!(!app.player.as_ref().unwrap().slow_magic_use, "flag cleared");
+    }
+
     /// W4-f49 stacking census: the Mana Sickness grant stacks ADDITIVELY to
     /// the 600 cap (`AddBuff_TryUpdatingExistingBuffTime` `:5410-5418`,
     /// `BuffID.Sets.AddBuffTimeAdditivelyToCap[94] = 600`, `BuffID.cs:53`).
@@ -3029,7 +3732,6 @@ mod tests {
     /// `magicDamage` by `1 − reduction` ONCE per tick (`:25900-25903`).
     /// The `manaPotionDelay = 0` write (`:51937`) keeps the QuickMana gate
     /// open (the retail `ManaPotionDelay` debug flag is false).
-    /// WRITTEN NOT RUN (code-only).
     #[test]
     fn w4_f49_drinking_while_mana_sick_stacks_the_timer_and_deepens_the_cut() {
         let mut app = drink_app();
@@ -3122,10 +3824,11 @@ mod tests {
 
     /// The flower drink's draws ride the PASSED stream key: the weapon path
     /// uses UpdatePlayers, the Last Prism interval pay uses UpdateProjectiles
-    /// (`Main.cs:17775`). A pure mana potion (healLife 0) queues only the
-    /// ManaEffect text (drained by the items pass, not here) and the silent
-    /// listener spends no use-sound pitch — so the drink is draw-free on BOTH
-    /// keys in this rig; the census pins that neither stream moves.
+    /// (`Main.cs:17775`). A pure mana potion (healLife 0) spawns only the
+    /// ManaEffect text INLINE (`Player.cs:52610` — two `CombatText.NewText`
+    /// position jitters, `CombatText.cs:88-89`) and the silent listener
+    /// spends no use-sound pitch — so the drink draws exactly those two, on
+    /// the PASSED key only.
     #[test]
     fn w4_f49_the_flower_drink_rides_the_passed_stream_key() {
         let mut app = drink_app();
@@ -3144,20 +3847,32 @@ mod tests {
             crate::app::RngKey::UpdateProjectiles,
         ));
         // healLife 0 → no HealEffect text; silent listener → no pitch draw.
-        // The ManaEffect (healMana) rides `pending_mana_effect`, drained by
-        // the items pass — not a stream draw here. Both keys stay at seed 0.
+        // The ManaEffect text's two jitters land on the PASSED key.
+        let (pw, ph) = {
+            let p = app.player.as_ref().unwrap();
+            (p.width, p.height)
+        };
+        let mut twin = UnifiedRandom::new(0);
+        twin.next_range(-((pw * 0.5) as i32), (pw * 0.5) as i32 + 1);
+        twin.next_range(-((ph * 0.5) as i32), (ph * 0.5) as i32 + 1);
         assert_eq!(
             *app.rngs.stream(crate::app::RngKey::UpdateProjectiles),
-            UnifiedRandom::new(0),
-            "the mana-potion flower drink is draw-free under a silent listener"
+            twin,
+            "the mana text draws ride the passed key"
         );
         assert_eq!(
             *app.rngs.stream(crate::app::RngKey::UpdatePlayers),
             UnifiedRandom::new(0),
             "UpdatePlayers untouched"
         );
-        // The ManaEffect amount queued for the items-pass drain (the RAW 50).
-        assert_eq!(app.player.as_mut().unwrap().take_mana_effect(), Some(50));
+        // The HealMana text spawned INLINE (the RAW 50); nothing queued.
+        let spawned = app
+            .combat_texts
+            .iter()
+            .find(|t| t.active && t.color == crate::combat_text::HEAL_MANA)
+            .expect("the HealMana combat text");
+        assert_eq!(spawned.text, "50");
+        assert_eq!(app.player.as_mut().unwrap().take_mana_effect(), None);
     }
 
     /// W4-f49 residuals — the mana-potion TIER census: the four rows'
@@ -3168,8 +3883,7 @@ mod tests {
     /// (no Potion Sickness — only Mana Sickness 94 via `:51938`), and the
     /// drink through `ApplyLifeAndOrMana` restores the RAW amount capped
     /// at `statManaMax2` (`:51920-51928`), queues the RAW ManaEffect
-    /// (`:51950`) and keeps `manaPotionDelay = 0` (`:51937`). WRITTEN NOT
-    /// RUN (code-only).
+    /// (`:51950`) and keeps `manaPotionDelay = 0` (`:51937`).
     #[test]
     fn w4_f49_the_mana_potion_tiers_match_the_csharp_rows() {
         // (id, C# healMana, Item.cs SetDefaults line).
@@ -3189,10 +3903,11 @@ mod tests {
             p.mana_max = 300;
             p.mana = 300 - heal / 2; // the cap eats half the restore
             let mut rng = UnifiedRandom::new(0);
-            let heal_text = apply_life_and_or_mana(&mut p, def, &mut rng);
+            let (heal_text, mana_text) = apply_life_and_or_mana(&mut p, def, &mut rng);
             assert_eq!(heal_text, None, "item {id}: no HealLife text");
             assert_eq!(p.mana, 300, "item {id}: capped at statManaMax2");
-            assert_eq!(p.take_mana_effect(), Some(heal), "item {id}: the RAW text");
+            assert_eq!(mana_text, Some(heal), "item {id}: the RAW ManaEffect text");
+            assert_eq!(p.take_mana_effect(), None, "item {id}: no next-tick queue");
             let i = p.buffs.find_buff_index(MANA_SICKNESS).expect("94 granted");
             assert_eq!(p.buffs.buff_time[i], MANA_SICK_TIME);
             assert!(p.buffs.find_buff_index(POTION_SICKNESS).is_none());
@@ -3228,7 +3943,6 @@ mod tests {
     /// pay contract those bodies ride: the generated row's mana, the
     /// `manaCost` scale, the shipped ManaV2 empty arm (drain to 0, slow
     /// cast, never refuse), and the flower lane's full re-check.
-    /// WRITTEN NOT RUN (code-only).
     #[test]
     fn w4_f49_the_five_checkmana_sites_pay_through_the_shared_machine() {
         // The four held-row sites: (item id, the constants-copy pin).

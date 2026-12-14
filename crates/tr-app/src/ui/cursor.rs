@@ -72,7 +72,10 @@ impl CursorState {
         } else {
             let now = Instant::now();
             match self.last_sample.replace(now) {
-                Some(prev) => now.duration_since(prev).as_secs_f32().clamp(0.0, 0.1),
+                // The C# replays every missed fixed update (the frame loop
+                // runs `DoUpdate` enough times to catch up); clamping the
+                // wall-clock step would lose pulse phase for good.
+                Some(prev) => now.duration_since(prev).as_secs_f32().max(0.0),
                 None => 0.0,
             }
         };
@@ -176,6 +179,34 @@ pub fn hsl_to_rgb(hue: f32, saturation: f32, luminosity: f32) -> [f32; 4] {
     ]
 }
 
+/// The normal cursor's two passes (`Main.cs:48047-48048`): the shadow at
+/// `mouse + bonus + (1, 1)` scaled `cursorScale * 1.1`, then the sprite at
+/// `mouse + bonus` scaled `cursorScale`. Pure so the geometry is pinned by the
+/// inline tests without a GPU renderer.
+fn cursor_sprite_geometry(
+    mouse: Vec2,
+    size: [f32; 2],
+    scale: f32,
+    bonus: Vec2,
+) -> ([f32; 2], [f32; 2], [f32; 2], [f32; 2]) {
+    (
+        [mouse.x + bonus.x + 1.0, mouse.y + bonus.y + 1.0],
+        [size[0] * scale * 1.1, size[1] * scale * 1.1],
+        [mouse.x + bonus.x, mouse.y + bonus.y],
+        [size[0] * scale, size[1] * scale],
+    )
+}
+
+/// The shadow tint (`Main.cs:48047`): `rgb * 0.2` and `alpha * 0.5`.
+fn shadow_tint(color: [f32; 4]) -> [f32; 4] {
+    [
+        color[0] * 0.2,
+        color[1] * 0.2,
+        color[2] * 0.2,
+        color[3] * 0.5,
+    ]
+}
+
 /// `Main.DrawCursor` non-gamepad branch (`Main.cs:48046-48048`): a shadow at
 /// `mouse + (1, 1)` scaled by `cursorScale * 1.1` with `rgb * 0.2` / `alpha * 0.5`,
 /// then the cursor itself at `cursorScale` in `cursorColor`.
@@ -185,6 +216,7 @@ pub fn hsl_to_rgb(hue: f32, saturation: f32, luminosity: f32) -> [f32; 4] {
 /// `hslToRgb(GlobalTimeWrappedHourly*0.25 % 1, 1, 0.5)` (`Main.cs:47993-47997`).
 /// `lookups.cursor[0]` is `Cursor_0`; `[1]` (`Cursor_1`, smart select) is unused
 /// this phase.
+#[allow(dead_code)] // kept as the plain entry; the play paths use `draw_thick_cursor`
 pub fn draw(
     r: &mut SpriteRenderer,
     lookups: &assets::Lookups,
@@ -208,28 +240,33 @@ pub fn draw(
     } else {
         state.color()
     };
-    // `Main.cs:48047`
-    r.push_ui_sprite(
-        [mouse.x + 1.0, mouse.y + 1.0],
-        [size[0] * scale * 1.1, size[1] * scale * 1.1],
-        uv,
-        [
-            color[0] * 0.2,
-            color[1] * 0.2,
-            color[2] * 0.2,
-            color[3] * 0.5,
-        ],
-    );
-    // `Main.cs:48048`
-    r.push_ui_sprite(mouse.into(), [size[0] * scale, size[1] * scale], uv, color);
+    // `Main.cs:48047-48048`
+    let (shadow_pos, shadow_size, main_pos, main_size) =
+        cursor_sprite_geometry(mouse, size, scale, Vec2::ZERO);
+    r.push_ui_sprite(shadow_pos, shadow_size, uv, shadow_tint(color));
+    r.push_ui_sprite(main_pos, main_size, uv, color);
 }
 
-/// The cursor-override draw (`Main.cs:45269-45310`): while
+/// `Main.cs:46444-46467`: id 2 draws at `cursorScale * 0.7` with the
+/// `(0.1, 0.1) * Size()` origin (already multiplied by the scale — XNA's
+/// origin is in texture pixels); every other id keeps the plain scale and a
+/// zero origin.
+fn override_geometry(override_id: i32, size: [f32; 2], scale: f32) -> (f32, [f32; 2]) {
+    if override_id == 2 {
+        let scale = scale * 0.7;
+        (scale, [0.1 * size[0] * scale, 0.1 * size[1] * scale])
+    } else {
+        (scale, [0.0, 0.0])
+    }
+}
+
+/// The cursor-override draw (`Main.cs:46435-46477`): while
 /// `Main.cursorOverride != -1` the override sheet replaces the normal cursor.
 /// Ids 3/6/7/8/9/10 (favourite/trash/unequip/from-chest/to-chest/sell —
 /// `ItemSlot.cs:213-218`) draw NO shadow (`flag = false`) in plain white at
-/// `cursorScale`; id 2 (the smart-interact grab) keeps the 0.7 scale + the
-/// (0.1, 0.1) origin offset and also skips the shadow. W4-e19 — the
+/// `cursorScale`; id 2 (the chat-share grab, `ItemSlot.cs:583-586`) keeps the
+/// 0.7 scale + the (0.1, 0.1) origin offset and also skips the shadow
+/// (`Main.cs:46453-46458`). W4-e19 — the
 /// shift-quicksell SELL cursor (10) is the lane's hint: the C# has no text
 /// tooltip for the mouse path, the cursor icon IS the hint (the
 /// `gamepadHintText` Lang.misc[75] "Sell" string rides the gamepad-only
@@ -248,12 +285,12 @@ pub fn draw_override(
         return false;
     };
     let size = [rect.width as f32, rect.height as f32];
-    // `Main.cs:45293-45301`: the 3/6/7/8/9/10 arm — white, no shadow,
-    // scale 1, origin default. (Id 2's 0.7/origin arm is the smart-interact
-    // grab, not an AlternateClickAction id — it stays with that lane.)
-    let scale = state.scale();
+    // `Main.cs:46444-46467`: id 2 switches the origin to `(0.1, 0.1) * Size()`
+    // and the scale to `cursorScale * 0.7`; 3/6/7/8/9/10 keep the default
+    // origin and `cursorScale`. Both arms are white and draw no shadow.
+    let (scale, origin) = override_geometry(override_id, size, state.scale());
     r.push_ui_sprite(
-        mouse.into(),
+        [mouse.x - origin[0], mouse.y - origin[1]],
         [size[0] * scale, size[1] * scale],
         uv,
         [1.0, 1.0, 1.0, 1.0],
@@ -332,13 +369,16 @@ pub fn is_thick_mouse(border_color: [u8; 4]) -> bool {
 /// `Main.DrawCursor`'s non-gamepad branch with the thick-cursor bonus
 /// (`Main.cs:48046-48048` + the `DrawThickCursor` call at `:56039`): the same
 /// shadow + sprite as [`draw`], both shifted by the bonus the border pass
-/// returned. The fullscreen map draws through this (`Main.cs:56037-56040`).
+/// returned, with the same `hasRainbowCursor` recolour (`:47993-47997`). The
+/// fullscreen map draws through this (`Main.cs:56037-56040`).
 pub fn draw_with_bonus(
     r: &mut SpriteRenderer,
     lookups: &assets::Lookups,
     state: &CursorState,
     mouse: Vec2,
     bonus: Vec2,
+    rainbow: bool,
+    global_time: f32,
 ) {
     let rect = match lookups.cursor[0] {
         Some(rect) => rect,
@@ -350,26 +390,54 @@ pub fn draw_with_bonus(
     };
     let size = [rect.width as f32, rect.height as f32];
     let scale = state.scale();
-    let color = state.color();
-    // `Main.cs:48047`: `mouse + bonus + Vector2.One`.
-    r.push_ui_sprite(
-        [mouse.x + bonus.x + 1.0, mouse.y + bonus.y + 1.0],
-        [size[0] * scale * 1.1, size[1] * scale * 1.1],
-        uv,
-        [
-            color[0] * 0.2,
-            color[1] * 0.2,
-            color[2] * 0.2,
-            color[3] * 0.5,
-        ],
-    );
-    // `Main.cs:48048`: `mouse + bonus`.
-    r.push_ui_sprite(
-        [mouse.x + bonus.x, mouse.y + bonus.y],
-        [size[0] * scale, size[1] * scale],
-        uv,
-        color,
-    );
+    let color = if rainbow {
+        hsl_to_rgb((global_time * 0.25) % 1.0, 1.0, 0.5)
+    } else {
+        state.color()
+    };
+    // `Main.cs:48047-48048`: `mouse + bonus (+ Vector2.One)`.
+    let (shadow_pos, shadow_size, main_pos, main_size) =
+        cursor_sprite_geometry(mouse, size, scale, bonus);
+    r.push_ui_sprite(shadow_pos, shadow_size, uv, shadow_tint(color));
+    r.push_ui_sprite(main_pos, main_size, uv, color);
+}
+
+/// The in-world play arm: `Main.DrawCursor(DrawThickCursor())`
+/// (`Main.cs:46484`, and the two menu/map callers `:53273`/`:63843`). The
+/// border ring (`Main.cs:49402-49473`) draws first and returns the `(2, 2)`
+/// bonus, which then shifts the same shadow + sprite pair as [`draw`]
+/// (`Main.cs:49385-49386`). This is the single entry a play-path call site
+/// needs — [`draw_with_bonus`] remains the already-split map pair.
+pub fn draw_thick_cursor(
+    r: &mut SpriteRenderer,
+    lookups: &assets::Lookups,
+    state: &CursorState,
+    mouse: Vec2,
+    rainbow: bool,
+    global_time: f32,
+    border_color: [u8; 4],
+) {
+    let bonus = draw_thick(r, lookups, state, mouse, border_color);
+    let rect = match lookups.cursor[0] {
+        Some(rect) => rect,
+        None => return,
+    };
+    let uv = match lookups.hud_uv(Some(&rect)) {
+        Some(uv) => uv,
+        None => return,
+    };
+    let size = [rect.width as f32, rect.height as f32];
+    let scale = state.scale();
+    let color = if rainbow {
+        hsl_to_rgb((global_time * 0.25) % 1.0, 1.0, 0.5)
+    } else {
+        state.color()
+    };
+    // `Main.cs:49385-49386`: `mouse + bonus (+ Vector2.One)`.
+    let (shadow_pos, shadow_size, main_pos, main_size) =
+        cursor_sprite_geometry(mouse, size, scale, bonus);
+    r.push_ui_sprite(shadow_pos, shadow_size, uv, shadow_tint(color));
+    r.push_ui_sprite(main_pos, main_size, uv, color);
 }
 
 /// `TextureAssets.Cursors[15]` — the gamepad cursor sheet
@@ -520,16 +588,15 @@ mod tests {
             "three ticks = +0.045 (got {})",
             c.alpha
         );
-        // The wall-clock entry is still the same 60 Hz clock: 200 ms of
-        // stall (clamped to 0.1 s) can never fast-forward the pulse by more
-        // than six ticks.
+        // The wall-clock entry replays every missed fixed update, as the C#
+        // frame loop does — 200 ms covers twelve 60 Hz ticks, no clamp.
         c.last_sample = Some(Instant::now() - std::time::Duration::from_millis(200));
         let before = c.alpha;
         c.update();
         let advanced = (c.alpha - before).abs();
         assert!(
-            advanced <= 6.0 * 0.015 + 1e-4,
-            "one frame advances at most six 60 Hz ticks (got {advanced})"
+            advanced >= 11.0 * 0.015 && advanced <= 13.0 * 0.015,
+            "a 200 ms frame replays ~12 60 Hz ticks (got {advanced})"
         );
     }
 
@@ -580,8 +647,9 @@ mod tests {
     }
 
     /// W4-e19 — the cursor-override id table (`Main.cs:45285-45309`,
-    /// `ItemSlot.cs:213-218`): 3/6/7/8/9/10 resolve their sheets, the
-    /// non-override ids (-1 none, 2 the smart grab, 4/5 unused) answer None.
+    /// `ItemSlot.cs:213-218`): 3/6/7/8/9/10 resolve their sheets, and id 2 is
+    /// the chat-share grab (`ItemSlot.cs:583-586`) resolving `cursor[2]`; the
+    /// non-override ids (-1 none, 0/1/4/5/11) answer None.
     #[test]
     fn w4_e19_the_cursor_override_ids_resolve_their_sheets() {
         let mut lk = assets::Lookups::default();
@@ -596,9 +664,19 @@ mod tests {
         for id in [3, 6, 7, 8, 9, 10] {
             assert!(lk.cursor_override(id).is_some(), "id {id} resolves");
         }
-        for id in [-1, 0, 1, 2, 4, 5, 11] {
+        for id in [-1, 0, 1, 4, 5, 11] {
             assert!(lk.cursor_override(id).is_none(), "id {id} is not an override");
         }
+        // Id 2 answers `Cursors[2]` (`Main.cs:46453-46457`), not the override
+        // array: the default Lookups leaves the slot empty.
+        assert!(lk.cursor_override(2).is_none(), "no cursor[2] sheet loaded");
+        lk.cursor[2] = Some(rect);
+        let got = lk.cursor_override(2).expect("id 2 resolves cursor[2]");
+        assert_eq!(
+            (got.x, got.y, got.width, got.height, got.plain_frame),
+            (rect.x, rect.y, rect.width, rect.height, rect.plain_frame),
+            "id 2 resolves cursor[2]"
+        );
         // A missing sheet answers None (the draw falls back to the normal
         // cursor — the `draw_override` false arm).
         lk.cursor_overrides[5] = None;
@@ -668,5 +746,71 @@ mod tests {
                 size: [20.0, 10.0],
             }
         );
+    }
+
+    /// `Main.hslToRgb` (`Main.cs:47890-47936`): the primaries at
+    /// `s = 1, l = 0.5`, and the `s = 0` grey midpoint (`Math.Round`).
+    #[test]
+    fn hsl_to_rgb_pins_the_primaries_and_the_grey_midpoint() {
+        assert_eq!(hsl_to_rgb(0.0, 1.0, 0.5), [1.0, 0.0, 0.0, 1.0], "hue 0");
+        assert_eq!(
+            hsl_to_rgb(1.0 / 3.0, 1.0, 0.5),
+            [0.0, 1.0, 0.0, 1.0],
+            "hue 1/3"
+        );
+        assert_eq!(
+            hsl_to_rgb(2.0 / 3.0, 1.0, 0.5),
+            [0.0, 0.0, 1.0, 1.0],
+            "hue 2/3"
+        );
+        // `s == 0`: every channel is `Math.Round(l * 255)`
+        // (midpoint-to-even: 127.5 -> 128, 63.75 -> 64).
+        assert_eq!(
+            hsl_to_rgb(0.0, 0.0, 0.5),
+            [128.0 / 255.0, 128.0 / 255.0, 128.0 / 255.0, 1.0]
+        );
+        assert_eq!(
+            hsl_to_rgb(0.0, 0.0, 0.25),
+            [64.0 / 255.0, 64.0 / 255.0, 64.0 / 255.0, 1.0]
+        );
+    }
+
+    /// The normal cursor's shadow/sprite geometry (`Main.cs:48047-48048`): the
+    /// shadow at `mouse + bonus + (1, 1)` scaled `cursorScale * 1.1`, the
+    /// sprite at `mouse + bonus` scaled `cursorScale`.
+    #[test]
+    fn cursor_geometry_pins_the_shadow_scale_and_the_bonus() {
+        let (s_pos, s_size, m_pos, m_size) = cursor_sprite_geometry(
+            Vec2::new(100.0, 50.0),
+            [20.0, 10.0],
+            1.0,
+            Vec2::new(2.0, 2.0),
+        );
+        assert_eq!(s_pos, [103.0, 53.0], "shadow at mouse + bonus + (1, 1)");
+        assert_eq!(s_size, [22.0, 11.0], "shadow scale cursorScale * 1.1");
+        assert_eq!(m_pos, [102.0, 52.0], "sprite at mouse + bonus");
+        assert_eq!(m_size, [20.0, 10.0], "sprite scale cursorScale");
+        let (s_pos, _, m_pos, _) =
+            cursor_sprite_geometry(Vec2::new(100.0, 50.0), [20.0, 10.0], 1.0, Vec2::ZERO);
+        assert_eq!(s_pos, [101.0, 51.0]);
+        assert_eq!(m_pos, [100.0, 50.0]);
+    }
+
+    /// The shadow tint (`Main.cs:48047`): `rgb * 0.2`, `alpha * 0.5`.
+    #[test]
+    fn shadow_tint_darkens_the_rgb_and_halves_the_alpha() {
+        assert_eq!(shadow_tint([1.0, 0.5, 0.25, 0.8]), [0.2, 0.1, 0.05, 0.4]);
+    }
+
+    /// The cursor-override geometry (`Main.cs:46444-46467`): id 2 at
+    /// `cursorScale * 0.7` with the `(0.1, 0.1) * size * scale` origin; every
+    /// other id keeps the plain scale and a zero origin.
+    #[test]
+    fn override_geometry_pins_the_chat_share_grab_arm() {
+        assert_eq!(override_geometry(3, [20.0, 10.0], 1.0), (1.0, [0.0, 0.0]));
+        let (scale, origin) = override_geometry(2, [20.0, 10.0], 1.0);
+        assert!((scale - 0.7).abs() < 1e-6, "id 2 scale {scale}");
+        assert!((origin[0] - 1.4).abs() < 1e-6, "id 2 origin x {}", origin[0]);
+        assert!((origin[1] - 0.7).abs() < 1e-6, "id 2 origin y {}", origin[1]);
     }
 }

@@ -7,8 +7,8 @@
 /// `UIProgressBar` (`UIProgressBar.cs:7-46`), research/18b row 46 (W4-d83):
 /// a `MagicPixel` blue fill whose width eases toward the target every draw.
 /// The inner bar is a child at `Height.Precent = 1f` (`:26`); its draw is
-/// `MagicPixel` scaled `(Width, Height / 1000f)` (`:14`) — the 1000×1000
-/// magic pixel shrunk to the child rect, `Color.Blue` untinted.
+/// `MagicPixel` scaled `(Width, Height / 1000f)` (`:14`) — the 1×1
+/// magic pixel stretched to `(w, h / 1000f)`, `Color.Blue` untinted.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct ProgressBar {
     /// `_visualProgress` (`:20`) — the eased width fraction.
@@ -43,11 +43,11 @@ impl ProgressBar {
 
     /// `UIInnerProgressBar.DrawSelf` (`:11-15`): the child rect `[x, y, w, h]`
     /// draws `MagicPixel` at `(x, y)` scaled `(w, h / 1000f)` in `Color.Blue`
-    /// — the port returns the fill rect + tint (the 1000 px sheet is the
-    /// renderer's magic pixel).
+    /// — the port returns the destination rect + tint (the 1×1 magic pixel
+    /// is the renderer's `white_uv` quad, so its height is `h / 1000f`).
     pub fn fill_draw(child_rect: [f32; 4]) -> ([f32; 4], [u8; 4]) {
         (
-            [child_rect[0], child_rect[1], child_rect[2], child_rect[3]],
+            [child_rect[0], child_rect[1], child_rect[2], child_rect[3] / 1000.0],
             [0, 0, 255, 255], // `Color.Blue`
         )
     }
@@ -59,7 +59,7 @@ mod tests {
 
     /// The ease + snap-down (`UIProgressBar.cs:31-45`): a rise eases at
     /// 0.95/0.05 per draw, a drop snaps the visual immediately, and the
-    /// fill is untinted Blue over the whole child rect.
+    /// fill is untinted Blue, `h / 1000f` tall (`:14`).
     #[test]
     fn the_bar_eases_up_and_snaps_down() {
         let mut bar = ProgressBar::default();
@@ -74,7 +74,7 @@ mod tests {
         let third = bar.draw_tick();
         assert!((third - (0.02 * 0.95 + 0.05 * 0.02)).abs() < 1e-6);
         let (rect, tint) = ProgressBar::fill_draw([10.0, 20.0, 300.0, 8.0]);
-        assert_eq!(rect, [10.0, 20.0, 300.0, 8.0]);
+        assert_eq!(rect, [10.0, 20.0, 300.0, 8.0 / 1000.0]);
         assert_eq!(tint, [0, 0, 255, 255]);
     }
 }

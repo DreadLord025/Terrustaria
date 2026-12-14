@@ -119,7 +119,7 @@ pub fn can_shimmer(ctx: &ShimmerContext, item_type: u16, stack: u32, make_npc: u
     true
 }
 
-/// `ShimmerTransforms.IsItemDec craftableAndIsDecraftUnlocked`
+/// `ShimmerTransforms.IsItemDecraftableAndIsDecraftUnlocked`
 /// (`ShimmerTransforms.cs:64-80`): the recipe index exists, is not locked, and
 /// the stack covers at least one result.
 pub fn is_item_decraftable_and_unlocked(ctx: &ShimmerContext, item_type: u16, stack: u32) -> bool {
@@ -128,7 +128,7 @@ pub fn is_item_decraftable_and_unlocked(ctx: &ShimmerContext, item_type: u16, st
     if index < 0 {
         return false;
     }
-    if is_recipe_index_decraft_locked(index as usize) {
+    if is_recipe_index_decraft_locked(index as usize, ctx.downed_skeletron, ctx.downed_golem) {
         return false;
     }
     let create_stack = craft::RECIPES[index as usize].create.1;
@@ -180,45 +180,24 @@ pub fn decrafting_recipe_index(world_crimson: bool, item_type: u16) -> i32 {
 
 /// `ShimmerTransforms.IsRecipeIndexDecraftLocked` (`ShimmerTransforms.cs:47-62`)
 /// with the post-Skeletron/Golem flags from `UpdateRecipeSets`
-/// (`:82-86` — `ContainsIngredient(154)` / `(1101)` per recipe).
-pub fn is_recipe_index_decraft_locked(index: usize) -> bool {
+/// (`:82-86` — `ContainsIngredient(154)` / `(1101)` per recipe). The C# reads
+/// the live `NPC.downedBoss3`/`NPC.downedGolemBoss` globals directly; the port
+/// carries them in the caller's [`ShimmerContext`] and threads them here (a20-s34-3).
+pub fn is_recipe_index_decraft_locked(
+    index: usize,
+    downed_skeletron: bool,
+    downed_golem: bool,
+) -> bool {
     let Some(recipe) = craft::RECIPES.get(index) else {
         return false;
     };
-    if recipe_contains_ingredient(recipe, 154) && !skeletron_down() {
+    if recipe_contains_ingredient(recipe, 154) && !downed_skeletron {
         return true;
     }
-    if recipe_contains_ingredient(recipe, 1101) && !golem_down() {
+    if recipe_contains_ingredient(recipe, 1101) && !downed_golem {
         return true;
     }
     false
-}
-
-/// The C# reads `NPC.downedBoss3`/`downedGolemBoss` — Main-global state the port
-/// carries per world; the caller passes them through [`ShimmerContext`] and this
-/// module's entry points are the pure overrides used by the tests. The default
-/// (both downed) keeps the locks open when a caller forgets to thread them.
-fn skeletron_down() -> bool {
-    decraft_flags().0
-}
-fn golem_down() -> bool {
-    decraft_flags().1
-}
-
-/// The (Skeletron, Golem) flags, defaulting to both downed. Overridden by
-/// [`set_decraft_flags`] (the app wires the world's flags at the item step).
-pub(crate) fn decraft_flags() -> (bool, bool) {
-    DECRAFT_FLAGS.with(std::cell::Cell::get)
-}
-
-thread_local! {
-    static DECRAFT_FLAGS: std::cell::Cell<(bool, bool)> = const { std::cell::Cell::new((true, true)) };
-}
-
-/// The app's wiring hook: the world's downed flags into the lock checks (so the
-/// pure helpers above stay callable from the tests without a world).
-pub(crate) fn set_decraft_flags(skeletron: bool, golem: bool) {
-    DECRAFT_FLAGS.with(|c| c.set((skeletron, golem)));
 }
 
 /// `Recipe.ContainsIngredient` (`Recipe.cs:16756-16773`) over the port's
@@ -451,10 +430,11 @@ pub(crate) fn spawn_shimmered_item(
     drop.shimmered = true;
     drop.shimmer_wet = true;
     drop.wet = true;
-    app.items.push(drop);
-    if app.items.len() > 300 {
-        app.items.remove(0);
-    }
+    // The C# spawn pool is the fixed 400-entry `Main.item` array with
+    // `PickAnItemSlotToSpawnItemOn`'s IN-PLACE replacement (`Item.cs:41912`/
+    // `:41966`, `Main.cs:1128`); the pool helper keeps every other drop's
+    // index (`a20-s34-1`) instead of the old `push` + `remove(0)` 300 cap.
+    crate::world_sim::items::push_world_drop(&mut app.items, drop);
 }
 
 /// `Recipe.AddCustomShimmerResult`'s five call sites (`Recipe.cs:2193-2194`,
@@ -493,9 +473,7 @@ fn custom_shimmer_results(create_type: u16) -> Option<&'static [(u16, u32)]> {
 /// it is out here); the alchemy discount draws `stream(UpdateItems)` (the C#'s
 /// `Main.rand` under the `UpdateItems` swap) exactly like the pot-loot rolls.
 pub(crate) fn apply_due_transforms(app: &mut App, indices: &[u32]) {
-    // The decraft lock checks read the world's downed flags through the
-    // thread-local (the pure helpers stay world-free).
-    set_decraft_flags(app.world.downed_skeletron, app.world.downed_golem);
+    // The decraft lock reads the downed flags from this context (`:53/57`).
     let ctx = ShimmerContext {
         slime_rain: app.world.slime_rain,
         unlocked_slime_rainbow: app.world.unlocked_slime_rainbow_spawn,
@@ -757,6 +735,20 @@ fn apply_decraft(app: &mut App, idx: u32, recipe_index: usize, amount: u32) {
             spawns.push((ing.item_type, chunk));
         }
     }
+    // `:1828-1833` — `stack -= amount * createItem.stack`; `stack <= 0` →
+    // `stack = 0; type = 0`. The C# runs this on the same object reference
+    // after the spawns; the port resolves it BEFORE the pushes so the `idx`
+    // always names the source (the old `push`+`remove(0)` cap shifted every
+    // Vec index, `a20-s34-1`). The C# does NOT set `shimmered` on a surviving
+    // decraft source (the old port did — a deviation: the source keeps
+    // ramping and can decraft again).
+    let create_stack = craft::RECIPES.get(recipe_index).map_or(1, |r| r.create.1);
+    if let Some(drop) = app.items.get_mut(idx as usize) {
+        drop.count = drop.count.saturating_sub(amount * create_stack);
+        if drop.count == 0 {
+            air_out(app, idx);
+        }
+    }
     for (n, (kind, count)) in spawns.into_iter().enumerate() {
         // `SpawnShimmeredItem` (`:628-637`) → `Item.RequestNewItem(source,
         // center, type, stack, prefix: 0, ownership: None, velocity:
@@ -776,22 +768,12 @@ fn apply_decraft(app: &mut App, idx: u32, recipe_index: usize, amount: u32) {
         drop.shimmered = true;
         drop.shimmer_wet = true;
         drop.wet = true; // `WorldItem.cs:635` — the modifier sets `wet` too.
-        app.items.push(drop);
-        if app.items.len() > 300 {
-            app.items.remove(0);
-        }
+        // In-place 400-slot pool insert (the C# `Main.item` array swap,
+        // `Item.cs:41912`/`:41966`) — no index shift under the cap.
+        crate::world_sim::items::push_world_drop(&mut app.items, drop);
     }
-    // `:1828-1833` — `stack -= amount * createItem.stack`; `stack <= 0` →
-    // `stack = 0; type = 0`. The C# does NOT set `shimmered` on a surviving
-    // decraft source (the old port did — a deviation: the source keeps
-    // ramping and can decraft again).
-    let create_stack = craft::RECIPES.get(recipe_index).map_or(1, |r| r.create.1);
-    if let Some(drop) = app.items.get_mut(idx as usize) {
-        drop.count = drop.count.saturating_sub(amount * create_stack);
-        if drop.count == 0 {
-            air_out(app, idx);
-        }
-    }
+    // (`a20-s34-1`: the decrement moved above the push loop — see the comment
+    // before `for (n, (kind, count))`.)
 }
 
 #[cfg(test)]
@@ -895,8 +877,8 @@ mod tests {
 
     #[test]
     fn the_decraft_resolves_the_recipe_and_the_amount() {
-        // Recipe 62 is Silk Rope x30 from Cobwebs (`recipes_gen.rs`) — the type
-        // is in no transform set entry, so the decraft is the arm.
+        // Recipe 62 is Silk Rope x30 from Silk (225) (`recipes_gen.rs`) — the
+        // type is in no transform set entry, so the decraft is the arm.
         assert_eq!(decrafting_recipe_index(false, 3077), 62);
         assert_eq!(
             resolve_shimmer(&ctx(), 3077, 60, 0),
@@ -928,19 +910,16 @@ mod tests {
     #[test]
     fn the_decraft_lock_reads_the_skeletron_golem_ingredients() {
         // A Soul-of-Night (154) recipe is post-Skeletron; with Skeletron down
-        // (the default) it is available.
-        set_decraft_flags(false, true);
+        // it is available, with Skeletron alive it is locked.
         let locked = craft::RECIPES
             .iter()
             .enumerate()
             .find(|(_, r)| r.required.iter().any(|req| req.item == 154));
         let Some((idx, _)) = locked else {
-            set_decraft_flags(true, true);
             return; // no 154 recipe in the port's data — nothing to lock
         };
-        assert!(is_recipe_index_decraft_locked(idx));
-        set_decraft_flags(true, true);
-        assert!(!is_recipe_index_decraft_locked(idx));
+        assert!(is_recipe_index_decraft_locked(idx, false, true));
+        assert!(!is_recipe_index_decraft_locked(idx, true, true));
     }
 
     fn ings_len(index: usize) -> usize {
@@ -1003,10 +982,44 @@ mod tests {
     }
 
     #[test]
-    fn resolve_is_order_deterministic() {
-        let a = resolve_shimmer(&ctx(), 8, 30, 0);
-        let b = resolve_shimmer(&ctx(), 8, 30, 0);
-        assert_eq!(a, b);
+    fn the_special_arms_precede_the_decraft_fall_through() {
+        // 560 (Slime Crown) has a decraftable recipe AND the Slime Rain arm
+        // (`WorldItem.cs:1736-1746`); the arm runs before the decraft, so an
+        // already-raining world returns Refused, not `Decraft`.
+        let idx = decrafting_recipe_index(false, 560);
+        assert!(idx >= 0, "560 must stay decraftable for the order witness");
+        assert_eq!(craft::RECIPES[idx as usize].create.0, 560);
+        assert_eq!(
+            resolve_shimmer(
+                &ShimmerContext {
+                    slime_rain: true,
+                    ..ctx()
+                },
+                560,
+                1,
+                0
+            ),
+            ShimmerOutcome::Refused
+        );
+        assert_eq!(
+            resolve_shimmer(&ctx(), 560, 1, 0),
+            ShimmerOutcome::SlimeRainStart
+        );
+        // 4986 has no recipe at all: the unlock arm is the only branch, so
+        // Refused (not the Nothing fall-through) witnesses its position.
+        assert_eq!(decrafting_recipe_index(false, 4986), -1);
+        assert_eq!(
+            resolve_shimmer(
+                &ShimmerContext {
+                    unlocked_slime_rainbow: true,
+                    ..ctx()
+                },
+                4986,
+                1,
+                0
+            ),
+            ShimmerOutcome::Refused
+        );
     }
 
     // --- W4-e19: the f47-second-half census fixes -------------------------
@@ -1035,7 +1048,7 @@ mod tests {
         assert_eq!(ings.len(), 1);
         assert_eq!((ings[0].item_type, ings[0].units), (12, 1));
         // A recipe with NO override keeps the plain required walk (Silk
-        // Rope 3077 → 1 Cobweb 225).
+        // Rope 3077 → 1 Silk 225).
         let idx = decrafting_recipe_index(false, 3077) as usize;
         let ings = decraft_ingredients(idx);
         assert_eq!(ings.len(), 1);
@@ -1044,21 +1057,35 @@ mod tests {
 
     #[test]
     fn w4_e19_the_transform_resolves_on_the_equivalent_type() {
-        // `WorldItem.cs:1695` resolves `GetTransformToItem` on the EQUIVALENT
-        // type, and `ShimmerTransforms.cs:95-108` reads
-        // `ContentSamples.ItemsByType[type]` (the equivalent) for the
-        // trophy/lunar arms. The port now reads `registry::place_tile/
-        // place_style(equivalent)` to match. The six `ShimmerCountsAsItem`
-        // pairs (`ItemID.cs:354`) all map non-placeable items to non-placeable
-        // targets, so no current row exercises the trophy/lunar arm through a
-        // remap — this pins the mapping + the gate agreement (the structural
-        // fix is verified by the cite; a future placeable remap inherits it).
-        for (raw, eq) in [(5358u16, 5437u16), (5361, 5437), (5360, 5437), (5359, 5437), (5455, 5323), (6195, 6190)] {
+        // `WorldItem.cs:1695` resolves both `GetTransformToItem` and the
+        // decraft index on the EQUIVALENT type, and `ShimmerTransforms.cs:95-108`
+        // reads `ContentSamples.ItemsByType[type]` (the equivalent) for the
+        // trophy/lunar arms. The port reads `registry::place_tile/
+        // place_style(equivalent)` to match. For decrafting `Item.cs:41669-41677`
+        // is TWO INDEPENDENT guards: the `ShimmerCountsAsItemForDecraft` row
+        // (none of these rows), else the plain `ShimmerCountsAsItem` row — so
+        // these six pairs still remap to `eq` and decraft via `eq`'s recipe
+        // (a20-s34-2; the raw types create no recipe themselves).
+        for (raw, eq, recipe) in [
+            (5358u16, 5437u16, 3367usize), // Shellphone family → the dummy
+            (5361, 5437, 3367),
+            (5360, 5437, 3367),
+            (5359, 5437, 3367),
+            (5455, 5323, 550),  // → DontHurtComboBook (recipe 550)
+            (6195, 6190, 2782), // → OldStyleParkourBook (recipe 2782)
+        ] {
             assert_eq!(shimmer::shimmer_equivalent_type(raw, false), eq);
-            // Neither the raw nor the equivalent is in the transform set, and
-            // neither places a tile — both resolve Nothing, gate refuses.
-            assert_eq!(resolve_shimmer(&ctx(), raw, 1, 0), ShimmerOutcome::Nothing);
-            assert!(!can_shimmer(&ctx(), raw, 1, 0));
+            // The decraft reads `GetShimmerEquivalentType(forDecrafting: true)`,
+            // which for these rows is the same `eq` — so the decraft is `eq`'s
+            // recipe, not `Nothing`/a refused gate.
+            assert_eq!(
+                resolve_shimmer(&ctx(), raw, 1, 0),
+                ShimmerOutcome::Decraft {
+                    recipe_index: recipe,
+                    amount: 1,
+                }
+            );
+            assert!(can_shimmer(&ctx(), raw, 1, 0));
         }
         // The lunar-brick arm IS reachable directly (3461, no remap): the
         // moon-phase table drives it (`ShimmerTransforms.cs:106-108`) — the

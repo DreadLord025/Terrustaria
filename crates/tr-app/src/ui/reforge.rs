@@ -6,9 +6,13 @@
 //! runs in `App::update_reforge_menu` (`Main.cs:41559-41572`); this module
 //! only draws. Visual only — no RNG.
 //!
-//! Documented skips (ANALYSIS, W4-g57): `ItemSlot.DrawSavings` (`:41637`,
-//! the piggy-bank/savings row) has no port surface yet; the button's
-//! `UILinkPointNavigator.SetPosition` (`:41648`) is gamepad-only.
+//! Documented skips (ANALYSIS, W4-g57): the button's
+//! `UILinkPointNavigator.SetPosition` (`:41648`) is gamepad-only. The
+//! piggy-bank/savings row (`ItemSlot.DrawSavings`, `:41637`) is drawn by the
+//! CALLER, not here: `ui::draw`'s W4-d122 pass runs
+//! `savings::draw_savings(..., 180.0, 258.0, horizontal: true)` —
+//! `(num54 + 130, invBottom)` — inside the `reforgeItem.type > 0` arm
+//! (`ui/mod.rs`, `Main.cs:41584`).
 
 use glam::Vec2;
 use tr_render::SpriteRenderer;
@@ -25,8 +29,6 @@ const BUTTON_CX: f32 = 120.0; // num59 = num51 + 70
 const BUTTON_CY: f32 = 310.0; // num60 = num52 + 40
 /// `Main.inventoryScale = 0.85` restored at `Main.cs:41526` before the block.
 const SCALE: f32 = 0.85;
-/// `Main.inventoryBack`'s port stand-in (the `ui::inventory` convention).
-const BACK_TINT: [f32; 4] = [220.0 / 255.0; 4];
 
 /// `Colors.CoinPlatinum/Gold/Silver/Copper` (`Colors.cs:108-111`).
 const COIN_COLORS: [[u8; 4]; 4] = [
@@ -129,7 +131,10 @@ fn draw_coded(
 /// The block itself (`Main.cs:41581-41679`). `reforge_scale` is
 /// `Main.reforgeScale`, `mouse_reforge` the resolved hover latch
 /// (`Main.cs:41641`'s `num61` — the port resolves it in
-/// `App::update_reforge_menu` from the same hit box).
+/// `App::update_reforge_menu` from the same hit box). `inv_back` is the
+/// live `Main.inventoryBack` (the caller's `UiPulse::inventory_back`):
+/// `ItemSlot.Draw` starts from it as `color2` (`ItemSlot.cs:2127`) and
+/// context 5 takes no override, so the cell pulses 180…240 with the rest.
 pub(crate) fn draw(
     r: &mut SpriteRenderer,
     lookups: &assets::Lookups,
@@ -138,6 +143,11 @@ pub(crate) fn draw(
     reforge_scale: f32,
     mouse_reforge: bool,
     mouse_text_color: u8,
+    inv_back: [f32; 4],
+    // a10-s04-2: the live HUD pulse. The context-5 slot's icon animates through
+    // `ItemSlot.Draw` → `DrawItemIcon` in the C#, so it cannot ride a default
+    // pulse (that pinned every animated icon to frame 0).
+    pulse: super::UiPulse,
 ) {
     // `:41583` — `text = Lang.inter[46].Value + ": "` ("Reforge: ").
     let mut label = format!("{}: ", crate::lang::inter(46));
@@ -172,8 +182,12 @@ pub(crate) fn draw(
     draw_coded(r, lookups, SLOT_X + 50.0, SLOT_Y, [t, t, t, t], &label);
     // `:41679` — the context-5 slot (`Inventory_Back4`, `ItemSlot.cs:2222`).
     slot::draw_slot(
-        r, lookups, slot_item, SLOT_X, SLOT_Y, 5, 0, false, SCALE, BACK_TINT,
-        super::UiPulse { text: mouse_text_color as f32 / 255.0, ..Default::default() },
+        r, lookups, slot_item, SLOT_X, SLOT_Y, 5, 0, false, SCALE, inv_back,
+        super::UiPulse {
+            text: mouse_text_color as f32 / 255.0,
+            inventory_back: inv_back,
+            ..pulse
+        },
         None, -1, true, false,
     );
 }

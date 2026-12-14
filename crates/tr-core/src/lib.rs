@@ -7,6 +7,7 @@ pub mod anim;
 pub mod ball;
 pub mod bcrypt;
 pub mod armor_sets;
+pub mod armor_slots;
 pub mod bestiary;
 pub mod binio;
 pub mod critter_cage_anim;

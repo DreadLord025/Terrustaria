@@ -399,18 +399,18 @@ impl WorkshopPublishInfoState {
     /// `ShowOptionDescription` (`:491-518`): the hovered element's
     /// description key lands in the strip. Publicity buttons carry their
     /// `Description` key; tag buttons `NameKey + "Description"` (`:414`);
-    /// the preview plate `Workshop.PreviewImagePathDescription` (`:165`).
-    /// PORT DEVIATION: the source never reaches the disclaimer arm — the
-    /// hover target is the description-less `GroupOptionButton`, so its
-    /// `Description` is null and the strip is left unchanged (`:502-517`).
-    /// The port keeps the `Workshop.SteamDisclaimerDescrpition` arm (the
-    /// typo is the source's) as an intentional UX fix.
+    /// The preview plate `Workshop.PreviewImagePathDescription` (`:165`).
+    /// `Main.cs:515-522`'s disclaimer branch is UNREACHABLE in the source:
+    /// the hover target is the description-less `GroupOptionButton<bool>`
+    /// (`AWorkshopPublishInfoState.cs:216`), so `localizedText` stays null
+    /// and the strip keeps its text. The port writes the default key the
+    /// preceding `ClearOptionDescription` always left in the strip.
     pub fn show_option_description(&mut self, hovered: HoveredOption) {
         self.description_key = match hovered {
             HoveredOption::Publicity(i) => PUBLICITY_OPTIONS[i].2.to_string(),
             HoveredOption::Tag(i) => format!("{}Description", self.tags[i].name_key),
             HoveredOption::PreviewPlate => "Workshop.PreviewImagePathDescription".to_string(),
-            HoveredOption::SteamDisclaimer => "Workshop.SteamDisclaimerDescrpition".to_string(),
+            HoveredOption::SteamDisclaimer => "Workshop.InfoDescriptionDefault".to_string(),
         };
     }
 
@@ -441,14 +441,20 @@ pub enum HoveredOption {
     SteamDisclaimer,
 }
 
-/// `PrettifyPath` (`:693-713`): strip everything through the last `/` or
-/// `\` (both separators on every platform — `Path.DirectorySeparatorChar`
-/// + `Path.AltDirectorySeparatorChar`), then truncate to 30 UTF-16 code
-/// units (`path.Length > 30`, `Substring(0, 30)`; .NET counts UTF-16, not
-/// scalars). A lone surrogate left by splitting a pair becomes U+FFFD —
-/// Rust cannot hold half a pair, and this is only the cosmetic label.
+/// `PrettifyPath` (`:693-713`): strip everything through the last host
+/// separator, then truncate to 30 UTF-16 code units (`path.Length > 30`,
+/// `Substring(0, 30)`; .NET counts UTF-16, not scalars). The separator set
+/// is `Path.DirectorySeparatorChar` + `Path.AltDirectorySeparatorChar`
+/// (`:705-709`): `\` + `/` on Windows, `/` alone on Unix — a literal
+/// backslash is not a separator there. A lone surrogate left by splitting a
+/// pair becomes U+FFFD — Rust cannot hold half a pair, and this is only the
+/// cosmetic label.
 pub fn prettify_path(path: &str) -> String {
-    let cut = path.rfind(['/', '\\']);
+    let cut = if cfg!(windows) {
+        path.rfind(['/', '\\'])
+    } else {
+        path.rfind('/')
+    };
     let name = match cut {
         Some(i) => &path[i + 1..],
         None => path,
@@ -817,9 +823,10 @@ fn scrolled(rect: [f32; 4], scroll: f32) -> [f32; 4] {
 
 /// The list's children after `UpdateScrollbar` (`:284-300`). The C# narrows
 /// **`_uiListRect`** (the list's parent, `:307-315`) by 25 px; the `UIList`
-/// keeps `HAlign 0.5` inside it (`:325-332`), so the detached x
-/// `500+(600−590)/2 = 505` and the attached x `500+(575−565)/2 = 505` are
-/// the **same** — only the width shrinks 590 → 565 (`UIElement.cs:319`).
+/// keeps `HAlign 0.5` inside it (`:325-332`); inside the UIPanel's 12-px
+/// `_cornerSize` padding the list runs 512+(576−566)/2 = 517 detached and
+/// 512+(551−541)/2 = 517 attached — the **same** x, only the width shrinks
+/// 576 → 551 (`UIElement.cs:319`).
 /// The rows therefore lose 25 px on the right and do not shift. K9-6 review.
 fn effective_items(l: &FormLayout, can_scroll: bool) -> Vec<[f32; 4]> {
     if !can_scroll {
@@ -850,9 +857,10 @@ fn effective_container(l: &FormLayout, can_scroll: bool) -> [f32; 4] {
     ]
 }
 
-/// One click. `Publicity`/`Tag` are the radio/toggle handlers
-/// (`ClickPublicityOption`/`ClickTagOption`, `:473-489`); the caller plays
-/// the `GroupOptionButton.LeftMouseDown` 12 (`GroupOptionButton.cs:253-256`).
+/// One click. `Publicity`/`Tag`/`Disclaimer` are the
+/// `GroupOptionButton<bool>` handlers (`ClickPublicityOption`/`ClickTagOption`
+/// `:473-489`; the disclaimer is the same control, `:216`), and the caller
+/// plays their `LeftMouseDown` 12 (`GroupOptionButton.cs:253-256`).
 /// `Preview` is `Click_SetPreviewImage`'s sound 10 (`:203-207`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum FormClick {
@@ -877,9 +885,11 @@ pub const HIT_PUBLICITY_BASE: u32 = 0x7710;
 pub const HIT_TAG_BASE: u32 = 0x7720;
 pub const HIT_SCROLLBAR: u32 = 0x7730;
 
-/// The unique id of the hovered form element, or `None`. The scrollbar is its
-/// own target (`UIScrollbar.cs:126-143`); its handle-enter tick is the
-/// `UIScrollbar.DrawSelf` 12 (`:113-120`).
+/// The unique id of the hovered form element, or `None`. The scrollbar's
+/// HANDLE is the hover target (`UIScrollbar.cs:113-120` sets
+/// `_isHoveringOverHandle` from `handleRectangle.Contains`), so the empty
+/// track plays no enter tick; a track click still jumps through `click_at`'s
+/// scrollbar press path.
 pub fn hit_id(
     l: &FormLayout,
     tag_count: usize,
@@ -887,7 +897,12 @@ pub fn hit_id(
     mouse: Vec2,
 ) -> Option<u32> {
     let can_scroll = l.content_height > l.list[3];
-    if can_scroll && crate::ui::in_rect(mouse, l.scrollbar) {
+    if can_scroll
+        && crate::ui::in_rect(
+            mouse,
+            panel::scrollbar_handle_at(l.scrollbar, l.list[3], l.content_height, scroll),
+        )
+    {
         return Some(HIT_SCROLLBAR);
     }
     match click_at(l, tag_count, scroll, mouse)? {
@@ -1146,6 +1161,10 @@ fn draw_form_button(
 /// Draw a wrapped text block at `scale` inside `rect`'s padding (`UIText.
 /// IsWrapped`, `UIText.cs:126-194`): the text is measured at the available
 /// width, one `line_height * scale` per row, lifted by `2*scale`.
+/// `bottom_anchor` models the VAlign-1 `UIText` (the description strip,
+/// `AWorkshopPublishInfoState.cs:573-579`): when the block exceeds the box it
+/// grows UP instead of overflowing down. The disclaimer's `UIText` is
+/// VAlign 0 (`:237`) and keeps the top start.
 fn draw_wrapped(
     r: &mut SpriteRenderer,
     lookups: &assets::Lookups,
@@ -1154,6 +1173,7 @@ fn draw_wrapped(
     text_in: &str,
     scale: f32,
     color_bytes: [u8; 4],
+    bottom_anchor: bool,
 ) {
     let inner = uistate::inner(rect, padding);
     let wrapped = crate::ui::text_wrap::create_wrapped_text(
@@ -1172,12 +1192,23 @@ fn draw_wrapped(
         .fold(0.0f32, f32::max);
     let x = inner[0] + (inner[2] - max_w) * 0.5;
     let lh = text::line_height(lookups) * scale;
+    // `UIText.InternalSetText` sets `MinHeight = _textSize.Y + PaddingTop +
+    // PaddingBottom` (`UIText.cs:181-190`) and the layout pass clamps Height
+    // up to it (`UIElement.cs:317-326`) before the VAlign-1 shift: a block
+    // taller than the strip grows UP, its last line staying at the strip's
+    // bottom. ≤3-line en-US descriptions are unaffected (the term is 0).
+    let lines = wrapped.split('\n').count() as f32;
+    let y0 = if bottom_anchor {
+        inner[1] - (lines * lh - inner[3]).max(0.0)
+    } else {
+        inner[1]
+    };
     for (i, line) in wrapped.split('\n').enumerate() {
         text::hud_text(
             r,
             lookups,
             x,
-            inner[1] + i as f32 * lh - 2.0 * scale,
+            y0 + i as f32 * lh - 2.0 * scale,
             scale,
             color::tint(color_bytes),
             line,
@@ -1194,6 +1225,9 @@ pub fn draw_form(
     state: &mut WorkshopPublishInfoState,
     screen: Vec2,
     mouse: Vec2,
+    // `UIScrollbar._isDragging` (`App.front_scroll_drag.is_some()`): the
+    // handle paints full white while dragging (`UIScrollbar.cs:122`).
+    dragging: bool,
 ) {
     let l = form_layout(screen, state.tags.len());
     // `UpdateScrollbar` (`:284-300`): attach only while the content
@@ -1288,6 +1322,7 @@ pub fn draw_form(
                     &disclaimer,
                     1.0,
                     disclaimer_color(crate::ui::in_rect(mouse, rect)),
+                    false,
                 );
             }
             // `CreatePreviewImageSelectionPanel` (`:128-177`).
@@ -1395,9 +1430,17 @@ pub fn draw_form(
     }
     r.pop_clip();
 
-    // `UIScrollbar` (`:336-348`, drawn only while attached).
+    // `UIScrollbar` (`:336-348`, drawn only while attached): `new UIScrollbar`
+    // is the ctor's default **Blue** theme (`UIScrollbar.cs:56-66` ->
+    // `Images/UI/Scrollbar` = `ui_scrollbar_blue`), and the handle lightens on
+    // hover OR drag (`Color.White * ((_isDragging || _isHoveringOverHandle) ? 1f
+    // : 0.85f)`, `UIScrollbar.cs:117-123`).
     if can_scroll {
-        panel::draw_scrollbar(
+        let hovering_handle = crate::ui::in_rect(
+            mouse,
+            panel::scrollbar_handle_at(l.scrollbar, list[3], l.content_height, state.scroll),
+        );
+        panel::draw_scrollbar_themed(
             r,
             lookups,
             l.scrollbar,
@@ -1405,6 +1448,8 @@ pub fn draw_form(
             l.content_height,
             state.scroll,
             true,
+            lookups.ui_scrollbar_blue,
+            if hovering_handle || dragging { 1.0 } else { 0.85 },
         );
     }
     // `AddHorizontalSeparator` (`:94`, `:655-666`).
@@ -1435,6 +1480,7 @@ pub fn draw_form(
         &desc,
         0.85,
         [255; 4],
+        true,
     );
     // `AddBackButton`/`AddPublishButton` (`:623-653`).
     draw_form_button(
@@ -1630,7 +1676,16 @@ mod tests {
     #[test]
     fn the_path_prettifier_strips_and_truncates() {
         assert_eq!(prettify_path("C:/Users/me/pics/icon.png"), "icon.png");
-        assert_eq!(prettify_path("C:\\Users\\me\\icon.png"), "icon.png");
+        // `Path.DirectorySeparatorChar` + `AltDirectorySeparatorChar`: the
+        // backslash is a separator only on Windows (on Unix both are '/').
+        if cfg!(windows) {
+            assert_eq!(prettify_path("C:\\Users\\me\\icon.png"), "icon.png");
+        } else {
+            assert_eq!(
+                prettify_path("C:\\Users\\me\\icon.png"),
+                "C:\\Users\\me\\icon.png"
+            );
+        }
         assert_eq!(prettify_path("icon.png"), "icon.png");
         let long = "a".repeat(31);
         assert_eq!(prettify_path(&long), format!("{}…", "a".repeat(30)));
@@ -1680,7 +1735,8 @@ mod tests {
 
     /// The description strip (`:491-523`): each hover source's key, the
     /// tag key's `NameKey + "Description"` concat, the disclaimer's
-    /// source-typo key, the clear back to the default.
+    /// unreachable branch (the strip keeps the default key), the clear
+    /// back to the default.
     #[test]
     fn the_description_strip_follows_the_hover() {
         let mut s = WorkshopPublishInfoState::new(
@@ -1693,7 +1749,7 @@ mod tests {
         s.show_option_description(HoveredOption::PreviewPlate);
         assert_eq!(s.description_key, "Workshop.PreviewImagePathDescription");
         s.show_option_description(HoveredOption::SteamDisclaimer);
-        assert_eq!(s.description_key, "Workshop.SteamDisclaimerDescrpition");
+        assert_eq!(s.description_key, "Workshop.InfoDescriptionDefault");
         s.clear_option_description();
         assert_eq!(s.description_key, "Workshop.InfoDescriptionDefault");
     }
@@ -1880,8 +1936,9 @@ mod tests {
         assert_eq!(click_at(&l, 4, 100.0, Vec2::new(600.0, 835.0)), Some(FormClick::Back));
         assert_eq!(click_at(&l, 4, 100.0, Vec2::new(600.0, 600.0)), None);
         // The attached bar narrows `_uiListRect` and the list by 25 px; the
-        // HAlign 0.5 re-centring leaves x at 505 in BOTH states (`UIElement.cs:
-        // 319`: detached 500+(600-590)/2, attached 500+(575-565)/2).
+        // HAlign 0.5 re-centring leaves x at 517 in BOTH states
+        // (`UIElement.cs:319`: detached 512+(576-566)/2, attached
+        // 512+(551-541)/2).
         let tall = form_layout(Vec2::new(1600.0, 900.0), 15);
         let items = effective_items(&tall, true);
         assert_eq!(items[1][0], tall.list_items[1][0], "x stays 517");

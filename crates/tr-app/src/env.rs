@@ -9,13 +9,19 @@
 //! `env::var_os`, presence vs value, the parse shape) of the original inline
 //! call site are kept per accessor.
 //!
-//! Two pins are deliberately **uncached**: `TR_SUNDIAL`/`TR_MOONDIAL` are the
-//! only flags any test mutates (`set_var`/`remove_var` in
-//! `app/mod.rs`'s DW-1.6 pair, serialized by its `ENV_LOCK`), so
-//! [`sundial_pin`]/[`moondial_pin`] re-read the environment on every call —
-//! a `OnceLock` there would make the second test observe the first one's
-//! value. The dynamic-key gateways ([`var_raw`], [`fake_count`]) stay live
-//! for the same reason: they are keyed at runtime.
+//! Eight pins are deliberately **uncached** because the env-mutation tests
+//! set/remove their flags between cases: [`sundial_pin`]/[`moondial_pin`]
+//! (`set_var`/`remove_var` in `app/mod.rs`'s DW-1.6 pair, serialized by its
+//! `ENV_LOCK`), [`light_mode`] (`app/settings_ui.rs`), [`shot_set`] (a flow
+//! test's late `TR_SHOT` pin, `app/flow.rs`), and the parser-backed
+//! [`place_ops`]/[`dev_place_list`]/[`toggle_ops`]/[`tile_ops`] (`with_pin`
+//! in `app/mod.rs`) each re-read the environment on every call — a `OnceLock`
+//! on any of them would make the second test observe the first one's value.
+//! Outside the dial pair, tests mutate `TR_LIGHT_MODE` (`app/settings_ui.rs`),
+//! `TR_SHOT` (`app/flow.rs`), and `TR_PLACE`/`TR_TOGGLE`/`TR_TILES`
+//! (`app/mod.rs`). The dynamic-key gateways ([`var_raw`], [`present_raw`],
+//! [`parsed_raw`], [`fake_count`]) stay live for the same reason: they are
+//! keyed at runtime.
 //!
 //! Infra module, not a port: no C# counterpart exists. The original read sites
 //! are cited in each accessor's doc comment so the port's divergences (a
@@ -52,8 +58,10 @@ pub(crate) fn lookup() -> impl Fn(&str) -> Option<String> {
     |name| var_raw(name)
 }
 
-/// Presence via `std::env::var(name).is_ok()` (`TR_STATS`, `TR_CART`, …): a
-/// set-but-unparsable value still counts, unlike [`pin_bool`]'s `var_os`.
+/// Presence via `std::env::var(name).is_ok()` (`TR_STATS`, `TR_CART`, …): any
+/// UTF-8 value counts, including an empty or unparsable one; a value that is
+/// not valid Unicode reads as unset, unlike [`pin_bool`]'s `var_os` — which
+/// counts any bytes.
 macro_rules! pin_flag {
     ($(#[$doc:meta])* $name:ident, $flag:literal) => {
         $(#[$doc])*
@@ -99,7 +107,12 @@ macro_rules! pin_str {
 }
 
 /// Comma-separated `i64`s (`None` when any token is not a number) — the shared
-/// tail of the `TR_POOL`/`TR_PAINT`/`TR_ECHO` rectangle parsers.
+/// tail of the `TR_POOL`/`TR_PAINT`/`TR_ECHO` rectangle parsers. Every
+/// `TR_PLACE`/`TR_TOGGLE`/`TR_TILES` column is range-checked with
+/// `i32::try_from`/`u16::try_from`/… at the call site, so an out-of-range
+/// token drops the whole group instead of silently wrapping (the old
+/// narrowing `as` casts turned `TR_TILES="1,2,70000,…"` into a different
+/// tile kind).
 pub(crate) fn tr_nums(s: &str) -> Option<Vec<i64>> {
     s.split(',').map(|v| v.trim().parse::<i64>().ok()).collect()
 }
@@ -134,10 +147,13 @@ pub(crate) struct TrTile {
     pub(crate) fy: i16,
 }
 
-/// `parse_xy` (app/mod.rs:640): an `x,y` pair, both tokens trimmed.
+/// `parse_xy` (app/mod.rs:640): an `x,y` pair, both tokens trimmed. The first
+/// two comma tokens decide the pair and a trailing token is ignored, exactly
+/// like [`camera_pin`]/[`mouse_pin`] — `"1,2,3"` and `"1,2"` both yield
+/// `(1, 2)`.
 fn parse_xy(v: &str) -> Option<(i32, i32)> {
-    let (a, b) = v.split_once(',')?;
-    Some((a.trim().parse().ok()?, b.trim().parse().ok()?))
+    let mut it = v.split(',').map(str::trim);
+    Some((it.next()?.parse::<i32>().ok()?, it.next()?.parse::<i32>().ok()?))
 }
 
 /// `parse_light_mode` (app/mod.rs:643): the `TR_LIGHT_MODE` name table.
@@ -309,10 +325,13 @@ pin_num! {
     f32
 }
 
-pin_bool! {
-    /// `TR_ZOOM` is set — the zoom is pinned rather than user-controlled.
-    zoom_pinned,
-    "TR_ZOOM"
+/// `TR_ZOOM` is pinned — the zoom keys are locked rather than
+/// user-controlled. Derived from the parsed value (a19-env-1-7), so an
+/// unparsable `TR_ZOOM` (`TR_ZOOM=2x`) behaves like unset: the value arm never
+/// applies, and the keys stay live instead of freezing the zoom on the
+/// settings value with no pin at all.
+pub(crate) fn zoom_pinned() -> bool {
+    zoom_pin().is_some()
 }
 
 pin_bool! {
@@ -461,25 +480,25 @@ pub(crate) fn place_ops() -> Vec<TrPlace> {
                     let nums = tr_nums(group)?;
                     match nums[..] {
                         [x, y, kind] => Some(TrPlace {
-                            x: x as i32,
-                            y: y as i32,
-                            kind: kind as u16,
+                            x: i32::try_from(x).ok()?,
+                            y: i32::try_from(y).ok()?,
+                            kind: u16::try_from(kind).ok()?,
                             style: 0,
                             dir: 1,
                         }),
                         [x, y, kind, style] => Some(TrPlace {
-                            x: x as i32,
-                            y: y as i32,
-                            kind: kind as u16,
-                            style: style as i32,
+                            x: i32::try_from(x).ok()?,
+                            y: i32::try_from(y).ok()?,
+                            kind: u16::try_from(kind).ok()?,
+                            style: i32::try_from(style).ok()?,
                             dir: 1,
                         }),
                         [x, y, kind, style, dir] => Some(TrPlace {
-                            x: x as i32,
-                            y: y as i32,
-                            kind: kind as u16,
-                            style: style as i32,
-                            dir: dir as i32,
+                            x: i32::try_from(x).ok()?,
+                            y: i32::try_from(y).ok()?,
+                            kind: u16::try_from(kind).ok()?,
+                            style: i32::try_from(style).ok()?,
+                            dir: i32::try_from(dir).ok()?,
                         }),
                         _ => None,
                     }
@@ -515,14 +534,14 @@ pub(crate) fn toggle_ops() -> Vec<TrToggle> {
             v.split(';')
                 .filter_map(|group| match tr_nums(group)?[..] {
                     [x, y] => Some(TrToggle {
-                        x: x as i32,
-                        y: y as i32,
+                        x: i32::try_from(x).ok()?,
+                        y: i32::try_from(y).ok()?,
                         n: 1,
                     }),
                     [x, y, n] => Some(TrToggle {
-                        x: x as i32,
-                        y: y as i32,
-                        n: n.max(0) as u32,
+                        x: i32::try_from(x).ok()?,
+                        y: i32::try_from(y).ok()?,
+                        n: u32::try_from(n.max(0)).ok()?,
                     }),
                     _ => None,
                 })
@@ -540,22 +559,22 @@ pub(crate) fn tile_ops() -> Vec<TrTile> {
             v.split(';')
                 .filter_map(|group| match tr_nums(group)?[..] {
                     [x, y, w, h] => Some(TrTile {
-                        x: x as i32,
-                        y: y as i32,
-                        w: w as i32,
-                        h: h as i32,
+                        x: i32::try_from(x).ok()?,
+                        y: i32::try_from(y).ok()?,
+                        w: i32::try_from(w).ok()?,
+                        h: i32::try_from(h).ok()?,
                         kind: -1,
                         fx: 0,
                         fy: 0,
                     }),
                     [x, y, kind, fx, fy] => Some(TrTile {
-                        x: x as i32,
-                        y: y as i32,
+                        x: i32::try_from(x).ok()?,
+                        y: i32::try_from(y).ok()?,
                         w: 1,
                         h: 1,
-                        kind,
-                        fx: fx as i16,
-                        fy: fy as i16,
+                        kind: i64::from(u16::try_from(kind).ok()?),
+                        fx: i16::try_from(fx).ok()?,
+                        fy: i16::try_from(fy).ok()?,
                     }),
                     _ => None,
                 })
@@ -989,11 +1008,11 @@ pin_bool! {
 }
 
 /// `TR_NO_WALLS`: the wall pass runs unless this pin is set —
-/// `std::env::var("TR_NO_WALLS").is_err()` (a set value, even an empty one,
-/// disables it).
+/// `std::env::var_os("TR_NO_WALLS").is_some()` (a set value, even an empty or
+/// non-UTF-8 one, disables it).
 pub(crate) fn walls_enabled() -> bool {
     static V: OnceLock<bool> = OnceLock::new();
-    *V.get_or_init(|| std::env::var("TR_NO_WALLS").is_err())
+    *V.get_or_init(|| std::env::var_os("TR_NO_WALLS").is_none())
 }
 
 pin_num! {
@@ -1177,10 +1196,14 @@ pub(crate) fn deterministic_pointer_park() -> bool {
     *V.get_or_init(|| shot_set() && mouse_pin().is_none())
 }
 
-pin_bool! {
-    /// `TR_SHOT` is set — a capture is pending, so the front-end flow skips the menu.
-    shot_set,
-    "TR_SHOT"
+/// `TR_SHOT` is set — a capture is pending, so the front-end flow skips the
+/// menu. **Live read** (a19-env-2-3): a `pin_bool!` `OnceLock` here latched the
+/// first reader's answer, so a flow test's late `TR_SHOT` pin was invisible to
+/// the consumers that had already run (`ui/world_creation.rs`'s
+/// `random_name_for_default`). Production sets the pin before start, so the
+/// live read only changes the test-only case.
+pub(crate) fn shot_set() -> bool {
+    std::env::var_os("TR_SHOT").is_some()
 }
 
 pin_bool! {

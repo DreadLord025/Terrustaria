@@ -1,20 +1,20 @@
 //! The dungeon biome style tables — `DungeonGenerationStyles`
-//! (`DungeonGenerationStyles.cs:187-798`) + `DungeonGenerationStyleData`
+//! (`DungeonGenerationStyles.cs:9-771`) + `DungeonGenerationStyleData`
 //! (`DungeonGenerationStyleData.cs:9-169`) + the `dungeonGenerationStyles`
 //! list assembly (`DungeonCrawler.cs:110-132`).
 //!
 //! This slice ports the four biome styles the dual-dungeon second quad and
-//! the evil pick name — Snow (`:352-392`), Desert (`:393-433`), Crimson
-//! (`:474-513`), Hallow (`:553-593`) — plus Crystal (`:514-552`), Hallow's
-//! only sub-style (`:592`), and the style-0 wrapper
-//! `GetCurrentDungeonStyle` (`:95-135`) over the landed [`DungeonColor`]
-//! triple. The lookups `GetStyleForTile`/`GetStyleForWall` (`:137-185`) and
+//! the evil pick name — Snow (`:227-267`), Desert (`:269-309`), Crimson
+//! (`:352-391`), Hallow (`:433-473`) — plus Crystal (`:393-431`), Hallow's
+//! only sub-style (`:472`), and the style-0 wrapper
+//! `GetCurrentDungeonStyle` (`:680-720`) over the landed [`DungeonColor`]
+//! triple. The lookups `GetStyleForTile`/`GetStyleForWall` (`:722-770`) and
 //! the membership predicates `TileIsInStyle`/`WallIsInStyle`
 //! (`DungeonGenerationStyleData.cs:108-148`) ride with them.
 //!
 //! Out of this slice (cited skips): the other style statics — Shimmer/
-//! Spider/LivingWood/Cavern (`:189-351`), Corruption (`:434-473`),
-//! GlowingMushroom/Beehive/LivingMahogany/Jungle/Temple (`:594-797`) — the
+//! Spider/LivingWood/Cavern (`:65-225`), Corruption (`:311-350`),
+//! GlowingMushroom/Beehive/LivingMahogany/Jungle/Temple (`:475-678`) — the
 //! dual-dungeon list arms (`DungeonCrawler.cs:111-128`, the port generates
 //! classic single-dungeon worlds only — M5-SEED-2 defers `dualDungeons`),
 //! the `isDungeonTile`/`isCrackedBrick` set clones (`:139-183`, they need
@@ -78,8 +78,9 @@ pub enum DungeonFeature {
 /// The C#'s `int[]` furniture rows become `&'static [i32]` slices (empty =
 /// the C#'s `new int[0]`); `BannerItemTypes`/`VaseOrStatueItemTypes` keep
 /// their null-vs-array distinction as `Option` — a null banner row means
-/// "fall back to the dungeon's `bannerStyles`" (the
-/// `dungeon_features::place_banners` fallback half), not "no banners".
+/// *skip the cell* (`DungeonGlobalBanners.cs:78-81`); only an empty row (or
+/// `Style == 0`, or no matching style) takes the `bannerStyles` fallback
+/// (`:82-96`).
 #[derive(Clone, Debug, PartialEq)]
 pub struct DungeonStyleData {
     /// `Style` — 0 is the current dungeon's own colour wrapper.
@@ -133,8 +134,8 @@ pub struct DungeonStyleData {
     pub candelabra_items: &'static [i32],
     pub clock_items: &'static [i32],
     /// `BannerItemTypes` (`:89`) — null means *skip the cell*
-    /// (`DungeonGlobalBanners.cs:76-79`); empty (or `Style == 0`) takes the
-    /// `bannerStyles` fallback (`:80-99`).
+    /// (`DungeonGlobalBanners.cs:78-81`); empty (or `Style == 0`) takes the
+    /// `bannerStyles` fallback (`:82-96`).
     pub banner_items: Option<&'static [i32]>,
     pub edge_dither: bool,
     pub biome_room_type: DungeonRoomType,
@@ -142,7 +143,7 @@ pub struct DungeonStyleData {
     pub sub_styles: &'static [&'static DungeonStyleData],
     /// The `ShimmerStyleData.CanGenerateFeatureAt` override
     /// (`DungeonGenerationStyles.cs:13-20`) — true for the Crystal static
-    /// (a `ShimmerStyleData`, `:514`); the plain styles keep the base.
+    /// (a `ShimmerStyleData`, `:393`); the plain styles keep the base.
     pub shimmer_feature_gate: bool,
 }
 
@@ -190,7 +191,7 @@ impl DungeonStyleData {
 
 /// `DungeonGenerationStyles.Temple.WallIsInStyle(wall, includeWindows: true,
 /// includeExtras: false)` — the dual-dungeons wire guard
-/// (`Player.cs:46932-46941`: `dualDungeonsSeed && y > worldSurface &&
+/// (`Player.cs:47427`/`:47448`: `dualDungeonsSeed && y > worldSurface &&
 /// Temple.WallIsInStyle(tile.wall, includeWindows: true)`). E5-7: the TEMPLE
 /// room wants 87 (brick), 92 (glass), 42 (closed glass) and 24 (edge).
 pub fn wall_is_temple_style(wall: u16) -> bool {
@@ -201,7 +202,7 @@ pub fn wall_is_temple_style(wall: u16) -> bool {
         || wall == TEMPLE_ROOM.window_closed_glass_wall
 }
 
-/// `DungeonGenerationStyles.Snow` (`DungeonGenerationStyles.cs:352-392`).
+/// `DungeonGenerationStyles.Snow` (`DungeonGenerationStyles.cs:227-267`).
 pub static SNOW: DungeonStyleData = DungeonStyleData {
     style: 2,
     unbreakable_wall_tier: wall_tiers::EARLY_GAME,
@@ -249,7 +250,7 @@ pub static SNOW: DungeonStyleData = DungeonStyleData {
     shimmer_feature_gate: false,
 };
 
-/// `DungeonGenerationStyles.Desert` (`DungeonGenerationStyles.cs:393-433`).
+/// `DungeonGenerationStyles.Desert` (`DungeonGenerationStyles.cs:269-309`).
 pub static DESERT: DungeonStyleData = DungeonStyleData {
     style: 3,
     unbreakable_wall_tier: wall_tiers::EARLY_GAME,
@@ -297,7 +298,7 @@ pub static DESERT: DungeonStyleData = DungeonStyleData {
     shimmer_feature_gate: false,
 };
 
-/// `DungeonGenerationStyles.Crimson` (`DungeonGenerationStyles.cs:474-513`).
+/// `DungeonGenerationStyles.Crimson` (`DungeonGenerationStyles.cs:352-391`).
 pub static CRIMSON: DungeonStyleData = DungeonStyleData {
     style: 5,
     unbreakable_wall_tier: wall_tiers::EVIL_BOSS,
@@ -345,8 +346,8 @@ pub static CRIMSON: DungeonStyleData = DungeonStyleData {
     shimmer_feature_gate: false,
 };
 
-/// `DungeonGenerationStyles.Crystal` (`DungeonGenerationStyles.cs:514-552`)
-/// — a `ShimmerStyleData`, Hallow's only sub-style (`:592`).
+/// `DungeonGenerationStyles.Crystal` (`DungeonGenerationStyles.cs:393-431`)
+/// — a `ShimmerStyleData`, Hallow's only sub-style (`:472`).
 pub static CRYSTAL: DungeonStyleData = DungeonStyleData {
     style: 15,
     unbreakable_wall_tier: wall_tiers::HALLOW,
@@ -394,7 +395,7 @@ pub static CRYSTAL: DungeonStyleData = DungeonStyleData {
     shimmer_feature_gate: true,
 };
 
-/// `DungeonGenerationStyles.Hallow` (`DungeonGenerationStyles.cs:553-593`).
+/// `DungeonGenerationStyles.Hallow` (`DungeonGenerationStyles.cs:433-473`).
 pub static HALLOW: DungeonStyleData = DungeonStyleData {
     style: 6,
     unbreakable_wall_tier: wall_tiers::HALLOW,
@@ -442,20 +443,24 @@ pub static HALLOW: DungeonStyleData = DungeonStyleData {
     shimmer_feature_gate: false,
 };
 
-/// `GetCurrentDungeonStyle` (`DungeonGenerationStyles.cs:95-135`): the
+/// `GetCurrentDungeonStyle` (`DungeonGenerationStyles.cs:680-720`): the
 /// style-0 wrapper over the current dungeon's `genVars` colour triple —
-/// the brick/cracked/wall ids from [`DungeonColor`], the window walls and
+/// the brick/cracked ids from [`DungeonColor`], the window walls and
 /// platform item from the colour's `SetupDungeonGenVarVariables` switch
 /// (`DungeonCrawler.cs:63-92`), `PitTrapTileType = brickCrackedTileType`
-/// (`:107`), every furniture row empty and the chest ids -1.
-pub fn current_dungeon_style(color: DungeonColor) -> DungeonStyleData {
+/// (`:692`), every furniture row empty and the chest ids -1.
+///
+/// `brick_wall` is the *effective* `genVars.brickWallType`: the colour's
+/// wall, overridden by the drunk-world re-roll (`DungeonCrawler.cs:94-108`,
+/// before the `:110` call), so it cannot be derived from `color` alone.
+pub fn current_dungeon_style(color: DungeonColor, brick_wall: u16) -> DungeonStyleData {
     DungeonStyleData {
         style: 0,
         unbreakable_wall_tier: wall_tiers::DUNGEON,
         brick_tile: color.brick_tile(),
         brick_grass_tile: None,
         brick_cracked_tile: color.cracked_tile(),
-        brick_wall: color.brick_wall(),
+        brick_wall,
         extra_tiles: &[],
         tile_paint: None,
         wall_paint: None,
@@ -499,12 +504,14 @@ pub fn current_dungeon_style(color: DungeonColor) -> DungeonStyleData {
 
 /// `DungeonCrawler.cs:129-132` — the classic (non-dual-dungeon) arm:
 /// `genVars.dungeonGenerationStyles.Add(genVars.dungeonStyle)`, one entry.
+/// `brick_wall` is the effective `genVars.brickWallType` (the drunk-world
+/// re-roll included) forwarded to [`current_dungeon_style`].
 /// The dual-dungeon quads (`:111-128`) are the cited skip above.
-pub fn dungeon_style_list(color: DungeonColor) -> Vec<DungeonStyleData> {
-    vec![current_dungeon_style(color)]
+pub fn dungeon_style_list(color: DungeonColor, brick_wall: u16) -> Vec<DungeonStyleData> {
+    vec![current_dungeon_style(color, brick_wall)]
 }
 
-/// `GetStyleForTile` (`DungeonGenerationStyles.cs:137-158`): the first
+/// `GetStyleForTile` (`DungeonGenerationStyles.cs:722-743`): the first
 /// style (or sub-style) whose `TileIsInStyle(tileType, includeCracked:
 /// false, includeExtras: true)` holds; null otherwise.
 pub fn style_for_tile<'a>(styles: &'a [DungeonStyleData], tile: u16) -> Option<&'a DungeonStyleData> {
@@ -521,17 +528,18 @@ pub fn style_for_tile<'a>(styles: &'a [DungeonStyleData], tile: u16) -> Option<&
     None
 }
 
-/// `WallID.Count` (`WallID.cs:845`).
-const WALL_COUNT: u16 = 367;
-
-/// `GetStyleForWall` (`DungeonGenerationStyles.cs:160-185`): the style-0
+/// `GetStyleForWall` (`DungeonGenerationStyles.cs:745-770`): the style-0
 /// arm first (`style.Style == 0 && wallType >= 0 && wallType < WallID.Count
-/// && Main.wallDungeon[wallType]` — `Main.cs:10598-10606` is the port's
-/// [`DUNGEON_WALLS`]), then `WallIsInStyle(includeWindows: false,
+/// && Main.wallDungeon[wallType]` — `Main.cs:10884-10892` is the port's
+/// [`DUNGEON_WALLS`]; the count is the generated `WallID.Count`,
+/// `WallID.cs:803`), then `WallIsInStyle(includeWindows: false,
 /// includeExtras: true)` per style and sub-style.
 pub fn style_for_wall<'a>(styles: &'a [DungeonStyleData], wall: u16) -> Option<&'a DungeonStyleData> {
     for style in styles {
-        if style.style == 0 && wall < WALL_COUNT && DUNGEON_WALLS.contains(&wall) {
+        if style.style == 0
+            && (wall as usize) < crate::tiledata::WALL_COUNT
+            && DUNGEON_WALLS.contains(&wall)
+        {
             return Some(style);
         }
         if style.wall_is_in_style(wall, false, true) {
@@ -552,7 +560,7 @@ mod tests {
 
     /// The four palettes against their C# static-ctor rows: brick / cracked
     /// / wall / pit-trap / the window triple (`DungeonGenerationStyles.cs`
-    /// :352-392 / :393-433 / :474-513 / :553-593).
+    /// :227-267 / :269-309 / :352-391 / :433-473).
     #[test]
     fn w4_c32_the_four_palettes_match_the_csharp_rows() {
         assert_eq!((SNOW.brick_tile, SNOW.brick_cracked_tile, SNOW.brick_wall), (161, 224, 71));
@@ -567,7 +575,7 @@ mod tests {
         assert_eq!((HALLOW.brick_tile, HALLOW.brick_cracked_tile, HALLOW.brick_wall), (117, 116, 28));
         assert_eq!((HALLOW.window_glass_wall, HALLOW.window_closed_glass_wall, HALLOW.window_edge_wall), (91, 43, 22));
         assert_eq!(HALLOW.pit_trap_tile, 116);
-        // The style ordinals + the progression tiers (:354/:395/:476/:555).
+        // The style ordinals + the progression tiers (:229/:271/:354/:435).
         assert_eq!((SNOW.style, DESERT.style, CRIMSON.style, HALLOW.style), (2, 3, 5, 6));
         assert_eq!(SNOW.unbreakable_wall_tier, wall_tiers::EARLY_GAME);
         assert_eq!(DESERT.unbreakable_wall_tier, wall_tiers::EARLY_GAME);
@@ -598,8 +606,8 @@ mod tests {
     }
 
     /// The furniture rows: the 2-item boreal/hallow pairs, the desert
-    /// singles, the crimson triples (`:370-388` / `:411-429` / `:491-509` /
-    /// `:570-588`).
+    /// singles, the crimson triples (`:245-263` / `:287-305` / `:369-387` /
+    /// `:450-468`).
     #[test]
     fn w4_c32_the_furniture_rows_match() {
         assert_eq!(SNOW.chest_items, &[681, 5805]);
@@ -674,7 +682,7 @@ mod tests {
         assert_eq!(HALLOW.lamp_items, &[2088, 3892]);
         assert_eq!(HALLOW.candelabra_items, &[2099, 3893]);
         assert_eq!(HALLOW.clock_items, &[2602, 3898]);
-        // The window-platform singles (:364/:405/:485/:564).
+        // The window-platform singles (:239/:281/:363/:444).
         assert_eq!(SNOW.window_platform_items, &[3908]);
         assert_eq!(DESERT.window_platform_items, &[4311]);
         assert_eq!(CRIMSON.window_platform_items, &[913]);
@@ -682,8 +690,8 @@ mod tests {
     }
 
     /// The banner null-vs-array distinction and the dither/room-type flags:
-    /// only Desert carries its own banners (790/791/789, `:430`); the rest
-    /// fall back to the dungeon's `bannerStyles`.
+    /// only Desert carries its own banners (790/791/789, `:306`); the rest
+    /// are null, i.e. those cells are skipped (`DungeonGlobalBanners.cs:78-81`).
     #[test]
     fn w4_c32_the_banner_and_dither_flags_match() {
         assert_eq!(SNOW.banner_items, None);
@@ -743,7 +751,7 @@ mod tests {
     }
 
     /// `GetStyleForTile`/`GetStyleForWall` (`DungeonGenerationStyles.cs`
-    /// :137-185): the sub-style walk finds Crystal under Hallow, cracked
+    /// :722-770): the sub-style walk finds Crystal under Hallow, cracked
     /// bricks are excluded (includeCracked: false), extras are included.
     #[test]
     fn w4_c32_the_lookups_walk_the_sub_styles() {
@@ -754,10 +762,10 @@ mod tests {
         assert_eq!(style_for_tile(&flat, 396).map(|s| s.style), Some(3));
         assert_eq!(style_for_tile(&flat, 404).map(|s| s.style), Some(3));
         assert_eq!(style_for_tile(&flat, 117).map(|s| s.style), Some(6));
-        // Crystal (15) via Hallow's SubStyles (:592).
+        // Crystal (15) via Hallow's SubStyles (:472).
         assert_eq!(style_for_tile(&flat, 385).map(|s| s.style), Some(15));
         assert_eq!(style_for_tile(&flat, 203).map(|s| s.style), Some(5));
-        // Cracked bricks are NOT in style for the lookup (:141).
+        // Cracked bricks are NOT in style for the lookup (:726).
         assert_eq!(style_for_tile(&flat, 224), None);
         assert_eq!(style_for_tile(&flat, 234), None);
         assert_eq!(style_for_wall(&flat, 71).map(|s| s.style), Some(2));
@@ -767,43 +775,43 @@ mod tests {
         assert_eq!(style_for_wall(&flat, 186).map(|s| s.style), Some(15));
         assert_eq!(style_for_wall(&flat, 83).map(|s| s.style), Some(5));
         assert_eq!(style_for_wall(&flat, 194).map(|s| s.style), Some(5));
-        // Windows are NOT in style for the lookup (:168).
+        // Windows are NOT in style for the lookup (:753).
         assert_eq!(style_for_wall(&flat, 90), None);
         assert_eq!(style_for_wall(&flat, 174), None);
     }
 
-    /// `GetStyleForWall`'s style-0 arm (`:164-167`): the current dungeon's
+    /// `GetStyleForWall`'s style-0 arm (`:749-752`): the current dungeon's
     /// wrapper claims every `Main.wallDungeon` wall under `WallID.Count`,
     /// including the painted variants its own row does not list.
     #[test]
     fn w4_c32_the_style_zero_wall_arm_claims_the_dungeon_walls() {
-        let list = dungeon_style_list(DungeonColor::Blue);
+        let list = dungeon_style_list(DungeonColor::Blue, DungeonColor::Blue.brick_wall());
         assert_eq!(list.len(), 1);
         assert_eq!(list[0].style, 0);
         for wall in [7u16, 8, 9, 94, 95, 96, 97, 98, 99] {
             assert_eq!(style_for_wall(&list, wall).map(|s| s.style), Some(0), "wall {wall}");
         }
         assert_eq!(style_for_wall(&list, 71), None, "the snow wall is not a classic dungeon wall");
-        assert_eq!(style_for_wall(&list, WALL_COUNT), None);
-        // The tile lookup has NO style-0 special arm (:137-158).
+        assert_eq!(style_for_wall(&list, crate::tiledata::WALL_COUNT as u16), None);
+        // The tile lookup has NO style-0 special arm (:722-743).
         assert_eq!(style_for_tile(&list, 41).map(|s| s.style), Some(0));
         assert_eq!(style_for_tile(&list, 481), None, "cracked excluded");
     }
 
-    /// `GetCurrentDungeonStyle` (`:95-135`) over the colour triple
+    /// `GetCurrentDungeonStyle` (`:680-720`) over the colour triple
     /// (`DungeonCrawler.cs:63-92`): the window walls/platform per colour,
     /// pit = cracked, empty furniture, tier Dungeon, BiomeStructured.
     #[test]
     fn w4_c32_the_current_style_wraps_the_colour_triple() {
-        let blue = current_dungeon_style(DungeonColor::Blue);
+        let blue = current_dungeon_style(DungeonColor::Blue, DungeonColor::Blue.brick_wall());
         assert_eq!((blue.brick_tile, blue.brick_wall, blue.brick_cracked_tile), (41, 7, 481));
         assert_eq!((blue.window_glass_wall, blue.window_closed_glass_wall, blue.window_edge_wall), (91, 96, 8));
         assert_eq!(blue.window_platform_items, &[1386]);
-        let green = current_dungeon_style(DungeonColor::Green);
+        let green = current_dungeon_style(DungeonColor::Green, DungeonColor::Green.brick_wall());
         assert_eq!((green.brick_tile, green.brick_wall, green.brick_cracked_tile), (43, 8, 482));
         assert_eq!((green.window_glass_wall, green.window_closed_glass_wall, green.window_edge_wall), (92, 94, 9));
         assert_eq!(green.window_platform_items, &[1385]);
-        let pink = current_dungeon_style(DungeonColor::Pink);
+        let pink = current_dungeon_style(DungeonColor::Pink, DungeonColor::Pink.brick_wall());
         assert_eq!((pink.brick_tile, pink.brick_wall, pink.brick_cracked_tile), (44, 9, 483));
         assert_eq!((pink.window_glass_wall, pink.window_closed_glass_wall, pink.window_edge_wall), (90, 98, 7));
         assert_eq!(pink.window_platform_items, &[1384]);
@@ -816,10 +824,17 @@ mod tests {
             assert!(!s.edge_dither);
             assert_eq!(s.biome_room_type, DungeonRoomType::BiomeStructured);
         }
+        // The drunk-world re-roll (`DungeonCrawler.cs:94-108`): `brick_wall`
+        // is the caller's effective `genVars.brickWallType`, not the
+        // colour's own — here Green's wall 8 on a Blue dungeon.
+        let drunk = current_dungeon_style(DungeonColor::Blue, 8);
+        assert_eq!(drunk.brick_wall, 8);
+        assert_ne!(drunk.brick_wall, DungeonColor::Blue.brick_wall());
+        assert_eq!(style_for_wall(&dungeon_style_list(DungeonColor::Blue, 8), 8).map(|s| s.style), Some(0));
     }
 
     /// The Shimmer/Crystal feature gate (`DungeonGenerationStyles.cs:13-20`
-    /// via `:514`): pit traps and windows refused, everything else allowed;
+    /// via `:393`): pit traps and windows refused, everything else allowed;
     /// the plain styles keep the base's always-true.
     #[test]
     fn w4_c32_crystal_refuses_pits_and_windows() {
@@ -831,7 +846,7 @@ mod tests {
             assert!(s.can_generate_feature(DungeonFeature::Window));
             assert!(s.can_generate_feature(DungeonFeature::Other));
         }
-        // Crystal's own palette (:514-552).
+        // Crystal's own palette (:393-431).
         assert_eq!((CRYSTAL.brick_tile, CRYSTAL.brick_cracked_tile, CRYSTAL.brick_wall), (385, 116, 186));
         assert_eq!(CRYSTAL.style, 15);
         assert_eq!(CRYSTAL.chest_items, &[3884]);
@@ -842,7 +857,7 @@ mod tests {
     /// 150 §9 UNIFIED FINAL, d54 b243c7086): the tables' style ordinals
     /// are exactly `BiomeRoom_FinishRoom`'s switch labels
     /// (`BiomeDungeonRoom.cs:160-218` — case 2 snow / 3 desert / 5 crimson /
-    /// 6 hallow; case 4 corruption's static :434-473 is the cited skip), and
+    /// 6 hallow; case 4 corruption's static :311-350 is the cited skip), and
     /// the palettes' brick ids are the surface walkers' SOURCE kinds: the
     /// room bodies call `DungeonUtils.ChangeTileType` (`DungeonUtils.cs:
     /// 1577-1590`), NOT `WorldGen.Convert` — this witness pins the seam the
@@ -911,7 +926,7 @@ mod tests {
     /// palette ids these tables carry. The cell bodies stay f25's; this
     /// pins the id agreement without copying them. The GlowingMushroom /
     /// Jungle tuples are cited C# literals (DungeonGenerationStyles.cs
-    /// :596-601 / :716-722 — both statics are out-of-scope skips here).
+    /// :479-482 / :602-606 — both statics are out-of-scope skips here).
     #[test]
     fn w4_c32_convert_seal_the_biome_cell_outputs_match_the_table_palettes() {
         // Convert 16 (WorldGen.cs:56041-56086): tiles 396 (catch-all
@@ -930,7 +945,7 @@ mod tests {
         // Convert 15 (:56008-56040): the catch-all writes 70 (exposed) /
         // 59 (sealed) (:56033/:56037), the wall arm 80 (:56011) — the
         // GlowingMushroom static's BrickGrass/Brick/BrickWall
-        // (:598-601: 70/59/80). That static is an out-of-scope skip; the
+        // (:479-482: 70/59/80). That static is an out-of-scope skip; the
         // agreement is pinned via the shared ids the OTHER tables carry:
         // Hallow's cracked 116 is NOT among them (the mushroom biome has
         // no hallow ids), and Desert's cracked 53 is the sealed-mud
@@ -941,7 +956,7 @@ mod tests {
         // Convert 19 (:56190-56231): 60 (exposed) / 59 (sealed) tiles
         // (:56224/:56228), the grass-family wall arm 64 (:56199) + the
         // wall-15 no-op (:56204) — the Jungle static's BrickGrass/Brick/
-        // BrickWall (:718-721: 60/59/64) + extra wall 15 (:722). Same
+        // BrickWall (:602-606: 60/59/64) + extra wall 15 (:606). Same
         // out-of-scope treatment: the jungle grass 60 is no in-scope
         // style's brick, and Snow's brick 161 is not a jungle output.
         let jungle_outputs = [60u16, 59, 64, 15];

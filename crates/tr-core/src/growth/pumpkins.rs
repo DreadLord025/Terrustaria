@@ -156,14 +156,14 @@ pub fn grow_pumpkin(world: &mut World, i: i32, j: i32) {
 /// `genRand.Next(15)`; a hit calls [`place_pumpkin`] at `(i, j - 1)` and then
 /// [`grow_pumpkin`] `genRand.Next(5)` times.
 ///
-/// Seam: the port's worldgen runs no `GrassPlantsEvilPlantsAndPumpkinsOnSurface`
-/// step yet — the M5-SEED-2 pipeline hooks landed the Grass slot
-/// (`worldgen/micro_grass.rs`, the `DoDigExtraHoles` host) and the
-/// `FinalizeSecretSeeds` tail, not this pass — so this is the pass body the
-/// step will call when it lands, flag-gated so a classic world draws nothing.
-/// `rng` is the pass's `genRand` stream; the C# reads the worldgen's global
-/// `WorldGen.genRand`, so the step supplies the pipeline's stream for this
-/// pass name.
+/// Seam: `worldgen/pipeline.rs`'s `step_surface_flora` calls this holiday arm
+/// and then `surface::plant_surface_flora` on the same per-pass stream. The
+/// C# pass (`:20228-20281`) runs the pumpkin block (`:20231-20248`) **and
+/// then** the unconditional flower sweep (`:20249-20281`) under one `genRand`,
+/// so this arm runs in addition to (not instead of) the flower half. The
+/// holiday arm draws nothing unless the world carries a holiday flag; the
+/// flower half draws regardless. `rng` is the pass's `genRand` stream (the C#
+/// global `WorldGen.genRand`).
 pub fn halloween_pumpkins(world: &mut World, rng: &mut UnifiedRandom) {
     // `:20069`: `halloweenGen || endlessHalloween` (the two micro seeds share
     // the arm — `endlessHalloween` also sets `Main.forceHalloweenForever`,
@@ -238,7 +238,12 @@ mod tests {
         let right = w.tile(60, 53).unwrap();
         let bot_left = w.tile(59, 54).unwrap();
         let bot_right = w.tile(60, 54).unwrap();
-        assert_eq!((top.kind, top.frame_x, top.frame_y), (254, 0, top.frame_y));
+        assert_eq!((top.kind, top.frame_x), (254, 0));
+        // `:52980`/`:53011`: the style row is `genRand.Next(6) * 36`, the
+        // seed-3 stream's first draw — derive it from the same seed.
+        let mut expected = UnifiedRandom::new(3);
+        let row = (expected.next_max(6) * 36) as i16;
+        assert_eq!(top.frame_y, row, "the Next(6) * 36 style row");
         assert_eq!(right.frame_x, 18);
         assert_eq!(bot_left.frame_x, 0);
         assert_eq!(bot_right.frame_x, 18);
@@ -296,16 +301,16 @@ mod tests {
 
     #[test]
     fn the_pumpkin_sweep_runs_only_under_the_holiday_flags() {
-        // `WorldGen.cs:20069`: `halloweenGen || endlessHalloween` — the sweep
-        // is the ONLY writer of tile 254 here, so its census is the flag's
-        // observable, and a classic world draws nothing at all (the stream is
-        // untouched).
+        // `WorldGen.cs:20231`: `halloweenGen || endlessHalloween` — this arm is
+        // the only writer of tile 254, so its census is the flag's observable;
+        // with no holiday flag it returns before any draw, leaving the stream
+        // untouched (the same pass's flower half still draws, `:20249-20281`).
         let mut classic = pumpkin_world();
         let mut rng = UnifiedRandom::new(5);
         halloween_pumpkins(&mut classic, &mut rng);
         // The draw-count observable: the stream state still equals a pristine
-        // seed-5 stream — no draw was spent.
-        assert_eq!(rng, UnifiedRandom::new(5), "a classic world spends no draw");
+        // seed-5 stream — the holiday arm spent no draw.
+        assert_eq!(rng, UnifiedRandom::new(5), "the holiday arm spends no draw");
         assert!(classic.tiles.iter().all(|t| t.kind != 254), "no pumpkins");
         // The two seeds share the arm (`:20069`).
         for bit in [

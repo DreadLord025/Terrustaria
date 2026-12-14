@@ -29,7 +29,13 @@ use crate::world::World;
 /// probes the way the C# computes them from the world state at `(i, k)`.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct ChestCtx {
-    /// `flag4` — the jungle family (`chestStyle == 10`, `:36089`).
+    /// `flag4` — the jungle family. The C# is the ARGUMENT test
+    /// `(chestTileType == 21 && chestStyle == 10) || mainItemInChest in
+    /// {211, 212, 213, 753}` (`WorldGen.cs:36505`), NOT a jungle-grass probe;
+    /// [`stock_placed_chest`] resolves it from the site's arguments (the
+    /// `(467, 11)`/dual-dungeon disjuncts ride the seed-flavour lanes the port
+    /// does not model), while [`context_at`]'s `near(60)` read remains the
+    /// positional stand-in the legacy `tr-app` shims still call.
     pub jungle: bool,
     /// `flag6` — the living-tree family (wall 244 at the anchor,
     /// `:36135-36144`).
@@ -101,9 +107,48 @@ pub enum Band {
 pub const SURFACE_BAND_PAD: i32 = 25;
 pub const DEEP_BAND_PAD: i32 = 250;
 
+/// The remix surface boundary (`WorldGen.cs:36641`):
+/// `(rockLayer + (maxTilesY - 350) * 2) / 3` — a remix world's surface band
+/// starts BELOW that line instead of above `worldSurface + 25`.
+pub fn remix_surface_boundary(rock_layer: f64, height: i32) -> f64 {
+    (rock_layer + ((height - 350) * 2) as f64) / 3.0
+}
+
+/// The classic band chain — kept as the entry point for the callers that do
+/// not thread the remix flag; it is [`band_for_remix`] with `remix = false`.
 pub fn band_for(y: i32, world_surface: f64, rock_layer: f64, height: i32) -> Band {
+    band_for_remix(y, world_surface, rock_layer, height, false, -1)
+}
+
+/// The band with the `remixWorldGen` arms (`:36641`, `:36919`, `:37219`).
+/// On a remix world the surface/depths are inverted: `Surface` when
+/// `num7 >= (rockLayer + (maxTilesY - 350) * 2) / 3.0`, `Mid` when
+/// `num7 > rockLayer && num7 < maxTilesY - 250`, `Deep` when
+/// `num7 < maxTilesY - 250 || chestStyle == 7 || chestStyle == 14`, else
+/// `Deepest`. The classic chain is unchanged.
+pub fn band_for_remix(
+    y: i32,
+    world_surface: f64,
+    rock_layer: f64,
+    height: i32,
+    remix: bool,
+    chest_style: i32,
+) -> Band {
     let num7 = y as f64;
-    if num7 < world_surface + SURFACE_BAND_PAD as f64 {
+    if remix {
+        if num7 >= remix_surface_boundary(rock_layer, height) {
+            Band::Surface
+        } else if num7 > rock_layer && num7 < height as f64 - DEEP_BAND_PAD as f64 {
+            Band::Mid
+        } else if num7 < height as f64 - DEEP_BAND_PAD as f64
+            || chest_style == 7
+            || chest_style == 14
+        {
+            Band::Deep
+        } else {
+            Band::Deepest
+        }
+    } else if num7 < world_surface + SURFACE_BAND_PAD as f64 {
         Band::Surface
     } else if num7 < rock_layer {
         Band::Mid
@@ -137,16 +182,6 @@ pub fn context_at(world: &World, x: i32, y: i32) -> ChestCtx {
             })
         })
     };
-    let wall_near_where = |pred: &dyn Fn(u16) -> bool| {
-        (-2..=2).any(|dx| {
-            (-2..=0).any(|dy| {
-                world
-                    .tile(x + dx, y + dy)
-                    .is_some_and(|t| pred(t.wall))
-            })
-        })
-    };
-    let dungeon_wall = |wx: u16| crate::scene::is_dungeon_wall(wx);
     ChestCtx {
         jungle: near(60),
         // `:36134-36150` (flag6): the exact anchor wall `Main.tile[i-1,
@@ -171,7 +206,12 @@ pub fn context_at(world: &World, x: i32, y: i32) -> ChestCtx {
                 .is_some_and(|t| t.active() && matches!(t.kind, 147 | 161 | 162 | 197)),
         granite: wall_near(164) || wall_near(401),
         idol: wall_near(464) || wall_near(241),
-        dungeon: wall_near_where(&dungeon_wall),
+        // `WorldGen.IsDungeon` (`WorldGen.cs:36199-36213`): the EXACT anchor
+        // cell's wall, guarded by `y >= Main.worldSurface` — no ±2 window.
+        dungeon: (y as f64) >= world.world_surface
+            && world
+                .tile(x, y)
+                .is_some_and(|t| crate::scene::is_dungeon_wall(t.wall)),
         // W4-g44: the verbatim IslandHouse interior is the disc wall 82
         // (`WorldGen.cs:79222`); the cloud disc flood keeps wall 73. Both
         // read as the positional sky probe. W4-c33d: the probe no longer
@@ -180,6 +220,15 @@ pub fn context_at(world: &World, x: i32, y: i32) -> ChestCtx {
         sky: wall_near(73) || wall_near(82),
         water: near(4869) || wall_near(24),
     }
+}
+
+/// `WorldGen.cs:36505` (`flag4`): the jungle family is the site's ARGUMENT
+/// test — `(chestTileType == 21 && chestStyle == 10) || mainItemInChest in
+/// {211, 212, 213, 753}` — never a jungle-grass probe. The `(467, 11)` and
+/// dual-dungeon disjuncts of the same C# condition ride the seed-flavour lanes
+/// the port does not model (documented at the `chest_gen.rs` selector).
+pub fn jungle_family(chest_tile_type: u16, chest_style: i32, main_item: u16) -> bool {
+    (chest_tile_type == 21 && chest_style == 10) || matches!(main_item, 211 | 212 | 213 | 753)
 }
 
 /// One chest placement's stocking request — everything the C#'s
@@ -206,7 +255,16 @@ pub struct ChestSiteEvent {
     pub not_near_other_chests: bool,
     /// `num7 > maxTilesY - 205` — the hell band's gate (`:36223`).
     pub hell: bool,
-    /// The anchor's resolved family flags ([`context_at`]).
+    /// `flag`'s plain-wood disjunct (`WorldGen.cs:36435-36438`:
+    /// `chestTileType == 21 && (chestStyle == 0 || (chestStyle == -1 &&
+    /// num9 == 0))`), i.e. the `(flag23 && (flag | flag6)) | flag11` input at
+    /// `:36643`. `Some` when the caller holds the placement-resolved value
+    /// (`buried_chest.rs`'s `BuriedChestPlace::plain_wood`); `None` lets the
+    /// stocking derive the argument-only approximation.
+    pub plain_wood: Option<bool>,
+    /// The anchor's resolved family flags ([`context_at`]). `jungle` is
+    /// re-resolved from the site's arguments ([`jungle_family`]) inside
+    /// [`stock_placed_chest`], because the C# `flag4` is an argument test.
     pub ctx: ChestCtx,
     /// The anchor's depth band ([`band_for`]).
     pub band: Band,
@@ -288,7 +346,12 @@ pub type ChestStockHook<'a> =
 /// `AddBuriedChest` world-state probes), hand the event to the hook, and
 /// write the rolled rows into `World.chests`. Without a hook (the tr-core
 /// tests' `generate` path) the chest stays unstocked — no record, no draws.
-pub(crate) fn stock_placed_chest(
+///
+/// The `plain_wood` half of the `flag` (`WorldGen.cs:36435-36438`) is derived
+/// from the ARGUMENTS here; callers that hold the resolved flag
+/// (`buried_chest.rs`'s `BuriedChestPlace::plain_wood`) use
+/// [`stock_placed_chest_plain`] instead.
+pub fn stock_placed_chest(
     world: &mut World,
     hook: Option<&mut ChestStockHook<'_>>,
     rng: &mut impl WorldGenRand,
@@ -299,6 +362,35 @@ pub(crate) fn stock_placed_chest(
     main_item: u16,
     not_near_other_chests: bool,
 ) {
+    stock_placed_chest_plain(
+        world,
+        hook,
+        rng,
+        x,
+        y,
+        chest_style,
+        chest_tile_type,
+        main_item,
+        not_near_other_chests,
+        None,
+    );
+}
+
+/// [`stock_placed_chest`] with the resolved plain-wood loot gate carried in
+/// (`None` = derive it from the `chest_style` argument, the pre-existing
+/// approximation). `a02-BC1-5`.
+pub fn stock_placed_chest_plain(
+    world: &mut World,
+    hook: Option<&mut ChestStockHook<'_>>,
+    rng: &mut impl WorldGenRand,
+    x: i32,
+    y: i32,
+    chest_style: i32,
+    chest_tile_type: u16,
+    main_item: u16,
+    not_near_other_chests: bool,
+    plain_wood: Option<bool>,
+) {
     let Some(hook) = hook else {
         return;
     };
@@ -306,9 +398,25 @@ pub(crate) fn stock_placed_chest(
     // the lava-line gate, the desert hive-depth test) compares the FLOOR row
     // `num7`; `y` here is the chest's top-left, two rows above it.
     let floor_y = y + 2;
-    let ctx = context_at(world, x + 1, floor_y);
+    let mut ctx = context_at(world, x + 1, floor_y);
+    // `:36505` (flag4) is the site's ARGUMENT test — the jungle family is
+    // `(chestTileType == 21 && chestStyle == 10) || mainItemInChest in
+    // {211, 212, 213, 753}`, not a jungle-grass probe. `context_at` keeps the
+    // positional `near(60)` read for the legacy shims; the placement path
+    // resolves the real predicate (a02-BC1-4's family half, in-file).
+    ctx.jungle = jungle_family(chest_tile_type, chest_style, main_item);
     let hell = floor_y > world.height - 205;
-    let band = band_for(floor_y, world.world_surface, world.rock_layer, world.height);
+    // `:36641`/`:36919`/`:37219`: the remix arms invert the surface/deep bands
+    // and add the style-7/14 deep disjunct.
+    let remix = world.seeds.contains(crate::seeds::SeedFlags::REMIX);
+    let band = band_for_remix(
+        floor_y,
+        world.world_surface,
+        world.rock_layer,
+        world.height,
+        remix,
+        chest_style,
+    );
     let ev = ChestSiteEvent {
         x,
         y: floor_y,
@@ -317,6 +425,7 @@ pub(crate) fn stock_placed_chest(
         main_item,
         not_near_other_chests,
         hell,
+        plain_wood,
         ctx,
         band,
         world_surface: world.world_surface,
@@ -333,4 +442,66 @@ pub(crate) fn stock_placed_chest(
         name: String::new(),
         slots: rows,
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_classic_band_chain_is_unchanged() {
+        // worldSurface 200, rockLayer 400, maxTilesY 1200.
+        assert_eq!(band_for(210, 200.0, 400.0, 1200), Band::Surface);
+        assert_eq!(band_for(224, 200.0, 400.0, 1200), Band::Surface);
+        assert_eq!(band_for(225, 200.0, 400.0, 1200), Band::Mid);
+        assert_eq!(band_for(400, 200.0, 400.0, 1200), Band::Deep);
+        assert_eq!(band_for(949, 200.0, 400.0, 1200), Band::Deep);
+        assert_eq!(band_for(950, 200.0, 400.0, 1200), Band::Deepest);
+        // the classic entry point is the remix chain with `remix = false`.
+        assert_eq!(
+            band_for(600, 200.0, 400.0, 1200),
+            band_for_remix(600, 200.0, 400.0, 1200, false, -1)
+        );
+    }
+
+    #[test]
+    fn the_remix_bands_invert_the_surface_and_deep_arms() {
+        // `:36641`: (rockLayer + (maxTilesY - 350) * 2) / 3.
+        assert_eq!(remix_surface_boundary(1180.0, 1200), 2880.0 / 3.0);
+        // `:36919` — the Mid arm is `num7 > rockLayer && num7 < maxTilesY - 250`,
+        // reachable only while the boundary sits above the rock layer.
+        assert_eq!(remix_surface_boundary(200.0, 1200), 1900.0 / 3.0);
+        assert_eq!(band_for_remix(600, 200.0, 200.0, 1200, true, -1), Band::Mid);
+        // A rock layer near the floor leaves a `[maxTilesY-250, boundary)` window:
+        let (surface, rock, height) = (200.0, 1180.0, 1200);
+        // at/above the boundary is the Surface arm.
+        assert_eq!(
+            band_for_remix(960, surface, rock, height, true, -1),
+            Band::Surface
+        );
+        // below the bedrock line (`num7 < maxTilesY - 250`) is Deep.
+        assert_eq!(band_for_remix(100, surface, rock, height, true, -1), Band::Deep);
+        // the window itself is Deepest, unless `:37219`'s style disjunct fires.
+        assert_eq!(band_for_remix(955, surface, rock, height, true, -1), Band::Deepest);
+        assert_eq!(band_for_remix(955, surface, rock, height, true, 7), Band::Deep);
+        assert_eq!(band_for_remix(955, surface, rock, height, true, 14), Band::Deep);
+        assert_eq!(band_for_remix(955, surface, rock, height, true, 12), Band::Deepest);
+    }
+
+    #[test]
+    fn flag4_is_the_site_argument_test_not_a_grass_probe() {
+        // `WorldGen.cs:36505`: `(chestTileType == 21 && chestStyle == 10) ||
+        // num10 == 211 || num10 == 212 || num10 == 213 || num10 == 753`.
+        assert!(jungle_family(21, 10, 0), "the style-10 wooden chest");
+        for main in [211u16, 212, 213, 753] {
+            assert!(jungle_family(21, 0, main), "preset jungle main {main}");
+            assert!(jungle_family(21, 10, main), "both arms at once");
+        }
+        assert!(!jungle_family(21, 0, 0), "a plain chest is not flag4");
+        // the `(467, 11)` anniversary disjunct needs `flag18`, not modelled.
+        assert!(!jungle_family(467, 10, 0), "the kind-21 gate");
+        assert!(!jungle_family(467, 11, 0), "467/11 rides the unmodelled lane");
+        // the pyramid mains (flag11) are not the jungle family.
+        assert!(!jungle_family(21, 1, 848));
+    }
 }

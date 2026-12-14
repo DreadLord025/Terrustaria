@@ -32,7 +32,7 @@ pub(crate) mod worldgen_job;
 
 // The RNG helpers live in `frame` with their main consumer, but the world
 // simulation and the sky reach them through the app root.
-pub(crate) use frame::{SplitmixRand, next_rand, rand01};
+pub(crate) use frame::{SplitmixRand, next_rand};
 pub(crate) use rng::{NamedRngs, RngKey};
 
 use std::collections::{HashMap, HashSet, VecDeque};
@@ -56,7 +56,7 @@ use crate::app::flow::{FrontScreen, KeyboardSession, KeyboardTail, tr_ui_preset}
 use crate::assets;
 use crate::audio;
 use crate::banners;
-use crate::biome::{advance_bg_alphas, advance_bg_style};
+use crate::biome::{advance_bg_alphas, advance_bg_style_with_instant};
 use crate::chat;
 use crate::craft;
 use crate::emotes;
@@ -117,10 +117,20 @@ pub(crate) struct App {
     /// port rebuilds the bind group per draw, the instance buffer persists).
     /// Allocated lazily beside the family.
     pub(crate) target_compositor: Option<tr_render::TargetCompositor>,
+    /// `CaptureCamera._frameBuffer` (`CaptureCamera.cs:97`) + the per-capture
+    /// `_scaledFrameBuffer` (`:155`): held across the chunks of a capture so
+    /// the 2048² textures allocate once per capture, not once per chunk
+    /// (`finish_capture` returns both to `None`, the `:395-399` dispose).
+    pub(crate) capture_frame_buffer: Option<(wgpu::Texture, wgpu::TextureView)>,
+    pub(crate) capture_scaled_buffer: Option<(wgpu::Texture, wgpu::TextureView, u32)>,
     /// S1-G-13 consumers: `Main.renderCount`'s port for the gated layer path
     /// — the lighting phase index `LightingEngine.ProcessArea` publishes
     /// (`LightingEngine.cs:90-103`: MinimapUpdate→3, ExportMetrics→0, Scan→1,
-    /// Blur→2, cycling every frame). Starts at 1 (the first frame's Scan).
+    /// Blur→2, cycling every frame). Vanilla starts at 99 (`Main.cs:958`) —
+    /// "refresh no layer group" — and re-pins 99 around the capture/renderNow
+    /// lighting bursts (`:58333`/`:58683`, `:63548`/`:63551`); the port
+    /// matches (99 here), and the `_ => 1` arm of `render_layer_targets`
+    /// resumes the 1→2→3→0 cycle.
     pub(crate) layer_render_count: i32,
     /// S1-G-13 consumers: the last draw region's `LightParams` snapshot —
     /// the capture chunk render (`Main.DrawCapture`, `Main.cs:56727-56732`)
@@ -206,6 +216,24 @@ pub(crate) struct App {
     pub(crate) talk_npc: Option<usize>,
     /// `Main.npcChatText` (`Main.cs:1755`) — the chat dialog's line.
     pub(crate) npc_chat_text: String,
+    /// `NPCChatPanel.PrepareText`'s LOCAL `chatTextToShow`
+    /// (`NPCChatPanel.cs:191-201`): the Dryad Joja-Cola reminder is a
+    /// display-only override — `OverrideChatTextWithShenanigans` mutates the
+    /// local, and only the reroll arm writes `Main.npcChatText` back
+    /// (`:206`). `None` = show the canonical text (a13-world-01-2).
+    pub(crate) chat_text_override: Option<String>,
+    /// `BigProgressBarSystem._currentBar`'s latched target
+    /// (`BigProgressBarSystem.cs:82-92`): the NPC slot the boss bar follows.
+    /// The C# re-runs `TryFindingNPCToTrack` only while the bar is null, so
+    /// the selection is sticky; the port re-validates this slot each draw and
+    /// re-scans only when it stops validating (a13-draw-05-2). A `Cell`
+    /// because the draw pass holds shared borrows of `App` while it latches.
+    pub(crate) tracked_boss: std::cell::Cell<Option<usize>>,
+    /// `Main.destroyerHB` (`Main.cs:366`): the Destroyer chain's shared
+    /// 49:50-smoothed bar anchor, written by the health-bar pass
+    /// (`Main.cs:47179-47199`). A `Cell` because the draw holds shared
+    /// borrows of `App` while it smooths.
+    pub(crate) destroyer_hb: std::cell::Cell<Vec2>,
     /// `NPCChatPanel._lastHovered` (`NPCChatPanel.cs:32`) — the hovered
     /// interaction index; the hover-change edge plays sound 12 (`:157-160`)
     /// and `Close` resets it to −1 (`:267`).
@@ -219,7 +247,7 @@ pub(crate) struct App {
     /// the sign-edit caret's blinker, advanced only while the edit text
     /// draws (the chest editor owns its own, `App.text_blinker`). W4-f22.
     pub(crate) sign_text_blinker: ui::chest::TextBlinker,
-    /// `Main.signHover` (`Main.cs:2049`, init -1 `:67189`): the hovered
+    /// `Main.signHover` (`Main.cs:2231`, declared init -1): the hovered
     /// sign's record index — the bubble-latch scan sets it
     /// (`Player.cs:32108-32111`), `MouseOversClear` (`Main.cs:46511`)
     /// clears it per update, `DrawMouseOver` (`:42940-42986`) prints the
@@ -292,6 +320,12 @@ pub(crate) struct App {
     /// carries them through `research::save_pairs`/`load_pairs` (the W4-f44
     /// serialization seam's `research: Vec<(String, i32)>` shape).
     pub(crate) research: crate::research::ResearchTracker,
+    /// `PlayerFileData._playTime` (the loaded `.plr`'s `playTime` ticks) and
+    /// the live session timer (`StartPlayTimer`, `IO/PlayerFileData.cs:
+    /// 143-178`). The save writes `base + elapsed` in 100 ns ticks
+    /// (`Player.cs:55477`, a15-plr07-3).
+    pub(crate) play_time_base_ticks: i64,
+    pub(crate) play_time_started: Option<std::time::Instant>,
     /// `Main.CreativeMenu` (`CreativeUI.cs`) + `UICreativePowersMenu`'s state
     /// (W4-c24): the toggle, the open category, the sacrifice slot and the
     /// research animation.
@@ -351,7 +385,7 @@ pub(crate) struct App {
     /// set in the draw block (`:41656`/`:41665`) and read by the per-frame
     /// scale/cooldown update (`:41559-41572`).
     pub(crate) mouse_reforge: bool,
-    /// `Main.reforgeScale` (`Main.cs:1949`, init 0.8 `:67157`): the button's
+    /// `Main.reforgeScale` (`Main.cs:2129`, declared init 0.8): the button's
     /// hover animation scale — +0.02/frame toward 1 while hovered, −0.02
     /// toward 1 while not (`:41561-41572`).
     pub(crate) reforge_scale: f32,
@@ -441,15 +475,10 @@ pub(crate) struct App {
     pub(crate) block_mouse: bool,
     /// W4-d13 — the Wire Kite's release-death `Wiring.MassWireOperation`
     /// requests (`Projectile.cs:72051-72067`): `(owner, ps_x, ps_y, pe_x,
-    /// pe_y)` drained from the projectile pool's kill hook — TILE coords
-    /// (`(int)X >> 4`). UNCONSUMED on this branch: f11's apply
-    /// (`wiring_devices::mass_wire_operation(app, ps, pe, mode, drop_rng)`)
-    /// landed on ITS branch (`24fa39f1` + the `84ed6342b` stream close,
-    /// retire tip `14ca0a8d`), unmerged; the drain-site activation
-    /// contract lives at `world_sim/projectiles.rs`'s `take_mass_wire_ops`
-    /// seam (the raw ToolMode, no Actuator strip, no cooldown gate, the
-    /// `RngKey::UpdateProjectiles` stream param — the note CLOSED on f11,
-    /// research/235 §2).
+    /// pe_y)` in TILE coords (`(int)X >> 4`). NOT the live path: the pool's
+    /// queue is drained by `Projectile::drain_mass_wire_ops` at
+    /// `world_sim/projectiles.rs` and applied (or, on a client, sent as
+    /// msg 109) there; this field is never written.
     pub(crate) pending_mass_wire_ops: Vec<(u8, i32, i32, i32, i32)>,
     /// Vanilla-style per-slot hotbar scale (selected grows to 1.0).
     pub(crate) hotbar_scales: [f32; HOTBAR],
@@ -492,6 +521,11 @@ pub(crate) struct App {
     /// `Main.chatMonitor` + `Main.drawingPlayerChat`/`Main.chatText` — the
     /// chat state (M6-CHAT-1).
     pub(crate) chat: chat::ChatMonitor,
+    /// `Main.chatRelease` (`Main.cs:18546`'s `DoUpdate_Enter_ToggleChat`
+    /// suppression) — the frame the chat was opened by an Enter; a
+    /// same-frame Alt+Enter chord (`:18667`) closes it again instead of
+    /// leaving a chat the C# never opens (a13-loop-04-4).
+    pub(crate) chat_opened_frame: u64,
     /// `EmoteBubble.byID` + the wheel state (M6-EMOTE-1).
     pub(crate) emotes: emotes::EmoteSystem,
     /// `UIScrollbar._isDragging`'s `_dragYOffset` for the emote wheel's bar
@@ -638,27 +672,27 @@ pub(crate) struct App {
     pub(crate) chest_button_scales: [f32; ui::chest::BUTTON_COUNT],
     /// `ChestUI.ButtonHovered` (`ChestUI.cs:50`).
     pub(crate) chest_button_hovered: [bool; ui::chest::BUTTON_COUNT],
-    /// `Main.stackSplit` (`Main.cs:1693`): the slot stack-split's repeat
+    /// `Main.stackSplit` (`Main.cs:1794`): the slot stack-split's repeat
     /// cooldown — 0 idle, >1 gating the next transfer (`ItemSlot.cs:1700`).
-    /// Ticked per drawn frame by `app::frame` (the Main.cs:61781-61807
-    /// accelerator + the :62466-62477 decay).
+    /// Ticked per drawn frame by `app::frame` (the `:63466-63505`
+    /// idle-install/accelerator/decay cluster).
     pub(crate) stack_split: i32,
-    /// `Main.quickCraftStackSplit` (`Main.cs:1695`): armed by the gamepad
+    /// `Main.quickCraftStackSplit` (`Main.cs:1796`): armed by the gamepad
     /// quick-craft instructions (`ItemSlot.cs:4562-4569`, requires the Grapple
-    /// trigger) and cleared by the decay once `stackSplit` reaches 0
-    /// (`Main.cs:62474-62476`). Dead today (the port has no gamepad craft
-    /// path), carried so the decay keeps the C# shape.
+    /// trigger) and cleared when both mouse buttons are up without the Grapple
+    /// trigger (`Main.cs:64177-64187`). Dead today (the port has no gamepad
+    /// craft path), carried so the decay keeps the C# shape.
     pub(crate) quick_craft_stack_split: bool,
-    /// `Main.stackDelay` (`Main.cs:1694`): the repeat delay between
+    /// `Main.stackDelay` (`Main.cs:1802`): the repeat delay between
     /// right-click transfers, decaying 7 → 2 by the accelerator ladder.
     pub(crate) stack_delay: i32,
-    /// `Main.stackCounter` (`Main.cs:1695`): frames toward the next
+    /// `Main.stackCounter` (`Main.cs:1798`): frames toward the next
     /// `stackDelay` decay step.
     pub(crate) stack_counter: i32,
-    /// `Main.superFastStack` (`Main.cs:1696`): extra items per frame once the
+    /// `Main.superFastStack` (`Main.cs:1804`): extra items per frame once the
     /// delay bottoms out (~2 s of holding).
     pub(crate) super_fast_stack: i32,
-    /// `Main.timesTriedToFastStack` (`Main.cs:1697`).
+    /// `Main.timesTriedToFastStack` (`Main.cs:1800`).
     pub(crate) times_tried_to_fast_stack: i32,
     /// `Main.cursorOverride` (`Main.cs:2047`): the hovered slot's
     /// alternate-click cursor — 3 favourite, 6 trash, 8 transfer from the
@@ -732,6 +766,14 @@ pub(crate) struct App {
     /// singleton select screens, whose own `ViewPosition` survives re-entry
     /// (`Main._characterSelectMenu`/`_worldSelectMenu`, `Main.cs:66793-66794`).
     pub(crate) front_scroll: f32,
+    /// `UIList.DrawSelf`'s `_innerList.Top.Set(0f - GetValue())` snapshot
+    /// (`UIList.cs:179-186`, a11-cs-02-5): the offset the LAST draw used, which
+    /// `UserInterface.Update`'s hit-tests (`:206`) must read — the row rects
+    /// only move during the Draw, so a click/hover in the same frame as a wheel
+    /// notch or a bar drag is tested against the previously drawn offset. Only
+    /// the input side ([`Layout::with_drawn_scroll`], `flow.rs::select_layout`)
+    /// reads it; the draw keeps `front_scroll`.
+    pub(crate) front_scroll_drawn: f32,
     /// `UICharacterSelect._scrollbar.ViewPosition` across re-entry — the C#
     /// menu is a singleton (`Main.cs:66793`), so the scrollbar is NOT rebuilt
     /// when the screen is opened again (B3).
@@ -907,7 +949,7 @@ pub(crate) struct App {
     /// The host's per-slot NPC bookkeeping: `(kind, generation)` — the
     /// generation bumps on a kind change so the client recreates the slot
     /// (`MessageBuffer.cs:1602-1613`'s test).
-    pub(crate) net_npc_gen: HashMap<u32, (i16, u32)>,
+    pub(crate) net_npc_gen: HashMap<u32, (u32, u32)>,
     /// The client's item drops keyed by the host slot index (the `21` store).
     pub(crate) net_items: HashMap<i16, crate::item::ItemDrop>,
     /// Set when the item store changed and `self.items` must be rebuilt.
@@ -916,9 +958,21 @@ pub(crate) struct App {
     pub(crate) net_item_last: HashMap<i16, net::ItemState>,
     /// The client's `22 ItemOwner` reservations: slot → (reserver, hold ticks).
     pub(crate) net_reserved: HashMap<i16, (u8, u32)>,
+    /// `Main.countsAsHostForGameplay[Main.myPlayer]` (`Main.cs:1838`) for the
+    /// LOCAL slot — the client-side analogue of the global array entry
+    /// (`139 CountsAsHost` names the receiving client's own slot). A
+    /// non-local slot's flag lands on its `remote_players` snapshot
+    /// (a14-g20-3: the local flag no longer creates a phantom peer entry).
+    pub(crate) counts_as_host: bool,
     /// The client's last-sent `13 PlayerState` — the port's render-extension
     /// change test (position/anim/hp ride the wire body, not the C# clone).
     pub(crate) net_ps_last: net::PlayerState,
+    /// The `13` body snapshotted at the DECISION tick (`a14-s01-3`): the C#
+    /// writes `PlayerState` inline at every `SendData(13)`
+    /// (`NetMessage.cs:452-518`), so the 10 Hz drain sends this instead of
+    /// re-reading the live player (`player_sync_cadence` refreshes it once
+    /// per tick, before the decisions run).
+    pub(crate) net_controls_state: net::PlayerState,
     /// W4-c28: `Main.clientPlayer`'s port — the clone `TrySyncingInput` /
     /// `TrySyncingMyPlayer` compare against (`Main.cs:17545-17703`,
     /// `Player.cs:6852-6916`), updated by the `clientClone` tail.
@@ -982,6 +1036,14 @@ pub(crate) struct App {
     /// minimap branch's `draw_foreground`; `Some` also mirrors `:164`'s
     /// `Main.LocalPlayer.mouseInterface = true` (the mine/place suppression).
     pub(crate) minimap_hover: Option<ui::minimap::MinimapButton>,
+    /// `MinimapFrame`'s persistent `IsHighlighted` latch across the frames the
+    /// frame is not live (`MinimapFrame.cs:142-156`): `Update` is only called
+    /// from `MinimapFrameManager.DrawTo` while the frame draws, so the three
+    /// flags survive the gap and the first live frame compares the LAST
+    /// hovered button — and only then plays sound 12 on a change (`:165-168`).
+    /// `minimap_hover` above stays the live `mouseInterface` suppression
+    /// (`:164`), which must not outlive the live frame.
+    pub(crate) minimap_button_flag: Option<ui::minimap::MinimapButton>,
     /// `Main.mapStyle` (`Main.cs:66750`, default 1): 0 = off, 1 = the minimap
     /// frame, 2 = the screen overlay — its tile pass + layer walk landed the
     /// D18 re-fold (research/84 §10.5) and the `:55626-55694` icon block the
@@ -994,10 +1056,6 @@ pub(crate) struct App {
     /// and the team cells accept another change (`teamCooldownLen = 300`,
     /// `Main.cs:66781`). Decremented once per update (`Main.cs:17048-17051`).
     pub(crate) team_cooldown: i32,
-    /// `Main.hidePVPAndTeamIcons` (`Main.cs:2357`): set by the NPC-heads column
-    /// overflow (`Main.cs:42046`), cleared on every non-`EquipPage == 1` draw
-    /// (`Main.cs:42656-42659`) and on world load (`Main.cs:42020`/`:67272`).
-    pub(crate) hide_pvp_and_team_icons: bool,
     /// The `TR_PVP` pin resolved at boot ([`crate::env::pvp_icons`]) — held in a
     /// field so tests can open the PVP draw/click gates without touching the
     /// process environment (the pin is a `OnceLock`).
@@ -1125,6 +1183,11 @@ pub(crate) struct App {
     /// click focuses, the next crafts. NOT a recipe-table index and NOT a
     /// shown-grid position (the W4-f23 index-space fix).
     pub(crate) focus_recipe: i32,
+    /// `NewCraftingUI._selectedRecipeIndex` (`NewCraftingUI.cs:511`) — the
+    /// SELECTED recipe-table index. `focus_recipe` is only its raw
+    /// `availableRecipe` position (`:626-629`); keeping the table index means
+    /// a list shift cannot retarget the craft slot (a13-click-02-3).
+    pub(crate) selected_recipe: Option<usize>,
     /// The previous frame's RAW available list — `Main.availableRecipe`'s
     /// state across `Recipe.UpdateRecipeList`'s clear+rebuild: the refocus
     /// tail (`Recipe.cs:232-233`) captures `availableRecipe[focusRecipe]`
@@ -1517,7 +1580,6 @@ pub(crate) struct App {
     /// `TileLightScanner._random` seed; advanced once per frame like `NextSeed()`.
     pub(crate) light_rng_seed: u64,
     pub(crate) anim_time: f32,
-    pub(crate) has_liquids: bool,
     /// Cellular liquid flow (`Liquid.UpdateLiquid`), ticked at 30 Hz via
     /// the engine's `skipCount` driver (`WorldGen.cs:71526-71534`) — the
     /// counter rides [`LiquidSystem`] itself, the C# static's home.
@@ -1611,31 +1673,31 @@ pub(crate) struct App {
     /// requests into it and the frame ticks/draws the client slots.
     pub(crate) dust: tr_core::particles::DustPool,
     /// W4-g11 union-exec (research/116 gap 4) — `Main.waterStyle`
-    /// (`Main.cs:1105`): the STORED water style, written by `DrawWaters`
+    /// (`Main.cs:1204`): the STORED water style, written by `DrawWaters`
     /// (`:57475`, the port's `frame/draw.rs` liquid-alpha block); the
     /// `TeleportEffect` style-5 arm reads this static, NOT an inline
     /// `CalculateWaterStyle` recompute (a mid-frame biome change would
     /// flip the dust type).
     pub(crate) water_style: i32,
-    /// `Main.ambientWaterfallX/Y/Strength` (`Main.cs:2201-2205`, stored by
+    /// `Main.ambientWaterfallX/Y/Strength` (`Main.cs:2383-2387`, stored by
     /// `WaterfallManager.cs:960-962`): the waterfall loop's (strength, x, y)
     /// that `Main.Ambience` reads every ¼ s. Honey falls never feed it
     /// (`WaterfallManager.cs:708`'s kind-14 skip).
     pub(crate) ambient_waterfall: (f32, f32, f32),
-    /// `Main.ambientLavafallX/Y/Strength` (`Main.cs:2207-2211`, stored by
+    /// `Main.ambientLavafallX/Y/Strength` (`Main.cs:2389-2393`, stored by
     /// `WaterfallManager.cs:963-965`): the lavafall loop's (strength, x, y).
     pub(crate) ambient_lavafall: (f32, f32, f32),
-    /// `Main.ambientLavaX/Y/Strength` (`Main.cs:2213-2217`, stored by
-    /// `oldDrawWater`'s `Main.cs:57932-57936` retro-only scan): the pooled
-    /// lava's (strength, x, y) - the lavafall loop's position pick and
-    /// strength sum read it (`Main.Ambience`, `Main.cs:13488-13497`).
-    /// `tr_core::retro_water::ambient_lava_scan` ports the scan and the
-    /// frame's legacy-light tail runs it in Retro/Trippy (W4-g73 closeout);
-    /// non-retro modes never write, so the triple keeps the
-    /// `Main.cs:67235-67236` load reset (-1, -1, 0) until a retro frame.
+    /// `Main.ambientLavaX/Y/Strength` (`Main.cs:2395-2399`, stored by
+    /// `oldDrawWater`'s scan — call `Main.cs:59130`, def `:59163`, writes
+    /// `:59560-59562`): the pooled lava's (strength, x, y) - the lavafall
+    /// loop's position pick and strength sum read it (`Main.Ambience`,
+    /// `Main.cs:13761-13771`). `tr_core::retro_water::ambient_lava_scan`
+    /// ports the scan and the frame's legacy-light tail runs it in
+    /// Retro/Trippy (W4-g73 closeout); non-retro modes never write, so the
+    /// triple keeps its declaration default (-1, -1, 0) until a retro frame.
     pub(crate) ambient_lava: (f32, f32, f32),
     /// `Main.ambientCounter` — the ¼ s gate of `Main.Ambience`
-    /// (`Main.cs:13469-13476`).
+    /// (`Main.cs:13739-13747`).
     pub(crate) ambient_counter: f32,
     /// Global wind (`Main.windSpeedCurrent`/`windSpeedTarget`/`windCounter`,
     /// `tr-core/src/wind.rs`) plus the `TileDrawing.Update` sway counters.
@@ -1651,6 +1713,15 @@ pub(crate) struct App {
     /// rain/slime/event scheduling rides the same 60 Hz stepper as the
     /// weather half instead of the raw frame `dt`.
     pub(crate) time_step: FixedStepper,
+    /// a13-main-01-2/-3: the world-update head's own 60 Hz accumulator.
+    /// `Main.cs:18024-18026` (`DoUpdateInWorld_Inner`: `_gameUpdateCount++`
+    /// then `AnimateBackgrounds`/`UpdateWorld_Gores`/`UpdateWorld_FloatingText`)
+    /// runs once per *produced* world tick, delivered by the 60 Hz pacer — not
+    /// once per rendered frame, which is what `update_world_frame` currently
+    /// does (`app/frame/world.rs`). The tick lives there; the field is declared
+    /// here because `impl App` in that file cannot add state, and the struct
+    /// literals below (`App::new`) are the only construction sites.
+    pub(crate) world_phase_step: FixedStepper,
     /// `Main.atmo` (`Main.cs:2503`): the atmosphere density
     /// `UpdateAtmosphereTransparencyToSkyColor` derives per draw
     /// (`Main.cs:61983`, formula `:63185-63199`); the ambient-sky creatures
@@ -1703,6 +1774,9 @@ pub(crate) struct App {
     /// the projectiles (`:17767-17775`). Its collision probes are injected once
     /// at init through [`crate::gore_seam::AppGoreCollision`].
     pub(crate) gore: tr_core::gore::GorePool,
+    /// `Main._ambientWindSys` (`Main.cs:18091`): the graveyard wind-gore
+    /// spawner (`GameContent/AmbientWindSystem.cs`), own seeded stream.
+    pub(crate) ambient_wind: crate::world_sim::ambient_wind::AmbientWindSystem,
     /// The per-frame `Lighting.AddLight` list pair (`LightingEngine.cs:36-38`):
     /// `_perFrameLights` / `_oldPerFrameLights`. The light pass reads the
     /// previous frame's list (`LightingEngine.cs:210-214`), so `end_frame` must
@@ -2618,9 +2692,10 @@ impl App {
     /// S1-E-1 phase 2: `gameMenu` is the front state (`menu.is_some() ||
     /// front.is_some()`, the mod.rs:1054 gate), `gamePaused` is S1-B-3's
     /// field, sync loads never generate (`isGeneratingOrLoadingWorld` only
-    /// covers the async loader), `screenPosition` is the view's world-px
-    /// top-left and `screenWidth/Height` the UI size the C# cull rect uses
-    /// verbatim (`Dust.cs:97-101`).
+    /// covers the async loader), `screenPosition` is the UNSCALED view origin
+    /// (`camera - screen*0.5`, zoom is not applied — `Main.cs:64278-64281`)
+    /// and `screenWidth/Height` the UI size the C# cull rect uses verbatim
+    /// (`Dust.cs:97-101`).
     pub(crate) fn spawn_ctx(&self) -> tr_core::particles::SpawnCtx {
         let (sw, sh) = self.screen_size();
         spawn_ctx_from(
@@ -2646,14 +2721,20 @@ impl App {
     /// INLINE in the draw pass (`app/frame/draw.rs`, after the layer-40
     /// icon draw — the C#'s only call site `:45062`): the field
     /// destructure there holds `renderer`, so a whole-`self` method
-    /// would conflict; the body reads the cache triple + `mouse_pos` +
-    /// `inventory[selected]` verbatim (the S1-W4-g81 seal).
+    /// would conflict. Vanilla stores `MouseScreen` under `SetZoom_Unscaled`
+    /// (`Main.cs:47756`) and compares it under `SetZoom_UI` (`:47765`), i.e.
+    /// across two spaces; the port keeps the RAW store and compares against
+    /// [`Self::hud_pointer`] (the `SetZoom_Scaled`/logical pointer) here and in
+    /// the draw, so the `Main.UIScale` factor is applied exactly as vanilla
+    /// (a13-mod-03-3).
     /// `Main.ItemIconCacheVerification` (`Main.cs:46522-46540`): while the
     /// linger runs, a non-zero mouse move decrements it, a >4 px move
     /// zeroes it, and a selected-item switch zeroes it. S1-W4-g81.
     pub(crate) fn item_icon_cache_verification(&mut self) {
         if self.item_icon_cache_time > 0 {
-            let d = (self.item_icon_cache_pos - self.mouse_pos).length();
+            // `Main.cs:47765` reads `MouseScreen` under `SetZoom_UI` — the
+            // logical pointer, not the raw winit position.
+            let d = (self.item_icon_cache_pos - self.hud_pointer()).length();
             if d != 0.0 {
                 self.item_icon_cache_time -= 1;
             }
@@ -2681,7 +2762,12 @@ impl App {
         // `RecommendedEquipmentAreaPushUp` is 610 while a Demon Heart /
         // master-mode accessory row can show (`Main.cs:2967-2977`). K10-22.
         let extra_row = crate::ui::inventory::ExtraAccessoryShow::of(self.player.as_ref()).count() > 0;
-        crate::ui::minimap::main_m_h(minimap_live, self.hud_screen_size().1, extra_row)
+        crate::ui::minimap::main_m_h_with_map_enabled(
+            self.settings.map_enabled,
+            minimap_live,
+            self.hud_screen_size().1,
+            extra_row,
+        )
     }
 
     /// `Main.UIScale` for the in-world HUD/interface space (`PlayerInput.
@@ -2699,23 +2785,29 @@ impl App {
     }
 
     /// The logical (`screen / Main.UIScale`) HUD screen — the space every
-    /// in-world HUD hit test and the scaled UI draw use.
+    /// in-world HUD hit test and the scaled UI draw use. `SetZoom_Scaled`
+    /// assigns `Main.screenWidth/Height` through an `(int)` cast
+    /// (`PlayerInput.cs:2581-2586`), so the port truncates exactly the same
+    /// way (a13-mod-03-2).
     pub(crate) fn hud_screen_size(&self) -> (f32, f32) {
         let (sw, sh) = self.screen_size();
         let s = self.hud_ui_scale();
-        (sw / s, sh / s)
+        ((sw / s) as i32 as f32, (sh / s) as i32 as f32)
     }
 
-    /// The logical HUD pointer (`PlayerInput.SetZoom_Scaled`, `:2544-2552`):
+    /// The logical HUD pointer (`PlayerInput.SetZoom_Scaled`, `:2581-2586`):
     /// `Main.UIScale` for the interface, the raw pointer for the world.
     pub(crate) fn hud_pointer(&self) -> Vec2 {
         if crate::env::mouse_pin().is_some() {
             self.mouse_pos
         } else {
-            // `PlayerInput.SetZoom_Scaled` (`:2544-2552`) divides the pointer;
-            // keep the fractional value (the float round-trip at a clamped
-            // scale loses a pixel to `int` truncation otherwise).
-            self.mouse_pos / self.hud_ui_scale()
+            // `Main.mouseX/Y = (int)(_originalMouse * scale)` — the int cast
+            // is part of the vanilla state (`PlayerInput.cs:2583-2586`).
+            let s = self.hud_ui_scale();
+            Vec2::new(
+                (self.mouse_pos.x / s) as i32 as f32,
+                (self.mouse_pos.y / s) as i32 as f32,
+            )
         }
     }
 
@@ -2912,10 +3004,13 @@ impl App {
         // The pan rows are the movement binds (`Main.cUp`..`Main.cRight`,
         // `Main.cs:67163-67166`) and nothing else: the C# has no arrow-key
         // pan (`Player.cs:24772-24793`).
+        let mouse = crate::input_map::MouseHeld {
+            left: self.mouse_down,
+            right: self.place_down,
+            back: self.mouse_back_held,
+        };
         let held = |action: crate::input_map::Action| {
-            self.keys
-                .iter()
-                .any(|k| crate::input_map::is_bound(&binds, action, *k))
+            crate::input_map::is_bound_hold(&binds, action, self.keys.iter(), mouse)
         };
         // `Player.cs:24774-24793`: each held movement row pans the map AND
         // cancels an armed pylon pan target (`PanTargetMapFullscreen =
@@ -3026,6 +3121,13 @@ impl App {
         if self.map_style == 1 {
             if let Some(m) = self.map.as_mut() {
                 ui::minimap::apply_key_zoom(zoom_in, zoom_out, &mut m.minimap_scale);
+                // `Main.cs:57031-57037`: `DrawMap` writes the clamp BACK into
+                // `Main.mapMinimapScale` on every drawn frame
+                // (`if (mapMinimapScale < 0.2) = 0.2; if (> 3) = 3;`), so the
+                // stored static saturates instead of growing unbounded. The
+                // port had only the local draw-side copy (`map.rs:1598`) with
+                // no write-back (a13-mod-04-1).
+                m.minimap_scale = ui::minimap::clamp_minimap_scale(m.minimap_scale);
                 // `:24921-24928` then the `:55523-55530` clamp.
                 if alpha_up {
                     m.minimap_alpha = map::map_key_alpha(m.minimap_alpha, true);
@@ -3375,7 +3477,31 @@ impl App {
         // including the instant-transition frames: `if (bgDelay < 0)
         // bgDelay++ else if (preferred != bgStyle) HandleBackgroundTransition
         // else if (bgDelay > 0) bgDelay--`.
-        advance_bg_style(&mut self.bg_style, &mut self.bg_delay, preferred);
+        //
+        // a13-mod-04-3: the handler is the *instant* variant. The forest
+        // stone-swap arm (`Main.cs:65791-65802`) needs the live counter
+        // (`App::bg_instant` ≈ `Main.instantBGTransitionCounter`) and the four
+        // `treeBG` slots (`World::forest_bg_styles`; `WorldGen.cs:8044-8062`
+        // maps 0→treeBG1, 10→BG2, 11→BG3, 12→BG4). The C# gate is
+        // `!gameMenu & IsForest(bgStyle) & IsForest(preferred)`, so while the
+        // in-game menu / front end is up (`App` maps `Main.gameMenu` to
+        // `menu.is_some() || front.is_some()`, see `spawn_ctx`) the arm is
+        // inert: the counter is passed as a scratch local and never written
+        // back.
+        let menu_open = self.menu.is_some() || self.front.is_some();
+        let forest_bgs = self.world.forest_bg_styles.map(i32::from);
+        let mut instant = self.bg_instant;
+        let mut scratch = 0;
+        advance_bg_style_with_instant(
+            &mut self.bg_style,
+            &mut self.bg_delay,
+            preferred,
+            if menu_open { &mut scratch } else { &mut instant },
+            forest_bgs,
+        );
+        if !menu_open {
+            self.bg_instant = instant;
+        }
         let speed = if self.bg_instant > 0 {
             // `Main.cs:64039-64044`: `instantBGTransitionCounter > 0` →
             // decrement, adopt the loaded biome immediately, speed 1.
@@ -3953,13 +4079,19 @@ impl App {
     /// `Player.GetItem`'s grid/coin/ammo portion over the port's split carry
     /// storage (G1-7): fills what fits and returns the leftover to drop.
     pub(crate) fn fill_pickup(&mut self, kind: u16, prefix: u16, count: u32) -> u32 {
-        crate::item::fill_pickup(
+        // The occupied-merge arm gates on the DESTINATION slot's favourite
+        // (`Player.CanItemSlotAcceptPickup`, `Player.cs:39615-39618`): clone
+        // the positional set so the closure does not hold `&self` while the
+        // inventory fields are borrowed mutably.
+        let favorite_slots = self.favorite_slots.clone();
+        crate::item::fill_pickup_with_favorite(
             &mut self.inventory,
             &mut self.equip.coins,
             &mut self.equip.ammo,
             kind,
             prefix,
             count,
+            |i| favorite_slots.contains(&i),
         )
     }
 
@@ -4056,18 +4188,18 @@ impl App {
         }
     }
 
-    /// `Main.GetNurseHealCost` (`Main.cs:40053-40101`): the missing life
+    /// `Main.GetNurseHealCost` (`Main.cs:41122-41170`): the missing life
     /// (`statLifeMax2 - statLife` — the EFFECTIVE max, Lifeforce included)
     /// plus the removable debuffs x100 — a slot counts when
     /// `Main.debuff[b] && buffTime > 60 && !NurseCannotRemoveDebuff[b]` —
     /// then the boss-progression ladder, the discount and the happiness
     /// adjustment. The adjustment reads the LATCHED `currentShoppingSettings.
-    /// PriceAdjustment` (`:40100`) — the talk-open latch (`Player.SetTalkNPC`,
+    /// PriceAdjustment` (`:41169`) — the talk-open latch (`Player.SetTalkNPC`,
     /// `Player.cs:4389`, the `Main.cs:42939`→`:43081` chain), NOT a fresh
     /// mood pass: mood changes between the talk and the heal do not change
     /// the price. Draw-free — the Princess head drew at the LATCH site on
     /// `NamedRngs::global()` (and the Nurse is never the Princess). The
-    /// expert x2 stays constants-off (the difficulty plumbing rides R-03-6).
+    /// expert x2 (`Main.cs:41161-41164`) rides [`App::expert_mode`].
     /// (f37's `shop_mood` latch mirrors the same value — research/68 §6's
     /// both-fields resolution; research/241 Hunk 4 names this read.)
     pub(crate) fn nurse_heal_cost(&self) -> i32 {
@@ -4080,7 +4212,7 @@ impl App {
         nurse_heal_cost_for(
             missing,
             debuffs,
-            self.shopping_settings.price_adjustment, // `Main.cs:40100` (research/241 Hunk 4)
+            self.shopping_settings.price_adjustment, // `Main.cs:41169` (research/241 Hunk 4)
             &NurseCostFlags {
                 downed_golem: w.downed_golem,
                 downed_plant_boss: w.downed_plant_boss,
@@ -4090,6 +4222,7 @@ impl App {
                 downed_boss2: w.downed_eow,
                 downed_boss1: w.downed_eoc,
                 discount_available: self.discount_available,
+                expert_mode: self.expert_mode(), // `Main.cs:41161-41164`
             },
         )
     }
@@ -4388,37 +4521,92 @@ impl App {
         true
     }
 
-    /// `Main.DoUpdate_WhilePaused` (`Main.cs:17329-17407`) — what keeps living
+    /// `Main.DoUpdate_WhilePaused` (`Main.cs:17607-17687`) — what keeps living
     /// while the in-game gate holds. The C# body, arm by arm, and where each
-    /// lives in the port (every portable arm is already event- or draw-driven,
-    /// so this shell carries no executable state of its own yet):
+    /// lives in the port:
     ///
-    /// - `WorldGen.generatingWorld` early return (`:17332`): the port has no
-    ///   generating state (sync loads, see [`App::should_update_entities`]).
+    /// - `WorldGen.generatingWorld` early return (`:17609-17612`): the port has
+    ///   no generating state (sync loads, see [`App::should_update_entities`]).
     /// - the `controlInv`/`controlCreativeMenu` edge latches → `ToggleInv`/
-    ///   `ToggleCreativeMenu` (`:17335-17362`): the port's toggle fires on the
+    ///   `ToggleCreativeMenu` (`:17613-17641`): the port's toggle fires on the
     ///   key event itself (`loop.rs::world_key`, the `cInv`/Escape route) and
     ///   nothing gates it on the pause — the C# UX (items movable while the
     ///   world is frozen) is already the port's. No creative menu exists
     ///   (deviation).
     /// - `playerInventory` → `RefreshInfoAccs`/`DoScrollingInInventory`/
-    ///   `dropItemCheck` (`:17365-17369`): no info-accessory pass (deviation);
+    ///   `dropItemCheck` (`:17643-17648`): no info-accessory pass (deviation);
     ///   the wheel scroll routes through the pointer machine's wheel event
-    ///   (S1-H-4, event-driven); the held-item drop rides the click cluster's
-    ///   trash/transfer path (event-driven).
-    /// - `head/body/legs` from `GetEffectiveArmor` (`:17370-17385`): draw-driven
+    ///   (S1-H-4, event-driven); `dropItemCheck` runs with a freshly computed
+    ///   edge ([`Self::over_ui_hud_slot`]) because the players phase's latch
+    ///   is step-gated on paused frames. The tile-target/sign arms are the
+    ///   other cross-file halves below.
+    /// - `head/body/legs` from `GetEffectiveArmor` (`:17649-17666`): draw-driven
     ///   here — `Player::update_frames`/`render_key` recompute the display rows
     ///   from the equip slots at draw time.
-    /// - `editSign`/`editChest` arms (`:17386-17397`): the port has no sign
+    /// - `editSign`/`editChest` arms (`:17667-17681`): the port has no sign
     ///   editor and the chest-rename editor is a keyboard session (event
     ///   path) — no per-frame clear to port (deviation).
     /// - `Player.tileTargetX/Y` + `LookForTileInteractions`/`ChestChangeEvents`/
-    ///   `UpdateNearbyCraftingTiles` (`:17398-17406`): the port fuses the tile
-    ///   target + interactions into `update_editing` (step-gated, so frozen
-    ///   while paused) and the crafting adjacency into the HUD draw's
-    ///   `craft::scan_adjacent` (`app/frame.rs`, draw time — live). The
-    ///   frozen-target half is a recorded deviation (Phase-3 ANALYSIS).
-    pub(crate) fn do_update_while_paused(&mut self) {}
+    ///   `UpdateNearbyCraftingTiles` (`:17682-17686`): `ChestChangeEvents` NOW
+    ///   runs here (a13-mod-05-1) — its chest open/close edge would otherwise
+    ///   never fire on a paused frame (glow clear + big-mimic check). The tile
+    ///   target + `LookForTileInteractions` stay fused into `update_editing`
+    ///   (step-gated, so frozen while paused; `editing::tile_target` is private
+    ///   and `Player` has no `tileTargetX/Y` fields — cross-file) and the
+    ///   crafting adjacency into the HUD draw's `craft::scan_adjacent` (draw
+    ///   time — live). The frozen-target half is a recorded deviation
+    ///   (Phase-3 ANALYSIS).
+    pub(crate) fn do_update_while_paused(&mut self) {
+        // `:17685`: `ChestChangeEvents()` — edge-detected on
+        // `player.chest`/`lastChest`, so a paused open/close still fires the
+        // glow-clear and the big-mimic summon check.
+        crate::chest::chest_change_events(self);
+        // `:17643-17648`: `playerInventory` → `dropItemCheck`. The players
+        // phase's edge latch (frame/world.rs) is step-gated while paused, so
+        // recompute the same `mouseRightRelease && !mouseInterface` edge here
+        // and refresh the latch, else a right-click over the live world could
+        // never throw the cursor stack while a paused inventory is open.
+        if self.inventory_open {
+            let right_click_drop =
+                self.place_down && !self.place_prev_down && !self.over_ui_hud_slot();
+            self.place_prev_down = self.place_down;
+            crate::world_sim::items::drop_item_check(self, right_click_drop);
+        }
+    }
+
+    /// `player.mouseInterface`'s stand-in (`Player.cs:5147`): the pointer is
+    /// over a drawn container surface — the grid/closed hotbar, the coin/ammo
+    /// rows, the equipment columns or the trash cell. Shared by the unpaused
+    /// `players_phase` latch (`frame/world.rs`) and [`Self::do_update_while_paused`]
+    /// (`Main.cs:17643`).
+    pub(crate) fn over_ui_hud_slot(&self) -> bool {
+        self.slot_at_mouse().is_some()
+            || self.coin_ammo_at_mouse().is_some()
+            // S1-W4-g81 residuals — the wiring radial's petal hover writes
+            // `player.mouseInterface = true` (`WiresUI.cs:499`).
+            || self.wires_radial.hovering
+            || (self.inventory_open && {
+                let (sw, sh) = self.hud_screen_size();
+                let screen = Vec2::new(sw, sh);
+                let m_h = self.main_m_h();
+                let cell = self.lookups.ui_back.map_or(52.0, |b| b.width as f32);
+                let trash_shifted = ui::inventory::chest_or_shop_ui_visible(
+                    self.open_container(),
+                    self.shop_npc.is_some(),
+                    self.crafting_open,
+                );
+                ui::inventory::equip_cell_at(
+                    self.hud_pointer(),
+                    screen,
+                    m_h,
+                    self.equip_page,
+                    cell,
+                    ui::inventory::ExtraAccessoryShow::of(self.player.as_ref()),
+                )
+                .is_some()
+                    || ui::inventory::trash_slot_at(self.hud_pointer(), trash_shifted)
+            })
+    }
 
     /// The "the world is live now" state that both world-install paths end on:
     /// the front end closes and the legacy menu hands its settings hint back.
@@ -4431,11 +4619,18 @@ impl App {
         // the resolved flags re-derive from the wall-clock date + the saved
         // force flags (the `*Forever` micro seeds, the `*ForToday` pair the
         // `.wld` carries). Draw-free; the date is the runtime seam.
+        //
+        // a17-seas-01-1: the C# runs the pair at the load HEAD
+        // (`WorldFile.cs:655-656`), BEFORE `LoadWorldFlags` reads the saved
+        // `forceXMasForToday`/`forceHalloweenForToday` (`:2360-2361`,
+        // `:2490-2491`) — so the entry derive sees the fresh-process default
+        // `false`, never the loaded force byte; the saved flags apply at the
+        // next dawn re-derive only.
         let (month, day) = tr_core::season::now_month_day();
         self.world.xmas = tr_core::season::check_xmas(
             month,
             day,
-            self.world.force_xmas_for_today,
+            false,
             self.world
                 .micro_seeds
                 .contains(tr_core::seeds::MicroSeedFlags::ENDLESS_CHRISTMAS),
@@ -4443,7 +4638,7 @@ impl App {
         self.world.halloween = tr_core::season::check_halloween(
             month,
             day,
-            self.world.force_halloween_for_today,
+            false,
             self.world
                 .micro_seeds
                 .contains(tr_core::seeds::MicroSeedFlags::ENDLESS_HALLOWEEN),
@@ -4469,6 +4664,16 @@ impl App {
         // live player (`Main.ActivePlayerFileData.Player`'s colours; the
         // wings-33/38 dust arms read them).
         self.apply_session_appearance();
+        // a04-s112-1 — `Main.expertMode` (`Main.cs:2700`) is a live world
+        // getter; the session player's buff flag mirrors it so every
+        // `player.buffs.expert_mode` arm (the aiStyle-55 spore steering, the
+        // Creeper lunge) sees Expert/Master on entry. The per-tick refresh in
+        // `world_sim::player::update_player` keeps it live across the Journey
+        // difficulty slider.
+        let expert_on_entry = self.expert_mode();
+        if let Some(p) = self.player.as_mut() {
+            p.buffs.expert_mode = expert_on_entry;
+        }
         // `Player.Spawn` (`Player.cs:37569`): `Main.instantBGTransitionCounter
         // = 10` on world entry (the C# also rescans the waterfalls with
         // `instant: true`, `Main.cs:61841`; the port's rescan reads the same
@@ -4563,12 +4768,35 @@ impl App {
             .as_ref()
             .map(|p| (p.hostile, p.team))
             .unwrap_or((false, 0));
+        // `Main.cs:43118`/`:43144`/`:43791`: while the housing page is up the
+        // NPC-heads column pushes the PVP/team icons off-screen (`num3 <=
+        // -144`) and every other page draw clears the flag. Computed live from
+        // the same housing layout the interface draw uses, so the icon pass sees
+        // the current column count (a13-mod-05-4).
+        let hide = if self.equip_page == 1 {
+            let (sw, sh) = self.hud_screen_size();
+            let base_y = ui::inventory::equip_page_base_y(
+                sh,
+                self.main_m_h(),
+                ui::inventory::ExtraAccessoryShow::of(self.player.as_ref()),
+            );
+            let cells = ui::housing::layout(
+                &ui::housing::heads_for(&self.npcs),
+                [sw, sh],
+                base_y,
+                // `ui::inventory::INVENTORY_SCALE` (private): 0.85.
+                0.85,
+            );
+            ui::housing::hide_pvp_icons(&cells, sw)
+        } else {
+            false
+        };
         crate::ui::chrome::PvpIconState {
             pvp_draw,
             // `Main.cs:2911-2919`: `ShouldTeamSelectDraw` — always inside the
             // PVP gate, else the team-based-spawns seed (not ported: false).
             team_select_draw: pvp_draw,
-            hide: self.hide_pvp_and_team_icons,
+            hide,
             hostile,
             team,
             team_cooldown: self.team_cooldown,
@@ -4602,14 +4830,15 @@ impl App {
         self.session_draft.as_ref().map_or(0, |d| d.difficulty)
     }
 
-    /// `Main.Difficulty` (`Main.cs:2702-2728`): the world GameMode (or the
-    /// creative override) plus the For-the-Worthy `getGoodWorld` bump. This is
-    /// the formula the angler turn-in inlines in `world_sim/npcs.rs`.
-    fn world_difficulty(&self) -> f32 {
+    /// `Main.Difficulty` (`Main.cs:2901-2923`): `GameDifficultyLevel.Classic`
+    /// (1.0) by default, the override as-is, Expert 2.0 / Master 3.0 for
+    /// GameMode 1/2, plus the For-the-Worthy `getGoodWorld` bump. This is the
+    /// same formula `frame/draw.rs`'s defence-counter block builds.
+    pub(crate) fn world_difficulty(&self) -> f32 {
         let base = self.game_mode_difficulty_override.unwrap_or(match self.world.game_mode {
-            1 => 1.0,
-            2 => 2.0,
-            _ => 0.0,
+            1 => 2.0,
+            2 => 3.0,
+            _ => 1.0,
         });
         base + if self
             .world
@@ -4622,14 +4851,14 @@ impl App {
         }
     }
 
-    /// `Main.expertMode` (`Main.cs:2700`): `Main.Difficulty >= Expert`.
+    /// `Main.expertMode` (`Main.cs:2899`): `Main.Difficulty >= Expert`.
     pub(crate) fn expert_mode(&self) -> bool {
-        self.world_difficulty() >= 1.0
+        self.world_difficulty() >= 2.0
     }
 
-    /// `Main.masterMode` (`Main.cs:2698`): `Main.Difficulty >= Master`.
+    /// `Main.masterMode` (`Main.cs:2898`): `Main.Difficulty >= Master`.
     pub(crate) fn master_mode(&self) -> bool {
-        self.world_difficulty() >= 2.0
+        self.world_difficulty() >= 3.0
     }
 
     /// Re-sorts `App.worlds` through the active player's Journey flag — the
@@ -4750,7 +4979,15 @@ impl App {
                         ui::world_creation_advanced::EverythingGlitch::default();
                 }
             }
-            FrontScreen::SecretSeedsList(_) => {}
+            FrontScreen::SecretSeedsList(ref mut state) => {
+                // `UIWorldCreationAdvancedSecretSeedsList.cs:41-46` builds its
+                // rows from `SecretSeedsTracker.SeedsForInterface`, i.e. the
+                // settings-persisted `"SecretSeeds"` list after
+                // `PrepareInterface` (`SecretSeedsTracker.cs:21-40`). The
+                // ctor/`OnActivate` is this hub, so the live tracker snapshot
+                // seeds here (a11-seed-01-4).
+                state.tracked = self.settings.secret_seeds.clone();
+            }
             // `UIResourcePackInfoMenu` has no `OnActivate` override — the
             // ctor's `BuildPage` (`:33-38`) is the whole setup; the pack and
             // the back target rode in from `Click_Info`.
@@ -4843,6 +5080,10 @@ impl App {
             _ => 0.0,
         };
         self.front_scroll_drag = None;
+        // a11-cs-02-5: a fresh screen's first input pass may read the restored
+        // `ViewPosition` (the singleton retention above) — the snapshot starts
+        // at the same offset the first draw will use.
+        self.front_scroll_drawn = self.front_scroll;
         // `UserInterface.SetState`'s `ResetState` (`UserInterface.cs:295-299`):
         // a button held across the switch must not read as a fresh press edge
         // on the new screen, and the next press is locked out for 200 ms.
@@ -5072,6 +5313,22 @@ impl App {
                             draft.is_special_seed_text = false;
                         }
                     }
+                    // `SecretSeed.Enable` (`WorldGen.cs:510-525`) →
+                    // `SecretSeedsTracker.AddSeedToTrack` + `Main.SaveSettings`
+                    // (`:47-55`): every seed this submit enabled joins the
+                    // persisted `"SecretSeeds"` list, so the Advanced tab's row
+                    // set keeps it after a restart (a11-seed-01-4). The typed
+                    // path and the list toggle write the same tracker.
+                    let enabled_texts = draft.secret_texts.clone();
+                    let mut tracked = false;
+                    for text in enabled_texts {
+                        tracked |= self.settings.track_secret_seed(&text);
+                    }
+                    if tracked {
+                        if let Err(e) = self.settings.save() {
+                            log::warn!("secret seed config save failed: {e}");
+                        }
+                    }
                 }
                 self.enter_front(back);
             }
@@ -5107,7 +5364,17 @@ impl App {
             // contents (`searchbar_OnSearchContentsChanged`).
             KeyboardTail::DebugCommandSearch => {
                 self.debug_commands_search = name;
-                self.debug_commands_scroll = 0.0;
+                // a13-click-03-3: the C# only re-adds the rows
+                // (`searchbar_OnSearchContentsChanged`), so the retained
+                // scrollbar view is clamped, not reset (`UIScrollbar.SetView`,
+                // `:72-78`; `UIList.Clear`, `UIList.cs:97-101`).
+                let rows = crate::ui::debug_commands::visible_commands(&self.debug_commands_search);
+                let (sw, sh) = self.hud_screen_size();
+                self.debug_commands_scroll = crate::ui::debug_commands::clamp_view(
+                    self.debug_commands_scroll,
+                    rows.len(),
+                    glam::Vec2::new(sw, sh),
+                );
                 self.front = None;
             }
             // The loadouts twin — `SubmitVirtualText` trims first
@@ -5400,6 +5667,15 @@ impl App {
         // survives `Main.LoadWorld`): the fresh `App::new` re-reads the
         // parked `.plr` and hydrates the live Player (W4-f44 SEAL).
         let play_player = self.play_player.take();
+        // a13-rng-01-2 — `Main._rngs` (`Main.cs:1393-1394`) is created once per
+        // process in `Main.Initialize()` (`:6748`) and no world-load hook
+        // clears it (`WorldGen.Hooks.OnWorldLoad`, `:6763-6769`, has no
+        // reset), so the stage streams keep their consumed positions across a
+        // swap. The fresh `App::new` would build `NamedRngs::new(world_seed)` —
+        // carry the live registry (the bare-`Main.rand` `global` stand-in
+        // included) so a swapped world is indistinguishable from a booted one
+        // for RNG state, like the C#.
+        let carried_rngs = std::mem::replace(&mut self.rngs, NamedRngs::new(0));
         // L1-9 — `Main.tileFrame`/`tileFrameCounter` (and the animator's
         // fixed-step phase) are PROCESS state: `Initialize_AlmostEverything`
         // zeroes them once at boot (`Main.cs:8393-8394`), never on a world
@@ -5451,6 +5727,9 @@ impl App {
         // The fresh manager loaded its conditions in `App::new`; re-bind its
         // `_savePath` (`AchievementManager.cs:41-55`) exactly as boot did.
         self.bind_achievements_save_path();
+        // a13-rng-01-2 — the per-process stage streams land back (the C#
+        // `Main._rngs` never restarts on a world load).
+        self.rngs = carried_rngs;
         self.window = window;
         self.gpu = gpu;
         // `audio`/`music` went into the `App::new` call above (B17).
@@ -5561,6 +5840,11 @@ impl App {
         // `WorldFile.cs:761` — the weather counter re-arm on every world
         // load (L1-7); without it frame 1 runs the cloud jump.
         cloud_field.arm_weather_counter(world.seed);
+        // a17-cld-01-2: a FRESH world carries `RandomizeWeather`'s
+        // `genRand.Next(10, 200)` roll on `World.num_clouds` (stamped by
+        // `worldgen::pipeline::reset_genvars`); seed the deck from it instead
+        // of the ctor's 200. A loaded world overwrites it below.
+        cloud_field.num_clouds = world.num_clouds.max(0);
         if world_was_loaded {
             // D5-15 — `:2142-2147`: sync numClouds + re-roll the overcast
             // countdown instead of leaving the ctor's stale 200/0.
@@ -5587,6 +5871,15 @@ impl App {
             match crate::player_file::read_player_file(path) {
                 Ok(file) => {
                     p.hydrate_from_file(&file);
+                    // a20-s06-1: the tax purse rides the CHARACTER file
+                    // (`Player.cs:55993` `newPlayer.taxMoney = fileIO.
+                    // ReadInt32()` — the read half of `:55511`'s write), while
+                    // the port's live purse is `World::tax_money`
+                    // (`tr-core/src/world.rs:910`), the field the collector's
+                    // tick (`Player.cs:24314-24329`) and the `shop` payout read.
+                    // Seed it from the played `.plr` so a reload keeps the gold
+                    // the save wrote (`saveglue.rs`'s `PlayerFileWrite`).
+                    world.tax_money = file.tax_money;
                     // The `.plr` LOOK (`Player.cs:55158` hair, `:55213`
                     // skinVariant, `:55279-55285` the seven RGB colours).
                     // `hydrate_from_file` keeps the stat block
@@ -5602,6 +5895,13 @@ impl App {
                 Err(e) => log::warn!("character load failed: {e}"),
             }
         }
+        // a15-plr07-3 — `PlayerFileData.GetPlayTime` (`IO/PlayerFileData.cs:
+        // 172-178`): `_playTime + _timer.Elapsed` while the timer runs
+        // (`StartPlayTimer` at character load). The port keeps the loaded
+        // `.plr` value as the base and an `Instant` for the live session;
+        // `saveglue.rs` writes the sum (`Player.cs:55477`).
+        let play_time_base_ticks = loaded_character.as_ref().map_or(0, |f| f.play_time_ticks);
+        let play_time_started = player.is_some().then(std::time::Instant::now);
         let mut npcs = Vec::new();
         // The town rooms (`WorldGen.TownManager`, world-file section 9): built
         // from the loaded section so the home re-validation below can consult
@@ -5609,27 +5909,11 @@ impl App {
         // store for the generated worlds — `M4-TOWN-1`'s rooms wait for their
         // own follow-up, the `.wld` store is this phase's.
         let mut town_rooms = crate::town::TownRooms::from_wld_rooms(&sections.data.town_rooms);
-        // `TR_POSE` keeps the capture scene empty — a contact-damage NPC
-        // would knock the pinned player off the furniture.
-        let spawn_npcs = !crate::env::pose_set();
-        if spawn_npcs && player.is_some() {
-            let p = player.as_ref().unwrap();
-            let xt = (p.x / TILE_PX) as i32;
-            for (i, dx) in [-20, 16, 26].iter().enumerate() {
-                let spawned = if world.day_time {
-                    Npc::spawn_slime(&world, xt + dx)
-                } else {
-                    match i {
-                        0 => Npc::spawn_zombie(&world, xt + dx),
-                        1 => Npc::spawn_eye(&world, xt + dx),
-                        _ => Npc::spawn_slime(&world, xt + dx),
-                    }
-                };
-                if let Some(n) = spawned {
-                    npcs.push(n);
-                }
-            }
-        }
+        // `Main.Initialize_Entities` allocates EMPTY NPC slots
+        // (`Main.cs:6981-6985`); vanilla spawns no hostile NPC at boot — the
+        // loaded section (`LoadNPCs`) and the spawner (`NPC.UpdateSpawn`/
+        // `SpawnNPC`) are the only entry routes. The old early-spawn block
+        // (three slimes/zombies/eyes beside the player) had no C# counterpart.
         let follow_player = player.is_some() && !crate::env::cam_set() && !crate::env::pan_set();
         let mut coins = 0u64;
         // The bestiary kill pairs, restored from the sidecar below.
@@ -5671,7 +5955,15 @@ impl App {
             }
         }
         if world_path.extension().is_some_and(|e| e == "trwld") {
-            if let Some(saved) = persist::load(&world_path) {
+            // a15-persist01-1/02-7 — the player state sidecar is
+            // character-scoped: the active `.plr` folder keys it
+            // (`Player.cs:55440-55471`); the world-adjacent file is only the
+            // file-less (no parked character) fallback.
+            let saved_state = play_player
+                .as_deref()
+                .and_then(|plr| persist::load_for_player(&world_path, plr))
+                .or_else(|| persist::load(&world_path));
+            if let Some(saved) = saved_state {
                 if let Some(p) = player.as_mut() {
                     if !player::collides_player(&world, saved.x, saved.y) {
                         p.x = saved.x;
@@ -5783,8 +6075,17 @@ impl App {
                     p.used_gummy_worm = saved.used_gummy_worm;
                     p.used_ambrosia = saved.used_ambrosia;
                     coins = saved.coins;
-                    armor_kinds = saved.armor;
-                    dye_kinds = saved.dye;
+                    // A played `.plr` owns the armour/dye rows: `Deserialize`
+                    // reads the whole 20-slot armour array + 10 dyes
+                    // (`Player.cs:55308-55339`), while this sidecar mirror
+                    // carries kinds only (`[u16; 3]`/`[u16; 10]`). Applying
+                    // it over the hydrated file would drop the prefixes and
+                    // the 17 non-vanity accessory rows (save-data loss), so
+                    // only a file-less session restores the mirror.
+                    if loaded_character.is_none() {
+                        armor_kinds = saved.armor;
+                        dye_kinds = saved.dye;
+                    }
                     // W4-f33 — the Torch God's Favor permanent unlock rides
                     // the v7 sidecar line (`Player.cs:55241-55242`): the
                     // biome torches resume with the character. The builder
@@ -5834,11 +6135,16 @@ impl App {
                 // below builds from.
                 loaded_kills = saved.kills;
             }
-            // W4-g56 — the void-vault favorites restore from the `.trvault`
+            // W4-g56 — the void-vault favorites restore from the character
             // sidecar (the `.plr` bank4-favourited rows are f44's lane; the
             // contract is in ANALYSIS). A fresh world (no sidecar) keeps the
-            // all-false default.
-            if let Some(favs) = persist::load_vault_favorites(&world_path) {
+            // all-false default. a15-persist01-2 — keyed on the active `.plr`
+            // like the player state, never the shared world file.
+            let vault_favs = play_player
+                .as_deref()
+                .and_then(|plr| persist::load_vault_favorites_for_player(&world_path, plr))
+                .or_else(|| persist::load_vault_favorites(&world_path));
+            if let Some(favs) = vault_favs {
                 if let Some(p) = player.as_mut() {
                     p.vault_favorites = favs;
                 }
@@ -5959,14 +6265,21 @@ impl App {
                 } else {
                     starter_npc_name(rec.kind, rec.name_roll)
                 };
+                // `NPC.cs:19977`/`:19992` — the starter arms that pin
+                // `townNpcVariationIndex = 1` (the anniversary Angora bunny 656,
+                // the infected Dryad) must materialise with that variant. A
+                // negative ledger value means "untouched" (the rolled 0).
+                if rec.variation >= 0 {
+                    npc.variation_index = rec.variation;
+                }
                 npcs.push(npc);
             }
             // Pre-ledger saves (and a ledger whose spawns all collided)
             // keep the vanilla-gen arrival: one homeless Guide at the spawn
             // point, which the look-for-home tick re-houses within seconds.
-            // Town-aware emptiness, not raw vec emptiness: the debug spawn
-            // block above may already have filled `npcs` with slimes, which
-            // must not suppress the starter Guide (`WorldGen.cs:19685-19897`).
+            // Town-aware emptiness, not raw vec emptiness: a roster of
+            // non-town starters (if the ledger ever carries one) must not
+            // suppress the starter Guide (`WorldGen.cs:19685-19897`).
             if !npcs
                 .iter()
                 .any(|n| n.kind.is_town_resident() || n.kind.is_town_pet())
@@ -6382,13 +6695,7 @@ impl App {
             p.chest_x = cx;
             p.chest_y = cy;
         }
-        let has_liquids = world.tiles.iter().any(|t| t.liquid > 0);
         let world_seed = world.seed;
-        // W4-f45: the event/wind restore below applies only to a `.wld` load
-        // (the flags block is that format's home); a `.trwld`'s World carries
-        // the `World::new` zeros for these fields, so its schedulers keep
-        // their own defaults.
-        let from_wld = sections.from_wld;
         let mut wind = tr_core::wind::Wind::new(world_seed as u32);
         wind.world_surface = world.world_surface;
         wind.sway_enabled = !crate::env::no_wind();
@@ -6409,15 +6716,23 @@ impl App {
         // save-time snapshot — the rain event comes back, `cloudAlpha` :=
         // `maxRaining`. The triple rode the `.trwld` v14 block (S1-J-7).
         rain.restore_saved(world.raining, world.rain_time, world.max_raining);
-        // `Main.cs:67229-67234` world-load reset: X/Y = -1, Strength = 0 —
-        // the (strength, x, y) tuples start at the reset, not (0, 0, 0)
-        // (a 0-position triple would pass the `x == -1 || y == -1` 2D gate
-        // of `LegacySoundPlayer.cs:376` differently).
+        // a17-cld-01-3 — `WorldFile.cs:2169`: the SAVED `cloudBGActive` seeds
+        // `Main.cloudBGAlpha` (1 for an active bank, else 0) before the first
+        // draw's `cloud_bg_draw_step` ramp; the `:2170` re-roll then evolves it.
+        if world_was_loaded {
+            rain.seed_cloud_bg_from_saved(world.cloud_bg_active);
+        }
+        // `Main.cs:2383-2393` static initialisers: X/Y = -1, Strength = 0 — the
+        // (strength, x, y) tuples start at the declaration values, not
+        // (0, 0, 0) (a 0-position triple would pass the `x == -1 || y == -1`
+        // 2D gate of `LegacySoundPlayer.cs:376` differently). These statics
+        // have NO world-load reset.
         let ambient_waterfall = (0.0, -1.0, -1.0);
         let ambient_lavafall = (0.0, -1.0, -1.0);
-        // `Main.cs:67235-67236` load reset; the retro-only `oldDrawWater`
-        // scan (`:57932-57936`) writes it on Retro/Trippy frames
-        // (`tr_core::retro_water`, W4-g73 closeout).
+        // The retro-only `oldDrawWater` scan (`Main.cs:59163`, called at
+        // `:59130`) writes this triple on Retro/Trippy frames
+        // (`tr_core::retro_water`, W4-g73 closeout); every other mode keeps the
+        // last value (the declaration default until the first retro frame).
         let ambient_lava = (0.0, -1.0, -1.0);
         let ambient_counter = 0.0f32;
         // `Main.atmo` starts at its surface value; recomputed per draw below.
@@ -6431,7 +6746,7 @@ impl App {
             .map(|f| f.name.clone())
             .or_else(crate::env::player_name)
             .unwrap_or_else(|| menu::random_name());
-        // `WorldGen.cs:6833-6836` (`Main.netMode == 0`): after `LoadWorld`, a
+        // `WorldGen.cs:6779-6782` (`Main.netMode == 0`): after `LoadWorld`, a
         // world whose `anglerWhoFinishedToday` already names this player has
         // today's quest marked finished; the port's SP collapse also sets
         // `angler_quest_turned_in`, which the save uses to rebuild the list, so
@@ -6458,6 +6773,12 @@ impl App {
         } else {
             let mut m = menu::Menu::new(settings.clone(), player_name.clone());
             m.connecting = join_target.is_some();
+            // `if (_needsLanguageSelect) menuMode = 1212;` (`Main.cs:10941-10944`):
+            // a config.json without a "Language" key boots into the first-run
+            // language picker (a19-settings-load-9).
+            if m.settings.needs_language_select {
+                m.page = menu::Page::LanguageInitial;
+            }
             Some(m)
         };
         let mut net_role = NetRole::Off;
@@ -6603,10 +6924,13 @@ impl App {
             // install resets the field explicitly (`netglue.rs:6889`).
             talk_npc: None,
             npc_chat_text: String::new(),
+            chat_text_override: None,
+            tracked_boss: std::cell::Cell::new(None),
+            destroyer_hb: std::cell::Cell::new(Vec2::ZERO),
             npc_chat_last_hovered: -1,
             sign_cancel_cache: String::new(),
             sign_text_blinker: ui::chest::TextBlinker::default(),
-            sign_hover: -1, // `Main.cs:67189`
+            sign_hover: -1, // `Main.cs:2231`
             sign_bubble: false,
             sign_x: 0,
             sign_y: 0,
@@ -6627,13 +6951,17 @@ impl App {
                 dust.set_wet_probe(Box::new(crate::player::wet_collision));
                 dust
             },
-            // `Main.waterStyle` starts 0 (`Main.cs:1105`'s static default);
+            // `Main.waterStyle` starts 0 (`Main.cs:1204`'s static default);
             // `DrawWaters` (`:57475`) writes it each foreground draw.
             water_style: 0,
             water_mask: None,
             targets: None,
             target_compositor: None,
-            layer_render_count: 1,
+            capture_frame_buffer: None,
+            capture_scaled_buffer: None,
+            // `Main.cs:958`: `renderCount = 99` — no layer group until the
+            // lighting phase cycle publishes one.
+            layer_render_count: 99,
             capture_light_params: None,
             scene_state: tr_core::scene::SceneState::new(),
             sandstorm: tr_core::scene::Sandstorm::new(),
@@ -6683,10 +7011,17 @@ impl App {
             shop_stock: Vec::new(),
             shop_sellback: crate::shop::SellbackHelper::default(),
             in_reforge_menu: false,
-            reforge_slot: EMPTY_SLOT,
+            // `SetPlayerDataToOutOfClassFields` (`Player.cs:55731-55736`):
+            // `_temporaryItemSlots[3]` restores to `Main.reforgeItem`. The
+            // write half (`SaveTemporaryItemSlotContents`, `:55659-55684`)
+            // stores the live reforge slot, so the pair round-trips.
+            reforge_slot: loaded_character
+                .as_ref()
+                .and_then(|f| f.temp_slots[3])
+                .map_or(EMPTY_SLOT, |(k, c, p)| plr_inventory_slot(k, c, p)),
             reforge_cooldown: 0,
             mouse_reforge: false,
-            reforge_scale: 0.8, // `Main.cs:67157`
+            reforge_scale: 0.8, // `Main.cs:2129`
             // W4-f37 — the hair window's boot state: closed, the latches
             // empty, the sliders at the −1 "seed on first draw" sentinel
             // (`Main.cs:43655-43657`), the grid at 0.
@@ -6707,7 +7042,20 @@ impl App {
             creative_powers,
             game_mode_difficulty_override: None,
             research: crate::research::ResearchTracker::default(),
-            journey: ui::journey::JourneyMenu::default(),
+            play_time_base_ticks,
+            play_time_started,
+            journey: {
+                // `SetPlayerDataToOutOfClassFields` (`Player.cs:55719-55724`):
+                // `_temporaryItemSlots[1]` restores to `Main.CreativeMenu`
+                // slot 0, the port's sacrifice slot. Slot 2 (`Main.guideItem`)
+                // has no App twin (the crafting UI passes `guide_item: None`),
+                // so it stays in the file untouched.
+                let mut j = ui::journey::JourneyMenu::default();
+                if let Some((k, c, p)) = loaded_character.as_ref().and_then(|f| f.temp_slots[1]) {
+                    j.sacrifice = plr_inventory_slot(k, c, p);
+                }
+                j
+            },
             #[cfg(feature = "debug")]
             debug_panel: tr_debug::Panel::new(),
             // The played character's `.plr` favourite bitfield hydrates
@@ -6920,6 +7268,7 @@ impl App {
                 }
                 chat
             },
+            chat_opened_frame: 0,
             achievements: {
                 // The condition states load below (the sidecar block).
                 loaded_achievements
@@ -7001,9 +7350,13 @@ impl App {
             chest_scroll_row: 0,
             chest_button_scales: [0.0; ui::chest::BUTTON_COUNT],
             chest_button_hovered: [false; ui::chest::BUTTON_COUNT],
-            // `Main.stackSplit`'s cluster — the C# statics start at 0
-            // (`Main.cs:1693-1697`); the first idle tick installs the
-            // `stackDelay` 7 (`Main.cs:61781-61807`).
+            // `Main.stackSplit`'s cluster — `stackSplit`/`quickCraftStackSplit`/
+            // `stackCounter`/`timesTriedToFastStack` start at 0
+            // (`Main.cs:1794-1800`), but `stackDelay` is declared `= 7`
+            // (`Main.cs:1802` — the field initialiser, not only the idle-frame
+            // install at `:63466-63471`). The port starts it at 0 anyway: the
+            // first `tick_stack_split` idle arm (`stack_split == 0`) re-installs
+            // 7 before any delay consumer reads it, so the zero is masked.
             stack_split: 0,
             quick_craft_stack_split: false,
             stack_delay: 0,
@@ -7034,6 +7387,7 @@ impl App {
             front_hover_hit: None,
             front_mouse_down: false,
             front_scroll: 0.0,
+            front_scroll_drawn: 0.0,
             char_select_scroll: 0.0,
             world_select_scroll: 0.0,
             front_scroll_drag: None,
@@ -7073,7 +7427,9 @@ impl App {
             net_items_dirty: false,
             net_item_last: HashMap::new(),
             net_reserved: HashMap::new(),
+            counts_as_host: false,
             net_ps_last: net::PlayerState::default(),
+    net_controls_state: net::PlayerState::default(),
             net_client_clone: crate::app::net_player_sync::ClientClone::default(),
             net_clone_items: HashMap::new(),
             net_client_counter: 0,
@@ -7095,12 +7451,12 @@ impl App {
             debug_unlock_map: 0,
             map_grab: None,
             minimap_hover: None,
+            minimap_button_flag: None,
             // `Main.mapStyle = 1` (`Main.cs:66750`); `TR_MAPSTYLE=<0|1|2>` selects
             // it for screenshots (the `TR_EQUIPPAGE` pattern; an invalid or
             // out-of-range value falls back to 1).
             map_style: crate::env::map_style(),
             team_cooldown: 0,
-            hide_pvp_and_team_icons: false,
             pvp_icons_forced: crate::env::pvp_icons(),
             // The decoded PCM cues + wave bank are world-independent: the boot
             // builds one pair and `swap_world` carries it through `mem::take`,
@@ -7108,7 +7464,14 @@ impl App {
             audio,
             music,
             autosave: 0.0,
-            mouse_item: EMPTY_SLOT,
+            // `SetPlayerDataToOutOfClassFields` (`Player.cs:55711-55718`):
+            // `_temporaryItemSlots[0]` restores to `Main.mouseItem` — the
+            // read twin of `SaveTemporaryItemSlotContents` (`:55659-55684`),
+            // so a cursor item held at save-and-quit comes back on load.
+            mouse_item: loaded_character
+                .as_ref()
+                .and_then(|f| f.temp_slots[0])
+                .map_or(EMPTY_SLOT, |(k, c, p)| plr_inventory_slot(k, c, p)),
             quick_mana_prev: false,
             quick_buff_prev: false,
             mouse_npc_index: -1,
@@ -7133,6 +7496,7 @@ impl App {
             buff_alpha: [0.4; crate::buffs::MAX_BUFFS],
             buff_removals: Vec::new(),
             focus_recipe: 0,
+            selected_recipe: None,
             craft_last_available: Vec::new(),
             craft_scroll: 0.0,
             craft_scroll_drag: None,
@@ -7178,6 +7542,13 @@ impl App {
                 // at boot so `TR_SHOT` captures the panel.
                 let mut o = crate::ui::ingame_options::IngameOptions::new();
                 o.open = crate::env::ingame_options_open();
+                // `PlayerInput.Load` (`PlayerInput.cs:780-818`) from
+                // `Main.LoadSettings` (`Main.cs:4881`): the `input
+                // profiles.json` registry hydrates at boot (a missing or
+                // malformed file keeps the `Initialize` seed).
+                if let Some(path) = crate::input_profiles::path() {
+                    let _ = o.controls.registry.load_from(&path);
+                }
                 o
             },
             world_path: world_path.clone(),
@@ -7195,8 +7566,10 @@ impl App {
             debug: crate::env::debug(),
             debug_overlay: false,
             // W4-g21 batch 2 — the F-key diagnostic toggles' boot state: the
-            // C# statics default false/0 (`Main.cs:509/:647/:991/:2085`), the
-            // release latches false (`:511/:987/:989/:2087`).
+            // C# statics default false/0 (`Main.cs:590` drawDiag, `:592`
+            // drawRelease, `:728` shouldDrawNetDiagnosticsUI, `:1074`
+            // showFrameRate, `:2267` hideUI), the release latches false
+            // (`:1070` netRelease, `:1072` frameRelease, `:2269` releaseUI).
             hide_ui: false,
             draw_diag: 0,
             net_diag: false,
@@ -7255,7 +7628,7 @@ impl App {
             debug_cache: DebugCache::default(),
             light_mode: crate::env::light_mode().unwrap_or(LightMode::Color),
             legacy_light: None,
-            // `public static byte mouseTextColor;` (`Main.cs:1683`) has no
+            // `public static byte mouseTextColor;` (`Main.cs:1784`) has no
             // initialiser, so it starts at 0 and fades in (`:18216-18224`).
             mouse_text_color: 0,
             mouse_text_color_dir: 1,
@@ -7280,7 +7653,6 @@ impl App {
             disco_style: 0,
             light_rng_seed: world_seed | 1,
             anim_time: 0.0,
-            has_liquids,
             liquids: liquids_sim,
             liquid_step: FixedStepper::new(1.0 / 60.0, 8),
             liquid_clock: tr_core::liquid_draw::LiquidAnimClock::default(),
@@ -7312,6 +7684,7 @@ impl App {
             wind,
             world_tick_step: FixedStepper::new(1.0 / 60.0, 8),
             time_step: FixedStepper::new(1.0 / 60.0, 8),
+            world_phase_step: FixedStepper::new(1.0 / 60.0, 8),
             atmo,
             scene_metrics: tr_core::scene::SceneMetrics::new(),
             ambience: {
@@ -7344,6 +7717,12 @@ impl App {
                 gore.set_texture_sizes(gore_texture_sizes);
                 gore
             },
+            // `Main._ambientWindSys` (`Main.cs:18091`): `new
+            // AmbientWindSystem()` — the parameterless `new UnifiedRandom()`
+            // field becomes the world-seeded stream (module docs).
+            ambient_wind: crate::world_sim::ambient_wind::AmbientWindSystem::new(
+                world_seed as i32,
+            ),
             entity_lights: crate::entity_lights::EntityLights::default(),
             // `Main.cs:66673-66674` — `essScale = 1f; essDir = -1;`.
             ess_scale: 1.0,
@@ -7456,18 +7835,17 @@ impl App {
             let mut rng = tr_core::UnifiedRandom::new(world_seed as i32);
             tr_core::worldgen::cave_bg::randomize_cave_backgrounds(&mut rng, 0, [0; 4])
         };
-        // a4 review P2 #1 — the native `.trwld` writer carries the clock and
-        // the seed masks but no scheduler block (`tr-core/save.rs`), so a
-        // reloaded world would otherwise keep `WorldEvents::default()` (0):
-        // the anniversary party and `cultist_delay = 86400` the creation ran
-        // before the first save would be dead. Re-derive exactly the
-        // `ResetTempsToDayTime` scheduler table from the stored seeds; a
-        // `.wld` carries its own flags block (the `from_wld` restore below),
-        // so it is left untouched there. Runs before the sandstorm/live sync
-        // so both formats read the same `World` payload.
-        if !from_wld {
-            app.world.reset_event_schedulers();
-        }
+        // `WorldFile.cs:164-179` (`SetOngoingToTemps`): the load path RESTORES
+        // the schedulers from the file's `_temp*` values — the cultist delay,
+        // the party quad + celebrant list, the lantern quad — and never
+        // re-derives them from the seed masks. The mask table
+        // (`World::reset_event_schedulers`, the port of `ResetTempsToDayTime`)
+        // runs only under `SaveNewWorld`'s `resetTime: true`
+        // (`WorldFile.cs:851-855`, `:931-934`); a freshly generated world
+        // already applies it at generation (`worldgen_job.rs` /
+        // `ui/world_creation.rs` call `reset_temps_to_day_time`). The v23
+        // `.trwld` flags block persists every scheduler field (`save.rs`
+        // writer/reader), so a load must NOT clobber it (a13-save-05-1).
         // `SetOngoingToTemps:169-172`: the sandstorm snapshot the load read out
         // of the flags block (`_tempSandstorm*`, `LoadWorldFlags:2277-2283`)
         // restores the event's live state, exactly as the rain triple above
@@ -7483,11 +7861,31 @@ impl App {
         // no RNG is drawn here.
         if app.world.slime_rain_time > 0.0 {
             let raining = app.world.raining;
-            crate::world_sim::weather::start_slime_rain(
+            // `StartSlimeRain(announce: false)` (`WorldFile.cs:783-786`): a
+            // mid-rain save must NOT re-arm the 420-tick warning
+            // (`Main.cs:66610-66614` sits inside `if (announce)`; a20-s11-2).
+            crate::world_sim::weather::start_slime_rain_announce(
                 &mut app.world,
                 raining,
+                false,
                 app.rngs.stream(crate::app::RngKey::UpdateTime),
             );
+            // a17-slm-01-7 — `StartSlimeRain`'s `Activate("Slime")` inside the
+            // load tail (`WorldFile.cs:783-786`): `GenerateSlimes` runs at the
+            // load edge instead of the first in-world update, and `was_up =
+            // true` consumes the edge so `ambience_phase` does not regenerate
+            // with the live camera. The context is the install-time camera —
+            // the C# menu-time `Main.screenPosition` is not retained in
+            // `App::new` (recorded residual in the report).
+            let (_, sh) = app.screen_size();
+            let slime_ctx = crate::slime_sky::SlimeSkyCtx {
+                screen_position_y: app.camera.y - sh * 0.5,
+                screen_height: sh,
+                max_tiles_x: app.world.width,
+                max_tiles_y: app.world.height,
+                world_surface: app.world.world_surface,
+            };
+            app.slime_sky.activate_from_load(&slime_ctx);
         }
         // The world-load liquid settle (`IO/WorldFile.cs:733-764`): the C#
         // runs `QuickWater` + `WaterCheck` + the `quickSettle` drain + a final
@@ -7522,14 +7920,26 @@ impl App {
             let load_kills = app.liquids.drain_edit_kills();
             world_sim::editing::resolve_liquid_edit_kills(&mut app, load_kills);
         }
+        // `WorldFile.cs:781` — `NPC.setFireFlyChance()` runs in the load tail
+        // (after the settle/WaterCheck above, before `Skyblock.ScanTiles()` at
+        // `:782` in the C#): the dusk-style firefly/butterfly roll every world
+        // entry makes, so `World.butterfly_chance` is never left at the ctor's
+        // 0 (which would wedge the Butterflies ambience gate open until dusk).
+        // The `UpdateTime` stream is the port's `Main.rand` stand-in, the same
+        // one `start_night_prelude` uses at each later dusk.
+        crate::world_sim::clock::set_firefly_chances(
+            &mut app.world,
+            app.rngs.stream(crate::app::RngKey::UpdateTime),
+        );
         // W4-f45 — `SetOngoingToTemps:163-176`: the cultist delay, the party
         // quad + celebrant list and the lantern quad restore the schedulers'
         // live state from the world payload (the save snapshots them in
         // `saveglue.rs::save_world`). The celebrant slots come back as the
         // file's `Main.npc` indices (the compacted-vec deviation recorded in
-        // `world_events.rs`). Both formats run this: a `.wld` carries the
-        // flags block, while a `.trwld` gets the re-derived creation values
-        // from the `reset_event_schedulers` call above (a4 review P2 #1).
+        // `world_events.rs`). Both formats run this: the `.wld` flags block and
+        // the v23 `.trwld` scheduler block carry the same fields, and the load
+        // restores them verbatim (`SetOngoingToTemps`, `WorldFile.cs:164-179`;
+        // a13-save-05-1 — no load-time re-derive from the seed masks).
         app.world_events.cultist_delay = app.world.cultist_delay;
         app.world_events.manual_party = app.world.party_manual;
         app.world_events.genuine_party = app.world.party_genuine;
@@ -7550,12 +7960,12 @@ impl App {
         // The C# write is unconditional for both formats; every native
         // `.trwld` is v23 (`save::VERSION`), so a loaded world of either
         // format applies its file value — including a genuine `0.0`. A fresh
-        // generation (`!world_was_loaded`) keeps the seeded `Wind::new`
-        // value, matching `WorldGen.RandomizeWeather` (`WorldGen.cs:7770-7779`).
-        if world_was_loaded {
-            app.wind.speed_target = app.world.wind_speed_target;
-            app.wind.speed_current = app.world.wind_speed_target;
-        }
+        // generation stamps the `RandomizeWeather` roll into the same field
+        // (`WorldGen.cs:7721-7726`; a20-s35-2), so both paths adopt it: the
+        // old `!world_was_loaded` guard kept `Wind::new`'s ±0.8 draw and threw
+        // the generation roll away.
+        app.wind.speed_target = app.world.wind_speed_target;
+        app.wind.speed_current = app.world.wind_speed_target;
         // `TR_UI=<screen>`: preset the front-end flow state for screenshots (the
         // `TR_PAGE` pattern — the plan Task 5 hook table).
         if let Some(preset) = tr_ui.as_deref().and_then(tr_ui_preset) {
@@ -7574,7 +7984,9 @@ impl App {
 /// player/map sidecars and `save::load` apply. A `.wld` is a retail file: its
 /// sections, and only its world file, are the state's home.
 pub(crate) fn is_native_trwld(path: &Path) -> bool {
-    path.extension().is_some_and(|e| e == "trwld")
+    path.extension()
+        .and_then(|e| e.to_str())
+        .is_some_and(|e| e.eq_ignore_ascii_case("trwld"))
 }
 
 /// What [`load_world`] hands [`App::new`] beside the `World`: the loaded
@@ -7642,7 +8054,7 @@ fn seeded_banner_kills(world: &World, sections: &WorldSections) -> Vec<(i32, i32
     }
 }
 
-/// `WorldGen.cs:6833-6836` (`Main.netMode == 0`): after `LoadWorld`, a world
+/// `WorldGen.cs:6779-6782` (`Main.netMode == 0`): after `LoadWorld`, a world
 /// whose `anglerWhoFinishedToday` already names this player has today's quest
 /// marked finished. The port's single-player collapse also sets
 /// `angler_quest_turned_in`, which the save uses to rebuild the name list, so
@@ -7703,6 +8115,8 @@ pub(crate) fn load_world(world_path: &Path) -> Result<(World, WorldSections)> {
     // of writing a file.
     if is_front_end_world_path(world_path) {
         let mut world = World::new(String::new(), 4200, 1200);
+        world.world_surface = 0.0;
+        world.rock_layer = 0.0;
         world.compute_column_surface();
         world.compute_chunks();
         return Ok((world, WorldSections::default()));
@@ -7720,13 +8134,21 @@ pub(crate) fn load_world(world_path: &Path) -> Result<(World, WorldSections)> {
         )
     } else {
         let mut loaded = wld::load_with_sections(&world_path)?;
-        // `LoadWorld_Version2:1786` (signs) → `:1808` (tile entities) → `:1825`
-        // (pressure plates): the world-state halves, in that order.
+        // `LoadWorld_Version2`: `LoadSigns` (`WorldFile.cs:1812`) →
+        // `LoadTileEntities` (`:1834`) → `LoadWeightedPressurePlates`
+        // (`:1843`): the world-state halves, in that order.
         tr_core::wld::sections::signs::apply_loaded(&mut loaded.world, &loaded.sections.signs);
         tr_core::wld::sections::tile_entities::apply_loaded(
             &mut loaded.world,
             &loaded.sections.tile_entities,
         );
+        // `LoadWorld_LastMinuteFixes` -> `FixAgainstExploits`
+        // (`WorldFile.cs:1890-1902`): the tile-entity holders' `maxStack`
+        // clamp and unrollable-prefix reset, the tr-app half of
+        // `Item.FixAgainstExploit` (tr-core's `on_world_loaded` runs the
+        // banned-kind arm).
+        crate::chest::fix_loaded_tile_entities(&mut loaded.world);
+        crate::chest::on_world_loaded_anchors(&mut loaded.world);
         tr_core::wld::sections::pressure_plates::apply_loaded(
             &mut loaded.world,
             &loaded.sections.pressure_plates,
@@ -7744,19 +8166,17 @@ pub(crate) fn load_world(world_path: &Path) -> Result<(World, WorldSections)> {
     };
     // The identity fallbacks the C# runs at load (W4-c43):
     // * `LoadHeader:1962-1969`: a pre-181 `.wld` (no GUID field) gets
-    //   `UniqueId = Guid.NewGuid()` — the port's clock-seeded stand-in
-    //   (`wld::stamp_created_identity`'s GUID arm). A v >= 181 `.wld` keeps
-    //   its stored GUID even when it is Guid.Empty; a pre-v18 `.trwld` has
-    //   no GUID field at all, so its zero reads as absent.
+    //   `UniqueId = Guid.NewGuid()`. That roll already happened in the
+    //   `.wld` parser (`wld`'s `new_identity_guid` arm), so a retail file
+    //   must NOT be re-rolled here — the parser's GUID is the C#'s single
+    //   `Guid.NewGuid` and a v >= 181 file keeps its stored GUID even when it
+    //   is Guid.Empty (a15-wld02-6). Only a pre-v18 `.trwld`, which has no
+    //   GUID field at all, reads as absent.
     // * `WorldFileData.GetFileData:315-318`: a file with no LastPlayed
     //   field falls back to `File.GetLastWriteTimeUtc(file)`. The port's
     //   zero stamp (a pre-v18 `.trwld`, a pre-284 `.wld`, or a never-saved
     //   world) takes the same mtime fallback.
-    let guid_absent = if sections.from_wld {
-        sections.version < 181
-    } else {
-        world.unique_id == [0u8; 16]
-    };
+    let guid_absent = !sections.from_wld && world.unique_id == [0u8; 16];
     if guid_absent {
         let mut rng = tr_core::wld::identity_rng();
         let mut guid = [0u8; 16];
@@ -8438,6 +8858,11 @@ fn build_atlas_inner(
                 .into_iter()
                 .map(dims_only)
                 .collect();
+        // K9-13: the pack icons are part of the real page too (the first build
+        // appends them); measure them in the trial as well, hoisted so the
+        // per-trial closure does not re-decode them (a19).
+        let icon_dims: Vec<tr_render::atlas::AtlasImage> =
+            crate::resource_pack::icon_images().iter().map(dims_only).collect();
         let reverted = assets::fit_bg_styles_to_atlas(
             assets::BgStyleBytes::from_world(world),
             |bg_ids| {
@@ -8458,6 +8883,7 @@ fn build_atlas_inner(
                 trial.extend(world_fixed_dims.iter().cloned());
                 trial.extend(static_sheets.iter().map(dims_only));
                 trial.push(dims_only(&font_img.0));
+                trial.extend(icon_dims.iter().cloned());
                 Atlas::packed_height(&trial, 8192)
             },
             8192,
@@ -8479,6 +8905,15 @@ fn build_atlas_inner(
             // cannot resolve `pack_icons` on an overflowing world.
             rebuilt.extend(crate::resource_pack::icon_images());
             atlas = Atlas::build_ref(&rebuilt, 8192);
+            // a19: the trial baseline is icon-accurate now, but re-check the
+            // rebuilt page layer — if the revert did not bring it under 8192,
+            // the strict-GPU bound is still blown and must be reported.
+            if atlas.page_height > 8192 {
+                log::warn!(
+                    "atlas still {} px tall after the slot-0 revert; strict 8k GPUs may refuse it",
+                    atlas.page_height
+                );
+            }
         } else {
             // B05: a single page LAYER above 8192 px is a genuine strict-GPU
             // problem; the old `rows * page_height` measurement fired this
@@ -8665,9 +9100,10 @@ pub(crate) fn log_atlas_diagnostics(atlas: &Atlas, lookups: &assets::Lookups) {
                 let mut opaque = 0;
                 for y in 0..16u32 {
                     for x in 0..16u32 {
-                        let px = rect.x + fx + x;
-                        let py = rect.y + fy + y;
-                        let i = ((py * atlas.width + px) * 4 + 3) as usize;
+                        // `pixels` is page-major with a per-page row stride; decode
+                        // through the atlas so the index uses `page_width`, not the
+                        // virtual `width` (atlas.rs:441 / 464).
+                        let i = atlas.sample_offset(rect, fx + x, fy + y) + 3;
                         if atlas.pixels[i] >= 250 {
                             opaque += 1;
                         }
@@ -8689,9 +9125,8 @@ pub(crate) fn log_atlas_diagnostics(atlas: &Atlas, lookups: &assets::Lookups) {
                 let mut opaque = 0;
                 for y in 0..16u32 {
                     for x in 0..16u32 {
-                        let px = rect.x + fx + x;
-                        let py = rect.y + fy + y;
-                        let i = ((py * atlas.width + px) * 4 + 3) as usize;
+                        // Page-major decode (atlas.rs:464), see the tile loop above.
+                        let i = atlas.sample_offset(rect, fx + x, fy + y) + 3;
                         if atlas.pixels[i] >= 250 {
                             opaque += 1;
                         }
@@ -8708,9 +9143,28 @@ pub(crate) fn log_atlas_diagnostics(atlas: &Atlas, lookups: &assets::Lookups) {
     }
 
     if let Some(path) = crate::env::atlas_dump() {
+        // `pixels` is page-major with a per-page row stride (`page_width`, NOT the
+        // virtual `width`), so assemble the layers onto the virtual grid first and
+        // save that one PNG (atlas.rs:225-234).
+        let pw = atlas.page_width as usize;
+        let ph = atlas.page_height as usize;
+        let vw = atlas.width as usize;
+        let cols = atlas.page_cols.max(1) as usize;
+        let page_stride = pw * ph * 4;
+        let mut grid = vec![0u8; vw * atlas.height as usize * 4];
+        for p in 0..atlas.page_count as usize {
+            let base = p * page_stride;
+            let col = p % cols;
+            let row = p / cols;
+            for y in 0..ph {
+                let src = base + y * pw * 4;
+                let dst = ((row * ph + y) * vw + col * pw) * 4;
+                grid[dst..dst + pw * 4].copy_from_slice(&atlas.pixels[src..src + pw * 4]);
+            }
+        }
         image::save_buffer(
             &path,
-            &atlas.pixels,
+            &grid,
             atlas.width,
             atlas.height,
             image::ColorType::Rgba8,
@@ -8818,9 +9272,46 @@ pub(crate) fn terrstaria_world() -> Result<PathBuf> {
         // The gen-time chest loot rides the save's native v7 section (S1-A-4).
         let side = save::WorldSide {
             chests: world.chests.clone(),
-            // W4-g38 C5: the gen-time starter town NPCs ride the save's
-            // native section (the SpawnStarterNPCs pass).
-            npcs: world.starter_npcs.clone(),
+            // W4-g38 C5 / a01-s64-1: the gen-time starter town NPCs ride the
+            // save's native section (the SpawnStarterNPCs pass). `World.
+            // starter_npcs` is a dead seam — the ledger the pass actually
+            // fills is `world.gen_npcs` (vanilla netIDs; `starter_npcs.rs:168`),
+            // decoded here through `kind_from_net_id` exactly as the load
+            // materialisation in [`App::new`] does. A record stores the port's
+            // internal kind id (`NpcKind::to_u16`) and the top-left position;
+            // the ledger carries `NPC.NewNPC`'s bottom-centre anchor, so shift
+            // by the kind's size. Kinds the bestiary lacks skip (same as the
+            // load path).
+            npcs: world
+                .gen_npcs
+                .iter()
+                .filter_map(|rec| {
+                    let (kind, _) = crate::npc::kind_from_net_id(rec.kind as i32)?;
+                    let (w, h) = kind.size();
+                    Some(save::NpcRecord {
+                        kind: kind.to_u16(),
+                        // `getNewNPCName`: a fixed key (the anniversary arms)
+                        // resolves through the language table, otherwise the
+                        // rolled category pick.
+                        given_name: if rec.given_name_key.is_empty() {
+                            starter_npc_name(rec.kind, rec.name_roll)
+                        } else {
+                            crate::lang::text(rec.given_name_key)
+                        },
+                        x: rec.x - w * 0.5,
+                        y: rec.y - h,
+                        // Every starter spawn is homeless (`NPC.homeless =
+                        // true` on each worldgen write; `home_x`/`home_y` are
+                        // the independent fallback, not a housed anchor).
+                        homeless: true,
+                        home_x: rec.home_x,
+                        home_y: rec.home_y,
+                        // -1 is the "untouched" sentinel; the C# `SaveNPCs`
+                        // writes 0 for a default `townNpcVariationIndex`.
+                        variation_index: rec.variation.max(0),
+                    })
+                })
+                .collect(),
             ..Default::default()
         };
         save::save(&path, &world, &side)?;
@@ -8854,19 +9345,31 @@ pub(crate) fn find_content_dir() -> Option<PathBuf> {
 /// arrive separately — `App::spawn_ctx` is the whole-App convenience).
 /// `screen` is the UI size the C# cull rect uses verbatim (`Dust.cs:97-101`)
 /// and `camera` the view's world-px centre.
+///
+/// `screen_position` is the UNSCALED origin: `Main.screenPosition =
+/// PlayerFocusedScreenPosition()` = focused − `Camera.UnscaledSize*0.5`
+/// (`Main.cs:64278-64281`) and `Camera.UnscaledSize = (Main.screenWidth,
+/// Main.screenHeight)` (`Graphics/Camera.cs:10`) restored by
+/// `PlayerInput.SetZoom_Unscaled` (`PlayerInput.cs:2559`) is NEVER divided by
+/// the zoom — the zoom lives only in `GameViewMatrix.Zoom`'s translation
+/// (`SpriteViewMatrix.cs:149-154`). So the C# dust cull rect is
+/// `camera - screen*0.5`, zoom-independent (a13-mod-03-1);
+/// `Dust.NewDust`'s rect is `Dust.cs:103`. `_zoom` is kept in the signature
+/// only for the existing call sites (every caller passes its zoom
+/// positionally) and is deliberately unused here.
 pub(crate) fn spawn_ctx_from(
     game_menu: bool,
     game_paused: bool,
     camera: Vec2,
     screen: Vec2,
-    zoom: f32,
+    _zoom: f32,
     max_dust_to_draw: i32,
 ) -> tr_core::particles::SpawnCtx {
     tr_core::particles::SpawnCtx {
         game_menu,
         game_paused,
         generating: false,
-        screen_position: camera - screen * 0.5 / zoom,
+        screen_position: camera - screen * 0.5,
         screen_size: screen,
         max_dust_to_draw,
     }
@@ -9567,7 +10070,7 @@ pub(crate) mod tr_hooks {
         assert_eq!(seeded_banner_kills(&world, &sections), vec![(1, 99)]);
     }
 
-    /// D5-1 — `WorldGen.cs:6833-6836`: the loaded `anglerWhoFinishedToday`
+    /// D5-1 — `WorldGen.cs:6779-6782`: the loaded `anglerWhoFinishedToday`
     /// list marks the quest finished for the named player; the SP collapse
     /// also sets `angler_quest_turned_in` so the next save keeps the list.
     #[test]
@@ -9589,10 +10092,10 @@ pub(crate) mod tr_hooks {
     }
 }
 
-/// `GetNurseHealCost`'s boss-progression ladder inputs (`Main.cs:40069-40088`
-/// + the discount `:40094-40096`) — the World's downed flags and the
-/// Discount Card's `discountAvailable` (R-03-5's field). The expert x2
-/// (`:40091-40093`) sits out with the difficulty plumbing (R-03-6).
+/// `GetNurseHealCost`'s boss-progression ladder inputs (`Main.cs:41133-41159`
+/// + the expert x2 `:41161-41164` + the discount `:41165-41168`) — the
+/// World's downed flags, the Discount Card's `discountAvailable` (R-03-5's
+/// field) and `Main.expertMode` (`Main.cs:2700`: `Difficulty >= Expert`).
 pub(crate) struct NurseCostFlags {
     pub downed_golem: bool,
     pub downed_plant_boss: bool,
@@ -9602,14 +10105,15 @@ pub(crate) struct NurseCostFlags {
     pub downed_boss2: bool,
     pub downed_boss1: bool,
     pub discount_available: bool,
+    pub expert_mode: bool,
 }
 
-/// `GetNurseHealCost`'s core arithmetic (`Main.cs:40054-40100`): the missing
+/// `GetNurseHealCost`'s core arithmetic (`Main.cs:41122-41170`): the missing
 /// life plus the removable debuffs x100, the if/else-if ladder (the
 /// Golem 200 ×, the Plant 150 ×, the mechs 100 ×, hardmode 60 ×, the
-/// Skeletron/Queen-Bee pair 25 ×, boss2 10 ×, boss1 3 ×), the Discount
-/// Card's `(int)((float)num * 0.8f)` truncation, then the happiness
-/// adjustment.
+/// Skeletron/Queen-Bee pair 25 ×, boss2 10 ×, boss1 3 ×), the expert x2,
+/// the Discount Card's `(int)((float)num * 0.8f)` truncation, then the
+/// happiness adjustment.
 pub(crate) fn nurse_heal_cost_for(
     missing: i32,
     debuff_count: i32,
@@ -9631,6 +10135,11 @@ pub(crate) fn nurse_heal_cost_for(
         num *= 10;
     } else if flags.downed_boss1 {
         num *= 3;
+    }
+    // `Main.cs:41161-41164`: `if (expertMode) num *= 2;` — after the ladder,
+    // before the Discount Card.
+    if flags.expert_mode {
+        num *= 2;
     }
     if flags.discount_available {
         num = (num as f32 * 0.8f32) as i32;
@@ -9719,7 +10228,7 @@ mod s1_e_18_tests {
             .map_or(0, |(v, _)| v)
     }
 
-    /// W4-g58 nurse-latch fix: `GetNurseHealCost` (`Main.cs:40100`) reads the
+    /// W4-g58 nurse-latch fix: `GetNurseHealCost` (`Main.cs:41169`) reads the
     /// LATCHED `currentShoppingSettings.PriceAdjustment` — the talk-open
     /// write (`Player.SetTalkNPC`, `Player.cs:4389`, the `Main.cs:42939`
     /// HoverOverNPCs → `:43081` chain). Mood changes BETWEEN the talk and
@@ -9866,14 +10375,6 @@ mod s1_e_18_tests {
     fn the_nurse_refusals_draw_the_dialog_rolls() {
         let _guard = crate::lang::test_lock().lock().unwrap_or_else(|e| e.into_inner());
         crate::lang::init(tr_core::localization::GameCulture::English);
-
-        }    /// W4-g21 — `NPCChatText_DoNurseHeal`'s two cues (`Main.cs:40105`,
-    /// `:40111`): sound 12 plays FIRST on every button press (even a refused
-    /// heal), sound `Item4` only inside the `BuyItem` success arm. The
-    /// Item4 case-2 pitch roll draws ONE `Next(-6,7)` on the bare-`Main.rand`
-    /// stand-in (the click runs outside every swap); the `GetRandomPitch`
-    /// NextFloat rides the audio-only `sound_style_random`.
-    fn w4_g21_the_nurse_heal_plays_the_tick_then_the_coins_cue() {
         let mut app = crate::app::flow::front_flow_tests::flow_app(None, vec![], vec![]);
         let mut player = crate::player::Player::spawn(&app.world);
         player.hp = player.max_hp / 2;
@@ -9911,21 +10412,90 @@ mod s1_e_18_tests {
         assert_eq!(app.npc_chat_text, crate::lang::dialog(55 + roll));
         assert!((56..=57).contains(&(55 + roll)), "the blood line drops");
         assert_eq!(*app.rngs.global(), twin, "two draws spent");
+    }
+
+    /// W4-g21 — `NPCChatText_DoNurseHeal`'s two cues (`Main.cs:41174`,
+    /// `:41180`): sound 12 plays FIRST on every button press (even a refused
+    /// heal), sound `Item4` only inside the `BuyItem` success arm. The
+    /// Item4 case-2 pitch roll draws ONE `Next(-6,7)` on the bare-`Main.rand`
+    /// stand-in (the click runs outside every swap); the `GetRandomPitch`
+    /// NextFloat rides the audio-only `sound_style_random`.
+    #[test]
+    fn w4_g21_the_nurse_heal_plays_the_tick_then_the_coins_cue() {
+        let _guard = crate::lang::test_lock().lock().unwrap_or_else(|e| e.into_inner());
+        crate::lang::init(tr_core::localization::GameCulture::English);
+        let mut app = crate::app::flow::front_flow_tests::flow_app(None, vec![], vec![]);
+        let mut player = crate::player::Player::spawn(&app.world);
+        player.hp = player.max_hp / 2;
+        app.player = Some(player);
+        app.npcs.push(crate::npc::Npc::new(
+            crate::npc::NpcKind::Nurse,
+            32.0,
+            100.0,
+            1,
+            0.0,
+        ));
         let cost = app.nurse_heal_cost();
         assert!(cost > 0);
-        // The refused heal: the `:40105` tick still plays, no Item4.
+        // The refused heal (`:41174`): the tick still plays, no Item4.
+        app.coins = 0;
         let before = app.audio.played_count();
-        let rng_before = app.rngs.global().clone();
+        assert!(!app.nurse_heal());
         assert_eq!(app.audio.played_count(), before + 1, "only the tick");
-        assert_eq!(*app.rngs.global(), rng_before, "no gameplay draw");
-        // The paid heal: tick + Item4, and the case-2 pitch roll advanced the
-        // bare stream by exactly one `Next(-6,7)` draw.
+        // The paid heal: the refusal's tick above + this press's tick + Item4,
+        // then HealEffect's CombatText jitters (which play NO sound,
+        // `Player.cs:4511-4518`). The Item4 case-2 pitch roll draws ONE
+        // `Next(-6,7)` (`:41180`) BEFORE the two `spawn` jitter draws
+        // (`:41181`, `CombatText.cs:88-89`).
         app.coins = cost as u64;
+        let (w, h) = {
+            let p = app.player.as_ref().unwrap();
+            (p.width, p.height)
+        };
         let mut witness = app.rngs.global().clone();
         witness.next_range(-6, 7); // `LegacySoundPlayer.cs:634`'s default arm
+        witness.next_range(-((w * 0.5) as i32), (w * 0.5) as i32 + 1);
+        witness.next_range(-((h * 0.5) as i32), (h * 0.5) as i32 + 1);
         assert!(app.nurse_heal());
-        assert_eq!(app.audio.played_count(), before + 2, "tick + Item4");
-        assert_eq!(*app.rngs.global(), witness, "one pitch draw, in order");
+        // `before` predates the REFUSED press, whose sound-12 tick also played
+        // (`SoundEngine.PlaySound(12)` is above `healCost > 0`, `Main.cs:41174`).
+        assert_eq!(
+            app.audio.played_count(),
+            before + 3,
+            "refused tick + tick + Item4"
+        );
+        assert_eq!(
+            *app.rngs.global(),
+            witness,
+            "one pitch draw then the two CombatText jitters, in order"
+        );
+    }
+
+    /// a13-mod-09-1 — `Main.GetNurseHealCost`'s expert x2
+    /// (`Main.cs:41161-41164`): `if (expertMode) num *= 2;`, applied AFTER the
+    /// boss-progression ladder and BEFORE the Discount Card's
+    /// `(int)((float)num * 0.8f)`.
+    #[test]
+    fn the_nurse_cost_applies_the_expert_double_before_the_discount() {
+        let flags = |expert_mode: bool, discount_available: bool, downed_boss1: bool| {
+            NurseCostFlags {
+                downed_golem: false,
+                downed_plant_boss: false,
+                downed_mech_any: false,
+                hard_mode: false,
+                downed_boss3_or_queen_bee: false,
+                downed_boss2: false,
+                downed_boss1,
+                discount_available,
+                expert_mode,
+            }
+        };
+        // 50 missing life + one debuff (100) = 150; expert doubles it.
+        assert_eq!(nurse_heal_cost_for(50, 1, 1.0, &flags(false, false, false)), 150);
+        assert_eq!(nurse_heal_cost_for(50, 1, 1.0, &flags(true, false, false)), 300);
+        // The order: 7 missing * the boss1 x3 = 21, expert 42, *0.8 = 33.6 →
+        // 33 (`(int)` truncation). A discount-first order would give 32.
+        assert_eq!(nurse_heal_cost_for(7, 0, 1.0, &flags(true, true, true)), 33);
     }
 }
 
@@ -9981,8 +10551,9 @@ mod w4_g86_icon_cache_tests {
         app.mouse_pos = Vec2::new(104.0, 100.0);
         app.item_icon_cache_verification();
         assert_eq!(app.item_icon_cache_time, 9);
-        // 4.01 px from the CACHE position: the >4 arm zeroes.
-        app.mouse_pos = Vec2::new(104.01, 100.0);
+        // 5 px from the CACHE position (the `SetZoom_Scaled` int cast rounds
+        // 104.99 down): the >4 arm zeroes.
+        app.mouse_pos = Vec2::new(105.0, 100.0);
         app.item_icon_cache_verification();
         assert_eq!(app.item_icon_cache_time, 0);
         // A dead linger never re-arms through verification alone.
@@ -10000,6 +10571,24 @@ mod w4_g86_icon_cache_tests {
         app.inventory[app.selected].kind = 3509; // the Copper Pickaxe
         app.item_icon_cache_verification();
         assert_eq!(app.item_icon_cache_time, 0);
+    }
+
+    /// a13-mod-03-1 (HIGH): the dust cull origin is zoom-independent — the C#
+    /// `Main.screenPosition` uses `Camera.UnscaledSize` (`Main.cs:64278-64281`,
+    /// `PlayerInput.cs:2559` restores it undivided), so `spawn_ctx_from` must
+    /// ignore its zoom argument and produce `camera - screen*0.5`.
+    #[test]
+    fn a13_mod_03_1_the_spawn_ctx_origin_is_zoom_independent() {
+        let camera = Vec2::new(1000.0, 500.0);
+        let screen = Vec2::new(1600.0, 900.0);
+        let one = spawn_ctx_from(false, false, camera, screen, 1.0, 4000);
+        let two = spawn_ctx_from(false, false, camera, screen, 2.0, 4000);
+        assert_eq!(one.screen_position, Vec2::new(200.0, 50.0));
+        assert_eq!(
+            two.screen_position, one.screen_position,
+            "zoom must not shift the unscaled cull origin"
+        );
+        assert_eq!(one.screen_size, screen);
     }
 }
 
@@ -10342,7 +10931,7 @@ mod s1_p_i44_tests {
         app.shop_mood = 0.75;
         app.discount_available = true;
         assert!(app.buy_shop_item(0));
-        assert_eq!(app.inventory[0], crate::item::EMPTY_SLOT, "drained to air");
+        assert_eq!(app.inventory[0].count, 0, "drained (the type is kept)");
     }
 
     #[test]
@@ -10356,7 +10945,7 @@ mod s1_p_i44_tests {
         p.banks[0][0] = medals(5);
         p.banks[1][7] = medals(50);
         assert!(app.buy_shop_item(0));
-        assert_eq!(app.inventory[3], crate::item::EMPTY_SLOT);
+        assert_eq!(app.inventory[3].count, 0);
         let p = app.player.as_ref().unwrap();
         assert_eq!(p.banks[0][0].count, 0, "the piggy bank paid the last 5");
         assert_eq!(p.banks[1][7].count, 50, "the safe untouched");
@@ -10571,6 +11160,39 @@ mod w4_f46_minimap_zoom_key_tests {
         assert_eq!(app.map.as_ref().unwrap().minimap_alpha, 1.0);
         // The zoom rows are untouched by the alpha keys (no cross-step).
         assert_eq!(app.map.as_ref().unwrap().minimap_scale, 1.05);
+    }
+
+    /// a13-mod-04-1 (HIGH): `Main.cs:57031-57037` — `DrawMap` ASSIGNS the
+    /// 0.2..3 clamp back into `Main.mapMinimapScale` every drawn frame, so the
+    /// stored static saturates (`if (mapMinimapScale < 0.2) = 0.2; if (> 3) =
+    /// 3;`). The style-1 key arm must write that clamp back per tick; the port
+    /// previously bounded only the local draw-side copy (`map.rs:1598`).
+    #[test]
+    fn a13_mod_04_1_the_minimap_scale_saturates_at_the_csharp_bounds() {
+        let mut app = flow_app(None, vec![], vec![]);
+        app.world = tr_core::World::new("zoomsat".into(), 260, 200);
+        app.map = Some(map::WorldMap::new(&app.world));
+        app.settings.map_enabled = true;
+        app.map_style = 1;
+        app.keys.insert(KeyCode::NumpadAdd);
+        for _ in 0..200 {
+            app.update_minimap_zoom_keys();
+        }
+        assert_eq!(
+            app.map.as_ref().unwrap().minimap_scale,
+            3.0,
+            "`:57034-57037` caps the stored scale at 3"
+        );
+        app.keys.clear();
+        app.keys.insert(KeyCode::NumpadSubtract);
+        for _ in 0..200 {
+            app.update_minimap_zoom_keys();
+        }
+        assert_eq!(
+            app.map.as_ref().unwrap().minimap_scale,
+            0.2,
+            "`:57031-57033` floors the stored scale at 0.2"
+        );
     }
 
     /// W4-f46 dup fold: the style-2 arm (`Player.cs:24930-24947`) — held

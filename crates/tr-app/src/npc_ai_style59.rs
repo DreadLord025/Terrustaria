@@ -107,7 +107,7 @@
 #![allow(dead_code)]
 
 use crate::npc::Npc;
-use crate::npc_target::{target_closest, TargetCandidate};
+use crate::npc_target::{target_closest, TargetCandidate, NO_TARGET};
 use tr_core::World;
 
 /// The type-328 `SetDefaults` row (`NPC.cs:13158-13174`), verbatim. The
@@ -261,7 +261,14 @@ pub fn ai_style59(
         }
     };
     let (cx, cy) = npc.center();
-    let p = &players[npc.target as usize];
+    // `Main.player[target]` is a fixed 256-slot array in the C#
+    // (`Main.cs:6700-6704`), so every `Main.player[target]` read is in
+    // bounds even for the `ClearTarget` sentinel 255 (the inactive
+    // dummy). The port's `players` is a slot-indexed slice that may be
+    // shorter, so a sentinel/stale `target` falls back to the same shape
+    // ([`NO_TARGET`]) instead of panicking — the `npc_target.rs`
+    // convention (`set_target_tracking_values`, `:282`).
+    let p = players.get(npc.target as usize).unwrap_or(&NO_TARGET);
     // `Entity.Center` (`Entity.cs:50-55`) — float halves of the int box.
     let pcx = p.x + p.width as f32 / 2.0;
     let pcy = p.y + p.height as f32 / 2.0;
@@ -306,7 +313,10 @@ pub fn ai_style59(
         // `:33238-33298` — the hover states.
         if carrier.ai1 == 2.0 {
             // `:33240-33243` — EncourageDespawn(10) (`NPC.cs:7249-7256`
-            // via the port's `despawn_timer`, `npc.rs`).
+            // via the port's `despawn_timer`, `npc.rs`). The call only ARMS
+            // the window: 328 is on `doesnt_despawn_to_inactivity`'s list
+            // (`NPC.cs:78784`), so `CheckActive` returns before `timeLeft--`
+            // and the window never ticks — the encouragement is inert.
             npc.encourage_despawn(10);
         }
         npc.ai[3] += 1.0;
@@ -376,7 +386,7 @@ pub fn ai_style59(
         if npc.y < carrier.top_y - 200.0 {
             target_closest(npc, world, players, true, 59, ticker);
             npc.ai[2] = 2.0;
-            let p = &players[npc.target as usize];
+            let p = players.get(npc.target as usize).unwrap_or(&NO_TARGET);
             let pcx = p.x + p.width as f32 / 2.0;
             let pcy = p.y + p.height as f32 / 2.0;
             num889 = pcx - cx;
@@ -413,7 +423,7 @@ pub fn ai_style59(
         if cx < carrier.center_x - 500.0 || cx > carrier.center_x + 500.0 {
             target_closest(npc, world, players, true, 59, ticker);
             npc.ai[2] = 5.0;
-            let p = &players[npc.target as usize];
+            let p = players.get(npc.target as usize).unwrap_or(&NO_TARGET);
             let pcx = p.x + p.width as f32 / 2.0;
             let pcy = p.y + p.height as f32 / 2.0;
             num893 = pcx - cx;
@@ -534,6 +544,35 @@ mod tests {
         assert_eq!(m.sprite_dir, -1);
     }
 
+    /// `Main.player[target]` is a fixed 256-slot array (`Main.cs:6700-6704`),
+    /// so the C# reads at `:33550`, `:33578`, `:33645`, `:33657`, `:33685`
+    /// and `:33697` never fault for any `target` 0..=254 (or the 255
+    /// sentinel). The port's `players` is a slot-indexed slice that may be
+    /// shorter — the blade's `target` is copied from the carrier
+    /// (`NPC.cs:33418`/`:33424`), so it can be any slot — and a stale /
+    /// sentinel `target` must therefore read the inactive dummy
+    /// ([`NO_TARGET`]) instead of indexing (a04-s114-2).
+    #[test]
+    fn a_target_slot_past_the_slice_reads_the_inactive_dummy() {
+        let w = air();
+        let c = carrier(1200.0, 1000.0);
+        let one = [cand(1200.0, 1100.0)];
+        // Day arm: the volley and the states touch no player; target 7 is
+        // past the one-element slice.
+        let mut n = blade(1000.0, 1000.0);
+        n.target = 7;
+        let s = ai_style59(&mut n, &w, &one, Some(&c), true, 0);
+        assert!(s.is_none());
+        assert!(n.hp > 0, "no despawn, no panic: hp {}", n.hp);
+        // An empty slice behaves the same; the night hover still ticks
+        // against the dummy's (0, 0) box.
+        let empty: &[TargetCandidate] = &[];
+        let mut m = blade(1000.0, 1000.0);
+        let _ = ai_style59(&mut m, &w, empty, Some(&c), false, 0);
+        assert!(m.hp > 0);
+        assert_eq!(m.ai[3], 1.0, "the hover clock runs (:33244)");
+    }
+
     /// `NPC.cs:33219-33232` — the volley runs only in the carrier's
     /// ai[3] == 2 state; localAI[1] increments per tick and fires on the
     /// 91st (> 90), resetting to 0. The spawn point is the CENTRE, the
@@ -619,10 +658,14 @@ mod tests {
         assert_eq!(m.ai[2], 1.0);
     }
 
-    /// `NPC.cs:33240-33243` — the fleeing carrier (ai[1] == 2) encourages
-    /// the 10-tick despawn from BOTH hover states (0 and 3), and only
+    /// `NPC.cs:33240-33243` — the fleeing carrier (ai[1] == 2) arms the
+    /// 10-tick despawn window from BOTH hover states (0 and 3), and only
     /// lowers an already-shorter window (`EncourageDespawn`,
-    /// `NPC.cs:7249-7256`).
+    /// `NPC.cs:7249-7256`). The window is INERT for 328: it is on
+    /// `doesnt_despawn_to_inactivity`'s list (`NPC.cs:78784`), so
+    /// `CheckActive` returns before `timeLeft--` and the blade never
+    /// despawns by inactivity (the same wording as `world_sim/npcs.rs`'s
+    /// style-59 spawn note). The test pins only the ARMED value.
     #[test]
     fn the_fleeing_carrier_encourages_the_despawn() {
         let w = air();

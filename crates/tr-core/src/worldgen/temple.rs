@@ -1,40 +1,41 @@
 //! The Lihzahrd temple — the M5-BIOME phase-6 seam (the faithful
-//! `LihzahrdTemple` placement search, `WorldGen.cs:15834-15926`) plus the
+//! `LihzahrdTemple` placement search, `WorldGen.cs:15922-16015`) plus the
 //! M5-TEMPLE interior port: the room walk and the brick generation
-//! (`makeTemple`, `WorldGen.cs:33440-33548` + `:34238-34462`), the jitter
-//! carve, the corridors, the shaft + door, the cleaner/widen sweeps, the
-//! altar publication, the spikes, `templePart2` (`:34464`) and the
-//! `LihzahrdAltar` re-write (`:21943`).
+//! (`makeTemple`, `WorldGen.cs:33751-34611` + `makeTemple_GenerateBricks`,
+//! `:34613-34686`), the jitter carve, the corridors, the shaft + door, the
+//! cleaner/widen sweeps, the
+//! altar publication, the spikes, `templePart2` (`:34853-35061`) and the
+//! `LihzahrdAltar` re-write (`:22141-22159`).
 //!
-//! The C# temple (`makeTemple`, `WorldGen.cs:33435-34237`): the brick shell
+//! The C# temple (`makeTemple`, `WorldGen.cs:33751-34611`): the brick shell
 //! (the Lihzahrd brick 226, the walls 87 unsafe / 112 safe) buried in the
 //! jungle cavern below the rock layer, the interior rooms carved, the altar
 //! (237) in the main room, the dart traps (137) in the walls, the chests.
 //!
 //! W4-g43 (the temple residuals round): the room-content/trap/altar
 //! placement fidelity re-verified against the C# — the painting rides
-//! `Place3x3Wall`'s 36-fold (`:44254-44292`, NOT `Place3x3`), the trap
+//! `Place3x3Wall`'s 36-fold (`:44692-44730`, NOT `Place3x3`), the trap
 //! colour draw is unconditional with the wire overrides after
-//! (`:8518-8530`, `:8590-8602`), the trap/plate writes carry the PlaceTile
-//! pre-Clear + `SquareTileFrame` tails (`:59473-59476`, `:60255-60262`),
+//! (`:8466-8478`, `:8538-8550`), the trap/plate writes carry the PlaceTile
+//! pre-Clear + `SquareTileFrame` tails (`:60070-60073`, `:60852-60858`),
 //! the plate placement gates on `SolidTile2` + the boulder floor
-//! (`Place1x1`, `:45188-45234`), the pound gate is the full `CanPoundTile`
-//! (`:80695-80743`), the buried-chest scan refuses shimmer liquid / the
-//! remix deep band / boulders (`:35906-35959`, `:57816`), the altar
+//! (`Place1x1`, `:45626-45673`), the pound gate is the full `CanPoundTile`
+//! (`:82204-82252`), the buried-chest scan refuses shimmer liquid / the
+//! remix deep band / boulders (`:36361-36364`, `:58404-58407`), the altar
 //! re-write keeps the stored wall/liquid/paint and clears the base row's
-//! half-brick (`:21954-21962`), the fallback carve is active-only
-//! (`:34036`), and the actuallyNoTraps / dualDungeons trap arms land
+//! half-brick (`:22141-22149`), the fallback carve is active-only
+//! (`:34406`), and the actuallyNoTraps / dualDungeons trap arms land
 //! (`:8351-8354`, `:8442-8446`). The drunk/FTW/remix seed branches
 //! (room counts, spike budgets, placement search) are W4-d108's scope;
 //! the chest loot draws are M5-CHEST-gen's.
 //!
 //! What publishes state: the bounds `t_left/t_right/t_top/t_bottom` = the
 //! room-union ± 10 (the C# publishes the filled extent ± 10,
-//! `:33788-33817`, published `:34231-34235`), `t_rooms` = the final walk
-//! count (`:34235`) and the altar anchor `l_altar_x/l_altar_y` = the 3×2
-//! altar's top-left (`:34000-34001`, hand-built fallback `:34038-34039`) —
-//! the fields `LihzahrdTemplePart2` (`:17701`) and `LihzahrdAltar`
-//! (`:21943`) consume.
+//! `WorldGen.cs:34138-34167`, published `:34606-34610`), `t_rooms` = the final
+//! walk count (`:34610`) and the altar anchor `l_altar_x/l_altar_y` = the 3×2
+//! altar's top-left (`:34369-34370`, hand-built fallback `:34409-34410`) —
+//! the fields `LihzahrdTemplePart2` (`:17823`) and `LihzahrdAltar`
+//! (`:22130`) consume.
 //!
 //! Deviations (ANALYSIS "Lihzahrd temple (M1.4-WGEN-6)" + "The temple
 //! residuals (W4-g43)"): the Plantera-gate (the altar needs the Plantera
@@ -59,7 +60,7 @@ pub(crate) const WALL_TEMPLE: u16 = 112;
 /// host) is on the dungeon-opposite side.
 const DUNGEON_SIDE_RIGHT: i32 = 1;
 
-/// The faithful `LihzahrdTemple` placement search (`WorldGen.cs:15834-15926`):
+/// The faithful `LihzahrdTemple` placement search (`WorldGen.cs:15922-16015`):
 /// per attempt sample `y` from `[rockLayerClamped, maxTilesY - 600)` and `x`
 /// from the dungeon-opposite reach `((NextDouble() * num3 + 0.1) *
 /// -dungeonSide + 0.5) * maxTilesX`, accept the first sample landing on
@@ -77,23 +78,23 @@ const DUNGEON_SIDE_RIGHT: i32 = 1;
 /// to it. The valve applies to the remix branch too (W4-d108): a sub-vanilla
 /// remix world takes the remix fallback arm directly.
 ///
-/// The remix branch (`:15853-15893`, W4-d108 / M5-SEED) is gated on
+/// The remix branch (`:15941-15980`, W4-d108 / M5-SEED) is gated on
 /// `remixWorldGen && !SecretSeed.noSurface.Enabled` (the port's
 /// `MicroSeedFlags::NO_SURFACE` bit): the x draw re-rolls into the surface
 /// band (not-the-bees: the dungeon-opposite `[0.2·W, 0.4·W)` — the C#'s
-/// `dungeonSide < Right` ternary at `:15857` with the port's fixed-Right
+/// `dungeonSide < Right` ternary at `:15945` with the port's fixed-Right
 /// side; otherwise `[0.2·W, 0.8·W)` re-rolled out of the middle
 /// `(0.4·W, 0.6·W)`), the y sample walks UP out of any active/walled cell
-/// to the surface line (`:15867-15871`), and acceptance takes jungle grass
+/// to the surface line (`:15955-15959`), and acceptance takes jungle grass
 /// 60 OR mud 59 with no living wood 191 / dungeon brick in the 21×21 box
-/// (`:15872-15892`), burying `10 + Next(10)` rows above the found cell.
+/// (`:15960-15980`), burying `10 + Next(10)` rows above the found cell.
 pub(crate) fn find_temple_site(
     world: &World,
     dungeon_x: i32,
     rock_layer: f64,
     rng: &mut super::Rng,
 ) -> (i32, i32) {
-    // `:15853`: `remixWorldGen && !SecretSeed.noSurface.Enabled`.
+    // `:15941`: `remixWorldGen && !SecretSeed.noSurface.Enabled`.
     let remix = world.seeds.contains(crate::seeds::SeedFlags::REMIX)
         && !world
             .micro_seeds
@@ -103,13 +104,13 @@ pub(crate) fn find_temple_site(
     // The sub-vanilla valve (see the doc comment): `num5 <= 0` means the
     // vanilla band `[(int)rockLayer, maxTilesY - 600)` has no in-world rows.
     if world.height - 600 > 0 {
-        // `:15837-15840`: the widen-stage counter, the failed-attempt counter
+        // `:15926-15929`: the widen-stage counter, the failed-attempt counter
         // and the x-reach factor.
         let mut num: i32 = 0;
         let mut num2: u64 = 0;
         let mut num3: f64 = 0.25;
         loop {
-            // `:15842-15847`: the y band (recomputed per iteration in the C#;
+            // `:15933-15938`: the y band (recomputed per iteration in the C#;
             // `(int)Main.rockLayer` truncates like `as i32`, and `num4` is
             // clamped so `Next(num4, num5)` stays a valid 1-wide band).
             let num5 = world.height - 600;
@@ -117,16 +118,16 @@ pub(crate) fn find_temple_site(
             if num4 > num5 - 1 {
                 num4 = num5 - 1;
             }
-            // `:15851`: the y draw first, then the x fraction.
+            // `:15939`: the y draw first, then the x fraction.
             let mut num6 = rng.range(num4, num5);
-            // `:15852`: the x formula — `NextDouble()` then the
+            // `:15940`: the x formula — `NextDouble()` then the
             // dungeon-opposite reach; the C# `(int)` cast truncates toward
             // zero like `as i32` (the value is positive: the reach is
             // [0.05·maxTilesX, 0.4·maxTilesX] for `dungeonSide == Right`).
             let mut num7 = (((rng.next_f64() * num3 + 0.1) * -(DUNGEON_SIDE_RIGHT as f64) + 0.5)
                 * world.width as f64) as i32;
             if remix {
-                // `:15855-15866`: the remix x re-roll. The not-the-bees arm
+                // `:15943-15954`: the remix x re-roll. The not-the-bees arm
                 // picks the dungeon-opposite band (the C#'s
                 // `dungeonSide < Right` ternary — fixed-Right here); the
                 // plain remix arm re-rolls out of the middle fifth-band.
@@ -139,7 +140,7 @@ pub(crate) fn find_temple_site(
                         num7 = rng.range((w * 0.2) as i32, (w * 0.8) as i32);
                     }
                 }
-                // `:15867-15871`: walk UP out of any active/walled cell (or
+                // `:15955-15959`: walk UP out of any active/walled cell (or
                 // below the surface line), then step one row back down. The
                 // C# indexes raw `Main.tile` here; the port's out-of-world
                 // read is air (the walk terminates at the map edge).
@@ -149,7 +150,7 @@ pub(crate) fn find_temple_site(
                     num6 -= 1;
                 }
                 num6 += 1;
-                // `:15872-15892`: accept jungle grass 60 OR mud 59, provided
+                // `:15960-15980`: accept jungle grass 60 OR mud 59, provided
                 // the ±10 box holds no living wood 191 and no dungeon brick.
                 // A refusal falls through to the widening valve below (the
                 // C# has no `continue` — the attempt counter still advances).
@@ -171,7 +172,7 @@ pub(crate) fn find_temple_site(
                     }
                     if !flag2 {
                         found = true;
-                        // `:15889`: bury `10 + Next(10)` rows above the cell.
+                        // `:15977`: bury `10 + Next(10)` rows above the cell.
                         site = (num7, num6 - (10 + rng.range(0, 10)));
                         break;
                     }
@@ -180,12 +181,12 @@ pub(crate) fn find_temple_site(
                 .tile(num7, num6)
                 .is_some_and(|t| t.active() && t.kind == 60)
             {
-                // `:15894-15899`: accept the first active jungle-grass tile.
+                // `:15983-15988`: accept the first active jungle-grass tile.
                 found = true;
                 site = (num7, num6);
                 break;
             }
-            // `:15900-15912`: the widening valve — the post-increment compare,
+            // `:15989-16001`: the widening valve — the post-increment compare,
             // then `num3 = Math.Min(0.35, num3 + 0.05)` with the overflow
             // counter giving up after 11 stages at the cap.
             let old = num2;
@@ -203,14 +204,14 @@ pub(crate) fn find_temple_site(
         }
     }
     if !found {
-        // `:15916-15917`: the fallback — the dungeon-mirrored x
+        // `:16004-16005`: the fallback — the dungeon-mirrored x
         // (`generatingDungeonPositionX` is the dungeon entrance x,
         // `DungeonCrawler.cs:352/:399`; the port's stand-in is
         // `BiomeSpans.dungeon_x`) and 100 rows below the rock layer.
         let mut x = world.width - dungeon_x;
         let mut y = rock_layer as i32 + 100;
         if world.seeds.contains(crate::seeds::SeedFlags::REMIX) {
-            // `:15920`: BOTH arms of the C#'s notTheBees ternary compute the
+            // `:16009`: BOTH arms of the C#'s notTheBees ternary compute the
             // same value (a dead copy) — `dungeonSide >= Right` picks
             // `0.3·maxTilesX`, else `0.7·maxTilesX`. Fixed-Right here.
             x = if DUNGEON_SIDE_RIGHT >= 1 {
@@ -218,7 +219,7 @@ pub(crate) fn find_temple_site(
             } else {
                 (world.width as f64 * 0.7) as i32
             };
-            // `:15921`: the surface-100 row when the surface sits at 150+,
+            // `:16010`: the surface-100 row when the surface sits at 150+,
             // else a `Next(200, (int)rockLayer)` draw.
             y = if !(world.world_surface < 150.0) {
                 world.world_surface as i32 - 100
@@ -272,7 +273,7 @@ impl Rect {
 }
 
 /// One walk room + the depth level the brick union groups it by — the C#'s
-/// `array[i]` (the rect) with `array2[i]` (the depth, `WorldGen.cs:33537`).
+/// `array[i]` (the rect) with `array2[i]` (the depth, `WorldGen.cs:33875`).
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct TempleRoom {
     pub rect: Rect,
@@ -281,7 +282,8 @@ pub(crate) struct TempleRoom {
 
 /// The per-depth `DungeonBounds` slice (`DungeonBounds.cs:21-101`): the room
 /// union at one depth level. `Inflate(amount)` (`:108-111`) moves all four
-/// edges by `± amount`; the port applies it at build time.
+/// edges by `± amount` through the clamping setters (`:61`/`:73`/`:85`/`:97`,
+/// `[10, maxTiles - 10]`); the port applies it at build time.
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct Bounds {
     pub left: i32,
@@ -290,20 +292,20 @@ pub(crate) struct Bounds {
     pub bottom: i32,
 }
 
-/// `makeTemple`'s room walk (`WorldGen.cs:33440-33548`): `num2` rooms
+/// `makeTemple`'s room walk (`WorldGen.cs:33774-33886`): `num2` rooms
 /// (`Next((int)(scale*10), (int)(scale*16))`, `scale = maxTilesX / 4200`)
 /// stepping sideways from the bury point, flipping the horizontal/vertical
 /// stagger every `Next(1, 3)` rooms and drifting downward (`num19`, the ±100
 /// ladder), each rect re-rolled until it misses every earlier room. The last
 /// room (or the first one hitting the underworld ceiling) collapses to the
 /// big altar room. Returns the rects with their depth levels — the
-/// `makeTemple_GenerateBricks` (`WorldGen.cs:34238+`) input.
+/// `makeTemple_GenerateBricks` (`WorldGen.cs:34613-34686`) input.
 ///
 /// The C# shares one `genRand` across the whole world; the port's per-pass
 /// `pass_rng` stream is the recorded deviation — the draws inside follow the
 /// C# statement order 1:1.
 ///
-/// The seed multipliers (`:33439-33450`, W4-d108 / M5-SEED): drunk ×3,
+/// The seed multipliers (`:33775-33786`, W4-d108 / M5-SEED): drunk ×3,
 /// else for-the-worthy ×3, else remix ×2 — the if/else-if chain order (a
 /// drunk+FTW world takes the FIRST ×3 once, not ×9). Draw-free: the
 /// multiplier lands between the count draw and the direction draw.
@@ -315,11 +317,11 @@ pub(crate) fn make_temple_rooms(
     y: i32,
     seeds: crate::seeds::SeedFlags,
 ) -> TempleWalk {
-    // `:33438-33452`: the room count, the first direction and the flip
+    // `:33774-33799`: the room count, the first direction and the flip
     // period. `num3` is the current direction; `num4` the per-room copy the
     // stagger flips.
     let mut num2 = rng.range((scale * 10.0) as i32, (scale * 16.0) as i32);
-    // `:33439-33450`: the seed room-count multipliers, in the C#'s
+    // `:33775-33786`: the seed room-count multipliers, in the C#'s
     // else-if order.
     if seeds.contains(crate::seeds::SeedFlags::DRUNK) {
         num2 *= 3;
@@ -339,7 +341,7 @@ pub(crate) fn make_temple_rooms(
     let mut i = 0;
     while i < num2 {
         num10 += 1;
-        // `:33478` — `num19` is declared INSIDE the room loop (reset to -10
+        // `:33818` — `num19` is declared INSIDE the room loop (reset to -10
         // every room); the old port let it accumulate across rooms.
         let mut num19 = -10;
         let mut num14 = num4;
@@ -360,10 +362,10 @@ pub(crate) fn make_temple_rooms(
             if num18 > num17 {
                 num18 = num17;
             }
-            // `:33472`: the underworld-ceiling test on the CURRENT position
+            // `:33830`: the underworld-ceiling test on the CURRENT position
             // (`UnderworldLayer` = maxTilesY - 200, passed in).
             let flag2 = num16 + 70 >= underworld_layer - 10;
-            // `:33475-33486`: the last-room resize (the altar room).
+            // `:33831-33842`: the last-room resize (the altar room).
             if i == num2 - 1 || flag2 {
                 num2 = i + 1;
                 num17 = rng.range(55, 65);
@@ -378,7 +380,7 @@ pub(crate) fn make_temple_rooms(
             if num10 > num9 {
                 num16 += rng.range(num18 + 1, num18 + 3) + num19;
                 num15 += rng.range(-5, 6);
-                // `:33508` — flip the CURRENT direction.
+                // `:33848` — flip the CURRENT direction.
                 num14 = num3 * -1;
             } else {
                 num15 += (rng.range(num17 + 1, num17 + 3) + num19) * num14;
@@ -391,12 +393,12 @@ pub(crate) fn make_temple_rooms(
                 w: num17,
                 h: num18,
             };
-            // `:33512`: the underworld trigger skips the intersection scan
+            // `:33859`: the underworld trigger skips the intersection scan
             // (the big room overlaps everything by design).
             if flag2 {
                 break;
             }
-            // `:33515-33522`: the retry loop — every earlier rect, and the
+            // `:33863-33873`: the retry loop — every earlier rect, and the
             // 1/100 downward drift (`num19` walks-wide).
             for j in 0..i as usize {
                 if rooms[j].rect.intersects(&rect) {
@@ -407,7 +409,7 @@ pub(crate) fn make_temple_rooms(
                 }
             }
         }
-        // `:33537`: the last room of the walk carries depth + 1 (in practice
+        // `:33875`: the last room of the walk carries depth + 1 (in practice
         // the shrink above already made `i == num2` unreachable — the C#
         // ternary stays verbatim).
         let depth = if i == num2 { num13 + 1 } else { num13 };
@@ -418,7 +420,7 @@ pub(crate) fn make_temple_rooms(
         }
         rooms.push(TempleRoom { rect, depth });
         num4 = num14;
-        // `:33541` — the direction persists into the next room (the old port
+        // `:33883` — the direction persists into the next room (the old port
         // kept flipping the initial direction, making later flips no-ops).
         num3 = num14;
         num7 = num15;
@@ -432,21 +434,28 @@ pub(crate) fn make_temple_rooms(
     }
 }
 
-/// `makeTemple_GenerateBricks`'s first loop (`WorldGen.cs:34244-34265`): the
+/// `makeTemple_GenerateBricks`'s first loop (`WorldGen.cs:34617-34636`): the
 /// per-depth `DungeonBounds` unions — one level per depth value that occurs,
-/// the null levels of the C#'s sparse array skipped.
-fn depth_bounds(rooms: &[TempleRoom]) -> Vec<Option<Bounds>> {
+/// the null levels of the C#'s sparse array skipped. Every edge rides the
+/// `DungeonBounds` setter clamp `[10, maxTiles - 10]` (`DungeonBounds.cs:61` /
+/// `:73` / `:85` / `:97`) — the min/max union of clamped edges is the clamp
+/// of the union, so applying it once is exact.
+fn depth_bounds(rooms: &[TempleRoom], width: i32, height: i32) -> Vec<Option<Bounds>> {
+    let max_x = (width - 10).max(10);
+    let max_y = (height - 10).max(10);
+    let clamp_x = |v: i32| v.clamp(10, max_x);
+    let clamp_y = |v: i32| v.clamp(10, max_y);
     let mut levels: Vec<Option<Bounds>> = Vec::new();
     for room in rooms {
         let idx = room.depth as usize;
         if levels.len() <= idx {
             levels.resize(idx + 1, None);
         }
-        let (left, top) = (room.rect.x, room.rect.y);
-        let (right, bottom) = (room.rect.right(), room.rect.bottom());
+        let (left, top) = (clamp_x(room.rect.x), clamp_y(room.rect.y));
+        let (right, bottom) = (clamp_x(room.rect.right()), clamp_y(room.rect.bottom()));
         levels[idx] = Some(match levels[idx] {
-            // `DungeonBounds.SetBounds` (`DungeonBounds.cs:249-256`) for the
-            // first room at the depth, `UpdateBounds` (`:285-297`) for the
+            // `DungeonBounds.SetBounds` (`DungeonBounds.cs:265-272`) for the
+            // first room at the depth, `UpdateBounds` (`:306-324`) for the
             // rest.
             None => Bounds {
                 left,
@@ -466,9 +475,9 @@ fn depth_bounds(rooms: &[TempleRoom]) -> Vec<Option<Bounds>> {
 }
 
 /// The brick write of the GenerateBricks family — the C#'s
-/// `ClearEverything(); active(true); type = 226` (`WorldGen.cs:34272-34275`,
-/// `:34366-34369`, the FillY/FillX bodies `:34404-34407`): everything
-/// resets, so the wall drops to 0.
+/// `ClearEverything(); active(true); type = 226` (`WorldGen.cs:34655-34658`,
+/// `:34756-34759`, the FillY/FillX bodies `:34800-34803` / `:34842-34845`):
+/// everything resets, so the wall drops to 0.
 fn clear_and_brick(world: &mut World, x: i32, y: i32) {
     if !in_world(world, x, y, 0) {
         return;
@@ -481,20 +490,34 @@ fn clear_and_brick(world: &mut World, x: i32, y: i32) {
     };
 }
 
-/// `makeTemple_GenerateBricks` (`WorldGen.cs:34238-34299`): the depth unions
+/// `makeTemple_GenerateBricks` (`WorldGen.cs:34613-34686`): the depth unions
 /// inflated by 10, the brick fill over each union box, then the four
 /// corner-to-corner `Line_StrictAngles` between every pair of levels
 /// (bridging the depth stagger into one shell).
 pub(crate) fn make_temple_generate_bricks(world: &mut World, rooms: &[TempleRoom]) {
-    let mut levels: Vec<Bounds> = depth_bounds(rooms)
+    let max_x = (world.width - 10).max(10);
+    let max_y = (world.height - 10).max(10);
+    let levels: Vec<Bounds> = depth_bounds(rooms, world.width, world.height)
         .into_iter()
         .flatten()
-        .map(|mut b| {
-            // `DungeonBounds.Inflate(10)` (`DungeonBounds.cs:108-111`).
-            b.left -= 10;
-            b.top -= 10;
-            b.right += 10;
-            b.bottom += 10;
+        .map(|b| {
+            // `DungeonBounds.Inflate(10)` (`DungeonBounds.cs:108-111`): the
+            // shifted edges re-enter through the clamping setters
+            // (`:61`/`:73`/`:85`/`:97`).
+            let mut b = Bounds {
+                left: (b.left - 10).clamp(10, max_x),
+                top: (b.top - 10).clamp(10, max_y),
+                right: (b.right + 10).clamp(10, max_x),
+                bottom: (b.bottom + 10).clamp(10, max_y),
+            };
+            // `CalculateHitbox` (`DungeonBounds.cs:326-338`): a degenerate box
+            // coerces to one cell, again through the clamped setters.
+            if b.right <= b.left {
+                b.right = (b.left + 1).clamp(10, max_x);
+            }
+            if b.bottom <= b.top {
+                b.bottom = (b.top + 1).clamp(10, max_y);
+            }
             b
         })
         .collect();
@@ -526,15 +549,16 @@ pub(crate) fn make_temple_generate_bricks(world: &mut World, rooms: &[TempleRoom
 }
 
 /// The squared distance — the C# compares `origin.Distance(...)` values
-/// (`Vector2.Distance`, f32); the squared compare is equivalent for the
-/// non-negative distances here.
+/// (`Vector2.Distance`, f32); the caller takes the `.sqrt()` so the compare
+/// rounds like the C#'s `MathF.Sqrt` (`WorldGen.cs:34696-34700`) instead of
+/// keeping the squared-ulp gaps.
 fn dist2(ax: f32, ay: f32, bx: f32, by: f32) -> f32 {
     let (dx, dy) = (bx - ax, by - ay);
     dx * dx + dy * dy
 }
 
 /// `makeTemple_GenerateBricks_Line_StrictAngles`
-/// (`WorldGen.cs:34301-34339`): the 500-step L-corner staircase between the
+/// (`WorldGen.cs:34688-34728`): the 500-step L-corner staircase between the
 /// two anchors, with the straight `_Line` fallback when the corner isn't
 /// reached in time (or the anchors share an axis).
 fn generate_bricks_line_strict_angles(
@@ -550,7 +574,7 @@ fn generate_bricks_line_strict_angles(
         generate_bricks_line(world, start_x, start_y, end_x, end_y, fill_left, fill_upwards);
         return;
     }
-    // `:34309-34315`: the corner origin (the opposite corner in the fill
+    // `:34695-34706`: the corner origin (the opposite corner in the fill
     // axes) and which endpoint walks to the other.
     let (ox, oy) = if fill_upwards {
         (end_x as f32, start_y as f32)
@@ -560,11 +584,11 @@ fn generate_bricks_line_strict_angles(
     let (sx, sy) = (start_x as f32, start_y as f32);
     let (ex, ey) = (end_x as f32, end_y as f32);
     let (mut vector, mut vector2) = ((sx, sy), (ex, ey));
-    if dist2(ox, oy, ex, ey) > dist2(ox, oy, sx, sy) {
+    if dist2(ox, oy, ex, ey).sqrt() > dist2(ox, oy, sx, sy).sqrt() {
         std::mem::swap(&mut vector, &mut vector2);
     }
     let mut vector3 = vector;
-    // `:34319-34320`: the per-axis step sign (never 0 — the axes differ).
+    // `:34705-34708`: the per-axis step sign (never 0 — the axes differ).
     let vector4 = (
         if vector2.0 > vector.0 { 1.0 } else { -1.0 },
         if vector2.1 > vector.1 { 1.0 } else { -1.0 },
@@ -587,7 +611,7 @@ fn generate_bricks_line_strict_angles(
     generate_bricks_line(world, corner_x, corner_y, end_x, end_y, fill_left, fill_upwards);
 }
 
-/// `makeTemple_GenerateBricks_Line` (`WorldGen.cs:34341-34380`): the
+/// `makeTemple_GenerateBricks_Line` (`WorldGen.cs:34730-34768`): the
 /// normalized walk from start to end (the 2000-step cap), a brick at every
 /// `Math.Round`'d step (banker's rounding), the FillY/FillX gap closers, and
 /// the `InWorld(x, y, 5)` guard that ends the walk at the world edge.
@@ -605,7 +629,7 @@ fn generate_bricks_line(
     if vector2 == (0.0, 0.0) {
         return;
     }
-    // `:34355-34357`: `SafeNormalize(Vector2.UnitX)` — the delta is non-zero
+    // `:34738-34740`: `SafeNormalize(Vector2.UnitX)` — the delta is non-zero
     // here, so this is the plain normalize; `num2` is the unit step length.
     let num = (vector2.0 * vector2.0 + vector2.1 * vector2.1).sqrt();
     let vector3 = (vector2.0 / num, vector2.1 / num);
@@ -636,7 +660,7 @@ fn generate_bricks_line(
     }
 }
 
-/// `makeTemple_GenerateBricks_Line_FillY` (`WorldGen.cs:34382-34421`): march
+/// `makeTemple_GenerateBricks_Line_FillY` (`WorldGen.cs:34771-34809`): march
 /// from the point to the next brick in the fill direction (300-step cap, the
 /// 10-tile edge guard) and brick the gap.
 fn generate_bricks_line_fill_y(
@@ -650,7 +674,7 @@ fn generate_bricks_line_fill_y(
         return;
     }
     let step = if fill_upwards { -1 } else { 1 };
-    // `:34394-34408`: the scan to the next brick.
+    // `:34781-34795`: the scan to the next brick.
     let mut scan = current_y + step;
     let mut num3 = 0;
     while !is_temple_brick(world, current_x, scan) {
@@ -663,7 +687,7 @@ fn generate_bricks_line_fill_y(
     if num3 >= 300 || scan <= 10 || scan >= world.height - 10 {
         return;
     }
-    // `:34413-34421`: the gap fill.
+    // `:34796-34809`: the gap fill.
     let mut write = current_y + step;
     while !is_temple_brick(world, current_x, write) {
         clear_and_brick(world, current_x, write);
@@ -674,7 +698,7 @@ fn generate_bricks_line_fill_y(
     }
 }
 
-/// `makeTemple_GenerateBricks_Line_FillX` (`WorldGen.cs:34423-34462`): the
+/// `makeTemple_GenerateBricks_Line_FillX` (`WorldGen.cs:34812-34850`): the
 /// horizontal twin of `_FillY` — the `Main.maxTilesX - 10` edge guard.
 fn generate_bricks_line_fill_x(
     world: &mut World,
@@ -710,22 +734,24 @@ fn generate_bricks_line_fill_x(
 }
 
 /// The C#'s `tile.active() && tile.type == 226` test the Fill scans use
-/// (`WorldGen.cs:34400` / `:34441`).
+/// (`WorldGen.cs:34782` / `:34823`).
 fn is_temple_brick(world: &World, x: i32, y: i32) -> bool {
     world
         .tile(x, y)
         .is_some_and(|t| t.active() && t.kind == TILE_TEMPLE_BRICK)
 }
 
-/// `WorldGen.SolidTile(i, j)` (`WorldGen.cs:70111-70133`) — no RNG; an
-/// out-of-world cell reads as the C#'s null tile (`true`). During
-/// `makeTemple` the C# `tileSolid` table sits at its defaults (162
-/// BreakableIce and 226 LihzahrdBrick both solid — nothing before the
-/// temple pass toggles them, `Main.cs:7145`), which the port's generated
-/// sets match; the temple-part-2 windows arrive with that pass.
+/// `WorldGen.SolidTile(i, j)` (`WorldGen.cs:70872-70893`) — no RNG. An
+/// out-of-world index throws in the C# and the `catch` returns `false`; only
+/// an in-range NULL slot reads `true` (`:70876-70879`), and the port's dense
+/// array has no null slot, so its only `None` case is the OOB/throw analogue
+/// and reads `false`. During `makeTemple` the C# `tileSolid` table sits at its
+/// defaults (162 BreakableIce and 226 LihzahrdBrick both solid — nothing
+/// before the temple pass toggles them, `Main.cs:7145`), which the port's
+/// generated sets match; the temple-part-2 windows arrive with that pass.
 fn solid_tile_at(world: &World, x: i32, y: i32) -> bool {
     let Some(t) = world.tile(x, y) else {
-        return true;
+        return false;
     };
     t.active()
         && td::TILE_SOLID.has(t.kind)
@@ -735,11 +761,12 @@ fn solid_tile_at(world: &World, x: i32, y: i32) -> bool {
         && (t.flags & crate::tile::FLAG_INACTIVE) == 0
 }
 
-/// `WorldGen.SolidTile2(i, j)` (`WorldGen.cs:70134-70150`): the solid-only
-/// twin (no `tileSolidTop` exclusion); an out-of-world cell reads as solid.
+/// `WorldGen.SolidTile2(i, j)` (`WorldGen.cs:71253-71268`): the solid-only
+/// twin (no `tileSolidTop` exclusion); an out-of-world cell is `false` (the C#
+/// `catch`), only an in-range null slot reads solid.
 fn solid_tile2_at(world: &World, x: i32, y: i32) -> bool {
     let Some(t) = world.tile(x, y) else {
-        return true;
+        return false;
     };
     t.active()
         && td::TILE_SOLID.has(t.kind)
@@ -748,14 +775,18 @@ fn solid_tile2_at(world: &World, x: i32, y: i32) -> bool {
         && (t.flags & crate::tile::FLAG_INACTIVE) == 0
 }
 
-/// The C#'s `SolidOrSlopedTile` (`WorldGen.cs:69985-70200`) slice the
-/// temple's floor scans use: active, solid-or-solid-top, no half brick —
-/// with the `includePlatforms = false` default the platform variants drop.
+/// The C#'s `SolidOrSlopedTile(Tile, includePlatforms = false)`
+/// (`WorldGen.cs:70745-70770`) reference form kept beside the live twin
+/// `solid_or_sloped_p2` (no caller in this file): active,
+/// `tileSolid`, not `tileSolidTop`, not `inActive` — no half-brick/slope term
+/// (the `includePlatforms` alternative never fires: the temple floors are
+/// brick).
 fn solid_or_sloped(t: &Tile) -> bool {
     t.active()
         && (t.kind as usize) < td::TILE_COUNT
-        && (td::TILE_SOLID.has(t.kind) || td::TILE_SOLID_TOP.has(t.kind))
-        && !t.half_brick()
+        && td::TILE_SOLID.has(t.kind)
+        && !td::TILE_SOLID_TOP.has(t.kind)
+        && (t.flags & crate::tile::FLAG_INACTIVE) == 0
 }
 
 /// The temple carve — `active(false); wall = 87` (`WorldGen.cs:33630-33631`
@@ -788,9 +819,9 @@ fn brick_cell(world: &mut World, x: i32, y: i32) {
 }
 
 /// The walk result the shaft and corridor steps read besides the rooms: the
-/// C#'s `num4` — the initial direction (`WorldGen.cs:33444`, never
+/// C#'s `num4` — the initial direction (`WorldGen.cs:33794`, never
 /// reassigned in the walk, so the shaft can walk its opposite) — and `num3`
-/// — the direction after the last room (`:33546`, the corridor door's
+/// — the direction after the last room (`:33883`, the corridor door's
 /// 0.2/0.8 width bias).
 #[derive(Clone, Debug)]
 pub(crate) struct TempleWalk {
@@ -914,7 +945,7 @@ fn clamp_carve_edges(
     }
 }
 
-/// `WorldGen.templePather` (`WorldGen.cs:33372-33408`): up to `Next(5, 20)`
+/// `WorldGen.templePather` (`WorldGen.cs:33685-33722`): up to `Next(5, 20)`
 /// unit steps toward the destination, carving a `[x - Next(2, 5),
 /// x + Next(2, 5))` square of unsafe wall at every step. Returns the
 /// integer position the C#'s `Vector2D` carries (the path keeps double
@@ -1055,7 +1086,7 @@ fn temple_corridors(
     }
 }
 
-/// `WorldGen.outerTempled` (`WorldGen.cs:33409-33433`): if the cell is
+/// `WorldGen.outerTempled` (`WorldGen.cs:33725-33749`): if the cell is
 /// already temple brick (active 226) or unsafe wall (87) it is left alone;
 /// otherwise the first inactive cell with wall 87 in the ± 6 square is only
 /// the *predicate* — the brick is written to the queried `(x, y)` cell
@@ -1319,7 +1350,7 @@ fn shaft_and_door(
     place_temple_door(world, num62, num63, 11, rng);
 }
 
-/// `WorldGen.templeCleaner` (`WorldGen.cs:33335-33370`): a brick with ≤ 1
+/// `WorldGen.templeCleaner` (`WorldGen.cs:33648-33683`): a brick with ≤ 1
 /// brick neighbours falls away (carve), an empty cell with exactly 3 brick
 /// neighbours becomes a brick — the shell's edge tidying.
 fn temple_cleaner(world: &mut World, x: i32, y: i32) {
@@ -1395,6 +1426,33 @@ fn temple_widen(world: &mut World, b: Bounds) {
     }
 }
 
+/// The `WorldGen.PlaceTile` pre-Clear (`WorldGen.cs:60070-60073`):
+/// `Tile.Clear(Tile | TilePaint | Slope)` (`Tile.cs:744-777`) on an INACTIVE
+/// cell — the type drops to 0, the frames and the paint/coating/slope/
+/// half-brick clear (the wall, the liquid and the wiring stay). An active cell
+/// is left alone (the `if (!tile.active())` gate).
+fn clear_anchor_tile(world: &mut World, x: i32, y: i32) {
+    if !in_world(world, x, y, 0) {
+        return;
+    }
+    let i = world.index(x, y);
+    if world.tiles[i].active() {
+        return;
+    }
+    {
+        let t = &mut world.tiles[i];
+        t.kind = 0;
+        t.flags &= !FLAG_ACTIVE;
+        t.frame_x = 0;
+        t.frame_y = 0;
+        t.set_paint(0);
+        t.flags &= !crate::tile::FLAG_FULLBRIGHT;
+        t.set_slope(0);
+        t.flags &= !crate::tile::FLAG_HALF_BRICK;
+    }
+    world.set_invisible_block(x, y, false);
+}
+
 /// `WorldGen.Place3x2`'s default path (`WorldGen.cs:52066-52195`) for the
 /// altar 237: the bounds guard, the 3×2 body must be empty, the floor solid
 /// under all three columns, then the frame write
@@ -1417,16 +1475,17 @@ fn place_altar(world: &mut World, x: i32, y: i32) -> bool {
             flag2 = false;
         }
     }
+    // `WorldGen.cs:60070-60073`: `PlaceTile` clears the anchor cell's tile data
+    // (type/frames/paint/slope/half-brick/invisible) *before* the 3×2 dispatch
+    // and its guards, so a refused attempt still leaves the anchor cleared
+    // (`makeTemple` calls `PlaceTile(x, y, 237)`, `:34361-34376`).
+    clear_anchor_tile(world, x, y);
     if !flag2 {
         return false;
     }
     for (dx, frame_x) in [(0, 0), (1, 18), (2, 36)] {
         for (dy, frame_y) in [(0, 0), (1, 18)] {
-            // `WorldGen.cs:59473-59476`: the `PlaceTile` pre-Clear ran on the
-            // single anchor cell `(x, y)` (bottom-middle of the 3×2), not the
-            // other five body cells `Place3x2` writes (`:52171-52194`).
-            let clear = dx == 1 && dy == 1;
-            brick_tile_at(world, x - 1 + dx, y - 1 + dy, frame_x, frame_y, clear);
+            brick_tile_at(world, x - 1 + dx, y - 1 + dy, frame_x, frame_y);
         }
     }
     // `PlaceTile`'s active tail (`WorldGen.cs:60255-60262`): the 226-style
@@ -1437,9 +1496,9 @@ fn place_altar(world: &mut World, x: i32, y: i32) -> bool {
 
 /// The 3×2 frame write `frameX = num2 + dx * 18`, `frameY = dy * 18`
 /// (`WorldGen.cs:52171-52194`) — inactive cells only, the wall and liquid
-/// are kept; the PlaceTile pre-Clear (`:59473-59476`) resets the paint and
-/// slope/half-brick on the empty cell before the write.
-fn brick_tile_at(world: &mut World, x: i32, y: i32, frame_x: i16, frame_y: i16, clear: bool) {
+/// are kept. The anchor cell's paint/slope/half-brick were already reset by
+/// the `PlaceTile` pre-Clear (`:60070-60073`) before the guards ran.
+fn brick_tile_at(world: &mut World, x: i32, y: i32, frame_x: i16, frame_y: i16) {
     if !in_world(world, x, y, 0) {
         return;
     }
@@ -1451,19 +1510,6 @@ fn brick_tile_at(world: &mut World, x: i32, y: i32, frame_x: i16, frame_y: i16, 
             t.flags |= FLAG_ACTIVE;
             t.frame_x = frame_x;
             t.frame_y = frame_y;
-            if clear {
-                // The `PlaceTile` pre-Clear (`:59473-59476`) only ran on the
-                // anchor cell; the other five body cells keep their stored
-                // paint/slope/half-brick (`Place3x2` writes only
-                // active/type/frameX/frameY, `:52171-52194`).
-                t.set_paint(0);
-                t.flags &= !crate::tile::FLAG_FULLBRIGHT;
-                t.set_slope(0);
-                t.flags &= !crate::tile::FLAG_HALF_BRICK;
-            }
-        }
-        if clear {
-            world.set_invisible_block(x, y, false);
         }
     }
 }
@@ -1607,10 +1653,10 @@ fn temple_spikes(world: &mut World, rooms: &[TempleRoom], b: Bounds, rng: &mut s
             let mut flag6 = false;
             if rng.range(0, 2) == 0 {
                 // The vertical spike staircase.
-                // `:34083-34087`: `num98 = 1; if (Next(2) == 0) num98 = -1`.
+                // `:34456-34462`: `num98 = 1; if (Next(2) == 0) num98 = -1`.
                 let num98 = if rng.range(0, 2) == 0 { -1 } else { 1 };
                 let mut y = num97;
-                // `WorldGen.cs:34088` — `for (; !Main.tile[num96, num97].active();
+                // `WorldGen.cs:34463-34465` — `for (; !Main.tile[num96, num97].active();
                 // num97 += num98)`. Vanilla's temple rooms are always enclosed, so
                 // the scan hits a floor. A sub-vanilla world can open a room onto
                 // the edge; `world.tile` returns `None` there, so the old
@@ -1681,10 +1727,10 @@ fn temple_spikes(world: &mut World, rooms: &[TempleRoom], b: Bounds, rng: &mut s
                 }
             } else {
                 // The horizontal spike staircase.
-                // `:34154-34158`: the same `num105 = 1; if (Next(2) == 0) -1`.
+                // `:34529-34533`: the same `num105 = 1; if (Next(2) == 0) -1`.
                 let num105 = if rng.range(0, 2) == 0 { -1 } else { 1 };
                 let mut x = num96;
-                // `WorldGen.cs:34159` — the same unbounded `for` scan sideways.
+                // `WorldGen.cs:34534-34536` — the same unbounded `for` scan sideways.
                 // Stop at the world edge; a room that opens to the boundary has
                 // no enclosing wall and would otherwise overflow `x` (W7-hang).
                 while world.tile(x, num97).is_some_and(|t| !t.active()) {
@@ -1798,7 +1844,7 @@ fn spike_cell(world: &mut World, x: i32, y: i32) {
     t.flags |= FLAG_ACTIVE;
 }
 
-// --- the temple-part-2 family (`LihzahrdTemplePart2`, WorldGen.cs:34464+) ---
+// --- the temple-part-2 family (`LihzahrdTemplePart2`, WorldGen.cs:34853+) ---
 
 /// The pass wrapper's `tileSolid` window (`WorldGen.cs:17705-17706`): the
 /// whole step runs with 162 BreakableIce non-solid and 226 LihzahrdBrick
@@ -1809,13 +1855,14 @@ fn spike_cell(world: &mut World, x: i32, y: i32) {
 /// table, so the window rides on the predicates.
 fn solid_p2(world: &World, x: i32, y: i32, spike_solid: bool) -> bool {
     let Some(t) = world.tile(x, y) else {
-        // The C#'s null tile reads solid (`:70116`).
-        return true;
+        // The C# `SolidTile(int, int)` throws out of range and the `catch`
+        // returns false (`:70889-70892`).
+        return false;
     };
     solid_tile_p2(t, spike_solid)
 }
 
-/// `WorldGen.SolidTile(Tile)` (`WorldGen.cs:70111-70133`) under the
+/// `WorldGen.SolidTile(Tile)` (`WorldGen.cs:70872-70893`) under the
 /// temple-part-2 window.
 fn solid_tile_p2(t: &Tile, spike_solid: bool) -> bool {
     if t.kind == 162 {
@@ -1832,10 +1879,11 @@ fn solid_tile_p2(t: &Tile, spike_solid: bool) -> bool {
         && (t.flags & crate::tile::FLAG_INACTIVE) == 0
 }
 
-/// `WorldGen.SolidTile2(Tile)` (`WorldGen.cs:70134-70150`) under the window.
+/// `WorldGen.SolidTile2(Tile)` (`WorldGen.cs:71253-71268`) under the window.
 fn solid_tile2_p2(world: &World, x: i32, y: i32, spike_solid: bool) -> bool {
     let Some(t) = world.tile(x, y) else {
-        return true;
+        // The `SolidTile2(int, int)` `catch` returns false (`:71265-71267`).
+        return false;
     };
     if t.kind == 162 {
         return false;
@@ -1851,7 +1899,7 @@ fn solid_tile2_p2(world: &World, x: i32, y: i32, spike_solid: bool) -> bool {
 }
 
 /// `WorldGen.SolidOrSlopedTile(Tile, includePlatforms = false)`
-/// (`WorldGen.cs:69985-70200`) under the window: active, `tileSolid`, not
+/// (`WorldGen.cs:70745-70770`) under the window: active, `tileSolid`, not
 /// `tileSolidTop` (the `includePlatforms` alternative never fires — the
 /// temple floors are brick).
 fn solid_or_sloped_p2(world: &World, x: i32, y: i32, spike_solid: bool) -> bool {
@@ -2012,7 +2060,7 @@ fn add_wire_from_point_to_point(world: &mut World, x: i32, y: i32, x2: i32, y2: 
 /// (`WorldGen.cs:59750-59755`): `active(true); type = 137;
 /// frameY = 18 * style`. Frame-important (`Main.cs:7431`), so the stored
 /// frames stand. The branch does NOT write frameX: the pre-branch Clear
-/// (`:59473-59476`) only runs on an INACTIVE cell, so an overwrite of an
+/// (`:60070-60073`) only runs on an INACTIVE cell, so an overwrite of an
 /// active frame-important tile keeps its old frameX (the C# quirk — the
 /// column runs' second write keeps the first style's +18 flip).
 fn place_trap_tile(world: &mut World, x: i32, y: i32, style: i32) {
@@ -2022,22 +2070,15 @@ fn place_trap_tile(world: &mut World, x: i32, y: i32, style: i32) {
     let i = world.index(x, y);
     if !world.tiles[i].active() {
         // `Tile.Clear(Tile | TilePaint | Slope)` (`Tile.cs:744-777`): the
-        // frames reset, the paint/coating and the slope/half-brick clear
+        // type/frames reset, the paint/coating and the slope/half-brick clear
         // (the wall, the liquid and the wiring stay).
-        let t = &mut world.tiles[i];
-        t.frame_x = 0;
-        t.frame_y = 0;
-        t.set_paint(0);
-        t.flags &= !crate::tile::FLAG_FULLBRIGHT;
-        t.set_slope(0);
-        t.flags &= !crate::tile::FLAG_HALF_BRICK;
-        world.set_invisible_block(x, y, false);
+        clear_anchor_tile(world, x, y);
     }
     let t = &mut world.tiles[i];
     t.flags |= FLAG_ACTIVE;
     t.kind = 137;
     t.frame_y = (18 * style) as i16;
-    // `PlaceTile`'s active tail (`:60255-60262`): 137 is not a wall-truncator,
+    // `PlaceTile`'s active tail (`:60852-60858`): 137 is not a wall-truncator,
     // then `SquareTileFrame` — the framer keeps the stored 137 frames.
     crate::edit::square_tile_frame_gen_legacy(world, x, y);
 }
@@ -2045,28 +2086,22 @@ fn place_trap_tile(world: &mut World, x: i32, y: i32, style: i32) {
 /// The pressure-plate write — `PlaceTile(x, y, 135, forced: true, style)`
 /// → `Place1x1` (`WorldGen.cs:45188-45234`, the default arm `:45230-45232`):
 /// `InWorld(x, y, 2)`, `SolidTile2` floor, the target cell empty; then the
-/// pre-branch Clear (`:59473-59476`, the cell is empty here) and
+/// pre-branch Clear (`:60070-60073`, the cell is empty here) and
 /// `frameY = 18 * style`, `frameX` 0. `forced: true` skips the outer
 /// EmptyTile gate but NOT Place1x1's own empty + floor checks. The
 /// mechanism-over-boulder guard (`:45214`) is ported verbatim — 135 is not
 /// in `IsAMechanism` (`TileID.cs:184`), so its boulder term never fires.
 fn place_plate_tile(world: &mut World, x: i32, y: i32, style: i32, spike_solid: bool) {
     // `PlaceTile`'s outer bounds (`:59354`, fluff 0), then the pre-branch
-    // Clear on an inactive cell (`:59473-59476`) — it runs BEFORE Place1x1's
+    // Clear on an inactive cell (`:60070-60073`) — it runs BEFORE Place1x1's
     // own guards, so a refused placement still clears the stored frames.
     if !in_world(world, x, y, 0) {
         return;
     }
     let i = world.index(x, y);
     if !world.tiles[i].active() {
-        let t = &mut world.tiles[i];
-        t.frame_x = 0;
-        t.frame_y = 0;
-        t.set_paint(0);
-        t.flags &= !crate::tile::FLAG_FULLBRIGHT;
-        t.set_slope(0);
-        t.flags &= !crate::tile::FLAG_HALF_BRICK;
-        world.set_invisible_block(x, y, false);
+        // `Tile.Clear(Tile | TilePaint | Slope)` (`Tile.cs:744-777`).
+        clear_anchor_tile(world, x, y);
     }
     // `Place1x1`'s guards (`:45190-45214`). The mechanism-over-boulder
     // guard (`:45214`) reads `(type < 0 || !IsAMechanism[type] || ...)` —
@@ -2120,6 +2155,8 @@ fn place_workbench(
     {
         return false;
     }
+    // `PlaceTile`'s pre-Clear (`WorldGen.cs:60070-60073`) on the anchor cell.
+    clear_anchor_tile(world, x, y);
     for col in 0..2 {
         if !in_world(world, x + col, y, 0) {
             return false;
@@ -2164,6 +2201,8 @@ fn place_table(
     if !ok {
         return false;
     }
+    // `PlaceTile`'s pre-Clear (`WorldGen.cs:60070-60073`) on the anchor cell.
+    clear_anchor_tile(world, x, y);
     for col in 0..3 {
         for row in 0..2 {
             let (px, py) = (x - 1 + col, y - 1 + row);
@@ -2196,6 +2235,8 @@ fn place_chair(world: &mut World, x: i32, y: i32, style: i32) -> bool {
     if world.tile(x, y - 1).is_some_and(|t| t.active()) {
         return false;
     }
+    // `PlaceTile`'s pre-Clear (`WorldGen.cs:60070-60073`) on the anchor cell.
+    clear_anchor_tile(world, x, y);
     for row in 0..2 {
         if !in_world(world, x, y - 1 + row, 0) {
             return false;
@@ -2253,6 +2294,8 @@ fn place_statue(
     if !ok {
         return false;
     }
+    // `PlaceTile`'s pre-Clear (`WorldGen.cs:60070-60073`) on the anchor cell.
+    clear_anchor_tile(world, x, y);
     for row in 0..num3 {
         for col in 0..2 {
             let (px, py) = (x + col, y - num3 + 1 + row);
@@ -2271,7 +2314,7 @@ fn place_statue(
     true
 }
 
-/// `WorldGen.Place3x3Wall` (`WorldGen.cs:44254-44292`) for the temple
+/// `WorldGen.Place3x3Wall` (`WorldGen.cs:44692-44730`) for the temple
 /// painting 240 style 88: the 3×3 body at `(x-1, y-1)` must be empty AND
 /// walled (`wall != 0` — the temple's unsafe wall 87 qualifies), then the
 /// style folds by 36 into sheet rows (`num3`), writing
@@ -2289,6 +2332,9 @@ fn place_painting(world: &mut World, x: i32, y: i32, style: i32) -> bool {
             }
         }
     }
+    // `PlaceTile`'s pre-Clear (`WorldGen.cs:60070-60073`) on the anchor cell
+    // (the 3×3's bottom-centre, `(x, y)`).
+    clear_anchor_tile(world, x, y);
     // `:44274-44281`: the style/row fold (style 88 → row 2, style 16).
     let mut style = style;
     let mut num3 = 0;
@@ -2378,11 +2424,13 @@ pub(crate) fn place_buried_chest(world: &mut World, x: i32, y: i32, not_near: bo
 }
 
 /// `WorldGen.AddBuriedChest`'s placement half for the temple call
-/// (`mainItem 1293, style 16, trySlope false, chestTileType 21`) — now a
-/// thin wrapper over the shared port (`structures.rs`, W4-c33): the
-/// temple-part-2 window keeps 162 non-solid (`ice_solid = false`) and the
-/// caller's spike bit rides through. The placement draws no rng on the
-/// classic path; the temple's stocking stays with M5-CHEST-gen (no hook).
+/// (`mainItem 1293, style 16, trySlope false, chestTileType 21`) — a thin
+/// wrapper over the shared port (`structures.rs`, W4-c33): the temple-part-2
+/// window keeps 162 non-solid (`ice_solid = false`) and the caller's spike
+/// bit rides through. `stock` is the pass's `ChestStockHook` (the 1293 Power
+/// Cell row, `WorldGen.cs:34892-34898`); the shared half creates the
+/// `Chest.CreateChest` record and draws its loot on the caller's `genRand`
+/// stream (`:58417-58418`), so the wrapper needs no stream of its own.
 fn add_buried_chest(
     world: &mut World,
     x: i32,
@@ -2390,10 +2438,9 @@ fn add_buried_chest(
     not_near: bool,
     chest_style: i32,
     spike_solid: bool,
+    stock: Option<&mut super::chest_stock::ChestStockHook<'_>>,
+    rng: &mut super::Rng,
 ) -> bool {
-    // The wrapper draws nothing — a scratch stream keeps the signature
-    // (the shared half only draws through the stocking hook, absent here).
-    let mut rng = super::Rng(0);
     super::structures::add_buried_chest(
         world,
         x,
@@ -2404,8 +2451,8 @@ fn add_buried_chest(
         false,
         false,
         spike_solid,
-        None,
-        &mut rng,
+        stock,
+        rng,
     )
 }
 
@@ -2701,7 +2748,7 @@ fn mayan_trap_vertical(
     true
 }
 
-/// `templePart2` (`WorldGen.cs:34464-34658`) — the pass that fills the
+/// `templePart2` (`WorldGen.cs:34853-35061`) — the pass that fills the
 /// finished shell: the dart traps, the buried chests, the statues, the
 /// workbenches/tables/chairs and the one painting. Every loop picks a
 /// random cell in the published bounds and accepts the ones that are
@@ -2715,6 +2762,7 @@ pub(crate) fn pass_temple_part2(
     t_rooms: i32,
     world_surface: f64,
     rng: &mut super::Rng,
+    mut stock: Option<&mut super::chest_stock::ChestStockHook<'_>>,
 ) {
     // W4-g83 contract §2: the framing dispatch's genRand stand-in — the
     // worldgen `Main.rand` model (`UnifiedRandom(worldSeed)`,
@@ -2747,8 +2795,9 @@ pub(crate) fn pass_temple_part2(
             num -= 1.0;
         }
     }
-    // The buried chests (style 16; the Pygmy-staff main item is
-    // M5-CHEST-gen's).
+    // The buried chests (style 16; the main item 1293 rides the shared
+    // `AddBuriedChest` half, whose stocking hook draws on this pass stream —
+    // the C#'s `genRand`, `WorldGen.cs:34898`).
     let mut num5 = rooms * 0.35 * (1.0 + (rng.range(-15, 16) as f64) * 0.01);
     let mut num2 = 0;
     while num5 > 0.0 {
@@ -2757,7 +2806,7 @@ pub(crate) fn pass_temple_part2(
         if world
             .tile(num6, num7)
             .is_some_and(|t| t.wall == WALL_TEMPLE_UNSAFE && !t.active())
-            && add_buried_chest(world, num6, num7, true, 16, false)
+            && add_buried_chest(world, num6, num7, true, 16, false, stock.as_deref_mut(), rng)
         {
             num5 -= 1.0;
             num2 = 0;
@@ -2886,13 +2935,13 @@ pub(crate) fn pass_temple_part2(
     }
 }
 
-/// The `LihzahrdAltar` pass (`WorldGen.cs:21943-21972`): the 3×2 altar
+/// The `LihzahrdAltar` pass (`WorldGen.cs:22130-22161`): the 3×2 altar
 /// re-write over the published anchor with the same frames, the 3-wide
 /// brick base row, then the six `SquareTileFrame` calls — the late anchor
 /// safety after the tile passes. The C# writes `active/type/frameX/frameY`
-/// IN PLACE (`:21954-21957`) — the wall 87, the liquid and the paint under
+/// IN PLACE (`:22141-22144`) — the wall 87, the liquid and the paint under
 /// the altar stand; the base row clears `slope(0)` AND `halfBrick(false)`
-/// (`:21960-21961`).
+/// (`:22147-22148`).
 pub(crate) fn pass_lihzahrd_altar(world: &mut World, l_altar_x: i32, l_altar_y: i32) {
     // W4-g83 contract §2: the framing dispatch's genRand stand-in (the
     // `pass_temple_part2` note — the C# pass draws nothing of its own).
@@ -2928,9 +2977,9 @@ pub(crate) fn pass_lihzahrd_altar(world: &mut World, l_altar_x: i32, l_altar_y: 
         }
     }
 }
-/// The `LihzahrdTemple` pass (`WorldGen.cs:15834+` → `makeTemple(x, y)`):
+/// The `LihzahrdTemple` pass (`WorldGen.cs:15922-16015` → `makeTemple(x, y)`):
 /// the temple box in the jungle cavern below the rock layer — the outer
-/// brick shell (the walls 87), the carved room corridors (the walls 112),
+/// brick shell (the walls 87), the carved room corridors (the walls 87),
 /// the altar room with the 3×2 altar, the dart traps (137) embedded in the
 /// walls, the chests in the rooms. The bury point comes from the faithful
 /// search ([`find_temple_site`]); the published [`TempleBounds`] is the
@@ -2941,9 +2990,9 @@ pub(crate) fn pass_lihzahrd_temple(
     rock_layer: f64,
     rng: &mut super::Rng,
 ) -> TempleBounds {
-    // `WorldGen.cs:15834-15930`: the placement search (or its fallback).
+    // `WorldGen.cs:15922-16015`: the placement search (or its fallback).
     let (cx, cy) = find_temple_site(world, dungeon_x, rock_layer, rng);
-    // `makeTemple` (`WorldGen.cs:33435-34237`), the faithful statement order:
+    // `makeTemple` (`WorldGen.cs:33751-34611`), the faithful statement order:
     // the room walk, the brick generation, the jitter carve, the corridors,
     // the outerTempled sweeps, the entrance shaft + door, the cleaner sweeps,
     // the widen, the altar, the spikes — then the GenVars publication.
@@ -3009,7 +3058,7 @@ mod tests {
     /// DW-1.1: the room walk on the vanilla large world (scale 1.0 →
     /// `Next(10, 16)` rooms): the room count, the draw ledger (the stream
     /// state — any draw order change shifts it) and the first/last room's
-    /// geometry (`WorldGen.cs:33440-33548`). The last room is the resized
+    /// geometry (`WorldGen.cs:33774-33886`). The last room is the resized
     /// altar room (`(int)(Next(55,65) * 1.6)` × `(int)(Next(45,50) * 1.35)`),
     /// the last depth level the C# publishes as the walk's room count.
     #[test]
@@ -3044,9 +3093,9 @@ mod tests {
         for (i, room) in rooms.iter().enumerate() {
             let (w, h) = (room.rect.w, room.rect.h);
             if i + 1 == rooms.len() {
-                assert!((88..=104).contains(&w) && (60..=67).contains(&h));
+                assert!((88..=102).contains(&w) && (60..=66).contains(&h));
             } else {
-                assert!((25..50).contains(&w) && (20..35).contains(&h) || w == h);
+                assert!((25..50).contains(&w) && (20..35).contains(&h));
                 assert!(h <= w, "the `num18 = min(num18, num17)` cap");
             }
             for earlier in &rooms[..i] {
@@ -3062,10 +3111,10 @@ mod tests {
     }
 
     /// DW-1.1: the last-room resize also fires on the underworld ceiling
-    /// (`flag2 = num16 + 70 >= UnderworldLayer - 10`, `WorldGen.cs:33472`):
+    /// (`flag2 = num16 + 70 >= UnderworldLayer - 10`, `WorldGen.cs:33830`):
     /// with the bury point exactly on the boundary the walk collapses to the
     /// single altar room and consumes no intersection draws (the flag2
-    /// break skips the retry loop, `:33512`).
+    /// break skips the retry loop, `:33859-33862`).
     #[test]
     fn test_DW_1_1_underworld_ceiling_collapses_the_walk() {
         // At (2000, 220) with layer 300: 220 + 70 = 290 >= 290 → flag2.
@@ -3073,9 +3122,10 @@ mod tests {
         let walk = make_temple_rooms(&mut rng, 1.0, 300, 2000, 220, SeedFlags::none());
         assert_eq!(walk.rooms.len(), 1, "the walk collapses to one room");
         let room = walk.rooms[0].rect;
-        assert!((88..=104).contains(&room.w) && (60..=67).contains(&room.h));
+        assert!((88..=102).contains(&room.w) && (60..=66).contains(&room.h));
         // The draw ledger: the count draw, the direction, the flip period,
-        // the two resize rolls, the Next(5,10) and the two stagger rolls —
+        // the initial Next(25,50)/Next(20,35) rolls, the two resize rolls,
+        // the Next(5,10) and the two stagger rolls —
         // no `Next(100)` intersection draws (the ledger is pinned by the
         // state; a retry-loop entry would add two more draws).
         let mut fresh = Rng(0xDEAD_BEEF);
@@ -3086,7 +3136,7 @@ mod tests {
     }
 
     /// DW-1.2: the depth unions + `Inflate(10)` brick the exact C# shape
-    /// (`makeTemple_GenerateBricks` `WorldGen.cs:34238-34276`): one union box
+    /// (`makeTemple_GenerateBricks` `WorldGen.cs:34613-34686`): one union box
     /// per depth level that occurs, the null levels of the C#'s sparse
     /// `DungeonBounds` array skipped — a depth value with no rooms fills
     /// nothing and adds no lines.
@@ -3120,7 +3170,12 @@ mod tests {
         assert!(brick(&world, 190, 140) && brick(&world, 220, 170));
         assert!(!brick(&world, 189, 140) && !brick(&world, 220, 171));
         // The empty level 1 fills nothing where no room union reaches, and
-        // the depth-0↔2 corner lines bridge the two levels.
+        // the depth-0↔2 corner lines bridge the two levels: the left line is
+        // the L (90,90)→(140,90)→(190,140), so (180,130) sits on its diagonal
+        // — right of the level-0 box, left of the level-2 box and off the
+        // straight fills — and only that corner line writes it
+        // (`WorldGen.cs:34662-34685`).
+        assert!(brick(&world, 180, 130), "the depth-0↔2 corner line");
         assert!(!brick(&world, 40, 40) && !brick(&world, 260, 260));
         // The brick write clears the wall (`ClearEverything`, :34271-34274).
         let t = world.tile(95, 95).unwrap();
@@ -3165,7 +3220,7 @@ mod tests {
     }
 
     /// DW-1.3: the StrictAngles 500-step cap falls back to the straight line
-    /// (`WorldGen.cs:34326-34328`) — the long diagonal still bricks.
+    /// (`WorldGen.cs:34709-34722`) — the long diagonal still bricks.
     #[test]
     fn test_DW_1_3_line_strict_angles_cap_falls_back_to_straight() {
         let mut world = World::new("t".into(), 3000, 3000);
@@ -3175,7 +3230,19 @@ mod tests {
             world.tile(x, y).is_some_and(|t| t.active() && t.kind == 226)
         };
         assert!(brick(&world, 101, 101));
-        assert!(!brick(&world, 2000, 2050) && !brick(&world, 1500, 1600), "the cap cut the line");
+        // The cap fires → the straight `_Line` fallback runs, so the adopted
+        // line is the ~2000-step diagonal (a truncated 500-step L would stop
+        // around 1000 bricks). The end cell is never written.
+        let bricks = world
+            .tiles
+            .iter()
+            .filter(|t| t.active() && t.kind == 226)
+            .count();
+        assert!(
+            bricks > 1200,
+            "the 500-step cap fell back to the straight line ({bricks} bricks)"
+        );
+        assert!(!brick(&world, 2000, 2050), "the fallback line stops before the end");
     }
 
     /// DW-1.3: `_Line`'s 2000-step cap (`WorldGen.cs:34364-34368`) stops the
@@ -3250,18 +3317,25 @@ mod tests {
         }
     }
 
-    /// DW-1.4: the underworld-ceiling test uses the value the caller passes
-    /// — `UnderworldLayer = maxTilesY - 200` (`Main.cs:2790`) is computed by
-    /// the step, and the boundary is exact: at the layer the walk collapses,
-    /// one row lower it does not.
+    /// DW-1.4: the underworld-ceiling test uses the value the pass computes
+    /// — `UnderworldLayer = maxTilesY - 200` (`Main.cs:3000`) — and the
+    /// boundary is exact: at the layer the walk collapses, one row lower it
+    /// does not. The layer here is derived from a world height so the formula
+    /// (`height - 200`), not a bare literal, is what the assertion pins.
     #[test]
     fn test_DW_1_4_last_room_trigger_uses_depth_minus_200() {
+        let height = 480;
+        let layer = height - 200;
+        // The pass passes `world.height - 200` (temple.rs:2951); at
+        // `start + 70 == layer - 10` the walk collapses ...
+        let start = layer - 10 - 70;
         let mut collapsed = Rng(0xDEAD_BEEF);
-        let walk = make_temple_rooms(&mut collapsed, 1.0, 300, 2000, 220, SeedFlags::none());
-        assert_eq!(walk.rooms.len(), 1, "220 + 70 >= 300 - 10");
+        let walk = make_temple_rooms(&mut collapsed, 1.0, layer, 2000, start, SeedFlags::none());
+        assert_eq!(walk.rooms.len(), 1, "start + 70 >= {layer} - 10");
+        // ... and one row lower (the raw height, not `height - 200`) it does not.
         let mut normal = Rng(0xDEAD_BEEF);
-        let walk = make_temple_rooms(&mut normal, 1.0, 301, 2000, 220, SeedFlags::none());
-        assert!(walk.rooms.len() > 1, "220 + 70 < 301 - 10");
+        let walk = make_temple_rooms(&mut normal, 1.0, layer + 1, 2000, start, SeedFlags::none());
+        assert!(walk.rooms.len() > 1, "start + 70 < {} - 10", layer + 1);
     }
 
     /// DW-6.1: the acceptance semantics — with the whole vanilla y band
@@ -3279,7 +3353,7 @@ mod tests {
         paint(&mut world, 118, 322, 48, 202, 60);
         let mut rng = Rng(0xDEAD_BEEF);
         let site = find_temple_site(&world, 300, 50.0, &mut rng);
-        assert!(site.0 >= 120 && site.0 <= 320, "x reach ({})", site.0);
+        assert!(site.0 > 120 && site.0 <= 320, "x reach ({})", site.0);
         assert!(site.1 >= 50 && site.1 < 200, "y band ({})", site.1);
         let t = world.tile(site.0, site.1).unwrap();
         assert!(t.active() && t.kind == 60, "the bury point is jungle grass");
@@ -3366,7 +3440,7 @@ mod tests {
         let bounds = pass_lihzahrd_temple(&mut world, 300, 50.0, &mut rng);
         let (bx, by) = (212, 150); // the deterministic fallback bury point
         assert_eq!(bounds.t_rooms, 1, "t_rooms — the sub-vanilla one-room walk");
-        // The single resized room (95 × 63) ± 10. A1-1: re-pinned from the
+        // The single resized room (97 × 60) ± 10. A1-1: re-pinned from the
         // Knuth-stream run (the old (240,354,113,195) was the xorshift stream).
         assert_eq!(
             (
@@ -3536,6 +3610,15 @@ mod tests {
         }];
         let mut rng = Rng(3);
         let anchor = altar_spot(&mut world, &rooms, &mut rng);
+        // The 1000-try cap is observable only through the stream: every
+        // attempt draws two `Next(0, 30)` rolls (x then y, `:33988-33994`)
+        // and the fallback two `Next(-10, 11)` rolls (`:34014-34018`) —
+        // 1000 × 2 + 2 = 2002 draws (`WorldGen.cs:34361-34375`).
+        let mut fresh = Rng(3);
+        for _ in 0..2002 {
+            fresh.next_u32();
+        }
+        assert_eq!(rng.0, fresh.0, "1000 attempts + the fallback's two rolls");
         // The fallback's 3×2 with the direct frames.
         for i in 0..3i32 {
             for j in 0..2i32 {
@@ -3562,27 +3645,26 @@ mod tests {
     #[test]
     fn test_DW_2_5_sub_vanilla_bounds_stay_in_world() {
         let mut world = World::new("t".into(), 512, 512);
-        // Jungle grass everywhere so the search accepts the first sample.
-        paint(&mut world, 0, 512, 0, 512, 60);
         let mut rng = Rng(5);
-        // The fallback bury point mirrors the dungeon entrance (512 - 10,
-        // 150): the walk's room extents run past the world's east edge —
-        // the C# carries the bounds past the world and writes through them
-        // unguarded (it would throw on the same world); the port clamps
-        // every write with `in_world`.
+        // A 512-tall world skips the vanilla bury search (the documented
+        // valve: `height - 600 <= 0`), so the fallback bury point mirrors the
+        // dungeon entrance and any terrain paint would be dead setup. The walk
+        // and its writes are still exercised.
         let bounds = pass_lihzahrd_temple(&mut world, 10, 50.0, &mut rng);
         assert_eq!(bounds.t_rooms, 1, "the one-room walk");
-        // A1-1: the Knuth stream's fallback walk is smaller than the old
-        // xorshift one and no longer reaches the east edge; the invariant this
-        // test owns is that the room is non-degenerate and the write path did
-        // not run off the world.
         assert!(
             bounds.t_right > bounds.t_left && bounds.t_bottom > bounds.t_top,
             "{:?}",
             bounds
         );
         assert!(bounds.t_top > 0 && bounds.t_bottom < world.height, "{:?}", bounds);
-        assert!(world.tiles.len() == world.width as usize * world.height as usize);
+        // The published extent (rooms + the ±10 inflation) stays inside the
+        // world: the room walk cannot run off the x edge.
+        assert!(
+            bounds.t_left >= 0 && bounds.t_right <= world.width,
+            "{:?}",
+            bounds
+        );
     }
     /// DW-3.1: the dart traps plate (135, `frameY = 18 * 6` = the style-6
     /// `Place1x1` write) with the dart column (137, `frameY = 18 * style` —
@@ -3599,7 +3681,7 @@ mod tests {
             right: b.t_right,
             bottom: b.t_bottom,
         };
-        pass_temple_part2(&mut world, bounds, b.t_rooms, 300.0, &mut rng);
+        pass_temple_part2(&mut world, bounds, b.t_rooms, 300.0, &mut rng, None);
         let plates: Vec<_> = world
             .tiles
             .iter()
@@ -3656,7 +3738,7 @@ mod tests {
             right: b.t_right,
             bottom: b.t_bottom,
         };
-        pass_temple_part2(&mut world, bounds, b.t_rooms, 300.0, &mut rng);
+        pass_temple_part2(&mut world, bounds, b.t_rooms, 300.0, &mut rng, None);
         let chests: Vec<_> = world
             .tiles
             .iter()
@@ -3671,22 +3753,22 @@ mod tests {
             );
             assert!(matches!(c.frame_y, 0 | 18), "the chest frameY ({})", c.frame_y);
         }
-        // The direct refusal path: a chest one tile away is a near chest.
+        // The direct refusal path: seed an active chest one tile away and
+        // assert the `notNearOtherChests: true` gate (`Chest.NearOtherChests`,
+        // WorldGen.cs:58411) refuses the placement.
         let mut near = World::new("t".into(), 512, 512);
-        let b2 = pass_lihzahrd_temple(&mut near, 300, 50.0, &mut rng);
-        let bounds2 = Bounds {
-            left: b2.t_left,
-            top: b2.t_top,
-            right: b2.t_right,
-            bottom: b2.t_bottom,
-        };
-        pass_temple_part2(&mut near, bounds2, b2.t_rooms, 300.0, &mut rng);
-        let placed = near
-            .tiles
-            .iter()
-            .filter(|t| t.active() && t.kind == 21)
-            .count();
-        assert!(placed >= 1, "the seeded world places its chests ({})", placed);
+        let (nx, ny) = (150, 150);
+        let ni = near.index(nx - 2, ny);
+        near.tiles[ni].kind = 21;
+        near.tiles[ni].flags |= FLAG_ACTIVE;
+        assert!(
+            near_other_chests(&near, nx - 1, ny - 1),
+            "the seeded near chest is inside the ±25×±8 window"
+        );
+        assert!(
+            !place_buried_chest(&mut near, nx, ny, true, 16),
+            "a near chest refuses the notNearOtherChests placement"
+        );
     }
 
     /// DW-3.3: the furniture family carries the faithful frames — the chair
@@ -3707,7 +3789,7 @@ mod tests {
             right: b.t_right,
             bottom: b.t_bottom,
         };
-        pass_temple_part2(&mut world, bounds, b.t_rooms, 300.0, &mut rng);
+        pass_temple_part2(&mut world, bounds, b.t_rooms, 300.0, &mut rng, None);
         let chairs: Vec<_> = world
             .tiles
             .iter()
@@ -3738,20 +3820,11 @@ mod tests {
             );
             assert!(row == 0 || row == 18 || row == 36, "the statue row ({})", row);
         }
-        // The painting's 3×3 block, if the near-checks let one through.
-        for t in world.tiles.iter().filter(|t| t.active() && t.kind == 240) {
-            assert_eq!(t.frame_x % 54, ((t.frame_x % 54) / 18) * 18, "the painting column");
-            assert!(
-                (864..=900).contains(&t.frame_x),
-                "the style-88 painting frameX ({}) — 54 * (88 - 2*36) + col * 18",
-                t.frame_x
-            );
-            assert!(
-                (108..=144).contains(&t.frame_y),
-                "the style-88 painting frameY ({}) — 54 * 2 + row * 18",
-                t.frame_y
-            );
-        }
+        // The painting 240 frames are pinned by the direct writer witness
+        // `w4_g43_painting_place3x3wall_fold` (exact 864/882/900 ×
+        // 108/126/144 over the full 3×3): the part-2 near-checks may refuse
+        // every `Place3x3Wall` attempt here, so no vacuous claim is made
+        // (`WorldGen.cs:44692-44730`).
     }
 
     /// DW-3.5: the `LihzahrdAltar` re-write keeps the anchor's 3×2 and its
@@ -3777,6 +3850,11 @@ mod tests {
             let base = world.tile(b.l_altar_x + i, b.l_altar_y + 2).unwrap();
             assert!(base.active() && base.kind == TILE_TEMPLE_BRICK, "the base row");
         }
+        // The actual idempotence replay: a second re-write over the same anchor
+        // leaves the stored tile state byte-identical.
+        let snapshot = world.tiles.clone();
+        pass_lihzahrd_altar(&mut world, b.l_altar_x, b.l_altar_y);
+        assert_eq!(world.tiles, snapshot, "a == b idempotence");
     }
 
     /// DW-3.6: `mayanTrap`'s scans stay inside the world on a sub-vanilla
@@ -3793,22 +3871,22 @@ mod tests {
             let _ = mayan_trap(&mut world, 150, 290, abort, 200.0, true, &mut rng, &mut crate::UnifiedRandom::new(0));
         }
         assert_eq!(world.tiles.len(), 300 * 300);
-        // And with a wall-87 pocket with a floor below, the trap writes
-        // inside.
+        // And with a wall-87 pocket whose floor sits BELOW the scan start, the
+        // trap places: the plate (135) and the dart column (137) land inside
+        // the 300-tall world (seed 1 → the horizontal arm, as in w4_g43).
         let mut world = World::new("t".into(), 300, 300);
-        for x in 100..110 {
-            for y in 150..152 {
-                let i = world.index(x, y);
-                world.tiles[i] = Tile {
-                    kind: TILE_TEMPLE_BRICK,
-                    flags: FLAG_ACTIVE,
-                    ..Default::default()
-                };
-            }
-        }
-        let mut rng = Rng(13);
-        let placed = mayan_trap(&mut world, 105, 152, 299, 200.0, true, &mut rng, &mut crate::UnifiedRandom::new(0));
-        let _ = placed;
+        pocket(&mut world, 101, 140, 140, 150);
+        let mut rng = Rng(1);
+        let placed = mayan_trap(&mut world, 120, 145, 299, 200.0, true, &mut rng, &mut crate::UnifiedRandom::new(0));
+        assert!(placed, "the trap places inside the 300-tall world");
+        assert!(
+            world.tiles.iter().any(|t| t.active() && t.kind == 135),
+            "the pressure plate"
+        );
+        assert!(
+            world.tiles.iter().any(|t| t.active() && t.kind == 137),
+            "the dart column"
+        );
         assert_eq!(world.tiles.len(), 300 * 300);
     }
 
@@ -3850,7 +3928,7 @@ mod tests {
         }
     }
 
-    /// W4-g43: the painting rides `Place3x3Wall` (`WorldGen.cs:44254-44292`),
+    /// W4-g43: the painting rides `Place3x3Wall` (`WorldGen.cs:44692-44730`),
     /// NOT `Place3x3`: style 88 folds to row 2 / style 16, the FULL 3×3 at
     /// `(x-1, y-1)` is written, and every body cell must be empty AND walled.
     #[test]
@@ -3889,20 +3967,38 @@ mod tests {
         assert_eq!(a.tiles, b.tiles, "a == b");
     }
 
-    /// W4-g43: the trap colour draw is UNCONDITIONAL (`WorldGen.cs:8518-8530`
-    /// horizontal, `:8590-8602` vertical) — a plate cell already carrying a
+    /// W4-g43: the trap colour draw is UNCONDITIONAL (`WorldGen.cs:8466-8478`
+    /// horizontal, `:8538-8550` vertical) — a plate cell already carrying a
     /// wire overrides the drawn colour but still SPENDS the draw. Two runs
     /// (pre-wired plate vs clean plate) end on the same stream state; the
     /// pre-wired run lays the override colour (red) on the dart column.
-    /// Seed 1's stream (derived by hand over the xorshift64 triple):
-    /// direction 0 (horizontal), offset 0 (row 149), side 1 (the left wall
-    /// x=100), colour 1, column length 3. The style roll is SKIPPED —
-    /// `num20 = 20 >= 10` short-circuits the `&&` (`:8533`), so no draw.
+    /// Seed 1's per-pass `UnifiedRandom` stream (the C# `Main.rand`,
+    /// `WorldGenerator.cs:497`): direction 0 (horizontal), offset 0 (row
+    /// 149), side 0 (the right wall x=140), colour 2 (green), `Next(5) = 3`
+    /// (three column steps → a 4-tile column). The style roll is SKIPPED —
+    /// `num20 = 20 >= 10` short-circuits the `&&` (`:8481`), so no draw.
     #[test]
     fn w4_g43_trap_colour_draw_is_unconditional() {
         let run = |pre_wire: bool| {
             let mut world = World::new("t".into(), 300, 600);
             pocket(&mut world, 101, 140, 140, 150);
+            // `pocket` leaves both shell columns ONE tile thick, but the C#
+            // dart-column walk requires `SolidTile(num11 - num18, num22)` —
+            // the cell BEHIND the trap (`:8496`) — so back both walls with
+            // one more brick column (the vanilla shell is thicker than the
+            // rig, and the column would otherwise break after the first
+            // trap).
+            for x in [99, 141] {
+                for y in 130..=150 {
+                    let i = world.index(x, y);
+                    world.tiles[i] = Tile {
+                        kind: TILE_TEMPLE_BRICK,
+                        wall: WALL_TEMPLE_UNSAFE,
+                        flags: FLAG_ACTIVE,
+                        ..Default::default()
+                    };
+                }
+            }
             if pre_wire {
                 // The plate lands at (120, 149) — one row above the floor.
                 world.wires.set(120, 149, crate::wiring::WireColor::Red, true);
@@ -3912,22 +4008,38 @@ mod tests {
             (placed, rng.0, world)
         };
         let (pa, sa, wa) = run(true);
-        let (pb, sb, _wb) = run(false);
+        let (pb, sb, wb) = run(false);
         assert!(pa && pb, "both runs place the horizontal trap");
         assert_eq!(sa, sb, "the colour draw is spent in BOTH runs");
+        let darts_of = |w: &World| -> Vec<(i32, i32)> {
+            w.tiles
+                .iter()
+                .enumerate()
+                .filter(|(_, t)| t.active() && t.kind == 137)
+                .map(|(i, _)| (i as i32 % 300, i as i32 / 300))
+                .collect()
+        };
+        let darts = darts_of(&wa);
+        assert_eq!(darts.len(), 4, "the dart column length (1 + Next(5) = 4)");
         // The override: the pre-wired plate's trap column carries red.
-        let darts: Vec<_> = wa
-            .tiles
-            .iter()
-            .enumerate()
-            .filter(|(_, t)| t.active() && t.kind == 137)
-            .map(|(i, _)| (i as i32 % 300, i as i32 / 300))
-            .collect();
-        assert!(!darts.is_empty(), "the dart column");
-        for (x, y) in darts {
+        for (x, y) in &darts {
             assert!(
-                wa.wires.get(x, y, crate::wiring::WireColor::Red),
+                wa.wires.get(*x, *y, crate::wiring::WireColor::Red),
                 "the override colour at ({x},{y})"
+            );
+        }
+        // The clean run lays the value the UNCONDITIONAL draw produced
+        // (seed 1 → colour 2, Green), so deleting that draw fails here.
+        let clean_darts = darts_of(&wb);
+        assert_eq!(clean_darts.len(), 4, "the clean dart column length");
+        for (x, y) in &clean_darts {
+            assert!(
+                wb.wires.get(*x, *y, crate::wiring::WireColor::Green),
+                "the drawn colour 2 (Green) at ({x},{y})"
+            );
+            assert!(
+                !wb.wires.get(*x, *y, crate::wiring::WireColor::Red),
+                "the clean run spends its own colour, not the override at ({x},{y})"
             );
         }
     }
@@ -4002,17 +4114,27 @@ mod tests {
         assert_eq!(drng.0, probe.0, "the dual refusal stops before the side pick");
         probe.next_u32();
         assert_eq!(crng.0, probe.0, "the classic refusal spends the side pick");
-        // The floor-abort arm: on a 300-tall world the dual abort is 95 —
-        // the scan refuses at once (the direction draw still spent).
+        // The floor-abort arm: pass a classic abort the world can honour (200)
+        // so the two arms diverge — the dual override aborts at
+        // `UnderworldLayer - 5` = 95 before the scan reaches the floor, the
+        // classic arm scans on and places.
         let mut short = World::new("t".into(), 300, 300);
         pocket(&mut short, 101, 140, 140, 150);
         short.micro_seeds = crate::seeds::MicroSeedFlags::from_sum(
             crate::seeds::MicroSeedFlags::DUAL_DUNGEONS,
         );
         let mut srng = Rng(1);
-        let state = srng.0.clone();
-        assert!(!mayan_trap(&mut short, 120, 145, 0, 200.0, true, &mut srng, &mut crate::UnifiedRandom::new(0)));
-        assert_ne!(srng.0, state, "the direction draw precedes the abort");
+        assert!(!mayan_trap(&mut short, 120, 145, 200, 200.0, true, &mut srng, &mut crate::UnifiedRandom::new(0)), "the dual override aborts at 95");
+        let mut after_dir = Rng(1);
+        after_dir.next_u32();
+        assert_eq!(srng.0, after_dir.0, "the direction draw precedes the abort");
+        // The same world WITHOUT the dual flag honours the 200 abort instead,
+        // reaches the floor and places the trap.
+        let mut classic_short = World::new("t".into(), 300, 300);
+        pocket(&mut classic_short, 101, 140, 140, 150);
+        let mut csrng = Rng(1);
+        assert!(mayan_trap(&mut classic_short, 120, 145, 200, 200.0, true, &mut csrng, &mut crate::UnifiedRandom::new(0)), "the classic arm reaches the floor");
+        assert_ne!(csrng.0, after_dir.0, "the classic arm keeps drawing");
         // a == b: the dual refusal replays byte-identically.
         let mut dual2 = rig();
         dual2.micro_seeds = crate::seeds::MicroSeedFlags::from_sum(
@@ -4025,7 +4147,7 @@ mod tests {
     }
 
     /// W4-g43: the `LihzahrdAltar` re-write is IN PLACE
-    /// (`WorldGen.cs:21954-21962`): the wall 87, the liquid and the paint
+    /// (`WorldGen.cs:22141-22149`): the wall 87, the liquid and the paint
     /// under the altar stand; the base row clears slope AND halfBrick.
     #[test]
     fn w4_g43_altar_rewrite_keeps_stored_fields() {
@@ -4082,14 +4204,14 @@ mod tests {
         // The clean control: a wall-87 pocket with a brick floor places.
         let mut clean = World::new("t".into(), 300, 300);
         pocket(&mut clean, 100, 140, 140, 150);
-        assert!(add_buried_chest(&mut clean, 120, 145, false, 16, false));
+        assert!(add_buried_chest(&mut clean, 120, 145, false, 16, false, None, &mut Rng(0)));
         // Shimmer liquid in the scan column refuses before the floor.
         let mut shimmer = World::new("t".into(), 300, 300);
         pocket(&mut shimmer, 100, 140, 140, 150);
         let i = shimmer.index(120, 147);
         shimmer.tiles[i].liquid = 255;
         shimmer.tiles[i].flags |= crate::tile::FLAG_LIQUID_SHIMMER;
-        assert!(!add_buried_chest(&mut shimmer, 120, 145, false, 16, false));
+        assert!(!add_buried_chest(&mut shimmer, 120, 145, false, 16, false, None, &mut Rng(0)));
         // A boulder (138) within the ±2 box refuses.
         let mut boulder = World::new("t".into(), 300, 300);
         pocket(&mut boulder, 100, 140, 140, 150);
@@ -4099,7 +4221,7 @@ mod tests {
             flags: FLAG_ACTIVE,
             ..Default::default()
         };
-        assert!(!add_buried_chest(&mut boulder, 120, 145, false, 16, false));
+        assert!(!add_buried_chest(&mut boulder, 120, 145, false, 16, false, None, &mut Rng(0)));
         // PlaceChest's boulder-floor refusal: the floor under the chest's
         // left column is an INACTIVE boulder — the raw-type read still
         // refuses (`:57816` reads `.type` without the active gate).
@@ -4112,10 +4234,20 @@ mod tests {
             ..Default::default()
         };
         assert!(!place_buried_chest(&mut floor, 119, 149, false, 16));
+        // The remix centre-bottom band refuses the scan before any other gate
+        // (`:36361-36364`): the same clean pocket on a remix world, at
+        // x = 120 ∈ (0.37·300, 0.63·300) and k > 300 - 250, never places.
+        let mut remix = World::new("t".into(), 300, 300);
+        remix.seeds = SeedFlags::from(SeedFlags::REMIX);
+        pocket(&mut remix, 100, 140, 140, 150);
+        assert!(
+            !add_buried_chest(&mut remix, 120, 145, false, 16, false, None, &mut Rng(0)),
+            "the remix deep-centre band refuses the buried chest"
+        );
         // a == b: the clean placement replays byte-identically.
         let mut clean2 = World::new("t".into(), 300, 300);
         pocket(&mut clean2, 100, 140, 140, 150);
-        assert!(add_buried_chest(&mut clean2, 120, 145, false, 16, false));
+        assert!(add_buried_chest(&mut clean2, 120, 145, false, 16, false, None, &mut Rng(0)));
         assert_eq!(clean.tiles, clean2.tiles, "a == b");
     }
 
@@ -4142,18 +4274,28 @@ mod tests {
             ..Default::default()
         };
         assert!(!slope_tile_p2(&mut world, 150, 150), "the altar above");
-        // The gen-time raw-type refusals: 190 and 30 (inactive still reads).
+        // A clean un-sloped brick is poundable (so an always-false gate fails).
+        let mut clean = World::new("t".into(), 300, 300);
+        let i = clean.index(170, 150);
+        clean.tiles[i] = Tile {
+            kind: TILE_TEMPLE_BRICK,
+            flags: FLAG_ACTIVE,
+            ..Default::default()
+        };
+        assert!(slope_tile_p2(&mut clean, 170, 150), "the clean brick");
+        // The gen-time raw-type refusals: 190 and 30, INACTIVE (the check
+        // reads `.type` with no active gate).
         for kind in [190u16, 30] {
             let i = world.index(160, 150);
             world.tiles[i] = Tile {
                 kind,
-                flags: FLAG_ACTIVE,
+                flags: 0,
                 ..Default::default()
             };
             assert!(!slope_tile_p2(&mut world, 160, 150), "kind {kind}");
         }
-        // The plate gate: an INACTIVE boulder floor still refuses (raw
-        // type), and the echo wall 350 refuses.
+        // The plate gate: an ACTIVE boulder floor refuses via the raw-type
+        // `SET_BOULDERS` read, and the echo wall 350 refuses.
         let mut plate = World::new("t".into(), 300, 300);
         let i = plate.index(150, 151);
         plate.tiles[i] = Tile {
@@ -4182,7 +4324,7 @@ mod tests {
 
     /// W4-g43: the trap write keeps the stored frameX on an ACTIVE overwrite
     /// (`WorldGen.cs:59750-59755` writes no frameX; the pre-Clear at
-    /// `:59473-59476` only fires on an inactive cell) — the column runs'
+    /// `:60070-60073` only fires on an inactive cell) — the column runs'
     /// second write keeps the first style's +18 flip. The plate write's
     /// pre-Clear fires even when Place1x1 then refuses.
     #[test]
@@ -4219,7 +4361,7 @@ mod tests {
         assert_eq!(t.slope(), 0, "the slope cleared");
         // The plate pre-Clear on refusal: an inactive cell with stored
         // frames over a NON-solid floor — Place1x1 refuses, but the Clear
-        // already ran (the C# order, `:59473` before `:45190`).
+        // already ran (the C# order, `:60070` before `:45626`).
         let i = world.index(170, 150);
         world.tiles[i] = Tile {
             kind: 226,
@@ -4372,6 +4514,40 @@ mod tests {
         let (mut drunk2, rooms4, b4) = spike_room_world(SeedFlags::DRUNK);
         temple_spikes(&mut drunk2, &rooms4, b4, &mut Rng(0x5EED));
         assert_eq!(drunk.tiles, drunk2.tiles, "a == b (drunk)");
+        // The write unit is the branch axis: the vertical arm writes a
+        // `num104`, `num104 - 1` (+ the drunk `num104 - 2`) column and the
+        // horizontal one the same shape in a row. The perpendicular axis
+        // stacks many spikes' runs, so `min` isolates the branch axis in
+        // both cases: 2 classic vs 3 drunk cells.
+        let axis_runs = |w: &World| {
+            let mut rows = 0usize;
+            let mut cols = 0usize;
+            for y in 0..w.height {
+                let mut run = 0usize;
+                for x in 0..w.width {
+                    let spike = w.tile(x, y).is_some_and(|t| t.active() && t.kind == 232);
+                    run = if spike { run + 1 } else { 0 };
+                    rows = rows.max(run);
+                }
+            }
+            for x in 0..w.width {
+                let mut run = 0usize;
+                for y in 0..w.height {
+                    let spike = w.tile(x, y).is_some_and(|t| t.active() && t.kind == 232);
+                    run = if spike { run + 1 } else { 0 };
+                    cols = cols.max(run);
+                }
+            }
+            (rows, cols)
+        };
+        let (classic_rows, classic_cols) = axis_runs(&classic);
+        let (drunk_rows, drunk_cols) = axis_runs(&drunk);
+        assert_eq!(
+            classic_rows.min(classic_cols),
+            2,
+            "the classic single neighbour row/column"
+        );
+        assert_eq!(drunk_rows.min(drunk_cols), 3, "the drunk second row/column");
         assert!(
             spike_count(&drunk) > spike_count(&classic),
             "the drunk budget + second rows place more spikes ({} vs {})",
@@ -4382,46 +4558,59 @@ mod tests {
 
     /// W7-hang regression: a temple room that opens onto the world edge must
     /// not make the floor/ceiling scan run off the array. The C#
-    /// `for (; !Main.tile[x, y].active(); x += dir)` (`WorldGen.cs:34088` /
-    /// `:34159`) is safe because vanilla rooms are always enclosed; the port's
+    /// `for (; !Main.tile[x, y].active(); x += dir)` (`WorldGen.cs:34463-34465` /
+    /// `:34534-34536`) is safe because vanilla rooms are always enclosed; the port's
     /// `world.tile` returns `None` out of bounds, so the pre-fix condition
     /// (`!is_some_and(active)`) stayed true forever and the coordinate
     /// overflowed — the `WorldGenJob` worker hung until `i32` overflow panicked.
-    /// The scan now stops at the edge and retires the attempt.
+    /// The scan now stops at the edge and retires the attempt. Both edge
+    /// orientations × several seeds run: the branch (`Next(2)`) and the scan
+    /// sign (`Next(2)`) are drawn per attempt, so one run can exercise only
+    /// one of the two directions (`:34458-34462` / `:34529-34533`).
     #[test]
     fn test_W7_hang_open_edge_temple_room_scan_terminates() {
-        // A room flush to the right edge, spanning the full height, every cell
-        // unsafe wall + inactive: no enclosing floor in ANY scan direction.
-        let mut world = World::new("edge".into(), 64, 64);
-        let rect = Rect { x: 44, y: 0, w: 20, h: 64 };
-        for x in rect.x..rect.right() {
-            for y in rect.y..rect.bottom() {
-                let i = world.index(x, y);
-                world.tiles[i] = Tile {
-                    wall: WALL_TEMPLE_UNSAFE,
-                    ..Default::default()
+        for seed in [0x5EED, 0x5EE1, 0xBEEF, 0x1D1D] {
+            for left_edge in [false, true] {
+                // A room flush to one x edge, spanning the full height, every
+                // cell unsafe wall + inactive: no enclosing floor in ANY scan
+                // direction.
+                let mut world = World::new("edge".into(), 64, 64);
+                let rect = if left_edge {
+                    Rect { x: 0, y: 0, w: 20, h: 64 }
+                } else {
+                    Rect { x: 44, y: 0, w: 20, h: 64 }
                 };
+                for x in rect.x..rect.right() {
+                    for y in rect.y..rect.bottom() {
+                        let i = world.index(x, y);
+                        world.tiles[i] = Tile {
+                            wall: WALL_TEMPLE_UNSAFE,
+                            ..Default::default()
+                        };
+                    }
+                }
+                let rooms = vec![TempleRoom { rect, depth: 0 }];
+                let b = Bounds {
+                    left: rect.x,
+                    top: rect.y,
+                    right: rect.right(),
+                    bottom: rect.bottom(),
+                };
+                // Pre-fix this call never returned (the scan overflowed x/y).
+                temple_spikes(&mut world, &rooms, b, &mut Rng(seed));
+                assert_eq!(world.tiles.len(), 64 * 64, "no OOB write");
+                // No floor in the room => nothing was placed.
+                assert_eq!(
+                    world
+                        .tiles
+                        .iter()
+                        .filter(|t| t.active() && t.kind == 232)
+                        .count(),
+                    0,
+                    "an open-edge room places no spikes (seed {seed:#x}, left {left_edge})"
+                );
             }
         }
-        let rooms = vec![TempleRoom { rect, depth: 0 }];
-        let b = Bounds {
-            left: rect.x,
-            top: rect.y,
-            right: rect.right(),
-            bottom: rect.bottom(),
-        };
-        // Pre-fix this call never returned (the scan overflowed x/y).
-        temple_spikes(&mut world, &rooms, b, &mut Rng(0x5EED));
-        // No floor in the room => nothing was placed.
-        assert_eq!(
-            world
-                .tiles
-                .iter()
-                .filter(|t| t.active() && t.kind == 232)
-                .count(),
-            0,
-            "an open-edge room places no spikes"
-        );
     }
 
     /// The remix placement search (`WorldGen.cs:15853-15893`): the x
@@ -4444,6 +4633,13 @@ mod tests {
             let mut rng = Rng(0xC0FFEE);
             let site = find_temple_site(&world, 700, 400.0, &mut rng);
             assert!(site.0 >= lo && site.0 < hi, "the remix x band ({})", site.0);
+            // The plain remix arm re-rolls out of the middle `(0.4·W, 0.6·W)`
+            // band (`:15949-15953`): with W = 800 that is (320, 480).
+            assert!(
+                site.0 <= 320 || site.0 >= 480,
+                "the remix middle band is re-rolled ({})",
+                site.0
+            );
             assert!((77..=86).contains(&site.1), "the bury offset ({})", site.1);
             // a == b.
             let mut rng2 = Rng(0xC0FFEE);
@@ -4482,11 +4678,14 @@ mod tests {
         assert_eq!(rng.0, rng2.0);
     }
 
-    /// The remix fallback (`WorldGen.cs:15918-15922`): x = `0.3·maxTilesX`
+    /// The remix fallback (`WorldGen.cs:16004-16011`): x = `0.3·maxTilesX`
     /// (the dead notTheBees ternary computes the same value in both arms),
     /// y = `surface - 100` when the surface sits at 150+, else a
     /// `Next(200, (int)rockLayer)` draw. The sub-vanilla valve reaches the
-    /// fallback without any search draws.
+    /// fallback without any search draws. The fallback's gate (`:16007`) is
+    /// `remixWorldGen` ALONE — `SecretSeed.noSurface` only disables the
+    /// SEARCH branch (`:15941`), so a REMIX+NO_SURFACE world still takes the
+    /// remix x/y here.
     #[test]
     fn test_M5_SEED_remix_fallback_positions() {
         // surface >= 150: the fixed row, no draws.
@@ -4513,5 +4712,24 @@ mod tests {
         let site = find_temple_site(&world, 300, 50.0, &mut rng);
         assert_eq!(site, (200, 150), "the classic mirrored fallback");
         assert_eq!(rng.0, Rng(999).0);
+        // REMIX + NO_SURFACE: only the SEARCH branch is gated off (`:15941`
+        // `remixWorldGen && !SecretSeed.noSurface.Enabled`); the fallback at
+        // `:16007` checks `remixWorldGen` ALONE, so the 0.3·W x and the
+        // surface-or-draw y still apply.
+        world.seeds = SeedFlags::from(SeedFlags::REMIX);
+        world.micro_seeds = crate::seeds::MicroSeedFlags::from_sum(
+            crate::seeds::MicroSeedFlags::NO_SURFACE,
+        );
+        world.world_surface = 100.0;
+        let mut rng = Rng(999);
+        let mut fresh = Rng(999);
+        let want_y = fresh.range(200, 400);
+        let site = find_temple_site(&world, 300, 400.0, &mut rng);
+        assert_eq!(
+            site,
+            (150, want_y),
+            "the remix fallback (0.3·maxTilesX, Next(200, rockLayer)) with NO_SURFACE"
+        );
+        assert_eq!(rng.0, fresh.0, "exactly the one fallback y draw");
     }
 }

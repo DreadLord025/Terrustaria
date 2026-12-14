@@ -1,5 +1,5 @@
 //! W4-d49 FindFrame coverage wave D — the SECOND 12 missing HIGH-id
-//! kinds of `NPC.FindFrame` (`NPC.cs:66684-77370`) in the 350-697 band,
+//! kinds of `NPC.FindFrame` (`NPC.cs:67548-78323`) in the 350-697 band,
 //! landed 6 kinds per commit. Ascending census against the port's
 //! `npc.rs::find_frame` match: 350-352 ride the frost arms, 353 the
 //! humanoid town group, 355-366 are wave C (`npc_findframe_c.rs`,
@@ -10,42 +10,46 @@
 //! adds 380 + the five armed zombies 430-434. The next gap (435
 //! ArmedZombieTwiggy onward) rides a later wave.
 //!
-//! Shape: the kinds are NOT in `NpcKind` yet (the roster wave
-//! `task/W4-d39-npc-kinds-351-420` owns them), so — the
-//! `npc_findframe_b.rs` (S1-D-3 wave B) precedent — the frame machines
-//! land first as pure functions over a [`FrameState`]/[`FrameInput`]
-//! pair and the `npc.rs::find_frame` wiring is a separate step: when a
-//! kind joins `NpcKind`, its arm calls [`find_frame_high2`] with the
-//! NPC's fields and copies `row`/`counter`/`sprite_dir`/`rotation`/
-//! `local_ai0` back. No RNG is touched (none of these arms draws
-//! `Main.rand`), so the wiring cannot move a stream.
+//! Shape: all 12 kinds now have `NpcKind` rows (the roster wave W4-d39
+//! landed them: `NpcKind::Scorpion`/`Grasshopper`/`ChatteringTeethBomb`/
+//! `CultistArcherBlue`/`CultistArcherWhite` in `npc.rs`). FIVE of them are
+//! LIVE-WIRED: `Npc::find_frame`'s `NpcKind::Scorpion`/`Grasshopper`/
+//! `ChatteringTeethBomb`/`CultistArcherBlue`/`CultistArcherWhite` arms call
+//! [`find_frame_high2`] through `Npc::find_frame_wave_high2` (copying
+//! `row`/`counter`/`sprite_dir`/`rotation`/`local_ai0` back). The remaining
+//! seven (TruffleWorm 374 / TruffleWormDigger 375 / the five armed zombies
+//! 430-434) keep their older INLINE `Npc::find_frame` arms (`npc.rs`, the
+//! W4-c8 / armed-zombie machines), so the [`FindFrameKind`] rows here stay
+//! latent for them until those arms are folded in. No RNG is touched (none
+//! of these arms draws `Main.rand`), so the wiring cannot move a stream.
 //!
 //! Row convention: the port tracks frame ROW indices, not pixels — the
 //! C#'s `num` (the sheet height / `Main.npcFrameCount[type]`,
-//! `NPC.cs:66694`) cancels out of every comparison, exactly as in
+//! `NPC.cs:67558`) cancels out of every comparison, exactly as in
 //! `npc.rs::find_frame`'s existing arms. The per-kind row counts are
-//! `Main.npcFrameCount` (`Main.cs:67082`'s 697-entry initializer),
+//! `Main.npcFrameCount` (the 697-entry initializer at `Main.cs:2047`),
 //! counted entry-by-entry in [`FindFrameKind::frame_count`] and
 //! cross-checked against the port's `NPC_FRAME_COUNT` in the tests.
 //!
 //! Deliberate skips (recorded in docs/ANALYSIS.md "W4-d49 FindFrame
 //! wave D"): the `IsABestiaryIconDummy` branch of the grasshopper arm
-//! (`NPC.cs:70960-70972` — the port has no bestiary dummy), and the
+//! (`NPC.cs:71875-71887` — the port has no bestiary dummy), and the
 //! case-group siblings outside this wave's 12 (446 GoldGrasshopper,
 //! 591 ArmedZombieCenx2 — later waves). The scorpion arm is the SAME
-//! machine as wave C's 366 (`case 366 : case 367`, `NPC.cs:76820`); the
+//! machine as wave C's 366 (`case 366 : case 367`, `NPC.cs:77772`); the
 //! verbatim twin landed here so this branch compiled alone, and the
 //! integration merge deduped it to wave C's shared
 //! `npc_findframe_c::scorpion_scuttle` (the keep-one pattern), noted in
 //! ANALYSIS.
 
-// The `npc.rs::find_frame` wiring is a later wave (the kinds are not
-// in `NpcKind` yet) — the `npc_findframe_b.rs` precedent.
+// The `npc.rs::find_frame` wiring is live for the five live kinds (367/377/
+// 378/379/380); the other seven rows keep their inline `npc.rs` arms, so the
+// pure machines here still need the crate-wide `dead_code` allow.
 #![allow(dead_code)]
 
 /// The 12 wave-D kinds, keyed by their VANILLA `NPC.type`
-/// (`ID/NPCID.cs`'s `public const short` rows — the port-local
-/// `NpcKind` ids do not exist for them yet).
+/// (`ID/NPCID.cs`'s `public const short` rows; every one of them now has an
+/// `NpcKind` row — the five live ones are wired to this module).
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum FindFrameKind {
     /// `NPCID.Scorpion` = 367 — the `case 366/367` scuttle arm.
@@ -96,22 +100,22 @@ impl FindFrameKind {
     }
 
     /// `Main.npcFrameCount[type]` — the row counts counted entry-by-entry
-    /// out of the 697-entry initializer (`Main.cs:67082-67153`; entry
-    /// `type` sits on line `67084 + type / 10`, slot `type % 10`).
+    /// out of the 697-entry initializer (`Main.cs:2047-2119`; entry
+    /// `type` sits on line `2049 + type / 10`, slot `type % 10`).
     pub fn frame_count(self) -> u32 {
         match self {
-            // Main.cs:67120 (entries 360-369): 367 = 4.
+            // Main.cs:2085 (entries 360-369): 367 = 4.
             Self::Scorpion => 4,
-            // Main.cs:67121 (entries 370-379): 374 = 4, 375 = 4,
+            // Main.cs:2086 (entries 370-379): 374 = 4, 375 = 4,
             // 377 = 2, 378 = 4, 379 = 12.
             Self::TruffleWorm => 4,
             Self::TruffleWormDigger => 4,
             Self::Grasshopper => 2,
             Self::ChatteringTeethBomb => 4,
             Self::CultistArcherBlue => 12,
-            // Main.cs:67122 (entries 380-389): 380 = 12.
+            // Main.cs:2087 (entries 380-389): 380 = 12.
             Self::CultistArcherWhite => 12,
-            // Main.cs:67127 (entries 430-439): 430-436 = 7 each.
+            // Main.cs:2092 (entries 430-439): 430-436 = 7 each.
             Self::ArmedZombie
             | Self::ArmedZombieEskimo
             | Self::ArmedZombiePincussion
@@ -123,8 +127,8 @@ impl FindFrameKind {
 
 /// The `NPC` fields `FindFrame` reads/writes for these arms:
 /// `frame.Y / num` (the row), `frameCounter`, `spriteDirection`,
-/// `rotation` (the truffle worm's spin, `NPC.cs:71125`/`:71144`) and
-/// `localAI[0]` (the truffle worm's `-2f` pin, `NPC.cs:71122`). The
+/// `rotation` (the truffle worm's spin, `NPC.cs:72043`/`:72062`) and
+/// `localAI[0]` (the truffle worm's `-2f` pin, `NPC.cs:72040`). The
 /// wiring step copies them to/from `Npc`. Wave C's identical field set
 /// is the SAME type: the scorpion arm delegates to
 /// `npc_findframe_c::scorpion_scuttle`, so this is the keep-one dedupe.
@@ -133,7 +137,7 @@ pub use crate::npc_findframe_c::FrameState;
 /// The per-tick inputs the arms read: `velocity`, `direction` and the
 /// archers'/armed zombies' `ai[2]` (the bow-draw frame / the swing
 /// band). None of these kinds sets `aiAction` (the `num2` motion class
-/// of `NPC.cs:66696-66704` is unused by every wave-D arm).
+/// of `NPC.cs:67560-67570` is unused by every wave-D arm).
 #[derive(Clone, Copy, Debug)]
 pub struct FrameInput {
     pub vx: f32,
@@ -142,8 +146,8 @@ pub struct FrameInput {
     /// arms that gate on `direction == 1` / `== -1`).
     pub direction: i32,
     /// `NPC.ai[2]` — the cultist archers' draw frame (1..5, `> 0` rides
-    /// rows 2..6, `NPC.cs:71590-71596`) and the armed zombies' swing
-    /// band (`< 5/10/15` picks rows 3/4/5/6, `NPC.cs:70887-70905`).
+    /// rows 2..6, `NPC.cs:72508-72514`) and the armed zombies' swing
+    /// band (`< 5/10/15` picks rows 3/4/5/6, `NPC.cs:71804-71819`).
     pub ai2: f32,
 }
 
@@ -153,18 +157,18 @@ impl Default for FrameInput {
     }
 }
 
-/// `NPC.FindFrame` (`NPC.cs:66684`) for the wave-D kinds — one tick.
+/// `NPC.FindFrame` (`NPC.cs:67548`) for the wave-D kinds — one tick.
 pub fn find_frame_high2(kind: FindFrameKind, s: &mut FrameState, i: &FrameInput) {
     let count = kind.frame_count();
     match kind {
-        // `case 366 : case 367` (`NPC.cs:76820-76850`): the scuttle —
+        // `case 366 : case 367` (`NPC.cs:77772-77802`): the scuttle —
         // the merge-side keep-one dedupe DONE: this arm delegates to
         // wave C's shared `scorpion_scuttle` machine (the verbatim
         // twin is gone; `|vx| * 1` == `|vx|` bit-exact).
         FindFrameKind::Scorpion => {
             crate::npc_findframe_c::scorpion_scuttle(s, i.vx, i.vy, i.direction, count);
         }
-        // `case 374` (`NPC.cs:71121-71155`, the aiStyle-66 family's
+        // `case 374` (`NPC.cs:72039-72073`, the aiStyle-66 family's
         // FindFrame sibling — 448 GoldWorm rides the 357 arm instead):
         // the `localAI[0] = -2` pin every tick; grounded the rotation
         // zeroes, the idle snaps row 0, the walk steps every > 6 ticks
@@ -199,7 +203,7 @@ pub fn find_frame_high2(kind: FindFrameKind, s: &mut FrameState, i: &FrameInput)
                 }
             }
         }
-        // `case 375` (`NPC.cs:71109-71120`): the digger's unconditional
+        // `case 375` (`NPC.cs:72027-72038`): the digger's unconditional
         // > 4-tick step over rows 0..3 (wrap at `num*4` to 0).
         FindFrameKind::TruffleWormDigger => {
             s.counter += 1.0;
@@ -211,10 +215,10 @@ pub fn find_frame_high2(kind: FindFrameKind, s: &mut FrameState, i: &FrameInput)
                 }
             }
         }
-        // `case 377 : case 446` (`NPC.cs:70958-70982`): the airborne
+        // `case 377 : case 446` (`NPC.cs:71873-71896`): the airborne
         // hop rides row 1, the ground pins row 0, the flip is
         // unconditional. (The `IsABestiaryIconDummy` 2-row blink
-        // `:70960-70972` is skipped — the port has no bestiary dummy.)
+        // `:71875-71887` is skipped — the port has no bestiary dummy.)
         FindFrameKind::Grasshopper => {
             if i.vy != 0.0 {
                 s.row = 1;
@@ -223,7 +227,7 @@ pub fn find_frame_high2(kind: FindFrameKind, s: &mut FrameState, i: &FrameInput)
             }
             s.sprite_dir = i.direction;
         }
-        // `case 378` (`NPC.cs:70983-71006`): the teeth's two 2-row
+        // `case 378` (`NPC.cs:71898-71924`): the teeth's two 2-row
         // banks — airborne shifts +2 rows ONCE (`frame.Y < num*2`
         // gate), landing shifts −2 (`> num*2`, so row 2 stays in the
         // upper bank for one step); then the >= 6-tick stride wraps
@@ -247,7 +251,7 @@ pub fn find_frame_high2(kind: FindFrameKind, s: &mut FrameState, i: &FrameInput)
                 }
             }
         }
-        // `case 379 : case 380` (`NPC.cs:71578-71622`): grounded, the
+        // `case 379 : case 380` (`NPC.cs:72496-72540`): grounded, the
         // two one-sided direction ifs flip the sprite; `ai[2] > 0`
         // pins the bow-draw row `(int)ai[2] - 1 + 2` (2..6), re-copies
         // `spriteDirection = direction` and zeroes the counter; the
@@ -286,15 +290,15 @@ pub fn find_frame_high2(kind: FindFrameKind, s: &mut FrameState, i: &FrameInput)
                 s.row = 1;
             }
         }
-        // `case 430..436 : case 591` (`NPC.cs:70879-70951`): the armed
+        // `case 430..436 : case 591` (`NPC.cs:71794-71866`): the armed
         // zombies' swing band first — `ai[2] > 0` picks rows 3/4/5/6
         // at the < 5/10/15 ladder and breaks BEFORE any flip. Then the
         // grounded one-sided flips; the air OR counter-motion row-2
         // pin (`direction == -1 && vx > 0` / `== 1 && vx < 0`); the
         // idle row 0; then the wave-A zombie stride — the `|vx|`
         // accumulator walks the 8/16/24/32 bands over rows 0/1/2/1 and
-        // at >= 32 only ZEROES the counter, holding the row (`:70947-
-        // 70950`, the reset-tick row-hold quirk).
+        // at >= 32 only ZEROES the counter, holding the row (`:71862-
+        // 71865`, the reset-tick row-hold quirk).
         FindFrameKind::ArmedZombie
         | FindFrameKind::ArmedZombieEskimo
         | FindFrameKind::ArmedZombiePincussion
@@ -350,15 +354,15 @@ pub fn find_frame_high2(kind: FindFrameKind, s: &mut FrameState, i: &FrameInput)
 }
 
 /// The wiring seam: the vanilla `NPC.type` → wave-D kind map (the
-/// `npc_findframe_a::find_frame_kind` shape, keyed on the vanilla id
-/// because the `NpcKind` rows do not exist yet — the roster wave
-/// `task/W4-d39-npc-kinds-351-420` owns them). Returns `None` for every
+/// `npc_findframe_a::find_frame_kind` shape, keyed on the vanilla id; the
+/// `NpcKind` rows all exist now and the five live ones route here through
+/// `Npc::find_frame_wave_high2`). Returns `None` for every
 /// id outside this wave's 12 kinds / 13 ids (the W4-g7 wire-2 keep-one
 /// folds the d48 ScorpionBlack 366 onto the shared 366/367 C# arm).
 pub fn find_frame_kind_high2(vanilla_type: i16) -> Option<FindFrameKind> {
     Some(match vanilla_type {
         // W4-g7 wire-2 keep-one: the C# groups `case 366 : case 367`
-        // (`NPC.cs:76820-76850`) — the d48 wave-C ScorpionBlack twin
+        // (`NPC.cs:77772-77802`) — the d48 wave-C ScorpionBlack twin
         // delegates here, so this ONE machine serves both ids.
         366 | 367 => FindFrameKind::Scorpion,
         374 => FindFrameKind::TruffleWorm,
@@ -395,7 +399,7 @@ mod tests {
     }
 
     /// The 12 `Main.npcFrameCount` rows, counted entry-by-entry out of
-    /// the `Main.cs:67082` initializer (the line/slot arithmetic in
+    /// the `Main.cs:2047` initializer (the line/slot arithmetic in
     /// `frame_count`'s doc) and cross-checked against the port's
     /// verbatim `NPC_FRAME_COUNT` table.
     #[test]
@@ -435,7 +439,7 @@ mod tests {
         assert_eq!(find_frame_kind_high2(591), None);
     }
 
-    /// `NPC.cs:76833-76849`: at vx = 1 the accumulator gains 2 a tick
+    /// `NPC.cs:77791-77801`: at vx = 1 the accumulator gains 2 a tick
     /// (|vx|*1 + 1), so the row steps every 4th tick (counter 2/4/6/8)
     /// and wraps 0..3 back to 0 — the same |vx|+1 scuttle as wave C.
     #[test]
@@ -446,7 +450,7 @@ mod tests {
         assert_eq!(rows[15], 0); // the >= npcFrameCount wrap to 0
     }
 
-    /// `NPC.cs:76822-76831`: the flip only fires grounded, and only on
+    /// `NPC.cs:77774-77784`: the flip only fires grounded, and only on
     /// direction ±1 — a direction-0 or airborne tick keeps the sprite.
     #[test]
     fn scorpion_flips_only_grounded_on_unit_direction() {
@@ -465,7 +469,7 @@ mod tests {
         assert_eq!(s.row, 0); // vx == 0 idle snap
     }
 
-    /// `NPC.cs:71122-71142`: the pin fires EVERY tick; grounded idle
+    /// `NPC.cs:72040-72060`: the pin fires EVERY tick; grounded idle
     /// pins row 0 + rotation 0; the walk steps at the 7th tick and the
     /// wrap returns to row 1 (not 0) — rows cycle 1/2/3.
     #[test]
@@ -488,7 +492,7 @@ mod tests {
         assert_eq!((s.row, s.counter), (0, 0.0));
     }
 
-    /// `NPC.cs:71144-71154`: airborne the rotation accumulates
+    /// `NPC.cs:72062-72072`: airborne the rotation accumulates
     /// `direction * 0.1` per tick and the stride is > 3 (4 ticks).
     #[test]
     fn truffle_worm_spins_and_strides_in_the_air() {
@@ -503,7 +507,7 @@ mod tests {
         assert_eq!(s.counter, 0.0);
     }
 
-    /// `NPC.cs:71110-71119`: the digger steps every 5th tick over
+    /// `NPC.cs:72028-72037`: the digger steps every 5th tick over
     /// rows 0..3, wrapping to 0.
     #[test]
     fn truffle_worm_digger_walks_four_rows_at_five_ticks() {
@@ -514,7 +518,7 @@ mod tests {
         assert_eq!(rows[19], 0);
     }
 
-    /// `NPC.cs:70973-70981`: airborne row 1, grounded row 0, the flip
+    /// `NPC.cs:71888-71896`: airborne row 1, grounded row 0, the flip
     /// unconditional (no counter is touched by either branch).
     #[test]
     fn grasshopper_hops_row_one_and_faces_direction() {
@@ -528,7 +532,7 @@ mod tests {
         assert_eq!(s.row, 0);
     }
 
-    /// `NPC.cs:70984-71005`: the teeth shift banks on the vy edge, and
+    /// `NPC.cs:71900-71921`: the teeth shift banks on the vy edge, and
     /// the 6-tick stride wraps within the bank. Landing from row 3
     /// shifts to 1 (the `> num*2` gate); row 2 stays until the stride
     /// wraps it to 0.
@@ -560,7 +564,7 @@ mod tests {
         assert_eq!(s.row, 0); // 2 stays, stride → 3 → >= num*2 → 0
     }
 
-    /// `NPC.cs:71590-71596`: the draw band pins `(int)ai[2] + 1`,
+    /// `NPC.cs:72508-72514`: the draw band pins `(int)ai[2] + 1`,
     /// re-copies the sprite from direction and zeroes the counter —
     /// even when direction is 0 (the plain copy, not the gated ifs).
     #[test]
@@ -575,7 +579,7 @@ mod tests {
         }
     }
 
-    /// `NPC.cs:71597-71620`: the idle snaps row 0 but KEEPS the
+    /// `NPC.cs:72515-72539`: the idle snaps row 0 but KEEPS the
     /// counter; the walk floor is 7, the |vx|*2 accumulator steps at
     /// > 6 and wraps at 12 back to 7; the air pins row 1, counter 0.
     #[test]
@@ -586,7 +590,7 @@ mod tests {
         let rows = rows_over(FindFrameKind::CultistArcherBlue, input(1.0, 0.0), 21);
         // floor 7 on tick 1; counter 2/4/6/8 → step on the 4th tick.
         // floor 7 on tick 1; counter 2/4/6/8 -- the strict > 6 step lands
-        // on tick 4 (`NPC.cs:71611-71616`).
+        // on tick 4 (`NPC.cs:72525-72529`).
         assert_eq!(&rows[..5], &[7, 7, 7, 8, 8]);
         assert_eq!(rows[15], 11);
         assert_eq!(rows[19], 7); // the >= 12 wrap back to the floor
@@ -595,7 +599,7 @@ mod tests {
         assert_eq!((s.row, s.counter), (1, 0.0));
     }
 
-    /// `NPC.cs:70887-70905`: the swing ladder picks 3/4/5/6 at the
+    /// `NPC.cs:71804-71819`: the swing ladder picks 3/4/5/6 at the
     /// < 5/10/15 boundaries and breaks BEFORE the flip — the sprite
     /// keeps its old value even with a unit direction.
     #[test]
@@ -611,7 +615,7 @@ mod tests {
         }
     }
 
-    /// `NPC.cs:70918-70928`: the air OR counter-motion pins row 2 with
+    /// `NPC.cs:71833-71843`: the air OR counter-motion pins row 2 with
     /// the counter zeroed; the plain idle pins row 0.
     #[test]
     fn armed_zombie_counter_motion_pins_row_two() {
@@ -632,7 +636,7 @@ mod tests {
         assert_eq!((s.row, s.counter), (0, 0.0));
     }
 
-    /// `NPC.cs:70930-70950`: at vx = 4 the |vx| accumulator walks the
+    /// `NPC.cs:71845-71865`: at vx = 4 the |vx| accumulator walks the
     /// 8/16/24/32 bands 0/1/2/1 and the >= 32 tick only zeroes the
     /// counter — the row HOLDS at 1 for the reset tick (the wave-A
     /// zombie quirk), then the next tick restarts at row 0.

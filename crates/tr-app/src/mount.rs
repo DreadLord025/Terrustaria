@@ -2,7 +2,7 @@
 //! equip/dismount core — `Mount.cs` (`MountData` :129-266, instance state
 //! :325-383, `Reset` :675-694, per-type setup :696-2567, accessors :449-652,
 //! `JumpHeight`/`JumpSpeed` :2810-2858, `CanFly` :2860-2879, `SetMount`
-//! :6196-6305, `Dismount` :6142-6194, `CheckMountBuff` :5275-5281).
+//! :6196-6305, `Dismount` :6142-6194, `CheckMountBuff` :5341-5346).
 //!
 //! The vanilla design keeps one static `MountData` per id plus a `Mount`
 //! instance on the player whose accessors encode per-type overrides; the port
@@ -150,10 +150,10 @@ pub(crate) struct MountData {
     /// `flightTimeMax` (:165); 0 = the mount cannot fly (`CanFly` :2860-2879).
     pub flight_time_max: i32,
     pub uses_hover: bool,
-    /// `MountData.emitsLight` (`Mount.cs:198`) — the row adds its
+    /// `MountData.emitsLight` (`Mount.cs:261`) — the row adds its
     /// `lightColor` to the tile light every tick (`Mount.cs:3632-3636`).
     pub emits_light: bool,
-    /// `MountData.lightColor` (`Mount.cs:199`) — the RGB the row emits.
+    /// `MountData.lightColor` (`Mount.cs:259`) — the RGB the row emits.
     pub light_color: (f32, f32, f32),
     pub run_speed: f32,
     pub dash_speed: f32,
@@ -1720,6 +1720,11 @@ static SANTANK_Y_OFFSETS: [i32; 27] = [
 /// dead zone a thin horizontal band (the missile aims almost freely).
 pub(crate) const SANTANK_TEXTURE_SIZE: Vec2 = Vec2::new(23.0, 2.0);
 
+/// `Mount.drillTextureSize` (`Mount.cs:1338` — `new Vector2(80f, 80f)`) — the
+/// Drill's square half-box the dead-zone clamp reads (`ClampToDeadZone`
+/// `:5376-5379` takes `.Y` as the Y half-extent and `.X` as the X).
+pub(crate) const DRILL_TEXTURE_SIZE: Vec2 = Vec2::new(80.0, 80.0);
+
 const SANTANK: MountData = MountData {
     id: 46,
     buff: 281,
@@ -1848,8 +1853,8 @@ const RAT: MountData = MountData {
     ..BASE
 };
 
-/// `Mount.idleFrames_Rat` (`Mount.cs:6665-6669`) — the rat's own idle-frame
-/// walk (the animator reads it instead of the linear band, `Mount.cs:4194-4208`).
+/// `Mount.idleFrames_Rat` (`Mount.cs:385-389`) — the rat's own idle-frame
+/// walk (the animator reads it instead of the linear band, `Mount.cs:4224-4235`).
 const RAT_IDLE_FRAMES: [i32; 11] = [0, 1, 3, 2, 3, 2, 3, 2, 1, 0, 0];
 
 /// 57-60 the roller skates — `Mount.SetAsRollerSkate` (`Mount.cs:2569-2605`):
@@ -2112,6 +2117,12 @@ pub(crate) fn is_roller_skates(id: i32) -> bool {
     does_not_override_leg_frames(id)
 }
 
+/// `MountID.Sets.CanDash` (`MountID.cs:11`, `Factory.CreateBoolSet(56-65)`):
+/// only these mounts may start a player dash (`Player.cs:21393`/`:21564`).
+pub(crate) fn can_dash(id: i32) -> bool {
+    matches!(id, 56..=65)
+}
+
 /// `MountID.Sets.Cart` (`MountID.cs:43`): the 27 minecart ids. `Mount.CanMount`
 /// exempts them from the grapple gate (`Mount.cs:6599`).
 pub(crate) fn is_cart(id: i32) -> bool {
@@ -2184,8 +2195,8 @@ pub(crate) fn mount_data(id: i32) -> Option<&'static MountData> {
 }
 
 /// The SuperCart stat overrides (`Mount.cs:373-381` statics, read :478-481,
-/// :490-493, :502-505, :2829-2832, :2853-2856) — the values the static
-/// constructor writes (`Mount.cs:6660-6664`).
+/// :490-493, :502-505, :2829-2832, :2853-2856) — the values the inline field
+/// initialisers write (`Mount.cs:373-381`).
 const SUPER_CART_RUN_SPEED: f32 = 20.0;
 const SUPER_CART_DASH_SPEED: f32 = 20.0;
 const SUPER_CART_ACCELERATION: f32 = 0.1;
@@ -2220,91 +2231,6 @@ pub(crate) struct Equip {
     /// bottom-center resize to that exact size (Rat 14×14, Bat 20×18,
     /// Pixie 8×14); `None` takes the height-boost growth branch.
     pub size_override: Option<(f32, f32)>,
-}
-
-/// W4-e4 — one queued mount dust/orchestra request (`Mount.UpdateFrame`'s
-/// per-type extras, `Mount.cs:3843-4141`). The state machines run inline in
-/// [`MountState::update_frame`]; the emitter bodies defer to the player-tick
-/// drain (the App owns the dust pool + the `UpdatePlayers` stream). Each
-/// variant carries the tick-moment snapshot the C# emitter reads (the d51
-/// `JumpDust`/`DashDust` convention). `Orchestra` carries a fully-built
-/// settings (the WoF goat's tile-gated flames — no argument draw).
-#[derive(Clone, Debug, PartialEq)]
-pub(crate) enum MountDustRequest {
-    /// The unicorn (10) / WoF goat (47) dash ring (`Mount.cs:3866-3892`).
-    UnicornRing {
-        mount_type: i32,
-        centre: Vec2,
-        width: f32,
-        direction: i32,
-        vx: f32,
-        run_speed: f32,
-        frame_extra: i32,
-    },
-    /// The unicorn's (10) body puff (`Mount.cs:3894-3902`).
-    UnicornBody { position: Vec2, width: i32, height: i32 },
-    /// The wolf's (44) dash ring (`Mount.cs:3931-3957`).
-    WolfRing {
-        centre: Vec2,
-        width: f32,
-        direction: i32,
-        vx: f32,
-        speed_len: f32,
-        run_speed: f32,
-    },
-    /// The wolf's (44) gated ground puff (`Mount.cs:3958-3977`).
-    WolfPuff { bottom: Vec2, width: i32, vx: f32, run_speed: f32 },
-    /// The witch's (45) dash ring (`Mount.cs:3992-4018`).
-    WitchRing {
-        centre: Vec2,
-        width: f32,
-        direction: i32,
-        vx: f32,
-        speed_len: f32,
-        run_speed: f32,
-    },
-    /// The witch's (45) gated puff (`Mount.cs:4019-4041`).
-    WitchPuff { centre: Vec2, pvx: f32, pvy: f32 },
-    /// The basilisk's (14) charge puffs (`Mount.cs:4099-4109`).
-    BasiliskPuffs { bottom_left: Vec2, width: i32, vx: f32 },
-    /// The basilisk's (14) charge trail (`Mount.cs:4117-4139`).
-    BasiliskTrail {
-        bottom_left: Vec2,
-        centre: Vec2,
-        width: i32,
-        sign: f32,
-        pvx: f32,
-        pvy: f32,
-        charge: f32,
-        run_speed: f32,
-    },
-    /// The WoF goat's tile-gated flames (`Mount.cs:3903-3914`): the drain
-    /// probes `tile[tx, ty]` (active && liquid == 0 &&
-    /// SolidTileAllowBottomSlope) and only then spawns the orchestra at
-    /// `position` (= `(tx*16+8, (ty-1)*16+16)`). The probe needs `&World`
-    /// (the animator owns none), so it defers with the request.
-    WofGoatFlames {
-        tx: i32,
-        ty: i32,
-        position: Vec2,
-    },
-    /// `UpdateEffects` case 23's witch-broom trinket (`Mount.cs:4815-4856`):
-    /// the drain computes the origin from the player snapshot + the wind
-    /// probe, then runs the sparkle + trail emitter.
-    WitchBroom { wind_speed: f32, in_wind: bool },
-    /// `UpdateEffects` cases 25-31's gem minecart effect
-    /// (`Mount.cs:4858-4877`): `dust_type` = the gem row (86/87/88/89/90/91/262).
-    GemMinecart { dust_type: i32 },
-    /// `UpdateEffects` case 36's steam minecart effect (`Mount.cs:5124-5125`).
-    SteamMinecart { dust_type: i32 },
-    /// `UpdateEffects` case 32's exhaust minecart effect (`Mount.cs:5127-5128`).
-    ExhaustMinecart { dust_type: i32 },
-    /// `UpdateEffects` case 34's confetti minecart effect (`Mount.cs:5130-5131`).
-    ConfettiMinecart,
-    /// `UpdateEffects` case 11's drill-mount lerp trail (`Mount.cs:5050-5077`):
-    /// the drain computes the two anchors from the player's fullRotation fold
-    /// (`:5035-5051`) and runs the lerp emitter.
-    DrillTrail,
 }
 
 /// W4-e4 — the player snapshot `Mount.UpdateFrame`'s per-type extras read
@@ -2378,22 +2304,6 @@ pub(crate) struct MountState {
     /// it on a Drill mount. The `UseDrill` mining write that consumes the
     /// beams is M2-MOUNT-4.
     drill: DrillMountData,
-    /// W4-e4 — the wolf (44) / witch (45) dash-ring latch
-    /// (`Mount._mountSpecificData` as a bool, `Mount.cs:3922-3933` /
-    /// `:3983-3994`): the rising edge of the speed gate fires the 20-dust
-    /// ring once; the latch holds while the gate stays true and clears when
-    /// it drops. `SetMount` news a fresh payload (false) per mount.
-    dash_ring_latch: bool,
-    /// W4-e4 — the per-type `UpdateFrame` extras' queued dust/orchestra
-    /// requests (`Mount.cs:3843-4141`): the unicorn dash ring/body, the
-    /// wolf/witch rings + puffs, the basilisk charge puffs/trail and the
-    /// WoF goat's tile-gated flames. The mount animator cannot borrow the
-    /// App's dust pool / `UnifiedRandom`, so the requests ride out to the
-    /// player-tick drain on the `UpdatePlayers` stream (the
-    /// `pending_sticky_dust` convention). The state machines (frameExtra,
-    /// the latches, the basiliskCharge ramp) run inline in `update_frame`;
-    /// only the emitter bodies defer.
-    pending_mount_dust: Vec<MountDustRequest>,
     /// W4-f6 wiring — the Pirate Ship (44) / Spooky Wood (45) dash-start
     /// latch: the bool half of `_mountSpecificData` (`Mount.cs:3922-3934`
     /// / `:3983-3994`). The rising edge fires the 20-dust ring; `Dismount`
@@ -2442,8 +2352,6 @@ impl Default for MountState {
             walking_grace_time_left: 0,
             selective_allowed_to_fly: false,
             drill: DrillMountData::default(),
-            dash_ring_latch: false,
-            pending_mount_dust: Vec::new(),
             dash_latch: false,
             #[cfg(test)]
             test_can_use_wings: None,
@@ -2500,9 +2408,7 @@ impl MountState {
         self.walking_grace_time_left = 0;
         // `Mount.Reset` (`Mount.cs:675-694`) never touches `_mountSpecificData`
         // or its mirrors: the payload survives a dismount (only `SetMount`
-        // news it). The pending queue is the port's own drain channel, so a
-        // dismount still drops the tick's unspawned requests.
-        self.pending_mount_dust.clear();
+        // news it).
     }
 
     /// W4-f6 wiring — `Mount._frameExtra` read for the dash-ring emitters
@@ -2518,8 +2424,9 @@ impl MountState {
     /// (`:3920-3933`), the case-45 latch (`:3982-3994`) and the case-14
     /// Basilisk dusts (the `basiliskCharge` fold is player-side, `:4093`).
     /// `snap` is the player read at the C# call
-    /// moment; the emitters queue onto `dust_out` (the
-    /// `pending_mount_dust` channel — the drain draws on `UpdatePlayers`).
+    /// moment; the emitters queue onto `dust_out` (the live
+    /// `mount_dust::MountDustRequest` channel — the drain draws on
+    /// `UpdatePlayers`).
     /// Returns the possibly re-routed state for the frame-table switch.
     /// The non-dust extras (drill rotation `:3505-3533`, the 8/17/43/54
     /// extras tails) stay with their machines. The `cMount == 0` FloorVisuals
@@ -2794,8 +2701,9 @@ impl MountState {
         // player-light lane (see the note in [`Self::update_frame`]).
         // `:3637-3841` — the per-type extras head, pure subset: the state
         // re-routes (55 sliding/4/1/5, 56 dash/2, 52 4, 5 reset, 7 force 2,
-        // 48 force 1, 49 wet, 61 4→2) and the 9/17/39/46/50 `_frameExtra`
-        // ramps. The rotation/world tails (8/43/54) need player state the
+        // 48 force 1, 49 wet, 54 4→3/2 + fly promotion, 61 4→2) and the
+        // 9/17/39/46/50 `_frameExtra` ramps. The rotation/world tails
+        // (8/43) and the 49 full-rotation write need player state the
         // animator does not receive — blocked (see the report).
         let mut state = frame_branch;
         match self.kind {
@@ -2960,6 +2868,29 @@ impl MountState {
                     }
                 }
             }
+            54 => {
+                // `UpdateFrame_Velociraptor` (`Mount.cs:4556-4573`): the
+                // swimming state rewrites to flying while the wings are
+                // latched (`_mountSpecificData.allowedToFly`, `:4559-4562`)
+                // and the air/flying pair promotes to flying while allowed.
+                // The C# joins that promotion with the wing-animation gate
+                // (`wings`/`wingsLogic` + `AlwaysAnimated`, `:4564-4565`) —
+                // player wing-set state the animator does not receive; the
+                // latch already implies `wingsLogic > 0` (`:3617`).
+                if state == FRAME_SWIMMING {
+                    state = if self.selective_allowed_to_fly {
+                        FRAME_FLYING
+                    } else {
+                        FRAME_IN_AIR
+                    };
+                } else if (state == FRAME_IN_AIR || state == FRAME_FLYING)
+                    && self.selective_allowed_to_fly
+                {
+                    state = FRAME_FLYING; // `:4563-4568`
+                } else if state == FRAME_FLYING {
+                    state = FRAME_IN_AIR; // `:4569-4572`
+                }
+            }
             61 => {
                 // `:3639-3648` — the Pixie's fairy-light head + 4→2.
                 if self.frame_state == FRAME_SWIMMING {
@@ -3013,7 +2944,7 @@ impl MountState {
                     idle_delay *= 2.0 - self.fatigue / self.fatigue_max;
                 }
                 if row.idle.count != 0 && self.idle_time >= self.idle_time_next {
-                    // `:4194-4208`: the rat (55) walks its own idle-frame table
+                    // `:4224-4235`: the rat (55) walks its own idle-frame table
                     // instead of the linear band.
                     if self.kind == 55 {
                         let num32 = ((self.idle_time - self.idle_time_next) as f32
@@ -3361,19 +3292,6 @@ impl MountState {
         ))
     }
 
-    /// W4-e4 — takes the tick's queued mount dust/orchestra requests (the
-    /// player-tick drain owns the dust pool + the `UpdatePlayers` stream).
-    pub(crate) fn take_mount_dust(&mut self) -> Vec<MountDustRequest> {
-        std::mem::take(&mut self.pending_mount_dust)
-    }
-
-    /// W4-e4 — queues one `UpdateEffects` dust request (the caller's
-    /// `Player.update_mount` owns the per-type switch; the animator owns the
-    /// queue the player-tick drain reads).
-    pub(crate) fn queue_mount_effect(&mut self, req: MountDustRequest) {
-        self.pending_mount_dust.push(req);
-    }
-
     pub(crate) fn fly_time(&self) -> i32 {
         self.fly_time
     }
@@ -3427,10 +3345,8 @@ impl MountState {
         // `:6212` — the swap nulls the old `_mountSpecificData`; the port's
         // latch/payload fields must start clean for the new mount (the
         // first-mount branch already has the `Default` false values).
-        self.dash_ring_latch = false;
         self.dash_latch = false;
         self.selective_allowed_to_fly = false;
-        self.pending_mount_dust.clear();
         // :6236-6243 — the Scutlix/Santank ability-cooldown floors.
         if self.kind == 9 && self.ability_cooldown < 20 {
             self.ability_cooldown = 20;
@@ -3468,20 +3384,20 @@ impl MountState {
         }
         let buff = self.data().map(|d| d.buff);
         self.active = false; // :6149
-        // `:6151` — `_mountSpecificData = null`: the wolf/witch dash latches,
-        // the Velociraptor's fly permission and the queued requests die with
-        // the payload (Reset itself never touches them).
-        self.dash_ring_latch = false;
+        // `:6151` — `_mountSpecificData = null`: the Pirate Ship / Spooky Wood
+        // dash latches and the Velociraptor's fly permission die with the
+        // payload (Reset itself never touches them).
         self.dash_latch = false;
         self.selective_allowed_to_fly = false;
-        self.pending_mount_dust.clear();
         self.reset(); // :6171
         buff
     }
 
-    /// `Mount.CheckMountBuff` (`Mount.cs:5275-5281`): the buff expiring is a
+    /// `Mount.CheckMountBuff` (`Mount.cs:5341-5346`): the buff expiring is a
     /// dismount request — `true` when the caller must run the dismount path
     /// (the `TryDismount` gates live on the Player side, `Mount.cs:6606-6624`).
+    /// NOTE: the C# runs this every tick from `ResetEffects` (`Player.cs:18933`);
+    /// the port has no call site yet (BLOCKED-CROSSFILE: player.rs).
     pub(crate) fn check_mount_buff(&self, has_mount_buff: bool) -> bool {
         self.kind != -1 && !has_mount_buff
     }
@@ -3655,9 +3571,9 @@ impl MountState {
         true
     }
 
-    /// `Mount.CanHover` (`Mount.cs:2881-2896`): `usesHover`; the lava shark
-    /// (49) only in its swim state. No table row sets `usesHover` yet
-    /// (M2-MOUNT-2), so this is false for every current id.
+    /// `Mount.CanHover` (`Mount.cs:2886-2901`): `usesHover`; the lava shark
+    /// (49) only in its swim state. Ten table rows set `usesHover`, matching
+    /// the ten `mountData.usesHover = true` sites in the C# (`Mount.cs:1176-2497`).
     pub(crate) fn can_hover(&self) -> bool {
         let Some(row) = self.data() else { return false };
         if !row.uses_hover {
@@ -3687,11 +3603,11 @@ impl MountState {
         }
     }
 
-    /// `Mount.Hover` (`Mount.cs:3340-3543`): the hover branch of the mounted
+    /// `Mount.Hover` (`Mount.cs:3358-3611`): the hover branch of the mounted
     /// vertical movement. Returns the integrated `velocity.Y`; the caller
     /// treats the branch as consumed (the gravity arm is inside, like the
-    /// original's `else if` chain). `control_up` is accepted here; the
-    /// player-side caller still passes `false` until its port key is wired.
+    /// original's `else if` chain). The live caller (`player.rs:21600-21608`)
+    /// passes `control_up`/`control_jump`/`control_down` straight through.
     pub(crate) fn hover_integrate(
         &mut self,
         vy: f32,
@@ -3740,14 +3656,6 @@ impl MountState {
             61 => matches!(self.frame_state, 2 | 3 | 4),
             _ => matches!(self.frame_state, 2 | 4),
         };
-        let mut num3 = if self.fatigue_max > 0.0 {
-            (self.fatigue / self.fatigue_max).clamp(0.0, 1.0)
-        } else {
-            0.0
-        };
-        if flag {
-            num3 = 0.0;
-        }
         let num = if self.kind == 12 && !(fishron_special || self.fishron_special) {
             0.5
         } else {
@@ -3775,6 +3683,12 @@ impl MountState {
                 } else {
                     fuel = false;
                 }
+            }
+            // `:3406-3410` — the fatigue fraction is read AFTER the drain and is
+            // unclamped; `flag` pins it to zero for the free-hover set.
+            let mut num3 = self.fatigue / self.fatigue_max;
+            if flag {
+                num3 = 0.0;
             }
             // `:3393-3397` — the acceleration applies unless the DarkMageBook.
             let flag4 = self.kind != 48;
@@ -3953,13 +3867,12 @@ impl MountState {
             .map_or(0.0, |d| self.ability_charge as f32 / d.ability_charge_max as f32)
     }
 
-    /// `Mount.ClampToDeadZone` (`Mount.cs:5296-5333`): an aim INSIDE the
+    /// `Mount.ClampToDeadZone` (`Mount.cs:5362-5399`): an aim INSIDE the
     /// mount's texture half-box pushes out to the box edge (the smaller
     /// axis ratio wins); anything outside passes through. The half-extents:
-    /// Scutlix X 45 / Y 54 (`:5303-5304` — `.X` is the X bound, `.Y` the Y),
-    /// Santank X 23 / Y 2 (`:5307-5308`), Drill X 80 / Y 80 (`:5311-5312`,
-    /// unported — the contract, research/371 §2). Every other type returns
-    /// the position unchanged (`:5314-5315`).
+    /// Scutlix X 45 / Y 54 (`:5368-5371` — `.X` is the X bound, `.Y` the Y),
+    /// Santank X 23 / Y 2 (`:5372-5375`), Drill X 80 / Y 80 (`:5376-5379`).
+    /// Every other type returns the position unchanged (`:5380-5381`).
     pub(crate) fn clamp_to_dead_zone(&self, center: Vec2, position: Vec2) -> Vec2 {
         let (num2, num) = match self.kind {
             9 => (
@@ -3969,6 +3882,10 @@ impl MountState {
             46 => (
                 SANTANK_TEXTURE_SIZE.x as i32 as f32,
                 SANTANK_TEXTURE_SIZE.y as i32 as f32,
+            ),
+            8 => (
+                DRILL_TEXTURE_SIZE.x as i32 as f32,
+                DRILL_TEXTURE_SIZE.y as i32 as f32,
             ),
             _ => return position,
         };
@@ -3997,7 +3914,7 @@ impl MountState {
     /// frame/facing changed). The eye-glow `Lighting.AddLight` heads
     /// (`:5394-5415`/`:5449-5459`) are the LIGHT lane's — dropped (the
     /// charge ratio accessor above keeps the seam discoverable). Case 8
-    /// (the Drill diode) is the unported contract (research/371 §2).
+    /// (the Drill diode) is ported by [`Self::aim_ability_drill`].
     /// `facing`/`vx` are the player's direction and X velocity; the caller
     /// writes the returned facing back.
     pub(crate) fn aim_ability(
@@ -4012,11 +3929,11 @@ impl MountState {
             9 | 46 => {
                 let old_frame_extra = self.frame_extra;
                 let old_facing = facing;
-                // `:5344`/`:5426` — the clamped aim's angle in degrees
-                // (`MathHelper.ToDegrees` — the double product, then the
-                // float cast).
+                // `:5410`/`:5492` — the clamped aim's angle in degrees
+                // (`MathHelper.ToDegrees`, a single f32 product — matches the
+                // sibling `aim_ability_scutlix`).
                 let rad = (self.clamp_to_dead_zone(center, target) - center).to_angle();
-                let mut deg = (rad as f64 * 180.0 / std::f64::consts::PI) as f32;
+                let mut deg = rad.to_degrees();
                 let new_facing;
                 if deg > 90.0 {
                     new_facing = -1;
@@ -4072,11 +3989,6 @@ impl MountState {
                 self.ability_duration = row.ability_duration;
             }
         }
-    }
-
-
-    pub(crate) fn ability_charge(&self) -> i32 {
-        self.ability_charge
     }
 
 
@@ -4480,12 +4392,6 @@ impl MountState {
         self.frame = frame;
     }
 
-    /// Test-only: the flight budget value (`reset_flight_time` writes it too).
-    #[cfg(test)]
-    pub(crate) fn test_set_fly_time(&mut self, t: i32) {
-        self.fly_time = t;
-    }
-
     /// Test-only: the fatigue pool value.
     #[cfg(test)]
     pub(crate) fn test_set_fatigue(&mut self, v: f32) {
@@ -4508,24 +4414,6 @@ impl MountState {
     pub(crate) fn set_test_dismount_on_item_use(&mut self, v: Option<bool>) {
         self.test_dismounts_on_item_use = v;
     }
-}
-
-#[cfg(test)]
-impl Default for TestOverrides {
-    fn default() -> Self {
-        TestOverrides {
-            can_use_wings: None,
-            additive: None,
-        }
-    }
-}
-
-/// Test-only row-value overrides (see `set_test_overrides`).
-#[cfg(test)]
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub(crate) struct TestOverrides {
-    can_use_wings: Option<bool>,
-    additive: Option<bool>,
 }
 
 #[cfg(test)]
@@ -4828,6 +4716,11 @@ mod tests {
         // (0, 2) — the C#'s float divide-by-zero, reproduced.
         let out = m.clamp_to_dead_zone(center, center + glam::Vec2::new(0.0, 1.0));
         assert_eq!(out - center, glam::Vec2::new(0.0, 2.0));
+        // The Drill: an 80x80 square box; (10, 10) scales by 8 → (80, 80)
+        // (`ClampToDeadZone` case 8, `Mount.cs:5376-5379`).
+        m.set_mount(8, false);
+        let out = m.clamp_to_dead_zone(center, center + glam::Vec2::new(10.0, 10.0));
+        assert_eq!(out - center, glam::Vec2::new(80.0, 80.0));
     }
 
     /// `Mount.AimAbility` case 9 (`Mount.cs:5340-5421`): the five degree
@@ -5542,8 +5435,8 @@ mod tests {
 
     #[test]
     fn the_rat_uses_its_own_idle_band_and_frame_table() {
-        // S1-L-9 — `Mount.UpdateFrame` (`Mount.cs:4194-4208`) with
-        // `Mount.idleFrames_Rat` (`:6665-6669`).
+        // S1-L-9 — `Mount.UpdateFrame` (`Mount.cs:4224-4235`) with
+        // `Mount.idleFrames_Rat` (`:385-389`).
         let mut m = MountState::default();
         m.set_mount(55, false);
         m.update_frame(FRAME_STANDING, 0.0, 0.0, false, false, false, 0, 0, false);
@@ -5567,7 +5460,7 @@ mod tests {
 
     #[test]
     fn the_super_cart_statics_are_the_c_values() {
-        // S1-L-9 — `Mount.SuperCart*` (`Mount.cs:6660-6664`), read by the
+        // S1-L-9 — `Mount.SuperCart*` (`Mount.cs:373-381`), read by the
         // speed getters when `_shouldSuperCart` is set (:478-505, :2829-2856).
         let mut m = MountState::default();
         m.set_mount(6, false); // a cart row
@@ -5861,16 +5754,16 @@ mod w4_e4_mount_extras_tests {
         assert_eq!(m.frame_extra, 0, "the sub-gate tick resets frameExtra");
     }
 
-    /// `Mount.cs:3922-3957` — the wolf's dash ring is a RISING-EDGE latch:
-    /// it fires once when the speed gate flips true, holds while true, and
-    /// re-arms only after a drop. The ground puff queues every tick.
+    /// `Mount.cs:3948-3987` — the Pirate Ship's (44) dash ring is a RISING-EDGE
+    /// latch: it fires once when the speed gate flips true, holds while true,
+    /// and re-arms only after a drop. The ground puff queues every tick.
     #[test]
-    fn w4_e4_the_wolf_ring_is_a_rising_edge_latch() {
+    fn w4_e4_the_pirate_ship_ring_is_a_rising_edge_latch() {
         let mut m = MountState::default();
         assert!(m.set_mount(44, false).is_some());
         let c = ctx();
         let s = snap(&c);
-        // The wolf's gate: |vx| > dash − run/4. Drive above it.
+        // The Pirate Ship's gate: |vx| > dash - run/4. Drive above it.
         let dash = m.dash_speed();
         let run = m.run_speed();
         let fast = dash - run / 4.0 + 1.0;

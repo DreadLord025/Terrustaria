@@ -1,12 +1,12 @@
 //! W4-f26 slice 7c — FindFrame extra wave 7c: the NEXT 15 TRULY
-//! unclaimed missing case ids of `NPC.FindFrame` (`NPC.cs:66684-77370`),
+//! unclaimed missing case ids of `NPC.FindFrame` (`NPC.cs:67548-78323`),
 //! counted off the ascending census after the d44-d49/e13/e14/f26/f27
 //! claims AND the landed d38/d40 roster arms — re-probed at THIS slice's
 //! census time against the LATEST pushed tips (the 7b header read the
 //! d40 tip at batch 8; batches 9-12 have since landed).
 //!
 //! The re-census (mechanical, the 7b method): 602 C# top-level `case`
-//! ids (`NPC.cs:66705`'s two-tab labels) − 248 port-covered (the
+//! ids (`NPC.cs:67578`'s two-tab labels) − 248 port-covered (the
 //! `npc.rs::find_frame` arms mapped through the `npc/data.rs:2992`
 //! cs_id hand rows + the bestiary net ids + the wave-A/B module
 //! rosters + the five folded segment families 135/246/249/371/373
@@ -47,7 +47,7 @@
 //! 494 up — **494/495/496/497/498/499/500/501/502/503/504/505/506/
 //! 508/509** — the Crawdad pair, the Giant Shelly pair, the nine
 //! Salamanders, the Giant Walking Antlion and the Giant Flying
-//! Antlion (`ID/NPCID.cs:11661-11695`). 491 PirateShip / 493
+//! Antlion (`ID/NPCID.cs:12055-12089`). 491 PirateShip / 493
 //! LunarTowerStardust / 507 LunarTowerNebula have NO case labels in
 //! the switch — never in the census. Landed 5 kinds per commit.
 //!
@@ -63,10 +63,10 @@
 //!
 //! Row convention: the port tracks frame ROW indices, not pixels —
 //! the C#'s `num` (the sheet height / `Main.npcFrameCount[type]`,
-//! `NPC.cs:66694`) cancels out of every comparison, exactly as in
+//! `NPC.cs:67558`) cancels out of every comparison, exactly as in
 //! `npc.rs::find_frame`'s existing arms. The per-kind row counts are
-//! `Main.npcFrameCount` (`Main.cs:67082`'s 697-entry initializer,
-//! `:67132-67133`'s rows), counted entry-by-entry in
+//! `Main.npcFrameCount` (`Main.cs:2047`'s 697-entry initializer,
+//! `:2098-2099`'s rows), counted entry-by-entry in
 //! [`FindFrameExtra7cKind::frame_count`] and cross-checked against the
 //! port's own `render/entities.rs::NPC_FRAME_COUNT` table.
 //!
@@ -82,51 +82,51 @@
 /// (`ID/NPCID.cs`'s `public const short` rows).
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum FindFrameExtra7cKind {
-    /// `NPCID.Crawdad` = 494 (`NPCID.cs:11661`) — the 494/495 group
-    /// (`NPC.cs:69657`).
+    /// `NPCID.Crawdad` = 494 (`NPCID.cs:12055`) — the 494/495 group
+    /// (`NPC.cs:70572`).
     Crawdad,
-    /// `NPCID.Crawdad2` = 495 (`NPCID.cs:11663`) — the same group
-    /// (`NPC.cs:69658`).
+    /// `NPCID.Crawdad2` = 495 (`NPCID.cs:12057`) — the same group
+    /// (`NPC.cs:70573`).
     Crawdad2,
-    /// `NPCID.GiantShelly` = 496 (`NPCID.cs:11665`) — the 496/497
-    /// group (`NPC.cs:69994`).
+    /// `NPCID.GiantShelly` = 496 (`NPCID.cs:12059`) — the 496/497
+    /// group (`NPC.cs:70909`).
     GiantShelly,
-    /// `NPCID.GiantShelly2` = 497 (`NPCID.cs:11667`) — the same group
-    /// (`NPC.cs:69995`).
+    /// `NPCID.GiantShelly2` = 497 (`NPCID.cs:12061`) — the same group
+    /// (`NPC.cs:70910`).
     GiantShelly2,
-    /// `NPCID.Salamander` = 498 (`NPCID.cs:11669`) — the 498..506
-    /// nine-kind group (`NPC.cs:69849`).
+    /// `NPCID.Salamander` = 498 (`NPCID.cs:12063`) — the 498..506
+    /// nine-kind group (`NPC.cs:70764`).
     Salamander,
-    /// `NPCID.Salamander2` = 499 (`NPCID.cs:11671`) — the same group
-    /// (`NPC.cs:69850`).
+    /// `NPCID.Salamander2` = 499 (`NPCID.cs:12065`) — the same group
+    /// (`NPC.cs:70765`).
     Salamander2,
-    /// `NPCID.Salamander3` = 500 (`NPCID.cs:11673`) — the same group
-    /// (`NPC.cs:69851`).
+    /// `NPCID.Salamander3` = 500 (`NPCID.cs:12067`) — the same group
+    /// (`NPC.cs:70766`).
     Salamander3,
-    /// `NPCID.Salamander4` = 501 (`NPCID.cs:11675`) — the same group
-    /// (`NPC.cs:69852`).
+    /// `NPCID.Salamander4` = 501 (`NPCID.cs:12069`) — the same group
+    /// (`NPC.cs:70767`).
     Salamander4,
-    /// `NPCID.Salamander5` = 502 (`NPCID.cs:11677`) — the same group
-    /// (`NPC.cs:69853`).
+    /// `NPCID.Salamander5` = 502 (`NPCID.cs:12071`) — the same group
+    /// (`NPC.cs:70768`).
     Salamander5,
-    /// `NPCID.Salamander6` = 503 (`NPCID.cs:11679`) — the same group
-    /// (`NPC.cs:69854`).
+    /// `NPCID.Salamander6` = 503 (`NPCID.cs:12073`) — the same group
+    /// (`NPC.cs:70769`).
     Salamander6,
-    /// `NPCID.Salamander7` = 504 (`NPCID.cs:11681`) — the same group
-    /// (`NPC.cs:69855`).
+    /// `NPCID.Salamander7` = 504 (`NPCID.cs:12075`) — the same group
+    /// (`NPC.cs:70770`).
     Salamander7,
-    /// `NPCID.Salamander8` = 505 (`NPCID.cs:11683`) — the same group
-    /// (`NPC.cs:69856`).
+    /// `NPCID.Salamander8` = 505 (`NPCID.cs:12077`) — the same group
+    /// (`NPC.cs:70771`).
     Salamander8,
-    /// `NPCID.Salamander9` = 506 (`NPCID.cs:11685`) — the same group
-    /// (`NPC.cs:69857`).
+    /// `NPCID.Salamander9` = 506 (`NPCID.cs:12079`) — the same group
+    /// (`NPC.cs:70772`).
     Salamander9,
-    /// `NPCID.GiantWalkingAntlion` = 508 (`NPCID.cs:11693`) — the
-    /// 508/532/580/582 group (`NPC.cs:70067`); only 508 is this
+    /// `NPCID.GiantWalkingAntlion` = 508 (`NPCID.cs:12087`) — the
+    /// 508/532/580/582 group (`NPC.cs:70982`); only 508 is this
     /// wave's (532/580/582 ride later slices).
     GiantWalkingAntlion,
-    /// `NPCID.GiantFlyingAntlion` = 509 (`NPCID.cs:11695`) — the
-    /// 509/581 group (`NPC.cs:70104`); only 509 is this wave's (581
+    /// `NPCID.GiantFlyingAntlion` = 509 (`NPCID.cs:12089`) — the
+    /// 509/581 group (`NPC.cs:71019`); only 509 is this wave's (581
     /// rides a later slice).
     GiantFlyingAntlion,
 }
@@ -153,12 +153,12 @@ impl FindFrameExtra7cKind {
         }
     }
 
-    /// `Main.npcFrameCount[type]` (`Main.cs:67082`'s initializer,
-    /// counted entry-by-entry): 494/495 = 8 (`:67132`'s 490-499 row,
-    /// entries 5/6), 496/497 = 12 (`:67132`, entries 7/8), 498/499 =
-    /// 11 (`:67132`, entries 9/10), 500..506 = 11 (`:67133`'s 500-509
-    /// row, entries 1-7), 508 = 6 (`:67133`, entry 9), 509 = 9
-    /// (`:67133`, entry 10).
+    /// `Main.npcFrameCount[type]` (`Main.cs:2047`'s initializer,
+    /// counted entry-by-entry): 494/495 = 8 (`:2098`'s 490-499 row,
+    /// entries 5/6), 496/497 = 12 (`:2098`, entries 7/8), 498/499 =
+    /// 11 (`:2098`, entries 9/10), 500..506 = 11 (`:2099`'s 500-509
+    /// row, entries 1-7), 508 = 6 (`:2099`, entry 9), 509 = 9
+    /// (`:2099`, entry 10).
     pub fn frame_count(self) -> u32 {
         match self {
             Self::Crawdad | Self::Crawdad2 => 8,
@@ -239,25 +239,25 @@ impl Default for FrameInput {
     }
 }
 
-/// `NPC.FindFrame` (`NPC.cs:66684`) for the extra-wave-7c kinds — one
+/// `NPC.FindFrame` (`NPC.cs:67548`) for the extra-wave-7c kinds — one
 /// tick.
 pub fn find_frame_extra7c(kind: FindFrameExtra7cKind, s: &mut FrameState, i: &FrameInput) {
     match kind {
-        // `case 494/495` (`NPC.cs:69657-69733`): the Crawdad pair.
-        // The `ai[2] > 0` attack pose (`:69659-69673`) pins row 5/6/7
+        // `case 494/495` (`NPC.cs:70572-70648`): the Crawdad pair.
+        // The `ai[2] > 0` attack pose (`:70574-70588`) pins row 5/6/7
         // off the `ai[2]` <7/<14/<20 bands and BREAKS — the >= 20
         // edge writes NOTHING (the row/counter hold). The grounded
-        // ±1 flip (`:69674-69684`); the air OR backpedal branch
-        // (`:69685-69697` — `vy != 0` OR direction opposes vx) zeroes
+        // ±1 flip (`:70590-70600`); the air OR backpedal branch
+        // (`:70601-70613` — `vy != 0` OR direction opposes vx) zeroes
         // the counter and pins row 2 rising (`vy < 0`) / row 3 else;
-        // the idle (`:69698-69703`) zeroes the counter and pins row 0.
-        // The walk (`:69704-69733`) accumulates |vx| — NO +1 — over
+        // the idle (`:70614-70619`) zeroes the counter and pins row 0.
+        // The walk (`:70620-70648`) accumulates |vx| — NO +1 — over
         // the <8/<16/<24/<32/<39 bands rows 0/1/2/3/4; the >= 39
         // else pins row 4 AGAIN and zeroes the counter (the 39-tick
         // cycle, NOT a wrap-to-0). No rotation write.
         FindFrameExtra7cKind::Crawdad | FindFrameExtra7cKind::Crawdad2 => {
             if i.ai[2] > 0.0 {
-                // `:69659-69673` — the >= 20 edge holds everything.
+                // `:70574-70588` — the >= 20 edge holds everything.
                 if i.ai[2] < 7.0 {
                     s.row = 5;
                 } else if i.ai[2] < 14.0 {
@@ -268,7 +268,7 @@ pub fn find_frame_extra7c(kind: FindFrameExtra7cKind, s: &mut FrameState, i: &Fr
                 return;
             }
             if i.vy == 0.0 {
-                // `:69674-69684`.
+                // `:70590-70600`.
                 if i.direction == 1 {
                     s.sprite_dir = 1;
                 }
@@ -280,18 +280,18 @@ pub fn find_frame_extra7c(kind: FindFrameExtra7cKind, s: &mut FrameState, i: &Fr
                 || (i.direction == -1 && i.vx > 0.0)
                 || (i.direction == 1 && i.vx < 0.0)
             {
-                // `:69685-69697`.
+                // `:70601-70613`.
                 s.counter = 0.0;
                 s.row = if i.vy < 0.0 { 2 } else { 3 };
                 return;
             }
             if i.vx == 0.0 {
-                // `:69698-69703`.
+                // `:70614-70619`.
                 s.counter = 0.0;
                 s.row = 0;
                 return;
             }
-            // `:69704-69733`.
+            // `:70620-70648`.
             s.counter += i.vx.abs();
             if s.counter < 8.0 {
                 s.row = 0;
@@ -308,24 +308,24 @@ pub fn find_frame_extra7c(kind: FindFrameExtra7cKind, s: &mut FrameState, i: &Fr
                 s.counter = 0.0;
             }
         }
-        // `case 496/497` (`NPC.cs:69994-70066`): the Giant Shelly
-        // pair. State `ai[0] == 0` (`:69996-70028`) zeroes the
+        // `case 496/497` (`NPC.cs:70909-70981`): the Giant Shelly
+        // pair. State `ai[0] == 0` (`:70911-70943`) zeroes the
         // rotation EVERY tick, copies `direction` UNCONDITIONALLY
         // while grounded (0 included), zeroes the counter while
         // RISING (`vy < 0` — the fall keeps it), then accumulates
         // `|vx| * 1.1` over the <6/<12/<18/<24 bands rows 0/1/2/3;
         // the >= 24 else zeroes the counter WITHOUT a row write —
-        // the reset tick HOLDS the row. State 1 (`:70029-70044`)
+        // the reset tick HOLDS the row. State 1 (`:70944-70959`)
         // zeroes the counter and pins row 4/5/6 off the `ai[1]`
-        // <10/<20 bands; state 5 (`:70045-70060`) zeroes the counter
+        // <10/<20 bands; state 5 (`:70960-70975`) zeroes the counter
         // and pins row 10/11/3 off the same bands (the >= 20 edge
         // falls back to row 3 — the walk's last row); every OTHER
-        // state (`:70061-70065`) zeroes the counter and pins row 7.
+        // state (`:70976-70980`) zeroes the counter and pins row 7.
         // The state arms never touch sprite/rotation (only state 0
         // writes them).
         FindFrameExtra7cKind::GiantShelly | FindFrameExtra7cKind::GiantShelly2 => {
             if i.ai[0] == 0.0 {
-                // `:69996-70028`.
+                // `:70911-70943`.
                 s.rotation = 0.0;
                 if i.vy == 0.0 {
                     s.sprite_dir = i.direction;
@@ -345,7 +345,7 @@ pub fn find_frame_extra7c(kind: FindFrameExtra7cKind, s: &mut FrameState, i: &Fr
                     s.counter = 0.0;
                 }
             } else if i.ai[0] == 1.0 {
-                // `:70029-70044`.
+                // `:70944-70959`.
                 s.counter = 0.0;
                 s.row = if i.ai[1] < 10.0 {
                     4
@@ -355,7 +355,7 @@ pub fn find_frame_extra7c(kind: FindFrameExtra7cKind, s: &mut FrameState, i: &Fr
                     6
                 };
             } else if i.ai[0] == 5.0 {
-                // `:70045-70060`.
+                // `:70960-70975`.
                 s.counter = 0.0;
                 s.row = if i.ai[1] < 10.0 {
                     10
@@ -365,21 +365,21 @@ pub fn find_frame_extra7c(kind: FindFrameExtra7cKind, s: &mut FrameState, i: &Fr
                     3
                 };
             } else {
-                // `:70061-70065`.
+                // `:70976-70980`.
                 s.counter = 0.0;
                 s.row = 7;
             }
         }
-        // `case 498..506` (`NPC.cs:69849-69907`): the nine
-        // Salamanders. The grounded ±1 flip (`:69858-69866`); the
-        // `ai[2] > 0` attack pose (`:69867-69884`) copies `direction`
+        // `case 498..506` (`NPC.cs:70764-70822`): the nine
+        // Salamanders. The grounded ±1 flip (`:70775-70782`); the
+        // `ai[2] > 0` attack pose (`:70783-70799`) copies `direction`
         // UNCONDITIONALLY and pins row 8/9/8 off the `ai[1]`
         // <12/<34 bands (the >= 34 edge returns to row 8) with the
-        // counter ZEROED; the idle (`:69885-69889`) pins row 0
-        // WITHOUT touching the counter; the walk (`:69890-69900`)
+        // counter ZEROED; the idle (`:70801-70804`) pins row 0
+        // WITHOUT touching the counter; the walk (`:70806-70815`)
         // accumulates `|vx| * 1` — NO +1 — the > 4 counter steps a
         // row, wrapping at the STRICT row > 7 back to 0 (rows 8..10
-        // are the attack/air poses); the air (`:69902-69906`) zeroes
+        // are the attack/air poses); the air (`:70817-70821`) zeroes
         // the counter and pins row 10. No rotation write.
         FindFrameExtra7cKind::Salamander
         | FindFrameExtra7cKind::Salamander2
@@ -391,7 +391,7 @@ pub fn find_frame_extra7c(kind: FindFrameExtra7cKind, s: &mut FrameState, i: &Fr
         | FindFrameExtra7cKind::Salamander8
         | FindFrameExtra7cKind::Salamander9 => {
             if i.vy == 0.0 {
-                // `:69858-69866`.
+                // `:70775-70782`.
                 if i.direction == 1 {
                     s.sprite_dir = 1;
                 }
@@ -399,7 +399,7 @@ pub fn find_frame_extra7c(kind: FindFrameExtra7cKind, s: &mut FrameState, i: &Fr
                     s.sprite_dir = -1;
                 }
                 if i.ai[2] > 0.0 {
-                    // `:69867-69884`.
+                    // `:70783-70799`.
                     s.sprite_dir = i.direction;
                     s.row = if i.ai[1] < 12.0 {
                         8
@@ -410,10 +410,10 @@ pub fn find_frame_extra7c(kind: FindFrameExtra7cKind, s: &mut FrameState, i: &Fr
                     };
                     s.counter = 0.0;
                 } else if i.vx == 0.0 {
-                    // `:69885-69889` — the counter is NOT touched.
+                    // `:70801-70804` — the counter is NOT touched.
                     s.row = 0;
                 } else {
-                    // `:69890-69900`.
+                    // `:70806-70815`.
                     s.counter += i.vx.abs() * 1.0;
                     if s.counter > 4.0 {
                         s.row += 1;
@@ -424,41 +424,41 @@ pub fn find_frame_extra7c(kind: FindFrameExtra7cKind, s: &mut FrameState, i: &Fr
                     }
                 }
             } else {
-                // `:69902-69906`.
+                // `:70817-70821`.
                 s.counter = 0.0;
                 s.row = 10;
             }
         }
-        // `case 508/532/580/582` (`NPC.cs:70067-70103`): the Giant
+        // `case 508/532/580/582` (`NPC.cs:70982-71018`): the Giant
         // Walking Antlion (only 508 is this wave's). The air
-        // (`:70071-70075`) pins row 1 WITHOUT touching the counter;
-        // the idle (`:70076-70080`) pins row 0, counter untouched
-        // too; the sprite copies are SIGN-GATED (`:70081-70088` —
+        // (`:70986-70990`) pins row 1 WITHOUT touching the counter;
+        // the idle (`:70991-70995`) pins row 0, counter untouched
+        // too; the sprite copies are SIGN-GATED (`:70996-71003` —
         // direction AND vx must agree, the mismatch keeps the old
-        // sprite); the walk lifts any row < 2 to 2 (`:70089-70092`),
-        // accumulates `1 + |vx| / 2` (`:70093`), the > 6 counter
+        // sprite); the walk lifts any row < 2 to 2 (`:71004-71007`),
+        // accumulates `1 + |vx| / 2` (`:71008`), the > 6 counter
         // steps a row, wrapping at row >= the 6-row count back to 2
-        // (`:70098-70101` — rows 2..5 are the walk strip). No
+        // (`:71014-71017` — rows 2..5 are the walk strip). No
         // rotation write.
         FindFrameExtra7cKind::GiantWalkingAntlion => {
             if i.vy != 0.0 {
-                // `:70071-70075` — the counter is NOT touched.
+                // `:70986-70990` — the counter is NOT touched.
                 s.row = 1;
                 return;
             }
             if i.vx == 0.0 {
-                // `:70076-70080` — the counter is NOT touched.
+                // `:70991-70995` — the counter is NOT touched.
                 s.row = 0;
                 return;
             }
-            // `:70081-70088`.
+            // `:70996-71003`.
             if i.direction < 0 && i.vx < 0.0 {
                 s.sprite_dir = -1;
             }
             if i.direction > 0 && i.vx > 0.0 {
                 s.sprite_dir = 1;
             }
-            // `:70089-70101`.
+            // `:71004-71017`.
             if s.row < 2 {
                 s.row = 2;
             }
@@ -471,20 +471,20 @@ pub fn find_frame_extra7c(kind: FindFrameExtra7cKind, s: &mut FrameState, i: &Fr
                 s.row = 2;
             }
         }
-        // `case 509/581` (`NPC.cs:70104-70119`): the Giant Flying
+        // `case 509/581` (`NPC.cs:71019-71034`): the Giant Flying
         // Antlion (only 509 is this wave's). The sprite copy is
-        // SIGN-GATED (`:70106-70109` — vx and direction must share a
+        // SIGN-GATED (`:71021-71024` — vx and direction must share a
         // sign); the counter ticks EVERY tick (`++frameCounter`,
-        // `:70110`) with the >= 3 step over the FULL 9-row sheet,
-        // wrapping at row >= the count back to 0 (`:70113-70117`).
+        // `:71025`) with the >= 3 step over the FULL 9-row sheet,
+        // wrapping at row >= the count back to 0 (`:71028-71032`).
         // No velocity gate — the flyer flaps in place. No rotation
         // write.
         FindFrameExtra7cKind::GiantFlyingAntlion => {
-            // `:70106-70109`.
+            // `:71021-71024`.
             if (i.vx > 0.0 && i.direction > 0) || (i.vx < 0.0 && i.direction < 0) {
                 s.sprite_dir = i.direction;
             }
-            // `:70110-70118`.
+            // `:71025-71033`.
             s.counter += 1.0;
             if s.counter >= 3.0 {
                 s.counter = 0.0;
@@ -516,7 +516,7 @@ mod tests {
     }
 
     /// The frame-count table agrees with the port's verbatim
-    /// `NPC_FRAME_COUNT` (`Main.cs:67082` initializer cross-check).
+    /// `NPC_FRAME_COUNT` (`Main.cs:2047` initializer cross-check).
     #[test]
     fn f26s7c_frame_counts_match_the_port_table() {
         let table = crate::render::entities::NPC_FRAME_COUNT;
@@ -614,7 +614,7 @@ mod tests {
             let mut s = FrameState { row: 3, counter: 20.0, sprite_dir: 1, rotation: 0.3 };
             let i = FrameInput { direction: 0, ..input(2.0, 0.0) };
             find_frame_extra7c(k, &mut s, &i);
-            // `NPC.cs:70010`: `counter += |vx| * 1.1f` -- the exact f32
+            // `NPC.cs:70922`: `counter += |vx| * 1.1f` -- the exact f32
             // product (20 + 2 * 1.1f), NOT 22.0.
             assert_eq!((s.row, s.counter, s.sprite_dir, s.rotation), (3, 20.0 + 2.0 * 1.1, 0, 0.0));
         }
@@ -771,7 +771,7 @@ mod tests {
             rows_over(k, input(3.0, 0.0), 12),
             vec![0, 0, 1, 1, 1, 2, 2, 2, 3, 3, 3, 4]
         );
-        // The full-sheet wrap: `++frameCounter >= 3` (`NPC.cs:70110-70117`)
+        // The full-sheet wrap: `++frameCounter >= 3` (`NPC.cs:71025-71032`)
         // steps on ticks 3/6/.../24, so row 8 holds ticks 24..26 and
         // tick 27 wraps to row 0.
         let rows = rows_over(k, input(0.0, 0.0), 28);

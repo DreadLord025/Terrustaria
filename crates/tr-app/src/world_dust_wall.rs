@@ -14,7 +14,7 @@
 //!   dust → drop, ten bodies.
 //! - `place_wall_route`'s replacement arm (`:62545-62551`): dust →
 //!   sound → drop, ten bodies on the OLD wall.
-//! - `PlaceTile` (`:60283-60289`): the 22/140 three-type-14 puff AFTER
+//! - `PlaceTile` (`:60880-60886`): the 22/140 three-type-14 puff AFTER
 //!   the placement sound switch.
 
 use tr_core::particles::{DustPool, SpawnCtx};
@@ -51,12 +51,20 @@ pub(crate) fn wall_break_burst(
     }
 }
 
-/// `WorldGen.PlaceTile`'s torch/campfire puff (`WorldGen.cs:60283-
-/// 60289`): on a successful UNMUTED placement of kind 22 (campfire) or
-/// 140 (torch-on-a-platform… the C# reads the placed `num`), three
-/// type-14 puffs at the tile corner, AFTER the placement sound switch.
-/// The 22/140 gate is the caller's per the tr-core contract — kept
-/// here at the seam (research/66 §2). Type 14 adds no per-type tweak.
+/// `WorldGen.PlaceTile`'s ore puff (`WorldGen.cs:60880-60886`): on a
+/// successful UNMUTED placement of kind 22 (Demonite Ore) or 140
+/// (Demonite Brick — the C# reads the placed `num`), three type-14
+/// puffs at the tile corner, AFTER the placement sound switch. A torch
+/// (4) or campfire (215) placement emits no puff (`TileID.cs:481`,
+/// `:717`; `:445`, `:867`). The 22/140 gate stays here at the seam
+/// (research/66 §2). Type 14 adds no per-type tweak.
+///
+/// `muted` is the C# `mute` argument (`:60860`) — `PlaceThing_Tiles_
+/// PlaceIt` always passes `mute: false` (`Player.cs:40530`), so the
+/// live route is unmuted; the parameter keeps the `!mute` precondition
+/// part of the seam instead of an unstated caller assumption. The
+/// `tile.active()` half (`:60852`) is guaranteed by the caller having
+/// just placed the tile; the fn is only reached on success.
 pub(crate) fn place_tile_torch_dust(
     rng: &mut UnifiedRandom,
     dust: &mut DustPool,
@@ -65,8 +73,9 @@ pub(crate) fn place_tile_torch_dust(
     i: i32,
     j: i32,
     kind: u16,
+    muted: bool,
 ) {
-    if !matches!(kind, 22 | 140) {
+    if muted || !matches!(kind, 22 | 140) {
         return;
     }
     tr_core::worldgen_dust::place_tile_ore_dust(i, j, rng, dust, ctx, world);
@@ -315,18 +324,20 @@ mod tests {
         assert!(!d.no_gravity);
     }
 
-    /// `WorldGen.cs:60283-60289` — the PlaceTile puff is exactly three
-    /// type-14 blocks for kinds 22/140 and NOTHING for every other kind.
+    /// `WorldGen.cs:60880-60886` — the PlaceTile puff is exactly three
+    /// type-14 blocks for kinds 22/140 (Demonite Ore / Demonite Brick)
+    /// and NOTHING for every other kind, including torch (4) and
+    /// campfire (215) — neither is 22/140 (`TileID.cs:445`, `:867`).
     #[test]
     fn w4_d54_place_tile_torch_dust_draws_match_the_oracle() {
         let w = World::new("t".into(), 200, 200);
         let ctx = dust_ctx(&w);
-        for kind in [22u16, 140, 4, 1, 0] {
+        for kind in [22u16, 140, 4, 215, 1, 0] {
             let mut rng = UnifiedRandom::new(54);
             let mut probe = UnifiedRandom::new(54);
             let mut dust = DustPool::new();
             for i in 0..50 {
-                place_tile_torch_dust(&mut rng, &mut dust, &ctx, &w, 10, 20, kind);
+                place_tile_torch_dust(&mut rng, &mut dust, &ctx, &w, 10, 20, kind, false);
                 if matches!(kind, 22 | 140) {
                     for _ in 0..3 {
                         block(&mut probe, 14, 16, 16);

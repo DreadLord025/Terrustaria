@@ -26,10 +26,10 @@
 //! approach tails draw nothing.
 //!
 //! Deliberate stand-ins (the drippler module's conventions, recorded in
-//! ANALYSIS): the Opacity fade now runs the C# direction (alpha UP, ~26
-//! ticks); the `active = false` completion still rides the port's `hp = 0`
-//! convention (no quiet-despawn field yet); `npcTypeNoAggro` constant-false;
-//! the target reads ride the single session player.
+//! ANALYSIS): the Opacity fade runs the C# direction (alpha UP, ~26 ticks)
+//! and its `active = false` completion is the port's quiet `despawn_timer = 0`
+//! cull (`:24849-24853` — no loot, no death events); `npcTypeNoAggro`
+//! constant-false; the target reads ride the single session player.
 
 use crate::npc::{Npc, NpcKind};
 use crate::player::Player;
@@ -70,7 +70,7 @@ pub fn ghost_ai(npc: &mut Npc, world: &World, player: &Player, rng: &mut Unified
             if npc.local_ai[3] == 0.0 {
                 npc.local_ai[3] = 1.0;
                 npc.wants_sound.push(crate::npc::NpcSoundRequest {
-                    cue: crate::npc::NpcSoundCue::NpcDeath(55),
+                    cue: crate::npc::NpcSoundCue::NpcDeath55,
                     x: cx,
                     y: cy,
                 });
@@ -80,12 +80,16 @@ pub fn ghost_ai(npc: &mut Npc, world: &World, player: &Player, rng: &mut Unified
             // `Opacity = 1 - alpha/255` and the setter clamps
             // `(1 - value) * 255` to 0..255: alpha climbs 100 -> 255
             // (~26 ticks) and the body DEACTIVATES at `Opacity <= 0`.
-            // The port pays the removal through `hp = 0` (no quiet-despawn
-            // field exists yet; the `active = false` fold is documented).
+            // `:24849-24853` — the completion is the SILENT removal
+            // (`active = false; netUpdate = true;`): no loot, no
+            // NPCDeath6, no death dust. The port models that request as
+            // `despawn_timer = 0` (the quiet `despawn_expired` cull in
+            // `world_sim/npcs.rs:11219`), NOT `hp = 0` (which would route
+            // the Ghost through the ordinary death path).
             let opacity = 1.0 - npc.alpha as f32 / 255.0;
             npc.alpha = ((1.0 - (opacity - 0.025)) * 255.0).clamp(0.0, 255.0) as u8;
             if 1.0 - npc.alpha as f32 / 255.0 <= 0.0 {
-                npc.hp = 0;
+                npc.despawn_timer = 0;
                 npc.net_update = true;
             }
         } else {

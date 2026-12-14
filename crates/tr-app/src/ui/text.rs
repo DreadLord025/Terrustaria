@@ -192,6 +192,17 @@ pub(crate) fn hud_text_run(
     width
 }
 
+/// Width of a [`hud_text`] run: the `Mouse_Text` sheet's metrics, or the
+/// built-in bitmap fallback's 8 px stand-in when the retail font is missing.
+///
+/// The bitmap fallback's metrics do **not** match [`text_wrap`]'s
+/// `measure_string`: `SpriteRenderer::text_width` counts every char (including
+/// `\n`) and sums all lines, while `measure_string` returns the widest line and
+/// `lines * 8` of height. Multi-line text therefore measures `'ab\nab'` as 40 px
+/// here but 16 px wide / 2 rows there. Both are the documented 8 px stand-in
+/// (docs/ANALYSIS.md:10958); making them agree needs `\n` handling in
+/// `push_text`/`text_width` (`crates/tr-render/src/sprite.rs:1777`, `:1816`) —
+/// blocked cross-file.
 pub(crate) fn hud_text_width(r: &SpriteRenderer, lookups: &assets::Lookups, text: &str, scale: f32) -> f32 {
     match &lookups.ui_font {
         Some(f) => font_width(f, text, scale),
@@ -199,6 +210,8 @@ pub(crate) fn hud_text_width(r: &SpriteRenderer, lookups: &assets::Lookups, text
     }
 }
 
+/// Item-font twin of [`hud_text_width`] (`Item_Stack` sheet); the bitmap
+/// fallback shares that same multi-line divergence note.
 pub(super) fn hud_item_text_width(
     r: &SpriteRenderer,
     lookups: &assets::Lookups,

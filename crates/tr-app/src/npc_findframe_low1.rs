@@ -8,18 +8,18 @@
 //! 93/94/101/102/103/116/120); THIS module owns **37/43/46/47/48/56/57/
 //! 61/62/63/64/67** — the Old Man, the Man Eater, the Bunny pair, the
 //! Harpy, the Snatcher, the Corrupt Goldfish, the Vulture, the Demon,
-//! the jellyfish pair and the Crab (`ID/NPCID.cs:10751-10811`).
+//! the jellyfish pair and the Crab (`ID/NPCID.cs:11145-11205`).
 //! Landed in two 6-kind batches (37/43/46/47/48/56, then
 //! 57/61/62/63/64/67).
 //!
-//! Shape: the kinds are NOT in `NpcKind` yet (their AI/spawn machines are
-//! later rounds), so — like `npc_findframe_a.rs` / `npc_findframe_b.rs`
-//! (S1-D-3 waves A/B) and `npc_findframe_mid2.rs` (W4-d47) — the frame
-//! machines land first as pure functions over a small
-//! [`FrameState`]/[`FrameInput`] pair. The wiring seam is
-//! [`find_frame_low1`]: when a kind joins `NpcKind`, its `find_frame` arm
-//! copies `row`/`counter`/`sprite_dir`/`rotation` out, runs one tick and
-//! copies them back (the `Npc::find_frame_wave_a` bridge precedent).
+//! Shape: all twelve kinds are in `NpcKind` now (the roster wave landed);
+//! like `npc_findframe_a.rs` / `npc_findframe_b.rs` (S1-D-3 waves A/B) and
+//! `npc_findframe_mid2.rs` (W4-d47), the frame machines are pure functions
+//! over a small [`FrameState`]/[`FrameInput`] pair. The wiring seam is
+//! [`find_frame_low1`]: a kind's `find_frame` arm copies
+//! `row`/`counter`/`sprite_dir`/`rotation` out, runs one tick and copies
+//! them back (the `Npc::find_frame_wave_a` bridge precedent) —
+//! `Npc::find_frame_wave_low1` is live for the PinkJellyfish (64).
 //! No RNG is touched (none of these arms draws `Main.rand` — the
 //! floater group's dust spawns are types 60/634's, not the Harpy's), so
 //! the wiring cannot move a stream.
@@ -37,59 +37,60 @@
 //! * the humanoid town group's `ai[0]` sit/talk/attack pose zones
 //!   (`NPC.cs:68662-69488`) — the port's town machines do not model them
 //!   yet (the `npc.rs::humanoid_town_frame` precedent); the Old Man's
-//!   walk band's `ExtraFramesCount[37]` = 5 wrap (`NPCID.cs:10464`) IS
-//!   carried (37 is town-like: `townNPC = true`, `NPC.cs:9199`);
+//!   walk band's `ExtraFramesCount[37]` = 5 wrap (`NPCID.cs:4837`) IS
+//!   carried (37 is town-like: `townNPC = true`, `NPC.cs:9239`);
 //! * the floater group's type-60 flame dust (`:74839-74843`) and the
 //!   type-634 `Main.rand.Next(10)` dust (`:74844-74849`) — neither is
 //!   the Harpy's; the 210/211 double-increment + 0.2 tilt
 //!   (`:74859-74863`) and the 49/51/60/634 `num292--` list
 //!   (`:74867-74870`) are other members' too;
-//! * the jellyfish group's 103/242/256 members (`:73918-73920`) — the
-//!   `ai[1] == 1` attack gate (`:73921`) DOES carry 63/64 and is ported;
+//! * the jellyfish group's 103/242/256 members (`:74866-74868`) — the
+//!   `ai[1] == 1` attack gate (`:74869`) DOES carry 63/64 and is ported;
 //! * the disabled profile-texture block (`NPC.cs:68637`, `if (false &&
 //!   …)`) — dead in the C# itself.
 
-// W4-g6 wired the `cs_id` hook at the `find_frame` head (stream-inert
-// until the roster wave adds the kinds) — the allow stays for the
-// not-yet-rostered arms (the `npc_findframe_mid1.rs` precedent).
+// No `cs_id` hook exists at the `find_frame` head: `find_frame_inner`
+// dispatches by `NpcKind` and routes the PinkJellyfish through
+// `Npc::find_frame_wave_low1`. The allow stays for the eleven arms reached
+// only from the module's own tests (the `npc_findframe_mid1.rs` precedent).
 #![allow(dead_code)]
 
 /// The slice-1 kinds, keyed by their VANILLA `NPC.type`
 /// (`ID/NPCID.cs`'s `public const short` rows).
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum FindFrameLow1Kind {
-    /// `NPCID.OldMan` = 37 (`NPCID.cs:10751`) — `case 37` (the humanoid
-    /// town group, `townNPC = true` at `NPC.cs:9199`).
+    /// `NPCID.OldMan` = 37 (`NPCID.cs:11145`) — `case 37` (the humanoid
+    /// town group, `townNPC = true` at `NPC.cs:9239`).
     OldMan,
-    /// `NPCID.ManEater` = 43 (`NPCID.cs:10763`) — `case 43` (the 56/175
+    /// `NPCID.ManEater` = 43 (`NPCID.cs:11157`) — `case 43` (the 56/175
     /// man-eater chomp group).
     ManEater,
-    /// `NPCID.Bunny` = 46 (`NPCID.cs:10769`) — `case 46` (the critter
+    /// `NPCID.Bunny` = 46 (`NPCID.cs:11163`) — `case 46` (the critter
     /// hop group).
     Bunny,
-    /// `NPCID.CorruptBunny` = 47 (`NPCID.cs:10771`) — `case 47` (the
+    /// `NPCID.CorruptBunny` = 47 (`NPCID.cs:11165`) — `case 47` (the
     /// same critter group).
     CorruptBunny,
-    /// `NPCID.Harpy` = 48 (`NPCID.cs:10773`) — `case 48` (the floater
+    /// `NPCID.Harpy` = 48 (`NPCID.cs:11167`) — `case 48` (the floater
     /// group, the 5-tick member).
     Harpy,
-    /// `NPCID.Snatcher` = 56 (`NPCID.cs:10789`) — `case 56` (the 43/175
+    /// `NPCID.Snatcher` = 56 (`NPCID.cs:11183`) — `case 56` (the 43/175
     /// man-eater chomp group).
     Snatcher,
-    /// `NPCID.CorruptGoldfish` = 57 (`NPCID.cs:10791`) — `case 57` (the
+    /// `NPCID.CorruptGoldfish` = 57 (`NPCID.cs:11185`) — `case 57` (the
     /// 55/58 fish group).
     CorruptGoldfish,
-    /// `NPCID.Vulture` = 61 (`NPCID.cs:10799`) — `case 61`.
+    /// `NPCID.Vulture` = 61 (`NPCID.cs:11193`) — `case 61`.
     Vulture,
-    /// `NPCID.Demon` = 62 (`NPCID.cs:10801`) — `case 62` (shared with
+    /// `NPCID.Demon` = 62 (`NPCID.cs:11195`) — `case 62` (shared with
     /// the Voodoo Demon's 66, already in `npc.rs`).
     Demon,
-    /// `NPCID.BlueJellyfish` = 63 (`NPCID.cs:10803`) — `case 63` (the
+    /// `NPCID.BlueJellyfish` = 63 (`NPCID.cs:11197`) — `case 63` (the
     /// 64/103/242/256 jellyfish group).
     BlueJellyfish,
-    /// `NPCID.PinkJellyfish` = 64 (`NPCID.cs:10805`) — `case 64`.
+    /// `NPCID.PinkJellyfish` = 64 (`NPCID.cs:11199`) — `case 64`.
     PinkJellyfish,
-    /// `NPCID.Crab` = 67 (`NPCID.cs:10811`) — `case 67` (the 217-219
+    /// `NPCID.Crab` = 67 (`NPCID.cs:11205`) — `case 67` (the 217-219
     /// critter walk group).
     Crab,
 }
@@ -140,13 +141,12 @@ impl FindFrameLow1Kind {
     }
 }
 
-/// W4-g6 wiring — the `cs_id` → [`FindFrameLow1Kind`] mapping the
-/// `npc.rs::find_frame` hook reads (the `npc_findframe_mid1.rs`
-/// `find_frame_kind_for_cs_id` precedent). Returns `None` for every id
-/// outside this wave's set — so the hook is inert for all current kinds
-/// (none has a `cs_id` in the set; the bestiary net ids that share these
-/// values ride different tables — `npc/data.rs`'s `net_id` rows) and
-/// fires only once the roster wave adds them.
+/// W4-g6 wiring — the `cs_id` → [`FindFrameLow1Kind`] mapping (the
+/// `npc_findframe_mid1.rs` `find_frame_kind_for_cs_id` precedent). No
+/// `find_frame` hook calls it today (`find_frame_inner` dispatches by
+/// `NpcKind`), so it is kept for the slice's own tests; the bestiary net
+/// ids that share these values ride different tables — `npc/data.rs`'s
+/// `net_id` rows.
 pub fn find_frame_kind_for_cs_id(cs_id: u16) -> Option<FindFrameLow1Kind> {
     Some(match cs_id {
         37 => FindFrameLow1Kind::OldMan,
@@ -208,8 +208,8 @@ pub fn find_frame_low1(kind: FindFrameLow1Kind, s: &mut FrameState, i: &FrameInp
     match kind {
         // `case 37` (`NPC.cs:68553` in the humanoid town case list,
         // `:68634-69655`): the Old Man is town-like (`townNPC = true`,
-        // `:9199`), so `num57 = ExtraFramesCount[37]` = 5
-        // (`NPCID.cs:10464`) — the walk band wraps at row 21 - 5 = 16
+        // `:9239`), so `num57 = ExtraFramesCount[37]` = 5
+        // (`NPCID.cs:4837`) — the walk band wraps at row 21 - 5 = 16
         // (rows 2..15). Not a town slime (`IsTownSlime` is 670/678-684),
         // so `num108` = 6 and `num109` = row 2; the idle snaps to row 0
         // (37 is not the 140/489 idle-row-1 pair nor the 638 idle
@@ -419,7 +419,7 @@ pub fn find_frame_low1(kind: FindFrameLow1Kind, s: &mut FrameState, i: &FrameInp
             }
             s.row = (s.counter / 5.0) as u32;
         }
-        // `case 63 : case 64 : …` (`NPC.cs:73916-73960`, the jellyfish
+        // `case 63 : case 64 : …` (`NPC.cs:74864-74908`, the jellyfish
         // group): the `ai[1] == 1` attack gate (63/64/103/242 — NOT
         // 256) runs the >4 counter over rows 4..6 (BOTH clamps run
         // every tick: >6 wraps to 4, <4 lifts to 4) and RETURNS; the
@@ -427,7 +427,7 @@ pub fn find_frame_low1(kind: FindFrameLow1Kind, s: &mut FrameState, i: &FrameInp
         // tail pins row 3 and the >= 23 reset zeroes the counter.
         FindFrameLow1Kind::BlueJellyfish | FindFrameLow1Kind::PinkJellyfish => {
             if i.ai[1] == 1.0 {
-                // `:73921-73937`.
+                // `:74869-74886`.
                 s.counter += 1.0;
                 if s.counter > 4.0 {
                     s.counter = 0.0;
@@ -441,7 +441,7 @@ pub fn find_frame_low1(kind: FindFrameLow1Kind, s: &mut FrameState, i: &FrameInp
                 }
                 return;
             }
-            // `:73939-73959`.
+            // `:74887-74907`.
             s.counter += 1.0;
             if s.counter < 6.0 {
                 s.row = 0;
@@ -723,7 +723,7 @@ mod tests {
         assert_eq!(&rows[20..25], &[4, 4, 4, 4, 0]);
     }
 
-    /// The jellyfish normal strip (`NPC.cs:73939-73959`): the
+    /// The jellyfish normal strip (`NPC.cs:74887-74907`): the
     /// 0/1/2/3 bands at 6/12/18, the >= 23 reset — row 3 holds ticks
     /// 18-23 then the cycle restarts.
     #[test]
@@ -736,7 +736,7 @@ mod tests {
         }
     }
 
-    /// The jellyfish attack gate (`NPC.cs:73921-73937`): ai[1] == 1
+    /// The jellyfish attack gate (`NPC.cs:74869-74886`): ai[1] == 1
     /// lifts any row into the 4..6 band (the <4 clamp), the >4 counter
     /// steps every 5 ticks, the >6 wrap returns to 4, and the arm
     /// RETURNS before the normal strip.

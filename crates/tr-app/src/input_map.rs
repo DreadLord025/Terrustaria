@@ -15,6 +15,7 @@
 //! what the vanilla writes into `config.json` and what the settings screen
 //! prints.
 
+use winit::event::MouseButton;
 use winit::keyboard::KeyCode;
 
 /// The 14 gameplay rows of the menuMode 27 list, in the vanilla's own **UI**
@@ -31,8 +32,10 @@ pub const BIND_COUNT: usize = 14;
 /// `cMapStyle, cMapFull, cMapZoomIn, cMapZoomOut, cMapAlphaUp, cMapAlphaDown`.
 pub const MAP_BIND_COUNT: usize = 6;
 
-/// One gameplay bind row. The discriminant is the row index in
-/// [`default_binds`], so `Action::ALL[i]` is the action of `binds[i]`.
+/// One gameplay bind row. [`Action::index`] is the position in [`Action::ALL`]
+/// (the menuMode 27 row order), so `Action::ALL[i]` is the action of
+/// `binds[i]`; the enum discriminant is **not** the bind-row index — it keeps
+/// the vanilla static seed's declaration order (`Up, Left, Down, Right`, …).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Action {
     /// `Main.cUp` — `Player.controlUp`.
@@ -584,6 +587,61 @@ pub fn is_bound(binds: &[String; BIND_COUNT], action: Action, code: KeyCode) -> 
     binds[action.index()].as_str() == key_name(code)
 }
 
+/// The `PlayerInput.MouseKeys` spelling of a mouse button
+/// (`PlayerInput.cs:1435-1459`): the left button is `Mouse1`, the right `Mouse2`,
+/// the middle `Mouse3`, and the two X buttons `Mouse4`/`Mouse5`
+/// (`Back`/`Forward`). The vanilla appends `MouseKeys` to the keyboard scan
+/// (`PlayerInput.cs:1521`) and compares the joined list against `KeyStatus`, so
+/// these names are ordinary bind strings. `MouseButton::Other` has no `Keys`
+/// member and names no row — `MouseKeys` never held more than the five.
+pub fn mouse_key_name(button: MouseButton) -> Option<&'static str> {
+    match button {
+        MouseButton::Left => Some("Mouse1"),
+        MouseButton::Right => Some("Mouse2"),
+        MouseButton::Middle => Some("Mouse3"),
+        MouseButton::Back => Some("Mouse4"),
+        MouseButton::Forward => Some("Mouse5"),
+        _ => None,
+    }
+}
+
+/// The mouse half of [`is_bound`]: is `button` this row's bind? A row rebound to
+/// `Mouse1`-`Mouse5` fires off the mouse hold like any keyboard key — the
+/// vanilla's `KeyStatus` match sees one joined `pressedKeys + MouseKeys` list
+/// (`PlayerInput.cs:1506-1521`), not a keyboard-only one.
+pub fn is_bound_mouse(binds: &[String; BIND_COUNT], action: Action, button: MouseButton) -> bool {
+    mouse_key_name(button).is_some_and(|name| binds[action.index()].as_str() == name)
+}
+
+/// The mouse buttons the port tracks as held state (`App::mouse_down`,
+/// `App::place_down`, `App::mouse_back_held` — the winit button feed in
+/// `app/loop.rs`). The middle/forward buttons (`Mouse3`/`Mouse5`) have no App
+/// field yet, so a rebind to them still resolves only through the settings
+/// screen, not gameplay.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct MouseHeld {
+    pub left: bool,
+    pub right: bool,
+    pub back: bool,
+}
+
+/// The `Player.control*` hold test that sees BOTH halves of the vanilla's
+/// joined `pressedKeys + MouseKeys` list (`PlayerInput.cs:1506-1521`):
+/// `action` is held when any pressed keyboard key is the row's bind OR the
+/// tracked mouse button named by the row is down. Replaces the raw
+/// `keys.iter().any(is_bound)` at the live hold sites (drain `a19-input-map-1`).
+pub fn is_bound_hold<'a>(
+    binds: &[String; BIND_COUNT],
+    action: Action,
+    keys: impl IntoIterator<Item = &'a KeyCode>,
+    mouse: MouseHeld,
+) -> bool {
+    keys.into_iter().any(|k| is_bound(binds, action, *k))
+        || (mouse.left && binds[action.index()].as_str() == "Mouse1")
+        || (mouse.right && binds[action.index()].as_str() == "Mouse2")
+        || (mouse.back && binds[action.index()].as_str() == "Mouse4")
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -646,6 +704,20 @@ mod tests {
         // The map table is separate: M is still the fullscreen map.
         let m = default_map_binds();
         assert_eq!(map_action_for(&m, KeyCode::KeyM), Some(MapAction::Full));
+    }
+
+    /// A mouse rebind is resolved by the same row string `is_bind_name` accepts
+    /// (`PlayerInput.cs:1437-1457`), so `Mouse1`/`Mouse2` are not dead names.
+    #[test]
+    fn a_mouse_rebind_resolves_by_name() {
+        let mut b = default_binds();
+        assert!(is_bind_name("Mouse1"));
+        assert!(!is_bound_mouse(&b, Action::Jump, MouseButton::Left));
+        b[Action::Jump.index()] = "Mouse1".into();
+        assert!(is_bound_mouse(&b, Action::Jump, MouseButton::Left));
+        assert!(!is_bound_mouse(&b, Action::Jump, MouseButton::Right));
+        assert_eq!(mouse_key_name(MouseButton::Right), Some("Mouse2"));
+        assert_eq!(mouse_key_name(MouseButton::Other(9)), None);
     }
 
     /// An unparseable row binds nothing rather than panicking.

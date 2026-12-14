@@ -152,6 +152,22 @@ impl LanternSky {
         self.active = false;
     }
 
+    /// `Draw`'s menu clear (`LanternSky.cs:156-164`): on a front screen the
+    /// sky drops its latch and every lantern before the draw gate returns
+    /// (`:165`'s `Main.gameMenu`). Called from the front branch of
+    /// `app/frame/draw.rs` (once, before the sky pass) — with the state cleared
+    /// the band's `l.active` walk draws nothing, so the `:165` return needs no
+    /// extra `draw` argument (a17-lan-01-3).
+    pub(crate) fn menu_clear(&mut self) {
+        if self.active {
+            self.active = false;
+            self.leaving = false;
+            for l in &mut self.lanterns {
+                l.active = false;
+            }
+        }
+    }
+
     /// `GenerateLanterns` (`LanternSky.cs:83-101`).
     fn generate_lanterns(&mut self, only_missing: bool, max_tiles_x: i32, max_tiles_y: i32, screen_y: f32, screen_h: f32, world_surface: f64) {
         if !only_missing {
@@ -201,6 +217,16 @@ impl LanternSky {
     /// (`max(1, dayRate)` per tick — the caller loops). `lanterns_up` is
     /// `LanternNight.LanternsUp`, `wind` is `Main.windSpeedCurrent`.
     pub(crate) fn update(&mut self, lanterns_up: bool, wind: f32, max_tiles_x: i32, world_surface: f64) {
+        // `SkyManager.Update` walks `_activeSkies` only (`SkyManager.cs:33-44`):
+        // an unactivated sky is never ticked, so the FIRST `Activate` sees
+        // `_active == false` (`LanternSky.cs:258`) and allocates the array
+        // (`:87`). The port ticks the phase unconditionally, so the manager's
+        // list gate lives here — otherwise `update`'s `:151` tail arms
+        // `active` before the first activate and `generate_lanterns(true)`
+        // meets the empty vec (a17-lan-01-1).
+        if !self.active {
+            return;
+        }
         // `:119`: the opacity walks ±0.01 toward the lanterns-up direction.
         let dir = if lanterns_up { 1.0 } else { -1.0 };
         self.opacity = (self.opacity + dir * 0.01).clamp(0.0, 1.0);
@@ -315,11 +341,14 @@ impl LanternSky {
             } else {
                 1.0
             };
+            // `:224`: `new Color((int)(250f * num3), ...)` — the depth tier's
+            // RAW bytes (the truncation happens here, once); the fade below
+            // multiplies these bytes, not an f32 product.
             let body = [
-                (250.0 * num3) as u8 as f32 / 255.0,
-                (120.0 * num3) as u8 as f32 / 255.0,
-                (60.0 * num3) as u8 as f32 / 255.0,
-                (120.0 * num3) as u8 as f32 / 255.0,
+                (250.0 * num3) as u8,
+                (120.0 * num3) as u8,
+                (60.0 * num3) as u8,
+                (120.0 * num3) as u8,
             ];
             // `:225-233`: the parallax about the view centre + the X wrap.
             // `position = (Position - vector) * vector2 + vector -
@@ -383,13 +412,18 @@ impl LanternSky {
                     l.rotation,
                 );
             }
-            // The body: `opacity * this._opacity` (the (250,120,60,120)
-            // tint × the depth ladder × the fade).
+            // The body: `opacity * this._opacity` (`:253`) — the `opacity`
+            // argument is the depth-tier Color (bytes), and XNA's
+            // `Color * float` truncates every channel to a byte before the
+            // write (`xna_scale_color`, the same second truncation step the
+            // glow chain above uses). The raw f32 product would round in the
+            // WGSL instead (a17-lan-01-4).
+            let body_c = xna_scale_color(body, self.opacity);
             let body_tint = [
-                body[0] * self.opacity,
-                body[1] * self.opacity,
-                body[2] * self.opacity,
-                body[3] * self.opacity,
+                body_c[0] as f32 / 255.0,
+                body_c[1] as f32 / 255.0,
+                body_c[2] as f32 / 255.0,
+                body_c[3] as f32 / 255.0,
             ];
             push_screen_rot(r, camera, zoom, screen, [position.x, position.y], size, uv, body_tint, l.rotation);
         }
@@ -513,6 +547,10 @@ mod tests {
             active: true,
         }];
         sky.lanterns_drawing = 1;
+        // `Update` ticks ACTIVE skies only (the manager's `_activeSkies`, the
+        // port's `update` gate): arm the latch by hand, since this witness
+        // builds the array without `activate`.
+        sky.active = true;
         // wind = 0.4: X drift = (0.1+0.4)*2*0.5*(1.5)/2.5 = 0.5*2*0.5*0.6 = 0.3.
         sky.update(true, 0.4, 800, 400.0);
         assert!(
@@ -539,6 +577,7 @@ mod tests {
             active: true,
         }];
         calm.lanterns_drawing = 1;
+        calm.active = true; // the `_activeSkies` gate (see the arm above)
         calm.update(true, 0.0, 800, 400.0);
         assert!(
             (calm.lanterns[0].position.x - 0.12).abs() < 1e-5,
@@ -582,5 +621,58 @@ mod tests {
             probe.next_range(0, 800) * 16,
             "seed 0 rides the 0x1A2B_3C4D xor"
         );
+    }
+
+    /// a17-lan-01-1 — `SkyManager.Update` walks `_activeSkies` only
+    /// (`SkyManager.cs:33-44`): an unactivated sky is not ticked, so the
+    /// `:151` `_active = true` tail cannot pre-arm the latch before the first
+    /// `Activate` (`:258`). The fresh activate therefore ALLOCATES the
+    /// `maxTilesY / 4` array instead of filling an empty vec.
+    #[test]
+    fn a17_lan_01_1_update_does_not_arm_an_inactive_sky() {
+        let mut sky = LanternSky::new(0);
+        assert!(!sky.active);
+        for _ in 0..10 {
+            sky.update(true, 0.0, 800, 400.0);
+        }
+        assert!(!sky.active, "an unactivated sky is not ticked (`_activeSkies`)");
+        assert!(sky.lanterns.is_empty(), "no array yet");
+        assert!(sky.opacity.abs() < 1e-6, "the opacity walk waits for activation");
+        // The first activate takes the fresh branch: it allocates the array.
+        sky.activate(800, 1200, 5000.0, 720.0, 400.0);
+        assert_eq!(sky.lanterns.len(), 300, "the fresh path allocates `:87`");
+        assert_eq!(sky.lanterns_drawing, 300);
+        assert!(sky.active);
+        // Once armed, the tick runs (`:151` keeps the latch).
+        sky.update(true, 0.0, 800, 400.0);
+        assert!((sky.opacity - 0.01).abs() < 1e-6, "the walk resumes when active");
+    }
+
+    /// a17-lan-01-3 — `Draw`'s menu clear (`LanternSky.cs:156-164`): on a
+    /// front screen the sky clears `_active`/`_leaving` and every lantern's
+    /// `Active`. A later activate rebuilds from scratch (`:265`).
+    #[test]
+    fn a17_lan_01_3_menu_clear_drops_the_sky_and_its_lanterns() {
+        let mut sky = LanternSky::new(0);
+        sky.activate(800, 1200, 5000.0, 720.0, 400.0);
+        sky.deactivate();
+        assert!(sky.active && sky.leaving);
+        sky.menu_clear();
+        assert!(!sky.active, "`_active = false` (`:158`)");
+        assert!(!sky.leaving, "`_leaving = false` (`:159`)");
+        assert!(sky.lanterns.iter().all(|l| !l.active), "every lantern off (`:160-163`)");
+        // The cleared sky is not ticked (the `_activeSkies` gate).
+        let opacity = sky.opacity;
+        sky.update(true, 0.0, 800, 400.0);
+        assert_eq!(sky.opacity, opacity);
+        // Re-activation allocates the full array again.
+        sky.activate(800, 1200, 5000.0, 720.0, 400.0);
+        assert_eq!(sky.lanterns.len(), 300);
+        assert!(sky.lanterns.iter().all(|l| l.active));
+        // Idempotent while already down (`:156`'s `_active` guard).
+        sky.menu_clear();
+        sky.menu_clear();
+        assert!(!sky.active);
+        assert!(sky.lanterns.iter().all(|l| !l.active));
     }
 }

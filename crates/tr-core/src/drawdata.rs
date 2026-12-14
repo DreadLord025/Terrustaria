@@ -7,8 +7,8 @@
 //! (= `Main.tileFrame[type]`, 0 until the animator is ported — exactly the
 //! vanilla t=0 state), it returns every metric `DrawSingleTile` needs to build
 //! the source rectangle (`TileDrawing.cs:1007`). Branches that need engine
-//! state the port does not have yet (wind, liquids, biome probes, cage-frame
-//! tables, ...) keep only their unconditional static part and carry a
+//! state the port does not have yet (wind, liquids, biome probes, ...) keep
+//! only their unconditional static part and carry a
 //! deviation comment; cases without any static part fall to the 16x16 default.
 //!
 //! The world-probing parts C# keeps in `GetTileDrawData` / `DrawSingleTile`
@@ -87,9 +87,10 @@ pub struct TileDrawData {
 
 impl Default for TileDrawData {
     /// `GetTileDrawData` starts from `tileWidth = tileHeight = 16`,
-    /// `tileTop = 0`, `addFrX = 0`, `addFrY = 0`, `SpriteEffects.None`
-    /// (`TileDrawing.cs:4529-4535`); `draw_data` starts from the same shape
-    /// with `add_fr_y = tile_frame * 38` (`TileDrawing.cs:4533`).
+    /// `tileTop = 0`, `addFrX = 0`, `SpriteEffects.None`, with
+    /// `addFrY = Main.tileFrame[type] * 38` (`TileDrawing.cs:4569-4575`);
+    /// `TileDrawData::default` is the neutral zero row and `draw_data` starts
+    /// from that shape with `add_fr_y = tile_frame * 38` (`TileDrawing.cs:4573`).
     fn default() -> Self {
         Self {
             width: 16,
@@ -151,7 +152,7 @@ pub fn draw_data(
     let fx = frame_x as i32;
     let fy = frame_y as i32;
     let mut data = TileDrawData {
-        // `addFrY = Main.tileFrame[typeCache] * 38` (TileDrawing.cs:4533).
+        // `addFrY = Main.tileFrame[typeCache] * 38` (TileDrawing.cs:4573).
         add_fr_y: (tile_frame * 38) as i16,
         ..TileDrawData::default()
     };
@@ -318,12 +319,17 @@ pub fn draw_data(
         489 => {
             data.top = 2;
         }
-        // `case 490` — WeatherVane: top 2; the addFrY bob needs
-        // `InAPlaceWithWind` + `Main.WindForVisuals` +
-        // `Main.weatherVaneBobframe` (TileDrawing.cs:4742-4818) — documented
-        // deviation (C# yields addFrY 0 outside wind, the same 0 at t=0).
+        // `case 490` — WeatherVane: top 2 and the outside-wind addFrY 0.
+        // C# unconditionally overwrites `addFrY = num20 * 36` with
+        // `num20 = 0` when the vane is not in wind (TileDrawing.cs:4812-4891);
+        // the drawn bob (`InAPlaceWithWind` + `Main.WindForVisuals` +
+        // `Main.weatherVaneBobframe`) is implemented by
+        // `drawdata_cases_b`'s case-490 arm (slice B), which overwrites this
+        // placeholder in production. The static table alone carries the calm
+        // value for every tile_frame.
         490 => {
             data.top = 2;
+            data.add_fr_y = 0;
         }
         // `case 33`-group — candles: 20 px tall, raised 4 px
         // (TileDrawing.cs:4819-4826).
@@ -927,10 +933,11 @@ pub fn draw_data(
                 _ => {}
             }
         }
-        // Big-animal cage group: top 2; the per-animal `Main.*CageFrame`
-        // tables are animation state the port does not have — addFrY stays 0
-        // (documented deviation; `Main.critterCage = true` side effect is not
-        // ported either) (TileDrawing.cs:5629-5755).
+        // Big-animal cage group: top 2. The live rewrite
+        // (`addFrY = Main.<critter>CageFrame[...] * 54`, TileDrawing.cs:5737-5863)
+        // is served by `drawdata_furniture::cage_draw_data` (the
+        // `critter_cage_anim` tables, called from `render/tiles.rs`); this
+        // arm only carries the static `top = 2`.
         275..=281
         | 296
         | 297
@@ -953,8 +960,9 @@ pub fn draw_data(
         | 710 => {
             data.top = 2;
         }
-        // Small-animal cage group: top 2, cage-frame tables not ported
-        // (TileDrawing.cs:5756-5832).
+        // Small-animal cage group: top 2; the live cage rewrite
+        // (`Main.*CageFrame[...]`, TileDrawing.cs:5864-5940) comes from
+        // `drawdata_furniture::cage_draw_data`.
         285
         | 286
         | 298
@@ -975,13 +983,15 @@ pub fn draw_data(
             data.top = 2;
         }
         // Water-animal cage group (fish bowls, fairy jars, butterfly jars,
-        // dragonfly jars): top 2, cage-frame tables not ported
-        // (TileDrawing.cs:5833-5897).
+        // dragonfly jars): top 2; the live cage rewrite (`Main.*Frame[...]`,
+        // TileDrawing.cs:5941-6006) comes from
+        // `drawdata_furniture::cage_draw_data`.
         282 | 505 | 543 | 598 | 568..=570 | 288..=295 | 360 | 580 | 620 | 521..=527 => {
             data.top = 2;
         }
-        // Jellyfish cage group: top 2, cage-frame tables not ported
-        // (TileDrawing.cs:5898-5907).
+        // Jellyfish cage group: top 2; the live cage rewrite
+        // (`Main.jellyfishCageFrame`, TileDrawing.cs:6007-6013) comes from
+        // `drawdata_furniture::cage_draw_data`.
         316 | 317 | 318 => {
             data.top = 2;
         }
@@ -1099,7 +1109,7 @@ pub fn draw_data(
 /// constructor, constant for every world size.
 const BEACH_DISTANCE: i32 = 380;
 
-/// `TileDrawing.GetPalmTreeBiome` (TileDrawing.cs:1725-1733): walks down the
+/// `TileDrawing.GetPalmTreeBiome` (TileDrawing.cs:1746-1753): walks down the
 /// palm trunk (kind 323) to the first non-palm tile, then classifies it. The
 /// C# loop has no bounds check; a tile outside the world behaves like an empty
 /// (inactive) one, which stops the walk (`Framing.GetTileSafely` semantics).
@@ -1114,11 +1124,12 @@ pub fn palm_tree_biome(world: &World, x: i32, y: i32) -> i32 {
     palm_tree_variant(world, x, i)
 }
 
-/// `TileDrawing.GetPalmTreeVariant` (TileDrawing.cs:3491-3515): the ground
+/// `TileDrawing.GetPalmTreeVariant` (TileDrawing.cs:3516-3540): the ground
 /// under the palm picks the style — 0 sand, 1 crimsand, 2 pearlsand,
 /// 3 ebonsand, -1 anything else (the C# frame row then becomes -22).
-/// `WorldGen.IsPalmOasisTree` (WorldGen.cs:27205-27210) adds 4 inside the
-/// beach band.
+/// `WorldGen.IsPalmOasisTree` (WorldGen.cs:27483-27490) adds 4 for the
+/// interior band `x >= 380 && x <= world.width - 380` (i.e. away from both
+/// beaches).
 fn palm_tree_variant(world: &World, x: i32, y: i32) -> i32 {
     let mut variant = -1;
     if let Some(t) = world.tile(x, y) {
@@ -1149,7 +1160,7 @@ pub fn palm_frame_y(biome: i32) -> i32 {
     22 * biome
 }
 
-/// `TileDrawing.GetTreeVariant` (TileDrawing.cs:1778-1808): the ground tile
+/// `TileDrawing.GetTreeVariant` (TileDrawing.cs:1798-1828): the ground tile
 /// under the trunk names the biome variant — 0 corruption (23/661), 1 surface
 /// jungle (60), 5 UNDERGROUND jungle (60 below `Main.worldSurface`), 6
 /// mushroom (70), 2 hallow (109/492), 3 snow (147), 4 crimson (199/662),
@@ -1164,7 +1175,7 @@ pub fn tree_variant(world: &World, x: i32, y: i32) -> i32 {
     match t.kind {
         23 | 661 => 0,
         // `if (!((double)y > Main.worldSurface)) return 1; return 5;`
-        // (TileDrawing.cs:1789-1794).
+        // (TileDrawing.cs:1810-1814).
         60 => {
             if !(y as f64 > world.world_surface) {
                 1
@@ -1180,7 +1191,7 @@ pub fn tree_variant(world: &World, x: i32, y: i32) -> i32 {
     }
 }
 
-/// `TileDrawing.GetTreeBiome` (TileDrawing.cs:1735-1776): shifts the probe
+/// `TileDrawing.GetTreeBiome` (TileDrawing.cs:1755-1796): shifts the probe
 /// column by the trunk/branch marker frame, walks down while the cells stay
 /// active with the START cell's type (read before the column shift), then
 /// classifies the ground with [`tree_variant`]. The C# walk has no bounds
@@ -1189,7 +1200,7 @@ pub fn tree_variant(world: &World, x: i32, y: i32) -> i32 {
 pub fn tree_biome(world: &World, x: i32, y: i32, frame_x: i16, frame_y: i16) -> i32 {
     let mut num = x;
     let mut i = y;
-    // `int type = Main.tile[num, i].type;` (TileDrawing.cs:1739) — read
+    // `int type = Main.tile[num, i].type;` (TileDrawing.cs:1759) — read
     // before the shifts, regardless of `active()`. Out of world there is no
     // type; kind 0 walks nothing and classifies -1.
     let kind = world.tile(num, i).map(|t| t.kind).unwrap_or(0);
@@ -1607,7 +1618,7 @@ mod tests {
         assert_eq!(TileDrawData::default(), DEFAULT);
         // Generic blocks and the types with no switch case. The global
         // `addFrY = tileFrame * 38` default is the only field that moves with
-        // `tile_frame` (TileDrawing.cs:4533).
+        // `tile_frame` (TileDrawing.cs:4573).
         for kind in [0, 1, 19, 25, 40, 50, 75, 76, 255, u16::MAX] {
             assert_eq!(draw_data(kind, 0, 0, 0, 0, 0, true), DEFAULT, "kind {kind}");
             assert_eq!(
@@ -2053,7 +2064,9 @@ mod tests {
             let d = dd(kind, 0, 0, 0, 0, 0);
             assert_eq!((d.width, d.height, d.top), (16, 16, 2), "kind {kind}");
         }
-        // Cage groups: top 2, no animation offset (TileDrawing.cs:5629-5907)
+        // Cage groups: static arms carry only top 2; the live cage rewrite
+        // (`Main.*CageFrame`) is `drawdata_furniture::cage_draw_data`
+        // (TileDrawing.cs:5737-6013).
         const CAGES: &[u16] = &[
             275, 276, 277, 278, 279, 280, 281, 296, 297, 309, 358, 359, 413, 414, 542, 550, 551,
             553, 554, 558, 559, 599, 600, 601, 602, 603, 604, 605, 606, 607, 608, 609, 610, 611,
@@ -2362,7 +2375,7 @@ mod tests {
 
     #[test]
     fn test_DW_2_1_palm_biome() {
-        // `GetPalmTreeVariant` (TileDrawing.cs:3491-3515): the ground under the
+        // `GetPalmTreeVariant` (TileDrawing.cs:3516-3540): the ground under the
         // trunk picks the style — 53 sand → 0, 234 crimsand → 1, 116 pearlsand
         // → 2, 112 ebonsand → 3.
         for (ground, expect) in [(53u16, 0i32), (234, 1), (116, 2), (112, 3)] {
@@ -2372,7 +2385,7 @@ mod tests {
             }
             put(&mut w, 20, 34, ground);
             // The walk starts on any trunk cell and stops on the first
-            // non-palm tile (TileDrawing.cs:1725-1733).
+            // non-palm tile (TileDrawing.cs:1746-1753).
             assert_eq!(palm_tree_biome(&w, 20, 30), expect, "ground {ground} top");
             assert_eq!(palm_tree_biome(&w, 20, 33), expect, "ground {ground} base");
         }
@@ -2393,8 +2406,8 @@ mod tests {
 
     #[test]
     fn test_DW_2_1_palm_oasis_offset() {
-        // `WorldGen.IsPalmOasisTree` (WorldGen.cs:27205-27210) adds 4 inside
-        // `x >= 380 && x <= width - 380` (`beachDistance = 380`,
+        // `WorldGen.IsPalmOasisTree` (WorldGen.cs:27483-27490) adds 4 for the
+        // interior band `x >= 380 && x <= width - 380` (`beachDistance = 380`,
         // WorldGen.cs:86914).
         let mut w = World::new("t".into(), 1000, 40);
         for y in 10..14 {
@@ -2431,7 +2444,7 @@ mod tests {
 
     #[test]
     fn test_DW_F9_tree_variant_table() {
-        // `GetTreeVariant` (TileDrawing.cs:1778-1808): the ground kind picks
+        // `GetTreeVariant` (TileDrawing.cs:1798-1828): the ground kind picks
         // the variant; the jungle splits on `y > Main.worldSurface`.
         let mut w = World::new("t".into(), 64, 64);
         w.world_surface = 16.0;
@@ -2451,7 +2464,7 @@ mod tests {
             assert_eq!(tree_variant(&w, 20, 10), expect, "ground {ground}");
         }
         // Jungle: `!((double)y > worldSurface)` → 1, else 5
-        // (TileDrawing.cs:1789-1794). The boundary row itself is surface.
+        // (TileDrawing.cs:1810-1814). The boundary row itself is surface.
         put(&mut w, 20, 16, 60);
         assert_eq!(tree_variant(&w, 20, 16), 1, "y == surface");
         put(&mut w, 20, 15, 60);
@@ -3076,14 +3089,19 @@ mod tests {
         assert_eq!(oasis, TileDrawData { top: 2, ..DEFAULT });
         assert_eq!(dd(530, 0, 0, 0, 0, 2).add_fr_y, 76);
         assert_eq!(dd(530, 4, 7, 0, 0, 0).flip, false);
-        // 485 AntlionLarva / 489 PinWheel / 490 WeatherVane: top 2; the
-        // tileFrameCounter / wind animations are deviations
-        // (TileDrawing.cs:4728 / 4733 / 4744).
-        for kind in [485u16, 489, 490] {
+        // 485 AntlionLarva / 489 PinWheel: top 2; the tileFrameCounter / wind
+        // animations are deviations (TileDrawing.cs:4785-4796 / 4797-4811).
+        for kind in [485u16, 489] {
             let d = dd(kind, 3, 7, 18, 36, 0);
             assert_eq!(d, TileDrawData { top: 2, ..DEFAULT }, "kind {kind}");
             assert_eq!(dd(kind, 0, 0, 0, 0, 2).add_fr_y, 76, "kind {kind}");
         }
+        // 490 WeatherVane: top 2; C# unconditionally overwrites
+        // `addFrY = num20 * 36` with `num20 = 0` outside wind
+        // (TileDrawing.cs:4818/4889), so the static arm carries 0 regardless
+        // of `tile_frame` (the live bob is slice B's).
+        let vane = dd(490, 3, 7, 18, 36, 2);
+        assert_eq!(vane, TileDrawData { top: 2, add_fr_y: 0, ..DEFAULT });
     }
 
     #[test]

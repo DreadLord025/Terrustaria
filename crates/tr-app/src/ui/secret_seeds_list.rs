@@ -11,9 +11,13 @@
 //!
 //! The row set is `SecretSeedsTracker.SeedsForInterface` — the seeds the
 //! player has unlocked (the settings-persisted tracker,
-//! `SecretSeedsTracker.cs:21-40`). The port derives it from the draft's
-//! entered + parked texts (no settings persistence — documented
-//! deviation, docs/ANALYSIS.md "Advanced world creation (W4-d85)").
+//! `SecretSeedsTracker.cs:21-40`; `SecretSeed.Enable` appends through
+//! `AddSeedToTrack` + `Main.SaveSettings`, `WorldGen.cs:510-519`).
+//! [`interface_rows_with_tracker`] merges the persisted `"SecretSeeds"` list
+//! (`crate::settings::Settings::secret_seeds`) with the draft's entered +
+//! parked texts; the screen's state carries that snapshot and the click arm
+//! appends through [`crate::settings::Settings::track_secret_seed`].
+//! [`interface_rows`] stays the draft-only projection the unit tests pin.
 //!
 //! Deviations: the enable particle burst (`SpawnParticles`, `:238-255`)
 //! is not drawn; the gamepad snap points are out of scope (§J.3); the
@@ -50,39 +54,75 @@ pub fn description_key(id: &str) -> String {
     format!("SecretSeedDescription.{id}")
 }
 
+/// `TextThatWasUsedToUnlock` = `Regex.Replace(input, "[^a-zA-Z0-9 ]+", "")`
+/// (`WorldGen.cs:522`) — the row's display text.
+fn unlock_text_of(text: &str) -> String {
+    text.chars()
+        .filter(|c| c.is_ascii_alphanumeric() || *c == ' ')
+        .collect()
+}
+
+/// Resolve `text` to its registered seed (`CheckInputForSecretSeed`,
+/// `WorldGen.cs:498-508`) and merge the row: an entered text beats a parked
+/// one — the entered list is walked first here, mirroring the C#'s
+/// `Distinct` keeping the first.
+fn push_row(rows: &mut Vec<SeedRow>, text: &str, enabled: bool) {
+    let Some(id) = tr_core::seeds::check_input_for_secret_seed(text) else {
+        return;
+    };
+    if let Some(existing) = rows.iter_mut().find(|r| r.id == id) {
+        existing.enabled |= enabled;
+    } else {
+        rows.push(SeedRow { id, unlock_text: unlock_text_of(text), enabled });
+    }
+}
+
+/// `CustomSort` (`:205-217`): the C# compares with the culture-sensitive
+/// `String.CompareTo` (primary weight is the base letters, case only breaks
+/// ties); the port compares a case-folded key and falls back to the ordinal,
+/// so `Pumpkin Season` sorts after `arachnophobia` (a p/a primary compare),
+/// not before it as raw bytes would.
+fn sort_rows(rows: &mut [SeedRow]) {
+    rows.sort_by(|a, b| {
+        a.unlock_text
+            .to_ascii_lowercase()
+            .cmp(&b.unlock_text.to_ascii_lowercase())
+            .then_with(|| a.unlock_text.cmp(&b.unlock_text))
+    });
+}
+
 /// The interface rows from the draft's lists — the port's
 /// `SecretSeedsTracker.SeedsForInterface` stand-in: every distinct
 /// registered seed the entered or parked texts unlock, sorted by the
-/// unlock text (`CustomSort`, `:205-217`). The C# sorts with the
-/// culture-sensitive `String.CompareTo`; this port deliberately uses the
-/// ordinal `cmp` (identical for the ASCII seed aliases).
+/// unlock text (`CustomSort`, `:205-217`). See
+/// [`interface_rows_with_tracker`] for the persisted tracker half.
 pub fn interface_rows(draft: &NewWorldDraft) -> Vec<SeedRow> {
+    interface_rows_with_tracker(draft, &[])
+}
+
+/// [`interface_rows`] with the persisted `SecretSeedsTracker` list
+/// (`_seedsForConfig`, `SecretSeedsTracker.cs:21-40`): a seed unlocked in an
+/// earlier world-creation session keeps its row through `tracked`, while the
+/// draft's lists decide the enabled state (`SecretSeed.Enabled`,
+/// `UIWorldCreationAdvancedSecretSeedsList.cs:98-101` walks the tracker).
+pub fn interface_rows_with_tracker(draft: &NewWorldDraft, tracked: &[String]) -> Vec<SeedRow> {
     let mut rows: Vec<SeedRow> = Vec::new();
-    let mut push = |text: &str, enabled: bool| {
-        let Some(id) = tr_core::seeds::check_input_for_secret_seed(text) else {
-            return;
-        };
-        // `TextThatWasUsedToUnlock` = `Regex.Replace(input,
-        // "[^a-zA-Z0-9 ]+", "")` (`WorldGen.cs:522`).
-        let unlock_text: String = text
-            .chars()
-            .filter(|c| c.is_ascii_alphanumeric() || *c == ' ')
-            .collect();
-        if let Some(existing) = rows.iter_mut().find(|r| r.id == id) {
-            // An entered text beats a parked one (the C#'s Distinct keeps
-            // the first — the entered list is walked first here).
-            existing.enabled |= enabled;
-        } else {
-            rows.push(SeedRow { id, unlock_text, enabled });
-        }
-    };
     for text in &draft.secret_texts {
-        push(text, true);
+        push_row(&mut rows, text, true);
     }
     for text in &draft.disabled_secret_texts {
-        push(text, false);
+        push_row(&mut rows, text, false);
     }
-    rows.sort_by(|a, b| a.unlock_text.cmp(&b.unlock_text));
+    // The tracker only widens the row SET: a seed this draft does not carry
+    // is listed disabled, exactly like a `Disabled` registry object whose
+    // `SeedsForInterface` row survives (`SecretSeedsTracker.cs:47-55` never
+    // removes).
+    for text in tracked {
+        let enabled = tr_core::seeds::check_input_for_secret_seed(text)
+            .is_some_and(|id| rows.iter().any(|r| r.id == id && r.enabled));
+        push_row(&mut rows, text, enabled);
+    }
+    sort_rows(&mut rows);
     rows
 }
 
@@ -271,6 +311,7 @@ pub fn draw_screen(
     r: &mut SpriteRenderer,
     lookups: &Lookups,
     draft: &NewWorldDraft,
+    tracked: &[String],
     screen: Vec2,
     scroll: f32,
     mouse: Vec2,
@@ -286,7 +327,7 @@ pub fn draw_screen(
         color::tint(uistate::TEXT_PANEL_BORDER),
     );
 
-    let rows = interface_rows(draft);
+    let rows = interface_rows_with_tracker(draft, tracked);
     let inner = list_container_inner(&panel);
     let content = content_height(rows.len());
     let attached = content > inner[3];
@@ -438,8 +479,12 @@ fn draw_row(
     // The unlock text: `UIText` scale 1, VAlign 0.5, HAlign 0.5 with
     // `Width = (-10, 1)` / `Left = 10`, TextOriginX 0 — x = row + 10 +
     // rowW*0.5 - (rowW-10)*0.5 = row + 15 (`GroupOptionButton.cs:167-186`,
-    // `UIElement.cs:309,319`); the small-font draw lifts 2 (`UIText.cs:138`).
-    let ty = rect[1] + (rect[3] - text::line_height(lookups)) * 0.5 - 2.0;
+    // `UIElement.cs:309,319`). The centred box is the nominal 16 px `UIText`
+    // height, not the font's line spacing: `InternalSetText` pins
+    // `_textSize.Y = 16 * textScale` and `MinHeight` to it
+    // (`UIText.cs:187,190`), so VAlign 0.5 over the 40 px row is +12 and the
+    // small-font draw lifts 2 (`UIText.cs:138`) → row + 10.
+    let ty = rect[1] + (rect[3] - 16.0) * 0.5 - 2.0;
     text::hud_text(r, lookups, rect[0] + 15.0, ty, 1.0, [1.0; 4], &row.unlock_text);
     // The glow ring (`DrawGlowRing`): centre at top-right + (-22, 22).
     if row.enabled {
@@ -526,6 +571,26 @@ mod tests {
         draft.enable_secret_seed_options(false);
         let rows = interface_rows(&draft);
         assert!(rows.iter().all(|r| !r.enabled));
+    }
+
+    /// The tracker widens the row set (`SecretSeedsTracker.cs:21-40`): a seed
+    /// unlocked in an earlier session keeps its row, disabled until this
+    /// draft enables it.
+    #[test]
+    fn the_tracker_widens_the_row_set() {
+        let mut draft = NewWorldDraft::new(0, 0);
+        draft.add_seed_from_seedmenu("pumpkin season");
+        let tracked = vec!["pumpkinseason".to_string(), "ARACHNOPHOBIA".to_string()];
+        let rows = interface_rows_with_tracker(&draft, &tracked);
+        assert_eq!(rows.len(), 2);
+        // Case-folded primary: arachnophobia before Pumpkin Season.
+        assert_eq!(rows[0].id, "noSpiderCaves");
+        assert!(!rows[0].enabled);
+        assert_eq!(rows[1].id, "halloweenGen");
+        assert!(rows[1].enabled);
+        assert_eq!(rows[1].unlock_text, "pumpkin season");
+        // Without a tracker the set stays the draft's (`interface_rows`).
+        assert_eq!(interface_rows(&draft).len(), 1);
     }
 
     /// `ClickSecretSeed` (`:219-236`): the toggle moves the text between

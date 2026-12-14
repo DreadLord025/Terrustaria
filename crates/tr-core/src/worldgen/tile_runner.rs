@@ -22,14 +22,27 @@
 //! Ported earlier for the M5-BIOME passes (the wall arm `:76875-76888`, the
 //! `type < 0` liquid path `:76889-76913` including the remix `oceanDepths`
 //! lava split `:76899-76909`, the 367/368 shell walls `:76914-76921`, the
-//! `type == 59` branches `:76963/:76995-76999/:77123-77141`). Unported: the
-//! `case 53` underground-desert protection (`:76934` — the port carries no
-//! `GenVars.UndergroundDesertLocation`) and the `CanBeClearedDuringGeneration`
-//! dual-dungeon guard (`:80168-80174` — no `SecretSeed.dualDungeons` state on
-//! `World`).
+//! `type == 59` branches `:76963/:76995-76999/:77123-77141`, the `flag4`
+//! protection chain `:78050-78101`).
+//!
+//! One arm is a seam rather than live code:
+//!
+//! * the `case 53` underground-desert containment (`:78061-78065`) reads
+//!   [`TileRunnerOpts::underground_desert`]
+//!   (`GenVars.UndergroundDesertLocation`), threaded from
+//!   `GenVars.underground_desert` (`desert.rs:1018`, `DesertBiome.cs:50`) into
+//!   every mud-59 caller: `pass_jungle` (`biomes.rs`), `pass_dirt_to_mud` and
+//!   `pass_mushroom`'s patch runner. Drain `a01-s59-2`.
+//! * the `CanBeClearedDuringGeneration` dual-dungeon veto (`:81677-81684`) is
+//!   still unported: the state exists as `GenVars.dual_dungeons`
+//!   (`pipeline.rs:439`), but evaluating the guard needs the dungeon tile sets
+//!   (`dungeon_room_content::is_considered_dungeon_tile`) and the potential
+//!   bounds (`structures::in_any_potential_dungeon_bounds`, private) from other
+//!   modules, so this pass reads only the static
+//!   `SET_CAN_BE_CLEARED_DURING_GENERATION` set.
 
 use super::noise::Rng;
-use super::{TILE_ASH, TILE_SAND, WALL_DIRT};
+use super::{TILE_ASH, TILE_SAND, WALL_DIRT, WALL_SANDSTONE, WALL_STONE};
 use crate::seeds::SeedFlags;
 use crate::tile::{LiquidKind, Tile, FLAG_ACTIVE, FLAG_HALF_BRICK, FLAG_LIQUID_LAVA};
 use crate::tiledata::{SET_CAN_BE_CLEARED_DURING_GENERATION, SET_ORE, TILE_SOLID, TILE_STONE};
@@ -63,6 +76,12 @@ pub(crate) struct TileRunnerOpts {
     /// `GenVars.lavaLine` — read by the wall-arm depth split (`:76877`) and
     /// the type -2 lava fill (`:76895`, `:76906`).
     pub lava_line: f64,
+    /// `GenVars.UndergroundDesertLocation` (`WorldGen.cs:78062`): the kind-59
+    /// containment of the sand case — an active sand cell inside this rect is
+    /// `protected`, so a mud runner never carves the underground desert out.
+    /// `None` = C#'s `Rectangle.Empty` (no containment). Threaded from
+    /// `GenVars.underground_desert` by every mud-59 caller (`biomes.rs`).
+    pub underground_desert: Option<super::desert::Rect>,
     /// M5-SEED-1: the classic secret-seed flags the runner's own arms read
     /// (`WorldGen.cs:76774-76788` — the drunk/remix/for-the-worthy strength
     /// and steps modifiers; `:76805-76821` — the `num3` liquid-type lottery;
@@ -100,6 +119,7 @@ impl Default for TileRunnerOpts {
             rock_layer: 0.0,
             water_line: 0.0,
             lava_line: 0.0,
+            underground_desert: None,
             flags: crate::seeds::SeedFlags::default(),
         }
     }
@@ -169,20 +189,22 @@ fn wall_at(world: &World, x: i32, y: i32) -> u16 {
 }
 
 /// The mud-wall arm's write (`WorldGen.cs:76881`/`:76886` → `PlaceWall`,
-/// `:75125-75144`, empty-wall-only). Vanilla reaches the arm with wall 0
-/// below ~`worldSurface + 10` — `Dirt Wall Backgrounds` (`:11858-11880`) is
+/// `:75967-75975`, empty-wall-only). Vanilla reaches the arm with wall 0
+/// below ~`worldSurface + 10` — `Dirt Wall Backgrounds` (`:11894-11929`) is
 /// the only pre-jungle wall writer and stops there — while the port's
 /// `fill_terrain` pre-walls every solid row (dirt 2 / stone 1 / sandstone
-/// 187). Those baseline walls correspond to vanilla's wall-0 region, so the
-/// write lands on them; the arm's own walls (15/64) are never overwritten,
-/// which is `PlaceWall`'s rule for every wall the arm can meet (the
-/// neighbour gates plus this rule keep the phase-2 wall semantics).
+/// 187, plus the hardened-sand 216 baseline). Those baseline walls stand in
+/// for vanilla's wall-0 region, so they stay writable; every other wall (the
+/// arm's own 15/64 included) keeps its id, exactly as `PlaceWall` leaves it.
 fn place_mud_arm_wall(world: &mut World, k: i32, l: i32, wall: u16) {
     if k <= 1 || l <= 1 || k >= world.width - 2 || l >= world.height - 2 {
         return;
     }
     if let Some(tile) = world.tile_mut(k, l) {
-        if !matches!(tile.wall, 15 | 64) {
+        // The empty-wall rule mapped onto the port's baseline: wall 0 plus
+        // the pre-laid stone/dirt/sandstone/hardened-sand ids.
+        let baseline = [0, WALL_STONE, WALL_DIRT, WALL_SANDSTONE, 216];
+        if baseline.contains(&tile.wall) {
             tile.wall = wall;
         }
     }
@@ -349,9 +371,21 @@ pub(crate) fn tile_runner(
                 // order — `Next(3)` draws only past the surface with a
                 // non-dirt wall above, the 0.45-disc wobble only past that,
                 // and `Next(0, 4)` only inside the 0.45 disc.
+                //
+                // The dirt veto is `Main.tile[k, l - 1].wall != 2` (`:78003`).
+                // Vanilla only ever meets wall 2 down to
+                // `Main.worldSurface + 10.0`: `Dirt Wall Backgrounds`
+                // (`:11894-11929`, the loop bound `j < Main.worldSurface +
+                // 10.0` at `:11915`) is the only pre-jungle wall writer and
+                // stops there. The port's `fill_terrain` pre-walls every solid
+                // row (dirt 2 / stone 1 / sandstone 187, `terrain.rs:349-356`),
+                // so below that band its `WALL_DIRT` stands in for vanilla's
+                // still-empty wall 0 and must not veto — otherwise the whole
+                // dirt band short-circuits and never gets its 15/64 lining.
                 if opts.mud_wall
                     && (l as f64) > world_surface
-                    && wall_at(world, k, l - 1) != WALL_DIRT
+                    && !(wall_at(world, k, l - 1) == WALL_DIRT
+                        && ((l - 1) as f64) < world_surface + 10.0)
                     && l < world.height - 210 - rng.range(0, 3)
                     && manhattan < strength * 0.45 * (1.0 + rng.range(-10, 11) as f64 * 0.01)
                 {
@@ -448,24 +482,34 @@ pub(crate) fn tile_runner(
                     // gems and mosses, never an ore kind, so the first half is
                     // false for every current runner.
                     protected = TILE_STONE.has(kind as u16) && existing != 1;
+                    // The ebonstone-family arm (`:76947-76957`).
+                    if protected_stone_family(existing) {
+                        protected = true;
+                    }
                     if !SET_CAN_BE_CLEARED_DURING_GENERATION.has(existing) {
                         protected = true;
                     }
                     match existing {
-                        // Sand: the underground-desert containment (`:76934`)
-                        // needs `GenVars.UndergroundDesertLocation`; the
-                        // portable halves are the clay runner and the surface
-                        // sand protection.
+                        // Sand: the underground-desert containment
+                        // (`:78061-78065`, via `opts.underground_desert`) plus
+                        // the clay runner and the surface sand protection.
                         53 => {
+                            // `:78061-78065`: a kind-59 runner never replaces
+                            // an active sand cell that sits inside the
+                            // underground desert's location rect.
+                            if kind == 59
+                                && opts.underground_desert.is_some_and(|r| {
+                                    r.x <= k && k < r.x + r.w && r.y <= l && l < r.y + r.h
+                                })
+                            {
+                                protected = true;
+                            }
                             if kind == 40 {
                                 protected = true;
                             }
                             if (l as f64) < world_surface && kind != 59 {
                                 protected = true;
                             }
-                        }
-                        45 | 147 | 189 | 190 | 196 | 460 | 717 | 718 | 719 => {
-                            protected = true;
                         }
                         // Sandstone/hardened sand yield to ore runners only
                         // (`:76958-76961`).
@@ -890,7 +934,9 @@ mod tests {
         );
         // (c) a neighbour already carrying 64 blocks the 15 write on the tile
         // next to it (`:76879`), and PlaceWall never overwrites a wall
-        // (`:75135`).
+        // (`:75135`). `world_surface` 45 keeps the rect inside the genuine
+        // `worldSurface + 10` dirt-wall band (`:11915`), where the wall-above
+        // veto (`:78003`) still fires.
         let mut world = stone_world_sized(200, 400);
         let flags = world.seeds;
         let idx = world.index(49, 50);
@@ -905,7 +951,7 @@ mod tests {
             4.0,
             1,
             7,
-            0.0,
+            45.0,
             &TileRunnerOpts {
                 mud_wall: true,
                 lava_line: 0.0,
@@ -922,16 +968,58 @@ mod tests {
         assert_eq!(
             world.tile(50, 51).unwrap().wall,
             0,
-            "dirt wall above kills the arm for the tile below it"
+            "in-band dirt wall above kills the arm for the tile below it"
         );
     }
 
-    /// The arm's gates short-circuit before their draws: a dirt wall above
-    /// (`:76875`) or a candidate at/above the surface leaves the ledger at
-    /// the plain walk — no `Next(3)`, no 0.45 wobble, no `Next(0, 4)`.
+    /// The wall-above veto is scoped to the genuine vanilla dirt-wall band:
+    /// `Dirt Wall Backgrounds` stops at `Main.worldSurface + 10.0`
+    /// (`WorldGen.cs:11915`), so a deeper `WALL_DIRT` is the port's stand-in
+    /// for vanilla's still-empty wall 0 and must not stop the 15/64 lining
+    /// (`:78003`).
+    #[test]
+    fn mud_wall_arm_does_not_veto_on_the_deep_baseline_dirt_wall() {
+        let mut world = stone_world_sized(200, 400);
+        let flags = world.seeds;
+        // A pre-walled dirt-band tile far below `worldSurface + 10`.
+        let idx = world.index(50, 50);
+        world.tiles[idx].wall = WALL_DIRT;
+        tile_runner(
+            &mut world,
+            &mut Rng(0xDEAD_BEEF),
+            50,
+            50,
+            4.0,
+            1,
+            7,
+            0.0,
+            &TileRunnerOpts {
+                mud_wall: true,
+                lava_line: 200.0, // the shallow split → wall 64
+                flags, ..TileRunnerOpts::default()
+            },
+        );
+        assert_eq!(
+            world.tile(50, 50).unwrap().wall,
+            64,
+            "the deep baseline dirt wall does not veto its own lining"
+        );
+        assert_eq!(
+            world.tile(50, 51).unwrap().wall,
+            64,
+            "nor the tile below it"
+        );
+    }
+
+    /// The arm's gates short-circuit before their draws: a genuine (in-band)
+    /// dirt wall above (`:76875`/`:78003`) or a candidate at/above the
+    /// surface leaves the ledger at the plain walk — no `Next(3)`, no 0.45
+    /// wobble, no `Next(0, 4)`.
     #[test]
     fn mud_wall_arm_short_circuits_without_draws() {
-        // (a) every wall-above read sees dirt wall 2.
+        // (a) every wall-above read sees a *genuine* dirt wall 2: the rect
+        // sits inside `worldSurface + 10` (47..51 < 45 + 10), the only band
+        // where `Dirt Wall Backgrounds` (`:11915`) writes wall 2.
         let mut world = stone_world_sized(200, 400);
         let flags = world.seeds;
         for tile in world.tiles.iter_mut() {
@@ -946,7 +1034,7 @@ mod tests {
             4.0,
             1,
             7,
-            0.0,
+            45.0,
             &TileRunnerOpts {
                 mud_wall: true,
                 flags, ..TileRunnerOpts::default()

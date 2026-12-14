@@ -3,9 +3,11 @@
 //! floater) and aiStyle-58 block (`NPC.cs:33044-33197`, the Pumpking).
 //!
 //! The kinds landed with S1-F-13b on documented stand-in routings (the
-//! hover family); this module ports the named machines verbatim and the
-//! style axis in `npc.rs` claims styles 57/58 for these two kinds only
-//! (the Retinazer's own aiStyle-30 routing and the aiStyle-26/22 kinds —
+//! hover family); this module ports the Mourning Wood (325) and Pumpking
+//! (327) machines verbatim. Style 57 is shared with the Everscream (344) —
+//! its own `57 if kind == Everscream` arm in `npc.rs` routes to
+//! `npc_ai_frost_boss_b.rs` — and style 58 is the Pumpking's alone (the
+//! Retinazer's own aiStyle-30 routing and the aiStyle-26/22 kinds —
 //! another worker's slice — are untouched).
 //!
 //! Faithful details kept: the hp-band speed (`num836` 2/3/4, day 8), the
@@ -21,13 +23,16 @@
 //! lerp with its 6/8/10/12 distance bands.
 //!
 //! Documented deviations (ANALYSIS, S1-F-13b2 slice B):
-//! * the `Lighting.AddLight` lines (`:32781`/`:32785`/`:33059`) and the
-//!   type-344 dust arm (`:32821-32825`) are skipped — the same call as the
-//!   Retinazer's faithful port (`npc_ai_style30.rs`'s dust notes): no dust/light
-//!   layer on these machines yet; neither draws `Main.rand` outside the
-//!   skipped dust arm, so the stream is untouched;
-//! * the type-344 (Everscream) branches are not ported — the kind does not
-//!   exist in the roster (S1-F-13c); only the type-325 arms run;
+//! * the `Lighting.AddLight` lines (`:32781`/`:32785`/`:33059`) are
+//!   skipped — the same call as the Retinazer's faithful port
+//!   (`npc_ai_style30.rs`'s dust notes): no light layer on these machines
+//!   yet. The type-344 dust arm (`:32821-32825`) belongs to the Everscream
+//!   (`npc_ai_frost_boss_b.rs`, S1-F-13c); neither machine in this module
+//!   draws `Main.rand` outside the omitted arms, so the stream is exact;
+//! * the type-344 (Everscream) branches of the same aiStyle-57 block are
+//!   not ported here — they live in `npc_ai_frost_boss_b.rs`
+//!   (`everscream_ai` / `frost_boss_b_step`, S1-F-13c); only the type-325
+//!   arms run in this module;
 //! * the Pumpking's two `PumpkingBlade` (328, aiStyle 59) spawns
 //!   (`:33093-33103`) ride the W4-c6 style-59 wiring: the init arm raises
 //!   `wants_blade_pair` and the sim's drain spawns the pair (the
@@ -291,9 +296,11 @@ pub fn mourning_wood_step(npc: &mut Npc, world: &World, player: &Player, rng: &m
     if npc.vy > 10.0 {
         npc.vy = 10.0;
     }
-    // `NPC.cs:90495-90498` — the noTileCollide integration.
-    npc.x += npc.vx;
-    npc.y += npc.vy;
+    // `NPC.cs:91735-91741` — the noTileCollide tail through the shared
+    // helper: the `old_*` stamp, the raw add, and the
+    // `Collision.WetCollision` → water-perishable buff strip
+    // (`:94560-94584`).
+    npc.integrate_no_tile_collide(world);
 }
 
 /// `NPC.AI`'s aiStyle-58 block (`NPC.cs:33044-33197`) — the Pumpking: the
@@ -450,9 +457,9 @@ pub fn pumpking_step(npc: &mut Npc, world: &World, player: &Player, rng: &mut Un
     }
     // `:33196` — the velocity tilt.
     npc.rotation = npc.vx * -0.02;
-    // `NPC.cs:90495-90498` — the noTileCollide integration.
-    npc.x += npc.vx;
-    npc.y += npc.vy;
+    // `NPC.cs:91735-91741` — the same shared noTileCollide tail (the `old_*`
+    // stamp, the raw add and the wet-perishable buff strip).
+    npc.integrate_no_tile_collide(world);
 }
 
 #[cfg(test)]

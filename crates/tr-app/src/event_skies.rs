@@ -280,6 +280,42 @@ fn balloon_band_indices(balloons: &[Balloon], min_depth: f32, max_depth: f32) ->
     }
 }
 
+/// The party balloon tint (`PartySky.cs:211`, `:212-230`, `:242`):
+/// `new Color(ColorOfTheSkies.ToVector4()*0.9 + 0.1)` — the `Color(Vector4)`
+/// byte round-trip — then `* 0.8f` (a second XNA byte multiply), then the
+/// depth tier (`num3 *= 0.9f`) truncated per channel
+/// (`(int)((int)color.R * num3)`), then the Draw's `color * Opacity` — three
+/// byte truncations, alpha included. This is the `slime_tint` ladder shape
+/// (and this module's `lantern_body_tint` convention), NOT a raw-f32 build.
+fn party_tint(sky: [f32; 3], depth: f32, opacity: f32) -> [f32; 4] {
+    // `Color(Vector4)` clamps each channel and truncates `v * 255`.
+    let base = [
+        sky[0] * 0.9 + 0.1,
+        sky[1] * 0.9 + 0.1,
+        sky[2] * 0.9 + 0.1,
+        1.0 * 0.9 + 0.1,
+    ];
+    let b: [u8; 4] = base.map(|v| (v.clamp(0.0, 1.0) * 255.0) as u8);
+    // `:211` `* 0.8f` — the XNA `Color * float` byte truncation.
+    let b: [u8; 4] = b.map(|c| (c as f32 * 0.8) as u8);
+    // `:212-229`: the depth tier, then `num3 *= 0.9f`.
+    let tier = if depth > 3.0 {
+        0.6
+    } else if depth > 2.5 {
+        0.7
+    } else if depth > 2.0 {
+        0.8
+    } else if depth > 1.5 {
+        0.9
+    } else {
+        1.0
+    } * 0.9;
+    // `:230`: `new Color((int)((float)(int)color.R * num3), ...)`.
+    let b: [u8; 4] = b.map(|c| (c as f32 * tier) as u8);
+    // `:242`: `color * Opacity` — the last byte truncation.
+    b.map(|c| ((c as f32 * opacity) as u8) as f32 / 255.0)
+}
+
 /// `PartySky.Draw` (`PartySky.cs:171-245`): the depth-parallax balloons, the
 /// sky-colour tint and the 3x3 animated grid, drawn as ONE `DrawToDepth`
 /// band `[min_depth, max_depth)`. W4-c39 exec (research/114 §1e follow-up
@@ -326,31 +362,9 @@ pub(crate) fn draw_balloons_band(
         let Some(rect) = lookups.extra_balloons[b.texture as usize].as_ref() else {
             continue;
         };
-        // The depth colour ladder (`:211-230`): (sky·0.9+0.1)·0.8, then the
-        // tier scale ·0.9.
-        let tier = if b.depth > 3.0 {
-            0.6
-        } else if b.depth > 2.5 {
-            0.7
-        } else if b.depth > 2.0 {
-            0.8
-        } else if b.depth > 1.5 {
-            0.9
-        } else {
-            1.0
-        } * 0.9;
-        let base = [
-            (sky_color[0] * 0.9 + 0.1) * 0.8,
-            (sky_color[1] * 0.9 + 0.1) * 0.8,
-            (sky_color[2] * 0.9 + 0.1) * 0.8,
-            0.8,
-        ];
-        // `:241` `color * base.Opacity`: XNA's `Color * float` scales rgb AND
-        // alpha ONCE. The `tier` byte scale already sits in `base` above, so
-        // multiplying rgb by the alpha again applied `tier·0.8` twice (B2/F3);
-        // the lantern body tint in this file is the correct convention.
-        let tint = tier * skies.party_opacity;
-        let color = [base[0] * tint, base[1] * tint, base[2] * tint, base[3] * tint];
+        // The depth colour ladder (`:211-230`) + the Draw's `* Opacity`
+        // (`:242`): every step an XNA byte multiply (see `party_tint`).
+        let color = party_tint(sky_color, b.depth, skies.party_opacity);
         // `:231-233`: the parallax about the view centre + the X wrap, in
         // screen pixels relative to the view top-left.
         let par = Vec2::new(1.0 / b.depth, 0.9 / b.depth);
@@ -361,13 +375,15 @@ pub(crate) fn draw_balloons_band(
         }
         pos.x -= 500.0;
         // `:234`: `Rectangle.Contains((int)X, (int)Y)` — the int-truncated
-        // point against (-1000, -1000, screen+1000, screen+1000); the right
-        // / bottom edges are exclusive (`>=`).
+        // point against (-1000, -1000, screen+1000, screen+1000). XNA
+        // `Contains` tests `x < X + Width`, so the right / bottom edges close
+        // at `screenWidth` / `screenHeight` (the `-1000 + (screen + 1000)`
+        // form), not at `screen + 1000`.
         let (px, py) = (pos.x as i32, pos.y as i32);
         if px < -1000
             || py < -1000
-            || px >= (screen.x as i32) + 1000
-            || py >= (screen.y as i32) + 1000
+            || px >= -1000 + (screen.x as i32 + 1000)
+            || py >= -1000 + (screen.y as i32 + 1000)
         {
             continue;
         }
@@ -436,6 +452,26 @@ mod tests {
         assert_eq!(glow[3], 0.0, "alpha 0 — the rgb carries the add");
         assert_eq!(glow[0], glow[1]);
         assert_eq!(glow[1], glow[2]);
+    }
+
+    /// a20-s27-4: the party balloon tint is the C# BYTE ladder
+    /// (`PartySky.cs:211` base round-trip → `*0.8f` → `:230` tier ·0.9 →
+    /// `:242` `* Opacity`), not a raw-f32 product. A white sky at full
+    /// opacity: 255 → 204 → 183 bytes.
+    #[test]
+    fn a20_s27_4_the_party_tint_truncates_the_byte_ladder() {
+        // Tier 1 (depth <= 1.5) × 0.9 = 0.9; opacity 1.
+        let full = party_tint([1.0, 1.0, 1.0], 0.0, 1.0);
+        assert_eq!(full, [183.0 / 255.0; 4]);
+        // The byte truncation is visible: the raw f32 ladder answers
+        // 0.8·0.9 = 0.72, the byte ladder 183/255 = 0.7176…
+        assert!(full[0] < 0.72, "the (int) truncation is not skipped");
+        // The deepest tier (0.6·0.9 = 0.54): 204 → 110 bytes.
+        let far = party_tint([1.0, 1.0, 1.0], 3.5, 1.0);
+        assert_eq!(far, [110.0 / 255.0; 4]);
+        // The Draw's `color * Opacity` truncates all four channels once.
+        let faded = party_tint([1.0, 1.0, 1.0], 3.5, 0.5);
+        assert_eq!(faded, [55.0 / 255.0; 4]);
     }
 
     /// W4-c39 — `PartySky.ResetBalloon`'s depth ladder (`:115`): slot 0 the

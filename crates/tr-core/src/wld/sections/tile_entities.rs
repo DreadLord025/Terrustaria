@@ -1,12 +1,15 @@
-//! Section 7 (pointer 6): tile entities — `WorldFile.cs:3302`
-//! (`SaveTileEntities`) / `WorldFile.cs:3315` (`LoadTileEntities`).
+//! Section 7 (pointer 6): tile entities - `WorldFile.cs:3364`
+//! (`SaveTileEntities`) / `WorldFile.cs:3377` (`LoadTileEntities`).
 //!
 //! Wire shape: `i32 count`, then per entity `TileEntity.Write`
 //! (`TileEntity.cs:173-175`): `byte type`, `i32 ID`, `i16 X`, `i16 Y`, then the
 //! kind's `WriteExtraData`. **The stored ids are discarded on load** and
-//! reassigned sequentially (`WorldFile.cs:3323-3324`), which is why the record
+//! reassigned sequentially (`WorldFile.cs:3385`), which is why the record
 //! carries an `id` the loader throws away; the writer emits the live book's
-//! ids, gaps included, exactly as the C#'s `ByID` keys do.
+//! ids in ascending slot order. (The C# walks `ByID` dictionary-slot order,
+//! which equals ascending id order only for insertion-only histories; a
+//! remove + re-place reuses a freed slot. The port's ascending walk is the
+//! documented approximation — see `tile_entities.rs`'s `live_entities`.)
 //!
 //! The payload shapes (`TEItemFrame.cs:47-56`, `TEHatRack.cs:59-80`,
 //! `TETrainingDummy.cs`, `TELogicSensor.cs`,
@@ -81,7 +84,7 @@ pub enum WldTeExtra {
     },
 }
 
-/// One entity record head (`TileEntity.Write`, `SaveTileEntities:3309`).
+/// One entity record head (`TileEntity.Write`, `SaveTileEntities:3371`).
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct WldTileEntity {
     /// `TileEntity.ID` (`WriteInner:186-189`) — discarded by the load, which
@@ -100,16 +103,16 @@ pub fn implemented() -> bool {
     true
 }
 
-/// `LoadTileEntities:3316-3333`: the count and the records. `TileEntity.Clear`
+/// `LoadTileEntities:3377-3392`: the count and the records. `TileEntity.Clear`
 /// and the post-loop passes need the world and live in [`apply_loaded`].
 pub fn read(r: &mut Reader, version: i32) -> Option<Vec<WldTileEntity>> {
-    // `LoadWorld_Version2:1796-1813`: a 116..121 file carries the legacy
+    // `LoadWorld_Version2:1822-1834`: a 116..121 file carries the legacy
     // Dummies section at pointer 6, not the modern record stream.
     if version < 122 {
         return read_dummies(r);
     }
     let count = r.i32()?;
-    // `for (int i = 0; i < num; i++)` (`LoadTileEntities:3320`): a negative
+    // `for (int i = 0; i < num; i++)` (`LoadTileEntities:3380`): a negative
     // count runs zero iterations and the load continues (the C# then stores
     // the negative value in `TileEntitiesNextID`).
     let mut entities: Vec<WldTileEntity> = Vec::new();
@@ -119,7 +122,7 @@ pub fn read(r: &mut Reader, version: i32) -> Option<Vec<WldTileEntity>> {
     Some(entities)
 }
 
-/// `LoadDummies:2874-2882` (format 116..121): `i32 count`, then
+/// `LoadDummies:2908-2916` (format 116..121): `i32 count`, then
 /// `count × (i16 X, i16 Y)`. The C# reads the pairs into locals and lets them
 /// fall out of scope — the legacy dummy book has no home in the modern
 /// `TileEntity` store — so the section decodes to no records after consuming
@@ -254,17 +257,17 @@ fn read_item(r: &mut Reader) -> Option<WldTeItem> {
     })
 }
 
-/// `SaveTileEntities:3302-3314` — the write half. The count is the live
+/// `SaveTileEntities:3364-3375` — the write half. The count is the live
 /// `ByID` set the caller's `from_world` collected (the C# writes
 /// `TileEntity.ByID.Count`).
 pub fn write(w: &mut Writer, data: &SectionData, version: i32) {
-    // Legacy 116..121 save half: the dummies list (`LoadDummies:2874-2882`'s
+    // Legacy 116..121 save half: the dummies list (`LoadDummies:2908-2916`'s
     // inverse). Production always writes 326, so this is the test/legacy path.
     if version < 122 {
         write_dummies(w, data);
         return;
     }
-    // `writer.Write(TileEntity.ByID.Count)` (`:3305`).
+    // `writer.Write(TileEntity.ByID.Count)` (`:3368`).
     w.i32(data.tile_entities.len() as i32);
     for entity in &data.tile_entities {
         // `TileEntity.Write` (`TileEntity.cs:173-175`).
@@ -277,7 +280,7 @@ pub fn write(w: &mut Writer, data: &SectionData, version: i32) {
 }
 
 /// The legacy 116..121 write half: the training dummies' positions in the
-/// `i32 count` + `(i16 X, i16 Y)` shape `LoadDummies:2874-2882` reads. Only
+/// `i32 count` + `(i16 X, i16 Y)` shape `LoadDummies:2908-2916` reads. Only
 /// the modern `TrainingDummy` records map onto the old list; the other kinds
 /// postdate the format and cannot be represented.
 fn write_dummies(w: &mut Writer, data: &SectionData) {
@@ -387,19 +390,19 @@ fn write_extra(w: &mut Writer, extra: &WldTeExtra) {
     }
 }
 
-/// `LoadTileEntities:3316-3358`: the section's load fix-ups against the live
+/// `LoadTileEntities:3377-3419`: the section's load fix-ups against the live
 /// world. `TileEntity.Clear` is the fresh books; the loop is every record
 /// landing in them with the next sequential id and a same-position record
 /// replacing its predecessor; the removal pass then drops what the C#'s two
 /// reasons (`WorldGen.InWorld(x, y, 1)`, `TileEntitiesManager.CheckValidTile`)
 /// drop, and the survivors get their `OnWorldLoaded` walk, in `ByID` order.
 pub fn apply_loaded(world: &mut World, records: &[WldTileEntity]) {
-    let mut books = TileEntities::default(); // `TileEntity.Clear()` (`:3316`)
+    let mut books = TileEntities::default(); // `TileEntity.Clear()` (`:3379`)
     for record in records {
         let Some(kind) = TeKind::from_id(record.ty) else {
             continue; // `read` already refused; defensive on a hand-built list
         };
-        // `tileEntity.ID = num2++` (`:3323-3324`): the stored id is discarded,
+        // `tileEntity.ID = num2++` (`:3385`): the stored id is discarded,
         // the slot is sequential. `TryGetAt` → `Remove` inside `load_entity`.
         books.load_entity(kind, record.x, record.y, store_data(&record.extra));
     }
@@ -410,7 +413,7 @@ pub fn apply_loaded(world: &mut World, records: &[WldTileEntity]) {
     TileEntities::on_world_loaded(world);
 }
 
-/// `LoadTileEntities:3335-3353`: the removal pass, in the C#'s order (the
+/// `LoadTileEntities:3393-3404`: the removal pass, in the C#'s order (the
 /// `ByPosition` walk, each failure collected before any removal). The port
 /// walks the id book instead of `by_position` (a `HashMap` whose iteration
 /// order is not defined); the set removed is the same, because a position
@@ -429,7 +432,7 @@ fn drop_unstorable(world: &World, books: &mut TileEntities) {
 }
 
 /// `WorldGen.InWorld(x, y, fluff: 1)` (`WorldGen.cs:9688-9695`, called from
-/// `LoadTileEntities:3339`): the one-tile margin a loadable entity needs. The
+/// `LoadTileEntities:3396`): the one-tile margin a loadable entity needs. The
 /// port has no fluff variant, so the margin is spelled out here.
 fn in_world(world: &World, x: i16, y: i16) -> bool {
     let (x, y) = (x as i32, y as i32);
@@ -480,12 +483,13 @@ fn store_item(item: &WldTeItem) -> Option<TeItem> {
     if item.kind == 0 && item.prefix == 0 && item.stack == 0 {
         return None; // `item.netDefaults(0)` — the air item
     }
-    // `Item.FixAgainstExploit`'s banned arm (`Item.cs:49489-49495`), run per
+    // `Item.FixAgainstExploit`'s banned arm (`Item.cs:41682`), run per
     // slot by `LoadWorld_LastMinuteFixes` → `FixAgainstExploits`
-    // (`WorldFile.cs:1870-1875`): a `ItemsThatShouldNotBeInInventory` kind is
+    // (`WorldFile.cs:1890-1902`): a `ItemsThatShouldNotBeInInventory` kind is
     // air on load (and thus on the next save). The stack-clamp and
     // prefix-reset arms need the tr-app `registry`/`prefix` tables, which
-    // tr-core cannot depend on — those remain the follow-up.
+    // tr-core cannot depend on; `chest::fix_loaded_tile_entities` runs them
+    // over the loaded world right after `apply_loaded` (the app-side twin).
     if crate::wiring::ITEMS_THAT_SHOULD_NOT_BE_IN_INVENTORY.contains(&(item.kind as u16)) {
         return None;
     }
@@ -518,8 +522,8 @@ fn store_slots<const N: usize>(slots: &[Option<WldTeItem>; N]) -> [Option<TeItem
     out
 }
 
-/// `SaveTileEntities:3306-3310`: the live books in `ByID` order (see
-/// `TileEntities::live_entities` for the ordering guarantee), each entity's
+/// `SaveTileEntities:3369-3372`: the live books in ascending id order (see
+/// `TileEntities::live_entities` for the ordering note), each entity's
 /// payload mapped back to its wire form.
 pub fn from_world(world: &World) -> Vec<WldTileEntity> {
     world
@@ -655,7 +659,7 @@ mod tests {
         (read(&mut r, version), r.pos())
     }
 
-    /// D1-3 / D2-1 — `WorldFile.cs:1796-1805` → `LoadDummies:2874-2882`:
+    /// D1-3 / D2-1 — `WorldFile.cs:1796-1805` → `LoadDummies:2908-2916`:
     /// format 116..121 stores `i32 count` + `count × (i16 X, i16 Y)` at
     /// pointer 6. A non-empty list must consume exactly (the old port fed
     /// these bytes to the modern reader and failed the end-offset check).
@@ -729,7 +733,7 @@ mod tests {
     }
 
     /// A display doll tile (470) at (10, 10) — `frameY == 0 && frameX % 36 ==
-    /// 0` (`TEDisplayDoll.cs:851-858`) — and an item frame at (10, 11).
+    /// 0` (`TEDisplayDoll.cs:863-870`) — and an item frame at (10, 11).
     fn doll_world() -> World {
         let mut w = World::new("t".into(), 32, 32);
         let i = w.index(10, 10);
@@ -913,7 +917,7 @@ mod tests {
 
     #[test]
     fn test_DW_5_3_the_stored_ids_are_discarded_and_reassigned() {
-        // `LoadTileEntities:3323-3324`: a file's ids are read, dropped and
+        // `LoadTileEntities:3385`: a file's ids are read, dropped and
         // replaced by 0..count-1 in file order.
         let mut world = frame_world();
         let bytes = [
@@ -946,7 +950,7 @@ mod tests {
 
     #[test]
     fn test_DW_5_3_next_id_is_the_record_count_after_load() {
-        // `TileEntity.TileEntitiesNextID = num` (`LoadTileEntities:3334`): the
+        // `TileEntity.TileEntitiesNextID = num` (`LoadTileEntities:3392`): the
         // counter ends at the record count, not at the survivor count.
         let mut world = frame_world();
         let records = vec![
@@ -1034,7 +1038,7 @@ mod tests {
 
     #[test]
     fn test_DW_5_3_an_invalid_anchor_tile_drops_the_entity() {
-        // `LoadTileEntities:3342-3346`: `CheckValidTile` failures are removed.
+        // `LoadTileEntities:3400-3403`: `CheckValidTile` failures are removed.
         // A hat rack tile at a non-anchor frame (frameX 18) is not its own
         // anchor, and a bare rock tile is not a frame tile at all.
         let mut world = hat_rack_world();
@@ -1068,7 +1072,7 @@ mod tests {
 
     #[test]
     fn test_DW_5_3_an_entity_outside_the_world_is_dropped() {
-        // `WorldGen.InWorld(x, y, 1)` (`LoadTileEntities:3339`): the one-tile
+        // `WorldGen.InWorld(x, y, 1)` (`LoadTileEntities:3396`): the one-tile
         // margin. (0, 0) fails it; so does (31, 31) on a 32-wide world.
         let mut world = frame_world();
         let records = vec![
@@ -1112,7 +1116,7 @@ mod tests {
 
     #[test]
     fn test_DW_5_3_a_same_position_record_replaces_the_earlier_one() {
-        // `LoadTileEntities:3326-3328`: `TryGetAt` finds the earlier entity and
+        // `LoadTileEntities:3386-3389`: `TryGetAt` finds the earlier entity and
         // `Remove` takes it out before the new one lands, so the position holds
         // exactly one entity and the id book keeps both slots.
         let mut world = frame_world();
@@ -1287,6 +1291,78 @@ mod tests {
         }
     }
 
+    /// `gameVersion == 311`'s displaced ninth equip slot
+    /// (`TEDisplayDoll.cs:230-236`: `flag = bitsByte3[1]; bitsByte3[1] = false;`
+    /// and `:271-277`: the tail read of `_equip[8]`). The same bytes mean the
+    /// other thing on 326, where bit 1 is equip slot 8 read in the equip loop —
+    /// so this pins the version gate, not just the payload length.
+    #[test]
+    fn test_DW_5_4_the_311_doll_reads_the_displaced_equip_slot() {
+        let mut stream = Vec::new();
+        stream.extend_from_slice(&1i32.to_le_bytes());
+        stream.extend_from_slice(&head(3, 0, 1, 1));
+        stream.push(0); // `bitsByte`: no equip slot below 8
+        stream.push(0); // `bitsByte2`: no dye slot below 8
+        stream.push(3); // the pose byte (`>= 307`)
+        stream.push(0b0000_0011); // bit 0 = `_misc[0]`, bit 1 = the displaced equip
+        stream.extend_from_slice(&triple(150, 0, 5)); // `_misc[0]`
+        stream.extend_from_slice(&triple(75, 1, 1)); // the displaced `_equip[8]`
+        stream.push(9); // a marker the reader must land on
+        let doll_end = stream.len() - 1;
+
+        let (records, pos) = read_at(&stream, 311);
+        let records = records.expect("reads");
+        assert_eq!(records.len(), 1);
+        match &records[0].extra {
+            WldTeExtra::DisplayDoll {
+                equip, dye, misc, pose,
+            } => {
+                assert_eq!(*pose, 3);
+                assert!(
+                    equip[..8].iter().all(|slot| slot.is_none()),
+                    "311 keeps bits 0..7 of the equip mask"
+                );
+                assert_eq!(
+                    equip[8].as_ref().map(|i| (i.kind, i.prefix, i.stack)),
+                    Some((75, 1, 1)),
+                    "the ninth equip slot comes from the tail"
+                );
+                assert!(dye.iter().all(|slot| slot.is_none()));
+                assert_eq!(
+                    misc.as_ref().map(|i| (i.kind, i.prefix, i.stack)),
+                    Some((150, 0, 5)),
+                    "the misc slot is read before the tail item"
+                );
+            }
+            other => panic!("the doll's payload: {other:?}"),
+        }
+        // Two presence bytes + pose + third bitsByte + the two triples.
+        assert_eq!(pos, 4 + 9 + 4 + 5 + 5, "the cursor is past the tail triple");
+        assert_eq!(pos, doll_end);
+        assert_eq!(stream[pos], 9, "lands on the marker");
+
+        // The control: on 326 bit 1 is equip slot 8 (the `256` arm of
+        // `num = (byte)bitsByte | (bitsByte3[1] ? 256 : 0)`), so the triples
+        // swap owners — same bytes, same length, other parse.
+        let (records, pos326) = read_at(&stream, VER);
+        let records = records.expect("reads");
+        match &records[0].extra {
+            WldTeExtra::DisplayDoll { equip, misc, .. } => {
+                assert_eq!(
+                    equip[8].as_ref().map(|i| (i.kind, i.prefix, i.stack)),
+                    Some((150, 0, 5)),
+                    "326 reads the first triple into the equip row"
+                );
+                assert_eq!(
+                    misc.as_ref().map(|i| (i.kind, i.prefix, i.stack)),
+                    Some((75, 1, 1))
+                );
+            }
+            other => panic!("the doll's payload: {other:?}"),
+        }
+        assert_eq!(pos326, doll_end);
+    }
+
     #[test]
     fn test_DW_5_4_a_dummy_and_a_sensor_record_ride_the_same_stream() {
         // The plan names the dummy and the sensor beside the doll: their
@@ -1301,7 +1377,7 @@ mod tests {
         stream.extend_from_slice(&head(0, 5, 2, 2));
         stream.extend_from_slice(&(-1i16).to_le_bytes());
         stream.extend_from_slice(&head(2, 6, 3, 3));
-        stream.push(4); // `SENSOR_LAVA`
+        stream.push(4); // the wire byte for Water (store index SENSOR_WATER = 3; the enum's Lava is 5)
         stream.push(1); // On
         let trailer = b"END";
         stream.extend_from_slice(trailer);
@@ -1415,24 +1491,70 @@ mod tests {
 
     #[test]
     fn a_negative_count_reads_as_no_entities() {
-        // `for (int i = 0; i < num; i++)` (`WorldFile.cs:3320`) runs zero times
+        // `for (int i = 0; i < num; i++)` (`WorldFile.cs:3380`) runs zero times
         // for a negative count; the C# then stores the negative value in
         // `TileEntitiesNextID` and the load continues (c1291 B4). The wire
         // payload carries no next-id, so the port reads an empty list.
         assert_eq!(read_at(&(-1i32).to_le_bytes(), VER).0, Some(Vec::new()));
     }
 
+    /// The item triple's five wire bytes (`short type, byte prefix, short stack`).
+    fn triple(kind: i16, prefix: u8, stack: i16) -> Vec<u8> {
+        [
+            &kind.to_le_bytes()[..],
+            &[prefix][..],
+            &stack.to_le_bytes()[..],
+        ]
+        .concat()
+    }
+
+    /// The smallest valid `WriteExtraData` payload per kind — exactly the shapes
+    /// [`read_extra`] parses, so dropping its last byte leaves a payload that is
+    /// short by one and otherwise well formed.
+    fn minimal_payload(ty: u8) -> Vec<u8> {
+        match ty {
+            // `TETrainingDummy`: `(short)npc`.
+            0 => (-1i16).to_le_bytes().to_vec(),
+            // The one-triple item holders (item frame, rack, platter, jar).
+            1 | 4 | 6 | 8 => triple(75, 0, 1),
+            // `TELogicSensor`: `(byte)logicCheck`, then `On`.
+            2 => vec![4, 1],
+            // `TEDisplayDoll` on `VER`: two cleared presence bytes, the pose and
+            // a cleared third bitsByte.
+            3 => vec![0, 0, 3, 0],
+            // `TEHatRack`: a presence byte with no slot set.
+            5 => vec![0],
+            // The leashed anchors' `(short)itemType`.
+            9 | 10 => 4743i16.to_le_bytes().to_vec(),
+            // `TETeleportationPylon`: no extra data at all.
+            _ => Vec::new(),
+        }
+    }
+
     #[test]
     fn a_truncated_payload_is_refused_at_every_kind() {
-        // A record head with no payload bytes behind it: every kind that has a
-        // payload refuses, and the pylon — which has none — reads.
+        // A record head followed by its kind's payload cut short by one byte:
+        // every kind that has a payload refuses at its own short read, and the
+        // pylon — which has none — reads. The untruncated fixture is checked
+        // first, so a refusal is the truncation's and not a bad fixture's.
         for ty in 0..=10u8 {
+            let full = minimal_payload(ty);
+            let mut whole = Vec::new();
+            whole.extend_from_slice(&1i32.to_le_bytes());
+            whole.extend_from_slice(&head(ty, 0, 1, 1));
+            whole.extend_from_slice(&full);
+            assert_eq!(
+                read_at(&whole, VER).0.map(|v| v.len()),
+                Some(1),
+                "type {ty}: the untruncated fixture parses"
+            );
+
+            let mut short = full;
+            short.pop(); // drop the record's last payload byte
             let mut stream = Vec::new();
             stream.extend_from_slice(&1i32.to_le_bytes());
             stream.extend_from_slice(&head(ty, 0, 1, 1));
-            if ty != 7 {
-                stream.pop(); // drop the record's last payload byte
-            }
+            stream.extend_from_slice(&short);
             let (records, _) = read_at(&stream, VER);
             if ty == 7 {
                 assert_eq!(
@@ -1609,14 +1731,14 @@ mod tests {
     #[test]
     fn test_DW_5_5_the_citations_are_present() {
         let src = include_str!("tile_entities.rs");
-        assert!(src.contains("WorldFile.cs:3302"), "the writer's anchor");
-        assert!(src.contains("WorldFile.cs:3315"), "the reader's anchor");
+        assert!(src.contains("WorldFile.cs:3364"), "the writer's anchor");
+        assert!(src.contains("WorldFile.cs:3377"), "the reader's anchor");
         for anchor in [
-            "// `LoadTileEntities:3316-3333`",
-            "// `SaveTileEntities:3302-3314`",
-            "// `LoadTileEntities:3316-3358`",
-            "// `LoadTileEntities:3335-3353`",
-            "// `LoadTileEntities:3339`",
+            "// `LoadTileEntities:3377-3392`",
+            "// `SaveTileEntities:3364-3375`",
+            "// `LoadTileEntities:3377-3419`",
+            "// `LoadTileEntities:3393-3404`",
+            "// `LoadTileEntities:3396`",
             "// `TileEntity.Write` (`TileEntity.cs:173-175`)",
             "// `TEDisplayDoll.ReadExtraData` (`:185-213`)",
         ] {

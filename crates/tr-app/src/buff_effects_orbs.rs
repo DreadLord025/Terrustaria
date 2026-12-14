@@ -15,12 +15,12 @@
 //!   frame (`Player.cs:18501-18502`/`:18505`/`:18755`), so the scan state
 //!   starts at 0 each tick тАФ d73's "persists across ticks" claim is WRONG.
 //!   The zeroing is folded into `OrbScanState::reset_effects` below.
-//! - **c16 `buff_effects_orbs.rs`** тАФ the request vocabulary + the purge-band
-//!   documentation (the walk deletes the CURRENT slot too and the outer `j`
-//!   is NOT decremented afterwards тАФ the shifted-in buff skips its arm this
-//!   tick). Its `purge_band`/`delete_buff`/rescan requests are mirrored in
-//!   `OrbArmRequests` for the accumulator-shaped mergers (the rescan rides
-//!   `next_index` there).
+//! - **c16 `buff_effects_orbs.rs`** тАФ the purge-band documentation (the walk
+//!   deletes the CURRENT slot too and the outer `j` is NOT decremented
+//!   afterwards тАФ the shifted-in buff skips its arm this tick). Its
+//!   `purge_band`/`delete_buff`/rescan request vocabulary was dropped with
+//!   the dead `OrbArmRequests` view: no merger ever kept the request-drain
+//!   wiring, so the f12 driver calls `apply_orb_arm` directly.
 //! - **d74 `buff_effects_tail.rs`** тАФ the per-slot request shape (its
 //!   `clear_buff_range`/`buff_time_set`/`buff_type_decrement`); same quirk
 //!   gap as c16 (the context counters are caller-seeded, the delete tail
@@ -322,115 +322,6 @@ pub fn apply_orb_arm(
         _ => return OrbArmResult::NotHandled,
     };
     OrbArmResult::NextSlot(next)
-}
-
-/// The W4-c16 entry name (`pub fn apply_orb_effect_arm`) kept as a THIN
-/// ADAPTER, not a second implementation: W4-f12 adopted the g27/d73
-/// `apply_orb_arm` core byte-exact over the c16 copy (the keep-one decision in
-/// docs/research/W4-g27-orb-keep-one.md). The c16 accumulator's three NON-orb
-/// ids 192 (Sugar Rush), 321 (Brain of Confusion) and 396 (Mana Heat) stayed
-/// with `buff_effects_boosters.rs` — this adapter therefore routes the 18
-/// orb ids to the canonical arm and reports `NotHandled` for everything else,
-/// exactly like [`apply_orb_arm`]. RNG census unchanged: zero draws.
-pub fn apply_orb_effect_arm(
-    e: &mut OrbEffects,
-    s: &mut OrbScanState,
-    slots: &mut BuffSlots,
-    ctx: &OrbContext,
-    j: usize,
-) -> OrbArmResult {
-    apply_orb_arm(e, s, slots, ctx, j)
-}
-
-/// The per-slot request view of one arm тАФ the c16/d74 accumulator shape,
-/// derived from the SAME arm core (no second implementation): run the arm
-/// on a one-slot scratch bar and diff the before/after. For mergers that
-/// keep the request-drain wiring instead of the direct driver.
-///
-/// Quirk notes the drain MUST honour (c16's documentation, verified here):
-/// - `purge_band` is INCLUSIVE of the current slot's id; after draining it
-///   the outer `j` is NOT decremented (the shifted-in buff skips its arm).
-/// - `delete_buff` uses the arm's ADJUSTED index: after a downgrade sweep
-///   the gate-failure delete hits `j - 1` (the slot before the original);
-///   `next_index` already encodes the rescan тАФ prefer `next_index` over
-///   replaying `delete_buff` at the original `j`.
-/// - `buff_time_set`/`buff_type_decrement` are the nebula step-down's
-///   in-place writes (no delete, advance normally).
-#[derive(Clone, Copy, Debug, Default, PartialEq)]
-pub struct OrbArmRequests {
-    /// `buffTime[j] = тАж` тАФ the 5-pin (`:10344`/`:10379`) or the nebula
-    /// step's 480 (`:12077`).
-    pub buff_time_set: Option<i32>,
-    /// The nebula step's `buffType[b]--` (`:12076`).
-    pub buff_type_decrement: bool,
-    /// A `DelBuff` ran (the sweep's self-delete or the gate tail).
-    pub delete_buff: bool,
-    /// The upgrade sweep's whole-bar band (`:10357`/`:10392`/`:10422`).
-    pub purge_band: Option<(i32, i32)>,
-    /// The caller's next slot index (the authoritative quirk encoding).
-    pub next_index: i32,
-}
-
-/// Derive the request view for slot `j` WITHOUT touching the caller's bar:
-/// the arm runs on a scratch copy holding only that slot, seeded with the
-/// same state/context. `s`/`e` receive the same writes the direct arm
-/// would make. (The scratch diff cannot see cross-slot sweep deletes тАФ
-/// those are the `purge_band` request's job; the direct driver is the
-/// faithful path for the live bar.)
-pub fn orb_arm_requests(
-    e: &mut OrbEffects,
-    s: &mut OrbScanState,
-    slots: &BuffSlots,
-    ctx: &OrbContext,
-    j: usize,
-) -> Option<OrbArmRequests> {
-    let bt = slots.buff_type[j];
-    let time = slots.buff_time[j];
-    let mut scratch = BuffSlots::default();
-    scratch.buff_type[0] = bt;
-    scratch.buff_time[0] = time;
-    let before_orbs = (s.beetle_orbs, s.solar_shields);
-    let next = match apply_orb_arm(e, s, &mut scratch, ctx, 0) {
-        OrbArmResult::NextSlot(n) => n,
-        OrbArmResult::NotHandled => return None,
-    };
-    let mut req = OrbArmRequests {
-        // The scratch slot sits at 0; the arm's next index is an offset
-        // from it (keep +1, rescan 0, double-delete -1) тАФ rebase onto j.
-        next_index: next + j as i32,
-        ..Default::default()
-    };
-    // The pin runs BEFORE the sweep (`:10344`/`:10379`), so it is recorded
-    // even when the sweep/gate later deletes the scratch slot (a time diff
-    // would read the post-delete 0 instead of the 5).
-    if (95..=97).contains(&bt) || (170..=172).contains(&bt) {
-        req.buff_time_set = Some(ORB_BUFF_TIME);
-    }
-    if scratch.buff_type[0] == bt - 1 && (173..=181).contains(&bt) {
-        req.buff_type_decrement = true; // the nebula step-down
-        req.buff_time_set = Some(NEBULA_TIER_TIME); // `:12077`
-    }
-    // The upgrade band fires when the sweep took the purge branch: the
-    // stored count was lower than this tier (and non-zero).
-    let (orbs, base) = match bt {
-        95..=97 => (before_orbs.0, 95),
-        98..=100 => (before_orbs.0, 98),
-        170..=172 => (before_orbs.1, 170),
-        _ => (0, 0),
-    };
-    if orbs > 0 {
-        let tier = 1 + bt - base;
-        if orbs < tier {
-            req.purge_band = Some((base, base + tier - 1));
-        }
-    }
-    if scratch.buff_type[0] == 0 && req.purge_band.is_none() {
-        // The scratch slot died via the arm's OWN DelBuff (the downgrade
-        // self-delete or the gate tail) тАФ not via the purge band (whose
-        // self-inclusion is the band's quirk, recorded separately).
-        req.delete_buff = true;
-    }
-    Some(req)
 }
 
 #[cfg(test)]
@@ -746,42 +637,6 @@ mod tests {
             assert_eq!(sl.buff_type[0], 97, "never self-deletes across ticks");
             assert_eq!(r, OrbArmResult::NextSlot(1));
         }
-    }
-
-    #[test]
-    fn w4_g27_requests_view_matches_the_direct_arm() {
-        // The c16/d74 request vocabulary derived from the same core: the
-        // pin, the band, the nebula step, the gate delete.
-        let ctx = OrbContext { beetle_defense: true, ..Default::default() };
-        let sl = slots(&[(97, 2)]);
-        let mut st = OrbScanState { beetle_orbs: 1, ..Default::default() };
-        let mut e = OrbEffects::default();
-        let req = orb_arm_requests(&mut e, &mut st, &sl, &ctx, 0).unwrap();
-        assert_eq!(req.buff_time_set, Some(5));
-        assert_eq!(req.purge_band, Some((95, 97)));
-        assert!(!req.delete_buff);
-        assert_eq!(req.next_index, 1, "upgrade leaves j alone");
-        assert_eq!(st.beetle_orbs, 3);
-        // The nebula step-down rides the same view.
-        let sl2 = slots(&[(174, 2)]);
-        let mut st2 = OrbScanState::default();
-        let mut e2 = OrbEffects::default();
-        let req2 = orb_arm_requests(&mut e2, &mut st2, &sl2, &OrbContext::default(), 0).unwrap();
-        assert_eq!(req2.buff_time_set, Some(480));
-        assert!(req2.buff_type_decrement);
-        assert!(!req2.delete_buff);
-        assert_eq!(req2.next_index, 1);
-        // The gate failure: delete + rescan, no band.
-        let sl3 = slots(&[(96, 5)]);
-        let mut st3 = OrbScanState::default();
-        let mut e3 = OrbEffects::default();
-        let req3 = orb_arm_requests(&mut e3, &mut st3, &sl3, &OrbContext::default(), 0).unwrap();
-        assert!(req3.delete_buff);
-        assert_eq!(req3.purge_band, None);
-        assert_eq!(req3.next_index, 0);
-        // Out-of-block ids derive nothing.
-        let sl4 = slots(&[(396, 60)]);
-        assert!(orb_arm_requests(&mut e3, &mut st3, &sl4, &OrbContext::default(), 0).is_none());
     }
 
     #[test]

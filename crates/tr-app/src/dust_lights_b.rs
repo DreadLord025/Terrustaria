@@ -15,7 +15,7 @@
 //! tile-anchor vocabulary is shared from `entity_lights.rs` too.
 //!
 //! Ported here: the **52** `AddLight` arms of `Dust.UpdateDust`'s SECOND
-//! chain — every site from `:1061` (the 159 glow) to `:2312` (the 272
+//! chain — every site from `:1135` (the 159 glow) to `:2389` (the 272
 //! cursed-flame tail), 42 + 52 = the family's 94 sites. research/202 flag-a:
 //! `dust_lights.rs` deferred these to "S1-E-3's chain port" while d50's
 //! `dust_physics` (`origin/task/W4-d50-dust-type-table`, `2e243a2d`) skipped
@@ -31,10 +31,12 @@
 //! from the scale/position of that moment; the port's pool runs the WHOLE
 //! chain (`minecart::tick` passes `tr_core::dust_physics::type_chain` as the
 //! `type_arm` hook, `app/frame/world.rs::dust_phase`), so the record carries
-//! the END-OF-UPDATE scale. [`light_scale`]'s arm deltas and [`ramp_scale`]
-//! therefore still re-apply writes that chain has already made — the known
-//! double-count recorded under `docs/ANALYSIS.md` §flag-c; retiring them needs
-//! `type_chain` to expose the mid-arm values it already computes.
+//! the END-OF-UPDATE scale. [`light_scale`] therefore reads that POST-chain
+//! record verbatim for the grow arms (66/267, 20/21/231, 41, 44, 35) instead of
+//! re-adding the deltas `type_chain` already applied (the former double-count
+//! under `docs/ANALYSIS.md` §flag-c is retired here). The only residual is the
+//! second-chain arms' own ±0.0025 scale write AFTER their `num` snapshot —
+//! recovering it exactly needs `type_chain` to expose the arm-entry scale.
 //! [`light_position`] is the stored position: the 27/45 player push is d50's.
 //! The feed ([`feed_dust_chain_lights`]) runs in `app/frame/draw.rs`
 //! immediately after `feed_dust_lights`, in `Main.dust` slot order
@@ -47,81 +49,81 @@
 //!   `Next(2)`/`Next(-10,10)`) are d50's physics column — the light itself is
 //!   RNG-free in every arm, so the feed takes no draws.
 //! * **`customData` is dropped** (`particles.rs`'s `Dust` record): the 226
-//!   `customData is Color` second light (`:2270-2277`) cannot fire and is
-//!   absent wholesale; the Player/NPC follower halves (43 `:1443`, 267
-//!   `:1600`, 219-223 `:2239`, 226 `:2265`, 272 `:2323-2332`) are position
+//!   `customData is Color` second light (`:2347-2354`) cannot fire and is
+//!   absent wholesale; the Player/NPC follower halves (43 `:1518-1522`, 267
+//!   `:1675-1679`, 219-223 `:2316-2320`, 226 `:2342-2346`, 272 `:2400-2404`) are position
 //!   mutations, not lights — d50's column.
-//! * **The 35 wet-arm alpha kill** (`:1962-1965`, `alpha > 255 → scale = 0`):
+//! * **The 35 wet-arm alpha kill** (`:2037-2040`, `alpha > 255 → scale = 0`):
 //!   the kill and the following `-0.01` wet shrink are d50's physics writes —
 //!   `type_chain` has already applied both, so the collector's 35 arm reads
-//!   the record's post-wet scale, the same value `:1994`'s `num73` sees. The
+//!   the record's post-wet scale, the same value `:2069`'s `num73` sees. The
 //!   `alpha == 255` boundary splits on the `Next(2)` draw (d50's).
-//! * **The 43 dark-kill** (`:1435-1438`) reads the PRE-ramp terms and runs
+//! * **The 43 dark-kill** (`:1510-1513`) reads the PRE-ramp terms and runs
 //!   BEFORE the light's `else` — the collector mirrors it exactly (a dark 43
 //!   emits nothing; the `active = false` write itself is d50's).
 //! * **274/292 share the 15/57/58 arm but have NO AddLight branch**
-//!   (`:1468-1479` covers 15/57/58 only) — dark, cited below. **134** shares
-//!   the 130-133 arm with no branch (`:2137-2152`) — dark. **223** shares
-//!   219-222 (`:2212-2227`) — dark.
+//!   (`:1524-1556` covers 15/57/58 only) — dark, cited below. **134** shares
+//!   the 130-133 arm with no branch (`:2207-2249`) — dark. **223** shares
+//!   219-222 (`:2280-2321`) — dark.
 //!
 //! # The site register (all 52, in line order)
 //!
 //! | # | C# | type | colour (× the arm's num) | gate |
 //! | - | -- | ---- | ------------------------ | ---- |
-//! | 1 | `:1061` | 159 | (1, 1, 0.1), num32 = scale*1.3 cap 1 | none |
-//! | 2 | `:1099` | 164 | (1, 0.1, 0.8), num34 = scale cap 1 | none |
-//! | 3 | `:1137` | 173 | (0.4, 0.1, 1), num36 = scale cap 1 | none |
-//! | 4 | `:1208` | 162 | (1, 0.7, 0.1), num40 = scale*1.3 cap 1 | none |
-//! | 5 | `:1212` | 160 | (0.1, 1, 1), num40 | none |
-//! | 6 | `:1241` | 168 | (1, 0, 0.8), num42 = scale*0.8 cap 0.55 | none |
-//! | 7 | `:1399` | 244-247 | GetColor-fed (b/270+1)/2 * scale*0.9 * per-type tint * num47 | `!noLightEmittance` |
-//! | 8 | `:1441` | 43 | GetColor/270 * scale*1.07 * color/255 | dark-kill else `!noLightEmittance` |
-//! | 9 | `:1470` | 15 | (0.45, 0.55, 1), num54 = scale cap 1 | `!noLightEmittance` |
-//! | 10 | `:1474` | 57 | (0.95, 0.95, 0.45), num54 = scale*0.8 cap 1 | `!noLightEmittance` |
-//! | 11 | `:1478` | 58 | (1, 0.55, 0.75), num54 = scale*0.8 cap 1 | `!noLightEmittance` |
-//! | 12 | `:1501` | 110 | (0.2, 1, 0.5), num55 = scale*0.1 cap 1 | none |
-//! | 13 | `:1510` | 111 | (0.2, 0.7, 1), num56 = scale*0.125 cap 1 | none |
-//! | 14 | `:1519` | 112 | (0.8, 0.2, 0.8), num57 = scale*0.1 cap 1 | none |
-//! | 15 | `:1528` | 113 | (0.2, 0.3, 1.3), num58 = scale*0.1 cap 1 | none |
-//! | 16 | `:1537` | 114 | (1.2, 0.5, 0.4), num59 = scale*0.1 cap 1 | none |
-//! | 17 | `:1546` | 311 | torch 16 (Desert), num60 = scale*0.1 cap 1 | none |
-//! | 18 | `:1555` | 312 | torch 9 (Ice), num61 = scale*0.1 cap 1 | none |
-//! | 19 | `:1564` | 313 | (1, 0.8, 0.6), num62 = scale*0.25 cap 1 | none |
-//! | 20 | `:1588` | 66 | color/255, num63 = (scale+0.02)*0.8 cap 1 (POST-grow) | none |
-//! | 21 | `:1619` | 267 | color/255, num64 = (scale+0.02)*0.8 cap 1 | `!noLight && !noLightEmittance` (noLight lifted first) |
-//! | 22 | `:1635` | 21 | (0.8, 0.3, 1), num65 = (scale+0.005)*0.4 UNCAPPED | `!noLightEmittance` (else falls to the 20 arm) |
-//! | 23 | `:1640` | 231 | (1, 0.5, 0.3), num65 = (scale+0.005)*0.4 UNCAPPED | none |
-//! | 24 | `:1644` | 20 | (0.3, 0.6, 1), num65 = (scale+0.005)*0.8 cap 1 | none |
-//! | 25 | `:1692` | 27/45 | (0.6, 0.2, 1), num66 = post-burn scale (*0.1 if noLight) cap 1 | none |
-//! | 26 | `:1706` | 55 | (1, 1, 0.6), num67 = scale*0.8 cap 1 | `!noLightEmittance` |
-//! | 27 | `:1714` | 73 | (1, 0.35, 0.5), num67 = scale*0.8 cap 1 | `!noLightEmittance` |
-//! | 28 | `:1722` | 74 | (0.35, 1, 0.5), num67 = scale*0.8 cap 1 | `!noLightEmittance` |
-//! | 29 | `:1731` | 56 | (0.35, 0.5, 1), num67 = scale*1.2 cap 1 | `!noLightEmittance` |
-//! | 30 | `:1743` | 71/72 | (0.2, 0, 0.1), num68 = scale cap 1 | none |
-//! | 31 | `:1896` | 35 ng | (1, 0.3, 0.1), num69 = (scale+0.03)*0.6 cap 1, **y+1 tile** | `noGravity` |
-//! | 32 | `:1926` | 67/92 | (0, 0.8, 1), num70 = scale cap 1 (*0.1 if noLight) | none |
-//! | 33 | `:1939` | 185 | (0.1, 0.7, 1), num71 = scale cap 1 (*0.1 if noLight) | none |
-//! | 34 | `:1950` | 107 | (0.1, 1, 0.4), num72 = scale*0.5 cap 1 | `!noLightEmittance` |
-//! | 35 | `:1994` | 35 wet | (1, 0.5, 0.3), num73 = post-wet scale*0.3+0.4 cap 1 | gravity 35, wet-arm replay |
-//! | 36 | `:2004` | 68 | (0.1, 0.2, 1), num74 = scale*0.3 cap 1 | none |
-//! | 37 | `:2013` | 70 | (0.5, 0, 1), num75 = scale*0.3 cap 1 | none |
-//! | 38 | `:2041` | 41 | (0.4, 0.9, 1), num76 = (scale+0.007)*0.7 cap 1 | none |
-//! | 39 | `:2069` | 44 | (0.7, 1, 0.8), num77 = (scale+0.0085)*0.7 cap 1 | none |
-//! | 40 | `:2139` | 130 | (1, 0.5, 0.4), num80 = post-ramp scale cap 1 | none |
-//! | 41 | `:2143` | 131 | (0.4, 1, 0.6), num80 | none |
-//! | 42 | `:2147` | 132 | (0.3, 0.5, 1), num80 | none |
-//! | 43 | `:2151` | 133 | (0.9, 0.9, 0.3), num80 | none |
-//! | 44 | `:2182` | 278 | color/255 * num81 (Vector2 overload), num81 = scale cap 1 | `!noLight && !noLightEmittance` |
-//! | 45 | `:2214` | 219 | (1, 0.5, 0.4), num82 = scale cap 1 | `!noLight` |
-//! | 46 | `:2218` | 220 | (0.4, 1, 0.6), num82 | `!noLight` |
-//! | 47 | `:2222` | 221 | (0.3, 0.5, 1), num82 | `!noLight` |
-//! | 48 | `:2226` | 222 | (0.9, 0.9, 0.3), num82 | `!noLight` |
-//! | 49 | `:2254` | 226 | (0.2, 0.7, 1), num83 = scale cap 1 | `!noLight` |
-//! | 50 | `:2275` | 226 | customData Color — ABSENT (field dropped) | `customData is Color` |
-//! | 51 | `:2299` | 331 | color/255 * num84, num84 = scale cap 1 | `!noLightEmittance` |
-//! | 52 | `:2312` | 272 | (0.5, 0.2, 0.8), num85 = scale cap 1 | `!noLight` |
+//! | 1 | `:1135` | 159 | (1, 1, 0.1), num32 = scale*1.3 cap 1 | none |
+//! | 2 | `:1173` | 164 | (1, 0.1, 0.8), num34 = scale cap 1 | none |
+//! | 3 | `:1211` | 173 | (0.4, 0.1, 1), num36 = scale cap 1 | none |
+//! | 4 | `:1283` | 162 | (1, 0.7, 0.1), num40 = scale*1.3 cap 1 | none |
+//! | 5 | `:1287` | 160 | (0.1, 1, 1), num40 | none |
+//! | 6 | `:1316` | 168 | (1, 0, 0.8), num42 = scale*0.8 cap 0.55 | none |
+//! | 7 | `:1474` | 244-247 | GetColor-fed (b/270+1)/2 * scale*0.9 * per-type tint * num47 | `!noLightEmittance` |
+//! | 8 | `:1516` | 43 | GetColor/270 * scale*1.07 * color/255 | dark-kill else `!noLightEmittance` |
+//! | 9 | `:1545` | 15 | (0.45, 0.55, 1), num54 = scale cap 1 | `!noLightEmittance` |
+//! | 10 | `:1549` | 57 | (0.95, 0.95, 0.45), num54 = scale*0.8 cap 1 | `!noLightEmittance` |
+//! | 11 | `:1553` | 58 | (1, 0.55, 0.75), num54 = scale*0.8 cap 1 | `!noLightEmittance` |
+//! | 12 | `:1576` | 110 | (0.2, 1, 0.5), num55 = scale*0.1 cap 1 | none |
+//! | 13 | `:1585` | 111 | (0.2, 0.7, 1), num56 = scale*0.125 cap 1 | none |
+//! | 14 | `:1594` | 112 | (0.8, 0.2, 0.8), num57 = scale*0.1 cap 1 | none |
+//! | 15 | `:1603` | 113 | (0.2, 0.3, 1.3), num58 = scale*0.1 cap 1 | none |
+//! | 16 | `:1612` | 114 | (1.2, 0.5, 0.4), num59 = scale*0.1 cap 1 | none |
+//! | 17 | `:1621` | 311 | torch 16 (Desert), num60 = scale*0.1 cap 1 | none |
+//! | 18 | `:1630` | 312 | torch 9 (Ice), num61 = scale*0.1 cap 1 | none |
+//! | 19 | `:1639` | 313 | (1, 0.8, 0.6), num62 = scale*0.25 cap 1 | none |
+//! | 20 | `:1663` | 66 | color/255, num63 = (scale+0.02)*0.8 cap 1 (POST-grow) | none |
+//! | 21 | `:1694` | 267 | color/255, num64 = (scale+0.02)*0.8 cap 1 | `!noLight && !noLightEmittance` (noLight lifted first) |
+//! | 22 | `:1710` | 21 | (0.8, 0.3, 1), num65 = (scale+0.005)*0.4 UNCAPPED | `!noLightEmittance` (else falls to the 20 arm) |
+//! | 23 | `:1715` | 231 | (1, 0.5, 0.3), num65 = (scale+0.005)*0.4 UNCAPPED | none |
+//! | 24 | `:1719` | 20 | (0.3, 0.6, 1), num65 = (scale+0.005)*0.8 cap 1 | none |
+//! | 25 | `:1767` | 27/45 | (0.6, 0.2, 1), num66 = post-burn scale (*0.1 if noLight) cap 1 | none |
+//! | 26 | `:1781` | 55 | (1, 1, 0.6), num67 = scale*0.8 cap 1 | `!noLightEmittance` |
+//! | 27 | `:1789` | 73 | (1, 0.35, 0.5), num67 = scale*0.8 cap 1 | `!noLightEmittance` |
+//! | 28 | `:1797` | 74 | (0.35, 1, 0.5), num67 = scale*0.8 cap 1 | `!noLightEmittance` |
+//! | 29 | `:1806` | 56 | (0.35, 0.5, 1), num67 = scale*1.2 cap 1 | `!noLightEmittance` |
+//! | 30 | `:1818` | 71/72 | (0.2, 0, 0.1), num68 = scale cap 1 | none |
+//! | 31 | `:1971` | 35 ng | (1, 0.3, 0.1), num69 = (scale+0.03)*0.6 cap 1, **y+1 tile** | `noGravity` |
+//! | 32 | `:2001` | 67/92 | (0, 0.8, 1), num70 = scale cap 1 (*0.1 if noLight) | none |
+//! | 33 | `:2014` | 185 | (0.1, 0.7, 1), num71 = scale cap 1 (*0.1 if noLight) | none |
+//! | 34 | `:2025` | 107 | (0.1, 1, 0.4), num72 = scale*0.5 cap 1 | `!noLightEmittance` |
+//! | 35 | `:2069` | 35 wet | (1, 0.5, 0.3), num73 = post-wet scale*0.3+0.4 cap 1 | gravity 35, wet-arm replay |
+//! | 36 | `:2079` | 68 | (0.1, 0.2, 1), num74 = scale*0.3 cap 1 | none |
+//! | 37 | `:2088` | 70 | (0.5, 0, 1), num75 = scale*0.3 cap 1 | none |
+//! | 38 | `:2116` | 41 | (0.4, 0.9, 1), num76 = (scale+0.007)*0.7 cap 1 | none |
+//! | 39 | `:2144` | 44 | (0.7, 1, 0.8), num77 = (scale+0.0085)*0.7 cap 1 | none |
+//! | 40 | `:2216` | 130 | (1, 0.5, 0.4), num80 = post-ramp scale cap 1 | none |
+//! | 41 | `:2220` | 131 | (0.4, 1, 0.6), num80 | none |
+//! | 42 | `:2224` | 132 | (0.3, 0.5, 1), num80 | none |
+//! | 43 | `:2228` | 133 | (0.9, 0.9, 0.3), num80 | none |
+//! | 44 | `:2259` | 278 | color/255 * num81 (Vector2 overload), num81 = scale cap 1 | `!noLight && !noLightEmittance` |
+//! | 45 | `:2291` | 219 | (1, 0.5, 0.4), num82 = scale cap 1 | `!noLight` |
+//! | 46 | `:2295` | 220 | (0.4, 1, 0.6), num82 | `!noLight` |
+//! | 47 | `:2299` | 221 | (0.3, 0.5, 1), num82 | `!noLight` |
+//! | 48 | `:2303` | 222 | (0.9, 0.9, 0.3), num82 | `!noLight` |
+//! | 49 | `:2331` | 226 | (0.2, 0.7, 1), num83 = scale cap 1 | `!noLight` |
+//! | 50 | `:2352` | 226 | customData Color — ABSENT (field dropped) | `customData is Color` |
+//! | 51 | `:2376` | 331 | color/255 * num84, num84 = scale cap 1 | `!noLightEmittance` |
+//! | 52 | `:2389` | 272 | (0.5, 0.2, 0.8), num85 = scale cap 1 | `!noLight` |
 //!
-//! The 244-247 per-type tints (`:1366-1393`): 244 (226/255, 118/255, 76/255)
+//! The 244-247 per-type tints (`:1441-1468`): 244 (226/255, 118/255, 76/255)
 //! ×0.9; 245 (131/255, 172/255, 173/255) ×1; 246 (0.8, 181/255, 72/255)
 //! ×1.1; 247 (0.6, 172/255, 185/255) ×1.2. The 244-247/43 ambient sample is
 //! `Lighting.GetColor(tileX, tileY)` (`Lighting.cs:216-242`) — the port's
@@ -154,111 +156,85 @@ fn torch_rgb(id: i32, amount: f32, p: &LightParams) -> [f32; 3] {
 /// the d50 `DustPhysicsEnv` probe shape, narrowed to what the LIGHT column
 /// needs (the physics probes stay d50's).
 pub(crate) struct ChainLightEnv<'a> {
-    /// `Main.player[Main.myPlayer].wet` (27/45 `:1679`).
+    /// `Main.player[Main.myPlayer].wet` (27/45 `:1754`).
     pub player_wet: bool,
-    /// `Main.player[Main.myPlayer].velocity` (27/45 `:1681`/`:1685`).
+    /// `Main.player[Main.myPlayer].velocity` (27/45 `:1756`/`:1760`).
     pub player_velocity: Vec2,
-    /// `Lighting.GetColor(x, y)` as XNA bytes (244-247 `:1337`, 43 `:1405`) —
+    /// `Lighting.GetColor(x, y)` as XNA bytes (244-247 `:1412`, 43 `:1480`) —
     /// the feed binds [`crate::main_dust::light_color_bytes`] over the light
     /// map + `style.brightness` (GlobalBrightness).
     pub light_color: &'a dyn Fn(i32, i32) -> (u8, u8, u8),
-    /// `Collision.WetCollision` (the 35 wet-arm replay, `:1955`) — the feed
+    /// `Collision.WetCollision` (the 35 wet-arm replay, `:2030`) — the feed
     /// binds [`crate::player::wet_collision`] (the pool's probe precedent).
     pub wet_collision: &'a dyn Fn(Vec2, f32, f32) -> bool,
 }
 
-/// The fadeIn ramp + burn-out (`Dust.cs:2083-2129`) as the SECOND-chain
-/// types see it: none of 130-134/278/219-223/226/331/272 is 235/46/213/260/
-/// 304, so the ramp is the generic +0.03 and the burn-out the generic −0.01.
-/// The C# runs it BEFORE the second chain reads `num80..num85`, so the
-/// collector's scale replay folds it (the d50 `type_chain` tail, `:872-911`
-/// of `dust_physics.rs`). Pure — the record's `fade_in` is read, not written.
-#[inline]
-fn ramp_scale(d: &Dust, s: f32) -> f32 {
-    if d.fade_in > 0.0 && d.fade_in < 100.0 {
-        s + 0.03 // `:2110-2113` — the generic ramp (the cap zeroes fadeIn, a physics write)
-    } else {
-        s - 0.01 // `:2125-2128` — the generic burn-out
-    }
-}
-
-/// The 27/45 arm's pre-light scale replay (`Dust.cs:1647-1692`, d50
-/// `type_chain` `:612-642`): the 27 fadeIn>=100 burn-down, then the +0.002
-/// grow. The light's `num66` is snapshotted HERE (`:1670`), BEFORE the
-/// noLight `*0.1` dim and the two `-= 0.06` scale writes; only the dim feeds
-/// [`dust_chain_light`]'s 27/45 arm (the scale writes are d50's physics). The
-/// player push (`:1679-1686`) is a POSITION mutation — [`light_position`].
+/// The 27/45 arm's pre-light scale recovery (`Dust.cs:1722-1767`, d50
+/// `type_chain` `:637-666`). The 27 fadeIn>=100 burn-down ladder and the
+/// `+0.002` grow are `type_chain` writes, so the POST-chain record already
+/// carries them; the light's `num96` (`:1745`) is that value snapshotted BEFORE
+/// the noLight `*0.1` dim and the two `-= 0.06` scale writes (`:1746-1753`).
+/// Recover the snapshot from the record: without noLight it IS `d.scale`; with
+/// noLight the shrink removed 0.12 when the record fell below 1.0, else 0.06.
+/// The player push (`:1754-1760`) is a POSITION mutation — [`light_position`].
 #[inline]
 fn arm_27_45_scale(d: &Dust) -> f32 {
-    let mut s = d.scale;
-    if d.dust_type == 27 && d.fade_in >= 100.0 {
-        // `:1651-1666` — the burn-down ladder (f64 compares, verbatim).
-        if (s as f64) >= 1.5 {
-            s -= 0.01;
+    if d.no_light {
+        // `:1749-1753` — one `-= 0.06f` (record >= 1.0) or two (record < 1.0);
+        // invert the shrink to recover `num96` (`:1745`).
+        if d.scale >= 1.0 {
+            d.scale + 0.06
         } else {
-            s -= 0.05;
+            d.scale + 0.12
         }
-        if (s as f64) <= 0.5 {
-            s -= 0.05;
-        }
-        if (s as f64) <= 0.25 {
-            s -= 0.05;
-        }
+    } else {
+        d.scale
     }
-    s += 0.002; // `:1669`
-    // `:1670` — `num66 = dust.scale` is snapshotted HERE, BEFORE the noLight
-    // scale shrink at `:1674-1678`; only `num66 *= 0.1f` (`:1673`) feeds the
-    // light. The two `dust.scale -= 0.06f` writes are d50's physics column and
-    // never reach `num66`.
-    s
 }
 
-/// The 35 gravity wet-arm's pre-light scale (`Dust.cs:1953-1995`, d50
+/// The 35 gravity wet-arm's pre-light scale (`Dust.cs:2028-2069`, d50
 /// `type_chain` `:790-816`). The wet probe gates the whole arm: dry sets
-/// `scale = 0` (`:1957`); wet's `alpha++`/`scale -= 0.01` (`:1973-1974`) has
+/// `scale = 0` (`:2032`); wet's `alpha++`/`scale -= 0.01` (`:2048-2049`) has
 /// already run in `dust_physics::type_chain`, so the record's scale IS the
 /// post-wet scale the light's `num73 = scale*0.3 + 0.4` reads. The alpha kill
-/// (`alpha += Next(2)`, `:1961-1962`) is d50's physics column too.
+/// (`alpha += Next(2)`, `:2036-2037`) is d50's physics column too.
 #[inline]
 fn arm_35_wet_scale(d: &Dust, env: &ChainLightEnv<'_>) -> f32 {
     if !(env.wet_collision)(Vec2::new(d.position.x, d.position.y - 8.0), 4.0, 4.0) {
-        return 0.0; // `:1955-1958` — dry: scale = 0
+        return 0.0; // `:2030-2033` — dry: scale = 0
     }
     let s = d.scale;
     s
 }
-/// The scale the C# arm reads at its `AddLight`, replayed from the post-move
-/// record. Most arms read `d.scale` verbatim (the light precedes any scale
-/// mutation, or the arm has none); the exceptions replay their pre-light
-/// mutations. Each cites the d50 `type_chain` arm it mirrors.
+/// The scale the C# arm reads at its `AddLight`, taken from the POST-chain
+/// record `type_chain` produced. The grow deltas (66/267 `+0.02`, 20/21/231
+/// `+0.005`, 41 `+0.007`, 44 `+0.0085`, 35/noGravity `+0.03`) and the generic
+/// fadeIn ramp are already folded into `d.scale`, so every arm reads it
+/// verbatim — re-adding them would double-count. The 27/45 (noLight shrink) and
+/// 35/gravity (wet probe) arms recover their mid-arm snapshot explicitly.
 #[inline]
 fn light_scale(d: &Dust, env: &ChainLightEnv<'_>) -> f32 {
     match d.dust_type {
-        // POST-grow reads (the C# grows BEFORE the light):
-        66 | 267 => d.scale + 0.02, // `:1578`/`:1607` (d50 `:590`/`:602`)
-        20 | 21 | 231 => d.scale + 0.005, // `:1624` (d50 `:609`)
-        41 => d.scale + 0.007, // `:2035` (d50 `:839`)
-        44 => d.scale + 0.0085, // `:2063` (d50 `:856`)
-        // The 27/45 burn-down + noLight shrink (`:1647-1692`).
+        // The 27/45 burn-down + noLight shrink (`:1722-1767`).
         27 | 45 => arm_27_45_scale(d),
-        // The 35 noGravity grow (`:1877`, d50 `:762`) vs the gravity wet-arm.
+        // The 35 noGravity grow (`:1952`, d50 `:790`) vs the gravity wet-arm.
         35 => {
             if d.no_gravity {
-                d.scale + 0.03
+                d.scale
             } else {
                 arm_35_wet_scale(d, env)
             }
         }
-        // The SECOND chain reads the POST-fadeIn-ramp scale (`:2083-2129`
-        // precedes `:2130-2334`); none of these types is a ramp special-case.
-        130..=134 | 278 | 219..=223 | 226 | 331 | 272 => ramp_scale(d, d.scale),
-        // Every other arm reads the scale verbatim (light-first or no mutation).
+        // Every other arm reads the post-chain scale verbatim: the grow/ramp
+        // writes precede the light (66/267, 20/21/231, 41, 44) or the arm has
+        // no scale write (all the light-only arms); the second-chain types
+        // (130-134/278/219-223/226/331/272) read their entry scale here.
         _ => d.scale,
     }
 }
 
 /// The position the C# arm anchors its `AddLight` at. The 27/45 noLight
-/// player-push (`:1679-1686`) already ran in `dust_physics::type_chain`
+/// player-push (`:1754-1761`) already ran in `dust_physics::type_chain`
 /// before the feed reads the record, so the anchor is the stored position.
 #[inline]
 fn light_position(d: &Dust, _env: &ChainLightEnv<'_>) -> Vec2 {
@@ -268,10 +244,11 @@ fn light_position(d: &Dust, _env: &ChainLightEnv<'_>) -> Vec2 {
 /// The `Dust.UpdateDust` SECOND-chain light contribution of one dust record
 /// this tick, or `None`. Pure: no RNG, no mutation (module docs). `p` resolves
 /// the animated torch colours (311 Desert / 312 Ice) exactly as the FIRST
-/// ladder's torch arms do; `env` carries the ambient-light sample, the player
-/// push and the wet probe. The scale/position replays ([`light_scale`] /
-/// [`light_position`]) recover the C#'s mid-arm values from the post-move
-/// record (the d50 wiring retires them arm-by-arm, research/206 §4).
+/// ladder's torch arms do; `env` carries the ambient-light sample and the wet
+/// probe. [`light_scale`] reads the POST-chain record verbatim (the grows the
+/// C# applies before its `AddLight` are already `type_chain` writes), and
+/// [`light_position`] is the stored position (the 27/45 player push already ran
+/// in `type_chain`).
 pub(crate) fn dust_chain_light(
     d: &Dust,
     p: &LightParams,
@@ -279,48 +256,48 @@ pub(crate) fn dust_chain_light(
 ) -> Option<(i32, i32, [f32; 3])> {
     let s = light_scale(d, env);
     let rgb: [f32; 3] = match d.dust_type {
-        // `:1054-1061` — 159: num32 = scale*1.3 cap 1, (1, 1, 0.1).
+        // `:1128-1135` — 159: num32 = scale*1.3 cap 1, (1, 1, 0.1).
         159 => {
             let n = cap(s * 1.3, 1.0);
             [n, n, n * 0.1]
         }
-        // `:1092-1099` — 164: num34 = scale cap 1, (1, 0.1, 0.8).
+        // `:1166-1173` — 164: num34 = scale cap 1, (1, 0.1, 0.8).
         164 => {
             let n = cap(s, 1.0);
             [n, n * 0.1, n * 0.8]
         }
-        // `:1130-1137` — 173: num36 = scale cap 1, (0.4, 0.1, 1).
+        // `:1204-1211` — 173: num36 = scale cap 1, (0.4, 0.1, 1).
         173 => {
             let n = cap(s, 1.0);
             [n * 0.4, n * 0.1, n]
         }
-        // `:1199-1213` — 160/162: num40 = scale*1.3 cap 1; 162 warm, 160 cyan.
+        // `:1274-1287` — 160/162: num40 = scale*1.3 cap 1; 162 warm, 160 cyan.
         160 | 162 => {
             let n = cap(s * 1.3, 1.0);
             if d.dust_type == 162 {
-                [n, n * 0.7, n * 0.1] // `:1208`
+                [n, n * 0.7, n * 0.1] // `:1283`
             } else {
-                [n * 0.1, n, n] // `:1212`
+                [n * 0.1, n, n] // `:1287`
             }
         }
-        // `:1234-1241` — 168: num42 = scale*0.8 cap 0.55, (1, 0, 0.8).
+        // `:1309-1316` - 168: num42 = scale*0.8 cap 0.55, (1, 0, 0.8).
         168 => {
             let n = cap(s * 0.8, 0.55);
             [n, 0.0, n * 0.8]
         }
-        // `:1334-1400` — 244-247: the GetColor-fed ambient glow. num44/45/46
-        // all start ((b/270)+1)/2 * scale*0.9 (PRE-ramp scale, `:1339-1344`),
-        // then the per-type tint + num47 (`:1366-1396`). Gate `!noLightEmittance`.
+        // `:1409-1474` — 244-247: the GetColor-fed ambient glow. num44/45/46
+        // all start ((b/270)+1)/2 * scale*0.9 (PRE-ramp scale, `:1413-1419`),
+        // then the per-type tint + num47 (`:1441-1468`). Gate `!noLightEmittance`.
         244..=247 => {
             if d.no_light_emittance {
-                return None; // `:1397`
+                return None; // `:1472`
             }
             let (r, g, b) = (env.light_color)(
                 (d.position.x / 16.0) as i32,
                 (d.position.y / 16.0) as i32,
             );
-            let byte = ((r as i32 + g as i32 + b as i32) / 3) as u8; // `:1338`
-            let base = (byte as f32 / 270.0 + 1.0) / 2.0 * s * 0.9; // `:1339-1344`
+            let byte = ((r as i32 + g as i32 + b as i32) / 3) as u8; // `:1413`
+            let base = (byte as f32 / 270.0 + 1.0) / 2.0 * s * 0.9; // `:1413-1419`
             let (tr, tg, tb, n47) = match d.dust_type {
                 244 => (226.0 / 255.0, 118.0 / 255.0, 76.0 / 255.0, 0.9),
                 245 => (131.0 / 255.0, 172.0 / 255.0, 173.0 / 255.0, 1.0),
@@ -329,8 +306,8 @@ pub(crate) fn dust_chain_light(
             };
             [base * tr * n47, base * tg * n47, base * tb * n47]
         }
-        // `:1402-1442` — 43: GetColor/270 * scale*1.07 * color/255 (PRE-ramp).
-        // The full-dark kill (`:1435`) runs BEFORE the light's else; a dark 43
+        // `:1477-1516` — 43: GetColor/270 * scale*1.07 * color/255 (PRE-ramp).
+        // The full-dark kill (`:1510`) runs BEFORE the light's else; a dark 43
         // emits nothing (the active=false write is d50's). Gate `!noLightEmittance`.
         43 => {
             let (r, g, b) = (env.light_color)(
@@ -341,54 +318,54 @@ pub(crate) fn dust_chain_light(
             let n49 = g as f32 / 270.0 * s * 1.07 * (d.color.g as f32 / 255.0);
             let n50 = b as f32 / 270.0 * s * 1.07 * (d.color.b as f32 / 255.0);
             if (n48 as f64) < 0.05 && (n49 as f64) < 0.05 && (n50 as f64) < 0.05 {
-                return None; // `:1435-1438` — the dark kill suppresses the else light
+                return None; // `:1510-1513` — the dark kill suppresses the else light
             }
             if d.no_light_emittance {
-                return None; // `:1439`
+                return None; // `:1514`
             }
             [n48, n49, n50]
         }
-        // `:1449-1480` — 15/57/58 (274/292 share the arm, NO AddLight branch —
+        // `:1524-1556` — 15/57/58 (274/292 share the arm, NO AddLight branch —
         // dark). Gate `!noLightEmittance`; num54 = scale (15) or scale*0.8, cap 1.
         15 | 57 | 58 => {
             if d.no_light_emittance {
-                return None; // `:1453`
+                return None; // `:1528`
             }
             let n = cap(if d.dust_type == 15 { s } else { s * 0.8 }, 1.0);
             match d.dust_type {
-                15 => [n * 0.45, n * 0.55, n], // `:1470`
-                57 => [n * 0.95, n * 0.95, n * 0.45], // `:1474`
-                _ => [n, n * 0.55, n * 0.75],  // 58, `:1478`
+                15 => [n * 0.45, n * 0.55, n], // `:1545`
+                57 => [n * 0.95, n * 0.95, n * 0.45], // `:1549`
+                _ => [n, n * 0.55, n * 0.75],  // 58, `:1553`
             }
         }
-        // `:1494-1564` — the 110-114/311-313 light-only arms (no scale mutation).
+        // `:1569-1639` — the 110-114/311-313 light-only arms (no scale mutation).
         110 => {
             let n = cap(s * 0.1, 1.0);
-            [n * 0.2, n, n * 0.5] // `:1501`
+            [n * 0.2, n, n * 0.5] // `:1576`
         }
         111 => {
             let n = cap(s * 0.125, 1.0);
-            [n * 0.2, n * 0.7, n] // `:1510`
+            [n * 0.2, n * 0.7, n] // `:1585`
         }
         112 => {
             let n = cap(s * 0.1, 1.0);
-            [n * 0.8, n * 0.2, n * 0.8] // `:1519`
+            [n * 0.8, n * 0.2, n * 0.8] // `:1594`
         }
         113 => {
             let n = cap(s * 0.1, 1.0);
-            [n * 0.2, n * 0.3, n * 1.3] // `:1528`
+            [n * 0.2, n * 0.3, n * 1.3] // `:1603`
         }
         114 => {
             let n = cap(s * 0.1, 1.0);
-            [n * 1.2, n * 0.5, n * 0.4] // `:1537`
+            [n * 1.2, n * 0.5, n * 0.4] // `:1612`
         }
-        311 => torch_rgb(16, cap(s * 0.1, 1.0), p), // `:1546` — Desert torch
-        312 => torch_rgb(9, cap(s * 0.1, 1.0), p),  // `:1555` — Ice torch
+        311 => torch_rgb(16, cap(s * 0.1, 1.0), p), // `:1621` — Desert torch
+        312 => torch_rgb(9, cap(s * 0.1, 1.0), p),  // `:1630` — Ice torch
         313 => {
             let n = cap(s * 0.25, 1.0);
-            [n, n * 0.8, n * 0.6] // `:1564`
+            [n, n * 0.8, n * 0.6] // `:1639`
         }
-        // `:1566-1588` — 66: num63 = (scale+0.02)*0.8 cap 1 (the `type != 15`
+        // `:1641-1663` — 66: num63 = (scale+0.02)*0.8 cap 1 (the `type != 15`
         // branch always fires for 66), × color/255. POST-grow scale.
         66 => {
             let n = cap(s * 0.8, 1.0);
@@ -398,12 +375,12 @@ pub(crate) fn dust_chain_light(
                 n * (d.color.b as f32 / 255.0),
             ]
         }
-        // `:1590-1620` — 267: num64 = (scale+0.02)*0.8 cap 1 × color/255. The
-        // `noLight = false` lift (`:1613-1616`) precedes the gate, so noLight
+        // `:1665-1694` — 267: num64 = (scale+0.02)*0.8 cap 1 × color/255. The
+        // `noLight = false` lift (`:1688-1691`) precedes the gate, so noLight
         // never mutes it; only noLightEmittance does. POST-grow scale.
         267 => {
             if d.no_light_emittance {
-                return None; // `:1617` (noLight already lifted, d50 `:603-605`)
+                return None; // `:1692` (noLight already lifted, d50 `:603-605`)
             }
             let n = cap(s * 0.8, 1.0);
             [
@@ -412,135 +389,136 @@ pub(crate) fn dust_chain_light(
                 n * (d.color.b as f32 / 255.0),
             ]
         }
-        // `:1622-1645` — 20/21/231: POST-grow scale (+0.005). The C# else-if is
+        // `:1697-1719` — 20/21/231: POST-grow scale (+0.005). The C# else-if is
         // `if (type==21 && !noLightEmittance)` / `else if (type==231)` / `else`:
         // a 21 WITH noLightEmittance falls to the ELSE arm (num65 = scale*0.8
         // cap 1, the 20 colour) — it does NOT go dark. 21 (no emittance) and
         // 231 use scale*0.4 UNCAPPED.
         20 | 21 | 231 => {
             if d.dust_type == 21 && !d.no_light_emittance {
-                let n = s * 0.4; // `:1634` — UNCAPPED
-                [n * 0.8, n * 0.3, n] // `:1635`
+                let n = s * 0.4; // `:1709` — UNCAPPED
+                [n * 0.8, n * 0.3, n] // `:1710`
             } else if d.dust_type == 231 {
-                let n = s * 0.4; // `:1639` — UNCAPPED
-                [n, n * 0.5, n * 0.3] // `:1640`
+                let n = s * 0.4; // `:1714` — UNCAPPED
+                [n, n * 0.5, n * 0.3] // `:1715`
             } else {
-                // `:1642-1644` — the else arm: type 20, OR a 21 muted by
-                // noLightEmittance. num65 keeps the `:1627-1631` scale*0.8 cap 1.
+                // `:1717-1719` — the else arm: type 20, OR a 21 muted by
+                // noLightEmittance. num65 keeps the `:1702-1706` scale*0.8 cap 1.
                 let n = cap(s * 0.8, 1.0);
                 [n * 0.3, n * 0.6, n]
             }
         }
-        // `:1647-1692` — 27/45: num66 = post-burn scale (×0.1 if noLight) cap 1,
+        // `:1722-1767` — 27/45: num96 = the value snapshotted at `:1745`
+        // (already recovered by [`arm_27_45_scale`]), ×0.1 if noLight, cap 1,
         // (0.6, 0.2, 1). The anchor rides the player push ([`light_position`]).
         27 | 45 => {
-            let mut n = s; // `:1670` — the snapshot before the noLight shrink
+            let mut n = s; // `:1745` — the pre-shrink snapshot (recovered)
             if d.no_light {
-                n *= 0.1; // `:1673`
+                n *= 0.1; // `:1748`
             }
-            n = cap(n, 1.0); // `:1688-1691`
+            n = cap(n, 1.0); // `:1763-1766`
             [n * 0.6, n * 0.2, n]
         }
-        // `:1694-1733` — 55/56/73/74: gate `!noLightEmittance`; num67 =
+        // `:1769-1806` — 55/56/73/74: gate `!noLightEmittance`; num67 =
         // scale*0.8 cap 1 (55/73/74) or scale*1.2 cap 1 (56, the else).
         55 | 56 | 73 | 74 => {
             if d.no_light_emittance {
-                return None; // `:1697`
+                return None; // `:1772`
             }
             if d.dust_type == 56 {
-                let n = cap(s * 1.2, 1.0); // `:1726-1730`
-                [n * 0.35, n * 0.5, n] // `:1731`
+                let n = cap(s * 1.2, 1.0); // `:1801-1804`
+                [n * 0.35, n * 0.5, n] // `:1806`
             } else {
                 let n = cap(s * 0.8, 1.0);
                 match d.dust_type {
-                    55 => [n, n, n * 0.6],          // `:1706`
-                    73 => [n, n * 0.35, n * 0.5],   // `:1714`
-                    _ => [n * 0.35, n, n * 0.5],    // 74, `:1722`
+                    55 => [n, n, n * 0.6],          // `:1781`
+                    73 => [n, n * 0.35, n * 0.5],   // `:1789`
+                    _ => [n * 0.35, n, n * 0.5],    // 74, `:1797`
                 }
             }
         }
-        // `:1735-1743` — 71/72: num68 = scale cap 1, (0.2, 0, 0.1).
+        // `:1810-1818` — 71/72: num68 = scale cap 1, (0.2, 0, 0.1).
         71 | 72 => {
             let n = cap(s, 1.0);
             [n * 0.2, 0.0, n * 0.1]
         }
-        // `:1875-1896` — 35 noGravity: num69 = (scale+0.03)*0.6 cap 1,
+        // `:1950-1971` — 35 noGravity: num99 = post-grow scale*0.6 cap 1,
         // (1, 0.3, 0.1) at **(x, y+1)** — the one y-offset anchor in the family.
         35 if d.no_gravity => {
             let n = cap(s * 0.6, 1.0);
             let pos = light_position(d, env);
             return Some((
                 tile_x(pos, 0.0, XAnchor::Center),
-                (pos.y / 16.0 + 1.0) as i32, // `:1896` — `(int)(Y/16f + 1f)`
+                (pos.y / 16.0 + 1.0) as i32, // `:1971` — `(int)(Y/16f + 1f)`
                 [n, n * 0.3, n * 0.1],
             ));
         }
-        // `:1915-1927` — 67/92: num70 = scale cap 1, THEN ×0.1 if noLight, (0, 0.8, 1).
+        // `:1990-2001` — 67/92: num70 = scale cap 1, THEN ×0.1 if noLight, (0, 0.8, 1).
         67 | 92 => {
-            let mut n = cap(s, 1.0); // `:1917-1921` — cap FIRST
+            let mut n = cap(s, 1.0); // `:1992-1996` — cap FIRST
             if d.no_light {
-                n *= 0.1; // `:1922-1925` — dim AFTER the cap
+                n *= 0.1; // `:1997-2000` — dim AFTER the cap
             }
             [0.0, n * 0.8, n]
         }
-        // `:1928-1940` — 185: num71 = scale cap 1, THEN ×0.1 if noLight, (0.1, 0.7, 1).
+        // `:2003-2014` — 185: num71 = scale cap 1, THEN ×0.1 if noLight, (0.1, 0.7, 1).
         185 => {
-            let mut n = cap(s, 1.0); // `:1930-1934` — cap FIRST
+            let mut n = cap(s, 1.0); // `:2005-2009` — cap FIRST
             if d.no_light {
-                n *= 0.1; // `:1935-1938` — dim AFTER the cap
+                n *= 0.1; // `:2010-2013` — dim AFTER the cap
             }
             [n * 0.1, n * 0.7, n]
         }
-        // `:1941-1950` — 107: num72 = scale*0.5 cap 1, gate `!noLightEmittance`.
+        // `:2016-2025` — 107: num72 = scale*0.5 cap 1, gate `!noLightEmittance`.
         107 => {
             if d.no_light_emittance {
-                return None; // `:1948`
+                return None; // `:2023`
             }
             let n = cap(s * 0.5, 1.0);
             [n * 0.1, n, n * 0.4]
         }
-        // `:1953-1994` — 35 gravity: the wet-arm replay; num73 = post-wet
+        // `:2028-2069` — 35 gravity: the wet-arm replay; num73 = post-wet
         // scale*0.3 + 0.4 cap 1, (1, 0.5, 0.3). (noGravity 35 returned above.)
         35 => {
             let n = cap(s * 0.3 + 0.4, 1.0);
             [n, n * 0.5, n * 0.3]
         }
-        // `:1997-2004` — 68: num74 = scale*0.3 cap 1, (0.1, 0.2, 1).
+        // `:2072-2079` — 68: num74 = scale*0.3 cap 1, (0.1, 0.2, 1).
         68 => {
             let n = cap(s * 0.3, 1.0);
             [n * 0.1, n * 0.2, n]
         }
-        // `:2006-2013` — 70: num75 = scale*0.3 cap 1, (0.5, 0, 1).
+        // `:2081-2088` — 70: num75 = scale*0.3 cap 1, (0.5, 0, 1).
         70 => {
             let n = cap(s * 0.3, 1.0);
             [n * 0.5, 0.0, n]
         }
-        // `:2015-2041` — 41: num76 = (scale+0.007)*0.7 cap 1, (0.4, 0.9, 1).
+        // `:2090-2116` — 41: num76 = (scale+0.007)*0.7 cap 1, (0.4, 0.9, 1).
         41 => {
             let n = cap(s * 0.7, 1.0);
             [n * 0.4, n * 0.9, n]
         }
-        // `:2043-2069` — 44: num77 = (scale+0.0085)*0.7 cap 1, (0.7, 1, 0.8).
+        // `:2118-2144` — 44: num77 = (scale+0.0085)*0.7 cap 1, (0.7, 1, 0.8).
         44 => {
             let n = cap(s * 0.7, 1.0);
             [n * 0.7, n, n * 0.8]
         }
-        // `:2130-2151` — 130-133 (134 shares the arm, NO branch — dark):
+        // `:2207-2228` — 130-133 (134 shares the arm, NO branch — dark):
         // num80 = post-ramp scale cap 1.
         130..=133 => {
             let n = cap(s, 1.0);
             match d.dust_type {
-                130 => [n, n * 0.5, n * 0.4],       // `:2139`
-                131 => [n * 0.4, n, n * 0.6],       // `:2143`
-                132 => [n * 0.3, n * 0.5, n],       // `:2147`
-                _ => [n * 0.9, n * 0.9, n * 0.3],   // 133, `:2151`
+                130 => [n, n * 0.5, n * 0.4],       // `:2216`
+                131 => [n * 0.4, n, n * 0.6],       // `:2220`
+                132 => [n * 0.3, n * 0.5, n],       // `:2224`
+                _ => [n * 0.9, n * 0.9, n * 0.3],   // 133, `:2228`
             }
         }
-        // `:2173-2182` — 278: color/255 * num81 (Vector2 overload), num81 =
+        // `:2250-2259` — 278: color/255 * num81 (Vector2 overload), num81 =
         // post-ramp scale cap 1. Gate `!noLight && !noLightEmittance`.
         278 => {
             if d.no_light || d.no_light_emittance {
-                return None; // `:2180`
+                return None; // `:2257`
             }
             let n = cap(s, 1.0);
             [
@@ -549,35 +527,35 @@ pub(crate) fn dust_chain_light(
                 d.color.b as f32 / 255.0 * n,
             ]
         }
-        // `:2203-2226` — 219-222 (223 shares the arm, NO branch — dark):
+        // `:2280-2303` — 219-222 (223 shares the arm, NO branch — dark):
         // num82 = post-ramp scale cap 1. Gate `!noLight`.
         219..=222 => {
             if d.no_light {
-                return None; // `:2210`
+                return None; // `:2287`
             }
             let n = cap(s, 1.0);
             match d.dust_type {
-                219 => [n, n * 0.5, n * 0.4],       // `:2214`
-                220 => [n * 0.4, n, n * 0.6],       // `:2218`
-                221 => [n * 0.3, n * 0.5, n],       // `:2222`
-                _ => [n * 0.9, n * 0.9, n * 0.3],   // 222, `:2226`
+                219 => [n, n * 0.5, n * 0.4],       // `:2291`
+                220 => [n * 0.4, n, n * 0.6],       // `:2295`
+                221 => [n * 0.3, n * 0.5, n],       // `:2299`
+                _ => [n * 0.9, n * 0.9, n * 0.3],   // 222, `:2303`
             }
         }
-        // `:2245-2254` — 226: num83 = post-ramp scale cap 1, (0.2, 0.7, 1).
-        // Gate `!noLight`. The customData Color second light (`:2275`) is
+        // `:2322-2331` — 226: num83 = post-ramp scale cap 1, (0.2, 0.7, 1).
+        // Gate `!noLight`. The customData Color second light (`:2352`) is
         // absent (field dropped, module docs).
         226 => {
             if d.no_light {
-                return None; // `:2252`
+                return None; // `:2329`
             }
             let n = cap(s, 1.0);
             [n * 0.2, n * 0.7, n]
         }
-        // `:2280-2299` — 331: color/255 * num84, num84 = post-ramp scale cap 1.
+        // `:2357-2376` — 331: color/255 * num84, num84 = post-ramp scale cap 1.
         // Gate `!noLightEmittance`.
         331 => {
             if d.no_light_emittance {
-                return None; // `:2297`
+                return None; // `:2374`
             }
             let n = cap(s, 1.0);
             [
@@ -586,11 +564,11 @@ pub(crate) fn dust_chain_light(
                 d.color.b as f32 / 255.0 * n,
             ]
         }
-        // `:2303-2312` — 272: num85 = post-ramp scale cap 1, (0.5, 0.2, 0.8).
+        // `:2380-2389` — 272: num85 = post-ramp scale cap 1, (0.5, 0.2, 0.8).
         // Gate `!noLight`.
         272 => {
             if d.no_light {
-                return None; // `:2310`
+                return None; // `:2387`
             }
             let n = cap(s, 1.0);
             [n * 0.5, n * 0.2, n * 0.8]
@@ -671,14 +649,14 @@ mod tests {
 
     #[test]
     fn the_glowstick_trio_caps_and_colours() {
-        // 159 (`:1061`): scale 1 -> num32 = 1.3 cap 1, (1, 1, 0.1).
+        // 159 (`:1135`): scale 1 -> num32 = 1.3 cap 1, (1, 1, 0.1).
         assert_eq!(light(&dust(159, 1.0, Vec2::ZERO)).unwrap().2, [1.0, 1.0, 0.1]);
         // 159 scale 0.5 -> 0.65, under the cap.
         let n = 0.5f32 * 1.3;
         assert_eq!(light(&dust(159, 0.5, Vec2::ZERO)).unwrap().2, [n, n, n * 0.1]);
-        // 164 (`:1099`): scale 2 -> num34 cap 1, (1, 0.1, 0.8).
+        // 164 (`:1173`): scale 2 -> num34 cap 1, (1, 0.1, 0.8).
         assert_eq!(light(&dust(164, 2.0, Vec2::ZERO)).unwrap().2, [1.0, 0.1, 0.8]);
-        // 173 (`:1137`): scale 0.5 -> num36 = 0.5, (0.2, 0.05, 0.5).
+        // 173 (`:1211`): scale 0.5 -> num36 = 0.5, (0.2, 0.05, 0.5).
         assert_eq!(
             light(&dust(173, 0.5, Vec2::ZERO)).unwrap().2,
             [0.5 * 0.4, 0.5 * 0.1, 0.5]
@@ -688,9 +666,9 @@ mod tests {
     #[test]
     fn the_160_162_pair_splits_warm_and_cyan() {
         // num40 = scale*1.3 cap 1. Scale 1 -> 1.
-        // 162 (`:1208`): (1, 0.7, 0.1).
+        // 162 (`:1283`): (1, 0.7, 0.1).
         assert_eq!(light(&dust(162, 1.0, Vec2::ZERO)).unwrap().2, [1.0, 0.7, 0.1]);
-        // 160 (`:1212`): (0.1, 1, 1).
+        // 160 (`:1287`): (0.1, 1, 1).
         assert_eq!(light(&dust(160, 1.0, Vec2::ZERO)).unwrap().2, [0.1, 1.0, 1.0]);
         // The cap: scale 2 -> 2.6 -> 1.
         assert_eq!(light(&dust(160, 2.0, Vec2::ZERO)).unwrap().2, [0.1, 1.0, 1.0]);
@@ -698,7 +676,7 @@ mod tests {
 
     #[test]
     fn the_168_cap_is_055_not_1() {
-        // `:1236-1241`: num42 = scale*0.8 cap 0.55. Scale 1 -> 0.8 -> 0.55.
+        // `:1309-1316`: num42 = scale*0.8 cap 0.55. Scale 1 -> 0.8 -> 0.55.
         assert_eq!(
             light(&dust(168, 1.0, Vec2::ZERO)).unwrap().2,
             [0.55, 0.0, 0.55 * 0.8]
@@ -728,6 +706,26 @@ mod tests {
             got,
             [base * 0.6 * 1.2, base * (172.0 / 255.0) * 1.2, base * (185.0 / 255.0) * 1.2]
         );
+        // 245: (131/255, 172/255, 173/255) × 1.0 (`Dust.cs:1450`).
+        let got = light(&dust(245, 1.0, Vec2::ZERO)).unwrap().2;
+        assert_eq!(
+            got,
+            [
+                base * (131.0 / 255.0) * 1.0,
+                base * (172.0 / 255.0) * 1.0,
+                base * (173.0 / 255.0) * 1.0
+            ]
+        );
+        // 246: (0.8, 181/255, 72/255) × 1.1 (`Dust.cs:1457`).
+        let got = light(&dust(246, 1.0, Vec2::ZERO)).unwrap().2;
+        assert_eq!(
+            got,
+            [
+                base * 0.8 * 1.1,
+                base * (181.0 / 255.0) * 1.1,
+                base * (72.0 / 255.0) * 1.1
+            ]
+        );
         // The gate: noLightEmittance mutes it.
         let mut d = dust(245, 1.0, Vec2::ZERO);
         d.no_light_emittance = true;
@@ -752,15 +750,15 @@ mod tests {
 
     #[test]
     fn the_15_57_58_arm_and_the_dark_274_292() {
-        // 15 (`:1470`): num54 = scale cap 1, (0.45, 0.55, 1).
+        // 15 (`:1545`): num54 = scale cap 1, (0.45, 0.55, 1).
         assert_eq!(light(&dust(15, 1.0, Vec2::ZERO)).unwrap().2, [0.45, 0.55, 1.0]);
-        // 57 (`:1474`): num54 = scale*0.8 cap 1. Scale 1 -> 0.8.
+        // 57 (`:1549`): num54 = scale*0.8 cap 1. Scale 1 -> 0.8.
         let n = 0.8f32;
         assert_eq!(
             light(&dust(57, 1.0, Vec2::ZERO)).unwrap().2,
             [n * 0.95, n * 0.95, n * 0.45]
         );
-        // 58 (`:1478`): (1, 0.55, 0.75) × 0.8.
+        // 58 (`:1553`): (1, 0.55, 0.75) × 0.8.
         assert_eq!(
             light(&dust(58, 1.0, Vec2::ZERO)).unwrap().2,
             [n, n * 0.55, n * 0.75]
@@ -792,34 +790,37 @@ mod tests {
     #[test]
     fn the_311_312_torch_arms_and_313() {
         let p = params();
-        // 311 (`:1546`): torch 16 (Desert) = [1.4, 0.85, 0.55], amount scale*0.1 cap 1.
+        // 311 (`:1621`): torch 16 (Desert) = [1.4, 0.85, 0.55], amount scale*0.1 cap 1.
         with_env(|env| {
             let got = dust_chain_light(&dust(311, 1.0, Vec2::ZERO), &p, env).unwrap().2;
             assert_eq!(got, [1.4 * 0.1, 0.85 * 0.1, 0.55 * 0.1]);
-            // 312 (`:1555`): torch 9 (Ice) = [0.75, 0.85, 1.4].
+            // 312 (`:1630`): torch 9 (Ice) = [0.75, 0.85, 1.4].
             let got = dust_chain_light(&dust(312, 1.0, Vec2::ZERO), &p, env).unwrap().2;
             assert_eq!(got, [0.75 * 0.1, 0.85 * 0.1, 1.4 * 0.1]);
         });
-        // 313 (`:1564`): num62 = scale*0.25 cap 1, (1, 0.8, 0.6). Scale 1 -> 0.25.
+        // 313 (`:1639`): num62 = scale*0.25 cap 1, (1, 0.8, 0.6). Scale 1 -> 0.25.
         let n = 0.25f32;
         assert_eq!(light(&dust(313, 1.0, Vec2::ZERO)).unwrap().2, [n, n * 0.8, n * 0.6]);
     }
 
     #[test]
     fn the_66_267_post_grow_colour_arms() {
-        // 66 (`:1588`): num63 = (scale+0.02)*0.8 cap 1 × color/255. Scale 1 -> 1.02*0.8.
+        // 66 (`:1653-1663`): the +0.02 grow is a `type_chain` write, so the
+        // record (scale 1.0) is POST-grow and the collector reads it verbatim:
+        // num93 = 1.0*0.8 cap 1 × color/255. No +0.02 replay.
         let mut d = dust(66, 1.0, Vec2::ZERO);
         d.color = Color::new(200, 100, 50, 255);
-        let n = (1.0f32 + 0.02) * 0.8;
+        let n = 1.0f32 * 0.8;
         assert_eq!(
             light(&d).unwrap().2,
             [n * (200.0 / 255.0), n * (100.0 / 255.0), n * (50.0 / 255.0)]
         );
-        // 267 (`:1619`): same grow; noLight is LIFTED first, so it does not mute.
+        // 267 (`:1682-1694`): same POST-grow record; noLight is LIFTED first,
+        // so it does not mute.
         let mut d = dust(267, 1.0, Vec2::ZERO);
         d.color = Color::new(255, 255, 255, 255);
         d.no_light = true;
-        let n = (1.0f32 + 0.02) * 0.8;
+        let n = 1.0f32 * 0.8;
         assert_eq!(light(&d).unwrap().2, [n, n, n]);
         // noLightEmittance DOES mute 267.
         d.no_light_emittance = true;
@@ -828,21 +829,22 @@ mod tests {
 
     #[test]
     fn the_20_21_231_grow_and_the_uncapped_21_231() {
-        // POST-grow scale (+0.005). Scale 1 -> 1.005.
-        // 20 (`:1644`): num65 = 1.005*0.8 cap 1, (0.3, 0.6, 1).
-        let n = (1.0f32 + 0.005) * 0.8;
+        // The +0.005 grow is `type_chain`'s (`:1699`), so the record reads
+        // POST-grow verbatim (scale 1.0 -> 1.0, no replay).
+        // 20 (`:1717-1719`): num95 = 1.0*0.8 cap 1, (0.3, 0.6, 1).
+        let n = 1.0f32 * 0.8;
         assert_eq!(light(&dust(20, 1.0, Vec2::ZERO)).unwrap().2, [n * 0.3, n * 0.6, n]);
-        // 21 (`:1635`): num65 = 1.005*0.4 UNCAPPED, (0.8, 0.3, 1). Scale 4 -> 4.005*0.4 = 1.602 > 1.
-        let n = (4.0f32 + 0.005) * 0.4;
-        assert!(n > 1.0, "21's num65 is uncapped");
+        // 21 (`:1707-1710`): num95 = 4.0*0.4 UNCAPPED, (0.8, 0.3, 1) — 1.6 > 1.
+        let n = 4.0f32 * 0.4;
+        assert!(n > 1.0, "21's num95 is uncapped");
         assert_eq!(light(&dust(21, 4.0, Vec2::ZERO)).unwrap().2, [n * 0.8, n * 0.3, n]);
-        // 231 (`:1640`): num65 = scale*0.4 UNCAPPED, (1, 0.5, 0.3).
+        // 231 (`:1712-1715`): num95 = scale*0.4 UNCAPPED, (1, 0.5, 0.3).
         assert_eq!(light(&dust(231, 4.0, Vec2::ZERO)).unwrap().2, [n, n * 0.5, n * 0.3]);
         // 21 WITH noLightEmittance falls to the ELSE arm (the 20 colour,
-        // scale*0.8 cap 1) — it does NOT go dark (`:1632` vs `:1642`).
+        // scale*0.8 cap 1) — it does NOT go dark (`:1707` vs `:1717`).
         let mut d = dust(21, 1.0, Vec2::ZERO);
         d.no_light_emittance = true;
-        let n = (1.0f32 + 0.005) * 0.8;
+        let n = 1.0f32 * 0.8;
         assert_eq!(light(&d).unwrap().2, [n * 0.3, n * 0.6, n]);
         // 231 is NOT gated by noLightEmittance.
         let mut d = dust(231, 1.0, Vec2::ZERO);
@@ -852,27 +854,30 @@ mod tests {
 
     #[test]
     fn the_27_45_burn_down_and_no_light_dim_and_push() {
-        // 45 (no fadeIn burn): num66 = (scale+0.002), cap 1 at `:1688-1691`.
-        // Scale 1 -> 1.002 -> 1 (the cap), (0.6, 0.2, 1).
-        let n = 1.0f32; // cap(1.002, 1.0)
+        // 45 (no fadeIn burn): the burn/`+0.002` grow are `type_chain` writes
+        // (`:1744`), so the record IS `num96`. Scale 1.0 -> cap 1, (0.6, 0.2, 1).
+        let n = 1.0f32; // cap(record, 1.0)
         assert_eq!(light(&dust(45, 1.0, Vec2::ZERO)).unwrap().2, [n * 0.6, n * 0.2, n]);
-        // 27 fadeIn >= 100, scale 1.6: burn -0.01 (>=1.5), then +0.002 ->
-        // 1.592 -> cap 1.
+        // 27 fadeIn >= 100, POST-chain record 1.6 (the burn/`+0.002` already
+        // applied by `type_chain`): cap 1.
         let mut d = dust(27, 1.6, Vec2::ZERO);
         d.fade_in = 100.0;
-        let s = 1.592f32;
+        let s = 1.6f32;
         let s = if s > 1.0 { 1.0 } else { s };
         assert_eq!(light(&d).unwrap().2, [s * 0.6, s * 0.2, s]);
-        // 27 fadeIn >= 100, scale 0.6: burn -0.05 (<1.5), then <=0.5? 0.55 no;
-        // +0.002 -> 0.552 (under the cap).
+        // 27 fadeIn >= 100, POST-chain record 0.6 (under the cap).
         let mut d = dust(27, 0.6, Vec2::ZERO);
         d.fade_in = 100.0;
-        let s = 0.6f32 - 0.05 + 0.002;
+        let s = 0.6f32;
         assert_eq!(light(&d).unwrap().2, [s * 0.6, s * 0.2, s]);
-        // noLight: `:1670` snapshots num66 = scale+0.002 BEFORE the scale
-        // shrink; only `num66 *= 0.1` (`:1673`) feeds the light. The anchor
-        // still rides the player push. Dry player velocity (3, 4).
-        let mut d = dust(45, 1.0, Vec2::new(160.0, 176.0));
+        // noLight: `type_chain` leaves the record at `num96` minus the two
+        // `-= 0.06f` shrinks (record < 1.0); `arm_27_45_scale` adds 0.12 back to
+        // recover `num96`, then the light applies ×0.1. The player push
+        // (`:1754-1760`) is a `type_chain` write that already ran, so the
+        // collector must anchor at the STORED record. x = 175 sits one px
+        // below the tile boundary: a stray push of the (3, 4) velocity here
+        // would land on tile 11, so the pinned (10, 11) proves it does not.
+        let mut d = dust(45, 0.882, Vec2::new(175.0, 176.0));
         d.no_light = true;
         let lc = |_: i32, _: i32| (255u8, 255u8, 255u8);
         let wet = |_: Vec2, _: f32, _: f32| true;
@@ -883,12 +888,11 @@ mod tests {
             wet_collision: &wet,
         };
         let got = dust_chain_light(&d, &params(), &env).unwrap();
-        // num66 = (1 + 0.002) * 0.1 = 0.1002 (the `:1674-1678` scale shrink
-        // does not affect it).
-        let n = (1.0f32 + 0.002) * 0.1;
+        // num96 = 0.882 + 0.12 = 1.002; ×0.1 = 0.1002.
+        let n = (0.882f32 + 0.12) * 0.1;
         assert_eq!(got.2, [n * 0.6, n * 0.2, n]);
-        // position (160,176) + (3,4) = (163,180) -> tile (10, 11).
-        assert_eq!((got.0, got.1), (10, 11));
+        // Stored position 175/16 = tile 10 (a collector-side push would give 11).
+        assert_eq!((got.0, got.1), (10, 11), "no collector-side push");
     }
 
     #[test]
@@ -917,15 +921,16 @@ mod tests {
 
     #[test]
     fn the_35_no_gravity_lights_one_tile_lower() {
-        // `:1896`: num69 = (scale+0.03)*0.6 cap 1, (1, 0.3, 0.1) at (x, y+1).
+        // `:1950-1971`: num99 = POST-grow scale*0.6 cap 1 (the +0.03 is a
+        // `type_chain` write), (1, 0.3, 0.1) at (x, y+1).
         let mut d = dust(35, 1.0, Vec2::new(160.0, 176.0));
         d.no_gravity = true;
         let got = light(&d).unwrap();
-        let n = (1.0f32 + 0.03) * 0.6;
+        let n = 1.0f32 * 0.6;
         assert_eq!(got.2, [n, n * 0.3, n * 0.1]);
         // x = 160/16 = 10; y = (176/16 + 1) = 12 (NOT 11).
         assert_eq!((got.0, got.1), (10, 12));
-        // The cap: scale 2 -> 2.03*0.6 = 1.218 -> 1.
+        // The cap: scale 2 -> 2.0*0.6 = 1.2 -> 1.
         d.scale = 2.0;
         assert_eq!(light(&d).unwrap().2, [1.0, 0.3, 0.1]);
     }
@@ -933,21 +938,53 @@ mod tests {
     #[test]
     fn the_35_gravity_wet_arm_replay() {
         // Gravity 35, wet probe true, alpha 0: the type chain already ran
-        // `alpha++` / `scale -= 0.01` (`Dust.cs:1973-1974`), so the record
+        // `alpha++` / `scale -= 0.01` (`Dust.cs:2048-2049`), so the record
         // holds the POST-wet scale and the light's `num73 =
-        // scale*0.3 + 0.4` (`:1994`) reads it verbatim.
+        // scale*0.3 + 0.4` (`:2069`) reads it verbatim.
         let mut d = dust(35, 0.99, Vec2::ZERO);
         d.no_gravity = false;
         let n = 0.99f32 * 0.3 + 0.4;
         assert_eq!(light(&d).unwrap().2, [n, n * 0.5, n * 0.3]);
-        // alpha > 255: the kill zeroes the scale in d50's physics column, so
-        // the record is 0 -> num73 = 0*0.3 + 0.4 = 0.4.
-        d.alpha = 256;
-        d.scale = 0.0;
-        let n = 0.0f32 * 0.3 + 0.4;
-        assert_eq!(light(&d).unwrap().2, [n, n * 0.5, n * 0.3]);
-        // Dry probe: `:1955-1957` sets scale = 0 (the `-0.01` shrink only runs
-        // in the WET else-arm at `:1974`) -> num73 = 0*0.3+0.4 = 0.4.
+        // alpha > 255: drive the REAL physics hook and let the C# kill
+        // (`:2036-2040`: `alpha > 255 -> scale = 0`) produce the record. The
+        // light then reads that produced scale; a broken kill (record ~0.48)
+        // would fail this.
+        {
+            use tr_core::dust_physics::{type_chain, DustPhysicsEnv};
+            use tr_core::world::World;
+            let w = World::new("dust_lights_b".into(), 16, 16);
+            let solid = |_: Vec2, _: f32, _: f32| false;
+            let wet = |_: Vec2, _: f32, _: f32| true;
+            let lc = |_: i32, _: i32| Color::WHITE;
+            let mut spawns = Vec::new();
+            let mut sand = 0;
+            let mut snow = 0;
+            let mut penv = DustPhysicsEnv {
+                world: &w,
+                show_sandstorm_visuals: true,
+                player_vx: 0.0,
+                player_vy: 0.0,
+                player_wet: false,
+                player_center: Vec2::new(10.0, 21.0),
+                solid_collision: &solid,
+                wet_collision: &wet,
+                light_color: &lc,
+                spawns: &mut spawns,
+                sand_storm_count: &mut sand,
+                snow_dust: &mut snow,
+            };
+            let mut rng = UnifiedRandom::new(7);
+            let mut d = dust(35, 0.5, Vec2::ZERO);
+            d.no_gravity = false;
+            d.alpha = 256;
+            type_chain(&mut d, &mut rng, &mut penv);
+            let record = d.scale;
+            assert!(record < 0.0, "the kill zeroed the scale, got {record}");
+            let n = record * 0.3 + 0.4;
+            assert_eq!(light(&d).unwrap().2, [n, n * 0.5, n * 0.3]);
+        }
+        // Dry probe: `:2030-2033` sets scale = 0 (the `-0.01` shrink only runs
+        // in the WET else-arm at `:2049`) -> num73 = 0*0.3+0.4 = 0.4.
         let lc = |_: i32, _: i32| (255u8, 255u8, 255u8);
         let dry = |_: Vec2, _: f32, _: f32| false;
         let env = ChainLightEnv {
@@ -962,9 +999,85 @@ mod tests {
         assert_eq!(dust_chain_light(&d, &params(), &env).unwrap().2, [n, n * 0.5, n * 0.3]);
     }
 
+    /// The `if (num > m) num = m;` clamps actually BIND. Every capped arm is
+    /// driven above its ceiling (the older unit witnesses stopped at scale 1,
+    /// where `v > m` never fires — a18-dlb2-2's spotty upward-cap coverage).
+    /// 21/231 stay UNCAPPED by design (`Dust.cs:1707-1715`) and are pinned
+    /// here at scale 10 instead.
+    #[test]
+    fn the_capped_arms_clamp_above_their_ceiling() {
+        // 15 (`:1539-1545`): num84 = scale (cap 1) -> 2 clamps to 1.
+        assert_eq!(light(&dust(15, 2.0, Vec2::ZERO)).unwrap().2, [0.45, 0.55, 1.0]);
+        // 173 (`:1204-1211`): num66 = scale (cap 1) -> 2 clamps to 1, (0.4, 0.1, 1).
+        // The trio witness above only drives 173 at 0.5, where `num66 > 1` never fires.
+        assert_eq!(light(&dust(173, 2.0, Vec2::ZERO)).unwrap().2, [0.4, 0.1, 1.0]);
+        // 57/58 (`:1531-1533`, AddLight `:1549`/`:1553`): scale*0.8 -> 1.6 clamps.
+        let n = 1.0f32;
+        assert_eq!(light(&dust(57, 2.0, Vec2::ZERO)).unwrap().2, [n * 0.95, n * 0.95, n * 0.45]);
+        assert_eq!(light(&dust(58, 2.0, Vec2::ZERO)).unwrap().2, [n, n * 0.55, n * 0.75]);
+        // 111-114 (`:1578-1612`): scale*0.1 / 0.125, scale 20 -> >=2 -> 1.
+        assert_eq!(light(&dust(111, 20.0, Vec2::ZERO)).unwrap().2, [0.2, 0.7, 1.0]);
+        assert_eq!(light(&dust(112, 20.0, Vec2::ZERO)).unwrap().2, [0.8, 0.2, 0.8]);
+        assert_eq!(light(&dust(113, 20.0, Vec2::ZERO)).unwrap().2, [0.2, 0.3, 1.3]);
+        assert_eq!(light(&dust(114, 20.0, Vec2::ZERO)).unwrap().2, [1.2, 0.5, 0.4]);
+        // 311/312 (`:1614`/`:1623`): the torch amount scale*0.1 -> 1 at 20.
+        with_env(|env| {
+            let got = dust_chain_light(&dust(311, 20.0, Vec2::ZERO), &params(), env).unwrap().2;
+            assert_eq!(got, [1.4 * 1.0, 0.85 * 1.0, 0.55 * 1.0]);
+        });
+        // 313 (`:1632`): scale*0.25, scale 8 -> 2 -> 1.
+        assert_eq!(light(&dust(313, 8.0, Vec2::ZERO)).unwrap().2, [1.0, 0.8, 0.6]);
+        // 66 (`:1654-1663`): scale*0.8, scale 2 -> 1.6 -> 1, × color/255.
+        let mut d = dust(66, 2.0, Vec2::ZERO);
+        d.color = Color::new(255, 255, 255, 255);
+        assert_eq!(light(&d).unwrap().2, [1.0, 1.0, 1.0]);
+        // 267 (`:1683-1694`): same cap, × color/255.
+        let mut d = dust(267, 2.0, Vec2::ZERO);
+        d.color = Color::new(255, 255, 255, 255);
+        assert_eq!(light(&d).unwrap().2, [1.0, 1.0, 1.0]);
+        // 20 (`:1702-1719`): scale*0.8 cap 1. 21/231 (`:1709`/`:1714`) UNCAPPED.
+        assert_eq!(light(&dust(20, 2.0, Vec2::ZERO)).unwrap().2, [0.3, 0.6, 1.0]);
+        let n = 10.0f32 * 0.4; // 4.0
+        assert_eq!(light(&dust(21, 10.0, Vec2::ZERO)).unwrap().2, [n * 0.8, n * 0.3, n]);
+        // 55/73/74 (`:1774-1797`): scale*0.8 -> 1.6 -> 1.
+        assert_eq!(light(&dust(55, 2.0, Vec2::ZERO)).unwrap().2, [1.0, 1.0, 0.6]);
+        assert_eq!(light(&dust(73, 2.0, Vec2::ZERO)).unwrap().2, [1.0, 0.35, 0.5]);
+        assert_eq!(light(&dust(74, 2.0, Vec2::ZERO)).unwrap().2, [0.35, 1.0, 0.5]);
+        // 67/92 (`:1992-2001`) and 185 (`:2005-2014`): scale cap 1.
+        assert_eq!(light(&dust(67, 2.0, Vec2::ZERO)).unwrap().2, [0.0, 0.8, 1.0]);
+        assert_eq!(light(&dust(185, 2.0, Vec2::ZERO)).unwrap().2, [0.1, 0.7, 1.0]);
+        // 107 (`:2018-2025`): scale*0.5, scale 4 -> 2 -> 1.
+        assert_eq!(light(&dust(107, 4.0, Vec2::ZERO)).unwrap().2, [0.1, 1.0, 0.4]);
+        // 68/70 (`:2074`/`:2083`): scale*0.3, scale 10 -> 3 -> 1.
+        assert_eq!(light(&dust(68, 10.0, Vec2::ZERO)).unwrap().2, [0.1, 0.2, 1.0]);
+        assert_eq!(light(&dust(70, 10.0, Vec2::ZERO)).unwrap().2, [0.5, 0.0, 1.0]);
+        // 41/44 (`:2090`/`:2118`): scale*0.7, scale 2 -> 1.4 -> 1.
+        assert_eq!(light(&dust(41, 2.0, Vec2::ZERO)).unwrap().2, [0.4, 0.9, 1.0]);
+        assert_eq!(light(&dust(44, 2.0, Vec2::ZERO)).unwrap().2, [0.7, 1.0, 0.8]);
+        // 130-133 (`:2209-2228`): scale cap 1.
+        assert_eq!(light(&dust(130, 2.0, Vec2::ZERO)).unwrap().2, [1.0, 0.5, 0.4]);
+        // 278/331 (`:2252-2259`/`:2359-2376`): color/255 × scale cap 1.
+        let mut d = dust(278, 2.0, Vec2::ZERO);
+        d.color = Color::new(255, 255, 255, 255);
+        assert_eq!(light(&d).unwrap().2, [1.0, 1.0, 1.0]);
+        let mut d = dust(331, 2.0, Vec2::ZERO);
+        d.color = Color::new(255, 255, 255, 255);
+        assert_eq!(light(&d).unwrap().2, [1.0, 1.0, 1.0]);
+        // 219-222 (`:2282-2303`), 226 (`:2324`), 272 (`:2382`): scale cap 1.
+        assert_eq!(light(&dust(219, 2.0, Vec2::ZERO)).unwrap().2, [1.0, 0.5, 0.4]);
+        assert_eq!(light(&dust(226, 2.0, Vec2::ZERO)).unwrap().2, [0.2, 0.7, 1.0]);
+        assert_eq!(light(&dust(272, 2.0, Vec2::ZERO)).unwrap().2, [0.5, 0.2, 0.8]);
+        // 35 gravity (`:2064-2069`): scale*0.3 + 0.4, scale 10 -> 3.4 -> 1.
+        let mut d = dust(35, 10.0, Vec2::ZERO);
+        d.no_gravity = false;
+        assert_eq!(light(&d).unwrap().2, [1.0, 0.5, 0.3]);
+        // 168's ceiling is 0.55 (not 1) and is covered by its own witness;
+        // 71/72 (scale 2) and the 35 noGravity grow (scale 2) likewise.
+    }
+
     #[test]
     fn the_67_92_185_107_no_light_dim_arms() {
-        // 67/92 (`:1926`): num70 = scale cap 1, (0, 0.8, 1); noLight ×0.1.
+        // 67/92 (`:2001`): num70 = scale cap 1, (0, 0.8, 1); noLight ×0.1.
         assert_eq!(light(&dust(67, 1.0, Vec2::ZERO)).unwrap().2, [0.0, 0.8, 1.0]);
         let mut d = dust(92, 1.0, Vec2::ZERO);
         d.no_light = true;
@@ -972,9 +1085,9 @@ mod tests {
         // product is 0.080000006, not the 0.08 literal.
         let n = 0.1f32;
         assert_eq!(light(&d).unwrap().2, [0.0, n * 0.8, n]);
-        // 185 (`:1939`): (0.1, 0.7, 1); noLight ×0.1.
+        // 185 (`:2014`): (0.1, 0.7, 1); noLight ×0.1.
         assert_eq!(light(&dust(185, 1.0, Vec2::ZERO)).unwrap().2, [0.1, 0.7, 1.0]);
-        // 107 (`:1950`): num72 = scale*0.5 cap 1, gate !noLightEmittance.
+        // 107 (`:2025`): num72 = scale*0.5 cap 1, gate !noLightEmittance.
         let n = 0.5f32;
         assert_eq!(light(&dust(107, 1.0, Vec2::ZERO)).unwrap().2, [n * 0.1, n, n * 0.4]);
         let mut d = dust(107, 1.0, Vec2::ZERO);
@@ -984,31 +1097,34 @@ mod tests {
 
     #[test]
     fn the_68_70_41_44_arms() {
-        // 68 (`:2004`): num74 = scale*0.3 cap 1, (0.1, 0.2, 1).
+        // 68 (`:2079`): num74 = scale*0.3 cap 1, (0.1, 0.2, 1).
         let n = 0.3f32;
         assert_eq!(light(&dust(68, 1.0, Vec2::ZERO)).unwrap().2, [n * 0.1, n * 0.2, n]);
-        // 70 (`:2013`): (0.5, 0, 1).
+        // 70 (`:2088`): (0.5, 0, 1).
         assert_eq!(light(&dust(70, 1.0, Vec2::ZERO)).unwrap().2, [n * 0.5, 0.0, n]);
-        // 41 (`:2041`): num76 = (scale+0.007)*0.7 cap 1, (0.4, 0.9, 1).
-        let n = (1.0f32 + 0.007) * 0.7;
+        // 41 (`:2116`): num106 = POST-grow scale*0.7 cap 1, (0.4, 0.9, 1).
+        // The +0.007 grow is a `type_chain` write.
+        let n = 1.0f32 * 0.7;
         assert_eq!(light(&dust(41, 1.0, Vec2::ZERO)).unwrap().2, [n * 0.4, n * 0.9, n]);
-        // 44 (`:2069`): num77 = (scale+0.0085)*0.7 cap 1, (0.7, 1, 0.8).
-        let n = (1.0f32 + 0.0085) * 0.7;
+        // 44 (`:2144`): num107 = POST-grow scale*0.7 cap 1, (0.7, 1, 0.8).
+        let n = 1.0f32 * 0.7;
         assert_eq!(light(&dust(44, 1.0, Vec2::ZERO)).unwrap().2, [n * 0.7, n, n * 0.8]);
     }
 
     #[test]
     fn the_second_chain_reads_the_post_ramp_scale() {
-        // fadeIn 0 (burn-out): scale 1 -> 0.99. num80 = 0.99 cap 1.
-        // 130 (`:2139`): (1, 0.5, 0.4).
-        let n = 1.0f32 - 0.01;
+        // The generic fadeIn ramp is a `type_chain` write, so the record is
+        // already post-ramp; the collector reads it verbatim (a bare scale 1.0
+        // record stands in for the post-chain value). num = scale cap 1.
+        // 130 (`:2216`): (1, 0.5, 0.4).
+        let n = 1.0f32;
         assert_eq!(light(&dust(130, 1.0, Vec2::ZERO)).unwrap().2, [n, n * 0.5, n * 0.4]);
-        // fadeIn 50 (ramp +0.03): scale 1 -> 1.03 -> cap 1.
+        // 131 (`:2220`): a bare record is read as-is.
         let mut d = dust(131, 1.0, Vec2::ZERO);
         d.fade_in = 50.0;
         assert_eq!(light(&d).unwrap().2, [0.4, 1.0, 0.6]);
         // 132/133 colours.
-        let n = 1.0f32 - 0.01;
+        let n = 1.0f32;
         assert_eq!(light(&dust(132, 1.0, Vec2::ZERO)).unwrap().2, [n * 0.3, n * 0.5, n]);
         assert_eq!(light(&dust(133, 1.0, Vec2::ZERO)).unwrap().2, [n * 0.9, n * 0.9, n * 0.3]);
         // 134 shares the arm, NO branch — dark.
@@ -1017,10 +1133,10 @@ mod tests {
 
     #[test]
     fn the_278_331_colour_arms_and_gates() {
-        // 278 (`:2182`): color/255 * num81 (post-ramp scale cap 1).
+        // 278 (`:2259`): color/255 * num112 (POST-chain scale cap 1).
         let mut d = dust(278, 1.0, Vec2::ZERO);
         d.color = Color::new(200, 100, 50, 255);
-        let n = 1.0f32 - 0.01;
+        let n = 1.0f32;
         assert_eq!(
             light(&d).unwrap().2,
             [200.0 / 255.0 * n, 100.0 / 255.0 * n, 50.0 / 255.0 * n]
@@ -1031,11 +1147,11 @@ mod tests {
         d.no_light = false;
         d.no_light_emittance = true;
         assert!(light(&d).is_none());
-        // 331 (`:2299`): color/255 * num84, gate !noLightEmittance only.
+        // 331 (`:2376`): color/255 * num115, gate !noLightEmittance only.
         let mut d = dust(331, 1.0, Vec2::ZERO);
         d.color = Color::new(255, 255, 255, 255);
         d.no_light = true; // noLight does NOT mute 331
-        let n = 1.0f32 - 0.01;
+        let n = 1.0f32;
         assert_eq!(light(&d).unwrap().2, [n, n, n]);
         d.no_light_emittance = true;
         assert!(light(&d).is_none());
@@ -1043,18 +1159,18 @@ mod tests {
 
     #[test]
     fn the_219_222_226_272_arms_and_the_dark_223() {
-        let n = 1.0f32 - 0.01; // post-ramp burn-out
-        // 219-222 (`:2214-2226`), gate !noLight.
+        let n = 1.0f32; // POST-chain scale (ramp already folded in)
+        // 219-222 (`:2291-2303`), gate !noLight.
         assert_eq!(light(&dust(219, 1.0, Vec2::ZERO)).unwrap().2, [n, n * 0.5, n * 0.4]);
         assert_eq!(light(&dust(220, 1.0, Vec2::ZERO)).unwrap().2, [n * 0.4, n, n * 0.6]);
         assert_eq!(light(&dust(221, 1.0, Vec2::ZERO)).unwrap().2, [n * 0.3, n * 0.5, n]);
         assert_eq!(light(&dust(222, 1.0, Vec2::ZERO)).unwrap().2, [n * 0.9, n * 0.9, n * 0.3]);
         // 223 shares the arm, NO branch — dark.
         assert!(light(&dust(223, 1.0, Vec2::ZERO)).is_none());
-        // 226 (`:2254`): (0.2, 0.7, 1), gate !noLight. The customData Color
+        // 226 (`:2331`): (0.2, 0.7, 1), gate !noLight. The customData Color
         // second light is absent (field dropped).
         assert_eq!(light(&dust(226, 1.0, Vec2::ZERO)).unwrap().2, [n * 0.2, n * 0.7, n]);
-        // 272 (`:2312`): (0.5, 0.2, 0.8), gate !noLight.
+        // 272 (`:2389`): (0.5, 0.2, 0.8), gate !noLight.
         assert_eq!(light(&dust(272, 1.0, Vec2::ZERO)).unwrap().2, [n * 0.5, n * 0.2, n * 0.8]);
         let mut d = dust(272, 1.0, Vec2::ZERO);
         d.no_light = true;
@@ -1096,7 +1212,14 @@ mod tests {
     fn the_feed_leaves_the_update_stream_untouched() {
         // The RNG witness (the dust_lights.rs form): two identical pools, two
         // identical streams; feed the chain lights on ONE between updates and
-        // compare the streams afterwards — the feed takes no RNG.
+        // compare the streams afterwards — the feed takes no RNG. The update
+        // runs the LIVE hook (`tr_core::dust_physics::type_chain`, a18-dlb2-7)
+        // on both sides: a `|_, _| false` stub drew nothing, so the old
+        // comparison was between two pristine seed-42 streams and could never
+        // fail. Now any future `Main.rand` draw inside the feed would show up.
+        use tr_core::dust_physics::{type_chain, DustPhysicsEnv};
+        use tr_core::world::World;
+
         let setup = || {
             let mut pool = DustPool::new();
             pool.child_safety.disabled = false;
@@ -1112,28 +1235,118 @@ mod tests {
             screen_position: Vec2::ZERO,
             screen_height: 10000.0,
         };
+        // The LIVE update hook's environment (the a18-dlb2-1 witness shape): a
+        // bare 16×16 world, no solid collisions, always-wet, white ambient.
+        let w = World::new("dust_lights_b".into(), 16, 16);
+        let solid = |_: Vec2, _: f32, _: f32| false;
+        let wet = |_: Vec2, _: f32, _: f32| true;
+        let lc = |_: i32, _: i32| Color::WHITE;
+        let mut spawns = Vec::new();
+        let mut sand = 0;
+        let mut snow = 0;
+        let mut env = DustPhysicsEnv {
+            world: &w,
+            show_sandstorm_visuals: true,
+            player_vx: 0.0,
+            player_vy: 0.0,
+            player_wet: false,
+            player_center: Vec2::new(10.0, 21.0),
+            solid_collision: &solid,
+            wet_collision: &wet,
+            light_color: &lc,
+            spawns: &mut spawns,
+            sand_storm_count: &mut sand,
+            snow_dust: &mut snow,
+        };
         let mut a = setup();
         let mut b = setup();
         let mut ra = UnifiedRandom::new(42);
         let mut rb = UnifiedRandom::new(42);
-        a.update_dust(&ctx, &mut ra, |_, _| false);
-        b.update_dust(&ctx, &mut rb, |_, _| false);
+        a.update_dust(&ctx, &mut ra, |d, r| type_chain(d, r, &mut env));
+        b.update_dust(&ctx, &mut rb, |d, r| type_chain(d, r, &mut env));
         let mut lights = EntityLights::default();
         with_env(|env| feed_dust_chain_lights(&a, &params(), env, &mut lights));
-        a.update_dust(&ctx, &mut ra, |_, _| false);
-        b.update_dust(&ctx, &mut rb, |_, _| false);
+        a.update_dust(&ctx, &mut ra, |d, r| type_chain(d, r, &mut env));
+        b.update_dust(&ctx, &mut rb, |d, r| type_chain(d, r, &mut env));
         for _ in 0..32 {
             assert_eq!(ra.next_max(1_000_000), rb.next_max(1_000_000));
         }
+        // The live hook must actually move the stream — otherwise the equality
+        // above is between two untouched seed-42 streams and proves nothing.
+        let mut pristine = UnifiedRandom::new(42);
+        let mut moved = false;
+        for _ in 0..32 {
+            if ra.next_max(1_000_000) != pristine.next_max(1_000_000) {
+                moved = true;
+            }
+        }
+        assert!(moved, "the live type_chain hook must draw from the stream");
         // The feed found the live 159 + 130 (the 227 was re-typed/killed).
         lights.end_frame();
         assert!(lights.visible().iter().any(|l| l.rgb == [1.0, 1.0, 0.1]));
     }
 
+    /// The live-wiring witness (a18-dlb2-1): run the REAL update hook
+    /// (`tr_core::dust_physics::type_chain`) on a bare record, then the
+    /// collector. The light reads the POST-chain scale verbatim and does NOT
+    /// re-apply the grow `type_chain` already folded in (66's `+0.02`, 20's
+    /// `+0.005`). The unit witnesses above stay collector-mechanics tests.
+    #[test]
+    fn the_light_reads_the_post_type_chain_scale_not_a_replay() {
+        use tr_core::dust_physics::{type_chain, DustPhysicsEnv};
+        use tr_core::world::World;
+
+        let w = World::new("dust_lights_b".into(), 16, 16);
+        let solid = |_: Vec2, _: f32, _: f32| false;
+        let wet = |_: Vec2, _: f32, _: f32| true;
+        let lc = |_: i32, _: i32| Color::WHITE;
+        let mut spawns = Vec::new();
+        let mut sand = 0;
+        let mut snow = 0;
+        let mut env = DustPhysicsEnv {
+            world: &w,
+            show_sandstorm_visuals: true,
+            player_vx: 0.0,
+            player_vy: 0.0,
+            player_wet: false,
+            player_center: Vec2::new(10.0, 21.0),
+            solid_collision: &solid,
+            wet_collision: &wet,
+            light_color: &lc,
+            spawns: &mut spawns,
+            sand_storm_count: &mut sand,
+            snow_dust: &mut snow,
+        };
+        let mut rng = UnifiedRandom::new(42);
+
+        // 66: `type_chain` grows +0.02 (`:1653`); the generic burn-out (fadeIn
+        // 0) then takes −0.01, so the record is ~1.01. The light multiplies the
+        // RECORD by 0.8 — no +0.02 replay.
+        let mut d = dust(66, 1.0, Vec2::new(80.0, 80.0));
+        d.color = Color::new(255, 255, 255, 255);
+        type_chain(&mut d, &mut rng, &mut env);
+        let record = d.scale;
+        assert!(record > 1.0 && record < 1.02, "66's +0.02 grow is in the record");
+        let got = light(&d).unwrap().2;
+        let n = record * 0.8;
+        assert_eq!(got, [n, n, n]);
+        assert_ne!(n, (record + 0.02) * 0.8, "the +0.02 replay is gone");
+
+        // 20: grow +0.005 then burn-out −0.01 -> record ~0.995; light 0.8×.
+        let mut d = dust(20, 1.0, Vec2::new(80.0, 80.0));
+        type_chain(&mut d, &mut rng, &mut env);
+        let record = d.scale;
+        assert!(record > 0.99 && record < 1.0, "20's +0.005 grow is in the record");
+        let got = light(&d).unwrap().2;
+        let n = record * 0.8;
+        assert_eq!(got, [n * 0.3, n * 0.6, n]);
+        assert_ne!(n, (record + 0.005) * 0.8, "the +0.005 replay is gone");
+    }
+
     /// SEAL census witness (research/308 §3, the 94/94 AddLight census):
     /// every SECOND-chain C# `Lighting.AddLight` line (`Dust.cs`, the 52-line
     /// register below from a fresh `Select-String` at the SEAL round) either
-    /// emits from [`dust_chain_light`] or is the ONE cited drop (`:2275`,
+    /// emits from [`dust_chain_light`] or is the ONE cited drop (`:2352`,
     /// the 226 customData-Color second light — d54 G5 CORRECTED it LIVE via
     /// ParticleOrchestrator.cs:1171/1184/1199; the port's field-drop absence
     /// is a cited gap, not an uncounted site). WRITTEN NOT RUN.
@@ -1142,44 +1355,84 @@ mod tests {
         // (C# line, representative type) pairs in file order — the module-doc
         // register, re-derived by Select-String at the SEAL round.
         let sites: [(i32, i32); 52] = [
-            (1061, 159), (1099, 164), (1137, 173), (1208, 162), (1212, 160),
-            (1241, 168), (1399, 244), (1441, 43), (1470, 15), (1474, 57),
-            (1478, 58), (1501, 110), (1510, 111), (1519, 112), (1528, 113),
-            (1537, 114), (1546, 311), (1555, 312), (1564, 313), (1588, 66),
-            (1619, 267), (1635, 21), (1640, 231), (1644, 20), (1692, 27),
-            (1706, 55), (1714, 73), (1722, 74), (1731, 56), (1743, 71),
-            (1896, 35), (1926, 67), (1939, 185), (1950, 107), (1994, 35),
-            (2004, 68), (2013, 70), (2041, 41), (2069, 44), (2139, 130),
-            (2143, 131), (2147, 132), (2151, 133), (2182, 278), (2214, 219),
-            (2218, 220), (2222, 221), (2226, 222), (2254, 226), (2275, 226),
-            (2299, 331), (2312, 272),
+            (1135, 159), (1173, 164), (1211, 173), (1283, 162), (1287, 160),
+            (1316, 168), (1474, 244), (1516, 43), (1545, 15), (1549, 57),
+            (1553, 58), (1576, 110), (1585, 111), (1594, 112), (1603, 113),
+            (1612, 114), (1621, 311), (1630, 312), (1639, 313), (1663, 66),
+            (1694, 267), (1710, 21), (1715, 231), (1719, 20), (1767, 27),
+            (1781, 55), (1789, 73), (1797, 74), (1806, 56), (1818, 71),
+            (1971, 35), (2001, 67), (2014, 185), (2025, 107), (2069, 35),
+            (2079, 68), (2088, 70), (2116, 41), (2144, 44), (2216, 130),
+            (2220, 131), (2224, 132), (2228, 133), (2259, 278), (2291, 219),
+            (2295, 220), (2299, 221), (2303, 222), (2331, 226), (2352, 226),
+            (2376, 331), (2389, 272),
         ];
-        assert_eq!(sites.len(), 52, "the SECOND chain has exactly 52 sites");
-        assert_eq!(42 + sites.len(), 94, "42 FIRST-ladder + 52 = the family");
-        // Every site except the :2275 customData drop must emit with its
+        assert_eq!(
+            {
+                let path = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+                    .join("../../decompiled/Terraria/Dust.cs");
+                let src = std::fs::read_to_string(&path).unwrap_or_else(|e| {
+                    panic!(
+                        "{} unreadable ({e}) — create the decompiled/ junction before \
+                         running the suite (the S1-L-12d precedent)",
+                        path.display()
+                    )
+                });
+                let lines: Vec<&str> = src.lines().collect();
+                // A real census, not a restatement of the array: the
+                // SECOND-chain window `:1135..=:2389` must hold exactly 52
+                // `Lighting.AddLight(` sites in the checked-in 1.4.6.2
+                // decompile, and every registered line must be one of them.
+                let second_chain = lines
+                    .iter()
+                    .enumerate()
+                    .filter(|(i, l)| {
+                        (1135..=2389).contains(&(*i + 1)) && l.contains("Lighting.AddLight(")
+                    })
+                    .count();
+                for (line, ty) in sites {
+                    assert!(
+                        lines[line as usize - 1].contains("Lighting.AddLight("),
+                        "site :{line} type {ty} must be a real Lighting.AddLight line"
+                    );
+                }
+                second_chain
+            },
+            52,
+            "Dust.cs:1135-2389 holds the 52 SECOND-chain AddLight sites"
+        );
+        // Every site except the :2352 customData drop must emit with its
         // gates open (bright ambient, dry player at rest, wet probe true).
         let mut emitting = 0;
+        let mut gaps = 0;
         for (line, ty) in sites {
             let mut d = dust(ty, 0.5, Vec2::new(32.0, 32.0));
             d.color = tr_core::particles::Color::new(255, 255, 255, 255);
-            if line == 1896 {
-                d.no_gravity = true; // the ng arm; :1994 rides the wet replay
+            if line == 1971 {
+                d.no_gravity = true; // the ng arm; :2069 rides the wet replay
             }
-            if line == 2275 {
-                // The ONE cited drop: the collector has no customData read,
-                // so the 226 contributes ONLY its :2254 light (checked below).
+            if line == 2352 {
+                // d54 G5 EXPECTED GAP (tracked, not passing): the 226
+                // `customData is Color` second light (`Dust.cs:2347-2352`) is
+                // absent because the Dust record carries no customData colour.
+                // Counted as a gap so a future port has to delete this arm.
+                gaps += 1;
                 continue;
             }
             assert!(light(&d).is_some(), "site :{line} type {ty} must emit");
             emitting += 1;
         }
-        assert_eq!(emitting, 51, "52 minus the :2275 customData drop");
-        // The 226 emits ONLY the :2254 tint — the :2275 second light is
+        assert_eq!(
+            (emitting, gaps),
+            (51, 1),
+            "52 sites = 51 emitting + the ONE d54 G5 customData gap (:2352)"
+        );
+        // The 226 emits ONLY the :2331 tint — the :2352 second light is
         // absent wholesale (no customData field, particles.rs; the d54 G5
         // reconstruction contract reads d.color at the merger).
         let d = dust(226, 0.5, Vec2::new(32.0, 32.0));
         let got = light(&d).unwrap();
-        let n = 0.5f32 - 0.01; // the post-ramp burn-out read
-        assert_eq!(got.2, [n * 0.2, n * 0.7, n], "the :2254 tint ONLY");
+        let n = 0.5f32; // the POST-chain scale read verbatim
+        assert_eq!(got.2, [n * 0.2, n * 0.7, n], "the :2331 tint ONLY");
     }
 }

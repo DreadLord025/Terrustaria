@@ -4,8 +4,10 @@
 //!
 //! * **10 PurificationPowder** (`Projectile.cs:897-912`) — the tile scan
 //!   converts through `WorldGen.Convert(x, y, 11, 1)` (`:24193`), the
-//!   purify ladder (`tr_core::spread::convert_sized`, type 11). The
-//!   infectedSeed box growth (`:907-911`) rides the spawn seam, not here.
+//!   purify ladder (`tr_core::spread::convert_sized_rng`, type 11 — the
+//!   `genRand` stream carries the wall 69/70/81 surface roll, see the RNG
+//!   contract below). The infectedSeed box growth (`:907-911`) rides the
+//!   spawn seam, not here.
 //! * **11 VilePowder** (`:913-923`) — `Convert(x, y, 1, 1)` (`:24197`),
 //!   the corruption ladder.
 //! * **463 ViciousPowder** (`:5340-5350`) — `Convert(x, y, 4, 1)`
@@ -51,13 +53,15 @@
 //! - 10/11/463: 30 × 6 = 180 draws (`:24128-24134`).
 //! - 1019: 40 × 6 = 240 draws (the fertilizer pair's count, `:24119-24122`).
 //! - 1051: 50 × (1 `Next(3)` + 6 internals) = 350 draws (`:24130-24132`).
-//! - The conversion / growth are rand-free at this layer — the growth's
-//!   genRand rides the deferred pass. ZERO on every later tick.
+//! - The conversion is rand-free except the type-11 wall 69/70/81 arm: one
+//!   `genRand.Next(10)` per such cell above `worldSurface`
+//!   (`WorldGen.cs:56330-56339`), on this pass's stream (`genRand => Main.rand`,
+//!   `WorldGen.cs:4349`). The sapling growth's genRand rides the deferred
+//!   pass. ZERO on every later tick.
 //!
 //! The dust types: 10→20, 11→21, 463→231, 1019→0, 1051→309/0 per pick.
 
 use tr_core::World;
-#[cfg(test)]
 use tr_core::loot::DropRng;
 
 use crate::projectile::{
@@ -126,7 +130,7 @@ pub(crate) fn step(
     if flag3 && (p.kind == PURIFICATION_POWDER || p.kind == VILE_POWDER
         || p.kind == VICIOUS_POWDER || flag2)
     {
-        tile_scan(p, world);
+        tile_scan(p, world, &mut *dust.rng);
     }
     // `:24224-24227` — the fertilizer pair's slow-velocity kill.
     if flag2 && p.vel.length() < 0.5 {
@@ -138,8 +142,10 @@ pub(crate) fn step(
 
 /// The tile scan (`Projectile.cs:24159-24222`): the box's overlapping
 /// cells, the per-type `WorldGen.Convert`, then the fertilizer pair's
-/// sapling growth on active CommonSapling cells.
-fn tile_scan(p: &mut Projectile, world: &mut World) {
+/// sapling growth on active CommonSapling cells. `rng` is the pass's
+/// `UpdateProjectiles` stream — the C# `WorldGen.genRand` (`:4349`
+/// `genRand => Main.rand`), which the type-11 wall roll below draws on.
+fn tile_scan(p: &mut Projectile, world: &mut World, rng: &mut dyn DropRng) {
     // `:24159-24178` — the scan bounds, clamped to the world.
     let mut x0 = (p.pos.x / 16.0) as i32 - 1;
     let mut x1 = ((p.pos.x + p.w) / 16.0) as i32 + 2;
@@ -170,9 +176,19 @@ fn tile_scan(p: &mut Projectile, world: &mut World) {
             let flag4 = world.tile(tx, ty).is_some_and(|t| t.active());
             // `:24191-24202` — the per-type conversion (size 1). The
             // fertilizer pair matches none of the three, so it converts
-            // nothing — only grows.
+            // nothing — only grows. Type 11 carries the only draw of the
+            // walk (the wall 69/70/81 surface roll, `WorldGen.cs:56337`), so
+            // it takes the genRand view of the pass stream; types 1/4 draw
+            // nothing and stay on the streamless wrapper.
             match p.kind {
-                PURIFICATION_POWDER => tr_core::spread::convert_sized(world, tx, ty, 11, 1),
+                PURIFICATION_POWDER => tr_core::spread::convert_sized_rng(
+                    world,
+                    tx,
+                    ty,
+                    11,
+                    1,
+                    rng.as_unified_random(),
+                ),
                 VILE_POWDER => tr_core::spread::convert_sized(world, tx, ty, 1, 1),
                 VICIOUS_POWDER => tr_core::spread::convert_sized(world, tx, ty, 4, 1),
                 _ => {}
@@ -207,6 +223,7 @@ mod tests {
     use super::*;
     use crate::projectile::proj_data;
     use glam::Vec2;
+    use tr_core::UnifiedRandom;
     use tr_core::tile::{FLAG_ACTIVE, Tile};
 
     /// A draw-recording `Main.rand` stand-in (the `projectile_ai_misc`
@@ -370,6 +387,38 @@ mod tests {
         let mut rng = census();
         run(&mut p, &mut w, &mut rng);
         assert_eq!(w.tile(101, 51).unwrap().kind, 2, "the corrupt grass purifies");
+    }
+
+    /// a07-powder-01-1 witness — the type-11 wall 69/70/81 surface roll rides
+    /// the pass genRand (`WorldGen.cs:56337` `genRand.Next(10) != 0 ? 63 : 65`
+    /// above `worldSurface`): the wall never falls to the streamless 64, and
+    /// exactly one `Next(10)` is spent. The old `convert_sized` (no stream)
+    /// wrote 64, so this fails on the pre-fix code.
+    #[test]
+    fn a07_powder_purify_wall_roll_spends_gen_rand() {
+        let mut p = proj(PURIFICATION_POWDER);
+        p.ai[1] = 1.0; // past the one-shot burst: the scan is the only drawer
+        p.pos = Vec2::new(100.0 * 16.0, 48.0 * 16.0);
+        let mut w = world();
+        let i = w.index(100, 48);
+        w.tiles[i] = Tile {
+            kind: 2,
+            wall: 69,
+            ..Default::default()
+        };
+        w.tiles[i].flags |= FLAG_ACTIVE;
+        // ty 48 < world_surface(50) → the roll happens.
+        let mut rng = UnifiedRandom::new(11);
+        let mut probe = UnifiedRandom::new(11);
+        run(&mut p, &mut w, &mut rng);
+        let rolled = if probe.next_max(10) != 0 { 63 } else { 65 };
+        assert_eq!(
+            w.tile(100, 48).unwrap().wall,
+            rolled,
+            "the genRand 63/65 roll"
+        );
+        assert_eq!(rng.peek(), probe.peek(), "exactly one Next(10) consumed");
+        assert_eq!(rng.next_max(10), probe.next_max(10), "the streams stay aligned");
     }
 
     #[test]

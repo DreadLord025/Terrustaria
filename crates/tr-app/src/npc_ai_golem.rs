@@ -192,19 +192,21 @@ pub fn fist_follow_speed(hp: i32, max_hp: i32, body_damaged: bool, num: f32) -> 
 
 /// The fist's in-contact cadence step (`NPC.cs:19291-19304`): `num`, +num
 /// under the own half, +num under the own quarter, +10*num while the body
-/// is damaged.
-pub fn fist_contact_step(hp: i32, max_hp: i32, body_damaged: bool, num: f32) -> f32 {
-    let mut step = num;
+/// is damaged. R23 G2: the C# adds each tier to `ai[1]` SEQUENTIALLY —
+/// the fn takes the cadence accumulator and returns it updated.
+pub fn fist_contact_step(cadence: f32, hp: i32, max_hp: i32, body_damaged: bool, num: f32) -> f32 {
+    let mut ai1 = cadence;
+    ai1 += num;
     if hp < max_hp / 2 {
-        step += num;
+        ai1 += num;
     }
     if hp < max_hp / 4 {
-        step += num;
+        ai1 += num;
     }
     if body_damaged {
-        step += 10.0 * num;
+        ai1 += 10.0 * num;
     }
-    step
+    ai1
 }
 
 /// The fist's dash speed (`NPC.cs:19361-19378`): the base 12, +4 under the
@@ -378,25 +380,37 @@ pub fn free_head_beam_tier(body_hp: i32, body_max_hp: i32, body_line_blocked: bo
 /// (`ai[1] < 20 || > 280`), `(num - 1) / 2` outside; phase 1 is
 /// `num688 = (num + 3) / 4` with the extra adds at the OWN 40 % / 20 %
 /// life tiers. The v1 ran a flat +1/+2/+3 without the balance factor.
-pub fn head_fireball_step(num: f32, phase1: bool, mouth_open: bool, hp: i32, max_hp: i32) -> f32 {
+/// R23 G2: the C# adds each tier to `ai[1]` SEQUENTIALLY (`ai[1]++` then
+/// one `ai[1] += ...` per tier, each a rounded f32 add) — the fn takes
+/// the cadence accumulator and returns it updated, NOT a pre-summed delta.
+pub fn head_fireball_step(
+    cadence: f32,
+    num: f32,
+    phase1: bool,
+    mouth_open: bool,
+    hp: i32,
+    max_hp: i32,
+) -> f32 {
     if phase1 {
         let num688 = (num + 3.0) / 4.0;
-        let mut total = num688;
+        let mut ai1 = cadence;
+        ai1 += num688;
         if (hp as f64) < (max_hp as f64) * 0.4 {
-            total += num688;
+            ai1 += num688;
         }
         if (hp as f64) < (max_hp as f64) * 0.2 {
-            total += num688;
+            ai1 += num688;
         }
-        total
+        ai1
     } else {
-        let mut total = 1.0;
+        let mut ai1 = cadence;
+        ai1 += 1.0;
         if mouth_open {
-            total += 2.0 * (num - 1.0) / 3.0;
+            ai1 += 2.0 * (num - 1.0) / 3.0;
         } else {
-            total += (num - 1.0) / 2.0;
+            ai1 += (num - 1.0) / 2.0;
         }
-        total
+        ai1
     }
 }
 
@@ -404,22 +418,25 @@ pub fn head_fireball_step(num: f32, phase1: bool, mouth_open: bool, hp: i32, max
 /// `num688 = (num + 3) / 4` base with the extra adds at the OWN
 /// `lifeMax / 3`, `/ 4`, `/ 5` INTEGER tiers and the flat `+4` while
 /// the head cannot hit the player. The v1 hardcoded the base 1.
-pub fn head_beam_step(num: f32, hp: i32, max_hp: i32, head_line_blocked: bool) -> f32 {
+/// R23 G2: the tiers land on `ai[2]` SEQUENTIALLY — the fn takes the
+/// cadence accumulator and returns it updated.
+pub fn head_beam_step(cadence: f32, num: f32, hp: i32, max_hp: i32, head_line_blocked: bool) -> f32 {
     let num688 = (num + 3.0) / 4.0;
-    let mut total = num688;
+    let mut ai2 = cadence;
+    ai2 += num688;
     if hp < max_hp / 3 {
-        total += num688;
+        ai2 += num688;
     }
     if hp < max_hp / 4 {
-        total += num688;
+        ai2 += num688;
     }
     if hp < max_hp / 5 {
-        total += num688;
+        ai2 += num688;
     }
     if head_line_blocked {
-        total += 4.0;
+        ai2 += 4.0;
     }
-    total
+    ai2
 }
 
 /// The fist's state-3 free-flight hover (`NPC.cs:19451-19501`): the
@@ -468,11 +485,11 @@ pub fn fist_hover_velocity(
     (vx, vy)
 }
 
-/// The DRY half of `NPC.UpdateNPC_UpdateGravity` (`NPC.cs:90878-90936`):
+/// The DRY half of `NPC.UpdateNPC_UpdateGravity` (`NPC.cs:92182-92193`):
 /// the base `NPC.gravity = 0.3` scaled by the depth factor
 /// `clamp((y/16 - (60 + 10 * (maxTilesX/4200)^2)) / (worldSurface / 6),
 /// 0.25, 1)`; the fall cap is `maxFallSpeed = 10`. The wet/honey/shimmer
-/// overrides (`:90937-90953`) and the per-type rows (`:90882-90925`) live
+/// overrides (`:92194-92211`) and the per-type rows (`:92138-92181`) live
 /// in `Npc::apply_depth_gravity`, which reads the now-carried
 /// `Npc.wet`/`honey_wet`/`shimmer_wet`. The v1 golem body never fell.
 pub fn body_gravity(y: f32, max_tiles_x: i32, world_surface: f64) -> f32 {
@@ -516,9 +533,10 @@ pub fn free_head_blocked_lead(
     (lx, ly)
 }
 
-/// W4-d52 — the body's dead-part smoke (`NPC.cs:19589-19624`, sites
-/// 19591/19598 left, 19609/19616 right): while the part is DEAD and
-/// `!getGoodWorld` (the port passes false — the seed-only fold), one
+/// W4-d52 — the body's dead-part smoke (`NPC.cs:19638-19676`, sites
+/// 19642/19649 left, 19660/19667 right): while the part is DEAD and
+/// `!getGoodWorld` (`:19638`; the gate is read from `world.seeds` here —
+/// an FTW world emits nothing), one
 /// type-31 puff per tick at `(Center.X + dx*scale, Center.Y - 9)`, 8x8,
 /// alpha 100; the post-spawn draws (`Next(100)` alpha, `Next(10)` vy,
 /// `Next(10)` fadeIn) ride the caller's stream AFTER the pool's own
@@ -536,24 +554,28 @@ pub fn dead_part_smoke(
     world: &World,
 ) {
     use tr_core::particles::Color;
+    // `:19638` — the C# wraps BOTH dead-part emitters in `if (!Main.getGoodWorld)`.
+    if world.seeds.contains(tr_core::seeds::SeedFlags::FOR_THE_WORTHY) {
+        return;
+    }
     let pos = glam::Vec2::new(center.0 + dx * scale, center.1 - 9.0);
-    // `:19591` / `:19609` — the type-31 smoke.
+    // `:19642` / `:19660` — the type-31 smoke.
     let idx = dust.new_dust(rng, ctx, world, pos, 8, 8, 31, 0.0, 0.0, 100, Color::default(), 1.0);
     {
         let d = dust.slot_mut(idx);
-        // `:19592-19595` — alpha += Next(100), velocity *= 0.2,
+        // `:19643-19646` — alpha += Next(100), velocity *= 0.2,
         // vy -= 0.5 + Next(10)*0.1, fadeIn = 0.5 + Next(10)*0.1.
         d.alpha += rng.next_max(100);
         d.velocity *= 0.2;
         d.velocity.y -= 0.5 + rng.next_max(10) as f32 * 0.1;
         d.fade_in = 0.5 + rng.next_max(10) as f32 * 0.1;
     }
-    // `:19596` / `:19614` — the 1-in-10 ember gate.
+    // `:19647` / `:19665` — the 1-in-10 ember gate.
     if rng.next_max(10) == 0 {
-        // `:19598` / `:19616` — the type-6 ember, default args.
+        // `:19649` / `:19667` — the type-6 ember, default args.
         let idx =
             dust.new_dust(rng, ctx, world, pos, 8, 8, 6, 0.0, 0.0, 0, Color::default(), 1.0);
-        // `:19599` / `:19617` — the 19-in-20 lift arm.
+        // `:19650` / `:19668` — the 19-in-20 lift arm.
         if rng.next_max(20) != 0 {
             let d = dust.slot_mut(idx);
             d.no_gravity = true;
@@ -575,12 +597,13 @@ fn next_vector2_circular(rng: &mut UnifiedRandom, half_w: f32, half_h: f32) -> (
     )
 }
 
-/// W4-d52 — the fist's wind-up charge dust (`NPC.cs:19337-19353`, site
-/// 19344): while `ai[1] <= 15`, one `NewDustPerfect(Center + v4 + v3 +
+/// W4-d52 — the fist's wind-up charge dust (`NPC.cs:19388-19401`, site
+/// 19393): while `ai[1] <= 15`, one `NewDustPerfect(Center + v4 + v3 +
 /// v5, 228, v4)` per tick — v3 = Circular(80, 80), v4 = v3 * -0.05,
 /// v5 = Circular(20, 20) (the draw order: v3's two floats, then v5's
 /// two, then the pool's own rolls). fadeIn 1.5, scale 0.5, noGravity;
-/// the getGoodWorld noLight arm stays off (the port's seed-only fold).
+/// the getGoodWorld noLight arm (`:19396-19399`) is read from
+/// `world.seeds` here.
 pub fn fist_windup_dust(
     center: (f32, f32),
     rng: &mut UnifiedRandom,
@@ -603,10 +626,14 @@ pub fn fist_windup_dust(
         tr_core::particles::Color::default(),
         1.0,
     );
-    // `:19345-19351` — the post-spawn writes (sentinel included).
+    // `:19394-19400` — the post-spawn writes (sentinel included).
     let d = dust.slot_mut(idx);
     d.fade_in = 1.5;
     d.scale = 0.5;
+    // `:19396-19399` — `if (Main.getGoodWorld) dust.noLight = true;`
+    if world.seeds.contains(tr_core::seeds::SeedFlags::FOR_THE_WORTHY) {
+        d.no_light = true;
+    }
     d.no_gravity = true;
 }
 
@@ -684,10 +711,10 @@ pub fn body_landing_burst(
     }
 }
 
-/// W4-e2 — sites 31576/31579: the free head's two type-228 emitters
-/// (`NPC.cs:31572-31585`), the arm's LAST block before the caller's
-/// integration, gated `!Main.getGoodWorld` (the port's seed-only fold
-/// passes false — the emitter runs; an FTW world skips it whole).
+/// W4-e2 — sites 31844/31849: the free head's two type-228 emitters
+/// (`NPC.cs:31840-31856`), the arm's LAST block before the caller's
+/// integration, gated `!Main.getGoodWorld` (`:31840`) — the gate is read
+/// from `world.seeds` here, so an FTW world skips the whole block.
 /// Draw order per emitter (C# argument evaluation, then internals):
 /// 1. `num734 = Next(2)*2 - 1`; the first `NewDustPerfect` at
 ///    `Bottom + (num734*22*scale, -22*scale)` with velocity
@@ -709,6 +736,11 @@ pub fn free_head_dust(
     world: &tr_core::World,
 ) {
     use tr_core::particles::Color;
+    // `:31840` — the C# wraps BOTH emitters in `if (!Main.getGoodWorld)`;
+    // on an FTW world the block draws nothing.
+    if world.seeds.contains(tr_core::seeds::SeedFlags::FOR_THE_WORTHY) {
+        return;
+    }
     let num734 = (rng.next_max(2) * 2 - 1) as f32;
     let ang = std::f32::consts::FRAC_PI_2
         - std::f32::consts::FRAC_PI_2 * num734
@@ -718,7 +750,13 @@ pub fn free_head_dust(
         rng, ctx, world,
         glam::Vec2::new(bottom.0 + num734 * 22.0 * scale, bottom.1 - 22.0 * scale),
         228,
-        Some(glam::Vec2::new(ang.cos() * sp, ang.sin() * sp)),
+        // `:31845` — `ToRotationVector2` runs `Math.Cos`/`Math.Sin` in
+        // DOUBLE then casts to float (`Utils.cs:1733-1736`); `ang` stays
+        // f32 (the C# angle arithmetic is float).
+        Some(glam::Vec2::new(
+            (ang as f64).cos() as f32 * sp,
+            (ang as f64).sin() as f32 * sp,
+        )),
         0, Color::default(), 1.0,
     );
     let d = dust.slot_mut(idx);
@@ -832,8 +870,8 @@ mod tests {
         assert_eq!(fist_follow_speed(10000, 10000, true, 1.0), 22.0);
         assert!((fist_follow_speed(10000, 10000, true, 2.0) - 27.5).abs() < 1e-4);
         assert_eq!(fist_follow_speed(100, 10000, true, 20.0), 32.0);
-        assert_eq!(fist_contact_step(10000, 10000, true, 1.0), 11.0);
-        assert_eq!(fist_contact_step(10000, 10000, true, 2.0), 22.0);
+        assert_eq!(fist_contact_step(0.0, 10000, 10000, true, 1.0), 11.0);
+        assert_eq!(fist_contact_step(0.0, 10000, 10000, true, 2.0), 22.0);
         assert_eq!(fist_dash_speed(10000, 10000, true, 1.0), 22.0);
         assert!((fist_dash_speed(10000, 10000, true, 2.0) - 27.5).abs() < 1e-4);
         assert_eq!(fist_dash_speed(100, 10000, true, 20.0), 48.0);
@@ -890,16 +928,16 @@ mod tests {
         // `NPC.cs:31174-31187` / `:31225-31234`: solo num 1 keeps the
         // v1's flat +1 (phase 0) and the (1+3)/4 = 1 base (phase 1);
         // enraged num 2 adds 2/3 mouth-open, 1/2 closed (phase 0) and
-        // 5/4 per tier (phase 1).
-        assert_eq!(head_fireball_step(1.0, false, true, 25000, 25000), 1.0);
-        assert!((head_fireball_step(2.0, false, true, 25000, 25000) - (1.0 + 2.0 / 3.0)).abs() < 1e-5);
-        assert_eq!(head_fireball_step(2.0, false, false, 25000, 25000), 1.5);
-        assert_eq!(head_fireball_step(2.0, true, false, 25000, 25000), 1.25);
+        // 5/4 per tier (phase 1). R23 G2: cadence accumulator (0 = delta).
+        assert_eq!(head_fireball_step(0.0, 1.0, false, true, 25000, 25000), 1.0);
+        assert!((head_fireball_step(0.0, 2.0, false, true, 25000, 25000) - (1.0 + 2.0 / 3.0)).abs() < 1e-5);
+        assert_eq!(head_fireball_step(0.0, 2.0, false, false, 25000, 25000), 1.5);
+        assert_eq!(head_fireball_step(0.0, 2.0, true, false, 25000, 25000), 1.25);
         // The under-20% head adds both tiers: 3 * 1.25 = 3.75.
-        assert_eq!(head_fireball_step(2.0, true, false, 4000, 25000), 3.75);
+        assert_eq!(head_fireball_step(0.0, 2.0, true, false, 4000, 25000), 3.75);
         // `NPC.cs:31261-31277`: solo under a fifth + blocked -> 1*4 + 4.
-        assert_eq!(head_beam_step(1.0, 4000, 25000, true), 8.0);
-        assert_eq!(head_beam_step(2.0, 25000, 25000, false), 1.25);
+        assert_eq!(head_beam_step(0.0, 1.0, 4000, 25000, true), 8.0);
+        assert_eq!(head_beam_step(0.0, 2.0, 25000, 25000, false), 1.25);
     }
 
     #[test]
@@ -918,7 +956,7 @@ mod tests {
 
     #[test]
     fn s1_d_3_golem_the_body_gravity_depth_factor() {
-        // `NPC.cs:90926-90936`: maxTilesX 4200 -> num 1 -> the offset 70;
+        // `NPC.cs:92182-92193`: maxTilesX 4200 -> num 1 -> the offset 70;
         // worldSurface 600 -> divisor 100. y/16 = 70 -> factor 0.25
         // (the floor), y/16 = 170 -> 1.0 (the cap), midway 120 -> 0.5.
         assert_eq!(body_gravity(70.0 * 16.0, 4200, 600.0), 0.3 * 0.25);
@@ -1049,7 +1087,7 @@ mod tests {
         }
     }
 
-    /// `NPC.cs:19589-19605` — the dead-part smoke's full draw census: the
+    /// `NPC.cs:19638-19655` — the dead-part smoke's full draw census: the
     /// type-31 block, the three post rolls (alpha `Next(100)`, vy
     /// `Next(10)`, fadeIn `Next(10)`), the `Next(10)` ember gate, and on a
     /// pass the type-6 block + the `Next(20)` lift gate + the `Next(10)`
@@ -1085,7 +1123,7 @@ mod tests {
         assert_ne!(rng.peek(), UnifiedRandom::new(52).peek(), "the smoke drew");
     }
 
-    /// `NPC.cs:19591-19595` — the smoke's post-spawn field writes land on
+    /// `NPC.cs:19643-19646` — the smoke's post-spawn field writes land on
     /// the returned slot: alpha 100 + the `Next(100)` roll, velocity
     /// scaled 0.2 with the vy lift, fadeIn 0.5 + the `Next(10)` roll.
     #[test]
@@ -1117,7 +1155,7 @@ mod tests {
         assert!((d.scale - scale).abs() < 1e-6);
     }
 
-    /// `NPC.cs:19341-19351` — the wind-up's draw census: Circular(80,80)'s
+    /// `NPC.cs:19388-19400` — the wind-up's draw census: Circular(80,80)'s
     /// two `NextFloat`s, Circular(20,20)'s two, then the 0x0-box
     /// `NewDustPerfect` block (clamped 5x5) + the 228 tweak's
     /// `Next(-10,6)`; the post writes are field-only (fadeIn 1.5, scale
@@ -1245,5 +1283,46 @@ mod tests {
         assert!((d.velocity.x - vx * 0.2).abs() < 1e-6);
         assert!((d.velocity.y - vy * 0.2).abs() < 1e-6);
         assert!((d.scale - scale).abs() < 1e-6);
+    }
+
+    /// a04-s031-4 (`NPC.cs:19638` / `:31840`) — the FTW gate is read from
+    /// `world.seeds`: the dead-part smoke and both free-head emitters draw
+    /// nothing on a For the Worthy world (the C#'s `if (!getGoodWorld)`).
+    #[test]
+    fn a04_s031_4_the_ftw_gate_skips_the_dead_part_and_free_head_dust() {
+        let mut w = World::new("t".into(), 200, 200);
+        w.seeds.insert(tr_core::seeds::SeedFlags::FOR_THE_WORTHY);
+        let ctx = dust_ctx(&w);
+        let mut rng = UnifiedRandom::new(52);
+        let probe = UnifiedRandom::new(52);
+        let mut dust = tr_core::particles::DustPool::new();
+        dead_part_smoke(-80.0, (1600.0, 1600.0), 1.0, &mut rng, &mut dust, &ctx, &w);
+        free_head_dust((1600.0, 1640.0), 1.0, (0.0, 0.0), &mut rng, &mut dust, &ctx, &w);
+        assert_eq!(rng.peek(), probe.peek(), "the FTW gate drew nothing");
+        assert!(dust.slots().iter().all(|s| !s.active), "no dust on FTW");
+    }
+
+    /// a04-s031-4 (`NPC.cs:19396-19399`) — under FTW the wind-up dust still
+    /// spawns with the same draws and carries `noLight`.
+    #[test]
+    fn a04_s031_4_the_ftw_gate_sets_no_light_on_the_windup_dust() {
+        let mut w = World::new("t".into(), 200, 200);
+        w.seeds.insert(tr_core::seeds::SeedFlags::FOR_THE_WORTHY);
+        let ctx = dust_ctx(&w);
+        let mut rng = UnifiedRandom::new(52);
+        let mut probe = UnifiedRandom::new(52);
+        let mut dust = tr_core::particles::DustPool::new();
+        fist_windup_dust((1600.0, 1600.0), &mut rng, &mut dust, &ctx, &w);
+        let circ = |r: &mut UnifiedRandom, half: f32| {
+            let a = std::f32::consts::PI * 2.0 * r.next_float();
+            let rad = r.next_float();
+            ((a as f64).cos() as f32 * half * rad, (a as f64).sin() as f32 * half * rad)
+        };
+        let _ = circ(&mut probe, 80.0);
+        let _ = circ(&mut probe, 20.0);
+        new_dust_draws(&mut probe, 228, 0, 0);
+        assert_eq!(rng.peek(), probe.peek(), "the wind-up stream is unchanged");
+        let d = dust.slot(0);
+        assert!(d.active && d.no_gravity && d.no_light, "FTW sets noLight");
     }
 }

@@ -368,15 +368,86 @@ fn inferno_ring_terms(num: f32, j: i32) -> (f32, f32) {
     (num4, num5)
 }
 
-/// `Main.DrawInfernoRings` (`Main.cs:64275-64324`): the Inferno Potion's three
-/// breathing halo rings around the player. The animation counters
-/// (`flameRingScale`/`flameRingRot`) advance only while
+/// One `Main.player[i]` slot the `DrawInfernoRings` walk draws
+/// (`Main.cs:66041-66043`): the gate flags (`inferno`, `dead`) plus the two
+/// per-slot animation counters the C# advances (`flameRingScale`/
+/// `flameRingRot`, `Main.cs:66051-66074`). `center` is the slot's
+/// `Player.Center` in world pixels.
+#[derive(Clone, Copy)]
+pub(crate) struct InfernoRingEmitter {
+    pub center: [f32; 2],
+    pub inferno: bool,
+    pub dead: bool,
+    pub scale: f32,
+    pub rot: f32,
+}
+
+/// `Main.DrawInfernoRings` (`Main.cs:66038-66087`): the Inferno Potion's three
+/// breathing halo rings. The C# walks **all 255** player slots and draws every
+/// `inferno` slot (`:66041-66043`), advancing each slot's own
+/// `flameRingScale`/`flameRingRot` — so the emitter list here is per slot (the
+/// local player first; the peer snapshots follow, see
+/// [`InfernoRingEmitter`]). The animation counters advance only while
 /// `FocusHelper.AllowPlayerToEmitEffects` (`FocusHelper.cs:29`,
 /// `!WorldUpdateStepper.DrawnThisUpdate`) — the port passes that flag in.
 ///
-/// The C# walks all 255 player slots; the port draws the local player (the
-/// single simulated one). `outOfRange` has no port (the local player is always
-/// in range). The ring sheet is `FlameRing`, 400×1200 — three 400×400 rows.
+/// `outOfRange` has no port (the local player is always in range). The ring
+/// sheet is `FlameRing`, 400×1200 — three 400×400 rows.
+pub(crate) fn draw_inferno_rings_multi(
+    r: &mut SpriteRenderer,
+    lookups: &Lookups,
+    emitters: &mut [InfernoRingEmitter],
+    camera: Vec2,
+    zoom: f32,
+    screen: Vec2,
+    allow_emit: bool,
+) {
+    if emitters.is_empty() {
+        return;
+    }
+    let Some(sheet) = lookups.flame_ring else {
+        return;
+    };
+    // `:66041-66043`: one pass over the slots; the gate is per slot.
+    for e in emitters.iter_mut() {
+        if !e.inferno || e.dead {
+            continue;
+        }
+        let (num, rot) = inferno_ring_step(&mut e.scale, &mut e.rot, allow_emit);
+        let pos = [
+            (e.center[0] - camera.x) * zoom + screen.x * 0.5,
+            (e.center[1] - camera.y) * zoom + screen.y * 0.5,
+        ];
+        // `:66076-66085`: three rings, each a 400×400 row of the sheet.
+        for j in 0..3 {
+            let (num4, num5) = inferno_ring_terms(num, j);
+            // `:66084`: `new Color(num5, num5, num5, num5 / 2f)`. The XNA
+            // float ctor clamps to `[0, 1]` and stores `(byte)(v * 255)` per
+            // channel, so the tint is byte-quantised (rgb `(byte)(255 num5)`,
+            // alpha `(byte)(255 num5 / 2)`), not the raw floats.
+            let v = num5.clamp(0.0, 1.0);
+            let rgb = scale_color([255, 255, 255, 255], v);
+            let alpha = ((v / 2.0).clamp(0.0, 1.0) * 255.0) as i32 as u8;
+            let color = tint([rgb[0], rgb[1], rgb[2], alpha]);
+            let uv = assets::uv_rect(&sheet, r.atlas_size, 0, 400 * j, 400, 400);
+            let ring_rot = rot + std::f32::consts::FRAC_PI_3 * j as f32;
+            // `:66084`: origin (200, 200), scale num4, about the slot's centre.
+            r.push_fx_sprite_origin_rot(
+                pos,
+                [400.0 * num4 * zoom, 400.0 * num4 * zoom],
+                uv,
+                color,
+                ring_rot,
+                [200.0 * num4 * zoom, 200.0 * num4 * zoom],
+            );
+        }
+    }
+}
+
+/// Single-player wrapper of [`draw_inferno_rings_multi`]: the local player is
+/// the only slot. Multiplayer callers pass the peer snapshots as further
+/// [`InfernoRingEmitter`]s; the `remote_players` wiring lives in
+/// `app/frame/draw.rs` (cross-file).
 pub(crate) fn draw_inferno_rings(
     r: &mut SpriteRenderer,
     lookups: &Lookups,
@@ -386,46 +457,25 @@ pub(crate) fn draw_inferno_rings(
     screen: Vec2,
     allow_emit: bool,
 ) {
-    // `:64280`: active, in range, inferno, alive.
-    if !player.inferno || player.dead {
-        return;
-    }
-    let Some(sheet) = lookups.flame_ring else {
-        return;
-    };
-    let (num, rot) = inferno_ring_step(
-        &mut player.flame_ring_scale,
-        &mut player.flame_ring_rot,
+    let (cx, cy) = player.center();
+    let mut emitters = [InfernoRingEmitter {
+        center: [cx, cy],
+        inferno: player.inferno,
+        dead: player.dead,
+        scale: player.flame_ring_scale,
+        rot: player.flame_ring_rot,
+    }];
+    draw_inferno_rings_multi(
+        r,
+        lookups,
+        &mut emitters,
+        camera,
+        zoom,
+        screen,
         allow_emit,
     );
-    let (cx, cy) = player.center();
-    let pos = [
-        (cx - camera.x) * zoom + screen.x * 0.5,
-        (cy - camera.y) * zoom + screen.y * 0.5,
-    ];
-    // `:64313-64322`: three rings, each a 400×400 row of the sheet.
-    for j in 0..3 {
-        let (num4, num5) = inferno_ring_terms(num, j);
-        // `:64321`: `new Color(num5, num5, num5, num5 / 2f)`. The XNA float
-        // ctor clamps to `[0, 1]` and stores `(byte)(v * 255)` per channel, so
-        // the tint is byte-quantised (rgb `(byte)(255 num5)`, alpha
-        // `(byte)(255 num5 / 2)`), not the raw floats.
-        let v = num5.clamp(0.0, 1.0);
-        let rgb = scale_color([255, 255, 255, 255], v);
-        let alpha = ((v / 2.0).clamp(0.0, 1.0) * 255.0) as i32 as u8;
-        let color = tint([rgb[0], rgb[1], rgb[2], alpha]);
-        let uv = assets::uv_rect(&sheet, r.atlas_size, 0, 400 * j, 400, 400);
-        let ring_rot = rot + std::f32::consts::FRAC_PI_3 * j as f32;
-        // `:64321`: origin (200, 200), scale num4, about the player's centre.
-        r.push_fx_sprite_origin_rot(
-            pos,
-            [400.0 * num4 * zoom, 400.0 * num4 * zoom],
-            uv,
-            color,
-            ring_rot,
-            [200.0 * num4 * zoom, 200.0 * num4 * zoom],
-        );
-    }
+    player.flame_ring_scale = emitters[0].scale;
+    player.flame_ring_rot = emitters[0].rot;
 }
 
 /// `Main.DrawPrettyStarSparkle` (`Main.cs:35297-35313`): the four-point star

@@ -1,4 +1,4 @@
-// W4-f39 census — `Spawner.SlimeRainSpawns` (`NPC.cs:5892-5955`): the
+// W4-f39 census — `Spawner.SlimeRainSpawns` (`NPC.cs:5912-5976`): the
 // position.Y depth gate, the nearbyActiveNPCs 0.65 slime discount, the
 // `45 + (int)(450f*(nearby/15))` denominator, the sky window, the
 // SolidTiles + house-wall validity scan, and the four-arm kind chain
@@ -36,10 +36,35 @@ fn sky_app() -> App {
     app
 }
 
+/// `NPC.cs:5947-5949`: the RNG-free window validity scan — `xt < 10 ||
+/// xt > maxTilesX + 10` (the UPPER bound is `+10`), the y band
+/// `[worldSurface*0.3, worldSurface]`, `Collision.SolidTiles(xt-3, xt+3,
+/// yt-5, yt+2)` and `Main.wallHouse[tile[xt, yt].wall]`. Mirrors the live
+/// arm's check in `npcs.rs:7512-7523`.
+fn window_is_valid(world: &World, xt: i32, yt: i32) -> bool {
+    !(xt < 10
+        || xt > world.width + 10
+        || (yt as f64) < world.world_surface * 0.3
+        || (yt as f64) > world.world_surface
+        || super::solid_tiles_rect(world, xt - 3, xt + 3, yt - 5, yt + 2)
+        || world
+            .tile(xt, yt)
+            .is_some_and(|t| tr_core::housing::is_house_wall(t.wall)))
+}
+
 /// Mirror the full SlimeRainSpawns draw sequence on a twin stream: the
-/// `Next(num2)` gate, the two window draws, then the kind chain. Returns
-/// the expected variant for a hit (or None when the gate misses).
-fn replay_spawn(seed: i32, nearby: f32, pcx: f32, pcy: f32, expert: bool) -> (bool, Option<SlimeVariant>) {
+/// `Next(num2)` gate, the two window draws, the `NPC.cs:5947-5949` validity
+/// scan (RNG-free, but it returns BEFORE the kind chain), then the kind
+/// chain. Returns `(fired, variant)`: `fired` is false when the gate misses;
+/// the variant is None when the validity scan refuses the window.
+fn replay_spawn(
+    seed: i32,
+    nearby: f32,
+    pcx: f32,
+    pcy: f32,
+    expert: bool,
+    world: &World,
+) -> (bool, Option<SlimeVariant>) {
     let mut r = UnifiedRandom::new(seed);
     let mut num2 = 45 + (450.0f32 * (nearby / 15.0)) as i32;
     if expert {
@@ -49,12 +74,17 @@ fn replay_spawn(seed: i32, nearby: f32, pcx: f32, pcy: f32, expert: bool) -> (bo
         return (false, None);
     }
     let num3 = (pcx - 1920.0) as i32;
-    let _x = r.next_range(num3, num3 + 3840);
-    let _y = r.next_range(
+    let xt = r.next_range(num3, num3 + 3840) / TILE_PX as i32;
+    let yt = r.next_range(
         (pcy as f64 - 1800.0) as i32,
         (pcy as f64 - 900.0) as i32,
-    );
-    // The kind chain (the validity scan is RNG-free).
+    ) / TILE_PX as i32;
+    // `NPC.cs:5947-5949`: the scan is RNG-free but refuses BEFORE the kind
+    // chain, so a refusal spends no kind-chain draw.
+    if !window_is_valid(world, xt, yt) {
+        return (true, None);
+    }
+    // The kind chain.
     let variant = if r.next_max(200) == 0 {
         SlimeVariant::Pinky
     } else if expert {
@@ -77,7 +107,7 @@ fn replay_spawn(seed: i32, nearby: f32, pcx: f32, pcy: f32, expert: bool) -> (bo
 
 #[test]
 fn w4_f39_the_depth_gate_reads_position_y_not_the_centre() {
-    // `NPC.cs:5897`: `player.position.Y > worldSurface*16 + 1200/2` — the
+    // `NPC.cs:5917`: `player.position.Y > worldSurface*16 + 1200/2` — the
     // TOP of the player, not the centre. surface 200 → the gate is
     // `y > 3200 + 600 = 3800`. A player at y 3799 passes the gate (draws
     // the Next(num2)); y 3801 refuses before any draw. The gate is the
@@ -106,7 +136,7 @@ fn w4_f39_the_depth_gate_reads_position_y_not_the_centre() {
 
 #[test]
 fn w4_f39_the_crowd_gate_is_nearby_gt_15_with_the_slime_discount() {
-    // `NPC.cs:5897`'s `nearbyActiveNPCs > 15f` + `:77916-77918`'s 0.65
+    // `NPC.cs:5917`'s `nearbyActiveNPCs > 15f` + `:78872-78875`'s 0.65
     // slime discount: 24 type-1 slimes count 24*0.65 = 15.6 > 15 (refuse);
     // 23 count 14.95 <= 15 (pass). Without the discount 16 slimes would
     // already refuse — the discount widens the crowd window. The gate is
@@ -140,7 +170,7 @@ fn w4_f39_the_crowd_gate_is_nearby_gt_15_with_the_slime_discount() {
 
 #[test]
 fn w4_f39_the_denominator_truncates_the_f32_product() {
-    // `NPC.cs:5901`: `45 + (int)(450f * (nearby/15))`. One nearby slime →
+    // `NPC.cs:5922`: `45 + (int)(450f * (nearby/15))`. One nearby slime →
     // nearby 0.65 → 450*(0.65/15) = 19.5 → (int)19 → num2 = 64 (NOT 65 —
     // the f32 product truncates, it does not round). The gate draw is
     // Next(num2); the stream-equality pin proves the denominator read the
@@ -153,9 +183,10 @@ fn w4_f39_the_denominator_truncates_the_f32_product() {
     let num2 = 45 + (450.0f32 * (nearby / 15.0)) as i32;
     assert_eq!(num2, 64, "the f32 product truncates: 450*0.04333=19.5→19");
     // The twin spends Next(64) + the window + the kind chain; the live
-    // arm spends the same sequence (the validity scan is RNG-free).
+    // arm spends the same sequence (the sky window is open air, so the
+    // RNG-free validity scan passes and the kind chain runs in both).
     let mut twin = UnifiedRandom::new(app.world.seed as i32);
-    replay_spawn_twin(&mut twin, nearby, pcx, pcy, false);
+    replay_spawn_twin(&mut twin, nearby, pcx, pcy, false, &app.world);
     super::slime_rain_spawns(&mut app);
     assert_eq!(
         *app.rngs.stream(RngKey::SpawnNpc),
@@ -166,7 +197,7 @@ fn w4_f39_the_denominator_truncates_the_f32_product() {
 
 #[test]
 fn w4_f39_the_kind_chain_includes_the_next200_pinky() {
-    // `NPC.cs:5931-5953`: `Next(200)==0` → Pinky(-4) BEFORE the classic
+    // `NPC.cs:5951-5974`: `Next(200)==0` → Pinky(-4) BEFORE the classic
     // chain. A seed whose first post-window draw hits Next(200)==0 spawns
     // a Pinky; the pre-fix port folded this arm and would have drawn the
     // classic chain instead (a different variant + a shifted stream).
@@ -202,14 +233,15 @@ fn w4_f39_the_kind_chain_includes_the_next200_pinky() {
     super::slime_rain_spawns(&mut app);
     let spawned = app.npcs.last().expect("the spawn fired");
     assert_eq!(spawned.slime, SlimeVariant::Pinky, "the Next(200) arm");
-    assert_eq!(spawned.max_hp, 150, "Pinky's 150 life (`NPC.cs:7693`)");
+    assert_eq!(spawned.max_hp, 150, "Pinky's 150 life (`NPC.cs:7728`)");
 }
 
 #[test]
 fn w4_f39_the_full_draw_sequence_matches_the_twin_replay() {
     // The whole arm's draw order: Next(num2), Next(x-window), Next(y-
-    // window), Next(200), [Next(10)], [Next(5)]. A fire seed's spawn
-    // variant + the spent stream match the hand-mirrored replay exactly.
+    // window), the RNG-free validity scan (a refusal returns here), then
+    // Next(200), [Next(10)], [Next(5)]. A fire seed's spawn variant + the
+    // spent stream match the hand-mirrored replay exactly.
     let fire = (1..2_000_000i32)
         .find(|&s| UnifiedRandom::new(s).next_max(45) == 0)
         .expect("a fire seed exists");
@@ -217,7 +249,7 @@ fn w4_f39_the_full_draw_sequence_matches_the_twin_replay() {
     let (pcx, pcy) = app.player.as_ref().unwrap().center();
     app.rngs.reset(fire);
     super::slime_rain_spawns(&mut app);
-    let (hit, want_variant) = replay_spawn(fire, 0.0, pcx, pcy, false);
+    let (hit, want_variant) = replay_spawn(fire, 0.0, pcx, pcy, false, &app.world);
     assert!(hit, "the gate fired");
     // The validity scan may refuse the spawn (the window tile is solid or
     // out of band) — when it lands, the variant matches the replay.
@@ -226,10 +258,11 @@ fn w4_f39_the_full_draw_sequence_matches_the_twin_replay() {
             assert_eq!(Some(spawned.slime), want_variant, "the kind chain matches");
         }
     }
-    // The stream spent exactly the replay's draws (the validity scan is
-    // RNG-free, so a refusal still spends the kind-chain draws).
+    // The stream spent exactly the replay's draws. The validity scan is
+    // RNG-free but not draw-free: a refusal returns BEFORE the kind-chain
+    // draws (`NPC.cs:5947-5949`), so the twin skips them too.
     let mut twin = UnifiedRandom::new(fire);
-    let _ = replay_spawn_twin(&mut twin, 0.0, pcx, pcy, false);
+    let _ = replay_spawn_twin(&mut twin, 0.0, pcx, pcy, false, &app.world);
     assert_eq!(
         *app.rngs.stream(RngKey::SpawnNpc),
         twin,
@@ -239,7 +272,7 @@ fn w4_f39_the_full_draw_sequence_matches_the_twin_replay() {
 
 #[test]
 fn w4_f39_expert_world_scales_num2_and_takes_the_next7_next3_chain() {
-    // `NPC.cs:5902-5905` + `:5935-5945`: `Main.expertMode` scales num2 by
+    // `NPC.cs:5923-5926` + `:5956-5966`: `Main.expertMode` scales num2 by
     // 0.85 and replaces the classic Next(10)/Next(5) chain with
     // Next(7) → Purple / Next(3) → Green. Setting the world GameMode to 1
     // (Expert) must move both the gate and the variant chain.
@@ -253,7 +286,7 @@ fn w4_f39_expert_world_scales_num2_and_takes_the_next7_next3_chain() {
     let (pcx, pcy) = app.player.as_ref().unwrap().center();
     app.rngs.reset(fire);
     super::slime_rain_spawns(&mut app);
-    let (hit, want_variant) = replay_spawn(fire, 0.0, pcx, pcy, true);
+    let (hit, want_variant) = replay_spawn(fire, 0.0, pcx, pcy, true, &app.world);
     assert!(hit, "the expert gate fired");
     if let Some(spawned) = app.npcs.last() {
         if spawned.kind == NpcKind::Slime {
@@ -261,7 +294,7 @@ fn w4_f39_expert_world_scales_num2_and_takes_the_next7_next3_chain() {
         }
     }
     let mut twin = UnifiedRandom::new(fire);
-    replay_spawn_twin(&mut twin, 0.0, pcx, pcy, true);
+    replay_spawn_twin(&mut twin, 0.0, pcx, pcy, true, &app.world);
     assert_eq!(
         *app.rngs.stream(RngKey::SpawnNpc),
         twin,
@@ -269,8 +302,17 @@ fn w4_f39_expert_world_scales_num2_and_takes_the_next7_next3_chain() {
     );
 }
 
-/// The replay's draw consumption only (for the stream-equality pin).
-fn replay_spawn_twin(r: &mut UnifiedRandom, nearby: f32, pcx: f32, pcy: f32, expert: bool) {
+/// The replay's draw consumption only (for the stream-equality pin): like
+/// the live arm, the validity scan (`NPC.cs:5947-5949`) returns BEFORE the
+/// kind chain, so a refused window spends only the gate + window draws.
+fn replay_spawn_twin(
+    r: &mut UnifiedRandom,
+    nearby: f32,
+    pcx: f32,
+    pcy: f32,
+    expert: bool,
+    world: &World,
+) {
     let mut num2 = 45 + (450.0f32 * (nearby / 15.0)) as i32;
     if expert {
         num2 = (num2 as f64 * 0.85) as i32;
@@ -279,11 +321,14 @@ fn replay_spawn_twin(r: &mut UnifiedRandom, nearby: f32, pcx: f32, pcy: f32, exp
         return;
     }
     let num3 = (pcx - 1920.0) as i32;
-    let _x = r.next_range(num3, num3 + 3840);
-    let _y = r.next_range(
+    let xt = r.next_range(num3, num3 + 3840) / TILE_PX as i32;
+    let yt = r.next_range(
         (pcy as f64 - 1800.0) as i32,
         (pcy as f64 - 900.0) as i32,
-    );
+    ) / TILE_PX as i32;
+    if !window_is_valid(world, xt, yt) {
+        return;
+    }
     if r.next_max(200) == 0 {
         return;
     }
@@ -302,7 +347,7 @@ fn replay_spawn_twin(r: &mut UnifiedRandom, nearby: f32, pcx: f32, pcy: f32, exp
 
 #[test]
 fn w4_f39_the_house_wall_refuses_the_spawn() {
-    // `NPC.cs:5926`'s `Main.wallHouse[tile[xt, yt].wall]`: a house wall
+    // `NPC.cs:5947`'s `Main.wallHouse[tile[xt, yt].wall]`: a house wall
     // behind the sky tile refuses the spawn even when the air is open.
     // Fill the whole sky window with a house wall (wood wall 4) — every
     // window tile then refuses, so a fire seed draws the full sequence

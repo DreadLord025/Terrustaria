@@ -1,34 +1,34 @@
 //! W4-f26 slice 7k — FindFrame extra wave 7k: the NEXT 6 TRULY
-//! unclaimed case ids of `NPC.FindFrame` (`NPC.cs:66684-77370`) after
+//! unclaimed case ids of `NPC.FindFrame` (`NPC.cs:67548-78848`) after
 //! the 7j slice — **657/658/659/660** (QueenSlimeBoss + the
-//! Blue/Pink/Purple minions, `ID/NPCID.cs:11991/:11993/:11995/
-//! :11997`), **661** (EmpressButterfly, `NPCID.cs:11999`) and **662**
-//! (PirateGhost, `NPCID.cs:12001`). SMALL batch by design (the
+//! Blue/Pink/Purple minions, `ID/NPCID.cs:12385/:12387/:12389/
+//! :12391`), **661** (EmpressButterfly, `NPCID.cs:12393`) and **662**
+//! (PirateGhost, `NPCID.cs:12395`). SMALL batch by design (the
 //! 400-storm brief: the 657-662 window, 6 kinds; the seam contracts
 //! pre-probed by the brief and re-verified line-by-line here).
 //!
 //! The five arms, ported verbatim (657 is the only new large arm;
 //! three of the six ids ride ALREADY-PORTED group machines):
 //!
-//! * 657 QueenSlimeBoss — its own `case 657` (`NPC.cs:66848-66960`,
+//! * 657 QueenSlimeBoss — its own `case 657` (`NPC.cs:67723-67835`,
 //!   113 lines, read as two ≤60-line windows): the boss reads
-//!   `life <= lifeMax / 2` (`:66850`, C# INTEGER division on the
+//!   `life <= lifeMax / 2` (`:67725`, C# INTEGER division on the
 //!   int pair — [`FrameInput::half_life`] is the RESOLVED flag, the
-//!   7b resolved-read precedent), `noGravity` (`:66853`), `ai[0]`
-//!   (the 5/4 attack states, `:66907/:66917`) and `ai[1]` (the
+//!   7b resolved-read precedent), `noGravity` (`:67728`), `ai[0]`
+//!   (the 5/4 attack states, `:67782/:67792`) and `ai[1]` (the
 //!   attack timers, `(int)ai[1] / 3 % 3` and `(int)ai[1] / 15` —
 //!   the C# float→int cast TRUNCATES toward zero, the port's
 //!   `as i32`). Three motion branches: the rising/anti-grav flap
-//!   (`:66853-66882` — the rows-4..7 cycle with the `-1.0`
+//!   (`:67728-67757` — the rows-4..7 cycle with the `-1.0`
 //!   counter re-seed and the flag-keyed wrap to 7 (healthy) or 22
 //!   (enraged), the rows-20..23 enraged loop at >= 5), the falling
-//!   pin (`:66883-66900` — rows 8..10, the >= 8 step CLAMPS at 10,
-//!   no wrap), and the grounded branch (`:66901-66958` — the
+//!   pin (`:67758-67775` — rows 8..10, the >= 8 step CLAMPS at 10,
+//!   no wrap), and the grounded branch (`:67776-67833` — the
 //!   ai[0]==5 smash rows 13/14/15, the ai[0]==4 windup rows
 //!   12/11/10, else the idle walk: the rows-10..12 hop cycle at
 //!   stride 6 wrapping at 13, else the rows-0..3 walk at stride
-//!   10). The `frame.Width = 180` write (`:66851`) is DRAW-side —
-//!   the 668 Deerclops precedent (`npc.rs:8207`: "vestigial ... the
+//!   10). The `frame.Width = 180` write (`:67726`) is DRAW-side —
+//!   the 668 Deerclops precedent (`npc.rs:19488`: "vestigial ... the
 //!   draw builds its own rect"); the frame machine carries rows
 //!   only. `Main.npcFrameCount[657]` = **16** (`Main.cs:67149`
 //!   entry 8) — the sheet is the 2x16 boss grid, rows are NOT
@@ -36,69 +36,73 @@
 //!   rule).
 //! * 658/659 QueenSlimeMinionBlue/Pink — the slime strip group
 //!   `case 1/16/59/71/81/138/147/183/184/204/225/302/304/333-336/
-//!   535/537/658/659/667/676` (`NPC.cs:70801-70846`, our labels
-//!   `:70820-70821`): the num2-fed counter copied VERBATIM from
+//!   535/537/658/659/667/676` (`NPC.cs:71716-71761`, our labels
+//!   `:71735-71736`): the num2-fed counter copied VERBATIM from
 //!   the 7f SlimeSpiked arm (itself the extra-3 wave-A slime
-//!   keep-one) — the `num2` motion class (`NPC.cs:66696-66704`:
+//!   keep-one) — the `num2` motion class (`NPC.cs:67560-67575`:
 //!   aiAction 0 → vy<0 ⇒ 2 / vy>0 ⇒ 3 / vx≠0 ⇒ 1 / still ⇒ 0;
 //!   aiAction 1 ⇒ 4; anything else ⇒ 0) doubles the counter while
 //!   moving/airborne and triples it while attacking; the >= 8
-//!   stride walks the FULL sheet wrapping to 0 (`:70842-70845`).
+//!   stride walks the FULL sheet wrapping to 0 (`:71757-71760`).
 //!   The `type == 302 || type == 304` spriteDirection snap
-//!   (`:70824-70827`) is the town slimes' — 658/659 write no flip.
+//!   (`:71739-71742`) is the town slimes' — 658/659 write no flip.
 //!   Counts **2** and **2** (`Main.cs:67149` entries 9-10).
 //! * 660 QueenSlimeMinionPurple — the eye group `case 2/23/121/
-//!   169/190-194/317/318/660` (`NPC.cs:73994-74059`, our label
-//!   `:74005`): the `localAI[0] == 0f` one-time init LATCH
-//!   (`:74014-74018` — `(type == 121 || type == 660)`: sets
+//!   169/190-194/317/318/660` (`NPC.cs:74942-75007`, our label
+//!   `:74953`): the `localAI[0] == 0f` one-time init LATCH
+//!   (`:74962-74966` — `(type == 121 || type == 660)`: sets
 //!   `localAI[0] = 1f` AND pins row 2; this arm WRITES
 //!   `local_ai[0]`, the wiring copies it back), the vx-sign sprite
-//!   gates + `rotation = vx * 0.1f` (`:74032-74043` — the
+//!   gates + `rotation = vx * 0.1f` (`:74980-74991` — the
 //!   `else if` is reachable for 660: the first branch's
 //!   2/190-194/317/318 list does NOT carry it), the bare ++ and
-//!   the >= **6** step (`:74044-74054` — the `type == 660`
-//!   override at `:74046-74049`, NOT the group's 8), the FULL-count
-//!   wrap to 0 (`:74055-74058`). The `type == 23` dust block
-//!   (`:74007-74013`) is the Cursed Eye's — NOT 660's. Count **4**
+//!   the >= **6** step (`:74992-75002` — the `type == 660`
+//!   override at `:74994-74997`, NOT the group's 8), the FULL-count
+//!   wrap to 0 (`:75003-75006`). The `type == 23` dust block
+//!   (`:74955-74961`) is the Cursed Eye's — NOT 660's. Count **4**
 //!   (`Main.cs:67150` entry 1).
 //! * 661 EmpressButterfly — the butterfly group `case 356/444/653/
-//!   661` (`NPC.cs:72739-72773`, our label `:72742`): the VERBATIM
+//!   661` (`NPC.cs:73685-73719`, our label `:73688`): the VERBATIM
 //!   7j HellButterfly machine copy (the 7j/7i ONE-group precedent;
 //!   the wiring merge keeps one) — `rotation = vx * 0.3f`
-//!   (`:72745`), the UNCONDITIONAL sprite copy (`:72746`), the
-//!   velocity-fed accumulator `+1.0 + (|vx| + |vy|)/2f` (`:72747`),
-//!   the 7-tick bands rows 0/1/2/1 (`:72748-72762`) with the reset
-//!   at `7*4-1 = 27` (`:72763-72766`), and NO colour-bank offset —
-//!   the `:72768` gate (`type != 444 && type != 653 && type !=
+//!   (`:73691`), the UNCONDITIONAL sprite copy (`:73692`), the
+//!   velocity-fed accumulator `+1.0 + (|vx| + |vy|)/2f` (`:73693`),
+//!   the 7-tick bands rows 0/1/2/1 (`:73694-73708`) with the reset
+//!   at `7*4-1 = 27` (`:73709-73712`), and NO colour-bank offset —
+//!   the `:73714` gate (`type != 444 && type != 653 && type !=
 //!   661`) EXCLUDES 661 (356-only; aiStyle 65's prismatic dye is
 //!   draw-side). Count **3** (`Main.cs:67150` entry 2).
 //! * 662 PirateGhost — the floater group `case 48/49/51/60/82/93/
-//!   137/182/210/211/253/316/634/662/664` (`NPC.cs:74823-74884`,
-//!   our label `:74836`): the extra-3 FloatyGross machine shape —
-//!   the vx-sign sprite gates (`:74850-74857`), `rotation =
-//!   vx * 0.1f` (`:74858`), the bare ++ (`:74864` — the 210/211
-//!   second ++ does NOT apply), the >= 6 step (`:74875-74879` —
+//!   137/182/210/211/253/316/634/662/664` (`NPC.cs:75772-75833`,
+//!   our label `:75785`): the extra-3 FloatyGross machine shape —
+//!   the vx-sign sprite gates (`:75799-75806`), `rotation =
+//!   vx * 0.1f` (`:75807`), the bare ++ (`:75813` — the 210/211
+//!   second ++ does NOT apply), the >= 6 step (`:75824-75828` —
 //!   the type-48 `num291 = 5` override does NOT apply) and the
-//!   FULL-count wrap (`:74880-74883` — the `:74867` decrement gate
+//!   FULL-count wrap (`:75829-75832` — the `:75816` decrement gate
 //!   `type == 49 || 51 || 60 || 634` EXCLUDES 662: the ghost walks
 //!   all **4** rows, `Main.cs:67150` entry 3, unlike its 634
-//!   sibling's count−1 flap). ZERO RNG: the `:74844`
+//!   sibling's count−1 flap). ZERO RNG: the `:75793`
 //!   `Main.rand.Next(10)` draw short-circuits on `type == 634` —
 //!   662 draws NOTHING (the 7h-published SporeBat seam contract's
-//!   other-member clause); the `:74839-74843` dust block is type
+//!   other-member clause); the `:75788-75792` dust block is type
 //!   60's.
 //!
-//! Shape: the kinds are NOT in `NpcKind` yet (the roster wave owns
-//! them) — the `npc_findframe_extra7j.rs` precedent: pure machines
-//! over [`FrameState`]/[`FrameInput`], the wiring seam
-//! [`find_frame_kind_extra7k`] hooked later at `npc.rs::find_frame`
-//! by `cs_id`.
+//! Shape: the kinds ARE `NpcKind` variants on the roster (657
+//! QueenSlimeBoss, 658/659/660 the QueenSlime minions, 661
+//! EmpressButterfly, 662 PirateGhost) and are dispatched from
+//! `npc.rs::find_frame` through `find_frame_wave_extra7k`, which
+//! builds [`FrameState`]/[`FrameInput`] from the live NPC and copies
+//! the result back. The machines themselves are pure over
+//! [`FrameState`]/[`FrameInput`] (the `npc_findframe_extra7j.rs`
+//! precedent); the seam [`find_frame_kind_extra7k`] is the id→kind
+//! mapper.
 //!
 //! RNG: NONE — the mechanical grep over the cited ranges
-//! (`:66848-66960`, `:70801-70846`, `:72739-72773`, `:73994-74059`,
-//! `:74823-74884`) hits ONLY the type-23 dust block (`:74009`),
-//! the type-60 dust block (`:74841`) and the type-634 RNG draw +
-//! dust (`:74844-74846`) — every hit behind a `type ==` gate that
+//! (`:67723-67835`, `:71716-71761`, `:73685-73719`, `:74942-75007`,
+//! `:75772-75833`) hits ONLY the type-23 dust block (`:74957`),
+//! the type-60 dust block (`:75790`) and the type-634 RNG draw +
+//! dust (`:75793-75795`) — every hit behind a `type ==` gate that
 //! is FALSE for this wave's ids; ZERO `Main.rand`/`.Next(` on any
 //! 657-662 path, ZERO world reads (`Main.player`/`Main.npc[`/
 //! `Collision.`/`WorldGen.`/`Framing.`).
@@ -118,31 +122,33 @@
 //! own 4/7/10/13/20/24 rules, NOT by the count; the 2x16 grid draw
 //! decodes the cell, the Deerclops precedent).
 
-// The wiring is a later round (the kinds are not in `NpcKind` yet) —
-// the `npc_findframe_extra7j.rs` precedent.
+// The kinds are `NpcKind` variants and are dispatched by
+// `npc.rs::find_frame_wave_extra7k`; the allow covers the id→kind
+// seam (`find_frame_kind_extra7k`), which the runtime dispatch does
+// not route through.
 #![allow(dead_code)]
 
 /// The extra-wave-7k kinds, keyed by their VANILLA `NPC.type`
 /// (`ID/NPCID.cs`'s `public const short` rows).
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum FindFrameExtra7kKind {
-    /// `NPCID.QueenSlimeBoss` = 657 (`NPCID.cs:11991`) — its own
-    /// boss case (`NPC.cs:66848`).
+    /// `NPCID.QueenSlimeBoss` = 657 (`NPCID.cs:12385`) — its own
+    /// boss case (`NPC.cs:67723`).
     QueenSlimeBoss,
-    /// `NPCID.QueenSlimeMinionBlue` = 658 (`NPCID.cs:11993`) — the
-    /// slime strip group (`NPC.cs:70820`).
+    /// `NPCID.QueenSlimeMinionBlue` = 658 (`NPCID.cs:12387`) — the
+    /// slime strip group (`NPC.cs:71735`).
     QueenSlimeMinionBlue,
-    /// `NPCID.QueenSlimeMinionPink` = 659 (`NPCID.cs:11995`) — the
-    /// same group (`NPC.cs:70821`).
+    /// `NPCID.QueenSlimeMinionPink` = 659 (`NPCID.cs:12389`) — the
+    /// same group (`NPC.cs:71736`).
     QueenSlimeMinionPink,
-    /// `NPCID.QueenSlimeMinionPurple` = 660 (`NPCID.cs:11997`) —
-    /// the eye group (`NPC.cs:74005`), the localAI[0] latch.
+    /// `NPCID.QueenSlimeMinionPurple` = 660 (`NPCID.cs:12391`) —
+    /// the eye group (`NPC.cs:74953`), the localAI[0] latch.
     QueenSlimeMinionPurple,
-    /// `NPCID.EmpressButterfly` = 661 (`NPCID.cs:11999`) — the
-    /// butterfly group (`NPC.cs:72742`), no colour bank.
+    /// `NPCID.EmpressButterfly` = 661 (`NPCID.cs:12393`) — the
+    /// butterfly group (`NPC.cs:73688`), no colour bank.
     EmpressButterfly,
-    /// `NPCID.PirateGhost` = 662 (`NPCID.cs:12001`) — the floater
-    /// group (`NPC.cs:74836`), ZERO draws, the FULL-count walk.
+    /// `NPCID.PirateGhost` = 662 (`NPCID.cs:12395`) — the floater
+    /// group (`NPC.cs:75785`), ZERO draws, the FULL-count walk.
     PirateGhost,
 }
 
@@ -176,9 +182,11 @@ impl FindFrameExtra7kKind {
     }
 }
 
-/// The vanilla-id wiring seam: `Some(kind)` for exactly this wave's
-/// ids (the `find_frame_kind_extra7j` precedent). The wiring round
-/// hooks it at the `npc.rs::find_frame` head by `cs_id`.
+/// The vanilla-id mapping seam: `Some(kind)` for exactly this wave's
+/// ids (the `find_frame_kind_extra7j` precedent). The runtime
+/// dispatch at `npc.rs::find_frame` routes through
+/// `find_frame_wave_extra7k`; this table is the id→kind lookup the
+/// tests pin.
 pub fn find_frame_kind_extra7k(vanilla_type: i16) -> Option<FindFrameExtra7kKind> {
     Some(match vanilla_type {
         657 => FindFrameExtra7kKind::QueenSlimeBoss,
@@ -195,24 +203,24 @@ pub fn find_frame_kind_extra7k(vanilla_type: i16) -> Option<FindFrameExtra7kKind
 /// `frame.Y / num` (the row), `frameCounter`, `spriteDirection`,
 /// `rotation` (660/661/662) and `localAI[0]` (660's init latch
 /// WRITES it — the wiring must copy it back; the other kinds never
-/// touch it). The `frame.Width = 180` write (`:66851`) is draw-side
-/// (the Deerclops `npc.rs:8207` precedent), not carried here.
+/// touch it). The `frame.Width = 180` write (`:67726`) is draw-side
+/// (the Deerclops `npc.rs:19488` precedent), not carried here.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct FrameState {
     /// `frame.Y / num` — the sheet row.
     pub row: u32,
-    /// `NPC.frameCounter` (the C# field is a `double`, `NPC.cs:6485`;
+    /// `NPC.frameCounter` (the C# field is a `double`, `NPC.cs:6499`;
     /// the port's f32 is the existing `npc.rs` convention — the
     /// accumulator feeds are documented per witness).
     pub counter: f32,
     /// `NPC.spriteDirection` (±1).
     pub sprite_dir: i32,
-    /// `NPC.rotation` — 660/662 write `vx * 0.1f` (`:74042`/
-    /// `:74858`), 661 writes `vx * 0.3f` (`:72745`); 657/658/659
+    /// `NPC.rotation` — 660/662 write `vx * 0.1f` (`:74990`/
+    /// `:75807`), 661 writes `vx * 0.3f` (`:73691`); 657/658/659
     /// never touch it.
     pub rotation: f32,
     /// `NPC.localAI[0]`/`[1]` — 660's latch reads/writes `[0]`
-    /// (`:74014-74018`); the other kinds carry it untouched for the
+    /// (`:74962-74966`); the other kinds carry it untouched for the
     /// uniform wiring copy.
     pub local_ai: [f32; 2],
 }
@@ -223,22 +231,22 @@ pub struct FrameInput {
     pub vx: f32,
     pub vy: f32,
     /// `Entity.direction` (±1) — 661 copies it UNCONDITIONALLY
-    /// (`:72746`); the other kinds ignore it (660/662 gate on the
+    /// (`:73692`); the other kinds ignore it (660/662 gate on the
     /// vx SIGN, 657 never flips, 658/659's flip is the town
     /// slimes').
     pub direction: i32,
     /// `NPC.ai[0]`/`[1]` — 657 ONLY: the 5/4 attack states and the
-    /// attack timers (`:66907-66933`). The other kinds ignore it.
+    /// attack timers (`:67782-67808`). The other kinds ignore it.
     pub ai: [f32; 2],
     /// `NPC.aiAction` — 658/659 ONLY: the num2 motion class
-    /// (`NPC.cs:66696-66704`, the 7f `ai_action` precedent).
+    /// (`NPC.cs:67560-67575`, the 7f `ai_action` precedent).
     pub ai_action: i32,
-    /// The RESOLVED `life <= lifeMax / 2` flag (`:66850` — C#
+    /// The RESOLVED `life <= lifeMax / 2` flag (`:67725` — C#
     /// INTEGER division on the int pair; the wiring computes it
     /// from the live ints, the 7b resolved-read precedent). 657
     /// ONLY.
     pub half_life: bool,
-    /// `NPC.noGravity` (`:66853`) — 657 ONLY: with `half_life` it
+    /// `NPC.noGravity` (`:67728`) — 657 ONLY: with `half_life` it
     /// selects the enraged flap while grounded.
     pub no_gravity: bool,
 }
@@ -257,25 +265,25 @@ impl Default for FrameInput {
     }
 }
 
-/// `NPC.FindFrame` (`NPC.cs:66684`) for the extra-wave-7k kinds —
+/// `NPC.FindFrame` (`NPC.cs:67548`) for the extra-wave-7k kinds —
 /// one tick.
 pub fn find_frame_extra7k(kind: FindFrameExtra7kKind, s: &mut FrameState, i: &FrameInput) {
     match kind {
-        // The boss case (`NPC.cs:66848-66960`) — the three motion
+        // The boss case (`NPC.cs:67723-67835`) — the three motion
         // branches, the ai-keyed grounded states.
         FindFrameExtra7kKind::QueenSlimeBoss => {
-            // `:66850-66852` — flag11 resolved on the input; the
+            // `:67725-67727` — flag11 resolved on the input; the
             // `frame.Width = 180` write is draw-side (the header).
             let flag11 = i.half_life;
             let mut row = s.row;
             if (flag11 && i.no_gravity) || i.vy < 0.0 {
-                // `:66855-66881` — the flap.
+                // `:67730-67756` — the flap.
                 if !(20..=23).contains(&row) {
                     if !(4..=7).contains(&row) {
                         row = 4;
                         s.counter = -1.0;
                     }
-                    // `:66862-66870` — the ++ THEN >= 4 step; the
+                    // `:67737-67745` — the ++ THEN >= 4 step; the
                     // >= 7 wrap picks 7 (healthy) / 22 (enraged).
                     s.counter += 1.0;
                     if s.counter >= 4.0 {
@@ -286,7 +294,7 @@ pub fn find_frame_extra7k(kind: FindFrameExtra7kKind, s: &mut FrameState, i: &Fr
                         }
                     }
                 } else {
-                    // `:66872-66880` — the enraged 20..23 loop at
+                    // `:67747-67755` — the enraged 20..23 loop at
                     // >= 5, wrapping 24 → 20.
                     s.counter += 1.0;
                     if s.counter >= 5.0 {
@@ -299,7 +307,7 @@ pub fn find_frame_extra7k(kind: FindFrameExtra7kKind, s: &mut FrameState, i: &Fr
                 }
                 s.row = row;
             } else if i.vy > 0.0 {
-                // `:66885-66899` — the fall: rows 8..10, the >= 8
+                // `:67760-67774` — the fall: rows 8..10, the >= 8
                 // step CLAMPS at 10 (no wrap).
                 if !(8..=10).contains(&row) {
                     row = 8;
@@ -315,11 +323,11 @@ pub fn find_frame_extra7k(kind: FindFrameExtra7kKind, s: &mut FrameState, i: &Fr
                 }
                 s.row = row;
             } else {
-                // `:66903-66906` — the `velocity.Y != 0f` break is
+                // `:67778-67781` — the `velocity.Y != 0f` break is
                 // DEAD behind the vy == 0 else (both signs handled
                 // above); kept as the C#'s shape.
                 if i.ai[0] == 5.0 {
-                    // `:66907-66916` — the smash rows 13/14/15 by
+                    // `:67782-67791` — the smash rows 13/14/15 by
                     // `(int)ai[1] / 3 % 3` (the cast truncates).
                     s.counter = 0.0;
                     row = match (i.ai[1] as i32) / 3 % 3 {
@@ -328,7 +336,7 @@ pub fn find_frame_extra7k(kind: FindFrameExtra7kKind, s: &mut FrameState, i: &Fr
                         _ => 13,
                     };
                 } else if i.ai[0] == 4.0 {
-                    // `:66917-66933` — the windup rows 12/11/10 by
+                    // `:67792-67808` — the windup rows 12/11/10 by
                     // `(int)ai[1] / 15` (2 AND 3 both map to 10).
                     s.counter = 0.0;
                     row = match (i.ai[1] as i32) / 15 {
@@ -337,7 +345,7 @@ pub fn find_frame_extra7k(kind: FindFrameExtra7kKind, s: &mut FrameState, i: &Fr
                         _ => 12,
                     };
                 } else {
-                    // `:66936-66955` — the idle walk: the rows
+                    // `:67811-67830` — the idle walk: the rows
                     // 10..12 hop cycle at stride 6 (wrapping at
                     // 13), else the rows 0..3 walk at stride 10.
                     let flag12 = (10..=12).contains(&row);
@@ -358,11 +366,11 @@ pub fn find_frame_extra7k(kind: FindFrameExtra7kKind, s: &mut FrameState, i: &Fr
                 s.row = row;
             }
         }
-        // The slime strip group (`NPC.cs:70828-70845`) — the
+        // The slime strip group (`NPC.cs:71743-71760`) — the
         // VERBATIM 7f SlimeSpiked machine copy (the extra-3 wave-A
         // slime keep-one; the wiring merge keeps one).
         FindFrameExtra7kKind::QueenSlimeMinionBlue | FindFrameExtra7kKind::QueenSlimeMinionPink => {
-            // `NPC.cs:66696-66704` — the num2 motion class.
+            // `NPC.cs:67560-67575` — the num2 motion class.
             let num2 = if i.ai_action == 0 {
                 if i.vy < 0.0 {
                     2
@@ -378,7 +386,7 @@ pub fn find_frame_extra7k(kind: FindFrameExtra7kKind, s: &mut FrameState, i: &Fr
             } else {
                 0
             };
-            // `:70828-70845` — the 302/304 sprite snap does NOT
+            // `:71743-71760` — the 302/304 sprite snap does NOT
             // apply; the >= 8 stride walks the FULL sheet.
             s.counter += 1.0;
             if num2 > 0 {
@@ -395,16 +403,16 @@ pub fn find_frame_extra7k(kind: FindFrameExtra7kKind, s: &mut FrameState, i: &Fr
                 s.row = 0;
             }
         }
-        // The eye group (`NPC.cs:74005-74059`), 660's slice.
+        // The eye group (`NPC.cs:74953-75007`), 660's slice.
         FindFrameExtra7kKind::QueenSlimeMinionPurple => {
-            // `:74014-74018` — the one-time init latch (the type
+            // `:74962-74966` — the one-time init latch (the type
             // gate reduces to 660 here; the 121 sibling is the
             // Demon Eye's own claim). WRITES local_ai[0].
             if s.local_ai[0] == 0.0 {
                 s.local_ai[0] = 1.0;
                 s.row = 2;
             }
-            // `:74032-74043` — the vx-sign gates + the tilt (the
+            // `:74980-74991` — the vx-sign gates + the tilt (the
             // first branch's atan2 list does NOT carry 660, so
             // this `else if` IS reachable).
             if i.vx > 0.0 {
@@ -414,8 +422,8 @@ pub fn find_frame_extra7k(kind: FindFrameExtra7kKind, s: &mut FrameState, i: &Fr
                 s.sprite_dir = -1;
             }
             s.rotation = i.vx * 0.1;
-            // `:74044-74058` — the bare ++, the >= 6 step (the
-            // `:74046-74049` 660 override, NOT the group's 8), the
+            // `:74992-75006` — the bare ++, the >= 6 step (the
+            // `:74994-74997` 660 override, NOT the group's 8), the
             // FULL-count wrap.
             s.counter += 1.0;
             if s.counter >= 6.0 {
@@ -426,18 +434,18 @@ pub fn find_frame_extra7k(kind: FindFrameExtra7kKind, s: &mut FrameState, i: &Fr
                 s.row = 0;
             }
         }
-        // The butterfly group (`NPC.cs:72743-72772`), 661's slice —
+        // The butterfly group (`NPC.cs:73689-73718`), 661's slice —
         // the VERBATIM 7j HellButterfly machine copy (the ONE-group
-        // precedent). NO colour bank: the `:72768` gate excludes
+        // precedent). NO colour bank: the `:73714` gate excludes
         // 444/653/661.
         FindFrameExtra7kKind::EmpressButterfly => {
             let num143 = 7.0f32;
-            // `:72745-72746` — the tilt + the UNCONDITIONAL copy.
+            // `:73691-73692` — the tilt + the UNCONDITIONAL copy.
             s.rotation = i.vx * 0.3;
             s.sprite_dir = i.direction;
-            // `:72747` — the velocity-fed accumulator.
+            // `:73693` — the velocity-fed accumulator.
             s.counter += 1.0 + (i.vx.abs() + i.vy.abs()) / 2.0;
-            // `:72748-72767` — rows 0/1/2/1, reset at 7*4-1 = 27.
+            // `:73694-73713` — rows 0/1/2/1, reset at 7*4-1 = 27.
             if s.counter < num143 {
                 s.row = 0;
             } else if s.counter < num143 * 2.0 {
@@ -451,21 +459,21 @@ pub fn find_frame_extra7k(kind: FindFrameExtra7kKind, s: &mut FrameState, i: &Fr
                 }
             }
         }
-        // The floater group (`NPC.cs:74836-74884`), 662's slice —
+        // The floater group (`NPC.cs:75785-75833`), 662's slice —
         // the extra-3 FloatyGross machine shape. ZERO draws: the
-        // `:74844` RNG gate short-circuits on `type == 634`; the
-        // `:74867` decrement gate excludes 662 (the FULL 4 rows).
+        // `:75793` RNG gate short-circuits on `type == 634`; the
+        // `:75816` decrement gate excludes 662 (the FULL 4 rows).
         FindFrameExtra7kKind::PirateGhost => {
-            // `:74850-74857`.
+            // `:75799-75806`.
             if i.vx > 0.0 {
                 s.sprite_dir = 1;
             }
             if i.vx < 0.0 {
                 s.sprite_dir = -1;
             }
-            // `:74858`.
+            // `:75807`.
             s.rotation = i.vx * 0.1;
-            // `:74864-74883` — num291 = 6, num292 = the FULL count.
+            // `:75813-75832` — num291 = 6, num292 = the FULL count.
             s.counter += 1.0;
             if s.counter >= 6.0 {
                 s.row += 1;
@@ -556,7 +564,7 @@ mod tests {
 
     /// The boss enraged flap: half_life && noGravity selects the
     /// flap even GROUNDED (vy == 0); from row 6 the >= 7 wrap picks
-    /// **22** (the flag-keyed `:66868`), then the rows-20..23 loop
+    /// **22** (the flag-keyed `:67743`), then the rows-20..23 loop
     /// runs at >= 5 and wraps 24 → 20. Healthy + noGravity alone
     /// does NOT select the flap while grounded (the `&&`).
     #[test]
@@ -590,7 +598,7 @@ mod tests {
     /// tick 17 steps 9 → 10 >= 10 → the CLAMP pins 10 (no wrap);
     /// further ticks re-clamp 10 → 11 → 10 every 8. The rising
     /// gate takes priority: half_life && noGravity with vy > 0
-    /// still flaps (`:66853`'s OR).
+    /// still flaps (`:67728`'s OR).
     #[test]
     fn f26s7k_the_boss_fall_clamps_at_ten() {
         let k = FindFrameExtra7kKind::QueenSlimeBoss;
@@ -771,7 +779,7 @@ mod tests {
     /// (ticks 1-6), 1 (7-13), 2 (14-20), 1 (21-26), the reset tick
     /// 27 SHOWS row 1, tick 28 back to 0; the sprite copy is
     /// UNCONDITIONAL and the tilt vx * 0.3. NO bank: the row never
-    /// leaves 0..2 (the `:72768` gate excludes 661).
+    /// leaves 0..2 (the `:73714` gate excludes 661).
     #[test]
     fn f26s7k_the_empress_butterfly_still_flap() {
         let k = FindFrameExtra7kKind::EmpressButterfly;
@@ -829,7 +837,7 @@ mod tests {
 
     /// The PirateGhost walk: the vx-sign gates + the vx * 0.1 tilt,
     /// the bare ++ and the >= 6 stride over the FULL 4 rows (the
-    /// `:74867` decrement excludes 662 — row 3 IS walked, unlike
+    /// `:75816` decrement excludes 662 — row 3 IS walked, unlike
     /// the 634 SporeBat's count−1 flap): the step lands tick 6 —
     /// rows 0 ticks 1-5, 1 ticks 6-11, 2 ticks 12-17, 3 ticks
     /// 18-23, the wrap at tick 24, 0 at 24-25. ZERO draws — the

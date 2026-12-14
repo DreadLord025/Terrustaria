@@ -26,12 +26,12 @@
 //! * `:27819-27836` — the scan: chaseable NPCs within Manhattan 700 of the
 //!   leaf's INTEGER-half-box centre with a clear `Collision.CanHit` line
 //!   (full boxes); the closest wins (strict `<`, first on ties).
-//! * `:27837-27858` — the shot: the aim starts at 12f toward
-//!   `(position − Centre)` (i.e. the up-left half-box vector, `:27840-27847`
-//!   — verbatim, including that it does NOT aim at the NPC); the
-//!   `GetChaseResults(Centre, 12 * 180, npc.Center, npc.velocity)` solve
-//!   overrides it when the interception happens within 180 ticks
-//!   (`ChaserVelocity / 180`). Spawn 227 at `(Centre.X − 4, Centre.Y)` with
+//! * `:27837-27858` — the shot: the 12f aim toward `(position − Centre)`
+//!   (`:27840-27847`, the up-left half-box vector) is DEAD — `:27848-27855`
+//!   unconditionally replaces both components with
+//!   `(npc.Center + npc.velocity − Centre) / 180` (C# `:28183-28186` in
+//!   1.4.6.2: no GetChaseResults, no interception gate). Spawn 227 at
+//!   `(Centre.X − 4, Centre.Y)` with
 //!   `Player.crystalLeafDamage` = 100 / `crystalLeafKB` = 10
 //!   (`Player.cs:57098-57099`); cooldown = 40.
 //!
@@ -42,13 +42,13 @@
 //! ## RNG by construction
 //!
 //! The arm draws NO `Main.rand` (`:27793-27859` contains no Next/NextFloat;
-//! neither does `CanBeChasedBy`/`CanHit`/`GetChaseResults`). The fn takes no
+//! neither does `CanBeChasedBy`/`CanHit`). The fn takes no
 //! RNG parameter; `w4_d5_s42_the_arm_draws_no_rng` pins a `UnifiedRandom`
 //! state across the idle, scan and fire ticks (written, not run).
 #![allow(dead_code)] // UNWIRED (W4-d5): the 226 row + the player fields + the dispatch arm are the wiring step
 
 use crate::npc::Npc;
-use crate::projectile::{Projectile, can_hit, chaseable, get_chase_results};
+use crate::projectile::{Projectile, can_hit, chaseable};
 use glam::Vec2;
 use tr_core::World;
 
@@ -142,8 +142,6 @@ pub fn crystal_leaf_step(
     }
     // `:27819-27836` — the closest-chaseable scan. The C# centres use
     // INTEGER half-boxes (`(float)(width / 2)`, `:27827-27829`).
-    let x2 = p.pos.x;
-    let y2 = p.pos.y;
     let mut num307 = 700.0f32;
     let mut target: Option<usize> = None;
     let lc = Vec2::new(p.pos.x + (p.w as i32 / 2) as f32, p.pos.y + (p.h as i32 / 2) as f32);
@@ -160,36 +158,18 @@ pub fn crystal_leaf_step(
         }
     }
     let Some(t) = target else { return None };
-    // `:27839-27847` — the 12f aim at `(position − Centre)` (the verbatim
-    // up-left half-box vector, NOT the NPC direction).
-    let num312 = 12.0f32;
-    let center = Vec2::new(p.pos.x + p.w * 0.5, p.pos.y + p.h * 0.5);
-    let mut num313 = x2 - center.x;
-    let mut num314 = y2 - center.y;
-    let num315 = (num313 * num313 + num314 * num314).sqrt();
-    let scale = num312 / num315;
-    num313 *= scale;
-    num314 *= scale;
-    // `:27848-27855` — the interception override (12 × 180 cruise, ≤180 ticks).
+    // `:27839-27855` — the shot velocity: `(nPC2.Center + nPC2.velocity −
+    // Centre) / 180`, an UNCONDITIONAL plain division (C# `:28183-28186`): the
+    // 12f aim at `:27840-27847` is dead (both components overwritten).
     let num317 = 180;
+    let center = Vec2::new(p.pos.x + p.w * 0.5, p.pos.y + p.h * 0.5);
     let n = &npcs[t];
     let (nw, nh) = n.size();
     let npc_center = Vec2::new(n.x + nw * 0.5, n.y + nh * 0.5);
-    if let Some(chase) = get_chase_results(
-        center,
-        num312 * num317 as f32,
-        npc_center,
-        Vec2::new(n.vx, n.vy),
-    ) {
-        if chase.interception_time <= 180.0 {
-            let v = chase.chaser_velocity / num317 as f32;
-            num313 = v.x;
-            num314 = v.y;
-        }
-    }
+    let v = (npc_center + Vec2::new(n.vx, n.vy) - center) / num317 as f32;
     // `:27856-27857` — the spawn + the 40-tick cooldown.
     owner.cooldown = 40;
-    Some(LeafShot { x: center.x - 4.0, y: center.y, vx: num313, vy: num314 })
+    Some(LeafShot { x: center.x - 4.0, y: center.y, vx: v.x, vy: v.y })
 }
 
 #[cfg(test)]
@@ -300,12 +280,12 @@ mod tests {
         assert!(crystal_leaf_step(&mut p, &w, &npcs, &mut o, 0).is_none());
     }
 
-    /// `:27837-27857` — a stationary NPC in range fires: the interception
-    /// solve at 2160 cruise lands within 180 ticks, so the velocity is
-    /// `ChaserVelocity / 180` — 12f toward the NPC centre — and the spawn
-    /// is at (Centre.X − 4, Centre.Y); the cooldown re-arms to 40.
+    /// `:27837-27857` — a stationary NPC 100 px away fires: the velocity is
+    /// the plain `(npc.Center + velocity − Centre) / 180` = 100/180 ≈ 0.556/tick
+    /// (C# `:28183-28186`, no chase solve), and the spawn is at
+    /// (Centre.X − 4, Centre.Y); the cooldown re-arms to 40.
     #[test]
-    fn w4_d5_s42_the_stationary_target_fires_at_12f() {
+    fn w4_d5_s42_the_stationary_target_fires_at_180th() {
         let w = air();
         let mut p = leaf();
         let mut o = owner_at(1000.0, 1000.0);
@@ -313,7 +293,7 @@ mod tests {
         let npcs = [zombie_at(1100.0, 940.0)];
         let shot = crystal_leaf_step(&mut p, &w, &npcs, &mut o, 0).expect("fires");
         assert_eq!((shot.x, shot.y), (996.0, 940.0));
-        assert!((shot.vx - 12.0).abs() < 1e-3, "vx {}", shot.vx);
+        assert!((shot.vx - 100.0 / 180.0).abs() < 1e-3, "vx {}", shot.vx);
         assert!(shot.vy.abs() < 1e-3, "vy {}", shot.vy);
         assert_eq!(o.cooldown, 40);
     }
@@ -327,7 +307,7 @@ mod tests {
         // Leaf centre (1000, 940): far NPC at dx 600, near at dx 100.
         let npcs = [zombie_at(1600.0, 940.0), zombie_at(1100.0, 940.0)];
         let shot = crystal_leaf_step(&mut p, &w, &npcs, &mut o, 0).expect("fires");
-        assert!((shot.vx - 12.0).abs() < 1e-3, "aims at the NEAR npc");
+        assert!((shot.vx - 100.0 / 180.0).abs() < 1e-3, "aims at the NEAR npc (dx 100 → 100/180)");
         // Out of range: dx 701 > 700 → no shot.
         let mut p = leaf();
         o.cooldown = 0;

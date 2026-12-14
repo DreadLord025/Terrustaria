@@ -374,10 +374,12 @@ label), the flavor text (tier 2, `Bestiary_FlavorText.npc_*` behind
 drop lines (tier 2 locked icons, tier 3 "???" rates, tier 4 stack + rate).
 The completion bar counts every known entry
 (`UIBestiaryTest.GetUnlockProgress`) with the `BestiaryInfo.PercentCollected`
-hover. **Deferred** (S1-E-26 wave C, code-only — see ANALYSIS "The bestiary
-UI parity pass"): the filter/sort/search grids, Back/Forward paging (the
-grid grows rows instead), the side-by-side grid+info layout, the info
-scrollbar, the gamepad points.
+hover. The filter/sort/search grids, Back/Forward paging
+(`OffsetLibraryByPages`, `UIBestiaryEntryGrid.cs:105-109`), the side-by-side
+grid+info layout and the info scrollbar are implemented and wired
+(`ui/bestiary.rs`, `app/clicks.rs:2438-2456`). **Deferred**: the gamepad
+navigation/focus layer only (the page step `TryMovingPages`
+(`UIBestiaryTest.cs:852-855`) exists, the gamepad cursor does not).
 
 ### In-game Settings window (`ui/ingame_options.rs`, `IngameOptions.cs`)
 

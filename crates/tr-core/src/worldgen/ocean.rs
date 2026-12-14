@@ -165,14 +165,19 @@ pub(crate) fn ocean_sand(
             }
             let is_mid = j == (num4 + num5) / 2;
             if is_mid && rng.chance(6) {
-                // `GenVars.PyrX/PyrY[numPyr]` (`:11659-11664`) — consumed by
-                // the Pyramids pass (published, unconsumed today).
+                // `GenVars.PyrX/PyrY[numPyr]` (`:11695-11697`), the arrays
+                // sized at their FINAL capacity `new int[random + 3]`
+                // (`:11570`). The Dunes step already appended its anchors, so
+                // `numPyr` sits at the vector's length: grow the slot arrays
+                // before the append instead of dropping the anchor.
                 let n = gv.num_pyr;
-                if (n as usize) < gv.pyr_x.len() {
-                    gv.pyr_x[n as usize] = j;
-                    gv.pyr_y[n as usize] = k;
-                    gv.num_pyr = n + 1;
+                if (n as usize) >= gv.pyr_x.len() {
+                    gv.pyr_x.resize(n as usize + 4, 0);
+                    gv.pyr_y.resize(n as usize + 4, 0);
                 }
+                gv.pyr_x[n as usize] = j;
+                gv.pyr_y[n as usize] = k;
+                gv.num_pyr = n + 1;
             }
             let mut num7 = num6;
             if j - num4 < num7 {
@@ -395,11 +400,15 @@ fn carve_column(
 
 /// `Beaches` / `BeachesAndOceanCleanup` (`WorldGen.cs:14888-15047`): the
 /// ocean carve on both sides. The `floridaStyle`/`floridaStyle2` flags come
-/// from the shared `Next(4)`/`Next(2)` opener; the dungeon side is fixed
-/// Right (M5-BIOME), so the LEFT ocean always takes the forced 275 water
-/// start and the right side always its draw.
+/// from the shared `Next(4)`/`Next(2)` opener; the forced 275 water start
+/// follows the DRAWN dungeon side — the left ocean is forced when the
+/// dungeon is at or right of it (`:14992-14995`) and the right ocean is
+/// forced when it is at or left (`:15056-15059`).
 pub(crate) fn beaches(world: &mut World, gv: &mut GenVars, rng: &mut Rng) {
     let max_x = world.width;
+    // `GenVars.CurrentDungeonGenVars.dungeonSide` — the Reset coin
+    // (`WorldGen.cs:11344`, stored on the `GenVars`).
+    let side_left = gv.dungeon_side_left;
     // The opener (`:14902-14912`).
     let (florida_style, florida_style2) = if rng.chance(4) {
         if rng.chance(2) {
@@ -414,22 +423,28 @@ pub(crate) fn beaches(world: &mut World, gv: &mut GenVars, rng: &mut Rng) {
         if i == 0 {
             // `num3 = Next(220, 260)`, forced to 275 when the dungeon side
             // is at or right of this ocean, then capped at
-            // `leftBeachEnd - 50` (`:14921-14930`).
+            // `leftBeachEnd - 50` (`:14991-15000`).
             let mut num3 = rng.range(OCEAN_WATER_START_MIN, OCEAN_WATER_START_MAX);
-            // The port's dungeon side is fixed `DungeonSide.Right` (the
-            // M5-BIOME stand-in), so the left ocean always takes the forced
-            // length.
-            num3 = OCEAN_WATER_FORCED_JUNGLE_LENGTH;
+            // `:14992`: `dungeonSide >= DungeonSide.Right` — the draw above
+            // is burned either way.
+            if !side_left {
+                num3 = OCEAN_WATER_FORCED_JUNGLE_LENGTH;
+            }
             let num4 = gv.left_beach_end - BEACH_PADDING;
             if num3 > num4 {
                 num3 = num4;
             }
             carve_left(world, gv, num3, florida_style, rng);
         } else {
-            // `num2 = maxTilesX - Next(220, 260)`, the forced branch skipped
-            // (dungeonSide <= Left never holds), then raised to
-            // `rightBeachStart + 50` (`:14981-14994`).
+            // `num2 = maxTilesX - Next(220, 260)`, forced to
+            // `maxTilesX - 275` when the dungeon is at or left of this ocean
+            // (`:15054-15059`), then raised to `rightBeachStart + 50`
+            // (`:15060-15064`).
             let mut num2 = max_x - rng.range(OCEAN_WATER_START_MIN, OCEAN_WATER_START_MAX);
+            // `:15056`: `dungeonSide <= DungeonSide.Left`.
+            if side_left {
+                num2 = max_x - OCEAN_WATER_FORCED_JUNGLE_LENGTH;
+            }
             let num10 = gv.right_beach_start + BEACH_PADDING;
             if num2 < num10 {
                 num2 = num10;
@@ -544,7 +559,7 @@ fn clampf(v: f64, lo: f64, hi: f64) -> f64 {
 }
 
 /// The treasure slot writer — `GenVars.oceanCaveTreasure[numOceanCaveTreasure]`
-/// (`WorldGen.cs:76503-76507`), with the wrap-at-2 counter (`:76454-76457`).
+/// (`WorldGen.cs:77550-77551`), with the wrap-at-2 counter (`:77499-77502`).
 fn record_cave_treasure(gv: &mut GenVars, x: i32, y: i32) {
     let idx = gv.num_ocean_cave_treasure;
     if idx >= MAX_OCEAN_CAVE_TREASURE {
@@ -804,22 +819,23 @@ pub(crate) fn ocean_cave(
 
 /// `Create Ocean Caves` (`WorldGen.cs:15167-15194`): the wrapper — the
 /// per-side dungeon-side gate, the `Next(maxValue)` roll, the anchor scan and
-/// the walker. The port's dungeon side is fixed Right (M5-BIOME), so the
-/// LEFT ocean never runs (vanilla `:15176`'s `i != 0 || dungeonSide < Right`
-/// arm is false) and the RIGHT ocean takes the roll.
+/// the walker. The gate is `(i != 0 || dungeonSide < Right) &&
+/// (i != 1 || dungeonSide > Left)` (`:15250`): the LEFT ocean runs only when
+/// the drawn dungeon side is Left, the RIGHT one only when it is Right.
 pub(crate) fn ocean_caves(
     world: &mut World,
     gv: &mut GenVars,
     layers: &Layers,
     rng: &mut Rng,
 ) {
-    // `maxValue = 3` (remix 2 — no remix seed yet).
+    // `GenVars.CurrentDungeonGenVars.dungeonSide` — the Reset coin.
+    let side_left = gv.dungeon_side_left;
+    // `maxValue = 3` (remix 2).
     for i in 0..2 {
-        let side_ok = if i == 0 {
-            false // dungeonSide < Right never holds (fixed Right)
-        } else {
-            true // dungeonSide > Left always holds (fixed Right)
-        };
+        // `:15250`: `i != 0 || dungeonSide < Right` and
+        // `i != 1 || dungeonSide > Left`. The roll below short-circuits on
+        // the false arm, so a skipped side draws nothing.
+        let side_ok = if i == 0 { side_left } else { !side_left };
         if !side_ok {
             continue;
         }
@@ -856,22 +872,28 @@ pub(crate) fn ocean_caves(
 // --- Remove Water From Sand / Shell Piles / Water Plants ----------------------
 
 /// The sand-family types `RemoveSurfaceWaterAboveSand` clears above
-/// (`WorldGen.cs:16221-16223`): sand 53, sandstone 396, hardened sand 397,
+/// (`WorldGen.cs:16318`): sand 53, sandstone 396, hardened sand 397,
 /// fossil? — 404 DesertFossil, 407 the silt-ish variant, 151 mud.
 const WATER_ABOVE_SAND_TYPES: [u16; 6] = [53, 396, 397, 404, 407, 151];
 /// `WorldGen.beachDistance`'s inland exclusion: the pass runs over
-/// `[400, maxTilesX - 400)` (`WorldGen.cs:16216`) — the oceans are
+/// `[400, maxTilesX - 400)` (`WorldGen.cs:16311`) — the oceans are
 /// deliberately untouched.
 const REMOVE_WATER_MARGIN: i32 = 400;
 
 /// `Remove Water From Sand` / `RemoveSurfaceWaterAboveSand`
-/// (`WorldGen.cs:16211-16242`): the inland sand columns lose the stray water
+/// (`WorldGen.cs:16306-16336`): the inland sand columns lose the stray water
 /// above them (a settling step after the caves) — the oceans (the outer 400
-/// columns per side) are excluded by design. The C# tail mutation
-/// `Main.tileSolid[192] = true` (`:16240`, `TileID.LeafBlock` — the living
-/// leaves become solid during generation) has no port counterpart: the
-/// tile sets are generated statics (`tiledata/`), so the runtime mutation is
-/// deferred to that owner (ANALYSIS "Ocean passes fidelity").
+/// columns per side, `:16311`) are excluded by design. The C# tail mutation
+/// `Main.tileSolid[192] = true` (`:16335`, `TileID.LeafBlock`) has no port
+/// counterpart: the tile sets are generated statics (`tiledata/`), so the
+/// runtime mutation belongs to that owner. Full C# lifecycle (a01-s42-5):
+/// `false` at the end of Living Trees (`:15800`), `true` here (`:16335`),
+/// `false` at the end of Smooth World (`:16708`), `true` at the end of Piles
+/// (`:19609`). Because the port runs Living Trees AFTER this pass (pinned
+/// deviation, `pipeline.rs`), no 192 tile exists during the `:16335-:16708`
+/// true-window, so the only port-side effect is that the post-living-tree
+/// tail (QuickCleanup, SpreadingGrass, ... read `tiledata::TILE_SOLID`) must
+/// see 192 as NON-solid, which the static table cannot express.
 pub(crate) fn remove_water_from_sand(world: &mut World, world_surface: f64) {
     let (max_x, max_y) = (world.width, world.height);
     let surface = world_surface as i32;
@@ -1677,7 +1699,7 @@ pub(crate) fn place_lily_pad(
 /// sand 53 only inland, the hardmode soils 199/234/662 → 54, 23/112/661 →
 /// 72, the mushroom 70 → 90), the top-slope flatten roll. Returns the
 /// stalk's base cell or the (-1, -1) sentinel.
-fn place_cat_tail(world: &mut World, x: i32, j: i32, rng: &mut Rng) -> (i32, i32) {
+pub(crate) fn place_cat_tail(world: &mut World, x: i32, j: i32, rng: &mut Rng) -> (i32, i32) {
     let fail = (-1, -1);
     let (max_x, max_y) = (world.width, world.height);
     // `:58637`: the entry gate (the 71 exemption).
@@ -1785,7 +1807,7 @@ fn place_cat_tail(world: &mut World, x: i32, j: i32, rng: &mut Rng) -> (i32, i32
 /// (90 → 108 / 126..162 with the 180..216 partner). The `KillTile` arm
 /// rides the generation-time strip (`kill_tile_gen` — the seaweed arm's
 /// precedent); the `SquareTileFrame` calls defer to the framing pass.
-fn grow_cat_tail_gen(world: &mut World, x: i32, j: i32, rng: &mut Rng) {
+pub(crate) fn grow_cat_tail_gen(world: &mut World, x: i32, j: i32, rng: &mut Rng) {
     let max_y = world.height - 50;
     // `:58980-58983`: up through the liquid.
     let mut num = j;
@@ -2886,21 +2908,50 @@ pub(crate) fn cactus_palm_trees_and_coral(
                         continue;
                     }
                     if flag {
-                        // The middle zone: the 50/25/25 water box.
-                        let mut sum = 0u32;
-                        for k in (num14 - CACTUS_WATER_WIDTH)..(num14 + CACTUS_WATER_WIDTH) {
-                            for l in (num15 - CACTUS_WATER_HEIGHT)..(num15 + CACTUS_WATER_HEIGHT) {
-                                if k >= 0 && l >= 0 && k < max_x && l < max_y {
-                                    sum += world.tiles[world.index(k, l)].liquid as u32;
+                        // The middle zone (`:21586-21652`): the remix arm
+                        // branches above/below the surface (palm first, then
+                        // the `Next(3)` cactus miss), the classic arm keeps
+                        // the 50/25/25 water box only.
+                        if remix && (num15 as f64) > layers.world_surface {
+                            // `:21590-21601`: the 53/53 sand pair unlocks
+                            // the palm; the cactus follows only on the
+                            // `Next(3)` miss AND an empty cell above.
+                            let here = world.index(num14, num15);
+                            let sand_pair = solid_tile(&world.tiles[here])
+                                && world
+                                    .tile(num14, num15 + 1)
+                                    .is_some_and(|t| t.active() && t.kind == TILE_SAND)
+                                && world
+                                    .tile(num14, num15 + 2)
+                                    .is_some_and(|t| t.active() && t.kind == TILE_SAND);
+                            if sand_pair {
+                                try_growing_palm(world, num14, num15, rng);
+                                if !world
+                                    .tile(num14, num15 - 1)
+                                    .is_some_and(|t| t.active())
+                                    && rng.chance(3)
+                                {
+                                    plant_cactus(world, num14, num15, rng);
                                 }
                             }
-                        }
-                        if sum / 255 > CACTUS_WATER_LIMIT as u32 {
-                            if rng.chance(4) {
-                                try_growing_palm(world, num14, num15, rng);
-                            }
                         } else {
-                            plant_cactus(world, num14, num15, rng);
+                            // `:21602-21624` (remix, at/below the surface)
+                            // and `:21626-21651` (classic): the water box.
+                            let mut sum = 0u32;
+                            for k in (num14 - CACTUS_WATER_WIDTH)..(num14 + CACTUS_WATER_WIDTH) {
+                                for l in (num15 - CACTUS_WATER_HEIGHT)..(num15 + CACTUS_WATER_HEIGHT) {
+                                    if k >= 0 && l >= 0 && k < max_x && l < max_y {
+                                        sum += world.tiles[world.index(k, l)].liquid as u32;
+                                    }
+                                }
+                            }
+                            if sum / 255 > CACTUS_WATER_LIMIT as u32 {
+                                if rng.chance(4) {
+                                    try_growing_palm(world, num14, num15, rng);
+                                }
+                            } else {
+                                plant_cactus(world, num14, num15, rng);
+                            }
                         }
                     } else {
                         // The beach zones (`:21476-21492`).
@@ -3063,11 +3114,13 @@ mod tests {
                 let is_mid = j == (num4 + num5) / 2;
                 if is_mid && rep.chance(6) {
                     let n = gv.num_pyr;
-                    if (n as usize) < gv.pyr_x.len() {
-                        gv.pyr_x[n as usize] = j;
-                        gv.pyr_y[n as usize] = k;
-                        gv.num_pyr = n + 1;
+                    if (n as usize) >= gv.pyr_x.len() {
+                        gv.pyr_x.resize(n as usize + 4, 0);
+                        gv.pyr_y.resize(n as usize + 4, 0);
                     }
+                    gv.pyr_x[n as usize] = j;
+                    gv.pyr_y[n as usize] = k;
+                    gv.num_pyr = n + 1;
                 }
                 let mut num7 = num6;
                 if j - num4 < num7 {
@@ -3255,13 +3308,14 @@ mod tests {
         }
     }
 
-    /// DW-3.1: the wrapper's dungeon-side gate — the port's dungeon side is
-    /// fixed Right, so only the RIGHT ocean takes the `Next(3)` roll (the
-    /// left side is skipped before any draw, per the C# short-circuit
-    /// `i != 0 || dungeonSide < Right`, `WorldGen.cs:15176`). The wrapper is
-    /// pinned as a composition: replaying the right-side roll + anchor on an
-    /// independent Rng must reproduce the wrapper's world exactly — a
-    /// left-side run would consume its own roll and diverge.
+    /// DW-3.1: the wrapper's dungeon-side gate — the default `GenVars` coin
+    /// is Right (`dungeon_side_left == false`), so only the RIGHT ocean takes
+    /// the `Next(3)` roll (the left side is skipped before any draw, per the
+    /// C# short-circuit `i != 0 || dungeonSide < Right`, `WorldGen.cs:15250`).
+    /// The wrapper is pinned as a composition: replaying the right-side roll
+    /// + anchor on an independent Rng must reproduce the wrapper's world
+    /// exactly — a left-side run would consume its own roll and diverge. The
+    /// drawn Left coin flips the gate (the second half).
     #[test]
     fn ocean_caves_gates_on_the_dungeon_side() {
         for seed in 0..16u64 {
@@ -3293,6 +3347,20 @@ mod tests {
             assert_eq!(gva.ocean_cave_treasure, gvb.ocean_cave_treasure);
             assert_eq!(gva.num_ocean_cave_treasure, gvb.num_ocean_cave_treasure);
         }
+        // The drawn Left coin flips the gate: the LEFT ocean takes the roll
+        // (and the right side is skipped), so some seed carves.
+        let mut left_carved = false;
+        for seed in 0..16u64 {
+            let mut lw = cave_world(600, 300, 60);
+            let mut lgv = GenVars::default();
+            lgv.dungeon_side_left = true;
+            ocean_caves(&mut lw, &mut lgv, &cave_layers(), &mut Rng(seed));
+            if lw.tiles.iter().any(|t| t.kind == OCEAN_CAVE_CARVED) {
+                left_carved = true;
+                break;
+            }
+        }
+        assert!(left_carved, "the Left coin carves the left ocean");
     }
 
     /// DW-3.1b: the `WorldGen.cs:15178` chance gate's drunk arm —
@@ -3417,12 +3485,24 @@ mod tests {
         assert_ne!(gv.ocean_cave_treasure[0], before);
     }
 
-    /// DW-3.3: the walker's draw chain replays on an independent Rng over a
-    /// mirrored world — the `NextDouble` direction/budget/jitter order and
-    /// the per-step clamps are the pin.
+    /// DW-3.3: the walker's self-determinism pin — the same seed carves the
+    /// same world, a different seed carves a different one, and the carve
+    /// really happens. This is the honest scope of the test: the walker's
+    /// draw ledger (`WorldGen.cs:77507-77520`: the direction `NextDouble`,
+    /// the `NextDouble` for `val2.Y`, then `Next(17,25)`/`Next(600,800)`; the
+    /// per-step `NextDouble` jitter/budget chain at `:77540-77547`; the
+    /// per-cell `Next(3)` at `:77663`/`:77668`) is NOT transcribed, because
+    /// any value-level pin needs a recorded oracle from the C# `genRand`
+    /// stream, which only a cargo run against the decompile could produce.
+    /// The structural prefix above is what a future oracle should compare.
     #[test]
     fn ocean_cave_draw_ledger() {
         let (w, h, i0, j0) = (600i32, 300i32, 520i32, 70i32);
+        let pristine: Vec<(u16, u8)> = cave_world(w, h, 60)
+            .tiles
+            .iter()
+            .map(|t| (t.kind, t.flags))
+            .collect();
         let run = |seed: u64| -> (Vec<(u16, u8)>, Vec<(i32, i32)>) {
             let mut world = cave_world(w, h, 60);
             let mut gv = GenVars::default();
@@ -3438,6 +3518,16 @@ mod tests {
         let (kb, tb) = run(0x5EED);
         assert_eq!(ka, kb, "the same seed carves identical worlds");
         assert_eq!(ta, tb);
+        // The walker actually carved (it starts inside the sand floor).
+        assert_ne!(ka, pristine, "the walker carves the sand floor");
+        // `record_cave_treasure` writes `GenVars.oceanCaveTreasure` pairs
+        // (`WorldGen.cs:77550-77551`): both stay inside the world.
+        for (x, y) in &ta {
+            assert!(
+                (0..w).contains(x) && (0..h).contains(y),
+                "the treasure ledger stays in the world"
+            );
+        }
         // A different seed carves a different world (the chain is live).
         let (kc, _) = run(0x5EED + 1);
         assert_ne!(ka, kc, "the chain consumes its stream");

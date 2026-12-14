@@ -18,9 +18,12 @@
 //! * `:27628-27629` — damage/defense reset to the `defDamage`/
 //!   `defDefense` rows every tick (the port's `*_override = None`),
 //! * `:27630-27633` — `ai[3] != 0` marks the Mech Queen
-//!   (`NPC.mechQueen = whoAmI`); the port has no Mech Queen, the
-//!   `IsMechQueenUp` rows are constant-false (the style30 module's
-//!   shared anchor seam) — documented fold,
+//!   (`NPC.mechQueen = whoAmI`). The port has the flag: the Mechdusa
+//!   spawner writes `ai[3] = <its slot>` (`world_sim/npcs.rs`'s
+//!   `spawn_mech_queen`, `NPC.cs:19800`/`:80672`) and the `FindFrame`
+//!   rows already branch on it (`npc.rs:19758`). `IsMechQueenUp`
+//!   (`:6899-6914`) is "the registered 127 is alive" — the head itself —
+//!   so the step reads `let queen = npc.ai[3] != 0.0` and runs its arms,
 //! * `:27634` — `reflectsProjectiles = false`: no port field, skip,
 //! * `:27635-27660` — the one-shot init: `ai[0] == 0 && netMode != 1`
 //!   → `TargetClosest`, `ai[0] = 1`, the four `NewNPC` limbs at
@@ -35,21 +38,27 @@
 //! * `:27672-27676` — `IsItDay()` and not already 2/3 → the rage
 //!   (`ai[1] = 2`); the `SoundEngine.PlaySound(15)` is the sound skip,
 //! * phase 0 (`:27677-27759`) — the hover: `ai[2]++`, at ≥ 600 reset
-//!   + phase 1 + `TargetClosest` + `netUpdate`; the rotation is
-//!   `velocity.X / 15f` (the Mech-Queen AngleLerp folds out); the
-//!   0.1/2/0.1/8 classic bands (expert 0.03/4/0.07/9.5), the Y band
+//!   + phase 1 + `TargetClosest` + `netUpdate`; the rotation is the
+//!   queen's `AngleLerp(vx/15·0.5, 0.75)` or the plain `velocity.X /
+//!   15f`; the 0.1/2/0.1/8 classic bands (expert 0.03/4/0.07/9.5), the
+//!   queen's `−450·side` X offset + 300/350 Y bands, the Y band
 //!   compares TOP edges against `player.Y − 200/− 500`, the X band
-//!   CENTRES ±100; both damp 0.98 against the motion only,
+//!   CENTRES ±100 (+ the offset); both damp 0.98 against the motion
+//!   only,
 //! * phase 1 (`:27760-27856`) — the charge: defense/damage ×2,
-//!   `ai[2]++`, at ≥ 400 back to hover; `rotation += direction·0.3`;
-//!   the straight-at-the-player speed 2 classic / 6 expert with the
-//!   > 150 ×1.05 then nine > 200..600 ×1.1 ramps; the distance floors
-//!   at 1 (`num485 <= 0`),
-//! * phase 2 (`:27857-27892`) — the day rage: 9999/9999, the same
-//!   spin, the `10 + d/100` speed clamped 8..32,
-//! * phase 3 (`:27926-27938`) — `EncourageDespawn(500)`, `vy += 0.1`,
-//!   the negative-vy ×0.95 and the vx ×0.95 (NO fall cap — the
-//!   Mech-Queen branch's 13 cap folds out with the queen),
+//!   `ai[2]++`, at ≥ 400 back to hover; the queen's `AngleLerp` or
+//!   `rotation += direction·0.3`; the straight-at-the-player speed 2
+//!   classic / 6 expert with the > 150 ×1.05 then nine > 200..600 ×1.1
+//!   ramps, the queen's ×0.6/0.75 + the near-player `SafeNormalize`
+//!   clamp; the distance floors at 1 (`num485 <= 0`),
+//! * phase 2 (`:27857-27892`) — the day rage: 9999/9999, the queen's
+//!   `AngleLerp` or the same spin, the `10 + d/100` speed clamped
+//!   8..32,
+//! * phase 3 (`:27926-27938`/`:28098-28139`) — the queen's
+//!   `EncourageDespawn(5)` hand-off (its 125/126/134 sibling scan is the
+//!   documented stand-in below) or `EncourageDespawn(500)`, `vy += 0.1`,
+//!   the negative-vy ×0.95 and the vx ×0.95, plus the queen's `vy` 13
+//!   cap,
 //! * any other phase (`:27893-27897`) — the early `return`.
 //!
 //! RNG by construction: the C# block (`NPC.cs:27626-27942`) draws NO
@@ -57,6 +66,17 @@
 //! getGood-gated draw are sound/constant-off skips), so the step
 //! takes no stream parameter — the witness pins the caller's stream
 //! untouched.
+//!
+//! Deliberate stand-ins (two sibling reads the pure fn cannot make):
+//! * `NPC.npcsFoundForCheckActive[135]` (`:28039` — the charge speed's
+//!   ×0.6/0.75 pick): the sim stamps no check-active carrier into `Npc`
+//!   for 135, so the step takes the no-Destroyer-body 0.75 (the style30
+//!   module's `destroyer_body_active: false` stand-in).
+//! * the queen phase-3 hand-off (`:28100-28118`): the two
+//!   `FindFirstNPC(125/126)` `EncourageDespawn(5)` calls, the
+//!   `AnyNPCs(125/126)` gate and the `FindFirstNPC(134).Transform(136)`
+//!   need the NPC list; the step runs the drift + the 13 cap and leaves
+//!   the hand-off to the sim (the `Style31Env` twin-list precedent).
 //!
 //! The arm does NOT integrate: the head is noGravity/noTileCollide
 //! (`SetDefaults :10566-10567`), so `UpdateNPC` owns the raw
@@ -93,8 +113,10 @@ pub fn style32_step(npc: &mut Npc, world: &World, players: &[TargetCandidate], e
     // `:27628-27629` — `damage = defDamage; defense = defDefense`.
     npc.damage_override = None;
     npc.defense_override = None;
-    // `:27630-27634` — the Mech Queen mark + `reflectsProjectiles`
-    // have no port fields (the documented fold above).
+    // `:27630-27634` — the Mech Queen mark (`ai[3] != 0` → `mechQueen =
+    // whoAmI`; the spawner writes it, `spawn_mech_queen`) and the
+    // `reflectsProjectiles = false` write (no port field, skip).
+    let queen = npc.ai[3] != 0.0;
     // `:27635-27660` — the one-shot limb-spawn init.
     if npc.ai[0] == 0.0 && env.net_mode != 1 {
         target_closest(npc, world, players, true, 32, env.ticker);
@@ -122,7 +144,11 @@ pub fn style32_step(npc: &mut Npc, world: &World, players: &[TargetCandidate], e
         }
     }
     // `:27672-27676` — the day-time rage (the PlaySound(15) skip).
-    if world.day_time && npc.ai[1] != 3.0 && npc.ai[1] != 2.0 {
+    // The gate is `Main.IsItDay()` (`Main.cs:64539-64546`): a Remix
+    // world always reports night (`if (remixWorld) return false;`
+    // before `return dayTime;`) — the style30 seam's same fold.
+    let is_day = !world.seeds.contains(tr_core::seeds::SeedFlags::REMIX) && world.day_time;
+    if is_day && npc.ai[1] != 3.0 && npc.ai[1] != 2.0 {
         npc.ai[1] = 2.0;
     }
     // The phase reads all use the same inactive-dummy fallback: the
@@ -143,12 +169,24 @@ pub fn style32_step(npc: &mut Npc, world: &World, players: &[TargetCandidate], e
             target_closest(npc, world, players, true, 32, env.ticker);
             npc.net_update = true;
         }
-        // `:27686-27693` — the rotation (the queen AngleLerp folds out).
-        npc.rotation = npc.vx / 15.0;
-        // `:27694-27714` — the band constants (the queen's 300/350 +
-        // the ±450 offset fold out with `IsMechQueenUp` false).
+        // `:27686-27693` — the rotation: the queen eases into half its
+        // drift through `AngleLerp`, the plain arm holds `vx/15`.
+        if queen {
+            npc.rotation = crate::npc::angle_lerp(npc.rotation, npc.vx / 15.0 * 0.5, 0.75);
+        } else {
+            npc.rotation = npc.vx / 15.0;
+        }
+        // `:27694-27714` — the band constants; the queen adds the `num515`
+        // X offset and the 300/350 Y bands.
         let (mut num475, mut num476, mut num477, mut num478) = (0.1f32, 2.0f32, 0.1f32, 8.0f32);
-        let (num479, num480) = (200.0f32, 500.0f32);
+        let (mut num479, mut num480) = (200.0f32, 500.0f32);
+        let mut num515 = 0.0f32;
+        let num516 = if pcx < cx { -1.0f32 } else { 1.0f32 };
+        if queen {
+            num515 = -450.0 * num516;
+            num479 = 300.0;
+            num480 = 350.0;
+        }
         if env.expert {
             num475 = 0.03;
             num476 = 4.0;
@@ -174,9 +212,9 @@ pub fn style32_step(npc: &mut Npc, world: &World, players: &[TargetCandidate], e
                 npc.vy = -num476;
             }
         }
-        // `:27738-27759` — the X band: CENTRES ±100 (the queen's
-        // num481 offset is 0).
-        if cx > pcx + 100.0 {
+        // `:27738-27759` — the X band: CENTRES ±100 plus the queen's
+        // `num515` offset (0 without it).
+        if cx > pcx + 100.0 + num515 {
             if npc.vx > 0.0 {
                 npc.vx *= 0.98;
             }
@@ -185,7 +223,7 @@ pub fn style32_step(npc: &mut Npc, world: &World, players: &[TargetCandidate], e
                 npc.vx = num478;
             }
         }
-        if cx < pcx - 100.0 {
+        if cx < pcx - 100.0 + num515 {
             if npc.vx < 0.0 {
                 npc.vx *= 0.98;
             }
@@ -205,8 +243,13 @@ pub fn style32_step(npc: &mut Npc, world: &World, players: &[TargetCandidate], e
             npc.ai[2] = 0.0;
             npc.ai[1] = 0.0;
         }
-        // `:27773-27780` — the roll (the queen AngleLerp folds out).
-        npc.rotation += npc.facing as f32 * 0.3;
+        // `:27773-27780` — the roll: the queen's AngleLerp or the plain
+        // `direction·0.3` spin.
+        if queen {
+            npc.rotation = crate::npc::angle_lerp(npc.rotation, npc.vx / 15.0 * 0.5, 0.75);
+        } else {
+            npc.rotation += npc.facing as f32 * 0.3;
+        }
         // `:27781-27793` — the aim with the <= 0 distance floor.
         let num483 = pcx - cx;
         let num484 = pcy - cy;
@@ -229,17 +272,44 @@ pub fn style32_step(npc: &mut Npc, world: &World, players: &[TargetCandidate], e
                 }
             }
         }
-        // `:27839-27845` — the queen's ×0.6/0.75 + the near-player
-        // SafeNormalize clamp fold out (`IsMechQueenUp` false).
+        // `:27839-27845` — the queen's ×0.6/0.75 (the 0.75 stand-in: no
+        // check-active 135 carrier, the style30 seam's `false`) and the
+        // near-player `SafeNormalize` clamp.
+        if queen {
+            num486 *= 0.75;
+        }
         let k = num486 / num485;
         npc.vx = num483 * k;
         npc.vy = num484 * k;
+        if queen {
+            // `:28047-28055` — `num522 = Distance(Center, player.Center)`
+            // (the `< 0.1` zero floor), then the clamp when it is under
+            // the speed: `velocity = SafeNormalize(velocity) * num522`.
+            let mut num522 = (num483 * num483 + num484 * num484).sqrt();
+            if num522 < 0.1 {
+                num522 = 0.0;
+            }
+            if num522 < num486 {
+                let len = (npc.vx * npc.vx + npc.vy * npc.vy).sqrt();
+                if len > 0.0 {
+                    npc.vx = npc.vx / len * num522;
+                    npc.vy = npc.vy / len * num522;
+                } else {
+                    npc.vx = 0.0;
+                    npc.vy = 0.0;
+                }
+            }
+        }
     } else if npc.ai[1] == 2.0 {
         // `:27858-27859` — the rage rows.
         npc.damage_override = Some(9999);
         npc.defense_override = Some(9999);
-        // `:27860-27867` — the same roll.
-        npc.rotation += npc.facing as f32 * 0.3;
+        // `:27860-27867` — the same roll (queen AngleLerp / plain spin).
+        if queen {
+            npc.rotation = crate::npc::angle_lerp(npc.rotation, npc.vx / 15.0 * 0.5, 0.75);
+        } else {
+            npc.rotation += npc.facing as f32 * 0.3;
+        }
         // `:27868-27891` — the 8..32 distance-ramped chase.
         let num488 = pcx - cx;
         let num489 = pcy - cy;
@@ -258,14 +328,30 @@ pub fn style32_step(npc: &mut Npc, world: &World, players: &[TargetCandidate], e
         npc.vx = num488 * k;
         npc.vy = num489 * k;
     } else if npc.ai[1] == 3.0 {
-        // `:27926-27938` — the despawn drift (the queen's twin/
-        // destroyer hand-offs + the 13 cap fold out).
-        npc.encourage_despawn(500);
-        npc.vy += 0.1;
-        if npc.vy < 0.0 {
-            npc.vy *= 0.95;
+        // `:27926-27938`/`:28098-28139` — the despawn drift: the queen's
+        // hand-off (125/126/134 sibling scan — the documented stand-in
+        // above) or the plain `EncourageDespawn(500)`.
+        if queen {
+            // `:28117`'s self hand-off runs only once no 125/126 lives;
+            // the pure fn cannot see its siblings, so it stays with the
+            // sim (the drift + the cap below are faithful either way).
+            npc.vy += 0.1;
+            if npc.vy < 0.0 {
+                npc.vy *= 0.95;
+            }
+            npc.vx *= 0.95;
+            // `:28125-28128` — the queen's fall cap.
+            if npc.vy > 13.0 {
+                npc.vy = 13.0;
+            }
+        } else {
+            npc.encourage_despawn(500);
+            npc.vy += 0.1;
+            if npc.vy < 0.0 {
+                npc.vy *= 0.95;
+            }
+            npc.vx *= 0.95;
         }
-        npc.vx *= 0.95;
     } else {
         // `:27893-27897` — `if (this.ai[1] != 3f) return;` — no other
         // phase writes anything (the integration is the caller's).
@@ -370,6 +456,20 @@ mod tests {
         n3.ai[1] = 3.0;
         style32_step(&mut n3, &w, &p, &env());
         assert_eq!(n3.ai[1], 3.0, "the despawn phase holds");
+    }
+
+    /// `Main.cs:64539-64546` — `Main.IsItDay()` returns false on a Remix
+    /// world before it ever reads `dayTime`, so the `:27669` rage never
+    /// fires there even at noon.
+    #[test]
+    fn a_remix_world_never_rages_at_day() {
+        let mut w = air();
+        w.day_time = true;
+        w.seeds = tr_core::seeds::SeedFlags::from(tr_core::seeds::SeedFlags::REMIX);
+        let p = [cand(1500.0, 1500.0)];
+        let mut n = head();
+        style32_step(&mut n, &w, &p, &env());
+        assert_eq!(n.ai[1], 0.0, "remixWorld short-circuits IsItDay()");
     }
 
     /// `:27678-27685` — the 600th hover tick arms the charge, resets
@@ -515,6 +615,62 @@ mod tests {
         n2.vy = 20.0;
         style32_step(&mut n2, &w, &p, &env());
         assert_eq!(n2.vy, 20.1, "no cap outside the queen branch");
+    }
+
+    /// `:27884-27905` — the queen's hover arms: the `AngleLerp` rotation
+    /// (`vx/15·0.5` eased 0.75) and the `−450·side` X offset (the band
+    /// shifts to `pcx ± 100 − 450` for a right-side player).
+    #[test]
+    fn the_queen_hover_lerps_the_rotation_and_offsets_the_band() {
+        let w = air();
+        // Player centre 2440 (right of the head): side = +1 → the band is
+        // [1890, 2090], so the 2040-centred head sits in the dead band.
+        let p = [cand(2430.0, 1300.0)];
+        let mut n = head();
+        n.ai[3] = 1.0; // the mechQueen registration
+        n.vx = 15.0;
+        style32_step(&mut n, &w, &p, &env());
+        // angle_lerp(0, 15/15*0.5, 0.75) = 0.5 * 0.75.
+        assert!((n.rotation - 0.375).abs() < 1e-6, "{}", n.rotation);
+        assert_eq!(n.vx, 15.0, "the offset band holds the head");
+        // A player centre at 1890 (LEFT of the head) sets side = −1, so
+        // the band moves to `pcx ± 100 + 450` = [2240, 2440]: the head at
+        // 2040 is under it → pushed right, while the plain band
+        // (`pcx ± 100`) pushes it LEFT.
+        let p2 = [cand(1880.0, 1300.0)];
+        let mut n2 = head();
+        n2.ai[3] = 1.0;
+        n2.vx = 0.0;
+        style32_step(&mut n2, &w, &p2, &env());
+        assert!((n2.vx - 0.1).abs() < 1e-6, "the +num477 step ({})", n2.vx);
+        let mut n3 = head(); // no queen
+        n3.vx = 0.0;
+        style32_step(&mut n3, &w, &p2, &env());
+        assert!((n3.vx + 0.1).abs() < 1e-6, "the plain band pushes left");
+    }
+
+    /// `:28037-28056`/`:28125-28128` — the queen's charge ×0.75 and the
+    /// vy 13 cap in phase 3 (and the plain 500 drift stays outside it).
+    #[test]
+    fn the_queen_charge_scales_and_the_despawn_caps_13() {
+        let w = air();
+        let p = [cand(2300.0, 1000.0)]; // straight right of the head
+        let mut n = head();
+        n.ai[1] = 1.0;
+        n.ai[3] = 1.0;
+        style32_step(&mut n, &w, &p, &env());
+        let d = (270.0f32 * 270.0 + 30.0 * 30.0).sqrt();
+        assert!((n.vx - 270.0 * 1.5 / d).abs() < 1e-4, "{}", n.vx);
+        // Phase 3: the queen's cap; no EncourageDespawn(500) either.
+        let mut n2 = head();
+        n2.ai[1] = 3.0;
+        n2.ai[3] = 1.0;
+        n2.vx = 10.0;
+        n2.vy = 20.0;
+        style32_step(&mut n2, &w, &p, &env());
+        assert_eq!(n2.vy, 13.0, "the queen fall cap (:28125)");
+        assert!((n2.vx - 9.5).abs() < 1e-5, "the vx damp");
+        assert_ne!(n2.despawn_timer, 5, "the hand-off is the sim's");
     }
 
     /// `:27893-27897` — an unknown phase returns with no writes.

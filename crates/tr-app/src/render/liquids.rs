@@ -227,6 +227,9 @@ pub(crate) fn draw_liquids(
                 let v = (ys[j] + ys[j + 1]) as f32 * 0.5 / d.src_h as f32;
                 let col = bilerp_corners(corners, u, v);
                 let tint = style.shade(col, d.x, d.y, anim_time);
+                // `vertices.*Color *= num` (`LiquidRenderer.cs:668-671`) scales
+                // all four channels, so the premultiplied rgb is `tint * alpha`
+                // (`a16-lq1-1`).
                 r.push_sprite(
                     [
                         d.x as f32 * TILE_PX + d.offset_x + xs[i] as f32,
@@ -242,7 +245,12 @@ pub(crate) fn draw_liquids(
                         d.src_w as f32,
                         d.src_h as f32,
                     ),
-                    [tint[0].min(1.0), tint[1].min(1.0), tint[2].min(1.0), alpha],
+                    [
+                        tint[0].min(1.0) * alpha,
+                        tint[1].min(1.0) * alpha,
+                        tint[2].min(1.0) * alpha,
+                        alpha,
+                    ],
                 );
                 quads += 1;
             }
@@ -260,10 +268,11 @@ pub(crate) fn draw_liquids(
 /// rainbow `GetShimmerGlitterColor` per corner.
 ///
 /// The original tile batch is premultiplied and the glitter colour carries
-/// alpha 0, i.e. the sparkle is an additive term. This renderer blends
-/// non-premultiplied, so each quad encodes the premultiplied colour as
-/// `rgb/max(r,g,b)` with `alpha = max(r,g,b)` — the same source contribution
-/// with a slightly dimmed backdrop under the sparkle (documented deviation).
+/// alpha 0 (`LiquidRenderer.cs:770`), i.e. the sparkle is a pure additive
+/// term: under the port's premultiplied `One, OneMinusSrcAlpha` pipeline a
+/// zero-alpha quad contributes exactly `tex * rgb` and leaves the backdrop
+/// untouched, so the sparkle pushes the raw glitter rgb with alpha 0
+/// (`a16-lq1-2`).
 ///
 /// `Main.DrawTileInWater` (the tile-518 submerged redraw) covers every
 /// visible shimmer cell too (`LiquidRenderer.cs:707`); it is emitted by
@@ -338,7 +347,9 @@ pub(crate) fn draw_shimmer(
         // the sparkle by the extra 0.75 (W4-g76).
         let glitter: [[f32; 3]; 4] = [[d.x, d.y], [d.x + 1, d.y], [d.x, d.y + 1], [d.x + 1, d.y + 1]]
             .map(|[cx, cy]| shimmer_glitter_corner(flag, cx, cy, tve, d.opacity));
-        quads += push_split_premultiplied(r, suv, d, &glitter);
+        // Additive term: the raw glitter rgb with a zero quad alpha
+        // (`LiquidRenderer.cs:770` — `color.A = 0`; `a16-lq1-2`).
+        quads += push_split(r, suv, d, &glitter, 0.0);
     }
     quads
 }
@@ -488,32 +499,6 @@ fn push_split(
     quads
 }
 
-/// [`push_split`] for the premultiplied glitter colour: encode each corner as
-/// `rgb/max(r,g,b)` with `alpha = max(r,g,b)` (see [`draw_shimmer`]).
-fn push_split_premultiplied(
-    r: &mut SpriteRenderer,
-    uv: [f32; 4],
-    d: &tr_core::liquid_draw::LiquidDraw,
-    corners: &[[f32; 3]; 4],
-) -> u32 {
-    let max = |c: [f32; 3]| c[0].max(c[1]).max(c[2]);
-    let alpha = corners.iter().map(|c| max(*c)).fold(0.0f32, f32::max);
-    let encoded: [[f32; 3]; 4] = corners
-        .iter()
-        .map(|c| {
-            let m = max(*c);
-            if m <= 0.0 {
-                [0.0; 3]
-            } else {
-                [c[0] / m, c[1] / m, c[2] / m]
-            }
-        })
-        .collect::<Vec<_>>()
-        .try_into()
-        .expect("four corners");
-    push_split(r, uv, d, &encoded, alpha)
-}
-
 /// `LiquidRenderer.GetShimmerFrame` (`LiquidRenderer.cs:782-792`): the sparkle
 /// strip's frame for a cell, a 16-frame cycle along the same diagonal wave.
 /// The phase `(wx + wy/6)/10` is computed in f32, then `timeForVisualEffects /
@@ -614,8 +599,10 @@ pub(crate) fn water_mask_rects(draws: &[tr_core::liquid_draw::LiquidDraw]) -> Ve
 /// `tileCache.inActive()` term was MISSING — an actuated block stands in
 /// liquid like air, so the behind-mask never draws for it (the C# refuses
 /// before the neighbour-liquid scan). The C#'s half-brick +
-/// `waterfallManager.CheckForWaterfall` clause stays a recorded deviation
-/// (the port has no waterfall probe here). `DebugOptions.hideWater`
+/// `waterfallManager.CheckForWaterfall` clause is the other refusal arm: it
+/// lives in [`liquid_behind_spout_refused`] (below) and is called from
+/// `draw_tile_liquid_behind` before the neighbour-liquid scan (liquids.rs:811),
+/// so it is ported, not a deviation. `DebugOptions.hideWater`
 /// (`TileDrawing.cs:3858`) is the `debug_options::hide_water()` gate below;
 /// `TR_NO_LIQBEHIND` is the port-only A/B pin.
 fn liquid_behind_refused(tile: &tr_core::tile::Tile, blocks_behind: bool) -> bool {
@@ -638,8 +625,9 @@ fn liquid_behind_refused(tile: &tr_core::tile::Tile, blocks_behind: bool) -> boo
 /// sparkle at `sourceRect.Y += 42` with `SetShimmerVertexColors_Sparkle(top:
 /// true)` (`:725-736`): `GetShimmerGlitterColor` per corner × opacity, and
 /// `top: true` pins the glitter opacity at 0.5 (`:768-770`). The glitter
-/// colour carries alpha 0 (additive); the premultiplied encoding matches
-/// [`draw_shimmer`]'s documented deviation. Distinct from the g76 liquid-
+/// colour carries alpha 0 (`LiquidRenderer.cs:770`), i.e. a pure additive
+/// term: the sparkle pushes the raw rgb with a zero quad alpha (see
+/// [`draw_shimmer`], `a16-lq1-2`). Distinct from the g76 liquid-
 /// surface lane — the falls sample the wave at the walked CELL, not the
 /// liquid record.
 pub(crate) fn draw_shimmer_fall(
@@ -684,19 +672,10 @@ pub(crate) fn draw_shimmer_fall(
         let o = 0.5 * d.opacity;
         [g[0] * o, g[1] * o, g[2] * o]
     });
-    // The additive encoding of `push_split_premultiplied`: rgb/max per corner,
-    // one quad alpha = the brightest corner.
-    let max = |c: [f32; 3]| c[0].max(c[1]).max(c[2]);
-    let alpha = glitter.iter().map(|c| max(*c)).fold(0.0f32, f32::max);
-    let encoded: [[f32; 3]; 4] = glitter.map(|c| {
-        let m = max(c);
-        if m <= 0.0 {
-            [0.0; 3]
-        } else {
-            [c[0] / m, c[1] / m, c[2] / m]
-        }
-    });
-    quads += push_waterfall_split(r, suv, d, &encoded, alpha);
+    // The glitter colour carries alpha 0 (`LiquidRenderer.cs:770`): the raw
+    // rgb with a zero quad alpha is the exact additive term under the
+    // premultiplied `One, OneMinusSrcAlpha` pipeline (`a16-lq1-2`).
+    quads += push_waterfall_split(r, suv, d, &glitter, 0.0);
     quads
 }
 
@@ -750,8 +729,8 @@ fn push_waterfall_split(
 /// so the fall reads clean. `num3`/`num` are the LEFT/RIGHT neighbours'
 /// liquid with the type-379 (bubble) exclusion (`:3835-3844`). The
 /// `inActive()` half of the same refusal line is owned by the g80 actuator
-/// lane (`liquid_behind_refused`, af6cd44f — that commit explicitly leaves
-/// THIS clause as a recorded deviation); the two halves compose by OR.
+/// lane (`liquid_behind_refused`, af6cd44f); the two halves compose by OR
+/// (`draw_tile_liquid_behind` calls both, liquids.rs:792/:811).
 fn liquid_behind_spout_refused(
     tile: &tr_core::tile::Tile,
     left: &tr_core::tile::Tile,
@@ -764,6 +743,15 @@ fn liquid_behind_spout_refused(
     let num3 = if left.kind != 379 { left.liquid as i32 } else { 0 };
     let num = if right.kind != 379 { right.liquid as i32 } else { 0 };
     tile.half_brick() && (num3 > 160 || num > 160) && waterfall.check_for_waterfall(tx, ty)
+}
+
+/// Bilinear of four scalar corner weights, the same order as
+/// [`crate::render::tiles::bilerp_corners`] (the per-corner alpha of an
+/// XNA vertex colour, `a16-lq1-3`).
+fn bilerp_scalar(c: [f32; 4], u: f32, v: f32) -> f32 {
+    let top = c[0] + (c[1] - c[0]) * u;
+    let bottom = c[2] + (c[3] - c[2]) * u;
+    top + (bottom - top) * v
 }
 
 /// `TileDrawing.DrawTile_LiquidBehindTile`: a block that stands in liquid gets the
@@ -858,8 +846,14 @@ pub(crate) fn draw_tile_liquid_behind(
         level = tile.liquid as i32;
     } else {
         // `flag5`: the tile's own liquid only counts when the block is not
-        // full size (`TileDrawing.cs:3901-3923`).
-        if tile.liquid > 0 && (slope != 0 || (tile.half_brick() && tile.liquid > 160)) {
+        // full size. `num12 = tileCache.blockType()` (`TileDrawing.cs:3933`,
+        // `Tile.cs:202-214`): 1 for a half-brick — tested BEFORE the slope, so
+        // a half-brick that also carries a slope still needs the >160 level —
+        // and 2..5 for a slope (any level).
+        if tile.liquid > 0
+            && (tile.half_brick() || slope != 0)
+            && (!tile.half_brick() || tile.liquid > 160)
+        {
             flag_self = true;
             note_contributor(tile.liquid_kind());
             level = tile.liquid as i32;
@@ -984,17 +978,28 @@ pub(crate) fn draw_tile_liquid_behind(
     if slope == 3 && right.liquid == 0 && !solid_tile_probe(world, tx + 1, ty) {
         opacity = 0.0;
     }
-    if opacity <= 0.0 || src_w == 0 || src_h == 0 {
+    // `num15` is discarded for the shimmer quad: C# zeroes the light corners
+    // with `num15` but `SetShimmerVertexColors` then overwrites every corner
+    // and draws at `:4179-4181` (`a16-lq2-1`), so a zeroed opacity must not
+    // drop the `tex == 14` cell.
+    if (opacity <= 0.0 && tex != 14) || src_w == 0 || src_h == 0 {
         return 0;
     }
     // `Lighting.GetCornerColors` (`TileDrawing.cs:4024`).
     let mut corners = light.corner4(tx, ty);
+    // Per-corner alpha: XNA's `Color * 0f` zeroes the WHOLE vertex
+    // (`TileDrawing.cs:4155-4156`), including A, so a zeroed top vertex fades
+    // the mask out instead of darkening it under the premultiplied blend
+    // (`a16-lq1-3`).
+    let mut corner_a = [1.0f32; 4];
     // `:4121-4125`: the half-brick under surface liquid zeroes only the two
     // TOP vertices when the cell is below the world surface (the whole-quad
     // zero above is the separate wall clause).
     if tile.half_brick() && above.liquid > 0 && ty as f64 > world.world_surface {
         corners[0] = [0.0, 0.0, 0.0];
         corners[1] = [0.0, 0.0, 0.0];
+        corner_a[0] = 0.0;
+        corner_a[1] = 0.0;
     }
     let xs = [0u32, src_w / 3, src_w * 2 / 3, src_w];
     let ys = [0u32, src_h / 3, src_h * 2 / 3, src_h];
@@ -1041,6 +1046,12 @@ pub(crate) fn draw_tile_liquid_behind(
                 } else {
                     light_tint
                 };
+                // The C# scales all four vertex channels by `num15`/`num16`
+                // (`TileDrawing.cs:4149-4152`, `:4173-4176`), i.e. the rgb
+                // rides the premultiplied pipeline already scaled by alpha
+                // (`a16-lq1-1`). The per-corner alpha carries the `*0f` top
+                // zeroing (`a16-lq1-3`).
+                let a = bilerp_scalar(corner_a, u, v) * alpha;
                 r.push_sprite(
                     [px + xs[i] as f32, py + ys[j] as f32],
                     [cw as f32, ch as f32],
@@ -1054,10 +1065,10 @@ pub(crate) fn draw_tile_liquid_behind(
                         src_h as f32,
                     ),
                     [
-                        tint[0].min(1.0),
-                        tint[1].min(1.0),
-                        tint[2].min(1.0),
-                        alpha,
+                        tint[0].min(1.0) * a,
+                        tint[1].min(1.0) * a,
+                        tint[2].min(1.0) * a,
+                        a,
                     ],
                 );
                 quads += 1;

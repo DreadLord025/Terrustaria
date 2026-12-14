@@ -76,8 +76,10 @@
 //!   flight's ±16 `clamp` (projectile.rs:5250) is NOT copied here; the
 //!   per-type arms take the exact C# bound like slice A.
 //! - Movement is the port's documented kill-on-tile stand-in
-//!   (`HandleMovement`'s default arm `:19843-19848`), replicated verbatim
-//!   from `ai_style1_flight`'s tail as slices A/B do.
+//!   (`HandleMovement`'s default arm `:19869-19873`), replicated verbatim
+//!   from `ai_style1_flight`'s tail as slices A/B do — EXCEPT 645, whose
+//!   blocked-move arm (`:18134-18139`) latches its placed cloud instead of
+//!   dying (the `move_only` stand-in mirrors that one arm).
 
 use glam::Vec2;
 use tr_core::World;
@@ -581,9 +583,11 @@ fn finish(p: &mut Projectile, world: &World, count_flight: bool, gravity: Gravit
 
 /// The movement stand-in alone — a verbatim replication of
 /// `ai_style1_flight`'s integration (projectile.rs:5252-5266, the
-/// `HandleMovement` default arm `Projectile.cs:19843-19848`). The 645
+/// `HandleMovement` default arm `Projectile.cs:19869-19873`). The 645
 /// early-return paths use it directly: the C# `return`s skip the rotation
-/// tail and clamp but NOT the movement.
+/// tail and clamp but NOT the movement. The one non-verbatim addition is
+/// 645's blocked-move latch (`:18134-18139`) — the C# type-645 arm in the
+/// blocked chain enters the placed-cloud state instead of the default Kill.
 fn move_only(p: &mut Projectile, world: &World) {
     if p.tile_collide {
         let nx = p.pos.x + p.vel.x;
@@ -591,8 +595,20 @@ fn move_only(p: &mut Projectile, world: &World) {
         let hit_x = crate::player::collides_rect(world, nx, p.pos.y, p.w, p.h);
         let hit_y = crate::player::collides_rect(world, p.pos.x, ny, p.w, p.h);
         if hit_x || hit_y {
-            p.active = false;
-            p.time_left = 0;
+            // `HandleMovement`'s blocked-move chain: a 645 tile hit ENTERS
+            // the placed-cloud state instead of dying (`:18134-18139`:
+            // `ai[0] = 0f; ai[1] = -1f; netUpdate = true;`). The next tick's
+            // cloud branch (`:56976-56999`) then zeroes velocity and clears
+            // `tileCollide`. Every other kind keeps the default arm's Kill
+            // (`:19869-19873`).
+            if p.kind == POISON_DART && p.ai[1] != -1.0 {
+                p.ai[0] = 0.0;
+                p.ai[1] = -1.0;
+                p.net_update = true;
+            } else {
+                p.active = false;
+                p.time_left = 0;
+            }
         } else {
             // S1-P-i57 — the `ai_style1_flight` swap rides here too (the
             // replica stays byte-identical): `:20441`'s `wet ? wetVelocity :

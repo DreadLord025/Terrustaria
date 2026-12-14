@@ -81,10 +81,11 @@ pub(crate) fn hills_from_styles(styles: &[u8; 4]) -> [[i32; 2]; 4] {
 
 /// `WorldGen.BackgroundsCache` (`BackgroundChangeFlashInfo.cs:5-58`): the
 /// 13-area variation snapshot and its change flash. `UpdateCache` runs on
-/// world load / net world-info (`WorldGen.cs:7944`, `MessageBuffer.cs:529`);
-/// `UpdateFlashValues` decays every power 0.05 per update
-/// (`Main.cs:17218`); the draw path reads `GetFlashPower` through
-/// `DrawSurfaceBG_DrawChangeOverlay` (`Main.cs:61098-61107`).
+/// world load (`WorldGen.cs:7892`); the C# also refreshes it when the net
+/// world-info arrives (`MessageBuffer.cs:557`), which the port does not wire —
+/// only the world-load snapshot is ported. `UpdateFlashValues` decays every
+/// power 0.05 per update (`Main.cs:17493`); the draw path reads `GetFlashPower`
+/// through `DrawSurfaceBG_DrawChangeOverlay` (`Main.cs:62780-62789`).
 #[derive(Default)]
 pub(crate) struct BackgroundChangeFlash {
     variations: [i32; 13],
@@ -94,8 +95,7 @@ pub(crate) struct BackgroundChangeFlash {
 impl BackgroundChangeFlash {
     /// `UpdateCache` (`BackgroundChangeFlashInfo.cs:11-26`): the area order
     /// is treeBG1..4, corrupt, jungle, snow, hallow, crimson, desert, ocean,
-    /// mushroom, underworld. The port owns treeBG1..4 + the five variants;
-    /// snow/desert/ocean/underworld ride their constants-off 0.
+    /// mushroom, underworld.
     pub fn update_cache(&mut self, world: &tr_core::world::World) {
         let values = [
             world.forest_bg_styles[0] as i32,
@@ -104,13 +104,13 @@ impl BackgroundChangeFlash {
             world.forest_bg_styles[3] as i32,
             world.corrupt_bg_style as i32,
             world.jungle_bg_style as i32,
-            0, // snowBG — unowned
+            world.snow_bg_style as i32,
             world.hallow_bg_style as i32,
             world.crimson_bg_style as i32,
-            0, // desertBG — unowned
-            0, // oceanBG — unowned
+            world.desert_bg_style as i32,
+            world.ocean_bg_style as i32,
             world.mushroom_bg_style as i32,
-            0, // underworldBG — unowned
+            world.underworld_bg_style as i32,
         ];
         for (area, &value) in values.iter().enumerate() {
             self.update_variation(area, value);
@@ -236,9 +236,9 @@ mod tests {
         assert_eq!(cache.get_flash_power(0), 0.0);
     }
 
-    /// The area order of `UpdateCache`: forest slots first, then the five
-    /// variants at their C# areas (corrupt 4, jungle 5, hallow 7, crimson 8,
-    /// mushroom 11).
+    /// The area order of `UpdateCache`: forest slots first, then the nine
+    /// variants at their C# areas (corrupt 4, jungle 5, snow 6, hallow 7,
+    /// crimson 8, desert 9, ocean 10, mushroom 11, underworld 12).
     #[test]
     fn the_flash_areas_follow_the_update_cache_order() {
         let mut cache = BackgroundChangeFlash::default();
@@ -246,15 +246,16 @@ mod tests {
         w.forest_bg_styles = [1, 2, 3, 4];
         w.corrupt_bg_style = 1;
         w.jungle_bg_style = 1;
+        w.snow_bg_style = 1;
         w.hallow_bg_style = 1;
         w.crimson_bg_style = 1;
+        w.desert_bg_style = 1;
+        w.ocean_bg_style = 1;
         w.mushroom_bg_style = 1;
+        w.underworld_bg_style = 1;
         cache.update_cache(&w);
-        for area in [0, 1, 2, 3, 4, 5, 7, 8, 11] {
+        for area in [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12] {
             assert_eq!(cache.get_flash_power(area), 1.0, "area {area}");
-        }
-        for area in [6, 9, 10, 12] {
-            assert_eq!(cache.get_flash_power(area), 0.0, "area {area}");
         }
     }
 }

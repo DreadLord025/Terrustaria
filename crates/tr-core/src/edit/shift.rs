@@ -3,8 +3,9 @@
 //! `WorldGen.ShiftTallGate` (`:51723-51775`), the two `HitWireSingle`
 //! device arms (`Wiring.cs:1440-1460`) call. The i34 seams are reused:
 //! `validate_tile_square`, `kill_tile`, `can_kill_tile` (the wiring slice),
-//! `framing::reframe_area` (the trailing `TileFrame` loops — the documented
-//! radius-superset deviation, the `open_door` precedent).
+//! `framing::reframe_tiles_area` (the trailing `TileFrame` loops — a bare
+//! `WorldGen.TileFrame`, tile-only: it never runs `Framing.WallFrame`; the
+//! documented radius-superset deviation, the `open_door` precedent).
 //!
 //! Seams left open (the claim doc): the `Collision.EmptyTile(ignoreTiles:
 //! true)` entity half rides a `cell_blocked` closure (tr-core carries no
@@ -63,7 +64,9 @@ fn clear_tile(t: &mut Tile) {
 /// The wired caller (`Wiring.cs:1443-1446`) tries `playerAbove: true` first,
 /// then `false` on refusal, both with the C# default `onlyCloseOrOpen = -1`
 /// (f11's param, merged per research/95 §2: −1 = both directions, 0 =
-/// close-only, 1 = open-only — a future hammer/interact caller needs it).
+/// open-only (the close branch gates on `!= 0`, :51534), 1 = close-only (the
+/// open branch gates on `!= 1`, :51450) — a future hammer/interact caller
+/// needs it).
 /// `wire_skips` collects the `Wiring.running`-gated SkipWire cells (the §1
 /// Option seam), `cues` the PlaySound(8) success / PlaySound(9) fallback
 /// failure positions, `drops` the cut/drip sweep's KillTile cascades.
@@ -123,7 +126,7 @@ pub fn shift_trapdoor(
             }
             // The trailing TileFrame 4×3 loop (:51486-51492).
             ensure_frame_important(world, 387);
-            framing::reframe_area(world, x, y + 1, 2, false);
+            framing::reframe_tiles_area(world, x, y + 1, 2, false);
             return true;
         }
         if style_x == 1 {
@@ -159,7 +162,7 @@ pub fn shift_trapdoor(
             }
             // The trailing TileFrame 4×3 loop (:51524-51530).
             ensure_frame_important(world, 387);
-            framing::reframe_area(world, x, y, 2, false);
+            framing::reframe_tiles_area(world, x, y, 2, false);
             return true;
         }
     }
@@ -245,7 +248,7 @@ pub fn shift_trapdoor(
         }
         // The trailing TileFrame 4×4 loop (:51585-51591).
         ensure_frame_important(world, 386);
-        framing::reframe_area(world, x, y + 1 - i32::from(!player_above) * 2, 2, false);
+        framing::reframe_tiles_area(world, x, y + 1 - i32::from(!player_above) * 2, 2, false);
         return true;
     }
     // :51594-51595 — the fallback thud (the adjusted anchor, the C# locals).
@@ -261,19 +264,22 @@ pub fn shift_trapdoor(
 /// registry entry, 2-arg → alternate 0, even when opening (the research/95
 /// §3 canonical decode; g4's alternate-1 and f11's no-lookup both dropped).
 ///
-/// **The NPC-bash drain re-point contract (research/95 §3, g4 `53063dd1`):**
-/// the `wants_door_bash` gate-388 arm in `world_sim/npcs.rs` calls THIS body
-/// (its own `edit::shift_tall_gate` copy is dropped) with
-/// `closing: false, forced: false`, a REAL player/NPC box-overlap
-/// `cell_blocked` closure (the `close_door` convention — the reference
-/// implementation for the §8.1 entity-half seam), `wire_skips: None` (no
-/// flood runs on the NPC stage — the C# `Wiring.running` gate is false
-/// there), and a local `cues` vec drained on the UpdateNpcs stream
-/// (`play_door_sound(open, px, py, …)` per cue — NOT the drain's old
-/// hit-cell `play_door_sound(true, tx*16, ty*16)` call: this body queues
-/// the cue at the ADJUSTED top `(x*16+16, y*16+16)`, `:51762`). Refusal →
-/// `ai[3] = 60.0` + `net_update`; success → `world_key = None`; drops
-/// spawn on UpdateNpcs. The reframe here is radius 4 (the safe superset);
+/// **The NPC-bash drain re-point (research/95 §3, g4 `53063dd1`):** the
+/// `wants_door_bash` gate-388 arm in `crates/tr-app/src/world_sim/npcs.rs:11065`
+/// calls the 6-arg `edit::shift_tall_gate` — since a18-e3-1 / a18-e5-2 that
+/// entry is only an adapter over THIS body (`edit.rs:1093-1119`; the old
+/// duplicate `edit.rs:1325` was dropped), so there is one implementation.
+/// The call site passes `closing: false, forced: false`, a REAL player/NPC
+/// box-overlap `cell_blocked` closure (the `close_door` convention — the
+/// reference implementation for the §8.1 entity-half seam), and
+/// `wire_skips: None` (no flood runs on the NPC stage — the C# `Wiring.running`
+/// gate is false there); the adapter drains the `cues` vec onto its
+/// `ShiftResult` and the caller plays them on the UpdateNpcs stream
+/// (`play_door_sound(open, px, py, …)` per cue — NOT the old hit-cell
+/// `play_door_sound(true, tx*16, ty*16)` call: this body queues the cue at the
+/// ADJUSTED top `(x*16+16, y*16+16)`, `:51762`), which npcs.rs:11069-11077
+/// does. Refusal → `ai[3] = 60.0` + `net_update`; success → `world_key = None`;
+/// drops spawn on UpdateNpcs. The reframe here is radius 4 (the safe superset);
 /// g4's radius-2 copy MISSED rows y−1/y+5 of the C# walk — never revive it.
 #[allow(clippy::too_many_arguments)]
 pub fn shift_tall_gate(
@@ -305,6 +311,11 @@ pub fn shift_tall_gate(
         return false;
     };
     let full_height = def.coordinate_full_height();
+    // The C# would divide by zero here (`:51736`); the twin body and the
+    // `shift_tall_gate_would_succeed` prediction both guard (a18-e3-9).
+    if full_height <= 0 {
+        return false;
+    }
     let (width, height) = (def.width, def.height);
     let mut rem = i32::from(tile.frame_y) % full_height;
     let mut row = 0i32;
@@ -341,6 +352,6 @@ pub fn shift_tall_gate(
     // y−1..y+height (7 rows for the 5-tall gate); centred at y+height/2 the
     // farthest row is 3 away, so radius 4 keeps the documented superset.
     ensure_frame_important(world, kind);
-    framing::reframe_area(world, x, y + height / 2, 4, false);
+    framing::reframe_tiles_area(world, x, y + height / 2, 4, false);
     true
 }

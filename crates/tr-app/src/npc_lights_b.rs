@@ -13,7 +13,7 @@
 //! |---|------|-----|------|
 //! | 41 | `:49929` | Destroyer family airborne light | [`destroyer_light`] |
 //! | 42 | `:50630` | Probe 139 tile-light probe | [`probe_light`] |
-//! | 43 | `:52428` | The Hungry II 116 | cited skip (no kind — see below) |
+//! | 43 | `:53039` | The Hungry II 116 | computed in `npc_ai_eye`, fed by `Npc::ai_002_eye_family` into `wants_ai_light` |
 //! | 44 | `:53232` | town shimmer state 25 | [`town_shimmer_light`] |
 //! | 45 | `:54984` | town magic-attack aura | [`town_magic_light`] |
 //! | 46 | `:55131` | town shimmer-arrival pose | [`town_arrival_light`] |
@@ -46,9 +46,9 @@
 //! | 73 | `:91480` | Frostburn 44 | [`buff_vfx_lights`] |
 //! | 74 | `:91496` | Frostfire 324 | [`buff_vfx_lights`] |
 //! | 75 | `:91512` | Cursed Inferno 39 | [`buff_vfx_lights`] |
-//! | 76 | `:92382` | Truffle 160 cast light | cited skip (`Main.rand.Next(28,42)` per tick) |
-//! | 77 | `:92395` | mushroom towns 254-261/634/635 | cited skip (same rand draw) |
-//! | 78 | `:92404` | Cyborg 209 cast light | cited skip (same rand draw) |
+//! | 76 | `:92382` | Truffle 160 cast light | [`cast_flicker_light`] (sim-side draw) |
+//! | 77 | `:92395` | mushroom towns 254-261/634/635 | [`cast_flicker_light`] (254-260 unported; 261 rides `fungi_spore_light`) |
+//! | 78 | `:92404` | Cyborg 209 cast light | [`cast_flicker_light`] |
 //! | 79 | `:92407` | Cyborg 209 rocket pose | [`cast_lights`] |
 //! | 80 | `:92412` | UndeadMiner 44 helmet lamp | [`cast_lights`] |
 //!
@@ -64,10 +64,11 @@
 //! wholesale leaves the `Main.rand` stream untouched, so the fixed-step
 //! order stays exact. The three `UpdateNPC_CastLights` flicker arms
 //! (160/254-261+634/635/209) draw `Main.rand.Next(28, 42)` UNCONDITIONALLY
-//! every tick and cannot be reconstructed without a sim-side feed — they
-//! stay cited skips (the `gold_worm_sparkle` precedent,
-//! `npc_ai_style66.rs`, for the future wiring). The gold-critter sparkle
-//! (`:92345-92368`) has no `AddLight`.
+//! every tick; [`cast_flicker_light`] consumes it at the C#'s
+//! `UpdateNPC_CastLights` position (called from `Npc::update_style_axis`'s
+//! head for the ported 160/209/634/635 kinds — the 261 FungiSpore keeps its
+//! `npc_ai_style50::fungi_spore_light` call in `ai_050_spore_family`). The
+//! gold-critter sparkle (`:92345-92368`) has no `AddLight`.
 //!
 //! ## netOffset conventions (verbatim per site)
 //!
@@ -87,15 +88,21 @@
 //!
 //! ## Folds and cited skips (ANALYSIS "The NPC lights, second half")
 //!
-//! * The Hungry II 116 (`:52428`) has NO port kind: the roster's `Hungry`
-//!   is TheHungry 115 (aiStyle 29, 30×30/240 HP/kb 1.1, `NPC.cs:10378-
-//!   10392`; `world_sim/npcs.rs:6017` maps the WoF spawn's net 115 onto
-//!   it) — the II is a SEPARATE 30×32/80 HP/aiStyle-2 kind
-//!   (`NPC.cs:10393-10404`, `npc_ai_eye.rs`'s census: "116 … have no
-//!   kinds yet"). Folding 116 onto `Hungry` would light the wrong NPC —
-//!   the arm stays a cited skip until the kind lands (NO `cs_type` row:
-//!   the `Hungry` fallback resolves to the bestiary's 115, which the
-//!   `type == 116` gate can never match).
+//! * The Hungry II 116 (`NPC.cs:53036-53039`; the `npc_ai_eye.rs` census
+//!   cites the old `:52425-52428` numbering): the roster's `Hungry` is
+//!   TheHungry 115 (aiStyle 29, 30×30/240 HP/kb 1.1, `NPC.cs:10378-
+//!   10392`), and 116 is the SEPARATE `TheHungryII` kind (30×32/80 HP,
+//!   aiStyle 2, `NPC.cs:10393-10404`; `NpcKind::TheHungryII`, cs_id 116
+//!   at `npc/data.rs:8540`, spawned on every Hungry 115 death by the
+//!   `out.hungry_spawn` arm, `world_sim/npcs.rs:2909-2922`). The light
+//!   is computed at the UPDATE site — `npc_ai_eye::hungry_ii` writes
+//!   `out.light = Some((lx, ly, [0.3, 0.2, 0.1]))`, pinned by
+//!   `npc_ai_eye.rs`'s `s1_d_3_eye_the_hungry_ii_light_gates_and_single_draw`
+//!   — and `Npc::ai_002_eye_family` now feeds it into `wants_ai_light` (the
+//!   sim drains that into `entity_lights`, `world_sim/npcs.rs`); a draw-side
+//!   copy here would add a SECOND entry to the C#'s
+//!   one-per-tick list (the 676 double-feed precedent). `cs_type` needs
+//!   NO row: the fallback `kind.cs_id()` already yields 116.
 //! * The town shimmer state 25 is a cited skip in `npc_ai_town.rs`
 //!   (`:53187-53277`); its light is ported here behind the same state
 //!   shape, unreachable until that wiring. The `AddLight` line fires for
@@ -145,8 +152,8 @@ pub(crate) type Light = (i32, i32, [f32; 3]);
 /// (`NPCID.cs:10955`; the bestiary folds it onto the Destroyer head,
 /// `npc_ai_style37.rs`'s `family_type` precedent), the Golem parts
 /// 246/247/248 (`NPCID.cs`' GolemHead/Fists; the bestiary folds them onto
-/// 245). NO Hungry row: the roster's `Hungry` is TheHungry 115 and the
-/// 116 light arm is a cited skip (module docs).
+/// 245). No Hungry row: `TheHungryII` 116 is a real kind whose `cs_id()`
+/// already yields 116, and its light is fed sim-side (module docs).
 fn cs_type(n: &Npc) -> i32 {
     match n.kind {
         NpcKind::Probe => 139,
@@ -319,7 +326,7 @@ pub(crate) fn town_shimmer_light(n: &Npc, p: &LightParams) -> Option<Light> {
     if n.kind.ai_style() != 7 || n.ai[0] != 25.0 || n.ai[2] > 0.0 {
         return None;
     }
-    let hue = (p.time_for_visuals / 360.0) % 1.0;
+    let hue = ((p.time_for_visuals / 360.0) % 1.0) as f32;
     let rgb = hsl_to_rgb(hue, 0.6, 0.65);
     let amount = remap(n.ai[1], 30.0, 90.0, 0.0, 0.7);
     let (w, h) = n.size();
@@ -425,7 +432,7 @@ pub(crate) fn town_slime_light(n: &Npc, p: &LightParams) -> Option<Light> {
     } else if t == 683 || t == 687 {
         // `Utils.WrappedLerp` (`Utils.cs:305-313`): `num = percent * 2;
         // if (num > 1) num = 2 - num; Lerp(v1, v2, num)`.
-        let mut num = ((p.time_for_visuals % 120.0) / 120.0) * 2.0;
+        let mut num = (((p.time_for_visuals % 120.0) / 120.0) * 2.0) as f32;
         if num > 1.0 {
             num = 2.0 - num;
         }
@@ -723,7 +730,8 @@ pub(crate) fn buff_vfx_lights(n: &Npc) -> Vec<Light> {
 /// 16)` — TRUNCATED centre x, +4 y — (0.9, 0.75, 0.5). RAW position
 /// (the method's only netOffset wrap is the gold-critter block's,
 /// `:92347`/`:92367`). The 160/254-261/634/635/209 flicker arms draw
-/// `Main.rand.Next(28, 42)` every tick — cited skips (module docs).
+/// `Main.rand.Next(28, 42)` every tick — [`cast_flicker_light`] consumes it
+/// at the tick head for 160/209/634/635 (261 rides `fungi_spore_light`).
 pub(crate) fn cast_lights(n: &Npc) -> Vec<Light> {
     let mut out = Vec::new();
     let t = cs_type(n);
@@ -744,6 +752,50 @@ pub(crate) fn cast_lights(n: &Npc) -> Vec<Light> {
         ));
     }
     out
+}
+
+/// `NPC.UpdateNPC_CastLights`'s three RNG-bearing flicker arms
+/// (`NPC.cs:93636-93683`), ONE `Next(28, 42)` each:
+/// * type 160 (`:93636-93653`) — `(0.1, 0.3+n/2, 0.6+n) * 0.35`, with the
+///   `townNpcVariationIndex == 1` red/blue swap;
+/// * the `(type >= 254 && type <= 261) || type == 634 || type == 635` band
+///   (`:93655-93670`) — the same triple, `0.65` for 634 else `0.35`
+///   (254-260 have no ported kind; 261 keeps
+///   `npc_ai_style50::fungi_spore_light`);
+/// * Cyborg 209 (`:93672-93683`) — `(0.1, 0.3+n/2, 0.4+n/2) * 0.35`.
+/// `n = Next(28, 42) * 0.005f + (270 - mouseTextColor) / 500f`; the anchor is
+/// `(int)Center.X / 16` (`XAnchor::CenterTruncated`). The caller runs it at
+/// the C#'s `UpdateNPC_CastLights` position (BEFORE `AI()`, the 261
+/// `fungi_spore_light` precedent); `mouse_text_color` is the caller's
+/// stand-in where `Main.mouseTextColor` is unplumbed.
+pub(crate) fn cast_flicker_light(
+    t: i32,
+    x: f32,
+    y: f32,
+    size: (f32, f32),
+    variation: i32,
+    mouse_text_color: u8,
+    rng: &mut tr_core::UnifiedRandom,
+) -> Option<Light> {
+    let scale = match t {
+        160 | 209 | 635 => 0.35,
+        634 => 0.65,
+        _ => return None, // 254-260: no ported kind (261 is sim-side)
+    };
+    let num = rng.next_range(28, 42) as f32 * 0.005
+        + (270 - mouse_text_color as i32) as f32 / 500.0;
+    let mut r = 0.1f32;
+    let g = 0.3 + num / 2.0;
+    let mut b = if t == 209 { 0.4 + num / 2.0 } else { 0.6 + num };
+    if t == 160 && variation == 1 {
+        std::mem::swap(&mut r, &mut b);
+    }
+    let pos = glam::Vec2::new(x, y);
+    Some((
+        tile_x(pos, size.0, XAnchor::CenterTruncated),
+        tile_y(pos, size.1, XAnchor::CenterTruncated),
+        [r * scale, g * scale, b * scale],
+    ))
 }
 
 /// The whole second-half feed for one NPC, in `UpdateNPC`'s call order
@@ -879,10 +931,15 @@ mod tests {
 
     #[test]
     fn the_hungry_115_never_lights_the_116_arm() {
-        // The roster's Hungry is TheHungry 115 — the `type == 116` arm
-        // (`:52425-52428`) is a cited skip; cs_type resolves to 115.
+        // The roster's Hungry is TheHungry 115; the `type == 116` light
+        // (`NPC.cs:53036-53039`) belongs to the separate `TheHungryII`
+        // kind and is fed sim-side (`npc_ai_eye::hungry_ii`'s `out.light`
+        // through `wants_ai_light`) — never from `Hungry`, whose cs_type
+        // resolves to 115. The 116 fallback stays a plain `cs_id()` row.
         let n = Npc::new(NpcKind::Hungry, 160.0, 160.0, 1, 0.0);
         assert_eq!(cs_type(&n), 115);
+        let ii = Npc::new(NpcKind::TheHungryII, 160.0, 160.0, 1, 0.0);
+        assert_eq!(cs_type(&ii), 116);
     }
 
     #[test]

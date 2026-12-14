@@ -14,9 +14,10 @@
 //! Deviations (recorded in docs/ANALYSIS.md "Achievement notify sites
 //! (W4-c36)"): the `OnItemPickup` inventory/armor/dye/bank sweeps of
 //! `OnPlayerEnteredWorld` (`:96-147`) fire only for the arrays the port
-//! carries — the `Loadouts` walk (`:134-146`) has no loadout system;
-//! `WorldGen.CheckAchievement_RealEstateAndTownSlimes` (`:196`) and
-//! `TryGrantingBestiary100PercentAchievement` (`:197`) ride their own seams.
+//! carries — the `Loadouts` walk (`:134-146`) has no loadout system. The
+//! tail calls `WorldGen.CheckAchievement_RealEstateAndTownSlimes` (`:196`)
+//! and `TryGrantingBestiary100PercentAchievement` (`:197`) fire here, on the
+//! world-entry sweep, exactly as the C# does.
 
 use crate::app::App;
 use crate::item::ItemSlot;
@@ -175,9 +176,11 @@ pub(crate) fn on_player_entered_world(app: &mut App) {
     if p.unlocked_biome_torches {
         let _ = app.achievements.complete_condition("GAIN_TORCH_GODS_FAVOR", "Use");
     }
-    // `:196-197`: the real-estate/town-slime roster check and the bestiary
-    // 100% grant ride their own seams (`world_sim/npcs.rs`'s arrival pass,
-    // `App::try_grant_bestiary_100_net`) — not re-fired here.
+    // `:196`: `WorldGen.CheckAchievement_RealEstateAndTownSlimes()` — the
+    // housed-NPC census, once per world entry.
+    check_real_estate_and_town_slimes(app);
+    // `:197`: `TryGrantingBestiary100PercentAchievement()`.
+    let _ = app.try_grant_bestiary_100_net();
 }
 
 /// W4-c36 DOC-SWEEP — `WorldGen.CheckAchievement_RealEstateAndTownSlimes`

@@ -28,8 +28,8 @@ pub(crate) fn bank_for_chest(chest: i32) -> Option<usize> {
 }
 
 /// `Player.CanVoidVaultAccept` (`Player.cs:39425-39436`): the quest items
-/// (`item.questItem`, the generated table carries the flag) and the
-/// void-lens kind 3822 refuse.
+/// (`item.questItem`, the generated table carries the flag) and kind 3822
+/// (`ItemID.DD2EnergyCrystal`) refuse.
 pub(crate) fn can_void_vault_accept(kind: u16) -> bool {
     if crate::registry::get(kind).is_some_and(|d| d.quest_item) {
         return false;
@@ -151,7 +151,11 @@ pub(crate) fn loot_all(
             audio.play_pickup_sound(is_coin, rng); // `:39491`
             if item.count + s.count <= max {
                 s.count += item.count;
-                item.count = 0;
+                // `:39507`'s `return true` — GetItem answers a fresh `new
+                // Item()`, i.e. the remainder is gone; the port marks it by
+                // clearing the slot (kind 0 = "consumed", distinct from a
+                // zero-count phantom that is still an item).
+                *item = EMPTY_SLOT;
                 return true;
             }
             let num = max - s.count;
@@ -169,17 +173,24 @@ pub(crate) fn loot_all(
         audio: &mut crate::audio::Audio,
         rng: &mut tr_core::UnifiedRandom,
     ) -> bool {
-        if s.count == 0 && item.count > 0 {
+        // `GetItem_FillEmptyInventorySlot` gates on the DESTINATION's `type !=
+        // 0` (`:39943`), not on a stack — a zero-count phantom destination is
+        // occupied, and a zero-count phantom source is still an item.
+        if s.kind == 0 && item.kind > 0 {
             audio.play_pickup_sound(is_coin, rng); // `:39559`
             *s = *item;
-            item.count = 0;
+            *item = EMPTY_SLOT;
             true
         } else {
             false
         }
     }
     for slot in container.iter_mut() {
-        if slot.kind == 0 || slot.count == 0 {
+        // `ChestUI.cs:398` — the C# walks every `type > 0` slot, with no
+        // stack gate: a zero-count phantom (`type > 0, stack == 0`, which a
+        // loaded `.plr`/chest can hold) rides `GetItem` like any other item
+        // (S1 audit a09-CH10-2).
+        if slot.kind == 0 {
             continue;
         }
         let mut item = std::mem::replace(slot, EMPTY_SLOT);
@@ -235,15 +246,15 @@ pub(crate) fn loot_all(
             let n = slots.len(); // INV + COINS = 54
             // C# i = -4..50 → port indices 50..54 then 0..50.
             for i in (crate::item::INV..n).chain(0..crate::item::INV) {
-                if item.count == 0 {
+                if item.kind == 0 {
                     break;
                 }
-                let s = &mut *slots[i];
+                let s = &mut slots[i];
                 if s.count > 0 && s.count < coin_cap && can_stack(s, &item) {
                     audio.play_pickup_sound(true, rng); // `:39491`
                     if item.count + s.count <= coin_cap {
                         s.count += item.count;
-                        item.count = 0;
+                        item = EMPTY_SLOT; // `:39503`'s `return true`
                         crate::item::do_coins(&mut slots, i); // `:39503`
                         break;
                     }
@@ -254,7 +265,10 @@ pub(crate) fn loot_all(
                 }
             }
         }
-        if item.count > 0 && !is_coin {
+        // The item is "still there" while its kind is set: a consumed
+        // remainder is cleared to EMPTY_SLOT above, a zero-count phantom
+        // (kind > 0, count == 0) is still an item the C# keeps walking.
+        if item.kind > 0 && !is_coin {
             for s in inventory.iter_mut() {
                 if merge_into(s, &mut item, false, audio, rng) {
                     break;
@@ -263,7 +277,7 @@ pub(crate) fn loot_all(
         }
         // The hotbar-first empty arm for usable non-coin kinds
         // (`!isACoin && useStyle != 0`, `:39365-39374`).
-        if item.count > 0 && !is_coin && crate::item::use_style(item.kind) != 0 {
+        if item.kind > 0 && !is_coin && crate::item::use_style(item.kind) != 0 {
             for s in inventory[..crate::item::HOTBAR].iter_mut() {
                 if fill_empty(s, &mut item, false, audio, rng) {
                     break;
@@ -276,23 +290,23 @@ pub(crate) fn loot_all(
         // — chest/bank items cannot be favorited, `can_favorite_at`.)
         // S1-P-i50 — every coin empty fill carries `DoCoins(i)` immediately
         // (`Player.cs:39569`), the conversion RNG-free.
-        if item.count > 0 && is_coin {
+        if item.kind > 0 && is_coin {
             let mut slots = crate::item::carry_slots_mut(inventory, coins, None);
             let n = slots.len(); // INV + COINS = 54
             // C# i = 53..0 descending — one pass covers coin rows then grid.
             for i in (0..n).rev() {
-                if item.count == 0 {
+                if item.kind == 0 {
                     break;
                 }
-                if slots[i].count == 0 {
+                if slots[i].kind == 0 {
                     audio.play_pickup_sound(true, rng); // `:39559`
                     *slots[i] = item;
-                    item.count = 0;
+                    item = EMPTY_SLOT;
                     crate::item::do_coins(&mut slots, i); // `:39569`
                 }
             }
         }
-        if item.count > 0 {
+        if item.kind > 0 {
             for s in inventory.iter_mut().rev() {
                 if fill_empty(s, &mut item, is_coin, audio, rng) {
                     break;
@@ -303,7 +317,9 @@ pub(crate) fn loot_all(
         // IsVoidVaultEnabled && CanVoidVaultAccept` — the caller passes the
         // vault only when enabled; `CanVoidVaultAccept` gates the kinds
         // (`:39425-39433`). The fills chime per accepted slot inside the
-        // helper (`:39444`/`:39534`, S1-P-i43).
+        // helper (`:39444`/`:39534`, S1-P-i43). A zero-count phantom is NOT
+        // routed here: the vault's fills key on `add > 0`, so it would place
+        // the empty stack AND leave the original in place.
         if item.count > 0 {
             if let Some(vault) = vault.as_deref_mut() {
                 if can_void_vault_accept(item.kind) {
@@ -318,12 +334,17 @@ pub(crate) fn loot_all(
                         rng,
                     );
                     item.count -= taken;
+                    if item.count == 0 {
+                        item = EMPTY_SLOT; // the whole stack went into the vault
+                    }
                 }
             }
-            if item.count > 0 {
-                // The remainder rides back home (:400-414's returned item).
-                *slot = item;
-            }
+        }
+        // The remainder rides back home (`:400-414`'s returned item). A
+        // zero-count phantom that nothing accepted stays in the container
+        // too — the C# returns `item` unchanged, so the slot keeps it.
+        if item.kind > 0 {
+            *slot = item;
         }
     }
 }
@@ -579,6 +600,22 @@ pub(crate) fn quick_stack(
     audio: &mut crate::audio::Audio,
     rng: &mut tr_core::UnifiedRandom,
 ) {
+    // The bank arm walks the coin rows too (`num = 54`, `:717-720`).
+    quick_stack_with(container, inventory, coins, true, is_favorite, audio, rng);
+}
+
+/// [`quick_stack`] with the C# `num` choice explicit: a world chest passes
+/// `include_coin_rows = false` (its source walk stops at pInv 49), a bank
+/// passes `true` (`ChestUI.QuickStack` `:711-722`, `+4` for `player.chest <= -2`).
+pub(crate) fn quick_stack_with(
+    container: &mut [ItemSlot],
+    inventory: &mut [ItemSlot; crate::item::INV],
+    coins: &mut [ItemSlot; 4],
+    include_coin_rows: bool,
+    is_favorite: &dyn Fn(usize) -> bool,
+    audio: &mut crate::audio::Audio,
+    rng: &mut tr_core::UnifiedRandom,
+) {
     // The targets: the container's non-coin occupied stacks.
     let mut types: Vec<u16> = Vec::new();
     for cs in container.iter() {
@@ -596,14 +633,17 @@ pub(crate) fn quick_stack(
     // (`:728`) covers the coin rows too.
     // The source queue (`dictionary`, `:726-732`): pInv 10..50 (the grid
     // storage rows) then 50..54 (the coin rows) — `num = 50`, `+4` for a bank
-    // (`player.chest <= -2`, `:717-720`); the port always passes the coin rows
-    // (the world chest's coin sources are inert — coin types never join
-    // `types`, the container-side exclusion `:705`). The queue holds only
-    // non-empty sources; the C# PRUNES the drained ones after the merge
-    // phase (`list4`, `:761-770`) and the empty phase re-checks
+    // (`player.chest <= -2`, `:717-720`). The caller selects the walk through
+    // `include_coin_rows`: the C# walks `num2..num` with `num = 50` for a world
+    // chest and 54 for a bank (`:711-722`), so the world-chest call site passes
+    // `false` (audit a09-B02-2: a save-loaded NON-coin on pInv 50..53 — the
+    // `.plr` loader fills 50..53 verbatim — must not be Quick-Stacked into a
+    // world chest). The queue
+    // holds only non-empty sources; the C# PRUNES the drained ones after the
+    // merge phase (`list4`, `:761-770`) and the empty phase re-checks
     // `stack == 0` per source (`:778`).
     let mut sources: Vec<usize> = (10..50)
-        .chain(50..54)
+        .chain(if include_coin_rows { 50..54 } else { 50..50 })
         .filter(|&j| {
             let sl = if j < 50 { &inventory[j] } else { &coins[j - 50] };
             sl.count > 0 && types.contains(&sl.kind) && !is_favorite(j)
@@ -730,7 +770,11 @@ pub(crate) fn restock(
     // `hashSet` and partials join `list`. The demand gate (:908) is
     // `maxStack > 1 && (!favorited || !OnlyNeedOneInInventory())` — a
     // favorited one-needed row (a summon staff, an accessory) registers no
-    // demand (S1-P-i43).
+    // demand (S1-P-i43). The `favorited` half is the port's slot-POSITIONAL
+    // `is_favorite(p_inv)` (the `ItemSlot` carries no favorite field yet —
+    // KNOWN DEVIATION, audit a09-T13-2: the C# reads the Item's own flag,
+    // `Item.cs:140`, so the model needs `ItemSlot.favorited` hydrated from
+    // the `.plr` per-slot booleans and moved by every swap).
     let mut scan_row = |sl: &ItemSlot,
                         p_inv: usize,
                         demand_types: &mut Vec<u16>,
@@ -967,7 +1011,7 @@ mod tests {
         loot_all(&mut container, &mut inventory, &mut coins, &mut ammo, None, &mut audio, &mut rng);
         assert_eq!(container[0].count, 5, "the overflow stays put");
         // A kind the vault refuses (`CanVoidVaultAccept`, `Player.cs:
-        // 39425-39433` — the dirtiest-block projectile 3822) stays too.
+        // 39425-39433` — the DD2 Energy Crystal kind 3822) stays too.
         let mut container = [slot(3822, 5)];
         let mut inventory: [ItemSlot; crate::item::INV] = std::array::from_fn(|_| ItemSlot { kind: 0, name: "", count: 0, prefix: 0 });
         for s in inventory.iter_mut() {
@@ -978,6 +1022,26 @@ mod tests {
         loot_all(&mut container, &mut inventory, &mut coins, &mut ammo, Some(&mut vault), &mut audio, &mut rng);
         assert_eq!(container[0].count, 5, "CanVoidVaultAccept refused");
         assert_eq!(vault[0].count, 0);
+    }
+
+    /// S1 audit a09-CH10-2 — `ChestUI.LootAll`'s slot gate is
+    /// `if (chest.item[i].type > 0)` (`ChestUI.cs:398`), with no stack test:
+    /// a `type > 0, stack == 0` phantom (a slot a loaded save can hold) still
+    /// rides `GetItem`, and the reverse empty walk
+    /// (`GetItem_FillEmptyInventorySlot`'s `type != 0` destination gate,
+    /// `Player.cs:39943`) parks the zero stack in the player's LAST free slot.
+    /// The container slot then drains (`return new Item()`, `:39578`).
+    #[test]
+    fn loot_all_walks_a_zero_count_phantom_slot() {
+        let mut container = [slot(3822, 0)];
+        let mut inventory: [ItemSlot; crate::item::INV] = std::array::from_fn(|_| EMPTY_SLOT);
+        let mut coins = [EMPTY_SLOT; 4];
+        let mut ammo = empty_vault_ammo();
+        let (mut audio, mut rng) = cue_rig();
+        loot_all(&mut container, &mut inventory, &mut coins, &mut ammo, None, &mut audio, &mut rng);
+        assert_eq!(inventory[49].kind, 3822, "the phantom parked in the last free slot");
+        assert_eq!(inventory[49].count, 0, "a phantom stays zero-count");
+        assert_eq!(container[0].kind, 0, "the container slot drained");
     }
 
     /// S1-P-i50 (retry) — `Player.GetItem`'s isACoin empty-fill order
@@ -1037,7 +1101,7 @@ mod tests {
         let mut inventory: [ItemSlot; crate::item::INV] = std::array::from_fn(|_| ItemSlot { kind: 0, name: "", count: 0, prefix: 0 });
         inventory[0] = slot(9, 50); // the hotbar: untouched
         inventory[20] = slot(9, 200); // merges 500 -> 700
-        inventory[21] = slot(3, 999); // merges 100 -> 999, 100 left
+        inventory[21] = slot(3, 999); // merges 100 -> 1099, nothing left
         inventory[22] = slot(41, 1); // a non-merge kind -> the first free slot
         let fav = |_: usize| false;
         let (mut audio, mut rng) = cue_rig();
@@ -1583,7 +1647,7 @@ mod tests {
         assert_eq!(inventory[20].count, 1);
         // The override table's own pins.
         assert!(only_need_one_in_inventory(329), "the shadow key override");
-        assert!(only_need_one_in_inventory(1522), "the mana star override");
+        assert!(only_need_one_in_inventory(1522), "the large amethyst gem override (1522..=1527)");
         assert!(!only_need_one_in_inventory(205), "the bucket false override");
         assert!(!only_need_one_in_inventory(267), "the voodoo doll false override");
         assert!(only_need_one_in_inventory(50), "useStyle != 0 non-consumable");

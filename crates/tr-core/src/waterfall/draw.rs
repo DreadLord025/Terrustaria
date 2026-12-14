@@ -134,15 +134,18 @@ impl WaterfallManager {
                     }
                     let color2 = scale_color(color, num25);
                     let color3 = scale_color(color, num26);
+                    // `Main.tileBatch.SetLayer(Layer_Rain, 0)` arms every
+                    // rain-arm draw in the `j` loop (`WaterfallManager.cs:457`).
+                    let rain = super::WATERFALL_LAYER_RAIN;
                     match num12 {
-                        22 => push(out, 22, position, source2, color2, false),
+                        22 => push_layer(out, rain, 22, position, source2, color2, false),
                         26 => {
-                            push(out, 27, position, source, color3, false);
-                            push(out, 26, position, source2, color2, false);
+                            push_layer(out, rain, 27, position, source, color3, false);
+                            push_layer(out, rain, 26, position, source2, color2, false);
                         }
                         _ => {
-                            push(out, 12, position, source, color3, false);
-                            push(out, 11, position, source2, color2, false);
+                            push_layer(out, rain, 12, position, source, color3, false);
+                            push_layer(out, rain, 11, position, source2, color2, false);
                         }
                     }
                     if flag {
@@ -316,6 +319,7 @@ impl WaterfallManager {
                         num14,
                         num17,
                         raw,
+                        screen,
                         &mut self.pending_sparkles,
                     );
                 }
@@ -940,13 +944,17 @@ fn add_light(kind: i32, mouse_text: u8, disco: [u8; 3]) -> [f32; 3] {
 /// inside its 10x8 request box (`Dust.cs:170-171`), so the sparkle lands at a
 /// random offset from the request corner, not on it; the dust's velocity is
 /// zeroed in the original (`Main.dust[num2].velocity *= 0f`), so only the spawn
-/// point matters.
+/// point matters. It also culls the request box against the view first
+/// (`Dust.cs:97-105`), returning WITHOUT the six spawn draws when the box is
+/// off-screen; the walk visits cells up to `waterfallDist` past the view, so
+/// that early return is where the substituted stream desyncs from vanilla.
 fn try_sparkling(
     rng: &mut FastRandom,
     x: i32,
     y: i32,
     direction: i32,
     color: [f32; 4],
+    screen: ScreenInfo,
     out: &mut Vec<SparkleSpawn>,
 ) {
     let (r, g, b) = (
@@ -963,6 +971,27 @@ fn try_sparkling(
             num = b;
         }
         if (rng.next_range(0, 20000) as f32) < num / 30.0 {
+            // `Dust.NewDust`'s off-screen early return (`Dust.cs:97-105`): the
+            // 10x10 request box (`Dust.cs:101`) must intersect the view
+            // expanded by `(int)(400f * (1f - dCount))` (`:102`). `UpdateDust`
+            // ends every pass with `dCount = 0f` (`:434`, `:2475-2498` - `num`
+            // is declared but never incremented, so the recompute falls to its
+            // `else`), so the margin is the full 400 px at draw time.
+            let margin = 400i32;
+            let rect_x = (screen.position[0] - margin as f32) as i32;
+            let rect_y = (screen.position[1] - margin as f32) as i32;
+            let rect_w = screen.width as i32 + margin * 2;
+            let rect_h = screen.height as i32 + margin * 2;
+            let box_x = x * 16 - direction * 7;
+            let box_y = y * 16 + 6;
+            // XNA `Rectangle.Intersects` is a strict edge test.
+            if !(box_x < rect_x + rect_w
+                && rect_x < box_x + 10
+                && box_y < rect_y + rect_h
+                && rect_y < box_y + 10)
+            {
+                return;
+            }
             // `Dust.NewDust(Position, 10, 8, ...)` re-draws the point inside the
             // requested box: `position.X = Position.X + Next(10 - 4) + 4` and
             // `position.Y = Position.Y + Next(8 - 4) + 4` (`Dust.cs:170-171`), so
@@ -1025,10 +1054,44 @@ fn push(
     color: [f32; 4],
     flip: bool,
 ) {
-    if source[2] <= 0 || source[3] <= 0 {
+    push_layer(
+        out,
+        super::WATERFALL_LAYER_FALLS,
+        texture,
+        pos,
+        source,
+        color,
+        flip,
+    );
+}
+
+/// [`push`] with the quad's `TileBatch` layer (`WaterfallManager.cs:457`'s
+/// `Layer_Rain` vs `:734`'s `Layer_Waterfall`): the batch sorts by
+/// `(LayerStack, Texture)`, so the rain quads composite under every fall no
+/// matter where they sit in the walk.
+#[allow(clippy::too_many_arguments)]
+fn push_layer(
+    out: &mut Vec<WaterfallDraw>,
+    layer: u8,
+    texture: u8,
+    pos: [f32; 2],
+    source: [i32; 4],
+    color: [f32; 4],
+    flip: bool,
+) {
+    // Only a non-positive WIDTH is discarded. `WaterfallManager` never filters
+    // its source rects: `TileBatch.Draw` copies the rect verbatim and gives a
+    // non-positive `Destination.W` an inverted quad (`TileBatch.cs:289-290`,
+    // `:395-405`). A fully-submerged cell drives the capped heights to zero or
+    // negative (`16 - num41 - num42` at `:411`, `16 - num41 - 8` at
+    // `:466`/`:478`, with `num41 = tile3.liquid / 16` in 0..=15), and the rain
+    // sheet shrinks (`source[3] -= num28`, `:164-165`). The old
+    // `source[3] <= 0` early return had no C# counterpart.
+    if source[2] <= 0 {
         return;
     }
     out.push(WaterfallDraw {
+        layer,
         texture,
         pos,
         source,
@@ -1059,6 +1122,18 @@ mod tests {
         assert!(solid_tile(&t));
         t.flags |= FLAG_INACTIVE;
         assert!(!solid_tile(&t));
+    }
+
+    /// `WaterfallManager.StylizeColor` (`WaterfallManager.cs:993-1025`) has no
+    /// case 14: the honey fall rides the raw byte multiply at its flat 0.8
+    /// opacity. With a 0.5 grey light the output is hand-derivable —
+    /// `(int)(0.5 * 255 * 0.8) = 102 -> 0.4`, alpha `(int)(255 * 0.8) = 204`.
+    #[test]
+    fn stylize_color_leaves_honey_untouched() {
+        assert_eq!(
+            stylize_color(0.8, 14, [0.5, 0.5, 0.5, 1.0], 0, 0, 0),
+            [102.0 / 255.0, 102.0 / 255.0, 102.0 / 255.0, 204.0 / 255.0]
+        );
     }
 
     /// `WaterfallManager.GetAlpha`'s wall gate (`WaterfallManager.cs:1037`):
@@ -1114,6 +1189,14 @@ mod tests {
             .find(|(_, roll)| *roll < 8)
             .expect("the 1-in-20000 roll must grant within the sweep")
             .0;
+        // A view that contains the `(100, 40)` request box (corner
+        // `(1593, 646)`): `Dust.NewDust`'s off-screen cull (`Dust.cs:97-105`)
+        // must pass.
+        let on_screen = ScreenInfo {
+            position: [1000.0, 500.0],
+            width: 640.0,
+            height: 480.0,
+        };
         let mut first = Vec::new();
         try_sparkling(
             &mut FastRandom::new(seed),
@@ -1121,6 +1204,7 @@ mod tests {
             40,
             1,
             [1.0, 1.0, 1.0, 1.0],
+            on_screen,
             &mut first,
         );
         assert_eq!(first.len(), 1);
@@ -1148,6 +1232,7 @@ mod tests {
             40,
             1,
             [1.0, 1.0, 1.0, 1.0],
+            on_screen,
             &mut second,
         );
         assert_eq!(first, second);
@@ -1159,8 +1244,36 @@ mod tests {
             40,
             1,
             [0.05, 0.05, 0.05, 1.0],
+            on_screen,
             &mut dark,
         );
         assert!(dark.is_empty());
+        // The off-screen cull (`Dust.cs:97-105`): a request box outside the
+        // view + 400 px margin draws NOTHING and consumes only the
+        // 1-in-20000 gate roll — the six spawn draws (`:177-197`) never run.
+        // The view here is `(-400,-400)..(1040,880)`, so `(1593, 646)` misses.
+        let mut off_screen_rng = FastRandom::new(seed);
+        let mut off = Vec::new();
+        try_sparkling(
+            &mut off_screen_rng,
+            100,
+            40,
+            1,
+            [1.0, 1.0, 1.0, 1.0],
+            ScreenInfo {
+                position: [0.0, 0.0],
+                width: 640.0,
+                height: 480.0,
+            },
+            &mut off,
+        );
+        assert!(off.is_empty(), "an off-screen sparkle box must be culled");
+        let mut expected = FastRandom::new(seed);
+        let _ = expected.next_range(0, 20000);
+        assert_eq!(
+            off_screen_rng.next_range(0, 20000),
+            expected.next_range(0, 20000),
+            "the cull must consume only the gate roll"
+        );
     }
 }

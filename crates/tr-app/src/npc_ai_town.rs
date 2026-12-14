@@ -1,7 +1,7 @@
 //! The aiStyle-7 town-NPC family — `NPC.AI()`'s `if (this.aiStyle == 7)`
-//! dispatch (`NPC.cs:20812-20815`) into `AI_007_TownEntities`
-//! (`NPC.cs:52965-55561`) and its helpers (`:52765-52963`,
-//! `:55563-55785`), S1-D-3 (town-NPC slice, code-only mode).
+//! dispatch (`NPC.cs:20882-20886`) into `AI_007_TownEntities`
+//! (`NPC.cs:53578-56198`) and its helpers (`:53377-53576`,
+//! `:56222-56425`), S1-D-3 (town-NPC slice, code-only mode).
 //!
 //! IDENTITY: the C# dispatch is aiStyle 7 → the town-NPC family (this
 //! module, `task/S1-D-3-town-ai`) and aiStyle 8 → the caster arm
@@ -16,11 +16,11 @@
 //! town NPC whose `ai[0] == 25` at its slot turn in `world_sim/npcs.rs`,
 //! draining [`ShimmerFx`] onto the dust pool / entity lights and crediting
 //! progression 43. The `drain_shimmer_transforms` TownVariant arm
-//! (`NPC.cs:91578-91591`) sets that state, so the shimmer→emergence chain is
+//! (`NPC.cs:92838-92851`) sets that state, so the shimmer→emergence chain is
 //! LIVE end-to-end on this branch while the dry walk stays `update_guide`
 //! until b3 lands. At the b3 merge the seam folds into b3's
 //! `ai_007_town_family` (its `town_npc_ai` call reaches the same
-//! `:53187` arm; the merge keeps ONE driver — the contract is documented
+//! `:53800` arm; the merge keeps ONE driver — the contract is documented
 //! in ANALYSIS 121). The rest of the migration (TownOutputs drain, real
 //! door ops, the live NPC list, `HomeTileUpdate` through `TownRooms` +
 //! message 60) stays b3's phase 2. The contested pieces stay untouched:
@@ -63,52 +63,52 @@
 //! kinds take (the ten housed kinds + the eleven town-like sellers,
 //! `npc/data.rs::is_town_npc_like`; every one is 18×40). Cited skips
 //! (land with their kinds/systems):
-//! * the town CRITTERS (`NPCID.Sets.TownCritter`, `ID/NPCID.cs:10459`,
-//!   49 types — none ported): the `:53278-53295` facing arm, the
-//!   `CritterThatCanTurnOnPlayers` turn-on (`:53392-53414`), the
-//!   `flag8/9/10` water bodies (`:53451-53453`) and every `TownCritter`
-//!   timer add (`:53732`/`:53750`/`:53824`/`:54191`/`:54236`) — the
+//! * the town CRITTERS (`NPCID.Sets.TownCritter`, `ID/NPCID.cs:4827`,
+//!   49 types — none ported): the `:53891-53908` facing arm, the
+//!   `CritterThatCanTurnOnPlayers` turn-on (`:54005-54027`), the
+//!   `flag8/9/10` water bodies (`:54064-54066`) and every `TownCritter`
+//!   timer add (`:54354`/`:54373`/`:54447`/`:54817`/`:54862`) — the
 //!   branches are present behind [`town_critter`] and evaluate false;
-//! * the town PETS (`IsTownPet`, `:10118` — none ported): the idle
-//!   animation rolls ([`pet_idle_animation`], `:55750-55785`) and the
+//! * the town PETS (`IsTownPet`, `:4446` — none ported): the idle
+//!   animation rolls ([`pet_idle_animation`], `:56390-56425`) and the
 //!   pet gates are ported as pure fns, unreachable until the pets land;
-//! * the SHIMMER state 25 (`:53187-53277`) + the shimmer teleport scan
-//!   (`:55563-55641`, `ShimmerHelper.FindSpotWithoutShimmer`): the state
+//! * the SHIMMER state 25 (`:53800-53890`) + the shimmer teleport scan
+//!   (`:56222-56279`, `ShimmerHelper.FindSpotWithoutShimmer`): the state
 //!   is a cited skip (returns, draws shimmer dust — the dust task's).
 //!   The RNG-free DECISION CORE (the ai[2] hold, the climb, the transparency
 //!   decay, the completion variant-flip + the progression-43 gate) is ported
 //!   as `crate::town_shimmer::town_shimmer_step` (W4-f30) — the wiring calls
 //!   it here once the shimmer trigger lands (f47's buff-353 ramp →
 //!   `GetShimmered` town-set arm); the visuals/teleport stay f47's seam;
-//! * the Old Man 37 / Clothier 54 / Santa 142 (`:53158-53161` +
+//! * the Old Man 37 / Clothier 54 / Santa 142 (`:53771-53774` +
 //!   the type arms), the Mechanic's owned-proj
-//!   (`:55563-55641`, `ShimmerHelper.FindSpotWithoutShimmer`): PORTED
+//!   (`:56222-56279`, `ShimmerHelper.FindSpotWithoutShimmer`): PORTED
 //!   (W4-f47 phase 2) and WIRED via [`town_shimmer_step`] (doc-sweep
 //!   lane 36) — the visuals drain onto the shared pool/lights;
 //! * the Old Man 37 / Clothier 54 / Santa 142 / the bound-NPC Transform
-//!   rows 362/364/602/608 (`:53158-53184`), the Mechanic's owned-proj
-//!   latch (`:53166-53179`) and the Angler's wet edge rescue
-//!   (`:53375-53391`): the kinds are ported but those arms ride systems
+//!   rows 362/364/602/608 (`:53771-53797`), the Mechanic's owned-proj
+//!   latch (`:53779-53792`) and the Angler's wet edge rescue
+//!   (`:53988-54004`): the kinds are ported but those arms ride systems
 //!   the port has not landed (dungeon home, owned proj
 //!   search); the Angler arm IS ported ([`TownEnv`] carries the inputs).
-//!   The waterfowl takeoff rows 362/364/602/608 (`:53180-53184`) ARE
+//!   The waterfowl takeoff rows 362/364/602/608 (`:53793-53797`) ARE
 //!   ported (W4-c10 sweep): the gate emits [`TownOutputs::waterfowl_takeoff`]
 //!   and returns; the caller runs the `Transform(type + 1)` core;
-//! * the ATTACK bodies 10/12/14 (`:54329-54994`): the trigger ladder
-//!   (`:55443-55545`) enters the states and arms the timers; the shot
+//! * the ATTACK bodies 10/12/14 (`:54955-55627`): the trigger ladder
+//!   (`:56077-56179`) enters the states and arms the timers; the shot
 //!   bodies port the per-type preset tables + the aim maths + the RNG
 //!   jitter as [`TownShot`] requests, but `Projectile.NewProjectile`'s
-//!   spawn drain and `GetSwingStats`' melee sweep (15, `:54995-55122`)
+//!   spawn drain and `GetSwingStats`' melee sweep (15, `:55628-55756`)
 //!   land with the projectile wiring — the sweep emits [`TownStrike`]
 //!   rects instead of striking;
-//! * the DEFENSE/HP progression ladder (`:52999-53157`, the boss-downed
+//! * the DEFENSE/HP progression ladder (`:53612-53770`, the boss-downed
 //!   `num2`/`num3` terms): the ladder IS ported ([`town_stat_bonuses`])
 //!   but its `defLifeMax`/`defDefense` reads need the kind table's
 //!   defaults rows — the seam carries them in [`TownKindStats`];
 //! * lighting/dust/particles/sound (`Lighting.AddLight`, `Dust.*`,
 //!   `ParticleOrchestrator`, `SoundEngine`): the render/audio tasks'.
 //!
-//! The arm RETURNS at `:55561` — the generic `UpdateNPC` tail (gravity
+//! The arm RETURNS at `:56198` — the generic `UpdateNPC` tail (gravity
 //! `NPC.cs:90881`'s `NPC.gravity = 0.3f`, `position += velocity`,
 //! `UpdateCollision`) is the caller's, NOT this module's.
 //!
@@ -116,56 +116,56 @@
 //! UpdateNPCs order — one `UnifiedRandom` threaded through, the caster
 //! module's convention; `UnifiedRandom.cs:120-141` via
 //! `tr_core::UnifiedRandom`):
-//! 1. `AI_007_TryForcingSitting` (`:52895`): `Next(10800)` on the sit.
-//! 2. The flee trigger (`:53569`): `Next(300)`; the partner's flee
-//!    (`:53592`): `Next(120)` BEFORE the NPC's own (`:53600`):
+//! 1. `AI_007_TryForcingSitting` (`:53507`): `Next(10800)` on the sit.
+//! 2. The flee trigger (`:54182`): `Next(300)`; the partner's flee
+//!    (`:54208`): `Next(120)` BEFORE the NPC's own (`:54216`):
 //!    `Next(120)` — partner first, verbatim order.
-//! 3. State 0: the wet-pet/duck flee `Next(500, 700)` (`:53644`), the
-//!    go-home walk `Next(200)` (`:53688`), the drown flee `Next(300)`
-//!    + the critter `Next(200, 400)` (`:53728-53733`), the idle→walk
-//!    `Next(300)` (+critter `Next(200, 400)`, `:53746-53751`), the
-//!    blocked flip `Next(120)` (`:53758`), the wander turn `Next(80)`
-//!    (`:53782` — drawn ONLY when the 25-tile band test fails and the
+//! 3. State 0: the wet-pet/duck flee `Next(500, 700)` (`:54260`), the
+//!    go-home walk `Next(200)` (`:54304`), the drown flee `Next(300)`
+//!    + the critter `Next(200, 400)` (`:54350-54354`), the idle→walk
+//!    `Next(300)` (+critter `Next(200, 400)`, `:54369-54373`), the
+//!    blocked flip `Next(120)` (`:54381`), the wander turn `Next(80)`
+//!    (`:54405` — drawn ONLY when the 25-tile band test fails and the
 //!    ±50 arms did not fire, i.e. the C#'s else-if position).
-//! 4. State 1: the good-rest return `Next(200)` (`:53795`), the walk
+//! 4. State 1: the good-rest return `Next(200)` (`:54418`), the walk
 //!    end `Next(300)` then `Next(100)` critter / `Next(900)` common
-//!    (`:53820-53829`), the ledge bail `Next(50)` (`:54013`), the door
-//!    gate `Next(10)` (`:54043` — drawn whenever the door tile matches,
+//!    (`:54443-54452`), the ledge bail `Next(50)` (`:54639`), the door
+//!    gate `Next(10)` (`:54669` — drawn whenever the door tile matches,
 //!    even in the rain, because the `|` is non-short-circuiting), the
-//!    slime-air ledge `Next(50)` (`:54221`), the stuck flip `Next(300)`
-//!    (+critter `Next(200, 400)`, `:54232-54237`).
-//! 5. States 2/11 (`:54250`, `:54263`), 3/4/5/8/9/16/17/20-23
-//!    (`:54292`, `:54294`), 6/7/18/19 (`:54323`, `:54325`): the cited
+//!    slime-air ledge `Next(50)` (`:54847`), the stuck flip `Next(300)`
+//!    (+critter `Next(200, 400)`, `:54858-54862`).
+//! 5. States 2/11 (`:54876`, `:54889`), 3/4/5/8/9/16/17/20-23
+//!    (`:54918`, `:54920`), 6/7/18/19 (`:54949`, `:54951`): the cited
 //!    `Next(60)` pairs.
 //! 6. Attacks 10/12/14: the shot jitter `Utils.RandomVector2` = TWO
 //!    `NextDouble` draws (`Utils.cs:2431-2434`), the Santa `Next(5)`
-//!    ai0 (`:54504`), the Steampunker `SelectRandom` = `Next(3)`
-//!    (`:54728`), the DyeTrader `Next(12)` (`:54776`), the Wizard's
+//!    proj ai1 (`:55136`), the Steampunker `SelectRandom` = `Next(3)`
+//!    (`:55361`), the DyeTrader `Next(12)` (`:55409`), the Wizard's
 //!    `SelectRandom(1,1,1,1,2,2,3)` = `Next(7)` + `NextDouble`×2 per
-//!    bolt (`:54927-54931`), the Party Girl/Dryad spot retries =
-//!    `NextDouble`×2 per try (`:54940-54946`/`:54956-54962`); the
+//!    bolt (`:55560-55564`), the Party Girl/Dryad spot retries =
+//!    `NextDouble`×2 per try (`:55573-55579`/`:55589-55595`); the
 //!    cooldown `Next(maxValue)` then `Next(maxValue)` again for
-//!    localAI[1]/[3] (`:54519-54521`, `:54791-54793`, `:54989-54991`).
+//!    localAI[1]/[3] (`:55152-55154`, `:55424-55426`, `:55622-55624`).
 //! 7. Attack 13 (the Nurse heal): `Next(10)` + `Next(10)`
-//!    (`:54821-54823`). Attack 15 (melee): `Next(maxValue4)` ×2
-//!    (`:55116-55118`) only when the re-swing arm did not fire.
-//! 8. State 24: no draws (`:55123-55140`).
-//! 9. The social ladder (`:55197-55441`), in else-if order:
+//!    (`:55454-55456`). Attack 15 (melee): `Next(maxValue4)` ×2
+//!    (`:55750-55752`) only when the re-swing arm did not fire.
+//! 8. State 24: no draws (`:55757-55774`).
+//! 9. The social ladder (`:55831-56075`), in else-if order:
 //!    `Next(300)` talk gate → on hit `Next(2)` + `Next(1,3)`|`Next(1,4)`
-//!    (`:55231-55234`); `Next(1800)` gossip → `Next(2)` +
+//!    (`:55865-55868`); `Next(1800)` gossip → `Next(2)` +
 //!    `Next(1,3)`|`Next(1,4)` + `Next(4)` + `Next(3 - localAI[2])`
-//!    (`:55258-55275`); `Next(1200)` party (gated on type/party),
+//!    (`:55892-55909`); `Next(1200)` party (gated on type/party),
 //!    `Next(600)` bartender, `Next(1800)` small-talk → `45 * Next(1,2)`
-//!    (`:55330` — `Next(1,2)` always draws 1), `Next(600)` tax-collector
-//!    → `30 * Next(1,4)` (`:55336`), `Next(1200)` player-talk,
+//!    (`:55964` — `Next(1,2)` always draws 1), `Next(600)` tax-collector
+//!    → `30 * Next(1,4)` (`:55970`), `Next(1200)` player-talk,
 //!    `Next(num)` sit gate (num 300, dog 60 — pets only) →
-//!    `Next(10800)` (`:55392`), `Next(600)` interact → `Next(90)`
-//!    (`:55416`). Every gate DRAWS even when the earlier gate's body
+//!    `Next(10800)` (`:56026`), `Next(600)` interact → `Next(90)`
+//!    (`:56050`). Every gate DRAWS even when the earlier gate's body
 //!    ran? NO — the else-if chain draws only the gates it reaches.
-//! 10. The attack-chance ladder (`:55448-55544`): `Next(num118)` per
+//! 10. The attack-chance ladder (`:56082-56179`): `Next(num118)` per
 //!     attack type 0/1/2/3 whose `AttackType` matches (type 2/3 are
-//!     separate `if`s, not else-ifs, `:55497`/`:55526`).
-//! 11. The pet idle rolls (`:55752-55779`): `Next(petIdleChance)` →
+//!     separate `if`s, not else-ifs, `:56131`/`:56160`).
+//! 11. The pet idle rolls (`:56392-56419`): `Next(petIdleChance)` →
 //!     `Next(20, 20+num)` (num 0 for slimes: NO draw) → `Next(300)` →
 //!     the per-pet `Next(200)`/`Next(100)`/`Next(200)`/`Next(240)`.
 //! No other block draws: `TargetClosest` is RNG-free
@@ -186,7 +186,7 @@ use tr_core::{UnifiedRandom, World, TILE_PX};
 // The minimal town-kind seam
 // ---------------------------------------------------------------------
 
-/// `NPCID.Sets.IsTownPet` (`ID/NPCID.cs:10118`): 637/638/656/670/678-684.
+/// `NPCID.Sets.IsTownPet` (`ID/NPCID.cs:4446`): 637/638/656/670/678-684.
 pub fn is_town_pet(net_id: i32) -> bool {
     matches!(net_id, 637 | 638 | 656 | 670 | 678..=684)
 }
@@ -196,7 +196,7 @@ pub fn is_town_slime(net_id: i32) -> bool {
     matches!(net_id, 670 | 678..=684)
 }
 
-/// `NPCID.Sets.TownCritter` (`ID/NPCID.cs:10459`): the 49 town critters —
+/// `NPCID.Sets.TownCritter` (`ID/NPCID.cs:4827`): the 49 town critters —
 /// none has a ported kind; the fn exists for the arm's gates.
 pub fn town_critter(net_id: i32) -> bool {
     matches!(
@@ -239,12 +239,12 @@ pub fn town_critter(net_id: i32) -> bool {
     )
 }
 
-/// `NPCID.Sets.CritterThatCanTurnOnPlayers` (`ID/NPCID.cs:10436`).
+/// `NPCID.Sets.CritterThatCanTurnOnPlayers` (`ID/NPCID.cs:4781`).
 pub fn critter_turns_on_players(net_id: i32) -> bool {
     matches!(net_id, 299 | 538 | 539 | 639..=645)
 }
 
-/// `NPCID.Sets.ShimmerTownTransform` (`ID/NPCID.cs:10469`) — the
+/// `NPCID.Sets.ShimmerTownTransform` (`ID/NPCID.cs:4847`) — the
 /// `IsShimmerVariant` gate (`NPC.cs:6713-6723`).
 pub fn shimmer_town_transform(net_id: i32) -> bool {
     matches!(
@@ -280,7 +280,7 @@ pub fn shimmer_town_transform(net_id: i32) -> bool {
     )
 }
 
-/// `NPCID.Sets.DangerDetectRange` (`ID/NPCID.cs:10466`), default −1.
+/// `NPCID.Sets.DangerDetectRange` (`ID/NPCID.cs:4841`), default −1.
 pub fn danger_detect_range(net_id: i32) -> i32 {
     match net_id {
         38 | 107 | 18 | 369 | 453 => 300,
@@ -301,7 +301,7 @@ pub fn danger_detect_range(net_id: i32) -> i32 {
     }
 }
 
-/// `NPCID.Sets.PrettySafe` (`ID/NPCID.cs:10474`), default −1: the flee
+/// `NPCID.Sets.PrettySafe` (`ID/NPCID.cs:4857`), default −1: the flee
 /// distance past which the danger no longer scares this NPC.
 pub fn pretty_safe(net_id: i32) -> i32 {
     match net_id {
@@ -312,7 +312,7 @@ pub fn pretty_safe(net_id: i32) -> i32 {
     }
 }
 
-/// `NPCID.Sets.AttackType` (`ID/NPCID.cs:10473`), default −1: 0 ranged
+/// `NPCID.Sets.AttackType` (`ID/NPCID.cs:4855`), default −1: 0 ranged
 /// arc, 1 straight shot, 2 magic, 3 melee.
 pub fn attack_type(net_id: i32) -> i32 {
     match net_id {
@@ -324,7 +324,7 @@ pub fn attack_type(net_id: i32) -> i32 {
     }
 }
 
-/// `NPCID.Sets.AttackTime` (`ID/NPCID.cs:10471`), default −1.
+/// `NPCID.Sets.AttackTime` (`ID/NPCID.cs:4851`), default −1.
 pub fn attack_time(net_id: i32) -> i32 {
     match net_id {
         38 | 17 | 124 | 18 | 369 | 453 | 142 | 208 | 550 => 34,
@@ -345,7 +345,7 @@ pub fn attack_time(net_id: i32) -> i32 {
     }
 }
 
-/// `NPCID.Sets.AttackAverageChance` (`ID/NPCID.cs:10472`), default 1.
+/// `NPCID.Sets.AttackAverageChance` (`ID/NPCID.cs:4853`), default 1.
 pub fn attack_average_chance(net_id: i32) -> i32 {
     match net_id {
         38 | 368 | 229 | 550 => 40,
@@ -373,7 +373,7 @@ fn can_be_sat_on(kind: u16) -> bool {
 
 /// `TileID.Sets.IgnoredByNpcStepUp` (`ID/TileID.cs:511`): the furniture
 /// the NPC StepUp's `specialChecksMode == 1` refuses to climb
-/// (`Collision.cs:3694-3697`).
+/// (`Collision.cs:3709-3712`).
 fn ignored_by_npc_step_up(kind: u16) -> bool {
     matches!(kind, 14 | 469 | 18 | 16 | 134)
 }
@@ -582,12 +582,12 @@ pub fn town_attack_damage(normal_damage: f32, difficulty_multiplier: f32) -> i32
 #[derive(Clone, Copy, Debug)]
 pub struct TownPlayer {
     pub candidate: TargetCandidate,
-    /// `Player.talkNPC` (`NPC.cs:53319`) — the NPC index being talked to.
+    /// `Player.talkNPC` (`NPC.cs:53932`) — the NPC index being talked to.
     pub talk_npc: i32,
     /// `Player.stinky` (buff 120) — the stink-potion flee target
-    /// (`NPC.cs:53534`).
+    /// (`NPC.cs:54147`).
     pub stinky: bool,
-    /// `Player.sitting.isSitting` (`NPC.cs:53374`).
+    /// `Player.sitting.isSitting` (`NPC.cs:56008`).
     pub sitting: bool,
     /// `Player.CanBeTalkedTo` (`Player.cs:3888-3898`): active, alive,
     /// drawn, `stealth == 1f`.
@@ -601,7 +601,7 @@ pub struct TownPlayer {
 #[derive(Clone, Copy, Debug)]
 pub struct TownNpcView {
     pub net_id: i32,
-    /// `NPC.active` (`NPC.cs:53483`/`:55072`/`:55241`/`:55428`/`:52855`).
+    /// `NPC.active` (`NPC.cs:53483`/`:55705`/`:55875`/`:56062`/`:53467`).
     /// The port's liveness is `hp > 0` (the NPC list carries no `active`
     /// field): a corpse killed by a projectile in the SAME tick still sits
     /// in `main.npc[]` until the tick-tail retain, so without this gate the
@@ -630,23 +630,27 @@ pub struct TownNpcView {
     /// `NPC.CanBeTalkedTo` (`NPC.cs:6645-6655`).
     pub can_be_talked_to: bool,
     /// The door latch (`closeDoor`) — the chatter busy test
-    /// (`NPC.cs:55240`).
+    /// (`NPC.cs:55874`).
     pub close_door: bool,
     /// Buff 165 (the Dryad's ward check reads `FindBuffIndex(165)`,
-    /// `NPC.cs:55224`) — precomputed for the seam.
+    /// `NPC.cs:55858`) — precomputed for the seam.
     pub has_buff_165: bool,
     /// `immune[Main.myPlayer] == 0` — the melee sweep gate
-    /// (`NPC.cs:55072`).
+    /// (`NPC.cs:55705`).
     pub immune_to_me: bool,
 }
 
 impl TownNpcView {
     /// Stamps a live `Main.npc[]` slot into the read-only view the arm
     /// scans (I8-2 / I6-5: the danger/chatter/occupancy/melee loops read
-    /// `Main.npc[]` live, `NPC.cs:53483-53620` / `:55197`).
+    /// `Main.npc[]` live, `NPC.cs:54096-54233` / `:55831`).
     pub fn from_live(n: &Npc) -> Self {
         let (width, height) = n.size();
         let town_like = n.kind.is_town_npc_like() && n.kind.ai_style() == 7;
+        // `NPC.townNPC` (`NPC.cs:90479`) — the seat-occupancy gates test
+        // `aiStyle == 7 && townNPC` (`NPC.cs:53467`/`:53497`/`:56000`);
+        // `isLikeATownNPC` would wrongly admit the Skeleton Merchant 453.
+        let town_npc = n.kind.is_town_npc_flag();
         Self {
             net_id: n.kind.net_id(),
             // `NPC.active` — the port's `checkDead` equivalent (`hp > 0`).
@@ -668,14 +672,14 @@ impl TownNpcView {
             no_tile_collide: n.kind.no_tile_collide(),
             life: n.hp,
             life_max: n.max_hp,
-            town_ai7: town_like,
+            town_ai7: town_npc && n.kind.ai_style() == 7,
             // `NPC.CanBeTalkedTo` (`NPC.cs:6645-6655`): `isLikeATownNPC &&
             // aiStyle == 7` and vertical rest.
             can_be_talked_to: town_like && n.vy == 0.0,
             close_door: n.town_door_close,
             has_buff_165: n.buffs.find_buff_index(165).is_some(),
             // `immune[Main.myPlayer] == 0` (the melee sweep gate,
-            // `NPC.cs:55072`); the port's session player is 0.
+            // `NPC.cs:55705`); the port's session player is 0.
             immune_to_me: n.immune[0] == 0,
         }
     }
@@ -689,7 +693,7 @@ impl TownNpcView {
         ((ox - cx) * (ox - cx) + (oy - cy) * (oy - cy)).sqrt()
     }
     /// The `(Bottom + (0,-2)).ToTileCoordinates()` sit probe
-    /// (`NPC.cs:52855`).
+    /// (`NPC.cs:53467`).
     fn sit_tile(&self) -> (i32, i32) {
         (
             (self.x + self.width / 2.0) as i32 / 16,
@@ -711,35 +715,35 @@ pub struct TownEnv<'a> {
     pub raining: bool,
     pub eclipse: bool,
     pub slime_rain: bool,
-    /// `Main.IsItStorming` (`NPC.cs:52995`).
+    /// `Main.IsItStorming` (`NPC.cs:53608`).
     pub storming: bool,
     /// `Main.netMode` — the port runs the host path (0/2); 1 (client)
     /// skips every decision block, kept for the 1:1 shape.
     pub net_mode: i32,
-    /// `Main.expertMode` / `Main.masterMode` (`NPC.cs:53000-53011`).
+    /// `Main.expertMode` / `Main.masterMode` (`NPC.cs:53613-53624`).
     pub expert_mode: bool,
     pub master_mode: bool,
     pub players: &'a [TownPlayer],
     /// The OTHER NPCs in `Main.npc[]` slot order, `who_am_i` excluded by
     /// the caller (the C# skips `m == base.whoAmI` itself).
     pub npcs: &'a [(usize, TownNpcView)],
-    /// `Main.dungeonX/dungeonY` — the Old Man's home (`NPC.cs:53351`).
+    /// `Main.dungeonX/dungeonY` — the Old Man's home (`NPC.cs:53964`).
     pub dungeon_x: i32,
     pub dungeon_y: i32,
     /// `NPC.combatBookWasUsed` / `combatBookVolumeTwoWasUsed`
-    /// (`NPC.cs:53018-53031`).
+    /// (`NPC.cs:53631-53644`).
     pub combat_book: bool,
     pub combat_book_two: bool,
-    /// `BirthdayParty.PartyIsUp` (`NPC.cs:55289`).
+    /// `BirthdayParty.PartyIsUp` (`NPC.cs:55923`).
     pub party_up: bool,
-    /// `WorldGen.Skyblock.lowTiles` (`NPC.cs:53139`) — the port has no
+    /// `WorldGen.Skyblock.lowTiles` (`NPC.cs:53752`) — the port has no
     /// skyblock worlds; carried for the shape.
     pub skyblock_low_tiles: bool,
-    /// `Main.infectedSeed` (`NPC.cs:53132`) — the getfixedboi Dryad.
+    /// `Main.infectedSeed` (`NPC.cs:53745`) — the getfixedboi Dryad.
     pub infected_seed: bool,
-    /// `Main.onlyShimmerOceanWorlds` (`NPC.cs:52972`).
+    /// `Main.onlyShimmerOceanWorlds` (`NPC.cs:53585`).
     pub only_shimmer_ocean: bool,
-    /// `Main.xMas` (`NPC.cs:53158`).
+    /// `Main.xMas` (`NPC.cs:53771`).
     pub x_mas: bool,
     /// `GameDifficultyData.TownNPCDamageMultiplier.Sample(Difficulty)`.
     pub town_damage_multiplier: f32,
@@ -763,16 +767,16 @@ pub struct TownEnv<'a> {
     /// `NPC.homeless` (`NPC.cs:6219`) — distinct from `home == None`
     /// in the C# (a homeless NPC keeps its last home tiles until
     /// UpdateHomeTileState rewrites them); the port's `Npc.home` folds
-    /// the two, so the seam carries the flag for the `:53423` /
-    /// `:53804` gates. The wiring latches it from the home updates.
+    /// the two, so the seam carries the flag for the `:54036` /
+    /// `:54427` gates. The wiring latches it from the home updates.
     pub homeless: bool,
     /// `NPC.breath` (`NPC.cs:6247`) — the Nurse's heal gate
-    /// (`:55422`); the stock full breath reads > 0.
+    /// (`:56056`); the stock full breath reads > 0.
     pub breath: i32,
-    /// `NPC.shimmering` (`NPC.cs:92141`) — the `:53296` home-stamp gate.
+    /// `NPC.shimmering` (`NPC.cs:92141`) — the `:53909` home-stamp gate.
     pub shimmering: bool,
     /// `Main.timeForVisualEffects` (`Main.cs:1181`, the double counter) —
-    /// the state-25 emergence light's hue (`NPC.cs:53232`).
+    /// the state-25 emergence light's hue (`NPC.cs:53845`).
     pub time_for_visual_effects: f64,
 }
 
@@ -828,7 +832,7 @@ impl TownEnvFlags {
     /// the world, the App-owned `storming`/`party_up` folded false (the
     /// live feeder and the per-NPC `town_storming`/`town_party_up` stamps
     /// override them), the live `Main.dungeonX/Y` (`World.dungeon_x/y`,
-    /// the Old Man's home, `NPC.cs:53351`), the host net path and the
+    /// the Old Man's home, `NPC.cs:53964`), the host net path and the
     /// difficulty-sampled town-NPC damage multiplier (`Main.Difficulty`
     /// through `TownNPCDamageMultiplier`). `expert_mode` is the session
     /// player's buff mirror (`Main.expertMode`'s standing-in, the b3 feeder's
@@ -843,7 +847,7 @@ impl TownEnvFlags {
     /// with b3's inline env field-for-field (the retire census). At the
     /// merge b3's arm builds its env through `from_world(...).env(...)`
     /// (the live lists + the per-NPC homeless seam ride `env`), and the
-    /// arm's `town_stat_bonuses` call (`npc_ai_town.rs:1737`) dedupes
+    /// arm's `town_stat_bonuses` call (`npc_ai_town.rs:2509`) dedupes
     /// onto the `update_npcs` feeder pre-pass — same inputs → same
     /// writes, RNG-free, idempotent (the reset-then-read base).
     pub fn from_world(world: &World, expert_mode: bool) -> Self {
@@ -891,8 +895,8 @@ impl TownEnvFlags {
             downed_mech2: world.downed_mech_boss2,
             downed_mech3: world.downed_mech_boss3,
             downed_plant: world.downed_plant_boss,
-            // I6-6/I8-11 — `World.downedEmpressOfLight` (`NPC.cs:53108-
-            // 53113`: `num3 *= 0.985`, `num2 += 0.15`, `defense += 8`).
+            // I6-6/I8-11 — `World.downedEmpressOfLight` (`NPC.cs:53721-53726`:
+            // `num3 *= 0.985`, `num2 += 0.15`, `defense += 8`).
             downed_empress: world.downed_empress_of_light,
             downed_fishron: world.downed_fishron,
             downed_golem: world.downed_golem,
@@ -903,7 +907,7 @@ impl TownEnvFlags {
     /// Lend the borrowed [`TownEnv`] view for ONE NPC's tick: the world
     /// reference + this flag set + the per-NPC `homeless` seam (the
     /// port's `home == None` fold). The player/NPC lists are EMPTY — the
-    /// stat ladder (`NPC.cs:52999-53157`) reads neither; the full AI
+    /// stat ladder (`NPC.cs:53612-53770`) reads neither; the full AI
     /// wiring (b3) builds its own env with the live lists.
     pub fn env<'a>(
         &'a self,
@@ -958,7 +962,7 @@ impl TownEnvFlags {
     }
 }
 
-/// `NPC.UpdateHomeTileState` (`NPC.cs:52904-52914`) — the home-tile
+/// `NPC.UpdateHomeTileState` (`NPC.cs:53516-53526`) — the home-tile
 /// write plus the message-60 send when anything changed. The caller
 /// applies it (the `TownRooms` book + the wire).
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -973,10 +977,10 @@ pub struct HomeTileUpdate {
 /// the `Main.npc[]` index.
 #[derive(Clone, Copy, Debug)]
 pub enum TownPartnerWrite {
-    /// The flee hand-off (`NPC.cs:53591-53596`): ai[0]=1, ai[1]=timer,
+    /// The flee hand-off (`NPC.cs:54204-54209`): ai[0]=1, ai[1]=timer,
     /// ai[2]=0, localAI[3]=0, direction, netUpdate.
     Flee { slot: usize, timer: f32, direction: i32 },
-    /// The talk latch (`NPC.cs:55249-55253` / `:55278-55284`): the
+    /// The talk latch (`NPC.cs:55883-55887` / `:55912-55918`): the
     /// partner's ai[0] (4 or 17), ai[1]=duration, ai[2]=my slot,
     /// direction, and for gossip localAI[2]=localAI[3]=0.
     Talk {
@@ -990,13 +994,13 @@ pub enum TownPartnerWrite {
 }
 
 /// A projectile request — `Projectile.NewProjectile` from the attack
-/// bodies (`NPC.cs:54504`, `:54776`, `:54814`, `:54931`, `:54947`,
-/// `:54963`, `:54970`, `:54976`). Every one carries `npcProj = true`,
+/// bodies (`NPC.cs:55136`, `:55409`, `:55447`, `:55564`, `:55580`,
+/// `:55596`, `:55603`, `:55609`). Every one carries `npcProj = true`,
 /// `noDropItem = true`; `time_left_override` is the Golfer/Goblin
-/// 480 (`:54507-54514`). `variation_index` is the trailing
+/// 480 (`:55140-55147`). `variation_index` is the trailing
 /// `townNpcVariationIndex` argument the Mechanic/Wizard/Party Girl/
-/// Princess/Dryad calls pass (`:54504`/`:54931`/`:54947`/`:54963`/
-/// `:54970`); the other calls pass none (0).
+/// Princess/Dryad calls pass (`:55132`/`:55564`/`:55580`/`:55596`/
+/// `:55603`); the other calls pass none (0).
 #[derive(Clone, Copy, Debug)]
 pub struct TownShot {
     pub kind: i32,
@@ -1012,7 +1016,7 @@ pub struct TownShot {
     pub variation_index: i32,
 }
 
-/// The melee sweep's hit request (attack 15, `NPC.cs:55069-55078`):
+/// The melee sweep's hit request (attack 15, `NPC.cs:55702-55711`):
 /// `StrikeNPCNoInteraction(damage, knockback, spriteDirection)` +
 /// `immune[myPlayer] = ai[1] + 2` + netUpdate. The caller drains it
 /// through the strike seam.
@@ -1039,19 +1043,19 @@ pub struct TownOutputs {
     /// same success bool from the read-only predicates.
     pub door_ops: Vec<TownDoorAttempt>,
     /// `NPC.savedGolfer` etc. (`AI_007_TownEntities_UpdateSavedStates`,
-    /// `NPC.cs:52934-52963`) — the world flags the arm sets.
+    /// `NPC.cs:53547-53576`) — the world flags the arm sets.
     pub saved_state: Option<SavedState>,
-    /// `NPC.taxCollector = true` (`NPC.cs:53306`).
+    /// `NPC.taxCollector = true` (`NPC.cs:53919`).
     pub tax_collector_present: bool,
-    /// `NPC.ai[3] = 1` despawn requests (`NPC.cs:53337-53347`): the
+    /// `NPC.ai[3] = 1` despawn requests (`NPC.cs:53950-53961`): the
     /// Old Man after Skeletron — `life = -1`, `active = false`.
     pub despawn: bool,
     /// The 666-tile stink buff (`TryAddingRepeatedBuff(120, 180)`,
-    /// `NPC.cs:53419-53422`) — applied through `NpcBuffs` by the caller
+    /// `NPC.cs:54032-54035`) — applied through `NpcBuffs` by the caller
     /// (the arm cannot borrow the buff engine mutably twice).
     pub repeated_stink_buff: bool,
     /// W4-c10 sweep (the W4-b3 co-lane seam) — the waterfowl takeoff
-    /// (`NPC.cs:53180-53184`): the walker 362/364/602/608 falling fast
+    /// (`NPC.cs:53793-53797`): the walker 362/364/602/608 falling fast
     /// (`velocity.Y > 4 || < -4`) or wet transforms into its swimming
     /// form (`Transform(this.type + 1)`, the default ai0..3 = 0) and
     /// the arm RETURNS. The arm cannot run `Transform` itself (the
@@ -1061,35 +1065,53 @@ pub struct TownOutputs {
     /// draws nothing and `TransformVisuals` is silent for the
     /// waterfowl pairs (the `npc_transform_visuals.rs` census).
     pub waterfowl_takeoff: Option<i32>,
-    /// W4-f47 — the state-25 emergence visuals (`NPC.cs:53228-53248`),
+    /// W4-f47 — the state-25 emergence visuals (`NPC.cs:53841-53861`),
     /// drained by the wiring onto the dust pool / entity lights (the
     /// module's RNG-free convention: the draws already rode `rng`).
     pub shimmer_fx: Vec<ShimmerFx>,
     /// W4-f47 — the state-25 completion's progression 43
-    /// (`AchievementsHelper.NotifyProgressionEvent(43)`, `NPC.cs:53273`)
+    /// (`AchievementsHelper.NotifyProgressionEvent(43)`, `NPC.cs:53886`)
     /// when the flipped variation is 1.
     pub shimmer_town_progression: bool,
+    /// `:53580` — `ShimmeredTownNPCs[type] = IsShimmerVariant`, the array's
+    /// only runtime writer. The caller writes `App.shimmered_npcs`
+    /// (`town::ShimmeredTownNpcs::set_shimmered`), which the spawn gate reads
+    /// (`town_spawn.rs:738`) and the `.wld` persists.
+    pub shimmered_write: Option<(i32, bool)>,
+    /// `:53879` — `Teleport(position, 12)`: the NPC is already at the target,
+    /// so the replay is the visual pair plus the `teleportTime`/`teleportStyle`
+    /// latch. `(x, y, style)`; the drain runs `main_dust::npc_teleport` on the
+    /// NPC's own slot index.
+    pub shimmer_teleport: Option<(f32, f32, i32)>,
+    /// `:53950-53960` — the despawn's `HitEffect()` (the generic death gore
+    /// dispatcher). The caller replays it on the corpse before the retain.
+    pub despawn_effect: bool,
+    /// `:53958-53959` — the Old Man (37) / Clothier (54) despawn's
+    /// `SoundEngine.PlaySound(15, x, y, 0)` roar style (0).
+    pub despawn_sound_style: Option<i32>,
 }
 
-/// One state-25 visual request (`NPC.cs:53232-53247`). The positions /
+/// One state-25 visual request (`NPC.cs:53845-53860`). The positions /
 /// colours / scales are computed in-arm (the draws already spent); the
 /// wiring only spawns the dust / adds the light.
 #[derive(Clone, Copy, Debug)]
 pub enum ShimmerFx {
     /// `Lighting.AddLight(Center, hslToRgb(tve/360 % 1, 0.6, 0.65) *
-    /// Remap(ai1, 30, 90, 0, 0.7))` (`:53232`) — the RGB is the byte
+    /// Remap(ai1, 30, 90, 0, 0.7))` (`:53845`) — the RGB is the byte
     /// product / 255 (the `Color.ToVector3` convention).
     Light { x: f32, y: f32, rgb: [f32; 3] },
     /// `Dust.NewDustPerfect(pos, 309, (0,-2).RotatedBy(num5*2pi*0.11),
-    /// 0, default, 1.7 - |num5|*1.3)` (`:53235`).
+    /// 0, default, 1.7 - |num5|*1.3)` (`:53848`) — the fallback when the
+    /// arm is driven without a dust pool; the live `town_shimmer_step`
+    /// seam spawns the dust in-arm at the C# order instead.
     Dust { x: f32, y: f32, vx: f32, vy: f32, scale: f32 },
     /// `ParticleOrchestrator.RequestParticleSpawn(ShimmerBlock, ...)`
-    /// (`:53242-53246`) — the particle system is unported; the request is
+    /// (`:53855-53859`) — the particle system is unported; the request is
     /// recorded (position + movement vector) for the future seam.
     Particle { x: f32, y: f32, mx: f32, my: f32 },
 }
 
-/// `AI_007_TownEntities_UpdateSavedStates` (`NPC.cs:52934-52963`).
+/// `AI_007_TownEntities_UpdateSavedStates` (`NPC.cs:53547-53576`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SavedState {
     Golfer,
@@ -1103,7 +1125,7 @@ pub enum SavedState {
 }
 
 /// The door/gate mutation seam — `WorldGen.OpenDoor` / `CloseDoor` /
-/// `ShiftTallGate` (`NPC.cs:54047-54073` / `:53838-53854`). The arm
+/// `ShiftTallGate` (`NPC.cs:54673-54699` / `:54461-54477`). The arm
 /// calls these INLINE (the C#'s attempt order and the success/failure
 /// branches are tick-visible: the all-fail direction flip feeds the
 /// social ladder later in the same tick), so the wiring implements
@@ -1113,36 +1135,25 @@ pub enum SavedState {
 /// AppTownDoors` (W4-g24 doc-sweep — the W4-b3 phase-2 seam): it plays
 /// the pitched 8/9 cues on `UpdateNpcs` and spawns the cleanup drops.
 ///
-/// ADOPTION STATUS (W4-g24 FINAL, re-read of b3 @ `96a5d88f`): b3 phase 2
-/// has NOT landed — `npc.rs::ai_007_town_family` still passes its
-/// branch-local `NoOpTownDoors` (every attempt false). Keep-one verdict:
-/// `AppTownDoors` is the survivor (b3's NoOp is a placeholder, not a
-/// competing door-sound impl — no cue overlap to reconcile). The adoption
-/// is a one-binding swap at the b3 call site plus the caller re-shape
-/// (the arm's `world`/`player` snapshot borrows fold into the adapter's
-/// `&mut App`); the `&mut dyn TownDoorOps` object-safety + the one-cue-
-/// per-success `UpdateNpcs` contract are pinned by
-/// `doors.rs::w4_g24_the_b3_adoption_contract_is_dyn_compatible`.
+/// ADOPTION STATUS (re-read of the live family): the live seam IS
+/// [`PredictedTownDoors`] — `npc.rs::ai_007_town_family` builds it for the
+/// arm's tick and `world_sim/npcs.rs::drain_town_outputs` applies the
+/// recorded ops through `world_sim::editing::doors::apply_town_door_ops`
+/// (the pitched 8/9 cues + cleanup drops on `UpdateNpcs`). The b3 phase-1
+/// `NoOpTownDoors` placeholder is gone; the tall-gate attempt uses the
+/// ported `tr_core::edit::shift_tall_gate_would_succeed`.
 pub trait TownDoorOps {
     /// `WorldGen.OpenDoor(x, y, direction)` (`WorldGen.cs:37630`).
     fn open_door(&mut self, x: i32, y: i32, direction: i32) -> bool;
     /// `WorldGen.CloseDoor(x, y)` (`WorldGen.cs:31810`).
     fn close_door(&mut self, x: i32, y: i32) -> bool;
-    /// `WorldGen.ShiftTallGate(x, y, closing)` — PORTED in tr-core
-    /// (W4-g24, `edit::shift_tall_gate`, `WorldGen.cs:51723-51775`); the
-    /// real adapter (`AppTownDoors`) drives it with the pitched-8 cue.
-    /// b3's phase-1 `NoOpTownDoors` still returns false until the town
-    /// lane adopts the adapter (the cited skip: tall gates 388/389 never
-    /// open/close through THAT seam, the arm takes the all-fail flip —
-    /// the player interact and the zombie bash already drive the core
-    /// function).
     /// `WorldGen.ShiftTallGate(x, y, closing)` — the canonical body is
-    /// `tr_core::edit::shift_tall_gate` (W4-c42 `edit/shift.rs`, the
-    /// research/95 §3 union-exec, landed on this lane for the net-19
-    /// reader). The NPC-bash drain re-point (the real box-overlap
-    /// closure, `wire_skips: None`, cues drained on UpdateNpcs) is g4's
-    /// merge work — until it lands the wiring's impl returns false (the
-    /// arm takes the all-fail flip).
+    /// `tr_core::edit::shift_tall_gate` (`edit/shift.rs`,
+    /// `WorldGen.cs:51723-51775`). [`PredictedTownDoors`] below predicts it
+    /// with `shift_tall_gate_would_succeed` and records the mutation for
+    /// the post-arm drain; the C# attempt sites are `WorldGen.OpenDoor` /
+    /// `ShiftTallGate` at `NPC.cs:54673-54691` and `CloseDoor` /
+    /// `ShiftTallGate` at `:54461-54473`.
     fn shift_tall_gate(&mut self, x: i32, y: i32, closing: bool) -> bool;
 }
 
@@ -1163,7 +1174,7 @@ pub enum TownDoorAttempt {
 /// The live door seam: predicts each `WorldGen.{OpenDoor,CloseDoor,
 /// ShiftTallGate}` result with the read-only `tr_core::edit` twins (the
 /// arm's branch needs the bool inline, e.g. the all-fail direction flip,
-/// `NPC.cs:54047-54078`) and records the successful attempt for the
+/// `NPC.cs:54673-54704`) and records the successful attempt for the
 /// caller's post-arm apply. `blocked` is the tick-start
 /// `Collision.EmptyTile(ignoreTiles: true)` entity snapshot — the same
 /// rects the apply pass gates on.
@@ -1195,33 +1206,38 @@ pub fn cell_blocked_rects(rects: &[(f32, f32, f32, f32)], x: i32, y: i32) -> boo
 
 impl TownDoorOps for PredictedTownDoors<'_> {
     fn open_door(&mut self, x: i32, y: i32, direction: i32) -> bool {
-        let ok = tr_core::edit::open_door_would_succeed(self.world, x, y, direction);
-        if ok {
+        let verdict = tr_core::edit::open_door_would_succeed(self.world, x, y, direction);
+        // The C# arm calls `WorldGen.OpenDoor` INLINE (`NPC.cs:54049-54073`),
+        // so the `ValidateTileSquareIsActiveAndOfType` cleanup kills run even
+        // when the toggle then refuses: record the op for `CleanupOnly` too
+        // and let `apply_town_door_ops` key `changed` off the real body's bool
+        // (a18-e4-2).
+        if verdict != tr_core::edit::DoorPrediction::Refused {
             self.ops.push(TownDoorAttempt::Open { x, y, direction });
         }
-        ok
+        verdict == tr_core::edit::DoorPrediction::Succeeds
     }
 
     fn close_door(&mut self, x: i32, y: i32) -> bool {
         let blocked = self.blocked;
-        let ok = tr_core::edit::close_door_would_succeed(self.world, x, y, &|bx, by| {
+        let verdict = tr_core::edit::close_door_would_succeed(self.world, x, y, &|bx, by| {
             cell_blocked_rects(blocked, bx, by)
         });
-        if ok {
+        if verdict != tr_core::edit::DoorPrediction::Refused {
             self.ops.push(TownDoorAttempt::Close { x, y });
         }
-        ok
+        verdict == tr_core::edit::DoorPrediction::Succeeds
     }
 
     fn shift_tall_gate(&mut self, x: i32, y: i32, closing: bool) -> bool {
         let blocked = self.blocked;
-        let ok = tr_core::edit::shift_tall_gate_would_succeed(self.world, x, y, closing, &|bx, by| {
+        let verdict = tr_core::edit::shift_tall_gate_would_succeed(self.world, x, y, closing, &|bx, by| {
             cell_blocked_rects(blocked, bx, by)
         });
-        if ok {
+        if verdict != tr_core::edit::DoorPrediction::Refused {
             self.ops.push(TownDoorAttempt::Shift { x, y, closing });
         }
-        ok
+        verdict == tr_core::edit::DoorPrediction::Succeeds
     }
 }
 
@@ -1309,7 +1325,7 @@ fn worldgen_solid_tile(world: &World, x: i32, y: i32) -> bool {
     tile_at(world, x, y).is_some_and(|t| nactive(t) && (raw_solid(t.kind) || raw_solid_top(t.kind)))
 }
 
-/// `NPC.SolidOrSlopedTileOrPlatform` (`NPC.cs:52786-52793`):
+/// `NPC.SolidOrSlopedTileOrPlatform` (`NPC.cs:53398-53405`):
 /// `(tileSolid && !tileSolidTop) || Platforms`, active, not actuated.
 fn solid_or_sloped_or_platform(t: &Tile) -> bool {
     if !t.active() {
@@ -1437,10 +1453,10 @@ pub(crate) fn step_down(world: &World, npc: &mut Npc) {
 }
 
 /// `Collision.StepUp(..., gravDir: 1, holdsMatching: flag23,
-/// specialChecksMode: 1)` (`NPC.cs:53965`). The shared
+/// specialChecksMode: 1)` (`NPC.cs:54590`). The shared
 /// `collision::step_up` ports the mode-0 shape; the town call's mode 1
 /// adds the `IgnoredByNpcStepUp` gate on the platform climb
-/// (`Collision.cs:3694-3697`: `flag5 = !IgnoredByNpcStepUp[tile.type]`,
+/// (`Collision.cs:3709-3712`: `flag5 = !IgnoredByNpcStepUp[tile.type]`,
 /// folded into the `holdsMatching` conjunct). The port wraps the shared
 /// call: when the support tile is in the ignored set the holds-matching
 /// climb is refused by passing `holds_matching = false` — the C#'s
@@ -1529,10 +1545,10 @@ fn rect_intersects(a: (f32, f32, f32, f32), b: (f32, f32, f32, f32)) -> bool {
 }
 
 // ---------------------------------------------------------------------
-// The resting-spot family (NPC.cs:52765-52902)
+// The resting-spot family (NPC.cs:53377-53514)
 // ---------------------------------------------------------------------
 
-/// `AI_007_TownEntities_IsInAGoodRestingSpot` (`NPC.cs:52765-52784`).
+/// `AI_007_TownEntities_IsInAGoodRestingSpot` (`NPC.cs:53377-53396`).
 pub fn is_in_a_good_resting_spot(
     net_id: i32,
     ai0: f32,
@@ -1544,17 +1560,17 @@ pub fn is_in_a_good_resting_spot(
     ideal_y: i32,
 ) -> bool {
     if !day_time && ai0 == 5.0 {
-        // `:52767-52774` — the sitting NPC's ±7 window.
+        // `:53379-53386` — the sitting NPC's ±7 window.
         return (tile_x - ideal_x).abs() <= 7 && (tile_y - ideal_y).abs() <= 7;
     }
-    // `:52775-52778` — the water critters never rest wet.
+    // `:53387-53390` — the water critters never rest wet.
     if matches!(net_id, 361 | 445 | 687) && wet {
         return false;
     }
     tile_x == ideal_x && tile_y == ideal_y
 }
 
-/// `AI_007_FindGoodRestingSpot` (`NPC.cs:52795-52862`): drop from the
+/// `AI_007_FindGoodRestingSpot` (`NPC.cs:53407-53474`): drop from the
 /// home tile to the first support, then at night (when not already
 /// sitting near it) search the ±7×(+2/−6) chair/bed window for the
 /// closest seat by Manhattan distance, adjust the chair/bed rows, and
@@ -1569,25 +1585,25 @@ pub fn find_good_resting_spot(
 ) -> (i32, i32) {
     let net_id = npc.kind.net_id();
     let Some((mut floor_x, mut floor_y)) = npc.home else {
-        // `homeTileX == -1 || homeTileY == -1` (`:52799-52802`) — the
+        // `homeTileX == -1 || homeTileY == -1` (`:53411-53414`) — the
         // port models homeless as `home == None`.
         return (-1, -1);
     };
-    // `:52803-52806` — drop to the first solid/sloped/platform tile.
+    // `:53415-53418` — drop to the first solid/sloped/platform tile.
     while floor_y < world.height - 20
         && !tile_at(world, floor_x, floor_y).is_some_and(solid_or_sloped_or_platform)
     {
         floor_y += 1;
     }
-    // `:52807-52810` — daytime, or already sitting within 7 tiles.
+    // `:53419-53422` — daytime, or already sitting within 7 tiles.
     if day_time || (npc.ai[0] == 5.0 && (my_tile_x - floor_x).abs() < 7 && (my_tile_y - floor_y).abs() < 7) {
         return (floor_x, floor_y);
     }
-    // `:52814-52817` — the dog/bunny/slime/sitting NPCs never seek a seat.
+    // `:53426-53429` — the dog/bunny/slime/sitting NPCs never seek a seat.
     if net_id == 638 || net_id == 656 || is_town_slime(net_id) || npc.ai[0] == 5.0 {
         return (floor_x, floor_y);
     }
-    // `:52818-52839` — the window scan: x ±7 stride 1, y from +2 down
+    // `:53430-53451` — the window scan: x ±7 stride 1, y from +2 down
     // to −6 stride 2 (the C# walks num7 DESCENDING).
     let mut best_dist = -1i32;
     let mut best = (-1i32, -1i32);
@@ -1596,7 +1612,7 @@ pub fn find_good_resting_spot(
         let mut j = floor_y + 2;
         while j >= floor_y - 6 {
             if let Some(t) = tile_at(world, i, j) {
-                // `:52828` — active, sittable, and the frameY%40 gate:
+                // `:53440` — active, sittable, and the frameY%40 gate:
                 // a non-top frame only counts in the bottom two rows.
                 if t.active()
                     && can_be_sat_on(t.kind)
@@ -1616,7 +1632,7 @@ pub fn find_good_resting_spot(
     if best_dist == -1 {
         return (floor_x, floor_y);
     }
-    // `:52844-52852` — the bed/chair row adjust.
+    // `:53456-53464` — the bed/chair row adjust.
     if let Some(t) = tile_at(world, best.0, best.1) {
         if t.kind == 497 || t.kind == 15 {
             if i32::from(t.frame_y) % 40 != 0 {
@@ -1625,7 +1641,7 @@ pub fn find_good_resting_spot(
             best.1 += 2;
         }
     }
-    // `:52853-52859` — a sitting NPC on the seat refuses it.
+    // `:53465-53471` — a sitting NPC on the seat refuses it.
     for (_, other) in env_npcs {
         if other.active && other.town_ai7 && other.ai[0] == 5.0 && other.sit_tile() == best {
             return (floor_x, floor_y);
@@ -1634,7 +1650,7 @@ pub fn find_good_resting_spot(
     best
 }
 
-/// `AI_007_TryForcingSitting` (`NPC.cs:52864-52902`): when the home
+/// `AI_007_TryForcingSitting` (`NPC.cs:53476-53514`): when the home
 /// floor's tile-above is a chair/bed (not the forbidden chair frames
 /// 1080-1098) and no NPC sits on the NPC's own seat probe, sit:
 /// ai[0]=5, ai[1]=900+Next(10800), direction from the frame, Bottom
@@ -1655,7 +1671,7 @@ pub fn try_forcing_sitting(
     let Some(tile) = tile_at(world, home_floor_x, home_floor_y - 1) else {
         return false;
     };
-    // `:52871-52879` — the kind gates + the chair/bed type + the frame
+    // `:53483-53491` — the kind gates + the chair/bed type + the frame
     // exclusion (chair frames 1080..=1098 are the "someone sits here"
     // variants the NPC may not force).
     let mut flag = net_id != 638 && net_id != 656 && !is_town_slime(net_id) && npc.ai[0] != 5.0;
@@ -1678,7 +1694,7 @@ pub fn try_forcing_sitting(
     if !flag {
         return false;
     }
-    // `:52894-52900`.
+    // `:53506-53512`.
     npc.ai[0] = 5.0;
     npc.ai[1] = 900.0 + rng.next_max(10800) as f32;
     npc.facing = if tile.frame_x != 0 { 1 } else { -1 };
@@ -1692,7 +1708,7 @@ pub fn try_forcing_sitting(
     true
 }
 
-/// `AI_007_TownEntities_TeleportToHome` (`NPC.cs:55643-55671`): try the
+/// `AI_007_TownEntities_TeleportToHome` (`NPC.cs:56281-56309`): try the
 /// home column, then −1, then +1; the first whose 3×3 body space above
 /// the floor is clear takes the NPC (velocity zero, position snapped,
 /// then TryForcingSitting). All three blocked → homeless +
@@ -1710,7 +1726,7 @@ pub fn teleport_to_home(
     let net_id = npc.kind.net_id();
     let (w, h) = npc.size();
     for i in 0..3 {
-        // `:55648-55653` — the switch: i=1 → −1, i=0 → 0, else +1.
+        // `:56286-56291` — the switch: i=1 → −1, i=0 → 0, else +1.
         let num = home_floor_x + match i {
             1 => -1,
             0 => 0,
@@ -1729,7 +1745,7 @@ pub fn teleport_to_home(
     false
 }
 
-/// `AI_007_TownEntities_GetWalkPrediction` (`NPC.cs:55673-55743`):
+/// `AI_007_TownEntities_GetWalkPrediction` (`NPC.cs:56311-56383`):
 /// keepwalking (the avoid-line + the stationary-friendly crowd + the
 /// drowning override) and avoidFalling (the home-band/critter
 /// exemption, then the 6-tile column probe: liquid depth, lava, the
@@ -1750,7 +1766,7 @@ pub fn get_walk_prediction(
     let mut keepwalking = false;
     let mut avoid_falling = true;
     let in_home_band = my_tile_x >= home_floor_x - 35 && my_tile_x <= home_floor_x + 35;
-    // `:55678-55695` — the isLikeATownNPC && ai[1] < 30 crowd test.
+    // `:56316-56333` — the isLikeATownNPC && ai[1] < 30 crowd test.
     if npc.kind.is_town_npc_like() && npc.ai[1] < 30.0 {
         keepwalking = !body_line_avoids(world, npc.x, npc.y, w, h);
         if !keepwalking {
@@ -1769,18 +1785,18 @@ pub fn get_walk_prediction(
             }
         }
     }
-    // `:55696-55699`.
+    // `:56334-56337`.
     if !keepwalking && currently_drowning {
         keepwalking = true;
     }
-    // `:55700-55703` — critters and home-bound walks may fall.
+    // `:56338-56341` — critters and home-bound walks may fall.
     if avoid_falling && (town_critter(net_id) || (!in_home_band && npc.facing == sign_f((home_floor_x - my_tile_x) as f32))) {
         avoid_falling = false;
     }
     if !avoid_falling {
         return (keepwalking, false);
     }
-    // `:55708-55733` — the column probe, j = −1..=4.
+    // `:56346-56371` — the column probe, j = −1..=4.
     let mut lava = false;
     let mut liquid_count = 0i32;
     let mut p = (0i32, 0i32);
@@ -1804,11 +1820,11 @@ pub fn get_walk_prediction(
         }
     }
     avoid_falling |= lava;
-    // `:55735-55738` — the liquid column at least the NPC's height.
+    // `:56373-56376` — the liquid column at least the NPC's height.
     if (liquid_count as f64) >= (h / 16.0).ceil() as f64 {
         avoid_falling = true;
     }
-    // `:55739-55742` — the drown probe at the liquid surface.
+    // `:56377-56380` — the drown probe at the liquid surface.
     if !avoid_falling && p.0 != 0 && p.1 != 0 {
         avoid_falling = crate::collision::drown_collision(
             world,
@@ -1823,13 +1839,13 @@ pub fn get_walk_prediction(
     (keepwalking, avoid_falling)
 }
 
-/// `AI_007_TownEntities_CheckIfWillDrown` (`NPC.cs:55745-55748`) — the
+/// `AI_007_TownEntities_CheckIfWillDrown` (`NPC.cs:56385-56388`) — the
 /// identity wrapper the C# keeps (a future hook); ported verbatim.
 pub fn check_if_will_drown(currently_drowning: bool) -> bool {
     currently_drowning
 }
 
-/// `AI_007_AttemptToPlayIdleAnimationsForPets` (`NPC.cs:55750-55785`):
+/// `AI_007_AttemptToPlayIdleAnimationsForPets` (`NPC.cs:56390-56425`):
 /// the stationary pet's idle roll. Pure except the RNG draws; returns
 /// whether the idle started.
 pub fn pet_idle_animation(npc: &mut Npc, pet_idle_chance: i32, net_mode: i32, rng: &mut UnifiedRandom) -> bool {
@@ -1837,7 +1853,7 @@ pub fn pet_idle_animation(npc: &mut Npc, pet_idle_chance: i32, net_mode: i32, rn
     if npc.vx != 0.0 || net_mode == 1 || rng.next_max(pet_idle_chance) != 0 {
         return false;
     }
-    // `:55754-55762` — the animation count: dog 2, slimes 0, else 3.
+    // `:56394-56402` — the animation count: dog 2, slimes 0, else 3.
     let mut num = 3;
     if net_id == 638 {
         num = 2;
@@ -1845,7 +1861,7 @@ pub fn pet_idle_animation(npc: &mut Npc, pet_idle_chance: i32, net_mode: i32, rn
     if is_town_slime(net_id) {
         num = 0;
     }
-    // `:55763` — slimes take state 20 with NO draw.
+    // `:56403` — slimes take state 20 with NO draw.
     npc.ai[0] = if num == 0 { 20.0 } else { rng.next_range(20, 20 + num) as f32 };
     npc.ai[1] = 200.0 + rng.next_max(300) as f32;
     if npc.ai[0] == 20.0 && net_id == 637 {
@@ -1867,10 +1883,10 @@ pub fn pet_idle_animation(npc: &mut Npc, pet_idle_chance: i32, net_mode: i32, rn
 }
 
 // ---------------------------------------------------------------------
-// The stat ladder (NPC.cs:52999-53157)
+// The stat ladder (NPC.cs:53612-53770)
 // ---------------------------------------------------------------------
 
-/// The `isLikeATownNPC` stat block (`NPC.cs:53014-53157`): the lifeMax
+/// The `isLikeATownNPC` stat block (`NPC.cs:53627-53770`): the lifeMax
 /// reset + the combat-book/boss-downed progression (num2 damage scale,
 /// num3 cooldown scale, defense adds), the tipsy multipliers, the
 /// skyblock fold, the Steampunker's /3. Returns `(num2, num3)` and
@@ -1887,7 +1903,7 @@ pub fn town_stat_bonuses(
     let net_id = npc.kind.net_id();
     let mut num2 = 1.0f32;
     let mut num3 = 2.0f32;
-    // `:53000-53011` — the difficulty defense (the ward adds).
+    // `:53613-53624` — the difficulty defense (the ward adds).
     let ward_add = if env.master_mode {
         20
     } else if env.expert_mode {
@@ -1899,11 +1915,11 @@ pub fn town_stat_bonuses(
     if !npc.kind.is_town_npc_like() {
         // The block is isLikeATownNPC-gated; the non-town aiStyle-7
         // users (none ported) skip it. The defense write above still
-        // ran in the C# (`:53000-53011` precedes the gate).
+        // ran in the C# (`:53613-53624` precedes the gate).
         npc.defense_override = Some(defense);
         return (num2, num3);
     }
-    // `:53016-53035` — the lifeMax reset + the two combat books.
+    // `:53629-53648` — the lifeMax reset + the two combat books.
     let flag3 = npc.hp == npc.max_hp;
     npc.max_hp = stats.def_life_max;
     if env.combat_book {
@@ -1918,11 +1934,11 @@ pub fn town_stat_bonuses(
         num2 += 0.25;
         defense += 8;
     }
-    // `:53032-53035` — the `&` (non-short-circuit) full-heal on growth.
+    // `:53645-53648` — the `&` (non-short-circuit) full-heal on growth.
     if (npc.max_hp > stats.def_life_max) & flag3 {
         npc.hp = npc.max_hp;
     }
-    // `:53036-53131` — the boss ladder, in C# order.
+    // `:53649-53744` — the boss ladder, in C# order.
     let mut boss = |downed: bool, d2: f32, def: i32| {
         if downed {
             num3 *= 0.985;
@@ -1946,28 +1962,28 @@ pub fn town_stat_bonuses(
     boss(env.downed_fishron, 0.15, 8);
     boss(env.downed_golem, 0.15, 8);
     boss(env.downed_cultist, 0.15, 20);
-    // `:53132-53138` — the infected-seed Dryad: flag2 (the flee-TOWARD
-    // marker, returned via the caller's env read), full heal, immortal,
-    // defDefense = 99999. The defDefense write is a PERSISTENT defaults
-    // change the read-only seam cannot carry — the wiring applies it to
-    // the kind table; this tick's defense keeps the ladder value (the
-    // C# wrote defense at :53002 BEFORE this block, verbatim).
+    // `:53745-53751` — the infected-seed Dryad: flag2 (the flee-TOWARD
+    // marker, returned via the caller's env read), full heal and immortal.
+    // The `defDefense = 99999` half is seeded into `stats` by the caller
+    // (`town_npc_ai`, before this ladder) because the C# writes the
+    // persistent field there; this tick's `defense` was computed at
+    // `:53615` from the pre-block base, matching the C#'s lag.
     if env.infected_seed && net_id == 20 {
         npc.hp = npc.max_hp;
         npc.immortal = true;
     }
-    // `:53139-53146` — the skyblock fold.
+    // `:53752-53759` — the skyblock fold.
     if env.net_mode != 1 && env.skyblock_low_tiles {
         if num3 > 1.0 {
             num3 = (num3 + 1.0) / 2.0;
         }
         num2 += 0.5;
     }
-    // `:53147-53150` — the Steampunker's cooldown /3.
+    // `:53760-53763` — the Steampunker's cooldown /3.
     if net_id == 209 {
         num3 /= 3.0;
     }
-    // `:53151-53156` — tipsy: defense ×1.1 truncated, num2 ×1.1,
+    // `:53764-53769` — tipsy: defense ×1.1 truncated, num2 ×1.1,
     // num3 ×0.9.
     if tipsy {
         defense = (defense as f64 * 1.1) as i32;
@@ -1982,19 +1998,24 @@ pub fn town_stat_bonuses(
 // The main arm
 // ---------------------------------------------------------------------
 
-/// `AI_007_TownEntities` (`NPC.cs:52965-55561`) — the whole town-NPC
+/// `AI_007_TownEntities` (`NPC.cs:53578-56198`) — the whole town-NPC
 /// tick. `door` is the caller-carried door latch (the C#'s
 /// closeDoor/doorX/doorY fields), `stats` the kind defaults, `who_am_i`
 /// the NPC's `Main.npc[]` slot. The generic UpdateNPC tail (gravity,
 /// integration, collision) is the caller's — this fn never integrates.
 #[allow(clippy::too_many_arguments)]
 /// `AI_007_TownEntities_Shimmer_TeleportToLandingSpot` +
-/// `ScanForBestSpotToLandOn` (`NPC.cs:55563-55641`): the four expanding
+/// `ScanForBestSpotToLandOn` (`NPC.cs:56200-56279`): the four expanding
 /// scans (top 1..29 step 2, home 1..29, top 30-or-0..59 allowSolidTop,
 /// home 30..59), the first spot wins; a ≥560-px jump arms `ai[2] = 30`.
 /// `ShimmerHelper.FindSpotWithoutShimmer` is the tr-core port; the
 /// `IsSpotShimmerFree` probe (`ShimmerHelper.cs:67-82`) rides the closure.
-fn shimmer_teleport_to_landing_spot(npc: &mut Npc, world: &World, homeless: bool) {
+fn shimmer_teleport_to_landing_spot(
+    npc: &mut Npc,
+    world: &World,
+    homeless: bool,
+    out: &mut TownOutputs,
+) {
     let (w, h) = npc.size();
     let top_x = (npc.x + w / 2.0) as i32 / 16;
     let top_y = npc.y as i32 / 16;
@@ -2007,7 +2028,7 @@ fn shimmer_teleport_to_landing_spot(npc: &mut Npc, world: &World, homeless: bool
         shimmer_spot_free(world, px, py, w as i32, h as i32, allow_top)
     };
     let mut result: Option<(f32, f32)> = None;
-    // Scan 1 (`:55590-55598`): the top, expand 1..29 step 2.
+    // Scan 1 (`:56228-56236`): the top, expand 1..29 step 2.
     let mut i = 1;
     while i < 30 {
         if let Some(p) = tr_core::shimmer::find_spot_without_shimmer(
@@ -2018,7 +2039,7 @@ fn shimmer_teleport_to_landing_spot(npc: &mut Npc, world: &World, homeless: bool
         }
         i += 2;
     }
-    // Scan 2 (`:55599-55610`): the home, same window.
+    // Scan 2 (`:56237-56248`): the home, same window.
     if result.is_none() {
         if let Some((hx, hy)) = home {
             let mut j = 1;
@@ -2033,7 +2054,7 @@ fn shimmer_teleport_to_landing_spot(npc: &mut Npc, world: &World, homeless: bool
             }
         }
     }
-    // Scan 3 (`:55611-55625`): the top, expand (flag0 ? 30 : 0)..59,
+    // Scan 3 (`:56249-56263`): the top, expand (flag0 ? 30 : 0)..59,
     // allowSolidTop forced true.
     if result.is_none() {
         let start = if flag0 { 30 } else { 0 };
@@ -2048,7 +2069,7 @@ fn shimmer_teleport_to_landing_spot(npc: &mut Npc, world: &World, homeless: bool
             k += 2;
         }
     }
-    // Scan 4 (`:55626-55639`): the home, 30..59, allowSolidTop true.
+    // Scan 4 (`:56264-56277`): the home, 30..59, allowSolidTop true.
     if result.is_none() {
         if let Some((hx, hy)) = home {
             let mut l = 30;
@@ -2069,7 +2090,17 @@ fn shimmer_teleport_to_landing_spot(npc: &mut Npc, world: &World, homeless: bool
         npc.y = py;
         let (mx, my) = (px - ox, py - oy);
         if (mx * mx + my * my).sqrt() >= 560.0 {
-            npc.ai[2] = 30.0; // the ShimmerTownNPCSend particle is the seam
+            // `:56212-56217` — `ai[2] = 30f` + the `ShimmerTownNPCSend`
+            // broadcast at `oldPos + Size / 2` with the movement vector. The
+            // orchestrator is unported, so the request is recorded on the
+            // `ShimmerFx::Particle` seam (the draws are already spent).
+            npc.ai[2] = 30.0;
+            out.shimmer_fx.push(ShimmerFx::Particle {
+                x: ox + w / 2.0,
+                y: oy + h / 2.0,
+                mx,
+                my,
+            });
         }
         npc.net_update = true;
     }
@@ -2138,7 +2169,7 @@ fn platform_proper_top_frame(frame_x: i16) -> bool {
     ((0..=7).contains(&num) || (12..=16).contains(&num)) || (25..=26).contains(&num)
 }
 
-/// `AI_007_TownEntities`' state 25 (`NPC.cs:53187-53277`, W4-f47): the
+/// `AI_007_TownEntities`' state 25 (`NPC.cs:53800-53890`, W4-f47): the
 /// shimmer emergence. ai[1]==0 zeroes vx + the landing-spot teleport;
 /// ai[2] is the teleport hold; ai[1] climbs, at ≥30 the transparency
 /// decays 1/60 per tick UNLESS wet (the WetCollision probe), velocity
@@ -2150,33 +2181,34 @@ fn town_shimmer_state25(
     env: &TownEnv<'_>,
     rng: &mut UnifiedRandom,
     out: &mut TownOutputs,
+    dust: Option<(&mut tr_core::particles::DustPool, &tr_core::particles::SpawnCtx)>,
 ) {
     let world = env.world;
     let (w, h) = npc.size();
-    npc.dont_take_damage = true; // :53189
+    npc.dont_take_damage = true; // :53802
     if npc.ai[1] == 0.0 {
-        npc.vx = 0.0; // :53192
+        npc.vx = 0.0; // :53805
     }
-    // :53194-53197 — the wet flags clear (the port's NPC carries
+    // :53807-53810 — the wet flags clear (the port's NPC carries
     // shimmer/honey; `wet` is the swimmer cache, cleared here too).
     npc.shimmer_wet = false;
     npc.honey_wet = false;
     npc.wet = false;
-    npc.lava_wet = false; // `:53197`
-    // :53198-53201 — the client-only early return (netMode 1) is out.
+    npc.lava_wet = false; // `:53810`
+    // :53811-53814 — the client-only early return (netMode 1) is out.
     if npc.ai[1] == 0.0 && npc.ai[2] < 1.0 {
-        shimmer_teleport_to_landing_spot(npc, world, env.homeless); // :53204
+        shimmer_teleport_to_landing_spot(npc, world, env.homeless, out); // :53817
     }
     if npc.ai[2] > 0.0 {
-        npc.ai[2] -= 1.0; // :53208
+        npc.ai[2] -= 1.0; // :53821
         if npc.ai[2] <= 0.0 {
-            npc.ai[1] = 1.0; // :53211
+            npc.ai[1] = 1.0; // :53824
         }
-        return; // :53213
+        return; // :53826
     }
-    npc.ai[1] += 1.0; // :53215
+    npc.ai[1] += 1.0; // :53828
     if npc.ai[1] >= 30.0 {
-        // :53218-53225 — the transparency decay gates on a FRESH
+        // :53831-53838 — the transparency decay gates on a FRESH
         // WetCollision probe (not the cached wet flag).
         let (wet, _, _) = crate::npc_ai_slime::wet_collision(world, npc.x, npc.y, w as i32, h as i32);
         if !wet {
@@ -2185,14 +2217,17 @@ fn town_shimmer_state25(
             npc.ai[1] = 30.0;
         }
         npc.vx = 0.0;
-        npc.vy = -4.0 * npc.shimmer_transparency; // :53226
+        npc.vy = -4.0 * npc.shimmer_transparency; // :53839
     }
-    // :53228-53236 — the hitbox (Y+20, Height-20), the direction draw,
-    // the hue light and the conditional dust. The draws ride `rng` in
-    // the C# order: NextFloatDirection, then the NextFloat gate, then
+    // :53841-53849 — the hitbox (Y+20, Height-20), the direction draw,
+    // the hue light and the conditional dust. `Hitbox` is the INTEGER
+    // `Rectangle` (`Entity.cs:171-176` truncates the position), so the
+    // rectangle maths starts from the truncated ints. The draws ride `rng`
+    // in the C# order: NextFloatDirection, then the NextFloat gate, then
     // (on a hit) the rectangle pair + the circular pair.
-    let hb = (npc.x, npc.y + 20.0, w, h - 20.0);
-    let num5 = rng.next_float_direction(); // :53231
+    let (hb_x, hb_y) = (npc.x as i32, npc.y as i32);
+    let hb = (hb_x as f32, (hb_y + 20) as f32, w, h - 20.0);
+    let num5 = rng.next_float_direction(); // :53844
     let (cx, cy) = (npc.x + w / 2.0, npc.y + h / 2.0);
     let hue = (env.time_for_visual_effects as f32 / 360.0) % 1.0;
     let rgb = crate::ui::color::hsl_to_rgb(hue as f64, 0.6, 0.65, 255);
@@ -2206,7 +2241,7 @@ fn town_shimmer_state25(
             rgb[2] as f32 / 255.0 * light_scale,
         ],
     });
-    // :53233 — `NextFloat() > Remap(ai1, 30, 60, 1, 0.5)`.
+    // :53846 — `NextFloat() > Remap(ai1, 30, 60, 1, 0.5)`.
     let gate = shimmer_remap(npc.ai[1], 30.0, 60.0, 1.0, 0.5);
     if rng.next_float() > gate {
         // NextVector2FromRectangle(hitbox) + NextVector2Circular(8, 0)
@@ -2222,20 +2257,41 @@ fn town_shimmer_state25(
         let rot = (num5 * std::f32::consts::TAU * 0.11) as f64;
         let (rc, rs) = (rot.cos() as f32, rot.sin() as f32);
         let (vx, vy) = (0.0 * rc - (-2.0) * rs, 0.0 * rs + (-2.0) * rc);
-        out.shimmer_fx.push(ShimmerFx::Dust {
-            x: px,
-            y: py,
-            vx,
-            vy,
-            scale: 1.7 - num5.abs() * 1.3,
-        });
+        let scale = 1.7 - num5.abs() * 1.3;
+        // `:53848` — the C# spawns the 309 dust INLINE here, so its six
+        // NewDust allocator draws land after the gate draw and BEFORE the
+        // `Next(15)` below. When the caller lends the pool, spawn it here;
+        // otherwise record it for the post-arm drain (the older order).
+        if let Some((pool, ctx)) = dust {
+            pool.new_dust_perfect(
+                rng,
+                ctx,
+                world,
+                Vec2::new(px, py),
+                309,
+                Some(Vec2::new(vx, vy)),
+                0,
+                tr_core::particles::Color::default(),
+                scale,
+            );
+        } else {
+            out.shimmer_fx.push(ShimmerFx::Dust {
+                x: px,
+                y: py,
+                vx,
+                vy,
+                scale,
+            });
+        }
     }
-    // :53237-53248 — ai1 > 60 && Next(15) == 0 → three ShimmerBlock
+    // :53850-53861 — ai1 > 60 && Next(15) == 0 → three ShimmerBlock
     // particles (the orchestrator is unported; the requests record).
     if npc.ai[1] > 60.0 && rng.next_max(15) == 0 {
         for _ in 0..3 {
-            let px = npc.x + rng.next_float() * w;
-            let py = npc.y + rng.next_float() * h;
+            // `NextVector2FromRectangle(Hitbox)` — the unmodified integer
+            // rectangle (`:53854`), so the origin truncates first.
+            let px = hb_x as f32 + rng.next_float() * w;
+            let py = hb_y as f32 + rng.next_float() * h;
             let (dx, dy) = direction_to(cx, cy, px, py);
             let sign = (rng.next_max(2) * 2 - 1) as f32;
             let rot = (std::f32::consts::PI * 9.0 / 20.0 * sign) as f64;
@@ -2249,7 +2305,7 @@ fn town_shimmer_state25(
             });
         }
     }
-    // :53249-53250 — TargetClosest + GetTargetData (the target centre).
+    // :53862-53863 — TargetClosest + GetTargetData (the target centre).
     let players: Vec<TargetCandidate> = env.players.iter().map(|p| p.candidate).collect();
     crate::npc_target::target_closest(npc, world, &players, true, 7, 0);
     let target_center = if npc.target >= 0 && (npc.target as usize) < env.players.len() {
@@ -2258,22 +2314,28 @@ fn town_shimmer_state25(
     } else {
         (cx, cy)
     };
-    // :53251-53275 — the completion: ai1 ≥ 75 && t ≤ 0 (netMode != 1).
+    // :53864-53888 — the completion: ai1 ≥ 75 && t ≤ 0 (netMode != 1).
     if npc.ai[1] >= 75.0 && npc.shimmer_transparency <= 0.0 {
         npc.ai = [0.0; 4];
-        // :53257 — the Math.Sign call's result is DISCARDED (the C#
+        // :53870 — the Math.Sign call's result is DISCARDED (the C#
         // computes it and drops it; no direction write).
         let _ = (target_center.0 - cx).signum();
         npc.vx = 0.0;
-        npc.vy = -4.0; // :53258
+        npc.vy = -4.0; // :53871
         npc.local_ai = [0.0; 4];
         npc.net_update = true;
-        npc.variation_index = if npc.variation_index != 1 { 1 } else { 0 }; // :53264
-        // :53266 — Teleport(position, 12): the position is UNCHANGED
-        // (the C# teleports to where it already stands — the effect +
-        // teleportTime latch are the visual seam, unported).
+        npc.variation_index = if npc.variation_index != 1 { 1 } else { 0 }; // :53877
+        // `:53879` — Teleport(position, 12): the position is UNCHANGED (the
+        // C# teleports to where it already stands), but the Entry/Exit
+        // `Main.TeleportEffect` pair and the `teleportTime = 1f;
+        // teleportStyle = Style` latch (`NPC.cs:82032-82033`) are real. The
+        // caller replays the pair through `main_dust::npc_teleport` (which
+        // sets the same latch); record it here.
+        npc.teleport_time = 1.0;
+        npc.teleport_style_id = 12;
+        out.shimmer_teleport = Some((npc.x, npc.y, 12));
         if npc.variation_index == 1 {
-            out.shimmer_town_progression = true; // :53273
+            out.shimmer_town_progression = true; // :53886
         }
     }
 }
@@ -2287,21 +2349,21 @@ fn shimmer_remap(v: f32, from_min: f32, from_max: f32, to_min: f32, to_max: f32)
 /// The state-25 emergence SEAM (doc-sweep lane 36, W4-f47): the world-sim
 /// slot loop calls this for a living town NPC whose `ai[0] == 25` — the
 /// state `drain_shimmer_transforms`' TownVariant arm sets
-/// (`NPC.cs:91578-91591`). It builds the solo classic [`TownEnv`] (the
+/// (`NPC.cs:92838-92851`). It builds the solo classic [`TownEnv`] (the
 /// b3 adapter's fold: one session player, empty NPC list, the unported
 /// statics false), runs [`town_shimmer_state25`] on the caller's
 /// `UpdateNpcs` stream, and drains the visuals: the hue light onto the
 /// shared `EntityLights` (the `(int)(v/16)` truncation, the
-/// `npc_lights.rs` convention), the 309 dust via `NewDustPerfect` (the
-/// draws already rode `rng` in-arm — the perfect spawn's own 6 draws ride
-/// the same stream here, the C# `:53235` order), the particle requests
-/// stay recorded (the orchestrator is unported). Progression 43 credits
-/// through the caller's returned flag. Returns `true` when the state ran
-/// (the caller then skips the dry walk for this tick — the C# arm RETURNS
-/// at `:53277`).
+/// `npc_lights.rs` convention), the 309 dust spawned IN-ARM through
+/// `NewDustPerfect` (its six allocator draws land at the C# `:53848`
+/// position — after the gate draw, before the `Next(15)`), the particle
+/// requests stay recorded (the orchestrator is unported). Progression 43
+/// credits through the caller's returned flag. Returns `true` when the
+/// state ran (the caller then skips the dry walk for this tick — the C#
+/// arm RETURNS at `:53890`).
 ///
 /// MERGE CONTRACT (b3): when `task/W4-b3-npc-ai-town-wire` lands, its
-/// `ai_007_town_family` adapter reaches the same `:53187` arm through
+/// `ai_007_town_family` adapter reaches the same `:53800` arm through
 /// `town_npc_ai`; the merger keeps ONE driver — either this seam folds
 /// into the adapter's `TownOutputs` drain or the adapter's state-25 call
 /// is dropped in favour of this pre-pass. The draws are identical either
@@ -2376,16 +2438,12 @@ pub fn town_shimmer_step(
         time_for_visual_effects,
     };
     let mut out = TownOutputs::default();
-    town_shimmer_state25(npc, &env, rng, &mut out);
-    // The visual drain (the draws already spent in-arm; the perfect
-    // spawn's own NewDust draws ride the same stream at the C# `:53235`
-    // position — after the gate draws, before the particle triple).
-    // ORDER NOTE: the C# spawns each dust INLINE between the light and
-    // the particle roll; the port drains the whole list after the arm,
-    // so the dusts' NewDust draws land AFTER the particle draws of the
-    // same tick. The in-arm gate/direction draws keep their exact order;
-    // only the allocator's own draws shift within the tick (documented,
-    // ANALYSIS 121 — the same pool-pass convention as the item splash).
+    town_shimmer_state25(npc, &env, rng, &mut out, Some((&mut *dust, dust_ctx)));
+    // The visual drain: the 309 dust now spawns IN-ARM (its six NewDust
+    // allocator draws land at the C# `:53848` position — after the gate
+    // draw, before the `Next(15)`), so no `ShimmerFx::Dust` request is
+    // produced on this path; the arm still lends the pool for it. The
+    // light and the (unported) particle requests drain here.
     for fx in out.shimmer_fx {
         match fx {
             ShimmerFx::Light { x, y, rgb } => {
@@ -2426,31 +2484,44 @@ pub fn town_npc_ai(
     let world = env.world;
     let net_id = npc.kind.net_id();
     let (w, h) = npc.size();
-    // The C# `townNPC` flag: every is_town_npc_like kind writes
-    // `townNPC = true` in SetDefaults (`NPC.cs:8983+`); the port's
-    // narrower is_town_npc() set is the HOUSING set, not this flag.
-    let town_npc_flag = npc.kind.is_town_npc_like();
+    // The C# `townNPC` flag (`NPC.cs:90479`): `is_town_npc_like` MINUS the
+    // Skeleton Merchant 453, whose isLikeATownNPC row does NOT set
+    // `townNPC` (`NPC.cs:14399-14412`, SetDefaults for 453). The port's
+    // `is_town_npc()` is the HOUSING set and must not stand in.
+    let town_npc_flag = npc.kind.is_town_npc_flag();
     // The C# `stinky` latch: buff 120 (`NPC.cs:92061-92064`).
     let stinky = npc.buffs.find_buff_index(120).is_some();
     let cx = npc.x + w / 2.0;
     let cy = npc.y + h / 2.0;
     // The C# re-reads `base.Center` at every use site; the teleport
-    // home (`:53448`) moves the NPC mid-tick, so the danger scan and
+    // home (`:54061`) moves the NPC mid-tick, so the danger scan and
     // everything after it read the POST-teleport centre. The port
     // shadows cx/cy there (the pre-teleport reads above keep the
     // entry values, verbatim).
 
-    // `:52967` — ShimmeredTownNPCs[type] = IsShimmerVariant. The
-    // bitmap (`App.shimmered_npcs`) is read at spawn (`town_spawn.rs:738`)
-    // but this arm emits no write - it is only initialised on `.wld` load,
-    // never refreshed from a live shimmer. No draw, no state the arm reads
-    // back.
+    // `:53580` — ShimmeredTownNPCs[type] = IsShimmerVariant: the array's ONLY
+    // runtime writer. `IsShimmerVariant` (`NPC.cs:6744-6754`) is
+    // `townNpcVariationIndex == 1 && NPCID.Sets.ShimmerTownTransform[type]`;
+    // the caller writes `App.shimmered_npcs` so every later spawn of that
+    // type takes the ornamented variant (`NPC.cs:81829`). No draw.
+    out.shimmered_write = Some((
+        net_id,
+        npc.variation_index == 1 && shimmer_town_transform(net_id),
+    ));
 
-    // `:52968-52976` — the Andrew/Slimefors easter eggs. The C# writes
+    // `:53581-53589` — the Andrew/Slimefors easter eggs. The C# writes
     // `defDefense` (the BASE the stat ladder below reads), so the port
     // adjusts the seam's defaults copy BEFORE the ladder runs — a
     // defense_override here would be clobbered by it.
     let mut stats = stats;
+    // `:53745-53751` — the infected-seed Dryad's `defDefense = 99999`. The C#
+    // writes the persistent FIELD (after `defense` was computed at `:53615`,
+    // so the C# itself lags one tick); the port has no per-NPC defaults store,
+    // so seed the seam copy the ladder below reads. That makes the ladder base
+    // 99999 on every infected tick (the C# value from its second tick on).
+    if env.infected_seed && net_id == 20 {
+        stats.def_defense = 99999;
+    }
     if net_id == 441 && npc.given_name == "Andrew" {
         stats.def_defense = 200;
     }
@@ -2459,13 +2530,13 @@ pub fn town_npc_ai(
         stats.def_defense = 99999;
     }
 
-    // `:52977-52981` — the sit-gate chance: 300, pets 0.
+    // `:53590-53594` — the sit-gate chance: 300, pets 0.
     let mut num = 300;
     if net_id == 638 || net_id == 656 || is_town_slime(net_id) {
         num = 0;
     }
 
-    // `:52982-52998` — the "go home" weather flag.
+    // `:53595-53611` — the "go home" weather flag.
     let mut flag = env.raining;
     if !env.day_time {
         flag = true;
@@ -2480,13 +2551,13 @@ pub fn town_npc_ai(
         flag = true;
     }
 
-    // `:52999-53157` — the stat ladder.
+    // `:53612-53770` — the stat ladder.
     let dryad_ward = npc.buffs.find_buff_index(165).is_some();
     let tipsy = npc.buffs.find_buff_index(25).is_some();
     let (num2, num3) = town_stat_bonuses(npc, stats, env, dryad_ward, tipsy);
     let flag2 = env.infected_seed && net_id == 20; // the flee-TOWARD marker
 
-    // `:53158-53161` — Santa outside xMas dies (the strike seam).
+    // `:53771-53774` — Santa outside xMas dies (the strike seam).
     if net_id == 142 && env.net_mode != 1 && !env.x_mas {
         out.strikes.push(TownStrike {
             slot: who_am_i,
@@ -2496,18 +2567,18 @@ pub fn town_npc_ai(
             immune_ticks: 0,
         });
     }
-    // `:53162-53165` — the firefly/lightning-bug localAI[0] roll.
+    // `:53775-53778` — the firefly/lightning-bug localAI[0] roll.
     if (net_id == 148 || net_id == 149) && npc.local_ai[0] == 0.0 {
         npc.local_ai[0] = rng.next_range(1, 5) as f32;
     }
-    // `:53166-53179` — the Mechanic's owned-projectile latch: W4-d11
+    // `:53779-53792` — the Mechanic's owned-projectile latch: W4-d11
     // DOC-SWEEP ported the seam — the pool's
     // `lazyNPCOwnedProjectileSearchArray` cache (the 582's `:34050`
     // write) feeds `mechanic_wrench_latched`, and the world-sim NPC pass
     // re-derives `local_ai[0]` at the Mechanic's slot turn
-    // (`world_sim/npcs.rs`, the pre-AI head block). The `:55214-55217`
+    // (`world_sim/npcs.rs`, the pre-AI head block). The `:55848-55851`
     // gate below reads the live value.
-    // `:53180-53184` — the waterfowl takeoff (W4-c10 sweep, the W4-b3
+    // `:53793-53797` — the waterfowl takeoff (W4-c10 sweep, the W4-b3
     // co-lane seam; b3's phase 1 left this a cited skip): the walker
     // 362/364/602/608 falling fast or wet transforms into the swimming
     // form and the arm RETURNS. The `Transform(type + 1)` core needs
@@ -2526,7 +2597,7 @@ pub fn town_npc_ai(
         return;
     }
 
-    // `:53185` — UpdateSavedStates.
+    // `:53798` — UpdateSavedStates.
     out.saved_state = match net_id {
         588 => Some(SavedState::Golfer),
         441 => Some(SavedState::TaxCollector),
@@ -2538,24 +2609,25 @@ pub fn town_npc_ai(
         550 => Some(SavedState::Bartender),
         _ => None,
     };
-    // `:53186` — dontTakeDamage = false every tick.
+    // `:53799` — dontTakeDamage = false every tick.
     npc.dont_take_damage = false;
 
-    // `:53187-53277` — the shimmer state 25 (W4-f47): the emergence
+    // `:53800-53890` — the shimmer state 25 (W4-f47): the emergence
     // machine. The visuals ride the `shimmer_fx` seam (the draws spend
-    // `rng` in-arm, the wiring spawns the dust/lights); the C# returns
-    // from the whole arm here.
+    // `rng` in-arm); this arm lends no dust pool, so the 309 dust is
+    // recorded for the caller's drain (the `town_shimmer_step` pre-pass
+    // spawns it inline). The C# returns from the whole arm here.
     if npc.ai[0] == 25.0 {
-        town_shimmer_state25(npc, env, rng, out);
+        town_shimmer_state25(npc, env, rng, out, None);
         return;
     }
 
-    // `:53278-53299` — the town-critter facing + the homeless home
+    // `:53891-53912` — the town-critter facing + the homeless home
     // stamp. No ported kind is a TownCritter; the else arm runs.
     if town_critter(net_id) && npc.target == 255 {
         // The critter TargetClosest + facing: unported kinds, cited.
     } else if npc.home.is_none() && npc.vy == 0.0 && !env.shimmering {
-        // `:53296-53298` — the homeless home stamp.
+        // `:53909-53911` — the homeless home stamp.
         out.home_updates.push(HomeTileUpdate {
             homeless: true,
             x: cx as i32 / 16,
@@ -2563,22 +2635,22 @@ pub fn town_npc_ai(
         });
     }
 
-    // `:53300-53303` — the tile probes + the resting spot.
+    // `:53913-53916` — the tile probes + the resting spot.
     let mut flag5 = false; // a player is talking to this NPC
     let num6 = (npc.x + w / 2.0) as i32 / 16;
     let num7 = (npc.y + h + 1.0) as i32 / 16;
     let (floor_x, floor_y) = find_good_resting_spot(world, npc, env.npcs, num6, num7, env.day_time);
-    // `:53304-53307`.
+    // `:53917-53920`.
     if net_id == 441 {
         out.tax_collector_present = true;
     }
-    // `:53308-53312`.
+    // `:53921-53925`.
     npc.direction_y = -1;
     if npc.facing == 0 {
         npc.facing = 1;
     }
 
-    // `:53313-53336` — the talking latch: any player whose talkNPC is
+    // `:53926-53949` — the talking latch: any player whose talkNPC is
     // this NPC forces state 0 / ai[1]=300 / localAI[3]=100 and faces
     // the player (unless already in a talk/attack state).
     let flag6 = npc.ai[0] == 24.0;
@@ -2602,14 +2674,20 @@ pub fn town_npc_ai(
         }
     }
 
-    // `:53337-53348` — ai[3] == 1: the despawn request.
+    // `:53950-53961` — ai[3] == 1: the despawn request (`life = -1;
+    // HitEffect(); active = false; netUpdate = true;` + the 37/54 roar).
     if npc.ai[3] == 1.0 {
         npc.hp = -1;
         out.despawn = true;
+        out.despawn_effect = true; // :53953 `HitEffect()`
+        if matches!(net_id, 37 | 54) {
+            // `:53956-53959` — `PlaySound(15, (int)position.X/Y, 0)`.
+            out.despawn_sound_style = Some(0);
+        }
         npc.net_update = true;
         return;
     }
-    // `:53349-53357` — the Old Man: dungeon home, gone after Skeletron.
+    // `:53962-53970` — the Old Man: dungeon home, gone after Skeletron.
     if net_id == 37 && env.net_mode != 1 {
         out.home_updates.push(HomeTileUpdate {
             homeless: false,
@@ -2621,10 +2699,10 @@ pub fn town_npc_ai(
             npc.net_update = true;
         }
     }
-    // `:53358-53374` — the Travelling Merchant: homeless on every tick (day
+    // `:53971-53987` — the Travelling Merchant: homeless on every tick (day
     // included), night departure.
     if net_id == 368 {
-        // `:53360` — `this.homeless = true` unconditionally. The port folds
+        // `:53973` — `this.homeless = true` unconditionally. The port folds
         // the flag into `home == None`, so latch it on every tick.
         out.home_updates.push(HomeTileUpdate {
             homeless: true,
@@ -2632,7 +2710,7 @@ pub fn town_npc_ai(
             y: (npc.y + h + 2.0) as i32 / 16,
         });
         if !env.day_time {
-            // `:53363-53366` — the night `UpdateHomeTileState` is suppressed
+            // `:53976-53979` — the night `UpdateHomeTileState` is suppressed
             // while the merchant is shimmering.
             if !env.shimmering {
                 out.home_updates.push(HomeTileUpdate {
@@ -2648,7 +2726,7 @@ pub fn town_npc_ai(
             flag = false;
         }
     }
-    // `:53375-53391` — the Angler's wet edge rescue.
+    // `:53988-54004` — the Angler's wet edge rescue.
     if net_id == 369 && env.homeless && npc.wet {
         if cx / 16.0 < 380.0 || cx / 16.0 > (world.width - 380) as f32 {
             out.home_updates.push(HomeTileUpdate {
@@ -2665,16 +2743,75 @@ pub fn town_npc_ai(
             npc.facing = -1;
         }
     }
-    // `:53392-53414` — CritterThatCanTurnOnPlayers: unported kinds.
+    // `:54005-54027` — `CritterThatCanTurnOnPlayers`: the bad-luck enrage.
+    // Every kind in the set is ported (`critter_turns_on_players` mirrors
+    // `NPCID.Sets.CritterThatCanTurnOnPlayers`, `ID/NPCID.cs:4781`), so the
+    // arm fires instead of being a comment (a04-s141-1).
+    if critter_turns_on_players(net_id) {
+        if env.net_mode != 1 {
+            // `Player.FindClosest(position, width, height)`
+            // (`Player.cs:4942-4967`): the Manhattan scan over active+alive
+            // slots, integer halves.
+            let qx = npc.x + (w as i32 / 2) as f32;
+            let qy = npc.y + (h as i32 / 2) as f32;
+            let mut best: Option<(usize, f32)> = None;
+            for (i, p) in env.players.iter().enumerate() {
+                let c = &p.candidate;
+                if c.active && !c.dead {
+                    let d = (c.x + (c.width / 2) as f32 - qx).abs()
+                        + (c.y + (c.height / 2) as f32 - qy).abs();
+                    if best.map_or(true, |(_, bd)| d < bd) {
+                        best = Some((i, d));
+                    }
+                }
+            }
+            if let Some((i, _)) = best {
+                let c = &env.players[i].candidate;
+                // `Collision.CanHit(this, Main.player[num9])`.
+                let can_hit = crate::projectile::can_hit(
+                    world,
+                    npc.x,
+                    npc.y,
+                    w,
+                    h,
+                    c.x,
+                    c.y,
+                    c.width as f32,
+                    c.height as f32,
+                );
+                // `RollOnlyBadLuckExtreme(3000) == 0 || IsThisCenx()`. The
+                // town snapshot carries no `Player.luck`, so the roll runs at
+                // luck 0.0 — draw-free and false, the vanilla answer for every
+                // non-negative luck; `IsThisCenx` rides the sim's
+                // `player_is_cenx` pre-stamp.
+                let unlucky =
+                    crate::npc_ai_style24::roll_only_bad_luck_extreme(0.0, 3000, rng) == 0;
+                if can_hit && (unlucky || npc.player_is_cenx) {
+                    npc.ai[3] = 2.0;
+                }
+            }
+        }
+        // `if (ai[3] != 0f) { ... aiStyle = 3; }` — the fighters machine takes
+        // over from the next tick (`ai_style_override`, the port's live row).
+        if npc.ai[3] != 0.0 {
+            if npc.max_hp == 5 {
+                npc.max_hp = 25;
+                npc.hp = 25;
+                npc.defense_override = Some(stats.def_defense + 6);
+                npc.damage_override = Some(20);
+            }
+            npc.ai_style_override = Some(3);
+        }
+    }
 
-    // `:53415-53418` — WorldGen.IsTileLoaded: the port's worlds are
+    // `:54028-54031` — WorldGen.IsTileLoaded: the port's worlds are
     // fully loaded; vacuous.
-    // `:53419-53422` — the 666 tile's stink buff.
+    // `:54032-54035` — the 666 tile's stink buff.
     if tile_at(world, num6, num7).is_some_and(|t| t.kind == 666) && env.net_mode != 1 {
         out.repeated_stink_buff = true;
     }
 
-    // `:53423-53450` — the night/rain teleport home when no player is
+    // `:54036-54063` — the night/rain teleport home when no player is
     // near either the NPC or the resting spot. The C# re-reads
     // `this.position` for the rect AFTER the earlier arms may have
     // moved it; the port re-reads npc.x/y here too (the teleport
@@ -2698,8 +2835,8 @@ pub fn town_npc_ai(
                 break;
             }
             // The C# `new Rectangle((int)(...), ...)` truncates each
-            // origin to int (`:53432-53435`); the player rect truncates
-            // its position too (`:53439`).
+            // origin to int (`:54045-54048`); the player rect truncates
+            // its position too (`:54052`).
             let rect = if k == 0 {
                 (
                     (npc.x + w / 2.0 - s_width as f32 / 2.0 - safe_x as f32) as i32 as f32,
@@ -2726,7 +2863,7 @@ pub fn town_npc_ai(
         }
         if flag7 {
             if !teleport_to_home(world, npc, env.npcs, floor_x, floor_y, rng) {
-                // `:55668-55669` — homeless + QuickFindHome: the
+                // `:56306-56307` — homeless + QuickFindHome: the
                 // housing seam's scan, requested through the home
                 // update (the caller runs town.rs::quick_find_home).
                 out.home_updates.push(HomeTileUpdate { homeless: true, x: -1, y: -1 });
@@ -2737,7 +2874,7 @@ pub fn town_npc_ai(
     let cx = npc.x + w / 2.0;
     let cy = npc.y + h / 2.0;
 
-    // `:53451-53469` — the kind-group flags + the danger ranges.
+    // `:54064-54082` — the kind-group flags + the danger ranges.
     let flag8 = matches!(net_id, 300 | 447 | 610); // the duck family
     let flag9 = matches!(net_id, 616 | 617 | 625); // the water striders
     let flag10 = matches!(net_id, 361 | 445 | 687); // the sea critters
@@ -2756,7 +2893,7 @@ pub fn town_npc_ai(
         num11 = 250.0;
     }
 
-    // `:53470-53621` — the danger scan.
+    // `:54083-54234` — the danger scan.
     let mut flag16 = false; // any danger in the wide range
     let mut flag17 = false; // any danger in the attack range
     let mut flag18 = false; // a stinky danger
@@ -2768,7 +2905,7 @@ pub fn town_npc_ai(
     let mut num16 = -1i32; // the chaseable RIGHT target slot
     if !flag9 && env.net_mode != 1 {
         for (m, other) in env.npcs {
-            // `:53483` — the skip chain starts with `!Main.npc[m].active`.
+            // `:54096` — the skip chain starts with `!Main.npc[m].active`.
             if !other.active {
                 continue;
             }
@@ -2792,7 +2929,7 @@ pub fn town_npc_ai(
             }
             let num17 = other.center().0 - cx;
             if net_id == 614 {
-                // The penguin's inverted pairing (`:53499-53512`).
+                // The penguin's inverted pairing (`:54112-54125`).
                 if num17 < 0.0 && (num12 == -1.0 || num17 > num12) {
                     num13 = num17;
                     num16 = *m as i32;
@@ -2816,7 +2953,7 @@ pub fn town_npc_ai(
                 }
             }
         }
-        // `:53530-53551` — the stinky-player fallback.
+        // `:54143-54164` — the stinky-player fallback.
         if !flag17 && !flag5 {
             for (n, p) in env.players.iter().enumerate() {
                 if p.candidate.active
@@ -2840,7 +2977,7 @@ pub fn town_npc_ai(
                 }
             }
         }
-        // `:53552-53620` — the flee decision.
+        // `:54165-54233` — the flee decision.
         if flag17 && !flag5 {
             num14 = if num12 == -1.0 {
                 1
@@ -2857,7 +2994,7 @@ pub fn town_npc_ai(
                 num19 = num13;
             }
             if npc.ai[0] == 8.0 {
-                // `:53564-53574` — the cornered state re-flees when the
+                // `:54177-54187` — the cornered state re-flees when the
                 // danger crosses to the faced side.
                 if npc.facing == -num14 {
                     npc.ai[0] = 1.0;
@@ -2871,18 +3008,18 @@ pub fn town_npc_ai(
                 if ps != -1 && (ps as f32) < num19 {
                     flag17 = false;
                 } else if npc.ai[0] != 1.0 {
-                    // `:53583` — the walk prediction before the flee.
+                    // `:54196` — the walk prediction before the flee.
                     let tile_x = ((npc.x + w / 2.0 + 15.0 * npc.facing as f32) / 16.0) as i32;
                     let tile_y = ((npc.y + h - 16.0) / 16.0) as i32;
                     let (_, avoid_falling) = get_walk_prediction(
                         world, npc, env.npcs, num6, floor_x, flag12, npc.wet && !flag12, tile_x, tile_y,
                     );
                     if !avoid_falling {
-                        // `:53586-53598` — the talk partner flees too.
+                        // `:54199-54211` — the talk partner flees too.
                         if matches!(npc.ai[0], 3.0 | 4.0 | 16.0 | 17.0) {
                             let partner_slot = npc.ai[2] as usize;
                             if let Some((_, partner)) = env.npcs.iter().find(|(s, _)| *s == partner_slot) {
-                                // `:53588` — only a live partner is re-armed;
+                                // `:54205` — only a live partner is re-armed;
                                 // a dead slot must not consume the Next(120).
                                 if partner.active {
                                     out.partner_writes.push(TownPartnerWrite::Flee {
@@ -2920,7 +3057,7 @@ pub fn town_npc_ai(
             flag, flag8, flag9, flag10, flag12, flag14, flag15, flag17, num6, num7, floor_x, floor_y, town_npc_flag,
         });
     } else if npc.ai[0] == 2.0 || npc.ai[0] == 11.0 {
-        // `:54245-54266` — the small-talk / tax-collector pause.
+        // `:54871-54892` — the small-talk / tax-collector pause.
         if env.net_mode != 1 {
             npc.local_ai[3] -= 1.0;
             if rng.next_max(60) == 0 && npc.local_ai[3] == 0.0 {
@@ -2938,7 +3075,7 @@ pub fn town_npc_ai(
             npc.net_update = true;
         }
     } else if matches!(npc.ai[0], 3.0 | 4.0 | 5.0 | 8.0 | 9.0 | 16.0 | 17.0 | 20.0 | 21.0 | 22.0 | 23.0) {
-        // `:54267-54297` — the talk/sit/cornered/interact/idle-anim pause.
+        // `:54893-54923` — the talk/sit/cornered/interact/idle-anim pause.
         npc.vx *= 0.8;
         npc.ai[1] -= 1.0;
         if npc.ai[0] == 8.0 && npc.ai[1] < 60.0 && flag17 {
@@ -2946,13 +3083,13 @@ pub fn town_npc_ai(
             npc.net_update = true;
         }
         if npc.ai[0] == 5.0 {
-            // `:54276-54288` — the sitting check: the seat tile must
+            // `:54902-54914` — the sitting check: the seat tile must
             // still be a chair/bed, else the sit ends. The
             // sittingManager.AddNPC registration is the caller's seam.
             let seat = ((npc.x + w / 2.0) as i32 / 16, (npc.y + h - 2.0) as i32 / 16);
             match tile_at(world, seat.0, seat.1) {
                 Some(t) if t.kind == 15 || t.kind == 497 => {}
-                // `:54279-54282` — a null/out-of-bounds tile takes the C#
+                // `:54905-54908` — a null/out-of-bounds tile takes the C#
                 // `else` (keep the sit, register with the sitting manager),
                 // so only a real non-chair tile ends it.
                 None => {}
@@ -2967,7 +3104,7 @@ pub fn town_npc_ai(
             npc.net_update = true;
         }
     } else if matches!(npc.ai[0], 6.0 | 7.0 | 18.0 | 19.0) {
-        // `:54298-54328` — the player-facing talk states.
+        // `:54924-54954` — the player-facing talk states.
         if npc.ai[0] == 18.0 && !(1.0..=2.0).contains(&npc.local_ai[3]) {
             npc.local_ai[3] = 2.0;
         }
@@ -3004,7 +3141,7 @@ pub fn town_npc_ai(
     } else if npc.ai[0] == 12.0 {
         town_attack_straight(npc, env, rng, out, AttackCtx { num2, num14, num15, num16, flag17, who_am_i });
     } else if npc.ai[0] == 13.0 {
-        // `:54797-54826` — the Nurse's heal bolt (projectile 584).
+        // `:55430-55459` — the Nurse's heal bolt (projectile 584).
         npc.vx *= 0.8;
         if attack_time(net_id) as f32 == npc.ai[1] {
             // frameCounter = 0 — the frame seam's, no draw.
@@ -3047,7 +3184,7 @@ pub fn town_npc_ai(
     } else if npc.ai[0] == 15.0 {
         town_attack_melee(npc, env, rng, out, AttackCtx { num2, num14, num15, num16, flag17, who_am_i });
     } else if npc.ai[0] == 24.0 {
-        // `:55123-55140` — the shimmer-arrival pose: face right, decay.
+        // `:55757-55774` — the shimmer-arrival pose: face right, decay.
         npc.vx *= 0.8;
         npc.ai[1] -= 1.0;
         npc.local_ai[3] += 1.0;
@@ -3062,7 +3199,7 @@ pub fn town_npc_ai(
         }
     }
 
-    // `:55141-55196` — the slime/sea-critter water tails (no ported
+    // `:55775-55830` — the slime/sea-critter water tails (no ported
     // kind is a slime/strider; the branches evaluate false).
     if flag14 && npc.wet {
         let num86 = (cx / 16.0) as i32;
@@ -3105,7 +3242,7 @@ pub fn town_npc_ai(
         }
     }
 
-    // `:55197-55545` — the social + attack-trigger ladder. The C#
+    // `:55831-56179` — the social + attack-trigger ladder. The C#
     // re-reads base.Center at every use site; the state machine above
     // may have moved the NPC (StepUp/StepDown, the sit snap), so the
     // ladder reads the POST-state centre.
@@ -3133,7 +3270,7 @@ pub fn town_npc_ai(
             flag32 = false;
         }
         if flag32 && net_id == 124 {
-            // `:55214-55217` — the Mechanic's sentry-active gate:
+            // `:55848-55851` — the Mechanic's sentry-active gate:
             // localAI[0] is the owned-proj latch (W4-d11 DOC-SWEEP: the
             // world-sim pass re-derives it from the pool's cache) — the
             // C# suppresses the attack while the wrench lives.
@@ -3142,11 +3279,11 @@ pub fn town_npc_ai(
             }
         }
         if flag32 && net_id == 20 {
-            // `:55218-55230` — the Dryad only attacks when a town NPC
+            // `:55852-55864` — the Dryad only attacks when a town NPC
             // within 1200 px lacks the ward (buff 165).
             flag32 = false;
             for (_, other) in env.npcs {
-                // `:55224` — `nPC3.active && nPC3.townNPC`.
+                // `:55858` — `nPC3.active && nPC3.townNPC`.
                 if other.active
                     && other.town_ai7
                     && other.distance(cx, cy) <= 1200.0
@@ -3156,6 +3293,13 @@ pub fn town_npc_ai(
                     break;
                 }
             }
+            // `NPC.cs:55855-55863` — the C# loop runs over `Main.npc[]`
+            // including `whoAmI`, so the Dryad herself satisfies the test
+            // whenever she lacks buff 165 (the buff comes only from her
+            // own projectile 586). `env.npcs` excludes `who_am_i`.
+            if !dryad_ward {
+                flag32 = true;
+            }
         }
         // The CanTalk gate (`NPC.cs:6633-6643`): isLikeATownNPC &&
         // aiStyle 7 && vy == 0 && !IsTownPet.
@@ -3163,12 +3307,12 @@ pub fn town_npc_ai(
         town_social_ladder(npc, env, rng, out, SocialCtx {
             can_talk, flag31, flag17, num12, num13, num14, num3, num, who_am_i,
         });
-        // `:55422-55442` — the Nurse's heal scan.
+        // `:56056-56076` — the Nurse's heal scan.
         if env.net_mode != 1 && npc.ai[0] < 2.0 && npc.vy == 0.0 && net_id == 18 && env.breath > 0 {
             let mut num116 = -1i32;
             let mut worst = 0i32;
             for (m, other) in env.npcs {
-                // `:55428` — CanHitLine takes the FULL hitboxes
+                // `:56062` — CanHitLine takes the FULL hitboxes
                 // (`base.position, width, height` vs the target's), not
                 // the centre points; the shared seam walks centre to
                 // centre, so the port passes the boxes through the
@@ -3196,14 +3340,14 @@ pub fn town_npc_ai(
                 npc.net_update = true;
             }
         }
-        // `:55443-55545` — the attack-chance ladder.
+        // `:56077-56179` — the attack-chance ladder.
         let mut num118 = (attack_average_chance(net_id) as f32 * num3) as i32;
         if num118 < 1 {
             num118 = 1;
         }
         let at = attack_type(net_id);
         let ac = attack_average_chance(net_id);
-        // Type 0 (`:55448-55472`).
+        // Type 0 (`:56082-56106`).
         if flag32 && npc.vy == 0.0 && at == 0 && ac > 0 && rng.next_max(num118) == 0 {
             let num119 = attack_time(net_id);
             let mut num120 = if num14 == 1 { num16 } else { num15 };
@@ -3225,7 +3369,7 @@ pub fn town_npc_ai(
                 npc.net_update = true;
             }
         } else if flag32 && npc.vy == 0.0 && at == 1 && ac > 0 && rng.next_max(num118) == 0 {
-            // Type 1 (`:55473-55496`).
+            // Type 1 (`:56107-56130`).
             let num122 = attack_time(net_id);
             let mut num123 = if num14 == 1 { num16 } else { num15 };
             let num124 = if num14 == 1 { num15 } else { num16 };
@@ -3246,7 +3390,7 @@ pub fn town_npc_ai(
                 }
             }
         }
-        // Type 2 (`:55497-55525`) — a SEPARATE if, not an else-if.
+        // Type 2 (`:56131-56159`) — a SEPARATE if, not an else-if.
         if flag32 && npc.vy == 0.0 && at == 2 && ac > 0 && rng.next_max(num118) == 0 {
             let num125 = attack_time(net_id);
             let mut num126 = if num14 == 1 { num16 } else { num15 };
@@ -3272,7 +3416,7 @@ pub fn town_npc_ai(
                 npc.net_update = true;
             }
         }
-        // Type 3 (`:55526-55545`).
+        // Type 3 (`:56160-56179`).
         if flag32 && npc.vy == 0.0 && at == 3 && ac > 0 && rng.next_max(num118) == 0 {
             let num128 = attack_time(net_id);
             let mut num129 = if num14 == 1 { num16 } else { num15 };
@@ -3291,12 +3435,12 @@ pub fn town_npc_ai(
             }
         }
     }
-    // `:55547-55560` — the rainbow/copper-slime lights: the light
+    // `:56181-56197` — the rainbow/copper-slime lights: the light
     // task's, no state.
 }
 
 // ---------------------------------------------------------------------
-// State 0 — the idle (NPC.cs:53622-53789)
+// State 0 — the idle (NPC.cs:54238-54411)
 // ---------------------------------------------------------------------
 
 struct IdleCtx {
@@ -3329,24 +3473,24 @@ fn town_state_idle(
     let world = env.world;
     let net_id = npc.kind.net_id();
     let (w, h) = npc.size();
-    // `:53624-53627` — face the talking player when no danger.
+    // `:54240-54243` — face the talking player when no danger.
     if c.flag5 && c.num8 != 0 && !c.flag17 && !c.flag16 {
         npc.facing = c.num8;
     }
-    // `:53628-53631` — the stinky NPC flees at once.
+    // `:54244-54247` — the stinky NPC flees at once.
     if c.stinky {
         npc.ai[0] = 1.0;
     }
-    // `:53632-53635`.
+    // `:54248-54251`.
     if npc.local_ai[3] > 0.0 {
         npc.local_ai[3] -= 1.0;
     }
-    // `:53636-53640` — the pet idle chance base.
+    // `:54252-54256` — the pet idle chance base.
     let mut num20 = 120;
     if net_id == 638 {
         num20 = 60;
     }
-    // `:53641-53648` — the wet sea-critter/slime flee.
+    // `:54257-54264` — the wet sea-critter/slime flee.
     if (c.flag10 | c.flag11) && npc.wet {
         npc.ai[0] = 1.0;
         npc.ai[1] = 200.0 + rng.next_range(500, 700) as f32;
@@ -3354,7 +3498,7 @@ fn town_state_idle(
         npc.local_ai[3] = 0.0;
         npc.net_update = true;
     } else if c.flag && !c.flag5 && !town_critter(net_id) {
-        // `:53649-53694` — the go-home arm.
+        // `:54265-54310` — the go-home arm.
         if env.net_mode != 1 {
             if c.num6 == c.floor_x && c.num7 == c.floor_y {
                 if npc.vx != 0.0 {
@@ -3381,7 +3525,7 @@ fn town_state_idle(
             }
         }
     } else {
-        // `:53695-53763` — the daytime idle.
+        // `:54311-54379` — the daytime idle.
         if c.flag8 {
             npc.vx *= 0.5;
         }
@@ -3405,7 +3549,7 @@ fn town_state_idle(
             let (_, avoid_falling2) = get_walk_prediction(
                 world, npc, env.npcs, c.num6, c.floor_x, c.flag12, npc.wet && !c.flag12, tile_x, tile_y,
             );
-            // `:53725-53736` — the drown flee.
+            // `:54341-54352` — the drown flee.
             if npc.wet
                 && !c.flag12
                 && check_if_will_drown(drown_collision(world, npc.x, npc.y, w, h, true))
@@ -3440,7 +3584,7 @@ fn town_state_idle(
             }
         }
     }
-    // `:53764-53788` — the wander bounds: the ±50 hard turn outside the
+    // `:54380-54410` — the wander bounds: the ±50 hard turn outside the
     // ±25 band, else the 1/80 random turn.
     if env.net_mode != 1
         && (!c.flag || is_in_a_good_resting_spot(net_id, npc.ai[0], npc.wet, env.day_time, c.num6, c.num7, c.floor_x, c.floor_y))
@@ -3464,7 +3608,7 @@ fn town_state_idle(
 }
 
 // ---------------------------------------------------------------------
-// State 1 — the walk (NPC.cs:53790-54244)
+// State 1 — the walk (NPC.cs:54413-54870)
 // ---------------------------------------------------------------------
 
 struct WalkCtx {
@@ -3496,7 +3640,7 @@ fn town_state_walk(
     let world = env.world;
     let net_id = npc.kind.net_id();
     let (w, h) = npc.size();
-    // `:53792-53798` — the good-rest return home.
+    // `:54415-54421` — the good-rest return home.
     if env.net_mode != 1
         && c.flag
         && is_in_a_good_resting_spot(net_id, npc.ai[0], npc.wet, env.day_time, c.num6, c.num7, c.floor_x, c.floor_y)
@@ -3508,10 +3652,10 @@ fn town_state_walk(
         npc.net_update = true;
         return;
     }
-    // `:53801` — the drown flag.
+    // `:54424` — the drown flag.
     let flag22 = !c.flag12 && drown_collision(world, npc.x, npc.y, w, h, true);
     if !flag22 {
-        // `:53804-53814` — the far-from-home timer burn.
+        // `:54427-54437` — the far-from-home timer burn.
         let dungeon_tile = tile_at(world, c.num6, c.num7).is_some_and(|t| tile_dungeon(t.kind));
         if env.net_mode != 1 && !env.homeless && !dungeon_tile && (c.num6 < c.floor_x - 35 || c.num6 > c.floor_x + 35) {
             if npc.x < (c.floor_x * 16) as f32 && npc.facing == -1 {
@@ -3522,7 +3666,7 @@ fn town_state_walk(
         }
         npc.ai[1] -= 1.0;
     }
-    // `:53817-53832` — the walk end.
+    // `:54440-54455` — the walk end.
     if npc.ai[1] <= 0.0 {
         npc.ai[0] = 0.0;
         npc.ai[1] = 300.0 + rng.next_max(300) as f32;
@@ -3535,7 +3679,7 @@ fn town_state_walk(
         npc.local_ai[3] = 60.0;
         npc.net_update = true;
     }
-    // `:53833-53864` — the door-close pass. The C# clears closeDoor
+    // `:54456-54487` — the door-close pass. The C# clears closeDoor
     // only when CloseDoor/ShiftTallGate SUCCEEDS, then the ±4 far-arm
     // clears it unconditionally; a non-door tile clears it at once.
     if door.close_door
@@ -3566,7 +3710,7 @@ fn town_state_walk(
             _ => door.close_door = false,
         }
     }
-    // `:53865-53927` — the speed/accel table.
+    // `:54488-54550` — the speed/accel table.
     let mut num21 = 1.0f32;
     let mut num22 = 0.07f32;
     if net_id == 614 && c.flag17 {
@@ -3622,13 +3766,13 @@ fn town_state_walk(
         }
     } else if npc.vx > 0.0 - num21 && npc.facing == -1 {
         npc.vx -= num22;
-        // `:53946-53949` — the C# quirk: the clamp tests `> num21`
+        // `:54568-54575` — the C# quirk: the clamp tests `> num21`
         // (POSITIVE) even on the negative branch, so it never fires.
         if npc.vx > num21 {
             npc.vx = num21;
         }
     }
-    // `:53951-53966` — the step helpers. flag23: the home tile's row
+    // `:54576-54591` — the step helpers. flag23: the home tile's row
     // minus 32 px is NOT above the NPC (the C# `homeTileY * 16 - 32 >
     // position.Y` → false).
     let home_tile_y = npc.home.map(|(_, y)| y).unwrap_or(-1);
@@ -3639,7 +3783,7 @@ fn town_state_walk(
     if npc.vy >= 0.0 {
         town_step_up(world, npc, flag23);
     }
-    // `:53967-54196` — the grounded walk logic.
+    // `:54592-54821` — the grounded walk logic.
     if npc.vy == 0.0 {
         let num23 = ((npc.x + w / 2.0 + 15.0 * npc.facing as f32) / 16.0) as i32;
         let num24 = ((npc.y + h - 16.0) / 16.0) as i32;
@@ -3649,7 +3793,7 @@ fn town_state_walk(
         );
         let mut flag24 = false;
         let mut flag25 = false;
-        // `:53975-53992` — the drown jump.
+        // `:54600-54617` — the drown jump.
         if npc.wet && !c.flag12 && npc.kind.is_town_npc_like() && {
             flag25 = check_if_will_drown(flag22);
             flag25
@@ -3671,7 +3815,7 @@ fn town_state_walk(
             npc.local_ai[3] = npc.x;
             flag24 = true;
         }
-        // `:53993-53917` — the ledge bail: ≤2 solid supports below.
+        // `:54619-54643` — the ledge bail: ≤2 solid supports below.
         if avoid_falling3 && !flag24 {
             let num29 = ((npc.x + w / 2.0) / 16.0) as i32;
             let mut num30 = 0;
@@ -3692,13 +3836,13 @@ fn town_state_walk(
                 npc.local_ai[3] = 40.0;
             }
         }
-        // `:54018-54023` — the stuck-at-the-jump-x flip.
+        // `:54644-54649` — the stuck-at-the-jump-x flip.
         if npc.x == npc.local_ai[3] && !flag24 {
             npc.facing *= -1;
             npc.net_update = true;
             npc.local_ai[3] = num25;
         }
-        // `:54024-54038` — the drown cooldown decay.
+        // `:54650-54663` — the drown cooldown decay.
         if flag22 && !flag24 {
             if npc.local_ai[3] > num25 {
                 npc.local_ai[3] = num25;
@@ -3709,7 +3853,7 @@ fn town_state_walk(
         } else {
             npc.local_ai[3] = -1.0;
         }
-        // `:54039-54080` — the door open.
+        // `:54665-54706` — the door open.
         let tile3 = tile_at(world, num23, num24);
         let tile4 = tile_at(world, num23, num24 - 1);
         let tile5 = tile_at(world, num23, num24 - 2);
@@ -3717,7 +3861,7 @@ fn town_state_walk(
         let door_tile = tile5.is_some_and(|t| nactive(t) && (t.kind == 10 || t.kind == 388));
         if c.town_npc_flag && door_tile && (rng.next_max(10) == 0 || c.flag) {
             if env.net_mode != 1 {
-                // `:54047-54078` — the three open attempts in C# order:
+                // `:54673-54704` — the three open attempts in C# order:
                 // own direction, reverse, tall gate; the first success
                 // arms the latch + ai[1] += 80, the all-fail flips.
                 let opened = doors.open_door(num23, num24 - 2, npc.facing)
@@ -3735,7 +3879,7 @@ fn town_state_walk(
                 }
             }
         } else {
-            // `:54083-54186` — the obstacle/jump/turn logic.
+            // `:54707-54811` — the obstacle/jump/turn logic.
             if (npc.vx < 0.0 && npc.facing == -1) || (npc.vx > 0.0 && npc.facing == 1) {
                 let mut flag27 = false; // turn around
                 let mut flag28 = false; // cornered (state 8)
@@ -3819,7 +3963,7 @@ fn town_state_walk(
                     npc.local_ai[3] = npc.x;
                 }
             }
-            // `:54187-54194` — the wet/critter jump boost.
+            // `:54813-54820` — the wet/critter jump boost.
             if npc.vy < 0.0 && npc.wet {
                 npc.vy *= 1.2;
             }
@@ -3828,7 +3972,7 @@ fn town_state_walk(
             }
         }
     } else if c.flag15 && !npc.wet {
-        // `:54197-54225` — the airborne slime's landing scan.
+        // `:54823-54851` — the airborne slime's landing scan.
         let num32 = ((npc.x + w / 2.0) / 16.0) as i32;
         let num33 = ((npc.y + h - 16.0) / 16.0) as i32;
         let mut num34 = 0;
@@ -3852,15 +3996,18 @@ fn town_state_walk(
             npc.local_ai[3] = 40.0;
         }
     }
-    // `:54226-54242` — the stuck flip: position unchanged and velocity
-    // unchanged-plus-gravity for 30 ticks. The C#'s `this.localAI[2]++
+    // `:54852-54868` — the stuck flip: position unchanged and velocity
+    // unchanged-plus-gravity for 30 ticks. `NPC.cs:54852` compares against
+    // the LIVE `NPC.gravity` field (`velocity + new Vector2(0f, gravity)`),
+    // so the probe reads the per-tick `depth_gravity` instead of a fixed
+    // 0.3 (the value the generic tail latches). The C#'s `this.localAI[2]++
     // >= 30f` is a POST-increment: the comparison reads the OLD value,
     // the counter advances every tick the first four conjuncts hold
     // (the `&&` chain short-circuits before it when they don't).
     let stuck_shape = npc.old_x == npc.x
         && npc.old_y == npc.y
         && npc.old_vx == npc.vx
-        && npc.old_vy == npc.vy + NPC_GRAVITY
+        && npc.old_vy == npc.vy + npc.depth_gravity(world)
         && !c.flag17;
     let stuck_count = npc.local_ai[2];
     if stuck_shape {
@@ -3882,13 +4029,8 @@ fn town_state_walk(
     }
 }
 
-/// `NPC.gravity`'s stock value (`NPC.cs:90881`) — the stuck test's
-/// `velocity + (0, NPC.gravity)` probe. The generic UpdateNPC tail sets
-/// it per tick; the town arm reads the stock 0.3.
-const NPC_GRAVITY: f32 = 0.3;
-
 // ---------------------------------------------------------------------
-// The social ladder (NPC.cs:55197-55421)
+// The social ladder (NPC.cs:55831-56055)
 // ---------------------------------------------------------------------
 
 struct SocialCtx {
@@ -3917,7 +4059,7 @@ fn town_social_ladder(
     let cy = npc.y + h / 2.0;
     // The else-if chain, in C# order. Each gate draws ONLY when reached.
     if c.can_talk && c.flag31 && npc.ai[0] == 0.0 && npc.vy == 0.0 && rng.next_max(300) == 0 {
-        // `:55231-55257` — the NPC-to-NPC talk (states 3/4).
+        // `:55865-55891` — the NPC-to-NPC talk (states 3/4).
         let mut num92 = 420.0f32;
         num92 *= if rng.next_max(2) != 0 {
             rng.next_range(1, 3) as f32
@@ -3929,7 +4071,7 @@ fn town_social_ladder(
                 || (other.ai[0] == 1.0 && other.ai[1] > 200.0)
                 || other.ai[0] > 1.0
                 || other.wet;
-            // `:55241` — `nPC.active`.
+            // `:55875` — `nPC.active`.
             if other.active
                 && other.can_be_talked_to
                 && !busy
@@ -3955,7 +4097,7 @@ fn town_social_ladder(
             }
         }
     } else if c.can_talk && c.flag31 && npc.ai[0] == 0.0 && npc.vy == 0.0 && rng.next_max(1800) == 0 {
-        // `:55258-55288` — the gossip (states 16/17), no pets.
+        // `:55892-55922` — the gossip (states 16/17), no pets.
         let mut num97 = 420.0f32;
         num97 *= if rng.next_max(2) != 0 {
             rng.next_range(1, 3) as f32
@@ -3967,7 +4109,7 @@ fn town_social_ladder(
                 || (other.ai[0] == 1.0 && other.ai[1] > 200.0)
                 || other.ai[0] > 1.0
                 || other.wet;
-            // `:55268` — `nPC.active`.
+            // `:55902` — `nPC.active`.
             if other.active
                 && other.can_be_talked_to
                 && !is_town_pet(other.net_id)
@@ -4002,11 +4144,11 @@ fn town_social_ladder(
         && rng.next_max(1200) == 0
         && (net_id == 208 || (env.party_up && attack_type(net_id) == attack_type(208)))
     {
-        // `:55289-55307` — the Party Girl's party talk (state 6). W4-f41
+        // `:55923-55941` — the Party Girl's party talk (state 6). W4-f41
         // closeout census (research/70 §8h): there is NO C# party-gathering
         // behavior — town NPCs do NOT cluster near the party-giver; the
         // full `BirthdayParty` reference census (13 files) finds only this
-        // talk gate + the facing state machine (`:54298-54328`, ported
+        // talk gate + the facing state machine (`:54924-54954`, ported
         // below at the 6/7/18/19 arm), the hats (c39/d55), the chat text
         // (d120), the slime inside-items (b1), the PartyBunny critter spawn
         // (spawner lane), the emote probe (UI lane), the alt-texture
@@ -4037,7 +4179,7 @@ fn town_social_ladder(
             }
         }
     } else if c.flag31 && npc.ai[0] == 0.0 && npc.vy == 0.0 && rng.next_max(600) == 0 && net_id == 550 {
-        // `:55308-55326` — the Bartender's talk (state 18).
+        // `:55942-55960` — the Bartender's talk (state 18).
         for (n, p) in env.players.iter().enumerate() {
             if p.candidate.active
                 && !p.candidate.dead
@@ -4054,17 +4196,17 @@ fn town_social_ladder(
             }
         }
     } else if !is_town_pet(net_id) && c.flag31 && npc.ai[0] == 0.0 && npc.vy == 0.0 && rng.next_max(1800) == 0 {
-        // `:55327-55332` — the small talk (state 2). Next(1,2) == 1.
+        // `:55961-55965` — the small talk (state 2). Next(1,2) == 1.
         npc.ai[0] = 2.0;
         npc.ai[1] = 45.0 * rng.next_range(1, 2) as f32;
         npc.net_update = true;
     } else if c.flag31 && npc.ai[0] == 0.0 && npc.vy == 0.0 && rng.next_max(600) == 0 && net_id == 229 {
-        // `:55333-55338` — the Tax Collector's grumble (state 11).
+        // `:55967-55971` — the Tax Collector's grumble (state 11).
         npc.ai[0] = 11.0;
         npc.ai[1] = 30.0 * rng.next_range(1, 4) as f32;
         npc.net_update = true;
     } else if c.flag31 && npc.ai[0] == 0.0 && npc.vy == 0.0 && rng.next_max(1200) == 0 {
-        // `:55339-55357` — the player-facing talk (state 7).
+        // `:55973-55991` — the player-facing talk (state 7).
         for (n, p) in env.players.iter().enumerate() {
             if p.can_be_talked_to
                 && player_distance(p, cx, cy) < 150.0
@@ -4080,7 +4222,7 @@ fn town_social_ladder(
             }
         }
     } else if c.flag31 && npc.ai[0] == 1.0 && npc.vy == 0.0 && c.num > 0 && rng.next_max(c.num) == 0 {
-        // `:55358-55400` — the walk-up sit (state 5).
+        // `:55992-56034` — the walk-up sit (state 5).
         let point = ((npc.x + w / 2.0) as i32 / 16, (npc.y + h - 2.0) as i32 / 16);
         let mut flag35 = in_world_fluff(world, point.0, point.1, 1);
         if flag35 {
@@ -4115,7 +4257,7 @@ fn town_social_ladder(
                     npc.ai[0] = 5.0;
                     npc.ai[1] = 900.0 + rng.next_max(10800) as f32;
                     npc.facing = if t.frame_x != 0 { 1 } else { -1 };
-                    // `:55394` — Bottom = (x*16+8+2*dir, y*16+16).
+                    // `:56028` — Bottom = (x*16+8+2*dir, y*16+16).
                     npc.x = point.0 as f32 * 16.0 + 8.0 + 2.0 * npc.facing as f32 - w / 2.0;
                     npc.y = point.1 as f32 * 16.0 + 16.0 - h;
                     npc.vx = 0.0;
@@ -4126,7 +4268,7 @@ fn town_social_ladder(
             }
         }
     } else if c.flag31 && npc.ai[0] == 1.0 && npc.vy == 0.0 && rng.next_max(600) == 0 && body_line_avoids(world, npc.x, npc.y, w, h) {
-        // `:55401-55421` — the interact pause (state 9).
+        // `:56035-56055` — the interact pause (state 9).
         let point2 = ((cx + npc.facing as f32 * 10.0) as i32 / 16, (cy as i32) / 16);
         let mut flag36 = in_world_fluff(world, point2.0, point2.1, 1);
         if flag36 {
@@ -4151,7 +4293,7 @@ fn town_social_ladder(
 }
 
 // ---------------------------------------------------------------------
-// The attack bodies (NPC.cs:54329-55122)
+// The attack bodies (NPC.cs:54955-55756)
 // ---------------------------------------------------------------------
 
 struct AttackCtx {
@@ -4163,7 +4305,7 @@ struct AttackCtx {
     who_am_i: usize,
 }
 
-/// The shared aim guard (`:54497-54500` etc.): NaN or wrong-side →
+/// The shared aim guard (`:55123-55126` etc.): NaN or wrong-side →
 /// `(spriteDirection, -1)` for the arc, `(spriteDirection, 0)` for the
 /// straight/magic.
 fn aim_guard(vec: (f32, f32), sprite_dir: i32, fallback_y: f32) -> (f32, f32) {
@@ -4175,7 +4317,7 @@ fn aim_guard(vec: (f32, f32), sprite_dir: i32, fallback_y: f32) -> (f32, f32) {
 }
 
 /// The target lookups — the danger scan's slots index `Main.npc[]`.
-/// The stinky-player fallback (`:53539-53548`) stores PLAYER slots into
+/// The stinky-player fallback (`:54152-54161`) stores PLAYER slots into
 /// the same num15/num16, and the attack bodies then read
 /// `Main.npc[num15]` — a vanilla quirk (the player index is read as an
 /// NPC index); the port keeps it verbatim: the lookup is always the
@@ -4213,8 +4355,8 @@ fn player_distance(p: &TownPlayer, cx: f32, cy: f32) -> f32 {
     ((px - cx) * (px - cx) + (py - cy) * (py - cy)).sqrt()
 }
 
-/// `NPCID.Sets.Skeletons` (`ID/NPCID.cs:10478`) — the Skeleton
-/// Merchant's ignore list (`NPC.cs:53483`'s `type == 453` gate).
+/// `NPCID.Sets.Skeletons` (`ID/NPCID.cs:4865`) — the Skeleton
+/// Merchant's ignore list (`NPC.cs:54096`'s `type == 453` gate).
 fn is_skeleton(net_id: i32) -> bool {
     matches!(
         net_id,
@@ -4232,22 +4374,29 @@ fn is_skeleton(net_id: i32) -> bool {
     )
 }
 
-/// Attack 10 — the ranged arc (`NPC.cs:54329-54524`).
+/// Attack 10 — the ranged arc (`NPC.cs:54955-55157`).
 fn town_attack_ranged_arc(npc: &mut Npc, env: &TownEnv<'_>, rng: &mut UnifiedRandom, out: &mut TownOutputs, c: AttackCtx) {
     let net_id = npc.kind.net_id();
     let (w, h) = npc.size();
     let cx = npc.x + w / 2.0;
     let cy = npc.y + h / 2.0;
-    // `:54346-54481` — the per-type preset table.
+    // `:54972-55107` — the per-type preset table.
     let (mut proj, mut speed, mut dmg, mut fire_at, mut cooldown, mut cd_rand, mut lead, mut kb) =
         (0i32, 0.0f32, 0i32, 0i32, 0i32, 0i32, 0.0f32, 0.0f32);
     match net_id {
         38 => (proj, speed, dmg, fire_at, cooldown, cd_rand, lead, kb) = (30, 6.0, 20, 10, 180, 120, 16.0, 7.0),
         633 => {
             (proj, speed, dmg, fire_at, cooldown, cd_rand, lead, kb) = (880, 24.0, 15, 1, 15, 10, 0.0, 7.0);
-            // ShouldBestiaryGirlBeLycantrope: the full-moon night gate
-            // — the port's env carries no moon phase; the classic
-            // (non-lycanthrope) row is the default, recorded deviation.
+            // `:54993-54997` — `ShouldBestiaryGirlBeLycantrope()`: the
+            // blood-moon night or full-moon (`moonPhase == 0`) night.
+            if crate::happiness::should_bestiary_girl_be_lycantrope(
+                env.world.blood_moon,
+                env.day_time,
+                env.world.moon_phase,
+            ) {
+                proj = 929;
+                dmg = (dmg as f32 * 1.5) as i32;
+            }
         }
         550 => (proj, speed, dmg, fire_at, cooldown, cd_rand, lead, kb) = (669, 6.0, 24, 10, 120, 60, 16.0, 9.0),
         588 => (proj, speed, dmg, fire_at, cooldown, cd_rand, lead, kb) = (721, 8.0, 15, 5, 20, 10, 16.0, 9.0),
@@ -4286,11 +4435,21 @@ fn town_attack_ranged_arc(npc: &mut Npc, env: &TownEnv<'_>, rng: &mut UnifiedRan
         vec = aim_guard(vec, npc.sprite_dir, -1.0);
         vec = (vec.0 * speed, vec.1 * speed);
         // num46 = 0 — the jitter range is zero, but RandomVector2 still
-        // DRAWS its two NextDouble calls (`:54502`).
+        // DRAWS its two NextDouble calls (`:55128`).
         let (jx, jy) = random_vector2(rng, 0.0, 0.0);
         vec = (vec.0 + jx, vec.1 + jy);
-        let ai0 = if net_id == 142 { rng.next_max(5) as f32 } else { 0.0 };
-        let ai1 = if net_id == 124 { c.who_am_i as f32 } else { 0.0 };
+        // `:55132`/`:55136` — the trailing NewProjectile arguments are
+        // (ai0, ai1): type 124 passes (0, whoAmI) and type 142 passes
+        // (0, Next(5)). The Next(5) draw keeps its C# position, after the
+        // jitter RandomVector2.
+        let ai0 = 0.0;
+        let ai1 = if net_id == 142 {
+            rng.next_max(5) as f32
+        } else if net_id == 124 {
+            c.who_am_i as f32
+        } else {
+            0.0
+        };
         out.shots.push(TownShot {
             kind: proj,
             x: cx + (npc.sprite_dir * 16) as f32,
@@ -4302,7 +4461,7 @@ fn town_attack_ranged_arc(npc: &mut Npc, env: &TownEnv<'_>, rng: &mut UnifiedRan
             ai0,
             ai1,
             time_left_override: if net_id == 588 || net_id == 107 { Some(480) } else { None },
-            // `:54504` — only the Mechanic's call passes the variation.
+            // `:55132` — only the Mechanic's call passes the variation.
             variation_index: if net_id == 124 { npc.variation_index } else { 0 },
         });
     }
@@ -4317,7 +4476,7 @@ fn town_attack_ranged_arc(npc: &mut Npc, env: &TownEnv<'_>, rng: &mut UnifiedRan
     }
 }
 
-/// Attack 12 — the straight shot (`NPC.cs:54525-54796`).
+/// Attack 12 — the straight shot (`NPC.cs:55158-55429`).
 fn town_attack_straight(npc: &mut Npc, env: &TownEnv<'_>, rng: &mut UnifiedRandom, out: &mut TownOutputs, c: AttackCtx) {
     let net_id = npc.kind.net_id();
     let (w, h) = npc.size();
@@ -4401,7 +4560,7 @@ fn town_attack_straight(npc: &mut Npc, env: &TownEnv<'_>, rng: &mut UnifiedRando
                     volley = true;
                 }
             }
-            // `:54717-54724` — the close-range coin burst.
+            // `:55350-55357` — the close-range coin burst.
             let num55 = if c.num14 == 1 && npc.sprite_dir == 1 {
                 c.num16
             } else if c.num14 == -1 && npc.sprite_dir == -1 {
@@ -4418,7 +4577,7 @@ fn town_attack_straight(npc: &mut Npc, env: &TownEnv<'_>, rng: &mut UnifiedRando
             }
         }
         209 => {
-            // `:54728` — SelectRandom(134, 133, 135): one Next(3) draw.
+            // `:55361` — SelectRandom(134, 133, 135): one Next(3) draw.
             let pick = select_random_index(rng, 3);
             proj = [134, 133, 135][pick as usize];
             fire_at = 1;
@@ -4455,7 +4614,7 @@ fn town_attack_straight(npc: &mut Npc, env: &TownEnv<'_>, rng: &mut UnifiedRando
         vec2 = (vec2.0 * speed, vec2.1 * speed);
         let (jx, jy) = random_vector2(rng, -jitter, jitter);
         vec2 = (vec2.0 + jx, vec2.1 + jy);
-        // The DyeTrader's ai1 = Next(12)/6 (`:54776`).
+        // The DyeTrader's ai1 = Next(12)/6 (`:55409`).
         let ai1 = if net_id == 227 { rng.next_max(12) as f32 / 6.0 } else { 0.0 };
         out.shots.push(TownShot {
             kind: proj,
@@ -4471,7 +4630,7 @@ fn town_attack_straight(npc: &mut Npc, env: &TownEnv<'_>, rng: &mut UnifiedRando
             variation_index: 0,
         });
     }
-    // `:54780-54787` — the volley's aim-Y latch into ai[2].
+    // `:55413-55420` — the volley's aim-Y latch into ai[2].
     if npc.local_ai[3] == fire_at as f32 && volley && num55 != -1 {
         let (tx, ty) = target_center(env, num55);
         let vector2 = direction_to(cx, cy, tx, ty);
@@ -4490,7 +4649,7 @@ fn town_attack_straight(npc: &mut Npc, env: &TownEnv<'_>, rng: &mut UnifiedRando
     }
 }
 
-/// Attack 14 — the magic shot (`NPC.cs:54827-54994`).
+/// Attack 14 — the magic shot (`NPC.cs:55460-55627`).
 fn town_attack_magic(npc: &mut Npc, env: &TownEnv<'_>, rng: &mut UnifiedRandom, out: &mut TownOutputs, c: AttackCtx) {
     let net_id = npc.kind.net_id();
     let (w, h) = npc.size();
@@ -4503,7 +4662,7 @@ fn town_attack_magic(npc: &mut Npc, env: &TownEnv<'_>, rng: &mut UnifiedRandom, 
         108 => (proj, speed, dmg, fire_at, cooldown, cd_rand, kb, lead) = (15, 6.0, 18, 15, 15, 5, 3.0, 20.0),
         160 => {
             (proj, dmg, fire_at, cooldown, cd_rand, kb) = (590, 40, 15, 10, 1, 3.0);
-            // `:54884-54886` — the fire_at ladder rounds UP to the next
+            // `:55517-55519` — the fire_at ladder rounds UP to the next
             // 15 above localAI[3].
             while npc.local_ai[3] > fire_at as f32 {
                 fire_at += 15;
@@ -4548,7 +4707,7 @@ fn town_attack_magic(npc: &mut Npc, env: &TownEnv<'_>, rng: &mut UnifiedRandom, 
         let spawn_x = cx + (npc.sprite_dir * 16) as f32;
         let spawn_y = cy - 2.0;
         if net_id == 108 {
-            // `:54925-54935` — the Wizard's bolt volley:
+            // `:55558-55568` — the Wizard's bolt volley:
             // SelectRandom(1,1,1,1,2,2,3) = Next(7), then per bolt a
             // ±3.4 RandomVector2.
             let count = [1, 1, 1, 1, 2, 2, 3][select_random_index(rng, 7) as usize];
@@ -4569,29 +4728,32 @@ fn town_attack_magic(npc: &mut Npc, env: &TownEnv<'_>, rng: &mut UnifiedRandom, 
                 });
             }
         } else if net_id == 160 || net_id == 663 {
-            // `:54936-54967` — the Party Girl / Princess spot spawn:
+            // `:55569-55599` — the Party Girl / Princess spot spawn:
             // up to 10 / 5 retries of a random point near the target,
-            // each retry drawing RandomVector2(0,1)×2. The C# reads
-            // Main.npc[num67] unconditionally (an inactive slot reads
-            // as a zero box); the port's live list may lack the slot,
-            // so a missing view skips the spawn (no draws — the C#
-            // would spawn at the inactive NPC's stale position, a
-            // recorded seam residual).
-            if let Some(target) = target_view(env, num67) {
+            // each retry drawing RandomVector2(0,1)×2. Once
+            // `num69 != -1` the C# reads `Main.npc[num69]` unconditionally
+            // (an inactive slot reads as its stored position/size), so the
+            // lookup here is TOTAL: an unmodelled slot reads the zero box
+            // (position (0,0), size 0) and the draws still spend; only the
+            // `-1` sentinel skips the block.
+            if num67 != -1 {
+                let (tx, ty, tw, th) = target_view(env, num67)
+                    .map(|v| (v.x, v.y, v.width, v.height))
+                    .unwrap_or((0.0, 0.0, 0.0, 0.0));
                 let (mut tries, scale) = if net_id == 160 { (10, 5.0f32) } else { (5, 1.0f32) };
                 let base = if net_id == 160 {
-                    (target.x - target.width * 2.0, target.y - target.height * 2.0)
+                    (tx - tw * 2.0, ty - th * 2.0)
                 } else {
-                    (target.x, target.y)
+                    (tx, ty)
                 };
                 let mut spot = {
                     let (rx, ry) = random_vector2(rng, 0.0, 1.0);
-                    (base.0 + target.width * rx * scale, base.1 + target.height * ry * scale)
+                    (base.0 + tw * rx * scale, base.1 + th * ry * scale)
                 };
                 while tries > 0 && worldgen_solid_tile(env.world, spot.0 as i32 / 16, spot.1 as i32 / 16) {
                     tries -= 1;
                     let (rx, ry) = random_vector2(rng, 0.0, 1.0);
-                    spot = (base.0 + target.width * rx * scale, base.1 + target.height * ry * scale);
+                    spot = (base.0 + tw * rx * scale, base.1 + th * ry * scale);
                 }
                 out.shots.push(TownShot {
                     kind: proj,
@@ -4624,7 +4786,7 @@ fn town_attack_magic(npc: &mut Npc, env: &TownEnv<'_>, rng: &mut UnifiedRandom, 
             });
         }
     }
-    // `:54981-54985` — the magic aura light: the light task's.
+    // `:55614-55618` — the magic aura light: the light task's.
     if npc.ai[1] <= 0.0 {
         npc.ai[0] = if npc.local_ai[2] == 8.0 && c.flag17 { 8.0 } else { 0.0 };
         npc.ai[1] = cooldown as f32 + rng.next_max(cd_rand) as f32;
@@ -4636,7 +4798,7 @@ fn town_attack_magic(npc: &mut Npc, env: &TownEnv<'_>, rng: &mut UnifiedRandom, 
     }
 }
 
-/// Attack 15 — the melee swing (`NPC.cs:54995-55122`). The sweep emits
+/// Attack 15 — the melee swing (`NPC.cs:55628-55756`). The sweep emits
 /// [`TownStrike`] requests; `GetSwingStats`/`TweakSwingStats`
 /// (`NPC.cs:66485-66609`) build the item rect.
 fn town_attack_melee(npc: &mut Npc, env: &TownEnv<'_>, rng: &mut UnifiedRandom, out: &mut TownOutputs, c: AttackCtx) {
@@ -4645,18 +4807,24 @@ fn town_attack_melee(npc: &mut Npc, env: &TownEnv<'_>, rng: &mut UnifiedRandom, 
     let cx = npc.x + w / 2.0;
     let cy = npc.y + h / 2.0;
     let (mut dmg, mut cooldown, mut cd_rand, mut speed_kb, mut item_w, mut item_h) = (0i32, 0i32, 0i32, 0.0f32, 0i32, 0i32);
-    match net_id {
-        207 => (dmg, item_w, item_h, cooldown, cd_rand, speed_kb) = (11, 32, 32, 12, 6, 4.25),
-        441 => {
-            (dmg, item_w, item_h, cooldown, cd_rand, speed_kb) = (9, 28, 28, 9, 3, 3.5);
-            if npc.given_name == "Andrew" {
-                dmg *= 2;
-                speed_kb *= 2.0;
-            }
+    // `:55651-55687` — the single table lives in
+    // `crate::npc_ai::TownWeaponParams` (a04-s003-4 dedupe).
+    use crate::npc_ai::TownWeaponParams as W;
+    let row = match net_id {
+        207 => Some(W::DYE_TRADER),
+        441 => Some(W::TAX_COLLECTOR),
+        353 => Some(W::STYLIST),
+        _ if is_town_pet(net_id) => Some(W::TOWN_PET),
+        _ => None,
+    };
+    if let Some(r) = row {
+        (dmg, item_w, item_h, cooldown, cd_rand, speed_kb) =
+            (r.damage, r.width, r.height, r.attack_time, r.cd_rand, r.knockback);
+        // `:55666-55670` — the Tax Collector's `GivenName == "Andrew"` ×2.
+        if net_id == 441 && npc.given_name == "Andrew" {
+            dmg *= 2;
+            speed_kb *= 2.0;
         }
-        353 => (dmg, item_w, item_h, cooldown, cd_rand, speed_kb) = (10, 32, 32, 15, 8, 5.0),
-        _ if is_town_pet(net_id) => (dmg, item_w, item_h, cooldown, cd_rand, speed_kb) = (10, 32, 32, 15, 8, 3.0),
-        _ => {}
     }
     let dmg = town_attack_damage(dmg as f32 * c.num2, env.town_damage_multiplier);
     if attack_time(net_id) as f32 == npc.ai[1] {
@@ -4665,7 +4833,7 @@ fn town_attack_melee(npc: &mut Npc, env: &TownEnv<'_>, rng: &mut UnifiedRandom, 
     npc.vx *= 0.8;
     npc.ai[1] -= 1.0;
     if env.net_mode != 1 {
-        // `:55060-55067` — the swing rect.
+        // `:55693-55700` — the swing rect.
         let swing_max = attack_time(net_id) * 2;
         let swing_current = npc.ai[1] as i32;
         let (sx, sy) = get_swing_stats(cx, npc.y, swing_max, swing_current, npc.sprite_dir, item_w, item_h);
@@ -4675,7 +4843,7 @@ fn town_attack_melee(npc: &mut Npc, env: &TownEnv<'_>, rng: &mut UnifiedRandom, 
         }
         rect.1 -= item_h as f32;
         tweak_swing_stats(&mut rect, swing_max, swing_current, npc.sprite_dir);
-        // `:55069-55078` — the sweep.
+        // `:55702-55711` — the sweep.
         for (m, other) in env.npcs {
             if other.active
                 && other.immune_to_me
@@ -4699,7 +4867,7 @@ fn town_attack_melee(npc: &mut Npc, env: &TownEnv<'_>, rng: &mut UnifiedRandom, 
         }
     }
     if npc.ai[1] <= 0.0 {
-        // `:55080-55121` — the re-swing arm.
+        // `:55713-55754` — the re-swing arm.
         let mut flag30 = false;
         if c.flag17 {
             let probe_x = cx + -c.num14 as f32 * 32.0;
@@ -4900,8 +5068,17 @@ mod tests {
         }
     }
 
+    /// The Nurse's `SetDefaults` row (`NPC.cs:9062-9075`): 250 lifeMax,
+    /// defense 15 — the default town row (Merchant, Dryad, Angler, ...).
     fn stats() -> TownKindStats {
         TownKindStats { def_life_max: 250, def_defense: 15 }
+    }
+
+    /// The Guide's `SetDefaults` row (`NPC.cs:9089-9102`): 250 lifeMax,
+    /// defense 30 — the value the live adapter feeds the ladder
+    /// (`npc.rs::ai_007_town_family`'s `def_defense: self.base_defense()`).
+    fn guide_stats() -> TownKindStats {
+        TownKindStats { def_life_max: 250, def_defense: 30 }
     }
 
     /// A live, non-talking player slot at (x, y).
@@ -4947,7 +5124,7 @@ mod tests {
         }
     }
 
-    /// `NPC.cs:52765-52784` — the resting-spot test: exact tile by day,
+    /// `NPC.cs:53377-53396` — the resting-spot test: exact tile by day,
     /// the ±7 window only for a sitting NPC at night, the wet sea
     /// critters never rest.
     #[test]
@@ -4963,7 +5140,7 @@ mod tests {
         assert!(!is_in_a_good_resting_spot(361, 0.0, true, true, 60, 100, 60, 100));
     }
 
-    /// `NPC.cs:52803-52806` — the floor drop: the home tile in mid-air
+    /// `NPC.cs:53415-53418` — the floor drop: the home tile in mid-air
     /// falls to the first solid row (the ground() helper's row 120).
     #[test]
     fn s1_d_3_town_the_resting_spot_drops_to_the_floor() {
@@ -4976,7 +5153,7 @@ mod tests {
         assert_eq!(find_good_resting_spot(&w, &homeless, &[], 60, 118, true), (-1, -1));
     }
 
-    /// `NPC.cs:52895` — the sit draws exactly ONE Next(10800); the
+    /// `NPC.cs:53507` — the sit draws exactly ONE Next(10800); the
     /// stream position after the sit equals a single next_max(10800).
     #[test]
     fn s1_d_3_town_the_sit_draws_one_next_10800() {
@@ -5000,7 +5177,7 @@ mod tests {
         assert_eq!(n.vy, 0.0);
     }
 
-    /// `NPC.cs:52878` — the forbidden chair frames 1080-1098 refuse the
+    /// `NPC.cs:53490` — the forbidden chair frames 1080-1098 refuse the
     /// forced sit (and draw NOTHING).
     #[test]
     fn s1_d_3_town_the_forbidden_chair_frames_refuse() {
@@ -5016,7 +5193,7 @@ mod tests {
         assert_eq!(rng.next_max(1000), witness.next_max(1000));
     }
 
-    /// `NPC.cs:55643-55671` — the teleport tries 0, −1, +1 in order and
+    /// `NPC.cs:56281-56309` — the teleport tries 0, −1, +1 in order and
     /// snaps the position 0.1 px above the floor; all-blocked returns
     /// false (the QuickFindHome request).
     #[test]
@@ -5056,7 +5233,7 @@ mod tests {
         assert_eq!(n2.y, 120.0 * 16.0 - 40.0 - 0.1);
     }
 
-    /// `NPC.cs:55673-55743` — the walk prediction: a solid floor under
+    /// `NPC.cs:56311-56383` — the walk prediction: a solid floor under
     /// the probe clears avoidFalling; a 6-tile empty column keeps it;
     /// the home-band exemption clears it for the home-bound walk.
     #[test]
@@ -5076,7 +5253,7 @@ mod tests {
         assert!(!avoid3, "the home-bound walk may fall");
     }
 
-    /// `NPC.cs:53782` — the idle wander turn draws Next(80) inside the
+    /// `NPC.cs:54405` — the idle wander turn draws Next(80) inside the
     /// ±25 band with localAI[3] == 0. The full-tick witness: the idle
     /// arm's Next(80), then the social ladder's gates in else-if order
     /// (Next(300) talk, Next(1800) gossip, Next(1200) party — the Guide
@@ -5134,10 +5311,10 @@ mod tests {
         assert_eq!(rng.next_max(1_000_000), witness.next_max(1_000_000), "the full-tick stream matches");
     }
 
-    /// `NPC.cs:53688` — the night go-home walk draws Next(200) and
-    /// faces the home; `:53795` the walk's good-rest return draws
+    /// `NPC.cs:54304` — the night go-home walk draws Next(200) and
+    /// faces the home; `:54418` the walk's good-rest return draws
     /// Next(200) and sets localAI[3] = 60. The player stands ON the
-    /// resting spot so the teleport-home block (`:53423`) refuses.
+    /// resting spot so the teleport-home block (`:54036`) refuses.
     #[test]
     fn s1_d_3_town_the_night_schedule_walks_home_then_rests() {
         let w = ground();
@@ -5172,7 +5349,7 @@ mod tests {
         assert_eq!(n2.ai[1], 200.0 + witness2.next_max(200) as f32);
     }
 
-    /// W4-c10 sweep (the W4-b3 co-lane seam) — `NPC.cs:53180-53184`:
+    /// W4-c10 sweep (the W4-b3 co-lane seam) — `NPC.cs:53793-53797`:
     /// the waterfowl walker falling fast (`vy > 4 || vy < -4`) or wet
     /// emits the `Transform(type + 1)` request and the arm RETURNS
     /// (zero draws, no state write — the caller runs the Transform
@@ -5241,7 +5418,7 @@ mod tests {
         assert_eq!(out5.waterfowl_takeoff, None, "vy == 4 is not > 4");
     }
 
-    /// `NPC.cs:53946-53949` — the negative-branch clamp quirk: the C#
+    /// `NPC.cs:54568-54575` — the negative-branch clamp quirk: the C#
     /// tests `velocity.X > num21` (positive) after subtracting, so the
     /// left walk overshoots −num21 by one accel step and is NOT clamped.
     #[test]
@@ -5264,7 +5441,7 @@ mod tests {
         assert!(n.vx < -1.0, "the left accel overshoots the cap: {}", n.vx);
     }
 
-    /// `NPC.cs:54043-54078` — the door gate draws Next(10) whenever the
+    /// `NPC.cs:54669-54704` — the door gate draws Next(10) whenever the
     /// door tile matches (the `|` is non-short-circuiting: the draw
     /// happens even in the rain). The three open attempts run in C#
     /// order (own direction, reverse, tall gate); the first success
@@ -5377,7 +5554,7 @@ mod tests {
     }
 
     /// D1 (I8-2) — `TownNpcView::from_live` stamps a real hostile slot with
-    /// the fields the danger scan reads (`NPC.cs:53483-53620`): the Guide
+    /// the fields the danger scan reads (`NPC.cs:54096-54233`): the Guide
     /// sees the zombie, starts the flee walk and faces away.
     #[test]
     fn d1_town_live_views_trigger_the_flee() {
@@ -5408,7 +5585,7 @@ mod tests {
         assert_eq!(n.ai[0], 1.0, "the flee walk starts");
     }
 
-    /// `NPC.cs:55231-55256` — the talk latch: the Next(300) gate, the
+    /// `NPC.cs:55865-55890` — the talk latch: the Next(300) gate, the
     /// Next(2) + Next(1,3)|Next(1,4) duration, the partner's state 4
     /// write with the mirrored direction.
     #[test]
@@ -5487,7 +5664,7 @@ mod tests {
         assert_eq!(n.ai[1], dur);
     }
 
-    /// `NPC.cs:53014-53157` — the stat ladder: the combat book adds
+    /// `NPC.cs:53627-53770` — the stat ladder: the combat book adds
     /// 250 lifeMax / +8 defense / ×0.8 cooldown / +0.25 damage, the
     /// boss ladder's 0.985 multiplications compound in C# order, and
     /// tipsy truncates the defense ×1.1.
@@ -5501,24 +5678,24 @@ mod tests {
         e.downed_slime_king = true;
         e.hard_mode = true;
         let mut n = guide(0.0, 0.0, None);
-        let (num2, num3) = town_stat_bonuses(&mut n, stats(), &e, false, false);
+        let (num2, num3) = town_stat_bonuses(&mut n, guide_stats(), &e, false, false);
         // num2 = 1 + 0.25 (book) + 0.05 (slime king) + 0.4 (hardmode).
         assert!((num2 - 1.7).abs() < 1e-5, "num2 {num2}");
         // num3 = 2 * 0.8 * 0.985 * 0.985.
         let expect3 = 2.0f32 * 0.8 * 0.985 * 0.985;
         assert!((num3 - expect3).abs() < 1e-5, "num3 {num3}");
         assert_eq!(n.max_hp, 500, "the book's +250");
-        // defense = 15 + 8 (book) + 2 (slime king) + 12 (hardmode) = 37.
-        assert_eq!(n.defense_override, Some(37));
-        // Tipsy: 37 * 1.1 = 40.7 → 40.
+        // defense = 30 (the Guide) + 8 (book) + 2 (slime king) + 12 (hardmode).
+        assert_eq!(n.defense_override, Some(52));
+        // Tipsy: 52 * 1.1 = 57.2 → 57.
         let mut n2 = guide(0.0, 0.0, None);
-        let (_, _) = town_stat_bonuses(&mut n2, stats(), &e, false, true);
-        assert_eq!(n2.defense_override, Some(40));
+        let (_, _) = town_stat_bonuses(&mut n2, guide_stats(), &e, false, true);
+        assert_eq!(n2.defense_override, Some(57));
     }
 
-    /// W4-g89e — `NPC.cs:53025-53031`: the vol-two book's block is the SAME
+    /// W4-g89e — `NPC.cs:53638-53644`: the vol-two book's block is the SAME
     /// +250 lifeMax / ×0.8 cooldown / +0.25 damage / +8 defense as vol one,
-    /// applied AFTER it (both books: 2× each). The `:53032-53035` full-heal
+    /// applied AFTER it (both books: 2× each). The `:53645-53648` full-heal
     /// on growth (`&` non-short-circuit) fires when the NPC was at full
     /// life before the reset — the 5336 use arm's world flag
     /// (`Player.cs:45342`) feeds `env.combat_book_two`.
@@ -5530,30 +5707,30 @@ mod tests {
         let mut e = env(&w, &players, &npcs);
         e.combat_book_two = true;
         let mut n = guide(0.0, 0.0, None);
-        n.hp = n.max_hp; // at full life — flag3 (`:53016`)
-        let (num2, num3) = town_stat_bonuses(&mut n, stats(), &e, false, false);
-        assert!((num2 - 1.25).abs() < 1e-5, "num2 = 1 + 0.25 (`:53029`)");
-        assert!((num3 - 2.0f32 * 0.8).abs() < 1e-5, "num3 = 2 * 0.8 (`:53028`)");
-        assert_eq!(n.max_hp, 500, "the book's +250 (`:53027`)");
-        assert_eq!(n.defense_override, Some(23), "15 + 8 (`:53030`)");
-        assert_eq!(n.hp, 500, "the growth full-heal (`:53032-53035`)");
+        n.hp = n.max_hp; // at full life — flag3 (`:53629`)
+        let (num2, num3) = town_stat_bonuses(&mut n, guide_stats(), &e, false, false);
+        assert!((num2 - 1.25).abs() < 1e-5, "num2 = 1 + 0.25 (`:53642`)");
+        assert!((num3 - 2.0f32 * 0.8).abs() < 1e-5, "num3 = 2 * 0.8 (`:53641`)");
+        assert_eq!(n.max_hp, 500, "the book's +250 (`:53640`)");
+        assert_eq!(n.defense_override, Some(38), "30 + 8 (`:53643`)");
+        assert_eq!(n.hp, 500, "the growth full-heal (`:53645-53648`)");
         // Both books: the blocks stack in C# order (vol one then vol two).
         e.combat_book = true;
         let mut n2 = guide(0.0, 0.0, None);
-        let (num2b, num3b) = town_stat_bonuses(&mut n2, stats(), &e, false, false);
+        let (num2b, num3b) = town_stat_bonuses(&mut n2, guide_stats(), &e, false, false);
         assert!((num2b - 1.5).abs() < 1e-5, "1 + 0.25 + 0.25");
         let expect3 = 2.0f32 * 0.8 * 0.8;
         assert!((num3b - expect3).abs() < 1e-5, "2 * 0.8 * 0.8");
         assert_eq!(n2.max_hp, 750, "250 + 250 + 250");
-        assert_eq!(n2.defense_override, Some(31), "15 + 8 + 8");
+        assert_eq!(n2.defense_override, Some(46), "30 + 8 + 8");
         // A damaged NPC keeps its life on growth (flag3 false).
         let mut n3 = guide(0.0, 0.0, None);
         n3.hp = 10;
-        let _ = town_stat_bonuses(&mut n3, stats(), &e, false, false);
+        let _ = town_stat_bonuses(&mut n3, guide_stats(), &e, false, false);
         assert_eq!(n3.hp, 10, "no heal when not at full life");
     }
 
-    /// W4-g90 lane 7 — Volume Two's row (`NPC.cs:53025-53031`) is the SAME
+    /// W4-g90 lane 7 — Volume Two's row (`NPC.cs:53638-53644`) is the SAME
     /// +250/+8/×0.8/+0.25 as book one's, applied independently: both books
     /// stack to +500 lifeMax / +16 defense / ×0.64 cooldown / +0.5 damage.
     #[test]
@@ -5565,32 +5742,29 @@ mod tests {
         e.combat_book = true;
         e.combat_book_two = true;
         let mut n = guide(0.0, 0.0, None);
-        let (num2, num3) = town_stat_bonuses(&mut n, stats(), &e, false, false);
+        let (num2, num3) = town_stat_bonuses(&mut n, guide_stats(), &e, false, false);
         assert!((num2 - 1.5).abs() < 1e-5, "1 + 0.25 + 0.25, num2 {num2}");
         assert!((num3 - 2.0f32 * 0.8 * 0.8).abs() < 1e-5, "num3 {num3}");
         assert_eq!(n.max_hp, 750, "250 + 250 + 250");
-        assert_eq!(n.defense_override, Some(31), "15 + 8 + 8");
+        assert_eq!(n.defense_override, Some(46), "30 + 8 + 8");
         // Book two ALONE (book one unused): the same single row.
         e.combat_book = false;
         let mut n2 = guide(0.0, 0.0, None);
-        let (num2b, _) = town_stat_bonuses(&mut n2, stats(), &e, false, false);
+        let (num2b, _) = town_stat_bonuses(&mut n2, guide_stats(), &e, false, false);
         assert!((num2b - 1.25).abs() < 1e-5);
         assert_eq!(n2.max_hp, 500);
-        assert_eq!(n2.defense_override, Some(23));
+        assert_eq!(n2.defense_override, Some(38));
     }
 
-    /// `NPC.cs:55750-55785` — the pet idle: the slime takes state 20
-    /// with NO Next(20,20+num) draw, then Next(300) + Next(240).
+    /// `NPC.cs:56390-56425` — the pet idle's num paths: the common body
+    /// takes a state in 20..23, a town slime takes 20 with NO state draw
+    /// (num = 0), and the per-type overrides rebase `ai[1]`.
     #[test]
-    fn s1_d_3_town_the_pet_idle_slime_skips_the_state_draw() {
-        // A town-slime-shaped NPC: the port has no TownSlime kind, so
-        // the witness drives the pure fn with a Guide carrying the
-        // slime net id through a view — the fn reads npc.kind.net_id(),
-        // so instead we verify the DRAW COUNT on the common pet path
-        // (num = 3): Next(chance) + Next(20,23) + Next(300).
+    fn s1_d_3_town_the_pet_idle_draws_match_the_num_paths() {
+        // num = 3 (the non-slime common path): Next(chance),
+        // Next(20, 23), Next(300).
         let mut n = guide(0.0, 0.0, None);
         n.vx = 0.0;
-        let mut rng = UnifiedRandom::new(1);
         // Force the gate: find a seed with Next(120) == 0.
         let mut seed = 0;
         loop {
@@ -5610,9 +5784,22 @@ mod tests {
         let state = witness.next_range(20, 23);
         assert_eq!(n.ai[0], state as f32);
         assert_eq!(n.ai[1], 200.0 + witness.next_max(300) as f32);
+
+        // num = 0 (a town slime, `NPCID.Sets.IsTownSlime`): `ai[0] = 20`
+        // with NO `Next(20, 20 + num)` draw. The stream is Next(chance),
+        // Next(300), then the `180 + Next(240)` override (`:56417-56420`).
+        let mut slime = Npc::new(NpcKind::TownSlimeBlue, 0.0, 0.0, 1, 0.0);
+        slime.vx = 0.0;
+        let mut srng = UnifiedRandom::new(seed);
+        assert!(pet_idle_animation(&mut slime, 120, 0, &mut srng));
+        assert_eq!(slime.ai[0], 20.0);
+        let mut switness = UnifiedRandom::new(seed);
+        let _ = switness.next_max(120);
+        let _ = switness.next_max(300);
+        assert_eq!(slime.ai[1], 180.0 + switness.next_max(240) as f32);
     }
 
-    /// `NPC.cs:54504`/`:54519-54521` — the attack-10 cooldown draws
+    /// `NPC.cs:55136`/`:55152-55154` — the attack-10 cooldown draws
     /// Next(maxValue) TWICE (ai[1] then localAI[1]/[3]); the shot
     /// jitter draws two NextDouble even at range 0.
     #[test]
@@ -5665,25 +5852,32 @@ mod tests {
         assert_eq!(n.local_ai[3], half as f32);
     }
 
-    /// The citations the golden rule demands.
+    /// A citation-presence CANARY (not a parity check): each range below
+    /// resolves in the 1.4.6.2 `decompiled/Terraria/NPC.cs` tree — a text
+    /// hit proves the comments still name those lines, nothing more.
     #[test]
     fn s1_d_3_town_the_citations_are_present() {
         let src = include_str!("npc_ai_town.rs");
-        assert!(src.contains("NPC.cs:52965-55561"));
-        assert!(src.contains("NPC.cs:52795-52862"));
-        assert!(src.contains("NPC.cs:55673-55743"));
-        assert!(src.contains("NPC.cs:55643-55671"));
-        assert!(src.contains("NPC.cs:52864-52902"));
-        assert!(src.contains("NPC.cs:55750-55785"));
-        assert!(src.contains("ID/NPCID.cs:10466"));
-        assert!(src.contains("Collision.cs:3694-3697"));
+        assert!(src.contains("NPC.cs:53578-56198"));
+        assert!(src.contains("NPC.cs:53407-53474"));
+        assert!(src.contains("NPC.cs:56311-56383"));
+        assert!(src.contains("NPC.cs:56281-56309"));
+        assert!(src.contains("NPC.cs:53476-53514"));
+        assert!(src.contains("NPC.cs:56390-56425"));
+        assert!(src.contains("ID/NPCID.cs:4841"));
+        assert!(src.contains("Collision.cs:3709-3712"));
+        // A shifted range could still hit a stale literal: pin the C# names
+        // of the arm and its shimmer helpers too.
+        assert!(src.contains("AI_007_TownEntities"));
+        assert!(src.contains("AI_007_TownEntities_Shimmer_TeleportToLandingSpot"));
+        assert!(src.contains("AI_007_TownEntities_TeleportToHome"));
     }
 
     // -----------------------------------------------------------------
     // W4-f47 — the state-25 shimmer emergence witnesses (WRITTEN NOT RUN)
     // -----------------------------------------------------------------
 
-    /// `NPC.cs:53187-53213` — the ai[2] hold: the countdown decrements,
+    /// `NPC.cs:53800-53826` — the ai[2] hold: the countdown decrements,
     /// at zero ai[1] arms 1, and the arm RETURNS (no ai[1] climb, no
     /// visuals). The wet flags clear every state-25 tick.
     #[test]
@@ -5698,21 +5892,21 @@ mod tests {
         n.shimmer_wet = true;
         let mut rng = UnifiedRandom::new(7);
         let mut out = TownOutputs::default();
-        town_shimmer_state25(&mut n, &e, &mut rng, &mut out);
+        town_shimmer_state25(&mut n, &e, &mut rng, &mut out, None);
         assert_eq!(n.ai[2], 1.0);
         assert_eq!(n.ai[1], 0.0, "the hold returns before the climb");
         assert!(!n.wet && !n.shimmer_wet, "the wet flags clear");
         assert!(n.dont_take_damage);
         assert!(out.shimmer_fx.is_empty(), "no visuals during the hold");
         // The hold's last tick arms ai[1] = 1.
-        town_shimmer_state25(&mut n, &e, &mut rng, &mut out);
+        town_shimmer_state25(&mut n, &e, &mut rng, &mut out, None);
         assert_eq!(n.ai[2], 0.0);
         assert_eq!(n.ai[1], 1.0);
         // The stream never moved (the hold draws nothing).
         assert_eq!(rng, UnifiedRandom::new(7));
     }
 
-    /// `NPC.cs:53215-53226` — the climb: below 30 no decay; at 30+ the
+    /// `NPC.cs:53828-53839` — the climb: below 30 no decay; at 30+ the
     /// dry transparency decays 1/60 and the velocity is (0, -4*t); a
     /// WET probe pins ai[1] at 30 (no decay).
     #[test]
@@ -5735,7 +5929,7 @@ mod tests {
         n.shimmer_transparency = 0.89;
         let mut rng = UnifiedRandom::new(3);
         let mut out = TownOutputs::default();
-        town_shimmer_state25(&mut n, &e, &mut rng, &mut out);
+        town_shimmer_state25(&mut n, &e, &mut rng, &mut out, None);
         assert_eq!(n.ai[1], 30.0);
         assert!((n.shimmer_transparency - (0.89 - 1.0 / 60.0)).abs() < 1e-6);
         assert_eq!(n.vx, 0.0);
@@ -5745,12 +5939,12 @@ mod tests {
         n2.ai = [25.0, 40.0, 0.0, 0.0];
         n2.shimmer_transparency = 0.5;
         let mut out2 = TownOutputs::default();
-        town_shimmer_state25(&mut n2, &e, &mut rng, &mut out2);
+        town_shimmer_state25(&mut n2, &e, &mut rng, &mut out2, None);
         assert_eq!(n2.ai[1], 30.0, "the wet probe pins the climb");
         assert_eq!(n2.shimmer_transparency, 0.5, "no decay while wet");
     }
 
-    /// `NPC.cs:53251-53275` — the completion: ai1 ≥ 75 && t ≤ 0 zeroes
+    /// `NPC.cs:53864-53888` — the completion: ai1 ≥ 75 && t ≤ 0 zeroes
     /// the ai/localAI, kicks (0,-4), flips the variation and credits
     /// progression 43 when the flip lands on 1.
     #[test]
@@ -5766,7 +5960,7 @@ mod tests {
         n.local_ai = [1.0, 2.0, 3.0, 4.0];
         let mut rng = UnifiedRandom::new(11);
         let mut out = TownOutputs::default();
-        town_shimmer_state25(&mut n, &e, &mut rng, &mut out);
+        town_shimmer_state25(&mut n, &e, &mut rng, &mut out, None);
         assert_eq!(n.ai, [0.0; 4], "the completion zeroes the ai");
         assert_eq!(n.local_ai, [0.0; 4]);
         assert_eq!(n.vx, 0.0);
@@ -5780,7 +5974,7 @@ mod tests {
         n2.shimmer_transparency = 0.0;
         n2.variation_index = 1;
         let mut out2 = TownOutputs::default();
-        town_shimmer_state25(&mut n2, &e, &mut rng, &mut out2);
+        town_shimmer_state25(&mut n2, &e, &mut rng, &mut out2, None);
         assert_eq!(n2.variation_index, 0);
         assert!(!out2.shimmer_town_progression);
     }
@@ -5788,7 +5982,7 @@ mod tests {
     // ---- W4-g90: the App town-tick feeder (WRITTEN NOT RUN, code-only) ----
 
     /// The feeder's flag set carries BOTH combat books off the live
-    /// World flags (`NPC.cs:53018-53031` — book one AND volume two each
+    /// World flags (`NPC.cs:53631-53644` — book one AND volume two each
     /// add +250 lifeMax / ×0.8 num3 / +0.25 num2 / +8 defense), plus the
     /// boss ladder's world reads. This is the piece the b3 phase-1 env
     /// folded false (`combat_book_two: false, // volume two unported`)
@@ -5807,16 +6001,16 @@ mod tests {
         assert!(flags.hard_mode);
         let e = flags.env(&w, &[], &[], false);
         let mut n = guide(0.0, 0.0, None);
-        let (num2, num3) = town_stat_bonuses(&mut n, stats(), &e, false, false);
+        let (num2, num3) = town_stat_bonuses(&mut n, guide_stats(), &e, false, false);
         // num2 = 1 + 0.25 + 0.25 (both books) + 0.05 (SK) + 0.4 (hard).
         assert!((num2 - 1.95).abs() < 1e-5, "num2 {num2}");
         // num3 = 2 × 0.8 × 0.8 × 0.985 (SK) × 0.985 (hard).
         let expect3 = 2.0f32 * 0.8 * 0.8 * 0.985 * 0.985;
         assert!((num3 - expect3).abs() < 1e-5, "num3 {num3}");
         assert_eq!(n.max_hp, 750, "250 + 250 + 250");
-        // defense = 15 + 8 + 8 + 2 (SK) + 12 (hard) = 45.
-        assert_eq!(n.defense_override, Some(45));
-        assert_eq!(n.hp, 750, "the full-heal-on-growth (`:53032-53035`)");
+        // defense = 30 + 8 + 8 + 2 (SK) + 12 (hard) = 60.
+        assert_eq!(n.defense_override, Some(60));
+        assert_eq!(n.hp, 750, "the full-heal-on-growth (`:53645-53648`)");
     }
 
     /// The feeder loop's exact shape (the reset-then-read base + the
@@ -5850,7 +6044,7 @@ mod tests {
         assert_eq!(n.defense_override, def1);
         // The Guide's base defense is 30 (`NPC.cs:9057`), not the town 15.
         assert_eq!(n.defense_override, Some(30 + 8 + 2), "book + EoC");
-        // The tipsy buff feeds through the SAME seam (`NPC.cs:53151`).
+        // The tipsy buff feeds through the SAME seam (`NPC.cs:53764`).
         n.buffs.add_buff(25, 600);
         let (d2, d3) = pass(&mut n);
         assert_eq!(n.defense_override, Some(((30 + 8 + 2) as f64 * 1.1) as i32));
@@ -5957,10 +6151,10 @@ mod tests {
 
     /// W4-g90 RETIRE — the b3-dedup receipt witness 2/2 (WRITTEN NOT
     /// RUN): with both books up the feeder's ladder writes 750 HP /
-    /// def 31 while b3's book-two-false fold writes 500 HP / def 23 —
+    /// def 46 while b3's book-two-false fold writes 500 HP / def 38 —
     /// the delta is exactly one ladder row (+250 HP / +8 def / +0.25
     /// num2 / ×0.8 num3). The merge dedup (b3's arm env through
-    /// `from_world(...).env(...)`, its `:1737` ladder call onto the
+    /// `from_world(...).env(...)`, its `:2509` ladder call onto the
     /// feeder pre-pass) restores it mechanically: same inputs → same
     /// writes, zero draws (the idempotence witness above).
     #[test]
@@ -5976,14 +6170,14 @@ mod tests {
         b3.combat_book_two = false; // the b3 phase-1 fold
         let mut n_feed = guide(0.0, 0.0, None);
         let mut n_b3 = guide(0.0, 0.0, None);
-        let (f2, f3) = town_stat_bonuses(&mut n_feed, stats(), &feeder, false, false);
-        let (b2, b3v) = town_stat_bonuses(&mut n_b3, stats(), &b3, false, false);
+        let (f2, f3) = town_stat_bonuses(&mut n_feed, guide_stats(), &feeder, false, false);
+        let (b2, b3v) = town_stat_bonuses(&mut n_b3, guide_stats(), &b3, false, false);
         assert_eq!(n_feed.max_hp, 750, "the feeder feeds BOTH books");
         assert_eq!(n_b3.max_hp, 500, "b3's fold drops book two's +250");
         assert_eq!(n_feed.hp, 750, "the full-heal-on-growth both ways");
         assert_eq!(n_b3.hp, 500);
-        assert_eq!(n_feed.defense_override, Some(15 + 8 + 8 + 2));
-        assert_eq!(n_b3.defense_override, Some(15 + 8 + 2));
+        assert_eq!(n_feed.defense_override, Some(30 + 8 + 8 + 2));
+        assert_eq!(n_b3.defense_override, Some(30 + 8 + 2));
         assert!((f2 - b2 - 0.25).abs() < 1e-5, "one +0.25 num2 row");
         assert!((f3 - b3v * 0.8).abs() < 1e-5, "one ×0.8 num3 row");
     }

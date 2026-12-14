@@ -1,18 +1,18 @@
-//! The `Life Crystals` pass (`WorldGen.cs:16755-16852`) + `AddLifeCrystal`
-//! (`:31912-31979`) + `AddManaCrystal` (`:31981-32048`): the 2×2 heart
+//! The `Life Crystals` pass (`WorldGen.cs:16861-16960`) + `AddLifeCrystal`
+//! (`:32222-32289`) + `AddManaCrystal` (`:32291-32358`): the 2×2 heart
 //! crystals (12) on cave floors below the surface band, plus the mana
 //! crystals (639) of the errorWorld/noSurface arm.
 //!
 //! Deviations: the `errorWorld` shuffle (`DoErrorWorldShuffleBlocks`,
-//! `:16761`) and the `NotTheBees()` transform (`:16769`) are unported seed
+//! `:16867`) and the `NotTheBees()` transform (`:16875`) are unported seed
 //! transforms (the port's other pass heads skip them the same way); the
-//! `Main.starGame` multiplier (`:16779`) is an unported mode; the
-//! `tileSolid[56] = false` (getGoodWorld, `:16765`) and `tileSolid[225] =
-//! false` (`:16850`) boot-table toggles are not modelled — the port's boot
+//! `Main.starGame` multiplier (`:16883`) is an unported mode; the
+//! `tileSolid[56] = false` (getGoodWorld, `:16871`) and `tileSolid[225] =
+//! false` (`:16958`) boot-table toggles are not modelled — the port's boot
 //! table stands (the `mini_biomes.rs::solid_tile2` deferral precedent).
 //! The skyblock sparsity arm IS carried: `AddLifeCrystal`/`AddManaCrystal`
-//! reject a site within 50 tiles of an existing crystal (`:31935`/`:32004`)
-//! and the retry budget is 10 (`:16781-16785`).
+//! reject a site within 50 tiles of an existing crystal (`:32245`/`:32314`)
+//! and the retry budget is 10 (`:16887-16891`).
 
 use super::biome_detail::empty_tile_check;
 use super::noise::Rng;
@@ -20,7 +20,7 @@ use crate::tile::{FLAG_ACTIVE, FLAG_HALF_BRICK, LiquidKind};
 use crate::tiledata::TILE_SOLID;
 use crate::world::World;
 
-/// `WorldGen.IsTileNearby(x, y, kind, radius)` (`WorldGen.cs:24373`): any
+/// `WorldGen.IsTileNearby(x, y, kind, radius)` (`WorldGen.cs:8810`): any
 /// active `kind` in the square radius.
 fn is_tile_nearby(world: &World, x: i32, y: i32, kind: u16, radius: i32) -> bool {
     for dx in -radius..=radius {
@@ -36,10 +36,10 @@ fn is_tile_nearby(world: &World, x: i32, y: i32, kind: u16, radius: i32) -> bool
     false
 }
 
-/// `Main.offLimitBorderTiles` (`Main.cs:66581`: 40).
+/// `Main.offLimitBorderTiles` (`Main.cs:463`: 40).
 const OFF_LIMIT_BORDER_TILES: i32 = 40;
 
-/// `Main.wallDungeon` (`Main.cs:10598-10606`) — the nine dungeon walls
+/// `Main.wallDungeon` (`Main.cs:10884-10892`) — the nine dungeon walls
 /// (the `evil.rs::WALL_DUNGEON` slice).
 const WALL_DUNGEON: [u16; 9] = [7, 8, 9, 94, 95, 96, 97, 98, 99];
 
@@ -64,8 +64,8 @@ fn any_shimmer(world: &World, x: i32, y: i32) -> bool {
         .is_some_and(|t| t.liquid > 0 && t.liquid_kind() == LiquidKind::Shimmer)
 }
 
-/// `WorldGen.AddLifeCrystal` (`WorldGen.cs:31912-31979`) /
-/// `AddManaCrystal` (`:31981-32048`) — identical bodies bar the placed kind
+/// `WorldGen.AddLifeCrystal` (`WorldGen.cs:32222-32289`) /
+/// `AddManaCrystal` (`:32291-32358`) — identical bodies bar the placed kind
 /// (12 vs 639) and the moot skyblock gate. Scan down for the first active
 /// `tileSolid` cell (the RAW table — solid-top platforms count), then the
 /// lava/shimmer vetoes over the crystal's top row, the 2×2 empty check, the
@@ -80,43 +80,40 @@ fn add_crystal(world: &mut World, i: i32, j: i32, kind: u16, skyblock: bool) -> 
             continue;
         }
         let num = k - 1;
-        // `:31919-31926` — the lava/shimmer vetoes over the top row.
+        // `:32229-32236` — the lava/shimmer vetoes over the top row.
         if any_lava(world, i, num - 1) || any_lava(world, i - 1, num - 1) {
             return false;
         }
         if any_shimmer(world, i, num - 1) {
             return false;
         }
-        // `:31927-31930` — the 2×2 box must be empty (ignoreID −1).
+        // `:32237-32240` — the 2×2 box must be empty (ignoreID −1).
         if !empty_tile_check(world, i - 1, i, num - 1, num, -1) {
             return false;
         }
-        // `:31931-31934` — no dungeon wall behind the lower-right cell.
+        // `:32241-32244` — no dungeon wall behind the lower-right cell.
         if world
             .tile(i, num)
             .is_some_and(|t| WALL_DUNGEON.contains(&t.wall))
         {
             return false;
         }
-        // `:31935` / `:32004` — the skyblock 50-tile spacing veto.
+        // `:32245` / `:32314` — the skyblock 50-tile spacing veto.
         if skyblock && is_tile_nearby(world, i, num, kind, 50) {
             return false;
         }
-        // `:31939-31948` — the two support cells below must be nactive and
+        // `:32249-32258` — the two support cells below must be nactive and
         // raw-solid.
         for sx in [i - 1, i] {
-            let supported = world
-                .tile(sx, num + 1)
-                .is_some_and(|t| {
-                    t.active()
-                        && (t.flags & crate::tile::FLAG_INACTIVE) == 0
-                        && TILE_SOLID.has(t.kind)
-                });
+            let supported = nactive(world, sx, num + 1)
+                && world
+                    .tile(sx, num + 1)
+                    .is_some_and(|t| TILE_SOLID.has(t.kind));
             if !supported {
                 return false;
             }
         }
-        // `:31949-31958` — flatten the supports' slopes/half-bricks
+        // `:32259-32268` — flatten the supports' slopes/half-bricks
         // (`blockType() != 0` ⟺ half-brick or slope > 0, `Tile.cs:202-214`).
         for sx in [i - 1, i] {
             if let Some(t) = world.tile_mut(sx, num + 1) {
@@ -126,7 +123,7 @@ fn add_crystal(world: &mut World, i: i32, j: i32, kind: u16, skyblock: bool) -> 
                 }
             }
         }
-        // `:31959-31974` — the four 2×2 frame writes.
+        // `:32269-32284` — the four 2×2 frame writes.
         for (dx, dy) in [(-1i32, -1i32), (0, -1), (-1, 0), (0, 0)] {
             if let Some(t) = world.tile_mut(i + dx, num + dy) {
                 t.flags |= FLAG_ACTIVE;
@@ -140,12 +137,12 @@ fn add_crystal(world: &mut World, i: i32, j: i32, kind: u16, skyblock: bool) -> 
     false
 }
 
-/// One placement loop of the pass (`:16786-16811` / `:16823-16848`): `count`
+/// One placement loop of the pass (`:16892-16918` / `:16930-16956`): `count`
 /// crystals, each retrying the y/x draw pair until placement or the
 /// 10000-failure budget. The classic y band is
 /// `((int)(worldSurface * 2 + rockLayer)) / 3 .. height − 300`; remix
 /// REDRAWS y over `worldSurface .. height − 400` (the classic draw is still
-/// consumed, `:16793-16797`).
+/// consumed, `:16900-16904`).
 fn crystal_loop(
     world: &mut World,
     count: i32,
@@ -179,7 +176,7 @@ fn crystal_loop(
     }
 }
 
-/// The `Life Crystals` pass (`WorldGen.cs:16755-16852`). The skyblock gate
+/// The `Life Crystals` pass (`WorldGen.cs:16861-16960`). The skyblock gate
 /// and the unported seed transforms live in the step adapter / module note.
 /// Sub-vanilla size guard (the mining-explosives convention): the x band
 /// needs > 80 wide, the classic y band needs height − 300 above its floor,
@@ -202,14 +199,14 @@ pub(crate) fn pass_life_crystals(
     {
         return;
     }
-    // `:16772-16776` — the count and the anniversary multiplier.
+    // `:16878-16882` — the count and the anniversary multiplier.
     let area = (world.width * world.height) as f64;
     let mut num = area * 2E-05;
     if tenth_anniversary {
         num *= 1.2;
     }
     crystal_loop(world, num as i32, world_surface, rock_layer, remix, skyblock, 12, rng);
-    // `:16812-16849` — the errorWorld/noSurface mana-crystal arm.
+    // `:16919-16957` — the errorWorld/noSurface mana-crystal arm.
     if mana_arm {
         let mut num = area * 1E-05;
         if tenth_anniversary {

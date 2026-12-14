@@ -1,6 +1,6 @@
 //! W4-d115 lane 19 — the dodge family's DRAW-side maths
 //! (`LegacyPlayerRenderer.DrawPlayers` `:433-467` + the shield layer
-//! `PlayerDrawLayers.DrawPlayer_25_Shield` `:2954-3024`).
+//! `PlayerDrawLayers.DrawPlayer_25_Shield` `:3057-3128`).
 //!
 //! ## Census (the dust side is NOT here)
 //!
@@ -50,7 +50,7 @@
 //! the brain arms the animation counter `:38049`); the renderer is the
 //! sole writer.
 //!
-//! ## The shield layer (`PlayerDrawLayers.cs:2954-3024`)
+//! ## The shield layer (`PlayerDrawLayers.cs:3057-3128`)
 //!
 //! The Cross Necklace's parry visual rides the Squire/Brand shield
 //! layer, NOT the necklace itself (the necklace only arms
@@ -59,29 +59,38 @@
 //! is **W4-f48**-owned (branch task/W4-f48-dodge-2, 64ca5fad…69d499c6);
 //! this module ports only the layer's pulse/ghost maths:
 //!
-//! * raise lift: `zero.Y -= 4 * gravDir` (`:2961-2964`);
-//! * the orbit pulse (`:2980-2990`): `num = sin(GlobalTimeWrappedHourly
+//! * raise lift: `zero.Y -= 4 * gravDir` (`:3064-3067`);
+//! * the orbit pulse (`:3083-3093`): `num = sin(GlobalTimeWrappedHourly
 //!   · 2π)`, orbit radius `x = 2.5 + 1.5·num`, FOUR ghosts at
 //!   `(x, 0).RotatedBy(k/4 · 2π)`, colour `A = 0` then RGB `*= 0.45 −
 //!   num·0.15` (the ghost's alpha stays 0);
-//! * the breathe pulse (`:2997-3003`): `num3 = sin(t·π)`, `f = 0.5 +
-//!   0.5·num3`; the C# sets `A = A·f` (`:2999`) THEN multiplies the whole
-//!   colour by `f` (`:3000`), so alpha ends `A·f²` while RGB gets `·f`
-//!   once. Its `DrawData` is never `Add`ed to the cache (`:3001-3003`),
+//! * the breathe pulse (`:3100-3106`): `num3 = sin(t·π)`, `f = 0.5 +
+//!   0.5·num3`; the C# sets `A = A·f` (`:3102`) THEN multiplies the whole
+//!   colour by `f` (`:3103`), so alpha ends `A·f²` while RGB gets `·f`
+//!   once. Its `DrawData` is never `Add`ed to the cache (`:3104-3106`),
 //!   so vanilla draws nothing here;
-//! * the parry ghost (`:3004-3018`, gated `shieldRaised &&
+//! * the parry ghost (`:3107-3122`, gated `shieldRaised &&
 //!   shieldParryTimeLeft > 0`): `num4 = timeLeft/20`, `num5 = 1.5·num4`,
 //!   position pushed AWAY from the player centre by `num5`, scale
-//!   `1 + num5`; the C# sets `A = A·(1−num4)` (`:3014`) THEN multiplies
-//!   the whole colour by `1−num4` (`:3015`), so alpha ends
+//!   `1 + num5`; the C# sets `A = A·(1−num4)` (`:3118`) THEN multiplies
+//!   the whole colour by `1−num4` (`:3119`), so alpha ends
 //!   `A·(1−num4)²` and RGB `·(1−num4)`.
 //!
 //! No draws in any of the three shield arms (pure `sin` of the global
 //! clock); the RNG contract lives only in the shadow ghosts. The shield
-//! layer's own draw wiring now lives in `render/player_layers.rs`
+//! layer's own draw wiring lives in `render/player_layers.rs`
 //! (`shield_layers`, with the `cShield` dye wired from the visible accessory
-//! slot); the afterimage fns above are wired (the W4-d115 wiring round).
-#![allow(dead_code)] // the shield-layer fns await the f48 draw follow-up; the afterimage fns are wired
+//! slot). [`shield_raise_lift`], [`shield_raise_pulses`] and
+//! [`shield_parry_ghost`] HAVE production callers there now (the wiring that
+//! closed audit a08-pdd01-1; the live copy no longer re-derives the f32 orbit
+//! sine that diverged from C#'s `(float)Math.Sin(double)`). The three
+//! remaining helpers — [`raised_shield_slot`] (needs the visible-accessory
+//! slot list the draw set lacks), [`shield_layer_frame`] (a proven no-op: the
+//! Acc_Shield strips are 40 px wide like the body frame) and
+//! [`shield_layer_anchor`] (superseded by `part_pos`) — stay reference-only,
+//! so the module keeps its `dead_code` allow. The afterimage fns above are
+//! wired (the W4-d115 wiring round).
+#![allow(dead_code)] // raised_shield_slot / shield_layer_frame / shield_layer_anchor are reference-only (see above); the pulse/parry/lift helpers are wired into `render/player_layers::shield_layers`
 
 use glam::Vec2;
 use tr_core::unified_random::UnifiedRandom;
@@ -167,42 +176,47 @@ pub fn brain_dodge_ghosts(counter: i32) -> Vec<DodgeGhost> {
     out
 }
 
-/// `PlayerDrawLayers.cs:2961-2964` — the raised shield's draw lift.
+/// `PlayerDrawLayers.cs:3064-3067` — the raised shield's draw lift.
 pub fn shield_raise_lift(grav_dir: f32) -> f32 {
     -4.0 * grav_dir
 }
 
-/// `PlayerDrawLayers.cs:2980-3003` — the raised shield's two pulses:
+/// `PlayerDrawLayers.cs:3083-3106` — the raised shield's two pulses:
 /// the orbit radius `2.5 + 1.5·sin(t·2π)` with ghost RGB factor
-/// `0.45 − sin(t·2π)·0.15` (the ghost's A is zeroed first, `:2983`),
+/// `0.45 − sin(t·2π)·0.15` (the ghost's A is zeroed first, `:3086`),
 /// and the breathe factor `f = 0.5 + 0.5·sin(t·π)`. Returns
 /// `(orbit_x, orbit_rgb_factor, breathe_factor)`; the four orbit
 /// ghosts sit at `(orbit_x, 0).RotatedBy(k/4 · 2π)`, k = 0..4.
 ///
 /// The breathe factor only scales RGB: the C# sets `A = A·f` then
-/// multiplies the whole colour by `f` (`:2999-3000`), so a caller
+/// multiplies the whole colour by `f` (`:3102-3103`), so a caller
 /// applying it to a `Color` must use `f` for RGB and `f²` for alpha to
 /// match the byte arithmetic. That block's `DrawData` is never `Add`ed
-/// to the cache (`:3001-3003`) — vanilla draws nothing there, and the
+/// to the cache (`:3104-3106`) — vanilla draws nothing there, and the
 /// live `render/player_layers::shield_layers` skips it as dead code.
+///
+/// Reference-only w.r.t. C# ordering is gone: the live
+/// `render/player_layers::shield_layers` CALLS this fn (audit a08-pdd01-1),
+/// so the f32-vs-f64 sine divergence between the two copies is closed — the
+/// C# `(float)Math.Sin(double)` widening (`:3083`) is what ships.
 pub fn shield_raise_pulses(global_time: f32) -> (f32, f32, f32) {
     // `Main.GlobalTimeWrappedHourly * ((float)Math.PI * 2f)` is an f32
     // product, but C#'s `Math.Sin` takes it as a double and the result is
-    // cast back to float (`PlayerDrawLayers.cs:2980,2998`) — widen before
+    // cast back to float (`PlayerDrawLayers.cs:3083,3101`) — widen before
     // the sine, not an f32 `sin`.
     let num = ((global_time * std::f32::consts::PI * 2.0) as f64).sin() as f32;
     let num3 = ((global_time * std::f32::consts::PI) as f64).sin() as f32;
     (2.5 + 1.5 * num, 0.45 - num * 0.15, 0.5 + 0.5 * num3)
 }
 
-/// `PlayerDrawLayers.cs:3004-3018` — the parry flash ghost, gated
+/// `PlayerDrawLayers.cs:3107-3122` — the parry flash ghost, gated
 /// `shieldRaised && shieldParryTimeLeft > 0` (the raise half rides the
 /// caller). Returns `(pos_push, scale, color_factor)`: `num4 =
 /// timeLeft / 20`, `pos_push = num5 = 1.5·num4`, `scale = 1 + num5`,
 /// `color_factor = 1 − num4`. The copy's position moves
 /// `(pos − playerCentre) · pos_push` further out. `color_factor` is the
-/// RGB multiplier only: the C# sets `A = A·(1−num4)` (`:3014`) then
-/// multiplies the whole colour by `1−num4` (`:3015`), so a caller
+/// RGB multiplier only: the C# sets `A = A·(1−num4)` (`:3118`) then
+/// multiplies the whole colour by `1−num4` (`:3119`), so a caller
 /// applying it to a `Color` must use `color_factor` for RGB and its
 /// square for alpha (the live `render/player_layers::shield_layers`
 /// does exactly that).
@@ -258,14 +272,14 @@ pub fn raised_shield_slot(
         .copied()
 }
 
-/// `PlayerDrawLayers.cs:2965-2976` — the shield layer's frame/origin
+/// `PlayerDrawLayers.cs:3068-3079` — the shield layer's frame/origin
 /// adjust: the body frame's WIDTH swaps to the Acc_Shield texture's
 /// width (the row/height stay the player's), and on a horizontal flip
 /// the origin X mirrors inside the new width. Returns
 /// `(frame_width, origin_x)`.
 ///
 /// The decompiled `bodyVect.X += bodyFrame.Width - tex.Width`
-/// (`:2971`) runs AFTER the width assignment, so the add is always
+/// (`:3074`) runs AFTER the width assignment, so the add is always
 /// zero — a decompilation artifact of the original's old-width
 /// capture; the port keeps the effective semantics (the swap + the
 /// flip mirror) and records the artifact here.
@@ -286,7 +300,7 @@ pub fn shield_layer_frame(
     (width, ox)
 }
 
-/// `PlayerDrawLayers.cs:2992` — the shield layer's draw anchor (the
+/// `PlayerDrawLayers.cs:3095` — the shield layer's draw anchor (the
 /// pre-`zero`/pulse base every copy shares): the integer-truncated
 /// `(Position.X − screenX − frameWidth/2 + playerWidth/2, Position.Y −
 /// screenY + playerHeight − bodyFrameHeight + 4)` plus `bodyPosition`
@@ -395,7 +409,7 @@ mod tests {
         }
     }
 
-    /// `:2980-3001` — at t = 0 both sins are 0: orbit 2.5, orbit colour
+    /// `:3083-3104` — at t = 0 both sins are 0: orbit 2.5, orbit colour
     /// 0.45, breathe 0.5; at t = 0.25 the orbit sin peaks (radius 4,
     /// colour 0.30) while the breathe sin is √2/2.
     #[test]
@@ -408,10 +422,10 @@ mod tests {
         assert!((x - 4.0).abs() < 1e-5);
         assert!((c - 0.30).abs() < 1e-5);
         assert!((b - (0.5 + 0.5 * std::f32::consts::FRAC_1_SQRT_2)).abs() < 1e-5);
-        assert_eq!(shield_raise_lift(1.0), -4.0, ":2963 — up 4 px");
+        assert_eq!(shield_raise_lift(1.0), -4.0, ":3066 — up 4 px");
     }
 
-    /// `:3004-3018` — the parry ghost fades over the 20-tick window:
+    /// `:3107-3122` — the parry ghost fades over the 20-tick window:
     /// at 20 the copy is fully bright, scale 2.5, pushed 1.5 out; at 1
     /// it is nearly gone; at 0 the gate closes.
     #[test]
@@ -444,7 +458,7 @@ mod tests {
         assert_eq!(raised_shield_slot(-1, true, &[]), None);
     }
 
-    /// `PlayerDrawLayers.cs:2965-2976` — the width swap + the flip
+    /// `PlayerDrawLayers.cs:3068-3079` — the width swap + the flip
     /// mirror (the += 0 decompilation artifact keeps the origin on the
     /// no-flip path).
     #[test]
@@ -458,7 +472,7 @@ mod tests {
         assert_eq!(shield_layer_frame(40, 44, 20.0, true), (44, 24.0));
     }
 
-    /// `PlayerDrawLayers.cs:2992` — the anchor's integer truncation +
+    /// `PlayerDrawLayers.cs:3095` — the anchor's integer truncation +
     /// the frame-centre add.
     #[test]
     fn w4_d115_lane19_the_shield_anchor_truncates_then_centres() {

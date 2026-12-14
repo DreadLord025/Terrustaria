@@ -220,7 +220,13 @@ fn send_state(
     }
 }
 
-/// `NPC.NetUpdateIgnoreSpamLimit` (`NPC.cs:90568-90576`).
+/// `NPC.NetUpdateIgnoreSpamLimit` (`NPC.cs:91807-91815`). The C# calls it from
+/// the AI transition sites (`NetUpdateIgnoreSpamLimit()` callers across
+/// `NPC.cs`); until that producer census lands the port's interim body-diff
+/// producer arms a plain `netUpdate` instead (it runs every tick a body
+/// changes, so spending the budget there would defeat the `netSpam` gate), and
+/// the helper is exercised by this module's unit tests only.
+#[allow(dead_code)]
 pub(crate) fn net_update_ignore_spam_limit(st: &mut NpcNetState, boss: bool) {
     let num = if boss {
         NET_SPAM_TICKS_PER_PACKET_FOR_BOSSES

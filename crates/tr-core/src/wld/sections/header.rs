@@ -1,10 +1,10 @@
 //! Section 1 (pointer 0) tail + section 2 (pointer 1) head —
-//! `SaveFileFormatHeader:1181-1204` (`WorldFile.cs`) and
-//! `SaveWorldHeader:1221-1233` (`WorldFile.cs`).
+//! `SaveFileFormatHeader:1187-1223` (`WorldFile.cs`) and
+//! `SaveWorldHeader:1238-1253` (`WorldFile.cs`).
 //!
 //! The 70-byte prologue itself (version, `FileMetadata`, `short 11`, the 11
 //! pointer placeholders) is framing and is assembled by `super::save`
-//! (`SaveFileFormatHeader:1170-1180`); what follows it in pointer 0's body is
+//! (`SaveFileFormatHeader:1187-1197`); what follows it in pointer 0's body is
 //! the tile count + importance bitmap, and pointer 1 opens with the world
 //! header before [`super::flags::write`] continues the block.
 
@@ -17,11 +17,11 @@ pub fn implemented() -> bool {
 }
 
 /// Writes the `TileID.Count` + importance bitmap that follows the prologue
-/// (`WorldFile.cs:1181-1204`): `Main.tileFrameImportant` as one bit per
+/// (`WorldFile.cs:1187-1223`): `Main.tileFrameImportant` as one bit per
 /// tile type, LSB-first, with the partial trailing byte suppressed only when
 /// the count fills whole bytes (`count % 8 == 0`).
 pub fn write_bitmap(w: &mut Writer, world: &World) {
-    // `SaveFileFormatHeader:1181-1204`. The C# writes `TileID.Count` and
+    // `SaveFileFormatHeader:1187-1223`. The C# writes `TileID.Count` and
     // indexes its fixed `Main.tileFrameImportant` array; the port's table is
     // the world's own bitmap, so a shorter or absent one reads as "not
     // important" — the emitted length is always the C#'s.
@@ -57,10 +57,10 @@ pub fn write_bitmap(w: &mut Writer, world: &World) {
 }
 
 /// The world-header head: name, seed text, generator version, GUID, world id,
-/// the world bounds and dimensions (`WorldFile.cs:1221-1233`).
+/// the world bounds and dimensions (`WorldFile.cs:1238-1253`).
 pub fn write_world_head(w: &mut Writer, world: &World) {
     w.cs_string(&world.name);
-    // `Main.ActiveWorldFileData.SeedText` (`WorldFile.cs:1224`): the text is
+    // `Main.ActiveWorldFileData.SeedText` (`WorldFile.cs:1241`): the text is
     // written verbatim (`SetSeed` stores `_seedText` unchanged,
     // `WorldFileData.cs:384-388`) so a text seed (`getfixedboi`, `12345`)
     // round-trips through a re-save unchanged — including an empty text
@@ -72,19 +72,25 @@ pub fn write_world_head(w: &mut Writer, world: &World) {
     } else {
         w.cs_string(&world.seed.to_string());
     }
-    // `Main.ActiveWorldFileData.WorldGeneratorVersion` (`WorldFile.cs:1225`).
+    // `Main.ActiveWorldFileData.WorldGeneratorVersion` (`WorldFile.cs:1242`).
     w.u64(world.generator_version);
-    // `Main.ActiveWorldFileData.UniqueId.ToByteArray()` (`WorldFile.cs:1226`).
+    // `Main.ActiveWorldFileData.UniqueId.ToByteArray()` (`WorldFile.cs:1243`).
     w.bytes(&world.unique_id);
-    // `Main.ActiveWorldFileData.WorldId` (`WorldFile.cs:1227`).
+    // `Main.ActiveWorldFileData.WorldId` (`WorldFile.cs:1244`).
     w.i32(world.world_id);
-    // The world bounds (`WorldGen.cs:6551-6554`: right = maxTilesX * 16,
-    // bottom = maxTilesY * 16, left/top stay 0) — derived from the owned dims.
-    w.i32(0);
-    w.i32(world.width * 16);
-    w.i32(0);
-    w.i32(world.height * 16);
-    // Y before X in the file (`SaveWorldHeader:1232-1233`).
+    // The world bounds (`WorldFile.cs:1245-1248`): the C# writes back the
+    // floats it read from the header (`:1997-2000`). A generated world has
+    // no stored bounds — `WorldGen.setWorldSize` derives `right =
+    // maxTilesX * 16` and `bottom = maxTilesY * 16` from the dims with
+    // left/top `0` (`WorldGen.cs:6497-6503`), the same fallback.
+    let [left, right, top, bottom] = world
+        .bounds
+        .unwrap_or([0, world.width * 16, 0, world.height * 16]);
+    w.i32(left);
+    w.i32(right);
+    w.i32(top);
+    w.i32(bottom);
+    // Y before X in the file (`SaveWorldHeader:1249-1250`).
     w.i32(world.height);
     w.i32(world.width);
 }

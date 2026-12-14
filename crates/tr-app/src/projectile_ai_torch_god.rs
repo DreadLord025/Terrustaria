@@ -148,6 +148,7 @@ pub fn ai_184_bad_torch_luck(
     dust: &mut DustPool,
     dust_ctx: &SpawnCtx,
     world: &World,
+    disco: [u8; 3],
 ) {
     // `:42789-42792` — the owner gate + the favor unlock gate. The C#
     // reads `Main.LocalPlayer` (always present); the port's `None` skips
@@ -179,13 +180,14 @@ pub fn ai_184_bad_torch_luck(
     // `:42806-42821` — the 4-dust trail: each dust spawns at
     // `position + velocity/4*i`, through the full `Dust.NewDust` allocator
     // (the `:98` cull + the `:114-148` bands + the `:214-219` family arm),
-    // then the `Next(3) != 0` noGravity roll; the velocity ×0.3 and the
-    // disco colour (id 66) draw nothing.
+    // then the `Next(3) != 0` noGravity roll, the velocity ×0.3 and (id 66)
+    // the disco colour + noGravity. `disco` is the app's `Main.DiscoR/G/B`
+    // snapshot (`ProjectilePool::disco`, the `set_disco` seam).
     let dust_id = p.ai[0] as i32;
     for i in 0..4 {
         // `:42810` — `Dust.NewDust(base.position + base.velocity / 4f * i,
         // 4, 4, num, 0f, 0f, 100)`.
-        dust.new_dust(
+        let idx = dust.new_dust(
             &mut ProjDustRng(&mut *rng),
             dust_ctx,
             world,
@@ -199,7 +201,22 @@ pub fn ai_184_bad_torch_luck(
             Color::default(),
             1.0,
         );
-        let _no_gravity = rng.next_range(0, 3) != 0; // :42811
+        // `:42811-42815` — the post-NewDust writes on the spawned slot:
+        // `Next(3) != 0` → noGravity, then `velocity *= 0.3f`.
+        let no_gravity = rng.next_range(0, 3) != 0; // :42811
+        if let Some(d) = dust.slots_mut().get_mut(idx) {
+            if no_gravity {
+                d.no_gravity = true; // :42813
+            }
+            d.velocity *= 0.3; // :42815
+            // `:42816-42820` — the rainbow torch arm: the disco colour is
+            // `Main.DiscoR/G/B` (`new Color(r, g, b)`, alpha 255) and
+            // noGravity is forced.
+            if dust_id == 66 {
+                d.color = Color::new(disco[0], disco[1], disco[2], 255); // :42818
+                d.no_gravity = true; // :42819
+            }
+        }
     }
 }
 
@@ -287,7 +304,7 @@ mod tests {
     /// pool-pressure-independent here, so a fresh pool per call matches).
     fn run_ai(p: &mut Projectile, player: Option<&mut Player>, rng: &mut dyn DropRng) {
         let (mut dust, ctx, world) = dust_fixture();
-        ai_184_bad_torch_luck(p, player, 0, rng, &mut dust, &ctx, &world);
+        ai_184_bad_torch_luck(p, player, 0, rng, &mut dust, &ctx, &world, [255, 0, 0]);
     }
 
     fn shot(dust_id: i32, distance: f32) -> Projectile {

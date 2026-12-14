@@ -47,8 +47,21 @@ impl Style {
 
 /// XNA `MathHelper.Clamp`: `Math.Max(min, Math.Min(max, value))`. Unlike Rust's
 /// `f32::clamp` this never panics — with `min > max` the min wins, as in XNA.
+/// `.NET Math.Min`/`Math.Max` propagate a NaN operand, while Rust's
+/// `f32::min`/`f32::max` return the non-NaN side, so a NaN input is tested
+/// explicitly; every finite input goes through the same two comparisons.
 fn xna_clamp(value: f32, min: f32, max: f32) -> f32 {
-    value.min(max).max(min)
+    if value.is_nan() || min.is_nan() || max.is_nan() {
+        return f32::NAN;
+    }
+    let mut v = value;
+    if v > max {
+        v = max;
+    }
+    if v < min {
+        v = min;
+    }
+    v
 }
 
 /// `Main.PreDrawMenu`'s `num` (`Main.cs:52283-52294`): the menu's UI scale is
@@ -538,6 +551,20 @@ fn panel_text(
     }
 }
 
+/// The `(background, border)` pair [`draw_text_panel`] draws with: a hovered
+/// frame swaps in `FadedMouseOver`'s bg (`(73, 94, 171)`) and
+/// `Colors.FancyUIFatButtonMouseOver`, the same pair on
+/// `UICharacterSelect.cs:122-127` and the four K9 screens; idle keeps
+/// `style`'s own pair (the caller's `FadedMouseOut` restore). Split out of the
+/// draw so the swap is assertable without a renderer.
+fn text_panel_colors(style: &TextPanelStyle, hover: bool) -> ([u8; 4], [u8; 4]) {
+    if hover {
+        (FADED_MOUSE_OVER_BG, FANCY_UI_FAT_BUTTON_MOUSE_OVER)
+    } else {
+        (style.bg, style.border)
+    }
+}
+
 /// `UITextPanel.DrawSelf` (`UITextPanel.cs:139-146`) + `DrawText` (`:161-169`):
 /// the `UIPanel` 9-slice (background then border, `UIPanel.cs:68-76`), then the
 /// label. `hover` swaps the colours to `FadedMouseOver` (bg `(73, 94, 171)`,
@@ -557,12 +584,7 @@ pub fn draw_text_panel(
     hover: bool,
 ) {
     // `UIPanel.DrawSelf` (`UIPanel.cs:68-76`), coloured by the hover state.
-    let bg = if hover { FADED_MOUSE_OVER_BG } else { style.bg };
-    let border = if hover {
-        FANCY_UI_FAT_BUTTON_MOUSE_OVER
-    } else {
-        style.border
-    };
+    let (bg, border) = text_panel_colors(style, hover);
     panel::draw_panel(r, lookups, lookups.ui_panel_bg, rect, super::color::tint(bg));
     panel::draw_panel(r, lookups, lookups.ui_panel_border, rect, super::color::tint(border));
 
@@ -669,11 +691,33 @@ pub fn draw_faded_text_panel(
 
 // --- UIImageButton -----------------------------------------------------------
 
+/// `this.Color * (base.IsMouseHovering ? this._visibilityActive :
+/// this._visibilityInactive)` (`UIImageButton.cs:51`): `_visibilityActive = 1f`,
+/// `_visibilityInactive = 0.4f` (`:13-15`). Split out of the draw so the dim is
+/// assertable without a renderer (`#[allow(dead_code)]` only because its sole
+/// caller, the parked [`draw_image_button`], is itself allowed).
+#[allow(dead_code)]
+fn image_button_tint(tint: [f32; 4], hover: bool) -> [f32; 4] {
+    if hover {
+        tint
+    } else {
+        [
+            tint[0] * 0.4,
+            tint[1] * 0.4,
+            tint[2] * 0.4,
+            tint[3] * 0.4,
+        ]
+    }
+}
+
 /// `UIImageButton.DrawSelf` (`UIImageButton.cs:48-56`): the sheet at `rect`
 /// (the rect is the caller's — the button is texture-sized, `:30-33`) tinted
-/// `Color * (hover ? 1.0 : 0.4)` (`:51`); the hover border sheet drawn *over*
-/// the base at full tint (`BorderColor`, `:52-55`). `None` sheets draw nothing.
-#[allow(dead_code)] // Parked: no caller yet (the card buttons use the text-button path).
+/// by `image_button_tint`; the hover border sheet drawn *over* the base at full
+/// tint (`BorderColor`, `:52-55`). `None` sheets draw nothing.
+///
+/// Parked (no caller yet — the card buttons use the text-button path), but its
+/// colour decision lives in [`image_button_tint`], which `mod tests` pins.
+#[allow(dead_code)]
 pub fn draw_image_button(
     r: &mut SpriteRenderer,
     lookups: &assets::Lookups,
@@ -685,16 +729,7 @@ pub fn draw_image_button(
 ) {
     // `this.Color * (base.IsMouseHovering ? this._visibilityActive : this._visibilityInactive)`
     // (`:51`); `_visibilityActive = 1f`, `_visibilityInactive = 0.4f` (`:13-15`).
-    let base = if hover {
-        tint
-    } else {
-        [
-            tint[0] * 0.4,
-            tint[1] * 0.4,
-            tint[2] * 0.4,
-            tint[3] * 0.4,
-        ]
-    };
+    let base = image_button_tint(tint, hover);
     if let Some(sheet) = sheet {
         let uv = lookups.hud_uv(Some(&sheet)).unwrap_or([0.0; 4]);
         r.push_ui_sprite([rect[0], rect[1]], [rect[2], rect[3]], uv, base);
@@ -710,6 +745,14 @@ pub fn draw_image_button(
 
 // --- UIColoredImageButton ----------------------------------------------------
 
+/// The top-left `[x, y, w, h]` of a centre-origin sprite: the C# draws at
+/// `position = dimensions.Position() + dimensions.Size() / 2f` (`:71`) with
+/// origin `tex.Size() / 2f` (`:72-89`), so the sprite's top-left is the centre
+/// minus half its own sheet — not the element rect's corner.
+fn centred_dst(cx: f32, cy: f32, w: f32, h: f32) -> [f32; 4] {
+    [cx - w * 0.5, cy - h * 0.5, w, h]
+}
+
 /// One centre-origin sprite from a whole sheet (`UIColoredImageButton.cs:72-89`):
 /// `spriteBatch.Draw(tex, position, null, color, 0f, tex.Size() / 2f, 1f, ...)`
 /// with `position = dimensions.Position() + dimensions.Size() / 2f` (`:71`).
@@ -722,9 +765,8 @@ fn push_centred(
     color: [f32; 4],
 ) {
     let uv = lookups.hud_uv(Some(sheet)).unwrap_or([0.0; 4]);
-    let w = sheet.width as f32;
-    let h = sheet.height as f32;
-    r.push_ui_sprite([cx - w * 0.5, cy - h * 0.5], [w, h], uv, color);
+    let dst = centred_dst(cx, cy, sheet.width as f32, sheet.height as f32);
+    r.push_ui_sprite([dst[0], dst[1]], [dst[2], dst[3]], uv, color);
 }
 
 /// `UIColoredImageButton.DrawSelf` (`UIColoredImageButton.cs:68-90`): the back
@@ -916,21 +958,21 @@ mod tests {
     }
 
     #[test]
-    fn resolve_zero_margins_is_bit_identical_to_the_old_margin_free_pass() {
+    fn resolve_zero_margins_matches_the_hand_derived_rects() {
         // Every existing P6 caller leaves the margins 0 — the delegation must
-        // not move a single rect (the `+0.0/-0.0` steps are exact).
+        // not move a single rect (the `+0.0/-0.0` steps are exact). The
+        // expected rects are hand-derived from `UIElement.cs:306-322`, never
+        // re-derived from `resolve` (a self-comparison cannot catch a margin
+        // regression).
         let cases = [
-            (Style::new(-10.0, 0.5), Style::px(50.0), 1.0, 0.0),
-            (Style::new(-10.0, 0.5), Style::px(50.0), 0.5, 0.5),
-            (Style::px(0.0), Style::px(-45.0), 0.0, 1.0),
-            (Style::pct(0.25), Style::pct(0.75), 0.3, 0.7),
+            (Style::new(-10.0, 0.5), Style::px(50.0), 1.0, 0.0, [810.0, 220.0, 315.0, 50.0]),
+            (Style::new(-10.0, 0.5), Style::px(50.0), 0.5, 0.5, [642.5, 535.0, 315.0, 50.0]),
+            (Style::px(0.0), Style::px(-45.0), 0.0, 1.0, [475.0, 900.0, 0.0, 0.0]),
+            (Style::pct(0.25), Style::px(340.0), 0.25, 0.75, [596.875, 475.0, 162.5, 340.0]),
         ];
-        for (w, h, ha, va) in cases {
-            let old = resolve(ROOT, Style::px(0.0), Style::px(0.0), w, h, ha, va, 0.0, 0.0, ROOT[2], [0.0; 4]);
-            let new = resolve_with_margins(
-                ROOT, Style::px(0.0), Style::px(0.0), w, h, ha, va, 0.0, 0.0, ROOT[2], ROOT[3], [0.0; 4], [0.0; 4],
-            );
-            assert_eq!(old, new);
+        for (w, h, ha, va, expected) in cases {
+            let rect = resolve(ROOT, Style::px(0.0), Style::px(0.0), w, h, ha, va, 0.0, 0.0, ROOT[2], [0.0; 4]);
+            assert_eq!(rect, expected);
         }
     }
 
@@ -1306,6 +1348,63 @@ mod tests {
         assert_eq!(xna_clamp(10.0, 0.0, 20.0), 10.0);
         assert_eq!(xna_clamp(30.0, 0.0, 20.0), 20.0);
         assert_eq!(xna_clamp(-5.0, 0.0, 20.0), 0.0);
+        // `.NET Math.Min`/`Math.Max` propagate NaN; the port must too.
+        assert!(xna_clamp(f32::NAN, 0.0, 20.0).is_nan());
+        assert!(xna_clamp(5.0, f32::NAN, 20.0).is_nan());
+        assert!(xna_clamp(5.0, 0.0, f32::NAN).is_nan());
+    }
+
+    /// `UICharacterSelect.cs:122-127` (+ the four K9 screens' `FadedMouseIn`):
+    /// hovering swaps the panel's own `(bg, border)` for the faded pair.
+    #[test]
+    fn text_panel_colors_swap_to_the_faded_pair_on_hover() {
+        let style = TextPanelStyle {
+            text_scale: 0.8,
+            large: true,
+            padding: 15.0,
+            bg: TEXT_PANEL_BG_AFTER_HOVER_OUT,
+            border: TEXT_PANEL_BORDER,
+        };
+        // Idle: the caller's `FadedMouseOut` restore, untouched.
+        assert_eq!(
+            text_panel_colors(&style, false),
+            (TEXT_PANEL_BG_AFTER_HOVER_OUT, TEXT_PANEL_BORDER)
+        );
+        // Hovered: `(73, 94, 171)` + `Colors.FancyUIFatButtonMouseOver`.
+        assert_eq!(
+            text_panel_colors(&style, true),
+            (FADED_MOUSE_OVER_BG, FANCY_UI_FAT_BUTTON_MOUSE_OVER)
+        );
+        assert_eq!(text_panel_colors(&style, true).0, [73, 94, 171, 255]);
+    }
+
+    /// `UIImageButton.cs:51` + `:13-15`: hover draws at `Color * 1f`, idle at
+    /// `Color * 0.4f`, alpha included.
+    #[test]
+    fn image_button_tint_keeps_the_colour_when_hovered_and_dims_to_four_tenths() {
+        let white = [1.0, 1.0, 1.0, 1.0];
+        assert_eq!(image_button_tint(white, true), white);
+        assert_eq!(image_button_tint(white, false), [0.4, 0.4, 0.4, 0.4]);
+        // Per channel, alpha too (`this.Color` carries the caller's tint).
+        let tint = [0.8f32, 0.4, 0.2, 1.0];
+        let dim = image_button_tint(tint, false);
+        for (i, c) in tint.iter().enumerate() {
+            assert!((dim[i] - c * 0.4).abs() < 1e-7, "channel {i}: {}", dim[i]);
+        }
+    }
+
+    /// `UIColoredImageButton.cs:71-89`: `position = dimensions.Position() +
+    /// dimensions.Size() / 2f` drawn origin-`tex.Size() / 2f`, so a sheet
+    /// equal to the rect lands exactly on it and a smaller one is centred.
+    #[test]
+    fn centred_dst_puts_the_sprite_centre_on_the_rect_centre() {
+        // The 44x44 CategoryPanel in a 44x44 rect at (78, 178).
+        assert_eq!(centred_dst(100.0, 200.0, 44.0, 44.0), [78.0, 178.0, 44.0, 44.0]);
+        // The 32x32 SmallPanel centred inside the same rect.
+        assert_eq!(centred_dst(100.0, 200.0, 32.0, 32.0), [84.0, 184.0, 32.0, 32.0]);
+        // The state-icon sheets (`UIColoredImageButton.cs:72-89`) are not
+        // square: the offset is per-axis, never `w` for both.
+        assert_eq!(centred_dst(50.0, 60.0, 24.0, 16.0), [38.0, 52.0, 24.0, 16.0]);
     }
 
     #[test]

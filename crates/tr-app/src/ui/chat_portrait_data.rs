@@ -9,11 +9,14 @@
 use crate::npc::{Npc, NpcKind};
 
 /// The `NPCPortraits` rows for the ported roster: `(NPCID, base sheet
-/// stem, has a _shimmer variant)`. The bound/sleeping forms, the pets,
-/// the town slimes and the three unported town humans (Steampunker 178,
-/// Tavernkeep 550, Cyborg 209) have no ported kind — their rows ride the
-/// roster lanes. The Zoologist's four-way lycanthrope selector
-/// (`:6010-6012`) resolves in [`portrait_sheet_name`].
+/// stem, has a _shimmer variant)`. All three of the table's town humans are
+/// ported and carry rows here: Steampunker (178) and Cyborg (209)
+/// (`NpcKind::Steampunker`/`Cyborg`, `npc/data.rs:8521-8522`) and the
+/// Tavernkeep (550) (`NpcKind::DD2Bartender`, `npc/data.rs:11701`, the same
+/// kind `bestiary_roster.rs:452` lists at net id 550). The bound/sleeping
+/// forms, the pets and the town slimes ride their roster lanes. The
+/// Zoologist's four-way lycanthrope selector (`:6010-6012`) resolves in
+/// [`portrait_sheet_name`].
 pub(crate) const PORTRAIT_ROWS: &[(u16, &str, bool)] = &[
     (17, "Portrait_Merchant", true),
     (18, "Portrait_Nurse", true),
@@ -28,8 +31,10 @@ pub(crate) const PORTRAIT_ROWS: &[(u16, &str, bool)] = &[
     (124, "Portrait_Mechanic", true),
     (142, "Portrait_Santa", true),
     (160, "Portrait_Truffle", true),
+    (178, "Portrait_Steampunker", true),
     (207, "Portrait_DyeTrader", true),
     (208, "Portrait_PartyGirl", true),
+    (209, "Portrait_Cyborg", true),
     (227, "Portrait_Painter", true),
     (228, "Portrait_WitchDoctor", true),
     (229, "Portrait_Pirate", true),
@@ -38,6 +43,7 @@ pub(crate) const PORTRAIT_ROWS: &[(u16, &str, bool)] = &[
     (369, "Portrait_Angler", true),
     (441, "Portrait_TaxCollector", true),
     (453, "Portrait_SkeletonMerchant", true),
+    (550, "Portrait_Tavernkeep", true),
     (588, "Portrait_Golfer", true),
     (633, "Portrait_Zoologista", true),
     (663, "Portrait_Princess", true),

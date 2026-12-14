@@ -12,14 +12,14 @@
 //! from there too.
 //!
 //! Ported here: the aiStyle-8 light tail at the end of `NPC.AI`
-//! (`NPC.cs:21280-21373`) — the type chain after `base.position +=
+//! (`NPC.cs:21371-21469`) — the type chain after `base.position +=
 //! netOffset`. Of the ported aiStyle-8 kinds:
 //!
 //! * 29/45 (Goblin Sorcerer/Tim) and 32 (Dark Caster) take **dust-only**
-//!   arms (`:21280-21300`) — no `AddLight`, so they stay dark here;
+//!   arms (`:21372-21392`) — no `AddLight`, so they stay dark here;
 //! * 533 (Desert Djinn) lights `base.Top` with (0.6, 0.6, 0.3)
-//!   (`:21358-21361`);
-//! * the `else` arm (`:21362-21373`) lights `base.Center` with
+//!   (`:21453-21456`);
+//! * the `else` arm (`:21457-21469`) lights `base.Center` with
 //!   `(0.6, 0.6*0.65, 0.6*0.4)` — the Fire Imp (24) is the port's only
 //!   remaining aiStyle-8 kind.
 //!
@@ -28,26 +28,34 @@
 //! pass, which needs the dust system (S1-E-2/S1-E-3, other branches).
 //! Skipping an arm wholesale leaves the `Main.rand` stream untouched, so
 //! the fixed-step order stays exact. The aiStyle-23 arms
-//! (`NPC.cs:25239-25250`, types 83 = CursedHammer / 179 = CrimsonAxe / the
-//! fallback) wait for those kinds — neither exists in the port's roster
-//! (`NPCID.cs:10843`/`:11035`; PrimeVice 130 rides aiStyle 34 and
-//! DD2KoboldFlyerT3 575 aiStyle 108, so they never reach that chain).
+//! (`NPC.cs:25407-25418`, types 83 = CursedHammer / 179 = CrimsonAxe / the
+//! else 84 = EnchantedSword) are **rostered** and fed from the SIM:
+//! `npc_ai_style23::ai_style23` returns the per-type triple and
+//! `axis_style23` pushes it onto `Npc::wants_ai_light` (one C# `AddLight`
+//! per type, so this table stays silent). The remaining vanilla aiStyle-23
+//! members (PrimeVice 130 rides aiStyle 34, DD2KoboldFlyerT3 575 aiStyle
+//! 108) never reach that chain.
 //!
-//! S1-D-3 W-1d adds the WoF Hungry's aiStyle-29 tail (`NPC.cs:26403`,
-//! the (0.3, 0.2, 0.1) centre light) — the same RNG-free draw-side feed.
+//! The WoF Hungry's aiStyle-29 tail (`NPC.cs:26582`, the (0.3, 0.2, 0.1)
+//! centre light) is **not** fed here: `npc_lights_a.rs` owns it (site 15,
+//! `hungry_light`), and the C# has exactly ONE `AddLight` in that block —
+//! a second arm in this table would double the emitted entry.
 
 use glam::Vec2;
 
 use crate::entity_lights::{tile_x, tile_y, XAnchor};
 use crate::npc::NpcKind;
 
-/// The aiStyle-8 light tail (`NPC.cs:21280-21373`): the `AddLight` source
+/// The aiStyle-8 light tail (`NPC.cs:21371-21469`): the `AddLight` source
 /// this NPC contributes this frame, or `None`.
 ///
-/// `pos` is the NPC's top-left **including `netOffset`** (the C# adds it at
-/// `:21279` before the chain and removes it at `:21374`); `width`/`height`
-/// are the hitbox sides. No arm draws RNG, so the feed's placement cannot
-/// move any stream.
+/// `pos` is the NPC's **raw top-left** (no `netOffset`): aiStyle 8 is in
+/// `NPCID.Sets.NoMultiplayerSmoothingByAI` (`ID/NPCID.cs:4821` = {6,8,37}),
+/// where the C# zeroes `netOffset` (`NPC.cs:91545-91548`), so the
+/// `:21371`/`:21469` brackets are no-ops. The arms with no bracket at all
+/// (25409/26582/34746/35455/49225/61832) read the same raw pair;
+/// `width`/`height` are the hitbox sides. No arm draws RNG, so the feed's
+/// placement cannot move any stream.
 pub(crate) fn npc_light(
     kind: NpcKind,
     pos: Vec2,
@@ -55,30 +63,18 @@ pub(crate) fn npc_light(
     height: f32,
     ai0: f32,
 ) -> Option<(i32, i32, [f32; 3])> {
-    // W4-g8 lane 1 batch 1 — the possessed weapons' per-type glow at the
-    // INTEGER-half centre (`NPC.cs:25239-25250`, the aiStyle-23 arm's
-    // head): `(int)((position.X + (float)(width / 2)) / 16f)` — the width
-    // halves as an INTEGER before the add, unlike `XAnchor::Center`'s float
-    // half. 83 CursedHammer (0.2, 0.05, 0.3), 84 EnchantedSword
-    // (0.05, 0.2, 0.3); the `npc_ai_style23::ai_style23` light return is the
-    // same triple, fed here draw-side (the static-table shape).
-    let weapon_rgb = match kind {
-        NpcKind::CursedHammer => [0.2, 0.05, 0.3],
-        NpcKind::EnchantedSword => [0.05, 0.2, 0.3],
-        // W4-g8 lane 1 batch 2 — the CrimsonAxe 179 (`NPC.cs:25245`).
-        NpcKind::CrimsonAxe => [0.3, 0.15, 0.05],
-        _ => {
-            return npc_light_anchor(kind, pos, width, height, ai0);
-        }
-    };
-    let lx = ((pos.x + (width as i32 / 2) as f32) / 16.0) as i32;
-    let ly = ((pos.y + (height as i32 / 2) as f32) / 16.0) as i32;
-    Some((lx, ly, weapon_rgb))
+    // The aiStyle-23 possessed weapons (83/84/179) are fed from the SIM:
+    // `npc_ai_style23::ai_style23` returns the per-type triple and
+    // `axis_style23` pushes it onto `Npc::wants_ai_light`, which the
+    // UpdateNPCs pass drains at the C# call position. C# has exactly ONE
+    // `AddLight` for them (`NPC.cs:25407-25417`); a draw-side arm here would
+    // double-feed the same light every tick, so these kinds fall through to
+    // the anchor table (which returns `None`).
+    npc_light_anchor(kind, pos, width, height, ai0)
 }
 
-/// The anchor-table light tail (the aiStyle-8 casters' `NPC.cs:21280-21373`
-/// chain) — split out so the integer-half weapons above keep their own
-/// centre form.
+/// The anchor-table light tail (the aiStyle-8 casters' `NPC.cs:21371-21469`
+/// chain).
 fn npc_light_anchor(
     kind: NpcKind,
     pos: Vec2,
@@ -87,13 +83,13 @@ fn npc_light_anchor(
     ai0: f32,
 ) -> Option<(i32, i32, [f32; 3])> {
     let (anchor, rgb) = match kind {
-        // `:21280-21300` — the sorcerer/Tim (29/45) and Dark Caster (32)
+        // `:21372-21392` — the sorcerer/Tim (29/45) and Dark Caster (32)
         // arms spawn dust only; no light. The Rune Wizard (172) is the
         // same (its alpha dust `:21310-21325` carries no AddLight).
         NpcKind::GoblinSorcerer | NpcKind::Tim | NpcKind::DarkCaster | NpcKind::RuneWizard => {
             return None
         }
-        // `:21301-21308` — the Librarian Skeleton (693, W4-g5):
+        // `:21393-21401` — the Librarian Skeleton (693, W4-g5):
         // `num111 = Remap(ai[0], 0, 60, 0, 1)`, squared, then
         // `AddLight(base.Top, num111*0.91, num111*0.82, num111*0.57)`
         // while positive. The ai[0] cycle counter scales the light.
@@ -108,30 +104,35 @@ fn npc_light_anchor(
             }
             (XAnchor::Top, [t * 0.91, t * 0.82, t * 0.57])
         }
-        // `:21358-21361` — `Lighting.AddLight(base.Top, 0.6f, 0.6f, 0.3f)`.
+        // `:21453-21456` — `Lighting.AddLight(base.Top, 0.6f, 0.6f, 0.3f)`.
         // `base.Top` is `(position.X + width/2f, position.Y)`
         // (`Entity.cs:86-91`) and the Vector2 overload truncates the
         // quotient per axis (`Lighting.cs:140-143`).
         NpcKind::DesertDjinn => (XAnchor::Top, [0.6, 0.6, 0.3]),
-        // `:21362-21373` — the else arm: `num118 = 0.6f`,
+        // `:21457-21469` — the else arm: `num118 = 0.6f`,
         // `AddLight(base.Center, num118, num118 * 0.65f, num118 * 0.4f)`.
         // The `Main.rand.Next(6)` dust half is skipped (module docs). The
         // Fire Imp is the port's only other aiStyle-8 kind; the remaining
         // vanilla members (281-286) are the d38 branch's claim.
         NpcKind::FireImp => (XAnchor::Center, [0.6, 0.6 * 0.65, 0.6 * 0.4]),
-        // S1-D-3 W-1d — the Hungry's aiStyle-29 light tail
-        // (`NPC.cs:26403`): `Lighting.AddLight((int)(position.X +
-        // (float)(width / 2)) / 16, (int)(position.Y + (float)(height /
-        // 2)) / 16, 0.3f, 0.2f, 0.1f)`. The halves are INTEGER
-        // (`width / 2` on the int hitbox), the centre is truncated to
-        // int BEFORE the /16 — `XAnchor::CenterTruncated` (the Shine
-        // precedent). For the Hungry's even 30×30 box the integer and
-        // float halves agree; the anchor keeps the C# form for any
-        // future odd-sized consumer.
-        NpcKind::Hungry => (XAnchor::CenterTruncated, [0.3, 0.2, 0.1]),
+        // `NPC.cs:35455` — the ForceBubble 384's constant blue
+        // `AddLight((int)Center.X / 16, (int)Center.Y / 16, 0.1, 0.5, 0.7)`.
+        // The cast-BEFORE-divide anchor (`XAnchor::CenterTruncated`). The
+        // C# emits it only while the bubble is attached to its officer; a
+        // live bubble is always attached (the pop zeroes `hp` the same
+        // tick), so the draw loop's `hp > 0` filter is that gate. RNG-free.
+        NpcKind::ForceBubble => (XAnchor::CenterTruncated, [0.1, 0.5, 0.7]),
+        // The WoF Hungry's aiStyle-29 tail is NOT here: `NPC.cs:26582`
+        // (`AddLight((int)(position.X + (float)(width / 2)) / 16,
+        // (int)(position.Y + (float)(height / 2)) / 16, 0.3f, 0.2f, 0.1f)`,
+        // the single light of the `aiStyle == 29` block opened at
+        // `:26386`) is fed by `npc_lights_a.rs` site 15 (`hungry_light`,
+        // integer halves + cast-before-divide). Both modules run over every
+        // live NPC in the same draw loop, so an arm here would double-feed
+        // the one C# emission — this table stays silent for `Hungry`.
         // W4-d33 wiring — the fairy critters' glow light
-        // (`NPC.cs:48641`: `AddLight(Center, value3.ToVector3() * 0.7)`
-        // — the per-type PRIMARY colour, `:48618-48630`: HotPink /
+        // (`NPC.cs:49225`: `AddLight(Center, value3.ToVector3() * 0.7)`
+        // — the per-type PRIMARY colour, `:49202-49214`: HotPink /
         // LimeGreen / RoyalBlue, ToVector3 = /255). RNG-free (the Lerp
         // NextFloat belongs to the dust half, which the sim's AI arm
         // rolls on the UpdateNPCs stream — the light feed reads only
@@ -157,9 +158,9 @@ fn npc_light_anchor(
     ))
 }
 
-/// The snail family's aiStyle-67 lights (W4-c9, `NPC.cs:34385-34392`):
-/// the GlowingSnail 360's blue (0.1, 0.2, 0.7) (`:34387`) and the
-/// MagmaSnail 655's orange (0.6, 0.3, 0.1) (`:34391`), both at
+/// The snail family's aiStyle-67 lights (W4-c9, `NPC.cs:34744-34751`):
+/// the GlowingSnail 360's blue (0.1, 0.2, 0.7) (`:34746`) and the
+/// MagmaSnail 655's orange (0.6, 0.3, 0.1) (`:34750`), both at
 /// `(int)Center.X / 16` — the cast BEFORE the int divide
 /// (`XAnchor::CenterTruncated`, NOT the quotient truncation). The plain
 /// Snail 359 and the Shimmerfly 677 emit nothing. RNG-free; the feed
@@ -184,7 +185,7 @@ pub(crate) fn snail_light(
     ))
 }
 
-/// The ShimmerSlime 676's per-tick centre light (`NPC.cs:61130`, W4-f47
+/// The ShimmerSlime 676's per-tick centre light (`NPC.cs:61832`, W4-f47
 /// keep-one 144): `Lighting.AddLight(base.Center, 23)` — the
 /// `(Vector2, torchID)` overload (`Lighting.cs:151-155`) truncates the
 /// centre coordinate BEFORE the /16 (`XAnchor::CenterTruncated`) and
@@ -218,7 +219,7 @@ mod tests {
     #[test]
     fn desert_djinn_emits_light_at_top_tile() {
         // `base.Top` = (position.X + width/2, position.Y): the Djinn's 28x62
-        // box (`NPC.cs:14976-14977`) at (160, 176) has Top = (174, 176);
+        // box (`NPC.cs:15016-15017`) at (160, 176) has Top = (174, 176);
         // (int)(174/16) = 10, (int)(176/16) = 11. Colour (0.6, 0.6, 0.3).
         let (x, y, rgb) = npc_light(NpcKind::DesertDjinn, Vec2::new(160.0, 176.0), 28.0, 62.0, 0.0)
             .expect("DesertDjinn emits light");
@@ -246,7 +247,7 @@ mod tests {
 
     #[test]
     fn fire_imp_emits_the_else_arm_center_light() {
-        // `:21364-21365` — the else arm's (0.6, 0.39, 0.24) at
+        // `:21459-21460` — the else arm's (0.6, 0.39, 0.24) at
         // `base.Center`. The imp's 18x40 box at (160, 176) has center
         // (169, 196) -> tile (10, 12).
         let (x, y, rgb) = npc_light(NpcKind::FireImp, Vec2::new(160.0, 176.0), 18.0, 40.0, 0.0)
@@ -255,35 +256,29 @@ mod tests {
         assert_eq!(rgb, [0.6, 0.6 * 0.65, 0.6 * 0.4]);
     }
 
-    /// S1-D-3 W-1d — the Hungry's aiStyle-29 tail (`NPC.cs:26403`):
-    /// `AddLight((int)(position.X + width/2) / 16, (int)(position.Y +
-    /// height/2) / 16, 0.3, 0.2, 0.1)` — the CenterTruncated anchor
-    /// (the C#'s cast order; for the even 30×30 box the integer halves
-    /// and the truncation commute with the /16, so the placement pins
-    /// the colour + the centre tile).
+    /// S1-D-3 W-1d — the WoF Hungry's aiStyle-29 tail (`NPC.cs:26582`) is fed
+    /// by `npc_lights_a.rs` site 15 (`hungry_light`), the module whose kind set
+    /// is disjoint from this one. This table must stay silent for the Hungry:
+    /// a second arm here would add a duplicate light entry for the one C#
+    /// `AddLight` inside the `aiStyle == 29` block (`:26386-26583`).
     #[test]
-    fn the_hungry_emits_the_style29_tail_light() {
-        let (x, y, rgb) = npc_light(NpcKind::Hungry, Vec2::new(160.0, 176.0), 30.0, 30.0, 0.0)
-            .expect("the Hungry lights its centre");
-        // Centre (175, 191) → tiles (10, 11).
-        assert_eq!((x, y), (10, 11));
-        assert_eq!(rgb, [0.3, 0.2, 0.1]);
-        // A fractional centre: 240.9 + 15 = 255.9 → (int)255 → tile 15.
-        let (x2, _, _) = npc_light(NpcKind::Hungry, Vec2::new(240.9, 0.0), 30.0, 30.0, 0.0)
-            .expect("the Hungry lights");
-        assert_eq!(x2, 255 / 16, "(int)centre then /16");
+    fn the_hungry_is_not_double_fed_by_this_table() {
+        assert!(
+            npc_light(NpcKind::Hungry, Vec2::new(160.0, 176.0), 30.0, 30.0, 0.0).is_none(),
+            "the aiStyle-29 tail lives in npc_lights_a.rs (site 15)"
+        );
     }
 
     #[test]
     fn the_dust_only_casters_stay_dark() {
-        // `:21280-21300` — 29/45/32 spawn dust, never light. The Rune
+        // `:21372-21392` — 29/45/32 spawn dust, never light. The Rune
         // Wizard (172) is the same (its alpha dust carries no AddLight).
         for kind in [NpcKind::GoblinSorcerer, NpcKind::Tim, NpcKind::DarkCaster, NpcKind::RuneWizard] {
             assert!(npc_light(kind, Vec2::ZERO, 18.0, 40.0, 0.0).is_none());
         }
     }
 
-    /// W4-g5 — the 693's ai[0]-scaled light (`NPC.cs:21301-21308`):
+    /// W4-g5 — the 693's ai[0]-scaled light (`NPC.cs:21393-21401`):
     /// `Remap(ai[0], 0, 60, 0, 1)` squared, × (0.91, 0.82, 0.57) at Top.
     /// WRITTEN NOT RUN (code-only mode).
     #[test]
@@ -311,14 +306,16 @@ mod tests {
         assert!(npc_light(NpcKind::Slime, Vec2::ZERO, 24.0, 18.0, 0.0).is_none());
         assert!(npc_light(NpcKind::Zombie, Vec2::ZERO, 18.0, 40.0, 0.0).is_none());
         assert!(npc_light(NpcKind::Guide, Vec2::ZERO, 18.0, 40.0, 0.0).is_none());
-        // The aiStyle-23 chain's kinds (83 CursedHammer / 179 CrimsonAxe)
-        // are not in the roster; PrimeVice/DD2KoboldFlyerT3 ride other AI
-        // styles and never reach it.
+        // The aiStyle-23 chain's kinds (83 CursedHammer / 179 CrimsonAxe /
+        // 84 EnchantedSword) ARE in the roster; their light is fed from the
+        // SIM (`npc_ai_style23` -> `Npc::wants_ai_light`), so this table
+        // stays silent for them. PrimeVice/DD2KoboldFlyerT3 ride other AI
+        // styles and never reach that chain.
         assert!(npc_light(NpcKind::PrimeVice, Vec2::ZERO, 52.0, 52.0, 0.0).is_none());
         assert!(npc_light(NpcKind::DD2KoboldFlyerT3, Vec2::ZERO, 38.0, 38.0, 0.0).is_none());
     }
 
-    /// W4-f47 keep-one 144 — `NPC.cs:61130`: `AddLight(base.Center, 23)`.
+    /// W4-f47 keep-one 144 — `NPC.cs:61832`: `AddLight(base.Center, 23)`.
     /// The 24x18 ShimmerSlime box at (160, 176) has Center (172, 185);
     /// the `(Vector2, torchID)` overload truncates BEFORE dividing
     /// (`Lighting.cs:154`): (int)172/16 = 10, (int)185/16 = 11. The colour

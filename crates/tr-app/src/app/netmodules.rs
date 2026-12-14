@@ -8,9 +8,9 @@
 //! the numbering below is fixed even for the modules the port does not carry
 //! yet.
 //!
-//! The ported set for M6-NET-4: Text (chat), Ping (the RTT diagnostic),
-//! Ambience (sky-entity spawn relay) and Particles (the spawn relay, no
-//! particle system in the port yet). Modules 11-14 (banners, crafting
+//! The ported set for M6-NET-4: Text (chat), Ping (the world-map marker
+//! relay, `NetPingModule`), Ambience (sky-entity spawn relay) and Particles
+//! (the spawn relay, no particle system in the port yet). Modules 11-14 (banners, crafting
 //! requests, leashed entities, unbreakable-wall scan) carry their bodies and
 //! apply to the port stores (R-L7-5). The remaining ids ride reserved with
 //! citations — their bodies land with the systems' multiplayer passes.
@@ -28,11 +28,12 @@ use crate::player;
 /// The module ids in the C#'s registration order
 /// (`Terraria/Initializers/NetworkInitializer.cs:11-25`). The unmapped ones
 /// are reserved: 0 NetLiquid (the batched liquid sync — the port's clients
-/// simulate liquids locally, M6-NET-5), 4 NetBestiary (needs the
-/// npc-netId → credit-id table), 5/7 NetCreativeUnlocks (+Report) and
-///! 6/10 NetCreativePowers (+Permissions) — the creative registry's
+/// simulate liquids locally, M6-NET-5), 5/7 NetCreativeUnlocks (+Report) and
+/// 6/10 NetCreativePowers (+Permissions) — the creative registry's
 /// per-player split is the M6-CREATIVE follow-up — and 8 NetTeleportPylon
-/// (the pylon system is not ported yet).
+/// (the relay is not ported; `tr_core::pylons` + `render/pylons.rs` cover the
+/// single-player system). Module 4 NetBestiary is implemented client-side
+/// (`client_module`'s `BESTIARY` arm, sent from `netglue.rs`).
 pub mod module_id {
     pub const LIQUID: u16 = 0; // NetLiquidModule.cs
     pub const TEXT: u16 = 1; // NetTextModule.cs
@@ -191,8 +192,25 @@ impl ChatMessage {
     }
 }
 
+/// `NetworkText.Serialize`'s body (`NetworkText.cs:65-70`): the mode byte,
+/// the 7-bit string and, for a non-`Literal` mode, the substitution count
+/// plus that many nested texts (`:75-82`). The port sends `Literal` only, so
+/// this walks a keyed/format body without resolving it.
+fn skip_network_text(r: &mut net::NetReader) -> Option<()> {
+    let mode = r.u8()?;
+    r.str()?;
+    if mode != 0 {
+        let count = r.u8()?;
+        for _ in 0..count {
+            skip_network_text(r)?;
+        }
+    }
+    Some(())
+}
+
 /// `NetTextModule`'s server→client body (`NetTextModule.cs:24-37`): the
-/// author's slot (255 = the server), the literal-mode text and the RGB.
+/// author's slot (255 = the server), the `NetworkText` (mode + text + the
+/// keyed/format substitution list) and the RGB.
 #[derive(Clone, Debug, PartialEq)]
 pub struct ServerMessage {
     pub author: u8,
@@ -211,12 +229,17 @@ impl ServerMessage {
         let author = r.u8()?;
         let mode = r.u8()?;
         let text = r.str()?;
-        let color = r.rgb()?;
+        // `NetworkText.SerializeSubstitutionList` (`NetworkText.cs:75-82`):
+        // a non-Literal mode follows the string with a substitution count and
+        // that many nested texts, so the RGB sits after them.
         if mode != 0 {
-            // Keyed/format modes carry a substitution list the port does not
-            // resolve; keep the raw text (documented in ANALYSIS).
+            let count = r.u8()?;
+            for _ in 0..count {
+                skip_network_text(r)?;
+            }
             log::debug!("netmodule text: unsupported mode {mode}");
         }
+        let color = r.rgb()?;
         Some(Self {
             author,
             text,
@@ -310,18 +333,19 @@ impl Particles {
 // ---------------------------------------------------------------------------
 
 /// `NetBestiaryModule`'s body (`NetBestiaryModule.cs:7-73`). The C# carries
-/// three unlock kinds (`BestiaryUnlockType`, `:9-14`); the port sends only
-/// `Kill` — the sights/chats trackers are not net-synced yet (their own
-/// `NetBestiaryModule.SerializeSight/Chat` halves, `:25-39`, ride the M6
-/// follow-up `NPCWasNearPlayerTracker`/`NPCWasChatWithTracker`).
+/// three unlock kinds (`BestiaryUnlockType`, `:9-14`); the port now decodes
+/// all three — `Kill` (`:49-56`), `Chat` (`:57-63`) and `Sight` (`:64-70`) —
+/// and `App::client_module` applies them to the `kills`/`chats`/`sights`
+/// trackers (`tr_core::bestiary`, a14-m01-4).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct BestiaryKill {
-    /// `BestiaryUnlockType.Kill` (`NetBestiaryModule.cs:11`) — the body's
-    /// leading tag byte.
+    /// `BestiaryUnlockType` (`NetBestiaryModule.cs:9-14`): 0 Kill, 1 Sight,
+    /// 2 Chat — the body's leading tag byte.
     pub kind: u8,
-    /// The NPC's net id (`(short)npcNetId`, `:20`).
+    /// The NPC's net id (`(short)npcNetId`, `:20`/`:28`/`:37`).
     pub npc_net_id: i16,
-    /// `Write7BitEncodedInt(killcount)` (`:21`).
+    /// `Write7BitEncodedInt(killcount)` (`:21`) — the Kill arm only; 0 for
+    /// the Sight/Chat bodies (`:28-30`/`:37-39`).
     pub kill_count: u32,
 }
 
@@ -337,18 +361,19 @@ impl BestiaryKill {
     pub fn write_to(&self, w: net::NetWriter) -> net::NetWriter {
         w.u8(self.kind).i16(self.npc_net_id).u7(self.kill_count)
     }
-    /// The `BestiaryUnlockType.Kill` arm of `Deserialize` (`:49-56`); a
-    /// sight/chat body returns `None` (the port does not carry those
-    /// trackers).
+    /// `Deserialize`'s three arms (`:47-71`): every kind reads the tag byte
+    /// then the net id; only Kill carries the 7-bit count.
     pub fn read_from(r: &mut net::NetReader) -> Option<Self> {
         let kind = r.u8()?;
-        if kind != 0 {
+        if kind > 2 {
             return None;
         }
+        let npc_net_id = r.i16()?;
+        let kill_count = if kind == 0 { r.u7()? } else { 0 };
         Some(Self {
             kind,
-            npc_net_id: r.i16()?,
-            kill_count: r.u7()?,
+            npc_net_id,
+            kill_count,
         })
     }
 }
@@ -752,19 +777,33 @@ impl App {
                         // The relayed commands draw the bare-`Main.rand`
                         // stand-in (outside every swap — `app/rng.rs`'s
                         // `global`).
-                        self.chat.execute_command(
+                        // `Death`/`PVPDeath`/`AllDeath` read the SENDER's
+                        // counters (`DeathCommand.cs:11`, `PVPDeathCommand.cs:11`,
+                        // `AllDeathCommand.cs:12-26`), carried on the peer's
+                        // `net::PlayerNet` snapshot — not the host's player.
+                        let deaths = self
+                            .remote_players
+                            .get(&from)
+                            .map(|p| (p.deaths_pve, p.deaths_pvp));
+                        self.chat.execute_command_with_deaths(
                             other,
                             &text,
                             &name,
                             self.rngs.global(),
                             &mut self.emotes,
                             None,
+                            deaths,
                         );
+                        // `chat.messages` is newest-first (`chat.rs:789-791`,
+                        // insert at 0), but the C# broadcasts each produced
+                        // line in call order (`AllDeathCommand.cs:14-25`), so
+                        // walk the new head back to front.
                         let new_lines: Vec<(String, [u8; 3], bool)> = self
                             .chat
                             .messages
                             .iter()
                             .take(self.chat.messages.len().saturating_sub(before).max(0))
+                            .rev()
                             .map(|l| (l.original.clone(), l.color, l.broadcast))
                             .collect();
                         // `ChatHelper.BroadcastChatMessageAs` fans out; a
@@ -887,7 +926,7 @@ impl App {
                 let Some(req) = CraftingRequest::read_from(&mut r) else {
                     return;
                 };
-                let approved = self.host_crafting_request(server, &req);
+                let approved = self.host_crafting_request(server, from, &req);
                 server.send(
                     from,
                     &S2c::NetModule {
@@ -957,11 +996,15 @@ impl App {
                 if self.world.seeds.contains(tr_core::seeds::SeedFlags::REMIX) {
                     return;
                 }
+                // `NetAmbienceModule.Deserialize` (`:34`): the spawn runs as
+                // `Spawn(Main.player[playerId], type, seed)` — the anchor is
+                // the packet's player, not whoever receives it.
+                let anchor = self.ambience_anchor(sp.player);
                 // The ctx borrows `self.world` immutably while `spawn` needs
                 // `&mut self.ambience` — the struct update syntax is not an
                 // option across fields, so borrow the pieces.
                 let mut amb = std::mem::take(&mut self.ambience);
-                amb.spawn(&self.ambience_ctx(), ty, sp.seed);
+                amb.spawn(&self.ambience_ctx_at(anchor), ty, sp.seed);
                 self.ambience = amb;
             }
             module_id::PARTICLES => {
@@ -969,8 +1012,10 @@ impl App {
                 // round-trips and drops here (documented in ANALYSIS).
             }
             module_id::BESTIARY => {
-                // `NetBestiaryModule.Deserialize`'s Kill arm
-                // (`NetBestiaryModule.cs:49-56`): `SetKillCountDirectly`.
+                // `NetBestiaryModule.Deserialize`'s three arms
+                // (`NetBestiaryModule.cs:47-71`): Kill -> `SetKillCountDirectly`,
+                // Chat -> `Chats.SetWasChatWithDirectly`, Sight ->
+                // `Sights.SetWasSeenDirectly` (a14-m01-4).
                 let Some(bk) = BestiaryKill::read_from(&mut r) else {
                     return;
                 };
@@ -982,13 +1027,23 @@ impl App {
                 let Some(entry) = crate::bestiary::try_entry_for_npc(kind.0, kind.1) else {
                     return;
                 };
-                self.bestiary
-                    .kills
-                    .set_kill_count_directly(entry.credit_id, bk.kill_count as i32);
-                // `SetKillCountDirectly`'s first-key hook
-                // (`NPCKillsTracker.cs:46-49`) — the client-side reach of
-                // `TryGrantingBestiary100PercentAchievement` (`:81-84`).
-                let _ = self.achievements.try_grant_bestiary_100(&self.bestiary);
+                match bk.kind {
+                    // `:49-56`.
+                    0 => {
+                        self.bestiary
+                            .kills
+                            .set_kill_count_directly(entry.credit_id, bk.kill_count as i32);
+                        // `SetKillCountDirectly`'s first-key hook
+                        // (`NPCKillsTracker.cs:46-49`) — the client-side reach of
+                        // `TryGrantingBestiary100PercentAchievement` (`:81-84`).
+                        let _ = self.achievements.try_grant_bestiary_100(&self.bestiary);
+                    }
+                    // `:57-63`.
+                    1 => self.bestiary.set_was_seen_directly(entry.credit_id),
+                    // `:64-70`.
+                    2 => self.bestiary.set_was_chat_with_directly(entry.credit_id),
+                    _ => {}
+                }
             }
             // R-L7-5 — the client-side banner/crafting/leashed/scan arms now
             // apply to the port stores (`App.banners`, `App.net_stores`).
@@ -1097,9 +1152,10 @@ impl App {
     fn host_crafting_request(
         &mut self,
         server: &net::Server,
+        from: u32,
         req: &CraftingRequest,
     ) -> bool {
-        let Some(updates) = self.consume_crafting_request(req) else {
+        let Some(updates) = self.consume_crafting_request_from(req, from) else {
             return false;
         };
         for item in updates {
@@ -1111,19 +1167,32 @@ impl App {
 
     /// The pure verify+consume half of [`App::host_crafting_request`]: returns
     /// the changed `32` slot records, or `None` when an ingredient is missing.
+    /// The requester is the local player (the click path and the tests).
     pub(crate) fn consume_crafting_request(
         &mut self,
         req: &CraftingRequest,
     ) -> Option<Vec<net::ChestItem>> {
+        self.consume_crafting_request_from(req, self.local_id)
+    }
+
+    /// [`App::consume_crafting_request`] with the requesting player's slot
+    /// (`CanCraftFromChest`'s `whoAmI`, `CraftingRequests.cs:295`).
+    pub(crate) fn consume_crafting_request_from(
+        &mut self,
+        req: &CraftingRequest,
+        from: u32,
+    ) -> Option<Vec<net::ChestItem>> {
         const FAKE_ITEM_ID_OFFSET: i32 = 1_000_000;
-        // `CanCraftFromChest` (`:293-305`): the port has no chest lock / usage
-        // table, so every named chest that still exists qualifies.
+        // `HandleRequest`'s `chests.RemoveAll((chest) => chest == null ||
+        // !CanCraftFromChest(chest, whoAmI))` (`:310`): a locked chest, or one
+        // another player is browsing, never counts as a craft source.
         let chest_ids: Vec<usize> = req
             .chests
             .iter()
             .filter_map(|c| usize::try_from(*c).ok())
             .filter(|i| *i < self.world_chests.len())
             .filter(|i| self.world_chests[*i].tile != crate::chest::removed_tile())
+            .filter(|i| self.can_craft_from_chest(*i, from))
             .collect();
         let requirements: Vec<crate::craft::Requirement> = req
             .items
@@ -1194,6 +1263,33 @@ impl App {
         Some(updates)
     }
 
+    /// `CraftingRequests.CanCraftFromChest` (`:294-306`): a locked chest, or
+    /// one a player other than the requester is browsing
+    /// (`Chest.UsingChest(chest.index) >= 0 && != whoAmI`), is not a source.
+    fn can_craft_from_chest(&self, idx: usize, who: u32) -> bool {
+        let Some(chest) = self.world_chests.get(idx) else {
+            return false;
+        };
+        // `Chest.IsLocked(chest.x, chest.y)` (`Chest.cs:301-313`).
+        if crate::chest::is_locked(&self.world, chest.tile.0, chest.tile.1) {
+            return false;
+        }
+        // `Chest.UsingChest` (`Chest.cs:498-509`) collapses to the local
+        // player's slot (`local_id`) plus every peer's `chest` snapshot.
+        if who != self.local_id
+            && self
+                .player
+                .as_ref()
+                .is_some_and(|p| p.chest == idx as i32)
+        {
+            return false;
+        }
+        !self
+            .remote_players
+            .iter()
+            .any(|(id, p)| *id != who && p.chest == Some(idx as i16))
+    }
+
     /// `BannerSystem.NetBannersModule.WriteFullState` (`BannerSystem.cs:24-30`
     /// + `Save` `:172-186`) — the dense 293-entry kill/claimable arrays the
     /// join bundle sends (`MessageBuffer.cs:866`). R-L7-5.
@@ -1251,6 +1347,40 @@ impl App {
             }),
             player_y: self.player.as_ref().map_or(self.camera.y, |p| p.y),
             day_rate: self.world.day_rate(),
+        }
+    }
+
+    /// `NetAmbienceModule.Deserialize`'s anchor (`:34`): the centre of the
+    /// player the packet names (`VirtualCamera.Center = Player.Center`,
+    /// `Graphics/VirtualCamera.cs:13`). A peer snapshot supplies theirs; the
+    /// local player (or an id with no snapshot) keeps the local centre, which
+    /// is the frame's own reading.
+    pub(crate) fn ambience_anchor(&self, player_id: u8) -> (Vec2, f32) {
+        let id = player_id as u32;
+        if id != self.local_id {
+            if let Some(p) = self.remote_players.get(&id) {
+                return (
+                    Vec2::new(p.x + player::WIDTH * 0.5, p.y + player::HEIGHT * 0.5),
+                    p.y,
+                );
+            }
+        }
+        self.player.as_ref().map_or((self.camera, self.camera.y), |p| {
+            (
+                Vec2::new(p.x + player::WIDTH * 0.5, p.y + player::HEIGHT * 0.5),
+                p.y,
+            )
+        })
+    }
+
+    /// [`App::ambience_ctx`] with the relayed spawn's anchor swapped in —
+    /// `player_center`/`player_y` are the only player-position fields the
+    /// scheduler reads.
+    pub(crate) fn ambience_ctx_at(&self, anchor: (Vec2, f32)) -> AmbienceCtx<'_> {
+        AmbienceCtx {
+            player_center: anchor.0,
+            player_y: anchor.1,
+            ..self.ambience_ctx()
         }
     }
 

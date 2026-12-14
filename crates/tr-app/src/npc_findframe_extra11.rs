@@ -20,16 +20,16 @@
 //!
 //! The per-kind notes (the full table is in ANALYSIS):
 //! * **435 ArmedZombieTwiggy / 436 ArmedZombieCenx** — the
-//!   `case 430..436/591` group (`NPC.cs:70879-70951`), the VERBATIM d49
+//!   `case 430..436/591` group (`NPC.cs:71794-71866`), the VERBATIM d49
 //!   armed-zombie machine (the 7c ONE-group precedent): the ai[2] > 0
 //!   swing ladder rows 3/4/5/6 at the <5/<10/<15 bands breaking BEFORE
 //!   the flip, the grounded ±1 one-sided flips, the air-OR-counter-
 //!   motion row-2 pin, the idle row-0 snap, the |vx| accumulator with
 //!   the <8/<16/<24/<32 bands rows 0/1/2/1 and the >=32 reset-tick
-//!   row-HOLD (`:70947-70950` writes no frame). 591 is d42's.
-//! * **550 DD2Bartender** — the humanoid-group TOWN walk (`:68616` →
-//!   `:68647-69655`): townNPC true (`:16263`, aiStyle 7) so num57 =
-//!   `ExtraFramesCount[550]` = 9 (`NPCID.cs:10464`) — the walk wraps at
+//!   row-HOLD (`:71862-71865` writes no frame). 591 is d42's.
+//! * **550 DD2Bartender** — the humanoid-group TOWN walk (`:69495` →
+//!   `:69422-70571`): townNPC true (`:16303`, aiStyle 7 `:16307`) so num57 =
+//!   `ExtraFramesCount[550]` = 9 (`NPCID.cs:4837`) — the walk wraps at
 //!   25 − 9 = 16 (the e8 SkeletonMerchant precedent); num108 = 6,
 //!   num109 = row 2, idle row 0 (not the 140/489 pair), air row 1 (not
 //!   in the `:69647` pin list). The in-play `ai[0]` poses the town AI
@@ -40,27 +40,27 @@
 //!   `Main.rand` chat-bubble/emote draws, `Main.netMode` and the NPC
 //!   table, none of which this pure frame machine receives (the same
 //!   skip the sibling humanoid-walk modules carry).
-//! * **552-554 the DD2 goblins** — their shared case (`:67452-67492`):
+//! * **552-554 the DD2 goblins** — their shared case (`:68329-68369`):
 //!   the ai[0] > 0 attack ladder rows 10-13 (the ai[1] == 29 reset, the
 //!   ++counter >= 6 step gated on row < 13 — at row 13 the counter
 //!   keeps growing), else the grounded walk: the air-OR-backpedal
 //!   row-8 pin, the idle row-9 snap, the |vx| accumulator with the
 //!   >= 64 reset and the `(int)(counter/8)` row 0-7.
-//! * **555-557 the DD2 bombers** — their shared case (`:67797-67837`):
+//! * **555-557 the DD2 bombers** — their shared case (`:68675-68715`):
 //!   the ai[1] > 0 && ai[0] > 0 attack ladder rows 10-16 (the ai[1] ==
 //!   41 reset, the >= 6 step gated on row < 16), else the walk: air
 //!   row 1, idle row 0, the |vx| >= 64 reset + `(int)(counter/8) + 2`
 //!   row 2-9.
-//! * **558-560 the DD2 wyverns** — their shared case (`:67838-67873`):
-//!   the vx-sign sprite copies, the `ToRotation` aim (`Utils.cs:1655`
-//!   = atan2(vy, vx)) + `(float)Math.PI` when vx < 0 (`:67853` — the
+//! * **558-560 the DD2 wyverns** — their shared case (`:68716-68751`):
+//!   the vx-sign sprite copies, the `ToRotation` aim (`Utils.cs:1721`
+//!   = atan2(vy, vx)) + `(float)Math.PI` when vx < 0 (`:68731` — the
 //!   REAL PI, not the eye group's literal 3.14f), OVERRIDDEN to
-//!   `vx * 0.1` when ai[0] != 2 (`:67855-67858`); the ai[0] == 2 dive
+//!   `vx * 0.1` when ai[0] != 2 (`:68733-68736`); the ai[0] == 2 dive
 //!   row-4 pin (counter UNTOUCHED) else the ++counter >= 6 step over
 //!   rows 0-3 with the >= 4 wrap. Our v1 arm missed the sprite AND
 //!   rotation writes entirely.
 //! * **561-563 the DD2 javelineers** — their shared case
-//!   (`:67756-67796`): the goblin shape with the ai[1] > 0 && ai[0] > 0
+//!   (`:68634-68674`): the goblin shape with the ai[1] > 0 && ai[0] > 0
 //!   attack gate, rows 10-13, the ai[1] == 89 reset.
 //!
 //! Shape: the 13 DD2 kinds ARE our kinds — their npc.rs find_frame arms
@@ -74,7 +74,7 @@
 //! Row convention: the port tracks frame ROW indices, not pixels — the
 //! C#'s `num` (the sheet height / `Main.npcFrameCount[type]`,
 //! `NPC.cs:66694`) cancels out of every comparison. The per-kind row
-//! counts are `Main.npcFrameCount` (`Main.cs:67082`'s 697-entry
+//! counts are `Main.npcFrameCount` (`Main.cs:2047`'s 697-entry
 //! initializer), counted entry-by-entry in
 //! [`FindFrameExtra11Kind::frame_count`] and cross-checked against the
 //! port's own `render/entities.rs::NPC_FRAME_COUNT` table.
@@ -87,51 +87,51 @@
 /// (`ID/NPCID.cs`'s `public const short` rows).
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum FindFrameExtra11Kind {
-    /// `NPCID.ArmedZombieTwiggy` = 435 (`NPCID.cs:11545`) — the
-    /// `case 430..436/591` group (`NPC.cs:70884`), the d49-deferred
+    /// `NPCID.ArmedZombieTwiggy` = 435 (`NPCID.cs:11939`) — the
+    /// `case 430..436/591` group (`NPC.cs:71799`), the d49-deferred
     /// tail.
     ArmedZombieTwiggy,
-    /// `NPCID.ArmedZombieCenx` = 436 (`NPCID.cs:11547`) — the same
-    /// group (`NPC.cs:70885`).
+    /// `NPCID.ArmedZombieCenx` = 436 (`NPCID.cs:11941`) — the same
+    /// group (`NPC.cs:71800`).
     ArmedZombieCenx,
-    /// `NPCID.DD2Bartender` = 550 (`NPCID.cs:11777`, the port's
-    /// `DD2Bartender`) — the humanoid-group town walk (`NPC.cs:68616`).
+    /// `NPCID.DD2Bartender` = 550 (`NPCID.cs:12171`, the port's
+    /// `DD2Bartender`) — the humanoid-group town walk (`NPC.cs:69495`).
     DD2Bartender,
-    /// `NPCID.DD2GoblinT1` = 552 (`NPCID.cs:11781`) — the goblin strip
-    /// (`NPC.cs:67452`).
+    /// `NPCID.DD2GoblinT1` = 552 (`NPCID.cs:12175`) — the goblin strip
+    /// (`NPC.cs:68329`).
     DD2GoblinT1,
-    /// `NPCID.DD2GoblinT2` = 553 (`NPCID.cs:11783`) — the same strip
-    /// (`NPC.cs:67453`).
+    /// `NPCID.DD2GoblinT2` = 553 (`NPCID.cs:12177`) — the same strip
+    /// (`NPC.cs:68330`).
     DD2GoblinT2,
-    /// `NPCID.DD2GoblinT3` = 554 (`NPCID.cs:11785`) — the same strip
-    /// (`NPC.cs:67454`).
+    /// `NPCID.DD2GoblinT3` = 554 (`NPCID.cs:12179`) — the same strip
+    /// (`NPC.cs:68331`).
     DD2GoblinT3,
-    /// `NPCID.DD2GoblinBomberT1` = 555 (`NPCID.cs:11787`) — the bomber
-    /// strip (`NPC.cs:67797`).
+    /// `NPCID.DD2GoblinBomberT1` = 555 (`NPCID.cs:12181`) — the bomber
+    /// strip (`NPC.cs:68675`).
     DD2GoblinBomberT1,
-    /// `NPCID.DD2GoblinBomberT2` = 556 (`NPCID.cs:11789`) — the same
-    /// strip (`NPC.cs:67798`).
+    /// `NPCID.DD2GoblinBomberT2` = 556 (`NPCID.cs:12183`) — the same
+    /// strip (`NPC.cs:68676`).
     DD2GoblinBomberT2,
-    /// `NPCID.DD2GoblinBomberT3` = 557 (`NPCID.cs:11791`) — the same
-    /// strip (`NPC.cs:67799`).
+    /// `NPCID.DD2GoblinBomberT3` = 557 (`NPCID.cs:12185`) — the same
+    /// strip (`NPC.cs:68677`).
     DD2GoblinBomberT3,
-    /// `NPCID.DD2WyvernT1` = 558 (`NPCID.cs:11793`) — the wyvern strip
-    /// (`NPC.cs:67838`).
+    /// `NPCID.DD2WyvernT1` = 558 (`NPCID.cs:12187`) — the wyvern strip
+    /// (`NPC.cs:68716`).
     DD2WyvernT1,
-    /// `NPCID.DD2WyvernT2` = 559 (`NPCID.cs:11795`) — the same strip
-    /// (`NPC.cs:67839`).
+    /// `NPCID.DD2WyvernT2` = 559 (`NPCID.cs:12189`) — the same strip
+    /// (`NPC.cs:68717`).
     DD2WyvernT2,
-    /// `NPCID.DD2WyvernT3` = 560 (`NPCID.cs:11797`) — the same strip
-    /// (`NPC.cs:67840`).
+    /// `NPCID.DD2WyvernT3` = 560 (`NPCID.cs:12191`) — the same strip
+    /// (`NPC.cs:68718`).
     DD2WyvernT3,
-    /// `NPCID.DD2JavelinstT1` = 561 (`NPCID.cs:11799`, the port's
-    /// `DD2JavelinT1`) — the javelineer strip (`NPC.cs:67756`).
+    /// `NPCID.DD2JavelinstT1` = 561 (`NPCID.cs:12193`, the port's
+    /// `DD2JavelinT1`) — the javelineer strip (`NPC.cs:68634`).
     DD2JavelinT1,
-    /// `NPCID.DD2JavelinstT2` = 562 (`NPCID.cs:11801`) — the same
-    /// strip (`NPC.cs:67757`).
+    /// `NPCID.DD2JavelinstT2` = 562 (`NPCID.cs:12195`) — the same
+    /// strip (`NPC.cs:68635`).
     DD2JavelinT2,
-    /// `NPCID.DD2JavelinstT3` = 563 (`NPCID.cs:11803`) — the same
-    /// strip (`NPC.cs:67758`).
+    /// `NPCID.DD2JavelinstT3` = 563 (`NPCID.cs:12197`) — the same
+    /// strip (`NPC.cs:68636`).
     DD2JavelinT3,
 }
 
@@ -157,20 +157,20 @@ impl FindFrameExtra11Kind {
         }
     }
 
-    /// `Main.npcFrameCount[type]` (`Main.cs:67082`'s initializer,
-    /// entry `type` on line `67084 + type/10`, slot `type % 10`) —
+    /// `Main.npcFrameCount[type]` (`Main.cs:2047`'s initializer,
+    /// entry `type` on line `2049 + type/10`, slot `type % 10`) —
     /// cross-checked against `render/entities.rs::NPC_FRAME_COUNT`.
     pub fn frame_count(self) -> u32 {
         match self {
-            // Main.cs:67127 (430-439): slots 5/6 — the 7-row armed
+            // Main.cs:2092 (430-439): slots 5/6 — the 7-row armed
             // zombie sheet (the d49 430-434 count).
             Self::ArmedZombieTwiggy | Self::ArmedZombieCenx => 7,
-            // Main.cs:67139 (550-559): slots 0/2/3/4/5/6/7/8/9.
+            // Main.cs:2104 (550-559): slots 0/2/3/4/5/6/7/8/9.
             Self::DD2Bartender => 25,
             Self::DD2GoblinT1 | Self::DD2GoblinT2 | Self::DD2GoblinT3 => 14,
             Self::DD2GoblinBomberT1 | Self::DD2GoblinBomberT2 | Self::DD2GoblinBomberT3 => 17,
             Self::DD2WyvernT1 | Self::DD2WyvernT2 | Self::DD2WyvernT3 => 5,
-            // Main.cs:67140 (560-569): slots 1/2/3.
+            // Main.cs:2105 (560-569): slots 1/2/3.
             Self::DD2JavelinT1 | Self::DD2JavelinT2 | Self::DD2JavelinT3 => 14,
         }
     }
@@ -239,7 +239,7 @@ pub struct FrameInput {
     /// the bombers' 41, the javelineers' 89).
     pub ai1: f32,
     /// `NPC.ai[2]` — the armed zombies' swing band (`> 0` rides rows
-    /// 3-6 at the <5/<10/<15 ladder, `NPC.cs:70887-70905`).
+    /// 3-6 at the <5/<10/<15 ladder, `NPC.cs:71802-71821`).
     pub ai2: f32,
 }
 
@@ -254,19 +254,19 @@ impl Default for FrameInput {
 pub fn find_frame_extra11(kind: FindFrameExtra11Kind, s: &mut FrameState, i: &FrameInput) {
     match kind {
         // `case 435`/`case 436` in the `case 430..436/591` group
-        // (`NPC.cs:70884-70885` → `:70879-70951`, the VERBATIM d49
+        // (`NPC.cs:71799-71800` → `:71794-71866`, the VERBATIM d49
         // armed-zombie machine — the 7c ONE-group precedent; d49's
         // high2 owns 430-434, 591 is d42's): the ai[2] > 0 swing
-        // ladder (`:70887-70905`) picks rows 3/4/5/6 at the <5/<10/<15
+        // ladder (`:71802-71821`) picks rows 3/4/5/6 at the <5/<10/<15
         // bands and BREAKS before any flip; the grounded one-sided ±1
-        // flips (`:70907-70917`); the air-OR-counter-motion row-2 pin
-        // (`:70918-70923`); the idle row-0 snap (`:70924-70929`); the
-        // |vx| accumulator (`:70930`) with the <8/<16/<24/<32 bands
-        // rows 0/1/2/1 (`:70931-70946`) and the >=32 tail zeroes the
-        // counter WITHOUT writing the row (`:70947-70950` — the
+        // flips (`:71822-71832`); the air-OR-counter-motion row-2 pin
+        // (`:71833-71838`); the idle row-0 snap (`:71839-71844`); the
+        // |vx| accumulator (`:71845`) with the <8/<16/<24/<32 bands
+        // rows 0/1/2/1 (`:71846-71861`) and the >=32 tail zeroes the
+        // counter WITHOUT writing the row (`:71862-71865` — the
         // reset-tick row-HOLD quirk).
         FindFrameExtra11Kind::ArmedZombieTwiggy | FindFrameExtra11Kind::ArmedZombieCenx => {
-            // `:70887-70905`.
+            // `:71802-71821`.
             if i.ai2 > 0.0 {
                 s.row = if i.ai2 < 5.0 {
                     3
@@ -279,7 +279,7 @@ pub fn find_frame_extra11(kind: FindFrameExtra11Kind, s: &mut FrameState, i: &Fr
                 };
                 return;
             }
-            // `:70907-70917`.
+            // `:71822-71832`.
             if i.vy == 0.0 {
                 if i.direction == 1 {
                     s.sprite_dir = 1;
@@ -288,7 +288,7 @@ pub fn find_frame_extra11(kind: FindFrameExtra11Kind, s: &mut FrameState, i: &Fr
                     s.sprite_dir = -1;
                 }
             }
-            // `:70918-70923`.
+            // `:71833-71838`.
             if i.vy != 0.0
                 || (i.direction == -1 && i.vx > 0.0)
                 || (i.direction == 1 && i.vx < 0.0)
@@ -297,13 +297,13 @@ pub fn find_frame_extra11(kind: FindFrameExtra11Kind, s: &mut FrameState, i: &Fr
                 s.row = 2;
                 return;
             }
-            // `:70924-70929`.
+            // `:71839-71844`.
             if i.vx == 0.0 {
                 s.counter = 0.0;
                 s.row = 0;
                 return;
             }
-            // `:70930-70950`.
+            // `:71845-71865`.
             s.counter += i.vx.abs();
             if s.counter < 8.0 {
                 s.row = 0;
@@ -314,16 +314,16 @@ pub fn find_frame_extra11(kind: FindFrameExtra11Kind, s: &mut FrameState, i: &Fr
             } else if s.counter < 32.0 {
                 s.row = 1;
             } else {
-                // `:70949` — the row is NOT written here.
+                // `:71864` — the row is NOT written here.
                 s.counter = 0.0;
             }
         }
-        // `case 550` in the humanoid-group case list (`NPC.cs:68616`)
-        // → the shared TOWN walk (`:68647-69655`). The bartender IS
-        // townNPC (`:16263`, aiStyle 7) so num57 =
-        // `ExtraFramesCount[550]` = 9 (`NPCID.cs:10464`) and the walk
+        // `case 550` in the humanoid-group case list (`NPC.cs:69495`)
+        // → the shared TOWN walk (`:69422-70571`). The bartender IS
+        // townNPC (`:16303`, aiStyle 7 `:16307`) so num57 =
+        // `ExtraFramesCount[550]` = 9 (`NPCID.cs:4837`) and the walk
         // wraps at 25 − 9 = 16 (rows 2..15 — the e8 SkeletonMerchant
-        // precedent). Not a town slime (`NPCID.cs:10119`'s set =
+        // precedent). Not a town slime (`NPCID.cs:4448`'s set =
         // 670/678-684 — num108 = 6, num109 = row 2), not the 140/489
         // idle-row-1 pair (idle snaps row 0), NOT in the `:69647` air
         // pin list (the air holds row 1). The in-play ai[0] poses (sit
@@ -424,21 +424,21 @@ pub fn find_frame_extra11(kind: FindFrameExtra11Kind, s: &mut FrameState, i: &Fr
                 s.row = 1;
             }
         }
-        // `case 552`/`case 553`/`case 554` (`NPC.cs:67452-67454` →
-        // `:67455-67492`): the ai[0] > 0 attack ladder
-        // (`:67455-67469`): the UNCONDITIONAL sprite copy, the row
+        // `case 552`/`case 553`/`case 554` (`NPC.cs:68329-68331` →
+        // `:68332-68369`): the ai[0] > 0 attack ladder
+        // (`:68332-68346`): the UNCONDITIONAL sprite copy, the row
         // outside 10..13 OR ai[1] == 29 resets to row 10 + counter 0,
         // the ++counter >= 6 step gated on row < 13 (at row 13 the
         // counter keeps growing — the C# writes no reset there); else
-        // the grounded walk: the vy == 0 sprite copy (`:67470-67473`),
-        // the air-OR-backpedal row-8 pin (`:67474-67479`), the idle
-        // row-9 snap (`:67480-67485`), the |vx| accumulator with the
-        // >= 64 (or negative) reset (`:67486-67490`) and the
-        // `(int)(counter/8)` row (`:67491`) over rows 0-7.
+        // the grounded walk: the vy == 0 sprite copy (`:68347-68350`),
+        // the air-OR-backpedal row-8 pin (`:68351-68356`), the idle
+        // row-9 snap (`:68357-68362`), the |vx| accumulator with the
+        // >= 64 (or negative) reset (`:68363-68367`) and the
+        // `(int)(counter/8)` row (`:68368`) over rows 0-7.
         FindFrameExtra11Kind::DD2GoblinT1
         | FindFrameExtra11Kind::DD2GoblinT2
         | FindFrameExtra11Kind::DD2GoblinT3 => {
-            // `:67455-67469`.
+            // `:68332-68346`.
             if i.ai0 > 0.0 {
                 s.sprite_dir = i.direction;
                 if s.row < 10 || s.row > 13 || i.ai1 == 29.0 {
@@ -452,11 +452,11 @@ pub fn find_frame_extra11(kind: FindFrameExtra11Kind, s: &mut FrameState, i: &Fr
                 }
                 return;
             }
-            // `:67470-67473`.
+            // `:68347-68350`.
             if i.vy == 0.0 {
                 s.sprite_dir = i.direction;
             }
-            // `:67474-67479`.
+            // `:68351-68356`.
             if i.vy != 0.0
                 || (i.direction == -1 && i.vx > 0.0)
                 || (i.direction == 1 && i.vx < 0.0)
@@ -465,34 +465,34 @@ pub fn find_frame_extra11(kind: FindFrameExtra11Kind, s: &mut FrameState, i: &Fr
                 s.row = 8;
                 return;
             }
-            // `:67480-67485`.
+            // `:68357-68362`.
             if i.vx == 0.0 {
                 s.counter = 0.0;
                 s.row = 9;
                 return;
             }
-            // `:67486-67491`.
+            // `:68363-68368`.
             s.counter += i.vx.abs();
             if s.counter >= 64.0 || s.counter < 0.0 {
                 s.counter = 0.0;
             }
             s.row = (s.counter / 8.0) as i32 as u32;
         }
-        // `case 555`/`case 556`/`case 557` (`NPC.cs:67797-67799` →
-        // `:67800-67837`): the ai[1] > 0 && ai[0] > 0 attack ladder
-        // (`:67800-67814`): the UNCONDITIONAL sprite copy, the row
+        // `case 555`/`case 556`/`case 557` (`NPC.cs:68675-68677` →
+        // `:68678-68715`): the ai[1] > 0 && ai[0] > 0 attack ladder
+        // (`:68678-68692`): the UNCONDITIONAL sprite copy, the row
         // outside 10..16 OR ai[1] == 41 resets to row 10 + counter 0,
         // the ++counter >= 6 step gated on row < 16 (at row 16 the
         // counter keeps growing); else the walk: the vy == 0 sprite
-        // copy (`:67815-67818`), the air-OR-backpedal row-1 pin
-        // (`:67819-67824`), the idle row-0 snap (`:67825-67830`), the
+        // copy (`:68693-68696`), the air-OR-backpedal row-1 pin
+        // (`:68697-68702`), the idle row-0 snap (`:68703-68708`), the
         // |vx| accumulator with the >= 64 (or negative) reset
-        // (`:67831-67835`) and the `(int)(counter/8) + 2` row
-        // (`:67836`) over rows 2-9.
+        // (`:68709-68713`) and the `(int)(counter/8) + 2` row
+        // (`:68714`) over rows 2-9.
         FindFrameExtra11Kind::DD2GoblinBomberT1
         | FindFrameExtra11Kind::DD2GoblinBomberT2
         | FindFrameExtra11Kind::DD2GoblinBomberT3 => {
-            // `:67800-67814`.
+            // `:68678-68692`.
             if i.ai1 > 0.0 && i.ai0 > 0.0 {
                 s.sprite_dir = i.direction;
                 if s.row < 10 || s.row > 16 || i.ai1 == 41.0 {
@@ -506,11 +506,11 @@ pub fn find_frame_extra11(kind: FindFrameExtra11Kind, s: &mut FrameState, i: &Fr
                 }
                 return;
             }
-            // `:67815-67818`.
+            // `:68693-68696`.
             if i.vy == 0.0 {
                 s.sprite_dir = i.direction;
             }
-            // `:67819-67824`.
+            // `:68697-68702`.
             if i.vy != 0.0
                 || (i.direction == -1 && i.vx > 0.0)
                 || (i.direction == 1 && i.vx < 0.0)
@@ -519,52 +519,52 @@ pub fn find_frame_extra11(kind: FindFrameExtra11Kind, s: &mut FrameState, i: &Fr
                 s.row = 1;
                 return;
             }
-            // `:67825-67830`.
+            // `:68703-68708`.
             if i.vx == 0.0 {
                 s.counter = 0.0;
                 s.row = 0;
                 return;
             }
-            // `:67831-67836`.
+            // `:68709-68714`.
             s.counter += i.vx.abs();
             if s.counter >= 64.0 || s.counter < 0.0 {
                 s.counter = 0.0;
             }
             s.row = (s.counter / 8.0) as i32 as u32 + 2;
         }
-        // `case 558`/`case 559`/`case 560` (`NPC.cs:67838-67840` →
-        // `:67841-67873`): the vx-sign sprite copies
-        // (`:67842-67849`), the `ToRotation` aim (`Utils.cs:1655` =
-        // atan2(vy, vx)) + `(float)Math.PI` when vx < 0 (`:67850-67854`
+        // `case 558`/`case 559`/`case 560` (`NPC.cs:68716-68718` →
+        // `:68719-68751`): the vx-sign sprite copies
+        // (`:68720-68727`), the `ToRotation` aim (`Utils.cs:1721` =
+        // atan2(vy, vx)) + `(float)Math.PI` when vx < 0 (`:68728-68732`
         // — the REAL PI, not the eye group's literal 3.14f),
-        // OVERRIDDEN to `vx * 0.1` when ai[0] != 2 (`:67855-67858`);
-        // the rotation write EVERY tick (`:67859`); the ai[0] == 2
-        // dive row-4 pin with the counter UNTOUCHED (`:67860-67863`)
+        // OVERRIDDEN to `vx * 0.1` when ai[0] != 2 (`:68733-68736`);
+        // the rotation write EVERY tick (`:68737`); the ai[0] == 2
+        // dive row-4 pin with the counter UNTOUCHED (`:68738-68741`)
         // else the ++counter >= 6 step over rows 0-3 with the >= 4
-        // wrap (`:67864-67872`). Our v1 arm missed the sprite AND
+        // wrap (`:68742-68750`). Our v1 arm missed the sprite AND
         // rotation writes entirely.
         FindFrameExtra11Kind::DD2WyvernT1
         | FindFrameExtra11Kind::DD2WyvernT2
         | FindFrameExtra11Kind::DD2WyvernT3 => {
-            // `:67842-67849`.
+            // `:68720-68727`.
             if i.vx > 0.0 {
                 s.sprite_dir = 1;
             }
             if i.vx < 0.0 {
                 s.sprite_dir = -1;
             }
-            // `:67850-67854` — ToRotation + PI when moving left.
+            // `:68728-68732` — ToRotation + PI when moving left.
             let mut aim = i.vy.atan2(i.vx);
             if i.vx < 0.0 {
                 aim += std::f32::consts::PI;
             }
-            // `:67855-67858` — the non-dive override.
+            // `:68733-68736` — the non-dive override.
             if i.ai0 != 2.0 {
                 aim = i.vx * 0.1;
             }
-            // `:67859`.
+            // `:68737`.
             s.rotation = aim;
-            // `:67860-67872`.
+            // `:68738-68750`.
             if i.ai0 == 2.0 {
                 s.row = 4;
             } else {
@@ -578,21 +578,21 @@ pub fn find_frame_extra11(kind: FindFrameExtra11Kind, s: &mut FrameState, i: &Fr
                 }
             }
         }
-        // `case 561`/`case 562`/`case 563` (`NPC.cs:67756-67758` →
-        // `:67759-67796`): the goblin shape with the ai[1] > 0 &&
-        // ai[0] > 0 attack gate (`:67759-67773`): the UNCONDITIONAL
+        // `case 561`/`case 562`/`case 563` (`NPC.cs:68634-68636` →
+        // `:68637-68674`): the goblin shape with the ai[1] > 0 &&
+        // ai[0] > 0 attack gate (`:68637-68651`): the UNCONDITIONAL
         // sprite copy, the row outside 10..13 OR ai[1] == 89 resets to
         // row 10 + counter 0, the ++counter >= 6 step gated on row < 13
         // (the row-13 counter-keep-growing quirk); else the walk: the
-        // vy == 0 sprite copy (`:67774-67777`), the air-OR-backpedal
-        // row-8 pin (`:67778-67783`), the idle row-9 snap
-        // (`:67784-67789`), the |vx| accumulator with the >= 64 (or
-        // negative) reset (`:67790-67794`) and the `(int)(counter/8)`
-        // row (`:67795`) over rows 0-7.
+        // vy == 0 sprite copy (`:68652-68655`), the air-OR-backpedal
+        // row-8 pin (`:68656-68661`), the idle row-9 snap
+        // (`:68662-68667`), the |vx| accumulator with the >= 64 (or
+        // negative) reset (`:68668-68672`) and the `(int)(counter/8)`
+        // row (`:68673`) over rows 0-7.
         FindFrameExtra11Kind::DD2JavelinT1
         | FindFrameExtra11Kind::DD2JavelinT2
         | FindFrameExtra11Kind::DD2JavelinT3 => {
-            // `:67759-67773`.
+            // `:68637-68651`.
             if i.ai1 > 0.0 && i.ai0 > 0.0 {
                 s.sprite_dir = i.direction;
                 if s.row < 10 || s.row > 13 || i.ai1 == 89.0 {
@@ -606,11 +606,11 @@ pub fn find_frame_extra11(kind: FindFrameExtra11Kind, s: &mut FrameState, i: &Fr
                 }
                 return;
             }
-            // `:67774-67777`.
+            // `:68652-68655`.
             if i.vy == 0.0 {
                 s.sprite_dir = i.direction;
             }
-            // `:67778-67783`.
+            // `:68656-68661`.
             if i.vy != 0.0
                 || (i.direction == -1 && i.vx > 0.0)
                 || (i.direction == 1 && i.vx < 0.0)
@@ -619,13 +619,13 @@ pub fn find_frame_extra11(kind: FindFrameExtra11Kind, s: &mut FrameState, i: &Fr
                 s.row = 8;
                 return;
             }
-            // `:67784-67789`.
+            // `:68662-68667`.
             if i.vx == 0.0 {
                 s.counter = 0.0;
                 s.row = 9;
                 return;
             }
-            // `:67790-67795`.
+            // `:68668-68673`.
             s.counter += i.vx.abs();
             if s.counter >= 64.0 || s.counter < 0.0 {
                 s.counter = 0.0;
@@ -654,7 +654,7 @@ mod tests {
     }
 
     /// The frame-count table agrees with the port's verbatim
-    /// `NPC_FRAME_COUNT` (`Main.cs:67082` initializer cross-check).
+    /// `NPC_FRAME_COUNT` (`Main.cs:2047` initializer cross-check).
     #[test]
     fn f27s11_frame_counts_match_the_port_table() {
         let table = crate::render::entities::NPC_FRAME_COUNT;

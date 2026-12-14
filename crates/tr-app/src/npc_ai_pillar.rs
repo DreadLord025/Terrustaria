@@ -22,8 +22,9 @@
 //!
 //! **SolarGoop 519** (`NPCID.cs:11715`): the audit's port-spec guessed an
 //! "aiStyle-3 fighter row" — WRONG. `SetDefaults` case 519
-//! (`NPC.cs:15409-15423`) is **aiStyle 99** (26×26, dmg 120, def 0,
-//! lifeMax 1, noGravity, noTileCollide, no hit/death sound, kbResist 0);
+//! (`NPC.cs:15449-15463`) is **aiStyle 99** (26×26, dmg 120, def 0,
+//! lifeMax 1, noGravity, tile-colliding (`noTileCollide = false`), no
+//! hit/death sound, kbResist 0);
 //! the style-99 arm (`NPC.cs:39927-39990`) is the goop's whole machine:
 //! the landing latch (`vy == 0 && ai[0] == 0` → `ai[0] = 1`, `:39929-39935`),
 //! the 5-tick pinned dissolve (`position = oldPosition`, `HitEffect(0,9999)`
@@ -59,15 +60,15 @@
 //! | ground hover Down(10)/Down(20)/Down(30) | `:39132-39153` | PORTED (`find_down_solid`, `Conditions.IsSolid`) |
 //! | edge clamps incl. the `maxTilesX*16` Y-axis quirk + surface floor | `:39154-39189` | PORTED (quirk copied, not "fixed") |
 //! | 517 Solar arm → SolarGoop 519 spawn | `:39347-39382` | PORTED FULLY (the one complete spawn arm) |
-//! | 493 Stardust arm → `SpawnStardustMark_StardustTower` | `:39196-39224`, `:43821-43907` | DEFERRED body; W4-e2 ambient dust 39200/39209 armed + ai[1] cooldown kept |
+//! | 493 Stardust arm → `SpawnStardustMark_StardustTower` | `:39196-39224`, `NPC.cs:44315-44401` | PORTED (`stardust_mark_tree`, called at `:823`); ambient dust 39200/39209 + ai[1] cooldown |
 //! | 507 Nebula arm (dust only — no attack in C# either) | `:39226-39247` | W4-e2 ambient dust 39230/39239 armed; nothing else exists to port |
-//! | 422 Vortex arms (3240-px no-LOS + 1080-px window pick) | `:39249-39345` | DEFERRED bodies; W4-e2 ambient dust 39253/39262 armed + ai[1] cooldown kept |
+//! | 422 Vortex arms (3240-px no-LOS + 1080-px window pick) | `:39249-39345` | PORTED (`vortex_attack_arms`, called at `:841`); ambient dust 39253/39262 + ai[1] cooldown |
 //! | 629 shield-chip loop (spawn sites + −1 spend) | `:79279-79320`, `Projectile.cs:72944-72979` | SEAMS ONLY (`bolt_host_pillar`, `bolt_shield_spend`) — R72 wires |
 //! | death → apocalypse chain | `:79321-79345` | already FAITHFUL (`world_sim/npcs.rs:3360-3406`) — untouched |
 //!
-//! Deferred-arm exact ranges for the wiring wave:
+//! Attack-arm exact ranges (all four armed):
 //! * **Stardust mark tree** `SpawnStardustMark_StardustTower`
-//!   (`NPC.cs:43821-43907`): the count-gated candidate list [405 if
+//!   (`NPC.cs:44315-44401`): the count-gated candidate list [405 if
 //!   `CountNPCS(405)+CountNPCS(406) < 2`, 402 if `CountNPCS(402) < 2`, 407
 //!   if `CountNPCS(407) < 1`], `SelectRandom` pick, `ai[1] = 30*Next(5,16)`,
 //!   `Next(3,6)` depth + `Next(0,4)` split budget, the BFS over `list2`
@@ -76,11 +77,12 @@
 //!   floats, the 540 marks with `ai0 = -depth*10, ai1 = 0.5+NextFloat*0.5`,
 //!   the LAST mark's `localAI[0] = carried kind`, the empty-list
 //!   `ai[1] = 30` fallback. The port's `wants_stardust_mark`
-//!   (`npc.rs:1425`) is the WORM's mark (`:43909+`), a different fn.
+//!   (`npc.rs:1425`) is the WORM's mark (`NPC.cs:44403+`), a different fn.
 //! * **Vortex 3240-px arm** (`:39275-39300`): `ai[1] = 60 + Next(120)`,
 //!   count gate `CountNPCS(428)+CountNPCS(427)+CountNPCS(426) < 14`, the
 //!   player-top tile up-scan (≤10 rows, stop at solid or Y≤10), 579 at
-//!   `(X*16+8, Y*16+24)` when the gate holds else 578 at `+17` with ai1=1.
+//!   `(X*16+8, Y*16+24)` when the gate holds else 578 at `+17` with
+//!   KnockBack 1 (ai1 stays 0, `NPC.cs:39723`).
 //! * **Vortex 1080-px arm** (`:39301-39345`): `ai[1] = 420 + Next(360)`,
 //!   count gate `CountNPCS(427)+3*CountNPCS(426)+CountNPCS(428) < 20`, the
 //!   100-try `Next(playerTile±20)` X-then-Y window pick with the 3-tile
@@ -118,9 +120,10 @@
 //! case-3 pitch draw rides the audio drain's attenuation gate, the
 //! `NpcSoundCue::NpcHit` seam) and the 241 tail (39052, `:39050-39056` —
 //! the ambient body shape WITHOUT the 0.8 outer factor and at 4π/3).
-//! STILL deferred (their draws stay skipped with the bodies): the
-//! 493/422 attack bodies' rearm/window/BFS draws until the wiring wave
-//! ports them.
+//! All four arms are armed: the 493/422 attack bodies' rearm/window/BFS
+//! draws ride `stardust_mark_tree` (`:916-1019`, called from the 493 arm
+//! at `:823`) and `vortex_attack_arms` (`:1025-1163`, called from the 422
+//! arm at `:841`) on the same stream.
 //!
 //! # Faithful quirks kept (do not "fix")
 //!
@@ -295,14 +298,21 @@ pub struct SolarGoopSpawn {
 }
 
 /// The Vortex attack spawn (`NPC.cs:39294`/`:39298`): the ritual marker
-/// 579 (`ai1 = 0`) or the window marker 578 (`ai1 = 1`), at the C#'
-/// `NewProjectile` point with zero velocity.
+/// 579 or the window marker 578, at the C# `NewProjectile` point with zero
+/// velocity. Both carry `ai1 = 0`: the `1f` in the 578 call is the
+/// **KnockBack** argument (`NPC.cs:39723`, Damage 0), not ai1 — it rides
+/// `knock_back` here (the 579's KnockBack is 0, `:39719`).
 #[derive(Clone, Copy, Debug)]
 pub struct VortexShotSpawn {
     pub kind: u16,
     pub x: f32,
     pub y: f32,
+    /// `Projectile.NewProjectile`'s `ai1` — 0 for both markers (the 578's
+    /// aiStyle-108 burst opens on `ai[1] == 1`, which vanilla never sets).
     pub ai1: f32,
+    /// `Projectile.NewProjectile`'s `KnockBack`: 1.0 for the 578
+    /// (`NPC.cs:39723`), 0.0 for the 579 (`:39719`).
+    pub knock_back: f32,
 }
 
 /// One Stardust mark 540 (`NPC.cs:43887`): position + launch velocity +
@@ -376,10 +386,13 @@ pub struct PillarEffects {
     /// (`:39047`): (position.x, position.y, style). The SelectRandom
     /// pick's ONE `Next(2)` draw (`Utils.cs:2459-2462`,
     /// `choices[Next(len)]` → 1 or 18) rides the machine's stream at the
-    /// C# call position (AFTER the iteration's 6 dusts); the case-3
-    /// pitch draw rides the audio drain (`NpcSoundCue::NpcHit(style)`,
-    /// the S1-E-21g queue convention — attenuation-gated before the
-    /// draw). Up to 3 per tick, in outer-loop order.
+    /// C# call position (AFTER the iteration's 6 dusts). Up to 3 per tick,
+    /// in outer-loop order.
+    ///
+    /// DRAINED by `npc.rs::ai_094_pillar_family`: each row becomes an
+    /// `NpcSoundRequest { cue: NpcSoundCue::NpcHit(style), .. }` and
+    /// `audio.rs::play_npc_hit_int` has its `18 => "NPC_Hit_18"` row, so the
+    /// case-3 pitch draw rides the drain's stream (a19-audio-npc-hit-death-2).
     pub dissolve_burst_sounds: Vec<(f32, f32, i32)>,
 }
 
@@ -562,12 +575,14 @@ pub fn pillar_ai_step(
                 );
                 // position = Center + UnitY.RotatedByRandom(4π/3) *
                 // (width·1.5, height·1.1) · 0.8 · (0.8 + NextFloat·0.2).
+                // C# (:39433) is left-associative, so the two scalar
+                // factors round SEPARATELY (no pre-folded k).
                 let (rx, ry) = rotated_unit_y_random(rng, 4.188790321350098);
-                let k = 0.8 * (0.8 + rng.next_float() * 0.2);
+                let s = 0.8 + rng.next_float() * 0.2;
                 let d = dust.slot_mut(idx);
                 d.position = Vec2::new(
-                    dcx + rx * (dw * 1.5) * k,
-                    dcy + ry * (dh * 1.1) * k,
+                    dcx + rx * (dw * 1.5) * 0.8 * s,
+                    dcy + ry * (dh * 1.1) * 0.8 * s,
                 );
                 d.velocity.x = 0.0;
                 d.velocity.y =
@@ -892,10 +907,10 @@ fn pillar_solid_tile(world: &World, x: i32, y: i32) -> bool {
         && t.slope() == 0
 }
 
-/// `NPC.SpawnStardustMark_StardustTower` (`NPC.cs:43821-43907`): the
+/// `NPC.SpawnStardustMark_StardustTower` (`NPC.cs:44315-44401`): the
 /// count-gated candidate list, the `SelectRandom` kind pick, the BFS mark
 /// tree and the 540 spawn list (the LAST mark carries the picked kind in
-/// `localAI[0]`, `:43901`). `Main.rand` draws are in the C# order (see the
+/// `localAI[0]`, `:44395`). `Main.rand` draws are in the C# order (see the
 /// module census).
 fn stardust_mark_tree(
     npc: &mut Npc,
@@ -1042,20 +1057,23 @@ fn vortex_attack_arms(
         }
         if ritual {
             // `:39294` — the 579 ritual marker at `(X*16+8, Y*16+24)`,
-            // `ai1 = 0`.
+            // `ai1 = 0`, KnockBack 0 (`NPC.cs:39719`).
             fx.vortex_shot = Some(VortexShotSpawn {
                 kind: 579,
                 x: point_x as f32 * 16.0 + 8.0,
                 y: point_y as f32 * 16.0 + 24.0,
                 ai1: 0.0,
+                knock_back: 0.0,
             });
         } else {
-            // `:39298` — the 578 lightning at `+17`, `ai1 = 1`.
+            // `:39298` — the 578 lightning at `+17`; the C#'s `1f` is the
+            // KNOCKBACK, not ai1 (`NPC.cs:39723`), so `ai1` stays 0.
             fx.vortex_shot = Some(VortexShotSpawn {
                 kind: 578,
                 x: point_x as f32 * 16.0 + 8.0,
                 y: point_y as f32 * 16.0 + 17.0,
-                ai1: 1.0,
+                ai1: 0.0,
+                knock_back: 1.0,
             });
         }
     }
@@ -1135,6 +1153,7 @@ fn vortex_attack_arms(
                     x: x as f32 * 16.0 + 8.0,
                     y: y as f32 * 16.0 + 8.0,
                     ai1: 0.0,
+                    knock_back: 0.0,
                 });
                 done = true;
             }
@@ -1924,6 +1943,7 @@ mod tests {
         let shot = fx.vortex_shot.expect("the ritual marker");
         assert_eq!(shot.kind, 579, "the count gate passed → 579");
         assert_eq!(shot.ai1, 0.0);
+        assert_eq!(shot.knock_back, 0.0, "the 579's NewProjectile KnockBack");
         assert!(n.ai[1] >= 60.0, "60 + Next(120)");
         // The count gate fails at 14 hornets → the 578 lightning branch.
         let mut n2 = tower(NpcKind::VortexTower, 1000.0, 1000.0);
@@ -1936,6 +1956,185 @@ mod tests {
         vortex_attack_arms(&mut n2, &w, &p, &mut rng, full, &mut fx2);
         let shot = fx2.vortex_shot.expect("the lightning marker");
         assert_eq!(shot.kind, 578);
-        assert_eq!(shot.ai1, 1.0);
+        // The C#'s `1f` is the KnockBack, not ai1 (`NPC.cs:39723`): the
+        // 578's ai1 is 0 like the 579's.
+        assert_eq!(shot.ai1, 0.0);
+        assert_eq!(shot.knock_back, 1.0);
+    }
+
+    /// a04-s035-1 — the Vortex 1080-px window arm (`NPC.cs:39726-39770`):
+    /// with clear LOS (the 3240-px arm's `!CanHitLine` gate fails) inside
+    /// 1080 px, the arm rearms `ai[1] = 420 + Next(360)` and scans the
+    /// 100-try `Next(point8 ± 20)` X-then-Y window, rejecting a candidate
+    /// inside BOTH the 8-tile player box and the 3-tile tower box; the
+    /// accepted air tile spawns the 579 at `(x*16+8, y*16+8)` with
+    /// `ai1 = 0`. The mirror replays the rearm draw + the two draws per
+    /// try through the same bounds and compares the whole stream and the
+    /// chosen tile.
+    #[test]
+    fn a04_s035_1_the_vortex_window_arm_scans_the_100_try_window_in_csharp_order() {
+        let w = air_world();
+        let mut n = tower(NpcKind::VortexTower, 1000.0, 1000.0);
+        n.ai[1] = 0.0;
+        let mut p = Player::spawn(&w);
+        p.x = 1900.0;
+        p.y = 1080.0;
+        let mut rng = UnifiedRandom::new(11);
+        let mut fx = PillarEffects::default();
+        vortex_attack_arms(&mut n, &w, &p, &mut rng, PillarRoster::default(), &mut fx);
+        // The clear-LOS tower did not take the 3240-px arm: the window
+        // rearm `420 + Next(360)` (`:39728`).
+        assert!(
+            (420.0..780.0).contains(&n.ai[1]),
+            "420 + Next(360): {}",
+            n.ai[1]
+        );
+        let shot = fx.vortex_shot.expect("the window 579");
+        assert_eq!(shot.kind, 579);
+        assert_eq!(shot.ai1, 0.0);
+        assert_eq!(shot.knock_back, 0.0);
+        // The window's constants: the tower/player tile centres (`:39729`/
+        // `:39730`), the ±20 scan radius, the 3-tile tower and 8-tile
+        // player exclusion boxes (`:39732-39735`).
+        let (ccx, ccy) = n.center();
+        let (pcx, pcy) = p.center();
+        let (p7x, p7y) = ((ccx / 16.0) as i32, (ccy / 16.0) as i32);
+        let (p8x, p8y) = ((pcx / 16.0) as i32, (pcy / 16.0) as i32);
+        let mut mirror = UnifiedRandom::new(11);
+        mirror.next_range(0, 360); // the `ai[1]` rearm draw
+        let mut chosen = None;
+        let mut tries = 0;
+        while chosen.is_none() && tries < 100 {
+            tries += 1;
+            // `:39745-39746` — X then Y, `Next(point8 - 20, point8 + 20 + 1)`.
+            let x = mirror.next_range(p8x - 20, p8x + 21);
+            let y = mirror.next_range(p8y - 20, p8y + 21);
+            let outside_player = y < p8y - 8 || y > p8y + 8 || x < p8x - 8 || x > p8x + 8;
+            let outside_tower = y < p7y - 3 || y > p7y + 3 || x < p7x - 3 || x > p7x + 3;
+            if outside_player && outside_tower {
+                chosen = Some((x, y));
+            }
+        }
+        assert_eq!(rng, mirror, "the window arm's rearm + per-try draws");
+        let (x, y) = chosen.expect("a candidate outside both exclusion boxes");
+        assert_eq!(shot.x, x as f32 * 16.0 + 8.0);
+        assert_eq!(shot.y, y as f32 * 16.0 + 8.0);
+        // The scan stayed inside the ±20 window and cleared the player box.
+        assert!((x - p8x).abs() <= 20 && (y - p8y).abs() <= 20);
+        assert!((x - p8x).abs() > 8 || (y - p8y).abs() > 8);
+        // The count gate (`427 + 3*426 + 428 < 20`, `:39726`) closed: no
+        // draw at all (the rearm is behind the gate).
+        let mut n2 = tower(NpcKind::VortexTower, 1000.0, 1000.0);
+        n2.ai[1] = 0.0;
+        let mut rng2 = UnifiedRandom::new(11);
+        let mut untouched = UnifiedRandom::new(11);
+        let mut fx2 = PillarEffects::default();
+        let full = PillarRoster {
+            vortex_hornet: 20,
+            ..PillarRoster::default()
+        };
+        vortex_attack_arms(&mut n2, &w, &p, &mut rng2, full, &mut fx2);
+        assert!(fx2.vortex_shot.is_none());
+        assert_eq!(rng2, untouched, "the closed count gate draws nothing");
+    }
+
+    /// a04-s035-4 — the Stardust mark tree (`SpawnStardustMark_StardustTower`,
+    /// `NPC.cs:44315-44401`) is the module's heaviest RNG consumer; before
+    /// this witness it was only checked by coarse invariants. The mirror
+    /// replays the whole BFS on a second `UnifiedRandom`: the carrier
+    /// `Next(len)` (`:44332`), `ai[1] = 30*Next(5,16)` (`:44333`),
+    /// `Next(3,6)` + `Next(0,4)` (`:44334-44335`), the per-node `Next(3)`
+    /// split gate (`:44347`) + `Next(max(1,depth))` (`:44349`), the root
+    /// `SelectRandom(-1,1)` side (`:44358`), the root's two overwritten
+    /// angle floats (`:44373-44374`), the 540 tail `0.5+NextFloat*0.5`
+    /// (`:44381`) and the `num5 < num2 && depth > 0` child guard
+    /// (`:44383`). It compares the stream, the tree size and every spawn.
+    #[test]
+    fn a04_s035_4_the_stardust_mark_tree_rides_the_csharp_draw_order() {
+        use std::f32::consts::PI;
+        let mut n = tower(NpcKind::StardustTower, 1000.0, 1000.0);
+        n.ai[1] = 0.0;
+        let mut rng = UnifiedRandom::new(5);
+        let mut fx = PillarEffects::default();
+        stardust_mark_tree(&mut n, &mut rng, PillarRoster::default(), &mut fx);
+        let req = fx.stardust_mark.expect("the mark request");
+        // The default roster leaves all three rows open (405/402/407), so
+        // the carrier pick is a `Next(3)` over that list.
+        let mut mirror = UnifiedRandom::new(5);
+        let picked = [405u16, 402, 407][mirror.next_max(3) as usize];
+        let expect_rearm = 30 * mirror.next_range(5, 16);
+        let num2 = mirror.next_range(3, 6);
+        let mut num3 = mirror.next_range(0, 4);
+        let half_w = n.size().0 * 0.5;
+        let mut list2: Vec<(Vec2, i32, i32)> =
+            vec![(Vec2::new(n.x + half_w, n.y) + Vec2::new(0.0, -120.0), num2, 0)];
+        let mut num5 = 0i32;
+        let mut num6 = list2.len() as i32;
+        let mut expected: Vec<(f32, f32, f32, f32, f32, f32)> = Vec::new();
+        while !list2.is_empty() {
+            let (item, depth0, dir0) = (list2[0].0, list2[0].1, list2[0].2);
+            let mut num7 = 1i32;
+            let mut num8 = 1i32;
+            if num5 > 0 && num3 > 0 && (mirror.next_max(3) != 0 || num5 == 1) {
+                num8 = mirror.next_range(0, depth0.max(1));
+                num7 += 1;
+                num3 -= 1;
+            }
+            for i in 0..num7 {
+                let mut num9 = dir0;
+                if num5 == 0 {
+                    num9 = if mirror.next_max(2) == 0 { -1 } else { 1 };
+                } else if i == 1 {
+                    num9 = -num9;
+                }
+                let parity_dir = if num5 % 2 == 0 { 1.0f32 } else { -1.0f32 };
+                let mut num10 = (if num5 % 2 == 0 { 0.0f32 } else { PI })
+                    + (0.5 - mirror.next_float()) * (PI / 4.0)
+                    + num9 as f32 * (PI / 4.0) * parity_dir;
+                let mut num11 = 100.0 + 50.0 * mirror.next_float();
+                let mut num12 = depth0;
+                if i != 0 {
+                    num12 = num8;
+                }
+                if num5 == 0 {
+                    num10 = (0.5 - mirror.next_float()) * (PI / 4.0);
+                    num11 = 100.0 + 100.0 * mirror.next_float();
+                }
+                let mut vector = Vec2::new(num10.sin(), -num10.cos()) * num11;
+                if num12 - 1 < 0 {
+                    vector = Vec2::ZERO;
+                }
+                let ai1 = 0.5 + mirror.next_float() * 0.5;
+                expected.push((
+                    item.x,
+                    item.y,
+                    vector.x,
+                    vector.y,
+                    -(num5 as f32) * 10.0,
+                    ai1,
+                ));
+                if num5 < num2 && depth0 > 0 {
+                    list2.push((item + vector, num12 - 1, num9));
+                }
+            }
+            list2.remove(0);
+            num6 -= 1;
+            if num6 == 0 {
+                num6 = list2.len() as i32;
+                num5 += 1;
+            }
+        }
+        assert_eq!(rng, mirror, "the mark tree's draw order");
+        assert_eq!(req.carrier, picked, "the SelectRandom carrier");
+        assert_eq!(req.rearm, expect_rearm, "30 * Next(5,16)");
+        assert_eq!(req.spawns.len(), expected.len(), "the BFS tree size");
+        assert!(!expected.is_empty(), "the BFS emitted 540s");
+        for (i, (sp, ex)) in req.spawns.iter().zip(expected.iter()).enumerate() {
+            assert_eq!(
+                (sp.x, sp.y, sp.vx, sp.vy, sp.ai0, sp.ai1),
+                *ex,
+                "spawn {i}"
+            );
+        }
     }
 }

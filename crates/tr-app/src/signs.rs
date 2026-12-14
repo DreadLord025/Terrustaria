@@ -248,6 +248,9 @@ pub(crate) fn open_sign(app: &mut App, s: i32) {
     // The W4-f22 pieces of the same C# close: the options window and the
     // emotes wheel (plus the fancy-UI close's bestiary-selection drop).
     app.ingame_options.close();
+    // `IngameOptions.Close(quiet: true)` (`:89-110`) still runs
+    // `Main.SaveSettings()` (`:109`) — the quiet flag only mutes sound 11.
+    let _ = app.settings.save();
     app.emotes.close();
     app.bestiary_selected = None;
     if s >= 0 {

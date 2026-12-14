@@ -1,51 +1,51 @@
 ﻿//! W4-d22 (NPC aiStyle 3) — the shared `AI_003_Fighters` core
-//! (`NPC.cs:55856-60298`), the phases the per-family walkers deferred:
+//! (`NPC.cs:56496-60993`), the phases the per-family walkers deferred:
 //!
-//! - the head `directionY` level-edge flip (`:55858-55861`);
-//! - the chase/despawn arms (`:57336-57401`): the shared TargetClosest at
-//!   `:57369`, the `:57370-57373` directionY refresh, and the discouraged
+//! - the head `directionY` level-edge flip (`:56498-56501`);
+//! - the chase/despawn arms (`:58014-58080`): the shared TargetClosest at
+//!   `:58047`, the `:58048-58051` directionY refresh, and the discouraged
 //!   arm's EncourageDespawn(10) + wander-flip + zero-direction snap;
 //! - the `num107`/per-type velocity ladder (`npc_ai3_speeds`, the C#'s
-//!   `:57403-58401` branch order) with the hop flag carried through;
-//! - the obstacle scan tail (`npc_ai_fighter_scan`, `:59831-60284`): the
+//!   `:58284-59050` branch order) with the hop flag carried through;
+//! - the obstacle scan tail (`npc_ai_fighter_scan`, `:60525-60990`): the
 //!   ground probe, the step-up, the door bash and the jump ladder;
 //! - the movement integration (the port's `GRAVITY`/`MAX_FALL` seam —
-//!   `UpdateCollision` runs after `AI()` in the C#; the blocked-path -6f
-//!   fallback is the S1-D-3z convention, gated so the scan's own jump
-//!   survives its tick).
+//!   `UpdateCollision` runs after `AI()` in the C#; a blocked X step only
+//!   clamps `vx` — the scan's `:60796-60831` wall ladder owns every real
+//!   hop and its `:60835-60839` refusal jumps nothing).
 //!
-//! The idle counter (`:57034-57149`) is NOT re-ticked here: the world sim
+//! The idle counter (`:57797-57827`) is NOT re-ticked here: the world sim
 //! runs `ambient_sound::fighter_idle_counter` pre-AI for every
 //! `fighter_walker_kind` (S1-E-21e — `old_x` holds the prior-tick stamp
 //! there; `update_preamble` overwrites it before this core runs). The
-//! ambient moans (`:57338-57367`) ride the sim's PRE-SLOT head emitter on
+//! ambient moans (`:58016-58046`) ride the sim's PRE-SLOT head emitter on
 //! the `UpdateNPCs` stream (the W4-d22 retire fold — the C# rolls them at
 //! the AI head BEFORE the machine's draws; the old sim-tail position is
 //! retired). RNG census (corrected W2 c0085 F2 — the W4-d22/g4 text was
 //! false for the kinds this core USED to claim): for the narrowed claimed
 //! set the core itself draws ZERO rand OUTSIDE a graveyard — the ladder
 //! and the scan tail are draw-free. The ambient moans
-//! (`NPC.cs:57338-57367`) DO name some claimed ids (type 21 etc.), but
+//! (`NPC.cs:58016-58046`) DO name some claimed ids (type 21 etc.), but
 //! they are emitted PRE-AI by `ambient_sound::fighter_ambient_moans`, so
 //! their `Next(1000)` rolls are not core draws. The ONE draw the core
 //! itself makes is the bash's graveyard gate `Next(60)`
-//! (`NPC.cs:59997`, W4-g4 lane 15): the sim pre-stamps
+//! (`NPC.cs:60691`, W4-g4 lane 15): the sim pre-stamps
 //! `Npc::target_zone_graveyard` and the core threads the caller's
 //! `UpdateNPCs` stream into the scan (the signature union). The
-//! draw-bearing per-type arms — Nailhead's `Next(3)` (`NPC.cs:57157`) and
-//! the shooter aim jitter `Next(-40, 41)` (`NPC.cs:59347-59348`) — belong
+//! draw-bearing per-type arms — Nailhead's `Next(3)` (`NPC.cs:57834`) and
+//! the shooter aim jitter `Next(-40, 41)` (`NPC.cs:59616-59617`) — belong
 //! to kinds that are NO LONGER claimed (their arms are unported; see the
 //! deferred list), so the census above holds for this set.
 //!
 //! Deferred per-type HEAD machines (documented, they sit BEFORE the core
 //! in the C# and are out of this lane's scope): the GigaZapper 389's
-//! `:59046-59067` zap cycle (`Next(3)` at the fire tick), the
-//! MartianEngineer 386's `:58984-59044` turret-spawn search (the two
+//! `:59736-59756` zap cycle (`Next(3)` at the fire tick), the
+//! MartianEngineer 386's `:59674-59733` turret-spawn search (the two
 //! `Next` draws per probe), the officer 383's bubble block (the sim's
 //! `martian_officer_bubble` seam owns it), the shooter families
 //! (381/382/520/214/215/216/409/411/424/426/350/111 — their machines own
-//! `ai[1]`/`ai[2]`), the Selenian 419's `:56719-56784` roll and the
-//! Drakomire 415's `:56786-56853` rider-spawn cycle (`Next(10)` +
+//! `ai[1]`/`ai[2]`), the Selenian 419's `:57365-57429` roll and the
+//! Drakomire 415's `:57432-57498` rider-spawn cycle (`Next(10)` +
 //! the 20-dust `NextFloat` rolls). Their kinds are NOT claimed here.
 //!
 //! W2 c0085 F1 — `claims()` was narrowed to the truly-generic walkers.
@@ -54,20 +54,20 @@
 //! in place of the real machine. Until those arms land they ride the
 //! kind match's `_ => {}` (inert), NOT this core:
 //!
-//! - head / early-body: Psycho 466 `:55901-55917` (statue alpha +
-//!   return), Creature from the Deep 461 `:55972-56050` (wet swim),
-//!   Granite Golem 482 `:56252-56289` (i-frame wind-up), Medusa 480
-//!   `:56356-56490` (petrify), Nailhead 463 `:57151-57218` (`Next(3)`
-//!   + the 498 volley), Butcher 460 `:57219-57229` (per-tick
-//!   knockBackResist), The Possessed 469 `:57230-57281` (wall-dash),
-//!   Fritz 462 `:57282-57314`, Gnome 624 `:55863-55900` (turn to stone),
-//!   Zombie Merman 586 `:56055-56180`, Chaos Elemental 120 `:57036-57066`
+//! - head / early-body: Psycho 466 `:56541-56575` (statue alpha +
+//!   return), Creature from the Deep 461 `:56612-56693` (wet swim),
+//!   Granite Golem 482 `:56897-56933` (i-frame wind-up), Medusa 480
+//!   `:57002-57134` (petrify), Nailhead 463 `:57828-57894` (`Next(3)`
+//!   + the 498 volley), Butcher 460 `:57897-57905` (per-tick
+//!   knockBackResist), The Possessed 469 `:57908-57957` (wall-dash),
+//!   Fritz 462 `:57960-57990`, Gnome 624 `:56503-56538` (turn to stone),
+//!   Zombie Merman 586 `:56696-56823`, Chaos Elemental 120 `:57712-57742`
 //!   (`num57 = 180` + the `ai[3] == -120` warp).
-//! - mid-body: Ice Golem 243 `:58907-58943` (`Next(3)` + 257 shots),
-//!   Eyezor 251 `:58944-58983` (aim jitter + shots), the five spider
-//!   walk forms 163/164/236/239/530 `:58855-58905` (walk→wall
+//! - mid-body: Ice Golem 243 `:59592-59630` (`Next(3)` + 257 shots),
+//!   Eyezor 251 `:59631-59673` (aim jitter + shots), the five spider
+//!   walk forms 163/164/236/239/530 `:59560-59589` (walk→wall
 //!   Transform).
-//! - the `:59069-59801` shooter block: Skeleton Archer 110, Paladin 290,
+//! - the `:59759-60493` shooter block: Skeleton Archer 110, Paladin 290,
 //!   Skeleton Sniper 291, Tactical Skeleton 292, the Bone Throwing
 //!   Skeletons 449-452, Dr. Man Fly 468, Greek Skeleton 481.
 //!
@@ -79,7 +79,7 @@
 //! the claimed set below is the kinds whose C# path is ONLY the shared
 //! phases (no per-type machine arm, no `ai[1]`/`ai[2]`-owning head arm).
 
-use crate::npc::{Npc, NpcKind, GRAVITY};
+use crate::npc::{Npc, NpcKind};
 use tr_core::{World, TILE_PX};
 
 /// The plain-walker set the shared core claims on the aiStyle-3 axis:
@@ -163,7 +163,7 @@ pub(crate) fn claims(kind: NpcKind) -> bool {
 /// the C#'s order, then the port's gravity + collision integration.
 /// `rng` is the caller's `UpdateNPCs` stream (the W4-g4 lane-15 union):
 /// the only possible draw is the graveyard bash gate's `Next(60)`
-/// (`NPC.cs:59997`); outside a graveyard the core is draw-free for the
+/// (`NPC.cs:60691`); outside a graveyard the core is draw-free for the
 /// narrowed claimed set (the module header's census).
 pub(crate) fn fighter_core_step(
     npc: &mut Npc,
@@ -173,44 +173,46 @@ pub(crate) fn fighter_core_step(
 ) {
     let t = npc.kind.cs_id();
     let (w, h) = npc.size();
-    // `:55858-55861` — the head: the player's bottom edge exactly level
+    // `:56498-56501` — the head: the player's bottom edge exactly level
     // with the NPC's flips directionY up.
     crate::npc_ai_fighter_scan::fighter_head_direction_y(npc, player.y + player.height);
-    // `:57017-57026` — flag5/flag6 init; flag6 is the scan's own read.
-    // `:57031-57034` — the Nutcracker transform: 348 has no claim here
+    // `:57693-57702` — flag5/flag6 init. flag6 (`vx == 0 && !justHit`) is
+    // sampled HERE at the AI head, BEFORE the ladder/scan write vx.
+    let flag6 = npc.vx == 0.0 && !npc.just_hit;
+    // `:57703-57710` — the Nutcracker transform: 348 has no claim here
     // (the frost sibling owns it); the 198 row names no port kind.
-    // `:57035-57065` — num57: 60. The type-120 row (`num57 = 180` plus the
-    // `ai[3] == -120` warp/dust block, `NPC.cs:57036-57065`) is NOT ported:
+    // `:57711-57742` — num57: 60. The type-120 row (`num57 = 180` plus the
+    // `ai[3] == -120` warp/dust block, `NPC.cs:57712-57742`) is NOT ported:
     // ChaosElemental (120) is no longer claimed here (the F1 narrowing
     // above), so the C# `if (this.type == 120) { num57 = 180; ... }` arm is
     // unreachable from this core — it rides the kind match's `_ => {}`.
     let num57 = 60.0f32;
-    // `:57067-57075` — flag8 from the type gate (the scarecrows 305-309
+    // `:57743-57752` — flag8 from the type gate (the scarecrows 305-309
     // and the Scutlix 391 fold false).
     let flag8 = crate::npc_ai_fighter_scan::fighter_flag8(t);
-    // `:57120-57149` — the idle counter: the sim's pre-pass ticked it
+    // `:57797-57827` — the idle counter: the sim's pre-pass ticked it
     // (S1-E-21e); no re-tick here (the module header).
-    // `:57336` — the chase gate; `:57338-57367` the moan arms ride the
+    // `:58014` — the chase gate; `:58016-58046` the moan arms ride the
     // sim's PRE-SLOT head emitter (no draw HERE; its lists do name
     // claimed kinds — the module header's census).
     if npc.ai[3] < num57 && crate::npc_ai::fighters_not_discouraged(npc, world) {
-        // `:57369` — the shared selection (the S1-D-3p candidate seam).
+        // `:58047` — the shared selection (the S1-D-3p candidate seam).
         let cand = crate::npc_target::session_candidate_for(player, npc.kind);
         crate::npc_target::target_closest(npc, world, &[cand], true, 3, 0);
-        // `:57369` — no `spriteDirection` write on the chase tick:
+        // `:58047` — no `spriteDirection` write on the chase tick:
         // `SetTargetTrackingValues` (`:77744-77780`) touches only
         // direction/directionY/targetRect/netUpdate; the display flip rides
         // FindFrame's own grounded write (`:68649-68656`).
-        // `:57370-57373` — the directionY refresh.
+        // `:58048-58051` — the directionY refresh.
         if npc.direction_y > 0 && player.center().1 <= npc.y + h {
             npc.direction_y = -1;
         }
     } else if !(npc.ai[2] > 0.0) || !can_be_busy_with_action(t) {
-        // `:57375-57401` — the discouraged arm.
-        // `:57377-57380` — the daytime flee-despawn (624/631 exempt;
+        // `:58053-58080` — the discouraged arm.
+        // `:58055-58058` — the daytime flee-despawn (624/631 exempt;
         // neither is claimed).
         // The C# divides in f32 then widens (`(double)(position.Y / 16f)`,
-        // `NPC.cs:57377`) — keep the f32 divide before the f64 compare.
+        // `NPC.cs:58055`) — keep the f32 divide before the f64 compare.
         if world.day_time
             && ((npc.y / 16.0) as f64) < world.world_surface
             && t != 624
@@ -218,7 +220,7 @@ pub(crate) fn fighter_core_step(
         {
             npc.encourage_despawn(10);
         }
-        // `:57381-57397` — the wander-flip: grounded and stopped, ai[0]
+        // `:58059-58075` — the wander-flip: grounded and stopped, ai[0]
         // advances and flips the direction every 2 ticks; motion resets.
         if npc.vx == 0.0 {
             if npc.vy == 0.0 {
@@ -232,19 +234,19 @@ pub(crate) fn fighter_core_step(
         } else {
             npc.ai[0] = 0.0;
         }
-        // `:57398-57401` — a zero direction snaps to +1.
+        // `:58076-58079` — a zero direction snaps to +1.
         if npc.facing == 0 {
             npc.facing = 1;
         }
     }
-    // `:57403-58401` — the velocity ladder runs EVERY tick in the C#
+    // `:58284-59050` — the velocity ladder runs EVERY tick in the C#
     // (outside the chase/despawn if-chain): a discouraged fighter still
     // walks at its row's cap in the wander direction. The claimed set is
     // all ladder-named types; a declined id (none today) keeps its
     // current velocity — the C# has no fallback write.
     let (pcx, pcy) = player.center();
     let hop_flag = run_ladder(npc, world, pcx, pcy, player.dead).unwrap_or(false);
-    // `:59831-60284` — the obstacle scan tail (the ground probe, the
+    // `:60525-60990` — the obstacle scan tail (the ground probe, the
     // step-up, the door bash, the jump ladder), at the C#'s position:
     // after the chase/ladder arms, BEFORE the integration.
     crate::npc_ai_fighter_scan::fighter_obstacle_scan_g(
@@ -253,6 +255,7 @@ pub(crate) fn fighter_core_step(
         rng,
         flag8,
         hop_flag,
+        flag6,
         num57,
         player.center(),
     );
@@ -260,7 +263,7 @@ pub(crate) fn fighter_core_step(
 }
 
 /// `NPC.DespawnEncouragement_AIStyle3_Fighters_CanBeBusyWithAction`
-/// (`NPC.cs:60332-60339`), verbatim: the listed types (and 520) return
+/// (`NPC.cs:61027-61034`), verbatim: the listed types (and 520) return
 /// true; every other type false. Among the claimed set the GrayGrunt 385
 /// and the Scutlix 391 ARE listed — but their `ai[2]` action machines are
 /// deferred (the module header), so `ai[2]` stays 0 and the discouraged
@@ -302,8 +305,8 @@ pub(crate) fn can_be_busy_with_action(t: u16) -> bool {
 
 /// The ladder run with the hop flag carried out (the `run_ai3_ladder`
 /// shape, `npc_ai.rs:197`, plus `fx.hop_flag` — the scarecrow 305-309
-/// arm's `flag` write, `NPC.cs:57847`, feeding the scan's ground-probe
-/// gate `:59831`). Returns `None` when the ladder declines the type.
+/// arm's `flag` write, `NPC.cs:58525`, feeding the scan's ground-probe
+/// gate `:60525`). Returns `None` when the ladder declines the type.
 fn run_ladder(
     npc: &mut Npc,
     world: &World,
@@ -326,20 +329,25 @@ fn run_ladder(
         ai3: npc.ai[3],
         center_x: cx,
         center_y: cy,
-        gravity: GRAVITY,
+        gravity: npc.depth_gravity(world),
         target_center_x: target_x,
         target_center_y: target_y,
         target_dead,
         day_time: world.day_time,
         below_surface: (npc.y as f64) > world.world_surface * 16.0,
-        can_hit_target: crate::projectile::can_hit_line(
+        can_hit_target: crate::projectile::can_hit(
             world, cx, cy, 1.0, 1.0, target_x, target_y, 1.0, 1.0,
         ),
         def_damage: npc.kind.contact_damage(),
-        // `Main.expertMode` (`Main.cs:2700`) and `Main.remixWorld`
+        // `Main.expertMode` (`Main.cs:2899`): `Difficulty >= Expert`; the
+        // `Main.Difficulty` `if (getGoodWorld) num++` bump (`:2905-2924`)
+        // makes a Classic For-the-Worthy world Expert. Plus `Main.remixWorld`
         // (`World.seeds`' `SeedFlags::REMIX` bit) — the two world flags the
-        // 181/489 ladder rows read (`NPC.cs:57608-57612`, `:58372`).
-        expert: matches!(world.game_mode, 1 | 2),
+        // 181/489 ladder rows read (`NPC.cs:58287`, `:59044-59052`).
+        expert: matches!(world.game_mode, 1 | 2)
+            || world
+                .seeds
+                .contains(tr_core::seeds::SeedFlags::FOR_THE_WORTHY),
         remix: world.seeds.contains(tr_core::seeds::SeedFlags::REMIX),
     };
     let ((vx, vy), fx) = crate::npc_ai3_speeds::apply_ladder(&mut ctx)?;
@@ -358,29 +366,31 @@ fn run_ladder(
 }
 
 /// The gravity + tile-collision integration — the `update_zombie` tail
-/// shape plus the C# `UpdateNPC` ±0.005 X deadband (`NPC.cs:90473-90476`,
+/// shape plus the C# `UpdateNPC` ±0.005 X deadband (`NPC.cs:91712-91715`,
 /// the DOUBLE compare) that runs after `AI()` and before the collision
-/// pass. The blocked-path fallback jumps the C#'s -6f (`NPC.cs:60125`)
-/// only while falling or level, so the scan's own jump survives its tick.
+/// pass. A blocked X step only zeroes `vx` (the `Collision_MoveNormal`
+/// shape): the -8f/-7f/-6f/-5f wall ladder lives in the scan
+/// (`NPC.cs:60796-60831`) and its explicit `flag8` refusal
+/// (`:60835-60839`) jumps nothing, so this tail must not invent a hop.
 fn integrate(npc: &mut Npc, world: &World, w: f32, h: f32) {
-    // I2-5 — the depth-scaled `UpdateNPC_UpdateGravity` (`NPC.cs:90926-
-    // 90955`) instead of the flat surface pair.
+    // I2-5 — the depth-scaled `UpdateNPC_UpdateGravity` (`NPC.cs:92134-
+    // 92213`) instead of the flat surface pair.
     npc.apply_depth_gravity(world);
-    // I1-14 — the pre-move oldPosition latch (`NPC.cs:92605`).
+    // I1-14 — the pre-move oldPosition latch (`NPC.cs:93888`).
     npc.old_x = npc.x;
     npc.old_y = npc.y;
     npc.old_direction = npc.facing;
-    // `:90473-90476` — the dead-band X snap (double compare).
+    // `:91712-91715` - the dead-band X snap (double compare).
     if (npc.vx as f64) < 0.005 && (npc.vx as f64) > -0.005 {
         npc.vx = 0.0;
     }
     let nx = npc.x + npc.vx;
     if !crate::player::collides_rect(world, nx, npc.y, w, h) {
         npc.x = nx;
-    } else if npc.on_ground && npc.vy >= 0.0 {
-        npc.vy = -6.0;
-        npc.on_ground = false;
     } else {
+        // `:60835-60839` — the C# wall arm's no-jump refusal (`ai[1] = 0`/
+        // `ai[2] = 0`): a blocked X step is a pure clamp, never a hop. The
+        // real -8/-7/-6/-5 ladder (`:60796-60831`) belongs to the scan.
         npc.vx = 0.0;
     }
     let ny = npc.y + npc.vy;
@@ -406,7 +416,7 @@ fn integrate(npc: &mut Npc, world: &World, w: f32, h: f32) {
 #[cfg(test)]
 mod tests {
     //! W4-d22 — tests-as-code, WRITTEN NOT RUN (code-only mode). Each
-    //! assertion pins a phase to its C# literal (`NPC.cs:55856-60298`).
+    //! assertion pins a phase to its C# literal (`NPC.cs:56496-60993`).
     use super::*;
     use tr_core::tile::{Tile, FLAG_ACTIVE};
 
@@ -480,9 +490,9 @@ mod tests {
         }
     }
 
-    /// The chase arm (`NPC.cs:57336-57373` + the num83 ladder
-    /// `:57606-57740`): a night-time skeleton accelerates toward the
-    /// player at 0.07/tick toward the 1.5 cap (the scale row `:57693`
+    /// The chase arm (`NPC.cs:58014-58051` + the num83 ladder
+    /// `:58284-58373`): a night-time skeleton accelerates toward the
+    /// player at 0.07/tick toward the 1.5 cap (the scale row `:58373`
     /// multiplies by 1+(1-scale); scale 1 keeps 1.5).
     #[test]
     fn the_chase_arm_accelerates_on_the_num83_row() {
@@ -502,7 +512,7 @@ mod tests {
         assert!(n.vx <= 1.5 + 1e-6, "the num83 cap: {}", n.vx);
     }
 
-    /// The discouraged arm (`NPC.cs:57375-57401`): a day-above-surface
+    /// The discouraged arm (`NPC.cs:58053-58080`): a day-above-surface
     /// skeleton takes EncourageDespawn(10) and the wander-flip counter
     /// advances while the body is parked (vx 0, grounded). The ladder
     /// accelerates it away on the next tick (the C# runs the ladder
@@ -582,13 +592,13 @@ mod tests {
         // so the ahead probe stays on the door column and the bash fires.
         let mut rng = tr_core::UnifiedRandom::new(7);
         let mut mirror = rng.clone();
-        let _ = mirror.next_max(60); // the ONE cited draw (:59997)
+        let _ = mirror.next_max(60); // the ONE cited draw (:60691)
         fighter_core_step(&mut n, &w, &p, &mut rng);
         assert!(n.wants_door_bash.is_some(), "the bash fired");
         assert_eq!(rng, mirror, "exactly one Next(60) through the core");
     }
 
-    /// `CanBeBusyWithAction` (`NPC.cs:60332-60339`): the listed types
+    /// `CanBeBusyWithAction` (`NPC.cs:61027-61034`): the listed types
     /// true, the plain walkers false.
     #[test]
     fn the_busy_gate_pins_the_c_list() {

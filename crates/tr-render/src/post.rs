@@ -233,9 +233,11 @@ pub struct FilterPass {
 
 /// Longest chain the vanilla `FilterManager` runs in one `EndCapture`: the
 /// `_filterLimit` preference defaults to 16 (`FilterManager.cs:15`) and the
-/// loop applies every visible filter up to it (`FilterManager.cs:160-187`).
-/// Each slot owns a uniform buffer because a single submit sees only the last
-/// `write_buffer` per buffer.
+/// loop (`FilterManager.cs:157-180`) applies only the last `_filterLimit`
+/// visible filters — the `num > _activeFilterCount - _filterLimit &&
+/// value2.IsVisible()` gate at `FilterManager.cs:164` — not every visible
+/// filter. Each slot owns a uniform buffer because a single submit sees only
+/// the last `write_buffer` per buffer.
 pub const MAX_CHAIN: usize = 16;
 
 /// True when the offscreen target must be (re)created: no target yet, or the

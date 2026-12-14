@@ -85,9 +85,12 @@
 //!
 //! ## Wiring seams (deferred — the BlazingWheel/spore precedent)
 //!
-//! The roster has no `NpcKind::DetonatingBubble` yet, so `update_rng`'s
-//! aiStyle axis (`npc.rs:3255`) has no style-70 arm to claim. This
-//! module is the pure port + the minimal seams:
+//! `NpcKind::DetonatingBubble` exists (`npc.rs:1281`; `npc/data.rs:6324`
+//! maps it to aiStyle 70) and the axis IS claimed: `update_style_axis`'s
+//! `70 =>` arm (`npc.rs:8942`) routes to `ai_070_bubble`
+//! (`npc.rs:13748`), with the direct-kind arm in `update_kind_ai`
+//! (`npc.rs:16592`). What stays deferred is the seam list below; the
+//! consts and the hit-effect plan remain read/test seams:
 //! * `Npc` has no `justHit` field (the C# sets it in `StrikeNPC`
 //!   `:81274` and clears it at the `UpdateNPC` tail `:90516`) — the
 //!   wiring caller passes it as a parameter.
@@ -410,9 +413,11 @@ mod tests {
         }
     }
 
-    /// A bubble-shaped NPC: the roster has no DetonatingBubble kind
-    /// yet, so the fixture rides a placeholder kind with the C# box
-    /// through `size_override`, the 1-HP life and the row's alpha 255.
+    /// A bubble-shaped NPC: the fixture rides a placeholder kind with
+    /// the C# box through `size_override`, the 1-HP life and the row's
+    /// alpha 255 — the machine is kind-agnostic, and the kind wiring
+    /// (`NpcKind::DetonatingBubble`, `npc.rs:8942`) is not what these
+    /// tests exercise.
     fn bubble(x: f32, y: f32) -> Npc {
         let mut n = Npc::new(NpcKind::Zombie, x, y, 1, 0.0);
         n.size_override = Some((

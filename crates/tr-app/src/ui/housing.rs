@@ -40,8 +40,10 @@ pub const HOUSING_QUERY: usize = 0;
 /// entries), which is also the length [`Lookups::npc_heads`] is keyed by.
 pub const HEAD_COUNT: usize = 81;
 
-/// `NPCHeadID.Sets.CannotBeDrawnInHousingUI` (`:17`): Santa (21) and the
-/// Skeleton Merchant's neighbour (80) have no housing entry.
+/// `NPCHeadID.Sets.CannotBeDrawnInHousingUI` (`ID/NPCHeadID.cs:9`): the
+/// Travelling Merchant (head 21, `TravellingMerchant`, `:67`) and his
+/// shimmered form (head 80, `TravellingMerchantShimmered`, `:185`) have no
+/// housing entry. Santa is head 11 (`:47`) and stays drawable.
 fn cannot_draw_in_housing_ui(head: usize) -> bool {
     matches!(head, 21 | 80)
 }
@@ -345,9 +347,11 @@ pub fn label(head: usize, npc: Option<usize>, npcs: &[Npc]) -> Option<String> {
     })
 }
 
-/// `Main.inventoryBack` — the 0.863 grey every inventory background is tinted
-/// with (`Main.cs:21598`'s `new Color(220, 220, 220, 220)`).
-const INVENTORY_BACK: [f32; 4] = [220.0 / 255.0; 4];
+/// `Main.inventoryBack` — the static initializer value
+/// (`Main.cs:21598`'s `new Color(220, 220, 220, 220)`), kept only as the
+/// documentation/fallback figure; the live frame tint comes from
+/// `UiPulse::inventory_back` (`Main.cs:46921-46934`) and is passed to [`draw`].
+pub const INVENTORY_BACK: [f32; 4] = [220.0 / 255.0; 4];
 
 /// The head icon's draw rect inside a cell: the C# centres the sheet on
 /// `(x + 26 * scale, y + 26 * scale)` and shrinks anything wider/taller than 36
@@ -377,6 +381,10 @@ pub fn draw(
     lookups: &assets::Lookups,
     cells: &[Cell],
     scale: f32,
+    // `Main.inventoryBack` as re-derived every frame (`Main.cs:46921-46934`,
+    // the [180, 240] `invAlpha` pulse) — `Main.cs:43173` tints the
+    // `Inventory_Back11` cell with it.
+    tint: [f32; 4],
 ) {
     let size = [52.0 * scale; 2];
     for cell in cells {
@@ -387,7 +395,7 @@ pub fn draw(
         // still open (ROADMAP M7-UI-2 remainder).
         if let Some(bg) = lookups.ui_back11 {
             if let Some(uv) = lookups.hud_uv(Some(&bg)) {
-                r.push_ui_sprite([cell.x, cell.y], size, uv, INVENTORY_BACK);
+                r.push_ui_sprite([cell.x, cell.y], size, uv, tint);
             }
         }
         if let Some(head) = lookups.npc_heads.get(cell.head).copied().flatten() {

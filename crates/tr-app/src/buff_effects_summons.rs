@@ -9,12 +9,25 @@
 //! accumulator, exactly like the C# arm writes into the `Player` fields. The
 //! pool side effects (216's respawn, 335/263's status updaters) are recorded
 //! as REQUESTS, never executed here — the wiring step maps them onto
-//! `ProjectilePool` exactly as `run_baby_bird_arm` (`player.rs:4076`) does.
+//! `ProjectilePool` exactly as `run_baby_bird_arm` (`player.rs:8625`) does.
+//!
+//! Caller census (a08-besum01-1): [`run_summon_buff_chain`] and
+//! [`apply_summon_effect_arm`] have NO production caller — the live arm table
+//! is `player.rs::SUMMON_BUFF_ARMS` (`:4842`, matched at `:8573`), and this
+//! module duplicates that block (old `Player.cs:10462-10976` / restored
+//! `Player.cs:10537-11051`). What IS live from here: the two companion
+//! decision cores (`abigail_status_decision`, `storm_tiger_status_decision`)
+//! called by `player.rs:8686` / `:8707`, and `STORM_TIGER_IDS` (`:8736`).
+//! The 335/263 updaters now run on BOTH the keep and `DelBuff` paths in
+//! `player.rs:8596-8600`, as restored `Player.cs:10947-10950`/`:10967-10970` do,
+//! so the table's own unconditional record (`:259-265`) no longer diverges.
+//! Deleting this module or routing the live pass through it needs
+//! `player.rs`/`main.rs` changes, outside this file's scope.
 //!
 //! RNG census (`:10462-10976`): ZERO direct draws. The indirect draws ride
 //! the deferred spawn seams (216's `NewProjectile` init at `:10712`; the
-//! Abigail/StormTiger status updaters' Kill/spawn pairs, live STUBs at
-//! `player.rs:4137/:4142` pending M4-PROJ-8 phases 4/6). No stream moves.
+//! Abigail/StormTiger status updaters' Kill/spawn pairs, live at
+//! `player.rs:8684/:8705`). No stream moves.
 
 use crate::buffs::{BuffSlots, MAX_BUFFS};
 
@@ -107,10 +120,9 @@ pub struct SummonEffects {
     pub baby_bird_respawn: Option<BabyBirdStaff>,
     /// 335's `UpdateAbigailStatus` request (`:10872-10875`) — UNCONDITIONAL
     /// after the arm (the C# runs it even when the buff was DelBuff'd: that
-    /// is the orphan-963 cleanup path, `:12277-12287`). The live port only
-    /// runs it on keep (`player.rs:4050-4057`) — a deviation this table
-    /// records for the merge (unobservable today: the live updater is a
-    /// stub, `player.rs:4137`).
+    /// is the orphan-963 cleanup path, `:12277-12287`). The live port also
+    /// runs it on both paths (`player.rs:8596-8600`), so this request no
+    /// longer records a deviation.
     pub abigail_status: bool,
     /// 263's `UpdateStormTigerStatus` request (`:10892-10895`) — same
     /// unconditional shape (`:12318-12327` kills the wrong-rank tigers).
@@ -183,7 +195,7 @@ pub enum SummonArmOutcome {
     /// refreshed, on a failed spawn (pool full / no row) it is DelBuff'd
     /// (the C# `flag2` guard). The pure driver models the success path;
     /// the wiring maps the failure onto a delete (the live arm's
-    /// pool-full stand-in, `player.rs:4099-4117`).
+    /// pool-full stand-in, `player.rs:8625-8677`).
     BabyBirdRespawn,
 }
 
@@ -260,7 +272,7 @@ pub fn apply_summon_effect_arm(
 /// head); the C# skip is `:9867`'s `buffTime[j] <= 0`, evaluated BEFORE the
 /// decrement, so post-decrement slots keep the tick that just reached 0:
 /// the guard here must be `< 0` (the live twins at
-/// `buff_frame_wiring.rs:239` / `player.rs:8431`). 62 keeps its own timer;
+/// `buff_frame_wiring.rs:257` / `player.rs:8556`). 62 keeps its own timer;
 /// every kept summon slot refreshes to 18000 (`:10502` etc.).
 pub fn run_summon_buff_chain(
     slots: &mut BuffSlots,
@@ -342,8 +354,8 @@ pub fn storm_tiger_form(rank: i32) -> i32 {
 }
 
 /// The status updaters' DETERMINISTIC decision cores — the pool side effects
-/// (Kill / NewProjectile) are the wiring's; these mirror the live STUBs'
-/// future bodies (`player.rs:4137/:4142`, M4-PROJ-8 phases 4/6).
+/// (Kill / NewProjectile) are the wiring's; these mirror the live bodies
+/// (`player.rs:8684/:8705`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum CompanionDecision {
     /// No pool change this tick.

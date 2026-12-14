@@ -2,29 +2,29 @@
 //! `BeeLarvaInBeehives` passes, replacing the shape-level dome in
 //! `structures::pass_beehives` (retired, kept for its tests' history).
 //!
-//! * `HiveBiome.Place` (`HiveBiome.cs:11-102`) — the 100×100 `CanPlace`
-//!   gate, the `TooCloseToImportantLocations` 150/10-step scan (`:258-285`),
-//!   the 15-disc `IsSolid` → mud/hive 75 % + hive-60 count ≥ 2 scan
-//!   (`:24-28`), the `Next(2,5)` tunnel chains (`:29-54`), the
-//!   `FrameOutAllHiveContents` 225/86 sweep (`:55`, `:104-125`), the
-//!   honey-fall walk with its blocked cubes and dents (`:56-84`),
-//!   `CreateStandForLarva` at the chain end (`:85`) and the drunk seed's
-//!   1000-try extra stand (`:86-99`), then the 100×100 protected rect
-//!   inflated 5 (`:100`).
-//! * `CreateHiveTunnel` (`HiveBiome.cs:127-256`) — the radius-12..20 ×
+//! * `HiveBiome.Place` (`HiveBiome.cs:11-126`) — the 100×100 `CanPlace`
+//!   gate (`:37-40`), the `TooCloseToImportantLocations` 150/10-step scan
+//!   (`:295-322`), the 15-disc `IsSolid` → mud/hive 75 % + hive-60 count
+//!   ≥ 2 scan (`:45-52`), the `Next(2,5)` tunnel chains (`:53-78`), the
+//!   `FrameOutAllHiveContents` 225/86 sweep (`:79`, `:128-149`), the
+//!   honey-fall walk with its blocked cubes and dents (`:80-108`),
+//!   `CreateStandForLarva` at the chain end (`:109`) and the drunk seed's
+//!   1000-try extra stand (`:110-123`), then the 100×100 protected rect
+//!   inflated 5 (`:124`).
+//! * `CreateHiveTunnel` (`HiveBiome.cs:151-293`) — the radius-12..20 ×
 //!   budget-10..20 elliptical walk with the ±20 % radius jitter, the
 //!   wall-87 proximity veto (±10 probes), the surface wall-0 veto, the
 //!   0.4/0.75/0.6 dithered bands (the honey core / the 225 shell / the 86
 //!   wall) and the drifting ±10·0.2 velocity with its ±10·0.05 walk.
-//! * `Beehives` (`WorldGen.cs:15927-15976`) — the width-scaled
+//! * `Beehives` (`WorldGen.cs:16016-16069`) — the width-scaled
 //!   `1 + Next(5·s, 8·s)` count, the 10000-attempt budget, the
 //!   `RandomWorldPoint((surface+rock)>>1, 20, 300, 20)` origins, and each
 //!   placed hive's `Next(5)` honey-patch ring (the existing
-//!   `mini_biomes::place_honey_patches_around`, `:15954-15972`).
-//! * `BeeLarvaInBeehives` (`WorldGen.cs:20868-20900`) — the stand re-clear
+//!   `mini_biomes::place_honey_patches_around`, `:16047-16065`).
+//! * `BeeLarvaInBeehives` (`WorldGen.cs:21035-21067`) — the stand re-clear
 //!   and `PlaceTile(num, num2, 231, mute: true)` per `GenVars.larvaX/Y`
-//!   slot; the 231 rides `Place3x3` (`:59967-59970` → `:53534-53634`,
-//!   the `num = -2` group) with its 3×3 clear + floor gates.
+//!   slot; the 231 rides `Place3x3` (`:60564-60567` → `:54074-54174`,
+//!   `num = -2` group `:54078-54107`) with its 3×3 clear + floor gates.
 //!
 //! Deviations (ANALYSIS "Hive rewrite (W4-c31)"):
 //! * The tunnel's `IsSolid` scan is `Modifiers.IsSolid` = active +
@@ -33,16 +33,18 @@
 //!   carries it. The `Shapes.Circle(15)` membership is the C# row-walk
 //!   (`Shapes.cs:33-49`: `sqrt((r+1)² − dy²)` truncated), not `dx²+dy² ≤
 //!   r²` — [`circle_rows`] reproduces it.
-//! * `FrameOutAllHiveContents`' `SquareTileFrame`/`SquareWallFrame` ride
-//!   the post-pipeline `frame_world`/`frame_walls` seam (the port's
-//!   framing model — the same deferral the mahogany/temple passes
-//!   document); the sweep itself draws no RNG and writes no state, so it
-//!   is a documented no-op here.
+//! * `FrameOutAllHiveContents` (`HiveBiome.cs:128-149`) draws no RNG, but
+//!   its `SquareTileFrame`/`SquareWallFrame` calls DO rewrite state: every
+//!   active 225 tile's frame and every wall-86 cell's frame inside the
+//!   ±50 box. The port defers that re-framing to the end-of-generation
+//!   `frame_world`/`frame_walls` pass (the port's framing model — the same
+//!   deferral the mahogany/temple passes document), which recomputes those
+//!   cells globally, so the sweep itself is not executed here.
 //! * `CreateDentForHoneyFall`'s `PoundTile` rides the gated
 //!   `edit::pound_tile(generating: true)` (no chest store in worldgen —
 //!   `|_, _| false`); the non-generation effects never run.
-//! * The `tileSolid[229/232/162]` pass-head pokes (`WorldGen.cs:20872`,
-//!   `:20897-20898`) are the port's boot table (the documented
+//! * The `tileSolid[229/232/162]` pass-head pokes (`WorldGen.cs:21039`,
+//!   `:21064-21065`) are the port's boot table (the documented
 //!   `solid_tile2` deferral); the `progress.Set` calls draw nothing.
 //!   The `tileSolid[225] = false` WINDOW is modelled where it matters:
 //!   vanilla's weight order runs Hives (weight-slot 50) BEFORE Life
@@ -69,7 +71,7 @@ use crate::world::World;
 
 /// `GenVars.larvaX/larvaY` (`GenVars.cs:150-154`, `new int[100]` at
 /// `:446-447`) + `numLarva` (reset 0, `WorldGen.cs:11245`). The stand
-/// counter wraps at `Length - 1` (`HiveBiome.cs:362-365`) — the last slot
+/// counter wraps at `Length - 1` (`HiveBiome.cs:402-406`) — the last slot
 /// is overwritten, never grown.
 pub(crate) const LARVA_SLOTS: usize = 100;
 
@@ -101,7 +103,7 @@ fn circle_half_width(radius: i32, dy: i32) -> i32 {
     radius.min(((num - scaled * scaled) as f64).sqrt() as i32)
 }
 
-/// `HiveBiome.TooCloseToImportantLocations` (`HiveBiome.cs:258-285`): the
+/// `HiveBiome.TooCloseToImportantLocations` (`HiveBiome.cs:295-322`): the
 /// 150-tile 10-step scan for the larva tile 226 and the walls 83/3/87.
 /// (The honey patch's variant adds the underworld band; this one has
 /// none — the two C# bodies differ, both ported 1:1.)
@@ -125,7 +127,7 @@ fn too_close_to_important_locations(world: &World, ox: i32, oy: i32) -> bool {
     false
 }
 
-/// `HiveBiome.CreateStandForLarva` (`HiveBiome.cs:357-383`): publish the
+/// `HiveBiome.CreateStandForLarva` (`HiveBiome.cs:394-424`): publish the
 /// clamped anchor (the wrap-at-99 counter), then the 3×4 stand — the
 /// three rows above the anchor cleared, the row below set to hive 225
 /// with slope/half-brick wiped.
@@ -142,7 +144,7 @@ pub(crate) fn create_stand_for_larva(
         anchors.num = LARVA_SLOTS - 1;
     }
     let (num, num2) = (px as i32, py as i32);
-    // `:368-370`: the loop guards ride the ITERATION (`i > 0 && i <
+    // `:409-411`: the loop guards ride the ITERATION (`i > 0 && i <
     // maxTilesX` in the for-condition — the walk stops at the edge).
     let mut i = num - 1;
     while i <= num + 1 && i > 0 && i < world.width {
@@ -164,7 +166,7 @@ pub(crate) fn create_stand_for_larva(
     }
 }
 
-/// `HiveBiome.CreateHiveTunnel` (`HiveBiome.cs:127-256`): one elliptical
+/// `HiveBiome.CreateHiveTunnel` (`HiveBiome.cs:151-293`): one elliptical
 /// tunnel step — returns the drifted centre. `drunk`/`remix` mirror
 /// `WorldGen.drunkWorldGen`/`remixWorldGen`; `surface` is the pass's
 /// `Layers.world_surface` anchor (`Main.worldSurface` — the port only
@@ -180,7 +182,7 @@ fn create_hive_tunnel(
     remix: bool,
     surface: f64,
 ) -> (f64, f64) {
-    // `:129-142`: the radius/budget rolls and the seed branches.
+    // `:165-179`: the radius/budget rolls and the seed branches.
     let mut num = rng.range(12, 21) as f64;
     let mut num2 = rng.range(10, 21) as f64;
     if drunk {
@@ -194,27 +196,27 @@ fn create_hive_tunnel(
     }
     let num4 = num;
     let (mut rx, mut ry) = (i as f64, j as f64);
-    // `:147-149`: the drift velocity, ±10·0.2 per axis.
+    // `:184-186`: the drift velocity, ±10·0.2 per axis.
     let (mut vx, mut vy) = (
         rng.range(-10, 11) as f64 * 0.2,
         rng.range(-10, 11) as f64 * 0.2,
     );
     while num > 0.0 && num2 > 0.0 {
-        // `:152-155`: the deep-world stop.
+        // `:189-192`: the deep-world stop.
         if ry > (world.height - 250) as f64 {
             num2 = 0.0;
         }
-        // `:156-157`: the ±20 % radius jitter and the first budget burn.
+        // `:193-194`: the ±20 % radius jitter and the first budget burn.
         num = num4 * (1.0 + rng.range(-20, 20) as f64 * 0.01);
         num2 -= 1.0;
-        // `:158-177`: the clamped square bounds (C# truncation casts).
+        // `:195-214`: the clamped square bounds (C# truncation casts).
         let num5 = ((rx - num) as i32).max(1);
         let num6 = ((rx + num) as i32).min(world.width - 1);
         let num7 = ((ry - num) as i32).max(1);
         let num8 = ((ry + num) as i32).min(world.height - 1);
         for k in num5..num6 {
             for l in num7..num8 {
-                // `:182-204`: the InWorld(50) gate and the four ±10
+                // `:219-241`: the InWorld(50) gate and the four ±10
                 // wall-87 probes — any hit zeroes the budget (the walk
                 // keeps writing this row, then stops).
                 if !in_world_fluff(world, k, l, 50) {
@@ -226,7 +228,7 @@ fn create_hive_tunnel(
                         }
                     }
                 }
-                // `:205-208`: above the surface, a wall-less cell five up
+                // `:242-245`: above the surface, a wall-less cell five up
                 // vetoes (the hive must stay underground).
                 if (l as f64) < surface
                     && world.tile(k, l - 5).is_some_and(|t| t.wall == 0)
@@ -236,7 +238,7 @@ fn create_hive_tunnel(
                 let num9 = (k as f64 - rx).abs();
                 let num10 = (l as f64 - ry).abs();
                 let num11 = (num9 * num9 + num10 * num10).sqrt();
-                // `:212-227`: the 0.4 honey core — the 1-in-3 honey fill
+                // `:249-264`: the 0.4 honey core — the 1-in-3 honey fill
                 // (drunk always), the 86 wall, the inactive clear.
                 if num11 < num4 * 0.4 * (1.0 + rng.range(-10, 11) as f64 * 0.005) {
                     let idx = world.index(k, l);
@@ -253,7 +255,7 @@ fn create_hive_tunnel(
                     t.flags &= !FLAG_HALF_BRICK;
                     t.set_slope(0);
                 } else if num11 < num4 * 0.75 * (1.0 + rng.range(-10, 11) as f64 * 0.005) {
-                    // `:228-238`: the 0.75 shell — the 225 block unless
+                    // `:265-275`: the 0.75 shell — the 225 block unless
                     // the cell already carries the hive/shimmer wall.
                     let idx = world.index(k, l);
                     let t = &mut world.tiles[idx];
@@ -265,7 +267,7 @@ fn create_hive_tunnel(
                         t.kind = 225;
                     }
                 }
-                // `:239-247`: the 0.6 wall band (NOT else-if — it runs
+                // `:276-284`: the 0.6 wall band (NOT else-if — it runs
                 // over both arms above), the drunk 1-in-2 honey fill.
                 if num11 < num4 * 0.6 * (1.0 + rng.range(-10, 11) as f64 * 0.005) {
                     let idx = world.index(k, l);
@@ -278,7 +280,7 @@ fn create_hive_tunnel(
                 }
             }
         }
-        // `:250-253`: the drift, the second budget burn, the velocity walk.
+        // `:287-290`: the drift, the second budget burn, the velocity walk.
         rx += vx;
         ry += vy;
         num2 -= 1.0;
@@ -288,7 +290,7 @@ fn create_hive_tunnel(
     (rx, ry)
 }
 
-/// `HiveBiome.BadSpotForHoneyFall` (`HiveBiome.cs:348-355`): the 2×2
+/// `HiveBiome.BadSpotForHoneyFall` (`HiveBiome.cs:385-392`): the 2×2
 /// probe — three active corners with the fourth open is the good spot.
 fn bad_spot_for_honey_fall(world: &World, x: i32, y: i32) -> bool {
     let a = |px: i32, py: i32| world.tile(px, py).is_some_and(|t| t.active());
@@ -298,7 +300,7 @@ fn bad_spot_for_honey_fall(world: &World, x: i32, y: i32) -> bool {
     true
 }
 
-/// `HiveBiome.SpotActuallyNotInHive` (`HiveBiome.cs:329-346`): the 4×4
+/// `HiveBiome.SpotActuallyNotInHive` (`HiveBiome.cs:366-383`): the 4×4
 /// probe — an edge cell or any active non-225 tile means "not in hive".
 fn spot_actually_not_in_hive(world: &World, x: i32, y: i32) -> bool {
     for i in x - 1..=x + 2 {
@@ -314,7 +316,7 @@ fn spot_actually_not_in_hive(world: &World, x: i32, y: i32) -> bool {
     false
 }
 
-/// `HiveBiome.CreateBlockedHoneyCube` (`HiveBiome.cs:308-327`): the 4×4
+/// `HiveBiome.CreateBlockedHoneyCube` (`HiveBiome.cs:345-364`): the 4×4
 /// cube — the inner 2×2 honey pocket, the 12-cell 225 rim.
 fn create_blocked_honey_cube(world: &mut World, x: i32, y: i32) {
     for i in x - 1..=x + 2 {
@@ -334,7 +336,7 @@ fn create_blocked_honey_cube(world: &mut World, x: i32, y: i32) {
     }
 }
 
-/// `HiveBiome.CreateDentForHoneyFall` (`HiveBiome.cs:287-306`): the
+/// `HiveBiome.CreateDentForHoneyFall` (`HiveBiome.cs:324-343`): the
 /// reversed-direction walk pounding the floor into half-bricks and
 /// patching the open cell below each with 225. The walk runs while
 /// `num < 4 || SolidTile` and stays inside the ±10 border.
@@ -347,7 +349,7 @@ fn create_dent_for_honey_fall(world: &mut World, x: i32, y: i32, dir: i32) {
         num += 1;
         x += dir;
         if solid_tile(world, x, y) {
-            // `:298` — PoundTile, generation-time (the gated i31 port;
+            // `:335` — PoundTile, generation-time (the gated i31 port;
             // worldgen has no chest store, the closure answers false).
             let mut _gen_rng = crate::UnifiedRandom::new(world.seed as i32);
             crate::edit::pound_tile(world, x, y, true, |_, _| false, &mut _gen_rng);
@@ -360,7 +362,7 @@ fn create_dent_for_honey_fall(world: &mut World, x: i32, y: i32, dir: i32) {
     }
 }
 
-/// `HiveBiome.Place` (`HiveBiome.cs:11-102`). `protected` is the port's
+/// `HiveBiome.Place` (`HiveBiome.cs:11-126`). `protected` is the port's
 /// structure-map stand-in (the shared mini-biomes rect list); the larva
 /// anchors ride [`LarvaAnchors`] (the `GenVars` slice).
 pub(crate) fn place_hive(
@@ -372,15 +374,15 @@ pub(crate) fn place_hive(
     rng: &mut Rng,
     surface: f64,
 ) -> bool {
-    // `:13-16`: the 100×100 CanPlace gate (padding 0).
+    // `:37-40`: the 100×100 CanPlace gate (padding 0).
     if !can_place_general(world, (ox - 50, oy - 50, 100, 100), protected) {
         return false;
     }
-    // `:17-20`: the important-location scan.
+    // `:41-44`: the important-location scan.
     if too_close_to_important_locations(world, ox, oy) {
         return false;
     }
-    // `:21-28`: the 15-disc scan — IsSolid (active + SolidOrSlopedTile),
+    // `:45-52`: the 15-disc scan — IsSolid (active + SolidOrSlopedTile),
     // the mud/hive (59/60) count and the hive (60) count; the gates are
     // 75 % and 2+. `Shapes.Circle(15)`'s row membership, not dx²+dy².
     let (mut solid, mut mud_hive, mut hive) = (0i32, 0i32, 0i32);
@@ -406,7 +408,7 @@ pub(crate) fn place_hive(
     }
     let drunk = world.seeds.contains(SeedFlags::DRUNK);
     let remix = world.seeds.contains(SeedFlags::REMIX);
-    // `:29-54`: the tunnel chains — Next(2,5) chains (drunk +Next(7,10),
+    // `:53-78`: the tunnel chains — Next(2,5) chains (drunk +Next(7,10),
     // remix +Next(2,5)), each Next(2,5) linked tunnel steps.
     let mut num2 = rng.range(2, 5);
     if drunk {
@@ -418,7 +420,7 @@ pub(crate) fn place_hive(
     let mut ends: Vec<(i32, i32)> = Vec::new();
     for _ in 0..num2 {
         let num3 = rng.range(2, 5);
-        // `HiveBiome.cs:44-50`: EVERY step of the chain starts from the
+        // `HiveBiome.cs:68-74`: EVERY step of the chain starts from the
         // ORIGINAL chain start `vector2D` (only the last return lands in
         // `vector2D2`), so the steps are not joined into one walk.
         let start = (chain_start.0 as i32, chain_start.1 as i32);
@@ -429,9 +431,9 @@ pub(crate) fn place_hive(
         chain_start = end;
         ends.push((end.0 as i32, end.1 as i32));
     }
-    // `:55`: FrameOutAllHiveContents — the 225/86 framing sweep; the
+    // `:79`: FrameOutAllHiveContents — the 225/86 framing sweep; the
     // post-pipeline frame_world/frame_walls seam carries it (module doc).
-    // `:56-84`: the honey falls — one per chain end.
+    // `:80-108`: the honey falls — one per chain end.
     for (end_x, end_y) in ends {
         let mut num4 = end_x;
         let y = end_y;
@@ -452,9 +454,9 @@ pub(crate) fn place_hive(
             }
         }
     }
-    // `:85`: the stand at the LAST chain's end (the C# `vector2D`).
+    // `:109`: the stand at the LAST chain's end (the C# `vector2D`).
     create_stand_for_larva(world, anchors, chain_start.0, chain_start.1);
-    // `:86-99`: the drunk seed's extra stand — 1000 tries, >10 away,
+    // `:110-123`: the drunk seed's extra stand — 1000 tries, >10 away,
     // inactive with the hive wall 86.
     if drunk {
         for _ in 0..1000 {
@@ -475,14 +477,24 @@ pub(crate) fn place_hive(
             }
         }
     }
-    // `:100`: AddProtectedStructure(rect, 5) — the inflate-5 rect.
+    // `:124`: AddProtectedStructure(rect, 5) — the inflate-5 rect.
     protected.push((ox - 55, oy - 55, 110, 110));
     true
 }
 
-/// The `Beehives` pass (`WorldGen.cs:15927-15976`): the width-scaled
+/// The `Beehives` pass (`WorldGen.cs:16016-16069`): the width-scaled
 /// count, the 10000-attempt budget, the RandomWorldPoint origins and the
 /// per-hive honey-patch ring. Returns the placed-hive count.
+///
+/// The `CanPlace` gate reads the SHARED structure map: C# iterates the
+/// GLOBAL `GenVars.structures` (`StructureMap.CanPlace`,
+/// `StructureMap.cs:33-39`), so the pipeline calls [`pass_beehives_into`]
+/// with `gv.protected_structures` (audit a02-H1-3) and the gate sees the
+/// dungeon/temple/shrine rects earlier passes wrote.
+///
+/// [`pass_beehives`] is the isolated convenience entry the hive tests use:
+/// a fresh, empty map (no earlier pass registers a rect in those fixtures).
+#[cfg(test)]
 pub(crate) fn pass_beehives(
     world: &mut World,
     world_surface: f64,
@@ -490,7 +502,29 @@ pub(crate) fn pass_beehives(
     anchors: &mut LarvaAnchors,
     rng: &mut Rng,
 ) -> u32 {
-    // `:15932-15937`: 1 + Next(5·s, 8·s), drunk ×0.667.
+    let mut protected: Vec<(i32, i32, i32, i32)> = Vec::new();
+    pass_beehives_into(
+        world,
+        world_surface,
+        rock_layer,
+        anchors,
+        rng,
+        &mut protected,
+    )
+}
+
+/// [`pass_beehives`] against an explicit structure map — the pipeline
+/// passes `gv.protected_structures` so the `CanPlace` gate honours every
+/// rect registered before this pass (audit a02-H1-3).
+pub(crate) fn pass_beehives_into(
+    world: &mut World,
+    world_surface: f64,
+    rock_layer: f64,
+    anchors: &mut LarvaAnchors,
+    rng: &mut Rng,
+    protected: &mut Vec<(i32, i32, i32, i32)>,
+) -> u32 {
+    // `:16021-16026`: 1 + Next(5·s, 8·s), drunk ×0.667.
     let s = world.width as f64 / 4200.0;
     let drunk = world.seeds.contains(SeedFlags::DRUNK);
     let mut num2 = 1.0 + rng.range((5.0 * s) as i32, (8.0 * s) as i32) as f64;
@@ -498,12 +532,11 @@ pub(crate) fn pass_beehives(
         num2 *= 0.667;
     }
     let mut num3 = 10000;
-    let mut protected: Vec<(i32, i32, i32, i32)> = Vec::new();
     let mut placed = 0u32;
-    // `:15942-15974`: the attempt loop.
+    // `:16031-16066`: the attempt loop.
     while num2 > 0.0 && num3 > 0 {
         num3 -= 1;
-        // `:15946`: RandomWorldPoint((surface+rock)>>1, 20, 300, 20) —
+        // `:16039`: RandomWorldPoint((surface+rock)>>1, 20, 300, 20) —
         // Next(left, maxX-right) × Next(top, maxY-bottom).
         let top = (world_surface + rock_layer) as i32 >> 1;
         // The sub-vanilla guard: the C#'s Next(top, maxY-300) throws on a
@@ -514,33 +547,33 @@ pub(crate) fn pass_beehives(
         }
         let ox = rng.range(20, world.width - 20);
         let oy = rng.range(top, world.height - 300);
-        // `:15947-15950`: the drunk seed draws a SECOND point and
+        // `:16040-16043`: the drunk seed draws a SECOND point and
         // discards it (the C# calls RandomWorldPoint without using the
         // result — the stream burn is real).
         if drunk {
             let _ = rng.range(20, world.width - 20);
             let _ = rng.range(world_surface as i32, world.height - 300);
         }
-        if place_hive(world, ox, oy, &mut protected, anchors, rng, world_surface) {
+        if place_hive(world, ox, oy, &mut *protected, anchors, rng, world_surface) {
             num2 -= 1.0;
             placed += 1;
-            // `:15954-15972`: the Next(5) honey-patch ring (the existing
+            // `:16047-16065`: the Next(5) honey-patch ring (the existing
             // HoneyPatchBiome port; the extraLiquid seed zeroes it).
-            place_honey_patches_around(world, ox, oy, &mut protected, rng);
+            place_honey_patches_around(world, ox, oy, &mut *protected, rng);
         }
     }
     placed
 }
 
-/// `WorldGen.Place3x3`'s 231 arm (`WorldGen.cs:53534-53634`, the
-/// `num = -2` group at `:53538-53567`): the 3×3 clear above the floor
+/// `WorldGen.Place3x3`'s 231 arm (`WorldGen.cs:54074-54174`, the
+/// `num = -2` group at `:54078-54107`): the 3×3 clear above the floor
 /// row, the `SolidTile2` floor gate, then the nine style-0 frames.
-/// `PlaceTile(x, y, 231, mute: true)` dispatches here (`:59967-59970`);
-/// the outer PlaceTile gate passes on `!tileSolid[231]` (`:59373` — the
+/// `PlaceTile(x, y, 231, mute: true)` dispatches here (`:60564-60567`);
+/// the outer PlaceTile gate passes on `!tileSolid[231]` (`:59970` — the
 /// larva is not a solid kind), and at the Larva slot the boot table's
 /// solid 225 floor stands (the Piles pass restored it, `:19454`).
 fn place_larva_3x3(world: &mut World, x: i32, y: i32) -> bool {
-    // `:53541-53554`: the 3×3 body must be clear (x-1..x+1 × y-2..y).
+    // `:54081-54094`: the 3×3 body must be clear (x-1..x+1 × y-2..y).
     for i in x - 1..x + 2 {
         for j in y - 2..y + 1 {
             if world.tile(i, j).is_some_and(|t| t.active()) {
@@ -548,14 +581,26 @@ fn place_larva_3x3(world: &mut World, x: i32, y: i32) -> bool {
             }
         }
     }
-    // `:53555-53567`: the floor row must be SolidTile2 (the boot-table
+    // `:54095-54107`: the floor row must be SolidTile2 (the boot-table
     // fold — `edit::solid_tile2`, the documented 229/232/162 deferral).
     for k in x - 1..x + 2 {
         if !crate::edit::solid_tile2(world, k, y + 1) {
             return false;
         }
     }
-    // `:53594-53633`: the nine writes — style 0 (`num2 = 0`), the
+    // `:60070-60072`: `PlaceTile`'s pre-write `tile.Clear(Tile |
+    // TilePaint | Slope)` on the anchor when it is not active. The nine
+    // writes below re-set the tile itself (type/frames/active), but the
+    // slope, the half-brick flag and the block paint/coating must not
+    // survive the placement (`Tile.Clear`, `Tile.cs:746-777`).
+    if world.tile(x, y).is_some_and(|t| !t.active()) {
+        let idx = world.index(x, y);
+        let t = &mut world.tiles[idx];
+        t.set_slope(0);
+        t.flags &= !(FLAG_HALF_BRICK | crate::tile::FLAG_FULLBRIGHT);
+        t.set_paint(0);
+    }
+    // `:54134-54172`: the nine writes — style 0 (`num2 = 0`), the
     // `num = -2` offset: rows y-2/y-1/y carry frameY 0/18/36.
     for (row, fy) in [(y - 2, 0i16), (y - 1, 18), (y, 36)] {
         for (col, fx) in [(x - 1, 0i16), (x, 18), (x + 1, 36)] {
@@ -571,14 +616,14 @@ fn place_larva_3x3(world: &mut World, x: i32, y: i32) -> bool {
     true
 }
 
-/// The `BeeLarvaInBeehives` pass (`WorldGen.cs:20868-20900`): per larva
+/// The `BeeLarvaInBeehives` pass (`WorldGen.cs:21035-21067`): per larva
 /// anchor, the stand re-clear (the same 3×4 shape `CreateStandForLarva`
 /// wrote) and the 231 placement. The `tileSolid[229/232/162]` pokes are
 /// the boot-table deferral (module doc); `progress.Set` draws nothing.
 pub(crate) fn pass_larva(world: &mut World, anchors: &LarvaAnchors) {
     for i in 0..anchors.num {
         let (num, num2) = (anchors.x[i], anchors.y[i]);
-        // `:20878-20894`: the stand re-clear — NO iteration guards here
+        // `:21045-21061`: the stand re-clear — NO iteration guards here
         // (the C# loop is unguarded; the anchors are clamped 5..max-5).
         for j in num - 1..=num + 1 {
             for k in num2 - 2..=num2 + 1 {
@@ -595,7 +640,7 @@ pub(crate) fn pass_larva(world: &mut World, anchors: &LarvaAnchors) {
                 }
             }
         }
-        // `:20895`: PlaceTile(num, num2, 231, mute: true) → Place3x3.
+        // `:21062`: PlaceTile(num, num2, 231, mute: true) → Place3x3.
         place_larva_3x3(world, num, num2);
     }
 }
@@ -643,7 +688,7 @@ mod tests {
 
     #[test]
     fn the_stand_publishes_the_clamped_anchor_and_clears_the_3x4() {
-        // `CreateStandForLarva` (`HiveBiome.cs:357-383`): the anchor
+        // `CreateStandForLarva` (`HiveBiome.cs:394-424`): the anchor
         // clamps 5..max-5, the counter advances, the three rows above
         // clear and the row below sets 225 slopeless.
         let mut w = mud_world(60, 60);
@@ -669,7 +714,7 @@ mod tests {
 
     #[test]
     fn the_larva_counter_wraps_at_the_last_slot() {
-        // `:362-365`: numLarva >= 100 → 99 — the last slot overwrites.
+        // `:402-406`: numLarva >= 100 → 99 — the last slot overwrites.
         let mut w = mud_world(60, 60);
         let mut anchors = LarvaAnchors::default();
         for k in 0..105 {
@@ -682,8 +727,8 @@ mod tests {
 
     #[test]
     fn the_place_gate_refuses_the_sparse_disc_and_the_larva_tile() {
-        // `:21-28`: an empty world fails the IsSolid scan (0 solids);
-        // `:17-20`: a 226 tile inside the 150/10 scan vetoes.
+        // `:45-52`: an empty world fails the IsSolid scan (0 solids);
+        // `:41-44`: a 226 tile inside the 150/10 scan vetoes.
         let mut w = World::new("hive2".into(), 400, 600);
         let mut protected = Vec::new();
         let mut anchors = LarvaAnchors::default();
@@ -734,9 +779,9 @@ mod tests {
         let mut anchors = LarvaAnchors::default();
         let mut rng = Rng::from_seed(11);
         assert!(place_hive(&mut w, 200, 300, &mut protected, &mut anchors, &mut rng, 100.0));
-        // The 110×110 inflate-5 rect registered (`:100`).
+        // The 110×110 inflate-5 rect registered (`:124`).
         assert_eq!(protected, vec![(145, 245, 110, 110)]);
-        // 2-4 chains, one stand each (`:29-54`, `:85` publishes the LAST
+        // 2-4 chains, one stand each (`:53-78`, `:109` publishes the LAST
         // chain's end only — the C# CreateStandForLarva runs once).
         assert_eq!(anchors.num, 1, "one stand per hive (the last chain end)");
         // The tunnels wrote the hive wall 86 and the honey liquid.
@@ -760,8 +805,8 @@ mod tests {
 
     #[test]
     fn the_honey_cube_and_the_dent_write_their_shapes() {
-        // `CreateBlockedHoneyCube` (`:308-327`): the inner 2×2 honey,
-        // the 12-cell 225 rim. `CreateDentForHoneyFall` (`:287-306`):
+        // `CreateBlockedHoneyCube` (`:345-364`): the inner 2×2 honey,
+        // the 12-cell 225 rim. `CreateDentForHoneyFall` (`:324-343`):
         // the reversed walk pounds the solid floor into half-bricks.
         let mut w = mud_world(80, 80);
         create_blocked_honey_cube(&mut w, 40, 40);
@@ -792,7 +837,7 @@ mod tests {
 
     #[test]
     fn the_larva_pass_places_the_3x3_over_the_stand() {
-        // `BeeLarvaInBeehives` (`:20868-20900`): the stand re-clear +
+        // `BeeLarvaInBeehives` (`:21035-21067`): the stand re-clear +
         // the 231 Place3x3 — nine cells, style-0 frames, the num=-2
         // offset (rows y-2..y carry frameY 0/18/36).
         let mut w = mud_world(80, 80);
@@ -815,7 +860,7 @@ mod tests {
 
     #[test]
     fn the_larva_placement_refuses_a_blocked_body() {
-        // `Place3x3`'s clear gate (`:53541-53554`): an active cell in
+        // `Place3x3`'s clear gate (`:54081-54094`): an active cell in
         // the 3×3 body refuses the placement. (The pass's stand re-clear
         // runs first and would wipe a foreign body cell, so the gate is
         // pinned on the placement fn directly.)

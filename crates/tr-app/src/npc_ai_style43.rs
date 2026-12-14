@@ -1,7 +1,7 @@
 //! S1-D-3 (aiStyle-43) — the Queen Bee's machine: `NPC.AI()`'s
-//! `else if (this.aiStyle == 43)` arm (`NPC.cs:30190-30860`), the ONLY
-//! user of the style in the C# (`SetDefaults` case 222, `NPC.cs:11859`;
-//! `NPCID.QueenBee = 222`, `NPCID.cs:11121`). The boss cycles the hover
+//! `else if (this.aiStyle == 43)` arm (`NPC.cs:30417-31113`), the ONLY
+//! user of the style in the C# (`SetDefaults` case 222, `NPC.cs:11895`;
+//! `NPCID.QueenBee = 222`, `NPCID.cs:11515`). The boss cycles the hover
 //! state 0 (the even `ai[1]` half aims/charges at 12+7·enrage, the odd
 //! half turns), the state -1 random re-pick (`Next(3)` mapped 1→2, 2→3,
 //! never repeating `ai[1]`), the state 2 climb to 200 px above the
@@ -11,11 +11,14 @@
 //! weighted steer) and the state 5 dead-player flee (the world-edge
 //! drift + `EncourageDespawn(10)`).
 //!
-//! **WIRED (S1-D-3 W-3, code-only mode, 2026-11-19).** The `43 =>` arm
-//! of `update_rng`'s `match self.kind.ai_style()` axis (`npc.rs`) calls
-//! `queen_bee_ai` with `player.zones.jungle` (the Golem's live-zone
-//! precedent) and `expert = false` (the single-difficulty fold); the
-//! `update_queen_bee` v1 stand-in is retired (the kind arm is an
+//! **WIRED (S1-D-3 W-3, code-only mode, 2026-11-19; expert flag
+//! 2026-12-14).** The `43 =>` arm of `update_rng`'s
+//! `match self.kind.ai_style()` axis (`npc.rs`) calls `queen_bee_ai` with
+//! `player.zones.jungle` (the Golem's live-zone precedent) and
+//! `npc_expert_mode(world)` (`Main.expertMode` = `World::game_mode >= 1`,
+//! `Main.cs:2899`) — the world-derived flag the Skeletron arms already use,
+//! so the expert ladder below is LIVE on Expert/Master worlds (a04-s102-1);
+//! the `update_queen_bee` v1 stand-in is retired (the kind arm is an
 //! `unreachable!` guard, the MourningWood precedent). The `QueenBeeOut`
 //! payloads drain in the sim: `wants_bee` → the `NpcKind::Bee`/`BeeSmall`
 //! rows (the gate-reassigned 149/152 protocol holes — the vanilla 210/211 slots ride
@@ -26,7 +29,7 @@
 //! `update_bee_hover`).
 //!
 //! The arm writes velocity only — the C#'s `AI()` never integrates the
-//! position; `UpdateNPC` does (`NPC.cs:90495-90498`, the `noTileCollide`
+//! position; `UpdateNPC` does (`NPC.cs:91729-91742`, the `noTileCollide`
 //! path adds velocity directly). The axis arm ends with the port's
 //! `integrate_no_tile_collide` (the pumpkin bosses' precedent); this
 //! module must NOT add `x += vx` (the v1 did — that was part of the
@@ -35,57 +38,58 @@
 //! RNG argument — every `Main.rand` draw in the arm is cited and
 //! threaded through the caller's `UnifiedRandom` in C# order:
 //! * state -1: the `do { Next(3) } while (== ai[1])` re-pick loop
-//!   (`NPC.cs:30279-30292`) — 1+ draws per re-pick tick.
+//!   (`NPC.cs:30504-30519`) — 1+ draws per re-pick tick.
 //! * state 1: `Next(20)` for the spawn-point X offset EVERY tick
-//!   (`:30582`), then `Next(210, 212)` for the bee type only on a
-//!   spawn tick (`:30628`), then `NPC.NewNPC`'s `Next(3)` on a
-//!   get-good world (`:80752`; drawn after the type arg, and 210/211
+//!   (`:30813`), then `Next(210, 212)` for the bee type only on a
+//!   spawn tick (`:30860`), then `NPC.NewNPC`'s `Next(3)` on a
+//!   get-good world (`:81731`; drawn after the type arg, and 210/211
 //!   hit neither remap branch, so only the draw is consumed).
-//! * state 3: `Next(20)` EVERY tick (`:30701`), then the two jitter
+//! * state 3: `Next(20)` EVERY tick (`:30936`), then the two jitter
 //!   draws `Next(-num653, num653+1)` / `Next(-num654, num654+1)` only
-//!   on a fire tick, X before Y (`:30739-30740`).
+//!   on a fire tick, X before Y (`:30985-30986`).
 //! * states 0/2/4/5 and the head draw NOTHING — the witness test pins
 //!   an untouched stream across those states.
-//! `TargetClosest` (`NPC.cs:77652-77781`) is a deterministic scan.
+//! `TargetClosest` (`NPC.cs:78605`) is a deterministic scan.
 //!
 //! Deliberate stand-ins (recorded in docs/ANALYSIS.md "The Queen Bee's
 //! aiStyle-43 machine"):
-//! * `Main.expertMode` — the port is single-difficulty (the
-//!   `eoc_fight.rs` `expert: bool` convention), so the wiring passes
-//!   `expert = false`; the parameter keeps the full expert ladder
-//!   portable and testable.
+//! * `Main.expertMode` — the parameter keeps the full expert ladder
+//!   portable and testable; the `npc.rs` arm must feed the world's
+//!   difficulty (`npc_expert_mode(world)`, `matches!(world.game_mode,
+//!   1 | 2)`) instead of the unwritten `player.buffs.expert_mode`
+//!   mirror (a04-s102-1).
 //! * `Main.getGoodWorld` — read live from `world.seeds`
 //!   (`SeedFlags::FOR_THE_WORTHY`, the `variants.rs` convention); the
 //!   `num619 += 0.5f` term is armed, and the spawn tick consumes
-//!   `NPC.NewNPC`'s get-good `Next(3)` (`:80752`) at the C# draw
+//!   `NPC.NewNPC`'s get-good `Next(3)` (`:81731`) at the C# draw
 //!   position.
-//! * `Main.netMode == 1` early return (`:30273-30276`) folds to the
-//!   host path; the `netMode != 1` spawn gates (`:30626`, `:30717`)
+//! * `Main.netMode == 1` early return (`:30500-30503`) folds to the
+//!   host path; the `netMode != 1` spawn gates (`:30858`, `:30963`)
 //!   always fire on the host.
-//! * The sounds (`SoundEngine.PlaySound(29, ..., 125)` `:30362`,
-//!   `(3, ...)` `:30625`, `SoundID.Item17` `:30716`) are skipped — no
+//! * The sounds (`SoundEngine.PlaySound(29, ..., 125)` `:30593`,
+//!   `(3, ...)` `:30857`, `SoundID.Item17` `:30962`) are skipped — no
 //!   tracked sound layer for this kind yet.
-//! * The bee's `CanBeReplacedByOtherNPCs = true` (`:30632`) has no port
-//!   field — dropped; `localAI[0] = 60` (`:30633`) rides the spawn
+//! * The bee's `CanBeReplacedByOtherNPCs = true` (`:30866`) has no port
+//!   field — dropped; `localAI[0] = 60` (`:30867`) rides the spawn
 //!   payload into the sim drain (S1-D-3 W-3).
-//! * The expert state-1 player count (`:30590-30598`) loops the 255
+//! * The expert state-1 player count (`:30819-30829`) loops the 255
 //!   slots; the port's single session player makes `num641 / 2` = 0
 //!   (integer division) — kept verbatim over the one candidate.
-//! * The `!Main.player[target].active` re-pick term (`:30197`) folds
+//! * The `!Main.player[target].active` re-pick term (`:30424`) folds
 //!   open — the port's single session player is always active.
-//! * `flag52` (`:30707`) and the dead stores `num637 = num633/num637`
-//!   (`:30544`), `num640 = num644/...` (`:30644`), `num650 =
-//!   num646/num650` (`:30795`) are computed-then-unread in the C# —
+//! * `flag52` (`:30942`) and the dead stores `num637 = num633/num637`
+//!   (`:30775`), `num640 = num644/...` (`:30879`), `num650 =
+//!   num646/num650` (`:31047`) are computed-then-unread in the C# —
 //!   dropped with this note (no side effects).
 
 use crate::npc::Npc;
 use crate::player::Player;
 use tr_core::{UnifiedRandom, World};
 
-/// `SetDefaults` case 222 (`NPC.cs:11855-11871`): 66x66, aiStyle 43,
+/// `SetDefaults` case 222 (`NPC.cs:11895-11911`): 66x66, aiStyle 43,
 /// dmg 30, def 8, 3400 HP, kb 0, value 5 gold (50000 copper), boss,
 /// noGravity + noTileCollide, npcSlots 7; HitSound NPCHit1 /
-/// DeathSound NPCDeath66 (`:11863-11864`). The wiring-step row for the
+/// DeathSound NPCDeath66 (`:11903-11904`). The wiring-step row for the
 /// kind tables (the port's `NpcKind::QueenBee` stats already match).
 #[derive(Clone, Copy, Debug)]
 pub struct KindDefaults {
@@ -119,21 +123,21 @@ pub const QUEEN_BEE: KindDefaults = KindDefaults {
     npc_slots: 7.0,
 };
 
-/// `NPCID.Bee` (210) / `NPCID.BeeSmall` (211) (`NPCID.cs:11097-11099`)
+/// `NPCID.Bee` (210) / `NPCID.BeeSmall` (211) (`NPCID.cs:11491,11493`)
 /// — the state-1 volley's `Main.rand.Next(210, 212)` picks
-/// (`NPC.cs:30628`). Both ride `NpcKind::Bee`/`BeeSmall` (S1-D-3 W-3);
+/// (`NPC.cs:30860`). Both ride `NpcKind::Bee`/`BeeSmall` (S1-D-3 W-3);
 /// the sim's spawn drain maps these ids onto the kinds.
 pub const BEE: i32 = 210;
 pub const BEE_SMALL: i32 = 211;
 
-/// `ProjectileID.QueenBeeStinger` (719, `ProjectileID.cs:1992`) — the
-/// state-3 barrage's shot (`NPC.cs:30742`), damage 11, knockback 0,
-/// `timeLeft = 300` (`:30743`). Rides `projectile::QUEEN_BEE_STINGER`
+/// `ProjectileID.QueenBeeStinger` (719, `ProjectileID.cs:1890`) — the
+/// state-3 barrage's shot (`NPC.cs:30991-30993`), damage 11, knockback 0,
+/// `timeLeft = 300` (`:30994`). Rides `projectile::QUEEN_BEE_STINGER`
 /// (the `proj_data` row, S1-D-3 W-3); the payload carries the lifetime
 /// for the sim drain's timed list.
 pub const QUEEN_BEE_STINGER: u16 = 719;
 
-/// The state-1 bee spawn request (`NPC.cs:30628-30634`): the type draw,
+/// The state-1 bee spawn request (`NPC.cs:30860-30867`): the type draw,
 /// the `(int)vector77` truncation, the normalized ×5 velocity toward
 /// the player and the `localAI[0] = 60` payload. The sim drain (S1-D-3
 /// W-3) spawns the NPC at `NewNPC`'s `Bottom` and sets `netUpdate`
@@ -142,17 +146,17 @@ pub const QUEEN_BEE_STINGER: u16 = 719;
 pub struct BeeSpawn {
     /// `Main.rand.Next(210, 212)` — [`BEE`] or [`BEE_SMALL`].
     pub kind: i32,
-    /// `(int)vector77.X` (`:30628`) — truncated toward zero.
+    /// `(int)vector77.X` (`:30861`) — truncated toward zero.
     pub x: f32,
     /// `(int)vector77.Y`.
     pub y: f32,
     pub vx: f32,
     pub vy: f32,
-    /// `Main.npc[num643].localAI[0] = 60f` (`:30633`).
+    /// `Main.npc[num643].localAI[0] = 60f` (`:30867`).
     pub local_ai0: f32,
 }
 
-/// The state-3 stinger request (`NPC.cs:30739-30743`): the shot from
+/// The state-3 stinger request (`NPC.cs:30985-30994`): the shot from
 /// `vector79` with the jittered, normalized ×`num652` velocity, damage
 /// 11, and the post-spawn `timeLeft = 300`.
 #[derive(Clone, Copy, Debug)]
@@ -162,7 +166,7 @@ pub struct StingerShot {
     pub vx: f32,
     pub vy: f32,
     pub damage: i32,
-    /// `Main.projectile[num658].timeLeft = 300` (`:30743`).
+    /// `Main.projectile[num658].timeLeft = 300` (`:30994`).
     pub time_left: i32,
 }
 
@@ -175,10 +179,10 @@ pub struct QueenBeeOut {
 }
 
 /// `NPC.TargetClosest()` through the shared selection
-/// (`npc_target.rs`, `NPC.cs:77652-77781`) — the single session player
+/// (`npc_target.rs`, `NPC.cs:78605`) — the single session player
 /// as slot 0 with the stock aggro/no-aggro/tank values (the zombie's
 /// inline candidate, `npc.rs`'s `update_zombie`, S1-D-3p convention).
-/// RNG-free (`:77652-77781` has no `Next`).
+/// RNG-free (`:78605` has no `Next`).
 fn target_closest(npc: &mut Npc, world: &World, player: &Player) {
     let cand = crate::npc_target::TargetCandidate {
         active: true,
@@ -198,46 +202,43 @@ fn target_closest(npc: &mut Npc, world: &World, player: &Player) {
     crate::npc_target::target_closest(npc, world, &[cand], true, 43, 0);
 }
 
-/// The enrage term `num619` (`NPC.cs:30202-30214`): +1 above the world
+/// The enrage term `num619` (`NPC.cs:30429-30441`): +1 above the world
 /// surface (`(double)(position.Y / 16f) < Main.worldSurface` — a f32
 /// divide promoted to f64 for the STRICT comparison), +1 outside the
 /// player's jungle zone, +0.5 on the get-good seed.
 pub fn enrage_term(npc_y: f32, world_surface: f64, zone_jungle: bool, get_good_world: bool) -> f32 {
     let mut num619 = 0.0f32;
-    // `:30203-30206`.
+    // `:30430-30433`.
     if ((npc_y / 16.0) as f64) < world_surface {
         num619 += 1.0;
     }
-    // `:30207-30210`.
+    // `:30434-30437`.
     if !zone_jungle {
         num619 += 1.0;
     }
-    // `:30211-30214`.
+    // `:30438-30441`.
     if get_good_world {
         num619 += 0.5;
     }
     num619
 }
 
-/// `Vector2.Normalize()` (XNA `Vector2.cs`): divide by `Length()`;
-/// a zero vector stays zero (0/0 → the C# leaves NaN — the port's
-/// glam-free fold keeps zero, matching every reachable call site:
-/// the flee/return/bee vectors are non-degenerate in play; the guard
-/// is the `projectile.rs:3927` NaN-safe convention).
+/// `Vector2.Normalize()` (XNA `Vector2.cs`): `num = 1f /
+/// (float)Math.Sqrt(X*X + Y*Y); X *= num; Y *= num;` — the reciprocal
+/// form is kept literal, so a zero vector yields `0 * Infinity = NaN`
+/// exactly as the XNA mutator (`NPC.cs:30863` bee steer, `:31096`
+/// return steer). A zero-difference vector therefore propagates NaN,
+/// not `(0, 0)` (a04-s102-4).
 fn normalize(x: f32, y: f32) -> (f32, f32) {
-    let len = (x * x + y * y).sqrt();
-    if len == 0.0 {
-        (0.0, 0.0)
-    } else {
-        (x / len, y / len)
-    }
+    let inv = 1.0 / (x * x + y * y).sqrt();
+    (x * inv, y * inv)
 }
 
-/// One fixed step of the aiStyle-43 arm (`NPC.cs:30190-30860`).
+/// One fixed step of the aiStyle-43 arm (`NPC.cs:30417-31113`).
 /// `zone_jungle` is `Main.player[target].ZoneJungle` (the axis arm feeds
 /// `player.zones.jungle`, the Golem precedent); `expert` is
-/// `Main.expertMode` (false until the difficulty system lands — see
-/// the module doc); `rng` is the caller's `Main.rand` stream (the
+/// `Main.expertMode` (the caller's flag — see the module doc and
+/// a04-s102-1); `rng` is the caller's `Main.rand` stream (the
 /// draw sites are enumerated in the module doc). Returns the tick's
 /// bee/stinger spawn requests; writes velocity, ai/localAI, facing,
 /// defense and the despawn window in place. Does NOT integrate the
@@ -675,7 +676,7 @@ pub fn queen_bee_ai(
             // a spawn tick), the (int) truncation, the normalized ×5
             // velocity from the NPC centre to the player centre.
             let kind = rng.next_range(BEE, BEE_SMALL + 1);
-            // `NPC.NewNPC`'s getGoodWorld gate (`NPC.cs:80752`): one
+            // `NPC.NewNPC`'s getGoodWorld gate (`NPC.cs:81731`): one
             // `Main.rand.Next(3)` drawn AFTER the type argument is
             // evaluated, synchronously inside the AI tick. 210/211 hit
             // neither of the gate's 46→614 / 62→66 remaps, so only the
@@ -974,7 +975,7 @@ mod tests {
         p
     }
 
-    /// The cited SetDefaults row (`NPC.cs:11855-11871`) matches the
+    /// The cited SetDefaults row (`NPC.cs:11895-11911`) matches the
     /// port's kind tables — the wiring's defaults pin (S1-D-3 W-3).
     #[test]
     fn s1_d_3_s43_the_defaults_row_matches_the_kind_tables() {
@@ -986,6 +987,14 @@ mod tests {
         assert_eq!(QUEEN_BEE.defense, n.defense());
         assert_eq!(QUEEN_BEE.knock_back_resist, n.knock_back_resist());
         assert_eq!(QUEEN_BEE.value, n.value());
+        // a04-s103-8 — the remaining `SetDefaults` row fields
+        // (`NPC.cs:11900-11910`) have no production reader, so pin them
+        // here: damage 30, boss, noGravity, noTileCollide, npcSlots 7.
+        assert_eq!(QUEEN_BEE.damage, 30);
+        assert!(QUEEN_BEE.boss);
+        assert!(QUEEN_BEE.no_gravity);
+        assert!(QUEEN_BEE.no_tile_collide);
+        assert_eq!(QUEEN_BEE.npc_slots, 7.0);
     }
 
     /// `NPC.cs:30202-30214` — the enrage term: +1 above the surface
@@ -995,8 +1004,9 @@ mod tests {
     fn s1_d_3_s43_the_enrage_term_sums_the_three_gates() {
         // Below the surface, in the jungle, plain seed: 0.
         assert_eq!(enrage_term(1600.0, 100.0, true, false), 0.0);
-        // Exactly ON the surface row: the strict < keeps 0.
+        // Just above the row (1599.9 px): the strict < adds 1.
         assert_eq!(enrage_term(1599.9, 100.0, true, false), 1.0);
+        // Exactly ON the surface row: the strict < keeps 0.
         assert_eq!(enrage_term(1600.0, 100.0, true, false), 0.0);
         // Outside the jungle only: 1.
         assert_eq!(enrage_term(2000.0, 100.0, false, false), 1.0);
@@ -1006,7 +1016,7 @@ mod tests {
         assert_eq!(enrage_term(2000.0, 100.0, true, true), 0.5);
     }
 
-    /// `NPC.cs:30192-30196` — the expert defense ramp is
+    /// `NPC.cs:30419-30423` — the expert defense ramp is
     /// `defDefense + (int)(20 * (1 - life/lifeMax))` over the BASE 8
     /// (no compounding across ticks); non-expert leaves the defense.
     #[test]
@@ -1053,6 +1063,10 @@ mod tests {
         queen_bee_ai(&mut n, &w, &p, true, false, &mut rng);
         assert_eq!(n.ai[0], 0.0, "dx == 3000 is inside the leash");
         assert_eq!(n.despawn_timer, 600, "600 is above the 60 floor");
+        // a04-s103-7 — the even half ran: the level charge bumped ai[1]
+        // and armed the charge sprite.
+        assert_eq!(n.ai[1], 1.0, "the even half charged");
+        assert_eq!(n.local_ai[0], 1.0);
         // Far: state 4.
         let far = player_at(&w, 6000.0, 2000.0);
         let mut n2 = bee(2000.0, 2000.0);
@@ -1154,6 +1168,10 @@ mod tests {
         n.ai[1] = 4.0;
         queen_bee_ai(&mut n, &w, &p, true, false, &mut rng);
         assert_eq!(n.ai[0], 0.0, "4 > 4 is false");
+        // a04-s103-7 — the even half ran (level charge at dy = 12):
+        // ai[1] 4 → 5 and localAI[0] = 1.
+        assert_eq!(n.ai[1], 5.0, "the even half charged");
+        assert_eq!(n.local_ai[0], 1.0);
         // ai[1] = 6: past AND even → re-pick.
         let mut n2 = bee(2000.0, 2000.0);
         n2.ai[1] = 6.0;
@@ -1172,6 +1190,41 @@ mod tests {
         n4.ai[1] = 4.0;
         queen_bee_ai(&mut n4, &wg, &p, true, false, &mut rng);
         assert_eq!(n4.ai[0], 0.0, "(int)(1f * 0.5f) = 0");
+    }
+
+    /// `NPC.cs:30527-30544` — the expert charge-count ladder
+    /// `num662 = 2 (+1 per <lifeMax/2, <lifeMax/3, <lifeMax/5)` feeds
+    /// the cycle bound `2 * num662`: at 300 HP num662 = 5, so the bound
+    /// is 10 and `ai[1] = 10` holds (the classic bound is still 4).
+    #[test]
+    fn s1_d_3_s43_the_expert_charge_count_ladder_raises_the_cycle_bound() {
+        let w = air();
+        // Centres level (cy == pcy): the even half takes the level
+        // charge, so the hold case also pins the ai[1]++ side effect.
+        let p = player_at(&w, 2400.0, 2000.0 + 33.0 - 21.0);
+        let mut rng = UnifiedRandom::new(1);
+        // Expert, 300 HP → num662 = 5 → bound 10: `10 > 10` is false,
+        // so the even half runs (charge: ai[1] → 11, localAI[0] = 1).
+        let mut n = bee(2000.0, 2000.0);
+        n.hp = 300;
+        n.ai[1] = 10.0;
+        queen_bee_ai(&mut n, &w, &p, true, true, &mut rng);
+        assert_eq!(n.ai[0], 0.0, "the expert bound is 10, not 4");
+        assert_eq!(n.ai[1], 11.0, "the even half charged");
+        assert_eq!(n.local_ai[0], 1.0);
+        // 12 > 10, even: past the expert bound → the re-pick.
+        let mut n2 = bee(2000.0, 2000.0);
+        n2.hp = 300;
+        n2.ai[1] = 12.0;
+        queen_bee_ai(&mut n2, &w, &p, true, true, &mut rng);
+        assert_eq!(n2.ai[0], -1.0, "12 > 10 re-picks");
+        // The classic bound (num662 = 2 → 4): the same ai[1] = 10
+        // already re-picks, so the expert ladder is observable.
+        let mut n3 = bee(2000.0, 2000.0);
+        n3.hp = 300;
+        n3.ai[1] = 10.0;
+        queen_bee_ai(&mut n3, &w, &p, true, false, &mut rng);
+        assert_eq!(n3.ai[0], -1.0, "the classic bound is still 4");
     }
 
     /// `NPC.cs:30327-30364` — the level charge: the STRICT 20-px Y
@@ -1311,6 +1364,66 @@ mod tests {
         assert_eq!(n4.ai[2], 0.0);
     }
 
+    /// `NPC.cs:30672-30697`, `:30718-30747` — the expert turn-distance
+    /// ladder (300/450/500/550 over the 600 base, each tested at
+    /// `|dx| > num670`) and the three `velocity *= 0.9` tiers that
+    /// raise `num672` from 0.1 to 0.25.
+    #[test]
+    fn s1_d_3_s43_the_expert_turn_ladder_and_decel_tiers() {
+        let w = air();
+        let mut rng = UnifiedRandom::new(1);
+        // The odd half (`ai[1] = 1`), moving LEFT so `facing = -1`
+        // faces away from a right-hand player (`num671 = -1`).
+        let odd = |hp: i32, vx: f32| -> Npc {
+            let mut n = bee(2000.0, 2000.0);
+            n.ai[1] = 1.0;
+            n.hp = hp;
+            n.vx = vx;
+            n
+        };
+        // The NPC centre is 2033; a player centre 320 (2353) or 520
+        // (2553) px to the right sets |dx| and num671 = -1.
+        let near = player_at(&w, 2343.0, 2000.0 + 12.0);
+        let p = player_at(&w, 2543.0, 2000.0 + 12.0);
+        // hp 1 → num670 = 300: |dx| 320 > 300 → the turn arms.
+        let mut n = odd(1, -8.0);
+        queen_bee_ai(&mut n, &w, &near, true, true, &mut rng);
+        assert_eq!(n.ai[2], 1.0, "the 300 tier turns at dx 320");
+        // hp 600 → num670 = 450: |dx| 520 > 450 → the turn arms; the
+        // three expert HP tiers (600 < 680 = lifeMax/5) take the
+        // velocity through the base ×0.9 plus three more.
+        let mut n2 = odd(600, -8.0);
+        queen_bee_ai(&mut n2, &w, &p, true, true, &mut rng);
+        assert_eq!(n2.ai[2], 1.0, "the 450 tier turns at dx 520");
+        assert!(
+            (n2.vx - -8.0 * 0.9 * 0.9 * 0.9 * 0.9).abs() < 1e-5,
+            "vx {}",
+            n2.vx
+        );
+        // hp 1500 → num670 = 500: 520 > 500 → the turn arms (one tier:
+        // 1500 < 1700 = lifeMax/2 only).
+        let mut n3 = odd(1500, -8.0);
+        queen_bee_ai(&mut n3, &w, &p, true, true, &mut rng);
+        assert_eq!(n3.ai[2], 1.0, "the 500 tier turns at dx 520");
+        assert!((n3.vx - -8.0 * 0.9 * 0.9).abs() < 1e-5, "vx {}", n3.vx);
+        // hp 2000 → num670 = 550: 520 < 550 → no turn (charge sprite).
+        let mut n4 = odd(2000, -8.0);
+        queen_bee_ai(&mut n4, &w, &p, true, true, &mut rng);
+        assert_eq!(n4.ai[2], 0.0, "the 550 tier holds at dx 520");
+        assert_eq!(n4.local_ai[0], 1.0);
+        // Full HP → num670 = 600: 520 < 600 → no turn.
+        let mut n5 = odd(3400, -8.0);
+        queen_bee_ai(&mut n5, &w, &p, true, true, &mut rng);
+        assert_eq!(n5.ai[2], 0.0, "the 600 base holds at dx 520");
+        // num672 = 0.1 + 3·0.05 = 0.25 pins the three tiers: 0.35
+        // decays to 0.35·0.9⁴ ≈ 0.2296 — under 0.25 (the hand-off
+        // fires) but over the 0.2 a two-tier port would use.
+        let mut n6 = odd(600, -0.35);
+        queen_bee_ai(&mut n6, &w, &p, true, true, &mut rng);
+        assert_eq!(n6.ai[1], 2.0, "the hand-off bumped ai[1]");
+        assert_eq!(n6.ai[2], 0.0);
+    }
+
     /// `NPC.cs:30533-30543` — the climb's STRICT 200-px hand-off into
     /// state 1 with ai[1]=0; the -200f offset rides BEFORE the sqrt.
     #[test]
@@ -1352,7 +1465,7 @@ mod tests {
         assert!((n4.vx - (-0.15 + 0.1 + 0.1)).abs() < 1e-6, "vx {}", n4.vx);
     }
 
-    /// `NPC.cs:30582-30636`, `:30683-30688` — the volley: the STRICT
+    /// `NPC.cs:30813-30868`, `:30918-30923` — the volley: the STRICT
     /// `(int)(40 - 18·enrage)` threshold, the bee type draw in
     /// {210, 211}, the (int) truncation, the normalized ×5 velocity,
     /// localAI[0]=60, and the ai[2] > 5 exit with ai[1]=1.
@@ -1379,7 +1492,10 @@ mod tests {
         assert_eq!(n2.ai[2], 1.0);
         let b = out2.bee.expect("the open-air CanHit passes");
         assert!(b.kind == BEE || b.kind == BEE_SMALL);
-        assert_eq!(b.x, b.x.trunc(), "the (int) truncation");
+        // The (int) truncation is pinned on the negative branch by
+        // `s1_d_3_s43_the_bee_spawn_x_truncates_toward_zero` (a04-s103-4):
+        // `BeeSpawn.x` is integral by construction here, so asserting
+        // `b.x == b.x.trunc()` would be tautological.
         assert_eq!(b.local_ai0, 60.0);
         let sp = (b.vx * b.vx + b.vy * b.vy).sqrt();
         assert!((sp - 5.0).abs() < 1e-3, "the normalized x5, got {sp}");
@@ -1398,6 +1514,83 @@ mod tests {
         queen_bee_ai(&mut n4, &w, &p, true, false, &mut rng);
         assert_eq!(n4.ai[0], -1.0);
         assert_eq!(n4.ai[1], 1.0);
+    }
+
+    /// a04-s103-4 — `(int)vector77.X` truncates toward zero
+    /// (`NPC.cs:30861`), which is observable only on a negative
+    /// pre-image: a fractional-coordinate NPC with the player to its
+    /// LEFT gets `facing = -1`, and `v77x = -20.6 + 33 - Next(20)` lands
+    /// negative. Trunc gives e.g. `-6`, floor would give `-7`.
+    #[test]
+    fn s1_d_3_s43_the_bee_spawn_x_truncates_toward_zero() {
+        let w = air();
+        // The player below the NPC bottom (2066 < 2400) and 10 px to the
+        // left of the NPC's centre (10 < 12.4) → facing = -1.
+        let p = player_at(&w, 0.0, 2400.0);
+        // A seed whose first `Next(20)` (the spawn offset) is >= 14 puts
+        // `12.4 - k` in the negative, fractional range.
+        let mut seed = 1;
+        let k = loop {
+            let k = UnifiedRandom::new(seed).next_max(20);
+            if k >= 14 {
+                break k;
+            }
+            seed += 1;
+        };
+        let mut n = bee(-20.6, 2000.0);
+        n.ai[0] = 1.0;
+        n.ai[1] = 40.0; // ++ = 41 > 40 → the volley tick.
+        let mut rng = UnifiedRandom::new(seed);
+        let out = queen_bee_ai(&mut n, &w, &p, true, false, &mut rng);
+        assert_eq!(n.facing, -1, "the player left of the centre faces left");
+        let b = out.bee.expect("the open-air CanHit passes");
+        // The arm's pre-truncation value, same f32 operations.
+        let raw = -20.6f32 + 33.0 - k as f32;
+        assert!(raw < -1.0, "the witness pre-image is negative: {raw}");
+        assert_eq!(b.x, raw as i32 as f32, "trunc toward zero (NPC.cs:30861)");
+        assert_ne!(b.x, raw.floor(), "not floor (the port's old bug)");
+    }
+
+    /// a04-s103-1 — the expert state-3 fire-period ladder
+    /// (`NPC.cs:30944-30959`): `num693 = 15` (<10% HP) / `25`
+    /// (<lifeMax/3) / `30` (else, <half) then `num693 -= (int)(5f *
+    /// num658)`. `ai[1]` increments BEFORE the modulo test, so the fire
+    /// tick is a pre-increment value of `period - 2`.
+    #[test]
+    fn s1_d_3_s43_the_expert_stinger_period_ladder() {
+        let w = air();
+        // The player below the NPC bottom so the fire gate passes.
+        let p = player_at(&w, 2200.0, 2400.0);
+        let mut rng = UnifiedRandom::new(13);
+        // hp 300 < lifeMax*0.1 (340) → 15 (pre-increment 13 → 14).
+        let mut n = bee(2000.0, 2000.0);
+        n.hp = 300;
+        n.ai[0] = 3.0;
+        n.ai[1] = 13.0;
+        let out = queen_bee_ai(&mut n, &w, &p, true, true, &mut rng);
+        assert!(out.stinger.is_some(), "the 15 period fires at ai[1] 14");
+        // hp 1000 < lifeMax/3 (1133) → 25 (23 → 24).
+        let mut n2 = bee(2000.0, 2000.0);
+        n2.hp = 1000;
+        n2.ai[0] = 3.0;
+        n2.ai[1] = 23.0;
+        let out2 = queen_bee_ai(&mut n2, &w, &p, true, true, &mut rng);
+        assert!(out2.stinger.is_some(), "the 25 period fires at ai[1] 24");
+        // hp 1600: not < 1133 and not >= 1700 → 30 (28 → 29).
+        let mut n3 = bee(2000.0, 2000.0);
+        n3.hp = 1600;
+        n3.ai[0] = 3.0;
+        n3.ai[1] = 28.0;
+        let out3 = queen_bee_ai(&mut n3, &w, &p, true, true, &mut rng);
+        assert!(out3.stinger.is_some(), "the 30 period fires at ai[1] 29");
+        // The enrage offset: outside the jungle num658 = 1, so the 30
+        // period becomes 25 and the 23 → 24 tick fires (`:30959`).
+        let mut n4 = bee(2000.0, 2000.0);
+        n4.hp = 1600;
+        n4.ai[0] = 3.0;
+        n4.ai[1] = 23.0;
+        let out4 = queen_bee_ai(&mut n4, &w, &p, false, true, &mut rng);
+        assert!(out4.stinger.is_some(), "num693 30-5 = 25 fires");
     }
 
     /// `NPC.cs:30708-30745`, `:30829-30834` — the barrage: the
@@ -1563,7 +1756,7 @@ mod tests {
         // so the volley's movement stays in the 14/0.1 approach (the
         // ×0.9 damp branch would erase the draw's effect).
         let far = player_at(&w, 1000.0, 1000.0);
-        let run = |seed: i32| -> Vec<(f32, f32, f32, Option<f32>)> {
+        let run = |seed: i32| -> Vec<(f32, f32, f32, Option<f32>, Option<(f32, f32)>)> {
             let mut rng = UnifiedRandom::new(seed);
             let mut n = bee(2000.0, 2000.0);
             n.ai[0] = 1.0;
@@ -1573,16 +1766,60 @@ mod tests {
                 // The sim's integration (UpdateNPC, not the arm).
                 n.x += n.vx;
                 n.y += n.vy;
-                trace.push((n.x, n.y, n.ai[0], out.bee.map(|b| b.x)));
+                trace.push((
+                    n.x,
+                    n.y,
+                    n.ai[0],
+                    out.bee.map(|b| b.x),
+                    out.stinger.map(|s| (s.vx, s.vy)),
+                ));
             }
             trace
         };
         assert_eq!(run(11), run(11), "the same seed replays exactly");
         assert_ne!(run(11), run(12), "the Next(20) offset is live");
+        // a04-s103-5 — the state-3 jitter (X then Y, `:30985-30986`) is
+        // carried in the trace so a swapped pair fails the replay/diff
+        // assertions; the player sits below the NPC bottom so the fire
+        // ticks run.
+        let run3 = |seed: i32| -> Vec<(f32, f32, f32, Option<(f32, f32)>)> {
+            let mut rng = UnifiedRandom::new(seed);
+            let mut n = bee(2000.0, 2000.0);
+            n.ai[0] = 3.0;
+            let mut trace = Vec::new();
+            for _ in 0..300 {
+                let out = queen_bee_ai(&mut n, &w, &p, true, false, &mut rng);
+                n.x += n.vx;
+                n.y += n.vy;
+                trace.push((n.x, n.y, n.ai[0], out.stinger.map(|s| (s.vx, s.vy))));
+            }
+            trace
+        };
+        assert_eq!(run3(11), run3(11), "the state-3 jitter replays per seed");
+        assert_ne!(run3(11), run3(12), "the jitter draws are live");
+        // a04-s103-5 — the get-good `Next(3)` (`NPC.cs:81731`) is a real
+        // draw on a spawn tick: the plain and FOR_THE_WORTHY worlds at
+        // the same seed leave the streams at different offsets.
+        let mut wg = air();
+        wg.seeds = tr_core::seeds::SeedFlags::from(tr_core::seeds::SeedFlags::FOR_THE_WORTHY);
+        let spawn_tick = |world: &World| -> i32 {
+            let mut rng = UnifiedRandom::new(3);
+            let mut n = bee(2000.0, 2000.0);
+            n.ai[0] = 1.0;
+            n.ai[1] = 40.0; // ++ = 41 > the threshold → one spawn.
+            let out = queen_bee_ai(&mut n, world, &p, true, false, &mut rng);
+            assert!(out.bee.is_some(), "the volley tick spawns");
+            rng.next()
+        };
+        assert_ne!(
+            spawn_tick(&w),
+            spawn_tick(&wg),
+            "the get-good Next(3) is consumed"
+        );
     }
 
     /// The wall gate: a solid column between the spawn point and the
-    /// player blocks the bee (`Collision.CanHit`, `NPC.cs:30623`) —
+    /// player blocks the bee (`Collision.CanHit`, `NPC.cs:30855`) —
     /// the volley tick still resets ai[1] and bumps ai[2].
     #[test]
     fn s1_d_3_s43_the_bee_spawn_needs_line_of_sight() {

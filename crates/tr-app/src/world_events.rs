@@ -475,11 +475,14 @@ pub(crate) struct CultistGates {
     pub downed_skeletron: bool,
 }
 
-/// `WorldGen.SolidTile(x, y)` (`WorldGen.cs:70119`, the two-int overload):
-/// `active() && tileSolid[type] && !tileSolidTop[type] && !halfBrick &&
-/// slope() == 0 && !inActive()`. The floor scan uses this overload
-/// (`CultistRitual.cs:117`); the head-room probe uses the `Tile` overload
-/// below, which does NOT test `inActive` (`WorldGen.cs:69957-69974`).
+/// `WorldGen.SolidTile` — the `(int, int)` overload (`WorldGen.cs:70872`,
+/// the floor scan's call at `CultistRitual.cs:117`) and the `Tile` overload
+/// (`WorldGen.cs:70717`, the head-room probe's
+/// `WorldGen.SolidTile(Main.tile[x, y - 7])` at `CultistRitual.cs:85`) test
+/// the same set: `nactive() && tileSolid[type] && !tileSolidTop[type] &&
+/// !halfBrick && slope() == 0`, where `nactive()` is `active() && !inActive()`
+/// (`Tile.cs:240-247`). Deviation: C# answers `true` for a null tile;
+/// `is_some_and` yields `false` out of bounds.
 fn cultist_solid_tile(world: &tr_core::World, x: i32, y: i32) -> bool {
     world.tile(x, y).is_some_and(|t| {
         t.active()
@@ -488,18 +491,6 @@ fn cultist_solid_tile(world: &tr_core::World, x: i32, y: i32) -> bool {
             && !t.half_brick()
             && t.slope() == 0
             && !t.inactive()
-    })
-}
-
-/// `WorldGen.SolidTile(Tile)` (`WorldGen.cs:69957-69974`): the `CheckRitual`
-/// head-room probe's overload — no `inActive` test.
-fn cultist_headroom_solid_tile(world: &tr_core::World, x: i32, y: i32) -> bool {
-    world.tile(x, y).is_some_and(|t| {
-        t.active()
-            && tr_core::tiledata::TILE_SOLID.has(t.kind)
-            && !tr_core::tiledata::TILE_SOLID_TOP.has(t.kind)
-            && !t.half_brick()
-            && t.slope() == 0
     })
 }
 
@@ -561,7 +552,7 @@ fn cultist_check_ritual(
     {
         return false;
     }
-    if y < 7 || cultist_headroom_solid_tile(world, x, y - 7) {
+    if y < 7 || cultist_solid_tile(world, x, y - 7) {
         return false;
     }
     if npcs

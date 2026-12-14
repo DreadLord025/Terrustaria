@@ -24,7 +24,9 @@ pub(crate) struct CaptureSettings {
     pub area: CaptureRect,
     /// `UseScaling = true` (`:10`).
     pub use_scaling: bool,
-    /// `OutputName` (`:12`) — the ctor stamps local time (`:24-28`).
+    /// `OutputName` (`:12`) — the ctor stamps the host clock (`:24-28`); the
+    /// port's clock is UTC ([`CaptureSettings::now`], the `clock.rs`
+    /// documented deviation), not the C# local `DateTime.Now`.
     pub output_name: String,
     /// `CaptureEntities = true` (`:14`).
     pub capture_entities: bool,
@@ -89,7 +91,9 @@ impl CaptureSettings {
     }
 
     /// The ctor's `OutputName` stamp (`CaptureSettings.cs:24-28`):
-    /// `"Capture " + yyyy-MM-dd + " " + HH_mm_ss`, local time, D4/D2 pads.
+    /// `"Capture " + yyyy-MM-dd + " " + HH_mm_ss`, D4/D2 pads. The caller
+    /// supplies the clock fields — [`CaptureSettings::now`] passes the host's
+    /// UTC now (the `clock.rs` documented deviation from `DateTime.Now`).
     pub(crate) fn with_timestamp(
         year: i32,
         month: u32,
@@ -1174,6 +1178,14 @@ pub(crate) trait CaptureRenderer {
     /// 209`) — the GPU renderer writes `Captures/<name>/<x>-<y>.png` from
     /// the raw framebuffer bytes. The default is a no-op (the stub renders
     /// nothing); `draw_tick` calls it only when `use_scaling` is false.
+    ///
+    /// The `chunk.scaled_area` handed here is anchored at the framebuffer
+    /// origin (`0, 0`): C# passes only its `Width`/`Height` to
+    /// `SaveImage(Texture2D, width, height, ...)` (`CaptureCamera.cs:208`),
+    /// and that overload copies from the texture's own `(0, 0)` (`:330-341`)
+    /// — `ScaledArea.Y/X` is the chunk's offset in the OUTPUT image (`:173`),
+    /// never a crop origin in the 2048² framebuffer. `chunk.area` keeps the
+    /// real tile rect (the `"<x>-<y>.png"` filename, `:208`).
     fn save_chunk(&mut self, _chunk: &CaptureChunk, _settings: &CaptureSettings, _rgba: &[u8]) {}
 }
 
@@ -1199,6 +1211,12 @@ pub(crate) struct CaptureCamera {
     total_tiles: f32,
     /// `_isDisposed` (`:58`).
     is_disposed: bool,
+    /// The deferred `FinishCapture` (`:370-398`): the last chunk's blit ran
+    /// and the queue is empty, but `_outputData` must stay readable for one
+    /// more tick because the port's save seam snapshots it BEFORE
+    /// `draw_tick` (see the queue-drain arm of `draw_tick`). `is_capturing`
+    /// already reports false, matching C#'s nulled `_activeSettings`.
+    finish_pending: bool,
 }
 
 impl Default for CaptureCamera {
@@ -1212,6 +1230,7 @@ impl Default for CaptureCamera {
             tiles_processed: 0.0,
             total_tiles: 0.0,
             is_disposed: false,
+            finish_pending: false,
         }
     }
 }
@@ -1227,8 +1246,12 @@ pub(crate) enum CaptureError {
 
 impl CaptureCamera {
     /// `IsCapturing` (`CaptureCamera.cs:78-87`): `_activeSettings != null`.
+    /// The deferred finish also counts as finished: C# nulls `_activeSettings`
+    /// inside the last chunk's `DrawTick` (`FinishCapture`, `:394`), so the
+    /// gate must clear on that same tick even though the output buffer is
+    /// retained one more tick for the App's save snapshot (see `draw_tick`).
     pub(crate) fn is_capturing(&self) -> bool {
-        self.active_settings.is_some()
+        self.active_settings.is_some() && !self.finish_pending
     }
 
     /// S1-G-13 consumers: the active capture's `OutputName`
@@ -1246,6 +1269,14 @@ impl CaptureCamera {
     pub(crate) fn capture(&mut self, settings: CaptureSettings) -> Result<(), CaptureError> {
         if self.is_disposed {
             return Err(CaptureError::Disposed);
+        }
+        if self.finish_pending {
+            // A deferred finish the App has not collected yet (`draw_tick`):
+            // `is_capturing` already reports false, so a new start is legal
+            // and the retained buffer is replaced below. Unreachable through
+            // the UI — `camera_lock` still holds during the one-tick window.
+            self.finish_pending = false;
+            self.active_settings = None;
         }
         if self.active_settings.is_some() {
             return Err(CaptureError::AlreadyCapturing);
@@ -1270,7 +1301,14 @@ impl CaptureCamera {
             let num2 = (num * FRAMEBUFFER_PIXEL_SIZE as f32).floor() as i32;
             self.scaled_framebuffer_size = num2;
         } else {
-            // `new byte[16777216]` (`:159`) — the 2048² RGBA scratch.
+            // `new byte[16777216]` (`:159`) — the 2048² RGBA scratch. Nothing
+            // fills it in this arm (the per-chunk PNG save is the output), so
+            // clear the SCALED capture's size fields: they used to survive into
+            // this arm and made `output_image()` expose 16 MiB of zeros as a
+            // finished image with a stale width/height (`capture_driver.rs`'s
+            // `w > 0 && h > 0` guard then passed and wrote it).
+            self.output_image_size = (0, 0);
+            self.scaled_framebuffer_size = 0;
             self.output_data = Some(vec![0u8; 16_777_216]);
         }
         self.tiles_processed = 0.0;
@@ -1304,9 +1342,24 @@ impl CaptureCamera {
     /// Returns the finish flag; `CaptureManager::draw_tick` runs
     /// `CaptureInterface.EndCamera` (`:391`) and the App unpauses the
     /// `GlobalTimerPaused` stand-in (`is_capturing`).
+    ///
+    /// The finish itself is deferred one tick (`finish_pending`): C#'s
+    /// `FinishCapture` saves `_outputData` while still inside the last
+    /// chunk's `DrawTick` (`:211-213` → `:372-375`), then nulls it, whereas
+    /// the port's save seam (`app/capture_driver.rs`) snapshots
+    /// `output_image()` BEFORE calling this method (`:436`). Finishing on
+    /// the drawing tick would hand that save the pre-last-chunk clone and
+    /// then drop the completed buffer — so the queue-drain arm only marks
+    /// the finish; the following tick (whose pre-call snapshot now holds the
+    /// whole image) performs the C# cleanup and reports `true`. A one-tick
+    /// delay of `EndCamera`/the save is the whole deviation.
     pub(crate) fn draw_tick(&mut self, renderer: &mut dyn CaptureRenderer) -> bool {
         if self.active_settings.is_none() {
             return false;
+        }
+        if self.finish_pending {
+            self.finish_capture();
+            return true;
         }
         if let Some(chunk) = self.render_queue.pop_front() {
             let settings = self.active_settings.clone().expect("active above");
@@ -1328,16 +1381,35 @@ impl CaptureCamera {
                 // The no-scaling arm saves the chunk PNG directly
                 // (`:205-209`) — the renderer's save path owns it (the
                 // bytes are the cropped chunk; the seam's GPU impl writes
-                // `Captures/<name>/<x>-<y>.png`).
+                // `Captures/<name>/<x>-<y>.png`). The chunk rendered at the
+                // framebuffer origin (`render_chunk` sets
+                // `screenPosition = area * 16`, `CaptureCamera.cs:193`), and
+                // C# copies from the texture's `(0, 0)` using only
+                // `ScaledArea.Width/Height` (`:208` + `:330-341`), so hand
+                // the save path an origin-anchored rect — `scaled_area.x/y`
+                // is the chunk's offset in the OUTPUT image (`:173`), which
+                // would crop past the 2048-px framebuffer for the 2nd/3rd
+                // chunk column.
                 if !settings.use_scaling {
-                    renderer.save_chunk(&chunk, &settings, &bytes);
+                    let origin_chunk = CaptureChunk {
+                        area: chunk.area,
+                        scaled_area: CaptureRect::new(
+                            0,
+                            0,
+                            chunk.scaled_area.width,
+                            chunk.scaled_area.height,
+                        ),
+                    };
+                    renderer.save_chunk(&origin_chunk, &settings, &bytes);
                 }
             }
             self.tiles_processed += (chunk.area.width * chunk.area.height) as f32;
         }
         if self.render_queue.is_empty() {
-            self.finish_capture();
-            return true;
+            // The completed buffer stays readable for the App's pre-call
+            // snapshot; the next tick runs the C# cleanup (see the doc above).
+            self.finish_pending = true;
+            return false;
         }
         false
     }
@@ -1351,15 +1423,34 @@ impl CaptureCamera {
     /// retry loop (the seam's save path owns the file IO): the output
     /// buffer drops, the settings clear. The App unpauses the
     /// `GlobalTimerPaused` stand-in (`is_capturing`); `CaptureManager::draw_tick`
-    /// runs `CaptureInterface.EndCamera` (`:390-391`).
+    /// runs `CaptureInterface.EndCamera` (`:390-391`). Called one tick after
+    /// the last chunk (see `draw_tick`) so the save seam can snapshot the
+    /// completed buffer first; the `finish_pending` latch drops here.
     pub(crate) fn finish_capture(&mut self) {
         self.output_data = None;
         self.active_settings = None;
+        self.finish_pending = false;
     }
 
     /// The finished output image (the seam's save path writes it as
-    /// `Captures/<OutputName>.png`, `:375`).
+    /// `Captures/<OutputName>.png`, `:375`). `None` until the deferred finish
+    /// tick: `output_data` is still being blitted while chunks remain and the
+    /// App's save seam snapshots it BEFORE `draw_tick`
+    /// (`app/capture_driver.rs:436`), so exposing it mid-capture would clone
+    /// the whole 16-67 MB buffer on every frame only to discard it
+    /// (a12-s36-4). `draw_tick` sets `finish_pending` after the last blit, so
+    /// the following call's pre-call snapshot — the one the save reads — is
+    /// the complete image.
     pub(crate) fn output_image(&self) -> Option<(&[u8], i32, i32)> {
+        // A no-scaling capture never fills `output_data` with an image (the
+        // per-chunk PNG save is the output; `output_image_size` is (0, 0)), so
+        // report NO image instead of the 16 MiB scratch (a12-s36-3).
+        if self.output_image_size.0 <= 0 || self.output_image_size.1 <= 0 {
+            return None;
+        }
+        if !self.finish_pending {
+            return None;
+        }
         self.output_data
             .as_deref()
             .map(|d| (d, self.output_image_size.0, self.output_image_size.1))
@@ -1764,6 +1855,17 @@ mod tests {
         assert_eq!(effects.cues, vec!["Menu_Tick"]); // sound 12
         assert!(!i.settings.pack_image);
         assert!(i.change_settings.in_ui);
+        // Rows 1/2 (IncludeEntities OFF, TransparentBackground ON) — the
+        // toggle arms the reset row hides (a12-s37-4).
+        input.mouse_y = (rect.y + 20 + 20 + 5) as f32;
+        i.update(SelectionContext::World, &input, &info());
+        assert!(!i.settings.include_entities, "row 1 toggles entities off");
+        input.mouse_y = (rect.y + 20 + 2 * 20 + 5) as f32;
+        i.update(SelectionContext::World, &input, &info());
+        assert!(
+            i.settings.transparent_background,
+            "row 2 turns the transparent background on"
+        );
         // Row 6 (reset) at y + 20 + 6*20.
         input.mouse_y = (rect.y + 20 + 120 + 5) as f32;
         i.update(SelectionContext::World, &input, &info());
@@ -1809,6 +1911,36 @@ mod tests {
         input.is_fullscreen = false;
         let effects = i.update(SelectionContext::World, &input, &info());
         assert_eq!(effects.toolbar, Some(ToolbarAction::OpenFolder));
+        // Button 0: the quick screenshot (a12-s37-3).
+        input.mouse_x = 24.0 + 10.0;
+        let effects = i.update(SelectionContext::World, &input, &info());
+        assert_eq!(effects.toolbar, Some(ToolbarAction::QuickScreenshot));
+        // Button 3: switch to mode 1 (mode 0 makes button 2 a no-op).
+        input.mouse_x = 24.0 + 46.0 * 3.0 + 10.0;
+        let effects = i.update(SelectionContext::World, &input, &info());
+        assert_eq!(effects.toolbar, Some(ToolbarAction::SelectMode(1)));
+        i.selected_mode = 1; // the App applies the reported action
+        // Button 2 now selects mode 0.
+        input.mouse_x = 24.0 + 46.0 * 2.0 + 10.0;
+        let effects = i.update(SelectionContext::World, &input, &info());
+        assert_eq!(effects.toolbar, Some(ToolbarAction::SelectMode(0)));
+        i.selected_mode = 0;
+        // Button 4: reset the focus.
+        input.mouse_x = 24.0 + 46.0 * 4.0 + 10.0;
+        let effects = i.update(SelectionContext::World, &input, &info());
+        assert_eq!(effects.toolbar, Some(ToolbarAction::ResetFocus));
+        // Button 5 is map-gated.
+        input.mouse_x = 24.0 + 46.0 * 5.0 + 10.0;
+        let effects = i.update(SelectionContext::World, &input, &info());
+        assert_eq!(effects.toolbar, None);
+        input.map_enabled = true;
+        let effects = i.update(SelectionContext::World, &input, &info());
+        assert_eq!(effects.toolbar, Some(ToolbarAction::ToggleMapFullscreen));
+        // Button 6: mode 2.
+        input.mouse_x = 24.0 + 46.0 * 6.0 + 10.0;
+        let effects = i.update(SelectionContext::World, &input, &info());
+        assert_eq!(effects.toolbar, Some(ToolbarAction::SelectMode(2)));
+        i.selected_mode = 2;
         // Outside the toolbar: no hover.
         input.mouse_x = 1000.0;
         let effects = i.update(SelectionContext::World, &input, &info());
@@ -1957,10 +2089,22 @@ mod tests {
         // The percent clamps at 100.
         let (_, readout) = i.camera_lock_overlay(1.5);
         assert_eq!(readout.unwrap().0, "100 ");
+        // The 0% / NaN / fractional arms (a12-s37-5): a progress below half a
+        // percent rounds to 0 -> the bare trailing space; NaN passes through;
+        // 0.506 -> 51.
+        let (_, readout) = i.camera_lock_overlay(0.004);
+        assert_eq!(readout.unwrap().0, " ");
+        let (_, readout) = i.camera_lock_overlay(f32::NAN);
+        assert_eq!(readout.unwrap().0, "NaN ");
+        let (_, readout) = i.camera_lock_overlay(0.506);
+        assert_eq!(readout.unwrap().0, "51 ");
     }
 
     /// A stub renderer: every chunk returns its scaled-area-sized RGBA
-    /// block filled with a marker byte.
+    /// block filled with a marker byte. The fill starts at the buffer ORIGIN:
+    /// the chunk framebuffer is chunk-local (`CaptureCamera.cs:202-209`) and
+    /// `scaled_area.x/.y` is only the DESTINATION offset in the output image
+    /// (`:173`), so the blit reads source (0,0).. (a12-s37-2).
     struct StubRenderer;
     impl CaptureRenderer for StubRenderer {
         fn render_chunk(
@@ -1971,13 +2115,11 @@ mod tests {
         ) -> Option<Vec<u8>> {
             let n = (scaled_framebuffer_size * scaled_framebuffer_size * 4) as usize;
             let mut bytes = vec![0u8; n];
-            // Fill the chunk's scaled sub-rect with 0xAB.
+            // Fill the chunk's scaled size from the ORIGIN with 0xAB.
             let w = scaled_framebuffer_size as usize;
             for y in 0..chunk.scaled_area.height as usize {
                 for x in 0..chunk.scaled_area.width as usize {
-                    let off =
-                        ((chunk.scaled_area.y as usize + y) * w + chunk.scaled_area.x as usize + x)
-                            * 4;
+                    let off = (y * w + x) * 4;
                     bytes[off..off + 4].fill(0xAB);
                 }
             }
@@ -2034,6 +2176,61 @@ mod tests {
         assert_eq!(chunk.scaled_area, CaptureRect::new(0, 0, 160, 160));
     }
 
+    /// Records every `save_chunk` call: the seam's file IO is the GPU
+    /// renderer's, but the rect it is handed is the camera's contract.
+    #[derive(Default)]
+    struct RecordingRenderer {
+        saved: Vec<(CaptureRect, CaptureRect)>,
+    }
+    impl CaptureRenderer for RecordingRenderer {
+        fn render_chunk(
+            &mut self,
+            _chunk: &CaptureChunk,
+            _settings: &CaptureSettings,
+            _scaled_framebuffer_size: i32,
+        ) -> Option<Vec<u8>> {
+            // The saved crop rect is what this stub pins; the bytes are not
+            // read by the no-scaling arm.
+            Some(vec![0u8; 16])
+        }
+        fn save_chunk(&mut self, chunk: &CaptureChunk, _settings: &CaptureSettings, _rgba: &[u8]) {
+            self.saved.push((chunk.area, chunk.scaled_area));
+        }
+    }
+
+    /// The no-scaling save crops each chunk from the framebuffer ORIGIN
+    /// (`CaptureCamera.cs:208` — `SaveImage(texture, ScaledArea.Width,
+    /// ScaledArea.Height, ...)`; that overload copies from the texture's own
+    /// `(0, 0)`, `:330-341`). `scaled_area.x` is the chunk's offset in the
+    /// OUTPUT image (`:173`), so for a 2-column capture it is 2016 px with a
+    /// 1184-px width — past the 2048-px framebuffer — and must not be used
+    /// as a crop origin (`a12-s36-2`).
+    #[test]
+    fn s1_e_17_no_scaling_saves_each_chunk_from_the_origin() {
+        let mut cam = CaptureCamera::default();
+        let settings = CaptureSettings {
+            area: CaptureRect::new(0, 0, 200, 126),
+            use_scaling: false,
+            ..CaptureSettings::default()
+        };
+        cam.capture(settings).unwrap();
+        assert_eq!(cam.render_queue.len(), 2);
+        // The second chunk's output offset + width runs past the framebuffer.
+        let second = cam.render_queue[1].scaled_area;
+        assert!(second.x + second.width > FRAMEBUFFER_PIXEL_SIZE);
+        let mut renderer = RecordingRenderer::default();
+        assert!(!cam.draw_tick(&mut renderer)); // chunk 0
+        assert!(!cam.draw_tick(&mut renderer)); // chunk 1 -> finish deferred
+        assert!(cam.draw_tick(&mut renderer)); // the deferred C# cleanup tick
+        assert_eq!(renderer.saved.len(), 2);
+        // `chunk.area` keeps the real tile rect (the `"<x>-<y>.png"` name).
+        assert_eq!(renderer.saved[0].0, CaptureRect::new(0, 0, 128, 126));
+        assert_eq!(renderer.saved[1].0, CaptureRect::new(126, 0, 74, 126));
+        // Both crops start at the origin and carry only the chunk width/height.
+        assert_eq!(renderer.saved[0].1, CaptureRect::new(0, 0, 2048, 2016));
+        assert_eq!(renderer.saved[1].1, CaptureRect::new(0, 0, 1184, 2016));
+    }
+
     /// The full lifecycle: capture -> draw_tick drains the queue ->
     /// finish clears the active settings; the progress climbs to 1.
     #[test]
@@ -2046,11 +2243,20 @@ mod tests {
         cam.capture(settings).unwrap();
         assert!(cam.is_capturing());
         let mut renderer = StubRenderer;
-        // One chunk: the first draw_tick drains AND finishes.
-        let finished = cam.draw_tick(&mut renderer);
-        assert!(finished);
-        assert!(!cam.is_capturing(), "FinishCapture cleared the settings");
+        // One chunk: the drain tick renders (and blits) it, then DEFERS the
+        // finish so the completed output survives the App's pre-call
+        // snapshot (`app/capture_driver.rs:436`) — the a13-cap-01-1 witness:
+        // `output_data` is still readable right after the last chunk.
+        assert!(!cam.draw_tick(&mut renderer), "finish deferred one tick");
+        assert!(!cam.is_capturing(), "IsCapturing clears like C# (:394)");
         assert_eq!(cam.get_progress(), 1.0);
+        let (data, w, h) = cam
+            .output_image()
+            .expect("the completed output survives the drain tick");
+        assert_eq!((w, h), (126 * 16, 126 * 16));
+        assert!(data[0..4].iter().all(|&b| b == 0xAB), "the last chunk was blitted");
+        // The next tick runs the deferred `FinishCapture`.
+        assert!(cam.draw_tick(&mut renderer));
         assert!(cam.output_data.is_none(), "the output buffer dropped");
         // A disposed camera refuses new captures (`:113`).
         cam.dispose();
@@ -2081,7 +2287,32 @@ mod tests {
         // 128*126 of 200*126 tiles processed.
         let expected = (128 * 126) as f32 / (200 * 126) as f32;
         assert_eq!(cam.get_progress(), expected);
+        // The last chunk renders but the finish is deferred one tick, so the
+        // completed image (both columns blitted) is still takeable.
+        assert!(!cam.draw_tick(&mut renderer));
+        assert!(!cam.is_capturing());
+        let (data, w, h) = cam.output_image().expect("the completed image");
+        assert_eq!((w, h), (200 * 16, 126 * 16));
+        // The second chunk's first pixel past chunk 1's dest span: chunk 2
+        // starts at `scaled_area.x = 126*16`, chunk 1's dest width is 2048
+        // (`a12-s37-2`; the old assertion at 126*16 was satisfied by chunk 1).
+        let off = 2048 * 4;
+        assert!(
+            data[off..off + 4].iter().all(|&b| b == 0xAB),
+            "chunk 2 was blitted"
+        );
+        // The tail column proves chunk 2's full-width blit (a12-s37-2): the
+        // stub fills from the source origin, and chunk 1's 2048-px span ends
+        // long before the output's last column, which only chunk 2 reaches.
+        let last = (w as usize - 1) * 4;
+        assert!(
+            data[last..last + 4].iter().all(|&b| b == 0xAB),
+            "chunk 2 covers the tail"
+        );
+        // The deferred C# cleanup tick.
         assert!(cam.draw_tick(&mut renderer));
+        assert!(cam.output_data.is_none());
+        assert!(!cam.is_capturing());
         // The C# counter overshoots: the 128-cap chunks sum 128+72 = 200
         // columns... the second chunk is 72 wide (200-126=74? no: the
         // stride is 126, so chunk 2 starts at 126 with width min(128,
@@ -2175,6 +2406,10 @@ mod tests {
         assert_eq!(s.biome, CaptureBiome::DEFAULT_PURITY);
         let s = CaptureSettings::with_timestamp(2026, 11, 18, 6, 5, 9);
         assert_eq!(s.output_name, "Capture 2026-11-18 06_05_09");
+        // The live ctor keeps the same shape (UTC, the `clock.rs` deviation).
+        let now = CaptureSettings::now().output_name;
+        assert!(now.starts_with("Capture "), "{now}");
+        assert_eq!(now.len(), "Capture 2026-11-18 06_05_09".len());
     }
 
     /// The marked-area screen rect (`:141-183`): the tile span ×16

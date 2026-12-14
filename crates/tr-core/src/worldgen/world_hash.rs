@@ -1,22 +1,24 @@
 //! The worldgen world hash — the port of the `WorldGenerator.HashWorld`
-//! *algorithm* (`WorldBuilding/WorldGenerator.cs:517-545`), the fingerprint
+//! *algorithm* (`WorldBuilding/WorldGenerator.cs:519-551`), the fingerprint
 //! vanilla records into `GenPassResult.Hash` under its worldgen-debug flag and
 //! compares across snapshot runs (`CheckLatestPassResultAgainstManifest`).
 //! In this port it is test-only: every call site is a `#[cfg(test)]` tripwire —
 //! the per-pass hash recording (`WorldGenerator.cs:122-202`) is not ported.
 //!
 //! The fold structure is verbatim: per column, XOR the tile hashes and mix
-//! with `h = rotl13(h) * 5 + 3864292196` (the FNV-1a finaliser family,
-//! unchecked u32 arithmetic), then the same mix across the column hashes.
+//! with `h = rotl13(h) * 5 + 3864292196` (vanilla's mix — despite the shape NOT
+//! the FNV-1a constants: 5 and 0xE654_6B64 are neither FNV's prime 16777619 nor
+//! its 2166136261 offset basis — unchecked u32 arithmetic), then the same mix
+//! across the column hashes.
 //! The per-tile field mix is the port's own: C# hashes the three words
 //! `TileSnapshot.TileStruct.From` packs (`_i0 ^ _i1 ^ _i2`,
-//! `TileSnapshot.cs:126-129`), and the port's 12-byte `Tile` has a different
+//! `Utilities/TileSnapshot.cs:127-130`), and the port's 12-byte `Tile` has a different
 //! bit layout, so reproducing that exact number is the S1-A-7 layout-parity
 //! task, not this one. What matters is that every field those three words
 //! cover is folded: the packed `Tile` fields (kind, wall, frame_x, frame_y,
 //! liquid, flags, meta, wall_frame) *plus* the side-table state the words
 //! also carry — wall paint, the four wire colours and the coating bits
-//! (`TileSnapshot.cs:58-61`) from `World::extras`/`World::wires`. The fold
+//! (`Utilities/TileSnapshot.cs:58-62`) from `World::extras`/`World::wires`. The fold
 //! deliberately also includes `wall_frame` and the frames of non-frame-
 //! important tiles, which `TileStruct.From` normalises away, so autotiling/
 //! framing changes move the tripwire too.
@@ -24,7 +26,7 @@
 //! Two distinct pins live here:
 //! * **the algorithm** — `mix` (`*5 + 3864292196`), the per-tile `*31` field
 //!   mix and the `rotl13` fold order — is frozen by
-//!   `the_fnv_constants_are_frozen_by_a_fixed_input` over a fixed synthetic
+//!   `the_mix_constants_are_frozen_by_a_fixed_input` over a fixed synthetic
 //!   grid (derived independently, not from this code). It only moves if the
 //!   hash *itself* changes.
 //! * **the generator output** — `SEED42_512` / `DEFAULT_WORLD` — is a
@@ -37,16 +39,24 @@ use crate::tile::Tile;
 use crate::wiring::WireColor;
 use crate::world::World;
 
-const FNV_STEP: u32 = 5;
-const FNV_BIAS: u32 = 3864292196;
+/// Vanilla's mix constants (`num4 * 5 + 3864292196u`,
+/// `WorldGenerator.cs:536` and the same mix at `:547`) — NOT the FNV-1a
+/// prime/offset basis.
+const MIX_STEP: u32 = 5;
+const MIX_BIAS: u32 = 3864292196;
 
 #[inline]
 fn mix(h: u32) -> u32 {
-    h.wrapping_mul(FNV_STEP).wrapping_add(FNV_BIAS)
+    h.wrapping_mul(MIX_STEP).wrapping_add(MIX_BIAS)
 }
 
 /// The per-tile field mix — every stored `Tile` field, folded in a fixed
-/// order.
+/// order. The `*31` carry fold is NOT injective (adjacent fields collide:
+/// `kind +1` / `wall -31`, and likewise for every later pair), which is
+/// accepted: the `the_hash_covers_every_tile_field` witness, not
+/// injectivity, is the coverage guard. Vanilla has no comparable per-cell
+/// reference — its term is `_i0 ^ _i1 ^ _i2`
+/// (`Utilities/TileSnapshot.cs:129`) — so this mix is the port's own.
 #[inline]
 fn tile_hash(t: &Tile) -> u32 {
     let mut h = t.kind as u32;
@@ -59,7 +69,7 @@ fn tile_hash(t: &Tile) -> u32 {
     h.wrapping_mul(31).wrapping_add(t.wall_frame as u32)
 }
 
-/// The per-tile side-table contribution — the `TileSnapshot.cs:58-61` state the
+/// The per-tile side-table contribution — the `Utilities/TileSnapshot.cs:58-62` state the
 /// packed [`Tile`] cannot carry: wall paint and the coating bits in
 /// [`World::extras`], and the four wire colours in [`World::wires`]. Vanilla
 /// packs all of it into the three hashed words (`_bTileHeader & 0x1F` wall
@@ -100,6 +110,7 @@ pub(crate) fn world_hash(world: &World) -> u32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::tile::{FLAG_FULLBRIGHT, FLAG_LIQUID_LAVA};
     use crate::worldgen::GenOptions;
 
     /// The constants captured from the PRE-scaffold `generate()` output
@@ -1119,10 +1130,41 @@ mod tests {
     // dedicated `test_two_identical_seeds_generate_identical_worlds` witness is
     // green): 4252023261 -> 1712898788.
     // wave9 re-pin (2026-12-11): the drip kinds 373/374/375/461/709 are now
-    // `frame_important` at generation (B19, `Main.cs:9491-9496`), so the 512
+    // `frame_important` at generation (B19, `Main.cs:9777-9782`), so the 512
     // world's drip cells keep their single-cell (0,0) frame instead of being
     // block-autotiled. Measured on the merged fix2 tree.
-    const SEED42_512: u32 = 2776704658;
+    // 2026-12-13 merge-gate re-pin (the dirty audit fix-batch, C#-faithful):
+    // the rounds landed on top of the wave9 pin and move every generated
+    // world's tile bytes by design. The concrete movers, each re-checked
+    // against the decompile: `step_terrain_fill` now replays TerrainPass's
+    // whole draw schedule before the water/lava pair (`TerrainPass.cs:63`
+    // `num3 *= (double)GenBase._random.Next(90, 110) * 0.005;`, `:214` the
+    // `Next(-100, 20)` rock-layer offset, the per-column walk `:88-205`); the
+    // Underworld tail now ends with `AddHellHouses()` on the SAME Underworld
+    // stream (`WorldGen.cs:13904`, the builder draws `:32460-32478`) instead
+    // of a fresh-stream step after `beehives`, so hell-fort bytes and the
+    // stream tail move wherever the forts place; the Dunes head now rolls
+    // `DungeonCrawler.SetupDungeonGenVarVariables(..., genRand)`
+    // (`WorldGen.cs:11553`), so the dungeon layout changes (the 512 world
+    // carries a dungeon); and the new `FinalSeedCleanup()` sweep
+    // (`WorldGen.cs:679`, the type map `:697-718`, `ResetToType` `:725`)
+    // re-seats unsupported falling cells at the pipeline end on every world.
+    // The failure was the pin assert ONLY: the `assert_eq!(a, b)` determinism
+    // half passed in the same run, and two independent full runs (the
+    // 22:35 and 22:55 workspace runs) measured the same value.
+    // Old -> new: 2776704658 -> 3439261134.
+    // 2026-12-14 test-repair re-pin (final round, measured on this revision):
+    // the generator legitimately moved again — the merged round adds the
+    // `Smooth World` slot (`pass_smooth_world`, vanilla `:15546`), the
+    // `step_evil` cave drow (`step_mud_caves`, the mud-cave pass at
+    // `WorldGen.cs:12466`-adjacent slot), the dungeon-side re-seat, the
+    // `cattail` / `spikes` decor writes and the other passes from the same
+    // batch. Every generated world's tiles move BY DESIGN, so this
+    // generator-output tripwire moves with them. Measured by running THIS
+    // test on the current tree: the `assert_eq!(a, b)` determinism half
+    // passed in the same run and the pin assert failed with the new value
+    // only. Old -> new: 3439261134 -> 1011882219.
+    const SEED42_512: u32 = 1011882219;
     // Re-pinned by WORLDGEN-CAVES (task/worldgen-caves): the `Surface Caves`
     // pass (`WorldGen.cs:12162-12270`, groups 1-4) now digs its
     // surface-opening tunnels before `Shinies`, so the default world's
@@ -1815,7 +1857,20 @@ mod tests {
     // rewrite (c0244, `tr-core/worldgen/spider_gem_moss.rs`) changes the
     // generated tiles on a full-size world. Re-measured on the merged wave8
     // tree; `SEED42_512` above is untouched (the 512 world has no such pile).
-    const DEFAULT_WORLD: u32 = 1812934526;
+    // Same 2026-12-13 merge-gate re-pin as the `SEED42_512` note above: the
+    // TerrainPass draw-schedule replay, the `AddHellHouses()` Underworld tail,
+    // the Dunes dungeon-setup roll and the `FinalSeedCleanup()` sweep change
+    // the full-size world's tiles too (its hell forts and dungeon definitely
+    // place). The determinism half held in the same run, and two independent
+    // runs measured the same value. Old -> new: 1812934526 -> 3427507758.
+    // 2026-12-14 test-repair re-pin (final round, measured on this revision):
+    // same movers as the `SEED42_512` note above (`pass_smooth_world`,
+    // `step_mud_caves`, the dungeon-side re-seat, `cattail`/`spikes`, ...).
+    // The full-size world definitely places the new decor and the dungeon,
+    // so its tile bytes move BY DESIGN. Measured by running THIS test on the
+    // current tree: `a == b` held in the same run, only the pin assert moved.
+    // Old -> new: 3427507758 -> 4055068289.
+    const DEFAULT_WORLD: u32 = 4055068289;
     // W4-d107 (2026-11-20, code-only): the special-seed branches land in
     // `caves.rs` (the drunk ore tier re-rolls + evil split + sky-band gate +
     // remix band table, `WorldGen.cs:13189-13602`; the SurfaceCaves noSurface
@@ -2063,10 +2118,12 @@ mod tests {
     /// mix and the column/whole-world `rotl13` order, pinned against a fixed
     /// synthetic grid. Unlike `SEED42_512`/`DEFAULT_WORLD` (generator-output
     /// tripwires that move on *every* worldgen fidelity change), these constants
-    /// change only if the hash algorithm itself changes. The value was derived
-    /// independently — a separate implementation of the
-    /// `WorldGenerator.HashWorld` fold (`WorldGenerator.cs:517-545`), not copied
-    /// from this port — so the pin is not self-referential.
+    /// change only if the hash algorithm itself changes. The pin re-implements
+    /// *this file's documented algorithm* (the `*31` per-tile field fold plus
+    /// the `rotl13`/mix world fold), whose world-fold shape matches
+    /// `WorldGenerator.HashWorld` (`WorldGenerator.cs:519-551`); the per-tile
+    /// numbers are NOT the C# `HashWorld` fold (which hashes
+    /// `_i0 ^ _i1 ^ _i2`, `Utilities/TileSnapshot.cs:129`).
     ///
     /// `grid[i]`, row-major `i = y * 4 + x` (`W = 4`, `H = 3`), is:
     /// `kind = (i*3+1)%7`, `wall = (i*5+2)%4`, `frame_x = (i*7)%9`,
@@ -2089,7 +2146,7 @@ mod tests {
     }
 
     #[test]
-    fn the_fnv_constants_are_frozen_by_a_fixed_input() {
+    fn the_mix_constants_are_frozen_by_a_fixed_input() {
         let w = frozen_grid();
         assert_eq!(world_hash(&w), 2634455973, "the world fold");
         assert_eq!(tile_hash(&w.tiles[0]), 3517817697, "tile 0");
@@ -2116,15 +2173,33 @@ mod tests {
         w.tiles[0].liquid = 9;
         assert_ne!(world_hash(&w), base, "liquid");
         w.tiles[0].liquid = 0;
-        w.tiles[0].flags = 1;
+        // `flags` must carry more than FLAG_ACTIVE: fullbright plus a liquid-kind
+        // bit, neither of which sets the active bit.
+        w.tiles[0].flags = FLAG_FULLBRIGHT | FLAG_LIQUID_LAVA;
         assert_ne!(world_hash(&w), base, "flags");
         w.tiles[0].flags = 0;
-        w.tiles[0].meta = 7;
+        // Both halves of the `meta` pack (`slope | paint << 3`): slope alone,
+        // paint alone, then a byte with both set.
+        w.tiles[0].set_slope(2);
+        assert_ne!(world_hash(&w), base, "slope");
+        w.tiles[0].set_slope(0);
+        w.tiles[0].set_paint(3);
+        assert_ne!(world_hash(&w), base, "paint");
+        w.tiles[0].set_paint(0);
+        w.tiles[0].meta = 0b1_0101;
         assert_ne!(world_hash(&w), base, "meta");
         w.tiles[0].meta = 0;
         w.tiles[0].wall_frame = 11;
         assert_ne!(world_hash(&w), base, "wall_frame");
         w.tiles[0].wall_frame = 0;
+        // Side-table state the packed `Tile` cannot carry: wall paint/coating
+        // bits in `extras`, wire colours in `wires`.
+        w.set_extras_at(0, 0x21);
+        assert_ne!(world_hash(&w), base, "extras");
+        w.set_extras_at(0, 0x00);
+        w.wires.set(0, 0, WireColor::Red, true);
+        assert_ne!(world_hash(&w), base, "wire");
+        w.wires.set(0, 0, WireColor::Red, false);
         assert_eq!(world_hash(&w), base);
     }
 }

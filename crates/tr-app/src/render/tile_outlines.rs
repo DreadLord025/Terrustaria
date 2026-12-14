@@ -61,11 +61,26 @@
 //!    per `HasOutlines` id, 95 sheets); [`tile_outline_quad`] returns the
 //!    sheet name + rect + tint and the pass binds it through `r.uv`.
 //!
+//! ## Z-ORDER DEVIATION (deliberate, ANALYSIS-grade)
+//!
 //! The C# draws the outline at the END of `DrawSingleTile`
-//! (`TileDrawing.cs:1404-1408`, after the base sprite + flames); the port's
-//! deferred pass draws it after the whole tile range instead — the same
-//! documented z-order approximation the pylon pass keeps (the outline is
-//! an overlay; nothing but entities draws between).
+//! (`TileDrawing.cs:1404-1427`, after the base sprite + flames) with
+//! `Main.tileBatch.Draw(highlightTexture, …)` — it does NOT re-arm the
+//! layer, so the quad lands on whatever `DrawSingleTile` set at `:889-896`
+//! (`Layer_BehindTiles` / `Layer_Tiles` / `Layer_OverTiles`): inside the
+//! tile batch and UNDER every later entity draw.
+//!
+//! The port draws it in the trailing world-effect range
+//! (`app/frame/draw.rs`, after the fused tile+entity pass closes with
+//! `*world_key = Some(key)`), i.e. ABOVE the NPC/player sprites — the same
+//! z-order approximation the pylon and tile-crack passes keep. The outline
+//! cannot join the tile batch from this module: `render/tiles.rs` owns that
+//! fused range and emits its entity sub-pass in the same buffer, and the G6
+//! `WorldFrameKey` cache must not carry per-mouse-frame quads. The
+//! behavioural fix (an outline sub-range between the tile and entity
+//! submissions) belongs to `render/tiles.rs` + `app/frame/draw.rs`; the
+//! deviation is recorded explicitly in `docs/ANALYSIS.md` ("The MISSING
+//! verbatim piece — the smart-cursor selection outline", the z-order note).
 //!
 //! ## RNG census
 //!
@@ -305,6 +320,10 @@ pub(crate) fn draw_tile_outlines(
     // `Main.player[Main.myPlayer].dead` — the `DrawSmartCursor` refusal
     // (`Main.cs:46611`).
     player_dead: bool,
+    // `Main.hideUI` (`Main.cs:3948`) — the `InSmartCursorHighlightArea`
+    // refusal (`Main.cs:4161`, `if (hideUI) return false;`): the outline is
+    // suppressed while the UI is hidden (the F11 toggle).
+    hide_ui: bool,
 ) -> u32 {
     // `Main.DrawSmartCursor` (`Main.cs:46609-46658`, layer 2
     // `DrawInterface_2_SmartCursorTargets` `:46450-46453`): the vanilla
@@ -362,8 +381,11 @@ pub(crate) fn draw_tile_outlines(
     let area = HighlightArea {
         coords: &state.coords,
         selected: &state.selected,
-        // `Main.hideUI` — no port state (the F11 toggle is unported).
-        hide_ui: false,
+        // `Main.hideUI` (`Main.cs:3948`): `InSmartCursorHighlightArea`
+        // returns false while the UI is hidden (`Main.cs:4161`), so the
+        // outline pass draws nothing (a16-to1-2). The caller passes
+        // `App::hide_ui` (`app/mod.rs:1331`, the F11 toggle).
+        hide_ui,
         lx: state.lx,
         ly: state.ly,
         hx: state.hx,
@@ -497,6 +519,10 @@ pub(crate) fn draw_tile_outlines(
             q.color[2] as f32 / 255.0,
             q.color[3] as f32 / 255.0,
         ];
+        // DEVIATION (see the module doc's z-order section): the fx range
+        // draws after the fused tile+entity pass, so this quad sits ABOVE
+        // the NPC/player sprites. The C# keeps it on `DrawSingleTile`'s
+        // armed layer (`TileDrawing.cs:889-896`, `:1427`) UNDER them.
         r.push_fx_sprite_rot(
             [
                 (pos[0] - camera.x) * zoom + screen.x * 0.5,

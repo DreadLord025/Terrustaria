@@ -1,50 +1,65 @@
 //! The aiStyle-92 machine — the Target Dummy (`NPC.AI()`'s
-//! `else if (this.aiStyle == 92)` arm, `NPC.cs:38810-38857`). W4-d32,
+//! `else if (this.aiStyle == 92)` arm, `NPC.cs:39233-39281`). W4-d32,
 //! research/25 row 92 (MISSING → ported), CODE-ONLY MODE (no compiler
 //! invoked; the witness tests below are written, not run).
 //!
 //! ## Census
 //!
 //! The census of `this.aiStyle = 92;` across the decompiled tree
-//! returns exactly ONE assignment: `NPC.cs:14594`, the
-//! `else if (this.type == 488)` row (`:14590-14605`) — the
-//! TargetDummy (`ID/NPCID.cs:11649`). No dynamic `aiStyle`
-//! reassignment to 92 exists. The kind has no `NpcKind` yet — the
-//! module lands UNWIRED (the style73/style86 precedent).
+//! returns exactly ONE assignment: `NPC.cs:14634`, the
+//! `else if (this.type == 488)` row (`:14630-14644`) — the
+//! TargetDummy (`ID/NPCID.cs:12043`). No dynamic `aiStyle`
+//! reassignment to 92 exists. The kind IS wired: `NpcKind::TargetDummy`
+//! (id 488, `npc/data.rs`, `ai_style()` 92, dispatched at `npc.rs:9079`).
 //!
 //! ## The machine
 //!
-//! The hit-sound shuffle (`:38812-38826`): `Next(20) == 0` → a
+//! The hit-sound shuffle (`:39235-39249`): `Next(20) == 0` → a
 //! SECOND draw `Next(15,18)` picks `SoundID.NPCHit15/16/17`
-//! ((3,15)/(3,16)/(3,17), `ID/SoundID.cs:1271-1273`) — the dummy's
+//! ((3,15)/(3,16)/(3,17), `ID/SoundID.cs:190-194`) — the dummy's
 //! three wooden thunk variants.
 //!
-//! The defense zero (`:38827`): `defDefense = defense = 0` (the
+//! The defense zero (`:39251`): `defDefense = defense = 0` (the
 //! chained write, verbatim).
 //!
-//! The client bail (`:38828-38831`): netMode == 1 returns — the
+//! The client bail (`:39252-39255`): netMode == 1 returns — the
 //! solo session folds past it.
 //!
-//! The tile gate (`:38832-38838`): `flag98` starts false (the
+//! The tile gate (`:39256-39262`): `flag98` starts false (the
 //! decompiled `bool flag98 = false` — the placeholder for the
 //! stripped net branch); the tile at `(ai[0], ai[1])` must be
-//! active AND type 378 (`TileID.TargetDummy`, `ID/TileID.cs:1385`),
+//! active AND type 378 (`TileID.TargetDummy`, `ID/TileID.cs:1193`),
 //! else the dummy dies.
 //!
-//! The target gate (`:38839-38846`): target 255 / dead / >4800 px
+//! The target gate (`:39263-39270`): target 255 / dead / >4800 px
 //! (`Vector2.Distance`) → `TargetClosest(faceTarget: false)` and
 //! the RE-CHECK; still invalid → die.
 //!
-//! The death (`:38847-38856`): `life = 0`, `HitEffect()` (the dust
-//! burst — the port's documented dust skip, the death removal rides
-//! the sim's `hp > 0` retain), `active = false`, and the
-//! `TETrainingDummy.TryGetAt` → `Deactivate()` (the tile-entity
-//! seam — [`Style92Outcome::deactivate_dummy`] carries the site).
+//! The death (`:39272-39281`): `life = 0`, `HitEffect()`,
+//! `active = false`, and the `TETrainingDummy.TryGetAt` →
+//! `Deactivate()` (the tile-entity seam —
+//! [`Style92Outcome::deactivate_dummy`] carries the site).
+//!
+//! `HitEffect()` is NOT a dust burst for type 488: the type-488 arm
+//! (`NPC.cs:83724-83736`) writes `localAI[0] = clamp((int)dmg, 20,
+//! 120)` and `localAI[1] = hitDirection` — the wooden-thunk flash
+//! timer. This call passes the defaults (`hitDirection = 0`,
+//! `dmg = 10`) so it lands at `(20, 0)`; the write is ported
+//! verbatim below.
+//!
+//! The `active = false` is the sim's `moon_despawn_kill` bypass
+//! (the `active = false` kills that never reach `checkDead`), not a
+//! normal death: the dummy plays NO death sound, drops NO loot,
+//! grants NO bestiary/kill credit and arms NO `noSpawnCycle` latch —
+//! the sim's death batch gates every one of those on
+//! `moon_despawn_kill` (world_sim/npcs.rs:11844 the latch, :12088 the
+//! loot/bestiary/sound tail). The `hp = 0` still makes the `hp > 0`
+//! retain remove the slot.
 //!
 //! ## RNG census (by construction)
 //!
-//! 1. The shuffle gate `Next(20)` (`:38812`) — EVERY tick.
-//! 2. On a 0 roll, the variant `Next(15,18)` (`:38814`) — the
+//! 1. The shuffle gate `Next(20)` (`:39235`) — EVERY tick.
+//! 2. On a 0 roll, the variant `Next(15,18)` (`:39237`) — the
 //!    second draw only fires on the gate's success.
 //! `TargetClosest(faceTarget: false)` is deterministic.
 //!
@@ -54,52 +69,22 @@
 //!   gravity keeps it planted on its tile.
 //! * The `HitSound` write rides [`Style92Outcome::hit_sound`]
 //!   ((SoundType, Style) — the audio pass owns the playback).
-//! * The death is [`Style92Outcome::died`] + the NPC's `hp = 0`
-//!   (the sim's retain removes it); the tile-entity deactivation
-//!   is a REQUEST ([`Style92Outcome::deactivate_dummy`]).
+//! * The death is [`Style92Outcome::died`] + the NPC's `hp = 0` +
+//!   `moon_despawn_kill` (the `active = false` bypass; the sim's
+//!   retain removes it); the tile-entity deactivation is a REQUEST
+//!   ([`Style92Outcome::deactivate_dummy`]) that `npc.rs::axis_style92`
+//!   queues on `Npc::pending_dummy_deactivate` — the sim's per-slot tail
+//!   (`world_sim/npcs.rs`) clears the tie with the mutable world via
+//!   `tr_core::tile_entities::set_dummy_npc(.., -1)` (`TETrainingDummy.cs:
+//!   139-156`).
 //! * The tile read is the port's `World::tile` (type 378 = the
 //!   TargetDummy tile).
 //!
 //! See docs/ANALYSIS.md "The Target Dummy (W4-d32 aiStyle-92, code-only)".
-#![allow(dead_code)] // wiring deferred — the kind + dispatch arm land with the roster wave
 
 use crate::npc::Npc;
 use crate::npc_target::{target_closest, TargetCandidate};
 use tr_core::{UnifiedRandom, World};
-
-/// The type-488 `SetDefaults` row (`NPC.cs:14590-14605`), verbatim.
-pub struct TargetDummyDefaults {
-    pub width: i32,
-    pub height: i32,
-    pub ai_style: i32,
-    pub damage: i32,
-    pub defense: i32,
-    pub life_max: i32,
-    /// `(SoundType, Style)` — `SoundID.NPCHit15` (`ID/SoundID.cs:1271`).
-    pub hit_sound: (i32, i32),
-    /// `(SoundType, Style)` — `SoundID.NPCDeath2` (`ID/SoundID.cs:1316`).
-    pub death_sound: (i32, i32),
-    pub knock_back_resist: f32,
-    pub value: f32,
-    pub immortal: bool,
-    pub net_always: bool,
-}
-
-/// `NPC.cs:14590-14605` — `else if (this.type == 488)`.
-pub const TARGET_DUMMY: TargetDummyDefaults = TargetDummyDefaults {
-    width: 18,
-    height: 40,
-    ai_style: 92,
-    damage: 0,
-    defense: 0,
-    life_max: 1000,
-    hit_sound: (3, 15),
-    death_sound: (4, 2),
-    knock_back_resist: 0.0,
-    value: 0.0,
-    immortal: true,
-    net_always: true,
-};
 
 /// The per-tick environment.
 pub struct Style92Env<'a> {
@@ -112,14 +97,15 @@ pub struct Style92Env<'a> {
 /// The arm's per-tick side effects beyond the NPC state.
 #[derive(Default, Debug, PartialEq)]
 pub struct Style92Outcome {
-    /// The shuffle's `HitSound` write (`:38817-38823`) —
+    /// The shuffle's `HitSound` write (`:39240-39246`) —
     /// (SoundType, Style), only on a successful gate.
     pub hit_sound: Option<(i32, i32)>,
-    /// The tile/target-gate death (`:38849-38851`): life 0 +
-    /// HitEffect (the dust skip) + active false — the sim's retain
-    /// removes the slot.
+    /// The tile/target-gate death (`:39273-39275`): life 0 +
+    /// `HitEffect` (the type-488 `localAI` write, `:83724-83736`) +
+    /// active false — the sim's `hp > 0` retain removes the slot and
+    /// [`Npc::moon_despawn_kill`] suppresses the checkDead suite.
     pub died: bool,
-    /// The `TETrainingDummy.Deactivate()` request (`:38852-38855`)
+    /// The `TETrainingDummy.Deactivate()` request (`:39276-39279`)
     /// — the tile site (ai[0], ai[1]).
     pub deactivate_dummy: Option<(i32, i32)>,
 }
@@ -144,12 +130,12 @@ fn candidate_center(p: &TargetCandidate) -> (f32, f32) {
     (p.x + (p.width / 2) as f32, p.y + (p.height / 2) as f32)
 }
 
-/// One fixed step of the aiStyle-92 arm (`NPC.cs:38810-38857`), in
+/// One fixed step of the aiStyle-92 arm (`NPC.cs:39233-39281`), in
 /// C# order. `npc` is the Target Dummy (type 488). The caller keeps
 /// it planted (no movement writes) and drains the outcome.
 pub fn style92_step(npc: &mut Npc, env: &mut Style92Env<'_>) -> Style92Outcome {
     let mut out = Style92Outcome::default();
-    // `:38812-38826` — the hit-sound shuffle.
+    // `:39235-39249` — the hit-sound shuffle.
     if env.rng.next_max(20) == 0 {
         out.hit_sound = Some(match env.rng.next_range(15, 18) {
             15 => (3, 15),
@@ -157,11 +143,11 @@ pub fn style92_step(npc: &mut Npc, env: &mut Style92Env<'_>) -> Style92Outcome {
             _ => (3, 17),
         });
     }
-    // `:38827` — the chained defense zero (the port's override seam
+    // `:39251` — the chained defense zero (the port's override seam
     // — the dummy's defense is 0 by row anyway).
     npc.defense_override = Some(0);
-    // `:38828-38831` — the client bail folds past (the solo session).
-    // `:38832-38838` — the tile gate.
+    // `:39252-39255` — the client bail folds past (the solo session).
+    // `:39256-39262` — the tile gate.
     let mut flag98 = false;
     let num1276 = npc.ai[0] as i32;
     let num1277 = npc.ai[1] as i32;
@@ -172,7 +158,7 @@ pub fn style92_step(npc: &mut Npc, env: &mut Style92Env<'_>) -> Style92Outcome {
     if !tile_ok {
         flag98 = true;
     }
-    // `:38839-38846` — the target gate + the re-check.
+    // `:39263-39270` — the target gate + the re-check.
     if !flag98 {
         let (cx, cy) = npc.center();
         let invalid = |npc: &Npc| -> bool {
@@ -189,19 +175,36 @@ pub fn style92_step(npc: &mut Npc, env: &mut Style92Env<'_>) -> Style92Outcome {
             p.dead || sqrt_f32(cx - pcx, cy - pcy) > 4800.0
         };
         if invalid(npc) {
-            // `TargetClosest(faceTarget: false)` (`:38841`).
+            // `TargetClosest(faceTarget: false)` (`:39265`).
             target_closest(npc, env.world, env.players, false, 92, env.ticker);
             if invalid(npc) {
                 flag98 = true;
             }
         }
     }
-    // `:38847-38856` — the death.
+    // `:39272-39281` — the death.
     if flag98 {
         npc.hp = 0;
-        // `HitEffect()` — the dust burst is the documented skip
-        // (the port's gore/dust deviation); `active = false` rides
-        // the sim's hp-retain.
+        // `HitEffect()` (`:39274`) — for type 488 this is the
+        // `localAI[0]/[1]` flash-timer write (`:83724-83736`), called
+        // here with the default arguments (`hitDirection = 0`,
+        // `dmg = 10.0`): `localAI[0] = clamp(10, 20, 120) = 20`,
+        // `localAI[1] = 0`. No dust is drawn for this type.
+        let dmg = 10.0_f32; // `HitEffect()`'s default argument
+        let mut num_local = dmg as i32 as f32; // `localAI[0] = (int)dmg`
+        if num_local < 20.0 {
+            num_local = 20.0;
+        }
+        if num_local > 120.0 {
+            num_local = 120.0;
+        }
+        npc.local_ai[0] = num_local;
+        npc.local_ai[1] = 0.0; // `hitDirection` (the default argument)
+        // `:39275` — `active = false`. The port's equivalent is the
+        // `moon_despawn_kill` bypass: `hp = 0` never reaches the
+        // checkDead suite (no death cue, loot, kill credit or
+        // noSpawnCycle), and the `hp > 0` retain removes the slot.
+        npc.moon_despawn_kill = true;
         out.died = true;
         out.deactivate_dummy = Some((num1276, num1277));
     }
@@ -213,16 +216,9 @@ mod tests {
     use super::*;
     use crate::npc::NpcKind;
 
-    /// A 488-shaped NPC: no kind yet — the placeholder + the C# box
-    /// (the style86 convention).
+    /// A 488 NPC from the kind table — the single SetDefaults owner.
     fn dummy(x: f32, y: f32) -> Npc {
-        let d = &TARGET_DUMMY;
-        let mut n = Npc::new(NpcKind::Zombie, x, y, 1, 0.0);
-        n.size_override = Some((d.width as f32, d.height as f32));
-        n.hp = d.life_max;
-        n.max_hp = d.life_max;
-        n.immortal = d.immortal;
-        n
+        Npc::new(NpcKind::TargetDummy, x, y, 1, 0.0)
     }
 
     fn cand(x: f32, y: f32) -> TargetCandidate {
@@ -255,22 +251,21 @@ mod tests {
         w
     }
 
-    /// `NPC.cs:14590-14605` — the SetDefaults row, field by field.
+    /// `NPC.cs:14630-14644` — the SetDefaults row lives on the kind table
+    /// (the single owner; `SoundID.NPCHit15` `ID/SoundID.cs:190`,
+    /// `NPCDeath2` `ID/SoundID.cs:280`; this module keeps no second copy).
     #[test]
     fn w4_d32_s92_the_defaults_row() {
-        let d = &TARGET_DUMMY;
-        assert_eq!((d.width, d.height), (18, 40));
-        assert_eq!(d.ai_style, 92);
-        assert_eq!((d.damage, d.defense, d.life_max), (0, 0, 1000));
-        assert_eq!(d.hit_sound, (3, 15), "SoundID.NPCHit15");
-        assert_eq!(d.death_sound, (4, 2), "SoundID.NPCDeath2");
-        assert_eq!(d.knock_back_resist, 0.0);
-        assert_eq!(d.value, 0.0);
-        assert!(d.immortal);
-        assert!(d.net_always);
+        let kind = NpcKind::TargetDummy;
+        assert_eq!(kind.size(), (18.0, 40.0));
+        assert_eq!(kind.ai_style(), 92);
+        assert_eq!(kind.max_hp(), 1000);
+        assert_eq!(kind.hit_sound(), Some("NPC_Hit_15"), "SoundID.NPCHit15");
+        assert_eq!(kind.death_sound(), Some("NPC_Killed_2"), "SoundID.NPCDeath2");
+        assert!(Npc::new(kind, 0.0, 0.0, 1, 0.0).immortal);
     }
 
-    /// `:38812-38826` — the shuffle: every tick draws Next(20); a 0
+    /// `:39235-39249` — the shuffle: every tick draws Next(20); a 0
     /// roll draws the Next(15,18) variant; the oracle pins both.
     #[test]
     fn w4_d32_s92_the_shuffle_draws_the_gate_then_the_variant() {
@@ -297,7 +292,7 @@ mod tests {
         assert_eq!(rng.peek(), oracle.peek(), "the shuffle order");
     }
 
-    /// `:38835-38838` + `:38847-38856` — a missing/wrong tile kills
+    /// `:39259-39262` + `:39272-39281` — a missing/wrong tile kills
     /// the dummy: hp 0 + the deactivate request at the site.
     #[test]
     fn w4_d32_s92_the_missing_tile_kills_and_deactivates() {
@@ -312,10 +307,14 @@ mod tests {
         let out = style92_step(&mut n, &mut e);
         assert!(out.died);
         assert_eq!(n.hp, 0);
+        // `:39275` — `active = false` is the `moon_despawn_kill` bypass.
+        assert!(n.moon_despawn_kill, "the dummy dies without checkDead");
+        // `HitEffect()` (`:83724-83736`) with the default arguments.
+        assert_eq!((n.local_ai[0], n.local_ai[1]), (20.0, 0.0));
         assert_eq!(out.deactivate_dummy, Some((10, 10)));
     }
 
-    /// `:38839-38846` — the dead-player re-check: the retarget
+    /// `:39263-39270` — the dead-player re-check: the retarget
     /// (faceTarget false) cannot save it → die.
     #[test]
     fn w4_d32_s92_the_dead_player_recheck_kills() {
@@ -331,10 +330,11 @@ mod tests {
         let mut e = Style92Env { world: &w, players: &players, ticker: 0, rng: &mut rng };
         let out = style92_step(&mut n, &mut e);
         assert!(out.died, "the only player is dead");
+        assert!(n.moon_despawn_kill, "the target-gate death also bypasses checkDead");
         assert_eq!(out.deactivate_dummy, Some((10, 10)));
     }
 
-    /// `:38827` — the chained defense zero rides the override every
+    /// `:39251` — the chained defense zero rides the override every
     /// tick; the planted dummy never moves.
     #[test]
     fn w4_d32_s92_the_defense_zero_and_the_planted_body() {

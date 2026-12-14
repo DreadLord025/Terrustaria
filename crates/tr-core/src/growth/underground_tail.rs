@@ -4,18 +4,21 @@
 //! dispatcher follow-up D4. The port's `grass.rs::update_world_grass_growth`
 //! carried only the table + plant roll + soil scan; the tail switch (the
 //! jungle case-60 Plantera-bulb/life-fruit/rose arms and the mushroom
-//! case-70 cattail/tree arm) never ran underground.
+//! case-70 cattail/tree arm) never ran underground. The case-70 arm lives
+//! inline in `grass.rs` (it feeds the `fx` queue); this module owns case 60.
 //!
 //! `PlaceCatTail` is c33's claimed helper on the worldgen side
 //! (`worldgen/ocean.rs::place_cat_tail` over the xorshift `Rng`, fd7fae0e);
-//! this runtime copy rides `UnifiedRandom` and is RNG-free at runtime — the
-//! only draw (`:58724`, the gen-time slope flatten) is behind
-//! `isGeneratingOrLoadingWorld`, which is false here.
+//! this runtime copy rides `UnifiedRandom` and draws nothing itself — the
+//! gen-time slope flatten (`:58724`) is behind `isGeneratingOrLoadingWorld`,
+//! which is false here. The write tail's `SquareTileFrame(x, num)`
+//! (`:59333`) runs `CheckCatTail` (`:86480` → `:59337`) inline.
 //!
-//! Deviations (ANALYSIS): the port is single-difficulty normal — the
-//! life-fruit odds stay `Next(40)` and the scan radius 60 (the expert
-//! `Next(30)`/50 arms fold off); `SquareTileFrame` re-frames and the
-//! `netMode == 2` sends are the framer's / MP's job.
+//! Deviations (ANALYSIS): the `netMode == 2` sends stay the MP layer's job.
+//! The life-fruit odds/scan radius read `Main.expertMode`
+//! (`World.game_mode` 1|2 plus the `getGoodWorld` bump — `Main.cs:2899`,
+//! `:2901-2925`), and the bulb/fruit `SquareTileFrame` re-frames run inline
+//! (`WorldGen.cs:75272-75274`, `:75304-75305`).
 
 use crate::tile::FLAG_ACTIVE;
 use crate::UnifiedRandom;
@@ -73,16 +76,28 @@ pub(super) fn underground_grass_tail(
                 }
                 if flag4 {
                     super::jungle::place_jungle_plant(world, i, min_j, 238, 0, 0, true);
+                    // `:75272-75274`: frame the bulb and its neighbours —
+                    // `SquareTileFrame(238)` → `CheckJunglePlant` re-derives
+                    // the 2×2 patch (and would summon Plantera on a break).
+                    crate::edit::square_tile_frame_gen_legacy(world, i, min_j);
+                    crate::edit::square_tile_frame_gen_legacy(world, i + 2, min_j);
+                    crate::edit::square_tile_frame_gen_legacy(world, i - 1, min_j);
                 }
             }
             // `:74449-74480`: the life fruit 236 — hardmode + any mech down
-            // + Next(40) (normal; expert 30 folds off), the ±60 scan (step
+            // + Next(40) (Next(30) expert), the ±60 (±50 expert) scan (step
             // 2), the Next(3) style. A taken arm BREAKS — no rose below.
             let any_mech =
                 world.downed_mech_boss1 || world.downed_mech_boss2 || world.downed_mech_boss3;
-            if world.hard_mode && any_mech && rng.next_max(40) == 0 {
+            // `:75281`: `Main.expertMode ? 30 : 40`; `Main.expertMode` is
+            // `Difficulty >= Expert` — game mode 1/2, or classic +1 on the
+            // For-the-worthy seed (`Main.cs:2899`, `:2901-2925`).
+            let expert = matches!(world.game_mode, 1 | 2)
+                || world.seeds.contains(crate::seeds::SeedFlags::FOR_THE_WORTHY);
+            let fruit_odds = if expert { 30 } else { 40 };
+            if world.hard_mode && any_mech && rng.next_max(fruit_odds) == 0 {
                 let mut flag5 = true;
-                let num7 = 60;
+                let num7 = if expert { 50 } else { 60 };
                 'scan: for num8 in (i - num7..i + num7).step_by(2) {
                     for num9 in (j - num7..j + num7).step_by(2) {
                         if num8 > 1
@@ -108,6 +123,10 @@ pub(super) fn underground_grass_tail(
                         0,
                         true,
                     );
+                    // `:75304-75305`: the fruit's reframes (`CheckJunglePlant`
+                    // re-validates the 2×2 patch; a break drops item 1291).
+                    crate::edit::square_tile_frame_gen_legacy(world, i, min_j);
+                    crate::edit::square_tile_frame_gen_legacy(world, i + 1, min_j + 1);
                 }
                 return;
             }
@@ -118,19 +137,6 @@ pub(super) fn underground_grass_tail(
                 super::jungle::place_jungle_plant(world, i, min_j, 233, rng.next_max(12), 1, true);
             }
         }
-        70 => {
-            // `:74497-74506`: the liquid-above cattail branch, then the
-            // Next(250) giant-mushroom-tree roll. The `&& PlayerLOS`
-            // evaluates the grow first — the FX gate is unported.
-            // `:74498`: the C# reads the RAW `j - 1` (not the clamped
-            // minJ) for the liquid gate and the cattail call.
-            if world.tile(i, j - 1).is_some_and(|t| t.liquid > 0) {
-                let _ = place_cat_tail(world, i, j - 1);
-            }
-            if rng.next_max(250) == 0 {
-                let _ = super::trees::try_growing_tree_by_type(world, 5, i, j, rng);
-            }
-        }
         _ => {}
     }
 }
@@ -139,8 +145,9 @@ pub(super) fn underground_grass_tail(
 /// the cattail 519 rises from the water column above `(x, j)` — up through
 /// the liquid, back down one, the wall/density/depth gates, the ground-type
 /// frame row, and the write one above the ground. Returns the placed cell
-/// (`(-1, -1)` on refusal). RNG-free at runtime: the only draw (`:58724`)
-/// is the gen-time slope flatten behind `isGeneratingOrLoadingWorld`.
+/// (`(-1, -1)` on refusal). The body draws nothing itself: the gen-time slope
+/// flatten (`:58724`) is behind `isGeneratingOrLoadingWorld`, and the
+/// `SquareTileFrame` tail (`:59333`) rides the legacy gen stream.
 pub(super) fn place_cat_tail(world: &mut World, x: i32, j: i32) -> (i32, i32) {
     let mut num = j;
     let result = (-1i32, -1i32);
@@ -267,6 +274,11 @@ pub(super) fn place_cat_tail(world: &mut World, x: i32, j: i32) -> (i32, i32) {
         world.frame_important.resize(crate::tiledata::TILE_COUNT, false);
     }
     world.frame_important[519] = true;
+    // WorldGen.cs:59333: `SquareTileFrame(x, num)` — `TileFrameImportant`
+    // case 519 → `CheckCatTail` (WorldGen.cs:86480-86482 → :59337) re-derives
+    // the stalk's column and kills it when the water/ground run fails
+    // re-validation.
+    crate::edit::square_tile_frame_gen_legacy(world, x, num);
     (x, num)
 }
 
@@ -324,32 +336,9 @@ mod tests {
         assert_eq!(rng2, witness2, "the fired plant roll skips the tail entirely");
     }
 
-    /// W4-g42 D4: the underground case-70 tail — the liquid-above cattail
-    /// branch then the `Next(250)` tree roll (`:74497-74506`). With no
-    /// liquid above, only the Next(250) draws; the tree grow itself is
-    /// gated on the roll (the G5 GrowTree draws only when it fires).
-    #[test]
-    fn w4_g42_d4_underground_mushroom_tail_next250_only() {
-        let mut w = world();
-        put(&mut w, 100, 200, 70);
-        let mut saw_miss = false;
-        for seed in 1i32..100 {
-            let mut rng = UnifiedRandom::new(seed);
-            let mut witness = UnifiedRandom::new(seed);
-            underground_grass_tail(&mut w, 100, 200, 199, 70, false, &mut rng);
-            let roll = witness.next_max(250);
-            if roll != 0 {
-                assert_eq!(rng, witness, "seed {seed}: one Next(250), no tree draws");
-                saw_miss = true;
-            }
-        }
-        assert!(saw_miss, "the miss streams pin the single draw");
-    }
-
-    /// W4-g42 D4: the runtime `PlaceCatTail` — the water column above the
-    /// mushroom grass grows a 519 with the ground's frame row 90, RNG-free
-    /// (the gen-time slope-flatten draw never fires at runtime). The depth
-    /// window (2..=7) and the ±7 density cap bind.
+    /// W4-g42 D4: the underground case-70 tail lives inline in
+    /// `grass.rs::update_world_grass_growth` — this module's tail is entered
+    /// only with kind 60, so no case-70 copy is kept here.
     #[test]
     fn w4_g42_d4_place_cat_tail_rises_from_the_water_column() {
         let mut w = world();
@@ -393,9 +382,19 @@ mod tests {
         let i = w.index(100, 199);
         w.tiles[i].liquid = 200; // water at the placement row
         let mut rng = UnifiedRandom::new(5);
+        // Witness: `:74418`/`WorldGen.cs:75250` evaluates `flag`, then
+        // `genRand.Next(25)`, then the liquid test — so a wet `min_j` still
+        // spends one `Next(25)` draw per driven call (the short-circuit stops
+        // after the liquid check, never before the Next(25)).
+        let mut witness = UnifiedRandom::new(5);
         for _ in 0..500 {
             underground_grass_tail(&mut w, 100, 200, 199, 60, false, &mut rng);
+            let _ = witness.next_max(25);
         }
+        assert_eq!(
+            rng, witness,
+            "the liquid veto still spends the Next(25) draw (WorldGen.cs:75250)"
+        );
         assert!(
             !w.tile(100, 199).is_some_and(|t| t.active() && matches!(t.kind, 236 | 238 | 233)),
             "the liquid veto blocks the placement"

@@ -63,6 +63,10 @@ fn engine_envelope(lai0: f32, lai1: f32) -> (f32, f32) {
 /// exhaust's type-31 pair and the landing burst's type-31 pair stay skipped
 /// as BODIES, but their six `NewDust` internals are consumed on the caller's
 /// stream (B479-2).
+///
+/// Wired: the aiStyle-205 arm at `projectile.rs:44957` dispatches to this
+/// copy (the W4-d80 rewrite that owns the `EngineLoop{RCCar}` cue and the
+/// full `NewDust` internals).
 pub(crate) fn ai_remote_control_car(
     p: &mut Projectile,
     world: &World,
@@ -169,7 +173,11 @@ pub(crate) fn ai_remote_control_car(
     if !flag7 && !flag8 {
         p.local_ai[0] = 0.0;
     }
-    // `:38146-38148` — the wall probes (oldPosition + centre).
+    // `:38146-38148` — the wall probes (oldPosition + centre). The
+    // `oldPosition` read here is the previous tick's latch: the pool latches
+    // `oldPosition = position` for EVERY projectile before `HandleMovement`
+    // (`projectile.rs`'s `:17023` block, mirroring `Projectile.cs:17023`), so
+    // this tick's AI still sees the previous tick's pre-move box.
     let old_center = p.old_position + Vec2::new(p.w * 0.5, p.h * 0.5);
     let center = Vec2::new(p.pos.x + p.w * 0.5, p.pos.y + p.h * 0.5);
     let wall_at = |v: Vec2| -> bool {
@@ -411,6 +419,14 @@ pub(crate) fn ai_remote_control_car(
         p.vel *= 16.0 / p.vel.length();
     }
     p.time_left = 2;
+    // `:17023` — `oldPosition = position`, the `Projectile.Update` latch
+    // that runs AFTER `AI()` and BEFORE `HandleMovement(wetVelocity)`. The
+    // 205 AI does not move `pos` in the wall branch and only the
+    // `WalkDownSlope` arm does in the ground branch, so `pos` here IS the
+    // pre-move box the next tick's `:38146` probe must read. The pool's own
+    // latch covers every projectile; this copy keeps its write for the
+    // out-of-pool test harness. Draw-free — no RNG change.
+    p.old_position = p.pos;
 }
 
 /// `AI_195_JimsDrone` (`Projectile.cs:40923-41067`) — Jim's Drone (1020),
@@ -452,8 +468,16 @@ pub(crate) fn ai_jims_drone(
     // `:40931-40956` — the owner-only block: the altitude kill, the held-item
     // gate and the input-bit pack. The port's single player rides slot 0.
     if p.owner == local_owner {
-        // `position.Y - height <= 640` → kill (the drone flew too high).
+        // `position.Y - height <= 640` → `Kill()` (the drone flew too high,
+        // `Projectile.cs:41615-41618`). The C# `Kill()` reaches `Kill_Inner`'s
+        // 1020 arm (`Projectile.cs:72013-72015`), which completes
+        // `TO_INFINITY_AND_BEYOND`/"Do" when `owner == Main.myPlayer` — this
+        // site already sits inside the `p.owner == local_owner` block, so the
+        // automatically-gated flag is the exact fold. The world sim drains it
+        // into `app.achievements` (`world_sim/projectiles.rs`, the
+        // GO_LAVA_FISHING precedent `:1639`). A write, not an RNG draw.
         if p.pos.y - p.h <= 640.0 {
+            p.wants_to_infinity_and_beyond = true;
             p.kill_time_left = p.time_left;
             p.active = false;
             p.time_left = 0;
@@ -490,8 +514,14 @@ pub(crate) fn ai_jims_drone(
         }
         // Main.DroneCameraTracker.Track — skipped (camera bookkeeping).
     }
-    // `:40957-40961` — the kill flag (dead owner / wrong held item).
+    // `:40957-40961` - the kill flag (dead owner / wrong held item).
     if flag {
+        // `Projectile.cs:72013-72015` - the `Kill_Inner` 1020 arm runs for
+        // EVERY 1020 death, not only the altitude one: `Y - height <= 640`
+        // on the local owner completes TO_INFINITY_AND_BEYOND/"Do".
+        if p.owner == local_owner && p.pos.y - p.h <= 640.0 {
+            p.wants_to_infinity_and_beyond = true;
+        }
         p.kill_time_left = p.time_left;
         p.active = false;
         p.time_left = 0;
@@ -910,6 +940,23 @@ mod tests {
             "the engine-loop cue queued"
         );
         assert_eq!(p.time_left, 2, "the keep-alive (`:38459`)");
+    }
+
+    /// The 205 AI latches its own `oldPosition` (`Projectile.cs:17023`) at the
+    /// tail: the pool's latch is 149/150-only (`projectile.rs:44145`), so the
+    /// next tick's `:38146` wall probe (the `flag12` wall-exit boost) reads a
+    /// real previous box instead of `Vec2::ZERO` (a07-rc-01-3).
+    #[test]
+    fn w4_d80_the_rc_car_latches_the_old_position() {
+        let w = world();
+        let pl = player(&w, 5738);
+        let mut p = proj(REMOTE_CONTROL_CAR);
+        p.pos = Vec2::new(1600.0, 2000.0);
+        p.old_position = Vec2::ZERO;
+        let mut rng = FastRandom::new(7);
+        ai_remote_control_car(&mut p, &w, Some(&pl), &mut rng);
+        assert_eq!(p.old_position, p.pos, "`:17023` the post-AI, pre-move box");
+        assert_ne!(p.old_position, Vec2::ZERO, "no longer the unlatched default");
     }
 
     /// The RC car altitude kill (`:38086-38090`): position.Y - height <= 640.

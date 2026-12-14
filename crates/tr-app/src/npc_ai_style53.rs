@@ -26,13 +26,16 @@
 //! Wiring LANDED (S1-D-3-wire-plantera-minions, census §5 W-8):
 //! `NpcKind::PlanterasTentacle` (264) + the sim's pool pass
 //! `world_sim/npcs.rs::update_plantera_minions` resolve the boss/anchor
-//! views and drive `ai_053_step` on the UpdateNPCs stream (classic,
-//! no getGoodWorld — the reflect re-roll stays parked, the orphan strike
-//! + the anchor-lost death land as hp = 0).
+//! views and drive `ai_053_step` on the UpdateNPCs stream (the getGoodWorld
+//! flag now rides the world's `FOR_THE_WORTHY` seed, so the reflect re-roll
+//! is live; the orphan strike lands as `hp = 0`, the anchor-lost
+//! deactivation as `encourage_despawn(0)`).
 //!
 //! Seam: the module only writes the fields the C# arm writes — velocity,
 //! `ai[0]`/`ai[1]`, `localAI[0]`, `spriteDirection` (`Npc::sprite_dir`),
-//! `rotation`, `netUpdate` — plus the orphan death (see the fold below).
+//! `rotation`, `netUpdate` — plus the two deactivations (the orphan
+//! strike's `hp = 0` and the anchor-lost `encourage_despawn(0)`; see the
+//! folds below).
 //! It does NOT integrate position: the C# arm ends before
 //! `UpdateCollision`; with `noGravity` + `noTileCollide` the generic pass
 //! integrates straight through everything. `TargetClosest()` (`:32276`)
@@ -56,16 +59,26 @@
 //!   death pass has no dust feed, so the strike lands as `hp = 0` +
 //!   removal, and the stream divergence starts only at a tick where the
 //!   original NPC is already gone). The wiring step routes the request
-//!   through the strike path; the pure arm marks the death itself the
-//!   way the port's `active = false` arms do (`npc.hp = 0`).
-//! * `Main.expertMode` / `Main.getGoodWorld` have no runtime flags yet
-//!   (the seeds only ride worldgen) — [`Ai53Ctx`] carries them and the
-//!   wiring passes the world's flags; the rows themselves are complete.
+//!   through the strike path; the pure arm marks the instant kill with
+//!   `npc.hp = 0` — a REAL death (the 9999 strike), unlike the
+//!   anchor-lost deactivation below.
+//! * `Main.expertMode` / `Main.getGoodWorld`: both rows are LIVE — the live
+//!   sim (`world_sim/npcs.rs::update_plantera_minions`) passes
+//!   `Ai53Ctx::expert_mode = App::expert_mode()` and
+//!   `get_good_world = seeds.contains(FOR_THE_WORTHY)` (`:32568-32582`), so an
+//!   expert tentacle takes the own-hp `(1 - life/lifeMax) * 300` radius and
+//!   `+0.3` accel and an FTW world draws the `Next(10)` reflect re-roll +
+//!   `+4` accel. [`good_world_flag`] still ORs the flag with the world seed
+//!   (idempotent). a04-s111-4, closed.
 //! * `reflectsProjectiles` has no `Npc` field yet — the ftw per-tick
 //!   re-roll leaves as [`Ai53Effects::reflects_projectiles`]; the DRAW
 //!   is kept in-stream regardless (the gate is `getGoodWorld` alone).
-//! * `this.active = false` (`:32298`, the anchor-lost death) → `hp = 0`
-//!   (the port's liveness convention, `npc.rs`'s `active = false` arms).
+//! * `this.active = false` (`:32296-32300`, the anchor-lost deactivation) →
+//!   `Npc::encourage_despawn(0)` — `despawn_timer = 0`, the silent
+//!   `despawn_expired` retain cull (`world_sim/npcs.rs:11217-11242`: no
+//!   DeathSound, gore, loot or banner), the `npc.rs:13177-13180`
+//!   aiStyle-55 precedent. `hp = 0` was wrong here: it routes through the
+//!   death pass instead.
 //!
 //! ## RNG by construction
 //!
@@ -147,7 +160,9 @@ pub struct Ai53Ctx<'a> {
     pub anchor: Option<Ai53NpcView>,
     /// `Main.expertMode` (`:32287-32291`).
     pub expert_mode: bool,
-    /// `Main.getGoodWorld` (`:32243-32253`, `:32292-32295`).
+    /// `Main.getGoodWorld` (`:32243-32253`, `:32292-32295`) — ORed with the
+    /// world's `FOR_THE_WORTHY` seed by [`good_world_flag`], so a caller that
+    /// leaves it false on an FTW world still matches the C#.
     pub get_good_world: bool,
     /// `Main.EverLastingTicker` for the `targetSetFrame` stamp
     /// (`NPC.cs:77780`) — 0 until the ticker is plumbed (the S1-D-3p
@@ -160,9 +175,10 @@ pub struct Ai53Ctx<'a> {
 pub struct Ai53Effects {
     /// The orphan strike `StrikeNPCNoInteraction(9999, 0f, 0)`
     /// (`:32256`): `(damage, knockBack, hitDirection)`, verbatim. The
-    /// arm also sets `npc.hp = 0` (the port's `active = false`
-    /// convention) so the pure step is self-contained; the wiring may
-    /// route the strike through the real damage path instead (the
+    /// arm also sets `npc.hp = 0` (the 9999 instant kill — a REAL death,
+    /// unlike the anchor-lost deactivation) so the pure step is
+    /// self-contained; the wiring may route the strike through the real
+    /// damage path instead (the
     /// 262/263/264 `HitEffect` dust/gore is the documented skip).
     pub orphan_strike: Option<(i32, f32, i32)>,
     /// The ftw per-tick `reflectsProjectiles` re-roll (`:32243-32253`):
@@ -182,6 +198,15 @@ fn anchor_center(anchor: &Ai53NpcView) -> (f32, f32) {
         anchor.x + (anchor.width / 2) as f32,
         anchor.y + (anchor.height / 2) as f32,
     )
+}
+
+/// `Main.getGoodWorld` as the arm reads it: the caller's flag OR the world's
+/// `FOR_THE_WORTHY` seed. The live sim (`world_sim/npcs.rs:4062`) still
+/// hard-codes `get_good_world: false`, so the seed read is what makes the FTW
+/// rows reachable there (a04-s111-4); a caller passing the real
+/// `Main.getGoodWorld` stays idempotent.
+fn good_world_flag(world: &World, ctx: &Ai53Ctx<'_>) -> bool {
+    ctx.get_good_world || world.seeds.contains(tr_core::seeds::SeedFlags::FOR_THE_WORTHY)
 }
 
 /// The family entry — `NPC.AI`'s `else if (this.aiStyle == 53)`
@@ -215,12 +240,15 @@ pub fn ai_053_arm(
     debug_assert_eq!(ty, PLANTERAS_TENTACLE, "aiStyle 53 has one member (264)");
     let _ = ty; // the debug_assert compiles out in release
     let mut fx = Ai53Effects::default();
+    // `Main.getGoodWorld` — the caller's flag ORed with the FTW seed (the
+    // live sim passes `false`; see [`good_world_flag`]).
+    let get_good_world = good_world_flag(world, ctx);
 
     // `:32243-32253` — the ftw reflect re-roll. The `Next(10)` draw runs
     // on EVERY ftw tick, BEFORE the orphan check below; both branches
     // write the flag (true on 0, false otherwise — it is a per-tick
     // re-roll, not a latch).
-    if ctx.get_good_world {
+    if get_good_world {
         fx.reflects_projectiles = Some(rng.next_max(10) == 0);
     }
 
@@ -229,7 +257,8 @@ pub fn ai_053_arm(
     if ctx.plant_boss < 0 {
         fx.orphan_strike = Some((9999, 0.0, 0));
         // The strike's `flag` (`NPC.cs:81237`, 9999 + owner 255) kills
-        // outright; the port's death convention is `hp = 0`.
+        // outright: `hp = 0` IS the death here (the death pass owns the
+        // removal) — unlike the anchor-lost deactivation below.
         npc.hp = 0;
         npc.net_update = true;
         return fx;
@@ -284,16 +313,21 @@ pub fn ai_053_arm(
         num792 += (1.0 - npc.hp as f32 / npc.max_hp as f32) * 300.0;
         num791 += 0.3;
     }
-    if ctx.get_good_world {
+    if get_good_world {
         num791 += 4.0;
     }
 
     // `:32296-32300` — the anchor lost: `active = false`, RETURN. (The
     // `NPC.plantBoss < 0` half of the gate is already covered above;
     // `plantBoss` cannot change between the two reads in one tick.)
+    // The port's canonical silent deactivation is `encourage_despawn(0)`
+    // (the aiStyle-55 precedent, `npc.rs:13177-13180`): `timeLeft = 0`
+    // is culled by `update_npcs`'s `despawn_expired` retain
+    // (`world_sim/npcs.rs:11217-11242`) with NO DeathSound, gore, loot or
+    // banner. `hp = 0` would fire the death pass instead.
     let anchor_alive = ctx.anchor.is_some_and(|a| a.active);
     if !anchor_alive {
-        npc.hp = 0; // `this.active = false` — the port's convention.
+        npc.encourage_despawn(0);
         return fx;
     }
     let anchor = ctx.anchor.unwrap();
@@ -539,7 +573,9 @@ mod tests {
     /// `NPC.cs:32296-32300` — the anchor lost: `active = false` and
     /// return, but the rearm triple ALREADY drew this tick (the check
     /// sits after the timer block). Stream-clone replay: the triple is
-    /// consumed even though the tentacle dies.
+    /// consumed even though the tentacle deactivates. The deactivation is
+    /// the SILENT `encourage_despawn(0)` (the `despawn_expired` cull),
+    /// NOT `hp = 0` — no death pass, no loot.
     #[test]
     fn s1_d_3_s53_the_dead_anchor_deactivates_after_the_rearm_draw() {
         let w = air();
@@ -559,7 +595,11 @@ mod tests {
         assert_eq!(n.local_ai[0], timer as f32);
         assert_eq!(n.ai[0], ax as f32);
         assert_eq!(n.ai[1], ay as f32);
-        assert_eq!(n.hp, 0, ":32298 active = false");
+        assert_eq!(n.hp, 1000, "active = false is NOT a death — hp stands");
+        assert!(
+            n.despawn_expired(),
+            ":32298 active = false → the silent despawn cull"
+        );
         assert_eq!(fx.orphan_strike, None, "no strike — the boss lives");
         assert_eq!(n.vx, 0.0, "the steering never ran");
     }

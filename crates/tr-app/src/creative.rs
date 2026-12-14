@@ -75,11 +75,91 @@ pub enum PowerState {
     Slider(f32),
 }
 
+/// The C# `PowerPermissionLevel` (`PowerPermissionLevel.cs:3-8`): the
+/// per-power server permission the module-10 message carries.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[allow(dead_code)] // M6-CREATIVE: the netglue module-10 arm is the caller
+pub enum PowerPermissionLevel {
+    LockedForEveryone,
+    CanBeChangedByHostAlone,
+    CanBeChangedByEveryone,
+}
+
+impl PowerPermissionLevel {
+    /// The C# cast `(PowerPermissionLevel)currentPermissionLevel`
+    /// (`NetCreativePowerPermissionsModule.cs:34`): a byte outside 0..=2 has
+    /// no name, and `CreativePowersHelper.IsAvailableForPlayer`'s switch
+    /// default answers false (`CreativePowersHelper.cs:184-187`) — the same
+    /// answer `LockedForEveryone` gives.
+    #[allow(dead_code)]
+    pub fn from_wire(level: u8) -> Self {
+        match level {
+            1 => Self::CanBeChangedByHostAlone,
+            2 => Self::CanBeChangedByEveryone,
+            _ => Self::LockedForEveryone,
+        }
+    }
+}
+
+/// One row of `CreativePowerManager.Initialize` (`CreativePowerManager.cs:90-104`):
+/// the wire id `Register` hands out (`:35-48`) and the port's power.
+pub struct WirePowerId {
+    pub vanilla_id: u16,
+    pub port: PowerId,
+}
+
+/// The whole registry in registration order — the ids `TryGetPower` resolves
+/// (`CreativePowerManager.cs:60-63`) and every module-6 body carries.
+#[allow(dead_code)] // M6-CREATIVE: the netglue module-6 arm is the caller
+pub const WIRE_POWERS: &[WirePowerId] = &[
+    WirePowerId { vanilla_id: 0, port: PowerId::FreezeTime },
+    WirePowerId { vanilla_id: 1, port: PowerId::SetDay },
+    WirePowerId { vanilla_id: 2, port: PowerId::SetNoon },
+    WirePowerId { vanilla_id: 3, port: PowerId::SetNight },
+    WirePowerId { vanilla_id: 4, port: PowerId::SetMidnight },
+    WirePowerId { vanilla_id: 5, port: PowerId::Godmode },
+    WirePowerId { vanilla_id: 6, port: PowerId::WindStrength },
+    WirePowerId { vanilla_id: 7, port: PowerId::RainStrength },
+    WirePowerId { vanilla_id: 8, port: PowerId::TimeRate },
+    WirePowerId { vanilla_id: 9, port: PowerId::FreezeRain },
+    WirePowerId { vanilla_id: 10, port: PowerId::FreezeWind },
+    WirePowerId { vanilla_id: 11, port: PowerId::FarPlacementRange },
+    WirePowerId { vanilla_id: 12, port: PowerId::Difficulty },
+    WirePowerId { vanilla_id: 13, port: PowerId::StopBiomeSpread },
+    WirePowerId { vanilla_id: 14, port: PowerId::SpawnRate },
+];
+
+/// `CreativePowerManager.Instance.TryGetPower(id, out power)`
+/// (`CreativePowerManager.cs:60-63`): the wire id's power.
+#[allow(dead_code)] // M6-CREATIVE: the netglue module-6 arm is the caller
+pub fn wire_power(id: u16) -> Option<PowerId> {
+    WIRE_POWERS
+        .iter()
+        .find(|p| p.vanilla_id == id)
+        .map(|p| p.port)
+}
+
+/// `ModifyTimeRate.UpdateInfoFromSliderValueCache` (`CreativePowers.cs:882-885`):
+/// `(int)Math.Round(Utils.Remap(cache, 0, 1, 1, 24))` — the [0,1] wire cache
+/// to the ported 1..24 rate; `Utils.Remap` clamps the lerp factor
+/// (`Utils.cs:345-348`) and `Math.Round` is banker's.
+#[allow(dead_code)] // M6-CREATIVE: the netglue module-6 arm is the caller
+pub fn time_rate_from_cache(cache: f32) -> f32 {
+    let t = cache.clamp(0.0, 1.0);
+    tr_core::damage::round_bankers(f64::from(1.0 + 23.0 * t)) as f32
+}
+
 /// The registry — `CreativePowerManager._powersById`'s port (the v1
 /// carries the powers the sim consumes).
 #[derive(Clone, Debug)]
 pub struct CreativePowers {
     states: Vec<(PowerId, PowerState)>,
+    /// `ICreativePower.CurrentPermissionLevel` (`CreativePowers.cs:40-42`
+    /// and the same pair on the other three families): written only by the
+    /// module-10 message (`NetCreativePowerPermissionsModule.cs:34`). A power
+    /// never named by one keeps `Register`'s `CanBeChangedByEveryone`
+    /// (`CreativePowerManager.cs:40-41`), so the table starts empty.
+    permissions: Vec<(PowerId, PowerPermissionLevel)>,
 }
 
 impl CreativePowers {
@@ -110,6 +190,7 @@ impl CreativePowers {
                 // `:360-368`).
                 (PowerId::SpawnRate, PowerState::Slider(0.5)),
             ],
+            permissions: Vec::new(),
         }
     }
 
@@ -408,6 +489,146 @@ pub fn apply_persistent(
     }
 }
 
+/// The creative powers' network seam — the halves of
+/// `NetCreativePowersModule`/`NetCreativePowerPermissionsModule` that live in
+/// the state owner. The module-6/10 dispatch (`crates/tr-app/src/app/netglue.rs`
+/// and `app/netmodules.rs`'s `client_module`) is the caller; the port's folded
+/// state means only the local player's per-player rows can land here (the
+/// server's `_perPlayerIsEnabled`/`_cachePerPlayer` arrays are the
+/// M6-CREATIVE remainder).
+#[allow(dead_code)] // M6-CREATIVE: the netglue module 6/10 arms are the callers
+impl CreativePowers {
+    /// `ICreativePower.CurrentPermissionLevel` (`CreativePowers.cs:40-42`);
+    /// a power never named by a module-10 message keeps `Register`'s
+    /// `CanBeChangedByEveryone` (`CreativePowerManager.cs:40-41`).
+    pub fn permission_level(&self, id: PowerId) -> PowerPermissionLevel {
+        self.permissions
+            .iter()
+            .find(|(pid, _)| *pid == id)
+            .map(|(_, level)| *level)
+            .unwrap_or(PowerPermissionLevel::CanBeChangedByEveryone)
+    }
+
+    /// Sets `ICreativePower.CurrentPermissionLevel`. The C# only does this on
+    /// a client (`NetCreativePowerPermissionsModule.cs:26-34`: a server
+    /// returns before the assignment).
+    pub fn set_permission_level(&mut self, id: PowerId, level: PowerPermissionLevel) {
+        for (pid, current) in self.permissions.iter_mut() {
+            if *pid == id {
+                *current = level;
+                return;
+            }
+        }
+        self.permissions.push((id, level));
+    }
+
+    /// `NetCreativePowersModule.Deserialize` (`NetCreativePowersModule.cs:16-25`):
+    /// the `ushort` wire id then the power's own `DeserializeNetMessage` body.
+    /// `my_player` is the C# `Main.myPlayer`: a per-player row only lands on
+    /// the folded state when it names the local player (`:92`/`:249`).
+    pub fn deserialize_net_message(&mut self, body: &[u8], my_player: u8) -> bool {
+        let mut r = crate::net::NetReader::new(body);
+        let Some(id) = r.u16() else { return false };
+        let Some(power) = wire_power(id) else { return false };
+        match power {
+            // `ASharedTogglePower.DeserializeNetMessage` (`:481-494`).
+            PowerId::FreezeTime
+            | PowerId::FreezeRain
+            | PowerId::FreezeWind
+            | PowerId::StopBiomeSpread => {
+                let Some(on) = r.bool() else { return false };
+                self.set(power, PowerState::Toggle(on));
+            }
+            // `APerPlayerTogglePower.DeserializeNetMessage` (`:53-76`):
+            // SyncEveryone (32 bytes for the 255 flags, `:78-102`) or
+            // SyncOnePlayer (the player byte + the bool, `:60-73`).
+            PowerId::Godmode | PowerId::FarPlacementRange => {
+                let Some(sub) = r.u8() else { return false };
+                match sub {
+                    // `:92` skips `Main.myPlayer`, so the local folded state
+                    // is untouched by the full sync (the server's array is
+                    // the untouched half).
+                    0 => {
+                        for _ in 0..32 {
+                            if r.u8().is_none() {
+                                return false;
+                            }
+                        }
+                    }
+                    1 => {
+                        let Some(player) = r.u8() else { return false };
+                        let Some(on) = r.bool() else { return false };
+                        if player == my_player {
+                            self.set(power, PowerState::Toggle(on));
+                        }
+                    }
+                    _ => return false,
+                }
+            }
+            // `ASharedButtonPower.DeserializeNetMessage` (`:407-413`): no
+            // payload; `UsePower` is a no-op on a client
+            // (`StartDayImmediately.UsePower:776-781`'s `netMode != 1`, and
+            // the same gate on the other three).
+            PowerId::SetDay | PowerId::SetNight | PowerId::SetNoon | PowerId::SetMidnight => {}
+            // `ASharedSliderPower.DeserializeNetMessage` (`:568-582`): the raw
+            // [0,1] cache, converted to the quantity the port stores.
+            PowerId::WindStrength => {
+                // `ModifyWindDirectionAndStrength.UpdateInfoFromSliderValueCache`
+                // (`:1188-1191`): cache -> the derived target.
+                let Some(cache) = r.f32() else { return false };
+                self.set(power, PowerState::Slider(wind_target_from_cache(cache)));
+            }
+            PowerId::RainStrength => {
+                // `ModifyRainPower`'s cache is the ported state (`:1311-1439`).
+                let Some(cache) = r.f32() else { return false };
+                self.set(power, PowerState::Slider(cache));
+            }
+            PowerId::TimeRate => {
+                let Some(cache) = r.f32() else { return false };
+                self.set(power, PowerState::Slider(time_rate_from_cache(cache)));
+            }
+            PowerId::Difficulty => {
+                let Some(cache) = r.f32() else { return false };
+                self.set(
+                    power,
+                    PowerState::Slider(difficulty_strength_from_cache(cache)),
+                );
+            }
+            // `APerPlayerSliderPower.DeserializeNetMessage` (`:236-254`): the
+            // player byte then the cache; the local player mirrors it
+            // (`:249-253`).
+            PowerId::SpawnRate => {
+                let Some(player) = r.u8() else { return false };
+                let Some(cache) = r.f32() else { return false };
+                if player == my_player {
+                    self.set(power, PowerState::Slider(cache));
+                }
+            }
+        }
+        true
+    }
+
+    /// `NetCreativePowerPermissionsModule.Deserialize` (`:20-37`):
+    /// `[0][ushort id][byte level]`. A server refuses the module
+    /// (`:26-29`), so `is_server` reproduces that early `false`.
+    pub fn deserialize_permission_message(&mut self, body: &[u8], is_server: bool) -> bool {
+        let mut r = crate::net::NetReader::new(body);
+        let Some(action) = r.u8() else { return false };
+        // An unknown sub-message skips the body and still answers true (`:22`).
+        if action != 0 {
+            return true;
+        }
+        let Some(id) = r.u16() else { return false };
+        let Some(level) = r.u8() else { return false };
+        if is_server {
+            return false;
+        }
+        let Some(power) = wire_power(id) else { return false };
+        self.set_permission_level(power, PowerPermissionLevel::from_wire(level));
+        true
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -633,6 +854,7 @@ mod tests {
         // registry entry at all write nothing rather than faking a default.
         let powers = CreativePowers {
             states: vec![(PowerId::SetDay, PowerState::Button)],
+            permissions: Vec::new(),
         };
         assert!(
             persistent_powers(&powers).records.is_empty(),
@@ -766,5 +988,122 @@ mod tests {
         ] {
             assert!(src.contains(anchor), "missing {anchor}");
         }
+    }
+
+    // ---- a14-m01-3: the module-6/10 decode seam -------------------------
+
+    fn power_body(id: u16, tail: &[u8]) -> Vec<u8> {
+        let mut body = id.to_le_bytes().to_vec();
+        body.extend_from_slice(tail);
+        body
+    }
+
+    #[test]
+    fn test_a14_m01_3_the_wire_ids_match_the_registration_order() {
+        // `CreativePowerManager.Initialize` (`CreativePowerManager.cs:90-104`)
+        // in `Register`'s counter order (`:35-48`).
+        let rows: Vec<(u16, PowerId)> = WIRE_POWERS
+            .iter()
+            .map(|p| (p.vanilla_id, p.port))
+            .collect();
+        assert_eq!(
+            rows,
+            vec![
+                (0, PowerId::FreezeTime),
+                (1, PowerId::SetDay),
+                (2, PowerId::SetNoon),
+                (3, PowerId::SetNight),
+                (4, PowerId::SetMidnight),
+                (5, PowerId::Godmode),
+                (6, PowerId::WindStrength),
+                (7, PowerId::RainStrength),
+                (8, PowerId::TimeRate),
+                (9, PowerId::FreezeRain),
+                (10, PowerId::FreezeWind),
+                (11, PowerId::FarPlacementRange),
+                (12, PowerId::Difficulty),
+                (13, PowerId::StopBiomeSpread),
+                (14, PowerId::SpawnRate),
+            ]
+        );
+        assert_eq!(wire_power(99), None);
+    }
+
+    #[test]
+    fn test_a14_m01_3_net_messages_land_on_the_folded_state() {
+        // `ASharedTogglePower` (`:481-494`): id 0, the bool.
+        let mut p = CreativePowers::new();
+        assert!(p.deserialize_net_message(&power_body(0, &[1]), 0));
+        assert!(p.toggle(PowerId::FreezeTime));
+        // `ASharedButtonPower` (`:407-413`): no payload, no state.
+        assert!(p.deserialize_net_message(&power_body(1, &[]), 0));
+        // `ASharedSliderPower` (`:568-582`): id 8 cache 0.5 → x12
+        // (`:882-885`).
+        assert!(p.deserialize_net_message(&power_body(8, &0.5f32.to_le_bytes()), 0));
+        assert_eq!(p.slider(PowerId::TimeRate), 12.0);
+        // id 12 cache 0.75 → strength 2.25 (`:1023-1035`).
+        assert!(p.deserialize_net_message(&power_body(12, &0.75f32.to_le_bytes()), 0));
+        assert_eq!(p.slider(PowerId::Difficulty), 2.25);
+        // id 6 cache 0.5 → target 0 (`:1188-1191`).
+        assert!(p.deserialize_net_message(&power_body(6, &0.5f32.to_le_bytes()), 0));
+        assert!(p.slider(PowerId::WindStrength).abs() < 1e-6);
+        // A truncated body is refused.
+        assert!(!p.deserialize_net_message(&power_body(0, &[]), 0));
+        // Unknown wire id.
+        assert!(!p.deserialize_net_message(&power_body(99, &[1]), 0));
+    }
+
+    #[test]
+    fn test_a14_m01_3_per_player_rows_apply_only_to_the_named_local_player() {
+        let mut p = CreativePowers::new();
+        // `APerPlayerSliderPower` (`:236-254`): id 14, player 3, cache 0.25.
+        let mut body = power_body(14, &[3]);
+        body.extend_from_slice(&0.25f32.to_le_bytes());
+        assert!(p.deserialize_net_message(&body, 3));
+        assert_eq!(p.slider(PowerId::SpawnRate), 0.25);
+        // The same body for another local player leaves the state alone.
+        let mut q = CreativePowers::new();
+        assert!(q.deserialize_net_message(&body, 0));
+        assert_eq!(q.slider(PowerId::SpawnRate), 0.5, "the fresh default");
+        // `APerPlayerTogglePower` SyncOnePlayer (`:60-73`): id 11, player 0.
+        let far = power_body(11, &[1, 0, 0]);
+        assert!(p.deserialize_net_message(&far, 0));
+        assert!(!p.far_placement_range());
+        // SyncEveryone (`:78-102`) skips the local player: 32 zero bytes keep
+        // the folded state.
+        let mut p2 = CreativePowers::new();
+        let mut everyone = power_body(5, &[0]);
+        everyone.extend_from_slice(&[0u8; 32]);
+        assert!(p2.deserialize_net_message(&everyone, 0));
+        assert!(!p2.god_mode());
+        // A short SyncEveryone body is refused.
+        assert!(!p2.deserialize_net_message(&power_body(5, &[0]), 0));
+    }
+
+    #[test]
+    fn test_a14_m01_3_permission_messages_set_the_current_level() {
+        let mut p = CreativePowers::new();
+        // `Register` seeds everyone (`CreativePowerManager.cs:40-41`).
+        assert_eq!(
+            p.permission_level(PowerId::Difficulty),
+            PowerPermissionLevel::CanBeChangedByEveryone
+        );
+        // `NetCreativePowerPermissionsModule` (`:11-18`): [0][id 12][level 1].
+        assert!(p.deserialize_permission_message(&[0, 12, 0, 1], false));
+        assert_eq!(
+            p.permission_level(PowerId::Difficulty),
+            PowerPermissionLevel::CanBeChangedByHostAlone
+        );
+        // A server refuses the module before applying (`:26-29`).
+        let mut s = CreativePowers::new();
+        assert!(!s.deserialize_permission_message(&[0, 12, 0, 1], true));
+        assert_eq!(
+            s.permission_level(PowerId::Difficulty),
+            PowerPermissionLevel::CanBeChangedByEveryone
+        );
+        // An unknown id is refused (`:30-33`).
+        assert!(!p.deserialize_permission_message(&[0, 99, 0, 1], false));
+        // An unknown sub-message is consumed without a change (`:22`).
+        assert!(p.deserialize_permission_message(&[7], false));
     }
 }

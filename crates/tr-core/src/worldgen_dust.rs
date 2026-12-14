@@ -41,7 +41,7 @@
 //! WRITTEN NOT RUN (code-only mode): the witnesses below are compiled by
 //! the merge-verify wave, not executed here.
 
-use crate::particles::{Color, DustPool, SpawnCtx};
+use crate::particles::{Color, DUST_SENTINEL, DustPool, SpawnCtx};
 use crate::unified_random::UnifiedRandom;
 use crate::world::World;
 use glam::Vec2;
@@ -77,6 +77,12 @@ fn next_vector2_circular(rng: &mut UnifiedRandom, half_w: f32, half_h: f32) -> V
 /// column. `vector = (x, y)*16 + (8, 8)`; the loop walks `num` from 0
 /// down to `-height + 1`. Per row, in C# order:
 ///
+/// ORACLE COPY (UNWIRED): this is the dust-half reference body, not the
+/// live path. The runtime copy is `App::tree_grow_fx_ash_shake` in tr-app
+/// `app/netglue.rs` (delegating the gore lane's `world_gore_a.rs` copy);
+/// the witnesses below are this copy's only consumer, so it must not be
+/// described as the canonical implementation.
+///
 /// 1. `num >= -height/2 && Main.rand.Next(3) != 0` (the integer
 ///    `-height/2` truncates toward zero; the gate draw is SHORT-CIRCUITED
 ///    away below the half-height line) → `hitTree ? 10 : 5` type-31
@@ -93,8 +99,14 @@ fn next_vector2_circular(rng: &mut UnifiedRandom, half_w: f32, half_h: f32) -> V
 /// 3. `!hitTree` → the gore sibling (`:29669`): its ARGUMENT draws are
 ///    consumed here in order — `RandomVector2(-40, 40)` (two
 ///    `NextDouble`s, the `(0.5, 1)` scale is draw-free) then `Next(3)`
-///    for the `61 + …` type; the `NewGoreDirect` body rolls are the
-///    W4-g17 gore-world lane's (the e2 argument/body split).
+///    for the `61 + …` type. The `NewGoreDirect` BODY is NOT part of
+///    this dust-half copy: `Gore.NewGoreDirect` (`Gore.cs:1399-1411`)
+///    additionally rolls `Main.rand.Next(10, 31)` then
+///    `Main.rand.Next(-20, 21)` (two draws per `!hitTree` row) and
+///    spawns the gore, after which the call site does `velocity *= 0.5`
+///    (`:29671`). A caller that forgets that emitter is therefore
+///    invisible to the census below (the e2 argument/body split); the
+///    full call lives in the gore lane (W4-g17, tr-app), not here.
 pub fn tree_grow_fx_ash_shake(
     x: i32,
     y: i32,
@@ -118,9 +130,14 @@ pub fn tree_grow_fx_ash_shake(
                     rng, ctx, world, pos, 4, 4, 31, 0.0, -3.0, 100, Color::default(), 1.0,
                 );
                 // `:29649` — the velocity OVERWRITE (the spawn's own
-                // jitter + (0, -3) is discarded, the draws kept).
-                dust.slot_mut(idx).velocity =
+                // jitter + (0, -3) is discarded, the draws kept). The
+                // write skips a refused spawn: `slot_mut` has no sentinel
+                // slot on a `DustPool::with_slots(n)` scratch pool.
+                let velocity =
                     next_vector2_circular(rng, 2.0, 2.0) + Vec2::new(0.0, -0.6);
+                if idx != DUST_SENTINEL {
+                    dust.slot_mut(idx).velocity = velocity;
+                }
             }
         }
         // `:29652-29666` — the type-6 smoke puffs.
@@ -132,13 +149,23 @@ pub fn tree_grow_fx_ash_shake(
                 let idx = dust.new_dust_direct(
                     rng, ctx, world, pos, 4, 4, 6, 0.0, -4.0, 0, Color::default(), scale,
                 );
-                let d = dust.slot_mut(idx);
-                d.velocity = next_vector2_circular(rng, 2.0, 2.0) + Vec2::new(0.0, -0.6);
-                if rng.next_max(2) == 0 {
-                    d.velocity *= 2.0;
-                    d.no_gravity = true;
+                // The two post-spawn draws run even on a refused spawn
+                // (the C# line is outside `NewDustDirect`); only the write
+                // skips — `slot_mut` has no sentinel on a scratch pool.
+                let mut velocity =
+                    next_vector2_circular(rng, 2.0, 2.0) + Vec2::new(0.0, -0.6);
+                let no_gravity = rng.next_max(2) == 0;
+                if no_gravity {
+                    velocity *= 2.0;
                 }
-                d.velocity += Vec2::new(0.0, if hit_tree { -1.0 } else { -2.0 });
+                velocity += Vec2::new(0.0, if hit_tree { -1.0 } else { -2.0 });
+                if idx != DUST_SENTINEL {
+                    let d = dust.slot_mut(idx);
+                    d.velocity = velocity;
+                    if no_gravity {
+                        d.no_gravity = true;
+                    }
+                }
             }
         }
         // `:29667-29670` — the gore sibling's argument draws (the body
@@ -232,12 +259,18 @@ pub fn paint_effect_dust(
             new_color,
             1.0,
         );
-        let d = dust.slot_mut(idx);
-        if gen_rng.next_max(2) == 0 {
-            d.no_gravity = true;
-            d.scale *= 1.2;
-        } else {
-            d.scale *= 0.5;
+        // The genRand gate is a post-spawn write: the draw always runs,
+        // only the write skips a refused spawn (`slot_mut` has no
+        // sentinel on a `DustPool::with_slots(n)` scratch pool).
+        let no_gravity = gen_rng.next_max(2) == 0;
+        if idx != DUST_SENTINEL {
+            let d = dust.slot_mut(idx);
+            if no_gravity {
+                d.no_gravity = true;
+                d.scale *= 1.2;
+            } else {
+                d.scale *= 0.5;
+            }
         }
     }
 }
@@ -290,12 +323,18 @@ pub fn paint_coat_effect_dust(
             new_color,
             1.0,
         );
-        let d = dust.slot_mut(idx);
-        if gen_rng.next_max(2) == 0 {
-            d.no_gravity = true;
-            d.scale *= 1.2;
-        } else {
-            d.scale *= 0.5;
+        // The genRand gate is a post-spawn write: the draw always runs,
+        // only the write skips a refused spawn (`slot_mut` has no
+        // sentinel on a `DustPool::with_slots(n)` scratch pool).
+        let no_gravity = gen_rng.next_max(2) == 0;
+        if idx != DUST_SENTINEL {
+            let d = dust.slot_mut(idx);
+            if no_gravity {
+                d.no_gravity = true;
+                d.scale *= 1.2;
+            } else {
+                d.scale *= 0.5;
+            }
         }
     }
 }
@@ -364,8 +403,8 @@ pub fn kill_wire_dust(
 
 /// Site 60287 — `WorldGen.PlaceTile`'s kind-22/140 dust arm
 /// (`WorldGen.cs:60283-60289`): inside the `!mute` block, after the
-/// placement sound switch, kinds 22 (Demonite Ore) and 140 (the
-/// inactive-stone variant) spawn THREE type-14 dusts at `(i*16, j*16)`,
+/// placement sound switch, kinds 22 (`TileID.Demonite`, the ore) and 140
+/// (`TileID.DemoniteBrick`) spawn THREE type-14 dusts at `(i*16, j*16)`,
 /// box 16×16, defaults. The caller gates on `!mute && (kind == 22 ||
 /// kind == 140)`; this is the dust half only (the sound switch is the
 /// audio lane's, `edit::place_tile_sound` already carries the table).
@@ -539,6 +578,34 @@ mod tests {
         for i in 0..10 {
             assert_eq!(pool2.slot(i).color, coating_color(1));
         }
+        // "A non-zero id draws nothing extra" (`WorldGen.cs:44530-44534`:
+        // the `oldColors[Main.rand.Next(...)]` pick is inside the
+        // `paintCoatId == 0` guard). Replay the fixed-id body — spawn
+        // internals on rng, gate on gen, NO pick — on mirror streams and
+        // compare the tails: a stray (or missing) pick would desync.
+        let mut mpool2 = DustPool::new();
+        let mut mrng2 = UnifiedRandom::new(31);
+        let mut mgen2 = UnifiedRandom::new(37);
+        for _ in 0..10 {
+            let idx = mpool2.new_dust(
+                &mut mrng2, &c, &w, Vec2::new(32.0, 32.0),
+                16, 16, 143, 0.0, 0.0, 50, coating_color(1), 1.0,
+            );
+            let d = mpool2.slot_mut(idx);
+            if mgen2.next_max(2) == 0 {
+                d.no_gravity = true;
+                d.scale *= 1.2;
+            } else {
+                d.scale *= 0.5;
+            }
+        }
+        for i in 0..10 {
+            assert_eq!(pool2.slot(i).scale, mpool2.slot(i).scale);
+            assert_eq!(pool2.slot(i).no_gravity, mpool2.slot(i).no_gravity);
+            assert_eq!(pool2.slot(i).position, mpool2.slot(i).position);
+        }
+        streams_agree(&mut rng2, &mut mrng2);
+        streams_agree(&mut gen2, &mut mgen2);
     }
 
     /// W4-d54 (research/66 §3 — neither lane had one) — the color-30
@@ -623,6 +690,12 @@ mod tests {
     /// (RandomVector2 + NextFloat + internals + Circular + Next(2)),
     /// gore args (RandomVector2 + Next(3)). Records and both stream
     /// tails must match.
+    ///
+    /// ARG-ONLY: the `Gore.NewGoreDirect` body (two more Main.rand rolls
+    /// per row, `Gore.cs:1401-1402`) and the gore spawn are not part of
+    /// this dust-half body, so this census pins the DUST record only — a
+    /// caller that omits the gore emitter is not caught here (the live
+    /// path + gore pool is tr-app's, see the fn doc).
     #[test]
     fn w4_g14_ash_shake_full_draw_census() {
         let w = world();
@@ -685,7 +758,9 @@ mod tests {
 
     /// W4-g14 — the hitTree variant swaps the counts (10/16), skips the
     /// gore draws entirely and lifts the smoke by -1 instead of -2;
-    /// the gate rows still short-circuit identically.
+    /// the gate rows still short-circuit identically. Every dust field
+    /// the census compares (type/position/velocity/noGravity/scale) is
+    /// checked here too — the counts and the -1 lift cannot hide.
     #[test]
     fn w4_g14_ash_shake_hit_tree_counts_and_no_gore() {
         let w = world();
@@ -738,7 +813,11 @@ mod tests {
         }
         assert_eq!(active(&pool).len(), spawned);
         for i in 0..spawned {
+            assert_eq!(pool.slot(i).dust_type, mpool.slot(i).dust_type);
+            assert_eq!(pool.slot(i).position, mpool.slot(i).position);
             assert_eq!(pool.slot(i).velocity, mpool.slot(i).velocity);
+            assert_eq!(pool.slot(i).no_gravity, mpool.slot(i).no_gravity);
+            assert_eq!(pool.slot(i).scale, mpool.slot(i).scale);
         }
         streams_agree(&mut rng, &mut m);
     }

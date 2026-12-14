@@ -38,11 +38,16 @@ use crate::ui::{text, tooltip, UiPulse};
 /// (`Main.MouseScreen + Main.screenPosition` under the world zoom); the
 /// `Rectangle` is built with `(int)vector.X`/`(int)vector.Y`, so both
 /// coordinates are truncated here.
+///
+/// `MouseScreen` is itself already integer: `SetZoom_MouseInWorld` builds
+/// `screen/2 + (origMouse - screen/2) / zoom` and truncates it before the
+/// `screenPosition` sum (`PlayerInput.cs:2563-2573`), so the zoom-space
+/// offset truncates FIRST and the camera sum truncates again
+/// (`a11-whov-01-3`).
 pub fn mouse_world_point(mouse: Vec2, camera: Vec2, zoom: f32, screen: Vec2) -> Vec2 {
-    Vec2::new(
-        ((mouse.x - screen.x * 0.5) / zoom + camera.x) as i32 as f32,
-        ((mouse.y - screen.y * 0.5) / zoom + camera.y) as i32 as f32,
-    )
+    let sx = ((mouse.x - screen.x * 0.5) / zoom) as i32 as f32;
+    let sy = ((mouse.y - screen.y * 0.5) / zoom) as i32 as f32;
+    Vec2::new((sx + camera.x) as i32 as f32, (sy + camera.y) as i32 as f32)
 }
 
 /// `Item.GetDrawHitbox(type, null).Size()` (`Item.cs:49595-49631`): the hover
@@ -78,15 +83,35 @@ pub fn drop_hover_rect(drop: &ItemDrop, lookups: &assets::Lookups) -> [f32; 4] {
     ]
 }
 
+/// The expert rarity's `-12` (`Main.cs:44037-44041`): its colour is the
+/// animated `Main.DiscoR/G/B` (`:20542-20545`), which only the draw pass can
+/// read. [`drop_hover_text`] hands this sentinel back — no channel of a real
+/// colour is negative — and [`draw_hover_text`] substitutes `UiPulse::disco`
+/// for it.
+pub const DISCO_RARE_COLOR: [f32; 4] = [-12.0, -12.0, -12.0, -12.0];
+
 /// `Main.cs:42898-42907`: the hover text — `inner.AffixName()` plus
-/// `" (stack)"` above one, and the rare colour (`expert` → −12's disco is
-/// unmodelled; the port is single-difficulty normal, so `inner.rare`).
+/// `" (stack)"` above one, and the rare colour. The expert override is
+/// `rare = inner.rare; if (inner.expert) rare = -12;` (`:44037-44041`); -12
+/// is the animated `Main.DiscoR/G/B` (`:20542-20545`), so it comes back as
+/// [`DISCO_RARE_COLOR`] for the draw pass to resolve.
 pub fn drop_hover_text(drop: &ItemDrop) -> (String, [f32; 4]) {
     let mut name = crate::lang::prefixed_item_name(drop.kind, drop.prefix);
     if drop.count > 1 {
         name = format!("{name} ({})", drop.count);
     }
-    (name, tooltip::item_name_color(crate::registry::rare(drop.kind)))
+    // `rare = inner.rare; if (inner.expert) rare = -12;` (`:44037-44041`).
+    let rare = if crate::registry::expert(drop.kind) {
+        -12
+    } else {
+        crate::registry::rare(drop.kind)
+    };
+    let color = if rare == -12 {
+        DISCO_RARE_COLOR
+    } else {
+        tooltip::item_name_color(rare)
+    };
+    (name, color)
 }
 
 /// The first dropped item whose hover rect contains the world mouse point
@@ -109,13 +134,44 @@ pub fn hovered_drop<'a>(
 
 /// The NPC hover box (`Main.cs:43003`): the frame rect bottom-centred on
 /// `nPC.Bottom` — `(int)Bottom.X - frame.Width/2, (int)Bottom.Y -
-/// frame.Height`. The port's frame stand-in is `Npc::size()` (the
-/// `bubble_npc` convention, `ui/npc_chat.rs`). The special boxes:
+/// frame.Height`, where `frame` is the sprite cell (`NPC.cs:17830`:
+/// `(0, 0, sheet.Width, sheet.Height / npcFrameCount)`, cf.
+/// `ui::bestiary::npc_frame_size`). This entry point keeps the `Npc::size()`
+/// hitbox stand-in (the `bubble_npc` convention, `ui/npc_chat.rs`);
+/// [`npc_hover_rect_with_lookups`] is the sprite-cell form the live
+/// `ui::draw_hud` caller uses (`ui/mod.rs:2670`). The special boxes:
 /// types 87-92 (the Scutlix/saucer family) a 64x64 centred box
 /// (`:43004-43007`), 677 a 20x20 (`:43008-43011`), 695/696 a 60x40
 /// bottom-offset box (`:43012-43015`) — none of those kinds ship, so the
-/// arms ride the net id for when they do.
+/// arms ride the net id for when they do. Their centres are `nPC.Center` /
+/// `nPC.Bottom`, i.e. the HITBOX, never the frame.
 pub fn npc_hover_rect(n: &Npc) -> [f32; 4] {
+    npc_hover_box(n, n.size())
+}
+
+/// The lookups-carrying frame form of [`npc_hover_rect`]: the default arm
+/// takes the loaded sheet's cell `(sheet.Width, sheet.Height /
+/// npcFrameCount)` (`NPC.cs:17830`) and falls back to the SetDefaults
+/// hitbox while the sheet is absent.
+pub fn npc_hover_rect_with_lookups(n: &Npc, lookups: &assets::Lookups) -> [f32; 4] {
+    npc_hover_box(n, npc_sprite_cell(n, lookups).unwrap_or_else(|| n.size()))
+}
+
+/// The NPC sprite cell (`NPC.cs:17830`): the loaded sheet's width and its
+/// row height (`TextureAssets.Npc[type].Height() / Main.npcFrameCount[type]`,
+/// the same integer division `ui::bestiary::npc_frame_size` performs).
+/// `None` while the sheet is not loaded (the hitbox fallback).
+fn npc_sprite_cell(n: &Npc, lookups: &assets::Lookups) -> Option<(f32, f32)> {
+    let id = n.kind.net_id() as u16;
+    let slot = lookups.bestiary_sheet_index(id)?;
+    let sheet = lookups.bestiary_npc_sheets.get(slot)?.as_ref()?;
+    let rows = crate::render::entities::npc_rows(id).max(1);
+    Some((sheet.width as f32, (sheet.height / rows) as f32))
+}
+
+fn npc_hover_box(n: &Npc, cell: (f32, f32)) -> [f32; 4] {
+    // `nPC.Center` / `nPC.Bottom` are the HITBOX width/height (the frame
+    // only sizes the returned rect's default arm).
     let (w, h) = n.size();
     let id = n.kind.net_id();
     if (87..=92).contains(&id) {
@@ -147,11 +203,15 @@ pub fn npc_hover_rect(n: &Npc) -> [f32; 4] {
             40.0,
         ];
     }
+    let (cw, ch) = cell;
+    // `(int)nPC.Bottom.X - nPC.frame.Width / 2` and `(int)nPC.Bottom.Y -
+    // nPC.frame.Height` (`:43003`) — Bottom from the hitbox, the frame
+    // terms from the sprite cell.
     [
-        (n.x + w * 0.5) as i32 as f32 - (w as i32 / 2) as f32,
-        (n.y + h) as i32 as f32 - h,
-        w,
-        h,
+        (n.x + w * 0.5) as i32 as f32 - (cw as i32 / 2) as f32,
+        (n.y + h) as i32 as f32 - ch,
+        cw,
+        ch,
     ]
 }
 
@@ -175,6 +235,25 @@ fn npc_hover_excluded(n: &Npc) -> bool {
 /// that passes the exclusion gate. The `netOffset` shift (`:43002`)
 /// rides `offset_clone` like the health-bar pass.
 pub fn hovered_npc(npcs: &[Npc], mouse_world: Vec2) -> Option<usize> {
+    hovered_npc_in(npcs, mouse_world, None)
+}
+
+/// The lookups-carrying form of [`hovered_npc`]: the hover box is the
+/// sprite cell (`NPC.cs:17830`), not the SetDefaults hitbox — the
+/// `ui::draw_hud` caller (`ui/mod.rs:2670`) passes the lookups.
+pub fn hovered_npc_with_lookups(
+    npcs: &[Npc],
+    mouse_world: Vec2,
+    lookups: &assets::Lookups,
+) -> Option<usize> {
+    hovered_npc_in(npcs, mouse_world, Some(lookups))
+}
+
+fn hovered_npc_in(
+    npcs: &[Npc],
+    mouse_world: Vec2,
+    lookups: Option<&assets::Lookups>,
+) -> Option<usize> {
     npcs.iter().position(|n| {
         if n.hp <= 0 || n.shimmer_transparency > 0.0 {
             return false; // `:42997` — active && !CurrentlyShimmerTransparent
@@ -183,7 +262,10 @@ pub fn hovered_npc(npcs: &[Npc], mouse_world: Vec2) -> Option<usize> {
             return false;
         }
         let owned = n.offset_clone();
-        let r = npc_hover_rect(&owned);
+        let r = match lookups {
+            Some(l) => npc_hover_rect_with_lookups(&owned, l),
+            None => npc_hover_rect(&owned),
+        };
         // `Rectangle.Intersects` (`:43016`) — the 1x1 mouse rect against
         // the frame box; the right/bottom edges are exclusive.
         mouse_world.x >= r[0]
@@ -228,6 +310,11 @@ pub fn mouse_text_pos(
     screen: Vec2,
     thick_mouse: bool,
 ) -> [f32; 2] {
+    // `Main.cs:20482-20483` reads `Main.mouseX/mouseY`, which
+    // `SetZoom_Scaled` already truncated to int (`PlayerInput.cs:2583-2584`)
+    // — so the cursor truncates BEFORE the +14/+6/+34 offsets
+    // (`a11-whov-01-5`).
+    let mouse = Vec2::new(mouse.x as i32 as f32, mouse.y as i32 as f32);
     let mut x = mouse.x + 14.0;
     let mut y = mouse.y + 14.0;
     if thick_mouse {
@@ -264,6 +351,18 @@ pub fn draw_hover_text(
     let w = text::hud_text_width(r, lookups, label, 1.0);
     let h = text::line_height(lookups);
     let [x, y] = mouse_text_pos(mouse, carrying, [w, h], screen, pulse.thick_mouse);
+    // `Main.cs:20542-20545`: the expert `-12` rarity paints `Main.DiscoR/G/B`
+    // (`UiPulse::disco`); it arrives as [`DISCO_RARE_COLOR`].
+    let color = if color == DISCO_RARE_COLOR {
+        [
+            pulse.disco[0] as f32 / 255.0,
+            pulse.disco[1] as f32 / 255.0,
+            pulse.disco[2] as f32 / 255.0,
+            1.0,
+        ]
+    } else {
+        color
+    };
     let t = pulse.text;
     let tint = [color[0] * t, color[1] * t, color[2] * t, t];
     for [dx, dy] in [[-2.0, 0.0], [2.0, 0.0], [0.0, -2.0], [0.0, 2.0]] {
@@ -294,6 +393,29 @@ mod tests {
         assert!(hovered_drop(&items, &lookups, Vec2::new(98.0, 210.0)).is_none());
     }
 
+    /// `Main.cs:44007-44008` + `PlayerInput.cs:2563-2573`: `MouseScreen` is
+    /// already an int (the zoom-space offset truncates toward zero), then
+    /// the `screenPosition` sum truncates again (`a11-whov-01-3`).
+    #[test]
+    fn g53_the_world_mouse_point_truncates_twice() {
+        let screen = Vec2::new(1600.0, 900.0);
+        let camera = Vec2::new(16000.0, 4000.0);
+        // offset = (100.7 - 800) / 1.5 = -466.2 -> -466 (MouseScreen);
+        // -466 + 16000 = 15534 (a single truncation of the sum would give
+        // 15533.8 -> 15533). Y: (100.7 - 450) / 1.5 = -232.867 -> -232.
+        assert_eq!(
+            mouse_world_point(Vec2::new(100.7, 100.7), camera, 1.5, screen),
+            Vec2::new(15534.0, 3768.0)
+        );
+        // An integer cursor still keeps the intermediate truncation:
+        // (100 - 800) / 1.5 = -466.667 -> -466; (100 - 450) / 1.5 =
+        // -233.333 -> -233.
+        assert_eq!(
+            mouse_world_point(Vec2::new(100.0, 100.0), camera, 1.5, screen),
+            Vec2::new(15534.0, 3767.0)
+        );
+    }
+
     /// `Main.cs:42898-42902`: `AffixName + " (stack)"` above one, the rare
     /// colour (`:42903`).
     #[test]
@@ -311,6 +433,12 @@ mod tests {
         let (name, _) = drop_hover_text(&prefixed);
         assert!(name.ends_with("Iron Broadsword"), "{name}");
         assert_ne!(name, "Iron Broadsword", "the affix prefixes the name");
+        // `Main.cs:44037-44041`: an expert drop overrides `rare` to -12, the
+        // animated disco colour (`:20542-20545`) — the sentinel the draw pass
+        // swaps for `UiPulse::disco` (1131 Gravity Globe, `rare: 8`,
+        // `expert: true`).
+        let expert = ItemDrop::new(1131, 1, 0, 0.0, 0.0, 0.0, 0.0, 0.0);
+        assert_eq!(drop_hover_text(&expert).1, DISCO_RARE_COLOR);
     }
 
     /// `Main.cs:43090-43099`: the NPC text is `GivenOrTypeName` plus the
@@ -345,6 +473,18 @@ mod tests {
         let (w, h) = n.size();
         let over = Vec2::new(n.x + w * 0.5, n.y + h * 0.5);
         assert_eq!(hovered_npc(&[n.clone()], over), Some(0));
+        // The lookups form falls back to the hitbox while the sheet is
+        // absent (`Lookups::default`) — a11-whov-01-4's in-file half; the
+        // real sheet cell is `(sheet.Width, sheet.Height / npcFrameCount)`.
+        let lookups = assets::Lookups::default();
+        assert_eq!(
+            npc_hover_rect_with_lookups(&n, &lookups),
+            npc_hover_rect(&n)
+        );
+        assert_eq!(
+            hovered_npc_with_lookups(&[n.clone()], over, &lookups),
+            Some(0)
+        );
         let mut dead = n.clone();
         dead.hp = 0;
         assert_eq!(hovered_npc(&[dead], over), None);
@@ -370,6 +510,12 @@ mod tests {
         assert_eq!(
             mouse_text_pos(Vec2::new(100.0, 100.0), false, [50.0, 20.0], screen, false),
             [114.0, 114.0]
+        );
+        // `SetZoom_Scaled` makes the cursor an int (`PlayerInput.cs:2583-2584`),
+        // so a fractional pointer truncates before the +14 (a11-whov-01-5).
+        assert_eq!(
+            mouse_text_pos(Vec2::new(100.9, 123.9), false, [50.0, 20.0], screen, false),
+            [114.0, 137.0]
         );
         // `Main.ThickMouse` (`:20203-20207`): +6/+6.
         assert_eq!(

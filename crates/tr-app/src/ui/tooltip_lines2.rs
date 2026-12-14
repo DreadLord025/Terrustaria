@@ -31,7 +31,7 @@ pub(crate) const PREFIX_POSITIVE: [f32; 4] = [120.0 / 255.0, 190.0 / 255.0, 120.
 
 /// The world/session gates the second half's rows read. Every flag is the
 /// C# static's port stand-in; the draw site fills them from the App.
-#[derive(Clone, Copy, Debug, Default)]
+#[derive(Clone, Copy, Debug)]
 pub struct TooltipWorld {
     /// `Main.expertMode` — the well-fed expert row (`Main.cs:21005`).
     pub expert_mode: bool,
@@ -75,6 +75,18 @@ impl TooltipWorld {
         master_color: 1.0,
         disco: [255, 0, 0],
     };
+}
+
+/// The context-free read IS the `Main.Initialize` stock — `masterColor = 1f`
+/// (`Main.cs:1334`), `DiscoR = 255` / `DiscoG = 0` / `DiscoB = 0`
+/// (`Main.cs:1042-1046`). A derived zero default would hand `..Default::default()`
+/// callers `master_color 0.0` / `disco [0, 0, 0]`, i.e. the master name black
+/// instead of the stock pulse (`tooltip::TooltipContext::default` already
+/// carries `STOCK`).
+impl Default for TooltipWorld {
+    fn default() -> Self {
+        Self::STOCK
+    }
 }
 
 /// The hovered INSTANCE's state beyond the kind defaults — the flags
@@ -125,226 +137,11 @@ impl<'a> Default for HoverFlags<'a> {
 
 /// `ItemSlot.canLoadoutShareAt` (`ItemSlot.cs:395-399`): contexts 8-12
 /// (the armour/vanity/accessory/dye columns) — the loadout-share arm of
-/// the tooltip head (`Main.cs:20638`).
+/// the tooltip head (`Main.cs:20638`). The table lives in
+/// `super::tooltip_sets` (the ONE home, research/128 §3); this seam keeps
+/// the first half's `tooltip_lines2::can_loadout_share_at` call path.
 pub fn can_loadout_share_at(context: i32) -> bool {
-    matches!(context, 8..=12)
-}
-
-/// `ItemID.Sets.UsesCursedByPlanteraTooltip` (`ItemID.cs:410`): the five
-/// biome keys + the Dungeon Desert Key 4714.
-fn uses_cursed_by_plantera_tooltip(kind: u16) -> bool {
-    matches!(kind, 1533 | 1534 | 1535 | 1536 | 1537 | 4714)
-}
-
-/// `ItemID.Sets.IsWireableStatue` (`ItemID.cs:1581`): the statues the
-/// Wireable row admits through the tile-105 exception (`Main.cs:20942`).
-fn is_wireable_statue(kind: u16) -> bool {
-    matches!(
-        kind,
-        441 | 449
-            | 466
-            | 471
-            | 3651
-            | 3652
-            | 3653
-            | 3654
-            | 3655
-            | 3656
-            | 3657
-            | 3658
-            | 3659
-            | 3660
-            | 3661
-            | 3662
-            | 3708
-            | 3709
-            | 3710
-            | 3711
-            | 3712
-            | 3713
-            | 3714
-            | 3715
-            | 3716
-            | 3717
-            | 3718
-            | 3719
-            | 3720
-            | 4397
-            | 4360
-            | 4342
-            | 4466
-            | 5317
-            | 5318
-            | 5319
-            | 440
-            | 443
-            | 444
-            | 445
-            | 446
-            | 452
-            | 454
-            | 459
-            | 463
-            | 464
-            | 478
-            | 473
-            | 2672
-            | 438
-            | 453
-            | 476
-            | 477
-            | 470
-            | 4355
-            | 4276
-    )
-}
-
-/// `ItemID.Sets.PlaceTileOnAltUse` (`ItemID.cs:412`): the torches/glowsticks
-/// and placeable-on-alt-use family the "Places…" row admits without
-/// `consumable` (`Main.cs:20921`).
-fn place_tile_on_alt_use(kind: u16) -> bool {
-    matches!(
-        kind,
-        4367 | 4368
-            | 4369
-            | 4370
-            | 4371
-            | 4379
-            | 4610
-            | 4611
-            | 4612
-            | 4613
-            | 4648
-            | 4649
-            | 4650
-            | 4651
-            | 4669
-            | 4670
-            | 4671
-            | 4674
-            | 4675
-            | 4676
-            | 4677
-            | 4681
-            | 4683
-            | 4684
-            | 261
-            | 1338
-            | 1992
-            | 1994
-            | 1995
-            | 1996
-            | 1997
-            | 1998
-            | 1999
-            | 2000
-            | 2001
-            | 2002
-            | 2003
-            | 2004
-            | 2006
-            | 2007
-            | 2015
-            | 2016
-            | 2017
-            | 2018
-            | 2019
-            | 2121
-            | 2122
-            | 2123
-            | 2156
-            | 2157
-            | 2205
-            | 2673
-            | 2740
-            | 2889
-            | 2890
-            | 2891
-            | 2892
-            | 2893
-            | 2894
-            | 2895
-            | 3191
-            | 3192
-            | 3193
-            | 3194
-            | 3563
-            | 3564
-            | 4068
-            | 4069
-            | 4070
-            | 4274
-            | 4334
-            | 4335
-            | 4336
-            | 4337
-            | 4338
-            | 4339
-            | 4340
-            | 4359
-            | 4361
-            | 4362
-            | 4363
-            | 4373
-            | 4374
-            | 4375
-            | 4395
-            | 4418
-            | 4419
-            | 4464
-            | 4465
-            | 4480
-            | 4482
-            | 4831
-            | 4832
-            | 4833
-            | 4834
-            | 4835
-            | 4836
-            | 4837
-            | 4838
-            | 4839
-            | 4840
-            | 4841
-            | 4842
-            | 4843
-            | 4844
-            | 4845
-            | 4847
-            | 4849
-            | 4961
-            | 5132
-            | 5212
-            | 5300
-            | 5311
-            | 5312
-            | 5313
-            | 5350
-            | 5511
-    )
-}
-
-/// `BuffID.Sets.IsWellFed` (`BuffID.cs:43`): the three fed tiers.
-fn is_well_fed(buff_type: i32) -> bool {
-    matches!(buff_type, 26 | 206 | 207)
-}
-
-/// The eleven yoyo kinds whose tooltip carries the OneDropLogo row
-/// (`Main.cs:21016`).
-fn is_yoyo_logo_kind(kind: u16) -> bool {
-    matches!(
-        kind,
-        3262 | 3282 | 3283 | 3284 | 3285 | 3286 | 3316 | 3315 | 3317 | 3291 | 3389
-    )
-}
-
-/// The twelve DD2 crystal-gear kinds the Etherian-Mana warning gates
-/// (`Main.cs:21000`).
-fn is_dd2_crystal_gear(kind: u16) -> bool {
-    matches!(
-        kind,
-        3818 | 3819 | 3820 | 3824 | 3825 | 3826 | 3829 | 3830 | 3831 | 3832 | 3833 | 3834
-    )
+    super::tooltip_sets::can_loadout_share_at(context)
 }
 
 /// `Item.GetVisualCritChance` (`Item.cs:637-645`): the crit row's per-item
@@ -413,23 +210,6 @@ pub fn tooltip_name_color(rare: i32, expert: bool, diff: u8, world: &TooltipWorl
     }
 }
 
-/// `Main.DoUpdate_AnimateCursorColors`' master-colour half
-/// (`Main.cs:18225-18235`): ±0.05 per tick with the direction flip at the
-/// [0, 1] bounds. Returns the new `(masterColor, masterColorDir)`.
-pub fn advance_master_color(color: f32, dir: i32) -> (f32, i32) {
-    let mut color = color + dir as f32 * 0.05;
-    let mut dir = dir;
-    if color > 1.0 {
-        color = 1.0;
-        dir = -1;
-    }
-    if color < 0.0 {
-        color = 0.0;
-        dir = 1;
-    }
-    (color, dir)
-}
-
 /// The gate repairs + the second half's rows, in the C#'s emission order.
 /// The FIRST half (`tooltip.rs::item_tooltip_lines`) owns the hover name
 /// through the material row; this appends everything after
@@ -462,15 +242,12 @@ pub fn append_second_half(
 ) -> Option<usize> {
     let white = [1.0, 1.0, 1.0, 1.0];
     // `:20942-20946` — the Wireable row: a placed trigger/mechanism tile,
-    // with the tile-105 statue exception riding IsWireableStatue. NOTE the
-    // C#'s single `&` — both sides always evaluate (no short-circuit); the
-    // port's `&&` is value-identical here (both operands are pure).
-    if let Some(tile) = d.tile {
-        let wiring = tr_core::tiledata::SET_IS_A_TRIGGER.has(tile)
-            || tr_core::tiledata::SET_IS_A_MECHANISM.has(tile);
-        if wiring && (tile != 105 || is_wireable_statue(kind)) {
-            lines.push((crate::lang::common_item_tooltip("Wireable"), white));
-        }
+    // with the tile-105 statue exception. Both the tile bitsets and the
+    // statue carve-out live in `tooltip_sets` (the ONE home, `a12-s12-4`);
+    // NOTE the C#'s single `&` — both sides always evaluate, which is
+    // value-identical to `wireable`'s pure `&&`/`||`.
+    if super::tooltip_sets::wireable(kind, d.tile) {
+        lines.push((crate::lang::common_item_tooltip("Wireable"), white));
     }
     // `:20947-20951` — the chest / piggy-bank-family Container row.
     if matches!(d.tile, Some(21) | Some(467)) {
@@ -486,7 +263,10 @@ pub fn append_second_half(
     // (`Item.RebuildTooltip`, `Item.cs:1203-1209`, `Lang.cs:193-196`).
     if let Some(text) = crate::lang::item_tooltip_text(kind) {
         for (i, line) in text.split('\n').enumerate() {
-            if i == 0 && uses_cursed_by_plantera_tooltip(kind) && !world.downed_plant_boss {
+            if i == 0
+                && super::tooltip_sets::uses_cursed_by_plantera_tooltip(kind)
+                && !world.downed_plant_boss
+            {
                 lines.push((crate::lang::tip(59), white));
             } else {
                 lines.push((line.to_string(), white));
@@ -524,11 +304,11 @@ pub fn append_second_half(
         ));
     }
     // `:21000-21004` — the crystal gear's Etherian-Mana warning.
-    if is_dd2_crystal_gear(kind) && !world.downed_dd2_any {
+    if super::tooltip_sets::dd2_needs_etherian_mana(kind) && !world.downed_dd2_any {
         lines.push((crate::lang::misc(104), white));
     }
     // `:21005-21009` — the well-fed expert row.
-    if d.buff_type > 0 && is_well_fed(d.buff_type) && world.expert_mode {
+    if d.buff_type > 0 && super::tooltip_sets::is_well_fed(d.buff_type) && world.expert_mode {
         lines.push((crate::lang::misc(40), white));
     }
     // `:21010-21015` — the buff duration row: under an hour of ticks the
@@ -551,7 +331,7 @@ pub fn append_second_half(
     // `:21016-21021` — the yoyo logo's " " placeholder row; the draw pass
     // paints the OneDropLogo over it (`:20408-20439`, deferred).
     let mut yoyo_logo = None;
-    if is_yoyo_logo_kind(kind) {
+    if super::tooltip_sets::yoyo_logo(kind) {
         yoyo_logo = Some(lines.len());
         lines.push((" ".to_string(), white));
     }
@@ -563,13 +343,14 @@ pub fn append_second_half(
     // skips the clamp for rare ≤ −11 (`Item.cs:603`), so a prefix on a
     // master item shifts −13 by ±1/±2 and the row then drops — the
     // instance compare keeps that quirk.
-    let instance_rare = hover_stats(d, prefix).rare;
+    let stats = hover_stats(d, prefix);
+    let instance_rare = stats.rare;
     if instance_rare == -13 {
         lines.push((crate::lang::game_ui("Master"), white));
     }
     // `:21032-21266` — the prefix comparison rows.
     if prefix > 0 {
-        append_prefix_rows(kind, d, prefix, old_kb, lines);
+        append_prefix_rows(kind, d, prefix, old_kb, stats, lines);
     }
     // `:21267-21311` — the armor set-bonus row (the wave-D table). The
     // unworn arm reads no player (`array[0].GetTooltipForSinglePiece`);
@@ -654,15 +435,19 @@ pub fn append_second_half(
 /// block (`:21152-21265`). `old_kb` arrives captured by the FIRST half at
 /// `:20333` — the caller-seam discipline (research/128 §5-e16.3): the
 /// prefix application runs over the caller's row, so a witness-overridden
-/// knockback reaches BOTH the delta row and the word tier.
+/// knockback reaches BOTH the delta row and the word tier. `stats` is the
+/// instance's prefixed row, computed ONCE by `append_second_half` — the C#'s
+/// `item` IS the hovered instance, so the Master row and this block read the
+/// same values (`Main.cs:21439-21445`); recomputing here would duplicate the
+/// `prefixed_stats_of` pass per hovered prefixed item per frame.
 fn append_prefix_rows(
     kind: u16,
     d: &ItemDef,
     prefix: u16,
     old_kb: f32,
+    stats: crate::prefix::PrefixedStats,
     lines: &mut Vec<(String, [f32; 4])>,
 ) {
-    let stats = hover_stats(d, prefix);
     // `Main.tooltipPrefixComparisonItem` — a fresh SetDefaults item of the
     // same type (`:21034-21039`); the port's registry row IS that item.
     let round_pct = |delta: f64, base: f64| -> f64 {
@@ -891,11 +676,11 @@ pub fn restores_life_row(kind: u16, heal_life: i32) -> String {
 /// `PlaceTileOnAltUse[type] || consumable`. The ammo row excludes
 /// `notAmmo`, the consumable row excludes the extractinator-only family.
 fn places(d: &ItemDef, kind: u16) -> bool {
-    d.wall.map_or(false, |w| w > 0) || d.tile.is_some() || kind == 849
+    d.wall.is_some_and(|w| w > 0) || d.tile.is_some() || kind == 849
 }
 
 pub fn place_row_active(d: &ItemDef, kind: u16) -> bool {
-    places(d, kind) && (place_tile_on_alt_use(kind) || d.consumable)
+    places(d, kind) && (super::tooltip_sets::place_tile_on_alt_use(kind) || d.consumable)
 }
 
 pub fn ammo_row_active(d: &ItemDef, kind: u16) -> bool {
@@ -1225,9 +1010,6 @@ mod w4_f28_tests {
         // The master pulse: (255, (byte)(masterColor * 200), 0).
         let c = tooltip_name_color(-13, false, 0, &TooltipWorld { master_color: 0.5, ..TooltipWorld::STOCK });
         assert_eq!(c, [1.0, 100.0 / 255.0, 0.0, 1.0]);
-        // The animator: 1f + 0.05 clamps to 1 and flips the direction.
-        assert_eq!(advance_master_color(1.0, 1), (1.0, -1));
-        assert_eq!(advance_master_color(0.0, -1), (0.0, 1));
     }
 
     /// W4-f28 — the favourite + social + tile-wand rows

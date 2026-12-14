@@ -45,8 +45,11 @@
 //! (use `TR_NOCACHE=1` or a moving camera for a per-frame A/B).
 //!
 //! Recorded deviations (docs/ANALYSIS.md "The TR_TILEPASS shadow attach"):
-//! * `martianLight`/`masterColor` have no port globals — fed 0.0 (the
-//!   `resources.rs:499` convention); `devLightTilesCheat` false.
+//! * `martianLight` is the LIVE `draw_tiles` argument and `allow_emit_effects`
+//!   the stepper-derived `!DrawnThisUpdate` gate — both threaded through
+//!   `ShadowInputs` (a16-ta1-1). `masterColor` (`App.master_color`) is threaded
+//!   the same way and feeds `post_draw_pass`'s object-preview plan;
+//!   `devLightTilesCheat` false.
 //! * `cache_tree_point` (`:992`) needs the `GetTileDrawData`-corrected
 //!   frames the fused loop owns — the shadow's Tree bucket stays empty
 //!   (the Trees drain walks 0 points); the pixel merge feeds it.
@@ -54,8 +57,6 @@
 //!   `tile_draw_gate` (not on this branch); the fused pass keeps its
 //!   greedy merge until the family merge (§2.2: gate = d56, coalescer
 //!   = g29).
-//! * `allow_emit_effects` fed true (the `FocusHelper` stepper flag is
-//!   not threaded into `draw_tiles`); the shadow emits nothing anyway.
 //! * The section-framing flags feed false (the framing family's seam).
 
 use crate::render::special_points::{
@@ -74,10 +75,11 @@ use tr_core::lighting::LightMap;
 use tr_core::wind::Wind;
 use tr_core::{UnifiedRandom, World};
 
-/// The frame inputs the shadow reads from `draw_tiles`' locals — the
-/// camera trio becomes `Main.Camera.ScaledPosition/ScaledSize` (the
-/// fused pass's `min`/`max-min`), the counters are the same values the
-/// inline grass/vine/sunflower draws consume.
+/// The frame inputs the shadow reads from `draw_tiles`' locals — `camera` is
+/// the view centre, so `ScaledPosition/ScaledSize` are `camera ∓ screen/zoom`
+/// (the fused pass's `min`/`max-min`) while `Main.screenPosition` /
+/// `Camera.UnscaledPosition` is `camera - screen * 0.5`; the counters are the
+/// same values the inline grass/vine/sunflower draws consume.
 pub(crate) struct ShadowInputs {
     pub camera: glam::Vec2,
     pub zoom: f32,
@@ -95,6 +97,16 @@ pub(crate) struct ShadowInputs {
     /// (a SEPARATE stream; `leaf_rng` is never passed here).
     pub sparkle_seed: u64,
     pub disco: [u8; 3],
+    /// `Main.martianLight` (`Main.cs:1231`) — the live bounce the fused pass
+    /// already receives (`LightParams`-adjacent `draw_tiles` argument).
+    pub martian_light: f32,
+    /// `TileDrawing._isActiveAndNotPaused` = `!WorldUpdateStepper.
+    /// DrawnThisUpdate` (`TileDrawing.cs:474`, `FocusHelper.cs:27`).
+    pub allow_emit_effects: bool,
+    /// `Main.masterColor` — the live master-rarity pulse (`App.master_color`).
+    /// Threaded from the caller; `0.0` only when the shadow is run from a
+    /// context without it.
+    pub master_color: f32,
 }
 
 /// The shadow's seam impl: real binds for the pure halves, counters for
@@ -201,25 +213,40 @@ impl<'a> ShadowSeams<'a> {
         }
     }
 
-    /// The `DrawLayerInputs` for one layer — the camera trio maps to
-    /// the fused pass's own `min`/`max` (world pixels, zoom applied).
+    /// The `DrawLayerInputs` for one layer — the scaled pair maps to the
+    /// fused pass's own `min`/`max` (world pixels, zoom applied); the
+    /// unscaled pair is `Main.screenPosition` (= `Camera.UnscaledPosition`,
+    /// `Camera.cs:8`): the view centre minus `UnscaledSize * 0.5`
+    /// (`Main.cs:64280`), with NO zoom division.
     fn layer_inputs(&self, solid_layer: bool) -> DrawLayerInputs {
         let half = self.inputs.screen * 0.5 / self.inputs.zoom;
         let min = self.inputs.camera - half;
+        let unscaled_min = self.inputs.camera - self.inputs.screen * 0.5;
         DrawLayerInputs {
             solid_layer,
             into_render_targets: false,
             gfx_quality: self.inputs.gfx_quality,
             dev_light_tiles_cheat: false,
-            martian_light: 0.0,
-            draw_to_screen: true,
+            // `Main.martianLight` (`TileDrawing.cs:498-499`): the live value
+            // the fused pass reads, threaded through `ShadowInputs`.
+            martian_light: self.inputs.martian_light,
+            // TileDrawing.cs:501 `GetScreenDrawArea(!Main.drawToScreen, ...)`;
+            // the in-world render-target path has `drawToScreen == false`
+            // (`Main.cs:63438-63442`), so the 192 px offscreen pad applies.
+            draw_to_screen: false,
             off_screen_range: 192,
             scaled_position: [min.x, min.y],
             scaled_size: [half.x * 2.0, half.y * 2.0],
-            screen_position: [min.x, min.y],
-            unscaled_position: [min.x, min.y],
+            screen_position: [unscaled_min.x, unscaled_min.y],
+            unscaled_position: [unscaled_min.x, unscaled_min.y],
+            // `Main.shimmerAlpha` (`DrawBlackHelper.cs:32`): the shadow's
+            // `ShadowInputs` carries no scene ramp yet (the pixel-binding
+            // merge threads `SceneState::shimmer_alpha`); the shadow buffers
+            // no dark cells, so feeding 0 keeps the gate inert here while the
+            // live fused pass already emits through `emit_dark_run`'s own gate.
+            shimmer_alpha: 0.0,
             water_style_override: -1,
-            allow_emit_effects: true,
+            allow_emit_effects: self.inputs.allow_emit_effects,
             sway_enabled: self.wind.sway_enabled,
             any_unfinished_sections: false,
             any_need_refresh: false,
@@ -369,8 +396,9 @@ impl TilePassSeams for ShadowSeams<'_> {
             &mut self.ported,
             crate::env::show_invisible(),
             self.inputs.disco,
-            // `Main.masterColor` — no port global (resources.rs:499).
-            0.0,
+            // `Main.masterColor` — the live `App.master_color` the caller
+            // threads through `ShadowInputs` (a16-ta1-1).
+            self.inputs.master_color,
             self.inputs.sparkle_seed,
             self.inputs.anim_time % 3600.0,
             &self.reg.buckets,
@@ -465,6 +493,9 @@ mod tests {
             anim_time: 10.0,
             sparkle_seed: 42,
             disco: [255, 255, 255],
+            martian_light: 0.0,
+            allow_emit_effects: true,
+            master_color: 0.0,
         }
     }
 
@@ -502,6 +533,30 @@ mod tests {
         assert_eq!(s.martian_glow, [100, 100, 100, 0]);
         // The black helper stays empty until d56's gate feeds it.
         assert!(s.strips.is_empty());
+    }
+
+    /// `layer_inputs` camera mapping (`Camera.cs:8`/`:12`): the scaled pair
+    /// is the zoomed view rect, the unscaled pair is `Main.screenPosition`
+    /// (centre - `UnscaledSize * 0.5`, `Main.cs:64280`, no zoom), and the
+    /// pass rides the in-world `drawToScreen == false` arm (the 192 px pad).
+    #[test]
+    fn w4_g31_attach_layer_inputs_split_scaled_and_unscaled_camera() {
+        let w = world(128, 128);
+        let wind = Wind::new(7);
+        let light = LightMap::default();
+        let mut inp = inputs();
+        inp.zoom = 2.0;
+        let seams = ShadowSeams::new(&w, &wind, &light, &inp);
+        let li = seams.layer_inputs(true);
+        // Unscaled: centre - screen * 0.5, no /zoom.
+        assert_eq!(li.unscaled_position, [320.0, 320.0]);
+        assert_eq!(li.screen_position, li.unscaled_position);
+        // Scaled: centre - screen / (2 * zoom).
+        assert_eq!(li.scaled_position, [400.0, 400.0]);
+        assert_eq!(li.scaled_size, [160.0, 160.0]);
+        // TileDrawing.cs:501 + Main.cs:63438-63442.
+        assert!(!li.draw_to_screen);
+        assert_eq!(li.off_screen_range, 192);
     }
 
     /// The registry + drain binds: a vine cell crawled into bucket 4

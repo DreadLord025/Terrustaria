@@ -162,6 +162,9 @@ pub(crate) fn update_items(app: &mut App, dt: f32) {
         .map(|n| n.min(14) as i32)
         .unwrap_or_else(|| app.water_style() as i32);
     let dust_ctx = app.spawn_ctx();
+    // `Main.netMode` for the event-site sends (`HealEffect`'s `35` is a
+    // client send, `Player.cs:4514-4517`); read before the field borrows.
+    let net_mode = u8::from(app.is_client());
     let world = &app.world;
     let player = &mut app.player;
     let items = &mut app.items;
@@ -346,6 +349,16 @@ pub(crate) fn update_items(app: &mut App, dt: f32) {
                     if let Some(p) = player.as_mut() {
                         p.heal(20);
                         if let Some(amount) = p.take_heal_effect() {
+                            // `HealEffect` (`Player.cs:4511-4518`): the text
+                            // AND the `35 PlayerHeal` client send
+                            // (`:4514-4516`, a14-g24-8 — the only Heal
+                            // producer in the port today).
+                            crate::app::net_player_sync::heal_effect(
+                                amount,
+                                true,
+                                net_mode,
+                                &mut app.net_player_outbox,
+                            );
                             let text = amount.to_string();
                             let size = match app.lookups.combat_text_font.as_ref() {
                                 Some(f) => [crate::ui::text::font_width(f, &text, 1.0), f.line_spacing],
@@ -973,26 +986,6 @@ pub(crate) fn update_items(app: &mut App, dt: f32) {
                     splash_water_style,
                 );
             }
-            // `MoveInWorld`'s entry/exit splash (`WorldItem.cs:881-1035`):
-            // the drop queued the edge; the burst drains HERE, inside the
-            // per-drop loop, BEFORE the despawn/visual halves below — the C#
-            // draws the dust + the case-19 play inside `MoveInWorld` (`:413`),
-            // ahead of `UpdateItem_VisualEffects` (`:436`), all on the
-            // `UpdateItems` stream (`Main.cs:18024`'s swap). The g67
-            // rain-splash contract: `DustPool::new_dust` + the post-writes.
-            // 347 §2.1 keep-one: e19's `ItemSplash`/`take_splash` form; the
-            // g15 `splash_edge` drain retired with its marker field.
-            if let Some(splash) = drop.take_splash() {
-                item_splash(
-                    &mut app.dust,
-                    &dust_ctx,
-                    world,
-                    water_style,
-                    audio,
-                    app.rngs.stream(crate::app::RngKey::UpdateItems),
-                    splash,
-                );
-            }
             // W4-g15 — `DespawnIfMeetingConditions` (`WorldItem.cs:423`,
             // `:639-679`): the fallen-star daytime burn / the 4143 expiry /
             // the 3822 DD2 despawn, AFTER MoveInWorld and BEFORE the visual
@@ -1368,82 +1361,6 @@ fn try_fill_bucket(
 /// active swap's stream, `Item.cs:49654-49727`) — shared by every pass, so
 /// each caller feeds its own; no field lookups here (the drop list comes in
 /// too, so the caller's stream borrow and the list stay disjoint).
-fn item_splash(
-    dust: &mut tr_core::particles::DustPool,
-    ctx: &tr_core::particles::SpawnCtx,
-    world: &tr_core::world::World,
-    water_style: i32,
-    audio: &mut crate::audio::Audio,
-    rng: &mut UnifiedRandom,
-    splash: crate::item::ItemSplash,
-) {
-    use tr_core::particles::Color;
-    // The dust anchor (`:892` etc.): `position.X - 6f`,
-    // `position.Y + height/2 - 8f`; the water exit arm (`:1011`) has no `- 8`.
-    let size = crate::item::SIZE;
-    let water_exit = !splash.lava && !splash.shimmer && !splash.honey && splash.exit;
-    let y_off = if water_exit { size / 2.0 } else { size / 2.0 - 8.0 };
-    let anchor = Vec2::new(splash.pos.x - 6.0, splash.pos.y + y_off);
-    let (w, h) = (size as i32 + 12, 24);
-    // The family: (dust type, count, style). `Dust.dustWater()` reads the
-    // camera's water style (`Main.waterStyle`, the g67 seam).
-    let (ty, n, style) = if splash.lava {
-        (35, 5, 1) // `:944-953`/`:1023-1032`
-    } else if splash.shimmer {
-        (308, 10, if splash.exit { 5 } else { 4 }) // `:890-913`/`:969-992`
-    } else if splash.honey {
-        (152, 5, 1) // `:917-926`/`:996-1005`
-    } else {
-        (tr_core::particles::dust_water(water_style), 10, 1) // `:930-939`/`:1009-1018`
-    };
-    for _ in 0..n {
-        let idx = dust.new_dust(
-            rng, ctx, world, anchor, w, h, ty, 0.0, 0.0, 0, Color::default(), 1.0,
-        );
-        let d = dust.slot_mut(idx);
-        if ty == 35 {
-            // `:946-951` — vel.Y -= 1.5, vel.X *= 2.5, scale 1.3, alpha 100.
-            d.velocity.y -= 1.5;
-            d.velocity.x *= 2.5;
-            d.scale = 1.3;
-            d.alpha = 100;
-            d.no_gravity = true;
-        } else if ty == 308 {
-            // `:892-911` — vel.Y -= 4, vel.X *= 2.5, scale 0.8 (SET, not ×),
-            // noGravity, then the `Next(6)` four-colour switch.
-            d.velocity.y -= 4.0;
-            d.velocity.x *= 2.5;
-            d.scale = 0.8;
-            d.no_gravity = true;
-            d.color = match rng.next_max(6) {
-                0 => Color::new(255, 255, 210, 255),
-                1 => Color::new(190, 245, 255, 255),
-                2 => Color::new(255, 150, 255, 255),
-                _ => Color::new(190, 175, 255, 255),
-            };
-        } else if ty == 152 {
-            // `:919-924` — vel.Y-- (1.0), vel.X *= 2.5, scale 1.3, alpha 100.
-            d.velocity.y -= 1.0;
-            d.velocity.x *= 2.5;
-            d.scale = 1.3;
-            d.alpha = 100;
-            d.no_gravity = true;
-        } else {
-            // `:932-937` — vel.Y -= 4, vel.X *= 2.5, scale *= 0.8 (MULTIPLY),
-            // alpha 100, noGravity.
-            d.velocity.y -= 4.0;
-            d.velocity.x *= 2.5;
-            d.scale *= 0.8;
-            d.alpha = 100;
-            d.no_gravity = true;
-        }
-    }
-    // `:913`/`:926`/`:939`/`:953` — `SoundEngine.PlaySound(19, (int)x, (int)y
-    // [, style])`: the shimmer arms pass 4 (entry) / 5 (exit), the rest the
-    // default style 1. The play gates on attenuation BEFORE its pitch draw.
-    audio.play_splash_sound(style, splash.pos.x as i32 as f32, splash.pos.y as i32 as f32, rng);
-}
-
 pub(crate) fn spawn_item_drop(
     items: &mut Vec<ItemDrop>,
     rng: &mut UnifiedRandom,
@@ -1538,7 +1455,11 @@ fn pick_drop_slot_to_replace(items: &[ItemDrop]) -> usize {
 /// follows [`pick_drop_slot_to_replace`] — replacing IN PLACE (the C# writes
 /// `Main.item[num]` too), so every other drop keeps its `Vec` index, which is
 /// also the port's item id (`net_reserved` / `ItemOwner` keys).
-fn push_world_drop(items: &mut Vec<ItemDrop>, drop: ItemDrop) {
+///
+/// `pub(crate)`: the shimmer decraft/NPC-drain spawns (`shimmer.rs`'s
+/// `SpawnShimmeredItem` / `apply_decraft`) also route through this pool so
+/// their spawns never shift an index (`a20-s34-1`).
+pub(crate) fn push_world_drop(items: &mut Vec<ItemDrop>, drop: ItemDrop) {
     if items.len() < MAX_WORLD_DROPS {
         items.push(drop);
         return;
@@ -1624,7 +1545,7 @@ fn spawn_item_drop_at_with_prefix(
 /// closed-inventory cursor return (`Player.GetOrDropItem`,
 /// `Player.cs:7193-7199`) uses this with `base.Center`, `item2.prefix` and
 /// `ReserveForLocalPlayer` — no scratch prefix is rolled.
-fn spawn_item_drop_centre_prefix(
+pub(crate) fn spawn_item_drop_centre_prefix(
     items: &mut Vec<ItemDrop>,
     rng: &mut UnifiedRandom,
     kind: u16,
@@ -4430,6 +4351,16 @@ mod drop_witness_tests {
         p.y = 1900.0;
         p.vx = 0.0;
         p.facing = 1;
+        // `Player.cs:25428-25435`: the tick TAIL writes
+        // `releaseThrow = !controlThrow`, and `dropItemCheck`'s `:5142` gate
+        // reads the PREVIOUS tick's latch. `Player::spawn` leaves the C#
+        // bool's default (`false` — `Player.cs:1750` declares it with no
+        // initializer, and `Spawn` `:37882` does not touch it), so a fixture
+        // that presses the throw key without ever ticking must stand in for
+        // the tail that ran while the key was RELEASED — exactly the latch
+        // state a real first press sees (`controlThrow` false on the tick
+        // before the press).
+        p.release_throw = true;
         app.player = Some(p);
         app.inventory = std::array::from_fn(|_| EMPTY_SLOT);
         app

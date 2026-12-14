@@ -48,10 +48,12 @@ pub fn paint_wall(world: &mut World, x: i32, y: i32, color: u8) -> Option<u8> {
 /// `WorldGen.paintCoatTile` (`WorldGen.cs:44134-44180`): the Glow (1) /
 /// Echo (2) coating bits, the scraper clear (0). The 0/2 arms re-frame
 /// through `SquareTileFrame(x, y, resetFrame: false)` (`:44153`/:44168) —
-/// the port's `actuation_square_frame` (the wiring callers' seam); the
-/// object drops the support checks produce are discarded like the wiring
-/// callers' (the coating flip pops no furniture in practice — the tile
-/// stays active and solid).
+/// exactly nine `TileFrame` calls (`WorldGen.cs:81694-81705`), so the port
+/// uses [`super::actuation_square_frame_3x3_legacy`] (the 3×3 cascade tail,
+/// a18-ptx1-2; the radius-2 variant cleared paint on ring cells the C#
+/// never visits). The cascade's object drops are returned by the seam
+/// (a18-e4-1) but this paint caller has no drop sink (a18-ptx1-1: the app
+/// half owns item spawns).
 pub fn paint_coat_tile(world: &mut World, x: i32, y: i32, id: u8) -> bool {
     let Some(t) = world.tile(x, y) else {
         return false;
@@ -67,7 +69,7 @@ pub fn paint_coat_tile(world: &mut World, x: i32, y: i32, id: u8) -> bool {
             let i = world.index(x, y);
             world.tiles[i].flags &= !FLAG_FULLBRIGHT;
             world.set_invisible_block(x, y, false);
-            let _ = super::actuation_square_frame_legacy(world, x, y);
+            let _ = super::actuation_square_frame_3x3_legacy(world, x, y);
         }
         1 => {
             if t.fullbright_block() {
@@ -81,7 +83,7 @@ pub fn paint_coat_tile(world: &mut World, x: i32, y: i32, id: u8) -> bool {
                 return false;
             }
             world.set_invisible_block(x, y, true);
-            let _ = super::actuation_square_frame_legacy(world, x, y);
+            let _ = super::actuation_square_frame_3x3_legacy(world, x, y);
         }
         _ => return false,
     }
@@ -90,10 +92,12 @@ pub fn paint_coat_tile(world: &mut World, x: i32, y: i32, id: u8) -> bool {
 
 /// `WorldGen.paintCoatWall` (`WorldGen.cs:44182-44228`): the wall twin.
 /// The 0/2 arms' `SquareWallFrame(x, y, resetFrame: false)`
-/// (`:44201`/:44216) rides the port's `reframe_area` radius-1 reset-false
-/// superset (the `spread.rs:427` SquareWallFrame convention — the tile
-/// frames it also touches re-frame to their stored variants, a no-op on
-/// unchanged cells).
+/// (`:44201`/:44216) is the WALL-ONLY 3x3 walk (`:80198-80209` = nine
+/// `Framing.WallFrame` calls), so the port uses `reframe_walls_area`
+/// radius-1 reset-false (the `edit/wall.rs` convention): it frames no
+/// tiles and runs no `CheckTorch`, matching the C# — the old combined
+/// `reframe_area` re-framed the tiles and could pop a support-less torch
+/// from the square (MED a18-ptx1-1).
 pub fn paint_coat_wall(world: &mut World, x: i32, y: i32, id: u8) -> bool {
     let Some(t) = world.tile(x, y) else {
         return false;
@@ -108,7 +112,7 @@ pub fn paint_coat_wall(world: &mut World, x: i32, y: i32, id: u8) -> bool {
             }
             world.set_fullbright_wall(x, y, false);
             world.set_invisible_wall(x, y, false);
-            crate::framing::reframe_area(world, x, y, 1, false);
+            crate::framing::reframe_walls_area(world, x, y, 1, false);
         }
         1 => {
             if world.fullbright_wall(x, y) {
@@ -121,7 +125,7 @@ pub fn paint_coat_wall(world: &mut World, x: i32, y: i32, id: u8) -> bool {
                 return false;
             }
             world.set_invisible_wall(x, y, true);
-            crate::framing::reframe_area(world, x, y, 1, false);
+            crate::framing::reframe_walls_area(world, x, y, 1, false);
         }
         _ => return false,
     }
@@ -157,6 +161,9 @@ mod tests {
         let i = w.index(10, 19);
         w.tiles[i].flags &= !FLAG_ACTIVE;
         assert_eq!(paint_tile(&mut w, 10, 19, 3), None, "inactive refuses");
+        // Every C# entry starts with `tile == null` (`WorldGen.cs:44115`);
+        // the port's `world.tile(x, y)?` is the out-of-bounds refusal.
+        assert_eq!(paint_tile(&mut w, -1, 19, 1), None, "out of bounds refuses");
     }
 
     /// `paintWall` needs a wall, refuses the same colour
@@ -168,38 +175,112 @@ mod tests {
         assert_eq!(w.wall_paint(10, 19), 7);
         assert_eq!(paint_wall(&mut w, 10, 19, 7), None);
         assert_eq!(paint_wall(&mut w, 11, 19, 7), None, "wall-less refuses");
+        // `tile == null` (`WorldGen.cs:44235`) — the OOB guard.
+        assert_eq!(paint_wall(&mut w, 40, 19, 7), None, "out of bounds refuses");
+    }
+
+    /// A marker tile standing in for the object the re-frame walks.
+    fn block(w: &mut World, x: i32, y: i32, kind: u16) {
+        let i = w.index(x, y);
+        w.tiles[i] = Tile {
+            kind,
+            ..Default::default()
+        };
+        w.tiles[i].flags |= FLAG_ACTIVE;
+    }
+
+    fn frame_of(w: &World, x: i32, y: i32) -> (i16, i16) {
+        let t = w.tile(x, y).unwrap();
+        (t.frame_x, t.frame_y)
     }
 
     /// The coating bits: Glow sets fullbright, Echo sets invisible, the
     /// second apply refuses, the scraper (0) clears both
-    /// (`WorldGen.cs:44146-44169`).
+    /// (`WorldGen.cs:44146-44169`). Only the 0/2 arms re-frame
+    /// (`SquareTileFrame(x, y, resetFrame: false)` at `:44591`/`:44606`);
+    /// the Glow arm (`:44593-44599`) writes no frame — pinned with a stale
+    /// frame marker and a support-less torch inside the 3x3.
     #[test]
     fn w4_g80_the_coating_bits_set_refuse_and_clear() {
         let mut w = world();
+        // Support-less torch in the 3x3 (kind 4, no wall): the 0/2 arms'
+        // re-frame runs `CheckTorch` and pops it, the Glow arm does not.
+        block(&mut w, 9, 18, 4);
+        // Frame-important-looking neighbour with a stale frame: the 0/2
+        // arms re-derive it from the stored variant, the Glow arm leaves it.
+        block(&mut w, 11, 19, 1);
+        let mi = w.index(11, 19);
+        w.tiles[mi].frame_x = 99;
+        w.tiles[mi].frame_y = 99;
+
         assert!(paint_coat_tile(&mut w, 10, 19, 1));
         assert!(w.tile(10, 19).unwrap().fullbright_block());
+        assert_eq!(frame_of(&w, 11, 19), (99, 99), "Glow writes no frame");
+        assert!(w.tile(9, 18).unwrap().active(), "Glow keeps the torch");
         assert!(!paint_coat_tile(&mut w, 10, 19, 1), "already coated");
         assert!(paint_coat_tile(&mut w, 10, 19, 2));
         assert!(w.invisible_block(10, 19));
+        assert_ne!(frame_of(&w, 11, 19), (99, 99), "Echo re-frames the 3x3");
+        assert!(!w.tile(9, 18).unwrap().active(), "Echo pops the torch");
         assert!(!paint_coat_tile(&mut w, 10, 19, 2));
+        // Re-seed the markers for the scraper arm.
+        block(&mut w, 9, 18, 4);
+        w.tiles[mi].frame_x = 99;
+        w.tiles[mi].frame_y = 99;
         assert!(paint_coat_tile(&mut w, 10, 19, 0), "the scraper clears");
         assert!(!w.tile(10, 19).unwrap().fullbright_block());
         assert!(!w.invisible_block(10, 19));
+        assert_ne!(frame_of(&w, 11, 19), (99, 99), "the scraper re-frames");
+        assert!(
+            !w.tile(9, 18).unwrap().active(),
+            "the scraper pops the torch"
+        );
         assert!(!paint_coat_tile(&mut w, 10, 19, 0), "nothing left to clear");
         assert!(!paint_coat_tile(&mut w, 10, 19, 3), "unknown id refuses");
+        // `tile == null` (`WorldGen.cs:44139`) — the OOB guard.
+        assert!(!paint_coat_tile(&mut w, -1, 19, 1), "out of bounds refuses");
     }
 
-    /// The wall coating twin (`WorldGen.cs:44194-44217`).
+    /// The wall coating twin (`WorldGen.cs:44194-44217`). `SquareWallFrame`
+    /// (`:44639`/`:44654`) is the wall-only walk: it frames no tiles and
+    /// runs no `CheckTorch` — a support-less torch in the square survives.
     #[test]
     fn w4_g80_the_wall_coating_bits_set_refuse_and_clear() {
         let mut w = world();
+        // Tile frame marker inside the 3x3: the wall halves must not frame it.
+        block(&mut w, 9, 20, 1);
+        let mi = w.index(9, 20);
+        w.tiles[mi].frame_x = 99;
+        w.tiles[mi].frame_y = 99;
+        // Support-less torch in the 3x3: `SquareWallFrame` never touches it.
+        block(&mut w, 11, 20, 4);
+        // Ring at distance 2: outside the radius-1 square, stays untouched.
+        block(&mut w, 8, 19, 4);
+
         assert!(paint_coat_wall(&mut w, 10, 19, 1));
         assert!(w.fullbright_wall(10, 19));
         assert!(!paint_coat_wall(&mut w, 10, 19, 1));
         assert!(paint_coat_wall(&mut w, 10, 19, 2));
         assert!(w.invisible_wall(10, 19));
+        assert_eq!(frame_of(&w, 9, 20), (99, 99), "the wall half frames no tile");
+        assert!(w.tile(11, 20).unwrap().active(), "no torch check on a wall");
         assert!(paint_coat_wall(&mut w, 10, 19, 0));
         assert!(!w.fullbright_wall(10, 19) && !w.invisible_wall(10, 19));
+        assert_eq!(frame_of(&w, 9, 20), (99, 99), "the scraper frames no tile");
+        assert!(
+            w.tile(11, 20).unwrap().active(),
+            "the wall scraper keeps the torch"
+        );
+        assert!(
+            w.tile(8, 19).unwrap().active(),
+            "distance-2 ring untouched"
+        );
         assert!(!paint_coat_wall(&mut w, 11, 19, 1), "wall-less refuses");
+        // The wall witness's unknown-id default arm (`WorldGen.cs:44630-44631`).
+        assert!(!paint_coat_wall(&mut w, 10, 19, 3), "unknown id refuses");
+        // Nothing left to clear (`WorldGen.cs:44633-44636`).
+        assert!(!paint_coat_wall(&mut w, 10, 19, 0), "nothing left to clear");
+        // `tile == null` (`WorldGen.cs:44625`) — the OOB guard.
+        assert!(!paint_coat_wall(&mut w, 40, 19, 1), "out of bounds refuses");
     }
 }

@@ -24,7 +24,7 @@
 //! research/260 refutation): the gem tiles 63-68/178/566 have NO
 //! `Main.tileLighted` write, NO top-level `TileLightScanner.ApplyTileLight`
 //! case, and the generated `TILE_LIGHTED`/`EMISSIVE` tables carry no gem
-//! entry - their sparkle is dust-43 (`TileDrawing.cs:7479`), not a light.
+//! entry - their sparkle is dust-43 (`TileDrawing.cs:7623`), not a light.
 
 use std::path::PathBuf;
 
@@ -89,20 +89,22 @@ fn the_empty_files_have_no_addlight_sites() {
 
 #[test]
 fn the_lighting_funnel_gate_is_pinned() {
-    // Lighting.cs:157-163 — every overload funnels into the int form
-    // behind `!Main.gamePaused && Main.netMode != 2`, appending to the
-    // active engine's per-frame list. The Vector2 overloads (:135-143)
-    // truncate the QUOTIENT `(int)(position.X / 16f)`; the torch-id
-    // overload (:151-154) truncates the coordinate FIRST.
+    // Lighting.cs:161-167 (1.4.6.2 decomp; was :157-163) — every overload
+    // funnels into the int form behind `!Main.gamePaused && Main.netMode != 2`,
+    // appending to the active engine's per-frame list. The Vector2 overloads
+    // (:139-147) truncate the QUOTIENT `(int)(position.X / 16f)`; the torch-id
+    // overload (:155-159) truncates the coordinate FIRST. The decompiler now
+    // emits the intra-class calls unqualified (`AddLight(...)`,
+    // `_activeEngine.AddLight(...)`), so the pins drop the `Lighting.` prefix.
     let text = read_source("Terraria/Lighting.cs");
     let lines: Vec<&str> = text.lines().collect();
     let at = |n: usize| lines[n - 1].trim();
-    assert_eq!(at(157), "public static void AddLight(int i, int j, float r, float g, float b)");
-    assert_eq!(at(159), "if (!Main.gamePaused && Main.netMode != 2)");
-    assert_eq!(at(161), "Lighting._activeEngine.AddLight(i, j, new Vector3(r, g, b));");
-    assert_eq!(at(137), "Lighting.AddLight((int)(position.X / 16f), (int)(position.Y / 16f), rgb.X, rgb.Y, rgb.Z);");
-    assert_eq!(at(142), "Lighting.AddLight((int)(position.X / 16f), (int)(position.Y / 16f), r, g, b);");
-    assert_eq!(at(154), "Lighting.AddLight((int)position.X / 16, (int)position.Y / 16, R, G, B);");
+    assert_eq!(at(161), "public static void AddLight(int i, int j, float r, float g, float b)");
+    assert_eq!(at(163), "if (!Main.gamePaused && Main.netMode != 2)");
+    assert_eq!(at(165), "_activeEngine.AddLight(i, j, new Vector3(r, g, b));");
+    assert_eq!(at(141), "AddLight((int)(position.X / 16f), (int)(position.Y / 16f), rgb.X, rgb.Y, rgb.Z);");
+    assert_eq!(at(146), "AddLight((int)(position.X / 16f), (int)(position.Y / 16f), r, g, b);");
+    assert_eq!(at(158), "AddLight((int)position.X / 16, (int)position.Y / 16, R, G, B);");
 }
 
 #[test]
@@ -111,52 +113,64 @@ fn the_gem_tiles_have_no_tilelighted_write() {
     // re-derived in research/366 §3): Main.tileLighted[] is written for
     // ~100 ids but NEVER for the gem tiles 63-68 / 178 / 566 / 211.
     let text = read_source("Terraria/Main.cs");
+    // The 1.4.6.2 decomp emits the table writes unqualified
+    // (`tileLighted[517] = true;`, Main.cs:7352); the `Main.` prefix is gone
+    // from this file entirely, so the needles are prefix-free and still catch
+    // a gem write in either spelling.
+    assert!(
+        text.contains("tileLighted[517] = true;"),
+        "the tileLighted table writes are still present (Main.cs:7352)"
+    );
     for gem in [63, 64, 65, 66, 67, 68, 178, 566, 211] {
-        let needle = format!("Main.tileLighted[{gem}]");
+        let needle = format!("tileLighted[{gem}]");
         assert!(
             !text.contains(&needle),
-            "gem tile {gem} must have NO Main.tileLighted write (the sparkle is dust-43, not a light)"
+            "gem tile {gem} must have NO tileLighted write (the sparkle is dust-43, not a light)"
         );
     }
     // The shine CADENCE table IS present (a sparkle rate, not a light):
-    assert!(text.contains("Main.tileShine[178] = 500;"), "tileShine[178]=500 (Main.cs:7516)");
-    assert!(text.contains("Main.tileShine[63] = 900;"), "tileShine[63]=900 (Main.cs:7523)");
-    assert!(text.contains("Main.tileShine[566] = 900;"), "tileShine[566]=900 (Main.cs:7529)");
+    assert!(text.contains("tileShine[178] = 500;"), "tileShine[178]=500 (Main.cs:7802)");
+    assert!(text.contains("tileShine[63] = 900;"), "tileShine[63]=900 (Main.cs:7809)");
+    assert!(text.contains("tileShine[566] = 900;"), "tileShine[566]=900 (Main.cs:7815)");
 }
 
 #[test]
 fn the_gem_sparkle_is_dust_43_not_a_light() {
-    // TileDrawing.cs:7453-7482 — the 178 exposed-gem sparkle spawns dust
-    // type 43 with velocity *= 0; NO Lighting.AddLight in the arm.
+    // TileDrawing.cs:7556-7673 (1.4.6.2 decomp; the shine arm was :7453-7482)
+    // — the 178 exposed-gem sparkle spawns dust type 43 with velocity *= 0;
+    // NO Lighting.AddLight in the arm. The 178 case is the nested
+    // `switch (tileFrameX / 18)` colour pick (7599-7622) followed by the
+    // single spawn at :7623 and the velocity zero at :7624.
     let text = read_source("Terraria/GameContent/Drawing/TileDrawing.cs");
     let lines: Vec<&str> = text.lines().collect();
-    // The 178 case's dust spawn (:7479) and the velocity zero (:7480).
+    // The 178 case's dust spawn (:7623) and the velocity zero (:7624).
     assert_eq!(
-        lines[7478].trim(),
-        "int num43 = Dust.NewDust(new Vector2(i * 16, j * 16), 16, 16, 43, 0f, 0f, 254, newColor, 0.5f);",
-        "the 178 sparkle is Dust.NewDust type 43 (TileDrawing.cs:7479)"
+        lines[7622].trim(),
+        "int num44 = Dust.NewDust(new Vector2(i * 16, j * 16), 16, 16, 43, 0f, 0f, 254, newColor, 0.5f);",
+        "the 178 sparkle is Dust.NewDust type 43 (TileDrawing.cs:7623)"
     );
-    assert_eq!(lines[7479].trim(), "this._dust[num43].velocity *= 0f;");
-    // The whole DrawTiles_EmitParticles shine arm (:7413-7529) carries no
-    // Lighting.AddLight — the gem sparkle is dust, not a light-map source.
-    let arm: String = lines[7412..7529].join("\n");
+    assert_eq!(lines[7623].trim(), "_dust[num44].velocity *= 0f;");
+    // The whole `else if (Main.tileShine[typeCache] > 0)` arm (:7556-7673)
+    // carries no Lighting.AddLight — the gem sparkle is dust, not a
+    // light-map source.
+    let arm: String = lines[7555..7673].join("\n");
     assert!(
         !arm.contains("Lighting.AddLight("),
-        "the tileShine sparkle arm (TileDrawing.cs:7413-7529) must contain NO AddLight"
+        "the tileShine sparkle arm (TileDrawing.cs:7556-7673) must contain NO AddLight"
     );
 }
 
 #[test]
 fn the_scanner_has_no_top_level_gem_case() {
     // TileLightScanner.ApplyTileLight's top-level `switch (tile.type)`
-    // (:347) has NO case 63-68/178/566/211. The case-63-68 hits elsewhere
-    // are NESTED frame-index sub-switches (chandelier/lantern styles), not
-    // tile kinds. The outer gate is `if (Main.tileLighted[tile.type])`
-    // (:345) — gems never enter it.
+    // (:352; the method starts at :344, was :347) has NO case 63-68/178/566/211.
+    // The case-63-68 hits elsewhere are NESTED frame-index sub-switches
+    // (chandelier/lantern styles at 4 tabs), not tile kinds. The outer gate is
+    // `if (Main.tileLighted[tile.type])` (:350) — gems never enter it.
     let text = read_source("Terraria/Graphics/Light/TileLightScanner.cs");
     let lines: Vec<&str> = text.lines().collect();
-    assert_eq!(lines[344].trim(), "if (Main.tileLighted[tile.type])");
-    assert_eq!(lines[346].trim(), "switch (tile.type)");
+    assert_eq!(lines[349].trim(), "if (Main.tileLighted[tile.type])");
+    assert_eq!(lines[351].trim(), "switch (tile.type)");
     // A top-level case is indented exactly three tabs (the switch body).
     for gem in [63, 64, 65, 66, 67, 68, 178, 566, 211] {
         let top_level_case = format!("\t\t\tcase {gem}:");

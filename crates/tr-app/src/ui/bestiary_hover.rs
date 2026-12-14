@@ -67,6 +67,17 @@ pub struct BestiaryHoverSounds {
     /// (`UIBestiaryEntryButton.MouseOver:150-152` sounds on entry; moving
     /// to a different card is a fresh MouseOver). `None` = no card hovered.
     pub card_slot: Option<usize>,
+    /// The Back panel's hovered-last-frame (`UIImageButton.MouseOver:58-62`).
+    pub back_panel: bool,
+    /// The info-page drop row hovered last frame — the row index in the current
+    /// entry's list stack. `UIBestiaryInfoItemLine`'s ctor wires
+    /// `OnMouseOver += MouseOver` unconditionally (`:32`) and that handler opens
+    /// with `SoundEngine.PlaySound(12)` (`:161-165`), so entering a row sounds
+    /// once. The row rects need the list metrics, so the caller resolves the
+    /// hovered row and passes it to [`tick_info_row`] (same shape as
+    /// `info_scrollbar`, K6-20).
+    #[allow(dead_code)] // the frame tick adopts `tick_info_row` with the cross-file wiring
+    pub info_row: Option<usize>,
 }
 
 impl BestiaryHoverSounds {
@@ -99,6 +110,8 @@ impl BestiaryHoverSounds {
         self.search_cancel = false;
         self.info_scrollbar = false;
         self.card_slot = None;
+        self.back_panel = false;
+        self.info_row = None;
     }
 }
 
@@ -111,12 +124,32 @@ fn mouse_over_edge(hovered: bool, last: &mut bool) -> bool {
     play
 }
 
+/// The info-page drop-row `MouseOver` edge (`UIBestiaryInfoItemLine.cs:32`
+/// `OnMouseOver += MouseOver;` is unconditional — the locked variant's
+/// `_hideMouseOver` only gates the tooltip, `:118-121` — and the handler at
+/// `:161-165` starts with `SoundEngine.PlaySound(12)`). `hovered` is the row
+/// index under the pointer in the current entry's `UIList` stack, which the
+/// caller resolves from `info_page_rect` + `info_page_row_layout` +
+/// `info_scroll` exactly as `draw_info_page` stacks them. Returns whether to
+/// play; a new row (or re-entry) sounds once, staying on the same row latches.
+///
+/// The C# fires the cue when the element under the pointer changes, so the
+/// caller must clear the latch (`sounds.info_row = None`) whenever the list is
+/// rebuilt for a new entry (`FillInfoForEntry` / `update_contents`).
+#[allow(dead_code)] // the caller's row hit-test lands with the cross-file wiring
+pub fn tick_info_row(sounds: &mut BestiaryHoverSounds, hovered: Option<usize>) -> bool {
+    let play = hovered.is_some() && hovered != sounds.info_row;
+    sounds.info_row = hovered;
+    play
+}
+
 /// Tick the screen's hover sounds for one frame at `mouse`. Returns `true`
-/// when any control fired its hover cue (the caller plays sound 12 once —
-/// the C# fires one `PlaySound(12)` per hovered element, but at most one
-/// element is hovered at a time except the option-grid/card overlap, which
-/// the C# resolves to a single target; the port's single cue per frame is
-/// the documented immediate-mode stand-in).
+/// when any control fired its hover cue (the caller plays sound 12 once — the
+/// C# fires one `PlaySound(12)` per hovered element, but
+/// `UserInterface.Update:206-217` dispatches `MouseOver` to only the topmost
+/// element, so at most one fires per frame). The info-page drop rows are
+/// resolved by the caller (their rects need the list metrics) and ticked
+/// through [`tick_info_row`].
 ///
 /// `options` is the attached option grid; the grid buttons tick only while
 /// their grid is attached (the C# draws only the attached grid). The fixed
@@ -150,6 +183,10 @@ pub fn tick(
             for b in sounds.filter_sounded.iter_mut() {
                 *b = false;
             }
+            // The opened grid is the single hover target (`UserInterface.cs:206-217`
+            // dispatches MouseOver to the topmost element only), so no card can
+            // be entered while it is up.
+            sounds.card_slot = None;
         }
         OptionsGrid::Filtering => {
             for i in 0..bf::FILTER_COUNT {
@@ -162,6 +199,8 @@ pub fn tick(
             for b in sounds.sort_sounded.iter_mut() {
                 *b = false;
             }
+            // The opened grid holds the single hover target (`UserInterface.cs:206-217`).
+            sounds.card_slot = None;
         }
         OptionsGrid::None => {
             for b in sounds.sort_sounded.iter_mut() {
@@ -179,6 +218,12 @@ pub fn tick(
         play = true;
     }
     if mouse_over_edge(crate::ui::in_rect(mouse, forward), &mut sounds.page_forward) {
+        play = true;
+    }
+    // The Back panel (`MakeExitButton`, `UIBestiaryTest.cs:364-380`): a
+    // `UIImageButton`, so its `MouseOver:58-62` is the plain rising edge.
+    let back_panel_rect = layout::back_rect(&layout::panel_rect(screen_size));
+    if mouse_over_edge(crate::ui::in_rect(mouse, back_panel_rect), &mut sounds.back_panel) {
         play = true;
     }
     let (sort_btn, filter_btn) = screen::sort_filter_buttons_rects(screen_size);
@@ -205,9 +250,16 @@ pub fn tick(
     // The grid card (`UIBestiaryEntryButton.MouseOver:150-152`): sound when
     // the hovered card changes (a fresh MouseOver). The slot maps through
     // the page start to the working-set entry; an empty slot is no card.
-    let hovered_slot = layout::grid_slot_at(screen_size, mouse).filter(|&s| {
-        at + s < working.len()
-    });
+    //
+    // An open option grid is appended over the bestiary space
+    // (`UIBestiaryTest.cs:405-407/417-419`) and `UserInterface.Update:206-217`
+    // dispatches MouseOver to only the topmost element, so a card under the
+    // grid never sees the event — no slot is resolved while the grid is up.
+    let hovered_slot = if options == OptionsGrid::None {
+        layout::grid_slot_at(screen_size, mouse).filter(|&s| at + s < working.len())
+    } else {
+        None
+    };
     if hovered_slot != sounds.card_slot {
         if hovered_slot.is_some() {
             play = true;
@@ -270,5 +322,53 @@ mod tests {
         let off = Vec2::new(space[0] - 10.0, space[1] - 10.0);
         assert!(!tick(&mut sounds, SCREEN, off, OptionsGrid::None, &tracker, &working, 0, false));
         assert!(tick(&mut sounds, SCREEN, c1, OptionsGrid::None, &tracker, &working, 0, false));
+    }
+
+    /// An open option grid holds the single hover target
+    /// (`UserInterface.Update:206-217`): a card under it never fires.
+    #[test]
+    fn an_open_option_grid_blocks_the_card_hover() {
+        let mut sounds = BestiaryHoverSounds::default();
+        let tracker = WorldBestiary::new();
+        let working: Vec<usize> = (0..32).collect();
+        let space = layout::bestiary_space(&layout::panel_rect(SCREEN));
+        let c0 = Vec2::new(space[0] + layout::CELL * 0.5, space[1] + layout::CELL * 0.5);
+        // Over a card, but the sorting grid is up: no slot change, no cue.
+        assert!(!tick(&mut sounds, SCREEN, c0, OptionsGrid::Sorting, &tracker, &working, 0, false));
+        assert_eq!(sounds.card_slot, None, "the grid holds the hover");
+        // Grid closed: the same point is a card again.
+        assert!(tick(&mut sounds, SCREEN, c0, OptionsGrid::None, &tracker, &working, 0, false));
+        assert_eq!(sounds.card_slot, Some(0));
+    }
+
+    /// The Back panel's `MouseOver` edge (`UIBestiaryTest.cs:364-380`).
+    #[test]
+    fn the_back_panel_sounds_once_per_edge() {
+        let mut sounds = BestiaryHoverSounds::default();
+        let tracker = WorldBestiary::new();
+        let working: Vec<usize> = (0..32).collect();
+        let back = layout::back_rect(&layout::panel_rect(SCREEN));
+        let on = Vec2::new(back[0] + 5.0, back[1] + 5.0);
+        assert!(tick(&mut sounds, SCREEN, on, OptionsGrid::None, &tracker, &working, 0, false));
+        assert!(sounds.back_panel, "the entry latches");
+        assert!(!tick(&mut sounds, SCREEN, on, OptionsGrid::None, &tracker, &working, 0, false));
+        let off = Vec2::new(5.0, 5.0);
+        assert!(!tick(&mut sounds, SCREEN, off, OptionsGrid::None, &tracker, &working, 0, false));
+        assert!(!sounds.back_panel, "mouse-out re-arms");
+        assert!(tick(&mut sounds, SCREEN, on, OptionsGrid::None, &tracker, &working, 0, false));
+    }
+
+    /// The info-page drop row fires on a row change only
+    /// (`UIBestiaryInfoItemLine.MouseOver:161-165`).
+    #[test]
+    fn the_info_row_sounds_on_a_row_change_only() {
+        let mut sounds = BestiaryHoverSounds::default();
+        assert!(tick_info_row(&mut sounds, Some(2))); // enter row 2
+        assert_eq!(sounds.info_row, Some(2));
+        assert!(!tick_info_row(&mut sounds, Some(2))); // stay
+        assert!(tick_info_row(&mut sounds, Some(3))); // new row
+        assert!(!tick_info_row(&mut sounds, None)); // off the list
+        assert_eq!(sounds.info_row, None);
+        assert!(tick_info_row(&mut sounds, Some(2))); // re-enter
     }
 }

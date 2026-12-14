@@ -7,28 +7,27 @@ use super::kill::{CellKillEvent, TileKill};
 use crate::framing;
 use crate::world::World;
 
-/// `WorldGen.KillWall_PlaySounds` (`WorldGen.cs:60423-60441`, S1-E-21
+/// `WorldGen.KillWall_PlaySounds` (`WorldGen.cs:61020-61038`, S1-E-21
 /// world-sounds wave): the four-arm wall-break cue table. The C# plays it
-/// from `KillWall` (`:60385`) BEFORE the dust and the drop — and on the
-/// `fail` path too (`KillWall_CheckFailure` `:60410-60421`: the dungeon
+/// from `KillWall` (`:60982`) BEFORE the dust and the drop — and on the
+/// `fail` path too (`KillWall_CheckFailure` `:61007-61018`: the dungeon
 /// walls before Skeletron, wall 87 before Golem); the port's `break_wall`
 /// has no fail path, so the cue rides the successful break only (ANALYSIS,
-/// S1-E-21i). The SECOND call site — `ReplaceWall` (`:62550`, the
+/// S1-E-21i). The SECOND call site — `ReplaceWall` (`:63159`, the
 /// unsafe→safe conversion, S1-P-i33) — drains the same table through
 /// `place_wall_route`'s replacement arm (`world_sim/editing.rs`, the old
 /// wall's cue before its drop on `UpdatePlayers`); W4-g24 FINAL re-sweep
-/// confirmed both call sites covered.
-/// walls before Skeletron, wall 87 before Golem); W4-c15's [`kill_wall`]
-/// reports both arms so the app plays the cue on the sub-100 hammer tick
-/// (`Player.PickWall` `Player.cs:45957`) as well.
+/// confirmed both call sites covered. W4-c15's [`kill_wall`] reports both
+/// arms so the app plays the cue on the sub-100 hammer tick
+/// (`Player.PickWall` `Player.cs:46434`) as well.
 ///
 /// The arms: the glass/stone family → the legacy id 13 (Shatter, no pitch
 /// draw, `LegacySoundPlayer.cs:783-792`); the grass/jungle family → id 6
 /// (Grass, one `Next(-30, 31) * 0.01`, `:706-716`); wall 357 →
-/// `SoundID.NPCHit25` (`SoundID.cs:1281`, the id-3 style-25 half-volume
+/// `SoundID.NPCHit25` (`SoundID.cs:210`, the id-3 style-25 half-volume
 /// hit); everything else → id 0 (the Dig variation + pitch, `:440-452`).
 pub fn kill_wall_sound(wall: u16) -> SoundCue {
-    // `:60425-60428` — the Shatter arm.
+    // `:61022-61025` — the Shatter arm.
     if wall == 241
         || (88..=93).contains(&wall)
         || matches!(
@@ -38,26 +37,26 @@ pub fn kill_wall_sound(wall: u16) -> SoundCue {
     {
         return (13, 1);
     }
-    // `:60429-60432` — the Grass arm.
+    // `:61026-61028` — the Grass arm.
     if (63..=70).contains(&wall) || matches!(wall, 264 | 268 | 265) {
         return (6, 1);
     }
-    // `:60433-60436` — the NPCHit25 arm.
+    // `:61030-61032` — the NPCHit25 arm.
     if wall == 357 {
         return (3, 25);
     }
-    // `:60437-60440` — the default Dig arm.
+    // `:61034-61037` — the default Dig arm.
     (0, 1)
 }
 
-/// `WorldGen.KillWall_GetItemDrops` (`WorldGen.cs:60452-61343`): the item a
+/// `WorldGen.KillWall_GetItemDrops` (`WorldGen.cs:61049-61940`): the item a
 /// broken wall drops — the wall's own placing item for the safe walls, the
 /// safe-conversion item for the dungeon/glass/brick unsafe walls, `0` for the
 /// natural unsafe walls (dirt 2, mud 15, cave 54-59, …). The port's
 /// `break_wall`/`replace_wall` callers use this instead of a reverse
 /// `createWall` lookup, which misses the unsafe→safe drop conversions.
 pub fn kill_wall_drop(wall: u16) -> u16 {
-    // The leading switch (`:60454-60593`).
+    // The leading switch (`:61051-61191`).
     match wall {
         237 => return 4233,
         238 => return 4234,
@@ -130,9 +129,9 @@ pub fn kill_wall_drop(wall: u16) -> u16 {
         311 => return 3348,
         _ => {}
     }
-    // The default arm's sequential `if` writes (`:60594-61340`); later matches
+    // The default arm's sequential `if` writes (`:61192-61937`); later matches
     // overwrite earlier ones exactly as the C# does (the sets are disjoint, so
-    // a plain match is equivalent — the two `else if` chains at `:61088-61123`
+    // a plain match is equivalent — the two `else if` chains at `:61697-61720`
     // only gate within their own chain).
     let mut result = 0u16;
     match wall {
@@ -301,8 +300,8 @@ pub fn kill_wall_drop(wall: u16) -> u16 {
         241 => result = 4260,
         _ => {}
     }
-    // The range writes that follow the singles (`:60901-60948`, `:61124-61131`,
-    // `:61332-61339`) and the trailing switch (`:61009-61035`).
+    // The range writes that follow the singles (`:61721-61728`,
+    // `:61929-61936`) and the trailing switch (`:61606-61632`).
     if (153..=166).contains(&wall) {
         result = match wall {
             154 => 2679,
@@ -349,20 +348,20 @@ pub fn kill_wall_drop(wall: u16) -> u16 {
 }
 
 /// `WallID.Count` (`WallID.cs`, `Count = 367`) — the upper bound
-/// `WorldGen.ReplaceWall` refuses (`WorldGen.cs:62532`).
+/// `WorldGen.ReplaceWall` refuses (`WorldGen.cs:63141`).
 pub const WALL_COUNT: u16 = 367;
 
-/// `Main.wallDungeon` (`Main.cs:10594-10606` sets the nine members true): the
+/// `Main.wallDungeon` (`Main.cs:10884-10892` sets the nine members true): the
 /// dungeon walls whose removal `KillWall_CheckFailure` refuses before Skeletron
-/// (`WorldGen.cs:60412`). The same nine the caster/bat teleport gates use.
+/// (`WorldGen.cs:61009`). The same nine the caster/bat teleport gates use.
 fn is_dungeon_wall(wall: u16) -> bool {
     matches!(wall, 7 | 8 | 9 | 94..=99)
 }
 
-/// `WorldGen.KillWall_CheckFailure` (`WorldGen.cs:60410-60421`): the dungeon
+/// `WorldGen.KillWall_CheckFailure` (`WorldGen.cs:61007-61018`): the dungeon
 /// walls before Skeletron (`NPC.downedBoss3`) and the temple wall 87 before
 /// Golem (`NPC.downedGolemBoss`) refuse the break. The refusal still plays
-/// the sound table (`KillWall` `:60385` precedes the fail return `:60395`) —
+/// the sound table (`KillWall` `:60982` precedes the fail return `:60992`) —
 /// W4-c15's [`kill_wall`] surfaces that; the 3-dust burst stays the
 /// recorded dust-layer skip.
 fn kill_wall_check_failure(world: &World, wall: u16) -> bool {
@@ -376,8 +375,8 @@ fn kill_wall_check_failure(world: &World, wall: u16) -> bool {
 }
 
 /// `Tile.ClearWallPaintAndCoating` (`Tile.cs:911-916`): the wall paint and both
-/// coating bits come off. `KillWall` (`WorldGen.cs:60402`) and `ReplaceWall`
-/// (`:62553`) run it so a removed/replaced wall never leaks its paint onto the
+/// coating bits come off. `KillWall` (`WorldGen.cs:60999`) and `ReplaceWall`
+/// (`:63162`) run it so a removed/replaced wall never leaks its paint onto the
 /// next wall placed in the cell.
 fn clear_wall_paint_and_coating(world: &mut World, x: i32, y: i32) {
     world.set_wall_paint(x, y, 0);
@@ -385,8 +384,8 @@ fn clear_wall_paint_and_coating(world: &mut World, x: i32, y: i32) {
     world.set_fullbright_wall(x, y, false);
 }
 
-/// `Main.wallHouse` — the FULL table (`Main.cs:9741-9789`, `:10353-10577`,
-/// incl. the `for (num4 = 153; num4 < 167; num4++)` loop `:10367-10370`): the
+/// `Main.wallHouse` — the FULL table (`Main.cs:10027-10863`, `:10653-10656`,
+/// incl. the `for (num4 = 153; num4 < 167; num4++)` loop): the
 /// 279 "safe" walls a house may be enclosed by, and the walls the hammer /
 /// replacement / friendly-wall gates treat as player-made. This is the ONE
 /// landed copy of the table — the housing room check reads it too
@@ -419,7 +418,7 @@ pub fn wall_house(wall: u16) -> bool {
     )
 }
 
-/// `Player.CanPlayerSmashWall` (`Player.cs:45917-45940`): the hammer may break
+/// `Player.CanPlayerSmashWall` (`Player.cs:46394-46417`): the hammer may break
 /// the wall unless it is the unbreakable 350; a non-house (unsafe) wall is only
 /// smashable while some cell of its 3×3 neighbourhood is open (`wall == 0`) or
 /// itself a house wall — a fully enclosed unsafe wall refuses the hammer.
@@ -446,7 +445,7 @@ pub fn can_player_smash_wall(world: &World, x: i32, y: i32) -> bool {
     false
 }
 
-/// `WorldGen.NearFriendlyWall` (`WorldGen.cs:52258-52291`): true at the world
+/// `WorldGen.NearFriendlyWall` (`WorldGen.cs:52797-52830`): true at the world
 /// edge, or when the cell or any of its four neighbours is open or a house
 /// wall — the gate `PlaceThing_TryReplacingWalls` reads before replacing an
 /// unsafe wall with a safe one.
@@ -466,30 +465,31 @@ pub fn near_friendly_wall(world: &World, x: i32, y: i32) -> bool {
         || open_or_house(x, y + 1)
 }
 
-/// The outcome of a `WorldGen.KillWall` attempt (`WorldGen.cs:60368-60408`,
+/// The outcome of a `WorldGen.KillWall` attempt (`WorldGen.cs:60965-61005`,
 /// W4-c15): the sound table (`KillWall_PlaySounds`) plays on BOTH the success
-/// and the fail paths — `:60385` precedes the fail return `:60395-60399`.
+/// and the fail paths — `:60982` precedes the fail return `:60992-60996`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum WallBreak {
-    /// `:60400-60407` — the wall came off: drop the item, then the re-frame.
+    /// `:60997-61005` — the wall came off: drop the item, then the re-frame.
     Broken(u16),
-    /// `:60387-60399` — the sub-100 hammer tick or a progression refusal:
+    /// `:60984-60996` — the sub-100 hammer tick or a progression refusal:
     /// the cue plays, the wall STAYS (the 3-dust burst is the dust skip).
     Failed(u16),
 }
 
-/// `WorldGen.KillWall(i, j, fail)` (`WorldGen.cs:60368-60408`, W4-c15): the
-/// full entry, fail path included. The bounds/null guards (`:60370-60379`)
-/// and the `wall <= 0` refusal (`:60380`) answer `None` — no cue. The port
-/// folds `Player.CanPlayerSmashWall`'s 350 gate in here (ANALYSIS, the
-/// `break_wall` precedent); the C# checks 350 in the CALLER
-/// (`Player.cs:45919`, `ExplodeTiles` `Projectile.cs:78743`). A progression
-/// refusal (`KillWall_CheckFailure`) OR the caller's `fail` flag keeps the
-/// wall and reports [`WallBreak::Failed`] — the app plays the cue on both
-/// arms (`Player.PickWall` `Player.cs:45949`/`:45957` calls this on every
-/// hammer tick, success or sub-100).
+/// `WorldGen.KillWall(i, j, fail)` (`WorldGen.cs:60965-61005`, W4-c15): the
+/// full entry, fail path included. The bounds guard (`:60967-60970`) and the
+/// `wall <= 0` refusal (`:60977-60980`) answer `None` — no cue. The C#
+/// function has NO 350 guard: the unbreakable 350 is refused by the CALLER,
+/// `Player.CanPlayerSmashWall` (`Player.cs:46396-46399`) and
+/// `Projectile.CanExplodeTile` (`Projectile.cs:80397`), so a direct
+/// `KillWall` on 350 breaks it (A18-w1-4; the port matches that). A
+/// progression refusal (`KillWall_CheckFailure` `:60981`) OR the caller's
+/// `fail` flag keeps the wall and reports [`WallBreak::Failed`] — the app
+/// plays the cue on both arms (`Player.PickWall` `Player.cs:46426`/`:46434`
+/// calls this on every hammer tick, success or sub-100).
 ///
-/// W5 F1 — the `FramesOnKillWall` tail (`:60404-60407`) draws the ONE
+/// W5 F1 — the `FramesOnKillWall` tail (`:61001-61004`) draws the ONE
 /// `Main.rand` stream the `SquareWallFrame` rolls already used, so this
 /// wrapper snapshots `world.frame_rng` (the port's `genRand` stand-in)
 /// AFTER the re-frame and writes it back: the live stream advances by the
@@ -505,9 +505,10 @@ pub fn kill_wall(world: &mut World, x: i32, y: i32, fail: bool) -> Option<WallBr
 }
 
 /// [`kill_wall`] with the post-break drop record (ED-06/ED-07): the torches
-/// `CheckTorch` removes while re-framing (`WorldGen.cs:86178`) and, when the
-/// cell's tile is in `TileID.Sets.FramesOnKillWall`, the `TileFrame` re-check
-/// `WorldGen.cs:60404-60407` runs (signs/item frames die and drop). The app
+/// `CheckTorch` removes while re-framing (`WorldGen.cs:86492` calls it; the
+/// definition is `:87689`) and, when the cell's tile is in
+/// `TileID.Sets.FramesOnKillWall`, the `TileFrame` re-check
+/// `WorldGen.cs:61001-61004` runs (signs/item frames die and drop). The app
 /// feeds the record through `break_drop_events`.
 ///
 /// `rng` is the caller's live `genRand` stream (the W4-g83 threading): the
@@ -537,15 +538,20 @@ fn kill_wall_apply(
     mut tail: impl FnMut(&mut World) -> TileKill,
 ) -> Option<(WallBreak, TileKill)> {
     let t = *world.tile(x, y)?;
-    if t.wall == 0 || t.wall == WALL_UNBREAKABLE {
+    // `:60977-60980` — the C# `KillWall`'s ONLY wall guard. Wall 350 is not
+    // special here: the unbreakable gate lives in the callers
+    // (`Player.CanPlayerSmashWall`, `Player.cs:46396-46399`; `ReplaceWall`
+    // keeps its own 350 refusal, `WorldGen.cs:63146`), so a direct
+    // `KillWall` on 350 breaks it like any other wall (A18-w1-4).
+    if t.wall == 0 {
         return None;
     }
-    // `:60384` - the incoming fail flag ORs with the progression refusal.
+    // `:60981` - the incoming fail flag ORs with the progression refusal.
     if fail || kill_wall_check_failure(world, t.wall) {
-        // B3-14 - `WorldGen.cs:60395-60399`: the failed tick still runs
+        // B3-14 - `WorldGen.cs:60994-60995`: the failed tick still runs
         // `SquareWallFrame(i, j)` before returning; the wall keeps its id
         // but its 3x3 neighbourhood re-frames.
-        framing::reframe_walls_area(world, x, y, 2, true);
+        framing::reframe_walls_area(world, x, y, 1, true);
         return Some((WallBreak::Failed(t.wall), TileKill::default()));
     }
     let wall = t.wall;
@@ -567,7 +573,7 @@ fn kill_wall_apply(
             frame_y: tk.frame_y,
         });
     }
-    // `:60404-60407` — `if (tile.type >= 0 && tile.type < TileID.Count &&
+    // `:61001-61004` — `if (tile.type >= 0 && tile.type < TileID.Count &&
     // TileID.Sets.FramesOnKillWall[tile.type]) TileFrame(i, j);`. No
     // `active()` test (W5 F2): the kind survives `active(false)` and
     // `TileFrame` takes its own inactive branch; `TileSet::has` already
@@ -583,13 +589,16 @@ fn kill_wall_apply(
 
 /// Removes the background wall at `(x, y)`. Returns the wall id.
 ///
-/// `WorldGen.KillWall` (`WorldGen.cs:60368-60408`): the break refuses the
-/// unbreakable 350 (the port folds `Player.CanPlayerSmashWall`'s gate in here,
-/// ANALYSIS) and the `KillWall_CheckFailure` progression walls; on success it
-/// clears the wall paint/coating (`:60402`) before the re-frame. The sound
-/// (`KillWall_PlaySounds`), dust and item drop are app-side. The success-only
-/// wrapper of [`kill_wall`] — callers that need the fail-path cue (the hammer
-/// tick, `Player.PickWall` `Player.cs:45957`) use that entry directly.
+/// `WorldGen.KillWall` (`WorldGen.cs:60965-61005`): there is no 350 guard in
+/// the C# (`:60977-60980` is `wall <= 0` only); the unbreakable gate is the
+/// caller's `Player.CanPlayerSmashWall` (`Player.cs:46396-46399`), so this
+/// wrapper matches vanilla and breaks a 350 wall (A18-w1-4). The
+/// `KillWall_CheckFailure` progression walls still refuse (`:61009-61015`);
+/// on success it clears the wall paint/coating (`:60999`) before the re-frame.
+/// The sound (`KillWall_PlaySounds`), dust and item drop are app-side. The
+/// success-only wrapper of [`kill_wall`] — callers that need the fail-path cue
+/// (the hammer tick, `Player.PickWall` `Player.cs:46419-46439`) use that entry
+/// directly.
 pub fn break_wall(world: &mut World, x: i32, y: i32) -> Option<u16> {
     match kill_wall(world, x, y, false) {
         Some(WallBreak::Broken(wall)) => Some(wall),
@@ -600,10 +609,12 @@ pub fn break_wall(world: &mut World, x: i32, y: i32) -> Option<u16> {
 /// Places a background wall into a cell that has none. The caller checks reach and
 /// support; a wall may sit behind an active tile.
 ///
-/// `WorldGen.PlaceWall` (`WorldGen.cs:75125-75144`): the boundary guard
-/// (`i <= 1 || j <= 1 || i >= maxTilesX - 2 || j >= maxTilesY - 2`, `:75127`)
+/// `WorldGen.PlaceWall` (`WorldGen.cs:75957-75976`): the boundary guard
+/// (`i <= 1 || j <= 1 || i >= maxTilesX - 2 || j >= maxTilesY - 2`, `:75959`)
 /// refuses the outer two-cell ring, then the write lands only on an empty wall.
-/// The sound (`:75141`) is app-side.
+/// There is no `type == 0` refusal in the C# (`:75967-75975` writes whatever
+/// `type` it is given, reframes and plays the place sound), so the port writes
+/// any id too (A18-w1-2). The sound (`:75973`) is app-side.
 pub fn place_wall(world: &mut World, x: i32, y: i32, wall: u16) -> bool {
     if x <= 1 || y <= 1 || x >= world.width - 2 || y >= world.height - 2 {
         return false;
@@ -611,7 +622,7 @@ pub fn place_wall(world: &mut World, x: i32, y: i32, wall: u16) -> bool {
     let Some(t) = world.tile(x, y).copied() else {
         return false;
     };
-    if t.wall != 0 || wall == 0 {
+    if t.wall != 0 {
         return false;
     }
     let i = world.index(x, y);
@@ -621,13 +632,13 @@ pub fn place_wall(world: &mut World, x: i32, y: i32, wall: u16) -> bool {
     true
 }
 
-/// `WorldGen.ReplaceWall` (`WorldGen.cs:62530-62556`): swaps an existing wall
+/// `WorldGen.ReplaceWall` (`WorldGen.cs:63139-63165`): swaps an existing wall
 /// for `target` (the unsafe→safe conversion the placement route uses). Refuses
 /// `target >= WallID.Count`, an empty cell, `target == 0`, the unbreakable 350
 /// and the `KillWall_CheckFailure` progression walls; on success it writes the
-/// new wall, clears the old paint/coating (`:62553`) and re-frames. Returns the
+/// new wall, clears the old paint/coating (`:63162`) and re-frames. Returns the
 /// OLD wall id so the caller can play its break sound and drop its item
-/// (`KillWall_PlaySounds`/`KillWall_DropItems`, `:62550-62551`); the 10-dust
+/// (`KillWall_PlaySounds`/`KillWall_DropItems`, `:63159-63160`); the 10-dust
 /// burst is app-side. `None` = refused.
 pub fn replace_wall(world: &mut World, x: i32, y: i32, target: u16) -> Option<u16> {
     if target >= WALL_COUNT {
@@ -650,17 +661,21 @@ pub fn replace_wall(world: &mut World, x: i32, y: i32, target: u16) -> Option<u1
 
 fn after_wall_edit(world: &mut World, x: i32, y: i32) -> Vec<crate::torch::TorchKill> {
     touch(world, x, y);
-    // `WorldGen.SquareWallFrame(i, j)` (`:80198-80209`) is the WALL walk only,
+    // `WorldGen.SquareWallFrame(i, j)` (`:81707-81718`) is the WALL walk only,
     // and it is the whole re-frame of `KillWall`/`PlaceWall`/`ReplaceWall`
-    // (`:60403`, `:75138`, `:62554`); the tile half belongs to the separate
+    // (`:61000`, `:75970`, `:63163`); the tile half belongs to the separate
     // `SquareTileFrame`/`TileFrame`, which those sites reach at most for the
     // one `FramesOnKillWall` cell. wall_652: the combined `reframe_area`
     // re-framed tiles over the 5x5 and re-rolled the centre tile's variant
     // from `frame_rng` — a draw the C# wall edit never takes.
-    framing::reframe_walls_area(world, x, y, 2, true);
+    // A18-w2-3: `SquareWallFrame` is exactly nine `Framing.WallFrame` calls
+    // (`:81707-81718`) = a 3x3 ring, so the wall half stays radius 1; the old
+    // radius 2 reached the distance-2 cells, whose `wall == 0` head clears
+    // their wall paint/coating.
+    framing::reframe_walls_area(world, x, y, 1, true);
     // The tile half also ran `CheckTorch`; the only torch a wall edit can
     // unsupport is the one in the edited cell (it hung on the removed wall).
-    // C# removes it through `TileFrame` -> `CheckTorch` (`:60404-60406`, torch
+    // C# removes it through `TileFrame` -> `CheckTorch` (`:61001-61003`, torch
     // 4 is in `TileID.Sets.FramesOnKillWall`); keep that one-cell check
     // so its item still spawns (ED-06). `wall == 0` scopes it to the break.
     let lost_support = world
@@ -693,24 +708,51 @@ mod tests {
         assert_eq!(break_wall(&mut w, 10, 15), None);
     }
 
+    /// A18-w2-3 / W4-c15 — `WorldGen.SquareWallFrame` (`WorldGen.cs:81707-81718`)
+    /// is exactly nine `Framing.WallFrame` calls, i.e. the 3x3 ring. The wall
+    /// re-frame must stop there: `Framing.WallFrame`'s head clears the wall
+    /// paint/coating of a `wall == 0` cell (`Framing.cs:328-342`), so a 5x5
+    /// walk would wipe the paint of painted empty cells two tiles away.
+    #[test]
+    fn w4_c15_wall_edit_reframes_the_3x3_only() {
+        let mut w = ground_world();
+        let i = w.index(10, 10);
+        w.tiles[i].wall = 4;
+        // A painted EMPTY cell two tiles away: outside the nine-call square,
+        // so the head never runs on it and its paint survives.
+        w.set_wall_paint(12, 10, 9);
+        assert_eq!(break_wall(&mut w, 10, 10), Some(4));
+        assert_eq!(
+            w.wall_paint(12, 10),
+            9,
+            "the distance-2 ring is not reframed"
+        );
+        // The distance-1 ring IS reframed: the same head gate clears the paint
+        // of the empty-wall neighbour (`:81710`/`:81714`).
+        w.tiles[i].wall = 4;
+        w.set_wall_paint(11, 10, 9);
+        assert_eq!(break_wall(&mut w, 10, 10), Some(4));
+        assert_eq!(w.wall_paint(11, 10), 0, "the 3x3 ring is reframed");
+    }
+
     /// S1-E-21i — the `KillWall_PlaySounds` table
-    /// (`WorldGen.cs:60423-60441`): every arm's membership, verbatim.
+    /// (`WorldGen.cs:61020-61038`): every arm's membership, verbatim.
     #[test]
     fn s1_e_21i_kill_wall_sound_table_arms() {
-        // Arm 1 (`:60425`): Shatter (13) — 241, 88..93, and the 13 singles.
+        // Arm 1 (`:61022-61025`): Shatter (13) — 241, 88..93, and the 13 singles.
         for wall in [
             241, 88, 89, 90, 91, 92, 93, 21, 186, 136, 137, 168, 169, 172, 226, 227, 242,
             243, 347, 365,
         ] {
             assert_eq!(kill_wall_sound(wall), (13, 1), "wall {wall} shatters");
         }
-        // Arm 2 (`:60429`): Grass (6) — 63..70 plus 264/268/265.
+        // Arm 2 (`:61026-61028`): Grass (6) — 63..70 plus 264/268/265.
         for wall in [63, 64, 65, 66, 67, 68, 69, 70, 264, 268, 265] {
             assert_eq!(kill_wall_sound(wall), (6, 1), "wall {wall} is grass");
         }
-        // Arm 3 (`:60433`): wall 357 → SoundID.NPCHit25 (`SoundID.cs:1281`).
+        // Arm 3 (`:61030-61032`): wall 357 → SoundID.NPCHit25 (`SoundID.cs:210`).
         assert_eq!(kill_wall_sound(357), (3, 25));
-        // Arm 4 (`:60437`): everything else → the Dig 0.
+        // Arm 4 (`:61034-61036`): everything else → the Dig 0.
         for wall in [1, 2, 4, 20, 22, 62, 71, 87, 94, 185, 240, 244, 263, 266, 356, 358] {
             assert_eq!(kill_wall_sound(wall), (0, 1), "wall {wall} digs");
         }
@@ -720,39 +762,65 @@ mod tests {
         assert_eq!(kill_wall_sound(94), (0, 1));
     }
 
-    /// W4-c15 — `WorldGen.KillWall(i, j, fail)` (`WorldGen.cs:60368-60408`):
+    /// W4-c15 — `WorldGen.KillWall(i, j, fail)` (`WorldGen.cs:60965-61005`):
     /// the fail flag keeps the wall and reports `Failed` (the app plays the
-    /// cue on that arm too, `:60385` precedes the fail return `:60395`); the
-    /// progression refusal folds into the same arm (`:60384`); the empty
-    /// cell / 350 answer `None` (no cue); success clears paint + re-frames.
+    /// cue on that arm too, `:60982` precedes the fail return `:60992-60995`);
+    /// the progression refusal folds into the same arm (`:60981`); the empty
+    /// cell answers `None` (no cue); the fail arm still runs `SquareWallFrame`
+    /// (`:60994`), success clears paint + re-frames.
+    /// `KillWall` itself has NO 350 guard (`:60977-60980` is `wall <= 0` only):
+    /// a direct call breaks 350, and the unbreakable gate is the caller's
+    /// `Player.CanPlayerSmashWall` (`Player.cs:46396-46399`), pinned below.
     #[test]
     fn w4_c15_kill_wall_reports_the_fail_arm_and_keeps_the_wall() {
         let mut w = ground_world();
         let i = w.index(10, 10);
         w.tiles[i].wall = 4;
         w.set_wall_paint(10, 10, 9);
+        // The fail arm's `SquareWallFrame(i, j)` (`:60994`) runs too: the
+        // `Framing.WallFrame` head clears the paint of an empty neighbour
+        // (`Framing.cs:337-341`), so its paint cannot survive.
+        w.set_wall_paint(9, 10, 9);
         // The caller's fail flag (`Player.PickWall`'s sub-100 tick,
-        // `Player.cs:45957`): the wall AND its paint stay.
+        // `Player.cs:46434`): the wall AND its paint stay.
         assert_eq!(kill_wall(&mut w, 10, 10, true), Some(WallBreak::Failed(4)));
         assert_eq!(w.tile(10, 10).unwrap().wall, 4);
         assert_eq!(w.wall_paint(10, 10), 9);
+        assert_eq!(w.wall_paint(9, 10), 0, "the fail arm re-frames the square");
         // The progression refusal reports Failed WITHOUT the flag —
-        // dungeon 7 pre-Skeletron (`:60412`), temple 87 pre-Golem (`:60416`).
+        // dungeon 7 pre-Skeletron (`:61009-61011`), temple 87 pre-Golem
+        // (`:61013-61015`).
         w.tiles[i].wall = 7;
         assert_eq!(kill_wall(&mut w, 10, 10, false), Some(WallBreak::Failed(7)));
         assert_eq!(w.tile(10, 10).unwrap().wall, 7);
         w.tiles[i].wall = 87;
         assert_eq!(kill_wall(&mut w, 10, 10, false), Some(WallBreak::Failed(87)));
-        // Post-boss the same cells break; the paint clears (`:60402`).
+        // Post-boss the same cells break; the paint clears (`:60999`).
         w.downed_skeletron = true;
         w.tiles[i].wall = 7;
         assert_eq!(kill_wall(&mut w, 10, 10, false), Some(WallBreak::Broken(7)));
         assert_eq!(w.wall_paint(10, 10), 0);
-        // The no-cue refusals: empty wall (`:60380`) and the 350 fold.
+        // The no-cue refusal: an empty wall (`:60977-60980`).
         assert_eq!(kill_wall(&mut w, 10, 10, false), None);
+        // 350: `KillWall` has NO 350 guard (`:60977-60980` is its only wall
+        // gate), so a direct call breaks it (A18-w1-4/w2-2): the fail arm
+        // reports `Failed`, the success arm reports `Broken` and clears it.
+        // What keeps 350 alive in game is the caller's gate
+        // (`Player.CanPlayerSmashWall`, `Player.cs:46396-46399`), pinned while
+        // the wall is still there.
         w.tiles[i].wall = WALL_UNBREAKABLE;
-        assert_eq!(kill_wall(&mut w, 10, 10, true), None);
-        // Out of world (`:60370`): None, both arms.
+        assert_eq!(
+            kill_wall(&mut w, 10, 10, true),
+            Some(WallBreak::Failed(WALL_UNBREAKABLE))
+        );
+        assert_eq!(w.tile(10, 10).unwrap().wall, WALL_UNBREAKABLE);
+        assert!(!can_player_smash_wall(&w, 10, 10), "the caller gate owns 350");
+        assert_eq!(
+            kill_wall(&mut w, 10, 10, false),
+            Some(WallBreak::Broken(WALL_UNBREAKABLE))
+        );
+        assert_eq!(w.tile(10, 10).unwrap().wall, 0);
+        // Out of world (`:60967-60969`): None, both arms.
         assert_eq!(kill_wall(&mut w, -1, 10, false), None);
         assert_eq!(kill_wall(&mut w, 10, 999, true), None);
         // The success-only wrapper keeps its old contract on every arm.
@@ -763,12 +831,20 @@ mod tests {
         assert_eq!(break_wall(&mut w, 10, 10), None, "the wrapper hides Failed");
     }
 
-    /// W4-c15 — the fail arm's cue is the SAME four-arm table
-    /// (`KillWall_PlaySounds` reads only `tileCache.wall`, `:60423-60441` —
-    /// the fail flag never reaches it): a failed dungeon-7 tick digs (0),
-    /// a failed grass-63 tick is Grass (6), a failed temple-87 tick digs.
+    /// W4-c15 — the fail arm really runs `KillWall`'s fail return
+    /// (`:60992-60995`), not just the pure table: a failed dungeon-7 and a
+    /// failed grass-63 tick each report `Failed`. The cue they route to is the
+    /// SAME four-arm table (`KillWall_PlaySounds` reads only `tileCache.wall`,
+    /// `:61020-61038` — the fail flag never reaches it): the dungeon-7 tick
+    /// digs (0), the grass-63 tick is Grass (6), the temple-87 tick digs.
     #[test]
     fn w4_c15_the_fail_arm_plays_the_same_cue_table() {
+        let mut w = ground_world();
+        let i = w.index(10, 10);
+        w.tiles[i].wall = 7;
+        assert_eq!(kill_wall(&mut w, 10, 10, true), Some(WallBreak::Failed(7)));
+        w.tiles[i].wall = 63;
+        assert_eq!(kill_wall(&mut w, 10, 10, true), Some(WallBreak::Failed(63)));
         assert_eq!(kill_wall_sound(7), (0, 1), "dungeon unsafe digs");
         assert_eq!(kill_wall_sound(87), (0, 1), "temple digs");
         assert_eq!(kill_wall_sound(63), (6, 1), "grass stays grass");
@@ -777,7 +853,7 @@ mod tests {
 
     // ---- S1-P-i33: the wall placement/removal census fixes ----------------
 
-    /// `WorldGen.PlaceWall`'s boundary guard (`WorldGen.cs:75127`): the outer
+    /// `WorldGen.PlaceWall`'s boundary guard (`WorldGen.cs:75959`): the outer
     /// two-cell ring refuses the write (`i <= 1 || j <= 1 || i >= w-2 || j >= h-2`).
     #[test]
     fn s1_p_i33_place_wall_refuses_the_outer_ring() {
@@ -792,7 +868,7 @@ mod tests {
         }
     }
 
-    /// `Main.wallHouse` (`Main.cs:9741-9789`, `:10353-10577`): the full 279-wall
+    /// `Main.wallHouse` (`Main.cs:10027-10863`, declared `:1476`): the full 279-wall
     /// table — the safe walls the hammer/replacement gates treat as player-made,
     /// and the unsafe worldgen walls that are absent.
     #[test]
@@ -818,7 +894,7 @@ mod tests {
         assert_eq!(count, 279, "Main.wallHouse has 279 members");
     }
 
-    /// `Player.CanPlayerSmashWall` (`Player.cs:45917-45940`): 350 refuses; a
+    /// `Player.CanPlayerSmashWall` (`Player.cs:46394-46417`): 350 refuses; a
     /// house wall always smashes; an unsafe wall smashes only while some 3×3
     /// neighbour is open or a house wall.
     #[test]
@@ -851,7 +927,7 @@ mod tests {
         assert!(can_player_smash_wall(&w, 10, 10));
     }
 
-    /// `WorldGen.NearFriendlyWall` (`WorldGen.cs:52258-52291`): the edge returns
+    /// `WorldGen.NearFriendlyWall` (`WorldGen.cs:52797-52830`): the edge returns
     /// true; an unsafe wall surrounded by unsafe walls returns false; an open
     /// or house-wall neighbour returns true.
     #[test]
@@ -879,7 +955,7 @@ mod tests {
         assert!(near_friendly_wall(&w, 10, 10));
     }
 
-    /// `WorldGen.ReplaceWall` (`WorldGen.cs:62530-62556`): swaps an existing
+    /// `WorldGen.ReplaceWall` (`WorldGen.cs:63139-63165`): swaps an existing
     /// wall, refuses empty/0-target/350/out-of-count, clears the paint/coating,
     /// and returns the OLD wall id.
     #[test]
@@ -906,27 +982,48 @@ mod tests {
         assert_eq!(replace_wall(&mut w, 12, 12, 16), None, "unbreakable");
     }
 
-    /// `KillWall_CheckFailure` (`WorldGen.cs:60410-60421`): the dungeon walls
-    /// refuse before Skeletron, the temple wall 87 before Golem; both open
-    /// after the boss. `break_wall` and `replace_wall` honour it.
+    /// `KillWall_CheckFailure` (`WorldGen.cs:61007-61018`): all nine
+    /// `Main.wallDungeon` members (`Main.cs:10884-10892`) refuse before
+    /// Skeletron, the temple wall 87 before Golem; they open after the boss.
+    /// `break_wall` and `replace_wall` honour it.
     #[test]
     fn s1_p_i33_progression_walls_refuse_until_the_boss() {
         let mut w = ground_world();
         let i = w.index(10, 10);
-        w.tiles[i].wall = 7; // blue dungeon unsafe
-        assert_eq!(break_wall(&mut w, 10, 10), None, "pre-Skeletron");
-        assert_eq!(replace_wall(&mut w, 10, 10, 17), None, "pre-Skeletron replace");
+        // All nine `Main.wallDungeon` walls: 7, 8, 9 and 94..=99.
+        const DUNGEON_WALLS: [u16; 9] = [7, 8, 9, 94, 95, 96, 97, 98, 99];
+        for &wall in &DUNGEON_WALLS {
+            w.tiles[i].wall = wall;
+            assert_eq!(
+                break_wall(&mut w, 10, 10),
+                None,
+                "pre-Skeletron break {wall}"
+            );
+            assert_eq!(
+                replace_wall(&mut w, 10, 10, 17),
+                None,
+                "pre-Skeletron replace {wall}"
+            );
+        }
         w.downed_skeletron = true;
-        assert_eq!(break_wall(&mut w, 10, 10), Some(7), "post-Skeletron");
-        // The temple wall 87 before Golem.
+        for &wall in &DUNGEON_WALLS {
+            w.tiles[i].wall = wall;
+            assert_eq!(
+                break_wall(&mut w, 10, 10),
+                Some(wall),
+                "post-Skeletron {wall}"
+            );
+        }
+        // The temple wall 87 before Golem: both entries refuse.
         let j = w.index(12, 12);
         w.tiles[j].wall = 87;
         assert_eq!(break_wall(&mut w, 12, 12), None, "pre-Golem");
+        assert_eq!(replace_wall(&mut w, 12, 12, 17), None, "pre-Golem replace");
         w.downed_golem = true;
         assert_eq!(break_wall(&mut w, 12, 12), Some(87), "post-Golem");
     }
 
-    /// `break_wall` clears the wall paint/coating (`WorldGen.cs:60402` →
+    /// `break_wall` clears the wall paint/coating (`WorldGen.cs:60999` →
     /// `Tile.ClearWallPaintAndCoating`, `Tile.cs:911-916`) so a removed wall
     /// never leaks its paint onto the next placement.
     #[test]
@@ -943,18 +1040,18 @@ mod tests {
         assert!(!w.fullbright_wall(10, 10));
     }
 
-    /// `WorldGen.KillWall_GetItemDrops` (`WorldGen.cs:60452-61343`): the drop
+    /// `WorldGen.KillWall_GetItemDrops` (`WorldGen.cs:61049-61940`): the drop
     /// conversions the reverse `createWall` lookup misses — unsafe dungeon →
     /// safe item, stone 1 → StoneBlock 26, glass 21 → 392, natural unsafe → 0.
     #[test]
     fn s1_p_i33_kill_wall_drop_conversions() {
-        // The unsafe→safe dungeon conversions (`:60685-60700`, `:61304-61327`).
+        // The unsafe→safe dungeon conversions (`:61282-61297`, `:61901-61924`).
         assert_eq!(kill_wall_drop(7), 135);
         assert_eq!(kill_wall_drop(8), 138);
         assert_eq!(kill_wall_drop(9), 140);
         assert_eq!(kill_wall_drop(94), 1378);
         assert_eq!(kill_wall_drop(99), 1383);
-        // The leading switch (`:60456-60593`).
+        // The leading switch (`:61053-61190`).
         assert_eq!(kill_wall_drop(237), 4233);
         assert_eq!(kill_wall_drop(275), 3273);
         assert_eq!(kill_wall_drop(304), 3340);
@@ -965,19 +1062,67 @@ mod tests {
         assert_eq!(kill_wall_drop(21), 392); // glass → GlassWall item
         assert_eq!(kill_wall_drop(168), 2696);
         assert_eq!(kill_wall_drop(87), 1102); // temple → LihzahrdBrickWall
-        // The range writes (`:61124-61131`, `:61332-61339`).
+        // The range writes (`:61721-61728`, `:61929-61936`).
         assert_eq!(kill_wall_drop(116), 1948);
         assert_eq!(kill_wall_drop(125), 1957);
         assert_eq!(kill_wall_drop(126), 2008);
         assert_eq!(kill_wall_drop(88), 1267);
         assert_eq!(kill_wall_drop(93), 1272);
         assert_eq!(kill_wall_drop(138), 2210);
-        // The 153..166 inner switch (`:60901-60948`).
+        // The 153..166 inner switch (`:61498-61545`).
         assert_eq!(kill_wall_drop(153), 2677);
         assert_eq!(kill_wall_drop(154), 2679);
         // Natural unsafe walls drop nothing.
         assert_eq!(kill_wall_drop(2), 0); // dirt unsafe
         assert_eq!(kill_wall_drop(15), 0); // mud unsafe
         assert_eq!(kill_wall_drop(63), 0); // grass unsafe
+    }
+
+    /// The FULL `KillWall_GetItemDrops` table (`WorldGen.cs:61049-61937`), one
+    /// entry per wall id, derived by evaluating the C# leading switch, the
+    /// sequential `if` writes, the 153..166 and 359..366 switches and the four
+    /// range writes in order. The spot checks above read as documentation; this
+    /// pins the whole table on every id (A18-w2-7).
+    const EXPECTED_WALL_DROPS: [u16; 367] = [
+        0, 26, 0, 0, 93, 130, 132, 135, 138, 140, 142, 144,
+        146, 0, 330, 0, 30, 135, 138, 140, 330, 392, 417, 418,
+        419, 420, 421, 479, 0, 587, 592, 595, 605, 606, 608, 610,
+        615, 616, 617, 618, 0, 622, 623, 624, 663, 720, 721, 722,
+        0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+        3584, 0, 0, 0, 0, 0, 745, 746, 747, 0, 0, 0,
+        750, 752, 764, 768, 769, 770, 1723, 0, 0, 0, 825, 0,
+        884, 927, 1126, 1102, 1267, 1268, 1269, 1270, 1271, 1272, 1378, 1379,
+        1380, 1381, 1382, 1383, 1378, 1379, 1380, 1381, 1382, 1383, 1447, 1448,
+        1126, 1590, 1592, 1594, 1102, 1726, 1728, 1730, 1948, 1949, 1950, 1951,
+        1952, 1953, 1954, 1955, 1956, 1957, 2008, 2009, 2010, 2011, 2012, 2013,
+        2014, 2158, 2159, 2160, 2169, 2170, 2210, 2211, 2212, 2213, 2263, 2264,
+        2271, 2333, 2432, 2433, 2434, 2505, 2507, 2506, 2508, 2677, 2679, 2681,
+        2683, 2678, 2680, 2682, 2684, 2686, 2688, 2690, 2685, 2687, 2689, 2691,
+        2696, 2698, 0, 0, 2788, 2789, 2790, 2791, 2861, 3067, 0, 3083,
+        0, 3089, 3101, 3082, 3088, 0, 3238, 0, 0, 0, 0, 0,
+        0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+        0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+        0, 0, 0, 0, 0, 0, 0, 0, 3472, 3751, 3752, 3753,
+        3760, 3761, 3762, 3952, 3954, 3956, 4052, 4053, 4140, 4233, 4234, 4235,
+        4236, 4260, 4279, 4280, 0, 4424, 4486, 4487, 4488, 4489, 4490, 4491,
+        4492, 4493, 4494, 4495, 4496, 4497, 4498, 4499, 4500, 4501, 4502, 4503,
+        4504, 4505, 4506, 4507, 4508, 4509, 4510, 4511, 0, 0, 4512, 3273,
+        4513, 4514, 4515, 4516, 4517, 4518, 4519, 4520, 4521, 4522, 4523, 4524,
+        4525, 4526, 4527, 4528, 4529, 4530, 4531, 4532, 4533, 4534, 4535, 4536,
+        4537, 4538, 4539, 4540, 3340, 3341, 3342, 3343, 3344, 3345, 3346, 3348,
+        4565, 4548, 4647, 4667, 5216, 5217, 5291, 5307, 5396, 5397, 5399, 5409,
+        5410, 5411, 5412, 5413, 5414, 5415, 5416, 5418, 5420, 5422, 5424, 5426,
+        5428, 5434, 5436, 5430, 5432, 5445, 5446, 5447, 5448, 5449, 5450, 5494,
+        5623, 0, 0, 5711, 5734, 5919, 5921, 5923, 5925, 5927, 5931, 5954,
+        5997, 6020, 6043, 6066, 6089, 6110, 6133,
+    ];
+
+    #[test]
+    fn s1_p_i33_kill_wall_drop_table_matches_the_csharp_for_every_wall() {
+        assert_eq!(EXPECTED_WALL_DROPS.len(), WALL_COUNT as usize);
+        for (wall, &expected) in EXPECTED_WALL_DROPS.iter().enumerate() {
+            let got = kill_wall_drop(wall as u16);
+            assert_eq!(got, expected, "wall {wall}: port {got}, C# {expected}");
+        }
     }
 }

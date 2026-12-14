@@ -132,8 +132,24 @@ fn kill_step(p: &mut Projectile, world: &World) {
     }
     let nx = p.pos.x + p.vel.x;
     let ny = p.pos.y + p.vel.y;
-    let hit_x = crate::player::collides_rect(world, nx, p.pos.y, p.w, p.h);
-    let hit_y = crate::player::collides_rect(world, p.pos.x, ny, p.w, p.h);
+    // `:19989-19992` — `GetCollisionParams`' `width - 12` arm (the
+    // 247/248/507/508/662/680/685/757/928/1038/1116 kinds, the 507 javelin
+    // among them): the probe box shrinks to `w-12 × h-12` and its origin is
+    // the CENTRE minus half the collision size (`:17602-17603`, the default
+    // `resizeAnchor` 0.5). The other kill_step kinds keep the full row box.
+    let shrink = matches!(
+        p.kind,
+        247 | 248 | 507 | 508 | 662 | 680 | 685 | 757 | 928 | 1038 | 1116
+    );
+    let (cw, ch) = if shrink {
+        ((p.w - 12.0).max(1.0), (p.h - 12.0).max(1.0))
+    } else {
+        (p.w, p.h)
+    };
+    let ox = (p.w - cw) * 0.5;
+    let oy = (p.h - ch) * 0.5;
+    let hit_x = crate::player::collides_rect(world, nx + ox, p.pos.y + oy, cw, ch);
+    let hit_y = crate::player::collides_rect(world, p.pos.x + ox, ny + oy, cw, ch);
     if hit_x || hit_y {
         p.kill_time_left = p.time_left;
         p.active = false;
@@ -305,7 +321,7 @@ fn card_frame_machine(p: &mut Projectile) {
 /// the 971 pulse's `NextFloatDirection` (`:40795`); the 975 pulse's two
 /// `RotatedByRandom`/`RotatedBy` chains + the `Next(3)` clone gate
 /// (`:40812-40826`) and the latch's 10 `NextVector2CircularEdge` unit draws
-/// (`:40838-40845`); the 1024 return-latch 6×3 `NextFloat` (`:40877-40887`).
+/// (`:40838-40845`); the 1024 return-latch 6×4 `NextFloat` (`:41555-41565`).
 /// The 598/636 arms draw ZERO.
 ///
 /// The movement stand-in (ANALYSIS): the flying stickers ride the
@@ -571,7 +587,7 @@ pub(crate) fn target_sticker_step(
         // `:40869-40874` — the rotation (+π/2 then the card's −π/2).
         p.rot = p.vel.y.atan2(p.vel.x);
         if card && p.local_ai[1] == 0.0 {
-            // `:40877-40887` — the return-latch six-dust fan: per dust the
+            // `:41555-41565` - the return-latch six-dust fan: per dust the
             // scale argument's NextFloat (`0.8 + NextFloat * 1.7`), the
             // velocity's NextFloat (`-1 + NextFloat * 2`) then
             // NextVector2Circular(1,1)'s unit + radius (two more).
@@ -738,7 +754,7 @@ pub(crate) fn bee_step(p: &mut Projectile, world: &World, npcs: &[Npc]) {
 /// stick pin, `:11335`) — the pool sets the pin BEFORE this call (the
 /// `:13210-13217` stick runs ahead of `StatusNPC`).
 pub(crate) fn thrown_on_hit(p: &Projectile, npc: &mut Npc, npc_idx: u16, rng: &mut dyn DropRng) {
-    // `:11314-11317` — the Ale (669): 1/20 Tipsy (31) for `60 * Next(2,6)`
+    // `:11251-11253` - the Ale (669): 1/20 Confused (31) for `60 * Next(2,6)`
     // ticks (W4-d7 F4). The `Next(20)` gate draws FIRST; the duration draw
     // only on a hit.
     if p.kind == ALE && rng.next_range(0, 20) == 0 {
@@ -780,11 +796,11 @@ pub(crate) fn thrown_on_hit(p: &Projectile, npc: &mut Npc, npc_idx: u16, rng: &m
     }
 }
 
-/// `StatusPlayer`'s Ale arm (`Projectile.cs:11798-11801` / `:12142-12145`,
-/// W4-d7 F4): the 669's player-contact hit rolls 1/20 Tipsy (31) for
+/// `StatusPlayer`'s Ale arm (`Projectile.cs:11738-11741` / `:12088-12091`,
+/// W4-d7 F4): the 669's player-contact hit rolls 1/20 Confused (31) for
 /// `60 * Next(2,6)` ticks — the `Next(20)` gate draws FIRST, the duration only
-/// on a hit. NOTE: not wired yet — the pool's `damage_player` lane has no call
-/// (the C# `Hurt(...) > 0 && !dead` gate, `:14868-14870`/`:15050-15052`).
+/// on a hit. Wired at `ProjectilePool::damage_player` on the landed EVP hit
+/// (`Projectile.cs:14872-14874`: `Hurt(..) > 0 && !dead` → `StatusPlayer`).
 pub(crate) fn ale_status_player(p: &Projectile, player: &mut crate::player::Player, rng: &mut dyn DropRng) {
     if p.kind == ALE && rng.next_range(0, 20) == 0 {
         player.buffs.add_buff(31, 60 * rng.next_range(2, 6));
@@ -800,14 +816,32 @@ pub(crate) fn ale_status_player(p: &Projectile, player: &mut crate::player::Play
 /// torch/golf/mud-adjacency rows); the two evil arms keep the
 /// `convert_cell_flavor` per-cell map until d1's type-1/4 cells land (the
 /// `convert_cleanse` precedent); the reframe rides its documented
-/// `reframe_area` superset.
-pub(crate) fn water_death(p: &Projectile, world: &mut World) {
+/// `reframe_area` superset. The conversion's tree cross-kill / frame rolls
+/// ride the caller's `genRand` (`WorldGen.cs:56317`), so `rng` is the same
+/// live stream the projectile update already advances (a03-P1-2).
+pub(crate) fn water_death(
+    p: &Projectile,
+    world: &mut World,
+    rng: &mut dyn tr_core::loot::DropRng,
+) {
     // `:77631-77632` — the centre tile (`(position + width/2) / 16`).
     let i = (p.pos.x + p.w * 0.5) as i32 / 16;
     let j = (p.pos.y + p.h * 0.5) as i32 / 16;
+    // The live `UpdateProjectiles` stream IS `WorldGen.genRand`
+    // (`WorldGen.cs:4445`, the `SwapRandom`); a scripted test stream has no
+    // concrete `UnifiedRandom`, so the scratch generator keeps the tests
+    // deterministic (projectile_ai_misc's `ai_spray` precedent).
+    let mut scratch;
+    let gen_rng: &mut tr_core::UnifiedRandom = match rng.as_unified_random() {
+        Some(r) => r,
+        None => {
+            scratch = tr_core::UnifiedRandom::default();
+            &mut scratch
+        }
+    };
     if p.kind == HOLY_WATER {
         // `:77635` — `WorldGen.Convert(i2, j, 2, 4)`: the C3 walk + cell.
-        tr_core::spread::convert_sized_hallow(world, i, j, 4);
+        tr_core::spread::convert_sized_hallow_rng(world, i, j, 4, gen_rng);
         return;
     }
     let flavor = match p.kind {
@@ -825,7 +859,7 @@ pub(crate) fn water_death(p: &Projectile, world: &mut World) {
                 && k < world.width - 1
                 && l < world.height - 1
             {
-                tr_core::spread::convert_cell_flavor(world, k, l, flavor, true);
+                tr_core::spread::convert_cell_flavor_rng(world, k, l, flavor, true, gen_rng);
             }
         }
     }
@@ -1391,7 +1425,7 @@ mod tests {
         w.tiles[i].flags |= tr_core::tile::FLAG_ACTIVE;
         let mut p = proj(HOLY_WATER);
         p.pos = Vec2::new(30.0 * 16.0, 300.0 * 16.0);
-        water_death(&p, &mut w);
+        water_death(&p, &mut w, &mut tr_core::UnifiedRandom::default());
         // The stone at the centre hallow-converts (1 → 117 pearlstone).
         let t = w.tile(30, 300).unwrap();
         assert_eq!(t.kind, 117, "the centre stone hallow-converts");
@@ -1424,7 +1458,7 @@ mod tests {
         w.tiles[g].flags |= tr_core::tile::FLAG_ACTIVE;
         let mut p = proj(HOLY_WATER);
         p.pos = Vec2::new(30.0 * 16.0, 300.0 * 16.0);
-        water_death(&p, &mut w);
+        water_death(&p, &mut w, &mut tr_core::UnifiedRandom::default());
         assert_eq!(w.tile(30, 300).unwrap().frame_y, 20 * 22, "the torch → style 20");
         assert_eq!(w.tile(31, 300).unwrap().kind, 492, "the golf grass → 492");
         // The mud arm: a mud 59 with a hallow-grass 109 neighbour → dirt 0.
@@ -1437,7 +1471,7 @@ mod tests {
         w2.tiles[h].flags |= tr_core::tile::FLAG_ACTIVE;
         let mut p2 = proj(HOLY_WATER);
         p2.pos = Vec2::new(30.0 * 16.0, 300.0 * 16.0);
-        water_death(&p2, &mut w2);
+        water_death(&p2, &mut w2, &mut tr_core::UnifiedRandom::default());
         assert_eq!(w2.tile(30, 300).unwrap().kind, 0, "the mud beside the 109 → dirt");
     }
 
@@ -1516,18 +1550,18 @@ mod tests {
         assert_eq!(types2, vec![6], "the single type-6 fire dust");
     }
 
-    /// W4-d7 F4 — the Ale's Tipsy roll: Next(20) gate FIRST, then 60*Next(2,6)
-    /// only on a hit (`Projectile.cs:11314-11317`).
+    /// W4-d7 F4 - the Ale's Confused roll: Next(20) gate FIRST, then 60*Next(2,6)
+    /// only on a hit (`Projectile.cs:11251-11253`).
     #[test]
-    fn w4_d7_f4_ale_tipsy_roll() {
+    fn w4_d7_f4_ale_confused_roll() {
         let p = proj(ALE);
         let mut n = Npc::new(crate::npc::NpcKind::Zombie, 0.0, 0.0, 0, 0.0);
-        // gate 0 → Tipsy, duration Next(2,6)=3 → 180 ticks.
+        // gate 0 → Confused, duration Next(2,6)=3 → 180 ticks.
         let mut rng = ScriptRng::with_rolls(&[0, 3]);
         thrown_on_hit(&p, &mut n, 0, &mut rng);
         assert_eq!(rng.draws, vec![(0, 20), (2, 6)]);
-        assert!(n.buffs.find_buff_index(31).is_some(), "gate 0 applies Tipsy");
-        // gate 1 → no Tipsy, no duration draw.
+        assert!(n.buffs.find_buff_index(31).is_some(), "gate 0 applies Confused");
+        // gate 1 → no Confused, no duration draw.
         let mut n2 = Npc::new(crate::npc::NpcKind::Zombie, 0.0, 0.0, 0, 0.0);
         let mut rng2 = ScriptRng::with_rolls(&[1]);
         thrown_on_hit(&p, &mut n2, 0, &mut rng2);
@@ -1552,7 +1586,7 @@ mod tests {
         assert_eq!(rng.draws[159], (10, 41));
     }
 
-    /// W4-d7 F4 — the Ale row matches SetDefaults (`Projectile.cs:7163-7173`).
+    /// W4-d7 F4 — the Ale row matches SetDefaults (`Projectile.cs:7205-7215`).
     #[test]
     fn w4_d7_f4_ale_row_matches_setdefaults() {
         let ale = proj_data(ALE).expect("the Ale row");
@@ -1560,7 +1594,7 @@ mod tests {
         assert_eq!((ale.w, ale.h), (14.0, 14.0));
         assert_eq!(ale.penetrate, -1);
         assert_eq!(ale.alpha, 255);
-        assert!(ale.melee);
+        assert!(ale.ranged && !ale.melee, "the 669 arm sets ranged, never melee (:7212)");
         assert_eq!(ale.time_left, 3600);
         assert!(ale.tile_collide);
     }
@@ -1652,7 +1686,8 @@ mod tests {
     /// with the target at index 1 (to the −X side) and a dead NPC at index
     /// 0 (to the +X side), a correctly-seated shot (ai1=1) chases −X toward
     /// the live target — the OLD mis-seating (ai0=target, ai1=0) would read
-    /// NPC 0 and either chase +X or kill on the dead target. The a9-side
+    /// NPC 0 and kill (the negative case below runs that same chase branch
+    /// at ai1=0). The a9-side
     /// compose-contract: the cell→614 spawn passes the scan's NPC index as
     /// the target (the `MinionShot.target` field), the dispatch seats it in
     /// ai1 for the 614 only — a9's four machines (156/164/169/206) spawn
@@ -1679,14 +1714,15 @@ mod tests {
         target_sticker_step(&mut p, &w, &npcs, &mut rng, None);
         assert!(p.active, "the live target at ai1=1 keeps the shot alive");
         assert!(p.vel.x < 0.0, "the chase aims at NPC 1 (−X), not NPC 0 (+X)");
-        // The mis-seating contrast: ai1=0 reads the DEAD NPC 0 → kill.
+        // The mis-seating contrast on the SAME 614 chase branch (ai[0]=0):
+        // ai[1]=0 reads the DEAD NPC 0, which is not chaseable -> kill.
         let mut mis = proj(crate::projectile::STARDUST_CELL_MINION_SHOT);
         mis.active = true;
         mis.pos = Vec2::new(500.0, 500.0);
-        mis.ai[0] = 1.0; // the OLD wrong seating (target in ai0)
-        mis.ai[1] = 0.0;
+        mis.ai[0] = 0.0; // the chase state, not the ai[0]==1 stick block
+        mis.ai[1] = 0.0; // ai1 = 0 -> the dead NPC 0
         target_sticker_step(&mut mis, &w, &npcs, &mut rng, None);
-        assert!(!mis.active, "the old ai0=target seating chased the dead NPC 0");
+        assert!(!mis.active, "the chase reads ai1: index 0 is the dead NPC");
     }
 
     /// The stick lifetimes (`:40673-40689`): the Daybreak 5·MaxUpdates = 10 s

@@ -25,9 +25,13 @@
 //! The manager halves ride the port's existing seams: the update is one
 //! `SkyManager.Update` iteration (`SkyManager.cs:24-46`'s `max(1, dayRate)`
 //! loop — the caller loops, `ambience_phase`), the draw is one
-//! `DrawDepthRange` member (`SkyManager.cs:62-68`) at the sky-depth ladder's
-//! `DrawToDepth(1f)` boundary (`Main.cs:60186`, the port's
-//! `draw_range_min(..., 1.0, ...)` slot in `render/sky.rs`). The quad's
+//! `DrawDepthRange` member at the `SkyManager.DrawRemainingDepth` flush
+//! (`SkyManager.cs:70-74`, `Main.cs:61302`; the port's `render/sky.rs:3484-3495`,
+//! minDepth `f32::MIN`, maxDepth `_lastDepth`). The `DrawToDepth(1f)` band
+//! (`Main.cs:61868`) fails the `minDepth < 1f` gate — at that call
+//! `minDepth == 1f`, so `1f < 1f` is false and the quad does not draw there.
+//! (`Main.cs:60186` is the Mushroom-chain `DrawToDepth(1f)` that
+//! `render/bg.rs:2408` notes, NOT this sky.) The quad's
 //! `destinationRectangle` is `(0, 0, screenWidth, screenHeight)` — screen
 //! space, NOT the ±2 pad the `ScreenDarkness` family uses.
 //!
@@ -37,10 +41,10 @@
 //! Deliberate folds (ANALYSIS "The sandstorm sky tint (W4-c40)"):
 //! - `FocusHelper.PauseSkies` (`:26`) — the port's update rides the same
 //!   `!paused` ambience phase gate (the f40 lantern-sky fold).
-//! - the `new Color(Vector4)` byte round-trip — the C# `Color` ctor clamps
-//!   each channel to 0..255 bytes; the port keeps the float product (the
-//!   renderer's tint is float; the ≤1/255 quantisation is the house
-//!   float-tint convention, `render/screen_fx.rs`).
+//! - the `new Color(Vector4)` byte round-trip — reproduced: the C# `Color`
+//!   ctor clamps each channel to 0..1 and truncates to a byte, and each
+//!   `Color operator*` truncates again (`render/sandstorm_sky.rs`'s `draw`
+//!   mirrors `screen_fx.rs`'s `scale_color`/`tint` inline).
 
 use tr_render::SpriteRenderer;
 
@@ -132,19 +136,30 @@ impl SandstormSky {
         }
         // `:53`: `num = Math.Min(1f, Sandstorm.Severity * 1.5f)`.
         let num = (severity * 1.5).min(1.0);
-        // `:54`: `(0.85, 0.66, 0.33, 1) * 0.8 * ColorOfTheSkies.ToVector4()`
-        // then `Color * (_opacity * num)` — every channel (alpha included)
-        // scales by the same product; the sky colour's alpha is 1.
         let a = self.opacity * num;
-        let color = [
-            0.85 * 0.8 * sky_color[0] * a,
-            0.66 * 0.8 * sky_color[1] * a,
-            0.33 * 0.8 * sky_color[2] * a,
-            0.8 * a,
-        ];
         if a <= 0.0 {
             return;
         }
+        // `:54`: `new Color(new Vector4(0.85f, 0.66f, 0.33f, 1f) * 0.8f *
+        // Main.ColorOfTheSkies.ToVector4()) * _opacity * num`. The
+        // `Color(Vector4)` ctor clamps each channel to 0..1 and truncates it
+        // to a byte (`(byte)(v * 255)`); every `Color operator*` then
+        // truncates again (`(int)(b * s)`), alpha included — so the fold is
+        // two byte casts, not a continuous float product.
+        let v4 = [
+            0.85 * 0.8 * sky_color[0],
+            0.66 * 0.8 * sky_color[1],
+            0.33 * 0.8 * sky_color[2],
+            0.8,
+        ];
+        // `new Color(Vector4)`: clamp to 0..1, then truncate to a byte.
+        let q = |v: f32| (v.clamp(0.0, 1.0) * 255.0) as i32 as u8;
+        // `Color operator*`: truncate every channel toward zero.
+        let s = |b: u8, f: f32| (b as f32 * f) as i32 as u8;
+        let scale = |c: [u8; 4], f: f32| [s(c[0], f), s(c[1], f), s(c[2], f), s(c[3], f)];
+        let base = [q(v4[0]), q(v4[1]), q(v4[2]), q(v4[3])];
+        // `Color * _opacity * num`: two separate byte truncations, in order.
+        let color = scale(scale(base, self.opacity), num).map(|b| b as f32 / 255.0);
         // `destinationRectangle = (0, 0, Main.screenWidth, Main.screenHeight)`
         // — the exact screen rect (no ±2 pad). The sky pass draws into the
         // world-space back range, so the screen rect maps through the
@@ -224,27 +239,41 @@ mod tests {
         assert!(!gate(5.0, 6.667), "a band wholly above 1 skips the quad");
     }
 
-    /// The tint product (`:53-54`): `(0.85,0.66,0.33)*0.8*skyColor *
-    /// opacity * min(1, Severity*1.5)` — the severity saturates at 2/3,
-    /// the alpha channel rides the same 0.8 factor.
+    /// The tint product (`:53-54`): `new Color(new Vector4(0.85, 0.66, 0.33,
+    /// 1) * 0.8 * skyColor) * opacity * min(1, Severity*1.5)`. The C# folds
+    /// through TWO byte truncations — the `Color(Vector4)` ctor then each
+    /// `Color * float` — so the pinned channels are byte/255, not a
+    /// continuous product. The severity saturates at 2/3; the alpha base byte
+    /// is 204 (0.8 * 255).
     #[test]
     fn w4_c40_the_tint_math_saturates_severity_at_two_thirds() {
         let sky_color = [0.5, 0.6, 0.7];
         let tint = |opacity: f32, severity: f32| -> [f32; 4] {
             let num = (severity * 1.5).min(1.0);
-            let a = opacity * num;
-            [
-                0.85 * 0.8 * sky_color[0] * a,
-                0.66 * 0.8 * sky_color[1] * a,
-                0.33 * 0.8 * sky_color[2] * a,
-                0.8 * a,
-            ]
+            let q = |v: f32| (v.clamp(0.0, 1.0) * 255.0) as i32 as u8;
+            let s = |b: u8, f: f32| (b as f32 * f) as i32 as u8;
+            let scale =
+                |c: [u8; 4], f: f32| [s(c[0], f), s(c[1], f), s(c[2], f), s(c[3], f)];
+            let base = [
+                q(0.85 * 0.8 * sky_color[0]),
+                q(0.66 * 0.8 * sky_color[1]),
+                q(0.33 * 0.8 * sky_color[2]),
+                q(0.8),
+            ];
+            scale(scale(base, opacity), num).map(|b| b as f32 / 255.0)
         };
+        // The `Color(Vector4)` bytes for [0.5, 0.6, 0.7] are [86, 80, 47, 204]
+        // (0.34 * 255 = 86.7 → 86, etc.). At num 0.5: 86→43, 80→40 and
+        // 47 * 0.5 = 23.5 → 23 (truncated, NOT 23.5).
         let half = tint(1.0, 1.0 / 3.0); // severity 1/3 → num 0.5
-        assert!((half[0] - 0.85 * 0.8 * 0.5 * 0.5).abs() < 1e-6);
-        assert!((half[3] - 0.8 * 0.5).abs() < 1e-6);
+        assert_eq!(half, [43.0 / 255.0, 40.0 / 255.0, 23.0 / 255.0, 102.0 / 255.0]);
+        // Two separate `Color * float` steps, in order: blue 47 → (42.3) 42 →
+        // (37.8) 37, where a single 0.81 multiply would give 38.
+        let dark = tint(0.9, 0.6); // num = min(1, 0.9) = 0.9
+        assert_eq!(dark, [69.0 / 255.0, 64.0 / 255.0, 37.0 / 255.0, 164.0 / 255.0]);
         // Severity 2/3 and 1 both saturate num at 1.
         assert_eq!(tint(1.0, 2.0 / 3.0), tint(1.0, 1.0));
+        assert_eq!(tint(1.0, 1.0), [86.0 / 255.0, 80.0 / 255.0, 47.0 / 255.0, 204.0 / 255.0]);
         // Opacity 0 → every channel 0 (the quad is skipped).
         assert_eq!(tint(0.0, 1.0), [0.0; 4]);
     }

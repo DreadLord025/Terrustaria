@@ -75,18 +75,45 @@ pub(crate) fn black_fade_dist(app: &App) -> f32 {
     (sw * sw + sh * sh).sqrt() / 2.0 + 100.0
 }
 
-/// `Player.GetPanControlValues` (`Player.cs:6273-6295`): the scope/binocular
-/// pan factors. The port's `Player.scope` (the scope item's zoom state) is not
-/// ported, so the binoculars' 0.8 arm folds to its 2/3 value and the plain
-/// scoped 0.5 arm is absent; the held-item arms are verbatim.
+/// `SpriteViewMatrix.Rebuild` (`SpriteViewMatrix.cs:149-153`) + `Camera`'s
+/// derived size (`Graphics/Camera.cs:14`): the render zoom is quantized to
+/// 1/128 (`Utils.Round(zoom/(1/128))*(1/128)`), the zoom-frame translation is
+/// `round(V/2 − V/(2q))` (banker's) and `ScaledSize = V − translation*2`.
+fn view_frame(screen: Vec2, zoom: f32) -> (Vec2, Vec2) {
+    // `zoom` is `ForcedMinimumZoom * Clamp(GameZoomTarget, 1, 2)` >= 1
+    // (`Main.cs:61999`), so the quantized divisor cannot reach zero.
+    let q = (zoom / (1.0 / 128.0)).round_ties_even() * (1.0 / 128.0);
+    let half = screen * 0.5;
+    let translation = Vec2::new(
+        (half.x - half.x / q).round_ties_even(),
+        (half.y - half.y / q).round_ties_even(),
+    );
+    (translation, screen - translation * 2.0)
+}
+
+/// `Player.GetPanControlValues` (`Player.cs:6259-6280`): the scope/binocular
+/// pan factors, in the C# arm order — plain scope 0.5, Sniper Rifle 2/3,
+/// Sniper Rifle + scope 0.8, Binoculars 2/3/no-RMB. `scope` is the C#
+/// `Player.scope` field (armed by `ApplyEquipFunctional`'s scope-accessory
+/// arm, `:14989-14998`, cleared at `:18716`), ported on `Player.scope`.
 fn pan_control_values(player: &crate::player::Player) -> (f32, bool) {
+    let scope = player.scope;
     let mut pan_factor = -1.0f32;
     let mut needs_mouse_right = true;
-    // `HeldItem.type == 1254` (Sniper Rifle, scoped) → 2/3.
+    // `if (scope)` (`:6263-6266`).
+    if scope {
+        pan_factor = 0.5;
+    }
+    // `HeldItem.type == 1254` (Sniper Rifle) → 2/3 (`:6267-6270`).
     if player.held_item_kind == 1254 {
         pan_factor = 2.0 / 3.0;
     }
-    // `HeldItem.type == 1299` (Binoculars) → 2/3, no RMB.
+    // `HeldItem.type == 1254 && scope` (Sniper Rifle + scope) → 0.8
+    // (`:6271-6274`).
+    if player.held_item_kind == 1254 && scope {
+        pan_factor = 0.8;
+    }
+    // `HeldItem.type == 1299` (Binoculars) → 2/3, no RMB (`:6275-6279`).
     if player.held_item_kind == 1299 {
         pan_factor = 2.0 / 3.0;
         needs_mouse_right = false;
@@ -117,6 +144,8 @@ fn get_player_controlled_camera_pan(
     let Some(player) = app.player.as_ref() else {
         return false;
     };
+    // `Player.scope` (`Player.cs:6263`; armed by the scope-accessory pass,
+    // `:14989-14999`, cleared at `:18716`) rides the ported `Player.scope`.
     // `Utils.JustBecameTrue(Main.mouseRight, ref _panControlKeyAvailable)`.
     let just_became_true = app.place_down && !state.pan_control_key_available;
     state.pan_control_key_available = app.place_down;
@@ -184,9 +213,14 @@ fn get_player_controlled_camera_pan(
     if (needs_mouse_right && !mouse_right) || app.selected == 58 {
         return false;
     }
-    // `targetPan = vector * Camera.ScaledSize / 2 * panFactor`;
-    // `ScaledSize = UnscaledSize` at the port's zoom frame (`screen/zoom`).
-    *target_pan = vector * Vec2::new(sw, sh) / app.zoom * 0.5 * pan_factor;
+    // `targetPan = vector * Camera.ScaledSize / 2 * panFactor` (`Main.cs:64535`).
+    // `ScaledSize = V − GameViewMatrix.Translation*2` (`Graphics/Camera.cs:14`),
+    // built from the 1/128-quantized render zoom
+    // (`SpriteViewMatrix.cs:149-153`) — the bare `GameZoomTarget` dropped the
+    // `ForcedMinimumZoom` floor.
+    let screen = Vec2::new(sw, sh);
+    let (_, scaled) = view_frame(screen, app.render_zoom(screen));
+    *target_pan = vector * scaled * 0.5 * pan_factor;
     *max_pan_speed = 36.0;
     true
 }
@@ -333,21 +367,15 @@ pub(crate) fn update_camera_at_draw(app: &mut App, state: &mut CameraState) {
     // use the full render-zoom product — the old bare `app.zoom` let the camera
     // be pushed `(ForcedMinimumZoom−1)·screen/2` px outside the play area.
     let zoom = App::forced_minimum_zoom((sw, sh)) * app.zoom;
-    let half = Vec2::new(sw, sh) * 0.5 / zoom;
     let right_world = app.world.width as f32 * TILE_PX;
     let bottom_world = app.world.height as f32 * TILE_PX;
     // `SpriteViewMatrix.Rebuild` (`:149-154`): `translation = round(V/2 −
-    // V/(2z))` (banker's); `Camera.ScaledSize = V − translation*2`
-    // (`Graphics/Camera.cs:14`). The C# clamps the top-left between
-    // `round(playArea.TL − translation)` and
+    // V/(2q))` (banker's) with the 1/128-quantized render zoom `q`;
+    // `Camera.ScaledSize = V − translation*2` (`Graphics/Camera.cs:14`). The
+    // C# clamps the top-left between `round(playArea.TL − translation)` and
     // `round(playArea.BR − ScaledSize − translation)`, then the centre is
     // `top-left + V/2`.
-    let translation = Vec2::new(sw, sh) * 0.5 - half;
-    let translation = Vec2::new(
-        translation.x.round_ties_even(),
-        translation.y.round_ties_even(),
-    );
-    let scaled = Vec2::new(sw, sh) - translation * 2.0;
+    let (translation, scaled) = view_frame(Vec2::new(sw, sh), zoom);
     let min_tl = Vec2::new(640.0, 640.0) - translation;
     let max_tl = Vec2::new(right_world - 640.0, bottom_world - 640.0) - scaled - translation;
     let min_center = Vec2::new(min_tl.x.round_ties_even(), min_tl.y.round_ties_even())
@@ -590,5 +618,37 @@ mod tests {
         let mut state = CameraState::default();
         update_camera_pan(&mut app, &mut state);
         assert_eq!(state.current_pan, Vec2::ZERO, "no scope item, no pan");
+    }
+
+    /// a13-cam-01-3 — `GetPanControlValues`'s arm order (`Player.cs:6259-6280`):
+    /// the plain 0.5 scope floor, the Sniper Rifle's 2/3, Sniper + scope 0.8
+    /// and the Binoculars' 2/3/no-RMB arm, read from the ported `Player.scope`
+    /// (set at `:14989-14999`, cleared at `:18716`); each later arm overrides
+    /// the previous one, exactly as in the C#.
+    #[test]
+    fn a13_cam_01_3_pan_factors_follow_the_scope_arm_order() {
+        let mut app = crate::app::flow::front_flow_tests::flow_app(None, vec![], vec![]);
+        app.world = crate::test_world_helpers::ground();
+        let mut player = crate::player::Player::spawn(&app.world);
+        player.held_item_kind = 0;
+        // Neither the scope nor a pan item: refused (`panFactor = -1`).
+        player.scope = false;
+        assert_eq!(pan_control_values(&player), (-1.0, true));
+        // `if (scope) panFactor = 0.5f;` (`:6263-6266`).
+        player.scope = true;
+        assert_eq!(pan_control_values(&player), (0.5, true));
+        // Sniper Rifle: 2/3 unscoped (`:6267-6270`), 0.8 with the scope
+        // (`:6271-6274`).
+        player.held_item_kind = 1254;
+        player.scope = false;
+        assert_eq!(pan_control_values(&player), (2.0 / 3.0, true));
+        player.scope = true;
+        assert_eq!(pan_control_values(&player), (0.8, true));
+        // Binoculars: 2/3 without RMB (`:6275-6279`), scope or not.
+        player.held_item_kind = 1299;
+        player.scope = false;
+        assert_eq!(pan_control_values(&player), (2.0 / 3.0, false));
+        player.scope = true;
+        assert_eq!(pan_control_values(&player), (2.0 / 3.0, false));
     }
 }

@@ -1,19 +1,23 @@
 //! W4-d9 aiStyle 87 — the ClingerStaff 482's cursed-flame wall (`AI()`'s
-//! inline arm `Projectile.cs:31901-31936`). Census: aiStyles 82/83/84/85/88
+//! inline arm `Projectile.cs:32413-32449`). Census: aiStyles 82/83/84/85/88
 //! were armed on main; 87 was a gap (the row + id landed with the W4-d9
 //! census commit).
 //!
 //! The wall machine:
-//! * `:31903-31904` — the position/height pins: `position.Y = ai[0]`,
+//! * `:32415-32416` — the position/height pins: `position.Y = ai[0]`,
 //!   `height = (int)ai[1]` (the spawn site seeds the wall's top + height).
-//! * `:31905-31912` — face the owner: `direction = ±1` off the centre-X
+//! * `:32417-32424` — face the owner: `direction = ±1` off the centre-X
 //!   comparison against `Main.player[owner].Center.X`.
-//! * `:31913` — the micro-velocity `velocity.X = direction * 1E-06f`.
-//! * `:31914-31924` — the keep-one sibling kill (owner-gated): an active
+//! * `:32425` — the micro-velocity `velocity.X = direction * 1E-06f`.
+//! * `:32426-32436` — the keep-one sibling kill (owner-gated): an active
 //!   same-type same-owner projectile with a HIGHER timeLeft kills this one.
-//! * `:31925-31935` — the dust curtain (the `(width*height)*0.0045` count,
-//!   the 75 dust's noGravity/velocity/scale/position writes). No explicit
-//!   `Main.rand` draws — the dust bodies are the skipped visual layer.
+//! * `:32437-32448` — the dust curtain: the `(width*height)*0.0045` count,
+//!   the 75 dust's noGravity/velocity/scale/position writes. Each iteration
+//!   is a `Dust.NewDust(..., 75, ...)` call, whose internals roll six draws
+//!   (`Dust.cs:177,178,179,180,182,197`) plus the type-75 `Next(-10, 6)`
+//!   (`Dust.cs:223`) — seven per dust. The curtain is emitted by
+//!   `projectile.rs`'s dispatch via
+//!   `projectile_dust::style87_clinger_curtain_482`, not by this arm.
 //!
 //! The supporting seams (the C# sites outside `AI()`):
 //! * the CursedInferno debuff — `StatusNPC`'s 482 arm (`:11665-11668`):
@@ -26,7 +30,10 @@
 //! (the wall is not in the skip list). The dispatch runs the generic
 //! `kill_step` (tileCollide false → the free-move branch).
 //!
-//! RNG contract: ZERO explicit draws — the dust curtain rolls nothing.
+//! RNG contract: this arm rolls nothing itself; the dust curtain (emitted by
+//! `projectile.rs`'s dispatch) spends seven draws per dust — six `NewDust`
+//! internals (`Dust.cs:177,178,179,180,182,197`) plus the type-75
+//! `Next(-10, 6)` (`Dust.cs:223`).
 //!
 //! Code-only round (W4-d9): the witness tests below are WRITTEN NOT RUN.
 
@@ -35,7 +42,7 @@
 use crate::npc::Npc;
 use crate::projectile::{Projectile, CLINGER_STAFF};
 
-/// `Kill()` (`Projectile.cs:70644-70648`) — the sibling-module deactivation
+/// `Kill()` (`Projectile.cs:71767-71774`) — the sibling-module deactivation
 /// (the `projectile_ai_spear` precedent; `Projectile::kill` is private).
 fn kill(p: &mut Projectile) {
     p.kill_time_left = p.time_left;
@@ -48,28 +55,30 @@ fn center_x(p: &Projectile) -> f32 {
     p.pos.x + p.w * 0.5
 }
 
-/// `AI()`'s aiStyle-87 arm (`Projectile.cs:31901-31936`). `owner_center_x`
+/// `AI()`'s aiStyle-87 arm (`Projectile.cs:32413-32449`). `owner_center_x`
 /// is `Main.player[owner].Center.X`; `sibling_kill` is the keep-one scan's
 /// verdict (the pool resolves it — the AI sees only its slot). The dust
-/// curtain rolls nothing explicit.
+/// curtain is not part of this function: the dispatch emits it through
+/// `projectile_dust::style87_clinger_curtain_482`.
 pub(crate) fn ai_clinger_staff(p: &mut Projectile, owner_center_x: f32, sibling_kill: bool) {
-    // `:31903-31904` — the position/height pins.
+    // `:32415-32416` — the position/height pins.
     p.pos.y = p.ai[0];
     p.h = p.ai[1];
-    // `:31905-31912` — face the owner.
+    // `:32417-32424` — face the owner.
     p.direction = if center_x(p) > owner_center_x { 1 } else { -1 };
-    // `:31913` — the micro-velocity.
+    // `:32425` — the micro-velocity.
     p.vel.x = p.direction as f32 * 1e-6;
-    // `:31914-31924` — the keep-one sibling kill (owner-gated in C#; the
+    // `:32426-32436` — the keep-one sibling kill (owner-gated in C#; the
     // pool's local-owner gate folds true for the single-player port).
     if sibling_kill {
         kill(p);
         return;
     }
-    // `:31925-31935` — the dust curtain (skipped: no explicit draws).
+    // `:32437-32448` — the dust curtain (not here: the dispatch emits it via
+    // `projectile_dust::style87_clinger_curtain_482`).
 }
 
-/// The keep-one sibling scan (`Projectile.cs:31916-31923`): an active
+/// The keep-one sibling scan (`Projectile.cs:32426-32436`): an active
 /// same-type same-owner projectile with a HIGHER timeLeft kills this one.
 /// `who_am_i` is this slot's index. The pool calls it with the slot array.
 pub(crate) fn clinger_staff_sibling_kill(slots: &[Projectile], who_am_i: usize) -> bool {

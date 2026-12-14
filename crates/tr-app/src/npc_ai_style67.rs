@@ -4,10 +4,10 @@
 //! functions over a single `Npc`.
 //! **WIRED by W4-c9 (2026-11-21).** The three kinds (`NpcKind::Snail` /
 //! `GlowingSnail` / `MagmaSnail`) claim the aiStyle-67 axis arm
-//! (`npc.rs::ai_067_snail`): the adapter drains the shimmer seam (the
-//! `Transform(677)` request rides `wants_transform` → the sim's
-//! `transform_to_kind`; the statue despawn rides the timer seam +
-//! `wants_spawn_no_cycle`), applies the returned `noGravity` flag
+//! (`npc.rs::ai_067_snail`): the adapter drains the shimmer seam (both
+//! `GetShimmered` arms ride `wants_shimmer_transform`; the shared
+//! `drain_shimmer_transforms` resolves `StatuePoof` / `TransformNpc(677)` and
+//! calls `WorldItem.ShimmerEffect` — the 20×`Next(6)` + `NewDust` burst), applies the returned `noGravity` flag
 //! (`Npc::snail_no_gravity`) and runs the snail's `UpdateCollision` tail
 //! (the `WalkDownSlope` head + `TileCollision` + `Collision_MoveWhileDry`
 //! + [`snail_move_on_slopes`]). The lights feed the draw-side
@@ -54,11 +54,10 @@
 //!     arm (`:91550-91560`) and the `ShimmerTransformToNPC` arm
 //!     (`:91561-91565`) ride [`SnailEvents`]. All three types map to 677
 //!     `Shimmerfly` (`NPCID.cs:10470`'s `359,677` / `360,677` / `655,677`
-//!     rows, `NPCID.cs:12031`); the W4-c9 wiring resolves the transform
-//!     through `wants_transform` → `Npc::transform_to_kind` (the style75
-//!     one-tick drain fold). `WorldItem.ShimmerEffect`'s Item176 cue +
-//!     20-dust `Next(6)` burst is the documented visual skip (the
-//!     item-shimmer path's standing fold).
+//!     rows, `NPCID.cs:12031`); the W4-c9 wiring arms
+//!     `wants_shimmer_transform` and the shared `drain_shimmer_transforms`
+//!     runs `WorldItem.ShimmerEffect` (`:91557`/`:91563` — the 20×`Next(6)`
+//!     burst, a04-s118-3) before the statued poof / the `Transform(677)`.
 //!
 //! Documented skips (render / hit-path, outside the AI arm — ANALYSIS):
 //!   * `Collision_WaterCollision` (`:93055`): aiStyle 67 never wets
@@ -165,10 +164,12 @@ pub fn snail_ai_step(
     // the upper bound is ONE PAST the last valid index (`Main.cs:66984`
     // `new Tile[Main.maxTilesX, Main.maxTilesY]`) and would throw
     // `IndexOutOfRangeException` there; an in-range but unpopulated cell is
-    // `null` and is skipped by `tile != null`. `World::tile` returns `None`
-    // for the out-of-range index and the store never holds null tiles, so the
-    // port skips instead of throwing — identical for every reachable index
-    // (`< width`). The cast is `(int)(Center.X / 16f)` (cast AFTER the float
+    // `null` and is skipped by `tile != null`. `World::tile` yields `Some`
+    // for EVERY in-bounds cell (air included — the store never holds null
+    // tiles) and `None` only out of bounds; the `None` arm stands for both
+    // the C# null-and-skip and the OOB index where the fixed `Tile[,]` would
+    // throw, and an empty in-bounds cell behaves like the C#'s non-null
+    // empty tile. The cast is `(int)(Center.X / 16f)` (cast AFTER the float
     // divide).
     if ctx.net_mode != 1 {
         let (cx, cy) = npc.center();
@@ -277,12 +278,13 @@ pub fn snail_ai_step(
         // `:34446-34451` — the ground probe behind the snail: integer
         // `width / 2 * -direction`, cast AFTER the add, int `/ 16`. A
         // non-topSlope tile under the feet + collideY decrements the timer.
-        // `world.tile` yields `Some` only for an in-bounds, populated cell; its
-        // `None` folds the C# `Main.tile[...] != null` skip (`:34448`) together
-        // with the out-of-range index where the fixed `Tile[,]`
-        // (`Main.cs:66984`) would throw `IndexOutOfRangeException`. The port
-        // deliberately skips both; the index is the NPC's own edge, so it stays
-        // in-bounds throughout normal play.
+        // `world.tile` yields `Some` for EVERY in-bounds cell (air included)
+        // and `None` only out of bounds; the `None` arm covers the OOB index
+        // where the fixed `Tile[,]` (`Main.cs:66984`) would throw
+        // `IndexOutOfRangeException`, and an empty in-bounds cell behaves
+        // like the C#'s non-null empty tile (`topSlope` false, so the probe
+        // matches it exactly as `:34448` does). The index is the NPC's own
+        // edge, so it stays in-bounds throughout normal play.
         let (w, h) = npc.size();
         let half_w = w as i32 / 2;
         let height = h as i32;

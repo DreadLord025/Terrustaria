@@ -169,6 +169,20 @@ fn set_draw_back_gore(on: bool) {
     DRAW_BACK_GORE.store(on, Ordering::Relaxed);
 }
 
+/// Read-only view of the [`DRAW_BACK_GORE`] latch for the G6 world-frame
+/// key (`WorldFrameKey::back_gore`, built in `app/frame/draw.rs`). The
+/// behind quads ride the cached world range, but [`draw_behind`]'s gate is
+/// the PREVIOUS frame's `DrawGore` walk (`Main.cs:64993` `DrawBackGore();`
+/// consumes it at `:65135`, this frame's `draw` re-latches at
+/// `:21876`/`:21883-21886`). The per-slot hash (`back_gore_key` =
+/// [`is_back_slot`]) cannot express that one-frame trail: the onboarding
+/// rebuild draws nothing (latch still false) and a static drip keeps the
+/// same hash, so the cached range would never paint it. Folding this bit
+/// into the key closes the frame. Cross-file sweep 2 (a13-draw-04-1).
+pub(crate) fn back_gore_latch() -> bool {
+    draw_back_gore()
+}
+
 /// `Main.cs:21846-21854` (`DrawGoreBehind`'s per-slot walk gate): the drip
 /// rows OUTSIDE the fall frames 7..=9 - exactly the slots `DrawGore` skips
 /// while latching `Main.drawBackGore` (`:21883-21886`). This is the
@@ -193,7 +207,7 @@ pub(crate) fn is_back_slot(g: &Gore) -> bool {
 /// half alone ([`is_back_slot`]): the latch is re-derived from that same
 /// slot set every frame and only trails it by one onboarding frame.
 pub(crate) fn draws_in_back(g: &Gore) -> bool {
-    draw_back_gore() && is_back_slot(g)
+    back_gore_latch() && is_back_slot(g)
 }
 
 /// One planned gore quad: the rotated top-left in screen px, the size, the

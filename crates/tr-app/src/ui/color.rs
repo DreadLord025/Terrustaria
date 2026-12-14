@@ -144,6 +144,17 @@ pub fn mul(rgb: [u8; 4], m: f32) -> [u8; 4] {
     [f(rgb[0]), f(rgb[1]), f(rgb[2]), f(rgb[3])]
 }
 
+/// XNA `Color.Lerp(a, b, amount)` per channel — the byte-space form the C#
+/// actually runs (`(byte)(a + (b - a) * amount)`, `MathHelper.Lerp` over the
+/// unpacked bytes, truncation toward zero). The single emulation the port's
+/// draw tints read; `t = 1.0` returns `b` exactly, unlike the vector-space
+/// `char_creation::lerp_rgb` (which converts through `/255` and `*255` and can
+/// come back one ulp low). `glow.rs:230` still inlines this same expression.
+pub fn lerp(a: [u8; 4], b: [u8; 4], amount: f32) -> [u8; 4] {
+    let f = |x: u8, y: u8| (x as f32 + (y as f32 - x as f32) * amount) as u8;
+    [f(a[0], b[0]), f(a[1], b[1]), f(a[2], b[2]), f(a[3], b[3])]
+}
+
 /// `Utils.MultiplyRGBA` (`Utils.cs:1995-1998`): per-channel
 /// `(byte)((float)(a * b) / 255f)` — the product computed as int, divided in
 /// float, truncated to the byte. Alpha rides along (unlike `MultiplyRGB`,

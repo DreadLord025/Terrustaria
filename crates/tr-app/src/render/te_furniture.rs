@@ -27,13 +27,19 @@
 //!   `entities::player_draw_layers`, the port's `LegacyPlayerRenderer`.
 //!
 //! Deferrals (recorded in docs/ANALYSIS.md "The TE furniture draw (W4-d57)"):
-//! * `Main.itemAnimations[type]` is unported — the icon source rect is the
-//!   whole item texture (the `ui/slot.rs::draw_item_icon` stand-in); the
-//!   5644 spectate `frameCounterOverride` arm (`ItemSlot.cs:2860-2863`)
-//!   rides the animator.
+//! * `Main.itemAnimations[type]` is WIRED for the 395/471 arms through the
+//!   UI's `DrawItemIcon` source-rect port (`ui/slot.rs::item_icon_rect`,
+//!   clocked from `anim_time`, `ItemSlot.cs:2861-2871`); only the 5644
+//!   spectate `frameCounterOverride` arm (`:2866-2869`) stays deferred on
+//!   row 0. The food platter keeps its own explicit `Frame(1, 3, 0, 2)`
+//!   (`TileDrawing.cs:8123`).
 //! * `TeItem` carries only the wire triple (kind/prefix/stack): `item.alpha`
-//!   and `item.color` are not in the generated `ItemDef`, so the callers
-//!   pass them in (0 / transparent stand-ins). The icon scale resolves the
+//!   resolves through the generated `ItemDef` (`a16-f01-2`), and `item.color`
+//!   comes from `te_item_color` — the ten `Item.SetDefaults` colour arms raw,
+//!   so `[0,0,0,0]` (never set = `Color.Transparent`) skips the second pass
+//!   and every other row runs it — until `ItemDef` grows the column
+//!   (`a16-f01-3`; `ItemSlot.cs:2889-2896`,
+//!   `Item.GetColor` `Item.cs:41535-41541`). The icon scale resolves the
 //!   prefix multiplier through `prefix::prefixed_stats` (`Item.cs:582`).
 //! * The `DrawItemIcon` glowmask / TrapSigned / DrawUnsafeIndicator tails
 //!   (`ItemSlot.cs:2891-2950`) need the glowmask atlas + the wire sheet —
@@ -41,15 +47,18 @@
 //! * `Main.gFade` (the `GetAlpha` 1446/1506/1507/1543-1545 arm) is derived
 //!   from the app clock by `item::main_g_fade` (the C# start-up ramp is not
 //!   reproduced).
-//! * The display doll's dye chain (`UpdateDyes`/`c_head`…) and the held
-//!   projectile preview ([`ai_display_doll`]) stay unwired; the hat rack's
+//! * The display doll's dye chain (`UpdateDyes`/`c_head`…) stays unwired
+//!   (the `fx` queue has no dye variant); the held-projectile preview IS
+//!   wired — [`doll_layers_at`] calls [`ai_display_doll`] and
+//!   [`plan_frame`] carries its `drawLayer <= 3` quads in `proj`
+//!   (`TEDisplayDoll.cs:462-493`). The hat rack's
 //!   `invis = true` is exempt from `Player.ShouldNotDraw`
 //!   (`Player.cs:4006-4015`, `isDisplayDollOrInanimate`), so the caller
 //!   reproduces the transparent body/head by keeping only the helmet layer.
 //! * The anchor tile's paint/fullbright set (`TEDisplayDoll.cs:491-492`) has
 //!   no port paint shader or `Player.isFullbright` field (ANALYSIS).
 
-#![allow(dead_code)] // the doll dye chain + the held-projectile preview keep their decision ports.
+#![allow(dead_code)] // the doll dye chain keeps its decision ports.
 
 use std::collections::HashSet;
 
@@ -340,7 +349,34 @@ pub(crate) fn item_get_alpha(
     }
 }
 
-/// `Item.GetColor(Color)` (`Item.cs:49344-49383`): the `item.color` second
+/// The `Item.SetDefaults` `color = new Color(...)` arms (`Item.cs:1600`,
+/// `:1614`, `:2028`, `:4164`, `:4204`, `:4546`, `:9438`, `:23336`, `:24285`,
+/// `:33220`), raw. `[0, 0, 0, 0]` is the `Item.ResetStats` `color = default`
+/// (`Item.cs:41195`) — XNA's `Color.Transparent` — so every consumer skips it:
+/// `ItemSlot.DrawItemIcon`'s `!= Color.Transparent` (`UI/ItemSlot.cs:2889`)
+/// and the 520/334 arms' `!= default(Color)` (`TileDrawing.cs:8101`, `:8137`).
+/// The `(255, 255, 255, 0)` rows (`:4164` …) are NOT Transparent: their
+/// second pass is the alpha-0 env-light copy (`GetColor` keeps the light RGB).
+///
+/// The registry has no `ItemDef.color` column yet (`a16-f01-3`, see
+/// `itemdata.rs`), so this is the in-file half: the column + the
+/// `tools/GenItemData` emitter replace this table, and every caller here
+/// already reads it through one function.
+fn te_item_color(kind: u16) -> [u8; 4] {
+    match kind {
+        22 => [160, 145, 130, 110],
+        23 => [0, 80, 255, 100],
+        65 => [150, 150, 150, 0],
+        319 => [123, 167, 163, 255],
+        // `:4164/4204/9438/23336/24285/33220` — `(255,255,255,0)`, NOT
+        // `Color.Transparent` (that is `(0,0,0,0)`): the second pass adds the
+        // alpha-0 env-light copy of the icon.
+        282 | 286 | 823 | 3002 | 3112 | 4776 => [255, 255, 255, 0],
+        _ => [0; 4],
+    }
+}
+
+/// `Item.GetColor(Color)` (`Item.cs:41535-41564`): the `item.color` second
 /// pass — each channel is `color.C - (255 - newColor.C)` clamped to 0..255.
 pub(crate) fn item_get_color(item_color: [u8; 4], new_color: [u8; 4]) -> [u8; 4] {
     let c = |ic: u8, nc: u8| (ic as i32 - (255 - nc as i32)).clamp(0, 255) as u8;
@@ -392,6 +428,14 @@ fn icon_resolve(
     let (item_light, scale) = draw_item_color_and_scale(
         item.kind, item_scale, env, size_limit, frame_w, frame_h, ess_scale, disco,
     );
+    // `if (item.color != Color.Transparent)` (`UI/ItemSlot.cs:2889`). XNA's
+    // `Color.Transparent` is `new Color(0)` = (0, 0, 0, 0)
+    // (`Microsoft.Xna.Framework.Color`, MonoGame `Color.cs`), which is exactly
+    // `default(Color)` — the `Item.ResetStats` `color = default;` row
+    // (`Item.cs:41195`), so a plain item skips the second pass. The
+    // `(255, 255, 255, 0)` `SetDefaults` rows are NOT Transparent: they carry
+    // an alpha-0 env-light tint, which XNA's premultiplied `AlphaBlend` ADDS
+    // (`sprite.wgsl:345-351`).
     let second = if item_color != [0, 0, 0, 0] {
         Some(item_get_color(item_color, env))
     } else {
@@ -980,8 +1024,9 @@ pub(crate) fn doll_proj_defaults(kind: u16) -> Option<DollProjDefaults> {
         113 => (22.0, 22.0, 3, 1.0, 0, 0),
         // :2686-2694 — the Light Disc 182.
         182 => (30.0, 30.0, 3, 1.0, 0, 0),
-        // :3578-3586 — the Paladin's Hammer 272, scale 0.9, alpha 255.
-        272 => (32.0, 32.0, 3, 0.9, 255, 0),
+        // :3612-3621 — the Paladin's Hammer 272, scale 0.9, alpha 0 (ctor
+        // default: the C# arm never assigns it).
+        272 => (32.0, 32.0, 3, 0.9, 0, 0),
         // :3916-3924 — the Death Sickle 301.
         301 => (38.0, 38.0, 3, 1.0, 0, 0),
         // :3952-3960 — the Fruitcake Chakram 304, alpha 255.
@@ -1241,6 +1286,13 @@ pub(crate) fn ai_display_doll(
             center = add(c, mul(safe_normalize(v), 12.0));
             center = add(center, [-2.0, -2.0]);
             rotation = r;
+            // `:22743-22747` — the facing-right nudge (`spriteDirection` is
+            // `AI_DisplayDoll_ItemDisplay`'s `spriteDirection = direction`,
+            // `:22684`).
+            if sprite_dir == 1 {
+                center = add(center, [4.0, 0.0]);
+                rotation += pi / 2.0;
+            }
             velocity = v;
             alpha = 0;
         }
@@ -1581,6 +1633,10 @@ pub(crate) fn ai_display_doll(
             let (c, r, _v) = item_display(env, pose, weapon_shoot_speed, weapon_scale, 0.0);
             center = c;
             rotation = r;
+            // `:23236-23239` — the facing-right rotation add.
+            if sprite_dir == 1 {
+                rotation += pi / 2.0;
+            }
             alpha = 0;
         }
         // :23099-23162 — aiStyle 140/142: the Meowmere/Star Wrath cats.
@@ -1787,6 +1843,10 @@ fn push_centered(
 /// them across G6 cache hits.
 pub(crate) struct TeFrame {
     pub icons: Vec<TeQuad>,
+    /// The display dolls' held-projectile previews (`TEDisplayDoll.cs:462-493`)
+    /// — pushed after the icons and BEFORE the doll layers (`DrawProjDirect`
+    /// runs before `DrawPlayer` in the C#).
+    pub proj: Vec<TeQuad>,
     pub dolls: Vec<LayerSprite>,
 }
 
@@ -1795,9 +1855,11 @@ pub(crate) struct TeFrame {
 pub(crate) fn plan_frame(cx: &TeDrawCtx<'_>) -> TeFrame {
     let (x0, x1, y0, y1) = view_range(cx.camera, cx.zoom, cx.screen);
     let points = collect_te_points(cx.world, x0, x1, y0, y1);
+    let (dolls, proj) = doll_layers_at(cx, &points);
     TeFrame {
         icons: plan_icons_at(cx, &points),
-        dolls: doll_layers_at(cx, &points),
+        proj,
+        dolls,
     }
 }
 
@@ -1830,8 +1892,26 @@ fn plan_icons_at(cx: &TeDrawCtx<'_>, points: &[(TeKind, i32, i32)]) -> Vec<TeQua
         if item.is_air() {
             continue;
         }
-        let Some((uv, sheet_w, sheet_h)) = cx.lookups.item_icon(item.kind) else {
+        let Some(whole) = cx.lookups.item_icon(item.kind) else {
             continue;
+        };
+        // `ItemSlot.DrawItemIcon` (`ItemSlot.cs:2861-2871`): a registered
+        // `Main.itemAnimations[type]` replaces the whole sheet with ONE
+        // vertical frame (`drawAnimation.GetFrame(value, -1)`) — and that
+        // cropped frame then drives the `sizeLimit` clamp, the
+        // `frame.Size()/2` origin and the drawn size (`:2870,2880,2886`).
+        // `ui/slot.rs::item_icon_rect` is the port's `DrawItemIcon` source
+        // rect (K1-11); the clock is the 60 Hz frame clock
+        // (`Main.Update` steps every registered animation once per tick,
+        // `Main.cs:17006-17011`; the `render/tiles.rs:3529` convention).
+        // The food platter is NOT animated this way — its arm frames
+        // explicitly (`TileDrawing.cs:8123`).
+        let (uv, sheet_w, sheet_h) = match kind {
+            TeKind::ItemFrame | TeKind::WeaponsRack => {
+                let ticks = (cx.anim_time * 60.0) as u32;
+                crate::ui::slot::item_icon_rect(cx.lookups, item.kind, ticks).unwrap_or(whole)
+            }
+            _ => whole,
         };
         // `item.scale` (`Item.SetDefaults`; the registry carries the 0.9/1.1
         // rows), prefix-multiplied on the instance (`Item.Prefix` does
@@ -1845,13 +1925,23 @@ fn plan_icons_at(cx: &TeDrawCtx<'_>, points: &[(TeKind, i32, i32)]) -> Vec<TeQua
         // `Main.gFade` (`Main.cs:19571-19586`, the 1446/1506/1507/1543-1545
         // ghost arm) from the app clock.
         let g_fade = crate::item::main_g_fade(cx.anim_time);
+        // `Item.GetAlpha`'s default arm reads the instance `alpha`
+        // (`Item.cs:41517-41521`): `float num = (float)(255 - alpha) / 255f;`
+        // and `int num2 = newColor.A - alpha;`. The generated `ItemDef` carries
+        // the column (`itemdata.rs`) and `ui/slot.rs:504` already reads it, so
+        // the TE icons must not hardcode 0 (`a16-f01-2`).
+        let item_alpha = crate::registry::get(item.kind).map_or(0, |d| d.alpha);
+        // `UI/ItemSlot.cs:2889`: the second pass runs for any `item.color`
+        // that is not `Color.Transparent` (0, 0, 0, 0) — `te_item_color` is
+        // the in-file stand-in for the missing `ItemDef` column (`a16-f01-3`).
+        let item_color = te_item_color(item.kind);
         let (sw, sh) = (sheet_w as i32, sheet_h as i32);
         match kind {
             // `TileDrawing.cs:7951-7958`: context 40, sizeLimit 20.
             TeKind::ItemFrame => {
                 let Some(d) = item_frame_icon(
-                    item, item_scale, 0, [0; 4], g_fade, env, sw, sh, cx.ess_scale, cx.disco, ax,
-                    ay, [0.0, 0.0],
+                    item, item_scale, item_alpha, item_color, g_fade, env, sw, sh, cx.ess_scale,
+                    cx.disco, ax, ay, [0.0, 0.0],
                 ) else {
                     continue;
                 };
@@ -1886,8 +1976,8 @@ fn plan_icons_at(cx: &TeDrawCtx<'_>, points: &[(TeKind, i32, i32)]) -> Vec<TeQua
             // the anchor's frameX >= 54.
             TeKind::WeaponsRack => {
                 let Some(d) = weapons_rack_te_icon(
-                    item, item_scale, 0, [0; 4], g_fade, env, sw, sh, cx.ess_scale, cx.disco, ax,
-                    ay, tile.frame_x, [0.0, 0.0],
+                    item, item_scale, item_alpha, item_color, g_fade, env, sw, sh, cx.ess_scale,
+                    cx.disco, ax, ay, tile.frame_x, [0.0, 0.0],
                 ) else {
                     continue;
                 };
@@ -1924,8 +2014,8 @@ fn plan_icons_at(cx: &TeDrawCtx<'_>, points: &[(TeKind, i32, i32)]) -> Vec<TeQua
             TeKind::FoodPlatter => {
                 let is_food = crate::sortdata::IS_FOOD.get(item.kind);
                 let Some(d) = food_platter_draw(
-                    item, 0, [0; 4], g_fade, env, sw, sh, is_food, cx.ess_scale, cx.disco, ax, ay,
-                    tile.frame_x, [0.0, 0.0],
+                    item, item_alpha, item_color, g_fade, env, sw, sh, is_food, cx.ess_scale,
+                    cx.disco, ax, ay, tile.frame_x, [0.0, 0.0],
                 ) else {
                     continue;
                 };
@@ -2115,11 +2205,24 @@ fn p_reset_hat(p: &mut Player, pos: [f32; 2], direction: i32, _skip: bool) {
 /// (`PlayerDrawSet.cs:901-909`), reproduced by keeping only the helmet layer.
 pub(crate) fn doll_layers(cx: &TeDrawCtx<'_>) -> Vec<LayerSprite> {
     let (x0, x1, y0, y1) = view_range(cx.camera, cx.zoom, cx.screen);
-    doll_layers_at(cx, &collect_te_points(cx.world, x0, x1, y0, y1))
+    let (layers, _proj) = doll_layers_at(cx, &collect_te_points(cx.world, x0, x1, y0, y1));
+    layers
 }
 
-fn doll_layers_at(cx: &TeDrawCtx<'_>, points: &[(TeKind, i32, i32)]) -> Vec<LayerSprite> {
+/// The doll/hat player layers plus the display dolls' held-projectile preview
+/// quads (`TEDisplayDoll.cs:462-493`).
+fn doll_layers_at(
+    cx: &TeDrawCtx<'_>,
+    points: &[(TeKind, i32, i32)],
+) -> (Vec<LayerSprite>, Vec<TeQuad>) {
+    let to_screen = |p: Vec2| {
+        [
+            (p.x - cx.camera.x) * cx.zoom + cx.screen.x * 0.5,
+            (p.y - cx.camera.y) * cx.zoom + cx.screen.y * 0.5,
+        ]
+    };
     let mut out = Vec::with_capacity(points.len() * 4);
+    let mut quads = Vec::new();
     let mut base: Option<Player> = None;
     // `TileDrawing.cs:438-439`: two separate passes — every hat rack before
     // every display doll (a doll's sprite always covers an overlapping rack).
@@ -2198,6 +2301,122 @@ fn doll_layers_at(cx: &TeDrawCtx<'_>, points: &[(TeKind, i32, i32)]) -> Vec<Laye
                     cx.style,
                     cx.anim_time,
                 ));
+                // `TEDisplayDoll.cs:462-493`: a held item with `shoot > 0` also
+                // draws that weapon's projectile, posed by `AI_DisplayDoll`.
+                let shoot = misc_def.and_then(|d| d.projectile).unwrap_or(0);
+                if shoot > 0 {
+                    let defaults = doll_proj_defaults(shoot).or_else(|| {
+                        crate::projectile::proj_data(shoot).map(|d| DollProjDefaults {
+                            w: d.w,
+                            h: d.h,
+                            ai_style: d.ai_style,
+                            scale: d.scale,
+                            alpha: d.alpha,
+                            draw_layer: 0,
+                        })
+                    });
+                    // `:468-483`: the draw key falls back to the item's own
+                    // `useStyle`; only a pose row in that ladder previews.
+                    let key = match display_doll_draw_use_style(shoot) {
+                        k if k > -1 => k as u8,
+                        _ => use_style.unwrap_or(0),
+                    };
+                    let (mcx, mcy) = base.mounted_center();
+                    let (ccx, ccy) = base.center();
+                    let (bcx, bcy) = base.bottom();
+                    let env = DollProjEnv {
+                        direction: doll.direction,
+                        mounted_center: [mcx, mcy],
+                        center: [ccx, ccy],
+                        bottom: [bcx, bcy],
+                        // No previewed kind reads the flail anchor (aiStyle
+                        // 165 is unrowed here); the stock doll's arm sits on
+                        // the mounted centre.
+                        arm_position: [mcx, mcy],
+                        body_frame_row: base.body_frame,
+                        grav_dir: 1.0,
+                        misc_counter: base.misc_counter,
+                        mount_player_offset: 0,
+                        sitting: doll.sitting,
+                        seat_y_offset: base.seat_y_offset,
+                    };
+                    let weapon_scale = misc.as_ref().map_or_else(
+                        || 1.0,
+                        |i| {
+                            crate::prefix::prefixed_stats(i.kind as u16, i.prefix as u16)
+                                .map_or_else(
+                                    || crate::registry::get(i.kind).map_or(1.0, |d| d.scale),
+                                    |s| s.scale,
+                                )
+                        },
+                    );
+                    let wspeed = misc_def.map_or(0.0, |d| d.shoot_speed);
+                    if let Some(defaults) = defaults {
+                        if let Some(up) =
+                            supported_use_poses(key).iter().find(|u| u.pose == doll.pose)
+                        {
+                            if let Some(d) =
+                                ai_display_doll(shoot, &defaults, &env, up, wspeed, weapon_scale)
+                            {
+                                if d.draw_layer <= 3 {
+                                    if let Some((uv, fw, fh)) =
+                                        cx.lookups.proj_frame(shoot, d.frame.max(0) as u32)
+                                    {
+                                        // `Main.DrawProjDirect`: the sprite
+                                        // tints by the tile light and
+                                        // `Opacity = (255 - alpha) / 255`.
+                                        let l = tile_light_bytes(
+                                            cx.style, cx.light, cx.anim_time, ax, ay,
+                                        );
+                                        let fade =
+                                            (255 - d.alpha).clamp(0, 255) as f32 / 255.0;
+                                        let color = [
+                                            (l[0] as f32 * fade) as u8,
+                                            (l[1] as f32 * fade) as u8,
+                                            (l[2] as f32 * fade) as u8,
+                                            255,
+                                        ];
+                                        push_centered(
+                                            &mut quads,
+                                            &to_screen,
+                                            d.center,
+                                            [fw / 2.0, fh / 2.0],
+                                            d.scale,
+                                            cx.zoom,
+                                            uv,
+                                            [fw, fh],
+                                            color,
+                                            d.sprite_direction == -1,
+                                        );
+                                        // The fx instance rotates about its
+                                        // TOP-LEFT, so a rotated preview
+                                        // re-anchors the top-left by
+                                        // `-R(rot) * origin` (the
+                                        // `push_fx_sprite_origin_rot`
+                                        // convention).
+                                        if let Some(q) = quads.last_mut() {
+                                            if d.rotation != 0.0 {
+                                                let anchor = to_screen(Vec2::new(
+                                                    d.center[0],
+                                                    d.center[1],
+                                                ));
+                                                let (c, s) =
+                                                    (d.rotation.cos(), d.rotation.sin());
+                                                let ox = fw / 2.0 * d.scale * cx.zoom;
+                                                let oy = fh / 2.0 * d.scale * cx.zoom;
+                                                q.pos = [
+                                                    anchor[0] - (ox * c - oy * s),
+                                                    anchor[1] - (ox * s + oy * c),
+                                                ];
+                                                q.rotation = d.rotation;
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
             }
             // `TEHatRack.cs:165-201`.
             (TeKind::HatRack, TeData::HatRack(items, _dyes)) => {
@@ -2230,7 +2449,7 @@ fn doll_layers_at(cx: &TeDrawCtx<'_>, points: &[(TeKind, i32, i32)]) -> Vec<Laye
         }
     }
     }
-    out
+    (out, quads)
 }
 
 /// The live seam: `app/frame/draw.rs` calls this right after `draw_tiles`.
@@ -2245,6 +2464,11 @@ fn doll_layers_at(cx: &TeDrawCtx<'_>, points: &[(TeKind, i32, i32)]) -> Vec<Laye
 pub(crate) fn draw(r: &mut SpriteRenderer, cx: &TeDrawCtx<'_>) {
     let frame = plan_frame(cx);
     for q in frame.icons {
+        r.push_fx_sprite_rot(q.pos, q.size, q.uv, q.color, q.rotation);
+    }
+    // The dolls' held-projectile previews draw before the doll sprites
+    // (`TEDisplayDoll.cs:491` precedes `DrawPlayer` at `:498`).
+    for q in frame.proj {
         r.push_fx_sprite_rot(q.pos, q.size, q.uv, q.color, q.rotation);
     }
     push_layers_fx(r, &frame.dolls, cx.camera, cx.zoom, cx.screen);
@@ -2485,6 +2709,36 @@ mod tests {
         assert!(item_frame_icon(&air, 1.0, 0, [0; 4], 0, [255; 4], 16, 16, 1.0, [0; 3], 5, 5, [0.0; 2]).is_none());
         assert!(weapons_rack_te_icon(&air, 1.0, 0, [0; 4], 0, [255; 4], 16, 16, 1.0, [0; 3], 5, 5, 0, [0.0; 2]).is_none());
         assert!(food_platter_draw(&air, 0, [0; 4], 0, [255; 4], 16, 16, false, 1.0, [0; 3], 5, 5, 0, [0.0; 2]).is_none());
+    }
+
+    #[test]
+    fn item_colour_arms_reach_the_second_pass() {
+        // `Item.cs:1600/1614/2028/4546` — the four mid-sheet colour rows.
+        assert_eq!(te_item_color(22), [160, 145, 130, 110]);
+        assert_eq!(te_item_color(23), [0, 80, 255, 100]);
+        assert_eq!(te_item_color(65), [150, 150, 150, 0]);
+        assert_eq!(te_item_color(319), [123, 167, 163, 255]);
+        // `(255, 255, 255, 0)` is a real `SetDefaults` row, NOT
+        // `Color.Transparent`; unknown kinds are the `Item.ResetStats`
+        // `color = default` = `Color.Transparent` (0, 0, 0, 0) (`Item.cs:41195`).
+        assert_eq!(te_item_color(4776), [255, 255, 255, 0]);
+        assert_eq!(te_item_color(1), [0; 4]);
+        // The Gel (23) icon on an opaque white env runs the second pass; the
+        // default `Color.Transparent` (0, 0, 0, 0) does not (`UI/ItemSlot.cs:2889`).
+        let gel = item_frame_icon(
+            &item(23), 1.0, 175, te_item_color(23), 0, [255; 4], 16, 16, 1.0, [0; 3], 0, 0,
+            [0.0; 2],
+        )
+        .unwrap();
+        assert_eq!(gel.second, Some([0, 80, 255, 100]));
+        let clear = item_frame_icon(
+            &item(4776), 1.0, 0, te_item_color(4776), 0, [255; 4], 16, 16, 1.0, [0; 3], 0, 0,
+            [0.0; 2],
+        )
+        .unwrap();
+        // `GetColor((255,255,255,0), White)` — RGB keeps the light, A stays 0
+        // (`Item.cs:41535-41573`); the premultiplied blend adds it.
+        assert_eq!(clear.second, Some([255, 255, 255, 0]));
     }
 
     #[test]
@@ -2755,6 +3009,32 @@ mod tests {
     }
 
     #[test]
+    fn the_javelin_facing_right_nudges_4px_and_quarter_turn() {
+        // Projectile.cs:22743-22747 — `spriteDirection == 1`: Centre += (4,0)
+        // and rotation += PI/2 (after the (-2,-2) nudge).
+        let env = doll_env(1);
+        let d = doll_proj_defaults(507).unwrap();
+        let out = ai_display_doll(507, &d, &env, &use1(), 10.0, 1.0).unwrap();
+        // hand (direction 1) = (168, 351); +12 along (1,0) → (180,351);
+        // +(-2,-2) → (178,349); +(4,0) → (182,349).
+        assert_eq!(out.center, [182.0, 349.0]);
+        assert!((out.rotation - std::f32::consts::PI / 2.0).abs() < 1e-6);
+    }
+
+    #[test]
+    fn the_ice_boomerang_facing_right_adds_a_quarter_turn() {
+        // Projectile.cs:23233-23240 — case 113: `spriteDirection == 1` →
+        // rotation += PI/2, alpha 0, drawLayer 7.
+        let d = DollProjDefaults { w: 22.0, h: 22.0, ai_style: 113, scale: 1.0, alpha: 0, draw_layer: 0 };
+        let right = ai_display_doll(113, &d, &doll_env(1), &use1(), 10.0, 1.0).unwrap();
+        assert_eq!(right.draw_layer, 7);
+        assert_eq!(right.alpha, 0);
+        // direction 1, aim 0 → the item-display rotation is 0 (no PI/2 add
+        // for the facing-right arm inside `item_display`).
+        assert!((right.rotation - std::f32::consts::PI / 2.0).abs() < 1e-6);
+    }
+
+    #[test]
     fn phaseblades_refuse_the_preview() {
         // Projectile.cs:22730-22734 — 866 + IsAPhaseblade.
         let env = doll_env(-1);
@@ -2946,6 +3226,26 @@ mod tests {
         assert_eq!(q[0].uv, [0.0, 0.0, 16.0 / 1024.0, 16.0 / 1024.0]);
         // The centre (176, 336) projects to (808, 458); origin (8, 8).
         assert_eq!(q[0].pos, [800.0, 450.0]);
+    }
+
+    #[test]
+    fn an_animated_item_icon_draws_one_frame_row_not_the_whole_sheet() {
+        // ItemSlot.cs:2861-2871 — `Main.itemAnimations[520]` is the
+        // `DrawAnimationVertical(6, 4)` row (Main.cs:3862): the icon is ONE
+        // 20x20 row of the 20x80 sheet with the 2 px trim
+        // (DrawAnimationVertical.cs:56-57), not the whole 20x80 texture.
+        let (mut w, id) = te_world(395, TeKind::ItemFrame, 0);
+        w.tile_entities
+            .set_item(id, Some(TeItem { kind: 520, prefix: 0, stack: 1 }));
+        let l = icon_lookups(520, 20, 80);
+        let a = test_assets();
+        let light = LightMap::default();
+        let st = style();
+        let q = plan_icons(&draw_ctx(&w, &l, &a, &light, &st));
+        assert_eq!(q.len(), 1, "one icon quad");
+        // frame clock 0 -> frame 0: v from 0 to 20/1024 minus the 2 px trim.
+        assert_eq!(q[0].size, [20.0, 18.0], "one row, not the 80 px sheet");
+        assert!((q[0].uv[3] - 18.0 / 1024.0).abs() < 1e-6, "the trimmed row");
     }
 
     #[test]

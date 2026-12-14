@@ -243,6 +243,9 @@ pub(crate) struct BlackStrip {
 pub(crate) struct DrawBlackHelper {
     layer: u32,
     draw_offset: [f32; 2],
+    /// `Main.shimmerAlpha` (`DrawBlackHelper.cs:32`): a strip emits only
+    /// when this is NOT exactly `1f`.
+    shimmer_alpha: f32,
     y: i32,
     start_x: i32,
     end_x: i32,
@@ -251,10 +254,13 @@ pub(crate) struct DrawBlackHelper {
 impl DrawBlackHelper {
     /// The primary ctor (`DrawBlackHelper.cs:5`, `TileDrawing.cs:497`):
     /// `y = startX = endX = 0` — an empty strip (`startX == endX`).
-    pub(crate) fn new(layer: u32, draw_offset: [f32; 2]) -> Self {
+    /// `shimmer_alpha` is `Main.shimmerAlpha` (the C# reads the global
+    /// inside `EndStrip`; the port threads it in — `:32`).
+    pub(crate) fn new(layer: u32, draw_offset: [f32; 2], shimmer_alpha: f32) -> Self {
         Self {
             layer,
             draw_offset,
+            shimmer_alpha,
             y: 0,
             start_x: 0,
             end_x: 0,
@@ -284,11 +290,12 @@ impl DrawBlackHelper {
     }
 
     /// `EndStrip` (`DrawBlackHelper.cs:30-38`): draws only when
-    /// `startX != endX`; does NOT reset the run (the C# leaves the
-    /// fields — a second `EndStrip` re-emits the same strip; the Draw
-    /// epilogue calls it once, `:728`).
+    /// `startX != endX && Main.shimmerAlpha != 1f` (the same conjunct order
+    /// as the C#); does NOT reset the run (the C# leaves the fields — a
+    /// second `EndStrip` re-emits the same strip; the Draw epilogue calls
+    /// it once, `:728`).
     pub(crate) fn end_strip(&mut self, screen_position: [f32; 2]) -> Option<BlackStrip> {
-        if self.start_x == self.end_x {
+        if self.start_x == self.end_x || self.shimmer_alpha == 1.0 {
             return None;
         }
         // DrawBlackHelper.cs:34 — the i32 shifts BEFORE the float math.
@@ -601,6 +608,11 @@ pub(crate) struct DrawLayerInputs {
     pub scaled_position: [f32; 2],
     pub scaled_size: [f32; 2],
     pub screen_position: [f32; 2],
+    /// `Main.shimmerAlpha` (`DrawBlackHelper.cs:32`) — the black-strip
+    /// flush gate in [`DrawBlackHelper::end_strip`]; `1.0` suppresses every
+    /// black quad. The live fused pass threads `SceneState::shimmer_alpha`
+    /// into its own `emit_dark_run`; this seam is the shadow's copy.
+    pub shimmer_alpha: f32,
     /// `Main.Camera.UnscaledPosition` (`TileDrawing.cs:471`) — the liquid
     /// and per-cell sprite anchor, distinct from `screen_position`
     /// (`Main.screenPosition`, the black-strip anchor, `:34`).
@@ -782,7 +794,8 @@ pub(crate) fn draw_layer(
         inputs.any_need_refresh,
     );
     // TileDrawing.cs:497 — a FRESH black helper per pass, Layer_Tiles.
-    let mut black = DrawBlackHelper::new(LAYER_TILES, area.draw_offset);
+    let mut black =
+        DrawBlackHelper::new(LAYER_TILES, area.draw_offset, inputs.shimmer_alpha);
     // TileDrawing.cs:498-499 — the martian glow byte.
     seams.set_martian_glow(martian_glow_byte(inputs.martian_light));
     // TileDrawing.cs:500-503 — the paint lookup key reset.
@@ -951,6 +964,7 @@ mod tests {
             scaled_position: [320.0, 320.0],
             scaled_size: [320.0, 320.0],
             screen_position: [320.0, 320.0],
+            shimmer_alpha: 0.0,
             unscaled_position: [320.0, 320.0],
             water_style_override: -1,
             allow_emit_effects: true,
@@ -1232,13 +1246,13 @@ mod tests {
         assert!(!is_tile_draw_layer_solid(u16::MAX));
     }
 
-    /// Witness: the `:517` skip gate — inactive, layer mismatch, and the
-    /// `ShowUnbreakableWall && wall == 350` debug arm (fed false in the
-    /// port, but the predicate keeps the C# shape). Retargeted onto the
-    /// `draw_layer` walk (the gate folded into the `:517` expression);
-    /// the wall-350 half has no port toggle (see the `:748-757` deviation).
+    /// Witness: the `:517` skip gate — inactive and layer mismatch.
+    /// Retargeted onto the `draw_layer` walk (the gate folded into the
+    /// `:517` expression). The C# predicate's third arm
+    /// (`ShowUnbreakableWall && wall == 350`) has no port toggle (see the
+    /// `:748-757` deviation), so it cannot be asserted here.
     #[test]
-    fn w4_g28_the_skip_gate_matches_the_layer_and_debug_arm() {
+    fn w4_g28_the_skip_gate_matches_the_layer() {
         let mut w = world(64, 64);
         put(&mut w, 20, 20, 0); // active dirt: solid layer
         let inactive = w.index(21, 20);
@@ -1273,16 +1287,25 @@ mod tests {
         assert!(!r2.log.iter().any(|s| s == "cell 21,20"));
     }
 
-    /// Witness: the layer constants (`TileDrawing.cs:791-794`) and the
-    /// FROZEN `PostDrawTiles(false)` order (`:421-430`) — reordering
-    /// either changes the composite (S1-G-11).
+    /// Witness: the FROZEN `PostDrawTiles(false)` 12-step order
+    /// (`:421-433`, TileDrawing.cs:426-435) — MultiTileVines FIRST,
+    /// ReverseVines last of the draws, EndBatch then
+    /// NatureAfterAllObjects; solid = hat racks BEFORE dolls (`:438-439`).
+    /// Reordering either changes the composite (S1-G-11). The layer
+    /// constants live in `w4_g29_layer_constants_and_legacy_cap`.
     #[test]
-    fn w4_g28_the_layers_and_post_draw_order_are_frozen() {
-        assert_eq!(LAYER_LIQUID_BEHIND_TILES, 0);
-        assert_eq!(LAYER_BEHIND_TILES, 1);
-        assert_eq!(LAYER_TILES, 2);
-        assert_eq!(LAYER_OVER_TILES, 3);
-        assert_eq!(MAX_SPECIALS_LEGACY, 1000);
+    fn w4_g28_the_post_draw_order_is_frozen() {
+        assert_eq!(POST_DRAW_NON_SOLID[0], PostDrawStep::DrawMultiTileVines);
+        assert_eq!(POST_DRAW_NON_SOLID[9], PostDrawStep::DrawReverseVines);
+        assert_eq!(POST_DRAW_NON_SOLID[10], PostDrawStep::EndBatch);
+        assert_eq!(POST_DRAW_NON_SOLID[11], PostDrawStep::NatureAfterAllObjects);
+        assert_eq!(
+            POST_DRAW_SOLID,
+            [
+                PostDrawStep::DrawEntitiesHatRacks,
+                PostDrawStep::DrawEntitiesDisplayDolls
+            ]
+        );
     }
 
     /// Witness: `GetScreenDrawArea` (`:6554-6557`) — the truncating casts,
@@ -1377,7 +1400,7 @@ mod tests {
     /// Retargeted from g32's dropped `[f32;4]` helper onto `BlackStrip`.
     #[test]
     fn w4_g32_the_black_strip_offset_and_row_break() {
-        let mut h = DrawBlackHelper::new(LAYER_TILES, [192.0, 192.0]);
+        let mut h = DrawBlackHelper::new(LAYER_TILES, [192.0, 192.0], 0.0);
         let sp = [32.0, 16.0];
         assert_eq!(h.draw_black(5, 10, sp), None);
         // Row change at the SAME x: flush the one-cell strip.
@@ -1395,7 +1418,7 @@ mod tests {
     /// `EndStrip` no-reset quirk (`:30-38`: a second call re-emits).
     #[test]
     fn w4_g29_black_helper_coalesces_and_flushes() {
-        let mut h = DrawBlackHelper::new(LAYER_TILES, [192.0, 192.0]);
+        let mut h = DrawBlackHelper::new(LAYER_TILES, [192.0, 192.0], 0.0);
         let sp = [320.0, 320.0];
         // A fresh helper has startX == endX == 0: nothing pending.
         assert!(h.end_strip(sp).is_none());
@@ -1422,6 +1445,15 @@ mod tests {
         assert_eq!(s3.position, [14.0 * 16.0 - 320.0 + 192.0, 6.0 * 16.0 - 320.0 + 192.0]);
         let s4 = h.end_strip(sp).unwrap();
         assert_eq!(s4, s3);
+        // `:32` — at `Main.shimmerAlpha == 1` a pending run emits nothing
+        // (the mid-run break and the epilogue share the gate).
+        let mut full = DrawBlackHelper::new(LAYER_TILES, [192.0, 192.0], 1.0);
+        assert!(full.draw_black(10, 5, sp).is_none());
+        assert!(full.end_strip(sp).is_none(), "full shimmer drops the strip");
+        // Half shimmer keeps the strip (only exactly 1f suppresses).
+        let mut half = DrawBlackHelper::new(LAYER_TILES, [192.0, 192.0], 0.5);
+        assert!(half.draw_black(10, 5, sp).is_none());
+        assert!(half.end_strip(sp).is_some());
     }
 
     /// Witness: `ClearLegacyCachedDraws`'s exact 7-step order
@@ -1651,7 +1683,7 @@ mod tests {
     /// wrong-layer cells are skipped. The :509-514 null arm is the
     /// dense-array skip (out-of-bounds cells never call).
     /// dense-array skip (out-of-bounds cells never call). The g28
-    /// `the_skip_gate_matches_the_layer_and_debug_arm` fold (contract
+    /// `the_skip_gate_matches_the_layer` fold (contract
     /// §3): the full C# gate also skips `ShowUnbreakableWall && wall ==
     /// 350` — the toggle is fed false (no port counterpart), so ONLY
     /// wall 350 with the toggle ON would skip (g28 asserted: wall 350 +

@@ -1,5 +1,5 @@
 //! The tracked-sound layer — `Terraria.Audio`'s `SoundPlayer` /
-//! `ActiveSound` / `SoundStyle` / `SoundPlayOverrides` (`SoundPlayer.cs:1-132`,
+//! `ActiveSound` / `SoundStyle` / `SoundPlayOverrides` (`SoundPlayer.cs:1-158`,
 //! `ActiveSound.cs:1-166`, `SoundStyle.cs:1-51`, `SoundPlayOverrides.cs`,
 //! S1-E-23). The pool is `ReLogic`'s `SlotVector<ActiveSound>(4096)`
 //! (`SoundPlayer.cs:9`, ported in `tr_core::slot`); every tracked sound lives
@@ -12,12 +12,15 @@
 //! `DetermineIntendedVolume`, `:142-165`), the looped plays carry a
 //! `LoopedPlayCondition` that stops them the moment it turns false, and the
 //! `MaxTrackedInstances` cap rejects new plays of a full style
-//! (`SoundEngine.cs:126`'s `GetActiveSoundCount` guard).
+//! (`SoundEngine.cs:130`'s `GetActiveSoundCount` guard).
 //!
-//! Engine deviations (ANALYSIS, S1-E-23): the per-frame re-pan is not
-//! reproducible on a rodio sink (the pan is baked at creation — the same
-//! documented gap as the liquid loops), and `SoundInstanceGarbageCollector`
-//! maps to nothing (rodio drops its finished sources).
+//! Engine deviations (ANALYSIS, S1-E-23): the per-frame re-pan of
+//! `DetermineIntendedVolume` (`ActiveSound.cs:148`) reaches the PLAYING
+//! source through shared atomic gains (the liquid-loop `PannedShared`
+//! shape) rather than XNA's `SoundEffectInstance.Pan`; the headless seam
+//! (no sink) keeps only the creation-time value, and
+//! `SoundInstanceGarbageCollector` maps to nothing (rodio drops its
+//! finished sources).
 
 use tr_core::slot::{SlotId, SlotVector};
 
@@ -37,10 +40,12 @@ pub enum SoundType {
 
 /// The `SoundStyle` stand-in for the tracked plays (`SoundStyle.cs:6-51`'s
 /// volume/pitch-variance/type + `LegacySoundStyle.cs`'s trackable identity:
-/// the cue family and its variations). The C# compares styles by reference
-/// (`SoundPlayer.cs:113`'s `value.Style == style`); the port compares the
-/// cue family — the `SoundID` entries the port plays are distinct assets, so
-/// the counts land the same.
+/// the cue family and its variations). The C# compares the `SoundStyle`
+/// reference itself (`SoundPlayer.cs:135`'s `value.Style == style`, `:151`);
+/// the port compares the whole copied style value — an equal cue plus every
+/// baked field (`variations`, `volume`, `pitch_variance`, type, cap) matches,
+/// so the sibling `= <base>.WithVolume(0.4f)` clones that share a cue but
+/// differ in volume stay distinct.
 #[derive(Clone, Debug, PartialEq)]
 pub struct TrackedStyle {
     /// The trackable base asset name (`Sounds/Custom/<cue>.xnb`, the
@@ -61,26 +66,19 @@ pub struct TrackedStyle {
     pub max_tracked_instances: u32,
 }
 
-/// `SoundID.CreateTrackable`'s `maxInstances` (`SoundID.cs:1210-1230`): the
-/// only trackable style with a non-zero cap is
+/// `SoundID.CreateTrackable`'s `maxInstances` (`SoundID.cs:1210-1229`) is now a
+/// generated column (`soundid.rs`'s `SoundStyleDef::max_instances`), read
+/// directly in [`TrackedStyle::by_name`] — the only non-zero declaration is
 /// `DD2_FlameburstTowerShot = CreateTrackable("dd2_flameburst_tower_shot", 3,
-/// SoundType.Sound, 6)` (`SoundID.cs:1605`); every other `CreateTrackable`
-/// leaves the `0` default (`SoundEngine.cs:126` — 0 is uncapped). The
-/// generated `SOUND_STYLES` table carries no max-instances column, so the one
-/// non-zero value lives here.
-fn max_tracked_instances_for(cue: &str) -> u32 {
-    match cue {
-        "dd2_flameburst_tower_shot" => 6,
-        _ => 0,
-    }
-}
+/// SoundType.Sound, 6)` (`SoundID.cs:858`); every other `CreateTrackable`
+/// leaves the `0` default (`SoundEngine.cs:130` — 0 is uncapped).
 
 impl TrackedStyle {
     /// W4-d80 — resolve a `SoundID` field name to its tracked style through
     /// the generated `SOUND_STYLES` table (`soundid.rs`, the `SoundID.cs`
     /// static-ctor port): the trackable base name, the variation count, the
     /// baked volume/pitch-variance, the slider type and the
-    /// `maxInstances` cap (`max_tracked_instances_for`). `None` for a
+    /// `maxInstances` cap (`SoundStyleDef::max_instances`). `None` for a
     /// non-trackable or unknown name.
     pub fn by_name(name: &str) -> Option<Self> {
         let def = crate::soundid::SOUND_STYLES.iter().find(|s| s.name == name)?;
@@ -95,7 +93,7 @@ impl TrackedStyle {
                 2 => SoundType::Music,
                 _ => SoundType::Sound,
             },
-            max_tracked_instances: max_tracked_instances_for(cue),
+            max_tracked_instances: u32::from(def.max_instances),
         })
     }
 
@@ -165,10 +163,16 @@ pub struct ActiveSound {
     /// `Pause`/`Resume` pair (`:111-125`) records it here — `IsPlaying`
     /// (`:25-35`) reads `State == Playing`, which is false while paused.
     paused: bool,
-    /// The pan baked at creation (the deviation: `DetermineIntendedVolume`
-    /// re-pans the live XNA instance every update, `:148`; a rodio sink
-    /// cannot).
+    /// The pan baked at creation — `MathHelper.Clamp(vector.X /
+    /// (MaxWorldViewSize.X * 0.5), -1, 1)` (`ActiveSound.cs:148`). The live
+    /// re-pan goes through `pan_gains` (the C#
+    /// `DetermineIntendedVolume` rewrites `Sound.Pan` every `Update`,
+    /// `:136-138`); this field keeps the creation value for the engine seam.
     pan: f32,
+    /// The live stereo gains of the playing source (`:148`) — the same
+    /// `Arc<AtomicU32>` handle the liquid loops use, read per sample by the
+    /// audio thread. `None` headless (no sink).
+    pan_gains: Option<crate::audio::LiquidPanGains>,
     /// The test seam: a headless run has no output device, so the pool tests
     /// force the playing state to exercise the count/cap/update paths.
     #[cfg(test)]
@@ -182,7 +186,10 @@ pub struct ActiveSound {
 
 impl ActiveSound {
     /// The engine constructor — every field the C# ctors set
-    /// (`:45-78`), plus the baked pan and the pre-built sink.
+    /// (`:45-78`), plus the baked pan and the pre-built sink. The C#
+    /// `Play`/`PlayLooped` end with a trailing `Update()` after the
+    /// garbage-collector track (`:87-88`); that runs at this crate's engine
+    /// seam, after the sink is attached (`audio.rs:5168-5171`), not here.
     pub(crate) fn new(
         style: TrackedStyle,
         position: (f32, f32),
@@ -203,6 +210,7 @@ impl ActiveSound {
             sound,
             paused: false,
             pan,
+            pan_gains: None,
             #[cfg(test)]
             test_playing: false,
             #[cfg(test)]
@@ -213,7 +221,7 @@ impl ActiveSound {
     /// `ActiveSound.IsPlaying` (`:25-35`): the instance's `State == Playing`
     /// — a finished rodio sink is empty, and the explicit `paused` flag
     /// stands in for the `State == Paused` arm (`SoundPlayer.Update` reaps a
-    /// paused sound, `SoundPlayer.cs:88-105`); the test seam forces the
+    /// paused sound, `SoundPlayer.cs:101-126`); the test seam forces the
     /// state.
     pub fn is_playing(&self) -> bool {
         if self.paused {
@@ -252,24 +260,42 @@ impl ActiveSound {
     /// `ActiveSound.Update` (`:127-140`): the loop condition stops the sound
     /// outright, then the intended volume re-applies (`:136-138`'s
     /// `Sound.Volume = volume; Sound.Pitch = this.Pitch` — the pitch is
-    /// baked here, the volume is live).
-    pub fn update(&mut self, listener: &Listener) {
+    /// baked here, the volume is live). `music_volume` is `Main.musicVolume`
+    /// (the `SoundType.Music` arm's live slider, `:160-162`).
+    pub fn update(&mut self, listener: &Listener, music_volume: f32) {
         if let Some(condition) = &self.condition {
             if !condition() {
                 self.stop();
                 return;
             }
         }
-        let gain = self.determine_intended_volume(listener);
+        let gain = self.determine_intended_volume(listener, music_volume);
         if let Some(sink) = &self.sound {
             sink.set_volume(gain);
+        }
+        // `:147-148` — the live pan, `Sound.Pan = Clamp(vector.X /
+        // (MaxWorldViewSize.X * 0.5), -1, 1)` against the current camera
+        // centre (a global sound keeps pan 0). The source reads the shared
+        // atomics per sample, so the write is audible without a rebuild.
+        if let Some(gains) = &self.pan_gains {
+            let pan = if self.is_global {
+                0.0
+            } else {
+                let dx = self.position.0 - listener.camera_center.0;
+                (dx / (crate::sound::MAX_WORLD_VIEW_WIDTH * 0.5)).clamp(-1.0, 1.0)
+            };
+            let (left, right) = crate::sound::pan_gains(pan);
+            gains.store_left(left);
+            gains.store_right(right);
         }
     }
 
     /// `ActiveSound.DetermineIntendedVolume` (`:142-165`): the attenuation
     /// (unless global), × `Style.Volume × Volume`, × the `SoundType`'s
-    /// slider, clamped to 0..1. The pan leg (`:148`) is the baked one.
-    pub fn determine_intended_volume(&self, listener: &Listener) -> f32 {
+    /// slider (`:152-163` — `Main.soundVolume` / `Main.ambientVolume` /
+    /// `Main.musicVolume`), clamped to 0..1. The `Sound.Pan` write (`:148`)
+    /// is the live leg in [`ActiveSound::update`].
+    pub fn determine_intended_volume(&self, listener: &Listener, music_volume: f32) -> f32 {
         let mut num = 1.0;
         if !self.is_global {
             // `:147-150`.
@@ -279,11 +305,13 @@ impl ActiveSound {
             num = (1.0 - distance / crate::sound::SOUND_ATTENUATION_DISTANCE).clamp(0.0, 1.0);
         }
         num *= self.style.volume * self.volume;
-        // `:152-163`: the slider per `SoundType`.
+        // `:152-163`: the slider per `SoundType` — `Music` reads the live
+        // `Main.musicVolume` the engine mirrors into `Audio::music_volume`
+        // (`Main.cs:11330-11333` gates the music stream on it).
         num *= match self.style.sound_type {
             SoundType::Sound => listener.sound_volume,
             SoundType::Ambient => listener.ambient_volume,
-            SoundType::Music => 1.0,
+            SoundType::Music => music_volume,
         };
         num.clamp(0.0, 1.0)
     }
@@ -312,15 +340,21 @@ impl ActiveSound {
     pub(crate) fn attach_sink(&mut self, sink: rodio::Sink) {
         self.sound = Some(sink);
     }
+
+    /// The engine's live-pan handle (`ActiveSound.cs:148`): the source's
+    /// stereo gains, re-stored by every [`ActiveSound::update`].
+    pub(crate) fn attach_pan_gains(&mut self, gains: crate::audio::LiquidPanGains) {
+        self.pan_gains = Some(gains);
+    }
 }
 
-/// `Terraria.Audio.SoundPlayer` (`SoundPlayer.cs:7-132`): the 4096-slot
+/// `Terraria.Audio.SoundPlayer` (`SoundPlayer.cs:7-158`): the 4096-slot
 /// pool. `Update` runs per frame (`SoundEngine.cs:64`) and reaps the dead;
 /// `GetActiveSoundCount` feeds the `MaxTrackedInstances` cap
-/// (`SoundEngine.cs:126`).
+/// (`SoundEngine.cs:130`).
 pub struct SoundPlayer {
     tracked_sounds: SlotVector<Option<ActiveSound>>,
-    /// `SoundEngine.AreSoundsPaused` (`SoundEngine.cs:66`): the pause flip's
+    /// `SoundEngine.AreSoundsPaused` (`SoundEngine.cs:15`): the pause flip's
     /// edge state.
     are_sounds_paused: bool,
 }
@@ -336,8 +370,8 @@ impl Default for SoundPlayer {
 
 impl SoundPlayer {
     /// `SoundEngine.PlayTrackedSound`'s `MaxTrackedInstances` guard
-    /// (`SoundEngine.cs:126`): a full style rejects the play. The
-    /// distance guard (`SoundPlayer.cs:17-20`) and the sink construction
+    /// (`SoundEngine.cs:130`): a full style rejects the play. The
+    /// distance guard (`SoundPlayer.cs:20-23`) and the sink construction
     /// stay at the [`crate::audio::Audio`] seam (they need the decoded cue
     /// and the live listener).
     pub fn style_is_at_cap(&self, style: &TrackedStyle) -> bool {
@@ -345,13 +379,13 @@ impl SoundPlayer {
             && self.get_active_sound_count(style) >= style.max_tracked_instances as usize
     }
 
-    /// `SoundPlayer.Play/PlayLooped`'s `Add` (`SoundPlayer.cs:22`/`:35`/
-    /// `:51`): the engine hands over the built [`ActiveSound`].
+    /// `SoundPlayer.Play/PlayLooped`'s `Add` (`SoundPlayer.cs:25`/`:42`/
+    /// `:59`): the engine hands over the built [`ActiveSound`].
     pub(crate) fn add(&mut self, sound: ActiveSound) -> SlotId {
         self.tracked_sounds.add(Some(sound))
     }
 
-    /// `SoundPlayer.GetActiveSound` (`SoundPlayer.cs:54-61`).
+    /// `SoundPlayer.GetActiveSound` (`SoundPlayer.cs:62-71`).
     pub fn get_active_sound(&self, id: SlotId) -> Option<&ActiveSound> {
         self.tracked_sounds.get(id)?.as_ref()
     }
@@ -362,9 +396,9 @@ impl SoundPlayer {
         self.tracked_sounds.get_mut(id)?.as_mut()
     }
 
-    /// `SoundEngine.Update`'s pause half (`SoundEngine.cs:56-63`): the
+    /// `SoundEngine.Update`'s pause half (`SoundEngine.cs:54-63`): the
     /// `FocusHelper.PauseSounds` edge flips the whole pool
-    /// (`SoundPlayer.cs:63-77`).
+    /// (`SoundPlayer.cs:73-89`).
     pub fn update_pause_state(&mut self, pause_sounds: bool) {
         if !self.are_sounds_paused && pause_sounds {
             let ids: Vec<SlotId> = self.tracked_sounds.pairs().map(|(id, _)| id).collect();
@@ -385,7 +419,7 @@ impl SoundPlayer {
         }
     }
 
-    /// `SoundPlayer.StopAll` (`SoundPlayer.cs:79-86`): the Reload path
+    /// `SoundPlayer.StopAll` (`SoundPlayer.cs:91-99`): the Reload path
     /// (`SoundEngine.cs:76-80`) — the port has no hot-reload, the API stays
     /// for completeness.
     pub fn stop_all(&mut self) {
@@ -398,16 +432,19 @@ impl SoundPlayer {
         self.tracked_sounds.clear();
     }
 
-    /// `SoundPlayer.Update` (`SoundPlayer.cs:88-105`): every sound updates
+    /// `SoundPlayer.Update` (`SoundPlayer.cs:101-126`): every sound updates
     /// against the live listener and the dead ones leave the pool.
-    pub fn update(&mut self, listener: &Listener) {
-        let mut dead: Vec<SlotId> = Vec::new();
+    /// `music_volume` is `Main.musicVolume` (the `SoundType.Music` arm).
+    pub fn update(&mut self, listener: &Listener, music_volume: f32) {
+        // The full live set: the reap happens inside the loop, so this
+        // snapshot is every current id, not a pre-computed dead list.
+        let mut ids: Vec<SlotId> = Vec::new();
         for (id, _) in self.tracked_sounds.pairs() {
-            dead.push(id);
+            ids.push(id);
         }
-        for id in dead {
+        for id in ids {
             if let Some(sound) = self.tracked_sounds.get_mut(id).and_then(|o| o.as_mut()) {
-                sound.update(listener);
+                sound.update(listener, music_volume);
                 if !sound.is_playing() {
                     self.tracked_sounds.remove(id);
                 }
@@ -415,35 +452,35 @@ impl SoundPlayer {
         }
     }
 
-    /// `SoundPlayer.GetActiveSoundCount` (`SoundPlayer.cs:107-119`): the
-    /// playing instances of one style (the cue family is the identity
-    /// stand-in).
+    /// `SoundPlayer.GetActiveSoundCount` (`SoundPlayer.cs:128-141`): the
+    /// playing instances of one style (the full style value is the identity,
+    /// matching the C#'s `value.Style == style` reference compare, `:135`).
     pub fn get_active_sound_count(&self, style: &TrackedStyle) -> usize {
         self.tracked_sounds
             .pairs()
             .filter_map(|(_, sound)| sound.as_ref())
-            .filter(|sound| sound.style.cue == style.cue && sound.is_playing())
+            .filter(|sound| &sound.style == style && sound.is_playing())
             .count()
     }
 
-    /// `SoundPlayer.FindActiveSound` (`SoundPlayer.cs:121-131`) — note the
+    /// `SoundPlayer.FindActiveSound` (`SoundPlayer.cs:143-157`) — note the
     /// C# has no `IsPlaying` filter here.
     pub fn find_active_sound(&self, style: &TrackedStyle) -> Option<&ActiveSound> {
         self.tracked_sounds
             .pairs()
-            .find(|(_, sound)| sound.as_ref().is_some_and(|s| s.style.cue == style.cue))
+            .find(|(_, sound)| sound.as_ref().is_some_and(|s| &s.style == style))
             .and_then(|(_, sound)| sound.as_ref())
     }
 
     /// The pool-entry count of one style (no `IsPlaying` filter — the
     /// `find_active_sound` semantics) — the test seam the headless flows
-    /// count plays through (no output device ever drains an entry).
-    #[allow(dead_code)] // the reader is Audio::tracked_count_for's test seam
-    /// The pool-entry count of one style, NO `IsPlaying` filter (the
+    /// count plays through (no output device ever drains an entry); the
+    /// reader is `Audio::tracked_count_for`.
+    #[allow(dead_code)] // test-only reader (Audio::tracked_count_for, also test-only)
     pub fn count_style_entries(&self, style: &TrackedStyle) -> usize {
         self.tracked_sounds
             .pairs()
-            .filter(|(_, sound)| sound.as_ref().is_some_and(|s| s.style.cue == style.cue))
+            .filter(|(_, sound)| sound.as_ref().is_some_and(|s| &s.style == style))
             .count()
     }
 }
@@ -479,7 +516,7 @@ mod tests {
 
     #[test]
     fn the_pool_tracks_addresses_and_reaps_the_dead() {
-        // `SoundPlayer.cs:22`'s Add + `:88-105`'s Update: a live sound stays
+        // `SoundPlayer.cs:25`'s Add + `:101-126`'s Update: a live sound stays
         // addressable through its SlotId, a dead one leaves the pool.
         let mut player = SoundPlayer::default();
         let mut active = sound(strong_style(), SoundPlayOverrides::default());
@@ -499,7 +536,7 @@ mod tests {
             game_menu: false,
             generating_or_loading: false,
             server: false,
-        });
+        }, 1.0);
         assert!(
             player.get_active_sound(id).is_none(),
             "Update removed the finished sound"
@@ -509,7 +546,7 @@ mod tests {
 
     #[test]
     fn the_max_tracked_instances_cap_rejects_a_full_style() {
-        // `SoundEngine.cs:104-107`: `GetActiveSoundCount(style) >=
+        // `SoundEngine.cs:130-133`: `GetActiveSoundCount(style) >=
         // style.MaxTrackedInstances` → `SlotId.Invalid` (the play seam's
         // rejection is asserted through `style_is_at_cap`).
         let mut player = SoundPlayer::default();
@@ -520,7 +557,7 @@ mod tests {
         assert!(!player.style_is_at_cap(&strong_style()), "0 is uncapped");
 
         // A finished instance frees the cap (the count filters on
-        // IsPlaying, `SoundPlayer.cs:113`).
+        // IsPlaying, `SoundPlayer.cs:135`).
         player
             .get_active_sound_mut(id)
             .unwrap()
@@ -549,7 +586,7 @@ mod tests {
                 .get_active_sound_mut(id)
                 .expect("the added sound is live");
             sound_ref.volume = 0.9;
-            sound_ref.determine_intended_volume(&listener)
+            sound_ref.determine_intended_volume(&listener, 1.0)
         };
         assert!((gain - 0.5 * 0.9 * 0.8).abs() < 1e-6, "gain {gain}");
     }

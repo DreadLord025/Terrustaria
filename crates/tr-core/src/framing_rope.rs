@@ -1,16 +1,16 @@
 //! W4-g82 — the rope framing arm of `WorldGen.TileFrameCosmetic`
-//! (`WorldGen.cs:81894-81931`), the tr-core home of the decision maths
+//! (`WorldGen.cs:83405-83441`), the tr-core home of the decision maths
 //! `tr-app/render/ropes.rs::rope_frame_arm` ports verbatim (the d56
 //! inlined-table convention: the framing pass lives in tr-core, the render
 //! twin stays its own copy with its own witnesses). Wired into
 //! [`crate::framing::frame_of_variant`] after the dirt/moss merge families
 //! and BEFORE the mask build — the C#'s `else if (Main.tileRope[num])` arm
-//! sits between the dirt branch (`:81743-81893`) and the per-type switch
-//! (`:81934`). For rope kinds the generic families above are all no-ops
+//! sits between the dirt branch (`:83250-83404`) and the per-type switch
+//! (`:83445`). For rope kinds the generic families above are all no-ops
 //! (no rope id is in BLEND_ALL / the dirt / mud / moss sets), so the late
 //! call site is observation-identical to the C#'s arm position.
 //!
-//! The two neighbour re-frame requests (`:81923-81930`) only WRITE the
+//! The two neighbour re-frame requests (`:83434-83441`) only WRITE the
 //! neighbours' frames — they never change this cell's neighbour KINDS, so
 //! this cell's mask is independent of them; the port's square reframe
 //! (`framing::reframe_area` after every edit, and the full `frame_world`
@@ -20,10 +20,10 @@
 use crate::tiledata as td;
 use crate::world::World;
 
-/// `WorldGen.IsRope(x, y)` — the 2-arg overload (`WorldGen.cs:70074-70079`):
+/// `WorldGen.IsRope(x, y)` — the 2-arg overload (`WorldGen.cs:70835-70840`):
 /// a rope cell answers true; the minecart track (314), the planter (380)
 /// and platforms answer true only with rope on BOTH ends
-/// (`GetRopeEnds`, `:70026-70072`, rangeToCheck 5, treatEmptyAsTheRopeEnd
+/// (`GetRopeEnds`, `:70786-70833`, rangeToCheck 5, treatEmptyAsTheRopeEnd
 /// false — incl. the no-top-end down-scan degeneration).
 fn is_rope_cell(world: &World, x: i32, y: i32) -> bool {
     let Some(t) = world.tile(x, y) else {
@@ -68,7 +68,7 @@ fn is_rope_cell(world: &World, x: i32, y: i32) -> bool {
     false
 }
 
-/// `TileFrameCosmetic`'s rope arm (`WorldGen.cs:81894-81931`), verbatim —
+/// `TileFrameCosmetic`'s rope arm (`WorldGen.cs:83405-83441`), verbatim —
 /// the seven-write order the render twin documents. `num` is the framing
 /// kind; `up/down/left/right` are the four side slots AFTER the slope
 /// adjustments and the generic merges. Returns the merged side slots (the
@@ -85,23 +85,23 @@ pub fn rope_frame_arm(
     right: i32,
 ) -> (i32, i32, i32, i32) {
     let (mut up, mut down, mut left, mut right) = (up, down, left, right);
-    // WorldGen.cs:81896-81899
+    // WorldGen.cs:83407-83410
     if num != 504 && up != num && is_rope_cell(world, x, y - 1) {
         up = num;
     }
-    // WorldGen.cs:81900-81903
+    // WorldGen.cs:83411-83414
     if down != num && (is_rope_cell(world, x, y + 1) || down == 698) {
         down = num;
     }
-    // WorldGen.cs:81904-81907
+    // WorldGen.cs:83415-83418
     if num != 504 && up > -1 && td::TILE_SOLID.has(up as u16) && !td::TILE_SOLID_TOP.has(up as u16) {
         up = num;
     }
-    // WorldGen.cs:81908-81911
+    // WorldGen.cs:83419-83422
     if down > -1 && td::TILE_SOLID.has(down as u16) {
         down = num;
     }
-    // WorldGen.cs:81912-81922
+    // WorldGen.cs:83423-83433
     if num != 504 && up != num {
         if left > -1 && td::TILE_SOLID.has(left as u16) {
             left = num;
@@ -128,7 +128,7 @@ mod tests {
         w
     }
 
-    // WorldGen.cs:81896/:81900 — a contiguous column merges both ends,
+    // WorldGen.cs:83407/:83411 — a contiguous column merges both ends,
     // even across rope KINDS (the IsRope probe is kind-blind).
     #[test]
     fn w4_g82_the_core_arm_merges_the_column_across_kinds() {
@@ -136,22 +136,22 @@ mod tests {
         assert_eq!(rope_frame_arm(&w, 10, 10, 213, 365, 353, -1, -1), (213, 213, -1, -1));
     }
 
-    // :81896/:81904/:81912 — the mystic snake 504 guards; :81900 has none.
+    // :83407/:83415/:83423 — the mystic snake 504 guards; :83411 has none.
     #[test]
     fn w4_g82_the_core_arm_keeps_the_504_guards() {
         let w = world_with(&[(10, 9, 504), (10, 10, 504), (10, 11, 504), (9, 10, 1), (11, 10, 1)]);
         assert_eq!(rope_frame_arm(&w, 10, 10, 504, 213, 213, 1, 1), (213, 504, 1, 1));
     }
 
-    // :81900 — the Dead Cells display jar 698 anchors the bottom; :81904
-    // excludes solid-top above; :81908 includes any solid below.
+    // :83411 — the Dead Cells display jar 698 anchors the bottom; :83415
+    // excludes solid-top above; :83419 includes any solid below.
     #[test]
     fn w4_g82_the_core_arm_anchors_jar_bottom_and_solid_sides() {
         let w = world_with(&[(10, 10, 213), (10, 11, 698)]);
         assert_eq!(rope_frame_arm(&w, 10, 10, 213, -1, 698, -1, -1).1, 213);
         let w = world_with(&[(10, 9, 19), (10, 10, 213), (10, 11, 19)]);
         assert_eq!(rope_frame_arm(&w, 10, 10, 213, 19, 19, -1, -1), (19, 213, -1, -1));
-        // :81912 — the side merges fire only while the top stayed open.
+        // :83423 — the side merges fire only while the top stayed open.
         let w = world_with(&[(10, 10, 213), (9, 10, 1), (11, 10, 1)]);
         assert_eq!(rope_frame_arm(&w, 10, 10, 213, -1, -1, 1, 1), (-1, -1, 213, 213));
     }
@@ -167,7 +167,7 @@ mod tests {
             assert_eq!((fx, fy), (90, 18 * v as i16), "variant {v}");
         }
         // A rope hanging beside walls with open air above/below takes the
-        // side-merged LEFT|RIGHT row (108/126/144, 72) — the :81912 arm.
+        // side-merged LEFT|RIGHT row (108/126/144, 72) — the :83423 arm.
         let w = world_with(&[(10, 10, 213), (9, 10, 1), (11, 10, 1)]);
         let (fx, fy) = crate::framing::frame_of_variant(&w, 10, 10, 0).unwrap();
         assert_eq!((fx, fy), (108, 72));

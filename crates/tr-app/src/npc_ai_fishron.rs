@@ -231,17 +231,14 @@ pub struct FishronOut {
 }
 
 /// `Vector2.Normalize` — XNA divides by the length UNGUARDED (a zero
-/// input yields NaN). The port guards the degenerate exact-overlap
-/// case to the zero vector instead (the documented deviation — it
-/// only differs when the aim/hover vector is exactly zero, and keeps
-/// the witness tests NaN-free).
+/// input yields NaN: 0 × ∞). No zero/NaN guard — every call site
+/// matches a `Vector2.Normalize` in the source (`NPC.cs:49636` etc.),
+/// which likewise has none. The f32 sum, the f64 sqrt cast to f32,
+/// the reciprocal, the two multiplies (the XNA shape, the same as
+/// `npc_ai_style65.rs::xna_normalize`).
 fn normalize(x: f32, y: f32) -> (f32, f32) {
-    let len = (x * x + y * y).sqrt();
-    if len > 0.0 && len.is_finite() {
-        (x / len, y / len)
-    } else {
-        (0.0, 0.0)
-    }
+    let num = 1.0f32 / ((x * x + y * y) as f64).sqrt() as f32;
+    (x * num, y * num)
 }
 
 /// `Math.Sign(float)` — -1/0/+1.
@@ -261,10 +258,12 @@ fn lerp(a: f32, b: f32, t: f32) -> f32 {
 }
 
 /// `Vector2.RotatedBy(r)` — the XNA rotation matrix
-/// (`cos`/`sin`, `x' = x·cos − y·sin`, `y' = x·sin + y·cos`).
+/// (`cos`/`sin`, `x' = x·cos − y·sin`, `y' = x·sin + y·cos`). The C#'s
+/// `RotatedBy(double)` computes `(float)Math.Cos`/`Math.Sin` in f64
+/// and casts (`Utils.cs:1744-1753`), so the trig runs in f64 here.
 fn rotated(x: f32, y: f32, r: f32) -> (f32, f32) {
-    let c = r.cos();
-    let s = r.sin();
+    let c = (r as f64).cos() as f32;
+    let s = (r as f64).sin() as f32;
     (x * c - y * s, x * s + y * c)
 }
 
@@ -321,7 +320,7 @@ fn launch_charge(s: &mut FishronState, env: &FishronEnv, charge_speed: f32, faci
     let (nx, ny) = normalize(env.player_cx - cx, env.player_cy - cy);
     s.vx = nx * charge_speed;
     s.vy = ny * charge_speed;
-    s.rotation = s.vy.atan2(s.vx);
+    s.rotation = (s.vy as f64).atan2(s.vx as f64) as f32; // (float)Math.Atan2 (49725)
     if facing != 0 {
         s.direction = facing;
         if s.sprite_direction == 1 {
@@ -624,7 +623,7 @@ pub fn fishron_ai_step(s: &mut FishronState, env: &FishronEnv) -> FishronOut {
     }
 
     // The rotation tracking (`:48888-48975`).
-    let mut num21 = (env.player_cy - cy).atan2(env.player_cx - cx);
+    let mut num21 = ((env.player_cy - cy) as f64).atan2((env.player_cx - cx) as f64) as f32; // (float)Math.Atan2 (49473)
     if s.sprite_direction == 1 {
         num21 += PI;
     }
@@ -685,8 +684,8 @@ pub fn fishron_ai_step(s: &mut FishronState, env: &FishronEnv) -> FishronOut {
     // ---- the state switch (`:48995-49752`) ----
     if s.ai0 == -1.0 {
         // The materialize (`:48995-49044`): damp, face the player,
-        // rise after tick 20, the 36-dust ring at tick 60 (skipped),
-        // hand off to the hover at tick 75.
+        // rise after tick 20, the 36-dust ring at tick 60 (armed by
+        // [`fishron_dust_sites`]), hand off to the hover at tick 75.
         flag7 = false;
         s.vx *= 0.98;
         s.vy *= 0.98;
@@ -703,8 +702,10 @@ pub fn fishron_ai_step(s: &mut FishronState, env: &FishronEnv) -> FishronOut {
             }
             s.alpha = s.alpha.clamp(0, 150);
         }
-        // `:49022-49035`: the tick-60 dust ring + sound 29 — skipped
-        // (cosmetic, no RNG: the ring is deterministic geometry).
+        // `:49022-49035`: the tick-60 dust ring is ARMED by
+        // [`fishron_dust_sites`] (it draws only through the
+        // `Dust.NewDust` pool internals — zero explicit `Main.rand`
+        // calls); the sound 29 at `:49034` is skipped (cosmetic).
         s.ai2 += 1.0;
         if s.ai2 >= num20 as f32 {
             s.ai0 = 0.0;
@@ -774,9 +775,10 @@ pub fn fishron_ai_step(s: &mut FishronState, env: &FishronEnv) -> FishronOut {
             out.net_update = true;
         }
     } else if s.ai0 == 1.0 {
-        // The phase-1 charge (`:49174-49196`): the 7-dust trail
-        // (skipped — the arm's ONLY RNG draws live there), then the
-        // num5-tick hand-off with ai[3] += 2.
+        // The phase-1 charge (`:49174-49196`): the 7-dust trail is
+        // emitted by [`fishron_dust_sites`] (the state-6/11 trails draw
+        // identically; the state-7 bubble scale is the wiring's own
+        // draw), then the num5-tick hand-off with ai[3] += 2.
         s.ai2 += 1.0;
         if s.ai2 >= num5 as f32 {
             s.ai0 = 0.0;
@@ -828,7 +830,7 @@ pub fn fishron_ai_step(s: &mut FishronState, env: &FishronEnv) -> FishronOut {
             // `:49278`: rotation.ToRotationVector2() * (UnitX *
             // direction) — the COMPONENT-WISE multiply keeps only the
             // X term: (cos(rot) * direction, 0).
-            let mx = s.rotation.cos() * s.direction as f32 * (FISHRON_WIDTH + 20.0) / 2.0 + cx;
+            let mx = (s.rotation as f64).cos() as f32 * s.direction as f32 * (FISHRON_WIDTH + 20.0) / 2.0 + cx;
             let my = cy;
             out.requests.push(FishronRequest::Sharknado {
                 x: mx,
@@ -1747,12 +1749,14 @@ mod tests {
 
     #[test]
     fn the_machine_draws_no_rng() {
-        // By construction: AI_069's only Main.rand draws are the dust
-        // loops (`:49180`, `:49448`, `:49660`), which the port skips;
-        // the pure core takes no RNG parameter at all. A full phase-1
-        // charge cycle therefore runs deterministically with zero
-        // stream consumption — this test pins the API shape (no rng
-        // argument) and the repeatability.
+        // By construction: AI_069's `Main.rand` draws are the three
+        // charge dust loops (`:49180`, `:49448`, `:49660`) and the
+        // state-7 bubble scale (`:50066`) — the dust loops ride
+        // `fishron_dust_sites`, the scale rides the wiring, so the pure
+        // `fishron_ai_step` core takes no RNG parameter at all. A full
+        // phase-1 charge cycle therefore runs deterministically with
+        // zero stream consumption — this test pins the API shape (no
+        // rng argument) and the repeatability.
         let mut a = state_at(0.0, 0.0);
         let mut b = state_at(0.0, 0.0);
         let env = env_at(400.0, 0.0);
@@ -1800,10 +1804,11 @@ mod tests {
         let mut pool = DustPool::new();
         let mut rng = UnifiedRandom::new(77);
         fishron_dust_sites(&s, &mut rng, &mut pool, &c, &w);
-        // The mirror.
+        // The mirror — the XNA normalize shape (f32 sum, f64 sqrt cast
+        // to f32, the reciprocal, the two multiplies).
         let (cx, cy) = (1000.0 + FISHRON_WIDTH / 2.0, 1000.0 + FISHRON_HEIGHT / 2.0);
-        let vl = (6.0f32 * 6.0 + (-2.0f32) * (-2.0)).sqrt();
-        let (nvx, nvy) = (6.0 / vl, -2.0 / vl);
+        let num = 1.0f32 / ((6.0f32 * 6.0 + (-2.0f32) * (-2.0)) as f64).sqrt() as f32;
+        let (nvx, nvy) = (6.0 * num, -2.0 * num);
         let mut mpool = DustPool::new();
         let mut mirror = UnifiedRandom::new(77);
         for j in 0..7i32 {

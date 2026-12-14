@@ -227,9 +227,13 @@ pub(crate) fn draw(
     let name_x = l.header[0] + (l.header[2] - name_w) * 0.5;
     // `UIText.DrawSelf` large: Y -= 10*scale (`UIText.cs:134`).
     let name_y = l.header[1] - 10.0 * 0.7;
-    text::draw_border_string(
+    // The shadow is `ChatManager.DrawColorCodedStringShadow(..., spread: 1.5f)`
+    // (`UIText.cs:156-159`) — four ±1.5 px passes from `ShadowDirections`
+    // (`ChatManager.cs:202-207`), not a single (+1, +1) corner (K8-15); its
+    // colour is `_shadowColor * A/255` (`UIText.cs:156`), i.e. the faded form.
+    text::draw_border_string_faded(
         r, lookups, text::BorderFont::Death, name_x, name_y, 0.7,
-        &[[1.0, 1.0]], color::tint([255, 215, 0, 255]), &pack.name, // Color.Gold
+        &text::BORDER_STRING_SHADOW, color::tint([255, 215, 0, 255]), &pack.name, // Color.Gold
     );
     let author = kit::author_line(pack);
     // The baseline rides the element's outer height, not a measured line: a
@@ -238,16 +242,16 @@ pub(crate) fn draw(
     // puts the top at `header.bottom - 16*0.9`; `Top -6` and the small
     // `Y -= 2*scale` complete the pen (`:76-90`, `UIText.cs:134-138`).
     let line_y = l.header[1] + l.header[3] - 16.0 * 0.9 - 6.0 - 2.0 * 0.9;
-    text::draw_border_string(
+    text::draw_border_string_faded(
         r, lookups, text::BorderFont::Ui, l.header[0], line_y, 0.9,
-        &[[1.0, 1.0]], [1.0; 4], &author,
+        &text::BORDER_STRING_SHADOW, [1.0; 4], &author,
     );
     let version = kit::version_line(pack);
     let version_w = text::hud_text_width(r, lookups, &version, 0.9);
-    text::draw_border_string(
+    text::draw_border_string_faded(
         r, lookups, text::BorderFont::Ui,
         l.header[0] + l.header[2] - version_w, line_y, 0.9,
-        &[[1.0, 1.0]], color::tint([192, 192, 192, 255]), &version, // Color.Silver
+        &text::BORDER_STRING_SHADOW, color::tint([192, 192, 192, 255]), &version, // Color.Silver
     );
 
     // The divider (`:91-100`): the sheet stretched over the padding-6 box.
@@ -260,29 +264,57 @@ pub(crate) fn draw(
     // container (`UIList.cs:59`'s OverflowHidden — the port's row filter).
     let lines = kit::wrap_text(r, lookups, &pack.description, 1.0, l.list[2] - 20.0, false);
     let line_h = text::line_height(lookups);
+    // `UIScrollbar.SetView` re-clamps `ViewPosition` every frame
+    // (`UIScrollbar.cs:72-78`, driven by `UIList.Recalculate`
+    // `UIList.cs:103-107` / `UpdateScrollbar` `:132-139`), so the drawn
+    // offset never exceeds `content - view` even when a resize shrinks the
+    // list. The port only clamped on the input paths before.
+    let desc_h = description_height(r, lookups, pack, l.list[2]);
+    state.scroll =
+        crate::ui::char_select::clamp_scroll(state.scroll, l.container[3], desc_h);
     let mut ty = l.list[1] - state.scroll - 2.0; // UIText small: Y -= 2*scale
     // The `UIList`'s `OverflowHidden` scissor (`UIList.cs:54-60`,
     // `UIElement.cs:222-237`) reads the list's inner rect — the `PaddingRight
     // 20` (`:125`) narrows it. K9-3.
     r.push_clip(uistate::inner(l.list, [0.0, 0.0, 20.0, 0.0]));
+    // `UIText.DrawSelf` shifts the whole layout by
+    // `(innerDimensions.Width - textSize.X) * TextOriginX` (`UIText.cs:154`),
+    // and `textSize.X` is the WIDEST line (`ChatManager.GetStringSize`,
+    // `ChatManager.cs:191-199`). The wrapped rows all sit at `Position.X = 0`
+    // (`ChatManager.cs:170-172`) and draw at `position + snippet.Position`
+    // (`:225-232`), so the block shares one left edge instead of centring
+    // each row. K9-9.
+    let block_w = lines
+        .iter()
+        .fold(0.0f32, |acc, line| {
+            acc.max(text::hud_text_width(r, lookups, line, 1.0))
+        });
+    let tx = l.list[0] + (l.list[2] - 20.0 - block_w) * 0.5;
     for line in &lines {
         // The viewport filter: a line fully outside the container is skipped
         // (the scissor's draw-side equivalent).
         if ty + line_h > l.container[1] && ty < l.container[1] + l.container[3] {
-            // HAlign 0.5 + TextOriginX 0.5 (`:112`, `UIText.cs:84`): centred.
-            let lw = text::hud_text_width(r, lookups, line, 1.0);
-            let tx = l.list[0] + (l.list[2] - 20.0 - lw) * 0.5;
             text::border_string(r, lookups, tx, ty, [1.0; 4], line);
         }
         ty += line_h;
     }
     r.pop_clip();
 
-    // The scrollbar (`:131-136`, attached only while CanScroll).
+    // The scrollbar (`:131-136`, attached only while CanScroll). `new
+    // UIScrollbar()` takes the default **Blue** theme — `Images/UI/Scrollbar`
+    // (`UIScrollbar.cs:56-66`), not the Cyan `Scrollbar2` default of
+    // `panel::draw_scrollbar` (`panel.rs:362-369`).
     if l.attached {
-        let desc_h = description_height(r, lookups, pack, l.list[2]);
-        panel::draw_scrollbar(
-            r, lookups, l.scrollbar, l.container[3], desc_h, state.scroll, false,
+        panel::draw_scrollbar_themed(
+            r,
+            lookups,
+            l.scrollbar,
+            l.container[3],
+            desc_h,
+            state.scroll,
+            false,
+            lookups.ui_scrollbar_blue,
+            0.85,
         );
     }
 
@@ -326,7 +358,13 @@ pub(crate) fn click_at(l: &Layout, mouse: Vec2) -> bool {
 /// `ScrollWheel` override (`UIScrollbar.cs:9-150`), so a notch over the bar
 /// bubbles to the panel and never scrolls the list (B1).
 pub(crate) fn wheel_target(l: &Layout, mouse: Vec2) -> bool {
-    crate::ui::in_rect(mouse, l.list)
+    // `UserInterface.GetElementAt` (`UserInterface.cs:206`, `:223-226`) walks
+    // the children last-to-first (`UIElement.cs:330-344`); the attached
+    // `UIScrollbar` is appended after the list (`:162`), so its 20-px column
+    // (`HAlign 1`, `:131-135`) wins the notch and the list never scrolls
+    // there. The list rect ([x+12.5, x+w-12.5]) overlaps the bar by 7.5 px,
+    // so that strip must be excluded here too.
+    crate::ui::in_rect(mouse, l.list) && !(l.attached && mouse.x >= l.scrollbar[0])
 }
 
 #[cfg(test)]

@@ -1,5 +1,5 @@
-//! The Destroyer's machine — `NPC.AI_037_Destroyer` (`NPC.cs:49756-50242`,
-//! dispatched by `else if (this.aiStyle == 37)` at `NPC.cs:28991-28994`).
+//! The Destroyer's machine — `NPC.AI_037_Destroyer` (`NPC.cs:50344-50840`,
+//! dispatched by `else if (this.aiStyle == 37)` at `NPC.cs:29198-29201`).
 //! S1-D-3 (aiStyle-37) machine + **S1-D-3-wire-destroyer wiring**: the sim
 //! runs the family through `world_sim/npcs.rs::update_destroyers` (the
 //! `destroyer_family_step` driver below) — the aiStyle-6 worm pass skips the
@@ -8,16 +8,16 @@
 //! machine (aiStyle-37)".
 //!
 //! The C# family is three types — the head (134), the body (135) and the tail
-//! (136), all aiStyle 37 (`SetDefaults`, `NPC.cs:10659-10719`: 38×38, scale
+//! (136), all aiStyle 37 (`SetDefaults`, `NPC.cs:10699-10739`: 38×38, scale
 //! 1.25, noGravity/noTileCollide, alpha 255, lifeMax 80000; the head dmg 70 /
 //! def 0 / value 120000 / boss, the body dmg 55 / def 30, the tail dmg 40 /
 //! def 35). The port ships all three (`NpcKind::TheDestroyer/Body/Tail`);
 //! the machine stays **type-parameterised** (`DestroyerCtx::npc_type`).
 //!
 //! Determinism: the machine's only `Main.rand` draws are the body's laser
-//! cadence — `Next(4)` (`NPC.cs:49858`) and `Next(1400, 26000)` (`:49859`)
+//! cadence — `Next(4)` (`NPC.cs:50446`) and `Next(1400, 26000)` (`:50447`)
 //! **every tick** (the threshold comparison draws even when it fails), then
-//! four `Next(-20, 21)` draws (`:49866`, `:49867`, `:49871`, `:49872`) only
+//! four `Next(-20, 21)` draws (`:50454`, `:50455`, `:50459`, `:50460`) only
 //! inside the `Collision.CanHit` gate, in that order. All take the caller's
 //! [`UnifiedRandom`] (the exact `Main.rand` stream) in source order. The
 //! witness tests replay the stream draw-for-draw against a clone.
@@ -25,18 +25,18 @@
 //! Pool indices: the C# reads `Main.npc[(int)this.ai[1]]` (the previous
 //! segment) and walks the Mech Queen chain over the 200-slot `Main.npc`
 //! array (`Main.maxNPCs = 200`, `InitData.cs:9`; `Main.npc.Length = 201`,
-//! `Main.cs:66989`). The port's `App::npcs` compacts every frame, so the
+//! `Main.cs:1724`). The port's `App::npcs` compacts every frame, so the
 //! caller passes the pool slice + this NPC's index; an `ai[1]` slot outside
-//! the slice reads as "missing link" (the C#'s `try/catch` at `:49999-50007`
+//! the slice reads as "missing link" (the C#'s `try/catch` at `:50592-50600`
 //! swallows the same failure and keeps the pre-branch aim).
 
 use crate::npc::{Npc, NpcKind};
-use crate::npc_target::{target_closest, TargetCandidate};
+use crate::npc_target::{target_closest, TargetCandidate, NO_TARGET};
 use tr_core::particles::{Color, DustPool, SpawnCtx};
 use tr_core::tiledata as td;
 use tr_core::{UnifiedRandom, World};
 
-/// The family membership (`NPC.cs:49765`'s `type >= 134 && type <= 136`).
+/// The family membership (`NPC.cs:50353`'s `type >= 134 && type <= 136`).
 pub fn is_destroyer_family(kind: NpcKind) -> bool {
     matches!(
         kind,
@@ -44,7 +44,7 @@ pub fn is_destroyer_family(kind: NpcKind) -> bool {
     )
 }
 
-/// The vanilla type of a family kind (`SetDefaults`, `NPC.cs:10659-10719`).
+/// The vanilla type of a family kind (`SetDefaults`, `NPC.cs:10699-10739`).
 pub fn family_npc_type(kind: NpcKind) -> i32 {
     match kind {
         NpcKind::TheDestroyer => 134,
@@ -55,10 +55,10 @@ pub fn family_npc_type(kind: NpcKind) -> i32 {
 }
 
 /// `Main.maxNPCs` (`InitData.cs:9`) — the Mech Queen chain walk's bound
-/// (`NPC.cs:49763`).
+/// (`NPC.cs:50351`).
 const MAX_NPCS: i32 = 200;
-/// `Main.npc.Length` (`Main.cs:66989`: `new NPC[Main.maxNPCs + 1]`) — the
-/// follower branch's bound (`NPC.cs:49996`).
+/// `Main.npc.Length` (`Main.cs:1724`: `new NPC[Main.maxNPCs + 1]`) — the
+/// follower branch's bound (`NPC.cs:50589`).
 const NPC_ARRAY_LEN: i32 = MAX_NPCS + 1;
 
 /// The per-NPC inputs the machine reads that `Npc` does not carry yet (or
@@ -73,27 +73,31 @@ pub struct DestroyerCtx {
     /// `base.whoAmI` — this NPC's index in the pool slice.
     pub who_am_i: i32,
     /// `Main.netMode` — the spawn/laser block runs when `!= 1`
-    /// (`NPC.cs:49831`); the port is single-player → 0.
+    /// (`NPC.cs:50419`); the port is single-player → 0.
     pub net_mode: i32,
     /// `NPC.soundDelay` — no `Npc` field yet; the caller owns the counter
-    /// (the C# decrements it in `UpdateNPC`, `NPC.cs:90381-90383`, before
+    /// (the C# decrements it in `UpdateNPC`, `NPC.cs:91615-91617`, before
     /// the AI runs).
     pub sound_delay: i32,
-    /// `NPC.justHit` (`NPC.cs:50225`) — the one-tick strike flag
+    /// `NPC.justHit` (`NPC.cs:50813`) — the one-tick strike flag
     /// (`NPC.cs:81274`), not the `hurt_cd` cooldown. The deferred family
     /// pass consumes it before `update_destroyers` clears it.
     pub just_hit: bool,
-    /// `NPC.IsMechQueenUp` (`NPC.cs:6868`) — no Mech Queen in the port
+    /// `NPC.IsMechQueenUp` (`NPC.cs:6899`) — no Mech Queen in the port
     /// (S1-D-3j) → false; the chain-walk and the ride stay constants-off.
     pub mech_queen_up: bool,
     /// `NPC.mechQueen` — the Queen's pool index (unused while the flag is
     /// false).
     pub mech_queen: i32,
-    /// `Main.getGoodWorld` — no port flag → false (the 1.2× accel and the
-    /// 100-segment count stay off).
+    /// `Main.getGoodWorld` — the driver reads the port's For-the-Worthy
+    /// seed (`world.seeds`, the `npc.rs` style-55/121 convention): the
+    /// 1.2× accel and the 100-segment count (`NPC.cs:50574-50577`,
+    /// `:51551-51558`).
     pub get_good_world: bool,
     /// `NPC.difficulty` (`GameDifficultyLevel.cs:17-21`: Journey 0.5,
-    /// Classic 1, Expert 2, Master 3, Legendary 4) — the port runs classic.
+    /// Classic 1, Expert 2, Master 3, Legendary 4). [`DestroyerCtx::head`]
+    /// keeps classic 1.0; the family driver overwrites it with its
+    /// `difficulty` argument (`NPC.cs:50462`, `:18194`).
     pub difficulty: f32,
 }
 
@@ -115,9 +119,9 @@ impl DestroyerCtx {
     }
 }
 
-/// The body's laser shot intent (`NPC.cs:49865-49879`): projectile type 100
+/// The body's laser shot intent (`NPC.cs:50453-50467`): projectile type 100
 /// (`num11`), the aim already offset by `velocity * 5`, `timeLeft = 300`
-/// (`:49878`). The caller resolves `Projectile.NewProjectile` +
+/// (`:50467`). The caller resolves `Projectile.NewProjectile` +
 /// `GetSpawnSource_ForProjectile` (the sim's projectile pass, the
 /// `wants_sphere` convention).
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -126,7 +130,7 @@ pub struct LaserShot {
     pub y: f32,
     pub vx: f32,
     pub vy: f32,
-    /// `GetAttackDamage_ForProjectiles(22f, 18f)` (`NPC.cs:49873`).
+    /// `GetAttackDamage_ForProjectiles(22f, 18f)` (`NPC.cs:50462`).
     pub damage: i32,
     pub proj_type: i32,
     pub time_left: i32,
@@ -139,42 +143,42 @@ pub struct LaserShot {
 /// written in place, in C# order.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct DestroyerEvents {
-    /// `this.realLife` (`NPC.cs:49786`, `:49836`) — the port's carrier
+    /// `this.realLife` (`NPC.cs:50374`, `:50424`) — the port's carrier
     /// identity is `worm_id`/`seg_index` (`Npc::carrier_index`), so the
     /// index write rides the caller. `None` = untouched this tick.
     pub real_life: Option<i32>,
     /// The fade-in dust burst: 2× `Dust.NewDust(position, w, h, 182, 0, 0,
-    /// 100, default, 2f)` with `noGravity`/`noLight` (`NPC.cs:49799-49804`)
+    /// 100, default, 2f)` with `noGravity`/`noLight` (`NPC.cs:50387-50392`)
     /// — 0 or 2.
     pub fade_dust: u32,
-    /// The orphaned-segment death (`NPC.cs:49824-49829`): `life = 0` is
+    /// The orphaned-segment death (`NPC.cs:50412-50417`): `life = 0` is
     /// written in place; `HitEffect()` + `checkDead()` ride the caller.
     pub wants_death: bool,
-    /// The head's first-tick chain spawn (`NPC.cs:49833-49855`):
+    /// The head's first-tick chain spawn (`NPC.cs:50421-50443`):
     /// `GetDestroyerSegmentsCount()` links — `j == count` is the tail (136),
     /// the rest bodies (135), each spawned at the parent's bottom-centre
-    /// (`(int)(pos.X + width/2), (int)(pos.Y + height)`, `:49847`) with
+    /// (`(int)(pos.X + width/2), (int)(pos.Y + height)`, `:50435`) with
     /// `ai[3] = realLife = head.whoAmI`, `ai[1] = parent`,
-    /// `parent.ai[0] = child` (`:49848-49851`) and a `NetMessage.SendData(23)`
-    /// per link (`:49852`). The slot allocation is the sim's job (the
+    /// `parent.ai[0] = child` (`:50436-50439`) and a `NetMessage.SendData(23)`
+    /// per link (`:50440`). The slot allocation is the sim's job (the
     /// `wants_limbs` convention); `ai[3]` is written in place.
     pub spawn_segments: Option<i32>,
-    /// The body's laser (`NPC.cs:49877-49878`).
+    /// The body's laser (`NPC.cs:50466-50467`).
     pub laser: Option<LaserShot>,
     /// `Lighting.AddLight((int)(centre.X/16), (int)(centre.Y/16),
-    /// 0.3f, 0.1f, 0.05f)` (`NPC.cs:49929`) — the tile coords; the colour is
+    /// 0.3f, 0.1f, 0.05f)` (`NPC.cs:50518`) — the tile coords; the colour is
     /// the fixed literal.
     pub add_light: Option<(i32, i32)>,
-    /// The daytime escape past the rock layer (`NPC.cs:49968-49977`):
+    /// The daytime escape past the rock layer (`NPC.cs:50556-50570`):
     /// every NPC with `aiStyle == 37` goes `active = false`. The port's
     /// pool has no `active` field — the caller retains.
     pub despawn_family: bool,
-    /// `SoundEngine.PlaySound(15, (int)pos.X, (int)pos.Y)` (`NPC.cs:50093`)
+    /// `SoundEngine.PlaySound(15, (int)pos.X, (int)pos.Y)` (`NPC.cs:50688`)
     /// — the burrow roar; `ctx.sound_delay` carries the cooldown.
     pub roar: bool,
 }
 
-/// `NPC.GetDestroyerSegmentsCount` (`NPC.cs:50945-50952`): 100 on
+/// `NPC.GetDestroyerSegmentsCount` (`NPC.cs:51551-51558`): 100 on
 /// getGoodWorld, else 80.
 pub fn destroyer_segments_count(get_good_world: bool) -> i32 {
     if get_good_world {
@@ -184,15 +188,15 @@ pub fn destroyer_segments_count(get_good_world: bool) -> i32 {
 }
 
 /// The probe launch gate — `NPC.HitEffect`'s type-135 arm
-/// (`NPC.cs:89266-89285`), called from `StrikeNPC_Inner` (`:81488`) after
+/// (`NPC.cs:90485-90504`), called from `StrikeNPC_Inner` (`:82218`) after
 /// the knockback: a LIVING body (`life > 0`, host only) that has not
 /// launched yet (`ai[2] == 0`) rolls `Main.rand.Next(25)` (50 with the Mech
 /// Queen); a 0 sets `ai[2] = 1`, spawns the Probe (139) at the body's
 /// bottom-centre (`(int)(pos.X + width/2), (int)(pos.Y + height)`,
-/// `:89278`) and flags `netUpdate`.
+/// `:90497`) and flags `netUpdate`.
 ///
 /// RNG: the `Next(maxValue)` draw happens ONLY when `ai[2] == 0` — the C#'s
-/// `&&` short-circuits (`:89275`), so a launched body never draws again.
+/// `&&` short-circuits (`:90494`), so a launched body never draws again.
 /// The roll rides the STRIKE's stream (the C# `HitEffect` runs inside
 /// `StrikeNPC`, under the projectile/melee update's `Main.rand` swap), not
 /// the NPC pass's. The caller resolves the returned bottom-centre into a
@@ -202,13 +206,13 @@ pub fn probe_launch_on_hit(
     rng: &mut dyn tr_core::loot::DropRng,
     mech_queen_up: bool,
 ) -> Option<(f32, f32)> {
-    // `:89268` — type 135, alive, host (`Main.netMode != 1`; the port is
+    // `:90487` — type 135, alive, host (`Main.netMode != 1`; the port is
     // single-player).
     if n.kind != NpcKind::TheDestroyerBody || n.hp <= 0 {
         return None;
     }
     let max_value = if mech_queen_up { 50 } else { 25 };
-    // `:89275` — the `ai[2] == 0` gate BEFORE the draw (short-circuit).
+    // `:90494` — the `ai[2] == 0` gate BEFORE the draw (short-circuit).
     // `next_range(0, max)` is the same single Sample()*max draw as the
     // concrete `next_max` (UnifiedRandom.cs:126-130 vs :140) — the strike
     // paths hand a `dyn DropRng` (the projectile pass's stream seam).
@@ -216,7 +220,7 @@ pub fn probe_launch_on_hit(
         n.ai[2] = 1.0;
         n.net_update = true;
         let (w, h) = n.size();
-        // `:89278` — the NewNPC bottom-centre anchor (the integer casts).
+        // `:90497` — the NewNPC bottom-centre anchor (the integer casts).
         // `base.width / 2` is INTEGER division (47/2 = 23); the Bottom
         // setter then subtracts the FLOAT half again (`Entity.cs:130`).
         return Some((
@@ -227,7 +231,7 @@ pub fn probe_launch_on_hit(
     None
 }
 
-/// `NPC.GetAttackDamage_ForProjectiles` (`NPC.cs:7052-7055`):
+/// `NPC.GetAttackDamage_ForProjectiles` (`NPC.cs:7086-7089`):
 /// `(int)Utils.Remap(difficulty, Classic(1), Expert(2), normal, expert)` —
 /// `Remap` is `Lerp(toMin, toMax, GetLerpValue(from, to, t, clamped: true))`
 /// (`Utils.cs:345-348`, `:315-343`); the clamp keeps Master at the expert
@@ -248,7 +252,7 @@ pub fn attack_damage_for_projectiles(difficulty: f32, normal: f32, expert: f32) 
 
 /// `Utils.RotatedBy(this Vector2, double radians, Vector2 center)`
 /// (`Utils.cs:1675-1684`) — the float cos/sin of the double angle, the
-/// centre-relative spin. Used by the Mech Queen ride (`NPC.cs:50237`).
+/// centre-relative spin. Used by the Mech Queen ride (`NPC.cs:50826-50838`).
 pub fn rotated_by(px: f32, py: f32, radians: f64, cx: f32, cy: f32) -> (f32, f32) {
     let num = radians.cos() as f32;
     let num2 = radians.sin() as f32;
@@ -257,18 +261,19 @@ pub fn rotated_by(px: f32, py: f32, radians: f64, cx: f32, cy: f32) -> (f32, f32
     (cx + vx * num - vy * num2, cy + vx * num2 + vy * num)
 }
 
-/// `NPC.GetMechQueenCenter` (`NPC.cs:50954-50961`): the Skeletron Mech
-/// (type 127) centre rides 14 px up; every other type is `base.Center`.
-pub fn mech_queen_center(queen: &Npc, queen_type: i32) -> (f32, f32) {
+/// `NPC.GetMechQueenCenter` (`NPC.cs:51560-51567`): `IsMechQueenUp && type ==
+/// 127` rides the centre 14 px up; every other case is `base.Center` (a
+/// type-127 NPC with no Mech Queen up is NOT offset).
+pub fn mech_queen_center(queen: &Npc, queen_type: i32, is_mech_queen_up: bool) -> (f32, f32) {
     let (cx, cy) = queen.center();
-    if queen_type == 127 {
+    if is_mech_queen_up && queen_type == 127 {
         return (cx, cy - 14.0);
     }
     (cx, cy)
 }
 
 /// The family type of a pool NPC for the Mech Queen chain walk
-/// (`NPC.cs:49765`: `type >= 134 && type <= 136`).
+/// (`NPC.cs:50353`: `type >= 134 && type <= 136`).
 fn family_type(n: &Npc) -> Option<i32> {
     match n.kind {
         NpcKind::TheDestroyer => Some(134),
@@ -278,30 +283,33 @@ fn family_type(n: &Npc) -> Option<i32> {
     }
 }
 
-/// The `Main.player[this.target]` read after a selection: the C# indexes
-/// the 255-slot array (an absent slot is an inactive, non-dead player at
-/// the origin); the port's slice holds the session player(s) and
-/// `TargetClosest` itself falls back to slot 0 (`NPC.cs:77731-77734`).
-fn target_player<'a>(players: &'a [TargetCandidate], target: i32) -> &'a TargetCandidate {
+/// The `Main.player[this.target]` read after a selection. The C# indexes the
+/// fixed 256-slot `Main.player` array (`Main.cs:1834`), where an absent or
+/// stale slot reads as the inactive dummy — position `Vector2.Zero`, every
+/// flag false ([`NO_TARGET`]). The port's slice is shorter, so the read must
+/// fall back to that dummy instead of indexing (`TargetClosest`,
+/// `NPC.cs:78605`).
+fn target_player(players: &[TargetCandidate], target: i32) -> TargetCandidate {
     players
         .get(target as usize)
-        .unwrap_or(&players[0])
+        .copied()
+        .unwrap_or(NO_TARGET)
 }
 
 /// XNA `Rectangle.Intersects` — the strict four-edge overlap
 /// (`a.Left < b.Right && b.Left < a.Right && a.Top < b.Bottom &&
-/// b.Top < a.Bottom`), used by the head's dive gate (`NPC.cs:49941`).
+/// b.Top < a.Bottom`), used by the head's dive gate (`NPC.cs:50533`).
 fn rects_intersect(a: (i32, i32, i32, i32), b: (i32, i32, i32, i32)) -> bool {
     a.0 < b.0 + b.2 && b.0 < a.0 + a.2 && a.1 < b.1 + b.3 && b.1 < a.1 + a.3
 }
 
-/// `NPC.AI_GlobalFiringDistanceCheck` (`NPC.cs:55835-55841`):
+/// `NPC.AI_GlobalFiringDistanceCheck` (`NPC.cs:56475-56481`):
 /// `Utils.CenteredRectangle(targetPos.ToPoint(), Main.MaxWorldViewSize)`
-/// (`:55838`, `MaxWorldViewSize = (1920, 1200)` at `Main.cs:66714`), then
+/// (`:56478`, `MaxWorldViewSize = (1920, 1200)` at `Main.cs:762`), then
 /// `Inflate(-50, -50)`, then `Rectangle.Contains(shootPos.ToPoint())`.
 /// `ToPoint()` truncates toward zero; `Contains` is half-open (left/top
 /// inclusive, right/bottom exclusive). Used by the Probe's fire gate
-/// (`:50300`).
+/// (`:51212`).
 fn firing_distance_check(shooter: (f32, f32), target: (f32, f32)) -> bool {
     let cx = target.0 as i32;
     let cy = target.1 as i32;
@@ -316,21 +324,21 @@ fn firing_distance_check(shooter: (f32, f32), target: (f32, f32)) -> bool {
     sx >= left && sx < left + (1920 - 2 * 50) && sy >= top && sy < top + (1200 - 2 * 50)
 }
 
-/// The tile-overlap scan (`NPC.cs:49884-49924`): the NPC's box expanded by
+/// The tile-overlap scan (`NPC.cs:50473-50513`): the NPC's box expanded by
 /// one tile left/up and two right/down, clamped to the world; a tile counts
 /// when `(nactive() && (tileSolid[type] || (tileSolidTop[type] &&
-/// frameY == 0))) || liquid > 64` (`:49912`) and its 16×16 box strictly
-/// overlaps the NPC's (`:49916`). `nactive()` is `active() && !inactive()`
+/// frameY == 0))) || liquid > 64` (`:50501`) and its 16×16 box strictly
+/// overlaps the NPC's (`:50505`). `nactive()` is `active() && !inactive()`
 /// (`Tile.cs:240-246`): an actuated-off solid is NOT counted.
 fn overlaps_solid_or_liquid(world: &World, n: &Npc) -> bool {
     let (w, h) = n.size();
-    // `:49884-49887` — the C# `(int)` cast truncates toward zero (kept
+    // `:50473-50476` — the C# `(int)` cast truncates toward zero (kept
     // explicit: `.floor()` would differ for off-world negative positions).
     let mut x0 = (n.x / 16.0).trunc() as i32 - 1;
     let mut x1 = ((n.x + w) / 16.0).trunc() as i32 + 2;
     let mut y0 = (n.y / 16.0).trunc() as i32 - 1;
     let mut y1 = ((n.y + h) / 16.0).trunc() as i32 + 2;
-    // `:49888-49903` — the world clamps.
+    // `:50477-50492` — the world clamps.
     if x0 < 0 {
         x0 = 0;
     }
@@ -343,17 +351,20 @@ fn overlaps_solid_or_liquid(world: &World, n: &Npc) -> bool {
     if y1 > world.height {
         y1 = world.height;
     }
-    // `:49908-49923` — the column-major scan, first overlap wins.
+    // `:50497-50512` — the column-major scan, first overlap wins.
     for k in x0..x1 {
         for l in y0..y1 {
             let Some(t) = world.tile(k, l) else {
                 continue; // `Main.tile[k, l] != null`
             };
-            // `WorldGen.cs:15715`: `tileSolid[192] = false` after the
-            // Living Trees pass (the port's table convention, collision.rs).
+            // `:50501` — a bare `Main.tileSolid[type]`: tile 192 (Living
+            // Leaves) IS solid here. The generation-local
+            // `tileSolid[192] = false` (`WorldGen.cs:15800/16708`) is
+            // restored at `WorldGen.cs:19609` and the static table sets it
+            // at `Main.cs:10544`.
             let solid = t.active()
                 && !t.inactive()
-                && ((td::TILE_SOLID.has(t.kind) && t.kind != 192)
+                && (td::TILE_SOLID.has(t.kind)
                     || (td::TILE_SOLID_TOP.has(t.kind) && t.frame_y == 0));
             if solid || t.liquid > 64 {
                 let tx = (k * 16) as f32;
@@ -367,7 +378,7 @@ fn overlaps_solid_or_liquid(world: &World, n: &Npc) -> bool {
     false
 }
 
-/// `NPC.AI_037_Destroyer` (`NPC.cs:49756-50242`) — one tick for the NPC at
+/// `NPC.AI_037_Destroyer` (`NPC.cs:50344-50840`) — one tick for the NPC at
 /// pool index `me`. `players` is the target-scan slice (the
 /// `npc_target::target_closest` convention); `ticker` is
 /// `Main.EverLastingTicker` for the `targetSetFrame` stamp (0 until the
@@ -385,10 +396,10 @@ pub fn destroyer_step(
 ) -> DestroyerEvents {
     let mut ev = DestroyerEvents::default();
     let npc_type = ctx.npc_type;
-    // `:49758-49759` — `num` (the Mech Queen chain depth) and `num2` (10).
+    // `:50346-50347` — `num` (the Mech Queen chain depth) and `num2` (10).
     let mut num = 0i32;
     let num2 = 10i32;
-    // `:49760-49783` — the Mech Queen chain walk (non-head types only):
+    // `:50348-50371` — the Mech Queen chain walk (non-head types only):
     // follow `ai[1]` up the chain while the links are active family
     // segments; the head ends the count, ten links without a head reset it.
     if ctx.mech_queen_up && npc_type != 134 {
@@ -417,11 +428,11 @@ pub fn destroyer_step(
             }
         }
     }
-    // `:49784-49787` — `ai[3] > 0` mirrors into `realLife`.
+    // `:50372-50375` — `ai[3] > 0` mirrors into `realLife`.
     if npcs[me].ai[3] > 0.0 {
         ev.real_life = Some(npcs[me].ai[3] as i32);
     }
-    // `:49788-49791` — the invalid/dead target re-pick. The `== 255`
+    // `:50376-50379` — the invalid/dead target re-pick. The `== 255`
     // sentinel short-circuits before the player read (the C#'s `||` order).
     {
         let t = npcs[me].target;
@@ -432,7 +443,7 @@ pub fn destroyer_step(
             target_closest(&mut npcs[me], world, players, true, 37, ticker);
         }
     }
-    // `:49792-49812` — the family fade-in. `:49794`'s `velocity.Length()`
+    // `:50380-50400` — the family fade-in. `:50382`'s `velocity.Length()`
     // is a discarded read. The head always fades; a link fades only while
     // its parent (`ai[1]`) is already half-visible (`alpha < 128`).
     if (134..=136).contains(&npc_type) {
@@ -446,8 +457,8 @@ pub fn destroyer_step(
         };
         if npc_type == 134 || parent_alpha < 128 {
             if npcs[me].alpha != 0 {
-                // `:49799-49804` — 2× dust 182, noGravity/noLight, scale 2.
-                // W4-f4 (site 49801): the fade burst now rolls the live
+                // `:50387-50392` — 2× dust 182, noGravity/noLight, scale 2.
+                // W4-f4 (site 50389): the fade burst now rolls the live
                 // pool on the caller's UpdateNPCs stream — ZERO explicit
                 // rand draws (type 182 hits no per-type tweak). The
                 // position is the pre-integration box (the family driver
@@ -467,12 +478,12 @@ pub fn destroyer_step(
                     dd.no_light = true;
                 }
             }
-            // `:49806-49810` — `alpha -= 42`, floored at 0 (the port's u8
+            // `:50394-50398` — `alpha -= 42`, floored at 0 (the port's u8
             // saturates identically for a non-negative start).
             npcs[me].alpha = npcs[me].alpha.saturating_sub(42);
         }
     }
-    // `:49813-49830` — an orphaned link dies: `ai[1] <= 0` or the parent's
+    // `:50401-50418` — an orphaned link dies: `ai[1] <= 0` or the parent's
     // `life <= 0` → `life = 0` + `HitEffect()` + `checkDead()`.
     if npc_type > 134 {
         let ai1 = npcs[me].ai[1];
@@ -486,33 +497,33 @@ pub fn destroyer_step(
             ev.wants_death = true;
         }
     }
-    // `:49831-49883` — the host-only block (`Main.netMode != 1`).
+    // `:50419-50471` — the host-only block (`Main.netMode != 1`).
     if ctx.net_mode != 1 {
-        // `:49833-49855` — the head's first tick spawns the chain.
+        // `:50421-50443` — the head's first tick spawns the chain.
         if npcs[me].ai[0] == 0.0 && npc_type == 134 {
             npcs[me].ai[3] = ctx.who_am_i as f32;
             ev.real_life = Some(ctx.who_am_i);
             let count = destroyer_segments_count(ctx.get_good_world);
-            // The link plan (`:49840-49854`): j in 0..=count, type 135
+            // The link plan (`:50428-50442`): j in 0..=count, type 135
             // (136 at j == count), each at the parent's bottom-centre with
             // ai[3]/realLife = head, ai[1] = parent, parent.ai[0] = child.
             // The slot writes need NewNPC's allocation — the caller's pass.
             ev.spawn_segments = Some(count);
         }
-        // `:49856-49882` — the body's laser cadence.
+        // `:50444-50470` — the body's laser cadence.
         if npc_type == 135 {
-            // `:49858` — `localAI[0] += Main.rand.Next(4)` EVERY tick.
+            // `:50446` — `localAI[0] += Main.rand.Next(4)` EVERY tick.
             npcs[me].local_ai[0] += rng.next_max(4) as f32;
-            // `:49859` — the threshold draw happens every tick too (the
+            // `:50447` — the threshold draw happens every tick too (the
             // comparison's right side is evaluated regardless).
             let threshold = rng.next_range(1400, 26000) as f32;
             if npcs[me].local_ai[0] >= threshold {
                 npcs[me].local_ai[0] = 0.0;
-                // `:49862` — the re-aim before the sight gate.
+                // `:50450` — the re-aim before the sight gate.
                 target_closest(&mut npcs[me], world, players, true, 37, ticker);
-                let p = *target_player(players, npcs[me].target);
+                let p = target_player(players, npcs[me].target);
                 let (w, h) = npcs[me].size();
-                // `:49863` — `Collision.CanHit(position, w, h, player...)`.
+                // `:50451` — `Collision.CanHit(position, w, h, player...)`.
                 if crate::projectile::can_hit(
                     world,
                     npcs[me].x,
@@ -524,23 +535,23 @@ pub fn destroyer_step(
                     p.width as f32,
                     p.height as f32,
                 ) {
-                    // `:49865` — the muzzle: X float half, Y INTEGER half.
+                    // `:50453` — the muzzle: X float half, Y INTEGER half.
                     let mut mx = npcs[me].x + w * 0.5;
                     let mut my = npcs[me].y + (h as i32 / 2) as f32;
-                    // `:49866-49867` — the player centre (float halves)
+                    // `:50454-50455` — the player centre (float halves)
                     // minus the muzzle, plus the two aim jitters.
                     let mut num8 = p.x + p.width as f32 * 0.5 - mx
                         + rng.next_range(-20, 21) as f32;
                     let mut num9 = p.y + p.height as f32 * 0.5 - my
                         + rng.next_range(-20, 21) as f32;
-                    // `:49868-49870` — normalise to speed 8.
+                    // `:50456-50458` — normalise to speed 8.
                     let num10 = 8.0 / (num8 * num8 + num9 * num9).sqrt();
                     num8 *= num10;
                     num9 *= num10;
-                    // `:49871-49872` — the two spread jitters (×0.05).
+                    // `:50459-50460` — the two spread jitters (×0.05).
                     num8 += rng.next_range(-20, 21) as f32 * 0.05;
                     num9 += rng.next_range(-20, 21) as f32 * 0.05;
-                    // `:49873-49878` — damage 22/18, type 100, muzzle
+                    // `:50462-50467` — damage 22/18, type 100, muzzle
                     // offset ×5, timeLeft 300.
                     let damage =
                         attack_damage_for_projectiles(ctx.difficulty, 22.0, 18.0);
@@ -560,11 +571,11 @@ pub fn destroyer_step(
             }
         }
     }
-    // `:49884-49924` — the tile-overlap probe (`flag2`).
+    // `:50473-50513` — the tile-overlap probe (`flag2`).
     let mut flag2 = overlaps_solid_or_liquid(world, &npcs[me]);
-    // `:49925-49957` — the air/light/dive-gate block.
+    // `:50514-50546` — the air/light/dive-gate block.
     if !flag2 {
-        // `:49927-49930` — the light rides every family type except a
+        // `:50516-50519` — the light rides every family type except a
         // body in its `ai[2] == 1` state.
         if npc_type != 135 || npcs[me].ai[2] != 1.0 {
             let (w, h) = npcs[me].size();
@@ -574,12 +585,12 @@ pub fn destroyer_step(
             ));
         }
         npcs[me].local_ai[1] = 1.0;
-        // `:49932-49952` — the head dives back down when it has risen
+        // `:50521-50541` — the head dives back down when it has risen
         // above the target and no active player sits within 1000 px.
         if npc_type == 134 {
             let (w, h) = npcs[me].size();
             let rect = (npcs[me].x as i32, npcs[me].y as i32, w as i32, h as i32);
-            let p = *target_player(players, npcs[me].target);
+            let p = target_player(players, npcs[me].target);
             if npcs[me].y > p.y {
                 let mut far = true;
                 for q in players.iter() {
@@ -601,11 +612,11 @@ pub fn destroyer_step(
     } else {
         npcs[me].local_ai[1] = 0.0;
     }
-    // `:49958-49978` — the daytime escape: sink, double-sink below the
+    // `:50552-50571` — the daytime escape: sink, double-sink below the
     // surface, despawn the whole family below the rock layer.
     let mut num18 = 16.0f32;
-    let p = *target_player(players, npcs[me].target);
-    // `Main.IsItDay()` (`Main.cs:62825-62832`) — `dayTime` (no remixWorld
+    let p = target_player(players, npcs[me].target);
+    // `Main.IsItDay()` (`Main.cs:64539-64546`) — `dayTime` (no remixWorld
     // in the port).
     if world.day_time || p.dead {
         flag2 = false;
@@ -618,14 +629,14 @@ pub fn destroyer_step(
             ev.despawn_family = true;
         }
     }
-    // `:49979-49985` — the accel pair, ×1.2 on getGoodWorld.
+    // `:50572-50578` — the accel pair, ×1.2 on getGoodWorld.
     let mut num19 = 0.1f32;
     let mut num20 = 0.15f32;
     if ctx.get_good_world {
         num19 *= 1.2;
         num20 *= 1.2;
     }
-    // `:49986-49995` — the snapped aim: both centres floored to the 16-px
+    // `:50579-50588` — the snapped aim: both centres floored to the 16-px
     // grid (the player's halves are INTEGER divisions, the NPC's centre
     // uses float halves before the snap).
     let (w, h) = npcs[me].size();
@@ -639,11 +650,11 @@ pub fn destroyer_step(
     num21 -= vector3.0;
     num22 -= vector3.1;
     let mut num23 = (num21 * num21 + num22 * num22).sqrt();
-    // `:49996-50034` — the follower branch: a link chases its parent.
+    // `:50589-50629` — the follower branch: a link chases its parent.
     if npcs[me].ai[1] > 0.0 && npcs[me].ai[1] < NPC_ARRAY_LEN as f32 {
         let mut num24 = (44.0 * npcs[me].scale) as i32;
-        // `:50001-50003` — re-aim at the parent's centre (INTEGER halves);
-        // the `try/catch` (`:49999-50007`) keeps the snapped player aim
+        // `:50594-50595` — re-aim at the parent's centre (INTEGER halves);
+        // the `try/catch` (`:50592-50600`) keeps the snapped player aim
         // when the slot is gone.
         vector3 = (npcs[me].x + w * 0.5, npcs[me].y + h * 0.5);
         let parent = usize::try_from(npcs[me].ai[1] as i32)
@@ -657,10 +668,10 @@ pub fn destroyer_step(
             num21 = px + (pw as i32 / 2) as f32 - vector3.0;
             num22 = py + (ph as i32 / 2) as f32 - vector3.1;
         }
-        // `:50008-50033` — the C# runs the spacing snap even when the
+        // `:50601-50626` — the C# runs the spacing snap even when the
         // parent read threw (the catch keeps the snapped player aim).
         {
-            // `:50008-50020` — the Mech Queen compression: each chain
+            // `:50601-50613` — the Mech Queen compression: each chain
             // depth shrinks the spacing 10%, floored at 0.
             if num > 0 {
                 let mut num25 = num24 as f32 - num24 as f32 * ((num as f32 - 1.0) * 0.1);
@@ -671,7 +682,7 @@ pub fn destroyer_step(
                     num25 = num24 as f32;
                 }
                 // The C# re-reads the parent here too; a missing slot
-                // throws out of the whole branch (the try ends at :50007,
+                // throws out of the whole branch (the try ends at :50600,
                 // so this read is UNGUARDED in the source — the port keeps
                 // the aim when the slot is gone, the same net effect as
                 // the head's own despawn on a broken chain).
@@ -679,12 +690,12 @@ pub fn destroyer_step(
                     num22 = py + (ph as i32 / 2) as f32 + num25 - vector3.1;
                 }
             }
-            // `:50021-50033` — the spacing snap: rotate toward the parent,
+            // `:50614-50626` — the spacing snap: rotate toward the parent,
             // then teleport to exactly `num24` px away (velocity zeroed).
             npcs[me].rotation = num22.atan2(num21) + 1.57;
             num23 = (num21 * num21 + num22 * num22).sqrt();
             if num > 0 {
-                // `:50025` — INTEGER division first: `num24 / num2 * num`.
+                // `:50618` — INTEGER division first: `num24 / num2 * num`.
                 num24 = num24 / num2 * num;
             }
             num23 = (num23 - num24 as f32) / num23;
@@ -694,7 +705,7 @@ pub fn destroyer_step(
             npcs[me].vy = 0.0;
             npcs[me].x += num21;
             npcs[me].y += num22;
-            // `:50033` — the final rotation re-reads the parent's centre
+            // `:50626` — the final rotation re-reads the parent's centre
             // against the PRE-move centre (the decompiler's `x:`/`y:`
             // named args are the standard `Atan2(y, x)` order).
             if let Some((px, py, pw, ph)) = parent {
@@ -704,9 +715,9 @@ pub fn destroyer_step(
             }
         }
     } else {
-        // `:50037-50205` — the head's free movement.
+        // `:50630-50800` — the head's free movement.
         if !flag2 {
-            // `:50039-50077` — the air approach: re-pick, gravity 0.15
+            // `:50634-50672` — the air approach: re-pick, gravity 0.15
             // toward the cap, then the three-way horizontal steer.
             target_closest(&mut npcs[me], world, players, true, 37, ticker);
             npcs[me].vy += 0.15;
@@ -733,7 +744,7 @@ pub fn destroyer_step(
                 }
             }
         } else {
-            // `:50081-50094` — the burrow roar on the sound cooldown.
+            // `:50674-50689` — the burrow roar on the sound cooldown.
             if ctx.sound_delay == 0 {
                 let mut num26 = num23 / 40.0;
                 if num26 < 10.0 {
@@ -745,7 +756,7 @@ pub fn destroyer_step(
                 ctx.sound_delay = num26 as i32;
                 ev.roar = true;
             }
-            // `:50095-50100` — re-normalise the snapped aim to the cap;
+            // `:50690-50695` — re-normalise the snapped aim to the cap;
             // `num27`/`num28` latch the UNSCALED magnitudes.
             num23 = (num21 * num21 + num22 * num22).sqrt();
             let num27 = num21.abs();
@@ -753,7 +764,7 @@ pub fn destroyer_step(
             let num29 = num18 / num23;
             num21 *= num29;
             num22 *= num29;
-            // `:50101-50119` — both axes aligned: the fast 0.15 approach.
+            // `:50696-50714` — both axes aligned: the fast 0.15 approach.
             let vx = npcs[me].vx;
             let vy = npcs[me].vy;
             if ((vx > 0.0 && num21 > 0.0) || (vx < 0.0 && num21 < 0.0))
@@ -770,7 +781,7 @@ pub fn destroyer_step(
                     npcs[me].vy -= num20;
                 }
             }
-            // `:50120-50160` — any axis aligned: the 0.1 approach plus the
+            // `:50715-50755` — any axis aligned: the 0.1 approach plus the
             // two perpendicular turn boosts.
             let vx = npcs[me].vx;
             let vy = npcs[me].vy;
@@ -810,7 +821,7 @@ pub fn destroyer_step(
                     }
                 }
             } else if num27 > num28 {
-                // `:50161-50182` — the horizontal-dominant turn.
+                // `:50756-50777` — the horizontal-dominant turn.
                 if npcs[me].vx < num21 {
                     npcs[me].vx += num19 * 1.1;
                 } else if npcs[me].vx > num21 {
@@ -826,7 +837,7 @@ pub fn destroyer_step(
                     }
                 }
             } else {
-                // `:50183-50204` — the vertical-dominant turn.
+                // `:50778-50799` — the vertical-dominant turn.
                 if npcs[me].vy < num22 {
                     npcs[me].vy += num19 * 1.1;
                 } else if npcs[me].vy > num22 {
@@ -843,9 +854,9 @@ pub fn destroyer_step(
                 }
             }
         }
-        // `:50206` — the velocity tilt (the 1.57f literal, NOT π/2).
+        // `:50801` — the velocity tilt (the 1.57f literal, NOT π/2).
         npcs[me].rotation = npcs[me].vy.atan2(npcs[me].vx) + 1.57;
-        // `:50207-50229` — the head's net-sync flags: the burrow state
+        // `:50802-50824` — the head's net-sync flags: the burrow state
         // flip and the velocity sign reversals (unless justHit).
         if npc_type == 134 {
             if flag2 {
@@ -869,7 +880,7 @@ pub fn destroyer_step(
             }
         }
     }
-    // `:50231-50241` — the Mech Queen ride: the head hangs 100 px below
+    // `:50826-50838` — the Mech Queen ride: the head hangs 100 px below
     // the Queen's centre, spun by her horizontal velocity.
     if ctx.mech_queen_up && npc_type == 134 {
         let queen = usize::try_from(ctx.mech_queen)
@@ -877,7 +888,7 @@ pub fn destroyer_step(
             .and_then(|i| npcs.get(i));
         if let Some(queen) = queen {
             // The Queen is the Skeletron Mech (127) in the C# fight.
-            let (qcx, qcy) = mech_queen_center(queen, 127);
+            let (qcx, qcy) = mech_queen_center(queen, 127, ctx.mech_queen_up);
             let qvx = queen.vx;
             let qvy = queen.vy;
             let num30 = qvx * 0.025;
@@ -893,10 +904,10 @@ pub fn destroyer_step(
     ev
 }
 
-/// The Probe's shot intent (`NPC.cs:50609-50625`): projectile type 84 at
+/// The Probe's shot intent (`NPC.cs:51209-51225`): projectile type 84 at
 /// the SNAPPED centre (`vector`, the 8-px grid), velocity = the snapped aim
 /// (`num4`/`num5` — NOT re-normalised in the classic fight), damage
-/// `GetAttackDamage_ForProjectiles(25, 22)` (`:50618`).
+/// `GetAttackDamage_ForProjectiles(25, 22)` (`:51214`).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct ProbeShot {
     pub x: f32,
@@ -908,46 +919,46 @@ pub struct ProbeShot {
 }
 
 /// The Probe's machine — `AI_005_EaterOfSouls`'s type-139 path
-/// (`NPC.cs:50244-50961`, the arm dispatched by aiStyle 5). The classic
+/// (`NPC.cs:50841-51521`, the arm dispatched by aiStyle 5). The classic
 /// solo port (no Mech Queen, no zenithWorld, single-player host):
 ///
-/// * `:50250-50252` — the target re-pick runs EVERY tick (the C#'s
+/// * `:50847-50849` — the target re-pick runs EVERY tick (the C#'s
 ///   `target <= 255` middle term is always true — the port's
 ///   `target_closest`, aiStyle 5).
-/// * `:50296-50301` — `GetTargetData()` (via `HasValidTarget`,
-///   `:6657-6671`) rejects an inactive/dead/ghost player: the data is the
+/// * `:50890-50898` — `GetTargetData()` (via `HasValidTarget`,
+///   `:6688-6702`) rejects an inactive/dead/ghost player: the data is the
 ///   struct default (`Type None`, zero Position/Size → aim origin) and the
 ///   fire gate's `Type != None` term fails.
-/// * `:50294-50295` — `num = 6`, `num2 = 0.05` (the default row; 139's own
-///   `num = 3` branch is zenithWorld-only, `:50414-50417`).
-/// * `:50418-50444` — the 8-px snapped aim at speed `num`.
-/// * `:50445-50479` — the `num8` wobble: 139 IS in the `num8` set, so while
+/// * `:50899-50900` — `num = 6`, `num2 = 0.05` (the default row; 139's own
+///   `num = 3` branch is zenithWorld-only, `:51012-51015`).
+/// * `:51016-51042` — the 8-px snapped aim at speed `num`.
+/// * `:51043-51077` — the `num8` wobble: 139 IS in the `num8` set, so while
 ///   the raw distance > 100 the `ai[0]` counter drives the ±0.023 drifts
 ///   (the same family block the Eater of Souls rides).
-/// * `:50480-50484` — the `flag` flee vector is dead code: `flag` is read
+/// * `:51078-51082` — the `flag` flee vector is dead code: `flag` is read
 ///   only when `targetData.Type == Player`, and a dead player already fails
 ///   `HasValidTarget`, so the arm is never reached.
-/// * `:50489-50545` — the `ai[3] != 0` Mech-Queen ride is constants-off;
-///   the else arm clears `dontTakeDamage` (`:50546-50549`) and runs the
-///   plain approach (`flag5` false for 139 — no double-add, `:50447`).
-/// * `:50593-50641` — the laser cadence: `localAI[0]++` every tick
+/// * `:51087-51142` — the `ai[3] != 0` Mech-Queen ride is constants-off;
+///   the else arm clears `dontTakeDamage` (`:51143-51146`) and runs the
+///   plain approach (`flag5` false for 139 — no double-add, `:51045`).
+/// * `:51193-51243` — the laser cadence: `localAI[0]++` every tick
 ///   (`+2` more while riding, `justHit` resets), fires at ≥ 120 when the
 ///   target exists, the firing-distance rect holds and `CanHit` passes;
 ///   then the tile-light probe and the sprite-aim rotation
-///   (`atan2(num5, num4)`, +3.14 when the aim points left — `:50633-50641`).
-/// * `:50656-50707` — the collide-bounce block: 139 is on the family list
-///   (`num14 = 0.7`) but `noTileCollide` (`SetDefaults :10733`) means the
+///   (`atan2(num5, num4)`, +3.14 when the aim points left — `:51234-51243`).
+/// * `:51258-51309` — the collide-bounce block: 139 is on the family list
+///   (`num14 = 0.7`) but `noTileCollide` (`SetDefaults :10732`) means the
 ///   port integrates straight through (the `hover_step` convention); the
-///   trail dust excludes 139 (`:50695`), so NO rand draws ride it.
-/// * `:50813-50831` — the far-chase boost: when the snapped distance > 600
+///   trail dust excludes 139 (`:51297`), so NO rand draws ride it.
+/// * `:51417-51434` — the far-chase boost: when the snapped distance > 600
 ///   and the velocity aligns with the aim, `vx *= 1.05` below 12; else
 ///   `vx *= 0.9`. The C# mutates velocity here and the framework integrates
-///   afterwards (`:90498`), so the boost affects THIS tick's move.
-/// * `:50906-50910` — the day sink: 139 is not in the exclusion list, so at
+///   afterwards (`:91741`), so the boost affects THIS tick's move.
+/// * `:51512-51515` — the day sink: 139 is not in the exclusion list, so at
 ///   dawn it sinks `num2 * 2` and `EncourageDespawn(10)`s.
-/// * `:50911-50914` — the velocity-reversal resync (kept; never arms here
+/// * `:51517-51520` — the velocity-reversal resync (kept; never arms here
 ///   because `oldVelocity` is refreshed only by `UpdateCollision`
-///   (`:92538`), which `noTileCollide` skips, `:90490-90498`).
+///   (`:93821`), which `noTileCollide` skips, `:91724-91741`).
 ///
 /// RNG: the type-139 path draws NOTHING from `Main.rand` (the wobble is a
 /// counter, the dust arms exclude 139) — the function takes no rng, so the
@@ -967,8 +978,8 @@ pub fn probe_step(
 }
 
 /// [`probe_step`] with `Main.Difficulty` (`Main.cs:2702-2727`) threaded for
-/// the shot's `GetAttackDamage_ForProjectiles(25f, 22f)` (`NPC.cs:50614`,
-/// `:7052-7055`): 25 on Classic, 22 on Expert. The classic caller keeps
+/// the shot's `GetAttackDamage_ForProjectiles(25f, 22f)` (`NPC.cs:51214`,
+/// `:7086-7089`): 25 on Classic, 22 on Expert. The classic caller keeps
 /// [`probe_step`]'s 1.0.
 pub fn probe_step_with_difficulty(
     n: &mut Npc,
@@ -978,13 +989,13 @@ pub fn probe_step_with_difficulty(
     ticker: u64,
     difficulty: f32,
 ) -> Option<ProbeShot> {
-    // `:50250-50252` — `target < 0 || target <= 255 || dead`: the middle
+    // `:50847-50849` — `target < 0 || target <= 255 || dead`: the middle
     // term is ALWAYS true (the 255-slot array), so AI_005 re-picks the
     // target EVERY tick — unlike AI_037's `== 255` sentinel gate.
     target_closest(n, world, players, true, 5, ticker);
-    let p = *target_player(players, n.target);
-    // `:50296-50301` + `GetTargetData` (`:6901-6912`): `HasValidTarget`
-    // (`:6657-6671`) rejects an inactive/dead/ghost player, returning the
+    let p = target_player(players, n.target);
+    // `:50890-50898` + `GetTargetData` (`:6932-6943`): `HasValidTarget`
+    // (`:6688-6702`) rejects an inactive/dead/ghost player, returning the
     // struct default (Type None, zero Position and Size → centre origin).
     let target_valid = p.active && !p.dead && !p.ghost;
     let (tp_x, tp_y, tp_w, tp_h) = if target_valid {
@@ -992,12 +1003,12 @@ pub fn probe_step_with_difficulty(
     } else {
         (0.0f32, 0.0f32, 0i32, 0i32)
     };
-    // `:50294-50295` — the default speed pair.
+    // `:50899-50900` — the default speed pair.
     let num = 6.0f32;
     let num2 = 0.05f32;
     let (w, h) = n.size();
-    // `:50418-50426` — the 8-px snap on both centres (the target's halves
-    // are INTEGER divisions, `:50419-50420`).
+    // `:51016-51024` — the 8-px snap on both centres (the target's halves
+    // are INTEGER divisions, `:51017-51018`).
     let mut vector = (n.x + w * 0.5, n.y + h * 0.5);
     let mut num4 = tp_x + (tp_w / 2) as f32;
     let mut num5 = tp_y + (tp_h / 2) as f32;
@@ -1009,9 +1020,9 @@ pub fn probe_step_with_difficulty(
     num5 -= vector.1;
     let mut num6 = (num4 * num4 + num5 * num5).sqrt();
     let num7 = num6;
-    // `:50429-50432` — `flag3` (the > 600 px chase flag).
+    // `:51027-51031` — `flag3` (the > 600 px chase flag).
     let flag3 = num6 > 600.0;
-    // `:50433-50444` — the normalised aim; a zero distance keeps velocity.
+    // `:51032-51042` — the normalised aim; a zero distance keeps velocity.
     if num6 == 0.0 {
         num4 = n.vx;
         num5 = n.vy;
@@ -1020,7 +1031,7 @@ pub fn probe_step_with_difficulty(
         num4 *= num6;
         num5 *= num6;
     }
-    // `:50445-50473` — the `num8` wobble (139 is in the set, `:50445`;
+    // `:51043-51071` — the `num8` wobble (139 is in the set, `:51043`;
     // `flag4` false). The `|` operands are plain bools — no short-circuit
     // difference. The inner gate is the RAW distance > 100.
     if num7 > 100.0 {
@@ -1039,11 +1050,11 @@ pub fn probe_step_with_difficulty(
             n.ai[0] = -200.0;
         }
     }
-    // `:50480-50484` — the `flag` flee vector is unreachable (a dead player
+    // `:51078-51082` — the `flag` flee vector is unreachable (a dead player
     // fails `GetTargetData`'s `HasValidTarget`); the aim above already used
     // the default (origin) target centre.
-    // `:50489-50549` — the Mech Queen ride is constants-off; the else arm
-    // clears the shield (`:50546-50548`) and approaches (`flag5` false).
+    // `:51087-51178` — the Mech Queen ride is constants-off; the else arm
+    // clears the shield (`:51143-51145`) and approaches (`flag5` false).
     n.dont_take_damage = false;
     if n.vx < num4 {
         n.vx += num2;
@@ -1055,21 +1066,21 @@ pub fn probe_step_with_difficulty(
     } else if n.vy > num5 {
         n.vy -= num2;
     }
-    // `:50593-50641` — the laser cadence + the sprite-aim rotation.
+    // `:51193-51243` — the laser cadence + the sprite-aim rotation.
     let mut shot = None;
     n.local_ai[0] += 1.0;
-    // `:50596-50598` — the +2 ride bonus is Mech-Queen-only (off).
-    // `:50599-50602` — `justHit` resets the counter (the one-tick flag the
+    // `:51196-51199` — the +2 ride bonus is Mech-Queen-only (off).
+    // `:51200-51203` — `justHit` resets the counter (the one-tick flag the
     // caller now supplies; NOT the `hurt_cd` window).
     if just_hit {
         n.local_ai[0] = 0.0;
     }
-    // `:50603-50607` — the 120-tick threshold (360 with the Queen, off).
+    // `:51204-51209` — the 120-tick threshold (360 with the Queen, off).
     if n.local_ai[0] >= 120.0 {
         n.local_ai[0] = 0.0;
-        // `:50611` — `(targetData.Type != None) & flag2` then `CanHit`.
+        // `:51212` — `(targetData.Type != None) & flag2` then `CanHit`.
         // The firing-distance rect (`AI_GlobalFiringDistanceCheck`,
-        // `NPC.cs:55835-55841`): the target centre's 1920×1200 view rect
+        // `NPC.cs:56475-56481`): the target centre's 1920×1200 view rect
         // deflated 50, containing the probe's `base.Center`.
         let in_range = target_valid
             && firing_distance_check(
@@ -1089,7 +1100,7 @@ pub fn probe_step_with_difficulty(
                 p.height as f32,
             )
         {
-            // `:50618-50625` — damage 25/22, type 84, the SNAPPED centre
+            // `:51214-51225` — damage 25/22, type 84, the SNAPPED centre
             // and the snapped aim as the velocity (the Queen's
             // re-normalised 8-speed form is off).
             shot = Some(ProbeShot {
@@ -1102,10 +1113,10 @@ pub fn probe_step_with_difficulty(
             });
         }
     }
-    // `:50627-50632` — the tile-light probe (no port lighting seam inside
+    // `:51226-51233` — the tile-light probe (no port lighting seam inside
     // the AI; the fixed 0.3/0.1/0.05 colour rides the sim's light pass
     // convention — SKIPPED like the other machines' AddLight lines).
-    // `:50633-50641` — the sprite-aim rotation (the type-23 shape).
+    // `:51234-51243` — the sprite-aim rotation (the type-23 shape).
     if num4 > 0.0 {
         n.sprite_dir = 1;
         n.rotation = num5.atan2(num4);
@@ -1114,10 +1125,10 @@ pub fn probe_step_with_difficulty(
         n.sprite_dir = -1;
         n.rotation = num5.atan2(num4) + 3.14;
     }
-    // `:50656-50707` — the bounce block: `noTileCollide` (`:10733`) means
+    // `:51258-51309` — the bounce block: `noTileCollide` (`:10732`) means
     // the direct integration (the collideX/Y flags never arm); the dust
-    // arm excludes 139 (`:50695`) — no draws.
-    // `:50813-50831` — the far-chase boost (the non-short-circuit `&` is
+    // arm excludes 139 (`:51297`) — no draws.
+    // `:51417-51434` — the far-chase boost (the non-short-circuit `&` is
     // two plain bools). The C# boosts the velocity BEFORE the framework's
     // integration, so this tick's move uses it.
     if flag3 {
@@ -1130,7 +1141,7 @@ pub fn probe_step_with_difficulty(
             n.vx *= 0.9;
         }
     }
-    // `:50906-50910` — the day/dead despawn sink. `flag` (`player.dead`) is
+    // `:51512-51515` — the day/dead despawn sink. `flag` (`player.dead`) is
     // unreachable (see `GetTargetData`), and 139 is not in the C#
     // exclusion list, so a daytime Probe sinks and starts its 10-tick
     // despawn window.
@@ -1138,10 +1149,10 @@ pub fn probe_step_with_difficulty(
         n.vy -= num2 * 2.0;
         n.encourage_despawn_post_tick(10);
     }
-    // `:50911-50914` — the velocity-reversal resync. Kept verbatim, but it
+    // `:51517-51520` — the velocity-reversal resync. Kept verbatim, but it
     // cannot fire: the C# `oldVelocity` is only written inside
-    // `UpdateCollision` (`:92538`), which `noTileCollide` skips
-    // (`:90490-90498`), so the comparison runs against the stale/zero
+    // `UpdateCollision` (`:93821`), which `noTileCollide` skips
+    // (`:91724-91741`), so the comparison runs against the stale/zero
     // value.
     if ((n.vx > 0.0 && n.old_vx < 0.0)
         || (n.vx < 0.0 && n.old_vx > 0.0)
@@ -1151,7 +1162,7 @@ pub fn probe_step_with_difficulty(
     {
         n.net_update = true;
     }
-    // `:90495-90498` — the `noTileCollide` framework integration, AFTER the
+    // `:91729-91741` — the `noTileCollide` framework integration, AFTER the
     // AI's velocity writes (the C# `UpdateNPC` position += velocity).
     n.x += n.vx;
     n.y += n.vy;
@@ -1167,10 +1178,10 @@ pub fn probe_step_with_difficulty(
 /// position, `world_sim/npcs.rs::update_destroyers`):
 ///
 /// 1. the head's first tick allocates the chain (the C#'s `NewNPC` loop,
-///    `NPC.cs:49833-49855` — j 0..=count, 135s then the 136 at j == count,
+///    `NPC.cs:50421-50443` — j 0..=count, 135s then the 136 at j == count,
 ///    each at the parent's bottom-centre; `NewNPC` draws no rand);
 /// 2. the `realLife` pool pays parked damage and mirrors the head's life
-///    onto the links (`NPC.cs:81374-81378`, the worm pass's precedent);
+///    onto the links (`NPC.cs:82358-82362`, the worm pass's precedent);
 /// 3. every family slot runs `destroyer_step` in pool order (the C#'s
 ///    `UpdateNPC` slot order — the head's slot is below its children's,
 ///    `GetAvailableNPCSlot` searches upward from the head's `Start`).
@@ -1178,7 +1189,7 @@ pub fn probe_step_with_difficulty(
 /// Slot mapping: the C#'s `ai[1]`/`ai[3]` slot links cannot survive the
 /// port's compacting pool, so the driver runs the machine over a SCRATCH
 /// pool of the family alone with a dummy slot 0 — the C#'s
-/// `CannotSpawnInSlot0` (`NPCID.cs:10452` lists 134/135/136) guarantees no
+/// `CannotSpawnInSlot0` (`NPCID.cs:4813` lists 134/135/136) guarantees no
 /// family member ever sits at slot 0, so `ai[1] = parent_scratch_index`
 /// keeps the machine's `ai[1] > 0` gate verbatim. The stable carrier
 /// identity stays `worm_id`/`seg_index` (`Npc::carrier_index`).
@@ -1188,6 +1199,12 @@ pub fn probe_step_with_difficulty(
 /// stream. The chain spawn and the pool mirror draw NOTHING.
 ///
 /// Returns `(pool_index, events)` per family slot, in tick order.
+///
+/// This classic (difficulty 1.0) form is the in-file witness seam; the
+/// production caller uses [`destroyer_family_step_with_difficulty`]. The
+/// getGoodWorld reads come from the world slice (`world.seeds`), so a
+/// For-the-Worthy world gets the 100-link chain here too.
+#[allow(dead_code)] // the production driver threads Main.Difficulty (a04-s095-2)
 pub fn destroyer_family_step(
     npcs: &mut Vec<Npc>,
     world: &World,
@@ -1198,6 +1215,31 @@ pub fn destroyer_family_step(
     dust: &mut DustPool,
     dust_ctx: &SpawnCtx,
 ) -> Vec<(usize, DestroyerEvents)> {
+    destroyer_family_step_with_difficulty(
+        npcs, world, players, rng, next_worm_id, ticker, dust, dust_ctx, 1.0,
+    )
+}
+
+/// [`destroyer_family_step`] with `Main.Difficulty` (`Main.cs:2702-2727`)
+/// threaded for the body laser's `GetAttackDamage_ForProjectiles(22f, 18f)`
+/// (`NPC.cs:50462`, `:7086-7089`): 22 on Classic, 18 on Expert/Master. The
+/// classic caller keeps [`destroyer_family_step`]'s 1.0.
+pub fn destroyer_family_step_with_difficulty(
+    npcs: &mut Vec<Npc>,
+    world: &World,
+    players: &[TargetCandidate],
+    rng: &mut UnifiedRandom,
+    next_worm_id: &mut u32,
+    ticker: u64,
+    dust: &mut DustPool,
+    dust_ctx: &SpawnCtx,
+    difficulty: f32,
+) -> Vec<(usize, DestroyerEvents)> {
+    // `Main.getGoodWorld` (`NPC.cs:50574`, `:51551-51558`): the port reads
+    // the For-the-Worthy seed off the world (the `npc.rs` style-55/121
+    // convention, `world_sim/npcs.rs`'s own difficulty derivation).
+    let get_good_world =
+        world.seeds.contains(tr_core::seeds::SeedFlags::FOR_THE_WORTHY);
     // 1. The chain spawn (the head's first tick, `ai[0] == 0`).
     let head_idx = npcs
         .iter()
@@ -1207,25 +1249,25 @@ pub fn destroyer_family_step(
             npcs[head].worm_id = *next_worm_id;
             *next_worm_id += 1;
         }
-        let count = destroyer_segments_count(false);
-        // `:49836-49837` — `ai[3] = realLife = whoAmI` (the carrier stamp;
+        let count = destroyer_segments_count(get_good_world);
+        // `:50423-50424` — `ai[3] = realLife = whoAmI` (the carrier stamp;
         // the port's pool index stands in for the slot).
         npcs[head].ai[3] = head as f32;
         let (hw, hh) = npcs[head].size();
-        // `:49847` — the bottom-centre anchor (the integer casts;
+        // `:50435` — the bottom-centre anchor (the integer casts;
         // `base.width / 2` is INTEGER division).
         let spawn_x = (npcs[head].x + (hw as i32 / 2) as f32) as i32 as f32;
         let spawn_y = (npcs[head].y + hh) as i32 as f32;
         let wid = npcs[head].worm_id;
         for j in 0..=count {
-            // `:49842-49846` — 136 at j == count, else 135.
+            // `:50430-50434` — 136 at j == count, else 135.
             let kind = if j == count {
                 NpcKind::TheDestroyerTail
             } else {
                 NpcKind::TheDestroyerBody
             };
             let (cw, ch) = kind.size();
-            // `NewNPC`'s `Bottom = (X, Y)` (`NPC.cs:80770`): the box's
+            // `NewNPC`'s `Bottom = (X, Y)` (`NPC.cs:81749`): the box's
             // bottom-centre lands on the anchor.
             let mut link = Npc::new(kind, spawn_x - cw * 0.5, spawn_y - ch, 1, 0.0);
             link.hp = link.max_hp;
@@ -1234,11 +1276,11 @@ pub fn destroyer_family_step(
             link.ai[3] = head as f32;
             npcs.push(link);
         }
-        // `:49851` — `parent.ai[0] = child` closes the first-tick gate
+        // `:50439` — `parent.ai[0] = child` closes the first-tick gate
         // (any non-zero value; the port stores the first child's index+1).
         npcs[head].ai[0] = (head + 1) as f32;
     }
-    // 2. The realLife pool (`NPC.cs:81374-81380`): a parked strike pays the
+    // 2. The realLife pool (`NPC.cs:82358-82363`): a parked strike pays the
     // carrier and then mirrors the carrier's life/lifeMax onto ONLY the
     // segment that was actually struck (`this.life = realLife.life`). The
     // other links keep their own (spawn-time) values, as in the C#.
@@ -1280,7 +1322,7 @@ pub fn destroyer_family_step(
         scratch.push(npcs[i].clone());
     }
     // The parent link: seg k's parent is seg k-1 of the same chain (the
-    // C#'s ai[1] write, `:49850`); the head keeps ai[1] = 0.
+    // C#'s ai[1] write, `:50438`); the head keeps ai[1] = 0.
     let mut parent_slot = std::collections::HashMap::new();
     for &i in &family {
         let key = (npcs[i].worm_id, npcs[i].seg_index);
@@ -1289,8 +1331,8 @@ pub fn destroyer_family_step(
     let mut out = Vec::with_capacity(family.len());
     for &i in &family {
         let me = slot_of[&i];
-        // `NPC.cs:92538`'s `oldVelocity = velocity` lives inside
-        // `UpdateCollision`, which `noTileCollide` SKIPS (`:90490-90498`):
+        // `NPC.cs:93821`'s `oldVelocity = velocity` lives inside
+        // `UpdateCollision`, which `noTileCollide` SKIPS (`:91724-91741`):
         // the family never refreshes `oldVelocity`, so the sign-flip
         // `netUpdate` gate below reads the stale/zero value and cannot arm.
         // (The driver must NOT stamp it here; the old comment cited the
@@ -1306,17 +1348,21 @@ pub fn destroyer_family_step(
         };
         let mut ctx = DestroyerCtx::head(me as i32);
         ctx.npc_type = family_npc_type(scratch[me].kind);
-        // `NPC.justHit` (`NPC.cs:81274`, cleared at `:90516`) — the
+        // `NPC.difficulty` (`NPC.cs:18194` seeds it from `Main.Difficulty`)
+        // and `Main.getGoodWorld` — both resolved above by the driver.
+        ctx.difficulty = difficulty;
+        ctx.get_good_world = get_good_world;
+        // `NPC.justHit` (`NPC.cs:81274`, cleared at `:91624`) — the
         // one-tick strike flag, NOT the `hurt_cd` cooldown.
         ctx.just_hit = scratch[me].just_hit;
-        // `NPC.cs:90381-90383` — `soundDelay--` once per update, BEFORE
+        // `NPC.cs:91615-91617` — `soundDelay--` once per update, BEFORE
         // the AI runs (the roar's cooldown decay).
         scratch[me].sound_delay = (scratch[me].sound_delay - 1).max(0);
         ctx.sound_delay = scratch[me].sound_delay;
         let ev = destroyer_step(&mut scratch, me, &mut ctx, world, players, rng, ticker, dust, dust_ctx);
         scratch[me].sound_delay = ctx.sound_delay;
-        // `noTileCollide` (`NPC.cs:10670-10671`): the direct integration
-        // (`NPC.cs:90495-90498`, the `integrate_no_tile_collide` shape).
+        // `noTileCollide` (`NPC.cs:10710-10711`): the direct integration
+        // (`NPC.cs:91729-91741`, the `integrate_no_tile_collide` shape).
         // The follower branch zeroed the velocity, so its snap position
         // rides unchanged; the head integrates its steer.
         scratch[me].x += scratch[me].vx;
@@ -1360,23 +1406,24 @@ mod tests {
     }
 
     fn head(x: f32, y: f32) -> Npc {
-        // The port's Destroyer row: 48×48 (the C#'s 38×38 at scale 1.25),
-        // scale 1.0 in the port (the size rides the box) — the spacing
-        // tests set scale explicitly where the C# reads it.
+        // The port's Destroyer row: 47×47 (the C#'s 38×38 at scale 1.25,
+        // `(int)(38 * 1.25) = 47`), scale 1.25 in the port (`npc.rs:6989-6992`;
+        // the size rides the box) — the spacing tests set scale explicitly
+        // where the C# reads it.
         let mut n = Npc::new(NpcKind::TheDestroyer, x, y, 1, 0.0);
-        n.alpha = 255; // the SetDefaults fade-in start (`NPC.cs:10678`)
+        n.alpha = 255; // the SetDefaults fade-in start (`NPC.cs:10718`)
         n.boss = true;
         n
     }
 
-    /// `NPC.cs:50945-50952` — 80 segments, 100 on getGoodWorld.
+    /// `NPC.cs:51551-51558` — 80 segments, 100 on getGoodWorld.
     #[test]
     fn s1_d_3_s37_the_segment_count_matches_the_csharp() {
         assert_eq!(destroyer_segments_count(false), 80);
         assert_eq!(destroyer_segments_count(true), 100);
     }
 
-    /// `NPC.cs:7052-7055` + `Utils.cs:315-348` — the laser damage remaps
+    /// `NPC.cs:7086-7089` + `Utils.cs:315-348` — the laser damage remaps
     /// 22 → 18 across Classic → Expert and clamps past Expert.
     #[test]
     fn s1_d_3_s37_the_laser_damage_remaps_and_clamps() {
@@ -1387,7 +1434,7 @@ mod tests {
         assert_eq!(attack_damage_for_projectiles(1.5, 22.0, 18.0), 20);
     }
 
-    /// `NPC.cs:49792-49811` — the head fades 42/tick from 255 with a
+    /// `NPC.cs:50380-50399` — the head fades 42/tick from 255 with a
     /// 2-dust burst while visible, floored at 0; a body whose parent is
     /// still opaque (`alpha >= 128`) does not fade.
     #[test]
@@ -1398,7 +1445,7 @@ mod tests {
         let mut pool = [head(500.0, 500.0)];
         let mut ctx = DestroyerCtx::head(0);
         let ev = destroyer_step(&mut pool, 0, &mut ctx, &w, &players, &mut rng, 0, &mut DustPool::new(), &crate::npc::permissive_dust_ctx(&w));
-        assert_eq!(pool[0].alpha, 213, "255 - 42 (:49806)");
+        assert_eq!(pool[0].alpha, 213, "255 - 42 (:50394)");
         assert_eq!(ev.fade_dust, 2);
         // The body behind an opaque parent keeps its alpha.
         let mut pool2 = [head(500.0, 500.0), head(500.0, 548.0)];
@@ -1414,16 +1461,16 @@ mod tests {
         assert_eq!(pool2[1].alpha, 213);
     }
 
-    /// W4-f4 — site 49801 (`NPC.cs:49799-49804`): the fade burst rolls the
+    /// W4-f4 — site 50389 (`NPC.cs:50387-50392`): the fade burst rolls the
     /// live pool on the caller's stream. A fading body (parent alpha 100 <
     /// 128) draws 2× new_dust internals (type 182, no per-type tweak) THEN
-    /// the cadence Next(4)+Next(1400,26000) — the fade block (`:49792`)
-    /// precedes the type-135 laser arm (`:49856`). The mirror replays
+    /// the cadence Next(4)+Next(1400,26000) — the fade block (`:50380`)
+    /// precedes the type-135 laser arm (`:50444`). The mirror replays
     /// exactly that; the dust records match the mirrored pool draw-for-
     /// draw, with the noGravity/noLight posts. The opaque-parent gate
     /// spawns NOTHING (the cadence draws alone). WRITTEN NOT RUN.
     #[test]
-    fn w4_f4_the_destroyer_fade_dust_mirrors_site_49801() {
+    fn w4_f4_the_destroyer_fade_dust_mirrors_site_50389() {
         let w = air();
         let players = [cand(1000.0, 1000.0)];
         let mut pool = [head(500.0, 500.0), head(500.0, 548.0)];
@@ -1484,7 +1531,7 @@ mod tests {
         assert!((0..6000).all(|i| !dust2.slot(i).active), "no dust behind an opaque parent");
     }
 
-    /// `NPC.cs:49858-49859` — the cadence draws `Next(4)` then
+    /// `NPC.cs:50446-50447` — the cadence draws `Next(4)` then
     /// `Next(1400, 26000)` EVERY tick, in that order; a non-firing tick
     /// consumes exactly those two draws (witness: the stream state equals
     /// a clone advanced by the same two calls).
@@ -1507,9 +1554,9 @@ mod tests {
         let _ = d2;
     }
 
-    /// `NPC.cs:49859-49878` — a firing tick consumes the two cadence draws
+    /// `NPC.cs:50447-50466` — a firing tick consumes the two cadence draws
     /// plus FOUR `Next(-20, 21)` draws (aim X, aim Y, spread X, spread Y —
-    /// `:49866`, `:49867`, `:49871`, `:49872`), and the shot is type 100 /
+    /// `:50454`, `:50455`, `:50459`, `:50460`), and the shot is type 100 /
     /// damage 22 / timeLeft 300 at speed ~8 offset ×5 from the muzzle.
     #[test]
     fn s1_d_3_s37_the_firing_tick_draws_four_jitters_and_spawns_type_100() {
@@ -1532,7 +1579,7 @@ mod tests {
         assert_eq!(shot.proj_type, 100);
         assert_eq!(shot.damage, 22);
         assert_eq!(shot.time_left, 300);
-        assert_eq!(pool[0].local_ai[0], 0.0, "the accumulator resets (:49861)");
+        assert_eq!(pool[0].local_ai[0], 0.0, "the accumulator resets (:50449)");
         assert!(pool[0].net_update);
         // Speed 8 ± the 1-px spread, direction +X toward the player.
         let speed = (shot.vx * shot.vx + shot.vy * shot.vy).sqrt();
@@ -1540,7 +1587,7 @@ mod tests {
         assert!(shot.vx > 0.0);
     }
 
-    /// `NPC.cs:49813-49829` — a body whose parent slot is dead dies
+    /// `NPC.cs:50401-50417` — a body whose parent slot is dead dies
     /// (`life = 0` + the HitEffect/checkDead intent).
     #[test]
     fn s1_d_3_s37_an_orphaned_link_dies() {
@@ -1557,7 +1604,7 @@ mod tests {
         assert_eq!(pool[1].hp, 0);
     }
 
-    /// `NPC.cs:49996-50033` — the follower snaps to exactly `(int)(44 *
+    /// `NPC.cs:50589-50629` — the follower snaps to exactly `(int)(44 *
     /// scale)` px from the parent's centre with zero velocity, and the
     /// rotation is `Atan2(dy, dx) + 1.57f`.
     #[test]
@@ -1569,14 +1616,15 @@ mod tests {
         // `ai[1] > 0` gate needs a non-zero parent slot.
         let mut pool = [head(1200.0, 1000.0), head(1000.0, 1000.0)];
         pool[0].ai[1] = 1.0;
-        pool[0].scale = 1.25; // the SetDefaults row (`NPC.cs:10696`)
+        pool[0].scale = 1.25; // the SetDefaults row (`NPC.cs:10715`)
         pool[0].alpha = 0; // skip the fade noise
         let mut ctx = DestroyerCtx::head(0);
         ctx.npc_type = 135;
         destroyer_step(&mut pool, 0, &mut ctx, &w, &players, &mut rng, 0, &mut DustPool::new(), &crate::npc::permissive_dust_ctx(&w));
-        // num24 = (int)(44 * 1.25) = 55; the parent centre is (1024, 1024)
-        // (the port's 48-box integer halves), the link sits 55 px short of
-        // it along the +X axis from (1224, 1024).
+        // num24 = (int)(44 * 1.25) = 55; the parent's integer centre is
+        // (1023, 1023) (the port's 47-box integer halves), the link's
+        // pre-move centre (1223.5, 1023.5) sits 55 px short of it along +X
+        // after the snap.
         let (pw, ph) = pool[1].size();
         let pcx = pool[1].x + (pw as i32 / 2) as f32;
         let pcy = pool[1].y + (ph as i32 / 2) as f32;
@@ -1595,7 +1643,7 @@ mod tests {
         assert!((pool[0].rotation - expected).abs() < 0.001);
     }
 
-    /// `NPC.cs:49958-49978` — the daytime escape adds 1 to vy (2 below the
+    /// `NPC.cs:50552-50571` — the daytime escape adds 1 to vy (2 below the
     /// surface, cap 32) and flags the family despawn below the rock layer.
     #[test]
     fn s1_d_3_s37_the_daytime_escape_sinks_and_despawns() {
@@ -1619,9 +1667,9 @@ mod tests {
         assert!(pool2[0].vy >= 2.0, "the double sink below the surface");
     }
 
-    /// `NPC.cs:49884-49924` — the tile probe counts solid tiles and
+    /// `NPC.cs:50473-50513` — the tile probe counts solid tiles and
     /// liquid > 64, but not liquid <= 64; `localAI[1]` mirrors the result
-    /// (`:49931`/`:49956`).
+    /// (`:50520`/`:50549`).
     #[test]
     fn s1_d_3_s37_the_tile_probe_reads_solids_and_deep_liquid() {
         let mut w = air();
@@ -1635,7 +1683,7 @@ mod tests {
         let mut pool = [head(500.0, 500.0)];
         let mut ctx = DestroyerCtx::head(0);
         destroyer_step(&mut pool, 0, &mut ctx, &w, &players, &mut rng, 0, &mut DustPool::new(), &crate::npc::permissive_dust_ctx(&w));
-        assert_eq!(pool[0].local_ai[1], 0.0, "in tiles (:49956)");
+        assert_eq!(pool[0].local_ai[1], 0.0, "in tiles (:50549)");
         // Shallow liquid (64) does not count; deep (65) does.
         let mut w2 = air();
         let j = w2.index(32, 33);
@@ -1643,7 +1691,7 @@ mod tests {
         let mut pool2 = [head(500.0, 500.0)];
         let mut ctx2 = DestroyerCtx::head(0);
         destroyer_step(&mut pool2, 0, &mut ctx2, &w2, &players, &mut rng, 0, &mut DustPool::new(), &crate::npc::permissive_dust_ctx(&w));
-        assert_eq!(pool2[0].local_ai[1], 1.0, "liquid 64 is not > 64 (:49912)");
+        assert_eq!(pool2[0].local_ai[1], 1.0, "liquid 64 is not > 64 (:50501)");
         w2.tiles[j].liquid = 65;
         let mut pool3 = [head(500.0, 500.0)];
         let mut ctx3 = DestroyerCtx::head(0);
@@ -1651,23 +1699,24 @@ mod tests {
         assert_eq!(pool3[0].local_ai[1], 0.0);
     }
 
-    /// `NPC.cs:50237` + `Utils.cs:1675-1684` — RotatedBy spins the point
+    /// `NPC.cs:50826-50838` + `Utils.cs:1675-1684` — RotatedBy spins the point
     /// about the centre: +90° maps (0, 100) below the origin to (-100, 0).
     #[test]
     fn s1_d_3_s37_rotated_by_spins_about_the_centre() {
         let (x, y) = rotated_by(0.0, 100.0, std::f64::consts::FRAC_PI_2, 0.0, 0.0);
         assert!((x + 100.0).abs() < 0.001, "x {x}");
         assert!(y.abs() < 0.001, "y {y}");
-        // The Mech Queen centre offset (`NPC.cs:50956-50959`): type 127
-        // rides 14 px up.
+        // The Mech Queen centre offset (`NPC.cs:51562-51565`): type 127 with
+        // `IsMechQueenUp` rides 14 px up; without the Queen it is base.Center.
         let q = head(100.0, 100.0);
-        let (cx, cy) = mech_queen_center(&q, 127);
         let (bx, by) = q.center();
+        let (cx, cy) = mech_queen_center(&q, 127, true);
         assert_eq!((cx, cy), (bx, by - 14.0));
-        assert_eq!(mech_queen_center(&q, 134), (bx, by));
+        assert_eq!(mech_queen_center(&q, 127, false), (bx, by), "no Queen gate");
+        assert_eq!(mech_queen_center(&q, 134, true), (bx, by));
     }
 
-    /// `NPC.cs:49833-49855` — the head's first tick (ai[0] == 0) stamps
+    /// `NPC.cs:50421-50443` — the head's first tick (ai[0] == 0) stamps
     /// ai[3] = whoAmI and requests the 80-link chain; a later tick
     /// (ai[0] != 0) does not re-spawn.
     #[test]
@@ -1689,7 +1738,7 @@ mod tests {
     // ---- S1-D-3-wire-destroyer: the wiring witnesses (WRITTEN NOT RUN,
     // code-only mode — no compiler invoked on this branch). ----
 
-    /// `NPC.cs:89266-89285` — the probe gate draws Next(25) ONLY while
+    /// `NPC.cs:90485-90504` — the probe gate draws Next(25) ONLY while
     /// `ai[2] == 0` (the `&&` short-circuit); a launched body never draws
     /// again. Witness: the stream state equals a clone advanced by exactly
     /// the gated rolls.
@@ -1714,7 +1763,7 @@ mod tests {
         let (ax, ay) = anchor.expect("a 0 rolls within 1000 tries");
         assert_eq!(body.ai[2], 1.0);
         assert!(body.net_update);
-        // The bottom-centre anchor (`:89278`, the integer casts). I4-4:
+        // The bottom-centre anchor (`:90497`, the integer casts). I4-4:
         // the Destroyer body's 47-px box gives width/2 = 23 and height 47.
         assert_eq!(ax, (500.0 + 23.0) as i32 as f32);
         assert_eq!(ay, (500.0 + 47.0) as i32 as f32);
@@ -1722,14 +1771,14 @@ mod tests {
         let before = rng.clone();
         assert!(probe_launch_on_hit(&mut body, &mut rng, false).is_none());
         assert_eq!(rng, before, "the launched body never draws");
-        // The head and the tail never roll (`:89268`'s type gate).
+        // The head and the tail never roll (`:90487`'s type gate).
         let mut h = head(500.0, 500.0);
         let before = rng.clone();
         assert!(probe_launch_on_hit(&mut h, &mut rng, false).is_none());
         assert_eq!(rng, before);
     }
 
-    /// `NPC.cs:50593-50616` — the probe's cadence: localAI[0]++ per tick,
+    /// `NPC.cs:51193-51225` — the probe's cadence: localAI[0]++ per tick,
     /// justHit resets, the fire at >= 120 needs the sight line; the shot
     /// is type 84 / damage 25 at the SNAPPED centre with the snapped aim
     /// velocity. The machine draws NOTHING (witness: no rng parameter).
@@ -1760,13 +1809,13 @@ mod tests {
         let sp = (shot.vx * shot.vx + shot.vy * shot.vy).sqrt();
         assert!((sp - 6.0).abs() < 0.01, "the num=6 aim ({sp})");
         assert!(shot.vx > 0.0);
-        // justHit resets the counter mid-climb (`:50599-50602`).
+        // justHit resets the counter mid-climb (`:51200-51203`).
         n.local_ai[0] = 50.0;
         probe_step(&mut n, &w, &players, true, 0);
         assert_eq!(n.local_ai[0], 0.0);
     }
 
-    /// `NPC.cs:50813-50831` — the far-chase boost: past 600 px the aligned
+    /// `NPC.cs:51417-51434` — the far-chase boost: past 600 px the aligned
     /// velocity grows 1.05 below 12; the misaligned decays 0.9. (The
     /// wobble's ±0.023 and the approach's ±0.05 run FIRST — the witness
     /// arithmetic carries them.)
@@ -1811,7 +1860,7 @@ mod tests {
         );
         assert_eq!(npcs.len(), 82, "head + 80 bodies + tail");
         assert_eq!(npcs[81].kind, NpcKind::TheDestroyerTail);
-        // W4-f4: the fade-in dust (site 49801) rolls the live pool. Every
+        // W4-f4: the fade-in dust (site 50389) rolls the live pool. Every
         // segment that fades reports fade_dust == 2 and spawns exactly 2
         // type-182 dusts (noGravity/noLight, scale 2). The head always
         // fades; a link fades only while its parent is half-visible. The
@@ -1845,8 +1894,57 @@ mod tests {
         let hp_before = npcs[0].hp;
         destroyer_family_step(&mut npcs, &w, &players, &mut rng, &mut next_id, 0, &mut dust, &dctx);
         assert_eq!(npcs[0].hp, hp_before - 100);
-        assert_eq!(npcs[40].hp, npcs[0].hp, "the mirror (:81377-81378)");
+        assert_eq!(npcs[40].hp, npcs[0].hp, "the mirror (:82362-82363)");
         // The once-only gate: no re-spawn on the later ticks.
         assert_eq!(npcs.len(), 82);
+    }
+
+    /// `NPC.cs:51551-51558` — `Main.getGoodWorld` gives 100 links (not 80):
+    /// the driver reads the port's For-the-Worthy seed off the world, so a
+    /// For-the-Worthy world spawns 102 family slots (head + 100 + tail).
+    #[test]
+    fn s1_d_3_s37_the_driver_reads_for_the_worthy() {
+        let mut w = air();
+        w.seeds
+            .insert(tr_core::seeds::SeedFlags::FOR_THE_WORTHY);
+        let players = [cand(1000.0, 1000.0)];
+        let h = head(500.0, 500.0);
+        let mut npcs = vec![h];
+        let mut rng = UnifiedRandom::new(5);
+        let mut next_id = 1u32;
+        let mut dust = DustPool::new();
+        let dctx = crate::npc::permissive_dust_ctx(&w);
+        destroyer_family_step(
+            &mut npcs, &w, &players, &mut rng, &mut next_id, 0, &mut dust, &dctx,
+        );
+        assert_eq!(npcs.len(), 102, "head + 100 bodies + tail (:51553-51556)");
+        assert_eq!(npcs[101].kind, NpcKind::TheDestroyerTail);
+    }
+
+    /// `NPC.cs:50462` + `:18194` — the driver threads the session difficulty
+    /// into the body ctx, so the laser reads `GetAttackDamage_ForProjectiles`
+    /// (22 Classic, 18 Expert) instead of the pinned classic row.
+    #[test]
+    fn s1_d_3_s37_the_driver_threads_the_session_difficulty() {
+        let w = air();
+        let players = [cand(1000.0, 500.0)];
+        let h = head(500.0, 500.0);
+        let mut body = Npc::new(NpcKind::TheDestroyerBody, 500.0, 548.0, 1, 0.0);
+        body.hp = body.max_hp;
+        body.local_ai[0] = 30000.0; // above any cadence threshold
+        let mut npcs = vec![h, body];
+        let mut rng = UnifiedRandom::new(42);
+        let mut next_id = 1u32;
+        let mut dust = DustPool::new();
+        let dctx = crate::npc::permissive_dust_ctx(&w);
+        let events = destroyer_family_step_with_difficulty(
+            &mut npcs, &w, &players, &mut rng, &mut next_id, 0, &mut dust, &dctx, 2.0,
+        );
+        let ev = events
+            .iter()
+            .find(|(i, _)| *i == 1)
+            .map(|(_, ev)| *ev)
+            .expect("the struck body runs");
+        assert_eq!(ev.laser.expect("the sight line is clear").damage, 18);
     }
 }

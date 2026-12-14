@@ -191,6 +191,12 @@ pub(crate) fn torch_gods_favor_item_check(app: &mut App, press_edge: bool) -> bo
         app.item_time = 0.0;
         return false;
     }
+    // `Player.cs:43257` — the `!JustDroppedAnItem && IsAllowedToHoldItems`
+    // head gate on `ItemCheck_OwnerOnlyCode` (`:43595-43607`): a drop-tick
+    // press starts and pays nothing (a08-pw01-1).
+    if app.player.as_ref().is_some_and(|p| p.just_dropped_an_item) {
+        return false;
+    }
     if ticks_of(app.swing) > 0 {
         // The mid-swing per-tick arm (the grant already fired on the start
         // tick for a fresh unlock; a refused use keeps re-checking).
@@ -218,7 +224,7 @@ pub(crate) fn torch_gods_favor_item_check(app: &mut App, press_edge: bool) -> bo
     false
 }
 
-// ---- witnesses (W4-f33) — WRITTEN NOT RUN (code-only mode, no compiler) ----
+// ---- witnesses (W4-f33) - part of the `cargo test -p tr-app` suite (a08-pw01-5) ----
 //
 // The grant's gates, the ApplyItemTime cadence, the consumable tail, the
 // achievement + bestiary side effects and the RNG silence — each pinned to

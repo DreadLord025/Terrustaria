@@ -7,10 +7,13 @@
 //!
 //! ONE vanilla member: Antlion 69 (`NPCID.cs` `Antlion = 69`,
 //! `SetDefaults` `NPC.cs:9666-9679`: 24×24, dmg 10, def 6, 45 HP, kb 0,
-//! NPCHit31/NPCDeath34, value 60, behindTiles). The port has no
-//! `NpcKind::Antlion` yet — the module lands UNWIRED (the
-//! `npc_ai_style17.rs` precedent). The wiring step adds the kind + the
-//! style-axis claim.
+//! NPCHit31/NPCDeath34, value 60, behindTiles). `NpcKind::Antlion`
+//! EXISTS (the variant in `npc.rs`) and is live: the axis arm
+//! `NpcKind::Antlion => self.update_antlion` dispatches into this machine
+//! through `npc_ai_desert::antlion_ai`, which adapts [`Ai19Effects`] onto the
+//! `Npc` seams (`wants_sound` / `wants_hostile_shot_ai`). It is the ONLY
+//! aiStyle-19 body in the crate (the old duplicate in `npc_ai_desert` now
+//! delegates here).
 //!
 //! ## The machine
 //!
@@ -67,7 +70,6 @@
 //! `Collision.CanHit` draw nothing; the Item5 pitch draw belongs to
 //! the audio drain (the queue preserves the intra-tick order). The
 //! witnesses mirror the gates on a cloned stream.
-#![allow(dead_code)] // UNWIRED (W4-d24): the Antlion kind + the axis claim are the wiring step
 
 use glam::Vec2;
 use tr_core::particles::{Color, DustPool, SpawnCtx};
@@ -77,6 +79,9 @@ use crate::npc::{HostileShotAi, Npc};
 use crate::npc_target::{target_closest, TargetCandidate, NO_TARGET};
 
 /// The Antlion's `SetDefaults` row (`NPC.cs:9666-9679`), verbatim.
+/// The census row is documentation + a test witness; the live values come
+/// from `npc/data.rs`, so the struct itself has no production reader.
+#[allow(dead_code)]
 pub struct AntlionDefaults {
     pub width: i32,
     pub height: i32,
@@ -92,6 +97,8 @@ pub struct AntlionDefaults {
 }
 
 /// `NPC.cs:9666-9679` — `else if (this.type == 69)`.
+/// Census row (the live values come from `npc/data.rs`); test witness.
+#[allow(dead_code)]
 pub const ANTLION: AntlionDefaults = AntlionDefaults {
     width: 24,
     height: 24,
@@ -323,8 +330,9 @@ mod tests {
         }
     }
 
-    /// A stand-in body with the Antlion's 24×24 box (the kind is
-    /// unported; the machine is the family's only member).
+    /// A stand-in body with the Antlion's 24×24 box (`NpcKind::Antlion`
+    /// exists, but the live arm is `npc_ai_desert::antlion_ai`; these
+    /// witnesses exercise this module's own machine).
     fn antlion(x: f32, y: f32) -> Npc {
         let mut n = Npc::new(NpcKind::DemonEye, x, y, 1, 0.0);
         n.size_override = Some((24.0, 24.0));

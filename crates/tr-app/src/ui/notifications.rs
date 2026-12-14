@@ -183,8 +183,13 @@ pub fn draw(
     mouse_text_color: u8,
     left_release: bool,
 ) -> Option<&'static str> {
-    // `Main.screenHeight - 40`, `Main.screenWidth / 2` (`:40`/`:45`).
-    let mut anchor = [screen.x / 2.0, screen.y - 40.0];
+    // `Main.screenHeight - 40`, `Main.screenWidth / 2` (`:40`/`:45`) — both
+    // are ints in the C# (`SetZoom_Scaled`'s `(int)` cast), so the anchor is
+    // integral: int-truncate, then integer-halve the width.
+    let mut anchor = [
+        (screen.x as i32 / 2) as f32,
+        (screen.y as i32) as f32 - 40.0,
+    ];
     let mut clicked: Option<&'static str> = None;
     for popup in &mut tracker.popups {
         let opacity = popup.opacity();
@@ -207,6 +212,10 @@ pub fn draw(
             let vector = [rect[0] + rect[2] - num * (12.0 + num2 * 64.0), right_y];
             // The icon (`:107`): the 64 px frame at `(icon % 8 * 66,
             // icon / 8 * 66)`, origin `(0, 32)`, scale `num2`, White*opacity.
+            // `Color.White * opacity` scales every channel, so the premultiplied
+            // renderer needs the dimming in the tint's RGB as well as the alpha
+            // (the `color::mul([255; 4], f)` convention).
+            let tint = color::tint(color::mul([255, 255, 255, 255], opacity));
             if let Some(sheet) = lookups.ach_icons {
                 let (aw, ah) = (lookups.atlas_size.0 as f32, lookups.atlas_size.1 as f32);
                 let x0 = sheet.x as f32 + (popup.icon as f32 % 8.0) * 66.0;
@@ -216,7 +225,7 @@ pub fn draw(
                     [vector[0], vector[1] - 32.0 * num2],
                     [64.0 * num2, 64.0 * num2],
                     uv,
-                    [1.0, 1.0, 1.0, opacity],
+                    tint,
                 );
             }
             // The border (`:108`): the whole sheet, origin `(4, height / 2)`
@@ -234,7 +243,7 @@ pub fn draw(
                         w * num2,
                         h * num2,
                     ],
-                    [1.0, 1.0, 1.0, opacity],
+                    tint,
                 );
             }
             // The title (`:109`): `new Color(mtc, mtc, mtc / 5, mtc) *

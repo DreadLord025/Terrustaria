@@ -121,8 +121,8 @@ The C# keeps the four wire colours inside the tile's own headers: `wire()`,
 (`Tile.cs:623-672`) and `wire4()` is a `bTileHeader` bit 0x80
 (`Tile.cs:437-452`). `SaveWorldTiles` writes them into the chained header
 bytes вЂ” `b2` 0x02/0x04/0x08 for the three `sTileHeader` wires and `b3` 0x20 for
-`wire4()` (`WorldFile.cs:1508-1532`) вЂ” and `LoadWorldTiles` restores them
-(`:2614-2632`, `:2651-2654`), with `CopyFrom` (`:2711`) copying them into every
+`wire4()` (`WorldFile.cs:1533-1564`) вЂ” and `LoadWorldTiles` restores them
+(`:2643-2656`, `:2682`), with `CopyFrom` (`:2742`) copying them into every
 row of an RLE run.
 
 The port stores the colours in the sparse `World.wires` table (the packed
@@ -163,7 +163,7 @@ reproduced (`bad section pointer N`).
 
 The C#'s own section numbering is 0-based in `positions[]` and 1-based in the prose;
 `WorldFile.SaveBestiary:3396` is the **1-based 10th** section (pointer 9), and
-`SaveCreativePowers:3412` is the 11th (pointer 10).
+`SaveCreativePowers:3474` is the 11th (pointer 10).
 
 The app glue (M6-SAVE-1 phase 7): `app/mod.rs::load_world` calls
 `wld::load_with_sections` (one read: world + sections) and applies the world-state
@@ -207,6 +207,24 @@ multiplayer-client path, never a single-player or menu one (research/42, finding
   in the native `.trwld` flags block (a format bump, out of this slice).
 - **Wires are written** since S1-J-1 (the four bits ride the tile headers through
   `World.wires`; see "The tile section's four wire bits" above).
+- **The 16-byte record buffer** (a15-sec06-4): C# builds every tile record in a
+  fixed `byte[] array = new byte[16]` (`WorldFile.cs:1452`) with the payload from
+  index 4. A maximal record (16-bit type + four frame bytes + paint + wall + wall
+  paint + liquid + wall-high + RLE count low+high) is 17 bytes, so when the run is
+  also > 255 the C# writes the RLE high byte at `array[num3]` with `num3 == 16`
+  (`:1617`) and throws `IndexOutOfRangeException`. The port's `write_tile_record`
+  uses a 24-byte stack buffer (`tiles.rs:93`) and emits the same bytes without
+  reproducing the crash. The wire bytes are identical everywhere the C# does not
+  throw, so this is a deliberate divergence only in the pathological case.
+- **The save scan is column-major over row-major storage** (a15-sec06-3): C#
+  stores `Main.tile` as `Tile[maxTilesX, maxTilesY]` (`Main.cs:1714`), contiguous
+  in y, so its x-outer/y-inner write walk (`WorldFile.cs:1453-1458`) is
+  sequential. `World::index` is row-major (`world.rs:2304-2305`), so the port's
+  identical walk (`tiles.rs:72-80`) strides by `width * 12` bytes per row and is
+  cache-hostile on a large world. This is a performance-only deviation: the
+  emitted byte stream is unchanged, and a save is a user-triggered/600 s operation
+  rather than a hot path, so a per-column `Vec` hoist or a column-major
+  `World.tiles` is left as a future optimisation.
 - **GUID and worldId are 0** вЂ” the port keeps neither (the footer's worldId likewise).
 - **Seed text** (D1-2): the `.wld` header's seed text is stored verbatim on
   `World.seed_text` (`WorldFile.cs:1224` write / `:1958-1960` read) and written
@@ -216,8 +234,17 @@ multiplayer-client path, never a single-player or menu one (research/42, finding
   survive and an out-of-i32 decimal is CRC-32 like C#. The native `.trwld`
   still stores only the derived u64 (its v19 header adds `GameMode`, K5-1).
 - **Non-important tiles and kind 144**: a non-important kind reads back with
-  `frameX/frameY = -1` (`LoadWorldTiles:2605`) and kind 144's `frameY` is forced to 0 on
-  write (`SaveWorldTiles`) вЂ” an asymmetry preserved verbatim.
+  `frameX/frameY = -1` (`LoadWorldTiles:2601-2605`) and kind 144's `frameY` is
+  forced to 0 on LOAD (`LoadWorldTiles:2596-2599`), not on write: the writer
+  keeps the stored value (`SaveWorldTiles` has no 144 arm, `:1450-1630`).
+- **5-bit block paint**: vanilla's `Tile.color(byte)`/`Tile.wallColor(byte)` OR
+  the RAW byte into the packed `sTileHeader`/`bTileHeader` (`Tile.cs:340-343`,
+  `:584-587`), so a paint byte with bits >= 0x20 collides into the
+  active/inactive/wire/actuator/fullbright or the wall-coating bits. The port's
+  12-byte `Tile` packs the block paint in 5 bits (`meta`, `set_paint`) and
+  cannot reproduce the block-header collision; the wall-paint half does OR raw
+  into `World.extras` (`wld` load, which packs the same fields), so only the
+  block half is truncated (a15-wld05-7).
 - **Chests**: a banned item's `(type, prefix, stack)` triple is not written at all
   (unreachable through the app вЂ” the fix-up turns it to air first); the latent
   `> 8000`-chest count asymmetry between the writer's `i16` count and the displacement
@@ -262,8 +289,11 @@ multiplayer-client path, never a single-player or menu one (research/42, finding
   no-op, where the C#'s `i < 255` bound simply excludes the server. Same net effect.
 - **Creative powers**: the id-8 slider is a `[0,1]` cache on the wire and the ported rate
   1..24 in memory вЂ” the codec remaps both directions
-  (`ModifyTimeRate.UpdateInfoFromSliderValueCache:877-880`); the three ids the port has
-  not ported (freeze rain 9, freeze wind 10, difficulty 12) are never written.
+  (`ModifyTimeRate.UpdateInfoFromSliderValueCache:877-880`). All six persistent ids are
+  written (0/8/9/10/12/13); the toggles 9/10/12 round-trip with a `bool` payload.
+  Deviation: the on-disk slider cache is the state's canonical cache; a vanilla mid-cell
+  cache re-saves as that cell's canonical byte (gameplay identical; only the on-disk byte
+  differs).
 - **Save/load asymmetry**: the C#'s `SaveChests:1609-1642` dead-anchor pre-pass mutates
   `Main.chest`; the port does the same to its live store (through `&mut self`), so the
   file and the store agree.
@@ -508,9 +538,10 @@ Two deviations:
   the frame is written.
 - **`noItem`.** The C#'s `CheckTree` calls `WorldGen.KillTile(i, j)` with the
   default `noItem: false`, so a tree cell killed by the cascade always drops
-  its wood. The port propagates the ambient `noItem` like the other `Check*`
-  kills, so the worldgen pass (which suppresses the drops) stays quiet. In
-  play `noItem` is false either way.
+  its wood. The port's framing walk does NOT thread `noItem`: `square_tile_frame`
+  hardcodes `no_item = false` (kill.rs), so the nested `Check*` kills always run
+  with the C# default. The worldgen pass's suppression applies only to the hit
+  cell's own `KillTile_DropItems`, not to the cascade's object drops.
 
 The drop rolls follow the house RNG seam: one `item_rng` throw per event seeds
 the `FastRandom` that stands in for the C#'s `genRand` stream and the
@@ -789,7 +820,7 @@ Ported in `tr-core/src/lighting/`:
    - `ApplyLiquidLight` вЂ” lava/shimmer self-illumination; the original compares every
      channel against the unscaled base and then stores the scaled value.
    - **Deviation (deep-water RNG):** the `tile.liquid >= 200` / `liquidAlpha[13]`
-     blue boost draws `next_float()` from the PER-TILE `FastRandom`
+     blue boost draws `next_float()` from a PER-TILE `UnifiedRandom` seeded with the tile's `FastRandom` seed (`UnifiedRandom::new(rng.seed)` in `apply_surface_light`)
      (`FastRandom::with_modifier(x, y)`) instead of C#'s
      `Main.rand.NextFloat()` (`TileLightScanner.cs:3160-3166`). Vanilla's scan is
      `FastParallel.For` over one shared `UnifiedRandom`, so reproducing the exact
@@ -1697,14 +1728,31 @@ Verification: the leaf-frequency/set unit tests; the gust screenshots at
 `TR_WIND_FORCE=1.0` (`TR_CAM=2100,375`) diff 6944 px against `TR_NO_WIND=1`
 (leaning canopies, flying leaves); two identical runs are SHA256-equal.
 
-- `Gore.Update`'s `Lighting.AddLight` tail (`Gore.cs:1059-1082`) is fed from
+- `Gore.Update`'s `Lighting.AddLight` tail (`Gore.cs:1132-1155`) is fed from
   the pool after the step (`gore_lights.rs`): only types 16/17 set `light`
   (1.0), and the type-16/17 channel tweaks, the `light * scale` amount and the
   sheet-centre anchor (`Width/Height * scale / 2`, `32f` fallback) match the
-  C#. The C# emits once more on the fade-kill tick (`alpha >= 255` flips
-  `active` immediately before the light block, with no return); the port's
-  post-state feed, like the dust feeds, does not replay that single final
-  frame of glow.
+  C#. **PP6 one-shot model (a18-gl1-2/a18-gl1-3):** the C# emits once more on
+  the fade-kill tick (`alpha >= 255` flips `active` immediately before the
+  light block, with no return, `Gore.cs:1128-1155`; the next `Update` returns
+  early for the dead slot, `:315`). The port's feed is a draw-time post-pass,
+  so it compares `!active && alpha >= 255` (the `fade_tick` arm), emits that
+  slot's glow for the frame and then zeroes its `light` - the one-shot
+  consumption lives in the feed, i.e. the render pass mutates pool state and
+  the feed is not idempotent. Deliberate deviations, both accepted: (a) the
+  emission is a draw-time read instead of an in-`Update` one (the port's
+  `EntityLights` buffer is the only light sink and `tr-core` owns no lighting
+  engine), (b) if two fixed steps run between two draws and `NewGore` reuses
+  the slot in between, that last glow is lost. A faithful replacement needs a
+  pool-owned pending-light queue appended in the sim at the flip (so slot
+  reuse cannot erase it) with the feed only draining it.
+- The two in-tick light blocks (`UpdateLightningBunnySparks`
+  `Gore.cs:257-261`, the `IsDrip` 716/1383 arm `:1126`) emit from the tick's
+  PRE-move `position`; the port carries it as `Gore.emit_position`, captured at
+  the head of `GorePool::update_slot` (a18-gl1-8), so the draw-time feed is
+  exact at any number of fixed steps per rendered frame. The old
+  `position - velocity` reconstruction was exact only at exactly one step with
+  an unmodified velocity.
 
 ## Paint and coatings (TILE-DRAW-4)
 
@@ -3365,6 +3413,21 @@ every field; framing/lighting run afterwards exactly as for a `.wld`. `TR_REGEN=
 regenerates, `TR_SEED=<n>` selects a seed. The other biomes, structures, the full ocean
 biome and hardmode spread are not generated; the original generator remains an M5 milestone.
 
+### The `slopes` step is a heightmap stand-in, not `Smooth World` (a01-s03-3)
+
+The pipeline registers the pass as the vanilla `Smooth World` slot
+(`pipeline.rs:2022`, `step!("slopes", "Smooth World", step_slopes)`) because the
+pass ordering/name is pinned by the ledger and the tests, but the body is a
+deliberate model deviation: `surface.rs::apply_slopes` only writes slope 1/2 on
+the one-tile surface-height transitions and draws **no** RNG. The vanilla body
+(`WorldGen.cs:16518-16710`) is a full two-sweep pass (the 20..max-20 loops, the
+`prevSlope`/solid gate, `SlopeTile`/`PoundTile`/`KillTile`/`PlaceTile`, the
+`Next(2)`/`Next(5)` repair arms, `Tile.SmoothSlope` for sand, and the
+`tileSolid` 137/190/192 window). Porting it would add RNG draws to the
+generation stream and change every generated world hash, so it is left as an
+M5 task; the registration name is kept for ledger stability (renaming it would
+move the pass names the ordering tests assert).
+
 ## Crafting (M3-CRAFT, subset-first)
 
 `craft.rs` carries the subset recipe table (7 recipes over the registry's items,
@@ -3416,9 +3479,6 @@ Deviations, all deliberate:
   binaries by 89 edge pixels (the B10 "normalised UV phase" class; the BG-11
   content set itself shifted these when it added sheets). Twin-run equality вЂ”
   the repo's screenshot gate вЂ” holds.
-- **`tenthAnniversaryWorld` = false** (the spawn-timer halving is dead),
-  **remix-world branches absent** (windy-state override `Main.cs:13022-13024`,
-  ambience packet gate), both seeds the port does not generate.
 - **`NPC.butterflyChance` sits at its reset value 0** (`NPC.cs:95172`): its
   update logic is NPC-spawn-owned (`NPC.cs:93378-93397`, M4) вЂ” the gate reads
   the field 1:1, so Butterflies spawn whenever their other conditions hold.
@@ -3433,7 +3493,8 @@ Deviations, all deliberate:
 - **dayRate** landed with BG-21 (ANALYSIS "Sundial/moondial fast-forward
   (M1.4-BG-21)"): the `max(1, dayRate)` shape at both sites (the scheduler timer
   decrement and the entity update repetition, `SkyManager.cs:24-46`) now consumes
-  the real rate вЂ” 60 while a dial fast-forwards, 1 otherwise.
+  the real rate вЂ” 60 while a dial fast-forwards, 5 while every player
+  sleeps, else 1.
 - Screenshot harness: `TR_AMBIENCE=<SkyEntityType>[,seed]` queues one forced
   spawn with a pinned seed at load (the `ForceEntitySpawn` path) вЂ” test-only.
 
@@ -4381,7 +4442,7 @@ account for the claim growth:
   Slice of Cake 621 (Sugar Rush 192, Item2), War Table 464 (348, Item4), Dead
   Cells Potion Station 699 (366, Item179), Sharpening Station 377 (159, Item37),
   Bewitching Table 354 (150, Item4), Ammo Box 287 (93, Item149) — route a new
-  `edit::TileInteraction::BuffStation { kind }` BEFORE the dial branches
+  `edit::TileInteraction::StationBuff { kind, buff_type, buff_time }` BEFORE the dial branches
   (`:32636`) and the crafting-station tail (`:33279`), the C# chain order (699
   also counts as a Bone Welder via `TileCountsAs` 699→13, but the buff arm wins
   the click first). The app half (`doors.rs::interact_tile`) grants the buff for
@@ -4556,6 +4617,12 @@ in main, so this task ported the remaining three and verified the fourth:
   (`LegacySoundStyle.cs:21-28`) вЂ” and the shimmer arm rides case 19
   (`SoundSplash[4]`, the playing guard, the Г—0.75 cut and the `Next(-20, 1)` pitch;
   `WorldGen.cs:4644`'s trailing `4` is the Style argument, not a volume scale).
+* **Liquid-change pitch stream** (S1-E-25, deliberate deviation, `a19-xref-engine-3`):
+  the merge/shimmer pitch is drawn from the port's pure `LegacySoundStyle.Random`
+  stand-in (`audio.rs`'s `style_random`), not the gameplay `Main.rand` the C# samples
+  mid liquid pass (`WorldGen.cs:4549` → `LegacySoundPlayer.cs:884`). The liquid engine
+  is pure, so no gameplay RNG is threaded into `play_liquid_change`; the variance is a
+  sub-percent pitch jitter.
 * **Critter sounds** (`NPC.cs:92244-92340`, S1-E-25): the caller rides the NPC update
   loop at the `NPC.cs:90323` position (after the AI's draws, the same per-NPC stream),
   and the legacy zombie-family cases behind the table's ids are modelled per C#
@@ -4944,10 +5011,13 @@ the cursor stack at context 21 (`DrawInterface_38_MouseCarriedObject`,
   ported; it needs the `useAmmo`/`bait`/`tileWand` inventory scans the item model
   does not have yet. Such items show their plain stack instead.
 * `Inventory_Back20` (`ItemSlot.cs:2234-2237`, the white variant for
-  `slot == player.selectedItemState.Hotbar`) and the context-36 override slot
-  (`Main.cs:43641-43649`) are unreachable without `Player.SelectedItemState`
-  overrides, which the port does not model; the selected slot always merges into the
-  `Inventory_Back14` branch.
+  `slot == player.selectedItemState.Hotbar` while an override is active) and the
+  context-36 override slot (`Main.cs:43641-43649`) are still unported. The port
+  DOES model `Player.SelectedItemState` (`App.selection`, `hotbar.rs`) and
+  threads `HasActiveOverride` into the slot draw (`ui/mod.rs`'s
+  `selected_override`), but the sheet is not packed (`assets.rs`) and the live
+  `selection.hotbar` index is not threaded down, so the selected slot still
+  merges into the `Inventory_Back14` branch (a10-s04-1).
 * The `Main.DoGlowingMouseItemDraw` shader pass over the cursor item
   (`Main.cs:45196-45220`) is not ported.
 * `hotbarScale` keeps lerping while the inventory is open; vanilla freezes it because
@@ -5171,6 +5241,11 @@ behaviour notes:
   skips `DrawHealthText` when the flag is off (`BigProgressBarHelper.cs:53-55`)
   вЂ” the bar, the frame and the head icon keep drawing, only the `current / max`
   numbers disappear.
+* The Lunar Pillar bars' `IsPlayerInCombatArea()` gate is **live** (a12-s01-3):
+  `ui::bars::pillar_bar` refuses the bar unless the local player's own
+  `ZoneTower*` flag is set, fed from `SceneMetrics.CloseEnoughTo*Tower`
+  (`Player.cs:16818-16821`, `LunarPillarBigProgessBar.cs:28-31`). Before that a
+  selected pillar showed anywhere inside the 5000 px tracking rect.
 * The map-style icon row draws without the `Main.mapEnabled` gate
   (`:41056`) while its clicks keep the gate (the documented draw/click
   asymmetry in `chrome.rs`/`app/clicks.rs`): the row is visible with the map disabled,
@@ -5570,10 +5645,13 @@ geometry; the screens, coordinates and flow are in `docs/UI.md` в†’
   paste on a type cast (a colour value that is not a string is skipped, not
   fatal), and it follows `Player.PrettyPrintProfiles`' no-op-for-a-flat-object
   behaviour rather than the formatting transform.
-* **`assign_random_world_name` is a stand-in**: `AssignRandomWorldName`
-  (`UIWorldCreation.cs:1002-1025`) composes a name from the
-  `RandomWorldName_*` localization tables the port has not loaded; the
-  stand-in is `"World {n+1}"` (`UIWorldSelect.cs:113`'s shape). A
+* **`assign_random_world_name`**: `AssignRandomWorldName`
+  (`UIWorldCreation.cs:1002-1025`) composes the name from the
+  `RandomWorldName_Composition/Adjective/Location/Noun` tables through
+  `lang::dialog_prefix_keys` + the reverse `SelectRandom` walk
+  (`world_creation.rs`); the per-iteration `Next(10000)` "The Constant"
+  override is ported. `"World {n+1}"` (`UIWorldSelect.cs:113`'s shape)
+  is only the no-localization fallback when the pools are empty. A
   non-numeric world seed likewise hashes the name through the
   `ReLogic.Utilities.Crc32` port (poly 0xEDB88320) instead of `Main.rand` вЂ”
   deterministic per name, so the same draft always creates the same world.
@@ -5659,9 +5737,7 @@ ported yet" notice; `KeyboardSession.rename_index` carries the clicked card
   keeps the old name and surfaces `front_hint` — the vanilla
   `FancyErrorPrinter` dialog has no port; (4) the `menuMode = 10` saving
   pass-through is synchronous (the port's saves are inline).
-- Witnesses (written, not run — code-only): `player_file::tests` (4: the
-  rename + `.bak` + untouched-fields round-trip, the byte-splice invariant,
-  the garbage refusal, the multibyte 7-bit-length name), `save_list::tests`
+- Witnesses (written, not run — code-only): `save_list::tests`
   (3: the header rewrite + re-list + full-parse survival, the splice
   invariant, the invalid/missing refusal), `flow::front_flow_tests` (the
   rename-click session shape, the submit seam, the world rename click +
@@ -7023,10 +7099,10 @@ cites its builder chain. Deviations and seams:
   sends style 0 / dir 1: the generic replication path carries no
   style/alternate/direction (vanilla's `NetMessage.SendObjectPlacement`
   does), so a left-facing chair replicates mirrored.
-- `CloseDoor`'s `genRand.Next(3)` closed-frame variant is pinned to 0
-  (`edit.rs`, `close_door`): the port has no runtime RNG stream to draw from
-  and the determinism invariant forbids introducing one; the two skipped
-  variants are a closed-frame cosmetic only.
+- `CloseDoor`'s `genRand.Next(3)` closed-frame variant rides the caller's
+  ACTIVE stream (`edit.rs`, `close_door`; ED-12): the three variants are live
+  draws, not a pinned 0 — the earlier pinned-0 entry predated the `rng`
+  threading (W4-g83) and is retired.
 - The interaction hook consumes the click with no same-time fall-through to
   placement вЂ” the research contract is stronger than vanilla's nuance where a
   refused door toggle and a placement can land in one `Update`.
@@ -7063,15 +7139,19 @@ cites its builder chain. Deviations and seams:
   and gates the mining tick (`damage = 0`, `Player.cs:53830-53833`),
   `break_tile`, the replicated break (`apply_edit` kind 0) and the bomb
   explosions. Deviations: the C# `out bool blockDamaged` flavour collapses
-  into one bool (the 2-arg overload discards it, `:62213-62217`); the same
-  C# function's tree-trunk/palm/cactus anchors (`:62247-62257`,
-  `:62271-62281`), the boulder scan (`:62283-62287`) and the teleporter 235
-  (`:62297-62310`) stay unported; `kill_tile`'s body and the cascade's
+  into one bool (the 2-arg overload discards it, `:62213-62217`); the
+  tree-trunk/palm/cactus/lantern-80 anchors (`:62247-62280`) ARE ported
+  (`kill.rs::can_kill_tile`: the trunk windows 66/0..44, 88/66..110 and
+  `frameY >= 198`, cactus 323's 66/220, the container family and the 80
+  lantern slots), as are the boulder `CheckBoulderChest` scan
+  (`:62886-62890` → `check_boulder_chest`) and the teleporter 235's
+  three-column scan (`:62900-62913`); `kill_tile`'s body and the cascade's
   re-entries are not re-checked (the C# `KillTile` entry duplicates the
-  refusals through `CheckTileBreakability` `:62377-62461` вЂ” the port chokes
+  refusals through `CheckTileBreakability` `:62377-62461` — the port chokes
   the outer break sources instead, one query shared by all of them); the
   per-tick `KillTile(fail: true)` sound/dust of a refused pick
-  (`Player.cs:53822-53831`) has no ported path, so the refusal is silent.
+  (`Player.cs:53822-53831`) rides `play_kill_fail_cue` (sound + the fail
+  tree-shake; the generic dust is the hammer caller's).
   The chest store now reaches every destruction source: the bomb path refuses
   `TileID.Sets.BasicChest` 21/467 outright (`Projectile.cs:78642`), and the
   `CanDestroyChest` anchors ride `World::stocked_chests` (the snapshot
@@ -7180,10 +7260,10 @@ M1.4-TO-4 (herbs/pots/alch/sunflower/piles, 2026-11-05) extends the umbrella in
 four layers. The registry slice grows by 27/28/78/82-84/185-187 (`tileobject.rs`,
 every def citing its `TileObjectData.cs` builder chain; `TILE_ALCH = {82,83,84}` =
 `Main.cs:7806-7808`; the planter box 380 stays out of the registry, as in C#);
-placement ports `PlaceAlch` (`WorldGen.cs:45380-45479` вЂ” the per-style soil sets,
+placement ports `PlaceAlch` (`WorldGen.cs:45818-45917` вЂ” the per-style soil sets,
 the liquid rules, `type=82, frameX=18*style, frameY=0`) as the seed branch of
 `place_item_tile`, with the planter box at `:60226-60230` (`frameY=18*style`).
-The KillTile cascade gains the per-type arms вЂ” `check_alch` (`:45972-46092`),
+The KillTile cascade gains the per-type arms вЂ” `check_alch` (`:46425-46545`),
 `check_sunflower` (`:53729-53792`), `check_pot` (`:56797-57016`), `check_pile` +
 its 2x1 variant (`:46875-46971`), `check_3x2` for 186/187 (the Boulder refusal
 `:38979-38994`, the 187в†’186 conversion `:49379-49393`) and `check_on_table_1x1`
@@ -7197,7 +7277,7 @@ Deviations and seams:
   neither stream is vanilla's вЂ” the event's `genRand` is a `FastRandom` seeded by
   ONE `item_rng` throw per event (a broken pot, a killed herb), and every
   `Main.rand` roll spends `item_rng` directly; the roll order is C# 1:1. This is
-  the `CloseDoor` pinned-0 precedent (above) generalised: no free-running runtime
+  the per-event seeded-stream precedent (above) generalised: no free-running runtime
   stream exists, so a repeated seed reproduces the drops byte-for-byte.
 - The special-world flags have no port state: `DropCtx` hardcodes
   `expert_mode: false` / `dont_starve: false` (`drop_ctx`; the tests flip them),
@@ -13090,8 +13170,8 @@ Deviations:
   12-byte `Tile` has no header space (E1). The **persistence is 1:1**: the
   `.wld` tile section writes them exactly where the C# does вЂ” `b2` 0x02/0x04/
   0x08 for `wire()`/`wire2()`/`wire3()` and `b3` 0x20 for `wire4()`
-  (`WorldFile.cs:1508-1532`) вЂ” and the reader restores them
-  (`LoadWorldTiles:2614-2632`/`:2651-2654`, copied into every row of an RLE
+  (`WorldFile.cs:1533-1564`) вЂ” and the reader restores them
+  (`LoadWorldTiles:2643-2656`/`:2682`, copied into every row of an RLE
   run by `CopyFrom`), so the `.wld` tile section is byte-identical to the
   C#'s (S1-J-1); the `.trwld` keeps its own v7 wire section. Only the
   in-memory layout differs.
@@ -15130,6 +15210,13 @@ jungle shrines, the temple, the pyramids and the biome chests are the
 follow-up tasks; the hallow is the hardmode strip (M5-HARDFORCE); the
 tiny worlds collapse the evil band and guard every range.
 
+- The mud-wall hole re-roll keeps a 200 000-try valve (a01-s24-3,
+  `biomes.rs::generate_holes_in_mud_walls`): vanilla's
+  `while (Main.tile[num, num2].wall != 64 && ... != 15)` is unbounded
+  (`JunglePass.cs:221-225`) and always finds a wall in a vanilla-size
+  world. The port's sub-vanilla test worlds can strip the mud-wall band
+  bare with `MudWallRunner`, so the bound turns a hang into a skipped
+  hole. A vanilla-size world never reaches it.
 ## World-effect draw range (FIX-FX-under-ui)
 
 The weather particles (rain drops/snow/splashes/sparkles, leaf gores, the
@@ -15579,7 +15666,14 @@ empty results on the small worlds).
 Deviations: the hallowed/crimson vine arms wait for the hallow
 (M5-HARDFORCE); the C# `oceanCave`'s exact winding shape and the
 `GrowUndergroundTree` canvas are approximated; the mushroom trees are the
-tile-71 stands (the full tree generator = the follow-up).
+tile-71 stands (the full tree generator = the follow-up). The underground
+jungle-tree density gap (a01-s58-1): on the `seed = 77` 4200-wide witness
+world the pass measures 156 tile-5 cells (~15 trees vs vanilla's higher
+count), so the test keeps a `> 100` floor instead of an exact pin until the
+value is re-measured on the gate. The shortfall is the approximated
+`GrowUndergroundTree` canvas, NOT the pass order — `cave fields`
+(`pipeline.rs:1689`) runs before `mud caves to grass` (`:1761`), exactly as
+`Tunnels` (`WorldGen.cs:11754`) precedes `MudCavesToJungleGrass` (`:12510`).
 
 ## Crafting groups, environment, chests (M3-CRAFT-2)
 
@@ -18721,9 +18815,11 @@ Deviations and accepted changes:
   over the beach width and blends out over 30 columns. The compact tВІВ·30
   edge ramp retires (the seafloor profile is `TuneOceanDepth`'s curve).
 - **`tileSolid[192] = true` deferred.** `RemoveSurfaceWaterAboveSand`'s tail
-  mutation (`WorldGen.cs:16240`, `TileID.LeafBlock`) has no port
-  counterpart вЂ” the tile sets are generated statics (`tiledata/`); the owner
-  is `tools/GenTileData`.
+  mutation (`WorldGen.cs:16335`, `TileID.LeafBlock`; flipped back at `:16708`,
+  table `false` from `:15800`) has no port counterpart: the tile sets are
+  generated statics (`tiledata/`), so a runtime override needs a
+  generation-scoped `leaf_solid` bit on `World` consulted by the worldgen
+  `SolidTile`/`SolidOrSlopedTile` helpers (the tile-set owner).
 - **`drng` в†’ `pass_rng`.** The ocean caves moved from the shared `drng` to
   their own stream (the M5-BIOME phase-3/6 accepted-shift class); the later
   `drng` consumers shift accordingly.
@@ -19004,7 +19100,9 @@ The entity messages and the smoothing are 1:1 ports; the deviations:
   each peer's animation frames and on-ground state from its local simulation
   of that player (`Main.player[i].Update` runs on every peer); the port
   simulates remote players nowhere, so the wire body appends
-  `on_ground`, `leg_frame`, `body_frame`, `hp`, `max_hp` after the C# fields
+  `on_ground`, `leg_frame`, `body_frame`, `hp`, `max_hp`, `team`, `dead` after
+  the C# fields — 22 port-only bytes, so msg 13 is NOT 1:1: a reference peer
+  reads only the vanilla body and the tail is never consumed
   (two-client compatibility only). The control BitsBytes ride as flags with
   no port-side replay: each peer's input is local.
   no port-side replay: each peer's input is local. **W4-d96 batch 6**: the
@@ -19125,7 +19223,7 @@ per-item halves вЂ” see "The item tooltip rows (S1-E-20)" below):
   (`minionKB`, `kbGlove`, `kbBuff`, `shroomiteStealth`, `stealth`, `spaceGun`)
   are constants-off until the accessory layer grants them.
 - ~~**`ToolTipDamageMultiplier` is not ported**~~ вЂ” **CLOSED (S1-E-20)**: the
-  nine doubled ids ride a small table (`ItemID.cs:492`).
+  the ten doubled ids (801 included) ride a small table (`ItemID.cs:250`).
 - `notAmmo` is still not ported (no field), so the damage row's gate is the
   plain `damage > 0` (the coin-type exception and the ammo gate ride along
   when the field lands). **CLOSED (W4-f28)**: the field landed in GenItemData;
@@ -22214,6 +22312,14 @@ Deviations and notes:
   `max(id) + 1`; a duplicated cell keeps the `place`/`place_unchecked` insert
   semantics (the last record is the one the position book reaches) and a repeated
   id in a hand-written file keeps the first record and drops the rest.
+- **`.trwld` TE records refuse unknown kind bytes where the C# NREs.** The C#
+  `TileEntity.Read` calls `manager.GenerateInstance(id)` (`TileEntity.cs:181-182`),
+  gets `null` for an id past `_nextEntityID` (`TileEntitiesManager.cs:65-72`) and
+  dereferences it on the next line (`TileEntity.cs:183`) вЂ” a `NullReferenceException`.
+  The port's `TeKind::from_id` returns `None` and `TileEntities::read_all`/`TileEntity::read`
+  bail on the corrupt/truncated record instead (the same refusal as the truncation
+  arms), so a hand-written or damaged `.trwld` cannot crash the world load. Witness:
+  `tile_entities::tests::a_record_with_an_unknown_kind_byte_is_refused`.
 - **The runtime-only fields stay out**: the WoF/Golem/boss write-through anchors
   (`wof_*`, `golem_*`, `skeletron_*`, `brain_*`, `prime_*` вЂ” live boss-encounter
   state the C# rebuilds on spawn), `travel_shop`, and the App-side weather block
@@ -25655,9 +25761,13 @@ port's flat six-row list:
    per-level `GameUI.*` key; the port renders `GameUI.WaveQuality` plus the
    level ordinal instead of inventing key names.
 4. **Keybinds / Save & Exit.** The C# calls `IngameFancyUI.OpenKeybinds()` and
-   `WorldGen.SaveAndQuit()` inline (`:252-256`, `:300-310`); the port records
-   the action on `IngameOptions::pending` and closes, because the keybinding
-   screen is M7-UI-5 and the quit path belongs to the front-end flow.
+   `WorldGen.SaveAndQuit()` inline (`:252-256`, `:300-310`). Save & Exit closes
+   and quits like the source. **Keybinds is a deliberate deviation:** the port
+   has no retained `UIState` stack, so instead of `Close()` then opening the
+   fancy keybinds screen it hosts `UIManageControls` inside the still-open
+   options window (`controls_open`, `ui::manage_controls`); the standalone
+   in-game keybinding page (`Menu::in_game_keybinds`) covers the other path.
+   `the_keybinds_row_opens_the_manage_controls_panel` pins the host choice.
 5. **Text metrics.** The vanilla measures with the retail font
    (`DrawBorderStringBig`); the port centres with `text::hud_text_width` and
    the font's `line_spacing`, which is the same box within a pixel.
@@ -30453,6 +30563,9 @@ chunk plus `ChumFloatingChunk_GetWaterLine` (`:552-671`, `:262-290`), the
 `SpecialAI == 2` smoke row (`:767-843`), the 411-430 pages (`:844-912`),
 `Gore_UpdateLeaf` (`:1085-1209`) and `Gore_UpdateSail` (`:1211-1271`).
 
+LOCAL-ONLY FOLD (a18-gs1-2): `Gore.Update` scans all 255 `Main.player` entries for both the `SpecialAI == 2` box (`Gore.cs:805-817`, `break` on the first hit) and the 411-430 pages box (`:865-875`, no `break`), but the App seam `AppGoreCollision::player` (`crates/tr-app/src/gore_seam.rs:53-66`) carries only the LOCAL player's box, so a remote player neither kills a gore nor feeds its `velocity.Length()` into the dust-burst scale (`num19`). That is the repo-wide single-player design (`Main.netMode == 0`), recorded here so the two scans' contract stays truthful.
+um19). That is the repo-wide single-player design (Main.netMode == 0), recorded here so the two scans' contract stays truthful.
+
 Documented drops, each at its site: the texture-gated arms are the port's
 `TextureAssets.Gore[...].IsLoaded == false` path throughout (`Gore::width`/
 `height`/`aabb_rectangle` return the C#'s own 1/1 fallbacks, and the size
@@ -33741,8 +33854,13 @@ not cargo. Five items, one commit each on top of Phase B (`bd5a5a24a`):
   the `.wld` force-today deference discharged. The closeout adds ZERO persist bytes.
 
 **Documented deviations (closeout):** the SlimeSky activation is an edge-detect at the
-ambience phase, not the five SkyManager call sites (the load path is covered by the
-same edge); the private RNG stream is world-seed-pinned (the c39 event_skies convention).
+ambience phase, not the five SkyManager call sites; the load path is a KNOWN deviation
+(a17-slm-01-7): vanilla's `StartSlimeRain` tail (`WorldFile.cs:783-786`) runs
+`GenerateSlimes` inside the load sequence, reading the pre-load `Main.screenPosition`,
+whereas the port generates on the first ambience update with the LIVE camera
+(`SlimeSky::activate_from_load` exists but is unwired — `App::swap_world` rebuilds the
+whole App, so the pre-load view is not carried). The private RNG stream is
+world-seed-pinned (the c39 event_skies convention).
 The `SpawnOnPlayer` port duplicates `GetSpawnArea`'s arithmetic inline (the full
 `SpawnContext` needs ~24 fields the scan never reads) and inlines the
 `CheckNotSpawningOnScreen` rect test with the RAW safe ranges (the ambient helper's
@@ -37977,11 +38095,19 @@ during ANY movement. Diagnosis (the whole C# draw path vs the port):
 - **Sampler parity — already correct.** The C# world batch runs under
   `Camera.Sampler` = `Main.DefaultSamplerState` (`Camera.cs:44`), which is
   `SamplerState.PointClamp` whenever the frame renders through the capture
-  targets (`Main.cs:2774-2784`, `!drawToScreen`); `LegacyPlayerRenderer.
+  targets (`Main.cs:2984-2994`, `!drawToScreen`); `LegacyPlayerRenderer.
   DrawPlayerFull` begins with it (`LegacyPlayerRenderer.cs:264-269`). The
   port's atlas sampler is nearest/clamp on both axes — now extracted as
   `tr_render::sprite::atlas_sampler_descriptor()` and test-pinned
-  (`atlas_sampler_is_point_clamp`). Not the culprit.
+  (`atlas_sampler_is_point_clamp`). Not the culprit. Deliberate simplification
+  (a16-rr10-1): the two C# sampler exceptions are NOT ported — the
+  `drawToScreen` `LinearClamp` branch (`Main.cs:2988-2992`) and
+  `LegacyPlayerRenderer.MountedSamplerState` = `AnisotropicClamp` for a
+  mounted player with `fullRotation != 0` (`LegacyPlayerRenderer.cs:22-32,
+  265-268`). The port bakes ONE nearest sampler into every atlas bind group;
+  selecting a filter per presentation mode or per player range needs a second
+  sampler + bind-group family and a per-range split of the player instances.
+  A rotating mount therefore samples nearest.
 - **Camera parity — already correct.** `DoDraw_UpdateCameraPosition` snaps to
   `PlayerFocusedScreenPosition` and `(int)`-truncates `Main.screenPosition`
   (`Main.cs:62633-62647`); the port's `update_camera_at_draw` does the same
@@ -38043,7 +38169,7 @@ five `FillUIList` children (disclaimer, preview, publicity radio, tag grid),
 the description strip, the separator, Back/Publish and the `UIList`
 scrollbar are drawn from the source formulas (with the bar attached the
 `_uiListRect`/`ListBackground` narrow 25 px while the HAlign-0.5 `UIList`
-stays at x=505), and `Publish` / a publish-row click opens the form over the
+stays at x=517), and `Publish` / a publish-row click opens the form over the
 parked select screen with the data machine live.
 The 15 world / 9 pack tag tables are the Steam module's own lists
 (`SupportedWorkshopTags.cs:9-32`).
@@ -38072,8 +38198,9 @@ source's `Workshop != null` check (`GoToPublishConfirmation` still returns to
   leaves the selection but still imports the publicity), the
   publish-settings assembly (`:668-678`), `PrettifyPath`'s 30-char
   truncation (`:693-713`), the >512 px preview rejection (`:732-742`), the
-  description strip incl. the source's `SteamDisclaimerDescrpition` typo
-  (`:512`), the back/publish routing (back → 0/888 by `_previousUIState`;
+  description strip (the source's `:515` disclaimer branch is unreachable:
+  the hover target's `Description` is null (`:216`), so the strip keeps the
+  default key), the back/publish routing (back → 0/888 by `_previousUIState`;
   publish → 888 UNCONDITIONALLY, the Steam call gated on Workshop +
   dataObject), the scrollbar attach/detach (`:284-300`).
 - **`PrettifyPath` counts chars, not UTF-16 units** — C#'s `Length`/
@@ -38096,14 +38223,14 @@ full-height handle like the source.
 `crates/tr-app/src/ui/manage_controls.rs` + `crates/tr-app/src/input_profiles.rs`
 port `UIManageControls` (`UIManageControls.cs:20-1061`) and the
 `PlayerInputProfile`/`PlayerInput` data it edits (`PlayerInputProfile.cs:9-354`,
-`KeyConfiguration.cs:22-29`, `PlayerInput.cs:713-755`, `:2046-2500`,
-`:2558-2566`). Code-only lane (research/18c): witnesses written, not run.
+`KeyConfiguration.cs:22-29`, `PlayerInput.cs:717-724`, `:2081-2535`,
+`:230-238`). Code-only lane (research/18c): witnesses written, not run.
 Deliberate deviations:
 
-- **The `input.json` persistence is not ported.** `PlayerInput.Save/Load`
-  (`PlayerInput.cs:765-812`) is a second config file beside `config.json`;
+- **The `input profiles.json` persistence is not wired.** `PlayerInput.Save/Load`
+  (`PlayerInput.cs:769-818`) is a second config file beside `config.json`;
   the registry lives in memory exactly as a fresh vanilla boot seeds it
-  (`Initialize` `:722-755` — five profiles, four originals, "Custom"
+  (`Initialize` `:726-759` — five profiles, four originals, "Custom"
   selected and Redigit-seeded).
 - **The `TriggersSet` runtime consumption stays with the input pass.**
   `KeyConfiguration.cs:31-56`'s `Processkey`/`CopyKeyState` feed the live
@@ -38772,9 +38899,12 @@ the null-Tile arm is the caller's `world.tile()` `None`; the out-of-range-type
 throw (:5203-5206) degrades to `None` like `def_for_tile`; the override bodies
 index the sub-tile pair slice positionally (the three override kinds' lists
 are dense from 0 — `addSubTile(0)` :4973/:4984, `addSubTile(0/1/2)`
-:4999/:5005/:5011). No consumer is re-wired: `object_tiles_at` and the kill
-cascade keep their base-def frame math (their C# counterparts are the
-`WorldGen.Check*` loops, not this overload); the framing/liquid-death
+:4999/:5005/:5011). At d112 time `object_tiles_at` and the kill cascade kept
+their base-def frame math (their C# counterparts are the `WorldGen.Check*`
+loops, not this overload); B2-7 has since re-wired `object_tiles_at` to size
+(and stride) from the `GetTileData(Tile)`-resolved def — pile 185 style 0 is
+2x1, table 14 style 25 is 3x1, while the base defs are 1x1 / 3x2 (kind 171
+keeps its literal-frame exception). The framing/liquid-death
 consumers wire in with their own tasks. Witnesses WRITTEN NOT RUN (task
 constraint): `tests/tileobject_resolve_witness_d112.rs` (10 tests — the three
 override thresholds incl. boundaries, chair multiplier + sub-tile-own
@@ -38811,9 +38941,12 @@ the registry-completeness re-scope left unclaimed (d112 claims the
   `try_get_tile_bounds` + `TileBounds`) and the tile-based
   `CheckWaterDeath`/`CheckLavaDeath` (:5083-5119 → `check_water_death`/
   `check_lava_death`, resolved-def flags vs the `Main.tile*Death` globals).
-  The `Liquid.cs:1190` settlement-kill wiring stays the liquid task's seam;
-  `object_tiles_at` keeps its wooden-slice `frame/18 % width` derivation
-  (the `WorldGen.Check*` per-type loops it cites — a different C# body).
+  The `Liquid.cs:1190` settlement-kill wiring stays the liquid task's seam.
+  `object_tiles_at` has since been re-wired by B2-7: it takes its width/height
+  (and the coordinate strides) from the `GetTileData(Tile)`-resolved def
+  (pile 185 style 0 → 2x1, table 14 style 25 → 3x1) instead of the base def's
+  `frame/18 % width` wooden-slice math; kind 171 keeps its literal-frame
+  exception (`PlaceXmasTree_Direct`).
 * **Derived quirk (1:1, not a deviation)**: with `StyleMultiplier = 1` the
   remainder is always 0, so multiplier-1 alternates with `Style > 0`
   (sunflower 20's 3..30 bands, lightbulb 149's 6/12/18) are unreachable from
@@ -38938,9 +39071,12 @@ generated table never combines):
   `try_get_tile_bounds` + `TileBounds`) and the tile-based
   `CheckWaterDeath`/`CheckLavaDeath` (:5083-5119 → `check_water_death`/
   `check_lava_death`, resolved-def flags vs the `Main.tile*Death` globals).
-  The `Liquid.cs:1190` settlement-kill wiring stays the liquid task's seam;
-  `object_tiles_at` keeps its wooden-slice `frame/18 % width` derivation
-  (the `WorldGen.Check*` per-type loops it cites — a different C# body).
+  The `Liquid.cs:1190` settlement-kill wiring stays the liquid task's seam.
+  `object_tiles_at` has since been re-wired by B2-7: it takes its width/height
+  (and the coordinate strides) from the `GetTileData(Tile)`-resolved def
+  (pile 185 style 0 → 2x1, table 14 style 25 → 3x1) instead of the base def's
+  `frame/18 % width` wooden-slice math; kind 171 keeps its literal-frame
+  exception (`PlaceXmasTree_Direct`).
 * **Derived quirk (1:1, not a deviation)**: with `StyleMultiplier = 1` the
   remainder is always 0, so multiplier-1 alternates with `Style > 0`
   (sunflower 20's 3..30 bands, lightbulb 149's 6/12/18) are unreachable from
@@ -43381,8 +43517,9 @@ tests written, NOT run). Closes the two deferrals above:
   (bare stream). The wire carries no `fail` byte (the port's `17` message
   deviation), so the caller's sub-100 flag cannot replicate - the progression
   refusal re-evaluates on the receiver exactly as the C# does.
-- **Still deferred**: the fail arm's 3-dust burst + `SquareWallFrame` re-tick
-  (the dust-layer skip), the explosion path's wall-item drops (the walk
+- **Still deferred**: the fail arm's 3-dust burst (the dust-layer skip; the
+  `SquareWallFrame` re-tick itself is ported and pinned at `wall.rs:789`), the
+  explosion path's wall-item drops (the walk
   discards them - the standing i28 note), the load-rig toggles (log-only).
 
 Witnesses (written, NOT run):
@@ -62442,14 +62579,17 @@ seams: `apply_step`, `GenerationRunner.advance`'s skip loop and
 - The `GetRoomPositionInsideBorder` orientation out-param → a
   `(Vec2D, SnakeOrientation)` return.
 ### Deliberate deviations (recorded)
-1. **Per-pass RNG isolation** — the C# draws the location rolls, colour
-   rolls, radius walks and edge frays on the shared `WorldGen.genRand`; the
-   port draws them all on `pass_rng("Dual Dungeons Dither Snake")` (the
-   house per-pass convention since M5-GEN-1). The relative draw order is
-   kept: locations (dungeon 0 then 1, Reset `:11443-11460`), colours
-   (dungeon 0 then 1, Dunes slot `:11519-11524`), then per-snake
-   calculate+paint (`DitherSnakePass.cs:26-30`). `NextFloat`'s port stand-in
-   is `next_f64` (the recorded fraction convention, `rng.rs`).
+1. **Per-pass RNG is vanilla, NOT a deviation** (a02-DSN2-3) — the C#
+   reseeds `Main.rand = new UnifiedRandom(_seed)` before EVERY pass
+   (`WorldBuilding/WorldGenerator.cs:497-499`) and `WorldGen.genRand` is a
+   thin alias of `Main.rand` (`WorldGen.cs:4349`), so each pass starts its
+   own identical `UnifiedRandom(_seed)` sequence. `pass_rng()` reproduces
+   exactly that (`pipeline.rs:200-208`); the earlier wording ("shared
+   `WorldGen.genRand`") was wrong. The draw order inside the pass is kept:
+   locations (dungeon 0 then 1, Reset `:11443-11460`), colours (dungeon 0
+   then 1, Dunes slot `:11519-11524`), then per-snake calculate+paint
+   (`DitherSnakePass.cs:26-30`). `NextFloat`'s port stand-in is `next_f64`
+   (the recorded fraction convention, `rng.rs`).
 2. **Fixed dungeon side** — the port's dungeon 0 side is Right (M5-BIOME
    Decision #10, no `Next(2)` side draw); the dual block flips dungeon 1 to
    Left (`WorldGen.cs:11454`). The beach anchors' extra-width arms already
@@ -72335,8 +72475,9 @@ The two seams the first commit left open are now landed (60970eee feed,
   (`SmartInteractSystem.cs:15-17`) — **NOW PORTED** (the provider-chain
   follow-up, see below). `UILinkPointNavigator`/gamepad
   hints are false (no gamepad UI), so `DemandOnlyZeroDistanceTargets` is
-  false and the strict zero-distance arm never runs. `Main.hideUI` has no
-  port state — the outline gate reads false.
+  false and the strict zero-distance arm never runs. `Main.hideUI` is
+  `App::hide_ui` (the F11 toggle); `InSmartCursorHighlightArea` refuses while
+  it is set and the outline/pylon passes pass it through.
 * **Seam 2 — the HighlightMask atlas pack + draw call.** `assets.rs` packs
   one `Misc/TileOutlines/Tiles_{kind}` sheet per `HasOutlines` id
   (`AssetInitializer.cs:356-362`, 95 sheets; the content dir's two extra
@@ -72347,12 +72488,17 @@ The two seams the first commit left open are now landed (60970eee feed,
   pushes the `:1404-1408` quad (the plain `tileTop` anchor — NO half-brick
   shift, NO `draw_dx/dy` nudge; the C# tail builds its own vector) into the
   always-rebuilt world-effect range right after the cached tile pass
-  (`frame/draw.rs`, the crack/pylon convention). **Contested-seam note:**
-  the C# tail draws per-tile at the END of `DrawSingleTile`; the port defers
-  to the post-pass overlay because the highlight lists change every tick
-  and cannot ride the G6-cached range — the same documented z-order
-  approximation the pylon pass keeps (nothing but entities draws between).
-  The `WorldFrameKey` is untouched.
+  (`frame/draw.rs`, the crack/pylon convention). **Z-ORDER DEVIATION
+  (explicit, accepted for the fused pass):** the C# tail draws per-tile at the
+  END of `DrawSingleTile` while the batch layer is still `Layer_BehindTiles`
+  (`TileDrawing.cs:1404-1427` under `:895`), i.e. UNDER every later entity
+  draw. The port's quad lands in the post-pass overlay, so it draws ABOVE the
+  NPC/player sprites. A faithful fix needs the cached world pass split into a
+  tile buffer and an entity buffer (an outline sub-range between them), which
+  `render/tiles.rs` + `frame/draw.rs` do not have; the per-tick highlight
+  lists also forbid folding the quad into the G6-cached range. Recorded here
+  as the accepted deviation instead of a silent module comment; the
+  `WorldFrameKey` is untouched.
 * **RNG: ZERO draws** — `GetTileOutlineInfo`, `InSmartCursorHighlightArea`,
   `GetSelectionGlowColor` and the whole `SmartInteractLookup` scan are pure
   reads/integer maths; neither seam touches a stream.
@@ -80827,9 +80973,9 @@ the Boxing Glove (271), the Chain Knife (273) and the Chain Guillotine
   extra 0; all alpha 255, aiStyle 13, stock tileCollide/timeLeft.
 RNG: the AI body draws ZERO `Main.rand` (the chain_step signature
 takes no rng вЂ” the structural witness). The two debuff rolls are
-HIT-time draws on the pass's `UpdateProjectiles` stream, mirrored
-against a same-seeded `UnifiedRandom` (peek equality) in
-`w4_d2_the_chain_debuff_rolls_mirror_the_unified_stream`.
+HIT-time draws on the pass's `UpdateProjectiles` stream, verified through
+the real `special_arrows::status_npc` path (draw list + buff id/time) in
+`w4_d2_the_chain_debuffs_ride_status_npc`.
 Deliberate skips: the dust visuals, `netUpdate` (the field rides), the
 wet/shimmer movement half (the generic Update wet block is unported
 for these kinds вЂ” the Shimmer kill `:22467-22470` is unreachable
@@ -93360,12 +93506,17 @@ alpha 150 scale 1.2, 503 vel/=2; 3/2 gore rows Next(16,18), 503 fixed 16
 no draw), 12 (the sparkle ring: 7× dust-58 + num+=0.125 ring 8 dust-278
 CornflowerBlue (tenth-anniversary seed → HotPink A/=2) + num+=0.25 ring
 4 Gold; the screen-gated 7-gore loop folds on-screen for the local pool
-— recorded; the damage<100 extra burst 10 dust-57 + 3 gores). The
-`DeathSnapshot` gains `damage` (the 12 gate). The 955 (the 12 shape
+— recorded; the damage<100 extra burst 10 dust-57 + 3 gores is NOT
+ported — the gate is unreachable (`Projectile.cs:54042` is the only live
+12 spawn and passes damage 1000, no item sets `shoot = 12`) and
+`Projectile.cs:47814 DrawWallOfStars`, the other caller, has no caller in
+the tree; `DeathSnapshot.damage` is a witness-only carry for it). The
+955 (the 12 shape
 without the extra burst) + 246/249 (the owner-gated 249 spawn burst) stay
 deferred. Witnesses: the 1023/312 counts + determinism, the 936 40-count,
-the 1078 dry 58/wet 6 + determinism, the 80 gate, the 9/503/12 counts +
-the 12 damage gate — WRITTEN NOT RUN.
+the 1078 dry 58/wet 6 + determinism, the 80 gate, the 9/503/12 counts
+(the 12 damage gate is unported — its witness pins the OMISSION);
+`cargo test` NOT RUN on the wave gate (centralised).
 ### Batch 27 (8 kinds, the reclaimed special-bullet/arrow + molotov dust)
 283 (the VenomBullet: THREE 10-dust-171 loops alpha 100 scale Next(1,10)×
 0.1 noGravity fadeIn 1.5 — loop 1 vel×0.75, loop 2 += oldVel×0.5×
@@ -95153,3 +95304,63 @@ in the frame driver and the audit itself calls it arguably intentional.
 - **F7-6:** `wet_velocity` is a no-op for `tileCollide = false` (its own
   documented refine), so the rope-coil arm captures the pre-AI velocity
   locally and integrates it on wet ticks, matching `:16765`/`:20439-20446`.
+
+## Drain pass `wave-low-safe-06` deviations (2026-12-14)
+
+Formalised here because the audit rows require the divergence recorded, not
+silently carried:
+
+- **`NPC.frameCounter` is `f32`, not `double`** (a05-S05-055-9). C# declares
+  `public double frameCounter` (`NPC.cs:6499`) and accumulates in double
+  (`:74071`, `:70676`). The port's `Npc::frame_counter` (`npc.rs`) and the
+  frame machines' `FrameState::counter` (`npc_findframe_extra10/11.rs`) are
+  `f32`: the counter is shared by ~60 AI arms (1183 references in `npc.rs`)
+  and every arm compares it against the 6/8/12/18/24 frame bands, so the
+  widen is a cross-arm numeric change with a frame-band re-verification, not
+  a drive-by fix. At the observed band edges (< 500 ticks) the f32 sum
+  `|vx| + |vy|` and the `Length() * 0.1 + 1` step agree with the double
+  arithmetic for the values the bands test.
+- **`LightParams::time_for_visuals` is `f32`** (a17-tls-03-3). C#
+  `Main.timeForVisualEffects` is `double` (`Main.cs:1280`), and
+  `TileLightScanner.cs:2970` computes `timeForVisualEffects * 0.08` in
+  double. The port stores the 216000-wrapped tick as `f32` (`params.rs`),
+  which has ~0.02-tick resolution at the wrap. Widening it is a lighting-API
+  sweep: the same field also feeds `shimmer_base_color` (an `f32` API,
+  six call sites in `tile_light/scanner.rs`), the cached `LightKey`
+  (`u32` bits), and the render consumers in `render/tiles.rs` /
+  `npc_lights_b.rs` / `multi_tile_vines.rs`.
+- **Deep-water shimmer sample stream** (a17-tlm-01-4): see "Deviation
+  (deep-water RNG)" above - the per-cell draw comes from a per-tile
+  `UnifiedRandom` derived from the tile's `FastRandom` seed, not from the
+  vanilla `Main.rand` global the parallel scan reads unsynchronised.
+- **Character-load prefix effectiveness re-roll** (a15-plr03-3). C#
+  `Item.Prefix(int)` (`Item.cs:498-613`) rejects a legal prefix that has no
+  effect on the item (`TryGetPrefixStatMultipliersForItem` false,
+  `:1058-1073`) and re-draws through `RollAPrefix` from `Main.rand`
+  (`:546`/`:558-562`). `player_file.rs::checked_prefix` keeps only the
+  `CanHavePrefixes` gate and leaves the byte as loaded: the load path owns no
+  item-prefix RNG seam, so a stored no-op prefix survives where the C# would
+  replace it. The out-of-table case is a MATCH (the prefix switch has no
+  `default`; `:1041`/`:1074` return identity multipliers), so ids outside the
+  table ride verbatim as the port does.
+
+## Final drain batch 10 — recorded deviations
+
+- **FindFrame frameCounter precision** (a05-S05-055-9). C# declares
+  `public double frameCounter` (`NPC.cs:6499`) and accumulates in double
+  (`:74071`, `:70676`); the port's `Npc::frame_counter`,
+  `npc_findframe_extra10::FrameState::counter` and
+  `npc_findframe_extra11::FrameState::counter` are `f32`. The counter only
+  drives row boundaries at 6/8/12/18/24, where an f32's ~7-digit mantissa is
+  exact for every reachable value (the per-tick add is <= ~1.5 and the counter
+  resets at the row wrap), so the frame picked is identical. Widening the
+  field would ripple through ~200 `+=`/compare sites in `npc.rs`; the
+  divergence is precision-only and recorded here instead.
+- **Water-collision dust bodies** (a19-asound-water-12). The C#
+  `Collision_WaterCollision` arms spawn `Dust.NewDust` (and the shimmer arms
+  draw `Main.rand.Next(6)` per particle) BEFORE the `PlaySound`
+  (`NPC.cs:94380-94550`); the port's `ambient_sound::water_collision_sounds`
+  plays the cue without those bodies, so the shared `UpdateNPCs` stream skips
+  those draws on a water-touch tick. Among the sound draws the relative order
+  is preserved (research/94 §4); replaying the bodies needs the dust lane in
+  the sound seam.

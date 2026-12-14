@@ -12,8 +12,9 @@ use tr_core::save::{self, BannerKill, ChestItem, ChestRecord};
 use tr_core::wld::sections::SectionData;
 
 /// `Main.WorldRollingBackupsCountToKeep`'s shipped default — the vanilla
-/// settings file's `WorldRollbacksToKeep` (2); the settings row lands with
-/// the settings work (S1-J-4).
+/// settings file's `WorldRollbacksToKeep` (`Main.cs:1206`); the live value
+/// rides `Settings::world_rollbacks_to_keep` and is passed into
+/// [`finish_world_write`] by `App::save_world`.
 const WORLD_ROLLING_BACKUPS_TO_KEEP: usize = 2;
 
 /// `WorldFile.ValidateWorld`'s port analogue (`WorldFile.cs:941-948`): the
@@ -36,11 +37,12 @@ fn validate_world_bytes(path: &std::path::Path, is_valid: impl Fn(&[u8]) -> bool
 /// Returns whether the written bytes validated.
 fn finish_world_write(
     path: &std::path::Path,
+    keep: usize,
     old_world: Option<&[u8]>,
     is_valid: impl Fn(&[u8]) -> bool,
 ) -> bool {
     if validate_world_bytes(path, is_valid) {
-        rolling_backups(path, WORLD_ROLLING_BACKUPS_TO_KEEP, old_world);
+        rolling_backups(path, keep, old_world);
         log::info!("saved {}", path.display());
         true
     } else {
@@ -62,11 +64,17 @@ fn finish_world_write(
 /// `backupWorldWritePath + (num3 + 1)`, `:992` — the `.bak1` name never
 /// occurs in the vanilla rotation).
 fn backup_path(path: &std::path::Path, i: usize) -> std::path::PathBuf {
-    if i <= 1 {
-        std::path::PathBuf::from(format!("{}.bak", path.display()))
-    } else {
-        std::path::PathBuf::from(format!("{}.bak{}", path.display(), i))
+    // a13-save-01-2 — build the suffix on the raw `OsStr` (the
+    // `player_file::backup_path` shape): `Path::display()` is lossy for
+    // non-UTF-8 bytes / unpaired UTF-16 surrogates, which would re-encode to
+    // U+FFFD. The C# concatenates onto the string `Main.worldPathName`
+    // (`WorldFile.cs:966/996/1009-1014`), lossless.
+    let mut s = path.as_os_str().to_os_string();
+    s.push(".bak");
+    if i > 1 {
+        s.push(i.to_string());
     }
+    std::path::PathBuf::from(s)
 }
 
 /// The v18 identity block's `LastPlayed` byte offset inside a written
@@ -115,11 +123,19 @@ fn header_last_played_offset(name_len: usize) -> usize {
 
 /// The v23 world-tail length for `world` (`save.rs::write_flags_v23`): the
 /// consolidated fixed fields, the two dynamic lists, the manifest string and
-/// the u32 total-length footer (fixed 155 bytes when the lists/manifest are
+/// the u32 total-length footer (fixed 153 bytes when the lists/manifest are
 /// empty).
+///
+/// The fixed part is 153 on the v25 stream the writer emits now:
+/// `WorldFile.cs:1344` writes `writer.Write((short)Main.numClouds)` (read
+/// back as `reader.ReadInt16()` at `:2171`), so the `numClouds` slot is two
+/// bytes, not the four the v24 files kept
+/// (`save.rs::V23_MIN_LEN` — "the v25 field widths (the `numClouds` `short`,
+/// 153 B) make the floor 153"). The old 155 made the locator land two bytes
+/// before the v18 `LastPlayed`.
 #[cfg(test)]
 fn v23_section_bytes(world: &tr_core::World) -> usize {
-    155 + world.party_celebrants.len() * 4
+    153 + world.party_celebrants.len() * 4
         + world.extra_spawn_points.len() * 4
         + world.manifest_json.len()
 }
@@ -151,6 +167,26 @@ fn creative_power_bytes(powers: &crate::creative::CreativePowers) -> usize {
             WldCreativeValue::F32(_) => 7,
         })
         .sum::<usize>()
+}
+
+/// `FileUtilities.Move` (`FileUtilities.cs:75-94`) — the rolling-backup
+/// shift's move primitive: delete the destination, `File.Move`, and on an
+/// `IOException` fall back to `Copy` + `Delete` (a cross-volume or locked
+/// destination). The C# `DoRollingBackups` shifts each `.bakN` slot through
+/// this helper (`WorldFile.cs:1017`); the port's bare `std::fs::rename`
+/// discarded every error, silently losing the backup chain (a13-save-01-1).
+fn move_file(from: &std::path::Path, to: &std::path::Path) -> std::io::Result<()> {
+    if to.exists() {
+        std::fs::remove_file(to)?;
+    }
+    match std::fs::rename(from, to) {
+        Ok(()) => Ok(()),
+        Err(_) => {
+            std::fs::copy(from, to)?;
+            std::fs::remove_file(from)?;
+            Ok(())
+        }
+    }
 }
 
 /// `WorldFile.DoRollingBackups` (`WorldFile.cs:966-1004`) plus its caller's
@@ -199,7 +235,16 @@ fn rolling_backups(path: &std::path::Path, keep: usize, old_world: Option<&[u8]>
         let from = backup_path(path, num3);
         let to = backup_path(path, num3 + 1);
         if from.exists() {
-            let _ = std::fs::rename(&from, &to);
+            if let Err(e) = move_file(&from, &to) {
+                // `FileUtilities.Move` would throw; the port logs and keeps
+                // going (the C# caller catches nothing — a failed shift is
+                // logged here so a lost `.bak` slot is at least visible).
+                log::warn!(
+                    "rolling backup shift {} -> {} failed: {e}",
+                    from.display(),
+                    to.display()
+                );
+            }
         }
     }
     // The previous world file becomes the fresh `.bak` (`:958-962`).
@@ -208,9 +253,15 @@ fn rolling_backups(path: &std::path::Path, keep: usize, old_world: Option<&[u8]>
 
 impl App {
     /// `WorldGen.saveToonWhilePlaying` (`Main.cs:19747`, the client 5-min
-    /// toon save): achievements + the character `.plr`, no world write.
+    /// toon save): achievements + the explored map + the character `.plr`, no
+    /// world write.
     pub(crate) fn save_toon(&self) {
         self.achievements.save();
+        // a13-save-02-1 — `Player.InternalSavePlayer` (`Player.cs:55419-55424`)
+        // runs `Main.Achievements.Save()` then `InternalSaveMap(...)` before
+        // the `.plr` write; `InternalSaveMap` is `Main.Map.Save()`
+        // (`:55768-55771`).
+        self.save_map();
         self.save_player_plr();
     }
 
@@ -227,25 +278,44 @@ impl App {
     /// (`frame.rs`, `Main.cs:19751-19765`'s 600 s), `F9`, the window's close
     /// request and the menu's Quit — so the dispatch below is the one place a
     /// save path is decided.
-    pub(crate) fn save_world(&mut self) {        // Screenshot/benchmark runs are read-only: a TR_SHOT or TR_BENCH pass
+    pub(crate) fn save_world(&mut self) {
+        // `WorldFile.cs:935-938`: `InternalSaveWorld` returns before it
+        // writes anything when `Main.worldPathName == null` — no world file,
+        // no world save. (a13-save-02-2: the quit routes no longer drive this
+        // funnel, but a front-end state with no bound world must still never
+        // reach the write / `.bak` rotation.)
+        if self.world_path.as_os_str().is_empty() {
+            return;
+        }
+        // Screenshot/benchmark runs are read-only: a TR_SHOT or TR_BENCH pass
         // may point TR_WORLD at assets/test/golden.wld, and saving would
         // overwrite the C# fixture (and rotate its .bak copies). Never write
         // in those deterministic modes.
         if crate::env::var_raw("TR_SHOT").is_some() || crate::env::var_raw("TR_BENCH").is_some() {
             return;
         }
-        // `Player.InternalSavePlayer`'s first statement (`Player.cs:54700`):
-        // `Main.Achievements.Save()`. Achievements are global (one file, not
-        // per-world), so every save route writes it before the format branch.
-        self.achievements.save();
-        // `Player.SavePlayer` (`Player.cs:54700-54742`): the active
-        // character's `.plr` — the Journey research pairs ride its
-        // creativeTracker block (`:54911`), the per-player powers its
-        // SaveToPlayer block (`:54913`). The port's session character is
-        // the `session_draft` (the created character's name); a disk-backed
-        // card's file is re-saved under its own path. The W4-f44 seam's
-        // `PlayerFileWrite` carries the research/powers fields.
-        self.save_player_plr();
+        // a13-save-02-6 — `Main.cs:20040-20044`: the 600 s arm is
+        // `if (netMode != 2) { WorldGen.saveToonWhilePlaying(); }
+        //  WorldGen.saveAndPlay();` — a host world-saves ONLY, so the
+        // achievements / `.plr` / `.map` trio that `saveToonWhilePlaying`
+        // carries (`Player.InternalSavePlayer`, `Player.cs:55419-55424`) is
+        // skipped for `NetRole::Host`. Single-player keeps it, and every quit
+        // route writes the trio through its own arm (`save_and_quit`).
+        let host = matches!(self.net, crate::app::NetRole::Host(_));
+        if !host {
+            // `Player.InternalSavePlayer`'s first statement (`Player.cs:54700`):
+            // `Main.Achievements.Save()`. Achievements are global (one file, not
+            // per-world), so every save route writes it before the format branch.
+            self.achievements.save();
+            // `Player.SavePlayer` (`Player.cs:54700-54742`): the active
+            // character's `.plr` — the Journey research pairs ride its
+            // creativeTracker block (`:54911`), the per-player powers its
+            // SaveToPlayer block (`:54913`). The port's session character is
+            // the `session_draft` (the created character's name); a disk-backed
+            // card's file is re-saved under its own path. The W4-f44 seam's
+            // `PlayerFileWrite` carries the research/powers fields.
+            self.save_player_plr();
+        }
         // `SetTempToOngoing` (`WorldFile.cs:1053-1059`, called from
         // `InternalSaveWorld:913` before the write): the save snapshots the live
         // weather state into the world's file payload — `SetOngoingToTemps`
@@ -315,11 +385,15 @@ impl App {
                 self.world.banner_claimable[banner as usize] = count;
             }
         }
-        // `Main.anglerWhoFinishedToday` (`WorldFile.cs:1329-1333`): the port's
-        // single player collapses the list to the bool `angler_quest_turned_in`
-        // — when it is set, the one player's name rides the list.
-        self.world.angler_who_finished_today.clear();
-        if self.world.angler_quest_turned_in {
+        // `Main.anglerWhoFinishedToday` (`WorldFile.cs:1329-1333`): the C# writes
+        // the whole live list. The port's turn-in path, the net `case 75`
+        // handler (`netglue.rs`) and the day rollover all maintain it; the
+        // single-player bool stand-in only seeds the list when it is still
+        // empty, so a host's list (filled by `case 75`, which never sets the
+        // bool) survives verbatim instead of being clobbered by a re-save.
+        if self.world.angler_who_finished_today.is_empty()
+            && self.world.angler_quest_turned_in
+        {
             self.world
                 .angler_who_finished_today
                 .push(self.player_name.clone());
@@ -333,6 +407,10 @@ impl App {
         // world file, captured before the write — the `.bak` source and the
         // failed-write restore source (S1-J-4).
         let old_world = std::fs::read(&self.world_path).ok();
+        // a13-save-01-3 — `Main.WorldRollingBackupsCountToKeep`, the live
+        // settings value (`Main.cs:4686`), clamped to the 1..=9 chain the port
+        // writes (`DoRollingBackups`'s `.bak`..`.bak9` numbering).
+        let keep = self.settings.world_rollbacks_to_keep.clamp(1, 9) as usize;
         if is_native_trwld(&self.world_path) {
             // `SaveChests` (`WorldFile.cs:1606-1676`): the world chests ride the
             // same stream as the world itself — a u32 count, then per chest the
@@ -368,7 +446,14 @@ impl App {
                         .slots
                         .iter()
                         .map(|slot| {
-                            if slot.kind == 0 || slot.count == 0 {
+                            // a13-save-02-4 — `SaveChests` also writes air for
+                            // `ItemID.Sets.ItemsThatShouldNotBeInInventory`
+                            // (`WorldFile.cs:1683-1687`), the same predicate
+                            // `chest::to_wld` applies (`chest.rs:65`).
+                            if slot.kind == 0
+                                || slot.count == 0
+                                || crate::chest::banned_in_inventory(slot.kind)
+                            {
                                 ChestItem {
                                     stack: 0,
                                     kind: 0,
@@ -425,9 +510,13 @@ impl App {
                 .collect();
             // `SaveNPCs`'s block B (`WorldFile.cs:1703-1750`): the live town
             // NPCs — the kind, the given name, the pixel position, the
-            // homelessness and the home tile. The shimmered-town block A and
-            // the `SavesAndLoads` passives (block C) ride the C# arrays the
-            // port does not model.
+            // homelessness and the home tile. The shimmered-town block A
+            // (`WorldFile.cs:1729-1739`) IS modelled by the `.wld` codec
+            // (`App.shimmered_npcs` → `data.npcs.shimmered`), but
+            // `save::WorldSide` carries no field for the `.trwld` path
+            // (a13-save-02-3 — BLOCKED-CROSSFILE: `tr-core/src/save.rs`); the
+            // `SavesAndLoads` passives (block C) ride C# arrays the port does
+            // not model.
             let npcs: Vec<save::NpcRecord> = self
                 .npcs
                 .iter()
@@ -486,13 +575,17 @@ impl App {
                     // re-read the written bytes and validate them through the full
                     // parser; a broken write restores the previous world file, a
                     // good one rotates it into the `.bak` chain (S1-J-4, L6-1).
-                    finish_world_write(&self.world_path, old_world.as_deref(), |b| {
+                    finish_world_write(&self.world_path, keep, old_world.as_deref(), |b| {
                         save::parse(b).is_ok()
                     });
                 }
                 Err(e) => log::warn!("save failed: {e:#}"),
             }
-            if let Some(p) = &self.player {
+            // a13-save-02-6 — the host's world-only tick skips the whole toon
+            // half (`Main.cs:20040-20044`), so the `.trplayer`/vault sidecars
+            // (the skipped `Player.SavePlayer` write) are not written either.
+            let player = if host { None } else { self.player.as_ref() };
+            if let Some(p) = player {
                 let inv =
                     std::array::from_fn(|i| (self.inventory[i].kind, self.inventory[i].count));
                 // `Player.armor[0..3]`'s kinds — the equipped armor persists
@@ -508,25 +601,51 @@ impl App {
                     .pairs()
                     .map(|(id, count)| (id.to_string(), count))
                     .collect();
-                if let Err(e) = persist::save(
-                    &self.world_path,
-                    p,
-                    inv,
-                    self.coins,
-                    armor,
-                    &dye,
-                    &kills,
-                    // The live equip set's share flags ride the v7 loadout
-                    // block (`Player.cs:3200-3207`).
-                    // block (`Player.cs:3200-3207`, the g55 fold).
-                    self.equip_share_flags,
-                ) {
+                // a15-persist01-1/02-7 — the sidecar is character-scoped: the
+                // active `.plr` folder keys it (`Player.cs:55440-55471`), the
+                // world-adjacent file stays only as the file-less fallback.
+                let save_result = match self.play_player.as_deref() {
+                    Some(plr) => persist::save_for_player(
+                        &self.world_path,
+                        plr,
+                        p,
+                        inv,
+                        self.coins,
+                        armor,
+                        &dye,
+                        &kills,
+                        // The live equip set's share flags ride the v7 loadout
+                        // block (`Player.cs:3200-3207`, the g55 fold).
+                        self.equip_share_flags,
+                    ),
+                    None => persist::save(
+                        &self.world_path,
+                        p,
+                        inv,
+                        self.coins,
+                        armor,
+                        &dye,
+                        &kills,
+                        self.equip_share_flags,
+                    ),
+                };
+                if let Err(e) = save_result {
                     log::warn!("player save failed: {e}");
                 }
-                // W4-g56 — the void-vault favorites ride their own `.trvault`
+                // W4-g56 — the void-vault favorites ride their own character
                 // sidecar (the `.plr` bank4-favourited rows are f44's lane, the
                 // `.trplayer` superset g88's; the contract is in ANALYSIS).
-                if let Err(e) = persist::save_vault_favorites(&self.world_path, &p.vault_favorites) {
+                // a15-persist01-2 — keyed on the active `.plr` like the player
+                // state, never the shared world file.
+                let vault_result = match self.play_player.as_deref() {
+                    Some(plr) => persist::save_vault_favorites_for_player(
+                        &self.world_path,
+                        plr,
+                        &p.vault_favorites,
+                    ),
+                    None => persist::save_vault_favorites(&self.world_path, &p.vault_favorites),
+                };
+                if let Err(e) = vault_result {
                     log::warn!("vault favorites save failed: {e}");
                 }
             }
@@ -534,7 +653,7 @@ impl App {
             let sections = self.wld_sections();
             match tr_core::wld::save(&self.world_path, &self.world, &sections) {
                 Ok(()) => {
-                    finish_world_write(&self.world_path, old_world.as_deref(), |b| {
+                    finish_world_write(&self.world_path, keep, old_world.as_deref(), |b| {
                         tr_core::wld::parse(b).is_ok()
                     });
                 }
@@ -543,8 +662,11 @@ impl App {
         }
         // `Player.InternalSaveMap` (`Player.cs:54701`): `InternalSavePlayer`
         // calls it unconditionally, before the `.plr` write and independent of
-        // the world format, so the explored map is written for both branches.
-        self.save_map();
+        // the world format, so the explored map is written for both branches —
+        // except for the host's world-only arm (a13-save-02-6, see above).
+        if !host {
+            self.save_map();
+        }
     }
 
     /// The `.wld` save halves of every section, from the live state — the
@@ -590,7 +712,7 @@ impl App {
     /// mirror is no longer authoritative), so the grid + coin/ammo slots and
     /// the favourite bits must ride this save or session pickups would be
     /// lost on the next Play (`Player.SavePlayer`, `Player.cs:54700-54742`).
-    fn save_player_plr(&self) {
+    pub(crate) fn save_player_plr(&self) {
         // No active character (the boot backdrop, a front screen between
         // selections) — nothing to write. A disk-backed card has no
         // `session_draft`; it still saves under its bound `.plr` so the file
@@ -607,6 +729,12 @@ impl App {
             .clone()
             .or_else(|| tr_core::save::player_path_for_name(&name))
         else {
+            // a15-save02-6 — the path chain ends in
+            // `default_players_dir()` (`save.rs`), which is `None` when the
+            // shell query fails and `USERPROFILE` is unset. The C# save funnel
+            // never drops the path silently; log like the sibling creation path
+            // (`session.rs`'s "no players dir" warning).
+            log::warn!("no players dir; '{}' not saved", name);
             return;
         };
         // The existing file's stats/inventory halves are preserved (the
@@ -625,7 +753,10 @@ impl App {
                 difficulty: f.difficulty,
                 revision: f.revision,
                 is_favorite: f.is_favorite,
-                play_time_ticks: f.play_time_ticks,
+                play_time_ticks: self.play_time_base_ticks
+                    + self
+                        .play_time_started
+                        .map_or(0, |t| (t.elapsed().as_nanos() / 100) as i64),
                 hair_dye: f.hair_dye,
                 team: f.team,
                 extra_accessory: f.extra_accessory,
@@ -767,6 +898,38 @@ impl App {
             file.life_max = p.life_max_base;
             file.mana = p.mana;
             file.mana_max = p.mana_max_base;
+            // a15-plr07-1 - `Player.Serialize` writes the LIVE one-use unlock
+            // flags (`Player.cs:55504-55509`, after the dead `false` at
+            // `:55503`) and `newPlayer.ateArtisanBread` (`:55502`), not the
+            // read file's copies: a session that used an
+            // Aegis Fruit / Arcane Crystal / Galaxy Pearl / Gummy Worm /
+            // Ambrosia or ate an Artisan Loaf must persist it. The writer
+            // emits each flag exactly once and ORs the two views
+            // (`used_upgrades` and the six individual fields), so seed both
+            // from the live player.
+            file.ate_artisan_bread = p.ate_artisan_bread;
+            file.used_aegis_crystal = p.used_aegis_crystal;
+            file.used_aegis_fruit = p.used_aegis_fruit;
+            file.used_arcane_crystal = p.used_arcane_crystal;
+            file.used_galaxy_pearl = p.used_galaxy_pearl;
+            file.used_gummy_worm = p.used_gummy_worm;
+            file.used_ambrosia = p.used_ambrosia;
+            file.used_upgrades = [
+                p.used_aegis_crystal,
+                p.used_aegis_fruit,
+                p.used_arcane_crystal,
+                p.used_galaxy_pearl,
+                p.used_gummy_worm,
+                p.used_ambrosia,
+            ];
+            // a15-plr07-2 - `fileIO.Write(newPlayer.taxMoney);`
+            // (`Player.cs:55511`). The port's owner of that purse is the
+            // world (`World::tax_money`, `tr-core/src/world.rs:913`, the
+            // collector's tick and the shop payout), which the load seeds
+            // from the `.plr` (`app/mod.rs`'s `world.tax_money =
+            // file.tax_money`), so the save must write the live purse back
+            // instead of the read file's stale creation-time copy.
+            file.tax_money = self.world.tax_money;
             let arm = |i: usize| {
                 let s = self.equip.armor[i];
                 (s.kind as i32, s.prefix as u8, self.equip_share_flags & (1 << i) != 0)
@@ -786,6 +949,23 @@ impl App {
                 let d = self.equip.misc_dyes[i];
                 (eq.kind as i32, eq.prefix as u8, d.kind as i32, d.prefix as u8)
             });
+            // a13-save-03-2 — `Player.Serialize` writes the LIVE hide arrays
+            // (`Player.cs:55481-55493`): the equipment page's accessory tick
+            // flips `hide_visible_accessory` and the misc page's pet/light
+            // toggles flip `hide_misc[0]/[1]` (`Player.cs:8326-8348`), so the
+            // read file's rows are stale. The byte's other bits ride unchanged.
+            file.hide_visible_accessory = p.hide_visible_accessory;
+            file.hide_misc = (file.hide_misc & !0b11)
+                | u8::from(p.hide_misc[0])
+                | (u8::from(p.hide_misc[1]) << 1);
+            // a13-save-03-6 — `Player.Serialize` writes the LIVE
+            // `newPlayer.dead` and, only when dead, `newPlayer.respawnTimer`
+            // (`Player.cs:55627-55631`); the read file's pair is stale after a
+            // session death/respawn tick.
+            file.dead = p.dead;
+            if p.dead {
+                file.respawn_timer = p.respawn_timer;
+            }
             // The compacted live buff pairs (`Serialize:54864-54876`).
             file.buffs = p
                 .buffs
@@ -848,6 +1028,29 @@ impl App {
             file.deaths_pve = p.deaths_pve as i32;
             file.deaths_pvp = p.deaths_pvp as i32;
             file.builder_acc_status = p.builder_acc_status;
+            // `SaveTemporaryItemSlotContents` (`Player.cs:55659-55684`): the
+            // temp block is serialized from the LIVE cursor slots, not the
+            // read file's copy — a held cursor/reforge/sacrifice item must
+            // survive the save instead of vanishing into the stale block.
+            // Slots 0/1/3 are `Main.mouseItem` / the creative-menu slot 0 /
+            // `Main.reforgeItem`; the guide slot (2) has no App twin
+            // (`Main.guideItem` lives in the crafting UI state), so its read
+            // value rides unchanged.
+            let live_slot = |s: &crate::item::ItemSlot| {
+                if s.kind != 0 && s.count > 0 {
+                    Some((s.kind as i32, s.count as i32, s.prefix as u8))
+                } else {
+                    None
+                }
+            };
+            file.temp_slots[0] = live_slot(&self.mouse_item);
+            file.temp_slots[1] = live_slot(&self.journey.sacrifice);
+            file.temp_slots[3] = live_slot(&self.reforge_slot);
+            // `Player.cs:55638-55642`: the super-cart BitsByte is the live
+            // `unlockedSuperCart`/`enabledSuperCart` pair.
+            file.super_cart = (file.super_cart & !0b11)
+                | u8::from(p.unlocked_super_cart)
+                | (u8::from(p.enabled_super_cart) << 1);
         }
         if let Err(e) = crate::player_file::write_player_file(&path, &file) {
             log::warn!("player save failed: {e}");
@@ -1005,10 +1208,10 @@ impl App {
     /// stop (`:6646`), the fast-forward clears (`:6649-6650`), then the
     /// single-player arm's `GoToWorldSelect` + the player-position reset
     /// (`:6653-6657`) or the multiplayer arm's mode 0 (`:6660`).
-    /// `CaptureInterface.ResetFocus`/`StopPlayTimer`/`UpdateTimeRate`/
-    /// `ClearVisualPostProcessEffects` are engine-side (not modelled — the
-    /// port keeps no play timer and the frame's listener flip covers the
-    /// menu transition).
+    /// `CaptureInterface.ResetFocus`/`StopPlayTimer`/`UpdateTimeRate` are
+    /// engine-side (not modelled — the port keeps no play timer and the
+    /// frame's listener flip covers the menu transition);
+    /// `ClearVisualPostProcessEffects` is modelled below (the filter sweep).
     // The only production caller is the F3 debug panel's quit row (the
     // `debug` feature, OFF by default); the test module exercises it in
     // every build. The allow keeps the default build warning-clean
@@ -1040,6 +1243,12 @@ impl App {
         // `WorldGen.cs:6649-6650`: both fast-forward flags drop.
         self.world.fast_forward_to_dawn = false;
         self.world.fast_forward_to_dusk = false;
+        // a13-save-03-5 — `JustQuit` queues `Main.ClearVisualPostProcessEffects`
+        // (`WorldGen.cs:6598`, same as `SaveAndQuitCallBack:6627`): every active
+        // scene filter deactivates. Same sweep as `save_and_quit`.
+        for id in tr_core::scene::FilterId::ALL {
+            self.filter_driver.board.deactivate(id);
+        }
         if single {
             // `WorldGen.cs:6655`: `Main.GoToWorldSelect()` (`Main.cs:
             // 48176-48180`: menuMode 888 + the world-select UIState) — the
@@ -1576,17 +1785,27 @@ mod tests {
     }
 
     #[test]
-    fn a_legacy_pointer_table_keeps_the_missing_sections_at_their_defaults() {
-        // The `.wld` whose pointer table stops early (`sectionCount < 11`): the
-        // walk takes only the pointers the table has, so the missing sections
-        // stay at their defaults and the app glue applies nothing for them.
+    fn a_short_pointer_table_is_rejected_instead_of_defaulted() {
+        // `LoadWorld_Version2` dereferences `positions[6]`/`[7]`/`[8]`/`[9]`/
+        // `[10]` behind the v116/170/189/210/220 gates and compares
+        // `reader.BaseStream.Position` with each one (`WorldFile.cs:1827-1844`,
+        // and `:1849-1855` for `positions[8]` right after `LoadTownManager`).
+        // A file whose section table stops early therefore indexes past the
+        // end of `positions` — an `IndexOutOfRangeException` that the outer
+        // `LoadWorld` catches into a failed load (`WorldFile.cs:789`). It is
+        // never a lenient walk that leaves the absent sections at their
+        // defaults: a section may only be "missing" when the *version gate*
+        // skips it, and the table must always be long enough for every pointer
+        // that version dereferences (`load_sections_impl`, `wld/mod.rs:907-925`).
+        //
         // Built from the port's own v326 output with the table truncated to
-        // six pointers and the bodies past the NPCs section dropped — the
-        // reader's own legacy-shape tests live in `wld/mod.rs`
-        // (`test_DW_2_2_the_old_version_gates_walk_the_flags_block`,
-        // `load_sections_walks_a_legacy_six_pointer_table`); this one pins
-        // what the *app glue* does with such a file.
-        let dir = scratch("legacy");
+        // six pointers and the bodies past the NPCs section dropped, then
+        // handed to the app's load entry: `load_with_sections` must REFUSE it.
+        // (The legal defaults case — a well-formed table whose sections were
+        // written empty — stays pinned by
+        // `an_empty_world_saves_every_section_at_its_empty_encoding`, and the
+        // version-gated "not read at all" case by `wld/mod.rs`.)
+        let dir = scratch("short-table");
         let world = World::new("Legacy".into(), 8, 6);
         let buf = tr_core::wld::to_bytes(&world, &SectionData::default(), 1).expect("writes");
         // `pointers[i]` is section i's end offset, in the prologue's table at
@@ -1606,7 +1825,8 @@ mod tests {
         let ptr_at = file.len();
         file.extend_from_slice(&[0u8; 4 * KEEP]); // the six pointer placeholders
         file.extend_from_slice(&buf[TABLE..pointer(0)]); // the importance bitmap
-        // Sections 0..5 verbatim, then the footer.
+        // Bodies 1..=5 verbatim (world header through the NPCs), then the
+        // footer.
         file.extend_from_slice(&buf[pointer(0)..pointer(KEEP - 1)]);
         // Every offset shifts down by the 20 pointer slots the shorter table
         // dropped (`4 * (11 - KEEP)`), so the section end offsets stay true.
@@ -1622,26 +1842,18 @@ mod tests {
         file.extend_from_slice(name);
         file.extend_from_slice(&0i32.to_le_bytes());
 
-        let path = dir.join("legacy.wld");
-        std::fs::write(&path, &file).expect("write the legacy file");
-        let loaded = tr_core::wld::load_with_sections(&path).expect("the legacy file loads");
-        assert_eq!(loaded.world.name, "Legacy");
+        let path = dir.join("short-table.wld");
+        std::fs::write(&path, &file).expect("write the short-table file");
+        // A v326 table needs pointer 10 (`sections::DEFS`); stopping at the
+        // NPCs section means the walk's first v326 read (pointer 6, the tile
+        // entities) is already past the table. The load fails there — the
+        // town-rooms/bestiary/creative sections are never defaulted.
+        let err = tr_core::wld::load_with_sections(&path)
+            .expect_err("a v326 table short of its gated pointers is rejected, not defaulted");
+        let err = format!("{err:#}");
         assert!(
-            loaded.sections.chests.is_empty(),
-            "no chest section present"
-        );
-        assert!(loaded.sections.signs.is_empty(), "no sign section present");
-        assert!(
-            loaded.sections.tile_entities.is_empty(),
-            "the missing TE section stays at its default"
-        );
-        assert!(
-            loaded.sections.bestiary.is_empty(),
-            "the missing bestiary section stays at its default"
-        );
-        assert!(
-            loaded.sections.creative_powers.records.is_empty(),
-            "the missing creative section stays at its default"
+            err.contains("6 pointers") && err.contains("tile entities"),
+            "the load fails on the pointer the table lacks, got: {err}"
         );
         let _ = std::fs::remove_dir_all(&dir);
     }
@@ -2752,7 +2964,7 @@ mod chest_save_tests {
         // nothing and returns false — the path stays byte-for-byte as-is.
         let garbage = dir.join("garbage.trwld");
         std::fs::write(&garbage, b"garbage").unwrap();
-        assert!(!finish_world_write(&garbage, None, |b| {
+        assert!(!finish_world_write(&garbage, WORLD_ROLLING_BACKUPS_TO_KEEP, None, |b| {
             tr_core::save::parse(b).is_ok()
         }));
         assert_eq!(std::fs::read(&garbage).unwrap(), b"garbage");
@@ -2792,49 +3004,90 @@ mod chest_save_tests {
         crate::test_world_helpers::remove_scratch(&dir);
     }
 
-    /// a4 review P2 #1 — a native `.trwld` stores the clock and the seed masks
-    /// but no scheduler block (`tr-core/save.rs`), and a new world is always
-    /// created as `.trwld` (`world_creation.rs:1171`). `App::new` must
-    /// therefore re-derive the `ResetTempsToDayTime` scheduler state from the
-    /// stored seeds instead of leaving `WorldEvents::default()` (a zero
-    /// cultist delay, no anniversary party).
+    /// a13-save-05-1 (was a4 review P2 #1) — the native `.trwld` v23 payload
+    /// CARRIES the event schedulers (`save.rs` writes `cultist_delay`, the
+    /// party quad + celebrant list and the lantern quad; `saveglue.rs:278-292`
+    /// snapshots them from the live `WorldEvents`), and the C# load restores
+    /// exactly the saved values: `SetOngoingToTemps` (`WorldFile.cs:164-179`)
+    /// copies `_tempCultistDelay`/`_tempParty*`/`_tempLanternNight*` into the
+    /// live schedulers. `ResetTempsToDayTime` — the seed-mask table that
+    /// derives `cultist_delay = 86400` and the anniversary party — runs only
+    /// under `SaveNewWorld`'s `resetTime: true` (`WorldFile.cs:851-855`), never
+    /// on a load. So a `.trwld` reload keeps what the file says; it must NOT
+    /// re-derive the schedulers from the stored seed masks. The load-time
+    /// `reset_event_schedulers` arm that `App::new` used to run is gone
+    /// (`app/mod.rs:7565-7575` now restores the read `_temp*` values instead);
+    /// this witness pins the survival (a13-save-05-1).
     #[test]
-    fn a4_p2_a_trwld_world_seeds_the_event_schedulers_from_its_masks() {
+    fn a4_p2_a_trwld_load_keeps_the_saved_event_schedulers() {
         use tr_core::seeds::SeedFlags;
         let dir = scratch("a4-p2-schedulers");
-        // A tenth-anniversary world keeps the genuine party and the 86400
-        // cultist delay (`WorldFile.cs:1013-1025`).
+        let path = dir.join("sched.trwld");
+        // A tenth-anniversary SKYBLOCK world: the creation table would derive
+        // `cultist_delay = 86400`, no manual party and NO genuine party
+        // (`WorldFile.cs:1022-1025` cancels it on skyblock) — every value
+        // saved below is the opposite or a different number.
         let mut world = chest_rig();
-        world.seeds = SeedFlags::from(SeedFlags::TENTH_ANNIVERSARY);
-        let app = app_for(
+        world.seeds = SeedFlags::from(SeedFlags::TENTH_ANNIVERSARY | SeedFlags::SKYBLOCK);
+        let mut app = app_for(
             world,
             WorldSections::native(save::WorldSide::default()),
-            dir.join("anniv.trwld"),
+            path.clone(),
         );
+        // Save-time scheduler state that cannot come from those masks.
+        app.world_events.cultist_delay = 1234;
+        app.world_events.manual_party = true;
+        app.world_events.genuine_party = true;
+        app.world_events.party_days_on_cooldown = 77;
+        app.world_events.celebrating_npcs = vec![3, 7];
+        app.world_events.lantern_nights_on_cooldown = 5;
+        app.world_events.genuine_lanterns = true;
+        app.world_events.manual_lanterns = true;
+        app.world_events.next_night_is_lantern_night = true;
+        app.player = None;
+        app.settings.map_enabled = false;
+        app.save_world();
+
+        // The payload itself carries them (`SetTempToOngoing`,
+        // `WorldFile.cs:1047-1063`).
+        let (world, sections) = crate::app::load_world(&path).expect("the saved world reloads");
+        assert_eq!(world.cultist_delay, 1234, "the v23 payload stores the delay");
+        assert!(
+            world.party_manual && world.party_genuine,
+            "the party quad rides the payload"
+        );
+        assert_eq!(world.party_cooldown, 77);
+        assert_eq!(world.party_celebrants, vec![3, 7]);
+
+        // ...and `App::new` RESTORES them (`SetOngoingToTemps:164-179`)
+        // instead of re-deriving the creation table from the seed masks.
+        let back = app_for(world, sections, path.clone());
         assert_eq!(
-            app.world_events.cultist_delay, 86400,
-            "the creation cultist delay survives the .trwld load"
+            back.world_events.cultist_delay, 1234,
+            "the load restores the saved cultist delay"
         );
         assert!(
-            app.world_events.genuine_party,
-            "the anniversary party is re-derived from the seed mask"
+            back.world_events.manual_party,
+            "the saved manual party survives the load"
         );
-        assert!(!app.world_events.manual_party);
-        assert_eq!(app.world_events.party_days_on_cooldown, 0);
-        // Skyblock cancels the anniversary party (`:1022-1025`).
-        let mut sky = chest_rig();
-        sky.seeds = SeedFlags::from(
-            SeedFlags::TENTH_ANNIVERSARY | SeedFlags::SKYBLOCK,
-        );
-        let app_sky = app_for(
-            sky,
-            WorldSections::native(save::WorldSide::default()),
-            dir.join("sky.trwld"),
-        );
-        assert_eq!(app_sky.world_events.cultist_delay, 86400);
         assert!(
-            !app_sky.world_events.genuine_party,
-            "skyblock cancels the anniversary party"
+            back.world_events.genuine_party,
+            "the saved genuine party is not cancelled by a load-time re-derive"
+        );
+        assert_eq!(back.world_events.party_days_on_cooldown, 77);
+        assert_eq!(back.world_events.celebrating_npcs, vec![3, 7]);
+        assert_eq!(back.world_events.lantern_nights_on_cooldown, 5);
+        assert!(back.world_events.genuine_lanterns && back.world_events.manual_lanterns);
+        assert!(back.world_events.next_night_is_lantern_night);
+        // The live `World` snapshot stays the file's too — a load-time
+        // `reset_event_schedulers` would overwrite both halves.
+        assert_eq!(back.world.cultist_delay, 1234, "the live world keeps it");
+        assert_eq!(back.world.party_cooldown, 77);
+        // Anti-regression: 86400 is exactly what the mask table derives for
+        // this world, so a returning load-time reset fails here first.
+        assert_ne!(
+            back.world_events.cultist_delay, 86400,
+            "a load-time reset would re-derive 86400 from the seed mask"
         );
         crate::test_world_helpers::remove_scratch(&dir);
     }
@@ -2893,14 +3146,14 @@ mod chest_save_tests {
         let old_world = std::fs::read(&path).unwrap();
         assert!(validate_world_bytes(&path, |b| tr_core::save::parse(b).is_ok()));
         // The valid write rotates the previous world into `.bak`.
-        assert!(finish_world_write(&path, Some(&old_world), |b| {
+        assert!(finish_world_write(&path, WORLD_ROLLING_BACKUPS_TO_KEEP, Some(&old_world), |b| {
             tr_core::save::parse(b).is_ok()
         }));
         // A corrupted post-write payload fails the walk and the helper
         // restores the pre-save bytes (the L6-1 regression pin).
         std::fs::write(&path, b"garbage").unwrap();
         assert!(!validate_world_bytes(&path, |b| tr_core::save::parse(b).is_ok()));
-        assert!(!finish_world_write(&path, Some(&old_world), |b| {
+        assert!(!finish_world_write(&path, WORLD_ROLLING_BACKUPS_TO_KEEP, Some(&old_world), |b| {
             tr_core::save::parse(b).is_ok()
         }));
         assert_eq!(

@@ -98,6 +98,57 @@ pub fn tile_collision_opts(
     fall2: bool,
     ignore_aetherium_platforms: bool,
 ) -> TileCollision {
+    tile_collision_flags(
+        world,
+        pos,
+        vel,
+        width,
+        height,
+        fall_through,
+        fall2,
+        ignore_aetherium_platforms,
+        false,
+    )
+}
+
+/// `Collision.TileCollision` with `ignoreDoors = true` (`Collision.cs:2299`,
+/// `:2335-2338`): a CLOSED door (`TileID.Sets.ForAdvancedCollision.ClosedDoors`
+/// — tiles 10 and 388) is NON-solid for the caller. The `Main.projPet` pets
+/// pass it (`Projectile.cs:17493` -> `:17728`/`:17865`), so the 266 slime
+/// minion walks through a shut door.
+pub fn tile_collision_ignore_doors(
+    world: &World,
+    pos: [f32; 2],
+    vel: [f32; 2],
+    width: f32,
+    height: f32,
+    fall_through: bool,
+    fall2: bool,
+) -> TileCollision {
+    tile_collision_flags(
+        world,
+        pos,
+        vel,
+        width,
+        height,
+        fall_through,
+        fall2,
+        false,
+        true,
+    )
+}
+
+fn tile_collision_flags(
+    world: &World,
+    pos: [f32; 2],
+    vel: [f32; 2],
+    width: f32,
+    height: f32,
+    fall_through: bool,
+    fall2: bool,
+    ignore_aetherium_platforms: bool,
+    ignore_doors: bool,
+) -> TileCollision {
     let mut up = false;
     let mut down = false;
     let mut result = vel;
@@ -127,6 +178,11 @@ pub fn tile_collision_opts(
             // `:2332-2335` — the aetherium platform is non-solid for the
             // item pass (the flag is false for every other caller).
             if ignore_aetherium_platforms && t.kind == 19 && t.frame_y / 18 == 50 {
+                continue;
+            }
+            // `:2335-2338` — a shut door is non-solid for `ignoreDoors`
+            // callers (the `Main.projPet` pets).
+            if ignore_doors && td::SET_CLOSED_DOORS.has(t.kind) {
                 continue;
             }
             let rx = i as f32 * TILE_PX;

@@ -68,11 +68,11 @@ fn pin(
     let _ = ty; // the vanilla type is pinned per-kind below (the folds differ)
 }
 
-// ---- batch 1: the five critters 355-359 (`NPC.cs:13517-13586`) ----
+// ---- batch 1: the five critters 355-359 (`NPC.cs:13557-13626`) ----
 
 #[test]
 fn w4_f18_firefly_355_full_row() {
-    // `NPC.cs:13517-13530` — 10x10, aiStyle 64, dmg 0, def 0, lifeMax 5,
+    // `NPC.cs:13557-13570` — 10x10, aiStyle 64, dmg 0, def 0, lifeMax 5,
     // noGravity, kb 1 (the class default), value 0, NPCHit1/NPCDeath1.
     pin(NpcKind::Firefly, 355, 64, 10.0, 10.0, 0, 0, 5, 1.0, 0.0, "NPC_Hit_1", "NPC_Killed_1");
     assert_eq!(NpcKind::Firefly.cs_id(), 355);
@@ -81,7 +81,7 @@ fn w4_f18_firefly_355_full_row() {
 
 #[test]
 fn w4_f18_butterfly_356_full_row() {
-    // `NPC.cs:13531-13544` — 10x10, aiStyle 65, the zero-stat row, kb 1,
+    // `NPC.cs:13571-13584` — 10x10, aiStyle 65, the zero-stat row, kb 1,
     // value 0, NPCHit1/NPCDeath1, catchItem 1994 + the colour style.
     pin(NpcKind::Butterfly, 356, 65, 10.0, 10.0, 0, 0, 5, 1.0, 0.0, "NPC_Hit_1", "NPC_Killed_1");
     assert_eq!(NpcKind::Butterfly.cs_id(), 356);
@@ -90,7 +90,7 @@ fn w4_f18_butterfly_356_full_row() {
 
 #[test]
 fn w4_f18_worm_357_full_row() {
-    // `NPC.cs:13545-13558` — 10x4, aiStyle 66, the zero-stat row, friendly,
+    // `NPC.cs:13585-13598` — 10x4, aiStyle 66, the zero-stat row, friendly,
     // kb 1, value 0, NPCHit1/NPCDeath1, catchItem 2002. NO noGravity.
     pin(NpcKind::Worm, 357, 66, 10.0, 4.0, 0, 0, 5, 1.0, 0.0, "NPC_Hit_1", "NPC_Killed_1");
     assert_eq!(NpcKind::Worm.cs_id(), 357);
@@ -99,7 +99,7 @@ fn w4_f18_worm_357_full_row() {
 
 #[test]
 fn w4_f18_lightning_bug_358_full_row() {
-    // `NPC.cs:13559-13572` — 12x12, aiStyle 64, the zero-stat row, kb 1,
+    // `NPC.cs:13599-13612` — 12x12, aiStyle 64, the zero-stat row, kb 1,
     // value 0, NPCHit1/NPCDeath1, catchItem 2004, the teal glow.
     pin(NpcKind::LightningBug, 358, 64, 12.0, 12.0, 0, 0, 5, 1.0, 0.0, "NPC_Hit_1", "NPC_Killed_1");
     assert_eq!(NpcKind::LightningBug.cs_id(), 358);
@@ -108,18 +108,18 @@ fn w4_f18_lightning_bug_358_full_row() {
 
 #[test]
 fn w4_f18_snail_359_full_row() {
-    // `NPC.cs:13573-13586` — 12x12, aiStyle 67, the zero-stat row, kb 1,
+    // `NPC.cs:13613-13626` — 12x12, aiStyle 67, the zero-stat row, kb 1,
     // value 0, NPCHit1/NPCDeath1, catchItem 2006, noGravity.
     pin(NpcKind::Snail, 359, 67, 12.0, 12.0, 0, 0, 5, 1.0, 0.0, "NPC_Hit_1", "NPC_Killed_1");
     assert_eq!(NpcKind::Snail.cs_id(), 359);
     assert!(NpcKind::Snail.no_gravity());
 }
 
-// ---- batch 2: the five critters 360-364 (`NPC.cs:13587-13648`) ----
+// ---- batch 2: the five critters 360-364 (`NPC.cs:13627-13688`) ----
 
 #[test]
 fn w4_f18_glowing_snail_360_full_row() {
-    // `NPC.cs:13587-13600` — 14x14, aiStyle 67, the zero-stat row, kb 1,
+    // `NPC.cs:13627-13640` — 14x14, aiStyle 67, the zero-stat row, kb 1,
     // value 0, NPCHit1/NPCDeath1, catchItem 2007, the blue glow.
     pin(NpcKind::GlowingSnail, 360, 67, 14.0, 14.0, 0, 0, 5, 1.0, 0.0, "NPC_Hit_1", "NPC_Killed_1");
     assert_eq!(NpcKind::GlowingSnail.cs_id(), 360);
@@ -128,7 +128,7 @@ fn w4_f18_glowing_snail_360_full_row() {
 
 #[test]
 fn w4_f18_frog_361_full_row() {
-    // `NPC.cs:13601-13612` — 12x10, aiStyle 7 (the town-critter path), the
+    // `NPC.cs:13641-13652` — 12x10, aiStyle 7 (the town-critter path), the
     // zero-stat row, kb 1, value 0, NPCHit1/NPCDeath1, catchItem 2121.
     pin(NpcKind::Frog, 361, 7, 12.0, 10.0, 0, 0, 5, 1.0, 0.0, "NPC_Hit_1", "NPC_Killed_1");
     assert_eq!(NpcKind::Frog.cs_id(), 361);
@@ -137,7 +137,7 @@ fn w4_f18_frog_361_full_row() {
 
 #[test]
 fn w4_f18_duck_362_full_row() {
-    // `NPC.cs:13613-13624` — 22x26, aiStyle 7, the zero-stat row, kb 1,
+    // `NPC.cs:13653-13664` — 22x26, aiStyle 7, the zero-stat row, kb 1,
     // value 0, NPCHit1/NPCDeath1, catchItem 2122.
     pin(NpcKind::Duck, 362, 7, 22.0, 26.0, 0, 0, 5, 1.0, 0.0, "NPC_Hit_1", "NPC_Killed_1");
     assert_eq!(NpcKind::Duck.cs_id(), 362);
@@ -145,7 +145,7 @@ fn w4_f18_duck_362_full_row() {
 
 #[test]
 fn w4_f18_duck2_363_full_row() {
-    // `NPC.cs:13625-13636` — 28x22, aiStyle 68, the zero-stat row, kb 1,
+    // `NPC.cs:13665-13676` — 28x22, aiStyle 68, the zero-stat row, kb 1,
     // value 0, NPCHit1/NPCDeath1, catchItem 2122. Hide=true: the bestiary
     // folds onto the Duck 362 (the credit), while `cs_id` keeps the true
     // NPC.type 363 (the s1_f_3 exemption); the draw sheet keeps 363.
@@ -156,17 +156,17 @@ fn w4_f18_duck2_363_full_row() {
 
 #[test]
 fn w4_f18_duck_white_364_full_row() {
-    // `NPC.cs:13637-13648` — 22x26, aiStyle 7, the zero-stat row, kb 1,
+    // `NPC.cs:13677-13688` — 22x26, aiStyle 7, the zero-stat row, kb 1,
     // value 0, NPCHit1/NPCDeath1, catchItem 2123.
     pin(NpcKind::DuckWhite, 364, 7, 22.0, 26.0, 0, 0, 5, 1.0, 0.0, "NPC_Hit_1", "NPC_Killed_1");
     assert_eq!(NpcKind::DuckWhite.cs_id(), 364);
 }
 
-// ---- batch 3: the five critters 365-375 (`NPC.cs:13649-13795`) ----
+// ---- batch 3: the five critters 365-375 (`NPC.cs:13689-13835`) ----
 
 #[test]
 fn w4_f18_duck_white2_365_full_row() {
-    // `NPC.cs:13649-13660` — 28x22, aiStyle 68, the zero-stat row, kb 1,
+    // `NPC.cs:13689-13700` — 28x22, aiStyle 68, the zero-stat row, kb 1,
     // value 0, NPCHit1/NPCDeath1, catchItem 2123. Hide=true: folds onto the
     // DuckWhite 364 (the credit), while `cs_id` keeps 365; the draw sheet
     // keeps 365.
@@ -177,7 +177,7 @@ fn w4_f18_duck_white2_365_full_row() {
 
 #[test]
 fn w4_f18_scorpion_black_366_full_row() {
-    // `NPC.cs:13661-13672` (the shared 366/367 arm) — 26x18, aiStyle 7, the
+    // `NPC.cs:13701-13712` (the shared 366/367 arm) — 26x18, aiStyle 7, the
     // zero-stat row, kb 1, value 0, NPCHit1/NPCDeath1, catchItem 2156.
     pin(NpcKind::ScorpionBlack, 366, 7, 26.0, 18.0, 0, 0, 5, 1.0, 0.0, "NPC_Hit_1", "NPC_Killed_1");
     assert_eq!(NpcKind::ScorpionBlack.cs_id(), 366);
@@ -185,7 +185,7 @@ fn w4_f18_scorpion_black_366_full_row() {
 
 #[test]
 fn w4_f18_scorpion_367_full_row() {
-    // `NPC.cs:13661-13672` — 26x18, aiStyle 7, the zero-stat row, kb 1,
+    // `NPC.cs:13701-13712` — 26x18, aiStyle 7, the zero-stat row, kb 1,
     // value 0, NPCHit1/NPCDeath1, catchItem 2157 (2156 + type - 366).
     pin(NpcKind::Scorpion, 367, 7, 26.0, 18.0, 0, 0, 5, 1.0, 0.0, "NPC_Hit_1", "NPC_Killed_1");
     assert_eq!(NpcKind::Scorpion.cs_id(), 367);
@@ -193,7 +193,7 @@ fn w4_f18_scorpion_367_full_row() {
 
 #[test]
 fn w4_f18_truffle_worm_374_full_row() {
-    // `NPC.cs:13762-13776` — 20x10, aiStyle 66, the zero-stat row, kb 1,
+    // `NPC.cs:13802-13816` — 20x10, aiStyle 66, the zero-stat row, kb 1,
     // value 0, NPCHit1/NPCDeath1, catchItem 2673, rarity 4,
     // dontTakeDamageFromHostiles. NOT friendly (the head default).
     pin(NpcKind::TruffleWorm, 374, 66, 20.0, 10.0, 0, 0, 5, 1.0, 0.0, "NPC_Hit_1", "NPC_Killed_1");
@@ -203,28 +203,28 @@ fn w4_f18_truffle_worm_374_full_row() {
 
 #[test]
 fn w4_f18_truffle_worm_digger_375_full_row() {
-    // `NPC.cs:13777-13795` — 10x10, aiStyle 6 (the lone worm head), the
+    // `NPC.cs:13817-13835` — 10x10, aiStyle 6 (the lone worm head), the
     // zero-stat row, kb 0, value 0, NPCHit1/NPCDeath1, catchItem 2673,
     // rarity 4, noGravity/noTileCollide/behindTiles. Hide=true: folds onto
     // the TruffleWorm 374 (the credit), while `cs_id` keeps 375; the draw
     // sheet keeps 375. The
-    // strike-time `no_gravity` carries the true `:13787` row (the kb-0
+    // strike-time `no_gravity` carries the true `:13827` row (the kb-0
     // strike never reaches the Y-pop, so the flag is inert either way).
     pin(NpcKind::TruffleWormDigger, 375, 6, 10.0, 10.0, 0, 0, 5, 0.0, 0.0, "NPC_Hit_1", "NPC_Killed_1");
     assert_eq!(NpcKind::TruffleWormDigger.cs_id(), 375, "the true NPC.type (the credit folds)");
     assert_eq!(crate::render::entities::texture_net_id(NpcKind::TruffleWormDigger), 375);
-    assert!(NpcKind::TruffleWormDigger.no_gravity(), "the :13787 noGravity row");
+    assert!(NpcKind::TruffleWormDigger.no_gravity(), "the :13827 noGravity row");
     assert!(NpcKind::TruffleWormDigger.behind_tiles(), "the behindTiles row");
     assert!(NpcKind::TruffleWormDigger.is_worm(), "the AI_006 lone head");
     assert!(!NpcKind::TruffleWormDigger.is_worm_head(), "no chain (the StardustWormHead precedent)");
     assert_eq!(NpcKind::TruffleWormDigger.worm_tunables(), (6.0, 0.15), "the :51730 tunables");
 }
 
-// ---- batch 4: the five kinds 377-430 (`NPC.cs:13811-13855` / `:8612`) ----
+// ---- batch 4: the five kinds 377-430 (`NPC.cs:13851-13895` / `:8652`) ----
 
 #[test]
 fn w4_f18_grasshopper_377_full_row() {
-    // `NPC.cs:13811-13824` — 14x10, aiStyle 1 (the slime hop machine), the
+    // `NPC.cs:13851-13864` — 14x10, aiStyle 1 (the slime hop machine), the
     // zero-stat row, friendly, kb 1, value 0, NPCHit1/NPCDeath1, catchItem
     // 2740.
     pin(NpcKind::Grasshopper, 377, 1, 14.0, 10.0, 0, 0, 5, 1.0, 0.0, "NPC_Hit_1", "NPC_Killed_1");
@@ -234,7 +234,7 @@ fn w4_f18_grasshopper_377_full_row() {
 
 #[test]
 fn w4_f18_chattering_teeth_bomb_378_full_row() {
-    // `NPC.cs:13825-13838` — 20x26, aiStyle 41, dmg 120, def 30, lifeMax
+    // `NPC.cs:13865-13878` — 20x26, aiStyle 41, dmg 120, def 30, lifeMax
     // 200, kb 0.5, value 450, NPCHit1/NPCDeath1.
     pin(NpcKind::ChatteringTeethBomb, 378, 41, 20.0, 26.0, 120, 30, 200, 0.5, 450.0, "NPC_Hit_1", "NPC_Killed_1");
     assert_eq!(NpcKind::ChatteringTeethBomb.cs_id(), 378);
@@ -242,7 +242,7 @@ fn w4_f18_chattering_teeth_bomb_378_full_row() {
 
 #[test]
 fn w4_f18_cultist_archer_blue_379_full_row() {
-    // `NPC.cs:13839-13855` — 18x40, aiStyle 3, dmg 45, def 14, lifeMax 210,
+    // `NPC.cs:13879-13895` — 18x40, aiStyle 3, dmg 45, def 14, lifeMax 210,
     // kb 0.55, value 1000, NPCHit1/NPCDeath1, lavaImmune, chaseable false,
     // netAlways.
     pin(NpcKind::CultistArcherBlue, 379, 3, 18.0, 40.0, 45, 14, 210, 0.55, 1000.0, "NPC_Hit_1", "NPC_Killed_1");
@@ -256,7 +256,7 @@ fn w4_f18_cultist_archer_blue_379_full_row() {
 
 #[test]
 fn w4_f18_cultist_archer_white_380_full_row() {
-    // `NPC.cs:13839-13855` (the shared 379/380 arm) — 18x40, aiStyle 3,
+    // `NPC.cs:13879-13895` (the shared 379/380 arm) — 18x40, aiStyle 3,
     // dmg 45, def 14, lifeMax 210, kb 0.55, value 1000, NPCHit1/NPCDeath1,
     // lavaImmune, chaseable false, netAlways. Hide=true: folds onto the
     // CultistArcherBlue 379 (the credit), while `cs_id` keeps 380; the draw
@@ -270,7 +270,7 @@ fn w4_f18_cultist_archer_white_380_full_row() {
 
 #[test]
 fn w4_f18_armed_zombie_430_full_row() {
-    // `NPC.cs:8612-8624` — 18x40, aiStyle 3 (the charge family), dmg 14,
+    // `NPC.cs:8652-8664` — 18x40, aiStyle 3 (the charge family), dmg 14,
     // def 6, lifeMax 45, kb 0.5, value 60, NPCHit1/NPCDeath2.
     pin(NpcKind::ArmedZombie, 430, 3, 18.0, 40.0, 14, 6, 45, 0.5, 60.0, "NPC_Hit_1", "NPC_Killed_2");
     assert_eq!(NpcKind::ArmedZombie.cs_id(), 430);

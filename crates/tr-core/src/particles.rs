@@ -63,6 +63,11 @@ impl DustRng for UnifiedRandom {
 /// (`Main.cs:66985`, scan `Dust.cs:103`).
 pub const DUST_SENTINEL: usize = 6000;
 
+/// `DustID.Count` — the upper bound of the `Type` range guard
+/// (`Dust.cs:98-101`: `if (Type < 0 || Type >= DustID.Count) return 6000;`).
+/// The 1.4.6.2 enum's last member is 331, so 332 is the first refused id.
+pub const DUST_ID_COUNT: i32 = 332;
+
 /// The C# unchecked `(int)` float cast (ECMA-335 `conv.i4`): NaN and any
 /// out-of-range value (incl. ±inf) become `int.MinValue` on the x86
 /// `cvttss2si` the vanilla runs — NOT Rust's saturating `as i32`. Used by
@@ -79,8 +84,8 @@ fn csharp_int_cast(x: f32) -> i32 {
 
 /// XNA `Microsoft.Xna.Framework.Color` as sRGB bytes — the C# `Dust.color`
 /// carrier. `default(Color)` and `Color.Transparent` are both all-zero
-/// (`Dust.cs:204`); the draw side converts to linear `[f32; 4]` when this
-/// record is rendered (E-3).
+/// (`Dust.cs:204`, cf. `MapHelper.cs:214/1696`); the draw side converts to
+/// linear `[f32; 4]` when this record is rendered (E-3).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct Color {
     pub r: u8,
@@ -90,8 +95,13 @@ pub struct Color {
 }
 
 impl Color {
-    /// `Color.Transparent` (MonoGame): `(0, 0, 0, 0)` — the ChildSafety
-    /// re-type colour (`Dust.cs:204`).
+    /// `Color.Transparent` (XNA/FNA): the packed-zero colour `(0, 0, 0, 0)`,
+    /// the same value as `default(Color)` — Terraria's `MapHelper.Initialize`
+    /// relies on that identity: `Color[] array8 = new Color[13]` leaves unset
+    /// option slots at `(0,0,0,0)` and the counter at `MapHelper.cs:1696`
+    /// stops only when `array8[num18] == Color.Transparent` (a
+    /// white-at-alpha-0 reading would force every `tileOptionCounts` row to
+    /// 13). The ChildSafety re-type (`Dust.cs:204`) writes this one.
     pub const TRANSPARENT: Color = Color {
         r: 0,
         g: 0,
@@ -248,8 +258,6 @@ pub struct DustPool {
     /// snowfall budget reads it (`Main.cs:13057`). The shared tick's
     /// `type_chain` 76 arm feeds it through the env delta (W4-d50 wiring,
     /// the d54 ONE-EDIT hunk `84eb739b` — the d130 field union).
-    /// snowfall budget reads it (`Main.cs:13057`). The shared tick's arm
-    /// maintains it (W4-d130).
     pub snow_dust: i32,
     /// The blood gate; `disabled` defaults `true` (`ChildSafety.cs:33`).
     pub child_safety: ChildSafety,
@@ -399,9 +407,6 @@ impl DustPool {
         // (`Main.cs:621`, read at `:13057`); the pool carries it since the
         // W4-d50 wiring (the d130 field union) — the type-76 arm (`:1747`)
         // feeds it through the tick's env delta, the snowfall budget reads it.
-        // (`Main.cs:621`, read at `:13057`); the pool carries it since
-        // W4-d130 — the type-76 arm (`:1747`) feeds it, the snowfall budget
-        // reads it.
         self.lava_bubbles = 0;
         self.sand_storm_count = 0;
         self.snow_dust = 0;
@@ -600,6 +605,11 @@ impl DustPool {
         }
         // `Main.netMode == 2` (`:93-96`): server-only, dropped (single-player
         // port).
+        // `Type < 0 || Type >= DustID.Count` (`:98-101`): the id-range arm sits
+        // between the `netMode == 2` drop and the cull in the C# order.
+        if !(0..DUST_ID_COUNT).contains(&dust_type) {
+            return DUST_SENTINEL;
+        }
         // Off-screen cull (`:97-101`): margin `num = (int)(400f*(1f-dCount))`.
         // The `(int)` casts use the .NET `cvttss2si` conversion ([`csharp_int_cast`]),
         // not Rust's saturating `as i32` (a NaN/huge position differs).
@@ -812,8 +822,7 @@ impl DustPool {
     /// `Dust.NewDustDirect` (`Dust.cs:65-73`): a `NewDust` whose NaN velocity
     /// is zeroed (`Vector2.HasNaNs`). W4-g64: generic over the pool's
     /// [`DustRng`] seam (the `new_dust` shape) — the concrete
-    /// `UnifiedRandom` callers are unchanged.
-    /// is zeroed (`Vector2.HasNaNs`). W4-g61: the [`DustRng`] seam
+    /// `UnifiedRandom` callers are unchanged; W4-g61: the seam
     /// generalisation (see [`Self::new_dust_perfect`]).
     #[allow(clippy::too_many_arguments)]
     pub fn new_dust_direct<R: DustRng>(
@@ -847,8 +856,9 @@ impl DustPool {
 
     /// `Dust.CloneDust(Dust)` (`Dust.cs:263-286`): a fresh spawn of the
     /// source's type, overwritten with the copied field list. The
-    /// `dustIndex == maxDustToDraw` early return (`:265-268`) is the C#'s own
-    /// guard (it fires for the sentinel slot, whose index is 6000).
+    /// `dustIndex >= maxDustToDraw` early return (`:272`) is the C#'s own
+    /// guard (it fires for the sentinel slot, whose index is 6000, and for any
+    /// slot at or beyond a quality-reduced cap).
     /// W4-g64: generic over the pool's [`DustRng`] seam (the `new_dust`
     /// shape) so the machines' `DropRng` streams drive the clone's internal
     /// `NewDust` rolls — the concrete `UnifiedRandom` callers are unchanged.
@@ -862,7 +872,7 @@ impl DustPool {
         dust_index: usize,
     ) -> usize {
         let rf = self.slots[dust_index];
-        if rf.dust_index as i32 == ctx.max_dust_to_draw {
+        if rf.dust_index as i32 >= ctx.max_dust_to_draw {
             return dust_index;
         }
         let num = self.new_dust(
@@ -1134,6 +1144,11 @@ impl DustPool {
 }
 
 /// `Dust.dustWater()` (`Dust.cs:402-418`): the per-water-style splash dust id.
+/// Canonical copy — every live caller goes through this one (`rain.rs:1597`,
+/// `item.rs:2245`, `player_dust.rs:1502`, `main_dust.rs:2460`);
+/// `crates/tr-app/src/world_dust.rs:61-76` still carries a byte-identical
+/// duplicate (audit a18-pa2-1, cross-file: that local fn and its `:431`
+/// caller must switch to this one).
 pub fn dust_water(water_style: i32) -> i32 {
     match water_style {
         2 => 98,
@@ -1151,23 +1166,41 @@ pub fn dust_water(water_style: i32) -> i32 {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use crate::unified_random::UnifiedRandom;
 
     /// `GOLDEN_42[0..10]` — the C#-pinned seed-42 `Next()` stream
-    /// (`unified_random.rs`); every expected draw below is derived from it by
-    /// hand-tracing the C# (`Sample = next * 2^-31`, `Next(k) = (int)(Sample*k)`,
-    /// `Next(min,max) = (int)(Sample*(max-min)) + min`, f32 literals rounded).
-    const S42: [i32; 10] = [
+    /// (`unified_random.rs:264`); every expected draw below is derived from it
+    /// by hand-tracing the C# (`Sample = next * 2^-31`, `Next(k) =
+    /// (int)(Sample*k)`, `Next(min,max) = (int)(Sample*(max-min)) + min`, f32
+    /// literals rounded). Kept `pub(crate)` so `unified_random.rs`'s tests can
+    /// cross-check the two copies (audit a18-pa3-9).
+    pub(crate) const S42: [i32; 10] = [
         1434747710, 302596119, 269548474, 1122627734, 361709742, 563913476, 1555655117, 1101493307,
         372913049, 1634773126,
     ];
-    /// `GOLDEN_1[0..10]`.
-    const S1: [i32; 10] = [
+    /// `GOLDEN_1[0..10]` (`unified_random.rs:253`) — same oracle, seed 1.
+    pub(crate) const S1: [i32; 10] = [
         534011718, 237820880, 1002897798, 1657007234, 1412011072, 929393559, 760389092, 2026928803,
         217468053, 1379662799,
     ];
+
+    /// The inline prefixes above are the oracle for every hand-traced draw, so
+    /// they must stay byte-identical to `unified_random.rs`'s `GOLDEN_42`/
+    /// `GOLDEN_1` — `unified_random.rs`'s
+    /// `the_particle_oracle_prefix_matches_the_golden_arrays` asserts exactly
+    /// that (a18-pa3-9), and the test below re-derives them from the live
+    /// generator, so a typo in either copy cannot hide.
+    #[test]
+    fn the_inline_golden_prefix_matches_the_seeded_stream() {
+        let mut r42 = UnifiedRandom::new(42);
+        let mut r1 = UnifiedRandom::new(1);
+        for i in 0..S42.len() {
+            assert_eq!(r42.next(), S42[i], "seed 42 draw {i}");
+            assert_eq!(r1.next(), S1[i], "seed 1 draw {i}");
+        }
+    }
 
     fn new_pool() -> DustPool {
         DustPool::new()
@@ -1218,8 +1251,10 @@ mod tests {
     }
 
     /// DW-1.1 — the guard chain refuses before any RNG draw for
-    /// menu / paused / generating (`Dust.cs:77-96`; the `netMode == 2` arm is
-    /// a documented single-player drop).
+    /// menu / paused / generating / an out-of-range type (`Dust.cs:77-101`;
+    /// the `netMode == 2` arm is a documented single-player drop, and the
+    /// `Type < 0 || Type >= DustID.Count` arm (`:98-101`) is the fourth live
+    /// guard), so this test pins the four ported guards.
     #[test]
     fn s1_e_1_the_guard_chain_returns_the_sentinel_without_a_draw() {
         let mut pool = new_pool();
@@ -1243,6 +1278,13 @@ mod tests {
             assert_eq!(r, DUST_SENTINEL);
             // The stream is untouched: the next raw draw is still the first.
             assert_eq!(rng.next(), S42[0], "a refused guard consumed a draw");
+        }
+        // The type-range arm (`:98-101`): both ends refuse before any draw.
+        for bad in [-1, DUST_ID_COUNT] {
+            let mut rng = UnifiedRandom::new(42);
+            let r = spawn(&mut pool, &mut rng, &world, &ctx(6000), bad);
+            assert_eq!(r, DUST_SENTINEL, "type {bad} must refuse");
+            assert_eq!(rng.next(), S42[0], "the type guard consumed a draw");
         }
     }
 
@@ -1302,7 +1344,7 @@ mod tests {
             DUST_SENTINEL
         );
         assert_eq!(rng.next(), S1[1], "0.7-band refuse consumed 1 draw");
-        // Slot 3201: the 0.8 band, refuse unless Next(3) != 0.
+        // Slot 3201: the 0.8 band, refuse iff Next(3) != 0.
         // Seed 42 → 2 → refuse; seed 1 → 0 → accept.
         let mut pool = new_pool();
         fill_active(&mut pool, 3201);
@@ -1317,7 +1359,7 @@ mod tests {
         let mut rng = UnifiedRandom::new(1);
         assert_eq!(spawn(&mut pool, &mut rng, &world, &ctx(4000), 213), 3201);
         assert_eq!(rng.next(), S1[7], "0.8-band accept consumed 7 draws");
-        // Slot 3601: the 0.9 band, refuse unless Next(4) != 0.
+        // Slot 3601: the 0.9 band, refuse iff Next(4) != 0.
         // Seed 42 → 2 → refuse; seed 1 → 0 → accept.
         let mut pool = new_pool();
         fill_active(&mut pool, 3601);
@@ -1344,6 +1386,52 @@ mod tests {
         }
         assert_eq!(spawn(&mut pool, &mut rng, &world, &ctx(4000), 213), 3600);
         assert!(pool.slot(3600).active);
+        // Equality vectors: `i == max*{0.5,0.6,0.7,0.8}` stays in the LOWER
+        // band because the C# is a strict `>` at every level
+        // (`Dust.cs:121-149`). Slot 2000 vs max 4000 (the 0.5 edge): the low
+        // band takes no band roll, so seed 42 consumes 6 draws.
+        let mut pool = new_pool();
+        fill_active(&mut pool, 2000);
+        let mut rng = UnifiedRandom::new(42);
+        assert_eq!(spawn(&mut pool, &mut rng, &world, &ctx(4000), 213), 2000);
+        assert_eq!(
+            rng.next(),
+            S42[6],
+            "the 0.5 edge takes the low band (6 draws)"
+        );
+        // Slot 2400 (the 0.6 edge): seed 1's Next(5) = 1 accepts, while a
+        // `>=` mutant would drop into the 0.6 band where Next(4) = 0 refuses.
+        let mut pool = new_pool();
+        fill_active(&mut pool, 2400);
+        let mut rng = UnifiedRandom::new(1);
+        assert_eq!(spawn(&mut pool, &mut rng, &world, &ctx(4000), 213), 2400);
+        assert_eq!(
+            rng.next(),
+            S1[7],
+            "the 0.6 edge took the 0.5 band (7 draws)"
+        );
+        // Slot 2800 (the 0.7 edge): pre-burn five draws so S42[5] lands on the
+        // 0.6 band's Next(4) = 1 (accept); a `>=` mutant's 0.7-band Next(2) = 0
+        // refuses — the accept is what separates them.
+        let mut pool = new_pool();
+        fill_active(&mut pool, 2800);
+        let mut rng = UnifiedRandom::new(42);
+        for expected in S42.iter().take(5) {
+            assert_eq!(rng.next(), *expected);
+        }
+        assert_eq!(spawn(&mut pool, &mut rng, &world, &ctx(4000), 213), 2800);
+        assert!(pool.slot(2800).active, "the 0.7 edge took the 0.6 band");
+        // Slot 3200 (the 0.8 edge): seed 42's Next(2) = 1 accepts; a `>=`
+        // mutant would fall into the 0.8 band where Next(3) = 2 refuses.
+        let mut pool = new_pool();
+        fill_active(&mut pool, 3200);
+        let mut rng = UnifiedRandom::new(42);
+        assert_eq!(spawn(&mut pool, &mut rng, &world, &ctx(4000), 213), 3200);
+        assert_eq!(
+            rng.next(),
+            S42[7],
+            "the 0.8 edge took the 0.7 band (7 draws)"
+        );
     }
 
     /// DW-1.2 — a band refusal leaves `d_count` untouched; a low-band spawn
@@ -1429,9 +1517,43 @@ mod tests {
             DUST_SENTINEL
         );
         assert_eq!(
-            spawn(&mut pool, &mut rng, &world, &ctx(6000), 213),
+            pool.new_dust(
+                &mut rng,
+                &ctx(6000),
+                &world,
+                at(2120.0),
+                10,
+                10,
+                213,
+                0.0,
+                0.0,
+                0,
+                Color::default(),
+                1.0
+            ),
+            DUST_SENTINEL,
+            "x = 2120 is the 200-margin box's right edge"
+        );
+        assert_eq!(rng.next(), S42[0], "the edge cull consumed a draw");
+        // x = 2119 is the last column inside the box (strict `<`).
+        let mut rng = UnifiedRandom::new(42);
+        assert_eq!(
+            pool.new_dust(
+                &mut rng,
+                &ctx(6000),
+                &world,
+                at(2119.0),
+                10,
+                10,
+                213,
+                0.0,
+                0.0,
+                0,
+                Color::default(),
+                1.0
+            ),
             0,
-            "x = 2100 still inside the 200-margin box"
+            "x = 2119 is still inside the 200-margin box"
         );
         // d_count 2.0 → margin -400: the box shrinks to (400, 400, 1120, 280).
         let mut pool = new_pool();
@@ -1454,7 +1576,45 @@ mod tests {
             ),
             DUST_SENTINEL
         );
-        assert_eq!(rng.next(), S42[0]);
+        // The shrunk box's right (x < 1520) and bottom (y < 680) edges are
+        // strict too.
+        assert_eq!(
+            pool.new_dust(
+                &mut rng,
+                &ctx(6000),
+                &world,
+                Vec2::new(1530.0, 500.0),
+                10,
+                10,
+                213,
+                0.0,
+                0.0,
+                0,
+                Color::default(),
+                1.0
+            ),
+            DUST_SENTINEL,
+            "x = 1530 is past the shrunk right edge"
+        );
+        assert_eq!(
+            pool.new_dust(
+                &mut rng,
+                &ctx(6000),
+                &world,
+                Vec2::new(1000.0, 700.0),
+                10,
+                10,
+                213,
+                0.0,
+                0.0,
+                0,
+                Color::default(),
+                1.0
+            ),
+            DUST_SENTINEL,
+            "y = 700 is past the shrunk bottom edge"
+        );
+        assert_eq!(rng.next(), S42[0], "no culled spawn consumed a draw");
     }
 
     /// DW-1.4 — the default block (`Dust.cs:153-193`) against a hand-computed
@@ -1605,6 +1765,33 @@ mod tests {
         assert_eq!(rng.next(), S42[6], "disabled gate consumed 6 draws");
     }
 
+    /// DW-1.5 — `ChildSafety.DangerousDust` (`ChildSafety.cs:13`, `:22-25`):
+    /// `!SafeDust[id]` is true for exactly the eight ids in
+    /// [`DANGEROUS_DUST`], and every one of them (not just 5) takes the armed
+    /// arm. Seeded so the 7th draw's `Next(2)` is 1 → every id deactivates.
+    #[test]
+    fn s1_e_1_dangerous_dust_is_exactly_the_eight_ids() {
+        for id in DANGEROUS_DUST {
+            assert!(ChildSafety::dangerous_dust(*id), "id {id} must be dangerous");
+        }
+        for id in [4, 6, 16, 213, 252] {
+            assert!(!ChildSafety::dangerous_dust(id), "id {id} must be safe");
+        }
+        let world = world();
+        for id in DANGEROUS_DUST {
+            let mut pool = new_pool();
+            pool.child_safety.disabled = false;
+            let mut rng = UnifiedRandom::new(42);
+            assert_eq!(
+                spawn(&mut pool, &mut rng, &world, &ctx(6000), *id),
+                DUST_SENTINEL,
+                "id {id} deactivates under the armed gate"
+            );
+            assert!(!pool.slot(0).active, "id {id} left the slot active");
+            assert_eq!(rng.next(), S42[7], "id {id} consumed 7 draws");
+        }
+    }
+
     /// DW-1.6 (type 34) — the wet probe seam: type 34 dies unless the
     /// injected probe (`Collision.WetCollision`, `Dust.cs:248`) reports water
     /// at `(pos.x, pos.y - 8, 4, 4)`; the slot stays written and the spawn
@@ -1631,12 +1818,24 @@ mod tests {
         assert_eq!(spawn(&mut pool, &mut rng, &world, &ctx(6000), 34), 0);
         assert!(pool.slot(0).active);
         assert_eq!(probed.get(), (108.0, 196.0, 4.0, 4.0));
-        // Types 35/152 take the velocity shape without any probe.
+        // Types 35/152 take the velocity shape without any probe (one arm for
+        // all three, `Dust.cs:251-259`); only 34 consults the wet check.
         let mut pool = new_pool();
         let mut rng = UnifiedRandom::new(42);
         spawn(&mut pool, &mut rng, &world, &ctx(6000), 35);
         assert!(pool.slot(0).active);
         assert_eq!(pool.slot(0).velocity.y, -0.5);
+        // Type 152 takes the same forced velocity, no probe.
+        let mut pool = new_pool();
+        let mut rng = UnifiedRandom::new(42);
+        assert_eq!(spawn(&mut pool, &mut rng, &world, &ctx(6000), 152), 0);
+        let d = pool.slot(0);
+        assert!(d.active, "152 is never probed");
+        assert_eq!(d.velocity.y, -0.5);
+        assert_eq!(
+            d.velocity.x.to_bits(),
+            (-0.150_000_005_960_464_48f32).to_bits()
+        );
         // No probe injected = always dry.
         let mut pool = new_pool();
         let mut rng = UnifiedRandom::new(42);
@@ -1651,23 +1850,22 @@ mod tests {
     fn s1_e_1_per_type_tweak_families_match_the_csharp_deltas() {
         let world = world();
         // Velocity-damp family (type 6): velY = Next(-10,6)*0.1 (one extra
-        // draw — seed 42 draw 7 → 1*0.1f, coincidentally the pre-tweak value),
-        // velX *= 0.3, scale *= 0.7. The 7-draw count and the velX/scale
-        // products pin the family; the pre-tweak velocity was (-1.5, 0.1f).
+        // draw), velX *= 0.3, scale *= 0.7. Seed 1's damp roll (draw 6) is
+        // Next(-10,6) = -5, so the damp overwrites the pre-tweak 1.1f — the
+        // golden is derived from the same stream (a deleted damp line leaves
+        // 1.1f and fails). The 127 case below pins the velX/scale products on
+        // seed 42 where no extra draw happens.
         let mut pool = new_pool();
-        let mut rng = UnifiedRandom::new(42);
+        let mut rng = UnifiedRandom::new(1);
+        let mut probe = UnifiedRandom::new(1);
+        for _ in 0..6 {
+            probe.next();
+        }
+        let damp_y = probe.next_range(-10, 6) as f32 * 0.1;
         spawn(&mut pool, &mut rng, &world, &ctx(6000), 6);
         let d = pool.slot(0);
-        assert_eq!(
-            d.velocity.y.to_bits(),
-            0.100_000_001_490_116_12f32.to_bits()
-        );
-        assert_eq!(
-            d.velocity.x.to_bits(),
-            (-0.450_000_017_881_393_43f32).to_bits()
-        );
-        assert_eq!(d.scale.to_bits(), 0.629_999_995_231_628_4f32.to_bits());
-        assert_eq!(rng.next(), S42[7], "the damp family consumed 7 draws");
+        assert_eq!(d.velocity.y.to_bits(), damp_y.to_bits());
+        assert_eq!(rng.next(), S1[7], "the damp family consumed 7 draws");
         // {127, 187}: velocity *= 0.3 on both axes, scale *= 0.7, no draw.
         let mut pool = new_pool();
         let mut rng = UnifiedRandom::new(42);
@@ -1888,6 +2086,21 @@ mod tests {
             DUST_SENTINEL
         );
         assert_eq!(rng.next(), S42[0], "the guarded clone consumed no draws");
+        // `dustIndex >= maxDustToDraw` (`Dust.cs:272`) also fires for a slot
+        // below 6000 when the cap is quality-reduced (1949 at qaStyle 2): the
+        // clone returns the source index and consumes no draws. The old `==`
+        // guard would clone it (and draw) here.
+        let mut rng = UnifiedRandom::new(42);
+        assert_eq!(
+            pool.clone_dust(&mut rng, &ctx(1949), &world, 2000),
+            2000,
+            "a slot at/above the reduced cap is not cloned"
+        );
+        assert_eq!(
+            rng.next(),
+            S42[0],
+            "the capped clone consumed no draws"
+        );
     }
 
     /// The QuickDust family (`Dust.cs:288-400`): the overwrite shape, the
@@ -2217,12 +2430,16 @@ mod tests {
         let sc = ctx(6000);
         let t = uctx(6000);
         // Two spawns ride the verbatim allocator (their own vectors); a
-        // hand-set slot pins the golden arithmetic.
+        // hand-set slot pins the golden arithmetic. The spawned pair is only
+        // held to its MOVE: the no-op hook never consults
+        // `dust_physics::type_chain`, so no per-type arm runs for any type and
+        // a "velocity unchanged" assertion here would hold with the tick
+        // deleted (a18-pa4-3).
         let a = spawn(&mut pool, &mut rng, &w, &sc, 213);
         let b = spawn(&mut pool, &mut rng, &w, &sc, 268);
         assert_ne!(a, b, "the first two slots");
-        let a_v0 = pool.slot(a).velocity;
-        let b_v0 = pool.slot(b).velocity;
+        let a_p0 = pool.slot(a).position;
+        let b_p0 = pool.slot(b).position;
         let mut c = pool.slot_mut(5);
         c.active = true;
         c.dust_type = 60;
@@ -2236,13 +2453,17 @@ mod tests {
         tick(&mut pool, &mut rng, &t);
         tick(&mut pool, &mut rng, &t);
         tick(&mut pool, &mut rng, &t);
-        // The spawned pair: no-gravity spawns (type 213/268 carry no tail of
-        // their own here — the hook is a no-op) move by their velocity and are
-        // untouched by the gravity tail to an integ...
-        let av = pool.slot(a).velocity;
-        assert_eq!(av, a_v0, "a gravity-type spawn keeps its velocity (no arm matched)");
-        let bv = pool.slot(b).velocity;
-        assert_eq!(bv, b_v0, "the 268 spawn likewise");
+        // The spawned pair only moves: both are gravity dusts (no tail) and
+        // the hook leaves the chain unconsulted, so each position is the start
+        // plus three `:477` velocity steps replayed in order.
+        let mut a_ex = a_p0;
+        let mut b_ex = b_p0;
+        for _ in 0..3 {
+            a_ex += pool.slot(a).velocity;
+            b_ex += pool.slot(b).velocity;
+        }
+        assert_eq!(pool.slot(a).position, a_ex, "the 213 spawn moved 3 steps");
+        assert_eq!(pool.slot(b).position, b_ex, "the 268 spawn likewise");
         // The hand-set slot: position integrates with the PRE-damp velocity
         // each frame, then the tail damps — the C# order (`:477` before
         // `:2336`). The expected sequence is replayed move-then-damp: a damp-
@@ -2354,39 +2575,61 @@ mod tests {
             s.position = Vec2::new(100.0, 200.0);
             s.velocity = Vec2::new(1.0, 0.0);
         }
+        // The strict `>` at 10f (`Dust.cs:449-452`): scale == 10.0 SURVIVES.
+        let edge = 2;
+        {
+            let s = pool.slot_mut(edge);
+            s.active = true;
+            s.dust_type = 60;
+            s.scale = 10.0;
+            s.fade_in = 1.0;
+            s.position = Vec2::new(100.0, 200.0);
+            s.velocity = Vec2::new(1.0, 0.0);
+        }
         let t = uctx(6000);
         tick(&mut pool, &mut rng, &t);
         assert!(!pool.slot(a).active, "scale > 10 dies");
         assert_eq!(pool.slot(a).position.x, 101.0, "the body falls through: it still moved");
-        assert_eq!(pool.d_count, 0.0, "one active slot then the dead recompute resets");
+        assert!(pool.slot(edge).active, "scale == 10.0 survives the strict >");
+        assert_eq!(pool.slot(edge).scale, 10.0);
+        assert_eq!(pool.slot(edge).position.x, 101.0, "the edge slot still moves");
+        assert_eq!(pool.d_count, 0.0, "the dead recompute resets");
         // The ChildSafety tick arm: a dangerous first-frame dust with the gate
-        // armed (settings blood off) re-types or deactivates by the first draw.
+        // armed (settings blood off) re-types on Next(2) == 0. Seed 1's first
+        // update draw (S1[0] → 0.2487) takes the re-type half — the pre-tune
+        // `first` guard keeps the test on that half, and the `frame_y` golden
+        // is the THIRD draw of the same stream (the C# draws Next(2),
+        // NextFloat, Next(3) in order, `Dust.cs:455-468`).
         let mut pool = new_pool();
-        let mut rng = UnifiedRandom::new(42);
+        let mut rng = UnifiedRandom::new(1);
         pool.child_safety.disabled = false;
-        let mut d = pool.slot_mut(3);
-        d.active = true;
-        d.dust_type = 5; // the blood family
-        d.first_frame = true;
-        d.scale = 1.0;
-        d.position = Vec2::new(100.0, 200.0);
-        d.velocity = Vec2::new(0.0, 0.0);
-        d.frame_x = 50;
-        d.frame_y = 10;
-        let _ = &mut d;
-        let first = UnifiedRandom::new(42).next_max(2);
+        let mut probe = UnifiedRandom::new(1);
+        let first = probe.next_max(2);
+        assert_eq!(first, 0, "seed 1 takes the re-type half");
+        let _scale_draw = probe.next_float();
+        let expected_frame_y = 10 * probe.next_max(3);
+        {
+            let d = pool.slot_mut(3);
+            d.active = true;
+            d.dust_type = 5; // the blood family
+            d.first_frame = true;
+            d.scale = 1.0;
+            d.position = Vec2::new(100.0, 200.0);
+            d.velocity = Vec2::new(0.0, 0.0);
+            d.frame_x = 50;
+            d.frame_y = 10;
+        }
         tick(&mut pool, &mut rng, &t);
         let after = pool.slot(3);
-        if first == 0 {
-            assert!(after.active && !after.first_frame, "armed: the 50% half re-types");
-            assert_eq!(after.dust_type, 16, "re-typed to the smoke puff");
-            assert_eq!(after.color, Color::TRANSPARENT);
-            assert_eq!(after.frame_x, 160, "frame recomputed for type 16");
-            assert_eq!(after.frame_y, 10 * UnifiedRandom::new(42).next_max(3));
-            assert!(after.no_gravity, "the re-typed particle is no-gravity");
-        } else {
-            assert!(!after.active, "armed: the other half deactivates");
-        }
+        assert!(after.active && !after.first_frame, "armed: the 50% half re-types");
+        assert_eq!(after.dust_type, 16, "re-typed to the smoke puff");
+        assert_eq!(after.color, Color::TRANSPARENT);
+        assert_eq!(after.frame_x, 160, "frame recomputed for type 16");
+        assert_eq!(
+            after.frame_y, expected_frame_y,
+            "frame_y comes from the third draw of the same stream"
+        );
+        assert!(after.no_gravity, "the re-typed particle is no-gravity");
         // Disabled (the vanilla default): the arm does not fire, first_frame stays.
         let mut pool2 = new_pool();
         let mut rng2 = UnifiedRandom::new(42);

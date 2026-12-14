@@ -144,7 +144,7 @@
 //! `Transform(375)` inside `AI()` before integration, preserving the +16
 //! sink), then returns — the digger's movement is the worm pass's. The
 //! integration tail is the family arm's own: the depth-scaled default
-//! gravity (`body_gravity`, `NPC.cs:90878-90955`) + the 10 fall cap, the
+//! gravity (`body_gravity`, `NPC.cs:92134-92212`) + the 10 fall cap, the
 //! dead-band X snap (`:90473-90476`) and the ground `UpdateCollision`
 //! stand-in (`integrate_flyer_collision`). The digger 375 (aiStyle 6) is
 //! a LONE `AI_006` worm (the StardustWormHead precedent) — the worm pass's

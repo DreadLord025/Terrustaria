@@ -34,21 +34,11 @@ use tr_core::{UnifiedRandom, World};
 
 /// `NPC.TargetClosest()` (`NPC.cs:77652-77666`) through the shared
 /// selection (`npc_target.rs`) — the single session player as slot 0,
-/// the stock aggro/no-aggro/tank values (the S1-D-3p convention).
+/// the live `aggro` / per-kind `npcTypeNoAggro` values and the
+/// `itemAnimation > 0` flag (`swing_active`, not the seconds counter
+/// `swing_anim`) via `session_candidate_for` (the S1-D-3p convention).
 fn target_closest(npc: &mut Npc, world: &World, player: &Player) {
-    let cand = crate::npc_target::TargetCandidate {
-        active: true,
-        dead: player.dead,
-        ghost: false,
-        x: player.x,
-        y: player.y,
-        width: crate::player::WIDTH as i32,
-        height: crate::player::HEIGHT as i32,
-        aggro: 0,
-        item_animation: player.frame_inputs.swing_anim as i32,
-        npc_type_no_aggro: false,
-        tank_pet: None,
-    };
+    let cand = crate::npc_target::session_candidate_for(player, npc.kind);
     // The `EverLastingTicker` stamp's only reader is the unported
     // target-line fade — 0 until the caller migration (S1-D-3p).
     crate::npc_target::target_closest(npc, world, &[cand], true, 22, 0);
@@ -243,41 +233,6 @@ pub fn poltergeist_ai(npc: &mut Npc, world: &World, player: &Player, rng: &mut U
     npc.y += npc.vy;
 }
 
-/// W4-f2 reconcile (e9 union, research/94 §3) — the Ghost's (type 316)
-/// flee cry (`NPC.cs:24686-24701`, the same aiStyle-22 arm's 316 branch):
-/// when the target is dead or farther than 3000 px and `ai[3] == 1` (the
-/// fade state), the FIRST such tick (`localAI[3] == 0`) latches
-/// `localAI[3] = 1` and plays `SoundID.NPCDeath55` at
-/// `(int)base.Center.X/Y` — the style façade (`SoundEngine.cs:93-99`, the
-/// NextFloat rides the audio-only stream), case 4's one pitch draw on the
-/// `UpdateNPCs` stream. Queues on `wants_sound`; RNG-free (the push draws
-/// nothing). Returns whether the latch fired (the caller runs the
-/// `Opacity -= 0.025` fade + the `active = false` drop — the port's `Npc`
-/// has no Opacity field yet, the 316 kind's wiring owns it). The
-/// `ai[3] != 1` else-arm's `TargetClosest`/`EncourageDespawn(10)` is the
-/// 316 machine's, not this sound seam's.
-#[allow(dead_code)] // the Ghost 316 kind's wiring consumes the cry
-pub fn ghost_flee_cry(npc: &mut Npc, target_dead: bool, target_distance: f32) -> bool {
-    // `:24686` — the outer gate: dead target OR distance > 3000.
-    if !(target_dead || target_distance > 3000.0) {
-        return false;
-    }
-    // `:24688-24694` — the fade state + the one-shot latch.
-    if npc.ai[3] != 1.0 || npc.local_ai[3] != 0.0 {
-        return false;
-    }
-    npc.local_ai[3] = 1.0;
-    // `:24693` — `SoundEngine.PlaySound(SoundID.NPCDeath55, (int)base.Center.X,
-    // (int)base.Center.Y)`: the int overload truncates each centre axis.
-    let (cx, cy) = npc.center();
-    npc.wants_sound.push(crate::npc::NpcSoundRequest {
-        cue: crate::npc::NpcSoundCue::NpcDeath55,
-        x: cx as i32 as f32,
-        y: cy as i32 as f32,
-    });
-    true
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -446,42 +401,6 @@ mod tests {
         n.vy = 2.95;
         poltergeist_ai(&mut n, &w, &p, &mut rng);
         assert_eq!(n.vy, 3.0);
-    }
-
-    /// W4-f2 reconcile (e9 union, research/94 §5) — `NPC.cs:24686-24694`:
-    /// the Ghost's flee cry latches ONCE (`localAI[3]` 0→1), queues the
-    /// NPCDeath55 façade at the CENTRE, and draws nothing; a live close
-    /// target, the non-fade state and the already-latched tick all queue
-    /// nothing.
-    #[test]
-    fn w4_e9_the_ghost_flee_cry_latches_once_at_the_centre() {
-        let mut n = polt(60.0 * TILE_PX, 60.0 * TILE_PX);
-        n.ai[3] = 1.0; // the fade state
-        let mut rng = UnifiedRandom::new(7);
-        let peek = rng.peek();
-        // A live, close target: no cry.
-        assert!(!ghost_flee_cry(&mut n, false, 100.0));
-        assert!(n.wants_sound.is_empty());
-        // Dead target: the latch fires, ONE queue entry at the centre.
-        assert!(ghost_flee_cry(&mut n, true, 100.0));
-        assert_eq!(n.local_ai[3], 1.0);
-        assert_eq!(n.wants_sound.len(), 1);
-        let req = n.wants_sound[0];
-        assert_eq!(req.cue, crate::npc::NpcSoundCue::NpcDeath55);
-        let (cx, cy) = n.center();
-        assert_eq!((req.x, req.y), (cx, cy), "the C# plays at Center");
-        // The latched tick never re-queues (the fade continues silently).
-        assert!(!ghost_flee_cry(&mut n, true, 100.0));
-        assert_eq!(n.wants_sound.len(), 1);
-        // The distance arm (> 3000) fires the same latch on a fresh body.
-        let mut m = polt(60.0 * TILE_PX, 60.0 * TILE_PX);
-        m.ai[3] = 1.0;
-        assert!(ghost_flee_cry(&mut m, false, 3000.5));
-        // ai[3] != 1 (not yet fading): nothing.
-        let mut k = polt(60.0 * TILE_PX, 60.0 * TILE_PX);
-        assert!(!ghost_flee_cry(&mut k, true, 5000.0));
-        assert!(k.wants_sound.is_empty());
-        assert_eq!(rng.peek(), peek, "the latch + push draw nothing");
     }
 
     /// RNG witness: the flee branch draws exactly one `Next(-1, 2)`

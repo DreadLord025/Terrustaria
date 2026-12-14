@@ -74,11 +74,11 @@ pub fn bestiary_button_rect(chest_or_shop: bool, edit_chest: bool) -> [f32; 4] {
 /// the layout pass (`UIElement.cs:306-322`) instead of by hand:
 ///
 /// ```text
-/// Width  (0, 0.875)   MaxWidth 900   MinWidth 700   (`:71-73`)
-/// Top    180          Height (-220, 1)              HAlign 0.5   (`:74-77`)
+/// Width  (0, 0.875)   MaxWidth 900   MinWidth 700   (`:74-76`)
+/// Top    180          Height (-220, 1)              HAlign 0.5   (`:77-79`)
 /// ```
 ///
-/// `800 + Utils.ToInt(true) * 100` is the C#'s 900/700 pair (`:69`), the
+/// `800 + Utils.ToInt(true) * 100` is the C#'s 900/700 pair (`:72`), the
 /// non-zero/zero-style modes' widths. The container's **height** is the source's
 /// `screenH − 220` — the previous hand-written rect subtracted the 180 top a
 /// second time (`screenH − 400`, 180 px short at the bottom); the layout pass is
@@ -87,19 +87,19 @@ pub fn panel_rect(screen: Vec2) -> [f32; 4] {
     uistate::resolve(
         super::state_root::root_rect([0.0, 0.0, screen.x, screen.y]), // the `UIState` root (`UIState.cs:9-11`)
         Style::px(0.0),                 // `Left` unset (`StyleDimension.Empty`)
-        Style::px(180.0),               // `Top.Set(180f, 0f)` (`:74`)
-        Style::new(0.0, 0.875),         // `Width.Set(0f, 0.875f)` (`:71`)
-        Style::new(-220.0, 1.0),        // `Height.Set(-220f, 1f)` (`:76`)
-        0.5,                            // `HAlign = 0.5f` (`:77`)
+        Style::px(180.0),               // `Top.Set(180f, 0f)` (`:77`)
+        Style::new(0.0, 0.875),         // `Width.Set(0f, 0.875f)` (`:74`)
+        Style::new(-220.0, 1.0),        // `Height.Set(-220f, 1f)` (`:78`)
+        0.5,                            // `HAlign = 0.5f` (`:79`)
         0.0,                            // `VAlign` unset
-        700.0,                          // `MinWidth` (`:73`)
+        700.0,                          // `MinWidth` (`:76`)
         0.0,                            // `MinHeight` unset
-        900.0,                          // `MaxWidth` (`:72`)
+        900.0,                          // `MaxWidth` (`:75`)
         [0.0; 4],                       // the container carries no padding
     )
 }
 
-/// The `Back` panel — `MakeExitButton` (`:364-380`): 50 px tall, bottom
+/// The `Back` panel — `MakeExitButton` (`:368-383`): 50 px tall, bottom
 /// -25, centred, `Width (-10, 0.5)` — `-10 + 0.5*panelW` (K6-18).
 pub fn back_rect(panel: &[f32; 4]) -> [f32; 4] {
     let w = panel[2] * 0.5 - 10.0;
@@ -298,8 +298,9 @@ pub fn pick_background_provider(providers: &[(bool, bool)]) -> Option<usize> {
 
 /// `TryGettingDisplayIndex` (`UIBestiaryEntryButton.cs:131-140`): the first
 /// `IBestiaryEntryDisplayIndex` in `entry.Info` supplies the corner number
-/// (`None` = no number drawn, `:61-70`). The port's entries print their
-/// roster position instead (`draw_card`); this is the source's lookup shape.
+/// (`None` = no number drawn, `:61-70`). The port's `draw_card` prints
+/// `NpcBestiarySortingId` (`bestiary_filter::sorting_id`), the same value
+/// (`NPCNetIdBestiaryInfoElement.cs:10`); this is the source's lookup shape.
 pub fn first_display_index(info_display_indices: &[Option<i32>]) -> Option<i32> {
     info_display_indices.iter().find_map(|x| *x) // `FirstOrDefault` (`:134`)
 }
@@ -313,9 +314,9 @@ pub fn first_display_index(info_display_indices: &[Option<i32>]) -> Option<i32> 
 /// preference wrap. `Matches` picks the corrupt provider when
 /// `!WorldGen.crimson`, the crimson one otherwise
 /// (`BestiaryPortraitBackgroundBasedOnWorldEvilProviderPreferenceInfoElement.cs:22-29`).
-/// The port persists no world-evil type (the `shop.rs`/`loot.rs` gap), so
-/// the pick reads the corrupt arm — `WorldGen.crimson == false`, the same
-/// default the fresh `Main` the C# samples carries.
+/// The port passes the flag through [`portrait_backdrop_for_evil`]; the plain
+/// [`portrait_backdrop`] entry point keeps the `WorldGen.crimson == false`
+/// corrupt default for call sites that do not thread the world state yet.
 ///
 /// NOTE: the generator stores these wrapped tags as PLAIN rows (the wrap is a
 /// different Info object, so `preferred` stays false — see
@@ -353,19 +354,28 @@ const MOON_LORD_NET_ID: i32 = 398;
 /// rows carry no background image and are skipped here (the overlay draw is
 /// a separate, still-deferred layer — `UIBestiaryNPCEntryPortrait.cs:42-55`).
 pub fn portrait_backdrop(net_id: i32) -> Option<(&'static str, [u8; 4])> {
+    portrait_backdrop_for_evil(net_id, false)
+}
+
+/// [`portrait_backdrop`] with the world-evil flag (`WorldGen.crimson`): the
+/// Desert Djinn 533 / Tomb Crawler 529 pick the crimson underground-desert
+/// provider (tag 35, MapBG41) when `crimson` is true, the corrupt one
+/// (tag 30, MapBG40) otherwise
+/// (`BestiaryPortraitBackgroundBasedOnWorldEvilProviderPreferenceInfoElement.cs:22-29`).
+pub fn portrait_backdrop_for_evil(net_id: i32, crimson: bool) -> Option<(&'static str, [u8; 4])> {
     let tags = crate::bestiary_tags::entry_tags(net_id);
     // The preference-matched tag ids, in entry order. A plain `preferred`
-    // row matches its own tag; a world-evil row matches the corrupt arm
-    // (the port's `WorldGen.crimson == false` default).
+    // row matches its own tag; a world-evil row matches the world's arm.
     let evil = WORLD_EVIL_PREFERENCE.iter().find(|&&(id, _, _)| id == net_id);
     let matched = |t: &crate::bestiary_tags::EntryTag| -> bool {
-        if let Some(&(_, corrupt, _crimson)) = evil {
+        if let Some(&(_, corrupt, crimson_tag)) = evil {
             // `BestiaryPortraitBackgroundBasedOnWorldEvilProviderPreferenceInfoElement`
-            // `Matches`: `!WorldGen.crimson` → the corrupt provider. The
-            // generator keeps these rows plain (`preferred == false`), so match
-            // the tag id directly — requiring the plain-wrap `preferred` flag
-            // here would never match and fall through to the crimson image.
-            t.tag == corrupt
+            // `Matches`: `WorldGen.crimson` → the crimson provider, else the
+            // corrupt one. The generator keeps these rows plain
+            // (`preferred == false`), so match the tag id directly —
+            // requiring the plain-wrap `preferred` flag here would never
+            // match and fall through to the entry-order image.
+            t.tag == if crimson { crimson_tag } else { corrupt }
         } else {
             t.preferred
         }
@@ -417,6 +427,7 @@ pub fn portrait_backdrop(net_id: i32) -> Option<(&'static str, [u8; 4])> {
 fn portrait_decorations(
     net_id: i32,
     state: UnlockState,
+    crimson: bool,
 ) -> (
     Option<(&'static str, [u8; 4])>,
     Vec<(&'static str, Option<[u8; 4]>)>,
@@ -424,7 +435,17 @@ fn portrait_decorations(
     if !state.known() {
         return (None, Vec::new());
     }
-    (portrait_backdrop(net_id), portrait_overlays(net_id))
+    // `WorldGen.crimson` picks the desert world-evil arm
+    // (`BestiaryPortraitBackgroundBasedOnWorldEvilProviderPreferenceInfoElement.
+    // cs:22-28`, a11-best-07-1).
+    let backdrop = if crimson {
+        portrait_backdrop_for_evil(net_id, true)
+    } else {
+        // `portrait_backdrop` is the `WorldGen.crimson == false` form (the
+        // same function at `false`).
+        portrait_backdrop(net_id)
+    };
+    (backdrop, portrait_overlays(net_id))
 }
 
 /// `UIBestiaryEntryIcon`'s hover gate (`UIBestiaryEntryIcon.cs:38`, `:52`):
@@ -609,7 +630,9 @@ pub fn bestiary_info_category(kind: BestiaryInfoElementKind) -> BestiaryInfoCate
 /// separator follows every non-empty group (`:151-160`) except the last
 /// (`_list.Remove(item)`, `:162`). Input: `(kind, priority, produced_a_row)`
 /// per info element in entry order; output: the row indices in draw order
-/// plus the separator positions (as insert-after indices into that order).
+/// plus the separator cut positions: a separator is inserted before
+/// `order[separators[k]]` (the C# appends it right after the group,
+/// `UIBestiaryEntryInfoPage.cs:158`).
 #[allow(dead_code)] // the immediate draw pins its own row order
 pub fn info_page_row_order(
     elements: &[(BestiaryInfoElementKind, f32, bool)],
@@ -750,8 +773,10 @@ pub fn info_item_rate_pos(line: [f32; 4], text_w: f32, text_scale: f32) -> [f32;
 
 /// The border colour pair (`UIBestiaryInfoItemLine.cs:34`, `MouseOver`/
 /// `MouseOut` `:158-167`): idle `(89, 116, 213)`, hovered
-/// `Colors.FancyUIFatButtonMouseOver`. The hover also fires sound 12
-/// (`:160` — the shared `elements.rs::hover_sound_tick` latch).
+/// `Colors.FancyUIFatButtonMouseOver`. The C# `MouseOver` handler also fires
+/// sound 12 (`:160`); `BestiaryHoverSounds::info_row` + `tick_info_row`
+/// (`ui/bestiary_hover.rs:72-80`) implement that edge and the frame tick feeds
+/// the hovered row through `info_page_hovered_row` (`app/frame/world.rs:72-99`).
 pub fn info_item_line_border(hovered: bool) -> [u8; 4] {
     if hovered {
         uistate::FANCY_UI_FAT_BUTTON_MOUSE_OVER // `:161`
@@ -956,9 +981,15 @@ pub fn progress_bar_rect(panel: &[f32; 4]) -> [f32; 4] {
 /// Utils.PrettifyPercentDisplay(report.CompletionPercent, "P2") })` — the
 /// "{Percent} Collected" row with the trimmed two-decimal share.
 pub fn completion_percent_text(fraction: f32) -> String {
-    crate::lang::text_args(
+    // `GetTextValueWith` is `GetText(key).FormatWith(obj)` (`Language.cs:40-43`),
+    // a NAMED substitution — `text_args` only fills numeric `{0}` holes, so the
+    // `{Percent}` row would print literally through it.
+    crate::lang::text_format_with(
         "BestiaryInfo.PercentCollected",
-        &[prettify_completion_percent(fraction)],
+        &[(
+            "Percent",
+            tr_core::localization::Substitution::Text(prettify_completion_percent(fraction)),
+        )],
     )
 }
 
@@ -1288,12 +1319,19 @@ fn draw_two_frame_button(
     hover: bool,
 ) {
     let dst = two_frame_dst(sheet, rect);
-    draw_sheet_frame(r, lookups, sheet, 2, 1, hover as usize, dst, [1.0; 4]);
+    // `DrawBestiaryIcon` (`Main.cs:43599-43604`) crops the SOURCE rect by
+    // 2 px (`rectangle2.Width -= 2; .Height -= 2`) and draws it at scale 1
+    // into the matching destination — the frame is not scaled down.
+    let mut uv = sheet_frame_uv(sheet, lookups.atlas_size, 2, 1, hover as usize);
+    uv[2] -= 2.0 / lookups.atlas_size.0 as f32;
+    uv[3] -= 2.0 / lookups.atlas_size.1 as f32;
+    r.push_ui_sprite([dst[0], dst[1]], [dst[2], dst[3]], uv, [1.0; 4]);
 }
 
-/// Where a 2-frame button sheet lands inside its rect: the sheet's one
-/// frame (`width / 2`, the full height) shrunk 2 px per side and centred
-/// (`DrawBestiaryIcon`'s `rectangle2.Width -= 2; .Height -= 2`).
+/// Where a 2-frame button sheet lands inside its rect: the source frame
+/// (`width / 2`, the full height) cropped by 2 px on the right/bottom and
+/// drawn 1:1, centred (`DrawBestiaryIcon`'s `rectangle2.Width -= 2;
+/// .Height -= 2`).
 fn two_frame_dst(sheet: &tr_render::SheetRect, rect: [f32; 4]) -> [f32; 4] {
     let frame_w = (sheet.width / 2) as f32;
     let frame_h = sheet.height as f32;
@@ -1331,7 +1369,7 @@ pub fn draw_screen(
     // whether or not an entry is selected (`FillInfoForEntry(null)` empties
     // the list, `:492-495`).
     draw_grid(r, lookups, screen, tracker, ui, mouse);
-    draw_info_page(r, lookups, screen, tracker, selected, mouse, ui.info_scroll, ui.info_scroll_drag.is_some(), ui.expert);
+    draw_info_page(r, lookups, screen, tracker, selected, mouse, ui.info_scroll, ui.info_scroll_drag.is_some(), ui.difficulty, ui.crimson);
     super::bestiary_screen_draw::draw_top_strip(r, lookups, screen, ui, mouse);
     // The option grid overlays the bestiary space (`:401-415`).
     super::bestiary_screen_draw::draw_option_grid(r, lookups, screen, tracker, ui, mouse);
@@ -1363,7 +1401,10 @@ pub fn draw_screen(
         4.0,
         [1.0; 4],
     );
-    let inset = [bar[0] + 5.0, bar[1] + 4.0, bar[2] - 4.0, bar[3] - 4.0];
+    // `rectangle3.Width -= rectangle2.Right` (`:28`) / `Height -= .Bottom`
+    // (`:30`): XNA `Right = X + Width = 9`, `Bottom = Y + Height = 8` — the
+    // 9-slice centre cell, not the 4/4 border ends.
+    let inset = [bar[0] + 5.0, bar[1] + 4.0, bar[2] - 9.0, bar[3] - 8.0];
     r.push_ui_sprite(
         [inset[0], inset[1]],
         [inset[2], inset[3]],
@@ -1383,11 +1424,11 @@ pub fn draw_screen(
         super::tooltip::draw_mouse_text(r, lookups, mouse, &label, screen, super::UiPulse::default());
     }
 
-    // `MakeExitButton` (`:364-380`): the 0.7-large Back panel.
+    // `MakeExitButton` (`:368-383`): the 0.7-large Back panel.
     let r0 = back_rect(&panel);
     let style = super::cards::fat_button_style();
     let back_label = crate::lang::text("UI.Back");
-    let text_w = text::hud_text_width(r, lookups, &back_label, style.text_scale);
+    let text_w = text::large_text_width(r, lookups, &back_label);
     super::uistate::draw_text_panel(
         r,
         lookups,
@@ -1401,21 +1442,25 @@ pub fn draw_screen(
 
 fn draw_panel_chrome(r: &mut SpriteRenderer, lookups: &Lookups, screen: Vec2) {
     // The panel body: `UIPanel`'s `BackgroundColor = (33, 43, 79) * 0.8`
-    // (`UIBestiaryTest.cs:84-88`), `Height (-90, 1)` (`:83`) — drawn as a
-    // flat quad (the port's panel style for the full-screen states).
+    // (`UIBestiaryTest.cs:84-88`), `Height (-90, 1)` (`:83`) drawn as the
+    // 9-slice background, then the black `BorderColor` pass (`UIPanel.cs:68-77`)
+    // — the same pair as the sibling full-screen states
+    // (`char_select.rs:1207-1208`).
     let p = inner_panel(&panel_rect(screen));
-    r.push_ui_sprite(
-        [p[0], p[1]],
-        [p[2], p[3]],
-        r.white_uv(),
-        [
-            33.0 / 255.0 * 0.8,
-            43.0 / 255.0 * 0.8,
-            79.0 / 255.0 * 0.8,
-            0.8,
-        ],
+    super::panel::draw_panel(
+        r,
+        lookups,
+        lookups.ui_panel_bg,
+        p,
+        super::color::tint([26, 34, 63, 204]), // (33, 43, 79) * 0.8
     );
-    let _ = lookups;
+    super::panel::draw_panel(
+        r,
+        lookups,
+        lookups.ui_panel_border,
+        p,
+        super::color::tint(uistate::TEXT_PANEL_BORDER),
+    );
 }
 
 fn draw_grid(
@@ -1691,9 +1736,33 @@ fn portrait_layout(
     // `frame.Y = frame.Height * num`. `AdjustSpecialSpawnRulesForVisuals`
     // (`:149-163`) then bumps a handful of portraits from row 0 to row 1
     // (K6-23).
+    //
+    // `a11-best-03-4` — the remaining `AdjustSpecialSpawnRulesForVisuals`
+    // arms are per-tick cache state and stay unported here: the 244 rainbow
+    // colour (`AI_001_SetRainbowSlimeColor`), the 636 `Opacity`/`localAI[0]`
+    // counter, the 656/670 `townNpcVariationIndex` sheet pick, the
+    // `SpecialSpawningRules == 0` ai seed (`:126-131`) and the
+    // `IsPortrait || IsHovered` velocity + `FindFrame` walk (`:100-104`,
+    // `SimulateFirstHover` `:180-190`) all need a persistent per-card clock
+    // the pure `portrait_layout` does not own. The alpha = 0 set
+    // (330/372/586/587/619/620) is a no-op for the port: `GetAlpha` forces
+    // White for the bestiary dummy (`NPC.cs:94691-94694`).
+    //
+    // Follow-up precision: the 356 `ai[2] = 1` arm and the
+    // `SpecialSpawningRules == 0` ai seed (`:126-131`) only feed
+    // `FindFrame`, and this icon never runs it, so they have no visible
+    // effect until a FindFrame port lands (the same follow-up as the walk
+    // cycle). 244's `AI_001_SetRainbowSlimeColor` reads `Main.DiscoR/G/B`
+    // plus a clock, and 636's `localAI[0]` counter is `++` per Update, so
+    // both need the per-card clock as well.
     let mut frame = frame_override.filter(|f| *f >= 0).unwrap_or(0) as usize;
     if is_portrait && frame == 0 && matches!(net_id, 299 | 538 | 539 | 639 | 640 | 641 | 642 | 643 | 644 | 645) {
         frame = 1;
+    }
+    // `FindFrame`'s `case 694` (the Water Bolt Mimic, `NPC.cs:78155-78239`):
+    // with `ai[3] == 0` the rest row clamps into `17..=23` and starts at 17.
+    if net_id == 694 && frame == 0 {
+        frame = 17;
     }
     // K6-23 — `DrawNPCDirect`'s wet-dependent anchor arm (`Main.cs:23060-23074`).
     let wet_y = bestiary_wet_y_shift(net_id, is_wet);
@@ -1720,8 +1789,10 @@ fn bestiary_wet_y_shift(net_id: i32, is_wet: bool) -> f32 {
 /// `Main.DrawNPCDirect` at the icon box with the
 /// `NPCID.Sets.NPCBestiaryDrawOffset` row's scale/position/frame
 /// (`portrait_layout`); spill is clipped by the caller's `OverflowHidden`
-/// scissor, never fit-scaled. The UI draws with full light; the slime
-/// variants keep their `NPC.color` tint.
+/// scissor, never fit-scaled. The UI draws with full light; the portrait tint
+/// is White — `GetBestiaryEntryColor()` returns White unconditionally and
+/// `GetAlpha` forces White for `IsABestiaryIconDummy` (`NPC.cs:94684-94694`,
+/// `a11-best-03-7`), so the slime variants' `NPC.color` never reaches the icon.
 fn draw_portrait(
     r: &mut SpriteRenderer,
     lookups: &Lookups,
@@ -1770,7 +1841,31 @@ fn draw_portrait(
     // scaled frame on the hitbox; the Y is the hitbox bottom minus the scaled
     // frame plus the source's `4f` lift (`UpdatePosition` already put `y` at
     // `iconbox.bottom - height - 8`, `UnlockableNPCEntryIcon.cs:120`).
-    let (x, y) = (x + (hit_w - dw) * 0.5, y + hit_h - dh + 4.0);
+    //
+    // `a11-best-03-2`: the source draw also adds `num47 = Main.NPCAddHeight(npc)`
+    // (`Main.cs:23433`) and the per-type `num46` nudges (`:23435-23489`) at the
+    // draw (`Main.cs:25179`'s `... + 4f + num47 + num46`). The cached icon NPC
+    // is the `SetDefaults`-only body (all `ai`/`localAI` zero), so a fresh
+    // `Npc` for the entry's kind reproduces the C# chain; `npc_anchor_nudge`
+    // folds `num47 + num46` (its `num45` X term is always 0 here — it rides
+    // `npc_anchor_nudge_x`). The 694 case below already carries its own
+    // `num46 -= 2` (`Main.cs:23100-23114`), so it skips the nudge.
+    let nudge = if entry.net_id == 694 {
+        0.0
+    } else {
+        let dummy = crate::npc::Npc::new(entry.kind, 0.0, 0.0, 1, 0.0);
+        crate::render::entities::npc_anchor_nudge(&dummy)
+    };
+    let (x, y) = (x + (hit_w - dw) * 0.5, y + hit_h - dh + 4.0 + nudge);
+    // `DrawNPCDirect`'s `case 694` (`Main.cs:23100-23114`): `num46 -= 2` and
+    // `num45 += direction`; the icon's default direction is -1
+    // (`UnlockableNPCEntryIcon.cs:92-96`). `ai[3] == 0` (the icon's ctor), so
+    // the closed/wake-up adds do not fire.
+    let (x, y) = if entry.net_id == 694 {
+        (x - 1.0, y - 2.0)
+    } else {
+        (x, y)
+    };
     // `DrawNPCDirect` draws the NPC's single `npc.frame` rect
     // (`UnlockableNPCEntryIcon.cs:194-207`), never the whole animation
     // sheet: `FindFrame` leaves `frame.Height` at one frame and the idle
@@ -1793,7 +1888,17 @@ fn draw_portrait(
         // frame centre. `push_ui_sprite_rot` pivots the top-left, so shift
         // it by `origin − R(rot)·origin` (the `push_sprite_origin_rot`
         // form, `sprite.rs:786-801`).
-        let origin = [dw * 0.5, dh * 0.5];
+        // `Main.cs:23491-23498` overrides `halfSize` to (55, 107) for the Eye
+        // of Cthulhu (4) and the Twins (125/126); the draw's origin is
+        // `halfSize * npc.scale`, so the pivot is (55, 107)*scale, not the
+        // frame centre (`Main.cs:25179`, `:26848`).
+        let origin = if matches!(entry.net_id, 4 | 125 | 126) {
+            // `halfSize = new Vector2(55f, 107f)` (`Main.cs:23491-23498`); XNA
+            // applies `npc.scale` to the origin, so both axes scale.
+            [55.0 * scale, 107.0 * scale]
+        } else {
+            [dw * 0.5, dh * 0.5]
+        };
         let (s, c) = rotation.sin_cos();
         let tl = [
             x + origin[0] - (origin[0] * c - origin[1] * s),
@@ -1827,8 +1932,8 @@ fn portrait_frames_y(sheet_h: u32, frame_h: f32) -> usize {
 /// The portrait parameters — the `NpcAssets` table's sizes
 /// (`render/entities.rs::draw_npcs`) restated per entry; the humanoid arm
 /// takes the sheet's own frame (`humanoid_frame`, the C# `SetFrameSize`)
-/// and the slime frames are 32x26 scaled by the variant's size scale and
-/// tinted with its `NPC.color`.
+/// and the slime frames are 32x26 scaled by the variant's size scale but
+/// drawn `White` (`GetBestiaryEntryColor`, `a11-best-03-7`).
 #[allow(clippy::type_complexity)]
 fn portrait_data(
     entry: &crate::bestiary::BestiaryEntryDef,
@@ -1862,18 +1967,11 @@ fn portrait_data(
         (NpcKind::PrimeLaser, _) => (sheet_i, 52.0, 52.0, 52.0, white),
         (NpcKind::Slime, Some(v)) => {
             let s = v.stats();
-            (
-                sheet_i,
-                26.0,
-                32.0 * s.scale,
-                26.0 * s.scale,
-                [
-                    s.color[0] as f32 / 255.0,
-                    s.color[1] as f32 / 255.0,
-                    s.color[2] as f32 / 255.0,
-                    s.color[3] as f32 / 255.0,
-                ],
-            )
+            // `GetBestiaryEntryColor()` returns `Color.White` unconditionally and
+            // `GetAlpha` forces white for `IsABestiaryIconDummy`
+            // (`NPC.cs:94684-94694`); the variant `NPC.color` tint is NOT applied
+            // to the icon (`a11-best-03-7`). The per-variant box stays.
+            (sheet_i, 26.0, 32.0 * s.scale, 26.0 * s.scale, white)
         }
         // The hungry (3 frames) / the leech segments (1).
         (NpcKind::Hungry, _) => {
@@ -2046,8 +2144,17 @@ fn portrait_data(
                 .unwrap_or((38.0, 48.0));
             (sheet_i, fh, fw, fh, white)
         }
-        (NpcKind::QueenBee, _) => (sheet_i, 66.0, 66.0, 66.0, white),
-        (NpcKind::SkeletronHead, _) => (sheet_i, 102.0, 80.0, 102.0, white),
+        // `SetFrameSize` (`NPC.cs:66661-66669`) + `Main.cs:25179`: the draw
+        // frame is the SHEET's own width and `height / npcFrameCount`, not the
+        // `SetDefaults` hitbox the old literals carried (a09/best-03-1).
+        (NpcKind::QueenBee, _) => {
+            let (w, h) = npc_frame_size(lookups, entry, (66.0, 66.0));
+            (sheet_i, h, w, h, white)
+        }
+        (NpcKind::SkeletronHead, _) => {
+            let (w, h) = npc_frame_size(lookups, entry, (80.0, 102.0));
+            (sheet_i, h, w, h, white)
+        }
         (NpcKind::WallOfFlesh, _) => (sheet_i, 120.0, 120.0, 120.0, white),
         (NpcKind::TheDestroyer, _) => (sheet_i, 48.0, 48.0, 48.0, white),
         // The segments fold onto the head's entry (never drawn alone);
@@ -2064,10 +2171,24 @@ fn portrait_data(
         (NpcKind::DetonatingBubble, _) => (sheet_i, 36.0, 36.0, 36.0, white),
         (NpcKind::Sharkron, _) => (sheet_i, 120.0, 24.0, 120.0, white),
         (NpcKind::Sharkron2, _) => (sheet_i, 100.0, 24.0, 100.0, white),
-        (NpcKind::SkeletronPrime, _) => (sheet_i, 102.0, 80.0, 102.0, white),
-        (NpcKind::Retinazer, _) => (sheet_i, 110.0, 100.0, 110.0, white),
-        (NpcKind::Spazmatism, _) => (sheet_i, 110.0, 100.0, 110.0, white),
-        (NpcKind::Plantera, _) => (sheet_i, 86.0, 86.0, 86.0, white),
+        (NpcKind::SkeletronPrime, _) => {
+            // The Prime's own 6-row NPC_127 strip (`Main.npcFrameCount[127]`
+            // = 6, 140x940): the sheet frame, not the 102x80 hitbox.
+            let (w, h) = npc_frame_size(lookups, entry, (80.0, 102.0));
+            (sheet_i, h, w, h, white)
+        }
+        (NpcKind::Retinazer, _) => {
+            let (w, h) = npc_frame_size(lookups, entry, (100.0, 110.0));
+            (sheet_i, h, w, h, white)
+        }
+        (NpcKind::Spazmatism, _) => {
+            let (w, h) = npc_frame_size(lookups, entry, (100.0, 110.0));
+            (sheet_i, h, w, h, white)
+        }
+        (NpcKind::Plantera, _) => {
+            let (w, h) = npc_frame_size(lookups, entry, (86.0, 86.0));
+            (sheet_i, h, w, h, white)
+        }
         // The Plantera minions (S1-D-3-wire-plantera-minions): the
         // portrait rests each kind's `SetDefaults` box
         // (`NPC.cs:12364-12437`) - the pumpkin/frost arms' shape.
@@ -2075,7 +2196,10 @@ fn portrait_data(
         (NpcKind::PlanterasHook, _) => (sheet_i, 40.0, 40.0, 40.0, white),
         (NpcKind::PlanterasTentacle, _) => (sheet_i, 24.0, 24.0, 24.0, white),
         (NpcKind::Spore, _) => (sheet_i, 18.0, 18.0, 18.0, white),
-        (NpcKind::BrainOfCthulhu, _) => (sheet_i, 110.0, 160.0, 110.0, white),
+        (NpcKind::BrainOfCthulhu, _) => {
+            let (w, h) = npc_frame_size(lookups, entry, (160.0, 110.0));
+            (sheet_i, h, w, h, white)
+        }
         (NpcKind::Creeper, _) => (sheet_i, 30.0, 30.0, 30.0, white),
         (NpcKind::BoundGoblin, _) => (sheet_i, 48.0, 34.0, 54.0, white),
         // The frost trio: the 4/5/7-frame strips over the 26x40 frames.
@@ -3663,7 +3787,7 @@ fn stats_group_rows(
     entry: &crate::bestiary::BestiaryEntryDef,
     state: UnlockState,
     kills: i32,
-    expert: bool,
+    difficulty: f32,
 ) -> Vec<(InfoRow, f32)> {
     let mut g = Vec::new();
     // `BestiaryDatabaseNPCsPopulator.cs:643-645`: 664 and 687 had their
@@ -3674,7 +3798,7 @@ fn stats_group_rows(
         }
     }
     if state.known() && crate::bestiary::entry_has_stats(entry) {
-        let stats = crate::bestiary::bestiary_stats(entry, expert);
+        let stats = crate::bestiary::bestiary_stats(entry, difficulty);
         g.push((InfoRow::Stats, stats_block_height((stats.value as i32) > 0)));
     }
     g
@@ -3692,7 +3816,7 @@ fn build_info_rows(
     state: UnlockState,
     tracker: &WorldBestiary,
     content_w: f32,
-    expert: bool,
+    difficulty: f32,
 ) -> Vec<(InfoRow, f32)> {
     let mut groups: Vec<Vec<(InfoRow, f32)>> = Vec::new();
     // 1. Nameplate — always produced (`NamePlateInfoElement.cs:19-31`).
@@ -3709,7 +3833,7 @@ fn build_info_rows(
     // 24-31`) and `OrderByDescending(priority)` is stable over equal priority
     // 0 (`UIBestiaryEntryInfoPage.cs:142`, `:165-172`). K6-5.
     let (kills, _needed) = crate::bestiary::kill_progress(entry, &tracker.kills);
-    let stats_rows = stats_group_rows(entry, state, kills, expert);
+    let stats_rows = stats_group_rows(entry, state, kills, difficulty);
     if !stats_rows.is_empty() {
         groups.push(stats_rows);
     }
@@ -3789,7 +3913,7 @@ pub fn info_page_content_height(
     screen: Vec2,
     tracker: &WorldBestiary,
     selected: Option<usize>,
-    expert: bool,
+    difficulty: f32,
 ) -> f32 {
     let Some(idx) = selected else {
         return 0.0; // `FillInfoForEntry(null)` — the empty list.
@@ -3798,9 +3922,60 @@ pub fn info_page_content_height(
     let content_w = page[2] - 4.0 - 20.0;
     let entry = &crate::bestiary::ENTRIES[idx];
     let state = crate::bestiary::unlock_state_gate(entry, tracker);
-    let rows = build_info_rows(r, lookups, entry, state, tracker, content_w, expert);
+    let rows = build_info_rows(r, lookups, entry, state, tracker, content_w, difficulty);
     let heights: Vec<f32> = rows.iter().map(|(_, h)| *h).collect();
     info_page_row_layout(&heights, INFO_PAGE_LIST_PADDING[4]).1
+}
+
+/// The info-page drop row under `mouse` — the `UIBestiaryInfoItemLine`
+/// `MouseOver` hit-test (`:32` wires `OnMouseOver += MouseOver`
+/// unconditionally; the handler at `:160-163` opens with
+/// `SoundEngine.PlaySound(12)`). Only the drop lines are
+/// `UIBestiaryInfoItemLine`s, so only a `InfoRow::Drop` index is returned; the
+/// latch wants the row's identity, not the pointer position. The rows are
+/// stacked exactly as `draw_info_page` lays them out (the `(2, 4, 2, 4)`
+/// content box, `info_page_row_layout`, the `-_viewPosition` ride), and the
+/// list's `OverflowHidden` clip (`UIList.cs:59`) means a point outside the
+/// content box hovers nothing. `None` when nothing is selected or the rows
+/// cannot be measured.
+pub fn info_page_hovered_row(
+    r: &SpriteRenderer,
+    lookups: &Lookups,
+    screen: Vec2,
+    tracker: &WorldBestiary,
+    selected: Option<usize>,
+    difficulty: f32,
+    mouse: Vec2,
+    scroll: f32,
+) -> Option<usize> {
+    let idx = selected?;
+    let page = info_page_rect(&panel_rect(screen));
+    let content = [
+        page[0] + 2.0,
+        page[1] + 4.0,
+        page[2] - 4.0 - 20.0,
+        page[3] - 8.0,
+    ];
+    if !super::in_rect(mouse, content) {
+        return None; // the list clip (`UIList.cs:59`)
+    }
+    let entry = &crate::bestiary::ENTRIES[idx];
+    let state = crate::bestiary::unlock_state_gate(entry, tracker);
+    let rows = build_info_rows(r, lookups, entry, state, tracker, content[2], difficulty);
+    let heights: Vec<f32> = rows.iter().map(|(_, h)| *h).collect();
+    let (tops, total_h) = info_page_row_layout(&heights, INFO_PAGE_LIST_PADDING[4]);
+    let (_, pos) = info_page_set_view(info_page_view_height(page), total_h, scroll);
+    for (n, ((row, _), &top)) in rows.iter().zip(tops.iter()).enumerate() {
+        if !matches!(row, InfoRow::Drop { .. }) {
+            continue;
+        }
+        let ty = content[1] + top - pos;
+        let line = info_item_line_rect([content[0], ty, content[2], 32.0]);
+        if super::in_rect(mouse, line) {
+            return Some(n);
+        }
+    }
+    None
 }
 
 /// The info page (`UIBestiaryEntryInfoPage`) — the 230 px panel beside the
@@ -3826,7 +4001,8 @@ fn draw_info_page(
     mouse: Vec2,
     scroll: f32,
     dragging: bool,
-    expert: bool,
+    difficulty: f32,
+    crimson: bool,
 ) {
     let page = info_page_rect(&panel_rect(screen));
     // The panel body + border (`UIPanel.DrawSelf`, the ctor colours): the
@@ -3894,7 +4070,7 @@ fn draw_info_page(
     let state = crate::bestiary::unlock_state_gate(entry, tracker);
     // The list content box: padding (2, 4, 2, 4) + the scrollbar's -20 width.
     let content = [page[0] + 2.0, page[1] + 4.0, page[2] - 4.0 - 20.0, page[3] - 8.0];
-    let rows = build_info_rows(r, lookups, entry, state, tracker, content[2], expert);
+    let rows = build_info_rows(r, lookups, entry, state, tracker, content[2], difficulty);
     let heights: Vec<f32> = rows.iter().map(|(_, h)| *h).collect();
     let (tops, total_h) = info_page_row_layout(&heights, INFO_PAGE_LIST_PADDING[4]);
     let (view, pos) = info_page_set_view(view_h, total_h, scroll);
@@ -3903,7 +4079,7 @@ fn draw_info_page(
     r.push_clip(content);
     for ((row, _), &top) in rows.iter().zip(tops.iter()) {
         let ty = content[1] + top - pos;
-        draw_info_row(r, lookups, row, content, ty, entry, state, tracker, screen, mouse, expert);
+        draw_info_row(r, lookups, row, content, ty, entry, state, tracker, screen, mouse, difficulty, crimson);
     }
     r.pop_clip();
     // The scrollbar thumb (`UIScrollbar.DrawSelf`, `UIScrollbar.cs:103-124`)
@@ -3946,7 +4122,8 @@ fn draw_info_row(
     tracker: &WorldBestiary,
     screen: Vec2,
     mouse: Vec2,
-    expert: bool,
+    difficulty: f32,
+    crimson: bool,
 ) {
     let tx = content[0];
     match row {
@@ -3959,7 +4136,7 @@ fn draw_info_row(
                 r,
                 lookups,
                 content[0] + (content[2] - nw) * 0.5,
-                ty + 2.0 + (24.0 - text::line_height(lookups)) * 0.5 - 2.0, // `UIText.DrawSelf` (`:138`, K6-16)
+                ty + 2.0 + (24.0 - 16.0) * 0.5 - 2.0, // `UIText.DrawSelf` (`:138`, K6-16); the box is 16*scale (`UIText.cs:187`), not the 29 px line spacing
                 1.0,
                 [1.0; 4],
                 &shown_name,
@@ -3984,7 +4161,7 @@ fn draw_info_row(
             // `:35-84`: tier 0 builds neither the backdrop nor the overlays
             // (the whole block is inside `if (flag)`), so a locked entry
             // shows only `Icon_Locked` over that panel.
-            let (backdrop, overlays) = portrait_decorations(entry.net_id, state);
+            let (backdrop, overlays) = portrait_decorations(entry.net_id, state, crimson);
             let portrait_color = backdrop
                 .map(|(_, tint)| tint)
                 .unwrap_or([255, 255, 255, 255]);
@@ -4052,11 +4229,20 @@ fn draw_info_row(
                 7.0,
                 super::color::tint([43, 56, 101, 255]),
             );
+            // `UIText.DrawSelf` (`UIText.cs:154-155`): `TextOriginX = 0.5`
+            // centres the wrapped block on its widest laid-out line
+            // (`ChatManager.GetStringSize`, `ChatManager.cs:191-199`), inside
+            // the 187 px = `panel_w - 8` text box.
+            let block_w = lines
+                .iter()
+                .map(|line| text::hud_text_width(r, lookups, line, 0.8))
+                .fold(0.0_f32, f32::max);
+            let line_x = px + 4.0 + (panel_w - 8.0 - block_w) * 0.5;
             for (i, line) in lines.iter().enumerate() {
                 text::hud_text(
                     r,
                     lookups,
-                    px + 4.0,
+                    line_x,
                     ty + 12.0 + i as f32 * line_h - 2.0 * 0.8,
                     0.8,
                     [1.0; 4],
@@ -4065,7 +4251,12 @@ fn draw_info_row(
             }
         }
         InfoRow::Stats => {
-            let stats = crate::bestiary::bestiary_stats(entry, expert);
+            let stats = crate::bestiary::bestiary_stats(entry, difficulty);
+            // `a11-best-05-1`: `RefreshStats` calls `SetDefaults` (`NPC.cs:8466`)
+            // → `ScaleStats_ByDifficulty` (`:18215-18224`) keyed on
+            // `Main.Difficulty`, so HP ×2 / damage ×2 / money ×2.5 / KB ×0.9 at
+            // Expert (×3 / ×3 / ×2.5 / ×0.8 at Master); `bestiary_stats` now
+            // takes that difficulty and applies the `npc_scaling` curves.
             // `NPCStatsReportInfoElement.cs:124-128`: at/above tier 2 the real
             // values, below it "???". The Torch God 664's `HideStats` forces
             // "???" even at tier 4
@@ -4196,12 +4387,17 @@ fn draw_info_row(
             let avail = panel[2] - 38.0 - 5.0; // PaddingLeft 38, PaddingRight 5 (`:74`/`:81`)
             let w = text::hud_text_width(r, lookups, &label, 0.8);
             let scale = if w > avail { 0.8 * avail / w } else { 0.8 };
-            let lh = text::line_height(lookups) * scale;
+            // `UIText.MinHeight` is the fixed `16 * textScale` box
+            // (`UIText.cs:181-190`), and `VAlign = 0.5` centres it before
+            // `DrawSelf` subtracts `2 * textScale` (`UIElement.cs:319-326`);
+            // the `DynamicallyScaleDownToWidth` shrink only changes the DRAW
+            // scale, not the seat (`UIText.cs:143-153`, `a11-best-05-3`).
+            let lh = 16.0 * 0.8;
             text::hud_text(
                 r,
                 lookups,
                 panel[0] + 38.0,
-                ty + (34.0 - lh) * 0.5 - 2.0 * scale, // `UIText.DrawSelf` (`:138`, K6-16)
+                ty + (34.0 - lh) * 0.5 - 2.0 * 0.8, // `UIText.DrawSelf` (`:138`, K6-16)
                 scale,
                 [1.0; 4],
                 &label,
@@ -4265,7 +4461,11 @@ fn star_rect(origin: [f32; 2], i: usize) -> [f32; 4] {
 /// The container's `(Left 10, Top 6)` offset is applied by the caller;
 /// `origin` here is the container's top-left.
 fn draw_stars(r: &mut SpriteRenderer, lookups: &Lookups, origin: [f32; 2], filled: i32) {
-    for i in 0..5usize {
+    // `NPCPortraitInfoElement.cs:131` builds the stars in a REVERSE loop
+    // (`for (int num10 = num5 - 1; num10 >= 0; num10--)`), so child order is
+    // [4,3,2,1,0] and star 0 is pushed LAST — it wins the 4 px overlap with
+    // its right neighbour (`a11-best-06-1`).
+    for i in (0..5usize).rev() {
         let sheet = if (i as i32) < filled {
             lookups.ui_bestiary_star_light
         } else {
@@ -4918,7 +5118,7 @@ mod tests {
         // read `bestiary_npc_sheets[174]`, one past the then-174-entry table
         // (`assets.rs`'s `[u16; 174]`), and panicked the page; every arm now
         // derives its sheet from the entry's own vanilla `net_id` through
-        // `Lookups::bestiary_sheet_index` (the helper at `assets.rs:1512`).
+        // `Lookups::bestiary_sheet_index` (the helper at `assets.rs:5085`).
         let lk = full_bestiary_lookups();
         assert_eq!(
             lk.bestiary_npc_sheets.len(),
@@ -5001,11 +5201,12 @@ mod tests {
             .iter()
             .find(|e| e.net_id == 439)
             .expect("the cultist bestiary entry");
-        // The appended id resolves the appended sheet slot (the last row).
-        assert_eq!(
-            lk.bestiary_sheet_index(439),
-            Some(crate::assets::BESTIARY_NPC_SHEET_IDS.len() - 1)
-        );
+        // `NPCID.CultistBoss = 439` (`ID/NPCID.cs:11947`) is the Lunatic
+        // Cultist. The port table puts it at base-roster slot 440 — `assets.rs`
+        // pins `BESTIARY_NPC_SHEET_IDS[440] == 439`; the 172 appended rows
+        // follow it, so the table's `len() - 1` is the appended tail, not this
+        // slot.
+        assert_eq!(lk.bestiary_sheet_index(439), Some(440));
         let sheet = entry_sheet(&lk, entry).expect("the NPC_439 sheet");
         assert_eq!((sheet.width, sheet.height), (46, 1024));
         // The portrait arm: frame height 1024/16 = 64, frame width 46.
@@ -5024,10 +5225,25 @@ mod tests {
 
     #[test]
     fn every_catalog_entry_survives_the_portrait_arm() {
-        // The other direction: every entry in the catalog (including the
-        // slime variants' negative net ids, which have no sheet slot and so
-        // skip the portrait) resolves without an out-of-range index.
+        // The other direction: every entry in the catalog resolves without an
+        // out-of-range index. The nine slime variants' NEGATIVE net ids map
+        // through `NPCID.FromNetId` (`ID/NPCID.cs:10451-10460`, `:12478-12485`):
+        // -1/-2 ride the Corrupt Slime's sheet (81), -3..=-10 the base Slime's
+        // (1), so they DO get a portrait (`assets::bestiary_sheet_index`
+        // unwinds the two's-complement `net_id as u16`; a11-best-02-4).
         let lk = full_bestiary_lookups();
+        for (negative, base) in [
+            (u16::MAX, 81u16),     // -1
+            (u16::MAX - 1, 81),    // -2
+            (0xFFF6, 1),           // -10
+            (0xFFFD, 1),           // -3
+        ] {
+            assert_eq!(
+                lk.bestiary_sheet_index(negative),
+                lk.bestiary_sheet_index(base),
+                "net {negative} must ride the base {base} sheet"
+            );
+        }
         for entry in crate::bestiary::ENTRIES.iter() {
             let (_sheet_i, frame_h, w, h, tint) = portrait_data(entry, &lk);
             assert!(
@@ -5036,9 +5252,18 @@ mod tests {
                 entry.name
             );
             assert!(tint.iter().all(|c| c.is_finite()), "{} tint", entry.name);
+            if entry.net_id < 0 {
+                // The slime variants keep their portrait through the FromNetId
+                // remap (no more blank `Slot_Back`).
+                assert!(
+                    entry_sheet(&lk, entry).is_some(),
+                    "{} negative net id must resolve a base sheet",
+                    entry.name
+                );
+            }
             if entry.net_id >= 0 {
                 // A positive net id resolves a sheet exactly when it is one of
-                // the table's 174 rows (the table drives `bestiary_sheet_index`).
+                // the table's 441 rows (the table drives `bestiary_sheet_index`).
                 let tabled = crate::assets::BESTIARY_NPC_SHEET_IDS.contains(&(entry.net_id as u16));
                 assert_eq!(entry_sheet(&lk, entry).is_some(), tabled, "{}", entry.name);
             }
@@ -5393,7 +5618,8 @@ mod tests {
             whole,
             [40.0 / 1024.0, 80.0 / 1024.0, 100.0 / 1024.0, 110.0 / 1024.0]
         );
-        // The button body: the frame shrunk 2 px per side and centred
+        // The button body: the frame cropped by 2 px overall (right/bottom)
+        // and centred
         // (`rectangle2.Width -= 2`), so the emote button's 60x30 sheet
         // paints 28x28 at (535, 279).
         let dst = two_frame_dst(&sheet, EMOTE_BUTTON_RECT);
@@ -5447,6 +5673,24 @@ mod tests {
         assert_eq!(bar[0], panel[0] + 12.0);
         assert_eq!(bar[2], panel[2] - 24.0);
         assert_eq!(bar[1] + bar[3], panel[1] + panel[3] - 90.0 - 8.0);
+    }
+
+    #[test]
+    fn completion_percent_fills_the_named_percent_hole() {
+        // `GetTextValueWith` is a NAMED substitution (`UIBestiaryTest.cs:190-196`,
+        // `Language.cs:40-43`) over the `{Percent} Collected` row
+        // (`Content.en-US.Game.json:1515`); positional `{0}` formatting would
+        // print the placeholder literally. `PrettifyPercentDisplay(0.875, "P2")`
+        // trims to "87.5%" (`Utils.cs:1132-1136`).
+        //
+        // The row is a shipped resource, so the singleton must load English the
+        // way startup does; otherwise `LanguageManager.GetText` hands back the
+        // unknown-key placeholder, i.e. the key itself (`LanguageManager.cs:443`).
+        let _guard = crate::lang::test_lock().lock().unwrap_or_else(|e| e.into_inner());
+        crate::lang::init(tr_core::localization::GameCulture::English);
+        let got = completion_percent_text(0.875);
+        assert!(!got.contains('{'), "the named hole leaked: {got}");
+        assert_eq!(got, "87.5% Collected");
     }
 
     #[test]
@@ -5546,10 +5790,10 @@ mod tests {
         // F3 — `NPCPortraitInfoElement.cs:35-84`: tier 0 builds neither the
         // backdrop nor the overlays; the portrait keeps only Slot_Back +
         // Icon_Locked.
-        let (backdrop, overlays) = portrait_decorations(122, UnlockState::NotKnownAtAll);
+        let (backdrop, overlays) = portrait_decorations(122, UnlockState::NotKnownAtAll, false);
         assert!(backdrop.is_none());
         assert!(overlays.is_empty());
-        let (backdrop, _) = portrait_decorations(122, UnlockState::CanShowPortraitOnly);
+        let (backdrop, _) = portrait_decorations(122, UnlockState::CanShowPortraitOnly, false);
         assert_eq!(backdrop.expect("tier 1 backdrop").0, "MapBG8");
     }
 
@@ -5566,7 +5810,7 @@ mod tests {
             .find(|e| e.net_id == 687)
             .expect("the Mystic Frog row");
         for entry in [torch, frog] {
-            let rows = stats_group_rows(entry, UnlockState::CanShowDropsWithDropRates, 5, false);
+            let rows = stats_group_rows(entry, UnlockState::CanShowDropsWithDropRates, 5, 1.0);
             assert!(
                 rows.iter()
                     .all(|(row, _)| !matches!(row, InfoRow::KillCounter(_))),
@@ -5785,32 +6029,32 @@ mod tests {
 
         let known = UnlockState::CanShowStats;
         // No kills: the whole Stats category is empty for town/critter.
-        assert!(stats_group_rows(guide, known, 0, false).is_empty());
-        assert!(stats_group_rows(squirrel, known, 0, false).is_empty());
+        assert!(stats_group_rows(guide, known, 0, 1.0).is_empty());
+        assert!(stats_group_rows(squirrel, known, 0, 1.0).is_empty());
         // With kills the town page keeps only the kill counter — no Stats.
-        let g = stats_group_rows(guide, known, 5, false);
+        let g = stats_group_rows(guide, known, 5, 1.0);
         assert_eq!(g.len(), 1);
         assert!(matches!(g[0].0, InfoRow::KillCounter(_)));
         // An enemy page gets the kill counter then the stats grid (K6-5).
-        let g = stats_group_rows(slime, known, 5, false);
+        let g = stats_group_rows(slime, known, 5, 1.0);
         assert_eq!(g.len(), 2);
         assert!(matches!(g[0].0, InfoRow::KillCounter(_)));
         assert!(matches!(g[1].0, InfoRow::Stats));
         assert_eq!(
             g[1].1,
-            stats_block_height(crate::bestiary::bestiary_stats(slime, false).value > 0.0)
+            stats_block_height(crate::bestiary::bestiary_stats(slime, 1.0).value > 0.0)
         );
         // Tier 0: `NPCKillCounterInfoElement.cs:24-30` gates only on
         // `killCount >= 1` (no unlock-state), so a critter killed without a
         // sight registration (tier 0, 5 kills) still shows its counter but no
         // stats grid — the reachable tier-0-with-kills case.
-        let g = stats_group_rows(squirrel, UnlockState::NotKnownAtAll, 5, false);
+        let g = stats_group_rows(squirrel, UnlockState::NotKnownAtAll, 5, 1.0);
         assert_eq!(g.len(), 1);
         assert!(matches!(g[0].0, InfoRow::KillCounter(_)));
         // An enemy at tier 0 has no kill, so nothing at all (the stats
         // provider returns null below tier 1, `NPCStatsReportInfoElement.cs:
         // 57-62`).
-        assert!(stats_group_rows(slime, UnlockState::NotKnownAtAll, 0, false).is_empty());
+        assert!(stats_group_rows(slime, UnlockState::NotKnownAtAll, 0, 1.0).is_empty());
     }
 
     #[test]
@@ -5886,7 +6130,7 @@ mod tests {
     #[test]
     fn the_backdrop_prefers_the_matched_provider() {
         // `NPCPortraitInfoElement.cs:43-57`: the first preference-matched
-        // provider with an image wins. The Eater of Worlds head (6) carries
+        // provider with an image wins. The Eater of Souls (6) carries
         // TheCorruption (tag 26, MapBG6) plain + preferred and
         // UndergroundCorruption (tag 27, MapBG23) plain — the preferred
         // TheCorruption wins both image and color (200, 200, 200).
@@ -5911,11 +6155,28 @@ mod tests {
     fn the_world_evil_preference_picks_the_corrupt_arm() {
         // `BestiaryPortraitBackgroundBasedOnWorldEvilProviderPreferenceInfoElement.cs:22-29`:
         // the Desert Djinn (533) / Tomb Crawler (529) wrap the corrupt +
-        // crimson underground-desert providers; the port's
-        // `WorldGen.crimson == false` default picks the corrupt arm
-        // (tag 30, MapBG40) over the plain crimson row (tag 35, MapBG41).
+        // crimson underground-desert providers; the default `crimson == false`
+        // picks the corrupt arm (tag 30, MapBG40).
         assert_eq!(portrait_backdrop(533), Some(("MapBG40", [255, 255, 255, 255])));
         assert_eq!(portrait_backdrop(529), Some(("MapBG40", [255, 255, 255, 255])));
+        // `WorldGen.crimson == true` picks the crimson provider (tag 35,
+        // MapBG41) — the same `Matches` arm.
+        assert_eq!(
+            portrait_backdrop_for_evil(533, true),
+            Some(("MapBG41", [255, 255, 255, 255]))
+        );
+        assert_eq!(
+            portrait_backdrop_for_evil(529, true),
+            Some(("MapBG41", [255, 255, 255, 255]))
+        );
+        // The live info-page path threads the same flag
+        // (`portrait_decorations` -> `draw_info_row`, a11-best-07-1), so the
+        // rendered backdrop follows the world evil rather than the corrupt
+        // default.
+        let (backdrop, _) = portrait_decorations(533, UnlockState::CanShowPortraitOnly, true);
+        assert_eq!(backdrop, Some(("MapBG41", [255, 255, 255, 255])));
+        let (backdrop, _) = portrait_decorations(533, UnlockState::CanShowPortraitOnly, false);
+        assert_eq!(backdrop, Some(("MapBG40", [255, 255, 255, 255])));
     }
 
     #[test]
@@ -6032,7 +6293,7 @@ mod tests {
         assert!(flavor_text(&entry, UnlockState::CanShowPortraitOnly).is_none());
         let got = flavor_text(&entry, UnlockState::CanShowStats).expect("the biome fallback");
         assert_eq!(got, crate::lang::text("Bestiary_BiomeText.biome_TheUnderworld"));
-        // The highest-DisplayTextPriority scan: the Spazmatism (128) carries
+        // The highest-DisplayTextPriority scan: the PrimeCannon (128) carries
         // only the NightTime tag row, so its fallback is biome_NightTime.
         assert_eq!(flavor_fallback_key(128), Some("Bestiary_BiomeText.biome_NightTime"));
     }

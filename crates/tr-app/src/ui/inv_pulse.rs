@@ -1,13 +1,13 @@
 //! `Main.invAlpha` / `Main.invDir` — the Interface-Logic-2 inventory pulse
-//! (`Main.DrawInterface_24_InterfaceLogic2`, `Main.cs:45695-45711`), W4-f23
+//! (`Main.DrawInterface_24_InterfaceLogic2`, `Main.cs:46921-46934`), W4-f23
 //! deviation fix: the crafting grid's selection overlay used the constant
 //! midpoint 210 as a stand-in; this ports the exact curve.
 //!
 //! The C# statics start at `invAlpha = 1f`, `invDir = 1f`
 //! (`Main.cs:66846-66847`); every draw-interface pass adds `invDir * 0.2f`
 //! and clamps into `[180, 240]`, flipping the direction at each rail
-//! (`:45697-45707`). `Main.inventoryBack` is then the byte-truncated
-//! `(invAlpha, invAlpha, invAlpha, invAlpha)` (`:45708`) — the tint
+//! (`:46923-46932`). `Main.inventoryBack` is then the byte-truncated
+//! `(invAlpha, invAlpha, invAlpha, invAlpha)` (`:46934`) - the tint
 //! `ItemSlot.Draw`'s context-41 `Inventory_Back24` selection overlay reads
 //! (`ItemSlot.cs:2371-2374`). The first tick clamps 1.2 up to 180, so the
 //! pulse enters the band immediately and rises.
@@ -37,7 +37,7 @@ impl Default for InvPulse {
 }
 
 impl InvPulse {
-    /// One `DrawInterface_24_InterfaceLogic2` tick (`Main.cs:45697-45707`):
+    /// One `DrawInterface_24_InterfaceLogic2` tick (`Main.cs:46923-46932`):
     /// `invAlpha += invDir * 0.2f`, then the two independent clamps — `> 240`
     /// pins 240 and flips down, `< 180` pins 180 and flips up. The order
     /// matters only in that both run every tick (a rail hit never skips the
@@ -54,7 +54,7 @@ impl InvPulse {
         }
     }
 
-    /// `Main.inventoryBack = new Color((byte)invAlpha, ...)` (`Main.cs:45708`)
+    /// `Main.inventoryBack = new Color((byte)invAlpha, ...)` (`Main.cs:46934`)
     /// as the renderer tint: the float truncated to a byte, all four
     /// channels, over 255. `(byte)` wraps mod 256 in C#, but the clamped
     /// band `[180, 240]` never leaves byte range.
@@ -69,7 +69,7 @@ mod tests {
     use super::*;
 
     /// The initial state is the C# statics' init (`Main.cs:66846-66847`),
-    /// and the FIRST tick clamps 1.2 up to the 180 rail (`:45703-45706`) —
+    /// and the FIRST tick clamps 1.2 up to the 180 rail (`:46929-46933`) -
     /// the pulse enters the band immediately, not after 900 ticks.
     #[test]
     fn the_first_tick_clamps_into_the_band() {
@@ -77,11 +77,11 @@ mod tests {
         assert_eq!((p.alpha, p.dir), (1.0, 1.0));
         p.tick();
         assert_eq!((p.alpha, p.dir), (180.0, 1.0));
-        // The byte colour is (180,180,180,180)/255 (`:45708`).
+        // The byte colour is (180,180,180,180)/255 (`:46934`).
         assert_eq!(p.inventory_back(), [180.0 / 255.0; 4]);
     }
 
-    /// The exact curve (`Main.cs:45697-45707`): +0.2 per tick up to the 240
+    /// The exact curve (`Main.cs:46923-46932`): +0.2 per tick up to the 240
     /// rail (~300 ticks from 180), the rail tick pins 240 EXACTLY and flips,
     /// then -0.2 per tick down to 180 (~300 ticks), pin + flip, repeat — a
     /// ~600-tick triangle wave, NOT the midpoint-210 constant. The f32

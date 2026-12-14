@@ -111,23 +111,31 @@ pub struct PackChildLayout {
     pub content_rect: [f32; 4],
 }
 
-/// The layout walk for a card of width `w` (the height is pinned 102).
-/// Positions are relative to the panel's inner origin, like the C#'s
-/// `Left`/`Top` styles.
-pub fn pack_child_layout(w: f32, name_h: f32, author_h: f32, divider_h: f32) -> PackChildLayout {
+/// The layout walk for a card of INNER width `inner_w` (the height is
+/// pinned 102; the panel's `SetPadding(5)` (`UIResourcePack.cs:51`) is
+/// already subtracted). Positions are relative to the panel's inner origin,
+/// like the C#'s `Left`/`Top` styles, and the C#'s percentage `Width`s
+/// resolve against `_innerDimensions` — passing the outer card width would
+/// over-size the divider and content by `2 * PANEL_PADDING` px.
+pub fn pack_child_layout(
+    inner_w: f32,
+    name_h: f32,
+    author_h: f32,
+    divider_h: f32,
+) -> PackChildLayout {
     let left = 77.0; // `:59`
     let mut top = 4.0; // `:60`
     let name_pos = [left, top];
     top += name_h + 6.0; // `:67`
     let author_pos = [left, top];
     top += author_h + 10.0; // `:74`
-    let divider_rect = [72.0, top, w - 80.0, divider_h]; // `:78-82` (-80f, 100%)
+    let divider_rect = [72.0, top, inner_w - 80.0, divider_h]; // `:78-82` (-80f, 100%)
     top += divider_h + 5.0; // `:86`
     PackChildLayout {
         name_pos,
         author_pos,
         divider_rect,
-        content_rect: [left, top, w - left, 92.0 - top], // `:89-92`
+        content_rect: [left, top, inner_w - left, 92.0 - top], // `:89-92`
     }
 }
 
@@ -170,16 +178,18 @@ mod tests {
 
     /// The child walk (`:57-96`): with a 16 px name, 11.2 px author (0.7
     /// scale) and a 2 px divider the tops walk 4 → 26 → 47.2 → 54.2; the
-    /// content panel fills 92 - 54.2 = 37.8 px at width W - 77.
+    /// content panel fills 92 - 54.2 = 37.8 px at width W - 77. The width
+    /// argument is the card's INNER width (`UIResourcePack.cs:51`
+    /// `SetPadding(5)`), so a 500 px card passes 490.
     #[test]
     fn the_child_layout_walks_the_top_accumulator() {
-        let l = pack_child_layout(500.0, 16.0, 11.2, 2.0);
+        let l = pack_child_layout(490.0, 16.0, 11.2, 2.0);
         assert_eq!(l.name_pos, [77.0, 4.0]);
         assert_eq!(l.author_pos, [77.0, 26.0]);
-        assert_eq!(l.divider_rect, [72.0, 47.2, 420.0, 2.0]);
+        assert_eq!(l.divider_rect, [72.0, 47.2, 410.0, 2.0]);
         assert_eq!(l.content_rect[0], 77.0);
         assert_eq!(l.content_rect[1], 54.2);
-        assert_eq!(l.content_rect[2], 423.0);
+        assert_eq!(l.content_rect[2], 413.0);
         assert_eq!(l.content_rect[3], 92.0 - 54.2);
         assert_eq!((HEIGHT, MIN_WIDTH, PANEL_PADDING), (102.0, 102.0, 5.0));
     }
@@ -838,7 +848,10 @@ pub(crate) fn open_resource_packs_folder() -> std::io::Result<()> {
 
 /// `Draw` (`:537-541` → `base.Draw`): the panel, the two lists of
 /// `UIResourcePack` cards, the titles, the header, the separator and the two
-/// fat buttons. `mouse` drives the hover colours + the card hover.
+/// fat buttons. `mouse` drives the hover colours + the card hover. Returns
+/// the per-button MouseText key over the pointer (`DisplayMouseTextIfHovered`
+/// via the six `OnUpdate` hooks) for the caller's `front_hint` channel —
+/// `None` when no button is hovered.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn draw(
     r: &mut SpriteRenderer,
@@ -846,13 +859,18 @@ pub(crate) fn draw(
     state: &mut PackSelectionState,
     screen: Vec2,
     mouse: Vec2,
-) {
+) -> Option<&'static str> {
     let header_text = crate::lang::text("UI.ResourcePacks");
     let header_w = match &lookups.death_font {
         Some(f) => font_width(f, &header_text, 1.0),
         None => r.text_width(&header_text, 1.0),
     };
     let l = layout(screen, header_w);
+    // `UIList.DrawSelf` (`UIList.cs:179-186`) re-runs the scroll clamp every
+    // frame (`UpdateScrollbar` -> `UIScrollbar.SetView`, `:132-139` ->
+    // `:72-78`), so the painted rows and the hover/click table read the
+    // clamped offset — not only after the three click mutations.
+    clamp_scrolls(state, &l);
     let available = state.available();
     let enabled = state.enabled();
     let divider_h = lookups.ui_divider.map_or(4.0, |s| s.height as f32);
@@ -925,6 +943,19 @@ pub(crate) fn draw(
         &mut state.open_folder_faded,
         mouse,
     );
+
+    // The six `OnUpdate` hooks' `DisplayMouseTextIfHovered` (`:503-535`):
+    // the same hit table as the click, so the hint matches what a press
+    // would do.
+    hover_text_key(
+        &l,
+        &available,
+        &enabled,
+        state.available_scroll,
+        state.enabled_scroll,
+        divider_h,
+        mouse,
+    )
 }
 
 /// One `AddBackAndFolderButtons` panel: the 0.7-large, 12-padded
@@ -992,29 +1023,60 @@ fn draw_list(
         if card.card[1] + card.card[3] <= list[1] || card.card[1] >= list[1] + list[3] {
             continue;
         }
-        draw_pack_card(r, lookups, &state.packs.packs[store], &card, enabled_list, row, view.len(), mouse);
+        draw_pack_card(
+            r,
+            lookups,
+            &state.packs.packs[store],
+            &card,
+            list,
+            enabled_list,
+            row,
+            view.len(),
+            mouse,
+        );
     }
     r.pop_clip();
     // The scrollbar (always a child on this screen, `:379-386`/`:412-418`;
     // AutoHide is false — the ctor never sets it, `UIScrollbar.cs:29`).
-    panel::draw_scrollbar(r, lookups, bar, list[3], content_h, scroll, false);
+    // Both bars are `new UIScrollbar { ... }` with no theme argument
+    // (`:382-387`, `:416-420`), so the ctor default **Blue** theme applies —
+    // `Images/UI/Scrollbar` (`UIScrollbar.cs:56-66`), not `draw_scrollbar`'s
+    // Cyan `Scrollbar2` default (`panel.rs:345-360`).
+    panel::draw_scrollbar_themed(
+        r,
+        lookups,
+        bar,
+        list[3],
+        content_h,
+        scroll,
+        false,
+        lookups.ui_scrollbar_blue,
+        0.85,
+    );
 }
 
 /// One `UIResourcePack` card (`UIResourcePack.cs:40-114` +
 /// `PopulatePackList`'s buttons). `enabled_row` picks the four-button strip;
-/// `row`/`count` feed the offset arrows' dead-end gate (`:131`).
+/// `row`/`count` feed the offset arrows' dead-end gate (`:131`). `list` is
+/// the owning `UIList` rect: the C# hit chain descends only through every
+/// ancestor's `ContainsPoint` (`UIElement.cs:330-358`), so a card that
+/// straddles the viewport edge is not hoverable from outside the list. The
+/// name/author/divider/buttons ride the card's inner clip (`OverflowHidden =
+/// true`, `UIResourcePack.cs:53` -> `UIElement.cs:226-241`); the panel,
+/// icon and border are `DrawSelf` and stay unclipped.
 #[allow(clippy::too_many_arguments)]
 fn draw_pack_card(
     r: &mut SpriteRenderer,
     lookups: &assets::Lookups,
     pack: &ResourcePack,
     card: &kit::PackCard,
+    list: [f32; 4],
     enabled_row: bool,
     row: usize,
     count: usize,
     mouse: Vec2,
 ) {
-    let hover = crate::ui::in_rect(mouse, card.card);
+    let hover = crate::ui::in_rect(mouse, list) && crate::ui::in_rect(mouse, card.card);
     let (bg, border) = if hover {
         (kit::PACK_BG_HOVER, kit::PACK_BORDER_HOVER)
     } else {
@@ -1034,6 +1096,14 @@ fn draw_pack_card(
     if let Some(borders) = lookups.ach_borders {
         crate::ui::push_whole(r, lookups, &borders, card.icon_border, [1.0; 4]);
     }
+    // The children clip at the card's INNER rect (`OverflowHidden = true`,
+    // `UIResourcePack.cs:53` + the `UIElement.Draw` scissor,
+    // `UIElement.cs:226-241`); nested inside the list scissor the two
+    // intersect, so a long name stops at the card edge, not the list edge.
+    r.push_clip(uistate::inner(card.card, [PANEL_PADDING; 4]));
+    // Every button probe mirrors the C# hit chain: the list ancestor must
+    // contain the pointer too (`UIElement.cs:330-358`).
+    let in_list = |rect: [f32; 4]| crate::ui::in_rect(mouse, list) && crate::ui::in_rect(mouse, rect);
     // The name (UIText scale 1, `:61-65`) + the author (0.7, `:68-72`).
     text::border_string(r, lookups, card.name_pos[0], card.name_pos[1] - 2.0, [1.0; 4], &pack.name);
     let author = kit::author_line(pack);
@@ -1055,18 +1125,46 @@ fn draw_pack_card(
     } else {
         color::tint(color::mul([219, 112, 147, 255], 0.7)) // Color.PaleVioletRed
     };
-    draw_group_button(r, lookups, b.toggle, toggle_color, crate::ui::in_rect(mouse, b.toggle));
+    draw_group_button(r, lookups, b.toggle, toggle_color, in_list(b.toggle));
     draw_button_frame(r, lookups, b.toggle, if pack.is_enabled { 0 } else { 1 }, 1);
     // The info button (`CreatePackInfoButton`, `:242-261`): the
     // UIResourcePackInfoButton's PanelGrayscale at Lerp(Black, _color, 0.8)*0.5
     // (`UIResourcePackInfoButton.cs:43`). `_color` is the `UITextPanel`
     // `TextColor`, which this screen never assigns, so it stays White
     // (`UITextPanel.cs:18`) — NOT `Colors.InventoryDefaultColor`.
-    let info_hover = crate::ui::in_rect(mouse, b.info);
-    let info_tint = color::tint(crate::ui::text_panels::base_panel_tint([255, 255, 255, 255]));
-    uistate::draw_spliced_panel(r, lookups, lookups.cc_panel_gray, b.info, 10.0, 10.0, 10.0, 10.0, info_tint);
-    if info_hover {
-        uistate::draw_spliced_panel(r, lookups, lookups.cc_panel_border, b.info, 10.0, 10.0, 10.0, 10.0, [1.0; 4]);
+    let info_hover = in_list(b.info);
+    // `UIResourcePackInfoButton<T>.DrawSelf` (`UIResourcePackInfoButton.cs:36-50`)
+    // through the shared plan port (audit a12-s15-6): the plan carries the
+    // C# `(int)` rect truncation (`:41`), the `Lerp(Black, _color, 0.8)*0.5`
+    // tint (`:43`) and the White hover border (`:44-47`).
+    let info_plan = crate::ui::text_panels::PackInfoButton::default().draw_plan(b.info, info_hover);
+    if let Some((rect, tint)) = info_plan.base {
+        let rf = [rect[0] as f32, rect[1] as f32, rect[2] as f32, rect[3] as f32];
+        uistate::draw_spliced_panel(
+            r,
+            lookups,
+            lookups.cc_panel_gray,
+            rf,
+            10.0,
+            10.0,
+            10.0,
+            10.0,
+            color::tint(tint),
+        );
+    }
+    if let Some(rect) = info_plan.hover_border {
+        let rf = [rect[0] as f32, rect[1] as f32, rect[2] as f32, rect[3] as f32];
+        uistate::draw_spliced_panel(
+            r,
+            lookups,
+            lookups.cc_panel_border,
+            rf,
+            10.0,
+            10.0,
+            10.0,
+            10.0,
+            [1.0; 4],
+        );
     }
     if let Some(info) = lookups.cc_char_info {
         let ix = b.info[0] + (b.info[2] - info.width as f32) * 0.5;
@@ -1080,11 +1178,12 @@ fn draw_pack_card(
     if let (Some(up), Some(down)) = (b.order_up, b.order_down) {
         let cyan = color::tint(color::mul([224, 255, 255, 255], 0.7)); // Color.LightCyan
         let _ = (row, count); // the gate is click-side (`:131`), not draw-side
-        draw_group_button(r, lookups, up, cyan, crate::ui::in_rect(mouse, up));
+        draw_group_button(r, lookups, up, cyan, in_list(up));
         draw_button_frame(r, lookups, up, 0, 0);
-        draw_group_button(r, lookups, down, cyan, crate::ui::in_rect(mouse, down));
+        draw_group_button(r, lookups, down, cyan, in_list(down));
         draw_button_frame(r, lookups, down, 1, 0);
     }
+    r.pop_clip();
 }
 
 /// `GroupOptionButton.DrawSelf`'s base panel (`GroupOptionButton.cs:233`):

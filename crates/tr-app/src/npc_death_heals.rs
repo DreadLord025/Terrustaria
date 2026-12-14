@@ -21,9 +21,9 @@
 //!
 //! ## The recorded quirks (kept verbatim)
 //!
-//! - The common preamble's `num` flag: netID 16/121 force 1 (NO
-//!   life/mana roll at all), netID 81 forces 1 for the FIRST roll but
-//!   still runs the SECOND (`RollLuck(2)`) mana roll (`:79534-79556`).
+//! - The common preamble's `num` flag: netID 16/121/81 all force
+//!   `num` 1 — NO life/mana roll at all (both the `RollLuck(6)` and the
+//!   `RollLuck(2)` gates skip, `:79534-79556`).
 //! - The first roll's mana-vs-heart pick: `Next(2) == 0 && mana < max`
 //!   → star; ELSE `Next(2) == 0 && life < max` → heart — the second
 //!   `Next(2)` draws even when the first hit but mana was full
@@ -151,7 +151,7 @@ pub fn drop_common_life_and_mana(
             out.push(HealDrop { item: 58, stack: 1 });
         }
     }
-    // `:79553-79556` — the second mana roll (81 still runs it).
+    // `:79553-79556` — the second mana roll (81 skips it too).
     if num == 0
         && roll_luck(rng, player.luck, 2) == 0
         && npc.life_max > 1
@@ -387,8 +387,8 @@ mod tests {
 
     #[test]
     fn w4_f35_common_preamble_the_netid_exclusions() {
-        // 16/121: NO draws at all. 81: the first roll skips, the
-        // second still draws + grants.
+        // 16/121: NO draws at all. 81: both gates skip — no draws,
+        // no drops.
         for id in [16, 121] {
             let mut rng = ScriptRng::new(&[]);
             let mut out = Vec::new();

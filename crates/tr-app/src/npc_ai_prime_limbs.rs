@@ -21,20 +21,20 @@
 //!
 //! Ids + styles VERIFIED against the source (the task brief's ids were off
 //! by one — 127 is the HEAD, not the cannon):
-//! * `NPCID.PrimeCannon = 128` (`ID/NPCID.cs:10933`), `SetDefaults`
-//!   `NPC.cs:10573-10587`: 52×52, **aiStyle 35**, damage 30, defense 23,
+//! * `NPCID.PrimeCannon = 128` (`ID/NPCID.cs:11327`), `SetDefaults`
+//!   `NPC.cs:10613-10627`: 52×52, **aiStyle 35**, damage 30, defense 23,
 //!   lifeMax 7000, `NPCHit4`/`NPCDeath14`, noGravity/noTileCollide, kb 0,
 //!   netAlways.
-//! * `NPCID.PrimeVice = 130` (`ID/NPCID.cs:10937`), `SetDefaults`
-//!   `NPC.cs:10603-10617`: 52×52, **aiStyle 34**, damage 52, defense 34,
+//! * `NPCID.PrimeVice = 130` (`ID/NPCID.cs:11331`), `SetDefaults`
+//!   `NPC.cs:10643-10657`: 52×52, **aiStyle 34**, damage 52, defense 34,
 //!   lifeMax 9000, same flags.
-//! * `NPCID.PrimeLaser = 131` (`ID/NPCID.cs:10939`), `SetDefaults`
-//!   `NPC.cs:10618-10632`: 52×52, **aiStyle 36**, damage 29, defense 20,
+//! * `NPCID.PrimeLaser = 131` (`ID/NPCID.cs:11333`), `SetDefaults`
+//!   `NPC.cs:10658-10672`: 52×52, **aiStyle 36**, damage 29, defense 20,
 //!   lifeMax 6000, same flags.
-//! * (`NPCID.SkeletronPrime = 127`, `ID/NPCID.cs:10931`, aiStyle 32 — the
+//! * (`NPCID.SkeletronPrime = 127`, `ID/NPCID.cs:11325`, aiStyle 32 — the
 //!   head; `NPCID.PrimeSaw = 129`, aiStyle 33 — the sibling's arm.)
-//! The port's static tables already carry the styles (`npc/data.rs:1952-
-//! 1956`: `PrimeVice => 34`, `PrimeCannon => 35`, `PrimeLaser => 36`).
+//! The port's static tables already carry the styles (`npc/data.rs:6209-
+//! 6217`: `PrimeVice => 34`, `PrimeCannon => 35`, `PrimeLaser => 36`).
 //! There are NO per-type branches inside any of the three arms — each
 //! block below IS its family.
 //!
@@ -149,11 +149,11 @@
 //!   damage)` — the style28 seam); the C#'s knockback `0f` and
 //!   `Main.myPlayer` owner are the tuple's documented non-carried
 //!   fields. Cannon bombs: type 102 (`ProjectileID.BombSkeletronPrime`,
-//!   `ID/ProjectileID.cs:758`, aiStyle 16 — the rising bomb,
+//!   `ID/ProjectileID.cs:656`, aiStyle 16 — the rising bomb,
 //!   `Projectile.cs:22496-22503`), damage 0. Laser: type 100
-//!   (`ProjectileID.DeathLaser`, `ID/ProjectileID.cs:754`, aiStyle 1),
+//!   (`ProjectileID.DeathLaser`, `ID/ProjectileID.cs:652`, aiStyle 1),
 //!   damage 25 — the port's `projectile::DESTROYER_LASER` constant
-//!   carries the same id (`projectile/data.rs:102`).
+//!   carries the same id (`projectile/data.rs:380`).
 //! * `TargetClosest()` rides `npc_target::target_closest` (S1-D-3p) with
 //!   the arm's own C# style and `faceTarget = true` (the default):
 //!   vice `:28332-28333` (TWICE, kept), `:28455`, `:28497`; laser
@@ -949,7 +949,7 @@ pub fn style36_step(
                 // `:28898-28900` — speed 8, damage 25, type 100
                 // (`ProjectileID.DeathLaser`; the port's constant is
                 // named DESTROYER_LASER but carries the same id 100,
-                // `projectile/data.rs:102`).
+                // `projectile/data.rs:380`).
                 let num540 = 8.0f32;
                 let num541 = 25i32;
                 let num542 = crate::projectile::DESTROYER_LASER;
@@ -1081,7 +1081,7 @@ mod tests {
     }
 
     /// The head at (2000, 1000), width 80 (the C#'s 127 row,
-    /// `NPC.cs:10558`), hovering (`ai[1] == 0`), single-player.
+    /// `NPC.cs:10596-10612`), hovering (`ai[1] == 0`), single-player.
     fn ctx() -> PrimeLimbContext {
         PrimeLimbContext {
             head_active: true,
@@ -1688,5 +1688,38 @@ mod tests {
         assert!(prime_limb_step(&mut lb, &w, &c, &p, &mut rlb));
         assert_eq!(la.wants_hostile_shot, lb.wants_hostile_shot);
         assert_eq!(rla, rlb);
+    }
+
+    /// `NPC.cs:28528-28531` / `:28742-28745` / `:28978-28981` - the head's
+    /// despawn phase arms `EncourageDespawn(10)` in every arm (vice 0/3,
+    /// cannon 0, laser 0/3), and the window only ever LOWERS
+    /// (`Npc::encourage_despawn`, `npc.rs:6386-6387`).
+    #[test]
+    fn every_limb_arms_the_ten_tick_despawn_window_on_the_head_despawn_phase() {
+        let w = air();
+        let p = [cand(2100.0, 1230.0)];
+        let mut c = ctx();
+        c.head_ai1 = 3.0;
+        for kind in [NpcKind::PrimeVice, NpcKind::PrimeCannon, NpcKind::PrimeLaser] {
+            let mut n = limb(kind, 1814.0, 1204.0);
+            n.despawn_timer = 300; // a larger pre-existing window
+            prime_limb_step(&mut n, &w, &c, &p, &mut rng());
+            assert_eq!(
+                n.despawn_timer, 10,
+                "{kind:?} arms the window (:28531/:28745/:28981)"
+            );
+            // A later, larger request must NOT raise it (only lowers).
+            n.encourage_despawn(200);
+            assert_eq!(n.despawn_timer, 10, "{kind:?} only lowers");
+        }
+        // The vice's state 3 and the laser's state 3 gate too
+        // (:28326 / :28772); the cannon has no state 3.
+        for kind in [NpcKind::PrimeVice, NpcKind::PrimeLaser] {
+            let mut n = limb(kind, 1814.0, 1204.0);
+            n.ai[2] = 3.0;
+            n.despawn_timer = 300;
+            prime_limb_step(&mut n, &w, &c, &p, &mut rng());
+            assert_eq!(n.despawn_timer, 10, "{kind:?} state 3");
+        }
     }
 }

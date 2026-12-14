@@ -808,7 +808,12 @@ pub(super) fn get_background_type(
     scene: Option<&SceneMetrics>,
 ) -> u16 {
     if (j as f64) < world.world_surface {
-        // Main.remixWorld == false (ruling 4).
+        // `MapHelper.cs:2032-2036`: remix worlds keep the surface dark and use
+        // the flat type 100 instead of the sky gradient.
+        if world.seeds.contains(crate::seeds::SeedFlags::REMIX) {
+            *new_light = 5;
+            return 100;
+        }
         *new_light = 255;
         return calc_sky_gradient(j, world.world_surface);
     }

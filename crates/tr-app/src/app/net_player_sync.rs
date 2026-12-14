@@ -36,7 +36,8 @@ use crate::net;
 /// `33` `PlayerChest`, `35`/`40`/`84`/`147`/`36` the ids' bodies (36 = c27).
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) enum PlayerSend {
-    /// `13 PlayerControls` (`NetMessage.cs:446-513`).
+    /// `13 PlayerControls` (`NetMessage.cs:446-513`). The body is the
+    /// decision-tick snapshot (`App::net_controls_state`, `a14-s01-3`).
     Controls,
     /// `16 PlayerLifeMana` (`NetMessage.cs:519-523`).
     Life { hp: i16, max_hp: i16 },
@@ -186,9 +187,13 @@ pub(crate) fn zone_changed(
 /// BitsBytes (`Player.cs:3427-3821`'s property slots): zone1 bit0 Dungeon,
 /// bit1 Corrupt, bit2 Hallow, bit4 Jungle, bit5 Snow, bit6 Crimson; zone2
 /// bit5 Desert, bit6 Glowshroom, bit7 UndergroundDesert (`:3607-3611`);
-/// zone4 bit5 Temple, bit6 Graveyard (`:3787-3797`). The unported zones
-/// (meteor/beach/…) ride 0 — the scene-metrics lane fills them (recorded in
-/// ANALYSIS).
+/// zone4 bit5 Temple, bit6 Graveyard (`:3787-3797`);
+/// zone1 bit3 Meteor / bit7 WaterCandle, zone2 bit0 PeaceCandle and
+/// bits1-4 the four tower flags, zone3 bits0-4 the five height bands +
+/// bit5 Beach / bit6 Rain / bit7 Sandstorm, and zone4 bit0 OldOneArmy,
+/// bits1-4 Granite/Marble/Hive/GemCave, bit7 ShadowCandle (`Player.cs`
+/// `:3414-3811`'s getter lines; a14-g24-11 fills every one from
+/// `SceneMetrics`, whose `Zones` copy now carries them).
 pub(crate) fn zone_bytes(
     z: &tr_core::scene::Zones,
     shimmer: bool,
@@ -199,39 +204,69 @@ pub(crate) fn zone_bytes(
         (0, z.dungeon),
         (1, z.corrupt),
         (2, z.hallow),
+        (3, z.meteor), // `Player.cs:3450-3458`
         (4, z.jungle),
         // `Player.cs:3487-3497` — ZoneSnow is zone1 bit 5; crimson is bit 6
         // (`:3499-3509`). L6-5.
         (5, z.snow),
         (6, z.crimson),
+        (7, z.water_candle), // `Player.cs:3498-3508`
     ] {
         if on {
             z1 |= 1 << bit;
         }
     }
     let mut z2 = 0u8;
-    if z.desert {
-        z2 |= 1 << 5;
+    for (bit, on) in [
+        (0, z.peace_candle),   // `Player.cs:3510-3518`
+        (1, z.tower_solar),    // `:3522-3530`
+        (2, z.tower_vortex),   // `:3534-3542`
+        (3, z.tower_nebula),   // `:3546-3554`
+        (4, z.tower_stardust), // `:3558-3566`
+        (5, z.desert),
+        (6, z.glowshroom),
+        // `Player.cs:3607-3611` — `ZoneUndergroundDesert` is zone2 bit 7.
+        (7, z.underground_desert),
+    ] {
+        if on {
+            z2 |= 1 << bit;
+        }
     }
-    if z.glowshroom {
-        z2 |= 1 << 6;
-    }
-    // `Player.cs:3607-3611` — `ZoneUndergroundDesert` is zone2 bit 7.
-    if z.underground_desert {
-        z2 |= 1 << 7;
+    let mut z3 = 0u8;
+    for (bit, on) in [
+        (0, z.sky_height),        // `Player.cs:3606-3616`
+        (1, z.overworld_height),  // `:3618-3628`
+        (2, z.dirt_layer_height), // `:3630-3640`
+        (3, z.rock_layer_height), // `:3642-3652`
+        (4, z.underworld_height), // `:3654-3664`
+        (5, z.beach),             // `:3666-3676`
+        (6, z.rain),              // `:3678-3688`
+        (7, z.sandstorm),         // `:3690-3700`
+    ] {
+        if on {
+            z3 |= 1 << bit;
+        }
     }
     let mut z4 = 0u8;
-    if z.temple {
-        z4 |= 1 << 5;
-    }
-    // `Player.cs:3787-3797` — `ZoneGraveyard` is zone4 bit 6.
-    if z.graveyard {
-        z4 |= 1 << 6;
+    for (bit, on) in [
+        (0, z.old_one_army), // `Player.cs:3702-3712`
+        (1, z.granite),      // `:3714-3722`
+        (2, z.marble),       // `:3726-3734`
+        (3, z.hive),         // `:3738-3746`
+        (4, z.gem_cave),     // `:3750-3758`
+        (5, z.temple),
+        // `Player.cs:3787-3797` — `ZoneGraveyard` is zone4 bit 6.
+        (6, z.graveyard),
+        (7, z.shadow_candle), // `:3786-3794`
+    ] {
+        if on {
+            z4 |= 1 << bit;
+        }
     }
     let z5 = u8::from(shimmer); // zone5 bit0 = ZoneShimmer (`Player.cs:3811`)
-    // The `36` body's trailing byte (`NetMessage.cs:942`): `townNPCs`
+    // The `36` body's trailing byte (`NetMessage.cs:950`): `townNPCs`
     // (`Player.cs:16692` = `SceneMetrics.TownNPCCount`). L6-8.
-    (z1, z2, 0, z4, z5, town_npcs)
+    (z1, z2, z3, z4, z5, town_npcs)
 }
 
 /// `Player.AddBuff`'s netMode-1 remote-peer branch (`Player.cs:5269-5275`):
@@ -780,6 +815,36 @@ mod tests {
         assert_eq!(z4, 1 << 5, "temple bit 5");
         assert_eq!(z5, 1, "shimmer bit 0");
         assert_eq!(town, 7, "the townNPCs byte (L6-8)");
+        // a14-g24-11: the remaining 22 bits each land in their C# slot.
+        let all = tr_core::scene::Zones {
+            meteor: true,
+            water_candle: true,
+            peace_candle: true,
+            tower_solar: true,
+            tower_vortex: true,
+            tower_nebula: true,
+            tower_stardust: true,
+            sky_height: true,
+            overworld_height: true,
+            dirt_layer_height: true,
+            rock_layer_height: true,
+            underworld_height: true,
+            beach: true,
+            rain: true,
+            sandstorm: true,
+            old_one_army: true,
+            granite: true,
+            marble: true,
+            hive: true,
+            gem_cave: true,
+            shadow_candle: true,
+            ..tr_core::scene::Zones::default()
+        };
+        let (a1, a2, a3, a4, _, _) = zone_bytes(&all, false, 0);
+        assert_eq!(a1, 0b1000_1000, "meteor bit3 + water candle bit7");
+        assert_eq!(a2, 0b0001_1111, "peace candle 0 + the four towers 1-4");
+        assert_eq!(a3, 0xFF, "the height bands + beach/rain/sandstorm");
+        assert_eq!(a4, 0b1001_1111, "oldOneArmy 0, granite..gemCave 1-4, shadow 7");
         // Crimson still rides bit 6 (`Player.cs:3499-3509`).
         let crim = tr_core::scene::Zones {
             crimson: true,

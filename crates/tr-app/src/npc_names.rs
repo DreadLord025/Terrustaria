@@ -1,6 +1,6 @@
-//! The town NPC naming layer — `NPC.getNewNPCName` (`NPC.cs:7276-7324`),
-//! `NPC.GiveTownUniqueDataToNPCsThatNeedIt` (`NPC.cs:80839-80856`) and the
-//! `FullName`/`GetFullNetName` pair (`NPC.cs:6729-6739`/`:7349-7356`).
+//! The town NPC naming layer — `NPC.getNewNPCName` (`NPC.cs:7310-7359`),
+//! `NPC.GiveTownUniqueDataToNPCsThatNeedIt` (`NPC.cs:81818-81835`) and the
+//! `FullName`/`GetFullNetName` pair (`NPC.cs:6760-6770`/`:7383-7390`).
 //! W4-f38: the move-in announcements read the full name, so the arrival
 //! writes it through these seams.
 //!
@@ -9,12 +9,13 @@
 //! genRand stand-in is `World::frame_rng` (seeded from the world seed,
 //! `world.rs:1196-1201`; the `framing.rs` precedent). The pet variation roll
 //! is `Main.rand.Next(variants)` inside the `SpawnNPC` SwapRandom wrapper
-//! (`NPC.NewNPC`, `NPC.cs:80750-80769`) — the caller passes the stream.
+//! (`Main.cs:18167-18170`, `NPC.cs:290`; `NPC.NewNPC`, `NPC.cs:81729`) —
+//! the caller passes the stream.
 
 use crate::npc::Npc;
 use tr_core::unified_random::UnifiedRandom;
 
-/// `NPC.getNewNPCNameInner` (`NPC.cs:7281-7324`): the type → name category.
+/// `NPC.getNewNPCNameInner` (`NPC.cs:7315-7359`): the type → name category.
 /// Every row the C# switch carries; the port ships no Truffle (160),
 /// Steampunker (178), Cyborg (209), Pirate (229), Bartender (550), Santa or
 /// Old Man kinds, but the table stays whole so a future kind names itself
@@ -65,7 +66,7 @@ pub fn name_category(npc_type: i32) -> Option<&'static str> {
     })
 }
 
-/// `NPC.getNewNPCName` (`NPC.cs:7276-7279`) →
+/// `NPC.getNewNPCName` (`NPC.cs:7310-7313`) →
 /// `Language.RandomFromCategory(category, WorldGen.genRand)`
 /// (`LanguageManager.cs:413-420`: one `Next(count)` draw, the category's
 /// insertion-ordered keys). `gen_rand` is the caller's genRand stand-in
@@ -111,8 +112,8 @@ fn pet_variants(npc_type: i32) -> Option<&'static [&'static str]> {
     })
 }
 
-/// `NPC.GiveTownUniqueDataToNPCsThatNeedIt` (`NPC.cs:80839-80856`), the
-/// `isLikeATownNPC` arm (`NPC.cs:6856-6864` = `townNPC || type == 453`):
+/// `NPC.GiveTownUniqueDataToNPCsThatNeedIt` (`NPC.cs:81818-81835`), the
+/// `isLikeATownNPC` arm (`NPC.cs:6887-6897` = `townNPC || type == 453`):
 /// `GivenName = getNewNPCName(Type)` first, then — when a profile exists —
 /// `townNpcVariationIndex = profile.RollVariation()` and
 /// `GivenName = profile.GetNameForVariant(npc)` (a SECOND name draw for the
@@ -172,12 +173,12 @@ pub fn give_town_unique_data(
     variation
 }
 
-/// `NPC.TypeName` (`NPC.cs:6727`) = `Lang.GetNPCNameValue(netID)`.
+/// `NPC.TypeName` (`NPC.cs:6758`) = `Lang.GetNPCNameValue(netID)`.
 pub fn type_name(npc: &Npc) -> String {
     crate::lang::npc_name(npc.kind.net_id())
 }
 
-/// `NPC.GetGivenOrTypeNetName` (`NPC.cs:7358-7365`): the given name alone
+/// `NPC.GetGivenOrTypeNetName` (`NPC.cs:7392-7399`): the given name alone
 /// while named ("Andrew"), else the `TypeName` — the party broadcasts read
 /// this, NOT the full `FullName` (`BirthdayParty.cs:130-138`).
 pub fn given_or_type_name(npc: &Npc) -> String {
@@ -187,9 +188,9 @@ pub fn given_or_type_name(npc: &Npc) -> String {
     npc.given_name.clone()
 }
 
-/// `NPC.FullName` (`NPC.cs:6729-6739`): the `TypeName` while unnamed, else
+/// `NPC.FullName` (`NPC.cs:6760-6770`): the `TypeName` while unnamed, else
 /// `Language.GetTextValue("Game.NPCTitle", _givenName, TypeName)` —
-/// "{0} the {1}" ("Andrew the Guide"). `GetFullNetName` (`:7349-7356`) is
+/// "{0} the {1}" ("Andrew the Guide"). `GetFullNetName` (`:7383-7390`) is
 /// the same text as a NetworkText; the port's chat carries flat strings, so
 /// one function serves both readers.
 pub fn full_name(npc: &Npc) -> String {
@@ -213,7 +214,7 @@ mod tests {
 
     #[test]
     fn the_category_table_matches_the_csharp_switch() {
-        // `NPC.cs:7285-7322`, spot rows across the ladder.
+        // `NPC.cs:7319-7356`, spot rows across the ladder.
         assert_eq!(name_category(22), Some("GuideNames"));
         assert_eq!(name_category(368), Some("TravelingMerchantNames"));
         assert_eq!(name_category(633), Some("BestiaryGirlNames"));
@@ -245,7 +246,7 @@ mod tests {
     fn the_full_name_reads_given_then_title() {
         with_english(|| {
             let mut guide = Npc::new(crate::npc::NpcKind::Guide, 0.0, 0.0, 1, 0.0);
-            // Unnamed: the TypeName (`NPC.cs:6733-6736`).
+            // Unnamed: the TypeName (`NPC.cs:6764-6768`).
             assert_eq!(full_name(&guide), "Guide");
             guide.given_name = "Andrew".into();
             // `Game.NPCTitle` = "{0} the {1}" (`en-US.json:805`).

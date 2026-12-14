@@ -52,7 +52,10 @@ fn banner_npcs(npcs: &[Npc]) -> Vec<usize> {
         .filter(|&i| {
             let n = &npcs[i];
             n.hp > 0
-                && n.kind.is_town_npc()
+                // `npc[i].townNPC` — the full C# flag, NOT the narrow HOUSING
+                // set (`is_town_npc`): the housed Princess/Golfer/Zoologist/
+                // DyeTrader reach this filter and must draw (`Main.cs:41797`).
+                && n.kind.is_town_npc_flag()
                 && n.home.is_some()
                 && n.kind.net_id() != 37
                 && n.home.map_or(false, |(x, y)| x > 0 && y > 0)

@@ -10,6 +10,22 @@
 //! key, and a `LeftClick` that closes the fancy UI and acts. The colour pairs
 //! are identical in both classes (`(76,90,149)` bg / `(50,60,86)` border); the
 //! loadout's rest state is the pair at 0.2 alpha, the command's is transparent.
+//!
+//! WIRED (a12-s31-2, drain): the live screens now delegate here so only one
+//! implementation exists — `debug_commands::can_currently_be_used`
+//! (`debug_commands.rs`) calls [`command_can_be_used`];
+//! `debug_loadouts::icon_groups` reuses [`LOADOUT_BANDS`] and
+//! `debug_loadouts::icon_center` takes its HAlign from [`position_items`];
+//! the two click strings route through [`command_chat_seed`] /
+//! [`loadout_chat_line`] (`clicks.rs`). The remaining pure helpers
+//! (`RowColors`, `command_compare`, `loadout_compare`, `LOADOUT_CHAT_COLOR`)
+//! are element-body ports consumed by this module's tests until the
+//! `UIDebugCommandsList`/`UIDebugLoadoutsList` screens adopt them.
+//! (The old "delete the module" route was NOT self-contained: it also needs
+//! `ui/mod.rs:36` dropped, the two `anchors.txt` canary rows that name
+//! `pub fn command_can_be_used` removed — otherwise `crates/tr-core/build.rs`
+//! fails on the vanished marker — and the docs cells, none of which this
+//! task may touch.)
 
 /// The hover/rest colour pair both rows share (`UIDebugCommandItem.cs:90-91`,
 /// `UIDebugLoadoutItem.cs:129-130`): bg `(76,90,149)`, border `(50,60,86)`.

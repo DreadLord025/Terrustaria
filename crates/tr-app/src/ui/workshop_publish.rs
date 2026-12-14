@@ -280,7 +280,7 @@ pub(crate) fn publish_row(
     btn: [f32; 2],
     size_plate_extra: f32,
 ) -> PublishRow {
-    let card = [row_rect[0], row_rect[1] + index as f32 * 87.0, row_rect[2], 82.0];
+    let card = super::workshop_rows::row_card(row_rect, index, 82.0, 87.0);
     let inner = uistate::inner(card, [6.0; 4]);
     // `Left 4`, `VAlign 0.5` of the inner (`:53-54` / `:33-34`).
     let icon = [
@@ -307,14 +307,21 @@ pub(crate) fn publish_row(
         btn[0],
         btn[1],
     ];
-    let icon_right = icon[0] + icon[2];
-    let name_gap = if icon_w == 72.0 { 8.0 } else { 6.0 };
-    let name_pos = [icon_right + name_gap, inner[1] + 3.0];
-    // `num2 = (innerW - 22 - iconW - buttonW) / 2` (`:194` / `:114`).
-    let num2 = (inner[2] - 22.0 - icon_w - btn[0]) / 2.0;
-    let plate_y = inner[1] + inner[3] - btn[1];
-    let plate1 = [icon_right + name_gap, plate_y, num2, btn[1]];
-    let plate2 = [plate1[0] + num2 + 5.0, plate_y, num2 + size_plate_extra, btn[1]];
+    // The name anchor + the two info plates come from the row model
+    // (`ui/workshop_rows.rs`, a11-wrow-01-1): packs and worlds differ only in
+    // the name gap (+8 / +6) and the world size plate's culture delta.
+    let (name_pos, plate1, plate2) = if icon_w == 72.0 {
+        let l = super::workshop_rows::WorkshopPublishPackRow::info_layout(inner, icon_w, btn);
+        (l.name_pos, l.author_panel, l.version_panel)
+    } else {
+        let l = super::workshop_rows::WorkshopPublishWorldRow::info_layout(
+            inner,
+            icon_w,
+            btn,
+            size_plate_extra == 0.0,
+        );
+        (l.name_pos, l.difficulty_panel, l.size_panel)
+    };
     PublishRow { card, icon, pack_icon, icon_border, publish, name_pos, plate1, plate2 }
 }
 
@@ -399,7 +406,12 @@ pub(crate) fn draw_publish_packs(
             continue;
         }
         let pack = &state.packs.packs[store];
-        let hover = crate::ui::in_rect(mouse, row.card);
+        // The row hover comes from the UIList's own hit test (`UIElement.cs:
+        // 330-357`): a card scrolled under the list's top edge is not
+        // reachable, so the raw card rect must be intersected with the
+        // viewport (`a11-wpub-01-3`).
+        let hover =
+            crate::ui::in_rect(mouse, row.card) && crate::ui::in_rect(mouse, l.list);
         // `canPublish = !entry.IsCompressed` (`:149`) — always true here.
         let (bg, border) = publish_row_colors(hover, !pack.is_compressed);
         panel::draw_panel(r, lookups, lookups.ui_panel_bg, row.card, color::tint(bg));
@@ -423,15 +435,15 @@ pub(crate) fn draw_publish_packs(
         // with the `+3` y offset, at the button's height.
         kit::draw_info_plate(r, lookups, row.plate1);
         let author = kit::author_line(pack);
-        draw_plate_text(r, lookups, row.plate1, &author, [1.0; 4]);
+        draw_plate_text(r, lookups, row.plate1, &author, [1.0; 4], false);
         kit::draw_info_plate(r, lookups, row.plate2);
         let version = kit::version_line(pack);
-        draw_plate_text(r, lookups, row.plate2, &version, [1.0; 4]);
+        draw_plate_text(r, lookups, row.plate2, &version, [1.0; 4], false);
         // The Publish button (`:78-84`), its own hover state.
         kit::draw_publish_button(r, lookups, row.publish, hover && crate::ui::in_rect(mouse, row.publish));
     }
     r.pop_clip();
-    draw_list_scrollbar(r, lookups, &l, rows.len(), 82.0, state.scroll);
+    draw_list_scrollbar(r, lookups, &l, rows.len(), 82.0, state.scroll, mouse);
 }
 
 /// The shared chrome draw: the container panel, the centred title
@@ -482,6 +494,16 @@ fn draw_chrome(
 
 /// The attached scrollbar (`Recalculate`, `:84-102` — drawn only while
 /// attached; `AutoHide` stays false, `UIScrollbar.cs:29`).
+///
+/// All three screens build the bar with a bare `new UIScrollbar()`
+/// (`UIWorkshopSelectResourcePackToPublish.cs:59`,
+/// `UIWorkshopSelectWorldToPublish.cs:56`, `UIWorkshopWorldImport.cs:62`):
+/// the default **Blue** theme reads `Images/UI/Scrollbar` (`:61`), the Cyan
+/// `Scrollbar2` is the `ColorTheme.Cyan` arm only (`:62-65`). The handle
+/// tint is `White * ((_isDragging || _isHoveringOverHandle) ? 1 : 0.85)`
+/// (`:116-122`). `_isDragging` rides the App's `front_scroll_drag` latch
+/// (`app/flow.rs`, `front_workshop_scrollbar_press`/`_drag`), which this
+/// draw cannot see, so only the per-frame hover arm is live here.
 fn draw_list_scrollbar(
     r: &mut SpriteRenderer,
     lookups: &assets::Lookups,
@@ -489,29 +511,67 @@ fn draw_list_scrollbar(
     rows: usize,
     row_h: f32,
     scroll: f32,
+    mouse: Vec2,
 ) {
     if l.attached {
-        panel::draw_scrollbar(r, lookups, l.scrollbar, l.list[3], content_height(rows, row_h), scroll, false);
+        let view = l.list[3];
+        let max_view = content_height(rows, row_h);
+        let (hovering, _) =
+            panel::scrollbar_hover_tick(l.scrollbar, view, max_view, scroll, mouse, false);
+        let alpha = if hovering { 1.0 } else { 0.85 };
+        panel::draw_scrollbar_themed(
+            r,
+            lookups,
+            l.scrollbar,
+            view,
+            max_view,
+            scroll,
+            false,
+            lookups.ui_scrollbar_blue,
+            alpha,
+        );
     }
 }
 
-/// One info plate's centred label — `vector + (plateW/2 - textW/2,
-/// plateH/2 - textH/2 + 3)` (`UIWorkshopPublishResourcePackListItem.cs:204`,
-/// the `MeasureString` Y is the Mouse font's line height).
+/// The world rows' shrink-to-fit scale: `num5 = (x > num4) ? num4 / x : 1f`
+/// with `num4 = plateW - 6f` (`UIWorkshopPublishWorldListItem.cs:121-129`;
+/// the import twin is `num3 = 100 - 6` at
+/// `UIWorkshopImportWorldListItem.cs:174-180`).
+fn plate_label_scale(text_w: f32, plate_w: f32) -> f32 {
+    let max_w = plate_w - 6.0;
+    if text_w > max_w && text_w > 0.0 {
+        max_w / text_w
+    } else {
+        1.0
+    }
+}
+
+/// One info plate's centred label — `vector + (plateW/2 - textW*scale/2,
+/// plateH/2 - textH*scale/2 + 3)` (`UIWorkshopPublishResourcePackListItem.cs:
+/// 202-207`). `clamp` selects the world rows' shrink-to-fit arm
+/// (`UIWorkshopPublishWorldListItem.cs:121-132`): the pack rows' author and
+/// version labels keep scale 1.
 fn draw_plate_text(
     r: &mut SpriteRenderer,
     lookups: &assets::Lookups,
     plate: [f32; 4],
     label: &str,
     tint: [f32; 4],
+    clamp: bool,
 ) {
     let w = text::hud_text_width(r, lookups, label, 1.0);
     let h = text::line_height(lookups);
-    text::border_string(
-        r, lookups,
-        plate[0] + plate[2] * 0.5 - w * 0.5,
-        plate[1] + plate[3] * 0.5 - h * 0.5 + 3.0,
-        tint, label,
+    let scale = if clamp { plate_label_scale(w, plate[2]) } else { 1.0 };
+    text::draw_border_string_faded(
+        r,
+        lookups,
+        text::BorderFont::Ui,
+        plate[0] + plate[2] * 0.5 - w * scale * 0.5,
+        plate[1] + plate[3] * 0.5 - h * scale * 0.5 + 3.0,
+        scale,
+        &text::BORDER_STRING_SHADOW,
+        tint,
+        label,
     );
 }
 
@@ -602,7 +662,12 @@ pub(crate) fn draw_publish_worlds(
         if row.card[1] + row.card[3] <= l.list[1] || row.card[1] >= l.list[1] + l.list[3] {
             continue;
         }
-        let hover = crate::ui::in_rect(mouse, row.card);
+        // The row hover comes from the UIList's own hit test (`UIElement.cs:
+        // 330-357`): a card scrolled under the list's top edge is not
+        // reachable, so the raw card rect must be intersected with the
+        // viewport (`a11-wpub-01-3`).
+        let hover =
+            crate::ui::in_rect(mouse, row.card) && crate::ui::in_rect(mouse, l.list);
         // The world twin has no grey arm (`:61-71`) — every valid row
         // publishes.
         let (bg, border) = publish_row_colors(hover, true);
@@ -633,18 +698,18 @@ pub(crate) fn draw_publish_worlds(
             entry.difficulty,
             crate::ui::world_select::WorldIconFlags::from_entry(entry).ftw,
         );
-        draw_plate_text(r, lookups, row.plate1, &diff_text, color::tint(diff_color));
+        draw_plate_text(r, lookups, row.plate1, &diff_text, color::tint(diff_color), true);
         // The size plate (`:126-137`): "{0} World", White.
         kit::draw_info_plate(r, lookups, row.plate2);
         let size_text = crate::lang::text_args(
             "UI.WorldSizeFormat",
             &[crate::ui::world_select::size_name(entry.size_id)],
         );
-        draw_plate_text(r, lookups, row.plate2, &size_text, [1.0; 4]);
+        draw_plate_text(r, lookups, row.plate2, &size_text, [1.0; 4], false);
         kit::draw_publish_button(r, lookups, row.publish, hover && crate::ui::in_rect(mouse, row.publish));
     }
     r.pop_clip();
-    draw_list_scrollbar(r, lookups, &l, state.worlds.len(), 82.0, state.scroll);
+    draw_list_scrollbar(r, lookups, &l, state.worlds.len(), 82.0, state.scroll, mouse);
 }
 
 // --- The world-import screen (row 4) -----------------------------------------
@@ -710,7 +775,7 @@ pub(crate) fn import_row(
     plate_h: f32,
     size_plate_extra: f32,
 ) -> ImportRow {
-    let card = [row_rect[0], row_rect[1] + index as f32 * 101.0, row_rect[2], 96.0];
+    let card = super::workshop_rows::row_card(row_rect, index, 96.0, 101.0);
     let inner = uistate::inner(card, [6.0; 4]);
     let icon = [inner[0] + 4.0, inner[1], 60.0, 58.0];
     let play = [inner[0] + 4.0, inner[1] + inner[3] - btn[1], btn[0], btn[1]];
@@ -723,13 +788,34 @@ pub(crate) fn import_row(
         badge[0],
         badge[1],
     ];
+    // The `DrawSelf` panel walk (`:172-199`) comes from the row model
+    // (`ui/workshop_rows.rs`, a11-wrow-01-1); the plate heights are the
+    // caller's measured sheet height (`draw_import_plate` uses it directly),
+    // not the model's 0 stub.
     let icon_right = icon[0] + icon[2];
-    let divider = [icon_right, inner[1] + 21.0, card[0] + card[2] - icon_right, divider_h];
-    let plate_y = inner[1] + 29.0;
-    let plate1 = [icon_right + 6.0, plate_y, 100.0, plate_h];
-    let plate2 = [plate1[0] + 105.0, plate_y, 150.0 + size_plate_extra, plate_h];
-    let plate3_x = plate2[0] + plate2[2] + 5.0;
-    let plate3 = [plate3_x, plate_y, inner[0] + inner[2] - plate3_x, plate_h];
+    let mut l = super::workshop_rows::WorkshopImportWorldRow::info_layout(
+        icon_right,
+        inner[1],
+        inner,
+        card,
+        // `_worldSizeName != null` (`:184`): `SetWorldSize` fills it in all
+        // four arms, Unknown included (`WorldFileData.cs:339-348`), so the
+        // port's parsed entries always carry one.
+        true,
+        size_plate_extra == 0.0,
+    );
+    let divider = [
+        l.divider_pos[0],
+        l.divider_pos[1],
+        l.divider_scale_x * 8.0,
+        divider_h,
+    ];
+    l.difficulty[3] = plate_h;
+    let plate1 = l.difficulty;
+    let mut plate2 = l.world_size.expect("the model always carries the size panel");
+    plate2[3] = plate_h;
+    let mut plate3 = l.date;
+    plate3[3] = plate_h;
     ImportRow { card, icon, play, label_pos, badge: badge_rect, divider, plate1, plate2, plate3 }
 }
 
@@ -766,18 +852,32 @@ fn draw_import_plate(r: &mut SpriteRenderer, lookups: &assets::Lookups, rect: [f
     piece(rect[2] - 8.0, 8.0, 16.0);
 }
 
-/// The import plate's centred label — `vector + (plateW/2 - textW/2, 3)`
-/// (`:177/:189/:196`: the y offset is a flat +3, not the publish plates'
-/// height-centred form).
+/// The import plate's centred label — `vector + (plateW/2 - textW*scale/2, 3)`
+/// (`UIWorkshopImportWorldListItem.cs:177/:189/:196`: the y offset is a flat
+/// +3, not the publish plates' height-centred form). `clamp` is the
+/// difficulty plate's `num3 = 100 - 6` shrink arm (`:174-182`); the size and
+/// created plates draw at scale 1.
 fn draw_import_plate_text(
     r: &mut SpriteRenderer,
     lookups: &assets::Lookups,
     plate: [f32; 4],
     label: &str,
     tint: [f32; 4],
+    clamp: bool,
 ) {
     let w = text::hud_text_width(r, lookups, label, 1.0);
-    text::border_string(r, lookups, plate[0] + plate[2] * 0.5 - w * 0.5, plate[1] + 3.0, tint, label);
+    let scale = if clamp { plate_label_scale(w, plate[2]) } else { 1.0 };
+    text::draw_border_string_faded(
+        r,
+        lookups,
+        text::BorderFont::Ui,
+        plate[0] + plate[2] * 0.5 - w * scale * 0.5,
+        plate[1] + 3.0,
+        scale,
+        &text::BORDER_STRING_SHADOW,
+        tint,
+        label,
+    );
 }
 
 /// `UIWorkshopWorldImport.Draw` (`:168-177` → `base.Draw`): the shared
@@ -808,7 +908,12 @@ pub(crate) fn draw_import_worlds(
         if row.card[1] + row.card[3] <= l.list[1] || row.card[1] >= l.list[1] + l.list[3] {
             continue;
         }
-        let hover = crate::ui::in_rect(mouse, row.card);
+        // The row hover comes from the UIList's own hit test (`UIElement.cs:
+        // 330-357`): a card scrolled under the list's top edge is not
+        // reachable, so the raw card rect must be intersected with the
+        // viewport (`a11-wpub-01-3`).
+        let hover =
+            crate::ui::in_rect(mouse, row.card) && crate::ui::in_rect(mouse, l.list);
         // The import twin has no grey arm either (`:74-84`).
         let (bg, border) = publish_row_colors(hover, true);
         panel::draw_panel(r, lookups, lookups.ui_panel_bg, row.card, color::tint(bg));
@@ -875,22 +980,27 @@ pub(crate) fn draw_import_worlds(
             entry.difficulty,
             crate::ui::world_select::WorldIconFlags::from_entry(entry).ftw,
         );
-        draw_import_plate_text(r, lookups, row.plate1, &diff_text, color::tint(diff_color));
+        draw_import_plate_text(r, lookups, row.plate1, &diff_text, color::tint(diff_color), true);
         draw_import_plate(r, lookups, row.plate2);
         let size_text = crate::lang::text_args(
             "UI.WorldSizeFormat",
             &[crate::ui::world_select::size_name(entry.size_id)],
         );
-        draw_import_plate_text(r, lookups, row.plate2, &size_text, [1.0; 4]);
+        draw_import_plate_text(r, lookups, row.plate2, &size_text, [1.0; 4], false);
         draw_import_plate(r, lookups, row.plate3);
-        let created = crate::ui::world_select::creation_time(entry.path.as_deref())
-            .map(crate::ui::world_select::format_created)
-            .unwrap_or_default();
+        // `UIWorkshopImportWorldListItem.cs:200-204`: the v23 header's
+        // `CreationTime` first, the filesystem stamp only as the pre-v23
+        // fallback, and `ToShortDateString()` for every non-English culture
+        // (a11-wpub-01-5) — the shared `created_text` recipe.
+        let created = crate::ui::world_select::created_text(
+            entry,
+            crate::lang::active_culture() != tr_core::localization::GameCulture::English,
+        );
         let created_text = crate::lang::text_args("UI.WorldCreatedFormat", &[created]);
-        draw_import_plate_text(r, lookups, row.plate3, &created_text, [1.0; 4]);
+        draw_import_plate_text(r, lookups, row.plate3, &created_text, [1.0; 4], false);
     }
     r.pop_clip();
-    draw_list_scrollbar(r, lookups, &l, state.worlds.len(), 96.0, state.scroll);
+    draw_list_scrollbar(r, lookups, &l, state.worlds.len(), 96.0, state.scroll, mouse);
 }
 
 #[cfg(test)]
@@ -947,6 +1057,23 @@ mod tests {
         assert_eq!(content_height(3, 82.0), 261.0);
         assert_eq!(content_height(1, 96.0), 96.0);
         assert_eq!(content_height(3, 96.0), 303.0);
+    }
+
+    /// The world rows' shrink-to-fit (`UIWorkshopPublishWorldListItem.cs:
+    /// 121-129`): `num4 = plateW - 6f`, `num5 = x > num4 ? num4 / x : 1f`.
+    /// The pack rows and the import size/created plates pass `clamp = false`.
+    #[test]
+    fn the_plate_label_scale_shrinks_only_past_the_six_px_margin() {
+        // A label that fits keeps scale 1 (the pack rows' 210-wide plates ->
+        // `num4 = 210 - 6 = 204`).
+        assert_eq!(plate_label_scale(200.0, 210.0), 1.0, "200 <= 210 - 6");
+        // `x > num4` is strict: at the boundary the scale is still 1.
+        assert_eq!(plate_label_scale(204.0, 210.0), 1.0, "204 == 210 - 6");
+        assert_eq!(plate_label_scale(250.0, 256.0), 1.0, "250 <= 256 - 6");
+        let s = plate_label_scale(300.0, 256.0);
+        assert!((s - 250.0 / 300.0).abs() < 1e-6);
+        // The import difficulty plate is 100 wide -> num4 = 94.
+        assert!((plate_label_scale(188.0, 100.0) - 94.0 / 188.0).abs() < 1e-6);
     }
 
     /// `PopulateEntries` (`:137-151`): the stable IsCompressed sort keeps

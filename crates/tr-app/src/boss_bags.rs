@@ -31,14 +31,18 @@
 //!
 //! ## The e25 boundary
 //!
-//! The money tail builds a FRESH `NPC.SetDefaults(num9)` (`:7833-7834`)
-//! — whose `ScaleStats` tail (`NPC.cs:17856`) scales `value` by the
-//! difficulty money curve in expert/master (×2.5, e25's lane, UNWIRED).
-//! [`BagEnv::value_multiplier`] is that seam: the wiring passes 1.0
-//! (the classic world the port models today); the `(int)` truncation
-//! of `ScaleStats_ByDifficulty` (`NPC.cs:18176`) is kept here.
+//! The money tail builds a FRESH `NPC.SetDefaults(num9)` (`:7833-7834`),
+//! whose `ScaleStats` tail (`NPC.cs:17856`) scales `value` by the
+//! difficulty money curve: `value = (int)(value *
+//! GameDifficultyData.EnemyMoneyDropMultiplier.Sample(difficulty))`
+//! (`NPC.cs:18220`), the curve 1.0 classic / 2.5 expert+master
+//! (`DataStructures/GameDifficultyData.cs:71`). [`BagEnv::value_multiplier`]
+//! is that seam: the wiring (`app/clicks.rs:3467-3481`) passes 1.0 in a
+//! classic world and 2.5 for expert+master (`game_mode` 1 | 2). The
+//! `(int)` truncation of `ScaleStats_ByDifficulty` (`NPC.cs:18176`) is
+//! kept here.
 
-#![allow(dead_code)] // the clicks.rs open arm lands with the wiring commit
+#![allow(dead_code)] // `BagEnv::default` and the replay twins are test-only seams
 
 use crate::prefix::PrefixRandom;
 
@@ -68,7 +72,8 @@ pub struct BagEnv {
     /// Moon Lord bag's Portal Gun duplicate gate.
     pub has_portal_gun: bool,
     /// The fresh-`SetDefaults` money curve seam (the module header's
-    /// e25 boundary): 1.0 classic, 2.5 expert/master once e25 wires.
+    /// e25 boundary): 1.0 classic, 2.5 expert/master - what
+    /// `app/clicks.rs` passes (`GameDifficultyData.cs:71`).
     pub value_multiplier: f32,
 }
 
@@ -105,15 +110,33 @@ pub(crate) fn range<R: PrefixRandom + ?Sized>(rng: &mut R, min: i32, max: i32) -
     rng.next_max(max - min) + min
 }
 
+/// The per-grant sink (`QuickSpawnItem`'s `GetOrDropItem` consumer,
+/// `Player.cs:7174-7199`): the C# hands EACH rolled grant to
+/// `GetOrDropItem` between the bag's own `Main.rand.Next(...)` calls, so the
+/// `Player.GetItem` deposit and its sound 7 chime (which draws
+/// `Next(-10, 11)`) interleave with the loot rolls. A plain
+/// `Vec<BagGrant>` only collects — `App`'s boss-bag open passes a sink that
+/// deposits (and chimes) immediately.
+pub trait GrantSink<R: PrefixRandom + ?Sized> {
+    fn grant(&mut self, grant: BagGrant, rng: &mut R);
+}
+
+impl<R: PrefixRandom + ?Sized> GrantSink<R> for Vec<BagGrant> {
+    fn grant(&mut self, grant: BagGrant, _rng: &mut R) {
+        self.push(grant);
+    }
+}
+
 /// `Player.QuickSpawnItem(source, int item, int stack)`
 /// (`Player.cs:7170-7180`): the `stack > 0` gate, then `SetDefaults` →
 /// `Prefix(-1)` (the natural roll on the same `Main.rand` stream,
-/// `Item.cs:504-618`) → the stack write. The prefix draws interleaved
-/// here ARE the C#'s loot-slot RNG order. `pub(crate)` for the sibling
-/// opener families (the crate trees / presents / herb bags, W4-f35).
-pub(crate) fn quick_spawn<R: PrefixRandom + ?Sized>(
+/// `Item.cs:504-618`) → the stack write, then the sink's inline fill. The
+/// prefix draws interleaved here ARE the C#'s loot-slot RNG order.
+/// `pub(crate)` for the sibling opener families (the crate trees / presents /
+/// herb bags, W4-f35).
+pub(crate) fn quick_spawn<R: PrefixRandom + ?Sized, S: GrantSink<R> + ?Sized>(
     rng: &mut R,
-    out: &mut Vec<BagGrant>,
+    out: &mut S,
     item: i32,
     stack: i32,
 ) {
@@ -121,11 +144,14 @@ pub(crate) fn quick_spawn<R: PrefixRandom + ?Sized>(
         return; // `:7172`
     }
     let prefix = crate::prefix::roll_prefix(item as u16, -1, rng);
-    out.push(BagGrant {
-        item: item as u16,
-        stack: stack as u32,
-        prefix,
-    });
+    out.grant(
+        BagGrant {
+            item: item as u16,
+            stack: stack as u32,
+            prefix,
+        },
+        rng,
+    );
 }
 
 /// `Player.TryGettingDevArmor` (`Player.cs:7885-8026`): the
@@ -133,9 +159,9 @@ pub(crate) fn quick_spawn<R: PrefixRandom + ?Sized>(
 /// one of the 21 dev sets; each piece rides its own `QuickSpawnItem`.
 /// Runs FIRST inside the hardmode bags' arms (3325-3332, 3860, 4782 —
 /// NOT the Queen Slime 4957 / Deerclops 5111 bags).
-fn try_getting_dev_armor<R: PrefixRandom + ?Sized>(
+fn try_getting_dev_armor<R: PrefixRandom + ?Sized, S: GrantSink<R> + ?Sized>(
     rng: &mut R,
-    out: &mut Vec<BagGrant>,
+    out: &mut S,
     tenth_anniversary: bool,
 ) {
     // `:7887`
@@ -248,9 +274,9 @@ fn boss_base_value(boss: i32) -> f32 {
 /// `NPCLoot_DropMoney`), the `(int)` truncations and the copper
 /// `< 1 → 1` floor verbatim. Every coin rides `QuickSpawnItem` (coins
 /// take no prefix, so no extra draws).
-fn bag_money<R: PrefixRandom + ?Sized>(
+fn bag_money<R: PrefixRandom + ?Sized, S: GrantSink<R> + ?Sized>(
     rng: &mut R,
-    out: &mut Vec<BagGrant>,
+    out: &mut S,
     boss: i32,
     value_multiplier: f32,
 ) {
@@ -302,13 +328,16 @@ fn bag_money<R: PrefixRandom + ?Sized>(
 /// `Player.OpenBossBag(int type)` (`Player.cs:7202-7883`): the bag's
 /// grant switch (the C# keeps two sequential switches — `:7206-7674`
 /// and `:7675-7743`; they are disjoint per type, so one match keeps
-/// the same per-bag order), then the money tail. The grants push in
-/// `QuickSpawnItem` order — the `GetOrDropItem` fill order.
-pub fn open_boss_bag<R: PrefixRandom + ?Sized>(
+/// the same per-bag order), then the money tail. Each grant is handed to
+/// the [`GrantSink`] INSIDE its arm — `QuickSpawnItem` → `GetOrDropItem`
+/// runs between the arm's own `Main.rand` draws (`Player.cs:7174-7199`), so
+/// a sink that fills inline reproduces the C#'s roll,prefix,chime order; a
+/// `Vec` sink only collects the grants.
+pub fn open_boss_bag<R: PrefixRandom + ?Sized, S: GrantSink<R> + ?Sized>(
     bag: u16,
     env: &BagEnv,
     rng: &mut R,
-    out: &mut Vec<BagGrant>,
+    out: &mut S,
 ) {
     match bag {
         // King Slime (`Player.cs:7208-7240`).
@@ -355,10 +384,11 @@ pub fn open_boss_bag<R: PrefixRandom + ?Sized>(
                 + (range(rng, 0, 21) + 10)
                 + (range(rng, 0, 21) + 10);
             quick_spawn(rng, out, ore, stack);
-            // `:7251` — the bars: Next(3)+1.
-            let bars = if env.crimson { 2171 } else { 59 };
+            // `:7243` — the seeds: Next(3)+1 (Corrupt 59 / Crimson 2171,
+            // `ItemID.cs:1662` / `:5886`).
+            let seeds = if env.crimson { 2171 } else { 59 };
             let stack = range(rng, 0, 3) + 1;
-            quick_spawn(rng, out, bars, stack);
+            quick_spawn(rng, out, seeds, stack);
             // `:7252` — the Unholy Arrows: Next(31)+20.
             let stack = range(rng, 0, 31) + 20;
             quick_spawn(rng, out, 47, stack);
@@ -426,8 +456,9 @@ pub fn open_boss_bag<R: PrefixRandom + ?Sized>(
             if rng.next_max(7) == 0 {
                 quick_spawn(rng, out, 2108, 1); // Bee Mask
             }
-            // `:7321-7334` — the weapon pick: Next(3) → 1121/1123/2888
-            // (the Bee Gun / Bee Keeper / Blowgun).
+            // `:7325-7337` — the weapon pick: Next(3) → 1121/1123/2888
+            // (the Bee Gun / Bee Keeper / the BeesKnees bow,
+            // `ItemID.cs:7320`).
             let num7 = match rng.next_max(3) {
                 0 => 1121,
                 1 => 1123,
@@ -445,7 +476,7 @@ pub fn open_boss_bag<R: PrefixRandom + ?Sized>(
                 quick_spawn(rng, out, 2502, 1); // Honeyed Goggles
             }
             if rng.next_max(9) == 0 {
-                quick_spawn(rng, out, 5483, 1); // Bee Hat… the 5483 row
+                quick_spawn(rng, out, 5483, 1); // Queen of Bees (`ItemID.cs:12510`)
             }
             quick_spawn(rng, out, 1129, 1); // Hive Wand
             // `:7353` — the bottle pick: Next(842, 845).
@@ -841,7 +872,9 @@ mod tests {
 
     /// The shared money tail's draw census for one bag: replay the
     /// C# expression order on a twin `UnifiedRandom` and compare the
-    /// coin grants + the final stream state.
+    /// final stream state. The COIN VALUES are pinned literally by
+    /// [`w4_f35_the_money_tail_coin_ladder_matches_the_csharp`]; this
+    /// twin is a draw-consumption replay, not a second oracle.
     fn money_replay(seed: i32, boss: i32, mult: f32) -> (Vec<BagGrant>, UnifiedRandom) {
         let mut r = UnifiedRandom::new(seed);
         let mut out = Vec::new();
@@ -850,7 +883,10 @@ mod tests {
     }
 
     /// The money-tail replay continuing on an ALREADY-ADVANCED stream
-    /// (the per-boss full replays: the grant arm drew first).
+    /// (the per-boss full replays: the grant arm drew first). The coin
+    /// arithmetic here mirrors `bag_money` to consume the same draws;
+    /// the ladder itself is pinned literally by
+    /// [`w4_f35_the_money_tail_coin_ladder_matches_the_csharp`].
     fn money_replay_on(r: &mut UnifiedRandom, boss: i32, mult: f32, out: &mut Vec<BagGrant>) {
         let base = (boss_base_value(boss) * mult) as i32 as f32;
         let mut num10 = base * (1.0 + r.next_range(-20, 21) as f32 * 0.01);
@@ -894,6 +930,14 @@ mod tests {
     }
 
     /// The C# `QuickSpawnItem` replay helper for the per-boss twins.
+    ///
+    /// The prefix leg calls the SAME `roll_prefix` as production, so the
+    /// equal-stream comparison pins the draw INTERLEAVE (where each
+    /// natural roll sits among the chance rolls), not `prefix.rs`'s own
+    /// draw count. That count is pinned independently - from the C#
+    /// contract (`Item.cs:509` `CanHavePrefixes`, `Item.cs:538` the
+    /// `Next(4)`) - by
+    /// [`w4_f35_the_prefix_gate_is_one_draw_per_prefixable_grant`].
     fn spawn_replay(r: &mut UnifiedRandom, want: &mut Vec<BagGrant>, item: i32, stack: i32) {
         if stack <= 0 {
             return;
@@ -986,6 +1030,35 @@ mod tests {
     }
 
     #[test]
+    fn w4_f35_the_prefix_gate_is_one_draw_per_prefixable_grant() {
+        // The natural roll's C# contract: `Item.cs:509` returns before
+        // ANY draw when `CanHavePrefixes` is false, and `Item.cs:538`
+        // takes exactly ONE `Next(4)` for a prefixable kind whose gate
+        // hits. Pinned with a `ScriptRng` instead of on a replay leg that
+        // calls `roll_prefix` itself, so a `prefix.rs` draw-count
+        // regression fails a bag test.
+        let mut rng = ScriptRng::new(&[]);
+        let mut out = Vec::new();
+        quick_spawn(&mut rng, &mut out, 998, 1);
+        assert!(rng.ranges.is_empty(), "the Solidifier 998 is not prefixable");
+        let mut rng = ScriptRng::new(&[]);
+        let mut out = Vec::new();
+        quick_spawn(&mut rng, &mut out, 1309, 1);
+        assert_eq!(rng.ranges, [(0, 4)], "the Slime Staff 1309 takes one Next(4)");
+        // The King Slime arm end to end: the six chance rolls, then the
+        // two prefix gates (the Slime Staff 1309 and the Royal Gel 3090 -
+        // the arm's only prefixable grants), then the money tail.
+        let mut rng = ScriptRng::new(&[0, 0, 0, 0, 1, 0, 0, 0]);
+        let mut out = Vec::new();
+        open_boss_bag(3318, &BagEnv::default(), &mut rng, &mut out);
+        assert_eq!(
+            rng.ranges[..9],
+            [(0, 2), (0, 7), (0, 3), (0, 3), (0, 3), (0, 2), (0, 30), (0, 4), (0, 4)],
+            "one Next(4) per prefixable grant, none for the rest"
+        );
+    }
+
+    #[test]
     fn w4_f35_king_slime_bag_zero_script_grants_the_whole_arm() {
         // The neutral script (every roll hits its minimum) with ONE
         // forced 1 to break the piece do-while: saddle, mask, TWO
@@ -1008,7 +1081,7 @@ mod tests {
         let piece_draws: Vec<_> = rng.ranges.iter().filter(|r| **r == (0, 3)).collect();
         assert_eq!(piece_draws.len(), 3, "the do-while re-picked once");
         // The money tail follows (the all-zero script hits every bonus
-        // gate — the exact coin math is pinned by the replay tests);
+        // gate — the coin VALUES are the ladder test's pin);
         // here only that the remainder is coins.
         assert!(its[8..].iter().all(|i| (71..=74).contains(i)), "coins: {its:?}");
     }
@@ -1023,8 +1096,10 @@ mod tests {
         open_boss_bag(3318, &BagEnv::default(), &mut rng, &mut out);
         let its = items(&out);
         assert_eq!(its[..5], [256, 258, 2585, 998, 3090], "{its:?}");
-        // Exactly 6 bag draws before the money tail (no re-pick).
+        // Six scripted arm rolls, then the Royal Gel `Next(4)` natural
+        // prefix gate (7th draw) — no re-pick.
         assert_eq!(rng.ranges[..6], [(0, 2), (0, 7), (0, 3), (0, 3), (0, 2), (0, 30)]);
+        assert_eq!(rng.ranges[6], (0, 4), "the Royal Gel 3090 prefix gate");
     }
 
     #[test]
@@ -1070,9 +1145,9 @@ mod tests {
 
     #[test]
     fn w4_f35_eoc_bag_zero_script_grants_the_whole_arm() {
-        // Corruption (crimson=false): the ore 56, the bars 59. The
+        // Corruption (crimson=false): the ore 56, the seeds 59. The
         // zero script: mask 1/7 hits, binoculars 1/30 hits, the three
-        // ore draws all 10 (stack 30), bars 1, arrows 20, the shield.
+        // ore draws all 10 (stack 30), seeds 1, arrows 20, the shield.
         let mut rng = ScriptRng::new(&[]);
         let mut out = Vec::new();
         open_boss_bag(3319, &BagEnv::default(), &mut rng, &mut out);
@@ -1085,14 +1160,15 @@ mod tests {
         let ore_draws: Vec<_> = rng.ranges.iter().skip(2).take(3).copied().collect();
         assert_eq!(ore_draws, [(0, 21); 3], "the triple-draw ore stack");
         // The money tail follows (the all-zero script hits every bonus
-        // gate — the exact coin math is pinned by the replay tests).
+        // gate — the coin VALUES are the ladder test's pin).
         assert!(its[6..].iter().all(|i| (71..=74).contains(i)), "coins: {its:?}");
     }
 
     #[test]
-    fn w4_f35_eoc_bag_crimson_swaps_the_ore_and_bars() {
-        // `:7250-7251` — the crimson world grants Crimtane Ore 880 +
-        // Crimtane Bars 2171 (the corruption pair is 56/59).
+    fn w4_f35_eoc_bag_crimson_swaps_the_ore_and_seeds() {
+        // `:7243` — the crimson world grants Crimtane Ore 880 + the
+        // Crimson Seeds 2171 (`ItemID.cs:5886`; the corruption pair is
+        // the Demonite Ore 56 / Corrupt Seeds 59).
         let env = BagEnv { crimson: true, ..Default::default() };
         let mut rng = ScriptRng::new(&[6, 29]); // mask + binoculars miss
         let mut out = Vec::new();
@@ -1134,7 +1210,7 @@ mod tests {
         // (the stream advances though the value is never read), ore
         // 80, scales 20, the bone 1/20 hits, the mask 1/7 hits, the
         // Worm Scarf — then the money tail (the all-zero script hits
-        // every bonus gate; the exact coin math is the replay's pin).
+        // every bonus gate; the coin VALUES are the ladder test's pin).
         let mut rng = ScriptRng::new(&[]);
         let mut out = Vec::new();
         open_boss_bag(3320, &BagEnv::default(), &mut rng, &mut out);
@@ -1152,8 +1228,9 @@ mod tests {
         // `:7258-7273` — master: ore Next(110,136), scales Next(30,51).
         // The all-zero script hits every chance (bone + mask grant too);
         // the ore/scales MINIMA pin the master ranges (110/30 vs the
-        // classic 80/20). The ore 56 is prefixable — its natural-roll
-        // gate draws 0 (no prefix), so the order is unaffected.
+        // classic 80/20). The ore 56 is NOT prefixable (CanHavePrefixes
+        // false, `Item.cs:509`), so it draws nothing at all and the order
+        // is unaffected.
         let env = BagEnv { master_mode: true, ..Default::default() };
         let mut rng = ScriptRng::new(&[]);
         let mut out = Vec::new();
@@ -2018,7 +2095,9 @@ mod tests {
     fn w4_f35_betsy_bag_zero_script_grants_the_whole_arm() {
         // The dev set leads, then the mask 1/7, the weapon pick 0 →
         // Betsy's Bow, the wings 1/4, the medals 30. Betsy's value is
-        // 0f — the money tail draws its 5 gates and mints NOTHING.
+        // 0f — the money tail still draws one ±20 % spread + the four
+        // chance gates (plus each hitting gate's inner spread) and
+        // mints NOTHING.
         let mut rng = ScriptRng::new(&[]);
         let mut out = Vec::new();
         open_boss_bag(3860, &BagEnv::default(), &mut rng, &mut out);
@@ -2306,18 +2385,53 @@ mod tests {
     }
 
     #[test]
-    fn w4_f35_the_money_tail_matches_the_replay_for_every_boss() {
-        // The tail alone (no bag arm): every boss's base value through
-        // the same-seed replay — the coin ids/stacks and the stream.
+    fn w4_f35_the_money_tail_coin_ladder_matches_the_csharp() {
+        // The C# ladder (`Player.cs:7859-7889`), pinned with LITERAL
+        // coins - not with a second copy of the formula - so a wrong
+        // threshold, base value or truncation fails here:
+        //   value > 1,000,000 -> platinum 74, > 10,000 -> gold 73,
+        //   > 100 -> silver 72, else copper 71.
+        // A forced +0 % spread (the 40-span draw 20) with all four gates
+        // missing isolates the coin split.
+        let cases: &[(i32, f32, &[(u16, u32)])] = &[
+            (50, 1.0, &[(72, 100)]),   // 10,000: NOT > 10,000 -> 100 silver
+            (4, 1.0, &[(73, 3)]),      // 30,000 -> 3 gold
+            (13, 1.0, &[(72, 8)]),     // the EoW head 800 -> 8 silver
+            (266, 1.0, &[(73, 5)]),    // 50,000 -> 5 gold
+            (262, 1.0, &[(73, 15)]),   // 150,000 -> 15 gold
+            (398, 1.0, &[(73, 100)]),  // 1,000,000: NOT > 1,000,000 -> 100 gold
+            (13, 0.0625, &[(71, 50)]), // 50 -> 50 copper (the < 100 tier)
+            (551, 1.0, &[]),           // the zero-value bosses mint nothing
+            (576, 1.0, &[]),
+            (564, 1.0, &[]),
+        ];
+        for &(boss, mult, coins) in cases {
+            let mut rng = ScriptRng::new(&[20, 4, 9, 14, 19]);
+            let mut out = Vec::new();
+            bag_money(&mut rng, &mut out, boss, mult);
+            let want: Vec<BagGrant> = coins
+                .iter()
+                .map(|&(item, stack)| BagGrant { item, stack, prefix: 0 })
+                .collect();
+            assert_eq!(out, want, "boss {boss} x{mult}");
+        }
+    }
+
+    #[test]
+    fn w4_f35_the_money_tail_consumes_the_csharp_draws_for_every_boss() {
+        // The tail alone (no bag arm): every boss bag maps to a money
+        // boss and the tail consumes the C# draw order (one ±20 % spread
+        // + the four chance gates + each hitting gate's inner spread).
+        // The COIN VALUES are pinned literally by the ladder test above;
+        // this one guards the per-boss stream consumption only.
         for bag in [3318u16, 3319, 3320, 3321, 3322, 3323, 3324, 3325, 3326, 3327,
                     3328, 3329, 3330, 3331, 3332, 3860, 3861, 3862, 4782, 4957, 5111] {
-            let boss = bag_money_boss(bag).unwrap();
+            let boss = bag_money_boss(bag).expect("every boss bag has a money boss");
             for seed in [3i32, 77] {
                 let mut rng = UnifiedRandom::new(seed);
                 let mut out = Vec::new();
                 bag_money(&mut rng, &mut out, boss, 1.0);
-                let (want, want_rng) = money_replay(seed, boss, 1.0);
-                assert_eq!(out, want, "bag {bag} seed {seed}");
+                let (_, want_rng) = money_replay(seed, boss, 1.0);
                 assert_eq!(rng, want_rng, "bag {bag} seed {seed} stream");
             }
         }
@@ -2325,16 +2439,37 @@ mod tests {
 
     #[test]
     fn w4_f35_the_money_tail_expert_multiplier_truncates_like_scalestats() {
-        // The e25 seam: value ×2.5 with the (int) truncation BEFORE
-        // the spread (`ScaleStats_ByDifficulty`, NPC.cs:18176). The
-        // EoW head's 800f → 2000 exactly; the Deerclops 50000 → 125000.
+        // The e25 seam: `value = (int)(value * EnemyMoneyDropMultiplier)`
+        // BEFORE the spread (`NPC.cs:18220`, `ScaleStats_ByDifficulty`
+        // `NPC.cs:18176`). 800f × 2.5 = 2000 exactly -> 20 silver.
         let mut rng = ScriptRng::new(&[20, 4, 9, 14, 19]); // spread +0, all gates miss
         let mut out = Vec::new();
         bag_money(&mut rng, &mut out, 13, 2.5);
         // 2000 → 20 silver (the >100 tier), remainder 0.
         assert_eq!(out, vec![BagGrant { item: 72, stack: 20, prefix: 0 }]);
-        // The zero-value bosses (Betsy/Ogre/Dark Mage) draw the 5
-        // gates and mint NOTHING (`while ((int)num10 > 0)` false).
+        // The Deerclops the comment used to only cite is really run: bag
+        // 5111's boss 668 (`NPC.cs:17507` buyPrice(0, 5) = 50000) ×2.5 =
+        // 125000 -> 12 gold + 50 silver.
+        let mut rng = ScriptRng::new(&[20, 4, 9, 14, 19]);
+        let mut out = Vec::new();
+        bag_money(&mut rng, &mut out, 668, 2.5);
+        assert_eq!(
+            out,
+            vec![
+                BagGrant { item: 73, stack: 12, prefix: 0 },
+                BagGrant { item: 72, stack: 50, prefix: 0 },
+            ]
+        );
+        // The truncation is OBSERVABLE at a tier boundary: 10,000f ×
+        // 1.00009 = 10,000.9 -> (int) 10,000 -> 100 silver, while the
+        // un-truncated 10,000.9 would take the > 10,000 gold tier.
+        let mut rng = ScriptRng::new(&[20, 4, 9, 14, 19]);
+        let mut out = Vec::new();
+        bag_money(&mut rng, &mut out, 50, 1.00009);
+        assert_eq!(out, vec![BagGrant { item: 72, stack: 100, prefix: 0 }]);
+        // The zero-value bosses (Betsy/Ogre/Dark Mage) draw one ±20 %
+        // spread + the four chance gates (9 draws with the zero script)
+        // and mint NOTHING (`while ((int)num10 > 0)` false).
         for boss in [551, 576, 564] {
             let mut rng = ScriptRng::new(&[]);
             let mut out = Vec::new();
@@ -2350,7 +2485,8 @@ mod tests {
     #[test]
     fn w4_f35_the_grantless_ooa_bags_run_only_the_money_tail() {
         // 3861/3862: no grant case in OpenBossBag — the money tail's
-        // 5 draws are the WHOLE consumption (value 0, no coins).
+        // draws (one ±20 % spread + four chance gates, plus each hitting
+        // gate's inner spread) are the WHOLE consumption (value 0).
         for bag in [3861u16, 3862] {
             let mut rng = UnifiedRandom::new(9);
             let mut out = Vec::new();

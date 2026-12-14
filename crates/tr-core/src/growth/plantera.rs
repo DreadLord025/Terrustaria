@@ -235,19 +235,37 @@ mod tests {
         assert!(w.tiles.iter().any(|t| t.active() && t.kind == 238), "a 238 exists");
     }
 
-    /// The a == b determinism witness: two runs over identical worlds draw
-    /// identical streams and write identical tiles.
+    /// The C# anchor pin (replaces the old same-code `a == b` tautology):
+    /// seed 7 over the 1200×1000 world with `dungeonX = 1000` puts the bulb
+    /// rectangle at x ∈ [180, 420), y ∈ [350, 800) (`WorldGen.cs:74950-74957`)
+    /// and the first `genRand.Next` pair (`:74964`) lands the column at 271;
+    /// the ceiling walk (`:74975-74992`) stops on the grass row 400, so
+    /// `AttemptToGeneratePlanteraBulbAt(271, 399, false)` (`:75001`) writes the
+    /// 2×2 bulb. The literals are the ported draw order's output.
     #[test]
     fn the_event_is_reproducible_for_a_seed() {
-        let run = || {
-            let mut w = jungle_ceiling(1200, 1000, 400);
-            let placed = generate_plantera_bulb_on_all_mechs_defeated(&mut w, 1000, &mut UnifiedRandom::new(7));
-            (w, placed)
-        };
-        let (a, pa) = run();
-        let (b, pb) = run();
-        assert_eq!(pa, pb);
-        assert_eq!(a.tiles, b.tiles, "a == b — the full tile state");
+        let mut w = jungle_ceiling(1200, 1000, 400);
+        // dungeon on the right → the bulb band is the left [0.15, 0.35).
+        assert!(
+            generate_plantera_bulb_on_all_mechs_defeated(&mut w, 1000, &mut UnifiedRandom::new(7)),
+            "the event places a bulb for seed 7"
+        );
+        let mut bulbs = Vec::new();
+        for y in 0..1000 {
+            for x in 0..1200 {
+                if w.tile(x, y).is_some_and(|t| t.active() && t.kind == 238) {
+                    bulbs.push((x, y));
+                }
+            }
+        }
+        // `PlaceJunglePlant`'s 2×2 write (`WorldGen.cs:47824-47855`): exactly
+        // four cells at x ∈ {270, 271}, y ∈ {398, 399}.
+        assert_eq!(bulbs, vec![(270, 398), (271, 398), (270, 399), (271, 399)]);
+        // The anchor is `point.Y - 1`, one row above the grass ceiling.
+        assert!(
+            w.tile(271, 399).is_some_and(|t| t.kind == 238),
+            "the C# anchor `point.X, point.Y - 1`"
+        );
     }
 
     /// The force-bulb arm carves a grass ring when the spot is crowded: a

@@ -1,24 +1,24 @@
 //! S1-D-4 — the Empress of Light's projectile AIs, the documented remainder
 //! of R7's `npc_ai_empress.rs` machine (`task/S1-D-3-empress-audit`,
 //! `ebdf83e3`): the five kinds `AI_120_HallowBoss` spawns
-//! (`NPC.cs:45953-46942`), ported here as pure per-kind functions behind a
+//! (`NPC.cs:46514-47517`), ported here as pure per-kind functions behind a
 //! kind gate — **unwired spawner, code-only mode** (the Fishron/R7
 //! precedent). Ids + styles VERIFIED against `ID/ProjectileID.cs` and each
 //! `SetDefaults` arm (the brief's guesses corrected):
 //!
 //! | id  | name (ProjectileID.cs)              | aiStyle | SetDefaults      | AI arm |
 //! |-----|-------------------------------------|---------|------------------|--------|
-//! | 872 | HallowBossLastingRainbow (`:2298`)  | 173     | `Projectile.cs:8403-8415` | `AI_173_HallowBossRainbowTrail` `:45429-45440` |
-//! | 873 | HallowBossRainbowStreak (`:2300`)   | 171     | `:8354-8366`     | `AI_171_HallowBossRainbowStreak` `:45451-45558` |
-//! | 874 | HallowBossDeathAurora (`:2302`)     | **0**   | `:8367-8379`     | NONE — `AI()` (`:23199-36807`) has no style-0 arm |
-//! | 919 | FairyQueenLance (`:2392`)           | 179     | `:8714-8726`     | `AI_179_FairyQueenLance` `:45032-45056` |
-//! | 923 | FairyQueenSunDance (`:2400`)        | 180     | `:8757-8770`     | `AI_180_FairyQueenSunDance` `:44984-45030` |
+//! | 872 | HallowBossLastingRainbow (`:2196`)  | 173     | `Projectile.cs:8454-8466` | `AI_173_HallowBossRainbowTrail` `:46240-46251` |
+//! | 873 | HallowBossRainbowStreak (`:2198`)   | 171     | `:8405-8417`     | `AI_171_HallowBossRainbowStreak` `:46263-46373` |
+//! | 874 | HallowBossDeathAurora (`:2200`)     | **0**   | `:8418-8430`     | NONE — `AI()` (`:23199-36807`) has no style-0 arm |
+//! | 919 | FairyQueenLance (`:2290`)           | 179     | `:8768-8780`     | `AI_179_FairyQueenLance` `:45829-45853` |
+//! | 923 | FairyQueenSunDance (`:2298`)        | 180     | `:8811-8824`     | `AI_180_FairyQueenSunDance` `:45781-45827` |
 //!
 //! The brief's "874 PrismaticBolt / 873 EtherealLance / 872 SunDance?" is
 //! remapped: the prismatic bolt is **873** (the homing streak), the ethereal
 //! lance is **919**, the sun dance is **923**; 874 is the death-aurora flash
 //! (a pure visual, aiStyle 0). 871 (HallowBossSplitShotCore, aiStyle 172,
-//! `:8380-8392`, `AI_172_HallowBossRainbowPelletStorm` `:45569-45625`) and
+//! `:8431-8443`, `AI_172_HallowBossRainbowPelletStorm` `:46385-46441`) and
 //! 924 (FairyQueenHymn) are NOT spawned by `AI_120` — 871's only spawner is
 //! the Queen Slime's gore-adjacent path (`NPC.cs:83753` is a different 871 —
 //! a dust id; no `NewProjectile(871)` exists in `NPC.cs`/`Player.cs`) and 924
@@ -29,35 +29,35 @@
 //! Boundaries honoured: R56 owns aiStyle 194 (untouched); R19b owns the
 //! ai001 slice-C kinds (none of these five is aiStyle 1). The style-171
 //! weapon variants **931/1039** (`FairyQueenMagicItemShot` /
-//! `ConstellationStar`, `:8826`/`:9807`) were EXCLUDED from the hostile
+//! `ConstellationStar`, `:8880`/`:9861`) were EXCLUDED from the hostile
 //! gate by S1-D-4; **W4-d18's tail rowed them and ported their friendly
 //! arm here** ([`fairy_weapon_tick`] + [`fairy_weapon_bounce`], the
 //! `handles_fairy_weapon` gate): the `AI_171` parameter overrides
-//! (`:45462-45492`, `:45551-45554`), the friendly
-//! `FindTargetWithLineOfSight` acquire (`:45507-45526`) and the NPC homing
-//! (`:45535-45548`), with the `HandleMovement` bounce (`:18592-18602`,
-//! 4×4 collision box `:20017-20021`). For hostile 873 the friendly flag is
-//! constant false (`SetDefaults` `:8361`, no reflect/parry seam in the
+//! (`:46274-46304`, `:46366-46369`), the friendly
+//! `FindTargetWithLineOfSight` acquire (`:46319-46338`) and the NPC homing
+//! (`:46347-46360`), with the `HandleMovement` bounce (`:18609-18619`,
+//! 4×4 collision box `:20037-20041`). For hostile 873 the friendly flag is
+//! constant false (`SetDefaults` `:8412`, no reflect/parry seam in the
 //! port), so the friendly branch is unreachable BY CONSTRUCTION in the
 //! hostile arm.
 //!
 //! RNG by construction (every `Main.rand` draw cited, dust skips included):
 //! * **931/1039: 24 draws on the 238-tick, ZERO otherwise.** The burst
-//!   (`:45485-45490`) is 3× `NewDustPerfect(Center, 267, …)`: each
+//!   (`:46297-46302`) is 3× `NewDustPerfect(Center, 267, …)`: each
 //!   `NextVector2CircularEdge(3,3)` = `NextVector2Unit`'s one `NextFloat`
-//!   (`Utils.cs:1261-1264`/`:1271-1274`) + the radius `NextFloat` (1) +
+//!   (`Utils.cs:1288-1291`/`:1298-1301`) + the radius `NextFloat` (1) +
 //!   `Dust.NewDust`'s 6 internals (`Dust.cs:170-175`, `:190`) = 8 draws;
 //!   the colour helpers draw nothing for non-dev names (`:21665-22041`).
 //!   The acquire/homing/ramp roll nothing. The `Kill()` death burst
 //!   (`:71149-71191`) is the pool-wide kill-dust skip (the 873 precedent).
 //! * **872 / 874 / 923: ZERO draws.** `AI_173` is pure maths; style 0 has no
-//!   arm; `AI_180`'s `SoundID.Item159` (`:44988`) now rides the `wants_sound`
+//!   arm; `AI_180`'s `SoundID.Item159` (`:45785`) now rides the `wants_sound`
 //!   seam (S1-E-21h d76 — the cue queues, its case-2 pitch draw rides the
 //!   drain's UpdateProjectiles stream, not the AI) and the 13-point
-//!   `CastLightOpen` walk (`:45020-45024`, skipped — the lighting seam)
+//!   `CastLightOpen` walk (`:45813-45821`, skipped — the lighting seam)
 //!   draws nothing.
 //! * **873: ZERO draws in the AI.** The swirl/homing/opacity path
-//!   (`:45493-45557`) has no rand for the hostile kind. The 20-dust death
+//!   (`:46305-46370`) has no rand for the hostile kind. The 20-dust death
 //!   burst lives in `Kill()` (`:71490-71521`: per dust `NewDustPerfect` 6
 //!   (`Dust.cs:170-175`, `:190`) + the colour `NextFloat` (`:71502`) + the
 //!   velocity `NextFloat` (`:71519`) = 8 × 20 = 160 draws) — the port's kill
@@ -65,13 +65,13 @@
 //!   pool-wide (the ai001/ai026 precedent), so those draws are the documented
 //!   pool-wide kill-dust skip, not this module's stream.
 //! * **919: the ONE rand site.** Every tick with `localAI[0] >= 60`
-//!   (`:45038`): `Next(3)` ALWAYS drawn (1); on a 0 the dust fires —
+//!   (`:45835`): `Next(3)` ALWAYS drawn (1); on a 0 the dust fires —
 //!   `NewDustPerfect(Center, 267)` → `Dust.NewDust(pos, 0, 0, …)`
 //!   (`Dust.cs:56`): w/h clamp to 5 (`:155-162`) → `Next(1)` ×2,
 //!   `Next(-20,21)` ×2, `Next(3)`, `Next(-20,21)` = 6 draws; type 267 is in
 //!   NONE of the extra-draw lists (`Dust.cs:214-252`); then the colour
-//!   `Color.Lerp(AI_171_GetColor(), White, NextFloat() * 0.4f)` (`:45044`)
-//!   = 1 more (`AI_171_GetColor` `:45560-45567` itself draws nothing — it
+//!   `Color.Lerp(AI_171_GetColor(), White, NextFloat() * 0.4f)` (`:45841`)
+//!   = 1 more (`AI_171_GetColor` `:46375-46383` itself draws nothing — it
 //!   reads `ai[1]`/`Main.time`). So 8 draws on a dust tick, 1 otherwise.
 //!   Dust-pool assumption (the R7/ai026 documented deviation): the pool is
 //!   below the 50 % skip tier (`Dust.cs:142-148`) and on-screen, so the skip
@@ -95,7 +95,7 @@
 //!   along the rotation, width 8), 923's three-segment beam hitbox
 //!   (`:15642-15668`, 510/660/800 × scale at widths 100/60/10 × 0.7 scale),
 //!   872's oldPos-ring hitbox (`:15675-15694`, every 2nd of 50 entries —
-//!   needs the 120-entry `TrailCacheLength` ring, `ProjectileID.cs:522`,
+//!   needs the 120-entry `TrailCacheLength` ring, `ProjectileID.cs:387`,
 //!   vs the port's fixed 10);
 //!   `localAI[0] <= 60`) landed with W4-d125's wiring; the BossNoCheese
 //!   immunity group (`Damage_EVP` `:14788-14796`) is the W4-d125 remainder
@@ -104,15 +104,15 @@
 //!   (`:15642-15668`, 510/660/800 × scale at widths 100/60/10 × 0.7 scale)
 //!   and 872's oldPos-ring hitbox (`:15675-15694`, every 2nd of 50 entries)
 //!   landed with W4-d125's remainder 3 — the 872's 120-entry
-//!   `TrailCacheLength` ring (`ProjectileID.cs:522`) rides the pool's
+//!   `TrailCacheLength` ring (`ProjectileID.cs:387`) rides the pool's
 //!   `trail_extra` extension (the fixed 10-entry base + 110);
-//!   needs the 120-entry `TrailCacheLength` ring, `ProjectileID.cs:522`;
+//!   needs the 120-entry `TrailCacheLength` ring, `ProjectileID.cs:387`;
 //!   W4-d16's `trail_len`/`TRAIL_RING_CAP` seam now carries the depth —
 //!   the cap must rise to 120 when this kind rows, `trail_cache_length`);
 //! * the render-side slices stay with the draw work: 872/873's trail rings
-//!   (`TrailingMode` 2, cache 120/60, `ProjectileID.cs:521-522`), the
-//!   `GetAlpha`/`AI_173_GetColor` tints (`:45442-45449`, `:78999-79002`),
-//!   923's `drawLayer = 2` (`:8769`) and beam draw (`Main.cs:28268`);
+//!   (`TrailingMode` 2, cache 120/60, `ProjectileID.cs:385-387`), the
+//!   `GetAlpha`/`AI_173_GetColor` tints (`:46253-46261`, `:78999-79002`),
+//!   923's `drawLayer = 2` (`:8823`) and beam draw (`Main.cs:28268`);
 //! * `npc_ref` maps the port's liveness (`hp > 0`) to `NPC.active`;
 //!   W4-d125 landed `NpcKind::EmpressOfLight` (636), so `is_empress`
 //!   reads the live kind and the sun-dance centre snap fires
@@ -137,12 +137,20 @@ use crate::projectile::{
     HALLOW_BOSS_DEATH_AURORA, HALLOW_BOSS_LASTING_RAINBOW, HALLOW_BOSS_RAINBOW_STREAK,
 };
 
-/// `Main.player` is a fixed 256-slot array (`Main.cs:67021`), so
-/// `Utils.IndexInRange` (`Utils.cs:2441-2448`, `index < t.Length`) accepts
+/// `Main.player` is a fixed 256-slot array (`Main.cs:1834`), so
+/// `Utils.IndexInRange` (`Utils.cs:2602`, `index < t.Length`) accepts
 /// `0..=255` — including the `target`-none sentinel 255, which is the inactive
 /// dummy. The port's `players` slice is shorter; an in-window index it lacks
 /// reads that dummy's centre rather than dropping the target.
 const MAIN_PLAYER_SLOTS: usize = 256;
+
+/// `Main.npc` is a fixed 201-slot array (`Main.cs:1724`:
+/// `new NPC[maxNPCs + 1]`, `maxNPCs` 200), so `Utils.IndexInRange`
+/// (`Utils.cs:2602`) accepts `0..=200`. The port's `npcs` slice is shorter; an
+/// in-window slot it lacks is the DEFAULT (inactive) NPC — the sun dance's
+/// velocity still zeroes, but there is no snap and NO `Kill()`
+/// (`Projectile.cs:45805-45812`).
+const MAIN_NPC_SLOTS: usize = 201;
 
 /// The claimed kind set — the five `AI_120_HallowBoss` spawns. 871/924 stay
 /// out (871 rides its own style-172 arm, 924 unrowed); the style-171 weapon
@@ -165,22 +173,23 @@ pub(crate) fn handles(kind: u16) -> bool {
 /// W4-d18 tail — the aiStyle-171 FRIENDLY weapon variants' gate: the
 /// Nightglow bolt 931 and the Constellation star 1039 ride their own arm
 /// ([`fairy_weapon_tick`]), NOT the hostile five-kind gate above. The C#
-/// `AI_171` kind checks (`:45462`/`:45467`/`:45480`/`:45551`) name exactly
+/// `AI_171` kind checks (`:46274`/`:46279`/`:46292`/`:46366`) name exactly
 /// these two kinds; every other style-171 kind keeps the hostile arm.
 pub(crate) fn handles_fairy_weapon(kind: u16) -> bool {
     matches!(kind, FAIRY_QUEEN_MAGIC_ITEM_SHOT | CONSTELLATION_STAR)
 }
 
-/// One `Main.npc[i]` slot as the sun dance reads it (`:45008-45014`):
-/// `IndexInRange` is the slice bound, `active` the liveness, `type == 636`
-/// the snap gate. The core takes refs so the witness tests can construct a
-/// live Empress without the (unmerged) `NpcKind::HallowBoss` row.
+/// One `Main.npc[i]` slot as the sun dance reads it (`:45805-45811`):
+/// `IndexInRange` is the FIXED 201-slot array bound (`Main.cs:1724`),
+/// `active` the liveness, `type == 636` the snap gate. The core takes refs so
+/// the witness tests can construct a live Empress without the (unmerged)
+/// `NpcKind::HallowBoss` row.
 #[derive(Clone, Copy)]
 pub(crate) struct EmpressNpcRef {
     /// `NPC.active` — the port's liveness stand-in is `hp > 0`
     /// (`npc.rs::can_be_chased_by`'s doc).
     pub active: bool,
-    /// `nPC.type == 636` (`NPCID.HallowBoss`, `ID/NPCID.cs:11949`).
+    /// `nPC.type == 636` (`NPCID.HallowBoss`, `ID/NPCID.cs:12343`).
     pub is_empress: bool,
     /// `NPC.Center` (`Entity.cs`: position + size/2).
     pub center: (f32, f32),
@@ -188,7 +197,7 @@ pub(crate) struct EmpressNpcRef {
 
 /// The wiring-side mapping from the port's `Npc`. W4-d125 landed the
 /// `NpcKind::EmpressOfLight` (636) row — the sun-dance snap gate
-/// (`:45008-45014`) now fires on the live boss.
+/// (`:45805-45811`) now fires on the live boss.
 pub(crate) fn npc_ref(n: &Npc) -> EmpressNpcRef {
     EmpressNpcRef {
         active: n.hp > 0,
@@ -200,7 +209,7 @@ pub(crate) fn npc_ref(n: &Npc) -> EmpressNpcRef {
 /// The per-kind tick. `who_am_i` is the pool slot index (the C# `whoAmI` —
 /// 873's swirl phase reads it); `players` are the `Main.player` centres by
 /// index (the single-player port fills slot 0 only; the C# array is a fixed
-/// 256 slots, `Main.cs:67021`, so an in-window index the slice lacks reads the
+/// 256 slots, `Main.cs:1834`, so an in-window index the slice lacks reads the
 /// inactive dummy `Main.player[255]` — position Zero, the stock 20×42 box —
 /// rather than dropping the target); `npcs` are the `Main.npc` slots by
 /// index (923's tether). Returns false for an unclaimed kind WITHOUT touching
@@ -292,74 +301,74 @@ fn smooth_step(v1: f32, v2: f32, amount: f32) -> f32 {
     (2.0 * v1 - 2.0 * v2) * num + (3.0 * v2 - 3.0 * v1) * num2 + v1
 }
 
-/// `AI_173_HallowBossRainbowTrail` (`Projectile.cs:45429-45440`) — the
+/// `AI_173_HallowBossRainbowTrail` (`Projectile.cs:46240-46251`) — the
 /// lasting rainbow (872): the opacity is the product of the fade-in
 /// (timeLeft 0→60) and fade-out (660→600) ramps; the velocity rotates by
 /// `ai[0]` FIRST, then `ai[0]` climbs π/10800 per tick until it reaches
 /// π/360 (30 ticks) — a tightening spiral that settles into a constant
 /// curvature. ZERO rand draws.
 fn ai_173_lasting_rainbow(p: &mut Projectile) {
-    // `:45431` — both ramps clamped.
+    // `:46242` — both ramps clamped.
     let opacity = get_lerp_value(0.0, 60.0, p.time_left as f32)
         * get_lerp_value(660.0, 600.0, p.time_left as f32);
     set_opacity(p, opacity);
-    let num = PI / 360.0; // `:45432`
-    let num2 = 30.0; // `:45433`
-    // `:45434` — rotate by the CURRENT ai[0] before the increment.
+    let num = PI / 360.0; // `:46243`
+    let num2 = 30.0; // `:46244`
+    // `:46245` — rotate by the CURRENT ai[0] before the increment.
     p.vel = rotated_by(p.vel, p.ai[0]);
-    // `:45435-45438` — the curvature ramp, capped at π/360.
+    // `:46246-46249` — the curvature ramp, capped at π/360.
     if p.ai[0] < num {
         p.ai[0] += num / num2;
     }
-    // `:45439` — the sprite rides the flight direction + π/2.
+    // `:46250` — the sprite rides the flight direction + π/2.
     p.rot = to_rotation(p.vel) + PI / 2.0;
 }
 
-/// `AI_171_HallowBossRainbowStreak` (`Projectile.cs:45451-45558`) — the
+/// `AI_171_HallowBossRainbowStreak` (`Projectile.cs:46263-46373`) — the
 /// prismatic bolt (873), HOSTILE arm only (the friendly branch
-/// `:45507-45526` serves the 931/1039 weapon variants, excluded — module
-/// doc). Three phases by timeLeft (spawn 200, `:8363`):
+/// `:46319-46338` serves the 931/1039 weapon variants, excluded — module
+/// doc). Three phases by timeLeft (spawn 200, `:8414`):
 /// * `> 140` — the swirl: `velocity *= 0.98` then a cos-phased rotation
-///   (`:45501-45506`); the phase reads `whoAmI % 6 / 6 + x/320 + y/160`;
+///   (`:46313-46318`); the phase reads `whoAmI % 6 / 6 + x/320 + y/160`;
 /// * `140 ≥ timeLeft > 30` — the homing: SmoothStep toward
 ///   `DirectionTo(player[ai[0]].Center) * 30` at amount
-///   `Lerp(0.05, 0.1, GetLerpValue(140, 30, timeLeft))` (`:45527-45555`);
+///   `Lerp(0.05, 0.1, GetLerpValue(140, 30, timeLeft))` (`:46339-46367`);
 ///   an index outside the fixed 256-slot `Main.player` array keeps the
-///   current velocity (`:45531`, `Utils.IndexInRange`), while an in-window
+///   current velocity (`:46343`, `Utils.IndexInRange`), while an in-window
 ///   slot the port does not populate aims at the inactive dummy
 ///   (`Main.player[255]`);
 /// * `≤ 30` — straight flight to the 200-tick lifetime end.
-/// The opacity ramp `GetLerpValue(240, 220, timeLeft)` (`:45556`) is 1 for
+/// The opacity ramp `GetLerpValue(240, 220, timeLeft)` (`:46371`) is 1 for
 /// the whole 200-tick life (alpha 0 from the first tick — the spawn's
 /// `alpha = 255` never shows). ZERO rand draws in the AI.
 fn ai_171_rainbow_streak(p: &mut Projectile, who_am_i: usize, players: &[(f32, f32)]) {
-    let num = 140.0; // `:45455`
-    let num2 = 30.0; // `:45456`
-    let num3 = 0.98; // `:45457`
-    let value = 0.05; // `:45458`
-    let value2 = 0.1; // `:45459`
-    let num4 = 30.0; // `:45460`
-    // `:45462-45492` — the 931/1039 parameter overrides + the 238-tick dust
+    let num = 140.0; // `:46267`
+    let num2 = 30.0; // `:46268`
+    let num3 = 0.98; // `:46269`
+    let value = 0.05; // `:46270`
+    let value2 = 0.1; // `:46271`
+    let num4 = 30.0; // `:46272`
+    // `:46274-46304` — the 931/1039 parameter overrides + the 238-tick dust
     // burst are the weapon variants' (excluded kinds, module doc).
-    let flag = p.time_left as f32 > num; // `:45493-45496`
-    let flag2 = !flag && p.time_left as f32 > num2; // `:45497-45500`
+    let flag = p.time_left as f32 > num; // `:46305-46308`
+    let flag2 = !flag && p.time_left as f32 > num2; // `:46309-46312`
     if flag {
-        // `:45503` — `(float)Math.Cos((float)whoAmI % 6f / 6f + X/320f +
+        // `:46315` — `(float)Math.Cos((float)whoAmI % 6f / 6f + X/320f +
         // Y/160f)`: the argument is f32 arithmetic, the cos is DOUBLE then
         // cast to float.
         let arg = (who_am_i as f32 % 6.0) / 6.0 + p.pos.x / 320.0 + p.pos.y / 160.0;
         let num6 = (arg as f64).cos() as f32;
-        // `:45504-45505` — damp then rotate; the angle's factor order is
+        // `:46316-46317` — damp then rotate; the angle's factor order is
         // the C#'s left-to-right `num6 * (π*2) * 0.125 * 1 / 30`.
         p.vel *= num3;
         p.vel = rotated_by(p.vel, num6 * (PI * 2.0) * 0.125 * 1.0 / 30.0);
     }
-    // `:45507-45526` — the friendly acquisition branch: unreachable for
-    // hostile 873 (SetDefaults `:8361` friendly = false; no reflect seam).
+    // `:46319-46338` — the friendly acquisition branch: unreachable for
+    // hostile 873 (SetDefaults `:8412` friendly = false; no reflect seam).
     if flag2 {
-        let num9 = p.ai[0] as i32; // `:45529`
-        let mut value3 = p.vel; // `:45530`
-        // `:45531-45534` — hostile + `Main.player.IndexInRange`: aim at the
+        let num9 = p.ai[0] as i32; // `:46341`
+        let mut value3 = p.vel; // `:46342`
+        // `:46343-46346` — hostile + `Main.player.IndexInRange`: aim at the
         // player. The C# bound is the fixed 256-slot array, NOT the port's
         // populated slice, so an in-window slot the slice lacks (the
         // `target`-none sentinel 255 above all) aims at the inactive dummy
@@ -376,46 +385,46 @@ fn ai_171_rainbow_streak(p: &mut Projectile, who_am_i: usize, players: &[(f32, f
             let center = Vec2::new(p.pos.x + p.w * 0.5, p.pos.y + p.h * 0.5);
             value3 = safe_normalize(Vec2::new(px, py) - center) * num4;
         }
-        // `:45550` — SmoothStep at the timeLeft-lerped amount.
+        // `:46364` — SmoothStep at the timeLeft-lerped amount.
         let amount = lerp(value, value2, get_lerp_value(num, 30.0, p.time_left as f32));
         p.vel = Vec2::new(
             smooth_step(p.vel.x, value3.x, amount),
             smooth_step(p.vel.y, value3.y, amount),
         );
-        // `:45551-45554` — the 931/1039 speed ramp: excluded kinds.
+        // `:46366-46369` — the 931/1039 speed ramp: excluded kinds.
     }
-    // `:45556-45557` — the opacity + rotation tail.
+    // `:46371-46372` — the opacity + rotation tail.
     let opacity = get_lerp_value(240.0, 220.0, p.time_left as f32);
     set_opacity(p, opacity);
     p.rot = to_rotation(p.vel) + PI / 2.0;
 }
 
 /// W4-d18 tail — `AI_171_HallowBossRainbowStreak`'s FRIENDLY weapon arm
-/// (`Projectile.cs:45451-45558`), the Nightglow bolt 931 and the
+/// (`Projectile.cs:46263-46373`), the Nightglow bolt 931 and the
 /// Constellation star 1039. The hostile 873 keeps [`ai_171_rainbow_streak`];
 /// this arm adds the C# kind-gated branches the hostile gate excluded:
-/// * the parameter overrides (`:45462-45474`): the swirl window 180, the
+/// * the parameter overrides (`:46274-46286`): the swirl window 180, the
 ///   homing floor 20, the ×0.97 damp, the 0.075/0.125 SmoothStep amounts;
-///   1039's homing speed 60 (`:45464`) is reset to 30 by the shared
-///   931||1039 block (`:45471`) — a verbatim dead store — but its acquire
-///   range 1600 (`:45465`) SURVIVES (the shared block has no maxRange line);
-/// * the 238-tick dust burst (`:45475-45491`): the alpha save/restore
+///   1039's homing speed 60 (`:46276`) is reset to 30 by the shared
+///   931||1039 block (`:46283`) — a verbatim dead store — but its acquire
+///   range 1600 (`:46277`) SURVIVES (the shared block has no maxRange line);
+/// * the 238-tick dust burst (`:46287-46303`): the alpha save/restore
 ///   around the colour helper (which draws nothing for non-dev names,
 ///   `:21665-22041`), then 3× `NewDustPerfect(Center, 267, …)` — each
-///   `NextVector2CircularEdge(3,3)` (1 float, `Utils.cs:1271-1274`) + the
+///   `NextVector2CircularEdge(3,3)` (1 float, `Utils.cs:1298-1301`) + the
 ///   radius `NextFloat` (1) + `NewDust`'s 6 internals = 8 draws, 24 total;
-/// * the friendly acquire (`:45507-45526`): the `CanBeChasedBy` validity
+/// * the friendly acquire (`:46319-46338`): the `CanBeChasedBy` validity
 ///   drop + the `FindTargetWithLineOfSight(maxRange)` re-acquire, both
 ///   stamping `netUpdate`;
-/// * the friendly homing (`:45535-45548`): an in-range NPC pins
+/// * the friendly homing (`:46347-46360`): an in-range NPC pins
 ///   `timeLeft >= 10` and aims at its centre ×30; an out-of-range index
 ///   spends one extra `timeLeft--`;
-/// * the 931/1039 speed ramp (`:45551-45554`): ×Lerp(0.85, 1,
+/// * the 931/1039 speed ramp (`:46366-46369`): ×Lerp(0.85, 1,
 ///   GetLerpValue(0, 90, timeLeft)).
 ///
 /// Movement is the dispatch's bounce step ([`fairy_weapon_bounce`],
-/// `HandleMovement` `:18592-18602`'s full-axis −1 reflection on the 4×4
-/// collision box, `GetCollisionParams` `:20017-20021`), NOT the hostile
+/// `HandleMovement` `:18609-18619`'s full-axis −1 reflection on the 4×4
+/// collision box, `GetCollisionParams` `:20037-20041`), NOT the hostile
 /// arm's free integrate. RNG: 24 draws on the 238-tick, ZERO otherwise
 /// (the acquire/homing/ramp roll nothing).
 pub(crate) fn fairy_weapon_tick(
@@ -426,19 +435,19 @@ pub(crate) fn fairy_weapon_tick(
     immune: &[i32],
     rng: &mut dyn DropRng,
 ) {
-    // `:45455-45461` — the hostile defaults.
+    // `:46267-46273` — the hostile defaults.
     let (mut num, mut num2, mut num3) = (140.0f32, 30.0f32, 0.98f32);
     let (mut value, mut value2) = (0.05f32, 0.1f32);
     let mut num4 = 30.0f32;
     let mut max_range = 800.0f32;
-    // `:45462-45466` — 1039's speed/range override. num4 is reset below
+    // `:46274-46278` — 1039's speed/range override. num4 is reset below
     // (a dead store); maxRange 1600 survives (the shared block has no
     // maxRange line).
     if p.kind == CONSTELLATION_STAR {
         num4 = 60.0;
         max_range = 1600.0;
     }
-    // `:45467-45474` — the shared weapon parameter block. NOTE: it resets
+    // `:46279-46286` — the shared weapon parameter block. NOTE: it resets
     // num4 to 30 (1039's 60 is a dead store) but NOT maxRange — 1039 keeps
     // its 1600 acquire range (the C# block has no maxRange line).
     num = 180.0;
@@ -447,20 +456,20 @@ pub(crate) fn fairy_weapon_tick(
     num3 = 0.97;
     value = 0.075;
     value2 = 0.125;
-    // `:45475-45491` — the 238-tick dust burst.
+    // `:46287-46303` — the 238-tick dust burst.
     if p.time_left == 238 {
-        // `:45477-45484` — the alpha save/restore around the colour helper
+        // `:46289-46296` — the alpha save/restore around the colour helper
         // (GetFairyQueenWeaponsColor / GetConstellationColor draw nothing
         // for non-dev names, `:21665-22041`); the colour feeds only dust.
         let num5 = p.alpha;
         p.alpha = 0;
         p.alpha = num5;
-        // `:45485-45490` — 3× NewDustPerfect(Center, 267, …).
+        // `:46297-46302` — 3× NewDustPerfect(Center, 267, …).
         for _ in 0..3 {
-            // `:45487` — NextVector2CircularEdge(3,3): NextVector2Unit's
-            // one NextFloat (Utils.cs:1261-1264, :1271-1274).
+            // `:46299` — NextVector2CircularEdge(3,3): NextVector2Unit's
+            // one NextFloat (Utils.cs:1288-1291, :1298-1301).
             let _ = rng.next_float();
-            // `:45487` — the radius scale's NextFloat.
+            // `:46299` — the radius scale's NextFloat.
             let _ = rng.next_float();
             // Dust.NewDust's 6 internals (Dust.cs:170-175, :190; w/h = 0 →
             // clamped 5 → Next(1) ×2). The dust VISUALS are the pool-wide
@@ -473,25 +482,25 @@ pub(crate) fn fairy_weapon_tick(
             let _ = rng.next_range(-20, 21); // scale
         }
     }
-    // `:45493-45500` — the phase flags.
+    // `:46305-46312` — the phase flags.
     let flag = p.time_left as f32 > num;
     let flag2 = !flag && p.time_left as f32 > num2;
     if flag {
-        // `:45503-45505` — the swirl: damp then the cos-phased rotation.
+        // `:46315-46317` — the swirl: damp then the cos-phased rotation.
         let arg = (who_am_i as f32 % 6.0) / 6.0 + p.pos.x / 320.0 + p.pos.y / 160.0;
         let num6 = (arg as f64).cos() as f32;
         p.vel *= num3;
         p.vel = rotated_by(p.vel, num6 * (PI * 2.0) * 0.125 * 1.0 / 30.0);
     }
-    // `:45507-45526` — the friendly acquire (both weapon kinds are friendly).
-    let mut num7 = p.ai[0] as i32; // `:45509`
-    // `:45510-45515` — IndexInRange && !CanBeChasedBy → drop the target.
+    // `:46319-46338` — the friendly acquire (both weapon kinds are friendly).
+    let mut num7 = p.ai[0] as i32; // `:46321`
+    // `:46322-46327` — IndexInRange && !CanBeChasedBy → drop the target.
     if num7 >= 0 && (num7 as usize) < npcs.len() && !chaseable(&npcs[num7 as usize]) {
         num7 = -1;
         p.ai[0] = -1.0;
         p.net_update = true;
     }
-    // `:45516-45525` — the no-target re-acquire.
+    // `:46328-46337` — the no-target re-acquire.
     if num7 == -1 {
         let num8 = find_target_with_line_of_sight(world, npcs, p.pos, p.w, p.h, max_range, immune);
         if num8 != -1 {
@@ -501,43 +510,43 @@ pub(crate) fn fairy_weapon_tick(
         }
     }
     if flag2 {
-        let num9 = p.ai[0] as i32; // `:45529`
-        let mut value3 = p.vel; // `:45530`
-        // `:45531-45534` — the hostile arm: unreachable for the friendly
+        let num9 = p.ai[0] as i32; // `:46341`
+        let mut value3 = p.vel; // `:46342`
+        // `:46343-46346` — the hostile arm: unreachable for the friendly
         // weapon kinds (`hostile = false`), kept out by construction.
-        // `:45535-45548` — the friendly homing.
+        // `:46347-46360` — the friendly homing.
         if num9 >= 0 && (num9 as usize) < npcs.len() {
-            // `:45539-45542` — pin the life at 10 while a target holds.
+            // `:46351-46354` — pin the life at 10 while a target holds.
             if p.time_left < 10 {
                 p.time_left = 10;
             }
-            // `:45543` — aim at the NPC centre ×num4.
+            // `:46355` — aim at the NPC centre ×num4.
             let center = Vec2::new(p.pos.x + p.w * 0.5, p.pos.y + p.h * 0.5);
             value3 = safe_normalize(npc_center(&npcs[num9 as usize]) - center) * num4;
         } else {
-            // `:45547` — no target: one extra life tick.
+            // `:46359` — no target: one extra life tick.
             p.time_left -= 1;
         }
-        // `:45550` — SmoothStep at the timeLeft-lerped amount.
+        // `:46364` — SmoothStep at the timeLeft-lerped amount.
         let amount = lerp(value, value2, get_lerp_value(num, 30.0, p.time_left as f32));
         p.vel = Vec2::new(
             smooth_step(p.vel.x, value3.x, amount),
             smooth_step(p.vel.y, value3.y, amount),
         );
-        // `:45551-45554` — the 931/1039 speed ramp.
+        // `:46366-46369` — the 931/1039 speed ramp.
         p.vel *= lerp(0.85, 1.0, get_lerp_value(0.0, 90.0, p.time_left as f32));
     }
-    // `:45556-45557` — the opacity + rotation tail.
+    // `:46371-46372` — the opacity + rotation tail.
     let opacity = get_lerp_value(240.0, 220.0, p.time_left as f32);
     set_opacity(p, opacity);
     p.rot = to_rotation(p.vel) + PI / 2.0;
 }
 
 /// W4-d18 tail — the 931/1039 movement: `HandleMovement`'s blocked-move arm
-/// (`Projectile.cs:18592-18602`) reflects EACH blocked axis at full speed
+/// (`Projectile.cs:18609-18619`) reflects EACH blocked axis at full speed
 /// (−1×lastVelocity), then `UpdatePosition` integrates (`:20445`). The
 /// collision box is the 4×4 centre inset (`GetCollisionParams`
-/// `:20017-20021`, resizeAnchor 0.5/0.5 → the box centres on the sprite).
+/// `:20037-20041`, resizeAnchor 0.5/0.5 → the box centres on the sprite).
 /// The port's probe is the per-axis destination-box stand-in the arrow
 /// arms use (`kill_step`'s shape) — the swept `TileCollision` span is the
 /// recorded approximation; the reflection + integrate order is verbatim.
@@ -548,7 +557,7 @@ pub(crate) fn fairy_weapon_bounce(p: &mut Projectile, world: &tr_core::World) {
     let last = p.vel;
     let hit_x = crate::player::collides_rect(world, bx + p.vel.x, by, 4.0, 4.0);
     let hit_y = crate::player::collides_rect(world, bx, by + p.vel.y, 4.0, 4.0);
-    // `:18594-18601` — reflect each blocked axis (the C# tests
+    // `:18611-18618` — reflect each blocked axis (the C# tests
     // `velocity.X != lastVelocity.X` after TileCollision zeroed the axis).
     if hit_x {
         p.vel.x = -last.x;
@@ -560,22 +569,22 @@ pub(crate) fn fairy_weapon_bounce(p: &mut Projectile, world: &tr_core::World) {
     p.pos += p.vel;
 }
 
-/// `AI_179_FairyQueenLance` (`Projectile.cs:45032-45056`) — the ethereal
+/// `AI_179_FairyQueenLance` (`Projectile.cs:45829-45853`) — the ethereal
 /// lance (919): a 60-tick telegraph (velocity stays at the spawn's zero,
 /// the alpha fades in over the first 20), then the dash —
 /// `velocity = ai[0].ToRotationVector2() * 40` re-written EVERY tick from
-/// the 60th (`:45037`), with the 1-in-3 dust (`:45038-45047`, draws
-/// consumed — module doc). The 360-tick self-kill (`:45049-45053`) is
-/// unreachable at the stock 240 timeLeft (`:8723`) but kept verbatim.
-/// `rotation = ai[0]` (`:45055`) — the lance points along its dash.
+/// the 60th (`:45834`), with the 1-in-3 dust (`:45835-45844`, draws
+/// consumed — module doc). The 360-tick self-kill (`:45846-45850`) is
+/// unreachable at the stock 240 timeLeft (`:8777`) but kept verbatim.
+/// `rotation = ai[0]` (`:45852`) — the lance points along its dash.
 fn ai_179_lance(p: &mut Projectile, rng: &mut dyn DropRng) {
-    p.local_ai[0] += 1.0; // `:45034`
+    p.local_ai[0] += 1.0; // `:45831`
     if p.local_ai[0] >= 60.0 {
-        // `:45037` — the dash velocity, re-aimed every tick.
+        // `:45834` — the dash velocity, re-aimed every tick.
         p.vel = rotation_vector(p.ai[0]) * 40.0;
-        // `:45038` — Next(3) ALWAYS drawn; the dust fires on a 0.
+        // `:45835` — Next(3) ALWAYS drawn; the dust fires on a 0.
         if rng.next_range(0, 3) == 0 {
-            // `:45040` — NewDustPerfect(Center, 267): Dust.NewDust's 6
+            // `:45837` — NewDustPerfect(Center, 267): Dust.NewDust's 6
             // draws (w/h = 0 → clamp 5 → Next(1) ×2; Dust.cs:155-175, :190).
             let _ = rng.next_range(0, 1); // position.X jitter
             let _ = rng.next_range(0, 1); // position.Y jitter
@@ -583,39 +592,41 @@ fn ai_179_lance(p: &mut Projectile, rng: &mut dyn DropRng) {
             let _ = rng.next_range(-20, 21); // velocity.Y
             let _ = rng.next_range(0, 3); // frame.Y
             let _ = rng.next_range(-20, 21); // scale
-            // `:45044` — the colour lerp's NextFloat (AI_171_GetColor
-            // itself draws nothing, `:45560-45567`).
+            // `:45841` — the colour lerp's NextFloat (AI_171_GetColor
+            // itself draws nothing, `:46375-46383`).
             let _ = rng.next_float();
             // The dust VISUALS (fadeIn 1, noGravity, alpha 100, noLight-
             // Emittance, scale ×1.5) are the documented pool-wide skip.
         }
     }
     if p.local_ai[0] >= 360.0 {
-        // `:45049-45053` — Kill() + return: the alpha/rotation tail skips.
+        // `:45846-45850` — Kill() + return: the alpha/rotation tail skips.
         p.active = false;
         p.time_left = 0;
         return;
     }
-    // `:45054` — alpha = (int)Lerp(255, 0, GetLerpValue(0, 20, localAI[0]))
+    // `:45851` — alpha = (int)Lerp(255, 0, GetLerpValue(0, 20, localAI[0]))
     // — the (int) cast truncates toward zero.
     p.alpha = lerp(255.0, 0.0, get_lerp_value(0.0, 20.0, p.local_ai[0])) as i32;
-    // `:45055` — the sprite rides the dash angle verbatim.
+    // `:45852` — the sprite rides the dash angle verbatim.
     p.rot = p.ai[0];
 }
 
-/// `AI_180_FairyQueenSunDance` (`Projectile.cs:44984-45030`) — the sun
+/// `AI_180_FairyQueenSunDance` (`Projectile.cs:45781-45827`) — the sun
 /// dance (923): the boss-tethered rotating beam. The first-tick sound
-/// (`SoundID.Item159`, `:44988`) is the no-sound-layer skip (no rand). The
-/// 180-tick life (`:44994-44998`), the −15/tick alpha fade (`:44999-45003`),
-/// the scale product ramp (`:45004`) and the rotation
-/// `ai[0] + GetLerpValue(50, 180, localAI[0]) * π/9` (`:45005-45006`).
-/// `ai[1]` is the boss's NPC index: in range → the velocity zeroes and (if
-/// the NPC is a live 636) the centre snaps to the boss (`:45008-45015`);
-/// out of range → `Kill()` (`:45026-45029`). The 13-point light walk
-/// (`:45016-45024`) is the lighting-seam skip — ZERO rand draws.
+/// (`SoundID.Item159`, `:45785`) is the no-sound-layer skip (no rand). The
+/// 180-tick life (`:45791-45795`), the −15/tick alpha fade (`:45796-45800`),
+/// the scale product ramp (`:45801`) and the rotation
+/// `ai[0] + GetLerpValue(50, 180, localAI[0]) * π/9` (`:45802-45803`).
+/// `ai[1]` is the boss's NPC index: `IndexInRange` against the FIXED 201-slot
+/// `Main.npc` array (`Main.cs:1724`) → the velocity zeroes and (if the NPC is
+/// a live 636) the centre snaps to the boss (`:45805-45812`); out of range →
+/// `Kill()` (`:45823-45826`). A slot the port's slice lacks is still IN range:
+/// the default inactive NPC (no snap, velocity zeroes, no kill). The 13-point
+/// light walk (`:45813-45821`) is the lighting-seam skip — ZERO rand draws.
 fn ai_180_sun_dance(p: &mut Projectile, npcs: &[EmpressNpcRef]) {
-    // `:44986-44989` — the first-tick sound: SoundID.Item159 at base.Center
-    // (S1-E-21h d76, `:44988`). The C# gates on `localAI[0] == 0` and does
+    // `:45783-45786` — the first-tick sound: SoundID.Item159 at base.Center
+    // (S1-E-21h d76, `:45785`). The C# gates on `localAI[0] == 0` and does
     // NOT latch inside the if — the `localAI[0]++` below closes the window
     // after one tick. The 159 playing-guard + ×0.75 volume arm
     // (`LegacySoundPlayer.cs:582-588`) is the standing D4 deviation (the
@@ -624,43 +635,50 @@ fn ai_180_sun_dance(p: &mut Projectile, npcs: &[EmpressNpcRef]) {
         let (cx, cy) = (p.pos.x + p.w * 0.5, p.pos.y + p.h * 0.5);
         p.wants_sound = Some((2, 159, cx, cy, 0.0, 1.0));
     }
-    // `:44990` — the age counter.
+    // `:45787` — the age counter.
     p.local_ai[0] += 1.0;
-    let num = 180.0; // `:44991`
-    let num2 = PI / 9.0; // `:44993`
+    let num = 180.0; // `:45788`
+    let num2 = PI / 9.0; // `:45790`
     if p.local_ai[0] >= num {
-        // `:44994-44998` — Kill() + return.
+        // `:45791-45795` — Kill() + return.
         p.active = false;
         p.time_left = 0;
         return;
     }
-    // `:44999-45003` — the alpha fade, floored at 0.
+    // `:45796-45800` — the alpha fade, floored at 0.
     p.alpha -= 15;
     if p.alpha < 0 {
         p.alpha = 0;
     }
-    // `:45004` — scale = fade-in(0→20) × fade-out(180→120).
+    // `:45801` — scale = fade-in(0→20) × fade-out(180→120).
     p.scale = get_lerp_value(0.0, 20.0, p.local_ai[0])
         * get_lerp_value(num, num - 60.0, p.local_ai[0]);
-    // `:45005-45006` — the sweep: π/9 over the 50→180 window.
+    // `:45802-45803` — the sweep: π/9 over the 50→180 window.
     let lerp_value = get_lerp_value(50.0, num, p.local_ai[0]);
     p.rot = p.ai[0] + lerp_value * num2;
-    let num3 = p.ai[1] as i32; // `:45007`
-    // `:45008` — IndexInRange (Utils.cs:2441-2448).
-    if num3 >= 0 && (num3 as usize) < npcs.len() {
-        let n = npcs[num3 as usize];
-        // `:45011-45014` — the snap fires only for a LIVE 636.
+    let num3 = p.ai[1] as i32; // `:45804`
+    // `:45805` — IndexInRange (`Utils.cs:2602`) against the FIXED `Main.npc`
+    // array (`Main.cs:1724`: 201 slots), not the port's populated slice: an
+    // in-window slot it lacks is the default inactive NPC — no snap, the
+    // velocity still zeroes, and `Kill()` stays for out-of-range only.
+    if num3 >= 0 && (num3 as usize) < MAIN_NPC_SLOTS {
+        let n = npcs.get(num3 as usize).copied().unwrap_or(EmpressNpcRef {
+            active: false,
+            is_empress: false,
+            center: (0.0, 0.0),
+        });
+        // `:45808-45811` — the snap fires only for a LIVE 636.
         if n.active && n.is_empress {
             let (cx, cy) = n.center;
             p.pos = Vec2::new(cx - p.w * 0.5, cy - p.h * 0.5);
         }
-        // `:45015` — the velocity zeroes for ANY in-range NPC (verbatim —
+        // `:45812` — the velocity zeroes for ANY in-range NPC (verbatim —
         // outside the 636 check).
         p.vel = Vec2::ZERO;
-        // `:45016-45024` — the hsl colour + the 13-point CastLightOpen
+        // `:45813-45821` — the hsl colour + the 13-point CastLightOpen
         // walk: the lighting-seam skip (no rand).
     } else {
-        // `:45026-45029` — the boss gone: Kill(). The C# falls through to
+        // `:45823-45826` — the boss gone: Kill(). The C# falls through to
         // Update's movement with the pre-kill velocity; the port's tick
         // integrates after the match, same order.
         p.active = false;
@@ -851,7 +869,7 @@ mod tests {
         assert!(empress_proj_tick(&mut p, 3, &[], &[], &mut rng));
         // The phase reads the PRE-movement position (the AI runs before
         // HandleMovement): (480, 320) → 0.5 + 1.5 + 2.0 = 4.0; the cos is
-        // the C#'s double Math.Cos cast to float (`:45503`).
+        // the C#'s double Math.Cos cast to float (`:46315`).
         let phase = (3.0f32 % 6.0) / 6.0 + 480.0 / 320.0 + 320.0 / 160.0;
         let expect = rotated_by(
             Vec2::new(10.0, 0.0) * 0.98,
@@ -865,7 +883,7 @@ mod tests {
 
     /// 873 homing phase (140 ≥ timeLeft > 30): SmoothStep toward the
     /// player aim ×30 at the lerped amount. The C# bound is the fixed
-    /// 256-slot `Main.player` array (`:45531`), so index 5 is IN range and
+    /// 256-slot `Main.player` array (`:46343`), so index 5 is IN range and
     /// aims at the unpopulated dummy at (10, 21); index 256 is out of range
     /// and keeps the velocity.
     #[test]
@@ -885,7 +903,7 @@ mod tests {
         assert!(p.vel.y.abs() < 1e-5);
         // In-window index 5 with only one populated player aims at the
         // inactive dummy (`Main.player[255]`): centre Zero + the stock
-        // 20×42 / 2 = (10, 21) (`:45531`, `npc_target::NO_TARGET`).
+        // 20×42 / 2 = (10, 21) (`:46343`, `npc_target::NO_TARGET`).
         p.ai[0] = 5.0;
         let v = p.vel;
         // `base.Center` at the homing step (before the tick's integration).
@@ -951,14 +969,14 @@ mod tests {
         assert_eq!(
             rng.draws,
             vec![
-                "range(0,3)",     // :45038 the gate
+                "range(0,3)",     // :45835 the gate
                 "range(0,1)",     // Dust.cs:170 position.X (w clamped 5)
                 "range(0,1)",     // :171 position.Y
                 "range(-20,21)",  // :172 velocity.X
                 "range(-20,21)",  // :173 velocity.Y
                 "range(0,3)",     // :175 frame.Y
                 "range(-20,21)",  // :190 scale
-                "float",          // :45044 the colour lerp
+                "float",          // :45841 the colour lerp
             ]
         );
         // The non-firing gate: exactly ONE draw.
@@ -980,8 +998,10 @@ mod tests {
     }
 
     /// 923: the alpha −15/tick fade, the scale product, the π/9 sweep, the
-    /// boss snap (live 636 only), the velocity zero for ANY in-range NPC,
-    /// the out-of-range kill; zero rand throughout.
+    /// boss snap (live 636 only), the velocity zero for ANY in-range NPC
+    /// (the FIXED 201-slot `Main.npc` bound — an in-window absent slot zeroes
+    /// the velocity without killing), the out-of-range kill; zero rand
+    /// throughout.
     #[test]
     fn the_sun_dance_tethers_to_the_boss() {
         let boss = EmpressNpcRef { active: true, is_empress: true, center: (600.0, 400.0) };
@@ -989,7 +1009,7 @@ mod tests {
         p.ai[0] = 1.0; // the start angle
         p.ai[1] = 0.0; // the boss index
         p.vel = Vec2::new(5.0, 5.0);
-        // S1-E-21h d76 (`:44988`): the first-tick Item159 queues at the
+        // S1-E-21h d76 (`:45785`): the first-tick Item159 queues at the
         // PRE-snap base.Center (the cue plays before the boss snap below).
         let (pre_cx, pre_cy) = p.center();
         let mut rng = RecordRng::default();
@@ -1013,11 +1033,20 @@ mod tests {
         empress_proj_tick(&mut p2, 0, &[], &[other], &mut rng);
         assert_eq!(p2.pos, pos, "no snap for a non-636");
         assert_eq!(p2.vel, Vec2::ZERO);
-        // Out of range: Kill().
+        // In-window but absent (7 < the FIXED 201-slot `Main.npc` array,
+        // `Main.cs:1724`): the default inactive NPC — the velocity zeroes and
+        // the slot is NOT killed (`:45805-45812`).
         let mut p3 = shot(FAIRY_QUEEN_SUN_DANCE);
         p3.ai[1] = 7.0;
+        p3.vel = Vec2::new(5.0, 5.0);
         empress_proj_tick(&mut p3, 0, &[], &[boss], &mut rng);
-        assert!(!p3.active);
+        assert!(p3.active, "an in-window absent slot does not kill");
+        assert_eq!(p3.vel, Vec2::ZERO, "but the velocity still zeroes");
+        // Out of range (201 ≥ the 201 slots): Kill() (`:45823-45826`).
+        let mut p3b = shot(FAIRY_QUEEN_SUN_DANCE);
+        p3b.ai[1] = 201.0;
+        empress_proj_tick(&mut p3b, 0, &[], &[boss], &mut rng);
+        assert!(!p3b.active);
         // The 180-tick self-kill.
         let mut p4 = shot(FAIRY_QUEEN_SUN_DANCE);
         p4.ai[1] = 0.0;
@@ -1101,7 +1130,7 @@ mod tests {
         }
     }
 
-    /// The 238-tick dust burst (`:45475-45491`): the alpha save/restore,
+    /// The 238-tick dust burst (`:46287-46303`): the alpha save/restore,
     /// then 3× (CircularEdge float + radius float + NewDust's 6) = 24 draws
     /// in C# order; the alpha ends restored.
     #[test]
@@ -1112,7 +1141,7 @@ mod tests {
         let w = open_world();
         let mut rng = RecordRng::default();
         fairy_weapon_tick(&mut p, 0, &w, &[], &[], &mut rng);
-        assert_eq!(p.alpha, 229, "the tail's Opacity (`:45557`): GetLerpValue(240,220,238) = 0.1 -> (int)((1-0.1)*255) = 229");
+        assert_eq!(p.alpha, 229, "the tail's Opacity (`:46371`): GetLerpValue(240,220,238) = 0.1 -> (int)((1-0.1)*255) = 229");
         let mut expect: Vec<String> = Vec::new();
         for _ in 0..3 {
             expect.push("float".into()); // NextVector2CircularEdge
@@ -1133,7 +1162,7 @@ mod tests {
         assert!(rng2.draws.is_empty(), "no burst off the 238-tick");
     }
 
-    /// The friendly acquire (`:45507-45526`): a dead target drops to -1 and
+    /// The friendly acquire (`:46319-46338`): a dead target drops to -1 and
     /// re-acquires the nearest chaseable NPC; both stamp netUpdate.
     #[test]
     fn w4_d18_the_friendly_acquire_drops_and_reacquires() {
@@ -1153,8 +1182,8 @@ mod tests {
         assert!(rng.draws.is_empty(), "the acquire rolls nothing");
     }
 
-    /// The friendly homing (`:45535-45548`) + the speed ramp
-    /// (`:45551-45554`): an in-range NPC pins timeLeft >= 10 and aims at
+    /// The friendly homing (`:46347-46360`) + the speed ramp
+    /// (`:46366-46369`): an in-range NPC pins timeLeft >= 10 and aims at
     /// its centre ×30; the SmoothStep amount is Lerp(0.075, 0.125, …) and
     /// the velocity scales by Lerp(0.85, 1, GetLerpValue(0, 90, timeLeft)).
     #[test]
@@ -1182,7 +1211,7 @@ mod tests {
         p2.ai[0] = 0.0;
         fairy_weapon_tick(&mut p2, 0, &w, &npcs, &[], &mut rng);
         assert!(p2.time_left >= 10, "the life pin");
-        // No target: one extra life tick (the homing else, `:45547`).
+        // No target: one extra life tick (the homing else, `:46359`).
         let mut p3 = weapon(FAIRY_QUEEN_MAGIC_ITEM_SHOT);
         p3.time_left = 100;
         p3.ai[0] = -1.0;
@@ -1191,9 +1220,9 @@ mod tests {
         assert_eq!(p3.time_left, before - 1, "the no-target life tick");
     }
 
-    /// The bounce (`:18592-18602`): a blocked axis reflects at −1×last and
+    /// The bounce (`:18609-18619`): a blocked axis reflects at −1×last and
     /// the position integrates the resolved velocity; open air integrates
-    /// straight. The collision box is the 4×4 centre inset (`:20017`).
+    /// straight. The collision box is the 4×4 centre inset (`:20037`).
     #[test]
     fn w4_d18_the_bounce_reflects_the_blocked_axis() {
         // Open air: straight integrate.
@@ -1215,7 +1244,7 @@ mod tests {
         p2.pos = Vec2::new(480.0, 320.0);
         p2.vel = Vec2::new(5.0, 0.0);
         fairy_weapon_bounce(&mut p2, &w2);
-        assert_eq!(p2.vel.x, -5.0, "the X reflection (`:18596`)");
+        assert_eq!(p2.vel.x, -5.0, "the X reflection (`:18613`)");
         assert_eq!(p2.pos.x, 475.0, "integrate the reflected velocity");
     }
 }

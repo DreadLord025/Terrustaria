@@ -1,10 +1,10 @@
 //! The input-profile data the manage-controls screen edits — W4-d86:
 //! `GameInput/PlayerInputProfile.cs:9-354`, `GameInput/KeyConfiguration.cs`
 //! (`SetupKeys` `:22-29`), `GameInput/PlayerInput.cs` (the profile registry
-//! `Initialize` `:722-755`, `SetSelectedProfile` `:713-720`, the preset seed
-//! tables `Reset` `:2046-2500`, `KnownTriggers` `:2558-2566`),
+//! `Initialize` `:726-759`, `SetSelectedProfile` `:717-724`, the preset seed
+//! tables `Reset` `:2081-2535`, `KnownTriggers` `:230-238`),
 //! `GameInput/InputMode.cs:3-10`, `ButtonControlMode.cs:3-9`,
-//! `Player.Settings.DashPreference` (`Player.cs:352-356`, `:411`) and
+//! `Player.Settings.DashPreference` (`Player.cs:348-352`, `:366`) and
 //! `Utils.CycleControlControl_OffOnClickHold` (`Utils.cs:159-176`) +
 //! `UILinksInitializer.HandleSliderHorizontalInput` (`:86-91`).
 //!
@@ -14,10 +14,12 @@
 //! this one cite the same `InputMode.cs`; this module is the data-layer home).
 //!
 //! Deliberate gaps (code-only lane, recorded in ANALYSIS "The manage-controls
-//! screen"): the `input.json` persistence (`PlayerInput.Save/Load`
-//! `:765-812`, a second config file beside `config.json`) is not ported — the
-//! registry lives in memory exactly as a fresh vanilla boot seeds it; the
-//! `TriggersSet` runtime consumption (`Processkey`/`CopyKeyState`,
+//! screen"): the `input profiles.json` persistence ([`ProfileRegistry::save_to`]
+//! / [`ProfileRegistry::load_from`], `PlayerInput.Save/Load` `:769-818`,
+//! `Main.cs:2003`) IS wired — the registry hydrates in `App::new` (the
+//! `Main.LoadSettings` `:4881` point) and is written from
+//! `IngameOptions::close` (the `Main.SaveSettings` `:4475` point).
+//! The `TriggersSet` runtime consumption (`Processkey`/`CopyKeyState`,
 //! `KeyConfiguration.cs:31-56`) stays with the input pass, which today reads
 //! the 14+6 bind strings in [`crate::input_map`] — the screen's keyboard
 //! edits reach that table at the wiring follow-up, not here.
@@ -50,7 +52,7 @@ impl InputMode {
         }
     }
 
-    /// The gamepad pair (`UIKeybindingListItem.cs:71`).
+    /// The gamepad pair (`UIKeybindingListItem.cs:81`).
     pub fn is_gamepad(self) -> bool {
         matches!(self, Self::XBoxGamepad | Self::XBoxGamepadUi)
     }
@@ -80,9 +82,11 @@ pub fn cycle_control_off_on_click_hold(mode: ButtonControlMode) -> ButtonControl
     }
 }
 
-/// `Player.Settings.DashPreference` (`Player.cs:352-356`); the static default
-/// is `AllowDoubleTap` (`Player.cs:411`). Persisted as `"DashControlMode"`
-/// (`Main.cs:4210`/`:4547`) — the Settings field lands with the wiring.
+/// `Player.Settings.DashPreference` (`Player.cs:348-352`); the static default
+/// is `AllowDoubleTap` (`Player.cs:366`). Persisted as `"DashControlMode"`
+/// (`Main.cs:4461`/`:4804`) through `Settings::dash_control` (0/1); the
+/// Manage Controls sp20 toggle writes it and the per-tick player mirror feeds
+/// `Player.dash_control` (`Player.cs:21722`).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum DashPreference {
     #[default]
@@ -90,7 +94,7 @@ pub enum DashPreference {
     OnlyThroughHotkeys,
 }
 
-/// The sp20 toggle (`UIManageControls.cs:643-654`): the two-state flip, no
+/// The sp20 toggle (`UIManageControls.cs:651-666`): the two-state flip, no
 /// `AllowEditing` gate (unlike sp14-sp17).
 pub fn cycle_dash_control(dash: DashPreference) -> DashPreference {
     match dash {
@@ -109,7 +113,7 @@ pub enum PresetProfiles {
     ConsoleXBox,
 }
 
-/// `PlayerInput.KnownTriggers` (`PlayerInput.cs:2558-2566`), in source order —
+/// `PlayerInput.KnownTriggers` (`PlayerInput.cs:230-238`), in source order —
 /// `KeyConfiguration.SetupKeys` seeds one empty list per name
 /// (`KeyConfiguration.cs:22-29`).
 pub const KNOWN_TRIGGERS: [&str; 60] = [
@@ -234,7 +238,19 @@ impl PlayerInputProfile {
             .unwrap_or(&[])
     }
 
-    /// `CopyKeysFrom` (`:325-335`): per key, only when the SOURCE has the
+    /// `KeyConfiguration.DoGrappleAndInteractShareTheSameKey`
+    /// (`KeyConfiguration.cs:10-20`): the mode's `Grapple` list is non-empty
+    /// and its first key is also bound to `MouseRight`. This is the per-mode
+    /// seed of `PlayerInput.GrappleAndInteractAreShared`
+    /// (`PlayerInput.cs:881`, read for the XBox gamepad mode).
+    pub fn do_grapple_and_interact_share_the_same_key(&self, mode: InputMode) -> bool {
+        let Some(grapple) = self.keys(mode, "Grapple").first() else {
+            return false;
+        };
+        self.keys(mode, "MouseRight").iter().any(|key| key == grapple)
+    }
+
+    /// `CopyKeysFrom` (`:338-348`): per key, only when the SOURCE has the
     /// trigger — clear the target list and append the source's names.
     fn copy_keys_from(&mut self, profile: &PlayerInputProfile, mode: InputMode, keys: &[&str]) {
         let Some(slot) = mode.slot() else { return };
@@ -249,30 +265,30 @@ impl PlayerInputProfile {
         }
     }
 
-    /// `CopyGameplaySettingsFrom` (`:277-285`) — the 27 gameplay keys, the
-    /// sp9 reset row (`UIManageControls.cs:499-508`).
+    /// `CopyGameplaySettingsFrom` (`:287-296`) - the 27 gameplay keys, the
+    /// sp9 reset row (`UIManageControls.cs:505-514`).
     pub fn copy_gameplay_settings_from(&mut self, profile: &PlayerInputProfile, mode: InputMode) {
         self.copy_keys_from(profile, mode, &GAMEPLAY_KEYS);
     }
 
-    /// `CopyHotbarSettingsFrom` (`:287-294`) — sp10 (`UIManageControls.cs:509-518`).
+    /// `CopyHotbarSettingsFrom` (`:298-305`) - sp10 (`UIManageControls.cs:515-524`).
     pub fn copy_hotbar_settings_from(&mut self, profile: &PlayerInputProfile, mode: InputMode) {
         self.copy_keys_from(profile, mode, &HOTBAR_KEYS);
     }
 
-    /// `CopyMapSettingsFrom` (`:296-299`) — sp11 (`UIManageControls.cs:519-528`).
+    /// `CopyMapSettingsFrom` (`:308-311`) - sp11 (`UIManageControls.cs:525-534`).
     pub fn copy_map_settings_from(&mut self, profile: &PlayerInputProfile, mode: InputMode) {
         self.copy_keys_from(profile, mode, &MAP_KEYS);
     }
 
-    /// `CopyGamepadSettingsFrom` (`:301-306`) — sp12: the 10 radial/dpad keys
+    /// `CopyGamepadSettingsFrom` (`:314-319`) - sp12: the 10 radial/dpad keys
     /// across BOTH gamepad modes (the `mode` argument is ignored by the C#).
     pub fn copy_gamepad_settings_from(&mut self, profile: &PlayerInputProfile, _mode: InputMode) {
         self.copy_keys_from(profile, InputMode::XBoxGamepad, &GAMEPAD_KEYS);
         self.copy_keys_from(profile, InputMode::XBoxGamepadUi, &GAMEPAD_KEYS);
     }
 
-    /// `CopyGamepadAdvancedSettingsFrom` (`:308-323`) — sp13: the deadzone /
+    /// `CopyGamepadAdvancedSettingsFrom` (`:321-336`) - sp13: the deadzone /
     /// invert / move-CD / pan fields, NOT the keys.
     pub fn copy_gamepad_advanced_settings_from(&mut self, profile: &PlayerInputProfile, _mode: InputMode) {
         self.triggers_deadzone = profile.triggers_deadzone;
@@ -290,15 +306,258 @@ impl PlayerInputProfile {
         self.pan_control_gamepad = profile.pan_control_gamepad;
     }
 
-    /// `UsingDpadMovekeys` (`:346-353`) — the sp1 toggle's status: all four
+    /// `UsingDpadMovekeys` (`:359-366`) - the sp1 toggle's status: all four
     /// `DpadSnap*` bound to their canonical direction in BOTH gamepad modes.
     pub fn using_dpad_movekeys(&self) -> bool {
         dpad_family_bound(self, "DpadSnap")
     }
 
-    /// `UsingDpadHotbar` (`:337-344`) — the sp2 toggle's status, `DpadRadial*`.
+    /// `UsingDpadHotbar` (`:350-357`) - the sp2 toggle's status, `DpadRadial*`.
     pub fn using_dpad_hotbar(&self) -> bool {
         dpad_family_bound(self, "DpadRadial")
+    }
+
+    /// `KeyConfiguration.WritePreferences` (`KeyConfiguration.cs:74-93`): only
+    /// non-empty lists are written, then the two fallbacks seed `MouseLeft` =
+    /// Mouse1 / `Inventory` = Escape when the player cleared them.
+    fn write_preferences(&self, mode: InputMode) -> serde_json::Map<String, serde_json::Value> {
+        let mut out = serde_json::Map::new();
+        if let Some(slot) = mode.slot() {
+            for (trigger, keys) in &self.input_modes[slot] {
+                if keys.is_empty() {
+                    continue;
+                }
+                let list = keys
+                    .iter()
+                    .map(|k| serde_json::Value::String(k.clone()))
+                    .collect();
+                out.insert(trigger.clone(), serde_json::Value::Array(list));
+            }
+        }
+        // `:84-91` — the fallbacks run after the loop, so they also fill a
+        // trigger the profile never seeded.
+        for (trigger, key) in [("MouseLeft", "Mouse1"), ("Inventory", "Escape")] {
+            let present = matches!(
+                out.get(trigger),
+                Some(serde_json::Value::Array(list)) if !list.is_empty()
+            );
+            if !present {
+                out.insert(
+                    trigger.to_string(),
+                    serde_json::Value::Array(vec![serde_json::Value::String(key.to_string())]),
+                );
+            }
+        }
+        out
+    }
+
+    /// `KeyConfiguration.ReadPreferences` (`KeyConfiguration.cs:58-72`): a
+    /// KNOWN trigger's list is replaced; unknown names are skipped (the C#
+    /// `!ContainsKey → continue`).
+    fn read_preferences(
+        &mut self,
+        mode: InputMode,
+        dict: &serde_json::Map<String, serde_json::Value>,
+    ) {
+        let Some(slot) = mode.slot() else { return };
+        for (trigger, value) in dict {
+            let (Some(target), Some(names)) =
+                (self.input_modes[slot].get_mut(trigger), value.as_array())
+            else {
+                continue;
+            };
+            target.clear();
+            target.extend(names.iter().filter_map(|n| n.as_str().map(str::to_string)));
+        }
+    }
+
+    /// `PlayerInputProfile.Save` (`PlayerInputProfile.cs:210-236`): the
+    /// `Last Launched Version` 329 stamp (any value >= 265 skips every `Load`
+    /// migration, so the exact 1.4.5.8 constant cannot change the result), the
+    /// `Settings` block and the four `WritePreferences` maps.
+    pub fn save_value(&self) -> serde_json::Value {
+        let mut settings = serde_json::Map::new();
+        settings.insert(
+            "Edittable".into(),
+            serde_json::Value::Bool(self.allow_editing),
+        );
+        settings.insert(
+            "Gamepad - HotbarRadialHoldTime".into(),
+            serde_json::Value::from(self.hotbar_radial_hold_time_required),
+        );
+        settings.insert(
+            "Gamepad - LeftThumbstickDeadzoneX".into(),
+            serde_json::Value::from(self.left_thumbstick_deadzone_x as f64),
+        );
+        settings.insert(
+            "Gamepad - LeftThumbstickDeadzoneY".into(),
+            serde_json::Value::from(self.left_thumbstick_deadzone_y as f64),
+        );
+        settings.insert(
+            "Gamepad - RightThumbstickDeadzoneX".into(),
+            serde_json::Value::from(self.right_thumbstick_deadzone_x as f64),
+        );
+        settings.insert(
+            "Gamepad - RightThumbstickDeadzoneY".into(),
+            serde_json::Value::from(self.right_thumbstick_deadzone_y as f64),
+        );
+        settings.insert(
+            "Gamepad - LeftThumbstickInvertX".into(),
+            serde_json::Value::Bool(self.left_thumbstick_invert_x),
+        );
+        settings.insert(
+            "Gamepad - LeftThumbstickInvertY".into(),
+            serde_json::Value::Bool(self.left_thumbstick_invert_y),
+        );
+        settings.insert(
+            "Gamepad - RightThumbstickInvertX".into(),
+            serde_json::Value::Bool(self.right_thumbstick_invert_x),
+        );
+        settings.insert(
+            "Gamepad - RightThumbstickInvertY".into(),
+            serde_json::Value::Bool(self.right_thumbstick_invert_y),
+        );
+        settings.insert(
+            "Gamepad - TriggersDeadzone".into(),
+            serde_json::Value::from(self.triggers_deadzone as f64),
+        );
+        settings.insert(
+            "Gamepad - InterfaceDeadzoneX".into(),
+            serde_json::Value::from(self.interface_deadzone_x as f64),
+        );
+        settings.insert(
+            "Gamepad - PanControl".into(),
+            serde_json::Value::from(button_control_mode_to_i32(self.pan_control_gamepad)),
+        );
+        settings.insert(
+            "Mouse And Keyboard - PanControl".into(),
+            serde_json::Value::from(button_control_mode_to_i32(self.pan_control_keyboard)),
+        );
+        settings.insert(
+            "Gamepad - InventoryMoveCD".into(),
+            serde_json::Value::from(self.inventory_move_cd),
+        );
+        let mut out = serde_json::Map::new();
+        out.insert("Last Launched Version".into(), serde_json::Value::from(329));
+        out.insert("Settings".into(), serde_json::Value::Object(settings));
+        out.insert(
+            "Mouse And Keyboard".into(),
+            serde_json::Value::Object(self.write_preferences(InputMode::Keyboard)),
+        );
+        out.insert(
+            "Gamepad".into(),
+            serde_json::Value::Object(self.write_preferences(InputMode::XBoxGamepad)),
+        );
+        out.insert(
+            "Mouse And Keyboard UI".into(),
+            serde_json::Value::Object(self.write_preferences(InputMode::KeyboardUi)),
+        );
+        out.insert(
+            "Gamepad UI".into(),
+            serde_json::Value::Object(self.write_preferences(InputMode::XBoxGamepadUi)),
+        );
+        serde_json::Value::Object(out)
+    }
+
+    /// `PlayerInputProfile.Load` (`PlayerInputProfile.cs:81-208`): the inverse
+    /// of [`Self::save_value`], including the four `Last Launched Version`
+    /// re-seeds (`:114-142`). Always returns true, like the C# (`:207`).
+    pub fn load_value(&mut self, dict: &serde_json::Value) -> bool {
+        let Some(dict) = dict.as_object() else {
+            return false;
+        };
+        // `:93-97` — a missing version reads as 0, which runs every
+        // `num < xxx` migration below (the pre-190 upgrade path).
+        let version = dict
+            .get("Last Launched Version")
+            .and_then(serde_json::Value::as_i64)
+            .unwrap_or(0) as i32;
+        for (key, mode) in [
+            ("Mouse And Keyboard", InputMode::Keyboard),
+            ("Gamepad", InputMode::XBoxGamepad),
+            ("Mouse And Keyboard UI", InputMode::KeyboardUi),
+            ("Gamepad UI", InputMode::XBoxGamepadUi),
+        ] {
+            if let Some(serde_json::Value::Object(map)) = dict.get(key) {
+                self.read_preferences(mode, map);
+            }
+        }
+        // `:114-142` — every re-seed copies from the Redigit original
+        // (`PlayerInput.OriginalProfiles["Redigit's Pick"]`); rebuilt here
+        // because a profile holds no registry handle.
+        let mut redigit = PlayerInputProfile::new("Redigit's Pick");
+        redigit.initialize(PresetProfiles::Redigit);
+        if version < 190 {
+            reseed_from_redigit(self, &redigit, "ViewZoomIn");
+            reseed_from_redigit(self, &redigit, "ViewZoomOut");
+        }
+        if version < 218 {
+            reseed_from_redigit(self, &redigit, "ToggleCreativeMenu");
+        }
+        if version < 227 {
+            // `:126-134` — the UI keyboard's MouseLeft gains Mouse1.
+            if let Some(list) = self.input_modes[1].get_mut("MouseLeft") {
+                if !list.iter().any(|k| k == "Mouse1") {
+                    list.push("Mouse1".to_string());
+                }
+            }
+        }
+        if version < 265 {
+            for trigger in ["Loadout1", "Loadout2", "Loadout3", "ToggleCameraMode"] {
+                reseed_from_redigit(self, &redigit, trigger);
+            }
+        }
+        if let Some(serde_json::Value::Object(settings)) = dict.get("Settings") {
+            let int = |key: &str| settings.get(key).and_then(serde_json::Value::as_i64);
+            let float = |key: &str| settings.get(key).and_then(serde_json::Value::as_f64);
+            let boolean = |key: &str| settings.get(key).and_then(serde_json::Value::as_bool);
+            if let Some(value) = boolean("Edittable") {
+                self.allow_editing = value;
+            }
+            if let Some(value) = int("Gamepad - HotbarRadialHoldTime") {
+                self.hotbar_radial_hold_time_required = value as i32;
+            }
+            if let Some(value) = float("Gamepad - LeftThumbstickDeadzoneX") {
+                self.left_thumbstick_deadzone_x = value as f32;
+            }
+            if let Some(value) = float("Gamepad - LeftThumbstickDeadzoneY") {
+                self.left_thumbstick_deadzone_y = value as f32;
+            }
+            if let Some(value) = float("Gamepad - RightThumbstickDeadzoneX") {
+                self.right_thumbstick_deadzone_x = value as f32;
+            }
+            if let Some(value) = float("Gamepad - RightThumbstickDeadzoneY") {
+                self.right_thumbstick_deadzone_y = value as f32;
+            }
+            if let Some(value) = boolean("Gamepad - LeftThumbstickInvertX") {
+                self.left_thumbstick_invert_x = value;
+            }
+            if let Some(value) = boolean("Gamepad - LeftThumbstickInvertY") {
+                self.left_thumbstick_invert_y = value;
+            }
+            if let Some(value) = boolean("Gamepad - RightThumbstickInvertX") {
+                self.right_thumbstick_invert_x = value;
+            }
+            if let Some(value) = boolean("Gamepad - RightThumbstickInvertY") {
+                self.right_thumbstick_invert_y = value;
+            }
+            if let Some(value) = float("Gamepad - TriggersDeadzone") {
+                self.triggers_deadzone = value as f32;
+            }
+            if let Some(value) = float("Gamepad - InterfaceDeadzoneX") {
+                self.interface_deadzone_x = value as f32;
+            }
+            if let Some(value) = int("Gamepad - PanControl") {
+                self.pan_control_gamepad = button_control_mode_from_i32(value);
+            }
+            if let Some(value) = int("Mouse And Keyboard - PanControl") {
+                self.pan_control_keyboard = button_control_mode_from_i32(value);
+            }
+            if let Some(value) = int("Gamepad - InventoryMoveCD") {
+                self.inventory_move_cd = value as i32;
+            }
+        }
+        true
     }
 }
 
@@ -318,33 +577,65 @@ fn dpad_family_bound(profile: &PlayerInputProfile, family: &str) -> bool {
     true
 }
 
-/// `CopyGameplaySettingsFrom`'s 27-key list (`PlayerInputProfile.cs:279-284`).
+/// `PlayerInputProfile.Load`'s `num < 190/218/265` re-seeds (`:116-141`): one
+/// keyboard trigger is replaced by the Redigit original's list.
+fn reseed_from_redigit(profile: &mut PlayerInputProfile, redigit: &PlayerInputProfile, trigger: &str) {
+    let keys = redigit.keys(InputMode::Keyboard, trigger).to_vec();
+    if let Some(list) = profile.input_modes[0].get_mut(trigger) {
+        list.clear();
+        list.extend(keys);
+    }
+}
+
+/// The persisted `ButtonControlMode` integer (`ButtonControlMode.cs:3-9`).
+fn button_control_mode_to_i32(mode: ButtonControlMode) -> i32 {
+    match mode {
+        ButtonControlMode::Hold => 0,
+        ButtonControlMode::Click => 1,
+        ButtonControlMode::OnAlways => 2,
+        ButtonControlMode::OffAlways => 3,
+    }
+}
+
+/// The C# reads the enum with `(ButtonControlMode)(long)value`
+/// (`PlayerInputProfile.cs:196`/`:200`); an out-of-range number cannot build a
+/// Rust enum, so it falls back to `Hold` (the default arm).
+fn button_control_mode_from_i32(value: i64) -> ButtonControlMode {
+    match value {
+        1 => ButtonControlMode::Click,
+        2 => ButtonControlMode::OnAlways,
+        3 => ButtonControlMode::OffAlways,
+        _ => ButtonControlMode::Hold,
+    }
+}
+
+/// `CopyGameplaySettingsFrom`'s 27-key list (`PlayerInputProfile.cs:289-295`).
 pub const GAMEPLAY_KEYS: [&str; 27] = [
     "MouseLeft", "MouseRight", "Up", "Down", "Left", "Right", "Jump", "Grapple", "SmartSelect", "SmartCursor",
     "QuickMount", "QuickHeal", "QuickMana", "QuickBuff", "Throw", "Inventory", "ViewZoomIn", "ViewZoomOut", "Loadout1", "Loadout2",
     "Loadout3", "NextLoadout", "PreviousLoadout", "ToggleCreativeMenu", "ToggleCameraMode", "ArmorSetAbility", "Dash",
 ];
 
-/// `CopyHotbarSettingsFrom`'s 12-key list (`:289-293`).
+/// `CopyHotbarSettingsFrom`'s 12-key list (`:300-304`).
 pub const HOTBAR_KEYS: [&str; 12] = [
     "HotbarMinus", "HotbarPlus", "Hotbar1", "Hotbar2", "Hotbar3", "Hotbar4", "Hotbar5", "Hotbar6", "Hotbar7", "Hotbar8",
     "Hotbar9", "Hotbar10",
 ];
 
-/// `CopyMapSettingsFrom`'s 6-key list (`:298`).
+/// `CopyMapSettingsFrom`'s 6-key list (`:310`).
 pub const MAP_KEYS: [&str; 6] = ["MapZoomIn", "MapZoomOut", "MapAlphaUp", "MapAlphaDown", "MapFull", "MapStyle"];
 
-/// `CopyGamepadSettingsFrom`'s 10-key list (`:303`).
+/// `CopyGamepadSettingsFrom`'s 10-key list (`:316`).
 pub const GAMEPAD_KEYS: [&str; 10] = [
     "RadialHotbar", "RadialQuickbar", "DpadSnap1", "DpadSnap2", "DpadSnap3", "DpadSnap4", "DpadRadial1", "DpadRadial2", "DpadRadial3", "DpadRadial4",
 ];
 
-// --- The preset seed tables (PlayerInput.Reset, :2046-2500) ------------------
+// --- The preset seed tables (PlayerInput.Reset, :2081-2535) ------------------
 // Each table is the (trigger, key) ADD sequence of one preset+mode arm, in
 // source order (the order matters: a trigger with two adds keeps that order).
-// The Keyboard arm is byte-identical in all four presets (:2053-2092 =
-// :2166-2205 = :2278-2317 = :2390-2429) and so is KeyboardUI (:2093-2110 =
-// :2206-2223; the Console twins :2318-2335/:2430-2447 add Menu* before
+// The Keyboard arm is byte-identical in all four presets (:2088-2127 =
+// :2201-2240 = :2313-2352 = :2425-2464) and so is KeyboardUI (:2128-2145 =
+// :2241-2258; the Console twins :2353-2370/:2465-2482 add Menu* before
 // Inventory, but each trigger's list is unchanged) — one shared table each.
 
 const KB: &[(&str, &str)] = &[
@@ -364,7 +655,7 @@ const KB_UI: &[(&str, &str)] = &[
     ("Inventory", "Escape"), ("MenuUp", "DPadUp"), ("MenuDown", "DPadDown"), ("MenuLeft", "DPadLeft"), ("MenuRight", "DPadRight"),
 ];
 
-/// Redigit's gamepad arm (`PlayerInput.cs:2111-2133`).
+/// Redigit's gamepad arm (`PlayerInput.cs:2146-2168`).
 const REDIGIT_GP: &[(&str, &str)] = &[
     ("MouseLeft", "RightTrigger"), ("MouseRight", "B"),
     ("Up", "LeftThumbstickUp"), ("Down", "LeftThumbstickDown"), ("Left", "LeftThumbstickLeft"), ("Right", "LeftThumbstickRight"),
@@ -374,7 +665,7 @@ const REDIGIT_GP: &[(&str, &str)] = &[
     ("MapStyle", "Back"),
 ];
 
-/// Redigit's gamepad-UI arm (`:2134-2158`).
+/// Redigit's gamepad-UI arm (`:2169-2193`).
 const REDIGIT_GP_UI: &[(&str, &str)] = &[
     ("MouseLeft", "A"), ("MouseRight", "LeftShoulder"), ("SmartCursor", "RightShoulder"),
     ("Up", "LeftThumbstickUp"), ("Down", "LeftThumbstickDown"), ("Left", "LeftThumbstickLeft"), ("Right", "LeftThumbstickRight"),
@@ -384,7 +675,7 @@ const REDIGIT_GP_UI: &[(&str, &str)] = &[
     ("MenuUp", "DPadUp"), ("MenuDown", "DPadDown"), ("MenuLeft", "DPadLeft"), ("MenuRight", "DPadRight"),
 ];
 
-/// Yoraiz0r's gamepad arm (`:2224-2245`) — Grapple/Smart sticks/QuickMount/
+/// Yoraiz0r's gamepad arm (`:2259-2280`) — Grapple/Smart sticks/QuickMount/
 /// QuickHeal/RadialHotbar differ from Redigit; no LockOn.
 const YORAIZ0R_GP: &[(&str, &str)] = &[
     ("MouseLeft", "RightTrigger"), ("MouseRight", "B"),
@@ -395,7 +686,7 @@ const YORAIZ0R_GP: &[(&str, &str)] = &[
     ("MapStyle", "Back"),
 ];
 
-/// Yoraiz0r's gamepad-UI arm (`:2246-2270`) — Redigit's plus LockOn=B, and
+/// Yoraiz0r's gamepad-UI arm (`:2281-2305`) — Redigit's plus LockOn=B, and
 /// Inventory keeps only Y (no B).
 const YORAIZ0R_GP_UI: &[(&str, &str)] = &[
     ("MouseLeft", "A"), ("MouseRight", "LeftShoulder"), ("SmartCursor", "RightShoulder"),
@@ -406,7 +697,7 @@ const YORAIZ0R_GP_UI: &[(&str, &str)] = &[
     ("MenuUp", "DPadUp"), ("MenuDown", "DPadDown"), ("MenuLeft", "DPadLeft"), ("MenuRight", "DPadRight"),
 ];
 
-/// Console (Playstation)'s gamepad arm (`:2336-2357`).
+/// Console (Playstation)'s gamepad arm (`:2371-2392`).
 const CONSOLE_PS_GP: &[(&str, &str)] = &[
     ("MouseLeft", "RightShoulder"), ("MouseRight", "B"),
     ("Up", "LeftThumbstickUp"), ("Down", "LeftThumbstickDown"), ("Left", "LeftThumbstickLeft"), ("Right", "LeftThumbstickRight"),
@@ -416,8 +707,8 @@ const CONSOLE_PS_GP: &[(&str, &str)] = &[
     ("QuickMount", "Back"),
 ];
 
-/// Console (Playstation)'s gamepad-UI arm (`:2358-2382`); the Console (Xbox)
-/// UI arm (`:2470-2494`) is byte-identical — one shared table.
+/// Console (Playstation)'s gamepad-UI arm (`:2393-2417`); the Console (Xbox)
+/// UI arm (`:2505-2529`) is byte-identical — one shared table.
 const CONSOLE_GP_UI: &[(&str, &str)] = &[
     ("MouseLeft", "A"), ("MouseRight", "LeftShoulder"), ("SmartCursor", "RightShoulder"),
     ("Up", "LeftThumbstickUp"), ("Down", "LeftThumbstickDown"), ("Left", "LeftThumbstickLeft"), ("Right", "LeftThumbstickRight"),
@@ -427,7 +718,7 @@ const CONSOLE_GP_UI: &[(&str, &str)] = &[
     ("MenuUp", "DPadUp"), ("MenuDown", "DPadDown"), ("MenuLeft", "DPadLeft"), ("MenuRight", "DPadRight"),
 ];
 
-/// Console (Xbox)'s gamepad arm (`:2448-2469`).
+/// Console (Xbox)'s gamepad arm (`:2483-2504`).
 const CONSOLE_XBOX_GP: &[(&str, &str)] = &[
     ("MouseLeft", "RightTrigger"), ("MouseRight", "B"),
     ("Up", "LeftThumbstickUp"), ("Down", "LeftThumbstickDown"), ("Left", "LeftThumbstickLeft"), ("Right", "LeftThumbstickRight"),
@@ -437,9 +728,9 @@ const CONSOLE_XBOX_GP: &[(&str, &str)] = &[
     ("QuickMount", "Back"),
 ];
 
-/// `PlayerInput.Reset(c, style, mode)` (`PlayerInput.cs:2046-2500`) as data:
+/// `PlayerInput.Reset(c, style, mode)` (`PlayerInput.cs:2081-2535`) as data:
 /// the add sequence for one preset+mode. `None`/`Mouse` add nothing (the
-/// `Mouse` arms are empty `break`s, `:2159-2160` etc.).
+/// `Mouse` arms are empty `break`s, `:2194-2195` etc.).
 pub fn preset_adds(style: PresetProfiles, mode: InputMode) -> &'static [(&'static str, &'static str)] {
     match mode {
         InputMode::Keyboard => {
@@ -466,22 +757,22 @@ pub fn preset_adds(style: PresetProfiles, mode: InputMode) -> &'static [(&'stati
 }
 
 /// `PlayerInput.Profiles` + `OriginalProfiles` + `_selectedProfile`
-/// (`PlayerInput.cs:248-250`, `Initialize` `:722-755`): five editable
+/// (`PlayerInput.cs:252-256`, `Initialize` `:726-759`): five editable
 /// profiles in insertion order, four immutable originals (no "Custom"), and
-/// "Custom" selected at boot (`:753`). The `Load` override (`:776-812`) is
-/// the unported persistence.
+/// "Custom" selected at boot (`:757`). The `Load` override (`:780-818`) is
+/// ported by [`ProfileRegistry::save_to`]/[`ProfileRegistry::load_from`] below.
 #[derive(Clone, Debug)]
 pub struct ProfileRegistry {
     /// `Profiles` — insertion-ordered (the `profileButtonClick` cycle walks
-    /// `Profiles.Keys.ToList()`, `UIManageControls.cs:915`).
+    /// `Profiles.Keys.ToList()`, `UIManageControls.cs:926`).
     pub profiles: Vec<PlayerInputProfile>,
-    /// `OriginalProfiles` (`:741-752`) — the reset rows' copy sources.
+    /// `OriginalProfiles` (`:745-756`) — the reset rows' copy sources.
     pub originals: Vec<PlayerInputProfile>,
-    /// `_selectedProfile` (`:717`).
+    /// `_selectedProfile` (`:721`).
     pub selected: String,
 }
 
-/// The five profile names in `Initialize`'s insertion order (`:726-740`).
+/// The five profile names in `Initialize`'s insertion order (`:730-744`).
 pub const PROFILE_NAMES: [&str; 5] = [
     "Redigit's Pick",
     "Yoraiz0r's Pick",
@@ -490,6 +781,19 @@ pub const PROFILE_NAMES: [&str; 5] = [
     "Custom",
 ];
 
+/// The registry's file name — `Main.InputProfiles = new Preferences(SavePath +
+/// "/input profiles.json")` (`Main.cs:2003`), a sibling of `config.json`.
+pub const INPUT_PROFILES_FILE_NAME: &str = "input profiles.json";
+
+/// `Main.SavePath + "input profiles.json"` (`Main.cs:2003`): the file the
+/// registry hydrates from at boot (`PlayerInput.Load`, `:4881`) and writes on
+/// every `SaveSettings` (`Main.cs:4475` → `PlayerInput.Save`, `:769-778`).
+/// Sited beside [`crate::settings::Settings::path`]'s `config.json`.
+pub fn path() -> Option<std::path::PathBuf> {
+    crate::settings::Settings::path()
+        .and_then(|p| p.parent().map(|dir| dir.join(INPUT_PROFILES_FILE_NAME)))
+}
+
 impl Default for ProfileRegistry {
     fn default() -> Self {
         Self::new()
@@ -497,7 +801,7 @@ impl Default for ProfileRegistry {
 }
 
 impl ProfileRegistry {
-    /// `PlayerInput.Initialize`'s profile half (`:726-753`): each preset
+    /// `PlayerInput.Initialize`'s profile half (`:730-757`): each preset
     /// seeds one editable profile; the first four presets seed the originals
     /// again; "Custom" initializes from Redigit and is selected.
     pub fn new() -> Self {
@@ -506,7 +810,7 @@ impl ProfileRegistry {
             PresetProfiles::Yoraiz0r,
             PresetProfiles::ConsolePs,
             PresetProfiles::ConsoleXBox,
-            PresetProfiles::Redigit, // "Custom" (`:739`)
+            PresetProfiles::Redigit, // "Custom" (`:743`)
         ];
         let profiles: Vec<PlayerInputProfile> = PROFILE_NAMES
             .iter()
@@ -525,14 +829,14 @@ impl ProfileRegistry {
         }
     }
 
-    /// `SetSelectedProfile` (`:713-720`): only a known name switches.
+    /// `SetSelectedProfile` (`:717-724`): only a known name switches.
     pub fn set_selected_profile(&mut self, name: &str) {
         if self.profiles.iter().any(|p| p.name == name) {
             self.selected = name.to_string();
         }
     }
 
-    /// `CurrentProfile` (`:339`-area getter) — the selected profile.
+    /// `CurrentProfile` (`:368`-area getter) — the selected profile.
     pub fn current(&self) -> &PlayerInputProfile {
         self.profiles
             .iter()
@@ -549,23 +853,28 @@ impl ProfileRegistry {
             .expect("SetSelectedProfile keeps a known name")
     }
 
-    /// `UIManageControls.profileButtonClick` (`UIManageControls.cs:912-922`):
+    /// `UIManageControls.profileButtonClick` (`UIManageControls.cs:923-934`):
     /// `IndexOf(name) + 1`, wrap at the count, `SetSelectedProfile`.
     pub fn cycle_profile(&mut self) {
+        // `IndexOf` returns -1 for an unknown name (both `profiles` and
+        // `selected` are pub), so the C# `num++` lands on index 0 — the FIRST
+        // profile — rather than on 1.
         let idx = self
             .profiles
             .iter()
             .position(|p| p.name == self.selected)
-            .unwrap_or(0);
+            .map(|i| i as i32)
+            .unwrap_or(-1);
+        let len = self.profiles.len() as i32;
         let mut next = idx + 1;
-        if next >= self.profiles.len() {
-            next -= self.profiles.len();
+        if next >= len {
+            next -= len;
         }
-        let name = self.profiles[next].name.clone();
+        let name = self.profiles[next as usize].name.clone();
         self.set_selected_profile(&name);
     }
 
-    /// `UIManageControls.GetCopyableProfileName` (`:712-720`): the current
+    /// `UIManageControls.GetCopyableProfileName` (`:723-731`): the current
     /// name when it is an original preset, else "Redigit's Pick" ("Custom"
     /// resets from Redigit).
     pub fn copyable_profile_name(&self) -> &str {
@@ -583,6 +892,86 @@ impl ProfileRegistry {
             .iter()
             .find(|p| p.name == name)
             .expect("GetCopyableProfileName only returns original names")
+    }
+
+    /// `PlayerInput.Save` (`PlayerInput.cs:769-778`): `Selected Profile`
+    /// first, then one object per profile under its own name.
+    pub fn save_value(&self) -> serde_json::Value {
+        let mut out = serde_json::Map::new();
+        out.insert(
+            "Selected Profile".into(),
+            serde_json::Value::String(self.selected.clone()),
+        );
+        for profile in &self.profiles {
+            out.insert(profile.name.clone(), profile.save_value());
+        }
+        serde_json::Value::Object(out)
+    }
+
+    /// `PlayerInput.Load` (`PlayerInput.cs:780-818`): every non-empty object
+    /// under a name becomes a profile seeded with `PresetProfiles::None`; an
+    /// empty file leaves the fresh-boot registry alone (the C#
+    /// `dictionary.Count > 0` guard).
+    pub fn load_value(&mut self, dict: &serde_json::Value) -> bool {
+        let Some(dict) = dict.as_object() else {
+            return false;
+        };
+        let selected = dict
+            .get("Selected Profile")
+            .and_then(serde_json::Value::as_str)
+            .unwrap_or("");
+        let mut loaded = Vec::new();
+        for (name, value) in dict {
+            if name == "Selected Profile" || name.is_empty() {
+                continue;
+            }
+            if !value.as_object().is_some_and(|fields| !fields.is_empty()) {
+                continue;
+            }
+            let mut profile = PlayerInputProfile::new(name);
+            profile.initialize(PresetProfiles::None);
+            if profile.load_value(value) {
+                loaded.push(profile);
+            }
+        }
+        if loaded.is_empty() {
+            return false;
+        }
+        self.profiles = loaded;
+        if !selected.is_empty() && self.profiles.iter().any(|p| p.name == selected) {
+            self.selected = selected.to_string();
+        } else {
+            self.selected = self.profiles[0].name.clone();
+        }
+        true
+    }
+
+    /// The `Preferences`-style `input profiles.json` beside `config.json`
+    /// (`Main.cs:2003`, written from `Main.cs:4475` → `PlayerInput.Save`).
+    /// Indented like `IO/Preferences.cs:49-52`.
+    pub fn save_to(&self, path: &std::path::Path) -> std::io::Result<()> {
+        if let Some(dir) = path.parent() {
+            std::fs::create_dir_all(dir)?;
+        }
+        let text = serde_json::to_string_pretty(&self.save_value())
+            .map_err(std::io::Error::other)?;
+        std::fs::write(path, text)
+    }
+
+    /// `Main.cs:4881` → `PlayerInput.Load` (`:780-818`). A missing file or
+    /// malformed JSON keeps the registry as seeded — the C# `Load` then exits
+    /// on its `dictionary.Count > 0` guard.
+    pub fn load_from(&mut self, path: &std::path::Path) -> std::io::Result<()> {
+        let text = match std::fs::read_to_string(path) {
+            Ok(text) => text,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+            Err(error) => return Err(error),
+        };
+        let Ok(value) = serde_json::from_str::<serde_json::Value>(&text) else {
+            return Ok(());
+        };
+        self.load_value(&value);
+        Ok(())
     }
 }
 
@@ -622,18 +1011,18 @@ pub fn handle_slider_horizontal_input(
     frac * (max - min) + min
 }
 
-/// `GlyphTagHandler.GlyphStyle` (`GlyphTagHandler.cs:145-147`, static ctor
-/// `:184-188`): default -1 (auto). The style button cycles ++ then wraps
-/// `> 2 → -1` (`UIManageControls.cs:903-910`).
+/// `GlyphTagHandler.GlyphStyle` (`GlyphTagHandler.cs:156` `DefaultGlyphStyle`,
+/// `:158` the static field): default -1 (auto). The style button cycles ++ then
+/// wraps `> 2 → -1` (`UIManageControls.cs:914-921`).
 pub const DEFAULT_GLYPH_STYLE: i32 = -1;
 
-/// `controllerGlyphButtonClick` (`UIManageControls.cs:903-910`).
+/// `controllerGlyphButtonClick` (`UIManageControls.cs:914-921`).
 pub fn cycle_glyph_style(style: i32) -> i32 {
     let next = style + 1;
     if next > 2 { -1 } else { next }
 }
 
-/// `controllerGlyphStyle` (`UIManageControls.cs:892-901`): the button's
+/// `controllerGlyphStyle` (`UIManageControls.cs:903-912`): the button's
 /// label key — -1 Auto, 1 PlayStation, 2 Switch, anything else (0) Xbox.
 pub fn glyph_style_key(style: i32) -> &'static str {
     match style {
@@ -648,7 +1037,7 @@ pub fn glyph_style_key(style: i32) -> &'static str {
 mod tests {
     use super::*;
 
-    /// `Initialize` (`PlayerInput.cs:726-753`): five profiles, four originals,
+    /// `Initialize` (`PlayerInput.cs:730-757`): five profiles, four originals,
     /// "Custom" selected and Redigit-seeded; the Custom keyboard Jump is
     /// Space and the gamepad Grapple is B (Redigit, not Yoraiz0r).
     #[test]
@@ -693,7 +1082,7 @@ mod tests {
         assert_eq!(r.profiles[0].input_modes[0], r.profiles[3].input_modes[0]);
     }
 
-    /// `profileButtonClick` (`UIManageControls.cs:912-922`): the cycle walks
+    /// `profileButtonClick` (`UIManageControls.cs:923-934`): the cycle walks
     /// the insertion order and wraps Custom → Redigit's Pick.
     #[test]
     fn the_profile_button_cycles_and_wraps() {
@@ -711,7 +1100,7 @@ mod tests {
         assert_eq!(r.selected, "Custom", "SetSelectedProfile ignores unknown names");
     }
 
-    /// The reset rows (`CopyKeysFrom` `:325-335` + the key lists): a rebind
+    /// The reset rows (`CopyKeysFrom` `:338-348` + the key lists): a rebind
     /// is undone by sp9, the hotbar/map lists are disjoint, sp12 copies BOTH
     /// gamepad modes, sp13 copies fields not keys.
     #[test]
@@ -775,8 +1164,8 @@ mod tests {
     }
 
     /// The cycle rings: pan Hold→Click→OnAlways→OffAlways→Hold
-    /// (`Utils.cs:159-176`), dash two-state (`UIManageControls.cs:645-653`),
-    /// glyph -1→0→1→2→-1 (`:903-910`) with the label keys (`:892-901`).
+    /// (`Utils.cs:159-176`), dash two-state (`UIManageControls.cs:651-666`),
+    /// glyph -1→0→1→2→-1 (`:914-921`) with the label keys (`:903-912`).
     #[test]
     fn the_cycle_rings_walk_their_source_orders() {
         let mut m = ButtonControlMode::Hold;
@@ -795,5 +1184,30 @@ mod tests {
         assert_eq!(glyph_style_key(0), "UI.ControllerGlyphXbox");
         assert_eq!(glyph_style_key(1), "UI.ControllerGlyphPlayStation");
         assert_eq!(glyph_style_key(2), "UI.ControllerGlyphSwitch");
+    }
+
+    /// `PlayerInput.Save/Load` (`:769-818`): a registry round-trips through its
+    /// saved object — `Selected Profile` plus one `PlayerInputProfile.Save`
+    /// object per name (`PlayerInputProfile.cs:210-236` / `:81-208`) — and the
+    /// load leaves `OriginalProfiles` alone.
+    #[test]
+    fn the_registry_round_trips_through_its_saved_object() {
+        let before = ProfileRegistry::new();
+        let saved = before.save_value();
+        assert_eq!(saved["Selected Profile"], "Custom");
+        let mut after = ProfileRegistry::new();
+        assert!(after.load_value(&saved));
+        assert_eq!(after.selected, before.selected);
+        assert_eq!(after.profiles.len(), before.profiles.len());
+        assert_eq!(after.originals.len(), 4, "Load leaves OriginalProfiles alone");
+        assert_eq!(after.current().keys(InputMode::Keyboard, "Jump"), ["Space"]);
+        assert_eq!(after.current().keys(InputMode::XBoxGamepadUi, "Inventory"), ["B", "Y"]);
+        assert_eq!(after.current().triggers_deadzone, before.current().triggers_deadzone);
+        // An empty object keeps the fresh-boot registry (the C#
+        // `dictionary.Count > 0` guard).
+        let mut untouched = ProfileRegistry::new();
+        untouched.set_selected_profile("Yoraiz0r's Pick");
+        assert!(!untouched.load_value(&serde_json::Value::Object(serde_json::Map::new())));
+        assert_eq!(untouched.selected, "Yoraiz0r's Pick");
     }
 }

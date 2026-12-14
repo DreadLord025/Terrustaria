@@ -14,9 +14,12 @@
 //! the slot-ordered driver over `&mut BuffSlots` mirroring the C# `for j`
 //! loop with the `DelBuff(j); j--` rescan (Werewolf `:11907-11908`) and
 //! the delete-without-rescan `continue` (Shimmering `:11797`/`:11823`).
-//! Wiring into the live tick is the waves' merge step, not this wave's —
-//! until then the module is test-only: no runtime behaviour change, no
-//! RNG or fixed-step-order change. `buffs.rs`/`player.rs` are untouched.
+//! The arms are LIVE, not test-only: `buff_frame_wiring.rs` imports
+//! `apply_status_effect_arm` and calls it per slot inside
+//! `update_buff_frame`, which `player.rs` drives from the `UpdateBuffs`
+//! slot of the live update path (`player.rs:14865`, before the
+//! `remove_expired_buffs` purge). `run_status_buff_chain` is the
+//! slot-ordered test driver (the single-player tick uses the wiring loop).
 //!
 //! RNG census of the block: ZERO direct `Main.rand` draws. The only
 //! indirect rolls are the pet `Projectile.NewProjectile` init draws
@@ -699,16 +702,17 @@ mod tests {
 
     #[test]
     fn s1_e_7e_the_block_draws_no_rng() {
-        // RNG census witness: the whole chain runs WITHOUT a random
-        // source — the signature carries no `UnifiedRandom` (zero direct
-        // draws in `Player.cs:11406-12012`); the pet spawns are REQUESTS
-        // (`pet_spawns`), so the pool's init rolls never fire here. A
-        // mirrored stream stays byte-identical across the pass.
-        use tr_core::unified_random::UnifiedRandom;
+        // RNG census witness: `apply_status_effect_arm` /
+        // `run_status_buff_chain` take NO `UnifiedRandom` parameter at all — the
+        // block (`Player.cs:11406-12012`) has zero direct `Main.rand` draws, so
+        // the absence is structural, not a call-order accident. The pet arms
+        // never spawn either: they surface the spawn as a REQUESTS list
+        // (`pet_spawns` holds the projectile kinds, `:11417` etc.), and the
+        // caller's pool `NewProjectile` init rolls are the only indirect draws.
+        // (A mirrored two-generator stream would be vacuous — the chain cannot
+        // consume either generator — so the witness is the seam itself.)
         let owned = vec![0i32; 1000];
         let c = ctx(&owned, &NO_SOLID);
-        let mut a = UnifiedRandom::new(12345);
-        let mut b = UnifiedRandom::new(12345);
         let mut slots = BuffSlots::default();
         for (j, id) in [84, 61, 60, 80, 353, 28, 333, 334, 336]
             .into_iter()
@@ -717,7 +721,14 @@ mod tests {
             slots.buff_type[j] = id;
             slots.buff_time[j] = 600;
         }
-        let _ = run_status_buff_chain(&mut slots, &c);
-        assert_eq!(a.next_max(1_000_000), b.next_max(1_000_000));
+        let out = run_status_buff_chain(&mut slots, &c);
+        // The pet arms came back as requests only — no pool parameter exists
+        // through which a real spawn (and its init rolls) could fire.
+        // 84 → blackCat 319, 61 → dino 236, 60 → Crystal Leaf 226.
+        let spawned: Vec<u16> = out
+            .iter()
+            .flat_map(|e| e.pet_spawns.iter().copied())
+            .collect();
+        assert_eq!(spawned, vec![319, 236, 226]);
     }
 }

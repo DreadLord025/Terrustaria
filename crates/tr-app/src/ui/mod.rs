@@ -9,7 +9,6 @@ pub(crate) mod bestiary_draw_offsets;
 pub(crate) mod bestiary_hover;
 pub(crate) mod bestiary_screen;
 pub(crate) mod bestiary_screen_draw;
-pub mod buttons;
 pub(crate) mod emotes;
 pub mod framework;
 pub mod cards;
@@ -76,7 +75,11 @@ pub mod sortable;
 pub mod state_root;
 pub mod text;
 pub(crate) mod text_wrap;
-pub mod text_box;
+// a12-s15-1 — `text_box.rs` (a third, unwired `UITextBox` copy) is retired
+// from the build: the live ports are `ui::keyboard::TextField` /
+// `KeyboardState`. The file stays on disk only because `anchors.txt`
+// (rows 1251/2539) pins its `pub struct TextBox` marker; deleting it needs
+// the same-commit anchor update.
 pub mod text_panels;
 pub mod text_wrapping_test;
 pub mod tooltip;
@@ -281,7 +284,7 @@ fn remap(v: f32, from_min: f32, from_max: f32, to_min: f32, to_max: f32) -> f32 
     to_min + (to_max - to_min) * t
 }
 
-/// `Main.DrawDeathText`'s skip-prompt ramps (`Main.cs:45351-45353`):
+/// `Main.DrawInterface_35_YouDied`'s skip-prompt ramps (`Main.cs:46517-46519`):
 /// `num4 = Remap(frames, 0, 60, 0, 1)` (the alpha and the 70 → 20 px slide) and
 /// `num5 = Remap(frames, 0, 30, 0.5, 0)^2` (the scale pulse). `Utils.Remap`
 /// defaults to `clamped: true` (`Utils.cs:345`), so `num4` caps at `1` past
@@ -304,7 +307,7 @@ pub(crate) fn respawn_skip_text() -> String {
     crate::lang::text("Game.RespawnSkip").replace("{InputTrigger_Jump}", "Space")
 }
 
-/// `Main.DrawDeathText`'s row arithmetic (`Main.cs:45328-45386`) as a pure
+/// `Main.DrawInterface_35_YouDied`'s row arithmetic (`Main.cs:46488-46559`) as a pure
 /// layout: the broadcast's top, the optional coins line, the optional skip
 /// prompt (its y, scale and alpha) and the optional countdown. `num` is the
 /// C#'s running offset from the screen's midpoint.
@@ -320,14 +323,16 @@ pub(crate) struct DeathLayout {
 
 /// The C#'s `num` walk: `-60`, `+50`/`-26` for the coins line, the skip
 /// prompt's `Remap(num4, 0, 1, 70, 20) * num4` slide, then `+70` for the
-/// countdown (`Main.cs:45328-45386`).
+/// countdown (`Main.cs:46488-46559`).
 pub(crate) fn death_layout(
     screen_y: f32,
     lost_coins: u64,
     respawn_timer: i32,
     skip_frames: i32,
 ) -> DeathLayout {
-    let mid = screen_y / 2.0;
+    // `(float)(screenHeight / 2)` (`Main.cs:46498`): screenHeight is an int, so
+    // the halving truncates before the cast.
+    let mid = (screen_y as i32 / 2) as f32;
     let mut num = -60.0;
     let mut coins_y = None;
     if lost_coins > 0 {
@@ -342,7 +347,7 @@ pub(crate) fn death_layout(
         num += remap(num4, 0.0, 1.0, 70.0, 20.0) * num4;
         prompt_scale = (1.0 + num5) * 0.7;
         prompt_alpha = num4;
-        // `+ stringSize.Y * 0.5f * num2` (`:45366`) — the caller adds the
+        // `+ stringSize.Y * 0.5f * num2` (`:46536`) — the caller adds the
         // font's half line height, so the layout carries the bare `num`.
         prompt_y = Some(mid + num);
     }
@@ -361,12 +366,12 @@ pub(crate) fn death_layout(
     }
 }
 
-/// `Player.GetDeathAlpha` (`Player.cs:54198-54213`): the death-screen text
+/// `Player.GetDeathAlpha` (`Player.cs:54917-54932`): the death-screen text
 /// colour lifted by the death fade — `newColor` is `Color.Transparent`
 /// (0,0,0,0) at every `DrawInterface_35_YouDied` call site, so the result is
 /// `(immuneAlpha*0.9, *0.5, *0.5, *0.4)` as bytes (the C# `(int)` truncates
 /// the double products), the alpha clamped 0..=255. The fade rides
-/// `UpdateDead`'s `immuneAlpha += 2` per tick (`Player.cs:17024-17028`).
+/// `UpdateDead`'s `immuneAlpha += 2` per tick (`Player.cs:17125-17128`).
 pub(crate) fn death_alpha(immune_alpha: i32) -> [f32; 4] {
     let a = immune_alpha as f64;
     let r = (a * 0.9) as i32;
@@ -382,7 +387,7 @@ pub(crate) fn death_alpha(immune_alpha: i32) -> [f32; 4] {
 }
 
 /// The death screen's text block — `Main.DrawInterface_35_YouDied`'s shape
-/// (`Main.cs:45322-45390`): the death broadcast (the big `DeathText` font,
+/// (`Main.cs:46488-46559`): the death broadcast (the big `DeathText` font,
 /// centered 60 px above the screen's midpoint), the softcore
 /// "Dropped coins: X" line 50 px lower (the small `MouseText` font), and
 /// the respawn countdown 70 px below the broadcast (`Game.RespawnInSuffix`
@@ -390,7 +395,7 @@ pub(crate) fn death_alpha(immune_alpha: i32) -> [f32; 4] {
 /// `en-US.json`). Every line
 /// rides `GetDeathAlpha(Color.Transparent)` — the `immuneAlpha` death fade
 /// (the W4-c46 residual; the old fixed full-bright drew the text before the
-/// fade-in). The countdown draws at the C#'s `num2 = 0.7` scale (`:45384`).
+/// fade-in). The countdown draws at the C#'s `num2 = 0.7` scale (`:46553`).
 pub(crate) fn draw_death_screen(
     r: &mut SpriteRenderer,
     lookups: &assets::Lookups,
@@ -410,7 +415,7 @@ pub(crate) fn draw_death_screen(
         let line = crate::lang::text_args("Game.DroppedCoins", &[lost_coin_string.to_string()]);
         text::draw_dropped_coins(r, lookups, screen.x, y, color, &line);
     }
-    // `if (Main.LocalPlayer.AllowsRespawnTimerSkip())` (`Main.cs:45348-45378`):
+    // `if (Main.LocalPlayer.AllowsRespawnTimerSkip())` (`Main.cs:46514-46544`):
     // the "{InputTrigger_Jump} to skip" prompt, ramped in by
     // `_framesWithRespawnSkipAvailable` (see [`respawn_skip_ramp`]). The C#
     // tints the parsed snippets by `GetDeathAlpha(...) * num4` — XNA's
@@ -434,9 +439,9 @@ pub(crate) fn draw_death_screen(
             &label,
         );
     }
-    // `if (Main.player[Main.myPlayer].respawnTimer > 1)` (`Main.cs:45380`):
+    // `if (Main.player[Main.myPlayer].respawnTimer > 1)` (`Main.cs:46549`):
     // the ceil'ed seconds through the suffix key, drawn at the `num2 = 0.7`
-    // scale (`:45384` — the old port drew it full-size).
+    // scale (`:46553` — the old port drew it full-size).
     if let Some(y) = layout.countdown_y {
         let seconds = (1 + respawn_timer / 60).to_string();
         let line = crate::lang::text_args("Game.RespawnInSuffix", &[seconds]);
@@ -445,22 +450,22 @@ pub(crate) fn draw_death_screen(
 }
 
 /// The invasion progress bar — a faithful port of `Main.DrawInvasionProgress`
-/// (`Main.cs:47696-47845`).
+/// (`Main.cs:49031-49182`).
 ///
 /// Three gates close the whole function, and they are what stops the bar from
 /// being drawn permanently (`BUG_REPORT.md` §8):
-/// 1. `Main.invasionProgress == -1` — no invasion is being tracked (`:47698`);
-/// 2. the fade alpha clamped to `0..=1` is still `0` (`:47729`).
+/// 1. `Main.invasionProgress == -1` — no invasion is being tracked (`:49033`);
+/// 2. the fade alpha clamped to `0..=1` is still `0` (`:49066`).
 ///
-/// The fade head itself (`:47700-47728`) rides the world tick instead of the
+/// The fade head itself (`:49037-49065`) rides the world tick instead of the
 /// draw (`world_sim::npcs::update_invasion_state`) so the alpha ramp is
 /// deterministic — the only deliberate structural deviation.
 ///
-/// The rest is 1:1: the per-icon sheet/label/colour pick (`:47733-47780`), the
+/// The rest is 1:1: the per-icon sheet/label/colour pick (`:49074-49115`), the
 /// `invasionProgressWave > 0` arm versus the `WaveCleared` arm (both with the
 /// `ColorBar` track and the yellow / orange / black `MagicPixel` fills), and
 /// the shared group plate at `(screenWidth - num13, screenHeight - 80)` with
-/// the `Extra` icon and the group label (`:47831-47845`).
+/// the `Extra` icon and the group label (`:49172-49181`).
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn draw_invasion_progress(
     r: &mut SpriteRenderer,
@@ -472,26 +477,26 @@ pub(crate) fn draw_invasion_progress(
     progress_wave: i32,
     alpha: f32,
 ) {
-    // The two early returns (`:47698` and `:47729`), factored out so the gate
+    // The two early returns (`:49033` and `:49066`), factored out so the gate
     // can be unit-tested without a renderer.
     let Some(alpha) = invasion_bar_alpha(progress, alpha) else {
         return;
     };
-    // `float num = 0.5f + Main.invasionProgressAlpha * 0.5f;` (`:47730`).
+    // `float num = 0.5f + Main.invasionProgressAlpha * 0.5f;` (`:49070`).
     let num = 0.5 + alpha * 0.5;
 
-    // The icon/label/colour pick (`:47733-47780`). `value` defaults to
+    // The icon/label/colour pick (`:49074-49115`). `value` defaults to
     // `Extra[9]`, `text` to "" and `c` to White.
     let (icon_sheet, label, panel_color) = invasion_group(lookups, progress_icon);
 
-    // The bar panel's anchor (`:47784`, `:47810`): both arms share it.
+    // The bar panel's anchor (`:49120`, `:49145`): both arms share it.
     let vector3 = [screen.x - 120.0, screen.y - 40.0];
-    // `Utils.DrawInvBG`'s tint (`:47786`, `:47811`):
+    // `Utils.DrawInvBG`'s tint (`:49121`, `:49146`):
     // `new Color(63, 65, 151, 255) * 0.785f`.
     let panel_tint = color::tint(color::mul([63, 65, 151, 255], 0.785));
 
     if progress_wave > 0 {
-        // --- the wave arm (`:47782-47808`) --------------------------------
+        // --- the wave arm (`:49116-49140`) --------------------------------
         let num2 = (200.0 * num) as i32;
         let num3 = (45.0 * num) as i32;
         tooltip::draw_inv_bg(
@@ -506,18 +511,22 @@ pub(crate) fn draw_invasion_progress(
             panel_tint,
         );
         // `Game.WaveMessage` = "Wave {0}: {1}" where `{1}` is the percent (or
-        // the `Game.InvasionPoints` fallback when the max is 0) (`:47789`).
+        // the `Game.InvasionPoints` fallback when the max is 0) (`:49123`).
         let arg1 = if progress_max != 0 {
-            format!(
-                "{}%",
-                (progress as f32 * 100.0 / progress_max as f32) as i32
-            )
+            // `(int)MathHelper.Clamp((float)Math.Floor((float)invasionProgress
+            // / (float)invasionProgressMax * 100f), 0f, 100f) + "%"`
+            // (`Main.cs:49123`): floor, then clamp, dividing before the
+            // multiply.
+            let pct = (progress as f32 / progress_max as f32 * 100.0)
+                .floor()
+                .clamp(0.0, 100.0) as i32;
+            format!("{}%", pct)
         } else {
             crate::lang::text_args("Game.InvasionPoints", &[progress.to_string()])
         };
         let text = crate::lang::text_args("Game.WaveMessage", &[progress_wave.to_string(), arg1]);
         // `float num4 = MathHelper.Clamp(progress/max, 0, 1); if (max == 0)
-        // num4 = 1f;` (`:47791-47795`).
+        // num4 = 1f;` (`:49126-49130`).
         let num4 = if progress_max != 0 {
             (progress as f32 / progress_max as f32).clamp(0.0, 1.0)
         } else {
@@ -525,18 +534,18 @@ pub(crate) fn draw_invasion_progress(
         };
         let num5 = 169.0 * num;
         let num6 = 8.0 * num;
-        // `vector2 = vector + UnitY*num6 + UnitX*1f` (`:47796`).
+        // `vector2 = vector + UnitY*num6 + UnitX*1f` (`:49133`).
         let mut vector2 = [vector3[0] + 1.0, vector3[1] + num6];
         // `Utils.DrawBorderString(text2, vector2, White*alpha, num, 0.5f, 1f)`:
         // the origin is `(0.5, 1) * MeasureString(text)` at scale `num`, so the
         // string is centred on `vector2.x` and its bottom sits on `vector2.y`.
         draw_anchored_text(r, lookups, &text, vector2, num, alpha, 0.5, 1.0);
         // The `ColorBar` track: `Draw(value2, vector, null, White*alpha, 0,
-        // new Vector2(value2.Width/2, 0f), num, ...)` (`:47798`).
+        // new Vector2(value2.Width/2, 0f), num, ...)` (`:49135`).
         push_color_bar(r, lookups, vector3, num, alpha);
-        // `vector2 += UnitX * (num4 - 0.5f) * num5` (`:47799`).
+        // `vector2 += UnitX * (num4 - 0.5f) * num5` (`:49136`).
         vector2[0] += (num4 - 0.5) * num5;
-        // The yellow / orange / black `MagicPixel` fills (`:47800-47802`).
+        // The yellow / orange / black `MagicPixel` fills (`:49137-49139`).
         push_inv_fill(
             r,
             [vector2[0] - num5 * num4, vector2[1] - num6 / 2.0],
@@ -556,7 +565,7 @@ pub(crate) fn draw_invasion_progress(
             [0.0, 0.0, 0.0, alpha],
         );
     } else {
-        // --- the `WaveCleared` arm (`:47806-47829`) ------------------------
+        // --- the `WaveCleared` arm (`:49141-49171`) ------------------------
         let num7 = (200.0 * num) as i32;
         let num8 = (45.0 * num) as i32;
         tooltip::draw_inv_bg(
@@ -585,7 +594,7 @@ pub(crate) fn draw_invasion_progress(
             push_color_bar(r, lookups, vector3, num, alpha);
             let num9 = (progress as f32 / progress_max as f32).clamp(0.0, 1.0);
             // `float num10 = num; if (MeasureString(text3).Y > 22f) num10 *=
-            // 22f / that.Y;` (`:47817-47821`).
+            // 22f / that.Y;` (`:49157-49161`).
             let text_h = text::line_height(lookups);
             let num10 = if text_h > 22.0 {
                 num * (22.0 / text_h)
@@ -594,10 +603,10 @@ pub(crate) fn draw_invasion_progress(
             };
             let num11 = 169.0 * num;
             let num12 = 8.0 * num;
-            // `vector5 = vector3 + UnitY*num12 + UnitX*1f` (`:47824`).
+            // `vector5 = vector3 + UnitY*num12 + UnitX*1f` (`:49164`).
             let mut vector5 = [vector3[0] + 1.0, vector3[1] + num12];
             // `DrawBorderString(text3, vector5 + (0,-4), White*alpha, num10,
-            // 0.5f, 1f)` (`:47826`).
+            // 0.5f, 1f)` (`:49165`).
             draw_anchored_text(
                 r,
                 lookups,
@@ -608,7 +617,7 @@ pub(crate) fn draw_invasion_progress(
                 0.5,
                 1.0,
             );
-            // `vector5 += UnitX * (num9 - 0.5f) * num11` (`:47827`).
+            // `vector5 += UnitX * (num9 - 0.5f) * num11` (`:49166`).
             vector5[0] += (num9 - 0.5) * num11;
             push_inv_fill(
                 r,
@@ -631,9 +640,9 @@ pub(crate) fn draw_invasion_progress(
         }
     }
 
-    // --- the shared group plate (`:47831-47845`) ---------------------------
+    // --- the shared group plate (`:49172-49181`) ---------------------------
     // `vector6 = MouseText.MeasureString(text); num13 = 120f; if (vector6.X >
-    // 200f) num13 += vector6.X - 200f;` (`:47831-47835`).
+    // 200f) num13 += vector6.X - 200f;` (`:49172-49176`).
     let label_w = text::hud_text_width(r, lookups, &label, 1.0);
     let mut num13 = 120.0;
     if label_w > 200.0 {
@@ -641,7 +650,7 @@ pub(crate) fn draw_invasion_progress(
     }
     // `r = Utils.CenteredRectangle(new Vector2(screenWidth - num13,
     // screenHeight - 80), (vector6 + new Vector2(value.Width + 12, 6f)) * num)`
-    // (`:47836`).
+    // (`:49178`).
     let icon_w = icon_sheet
         .as_ref()
         .map(|s| s.width as f32)
@@ -651,25 +660,39 @@ pub(crate) fn draw_invasion_progress(
         .map(|s| s.height as f32)
         .unwrap_or(32.0);
     let plate_w = (label_w + icon_w + 12.0) * num;
-    let plate_h = (text::line_height(lookups) + 6.0) * num;
+    // `MeasureString("")` is `Vector2.Zero`, so the empty label's Y term is 0
+    // and the plate is only `6 * num` tall (`Main.cs:49172-49178`).
+    let label_h = if label.is_empty() {
+        0.0
+    } else {
+        text::line_height(lookups)
+    };
+    let plate_h = (label_h + 6.0) * num;
+    // `Utils.CenteredRectangle` returns an int Rectangle
+    // (`(int)(center - size/2)`, `(int)size`) — the plate edges and size are
+    // truncated, not the float products (`Utils.cs:961-964`, `Main.cs:49178`).
     let plate = [
-        screen.x - num13 - plate_w / 2.0,
-        screen.y - 80.0 - plate_h / 2.0,
-        plate_w,
-        plate_h,
+        (screen.x - num13 - plate_w / 2.0) as i32 as f32,
+        (screen.y - 80.0 - plate_h / 2.0) as i32 as f32,
+        plate_w as i32 as f32,
+        plate_h as i32 as f32,
     ];
-    // `Utils.DrawInvBG(sb, r, c)` (`:47837`) — the group-coloured plate.
+    // `Utils.DrawInvBG(sb, r, c)` (`:49179`) — the group-coloured plate.
     tooltip::draw_inv_bg(r, lookups, plate, panel_color);
     // `sb.Draw(value, Utils.Left(r) + UnitX * num * 8f, null, White*alpha, 0f,
-    // new Vector2(0f, value.Height / 2), num * 0.8f, ...)` (`:47843`): the icon's
+    // new Vector2(0f, value.Height / 2), num * 0.8f, ...)` (`:49180`): the icon's
     // origin is `(0, h/2)`, so its vertical centre sits on the plate's
     // vertical centre (`Utils.Left` = `(X, Y + Height/2)`).
     if let Some(uv) = lookups.hud_uv(icon_sheet.as_ref()) {
         let icon_scale = num * 0.8;
+        // `Utils.Left(r)` = `(r.X, r.Y + r.Height / 2)` with the int Height
+        // (`Utils.cs:1492-1500`); the origin's `value.Height / 2` is int too
+        // (`Main.cs:49180`).
+        let plate_mid_y = plate[1] + (plate[3] as i32 / 2) as f32;
         r.push_ui_sprite(
             [
                 plate[0] + num * 8.0,
-                plate[1] + plate_h / 2.0 - icon_h / 2.0 * icon_scale,
+                plate_mid_y - (icon_h as i32 / 2) as f32 * icon_scale,
             ],
             [icon_w * icon_scale, icon_h * icon_scale],
             uv,
@@ -677,7 +700,7 @@ pub(crate) fn draw_invasion_progress(
         );
     }
     // `DrawBorderString(text, Utils.Right(r) + UnitX * num * -22f, White*alpha,
-    // num * 0.9f, 1f, 0.4f)` (`:47844`): right-aligned, 40% of the height above
+    // num * 0.9f, 1f, 0.4f)` (`:49181`): right-aligned, 40% of the height above
     // the anchor y. `Utils.Right` is `(r.X + r.Width, r.Y + r.Height / 2)`, so
     // the label sits on the plate's vertical centre like the icon.
     let right = plate[0] + plate[2] - num * 22.0;
@@ -685,7 +708,7 @@ pub(crate) fn draw_invasion_progress(
         r,
         lookups,
         &label,
-        [right, plate[1] + plate_h / 2.0],
+        [right, plate[1] + (plate[3] as i32 / 2) as f32],
         num * 0.9,
         alpha,
         1.0,
@@ -693,8 +716,8 @@ pub(crate) fn draw_invasion_progress(
     );
 }
 
-/// `Main.DrawInvasionProgress`'s two early returns (`Main.cs:47698` and
-/// `:47729`): `invasionProgress == -1` means no invasion is tracked, and an
+/// `Main.DrawInvasionProgress`'s two early returns (`Main.cs:49033` and
+/// `:49066`): `invasionProgress == -1` means no invasion is tracked, and an
 /// alpha clamped to `0..=1` that is still `0` means the bar has finished
 /// fading. Returns the clamped alpha when the bar should draw.
 pub(crate) fn invasion_bar_alpha(progress: i32, alpha: f32) -> Option<f32> {
@@ -709,8 +732,8 @@ pub(crate) fn invasion_bar_alpha(progress: i32, alpha: f32) -> Option<f32> {
 }
 
 /// The `ColorBar` track of both arms: `Draw(value, vector, null, White*alpha,
-/// 0f, new Vector2(value.Width / 2, 0f), num, ...)` (`Main.cs:47798`,
-/// `:47814`) — the 178x16 sheet centred on `vector.x`, its top edge at
+/// 0f, new Vector2(value.Width / 2, 0f), num, ...)` (`Main.cs:49135`,
+/// `:49154`) — the 178x16 sheet centred on `vector.x`, its top edge at
 /// `vector.y`, scaled by `num`.
 fn push_color_bar(
     r: &mut SpriteRenderer,
@@ -739,7 +762,7 @@ fn push_color_bar(
     }
 }
 
-/// The icon/label/colour pick dispatch (`Main.cs:47734-47780`), separated so
+/// The icon/label/colour pick dispatch (`Main.cs:49074-49115`), separated so
 /// the arms can be unit-tested without a renderer.
 ///
 /// The labels are the localized strings the C# pulls: `Lang.inter[83..88]` for
@@ -754,29 +777,29 @@ fn invasion_group(
     // [5]=Extra_12 [6]=Extra_79.
     //
     // The colour is the group RGB `* 0.5f` for the seven mapped icons and the
-    // untouched `Color.White` for the default (`:47731-47732` vs
-    // `:47736-47779`), so the halving lives in each arm rather than outside.
+    // untouched `Color.White` for the default (`:49071-49073` vs
+    // `:49074-49115`), so the halving lives in each arm rather than outside.
     let (sheet_idx, label, plate): (usize, String, [f32; 4]) = match icon {
-        // `Lang.inter[83]` — "Frost Moon" (`:47735-47739`).
+        // `Lang.inter[83]` — "Frost Moon" (`:49074-49078`).
         1 => (1, crate::lang::inter(83), half([64, 109, 164])),
-        // `Lang.inter[84]` — "Pumpkin Moon" (`:47740-47744`).
+        // `Lang.inter[84]` — "Pumpkin Moon" (`:49080-49084`).
         2 => (5, crate::lang::inter(84), half([112, 86, 114])),
         // `DungeonDefenders2.InvasionProgressTitle` — "Old One's Army"
-        // (`:47745-47749`).
+        // (`:49086-49090`).
         3 => (
             6,
             crate::lang::text("DungeonDefenders2.InvasionProgressTitle"),
             half([88, 0, 160]),
         ),
-        // `Lang.inter[85]` — "Martian Madness" (`:47750-47754`).
+        // `Lang.inter[85]` — "Martian Madness" (`:49092-49096`).
         7 => (3, crate::lang::inter(85), half([165, 160, 155])),
-        // `Lang.inter[86]` — "Pirate Invasion" (`:47755-47759`).
+        // `Lang.inter[86]` — "Pirate Invasion" (`:49098-49102`).
         6 => (4, crate::lang::inter(86), half([148, 122, 72])),
-        // `Lang.inter[87]` — "Frost Legion" (`:47760-47764`).
+        // `Lang.inter[87]` — "Frost Legion" (`:49104-49108`).
         5 => (0, crate::lang::inter(87), half([173, 135, 140])),
-        // `Lang.inter[88]` — "Goblin Army" (`:47765-47769`).
+        // `Lang.inter[88]` — "Goblin Army" (`:49110-49114`).
         4 => (2, crate::lang::inter(88), half([94, 72, 131])),
-        // The default: `Extra[9]`, empty text, `Color.White` (`:47731-47732`).
+        // The default: `Extra[9]`, empty text, `Color.White` (`:49071-49073`).
         _ => (2, String::new(), [1.0, 1.0, 1.0, 1.0]),
     };
     (
@@ -832,7 +855,7 @@ fn draw_anchored_text(
 }
 
 /// `Main.DrawInterface_35_YouDied`'s inputs, drawn inside `draw_hud` just
-/// before the layer-36 cursor (`Main.cs:44884-44892`). K10-12.
+/// before the layer-36 cursor (`Main.cs:46048-46052`). K10-12.
 #[derive(Clone, Copy)]
 pub struct DeathScreen<'a> {
     pub death_text: &'a str,
@@ -857,9 +880,14 @@ pub fn draw_hud(
     // `Player.selectedItemState.HasActiveOverride` (`Player.cs:444`) — the
     // smart-cursor/mouse-item override. The closed hotbar paints the selected
     // slot without its yellow frame while an override is active, and adds the
-    // extra context-36 cell for the overridden slot (`Main.cs:43601`,
-    // `:43640-43648`).
+    // extra context-36 cell for the overridden slot (`Main.cs:44744`,
+    // `:44787-44797`).
     selected_override: bool,
+    // `Player.selectedItemState.Hotbar` (`Player.cs:472-475`) — the last
+    // hotbar cell the player stood on; that cell draws the white
+    // `Inventory_Back20` while `selected` points elsewhere
+    // (`ItemSlot.cs:2210-2216`, a11-mod-02-1).
+    hotbar: usize,
     hotbar_scales: &[f32; HOTBAR],
     // `Main.npc[]` — the housing page's source (`Main.cs:42008-42023`).
     npcs: &[crate::npc::Npc],
@@ -881,9 +909,16 @@ pub fn draw_hud(
     // `EntryFilterer.ActiveFilters` as the strip's eleven slots
     // (`UICreativeItemsInfiniteFilteringOptions.cs:104-110`).
     craft_filter_flags: [bool; 11],
+    // `NewCraftingUI._filter` (`NewCraftingUI.cs:421`): the open station
+    // filter, which retitles the crafting panel.
+    craft_filter: Option<&crate::craft::CraftingFilter>,
     mouse_item: &ItemSlot,
     mouse_pos: Vec2,
     cursor_state: &cursor::CursorState,
+    // `Main.MouseBorderColor` (`Main.cs:66514`) — the thick-cursor ring
+    // tint and the `Main.ThickMouse` gate (`Main.cs:2599`), threaded into
+    // the layer-36/38 cursor passes (`cursor::draw_thick_cursor`).
+    mouse_border_color: [u8; 4],
     // The RAW `Main.availableRecipe` list (`Recipe.UpdateRecipeList`) and
     // its `_filteredRecipes` narrowing (`NewCraftingUI.UpdateContents`
     // `:596-611`); with no filter tab the two are equal.
@@ -1006,7 +1041,7 @@ pub fn draw_hud(
     // favourite (3) icons replace the normal cursor. W4-e19.
     cursor_override: i32,
     // W4-g79 — the cursor interact-icon pass
-    // (`DrawInterface_40_InteractItemIcon`, `Main.cs:45038-45115`): the
+    // (`DrawInterface_40_InteractItemIcon`, `Main.cs:46201-46310`): the
     // world the biome-torch/campfire hold-style conversions read.
     world: &tr_core::world::World,
     // S1-W4-g81 residuals — the 10-frame cache linger (`Main.cs:45063`):
@@ -1027,7 +1062,7 @@ pub fn draw_hud(
     // placed-sign bubble anchor (`DrawInterface_19_SignTileBubble`,
     // `Main.cs:45739-45760`). `None` while the latch is clear. W4-f22.
     sign_bubble_anchor: Option<(i32, i32)>,
-    // `Main.signHover`'s record text (`Main.cs:42940-42986`) — the hover
+    // `Main.signHover`'s record text (`Main.cs:44074-44119`) - the hover
     // tooltip's preview. `None` while no sign is hovered. W4-f22.
     sign_hover_text: Option<&str>,
     // The Journey powers menu (W4-c24) — `CreativeUI.Draw`
@@ -1077,7 +1112,7 @@ pub fn draw_hud(
     // NPC (the caller folds `CanDryadPlayStardewAnimation`).
     stardew_button: bool,
     // `Main.item[]` — the dropped-item hover walk (`DrawMouseOver`,
-    // `Main.cs:42884-42913`).
+    // `Main.cs:44017-44044`).
     items: &[crate::item::ItemDrop],
     // `Main.hideUI` (`Main.cs:2085`): the F11 toggle stops the interface
     // layer loop at layer 8 (`DrawInterface_8_CheckF11UIHideToggle`,
@@ -1085,7 +1120,7 @@ pub fn draw_hud(
     // (`:44730-44734`) — BEFORE the check — so they keep drawing.
     hide_ui: bool,
     // S1-W4-g81 residuals — `DrawInterface_40_InteractItemIcon`
-    // (`Main.cs:45037-45115`): the held-tool cursor icon + the 10-frame
+    // (`Main.cs:46201-46310`): the held-tool cursor icon + the 10-frame
     // cache linger. `icon_enabled` is `Player.cursorItemIconEnabled`; the
     // union's duplicate `_icon_cache_linger` alias was folded into the
     // canonical `icon_cache` above (the same `(kind, time)` pair, `:45063`).
@@ -1098,7 +1133,7 @@ pub fn draw_hud(
     // (:45057/:45089/:45083/:45102).
     icon_override: (i32, i32, bool, &str),
     // The layer-40 head gate's `Main.HoveringOverAnNPC || mouseInterface`
-    // (`Main.cs:45039`): the port's resolved NPC-hover / over-UI pair.
+    // (`Main.cs:46203`): the port's resolved NPC-hover / over-UI pair.
     icon_suppressed: bool,
     // W4-g50 (`DeserializeNetAnchor`, `EmoteBubble.cs:100-109`): the 91-synced
     // emote bubbles anchor on the local player's slot, the peer snapshots and
@@ -1127,7 +1162,7 @@ pub fn draw_hud(
     // `MouseText` is suppressed. K10-20.
     mouse_text_no_override: bool,
     // Layer 35 death text: drawn after the chat/panels and BEFORE the final
-    // (layer-36) cursor (`Main.cs:44884-44892`). K10-12.
+    // (layer-36) cursor (`Main.cs:46048-46052`). K10-12.
     death: Option<DeathScreen<'_>>,
 ) {
     let zoom = zoom / ui_scale.max(1e-6);
@@ -1153,16 +1188,17 @@ pub fn draw_hud(
             emote_local_id, emote_remote_players, npcs, emote_projectiles,
         );
         npc_chat::draw_bubble(r, lookups, npcs, player, camera, zoom, screen, mouse_pos, pulse);
-        // `Main.DrawPendingMouseText` (`:45021-45035`) runs after the layer-8
+        // `Main.DrawPendingMouseText` (`:46185-46199`) runs after the layer-8
         // stop too: the cursor still draws while F11 hides the interface.
         if !cursor::draw_override(r, lookups, cursor_state, mouse_pos, cursor_override) {
-            cursor::draw(
+            cursor::draw_thick_cursor(
                 r,
                 lookups,
                 cursor_state,
                 mouse_pos,
                 rainbow_cursor,
                 pulse.global_time,
+                mouse_border_color,
             );
         }
         return;
@@ -1313,6 +1349,9 @@ pub fn draw_hud(
             edit_sign,
             sign_blinker,
             stardew_button,
+            // `PetAnimal.Condition` (`NPCInteractions.cs:155-158`):
+            // `NPCID.Sets.IsTownPet[TalkNPCType]`.
+            npc_chat::is_town_pet_interaction(npcs, talk_npc),
         );
         // `NPCChatPanel.cs:79` — `Main.DrawNPCPortrait(color,
         // rectangle.TopLeft())` right after the text, before the buttons
@@ -1351,6 +1390,13 @@ pub fn draw_hud(
         crafting_open,
     );
     let edit_chest = chest_panel.editing;
+    // `Main.ResetInventoryState`'s `Main.equipPageMouseOver = -1`
+    // (`Main.cs:3231`): the page-tab latch must not survive a closed
+    // inventory, otherwise re-opening with the cursor on the same tab
+    // suppresses the `PlaySound(12)` enter tick (`ui/chrome.rs:204-210`).
+    if !inventory_open {
+        chrome::reset_equip_page_hover();
+    }
     if inventory_open {
         bestiary::draw_inventory_button(
             r,
@@ -1406,19 +1452,24 @@ pub fn draw_hud(
         // early return must not skip the cursor pass. K10-7: unless the caller
         // owns the later fancy-UI cursor pass.
         if !suppress_cursor {
-            cursor::draw(
+            cursor::draw_thick_cursor(
                 r,
                 lookups,
                 cursor_state,
                 mouse_pos,
                 rainbow_cursor,
                 pulse.global_time,
+                mouse_border_color,
             );
         }
         return;
     }
 
     let mut open_hover: Option<inventory::HoverRef> = None;
+    // `DrawBuffIcon`'s `drawBuffText` (`Main.cs:42423`, the misc page's buff
+    // grid): the hovered buff slot, whose name/tooltip the misc branch prints
+    // (`:42434-42454`). `None` on every other page.
+    let mut open_buff_hover: Option<usize> = None;
     // W4-f28 — the hovered shop stock row (`Main.cs:41811-41814`'s
     // `ItemSlot.Handle` context-15 hover); set by the shop draw block.
     let mut shop_hover: Option<&crate::shop::ShopEntry> = None;
@@ -1506,6 +1557,11 @@ pub fn draw_hud(
             m_h,
             bank,
             bank_favorites,
+            // `ChestUI.ButtonScale`/`ButtonHovered` (`ChestUI.cs:43-45`): the
+            // bank transfer row animates the same pair the world chest uses
+            // (`chest_panel` holds it; the two panels are never live together).
+            &mut *chest_panel.button_scales,
+            &mut *chest_panel.button_hovered,
             glow,
             // `Main.cs:41833`: the raw `chest != -1 || npcShop > 0` gate for
             // the quick-stack/sort row.
@@ -1546,6 +1602,13 @@ pub fn draw_hud(
             mouse_item_is_dye,
             mouse_item,
             player,
+            // `Main.buffAlpha` + the misc page's grid/cancel seam
+            // (`Main.cs:42416-42454` → `DrawBuffIcon`, `:44452-44513`).
+            buff_alpha,
+            buff_removals,
+            buff_right_click,
+            vampire_seed,
+            map_style,
         );
         // The buttons' hover-edge ticks (`DoStatefulTickSound`, `Main.cs:3244`)
         // — played after the chest panel's audio borrow ends.
@@ -1554,6 +1617,7 @@ pub fn draw_hud(
         }
         open_hover = hit.hovered;
         open_housing = hit.housing;
+        open_buff_hover = hit.buff_hover;
         if hit.loadout_hover >= 0 {
             loadout_hover_text = Some(loadout::hover_label(hit.loadout_hover as usize));
         }
@@ -1742,6 +1806,12 @@ pub fn draw_hud(
                 // `pulse.text` is `mouseTextColor / 255`; round back so the
                 // byte survives the f32 round trip (254/255×255 = 253.99997).
                 (pulse.text * 255.0).round() as u8,
+                // `ItemSlot.Draw`'s `color2 = Main.inventoryBack`
+                // (`ItemSlot.cs:2127`): the live 180…240 pulse, not a constant.
+                inventory_back,
+                // a10-s04-2: the live pulse so the context-5 slot's animated
+                // icon steps with `Main.Update`'s animation clock.
+                pulse,
             );
         }
         // `Main.cs:41831`: `ChestUI.Draw` runs after the shop pass — the chest
@@ -1822,12 +1892,17 @@ pub fn draw_hud(
         // `Main.DrawInventory`'s map-style icon row (`Main.cs:41055-41126`),
         // after `DrawHotbarLockIcon` (`:41046`) and before the crafting panel
         // (`:41706`). The row is gated on `Main.mapEnabled` (`:41056`).
-        chrome::draw_map_style_icons(r, lookups, screen, map_style, mouse_pos, map_enabled);
+        if chrome::draw_map_style_icons(r, lookups, screen, map_style, mouse_pos, map_enabled) {
+            // `Main.DoStatefulTickSound(ref Main.mapStyleMouseOver, state)`
+            // (`Main.cs:41126`): the 12 cue on the icon enter edge.
+            chest_panel.audio.play("Menu_Tick");
+        }
         // `Main.cs:41706-41709`: with `NewCraftingUI.Visible` the crafting panel is
         // drawn after `Main.DrawInventory`'s own passes. The guide slot cannot be
-        // opened in the port yet (see `draw_guide_text` above), so `guide_mode`
-        // stays off, and a fresh character has neither expert mode nor the
-        // creative inventory unblocked.
+        // opened in the port yet (the guide arm is unported; the old
+        // unconditional guide-text call was removed in bug 2026-11-30 C-10), so
+        // `guide_mode` stays off, and a fresh character has neither expert mode
+        // nor the creative inventory unblocked.
         if crafting_open {
             // `NewCraftingUI.UpdateContents` (`:604-607`) narrows the shown
             // grid through the `EntryFilterer` — the tab set AND the search
@@ -1857,6 +1932,7 @@ pub fn draw_hud(
                 craft_scroll,
                 craft_scroll_hover,
                 craft_from_nearby_chests,
+                craft_filter,
             );
             // The hovered filter tab's label — `ShowButtonName`
             // (`UICreativeItemsInfiniteFilteringOptions.cs:125-132`):
@@ -1881,6 +1957,7 @@ pub fn draw_hud(
                 mouse_pos,
                 &craft_shown_filtered,
                 craft_scroll,
+                craft_filter,
             ) {
                 let (kind, count) = crate::craft::RECIPES[idx].create;
                 let hover = crate::item::ItemSlot {
@@ -1941,19 +2018,37 @@ pub fn draw_hud(
             );
         }
     } else if !options_window_open {
-        // `GUIHotbarDrawInner` (`Main.cs:43600-43639`): the closed hotbar is a row
+        // `GUIHotbarDrawInner` (`Main.cs:44731-44798`): the closed hotbar is a row
         // of context-13 `ItemSlot.Draw` calls at the per-slot `hotbarScale`, the x
         // advancing by `(int)(InventoryBack.Width() * scale) + 4` from x=20 and the
         // row `y` compensating with `(int)(20 + 22 * (1 - scale))`. The scale lerp
-        // itself runs in `app::frame` (`Main.cs:43604-43611`); `draw_slot` derives
-        // the `(255,255,255,(int)(75+150*scale))` tint (`Main.cs:43615`) and the
+        // itself runs in `app::frame` (`Main.cs:44749-44757`); `draw_slot` derives
+        // the `(255,255,255,(int)(75+150*scale))` tint (`Main.cs:44760`) and the
         // context-13 background (`ItemSlot.cs:2232-2242`).
-        // W4-c46 final — the ghost early-return (`Main.cs:43588`:
+        // W4-c46 final — the ghost early-return (`Main.cs:44733`:
         // `playerInventory || LocalPlayer.ghost || spectating >= 0`): the
         // hardcore ghost draws NO hotbar row and NO selected-item name (the
         // name draw sits inside the same function). `spectating` has no port
         // field; the open-inventory arm is the outer `if`.
         if !player.is_some_and(|p| p.ghost) {
+            // Selected item name, centred on x=236 at y=0 like the original
+            // (`GUIHotbarDrawInner`, `Main.cs:44737-44743`): `text` defaults to
+            // `Lang.inter[37]` ("Items"); a non-air item replaces it with its
+            // `AffixName()` (`Item.cs:338` — `Name` is non-empty for id > 0).
+            // The C# draws the name BEFORE the slot loop, so the selected
+            // slot's background paints over the text's lower edge
+            // (`a11-mod-03-7`). It indexes `inventory[selectedItem]` with the
+            // RAW selected slot (it is not clamped to the ten hotbar cells).
+            // K10-30.
+            let item = &inventory[selected];
+            let label = if item.kind > 0 {
+                crate::lang::prefixed_item_name(item.kind, item.prefix)
+            } else {
+                crate::lang::inter(37)
+            };
+            let tw = text::hud_text_width(r, lookups, &label, 1.0);
+            let t = pulse.text;
+            text::hud_text(r, lookups, 236.0 - tw * 0.5, 0.0, 1.0, [t, t, t, t], &label);
             let mut x = 20.0;
             for i in 0..HOTBAR {
                 let scale = hotbar_scales[i].clamp(0.75, 1.0);
@@ -1990,26 +2085,12 @@ pub fn draw_hud(
                         time: crate::potions::PotionDelayTimes::rebuild(p.p_stone).potion,
                         mana: p.mana_potion_delay,
                     }),
+                    hotbar,
                 );
                 x += advance;
             }
-            // Selected item name, centred on x=236 at y=0 like the original
-            // (`GUIHotbarDrawInner`, `Main.cs:43590-43598`): `text` defaults to
-            // `Lang.inter[37]` ("Items"); a non-air item replaces it with its
-            // `AffixName()` (`Item.cs:338` — `Name` is non-empty for id > 0).
-            // The C# indexes `inventory[selectedItem]` with the RAW selected
-            // slot (it is not clamped to the ten hotbar cells). K10-30.
-            let item = &inventory[selected];
-            let label = if item.kind > 0 {
-                crate::lang::prefixed_item_name(item.kind, item.prefix)
-            } else {
-                crate::lang::inter(37)
-            };
-            let tw = text::hud_text_width(r, lookups, &label, 1.0);
-            let t = pulse.text;
-            text::hud_text(r, lookups, 236.0 - tw * 0.5, 0.0, 1.0, [t, t, t, t], &label);
             // `if ((selectedItemState.HasActiveOverride || selectedItem >= 10)
-            // && selectedItem != 58 && !HeldItem.IsAir)` (`Main.cs:43640-43648`):
+            // && selectedItem != 58 && !HeldItem.IsAir)` (`Main.cs:44787-44797`):
             // the overridden / inventory-selected item also gets a context-36
             // cell immediately after the row. Context 36 is the C#'s
             // `flag = true; context = 13;` alias (`ItemSlot.cs:2117-2120`), so
@@ -2040,6 +2121,7 @@ pub fn draw_hud(
                         time: crate::potions::PotionDelayTimes::rebuild(p.p_stone).potion,
                         mana: p.mana_potion_delay,
                     }),
+                    hotbar,
                 );
             }
         }
@@ -2049,6 +2131,24 @@ pub fn draw_hud(
     // layer 11 (options) returns false before it. K10-13.
     if !options_window_open {
         draw_chat(r, lookups, screen, chat_state);
+    }
+    // `Main.DrawInterface_35_YouDied` (`Main.cs:46488-46559`): layer 35,
+    // after the chat (34) and before the layer-36 cursor. K10-12. Layer 35 is
+    // after the layer-11 options stop, so the window skips it.
+    if !options_window_open {
+        if let Some(d) = death {
+            draw_death_screen(
+                r,
+                lookups,
+                screen,
+                d.death_text,
+                d.lost_coins,
+                d.lost_coin_string,
+                d.respawn_timer,
+                d.skip_frames,
+                d.immune_alpha,
+            );
+        }
     }
     // `IngameOptions.Draw` (`:103-1441`) is layer 11 (`Main.cs:46160-46173`):
     // while the window is up that layer returns `false`, so the interface layers
@@ -2085,27 +2185,28 @@ pub fn draw_hud(
     }
     // K10-3: the selected-item name (`Main.DrawInterface_30_Hotbar` layer 30)
     // is drawn ONCE, in the closed-hotbar arm above
-    // (`GUIHotbarDrawInner`, `Main.cs:43593-43595`). The duplicate
+    // (`GUIHotbarDrawInner`, `Main.cs:44742-44743`). The duplicate
     // unconditional block that used to sit here is gone.
     //
-    // K10-2: the cursor is interface layer 36 (`Main.cs:44889`), BEFORE the
-    // carried mouse item at layer 38 (`:44899`) and the layer-40 interact
+    // K10-2: the cursor is interface layer 36 (`Main.cs:46055`), BEFORE the
+    // carried mouse item at layer 38 (`:46359`) and the layer-40 interact
     // icon — so the hand never paints over the item it carries. The old
     // cursor block at the HUD tail (after 38/40) is moved here.
     if !suppress_cursor {
         if !cursor::draw_override(r, lookups, cursor_state, mouse_pos, cursor_override) {
-            cursor::draw(
+            cursor::draw_thick_cursor(
                 r,
                 lookups,
                 cursor_state,
                 mouse_pos,
                 rainbow_cursor,
                 pulse.global_time,
+                mouse_border_color,
             );
         }
     }
 
-    // `Main.mouseItem`: `DrawInterface_38_MouseCarriedObject` (`Main.cs:45173-45195`)
+    // `Main.mouseItem`: `DrawInterface_38_MouseCarriedObject` (`Main.cs:46347-46361`)
     // draws it through `ItemSlot.Draw` at context 21 — no background
     // (`ItemSlot.cs:2236-2240`) — at `(Main.mouseX, Main.mouseY)` with
     // `inventoryScale = Main.cursorScale`, so the icon centres on
@@ -2135,7 +2236,7 @@ pub fn draw_hud(
             );
         } else if mouse_npc.carried() {
             // `DrawInterface_38_MouseCarriedObject`'s else arm
-            // (`Main.cs:45198-45216`): the carried housing head at cursorScale.
+            // (`Main.cs:46363-46388`): the carried housing head at cursorScale.
             let (_, head) = housing::carried_head(mouse_npc, npcs);
             if let Some(head) = head {
                 housing::draw_carried(
@@ -2149,8 +2250,8 @@ pub fn draw_hud(
         }
     }
 
-    // W4-g79 — `DrawInterface_40_InteractItemIcon` (`Main.cs:45038-45115`),
-    // interface layer 40 after the mouse-item layer 38 (`:44899-44913`):
+    // W4-g79 - `DrawInterface_40_InteractItemIcon` (`Main.cs:46201-46310`),
+    // interface layer 40 after the mouse-item layer 38 (`:46065-46075`):
     // the held tool's cursor icon while a tile-interaction gate arms
     // `cursorItemIconEnabled` (the paint-tool gates), plus the paint
     // preview riding it (`TryGetAmmo`'s brush/roller arm through
@@ -2211,8 +2312,14 @@ pub fn draw_hud(
             chrome::PvpHit::Team(i) => crate::lang::text(&chrome::team_hover_key(i, pvp.team)),
         })
     });
-    let housing_hover_text: Option<String> = open_housing
-        .and_then(|(head, npc)| housing::label(head, npc, npcs));
+    // `Main.cs:43199-43201`: the housing label draws only while the cursor
+    // carries no item (`mouseItem.type == 0`, not `IsAir`). Gate the source so
+    // the draw and the `earlier_text` / `mouse_text_drawn` bookkeeping agree.
+    let housing_hover_text: Option<String> = if mouse_item.kind == 0 {
+        open_housing.and_then(|(head, npc)| housing::label(head, npc, npcs))
+    } else {
+        None
+    };
     // The reforge button's hover name (`Main.cs:41651`: `Main.hoverItemName
     // = Lang.inter[19].Value`, W4-g57) — printed through the same
     // pending-mouse-text layer, below the slot tooltip like the PVP rows.
@@ -2233,7 +2340,62 @@ pub fn draw_hud(
         count: e.stack,
         prefix: e.prefix,
     });
-    let hover_item: Option<(i32, &ItemSlot)> = if mouse_npc.carried() {
+    // `GUIHotbarDrawInner`'s closed-hotbar hover (`Main.cs:44762-44779`): the
+    // hit test stamps only `hoverItemName` / `rare` — it never calls
+    // `ItemSlot.MouseHover`, so the closed hotbar shows a single name line and
+    // NOT the item tooltip (the layer-33 `MouseText(hoverItemName, rare, 0)`,
+    // `Main.cs:46583-46594`, with `Main.HoverItem` cleared every frame by
+    // `ClearHoverItem`). The ghost early-return (`:44733`) skips the row, so
+    // its slots are not hoverable either. `:44762` also refuses the hit while
+    // the hotbar is locked, the player channels or the torch control is held
+    // (`a11-mod-03-6`); `PlayerInput.IgnoreMouseInterface` has no port field.
+    let closed_hotbar_hover: Option<usize> = if player.is_some_and(|p| p.ghost)
+        || hb_locked
+        || player.is_some_and(|p| p.channel || p.control_torch)
+    {
+        None
+    } else {
+        tooltip::hovered_slot(mouse_pos, hotbar_scales, inventory)
+    };
+    let hover_item: Option<(i32, &ItemSlot)> = if mouse_item.count > 0 {
+        // `Main.cs:46583` — the layer-33 name gate is `hoverItemName != "" &&
+        // MouseDisplayItem.IsAir`; a carried cursor stack suppresses every
+        // inventory/housing/pvp/loadout hover label (`a11-mod-03-2`).
+        None
+    } else if mouse_npc.carried() {
+        None
+    } else if let Some(slot) = open_buff_hover.filter(|_| inventory_open) {
+        // `Main.cs:42434-42454` (`DrawInterface_Resources_Buffs`' tail,
+        // `:44369-44390`): the misc page's hovered buff prints its name +
+        // description through `MouseTextHackZoom`; the Monster Banner (147)
+        // flips `Main.bannerMouseOver` on so the tooltip appends every owned
+        // banner's NPC name (`:21360-21388`). A name line, not an item tooltip.
+        if let Some(p) = player {
+            let b = p.buffs.buff_type[slot];
+            if b > 0 {
+                let name = crate::lang::buff_name(b);
+                let tooltip = resources::buff_tooltip(p, b);
+                // `:42445-42447`: the melee buffs use rarity -10 (the green
+                // `MouseText` colour); everything else rarity 0.
+                let rarity = if crate::buffs::is_melee_buff(b) { -10 } else { 0 };
+                let banner_names = if b == 147 {
+                    resources::banner_hover_names(npc_banner_buff)
+                } else {
+                    Vec::new()
+                };
+                resources::draw_buff_hover(
+                    r,
+                    lookups,
+                    mouse_pos,
+                    &name,
+                    &tooltip,
+                    rarity,
+                    screen,
+                    pulse,
+                    banner_names,
+                );
+            }
+        }
         None
     } else if pvp_interface
         || housing_hover_text.is_some()
@@ -2293,22 +2455,14 @@ pub fn draw_hud(
             }
             other => other.and_then(|h| {
                 hover_item_for(equip, inventory, h, bank.map(|b| b.0))
-                    .map(|item| (hover_context(h), item))
+                    .map(|item| (hover_context(h, open_chest), item))
             }),
         }
     } else {
-        // W4-c46 final — `GUIHotbarDrawInner`'s ghost early-return
-        // (`Main.cs:43588`): the closed hotbar draws nothing for the ghost,
-        // so its slots are not hoverable either (the tooltip's hover reads
-        // the same row the draw pass skipped).
-        if player.is_some_and(|p| p.ghost) {
-            None
-        } else {
-            tooltip::hovered_slot(mouse_pos, false, selected, hotbar_scales, inventory)
-                // The closed hotbar draws context 13 (`GUIHotbarDrawInner`) —
-                // outside the sacrifice row's whitelist (`Main.cs:21318`).
-                .map(|i| (13, &inventory[i]))
-        }
+        // The closed hotbar is NOT a `Main.HoverItem` hover: `GUIHotbarDrawInner`
+        // never raises the tooltip item, only the name line drawn below from
+        // `closed_hotbar_hover`.
+        None
     };
     // `Main.LocalPlayer.inventory[Main.LocalPlayer.selectedItem].crit` — the
     // held item's own crit, which the tooltip's crit row subtracts
@@ -2381,15 +2535,18 @@ pub fn draw_hud(
                 }
                 Some(inventory::HoverRef::MiscDye(_)) => f.context = 33,
                 Some(inventory::HoverRef::Trash) => f.context = 6,
-                Some(inventory::HoverRef::Bank(_)) => f.context = 4,
+                // `ChestUI.cs:331-355`: the void vault (`player.chest == -5`)
+                // is slot context 32, the other banks context 4
+                // (`a11-mod-04-2`).
+                Some(inventory::HoverRef::Bank(_)) => {
+                    f.context = if open_chest == -5 { 32 } else { 4 }
+                }
                 _ => {}
             }
         } else {
             // The closed hotbar: context 13, the grid favourites apply.
             f.context = 13;
-            if let Some(i) =
-                tooltip::hovered_slot(mouse_pos, false, selected, hotbar_scales, inventory)
-            {
+            if let Some(i) = closed_hotbar_hover {
                 f.favorited = favorites.contains(&i);
             }
         }
@@ -2409,6 +2566,11 @@ pub fn draw_hud(
             is_a_shop_item: entry.map_or(false, |e| e.is_a_shop_item),
             // Filled by `item_tooltip_lines` from the prefixed instance.
             instance_value: 0,
+            // a09-SH08-1 - the stock row's own stored price
+            // (`ShopEntry.value`, the `row_prices` fallback chain) so
+            // `AddShopLines` prices the SAME instance the buy charge does.
+            stock_row_value: entry
+                .map(|e| e.value.unwrap_or(crate::itemdata::ITEMS[e.item as usize].value)),
             shop_custom_price: entry.and_then(|e| e.shop_custom_price),
             // `hoverItem.shopSpecialCurrency` (`Item.cs:289`): the stock
             // row's currency id; every other hover carries the default -1.
@@ -2461,6 +2623,35 @@ pub fn draw_hud(
         },
         ingame_options.map_or(true, |(s, _)| s.opaque_tooltip_box),
     );
+    // The closed hotbar's hover name — `GUIHotbarDrawInner` stamps
+    // `Main.hoverItemName` (AffixName + " (N)", `Main.cs:44770-44774`) and
+    // `Main.rare` (`:44775-44779`; `inventory[i].expert` forces −12, `:44776`),
+    // then layer 33 draws `MouseText(hoverItemName, rare, 0)` (`:46583-46594`).
+    // Name only: the C# never raises `Main.HoverItem` here, so no stat rows.
+    // `MouseTextInner` still skips the whole pass while a housing head rides
+    // the cursor (`:20192`).
+    let hotbar_name = closed_hotbar_hover.filter(|_| !mouse_npc.carried());
+    if let Some(i) = hotbar_name {
+        let slot = &inventory[i];
+        if slot.count > 0 {
+            if let Some(d) = crate::registry::get(slot.kind) {
+                let mut name = crate::lang::prefixed_item_name(slot.kind, slot.prefix);
+                if slot.count > 1 {
+                    name = format!("{name} ({})", slot.count);
+                }
+                let color =
+                    tooltip_lines2::tooltip_name_color(d.rare, d.expert, 0, &tooltip_world);
+                tooltip::draw_mouse_text_block(
+                    r,
+                    lookups,
+                    mouse_pos,
+                    &[(name, color)],
+                    screen,
+                    pulse,
+                );
+            }
+        }
+    }
     if let Some(text) = pvp_hover_text.as_deref().filter(|_| !mouse_npc.carried()) {
         tooltip::draw_mouse_text(r, lookups, mouse_pos, text, screen, pulse);
     }
@@ -2470,7 +2661,12 @@ pub fn draw_hud(
     {
         tooltip::draw_mouse_text(r, lookups, mouse_pos, text, screen, pulse);
     }
-    if let Some(text) = housing_hover_text.as_ref().filter(|_| !mouse_npc.carried()) {
+    // `Main.cs:43199-43201`: the housing label draws only while the cursor
+    // carries no item (`mouseItem.type == 0`).
+    if let Some(text) = housing_hover_text
+        .as_ref()
+        .filter(|_| !mouse_npc.carried() && mouse_item.kind == 0)
+    {
         tooltip::draw_mouse_text(r, lookups, mouse_pos, text, screen, pulse);
     }
     if let Some(text) = loadout_hover_text.as_ref().filter(|_| !mouse_npc.carried()) {
@@ -2501,15 +2697,16 @@ pub fn draw_hud(
     }
 
     // `DrawInterface_39_MouseOver` → `Main.DrawMouseOver`
-    // (`Main.cs:44904-44908`, `:42871-42988`): the in-world hover texts —
-    // the dropped item's affix name + stack (`:42884-42913`) and the NPC's
-    // GivenOrTypeName + carrier life (`:43087-43104`), both through the
+    // (`Main.cs:46311-46315`, `:44004-44123`): the in-world hover texts —
+    // the dropped item's affix name + stack (`:44017-44044`) and the NPC's
+    // GivenOrTypeName + carrier life (`:44046-44070`), both through the
     // plain `MouseTextInner` arm (no box). The `Main.mouseText` priority:
     // the slot tooltip / PVP / housing texts above are the earlier
-    // claimants (`:45188`'s carried item sets it too), so this pass only
+    // claimants (`:46353`'s carried item sets it too), so this pass only
     // runs when none of them drew. The emote/bestiary overlays own the
     // pointer while open (their own MouseText rides their draw).
     let earlier_text = hover_item.is_some()
+        || hotbar_name.is_some()
         || pvp_hover_text.is_some()
         || defense_hover_text.is_some()
         || housing_hover_text.is_some()
@@ -2521,14 +2718,16 @@ pub fn draw_hud(
     if !earlier_text && !bestiary_open && !emotes_state.menu_open {
         let mouse_world =
             world_hover::mouse_world_point(mouse_pos, camera, zoom, screen);
-        // The item walk first (`:42884-42913`), then the NPC walk
+        // The item walk first (`:44017-44044`), then the NPC walk
         // (`:42939` → `HoverOverNPCs`) only while no item claimed the text.
         if let Some(drop) = world_hover::hovered_drop(items, lookups, mouse_world) {
             let (label, color) = world_hover::drop_hover_text(drop);
             world_hover::draw_hover_text(
                 r, lookups, mouse_pos, false, &label, color, screen, pulse,
             );
-        } else if let Some(i) = world_hover::hovered_npc(npcs, mouse_world) {
+        } else if let Some(i) =
+            world_hover::hovered_npc_with_lookups(npcs, mouse_world, lookups)
+        {
             let label = world_hover::npc_hover_text(npcs, i);
             world_hover::draw_hover_text(
                 r, lookups, mouse_pos, false, &label, [1.0; 4], screen, pulse,
@@ -2539,9 +2738,9 @@ pub fn draw_hud(
     // (K10-2: the cursor is drawn at layer 36 above, before the mouse item.)
 
     // `DrawInterface_39_MouseOver` -> `DrawMouseOver`'s sign arm
-    // (`Main.cs:44904-44908`, `:42940-42986`): the hovered sign's text
+    // (`Main.cs:46311-46315`, `:44074-44119`): the hovered sign's text
     // preview, the LAST interface layer (after the cursor). The gate
-    // (`:42940`): no earlier mouse text (`!Main.mouseText` — the port's
+    // (`:44074`): no earlier mouse text (`!Main.mouseText` — the port's
     // hover-text producers above), a live hovered record, and
     // `!mouseInterface` (the pointer over a UI panel suppresses it). The
     // port's `mouseInterface` stand-in is the pointer-over-panel test: the
@@ -2550,15 +2749,21 @@ pub fn draw_hud(
     // per-cell `ItemSlot.Handle` hits, `Main.cs:41811-41813`; the port
     // folds it to the panel rects). W4-f22.
     let mouse_text_drawn = hover_item.is_some_and(|(_, h)| h.count > 0)
+        || hotbar_name.is_some()
         || pvp_hover_text.is_some()
         || defense_hover_text.is_some()
-        || housing_hover_text.is_some();
+        || housing_hover_text.is_some()
+        || loadout_hover_text.is_some()
+        || reforge_hover_text.is_some();
     let panel_w = lookups.ui_back.map_or(52.0, |b| b.width as f32);
+    // `mouseX > 20 && mouseX < (int)(20f + 560f * inventoryScale) && mouseY >
+    // 20 && mouseY < (int)(20f + 280f * inventoryScale)` (`Main.cs:42104`) —
+    // strict edges on the truncated extents.
     let over_inventory_grid = inventory_open
-        && mouse_pos.x >= 20.0
-        && mouse_pos.x <= 20.0 + 10.0 * 56.0 * 0.85
-        && mouse_pos.y >= 20.0
-        && mouse_pos.y <= 20.0 + 5.0 * 56.0 * 0.85;
+        && mouse_pos.x > 20.0
+        && mouse_pos.x < (20.0 + 10.0 * 56.0 * 0.85) as i32 as f32
+        && mouse_pos.y > 20.0
+        && mouse_pos.y < (20.0 + 5.0 * 56.0 * 0.85) as i32 as f32;
     let over_shop_grid = shop.is_some()
         && inventory::shop_slot_at(mouse_pos, panel_w).is_some();
     let over_dialog = (talk_npc.is_some() || sign_open)
@@ -2572,8 +2777,24 @@ pub fn draw_hud(
                 npc_chat::interaction_count(sign_open),
             ),
         );
-    let mouse_interface =
-        over_inventory_grid || over_shop_grid || chest_panel.chest >= 0 || bestiary_open || over_dialog;
+    // The chest half of `mouseInterface` is the panel's own hit test
+    // (`ChestUI.LastChestDisplayRectangle`, `ChestUI.cs:359`), not the open
+    // flag: a pointer outside the slots/buttons does not set the flag
+    // (`ItemSlot.Handle` sets it per cell, `Main.cs:41811-41813`).
+    let over_chest_panel = in_rect(mouse_pos, chest::display_rectangle());
+    // The reforge menu's own hit boxes (`Main.DrawInventory`'s inline block,
+    // `Main.cs:41581`/`:41639`): the context-5 slot and the hammer button set
+    // `mouseInterface` in the C# (`ItemSlot.Handle` / the button's hover test),
+    // so a pointer over them suppresses the sign tooltip.
+    let over_reforge = reforge.is_some()
+        && (inventory::reforge_slot_hit(mouse_pos, panel_w)
+            || inventory::reforge_button_hit(mouse_pos));
+    let mouse_interface = over_inventory_grid
+        || over_shop_grid
+        || over_chest_panel
+        || bestiary_open
+        || over_dialog
+        || over_reforge;
     if let Some(text) = sign_hover_text.filter(|_| !mouse_text_drawn && !mouse_interface) {
         tooltip::draw_sign_hover_tooltip(
             r,
@@ -2596,25 +2817,7 @@ pub fn draw_hud(
             tooltip::draw_mouse_text(r, lookups, mouse_pos, icon_text, screen, pulse);
         }
     }
-    // `Main.DrawInterface_35_YouDied` (`Main.cs:44884-44892`): the death text
-    // sits after the chat (34) and before the cursor (36). K10-12. Layer 35 is
-    // after the layer-11 options stop, so the window skips it.
-    if !options_window_open {
-        if let Some(d) = death {
-            draw_death_screen(
-                r,
-                lookups,
-                screen,
-                d.death_text,
-                d.lost_coins,
-                d.lost_coin_string,
-                d.respawn_timer,
-                d.skip_frames,
-                d.immune_alpha,
-            );
-        }
-    }
-    // `Main.DrawPendingMouseText` (`Main.cs:45021-45035`): after the pending
+    // `Main.DrawPendingMouseText` (`Main.cs:46185-46199`): after the pending
     // mouse text (`MouseTextInner`) the tail re-runs `DrawInterface_36_Cursor`,
     // so the cursor rides over tooltips and the boss bar (layer 15 < 36). K10-2
     // is not broken: the layer-36 cursor above still sits under the carried
@@ -2623,13 +2826,14 @@ pub fn draw_hud(
     // one is skipped rather than left under a translucent overlay.
     if !suppress_cursor {
         if !cursor::draw_override(r, lookups, cursor_state, mouse_pos, cursor_override) {
-            cursor::draw(
+            cursor::draw_thick_cursor(
                 r,
                 lookups,
                 cursor_state,
                 mouse_pos,
                 rainbow_cursor,
                 pulse.global_time,
+                mouse_border_color,
             );
         }
     }
@@ -2638,17 +2842,25 @@ pub fn draw_hud(
 /// The hovered panel's `ItemSlot.Draw` context (`ItemSlot.MouseHover`,
 /// `ItemSlot.cs:3184`) — the Journey sacrifice row's whitelist gate reads it
 /// (`Main.cs:21318`). The contexts are the port's draw-site numbers
-/// (`ui/slot.rs`'s covered set): grid/hotbar 0, coins 1, ammo 2, bank 4,
-/// trash 6, armour 8/10, vanity 9/11, dye 12, misc equips 16-20, misc dyes
-/// 33. The button/tick hovers never reach here (their tooltip arms return
-/// before the item pick).
-fn hover_context(hit: inventory::HoverRef) -> i32 {
+/// (`ui/slot.rs`'s covered set): grid/hotbar 0, coins 1, ammo 2, bank 4 (32
+/// for the void vault), trash 6, armour 8/10, vanity 9/11, dye 12, misc
+/// equips 16-20, misc dyes 33. The button/tick hovers never reach here (their
+/// tooltip arms return before the item pick).
+fn hover_context(hit: inventory::HoverRef, chest: i32) -> i32 {
     use inventory::HoverRef as H;
     match hit {
         H::Grid(_) => 0,
         H::Coin(_) => 1,
         H::Ammo(_) => 2,
-        H::Bank(_) => 4,
+        // `ChestUI.cs:331-355`: `player.chest == -5` is the void vault, which
+        // draws at context 32 (`ui/inventory.rs`), every other bank at 4.
+        H::Bank(_) => {
+            if chest == -5 {
+                32
+            } else {
+                4
+            }
+        }
         H::Trash => 6,
         H::Armor(i) => {
             // The draw-site picks (`inventory.rs:716`/`:767`, `Main.cs:
@@ -2698,10 +2910,10 @@ pub struct ShopTooltipState<'a> {
     pub sellback: &'a crate::shop::SellbackHelper,
 }
     // S1-W4-g81 residuals + W4-g86 research/244 phase 1 —
-    // `DrawInterface_40_InteractItemIcon` (`Main.cs:45037-45115`): the
+    // `DrawInterface_40_InteractItemIcon` (`Main.cs:46201-46310`): the
     // cursor-side item icon. Layer 40 draws AFTER the cursor (36) /
     // debug (37) / carried head (38) / mouse-over (39) — the layer list
-    // `:44889-44913` — so the block rides after `cursor::draw` above (the
+    // `:46053-46075` — so the block rides after `cursor::draw` above (the
     // e19-draw_override compose-note: the icon overlays whatever cursor is
     // on screen, override or normal). The wiring/mining tools' latch
     // (`Player.cs:46756-46760`/`:45620-45624`) arms `icon_enabled` in reach;
@@ -2718,8 +2930,8 @@ pub struct ShopTooltipState<'a> {
     // the icon (`:45089`), Reversed flips it (`:45083-45086`), Text draws
     // `MouseText(Text, 0, 0)` (`:45102-45105`). The `!flag` linger path swaps
     // the cached kind with the live ID around the draw (`:45067-45071`/
-    // `:45111-45114`) — the swap-back leaves the field unchanged, so the
-    // port draws the cached kind directly.
+    // `:45111-45114`) - the swap-back leaves the field unchanged, so the
+    // port draws `num` in both lanes (the cache id is never drawn).
     //
     // DEFERRED halves (documented, no feed exists on this branch): the
     // UsingBiomeTorches 8/966 swap (`:45045-45056` — needs the player's
@@ -2739,10 +2951,10 @@ pub struct ShopTooltipState<'a> {
 /// MouseDisplayItem.IsAir`), the linger gate (`:45063`, `flag | (cacheTime
 /// > 0 && mouseItem.type < 1)`) and the `num > 0` draw gate (`:45087` —
 /// negative ids, the sign arm's -1 sentinel `Player.cs:34306`, draw
-/// nothing). The `!flag` linger path draws the CACHED kind (the `:45070`
-/// swap puts it in `cursorItemIconID` for the draw, the `:45113` swap-back
-/// restores the live field — net-zero, so the port reads the cache
-/// directly). `icon_cache` is `(cached kind, cache time)`. `mouse_air` is
+/// nothing). The `!flag` linger path only ARMS the draw: the `:45070` swap
+/// puts the cached id in `cursorItemIconID` around the call and `:45113`
+/// swaps it back, so `num` (the live kind) is drawn in both lanes and the
+/// cache id never reaches `DrawItemIcon` (`a11-mod-04-1`). `icon_cache` is `(cached kind, cache time)`. `mouse_air` is
 /// `MouseDisplayItem.IsAir` (`Item.cs:385`: `type <= 0 || stack <= 0`) for
 /// the live flag; `mouse_kind_air` is the linger's own `mouseItem.type < 1`
 /// (`:45063` — kind only, so an empty stack of a real kind passes IsAir but
@@ -2769,11 +2981,11 @@ pub(crate) fn interact_icon_kind(
     let num = if icon_id != 0 { icon_id } else { i32::from(held_kind) };
     // `:45061` — the live gate.
     let flag = icon_enabled && num != 0 && mouse_air;
-    // `:45063` + `:45067-45071` — the linger draws the cached kind.
-    let kind = if flag {
+    // `:45063` + `:45067-45071` — the linger arm only ARMS the draw (the cache
+    // id is swapped into `cursorItemIconID` around the call and swapped back),
+    // so the drawn kind is always the live `num` (`a11-mod-04-1`).
+    let kind = if flag || (icon_cache.1 > 0 && mouse_kind_air) {
         num
-    } else if icon_cache.1 > 0 && mouse_kind_air {
-        i32::from(icon_cache.0)
     } else {
         0
     };
@@ -2875,11 +3087,12 @@ mod tests {
         // An empty held slot with ID 0 draws nothing (num == 0).
         assert_eq!(interact_icon_kind(true, 0, 0, true, true, (0, 0)), None);
         // The linger (`cacheTime > 0`, mouse kind air, live gate shut) draws
-        // the CACHED kind — NOT the live override id (the :45070 swap).
+        // the LIVE `num`, not the cached id: the C# swap is net-zero
+        // (`a11-mod-04-1`).
         assert_eq!(
             interact_icon_kind(false, 6135, 1, true, true, (509, 7)),
-            Some(509),
-            "the linger draws the cached kind"
+            Some(6135),
+            "the linger draws the live kind (the cache id is never drawn)"
         );
         // The two air gates DIFFER: an empty stack of a real kind (kind 40,
         // count 0) is `IsAir` (live flag true) AND `type < 1` false — the
@@ -2980,7 +3193,7 @@ mod tests {
     }
 
     /// BUG-06: the death screen's respawn countdown — the `Main.DrawDeathText`
-    /// tail (`Main.cs:45380-45386`): the seconds value appears once the timer
+    /// tail (`Main.cs:46549-46553`): the seconds value appears once the timer
     /// is above 1 (`1 + timer/60`), the countdown moves below the coin line,
     /// and a zero-timer world draws none. The draw path measured here is the
     /// string the panel would carry (the same builder the frame call uses).
@@ -2997,7 +3210,7 @@ mod tests {
             let suffix = crate::lang::text_args("Game.RespawnInSuffix", &[seconds]);
             Some(format!("Respawn in {suffix}"))
         };
-        // The seconds math (`1 + respawnTimer / 60`, `Main.cs:45385`) and the
+        // The seconds math (`1 + respawnTimer / 60`, `Main.cs:46552`) and the
         // >1 gate.
         assert_eq!(1 + 600 / 60, 11);
         assert_eq!(1 + 60 / 60, 2);
@@ -3015,7 +3228,7 @@ mod tests {
         );
     }
 
-    /// W4-c46 — `Player.GetDeathAlpha` (`Player.cs:54198-54213`): the death
+    /// W4-c46 - `Player.GetDeathAlpha` (`Player.cs:54917-54932`): the death
     /// text's fade colour from `immuneAlpha` (the `Color.Transparent` base —
     /// every `DrawInterface_35_YouDied` call passes it). The `(int)` casts
     /// truncate the double products; the alpha clamps 0..=255. Written NOT
@@ -3041,7 +3254,7 @@ mod tests {
         );
     }
 
-    /// BUG-06b: the death screen's row arithmetic (`Main.cs:45328-45386`) —
+    /// BUG-06b: the death screen's row arithmetic (`Main.cs:46488-46559`) -
     /// the broadcast 60 px above the midpoint, the coins line 50 px below it
     /// (then `-26`), the skip prompt sliding 70 → 20 px below the broadcast,
     /// and the countdown 70 px below whatever came before it.
@@ -3072,14 +3285,14 @@ mod tests {
         assert_eq!(l.prompt_alpha, 1.0);
         // BUG-35: `num5 = Remap(frames, 0, 30, 0.5, 0)^2` is clamped past
         // frame 30, so the prompt settles at `(1 + 0) * 0.7` — it does not
-        // keep growing (`Main.cs:45352`, `Utils.cs:345`).
+        // keep growing (`Main.cs:46518`, `Utils.cs:345`).
         assert_eq!(l.prompt_scale, 0.7);
         assert_eq!(death_layout(900.0, 0, 600, 30).prompt_scale, 0.7);
         // The spent timer draws no countdown at all.
         assert_eq!(death_layout(900.0, 0, 1, 0).countdown_y, None);
     }
 
-    /// BUG-06b: the skip prompt's two ramps (`Main.cs:45352-45358`) and the
+    /// BUG-06b: the skip prompt's two ramps (`Main.cs:46517-46523`) and the
     /// localized label — `Game.RespawnSkip` carries the `{InputTrigger_Jump}`
     /// glyph tag the C# resolves through `ChatManager.ParseMessage`; the port
     /// substitutes its default jump key.
@@ -3154,7 +3367,7 @@ mod tests {
         assert_eq!(respawn_skip_ramp(100_000), (1.0, 0.0));
     }
 
-    /// BUG-08: the `Main.invasionProgressIcon` dispatch (`Main.cs:47734-47780`)
+    /// BUG-08: the `Main.invasionProgressIcon` dispatch (`Main.cs:49074-49115`)
     /// — each of the seven icons maps to its own `Extra` sheet and its own
     /// `* 0.5f` plate colour, and the unmapped default is `Extra[9]` with an
     /// empty label and the untouched `Color.White`.
@@ -3196,26 +3409,26 @@ mod tests {
             "icon 3 rides the DD2 InvasionProgressTitle key, got {dd2_label}"
         );
         // The default arm: `Extra[9]`, "", and `Color.White` WITHOUT the
-        // halving (`:47731-47732`).
+        // halving (`:49071-49073`).
         let (_, default_label, default_color) = invasion_group(&lookups, 0);
         assert_eq!(default_label, "", "the default label is empty");
         assert_eq!(default_color, [1.0, 1.0, 1.0, 1.0], "the default is White");
     }
 
     /// BUG-08: the two gates that close `Main.DrawInvasionProgress`
-    /// (`Main.cs:47698` and `:47729`) — with `invasionProgress == -1` or a
+    /// (`Main.cs:49033` and `:49066`) - with `invasionProgress == -1` or a
     /// zero alpha the function returns before drawing anything, which is what
     /// stops the panel from being permanently on screen.
     #[test]
     fn bug_08_the_bar_is_gated_on_progress_and_alpha() {
-        // `Main.invasionProgress == -1` -> nothing (`:47698`), whatever the
+        // `Main.invasionProgress == -1` -> nothing (`:49033`), whatever the
         // alpha says.
         assert_eq!(invasion_bar_alpha(-1, 1.0), None);
         assert_eq!(invasion_bar_alpha(-1, 0.5), None);
-        // `if (Main.invasionProgressAlpha <= 0f) return;` (`:47729`).
+        // `if (Main.invasionProgressAlpha <= 0f) return;` (`:49066`).
         assert_eq!(invasion_bar_alpha(50, 0.0), None);
         assert_eq!(invasion_bar_alpha(50, -0.3), None);
-        // The clamp to `0..=1` (`:47726-47727`) and the live arm.
+        // The clamp to `0..=1` (`:49062-49065`) and the live arm.
         assert_eq!(invasion_bar_alpha(50, 1.7), Some(1.0));
         assert_eq!(invasion_bar_alpha(50, 0.4), Some(0.4));
         assert_eq!(invasion_bar_alpha(0, 1.0), Some(1.0), "a zero-point bar still draws");
@@ -3384,11 +3597,20 @@ pub fn draw_chat(
             }
         }
     }
-    // The input text (`:40974-40994`): the C# runs
+    // The input text (`Main.cs:42060-42073`): the C# runs
     // `ChatManager.ParseMessage(Main.chatText, Color.White)`, appends the
     // blinker snippet, then draws with `DrawColorCodedStringWithShadow` — so
     // typed `[c/HEX:]`/`[i:]`/`[a:]` previews colour-coded instead of raw
     // markup (F3). The four ±2 shadow passes stay (K8-14).
+    //
+    // MISSING (`a11-mod-04-4`): the IME composition arm — the C# calls
+    // `SetIMEPanelAnchor(...)` and appends the live
+    // `Platform.Get<IImeService>().CompositionString` as a text snippet in
+    // `imeCompositionStringColor` before the blinker (`Main.cs:42064-42070`).
+    // Remaining action: add `ime_composition: String` to
+    // `crate::chat::ChatMonitor` (crates/tr-app/src/chat.rs) fed from the
+    // winit `Ime::Preedit`/`Commit` events (crates/tr-app/src/app/loop.rs),
+    // then push that span here after `parse_message` and before the blinker.
     let mut input_spans = crate::chat::parse_message(&chat.text, [255, 255, 255]);
     if chat.blink_on {
         input_spans.push(crate::chat::ChatSpan {

@@ -2,47 +2,59 @@
 //! round-b row branches ROWED but left on the generic `ai_arrow`
 //! (`Projectile.cs:54002-57794`). The round-2 census
 //! (`docs/research/26f`) re-scanned every pushed branch's `proj_data`:
-//! exactly three kinds gained aiStyle-1 rows whose per-type C# state was
-//! never ported — 435 MartianTurretBolt (W4-c11 `a9b22f05`), 576
-//! NebulaLaser (W4-d11), 709 MonkStaffT3AltShot (W4-d15 `79576fbf`).
-//! Kind set ([`SLICE_E_KINDS`]): 435, 576, 709.
+//! exactly two kinds gained aiStyle-1 rows whose per-type C# state was
+//! never ported — 435 MartianTurretBolt (W4-c11 `a9b22f05`) and 576
+//! NebulaLaser (W4-d11). 709 MonkStaffT3AltShot (W4-d15 `79576fbf`) is
+//! deliberately NOT here: `projectile_ai_dd2_shots` claims 709 with its
+//! `covers()` gate ordered BEFORE this one (the `kind if
+//! crate::projectile_ai_dd2_shots::covers(kind)` arm in
+//! `projectile.rs::Projectiles::update_dust`), porting the same
+//! `Projectile.cs:55642-55671` block with the live `direction` and a real
+//! tracked cue — a 709 arm here would be dead code.
+//! Kind set ([`SLICE_E_KINDS`]): 435, 576.
 //!
-//! ROW-GATED INERTNESS (the d7 unwired precedent): the rows live on the
-//! c11/d11/d15 branches, NOT on this one — `proj_data` returns `None`
-//! here, so the dispatch's `else if let Some(data)` guard never routes
-//! these kinds until the row branches merge. The gate below is
-//! kind-disjoint from every existing gate by construction; when the rows
-//! land the arm activates with NO further edit (no merge-time dedupe
-//! owed — the census verified no other branch ports these overlays).
+//! ROWS ARE LIVE (a06-x118-6): the c11/d11/d15 row branches have merged —
+//! `proj_data` yields aiStyle 1 for 435 (`data.rs`'s `MARTIAN_TURRET_BOLT`
+//! arm), 576 (`data.rs`'s `NEBULA_LASER` arm) and 709 (`data.rs`'s
+//! `SKY_DRAGONS_FURY_SHOT` arm), and this module is dispatched through
+//! `covers()` (`crate::projectile_ai001_e::covers`, the `kind if` arm after
+//! the dd2 one in `projectile.rs`), so the arms below run in the live sim
+//! (they are NOT row-gated inert; the old header's "proj_data returns None
+//! here" note is stale). 709 stays out of the kind set only because
+//! `projectile_ai_dd2_shots` wins the gate order. The gate below is
+//! kind-disjoint from every existing gate by construction (no merge-time
+//! dedupe owed — the census verified no other branch ports these overlays).
 //!
 //! C# structure preserved (the per-kind hooks above the flight, the
 //! `flag3` counter switch `:55947-56037`, the gravity else-if chain
 //! `:56753-57580`, the rotation tail chain `:57582-57751`, the `flag8`
 //! clamp `:57753-57768`):
-//! - ALL THREE kinds are on the `flag3 = false` skip list (435 `:55992`,
-//!   576 `:56008`, 709 `:56025`) — the flight counter rests at 0, none is
-//!   named in any gravity-chain arm, so the generic `ai[0] >= 15f` tail
-//!   (`:57568`) is unreachable: every slice-E kind flies exactly straight
+//! - BOTH kinds are on the `flag3 = false` skip list (435 `:55992`,
+//!   576 `:56008`) — the flight counter rests at 0, neither is named in
+//!   any gravity-chain arm, so the generic `ai[0] >= 15f` tail
+//!   (`:57568`) is unreachable: both slice-E kinds fly exactly straight
 //!   (the slice-D STAKE argument).
-//! - 435/709 share the rotation arm `:57642-57648` (`ToRotation()`, +π
-//!   when `direction == -1` — the 459/682 siblings' arm); 576 takes the
+//! - 435 takes the rotation arm `:57642-57648` (`ToRotation()`, +π when
+//!   `direction == -1` — the 459/682 siblings' arm); 576 takes the
 //!   default `:57750` (`Atan2(vy, vx) + 1.57f`).
-//! - 709's `ai[1]` is its AGE counter (the d15 spawn carries `ai1: None`):
-//!   `ai[1]++` then `>= 30f` → `Kill(); return` (`:54719-54724`) — the
-//!   kill fires BEFORE the flight/rotation tail, exactly as the C# orders.
 //!
-//! RNG: only the 576's 5-dust-242 trail (`:56299-56307`, the plain
-//! `NewDust` overload) draws `Main.rand`. The bodies stay unspawned, but
-//! the stream is consumed: seven draws per body (the six `NewDust`
-//! internals, `Dust.cs:170-190`, plus the type-242 `Next(-10, 6)` at
-//! `:216`) — 5 × 7 = 35 draws per tick on the `UpdateProjectiles` stream
-//! (`Main.cs:17775-17777`). No other slice-E state path draws. The
-//! 435/576 `SoundID.Item12` cues ride
-//! `wants_sound` (the S1-E-21h drain, no draws); the 709's
-//! `PlayTrackedSound(DD2_SkyDragonsFuryShot)` (`:54717`) folds to the
-//! inert no-cue latch (the pool has no tracked-sound layer, S1-E-23 —
-//! the d15 `projectile_ai_dd2` ghast/twister precedent); its `ai[1]`
-//! state rides alone. The lights (`:54932`, `:54714`, `:56298`) are
+//! RNG: only the 576's 5-dust-242 trail (`:57262-57270`, the plain
+//! `NewDust` overload; the dust citations here are re-pinned to the current
+//! `decompiled/Terraria/Projectile.cs` — the W4-f20 cites elsewhere in this
+//! header keep their older base) draws `Main.rand`. The bodies stay unspawned — the
+//! a06-x118-2 cross-file gap: spawning needs the live `DustPool`/`SpawnCtx`
+//! threaded into this module from the dispatch (the slice-A
+//! `crate::projectile_ai001_a::ai001_slice_a_dust` precedent, whose dispatch
+//! arm already has both values in scope) — but the stream is consumed: seven
+//! draws per body (the six `NewDust` internals, `Dust.cs:177-198`, plus the
+//! type-242 `Next(-10, 6)` at `:223`) — 5 × 7 = 35 draws per tick on the
+//! `UpdateProjectiles` stream (`Main.cs:17775-17777`). Deviation vs C#: this
+//! replay always spends 35 draws, while C# spends 0 per body culled
+//! off-screen (`Dust.cs:102-108`, inside `NewDust`, which needs the screen
+//! rect this module does not carry) and can spend one gate draw per body in
+//! the `Main.maxDustToDraw` pressure bands (`:121-155`). No other slice-E
+//! state path draws. The 435/576 `SoundID.Item12` cues ride `wants_sound`
+//! (the S1-E-21h drain, no draws). The lights (`:54932`, `:57261`) are
 //! SKIPPED (the `proj_lights` layer owns the per-kind light census).
 //!
 //! Movement is the port's documented kill-on-tile stand-in
@@ -54,8 +66,8 @@
 //! CODE-ONLY MODE (W4-f20): the witness tests at the bottom are WRITTEN
 //! NOT RUN (no compiler invoked on this branch); every expected value was
 //! verified by re-reading the cited C# blocks and hand arithmetic. The
-//! witnesses hand-build the row slice (the rows live on c11/d11/d15, the
-//! d7 unwired-module precedent) — they never call `proj_data`.
+//! witnesses hand-build the row slice (the c11/d11 rows are live in
+//! `data.rs`, but the tests bypass `proj_data` to stay dispatch-free).
 
 use glam::Vec2;
 use tr_core::World;
@@ -65,25 +77,21 @@ use crate::npc::Npc;
 use crate::projectile::Projectile;
 
 /// `ProjectileID.MartianTurretBolt` (435) — the W4-c11 row's kind
-/// (`Projectile.cs:5056-5063`). Module-private: the `data.rs` const lands
-/// with the c11 merge (no import until then — the row-gated inertness).
+/// (`Projectile.cs:5056-5063`). Module-private mirror of the `data.rs`
+/// `MARTIAN_TURRET_BOLT` arm (aiStyle 1 — a06-x118-6).
 const MARTIAN_TURRET_BOLT: u16 = 435;
 /// `ProjectileID.NebulaLaser` (576) — the W4-d11 row's kind
-/// (`Projectile.cs:6258-6269`). Module-private: the `data.rs` const lands
-/// with the d11 merge (no import until then — the row-gated inertness).
+/// (`Projectile.cs:6258-6269`). Module-private mirror of the `data.rs`
+/// `NEBULA_LASER` arm (aiStyle 1 — a06-x118-6).
 const NEBULA_LASER: u16 = 576;
-/// `ProjectileID.MonkStaffT3AltShot` (709) — the W4-d15 row's kind
-/// (`Projectile.cs:7508-7520`). Module-private: the `data.rs` const lands
-/// with the d15 merge (no import until then — the row-gated inertness).
-const MONK_STAFF_T3_ALT_SHOT: u16 = 709;
 
 /// The slice-E kind set — kind-disjoint from `projectile_ai001_a/b/c/d`,
 /// the riders, the frostmoon/moonlord/darts/special-arrow/special-bullet
-/// gates, the javelin and the Book of Skulls (the seam chains E after D).
-pub(crate) const SLICE_E_KINDS: [u16; 3] = [
-    MARTIAN_TURRET_BOLT,  // 435
-    NEBULA_LASER,         // 576
-    MONK_STAFF_T3_ALT_SHOT, // 709
+/// gates, the javelin and the Book of Skulls (the seam chains E after D),
+/// and from `projectile_ai_dd2_shots` (which claims 709 first).
+pub(crate) const SLICE_E_KINDS: [u16; 2] = [
+    MARTIAN_TURRET_BOLT, // 435
+    NEBULA_LASER,        // 576
 ];
 
 /// Whether this module owns the kind's aiStyle-1 arm.
@@ -92,24 +100,24 @@ pub(crate) fn covers(kind: u16) -> bool {
 }
 
 /// Consume the seven `Main.rand` draws one `Dust.NewDust` body spends for
-/// the 576's dust type 242 (`Dust.cs:170-190` plus the type-242 velocity
-/// roll at `:214-216`): the two `Next(1)` box offsets (width/height < 5
+/// the 576's dust type 242 (`Dust.cs:177-198` plus the type-242 velocity
+/// roll at `:221-226`): the two `Next(1)` box offsets (width/height < 5
 /// clamp to 5), the two `Next(-20, 21)` velocity rolls, the `Next(3)`
 /// frame-Y pick, the `Next(-20, 21)` scale roll, and the type-242
-/// `Next(-10, 6)`. The pressure-band gates (`Dust.cs:114-152`) depend on
+/// `Next(-10, 6)`. The pressure-band gates (`Dust.cs:110-159`) depend on
 /// the live pool slot this module does not model (the slice-B B483-3/4/5
 /// convention); `ChildSafety.Disabled` is TRUE by default
-/// (`GameContent/ChildSafety.cs:33`), so the `:194-213` re-roll never
-/// runs. The dust bodies stay unspawned — only the stream step is
-/// reproduced.
+/// (`GameContent/ChildSafety.cs:33`), so the `:201-220` re-roll never
+/// runs. The dust bodies stay unspawned (a06-x118-2, the cross-file
+/// `DustPool` gap — module doc) — only the stream step is reproduced.
 fn consume_dust_242_draws(rng: &mut dyn DropRng) {
-    let _ = rng.next_max(1); // position.X (`num2 - 4`, `:170`)
-    let _ = rng.next_max(1); // position.Y (`num3 - 4`, `:171`)
-    let _ = rng.next_range(-20, 21); // velocity.X (`:172`)
-    let _ = rng.next_range(-20, 21); // velocity.Y (`:173`)
-    let _ = rng.next_max(3); // frame.Y (`:175`)
-    let _ = rng.next_range(-20, 21); // scale (`:190`)
-    let _ = rng.next_range(-10, 6); // the type-242 velocity.Y overwrite (`:216`)
+    let _ = rng.next_max(1); // position.X (`num2 - 4`, `:177`)
+    let _ = rng.next_max(1); // position.Y (`num3 - 4`, `:178`)
+    let _ = rng.next_range(-20, 21); // velocity.X (`:179`)
+    let _ = rng.next_range(-20, 21); // velocity.Y (`:180`)
+    let _ = rng.next_max(3); // frame.Y (`:182`)
+    let _ = rng.next_range(-20, 21); // scale (`:197`)
+    let _ = rng.next_range(-10, 6); // the type-242 velocity.Y overwrite (`:223`)
 }
 
 /// `AI_001`'s slice-E body for one slot, in the C#'s own block order.
@@ -191,16 +199,18 @@ pub(crate) fn step(
                     p.alpha = 0;
                 }
             }
-            // `:56296-56308` — the light (0.4, 0.2, 0.4) SKIPPED (the
-            // proj_lights layer's census); the 5-dust-242 trail
-            // (`:56299-56307`) keeps its bodies unspawned but consumes
-            // their draws so the stream stays aligned: 5 × 7 = 35 per
-            // tick (`consume_dust_242_draws` — the six `NewDust`
-            // internals plus the type-242 `Next(-10, 6)`). The C# loop is
-            // unconditional at the call site; the `Dust.cs:98-101`
-            // on-screen cull lives INSIDE `NewDust` and would zero them
-            // off-camera, but this module carries no screen state (the
-            // slice-B arms skip the same cull).
+            // `:57255-57271` — the light (0.4, 0.2, 0.4) at `:57261` SKIPPED
+            // (the proj_lights layer's census); the 5-dust-242 trail
+            // (`:57262-57270`) keeps its bodies unspawned (a06-x118-2 — the
+            // cross-file `DustPool` gap) but consumes their draws so the
+            // stream stays aligned: 5 × 7 = 35 per tick
+            // (`consume_dust_242_draws` — the six `NewDust` internals plus
+            // the type-242 `Next(-10, 6)`). The C# loop is unconditional at
+            // the call site; the `Dust.cs:102-108` on-screen cull lives
+            // INSIDE `NewDust` and would zero them off-camera, but this
+            // module carries no screen state (the slice-B arms skip the
+            // same cull — the 35-draw replay is the documented deviation,
+            // module doc).
             for _ in 0..5 {
                 consume_dust_242_draws(rng);
             }
@@ -209,70 +219,17 @@ pub(crate) fn step(
             // is the DEFAULT (`:57750` — 576 is not in the :57642 arm).
             finish(p, world, false, npcs, immune);
         }
-        MONK_STAFF_T3_ALT_SHOT => {
-            // `:54696-54725` — the head block. `:54698-54702`:
-            // `alpha -= 30`, clamp 0 (the d15 row seeds alpha 255,
-            // `:7513`).
-            p.alpha -= 30;
-            if p.alpha < 0 {
-                p.alpha = 0;
-            }
-            // `:54703` — `spriteDirection = base.direction` (the
-            // velocity-sign stand-in, module doc).
-            p.sprite_direction = if p.vel.x < 0.0 { -1 } else { 1 };
-            // `:54704-54713` — `frameCounter++`, at 3: `frame++`,
-            // `frameCounter = 0`, wrap at 3 (`Main.projFrames[709] = 3`,
-            // `Main.cs:8554`, the d15 row's `proj_frames`).
-            p.frame_counter += 1;
-            if p.frame_counter >= 3 {
-                p.frame += 1;
-                p.frame_counter = 0;
-                if p.frame >= 3 {
-                    p.frame = 0;
-                }
-            }
-            // `:54714` — the light (0.4, 0.85, 0.9) SKIPPED (the
-            // proj_lights layer's census).
-            // `:54715-54718` — the `ai[1] == 0f` first-tick
-            // `PlayTrackedSound(DD2_SkyDragonsFuryShot)` cue FOLDS to the
-            // inert no-cue latch (the pool has no tracked-sound layer,
-            // S1-E-23 — the d15 `projectile_ai_dd2` ghast/twister
-            // precedent). The `ai[1]` AGE state rides alone below; the
-            // C#'s gate reads `ai[1]` BEFORE the increment, so the cue
-            // would fire on tick 1 only — the fold keeps no state.
-            // `:54719-54724` — `ai[1]++`; at `>= 30f`: `Kill(); return`.
-            // The d15 spawn carries `ai1: None` (the age starts at 0), so
-            // the kill fires on tick 30 — BEFORE the flight/rotation tail
-            // (the C# `return` exits AI_001, skipping the counter, the
-            // gravity chain, the rotation and the clamp). The port's
-            // death convention (`active = false`, `time_left = 0`) plus
-            // the `kill_time_left` capture (`Kill()`'s `num`, `:70649`)
-            // the pool's death hooks read. The Kill-hook half
-            // (`:73372-73388`, the 1110 circle spawn + the sibling pull)
-            // is the g1 Kill-hook lane's deferred set — census 26f F3.
-            p.ai[1] += 1.0;
-            if p.ai[1] >= 30.0 {
-                p.kill_time_left = p.time_left;
-                p.active = false;
-                p.time_left = 0;
-                return;
-            }
-            // `flag3 = false` (`:56025`): the counter rests, the generic
-            // gravity never fires — a straight shot. The rotation tail
-            // is the 435/459/682/709 arm (`:57642-57648`).
-            finish(p, world, true, npcs, immune);
-        }
         _ => unreachable!("the dispatch gates on SLICE_E_KINDS"),
     }
 }
 
 /// The shared tail: the `flag3` counter rests for every slice-E kind
-/// (`:55992`/`:56008`/`:56025` — no `ai[0]++` at `:56038-56041`), no
+/// (`:55992`/`:56008` — no `ai[0]++` at `:56038-56041`), no
 /// gravity-chain arm names them (the generic `:57568` tail is unreachable
 /// with the resting counter), then the rotation tail, the `flag8` clamp
 /// (`:57753-57768` — the exact C# +16 bound, module doc), then the
 /// movement stand-in. `dir_split_rot` selects the `:57642-57648` arm
-/// (435/709) over the `:57750` default (576).
+/// (435) over the `:57750` default (576).
 fn finish(p: &mut Projectile, world: &World, dir_split_rot: bool, npcs: &[Npc], immune: &[i32]) {
     if dir_split_rot {
         // `Projectile.cs:57642-57648` — `rotation =
@@ -325,8 +282,8 @@ fn move_only(p: &mut Projectile, world: &World) {
 // Every expected value below is hand-derived from the cited C# lines;
 // the RNG-order argument is by construction (`rng` reaches only the 576
 // trail, whose 35-draw-per-tick count has its own witness below).
-// The rows live on c11/d11/d15 — the witnesses hand-build the row slice
-// (the d7 unwired-module precedent), never `proj_data`.
+// The c11/d11 rows are live in `data.rs` (a06-x118-6) — the witnesses still
+// hand-build the row slice so they stay dispatch-free (no `proj_data` call).
 // =====================================================================
 #[cfg(test)]
 mod tests {
@@ -398,31 +355,10 @@ mod tests {
         p
     }
 
-    /// A slot carrying the 709 row slice BY HAND (`Projectile.cs:7508-
-    /// 7520` — the d15 row `79576fbf`): 12x12, friendly melee, alpha 255,
-    /// ignoreWater, extraUpdates 1, scale 0.6, the stock penetrate 1
-    /// (`:774`) / tileCollide true (`:775`) / timeLeft 3600 (`:787`).
-    /// The d15 spawn carries `ai1: None` — the age starts at 0.
-    fn shot(vx: f32, vy: f32) -> Projectile {
-        let mut p = Projectile::default();
-        p.active = true;
-        p.kind = MONK_STAFF_T3_ALT_SHOT;
-        p.owner = 0; // the local player's volley (the d15 spawn seam)
-        p.pos = Vec2::new(10.0 * TILE_PX, 10.0 * TILE_PX);
-        p.vel = Vec2::new(vx, vy);
-        p.w = 12.0;
-        p.h = 12.0;
-        p.tile_collide = true;
-        p.alpha = 255;
-        p.scale = 0.6;
-        p.time_left = 3600;
-        p.penetrate = 1;
-        p.extra_updates = 1;
-        p
-    }
-
     /// The gate is disjoint from A/B/C/D's kind lists and the generic
-    /// arrows — `covers` is the seam's whole contract.
+    /// arrows — `covers` is the seam's whole contract. 709 is NOT slice
+    /// E's: `projectile_ai_dd2_shots` claims it first (its `covers()` gate
+    /// is ordered before this one).
     #[test]
     fn w4_f20e_the_gate_is_disjoint_from_a_b_c_and_d() {
         for k in crate::projectile_ai001_a::SLICE_A_KINDS {
@@ -443,6 +379,7 @@ mod tests {
         assert!(!covers(459)); // the Charged Blaster keeps its rider
         assert!(!covers(577)); // the 577 sibling stays unrowed (d11)
         assert!(!covers(708)); // the T3-alt swing keeps the d15 142 arm
+        assert!(!covers(709)); // `projectile_ai_dd2_shots` claims 709 first
         for k in SLICE_E_KINDS {
             assert!(covers(k));
         }
@@ -552,10 +489,10 @@ mod tests {
         assert!((p.rot - want).abs() < 1e-6, "(`:57750`)");
     }
 
-    /// `projectile_ai001_e_96` — the 576's 5-dust-242 trail (`:56299-56307`)
+    /// `projectile_ai001_e_96` — the 576's 5-dust-242 trail (`:57262-57270`)
     /// consumes 5 bodies × 7 draws per tick (the six `Dust.NewDust`
-    /// internals, `Dust.cs:170-190`, plus the type-242 `Next(-10, 6)` at
-    /// `:216`); the 435 and 709 arms draw nothing.
+    /// internals, `Dust.cs:177-198`, plus the type-242 `Next(-10, 6)` at
+    /// `:223`); the 435 arm draws nothing.
     #[test]
     fn w4_f20e_only_the_nebula_laser_consumes_the_dust_stream() {
         /// A draw counter: every `Next`/`NextFloat` sample is one step.
@@ -579,72 +516,10 @@ mod tests {
         assert_eq!(count.0, 35, "5 × (6 NewDust internals + the :216 roll)");
         step(&mut p, &w, &[], &[], &mut count);
         assert_eq!(count.0, 70, "35 per tick, not one-shot");
-        // 435 and 709: no dust in their blocks.
+        // 435: no dust in its block.
         let mut b = bolt(2.0, 0.0);
         let mut bolt_count = Count(0);
         step(&mut b, &w, &[], &[], &mut bolt_count);
         assert_eq!(bolt_count.0, 0, "the turret bolt draws nothing (`:54909-54933`)");
-        let mut s = shot(4.0, 0.0);
-        let mut shot_count = Count(0);
-        step(&mut s, &w, &[], &[], &mut shot_count);
-        assert_eq!(shot_count.0, 0, "the monk shot draws nothing (`:54696-54725`)");
-    }
-
-    /// 709 (`:54696-54725`, `:56025` flag3 = false): 29 ticks at (4, 0)
-    /// → ai[1] = 29 (alive), alpha 255 − 30×9 → 0 (9 ticks: 255→225→…→
-    /// 15→0 at the 9th), ai[0] = 0 (rests), vel.y = 0, the 3-tick frame
-    /// machine advances 9 times → frame 9 mod 3 = 0, spriteDirection 1,
-    /// rot = atan2(0, 4) = 0. NO tracked-sound state (the fold).
-    #[test]
-    fn w4_f20e_the_monk_shot_fades_frames_and_counts_to_twenty_nine() {
-        let w = world();
-        let mut p = shot(4.0, 0.0);
-        for _ in 0..29 {
-            tick(&mut p, &w);
-        }
-        assert!(p.active, "alive at ai[1] = 29 (`:54720`)");
-        assert_eq!(p.ai[1], 29.0, "the age counter (`:54719`)");
-        assert_eq!(p.alpha, 0, "255 - 30×9 clamps at 0 (`:54699`)");
-        assert_eq!(p.ai[0], 0.0, "flag3 = false (`:56025`)");
-        assert_eq!(p.vel.y, 0.0, "no gravity — the counter rests");
-        assert_eq!(p.frame, 0, "29 ticks / 3 = 9 advances mod 3 (`:54709`)");
-        assert_eq!(p.frame_counter, 2, "29 mod 3 = 2 (`:54705`)");
-        assert_eq!(p.sprite_direction, 1, "vx > 0 (`:54703`)");
-        assert!(p.rot.abs() < 1e-6, "atan2(0, 4) = 0 (`:57644`)");
-        assert!((p.pos.x - (160.0 + 116.0)).abs() < 1e-4, "4 px/tick × 29");
-    }
-
-    /// 709's 30-tick kill (`:54720-54724`): the 30th tick increments
-    /// ai[1] to 30 → `Kill(); return` BEFORE the flight tail — the slot
-    /// dies, `kill_time_left` captures the pre-kill life, and the
-    /// position does NOT advance on the kill tick (the C# return skips
-    /// the movement; the port's `step` returns before `finish`).
-    #[test]
-    fn w4_f20e_the_monk_shot_kills_at_thirty_before_the_flight() {
-        let w = world();
-        let mut p = shot(4.0, 0.0);
-        for _ in 0..29 {
-            tick(&mut p, &w);
-        }
-        let x_before = p.pos.x;
-        let life_before = p.time_left;
-        tick(&mut p, &w);
-        assert!(!p.active, "the 30-tick kill (`:54722`)");
-        assert_eq!(p.time_left, 0, "the death convention");
-        assert_eq!(p.ai[1], 30.0, "the increment precedes the kill");
-        assert_eq!(p.kill_time_left, life_before, "Kill()'s num (`:70649`)");
-        assert_eq!(p.pos.x, x_before, "the return skips the movement");
-    }
-
-    /// 709's left-facing tail (`:57645-57647`): from (−4, 0) →
-    /// spriteDirection −1, rot = atan2(0, −4) + π.
-    #[test]
-    fn w4_f20e_the_monk_shot_adds_pi_when_left_facing() {
-        let w = world();
-        let mut p = shot(-4.0, 0.0);
-        tick(&mut p, &w);
-        assert_eq!(p.sprite_direction, -1, "vx < 0 (`:54703`)");
-        let want = p.vel.y.atan2(p.vel.x) + std::f32::consts::PI;
-        assert!((p.rot - want).abs() < 1e-6, "(`:57646`)");
     }
 }

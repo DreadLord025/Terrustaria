@@ -1,25 +1,25 @@
 //! The seed `Finish*` passes — the tail work `GenerateWorld` runs after the
-//! whole chain (`WorldGen.cs:22431-22444`): `FinishDrunkGen` (`:26226`),
-//! `FinishGetGoodWorld` (`:25799`), `FinishTenthAnniversaryWorld`
-//! (`:24237`). Each is gated on its seed flag, so a classic world's
+//! whole chain (`WorldGen.cs:22621-22645`): `FinishDrunkGen` (`:26500`),
+//! `FinishGetGoodWorld` (`:26073`), `FinishTenthAnniversaryWorld`
+//! (`:24506`). Each is gated on its seed flag, so a classic world's
 //! pipeline is unchanged (M5-SEED-1's seam — the pipeline hook is
 //! `pipeline.rs`'s `step_seed_finish`).
 //!
 //! What each pass ports, arm by arm:
 //!
-//! - [`finish_drunk_gen`] — the dungeon palette re-roll (`:26228-26257`),
+//! - [`finish_drunk_gen`] — the dungeon palette re-roll (`:26502-26534`),
 //!   the sweep over the dungeon bricks/walls with the jungle-grass mud
-//!   smoothing (`:26261-26315`) and the `b = 16` temple/Lihzahrd band.
-//! - [`finish_get_good_world`] — the cloud-row scan (`:25801-25810`), the
-//!   same palette re-roll with its `color() == 14` arm (`:25813-25852`),
-//!   the sweep at paint 17 (`:25854-25893`), the ash-lava arm (`:25898`),
-//!   the surface-grass conversion with the plant kills (`:25907-25961`).
+//!   smoothing (`:26535-26590`) and the `b = 16` temple/Lihzahrd band.
+//! - [`finish_get_good_world`] — the cloud-row scan (`:26075-26086`), the
+//!   same palette re-roll with its `color() == 14` arm (`:26087-26127`),
+//!   the sweep at paint 17 (`:26128-26167`), the ash-lava arm (`:26172`),
+//!   the surface-grass conversion with the plant kills (`:26181-26235`).
 //! - [`finish_tenth_anniversary_world`] — [`convert_sky_islands`]
-//!   (`ConvertSkyIslands(2, growTrees: true)`, `:24243` — the hallow
+//!   (`ConvertSkyIslands(2, growTrees: true)`, `:24512` — the hallow
 //!   conversion of the island grass above the cloud line, W4-f25 closeout),
 //!   the six `PaintThe*` sweeps (dungeon 24/24, living trees 12/12, temple
-//!   10/5, clouds 12/12, sand 7/7, pyramids 12/12 — `:24245-24259`) and the
-//!   1-in-4 boulder 138 → 665 conversion (`:24261-24277`).
+//!   10/5, clouds 12/12, sand 7/7, pyramids 12/12 — `:24514-24528`) and the
+//!   1-in-4 boulder 138 → 665 conversion (`:24530-24546`).
 //!
 //! Deviations from the C#, all deliberate and pinned here rather than at
 //! the call sites:
@@ -27,26 +27,40 @@
 //! - **Chest add-on loot is deferred, but its RNG is not.** The chests
 //!   place as tiles only (`structures.rs`'s `place_chest`; the stocks ride
 //!   the storage task), so the port has no `SetDefaults(5001)/(678)` rows to
-//!   fill. The `Main.chest[num3]` loops of `FinishDrunkGen` (`:26317-26346`,
-//!   the 5001/678 add-ons) and `FinishGetGoodWorld` (`:25964-25983`, the 678
+//!   fill. The `Main.chest[num3]` loops of `FinishDrunkGen` (`:26591-26621`,
+//!   the 5001/678 add-ons) and `FinishGetGoodWorld` (`:26238-26257`, the 678
 //!   drop) still consume their unconditional per-chest draws (`Next(15)` +
 //!   `Next(30)` / `Next(10)`) on the shared FinalCleanup stream, exactly like
 //!   the C# — only the item writes are skipped.
-//!   `ImproveAllChestContents` (`:24278-24281`, body `:24716-24725` —
+//!   `ImproveAllChestContents` (`:24547-24550`, body `:24987-25005` —
 //!   `GiveItemGoodPrefixes`) is the same loot-side gap and is deferred.
-//! - **`ConvertSkyIslands(2, growTrees: true)`** (`:24243`, body
-//!   `:24674-24714`) IS ported (W4-f25 closeout — the C3 hallow cell
-//!   `spread::convert_hallow_cell` landed): [`convert_sky_islands`]. Its
-//!   `genRand` stream takes a fresh world-seeded `UnifiedRandom` (the
-//!   `micro_surface.rs::start_in_hardmode` precedent — the port's per-pass
-//!   xorshift contract cannot feed `growth::grow_tree`'s `UnifiedRandom`
-//!   seam); the draw ORDER is faithful. Classic worlds never run the
+//! - **The add-on loops' CHEST COUNT is the stock-record list, not the tile
+//!   grid** (a02-FS1-3). Vanilla's count is `Main.chest[0..8000]` walked to
+//!   the first null (`:26591-26597`, `:26238-26244`); the entries are dense
+//!   from index 0 because `Chest.FindEmptyChest` hands out the first null
+//!   slot (`Chest.cs:518-537`) and worldgen never unsets one (`RemoveChest`
+//!   is the runtime break path, `Chest.cs:128-136`). The port's `World.chests`
+//!   is that list: every placement with the stock hook installed (production,
+//!   `app/worldgen_job.rs` / `app/mod.rs`) pushes exactly one record, so its
+//!   length is the placement count. Only the hook-less tr-core test path
+//!   (`chest_stock.rs:358-360`) records nothing. Both loops cap at 8000 —
+//!   the C# `Main.chest` array bound.
+//! - **`ConvertSkyIslands(2, growTrees: true)`** (`:24512`, body
+//!   `:24945-24985`) IS ported (W4-f25 closeout — the C3 hallow cell
+//!   `spread::convert_hallow_cell` landed): [`convert_sky_islands`]. It
+//!   draws on the SAME `genRand` stream as its caller — the shared
+//!   FinalCleanup `fc_rng` (`&mut rng.0`, a02-FS1-1) — so the 1-in-3
+//!   growth roll and `growth::grow_tree`'s draws land where the C# puts
+//!   them (`grow_tree` is generic over `WorldGenRand`, which
+//!   `UnifiedRandom` implements). Classic worlds never run the
 //!   anniversary pass, so both world-hash pins stay unchanged.
-//! - The vanilla guards the port has no state for read as false:
-//!   `Main.onlyShimmerOceanWorldsGeneration` (no shimmer-ocean mode) and
-//!   `SecretSeed.noSurface.Enabled` (no `noSurface` flag in `SeedFlags`) —
-//!   so `PaintTheLivingTrees` (`:24246-24249`), `PaintTheClouds`
-//!   (`:24251-24254`) and `PaintThePyramids` (`:24256-24259`) all run.
+//! - The vanilla guards: `Main.onlyShimmerOceanWorldsGeneration` has no port
+//!   state and reads false, so `PaintTheClouds` (`:24520-24523`) and
+//!   `PaintThePyramids` (`:24525-24528`) run. `SecretSeed.noSurface.Enabled`
+//!   IS modelled — `GenOptions.micro_flags` carries
+//!   `MicroSeedFlags::NO_SURFACE` — so `PaintTheLivingTrees`
+//!   (`:24515-24518`) is skipped under it, exactly as the C# guard
+//!   (`!onlyShimmerOceanWorldsGeneration && !SecretSeed.noSurface.Enabled`).
 //!   Every other seed static maps onto the port's own state: `GenOptions
 //!   .flags` carries `notTheBees` / `drunkWorldGen` / `remixWorldGen` /
 //!   `tenthAnniversaryWorldGen` / `getGoodWorldGen`, and `crimson` is
@@ -73,32 +87,32 @@ const TILE_DUNGEON: [u16; 6] = [41, 43, 44, 677, 678, 679];
 /// `Main.wallDungeon` (`Main.cs:10598-10606`) — the nine dungeon walls.
 const WALL_DUNGEON: [u16; 9] = [7, 8, 9, 94, 95, 96, 97, 98, 99];
 /// The per-brick colour bands of both Finish* palette re-rolls: the blue
-/// 41 (`WorldGen.cs:26251-26254` / `:25843-25847`), the green 43
-/// (`:26247-26250` / `:25838-25842`) and the pink 44 (`:26239-26246` /
-/// `:25829-25837`).
+/// 41 (`WorldGen.cs:26525-26528` / `:26117-26121`), the green 43
+/// (`:26521-26524` / `:26112-26116`) and the pink 44 (`:26513-26520` /
+/// `:26103-26111`).
 const TILE_BLUE_BRICK: u16 = 41;
 const TILE_GREEN_BRICK: u16 = 43;
 const TILE_PINK_BRICK: u16 = 44;
 
 /// `TileID.Mud` (`TileID.cs:747`) — the drunk smoothing's target
-/// (`WorldGen.cs:26284`).
+/// (`WorldGen.cs:26556`).
 const TILE_MUD: u16 = 59;
 /// `TileID.JungleGrass` (`:749`) — the drunk smoothing's seed tile and one
-/// arm of the temple band in all three sweeps (`WorldGen.cs:26275`,
-/// `:26294`, `:25873`, `:24540`).
+/// arm of the temple band in all three sweeps (`WorldGen.cs:26549`,
+/// `:26568`, `:26147`, `:24814`).
 const TILE_JUNGLE_GRASS: u16 = 60;
 /// `TileID.JunglePlants` (`:751`) — the temple band's other arm, the
-/// jungle plant standing on the Lihzahrd brick (`WorldGen.cs:24540`).
+/// jungle plant standing on the Lihzahrd brick (`WorldGen.cs:24814`).
 const TILE_JUNGLE_PLANTS: u16 = 61;
 /// `TileID.Plants` (`:635`) and `Plants2` (`:675`) — the FTW grass arm's
-/// two deactivate-only cases (`WorldGen.cs:25917-25924`).
+/// two deactivate-only cases (`WorldGen.cs:26191-26198`).
 const TILE_PLANTS: u16 = 3;
 const TILE_PLANTS2: u16 = 73;
 /// `TileID.Sunflower` (`:683`), `ImmatureHerbs` (`:793`), `MatureHerbs`
 /// (`:795`), `SmallPiles` (`:999`), `LargePiles` (`:1001`), `LargePiles2`
 /// (`:1003`), `DyePlants` (`:1083`), `VanityTreeSakura` (`:1821`) and
 /// `VanityTreeYellowWillow` (`:1861`) — the FTW grass arm's nine
-/// `KillTile` cases (`WorldGen.cs:25925-25961`).
+/// `KillTile` cases (`WorldGen.cs:26199-26235`).
 const TILE_SUNFLOWER: u16 = 27;
 const TILE_IMMATURE_HERBS: u16 = 82;
 const TILE_MATURE_HERBS: u16 = 83;
@@ -109,68 +123,68 @@ const TILE_DYE_PLANTS: u16 = 227;
 const TILE_VANITY_SAKURA: u16 = 596;
 const TILE_VANITY_WILLOW: u16 = 616;
 /// `TileID.Platforms` (`:667`) — the anniversary dungeon sweep's frame
-/// band 6-12 (`WorldGen.cs:24607-24614`).
+/// band 6-12 (`WorldGen.cs:24878-24885`).
 const TILE_PLATFORM: u16 = 19;
 /// `TileID.CorruptGrass` (`:675`) / `CrimsonGrass` (`:1027`) — the FTW
-/// grass conversion's two targets (`WorldGen.cs:25909-25915`).
+/// grass conversion's two targets (`WorldGen.cs:26183-26189`).
 const TILE_CORRUPT_GRASS: u16 = 23;
 const TILE_CRIMSON_GRASS: u16 = 199;
 /// `TileID.Vines` (`:733`) / `VineFlowers` (`:1393`) — the living-tree
-/// sweep's vine arm (`WorldGen.cs:24639-24643`).
+/// sweep's vine arm (`WorldGen.cs:24912-24921`).
 const TILE_VINES: u16 = 52;
 const TILE_VINE_FLOWERS: u16 = 382;
 /// `TileID.LivingWood` (`:1011`) / `LeafBlock` (`:1013`) — the living-tree
-/// sweep's two painted kinds (`WorldGen.cs:24637`, `:24643`, `:24652`).
+/// sweep's two painted kinds (`WorldGen.cs:24908`, `:24912`, `:24922`).
 const TILE_LIVING_WOOD: u16 = 191;
 const TILE_LEAF_BLOCK: u16 = 192;
 /// `TileID.Traps` (`:905`) — the framed trap brick, frames 1-4
-/// (`WorldGen.cs:26298-26304`, `:25877-25882`, `:24544-24548`).
+/// (`WorldGen.cs:26572-26579`, `:26151-26158`, `:24818-24824`).
 const TILE_TRAPS: u16 = 137;
 /// `TileID.Boulder` (`TileID.cs:905`) — the 1-in-4 conversion's source
-/// (`WorldGen.cs:24268`).
+/// (`WorldGen.cs:24537`).
 const TILE_BOULDER: u16 = 138;
-/// `TileID.LifeCrystalBoulder` (`:1959`) — its target (`WorldGen.cs:24270`).
+/// `TileID.LifeCrystalBoulder` (`:1959`) — its target (`WorldGen.cs:24539`).
 const TILE_LIFE_CRYSTAL_BOULDER: u16 = 665;
 /// `TileID.LihzahrdBrick` (`:1081`) — the temple brick the temple band and
-/// the wall-87 override hang off (`WorldGen.cs:26290`, `:25869`, `:24540`).
+/// the wall-87 override hang off (`WorldGen.cs:26564`, `:26143`, `:24814`).
 const TILE_LIHZAHRD_BRICK: u16 = 226;
 /// `TileID.SandstoneBrick` (`:931`) — `PaintThePyramids`'s tile
-/// (`WorldGen.cs:24516`).
+/// (`WorldGen.cs:24788`).
 const TILE_SANDSTONE_BRICK: u16 = 151;
 /// `TileID.Stalactite` (`:959`) — `PaintTheSand`'s neighbour check
-/// (`WorldGen.cs:24405-24415`).
+/// (`WorldGen.cs:24666-24680`).
 const TILE_STALACTITE: u16 = 165;
 
 /// `WallID.LihzahrdBrickUnsafe` (`WallID.cs:279`) — wall 87, repainted to
-/// 25 (FTW) or to the band colour (drunk, temple) (`WorldGen.cs:25890`,
-/// `:26311`, `:24571`).
+/// 25 (FTW) or to the band colour (drunk, temple) (`WorldGen.cs:26164`,
+/// `:26585`, `:24838`).
 const WALL_LIHZAHRD_BRICK: u16 = 87;
-/// `WallID.Cloud` (`:251`) — `PaintTheClouds`'s wall (`WorldGen.cs:24586`).
+/// `WallID.Cloud` (`:251`) — `PaintTheClouds`'s wall (`WorldGen.cs:24857`).
 const WALL_CLOUD: u16 = 73;
 /// `WallID.LivingWoodUnsafe` (`:593`) — the living-tree sweep's wall
-/// (`WorldGen.cs:24639`, `:24663`).
+/// (`WorldGen.cs:24904`, `:24937`).
 const WALL_LIVING_WOOD: u16 = 244;
 /// `WallID.Sandstone` (`:479`) / `HardenedSand` (`:537`) —
 /// `PaintTheSand`'s walls, both painted with the TILE colour
-/// (`WorldGen.cs:24418-24420`).
+/// (`WorldGen.cs:24684-24686`).
 const WALL_SANDSTONE: u16 = 187;
 const WALL_HARDENED_SAND: u16 = 216;
 /// `WallID.SandstoneBrick` (`:173`) — `PaintThePyramids`'s wall
-/// (`WorldGen.cs:24407`).
+/// (`WorldGen.cs:24792`).
 const WALL_SANDSTONE_BRICK: u16 = 34;
 
 // --- the pass bodies ------------------------------------------------------
 
-/// `WorldGen.FinishDrunkGen` (`WorldGen.cs:26226-26348`): the drunk world's
+/// `WorldGen.FinishDrunkGen` (`WorldGen.cs:26500-26622`): the drunk world's
 /// whole-map repaint — the dungeon's monochrome re-roll, the jungle-grass
 /// mud smoothing, the temple/Lihzahrd band at the fixed colour 16 and the
 /// Lihzahrd wall-87 override.
 pub(crate) fn finish_drunk_gen(world: &mut World, rng: &mut Rng, opts: &GenOptions) {
     let (width, height) = (world.width, world.height);
 
-    // The palette re-roll (`:26228-26257`): the opener `Next(13, 25)`, then
+    // The palette re-roll (`:26502-26534`): the opener `Next(13, 25)`, then
     // one re-roll per dungeon brick of the full-world column-major scan.
-    // The C#'s `flag`/`break` pair (`:26231`, `:26256`) is dead code —
+    // The C#'s `flag`/`break` pair (`:26506`, `:26530`) is dead code —
     // `flag` is never set inside this loop — so the scan runs the whole map
     // and `color` leaves it on the LAST brick's roll: the sweep below paints
     // every dungeon brick with that single colour (a monochrome dungeon).
@@ -198,7 +212,7 @@ pub(crate) fn finish_drunk_gen(world: &mut World, rng: &mut Rng, opts: &GenOptio
         }
     }
 
-    // The fixed band colour (`:26229`) — the temple/Lihzahrd tiles and the
+    // The fixed band colour (`:26503`) — the temple/Lihzahrd tiles and the
     // wall-87 override both take it.
     let b = 16u8;
     for k in 10..width - 10 {
@@ -215,7 +229,7 @@ pub(crate) fn finish_drunk_gen(world: &mut World, rng: &mut Rng, opts: &GenOptio
                 world.set_wall_paint(k, l, 25);
             }
             if active {
-                // The jungle-grass mud smoothing (`:26275-26286`): the snow
+                // The jungle-grass mud smoothing (`:26549-26562`): the snow
                 // 147 and ice 161 cells of the 3x3 around a jungle-grass 60
                 // tile become mud 59.
                 if kind == TILE_JUNGLE_GRASS {
@@ -231,7 +245,7 @@ pub(crate) fn finish_drunk_gen(world: &mut World, rng: &mut Rng, opts: &GenOptio
                         }
                     }
                 }
-                // The temple band (`:26288-26309`): the Lihzahrd brick 226,
+                // The temple band (`:26563-26583`): the Lihzahrd brick 226,
                 // the jungle grass 60 standing on it, and the trap frames
                 // 1-4, all at the fixed colour — gated on not-the-bees.
                 let mut flag2 = false;
@@ -252,26 +266,46 @@ pub(crate) fn finish_drunk_gen(world: &mut World, rng: &mut Rng, opts: &GenOptio
                     world.tiles[i].set_paint(b);
                 }
             }
-            // The Lihzahrd wall override (`:26311-26314`) sits OUTSIDE the
+            // The Lihzahrd wall override (`:26585-26588`) sits OUTSIDE the
             // active block — an inactive cell with wall 87 repaints too.
             if wall == WALL_LIHZAHRD_BRICK {
                 world.set_wall_paint(k, l, b);
             }
         }
     }
-    // The chest add-ons (`:26317-26346`): vanilla walks `Main.chest[0..]`
-    // up to the first null and draws `Next(15)` then `Next(30)` per chest
-    // UNCONDITIONALLY (the `item[1].stack` tests only gate the 5001/678
-    // writes). The port has no item defaults for those rows yet, so take the
-    // draws to keep the shared FinalCleanup stream aligned and defer the
-    // writes.
-    for _ in 0..world.chests.len() {
+    // The chest add-ons (`WorldGen.cs:26591-26621`): vanilla walks the
+    // 8000-slot sparse `Main.chest` array up to the first null (`:26591-26597`)
+    // and draws `Next(15)` then `Next(30)` per entry UNCONDITIONALLY (the
+    // `item[1].stack` tests only gate the 5001/678 writes). The port has no
+    // item defaults for those rows yet, so take the draws to keep the shared
+    // FinalCleanup stream aligned and defer the writes.
+    //
+    // a02-FS1-3 — the count seam is the RECORD LIST, not the tile grid. In the
+    // C# one entry exists per successful `PlaceChest` (`Chest.cs:518-537`
+    // allocates the first null slot, `:555-567` creates the chest) and
+    // worldgen never unsets one, so the count is exactly the placement count,
+    // even when a later pass overwrites the chest's tiles. `world.chests` is
+    // that list in the port, but only `chest_stock::stock_placed_chest` pushes
+    // to it and it early-returns on the no-hook arm (`chest_stock.rs:341-343`):
+    // a hook-less `generate()` records zero chests, so this loop draws ZERO
+    // times where the C# would draw twice per placed chest. The draw count here
+    // is only as faithful as the record list; the fix belongs at the placement
+    // primitive (record the anchor — a `ChestRecord` or a `World` counter —
+    // before the hook early-return). Do NOT substitute a tile scan: a chest
+    // whose tiles a later pass overwrote still has a `Main.chest` entry, so a
+    // tile count would undercount. The C# bound is `Main.maxChests` = 8000
+    // (`Main.cs:1116`): `FindEmptyChest` returns -1 once the array is full, so
+    // no entry exists past index 7999. a02-FS1-3: production always installs
+    // the stock hook (`app/worldgen_job.rs` / `app/mod.rs`), so `world.chests`
+    // is the placement-count record list the C# walks; the bound below is the
+    // `Main.chest` array cap.
+    for _ in 0..world.chests.len().min(8000) {
         let _5001_roll = rng.range(0, 15);
         let _678_roll = rng.range(0, 30);
     }
 }
 
-/// `WorldGen.FinishGetGoodWorld` (`WorldGen.cs:25799-25983`): the For The
+/// `WorldGen.FinishGetGoodWorld` (`WorldGen.cs:26073-26258`): the For The
 /// Worthy tail — the same dungeon palette re-roll (with its
 /// `color() == 14` arm), the sweep at paint 17, the ash-lava arm and the
 /// surface-grass conversion with its plant kills.
@@ -282,7 +316,7 @@ pub(crate) fn finish_get_good_world(world: &mut World, rng: &mut Rng, opts: &Gen
     // directly (B1/F4) instead of a fresh world-seeded stand-in.
     let (width, height) = (world.width, world.height);
 
-    // The cloud-row scan (`:25801-25810`): vanilla walks the rows under the
+    // The cloud-row scan (`:26075-26086`): vanilla walks the rows under the
     // surface and keeps the LAST row that holds a cloud (the inner `break`
     // only leaves the column loop), so `num` is the deepest cloud row below
     // the surface — the conversion arm below only rewrites the grass ABOVE
@@ -302,7 +336,7 @@ pub(crate) fn finish_get_good_world(world: &mut World, rng: &mut Rng, opts: &Gen
         i += 1;
     }
 
-    // The palette re-roll (`:25813-25852`): the opener, then the column
+    // The palette re-roll (`:26087-26127`): the opener, then the column
     // scan that stops at the first column holding a dungeon brick — the
     // `flag`/`break` pair here is live code, unlike the drunk twin. The
     // `color() == 14` arm pins `b = 14` and skips the type rolls.
@@ -353,7 +387,7 @@ pub(crate) fn finish_get_good_world(world: &mut World, rng: &mut Rng, opts: &Gen
             if active && (TILE_DUNGEON.contains(&kind) || td::SET_CRACKED_BRICKS.has(kind)) {
                 world.tiles[i].set_paint(b);
             }
-            // `:25862-25865` — the dungeon walls keep the drunk pass's own
+            // `:26136-26139` — the dungeon walls keep the drunk pass's own
             // paint (it ran first) and not-the-bees worlds skip them.
             if WALL_DUNGEON.contains(&wall)
                 && !opts.flags.contains(SeedFlags::DRUNK)
@@ -362,7 +396,7 @@ pub(crate) fn finish_get_good_world(world: &mut World, rng: &mut Rng, opts: &Gen
                 world.set_wall_paint(m, n, b);
             }
             if active {
-                // The temple band (`:25866-25889`) — paint 17, the same
+                // The temple band (`:26140-26163`) — paint 17, the same
                 // three tile arms as the drunk pass.
                 let mut flag2 = false;
                 if kind == TILE_LIHZAHRD_BRICK {
@@ -385,11 +419,11 @@ pub(crate) fn finish_get_good_world(world: &mut World, rng: &mut Rng, opts: &Gen
             if wall == WALL_LIHZAHRD_BRICK {
                 world.set_wall_paint(m, n, 25);
             }
-            // The two world-shaping arms are active-only (`:25894`).
+            // The two world-shaping arms are active-only (`:26168`).
             if !active {
                 continue;
             }
-            // The ash-lava arm (`:25898-25906`): an ash tile whose 1-in-15
+            // The ash-lava arm (`:26172-26180`): an ash tile whose 1-in-15
             // roll fires floods itself with lava — and deactivates itself
             // when the tile ABOVE it is ash too (the C# deactivates
             // `Main.tile[m, n]`, the ash cell itself, not the neighbour).
@@ -404,7 +438,7 @@ pub(crate) fn finish_get_good_world(world: &mut World, rng: &mut Rng, opts: &Gen
                     t.set_liquid_kind(LiquidKind::Lava);
                 }
             }
-            // The surface-grass conversion (`:25907-25961`).
+            // The surface-grass conversion (`:26181-26235`).
             if !opts.flags.contains(SeedFlags::TENTH_ANNIVERSARY)
                 && !opts.flags.contains(SeedFlags::NOT_THE_BEES)
                 && n < num
@@ -443,16 +477,21 @@ pub(crate) fn finish_get_good_world(world: &mut World, rng: &mut Rng, opts: &Gen
             }
         }
     }
-    // The chest sweep (`:25964-25983`): one unconditional `Next(10)` per
-    // `Main.chest` entry (the `item[1].stack` test only gates the 678 write).
+    // The chest sweep (`WorldGen.cs:26238-26257`): one unconditional
+    // `Next(10)` per `Main.chest` entry (`:26238-26244` walks the sparse array
+    // to the first null; the `item[1].stack` test only gates the 678 write).
     // Take the draw to keep the shared FinalCleanup stream aligned; the write
     // is deferred with the drunk arm.
-    for _ in 0..world.chests.len() {
+    //
+    // Same count seam as the drunk arm above (a02-FS1-3): production always
+    // installs the stock hook, so `world.chests` is the placement-count record
+    // list; the `min(8000)` is the C# `Main.chest` cap.
+    for _ in 0..world.chests.len().min(8000) {
         let _678_roll = rng.range(0, 10);
     }
 }
 
-/// `WorldGen.FinishTenthAnniversaryWorld` (`WorldGen.cs:24237-24282`): the
+/// `WorldGen.FinishTenthAnniversaryWorld` (`WorldGen.cs:24506-24551`): the
 /// tenth-anniversary repaint — the six `PaintThe*` sweeps and the 1-in-4
 /// boulder 138 → 665 conversion.
 pub(crate) fn finish_tenth_anniversary_world(
@@ -462,33 +501,41 @@ pub(crate) fn finish_tenth_anniversary_world(
 ) {
     let (width, height) = (world.width, world.height);
 
-    // The guard (`:24239`) — the C#'s
+    // The guard (`:24508`) — the C#'s
     // `(remix || (!notTheBees && !dontStarve)) && !remix` wording reduces
     // to `!remix && !notTheBees && !dontStarve`.
     if !opts.flags.contains(SeedFlags::REMIX)
         && !opts.flags.contains(SeedFlags::NOT_THE_BEES)
         && !opts.flags.contains(SeedFlags::DONT_STARVE)
     {
-        // `:24241-24244` — the sky-island hallow conversion, gated on
+        // `:24510-24513` — the sky-island hallow conversion, gated on
         // `!getGoodWorldGen && !drunkWorldGen` (the anniversary world is
         // never drunk/getGood in vanilla; the port reads the flags the
-        // same way). The genRand stream is the module note's fresh
-        // world-seeded `UnifiedRandom` stand-in.
+        // same way). It draws on the shared FinalCleanup `genRand`
+        // (`fc_rng`), exactly like the C# — the same stream the boulder
+        // sweep below continues.
         if !opts.flags.contains(SeedFlags::FOR_THE_WORTHY)
             && !opts.flags.contains(SeedFlags::DRUNK)
         {
-            let mut gen_rng = crate::UnifiedRandom::new(opts.seed as i32);
-            convert_sky_islands(world, 2, true, &mut gen_rng); // :24243
+            convert_sky_islands(world, 2, true, &mut rng.0); // :24512
         }
-        paint_the_dungeon(world, 24, 24); // :24245
-        paint_the_living_trees(world, 12, 12); // :24246-24249
-        paint_the_temple(world, 10, 5, opts); // :24250
-        paint_the_clouds(world, 12, 12); // :24251-24254
-        paint_the_sand(world, 7, 7); // :24255
-        paint_the_pyramids(world, 12, 12); // :24256-24259
+        paint_the_dungeon(world, 24, 24); // :24514
+        // `:24515-24518` — `!onlyShimmerOceanWorldsGeneration && !SecretSeed
+        // .noSurface.Enabled`; the shimmer-ocean mode has no port state (reads
+        // false), the no-surface micro-seed is real.
+        if !opts
+            .micro_flags
+            .contains(crate::seeds::MicroSeedFlags::NO_SURFACE)
+        {
+            paint_the_living_trees(world, 12, 12); // :24517
+        }
+        paint_the_temple(world, 10, 5, opts); // :24519
+        paint_the_clouds(world, 12, 12); // :24520-24523
+        paint_the_sand(world, 7, 7); // :24524
+        paint_the_pyramids(world, 12, 12); // :24525-24528
     }
 
-    // The 1-in-4 boulder conversion (`:24261-24277`) — the C#'s `&&` chain
+    // The 1-in-4 boulder conversion (`:24530-24546`) — the C#'s `&&` chain
     // draws `Next(4)` first, so the port draws for every cell of the
     // interior whether or not the tile checks pass.
     if !opts.flags.contains(SeedFlags::FOR_THE_WORTHY) {
@@ -512,26 +559,42 @@ pub(crate) fn finish_tenth_anniversary_world(
             }
         }
     }
-    // `ImproveAllChestContents` (`:24278-24281`) — deferred: loot-side, and
-    // the port has no chest inventories to prefix.
+    // `ImproveAllChestContents` (`:24547-24550`, body `:24987-25005` —
+    // `GiveItemGoodPrefixes` `:25007-25029`, `PrefixItemFromOptions`
+    // `:25031-25051`) is still deferred (a02-FS1-2), but NOT for the old
+    // "no chest inventories to prefix" reason — the slots are real
+    // (`save::ChestRecord.slots` / `ChestItem.prefix`). Its draws are
+    // DATA-DEPENDENT: one `genRand.Next(list.Count)` per arm that fires
+    // (`:25041`), and the arm gate reads the item's category
+    // (`item.accessory` / `item.melee` / `PrefixLegacy.ItemSets.GunsBows`,
+    // `Magic`, `Summon`, `:25009-25028`) plus `CanHavePrefixes` and
+    // `TryGetPrefixStatMultipliersForItem` (`Item.cs:509-558`). That
+    // metadata exists only in `tr-app` (`itemdata.rs`, `prefix.rs`), which
+    // `tr-core` worldgen cannot reach (dependency runs tr-app → tr-core),
+    // so the per-slot draw count cannot be reproduced here. The faithful
+    // sweep already exists (`tr-app/src/chest_gen.rs:1650-1713`) and needs a
+    // call seam into this pass — a cross-crate change, not a local re-port.
+    // (Tail-position note: nothing draws after this pass on the anniversary
+    // seed, so the port's discarded end-of-worldgen `fc_rng` state is not
+    // observably shifted today; the draws still belong at this position.)
 }
 
-/// `WorldGen.ConvertSkyIslands` (`WorldGen.cs:24674-24714`): the
+/// `WorldGen.ConvertSkyIslands` (`WorldGen.cs:24945-24985`): the
 /// anniversary world's sky-island conversion — every grass tile ABOVE the
 /// deepest cloud row converts through `WorldGen.Convert(k, l, convertType)`
 /// (the single-cell overload — the C3 hallow cell at type 2), its vanity
 /// trees and surface plants die, and a 1-in-3 roll re-grows a forest tree
 /// (`TryGrowingTreeByType(5, …)` = `GrowTree`, the `growth::grow_tree`
-/// port). The caller passes `(2, growTrees: true)` (`:24243`).
+/// port). The caller passes `(2, growTrees: true)` (`:24512`).
 ///
-/// The cloud-row scan (`:24676-24688`) keeps the LAST row holding a cloud
+/// The cloud-row scan (`:24947-24959`) keeps the LAST row holding a cloud
 /// (the inner `break` only leaves the column loop — the FTW twin's
-/// documented reading, `:25801-25810`); the conversion walk (`:24689-24713`)
+/// documented reading, `:26075-26086`); the conversion walk (`:24960-24984`)
 /// runs `k` INCLUSIVE to `maxTilesX - 20` and `l` strictly below that row.
-/// The above-cell kind is re-read AFTER the Convert (`:24702` — the C#
+/// The above-cell kind is re-read AFTER the Convert (`:24973` — the C#
 /// re-reads `tile3.type`), and the plant kill set is the C#'s three unsigned
-/// ranges: 82-83 herbs, 185-187 piles, 227 dye plants (`:24703`).
-/// `KillTile`'s gen-time `noItem` (`:63546-63549`) rides `no_item: true`
+/// ranges: 82-83 herbs, 185-187 piles, 227 dye plants (`:24974`).
+/// `KillTile`'s gen-time `noItem` (`:64174-64177`) rides `no_item: true`
 /// (the `finish_get_good_world` precedent).
 fn convert_sky_islands(
     world: &mut World,
@@ -539,7 +602,7 @@ fn convert_sky_islands(
     grow_trees: bool,
     rng: &mut crate::UnifiedRandom,
 ) {
-    // The cloud-row scan (`:24676-24688`).
+    // The cloud-row scan (`:24947-24959`).
     let mut num = 0i32;
     let mut i = 20i32;
     while (i as f64) < world.world_surface {
@@ -554,7 +617,7 @@ fn convert_sky_islands(
         }
         i += 1;
     }
-    // The conversion walk (`:24689-24713`) — `k <= maxTilesX - 20`.
+    // The conversion walk (`:24960-24984`) — `k <= maxTilesX - 20`.
     for k in 20..=world.width - 20 {
         for l in 20..num {
             let grass = world
@@ -563,24 +626,27 @@ fn convert_sky_islands(
             if !grass {
                 continue;
             }
-            // `:24697-24700` — the vanity sakura/willow above dies first.
+            // `:24968-24971` — the vanity sakura/willow above dies first.
             let above = world.tile(k, l - 1).map(|u| u.kind).unwrap_or(0);
             if above == TILE_VANITY_SAKURA || above == TILE_VANITY_WILLOW {
                 kill_tile_legacy(world, k, l - 1, true);
             }
-            // `:24701` — the single-cell Convert. The caller's type 2 is
+            // `:24972` — the single-cell Convert. The caller's type 2 is
             // the C3 hallow cell; any other type is unported here (the
             // only C# call site passes 2).
             if convert_type == 2 {
-                crate::spread::convert_hallow_cell(world, k, l);
+                // `:24972` — the single-cell Convert; every cell's tree
+                // cross-kill / frame rolls ride the ONE caller `genRand`
+                // (`:56317`), not a per-cell `world.seed` re-seed (a03-P4-1).
+                crate::spread::convert_hallow_cell_rng(world, k, l, rng);
             }
-            // `:24702-24706` — the plant kills, on the POST-Convert read.
+            // `:24973-24977` — the plant kills, on the POST-Convert read.
             let above = world.tile(k, l - 1).map(|u| u.kind).unwrap_or(0);
             if matches!(above, 82 | 83 | 185 | 186 | 187 | 227) {
                 kill_tile_legacy(world, k, l - 1, true);
             }
-            // `:24707-24710` — the 1-in-3 forest-tree roll
-            // (`TryGrowingTreeByType(5, …)`'s case-5 arm, `:30348-30350`).
+            // `:24978-24981` — the 1-in-3 forest-tree roll
+            // (`TryGrowingTreeByType(5, …)`'s case-5 arm, `:30650-30652`).
             if grow_trees && rng.next_max(3) == 0 {
                 crate::growth::grow_tree(world, k, l, rng);
             }
@@ -590,7 +656,7 @@ fn convert_sky_islands(
 
 // --- the PaintThe* sweeps ------------------------------------------------
 
-/// `WorldGen.PaintTheDungeon` (`WorldGen.cs:24594-24622`): the dungeon
+/// `WorldGen.PaintTheDungeon` (`WorldGen.cs:24865-24893`): the dungeon
 /// bricks + the cracked ones and every dungeon wall, plus the platform
 /// frames 6-12 band.
 fn paint_the_dungeon(world: &mut World, tile_paint: u8, wall_paint: u8) {
@@ -616,7 +682,7 @@ fn paint_the_dungeon(world: &mut World, tile_paint: u8, wall_paint: u8) {
     }
 }
 
-/// `WorldGen.GetVineTop` (`WorldGen.cs:63421-63434`): the first non-vine
+/// `WorldGen.GetVineTop` (`WorldGen.cs:64049-64062`): the first non-vine
 /// cell above a vine column (the walk stops at row 20). The port's
 /// out-of-bounds read is air, exactly like `Framing.GetTileSafely`, so a
 /// vine column running to the map edge stops at the edge.
@@ -638,7 +704,7 @@ fn vine_top(world: &World, x: i32, y: i32) -> (i32, i32) {
     (vx, vy)
 }
 
-/// `WorldGen.PaintTheLivingTrees` (`WorldGen.cs:24624-24673`): the
+/// `WorldGen.PaintTheLivingTrees` (`WorldGen.cs:24895-24943`): the
 /// living-wood wall, the wood 191 and leaf 192, the vines whose top cell is
 /// a leaf block and the 187 run walking down to a leaf block.
 fn paint_the_living_trees(world: &mut World, tree_paint: u8, wall_paint: u8) {
@@ -650,7 +716,7 @@ fn paint_the_living_trees(world: &mut World, tree_paint: u8, wall_paint: u8) {
                 (t.kind, t.active(), t.wall)
             };
             if active {
-                // The chain order is the C#'s (`:24636-24652`) — the wall
+                // The chain order is the C#'s (`:24907-24923`) — the wall
                 // arm wins over the tile arms.
                 if wall == WALL_LIVING_WOOD {
                     world.tiles[i].set_paint(tree_paint);
@@ -682,11 +748,12 @@ fn paint_the_living_trees(world: &mut World, tree_paint: u8, wall_paint: u8) {
     }
 }
 
-/// `WorldGen.PaintTheTemple` (`WorldGen.cs:24529-24573`): the Lihzahrd
+/// `WorldGen.PaintTheTemple` (`WorldGen.cs:24800-24844`): the Lihzahrd
 /// brick 226, the jungle plants 61 standing on it and the trap frames 1-4,
-/// plus the Lihzahrd wall 87. The C#'s not-the-bees branch paints 0; the
-/// whole sweep is already gated on it (`:24239`), so the branch is dead
-/// inside the port's pipeline and is kept only for fidelity.
+/// plus the Lihzahrd wall 87. The C#'s not-the-bees branch paints 0
+/// (`:24828-24835`); the whole sweep is already gated on it (`:24508`), so
+/// the branch is dead inside the port's pipeline and is kept only for
+/// fidelity.
 fn paint_the_temple(world: &mut World, tile_paint: u8, wall_paint: u8, opts: &GenOptions) {
     for x in 10..world.width - 10 {
         for y in 10..world.height - 10 {
@@ -726,7 +793,7 @@ fn paint_the_temple(world: &mut World, tile_paint: u8, wall_paint: u8, opts: &Ge
     }
 }
 
-/// `WorldGen.PaintTheClouds` (`WorldGen.cs:24575-24593`): the cloud tiles
+/// `WorldGen.PaintTheClouds` (`WorldGen.cs:24846-24864`): the cloud tiles
 /// and the cloud walls.
 fn paint_the_clouds(world: &mut World, tile_paint: u8, wall_paint: u8) {
     for x in 0..world.width {
@@ -746,7 +813,7 @@ fn paint_the_clouds(world: &mut World, tile_paint: u8, wall_paint: u8) {
     }
 }
 
-/// `WorldGen.PaintTheSand` (`WorldGen.cs:24385-24420`): the sand triple and
+/// `WorldGen.PaintTheSand` (`WorldGen.cs:24654-24690`): the sand triple and
 /// — below the surface — their stalactite/pile neighbours, plus the
 /// sandstone/hardened-sand walls. `_wall_paint` is the C#'s unused
 /// parameter: every wall takes the TILE colour.
@@ -788,7 +855,7 @@ fn paint_the_sand(world: &mut World, tile_paint: u8, _wall_paint: u8) {
     }
 }
 
-/// `WorldGen.PaintThePyramids` (`WorldGen.cs:24510-24528`): the sandstone
+/// `WorldGen.PaintThePyramids` (`WorldGen.cs:24781-24798`): the sandstone
 /// brick 151 and the sandstone-brick wall 34.
 fn paint_the_pyramids(world: &mut World, tile_paint: u8, wall_paint: u8) {
     for x in 0..world.width {
@@ -809,9 +876,9 @@ fn paint_the_pyramids(world: &mut World, tile_paint: u8, wall_paint: u8) {
 }
 
 /// `WorldGen.FinishTenthAnniversaryWorldPaintTreesAndMushrooms`
-/// (`WorldGen.cs:24231-24235`): `PaintTheTrees()` then `PaintTheMushrooms()`,
+/// (`WorldGen.cs:24500-24505`): `PaintTheTrees()` then `PaintTheMushrooms()`,
 /// called between `FinalizeSecretSeeds` and `ShimmerCleanUp` on the shared
-/// FinalCleanup stream.
+/// FinalCleanup stream (`:22668`).
 pub(crate) fn finish_tenth_anniversary_world_paint_trees_and_mushrooms(
     world: &mut World,
     rng: &mut Rng,
@@ -820,7 +887,7 @@ pub(crate) fn finish_tenth_anniversary_world_paint_trees_and_mushrooms(
     paint_the_mushrooms(world, rng);
 }
 
-/// `WorldGen.PaintTheTrees` (`WorldGen.cs:24350-24383`).
+/// `WorldGen.PaintTheTrees` (`WorldGen.cs:24620-24653`).
 fn paint_the_trees(world: &mut World, rng: &mut Rng) {
     let remix = world.seeds.contains(SeedFlags::REMIX);
     let start = if remix { world.world_surface as i32 } else { 20 };
@@ -848,7 +915,7 @@ fn paint_the_trees(world: &mut World, rng: &mut Rng) {
     }
 }
 
-/// `WorldGen.PaintTheMushrooms` (`WorldGen.cs:24286-24348`).
+/// `WorldGen.PaintTheMushrooms` (`WorldGen.cs:24553-24619`).
 fn paint_the_mushrooms(world: &mut World, rng: &mut Rng) {
     let (width, height) = (world.width, world.height);
     let mut num = height - 20;
@@ -1265,6 +1332,69 @@ mod tests {
             } else {
                 assert_eq!(kind, TILE_GRASS, "the combo seeds skip :24243");
             }
+        }
+    }
+
+    // --- the chest add-on count seam (a02-FS1-3) ---------------------------
+
+    /// One `World.chests` record for a chest anchored at `(x, y)` — the
+    /// add-on loops read only the count, never the slots.
+    fn chest_record(x: i32, y: i32) -> crate::save::ChestRecord {
+        crate::save::ChestRecord {
+            x,
+            y,
+            name: String::new(),
+            slots: Vec::new(),
+        }
+    }
+
+    /// The two chest add-on loops are pure draw sinks over `World.chests.len()`:
+    /// `finish_drunk_gen` takes `Next(15)` + `Next(30)` per record
+    /// (`:26591-26621`) and `finish_get_good_world` one `Next(10)`
+    /// (`:26238-26257`). An all-air world makes every other draw of those
+    /// passes vanish except their palette opener `range(13, 25)`, so two
+    /// identical streams must stay exactly `1` draw apart with no records and
+    /// `1 + 2n` / `1 + n` apart with `n` records.
+    ///
+    /// This pins the SEAM (the loop count is the record count), not the
+    /// pipeline: a hook-less `generate()` leaves `world.chests` empty
+    /// (`chest_stock.rs:341-343`), which is why both loops draw nothing there
+    /// — the documented a02-FS1-3 limitation in the module header.
+    #[test]
+    fn chest_addon_loops_draw_per_recorded_chest() {
+        for count in [0usize, 3] {
+            // The drunk arm: `Next(15)` + `Next(30)` per chest.
+            let mut world = air(200, 140, 100.0);
+            for n in 0..count {
+                world.chests.push(chest_record(50 + 3 * n as i32, 60));
+            }
+            let flags = opts(SeedFlags::DRUNK, false);
+            let mut got = streams(5).pass_rng();
+            finish_drunk_gen(&mut world, &mut got, &flags);
+
+            let mut want = streams(5).pass_rng();
+            let _ = want.range(13, 25); // the palette opener
+            for _ in 0..count {
+                let _ = want.range(0, 15);
+                let _ = want.range(0, 30);
+            }
+            assert_eq!(got, want, "drunk arm: {count} chests line up");
+
+            // The For the Worthy arm: one `Next(10)` per chest.
+            let mut world = air(200, 140, 100.0);
+            for n in 0..count {
+                world.chests.push(chest_record(50 + 3 * n as i32, 60));
+            }
+            let flags = opts(SeedFlags::FOR_THE_WORTHY, false);
+            let mut got = streams(5).pass_rng();
+            finish_get_good_world(&mut world, &mut got, &flags);
+
+            let mut want = streams(5).pass_rng();
+            let _ = want.range(13, 25); // the palette opener
+            for _ in 0..count {
+                let _ = want.range(0, 10);
+            }
+            assert_eq!(got, want, "FTW arm: {count} chests line up");
         }
     }
 }

@@ -1,11 +1,18 @@
-//! Section 4 (pointer 3): chests — `WorldFile.SaveChests:1606` (write) /
-//! `WorldFile.LoadChests:2723` (read).
+//! Section 4 (pointer 3): chests — `WorldFile.SaveChests:1632` (write) /
+//! `WorldFile.LoadChests:2754` (read).
 //!
 //! Wire shape: `i16 count` of survivors, then per chest `(i32 x, i32 y,
 //! string name, i32 maxItems)` (the `maxItems` field from version 294; older
 //! files carry one shared slot-count `i16` before the loop), then per slot a
 //! bare `i16 0` for air or a banned item, else `i16 stack` followed — only
 //! when the stack is positive — by `(i32 type, u8 prefix)`.
+//!
+//! **Save-side contract:** `write` reads [`SectionData`], so the caller
+//! materializes the bag from the app store with the tr-app `chest` module
+//! (`crates/tr-app/src/chest.rs`: `chest::to_wld`) before invoking
+//! `wld::to_bytes`/`wld::save`, and runs the anchor pre-pass
+//! (`chest::destroy_invalid_anchors`) first — a world whose chests were loaded
+//! from a `.wld` must not save an empty section.
 //!
 //! The file is untrusted input: nothing here pre-allocates from a hostile
 //! count, a record count above [`MAX_CHESTS`] or a negative `maxItems` is
@@ -16,24 +23,24 @@
 use super::{SectionData, SectionPayload};
 use crate::binio::{Reader, Writer};
 
-/// `Chest.DefaultMaxItems` (`Chest.cs:64`): the per-chest slot count a chest
+/// `Chest.DefaultMaxItems` (`Chest.cs:58`): the per-chest slot count a chest
 /// carries until the file says otherwise.
 pub const DEFAULT_MAX_ITEMS: i32 = 40;
-/// `Chest.AbsoluteMaxItemsWeCanEverReachInAChestForNow` (`Chest.cs:66`): the
-/// vanilla ceiling on a `Resize` (`Chest.cs:118-130`). The reader accepts any
+/// `Chest.AbsoluteMaxItemsWeCanEverReachInAChestForNow` (`Chest.cs:60`): the
+/// vanilla ceiling on a `Resize` (`Chest.cs:114-126`). The reader accepts any
 /// non-negative `maxItems` (the C# `Array.Resize` only refuses a negative
 /// size); this is simply the size vanilla itself never exceeds.
 pub const ABSOLUTE_MAX_ITEMS: i32 = 200;
-/// `Main.maxChests` (`Main.cs:1033`) — the array `SaveChests`/`LoadChests`
+/// `Main.maxChests` (`Main.cs:1116`) — the array `SaveChests`/`LoadChests`
 /// index; a file claiming more chests than slots is not a vanilla file
 /// (the C# would throw `IndexOutOfRangeException`).
 pub const MAX_CHESTS: i16 = 8000;
 
-/// One slot's wire form (`SaveChests:1655-1672`): an air or banned slot is the
+/// One slot's wire form (`SaveChests:1681-1699`): an air or banned slot is the
 /// bare `i16 0`; a stored item writes `stack` then, only when it is positive,
 /// `(type, prefix)`. A negative stack is the legacy read path's shape
-/// (`LoadChests:2760-2769`) and is clamped to 1 on write, exactly as the C#
-/// mutates its `item.stack` (`SaveChests:1663-1666`).
+/// (`LoadChests:2797-2802`) and is clamped to 1 on write, exactly as the C#
+/// mutates its `item.stack` (`SaveChests:1689-1692`).
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct WldChestSlot {
     pub stack: i16,
@@ -42,7 +49,7 @@ pub struct WldChestSlot {
 }
 
 /// One chest record: the `(x, y, name, maxItems)` head plus its slots
-/// (`SaveChests:1650-1673`). `max_items` is [`DEFAULT_MAX_ITEMS`] for the
+/// (`SaveChests:1669-1699`). `max_items` is [`DEFAULT_MAX_ITEMS`] for the
 /// pre-294 shape, which carries no per-chest field.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct WldChest {
@@ -61,28 +68,29 @@ pub fn payload(value: Vec<WldChest>) -> SectionPayload {
     SectionPayload::Chests(value)
 }
 
-/// `LoadChests:2723-2780`. Every value the C# reads lands in the wire struct;
+/// `LoadChests:2754-2814`. Every value the C# reads lands in the wire struct;
 /// the item-level fix-ups (`Chest.FixLoadedData`, `Item.FixAgainstExploit`)
 /// and the duplicate/tail/dresser passes need the app's registry and tiles
-/// and live in `crate::chest` — see `chest::from_wld` / `fix_dresser_chests`.
+/// and live in the tr-app `chest` module (`crates/tr-app/src/chest.rs`) — see
+/// `chest::from_wld` / `fix_dresser_chests`.
 pub fn read(r: &mut Reader, version: i32) -> Option<Vec<WldChest>> {
     let count = r.i16()?;
-    // `Main.chest[i]` has 8000 slots (`LoadChests:2734`), so a larger count
+    // `Main.chest[i]` has 8000 slots (`LoadChests:2767`), so a larger count
     // indexes out of the array. A negative count is *not* refused: the C#
-    // `for (i = 0; i < num; i++)` (`:2732`) runs zero iterations and the tail
-    // removal (`:2797-2800`) leaves the chest table empty.
+    // `for (i = 0; i < num; i++)` (`:2763`) runs zero iterations and the tail
+    // removal (`:2831-2834`) leaves the chest table empty.
     if count > MAX_CHESTS {
         return None;
     }
     // Pre-294 files carry the shared slot count before the loop
-    // (`LoadChests:2726-2729`); every later file's per-chest count replaces it
-    // (`num2 = num3`, `:2741`).
+    // (`LoadChests:2757-2760`); every later file's per-chest count replaces it
+    // (`num2 = num3`, `:2773`). A negative shared count is *not* refused
+    // either: C# reads it unchecked and `if (num2 < chest.maxItems)` (`:2777`)
+    // makes both loops run zero times, so every chest loads with its 40
+    // default empty slots (`Chest.Resize` never runs).
     let mut shared = DEFAULT_MAX_ITEMS;
     if version < 294 {
         shared = r.i16()?.into();
-        if shared < 0 {
-            return None;
-        }
     }
     let mut chests: Vec<WldChest> = Vec::new();
     for _ in 0..count {
@@ -91,24 +99,24 @@ pub fn read(r: &mut Reader, version: i32) -> Option<Vec<WldChest>> {
     Some(chests)
 }
 
-/// One record (`LoadChests:2734-2780`): the head, the `Resize` and the slot
+/// One record (`LoadChests:2762-2813`): the head, the `Resize` and the slot
 /// records. `shared` is the file's slot count — per-chest from 294 on, the
 /// loop-wide one below it — and the read/skip split below follows it.
 fn read_chest(r: &mut Reader, version: i32, shared: &mut i32) -> Option<WldChest> {
     let x = r.i32()?;
     let y = r.i32()?;
     let name = r.cs_string_lossy()?;
-    // `chest.Resize(num3)` (`LoadChests:2738-2740`). The pre-294 shape carries
+    // `chest.Resize(num3)` (`LoadChests:2770-2772`). The pre-294 shape carries
     // no per-chest field, so the chest keeps `CreateWorldChest`'s default
-    // (`Chest.cs:107-109`) and the shared count alone drives the read below.
+    // (`Chest.cs:187-196`) and the shared count alone drives the read below.
     let max_items = if version >= 294 {
         let n = r.i32()?;
-        // `Chest.Resize(n)` (`Chest.cs:118-130`) accepts any non-negative size
+        // `Chest.Resize(n)` (`Chest.cs:114-126`) accepts any non-negative size
         // (`Array.Resize`); only a negative size is impossible.
         if n < 0 {
             return None;
         }
-        // `num2 = num3` (`LoadChests:2741`): the split below then works off the
+        // `num2 = num3` (`LoadChests:2773`): the split below then works off the
         // per-chest count, so a modern file always reads exactly `maxItems`
         // records.
         *shared = n;
@@ -116,7 +124,7 @@ fn read_chest(r: &mut Reader, version: i32, shared: &mut i32) -> Option<WldChest
     } else {
         DEFAULT_MAX_ITEMS
     };
-    // `LoadChests:2744-2753`: the file's slot count may be below the chest's
+    // `LoadChests:2777-2786`: the file's slot count may be below the chest's
     // size (`num4` records read) or above it (`num5` skipped).
     let (read_n, skip_n) = if *shared < max_items {
         (*shared, 0)
@@ -131,7 +139,7 @@ fn read_chest(r: &mut Reader, version: i32, shared: &mut i32) -> Option<WldChest
     for _ in 0..read_n {
         slots.push(read_slot(r)?);
     }
-    // `LoadChests:2772-2779`: the surplus is consumed without storing.
+    // `LoadChests:2805-2813`: the surplus is consumed without storing.
     for _ in 0..skip_n {
         let stack = r.i16()?;
         if stack > 0 {
@@ -148,7 +156,7 @@ fn read_chest(r: &mut Reader, version: i32, shared: &mut i32) -> Option<WldChest
     })
 }
 
-/// `LoadChests:2754-2771`: a positive stack reads `(type, prefix)`; a negative
+/// `LoadChests:2787-2804`: a positive stack reads `(type, prefix)`; a negative
 /// one is the legacy shape — the type and prefix are still there and the stack
 /// becomes 1 (`item.stack = 1`).
 fn read_slot(r: &mut Reader) -> Option<WldChestSlot> {
@@ -170,14 +178,15 @@ fn read_slot(r: &mut Reader) -> Option<WldChestSlot> {
     Some(WldChestSlot::default()) // bare `i16 0` — air (or a banned item)
 }
 
-/// `SaveChests:1650-1673` — the write half only. The pre-pass that destroys
-/// chests with dead anchors (`SaveChests:1609-1642`) mutates the app store and
-/// lives in `chest::destroy_invalid_anchors`; the caller runs it before
+/// `SaveChests:1669-1699` — the write half only. The pre-pass that destroys
+/// chests with dead anchors (`SaveChests:1634-1667`) mutates the app store and
+/// lives in the tr-app `chest` module (`crates/tr-app/src/chest.rs`:
+/// `chest::destroy_invalid_anchors`); the caller runs it before
 /// building [`SectionData`].
 pub fn write(w: &mut Writer, data: &SectionData, _version: i32) {
     // The writer emits the current (`v326`) shape, as every other section's
     // write half does: the pre-294 shared-count form is a read-side concern.
-    // `writer.Write(num)` (`SaveChests:1643`) — the survivors the pre-pass left.
+    // `writer.Write(num)` (`SaveChests:1669`) — the survivors the pre-pass left.
     // Tombstones never reach here: `chest::to_wld` builds this list.
     w.i16(data.chests.len() as i16);
     for chest in &data.chests {
@@ -185,7 +194,7 @@ pub fn write(w: &mut Writer, data: &SectionData, _version: i32) {
         w.i32(chest.y);
         w.cs_string(&chest.name);
         w.i32(chest.max_items);
-        // `for (int l = 0; l < chest.maxItems; l++)` (`:1655`): the C# array is
+        // `for (int l = 0; l < chest.maxItems; l++)` (`:1681`): the C# array is
         // `maxItems` long, so the section always carries exactly that many
         // records — a short wire list pads with air, or the reader could not
         // read the section back.
@@ -196,15 +205,14 @@ pub fn write(w: &mut Writer, data: &SectionData, _version: i32) {
     }
 }
 
-/// `SaveChests:1657-1672`: an air slot (no stack and no stored item) writes the
+/// `SaveChests:1681-1699`: an air slot (no stack and no stored item) writes the
 /// bare `i16 0`; a negative stack is clamped to 1 first, and any positive
 /// stack is followed by `(type, prefix)`.
 fn write_slot(w: &mut Writer, slot: &WldChestSlot) {
-    // `SaveChests:1657-1662`: an air slot OR any
-    // `ItemsThatShouldNotBeInInventory[type]` writes the bare `i16 0`.
-    if slot.kind == 0
-        || crate::wiring::ITEMS_THAT_SHOULD_NOT_BE_IN_INVENTORY.contains(&(slot.kind as u16))
-    {
+    // `SaveChests:1684`: only a missing item OR any
+    // `ItemsThatShouldNotBeInInventory[type]` writes the bare `i16 0` — there is
+    // no `type == 0` term, so a stored slot keeps `stack` + `(type, prefix)`.
+    if crate::wiring::ITEMS_THAT_SHOULD_NOT_BE_IN_INVENTORY.contains(&(slot.kind as u16)) {
         w.i16(0);
         return;
     }
@@ -227,11 +235,12 @@ mod tests {
     /// Format version the current C# writes (`SaveFileFormatHeader:1174`).
     const VER: i32 = 326;
 
-    /// A `.NET`-style string: 7-bit length prefix + UTF-8 payload.
+    /// A `.NET`-style string: 7-bit length prefix + UTF-8 payload (the
+    /// production encoder, `binio::Writer::cs_string`).
     fn cs_string(s: &str) -> Vec<u8> {
-        let mut v = vec![s.len() as u8];
-        v.extend_from_slice(s.as_bytes());
-        v
+        let mut w = Writer::new();
+        w.cs_string(s);
+        w.into_inner()
     }
 
     fn slot(kind: i32, stack: i16, prefix: u8) -> WldChestSlot {
@@ -266,7 +275,7 @@ mod tests {
     }
 
     /// The empty encoding: the current form is `i16 0`; a pre-294 reader also
-    /// consumes the shared slot count (`LoadChests:2726-2729`), which is the
+    /// consumes the shared slot count (`LoadChests:2757-2760`), which is the
     /// shape the P1 fixture's legacy files carry.
     #[test]
     fn the_empty_section_is_the_count_only() {
@@ -316,7 +325,7 @@ mod tests {
 
     #[test]
     fn test_DW_3_1_the_wire_bytes_are_hand_computed() {
-        // Hand-computed from `SaveChests:1644-1673`: one chest at (10, 18)
+        // Hand-computed from `SaveChests:1669-1699`: one chest at (10, 18)
         // named "" with 40 slots — slot 0 a prefixed 619×4, the rest air.
         let mut slots = vec![slot(619, 4, 1)];
         slots.resize(40, EMPTYish());
@@ -339,7 +348,7 @@ mod tests {
     #[test]
     fn test_DW_3_2_the_legacy_shared_count_skips_the_surplus_byte_exact() {
         // A pre-294 file: one shared slot count of 50 for one chest of 40.
-        // `LoadChests:2744-2779` reads 40 records and skips 10.
+        // `LoadChests:2777-2813` reads 40 records and skips 10.
         let mut b = Vec::new();
         b.extend_from_slice(&1i16.to_le_bytes()); // chest count
         b.extend_from_slice(&50i16.to_le_bytes()); // the shared slot count
@@ -370,7 +379,7 @@ mod tests {
 
     #[test]
     fn test_DW_3_2_a_legacy_negative_stack_reads_as_one() {
-        // `LoadChests:2764-2769`: the type and prefix are still written for a
+        // `LoadChests:2797-2802`: the type and prefix are still written for a
         // negative stack, and the loaded stack is 1. (A pre-294 file, where
         // the shape is the legacy one: the shared count drives the loop.)
         let mut b = Vec::new();
@@ -395,19 +404,57 @@ mod tests {
     }
 
     #[test]
+    fn a_legacy_negative_shared_count_loads_default_chests() {
+        // `LoadChests:2757-2760` reads the shared count unchecked; a negative
+        // one makes both loops (`num4`/`num5`, `:2774-2812`) run zero times, so
+        // the chest keeps its default size and LoadChests returns normally.
+        let mut b = Vec::new();
+        b.extend_from_slice(&1i16.to_le_bytes()); // chest count
+        b.extend_from_slice(&(-3i16).to_le_bytes()); // the shared slot count
+        b.extend_from_slice(&10i32.to_le_bytes());
+        b.extend_from_slice(&18i32.to_le_bytes());
+        b.extend(cs_string(""));
+        let mut r = Reader::new(&b);
+        let back = read(&mut r, 293).expect("a negative shared count is not refused");
+        assert_eq!(back.len(), 1);
+        assert_eq!(back[0].max_items, DEFAULT_MAX_ITEMS);
+        assert!(back[0].slots.is_empty());
+        assert_eq!(r.pos(), b.len(), "nothing else is consumed");
+    }
+
+    #[test]
     fn test_DW_3_2_a_short_or_implausible_record_refuses() {
         // No pre-allocation from a hostile count: every malformed shape is a
         // clean `None`, never a panic (the section's untrusted entry).
+        //
+        // A maxItems above `ABSOLUTE_MAX_ITEMS` is NOT refused — `Chest.Resize`
+        // (`Chest.cs:114-126`) is a plain `Array.Resize` with no ceiling — so a
+        // fully backed 201-slot record loads intact.
         let mut b = Vec::new();
         b.extend_from_slice(&1i16.to_le_bytes());
         b.extend_from_slice(&10i32.to_le_bytes());
         b.extend_from_slice(&18i32.to_le_bytes());
         b.extend(cs_string(""));
-        b.extend_from_slice(&(ABSOLUTE_MAX_ITEMS + 1).to_le_bytes()); // Resize past the C# ceiling
-        assert!(read(&mut Reader::new(&b), VER).is_none());
-        let mut b = b.clone();
-        let n = b.len() - 4;
-        b[n..].copy_from_slice(&(-1i32).to_le_bytes()); // a negative maxItems
+        b.extend_from_slice(&(ABSOLUTE_MAX_ITEMS + 1).to_le_bytes()); // a maxItems past the vanilla default
+        for _ in 0..=ABSOLUTE_MAX_ITEMS {
+            b.extend_from_slice(&0i16.to_le_bytes()); // 201 air slots
+        }
+        let back = read(&mut Reader::new(&b), VER).expect("no ceiling: the record loads");
+        assert_eq!(back[0].max_items, ABSOLUTE_MAX_ITEMS + 1);
+        assert_eq!(back[0].slots.len() as i32, ABSOLUTE_MAX_ITEMS + 1);
+        // The same maxItems the stream cannot back is a clean `None`.
+        let short = &b[..b.len() - 1];
+        assert!(
+            read(&mut Reader::new(short), VER).is_none(),
+            "a truncated maxItems record"
+        );
+        // A negative maxItems is impossible (`Array.Resize`), refused.
+        let mut b = Vec::new();
+        b.extend_from_slice(&1i16.to_le_bytes());
+        b.extend_from_slice(&10i32.to_le_bytes());
+        b.extend_from_slice(&18i32.to_le_bytes());
+        b.extend(cs_string(""));
+        b.extend_from_slice(&(-1i32).to_le_bytes()); // a negative maxItems
         assert!(read(&mut Reader::new(&b), VER).is_none());
         let mut b = Vec::new();
         b.extend_from_slice(&(MAX_CHESTS + 1).to_le_bytes()); // more chests than slots
@@ -422,7 +469,7 @@ mod tests {
 
     #[test]
     fn test_DW_3_3_a_negative_stack_writes_as_one() {
-        // `SaveChests:1663-1676`: the mutation fires before the write, so the
+        // `SaveChests:1689-1692`: the mutation fires before the write, so the
         // file carries stack 1 *and* the type/prefix pair (1 > 0).
         let bytes = section(&data(vec![chest(10, 18, "", 40, vec![slot(9, -5, 3)])]));
         let mut want = Vec::new();
@@ -439,10 +486,21 @@ mod tests {
     }
 
     #[test]
+    fn a_stack_over_a_zero_type_survives_the_round_trip() {
+        // `SaveChests:1684` gates only on `item == null` / the banned set, so a
+        // stored slot whose type is 0 keeps `stack` + `(type, prefix)` instead
+        // of collapsing to the bare `i16 0`.
+        let store = data(vec![chest(1, 2, "", 1, vec![slot(0, 5, 0)])]);
+        let bytes = section(&store);
+        let back = read(&mut Reader::new(&bytes), VER).expect("reads back");
+        assert_eq!(back[0].slots[0], slot(0, 5, 0));
+    }
+
+    #[test]
     fn a_short_wire_list_pads_to_max_items() {
         // The C# `for l < maxItems` loop writes `maxItems` records whatever the
         // list carries, so a chest that claims 3 slots but stores 1 still emits
-        // a section the reader can consume (`LoadChests:2754`'s `num4` loop).
+        // a section the reader can consume (`LoadChests:2787`'s `num4` loop).
         let bytes = section(&data(vec![chest(1, 2, "", 3, vec![slot(9, 6, 0)])]));
         let back = read(&mut Reader::new(&bytes), VER).expect("the padded section reads");
         assert_eq!(back[0].slots.len(), 3);
@@ -454,8 +512,8 @@ mod tests {
 
     #[test]
     fn test_DW_3_4_a_framed_file_carries_the_chests_section() {
-        // The whole-file cycle (`SaveWorld_Version2:1150` /
-        // `LoadWorld_Version2:1781-1785`): the section's end offset is written
+        // The whole-file cycle (`SaveWorld_Version2:1167` /
+        // `LoadWorld_Version2:1786`): the section's end offset is written
         // into pointer 3 and the loader verifies it after reading every record.
         let world = crate::world::World::new("C".into(), 8, 6);
         // The C# array shape the writer emits: exactly `maxItems` records per

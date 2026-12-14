@@ -28,7 +28,7 @@ use super::ocean::reset_to_type;
 use super::spider_gem_moss::{place_tight, place_unchecked_stalactite};
 use super::tile_runner::{tile_runner, TileRunnerOpts};
 use super::{Rng, TILE_DIRT, TILE_GRASS, TILE_SAND, TILE_SNOW, TILE_STONE, WALL_DIRT, WALL_STONE};
-use crate::tile::{LiquidKind, Tile, FLAG_ACTIVE, FLAG_HALF_BRICK};
+use crate::tile::{LiquidKind, Tile, FLAG_ACTIVE, FLAG_HALF_BRICK, FLAG_INACTIVE};
 use crate::tile_light::FastRandom;
 use crate::tiledata::{TILE_SOLID, TILE_SOLID_TOP};
 use crate::world::World;
@@ -140,10 +140,10 @@ fn active_at(world: &World, x: i32, y: i32) -> bool {
 /// first-pass mud blobs with the gem runners, the giant mud body walking up
 /// from below the rock layer (walls 15/64 through the runner's `mudWall`
 /// arm), the jungle chasm tunnel, the mud-wall holes and the finishing
-/// touches. Deviations recorded for ANALYSIS: the dungeon side is fixed
-/// right (the port has no dungeon-side roll — see the phase discovery D2),
-/// `GenVars.JungleX` is write-only in 1.4.5.8 and not modelled, and the
-/// beach anchors (`GenVars.cs:90-92`) are the port's beach margins.
+/// touches. Deviation recorded for ANALYSIS: `GenVars.JungleX` is
+/// write-only in 1.4.5.8 and not modelled, and the beach anchors
+/// (`GenVars.cs:90-92`) are the port's beach margins. The mud-blob X speed
+/// rides the caller's drawn `dungeonSide` (`JunglePass.cs:76`, a01-s24-2).
 pub(crate) fn pass_jungle(
     world: &mut World,
     jungle_origin_x: i32,
@@ -153,6 +153,8 @@ pub(crate) fn pass_jungle(
     lava_line: f64,
     left_beach_end: i32,
     right_beach_start: i32,
+    underground_desert: Option<super::desert::Rect>,
+    dungeon_side: i32,
     rng: &mut Rng,
 ) {
     // `this._worldScale = Main.maxTilesX / 4200.0 * 1.5` (`:22`).
@@ -165,6 +167,11 @@ pub(crate) fn pass_jungle(
         ((world.height as f64 + rock_layer) as i32) / 2,
     );
     let mut zero = (0i32, 0i32);
+    // The mud-blob X speed is `dungeonSide * xSpeedScale` (`JunglePass.cs:76`)
+    // with the side rolled once in `Reset` (`WorldGen.cs:11371`, the port's
+    // `gv.dungeon_side_left` at `pipeline.rs:6594`) and kept in
+    // `GenVars.CurrentDungeonGenVars`. `Left = -1`, `Right = +1`
+    // (`DungeonSide.cs:5-9`); the caller threads the drawn side (a01-s24-2).
     // `ApplyRandomMovement(x, y, 100, 100)` + the first blob pair (`:28-32`).
     (x, y) = apply_random_movement(rng, ws, x, y, 100, 100, rock_layer, world.height);
     zero.0 += x;
@@ -176,10 +183,12 @@ pub(crate) fn pass_jungle(
         x,
         y,
         3,
+        dungeon_side,
         world_surface,
         rock_layer,
         water_line,
         lava_line,
+        underground_desert,
     );
     place_gems_at(world, rng, ws, x, y, 63, 2, world_surface);
     // The second pair (`:34-38`).
@@ -193,10 +202,12 @@ pub(crate) fn pass_jungle(
         x,
         y,
         0,
+        dungeon_side,
         world_surface,
         rock_layer,
         water_line,
         lava_line,
+        underground_desert,
     );
     place_gems_at(world, rng, ws, x, y, 65, 2, world_surface);
     // `oldX/oldY` saved before the third movement (`:40-41`) — the second
@@ -214,15 +225,17 @@ pub(crate) fn pass_jungle(
         x,
         y,
         -3,
+        dungeon_side,
         world_surface,
         rock_layer,
         water_line,
         lava_line,
+        underground_desert,
     );
     place_gems_at(world, rng, ws, x, y, 67, 2, world_surface);
     // The centre (`:48-52`): the mean of the three blob positions, `num` the
     // body strength and `num2` the beach margin; x clamped off the beaches
-    // (`Utils.Clamp` is the min/max ternary, not a panicking clamp).
+    // (`Utils.Clamp` — the upper bound is tested FIRST, `Utils.cs:225-233`).
     let mut cx = zero.0 / 3;
     let cy = zero.1 / 3;
     let num = rng.range((400.0 * ws) as i32, (600.0 * ws) as i32);
@@ -231,10 +244,10 @@ pub(crate) fn pass_jungle(
         left_beach_end + num / 2 + num2,
         right_beach_start - num / 2 - num2,
     );
-    cx = if cx < clamp_lo {
-        clamp_lo
-    } else if cx > clamp_hi {
+    cx = if cx > clamp_hi {
         clamp_hi
+    } else if cx < clamp_lo {
+        clamp_lo
     } else {
         cx
     };
@@ -258,12 +271,33 @@ pub(crate) fn pass_jungle(
             rock_layer,
             water_line,
             lava_line,
+            underground_desert,
             flags: world.seeds, ..TileRunnerOpts::default()
         },
     );
-    // `GenerateTunnelToSurface(x, y)` (`:57`; the extraLiquid seed skips it —
-    // out of scope), then `GenVars.mudWall = false` (`:59`).
-    generate_tunnel_to_surface(world, rng, cx, cy, world_surface);
+    // `if (!WorldGen.SecretSeed.extraLiquid.Enabled) { GenerateTunnelToSurface(x,
+    // y); }` (`:55-58`), then `GenVars.mudWall = false` (`:59`). The tunnel runs
+    // while `mudWall` is still armed (`:53`…`:59`), so its side runners line
+    // walls 15/64 and take the wall arm's draws — the body's depth anchors are
+    // forwarded for that arm's `lavaLine` split (`WorldGen.cs:76877`). The seed
+    // gate reads the world's stamped micro flags (the `GenOptions::micro_flags`
+    // copy that `worldgen/mod.rs` writes before the pass loop), so no signature
+    // change is needed here.
+    if !world
+        .micro_seeds
+        .contains(crate::seeds::MicroSeedFlags::EXTRA_LIQUID)
+    {
+        generate_tunnel_to_surface(
+            world,
+            rng,
+            cx,
+            cy,
+            world_surface,
+            rock_layer,
+            water_line,
+            lava_line,
+        );
+    }
     generate_holes_in_mud_walls(world, rng, world_surface);
     generate_finishing_touches(
         world,
@@ -275,6 +309,7 @@ pub(crate) fn pass_jungle(
         rock_layer,
         water_line,
         lava_line,
+        underground_desert,
     );
 }
 
@@ -315,14 +350,18 @@ fn place_first_pass_mud(
     x: i32,
     y: i32,
     x_speed_scale: i32,
+    dungeon_side: i32,
     world_surface: f64,
     rock_layer: f64,
     water_line: f64,
     lava_line: f64,
+    underground_desert: Option<super::desert::Rect>,
 ) {
-    // `DungeonSide.Right` — the port's dungeon sits on the right
-    // (`plan_spans`' `dungeon_x`), so the side sign is fixed at +1.
-    let dungeon_side = 1i32;
+    // The C# reads `GenVars.CurrentDungeonGenVars.dungeonSide * xSpeedScale`
+    // (`JunglePass.cs:76`) with the side rolled by `genRand.Next(2)`
+    // (`WorldGen.cs:11371`, `DungeonSide.cs:5-9`). The side is a parameter so
+    // the pass can hand it the drawn value; today `pass_jungle` forwards the
+    // fixed Right (+1 — the port's dungeon sits right, see its doc).
     let strength = rng.range((250.0 * ws) as i32, (500.0 * ws) as i32);
     let steps = rng.range(50, 150);
     tile_runner(
@@ -340,6 +379,7 @@ fn place_first_pass_mud(
             rock_layer,
             water_line,
             lava_line,
+            underground_desert,
             flags: world.seeds, ..TileRunnerOpts::default()
         },
     );
@@ -386,12 +426,17 @@ fn place_gems_at(
 /// `:148` — the worldgen carve convention deactivates the tile and keeps the
 /// wall) until six clean tiles stand above the surface, branching side
 /// runners past the 10th step. The drunk early-exit is a secret-seed branch.
+/// The branches run with `GenVars.mudWall` still armed (`:53`…`:59`), so their
+/// `TileRunner` takes the wall arm and its draws (`WorldGen.cs:76875-76888`).
 fn generate_tunnel_to_surface(
     world: &mut World,
     rng: &mut Rng,
     i: i32,
     j: i32,
     world_surface: f64,
+    rock_layer: f64,
+    water_line: f64,
+    lava_line: f64,
 ) {
     let mut radius = rng.range(5, 11) as f64;
     let mut px = i as f64;
@@ -460,7 +505,15 @@ fn generate_tunnel_to_surface(
                 -1,
                 world_surface,
                 &TileRunnerOpts {
+                    // `GenVars.mudWall` is armed for the whole chasm
+                    // (`JunglePass.cs:53`…`:59`): the arm reads the body's
+                    // depth anchors, `lavaLine` for the 15/64 split
+                    // (`WorldGen.cs:76877`).
+                    mud_wall: true,
                     speed_x: branch_speed,
+                    rock_layer,
+                    water_line,
+                    lava_line,
                     flags: world.seeds, ..TileRunnerOpts::default()
                 },
             );
@@ -487,11 +540,13 @@ fn generate_tunnel_to_surface(
     }
 }
 
-/// `JunglePass.GenerateHolesInMudWalls` (`:193-206`): `maxTilesX / 4` holes —
-/// re-roll a spot until its wall is 64 or 15, then `MudWallRunner`. The
-/// re-roll carries a 200k-try valve (see the loop note): vanilla's wall
-/// region dwarfs the hole clearing, the port's sub-vanilla test worlds can
-/// strip it bare.
+/// `JunglePass.GenerateHolesInMudWalls` (`JunglePass.cs:215-228`):
+/// `maxTilesX / 4` holes — re-roll a spot until its wall is 64 or 15
+/// (vanilla's `while (wall != 64 && wall != 15)` is unbounded, `:221-225`),
+/// then `WorldGen.MudWallRunner(num, num2)` (`:226`). The re-roll carries a
+/// 200k-try valve (see the loop note — a deliberate deviation to be recorded
+/// in `docs/ANALYSIS.md`): vanilla's wall region dwarfs the hole clearing, the
+/// port's sub-vanilla test worlds can strip it bare.
 fn generate_holes_in_mud_walls(world: &mut World, rng: &mut Rng, world_surface: f64) {
     // `Main.UnderworldLayer` = `maxTilesY - 200` (`Main.cs:2790`).
     let underworld_layer = world.height - 200;
@@ -500,13 +555,13 @@ fn generate_holes_in_mud_walls(world: &mut World, rng: &mut Rng, world_surface: 
             rng.range(20, world.width - 20),
             rng.range(world_surface as i32 + 10, underworld_layer),
         );
-        // The re-roll is unbounded in the C# — vanilla's mud walls (the
-        // body and blobs line a region hundreds of tiles tall over a
-        // 4200-wide world) always leave it a hit. The port's test worlds are
-        // sub-vanilla-sized, where the `MudWallRunner` holes can strip the
-        // band bare; the valve bounds the search and skips the hole instead
-        // of hanging (a recorded deviation — a vanilla-size world never
-        // reaches it).
+        // The re-roll is unbounded in the C# (`JunglePass.cs:221-225`) —
+        // vanilla's mud walls (the body and blobs line a region hundreds of
+        // tiles tall over a 4200-wide world) always leave it a hit. The port's
+        // test worlds are sub-vanilla-sized, where the `MudWallRunner` holes
+        // can strip the band bare; the valve bounds the search and skips the
+        // hole instead of hanging (an intentional deviation — a vanilla-size
+        // world never reaches it).
         let mut rolls = 0i32;
         while !matches!(world.tile(num, num2).map_or(0, |t| t.wall), 64 | 15) {
             rolls += 1;
@@ -577,6 +632,7 @@ fn generate_finishing_touches(
     rock_layer: f64,
     water_line: f64,
     lava_line: f64,
+    underground_desert: Option<super::desert::Rect>,
 ) {
     let (mut num, mut num2) = (old_x, old_y);
     // (a) `for i <= 20*ws` (`:213-219`).
@@ -598,6 +654,7 @@ fn generate_finishing_touches(
                 rock_layer,
                 water_line,
                 lava_line,
+                underground_desert,
                 flags: world.seeds,
                 ..TileRunnerOpts::default()
             },
@@ -887,6 +944,7 @@ pub(crate) fn pass_dirt_to_mud(
     water_line: f64,
     lava_line: f64,
     world_surface: f64,
+    underground_desert: Option<super::desert::Rect>,
     rng: &mut Rng,
 ) {
     // `for (int i = 0; (double)i < (maxTilesX * maxTilesY) * 0.001; i++)` —
@@ -911,6 +969,7 @@ pub(crate) fn pass_dirt_to_mud(
                 rock_layer,
                 water_line,
                 lava_line,
+                underground_desert,
                 flags: world.seeds, ..TileRunnerOpts::default()
             },
         );
@@ -934,6 +993,27 @@ pub(crate) fn pass_mushroom(
     let _ = spans;
     let w = world.width;
     let h = world.height;
+    let remix = world.seeds.contains(crate::seeds::SeedFlags::REMIX);
+    let error_world = world
+        .micro_seeds
+        .contains(crate::seeds::MicroSeedFlags::ERROR_WORLD);
+    let not_the_bees = world.seeds.contains(crate::seeds::SeedFlags::NOT_THE_BEES);
+    // The remix mud repaint (`:12603-12614`): every column draws `Next(3)`
+    // once and repaints the tile TYPES (not the active bit) below
+    // `GenVars.remixMushroomLayerLow` (`maxTilesY − 350`,
+    // `TerrainPass.cs:240`).
+    if remix {
+        let lo = (h - 350).max(0);
+        for i in 10..(w - 10).max(10) {
+            let start = lo + rng.range(0, 3);
+            for j in start..(h - 10).max(start) {
+                let idx = world.index(i, j);
+                if world.tiles[idx].kind == 0 {
+                    world.tiles[idx].kind = TILE_MUD;
+                }
+            }
+        }
+    }
     // `num = maxTilesX / 700.0`, clamped to maxMushroomBiomes = 50
     // (`:12566-12570`). The loop bound is the DOUBLE comparison
     // `(double)k < num` (`:12570`) — a fractional count runs its ceiling
@@ -954,13 +1034,27 @@ pub(crate) fn pass_mushroom(
             if attempts > w / 4 {
                 x = rng.range((w as f64 * 0.025) as i32, (w as f64 * 0.975) as i32);
             }
-            // The non-remix band: rockLayer + 50 .. maxTilesY - 300 (`:12586`).
-            // The remix/errorWorld Y arms (`:12586-12597`) are the documented
-            // seed-lane skips (research/12j-g42); the `.max(lo + 1)` clamp is
-            // the sub-vanilla width guard.
-            let lo = rock_layer as i32 + 50;
-            let hi = (h - 300).max(lo + 1);
-            let y = rng.range(lo, hi);
+            // The y band (`:12586-12597`): the non-remix
+            // `rockLayer + 50 .. maxTilesY - 300`; the remix arm
+            // `worldSurface + 50 .. rockLayer - 50`; the errorWorld arm
+            // (unless not-the-bees) draws `Next(200, maxTilesY - 300)` and
+            // re-rolls x (middle band) and y while the site sits under
+            // `worldSurface + 300` near the map centre. The `.max(lo + 1)`
+            // clamps are the sub-vanilla width guards.
+            let y = if error_world && !not_the_bees {
+                let mut y = rng.range(200, (h - 300).max(201));
+                while (y as f64) < world_surface + 300.0 && x > w / 2 - 300 && x < w / 2 + 300 {
+                    x = rng.range((w as f64 * 0.2) as i32, (w as f64 * 0.8) as i32);
+                    y = rng.range(200, (h - 300).max(201));
+                }
+                y
+            } else if remix {
+                let lo = world_surface as i32 + 50;
+                rng.range(lo, (rock_layer as i32 - 50).max(lo + 1))
+            } else {
+                let lo = rock_layer as i32 + 50;
+                rng.range(lo, (h - 300).max(lo + 1))
+            };
             let mut reject = shroom_site_rejected(world, x, y, desert);
             if !reject {
                 // The 500-tile separation from the accepted patches
@@ -981,11 +1075,11 @@ pub(crate) fn pass_mushroom(
                 // places NOTHING and exits the while (flag stays false) —
                 // it does not retry (W4-g42 G1).
                 if positions.len() < max_biomes {
-                    shroom_patch(world, x, y, world_surface, rock_layer, rng);
+                    shroom_patch(world, x, y, world_surface, rock_layer, desert, rng);
                     for _ in 0..5 {
                         let dx = x + rng.range(-40, 41);
                         let dy = y + rng.range(-40, 41);
-                        shroom_patch(world, dx, dy, world_surface, rock_layer, rng);
+                        shroom_patch(world, dx, dy, world_surface, rock_layer, desert, rng);
                     }
                     // The position records AFTER the six patches (`:12653-
                     // 12655`).
@@ -998,11 +1092,13 @@ pub(crate) fn pass_mushroom(
             }
         }
     }
-    // The SpreadGrass sweep over the cavern band (`:12679-12693`): every active
-    // tile inside the InWorld(50) band re-seeds `grassSpread` and converts.
+    // The SpreadGrass sweep (`:12718-12747`): every active tile inside the
+    // InWorld(50) band re-seeds `grassSpread` and converts. The errorWorld
+    // arm sweeps the whole column; the normal arm starts at worldSurface.
     let surface = world_surface as i32;
+    let j0 = if error_world { 0 } else { surface.max(0) };
     for i in 0..w {
-        for j in surface.max(0)..h {
+        for j in j0..h {
             if i < 50 || i >= w - 50 || j < 50 || j >= h - 50 {
                 continue;
             }
@@ -1079,6 +1175,7 @@ fn shroom_patch(
     j: i32,
     world_surface: f64,
     rock_layer: f64,
+    desert: Option<super::desert::Rect>,
     rng: &mut super::Rng,
 ) {
     let mut num = rng.range(80, 100) as f64;
@@ -1199,6 +1296,10 @@ fn shroom_patch(
                     speed_y: 2.0,
                     no_y_change: true,
                     rock_layer,
+                    // `WorldGen.cs:78061-78065`: the global
+                    // `GenVars.UndergroundDesertLocation` containment applies
+                    // to EVERY mud 59 runner, this one included.
+                    underground_desert: desert,
                     // The mud runners are not inside `GenVars.mudWall`, so
                     // `TileRunner` applies the secret-seed strength/steps
                     // modifiers (`:76772-76788`); thread the world flags like
@@ -1209,6 +1310,23 @@ fn shroom_patch(
             );
         }
     }
+}
+
+/// `WorldGen.KillTile`'s generation tail (`:64514-64546`) as the tidy sweep
+/// needs it: the active bit off, half-brick cleared, frames `-1`, block paint
+/// cleared, `type = 0`, `inActive` off; `slope(0)` comes from the trailing
+/// `SquareTileFrame`'s inactive branch (`:82847-82852`), which the port's
+/// deferred framer applies. The item-drop/lava arms (`:64519-64533`) and the
+/// trailing `SquareTileFrame` draws do not exist for the 59/70 kinds here.
+fn kill_tile_tail(t: &mut Tile) {
+    t.flags &= !FLAG_ACTIVE;
+    t.flags &= !FLAG_HALF_BRICK;
+    t.flags &= !FLAG_INACTIVE;
+    t.set_slope(0);
+    t.frame_x = -1;
+    t.frame_y = -1;
+    t.set_paint(0);
+    t.kind = 0;
 }
 
 /// The tidy sweep's per-tile arm (`:12696-12754`): rail-shaped grass dies, the
@@ -1227,11 +1345,11 @@ fn shroom_tidy(world: &mut World, i: i32, j: i32, rng: &mut super::Rng) {
             if active(world, k, l) {
                 if !active(world, k - 1, l) && !active(world, k + 1, l) {
                     if let Some(t) = world.tile_mut(k, l) {
-                        t.flags &= !FLAG_ACTIVE;
+                        kill_tile_tail(t);
                     }
                 } else if !active(world, k, l - 1) && !active(world, k, l + 1) {
                     if let Some(t) = world.tile_mut(k, l) {
-                        t.flags &= !FLAG_ACTIVE;
+                        kill_tile_tail(t);
                     }
                 }
             } else if active(world, k - 1, l) && active(world, k + 1, l) {
@@ -2277,6 +2395,10 @@ mod tests {
             lava,
             left_beach_end,
             right_beach_start,
+            None,
+            // The transcription hard-codes the Right arm (a01-s24-2 threads
+            // the drawn side through `pass_jungle`; this witness pins +1).
+            1,
             &mut jr,
         );
         // --- the transcription ---
@@ -2442,8 +2564,14 @@ mod tests {
                     st,
                     -1,
                     ws_surf,
+                    // The branches run with `mudWall` still armed
+                    // (`JunglePass.cs:53`…`:59`), wall arm plus anchors.
                     &TileRunnerOpts {
+                        mud_wall: true,
                         speed_x: dir,
+                        rock_layer: rock,
+                        water_line: water,
+                        lava_line: lava,
                         flags, ..TileRunnerOpts::default()
                     },
                 );
@@ -2682,6 +2810,8 @@ mod tests {
             340.0,
             140,
             512 - 140,
+            None,
+            1,
             &mut Rng(0x5EED),
         );
         let count = |pred: &dyn Fn(&Tile) -> bool| world.tiles.iter().filter(|t| pred(t)).count();
@@ -2850,7 +2980,7 @@ mod tests {
         // An all-inactive world: every mud write the patch makes is on an
         // inactive cell, so only the guarded writes activate.
         let mut rng = Rng(0x5EED);
-        shroom_patch(&mut world, 150, 150, 100.0, 180.0, &mut rng);
+        shroom_patch(&mut world, 150, 150, 100.0, 180.0, None, &mut rng);
         let mud_active = world
             .tiles
             .iter()
@@ -3081,7 +3211,7 @@ mod tests {
             .filter(|t| t.active() && t.kind == 53)
             .count();
         let mut runner = Rng(7);
-        pass_dirt_to_mud(&mut world, 100.0, 120.0, 250.0, 280.0, 100.0, &mut runner);
+        pass_dirt_to_mud(&mut world, 100.0, 120.0, 250.0, 280.0, 100.0, None, &mut runner);
         let mud: Vec<(i32, i32)> = (0..world.width)
             .flat_map(|x| (0..world.height).map(move |y| (x, y)))
             .filter(|&(x, y)| world.tile(x, y).is_some_and(|t| t.active() && t.kind == 59))
@@ -3113,7 +3243,7 @@ mod tests {
             world.tiles[i] = tile;
         }
         let mut runner = Rng(9);
-        pass_dirt_to_mud(&mut world, 50.0, 60.0, 80.0, 90.0, 0.0, &mut runner);
+        pass_dirt_to_mud(&mut world, 50.0, 60.0, 80.0, 90.0, 0.0, None, &mut runner);
         let mut rep = Rng(9);
         for _ in 0..11 {
             let _x = rep.range(0, 101);

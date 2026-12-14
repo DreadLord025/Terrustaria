@@ -42,9 +42,16 @@
 //! Movement is NOT in `AI_001`/`AI_014` — it rides `HandleMovement` /
 //! `UpdatePosition`; the port's established stand-in is
 //! `ai_style1_flight`'s tail (the ±16 clamp, the default rotation, the
-//! kill-on-tile integration) for aiStyle 1, and `ai_spear`'s tile-kill
-//! scan + integrate for aiStyle 14. Both are replicated here verbatim
-//! (cited) so the per-type gravity arms substitute cleanly.
+//! kill-on-tile integration) for aiStyle 1, and the `ai_spear` arm's
+//! solid-tile probe + aiStyle-14 ricochet (the generic `×-0.5` bounce,
+//! `Projectile.cs:19756-19763`) + integrate for aiStyle 14. Both are
+//! replicated here verbatim (cited) so the per-type gravity arms substitute
+//! cleanly.
+//!
+//! DISPATCH: every one of the seven kinds is gated to this module at
+//! `projectile.rs:38105` (ahead of the `match data.ai_style`), so these are
+//! the live arms — `projectile_ai_frostmoon::step`/`ornament`/`spike_pulse`/
+//! `present` never run (dead code; the two copies have already diverged).
 //!
 //! CODE-ONLY MODE (S1-F-13c wiring): the witness tests at the bottom are
 //! WRITTEN NOT RUN (no compiler invoked); every expected value is
@@ -171,8 +178,9 @@ fn move_tile_collide(p: &mut Projectile, world: &World) {
 /// 0.5/tick.
 fn needle(p: &mut Projectile, world: &World) {
     // `:57118-57122` — the first-tick latch + SoundID.Item1 (S1-E-21h d76,
-    // `:57121`; the live dispatch routes 345 to projectile_ai_frostmoon —
-    // this reference copy keeps the same cue).
+    // `:57121`; every frost kind is gated to this module at
+    // `projectile.rs:38105`, so this is the live arm — the
+    // `projectile_ai_frostmoon` copies are dead code).
     if p.local_ai[0] == 0.0 {
         p.local_ai[0] = 1.0;
         p.wants_sound = Some((2, 1, p.pos.x, p.pos.y, 0.0, 1.0));
@@ -198,7 +206,8 @@ fn needle(p: &mut Projectile, world: &World) {
 /// `ai[0]` 0→1→2.
 fn wave(p: &mut Projectile, world: &World) {
     // `:56248-56252` — the `localAI[1]` latch + SoundID.Item8 (S1-E-21h
-    // d76, `:56251`; the live dispatch routes 348 to projectile_ai_frostmoon).
+    // d76, `:56251`; every frost kind is gated to this module at
+    // `projectile.rs:38105` — the `projectile_ai_frostmoon` copies are dead).
     if p.local_ai[1] == 0.0 {
         p.local_ai[1] = 1.0;
         p.wants_sound = Some((2, 8, p.pos.x, p.pos.y, 0.0, 1.0));
@@ -267,8 +276,9 @@ fn missile(
     // `:55138-55157` — the two dust rolls at `alpha == 0` (SKIPPED, the
     // FLAMING_WOOD precedent; they ride UpdateProjectiles, not UpdateNPCs).
     // `:55158-55162` — the `ai[1]` latch + SoundID.Item42 (S1-E-21h d76,
-    // `:55161`; a legacy id-2 style, `SoundID.cs:1425`. The live dispatch
-    // routes 350 to projectile_ai_frostmoon).
+    // `:55161`; a legacy id-2 style, `SoundID.cs:1425`). Every frost kind
+    // is gated to this module at `projectile.rs:38105`; the
+    // `projectile_ai_frostmoon` copies are dead code.
     // `:55138-55157` — W4-g63: the two dust rolls at `alpha == 0`
     // RE-ARMED (the Next(3)/Next(10)/Next(4)/Next(5) draws ride the
     // pass's stream at their C# positions).
@@ -286,11 +296,11 @@ fn missile(
     finish_style1(p, world, false);
 }
 
-/// The aiStyle-14 generic arm (`Projectile.cs:25142-25160`) + the tile-kill
-/// scan (`:25704-25741`) + the integrate — `ai_spear`'s body replicated so
-/// the 346/352 per-type hooks substitute cleanly. The `ai[0] > 5f` pin, the
-/// 0.97 ground-slide friction, the 0.2 gravity and the `velocity.X * 0.1`
-/// rotation.
+/// The aiStyle-14 generic arm (`Projectile.cs:25142-25160`) + the solid-tile
+/// probe + the integrate — `ai_spear`'s body replicated so the 346/352
+/// per-type hooks substitute cleanly. The `ai[0] > 5f` pin, the 0.97
+/// ground-slide friction, the 0.2 gravity, the `velocity.X * 0.1` rotation
+/// and the `:25562-25565` `velocity.Y` 16 clamp.
 fn spear_core(p: &mut Projectile, world: &World) {
     p.ai[0] += 1.0;
     if p.ai[0] > 5.0 {
@@ -304,15 +314,24 @@ fn spear_core(p: &mut Projectile, world: &World) {
         p.vel.y += 0.2;
     }
     p.rot += p.vel.x * 0.1;
-    // `:25724-25741` — the (x+4, y+4) +8px centre probe vs solid, non-127
-    // tiles; a hit kills.
+    // `Projectile.cs:25562-25565` — the aiStyle-14 arm's tail clamp:
+    // `if (velocity.Y > 16f) velocity.Y = 16f` (in AI, before the movement
+    // pass; `projectile.rs:7149-7151` has the same clamp).
+    if p.vel.y > 16.0 {
+        p.vel.y = 16.0;
+    }
+    // `:25154-25186` — the solid-tile rect probe (the type-53 scan geometry).
+    // On a hit the aiStyle-14 collision response (`:19756-19763`) ricochets:
+    // X `×-0.5`; Y `×-0.5` only when the incoming Y exceeds 1. 346/352 have
+    // no tile-kill arm (the `:25150` scan that can `Kill()` is the type-53
+    // arm, gated on `ProjectileID.Sets.BreaksFromToyBreaker`).
     let cx = p.pos.x + 4.0;
     let cy = p.pos.y + 4.0;
     let tx0 = ((p.pos.x / 16.0) as i32 - 1).max(0);
     let tx1 = (((p.pos.x + p.w) / 16.0) as i32 + 2).min(world.width - 1);
     let ty0 = ((p.pos.y / 16.0) as i32 - 1).max(0);
     let ty1 = (((p.pos.y + p.h) / 16.0) as i32 + 2).min(world.height - 1);
-    for ty in ty0..=ty1 {
+    'probe: for ty in ty0..=ty1 {
         for tx in tx0..=tx1 {
             let Some(t) = world.tile(tx, ty) else {
                 continue;
@@ -327,9 +346,12 @@ fn spear_core(p: &mut Projectile, world: &World) {
             let rx = tx as f32 * 16.0;
             let ry = ty as f32 * 16.0;
             if cx + 8.0 > rx && cx < rx + 16.0 && cy + 8.0 > ry && cy < ry + 16.0 {
-                p.active = false;
-                p.time_left = 0;
-                return;
+                // `:19756-19763` — the aiStyle-14 bounce; the shot survives.
+                p.vel.x *= -0.5;
+                if p.vel.y > 1.0 {
+                    p.vel.y *= -0.5;
+                }
+                break 'probe;
             }
         }
     }

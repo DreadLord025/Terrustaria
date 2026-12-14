@@ -1,6 +1,6 @@
 //! `Main.tileGlowMask` — the per-tile-type glow-mask sheet table
-//! (`Main.cs:1435` decl, `:8437` the −1 reset loop, `:66897` the
-//! `new short[TileID.Count]` allocation, `:10024-10068` the assignments).
+//! (`Main.cs:1536` decl, `:8723` the −1 reset loop, `:1536` the
+//! `new short[TileID.Count]` allocation, `:10310-10354` the assignments).
 //!
 //! Consumer census (W4-g35): `TileDrawing.DrawSingleTile`
 //! (`TileDrawing.cs:1178-1290`) reads the table AFTER `DrawBasicTile`:

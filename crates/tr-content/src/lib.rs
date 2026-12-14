@@ -23,16 +23,26 @@ pub use xact::{
     XactSoundBank, XactWaveBank, XactWaveBankEntry,
 };
 
+/// Resolves the retail Content root shared by the decode pins. Panics instead of
+/// silently passing when `TR_CONTENT` is unset: those tests are `#[ignore]`d, so a
+/// green (non-ignored) result must mean the pixels were actually decoded.
+#[cfg(test)]
+fn content_root() -> std::path::PathBuf {
+    std::path::PathBuf::from(
+        std::env::var_os("TR_CONTENT").expect("TR_CONTENT must point at a retail Content dir"),
+    )
+}
+
 #[cfg(test)]
 mod tests {
     /// FNV-1a over the decoded RGBA of `Images/Tiles_0.xnb` from the retail 1.4.5.8
     /// copy. This pins the runtime decoder to the pixels verified against the
     /// original extraction (0-diff before the PNGs were removed).
     #[test]
+    #[ignore = "requires TR_CONTENT + retail Content assets"]
     fn decodes_tiles_deterministically() {
-        let Some(dir) = std::env::var_os("TR_CONTENT") else { return };
-        let img = crate::load_texture(std::path::PathBuf::from(dir).join("Images/Tiles_0.xnb"))
-            .expect("Tiles_0");
+        let dir = crate::content_root();
+        let img = crate::load_texture(dir.join("Images/Tiles_0.xnb")).expect("Tiles_0");
         assert_eq!((img.width, img.height), (288, 270));
         let mut h: u64 = 0xcbf2_9ce4_8422_2325;
         for b in &img.pixels {
@@ -57,9 +67,9 @@ mod tests {
     /// — so this is the runtime pin that the geometry tables and the shipped
     /// assets cannot drift apart.
     #[test]
+    #[ignore = "requires TR_CONTENT + retail Content assets"]
     fn decodes_minimap_and_boss_bar_sheets_at_the_pinned_sizes() {
-        let Some(dir) = std::env::var_os("TR_CONTENT") else { return };
-        let dir = std::path::PathBuf::from(dir);
+        let dir = crate::content_root();
         let frame = crate::load_texture(dir.join("Images/UI/Minimap/Default/MinimapFrame.xnb"))
             .expect("MinimapFrame");
         assert_eq!((frame.width, frame.height), (256, 264));
@@ -78,9 +88,9 @@ mod tests {
     /// `UIImageButton.cs:30-33` does, so this is the pin that keeps the
     /// geometry tables and the shipped assets from drifting apart.
     #[test]
+    #[ignore = "requires TR_CONTENT + retail Content assets"]
     fn decodes_p6_front_end_sheets_at_the_pinned_sizes() {
-        let Some(dir) = std::env::var_os("TR_CONTENT") else { return };
-        let dir = std::path::PathBuf::from(dir);
+        let dir = crate::content_root();
         let cases: &[(&str, u32, u32)] = &[
             ("UI/ButtonPlay", 22, 22),
             ("UI/PlayerBackground", 59, 58),
@@ -118,18 +128,14 @@ mod tests {
     /// pixels pinned by FNV (the `decodes_tiles_deterministically` pattern).
     /// `ScreenShaderData.cs:175-177` gives it LinearWrap because 256x256 is POT.
     #[test]
+    #[ignore = "requires TR_CONTENT + retail Content assets"]
     fn test_DW_2_3_noise_xnb_decodes() {
         let path = concat!(
             env!("CARGO_MANIFEST_DIR"),
             "/../../assets/Content/Images/Misc/noise.xnb"
         );
-        let img = match crate::load_texture(std::path::PathBuf::from(path)) {
-            Ok(img) => img,
-            Err(_) => {
-                eprintln!("noise.xnb not present; skipping");
-                return;
-            }
-        };
+        let img = crate::load_texture(std::path::PathBuf::from(path))
+            .unwrap_or_else(|e| panic!("noise.xnb at {path}: {e}"));
         assert_eq!((img.width, img.height), (256, 256));
         let mut h: u64 = 0xcbf2_9ce4_8422_2325;
         for b in &img.pixels {
@@ -141,9 +147,9 @@ mod tests {
     }
 
     #[test]
+    #[ignore = "requires TR_CONTENT + retail Content assets"]
     fn decodes_flame_and_glow_sheets_at_the_pinned_sizes() {
-        let Some(dir) = std::env::var_os("TR_CONTENT") else { return };
-        let dir = std::path::PathBuf::from(dir);
+        let dir = crate::content_root();
         let cases: &[(&str, u32, u32)] = &[
             ("Flame_0", 132, 528),
             ("Flame_1", 36, 1412),
@@ -192,22 +198,28 @@ mod tests {
     }
 }
 
+/// One-off debug aid (NOT a pin): dumps the decoded RGBA of `Flame_0` and
+/// `Tiles_4` for external pixel diffs. It is `#[ignore]`d so a normal test
+/// run never writes files, and the target directory comes from
+/// `TR_TILE_DUMP` (created on demand) instead of a hardcoded Desktop path;
+/// a missing env var or a failed decode/write fails readably instead of
+/// panicking an ordinary run.
 #[cfg(test)]
 mod tmp_dump {
     #[test]
+    #[ignore = "debug aid: requires TR_CONTENT + TR_TILE_DUMP"]
     fn dump_flame0_tiles4_rgba() {
-        let Some(dir) = std::env::var_os("TR_CONTENT") else { return };
-        let dir = std::path::PathBuf::from(dir);
-        // The scratch directory this debug dump targets is not part of the
-        // repo; skip (instead of failing) wherever it has not been created.
-        let out_dir = std::path::Path::new(r"C:\Users\DreadLord\Desktop\TR-tile2-tmp");
-        if !out_dir.is_dir() {
-            eprintln!("skipping: {} does not exist", out_dir.display());
-            return;
-        }
+        let dir = crate::content_root();
+        let out_dir = std::path::PathBuf::from(
+            std::env::var_os("TR_TILE_DUMP")
+                .expect("TR_TILE_DUMP must name the output directory for the RGBA dump"),
+        );
+        std::fs::create_dir_all(&out_dir).expect("create TR_TILE_DUMP");
         for (name, out) in [("Flame_0", "flame0.rgba"), ("Tiles_4", "tiles4.rgba")] {
-            let img = crate::load_texture(dir.join(format!("Images/{name}.xnb"))).unwrap();
-            std::fs::write(out_dir.join(out), &img.pixels).unwrap();
+            let img = crate::load_texture(dir.join(format!("Images/{name}.xnb")))
+                .unwrap_or_else(|e| panic!("{name} decode: {e}"));
+            std::fs::write(out_dir.join(out), &img.pixels)
+                .unwrap_or_else(|e| panic!("{out} write: {e}"));
             println!("{name} {}x{}", img.width, img.height);
         }
     }

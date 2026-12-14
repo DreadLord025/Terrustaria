@@ -2,14 +2,11 @@
 //! Sroller (`NPC.AI()`'s `else if (this.aiStyle == 39)` block,
 //! `NPC.cs:29145-29665`).
 //!
-//! S1-D-3 (aiStyle-39 round, code-only mode): this module is the faithful
-//! 1:1 port of the arm as a pure function over `Npc` + a small context
-//! seam. WIRED (S1-D-4 W-10): `npc.rs::update_solar_sroller` drives it
-//! over the invented v1; W4-g9 moved that SAME wrapper onto the
-//! aiStyle-39 axis arm (the kind match's sroller arm is an
-//! `unreachable!` marker now). The sibling D-3 rounds land the same way:
-//! module + tests first, dispatch claim second — the `npc_ai_style28.rs`
-//! pattern, commit `040df4c5`.
+//! The faithful 1:1 port of the arm as a pure function over `Npc` + a small
+//! context seam. WIRED: `npc.rs::update_solar_sroller` (the `39 =>` dispatch
+//! arm) drives it, and that wrapper is the ONLY aiStyle-39 implementation in
+//! the tree — the earlier invented arm (`5 + ai[2]*0.6`, `60*ai[2]`, the 0.5
+//! wind-up) was deleted when the wrapper moved onto this function.
 //!
 //! The five kinds on this style (`SetDefaults`, `NPC.cs`):
 //! * `NPCID.GiantTortoise` 153 (`:10930-10943`): 46×32, dmg 80, def 30,
@@ -33,9 +30,13 @@
 //! (29214/29427/29540/29555/29558/29572) through the S1-E-1 `DustPool`
 //! (`new_dust`) on that SAME stream, exactly like the C#'s `Main.dust`.
 //! The four gore bodies (`:29564`) stay W4-d55's lane: their ARGUMENT
-//! draws and the two `NewGore`-internal draws (`Gore.cs:1327-1328`) are
-//! consumed here in order, so the shared stream stays aligned; the bodies
-//! themselves are not spawned yet.
+//! draws run here in order, and the two `NewGore`-internal draws
+//! (`Gore.cs:1327-1328`) are replayed ONLY when `Gore.NewGore` would reach
+//! them — its early-outs (the pure server `Main.netMode == 2`, paused,
+//! generating, a free 600-slot pool slot, `Gore.cs:1362-1394`) consume
+//! zero draws. The paused/generating pair is read off the dust
+//! [`SpawnCtx`]; the pool/netMode pair is the caller's (see the FX note
+//! below). The bodies themselves are not spawned yet.
 //! Every draw is consumed in C# order, cited at its site:
 //! * `:29212` `Next(10) == 0` — the 154 head dust gate; on 0 the
 //!   `NewDust` body draws (type 67 hits no per-type tweak, `Dust.cs:214-252`).
@@ -50,41 +51,22 @@
 //!   `Next(100)` ×2 (the spawn offsets), `Next(61, 64)` (the type), the
 //!   `NewGore` body's `Next(10, 31)` + `Next(-20, 21)` (`Gore.cs:1327-1328`;
 //!   61-63 are safe/sticky/drip-free types — no further draws), then
-//!   `Next(-10, 11)` ×2 (the velocity nudges) — 7 draws ×4. Then, EVERY
-//!   `ai[3] > 0` tick, the 5 type-31 dust spawns (7 draws each, no tweak)
-//!   each followed by its `NextFloat()` velocity scale (`:29573` — the
-//!   float draw runs even when `NewDust` refuses the spawn).
+//!   `Next(-10, 11)` ×2 (the velocity nudges) — 7 draws ×4 when NewGore
+//!   accepts, 5 ×4 when its early-outs fire (the body pair is skipped).
+//!   Then, EVERY `ai[3] > 0` tick, the 5 type-31 dust spawns (7 draws
+//!   each, no tweak) each followed by its `NextFloat()` velocity scale
+//!   (`:29573` — the float draw runs even when `NewDust` refuses the spawn).
 //! The `netOffset` round trips around the spawns are kept VERBATIM (not
 //! folded into the spawn argument) so the float rounding of the restored
 //! position matches; zero in single-player. `TargetClosest`
 //! (`NPC.cs:77652-77781`) is RNG-free. The stream witnesses below replay
-//! the cited draws by hand (WRITTEN NOT RUN — code-only mode).
+//! the cited draws by hand and compare full stream state.
 //!
-//! Faithfulness notes vs the live `update_solar_sroller` (the wiring
-//! round replaces it with this arm):
-//! * The wind-up (`ai[0] == 1`) counts `ai[1]++` for 417 (`:29403`) — the
-//!   live arm adds 0.5 (that is the SHELLY rate, `:29399`).
-//! * The ball speed is the AIMED launch (`:29582-29611`, 16/10 by CanHit,
-//!   the `|dx| * 0.2` arc offset gated on `directionY > 0`) — the live arm
-//!   invents `5 + ai[2] * 0.6` per tick.
-//! * The ball exit is `ai[2] == 0 || ai[1] >= 1200` (`:29622`) — the live
-//!   arm invents `ai[1] >= 60 * ai[2]`. The `ai[2]` revolution decrement
-//!   is NOT in the AI arm: it lives in `Collision_MoveSolarSroller`
-//!   (`NPC.cs:92736-92757`, the bounce pass — `ai[2]--`, `ai[3] = 1`, the
-//!   ×0.9 `oldVelocity` reflection + direction flip while `ai[2] > 0`),
-//!   which the wiring round ports with the collision seam.
-//! * The ball entry/unroll adjust `position.Y` around the height change
-//!   (`:29414-29416`, `:29638-29640`) — the live arm never changes height.
-//! * The damage/defense/knockback writes (`:29262-29271`, `:29437-29438`,
-//!   `:29534-29536`) ride the difficulty helpers (`:7031-7034`,
-//!   `:7047-7050`) — the live arm writes only a hardcoded defense 68.
-//! * The ball rotation is `Clamp(vx / 10 * direction, ±π/10)` (`:29632`)
-//!   — the live arm uses `vx * 0.05`.
-//! * The head's step-up probe (`:29161-29202`, the six-tile column, the
-//!   halfbrick ±8, the ≤16.1 lift, stepSpeed 0.75/1.5), the `justHit`
-//!   reset (`:29203-29208`, `type != 417`), the cliff probe
-//!   (`:29282-29314`), the wet gates and the CanHit launch gates are all
-//!   absent from the live arm.
+//! One seam stays OUTSIDE this arm by construction: the ball's `ai[2]`
+//! revolution decrement, the `ai[3] = 1` bounce arming and the ×0.9
+//! `oldVelocity` reflection live in `Collision_MoveSolarSroller`
+//! (`NPC.cs:92736-92757`), which `update_solar_sroller` folds into its
+//! integrate tail (the AI arm itself never decrements `ai[2]`).
 //!
 //! Caller-owned (outside `AI()`, documented like style28's integration
 //! note): the position integration + gravity (`NPC.cs:90459-90472`), the
@@ -103,16 +85,16 @@
 //! Stand-ins (the port's `Npc` has no such fields, same convention as
 //! style28's context): `gfxOffY`/`stepSpeed`/`knockBackResist` ride
 //! [`Style39Context`] (the C# fields `NPC.cs:6095/:6097` + the
-//! `knockBackResist` write sites); `justHit` rides `ctx.just_hit` (the
-//! wiring maps `hurt_cd > 0` — a documented widening: the C# flag lasts
-//! one tick, cleared at `NPC.cs:90516`, the port's cooldown ~11);
-//! `this.type` rides `ctx.kind`; `defDamage`/`defDefense` ride the
-//! [`Style39Type`] table (the `SetDefaults` rows above — the C# copies
-//! damage/defense into them at the end of `SetDefaults`).
-#![allow(dead_code)] // wiring deferred (code-only mode) — the dispatch claim is the follow-up round
+//! `knockBackResist` write sites); `justHit` rides `ctx.just_hit` — the
+//! wrapper passes the port's one-tick `Npc::just_hit` (armed on the strike
+//! tick, cleared in the update tail: the C# `this.justHit` exactly, last
+//! set at `NPC.cs:29419`/`29495`, cleared at `:90516`), NOT a widened
+//! `hurt_cd > 0`; `this.type` rides `ctx.kind`; `defDamage`/`defDefense`
+//! ride the [`Style39Type`] table (the `SetDefaults` rows above — the C#
+//! copies damage/defense into them at the end of `SetDefaults`).
 
 use crate::npc::Npc;
-use crate::npc_target::{target_closest, TargetCandidate};
+use crate::npc_target::{target_closest, TargetCandidate, NO_TARGET};
 use glam::Vec2;
 use tr_core::particles::{Color, DustPool, SpawnCtx};
 use tr_core::tile::Tile;
@@ -139,6 +121,7 @@ pub enum Style39Type {
 impl Style39Type {
     /// The C# `this.type` (the `== 154` / `== 417` / `>= 496 && <= 497`
     /// comparisons below read it through the helpers).
+    #[allow(dead_code)] // kept for the future kind wiring; no caller yet
     pub fn net_id(self) -> i32 {
         match self {
             Self::GiantTortoise => 153,
@@ -186,8 +169,9 @@ pub struct Style39Context {
     /// `NPC.difficulty` (`NPC.cs:6535`, default 1 = Classic;
     /// `GameDifficultyLevel.cs:17-21`).
     pub difficulty: f32,
-    /// `this.justHit` (`NPC.cs:29203/:29278`) — the wiring maps the
-    /// port's `hurt_cd > 0` (the documented one-tick widening).
+    /// `this.justHit` (`NPC.cs:29203/:29278`) — the wrapper passes the
+    /// port's one-tick `Npc::just_hit` (armed in `StrikeNPC`, cleared in the
+    /// update tail), exactly the C# flag; NOT a `hurt_cd > 0` widening.
     pub just_hit: bool,
     /// `Main.EverLastingTicker` for the `targetSetFrame` stamp (the same
     /// stand-in as style28/`update_zombie`).
@@ -240,12 +224,17 @@ fn knockback_multiplier(difficulty: f32) -> f32 {
 // The tile predicates the step-up/cliff probes read. The C# reads the
 // RAW `Main.tileSolid`/`Main.tileSolidTop` tables here (no `inActive()`
 // conjunct — unlike `Collision.StepUp`), so these mirror the tables, not
-// `collision.rs::solid` (which adds the actuated gate). `tileSolid[192]`
-// is false at runtime (`WorldGen.cs:15715`, the living-tree leaves).
+// `collision.rs::solid` (which adds the actuated gate). The AI runs
+// POST-generation, where `tileSolid[192]` (LeafBlock) is TRUE again: the
+// worldgen windows that clear it (`WorldGen.cs:15800` LivingTrees,
+// `:16708` SmoothWorld) are both reversed — `:16335` (RemoveSurfaceWater
+// AboveSand), `:19609` (Piles) and `Liquid.worldGenTilesIgnoreWater(
+// ignoreSolids: false)` at `:21483` all restore it — so the generated
+// table's value is the runtime one and no override is needed.
 
-/// `Main.tileSolid[type]` (with the `WorldGen.cs:15715` leaf override).
+/// `Main.tileSolid[type]`.
 fn tile_solid(kind: u16) -> bool {
-    (kind as usize) < td::TILE_COUNT && td::TILE_SOLID.has(kind) && kind != 192
+    (kind as usize) < td::TILE_COUNT && td::TILE_SOLID.has(kind)
 }
 
 /// `Main.tileSolidTop[type]`.
@@ -347,7 +336,10 @@ fn step_up_probe(npc: &mut Npc, world: &World, ctx: &mut Style39Context) {
 }
 
 /// `NPC.AI()`'s aiStyle-39 arm (`NPC.cs:29145-29665`), one tick.
-/// `players` is the target-scan slice (at least one slot, like style28).
+/// `players` is the slot-indexed target-scan slice and may be shorter than
+/// `npc.target` (or empty); every `Main.player[target]` read falls back to
+/// the [`NO_TARGET`] dummy slot (`npc_target.rs:282`), so a stale/sentinel
+/// target cannot panic.
 /// The caller owns the position integration, gravity, the gfxOffY
 /// ease-down and (for 417) the `Collision_MoveSolarSroller` bounce pass
 /// (`NPC.cs:92736-92757`) — the module-doc notes cite each.
@@ -361,6 +353,14 @@ pub fn style39_step(
     dust_ctx: &SpawnCtx,
 ) {
     let ty = ctx.kind;
+    // `Gore.NewGore`'s early-outs (`Gore.cs:1362-1394`) consume ZERO draws:
+    // the pure server (`Main.netMode == 2`), `Main.gamePaused`,
+    // `WorldGen.isGeneratingOrLoadingWorld`, `Type == -1` and a full
+    // 600-slot pool all return before the body's `Next(10, 31)` /
+    // `Next(-20, 21)`. The paused/generating pair is on the dust ctx; the
+    // pool/netMode pair is not reachable from this arm yet (the gore
+    // bodies themselves are still W4-d55's lane).
+    let gore_body_draws = !dust_ctx.game_paused && !dust_ctx.generating;
     // `:29147-29150` — retarget when untargeted / the target died / the
     // facing is zero. The C# indexes `Main.player[this.target]` (the 256
     // slots); a slot absent from the port's slice stands for the inactive
@@ -413,7 +413,7 @@ pub fn style39_step(
         let (w, h) = npc.size();
         // `:29231-29235` — the distance reads the player's FLOAT-half
         // centre X but the RAW position.Y (not the centre).
-        let p = &players[npc.target as usize];
+        let p = players.get(npc.target as usize).unwrap_or(&NO_TARGET);
         let cx = npc.x + w * 0.5;
         let cy = npc.y + h * 0.5;
         let num566 = p.x + p.width as f32 * 0.5 - cx;
@@ -617,7 +617,7 @@ pub fn style39_step(
             npc.rotation += npc.ai[2] * npc.facing as f32;
             npc.ai[1] += 1.0;
             let (w, h) = npc.size();
-            let p = &players[npc.target as usize];
+            let p = players.get(npc.target as usize).unwrap_or(&NO_TARGET);
             let flag47 = crate::projectile::can_hit(
                 world, npc.x, npc.y, w, h, p.x, p.y, p.width as f32, p.height as f32,
             );
@@ -656,7 +656,7 @@ pub fn style39_step(
             // player's bottom): damp vx ×0.8, release the lock, ease the
             // rise (+0.2 while vy < 0).
             let (w, _h) = npc.size();
-            let p = &players[npc.target as usize];
+            let p = players.get(npc.target as usize).unwrap_or(&NO_TARGET);
             if npc.x + w > p.x && npc.x < p.x + p.width as f32 && npc.y < p.y + p.height as f32 {
                 npc.vx *= 0.8;
                 npc.ai[3] = 0.0;
@@ -777,8 +777,13 @@ pub fn style39_step(
                     let _ox = (50 * rng.next_max(100)) as f32 / 100.0;
                     let _oy = (50 * rng.next_max(100)) as f32 / 100.0;
                     let _gore_type = rng.next_range(61, 64);
-                    let _body_vy = rng.next_range(10, 31); // Gore.cs:1327
-                    let _body_vx = rng.next_range(-20, 21); // Gore.cs:1328
+                    // `Gore.NewGore`'s body draws run only past its
+                    // early-outs (`Gore.cs:1362-1394`): a paused game or a
+                    // generating world returns with zero draws consumed.
+                    if gore_body_draws {
+                        let _body_vy = rng.next_range(10, 31); // Gore.cs:1327
+                        let _body_vx = rng.next_range(-20, 21); // Gore.cs:1328
+                    }
                     let _nvx = rng.next_range(-10, 11) as f32 * 0.05;
                     let _nvy = rng.next_range(-10, 11) as f32 * 0.05;
                 }
@@ -812,7 +817,7 @@ pub fn style39_step(
             npc.net_update = true;
             target_closest(npc, world, players, true, 39, ctx.ticker);
             let (w, h) = npc.size();
-            let p = &players[npc.target as usize];
+            let p = players.get(npc.target as usize).unwrap_or(&NO_TARGET);
             let flag48 = crate::projectile::can_hit(
                 world, npc.x, npc.y, w, h, p.x, p.y, p.width as f32, p.height as f32,
             );
@@ -839,7 +844,7 @@ pub fn style39_step(
             // `:29614-29621` — over the player: ×0.9 vx, +0.2 rise ease
             // (NO ai[3] release here — the ball keeps no vx lock).
             let (w, _h) = npc.size();
-            let p = &players[npc.target as usize];
+            let p = players.get(npc.target as usize).unwrap_or(&NO_TARGET);
             if npc.x + w > p.x && npc.x < p.x + p.width as f32 && npc.y < p.y + p.height as f32 {
                 npc.vx *= 0.9;
                 if npc.vy < 0.0 {
@@ -1185,6 +1190,7 @@ mod tests {
         style39_step(&mut n, &w, &mut c, &[cand(1120.0, 990.0)], &mut rng, &mut DustPool::new(), &permissive_ctx(&w));
         assert_eq!(n.ai[1], 1.0, "near → no aggro adds");
         assert_eq!(n.ai[0], 0.0);
+        assert_eq!(n.sprite_dir, 1, "the walk mirrors the facing (:29222-29230)");
         // Far + wet: 1000 → ++ → ≥400 → the wind-up.
         let mut n2 = npc39(1087.0, 984.0, (46.0, 32.0));
         n2.vy = 0.5;
@@ -1440,6 +1446,274 @@ mod tests {
             );
         }
         assert_eq!(rng2, probe2, "the head + lunge gates (:29212/:29424)");
+    }
+
+    /// `NPC.cs:29448` (and the four sibling reads) — every
+    /// `Main.player[target]` read in the arm goes through the seam's
+    /// `players.get(..).unwrap_or(&NO_TARGET)` fallback (`npc_target.rs:282`),
+    /// so an empty slice or a stale target cannot panic on index. C#
+    /// cannot miss: `Main.player` is a fixed 256-slot array.
+    #[test]
+    fn the_target_reads_fall_back_to_the_no_target_slot() {
+        let w = air();
+        let mut c = ctx(Style39Type::GiantTortoise);
+        let mut rng = UnifiedRandom::new(11);
+        // Empty slice + target 0: the retarget gate fires, `target_closest`
+        // lands on slot 0 and the state-0 read falls back to NO_TARGET
+        // (origin), i.e. a far player on the left → facing −1, walk accel.
+        let mut n = npc39(1087.0, 984.0, (46.0, 32.0));
+        n.target = 0;
+        n.vx = 0.0;
+        n.vy = 0.5; // skip the cliff probe so the facing stays the read's
+        style39_step(&mut n, &w, &mut c, &[], &mut rng, &mut DustPool::new(), &permissive_ctx(&w));
+        assert_eq!(n.ai[0], 0.0, "the empty slice ticked without panicking");
+        assert_eq!(n.facing, -1, "NO_TARGET at the origin → face left");
+        assert!((n.vx - (-0.07)).abs() < 1e-6, "the walk accel on NO_TARGET ({})", n.vx);
+        // Two-element slice with target 1: the read uses the NEAR slot 1
+        // (only the ++ lands), not the far slot 0 (+4/+10).
+        let mut n2 = npc39(1087.0, 984.0, (46.0, 32.0));
+        n2.target = 1;
+        n2.vx = 0.0;
+        n2.vy = 0.5;
+        let players = [cand(5000.0, 2000.0), cand(1120.0, 990.0)];
+        style39_step(&mut n2, &w, &mut c, &players, &mut rng, &mut DustPool::new(), &permissive_ctx(&w));
+        assert_eq!(n2.ai[1], 1.0, "near slot 1 → only the ++ (:29272)");
+        assert!((n2.vx - 0.07).abs() < 1e-6, "toward the near slot ({})", n2.vx);
+    }
+
+    /// `NPC.cs:29725-29748` — the state-4 settle: the wet rise, the ×0.96
+    /// vx drag, the 0.01 spin decay added to the rotation, the grounded
+    /// zero-rotation branch, and the spent-and-(grounded-or-wet) → state-5
+    /// transition.
+    #[test]
+    fn the_settle_state_drags_decays_and_exits_to_the_rest() {
+        let w = air();
+        let mut c = ctx(Style39Type::GiantTortoise);
+        let p = [cand(5000.0, 2000.0)];
+        let mut rng = UnifiedRandom::new(12);
+        // Wet + rising: the 0.3 lift, the ×0.96 drag, the live spin decay.
+        let mut n = npc39(1087.0, 984.0, (46.0, 32.0));
+        n.ai[0] = 4.0;
+        n.ai[2] = 0.05;
+        n.vx = 1.0;
+        n.vy = 1.0;
+        n.wet = true;
+        n.direction_y = -1;
+        n.rotation = 0.0;
+        style39_step(&mut n, &w, &mut c, &p, &mut rng, &mut DustPool::new(), &permissive_ctx(&w));
+        assert!((n.vy - 0.7).abs() < 1e-6, "the wet rise (:29729)");
+        assert!((n.vx - 0.96).abs() < 1e-6, "the ×0.96 drag (:29731)");
+        assert!((n.ai[2] - 0.04).abs() < 1e-6, "the 0.01 spin decay (:29734)");
+        assert!((n.rotation - 0.04).abs() < 1e-6, "rotation += ai[2]·facing (:29735)");
+        assert_eq!(n.ai[0], 4.0, "still settling (:29732)");
+        // Spent spin + grounded (vy 0.5, dry): the zero-rotation branch, and
+        // NO exit (vy != 0 and dry).
+        let mut n2 = npc39(1087.0, 984.0, (46.0, 32.0));
+        n2.ai[0] = 4.0;
+        n2.ai[2] = 0.0;
+        n2.vy = 0.5;
+        n2.rotation = 1.0;
+        style39_step(&mut n2, &w, &mut c, &p, &mut rng, &mut DustPool::new(), &permissive_ctx(&w));
+        assert_eq!(n2.rotation, 0.0, "the grounded zero (:29739)");
+        assert_eq!(n2.ai[0], 4.0, "vy 0.5 + dry → no exit");
+        // Spent + grounded (vy == 0): the state-5 rest transition.
+        let mut n3 = npc39(1087.0, 984.0, (46.0, 32.0));
+        n3.ai[0] = 4.0;
+        n3.ai[1] = 7.0;
+        n3.ai[2] = 0.0;
+        n3.vy = 0.0;
+        n3.rotation = 1.0;
+        style39_step(&mut n3, &w, &mut c, &p, &mut rng, &mut DustPool::new(), &permissive_ctx(&w));
+        assert_eq!(n3.ai[0], 5.0, "the rest transition (:29747)");
+        assert_eq!(n3.ai[1], 0.0);
+        assert_eq!(n3.ai[2], 0.0);
+        assert_eq!(n3.rotation, 0.0);
+        assert!(n3.net_update, "(:29743)");
+    }
+
+    /// A [`ctx`] at a non-Classic difficulty (`GameDifficultyLevel.cs:17-21`:
+    /// 1 Classic, 2 Expert, 3 Master).
+    fn ctx_d(kind: Style39Type, difficulty: f32) -> Style39Context {
+        let mut c = ctx(kind);
+        c.difficulty = difficulty;
+        c
+    }
+
+    /// `NPC.cs:7031-7034` / `:7047-7050` — both difficulty helpers are
+    /// exercised past the Classic endpoint: the REMAP interpolation, both
+    /// clamps, the Master arm (same damage endpoint as Expert, its own 0.8
+    /// knockback key) and one live stat write per level.
+    #[test]
+    fn the_difficulty_axis_interpolates_and_clamps() {
+        // `GetAttackDamage_LerpBetweenFinalValues`: (int)Remap over 1..2.
+        assert_eq!(attack_damage_lerp(1.0, 80.0, 100.0), 80, "Classic");
+        assert_eq!(attack_damage_lerp(1.25, 100.0, 120.0), 105, "the quarter step");
+        assert_eq!(attack_damage_lerp(2.0, 80.0, 100.0), 100, "Expert");
+        assert_eq!(attack_damage_lerp(3.0, 80.0, 100.0), 100, "Master shares Expert");
+        assert_eq!(attack_damage_lerp(0.5, 80.0, 100.0), 80, "below Classic clamps");
+        // `KnockbackToEnemiesMultiplier.Sample` (`GameDifficultyData.cs:86`).
+        assert!((knockback_multiplier(1.0) - 1.0).abs() < 1e-6, "Classic");
+        assert!((knockback_multiplier(1.5) - 0.95).abs() < 1e-6, "the bracket scan");
+        assert!((knockback_multiplier(2.0) - 0.9).abs() < 1e-6, "Expert");
+        assert!((knockback_multiplier(3.0) - 0.8).abs() < 1e-6, "Master key");
+        assert!((knockback_multiplier(4.0) - 0.8).abs() < 1e-6, "past the last key");
+        assert!((knockback_multiplier(0.5) - 1.0).abs() < 1e-6, "below the first key");
+        let w = air();
+        let p = [cand(5000.0, 2000.0)];
+        let mut rng = UnifiedRandom::new(31);
+        // The ball's `:29534-29535` at Expert: 144 → 112 damage, defense 68.
+        let mut c = ctx_d(Style39Type::SolarSroller, 2.0);
+        let mut n = npc39(1087.0, 984.0, (46.0, 32.0));
+        n.ai[0] = 6.0;
+        n.ai[1] = 5.0;
+        n.ai[2] = 3.0;
+        style39_step(&mut n, &w, &mut c, &p, &mut rng, &mut DustPool::new(), &permissive_ctx(&w));
+        assert_eq!(n.damage_override, Some(112), "80·1.8 → 80·1.4 (:29534)");
+        assert_eq!(n.defense_override, Some(68), "34·2 (:29535)");
+        // The same arm at Master: the damage endpoint does not move.
+        let mut c2 = ctx_d(Style39Type::SolarSroller, 3.0);
+        let mut n2 = npc39(1087.0, 984.0, (46.0, 32.0));
+        n2.ai[0] = 6.0;
+        n2.ai[1] = 5.0;
+        n2.ai[2] = 3.0;
+        style39_step(&mut n2, &w, &mut c2, &p, &mut rng, &mut DustPool::new(), &permissive_ctx(&w));
+        assert_eq!(n2.damage_override, Some(112), "Master = the Expert endpoint");
+        // The walk's kb (`:29266-29271`): 0.3 · Sample(difficulty).
+        let mut c3 = ctx_d(Style39Type::GiantTortoise, 2.0);
+        let mut n3 = npc39(1087.0, 984.0, (46.0, 32.0));
+        n3.vy = 0.5;
+        style39_step(&mut n3, &w, &mut c3, &p, &mut rng, &mut DustPool::new(), &permissive_ctx(&w));
+        assert!(
+            (c3.knockback_resist - 0.27).abs() < 1e-6,
+            "0.3·0.9 ({})",
+            c3.knockback_resist
+        );
+        let mut c4 = ctx_d(Style39Type::GiantTortoise, 3.0);
+        let mut n4 = npc39(1087.0, 984.0, (46.0, 32.0));
+        n4.vy = 0.5;
+        style39_step(&mut n4, &w, &mut c4, &p, &mut rng, &mut DustPool::new(), &permissive_ctx(&w));
+        assert!(
+            (c4.knockback_resist - 0.24).abs() < 1e-6,
+            "0.3·0.8 ({})",
+            c4.knockback_resist
+        );
+    }
+
+    /// `NPC.cs:29642-29658` — the unroll's rate split: a shelly adds 0.5
+    /// per tick, so it takes 60 half-ticks to reach the same 30-tick exit.
+    #[test]
+    fn the_shelly_unroll_counts_half_ticks_to_the_same_exit() {
+        let w = air();
+        let p = [cand(5000.0, 2000.0)];
+        let mut rng = UnifiedRandom::new(21);
+        let mut c = ctx(Style39Type::GiantShelly);
+        let mut n = npc39(1087.0, 984.0, (28.0, 22.0));
+        n.ai[0] = 5.0;
+        n.ai[1] = 29.0;
+        style39_step(&mut n, &w, &mut c, &p, &mut rng, &mut DustPool::new(), &permissive_ctx(&w));
+        assert_eq!(n.ai[1], 29.5, "the shelly +0.5 (:29644-29651)");
+        assert_eq!(n.ai[0], 5.0, "a 417 at 29.0 would have exited");
+        n.ai[1] = 29.5;
+        style39_step(&mut n, &w, &mut c, &p, &mut rng, &mut DustPool::new(), &permissive_ctx(&w));
+        assert_eq!(n.ai[0], 0.0, "30.0 exits after 60 half-ticks (:29652)");
+        assert_eq!(n.ai[1], 0.0);
+    }
+
+    /// `NPC.cs:29432-29465` (the AI arm's `:29650-29694` in the current
+    /// `decompiled/Terraria/NPC.cs` dump — the module's numberings sit
+    /// 218 lines earlier) — the shelly lunge's pair-only branches: the
+    /// 1.5× damage multiplier and the ×0.75 launch speed.
+    ///
+    /// The aim reads THIS NPC's own hitbox (`:29675`: `position +
+    /// (width * 0.5, height * 0.5)`), and a shelly is 28×22 (`SetDefaults`
+    /// 496/497, `:14720-14721`), so from the (1087, 984) spawn the centre
+    /// is (1101, 995): dx 309, dy 405, dist √259506 — NOT the tortoise's
+    /// 46×32 300/400/500. `directionY > 0` (the player is below the
+    /// centre) zeroes the |dx|·0.2 arc offset (`:29678-29681`).
+    #[test]
+    fn the_shelly_lunge_uses_its_one_point_five_and_three_quarter_arms() {
+        let w = air();
+        let mut c = ctx(Style39Type::GiantShelly);
+        let mut n = npc39(1087.0, 984.0, (28.0, 22.0));
+        n.ai[0] = 3.0;
+        let mut rng = UnifiedRandom::new(22);
+        style39_step(&mut n, &w, &mut c, &[cand(1400.0, 1400.0)], &mut rng, &mut DustPool::new(), &permissive_ctx(&w));
+        assert_eq!(n.damage_override, Some(24), "16·1.5 classic (:29436)");
+        assert_eq!(n.defense_override, Some(24), "12·2 (:29438)");
+        // The normalised launch: (10 without sight) · 0.75 = 7.5 along
+        // (309, 405) (:29671-29687).
+        let dist = (309.0f32 * 309.0 + 405.0f32 * 405.0).sqrt();
+        let scale = 7.5 / dist;
+        assert!(
+            (n.vx - 309.0 * scale).abs() < 1e-4,
+            "309·7.5/{} ({})",
+            dist,
+            n.vx
+        );
+        assert!(
+            (n.vy - 405.0 * scale).abs() < 1e-4,
+            "405·7.5/{} ({})",
+            dist,
+            n.vy
+        );
+        assert_eq!(n.ai[3], n.vx, "the vx latch (:29476)");
+    }
+
+    /// `Gore.cs:1362-1394` — `Gore.NewGore` returns BEFORE its two body
+    /// draws while the game is paused (or a world is generating), so the
+    /// four-gore loop consumes 5 draws per gore there, not 7.
+    #[test]
+    fn the_gore_body_draws_are_skipped_while_paused() {
+        let w = air();
+        let mut dc = permissive_ctx(&w);
+        dc.game_paused = true;
+        let mut c = ctx(Style39Type::SolarSroller);
+        let p = [cand(5000.0, 2000.0)];
+        let mut n = npc39(1087.0, 984.0, (46.0, 32.0));
+        n.ai[0] = 6.0;
+        n.ai[1] = 5.0;
+        n.ai[2] = 3.0;
+        n.ai[3] = 1.0;
+        let mut rng = UnifiedRandom::new(4242);
+        let mut probe = rng.clone();
+        let mut pool = DustPool::new();
+        let mut mpool = DustPool::new();
+        style39_step(&mut n, &w, &mut c, &p, &mut rng, &mut pool, &dc);
+        let gate = probe.next_max(3);
+        let (cx, cy) = (1087.0 + 23.0, 984.0 + 16.0);
+        if gate < 2 {
+            mpool.new_dust(
+                &mut probe, &dc, &w, Vec2::new(cx - 30.0, cy - 30.0), 60, 60,
+                6, n.vx * 0.5, n.vy * 0.5, 90, Color::default(), 1.5,
+            );
+        }
+        for _ in 0..32 {
+            mpool.new_dust(
+                &mut probe, &dc, &w, Vec2::new(cx - 50.0, cy - 50.0), 100, 100,
+                6, 0.0, 0.0, 100, Color::default(), 2.5,
+            );
+            mpool.new_dust(
+                &mut probe, &dc, &w, Vec2::new(cx - 50.0, cy - 50.0), 100, 100,
+                6, 0.0, 0.0, 100, Color::default(), 1.5,
+            );
+        }
+        for _ in 0..4 {
+            probe.next_max(100); // the gore offset X
+            probe.next_max(100); // the gore offset Y
+            probe.next_range(61, 64); // the gore type
+            // NO body pair: the paused early-out (Gore.cs:1366) skips it.
+            probe.next_range(-10, 11); // the velocity nudge X
+            probe.next_range(-10, 11); // the velocity nudge Y
+        }
+        for _ in 0..5 {
+            mpool.new_dust(
+                &mut probe, &dc, &w, Vec2::new(1087.0, 984.0), 46, 32,
+                31, 0.0, 0.0, 100, Color::default(), 1.5,
+            );
+            probe.next_float();
+        }
+        assert_eq!(rng, probe, "5 draws per gore while paused");
+        assert_eq!(n.ai[3], 2.0, "the FX counter still advances");
     }
 }
 

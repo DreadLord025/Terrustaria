@@ -1,6 +1,6 @@
 //! W4-c10 sweep — `NPC.TransformVisuals(int oldType, int newType)`
-//! (`NPC.cs:80963-81033`), the visuals half of `NPC.Transform`
-//! (`:81136` calls it after the SetDefaults swap + the ai overrides).
+//! (`NPC.cs:81943-82013`), the visuals half of `NPC.Transform`
+//! (`:82116` calls it after the SetDefaults swap + the ai overrides).
 //! The body is censused in the C# draw order (the dust/gore BODIES are
 //! the documented visual skip, the `npc_ai_empress.rs::new_dust_draws`
 //! convention) and returns the one sound cue as an intent (the
@@ -8,77 +8,80 @@
 //!
 //! POOL PRESSURE: [`transform_visuals`] is the pool-less entry — it
 //! assumes the census's empty pool and so rolls ONLY the six
-//! default-block draws (`Dust.cs:170-190`).
-//! [`transform_visuals_with_pressure`] models the real allocator when
-//! handed the live pool state: `Dust.NewDust` scans from the first
-//! inactive slot and rolls ONE pressure-band draw there
-//! (`Dust.cs:103-152`) — `Next(4)`/`Next(3)`/`Next(2)`/`Next(4)`/
+//! default-block draws (`Dust.cs:177-197`).
+//! [`transform_visuals_with_pressure`] models the pressure bands when
+//! handed the live pool slot; [`transform_visuals_with_pool`] additionally
+//! runs the allocator's first gate, the off-screen 10×10-box cull
+//! (`:102-108`), when handed a [`DustSpawn`]. `Dust.NewDust` scans from the
+//! first inactive slot and rolls ONE pressure-band draw there
+//! (`Dust.cs:102-155`) — `Next(4)`/`Next(3)`/`Next(2)`/`Next(4)`/
 //! `Next(5)` above the 0.9/0.8/0.7/0.6/0.5 fractions of
 //! `Main.maxDustToDraw` — and a refusal returns 6000 BEFORE the six
 //! internals. The caller's post-spawn draws still run on a refusal
-//! (`:80981`/`:81003-81005`), so only the six are skipped. This is the
+//! (`:81961`/`:81983-81985`), so only the six are skipped. This is the
 //! band block `tr_core::particles::DustPool::new_dust` already ports
-//! (`particles.rs:532-558`).
+//! (`particles.rs:574-651`).
 //!
 //! KNOWN DEVIATION (the pool-less [`transform_visuals`] entry only;
 //! recorded here because nothing in `docs/ANALYSIS.md` covers it):
 //! above half of `Main.maxDustToDraw` (3000 of the live 6000) the shared
 //! `Main.rand` stream is short one band draw per spawn, and a refusal's
 //! skipped six are not modelled. Wiring the five live `npc.rs` call
-//! sites to [`transform_visuals_with_pressure`] (pass the pool's first
-//! inactive slot + `SpawnCtx::max_dust_to_draw`) closes it; that
-//! argument lives outside this module's lane (`npc.rs:13536`, `:23664`,
-//! `:26883`, `:29236`, `:29354`; witness `:57363`). The off-screen/menu
-//! guards (`Dust.cs:77-101`) are also the caller's zero-draw contract
-//! and are not modelled here.
+//! sites to [`transform_visuals_with_pool`] (pass the pool's first
+//! inactive slot + `SpawnCtx::max_dust_to_draw`, and the `DustSpawn`
+//! cull stamp) closes it; that argument lives outside this module's lane
+//! (`npc.rs:14129`, `:25159`, `:28528`, `:30955`, `:31073`; witness
+//! `:59699`). The menu/paused/netMode guards (`Dust.cs:78-101`) remain the
+//! caller's zero-draw contract; the off-screen cull (`:102-108`) is
+//! modelled as soon as the caller fills the [`DustSpawn`].
 //!
 //! THE WATERFOWL VERDICT (the W4-c10 census): NONE of the eight
 //! waterfowl transform pairs — the dry landing's 363→362 / 365→364 /
-//! 603→602 / 609→608 (`NPC.cs:34760`) and the takeoff's 362→363 /
-//! 364→365 / 602→603 / 608→609 (`:53182`) — matches ANY arm below.
+//! 603→602 / 609→608 (`NPC.cs:35123`) and the takeoff's 362→363 /
+//! 364→365 / 602→603 / 608→609 (`:53795`) — matches ANY arm below.
 //! The takeoff/landing transforms are VISUALLY SILENT: zero draws,
-//! zero cues. The `netOffset` add/subtract pair (`:80965`/`:81032`)
+//! zero cues. The `netOffset` add/subtract pair (`:81945`/`:82012`)
 //! brackets the whole body but is zero on the host/single-player
 //! (the port's `net_offset` doc, `npc.rs`), so it folds to a no-op.
 //!
 //! The five arms (the C#'s exact structure — the first three are an
-//! if/else-if chain, the last two are INDEPENDENT ifs, `:81008`/
-//! `:81020`; no pair matches two arms, so the distinction is
+//! if/else-if chain, the last two are INDEPENDENT ifs, `:81988`/
+//! `:82000`; no pair matches two arms, so the distinction is
 //! unreachable but kept):
-//! * 158↔159 (VampireBat↔Vampire, `:80966-80975`): `SoundID.Item8`
+//! * 158↔159 (VampireBat↔Vampire, `:81946-81955`): `SoundID.Item8`
 //!   at `base.position` + THREE gore-99 spawns at (x, y−10),
 //!   (x, y+h/2−10), (x, y+h−10) — the INTEGER `base.height / 2`
 //!   (`(float)(base.height / 2)`), each `velocity *= 0.3`. Per gore
 //!   `Gore.NewGore` draws its two kicks: `Next(10, 31)` Y then
-//!   `Next(-20, 21)` X (`Gore.cs:1327-1328`; `ChildSafety.Disabled`
-//!   is true, `ChildSafety.cs:33`, so the dangerous-gore re-roll
+//!   `Next(-20, 21)` X (`Gore.cs:1401-1402`; `ChildSafety.Disabled`
+//!   is true, `GameContent/ChildSafety.cs:15`, so the dangerous-gore re-roll
 //!   never fires). SIX draws + the cue. Neither kind is ported.
-//! * 478→479 (MothronEgg→MothronSpawn, `:80976-80990`): THIRTY
+//! * 478→479 (MothronEgg→MothronSpawn, `:81956-81969`): THIRTY
 //!   dust-238 (`NewDust(position, w, h, 238, 0, -2)` — six internal
-//!   draws each, `Dust.cs:170-175`/`:190`; 238 matches no type arm
-//!   `:214-252`) each followed by the `Next(2)` noGravity gate; then
+//!   draws each, `Dust.cs:177-182`/`:197`; 238 matches no type arm
+//!   `:895-2404`) each followed by the `Next(2)` noGravity gate; then
 //!   FOUR gores 684/685/686/684+`Next(3)` — the last's `Next(3)` is
 //!   an ARGUMENT, drawn BEFORE that gore's two kicks. 30×7 + 3×2 +
 //!   (1+2) = 219 draws. Neither kind is ported.
-//! * 406→405 (StardustCellSmall→Big, `:80991-81007`): the count
-//!   `Next(10, 21)` (`:80993`) then the angle `NextFloat` (`:80994`);
+//! * 406→405 (StardustCellSmall→Big, `:81971-81987`): the count
+//!   `Next(10, 21)` (`:81973`) then the angle `NextFloat` (`:81974`);
 //!   per dust: `NewDust(Center, 0, 0, 229)` (w/h clamp to 5 → six
-//!   internals) THEN the scale `NextFloat` (`:81003`) THEN the
-//!   fadeIn `NextFloat` (`:81005`) — the position/velocity writes
+//!   internals) THEN the scale `NextFloat` (`:81983`) THEN the
+//!   fadeIn `NextFloat` (`:81985`) — the position/velocity writes
 //!   between them draw nothing. 2 + count×8 draws. Both kinds ARE
 //!   ported; WIRED (W4-c10 final): `update_stardust_cell`'s growth
 //!   flip calls the census at the C# position (after the kind swap).
-//! * 428→427 (VortexLarva→VortexHornet, `:81008-81019`): TWENTY
+//! * 428→427 (VortexLarva→VortexHornet, `:81988-81998`): TWENTY
 //!   dust, each `Utils.SelectRandom(Main.rand, 229, 240)` =
-//!   `Next(2)` (`Utils.cs:2459-2462`, drawn as the NewDust type
+//!   `Next(2)` (`Utils.cs:2620-2623`, drawn as the NewDust type
 //!   ARGUMENT, before the six internals) then the scale `NextFloat`
-//!   (`:81015`). 20×8 = 160 draws. Ported as VortexHeadcrab→
+//!   (`:81995`). 20×8 = 160 draws. Ported as VortexHeadcrab→
 //!   VortexAlien; WIRED (W4-c10 final): `update_vortex_headcrab`'s
 //!   metamorphosis flip calls the census.
-//! * 427→426 (VortexHornet→VortexHornetQueen, `:81020-81031`):
+//! * 427→426 (VortexHornet→VortexHornetQueen, `:82000-82011`):
 //!   THIRTY dust, each `SelectRandom(Main.rand, 229, 240, 240)` =
 //!   `Next(3)` then six internals then the scale `NextFloat`
-//!   (`:81027`). 30×8 = 240 draws. Ported as VortexAlien→
+//!   (`:82007`). 30×8 = 240 draws. Ported as VortexAlien→
 //!   VortexHunter; WIRED (W4-c10 final): `update_vortex_alien`'s
 //!   metamorphosis flip calls the census.
 //!
@@ -87,11 +90,11 @@
 //! flips (`npc.rs`); the two UNPORTED pairs stay module-ready —
 //! 158↔159 (VampireBat/Vampire) is claimed by W4-d36's band
 //! (research/109-d36: 159 Vampire ports at proto 762+; 158 VampireBat
-//! skipped to g8 per 108-E2; the flip callers `NPC.cs:23353`/`:58850`
+//! skipped to g8 per 108-E2; the flip callers `NPC.cs:23486`/`:59534`
 //! ride `npc_ai_style14::bat_ai`'s cited unported branch + the
 //! aiStyle-3 vampire arm), and 478→479 (MothronEgg/MothronSpawn) is
 //! claimed by W4-d40's 421-490 band (both kinds rostered on their tip,
-//! the aiStyle-89 egg timer's `Transform(479)` at `NPC.cs:38380` is
+//! the aiStyle-89 egg timer's `Transform(479)` at `NPC.cs:38797` is
 //! their wiring step). When those lanes land their flips they call
 //! `transform_visuals(old, new, w, h, rng)` with the NEW type's
 //! SetDefaults box — the vampire arm's cue returns `Item8` for the
@@ -107,7 +110,7 @@ use tr_core::UnifiedRandom;
 
 /// The cue `TransformVisuals` plays: `SoundID.Item8` =
 /// `LegacySoundStyle(2, 8)` at `base.position` (the 158↔159 arm,
-/// `:80968`). The caller queues it on `wants_sound`
+/// `:81948`). The caller queues it on `wants_sound`
 /// (`NpcSoundCue::Item8`, the caster-puff precedent).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum TransformCue {
@@ -115,41 +118,84 @@ pub enum TransformCue {
 }
 
 /// The live `DustPool` state that `Dust.NewDust`'s pressure bands key on
-/// (`Dust.cs:103-152`). `first_free_slot` is the first inactive index
+/// (`Dust.cs:121-155`). `first_free_slot` is the first inactive index
 /// the allocator's scan reaches (the C# `i`); `max_dust_to_draw` is
 /// `Main.maxDustToDraw`. The pool must not spawn between a transform's
 /// dust calls while the band cursor is threaded through — the C# loop is
 /// synchronous, so the admitted slots stay consecutive.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+///
+/// This is the BAND-only stamp (the shape the lacewing seam shares). The
+/// allocator's first gate — the off-screen cull (`Dust.cs:102-108`) — rides
+/// separately as [`DustSpawn`], so callers that know the live screen pass it
+/// to [`transform_visuals_with_pool`].
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub struct DustPressure {
-    /// `Dust.cs:103-108`/`:114` — the scanned slot `i`.
+    /// `Dust.cs:110-116` — the scanned slot `i`.
     pub first_free_slot: usize,
-    /// `Main.maxDustToDraw` (`Dust.cs:114` passim).
+    /// `Main.maxDustToDraw` (`Dust.cs:121` passim).
     pub max_dust_to_draw: i32,
 }
 
-/// `Dust.NewDust`'s six default-block draws (`Dust.cs:170-175`,
-/// `:190`) — the `npc_ai_empress.rs::new_dust_draws` shape, kept
-/// local so that file stays byte-identical this round. Callers that
-/// know the pool's occupancy go through [`census_new_dust`], which rolls
-/// the pressure band first (`Dust.cs:114-152`).
-fn new_dust_draws(rng: &mut UnifiedRandom, width: i32, height: i32) {
-    let w = width.max(5); // `Dust.cs:155-162`
-    let h = height.max(5);
-    let _ = rng.next_max(w - 4); // :170 position.X
-    let _ = rng.next_max(h - 4); // :171 position.Y
-    let _ = rng.next_range(-20, 21); // :172 velocity.X
-    let _ = rng.next_range(-20, 21); // :173 velocity.Y
-    let _ = rng.next_max(3); // :175 frame.Y
-    let _ = rng.next_range(-20, 21); // :190 scale
+/// The `Dust.NewDust` off-screen gate inputs (`Dust.cs:102-108`): the live
+/// `Main.screenPosition` / `Main.screenWidth` / `Main.screenHeight`, the
+/// pool's `Dust.dCount` and the calling NPC's `position`. Each dust call
+/// adds its own box origin on top of `position` — `Center` for the
+/// stardust arm (`NPC.cs:81978`), plain `position` for the mothron/vortex
+/// arms (`:81960`/`:81993`/`:82005`).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct DustSpawn {
+    /// The calling NPC's `position` (`Dust.cs:104` box origin, arm-relative).
+    pub position_x: f32,
+    pub position_y: f32,
+    /// `Main.screenPosition.X/Y` — the UNSCALED world-px top-left.
+    pub screen_x: i32,
+    pub screen_y: i32,
+    /// `Main.screenWidth/Height` — the unscaled screen box.
+    pub screen_width: i32,
+    pub screen_height: i32,
+    /// `Dust.dCount` — the live pool-pressure fraction (`:102`).
+    pub d_count: f32,
 }
 
-/// The five `Dust.NewDust` pool-pressure bands (`Dust.cs:114-148`): one
+impl DustSpawn {
+    /// `Dust.cs:102-108` — `Rectangle.Intersects` of the spawn's 10×10 box
+    /// (`value`, `:104`) against the screen rect inflated by
+    /// `num = (int)(400f * (1f - dCount))` (`:102-103`). XNA's
+    /// `Intersects` is STRICT on all four edges.
+    fn admits(&self, box_x: f32, box_y: f32) -> bool {
+        let num = (400.0f32 * (1.0 - self.d_count)) as i32; // `:102` `(int)`
+        let left = self.screen_x - num;
+        let top = self.screen_y - num;
+        let right = left + self.screen_width + num * 2;
+        let bottom = top + self.screen_height + num * 2;
+        let bx = box_x as i32; // `:104` `(int)Position.X`
+        let by = box_y as i32; // `:104` `(int)Position.Y`
+        bx < right && left < bx + 10 && by < bottom && top < by + 10 // `:105`
+    }
+}
+
+/// `Dust.NewDust`'s six default-block draws (`Dust.cs:177-182`,
+/// `:197`) — the `npc_ai_empress.rs::new_dust_draws` shape, kept
+/// local so that file stays byte-identical this round. Callers that
+/// know the pool's occupancy go through [`census_new_dust`], which rolls
+/// the pressure band first (`Dust.cs:121-155`).
+fn new_dust_draws(rng: &mut UnifiedRandom, width: i32, height: i32) {
+    let w = width.max(5); // `Dust.cs:162-169`
+    let h = height.max(5);
+    let _ = rng.next_max(w - 4); // :177 position.X
+    let _ = rng.next_max(h - 4); // :178 position.Y
+    let _ = rng.next_range(-20, 21); // :179 velocity.X
+    let _ = rng.next_range(-20, 21); // :180 velocity.Y
+    let _ = rng.next_max(3); // :182 frame.Y
+    let _ = rng.next_range(-20, 21); // :197 scale
+}
+
+/// The five `Dust.NewDust` pool-pressure bands (`Dust.cs:121-155`): one
 /// `Next(…)` roll on the caller's stream for the scanned first-free slot,
 /// `false` for the C# `return 6000` refusal (the six internals are then
 /// skipped). An exhausted scan (`i >= DUST_SENTINEL`) refuses with zero
-/// draws (`Dust.cs:103-108`, `:253-255`); the `else` arm's `dCount = 0`
-/// (`:149-152`) belongs to the caller's pool, so it is not modelled here.
+/// draws (`Dust.cs:109-116`); the `else` arm's `dCount = 0`
+/// (`:156-159`) belongs to the caller's pool, so it is not modelled here.
 fn new_dust_admitted(rng: &mut UnifiedRandom, slot: usize, max_dust_to_draw: i32) -> bool {
     if slot >= DUST_SENTINEL {
         return false;
@@ -157,34 +203,43 @@ fn new_dust_admitted(rng: &mut UnifiedRandom, slot: usize, max_dust_to_draw: i32
     let i = slot as f64;
     let max = max_dust_to_draw as f64;
     if i > max * 0.9 {
-        rng.next_max(4) == 0 // `:114-120`
+        rng.next_max(4) == 0 // `:121-127`
     } else if i > max * 0.8 {
-        rng.next_max(3) == 0 // `:121-127`
+        rng.next_max(3) == 0 // `:128-134`
     } else if i > max * 0.7 {
-        rng.next_max(2) != 0 // `:128-134`
+        rng.next_max(2) != 0 // `:135-141`
     } else if i > max * 0.6 {
-        rng.next_max(4) != 0 // `:135-141`
+        rng.next_max(4) != 0 // `:142-148`
     } else if i > max * 0.5 {
-        rng.next_max(5) != 0 // `:142-148`
+        rng.next_max(5) != 0 // `:149-155`
     } else {
         true
     }
 }
 
-/// One `Dust.NewDust` census: the pressure band for `slot`
-/// (`Dust.cs:114-148`), then — only when admitted — the six
-/// default-block draws. `slot` advances past the newly occupied index on
-/// an admit and stays put on a refusal (the next call rescans to the same
-/// index, `Dust.cs:103-108`). `pressure = None` is the pool-less census
-/// (the documented assumed-empty pool); it always rolls the six.
-/// Returns whether the spawn was admitted.
+/// One `Dust.NewDust` census: the off-screen cull for the spawn's 10×10
+/// box (`Dust.cs:102-108`, when `spawn` is known), the pressure band for
+/// `slot` (`:121-155`), then — only when admitted — the six
+/// default-block draws. `origin` is the C# `Position` argument of this
+/// call. `slot` advances past the newly occupied index on an admit and
+/// stays put on a refusal (the next call rescans to the same index,
+/// `:110-116`). `pressure = None` is the pool-less census (the documented
+/// assumed-empty pool); it always rolls the six. Returns whether the
+/// spawn was admitted.
 fn census_new_dust(
     rng: &mut UnifiedRandom,
     width: i32,
     height: i32,
+    origin: (f32, f32),
     slot: &mut usize,
     pressure: Option<DustPressure>,
+    spawn: Option<DustSpawn>,
 ) -> bool {
+    if let Some(spawn) = spawn {
+        if !spawn.admits(origin.0, origin.1) {
+            return false; // `:105-108` — 6000 with ZERO draws (before the scan)
+        }
+    }
     let Some(p) = pressure else {
         new_dust_draws(rng, width, height);
         return true;
@@ -197,16 +252,16 @@ fn census_new_dust(
     true
 }
 
-/// `Gore.NewGore`'s two velocity kicks (`Gore.cs:1327-1328`): the Y
+/// `Gore.NewGore`'s two velocity kicks (`Gore.cs:1401-1402`): the Y
 /// lift `Next(10, 31)` FIRST, then the X kick `Next(-20, 21)`. The
 /// body (frame/sticky/scale) draws nothing else —
-/// `ChildSafety.Disabled` is true (`ChildSafety.cs:33`).
+/// `ChildSafety.Disabled` is true (`GameContent/ChildSafety.cs:15`).
 fn new_gore_kicks(rng: &mut UnifiedRandom) {
     let _ = rng.next_range(10, 31);
     let _ = rng.next_range(-20, 21);
 }
 
-/// `NPC.TransformVisuals` (`NPC.cs:80963-81033`) — the draw census +
+/// `NPC.TransformVisuals` (`NPC.cs:81943-82013`) — the draw census +
 /// the cue intent. `old_type`/`new_type` are the VANILLA ids (the
 /// C#'s `this.type`; the port's `cs_id`), `width`/`height` the NEW
 /// type's `SetDefaults` box (the body runs after the swap). Returns
@@ -215,8 +270,9 @@ fn new_gore_kicks(rng: &mut UnifiedRandom) {
 ///
 /// This is the pool-less entry: the `Dust.NewDust` pressure bands are
 /// assumed clear (the documented deviation in the module header). Use
-/// [`transform_visuals_with_pressure`] with the live pool state for the
-/// faithful draw count under pool pressure.
+/// [`transform_visuals_with_pressure`] for the live band, and
+/// [`transform_visuals_with_pool`] when the off-screen cull inputs
+/// ([`DustSpawn`]) are known too.
 pub fn transform_visuals(
     old_type: i32,
     new_type: i32,
@@ -224,13 +280,15 @@ pub fn transform_visuals(
     height: i32,
     rng: &mut UnifiedRandom,
 ) -> Option<TransformCue> {
-    transform_visuals_with_pressure(old_type, new_type, width, height, rng, None)
+    transform_visuals_with_pool(old_type, new_type, width, height, rng, None, None)
 }
 
 /// `NPC.TransformVisuals` with the live `Dust.NewDust` pool state:
-/// `pressure = Some(..)` rolls the real pressure band before each dust
-/// spawn (`Dust.cs:114-148`) and skips its six internals on a refusal,
+/// `pressure = Some(..)` runs the real pressure band (`Dust.cs:121-155`)
+/// before each dust spawn, skipping its six internals on a refusal,
 /// exactly like the C# allocator. `None` reproduces the pool-less census.
+/// The allocator's OTHER gate — the off-screen cull (`:102-108`) — needs
+/// [`DustSpawn`] and therefore [`transform_visuals_with_pool`].
 pub fn transform_visuals_with_pressure(
     old_type: i32,
     new_type: i32,
@@ -239,54 +297,107 @@ pub fn transform_visuals_with_pressure(
     rng: &mut UnifiedRandom,
     pressure: Option<DustPressure>,
 ) -> Option<TransformCue> {
+    transform_visuals_with_pool(old_type, new_type, width, height, rng, pressure, None)
+}
+
+/// `NPC.TransformVisuals` with BOTH `Dust.NewDust` admission gates: the
+/// live pool state (`pressure`, `:121-155`) and the live screen cull
+/// (`spawn`, `:102-108`). A spawn whose 10×10 box misses the
+/// `400 * (1 - dCount)`-inflated screen rect is refused with ZERO draws,
+/// before the scan and the band, exactly like the C# `return 6000`.
+pub fn transform_visuals_with_pool(
+    old_type: i32,
+    new_type: i32,
+    width: i32,
+    height: i32,
+    rng: &mut UnifiedRandom,
+    pressure: Option<DustPressure>,
+    spawn: Option<DustSpawn>,
+) -> Option<TransformCue> {
     let mut slot = pressure.map_or(0, |p| p.first_free_slot);
-    // `:80966-80975` — the vampire flip: Item8 + three gore-99.
+    // The C# `Dust.NewDust` box origin (`Dust.cs:104`): the NPC `position`
+    // for every arm except the stardust ring, which passes `Center`
+    // (`NPC.cs:81978`) — that arm offsets by `width/2`, `height/2`.
+    let position_origin = spawn.map_or((0.0, 0.0), |s| (s.position_x, s.position_y));
+    // `:81946-81955` — the vampire flip: Item8 + three gore-99.
     if (old_type == 158 && new_type == 159) || (old_type == 159 && new_type == 158) {
         for _ in 0..3 {
             new_gore_kicks(rng);
         }
         return Some(TransformCue::Item8);
     } else if old_type == 478 && new_type == 479 {
-        // `:80978-80985` — thirty dust-238 + the Next(2) gate each.
+        // `:81958-81965` — thirty dust-238 + the Next(2) gate each.
         for _ in 0..30 {
-            let _ = census_new_dust(rng, width, height, &mut slot, pressure);
-            let _ = rng.next_max(2); // :80981 noGravity gate
+            let _ = census_new_dust(
+                rng,
+                width,
+                height,
+                position_origin,
+                &mut slot,
+                pressure,
+                spawn,
+            );
+            let _ = rng.next_max(2); // :81961 noGravity gate
         }
-        // `:80986-80989` — gores 684/685/686 then 684 + Next(3):
+        // `:81966-81969` — gores 684/685/686 then 684 + Next(3):
         // the type roll is the ARGUMENT, drawn before the kicks.
         for _ in 0..3 {
             new_gore_kicks(rng);
         }
-        let _ = rng.next_max(3); // :80989 the 684+Next(3) pick
+        let _ = rng.next_max(3); // :81969 the 684+Next(3) pick
         new_gore_kicks(rng);
         return None;
     } else if old_type == 406 && new_type == 405 {
-        // `:80993-80994` — the count then the angle.
+        // `:81973-81974` — the count then the angle.
         let count = rng.next_range(10, 21);
         let _ = rng.next_float();
+        // `NPC.Center` = `position + (width/2, height/2)` — the NewDust
+        // `Position` argument of this arm (`:81978`).
+        let center_origin = spawn.map_or((0.0, 0.0), |s| {
+            (
+                s.position_x + width as f32 * 0.5,
+                s.position_y + height as f32 * 0.5,
+            )
+        });
         for _ in 0..count {
-            // `:80998` — NewDust(Center, 0, 0, 229): w/h clamp to 5.
-            let _ = census_new_dust(rng, 0, 0, &mut slot, pressure);
-            let _ = rng.next_float(); // :81003 scale
-            let _ = rng.next_float(); // :81005 fadeIn
+            // `:81978` — NewDust(Center, 0, 0, 229): w/h clamp to 5.
+            let _ = census_new_dust(rng, 0, 0, center_origin, &mut slot, pressure, spawn);
+            let _ = rng.next_float(); // :81983 scale
+            let _ = rng.next_float(); // :81985 fadeIn
         }
         return None;
     }
-    // `:81008-81019` — the larva→hornet dust ring (an INDEPENDENT if
+    // `:81988-81998` — the larva→hornet dust ring (an INDEPENDENT if
     // in the C#, kept as its own test).
     if old_type == 428 && new_type == 427 {
         for _ in 0..20 {
-            let _ = rng.next_max(2); // :81012 SelectRandom(229, 240)
-            let _ = census_new_dust(rng, width, height, &mut slot, pressure);
-            let _ = rng.next_float(); // :81015 scale
+            let _ = rng.next_max(2); // :81992 SelectRandom(229, 240)
+            let _ = census_new_dust(
+                rng,
+                width,
+                height,
+                position_origin,
+                &mut slot,
+                pressure,
+                spawn,
+            );
+            let _ = rng.next_float(); // :81995 scale
         }
     }
-    // `:81020-81031` — the hornet→queen dust ring.
+    // `:82000-82011` — the hornet→queen dust ring.
     if old_type == 427 && new_type == 426 {
         for _ in 0..30 {
-            let _ = rng.next_max(3); // :81024 SelectRandom(229, 240, 240)
-            let _ = census_new_dust(rng, width, height, &mut slot, pressure);
-            let _ = rng.next_float(); // :81027 scale
+            let _ = rng.next_max(3); // :82004 SelectRandom(229, 240, 240)
+            let _ = census_new_dust(
+                rng,
+                width,
+                height,
+                position_origin,
+                &mut slot,
+                pressure,
+                spawn,
+            );
+            let _ = rng.next_float(); // :82007 scale
         }
     }
     None
@@ -300,7 +411,7 @@ mod tests {
     use super::*;
 
     /// THE WATERFOWL SILENCE — all eight takeoff/landing pairs
-    /// (`NPC.cs:34760` / `:53182`) match no arm: zero draws, no cue.
+    /// (`NPC.cs:35123` / `:53795`) match no arm: zero draws, no cue.
     #[test]
     fn the_waterfowl_transforms_are_visually_silent() {
         for (old, new) in [
@@ -315,7 +426,7 @@ mod tests {
         }
     }
 
-    /// `:80966-80975` — the vampire flip: Item8 + 3×2 gore kicks,
+    /// `:81946-81955` — the vampire flip: Item8 + 3×2 gore kicks,
     /// both directions.
     #[test]
     fn the_vampire_flip_plays_item8_and_six_kick_draws() {
@@ -332,7 +443,7 @@ mod tests {
         }
     }
 
-    /// `:80976-80990` — the mothron hatch: 30×(6 dust + Next(2)) +
+    /// `:81956-81969` — the mothron hatch: 30×(6 dust + Next(2)) +
     /// 3×2 kicks + Next(3) + 2 kicks = 219 draws, no cue.
     #[test]
     fn the_mothron_hatch_censuses_219_draws() {
@@ -359,7 +470,7 @@ mod tests {
         assert_eq!(a, b, "the 219-draw order");
     }
 
-    /// `:80991-81007` — the stardust growth: Next(10,21) count +
+    /// `:81971-81987` — the stardust growth: Next(10,21) count +
     /// NextFloat angle + count×(6 internals + 2 NextFloat), the
     /// count drawn from the SAME stream (the mirror replays it).
     #[test]
@@ -385,7 +496,7 @@ mod tests {
         }
     }
 
-    /// `:81008-81031` — the two vortex rings: 20×(Next(2)+6+float)
+    /// `:81988-82011` — the two vortex rings: 20×(Next(2)+6+float)
     /// and 30×(Next(3)+6+float); the SelectRandom draw precedes the
     /// NewDust internals (the type argument).
     #[test]
@@ -418,5 +529,174 @@ mod tests {
             let _ = b.next_float();
         }
         assert_eq!(a, b, "the queen ring: 240 draws");
+    }
+
+    /// The live pool stamp: an empty 6000-slot pool (slot 0 sits in the
+    /// unpressured band, so no band draw fires).
+    fn empty_pool() -> DustPressure {
+        DustPressure {
+            first_free_slot: 0,
+            max_dust_to_draw: 6000,
+        }
+    }
+
+    /// The `Dust.cs:102-108` cull inputs: a 1920x1080 screen at the origin and
+    /// the calling NPC's `position`.
+    fn spawn_at(npc_x: f32, npc_y: f32, d_count: f32) -> DustSpawn {
+        DustSpawn {
+            position_x: npc_x,
+            position_y: npc_y,
+            screen_x: 0,
+            screen_y: 0,
+            screen_width: 1920,
+            screen_height: 1080,
+            d_count,
+        }
+    }
+
+    /// `Dust.cs:102-108` — an off-screen 10×10 box refuses BEFORE the scan
+    /// and before the six internals: the mothron hatch then rolls only its
+    /// `Next(2)` gates + the four gore rolls, no sixes.
+    #[test]
+    fn the_off_screen_spawn_is_refused_with_zero_dust_draws() {
+        let mut a = UnifiedRandom::new(11);
+        let mut b = UnifiedRandom::new(11);
+        let cue = transform_visuals_with_pool(
+            478,
+            479,
+            30,
+            30,
+            &mut a,
+            Some(empty_pool()),
+            Some(spawn_at(100_000.0, 100_000.0, 0.0)),
+        );
+        assert_eq!(cue, None);
+        for _ in 0..30 {
+            let _ = b.next_max(2); // `:81961` still runs on the 6000 refusal
+        }
+        for _ in 0..3 {
+            let _ = b.next_range(10, 31);
+            let _ = b.next_range(-20, 21);
+        }
+        let _ = b.next_max(3);
+        let _ = b.next_range(10, 31);
+        let _ = b.next_range(-20, 21);
+        assert_eq!(a, b, "the cull skipped exactly the six internals per dust");
+    }
+
+    /// `Dust.cs:102-103` — the `400 * (1 - dCount)` margin is part of the
+    /// screen rect: a spawn 300 px left of the screen is admitted at
+    /// `dCount = 0` (margin 400), one 500 px left is not.
+    #[test]
+    fn the_screen_margin_admits_and_refuses_at_its_edge() {
+        // Admitted: the full six internals per dust roll (the 219 census).
+        let mut a = UnifiedRandom::new(9);
+        let mut b = UnifiedRandom::new(9);
+        assert_eq!(
+            transform_visuals_with_pool(
+                478,
+                479,
+                30,
+                30,
+                &mut a,
+                Some(empty_pool()),
+                Some(spawn_at(-300.0, 16.0, 0.0))
+            ),
+            None
+        );
+        for _ in 0..30 {
+            let _ = b.next_max(26);
+            let _ = b.next_max(26);
+            let _ = b.next_range(-20, 21);
+            let _ = b.next_range(-20, 21);
+            let _ = b.next_max(3);
+            let _ = b.next_range(-20, 21);
+            let _ = b.next_max(2);
+        }
+        for _ in 0..3 {
+            let _ = b.next_range(10, 31);
+            let _ = b.next_range(-20, 21);
+        }
+        let _ = b.next_max(3);
+        let _ = b.next_range(10, 31);
+        let _ = b.next_range(-20, 21);
+        assert_eq!(a, b, "inside the 400 px margin the six roll");
+        // Refused: 500 px out (> the margin) -> the six are skipped.
+        let mut a = UnifiedRandom::new(9);
+        let mut b = UnifiedRandom::new(9);
+        assert_eq!(
+            transform_visuals_with_pool(
+                478,
+                479,
+                30,
+                30,
+                &mut a,
+                Some(empty_pool()),
+                Some(spawn_at(-500.0, 16.0, 0.0))
+            ),
+            None
+        );
+        for _ in 0..30 {
+            let _ = b.next_max(2);
+        }
+        for _ in 0..3 {
+            let _ = b.next_range(10, 31);
+            let _ = b.next_range(-20, 21);
+        }
+        let _ = b.next_max(3);
+        let _ = b.next_range(10, 31);
+        let _ = b.next_range(-20, 21);
+        assert_eq!(a, b, "outside the margin the six are culled");
+    }
+
+    /// `NPC.cs:81978` — the stardust arm's `NewDust` box origin is `Center`
+    /// (`position + (width/2, height/2)`, `Entity.cs:50-57`; 405's box is
+    /// 44×44, `NPC.cs:15062-15064`), not `position`. `Dust.cs:102-104`
+    /// culls the spawn's 10×10 box against the screen rect inflated by
+    /// `num = (int)(400 * (1 - dCount))` (= 400 at `dCount = 0`), so a body
+    /// that starts outside that margin keeps its dust when its centre is
+    /// inside it. An admitted dust rolls its six internals; a culled one
+    /// skips them but the loop still rolls the two post-call `NextFloat`s
+    /// (`:81983`/`:81985`) — `2 + count*8` vs `2 + count*2` draws.
+    #[test]
+    fn the_stardust_cull_origin_is_the_npc_center() {
+        let check = |npc_x: f32, expect_six: bool| {
+            let mut a = UnifiedRandom::new(5);
+            let mut b = UnifiedRandom::new(5);
+            assert_eq!(
+                transform_visuals_with_pool(
+                    406,
+                    405,
+                    44,
+                    44,
+                    &mut a,
+                    Some(empty_pool()),
+                    Some(spawn_at(npc_x, 16.0, 0.0))
+                ),
+                None
+            );
+            let count = b.next_range(10, 21);
+            let _ = b.next_float();
+            for _ in 0..count {
+                if expect_six {
+                    let _ = b.next_max(1); // max(0,5)-4
+                    let _ = b.next_max(1);
+                    let _ = b.next_range(-20, 21);
+                    let _ = b.next_range(-20, 21);
+                    let _ = b.next_max(3);
+                    let _ = b.next_range(-20, 21);
+                }
+                let _ = b.next_float(); // scale
+                let _ = b.next_float(); // fadeIn
+            }
+            assert_eq!(a, b, "npc_x {npc_x}: six internals = {expect_six}");
+        };
+        // Center.x = -420 + 22 = -398: the position box [-420, -410] lies
+        // fully left of the -400 margin, but the centre box [-398, -388]
+        // intersects it — had the arm used `position`, this dust would cull.
+        check(-420.0, true);
+        // Center.x = -450 + 22 = -428: the centre box [-428, -418] is
+        // outside the margin too, so the six internals are skipped.
+        check(-450.0, false);
     }
 }

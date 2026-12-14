@@ -370,17 +370,17 @@ mod tests {
             .map(|(i, _)| i + 1)
             .collect();
         assert_eq!(direct.len(), 80, "the c20/e7 split assumes exactly 80");
-        assert_eq!(direct[0], 21307, "c20's first site");
-        assert_eq!(direct[39], 48641, "c20's last site");
-        assert_eq!(direct[40], 49929, "e7's first site");
-        assert_eq!(direct[79], 92412, "e7's last site");
+        assert_eq!(direct[0], 21399, "c20's first site");
+        assert_eq!(direct[39], 49225, "c20's last site");
+        assert_eq!(direct[40], 50518, "e7's first site");
+        assert_eq!(direct[79], 93691, "e7's last site");
         let casts: Vec<usize> = lines
             .iter()
             .enumerate()
             .filter(|(_, l)| l.contains("PlotTileLine") && l.contains("CastLightOpen"))
             .map(|(i, _)| i + 1)
             .collect();
-        assert_eq!(casts, vec![63543, 65829], "the third-batch remainder");
+        assert_eq!(casts, vec![64349, 66686], "the third-batch remainder");
         // The colour write sits one line above each cast, verbatim.
         for &c in &casts {
             assert_eq!(
@@ -389,7 +389,7 @@ mod tests {
             );
             assert_eq!(
                 lines[c - 1].trim(),
-                "Utils.PlotTileLine(base.Top, base.Bottom, base.width, DelegateMethods.CastLightOpen);"
+                "Utils.PlotTileLine(Top, Bottom, width, DelegateMethods.CastLightOpen);"
             );
         }
         // Negative census: no other light-write form in the file.
@@ -404,13 +404,13 @@ mod tests {
             })
             .map(|(i, _)| i + 1)
             .collect();
-        assert_eq!(other_light, vec![92348], "the GetColor READ, not a write");
+        assert_eq!(other_light, vec![93615], "the GetColor READ, not a write");
         let probes: Vec<usize> = lines
             .iter()
             .enumerate()
             .filter(|(_, l)| l.contains("PlotTileLine") && !l.contains("CastLightOpen"))
             .map(|(i, _)| i + 1)
             .collect();
-        assert_eq!(probes, vec![55401, 55680], "the SearchAvoidedByNPCs probes, no light");
+        assert_eq!(probes, vec![56035, 56318], "the SearchAvoidedByNPCs probes, no light");
     }
 }

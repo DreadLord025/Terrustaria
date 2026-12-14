@@ -10,6 +10,17 @@
 //! The cycling counter's one user is `AWorldListItem.GetIcons`
 //! (`AWorldListItem.cs:181`, d81's row 1): the world card's evil/biome icon
 //! strip cycles its textures.
+//!
+//! Consumption status (a12-s28-1): a shared-state library with **no production
+//! call site yet** — the six types are exercised only by the tests in this
+//! file. The two live screens still inline the same mechanics:
+//! `world_select.rs::world_icon_sheet_name` derives the cycle from wall time
+//! (`(frames / 45) % icons.len()`), and `achievements.rs::draw_categories`
+//! re-draws the 32 px toggle with its own `frame_y`/Silver switch. Adopting
+//! these elements there is a separate cross-file task; `#[allow(dead_code)]`
+//! keeps the parked layer warning-free until the announced workshop/
+//! resource-pack screens (d83) wire it.
+#![allow(dead_code)] // parked: no production consumer yet (a12-s28-1, see the module doc)
 
 /// `UICyclingImage` (`UICyclingImage.cs:8-38`): a `UIImage` that swaps its
 /// texture every `FramesPerCycle` updates. The port keeps the counter + index;

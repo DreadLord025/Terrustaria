@@ -591,7 +591,7 @@ mod tests {
         }
         assert_eq!(cage_count, 92);
         assert_eq!(lane2_count, 50);
-        // g33's half: the 41 big-cage ids + snail 285 (43 total).
+        // g33's half: the 41 big-cage ids + snail 285 (42 total).
         assert_eq!(cage_count - lane2_count, 42);
         // Spot-check the boundary ids: 285 (snail) is g33, 286 (snail2) g34.
         assert!(is_cage_kind(285) && !is_lane2_cage_kind(285));

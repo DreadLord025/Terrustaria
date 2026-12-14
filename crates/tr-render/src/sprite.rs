@@ -113,7 +113,7 @@ pub struct SpriteInstance {
     pub clip: [f32; 4],
     /// The blend batch this instance rides ([`BlendMode`]): the C# ends and
     /// re-begins `Main.spriteBatch` around the additive / reverse-subtract
-    /// batches (`Main.cs:27457-27494`); the port keeps one buffer and splits
+    /// batches (`Main.cs:28143-28182`); the port keeps one buffer and splits
     /// each range into contiguous blend runs in `draw_ranges` (S1-G-3).
     pub blend: u32,
     /// Per-corner vertex colours in `[r, g, b, a]` order — TL, TR, BL, BR
@@ -142,20 +142,20 @@ pub struct SpriteInstance {
 
 /// The sprite pipeline's blend batches (S1-G-3, research/41 D-2). The vanilla
 /// frame runs at least three `SpriteBatch.Begin` blend configurations; one
-/// blend state cannot express them all (`Main.cs:27462-27490`).
+/// blend state cannot express them all (`Main.cs:28150-28178`).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 #[repr(u32)]
 pub enum BlendMode {
-    /// `BlendState.AlphaBlend` (`Main.cs:22193`, `:27494`) — the default
+    /// `BlendState.AlphaBlend` (`Main.cs:22193`, `:28182`) — the default
     /// batch; the premultiplied-source convention documented at the pipeline
     /// (`sprite.rs`'s alpha factors, research/41 D-2).
     #[default]
     AlphaBlend = 0,
-    /// `BlendState.Additive` (`Main.cs:27490`, the Lightsbane magenta glow):
+    /// `BlendState.Additive` (`Main.cs:28178`, the Lightsbane magenta glow):
     /// XNA's stock additive state — `(SourceAlpha, One)` Add on both the
     /// color and the alpha channels.
     Additive = 1,
-    /// `Main._multiplyBlendState` (`Main.cs:27462-27470`): the custom
+    /// `Main._multiplyBlendState` (`Main.cs:28150-28158`): the custom
     /// "multiply" batch — `ReverseSubtract` with `ColorSourceBlend =
     /// SourceAlpha`, `ColorDestinationBlend = One`, and the same three
     /// fields on the alpha channel (`dst − src·srcAlpha`).
@@ -164,7 +164,7 @@ pub enum BlendMode {
 
 impl BlendMode {
     /// The fixed-function blend factors, 1:1 with the C# `BlendState` fields
-    /// (`Main.cs:27462-27470` for Multiply; XNA's stock `BlendState.Additive`
+    /// (`Main.cs:28150-28158` for Multiply; XNA's stock `BlendState.Additive`
     /// for Additive). The fragment output is unchanged across the modes —
     /// exactly like the vanilla, where the same SpriteBatch shader feeds all
     /// three `Begin` configurations and only the device blend state differs.
@@ -183,7 +183,7 @@ impl BlendMode {
                 },
             },
             // XNA `BlendState.Additive`: SourceAlpha/One, Add — color and
-            // alpha alike (`Main.cs:27490`'s Begin).
+            // alpha alike (`Main.cs:28178`'s Begin).
             Self::Additive => wgpu::BlendState {
                 color: wgpu::BlendComponent {
                     src_factor: wgpu::BlendFactor::SrcAlpha,
@@ -196,7 +196,7 @@ impl BlendMode {
                     operation: wgpu::BlendOperation::Add,
                 },
             },
-            // Main.cs:27462-27470 — ColorBlendFunction = ReverseSubtract,
+            // Main.cs:28150-28158 — ColorBlendFunction = ReverseSubtract,
             // ColorDestinationBlend = One, ColorSourceBlend = SourceAlpha;
             // AlphaBlendFunction/AlphaDestinationBlend/AlphaSourceBlend the
             // same. ReverseSubtract computes `dst·dstFactor − src·srcFactor`.
@@ -253,7 +253,7 @@ pub struct RenderStats {
 /// under the split post path with 1..4 filter passes on top). S1-G-3 adds
 /// blend-run splits inside a range: each contiguous [`BlendMode`] run is its
 /// own draw, so a range holding the Lightsbane multiply/additive batches
-/// (`Main.cs:27457-27494`) costs up to 3 draws instead of 1 (up to 8 per
+/// (`Main.cs:28143-28182`) costs up to 3 draws instead of 1 (up to 8 per
 /// frame when both batches are live). S1-G-11 reorders instances inside a
 /// blend run by the TileBatch sort key before upload (`batch.rs`), never
 /// across runs: the blend-batch boundaries stay exactly where the C# put
@@ -264,10 +264,13 @@ pub struct SpriteRenderer {
     /// One pipeline per [`BlendMode`], indexed by the mode's discriminant
     /// (S1-G-3): alpha-blend (the default), additive, reverse-subtract
     /// "multiply" — the C#'s three `SpriteBatch.Begin` blend batches
-    /// (`Main.cs:27457-27494`).
+    /// (`Main.cs:28143-28182`).
     pub(crate) pipelines: [wgpu::RenderPipeline; 3],
     pub(crate) bgl: wgpu::BindGroupLayout,
     pub(crate) sampler: wgpu::Sampler,
+    /// The linear-clamp sampler (`CaptureCamera._downscaleSampleState`,
+    /// `CaptureCamera.cs:107`) — the capture downscale's composite only.
+    pub(crate) linear_sampler: wgpu::Sampler,
     bind_world: wgpu::BindGroup,
     bind_ui: wgpu::BindGroup,
     /// The BC2 font-array view the retail `Fonts/*.xnb` pages upload into
@@ -373,11 +376,12 @@ pub struct SpriteRenderer {
 const RING: usize = 3;
 
 /// The atlas sampler: XNA `SamplerState.PointClamp` — nearest min/mag/mip,
-/// clamp on both axes. The C# world draws run under it: `Camera.Sampler` is
-/// `Main.DefaultSamplerState` (`Camera.cs:44`), which is `PointClamp` whenever
-/// the frame renders through the capture targets (`Main.cs:2774-2784`,
-/// `!drawToScreen`); `LegacyPlayerRenderer.DrawPlayerFull` begins the batch
-/// with it (`LegacyPlayerRenderer.cs:264-269`). Nearest filtering is what
+/// clamp on both axes. This is the C# *default* path, the frame rendered
+/// through the capture targets (`!drawToScreen`): `Camera.Sampler` is
+/// `Main.DefaultSamplerState` (`Camera.cs:44`), which returns `PointClamp`
+/// in that branch (`Main.cs:2984-2994`);
+/// `LegacyPlayerRenderer.DrawPlayerFull` begins the batch with
+/// `camera.Sampler` (`LegacyPlayerRenderer.cs:264-269`). Nearest filtering is what
 /// keeps fractional world positions pixel-crisp: the entity layers truncate
 /// their screen positions (`PlayerDrawLayers.cs:1907/1939` `(int)`), and the
 /// raw-position draws (NPCs/projectiles, `Main.cs:30136`) still land on whole
@@ -386,19 +390,44 @@ const RING: usize = 3;
 /// investigated it; the actual culprit was the invented draw interpolation).
 /// Pure fn so the state is test-pinned without a GPU (`tests` below).
 ///
-/// Not ported (audit F3 / B-pass AMBIGUOUS 3): the `drawToScreen` branch,
-/// `Main.DefaultSamplerState`'s `LinearClamp` (`Main.cs:2778-2782`) when
-/// `Lighting.UpdateEveryFrame` (`= !RenderTargetsRequired && !NotRetro`).
+/// Not ported (audit F3 / B-pass AMBIGUOUS 3), the two C# exceptions:
+/// * `drawToScreen`: `Main.DefaultSamplerState` returns `LinearClamp`
+///   (`Main.cs:2988-2992`).
+/// * a mounted player with `fullRotation != 0`: `MountedSamplerState`
+///   returns `AnisotropicClamp` when `!drawToScreen` (`LinearClamp`
+///   otherwise, `LegacyPlayerRenderer.cs:22-32`), selected at
+///   `LegacyPlayerRenderer.cs:265-268`. Unlike the `drawToScreen` case this
+///   fires in the normal `!drawToScreen` path too, so the port samples a
+///   rotating mount's player batch nearest instead of anisotropic — a
+///   deliberate one-atlas-sampler simplification of the port.
 /// The port bakes this one sampler into every atlas bind group at
-/// construction, so selecting the filter per presentation mode needs a
-/// second sampler + bind-group family (a structural change with no GPU test
-/// available here). Every mode other than Retro-without-targets uses
-/// `PointClamp` and is unaffected.
+/// construction, so selecting the filter per presentation mode or per draw
+/// needs a second sampler + bind-group family and a per-range split of the
+/// player instances (a structural change with no GPU test available here).
+/// Every other draw uses `PointClamp` and is unaffected.
 pub(crate) fn atlas_sampler_descriptor() -> wgpu::SamplerDescriptor<'static> {
     wgpu::SamplerDescriptor {
         label: Some("atlas-sampler"),
         mag_filter: wgpu::FilterMode::Nearest,
         min_filter: wgpu::FilterMode::Nearest,
+        mipmap_filter: wgpu::MipmapFilterMode::Nearest,
+        address_mode_u: wgpu::AddressMode::ClampToEdge,
+        address_mode_v: wgpu::AddressMode::ClampToEdge,
+        ..Default::default()
+    }
+}
+
+/// The linear-clamp sampler for the capture downscale: XNA
+/// `SamplerState.AnisotropicClamp` (`CaptureCamera.cs:107`,
+/// `_downscaleSampleState`) — the one non-atlas sprite draw
+/// (`CaptureCamera.cs:198-199`). wgpu has no anisotropy without the
+/// adapter feature, so linear min/mag + clamp is the closest state
+/// (the `post.rs` `AnisotropicClamp` stand-in, `ScreenShaderData.cs:179-181`).
+pub(crate) fn linear_clamp_sampler_descriptor() -> wgpu::SamplerDescriptor<'static> {
+    wgpu::SamplerDescriptor {
+        label: Some("linear-clamp-sampler"),
+        mag_filter: wgpu::FilterMode::Linear,
+        min_filter: wgpu::FilterMode::Linear,
         mipmap_filter: wgpu::MipmapFilterMode::Nearest,
         address_mode_u: wgpu::AddressMode::ClampToEdge,
         address_mode_v: wgpu::AddressMode::ClampToEdge,
@@ -519,6 +548,7 @@ impl SpriteRenderer {
         };
 
         let sampler = device.create_sampler(&atlas_sampler_descriptor());
+        let linear_sampler = device.create_sampler(&linear_clamp_sampler_descriptor());
 
         let globals_world = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("globals-world"),
@@ -658,7 +688,7 @@ impl SpriteRenderer {
 
         // S1-G-3 (research/41 D-2): one pipeline per blend batch. The C#
         // re-begins `Main.spriteBatch` with a different BlendState around the
-        // Lightsbane batches (`Main.cs:27457-27494`); the port keeps one
+        // Lightsbane batches (`Main.cs:28143-28182`); the port keeps one
         // instance buffer and switches pipelines per contiguous blend run.
         // The fragment shader is identical across the three — exactly like
         // the vanilla, where only the device blend state changes.
@@ -790,6 +820,7 @@ impl SpriteRenderer {
             pipelines,
             bgl: layout,
             sampler,
+            linear_sampler,
             bind_world,
             bind_ui,
             font_view,
@@ -997,7 +1028,7 @@ impl SpriteRenderer {
             mip_level_count: 1,
             sample_count: 1,
             dimension: wgpu::TextureDimension::D2,
-            // Same sRGB convention as the atlas texture (`sprite.rs:86`): the map
+            // Same sRGB convention as the atlas texture (`sprite.rs:475`): the map
             // colours are authored sRGB bytes and must round-trip, whereas a plain
             // `Rgba8Unorm` view would brighten them.
             format: wgpu::TextureFormat::Rgba8UnormSrgb,
@@ -1302,9 +1333,11 @@ impl SpriteRenderer {
     }
 
     /// Background-range sprite with an arbitrary rotation origin and an
-    /// explicit blend batch (W4-c39): the event skies' lanterns draw with
-    /// `origin = frame.Size()/2`, `rotation = lantern.Rotation` and an
-    /// additive glow copy (`LanternSky.cs:246-250`), in the sky layer. `pos`
+    /// explicit blend batch (W4-c39). **Currently unused — zero call sites**:
+    /// the event skies' lantern glow is drawn through `push_screen_rot`
+    /// (`render/lantern_sky.rs`, the f40 port) into
+    /// [`Self::push_back_sprite_rot`], so the `LanternSky.cs:246-250`
+    /// origin/blend shape survives here only as a documented API. `pos`
     /// is the UNROTATED top-left (`anchor − origin` for a C#
     /// `Draw(position, …, origin, …)` call); the instance pipeline rotates
     /// about the top-left, so the top-left is shifted by `origin −
@@ -1409,14 +1442,16 @@ impl SpriteRenderer {
     /// Rotated screen-space sprite in an explicit blend batch (S1-G-3): the
     /// C#'s `DrawProj_LightsBane` re-begins the batch with the
     /// reverse-subtract "multiply" state and later `BlendState.Additive`
-    /// (`Main.cs:27457-27494`); the port pushes those quads into the same
+    /// (`Main.cs:28143-28182`); the port pushes those quads into the same
     /// range the other projectile quads ride (`push_ui_sprite_rot`, screen
     /// pixels) tagged with the mode, and `draw_ranges` splits the range into
     /// contiguous blend runs. Follows [`Self::push_sprite_origin_rot`]'s
     /// convention exactly: `pos` is the UNROTATED top-left — for a C#
-    /// `Draw(position, …, origin, scale)` call, `pos = anchor − origin·scale`
-    /// (the `foliage.rs::palm_placement` precedent) — and `origin` is the sprite-local pivot
-    /// already in scaled screen pixels. The top-left is shifted by
+    /// `Draw(position, …, origin, scale)` call, `pos = anchor − origin`
+    /// (`origin` already carries the scale/zoom: the caller pre-multiplies it,
+    /// see `projectile.rs`'s helper; the `foliage.rs::palm_placement`
+    /// precedent) — and `origin` is the sprite-local pivot already in scaled
+    /// screen pixels. The top-left is shifted by
     /// `origin − R(rot)·origin`, so the origin texel lands on `pos + origin`
     /// (the C#'s `position` anchor).
     pub fn push_ui_sprite_blend(
@@ -1766,11 +1801,25 @@ impl SpriteRenderer {
     }
 
     /// Draws text in screen space (top-left origin, 8x8 glyphs scaled by `scale`).
+    /// `\n` commits the line: the pen returns to `x` and steps down one 8-px row
+    /// (the retail path's newline arm, `ui/text.rs:57-67`); `\r` is skipped. This
+    /// mirrors [`Self::text_width`] and `ui::text_wrap::measure_string`'s bitmap
+    /// fallback, so a glyph, a measurement and a draw never disagree on rows.
     pub fn push_text(&mut self, x: f32, y: f32, scale: f32, color: [f32; 4], text: &str) {
         let gw = self.font_glyph_px;
         let du = (self.font_uv1[0] - self.font_uv0[0]) / 96.0;
         let mut cx = x;
+        let mut cy = y;
         for ch in text.chars() {
+            match ch {
+                '\n' => {
+                    cx = x;
+                    cy += gw * scale;
+                    continue;
+                }
+                '\r' => continue,
+                _ => {}
+            }
             let code = ch as u32;
             if code >= 32 && code < 128 {
                 let idx = (code - 32) as f32;
@@ -1781,7 +1830,7 @@ impl SpriteRenderer {
                 let (layer, uv0, uv1) =
                     self.atlas_sample([u0, self.font_uv0[1], u1, self.font_uv1[1]]);
                 self.ui.push(SpriteInstance {
-                    pos: [cx, y],
+                    pos: [cx, cy],
                     size: [gw * scale, 8.0 * scale],
                     uv0,
                     uv1,
@@ -1805,8 +1854,24 @@ impl SpriteRenderer {
         self.white_uv
     }
 
+    /// The bitmap-font width: the **widest** line, mirroring
+    /// `ui::text_wrap::measure_string`'s fallback (8 px per glyph, `\n` starts
+    /// a new line, `\r` skipped). A multi-line string must not sum its lines —
+    /// `"ab\nab"` measures 16, not 40.
     pub fn text_width(&self, text: &str, scale: f32) -> f32 {
-        text.chars().count() as f32 * self.font_glyph_px * scale
+        let mut cur = 0.0f32;
+        let mut max_w = 0.0f32;
+        for ch in text.chars() {
+            match ch {
+                '\n' => {
+                    max_w = max_w.max(cur);
+                    cur = 0.0;
+                }
+                '\r' => {}
+                _ => cur += self.font_glyph_px * scale,
+            }
+        }
+        max_w.max(cur)
     }
 
     fn clear_ranges(&mut self, ranges: &[SpriteRange]) {
@@ -2410,7 +2475,7 @@ fn decode_page_uv(
 
 /// One `pass.draw` per contiguous same-[`BlendMode`] run of a range (S1-G-3):
 /// the C# wraps the additive / reverse-subtract batches in
-/// `End()`/`Begin(blendState)` pairs (`Main.cs:27457-27494`), which flush the
+/// `End()`/`Begin(blendState)` pairs (`Main.cs:28143-28182`), which flush the
 /// batch in push order; the port's ranges keep push order too, so a run
 /// boundary is exactly the C#'s batch boundary. An all-alpha range (every
 /// range but the Lightsbane quads today) stays a single draw — the default
@@ -2434,7 +2499,7 @@ fn draw_blend_runs(
 /// triples — pure so the batch-split contract is unit-testable without a
 /// GPU. An all-alpha range yields exactly one run (the pre-S1-G-3 single
 /// draw); the Lightsbane sequence alpha…multiply×6, additive×2, alpha…
-/// (`Main.cs:27483-27492`) yields one run per C# `Begin` batch.
+/// (`Main.cs:28171-28182`) yields one run per C# `Begin` batch.
 fn blend_runs(range: &[SpriteInstance]) -> Vec<(u32, u32, u32)> {
     let mut runs = Vec::new();
     let mut run_start = 0usize;
@@ -2451,12 +2516,14 @@ fn blend_runs(range: &[SpriteInstance]) -> Vec<(u32, u32, u32)> {
 }
 
 /// S1-G-11: the `TileBatch.End` layered flush applied to one range — each
-/// contiguous same-blend run is stably sorted by the instance's `sort` key
-/// (`crate::batch::sorted_draw_order`), never across a blend-run boundary
-/// (the C# flushes each `Begin` blend batch before re-beginning the next,
-/// `Main.cs:27457-27494`). A run whose keys are already ascending (the
-/// frozen all-zero default) is left untouched — `needs_reorder` keeps the
-/// unlayered path allocation-free and byte-identical.
+/// contiguous same-blend run is stably sorted by the instance's `sort` key,
+/// never across a blend-run boundary (the C# flushes each `Begin` blend batch
+/// before re-beginning the next, `Main.cs:28143-28182`). The flush is inlined
+/// here: `windows(2).any` (the predicate of `crate::batch::needs_reorder`)
+/// skips an already-ascending run, so the frozen all-zero default stays
+/// allocation-free and byte-identical, and `sort_by_key` (the stable sort of
+/// `TileBatch.cs:675`, pinned by `crate::batch::sorted_draw_order`) orders a
+/// layered run.
 fn reorder_layered(range: &mut [SpriteInstance]) {
     let key = |i: &SpriteInstance| (i.sort[1] as u64) << 32 | i.sort[0] as u64;
     for (_, start, end) in blend_runs(range) {
@@ -2526,10 +2593,16 @@ mod tests {
         assert_ne!(fx_origin_top_left(pos, origin, 0.0)[0], pos[0]);
     }
 
-    /// fix/player-motion-blur — the sampler-state pin: the atlas sampler is
-    /// XNA `PointClamp` (`Camera.cs:44` → `Main.DefaultSamplerState`,
-    /// `Main.cs:2774-2784`; the player batch begins with it,
-    /// `LegacyPlayerRenderer.cs:264-269`). Nearest filtering + whole-pixel
+    /// fix/player-motion-blur — the sampler-state pin: on the default path
+    /// (`!drawToScreen`) the atlas sampler is XNA `PointClamp`
+    /// (`Camera.cs:44` → `Main.DefaultSamplerState`, `Main.cs:2984-2994`;
+    /// the player batch begins with it, `LegacyPlayerRenderer.cs:264-269`).
+    /// The two C# exceptions are `LinearClamp` under `drawToScreen`
+    /// (`Main.cs:2988-2992`) and `AnisotropicClamp` for a mounted player
+    /// with `fullRotation != 0` (`LegacyPlayerRenderer.MountedSamplerState`,
+    /// `LegacyPlayerRenderer.cs:22-32,265-268`); the port keeps one atlas
+    /// sampler, so those sample nearest (known deviation, see
+    /// `atlas_sampler_descriptor`). Nearest filtering + whole-pixel
     /// screen positions = pixel-perfect entities; a linear min/mag here would
     /// smear every sprite at fractional positions.
     #[test]
@@ -2855,13 +2928,13 @@ mod tests {
         }
     }
 
-    // ---- S1-G-3: the blend batches (research/41 D-2, Main.cs:27457-27494) ----
+    // ---- S1-G-3: the blend batches (research/41 D-2, Main.cs:28143-28182) ----
 
     /// The three blend states are 1:1 with the C# `BlendState` fields: the
     /// default alpha batch keeps its premultiplied factors (unchanged from
     /// pre-S1-G-3), Additive is XNA's stock `(SourceAlpha, One)` Add, and
     /// Multiply is `Main._multiplyBlendState`'s ReverseSubtract with
-    /// SourceAlpha/One on both channels (`Main.cs:27462-27470`).
+    /// SourceAlpha/One on both channels (`Main.cs:28150-28158`).
     #[test]
     fn blend_states_match_the_csharp_fields() {
         let alpha = BlendMode::AlphaBlend.blend_state();
@@ -2892,7 +2965,7 @@ mod tests {
     /// The batch-split contract: an all-alpha range stays ONE draw (the
     /// pre-S1-G-3 default path is unchanged); the Lightsbane push sequence —
     /// alpha content, six multiply quads, two additive quads, alpha content
-    /// (`Main.cs:27483-27494`) — splits into one run per C# `Begin` batch,
+    /// (`Main.cs:28171-28182`) — splits into one run per C# `Begin` batch,
     /// in push order.
     #[test]
     fn blend_runs_split_only_at_batch_boundaries() {
@@ -2958,7 +3031,7 @@ mod tests {
     /// The layered flush sorts inside each blend run by `(hi, lo)` key,
     /// stably, and never moves an instance across a blend-run boundary —
     /// the C# flushes each `Begin` blend batch before the next
-    /// (`Main.cs:27457-27494`), so a multiply quad can never ride an alpha
+    /// (`Main.cs:28143-28182`), so a multiply quad can never ride an alpha
     /// batch no matter what its layer says.
     #[test]
     fn layered_flush_sorts_inside_blend_runs_only() {
@@ -3015,8 +3088,8 @@ mod tests {
     /// target (the swapchain convention) and a plain UNORM target (the
     /// vanilla's non-sRGB backbuffer, where the blend maths runs on the
     /// stored bytes directly): a known source over a known destination must
-    /// land on `dst + src·srcAlpha` (Additive, `Main.cs:27490`) and
-    /// `dst − src·srcAlpha` clamped at 0 (Multiply, `Main.cs:27462-27470`),
+    /// land on `dst + src·srcAlpha` (Additive, `Main.cs:28178`) and
+    /// `dst − src·srcAlpha` clamped at 0 (Multiply, `Main.cs:28150-28158`),
     /// while the alpha-blend default keeps its `(One, OneMinusSrcAlpha)`
     /// equation. Tolerance 1 LSB for the sRGB encode/decode round-trip.
     #[test]

@@ -109,12 +109,17 @@ pub fn content_height(rows: usize) -> f32 {
 /// The four `PositionItems` groups (`UIDebugLoadoutItem.cs:88-91`):
 /// `(horizontalStart, horizontalEnd, vertical)` per group — hotbar
 /// (0..5), ammo (54..58), armor head/body/legs (0..3), accessories (3..10).
-pub const ICON_GROUPS: [(f32, f32, f32); 4] = [
-    (0.1, 0.3, 0.75),
-    (0.35, 0.45, 0.75),
-    (0.65, 0.75, 0.25),
-    (0.6, 0.9, 0.75),
-];
+/// The single source is `crate::ui::debug_items::LOADOUT_BANDS` (a12-s31-2);
+/// this accessor keeps the call sites' tuple shape.
+pub fn icon_groups() -> [(f32, f32, f32); 4] {
+    let b = crate::ui::debug_items::LOADOUT_BANDS;
+    [
+        (b[0][0], b[0][1], b[0][2]),
+        (b[1][0], b[1][1], b[1][2]),
+        (b[2][0], b[2][1], b[2][2]),
+        (b[3][0], b[3][1], b[3][2]),
+    ]
+}
 
 /// The item arrays a row previews (`UIDebugLoadoutItem` ctor, `:47-87`):
 /// the inventory with `Items_Inventory` then `Items_Ammo` applied, the
@@ -145,10 +150,16 @@ pub fn preview_groups(loadout: &ScenarioTestLoadout) -> [Vec<ItemSlot>; 4] {
 /// **inner** rect: `SetPadding(6)` insets the row by 6 on every side
 /// (`UIDebugLoadoutItem.cs:37`, `UIElement.cs:287,298-303`).
 pub fn icon_center(parent: &[f32; 4], group: usize, i: usize, n: usize) -> (f32, f32) {
-    let (start, end, vertical) = ICON_GROUPS[group];
+    let (start, end, vertical) = icon_groups()[group];
     let gx = parent[0] + start * parent[2];
     let gw = (end - start) * parent[2];
-    let h_align = if n > 1 { i as f32 / (n - 1) as f32 } else { 0.5 };
+    // The shared element body owns the HAlign spread (`position_items`,
+    // `UIDebugLoadoutItem.cs:94-112`; a12-s31-2 single source).
+    let h_align = crate::ui::debug_items::position_items(n, start, end, vertical)
+        .1
+        .get(i)
+        .copied()
+        .unwrap_or(0.5);
     // The icon element's own 32 px width rides the alignment shift
     // (`UIElement.cs:319`).
     let x = gx + gw * h_align - 32.0 * h_align + 16.0;
@@ -172,6 +183,11 @@ pub enum Click {
     /// A loadout row (`UIDebugLoadoutItem.LeftClick`, `:143-148`) — the
     /// index into the entries vector.
     Row(usize),
+    /// The attached `UIScrollbar`'s press (`UIScrollbar.LeftMouseDown`,
+    /// `UIScrollbar.cs:127-143`) — carries the resulting view position: the
+    /// track arm jumps; the handle arm keeps the current view (the drag
+    /// latch itself is the W4-e23 remainder).
+    Scrollbar(f32),
     None,
 }
 
@@ -186,13 +202,34 @@ pub fn click_at(screen: Vec2, mouse: Vec2, scroll: f32, rows: &[usize]) -> Click
     if in_rect(mouse, search) {
         let box_x = search[0] + 25.0;
         let box_w = search[2] - 25.0;
-        let cancel = [box_x + box_w - 22.0, search[1], 20.0, search[3]];
+        // The cancel button is the 24x24 `UI/SearchCancel` sheet
+        // (`UIWrappedSearchBar.cs:142-147`), so the hit rect must match the
+        // drawn cross (the draw uses `sheet.width` = 24).
+        let cancel = [box_x + box_w - 24.0 - 2.0, search[1], 24.0, search[3]];
         if in_rect(mouse, cancel) {
             return Click::SearchCancel;
         }
         return Click::Search;
     }
     let list = list_rect(&panel);
+    // The attached `UIScrollbar` takes the press on its own rect first
+    // (`evt.Target == this`, `UIScrollbar.cs:129`): a handle press keeps the
+    // view, a track press jumps (`:137-141`).
+    let content = content_height(rows.len());
+    if content > list[3] && in_rect(mouse, scrollbar_rect(&panel)) {
+        let bar = scrollbar_rect(&panel);
+        let handle = panel::scrollbar_handle_at(bar, list[3], content, scroll);
+        if in_rect(mouse, handle) {
+            return Click::Scrollbar(scroll);
+        }
+        return Click::Scrollbar(panel::scrollbar_jump_value(
+            bar,
+            list[3],
+            content,
+            handle[3],
+            mouse.y,
+        ));
+    }
     if in_rect(mouse, list) {
         let idx = ((mouse.y - list[1] + scroll) / ROW_PITCH) as usize;
         if let Some(&row) = rows.get(idx) {
@@ -213,6 +250,15 @@ pub fn wheel_target(screen: Vec2, mouse: Vec2, rows: usize) -> bool {
     let list = list_rect(&panel);
     let attaches = content_height(rows) > list[3];
     in_rect(mouse, list) || (attaches && in_rect(mouse, scrollbar_rect(&panel)))
+}
+
+/// `UIScrollbar.SetView`'s clamp (`UIScrollbar.cs:72-78`) after a search
+/// change — the retained `ViewPosition` is clamped, not reset (`UIList.Clear`
+/// never touches the scrollbar, `UIList.cs:97-101`; a13-click-03-3).
+pub fn clamp_view(scroll: f32, rows: usize, screen: Vec2) -> f32 {
+    let panel = panel_rect(&container_rect(screen));
+    let list = list_rect(&panel);
+    scroll.clamp(0.0, (content_height(rows) - list[3]).max(0.0))
 }
 
 // --- Draw --------------------------------------------------------------------
@@ -275,7 +321,18 @@ pub fn draw_screen(
 
     let content = content_height(rows.len());
     if content > list[3] {
-        panel::draw_scrollbar(
+        // The handle is `Color.White * ((_isDragging || _isHoveringOverHandle)
+        // ? 1f : 0.85f)` (`UIScrollbar.cs:117-123`); this list has no drag
+        // latch yet, so only the hover half feeds the alpha.
+        let (hovering, _) = panel::scrollbar_hover_tick(
+            scrollbar_rect(&panel),
+            list[3],
+            content,
+            scroll,
+            mouse,
+            false,
+        );
+        panel::draw_scrollbar_handle_alpha(
             r,
             lookups,
             scrollbar_rect(&panel),
@@ -283,6 +340,7 @@ pub fn draw_screen(
             content,
             scroll,
             false,
+            panel::scrollbar_handle_tint(false, hovering)[0],
         );
     }
 }

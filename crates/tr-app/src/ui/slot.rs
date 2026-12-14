@@ -231,23 +231,30 @@ pub(crate) fn closed_hotbar_metrics(scale: f32) -> (f32, f32, f32) {
     (y, advance, 52.0 * scale)
 }
 
-/// `ItemSlot.cs:2232-2242`: the closed-hotbar (context 13) background — the
-/// selected slot is the yellow `Inventory_Back14` at full white and every other
-/// slot stays on the default `Inventory_Back` at `new Color(200, 200, 200, 200)`.
-/// (`Inventory_Back20`, the white variant for
-/// `slot == player.selectedItemState.Hotbar`, is only reachable while a
-/// `SelectedItemState` override is active (`ItemSlot.cs:2234-2237`); the port has
-/// no override system, so `Hotbar` is always the selected slot and that branch
-/// merges into the `flag` one.)
+/// `ItemSlot.cs:2209-2224`: the closed-hotbar (context 13) background — the
+/// selected slot is the yellow `Inventory_Back14` at full white; the slot at
+/// `Main.LocalPlayer.selectedItemState.Hotbar` (the last hotbar cell < 10 the
+/// player stood on, `Player.cs:472-475`) is the white `Inventory_Back20` at
+/// full white; every other slot stays on the default `Inventory_Back` at
+/// `new Color(200, 200, 200, 200)`. `selected` is applied AFTER the Back20
+/// arm, as in the C#.
 pub(crate) fn closed_hotbar_background(
     lookups: &assets::Lookups,
+    slot_index: usize,
+    hotbar: usize,
     selected: bool,
 ) -> (Option<SheetRect>, [f32; 4]) {
-    if selected {
-        (lookups.ui_back_sel, [1.0; 4])
-    } else {
-        (lookups.ui_back, [200.0 / 255.0; 4])
+    let mut sheet = lookups.ui_back;
+    let mut b = 200.0 / 255.0;
+    if slot_index == hotbar {
+        sheet = lookups.ui_back20;
+        b = 1.0;
     }
+    if selected {
+        sheet = lookups.ui_back_sel;
+        b = 1.0;
+    }
+    (sheet, [b; 4])
 }
 
 /// `ItemSlot.cs:2699-2706`: the stack count's net top-left. The C# draws at
@@ -478,6 +485,28 @@ pub(crate) fn draw_item_icon_pulse(
     item_fade: f32,
     pulse: super::UiPulse,
 ) -> f32 {
+    // No context: only context 13 (the closed hotbar) forces the `item.color`
+    // second-pass `A = 255` override; the slot path passes the live one.
+    draw_item_icon_pulse_ctx(
+        r, lookups, item, center, scale, tint, size_limit, item_fade, pulse, -1,
+    )
+}
+
+/// [`draw_item_icon_pulse`] with the `ItemSlot.Draw` context, needed for the
+/// `item.color` second pass's context-13 `A = 255` override (`ItemSlot.cs:2892-2894`).
+#[allow(clippy::too_many_arguments)]
+fn draw_item_icon_pulse_ctx(
+    r: &mut SpriteRenderer,
+    lookups: &assets::Lookups,
+    item: &ItemSlot,
+    center: (f32, f32),
+    scale: f32,
+    tint: [f32; 4],
+    size_limit: f32,
+    item_fade: f32,
+    pulse: super::UiPulse,
+    context: i32,
+) -> f32 {
     let (uv, iw, ih) = match item_source_rect(lookups, item.kind, pulse.misc_counter) {
         Some(v) => v,
         // No icon sheet: nothing is drawn, and the caller's ring falls back to
@@ -517,13 +546,97 @@ pub(crate) fn draw_item_icon_pulse(
         alpha[3] as f32 / 255.0 * item_fade,
     ];
     r.push_ui_sprite([center.0 - w * 0.5, center.1 - h * 0.5], [w, h], uv, c);
+    // `ItemSlot.cs:2889-2897`: a non-`Color.Transparent` `item.color` draws the
+    // icon a second time, tinted `item.GetColor(newColor).MultiplyRGBA(White) *
+    // itemFade`, with context 13 forcing `newColor.A = 255` (`:2892-2894`).
+    // Only kinds whose `SetDefaults` sets a non-transparent colour reach it
+    // ([`item_color`]; a `[255,255,255,0]` row equals `Color.Transparent`).
+    if let Some(item_color) = item_color(item.kind) {
+        let mut new_color = color_bytes(tint);
+        if context == 13 {
+            new_color[3] = 255;
+        }
+        let g = crate::render::te_furniture::item_get_color(item_color, new_color);
+        let c2 = [
+            g[0] as f32 / 255.0 * item_fade,
+            g[1] as f32 / 255.0 * item_fade,
+            g[2] as f32 / 255.0 * item_fade,
+            g[3] as f32 / 255.0 * item_fade,
+        ];
+        r.push_ui_sprite([center.0 - w * 0.5, center.1 - h * 0.5], [w, h], uv, c2);
+    }
     // `ItemSlot.cs:2891-2929`: the glowMask overlay is drawn INSIDE
     // `DrawItemIcon`, so every caller (slot, cursor, crafting product, loadout
     // ghost) gets it. It rides the icon frame and the same `finalDrawScale`
     // (`s`) plus `itemFade`, `ItemSlot.cs:2926,2929`.
     draw_item_glow(r, lookups, item, center, s, pulse, item_fade);
+    // `ItemSlot.cs:2941-2954`: the TrapSigned wire badge + the `Extra[258]`
+    // unsafe badge, drawn after the glowmask at the icon frame's top-right.
+    draw_item_icon_badges(r, lookups, item, center, iw, ih, s, tint, item_fade);
     // `DrawItemIcon` returns `finalDrawScale` (`:2951`).
     s
+}
+
+/// `DrawItemIcon`'s two badge tails (`UI/ItemSlot.cs:2941-2954`):
+///
+/// * `ItemID.Sets.TrapSigned[item.type]` — the `Wires` sheet's `(4,58,8,8)`
+///   cell at `Center + frame.Size()*0.45*(1,-1)*finalDrawScale`, origin
+///   `(4,4)`, tint `environmentColor * itemFade` (`:2941-2946`);
+/// * `ItemID.Sets.DrawUnsafeIndicator[item.type]` — the `Extra[258]` whole
+///   frame at `Center + (frame.Size()*0.45 + (-4,-4))*(1,-1)*finalDrawScale`,
+///   origin `frame.Size()/2`, same tint (`:2947-2954`).
+///
+/// The third tail (the 5667/6174 context-13 notification icon, `:2955-2961`)
+/// reads `Main.LocalPlayer.ownedProjectileCounts[1098]/[1123]`, which this
+/// icon helper does not receive — it stays the caller's seam (see
+/// `draw_slot_flagged`'s icon call).
+#[allow(clippy::too_many_arguments)]
+fn draw_item_icon_badges(
+    r: &mut SpriteRenderer,
+    lookups: &assets::Lookups,
+    item: &ItemSlot,
+    center: (f32, f32),
+    iw: f32,
+    ih: f32,
+    final_scale: f32,
+    tint: [f32; 4],
+    item_fade: f32,
+) {
+    let fade = [
+        tint[0] * item_fade,
+        tint[1] * item_fade,
+        tint[2] * item_fade,
+        tint[3] * item_fade,
+    ];
+    let (fw, fh) = (iw, ih);
+    if crate::id_tables::item_trap_signed(item.kind) {
+        if let Some(wire) = lookups.wire.as_ref() {
+            // `new Rectangle(4, 58, 8, 8)` on `TextureAssets.Wire`.
+            let uv = crate::assets::uv_rect(wire, lookups.atlas_size, 4, 58, 8, 8);
+            let s = 8.0 * final_scale;
+            let px = center.0 + fw * 0.45 * final_scale;
+            let py = center.1 - fh * 0.45 * final_scale;
+            // Origin `(4,4)` in source pixels.
+            r.push_ui_sprite(
+                [px - 4.0 * final_scale, py - 4.0 * final_scale],
+                [s, s],
+                uv,
+                fade,
+            );
+        }
+    }
+    if crate::id_tables::item_draw_unsafe_indicator(item.kind) {
+        if let Some(rect) = lookups.extra_258.as_ref() {
+            if let Some(uv) = lookups.hud_uv(Some(rect)) {
+                let px = center.0 + (fw * 0.45 - 4.0) * final_scale;
+                let py = center.1 - (fh * 0.45 - 4.0) * final_scale;
+                let w = rect.width as f32 * final_scale;
+                let h = rect.height as f32 * final_scale;
+                // `frame2.Size() / 2` origin → centred on the anchor point.
+                r.push_ui_sprite([px - w * 0.5, py - h * 0.5], [w, h], uv, fade);
+            }
+        }
+    }
 }
 
 /// The C# `Color` byte view of the port's normalised tint (`Color.White` →
@@ -535,6 +648,24 @@ fn color_bytes(c: [f32; 4]) -> [u8; 4] {
         (c[2] * 255.0).round() as u8,
         (c[3] * 255.0).round() as u8,
     ]
+}
+
+/// `Item.SetDefaults`'s non-`Color.Transparent` `item.color` rows — the kinds
+/// whose `DrawItemIcon` second pass actually renders (`ItemSlot.cs:2889`): 22
+/// `[160,145,130,110]` (`Item.cs:1600`), 23 Gel `[0,80,255,100]` (`:1614`), 65
+/// `[150,150,150,0]` (`:2028`) and 319 `[123,167,163,255]` (`:4546`). The
+/// `[255,255,255,0]` rows (`:4164/4204/9438/23336/24285/33220`) equal
+/// `Color.Transparent` and are skipped. The player-colour rows 269/270/271
+/// (shirt/pants/hair), 5104-5106 (hair), 5136/5305 (skin) need the live
+/// `Main.player[Main.myPlayer]` colours and are not reachable from here.
+fn item_color(kind: u16) -> Option<[u8; 4]> {
+    Some(match kind {
+        22 => [160, 145, 130, 110],
+        23 => [0, 80, 255, 100],
+        65 => [150, 150, 150, 0],
+        319 => [123, 167, 163, 255],
+        _ => return None,
+    })
 }
 
 /// `ItemSlot.cs:2891-2929` (W4-g35): the item's glowMask overlay, drawn at
@@ -713,9 +844,17 @@ pub(crate) fn trusty_pal_glow_color(global_time: f32) -> [u8; 4] {
     let num = wrapped_lerp(0.0, 1.0, (global_time / 3.0) % 1.0);
     let num2 = ((num - 0.2) / (1.0 - 0.2)).clamp(0.0, 1.0);
     let rgb = tr_core::tile_light::hsl_to_rgb((0.04 + 0.07 * num) % 1.0, 1.0, 0.5);
-    let scale = 0.5 * num2;
-    let s = |x: f32| (x * 255.0 * scale) as i32 as u8;
-    [s(rgb[0]), s(rgb[1]), s(rgb[2]), (127.0 * scale) as i32 as u8]
+    // `hslToRgb(..., 127)` is a Color (bytes); each `Color * float` truncates
+    // per channel to a byte BEFORE the next multiply — `* 0.5f` then `* num2`
+    // (a10-s05-1), so the two steps must not be folded into one scale.
+    let base = [
+        (rgb[0] * 255.0) as i32 as u8,
+        (rgb[1] * 255.0) as i32 as u8,
+        (rgb[2] * 255.0) as i32 as u8,
+        127,
+    ];
+    let half = crate::render::special_tiles::xna_scale_color(base, 0.5);
+    crate::render::special_tiles::xna_scale_color(half, num2)
 }
 
 /// `ItemSlot.cs:2894-2923`'s per-type glow tint (W4-g35). `shoot` is the
@@ -837,7 +976,7 @@ pub(crate) fn draw_slot(
     draw_slot_flagged(
         r, lookups, item, x, y, context, index, selected, scale, tint, false,
         pulse, None, coin_slot, vanilla_slot, mouse_air, mouse_is_dye, false, -1, None, None,
-        false, None, None,
+        false, None, None, usize::MAX,
     );
 }
 
@@ -867,7 +1006,7 @@ pub(crate) fn draw_slot_new_shiny(
     draw_slot_flagged(
         r, lookups, item, x, y, context, index, selected, scale, tint, false,
         pulse, None, coin_slot, vanilla_slot, mouse_air, mouse_is_dye, false, -1, None,
-        Some(mouse_text_color), false, None, None,
+        Some(mouse_text_color), false, None, None, usize::MAX,
     );
 }
 
@@ -889,11 +1028,15 @@ pub(crate) fn draw_slot_shared_ghost(
     vanilla_slot: i32,
     mouse_air: bool,
     mouse_is_dye: bool,
+    // K1-4/a10-s07-6: `GetDimSlotForMouseItem`'s `itemFade`, computed by the
+    // caller exactly as the non-ghost row does (`ItemSlot.cs:2335-2336`); the
+    // ghost's background, icon and badge all ride it.
+    dim_fade: f32,
 ) {
     draw_slot_flagged(
         r, lookups, item, x, y, context, index, selected, scale, tint, false,
-        pulse, None, coin_slot, vanilla_slot, mouse_air, mouse_is_dye, true, -1, None, None,
-        false, None, None,
+        pulse, None, coin_slot, vanilla_slot, mouse_air, mouse_is_dye, true, -1, Some(dim_fade),
+        None, false, None, None, usize::MAX,
     );
 }
 
@@ -926,7 +1069,7 @@ pub(crate) fn draw_slot_dimmed(
         pulse, None, coin_slot, vanilla_slot, mouse_air, mouse_is_dye, false, -1,
         Some(dim_fade),
         None,
-        highlight_mouse, None, None,
+        highlight_mouse, None, None, usize::MAX,
     );
 }
 
@@ -953,11 +1096,14 @@ pub(crate) fn draw_closed_hotbar_slot(
     // G4-9: `Player.potionDelay`/`potionDelayTime`/`manaPotionDelay` for the
     // sickness Cd rings.
     potion: PotionDelays,
+    // `Player.selectedItemState.Hotbar` (`Player.cs:472-475`) — the closed
+    // hotbar's white `Inventory_Back20` cell (`ItemSlot.cs:2210-2216`).
+    hotbar_slot: usize,
 ) {
     draw_slot_flagged(
         r, lookups, item, x, y, context, index, selected, scale, tint, false,
         pulse, None, coin_slot, vanilla_slot, mouse_air, mouse_is_dye, false, hotbar_count, None,
-        None, false, None, Some(potion),
+        None, false, None, Some(potion), hotbar_slot,
     );
 }
 
@@ -978,7 +1124,7 @@ pub(crate) fn hotbar_ammo_count(
     // `:2615-2628` - the DD2 sentry summon counts the 3822 crystals, then
     // the `num22 >= 0` arm adds the `+1` (the initial -1 makes one stack of
     // N read N, and no stack read -1).
-    if DD2_SUMMON_KINDS.contains(&kind) {
+    if def.is_some_and(|d| d.dd2_summon) {
         for slot in inventory58(inv, coins, ammo) {
             if slot.kind == 3822 {
                 num22 += slot.count as i64;
@@ -1072,12 +1218,6 @@ fn inventory58<'a>(
         .chain(ammo.iter())
 }
 
-/// `Item.DD2Summon` (`Item.cs:33804-33831`): the twelve DD2 sentry-summon
-/// weapons. Kept as a kind set because the generated `ItemDef` rows do not
-/// carry the flag.
-const DD2_SUMMON_KINDS: [u16; 12] =
-    [3818, 3819, 3820, 3824, 3825, 3826, 3829, 3830, 3831, 3832, 3833, 3834];
-
 /// The consumable item types the *consuming* flexible wands accept
 /// (`FlexibleTileWand.cs`'s `CreateRubblePlacer*` / `CreateMiteyTitey` /
 /// `CreateSingleTileWand(169, ...)` (SandCastleBucket) / `CreatePortableKiln`
@@ -1167,7 +1307,7 @@ pub(crate) fn draw_slot_favorited(
     draw_slot_flagged(
         r, lookups, item, x, y, context, index, selected, scale, tint, true,
         pulse, None, coin_slot, vanilla_slot, mouse_air, mouse_is_dye, false, -1, None, None,
-        false, slot_pulse, None,
+        false, slot_pulse, None, usize::MAX,
     );
 }
 
@@ -1203,7 +1343,7 @@ pub(crate) fn draw_slot_glow(
     draw_slot_flagged(
         r, lookups, item, x, y, context, index, selected, scale, tint, favorite,
         pulse, glow, coin_slot, vanilla_slot, mouse_air, mouse_is_dye, false, -1, None, None,
-        false, slot_pulse, None,
+        false, slot_pulse, None, usize::MAX,
     );
 }
 
@@ -1236,7 +1376,7 @@ pub(crate) fn draw_slot_grid_glow(
     draw_slot_flagged(
         r, lookups, item, x, y, context, index, selected, scale, tint, false,
         pulse, glow, coin_slot, vanilla_slot, mouse_air, mouse_is_dye, false, -1, None, None,
-        false, slot_pulse, None,
+        false, slot_pulse, None, usize::MAX,
     );
 }
 
@@ -1423,15 +1563,16 @@ fn mul_tint(c: [f32; 4], f: f32) -> [f32; 4] {
 }
 
 /// `spriteBatch.Draw(TextureAssets.Cd, position + value.Size()*inventoryScale/2
-/// - Cd.Size()*scale/2, ..., color, ..., scale)` (`ItemSlot.cs:2719-2731`):
-/// the cooldown ring centred on the slot, its native size times `scale` —
-/// the `finalDrawScale` returned by `DrawItemIcon`/`DrawItemCoin` (`:2951`),
-/// not `inventoryScale`. `center` already carries the `inventoryScale` cell.
+/// - Cd.Size()*inventoryScale/2, ..., color, ..., scale)` (`ItemSlot.cs:2719-2731`):
+/// the cooldown ring centred on the slot cell (`inventoryScale`) but drawn at
+/// the `finalDrawScale` returned by `DrawItemIcon`/`DrawItemCoin` (`:2951`).
+/// `center` already carries the `inventoryScale` cell.
 fn draw_cd_ring(
     r: &mut SpriteRenderer,
     lookups: &assets::Lookups,
     center: (f32, f32),
-    scale: f32,
+    draw_scale: f32,
+    cell_scale: f32,
     color: [f32; 4],
 ) -> bool {
     let Some(cd) = lookups.ui_cd.as_ref() else {
@@ -1440,8 +1581,11 @@ fn draw_cd_ring(
     let Some(uv) = lookups.hud_uv(Some(cd)) else {
         return false;
     };
-    let (w, h) = (cd.width as f32 * scale, cd.height as f32 * scale);
-    r.push_ui_sprite([center.0 - w * 0.5, center.1 - h * 0.5], [w, h], uv, color);
+    // `:2712`: the top-left offset uses `inventoryScale` (the Cd cell), while
+    // the drawn quad size uses `scale` (finalDrawScale) — two different scales.
+    let (w, h) = (cd.width as f32 * draw_scale, cd.height as f32 * draw_scale);
+    let (cw, ch) = (cd.width as f32 * cell_scale, cd.height as f32 * cell_scale);
+    r.push_ui_sprite([center.0 - cw * 0.5, center.1 - ch * 0.5], [w, h], uv, color);
     true
 }
 
@@ -1532,6 +1676,10 @@ fn draw_slot_flagged(
     // G4-9: the closed-hotbar potion/mana Cd ring inputs; `None` for every
     // other context (context 34's white half-ring needs none).
     potion: Option<PotionDelays>,
+    // `Player.selectedItemState.Hotbar` for the context-13
+    // `Inventory_Back20` arm (`ItemSlot.cs:2210-2216`); `usize::MAX`
+    // everywhere else.
+    hotbar_slot: usize,
 ) {
     // `ItemSlot.cs:2109-2112` + `Main.cs:43615`: the derived `lightColor`.
     let light_color = if context == 13 {
@@ -1553,7 +1701,7 @@ fn draw_slot_flagged(
     // background and hardcodes the tint, ignoring `Main.inventoryBack`.
     let favorited_arm = favorited_background_active(context, favorite, item);
     let (back, tint) = if context == 13 {
-        closed_hotbar_background(lookups, selected)
+        closed_hotbar_background(lookups, index as usize, hotbar_slot, selected)
     } else if favorited_arm {
         // `ItemSlot.cs:2149-2156`: the favorited arm sits at the head of the
         // C# sheet chain — it beats the hotbar row frame (`context == 0 && slot
@@ -1572,14 +1720,18 @@ fn draw_slot_flagged(
     // !hideNewAndShinyHighlightAt[context] &&
     // !NeverAppearsAsNewInInventory[type]))`. The arm is the C# chain's second
     // `else if`, so a favorited slot never reaches it; the override and the
-    // natural row both require a non-air item. The natural row reads the port's
+    // natural row both require a non-air item. The port only carries a
     // per-grid-slot `new_and_shiny` bit (set by the pickup walk,
-    // `App.new_and_shiny`) — the hide table is {13,21,37,14,22,35}
-    // (`:445-450`) and the coin exclusion is {71,72,73,74} (`ItemID.cs:1317`).
+    // `App.new_and_shiny`), so the natural row is limited to the player grid
+    // (context 0) — a container (3/4/32) or crafting cell at index i would
+    // otherwise misread the player inventory's bit i (crossfile follow-up: a
+    // per-`ItemSlot` flag). The hide table is {13,21,37,14,22,35} (`:445-450`)
+    // and the coin exclusion {71,72,73,74} (`ItemID.cs:1317`).
     let new_shiny = new_shiny
         .filter(|_| item.count > 0 && !favorited_arm)
         .or_else(|| {
-            if (0..crate::item::INV as i32).contains(&index)
+            if context == 0
+                && (0..crate::item::INV as i32).contains(&index)
                 && pulse.highlight_new_items
                 && pulse.new_and_shiny[index as usize]
                 && item.count > 0
@@ -1754,17 +1906,19 @@ fn draw_slot_flagged(
             );
         } else if item.kind == 3817 {
             let medal_center = (center.0, center.1 - draw_state.coin_y_offset * scale);
-            icon_scale = draw_item_icon_pulse(
+            icon_scale = draw_item_icon_pulse_ctx(
                 r, lookups, item, medal_center, scale, light_color, 32.0, item_fade, pulse,
+                context,
             );
         } else {
-            icon_scale = draw_item_icon_pulse(
+            icon_scale = draw_item_icon_pulse_ctx(
                 r, lookups, item, center, scale, light_color, 32.0, item_fade, pulse,
+                context,
             );
         }
-        // The glowMask overlay is now drawn inside `draw_item_icon_pulse`
-        // (`ItemSlot.cs:2891-2929`, as C# does in `DrawItemIcon`); the
-        // `item.color` second pass stays unported (no `ItemDef.color` row).
+        // The glowMask overlay and the `item.color` second pass are now drawn
+        // inside `draw_item_icon_pulse` (`ItemSlot.cs:2889-2929`, as C# does in
+        // `DrawItemIcon`).
         // `ItemSlot.cs:2544-2570`: the Rubblemaker's placement-size marker.
         // `TextureAssets.Extra[257]` is a 3x1 strip whose cell the item type
         // picks (5324 small -> frame 2, 5329 medium -> 1, 5330 large -> 0),
@@ -1783,6 +1937,39 @@ fn draw_slot_flagged(
                 r.push_ui_sprite(
                     [cx - fw * 0.5, cy - fh * 0.5],
                     [fw, fh],
+                    uv,
+                    [
+                        light_color[0] * item_fade,
+                        light_color[1] * item_fade,
+                        light_color[2] * item_fade,
+                        light_color[3] * item_fade,
+                    ],
+                );
+            }
+        }
+        // `ItemSlot.cs:2564-2603`: the `Extra[308]` shared-loadout marker for
+        // 6168/6169/6193/6194 — `Frame(1, 4, 0, row)` (row 0..3 by type) at
+        // `position + (39,40)*inventoryScale`, origin the FULL row centre,
+        // `Height--` on the source rect, scale `inventoryScale`,
+        // `color * itemFade`.
+        let marker_row = match item.kind {
+            6168 => Some(0u32),
+            6169 => Some(1),
+            6193 => Some(2),
+            6194 => Some(3),
+            _ => None,
+        };
+        if let Some(row) = marker_row {
+            if let Some((uv, fw, fh)) = lookups.extra_308_frame(row) {
+                let cx = x + 39.0 * scale;
+                let cy = y + 40.0 * scale;
+                // Origin stays the PRE-decrement row centre, the drawn source
+                // is `Height - 1` tall (`:2570-2571`).
+                let ox = fw * 0.5 * scale;
+                let oy = fh * 0.5 * scale;
+                r.push_ui_sprite(
+                    [cx - ox, cy - oy],
+                    [fw * scale, (fh - 1.0).max(0.0) * scale],
                     uv,
                     [
                         light_color[0] * item_fade,
@@ -1843,10 +2030,13 @@ fn draw_slot_flagged(
         // inverse of `Utils.Remap`).
         if let Some(cd) = lookups.ui_cd {
             let def = &crate::itemdata::ITEMS[item.kind as usize];
-            // `:2729-2731`: the mark's size/offset ride `finalDrawScale`
-            // (the `DrawItemIcon` return), not `inventoryScale`.
+            // `:2729-2731`: the mark's DRAWN size rides `finalDrawScale` (the
+            // `DrawItemIcon` return), but its centred top-left offsets by the
+            // Cd cell at `inventoryScale` (`position + value.Size()*inventoryScale
+            // / 2 - Cd.Size()*inventoryScale / 2`), not `finalDrawScale`.
             let (cw, ch) = (cd.width as f32 * icon_scale, cd.height as f32 * icon_scale);
-            let cd_tl = [center.0 - cw * 0.5, center.1 - ch * 0.5];
+            let (co_w, co_h) = (cd.width as f32 * scale, cd.height as f32 * scale);
+            let cd_tl = [center.0 - co_w * 0.5, center.1 - co_h * 0.5];
             if matches!(context, 10 | 18) && def.expert_only && !pulse.expert_mode {
                 // `:2731`: `Color.White * itemFade`.
                 if let Some(uv) = lookups.hud_uv(Some(&cd)) {
@@ -1911,12 +2101,12 @@ fn draw_slot_flagged(
                     } else {
                         0.0
                     };
-                    draw_cd_ring(r, lookups, center, icon_scale, mul_tint(base, f));
+                    draw_cd_ring(r, lookups, center, icon_scale, scale, mul_tint(base, f));
                 }
                 if d.heal_mana > 0 {
                     // `Utils.Remap(manaPotionDelay, 300, 0, 1, 0)` = x/300.
                     let f = (p.mana as f32 / 300.0).clamp(0.0, 1.0);
-                    draw_cd_ring(r, lookups, center, icon_scale, mul_tint(base, f));
+                    draw_cd_ring(r, lookups, center, icon_scale, scale, mul_tint(base, f));
                 }
             }
         } else if context == 34 {
@@ -1936,7 +2126,7 @@ fn draw_slot_flagged(
                 ga[2] as f32 / 255.0,
                 ga[3] as f32 / 255.0,
             ];
-            draw_cd_ring(r, lookups, center, icon_scale, mul_tint(base, 0.5));
+            draw_cd_ring(r, lookups, center, icon_scale, scale, mul_tint(base, 0.5));
         }
     }
 
@@ -1944,11 +2134,13 @@ fn draw_slot_flagged(
     // slot < 10 only) — always drawn, empty slot or not.
     if context == 0 && (0..10).contains(&index) {
         // `Color baseColor = Main.inventoryBack;` unless selected (`Color.White`,
-        // `A = 200`). `tint` mirrors `Main.inventoryBack`.
+        // `A = 200`). The C# reads `Main.inventoryBack` here, NOT the tint the
+        // grid-glow / new-and-shiny arms already modified (`tint`), so use the
+        // live pulse value (a10-s07-5).
         let color = if selected {
             [1.0, 1.0, 1.0, 200.0 / 255.0]
         } else {
-            tint
+            pulse.inventory_back
         };
         let (dx, dy) = hotbar_digit_offset(x, y, selected, scale);
         let text = hotbar_digit(index);
@@ -1988,11 +2180,15 @@ pub(crate) fn draw_share_badge(
     x: f32,
     y: f32,
     scale: f32,
+    // a10-s07-6: the `num17` fade factor (`Color.White * (0.7f * num17)`); 1.0
+    // for the live-item badge, the slot's `itemFade` for the shared ghost.
+    fade: f32,
 ) {
     let Some(sheet) = lookups.loadout_share_badges.get(badge).and_then(|s| s.as_ref()) else {
         return;
     };
-    let (pos, size, tint) = share_badge_draw(sheet, x, y, scale);
+    let (pos, size, mut tint) = share_badge_draw(sheet, x, y, scale);
+    tint[3] *= fade;
     let (uv, _, _) = super::chrome::sheet_frame(sheet, lookups.atlas_size);
     r.push_ui_sprite(pos, size, uv, tint);
 }
@@ -2012,6 +2208,9 @@ pub(crate) fn draw_shared_item(
     x: f32,
     y: f32,
     scale: f32,
+    // a10-s07-6: the caller's `GetDimSlotForMouseItem` fade (`num17`); the icon
+    // draws at `0.6 * fade` (`:2463`/`:2515`) and the badge at `0.7 * fade`.
+    fade: f32,
     pulse: super::UiPulse,
 ) {
     if shared.count == 0 {
@@ -2022,7 +2221,7 @@ pub(crate) fn draw_shared_item(
     // `itemFade *= 0.6f` (`:2483`) then `DrawItemIcon(..., itemFade)` (`:2515`)
     // — the shared icon carries its glowMask too (drawn inside
     // `draw_item_icon_pulse`, `:2891-2929`).
-    draw_item_icon_pulse(r, lookups, shared, center, scale, [1.0; 4], 32.0, 0.6, pulse);
+    draw_item_icon_pulse(r, lookups, shared, center, scale, [1.0; 4], 32.0, 0.6 * fade, pulse);
     // `ItemSlot.cs:2697-2706`: because the C# substitutes the shared item at
     // `:2479` and then re-enters the normal `flag4` tail, a ghost with
     // `stack > 1` also draws its stack count. The ghost contexts are 8-12, so
@@ -2056,6 +2255,7 @@ pub(crate) fn draw_shared_item(
         x,
         y,
         scale,
+        fade,
     );
 }
 
@@ -2366,16 +2566,21 @@ mod tests {
     }
 
     #[test]
-    fn closed_hotbar_background_is_back14_when_selected_back_at_200_otherwise() {
-        // `ItemSlot.cs:2232-2242`: `b = 200`; selected swaps to `Inventory_Back14`
-        // and `b = 255`.
+    fn closed_hotbar_background_is_back14_when_selected_back20_on_hotbar_back_at_200_otherwise() {
+        // `ItemSlot.cs:2209-2224`: `b = 200`; the Back20 arm (`slot ==
+        // selectedItemState.Hotbar`) sets `b = 255`, then `flag` (selected)
+        // overrides it with `Inventory_Back14` at `b = 255`.
         let mut lk = assets::Lookups::default();
         lk.ui_back = Some(rect(10));
         lk.ui_back_sel = Some(rect(14));
-        let (sheet, tint) = closed_hotbar_background(&lk, true);
+        lk.ui_back20 = Some(rect(20));
+        let (sheet, tint) = closed_hotbar_background(&lk, 3, 3, true);
         assert_eq!(sheet.map(|s| s.x), Some(14));
         assert_eq!(tint, [1.0; 4]);
-        let (sheet, tint) = closed_hotbar_background(&lk, false);
+        let (sheet, tint) = closed_hotbar_background(&lk, 3, 3, false);
+        assert_eq!(sheet.map(|s| s.x), Some(20));
+        assert_eq!(tint, [1.0; 4]);
+        let (sheet, tint) = closed_hotbar_background(&lk, 4, 3, false);
         assert_eq!(sheet.map(|s| s.x), Some(10));
         assert_eq!(tint, [200.0 / 255.0; 4]);
     }
@@ -2606,13 +2811,17 @@ mod tests {
         // num2 = Remap(0, 0.2, 1, 0, 1) clamps to 0 → the whole colour is 0.
         assert_eq!(trusty_pal_glow_color(0.0), [0, 0, 0, 0]);
         // t = 1.5 → (1.5/3) % 1 = 0.5 → WrappedLerp folds to 1 → num = 1,
-        // num2 = 1 → hslToRgb(0.11, 1, 0.5) * 0.5, A = 127 * 0.5 = 63.
+        // num2 = 1 → `hslToRgb(0.11, 1, 0.5)` is a Color, then `* 0.5f`
+        // per byte (A 127 → 63) and `* num2` (1, unchanged) — two sequential
+        // truncating multiplies, not one folded scale.
         let c = trusty_pal_glow_color(1.5);
         assert_eq!(c[3], 63);
         let rgb = tr_core::tile_light::hsl_to_rgb(0.11, 1.0, 0.5);
-        assert_eq!(c[0], (rgb[0] * 255.0 * 0.5) as u8);
-        assert_eq!(c[1], (rgb[1] * 255.0 * 0.5) as u8);
-        assert_eq!(c[2], (rgb[2] * 255.0 * 0.5) as u8);
+        let byte = |x: f32| (x * 255.0) as i32 as u8;
+        let half = |x: f32| (byte(x) as f32 * 0.5) as i32 as u8;
+        assert_eq!(c[0], half(rgb[0]));
+        assert_eq!(c[1], half(rgb[1]));
+        assert_eq!(c[2], half(rgb[2]));
         // The hue stays in the 0.04..0.11 band (the % 1 never wraps there).
         let mid = trusty_pal_glow_color(0.75); // num = 0.5, num2 = 0.375
         assert!(mid[0] > 0 && mid[3] > 0, "the ramp is live mid-cycle");

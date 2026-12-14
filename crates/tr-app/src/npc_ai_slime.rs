@@ -1,143 +1,167 @@
 //! S1-D-3 (aiStyle-1) — the slime family, `NPC.AI_001_Slimes`
-//! (`NPC.cs:60341-61723`), re-ported 1:1 as a PURE velocity machine
+//! (`NPC.cs:61036-62442`), re-ported 1:1 as a PURE velocity machine
 //! (code-only mode: no compiler/tests were run on this branch; the witness
 //! tests below are written, not executed). The A-1 audit
 //! (`docs/research/54-audit-slime-eye.md` §1, branch `docs/audit-slime-eye`)
-//! found the live `npc.rs::update_slime` (`:6652-6731`) is a **sin-timer hop
-//! stand-in**: an invented `hop_timer` cadence (1.0 + 0.5·|sin(anim·7)|),
+//! found the (since retired) `npc.rs::update_slime` stand-in was a **sin-timer
+//! hop machine**: an invented `hop_timer` cadence (1.0 + 0.5·|sin(anim·7)|),
 //! invented 1.4 / -4.2 hop constants, an invented 60-tile aggro gate, an
 //! invented 0.4/8 gravity pair, an invented `vx = -vx*0.4` wall bounce and
 //! `vx *= 0.6` landing brake. NONE of that exists in the C# arm.
 //!
 //! ## The real machine (audit §1a — ZERO-RNG cadence)
-//! The hop cadence is the `ai[0]` tick counter (`:61511-61703`): init
-//! `ai[0] = -100` + `TargetClosest` when `ai[2] == 0` (`:61512-61517`),
-//! grounded `ai[0]++` (doubled by `flag3`, `:61550-61554`), per-type bonuses
-//! (`:61555-61602`), the three tiers `num51` (`:61612-61624`), hop
+//! The hop cadence is the `ai[0]` tick counter (`:62267-62381`): init
+//! `ai[0] = -100` + `TargetClosest` when `ai[2] == 0` (`:62228-62234`),
+//! grounded `ai[0]++` (doubled by `flag3`, `:62267-62271`), per-type bonuses
+//! (`:62272-62319`), the three tiers `num51` (`:62320-62341`), hop
 //! `vy = -6/-8`, `vx += 2/3·direction`, resets `ai[0] = -120 + num50` /
-//! `-120 + 2·num50` / `-200` (`:61632-61664`). The cadence draws **zero**
+//! `-120 + 2·num50` / `-200` (`:62349-62381`). The cadence draws **zero**
 //! `Main.rand` values — the audit confirmed the census's "jump rolls" worry
 //! is unfounded for the cadence itself. There is NO distance gate: slimes
 //! hop toward `base.direction` from `TargetClosest` regardless of range.
 //!
 //! ## Family census (`SetDefaults` `aiStyle = 1` rows, whole-tree grep)
-//! 27 rows / 28 types: 1 (`:8576`, + the negative net ids -1..-10 via
-//! `SetDefaultsFromNetId` `:7653-7755`), 16 (`:8968`), 59 (`:9520`),
-//! 71 (`:9702`), 81 (`:9842`), 138 (`:10752`), 141 (`:10780`),
-//! 147 (`:10851`), 183 (`:11336`), 184 (`:11350`), 204 (`:11615`),
-//! 225 (`:11902`), 244 (`:12152`), 302 (`:12906`), 304 (`:12918`),
-//! 333/334/335/336 (`:13234-13272`), 377 (`:13815`), 446 (`:14307`),
-//! 535 (`:15833`), 537 (`:15862`), 658+659 (`:17330`, one row),
-//! 667 (`:17438`), 676 (`:17570`), 685 (`:17613`).
-//! The port's 10 live kinds (`npc.rs:3744-3753`): Slime 1, MotherSlime 16,
-//! LavaSlime 59, DungeonSlime 71, CorruptSlime 81, IlluminantSlime 138,
-//! IceSlime 147, Crimslime 183, SpikedIceSlime 184, UmbrellaSlime 225
-//! (bestiary net ids verified == `NPCID.cs`). The machine below carries
-//! EVERY per-type row (the unported kinds' rows are constants — they cost
-//! nothing and keep the port whole-arm); only the per-type SHOOTER/light
-//! blocks of unported kinds are deferred (documented below).
+//! 27 rows / 28 types: 1 (`:8612`, + the negative net ids -1..-10 via
+//! `SetDefaultsFromNetId` `:7688-7790`), 16 (`:9003`), 59 (`:9556`),
+//! 71 (`:9737`), 81 (`:9878`), 138 (`:10788`), 141 (`:10816`),
+//! 147 (`:10887`), 183 (`:11372`), 184 (`:11386`), 204 (`:11651`),
+//! 225 (`:11938`), 244 (`:12188`), 302 (`:12942`), 304 (`:12954`),
+//! 333/334/335/336 (`:13270-13308`), 377 (`:13851`), 446 (`:14343`),
+//! 535 (`:15869`), 537 (`:15897`), 658+659 (`:17370`, one row),
+//! 667 (`:17478`), 676 (`:17610`), 685 (`:17653`).
+//! ## Roster note (the routed set)
+//! The aiStyle-1 dispatch (`1 if !matches!(kind, Grasshopper |
+//! GoldGrasshopper) => update_slime_family`, `npc.rs:8023-8025`) routes
+//! EVERY aiStyle-1 kind in the roster here — not only the original ten
+//! (Slime 1, MotherSlime 16, LavaSlime 59, DungeonSlime 71, CorruptSlime
+//! 81, IlluminantSlime 138, IceSlime 147, Crimslime 183, SpikedIceSlime
+//! 184, UmbrellaSlime 225): SpikedJungleSlime 204, ToxicSludge 141,
+//! RainbowSlime 244, HoppinJack 304, SlimeSpiked 535, SandSlime 537,
+//! QueenSlimeMinionBlue/Pink 658/659, ShimmerSlime 676 and the 685
+//! ribbon/mask rows carry the style too (the grasshoppers 377/446 reach
+//! the same arm through their own wrappers). The machine below carries
+//! EVERY per-type row; the per-type SHOOTER/light bodies that need the
+//! crossfile seams are the documented skips — they are not "constant
+//! rows that cost nothing".
 //!
 //! ## Scope this round (the brief: core + gravity + 2 merges fully)
-//! PORTED: the direction-0 latch (`:61041-61045`), the `ai[0] == -999`
-//! balloon freeze (`:61046-61052`), `flag3` (`:61060-61099` + the 184/535/
+//! PORTED: the direction-0 latch (`:61739-61743`), the `ai[0] == -999`
+//! balloon freeze (`:61744-61750`), `flag3` (`:61762-61802` + the 184/535/
 //! 658/659/204 rows), the 81/147/184 dust GATE draws (dust bodies skipped —
 //! the `DustRng` seam, S1-E-1, the caster precedent), the 667 speed-gated
-//! dust draw, the WHOLE SpikedIceSlime 184 spike-shooter (`:61151-61210`,
-//! shots ride [`SlimeEffects`]), the `ai[2]` countdown (`:61459-61462`),
-//! the wet tail incl. the LavaSlime rows (`:61463-61510`), the init latch,
+//! dust draw, the WHOLE SpikedIceSlime 184 spike-shooter (`:61853-61915`,
+//! shots ride [`SlimeEffects`]), the `ai[2]` countdown (`:62176-62179`),
+//! the wet tail incl. the LavaSlime rows (`:62180-62227`), the init latch,
 //! the grounded machine with the stuck-flip, the conveyor row, the f64
 //! ±0.1 landing deadband and every cadence/tier/hop row
-//! (`:61511-61702`), the air steer with the collideX 1.4-px nudge
-//! (`:61704-61722`). Plus [`slime_gravity`] =
-//! `UpdateNPC_UpdateGravity` (`:90878-90955`) for the slime kinds: the
+//! (`:62235-62422`), the air steer with the collideX 1.4-px nudge
+//! (`:62423-62441`). Plus [`slime_gravity`] =
+//! `UpdateNPC_UpdateGravity` (`:92134-92212`) for the slime kinds: the
 //! 0.3 depth-scaled gravity / 10 cap with the **honey 0.1/4 and shimmer
 //! 0.15/5.5 merges** the live arm lacks (audit §1b), and
-//! [`wet_collision`] = `Collision.WetCollision` (`Collision.cs:1572-1651`)
+//! [`wet_collision`] = `Collision.WetCollision` (`Collision.cs:1575-1655`)
 //! which produces the `wet`/`honeyWet`/`shimmerWet` flags the C# carries
-//! on the Entity (`NPC.cs:93063-93075`).
+//! on the Entity (`NPC.cs:94346-94358`, reset `:93810-93815`).
 //!
-//! DEFERRED (documented, the A1-5 slice + content waves):
-//! * The type-1 paint tint (`:60577-60693`) and the `ai[1] > 0` content
-//!   rows (`:60694-61040`: the ore-slime stat block + hover `flag2`, the
-//!   dart/web/herb/hive/balloon/confetti arms). `flag2` folds to false
-//!   (no stat rows yet) — the direction-0 latch keeps its `!flag2` shape.
+//! PORTED (tier1-crithigh-02): the `ai[1] > 0` content STAT/EFFECT rows
+//! (`NPC.cs:61389-61738`, 1.4.6.2 numbering: the ore-slime stat block +
+//! hover `flag2`, the dirt/wood/stone/cloud/web/torch/spike/granite/marble/
+//! poo/hive/herb/balloon/confetti/slush/snow/fossil/heart/conveyor/hell
+//! arms and their `Main.rand` gates) — the direction-0 latch now carries its
+//! `!flag2` term.
+//! PORTED (drain a04-s043-1): the type-1 paint tint (`NPC.cs:61272-61388`) —
+//! the solid-tile-under-`Bottom+1` scan + the 24 content-slime arms lerp the
+//! live `Npc::color` (the draw's `GetColor` overlay). STILL DEFERRED
+//! (crossfile seams): the `_givenName` rows, the dust/gore/minion BODIES
+//! (`DustRng`/`NewNPC`) and the web/herb world edits.
 //!
-//! PORTED (W4-04, the B2/F3 slice): the 75-lantern glow (`:60343-60355`,
+//! PORTED (tier1-crithigh-02): the four spike shooters 535/658/659/204
+//! (`NPC.cs:61916-62156`) — 605/920/921/176 with their cooldowns, the expert
+//! fans and the classic lobs. The 658 `CountNPCS(658)` gate is folded to 0
+//! (no `Main.npc` list in the arm).
+//!
+//! PORTED (W4-04, the B2/F3 slice): the 75-lantern glow (`:61038-61050`,
 //! type 1 `ai[1] == 75`) — the `Next(12)` gate and the 3 `NextFloat` dust
 //! rolls run in-arm before the item init (source order); the light rides
 //! `Npc::wants_ai_light`, the dust request [`SlimeLanternDust`] rides
 //! [`SlimeEffects::lantern_dust`] and is spawned by
 //! `npc.rs::update_slime_family` (dust 228, the `fx.shots` consumer seam).
-//! The remix init can latch `ai[1] = 75` (`:60565-60568`).
+//! The remix init can latch `ai[1] = 75` (`:61260-61263`).
 //!
-//! PORTED (I6-2): the item-content init (`:60356-60576`) +
-//! `GenerateItemInsideBody` (`:61734-61848`) — see [`init_slime_item`]. The
+//! PORTED (I6-2): the item-content init (`:61051-61271`) +
+//! `GenerateItemInsideBody` (`:62453-62567`) — see [`init_slime_item`]. The
 //! `ai[1] = -1` latch, the per-type attempt chain and the full draw census
 //! below are live; the death loot already reads `ai[1]`
 //! (`SlimeBodyItemDropRule`, `tr-core/loot.rs`).
-//! * The 244 rainbow colour (`:61053-61059`, `AI_001_SetRainbowSlimeColor`
-//!   `:61725-61732`), the 535/658/659/204 shooter blocks
-//!   (`:61212-61439`), the 377/446 friendly latch (`:61440-61450`), the
-//!   59/667 lights (`:61451-61458`, `:61109-61127` — the
+//!
+//! STILL DEFERRED (the A1-5 slice + content waves):
+//! * The 244 rainbow COLOUR write (`color = DiscoRGB(,100)`,
+//!   `AI_001_SetRainbowSlimeColor` `:62444-62451`, called `:61751-61761`) —
+//!   needs an `Npc::color` field the port lacks; its light is the draw-side
+//!   `npc_lights_b::slime_lights` feed (`:61751-61761`) and the per-tick
+//!   `alpha = 175` half IS ported in-arm. The 377/446 friendly latch
+//!   (`:62157-62167`) IS ported (377 in-arm, 446 in its wrapper); the
+//!   59/667 lights (`:62168-62175`, `:61811-61814` — the
 //!   `npc_lights.rs` seam) and every `Dust.NewDust` INTERNAL draw (the
-//!   `DustRng` seam). The 676 light/dust arm (`:61128-61150`) is PORTED
+//!   `DustRng` seam) stay the documented skips. The 676 light/dust arm
+//!   (`:61830-61852`) is PORTED
 //!   (W4-f47 keep-one 144): the gate + the 4-NextFloat body roll in-arm,
 //!   the `NewDustPerfect(306)` spawn rides `wants_shimmer_slime_dust` to
 //!   the sim drain; the torch-23 light is the draw-side
 //!   `npc_lights::shimmer_slime_light` feed.
 //! * The generic `UpdateNPC` tail stays the caller's: gravity application
-//!   `vy += NPC.gravity` + cap (`:90465-90472`), the ±0.005 vx snap
-//!   (`:90473-90476`), `UpdateCollision`/integration (`:90490-90503`).
+//!   `vy += NPC.gravity` + cap (`:91704-91711`), the ±0.005 vx snap
+//!   (`:91712-91715`), `UpdateCollision`/integration (`:91729-91732`).
 //!   The C# reads LAST tick's `base.wet` flags at AI time (the Entity
 //!   flags are written by `UpdateCollision` → `Collision_WaterCollision`,
-//!   `NPC.cs:92526`/`:93063-93075`); the pure module takes them as
+//!   `NPC.cs:94335`/`:94346-94358`); the pure module takes them as
 //!   [`SlimeCtx`] inputs — the wiring step feeds them from the carried
 //!   Entity flags (or [`wet_collision`] at the same site).
 //!
 //! ## RNG by construction — the item-content init census (I6-2, PORTED)
-//! Gate (`:60356`): `SlimeCanContainItems[type]` (the set {1, 59, 147, 184,
-//! 537}, `NPCID.cs:10443`) && `ai[1] == 0` && `netMode != 1` && `value > 0`.
+//! Gate (`:61051`): `SlimeCanContainItems[type]` (the set {1, 59, 147, 184,
+//! 537}, `NPCID.cs:4795`) && `ai[1] == 0` && `netMode != 1` && `value > 0`.
 //! The `ai[1] = -1` latch draws nothing. Attempts `num2`: 1 base; skyblock
 //! `lowTiles` → `maxValue2 = 20`, `maxValue = 15`, +4 (netID -6: +5 more);
-//! else netID -6 (Black Slime) → +4; `Main.slimeRain` → +2 (`:60362-60379`).
+//! else netID -6 (Black Slime) → +4; `Main.slimeRain` → +2 (`:61057-61074`).
 //! Per attempt (breaks once `ai[1] != -1`), in source order:
-//! * **59** (`:60386-60397`): `remixWorld && Next(maxValue) == 0` →
+//! * **59** (`:61081-61092`): `remixWorld && Next(maxValue) == 0` →
 //!   `GenerateItemInsideBody(ai[0] == -999)`; ELSE-IF
 //!   `Skyblock.noHellstone && downedBoss3 && Next(15) == 0` → 174. The
 //!   `&&` short-circuits: a non-remix world draws NOTHING for the first
 //!   roll; the `Next(15)` is drawn only when the first branch failed.
-//! * **147/184 below surface** (`:60398-60425`): `Next(maxValue2) == 0` →
+//! * **147/184 below surface** (`:61093-61120`): `Next(maxValue2) == 0` →
 //!   `Next(2)` → 1103 (slush) / 593 (snow). 1 draw on a failed gate, 2 on
 //!   a hit. Above surface: the chain falls to the type-1 else and
 //!   `continue`s — ZERO draws.
-//! * **537** (`:60426-60432`): `Skyblock.noFossils && Next(5) == 0` → 3347.
-//! * **1, netID ∉ {-5, -4}** (`:60435-60572`; -5 Baby / -4 Pinky
+//! * **537** (`:61121-61127`): `Skyblock.noFossils && Next(5) == 0` → 3347.
+//! * **1, netID ∉ {-5, -4}** (`:61130-61267`; -5 Baby / -4 Pinky
 //!   `continue` — zero draws): `num4` = 500 (noTraps 20 / getGood 100 /
-//!   above surface -1, `:60439-60451`). The else-if chain, each roll drawn
+//!   above surface -1, `:61134-61146`). The else-if chain, each roll drawn
 //!   only when every earlier gate failed:
 //!   1. rock-layer && (noLifeCrystals || lowTiles) && !AnyLifeCrystalSlimes
-//!      → `Next(200)` → 29 (`:60452`).
+//!      → `Next(200)` → 29 (`:61147`).
 //!   2. lowTiles && below surface → `Next(1000)` → `GetRandomVoiceItem`
 //!      (`Item.cs` — **`WorldGen.genRand.Next(14)`**, a DIFFERENT stream;
-//!      `:60456-60459`).
+//!      `:61151-61154`).
 //!   3. GenuineParty && above surface → `Next(2)`; 0 → `Next(3736, 3739)`
-//!      (balloon), else 1345 (`:60460-60470`).
+//!      (balloon), else 1345 (`:61155-61165`).
 //!   4. netID -10 (Jungle) → `Next(20)`; hit → `Next(3)` (`Next(4)` on
-//!      notTheBees) → 1124/1125/314/5395 (`:60471-60481`).
-//!   5. `Next(maxValue)` → `GenerateItemInsideBody` (`:60482-60486`).
-//!   6. `Next(maxValue2)` (`:60487-60556`): surface → lowTiles &&
+//!      notTheBees) → 1124/1125/314/5395 (`:61166-61176`).
+//!   5. `Next(maxValue)` → `GenerateItemInsideBody` (`:61177-61181`).
+//!   6. `Next(maxValue2)` (`:61182-61251`): surface → lowTiles &&
 //!      (moonPhase == 0 || `Next(2)`) → `Next(2)` → (`Next(50)` → 194 /
 //!      `Next(10)` → 195 / 62) or 27; non-lowTiles → 751 (no draw).
 //!      Underground-not-rock → `Next(3)` → 2/3/9. Rock → `Next(10)` →
 //!      3609; else lowTiles && hardMode && `Next(2)` → `Next(6)` (ore);
 //!      else `Next(4)` → 3/150/3086/3081.
-//!   7. `num4 > 0` → `Next(num4)` → 539 (`:60557`).
-//!   8. getGood && below surface → `Next(num4)` → 147 (`:60561`).
-//!   9. `i == 0` && remix && `ai[0] != -999` → `Next(3)` → 75 (`:60565`).
+//!   7. `num4 > 0` → `Next(num4)` → 539 (`:61252`).
+//!   8. getGood && below surface → `Next(num4)` → 147 (`:61256`).
+//!   9. `i == 0` && remix && `ai[0] != -999` → `Next(3)` → 75 (`:61260`).
 //!   10. vampireSeed && !remix → `Next(13)` **drawn BEFORE the depth
-//!       check** → 9 (`:60569` — the audit's draw-before-gate class).
-//!   Then `netUpdate = true` (`:60575`).
-//! `GenerateItemInsideBody` (`:61734-61848`): `Next(4)` ALWAYS; lowTiles →
+//!       check** → 9 (`:61264` — the audit's draw-before-gate class).
+//!   Then `netUpdate = true` (`:61270`).
+//! `GenerateItemInsideBody` (`:62453-62567`): `Next(4)` ALWAYS; lowTiles →
 //! `Next(3) != 0` → `Next(1, 3)` re-roll, then `Next(3) != 0` → unballoon.
 //! Ballooned → `Next(13)` (the balloon table). Else by the first roll:
 //! 0 → `Next(7)` (potions; default arm: `netMode != 0 && Next(2)` → 2997
@@ -148,21 +172,21 @@
 //! (coins; lowTiles && `Next(5) != 0` → copper).
 //!
 //! ## RNG by construction — the PORTED arm's draws (per tick, in order)
-//! (The 75-lantern at `:60347` draws FIRST, before item 1 below, and only
+//! (The 75-lantern at `:61042` draws FIRST, before item 1 below, and only
 //! on a type-1 slime with `ai[1] == 75`: `Next(12)`, then on a hit 3
 //! `NextFloat` = edge angle + radius + velocity.)
-//! 1. **81** (`:61072`): `Next(30)` EVERY tick (the dust body is the
+//! 1. **81** (`:61774`): `Next(30)` EVERY tick (the dust body is the
 //!    DustRng skip; the gate draw is the arm's).
-//! 2. **147** (`:61101`): `Next(10)` EVERY tick (same skip).
-//! 3. **667** (`:61113`): `velocity.Length() > 1 || Next(4) != 0` — the
+//! 2. **147** (`:61803`): `Next(10)` EVERY tick (same skip).
+//! 3. **667** (`:61815`): `velocity.Length() > 1 || Next(4) != 0` — the
 //!    `||` short-circuits: speed > 1 draws NOTHING, else one `Next(4)`.
-//! 4. **184** (`:61153`): `Next(8)` EVERY tick; the shooter
-//!    (`:61179-61208`, `netMode != 1 && localAI[0] == 0` only): expert
+//! 4. **184** (`:61855`): `Next(8)` EVERY tick; the shooter
+//!    (`:61863-61915`, `netMode != 1 && localAI[0] == 0` only): expert
 //!    5-spike fan = 3 draws per spike (`Next(-50,51)` X-jitter,
 //!    `Next(-50,51)` Y-jitter, `Next(-50,51)` speed) = **15 draws**;
-//!    classic lob = **1 draw** (`Next(0, 200)` Y-jitter, `:61202`).
-//! 5. **685** hop (`:61674`): `Next(2)` per hop (direction flip).
-//! 6. **676** (`:61131-61146`, W4-f47 keep-one 144 — PORTED):
+//!    classic lob = **1 draw** (`Next(0, 200)` Y-jitter, `:61905`).
+//! 5. **685** hop (`:62391`): `Next(2)` per hop (direction flip).
+//! 6. **676** (`:61830-61852`, W4-f47 keep-one 144 — PORTED):
 //!    `(speed > 1 && Next(3) == 0) || Next(5) == 0` — speed <= 1 draws
 //!    ONLY the `Next(5)`; speed > 1 draws `Next(3)` first and the `||`
 //!    short-circuits on its hit. On a gate hit:
@@ -170,13 +194,19 @@
 //!    Hitbox) + `NextFloat` hue jitter + `NextFloat` scale = 4 draws; the
 //!    allocator's own 6 ride the sim drain (the gallop-dust seam).
 //! Everything else — the cadence, tiers, wet tail, gravity, stuck-flips,
-//! air steer, `TargetClosest` (`NPC.cs:77652-77781`) — draws NOTHING.
-//! Unported-kind gates censused for their waves:
-//! 535/658/659/204 shooters mirror the 184 shape with
-//! their own jitter ranges (`:61232-61435`). The 75-lantern
-//! (`:60343-60355`, PORTED W4-04): `Next(12)` gate, on a hit
+//! air steer, `TargetClosest` (`NPC.cs:78605-78736`) - draws NOTHING.
+//! The `ai[1] > 0` content block (`:61389-61738`) draws BEFORE all of the
+//! above: 539 `Next(num11)` (300/180/60); 150 `Next(120)`; 5395 `Next(30)`;
+//! 1124 `Next(60)` (netMode != 1 only); 314 `Next(60)` + `Next(180)` (the
+//! `vy == 0 && localAI[3] < 5` gate); 1345 `Next(30)` + `Next(60)`;
+//! 1103/593 `Next(3)` and, on a hit, `Next(4)`. The 535/658/659/204
+//! shooters (`:61916-62156`, after the 184 block) mirror its shape with
+//! their own jitter ranges (`:61941-61944` etc.): a 5- or 3-spike fan is
+//! 3 draws per spike (`Next(-50,51)` ×3), a classic lob is one
+//! `Next(0, 200)` (204's is `Next(-30,20)` + `Next(-20,20)`).
+//! The 75-lantern (`:61038-61050`, PORTED W4-04): `Next(12)` gate, on a hit
 //! `NextVector2CircularEdge` (1 NextFloat via `NextVector2Unit`,
-//! `Utils.cs:1261-1274`) + `NextFloat` radius + `NextFloat` velocity.
+//! `Utils.cs:1288-1301`) + `NextFloat` radius + `NextFloat` velocity.
 //! All draws ride the caller's `UnifiedRandom` (the `Main.rand` analogue);
 //! the witnesses mirror the cited draws on a cloned stream and compare
 //! the full state (`UnifiedRandom: PartialEq`).
@@ -193,41 +223,42 @@ pub struct SlimeCtx<'a> {
     /// The `Main.player` slots as `TargetClosest` sees them (the
     /// `npc_target.rs` seam, S1-D-3p).
     pub players: &'a [TargetCandidate],
-    /// `Main.expertMode` (`:61172` — the 184 five-spike fan).
+    /// `Main.expertMode` (`:61874` — the 184 five-spike fan).
     pub expert_mode: bool,
-    /// `Main.netMode` — 1 (client) skips the 184 shot (`:61179`/`:61200`);
+    /// `Main.netMode` — 1 (client) skips the 184 shot (`:61881`/`:61903`);
     /// the port is single-player (0).
     pub net_mode: i32,
     /// `Main.EverLastingTicker` for the `targetSetFrame` stamp
-    /// (`NPC.cs:77780`).
+    /// (`NPC.cs:78736`).
     pub ticker: u64,
-    /// `base.wet` (`:61463`, `:61166`) — the Entity flag the C# carries
-    /// from `UpdateCollision`'s `WetCollision` (`NPC.cs:93063`); the
+    /// `base.wet` (`:62180`, `:61868`) — the Entity flag the C# carries
+    /// from `UpdateCollision`'s `WetCollision` (`NPC.cs:94346-94358`, reset
+    /// `:93810-93815`); the
     /// wiring feeds the carried flag (or [`wet_collision`] at the site).
     pub wet: bool,
-    /// `base.honeyWet` (`NPC.cs:93066`) — [`slime_gravity`]'s 0.1/4 merge.
+    /// `base.honeyWet` (`NPC.cs:94346-94358`) — [`slime_gravity`]'s 0.1/4 merge.
     pub honey_wet: bool,
-    /// `base.shimmerWet` (`NPC.cs:93070`) — the 0.15/5.5 merge.
+    /// `base.shimmerWet` (`NPC.cs:94346-94358`) — the 0.15/5.5 merge.
     pub shimmer_wet: bool,
-    /// `WorldGen.Skyblock.noHellstone` (`WorldGen.cs:3154`/`:3174-3177`) —
+    /// `WorldGen.Skyblock.noHellstone` (`WorldGen.cs:3024`) —
     /// the runtime `World::skyblock_no_hellstone` ledger; the type-59 init
-    /// branch (`NPC.cs:60393`).
+    /// branch (`NPC.cs:61088`).
     pub no_hellstone: bool,
-    /// `WorldGen.Skyblock.noFossils` (`:3155`/`:3178-3181`) — the type-537
-    /// init branch (`NPC.cs:60428`).
+    /// `WorldGen.Skyblock.noFossils` (`:3026`) — the type-537
+    /// init branch (`NPC.cs:61123`).
     pub no_fossils: bool,
-    /// `WorldGen.Skyblock.noLifeCrystals` (`:3156`/`:3182-3185`) — the
-    /// base-slime rock-layer branch (`NPC.cs:60452`).
+    /// `WorldGen.Skyblock.noLifeCrystals` (`:3028`) — the
+    /// base-slime rock-layer branch (`NPC.cs:61147`).
     pub no_life_crystals: bool,
-    /// `NPC.AnyLifeCrystalSlimes()` (`NPC.cs:89861-89871`) — the live
+    /// `NPC.AnyLifeCrystalSlimes()` (`NPC.cs:91121-91131`) — the live
     /// `Main.npc` scan snapshot `World::any_life_crystal_slimes`; the
-    /// base-slime rock-layer branch (`NPC.cs:60452`).
+    /// base-slime rock-layer branch (`NPC.cs:61147`).
     pub any_life_crystal_slimes: bool,
 }
 
 /// One `Projectile.NewProjectile` request from the 184 spike-shooter
-/// (`:61188`/`:61207`). The damage is `GetAttackDamage_ForProjectiles(9f,
-/// 9f)` (`NPC.cs:7052-7055`) — classic and expert both 9, so the remap is
+/// (`:61891`/`:61911`). The damage is `GetAttackDamage_ForProjectiles(9f,
+/// 9f)` (`NPC.cs:7086-7088`) — classic and expert both 9, so the remap is
 /// the constant 9; knockback 0f.
 #[derive(Debug, PartialEq)]
 pub struct SlimeShot {
@@ -235,19 +266,19 @@ pub struct SlimeShot {
     pub y: f32,
     pub vx: f32,
     pub vy: f32,
-    /// `ProjectileID.IceSpike` 174 (`:61188`/`:61207`).
+    /// `ProjectileID.IceSpike` 174 (`:61891`/`:61911`).
     pub kind: i32,
     pub damage: i32,
     pub knockback: f32,
 }
 
 /// One `Dust.NewDustPerfect(…, 228, …)` request from the type-1 75-lantern
-/// (`NPC.cs:60349`). The `Next(12)` gate and the 3 `NextFloat` rolls
+/// (`NPC.cs:61044`). The `Next(12)` gate and the 3 `NextFloat` rolls
 /// (`NextVector2CircularEdge` angle + radius factor + velocity) are consumed
 /// IN-ARM by [`ai_001_slimes`]; this carries the fully-rolled position and
 /// velocity to the wrapper drain. The drain spawns dust 228 with
 /// `scale = 0.5`, `fadeIn = 1.1`, `noGravity = true`, `noLight = true` and the
-/// `:127` alpha (`:60349-60354`). The drain is `npc.rs::update_slime_family`
+/// `:127` alpha (`:61044-61049`). The drain is `npc.rs::update_slime_family`
 /// (the `fx.shots` consumer seam): the request is spawned on the same
 /// `UpdateNPCs` stream right after [`ai_001_slimes`], with the pool-allocator
 /// draws landing after the AI's own draws (the gallop/shimmer dust
@@ -261,14 +292,39 @@ pub struct SlimeLanternDust {
     pub vy: f32,
 }
 
+/// One `Dust.NewDust` body queued by the arm (`NPC.cs:61774-61780`,
+/// `:61803-61810`, `:61853-61862`, `:62168-62175`). The gate roll has
+/// already ridden the caller's stream in-step; the pool spawn and its own
+/// `new_dust` internals replay on the SAME stream at the sim drain (the
+/// gallop-dust / shimmer-slime convention).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct SlimeDustSpawn {
+    pub x: f32,
+    pub y: f32,
+    pub width: i32,
+    pub height: i32,
+    pub dust_type: i32,
+    pub speed_x: f32,
+    pub speed_y: f32,
+    pub alpha: i32,
+    pub color: [u8; 4],
+    pub scale: f32,
+    /// The post-spawn `Main.dust[idx].velocity *= k` multiplier.
+    pub velocity_scale: f32,
+    /// The post-spawn `Main.dust[idx].noGravity = true`.
+    pub no_gravity: bool,
+}
+
 /// The side effects the pure arm cannot apply itself.
 #[derive(Default, Debug, PartialEq)]
 pub struct SlimeEffects {
     /// The 184 spike volleys, in fire order.
     pub shots: Vec<SlimeShot>,
-    /// The type-1 75-lantern dust (`:60349`, W4-04 B2/F3): the fully-rolled
+    /// The type-1 75-lantern dust (`:61044`, W4-04 B2/F3): the fully-rolled
     /// `NewDustPerfect(pos, 228, (0, vy), 127)` request, at most one per tick.
     pub lantern_dust: Vec<SlimeLanternDust>,
+    /// The 81/147/184/59 `Dust.NewDust` bodies (a04-s044-1).
+    pub dust: Vec<SlimeDustSpawn>,
     /// The `ai[0] == -999` freeze writes `frameCounter = 0` (`:61049`);
     /// the port's `Npc::frame_counter` is private to `npc.rs` — the
     /// wiring step resets it there (the `npc_ai_style42.rs` precedent).
@@ -277,7 +333,7 @@ pub struct SlimeEffects {
 }
 
 /// The C# `this.type` for the port's kinds: every `SlimeVariant` is type 1
-/// (the negative net ids share the base type, `NPC.cs:7653-7755`); the
+/// (the negative net ids share the base type, `NPC.cs:7688-7790`); the
 /// other nine kinds ride their bestiary-verified `NPCID` (`cs_id`).
 fn cs_type(npc: &Npc) -> i32 {
     if npc.kind == NpcKind::Slime {
@@ -288,7 +344,7 @@ fn cs_type(npc: &Npc) -> i32 {
 }
 
 /// The C# `this.netID` (`NPC.cs`: the negative id of a vanilla slime variant,
-/// the type id otherwise). `NPCID.FromNetId` (`NPCID.cs:12084-12091`) maps the
+/// the type id otherwise). `NPCID.FromNetId` (`NPCID.cs:12478-12485`) maps the
 /// negative ids back to `this.type` 1 (Blue/Green/Pinky/Baby/Black/Purple/
 /// Red/Yellow) — so `cs_type` stays 1 while this stays negative.
 fn cs_net_id(npc: &Npc) -> i32 {
@@ -299,14 +355,14 @@ fn cs_net_id(npc: &Npc) -> i32 {
     }
 }
 
-/// `NPCID.Sets.SlimeCanContainItems` (`NPCID.cs:10443`,
+/// `NPCID.Sets.SlimeCanContainItems` (`NPCID.cs:4795`,
 /// `CreateBoolSet(1, 59, 147, 184, 537)`): the only types whose body can
-/// carry an item (`NPC.cs:60356`/`:60695`).
+/// carry an item (`NPC.cs:61051`).
 fn slime_can_contain_items(t: i32) -> bool {
     matches!(t, 1 | 59 | 147 | 184 | 537)
 }
 
-/// `WorldGen.isThisInTheRockLayer(int y)` (`WorldGen.cs:26772-26786`): remix
+/// `WorldGen.isThisInTheRockLayer(int y)` (`WorldGen.cs:27047-27061`): remix
 /// swaps the band (worldSurface < y <= rockLayer), classic uses y > rockLayer.
 fn is_this_in_the_rock_layer(world: &World, y: i32) -> bool {
     if world.seeds.contains(tr_core::seeds::SeedFlags::REMIX) {
@@ -316,9 +372,9 @@ fn is_this_in_the_rock_layer(world: &World, y: i32) -> bool {
     }
 }
 
-/// `Item.GetRandomVoiceItem` (`Item.cs:49427-49446`): `WorldGen.genRand
+/// `Item.GetRandomVoiceItem` (`Item.cs:41618-41637`): `WorldGen.genRand
 /// .Next(14)` — `genRand` is a property alias of `Main.rand` (`WorldGen.cs:
-/// 4445`), so the pick rides the caller's stream.
+/// 4349`), so the pick rides the caller's stream.
 fn get_random_voice_item(rng: &mut UnifiedRandom) -> i32 {
     match rng.next_max(14) {
         1 => 5500,
@@ -339,8 +395,8 @@ fn get_random_voice_item(rng: &mut UnifiedRandom) -> i32 {
 }
 
 /// `NPC.AI_001_Slimes_GenerateItemInsideBody(bool isBallooned)`
-/// (`NPC.cs:61734-61848`) — the in-body item picker. `rock_layer` is the C#
-/// `WorldGen.isThisInTheRockLayer((int)(base.Center.Y / 16f))` (`:61818`).
+/// (`NPC.cs:62453-62567`) - the in-body item picker. `rock_layer` is the C#
+/// `WorldGen.isThisInTheRockLayer((int)(base.Center.Y / 16f))` (`:62537`).
 /// Every draw rides the caller's `UnifiedRandom` (`Main.rand`).
 fn generate_item_inside_body(
     is_ballooned: bool,
@@ -351,10 +407,10 @@ fn generate_item_inside_body(
     net_mode: i32,
     rng: &mut UnifiedRandom,
 ) -> i32 {
-    // :61736 — the first roll ALWAYS.
+    // :62455 - the first roll ALWAYS.
     let mut num = rng.next_max(4);
     let mut flag = is_ballooned;
-    // :61738-61747 — the lowTiles re-rolls (`Next(3)` each).
+    // :62457-62466 - the lowTiles re-rolls (`Next(3)` each).
     if low_tiles {
         if rng.next_max(3) != 0 {
             num = rng.next_range(1, 3);
@@ -363,7 +419,7 @@ fn generate_item_inside_body(
             flag = false;
         }
     }
-    // :61748-61776 — the balloon table.
+    // :62467-62495 - the balloon table.
     if flag {
         return match rng.next_max(13) {
             1 => 4368,
@@ -377,7 +433,7 @@ fn generate_item_inside_body(
             _ => 4367,
         };
     }
-    // :61778-61847 — the four first-roll families.
+    // :62496-62566 - the four first-roll families.
     match num {
         0 => match rng.next_max(7) {
             0 => 290,
@@ -385,7 +441,7 @@ fn generate_item_inside_body(
             2 => 296,
             3 => 2322,
             _ => {
-                // :61793-61797 — the `netMode != 0` potion re-roll.
+                // :62509-62514 - the `netMode != 0` potion re-roll.
                 if net_mode != 0 && rng.next_max(2) == 0 {
                     2997
                 } else {
@@ -394,7 +450,7 @@ fn generate_item_inside_body(
             }
         },
         1 => {
-            // :61800-61811 — the torch/rope/bomb/heart family.
+            // :62517-62535 - the torch/rope/bomb/heart family.
             let mut n = rng.next_max(4);
             if low_tiles {
                 if moon_phase == 0 {
@@ -412,7 +468,7 @@ fn generate_item_inside_body(
             }
         }
         2 => {
-            // :61820-61828 — the hardmode ore row.
+            // :62539-62547 - the hardmode ore row.
             if rock_layer && low_tiles && hard_mode && rng.next_max(2) == 0 {
                 return match rng.next_max(6) {
                     1 => 1104,
@@ -423,14 +479,14 @@ fn generate_item_inside_body(
                     _ => 364,
                 };
             }
-            // :61830-61836 — bars vs gems.
+            // :62549-62555 - bars vs gems.
             if rng.next_max(2) == 0 {
                 return rng.next_range(11, 15);
             }
             rng.next_range(699, 703)
         }
         _ => {
-            // :61839-61846 — the coin family.
+            // :62554-62565 - the coin family.
             let mut n = rng.next_max(3);
             if low_tiles && rng.next_max(5) != 0 {
                 n = 0;
@@ -444,7 +500,7 @@ fn generate_item_inside_body(
     }
 }
 
-/// `AI_001_Slimes`' item-content init (`NPC.cs:60356-60576`): the once-at-spawn
+/// `AI_001_Slimes`' item-content init (`NPC.cs:61051-61271`): the once-at-spawn
 /// latch that seeds `ai[1]` with an in-body item id (positive), or -1 when
 /// every attempt missed. Called from [`ai_001_slimes`] BEFORE the direction
 /// latch and the `ai[0] == -999` freeze, exactly as the C# runs it.
@@ -455,17 +511,17 @@ pub(crate) fn init_slime_item(
     rng: &mut UnifiedRandom,
 ) {
     let t = cs_type(npc);
-    // :60356 — the gate: `SlimeCanContainItems[type] && ai[1] == 0 &&
+    // :61051 — the gate: `SlimeCanContainItems[type] && ai[1] == 0 &&
     // netMode != 1 && value > 0`.
     if !slime_can_contain_items(t) || npc.ai[1] != 0.0 || ctx.net_mode == 1 || npc.value() <= 0.0
     {
         return;
     }
-    // :60358 — the "checked" latch (draws nothing).
+    // :61053 - the "checked" latch (draws nothing).
     npc.ai[1] = -1.0;
     let net_id = cs_net_id(npc);
     let low_tiles = world.skyblock_low_tiles;
-    // :60359-60379 — the attempt budget (`maxValue`/`maxValue2`/`num2`).
+    // :61054-61074 - the attempt budget (`maxValue`/`maxValue2`/`num2`).
     let mut max_value = 20;
     let mut max_value2 = 40;
     let mut num2 = 1;
@@ -490,13 +546,13 @@ pub(crate) fn init_slime_item(
         .micro_seeds
         .contains(tr_core::seeds::MicroSeedFlags::VAMPIRISM);
     let rock = is_this_in_the_rock_layer(world, (npc.y / 16.0) as i32);
-    // :60380-60574 — the per-attempt chain (breaks once ai[1] != -1).
+    // :61075-61269 - the per-attempt chain (breaks once ai[1] != -1).
     for i in 0..num2 {
         if npc.ai[1] != -1.0 {
             break;
         }
         if t == 59 {
-            // :60386-60397 — LavaSlime.
+            // :61081-61092 - LavaSlime.
             if remix && rng.next_max(max_value) == 0 {
                 let ballooned = npc.ai[0] == -999.0;
                 let rock_c = is_this_in_the_rock_layer(world, (npc.center().1 / 16.0) as i32);
@@ -514,7 +570,7 @@ pub(crate) fn init_slime_item(
                 npc.ai[1] = 174.0;
             }
         } else if ((npc.y / 16.0) as f64) > world.world_surface && (t == 147 || t == 184) {
-            // :60398-60425 — IceSlime / SpikedIceSlime below the surface.
+            // :61093-61120 - IceSlime / SpikedIceSlime below the surface.
             if low_tiles {
                 if rng.next_max(max_value2) == 0 {
                     if rng.next_max(2) == 0 {
@@ -531,17 +587,17 @@ pub(crate) fn init_slime_item(
                 }
             }
         } else if t == 537 {
-            // :60426-60432 — SandSlime.
+            // :61121-61127 - SandSlime.
             if ctx.no_fossils && rng.next_max(5) == 0 {
                 npc.ai[1] = 3347.0;
             }
         } else {
-            // :60433-60438 — only the base slime reaches the chain; the
+            // :61128-61133 - only the base slime reaches the chain; the
             // Baby (-5) / Pinky (-4) net ids draw nothing.
             if t != 1 || net_id == -5 || net_id == -4 {
                 continue;
             }
-            // :60439-60451 — `num4`.
+            // :61134-61146 - `num4`.
             let mut num4 = 500;
             if no_traps {
                 num4 = 20;
@@ -550,7 +606,7 @@ pub(crate) fn init_slime_item(
             } else if (npc.center().1 as f64) < world.world_surface * 16.0 {
                 num4 = -1;
             }
-            // :60452-60572 — the else-if ladder, each roll only when every
+            // :61147-61267 - the else-if ladder, each roll only when every
             // earlier gate failed.
             if rock
                 && (ctx.no_life_crystals || low_tiles)
@@ -566,14 +622,14 @@ pub(crate) fn init_slime_item(
             } else if world.party_genuine
                 && (npc.center().1 as f64) < world.world_surface * 16.0
             {
-                // :60460-60470 — the genuine-party balloons.
+                // :61155-61165 - the genuine-party balloons.
                 if rng.next_max(2) == 0 {
                     npc.ai[1] = rng.next_range(3736, 3739) as f32;
                 } else {
                     npc.ai[1] = 1345.0;
                 }
             } else if net_id == -10 && rng.next_max(20) == 0 {
-                // :60471-60481 — the unported Jungle Slime (-10).
+                // :61166-61176 - the unported Jungle Slime (-10).
                 let num5 = if !not_the_bees {
                     rng.next_max(3)
                 } else {
@@ -586,7 +642,7 @@ pub(crate) fn init_slime_item(
                     _ => 1124.0,
                 };
             } else if rng.next_max(max_value) == 0 {
-                // :60482-60486.
+                // :61177-61181.
                 let ballooned = npc.ai[0] == -999.0;
                 let rock_c = is_this_in_the_rock_layer(world, (npc.center().1 / 16.0) as i32);
                 let item = generate_item_inside_body(
@@ -600,7 +656,7 @@ pub(crate) fn init_slime_item(
                 );
                 npc.ai[1] = item as f32;
             } else if rng.next_max(max_value2) == 0 {
-                // :60487-60556 — the second-roll family ladder.
+                // :61182-61251 - the second-roll family ladder.
                 if ((npc.y / 16.0) as f64) <= world.world_surface {
                     if low_tiles && (world.moon_phase == 0 || rng.next_max(2) == 0) {
                         if rng.next_max(2) == 0 {
@@ -643,35 +699,35 @@ pub(crate) fn init_slime_item(
                     };
                 }
             } else if num4 > 0 && rng.next_max(num4) == 0 {
-                // :60557-60560 — the dart trap.
+                // :61252-61255 - the dart trap.
                 npc.ai[1] = 539.0;
             } else if get_good
                 && ((npc.y / 16.0) as f64) > world.world_surface
                 && rng.next_max(num4) == 0
             {
-                // :60561-60564 — the For-The-Worthy lava slime.
+                // :61256-61259 - the For-The-Worthy lava slime.
                 npc.ai[1] = 147.0;
             } else if i == 0 && remix && npc.ai[0] != -999.0 && rng.next_max(3) == 0 {
-                // :60565-60568 — the remix lantern.
+                // :61260-61263 — the remix lantern.
                 npc.ai[1] = 75.0;
             } else if vampire
                 && !remix
                 && rng.next_max(13) == 0
                 && ((npc.y / 16.0) as f64) > world.world_surface
             {
-                // :60569-60572 — the draw is BEFORE the depth gate.
+                // :61264-61267 — the draw is BEFORE the depth gate.
                 npc.ai[1] = 9.0;
             }
         }
     }
-    // :60575.
+    // :61270.
     npc.net_update = true;
 }
 
 /// The target slot's candidate — `Main.player[this.target]`. The C# array
 /// always has 256 slots (an unset 255 reads the inactive placeholder), so an
 /// invalid/stale slot here maps to `None` rather than falling back to the
-/// live session player (`NPC.cs:61166`).
+/// live session player (`NPC.cs:61868`).
 fn target_of<'a>(npc: &Npc, players: &'a [TargetCandidate]) -> Option<&'a TargetCandidate> {
     if npc.target < 0 {
         return None;
@@ -679,7 +735,7 @@ fn target_of<'a>(npc: &Npc, players: &'a [TargetCandidate]) -> Option<&'a Target
     players.get(npc.target as usize)
 }
 
-/// `this.TargetClosest()` — `faceTarget = true` default (`NPC.cs:77652`),
+/// `this.TargetClosest()` — `faceTarget = true` default (`NPC.cs:78605`),
 /// aiStyle 1. The empty-slice guard is the style24 precedent (the C#
 /// always has 255 slots).
 fn aim(npc: &mut Npc, world: &World, ctx: &SlimeCtx) {
@@ -689,20 +745,37 @@ fn aim(npc: &mut Npc, world: &World, ctx: &SlimeCtx) {
 }
 
 /// `(float)Math.Sqrt(x*x + y*y)` — f32 mul/add, f64 root, f32 cast
-/// (`:61171`, `Vector2.Distance`/`Length`).
+/// (`:61873`, `Vector2.Distance`/`Length`).
 fn sqrt_f32(x: f32, y: f32) -> f32 {
     ((x * x + y * y) as f64).sqrt() as f32
 }
 
+/// `GetAttackDamage_ForProjectiles_MultiLerp(15f, 17f, 20f)`
+/// (`NPC.cs:7091-7094`): classic 15, expert 17, master 20 — the port models
+/// classic/expert only.
+fn attack_damage_multi_lerp(expert: bool) -> i32 {
+    if expert {
+        17
+    } else {
+        15
+    }
+}
+
+/// `Collision.CanHit(this, Main.player[target])` for the content rows
+/// (`NPC.cs:61403`/`:61433`): the NPC's own box against the candidate's.
+fn slime_can_hit(world: &World, x: f32, y: f32, w: f32, h: f32, p: &TargetCandidate) -> bool {
+    crate::projectile::can_hit(world, x, y, w, h, p.x, p.y, p.width as f32, p.height as f32)
+}
+
 /// XNA/FNA `Vector2.Normalize()` — `num = 1f / (float)Math.Sqrt(X*X+Y*Y);
-/// X *= num; Y *= num`. UNGUARDED, exactly like the C# at `:61186` (the
+/// X *= num; Y *= num`. UNGUARDED, exactly like the C# at `:61888` (the
 /// 184 fan); the style55 precedent.
 fn normalize_xna(x: f32, y: f32) -> (f32, f32) {
     let num = 1.0f32 / ((x * x + y * y) as f64).sqrt() as f32;
     (x * num, y * num)
 }
 
-/// `WorldGen.SolidTile(i, j)` (`WorldGen.cs:70111-70133`) — the
+/// `WorldGen.SolidTile(i, j)` (`WorldGen.cs:70872-70893`) — the
 /// `npc_ai_pumpkin_boss.rs` shape: active, solid, not top-only, no
 /// half-brick, no slope, not framed off; out-of-bounds → false.
 fn solid_tile(world: &World, x: i32, y: i32) -> bool {
@@ -717,7 +790,7 @@ fn solid_tile(world: &World, x: i32, y: i32) -> bool {
 }
 
 /// The `maxTilesY - 40` bottom guard of `Collision.SolidCollision`
-/// (`Collision.cs:2700-2733`). Real worlds are >= 1200 rows, so the bound is
+/// (`Collision.cs:2713-2746`). Real worlds are >= 1200 rows, so the bound is
 /// well inside the map; the tiny unit-test worlds (32 rows) would otherwise
 /// produce `max < min` and panic in `clamp`, or an empty scan that misses the
 /// ground row. Fall back to the last row there.
@@ -730,7 +803,7 @@ fn scan_bottom(height: i32) -> i32 {
 }
 
 /// `Collision.SolidCollision(position, width, height)`
-/// (`Collision.cs:2700-2733`): the padded ±1/+2 tile scan (clamped to the
+/// (`Collision.cs:2713-2746`): the padded ±1/+2 tile scan (clamped to the
 /// world, Y to `maxTilesY - 40`), solid-not-top tiles with the half-brick
 /// 8-px lift, strict overlap. NOTE: unlike `WorldGen.SolidTile` this does
 /// NOT exclude slopes — port verbatim.
@@ -764,16 +837,16 @@ fn solid_collision(world: &World, x: f32, y: f32, w: i32, h: i32) -> bool {
 }
 
 /// `Collision.WetCollision(Position, Width, Height)`
-/// (`Collision.cs:1572-1651`) — returns `(wet, honey, shimmer)`, the
-/// Entity flags `NPC.cs:93063-93075` copies. The probe box is the centre
+/// (`Collision.cs:1575-1655`) — returns `(wet, honey, shimmer)`, the
+/// Entity flags `NPC.cs:94346-94358` copies. The probe box is the centre
 /// shrunk to `min(10, width) × min(height/2, height)` (INTEGER halves);
 /// the scan is the padded ±1/+2 range clamped to `maxTilesY - 40`; the
 /// FIRST overlapping liquid cell wins (early return) and sets the kind
 /// flags from that cell (`tile.honey()`/`tile.shimmer()`,
 /// `Tile.cs` — the port's `liquid_kind`); a liquid-less SLOPED tile under
-/// liquid counts via the tile above (the `:1628-1646` else arm, honey
+/// liquid counts via the tile above (the `:1630-1651` else arm, honey
 /// ELSE-IF shimmer there). The liquid surface drops by
-/// `(256 - liquid)/32 * 2` px (`:1610-1612`).
+/// `(256 - liquid)/32 * 2` px (`:1613-1616`).
 pub fn wet_collision(world: &World, x: f32, y: f32, w: i32, h: i32) -> (bool, bool, bool) {
     let mut honey = false;
     let mut shimmer = false;
@@ -844,17 +917,17 @@ pub fn wet_collision(world: &World, x: f32, y: f32, w: i32, h: i32) -> (bool, bo
     (false, honey, shimmer)
 }
 
-/// `NPC.UpdateNPC_UpdateGravity(out maxFallSpeed)` (`NPC.cs:90878-90955`)
+/// `NPC.UpdateNPC_UpdateGravity(out maxFallSpeed)` (`NPC.cs:92134-92212`)
 /// for the aiStyle-1 kinds: base `NPC.gravity = 0.3`, `maxFallSpeed = 10`
-/// (`:90880-90881`); NONE of the per-type rows (`:90882-90925`: 258/425/
+/// (`:92136-92137`); NONE of the per-type rows (`:92138-92181`: 258/425/
 /// 576/577/427/426/541/aiStyle-7) matches a slime kind. The depth factor
 /// `num2 = (y/16 - (60 + 10·(maxTilesX/4200)²)) / (worldSurface/6)` clamped
-/// [0.25, 1] (`:90926-90936`, the `npc_ai_golem.rs::body_gravity` shape —
+/// [0.25, 1] (`:92182-92192`, the `npc_ai_golem.rs::body_gravity` shape —
 /// f32 numerator, f64 divide), then the wet merges: **shimmer 0.15/5.5**
-/// (`:90939-90943`), **honey 0.1/4** (`:90944-90948`), water 0.2/7
-/// (`:90949-90953`). The live stand-in's dry 0.4/8 pair is invented
+/// (`:92196-92200`), **honey 0.1/4** (`:92201-92205`), water 0.2/7
+/// (`:92206-92210`). The live stand-in's dry 0.4/8 pair is invented
 /// (audit §1b). The caller applies `vy += gravity` + the cap AFTER the AI
-/// (`NPC.cs:90465-90472`).
+/// (`NPC.cs:91704-91711`).
 pub fn slime_gravity(
     y: f32,
     max_tiles_x: i32,
@@ -890,13 +963,22 @@ pub fn slime_gravity(
     (gravity, max_fall)
 }
 
-/// The family entry — `NPC.AI_001_Slimes` (`NPC.cs:60341-61723`), the
+/// `new Color((R*19 + r)/20, (G*19 + g)/20, (B*19 + b)/20, (A*19 + a)/20)`
+/// (`NPC.cs:61281`): the integer 19/20 lerp the type-1 paint tint applies to
+/// `NPC.color`. `rgb` is the target colour's added constant, `a` the added
+/// alpha constant (100 for the tile arm, per-arm elsewhere).
+fn paint_lerp(c: [u8; 4], rgb: [u8; 3], a: u8) -> [u8; 4] {
+    let f = |old: u8, add: u8| ((old as u32 * 19 + add as u32) / 20) as u8;
+    [f(c[0], rgb[0]), f(c[1], rgb[1]), f(c[2], rgb[2]), f(c[3], a)]
+}
+
+/// The family entry — `NPC.AI_001_Slimes` (`NPC.cs:61036-62442`), the
 /// ported scope (module header). Writes only the fields the C# arm
 /// writes: velocity, position nudges, `ai[0..3]`, `localAI[0]`,
 /// `aiAction`, `direction`, `netUpdate`, `frame`/`rotation` (the -999
 /// freeze) and the `TargetClosest` tracking fields. It does NOT integrate
 /// position or apply gravity — the C# arm ends before the generic
-/// `UpdateNPC` tail (`:90465-90503`).
+/// `UpdateNPC` tail (`:91704-91732`).
 pub fn ai_001_slimes(
     npc: &mut Npc,
     world: &World,
@@ -910,20 +992,20 @@ pub fn ai_001_slimes(
     let hi = h as i32;
     let remix = world.seeds.contains(tr_core::seeds::SeedFlags::REMIX);
 
-    // :60343-60355 — the 75-lantern (W4-04 B2/F3). Runs BEFORE the item
+    // :61038-61050 — the 75-lantern (W4-04 B2/F3). Runs BEFORE the item
     // init, in source order: the light every tick; the `Next(12)` gate and,
     // on a hit, the 3 `NextFloat` dust body (`NextVector2CircularEdge` = 1
     // float via NextVector2Unit, then the radius float, then the velocity).
     if t == 1 && npc.ai[1] == 75.0 {
         let num = 0.3f32;
         let (cx, cy) = (npc.x + w * 0.5, npc.y + h * 0.5);
-        // :60346 — Lighting.AddLight(centre tile, 0.8/0.7/0.1 * num).
+        // :61041 — Lighting.AddLight(centre tile, 0.8/0.7/0.1 * num).
         let (lx, ly) = ((cx / 16.0) as i32, (cy / 16.0) as i32);
         npc.wants_ai_light
             .push((lx, ly, [0.8 * num, 0.7 * num, 0.1 * num]));
-        // :60347 — the `Next(12)` gate.
+        // :61042 — the `Next(12)` gate.
         if rng.next_max(12) == 0 {
-            // :60349 — `(2π·NextFloat()).ToRotationVector2()` -> (cos, sin).
+            // :61044 — `(2π·NextFloat()).ToRotationVector2()` -> (cos, sin).
             let angle = std::f32::consts::TAU * rng.next_float();
             let cos_a = (angle as f64).cos() as f32;
             let sin_a = (angle as f64).sin() as f32;
@@ -943,21 +1025,352 @@ pub fn ai_001_slimes(
         }
     }
 
-    // :60356-60576 — the item-content init. I6-2 lands it here
-    // (`:60356-60576` + `GenerateItemInsideBody` `:61734-61848`): the once-
+    // :61051-61271 — the item-content init. I6-2 lands it here
+    // (`:61051-61271` + `GenerateItemInsideBody` `:62453-62567`): the once-
     // at-spawn `ai[1]` seed (positive item id, or -1 "checked, empty").
     init_slime_item(npc, world, ctx, rng);
-    // The type-1 paint tint (`:60577-60693`) and the `ai[1] > 0` content rows
-    // (`:60694-61040`: the ore-slime stats, the dart/web/herb/hive/balloon/
-    // confetti arms) remain the content slice — they are behaviour/stat
-    // arms, not the init/drop gate. `flag2` folds to false.
+    // :61272-61388 — the type-1 paint tint. The port had no `Npc::color`
+    // field before; it now carries the live tint (the draw's `GetColor`
+    // overlay, `render/entities.rs`), so the block lands verbatim.
+    if t == 1 {
+        let mut flag = false;
+        let y = ((npc.y + h + 1.0) / 16.0) as i32; // `(int)((Bottom.Y + 1f)/16f)`
+        let x1 = ((npc.x + w) / 16.0) as i32; // `<= Right.X / 16f`
+        for x in (npc.x / 16.0) as i32..=x1 {
+            // `WorldGen.SolidTile3(j, num10) && tile.color() > 0 &&
+            // tile.color() != 30` (`:61278`).
+            if !tr_core::stray::solid_tile3(world, x, y) {
+                continue;
+            }
+            let Some(tile) = world.tile(x, y) else { continue };
+            let paint = tile.paint();
+            if paint == 0 || paint == 30 {
+                continue;
+            }
+            let rgb = tr_core::tile_light::paint_color_bytes(paint);
+            // `(R*19 + color.R)/20`, alpha `(A*19 + 100)/20` (`:61281`).
+            npc.color = paint_lerp(npc.color, rgb, 100);
+            flag = true;
+        }
+        if npc.ai[1] > 0.0 && !flag {
+            // `:61285-61387` — the content-slime tints, in source order (the
+            // `3086`/`3736` rows carry their own alpha adds).
+            let get_good = world.seeds.contains(tr_core::seeds::SeedFlags::FOR_THE_WORTHY);
+            let arm = match npc.ai[1] as i32 {
+                751 => Some(([185, 235, 255], 100)), // `:61289`
+                2 => Some(([169, 125, 93], 150)),    // `:61293`
+                3 => Some(([128, 128, 128], 150)),   // `:61297`
+                9 => Some(([229, 149, 93], 150)),    // `:61301`
+                150 => Some(([193, 202, 203], 100)), // `:61305`
+                3086 => Some(([59, 28, 136], 150)),  // `:61309`
+                3081 => Some(([138, 145, 170], 150)), // `:61313`
+                147 => Some(([189, 159, 139], 150)), // `:61317`
+                29 => Some(([220, 36, 117], 125)),   // `:61321`
+                3609 => Some(([232, 172, 162], 150)), // `:61325`
+                3736 => Some(([255, 66, 152], 125)), // `:61329`
+                3737 => Some(([179, 132, 255], 125)), // `:61333`
+                // `:61337` — the R byte has no added constant.
+                3738 => Some(([0, 206, 180], 125)),
+                1345 => Some(([200, 200, 200], 50)), // `:61341`
+                5395 => Some(([198, 72, 12], 150)),  // `:61345`
+                1124 => Some(([255, 158, 49], 150)), // `:61349`
+                1125 => Some(([255, 156, 12], 150)), // `:61353`
+                314 => Some(([79, 163, 241], 75)),   // `:61357`
+                364 => Some(([37, 118, 172], 100)),  // `:61361`
+                1104 => Some(([227, 52, 14], 100)),  // `:61365`
+                365 => Some(([22, 119, 125], 100)),  // `:61369`
+                1105 => Some(([205, 30, 199], 100)), // `:61373`
+                366 => Some(([173, 15, 13], 100)),   // `:61377`
+                1106 => Some(([91, 90, 119], 100)),  // `:61381`
+                8 if get_good => Some(([253, 62, 3], 100)), // `:61383`
+                _ => None,
+            };
+            if let Some((rgb, a)) = arm {
+                npc.color = paint_lerp(npc.color, rgb, a);
+            }
+        }
+    }
+    //
+    // :61389-61738 — the `SlimeCanContainItems[type] && ai[1] > 0` content
+    // block. The STAT/EFFECT rows are ported here; the rows that spawn dust /
+    // gore / minions need the `npc.rs` fx seams and stay deferred — their
+    // primary `Main.rand` GATE draw is still consumed in-arm (the 81/147/184
+    // "gate kept, body skipped" convention). `_givenName` is the
+    // localization seam (deferred).
+    let no_traps = world.seeds.contains(tr_core::seeds::SeedFlags::NO_TRAPS);
+    let get_good = world.seeds.contains(tr_core::seeds::SeedFlags::FOR_THE_WORTHY);
+    // The C# rows read `NPC.gravity` (the field `UpdateNPC_UpdateGravity`
+    // feeds, `NPC.cs:92134-92212`); [`slime_gravity`] is the port's value.
+    let (gravity, _max_fall) = slime_gravity(
+        npc.y,
+        world.width,
+        world.world_surface,
+        ctx.wet,
+        ctx.honey_wet,
+        ctx.shimmer_wet,
+    );
+    let mut flag2 = false;
+    if slime_can_contain_items(t) && npc.ai[1] > 0.0 {
+        let item = npc.ai[1] as i32;
+        // `defLifeMax` / `defDefense` / `defDamage` — the `SetDefaults` bases.
+        let def_life_max = if npc.kind == NpcKind::Slime {
+            npc.slime.stats().life
+        } else {
+            npc.kind.max_hp()
+        };
+        let def_defense = npc.base_defense();
+        // `defDamage` — `SetDefaults`' row (the slime variants carry their
+        // own damage in `SlimeStats`).
+        let def_damage = if npc.kind == NpcKind::Slime {
+            npc.slime.stats().damage
+        } else {
+            npc.kind.contact_damage()
+        };
+        match item {
+            539 if ctx.net_mode != 1 => {
+                // :61392-61406 — the dart-trap slime's 1073 dart (20 dmg, kb 2).
+                let mut num11 = 300;
+                if no_traps {
+                    num11 -= 120;
+                }
+                if get_good {
+                    num11 -= 120;
+                }
+                if rng.next_max(num11) == 0 {
+                    if let Some(p) = target_of(npc, ctx.players) {
+                        if p.active && !p.dead && !p.npc_type_no_aggro
+                            && slime_can_hit(world, npc.x, npc.y, w, h, p)
+                        {
+                            let (cx, cy) = npc.center();
+                            fx.shots.push(SlimeShot {
+                                x: cx,
+                                y: cy,
+                                vx: npc.facing as f32 * 12.0,
+                                vy: 0.0,
+                                kind: 1073,
+                                damage: 20,
+                                knockback: 2.0,
+                            });
+                        }
+                    }
+                }
+            }
+            364 | 1104 | 365 | 1105 | 366 | 1106 => {
+                // :61408-61481 — the ore slimes: 3× stats, the size step and
+                // the under-player hover (`flag2`).
+                npc.damage_override = Some(def_damage * 3);
+                npc.defense_override = Some(def_defense + 30);
+                npc.buffs.buff_immune[70] = false;
+                npc.buffs.buff_immune[397] = false;
+                npc.buffs.buff_immune[395] = false;
+                npc.buffs.buff_immune[20] = false;
+                npc.kb_resist_override = Some(0.0);
+                // `lavaImmune = true` (:61410) has no port field — deferred
+                // to the `Npc` layout (BLOCKED-CROSSFILE: npc.rs).
+                if npc.max_hp == def_life_max {
+                    npc.x += (wi / 2) as f32;
+                    npc.y += hi as f32;
+                    npc.scale *= 1.2;
+                    let nw = (wi as f32 * npc.scale) as i32;
+                    let nh = (hi as f32 * npc.scale) as i32;
+                    npc.size_override = Some((nw as f32, nh as f32));
+                    npc.x -= (nw / 2) as f32;
+                    npc.y -= nh as f32;
+                    if npc.hp == npc.max_hp {
+                        npc.hp = def_life_max * 3;
+                    }
+                    npc.max_hp = def_life_max * 3;
+                }
+                // :61433-61454 — under the player: flag2 = true, direction 0,
+                // `vx *= 0.5`, hover; otherwise the gravity rows. The C#
+                // `CanHitWithCheck(NotSolidOrPlatforms)` is approximated with
+                // the shared `can_hit` (the port has one CanHit shape).
+                let mut hover = false;
+                if let Some(p) = target_of(npc, ctx.players) {
+                    hover = npc.y + h < p.y
+                        && npc.x + w >= p.x
+                        && npc.x <= p.x + p.width as f32
+                        && slime_can_hit(world, npc.x, npc.y, w, h, p);
+                }
+                if hover {
+                    flag2 = true;
+                    npc.facing = 0;
+                    npc.vx *= 0.5;
+                    if npc.vy < 0.0 {
+                        npc.vy = 0.0;
+                    }
+                    npc.vy += gravity;
+                } else {
+                    if npc.vy > 0.0 {
+                        npc.vy += gravity;
+                    }
+                    if npc.vy < 0.0 {
+                        npc.vy -= gravity * 0.75;
+                    }
+                }
+                // :61455 — Lighting.AddLight(position, color.R/500, ...).
+                let c = npc.slime.stats().color;
+                npc.wants_ai_light.push((
+                    (npc.x / 16.0) as i32,
+                    (npc.y / 16.0) as i32,
+                    [
+                        c[0] as f32 / 500.0,
+                        c[1] as f32 / 500.0,
+                        c[2] as f32 / 500.0,
+                    ],
+                ));
+                npc.extra_value = 0;
+            }
+            2 => {
+                // :61482-61489 — the Dirt Slime's +9 cadence on the ground.
+                if npc.vy == 0.0 {
+                    npc.ai[0] += 9.0;
+                }
+            }
+            9 => {
+                // :61490-61494 — the Wood Slime's defense row.
+                npc.defense_override = Some(def_defense + 16);
+            }
+            3 if npc.vy != 0.0 => {
+                // :61495-61502 — the Stone Slime's faster fall.
+                if npc.vy > 0.0 {
+                    npc.vy += gravity * 2.0;
+                }
+            }
+            751 if npc.vy != 0.0 => {
+                // :61503-61507 — the Cloud Slime's lift.
+                npc.vy -= gravity * 0.6;
+            }
+            150 => {
+                // :61508-61524 — the Web Slime's `Next(120)` gate; the
+                // `PlaceTile(51)` body needs the world edit seam.
+                let _web_gate = rng.next_max(120) == 0;
+            }
+            3086 => {
+                // :61525-61530 — the Granite Slime.
+                npc.defense_override = Some(def_defense + 16);
+                npc.kb_resist_override = Some(0.0);
+            }
+            3081 => {
+                // :61531-61536 — the Marble Slime.
+                npc.defense_override = Some(def_defense + 16);
+                npc.kb_resist_override = Some(0.0);
+            }
+            147 => {
+                // :61537-61541 — the Spike Slime's double contact damage.
+                npc.damage_override = Some(def_damage * 2);
+            }
+            8 if get_good => {
+                // :61542-61550 — the Torch Slime.
+                npc.buffs.add_buff(24, 216000);
+                npc.buffs.buff_immune[323] = true;
+                npc.buffs.buff_immune[44] = true;
+                npc.buffs.buff_immune[324] = true;
+                npc.buffs.buff_immune[39] = true;
+            }
+            5395 => {
+                // :61551-61562 — the Poo Slime's `Next(30)` particle gate.
+                let _poo_gate = rng.next_max(30) == 0;
+            }
+            1124 if ctx.net_mode != 1 => {
+                // :61563-61580 — the Hive Slime: `Next(60) == 7` gates the
+                // 210/211 minion spawn (the `NewNPC` seam — deferred).
+                let _hive_gate = rng.next_max(60) == 7;
+            }
+            1125 => {
+                // :61581-61584 — the Honey Slime is name-only.
+            }
+            314 => {
+                // :61585-61610 — the Herb Slime: the `Next(60)` dust gate,
+                // the light, then the `Next(180)` herb-placement gate
+                // (the `PlaceSuitableHerbHere` body is a world edit — deferred).
+                let _herb_gate = rng.next_max(60) == 0;
+                let (cx, cy) = npc.center();
+                npc.wants_ai_light
+                    .push(((cx / 16.0) as i32, (cy / 16.0) as i32, [0.4, 0.9, 1.0]));
+                if ctx.net_mode != 1 && npc.vy == 0.0 && npc.local_ai[3] < 5.0 {
+                    let _grow_gate = rng.next_max(180) == 0;
+                }
+            }
+            3736 | 3737 | 3738 => {
+                // :61611-61618 — the Balloon Slime's bounce.
+                if npc.collide_y && npc.old_vy > 4.0 {
+                    npc.vy = -npc.old_vy * 0.7;
+                }
+            }
+            1345 => {
+                // :61619-61636 — the Confetti Slime's two gates (the dust/gore
+                // bodies are the particle seams).
+                let _confetti_gate = rng.next_max(30) == 0;
+                let _gore_gate = rng.next_max(60) == 0;
+            }
+            1103 => {
+                // :61637-61654 — the Slush Slime's `Next(3)` gate.
+                if rng.next_max(3) == 0 {
+                    let _scale_gate = rng.next_max(4) == 0;
+                }
+            }
+            593 => {
+                // :61655-61672 — the Snow Slime's `Next(3)` gate.
+                if rng.next_max(3) == 0 {
+                    let _scale_gate = rng.next_max(4) == 0;
+                }
+            }
+            3347 => {
+                // :61673-61679 — the Fossil Slime.
+                npc.alpha = 125;
+                npc.ai[0] += 1.0;
+                npc.damage_override = Some(def_damage + 10);
+            }
+            29 => {
+                // :61680-61692 — the Heart Slime.
+                npc.defense_override = Some(def_defense + 4);
+                if npc.max_hp == def_life_max {
+                    if npc.hp == npc.max_hp {
+                        npc.hp = def_life_max * 2;
+                    }
+                    npc.max_hp = def_life_max * 2;
+                }
+            }
+            3609 => {
+                // :61693-61698 — the Conveyor Slime.
+                npc.defense_override = Some(def_defense + 8);
+                npc.damage_override = Some(def_damage + 6);
+            }
+            174 => {
+                // :61699-61729 — the Hell Slime (the two `Dust.NewDust`
+                // bodies at :61719/:61724 are the DustRng seam).
+                npc.defense_override = Some(def_defense + 14);
+                npc.damage_override = Some(def_damage + 20);
+                if npc.max_hp == def_life_max {
+                    npc.kb_resist_override = Some(npc.knock_back_resist() / 3.0);
+                    npc.hp *= 2;
+                    npc.max_hp *= 2;
+                    let num22 = 1.2f32;
+                    npc.scale *= num22;
+                    npc.x += (wi / 2) as f32;
+                    npc.y += hi as f32;
+                    let nw = (wi as f32 * num22) as i32;
+                    let nh = (hi as f32 * num22) as i32;
+                    npc.size_override = Some((nw as f32, nh as f32));
+                    npc.x -= (nw / 2) as f32;
+                    npc.y -= nh as f32;
+                }
+            }
+            _ => {
+                // :61730-61737 — the voice-change item's HP row needs the
+                // `ItemID.Sets.IsAVoiceChangeItem` table (deferred).
+            }
+        }
+    }
 
-    // :61041-61045 — the type-1 direction-0 latch.
-    if t == 1 && npc.facing == 0 {
+    // :61739-61743 — the type-1 direction-0 latch (`!flag2`: the ore slime
+    // under the player keeps direction 0).
+    if t == 1 && npc.facing == 0 && !flag2 {
         npc.facing = 1;
         npc.net_update = true;
     }
-    // :61046-61052 — the ballooned-slime freeze: frame.Y = 0,
+    // :61744-61750 — the ballooned-slime freeze: frame.Y = 0,
     // frameCounter = 0, rotation = 0, RETURN (zero draws).
     if npc.ai[0] == -999.0 {
         npc.frame = 0;
@@ -965,10 +1378,20 @@ pub fn ai_001_slimes(
         fx.reset_frame_counter = true;
         return fx;
     }
-    // :61053-61059 — the 244 rainbow light/colour: unported kind, the
-    // npc_lights seam (no arm-level draw; the colour is disco-driven).
+    // :61751-61761 — the 244 RainbowSlime. `AI_001_SetRainbowSlimeColor()`
+    // (`:62444-62451`) writes `color = (DiscoR, DiscoG, DiscoB, 100)` and
+    // `alpha = 175` EVERY tick; the `AddLight(center, DiscoR/255, ...)` half
+    // is the draw-side `npc_lights_b::slime_lights` feed (`:61751-61761`),
+    // already ported, so it is NOT re-pushed here (the double-feed rule).
+    // The colour half is still UNPORTED: `Npc::color` exists (the paint-tint
+    // writer above), but the `DiscoRGB` value is computed draw-side
+    // (`npc_lights_b::slime_lights`), so the per-tick `color = (DiscoR, …)`
+    // write is not re-pushed here (the double-feed rule).
+    if t == 244 {
+        npc.alpha = 175;
+    }
 
-    // :61060-61068 — flag3, the "aggressive" gate.
+    // :61762-61770 — flag3, the "aggressive" gate.
     let mut flag3 = !world.day_time
         || npc.hp != npc.max_hp
         || (npc.y as f64) > world.world_surface * 16.0
@@ -976,14 +1399,31 @@ pub fn ai_001_slimes(
     if remix && t == 59 && npc.hp == npc.max_hp {
         flag3 = false;
     }
-    // :61069-61079 — CorruptSlime: always aggressive; Next(30) EVERY tick
+    // :61771-61781 — CorruptSlime: always aggressive; Next(30) EVERY tick
     // (the dust body is the DustRng skip; the gate draw is the arm's).
     if t == 81 {
         flag3 = true;
-        let _dust_gate = rng.next_max(30) == 0;
+        if rng.next_max(30) == 0 {
+            // `:61776-61779` — `Dust.NewDust(position, width, height, 14,
+            // 0, 0, alpha, this.color)`, velocity *= 0.3 after the spawn.
+            fx.dust.push(SlimeDustSpawn {
+                x: npc.x,
+                y: npc.y,
+                width: wi,
+                height: hi,
+                dust_type: 14,
+                speed_x: 0.0,
+                speed_y: 0.0,
+                alpha: npc.alpha as i32,
+                color: npc.color,
+                scale: 1.0,
+                velocity_scale: 0.3,
+                no_gravity: false,
+            });
+        }
     }
-    // :61080-61083 — the Slimer/ToxicSludge proximity aggro (unported
-    // kinds; the row is kept whole-arm). Vector2.Distance <= 200.
+    // :61782-61785 — the Grasshopper/GoldGrasshopper proximity aggro
+    // (both kinds reach this row through their wrappers). Vector2.Distance <= 200.
     if (t == 377 || t == 446) && npc.target != 255 {
         if let Some(p) = target_of(npc, ctx.players) {
             if !p.dead {
@@ -996,26 +1436,43 @@ pub fn ai_001_slimes(
             }
         }
     }
-    // :61084-61095 — Crimslime / HoppinJack / GoldenSlime always aggro.
+    // :61786-61797 — Crimslime / HoppinJack / GoldenSlime always aggro.
     if t == 183 || t == 304 || t == 667 {
         flag3 = true;
     }
-    // :61096-61100 — the RainbowSlime double-step (unported kind).
+    // :61798-61802 — the RainbowSlime double-step (unported kind).
     if t == 244 {
         flag3 = true;
         npc.ai[0] += 2.0;
     }
-    // :61101-61108 — IceSlime: Next(10) EVERY tick (dust body skipped).
+    // :61803-61810 — IceSlime: Next(10) EVERY tick (dust body skipped).
     if t == 147 {
-        let _dust_gate = rng.next_max(10) == 0;
+        if rng.next_max(10) == 0 {
+            // `:61805-61808` — `Dust.NewDust(position, width, height, 76)`,
+            // noGravity, velocity *= 0.1.
+            fx.dust.push(SlimeDustSpawn {
+                x: npc.x,
+                y: npc.y,
+                width: wi,
+                height: hi,
+                dust_type: 76,
+                speed_x: 0.0,
+                speed_y: 0.0,
+                alpha: 0,
+                color: [0; 4],
+                scale: 1.0,
+                velocity_scale: 0.1,
+                no_gravity: true,
+            });
+        }
     }
-    // :61109-61127 — GoldenSlime light (npc_lights seam) + the
+    // :61811-61829 — GoldenSlime light (npc_lights seam) + the
     // speed-short-circuited dust gate: `Length() > 1 || Next(4) != 0` —
     // speed > 1 draws NOTHING.
     if t == 667 && (sqrt_f32(npc.vx, npc.vy) > 1.0 || rng.next_max(4) != 0) {
         // dust body — the DustRng skip.
     }
-    // :61128-61150 — the 676 ShimmerSlime light/dust (W4-f47 keep-one 144:
+    // :61830-61852 — the 676 ShimmerSlime light/dust (W4-f47 keep-one 144:
     // the kind landed, the censused skip retired). The LIGHT half is the
     // RNG-free draw-side feed (`npc_lights.rs`, torch 23 = the shimmer
     // torch's mouseTextColor pulse). The dust gate keeps the EXACT C#
@@ -1026,12 +1483,12 @@ pub fn ai_001_slimes(
         let gate = (sqrt_f32(npc.vx, npc.vy) > 1.0 && rng.next_max(3) == 0)
             || rng.next_max(5) == 0;
         if gate {
-            // :61133-61148 — the roll census (4 NextFloat + the allocator's
+            // :61835-61848 — the roll census (4 NextFloat + the allocator's
             // own 6): NextVector2FromRectangle(Hitbox) = 2 NextFloat
-            // (Utils.cs:1256-1258, the INTEGER-truncated top-left), the
+            // (Utils.cs:1283-1284, the INTEGER-truncated top-left), the
             // hue NextFloat, the scale NextFloat. The velocity derives
-            // from the PRE-netOffset position vs base.Center (`:61139-
-            // 61145`); the colour needs `Main.timeForVisualEffects` and
+            // from the PRE-netOffset position vs base.Center (`:61841-
+            // 61848`); the colour needs `Main.timeForVisualEffects` and
             // the pool — the request rides `wants_shimmer_slime_dust` to
             // the sim drain (the gallop-dust seam; the allocator draws
             // land post-tick, the recorded pool-pass deviation).
@@ -1057,19 +1514,35 @@ pub fn ai_001_slimes(
         }
     }
 
-    // :61151-61211 — the WHOLE SpikedIceSlime block.
+    // :61853-61916 — the WHOLE SpikedIceSlime block.
     if t == 184 {
-        // :61153-61160 — Next(8) EVERY tick (dust body skipped).
-        let _dust_gate = rng.next_max(8) == 0;
+        // `:61855-61862` — Next(8) EVERY tick; on a hit the dust body runs
+        // at `position - velocity`, type 76, noGravity, velocity *= 0.15.
+        if rng.next_max(8) == 0 {
+            fx.dust.push(SlimeDustSpawn {
+                x: npc.x - npc.vx,
+                y: npc.y - npc.vy,
+                width: wi,
+                height: hi,
+                dust_type: 76,
+                speed_x: 0.0,
+                speed_y: 0.0,
+                alpha: 0,
+                color: [0; 4],
+                scale: 1.0,
+                velocity_scale: 0.15,
+                no_gravity: true,
+            });
+        }
         flag3 = true;
-        // :61162-61165 — the shot cooldown.
+        // :61864-61867 — the shot cooldown.
         if npc.local_ai[0] > 0.0 {
             npc.local_ai[0] -= 1.0;
         }
-        // :61166-61210 — the lob gate: !wet && the target alive/aggro.
+        // :61868-61915 — the lob gate: !wet && the target alive/aggro.
         if let Some(p) = target_of(npc, ctx.players) {
         if !ctx.wet && p.active && !p.dead && !p.npc_type_no_aggro {
-            // :61168-61171 — the aim: own centre (FLOAT half), the
+            // :61870-61873 — the aim: own centre (FLOAT half), the
             // player's centre X but TOP Y, f64 sqrt.
             let (cx, cy) = (npc.x + w * 0.5, npc.y + h * 0.5);
             let mut num30 = p.x + p.width as f32 * 0.5 - cx;
@@ -1087,7 +1560,7 @@ pub fn ai_001_slimes(
                 p.height as f32,
             );
             if ctx.expert_mode && num32 < 120.0 && can_hit && npc.vy == 0.0 {
-                // :61172-61192 — the expert five-spike fan.
+                // :61874-61894 — the expert five-spike fan.
                 npc.ai[0] = -40.0;
                 if npc.vy == 0.0 {
                     npc.vx *= 0.9;
@@ -1113,7 +1586,7 @@ pub fn ai_001_slimes(
                     }
                 }
             } else if num32 < 200.0 && can_hit && npc.vy == 0.0 {
-                // :61193-61209 — the classic lob: ONE Next(0, 200)
+                // :61896-61913 — the classic lob: ONE Next(0, 200)
                 // Y-jitter draw, 4.5-speed normalise.
                 npc.ai[0] = -40.0;
                 if npc.vy == 0.0 {
@@ -1139,29 +1612,339 @@ pub fn ai_001_slimes(
         }
         }
     }
-    // :61212-61439 — the 535/658/659/204 shooter blocks: deferred. W4-d41
-    // ported the 535 SpikedSlime KIND (npc.rs, riding the update_slime
-    // stand-in); its 605-spike shooter (:61212-61264, the 184 machine
-    // with Type 605) lands with this module's wiring slice. The flag3
-    // rows keep the machine whole for the future kinds:
-    if t == 535 || t == 658 || t == 659 || t == 204 {
+    // :61916-62156 — the four spike shooters (535 SpikedSlime, 658/659 the
+    // Queen Slime minions, 204 SpikedJungleSlime). Each is its own block in
+    // the C# (not one arm): flag3 = true, the `localAI[0]` cooldown, the
+    // `!wet && active && !dead && !npcTypeNoAggro[type]` gate, an expert fan
+    // and a classic lob.
+    if t == 535 {
+        // :61916-61970.
         flag3 = true;
+        if npc.local_ai[0] > 0.0 {
+            npc.local_ai[0] -= 1.0;
+        }
+        if let Some(p) = target_of(npc, ctx.players) {
+            if !ctx.wet && p.active && !p.dead && !p.npc_type_no_aggro {
+                let (cx, cy) = npc.center();
+                let mut num37 = p.x + p.width as f32 * 0.5 - cx;
+                let mut num38 = p.y - cy;
+                let num39 = sqrt_f32(num37, num38);
+                let hit = slime_can_hit(world, npc.x, npc.y, w, h, p);
+                if ctx.expert_mode && num39 < 120.0 && hit && npc.vy == 0.0 {
+                    // :61931-61949 — the five-spike fan (605, damage 9).
+                    npc.ai[0] = -40.0;
+                    if npc.vy == 0.0 {
+                        npc.vx *= 0.9;
+                    }
+                    if ctx.net_mode != 1 && npc.local_ai[0] == 0.0 {
+                        for k in 0..5 {
+                            let mut sx = (k - 2) as f32;
+                            let mut sy = -4.0f32;
+                            sx *= 1.0 + rng.next_range(-50, 51) as f32 * 0.005;
+                            sy *= 1.0 + rng.next_range(-50, 51) as f32 * 0.005;
+                            let (nx, ny) = normalize_xna(sx, sy);
+                            let speed = 4.0 + rng.next_range(-50, 51) as f32 * 0.01;
+                            fx.shots.push(SlimeShot {
+                                x: cx,
+                                y: cy,
+                                vx: nx * speed,
+                                vy: ny * speed,
+                                kind: 605,
+                                damage: 9,
+                                knockback: 0.0,
+                            });
+                            npc.local_ai[0] = 30.0;
+                        }
+                    }
+                } else if num39 < 200.0 && hit && npc.vy == 0.0 {
+                    // :61951-61968 — the classic lob (one Next(0, 200)).
+                    npc.ai[0] = -40.0;
+                    if npc.vy == 0.0 {
+                        npc.vx *= 0.9;
+                    }
+                    if ctx.net_mode != 1 && npc.local_ai[0] == 0.0 {
+                        num38 = p.y - cy - rng.next_range(0, 200) as f32;
+                        let scale = 4.5 / sqrt_f32(num37, num38);
+                        num37 *= scale;
+                        num38 *= scale;
+                        npc.local_ai[0] = 50.0;
+                        fx.shots.push(SlimeShot {
+                            x: cx,
+                            y: cy,
+                            vx: num37,
+                            vy: num38,
+                            kind: 605,
+                            damage: 9,
+                            knockback: 0.0,
+                        });
+                    }
+                }
+            }
+        }
     }
-    // :61440-61450 — the 377/446 friendly latch (localAI[2] < 90):
-    // unported kinds, deferred with their kinds.
-    // :61451-61458 — the 59 light + torch dust: the npc_lights/DustRng
-    // seams (no arm-level draw).
+    if t == 658 {
+        // :61971-62050 — the blue Queen Slime minion.
+        flag3 = true;
+        if npc.local_ai[0] > 0.0 {
+            npc.local_ai[0] -= 1.0;
+        }
+        if let Some(p) = target_of(npc, ctx.players) {
+            if !ctx.wet && p.active && !p.dead && !p.npc_type_no_aggro {
+                let (cx, cy) = npc.center();
+                let num40 = p.x + p.width as f32 * 0.5 - cx;
+                let num41 = p.y + p.height as f32 * 0.5 - cy;
+                let num42 = sqrt_f32(num40, num41);
+                // `CountNPCS(658)` (`:61985`) needs the `Main.npc` scan; the
+                // port's arm has no sibling list (BLOCKED-CROSSFILE: npc.rs),
+                // so it folds to 0 (`< 5` passes, the `> 4` break never runs).
+                let num43 = 0;
+                let hit = slime_can_hit(world, npc.x, npc.y, w, h, p);
+                if ctx.expert_mode
+                    && num43 < 5
+                    && num40.abs() < 500.0
+                    && num41.abs() < 550.0
+                    && hit
+                    && npc.vy == 0.0
+                {
+                    // :61988-62018 — the three-spike fan (920, MultiLerp dmg).
+                    npc.ai[0] = -40.0;
+                    if npc.vy == 0.0 {
+                        npc.vx *= 0.9;
+                    }
+                    if ctx.net_mode != 1 && npc.local_ai[0] == 0.0 {
+                        for m in 0..3 {
+                            let mut sx = (m - 1) as f32;
+                            let mut sy = -4.0f32;
+                            sx *= 1.0 + rng.next_range(-50, 51) as f32 * 0.005;
+                            sy *= 1.0 + rng.next_range(-50, 51) as f32 * 0.005;
+                            let (nx, ny) = normalize_xna(sx, sy);
+                            let speed = 6.0 + rng.next_range(-50, 51) as f32 * 0.01;
+                            let mut vx = nx * speed;
+                            let mut vy = ny * speed;
+                            if num42 > 350.0 {
+                                vx *= 2.0;
+                                vy *= 2.0;
+                            } else if num42 > 250.0 {
+                                vx *= 1.5;
+                                vy *= 1.5;
+                            }
+                            fx.shots.push(SlimeShot {
+                                x: cx,
+                                y: cy,
+                                vx,
+                                vy,
+                                kind: 920,
+                                damage: attack_damage_multi_lerp(ctx.expert_mode),
+                                knockback: 0.0,
+                            });
+                            npc.local_ai[0] = 25.0;
+                            if num43 > 4 {
+                                break;
+                            }
+                        }
+                    }
+                } else if num40.abs() < 500.0 && num41.abs() < 550.0 && hit && npc.vy == 0.0 {
+                    // :62020-62048 — the classic lob.
+                    let num44 = num42;
+                    npc.ai[0] = -40.0;
+                    if npc.vy == 0.0 {
+                        npc.vx *= 0.9;
+                    }
+                    if ctx.net_mode != 1 && npc.local_ai[0] == 0.0 {
+                        let n41 = p.y - cy - rng.next_range(0, 200) as f32;
+                        let mut scale = 4.5 / sqrt_f32(num40, n41);
+                        scale *= 2.0;
+                        if num44 > 350.0 {
+                            scale *= 2.0;
+                        } else if num44 > 250.0 {
+                            scale *= 1.5;
+                        }
+                        npc.local_ai[0] = 50.0;
+                        fx.shots.push(SlimeShot {
+                            x: cx,
+                            y: cy,
+                            vx: num40 * scale,
+                            vy: n41 * scale,
+                            kind: 920,
+                            damage: attack_damage_multi_lerp(ctx.expert_mode),
+                            knockback: 0.0,
+                        });
+                    }
+                }
+            }
+        }
+    }
+    if t == 659 {
+        // :62051-62099 — the pink Queen Slime minion (921).
+        flag3 = true;
+        if npc.local_ai[0] > 0.0 {
+            npc.local_ai[0] -= 1.0;
+        }
+        if let Some(p) = target_of(npc, ctx.players) {
+            if !ctx.wet && p.active && !p.dead && !p.npc_type_no_aggro {
+                let (cx, cy) = npc.center();
+                let num45 = p.x + p.width as f32 * 0.5 - cx;
+                let num46 = p.y + p.height as f32 * 0.5 - cy;
+                let num47 = sqrt_f32(num45, num46);
+                let num48 = num47;
+                let hit = slime_can_hit(world, npc.x, npc.y, w, h, p);
+                if num45.abs() < 500.0
+                    && num46.abs() < 550.0
+                    && hit
+                    && npc.vy == 0.0
+                {
+                    npc.ai[0] = -40.0;
+                    if npc.vy == 0.0 {
+                        npc.vx *= 0.9;
+                    }
+                    if ctx.net_mode != 1 && npc.local_ai[0] == 0.0 {
+                        let n46 = p.y - cy - rng.next_range(0, 200) as f32;
+                        let mut scale = 4.5 / sqrt_f32(num45, n46);
+                        scale *= 2.0;
+                        if num48 > 350.0 {
+                            scale *= 1.75;
+                        } else if num48 > 250.0 {
+                            scale *= 1.25;
+                        }
+                        npc.local_ai[0] = if ctx.expert_mode { 30.0 } else { 40.0 };
+                        fx.shots.push(SlimeShot {
+                            x: cx,
+                            y: cy,
+                            vx: num45 * scale,
+                            vy: n46 * scale,
+                            kind: 921,
+                            damage: attack_damage_multi_lerp(ctx.expert_mode),
+                            knockback: 0.0,
+                        });
+                    }
+                }
+            }
+        }
+    }
+    if t == 204 {
+        // :62100-62156 — the SpikedJungleSlime (176; the two blocks are
+        // independent `if`s in the C#, not an else-chain).
+        flag3 = true;
+        if npc.local_ai[0] > 0.0 {
+            npc.local_ai[0] -= 1.0;
+        }
+        if let Some(p) = target_of(npc, ctx.players) {
+            if !ctx.wet && p.active && !p.dead && !p.npc_type_no_aggro {
+                let (cx, cy) = npc.center();
+                let mut num49 = p.x + p.width as f32 * 0.5 - cx;
+                let mut num50 = p.y - cy;
+                let num51 = sqrt_f32(num49, num50);
+                // The C# probes a box lifted 20 px and 20 px taller
+                // (`:62113`/`:62135`).
+                let hit = crate::projectile::can_hit(
+                    world,
+                    npc.x,
+                    npc.y - 20.0,
+                    w,
+                    h + 20.0,
+                    p.x,
+                    p.y,
+                    p.width as f32,
+                    p.height as f32,
+                );
+                if ctx.expert_mode && num51 < 200.0 && hit && npc.vy == 0.0 {
+                    npc.ai[0] = -40.0;
+                    if npc.vy == 0.0 {
+                        npc.vx *= 0.9;
+                    }
+                    if ctx.net_mode != 1 && npc.local_ai[0] == 0.0 {
+                        for k in 0..5 {
+                            let mut sx = (k - 2) as f32;
+                            let mut sy = -2.0f32;
+                            sx *= 1.0 + rng.next_range(-50, 51) as f32 * 0.02;
+                            sy *= 1.0 + rng.next_range(-50, 51) as f32 * 0.02;
+                            let (nx, ny) = normalize_xna(sx, sy);
+                            let speed = 3.0 + rng.next_range(-50, 51) as f32 * 0.01;
+                            fx.shots.push(SlimeShot {
+                                x: cx,
+                                y: cy,
+                                vx: nx * speed,
+                                vy: ny * speed,
+                                kind: 176,
+                                damage: 13,
+                                knockback: 0.0,
+                            });
+                            npc.local_ai[0] = 80.0;
+                        }
+                    }
+                }
+                if num51 < 400.0 && hit && npc.vy == 0.0 {
+                    npc.ai[0] = -80.0;
+                    if npc.vy == 0.0 {
+                        npc.vx *= 0.9;
+                    }
+                    if ctx.net_mode != 1 && npc.local_ai[0] == 0.0 {
+                        num50 = p.y - cy - rng.next_range(-30, 20) as f32;
+                        num50 -= num51 * 0.05;
+                        num49 = p.x - cx - rng.next_range(-20, 20) as f32;
+                        let scale = 7.0 / sqrt_f32(num49, num50);
+                        num49 *= scale;
+                        num50 *= scale;
+                        npc.local_ai[0] = 65.0;
+                        fx.shots.push(SlimeShot {
+                            x: cx,
+                            y: cy,
+                            vx: num49,
+                            vy: num50,
+                            kind: 176,
+                            damage: 13,
+                            knockback: 0.0,
+                        });
+                    }
+                }
+            }
+        }
+    }
+    // :62157-62167 — the 377/446 friendly latch: below 90 it counts up,
+    // at 90 the critter stops being friendly. 446 (GoldGrasshopper) applies
+    // it in its own wrapper (`npc.rs::update_gold_grasshopper`, which calls
+    // this arm first); the 377 wrapper stops at [`ai_001_slimes`], so the
+    // latch lands here for it (C# runs it inside `AI_001_Slimes`).
+    if t == 377 {
+        if npc.local_ai[2] < 90.0 {
+            npc.local_ai[2] += 1.0;
+        } else {
+            npc.friendly = false;
+        }
+    }
+    // :62168-62175 — the 59 light + torch dust (a04-s044-1): the AddLight
+    // and the every-tick `Dust.NewDust(pos, w, h, 6, vx*0.2, vy*0.2, 100,
+    // default, 1.7)` body, noGravity.
+    if t == 59 {
+        let (lx, ly) = (((npc.x + wi as f32 * 0.5) / 16.0) as i32,
+                        ((npc.y + hi as f32 * 0.5) / 16.0) as i32);
+        npc.wants_ai_light.push((lx, ly, [1.0, 0.3, 0.1]));
+        fx.dust.push(SlimeDustSpawn {
+            x: npc.x,
+            y: npc.y,
+            width: wi,
+            height: hi,
+            dust_type: 6,
+            speed_x: npc.vx * 0.2,
+            speed_y: npc.vy * 0.2,
+            alpha: 100,
+            color: [0; 4],
+            scale: 1.7,
+            velocity_scale: 1.0,
+            no_gravity: true,
+        });
+    }
 
-    // :61459-61462 — the ai[2] countdown (the stuck-flip's 200-tick gate).
+    // :62176-62179 — the ai[2] countdown (the stuck-flip's 200-tick gate).
     if npc.ai[2] > 1.0 {
         npc.ai[2] -= 1.0;
     }
-    // :61463-61510 — the wet tail.
+    // :62180-62227 — the wet tail.
     if ctx.wet {
         if npc.collide_y {
             npc.vy = -2.0;
         }
-        // :61469-61473 — the wet stuck-flip: ai[3] == position.X while
+        // :62186-62190 — the wet stuck-flip: ai[3] == position.X while
         // rising → flip + ai[2] = 200 (TICKS, not the stand-in's seconds).
         if npc.vy < 0.0 && npc.ai[3] == npc.x {
             npc.facing *= -1;
@@ -1171,7 +1954,7 @@ pub fn ai_001_slimes(
             npc.ai[3] = npc.x;
         }
         if t == 59 && !remix {
-            // :61478-61493 — the LavaSlime buoyancy: the directionY lift
+            // :62195-62210 — the LavaSlime buoyancy: the directionY lift
             // and the -10 cap.
             if npc.vy > 2.0 {
                 npc.vy *= 0.9;
@@ -1183,7 +1966,7 @@ pub fn ai_001_slimes(
                 npc.vy = -10.0;
             }
         } else {
-            // :61494-61505 — the generic buoyancy.
+            // :62211-62222 — the generic buoyancy.
             if npc.vy > 2.0 {
                 npc.vy *= 0.9;
             }
@@ -1192,33 +1975,33 @@ pub fn ai_001_slimes(
                 npc.vy = -4.0;
             }
         }
-        // :61506-61509 — the re-aim at the countdown's last tick
+        // :62223-62226 — the re-aim at the countdown's last tick
         // (the C#'s non-short-circuit `&` on two pure reads).
         if npc.ai[2] == 1.0 && flag3 {
             aim(npc, world, ctx);
         }
     }
-    // :61511-61517 — aiAction reset + the init latch.
+    // :62228-62234 — aiAction reset + the init latch.
     npc.ai_action = 0;
     if npc.ai[2] == 0.0 {
         npc.ai[0] = -100.0;
         npc.ai[2] = 1.0;
         aim(npc, world, ctx);
     }
-    // :61518-61703 — the grounded machine.
+    // :62235-62422 — the grounded machine.
     if npc.vy == 0.0 {
-        // :61520-61523 — the landing unstick nudge.
+        // :62236-62240 — the landing unstick nudge.
         if npc.collide_y && npc.old_vy != 0.0 && solid_collision(world, npc.x, npc.y, wi, hi) {
             npc.x -= npc.vx + npc.facing as f32;
         }
-        // :61524-61529 — the grounded stuck-flip + the anchor clear.
+        // :62241-62246 — the grounded stuck-flip + the anchor clear.
         if npc.ai[3] == npc.x {
             npc.facing *= -1;
             npc.ai[2] = 200.0;
         }
         npc.ai[3] = 0.0;
         if npc.ai[1] == 3609.0 {
-            // :61530-61541 — the ConveyorSlime row (content-gated; the
+            // :62247-62258 — the ConveyorSlime row (content-gated; the
             // branch is kept verbatim for the A1-5 wave).
             if npc.facing < 0 {
                 npc.vx -= 0.1;
@@ -1227,19 +2010,19 @@ pub fn ai_001_slimes(
             }
             npc.vx = npc.vx.clamp(-2.5, 2.5);
         } else {
-            // :61542-61549 — the landing brake: ×0.8 with the f64 ±0.1
+            // :62259-62265 — the landing brake: ×0.8 with the f64 ±0.1
             // deadband (the stand-in's ×0.6 is invented).
             npc.vx *= 0.8;
             if (npc.vx as f64) > -0.1 && (npc.vx as f64) < 0.1 {
                 npc.vx = 0.0;
             }
         }
-        // :61550-61554 — the cadence tick (flag3 doubles it).
+        // :62267-62271 — the cadence tick (flag3 doubles it).
         if flag3 {
             npc.ai[0] += 1.0;
         }
         npc.ai[0] += 1.0;
-        // :61555-61602 — the per-type cadence bonuses.
+        // :62272-62319 — the per-type cadence bonuses.
         if t == 59 && !remix {
             npc.ai[0] += 2.0;
         }
@@ -1262,7 +2045,7 @@ pub fn ai_001_slimes(
             npc.ai[0] += 3.0;
         }
         if t == 304 {
-            // :61585 — INTEGER life/lifeMax division (0 damaged, 1 full)
+            // :62300 — INTEGER life/lifeMax division (0 damaged, 1 full)
             // — the int-vs-float class, port verbatim.
             let num49 = ((1 - npc.hp / npc.max_hp) * 10) as f32;
             npc.ai[0] += num49;
@@ -1271,7 +2054,7 @@ pub fn ai_001_slimes(
             npc.ai[0] += 3.0;
         }
         if t == 81 {
-            // :61592-61602 — the C#'s `scale >= 0f` is true for every
+            // :62309-62319 — the C#'s `scale >= 0f` is true for every
             // live scale; port verbatim.
             if npc.scale >= 0.0 {
                 npc.ai[0] += 4.0;
@@ -1279,7 +2062,7 @@ pub fn ai_001_slimes(
                 npc.ai[0] += 1.0;
             }
         }
-        // :61603-61624 — the tier windows.
+        // :62320-62341 — the tier windows.
         let mut num50 = -1000.0f32;
         if t == 659 {
             num50 = -500.0;
@@ -1298,7 +2081,7 @@ pub fn ai_001_slimes(
             num51 = 3;
         }
         if num51 > 0 {
-            // :61625-61698 — the hop.
+            // :62342-62417 — the hop.
             npc.net_update = true;
             if flag3 && npc.ai[2] == 1.0 {
                 aim(npc, world, ctx);
@@ -1332,7 +2115,7 @@ pub fn ai_001_slimes(
                 npc.vx *= 1.2;
             }
             if t == 685 {
-                // :61670-61678 — the BoundTownSlime hop: half height,
+                // :62387-62395 — the BoundTownSlime hop: half height,
                 // fifth speed, ONE Next(2) direction-flip draw per hop.
                 npc.vy *= 0.5;
                 npc.vx *= 0.2;
@@ -1345,7 +2128,7 @@ pub fn ai_001_slimes(
                 npc.vx *= 1.2;
             }
             if t == 377 || t == 446 {
-                // :61684-61697 — the Slimer rows + the ceiling check.
+                // :62401-62416 — the Grasshopper/GoldGrasshopper rows + the ceiling check.
                 npc.vy *= 0.9;
                 npc.vx *= 0.6;
                 if flag3 {
@@ -1360,21 +2143,21 @@ pub fn ai_001_slimes(
                 }
             }
         } else if npc.ai[0] >= -30.0 {
-            // :61699-61702 — the wind-up frame flag (FindFrame reads it).
+            // :62418-62421 — the wind-up frame flag (FindFrame reads it).
             npc.ai_action = 1;
         }
     } else if npc.target < 255
         && ((npc.facing == 1 && npc.vx < 3.0) || (npc.facing == -1 && npc.vx > -3.0))
     {
-        // :61704-61722 — the air steer.
+        // :62423-62441 — the air steer.
         if npc.collide_x && npc.vx.abs() == 0.2 {
-            // :61706-61709 — the 1.4-px wall nudge.
+            // :62425-62428 — the 1.4-px wall nudge.
             npc.x -= 1.4 * npc.facing as f32;
         }
         if npc.collide_y && npc.old_vy != 0.0 && solid_collision(world, npc.x, npc.y, wi, hi) {
             npc.x -= npc.vx + npc.facing as f32;
         }
-        // :61714-61721 — accelerate toward the facing under the 3 cap,
+        // :62433-62440 — accelerate toward the facing under the 3 cap,
         // else damp ×0.93 (the f64 ±0.01 comparisons are the C#'s).
         if (npc.facing == -1 && (npc.vx as f64) < 0.01)
             || (npc.facing == 1 && (npc.vx as f64) > -0.01)
@@ -1412,9 +2195,9 @@ mod tests {
         World::new("t".into(), 200, 120)
     }
 
-    /// A blue slime (24×18, `NPC.cs:8574-8575`) at the surface in daylight
-    /// at full hp — `flag3 == false` (`:61061`). `ai[1]` is the C# "checked,
-    /// empty" latch (`-1`, `:60358`) so the item-content init never runs in
+    /// A blue slime (24×18, `NPC.cs:8612-8615`) at the surface in daylight
+    /// at full hp — `flag3 == false` (`:61762-61770`). `ai[1]` is the C# "checked,
+    /// empty" latch (`-1`, `:61053`) so the item-content init never runs in
     /// the movement witnesses (it would add spawn-time draws); use
     /// [`fresh_slime`] for the init tests.
     fn slime(kind: NpcKind) -> Npc {
@@ -1459,7 +2242,7 @@ mod tests {
         w
     }
 
-    /// `NPC.cs:61511-61664` — the cadence is the ai[0] tick counter and
+    /// `NPC.cs:62235-62422` — the cadence is the ai[0] tick counter and
     /// draws ZERO RNG: a daylight full-hp surface slime ticks +1 per
     /// grounded tick and hops at 0 with vy=-6, vx += 2·direction,
     /// ai[0] = -120 + (-1000) = -1120. No sine, no distance gate.
@@ -1474,17 +2257,17 @@ mod tests {
         let mirror = rng.clone();
         let fx = ai_001_slimes(&mut n, &w, &ctx, &mut rng);
         assert_eq!(fx, SlimeEffects::default());
-        assert_eq!(n.vy, -6.0, "tier-1 hop (:61649)");
-        assert_eq!(n.vx, 2.0, "vx += 2·direction (:61650)");
-        assert_eq!(n.ai[0], -1120.0, "ai[0] = -120 + num50 (:61655-61658)");
-        assert!(n.net_update, "(:61627)");
+        assert_eq!(n.vy, -6.0, "tier-1 hop (:62366)");
+        assert_eq!(n.vx, 2.0, "vx += 2·direction (:62367)");
+        assert_eq!(n.ai[0], -1120.0, "ai[0] = -120 + num50 (:62372-62375)");
+        assert!(n.net_update, "(:62344)");
         assert_eq!(rng, mirror, "the cadence draws NOTHING");
     }
 
-    /// `NPC.cs:61550-61554` — flag3 (night) doubles the tick; the tier-2
+    /// `NPC.cs:62267-62271` — flag3 (night) doubles the tick; the tier-2
     /// window [-1000, -500] resets ai[0] = -120 + 2·num50 = -2120; the
     /// tier-3 window [-2000, -1500] hops vy=-8, vx += 3·dir, ai[0] = -200
-    /// and stamps ai[3] = position.X (`:61632-61646`).
+    /// and stamps ai[3] = position.X (`:62349-62362`).
     #[test]
     fn s1_d_3_slime_the_tier_windows_and_resets_match() {
         let mut w = day_world();
@@ -1497,15 +2280,15 @@ mod tests {
         let mut rng = UnifiedRandom::new(42);
         ai_001_slimes(&mut n, &w, &ctx, &mut rng);
         assert_eq!(n.vy, -6.0);
-        assert_eq!(n.ai[0], -2120.0, "tier 2: -120 + 2·num50 (:61662)");
+        assert_eq!(n.ai[0], -2120.0, "tier 2: -120 + 2·num50 (:62379)");
         // tier 3: -2002 + 2 = -2000 → the window's edge.
         let mut n = slime(NpcKind::Slime);
         n.ai[0] = -2002.0;
         ai_001_slimes(&mut n, &w, &ctx, &mut rng);
-        assert_eq!(n.vy, -8.0, "(:61634)");
-        assert_eq!(n.vx, 3.0, "(:61639)");
-        assert_eq!(n.ai[0], -200.0, "(:61644)");
-        assert_eq!(n.ai[3], n.x, "(:61645)");
+        assert_eq!(n.vy, -8.0, "(:62351)");
+        assert_eq!(n.vx, 3.0, "(:62356)");
+        assert_eq!(n.ai[0], -200.0, "(:62361)");
+        assert_eq!(n.ai[3], n.x, "(:62362)");
         // tier 1 via ai[0] >= 0: -2 + 2 = 0.
         let mut n = slime(NpcKind::Slime);
         n.ai[0] = -2.0;
@@ -1513,7 +2296,7 @@ mod tests {
         assert_eq!(n.ai[0], -1120.0, "tier 1: -120 + num50");
     }
 
-    /// `NPC.cs:61555-61558`/`:61635-61654` — the LavaSlime rows: +2/tick
+    /// `NPC.cs:62272-62275`/`:62351-62371` — the LavaSlime rows: +2/tick
     /// cadence, tier-1 vx += 4·direction, tier-3 vy = -10 and
     /// vx += 3.5·direction.
     #[test]
@@ -1526,15 +2309,15 @@ mod tests {
         let mut rng = UnifiedRandom::new(42);
         ai_001_slimes(&mut n, &w, &ctx, &mut rng);
         assert_eq!(n.vy, -6.0);
-        assert_eq!(n.vx, 4.0, "2·dir + 2·dir (:61650-61654)");
+        assert_eq!(n.vx, 4.0, "2·dir + 2·dir (:62367-62371)");
         let mut n = slime(NpcKind::LavaSlime);
         n.ai[0] = -2003.0; // +3 = -2000 → tier 3
         ai_001_slimes(&mut n, &w, &ctx, &mut rng);
-        assert_eq!(n.vy, -10.0, "-8 - 2 (:61634-61638)");
-        assert_eq!(n.vx, 3.5, "3·dir + 0.5·dir (:61639-61643)");
+        assert_eq!(n.vy, -10.0, "-8 - 2 (:62351-62355)");
+        assert_eq!(n.vx, 3.5, "3·dir + 0.5·dir (:62356-62360)");
     }
 
-    /// `NPC.cs:61544-61548` — the landing brake ×0.8 with the f64 ±0.1
+    /// `NPC.cs:62259-62265` — the landing brake ×0.8 with the f64 ±0.1
     /// deadband: 0.0625 → 0.05 → snap 0; 0.25 → 0.2 stays.
     #[test]
     fn s1_d_3_slime_the_landing_brake_deadband_is_f64() {
@@ -1554,7 +2337,7 @@ mod tests {
         assert_eq!(n.vx, 0.25f32 * 0.8, "0.2 stays (the ×0.6 is gone)");
     }
 
-    /// `NPC.cs:61524-61529` — the grounded stuck-flip: ai[3] == position.X
+    /// `NPC.cs:62241-62246` — the grounded stuck-flip: ai[3] == position.X
     /// → direction flips and ai[2] = 200 TICKS; ai[3] then clears to 0.
     #[test]
     fn s1_d_3_slime_the_grounded_stuck_flip_writes_ticks() {
@@ -1566,15 +2349,15 @@ mod tests {
         n.ai[3] = n.x;
         let mut rng = UnifiedRandom::new(42);
         ai_001_slimes(&mut n, &w, &ctx, &mut rng);
-        assert_eq!(n.facing, -1, "direction *= -1 (:61526)");
-        assert_eq!(n.ai[3], 0.0, "the anchor clears (:61529)");
+        assert_eq!(n.facing, -1, "direction *= -1 (:62243)");
+        assert_eq!(n.ai[3], 0.0, "the anchor clears (:62246)");
         // ai[2] was 200, the countdown does not run again this tick.
-        assert_eq!(n.ai[2], 200.0, "ai[2] = 200 ticks (:61527)");
+        assert_eq!(n.ai[2], 200.0, "ai[2] = 200 ticks (:62244)");
     }
 
-    /// `NPC.cs:61463-61505` — the wet tail: collideY → vy = -2, then the
+    /// `NPC.cs:62180-62227` — the wet tail: collideY → vy = -2, then the
     /// -0.5/tick buoyancy (cap -4); the LavaSlime arm lifts -0.8 more on
-    /// directionY < 0 and caps at -10 (`:61478-61493`).
+    /// directionY < 0 and caps at -10 (`:62195-62210`).
     #[test]
     fn s1_d_3_slime_the_wet_tail_and_lava_buoyancy_match() {
         let w = day_world();
@@ -1587,7 +2370,7 @@ mod tests {
         n.ai[3] = 12345.0; // not stuck
         let mut rng = UnifiedRandom::new(42);
         ai_001_slimes(&mut n, &w, &ctx, &mut rng);
-        assert_eq!(n.vy, -2.5, "-2 then -0.5 (:61467/:61500)");
+        assert_eq!(n.vy, -2.5, "-2 then -0.5 (:62184/:62205)");
         let mut n = slime(NpcKind::LavaSlime);
         n.ai[0] = -50.0;
         n.collide_y = true;
@@ -1596,10 +2379,10 @@ mod tests {
         ai_001_slimes(&mut n, &w, &ctx, &mut rng);
         // f32 order: (-2 - 0.8) - 0.5 — the intermediate -2.8 rounds to
         // -2.79999995, so the result is NOT bit-equal to the literal -3.3.
-        assert_eq!(n.vy, (-2.0f32 - 0.8) - 0.5, "-2 - 0.8 - 0.5 (:61486-61488)");
+        assert_eq!(n.vy, (-2.0f32 - 0.8) - 0.5, "-2 - 0.8 - 0.5 (:62203-62205)");
     }
 
-    /// `NPC.cs:61704-61721` — the air steer: +0.2·direction under the 3
+    /// `NPC.cs:62423-62441` - the air steer: +0.2·direction under the 3
     /// cap, ×0.93 against it, and the collideX |vx| == 0.2 → 1.4-px nudge.
     #[test]
     fn s1_d_3_slime_the_air_steer_and_wall_nudge_match() {
@@ -1612,7 +2395,7 @@ mod tests {
         n.vx = 0.0;
         let mut rng = UnifiedRandom::new(42);
         ai_001_slimes(&mut n, &w, &ctx, &mut rng);
-        assert_eq!(n.vx, 0.2, "+0.2·direction (:61716)");
+        assert_eq!(n.vx, 0.2, "+0.2·direction (:62435)");
         // against the facing: damp.
         let mut n = slime(NpcKind::Slime);
         n.target = 0;
@@ -1620,7 +2403,7 @@ mod tests {
         n.vy = -1.0;
         n.vx = 1.0;
         ai_001_slimes(&mut n, &w, &ctx, &mut rng);
-        assert_eq!(n.vx, 1.0f32 * 0.93, "(:61720)");
+        assert_eq!(n.vx, 1.0f32 * 0.93, "(:62439)");
         // the nudge: collideX && |vx| == 0.2.
         let mut n = slime(NpcKind::Slime);
         n.target = 0;
@@ -1629,11 +2412,11 @@ mod tests {
         n.collide_x = true;
         let x0 = n.x;
         ai_001_slimes(&mut n, &w, &ctx, &mut rng);
-        assert_eq!(n.x, x0 - 1.4, "(:61708)");
+        assert_eq!(n.x, x0 - 1.4, "(:62427)");
         assert_eq!(n.vx, 0.2f32 + 0.2, "then the steer accelerates");
     }
 
-    /// `NPC.cs:90880-90953` — gravity: 0.3 × the depth factor clamped
+    /// `NPC.cs:92134-92212` — gravity: 0.3 × the depth factor clamped
     /// [0.25, 1], cap 10; wet water 0.2/7, honey 0.1/4, shimmer 0.15/5.5
     /// (the two merges the live arm lacks). maxTilesX 4200 → num = 1,
     /// the offset row 70; worldSurface 300 → the factor's denominator 50.
@@ -1647,11 +2430,11 @@ mod tests {
         assert_eq!(slime_gravity(1120.0, 4200, 300.0, true, false, false), (0.2, 7.0));
         assert_eq!(slime_gravity(1120.0, 4200, 300.0, true, true, false), (0.1, 4.0));
         assert_eq!(slime_gravity(1120.0, 4200, 300.0, true, false, true), (0.15, 5.5));
-        // shimmer wins over honey (the else-if order, :90939-90948).
+        // shimmer wins over honey (the else-if order, :92196-92205).
         assert_eq!(slime_gravity(1120.0, 4200, 300.0, true, true, true), (0.15, 5.5));
     }
 
-    /// `NPC.cs:61512-61517` — the init latch: ai[2] == 0 → ai[0] = -100,
+    /// `NPC.cs:62228-62234` — the init latch: ai[2] == 0 → ai[0] = -100,
     /// ai[2] = 1, TargetClosest (the target slot fills).
     #[test]
     fn s1_d_3_slime_the_init_latch_aims_and_seeds() {
@@ -1665,14 +2448,14 @@ mod tests {
         let mirror = rng.clone();
         ai_001_slimes(&mut n, &w, &ctx, &mut rng);
         assert_eq!(n.ai[2], 1.0);
-        assert_eq!(n.target, 0, "TargetClosest (:61516)");
+        assert_eq!(n.target, 0, "TargetClosest (:62233)");
         assert_eq!(n.facing, 1, "the player is to the right");
         // ai[0] = -100 then the grounded +1 → -99.
         assert_eq!(n.ai[0], -99.0);
         assert_eq!(rng, mirror, "TargetClosest is RNG-free");
     }
 
-    /// `NPC.cs:61046-61052` — the ballooned freeze: frame/rotation zero,
+    /// `NPC.cs:61744-61750` — the ballooned freeze: frame/rotation zero,
     /// the frameCounter reset request, EARLY RETURN, zero draws.
     #[test]
     fn s1_d_3_slime_the_ballooned_freeze_returns_without_draws() {
@@ -1694,7 +2477,7 @@ mod tests {
         assert_eq!(rng, mirror);
     }
 
-    /// `NPC.cs:61101` — the IceSlime dust gate draws Next(10) EVERY tick
+    /// `NPC.cs:61803` — the IceSlime dust gate draws Next(10) EVERY tick
     /// (even airborne, even with no target) — the RNG-order contract
     /// S1-A-10: the draw is the gate, the dust body is the DustRng skip.
     #[test]
@@ -1707,11 +2490,11 @@ mod tests {
         let mut rng = UnifiedRandom::new(42);
         let mut mirror = rng.clone();
         ai_001_slimes(&mut n, &w, &ctx, &mut rng);
-        let _ = mirror.next_max(10); // the ONE cited draw (:61101)
+        let _ = mirror.next_max(10); // the ONE cited draw (:61803)
         assert_eq!(rng, mirror, "exactly one Next(10)");
     }
 
-    /// W4-f47 keep-one 144 — `NPC.cs:61131`: the 676 gate is
+    /// W4-f47 keep-one 144 — `NPC.cs:61830-61852`: the 676 gate is
     /// `(speed > 1 && Next(3) == 0) || Next(5) == 0`. A SLOW slime
     /// (speed <= 1) draws NOTHING for the first term — exactly ONE
     /// Next(5); on a hit the body rolls 4 NextFloat (the hitbox pair, the
@@ -1739,7 +2522,7 @@ mod tests {
         ai_001_slimes(&mut n, &w, &ctx, &mut rng);
         assert_eq!(mirror.next_max(5), 0, "the gate hit");
         // The body: NextVector2FromRectangle(Hitbox) = 2 NextFloat over
-        // the INTEGER-truncated top-left (160, 16) 24x18 (`Utils.cs:1258`),
+        // the INTEGER-truncated top-left (160, 16) 24x18 (`Utils.cs:1283`),
         // then the hue jitter + the scale NextFloat.
         let fx = mirror.next_float();
         let fy = mirror.next_float();
@@ -1753,7 +2536,7 @@ mod tests {
         assert_eq!(d.hue_jitter, hue);
         assert_eq!(d.scale, sc * 0.3 + 0.5);
         // The velocity: (pos - Center) * 0.1, X ×0.25, positive Y flipped
-        // (`:61139-61145`); Center = (172, 25) for the 24x18 box at (160,16).
+        // (`:61841-61848`); Center = (172, 25) for the 24x18 box at (160,16).
         let vx = (d.x - 172.0) * 0.1 * 0.25;
         let mut vy = (d.y - 25.0) * 0.1;
         if vy > 0.0 {
@@ -1763,7 +2546,7 @@ mod tests {
         assert_eq!(d.vy, vy);
     }
 
-    /// `NPC.cs:61131` — a FAST slime (speed > 1) draws Next(3) FIRST; when
+    /// `NPC.cs:61830-61852` — a FAST slime (speed > 1) draws Next(3) FIRST; when
     /// it hits 0 the `||` short-circuits — NO Next(5). The stream twin
     /// pins the order: Next(3) then the 4-NextFloat body.
     #[test]
@@ -1793,7 +2576,7 @@ mod tests {
         assert_eq!(n.wants_shimmer_slime_dust.len(), 1);
     }
 
-    /// `NPC.cs:61131` — both gates failing: the fast slime draws Next(3)
+    /// `NPC.cs:61830-61852` — both gates failing: the fast slime draws Next(3)
     /// (non-zero) THEN Next(5) (non-zero) — two draws, no body, no request.
     #[test]
     fn w4_f47_the_shimmer_slime_double_miss_draws_both_gates_only() {
@@ -1820,7 +2603,7 @@ mod tests {
         assert!(n.wants_shimmer_slime_dust.is_empty());
     }
 
-    /// `NPC.cs:61193-61208` — the classic 184 lob: ai[0] = -40, vx ×0.9,
+    /// `NPC.cs:61896-61913` — the classic 184 lob: ai[0] = -40, vx ×0.9,
     /// ONE Next(0, 200) Y-jitter draw (after the every-tick Next(8)),
     /// localAI[0] = 50, one 174 shot at 4.5 speed, damage 9.
     #[test]
@@ -1832,25 +2615,25 @@ mod tests {
         let mut n = slime(NpcKind::SpikedIceSlime);
         n.ai[0] = -50.0;
         n.vx = 1.0;
-        // `:61166` reads `Main.player[this.target]` literally; the one
+        // `:61868` reads `Main.player[this.target]` literally; the one
         // candidate is slot 0 (a stale 255 is the inactive placeholder,
         // which never fires the shooter).
         n.target = 0;
         let mut rng = UnifiedRandom::new(42);
         let mut mirror = rng.clone();
         let fx = ai_001_slimes(&mut n, &w, &ctx, &mut rng);
-        // the shooter writes -40 (:61195); 184 sets flag3 = true
-        // (:61161), so the grounded cadence double-ticks +2 (:61550-61554).
+        // the shooter writes -40 (:61898); 184 sets flag3 = true
+        // (:61863), so the grounded cadence double-ticks +2 (:62267-62271).
         assert_eq!(n.ai[0], -38.0);
-        // ×0.9 (:61198) then the landing brake ×0.8 (:61544).
+        // ×0.9 (:61901) then the landing brake ×0.8 (:62261).
         assert_eq!(n.vx, 1.0f32 * 0.9 * 0.8);
-        assert_eq!(n.local_ai[0], 50.0, "(:61206)");
+        assert_eq!(n.local_ai[0], 50.0, "(:61910)");
         assert_eq!(fx.shots.len(), 1);
         assert_eq!(fx.shots[0].kind, 174);
         assert_eq!(fx.shots[0].damage, 9);
-        let jitter = mirror.next_max(8); // the dust gate (:61153)
+        let jitter = mirror.next_max(8); // the dust gate (:61855)
         let _ = jitter;
-        let y_jitter = mirror.next_range(0, 200); // (:61202)
+        let y_jitter = mirror.next_range(0, 200); // (:61905)
         assert_eq!(rng, mirror, "exactly Next(8) + Next(0,200)");
         // the shot's speed is the 4.5 normalise of the jittered aim.
         let s = &fx.shots[0];
@@ -1859,7 +2642,7 @@ mod tests {
         let _ = y_jitter;
     }
 
-    /// `NPC.cs:61172-61191` — the expert fan: 5 spikes × 3 draws = 15
+    /// `NPC.cs:61874-61894` - the expert fan: 5 spikes × 3 draws = 15
     /// draws after the Next(8) gate; localAI[0] = 30; the cooldown blocks
     /// the next volley (zero shooter draws while it counts down).
     #[test]
@@ -1870,14 +2653,14 @@ mod tests {
         ctx.expert_mode = true;
         let mut n = slime(NpcKind::SpikedIceSlime);
         n.ai[0] = -50.0;
-        // `:61166`'s `Main.player[this.target]` — the one candidate is
+        // `:61868`'s `Main.player[this.target]` — the one candidate is
         // slot 0; 255 is the inactive placeholder (no shooter).
         n.target = 0;
         let mut rng = UnifiedRandom::new(42);
         let mut mirror = rng.clone();
         let fx = ai_001_slimes(&mut n, &w, &ctx, &mut rng);
-        assert_eq!(fx.shots.len(), 5, "the five-spike fan (:61181)");
-        assert_eq!(n.local_ai[0], 30.0, "(:61189)");
+        assert_eq!(fx.shots.len(), 5, "the five-spike fan (:61883)");
+        assert_eq!(n.local_ai[0], 30.0, "(:61892)");
         let _ = mirror.next_max(8);
         for _ in 0..15 {
             let _ = mirror.next_range(-50, 51);
@@ -1893,7 +2676,7 @@ mod tests {
         assert_eq!(rng, m2);
     }
 
-    /// `Collision.cs:1572-1651` — WetCollision: a honey cell under the
+    /// `Collision.cs:1575-1655` — WetCollision: a honey cell under the
     /// body sets (true, true, false); a shimmer cell (true, false, true);
     /// plain water (true, false, false); dry (false, false, false).
     #[test]
@@ -1913,7 +2696,7 @@ mod tests {
     }
 
     /// W4-f2 closeout (e9b union, research/94 §9) — the surface inset
-    /// (`Collision.cs:1610-1612`): a liquid-1 cell's top drops by
+    /// (`Collision.cs:1608-1617`): a liquid-1 cell's top drops by
     /// `(256-1)/32*2 ≈ 15.94` px and its height shrinks to 1 — a shallow
     /// probe ABOVE the inset surface misses where the full cell would
     /// hit. e9b's re-derived witness adapted to the port's shared probe
@@ -1950,13 +2733,53 @@ mod tests {
         assert!(wet_collision(&w, 61.0 * 16.0, 958.0, 18, 40).0, "the inset band hits");
     }
 
+    /// a04-s045-4 (a) — the SLOPED-tile arm (`Collision.cs:1630-1651`): an
+    /// ACTIVE liquid-less sloped tile with liquid only in the cell ABOVE
+    /// wets from that above cell's kind (honey here). The above cell does
+    /// not overlap the probe itself, so only the else-arm can hit.
+    #[test]
+    fn a04_s045_4_the_sloped_tile_wets_from_the_above_cell() {
+        let mut w = air();
+        let slope = w.index(10, 1);
+        w.tiles[slope].flags |= tr_core::tile::FLAG_ACTIVE;
+        w.tiles[slope].set_slope(1);
+        let above = w.index(10, 0);
+        w.tiles[above].liquid = 255;
+        w.tiles[above].set_liquid_kind(LiquidKind::Honey);
+        assert_eq!(wet_collision(&w, 160.0, 16.0, 24, 18), (true, true, false));
+        w.tiles[above].set_liquid_kind(LiquidKind::Shimmer);
+        assert_eq!(wet_collision(&w, 160.0, 16.0, 24, 18), (true, false, true));
+        // An INACTIVE sloped tile does not count (C# `!active()` continue).
+        w.tiles[slope].flags &= !tr_core::tile::FLAG_ACTIVE;
+        assert_eq!(wet_collision(&w, 160.0, 16.0, 24, 18), (false, false, false));
+    }
+
+    /// a04-s045-4 (b) — the FIRST overlapping liquid cell decides the kind
+    /// (`Collision.cs:1617-1628`, the early return): honey above shimmer
+    /// reads honey; swapping the rows reads shimmer.
+    #[test]
+    fn a04_s045_4_the_first_overlapping_cell_decides_the_kind() {
+        let mut w = air();
+        let first = w.index(10, 1);
+        let second = w.index(10, 2);
+        w.tiles[first].liquid = 255;
+        w.tiles[first].set_liquid_kind(LiquidKind::Honey);
+        w.tiles[second].liquid = 255;
+        w.tiles[second].set_liquid_kind(LiquidKind::Shimmer);
+        // The 50-px body's probe spans rows 1..2; row 1 is scanned first.
+        assert_eq!(wet_collision(&w, 160.0, 16.0, 24, 50), (true, true, false));
+        w.tiles[first].set_liquid_kind(LiquidKind::Shimmer);
+        w.tiles[second].set_liquid_kind(LiquidKind::Honey);
+        assert_eq!(wet_collision(&w, 160.0, 16.0, 24, 50), (true, false, true));
+    }
+
     // ---- I6-2: the slime item-content init / latch / drop ------------------
     //
-    // `NPC.AI_001_Slimes`' spawn latch (`NPC.cs:60356-60576`) +
-    // `AI_001_Slimes_GenerateItemInsideBody` (`:61734-61848`). Every test
+    // `NPC.AI_001_Slimes`' spawn latch (`NPC.cs:61051-61271`) +
+    // `AI_001_Slimes_GenerateItemInsideBody` (`:62453-62567`). Every test
     // pins the C# draw order on a mirrored stream (the RNG ledger).
 
-    /// `:60356` — the gate: only `SlimeCanContainItems` {1,59,147,184,537},
+    /// `:61051` — the gate: only `SlimeCanContainItems` {1,59,147,184,537},
     /// `ai[1] == 0`, `netMode != 1` and `value > 0` run the chain.
     #[test]
     fn i6_2_the_item_init_gate_requires_the_slime_set_and_ai1_zero() {
@@ -1991,7 +2814,29 @@ mod tests {
         }
     }
 
-    /// `:60358`/`:60482-60487` — the classic above-surface blue slime: exactly
+    /// a04-s045-6 — the `value > 0` half of the init gate (`NPC.cs:61051`):
+    /// a `SlimeCanContainItems` body whose `value()` reads 0 must refuse the
+    /// chain with ZERO draws and leave `ai[1] == 0` / `netUpdate` clear.
+    /// SandSlime (537) is in the set but has no row in the port's `value()`
+    /// table (it falls through to `_ => 0.0`), so it pins this term; every
+    /// other gate witness uses `NpcKind::Slime` (value 25).
+    #[test]
+    fn a04_s045_6_the_init_gate_refuses_a_zero_value_body() {
+        let w = day_world();
+        let players = [cand(10000.0, 16.0)];
+        let ctx = ctx_classic(&players);
+        let mut n = fresh_slime(NpcKind::SandSlime);
+        assert!(slime_can_contain_items(cs_type(&n)), "537 is in the set");
+        assert_eq!(n.value(), 0.0, "the port's value table has no 537 row");
+        let mut rng = UnifiedRandom::new(42);
+        let mirror = rng.clone();
+        init_slime_item(&mut n, &w, &ctx, &mut rng);
+        assert_eq!(n.ai[1], 0.0, "value 0 refuses the init");
+        assert!(!n.net_update, "the latch/netUpdate never ran");
+        assert_eq!(rng, mirror, "the gate is draw-free");
+    }
+
+    /// `:61053`/`:61177-61182` — the classic above-surface blue slime: exactly
     /// two miss rolls (`Next(20)`, then `Next(40)`) set the `-1` "checked,
     /// empty" latch and `netUpdate`, and the latch is sticky.
     #[test]
@@ -2008,11 +2853,11 @@ mod tests {
         let mut n = fresh_slime(NpcKind::Slime);
         let mut rng = UnifiedRandom::new(seed);
         init_slime_item(&mut n, &w, &ctx, &mut rng);
-        assert_eq!(n.ai[1], -1.0, "the checked/empty latch (:60358)");
-        assert!(n.net_update, "netUpdate (:60575)");
+        assert_eq!(n.ai[1], -1.0, "the checked/empty latch (:61053)");
+        assert!(n.net_update, "netUpdate (:61270)");
         let mut mirror = UnifiedRandom::new(seed);
-        let _ = mirror.next_max(20); // :60482 maxValue
-        let _ = mirror.next_max(40); // :60487 maxValue2
+        let _ = mirror.next_max(20); // :61177 maxValue
+        let _ = mirror.next_max(40); // :61182 maxValue2
         assert_eq!(rng, mirror, "exactly the two misses, in order");
         // Sticky: a second call consumes nothing (ai[1] != 0).
         let before = rng.clone();
@@ -2021,7 +2866,7 @@ mod tests {
         assert_eq!(rng, before, "the latch short-circuits");
     }
 
-    /// `:60482-60486` — a `Next(20) == 0` hit seeds one positive item id and
+    /// `:61177-61181` — a `Next(20) == 0` hit seeds one positive item id and
     /// still sets `netUpdate`.
     #[test]
     fn i6_2_a_hit_seeds_a_positive_item_id() {
@@ -2035,18 +2880,18 @@ mod tests {
         let mut rng = UnifiedRandom::new(seed);
         init_slime_item(&mut n, &w, &ctx, &mut rng);
         assert!(n.ai[1] > 0.0, "the GenerateItemInsideBody id");
-        assert!(n.net_update, "netUpdate (:60575)");
+        assert!(n.net_update, "netUpdate (:61270)");
     }
 
-    /// `:61734-61776` — `GenerateItemInsideBody` always draws `Next(4)` first;
+    /// `:62453-62495` — `GenerateItemInsideBody` always draws `Next(4)` first;
     /// the ballooned arm then draws `Next(13)` (no lowTiles re-rolls).
     #[test]
     fn i6_2_generate_item_balloon_table_draws_next4_then_next13() {
         let mut rng = UnifiedRandom::new(7);
         let mut mirror = UnifiedRandom::new(7);
         let item = generate_item_inside_body(true, false, 0, false, false, 0, &mut rng);
-        let _ = mirror.next_max(4); // :61736 ALWAYS
-        let pick = mirror.next_max(13); // :61750 balloon table
+        let _ = mirror.next_max(4); // :62455 ALWAYS
+        let pick = mirror.next_max(13); // :62470 balloon table
         let expect = match pick {
             1 => 4368,
             2 => 4369,
@@ -2062,7 +2907,7 @@ mod tests {
         assert_eq!(rng, mirror, "the balloon census");
     }
 
-    /// `:61812-61836` — the first-roll `2` family (bars vs gems), pinned on a
+    /// `:62536-62553` — the first-roll `2` family (bars vs gems), pinned on a
     /// seed whose `Next(4) == 2`; the `rock && lowTiles && hardMode` ore arm
     /// is skipped (all false).
     #[test]
@@ -2083,7 +2928,7 @@ mod tests {
         assert_eq!(rng, mirror, "the bars/gems census");
     }
 
-    /// `:60393` — LavaSlime (59) with `noHellstone && downedBoss3` and a
+    /// `:61088` — LavaSlime (59) with `noHellstone && downedBoss3` and a
     /// `Next(15) == 0` hit seeds item 174. A non-remix world draws the
     /// `Next(15)` only (the `remixWorld &&` short-circuits).
     #[test]
@@ -2105,7 +2950,7 @@ mod tests {
         assert_eq!(rng, mirror, "one Next(15), no remix roll");
     }
 
-    /// `:60398-60425` — IceSlime (147) below the surface draws `Next(40)`,
+    /// `:61093-61120` — IceSlime (147) below the surface draws `Next(40)`,
     /// and on a hit `Next(2)` chooses 1103 / 593.
     #[test]
     fn i6_2_ice_slime_below_surface_draws_the_snow_pair() {
@@ -2126,7 +2971,7 @@ mod tests {
         assert_eq!(rng, mirror, "one Next(40) + the Next(2)");
     }
 
-    /// `:60460-60470` — `BirthdayParty.GenuineParty` above the surface draws
+    /// `:61155-61165` — `BirthdayParty.GenuineParty` above the surface draws
     /// `Next(2)`; 0 → the `Next(3736, 3739)` balloon, else 1345.
     #[test]
     fn i6_2_genuine_party_balloons_ride_the_party_roll() {
@@ -2148,7 +2993,7 @@ mod tests {
         assert_eq!(rng, mirror, "the party census");
     }
 
-    /// `:60452` — `AnyLifeCrystalSlimes()` short-circuits the rock-layer
+    /// `:61147` — `AnyLifeCrystalSlimes()` short-circuits the rock-layer
     /// `Next(200)` roll: on the same seed the ungated run latches the
     /// life-crystal item (29), while the gated run skips that roll and falls
     /// through to the later `Next(20)` hit.
@@ -2181,7 +3026,7 @@ mod tests {
         assert!(n2.ai[1] > 0.0, "it fell through to the Next(20) hit");
     }
 
-    /// `:60456-60459` — the lowTiles below-surface branch routes its hit
+    /// `:61151-61154` — the lowTiles below-surface branch routes its hit
     /// through `Item.GetRandomVoiceItem` (a `Next(14)` on the same stream).
     /// `AnyLifeCrystalSlimes` skips the preceding `Next(200)` roll so the
     /// first draw is the `Next(1000)` gate.
@@ -2207,5 +3052,127 @@ mod tests {
         assert_eq!(n.ai[1], expect as f32);
         assert_eq!(rng, mirror, "the voice item's Next(14)");
         assert!(n.ai[1] > 0.0);
+    }
+
+    /// a04-s045-3 — the item-init RETRY loop (`NPC.cs:61075-61080`:
+    /// `for (int i = 0; i < num2; i++)` + the `if (ai[1] != -1f) break;`
+    /// guard). `lowTiles` raises `num2` to 5 (`:61056-61074`); this seed
+    /// makes attempt 0 miss every one of its rolls (above the surface the
+    /// attempt draws exactly `Next(15)` then `Next(20)` — the 200 rock roll
+    /// is short-circuited by a live life-crystal slime, the 1000/voice roll
+    /// needs `below surface`) and attempt 1 hit its `Next(15)`, so the
+    /// second-attempt arm and the draw ledger are exercised for the first
+    /// time (the old lowTiles witnesses all hit on `i == 0`).
+    #[test]
+    fn i6_2_the_low_tiles_init_retries_and_hits_on_the_second_attempt() {
+        let mut w = day_world();
+        w.skyblock_low_tiles = true;
+        let players = [cand(10000.0, 16.0)];
+        let mut ctx = ctx_classic(&players);
+        ctx.any_life_crystal_slimes = true;
+        let seed = (0..1_000_000)
+            .find(|&s| {
+                let mut r = UnifiedRandom::new(s);
+                r.next_max(15) != 0 && r.next_max(20) != 0 && r.next_max(15) == 0
+            })
+            .expect("an attempt-0-miss / attempt-1-hit seed");
+        // y = 16: above `worldSurface * 16`, so no 1000/voice draw.
+        let mut n = fresh_slime(NpcKind::Slime);
+        let mut rng = UnifiedRandom::new(seed);
+        init_slime_item(&mut n, &w, &ctx, &mut rng);
+        assert!(n.ai[1] > 0.0, "the SECOND attempt latched an item");
+        let mut mirror = UnifiedRandom::new(seed);
+        let _ = mirror.next_max(15); // attempt 0: maxValue
+        let _ = mirror.next_max(20); // attempt 0: maxValue2 (both miss)
+        let _ = mirror.next_max(15); // attempt 1: maxValue HIT
+        let rock_c = is_this_in_the_rock_layer(&w, (n.center().1 / 16.0) as i32);
+        let expect = generate_item_inside_body(
+            false,
+            true,
+            w.moon_phase,
+            w.hard_mode,
+            rock_c,
+            ctx.net_mode,
+            &mut mirror,
+        );
+        assert_eq!(n.ai[1], expect as f32, "the attempt-1 body item");
+        assert_eq!(rng, mirror, "attempt 1's Next(15) + the body draws");
+    }
+
+    /// a04-s045-2 — every 184 (SpikedIceSlime) shooter gate has a NEGATIVE
+    /// witness: `!wet` (`NPC.cs:61868`), `!npcTypeNoAggro` (same gate),
+    /// `velocity.Y == 0f` (`:61874`/`:61896`) and the 200-px classic row.
+    /// A regression that drops any term would fire a 174 request here.
+    #[test]
+    fn a04_s045_2_the_184_shooter_gates_refuse_a_shot() {
+        let w = day_world();
+        // (wet, no_aggro, vy, target x)
+        let cases = [
+            (true, false, 0.0f32, 260.0f32),
+            (false, true, 0.0, 260.0),
+            (false, false, -1.0, 260.0),
+            (false, false, 0.0, 600.0), // ~438 px: outside the classic 200
+        ];
+        for &(wet, no_aggro, vy, px) in &cases {
+            let mut c = cand(px, 16.0);
+            c.npc_type_no_aggro = no_aggro;
+            let players = [c];
+            let mut ctx = ctx_classic(&players);
+            ctx.wet = wet;
+            let mut n = slime(NpcKind::SpikedIceSlime);
+            n.ai[0] = -50.0;
+            n.vx = 1.0;
+            n.vy = vy;
+            n.target = 0;
+            let mut rng = UnifiedRandom::new(42);
+            let mut mirror = UnifiedRandom::new(42);
+            let fx = ai_001_slimes(&mut n, &w, &ctx, &mut rng);
+            assert!(
+                fx.shots.is_empty(),
+                "case (wet {wet}, no_aggro {no_aggro}, vy {vy}, x {px}) fired"
+            );
+            let _ = mirror.next_max(8); // the every-tick 184 dust gate
+            assert_eq!(rng, mirror, "only the Next(8) gate ran");
+        }
+    }
+
+    /// a04-s045-5 — a STALE target slot (255, the slime default) must map to
+    /// `None` in `target_of` and fire no 174 (`NPC.cs:61868`): a regression
+    /// that fell back to `players[0]` would shoot here.
+    #[test]
+    fn a04_s045_5_a_stale_target_slot_fires_no_shot() {
+        let w = day_world();
+        let players = [cand(260.0, 16.0)];
+        let ctx = ctx_classic(&players);
+        let mut n = slime(NpcKind::SpikedIceSlime); // target = 255, ai[2] = 1
+        n.ai[0] = -50.0;
+        n.vx = 1.0;
+        n.vy = 0.0;
+        let mut rng = UnifiedRandom::new(42);
+        let mut mirror = UnifiedRandom::new(42);
+        let fx = ai_001_slimes(&mut n, &w, &ctx, &mut rng);
+        assert!(fx.shots.is_empty(), "the stale slot fired a 174");
+        assert_eq!(n.local_ai[0], 0.0, "no cooldown arm ran");
+        let _ = mirror.next_max(8); // the every-tick 184 dust gate
+        assert_eq!(rng, mirror, "only the Next(8) gate ran");
+    }
+
+    /// a04-s044-2 — the missing 377 (Grasshopper) friendly latch
+    /// (`NPC.cs:62157-62167`): `localAI[2]` counts to 90, then `friendly`
+    /// clears. The 446 sibling applies the same rows in its own wrapper.
+    #[test]
+    fn a04_s044_2_the_377_friendly_latch_counts_to_ninety() {
+        let w = day_world();
+        let players = [cand(10000.0, 16.0)];
+        let ctx = ctx_classic(&players);
+        let mut n = slime(NpcKind::Grasshopper);
+        n.local_ai[2] = 89.0;
+        let mut rng = UnifiedRandom::new(7);
+        let _ = ai_001_slimes(&mut n, &w, &ctx, &mut rng);
+        assert_eq!(n.local_ai[2], 90.0, "89 -> 90 (+1, not cleared)");
+        assert!(n.friendly, "still friendly below the 90 latch");
+        let _ = ai_001_slimes(&mut n, &w, &ctx, &mut rng);
+        assert_eq!(n.local_ai[2], 90.0, "held at 90");
+        assert!(!n.friendly, "the latch cleared friendly at 90");
     }
 }

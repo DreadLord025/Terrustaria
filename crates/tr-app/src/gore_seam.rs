@@ -7,19 +7,19 @@
 //! `particles.rs:197-202`). Each method is a thin forward to the port:
 //!
 //! * `tile_collision` → [`crate::collision::tile_collision`]
-//!   (`Collision.TileCollision`, `Collision.cs:2292`), with the C# `Gore.cs`
+//!   (`Collision.TileCollision`, `Collision.cs:2299`), with the C# `Gore.cs`
 //!   call sites' defaults `fallThrough = false`, `fall2 = false`.
 //! * `wet_collision` → [`crate::player::wet_collision`]
-//!   (`Collision.WetCollision`, `Collision.cs:1572`).
+//!   (`Collision.WetCollision`, `Collision.cs:1575`).
 //! * `slope_collision` → [`crate::collision::slope_collision`]
-//!   (`Collision.SlopeCollision`, `Collision.cs:1791`). The C# returns a
+//!   (`Collision.SlopeCollision`, `Collision.cs:1796`). The C# returns a
 //!   `Vector4` (X/Y the new position, Z/W the new velocity); the Rust port
 //!   returns the same pair as struct fields. The port's `gravity` parameter is
-//!   not carried (the C# `Gore.cs` passes `0f` at `:1037` and `1f` at `:1170`,
+//!   not carried (the C# `Gore.cs` passes `0f` at `:1110` and `1f` at `:1244`,
 //!   where it only scales the slope push-down — see the note below).
 //! * `player_rect_probe` / `solid_collision` → the J8-2 gore death probes
-//!   (`Gore.cs:794-806`, `:850-864`): the local player's box snapshot and
-//!   [`crate::player::Player::solid_collision`] (`Collision.cs:2700-2734`).
+//!   (`Gore.cs:801-818`, `:862-875`): the local player's box snapshot and
+//!   [`crate::player::Player::solid_collision`] (`Collision.cs:2713-2746`).
 //!
 //! W4-d79 PITCH SEAL — the case-39 Drip SOUND seam
 //! (`tr_core::gore::GoreSound`) rides the same injection: [`AppGoreSound`]
@@ -33,7 +33,7 @@ use tr_core::gore::{GoreCollision, GoreSound};
 use tr_core::world::World;
 
 /// W4-d79 PITCH SEAL — the App-side drip-sound seam: one `PlaySound(39)`
-/// per drip collision (`Gore.cs:953`/`:965`), forwarded to the case-39
+/// per drip collision (`Gore.cs:1026`/`:1038`), forwarded to the case-39
 /// façade at the C# statement position (mid-walk).
 pub(crate) struct AppGoreSound<'a>(pub &'a mut crate::audio::Audio);
 
@@ -57,7 +57,7 @@ pub(crate) struct AppGoreCollision {
     ///
     /// LOCAL-ONLY FOLD — the C# `Gore.Update` scans all 255 `Main.player`
     /// entries and breaks on the first `active && !dead` box that intersects
-    /// the gore (`Gore.cs:797-805`, `:853-859`). The port holds only the local
+    /// the gore (`Gore.cs:805-817`, `:865-875`). The port holds only the local
     /// player's box, so in multiplayer a remote player standing on the gore
     /// neither kills it nor feeds its `velocity.Length()` into the dust-burst
     /// scale (`num19`). That is the same single-player fold used elsewhere in
@@ -65,8 +65,8 @@ pub(crate) struct AppGoreCollision {
     pub player: Option<GorePlayerRect>,
 }
 
-/// `Main.player[i]`'s fields the gore probes read (`Gore.cs:796-802`,
-/// `:852-855`): the top-left position, the live box and `velocity`.
+/// `Main.player[i]`'s fields the gore probes read (`Gore.cs:807-813`,
+/// `:867-870`): the top-left position, the live box and `velocity`.
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct GorePlayerRect {
     pub x: f32,
@@ -87,7 +87,7 @@ impl GoreCollision for AppGoreCollision {
         height: f32,
     ) -> Vec2 {
         // `Gore.cs` calls `Collision.TileCollision(Position, Velocity, W, H)`
-        // (`:944`, `:995`, `:1139`, `:1169`, `:1226`, `:1256`) — the C#
+        // (`:1017`, `:1068`, `:1213`, `:1243`, `:1300`, `:1330`) — the C#
         // defaults are `fallThrough = false`, `fall2 = false`.
         let c = crate::collision::tile_collision(
             world,
@@ -103,7 +103,7 @@ impl GoreCollision for AppGoreCollision {
 
     fn wet_collision(&self, world: &World, position: Vec2, width: f32, height: f32) -> bool {
         // `Collision.WetCollision(this.position + this.velocity, 16, 14)`
-        // (`Gore.cs:957`).
+        // (`Gore.cs:1030`).
         crate::player::wet_collision(world, position.x, position.y, width, height)
     }
 
@@ -118,8 +118,8 @@ impl GoreCollision for AppGoreCollision {
         fall: bool,
     ) -> (Vec2, Vec2) {
         // `Collision.SlopeCollision(Position, Velocity, W, H, gravity, fall)`
-        // (`Gore.cs:1037`, `:1170`). The C# reads only `fall` from the extra
-        // pair: its `gravity` parameter is declared at `Collision.cs:1791` and
+        // (`Gore.cs:1110`, `:1244`). The C# reads only `fall` from the extra
+        // pair: its `gravity` parameter is declared at `Collision.cs:1796` and
         // never used in the body, so the port's signature without it is exact.
         let s = crate::collision::slope_collision(
             world,
@@ -133,7 +133,7 @@ impl GoreCollision for AppGoreCollision {
     }
 
     fn player_rect_probe(&self, position: Vec2, width: i32, height: i32) -> Option<f32> {
-        // `Gore.cs:794-806`/`:850-863`: the gore rectangle is
+        // `Gore.cs:801-818`/`:862-875`: the gore rectangle is
         // `Rectangle((int)position.X, (int)position.Y, (int)(Width*scale),
         // (int)(Height*scale))`; each player rectangle is
         // `(int)position.X, (int)position.Y, width, height`. XNA
@@ -158,8 +158,8 @@ impl GoreCollision for AppGoreCollision {
 
     fn solid_collision(&self, world: &World, position: Vec2, width: i32, height: i32) -> bool {
         // `Collision.SolidCollision(this.position, (int)(Width*scale),
-        // (int)(Height*scale))` (`Gore.cs:860`) — the 3-arg overload
-        // (`Collision.cs:2700-2734`), i.e. solid blocks only (no platforms).
+        // (int)(Height*scale))` (`Gore.cs:876`) — the 3-arg overload
+        // (`Collision.cs:2713-2746`), i.e. solid blocks only (no platforms).
         crate::player::Player::solid_collision(world, position.x, position.y, width as f32, height as f32)
     }
 }
@@ -184,7 +184,7 @@ mod tests {
     }
 
     /// J8-2 — the player probe is the C# `Rectangle.Intersects` strict `<`
-    /// on both axes (`Gore.cs:796-799`) and returns `velocity.Length()`
+    /// on both axes (`Gore.cs:804-810`) and returns `velocity.Length()`
     /// (`num19`). Touching edges never intersect.
     #[test]
     fn j8_2_the_player_probe_matches_xna_rectangle_intersects() {
@@ -221,7 +221,7 @@ mod tests {
     }
 
     /// J8-2 — the pages arm's solid kill forwards to
-    /// `Collision.SolidCollision` (`Collision.cs:2700-2734`).
+    /// `Collision.SolidCollision` (`Collision.cs:2713-2746`).
     #[test]
     fn j8_2_the_solid_probe_forwards_to_the_collision_port() {
         let mut world = World::new("seed".into(), 64, 64);

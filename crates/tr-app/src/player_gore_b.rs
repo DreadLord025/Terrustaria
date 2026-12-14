@@ -11,9 +11,10 @@
 //! once, in C# order, on the shared stream. [`hair_dye_dust_arm`] is the
 //! unwired twin of that dust half (test-only; never run it beside
 //! `hair_dye_puff` — the `Next(45)` gate would draw twice). The sandstorm hold
-//! ([`sandstorm_jump_gore`]) is the UNWIRED twin of f42's live drain
-//! (`origin/task/W4-f42-sandstorm-2` `4bf7b2e88`: `pending_sandstorm_jump`
-//! + the `world_sim/player.rs` drain) — keep-one at merge, f42's survives
+//! ([`sandstorm_jump_gore`]) is the UNWIRED twin of the live lane
+//! (`Player.double_jump_visuals` -> `pending_double_jump_dust` ->
+//! `player_dust::dj_sandstorm`; the old `pending_sandstorm_jump` producer and
+//! its drain were dead and were removed, a08-p38-3) — keep-one at merge
 //! (the `npc_ai_style73` unwired-module precedent).
 //!
 //! ## Scope — this commit's sites (source order)
@@ -69,7 +70,11 @@
 //!   beside the puff (the `Next(45)` gate would draw twice).
 //!
 //! See docs/ANALYSIS.md "The player gore sites (W4-g17, wave B)".
-#![allow(dead_code)] // dash tail + hair-dye gore arm are live; sandstorm (f42 keep-one) + the hair-dye dust arm are unwired twins
+//! No blanket `#![allow(dead_code)]` here: the dash tail and the hair-dye
+//! GORE arm are live, and the two UNWIRED twins carry a per-item
+//! `#[allow(dead_code)]` that names them — the sandstorm hold (f42
+//! keep-one) and the hair-dye DUST arm (`player_dust2::hair_dye_puff` owns
+//! that half in the shipped build).
 
 use glam::Vec2;
 use tr_core::gore::GorePool;
@@ -127,6 +132,9 @@ pub fn dash_launch_gores(
 }
 
 /// The sandstorm hold snapshot (`DoubleJumpVisuals`, `:21905-21926`).
+/// UNWIRED twin state (see [`sandstorm_jump_gore`]) — test-only until the
+/// f42 merge retires the pair together.
+#[allow(dead_code)]
 #[derive(Clone, Copy, Debug)]
 pub struct SandstormGoreState {
     pub x: f32,
@@ -148,13 +156,14 @@ pub struct SandstormGoreState {
 /// OVERWRITE `playerVel * 0.3 * num4`, alpha 100. The caller owns the
 /// `isPerformingJump` gate and the `sandStorm = true` flag.
 ///
-/// KEEP-ONE CONTRACT (W4-g17 wiring wave 2): this fn is the UNWIRED twin
-/// of f42's live drain (`origin/task/W4-f42-sandstorm-2` `4bf7b2e88`:
-/// `Player.pending_sandstorm_jump` + the `world_sim/player.rs` drain that
-/// spawns the 3 type-124 dusts + the %3 220-222 gore on `UpdatePlayers`).
-/// c40 (`bdd039802`) deferred the visuals to f42 with the RNG slot
-/// recorded. At merge f42's drain survives; this fn retires (the
-/// `npc_ai_style73` unwired-module precedent). Do NOT double-feed.
+/// KEEP-ONE CONTRACT (W4-g17 wiring wave 2): this fn is the UNWIRED twin of
+/// the live lane — `Player.double_jump_visuals` -> `pending_double_jump_dust`
+/// -> `player_dust::dj_sandstorm` (`:22070-22091`), which spawns the 3
+/// type-124 dusts + the `%3` 220-222 gore on `UpdatePlayers`. The old
+/// `pending_sandstorm_jump` producer/drain was dead and was removed
+/// (a08-p38-3). This fn retires (the `npc_ai_style73` unwired-module
+/// precedent). Do NOT double-feed.
+#[allow(dead_code)] // UNWIRED twin — reachable only from `mod tests`; retires at the f42 merge
 pub fn sandstorm_jump_gore(
     state: &SandstormGoreState,
     gore: &mut GorePool,
@@ -208,6 +217,7 @@ pub struct HairDyeGoreState {
 /// `Next(139,143)` dust + the six post rolls. Test-only twin of the live
 /// `player_dust2::hair_dye_puff` dust half; it must run FIRST in C# order
 /// (the gore arm's `Next(225)` gate follows it).
+#[allow(dead_code)] // UNWIRED twin — reachable only from `mod tests`; the live half is `player_dust2::hair_dye_puff`
 pub fn hair_dye_dust_arm(
     state: &HairDyeGoreState,
     dust: &mut DustPool,

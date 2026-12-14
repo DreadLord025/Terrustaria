@@ -29,9 +29,21 @@ struct Waterfall {
     stop_at_step: i32,
 }
 
+/// `WaterfallManager`'s own pass-local layers (`WaterfallManager.cs:70-72`):
+/// its `Begin`/`End` is a separate `TileBatch` pass, so these restart at 0.
+/// The batch sorts by `(LayerStack, Texture)` (`TileBatch.cs:49`, `:675`), so
+/// EVERY `Layer_Rain` quad composites under EVERY `Layer_Waterfall` quad.
+pub const WATERFALL_LAYER_RAIN: u8 = 0;
+pub const WATERFALL_LAYER_FALLS: u8 = 1;
+
 /// One textured waterfall quad, in world pixels.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct WaterfallDraw {
+    /// `Main.tileBatch`'s pass-local layer: [`WATERFALL_LAYER_RAIN`] for the
+    /// type-11/22/26 rain arms (`SetLayer(Layer_Rain, 0)`,
+    /// `WaterfallManager.cs:457`) and [`WATERFALL_LAYER_FALLS`] for every
+    /// geometry-walk quad (`:734`). The consumer composites 0 before 1.
+    pub layer: u8,
     /// `Images/Waterfall_{texture}` index.
     pub texture: u8,
     /// Top-left position in world pixels.
@@ -765,15 +777,17 @@ mod tests {
     }
 
     /// `WaterfallManager.cs:119-122`: the four `(int)` casts truncate toward
-    /// zero — a negative fractional tile coordinate goes to 0, not -1 (a
-    /// floor-based derivation would scan one tile wider on the left/top).
+    /// zero. `scan_view` returns that un-margined basis `[num, num3, num2,
+    /// num4]`; the `-1`/`+2` margins are applied by `find_waterfalls`. The
+    /// `x0 <= 0 -> 1` / `x1 >= width` / `y1 >= height` clamps (`:127-142`)
+    /// make the trunc-vs-floor choice unobservable in the scan window, so this
+    /// is a plain `scan_view` unit test, not a C#-replay witness.
     #[test]
     fn the_scan_view_truncates_like_the_csharp_int_casts() {
-        // position (-8, -8), screen 640x480: the C# num = (int)(-8/16 - 1) =
-        // (int)(-1.5) = -1 (truncation, not floor's -2); num3 likewise. num2
-        // pre-margin = (int)(632/16) = 39, num4 = (int)(472/16) = 29. The
-        // -1/+2 margins live in find_waterfalls, so scan_view yields the raw
-        // truncations: [0, 0, 39, 29].
+        // position (-8, -8), screen 640x480: scan_view's own casts see
+        // (-0.5, -0.5) -> (0, 0) (truncation toward zero) and
+        // (632/16, 472/16) -> (39, 29); find_waterfalls then applies the
+        // `-1`/`+2` margins. Exact-grid inputs pass through unchanged.
         assert_eq!(
             WaterfallManager::scan_view([-8.0, -8.0], 640.0, 480.0),
             [0, 0, 39, 29]
@@ -825,6 +839,32 @@ mod tests {
         let mut mgr2 = WaterfallManager::new();
         mgr2.find_waterfalls(&w2, [5, 5, 20, 20], true);
         assert!(mgr2.entries().is_empty());
+    }
+
+    /// `WaterfallManager.cs:116-117`: `waterfallDist = (int)(75f*gfxQuality) + 25`
+    /// and `qualityMax = (int)(maxWaterfallCount*gfxQuality)` — the scan-time
+    /// budgets scale with `Main.gfxQuality` ([`WaterfallManager::set_gfx_quality`],
+    /// clamped to 0..1). The `:420`/`:441`/`:452`/`:463` gates read `qualityMax`.
+    #[test]
+    fn gfx_quality_scales_the_waterfall_budgets() {
+        let mut w = world_with_air();
+        put(&mut w, 12, 8, stone(196));
+        // 0.5: (int)(37.5) + 25 = 62 tiles; 1000 * 0.5 = 500 falls.
+        let mut half = WaterfallManager::new();
+        half.set_gfx_quality(0.5);
+        half.find_waterfalls(&w, [5, 5, 20, 20], true);
+        assert_eq!((half.waterfall_dist, half.quality_max), (62, 500));
+        // Above 1.0 clamps to the full budget.
+        let mut full = WaterfallManager::new();
+        full.set_gfx_quality(2.0);
+        full.find_waterfalls(&w, [5, 5, 20, 20], true);
+        assert_eq!((full.waterfall_dist, full.quality_max), (100, 1000));
+        // 0.0: `qualityMax == 0` refuses every arm (`current < quality_max`).
+        let mut none = WaterfallManager::new();
+        none.set_gfx_quality(0.0);
+        none.find_waterfalls(&w, [5, 5, 20, 20], true);
+        assert_eq!(none.quality_max, 0);
+        assert!(none.entries().is_empty(), "quality_max 0 must gate every arm");
     }
 
     #[test]
@@ -880,14 +920,22 @@ mod tests {
         // equal frame by frame: quads, `AddLight` rows and the `TrySparkling`
         // grants. This is the contract the app's `TR_SHOT` harness relies on —
         // the waterfall walk runs every frame, outside the G6 world cache, and
-        // its `AddLight` list feeds the light map (frame.rs).
+        // its `AddLight` list feeds the light map (frame.rs). The world is tall
+        // enough for the walk to pass the k > 50 sparkle gate and a torch lights
+        // the deep cells, so the `r/g/b > 20` guard can actually fire.
         let build = || {
-            let mut w = world_with_air();
+            let mut w = World::new("test".into(), 80, 140);
             let mut brick = stone(2);
             brick.flags |= FLAG_HALF_BRICK;
             put(&mut w, 10, 10, brick);
             put_liquid(&mut w, 11, 9, 255);
             put_liquid(&mut w, 11, 10, 255);
+            // `TrySparkling` only runs at k > 50 (draw.rs:311) and needs a lit
+            // cell (`WaterfallManager.cs:679-682`). Torches inside the walked
+            // column 9 keep every k > 50 cell above the r/g/b > 20 guard.
+            for y in (52..140).step_by(6) {
+                put(&mut w, 9, y, stone(4));
+            }
             w
         };
         let style = LightStyle::for_mode(crate::lighting::LightMode::Color);
@@ -897,10 +945,17 @@ mod tests {
             a
         };
         let (wa, wb) = (build(), build());
+        let params = crate::lighting::LightParams {
+            sky: [0.0; 3],
+            ..Default::default()
+        };
+        let la = crate::lighting::LightMap::compute(&wa, 0, 0, 40, 140, &params);
+        let lb = crate::lighting::LightMap::compute(&wb, 0, 0, 40, 140, &params);
         let mut a = WaterfallManager::new();
         let mut b = WaterfallManager::new();
         a.find_waterfalls(&wa, [5, 5, 20, 20], true);
         b.find_waterfalls(&wb, [5, 5, 20, 20], true);
+        let mut spawned = 0usize;
         for frame in 0..600u64 {
             a.update_tick();
             b.update_tick();
@@ -910,10 +965,11 @@ mod tests {
             let seed = frame
                 .wrapping_mul(0x9E37_79B9_7F4A_7C15)
                 ^ 0x0123_4567_89AB_CDEF;
-            let la = LightMap::new();
-            let lb = LightMap::new();
             let screen = ScreenInfo {
-                position: [0.0, 0.0],
+                // The `TrySparkling` box cull (draw.rs:977-991) adds a 400 px
+                // margin to the view; the k > 50 cells sit at y >= 61 (world
+                // 976+ px), so the camera must cover them for the spawn path.
+                position: [0.0, 800.0],
                 width: 640.0,
                 height: 640.0,
             };
@@ -926,8 +982,10 @@ mod tests {
             assert_eq!(lamb_a, lamb_b);
             assert_eq!(a.take_quads(), b.take_quads());
             assert_eq!(a.pending_sparkles, b.pending_sparkles);
+            spawned += a.pending_sparkles.len();
         }
         assert_eq!(a.pending_sparkles, b.pending_sparkles);
+        assert!(spawned > 0, "the lit walk must grant a sparkle over 600 frames");
     }
 
     #[test]
@@ -952,13 +1010,18 @@ mod tests {
             a[0] = 1.0;
             a
         };
-        let (lights, _, _) = mgr.draw(
+        let (lights, wamb_single, lamb_single) = mgr.draw(
             &w, &light, &style, 0.0, &alpha, 255, 0,
             ScreenInfo { position: [0.0, 0.0], width: 640.0, height: 640.0 },
             false,
         );
         let out: Vec<WaterfallDraw> = mgr.take_quads();
         assert!(out.iter().any(|d| d.texture == 1));
+        // Single-pass witness: the typed lava fall draws once per active style
+        // (`WaterfallManager.cs:1173-1220`), so a two-pass draw must push
+        // exactly twice as many of its quads. (The scans alone cannot tell the
+        // passes apart — the walk geometry is style-invariant.)
+        let single_lava = out.iter().filter(|d| d.texture == 1).count();
         // `AddLight(1, ...)`: `(0.55 + (270 - 255) / 900) * 0.4` red-dominant.
         let first = lights.first().expect("lava fall lights its cells");
         assert!((first.rgb[0] - (0.55 + 15.0 / 900.0) * 0.4).abs() < 1e-5);
@@ -968,7 +1031,7 @@ mod tests {
         let mut alpha2 = [0.0f32; 15];
         alpha2[0] = 0.5;
         alpha2[2] = 0.5;
-        mgr.draw(
+        let (_, wamb_both, lamb_both) = mgr.draw(
             &w, &light, &style, 0.0, &alpha2, 255, 0,
             ScreenInfo { position: [0.0, 0.0], width: 640.0, height: 640.0 },
             false,
@@ -976,6 +1039,10 @@ mod tests {
         let out2: Vec<WaterfallDraw> = mgr.take_quads();
         let lava_quads = out2.iter().filter(|d| d.texture == 1).count();
         assert!(lava_quads > 0);
+        assert_eq!(lava_quads, 2 * single_lava);
+        // Both passes walk the same cells, so the stored triples stay
+        // pass-invariant (style only picks the texture/frame).
+        assert_eq!((wamb_both, lamb_both), (wamb_single, lamb_single));
     }
 
     #[test]
@@ -989,6 +1056,9 @@ mod tests {
     /// walk bends LEFT off the half-brick head (`WaterfallManager.cs:625-634`):
     /// cells (10,10), (9,10), then column 9 down to the world edge (the g75
     /// re-derivation of the g74 fixture: the fixed 51-cell left-bend walk).
+    /// The 51 count is the PORT's world-edge break (`world.tile` answers None /
+    /// `in_world` culls in draw.rs); a C# world stops on the solid floor first,
+    /// so the exact count has no C# counterpart (only the cell set does).
     fn water_spout_world() -> World {
         let mut w = world_with_air();
         let mut brick = stone(2);
@@ -1027,6 +1097,54 @@ mod tests {
             position: [x, y],
             width: 640.0,
             height: 640.0,
+        }
+    }
+
+    /// `WaterfallManager.cs:1173-1220`: the twelve `liquidAlpha`-index →
+    /// `DrawWaterfall(style, alpha)` passes ({0→0, 2→3, 3→4, 4→5, 5→6, 6→7,
+    /// 7→8, 8→9, 9→10, 10→13, 12→23, 13→24}). Nothing else pins the table: the
+    /// other draw tests only ever activate index 0, so a swapped mapping (say
+    /// 2→5) would draw the wrong liquid-style sprite and stay green.
+    #[test]
+    fn the_liquid_alpha_index_maps_to_the_draw_style() {
+        let w = water_spout_world();
+        let style_map = [
+            (0usize, 0u8),
+            (2, 3),
+            (3, 4),
+            (4, 5),
+            (5, 6),
+            (6, 7),
+            (7, 8),
+            (8, 9),
+            (9, 10),
+            (10, 13),
+            (12, 23),
+            (13, 24),
+        ];
+        for (idx, tex) in style_map {
+            let mut mgr = WaterfallManager::new();
+            mgr.find_waterfalls(&w, [5, 5, 20, 20], true);
+            mgr.update_tick();
+            let mut alpha = [0.0f32; 15];
+            alpha[idx] = 1.0;
+            let light = LightMap::new();
+            let style = LightStyle::for_mode(crate::lighting::LightMode::Color);
+            mgr.draw(
+                &w, &light, &style, 0.0, &alpha, 190, 0,
+                ScreenInfo { position: [0.0, 0.0], width: 640.0, height: 640.0 },
+                false,
+            );
+            let out: Vec<WaterfallDraw> = mgr.take_quads();
+            assert!(!out.is_empty(), "alpha index {idx} drew nothing");
+            // The spout's water fall (kind 0) takes the pass style as its
+            // texture (`draw.rs:177-178` / `WaterfallManager.cs:1177`), and a
+            // single active pass means every quad carries that one style.
+            assert!(
+                out.iter().all(|d| d.texture == tex),
+                "alpha index {idx} must draw style {tex}, got {:?}",
+                out.iter().map(|d| d.texture).collect::<Vec<_>>()
+            );
         }
     }
 
@@ -1361,9 +1479,32 @@ mod tests {
         let tint = byte(shaded[0]) as f32 / 255.0;
         let expected = (tint * 255.0 * 0.8).clamp(0.0, 255.0) as i32 as f32 / 255.0;
         assert!((head.color[0] - expected).abs() < 1e-6);
-        // No StylizeColor case 14: the tint is exactly the light times 0.8 —
-        // never lifted to lava's 190 floor even where the light is dim.
-        assert!(head.color[0] < 190.0 / 255.0, "no lava-style glow floor");
+        // No StylizeColor case 14: the tint is exactly the light times 0.8,
+        // never lifted to lava's floor. Control: the same dim cell as a kind-1
+        // lava fall still takes `max(num, 190*alpha)` (`:997-1004`), so honey
+        // must stay strictly below it.
+        for (x, y) in [(11, 9), (11, 10)] {
+            let i = w.index(x, y);
+            w.tiles[i].flags &= !FLAG_LIQUID_HONEY;
+            w.tiles[i].flags |= FLAG_LIQUID_LAVA;
+        }
+        let mut lava_mgr = WaterfallManager::new();
+        lava_mgr.find_waterfalls(&w, [5, 5, 20, 20], true);
+        lava_mgr.update_tick();
+        lava_mgr.draw(&w, &lit, &style, 0.0, &alpha, 190, 0, screen_at(0.0, 0.0), false);
+        let lava_out = lava_mgr.take_quads();
+        let lava_head = lava_out
+            .iter()
+            .find(|d| d.texture == 1 && d.pos == [160.0, 160.0])
+            .expect("the lava head segment draws");
+        assert!(
+            lava_head.color[0] >= 190.0 / 255.0,
+            "kind-1 self-glow floor is 190"
+        );
+        assert!(
+            head.color[0] < lava_head.color[0],
+            "honey takes no glow floor"
+        );
         assert!(head.color[0] > 0.0, "a lit honey fall is visible");
     }
 
@@ -1461,6 +1602,28 @@ mod tests {
         assert_eq!(scan.y, 10.0 * 16.0 + 8.0, "the quirk freezes Y at the head");
     }
 
+    /// `WaterfallManager.cs:698-707`: the LAVAFALL Y arm carries the same
+    /// verbatim quirk — it tests the Y distance num36 but stores the X distance
+    /// num35 into the num8 sentinel, so the stored Y freezes at the head. Screen
+    /// centre y = 184: head row 10 has num36 = 16 but stores num8 = num35 = 0
+    /// (y = 168); row 11 has num36 = 0, which fails the strict `0 < 0`, and
+    /// every later row has num36 > 0. A corrected `num8 = num36` arm would
+    /// report y = 184 (draw.rs:360-367).
+    #[test]
+    fn lavafall_scan_y_arm_keeps_the_num8_equals_num35_quirk() {
+        let w = lava_spout_world();
+        let mut mgr = WaterfallManager::new();
+        mgr.find_waterfalls(&w, [5, 5, 20, 20], true);
+        mgr.update_tick();
+        let light = LightMap::new();
+        let style = LightStyle::for_mode(crate::lighting::LightMode::Color);
+        let screen = screen_at(168.0 - 320.0, 184.0 - 320.0);
+        let (_, _, lava) =
+            mgr.draw(&w, &light, &style, 0.0, &active_alpha(), 190, 0, screen, false);
+        assert_eq!(lava.x, 10.0 * 16.0 + 8.0);
+        assert_eq!(lava.y, 10.0 * 16.0 + 8.0, "the quirk freezes Y at the head");
+    }
+
     // ---- g73 union witnesses folded back (written, not run — code-only) ----
 
     /// A world without falls runs one active pass over an empty list: the
@@ -1500,11 +1663,24 @@ mod tests {
         let (_, scan_single, _) = mgr.draw(
             &w, &light, &style, 0.0, &active_alpha(), 190, 0, near, false,
         );
+        let single_quads = mgr.take_quads().len();
         assert!(scan_single.strength > 0.0);
         let (_, scan_both, _) = mgr.draw(
             &w, &light, &style, 0.0, &alpha, 190, 0, near, false,
         );
+        let both_quads = mgr.take_quads().len();
+        // The second active style really ran: the water fall re-draws once per
+        // pass, so the quad count doubles.
+        assert_eq!(both_quads, 2 * single_quads, "pass 2 must re-draw the fall");
         assert_eq!(scan_both, scan_single);
+        // The store follows the CURRENT pass, not a stale earlier draw: the
+        // same single pass at a different screen overwrites the triple.
+        let (_, scan_far, _) = mgr.draw(
+            &w, &light, &style, 0.0, &active_alpha(), 190, 0,
+            screen_at(0.0, 0.0), false,
+        );
+        mgr.take_quads();
+        assert_ne!(scan_far, scan_single, "the triple follows the current screen");
     }
 
     /// The scan runs per visited CELL, not per quad: a fall boxed in on both
@@ -1644,6 +1820,10 @@ mod tests {
         assert!(rain_quads(&mut mgr, screen_at(0.0, 0.0)) > 0);
         assert_eq!(rain_quads(&mut mgr, screen_at(0.0, 640.0)), 0);
         assert_eq!(rain_quads(&mut mgr, screen_at(1600.0, 0.0)), 0);
+        // Only the fourth clause can cull this one: right bound
+        // (-1600 + 640) / 16 + 20 = -40, so `12 > -40`; the left bound
+        // -1600/16 - 20 = -120 keeps the third clause false.
+        assert_eq!(rain_quads(&mut mgr, screen_at(-1600.0, 0.0)), 0);
     }
 
     // ---- FALLS RESIDUALS census witnesses (written, not run — code-only) ----
@@ -1718,8 +1898,12 @@ mod tests {
 
     /// `WaterfallManager.GetAlpha` (`WaterfallManager.cs:1036`): shimmer rides
     /// a flat 0.75 — no wall/surface damp, no pass-alpha multiply; no
-    /// `StylizeColor` case 25, so unlit RGB stays 0 and alpha is
-    /// `(int)(255 * 0.75) = 191`. The `:1039-1042` tail fade still scales it.
+    /// `StylizeColor` case 25, so the `color5` argument's RGB is just the
+    /// (unlit) light and alpha is `(int)(255 * 0.75) = 191`. The C# type-25
+    /// `DrawWaterfall(int, ...)` overload DISCARDS that RGB and rebuilds the
+    /// vertex colours from `Lighting.GetCornerColors` +
+    /// `SetShimmerVertexColors` (`LiquidRenderer.cs:746-759`), so only the
+    /// alpha is meaningful here. The `:1039-1042` tail fade still scales it.
     #[test]
     fn shimmer_alpha_is_flat_point_seven_five() {
         let mut w = World::new("test".into(), 80, 300);
@@ -1750,7 +1934,10 @@ mod tests {
         let out = mgr.take_quads();
         let quads: Vec<&WaterfallDraw> = out.iter().filter(|d| d.texture == 25).collect();
         assert!(!quads.is_empty());
-        assert_eq!(quads[0].color, [0.0, 0.0, 0.0, 191.0 / 255.0]);
+        // `color` is the discarded type-25 `color5` argument (the C# overload
+        // rebuilds the corners from the cell, LiquidRenderer.cs:746-759); only
+        // the opacity survives here.
+        assert!((quads[0].color[3] - 191.0 / 255.0).abs() < 1e-6);
         // k = 99: 0.75 * (100-99)/10 = 0.075 → (int)(255*0.075) = 19.
         let last = quads.last().unwrap();
         assert!((last.color[3] - 19.0 / 255.0).abs() < 1e-6);
@@ -1877,6 +2064,9 @@ mod tests {
         // `num25 *= (num22 - j) / 8`.
         assert_eq!(sand[0].color[3], 0.6);
         assert!(sand.last().unwrap().color[3] < sand[0].color[3]);
+        // Exact tail value (`WaterfallManager.cs:468-473`): j = 49 of 50 ->
+        // num25 = 0.6 * (50-49)/8 = 0.075 -> (int)(255 * 0.075) = 19.
+        assert_eq!(sand.last().unwrap().color[3], 19.0 / 255.0);
         // `:524` stopAtStep = 0 → the `:381` cull skips the fall in the NEXT
         // PASS of the same Draw() (Draw()'s `:1121-1124` entry reset restores
         // it next frame). Two active water-style passes must draw the sand

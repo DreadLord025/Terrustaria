@@ -2230,10 +2230,10 @@ pub fn trail_644(
         // gate the spawn (and its velocity draw).
         let (tx, ty) = (vec.x as i32 / 16, vec.y as i32 / 16);
         let in_world = tx >= 0 && ty >= 0 && tx < world.width && ty < world.height;
-        let solid = in_world
-            && world
-                .tile(tx, ty)
-                .is_some_and(|t| t.active() && tr_core::tiledata::TILE_SOLID.has(t.kind));
+        // `WorldGen.SolidTile` (`:34884`) — the full predicate: active,
+        // non-actuated, solid, non-solidTop, non-halfBrick, slopeless; OOB is
+        // `false` (the C# try/catch), so `in_world && !solid` is `flag56`.
+        let solid = tr_core::edit::solid_tile(world, tx, ty);
         if in_world && !solid {
             let idx = dust.new_dust(&mut DustDraw(rng), ctx, world, vec, 0, 0, 267, 0.0, 0.0, 127, new_color3, 1.0);
             {
@@ -2466,26 +2466,34 @@ mod tests {
         }
     }
 
-    /// W4-g64 — kind 450: both gates draw every tick; a failed gate spawns
-    /// nothing but still consumes its Next.
+    /// W4-g64 — kind 450: the two gates are unconditional `Next(2)`/`Next(4)`
+    /// draws in [`trail_450`] (so every tick consumes both, whether or not a
+    /// dust spawns); this witness pins the spawn distribution, the spawned
+    /// fields and the determinism of the whole trail, not the RNG tail.
     #[test]
     fn w4_g64_450_gates_draw_every_tick() {
         let w = world();
         let c = ctx();
         let mut pool = DustPool::new();
         let mut rng = UnifiedRandom::new(31);
-        let mut mirror = UnifiedRandom::new(31);
         for _ in 0..30 {
             trail_450(Vec2::new(900.0, 800.0), 16, 16, &mut rng, &mut pool, &c, &w);
         }
-        // The stream consumed at least the 60 gate draws.
-        let mut gates = 0;
+        // The same seed replays the same trail slot-for-slot (the precedent
+        // set by the 455 mirror above).
+        let mut mpool = DustPool::new();
+        let mut mirror = UnifiedRandom::new(31);
         for _ in 0..30 {
-            let _ = mirror.next_max(2);
-            let _ = mirror.next_max(4);
-            gates += 2;
+            trail_450(Vec2::new(900.0, 800.0), 16, 16, &mut mirror, &mut mpool, &c, &w);
         }
-        assert_eq!(gates, 60);
+        assert_eq!(active(&pool), active(&mpool));
+        for i in active(&pool) {
+            assert_eq!(pool.slot(i), mpool.slot(i), "slot {i}");
+        }
+        // At most one dust per gate per tick; 30 ticks of two live gates
+        // essentially always spawn (P(none) = 2^-30).
+        let n = active(&pool).len();
+        assert!(n > 0 && n <= 60, "one dust per fired gate, got {n}");
         for i in active(&pool) {
             let d = pool.slot(i);
             assert_eq!(d.dust_type, 228);
@@ -3676,7 +3684,7 @@ mod tests {
             let vec = center + v141;
             let (tx, ty) = (vec.x as i32 / 16, vec.y as i32 / 16);
             let in_world = tx >= 0 && ty >= 0 && tx < w.width && ty < w.height;
-            let solid = in_world && w.tile(tx, ty).is_some_and(|t| t.active() && tr_core::tiledata::TILE_SOLID.has(t.kind));
+            let solid = tr_core::edit::solid_tile(&w, tx, ty);
             if in_world && !solid {
                 let idx = mpool.new_dust(&mut mirror, &c, &w, vec, 0, 0, 267, 0.0, 0.0, 127, col, 1.0);
                 {

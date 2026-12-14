@@ -1,8 +1,8 @@
 //! W4-f26 slice 7h — FindFrame extra wave 7h: the NEXT 8 TRULY
-//! unclaimed case ids of `NPC.FindFrame` (`NPC.cs:66684-77370`) after
+//! unclaimed case ids of `NPC.FindFrame` (`NPC.cs:67548-78323`) after
 //! the 7g slice — **636/639-645** — the Hallow Boss (the Empress of
-//! Light) + the seven gem squirrels (`ID/NPCID.cs:11949` +
-//! `:11955-11967`).
+//! Light) + the seven gem squirrels (`ID/NPCID.cs:12343` +
+//! `:12349-12361`).
 //!
 //! The window re-probed mechanically at THIS slice's census time
 //! against the d44 master census refresh 3 (`c863a7a5`, the 130-kind
@@ -39,40 +39,40 @@
 //! 7g post-state 55 minus the 11 g10 pets minus this slice's 8). The
 //! eight picked ids are the ascending head of the 44: 636, then
 //! 639-645. **634 SporeBat stays EXCLUDED** (its flutter arm draws
-//! `Main.rand.Next(10)` at `NPC.cs:74844` — the zero-RNG rule; its
+//! `Main.rand.Next(10)` at `NPC.cs:75793` — the zero-RNG rule; its
 //! RNG-seam contract is published below for the d44f seam-fed wave);
 //! 637/638 are now g10-claimed (above).
 //!
 //! The arms:
 //!
-//! * **636 HallowBoss** — its own case (`NPC.cs:67022-67024`): the
+//! * **636 HallowBoss** — its own case (`NPC.cs:67897-67899`): the
 //!   one-line phase pin `frame.Y = AI_120_HallowBoss_IsInPhase2() ?
 //!   num : 0` — row 1 in phase 2, row 0 otherwise, on the 2-row sheet
-//!   (`Main.cs:67147` entry 6). The phase read itself
-//!   (`NPC.cs:45814-45821`) is PURE `ai[3]`: `ai[3] == 1 || ai[3] ==
+//!   (`Main.cs:2112` entry 7). The phase read itself
+//!   (`NPC.cs:46375-46382`) is PURE `ai[3]`: `ai[3] == 1 || ai[3] ==
 //!   3` — no world read, no RNG; it rides [`FrameInput::ai3`] and the
 //!   machine evaluates the two comparisons verbatim (the extra-7b
 //!   resolved-input precedent — the wiring bridge copies `ai[3]`,
 //!   nothing to probe). The counter AND sprite are UNTOUCHED (the
 //!   C# arm writes only `frame.Y`).
 //! * **639-645 the gem squirrels** — the `case 299/538/539/639-645`
-//!   squirrel group (`NPC.cs:76458-76512`, labels `:76461-76467`),
+//!   squirrel group (`NPC.cs:77410-77464`, labels `:77413-77419`),
 //!   the VERBATIM machine copy of the f27 slice-10 squirrel arm (the
 //!   7g ONE-group precedent — the wiring merge keeps one): the
-//!   grounded ±1 flip (`:76468-76477`), the idle row-0 zero
-//!   (`:76484-76489`), the `|vx| * 0.5` THEN `++` accumulator with
-//!   the STRICT >6 step (`:76490-76496`) and the `>= count - 1` wrap
-//!   back to row **1** (`:76497-76500` — NOT row 0: the walk rows are
+//!   grounded ±1 flip (`:77420-77429`), the idle row-0 zero
+//!   (`:77436-77441`), the `|vx| * 0.5` THEN `++` accumulator with
+//!   the STRICT >6 step (`:77442-77448`) and the `>= count - 1` wrap
+//!   back to row **1** (`:77449-77452` — NOT row 0: the walk rows are
 //!   1..4 on the 6-row sheet, row 0 the idle pose, row 5 never
-//!   walkable); the air row 2 rising (`:76502-76506`) / row 4
-//!   falling (`:76507-76511`), both counter-zeroed with the sprite
+//!   walkable); the air row 2 rising (`:77454-77458`) / row 4
+//!   falling (`:77459-77463`), both counter-zeroed with the sprite
 //!   UNTOUCHED. There is NO lift-to-start-row (the bunny/antlion
 //!   lift is absent — a row-0 start walks 0 → 1, the 7e lamia shape).
-//!   The aiStyle-3 backpedal branch (`:76478-76483`) is DEAD for
+//!   The aiStyle-3 backpedal branch (`:77430-77435`) is DEAD for
 //!   these: `SetDefaults` gives all seven aiStyle 7
-//!   (`NPC.cs:17226-17236`, the `type >= 639 && type <= 645` block) —
+//!   (`NPC.cs:17270-17281`, the `type >= 639 && type <= 645` block) —
 //!   the documented dead branch, the f27 538/539 precedent (their
-//!   style-7 rows `:15877`/`:15889`).
+//!   style-7 rows `:15917`/`:15929`).
 //!
 //! Shape: the kinds are NOT in `NpcKind` yet (the d43 roster wave
 //! owns them), so — the `npc_findframe_extra7g.rs` precedent — the
@@ -83,7 +83,7 @@
 //! copies them back (the `Npc::find_frame_wave_a` bridge precedent).
 //!
 //! RNG: NONE — the mechanical grep over the cited ranges (each ≤ 80
-//! lines: `:67022-67024`, `:45814-45821`, `:76468-76512`) = ZERO
+//! lines: `:67897-67899`, `:46375-46382`, `:77420-77463`) = ZERO
 //! `Main.rand`/`.Next(`/`NextFloat`/`NextDouble`. World reads: NONE —
 //! the phase read is pure `ai[3]`; the squirrel body reads only
 //! velocity/direction/aiStyle (the dead branch's aiStyle rides the
@@ -91,9 +91,9 @@
 //!
 //! Row convention: the port tracks frame ROW indices, not pixels —
 //! the C#'s `num` cancels out of every comparison. The per-kind row
-//! counts are `Main.npcFrameCount` (`Main.cs:67082`'s 697-entry
-//! initializer): 636 = 2 (`:67147` entry 6), 639-645 = 6 (`:67148`
-//! entries 1-7) — counted entry-by-entry in
+//! counts are `Main.npcFrameCount` (`Main.cs:2047`'s 697-entry
+//! initializer): 636 = 2 (`:2112` entry 7), 639-645 = 6 (`:2112-2113`
+//! — counted entry-by-entry in
 //! [`FindFrameExtra7hKind::frame_count`] and cross-checked against
 //! `render/entities.rs::NPC_FRAME_COUNT`.
 //!
@@ -101,17 +101,17 @@
 //! ## seam-fed wave — NOT ported here)
 //!
 //! 634 rides the floater group `case 182/210/211/253/316/634/662/664`
-//! (`NPC.cs:74830-74885`, label `:74835`). The arm's ONLY RNG draw is
-//! `NPC.cs:74844`: `if (this.type == 634 && Main.rand.Next(10) == 0)`
-//! — a per-tick 1-in-10 spore-dust spawn (Dust type 165, `:74846`,
-//! the velocity `*= 0.1f` + `noGravity` at `:74847-74848`). Contract
+//! (`NPC.cs:75776-75835`, label `:75784`). The arm's ONLY RNG draw is
+//! `NPC.cs:75793`: `if (this.type == 634 && Main.rand.Next(10) == 0)`
+//! — a per-tick 1-in-10 spore-dust spawn (Dust type 165, `:75795`,
+//! the velocity `*= 0.1f` + `noGravity` at `:75797-75798`). Contract
 //! for the seam-fed wave:
 //!
 //! * The wiring bridge draws `Main.rand.Next(10)` EVERY tick for
 //!   type 634 ONLY (the `&&` short-circuits for every other group
 //!   member — 182/210/211/253/316/662/664 draw NOTHING on this arm;
 //!   the draw order rides `UpdateNPC`'s AI → FindFrame sequence,
-//!   `NPC.cs:90423` → `:90511`, after the AI's own draws), and feeds
+//!   `NPC.cs:91657` → `:91750`, after the AI's own draws), and feeds
 //!   the RESOLVED boolean `spore_dust_draw_is_zero` into FrameInput
 //!   (the 7d SolarFlare resolved-draw precedent — there the latch
 //!   draws row-first/counter-second; here ONE draw per tick).
@@ -119,17 +119,17 @@
 //!   is a bridge-side effect keyed on the same boolean — the frame
 //!   machine never touches dust.
 //! * The frame machine after the seam is zero-RNG: the vx-sign
-//!   sprite gates (`:74850-74857` — NOT direction: sign-gated like
-//!   the 7c antlion), `rotation = vx * 0.1f` (`:74858`, the npc.rs
+//!   sprite gates (`:75800-75807` — NOT direction: sign-gated like
+//!   the 7c antlion), `rotation = vx * 0.1f` (`:75808`, the npc.rs
 //!   rotation-write precedent — the 7d squidhead), the bare
-//!   `++frameCounter` (`:74864` — the 210/211 second ++ does NOT
-//!   apply), the >= 6 step (`:74875-74879`, num291 = 6 — the type-48
-//!   5 override does NOT apply), and the wrap at `num292 = count − 1`
-//!   (`:74867-74870` — the 49/51/60/634 decrement DOES apply: the
+//!   `++frameCounter` (`:75814` — the 210/211 second ++ does NOT
+//!   apply), the >= 6 step (`:75825-75829`, num296 = 6 — the type-48
+//!   5 override does NOT apply), and the wrap at `num297 = count − 1`
+//!   (`:75817-75820` — the 49/51/60/634 decrement DOES apply: the
 //!   flap cycles rows 0..3 on the 5-row sheet, row 4 never flapped;
-//!   `:74880-74883` wraps to 0). `Main.npcFrameCount[634]` = 5
-//!   (`Main.cs:67147` entry 4).
-//! * The `type == 60` dust block (`:74839-74843`) is NOT 634's — the
+//!   `:75830-75833` wraps to 0). `Main.npcFrameCount[634]` = 5
+//!   (`Main.cs:2112` entry 5).
+//! * The `type == 60` dust block (`:75788-75792`) is NOT 634's — the
 //!   floater group's other members' seams own their own blocks.
 
 // The wiring is a later round (the kinds are not in `NpcKind` yet) —
@@ -140,29 +140,29 @@
 /// (`ID/NPCID.cs`'s `public const short` rows).
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum FindFrameExtra7hKind {
-    /// `NPCID.HallowBoss` = 636 (`NPCID.cs:11949`) — its own case
-    /// (`NPC.cs:67022-67024`), the ai[3] phase-2 row pin.
+    /// `NPCID.HallowBoss` = 636 (`NPCID.cs:12343`) — its own case
+    /// (`NPC.cs:67897-67899`), the ai[3] phase-2 row pin.
     HallowBoss,
-    /// `NPCID.GemSquirrelAmethyst` = 639 (`NPCID.cs:11955`) — the
-    /// 299/538/539/639-645 squirrel group (`NPC.cs:76461`).
+    /// `NPCID.GemSquirrelAmethyst` = 639 (`NPCID.cs:12349`) — the
+    /// 299/538/539/639-645 squirrel group (`NPC.cs:77413`).
     GemSquirrelAmethyst,
-    /// `NPCID.GemSquirrelTopaz` = 640 (`NPCID.cs:11957`) — the same
-    /// group (`NPC.cs:76462`).
+    /// `NPCID.GemSquirrelTopaz` = 640 (`NPCID.cs:12351`) — the same
+    /// group (`NPC.cs:77414`).
     GemSquirrelTopaz,
-    /// `NPCID.GemSquirrelSapphire` = 641 (`NPCID.cs:11959`) — the
-    /// same group (`NPC.cs:76463`).
+    /// `NPCID.GemSquirrelSapphire` = 641 (`NPCID.cs:12353`) — the
+    /// same group (`NPC.cs:77415`).
     GemSquirrelSapphire,
-    /// `NPCID.GemSquirrelEmerald` = 642 (`NPCID.cs:11961`) — the
-    /// same group (`NPC.cs:76464`).
+    /// `NPCID.GemSquirrelEmerald` = 642 (`NPCID.cs:12355`) — the
+    /// same group (`NPC.cs:77416`).
     GemSquirrelEmerald,
-    /// `NPCID.GemSquirrelRuby` = 643 (`NPCID.cs:11963`) — the same
-    /// group (`NPC.cs:76465`).
+    /// `NPCID.GemSquirrelRuby` = 643 (`NPCID.cs:12357`) — the same
+    /// group (`NPC.cs:77417`).
     GemSquirrelRuby,
-    /// `NPCID.GemSquirrelDiamond` = 644 (`NPCID.cs:11965`) — the
-    /// same group (`NPC.cs:76466`).
+    /// `NPCID.GemSquirrelDiamond` = 644 (`NPCID.cs:12359`) — the
+    /// same group (`NPC.cs:77418`).
     GemSquirrelDiamond,
-    /// `NPCID.GemSquirrelAmber` = 645 (`NPCID.cs:11967`) — the same
-    /// group (`NPC.cs:76467`).
+    /// `NPCID.GemSquirrelAmber` = 645 (`NPCID.cs:12361`) — the same
+    /// group (`NPC.cs:77419`).
     GemSquirrelAmber,
 }
 
@@ -181,9 +181,9 @@ impl FindFrameExtra7hKind {
         }
     }
 
-    /// `Main.npcFrameCount[type]` (`Main.cs:67082`'s initializer,
-    /// counted entry-by-entry): 636 = 2 (`:67147` entry 6), 639-645
-    /// = 6 (`:67148` entries 1-7).
+    /// `Main.npcFrameCount[type]` (`Main.cs:2047`'s initializer,
+    /// counted entry-by-entry): 636 = 2 (`:2112` entry 7), 639-645
+    /// = 6 (`:2112-2113`).
     pub fn frame_count(self) -> u32 {
         match self {
             Self::HallowBoss => 2,
@@ -218,7 +218,7 @@ pub fn find_frame_kind_extra7h(vanilla_type: i16) -> Option<FindFrameExtra7hKind
 pub struct FrameState {
     /// `frame.Y / num` — the sheet row.
     pub row: u32,
-    /// `NPC.frameCounter` (the C# field is a `double`, `NPC.cs:6485`;
+    /// `NPC.frameCounter` (the C# field is a `double`, `NPC.cs:6499`;
     /// the port's f32 is the existing `npc.rs` convention — the
     /// integer/half accumulators here are exact in both).
     pub counter: f32,
@@ -232,7 +232,7 @@ pub struct FrameState {
 }
 
 /// The per-tick inputs the arms read: `velocity`, `direction` and
-/// the Hallow Boss `ai[3]` phase slot (the pure `NPC.cs:45814-45821`
+/// the Hallow Boss `ai[3]` phase slot (the pure `NPC.cs:46375-46382`
 /// read — no world probe). No RNG draws this wave; the squirrel
 /// group never reads `ai3`.
 #[derive(Clone, Copy, Debug)]
@@ -243,7 +243,7 @@ pub struct FrameInput {
     /// every copy this wave is ±1-gated).
     pub direction: i32,
     /// `NPC.ai[3]` — the Hallow Boss phase slot: 1 or 3 = phase 2
-    /// (`NPC.cs:45816-45820`). The squirrels never read it.
+    /// (`NPC.cs:46377-46381`). The squirrels never read it.
     pub ai3: f32,
 }
 
@@ -258,69 +258,69 @@ impl Default for FrameInput {
     }
 }
 
-/// `NPC.AI_120_HallowBoss_IsInPhase2` (`NPC.cs:45814-45821`) — the
+/// `NPC.AI_120_HallowBoss_IsInPhase2` (`NPC.cs:46375-46382`) — the
 /// VERBATIM pure read: `ai[3] == 1f || ai[3] == 3f`.
 fn hallow_boss_in_phase2(ai3: f32) -> bool {
     ai3 == 1.0 || ai3 == 3.0
 }
 
-/// `NPC.FindFrame` (`NPC.cs:66684`) for the extra-wave-7h kinds — one
+/// `NPC.FindFrame` (`NPC.cs:67548`) for the extra-wave-7h kinds — one
 /// tick.
 pub fn find_frame_extra7h(kind: FindFrameExtra7hKind, s: &mut FrameState, i: &FrameInput) {
     match kind {
-        // `case 636` (`NPC.cs:67022-67024`): the one-line phase pin —
+        // `case 636` (`NPC.cs:67897-67899`): the one-line phase pin —
         // `frame.Y = AI_120_HallowBoss_IsInPhase2() ? num : 0`. Row 1
         // in phase 2 (ai[3] 1 or 3), row 0 otherwise; the counter and
         // sprite are UNTOUCHED (the arm writes only frame.Y).
         FindFrameExtra7hKind::HallowBoss => {
             s.row = if hallow_boss_in_phase2(i.ai3) { 1 } else { 0 };
         }
-        // `case 639-645` in the squirrel group (`NPC.cs:76461-76467`
-        // → `:76458-76512`, shared with 299/538/539 — 538/539 are
+        // `case 639-645` in the squirrel group (`NPC.cs:77413-77419`
+        // → `:77410-77464`, shared with 299/538/539 — 538/539 are
         // f27-s10-claimed, the VERBATIM machine copy, the 7g ONE-group
         // precedent; 299 rides the wave-B roster): the grounded ±1
-        // flip (`:76468-76477`), the idle row-0 zero (`:76484-76489`),
+        // flip (`:77420-77429`), the idle row-0 zero (`:77436-77441`),
         // the `|vx| * 0.5` THEN `++` accumulator with the STRICT >6
-        // step (`:76490-76496`) and the `>= count - 1` wrap back to
-        // row 1 (`:76497-76500` — rows 1..4 walkable on the 6-row
-        // sheet, row 5 never); the air row 2 rising (`:76502-76506`)
-        // / row 4 falling (`:76507-76511`), both counter-zeroed. NO
+        // step (`:77442-77448`) and the `>= count - 1` wrap back to
+        // row 1 (`:77449-77452` — rows 1..4 walkable on the 6-row
+        // sheet, row 5 never); the air row 2 rising (`:77454-77458`)
+        // / row 4 falling (`:77459-77463`), both counter-zeroed. NO
         // lift-to-start-row (a row-0 start walks 0 → 1 — the 7e lamia
-        // shape). The aiStyle-3 backpedal branch (`:76478-76483`) is
-        // DEAD (all seven aiStyle 7, `NPC.cs:17226-17236`) — the
+        // shape). The aiStyle-3 backpedal branch (`:77430-77435`) is
+        // DEAD (all seven aiStyle 7, `NPC.cs:17270-17281`) — the
         // documented dead branch, the f27 538/539 precedent.
         _ => {
             if i.vy == 0.0 {
-                // `:76468-76477`.
+                // `:77420-77429`.
                 if i.direction == 1 {
                     s.sprite_dir = 1;
                 }
                 if i.direction == -1 {
                     s.sprite_dir = -1;
                 }
-                // `:76484-76489`.
+                // `:77436-77441`.
                 if i.vx == 0.0 {
                     s.row = 0;
                     s.counter = 0.0;
                     return;
                 }
-                // `:76490-76496`.
+                // `:77442-77448`.
                 s.counter += i.vx.abs() * 0.5;
                 s.counter += 1.0;
                 if s.counter > 6.0 {
                     s.row += 1;
                     s.counter = 0.0;
                 }
-                // `:76497-76500`.
+                // `:77449-77452`.
                 if s.row >= kind.frame_count() - 1 {
                     s.row = 1;
                 }
             } else if i.vy < 0.0 {
-                // `:76502-76506`.
+                // `:77454-77458`.
                 s.counter = 0.0;
                 s.row = 2;
             } else {
-                // `:76507-76511`.
+                // `:77459-77463`.
                 s.counter = 0.0;
                 s.row = 4;
             }
@@ -361,7 +361,7 @@ mod tests {
     }
 
     /// The frame-count table agrees with the port's verbatim
-    /// `NPC_FRAME_COUNT` (`Main.cs:67082` initializer cross-check).
+    /// `NPC_FRAME_COUNT` (`Main.cs:2047` initializer cross-check).
     #[test]
     fn f26s7h_frame_counts_match_the_port_table() {
         let table = crate::render::entities::NPC_FRAME_COUNT;
@@ -379,7 +379,7 @@ mod tests {
     }
 
     /// The Hallow Boss phase pin: ai[3] 1/3 → row 1, every other
-    /// value → row 0 (the VERBATIM `:45816-45820` two-equality read —
+    /// value → row 0 (the VERBATIM `:46377-46381` two-equality read —
     /// 2 is NOT phase 2, the IsGenuinelyEnraged slot); the counter
     /// and sprite are UNTOUCHED, velocity/direction irrelevant.
     #[test]
@@ -401,7 +401,7 @@ mod tests {
     #[test]
     fn f26s7h_the_squirrel_walk_wrap_to_one() {
         for k in SQUIRRELS {
-            // `NPC.cs:76490-76497`: +|vx|*0.5 then ++ = +2/tick with the
+            // `NPC.cs:77442-77449`: +|vx|*0.5 then ++ = +2/tick with the
             // STRICT > 6 step -- rows 0 (3 ticks), 1 (4), 2 (4), 3 (4),
             // 4 (tick 16).
             assert_eq!(
@@ -422,7 +422,7 @@ mod tests {
     #[test]
     fn f26s7h_the_squirrel_half_step_cadence() {
         let k = FindFrameExtra7hKind::GemSquirrelAmethyst;
-        // `NPC.cs:76490-76497`: +1.5/tick with the strict > 6 step (the
+        // `NPC.cs:77442-77449`: +1.5/tick with the strict > 6 step (the
         // 6.0 tick does NOT step) -- row 0 holds ticks 1..4, row 1
         // ticks 5..9, row 2 ticks 10..12.
         assert_eq!(

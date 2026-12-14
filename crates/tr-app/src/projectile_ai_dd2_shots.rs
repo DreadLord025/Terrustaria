@@ -239,7 +239,7 @@ mod tests {
         let d = proj_data(PHANTOM_PHOENIX).unwrap();
         assert_eq!(d.ai_style, 1);
         assert_eq!((d.w, d.h), (66.0, 66.0), "`:7463-7464`");
-        assert_eq!(d.time_left, 300, "`:7468`");
+        assert_eq!(d.time_left, 120, "`:7512`");
         assert_eq!(d.penetrate, -1, "`:7471`");
         assert!(d.uses_local_immunity, "`:7470`");
         assert_eq!(d.local_hit_cooldown, 10, "`:7472`");

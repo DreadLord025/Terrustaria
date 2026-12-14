@@ -18,7 +18,7 @@ use crate::assets::Lookups;
 use crate::npc::{Npc, NpcKind};
 use glam::Vec2;
 use tr_core::TILE_PX;
-use tr_debug::{Event, ICON, Layout, PAD, PH, PW, Panel, ROW_H, Tab};
+use tr_debug::{Event, ICON, Layout, PAD, PW, Panel, ROW_H, Tab};
 use tr_render::SpriteRenderer;
 
 pub use tr_debug::{Panel as DebugPanel, Tab as PanelTab};
@@ -240,11 +240,10 @@ fn row_at(list: [f32; 4], tab: Tab, first: usize, total: usize, mouse_y: f32) ->
 
 /// Keep the panel fully on screen (`Main.screenWidth/Height`). The default
 /// position (900, 60) would run 40 px off a 1280-wide surface (`900 + PW`).
+/// The geometry lives in `tr-debug` (`Panel::layout`/`Panel::drag` clamp with
+/// the same rule), so this is the host-side name for the shared clamp.
 pub fn clamp_pos(pos: Vec2, screen: Vec2) -> Vec2 {
-    Vec2::new(
-        pos.x.clamp(0.0, (screen.x - PW).max(0.0)),
-        pos.y.clamp(0.0, (screen.y - PH).max(0.0)),
-    )
+    tr_debug::clamp_pos(pos, screen)
 }
 
 /// Pixel-measured fit: the string, or the longest ".."-terminated prefix
@@ -932,9 +931,11 @@ pub fn handle_scroll(app: &mut App, delta: f32) -> bool {
     true
 }
 
-/// The drag move: updates the panel's position while dragging.
+/// The drag move: updates the panel's position while dragging (clamped to the
+/// HUD screen inside `Panel::drag`, so the panel cannot leave the surface).
 pub fn handle_drag(app: &mut App, mouse: Vec2) -> bool {
-    app.debug_panel.drag(mouse)
+    let (sw, sh) = app.hud_screen_size();
+    app.debug_panel.drag(mouse, Vec2::new(sw, sh))
 }
 
 /// The drag end (the mouse release).
@@ -1440,7 +1441,10 @@ mod tests {
         let mut app = flow_app();
         app.debug_panel.open = true;
         assert!(!handle_click(&mut app, Vec2::new(5.0, 5.0)));
-        let l = app.debug_panel.layout(Vec2::ZERO);
+        // The hit test clamps the panel to the HUD screen, so the probe must
+        // use the same clamped layout (the origin is off-screen by default).
+        let (sw, sh) = app.hud_screen_size();
+        let l = app.debug_panel.layout(Vec2::new(sw, sh));
         assert!(
             handle_click(&mut app, Vec2::new(l.panel[0] + 4.0, l.panel[1] + 4.0)),
             "a title-bar click is consumed by the panel"

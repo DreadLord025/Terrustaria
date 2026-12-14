@@ -9,7 +9,12 @@
 //!
 //! The block-replacer (`DrawBlockReplacementIcon`, `:42518-42556`) and
 //! torch-swap (`DrawTorchBiomeSwapIcon`, `:42558-42596`) side icons ride
-//! the same column tail (`:47575-47587`).
+//! the same column tail (`:47575-47587`). Their sprite quads are drawn once,
+//! by `chrome::draw_block_replace_icon` / `chrome::draw_torch_biome_icon`
+//! in the `draw_hud` pass (`ui/mod.rs`); this module keeps only the C# hover
+//! arm (the tooltip + `mouseInterface` return) so the icon is not drawn twice
+//! and the click is not flipped twice (`a12-s20-1`). The click itself rides
+//! the pre-step `clicks.rs:4591-4609` arms.
 //!
 //! Deviations (ANALYSIS "The builder-toggle column (S1-W4-g81)"):
 //! * `Main.hideUI` has no port field — the caller's `no_hud` gate stands
@@ -42,17 +47,20 @@ pub struct ToggleInputs {
 /// `Main.GetBuilderAccsCountToShow` (`Main.cs:47592-47597`):
 /// `blockReplaceIcons = 1` always, `torchGodIcons = unlockedBiomeTorches`,
 /// `totalDrawnIcons = InfoAccMechShowWires*6 + rulerLine + rulerGrid +
-/// autoActuator + autoPaint + blockReplaceIcons + torchGodIcons`.
+/// autoActuator + autoPaint + blockReplaceIcons + torchGodIcons`. The total
+/// delegates to the single chrome implementation (`a12-s20-4`) so the column
+/// and the HUD's `pushSideToolsUp` gate can never desynchronise.
 pub fn counts_to_show(p: &Player) -> (i32, i32, i32) {
     let block_replace = 1;
     let torch_god = p.unlocked_biome_torches as i32;
-    let total = p.info_acc_mech_show_wires as i32 * 6
-        + p.ruler_line as i32
-        + p.ruler_grid as i32
-        + p.auto_actuator as i32
-        + p.auto_paint as i32
-        + block_replace
-        + torch_god;
+    let total = crate::ui::chrome::builder_accs_count_to_show(
+        p.info_acc_mech_show_wires,
+        p.ruler_line,
+        p.ruler_grid,
+        p.auto_actuator,
+        p.auto_paint,
+        p.unlocked_biome_torches,
+    );
     (block_replace, torch_god, total)
 }
 
@@ -246,10 +254,13 @@ pub fn draw_builder_acc_toggles(
         }
         num += 1;
     }
-    // `:47575-47587` — the block-replacer + torch-swap side icons.
-    hovered_any |= draw_block_replacement_icon(r, lookups, p, inp, push_up);
+    // `:47575-47587` — the block-replacer + torch-swap side icons. The sprite
+    // quad + hover ring draw once, in `chrome`'s `draw_hud` pass; these calls
+    // keep the C# hover arm's tooltip + `mouseInterface` (and must not push a
+    // second copy — `a12-s20-1`).
+    hovered_any |= block_replace_icon_hover(r, lookups, p, inp, push_up);
     if p.unlocked_biome_torches {
-        hovered_any |= draw_torch_biome_swap_icon(r, lookups, p, inp, push_up);
+        hovered_any |= torch_biome_icon_hover(r, lookups, p, inp, push_up);
     }
     if let Some(t) = hover_text {
         tooltip::draw_mouse_text(r, lookups, inp.mouse, &t, inp.screen, inp.pulse);
@@ -257,12 +268,54 @@ pub fn draw_builder_acc_toggles(
     (hovered_any, if clicked { Some(true) } else { None })
 }
 
-/// `Main.DrawBlockReplacementIcon` (`Main.cs:42518-42556`): the 3-frame
-/// `BlockReplace_0` sheet at 0.9 scale, the hover ring is frame 2 in
-/// OurFavoriteColor, the click flips `builderAccStatus[10]` (sound 22 —
-/// the port's Menu_Tick stand-in is the caller's cue; the C#'s 22 is the
-/// distinct `Tick` variant, recorded).
-fn draw_block_replacement_icon(
+/// `Main.DrawBuilderAccToggles`' `player.mouseInterface` claim (`Main.cs:48718`,
+/// `:48738`, `:48758`, `:48778`, `:48798`, `:48836`): TRUE while the pointer
+/// sits on any visible row's 14×14 toggle — the column at x≈3..17 from y≈77
+/// down, which is OUTSIDE the inventory grid rect that `mouse_interface_now`
+/// already covers. The geometry mirrors `draw_builder_acc_toggles` exactly
+/// (same `start`, `push_up`, `row_visible` walk and int-truncated rect), so the
+/// hit test and the draw cannot drift. `Main.playerInventory` and the sign
+/// gate are the caller's (the draw's `inp.inventory_open` / `p.sign` arms).
+pub(crate) fn builder_toggle_hit(p: &Player, mouse: Vec2) -> bool {
+    if p.sign >= 0 {
+        return false;
+    }
+    let (_, torch_god, total) = counts_to_show(p);
+    let mut start = Vec2::new(10.0, 77.0);
+    start.y += 24.0 * torch_god as f32;
+    let push_up = total >= 10;
+    let mx = mouse.x as i32;
+    let my = mouse.y as i32;
+    let mut num = 0i32;
+    for i in 0..10usize {
+        let num3 = row_status_index(i);
+        if !row_visible(p, num3) {
+            continue;
+        }
+        let mut pos = start + Vec2::new(0.0, num as f32 * 24.0);
+        if push_up {
+            pos.y -= 24.0;
+        }
+        // `Utils.CenteredRectangle(pos, (14,14)).Contains(mouse)`.
+        let rx = (pos.x - 7.0) as i32;
+        let ry = (pos.y - 7.0) as i32;
+        if mx >= rx && mx < rx + 14 && my >= ry && my < ry + 14 {
+            return true;
+        }
+        num += 1;
+    }
+    false
+}
+
+/// `Main.DrawBlockReplacementIcon`'s hover arm (`Main.cs:43651-43689`): the
+/// 3-frame `BlockReplace_0` hover box (the cell is the sheet width / 3 at
+/// 0.9 scale, `(0, 44|23)`) plus its `MouseText` (`:43673`). The sprite quad
+/// and hover ring are drawn once by `chrome::draw_block_replace_icon`; the
+/// click flips `builderAccStatus[10]` in `clicks.rs:4591-4599` (sound 22).
+///
+/// The C# reads its int `Main.mouseX`/`mouseY` against these bounds, so the
+/// continuous pointer is truncated first (the `chrome.rs:933-936` F4 note).
+fn block_replace_icon_hover(
     r: &mut SpriteRenderer,
     lookups: &assets::Lookups,
     p: &mut Player,
@@ -277,36 +330,27 @@ fn draw_block_replacement_icon(
     let on = p.builder_acc_status[10] == 0;
     let fw = sheet.width / 3;
     let fh = sheet.height;
-    let pos = Vec2::new(0.0, y);
-    let hover = inp.mouse.x > 0.0
-        && inp.mouse.x < fw as f32 * scale
-        && inp.mouse.y > y
-        && inp.mouse.y < y + fh as f32 * scale;
-    if hover && inp.left_press {
-        p.builder_acc_status[10] = if on { 1 } else { 0 };
-    }
-    let frame = if on { 0 } else { 1 };
-    push_sheet_frame(r, lookups, sheet, pos, 3, frame, scale, [1.0; 4]);
+    let (mx, my) = (inp.mouse.x as i32, inp.mouse.y as i32);
+    let hover = mx > 0
+        && (mx as f32) < fw as f32 * scale
+        && my > y as i32
+        && (my as f32) < y + fh as f32 * scale;
     if hover {
-        push_sheet_frame(
-            r,
-            lookups,
-            sheet,
-            pos,
-            3,
-            2,
-            scale,
-            color::tint(uistate::OUR_FAVORITE_COLOR),
-        );
         let t = crate::lang::game_ui(if on { "BlockReplacerOn" } else { "BlockReplacerOff" });
         tooltip::draw_mouse_text(r, lookups, inp.mouse, &t, inp.screen, inp.pulse);
     }
     hover
 }
 
-/// `Main.DrawTorchBiomeSwapIcon` (`Main.cs:42558-42596`): the 4-frame
-/// `Extra_211` sheet at 0.9 scale, the click flips `builderAccStatus[11]`.
-fn draw_torch_biome_swap_icon(
+/// `Main.DrawTorchBiomeSwapIcon`'s hover arm (`Main.cs:43691-43729`): the
+/// 4-frame `Extra_211` hover box (the cell is the sheet width / 4 at 0.9
+/// scale, `(0, 68|47)`) plus its `MouseText`. The sprite quad and hover ring
+/// are drawn once by `chrome::draw_torch_biome_icon`; the click flips
+/// `builderAccStatus[11]` in `clicks.rs:4600-4609`.
+///
+/// The C# reads its int `Main.mouseX`/`mouseY` against these bounds, so the
+/// continuous pointer is truncated first (the `chrome.rs:966-969` F4 note).
+fn torch_biome_icon_hover(
     r: &mut SpriteRenderer,
     lookups: &assets::Lookups,
     p: &mut Player,
@@ -321,27 +365,12 @@ fn draw_torch_biome_swap_icon(
     let on = p.builder_acc_status[11] == 0;
     let fw = sheet.width / 4;
     let fh = sheet.height;
-    let pos = Vec2::new(0.0, y);
-    let hover = inp.mouse.x > 0.0
-        && inp.mouse.x < fw as f32 * scale
-        && inp.mouse.y > y
-        && inp.mouse.y < y + fh as f32 * scale;
-    if hover && inp.left_press {
-        p.builder_acc_status[11] = if on { 1 } else { 0 };
-    }
-    let frame = if on { 1 } else { 0 };
-    push_sheet_frame(r, lookups, sheet, pos, 4, frame, scale, [1.0; 4]);
+    let (mx, my) = (inp.mouse.x as i32, inp.mouse.y as i32);
+    let hover = mx > 0
+        && (mx as f32) < fw as f32 * scale
+        && my > y as i32
+        && (my as f32) < y + fh as f32 * scale;
     if hover {
-        push_sheet_frame(
-            r,
-            lookups,
-            sheet,
-            pos,
-            4,
-            if on { 3 } else { 2 },
-            scale,
-            color::tint(uistate::OUR_FAVORITE_COLOR),
-        );
         let t = crate::lang::game_ui(if on { "TorchTypeSwapperOn" } else { "TorchTypeSwapperOff" });
         tooltip::draw_mouse_text(r, lookups, inp.mouse, &t, inp.screen, inp.pulse);
     }
@@ -366,33 +395,6 @@ fn push_builder_frame(
     r.push_ui_sprite(
         [pos.x - sw as f32 * 0.5, pos.y - sh as f32 * 0.5],
         [sw as f32, sh as f32],
-        uv,
-        tint,
-    );
-}
-
-/// One horizontal-frame quad of a side-icon sheet at `scale`, top-left
-/// anchored (the side icons draw `origin = default` — `Main.cs:42549`).
-fn push_sheet_frame(
-    r: &mut SpriteRenderer,
-    lookups: &assets::Lookups,
-    sheet: tr_render::SheetRect,
-    pos: Vec2,
-    cols: u32,
-    frame: u32,
-    scale: f32,
-    tint: [f32; 4],
-) {
-    let fw = sheet.width / cols.max(1);
-    let fh = sheet.height;
-    let aw = lookups.atlas_size.0 as f32;
-    let ah = lookups.atlas_size.1 as f32;
-    let x0 = sheet.x as f32 + (frame * fw) as f32;
-    let y0 = sheet.y as f32;
-    let uv = [x0 / aw, y0 / ah, (x0 + fw as f32) / aw, (y0 + fh as f32) / ah];
-    r.push_ui_sprite(
-        [pos.x, pos.y],
-        [fw as f32 * scale, fh as f32 * scale],
         uv,
         tint,
     );

@@ -1,3 +1,10 @@
+//! RETIRED (not compiled): `main.rs:55-59` no longer declares
+//! `mod buff_effects_potions_sets;` — the potion/armor-set tier arms are the
+//! duplicate `buff_effects_orbs.rs` / `buff_effects_boosters.rs`
+//! implementations already routed live from `buff_frame_wiring.rs:39-47`
+//! (`Player.cs:10318-10461`). The file stays on disk uncompiled so
+//! `anchors.txt:1105/1766` keep resolving.
+//!
 //! S1-E-7 wave C second block (W4-c17) — the MANA-POTION / ARMOR-SET tier arms
 //! of `Player.UpdateBuffs` (`Player.cs:10318-10461`): 94 Mana Sickness,
 //! 396 Mana Heat, 95-97 Beetle Endurance, 170-172 Solar Shield, 98-100 Beetle
@@ -14,7 +21,9 @@
 //! `buffType[b]`/`buffTime[b]`), so they ride the slot-ordered
 //! `update_potion_set_buff_arms` driver over `&mut BuffSlots` + the
 //! accumulator, mirroring the C# `for j` loop with the `DelBuff(j); j--`
-//! rescan (`Player.cs:9865`, the `update_summon_buff_arms` convention).
+//! rescan (`Player.cs:9865`) via the next-index contract of
+//! `buff_effects_orbs.rs` (a keep is `j + 1`, one delete `j`, the
+//! double-delete quirk `j - 1`).
 //! Wiring into the live tick is the merge step, NOT this wave: the caller
 //! copies `latest_mana_potion_*` into the context, runs the driver after the
 //! timer tick (`buffs.rs::update_buffs_tick` — the driver does NOT decrement
@@ -134,27 +143,27 @@ pub fn apply_potion_set_effect_arm(
 /// The slot-ordered driver over the block's ids — the C# `for j` chain
 /// (`Player.cs:9865`) restricted to `:10318-10461`. The caller runs the timer
 /// tick FIRST (`buffs.rs::update_buffs_tick`, the `:9871-9874` decrement);
-/// this driver does NOT decrement. The `DelBuff(j); j--` rescan mirrors
-/// `player.rs::update_summon_buff_arms`: after a delete the compaction shifts
-/// the later buffs left, so index `j` is re-examined instead of advanced.
+/// this driver does NOT decrement.
 ///
-/// The C# double-delete path (the downgrade branch AND the set-flag-off
-/// branch both firing on one slot, driving `j` negative — `DelBuff(-1)`
-/// would throw in C#) is unreachable in retail play: `beetleOrbs > 0` at arm
-/// entry requires an earlier KEPT slot this tick (the fields reset to 0
-/// every frame), a kept slot's own set flag is on, and the two beetle flags
-/// are mutually exclusive (one chestpiece, `:16501`/`:16532`). A cross-family
-/// downgrade needs a kept Endurance slot (defense on) before a live Might
-/// slot (offense off) — but the off-family buff is purged on the FIRST tick
-/// after the armor swap (its 5-tick pin only refreshes while its own flag is
-/// on), so the two cannot coexist. One rescan per arm is therefore exact.
+/// Every arm returns the caller's NEXT slot index — the C# local `j` after
+/// the arm plus the `for` loop's `j++` — the same next-index contract as
+/// `buff_effects_orbs.rs`: a plain keep is `j + 1`, a single
+/// `DelBuff(j); j--` (the downgrade branch `:10425-10426` or the
+/// set-flag-off tail `:10444-10445`) resumes at `j`, and the DOUBLE delete
+/// (both branches firing on one slot, `:10366-10370`) resumes at `j - 1`
+/// because C# decremented twice (`jj -= 1` in each; the two families share
+/// `beetleOrbs`, so a kept Might slot can seed the Endurance downgrade with
+/// the defense flag off). The caller clamps to `>= 0`: a slot at index 0
+/// taking both deletes would drive C# `j` to `-1` and `DelBuff(-1)` throws
+/// `IndexOutOfRangeException`; the port guards that delete — the same
+/// documented deviation as `buff_effects_orbs.rs::orb_unset_tail`. That crash
+/// path is unreachable in retail play: at `j == 0` the per-frame reset leaves
+/// the counters at 0, so no downgrade fires before the tail.
 ///
-/// The same reasoning covers the lower-tier walk deleting the CURRENT slot
-/// (the upgrade branch includes `j` in its range): the walk runs only when a
-/// same-family lower tier was KEPT earlier this tick, which needs the same
-/// set flag on — the flag-off `DelBuff(j)` then never fires on the emptied
-/// slot. (A stale time-0 slot of the family could ride the walk's type-only
-/// test, but `AddBuff` never leaves one: it refreshes in place, `:5263-5295`.)
+/// The lower-tier walk (`:10355-10362` / `:10390-10397` / `:10420-10427`)
+/// includes the CURRENT slot `j` in its range; it does no outer `j--`, so the
+/// arm returns `j + 1` and the outer loop SKIPS the buff compacted into slot
+/// `j` for this tick — the C# quirk, reproduced.
 pub fn update_potion_set_buff_arms(
     slots: &mut BuffSlots,
     e: &mut PotionSetEffects,
@@ -168,10 +177,10 @@ pub fn update_potion_set_buff_arms(
             j += 1; // `:9867-9870` — `buffType[j] <= 0 || buffTime[j] <= 0`
             continue;
         }
-        let rescan = match buff {
+        let next = match buff {
             94 | 396 => {
                 apply_potion_set_effect_arm(e, buff, slots.buff_time[j], ctx);
-                false
+                j as i32 + 1
             }
             95..=97 => beetle_endurance_arm(slots, e, sets, j), // `:10342`
             170..=172 => solar_shield_arm(slots, e, sets, j),   // `:10377`
@@ -179,13 +188,13 @@ pub fn update_potion_set_buff_arms(
             176..=178 => {
                 // `:10444-10447` — Nebula Mana: the level only.
                 nebula_buffs(slots, &mut e.nebula_level_mana, 176, j);
-                false
+                j as i32 + 1
             }
             173..=175 => {
                 // `:10448-10452` — Nebula Life: level + regen ×6 per level.
                 nebula_buffs(slots, &mut e.nebula_level_life, 173, j);
                 e.life_regen += 6 * e.nebula_level_life; // `:10451`
-                false
+                j as i32 + 1
             }
             179..=181 => {
                 // `:10453-10461` — Nebula Damage: level + 0.15×level to all
@@ -196,15 +205,14 @@ pub fn update_potion_set_buff_arms(
                 e.ranged_damage += num12; // `:10458`
                 e.magic_damage += num12; // `:10459`
                 e.minion_damage += num12; // `:10460`
-                false
+                j as i32 + 1
             }
             // Not this block's id — the chain leaves the slot alone.
-            _ => false,
+            _ => j as i32 + 1,
         };
-        if !rescan {
-            j += 1;
-        }
-        // else: the slot was DelBuff'd — rescan index j (`j--` then `j++`).
+        // The arm's `j--` cancels the loop's `j++`; the double delete leaves
+        // `j - 1`. Clamp the guarded crash path (C# `DelBuff(-1)`).
+        j = next.max(0) as usize;
     }
 }
 
@@ -226,28 +234,27 @@ fn del_lower_tiers(slots: &mut BuffSlots, base: i32, top: i32) {
     }
 }
 
-/// Beetle Endurance, buffs 95-97 (`Player.cs:10342-10376`). Returns true when
-/// slot `j` was DelBuff'd by the arm itself (the caller rescans `j`).
+/// Beetle Endurance, buffs 95-97 (`Player.cs:10342-10376`). Returns the
+/// caller's NEXT slot index (the C# `j` after the arm plus the `for` loop's
+/// `j++`): `j + 1` on a keep, `j` after one `DelBuff(j); j--`, `j - 1` after
+/// the double delete.
 fn beetle_endurance_arm(
     slots: &mut BuffSlots,
     e: &mut PotionSetEffects,
     sets: &SetBonusFlags,
     j: usize,
-) -> bool {
+) -> i32 {
     slots.buff_time[j] = 5; // `:10344`
     let num8 = 1 + slots.buff_type[j] - 95; // `:10345`
-    let mut rescan = false;
     // The C# arm's local `j` carries the downgrade's `j--`, so the set-flag-off
     // gate deletes at the ALREADY-decremented index (`:10369-10370`), not the
-    // original slot. Track that adjusted index locally (the double-delete quirk
-    // matches `buff_effects_orbs.rs::orb_unset_tail`).
+    // original slot — the double-delete quirk (`buff_effects_orbs.rs::orb_unset_tail`).
     let mut jj = j as i32;
     if e.beetle_orbs > 0 && e.beetle_orbs != num8 {
         // `:10346-10364`
         if e.beetle_orbs > num8 {
             slots.del_buff(jj as usize); // `:10350-10351`
             jj -= 1;
-            rescan = true;
         } else {
             del_lower_tiers(slots, 95, 95 + num8 - 1); // `:10355-10362`
         }
@@ -257,25 +264,26 @@ fn beetle_endurance_arm(
         e.beetle_orbs = 0; // `:10368`
         if jj >= 0 {
             slots.del_buff(jj as usize); // `:10369-10370`
+            jj -= 1;
         }
-        rescan = true;
     } else {
         e.beetle_buff = true; // `:10374`
     }
-    rescan
+    // The arm's `j--` cancels the loop's `j++`; the double delete leaves `j - 1`.
+    jj + 1
 }
 
 /// Solar Shield, buffs 170-172 (`Player.cs:10377-10407`). Same tier shape as
 /// Beetle Endurance minus the `beetleBuff` flag; the gate is `setSolar`.
+/// Returns the caller's NEXT slot index (see `beetle_endurance_arm`).
 fn solar_shield_arm(
     slots: &mut BuffSlots,
     e: &mut PotionSetEffects,
     sets: &SetBonusFlags,
     j: usize,
-) -> bool {
+) -> i32 {
     slots.buff_time[j] = 5; // `:10379`
     let num9 = 1 + slots.buff_type[j] - 170; // `:10380`
-    let mut rescan = false;
     // Same quirk as Endurance: the gate deletes at the downgrade's `j--` index
     // (`:10404-10405`), matching `buff_effects_orbs.rs::orb_unset_tail`.
     let mut jj = j as i32;
@@ -284,7 +292,6 @@ fn solar_shield_arm(
         if e.solar_shields > num9 {
             slots.del_buff(jj as usize); // `:10385-10386`
             jj -= 1;
-            rescan = true;
         } else {
             del_lower_tiers(slots, 170, 170 + num9 - 1); // `:10390-10397`
         }
@@ -294,24 +301,24 @@ fn solar_shield_arm(
         e.solar_shields = 0; // `:10403`
         if jj >= 0 {
             slots.del_buff(jj as usize); // `:10404-10405`
+            jj -= 1;
         }
-        rescan = true;
     }
-    rescan
+    jj + 1
 }
 
 /// Beetle Might, buffs 98-100 (`Player.cs:10408-10443`). NO `buffTime = 5`
 /// refresh (unlike Endurance); the stat adds land BEFORE the `beetleOffense`
 /// gate (`:10431-10432` precede `:10433`) — a dropped buff still adds its
-/// damage/speed for this tick, verbatim.
+/// damage/speed for this tick, verbatim. Returns the caller's NEXT slot index
+/// (see `beetle_endurance_arm`).
 fn beetle_might_arm(
     slots: &mut BuffSlots,
     e: &mut PotionSetEffects,
     sets: &SetBonusFlags,
     j: usize,
-) -> bool {
+) -> i32 {
     let num10 = 1 + slots.buff_type[j] - 98; // `:10410`
-    let mut rescan = false;
     // Same quirk as Endurance: the gate deletes at the downgrade's `j--` index
     // (`:10436-10437`), matching `buff_effects_orbs.rs::orb_unset_tail`.
     let mut jj = j as i32;
@@ -320,7 +327,6 @@ fn beetle_might_arm(
         if e.beetle_orbs > num10 {
             slots.del_buff(jj as usize); // `:10415-10416`
             jj -= 1;
-            rescan = true;
         } else {
             del_lower_tiers(slots, 98, 98 + num10 - 1); // `:10420-10427`
         }
@@ -332,12 +338,12 @@ fn beetle_might_arm(
         e.beetle_orbs = 0; // `:10435`
         if jj >= 0 {
             slots.del_buff(jj as usize); // `:10436-10437`
+            jj -= 1;
         }
-        rescan = true;
     } else {
         e.beetle_buff = true; // `:10441`
     }
-    rescan
+    jj + 1
 }
 
 /// `Player.UpdateBuffs_NebulaBuffs` (`Player.cs:12070-12079`): the level is
@@ -485,6 +491,27 @@ mod tests {
         assert_eq!(e.beetle_orbs, 1, "the arm tail sets num8 after the delete");
         assert!(e.mana_sick, "the rescan ran the shifted-in 94's arm");
         assert_eq!(e.mana_sick_reduction, 0.25);
+    }
+
+    #[test]
+    fn s1_e_7c17_double_delete_resumes_at_j_minus_1() {
+        // A Might tier-3 slot is kept (offense on → orbs 3); a live Endurance
+        // tier-1 slot with defense off then takes BOTH deletes: the downgrade
+        // (`:10425-10426`) and the tail at the decremented index, which eats
+        // the kept Might slot (`:10444-10445`). C# resumes at `j − 1`.
+        let mut s = BuffSlots::default();
+        s.add_buff(100, 600); // slot 0: Might tier 3 — the tail's victim
+        s.add_buff(95, 600);  // slot 1: Endurance tier 1 — the arm's slot
+        s.add_buff(94, 300);  // slot 2: compacts to 0 and is re-examined
+        let sets = SetBonusFlags { beetle_offense: true, ..Default::default() };
+        let e = run(&mut s, sets);
+        // Both family slots deleted; the 94 lands in slot 0 and its arm runs.
+        assert_eq!(s.buff_type[0], 94);
+        assert_eq!(s.buff_type[1], 0);
+        assert!(e.mana_sick, "the rescan resumes at j − 1, not j");
+        assert_eq!(e.mana_sick_reduction, 0.25);
+        assert_eq!(e.beetle_orbs, 0, "the Endurance tail zeroes the shared orbs");
+        assert!(e.beetle_buff, "the Might slot set the flag before the delete");
     }
 
     #[test]

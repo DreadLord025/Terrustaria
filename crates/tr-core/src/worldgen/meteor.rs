@@ -54,11 +54,6 @@ fn destroyed_for_meteors(kind: u16) -> bool {
     DESTROYED_FOR_METEORS.contains(&kind)
 }
 
-fn solid_no_plat(w: &World, x: i32, y: i32) -> bool {
-    w.tile(x, y)
-        .is_some_and(|t| t.active() && TILE_SOLID.has(t.kind))
-}
-
 /// The landing-row test (`:6313`): active, `tileSolid`, and not a platform.
 fn landing_solid(w: &World, x: i32, y: i32) -> bool {
     w.tile(x, y)
@@ -97,7 +92,8 @@ fn surface_ore_exceeds_cap(w: &World) -> bool {
 /// `occupied` carries the always-refused entity boxes in pixels
 /// (`left, top, width, height` — the C# `Main.npc` loop at `:6391-6397`);
 /// `players` the same shape for the player spawn-protection rects
-/// (`:6384-6390`), skipped when `ignore_players`. The port takes both from
+/// (`:6384-6390`, which are `2044 x 1278` px centred on the player), skipped
+/// when `ignore_players`. The port takes both from
 /// the caller: the App owns the entities, `World` does not.
 /// The vanilla's `genRand` arms port as `UnifiedRandom` draws (`rng` —
 /// `Next(min, max)`/`Next(max)` per site; inside `HandleMeteorFall` the C#
@@ -117,10 +113,12 @@ pub fn meteor(
     }
     // Gate 2 (`:6377-6397`): the impact box — `Rectangle((i-35)*16, (j-35)*16,
     // 70*16, 70*16)` in PIXELS — must touch no player's spawn-protection rect
-    // (`:6384-6390`: centre +- `NPC.sWidth/2 + NPC.safeRangeX` /
-    // `NPC.sHeight/2 + NPC.safeRangeY`, i.e. 62/39 px) unless `ignore_players`,
-    // and no live NPC box (`:6391-6397`). `Rectangle.Intersects` is half-open:
-    // a shared edge is NOT an overlap.
+    // (`:6384-6390`: centred on the player's centre, `NPC.sWidth + 2*safeRangeX`
+    // x `NPC.sHeight + 2*safeRangeY` = 1920 + 124 x 1200 + 78 = 2044 x 1278 px,
+    // i.e. +-1022 / +-639 — NOT the bare 62/39 `safeRange`) unless
+    // `ignore_players`, and no live NPC box (`:6391-6397`). The caller builds
+    // the rects (`world_sim/weather.rs`); the C# truncates the origin to int,
+    // and `Rectangle.Intersects` is half-open: a shared edge is NOT an overlap.
     let left = ((i - 35) * 16) as f32;
     let top = ((j - 35) * 16) as f32;
     let right = left + (70 * 16) as f32;
@@ -229,10 +227,14 @@ pub fn meteor(
                 }
             }
             if world.tile(x, y).is_some_and(|t| t.active() && t.kind == METEORITE) {
-                let solid_l = solid_no_plat(world, x - 1, y);
-                let solid_r = solid_no_plat(world, x + 1, y);
-                let solid_u = solid_no_plat(world, x, y - 1);
-                let solid_d = solid_no_plat(world, x, y + 1);
+                // `:6425-6429` — `WorldGen.SolidTile` (active, solid, not
+                // solid-top, not half-brick, slope == 0), not a loose
+                // `tileSolid` probe: platforms/half-bricks/slopes are not
+                // support for the crater-edge isolation.
+                let solid_l = crate::edit::solid_tile(world, x - 1, y);
+                let solid_r = crate::edit::solid_tile(world, x + 1, y);
+                let solid_u = crate::edit::solid_tile(world, x, y - 1);
+                let solid_d = crate::edit::solid_tile(world, x, y + 1);
                 let isolated = !solid_l && !solid_r && !solid_u && !solid_d;
                 let half = world.tile(x, y).is_some_and(|t| t.half_brick());
                 let left_top = world.tile(x - 1, y).is_some_and(|t| t.top_slope());
@@ -247,6 +249,10 @@ pub fn meteor(
             // The wall half has a port (`framing::reframe_walls_area`), so the
             // crater walls are reframed, not left stale.
             crate::edit::square_tile_frame_gen_legacy(world, x, y);
+            // The `SquareTileFrame(num10, num11)` half: the legacy gen helper
+            // above only walks the frame-important cascade, so the plain
+            // TileFrame is applied around the cell here (no RNG).
+            crate::framing::reframe_tiles_area(world, x, y, 1, true);
             crate::framing::reframe_walls_area(world, x, y, 2, true);
         }
     }
@@ -289,7 +295,13 @@ pub fn meteor(
                     t.set_slope(0);
                     t.kind = METEORITE;
                 }
+                // `:6455-6458` — the C# also runs `paintCoatTile(..., 0)`
+                // (Glow/Echo coating clears) before the frame write.
+                crate::edit::paint_coat_tile_opt(world, x, y, 0);
                 crate::edit::square_tile_frame_gen_legacy(world, x, y);
+                // The `SquareTileFrame` half (`:6459`/`:6484`): the fill rings
+                // reframe the changed cell (no wall frame in this phase).
+                crate::framing::reframe_tiles_area(world, x, y, 1, true);
             }
         }
     }
@@ -314,6 +326,7 @@ pub fn drop_meteor(
     occupied: &[[f32; 4]],
     players: &[[f32; 4]],
     ignore_players: bool,
+    spawn_under_ground: bool,
 ) -> bool {
     // `isThereAWorldSurface` (`Main.cs:2788`) and the degenerate small-world
     // guard: below 358 columns a centred spawn's +-8% band covers every
@@ -331,7 +344,17 @@ pub fn drop_meteor(
     if surface_ore_exceeds_cap(world) {
         return false;
     }
-    let num5 = (world.world_surface * 0.3) as i32;
+    // `:6232-6235` — the buried-meteorite arm of the noSurface seed.
+    let num5 = if spawn_under_ground {
+        rng.next_range(
+            ((world.world_surface + world.rock_layer) as i32) / 2,
+            // `Main.UnderworldLayer = maxTilesY - 200` (`Liquid.cs:468` reader,
+            // `liquid.rs:502` convention).
+            world.height - 200,
+        )
+    } else {
+        (world.world_surface * 0.3) as i32
+    };
     let mut num3 = OPEN_SKY_START;
     let mut attempts = 0;
     let max_attempts = world.width * 5;
@@ -407,11 +430,12 @@ pub fn start_meteor_shower(world: &mut World, rng: &mut UnifiedRandom) {
 /// `Main.HandleMeteorFall` (`:65469-65502`): the dusk resolution —
 /// `time > 16200 && spawnMeteor` clears the flag and lands the ore. The
 /// stream is the caller's `UpdateTime` (`HandleMeteorFall` runs inside
-/// `Main.UpdateTime`, `Main.cs:65141`). W4-f45: the failed-pick arm now rolls
-/// `Next(3) == 0` -> `StartMeteorShower` (`:65497-65500`); the skyblock
-/// `lowTiles` guaranteed-shower arm (`:65493-65496`) stays unported (the port
-/// has no skyblock low-tile state). `occupied`/`players`/`ignore_players` are
-/// the entity impact-box rects forwarded to [`drop_meteor`] (`:6379-6397`).
+/// `Main.UpdateTime`, `Main.cs:65141`). `WorldGen.Skyblock.lowTiles`
+/// (`:67334-67337`) short-circuits to a guaranteed shower — no `dropMeteor`,
+/// no `Next(3)`; otherwise the failed pick rolls `Next(3) == 0` ->
+/// `StartMeteorShower` (`:65497-65500`). `occupied`/`players`/`ignore_players`
+/// are the entity impact-box rects forwarded to [`drop_meteor`]
+/// (`:6379-6397`).
 pub fn resolve(
     world: &mut World,
     time: f64,
@@ -427,9 +451,15 @@ pub fn resolve(
     // The vanilla also broadcasts "A meteorite has landed!"
     // (`Lang.gen[59]`) — the chat-announce pass folds it.
     let spawn_x = world.spawn_x;
-    // `:65497`: `!dropMeteor() && Main.rand.Next(3) == 0` -> the shower
-    // (short-circuit: the `Next(3)` draw only runs on a failed pick).
-    if !drop_meteor(world, spawn_x, rng, occupied, players, ignore_players)
+    // `:67333` clears the flag first, then the `Skyblock.lowTiles` arm
+    // (`:67334-67337`) runs `StartMeteorShower` outright — no `dropMeteor`, no
+    // `Next(3)`. Otherwise `:65497`: `!dropMeteor() && Main.rand.Next(3) == 0`
+    // -> the shower (short-circuit: the `Next(3)` draw only runs on a failed
+    // pick).
+    if world.skyblock_low_tiles {
+        // Zero extra draws beyond `StartMeteorShower`'s `Next(650, 751)`.
+        start_meteor_shower(world, rng);
+    } else if !drop_meteor(world, spawn_x, rng, occupied, players, ignore_players, false)
         && rng.next_max(3) == 0
     {
         start_meteor_shower(world, rng);
@@ -578,6 +608,29 @@ mod tests {
         assert!(missed, "some seed misses it (the count stays 0)");
     }
 
+    /// a02-MET1-2 — the skyblock `lowTiles` arm (`Main.cs:67333-67337`): the
+    /// flag clears first, then the shower is granted unconditionally —
+    /// `dropMeteor` and the `Next(3)` roll are skipped entirely, so the only
+    /// draw is `StartMeteorShower`'s `Next(650, 751)`. Written, NOT run
+    /// (code-only mode).
+    #[test]
+    fn the_skyblock_low_tiles_arm_guarantees_the_shower() {
+        let mut w = World::new("t".into(), 400, 400);
+        ground(&mut w, 120);
+        w.skyblock_low_tiles = true;
+        w.spawn_meteor = true;
+        let mut rng = UnifiedRandom::new(7);
+        let mut twin = UnifiedRandom::new(7);
+        assert!(resolve(&mut w, 16201.0, &mut rng, &[], &[], false));
+        assert!(!w.spawn_meteor, "the flag cleared first");
+        let draw = twin.next_range(650, 751);
+        assert_eq!(w.meteor_shower_count, draw * 4, "StartMeteorShower count");
+        assert_eq!(
+            rng, twin,
+            "the skyblock arm draws no Next(3) (and no dropMeteor pick)"
+        );
+    }
+
     /// meteor_100 — the impact-box occupancy gate (`WorldGen.cs:6379-6397`):
     /// the 70x70 tile box (`(i-35)*16, (j-35)*16, 70*16, 70*16` in pixels) is
     /// refused when it half-open-overlaps a player spawn-protection rect
@@ -606,7 +659,7 @@ mod tests {
         );
         let spawn_x = w.spawn_x;
         assert!(
-            !drop_meteor(&mut w, spawn_x, &mut rng, &[], &[], false),
+            !drop_meteor(&mut w, spawn_x, &mut rng, &[], &[], false, false),
             "no active player refuses the pick"
         );
         assert!(

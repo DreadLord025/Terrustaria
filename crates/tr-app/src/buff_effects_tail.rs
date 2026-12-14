@@ -6,8 +6,15 @@
 //! `:10800-11400`, D `:11400-12069` + the pet head): this module is a PURE
 //! effect table вЂ” `apply_tail_effect_arm` matches one `buffType[j]` id and
 //! folds its MISSING writes into a `TailEffects` accumulator, exactly like
-//! the C# arm writes into the `Player` fields. The wiring rides the waves'
-//! merge step. Nothing here touches `BuffSlots` (`buffs.rs`).
+//! the C# arm writes into the `Player` fields. NOTE (audit v2): the "wiring
+//! rides the waves' merge step" step was never taken - a repo-wide grep finds
+//! no production caller of `apply_tail_effect_arm`; the live 396/62 owners are
+//! `buff_effects_boosters.rs::apply_booster_effect_arm` (routed from
+//! `buff_frame_wiring.rs:280`), so this table is census-only / dead code in
+//! production. It is gated `#[cfg(test)]` at `main.rs:64` (2026-12-13): the
+//! 40-id census tests still run, the table stays out of the production build,
+//! and `anchors.txt:1235/1770` keep resolving (the file stays on disk).
+//! Nothing here touches `BuffSlots` (`buffs.rs`).
 //!
 //! Already-ported ids in the range are WITNESS-ONLY here (the dispatch
 //! returns `false` so no effect is applied twice):
@@ -21,10 +28,12 @@
 //! - The 19 summon keep-alives 49вЂ¦386 (`:10486-10808`) вЂ”
 //!   `player.rs::SUMMON_BUFF_ARMS` + `run_baby_bird_arm`; the
 //!   `TAIL_CENSUS` table below pins the census per id.
-//! - 62 Ice Barrier's `endurance += 0.25` half (`:10468`) вЂ” the `player.rs`
-//!   scan arm; this table adds only the MISSING halves (the `iceBarrier`
-//!   flag, the frame counter pair, the light request and the
-//!   above-half-life `DelBuff(j); j--`).
+//! - 62 Ice Barrier's `endurance += 0.25` half (`:10468`) вЂ” is owned by
+//!   `buff_effects_boosters.rs::ice_barrier_arm` (`:329` `e.endurance += 0.25;`,
+//!   the restored C# `:10543`); `player.rs` folds its inline endurance-only
+//!   half out (`player.rs:14314-14325`), so that scan arm does NOT own it.
+//!   This table adds only the flag, the frame counter pair, the light request
+//!   and the above-half-life `DelBuff(j); j--` halves.
 //!
 //! RNG census: the whole block draws NO `Main.rand` вЂ” the Ice Barrier frames
 //! are deterministic. (The beetle-orb
@@ -138,8 +147,11 @@ pub struct TailEffects {
 /// Returns `true` when the id is handled HERE (the caller's `else if` chain
 /// stops), `false` for ids outside this wave's missing set вЂ” including the
 /// witness-only ids (94, the 19 summon keep-alives) whose live effect path
-/// already exists. The dispatch hook the scan wires per active slot, in
-/// slot order.
+/// already exists. Intended as the dispatch hook the scan would wire per
+/// active slot, in slot order. NOTE (audit v2): no production dispatcher
+/// calls this today - the live 396/62 arms are
+/// `buff_effects_boosters.rs::apply_booster_effect_arm`; only the
+/// `#[cfg(test)]` census below exercises this function.
 pub fn apply_tail_effect_arm(
     e: &mut TailEffects,
     buff_type: i32,
@@ -163,8 +175,8 @@ pub fn apply_tail_effect_arm(
         }
         // `:10462-10485` вЂ” Ice Barrier (62): at or below half life the
         // flag + light + frame pair (the endurance +0.25 half already
-        // rides the `player.rs` scan arm вЂ” NOT duplicated here); above
-        // half life the buff dies and the slot rescans.
+        // rides `buff_effects_boosters.rs::ice_barrier_arm` вЂ” NOT duplicated
+        // here); above half life the buff dies and the slot rescans.
         62 => {
             if (ctx.hp as f64) <= (ctx.max_hp2 as f64) * 0.5 {
                 // `:10464` вЂ” the C# casts both to double.
@@ -194,7 +206,7 @@ pub fn apply_tail_effect_arm(
     true
 }
 
-/// Where a tail id's LIVE effect path lives (the census the wiring reads).
+/// Where a tail id's LIVE effect path lives (the census the tests read).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum TailOwner {
     /// This module's accumulator carries the id's missing writes.
@@ -203,7 +215,8 @@ pub enum TailOwner {
     PlayerScan,
     /// `player.rs::SUMMON_BUFF_ARMS` (+ `run_baby_bird_arm` for 216).
     SummonArms,
-    /// Split: the endurance half inline, the rest here (Ice Barrier 62).
+    /// Split: the endurance half in `buff_effects_boosters.rs`, the rest here
+    /// (Ice Barrier 62).
     SplitIceBarrier,
     /// The 18 lunar-orb ids (95-100 / 170-181) вЂ” `buff_effects_orbs.rs`'s
     /// `apply_orb_arm` is the sole owner (keep-one,
@@ -335,7 +348,8 @@ mod tests {
 
     /// 62 Ice Barrier (`:10462-10485`): the half-life `<=` gate, the flag,
     /// the light RGB and the 3-tick / 12-frame counter pair. The endurance
-    /// half is NOT here (the inline scan arm owns it вЂ” no double grant).
+    /// half is NOT here (`buff_effects_boosters.rs::ice_barrier_arm` owns it вЂ”
+    /// no double grant).
     #[test]
     fn s1_e_7h_buff_62_ice_barrier_flag_light_and_frames() {
         // Exactly half life gates ON (the C# `<=`).

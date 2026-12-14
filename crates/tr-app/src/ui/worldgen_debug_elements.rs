@@ -245,16 +245,27 @@ pub struct PassState {
     pub matches_search: bool,
 }
 
-/// `MatchesSearch` (`:1373-1380`): an all-whitespace search matches
+/// `MatchesSearch` (`:1370-1377`): an all-whitespace search matches
 /// everything; otherwise `pass.Name.ToLowerInvariant().Contains(
 /// searchText.Trim().ToLowerInvariant())`.
 pub fn matches_search(pass_name: &str, search_text: &str) -> bool {
     if search_text.trim().is_empty() {
         return true;
     }
-    pass_name
-        .to_lowercase()
-        .contains(&search_text.trim().to_lowercase())
+    let needle = search_text.trim();
+    lower_invariant(pass_name).contains(&lower_invariant(needle))
+}
+
+/// `ToLowerInvariant` (`:1374`) is a 1:1 simple case map: every scalar maps to
+/// exactly one char. Rust's `str::to_lowercase` is the FULL map and expands some
+/// scalars to several chars (U+0130 → 'i' + U+0307), so it cannot be used here;
+/// take the first char of each scalar's `char::to_lowercase` instead. Residual
+/// divergence: .NET's invariant table leaves the special-cased U+0130/U+1E9E/
+/// U+212A unchanged, while this 1:1 map still lowercases them.
+fn lower_invariant(s: &str) -> String {
+    s.chars()
+        .map(|c| c.to_lowercase().next().unwrap_or(c))
+        .collect()
 }
 
 /// The name/index text colour (`:468-473`): running → Yellow, skipped →
@@ -350,6 +361,30 @@ pub fn pass_description(s: &PassState, can_submit_actions: bool, shift_held: boo
 }
 
 // --- GenPassElement snapshot button + ctor state machine ----------------------
+
+/// The snapshot button's placement (`:472`): `AddButton(..., 72f, 3f, ...)` sets
+/// `Left/Top = FromPixelsAndPercent(72/3, 0)` (`AddButton` `:277-278`), and its
+/// size is the `ButtonBacking` texture's own size (base `UIImageButton` ctor,
+/// `UIImageButton.cs:31-32`, no frame). The `Left` is then re-anchored at `:515`
+/// to `StyleDimension(-28f, 1f)` — right edge minus 28 px — so the final x
+/// ignores the initial 72.
+pub const SNAPSHOT_BUTTON_X: f32 = 72.0; // `:472` — superseded by `:515`
+pub const SNAPSHOT_BUTTON_Y: f32 = 3.0; // `:472`
+pub const SNAPSHOT_BUTTON_RIGHT_INSET: f32 = -28.0; // `:515` StyleDimension(-28f, 1f)
+
+/// The snapshot button's hit rect `[x, y, w, h]` in the row's inner space.
+/// `row` is the `GenPassElement`'s inner rect (`SetPadding(2f)` already
+/// removed): x = the row's right edge + `SNAPSHOT_BUTTON_RIGHT_INSET`
+/// (`:515`), y = the row top + `SNAPSHOT_BUTTON_Y` (`:472`), and w/h = the
+/// `ButtonBacking` texture size (`UIImageButton.cs:31-32`).
+pub fn snapshot_icon_rect(row: [f32; 4], backing_tex_size: [i32; 2]) -> [f32; 4] {
+    [
+        row[0] + row[2] + SNAPSHOT_BUTTON_RIGHT_INSET, // `:515`: -28 px from the right edge
+        row[1] + SNAPSHOT_BUTTON_Y,                    // `:472`: top 3 px
+        backing_tex_size[0] as f32,                    // `UIImageButton.cs:31`
+        backing_tex_size[1] as f32,                    // `UIImageButton.cs:32`
+    ]
+}
 
 /// The slice of `WorldGenSnapshot` the element reads (`:261`): `Some` is
 /// `Controller.GetSnapshot(pass) != null`; `Outdated` drives the icon tint and
@@ -471,27 +506,31 @@ pub fn snapshot_right_click(snapshot: Option<SnapshotState>) -> bool {
     snapshot.is_some()
 }
 
-/// `Enable` (`:692-702`): guarded by `!HasCompleted` inside
-/// `Utils.TryOperateInLock`, then `Pass.Enable()` + `ForceUpdateProgress()`.
-/// Returns whether the guard let the state change through; the caller runs the
-/// progress refresh (the controller is the screen's seam).
+/// `Enable` (`:690-700`): `Utils.TryOperateInLock(Pass, ...)` around the
+/// `!HasCompleted` body (`Pass.Enable()` + `ForceUpdateProgress()`). The lock
+/// arm matters: `TryOperateInLock` (`Utils.cs:2966-2971`) is a NO-OP — returns
+/// false without running the body — while the pass's own monitor is held, i.e.
+/// while this pass is executing on the generation thread (`Controller.CurrentPass
+/// == Pass`, the `running` proxy), even if `!HasCompleted`. Returns whether the
+/// guard let the state change through; the caller runs the progress refresh (the
+/// controller is the screen's seam).
 pub fn enable_pass(s: &mut PassState) -> bool {
-    if s.completed {
-        return false; // `:696`
+    if s.completed || s.running {
+        return false; // `Utils.cs:2968` no-op; `:694` !HasCompleted
     }
-    s.enabled = true; // `:698`
+    s.enabled = true; // `:696` Pass.Enable()
     true
 }
 
-/// `Disable` (`:704-715`): the same lock/`!HasCompleted` guard, then
-/// `Pass.Disable()` + `ForceUpdateProgress()` + `Controller.DeleteSnapshot`
-/// (`:710-712`). Returns whether it acted; the caller also drops the pass's
+/// `Disable` (`:702-713`): the same `TryOperateInLock`/`!HasCompleted` guard,
+/// then `Pass.Disable()` + `ForceUpdateProgress()` + `Controller.DeleteSnapshot`
+/// (`:708-710`). Returns whether it acted; the caller also drops the pass's
 /// snapshot state (the element does not own it).
 pub fn disable_pass(s: &mut PassState) -> bool {
-    if s.completed {
-        return false; // `:708`
+    if s.completed || s.running {
+        return false; // `Utils.cs:2968` no-op; `:706` !HasCompleted
     }
-    s.enabled = false; // `:710`
+    s.enabled = false; // `:708` Pass.Disable()
     true
 }
 
@@ -782,5 +821,40 @@ mod tests {
             pass_description(&off, true, false),
             "Left click to enable\nShift to edit ranges\nAlt click to toggle highlight\n"
         );
+    }
+
+    /// The snapshot button's hit rect (`:472`, `:515`, `UIImageButton.cs:31-32`):
+    /// right-edge minus 28 px, top 3 px, size from the backing texture.
+    #[test]
+    fn snapshot_icon_rect_anchors_to_the_right_edge() {
+        // x = 10 + 100 - 28 = 82, y = 20 + 3 = 23, size 24×24.
+        assert_eq!(
+            snapshot_icon_rect([10.0, 20.0, 100.0, 96.0], [24, 24]),
+            [82.0, 23.0, 24.0, 24.0]
+        );
+    }
+
+    /// `Enable`/`Disable` (`:690-713`) sit in `Utils.TryOperateInLock`
+    /// (`Utils.cs:2966-2971`): a busy pass monitor is a no-op, and the
+    /// `!HasCompleted` guard still blocks a completed pass.
+    #[test]
+    fn enable_disable_no_op_while_the_pass_runs_or_completed() {
+        let mut s = PassState {
+            enabled: false,
+            ..Default::default()
+        };
+        // Lock busy (the pass is executing): no-op even though !completed.
+        s.running = true;
+        assert!(!enable_pass(&mut s), "lock busy → no-op (`Utils.cs:2968`)");
+        assert!(!s.enabled);
+        // Idle again: the enable lands.
+        s.running = false;
+        assert!(enable_pass(&mut s));
+        assert!(s.enabled);
+        // Completed pass: both directions stay blocked.
+        s.completed = true;
+        assert!(!disable_pass(&mut s), "`!HasCompleted` guard (`:706`)");
+        assert!(s.enabled);
+        assert!(!enable_pass(&mut s), "`!HasCompleted` guard (`:694`)");
     }
 }

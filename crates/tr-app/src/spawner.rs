@@ -303,6 +303,9 @@ pub struct SpawnFlags {
     /// corrupt/crimson `flag` (`NPC.cs:795-798`) — the explicit
     /// `!ZoneCrimson` term (`:799`) still closes it in crimson. W4-c41.
     pub infected_seed: bool,
+    /// `Main.drunkWorld` (`World.seeds` DRUNK): the dungeon-wall rate/cap arm
+    /// (`NPC.cs:588-592`, a wall-86 tile triples the cap and cuts the rate).
+    pub drunk: bool,
 }
 
 impl Default for SpawnFlags {
@@ -347,6 +350,7 @@ impl Default for SpawnFlags {
             cloud_alpha: 0.0,
             near_fairy: false,
             infected_seed: false,
+            drunk: false,
         }
     }
 }
@@ -559,7 +563,7 @@ pub fn bird_spawn_anytime_pick(g: &BirdSpawnGates, rng: &mut UnifiedRandom) -> O
 // CENSUS VERDICT: the g61 spawn-wiring tip (`task/W4-g61-npc-spawn-dust`,
 // b4e40449 / origin a96289284) carries NO NPC-spawn ladder seam — its
 // `spawner.rs` diff vs main is EMPTY (0 lines); its two wiring seams are
-// the bug-net catch poof (`bug_net.rs`, NPC.cs:79883/:79912) and the
+// the bug-net catch poof (`bug_net.rs`, NPC.cs:80855/:80884) and the
 // play_sound caller-stream + teleport fields (`audio.rs`/`npc.rs`), both
 // in `npc_spawn_visuals.rs`'s dust lane, NOT the `SpawnAnNPC` pool
 // ladder. So there is no g61 seam to attach to; the bird bands wire into
@@ -660,16 +664,25 @@ pub fn moon_boss_cap_count(npcs: &[Npc]) -> f32 {
         .sum()
 }
 
-/// The ctor's bound for the port's single active player
-/// (`NPC.cs:285`): `(int)(defaultMaxSpawns × (2 + 0.3 × players))` = 11 — the
-/// same `5·2.3` the moon raid pacing reads (`spawner.rs:396`).
+/// The ctor's bound for the live player count (`NPC.cs:285`):
+/// `(int)(defaultMaxSpawns × (2 + 0.3 × players))` — 11 for one player.
+pub fn moon_boss_cap_bound_for(active_players: i32) -> i32 {
+    (DEFAULT_MAX_SPAWNS as f64 * (2.0 + 0.3 * active_players as f64)) as i32
+}
+
+/// The single-player bound (`active_players = 1`) — the test/default seam.
 pub fn moon_boss_cap_bound() -> i32 {
-    (DEFAULT_MAX_SPAWNS as f64 * (2.0 + 0.3 * 1.0)) as i32
+    moon_boss_cap_bound_for(1)
 }
 
 /// `Spawner.reachedInvasionBossCap` (`NPC.cs:286`): the C#'s `>=` compare.
+pub fn moon_boss_cap_reached_for(count: f32, active_players: i32) -> bool {
+    count >= moon_boss_cap_bound_for(active_players) as f32
+}
+
+/// The single-player `reachedInvasionBossCap` — the test/default seam.
 pub fn moon_boss_cap_reached(count: f32) -> bool {
-    count >= moon_boss_cap_bound() as f32
+    moon_boss_cap_reached_for(count, 1)
 }
 
 /// `Main.wallLight` (`Main.cs:10578-10595`) — the wall list
@@ -692,6 +705,10 @@ pub struct SpawnContext<'a> {
     pub nearby_active_npcs: f32,
     /// `player.townNPCs`: town NPCs near the player.
     pub town_npcs: i32,
+    /// `numberOfActivePlayers` (`NPC.cs:285`/`:774`/`:784`): the live player
+    /// count the moon-event pacing and the boss cap scale by. Single-player is
+    /// 1; a net host adds its `remote_players`.
+    pub active_players: i32,
     /// `Main.dayTime`.
     pub day_time: bool,
     /// `player.statLifeMax` — `playerHasStartingHealth`'s gate
@@ -738,9 +755,13 @@ pub struct SpawnContext<'a> {
     /// `(invasionSizeStart - invasionSize) / invasionSizeStart >= 0.3f` —
     /// the martian table's Saucer window (`:1492`).
     pub invasion_progress_30: bool,
-    /// The same drained fraction — the pirate table's Flying Dutchman
-    /// window (`:1460-1468`).
-    pub invasion_progress_frac: f32,
+    /// `Main.invasionSize` / `Main.invasionSizeStart` (`NPC.cs:1472`): the
+    /// pirate table's Flying Dutchman window is the INTEGER compare
+    /// `invasionSize < invasionSizeStart / 2` (no upper bound), so the raw
+    /// pair must reach the pick — a float fraction is off by one on odd
+    /// `invasionSizeStart` values.
+    pub invasion_size: i32,
+    pub invasion_size_start: i32,
     /// `NPC.AnyDanger()` (`NPC.cs:80243`): an invasion, a moon event or
     /// any active boss NPC — the probe arms' edge-band gate.
     pub any_danger: bool,
@@ -758,9 +779,11 @@ pub struct SpawnContext<'a> {
     /// compare it against [`moon_boss_cap_reached`]. Structurally 0 until the
     /// kinds land (F-13b/c).
     pub moon_boss_cap_count: f32,
-    /// The live vanilla types of the active NPC roster — the C#'s
-    /// `NPC.CountNPCS(id)`'s scan source (`NPC.cs:7982-7995`): the moon
-    /// ladders' `CountNPCS(id) < cap` gates read it per arm.
+    /// The live VANILLA `NPC.type` ids of the active roster — the C#'s
+    /// `NPC.CountNPCS(id)` / `AnyNPCs(id)` scan source (`NPC.cs:7982-7995`):
+    /// the moon ladders' `CountNPCS(id) < cap` gates read it per arm. Filled
+    /// in `NpcKind::cs_id()` space (NOT the `to_u16` wire ids), so the
+    /// vanilla literals in this file compare correctly (a05-S05-118-4).
     pub moon_npc_counts: &'a [u16],
     /// W4-f42 — `NPC.downedBoss1` (the EoC defeated): the sandstorm spawn
     /// arm's pre-hardmode gate (`NPC.cs:3951`).
@@ -1182,6 +1205,18 @@ pub fn get_spawn_rate(ctx: &SpawnContext, rng: &mut UnifiedRandom) -> SpawnRate 
         rate.spawn_rate =
             (rate.spawn_rate as f32 * (1.0 - f.cloud_alpha + 1.0) / 2.0) as i32;
     }
+    // `Main.drunkWorld && Main.tile[pX, pY].wall == 86` (`NPC.cs:588-592`):
+    // the ancient dungeon brick wall under the player thins the rate ×0.3 and
+    // grows the cap ×1.8, AHEAD of the dungeon group. `pX/pY` are the player
+    // center / 16 (`:368`). The seed bit is the world's DRUNK flag.
+    if ctx.world.seeds.contains(tr_core::seeds::SeedFlags::DRUNK) {
+        let ptx = (ctx.player_center.0 as i32) / 16;
+        let pty = (ctx.player_center.1 as i32) / 16;
+        if ctx.world.tile(ptx, pty).is_some_and(|t| t.wall == 86) {
+            rate.spawn_rate = (rate.spawn_rate as f64 * 0.3) as i32;
+            rate.max_spawns = (rate.max_spawns as f32 * 1.8) as i32;
+        }
+    }
     // The biome/zone branches — the dungeon group is an if, the desert family
     // an else-if ladder, jungle by the town count, then the rest
     // (`:573-657`).
@@ -1224,6 +1259,17 @@ pub fn get_spawn_rate(ctx: &SpawnContext, rng: &mut UnifiedRandom) -> SpawnRate 
     if f.zone_temple {
         rate.spawn_rate = (rate.spawn_rate as f32 * 0.8) as i32;
         rate.max_spawns = (rate.max_spawns as f32 * 1.2) as i32;
+        // `NPC.cs:645-649` — the remix temple: an additional ×0.4/×1.5.
+        if remix {
+            rate.spawn_rate = (rate.spawn_rate as f64 * 0.4) as i32;
+            rate.max_spawns = (rate.max_spawns as f32 * 1.5) as i32;
+        }
+    }
+    // `NPC.cs:651-655` — remix + corrupt/crimson above the surface:
+    // ×0.5/×2 (`player.position.Y / 16f < Main.worldSurface`).
+    if remix && f.zone_evil && (ctx.player_pos.1 as f64 / 16.0) < ctx.world.world_surface {
+        rate.spawn_rate = (rate.spawn_rate as f64 * 0.5) as i32;
+        rate.max_spawns *= 2;
     }
     if f.zone_hallow_deep && pos_y > rock_px {
         rate.spawn_rate = (rate.spawn_rate as f64 * 0.65) as i32;
@@ -1253,6 +1299,12 @@ pub fn get_spawn_rate(ctx: &SpawnContext, rng: &mut UnifiedRandom) -> SpawnRate 
         } else if nearby < max_f * 0.4 {
             rate.spawn_rate = (rate.spawn_rate as f32 * 0.9) as i32;
         }
+    }
+    // `NPC.cs:698-702` — remix + shallow (below the surface) evil:
+    // ×0.8/×2, after the nearby pass and before the player-state block.
+    if remix && f.zone_evil && (ctx.player_pos.1 as f64 / 16.0) < ctx.world.world_surface {
+        rate.spawn_rate = (rate.spawn_rate as f64 * 0.8) as i32;
+        rate.max_spawns *= 2;
     }
     // The player-state and candle modifiers (`:702-740`).
     if f.invis {
@@ -1300,7 +1352,16 @@ pub fn get_spawn_rate(ctx: &SpawnContext, rng: &mut UnifiedRandom) -> SpawnRate 
     if rate.max_spawns > DEFAULT_MAX_SPAWNS * 3 {
         rate.max_spawns = DEFAULT_MAX_SPAWNS * 3;
     }
-    // `Main.getGoodWorld` (`:757-761`) is constants-off (no FTW worlds).
+    // `NPC.cs:758-762` — `Main.getGoodWorld` (the For-the-Worthy seed):
+    // rate ×0.8, cap ×1.2, between the caps and the Journey block.
+    let ftw = ctx
+        .world
+        .seeds
+        .contains(tr_core::seeds::SeedFlags::FOR_THE_WORTHY);
+    if ftw {
+        rate.spawn_rate = (rate.spawn_rate as f32 * 0.8) as i32;
+        rate.max_spawns = (rate.max_spawns as f32 * 1.2) as i32;
+    }
     // `Main.IsJourneyMode` (`:762-770`): the spawn-rate power divides the
     // rate and multiplies the cap by the remapped x0.1..10 factor — the
     // `(int)` casts truncate, the factor is the raw float (no rounding).
@@ -1309,19 +1370,36 @@ pub fn get_spawn_rate(ctx: &SpawnContext, rng: &mut UnifiedRandom) -> SpawnRate 
         rate.spawn_rate = (rate.spawn_rate as f32 / value) as i32; // `:767`
         rate.max_spawns = (rate.max_spawns as f32 * value) as i32; // `:768`
     }
-    // The moon-event raid pacing (`NPC.cs:771-775`): gated on the PLAYER
-    // being above the surface line (`player.position.Y < worldSurface * 16`;
-    // `Main.remixWorld` has no port counterpart) — an underground player
-    // during a moon event keeps the un-paced rate (research 24, errata).
-    if f.moon_event && pos_y < ctx.world.world_surface * 16.0 {
-        rate.max_spawns = (DEFAULT_MAX_SPAWNS as f64 * (2.0 + 0.3 * 1.0)) as i32;
+    // The moon-event raid pacing (`NPC.cs:771-775`): `(pumpkinMoon ||
+    // snowMoon) && (remixWorld || player.position.Y < worldSurface * 16)` —
+    // the remix term paces a remix player at ANY depth, the classic term only
+    // above the surface line (research 24, errata).
+    if f.moon_event && (remix || pos_y < ctx.world.world_surface * 16.0) {
+        rate.max_spawns =
+            (DEFAULT_MAX_SPAWNS as f64 * (2.0 + 0.3 * ctx.active_players as f64)) as i32;
         rate.spawn_rate = 20;
     }
     // The invaders override (`NPC.cs:781-785`), after the rate floor/cap and
     // moon pacing but before the pre-Skeletron dungeon override (`:786-789`).
     if ctx.invaders {
-        rate.max_spawns = (DEFAULT_MAX_SPAWNS as f64 * (2.0 + 0.3 * 1.0)) as i32;
+        rate.max_spawns =
+            (DEFAULT_MAX_SPAWNS as f64 * (2.0 + 0.3 * ctx.active_players as f64)) as i32;
         rate.spawn_rate = 20;
+    }
+    // `NPC.cs:588-592`: on a drunk world, standing on a dungeon wall tile (86)
+    // triples the cap and cuts the rate to 30% (the arm sits before the
+    // dungeon group at `:593`).
+    if f.drunk {
+        let ptx = (ctx.player_center.0 / TILE_PX).floor() as i32;
+        let pty = (ctx.player_center.1 / TILE_PX).floor() as i32;
+        if ctx
+            .world
+            .tile(ptx, pty)
+            .is_some_and(|t| t.wall == 86)
+        {
+            rate.spawn_rate = (rate.spawn_rate as f64 * 0.3) as i32;
+            rate.max_spawns = (rate.max_spawns as f32 * 1.8) as i32;
+        }
     }
     if f.zone_dungeon && !f.downed_boss3 {
         rate.spawn_rate = 10;
@@ -1335,14 +1413,21 @@ pub fn get_spawn_rate(ctx: &SpawnContext, rng: &mut UnifiedRandom) -> SpawnRate 
     // `Main.infectedSeed` (`:795-798`, W4-c41) — but the gate's explicit
     // `!this.ZoneCrimson` term (`:799`) survives the clear, so an infected
     // world opens the gate in corruption and stays closed in crimson.
-    // `ZoneOldOneArmy` has no scene source yet (S1-E-12) and
-    // `inRemixStartingArea` (`:801`, remix-only) is constants-off — both
-    // false. `WorldGen.Skyblock.lowTiles` (the underworld-1 guard `:805` /
-    // surface-1 guard `:858`), the shadow candle's `townNPCs = 0`
-    // (`:419-424`) and `Main.expertMode` (the World carries no game mode)
-    // are constants-off too. The draws ride the caller's stream in the C#'s
-    // order; `townNPCs == 0` matches no arm and draws nothing.
+    // `ZoneOldOneArmy` has no scene source yet (S1-E-12). The remix
+    // `inRemixStartingArea` (`SetSpawnFlags` `:415`, read by the `:802`
+    // gate) is live now. `WorldGen.Skyblock.lowTiles` (the underworld-1
+    // guard `:805` / surface-1 guard `:858`) and the shadow candle's
+    // `townNPCs = 0` (`:419-424`) stay constants-off. The draws ride the
+    // caller's stream in the C#'s order; `townNPCs == 0` matches no arm and
+    // draws nothing.
     let flag = f.zone_evil && !f.infected_seed; // `:794-798`
+    // `NPC.cs:415`: `Main.remixWorld && player.Center.X / 16f >
+    // maxTilesX * 0.39 + 50 && < maxTilesX * 0.61` — the remix starting
+    // area never runs the town ladder (`:802`).
+    let center_x_tiles = ctx.player_center.0 as f64 / 16.0;
+    let in_remix_starting_area = remix
+        && center_x_tiles > ctx.world.width as f64 * 0.39 + 50.0
+        && center_x_tiles < ctx.world.width as f64 * 0.61;
     if !ctx.invaders
         && ((!f.blood_moon && !f.moon_event) || ctx.day_time)
         && (!f.eclipse || !ctx.day_time)
@@ -1350,8 +1435,11 @@ pub fn get_spawn_rate(ctx: &SpawnContext, rng: &mut UnifiedRandom) -> SpawnRate 
         && !f.zone_crimson
         && !f.zone_meteor
     {
-        // `player.Center.Y / 16f > (float)Main.UnderworldLayer` (`:801`).
-        if ctx.player_center.1 / 16.0 > UNDERWORLD_LAYER(ctx.world.height) as f32 {
+        // `player.Center.Y / 16f > (float)Main.UnderworldLayer &&
+        // !inRemixStartingArea` (`:802`).
+        if ctx.player_center.1 / 16.0 > UNDERWORLD_LAYER(ctx.world.height) as f32
+            && !in_remix_starting_area
+        {
             if town_npcs == 1 {
                 // The skyblock guard (`:805`) is constants-off.
                 if rng.next_max(2) == 0 {
@@ -1438,25 +1526,32 @@ pub fn get_spawn_rate(ctx: &SpawnContext, rng: &mut UnifiedRandom) -> SpawnRate 
                     // `:911`
                 }
             } else {
-                // `!Main.expertMode || Main.rand.Next(30) != 0` (`:916`) —
-                // `Main.expertMode` is constants-off, so the short-circuit
-                // sets `spawnFriendly` without a draw.
-                rate.spawn_friendly = true; // `:918`
-                rate.max_spawns = (rate.max_spawns as f32 as f64 * 0.6) as i32; // `:920`
+                // `!Main.expertMode || Main.rand.Next(30) != 0` (`:917`):
+                // `Main.expertMode` is `Difficulty >= Expert` (`Main.cs:2899`),
+                // i.e. the world's `GameMode` (`World::game_mode`, 0 Classic /
+                // 1 Expert / 2 Master / 3 Journey). An Expert or Master world
+                // draws the `Next(30)` and only a zero keeps `spawnFriendly`;
+                // Classic short-circuits BEFORE the draw, as the C# `||` does.
+                if ctx.world.game_mode < 1 || rng.next_max(30) != 0 {
+                    rate.spawn_friendly = true; // `:919`
+                }
+                rate.max_spawns = (rate.max_spawns as f32 as f64 * 0.6) as i32; // `:921`
             }
         }
-        // The luck tail (`NPC.cs:924-928`): `!spawnFriendly &&
-        // RollOnlyBadLuckExtreme(50) == 0` shrinks the rate ×0.85 and
-        // grows the cap ×1.15. `Luck.cs:53-60`: only NEGATIVE luck draws
-        // (the `NextFloat` gate, then `Next(50 / 10)` = `Next(5)`);
-        // luck >= 0 returns -1 without touching the stream, so the
-        // classic world consumes exactly what it did before (W4-f32).
-        if !rate.spawn_friendly
-            && tr_core::loot::roll_only_bad_luck_extreme(rng, ctx.luck, 50) == 0
-        {
-            rate.spawn_rate = (rate.spawn_rate as f32 * 0.85) as i32; // `:926`
-            rate.max_spawns = (rate.max_spawns as f32 * 1.15) as i32; // `:927`
-        }
+    }
+    // The luck tail (`NPC.cs:924-928`): `!spawnFriendly &&
+    // RollOnlyBadLuckExtreme(50) == 0` shrinks the rate ×0.85 and
+    // grows the cap ×1.15. It sits AFTER the town-NPC gate closes
+    // (`:924`), so it runs on every tick, including invasions and moon
+    // events. `Luck.cs:53-60`: only NEGATIVE luck draws (the
+    // `NextFloat` gate, then `Next(50 / 10)` = `Next(5)`); luck >= 0
+    // returns -1 without touching the stream, so the classic world
+    // consumes exactly what it did before (W4-f32).
+    if !rate.spawn_friendly
+        && tr_core::loot::roll_only_bad_luck_extreme(rng, ctx.luck, 50) == 0
+    {
+        rate.spawn_rate = (rate.spawn_rate as f32 * 0.85) as i32; // `:927`
+        rate.max_spawns = (rate.max_spawns as f32 * 1.15) as i32; // `:928`
     }
     rate
 }
@@ -1466,6 +1561,16 @@ pub fn get_spawn_rate(ctx: &SpawnContext, rng: &mut UnifiedRandom) -> SpawnRate 
 pub(crate) fn has_tile_spawn_space(world: &World, x: i32, y: i32) -> bool {
     let left = x - SPAWN_SPACE_X / 2;
     let top = y - SPAWN_SPACE_Y;
+    // `WorldGen.InWorld(rect)` (`WorldGen.cs:9649-9657`): the rect test rejects
+    // the far edge too (`rect.X + rect.Width >= maxTilesX`), one tile tighter
+    // than a per-tile `in_bounds` walk.
+    if left < 0
+        || left + SPAWN_SPACE_X >= world.width
+        || top < 0
+        || top + SPAWN_SPACE_Y >= world.height
+    {
+        return false;
+    }
     for i in left..left + SPAWN_SPACE_X {
         for j in top..top + SPAWN_SPACE_Y {
             if !world.in_bounds(i, j) {
@@ -1524,8 +1629,8 @@ pub fn not_on_player_screen(player_center: (f32, f32), x: i32, y: i32) -> bool {
 /// desert ladder's floor gate — count the connected sand mass below and
 /// beside the spawn tile: 8 rows down, each row the centre cell + up to 4
 /// right + up to 4 left, every side breaking on the first non-sand cell.
-/// `>= 40` passes (the remix `>= 10` arm is constants-off — the port has
-/// no remix worlds). `WorldGen.InWorld(x, y, 10)` refuses the border.
+/// `>= 40` passes (the remix `>= 10` arm reads the world's REMIX seed bit).
+/// `WorldGen.InWorld(x, y, 10)` refuses the border.
 /// W4-c40.
 pub(crate) fn spawning_sandstone_check(world: &World, x: i32, y: i32) -> bool {
     // `WorldGen.InWorld(x, y, 10)` (`WorldGen.cs:9688-9695`).
@@ -1559,7 +1664,11 @@ pub(crate) fn spawning_sandstone_check(world: &World, x: i32, y: i32) -> bool {
             num += 1;
         }
     }
-    // `:5486-5490`: the remix arm (`>= 10`) is constants-off.
+    // `:5486-5490`: the remix arm passes at 10 connected cells, the classic
+    // one needs 40.
+    if world.seeds.contains(tr_core::seeds::SeedFlags::REMIX) {
+        return num >= 10;
+    }
     num >= 40
 }
 
@@ -2259,8 +2368,10 @@ fn spawn_npc_at(
 /// holiday arm (`spawn_basic_slime`, `NPC.cs:5643-5651`).
 ///
 /// Deviations (documented):
-/// - the ladders stop at `underGround` — the `deeperThanRockLayer` and
-///   underworld ladders (NPC.cs:4869+) land with their NPC kinds;
+/// - the shallow `underGround` band (`spawnTileY <= rockLayer`, `NPC.cs:1144`)
+///   terminates at its `GetBasicSlimeToSpawn` (`:4872-4876`); the
+///   deep-cavern ladder below it is the port's folded subset (the
+///   miner/skeleton/grid/bat rolls, `:5060-5150`);
 /// - the eye family's `case 0..4` double-spawn (`SpawnNPC(-3X)` AND
 ///   `SpawnNPC(19X)`, NPC.cs:4584-4605) draws its `Next(3)` but returns one
 ///   NPC — the multi-spawn returns land with the pool work;
@@ -2385,11 +2496,17 @@ fn spawn_npc_at_raw(
                 return None;
             }
         }
-        // The town-slime-purple arm (`:1415-1417`): `!unlockedSlimePurpleSpawn
-        // && RollLuck(25) == 0 && !AnyNPCs(686)`. The unlock flag has no
-        // port source yet (reads false — the C#'s early-game state, the
-        // draw DOES run), the 686 kind lands with the town-slime family.
-        if tr_core::loot::roll_luck(rng, ctx.luck, 25) == 0 {
+        // The town-slime-purple arm (`:1417`): `!unlockedSlimePurpleSpawn &&
+        // RollLuck(25) == 0 && !AnyNPCs(686)`. `World::unlocked_slime_purple_spawn`
+        // is the live unlock flag — once set, the C# `&&` short-circuits
+        // BEFORE the draw, so no `RollLuck` is consumed. The 686 roster gate
+        // reads the census in vanilla-id space (`cs_id`).
+        if !ctx.world.unlocked_slime_purple_spawn
+            && tr_core::loot::roll_luck(rng, ctx.luck, 25) == 0
+            && !ctx
+                .moon_npc_counts
+                .contains(&NpcKind::BoundTownSlimePurple.cs_id())
+        {
             return None;
         }
         // The Harpy default (`:1419-1422`): `SpawnNPC(spawnTileX * 16 + 8,
@@ -2454,12 +2571,22 @@ fn spawn_npc_at_raw(
     let surface = (y as f64) <= ctx.world.world_surface * 16.0;
     let tile_kind = ctx.world.tile(x, y / 16).map(|t| t.kind).unwrap_or(0);
     // ---- the water ladder (`NPC.cs:1795-2082`'s arms in the vanilla
-    // order; `waterTile` = the two tiles above the ground are WATER,
-    // `:1057`'s `liquidType() == 0`) ----
-    let water_above = |dy: i32| {
+    // order) ----
+    // `waterTile` (`NPC.cs:1057-1058`): liquid on both tiles above the ground
+    // tile, and the tile DIRECTLY above must be water — tile -2's liquid type
+    // is never tested (a water-over-lava column is still `waterTile`).
+    let liquid_above = |dy: i32| {
         ctx.world
             .tile(x, y / 16 + dy)
-            .is_some_and(|t| t.liquid > 0 && t.liquid_kind() == tr_core::tile::LiquidKind::Water)
+            .is_some_and(|t| t.liquid > 0)
+    };
+    let water_tile_probe = || {
+        liquid_above(-1)
+            && liquid_above(-2)
+            && ctx
+                .world
+                .tile(x, y / 16 - 1)
+                .is_some_and(|t| t.liquid_kind() == tr_core::tile::LiquidKind::Water)
     };
     // ---- the spider-cave pool (`NPC.cs:1660-1678`) ---- the zone chain's
     // `(tile.wall == 62 || spawnSpider) && CheckToSpawnSpider` arm. The C#
@@ -2485,17 +2612,19 @@ fn spawn_npc_at_raw(
         // (not the flag), `Next(8) == 0` (the draw runs whenever the wall
         // gate passes — the C# `&` is NON-short-circuit on flag7 but the
         // `&&` chain still gates the draw on the wall), no water, flag7,
-        // unsaved + none alive (`AnyNPCs(354)`). The roster list rides
-        // `to_u16` (the wire id — WebbedStylist's is 161, its vanilla
-        // type 354 rides `cs_id`), so the alive check reads the wire id.
+        // unsaved + none alive (`AnyNPCs(354)`). The census is filled in
+        // `cs_id()` (vanilla `NPC.type`) space, so the alive check reads
+        // WebbedStylist's vanilla 354 (a05-S05-118-4).
         // The waterTile read is the two-tiles-above WATER probe (`:1057`).
-        let water_tile = water_above(-1) && water_above(-2);
+        let water_tile = water_tile_probe();
         if spider_wall
             && rng.next_max(8) == 0
             && !water_tile
             && flag7
             && !ctx.world.saved_stylist
-            && !ctx.moon_npc_counts.contains(&NpcKind::WebbedStylist.to_u16())
+            && !ctx
+                .moon_npc_counts
+                .contains(&NpcKind::WebbedStylist.cs_id())
         {
             // `SpawnNPC(spawnTileX * 16 + 8, spawnTileY * 16, 354)` —
             // the Bottom placement on the found tile (the caster ctor).
@@ -2508,14 +2637,21 @@ fn spawn_npc_at_raw(
         // no spawn until the kinds land (the Wyvern-arm consume-and-None
         // precedent, `:1407-1410`). The C# arm is TERMINAL either way —
         // matching it never falls through to the water/natural ladders.
-        if ctx.flags.hard_mode && rng.next_max(10) != 0 {
+        // `Main.noSpidersSeed` (`WorldGen.cs:571-574` ← `Variations.noSpiders`
+        // = `MicroSeedFlags::no_spiders()`): both pool arms are skipped —
+        // no `Next(10)` draw and no spawn (`:1680-1686`).
+        if !ctx.world.micro_seeds.no_spiders()
+            && ctx.flags.hard_mode
+            && rng.next_max(10) != 0
+        {
             // 163 — `NpcKind::BlackRecluse` lands with d36.
             return None;
         }
-        // 164 — `NpcKind::WallCreeper` lands with d36.
+        // 164 — `NpcKind::WallCreeper` lands with d36. (With the seed set the
+        // C# chain falls through; the port's terminal pool returns None.)
         return None;
     }
-    if water_above(-1) && water_above(-2) {
+    if water_tile_probe() {
         // The ocean arm (`:1795`): `isOcean` = the x-edge within
         // `WorldGen.oceanDistance` = 250 (`WorldGen.cs:86913`) on a sand
         // tile above the rock layer (`NPC.cs`'s isOcean row); the
@@ -2524,11 +2660,176 @@ fn spawn_npc_at_raw(
         // pre-fix set {53, 234, 397} dropped ebon/crimson/hallow sand and
         // wrongly accepted 397.
         let is_sand = matches!(tile_kind, 53 | 112 | 116 | 234);
-        let is_ocean = (x < 250 || x > ctx.world.width - 250)
+        // `NPC.cs:1205` — the edge-sand term plus the second one: a sand-53
+        // tile anywhere inside the ocean's depth band (`WorldGen.oceanDepths`,
+        // `WorldGen.cs:10989-11000`, with `oceanLevel =
+        // (worldSurface + rockLayer)/2 + 40`, `:4351`, and
+        // `beachDistance` = 380, `:86914`).
+        let is_ocean = ((x < 250 || x > ctx.world.width - 250)
             && is_sand
-            && (y as f64 / 16.0) < ctx.world.rock_layer;
-        if is_ocean && rng.next_max(10) == 0 {
-            return Npc::spawn_swimmer(ctx.world, x, y / 16, NpcKind::Shark);
+            && (y as f64 / 16.0) < ctx.world.rock_layer)
+            || (tile_kind == 53
+                && (x < 380 || x > ctx.world.width - 380)
+                && (y as f64 / 16.0)
+                    <= (ctx.world.world_surface + ctx.world.rock_layer) / 2.0 + 40.0);
+        // `NPC.cs:1805-1934` — the ocean arm is ONE TERMINAL `else if` body:
+        // `(!spawnFriendly || (!savedAngler && !AnyNPCs(376))) && waterTile
+        // && isOcean`, then the 376 rescue sub-block and the
+        // 602/65/692/220/221/67/64 ladder with its 625/615/627/626/688
+        // critter branch. The pre-fix port drew ONE `Next(10)` for the Shark
+        // and then fell through to the Piranha/fish/critter arms that the C#
+        // never reaches on an ocean tile. `SharkSpawnChance` (`:5565-5583`)
+        // stays 10 (the projectile-820 Sonar arm is constants-off).
+        let shark_spawn_chance = 10;
+        // `Main.remixWorld` (`World.seeds` REMIX) — the ocean arm's depth
+        // terms (`NPC.cs:1808`/`:1835`) inherit the remix override.
+        let remix = ctx
+            .world
+            .seeds
+            .contains(tr_core::seeds::SeedFlags::REMIX);
+        if is_ocean
+            && (!spawn_friendly
+                || (!ctx.world.saved_angler
+                    && !ctx
+                        .moon_npc_counts
+                        .contains(&NpcKind::SleepingAngler.cs_id())))
+        {
+            let spawn_ty = y / 16;
+            let solid = |ty: i32| {
+                ctx.world.tile(x, ty).is_some_and(|t| {
+                    t.active() && !t.inactive() && tr_core::tiledata::TILE_SOLID.has(t.kind)
+                })
+            };
+            // `:1003` — `xRange`: the column inside the player's safe X band
+            // (the `FindSpawnTile` out-param the C# threads into the arm).
+            let (_, safe_area) = get_spawn_area(ctx);
+            let x_range = x >= safe_area.left && x < safe_area.right;
+            // `:1808-1832` — the sleeping-angler rescue: the first air
+            // pocket in the 50 rows above, above `worldSurface - 10` (or
+            // any remix depth).
+            let mut flag8 = false;
+            if !ctx.world.saved_angler
+                && !ctx
+                    .moon_npc_counts
+                    .contains(&NpcKind::SleepingAngler.cs_id())
+                && ((spawn_ty as f64) < ctx.world.world_surface - 10.0 || remix)
+            {
+                let mut num14 = -1;
+                let mut num15 = spawn_ty - 1;
+                while num15 > spawn_ty - 50 {
+                    let no_liquid = ctx.world.tile(x, num15).is_some_and(|t| t.liquid == 0);
+                    if no_liquid && !solid(num15) && !solid(num15 + 1) && !solid(num15 + 2) {
+                        num14 = num15 + 2;
+                        break;
+                    }
+                    num15 -= 1;
+                }
+                if num14 > spawn_ty {
+                    num14 = spawn_ty;
+                }
+                if num14 > 0 && !x_range {
+                    flag8 = true;
+                    if let Some(n) =
+                        Npc::spawn_caster(ctx.world, x, num14, NpcKind::SleepingAngler)
+                    {
+                        return Some(n);
+                    }
+                }
+            }
+            if flag8 || x_range {
+                return None;
+            }
+            // `:1833-1861` — the second air-pocket scan (num16 / num17).
+            let mut num16 = -1;
+            let mut num17 = -1;
+            if ((spawn_ty as f64) < ctx.world.world_surface || remix) && spawn_ty > 50 {
+                let mut num18 = spawn_ty - 1;
+                while num18 > spawn_ty - 50 {
+                    let no_liquid = ctx.world.tile(x, num18).is_some_and(|t| t.liquid == 0);
+                    if no_liquid && !solid(num18) && !solid(num18 + 1) && !solid(num18 + 2) {
+                        num16 = num18 + 2;
+                        // `:1842-1845`: the deeper pocket needs free rows and
+                        // no player-built wall two tiles below.
+                        if !solid(num16 + 1)
+                            && !solid(num16 + 2)
+                            && !ctx
+                                .world
+                                .tile(x, num16 + 2)
+                                .is_some_and(|t| tr_core::edit::wall_house(t.wall))
+                        {
+                            num17 = num16 + 2;
+                        }
+                        // `:1846-1849`: a house wall at the pocket row voids it.
+                        if ctx
+                            .world
+                            .tile(x, num16)
+                            .is_some_and(|t| tr_core::edit::wall_house(t.wall))
+                        {
+                            num16 = -1;
+                        }
+                        break;
+                    }
+                    num18 -= 1;
+                }
+                if num16 > spawn_ty {
+                    num16 = spawn_ty;
+                }
+                if num17 > spawn_ty {
+                    num17 = spawn_ty;
+                }
+            }
+            // `:1862-1865` — the Seagull (602).
+            if num16 > 0 && !x_range && rng.next_max(10) == 0 {
+                return Npc::spawn_caster(ctx.world, x, num16, NpcKind::Seagull);
+            }
+            // `:1866-1872` — the Shark (65), then hardmode's Orca (692).
+            if rng.next_max(shark_spawn_chance) == 0 {
+                return Npc::spawn_swimmer(ctx.world, x, spawn_ty, NpcKind::Shark);
+            }
+            if ctx.flags.hard_mode && rng.next_max(shark_spawn_chance) == 0 {
+                return Npc::spawn_swimmer(ctx.world, x, spawn_ty, NpcKind::Orca);
+            }
+            // `:1874-1917` — the ocean-critter branch: `Next(4)` picks
+            // 625 / 615 / (627|626) / 688; only the first two need the
+            // pocket row, the last two fall back to the spawn row.
+            if rng.next_max(10) == 0 {
+                let num19 = rng.next_max(4);
+                if num19 == 0 && num16 > 0 {
+                    return Npc::spawn_caster(ctx.world, x, num16, NpcKind::SeaTurtle);
+                }
+                if num19 == 1 && num17 > 0 {
+                    return Npc::spawn_caster(ctx.world, x, num17, NpcKind::Dolphin);
+                }
+                match num19 {
+                    2 => {
+                        let num21 = if num17 > 0 { num17 } else { spawn_ty };
+                        let kind = if tr_core::loot::roll_luck(rng, ctx.luck, 400) == 0 {
+                            NpcKind::GoldSeahorse // `goldCritterChance` = 400 (`:6061`)
+                        } else {
+                            NpcKind::Seahorse
+                        };
+                        return Npc::spawn_caster(ctx.world, x, num21, kind);
+                    }
+                    3 => {
+                        let num20 = if num17 > 0 { num17 } else { spawn_ty };
+                        return Npc::spawn_caster(ctx.world, x, num20, NpcKind::Pufferfish);
+                    }
+                    // `case 0`/`case 1` with a void pocket spawn nothing and
+                    // end the arm (the C# switch has no default body).
+                    _ => return None,
+                }
+            }
+            // `:1918-1933` — the SeaSnail/Squid/Crab/PinkJellyfish tail.
+            if rng.next_max(40) == 0 {
+                return Npc::spawn_swimmer(ctx.world, x, spawn_ty, NpcKind::SeaSnail);
+            }
+            if rng.next_max(18) == 0 {
+                return Npc::spawn_swimmer(ctx.world, x, spawn_ty, NpcKind::Squid);
+            }
+            if rng.next_max(3) == 0 {
+                return Npc::spawn_swimmer(ctx.world, x, spawn_ty, NpcKind::Crab);
+            }
+            return Npc::spawn_swimmer(ctx.world, x, spawn_ty, NpcKind::PinkJellyfish);
         }
         // The Piranha arm (`:1929`): `!spawnFriendly && waterTile &&
         // ((deeperThanRockLayer && Next(2) == 0) || mud floor 60)` — the
@@ -2537,11 +2838,57 @@ fn spawn_npc_at_raw(
         if !spawn_friendly
             && (((y as f64 / 16.0) > ctx.world.rock_layer && rng.next_max(2) == 0) || tile_kind == 60)
         {
-            // The mud-critter scan (`:1932`'s `tileType == 60 &&
-            // surfaceSpawn && day && Next(3) == 0` → 616/612/613/608) is
-            // unmodelled — the roll consumes where the vanilla's gate hits.
+            // The mud-critter post-gate (`:1942-1979`): the tile-60 surface
+            // day hit opens the air-pocket scan and its own spawn ladder; when
+            // that ladder's gate passes (`flag9`) the jellyfish/piranha tail
+            // below is skipped.
             if tile_kind == 60 && surface && y / 16 > 50 && rng.next_max(3) == 0 && ctx.day_time {
-                let _ = rng.next_max(5);
+                let spawn_ty = y / 16;
+                let solid = |ty: i32| {
+                    ctx.world.tile(x, ty).is_some_and(|t| {
+                        t.active()
+                            && !t.inactive()
+                            && tr_core::tiledata::TILE_SOLID.has(t.kind)
+                    })
+                };
+                // `:1944-1961`: the first air pocket within 50 tiles above.
+                let mut num22 = -1;
+                let mut num23 = spawn_ty - 1;
+                while num23 > spawn_ty - 50 {
+                    let no_liquid = ctx.world.tile(x, num23).is_some_and(|t| t.liquid == 0);
+                    if no_liquid && !solid(num23) && !solid(num23 + 1) && !solid(num23 + 2) {
+                        num22 = num23 + 2;
+                        break;
+                    }
+                    num23 -= 1;
+                }
+                if num22 > spawn_ty {
+                    num22 = spawn_ty;
+                }
+                // `xRange` = inside the player's safe area (`:1003`).
+                let (_, safe_area) = get_spawn_area(ctx);
+                let x_range = x >= safe_area.left && x < safe_area.right;
+                if num22 > 0 && !x_range {
+                    // `:1964-1968`: the Bug Net critter 617 (TurtleJungle).
+                    if rng.next_max(4) == 0 {
+                        return Npc::spawn_caster(ctx.world, x, num22, NpcKind::TurtleJungle);
+                    }
+                    // `:1969-1979`: `!flag && !raining` spawns `Next(1, 4)`
+                    // gold/plain water striders at `num22 * 16 - 16`. The
+                    // port's single-`Npc` return cannot place the 1..3
+                    // critters, so only the exact draw order is kept here
+                    // (recorded deviation).
+                    let flag = ctx.flags.zone_evil && !ctx.flags.infected_seed;
+                    if !flag && !ctx.world.raining {
+                        let num24 = rng.next_max(3) + 1; // `Next(1, 4)`
+                        for _ in 0..num24 {
+                            let _ = tr_core::loot::roll_luck(rng, ctx.luck, 400);
+                            let _ = rng.next_max(33); // `Next(-16, 17)`
+                        }
+                    }
+                    // `flag9` owns the attempt — no jellyfish/piranha spawn.
+                    return None;
+                }
             }
             // `:1932-1945`: the hardmode `Next(3) > 0` Green Jellyfish (103),
             // else the Piranha (58). The pre-fix port dropped the split.
@@ -2595,6 +2942,62 @@ fn spawn_npc_at_raw(
         // vanilla's remaining water arms — the sand-crab/beach chains —
         // map to the port's closest kinds there).
     }
+    // ---- the bound-NPC rolls (`NPC.cs:2094-2105`) ---- the C# `else if`
+    // siblings AFTER the water ladder (`:2093`) and BEFORE the
+    // `spawnFriendly` block (`:2106`), the ZoneDungeon arm (`:2636`) and
+    // the depth chain: they draw on any dry `deeperThanRockLayer` tile,
+    // whatever the following ladder would pick. The pre-fix port kept them
+    // in the deep-cavern tail, so the draws only ran after the
+    // worm/piranha/digger ladder.
+    let underworld_depth = (y as f64 / 16.0) > ctx.world.height as f64 - 190.0;
+    // The bound Goblin Tinkerer (`NPC.cs:2094`): the draw is
+    // `NPC.downedGoblins && RollLuck(20) == 0`; the `!savedGoblin` /
+    // `!AnyNPCs(105)` gates follow it. The pre-fix port gated the DRAW on
+    // `bound_goblin_ok` (which folds those gates), so a save that already
+    // had the Tinkerer consumed no draw. W4-f32: the real `Luck.RollLuck`.
+    if ctx.world.downed_goblins {
+        let goblin_hit = tr_core::loot::roll_luck(rng, ctx.luck, 20) == 0;
+        if goblin_hit
+            && !ctx.world.saved_goblin
+            && ctx.bound_goblin_ok
+            && !underworld_depth
+            && (y as f64 / 16.0) > ctx.world.rock_layer
+            && (y as f64 / 16.0) < ctx.world.height as f64 - 210.0
+            && !(water_tile_probe())
+        {
+            return Npc::spawn_caster(ctx.world, x, y / 16, NpcKind::BoundGoblin);
+        }
+    }
+    // The bound Wizard (`NPC.cs:2098`): `hardMode && RollLuck(20) == 0`
+    // then `!savedWizard` / `!AnyNPCs(106)` / the depth gates.
+    if ctx.flags.hard_mode {
+        let wizard_hit = tr_core::loot::roll_luck(rng, ctx.luck, 20) == 0;
+        if wizard_hit
+            && !ctx.world.saved_wizard
+            && ctx.bound_wizard_ok
+            && !underworld_depth
+            && (y as f64 / 16.0) > ctx.world.rock_layer
+            && (y as f64 / 16.0) < ctx.world.height as f64 - 210.0
+            && !(water_tile_probe())
+        {
+            return Npc::spawn_caster(ctx.world, x, y / 16, NpcKind::BoundWizard);
+        }
+    }
+    // `:2102`: the bound Town Slime (685) — `downedBoss3 &&
+    // RollLuck(20) == 0` then the same water/depth gates, once per save
+    // (`unlockedSlimeOldSpawn`). The pre-fix port duplicated the Dungeon
+    // Mechanic here instead (its C# arm is the ZoneDungeon band above).
+    if ctx.flags.downed_boss3 {
+        let slime_hit = tr_core::loot::roll_luck(rng, ctx.luck, 20) == 0;
+        if slime_hit
+            && !underworld_depth
+            && (y as f64 / 16.0) > ctx.world.rock_layer
+            && (y as f64 / 16.0) < ctx.world.height as f64 - 210.0
+            && !(water_tile_probe())
+        {
+            return Npc::spawn_caster(ctx.world, x, y / 16, NpcKind::BoundTownSlimeOld);
+        }
+    }
     // The `else if (this.spawnFriendly)` block (`NPC.cs:2096-2322`): the
     // town-friendly critter arms spawn their critters and RETURN — they
     // never reach the dungeon/surface/underground ladders. The port's
@@ -2609,9 +3012,9 @@ fn spawn_npc_at_raw(
     // Water Bolt Mimic's book-find spawn + the 289 Giant Cursed Skull's
     // hardmode roll + the 34 Cursed Skull's 1/7 roll. The arm sits AFTER
     // the water ladder (`:2217-2322`'s terminal water block) and the
-    // bound-NPC rolls (`:2084-2095` — the port keeps those in the
-    // deep-cavern section below, the recorded fold) and BEFORE the
-    // surface/moon ladders. The unmodelled pre-dungeon arms (the wall-244
+    // bound-NPC rolls (`:2094-2105`, now evaluated above in their vanilla
+    // slot) and BEFORE the surface/moon ladders. The unmodelled pre-dungeon
+    // arms (the wall-244
     // spider/gnome/critter chain `:1584-1655`, the bartender/spider/
     // underground-desert/golfer specials `:1656-1695`, the evil-water
     // hardmode arms `:1763-1774`, the beach/angler chains, the granite/
@@ -2837,7 +3240,7 @@ fn spawn_npc_at_raw(
             // chain (spawner_2657). The arms' spawn outcomes stay
             // unmodelled; the port consumes their gate draws and keeps the
             // slime tail.
-            let water_tile = water_above(-1) && water_above(-2);
+            let water_tile = water_tile_probe();
             let num45 = (x - ctx.world.spawn_x).abs();
             // `:4202`: `!waterTile && num45 < maxTilesX/2 && Next(15) == 0
             // && tileType ∈ {2,477,109,492,147,161}` — the tile test is
@@ -2860,7 +3263,7 @@ fn spawn_npc_at_raw(
             {
                 let _ = rng.next_max(12);
             }
-            return spawn_basic_slime_tile(ctx, rng, x, true, tile_kind);
+            return spawn_basic_slime_tile(ctx, rng, x, y / 16, true, tile_kind);
         }
         // ---- the night ladder (`NPC.cs:4520-4810`) ----
         // `Next(6) == 0 || (moonPhase == 4 && Next(2) == 0)` (`:4549`): the
@@ -3056,74 +3459,38 @@ fn spawn_npc_at_raw(
             NpcKind::GiantWormHead,
         ));
     }
-    // `:4852-4858`: hardmode 140/141 (the else-if arms after the worm arm).
-    // Reached on a worm miss, and when the worm roll hit but `ZoneSnow`
-    // made the first arm's outcome fall through.
+    // `NPC.cs:4845-4852`: hardmode 140 (Possessed Armor) / 141 (Toxic
+    // Sludge). Both arms draw NOTHING after their gate and spawn their
+    // FIXED kind (the pre-fix port routed them through
+    // `spawn_basic_slime_tile`, which burned two extra draws and spawned a
+    // slime variant). Reached on a worm miss, and when the worm roll hit
+    // but `ZoneSnow` made the first arm's outcome fall through.
     if ctx.flags.hard_mode && rng.next_max(3) == 0 {
-        return spawn_basic_slime_tile(ctx, rng, x, false, tile_kind);
+        return Npc::spawn_caster(ctx.world, x, y / 16, NpcKind::PossessedArmor);
     }
     if ctx.flags.hard_mode && rng.next_max(2) == 0 {
-        return spawn_basic_slime_tile(ctx, rng, x, false, tile_kind);
+        return Npc::spawn_caster(ctx.world, x, y / 16, NpcKind::ToxicSludge);
     }
     // `:4863-4867`: the snow-tile arm returns the Ice Slime (147) with no
     // draw; the pre-fix port mapped it to the generic slime.
     if tile_kind == 147 || tile_kind == 161 || ctx.flags.zone_snow {
         return Npc::spawn_caster(ctx.world, x, y / 16, NpcKind::IceSlime);
     }
+    // `NPC.cs:4872-4876` — the shallow-underground band's TERMINAL `else`:
+    // `underGround = (double)spawnTileY <= Main.rockLayer` (`:1144`), and a
+    // band tile that missed every roll above always spawns
+    // `GetBasicSlimeToSpawn(surface: false, tileType, -1)`. The pre-fix
+    // port fell through into the deep-cavern ladder here (miner/skeleton/
+    // bat) and the terminal slime never spawned in the band.
+    if (y as f64 / 16.0) <= ctx.world.rock_layer {
+        return spawn_basic_slime_tile(ctx, rng, x, y / 16, false, tile_kind);
+    }
     // ---- the deep-cavern rolls (`NPC.cs:5060-5150`'s cavern arms) ----
     // The depth gates: `NPC.cs:4869`'s `spawnTileY > maxTilesY - 190`
     // underworld branch precedes the `:5005+` cavern branch — mutually
     // exclusive in vanilla; the port keeps the exclusivity inside one
-    // section.
-    let underworld_depth = (y as f64 / 16.0) > ctx.world.height as f64 - 190.0;
-    // The bound Goblin Tinkerer (`NPC.cs:2084-2088`): the draw is
-    // `NPC.downedGoblins && RollLuck(20) == 0`; the `!savedGoblin` /
-    // `!AnyNPCs(105)` gates follow it. The pre-fix port gated the DRAW on
-    // `bound_goblin_ok` (which folds those gates), so a save that already
-    // had the Tinkerer consumed no draw. W4-f32: the real `Luck.RollLuck`.
-    if ctx.world.downed_goblins {
-        let goblin_hit = tr_core::loot::roll_luck(rng, ctx.luck, 20) == 0;
-        if goblin_hit
-            && !ctx.world.saved_goblin
-            && ctx.bound_goblin_ok
-            && !underworld_depth
-            && (y as f64 / 16.0) > ctx.world.rock_layer
-            && (y as f64 / 16.0) < ctx.world.height as f64 - 210.0
-            && !(water_above(-1) && water_above(-2))
-        {
-            return Npc::spawn_caster(ctx.world, x, y / 16, NpcKind::BoundGoblin);
-        }
-    }
-    // The bound Wizard (`NPC.cs:2088-2091`): `hardMode && RollLuck(20) == 0`
-    // then `!savedWizard` / `!AnyNPCs(106)` / the depth gates.
-    if ctx.flags.hard_mode {
-        let wizard_hit = tr_core::loot::roll_luck(rng, ctx.luck, 20) == 0;
-        if wizard_hit
-            && !ctx.world.saved_wizard
-            && ctx.bound_wizard_ok
-            && !underworld_depth
-            && (y as f64 / 16.0) > ctx.world.rock_layer
-            && (y as f64 / 16.0) < ctx.world.height as f64 - 210.0
-            && !(water_above(-1) && water_above(-2))
-        {
-            return Npc::spawn_caster(ctx.world, x, y / 16, NpcKind::BoundWizard);
-        }
-    }
-    // `:2092-2095`: the bound Town Slime (685) — `downedBoss3 &&
-    // RollLuck(20) == 0` then the same water/depth gates, once per save
-    // (`unlockedSlimeOldSpawn`). The pre-fix port duplicated the Dungeon
-    // Mechanic here instead (its C# arm is the ZoneDungeon band above).
-    if ctx.flags.downed_boss3 {
-        let slime_hit = tr_core::loot::roll_luck(rng, ctx.luck, 20) == 0;
-        if slime_hit
-            && !underworld_depth
-            && (y as f64 / 16.0) > ctx.world.rock_layer
-            && (y as f64 / 16.0) < ctx.world.height as f64 - 210.0
-            && !(water_above(-1) && water_above(-2))
-        {
-            return Npc::spawn_caster(ctx.world, x, y / 16, NpcKind::BoundTownSlimeOld);
-        }
-    }
+    // section. `underworld_depth` is resolved with the bound-NPC rolls
+    // above (they moved to their vanilla slot, `NPC.cs:2094-2105`).
     // The Devourer: the corruption-cavern roll (`NPC.cs:3701-3710`):
     // `ZoneCorrupt && Next(65) == 0 && !noWorms && CanSpawnDevourer`.
     // `&&` is left-to-right, so the draw fires BEFORE `!noWorms`; the
@@ -3247,7 +3614,7 @@ fn spawn_npc_at_raw(
         }
         // A blocked air tile falls through to the slime arm.
     }
-    spawn_basic_slime_tile(ctx, rng, x, false, tile_kind)
+    spawn_basic_slime_tile(ctx, rng, x, y / 16, false, tile_kind)
 }
 
 /// `Spawner.SpawnAnNPC`'s `else if (this.invaders)` kind ladder
@@ -3266,8 +3633,7 @@ fn spawn_npc_at_raw(
 /// window's `Next(20)` still consumes where the vanilla's gate hits; the
 /// pirate table's Parrot 252 has no `NpcKind` and maps to the Corsair
 /// (its roll consumes exactly where the C#'s does); `invasionSize <
-/// invasionSizeStart / 2` reads through the drained fraction
-/// (`progress_frac`) the ctx carries.
+/// invasionSizeStart / 2` reads through the raw integer pair the ctx carries.
 pub(crate) fn invasion_spawn_pick(
     ctx: &SpawnContext,
     rng: &mut UnifiedRandom,
@@ -3316,11 +3682,11 @@ pub(crate) fn invasion_spawn_pick(
     // Corsair's net 213 (1/3 — the CaptainsMate kind), else the Deckhand
     // (212).
     if ctx.invasion_type == 3 {
-        // `:1470`: `invasionSize < invasionSizeStart / 2` = the drained
-        // fraction STRICTLY greater than 0.5 (the pre-fix `>= 0.5` also
-        // fired at exactly half); `!AnyNPCs(491)` is the last gate.
-        if ctx.invasion_progress_frac > 0.5
-            && ctx.invasion_progress_frac < 1.0
+        // `:1472`: `invasionSize < invasionSizeStart / 2` — an INTEGER
+        // divide with no upper bound (the pre-fix fraction read was off by
+        // one on odd starts); `!AnyNPCs(491)` is the last gate.
+        if ctx.invasion_size_start > 0
+            && ctx.invasion_size < ctx.invasion_size_start / 2
             && !ctx.moon_npc_counts.contains(&491)
             && rng.next_max(20) == 0
         {
@@ -3487,7 +3853,7 @@ fn frost_moon_ladder(ctx: &SpawnContext, rng: &mut UnifiedRandom) -> Option<u16>
         // `num44 = Next(3)` (`:2814`) is drawn BEFORE the boss-cap gate
         // (`:2815`): the stream consumes even when the cap is reached.
         let num44 = rng.next_max(3);
-        if moon_boss_cap_reached(ctx.moon_boss_cap_count) {
+        if moon_boss_cap_reached_for(ctx.moon_boss_cap_count, ctx.active_players) {
             return None;
         }
         return Some(match num44 {
@@ -3659,7 +4025,7 @@ fn pumpkin_moon_ladder(ctx: &SpawnContext, rng: &mut UnifiedRandom) -> Option<u1
     if wave >= 20 {
         // The trio sits WHOLLY inside `!reachedInvasionBossCap` (`:3229`): a
         // reached cap draws nothing and spawns nothing.
-        if moon_boss_cap_reached(ctx.moon_boss_cap_count) {
+        if moon_boss_cap_reached_for(ctx.moon_boss_cap_count, ctx.active_players) {
             return None;
         }
         let mut picked = None;
@@ -3685,7 +4051,7 @@ fn pumpkin_moon_ladder(ctx: &SpawnContext, rng: &mut UnifiedRandom) -> Option<u1
             let mut picked = None;
             if !moon_arm(ctx, &mut picked, rng, 5, Some(2), 327)
                 && !moon_arm(ctx, &mut picked, rng, 5, Some(2), 325)
-                && !moon_boss_cap_reached(ctx.moon_boss_cap_count)
+                && !moon_boss_cap_reached_for(ctx.moon_boss_cap_count, ctx.active_players)
                 && (ctx.moon_npc_counts.iter().filter(|&&t| t == 315).count() as i32) < 5
             {
                 picked = Some(315);
@@ -3933,13 +4299,17 @@ fn spawn_dungeon_band(ctx: &SpawnContext, rng: &mut UnifiedRandom, x: i32, y: i3
     }
     // `:2653-2657`: the bound Mechanic (123). C# order:
     // `downedBoss3 && !savedMech && Next(5) == 0 && !waterTile &&
-    // !AnyNPCs(123) && depth`. The pre-fix port drew after the depth /
-    // roster gates; `bound_mech_ok` folds `downedBoss3 && !savedMech &&
-    // !AnyNPCs(123)`, so the closest faithful shape the ctx allows is the
-    // draw once `downedBoss3` holds, then the remaining guards.
-    if ctx.flags.downed_boss3 {
+    // !AnyNPCs(123) && spawnTileY > (worldSurface * 4 + rockLayer) / 5`.
+    // `&&` short-circuits, so a saved Mechanic burns NO draw; the pre-fix
+    // port rolled under `downedBoss3` alone (`bound_mech_ok` folds
+    // `!savedMech` AFTER the draw) and read the depth off the PLAYER row
+    // instead of the spawn tile.
+    if ctx.flags.downed_boss3 && !ctx.world.saved_mech {
         let mech_hit = rng.next_max(5) == 0;
-        if mech_hit && ctx.bound_mech_ok && ctx.below_deep_dungeon {
+        if mech_hit
+            && ctx.bound_mech_ok
+            && (y as f64) > (ctx.world.world_surface * 4.0 + ctx.world.rock_layer) / 5.0
+        {
             return Npc::spawn_caster(ctx.world, x, y, NpcKind::BoundMechanic);
         }
     }
@@ -4101,7 +4471,22 @@ fn spawn_basic_slime(
     x: i32,
     surface: bool,
 ) -> Option<Npc> {
-    spawn_basic_slime_tile(ctx, rng, x, surface, 0)
+    // The test-only wrapper has no spawn tile row of its own: the column
+    // surface is the row the placement resolves anyway.
+    let y = ctx.world.surface_of(x);
+    spawn_basic_slime_tile(ctx, rng, x, y, surface, 0)
+}
+
+/// `SpawnNPC(spawnTileX * 16 + 8, spawnTileY * 16, type)` (`NPC.cs:4875`) —
+/// `NewNPC` anchors the slime's `Bottom` on the SPAWN tile row
+/// (`:80772`). `Npc::spawn_slime_variant` resolves the COLUMN surface
+/// instead, so the spawner re-seats the hit on the actual row here
+/// (`spawnTileY * 16 - height`).
+fn slime_at_tile(slime: Option<Npc>, y_tile: i32) -> Option<Npc> {
+    slime.map(|mut npc| {
+        npc.y = y_tile as f32 * TILE_PX - npc.size().1;
+        npc
+    })
 }
 
 /// `GetBasicSlimeToSpawn` with the surface `tileType` (`NPC.cs:5634-5661`).
@@ -4113,24 +4498,23 @@ fn spawn_basic_slime_tile(
     ctx: &SpawnContext,
     rng: &mut UnifiedRandom,
     x: i32,
+    y: i32,
     surface: bool,
     tile_type: u16,
 ) -> Option<Npc> {
-    if surface {
-        // `:5636-5642`: the fixed tile switch runs BEFORE the holiday and
-        // forest ladders and consumes NO roll.
-        if tile_type == 60 {
-            return Npc::spawn_slime_variant(ctx.world, x, SlimeVariant::Jungle); // -10
-        }
+    // `:5636-5642` — the fixed tile switch runs BEFORE the holiday and
+    // forest ladders and consumes NO roll. `case 60` returns -10, which the
+    // caller's `SpawnNPC` still promotes through the `NPCID.FromNetId(Type)
+    // == 1` Pinky / anniversary rolls below (`NPC.cs:5255-5259`;
+    // `FromNetId(-10)` = `NetIdMap[9]` = 1, `NPCID.cs:10453`) — so the
+    // Jungle slime skips the holiday/forest ladders but keeps the two
+    // `RollLuck(180)` draws.
+    let jungle = surface && tile_type == 60;
+    if surface && !jungle {
         if matches!(tile_type, 147 | 161) {
             // 147 — the Ice Slime (`NpcKind::IceSlime`); `GetBasicSlimeToSpawn`
             // returns the vanilla type, the placement is `NewNPC`'s Bottom.
-            return Npc::spawn_caster(
-                ctx.world,
-                x,
-                ctx.world.surface_of(x),
-                NpcKind::IceSlime,
-            );
+            return Npc::spawn_caster(ctx.world, x, y, NpcKind::IceSlime);
         }
     }
     // W4-f39: `GetBasicSlimeToSpawn`'s `default:` arm opens with the two
@@ -4150,20 +4534,29 @@ fn spawn_basic_slime_tile(
     // slime (the vanilla's own `-1` fallback of the same arm). The arm
     // returns before the forest ladder, so the Pinky `RollLuck(180)` does
     // not run for a holiday hit.
-    if surface {
+    if surface && !jungle {
         if ctx.flags.halloween && rng.next_max(3) != 0 {
-            return Npc::spawn_slime_variant(ctx.world, x, SlimeVariant::Blue);
+            return slime_at_tile(
+                Npc::spawn_slime_variant(ctx.world, x, SlimeVariant::Blue),
+                y,
+            );
         }
         if ctx.flags.xmas && rng.next_max(3) != 0 {
             // `:5648-5651`: the xmas holiday slime is a `Next(333, 337)`
             // pick (four ribbon slimes) — the pre-fix port consumed only
             // the `Next(3)` chance draw and skipped the pick.
             let _ = rng.next_max(4);
-            return Npc::spawn_slime_variant(ctx.world, x, SlimeVariant::Blue);
+            return slime_at_tile(
+                Npc::spawn_slime_variant(ctx.world, x, SlimeVariant::Blue),
+                y,
+            );
         }
     }
     let dist = (x - ctx.world.spawn_x).abs();
-    let variant = if surface {
+    let variant = if jungle {
+        // `GetBasicSlimeToSpawn`'s `case 60` = -10, promoted below.
+        SlimeVariant::Jungle
+    } else if surface {
         if rng.next_max(3) == 0 || dist < 200 {
             SlimeVariant::Green
         } else if rng.next_max(10) == 0 && dist > 400 {
@@ -4202,7 +4595,7 @@ fn spawn_basic_slime_tile(
         // 667 has no SlimeVariant — the roll is consumed, the pick stands
         // (the C# spawns the Golden Slime; the kind lands with its wave).
     }
-    Npc::spawn_slime_variant(ctx.world, x, variant)
+    slime_at_tile(Npc::spawn_slime_variant(ctx.world, x, variant), y)
 }
 
 // (W4-f42's duplicate spawning_sandstone_check deduped into the W4-c40
@@ -4551,6 +4944,13 @@ mod tests {
                 let mut replay = UnifiedRandom::new(seed as i32);
                 replay_chosen_tile_head(&c, 210, 300, &mut replay);
                 let _ = replay.next_max(7); // the zombie-style roll
+                // `NPC.cs:2098` — the bound Wizard's `else if (Main.hardMode
+                // && RollLuck(20) == 0 && ...)` is an arm of the SAME chain
+                // that reaches the mummy rows (`:4020`), and `Main.hardMode`
+                // is its FIRST operand, so the `RollLuck(20)` draw burns on
+                // every hardmode attempt; the `deeperThanRockLayer` refusal
+                // comes AFTER the roll. At luck 0 that is one `Next(20)`.
+                let _ = replay.next_max(20);
                 let expect = replay.next_max(denom) == 0;
                 let mut rng = UnifiedRandom::new(seed as i32);
                 let got = spawn_npc_at(&c, &mut rng, 210, 300 * 16, false, false, false);
@@ -4587,6 +4987,7 @@ mod tests {
             // (NPC.cs:673-690), isolating these tests from the ramp.
             nearby_active_npcs: 100.0,
             town_npcs: 0,
+            active_players: 1,
             day_time: day,
             player_life_max: 100,
             luck: 0.0,
@@ -4605,7 +5006,7 @@ mod tests {
             invasion_walker_alive: false,
             invasion_saucer_alive: false,
             invasion_progress_30: false,
-            invasion_progress_frac: 0.0,
+            invasion_size: 0, invasion_size_start: 0,
             any_danger: false,
             probe_exists: false,
             wyvern_exists: false,
@@ -5206,7 +5607,7 @@ mod tests {
 
     /// The mud-floor pool world (`world_surface` 310, `rock_layer` 320, the
     /// water rows 330..340 over the tile-60 floor) — the piranha arm's
-    /// `tileType == 60` site (the water ladder's `water_above` gate runs
+    /// `tileType == 60` site (the water ladder's `water_tile_probe` gate runs
     /// first, `NPC.cs:1057`).
     fn piranha_pool() -> World {
         let mut w = World::new("t".into(), 400, 700);
@@ -5952,7 +6353,18 @@ mod tests {
     fn the_underground_ladder_only_slimes() {
         // The worm/hardmode rolls consume, then every outcome falls to
         // `GetBasicSlimeToSpawn(surface: false)` (NPC.cs:4846-4869).
-        let w = ground_tall();
+        let mut w = ground_tall();
+        // The C# spawn tile is a SCAN result: a solid ground row with open
+        // air above (`NPC.cs:1086-1145`, `spawnTileY`). `ground_tall` is solid
+        // from y=300 down, so a spawn at y=350 had no clearance and the
+        // hardmode caster arms (`spawn_caster`'s collision gate) returned
+        // None. Carve the cave the pick would have chosen.
+        for x in 205..=215 {
+            for y in 340..=349 {
+                let i = w.index(x, y);
+                w.tiles[i].flags &= !tr_core::tile::FLAG_ACTIVE;
+            }
+        }
         let mut c = ctx(&w, 350.0 * 16.0, true);
         c.flags.hard_mode = true;
         let mut variants: Vec<SlimeVariant> = Vec::new();
@@ -5975,6 +6387,40 @@ mod tests {
         assert!(variants.contains(&SlimeVariant::Blue));
         assert!(variants.contains(&SlimeVariant::Red));
         assert!(variants.contains(&SlimeVariant::Yellow));
+    }
+
+    #[test]
+    fn the_shallow_underground_band_always_spawns_a_slime_or_the_worm() {
+        // `NPC.cs:4825-4877`: `underGround = spawnTileY <= rockLayer`
+        // (`:1144`) is a TERMINAL band — the worm roll, the hardmode 140/141
+        // arms and the snow arm, then `else GetBasicSlimeToSpawn`. The
+        // pre-fix port fell through into the deep-cavern ladder (miner/
+        // skeleton/bat) there and never spawned the terminal slime.
+        let mut w = ground_tall(); // world_surface 310, rock_layer 320
+        for x in 205..215 {
+            for y in 302..320 {
+                let i = w.index(x, y);
+                w.tiles[i].flags &= !tr_core::tile::FLAG_ACTIVE;
+            }
+        }
+        let c = ctx(&w, 315.0 * 16.0, true);
+        let mut slimes = 0usize;
+        let mut kinds: Vec<NpcKind> = Vec::new();
+        for seed in 1..2000u64 {
+            if let Some((kind, _)) = outcome_at(&c, seed, 315 * 16) {
+                kinds.push(kind);
+                if kind == NpcKind::Slime {
+                    slimes += 1;
+                }
+            }
+        }
+        assert!(slimes > 0, "the band's terminal slime never spawned");
+        assert!(
+            kinds
+                .iter()
+                .all(|k| matches!(k, NpcKind::Slime | NpcKind::GiantWormHead)),
+            "the shallow band reached a cavern kind: {kinds:?}"
+        );
     }
 
     #[test]
@@ -6110,6 +6556,7 @@ mod tests {
             player_pos: (200.0 * TILE_PX, 295.0 * TILE_PX),
             nearby_active_npcs: 0.0,
             town_npcs: 0,
+            active_players: 1,
             day_time: day,
             player_life_max: 100,
             luck: 0.0,
@@ -6128,7 +6575,7 @@ mod tests {
             invasion_walker_alive: false,
             invasion_saucer_alive: false,
             invasion_progress_30: false,
-            invasion_progress_frac: 0.0,
+            invasion_size: 0, invasion_size_start: 0,
             any_danger: false,
             probe_exists: false,
             wyvern_exists: false,
@@ -6228,10 +6675,17 @@ mod tests {
         let r = get_spawn_rate(&c, &mut UnifiedRandom::new(1));
         assert_eq!(r.spawn_rate, (432.0 * 1.2) as i32);
         assert_eq!(r.max_spawns, (4.0 * 0.8) as i32);
-        // `anglerSetSpawnReduction` (`NPC.cs:717-721`) is dead code in the
-        // C# — `Player.cs:2808` declares it, `:18729` clears it, no site
-        // sets it true — so the port's `angler_set` arm stays constants-off
-        // (the flag exists for the C# shape only).
+        // `anglerSetSpawnReduction` (`NPC.cs:717-721`) is a real flag:
+        // `ArmorSetBonuses.Angler` sets it (`ArmorSetBonuses.cs:151`) and
+        // `ResetEffects` clears it (`Player.cs:18830`). The arm is live:
+        // rate ×1.3, cap ×0.7.
+        let mut c = ctx_at(&w, true);
+        c.flags.angler_set = true;
+        let r = get_spawn_rate(&c, &mut UnifiedRandom::new(1));
+        // `NPC.cs:717-721` casts the FLOAT: `(int)((float)spawnRate * 1.3f)`,
+        // i.e. `f32` 360 * 1.3f = 467.99997 → 467 (a `f64` 1.3 would give 468).
+        assert_eq!(r.spawn_rate, (360.0f32 * 1.3f32) as i32);
+        assert_eq!(r.max_spawns, (5.0f32 * 0.7f32) as i32);
     }
 
     #[test]
@@ -6554,6 +7008,7 @@ mod tests {
                     player_pos: (200.0 * TILE_PX, 295.0 * TILE_PX),
                     nearby_active_npcs: 0.0,
                     town_npcs: 0,
+                    active_players: 1,
                     day_time: false,
                     player_life_max: 100,
                     luck: 0.0,
@@ -6575,7 +7030,7 @@ mod tests {
                     invasion_walker_alive: false,
                     invasion_saucer_alive: false,
                     invasion_progress_30: false,
-                    invasion_progress_frac: 0.0,
+                    invasion_size: 0, invasion_size_start: 0,
                     any_danger: false,
                     probe_exists: false,
             wyvern_exists: false,
@@ -6747,7 +7202,13 @@ mod tests {
             let i = w3.index(cx, 300);
             w3.tiles[i].kind = 53;
         }
-        let c3 = ctx(&w3, 297.0 * 16.0, false);
+        let mut c3 = ctx(&w3, 297.0 * 16.0, false);
+        // The ocean arm's `xRange` gate (`NPC.cs:1829`) needs the spawn
+        // column OUTSIDE the player's safe X band: the live scan never picks
+        // an in-band tile (`safeArea.Contains` refuses it), so put the player
+        // on the far side to keep the fixture an admissible ocean column.
+        c3.player_center = (300.0 * 16.0, 297.0 * 16.0);
+        c3.player_pos = (300.0 * 16.0, 297.0 * 16.0);
         let mut sharks = 0;
         let mut others = 0;
         for seed in 1..3000u64 {
@@ -6824,6 +7285,7 @@ mod tests {
             player_pos: (world.width as f32 * TILE_PX / 2.0, 120.0 * TILE_PX),
             nearby_active_npcs: 100.0,
             town_npcs: 0,
+            active_players: 1,
             day_time: true,
             player_life_max: 100,
             luck: 0.0,
@@ -6845,7 +7307,7 @@ mod tests {
             invasion_walker_alive: false,
             invasion_saucer_alive: false,
             invasion_progress_30: false,
-            invasion_progress_frac: 0.0,
+            invasion_size: 0, invasion_size_start: 0,
             any_danger: false,
             probe_exists: false,
             wyvern_exists: false,
@@ -7333,7 +7795,8 @@ mod tests {
         // runs and the ship never comes.
         let w = ground();
         let mut c = inv_pick_ctx(&w, 3, false);
-        c.invasion_progress_frac = 0.75;
+        c.invasion_size_start = 100;
+        c.invasion_size = 49;
         let mut rng = UnifiedRandom::new(21);
         let mut saw_dutchman = false;
         for _ in 0..600 {
@@ -7357,7 +7820,7 @@ mod tests {
             saw_dutchman,
             "the 1/20 Dutchman roll fires inside the window"
         );
-        c.invasion_progress_frac = 0.25;
+        c.invasion_size = 60;
         let mut rng = UnifiedRandom::new(21);
         for _ in 0..600 {
             assert_ne!(
@@ -8365,6 +8828,31 @@ mod tests {
         assert!(rb.spawn_friendly);
         assert_eq!((ra.spawn_rate, ra.max_spawns), (rb.spawn_rate, rb.max_spawns));
         assert_eq!(a, b, "the friendly latch short-circuits the luck tail");
+    }
+
+    #[test]
+    fn the_bad_luck_tail_runs_outside_the_town_gate() {
+        // `NPC.cs:925` sits AFTER the town-NPC gate closes (`:924`), so an
+        // invasion tick rolls it too. The pre-fix port nested the tail
+        // inside the gate: no RollOnlyBadLuckExtreme, no ×0.85/×1.15.
+        let w = ground();
+        let mut plain = ctx(&w, 25.0 * 16.0, true);
+        plain.invaders = true;
+        let base = get_spawn_rate(&plain, &mut UnifiedRandom::new(1));
+        assert_eq!((base.spawn_rate, base.max_spawns), (20, 11));
+        let mut unlucky = plain;
+        unlucky.luck = -1.0;
+        // Luck -1.0: the gate NextFloat < 1.0 always hits, then Next(5).
+        let seed = (0..500i32)
+            .find(|&s| {
+                let mut probe = UnifiedRandom::new(s);
+                let _ = probe.next_float();
+                probe.next_max(5) == 0
+            })
+            .expect("a seed whose Next(5) is 0");
+        let r = get_spawn_rate(&unlucky, &mut UnifiedRandom::new(seed));
+        assert_eq!(r.spawn_rate, (20.0f32 * 0.85) as i32);
+        assert_eq!(r.max_spawns, (11.0f32 * 1.15) as i32);
     }
 
     #[test]

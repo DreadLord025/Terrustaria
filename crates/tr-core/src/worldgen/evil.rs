@@ -1,4 +1,4 @@
-//! The evil pass — `WorldGen.CorruptionAndCrimson` (`WorldGen.cs:13866-14554`)
+//! The evil pass — `WorldGen.CorruptionAndCrimson` (`WorldGen.cs:13930-14623`)
 //! and its walker family, ported verbatim under the golden rule (structure,
 //! maths, RNG draw order frozen; every block carries its citation).
 //!
@@ -9,8 +9,8 @@
 //! caverns, orbs and the never-re-armed altar search, then wraps every orb in
 //! an ebonstone blob.
 //!
-//! M5-SEED-1 ports the drunk half of the pass (`WorldGen.cs:13938`, `:13962`,
-//! `:14279`, `:14302`) and the `GenVars.flipInfections` arms (`:11298-11304`):
+//! M5-SEED-1 ports the drunk half of the pass (`WorldGen.cs:14002`, `:14029-14030`,
+//! `:14345-14347`, `:14369`) and the `GenVars.flipInfections` arms (`:11325-11331`):
 //! a drunk world halves the biome count, runs both flavours, and draws each
 //! band's centre from its own world half; drunk + for-the-worthy + !remix
 //! swaps the ebonstone/crimstone tile and wall pairs so the two branches
@@ -19,7 +19,7 @@
 //! world's own identity and a classic world is byte-identical. Still out of
 //! scope (documented deviations): noSurface, surfaceIsInSpace and skyblock.
 //! `remix`/`tenthAnniversary`/`dontStarve`/`notTheBees` ARE read where the
-//! band retry gates on them (`:14001-14003`, `:14035`, A3-8).
+//! band retry gates on them (`:14066-14068`, `:14101`, A3-8).
 //!
 //! The pass draws exclusively from its per-pass stream (the caller passes
 //! `Streams::pass_rng("Corruption")`); the three contract streams are
@@ -34,7 +34,8 @@ use super::{
 };
 use crate::tile::{FLAG_ACTIVE, FLAG_INACTIVE, LiquidKind, Tile};
 use crate::tiledata::{
-    SET_CAN_BE_CLEARED_DURING_GENERATION, SET_CRACKED_BRICKS, SET_GRASS, TILE_SOLID, TILE_SOLID_TOP,
+    SET_CAN_BE_CLEARED_DURING_GENERATION, SET_CRACKED_BRICKS, SET_GRASS, SET_PLATFORMS, TILE_SOLID,
+    TILE_SOLID_TOP,
 };
 use crate::seeds::SeedFlags;
 use crate::world::World;
@@ -94,12 +95,12 @@ const WALL_CRIMSON_SANDSTONE: u16 = 221;
 // --- the Reset constants -----------------------------------------------------
 
 /// `GenVars.evilBiomeBeachAvoidance` = `beachSandRandomCenter + 60` = 380
-/// (`WorldGen.cs:11191-11201`, `beachSandRandomCenter` = 275 + 5 + 40 = 320 at
-/// `:11187`).
+/// (`WorldGen.cs:11217-11227`, `beachSandRandomCenter` = 275 + 5 + 40 = 320 at
+/// `:11218`).
 const EVIL_BEACH_AVOIDANCE: i32 = 380;
-/// `GenVars.evilBiomeAvoidanceMidFixer` = 50 (`WorldGen.cs:11202`).
+/// `GenVars.evilBiomeAvoidanceMidFixer` = 50 (`WorldGen.cs:11228`).
 const EVIL_MID_FIXER: i32 = 50;
-/// `WorldGen.beachDistance` = 380 (`WorldGen.cs:86914`) — the `oceanDepths`
+/// `WorldGen.beachDistance` = 380 (`WorldGen.cs:4058`) — the `oceanDepths`
 /// ocean margins and the `SpreadGrass` generation-time beach exclusion.
 const BEACH_DISTANCE: i32 = 380;
 
@@ -111,7 +112,7 @@ const TILE_DUNGEON: [u16; 6] = [41, 43, 44, 677, 678, 679];
 /// `CanEvilReplace` protects.
 const WALL_DUNGEON: [u16; 9] = [7, 8, 9, 94, 95, 96, 97, 98, 99];
 
-/// The chasm fill-phase threshold — ChasmRunner's `num3` (`WorldGen.cs:75906`).
+/// The chasm fill-phase threshold — ChasmRunner's `num3` (`WorldGen.cs:76891`).
 const CHASM_FILL_STEPS: i32 = 5;
 
 /// The band-retry valve (the port's D15 deviation — the C# retry is
@@ -191,7 +192,7 @@ fn crimson_left(rng: &Rng) -> bool {
 
 /// `GenVars.ebonStone` / `GenVars.ebonStoneWall` (`GenVars.cs`; `Reset` seeds
 /// them at `WorldGen.cs:8345-8346`) — the corruption pair, 25/3 classic and
-/// 203/83 under the `flipInfections` swap (`:11298-11304`).
+/// 203/83 under the `flipInfections` swap (`:11325-11331`).
 fn ebon_ids(world: &World) -> (u16, u16) {
     if world.seeds.flip_infections() {
         (TILE_CRIMSTONE, WALL_CRIMSTONE)
@@ -214,14 +215,14 @@ fn crim_ids(world: &World) -> (u16, u16) {
 
 // --- the pass ----------------------------------------------------------------
 
-/// `CorruptionAndCrimson` (`WorldGen.cs:13868-14554`). The prologue scans the
+/// `CorruptionAndCrimson` (`WorldGen.cs:13930-14623`). The prologue scans the
 /// jungle/snow extents, then `num10 = maxTilesX * 0.00045` biomes are placed
 /// by the shared centre/band retry; the crimson branch walks `CrimStart` and
 /// scatters style-1 altars, the corruption branch cuts the chasms and wraps
 /// the orbs in ebonstone. The drunk world halves the count and runs both
-/// flavours (`:13938`, `:14279`) with each band's centre drawn from its own
-/// world half (`:13962`, `:14302`); `GenVars.flipInfections`
-/// (`:11298-11304`) swaps the ebonstone/crimstone pairs so the branches trade
+/// flavours (`:14002-14006`, `:14345-14347`) with each band's centre drawn from its own
+/// world half (`:14029-14030`, `:14369`); `GenVars.flipInfections`
+/// (`:11325-11331`) swaps the ebonstone/crimstone pairs so the branches trade
 /// their walkers.
 #[allow(dead_code)] // the pass tests call the empty-rect arm; production uses the twin
 pub(crate) fn corruption_and_crimson(
@@ -240,14 +241,15 @@ pub(crate) fn corruption_and_crimson(
         world_surface,
         rock_layer,
         dungeon_location,
+        false,
         crimson,
         None,
     );
 }
 
 /// The [`corruption_and_crimson`] body with `GenVars.UndergroundDesertLocation`
-/// threaded in for the band-retry overlap checks (`WorldGen.cs:14018-14029`
-/// crimson / `:14342-14353` corruption). `None` is the C#
+/// threaded in for the band-retry overlap checks (`WorldGen.cs:14083-14094`
+/// crimson / `:14409-14420` corruption). `None` is the C#
 /// `Rectangle.Empty` the location starts at (`GenVars.cs`), which the checks
 /// never match; production passes the rect `Full Desert` published
 /// (`desert.rs`, `GenVars.underground_desert`). The wrapper keeps the direct
@@ -259,6 +261,10 @@ pub(crate) fn corruption_and_crimson_with_desert(
     world_surface: f64,
     rock_layer: f64,
     dungeon_location: i32,
+    // `GenVars.CurrentDungeonGenVars.dungeonSide` as a side flag
+    // (`gv.dungeon_side_left`, `pipeline.rs`) — the crimson band's
+    // `:14054-14061` 400-clamp picks its arm on it.
+    dungeon_side_left: bool,
     crimson: bool,
     underground_desert: Option<super::desert::Rect>,
 ) {
@@ -271,13 +277,13 @@ pub(crate) fn corruption_and_crimson_with_desert(
     let drunk = drunk(world);
     let crimson_left = crimson_left(rng);
     // `double num = GenVars.worldSurfaceLow; double num2 = Main.worldSurface`
-    // (`:13870-13871`; the surfaceIsInSpace/noSurface overrides are secret
+    // (`:13934-13935`; the surfaceIsInSpace/noSurface overrides are secret
     // seeds).
     let num = world_surface_low;
     let num2 = world_surface;
-    // The jungle/snow extent scan, no RNG (`:13878-13913`): min/max X of
+    // The jungle/snow extent scan, no RNG (`:13949-13983`): min/max X of
     // active tile 60 → num3/num4; of 147/161 → num5/num6; then ±10 padding
-    // (`num7 = 10`, `:13918-13924`).
+    // (`num7 = 10`, `:13984-13988`).
     let (mut num3, mut num4, mut num5, mut num6) = (world.width, 0, world.width, 0);
     for i in 0..world.width {
         let mut j = 0;
@@ -300,8 +306,8 @@ pub(crate) fn corruption_and_crimson_with_desert(
     num4 += 10;
     num5 -= 10;
     num6 += 10;
-    // `num8 = 500` (`:13925`), `num10 = maxTilesX * 0.00045` (`:13927`), then
-    // `:13928-13936`: remix doubles the biome count, while anniversary
+    // `num8 = 500` (`:13989-13990`), `num10 = maxTilesX * 0.00045` (`:13991`), then
+    // `:13992-14000`: remix doubles the biome count, while anniversary
     // (non-DST) doubles the centre/dungeon margins (the retry derives those
     // from the same flags). `num8` here feeds only the D14 width guard.
     let mut num8 = 500i32;
@@ -314,8 +320,8 @@ pub(crate) fn corruption_and_crimson_with_desert(
         num8 *= 2;
     }
     // `bool flag = WorldGen.crimson; if (WorldGen.drunkWorldGen) { flag = true;
-    // num10 /= 2.0; }` (`:13936-13941`) — the drunk world halves the biome
-    // count and forces the crimson pass on. `:14279`'s `flag = false` re-arms
+    // num10 /= 2.0; }` (`:14001-14006`) — the drunk world halves the biome
+    // count and forces the crimson pass on. `:14345-14347`'s `flag = false` re-arms
     // the corruption pass afterwards, so both flavours run.
     let mut flag = crimson;
     if drunk {
@@ -336,18 +342,23 @@ pub(crate) fn corruption_and_crimson_with_desert(
     // vector is behaviour-equal (D21): the pass is the only producer
     // (`CrimVein`) and consumer (`CrimPlaceHearts`).
     let mut hearts: Vec<(i32, i32)> = Vec::new();
-    // `WorldGen.oceanLevel` (`:4447`): `(worldSurface + rockLayer) / 2 + 40`.
+    // `WorldGen.oceanLevel` (`:4351`): `(worldSurface + rockLayer) / 2 + 40`.
     let ocean_level = (world_surface + rock_layer) / 2.0 + 40.0;
     if flag {
-        // --- the crimson branch (`:13946-14277`); the drunk `flag = true`
-        // (`:13938`) runs it even on a corruption-flavoured world ---
+        // --- the crimson branch (`:14007-14344`); the drunk `flag = true`
+        // (`:14002-14006`) runs it even on a corruption-flavoured world ---
         for _k in 0..count {
+            // a01-s33-3: the C# reads `GenVars.CurrentDungeonGenVars.dungeonSide`
+            // (`:14054`), so the caller's `gv.dungeon_side_left` is threaded in;
+            // a Left-side dungeon clamps the band start at 400, a Right-side one
+            // at `maxTilesX - 400` (an if/else chain — exactly one arm).
             let Some((num15, num16, num17)) = evil_band_retry_with_desert(
                 world,
                 rng,
                 (num5, num6),
                 (num3, num4),
                 dungeon_location,
+                dungeon_side_left,
                 true,
                 drunk,
                 crimson_left,
@@ -357,12 +368,12 @@ pub(crate) fn corruption_and_crimson_with_desert(
             };
             // A degenerate band does NOT skip the tail (A3-7): the C# runs
             // `CrimStart` / the shell / the altars and only the column loops
-            // are empty (`WorldGen.cs:14044-14052`). Clamp the loop bounds so a
+            // are empty (`WorldGen.cs:14109-14159`). Clamp the loop bounds so a
             // synthetic `end <= start` cannot invert a `Next(min, max)` while
             // the draw-free tail still runs (`band.0..band.0`).
             let band = (num16, num17.max(num16));
             if flip_infections {
-                // The flipInfections chasm block (`:14048-14077`): the
+                // The flipInfections chasm block (`:14116-14159`): the
                 // corruption walker (`ChasmRunner` reads `GenVars.ebonStone` /
                 // `ebonStoneWall`, i.e. crimstone 203 / wall 83 under the
                 // swap), interleaved with the per-column jungle conversion.
@@ -423,7 +434,7 @@ pub(crate) fn corruption_and_crimson_with_desert(
                 }
             } else {
                 // `if (!GenVars.flipInfections) WorldGen.CrimStart(num15,
-                // (int)num - 10);` (`:14044-14047`).
+                // (int)num - 10);` (`:14109-14112`).
                 crim_start(world, rng, num15, num as i32 - 10, num2, &mut hearts);
                 for l in band.0..band.1 {
                     convert_surface_jungle_grass(
@@ -439,26 +450,26 @@ pub(crate) fn corruption_and_crimson_with_desert(
             }
             evil_shell(world, rng, band, num, num2, true);
             altar_scatter(world, rng, band, num2, ocean_level);
-            // The flipInfections orb-surround (`:14236-14267`): the C# writes
+            // The flipInfections orb-surround (`:14301-14338`): the C# writes
             // the literal crimstone 203, `GenVars.ebonStone`'s swapped id.
             if flip_infections {
                 orb_surround_blob(world, rng, band, ebon_stone);
             }
         }
         // `if (!GenVars.flipInfections) WorldGen.CrimPlaceHearts();`
-        // (`:14273-14277`) — after the whole biome loop.
+        // (`:14340-14343`) — after the whole biome loop.
         if !flip_infections {
             crim_place_hearts(world, rng, &hearts);
         }
     }
-    // `if (WorldGen.drunkWorldGen) flag = false;` (`:14279-14281`) — the
+    // `if (WorldGen.drunkWorldGen) flag = false;` (`:14345-14347`) — the
     // corruption pass is re-armed, so a drunk world runs BOTH flavours from
     // the halved count (the two arms draw opposite world halves).
     if drunk {
         flag = false;
     }
     if !flag {
-        // --- the corruption branch (`:14280-14554`) ---
+        // --- the corruption branch (`:14349-14622`) ---
         for _k in 0..count {
             let Some((num46, num47, num48)) = evil_band_retry_with_desert(
                 world,
@@ -466,6 +477,7 @@ pub(crate) fn corruption_and_crimson_with_desert(
                 (num5, num6),
                 (num3, num4),
                 dungeon_location,
+                false, // the corruption branch has no dungeon-side 400-clamp
                 false,
                 drunk,
                 crimson_left,
@@ -475,18 +487,18 @@ pub(crate) fn corruption_and_crimson_with_desert(
             };
             // A degenerate band does NOT skip the tail (A3-7): under the
             // `flipInfections` swap the C# still calls `CrimStart`
-            // (`WorldGen.cs:14369-14373`) and the shell/heart tail, with only
+            // (`WorldGen.cs:14436-14439`) and the shell/heart tail, with only
             // the column loop empty. Clamp the loop bounds (no inverted range).
             let band = (num47, num48.max(num47));
             // `if (GenVars.flipInfections) WorldGen.CrimStart(num46, (int)num
-            // - 10);` (`:14381-14384`) — the flipped corruption biome grows
+            // - 10);` (`:14436-14439`) — the flipped corruption biome grows
             // the crimson walker instead of the chasms.
             if flip_infections {
                 crim_start(world, rng, num46, num as i32 - 10, num2, &mut hearts);
             }
             let mut num51 = 0i32;
             for num52 in band.0..band.1 {
-                // The chasm attempts (`:14384-14401`, the `!flipInfections`
+                // The chasm attempts (`:14440-14469`, the `!flipInfections`
                 // arm): cooldown first, then the centre column or a cooled-down
                 // column scans for its surface hit. The whole block — the
                 // `num51` cooldown included — is skipped under the swap.
@@ -545,7 +557,7 @@ pub(crate) fn corruption_and_crimson_with_desert(
             }
             evil_shell(world, rng, band, num, num2, false);
             // `if (GenVars.flipInfections) WorldGen.CrimPlaceHearts(); else
-            // { ...orb-surround blob... }` (`:14509-14545`) — the swapped
+            // { ...orb-surround blob... }` (`:14578-14619`) — the swapped
             // corruption biome ends with the crimson hearts, not the
             // ebonstone orb surround.
             if flip_infections {
@@ -557,12 +569,14 @@ pub(crate) fn corruption_and_crimson_with_desert(
     }
 }
 
-/// The per-biome centre/band retry loop (`WorldGen.cs:13957-14043` — the
-/// crimson branch; the corruption twin `:14291-14367` differs only in the
+/// The per-biome centre/band retry loop (`WorldGen.cs:14010-14108` — the
+/// crimson branch; the corruption twin `:14352-14434` differs only in the
 /// dungeon-side 400-clamps). Returns `(centre, start, end)` or `None` when
 /// the D15 valve fired.
-/// The drunk arms (`:13961-13964` crimson, `:14302-14304` corruption) pass
-/// `drunk`/`crimson_left` when the world carries the flag.
+/// The drunk arms (`:14029-14030` crimson, `:14369` corruption) pass
+/// `drunk`/`crimson_left` when the world carries the flag; `dungeon_side_left`
+/// is the drawn `GenVars.CurrentDungeonGenVars.dungeonSide` the crimson
+/// 400-clamp reads (`:14054-14061`).
 #[allow(dead_code)] // the band tests call the empty-rect arm; production uses the twin
 fn evil_band_retry(
     world: &World,
@@ -570,6 +584,7 @@ fn evil_band_retry(
     snow_band: (i32, i32),
     jungle_band: (i32, i32),
     dungeon_location: i32,
+    dungeon_side_left: bool,
     crimson: bool,
     drunk: bool,
     crimson_left: bool,
@@ -580,6 +595,7 @@ fn evil_band_retry(
         snow_band,
         jungle_band,
         dungeon_location,
+        dungeon_side_left,
         crimson,
         drunk,
         crimson_left,
@@ -588,8 +604,8 @@ fn evil_band_retry(
 }
 
 /// The [`evil_band_retry`] body with `GenVars.UndergroundDesertLocation`
-/// threaded in (the overlap checks at `WorldGen.cs:14018-14029` crimson /
-/// `:14342-14353` corruption). `None` is the C# `Rectangle.Empty` the location
+/// threaded in (the overlap checks at `WorldGen.cs:14083-14094` crimson /
+/// `:14409-14420` corruption). `None` is the C# `Rectangle.Empty` the location
 /// starts at (`GenVars.cs`); the checks never match it, which is the direct
 /// band-retry tests' flat world.
 fn evil_band_retry_with_desert(
@@ -598,18 +614,22 @@ fn evil_band_retry_with_desert(
     snow_band: (i32, i32),
     jungle_band: (i32, i32),
     dungeon_location: i32,
+    dungeon_side_left: bool,
     crimson: bool,
     drunk: bool,
     crimson_left: bool,
     underground_desert: Option<super::desert::Rect>,
 ) -> Option<(i32, i32, i32)> {
     let max_x = world.width;
-    // `num8`/`num9` (`:13925-13936`): the centre draw margin and the
-    // dungeon-overlap margin are doubled on anniversary (non-DST) worlds;
-    // remix doubles the biome count instead (handled by the caller).
+    // `num8`/`num9` (`:13988-14000`): the C# is an else-if chain — remix only
+    // doubles the biome count, and only the anniversary (non-DST) arm doubles
+    // the centre/dungeon margins, so a remix+anniversary world keeps 500/100.
+    let remix = world.seeds.contains(SeedFlags::REMIX);
     let tenth_anniversary = world.seeds.contains(SeedFlags::TENTH_ANNIVERSARY);
     let dont_starve = world.seeds.contains(SeedFlags::DONT_STARVE);
-    let (num8, num9) = if tenth_anniversary && !dont_starve {
+    let (num8, num9) = if remix {
+        (500i32, 100i32)
+    } else if tenth_anniversary && !dont_starve {
         (1000i32, 200i32)
     } else {
         (500i32, 100i32)
@@ -623,10 +643,10 @@ fn evil_band_retry_with_desert(
         if tries > BAND_RETRY_VALVE {
             return None;
         }
-        // `int num18 = maxTilesX / 2; int num19 = 200;` (`:13966-13967`).
+        // `int num18 = maxTilesX / 2; int num19 = 200;` (`:14025-14026`).
         let num18 = max_x / 2;
         let mut num19 = 200i32;
-        // `num46 = Next(num8, maxTilesX - num8)` (`:13969`) — the classic
+        // `num46 = Next(num8, maxTilesX - num8)` (`:14034`) — the classic
         // whole-world draw.
         if !drunk {
             centre = rng.range(num8, max_x - num8);
@@ -635,11 +655,11 @@ fn evil_band_retry_with_desert(
             // flavour owns, `num8` = 500 marking the far margin. The two arms
             // read `GenVars.crimsonLeft` with OPPOSITE polarity — the crimson
             // branch takes the right half when the corruption owns the left
-            // (`:13962`) and the corruption branch the same way (`:14302`),
+            // (`:14030`) and the corruption branch the same way (`:14369`),
             // which is what keeps the two flavours apart on a drunk world.
             let half = max_x / 2;
             if crimson {
-                // `:13961-13964` — `num19 = 100` on the crimson arm.
+                // `:14027-14031` — `num19 = 100` on the crimson arm.
                 num19 = 100;
                 centre = if crimson_left {
                     rng.range(num8, half)
@@ -655,17 +675,17 @@ fn evil_band_retry_with_desert(
             }
         }
         // `num47 = num46 - Next(200) - 100; num48 = num46 + Next(200) + 100;`
-        // (`:13971-13972`).
+        // (`:14036-14037`).
         start = centre - rng.range(0, 200) - 100;
         end = centre + rng.range(0, 200) + 100;
-        // The beach clamp (`:13973-13980`).
+        // The beach clamp (`:14038-14045`).
         if start < EVIL_BEACH_AVOIDANCE {
             start = EVIL_BEACH_AVOIDANCE;
         }
         if end > max_x - EVIL_BEACH_AVOIDANCE {
             end = max_x - EVIL_BEACH_AVOIDANCE;
         }
-        // The centre pull (`:13981-13988`).
+        // The centre pull (`:14046-14053`).
         if centre < start + EVIL_MID_FIXER {
             centre = start + EVIL_MID_FIXER;
         }
@@ -673,24 +693,28 @@ fn evil_band_retry_with_desert(
             centre = end - EVIL_MID_FIXER;
         }
         if crimson {
-            // The dungeon-side 400-clamps (`:13989-13996`) — crimson only.
-            // `dungeonSide` is fixed Right in the port (Decision #10), so the
-            // `dungeonSide >= DungeonSide.Right` arm is the live one.
-            if start > max_x - 400 {
+            // The dungeon-side 400-clamps (`:14054-14061`) — crimson only:
+            // `if (dungeonSide <= Left && num16 < 400) num16 = 400; else if
+            // (dungeonSide >= Right && num16 > maxTilesX - 400) num16 =
+            // maxTilesX - 400;` — an if/else chain, so exactly one arm runs.
+            if dungeon_side_left {
+                if start < 400 {
+                    start = 400;
+                }
+            } else if start > max_x - 400 {
                 start = max_x - 400;
             }
         }
-        // The dungeon-overlap retry (`:13997-14000` / `:14444-14447`).
+        // The dungeon-overlap retry (`:14062-14065` / `:14388-14391`).
         if start < dungeon_location + num9 && end > dungeon_location - num9 {
             continue;
         }
-        // The centre/desert/snow/jungle block (`:14001-14041`, A3-8): the whole
+        // The centre/desert/snow/jungle block (`:14066-14106`, A3-8): the whole
         // block is gated on `!remixWorldGen`, and the centre trio additionally
-        // on `!tenthAnniversaryWorldGen || dontStarveWorldGen` (`:14003`).
+        // on `!tenthAnniversaryWorldGen || dontStarveWorldGen` (`:14068`).
         // Snow and jungle are evaluated SEQUENTIALLY under one `retry` flag, so
         // an overlap with both shrinks both in a single iteration and costs one
-        // redraw — exactly the C# `flag2` (`:14030-14041`), not two iterations.
-        let remix = world.seeds.contains(SeedFlags::REMIX);
+        // redraw — exactly the C# `flag2` (`:14101-14106`), not two iterations.
         let tenth_anniversary = world.seeds.contains(SeedFlags::TENTH_ANNIVERSARY);
         let dont_starve = world.seeds.contains(SeedFlags::DONT_STARVE);
         let not_the_bees = world.seeds.contains(SeedFlags::NOT_THE_BEES);
@@ -708,8 +732,8 @@ fn evil_band_retry_with_desert(
                     retry = true;
                 }
             }
-            // The desert-overlap retries (`:14018-14029` crimson /
-            // `:14342-14353` corruption): any of the centre/start/end falling
+            // The desert-overlap retries (`:14083-14094` crimson /
+            // `:14409-14420` corruption): any of the centre/start/end falling
             // inside the underground desert's X-span re-runs the whole band
             // draw. `Rectangle.Empty` (the `None` arm) never matches.
             if let Some(desert) = underground_desert {
@@ -742,8 +766,8 @@ fn evil_band_retry_with_desert(
     }
 }
 
-/// The per-column jungle-grass conversion (`WorldGen.cs:14061-14077` crimson /
-/// `:14402-14416` corruption): from the first surface hit, the top 10-13
+/// The per-column jungle-grass conversion (`WorldGen.cs:14144-14158` crimson /
+/// `:14470-14484` corruption): from the first surface hit, the top 10-13
 /// jungle-grass tiles inside the band's jittered edges become the corrupt /
 /// crimson jungle grass. The `Next(5)` edge draws fire only for active
 /// jungle-grass tiles (the C# `&&` short-circuit).
@@ -775,8 +799,8 @@ fn convert_surface_jungle_grass(
     }
 }
 
-/// The evil surface shell (`WorldGen.cs:14094-14185` crimson /
-/// `:14418-14505` corruption): the jittered surface line, the per-tile
+/// The evil surface shell (`WorldGen.cs:14160-14251` crimson /
+/// `:14486-14577` corruption): the jittered surface line, the per-tile
 /// edge-jitter `Next(2)` draws, the conversion table and the first-surface
 /// `SpreadGrass` arms.
 fn evil_shell(
@@ -787,8 +811,8 @@ fn evil_shell(
     world_surface: f64,
     crimson: bool,
 ) {
-    // The flavour twins (the conversion table `:14127-14164` crimson /
-    // `:14451-14489` corruption): grass 2 → X, stone 1 → X, sand 53 → X,
+    // The flavour twins (the conversion table `:14221-14247` crimson /
+    // `:14547-14573` corruption): grass 2 → X, stone 1 → X, sand 53 → X,
     // ice 161 → X, sandstone 396 → X, hardened sand 397 → X, jungle grass
     // 60 → X, walls 216/187 → X/X.
     let (grass, stone, sand, ice, sandstone, hardened) = if crimson {
@@ -822,7 +846,7 @@ fn evil_shell(
     };
     let mut num23 = world_surface + 40.0;
     for num24 in band.0..band.1 {
-        // The per-column surface-line walk (`:14095-14105`).
+        // The per-column surface-line walk (`:14161-14177`).
         num23 += rng.range(-2, 3) as f64;
         if num23 < world_surface + 30.0 {
             num23 = world_surface + 30.0;
@@ -834,17 +858,17 @@ fn evil_shell(
         let num25 = world_surface_low;
         let mut num26 = num25 as i32;
         while (num26 as f64) < num23 {
-            // The edge-jitter gates (`:14112`): the column `Next(2)` draws
+            // The edge-jitter gates (`:14180`): the column `Next(2)` draws
             // only on the outer two columns, the row `Next(2)` only on the
             // outer two rows.
             let col_gate = num24 > band.0 + 1 && num24 < band.1 - 2;
             let row_gate = !((num26 as f64) <= num25 + 1.0) && !((num26 as f64) >= num23 - 2.0);
             if col_gate || rng.range(0, 2) != 0 {
                 if row_gate || rng.range(0, 2) != 0 {
-                    // The noSurface wall pre-conversion (`:14116-14124`) is a
+                    // The noSurface wall pre-conversion (`:14182-14191`) is a
                     // secret seed.
                     if active_at(world, num24, num26) {
-                        // The sand arm (`:14127-14129` / `:14451-14453`).
+                        // The sand arm (`:14195-14197` / `:14521-14523`).
                         if kind_at(world, num24, num26) == TILE_SAND
                             && num24 >= band.0 + rng.range(0, 5)
                             && num24 <= band.1 - rng.range(0, 5)
@@ -852,7 +876,7 @@ fn evil_shell(
                             set_kind(world, num24, num26, sand);
                         }
                         // The first-surface SpreadGrass arms
-                        // (`:14130-14140` / `:14455-14465`).
+                        // (`:14201-14210` / `:14527-14535`).
                         if (num26 as f64) < world_surface - 1.0 && !flag3 {
                             let kind = kind_at(world, num24, num26);
                             if kind == TILE_DIRT {
@@ -882,16 +906,16 @@ fn evil_shell(
                             }
                         }
                         flag3 = true;
-                        // The desert-wall conversions (`:14142-14147` /
-                        // `:14467-14472`).
+                        // The desert-wall conversions (`:14213-14219` /
+                        // `:14539-14545`).
                         let wall = wall_at(world, num24, num26);
                         if wall == WALL_HARDENED_SAND {
                             set_wall(world, num24, num26, wall_a);
                         } else if wall == WALL_SANDSTONE {
                             set_wall(world, num24, num26, wall_b);
                         }
-                        // The tile conversions (`:14148-14164` /
-                        // `:14473-14489`).
+                        // The tile conversions (`:14221-14247` /
+                        // `:14547-14573`).
                         let kind = kind_at(world, num24, num26);
                         if kind == TILE_STONE {
                             if num24 >= band.0 + rng.range(0, 5)
@@ -918,9 +942,9 @@ fn evil_shell(
     }
 }
 
-/// The crimson altar scatter (`WorldGen.cs:14186-14234`) — the crimson branch
+/// The crimson altar scatter (`WorldGen.cs:14252-14300`) — the crimson branch
 /// only (D16: the corruption branch has no scatter; its altars come from the
-/// `ChasmRunner` search). `num30` starts at 0 (`:14191`), the `oceanDepths`
+/// `ChasmRunner` search). `num30` starts at 0 (`:14257`), the `oceanDepths`
 /// redraw, the widen-after-100 and the style-1 `Place3x2`.
 fn altar_scatter(
     world: &mut World,
@@ -938,7 +962,7 @@ fn altar_scatter(
             num29 += 1;
             // `num31 = Next(num16 - num30, num17 + num30)` and
             // `num32 = Next((int)(num2 - num30 / 2), (int)(num2 + 100 + num30))`
-            // (`:14195-14197`) — `num30 / 2` is the C# integer division.
+            // (`:14261-14262`) — `num30 / 2` is the C# integer division.
             let draw_x = |rng: &mut Rng| rng.range(band.0 - num30, band.1 + num30);
             let draw_y = |rng: &mut Rng| {
                 rng.range(
@@ -956,9 +980,11 @@ fn altar_scatter(
                 num30 += 1;
                 num29 = 0;
             }
-            // The surface snap (`:14209-14219`).
+            // The surface snap (`:14273-14286`). The C# downward walk is
+            // unbounded (an OOB read throws in vanilla); like `ChasmRunner`'s
+            // Demonite tail the port clamps it at the world floor.
             if !active_at(world, num31, num32) {
-                while !active_at(world, num31, num32) {
+                while num32 < world.height - 1 && !active_at(world, num31, num32) {
                     num32 += 1;
                 }
                 num32 -= 1;
@@ -967,7 +993,7 @@ fn altar_scatter(
                     num32 -= 1;
                 }
             }
-            // The placement gate (`:14221-14228`): the widened fallback or a
+            // The placement gate (`:14287-14296`): the widened fallback or a
             // crimstone floor, never near another altar.
             let ground_ok = num30 > 10
                 || (active_at(world, num31, num32 + 1)
@@ -985,8 +1011,8 @@ fn altar_scatter(
     }
 }
 
-/// The orb-surround evil-stone blob (`WorldGen.cs:14526-14545` corruption /
-/// `:14247-14267` crimson-under-flip): every active tile 31 gets a +-13 box
+/// The orb-surround evil-stone blob (`WorldGen.cs:14582-14618` corruption /
+/// `:14301-14338` crimson-under-flip): every active tile 31 gets a +-13 box
 /// of evil stone with the RNG-wobbled Manhattan fill, the inner +-1 air
 /// pocket and the ±(2+Next(3)) hollow.
 fn orb_surround_blob(world: &mut World, rng: &mut Rng, band: (i32, i32), stone: u16) {
@@ -1002,7 +1028,7 @@ fn orb_surround_blob(world: &mut World, rng: &mut Rng, band: (i32, i32), stone: 
                         for num68 in num65..num66 {
                             let dx = (num67 - num61).abs() as i32;
                             let dy = (num68 - num62).abs() as i32;
-                            // The fill arm (`:14532-14543`): the Manhattan
+                            // The fill arm (`:14600-14608`): the Manhattan
                             // wobble and the `Next(3)` lottery draw before
                             // the type check (the C# `&&` order).
                             if dx + dy < 9 + rng.range(0, 11)
@@ -1015,7 +1041,7 @@ fn orb_surround_blob(world: &mut World, rng: &mut Rng, band: (i32, i32), stone: 
                                     set_active(world, num67, num68, false);
                                 }
                             }
-                            // The hollow arm (`:14543-14544`).
+                            // The hollow arm (`:14609-14612`).
                             if kind_at(world, num67, num68) != TILE_SHADOW_ORB
                                 && dx <= 2 + rng.range(0, 3)
                                 && dy <= 2 + rng.range(0, 3)
@@ -1030,10 +1056,10 @@ fn orb_surround_blob(world: &mut World, rng: &mut Rng, band: (i32, i32), stone: 
     }
 }
 
-/// `WorldGen.ChasmRunner` (`WorldGen.cs:75885-76111`): the descending chasm
+/// `WorldGen.ChasmRunner` (`WorldGen.cs:76836-77097`): the descending chasm
 /// walker — radius wobble, the one-time side caverns at `worldSurface + 20`,
 /// the RNG-first air carve, the orb placement + the never-re-armed `flag3`
-/// altar search (the decompile quirk `:75991` — `flag3` is never set true, so
+/// altar search (the decompile quirk `:76977` — `flag3` is never set true, so
 /// every later `steps <= 0` iteration re-runs the search and chasms
 /// accumulate nearby altars), then the ebonstone fill and wall passes with
 /// their per-tile `Next(3, 20)` activation gates.
@@ -1053,22 +1079,22 @@ fn chasm_runner(
     let num = world_surface; // the noSurface override is a secret seed
     let mut flag = false; // the side caverns
     let mut flag2 = false; // the orb
-    let mut flag3 = false; // the never-re-armed altar-search arm (`:75991`)
+    let mut flag3 = false; // the never-re-armed altar-search arm (`:76977`)
     if !make_orb {
         flag2 = true;
     }
     let mut num2 = steps as f64;
     let (mut px, mut py) = (i as f64, j as f64);
     // `vector2D2.X = Next(-10, 11) * 0.1; vector2D2.Y = Next(11) * 0.2 + 0.5;`
-    // (`:75914-75915`).
+    // (`:76889-76890`).
     let mut vel_x = rng.range(-10, 11) as f64 * 0.1;
     let mut vel_y = rng.range(0, 11) as f64 * 0.2 + 0.5;
     let num3 = CHASM_FILL_STEPS;
-    // `num4 = Next(5) + 7` (`:75917-75918`).
+    // `num4 = Next(5) + 7` (`:76892`).
     let mut num4 = rng.range(0, 5) as f64 + 7.0;
     while num4 > 0.0 {
         if num2 > 0.0 {
-            // The radius wobble (`:75921-75932`).
+            // The radius wobble (`:76897-76910`).
             num4 += rng.range(0, 3) as f64 - rng.range(0, 3) as f64;
             if num4 < 7.0 {
                 num4 = 7.0;
@@ -1080,15 +1106,15 @@ fn chasm_runner(
                 num4 = 10.0;
             }
         } else if py > num + 45.0 {
-            // The fill-phase decay (`:75933-75936`).
+            // The fill-phase decay (`:76912-76915`).
             num4 -= rng.range(0, 4) as f64;
         }
-        // The rock-layer cut-off (`:75937-75940`).
+        // The rock-layer cut-off (`:76916-76919`).
         if py > rock_layer && num2 > 0.0 {
             num2 = 0.0;
         }
         num2 -= 1.0;
-        // The one-time side caverns (`:75943-75950`).
+        // The one-time side caverns (`:76921-76926`).
         if !flag && py > num + 20.0 {
             flag = true;
             let left_steps = rng.range(20, 40);
@@ -1118,7 +1144,7 @@ fn chasm_runner(
                 wall,
             );
         }
-        // The air carve while the walk phase runs (`:75957-75980`): the
+        // The air carve while the walk phase runs (`:76931-76963`): the
         // Manhattan wobble draw comes FIRST (the C# `&&` order), then the
         // protections.
         if num2 > num3 as f64 {
@@ -1152,11 +1178,11 @@ fn chasm_runner(
                 }
             }
         }
-        // The fill-phase depth hold (`:75982-75985`).
+        // The fill-phase depth hold (`:76964-76967`).
         if num2 <= 2.0 && py < num + 45.0 {
             num2 = 2.0;
         }
-        // The orb + altar-search tail (`:75986-76027`).
+        // The orb + altar-search tail (`:76968-77023`).
         if num2 <= 0.0 {
             if !flag2 {
                 flag2 = true;
@@ -1164,7 +1190,7 @@ fn chasm_runner(
             } else if !flag3 {
                 // The decompile quirk: `flag3 = false` never re-arms the
                 // guard, so every later iteration re-runs the search
-                // (`:75990-76026`).
+                // (`:76975-77022`).
                 flag3 = false;
                 let mut flag4 = false;
                 let mut num9 = 0;
@@ -1201,7 +1227,7 @@ fn chasm_runner(
                 }
             }
         }
-        // The move + velocity wobble (`:76029-76037`).
+        // The move + velocity wobble (`:77024-77033`).
         px += vel_x;
         py += vel_y;
         vel_x += rng.range(-10, 11) as f64 * 0.01;
@@ -1211,7 +1237,7 @@ fn chasm_runner(
         if vel_x < -0.3 {
             vel_x = -0.3;
         }
-        // The ebonstone fill ellipse (`:76048-76073`): the protections come
+        // The ebonstone fill ellipse (`:77034-77074`): the protections come
         // before the wobble draw here (the C# `&&` order).
         let mut num5 = (px - num4 * 1.1) as i32;
         let mut num6 = (px + num4 * 1.1) as i32;
@@ -1235,7 +1261,7 @@ fn chasm_runner(
                     && (m as f64 - px).abs() + (n as f64 - py).abs()
                         < num4 * 1.1 * (1.0 + rng.range(-10, 11) as f64 * 0.015)
                 {
-                    // The depth-gated activation (`:76074-76077`): the
+                    // The depth-gated activation (`:77060-77067`): the
                     // `Next(3, 20)` draws only when the tile is not yet evil
                     // stone (the C# `&&` order).
                     if kind_at(world, m, n) != stone && n > j + rng.range(3, 20) {
@@ -1252,7 +1278,7 @@ fn chasm_runner(
                 }
             }
         }
-        // The wall ellipse (`:76075-76100`): the type write, the (dead)
+        // The wall ellipse (`:77075-77095`): the type write, the (dead)
         // steps gate, then the unconditional per-tile `Next(3, 20)` depth
         // gate for the wall.
         for m in num5..num6 {
@@ -1276,10 +1302,10 @@ fn chasm_runner(
     }
 }
 
-/// `WorldGen.ChasmRunnerSideways` (`WorldGen.cs:75259-75431`): the horizontal
+/// `WorldGen.ChasmRunnerSideways` (`WorldGen.cs:76091-76293`): the horizontal
 /// side-cavern walker — velocity homing on the start Y, the unconditional
 /// wall pass through `PlaceWall`, and the Demonite TileRunner tail
-/// (`:75422-75430`). Note the ebonstone constants are used verbatim (the C#
+/// (`:76284-76292`). Note the ebonstone constants are used verbatim (the C#
 /// reads `GenVars.ebonStone` here even on crimson worlds — the function is
 /// only reachable from the corruption path).
 #[allow(clippy::too_many_arguments)]
@@ -1297,13 +1323,13 @@ fn chasm_runner_sideways(
 ) {
     let mut num = steps as f64;
     let (mut px, mut py) = (i as f64, j as f64);
-    // The initial draws (`:75267-75270`).
+    // The initial draws (`:76126-76129`).
     let mut vel_x = rng.range(10, 21) as f64 * 0.1 * direction as f64;
     let mut vel_y = rng.range(-10, 10) as f64 * 0.01;
     let mut num2 = rng.range(0, 5) as f64 + 7.0;
     while num2 > 0.0 {
         if num > 0.0 {
-            // The radius wobble (`:75273-75284`).
+            // The radius wobble (`:76134-76147`).
             num2 += rng.range(0, 3) as f64 - rng.range(0, 3) as f64;
             if num2 < 7.0 {
                 num2 = 7.0;
@@ -1317,12 +1343,12 @@ fn chasm_runner_sideways(
         } else {
             num2 -= rng.range(0, 4) as f64;
         }
-        // The rock-layer cut-off (`:75286-75290`).
+        // The rock-layer cut-off (`:76153-76157`).
         if py > rock_layer && num > 0.0 {
             num = 0.0;
         }
         num -= 1.0;
-        // The air carve (every iteration — no fill-phase gate, `:75292-75324`).
+        // The air carve (every iteration — no fill-phase gate, `:76158-76187`).
         let mut num3 = (px - num2 * 0.5) as i32;
         let mut num4 = (px + num2 * 0.5) as i32;
         let mut num5 = (py - num2 * 0.5) as i32;
@@ -1352,7 +1378,7 @@ fn chasm_runner_sideways(
                 }
             }
         }
-        // The move + the velocity homing on the start Y (`:75326-75358`).
+        // The move + the velocity homing on the start Y (`:76188-76206`).
         px += vel_x;
         py += vel_y;
         vel_y += rng.range(-10, 10) as f64 * 0.1;
@@ -1369,7 +1395,7 @@ fn chasm_runner_sideways(
             vel_y = 0.5;
         }
         vel_x += rng.range(-10, 11) as f64 * 0.01;
-        // The direction clamps (`:75359-75376`).
+        // The direction clamps (`:76207-76229`).
         if direction == -1 {
             if vel_x > -0.5 {
                 vel_x = -0.5;
@@ -1385,7 +1411,7 @@ fn chasm_runner_sideways(
                 vel_x = 2.0;
             }
         }
-        // The ebonstone fill ellipse (`:75379-75405`).
+        // The ebonstone fill ellipse (`:76230-76267`).
         let mut num3 = (px - num2 * 1.1) as i32;
         let mut num4 = (px + num2 * 1.1) as i32;
         let mut num5 = (py - num2 * 1.1) as i32;
@@ -1423,7 +1449,7 @@ fn chasm_runner_sideways(
                 }
             }
         }
-        // The wall pass with the unconditional `PlaceWall` (`:75406-75420`).
+        // The wall pass with the unconditional `PlaceWall` (`:76268-76282`).
         for m in num3..num4 {
             for n in num5..num6 {
                 if can_evil_replace(world, m, n)
@@ -1444,7 +1470,7 @@ fn chasm_runner_sideways(
             }
         }
     }
-    // The Demonite tail (`:75422-75430`): `Next(3) == 0` → walk down to the
+    // The Demonite tail (`:76284-76292`): `Next(3) == 0` → walk down to the
     // first active tile → `TileRunner(x, y, Next(2, 6), Next(3, 7), 22)`.
     if rng.range(0, 3) == 0 {
         let num9 = px as i32;
@@ -1470,7 +1496,7 @@ fn chasm_runner_sideways(
     }
 }
 
-/// `WorldGen.PlaceWall` (`WorldGen.cs:75125-75144`) — the boundary guard and
+/// `WorldGen.PlaceWall` (`WorldGen.cs:75957-75976`) — the boundary guard and
 /// the empty-wall-only write (`SquareWallFrame` deferred per the port's
 /// plain-write convention; the same slice as `tile_runner.rs::place_wall`).
 fn place_evil_wall(world: &mut World, k: i32, l: i32, wall: u16) {
@@ -1484,13 +1510,13 @@ fn place_evil_wall(world: &mut World, k: i32, l: i32, wall: u16) {
     }
 }
 
-/// `WorldGen.CrimStart` (`WorldGen.cs:75449-75714`): the winding crimstone
+/// `WorldGen.CrimStart` (`WorldGen.cs:76311-76622`): the winding crimstone
 /// blob down to `worldSurface + 100`, the 50 elliptical chambers, the 5-8
 /// veins recording their endpoints in `heartPos`, the entrance shaft and the
 /// per-column surface fill, then `CrimEnt`. The C# reads
 /// `GenVars.crimStone`/`crimStoneWall` throughout, so under `flipInfections`
-/// (`:11298-11304`) the walker paints ebonstone 25 / wall 3 — that is how the
-/// flipped corruption branch grows its biome (`:14381`).
+/// (`:11325-11331`) the walker paints ebonstone 25 / wall 3 — that is how the
+/// flipped corruption branch grows its biome (`:14436-14439`).
 fn crim_start(
     world: &mut World,
     rng: &mut Rng,
@@ -1500,12 +1526,12 @@ fn crim_start(
     hearts: &mut Vec<(i32, i32)>,
 ) {
     // `GenVars.crimStone` / `GenVars.crimStoneWall` (the flipInfections
-    // swap, `WorldGen.cs:11298-11304`): 203/83 classic, 25/3 when drunk
+    // swap, `WorldGen.cs:11325-11331`): 203/83 classic, 25/3 when drunk
     // && for-the-worthy && !remix.
     let (crim_stone, crim_wall) = crim_ids(world);
     let num = world_surface; // the noSurface override is a secret seed
     let mut crim_dir = 1;
-    // The surface walk-down (`:75456-75464`): clamp to the surface, then the
+    // The surface walk-down (`:76359-76373`): clamp to the surface, then the
     // first `SolidTile`.
     let mut k = j;
     if k as f64 > num {
@@ -1516,7 +1542,7 @@ fn crim_start(
     }
     let num2 = k;
     let (mut pos_x, mut pos_y) = (i as f64, k as f64);
-    // The initial velocity draws (`:75466-75467`).
+    // The initial velocity draws (`:76374-76379`).
     let mut vel_x = rng.range(-20, 21) as f64 * 0.1;
     let mut vel_y = rng.range(20, 201) as f64 * 0.01;
     if vel_x < 0.0 {
@@ -1525,7 +1551,7 @@ fn crim_start(
     let mut num3 = rng.range(15, 26) as f64;
     let mut flag = true;
     let mut num4 = 0i32;
-    // The winding blob (`:75472-75535`).
+    // The winding blob (`:76380-76468`).
     while flag {
         num3 += rng.range(-50, 51) as f64 * 0.01;
         if num3 < 15.0 {
@@ -1562,7 +1588,7 @@ fn crim_start(
             }
             l += 1;
         }
-        // The steering arms (`:75536-75548`).
+        // The steering arms (`:76426-76462`).
         if pos_x > (i + 50) as f64 {
             num4 = -100;
         }
@@ -1595,7 +1621,7 @@ fn crim_start(
             flag = false;
         }
     }
-    // The 50 chambers (`:75537-75604`): elliptical hollow/fill/wall discs
+    // The 50 chambers (`:76469-76505`): elliptical hollow/fill/wall discs
     // with the per-tile axis-jitter draws.
     num3 = rng.range(40, 55) as f64;
     for _n in 0..50 {
@@ -1631,10 +1657,10 @@ fn crim_start(
             num7 += 1;
         }
     }
-    // The 5-8 veins (`:75606-75650`): the direction draws with the 1.5
+    // The 5-8 veins (`:76506-76539`): the direction draws with the 1.5
     // Manhattan redraw, the overlap re-roll — which reads the WINDING
     // velocity `vector2D`, not the drawn direction (the C# quirk at
-    // `:75631-75637`, ported verbatim) — then `CrimVein`.
+    // `:76517-76521`, ported verbatim) — then `CrimVein`.
     let num15 = rng.range(5, 9);
     let mut array: Vec<(f64, f64)> = Vec::with_capacity(num15 as usize);
     for num16 in 0..num15 {
@@ -1643,7 +1669,7 @@ fn crim_start(
         let mut num19 = 0i32;
         let mut flag2 = true;
         // The pre-loop assignment draws before the re-roll loop
-        // (`:75619-75620`).
+        // (`:76514-76517`).
         let mut vec2 = (
             rng.range(-20, 21) as f64 * 0.15,
             rng.range(0, 21) as f64 * 0.15,
@@ -1679,7 +1705,7 @@ fn crim_start(
         array.push(vec2);
         crim_vein(world, rng, (num17 as f64, num18 as f64), vec2, hearts);
     }
-    // The entrance shaft (`:75652-75705`): 50 blobs rising by `num23`, the
+    // The entrance shaft (`:76540-76602`): 50 blobs rising by `num23`, the
     // X-extent tracking, then the per-column surface fill.
     let mut num21 = world.width;
     let mut num22 = 0i32;
@@ -1737,7 +1763,7 @@ fn crim_start(
             num28 += 1;
         }
     }
-    // The per-column surface fill (`:75706-75713`).
+    // The per-column surface fill (`:76603-76620`).
     for num36 in num21..=num22 {
         let mut num37 = num2;
         while (kind_at(world, num36, num37) == crim_stone && active_at(world, num36, num37))
@@ -1764,14 +1790,14 @@ fn crim_start(
             }
         }
     }
-    // `WorldGen.CrimEnt(position, crimDir);` (`:75713`).
+    // `WorldGen.CrimEnt(position, crimDir);` (`:76621`).
     crim_ent(world, rng, (pos_x, pos_y), crim_dir);
 }
 
-/// `WorldGen.CrimVein` (`WorldGen.cs:75808-75883`): the wobbling vein walk —
+/// `WorldGen.CrimVein` (`WorldGen.cs:76727-76834`): the wobbling vein walk —
 /// radius clamp [15, 25], velocity clamped to ±0.75 of the initial, the
 /// carve/fill/wall discs — ending with the endpoint recorded in
-/// `heartPos[heartCount++]` (`:75881-75882`).
+/// `heartPos[heartCount++]` (`:76832-76833`).
 fn crim_vein(
     world: &mut World,
     rng: &mut Rng,
@@ -1780,7 +1806,7 @@ fn crim_vein(
     hearts: &mut Vec<(i32, i32)>,
 ) {
     // `GenVars.crimStone` / `GenVars.crimStoneWall` (the flipInfections
-    // swap, `WorldGen.cs:11298-11304`): 203/83 classic, 25/3 when drunk
+    // swap, `WorldGen.cs:11325-11331`): 203/83 classic, 25/3 when drunk
     // && for-the-worthy && !remix.
     let (crim_stone, crim_wall) = crim_ids(world);
     let mut num = rng.range(15, 26) as f64;
@@ -1826,7 +1852,7 @@ fn crim_vein(
             }
             i += 1;
         }
-        // The velocity wobble clamped to ±0.75 of the initial (`:75863-75874`).
+        // The velocity wobble clamped to ±0.75 of the initial (`:76810-76825`).
         vel_x += rng.range(-50, 51) as f64 * 0.05;
         vel_y += rng.range(-50, 51) as f64 * 0.05;
         if vel_y < vector2d.1 - 0.75 {
@@ -1847,23 +1873,23 @@ fn crim_vein(
             flag = false;
         }
     }
-    // `heartPos[heartCount++] = position.ToPoint()` (`:75881-75882`).
+    // `heartPos[heartCount++] = position.ToPoint()` (`:76832-76833`).
     hearts.push((pos_x as i32, pos_y as i32));
 }
 
-/// `WorldGen.CrimEnt` (`WorldGen.cs:75764-75806`): the entrance tunnel
+/// `WorldGen.CrimEnt` (`WorldGen.cs:76672-76725`): the entrance tunnel
 /// through crimstone only — the walk ends after 20 consecutive steps without
 /// a crimstone carve (each carve resets the counter).
 fn crim_ent(world: &mut World, rng: &mut Rng, position: (f64, f64), crim_dir: i32) {
-    // `GenVars.crimStone` (`WorldGen.cs:75795` reads the tile id only — the
+    // `GenVars.crimStone` (`WorldGen.cs:76714` reads the tile id only — the
     // entrance tunnel carves no walls) — 203 classic, 25 under the
-    // flipInfections swap (`:11298-11304`).
+    // flipInfections swap (`:11325-11331`).
     let crim_stone = crim_ids(world).0;
     let mut num = 0.0f64;
     let mut num2 = rng.range(6, 11) as f64;
     let mut flag = true;
     // `vector2D = (2.0, Next(-20, 0) * 0.01); vector2D.X *= -crimDir;`
-    // (`:75769-75771`).
+    // (`:76688-76689`).
     let mut vel_x = 2.0f64 * -(crim_dir as f64);
     let mut vel_y = rng.range(-20, 0) as f64 * 0.01;
     let (mut pos_x, mut pos_y) = position;
@@ -1904,15 +1930,15 @@ fn crim_ent(world: &mut World, rng: &mut Rng, position: (f64, f64), crim_dir: i3
     }
 }
 
-/// `WorldGen.CrimPlaceHearts` (`WorldGen.cs:75716-75762`): per recorded vein
+/// `WorldGen.CrimPlaceHearts` (`WorldGen.cs:76624-76670`): per recorded vein
 /// endpoint — the crimstone disc (`Next(16, 21)`, `< r*0.4`), then the hollow
 /// heart room (`Next(10, 14)`, `< r*0.3`), then `AddShadowOrb(...,
 /// crimsonHeart: true)`. Runs once per pass on the classic crimson branch
-/// (`:14273`) and once per band on the flipped corruption branch
-/// (`:14511-14513`), with the ids the `flipInfections` swap selects.
+/// (`:14340-14343`) and once per band on the flipped corruption branch
+/// (`:14578-14581`), with the ids the `flipInfections` swap selects.
 fn crim_place_hearts(world: &mut World, rng: &mut Rng, hearts: &[(i32, i32)]) {
     // `GenVars.crimStone` / `GenVars.crimStoneWall` (the flipInfections
-    // swap, `WorldGen.cs:11298-11304`): 203/83 classic, 25/3 when drunk
+    // swap, `WorldGen.cs:11325-11331`): 203/83 classic, 25/3 when drunk
     // && for-the-worthy && !remix.
     let (crim_stone, crim_wall) = crim_ids(world);
     let mut num = 16;
@@ -1990,7 +2016,7 @@ pub fn add_shadow_orb(world: &mut World, x: i32, y: i32, crimson_heart: bool) {
     write(world, x, y, 18 + num, 18);
 }
 
-/// `WorldGen.CanEvilReplace` (`WorldGen.cs:75433-75447`): the only protection
+/// `WorldGen.CanEvilReplace` (`WorldGen.cs:76295-76309`): the only protection
 /// is the dungeon brick (`Main.tileDungeon` + `TileID.Sets.CrackedBricks`)
 /// and the dungeon walls (`Main.wallDungeon`) — evil rewrites evil.
 fn can_evil_replace(world: &World, x: i32, y: i32) -> bool {
@@ -2116,34 +2142,40 @@ fn solid_tile(world: &World, x: i32, y: i32) -> bool {
         && (t.flags & FLAG_INACTIVE) == 0
 }
 
-/// `WorldGen.SolidTile2` (`WorldGen.cs:70134-70150`) — no RNG; an
-/// out-of-bounds tile reads as solid. No `tileSolidTop` exclusion.
+/// `WorldGen.SolidTile2(int, int)` (`WorldGen.cs:71253-71270`) — no RNG; the
+/// COORDINATE overload `Place3x2` calls (`:52656`), so the Tile terms plus the
+/// platform exemption (`TileID.Sets.Platforms`): a platform passes with a half
+/// brick or a top slope (`slope()` 1/2, `Tile.cs:128-132`) instead of slope 0.
+/// No `tileSolidTop` exclusion. An out-of-range read throws into the C#
+/// `catch` (`:71266-71268`) and returns false; the port's grid is dense, so
+/// `world.tile` is `None` exactly out of bounds.
 fn solid_tile2(world: &World, x: i32, y: i32) -> bool {
     let Some(t) = world.tile(x, y) else {
-        return true;
+        return false;
     };
     t.active()
         && TILE_SOLID.has(t.kind)
-        && t.slope() == 0
+        && ((SET_PLATFORMS.has(t.kind) && (t.half_brick() || t.top_slope()))
+            || t.slope() == 0)
         && !t.half_brick()
         && (t.flags & FLAG_INACTIVE) == 0
 }
 
-/// `WorldGen.SpreadGrass` (`WorldGen.cs:75146-75268`), the slice the evil
+/// `WorldGen.SpreadGrass` (`WorldGen.cs:75978-76089`), the slice the evil
 /// shell's four call shapes run (`(0, 23)`, `(0, 199)`, `(59, 661)`,
 /// `(59, 662)`) plus the Spreading Grass pass's `(0, 2, repeat: true)`
 /// (W4-d104 pass 31). Ported locally into this module (D18 — `growth.rs`'s
 /// slice carries the inverted guard, Decision #13; `biomes.rs`'s stays the
 /// jungle pass's local slice). During generation
 /// (`isGeneratingOrLoadingWorld`): grass 23/199 takes the beach/centre
-/// exclusion branch (`:75151-75159`), 661/662 the else-if whose surface
+/// exclusion branch (`:75986-75993`), 661/662 the else-if whose surface
 /// rule's `dirt == 0` clause never fires for mud 59. `Conversion.Grass` =
 /// {2, 23, 199, 109, 477, 492} (`TileID.cs:86`) holds neither 0 nor 59, so
 /// the `flag2` Convert path is dead for our calls and the plain write runs
-/// (`:75219-75223` — wall and liquid kept; `SquareTileFrame` deferred). No
+/// (`:76052-76056` — wall and liquid kept; `SquareTileFrame` deferred). No
 /// trees exist during generation, so
 /// `TryConvertingOrKillingTreesAbove...` is a no-op. `repeat` is the C#'s
-/// parameter (`:75146`) — every generation call takes the default `true`
+/// parameter (`:75978`) — every generation call takes the default `true`
 /// (the evil calls AND the Spreading Grass pass's live `:18334` call;
 /// the `repeat: false` at `:18339` is the dead catch arm — research/86
 /// §6.1).
@@ -2157,7 +2189,7 @@ pub(crate) fn spread_evil_grass(
     grass_spread: &mut i32,
     repeat: bool,
 ) {
-    // `!InWorld(i, j, 10) || !active || type != dirt` (`:75149-75151`).
+    // `!InWorld(i, j, 10) || !active || type != dirt` (`:75982-75985`).
     if i < 10 || i >= world.width - 10 || j < 10 || j >= world.height - 10 {
         return;
     }
@@ -2167,18 +2199,22 @@ pub(crate) fn spread_evil_grass(
     {
         return;
     }
-    // The generation-time exclusions (`:75151-75159`).
+    // The generation-time exclusions (`:75986-75993`).
     if grass == 199 || grass == 23 {
-        // `i > maxTilesX * 0.45 && i <= maxTilesX * 0.55` or the ±380 ocean
-        // margins suppress the dirt conversion during generation.
-        if (i as f64 > world.width as f64 * 0.45 && i as f64 <= world.width as f64 * 0.55)
+        // `(!tenthAnniversaryWorldGen && i > maxTilesX * 0.45 && i <=
+        // maxTilesX * 0.55) || i < num || i >= maxTilesX - num` — the centre
+        // band is exempt on a tenth-anniversary world; the ±380 ocean margins
+        // always suppress the dirt conversion during generation.
+        if (!world.seeds.contains(SeedFlags::TENTH_ANNIVERSARY)
+            && i as f64 > world.width as f64 * 0.45
+            && i as f64 <= world.width as f64 * 0.55)
             || i < BEACH_DISTANCE
             || i >= world.width - BEACH_DISTANCE
         {
             return;
         }
     } else {
-        // The else-if (`:75160-75165`): `isGeneratingOrLoadingWorld` is true
+        // The else-if (`:75994-75997`): `isGeneratingOrLoadingWorld` is true
         // and `growGrassUnderground` false, so the return condition is
         // `(type != dirt || !active || (j >= worldSurface && dirt == 0))` —
         // dead for the mud call (dirt 59) but ported verbatim.
@@ -2190,7 +2226,7 @@ pub(crate) fn spread_evil_grass(
             return;
         }
     }
-    // The 3x3 scan (`:75167-75181`): proceed iff some tile is inactive or
+    // The 3x3 scan (`:75998-76033`): proceed iff some tile is inactive or
     // non-solid; lava re-arms the flag and breaks the inner scan only.
     let num2 = (i - 1).max(0);
     let num3 = (i + 2).min(world.width);
@@ -2210,7 +2246,7 @@ pub(crate) fn spread_evil_grass(
             }
         }
     }
-    // The gates (`:75182-75208`): the scan flag, `CanBeClearedDuringGeneration`
+    // The gates (`:76034-76037`): the scan flag, `CanBeClearedDuringGeneration`
     // and the flower-27 exclusions for the evil grasses.
     let above = world.tile(i, j - 1).map_or(0, |t| t.kind);
     if flag
@@ -2222,12 +2258,12 @@ pub(crate) fn spread_evil_grass(
     {
         return;
     }
-    // The write (`:75209-75225`): `flag2` is dead for dirt 0/59 (they are
+    // The write (`:76038-76062`): `flag2` is dead for dirt 0/59 (they are
     // not in `Conversion.Grass`), so the plain write runs.
     let flag2 = dirt > 0 && SET_GRASS.has(dirt);
     let _ = flag2;
     set_kind(world, i, j, grass);
-    // The 3x3 recursion (`:75238-75260`) with the `repeat && grassSpread <
+    // The 3x3 recursion (`:76063-76084`) with the `repeat && grassSpread <
     // 1000` cap.
     for m in num2..num3 {
         for n in num4..num5 {
@@ -2836,7 +2872,7 @@ mod tests {
         let walls = count_tiles(&world, &|t: &Tile| t.wall == WALL_EBONSTONE);
         assert!(walls > 100, "the wall-3 lining ({walls})");
         // The mouth: the crust rows [58, 64) near the start column carry
-        // carved air (`:75957-75980`).
+        // carved air (`:76931-76963`).
         let mouth = (90..110)
             .flat_map(|x| (58..64).map(move |y| (x, y)))
             .filter(|&(x, y)| world.tile(x, y).is_some_and(|t| !t.active()))
@@ -3015,28 +3051,24 @@ mod tests {
         }
     }
 
-    /// DW-4.3: the band-retry ledger — the draw sequence replayed from the
-    /// C# transcription (`WorldGen.cs:13957-14043`) on a flat 1800-wide
-    /// world (no snow/jungle tiles: the bands degenerate to [w-10, 10] and
-    /// never retry; the dungeon sits at 1700, out of every band's reach).
-    #[test]
-    fn test_DW_4_3_band_retry_ledger() {
-        let (world, _surface, _rock) = flat_world(60, 1800, 300);
-        let mut rng = Rng(0xB4AD);
-        let band = evil_band_retry(
-            &world,
-            &mut rng,
-            (1790, 10),
-            (1790, 10),
-            1700,
-            false,
-            false,
-            false,
-        )
-        .expect("the retry terminated");
-        // The transcription.
-        let mut rep = Rng(0xB4AD);
-        let (max_x, dungeon_location) = (1800i32, 1700i32);
+    /// The C# classic band transcription (`WorldGen.cs:14022-14108`): the
+    /// whole-world centre draw (`:14034`) and the beach / mid-fixer clamps, the
+    /// dungeon-overlap retry (`:14062-14065`) and the centre-band exclusion
+    /// (`:14070-14081`) — no drunk arm, no desert (`Rectangle.Empty`) and no
+    /// dungeon-side 400-clamp (the flat 1800-wide world's bands end below
+    /// `max_x - 400`, so the Right arm never fires there) — the draw-ledger the
+    /// band tests compare against. `snow`/`jungle` are the scan-derived
+    /// `(max, min)` bands (`num11/num12`, `num13/num14`); the flat test world
+    /// degenerates them to `(1790, 10)`, where the shrink arms never fire.
+    /// Returns the settled band and the final stream state.
+    fn classic_band_transcription(
+        seed: u64,
+        max_x: i32,
+        dungeon_location: i32,
+        snow: (i32, i32),
+        jungle: (i32, i32),
+    ) -> ((i32, i32, i32), crate::UnifiedRandom) {
+        let mut rep = Rng(seed);
         let (mut centre, mut start, mut end) = (0, 0, 0);
         loop {
             centre = rep.range(500, max_x - 500);
@@ -3067,29 +3099,57 @@ mod tests {
             if end > lo && end < hi {
                 continue;
             }
-            if start < 10 && end > 1790 {
+            if start < snow.1 && end > snow.0 {
                 continue;
             }
-            if start < 10 && end > 1790 {
+            if start < jungle.1 && end > jungle.0 {
                 continue;
             }
             break;
         }
-        assert_eq!((centre, start, end), band, "the band values");
-        assert_eq!(rng.0, rep.0, "the final stream state");
-        // The band is sane on this world (the valve never fired).
-        assert!(end > start);
+        ((centre, start, end), rep.0)
     }
 
-    /// M5-SEED-1: the drunk anchor draw (`WorldGen.cs:13962` crimson /
-    /// `:14302` corruption) picks the world half the flavour owns, reading
-    /// `GenVars.crimsonLeft` with opposite polarity on the two arms. The
-    /// classic draw is the whole-world `Next(num8, maxTilesX - num8)`.
+    /// DW-4.3: the band-retry ledger — the draw sequence replayed from the
+    /// C# transcription (`WorldGen.cs:14022-14108`) on a flat 1800-wide
+    /// world (no snow/jungle tiles: the bands degenerate to [w-10, 10] and
+    /// never retry; the dungeon sits at 1700, out of every band's reach).
+    #[test]
+    fn test_DW_4_3_band_retry_ledger() {
+        let (world, _surface, _rock) = flat_world(60, 1800, 300);
+        let mut rng = Rng(0xB4AD);
+        let band = evil_band_retry(
+            &world,
+            &mut rng,
+            (1790, 10),
+            (1790, 10),
+            1700,
+            false,
+            false,
+            false,
+            false,
+        )
+        .expect("the retry terminated");
+        // The transcription.
+        let (expected, final_state) =
+            classic_band_transcription(0xB4AD, 1800, 1700, (1790, 10), (1790, 10));
+        assert_eq!(band, expected, "the band values");
+        assert_eq!(rng.0, final_state, "the final stream state");
+        // The band is sane on this world (the valve never fired).
+        assert!(expected.2 > expected.1);
+    }
+
+    /// M5-SEED-1: the drunk anchor draw (`WorldGen.cs:14030` crimson /
+    /// `:14369` corruption) picks the world half the flavour owns, reading
+    /// `GenVars.crimsonLeft` with opposite polarity on the two arms; the
+    /// classic draw is the whole-world `Next(num8, maxTilesX - num8)`
+    /// (`:14034`), checked against the independent transcription.
     #[test]
     fn test_DW_4_3_drunk_anchor_takes_the_world_half() {
         let (world, _surface, _rock) = flat_world(60, 1800, 300);
         let half = world.width / 2;
-        // The classic arm is untouched by the drunk parameters.
+        // The classic arm is untouched by the drunk parameters: the settled
+        // band must be the whole-world transcription, not a half-band.
         let classic = evil_band_retry(
             &world,
             &mut Rng(0xB4AD),
@@ -3099,22 +3159,16 @@ mod tests {
             false,
             false,
             false,
-        )
-        .expect("the retry terminated");
-        let reference = evil_band_retry(
-            &world,
-            &mut Rng(0xB4AD),
-            (1790, 10),
-            (1790, 10),
-            1700,
-            false,
-            false,
             false,
         )
         .expect("the retry terminated");
-        assert_eq!(classic, reference, "the classic arm ignores the drunk flags");
+        let (expected, _) = classic_band_transcription(0xB4AD, 1800, 1700, (1790, 10), (1790, 10));
+        assert_eq!(
+            classic, expected,
+            "the classic arm is the whole-world draw, not a drunk half"
+        );
         // The crimson arm: `!crimsonLeft ? right : left`, and the centre
-        // exclusion narrows to ±100 (`:13961-13964`), so the settled centre
+        // exclusion narrows to ±100 (`:14029`), so the settled centre
         // never crosses the world's centre.
         for (crimson_left, left) in [(true, true), (false, false)] {
             let band = evil_band_retry(
@@ -3123,6 +3177,7 @@ mod tests {
                 (1790, 10),
                 (1790, 10),
                 1700,
+                false,
                 true,
                 true,
                 crimson_left,
@@ -3143,6 +3198,7 @@ mod tests {
                 (1790, 10),
                 1700,
                 false,
+                false,
                 true,
                 crimson_left,
             )
@@ -3155,7 +3211,7 @@ mod tests {
         }
     }
 
-    /// M5-SEED-1: the drunk half of the pass (`WorldGen.cs:13938`, `:14279`) —
+    /// M5-SEED-1: the drunk half of the pass (`WorldGen.cs:14002-14006`, `:14345-14347`) -
     /// a drunk world runs BOTH flavours from the halved count. On a
     /// corruption-flavoured world the classic pass paints ebonstone chasms and
     /// no crimstone; the drunk one paints both and its forced crimson arm
@@ -3166,7 +3222,7 @@ mod tests {
     #[test]
     fn test_DW_4_3_drunk_runs_both_flavours() {
         let run = |flags: crate::seeds::SeedFlags, crimson: bool| {
-            // A 4200-wide flat world (`:13927`'s count is 2 classic, 1 drunk).
+            // A 4200-wide flat world (`:13991`'s count is 2 classic, 1 drunk).
             // The surface row sits at 100 with `world_surface` 10 below it, so
             // both walkers' surface scans find their hit.
             let (mut world, surface, rock) = flat_world(100, 4200, 600);
@@ -3215,12 +3271,12 @@ mod tests {
         );
     }
 
-    /// M5-SEED-1: `GenVars.flipInfections` (`WorldGen.cs:11298-11304`) swaps
+    /// M5-SEED-1: `GenVars.flipInfections` (`WorldGen.cs:11325-11331`) swaps
     /// the two evil pairs, so the branches trade walkers: the corruption
-    /// branch grows `CrimStart` (`:14381-14384`) and ends with
-    /// `CrimPlaceHearts` (`:14511-14513`), while the crimson branch grows the
-    /// chasms (`:14048-14077`) and drops its own `CrimPlaceHearts`
-    /// (`:14273-14277`). The drunk flag keeps both arms running, so the test
+    /// branch grows `CrimStart` (`:14436-14439`) and ends with
+    /// `CrimPlaceHearts` (`:14578-14581`), while the crimson branch grows the
+    /// chasms (`:14116-14159`) and drops its own `CrimPlaceHearts`
+    /// (`:14340-14343`). The drunk flag keeps both arms running, so the test
     /// reads the CORRUPTION arm's products: the crimson hearts, which only
     /// `CrimPlaceHearts` writes and which no classic corruption-flavoured
     /// world ever grows.
@@ -3267,7 +3323,7 @@ mod tests {
         let swapped = hearts(&flipped_world);
         assert!(swapped > 0, "the flipped corruption arm grew the crimson heart walker");
         // The hearts sit on the corruption arm's half — the same half the
-        // anchor draw picked (`:14302`'s `crimsonLeft ? right : left`), which
+        // anchor draw picked (`:14369`'s `crimsonLeft ? right : left`), which
         // ties the walker swap to the drunk anchor arms.
         let mut wrong_half = 0usize;
         for x in 0..flipped_world.width {
@@ -3299,7 +3355,7 @@ mod tests {
         let band = (500i32, 700i32);
         let seed = 0x5111u64;
         evil_shell(&mut wa, &mut Rng(seed), band, 40.0, surface, false);
-        // --- the transcription (WorldGen.cs:14094-14185, corruption twin) ---
+        // --- the transcription (WorldGen.cs:14486-14577, corruption twin) ---
         let mut rep = Rng(seed);
         let (num, num2) = (40.0f64, surface);
         let (num16, num17) = band;
@@ -3398,7 +3454,7 @@ mod tests {
         }
     }
 
-    /// DW-4.3: the altar-scatter ledger (`WorldGen.cs:14186-14234`) — the
+    /// DW-4.3: the altar-scatter ledger (`WorldGen.cs:14252-14300`) — the
     /// attempt count, the redraws and the widening replayed on a flat world
     /// (the flat surface keeps `Place3x2` failing until `num30 > 100`, which
     /// is exactly the draw path the transcription mirrors).
@@ -3470,7 +3526,7 @@ mod tests {
         }
     }
 
-    /// The ledger transcription of `ChasmRunner` (`WorldGen.cs:75885-76111`)
+    /// The ledger transcription of `ChasmRunner` (`WorldGen.cs:76836-77097`)
     /// — the test's own reading of the C#, reusing only the RNG-free helpers
     /// and the draw-ledger-pinned `tile_runner`.
     fn ledger_chasm_runner(
@@ -3680,7 +3736,7 @@ mod tests {
     }
 
     /// The ledger transcription of `ChasmRunnerSideways`
-    /// (`WorldGen.cs:75259-75431`).
+    /// (`WorldGen.cs:76091-76293`).
     fn ledger_chasm_sideways(
         world: &mut World,
         rng: &mut Rng,
@@ -3905,7 +3961,7 @@ mod tests {
         let seed = 0xC01Fu64;
         let mut impl_rng = Rng(seed);
         corruption_and_crimson(&mut wa, &mut impl_rng, 40.0, surface, rock, 1700, false);
-        // --- the transcription (WorldGen.cs:14280-14554, classic path) ---
+        // --- the transcription (WorldGen.cs:14349-14622, classic path) ---
         let mut rep = Rng(seed);
         let num = 40.0f64;
         let num2 = surface;
@@ -3924,6 +3980,7 @@ mod tests {
                     (num5, num6),
                     (num3, num4),
                     1700,
+                    false,
                     false,
                     false,
                     false,
@@ -3979,7 +4036,7 @@ mod tests {
                         num53 += 1;
                     }
                 }
-                // The conversion loop (`:14402-14416`).
+                // The conversion loop (`:14470-14484`).
                 let mut n = num as i32;
                 while (n as f64) < num2 - 1.0 {
                     if active_at(&wb, num52, n) {
@@ -3999,7 +4056,7 @@ mod tests {
                 }
             }
             evil_shell(&mut wb, &mut rep, (num47, num48), num, num2, false);
-            // The orb-surround blob (`:14526-14545`).
+            // The orb-surround blob (`:14582-14618`).
             for num61 in num47..num48 {
                 for num62 in 0..(wb.height - 50) {
                     if active_at(&wb, num61, num62) && kind_at(&wb, num61, num62) == TILE_SHADOW_ORB
@@ -4046,8 +4103,8 @@ mod tests {
     }
 
     /// The ledger transcription of the crimson family (`CrimStart`
-    /// `WorldGen.cs:75449-75714`, `CrimVein` `:75808-75883`, `CrimEnt`
-    /// `:75764-75806`, `CrimPlaceHearts` `:75716-75762`).
+    /// `WorldGen.cs:76311-76622`, `CrimVein` `:76727-76834`, `CrimEnt`
+    /// `:76672-76725`, `CrimPlaceHearts` `:76624-76670`).
     fn ledger_crim_start(
         world: &mut World,
         rng: &mut Rng,
@@ -4290,7 +4347,7 @@ mod tests {
         ledger_crim_ent(world, rng, (pos_x, pos_y), crim_dir);
     }
 
-    /// The `CrimVein` transcription (`WorldGen.cs:75808-75883`).
+    /// The `CrimVein` transcription (`WorldGen.cs:76727-76834`).
     fn ledger_crim_vein(
         world: &mut World,
         rng: &mut Rng,
@@ -4349,7 +4406,7 @@ mod tests {
         hearts.push((pos_x as i32, pos_y as i32));
     }
 
-    /// The `CrimEnt` transcription (`WorldGen.cs:75764-75806`).
+    /// The `CrimEnt` transcription (`WorldGen.cs:76672-76725`).
     fn ledger_crim_ent(world: &mut World, rng: &mut Rng, position: (f64, f64), crim_dir: i32) {
         let mut num = 0.0f64;
         let mut num2 = rng.range(6, 11) as f64;
@@ -4389,7 +4446,7 @@ mod tests {
         }
     }
 
-    /// The `CrimPlaceHearts` transcription (`WorldGen.cs:75716-75762`).
+    /// The `CrimPlaceHearts` transcription (`WorldGen.cs:76624-76670`).
     fn ledger_crim_hearts(world: &mut World, rng: &mut Rng, hearts: &[(i32, i32)]) {
         let mut num = 16;
         for heart in hearts {

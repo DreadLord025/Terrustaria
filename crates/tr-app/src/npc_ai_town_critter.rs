@@ -1,8 +1,8 @@
 //! W4-f18 (aiStyle-7, the town-CRITTER path) — the Frog 361, the Duck 362
 //! and the DuckWhite 364 (the Scorpion pair 366/367 lands with batch 3).
 //! `NPC.AI`'s `if (this.aiStyle == 7)` dispatch into
-//! `AI_007_TownEntities` (`NPC.cs:52965-55561`), the `NPCID.Sets.TownCritter`
-//! subset (`ID/NPCID.cs:10459`), ported 1:1 as a PURE velocity machine
+//! `AI_007_TownEntities` (`NPC.cs:53578-56198`), the `NPCID.Sets.TownCritter`
+//! subset (`ID/NPCID.cs:4827`), ported 1:1 as a PURE velocity machine
 //! (code-only mode: no compiler/tests were run on this branch; the witness
 //! tests below are written, not executed).
 //!
@@ -18,48 +18,56 @@
 //!
 //! ## The critter path (every cited branch a TownCritter reaches)
 //!
-//! * The head (`:53278-53295`): a critter with no target (`target == 255`)
+//! * The takeoff first (`:53793-53797`): a Duck 362 / DuckWhite 364 that is
+//!   wet or moving more than 4 px/tick vertically becomes its swimming form
+//!   (`Transform(type + 1)`, aiStyle 68) and returns BEFORE the state
+//!   machine — the port queues the swap on `wants_transform` (the sim drain
+//!   resolves 363/365), the style-75 pattern.
+//! * The head (`:53891-53908`): a critter with no target (`target == 255`)
 //!   selects one and faces it; the home tile stamps on the first grounded
-//!   tick (`homeTileX == -1`). `directionY = -1` (`:53308`), a zero
-//!   direction latches +1 (`:53309-53312`).
-//! * `flag` (`:52982-52998`) = raining OR night OR eclipse OR slimeRain OR
+//!   tick (`homeTileX == -1`) forwarding the `homeTileY` FIELD — the `-1`
+//!   declaration default — so the ideal rest pair is `(homeX, -1)` for life
+//!   and the night/rain home-band block never runs (`:54387`).
+//!   `directionY = -1` (`:53921`), a zero direction latches +1 (`:53922-53925`).
+//! * `flag` (`:53595-53611`) = raining OR night OR eclipse OR slimeRain OR
 //!   (storming above the surface) — the "go home" weather gate.
-//! * The flag census for the ported critters (`:53451-53459`): flag8
+//! * The flag census for the ported critters (`:54064-54072`): flag8
 //!   (300/447/610) false, flag9 (616/617/625) false, flag10 (361/445/687)
 //!   TRUE for the Frog only, flag11 (IsTownSlime) false, flag12 =
 //!   flag9|flag10 (the Frog breathes underwater), flag14/flag15 (flag11)
 //!   false. flag5 (a player talks to it) false — critters are not talkable.
-//!   flag16/flag17 (the danger scan, `:53479-53560`) read the sibling NPC
-//!   pool; the SOLO path passes an empty pool so both fold false (the
-//!   `npc_ai_style65` threat-scan deviation — the sim's pooled seam lands
-//!   with the wiring follow-up).
-//! * State 0 idle (`:53622-53786`): the localAI[3] countdown; the Frog's
-//!   wet flee (`flag10 && wet`, `:53641-53648`); the else-branch's 0.1
-//!   vx decay (`:53697-53712`), the ai[1] countdown, the drown check
-//!   (`:53725-53736`, skipped for the Frog — flag12), the avoidFalling
-//!   walk-start (`:53741-53761`), and the home-band direction flip /
-//!   `Next(80)` 200-tick turn (`:53764-53786`).
-//! * State 1 walk (`:53790-54244`): the resting-spot return is
-//!   `!TownCritter`-gated (`:53792`, skipped); the home-band ai[1] drain
-//!   (`:53804-53815`), the walk-end idle arm (`:53817-53832`, the critter
-//!   `-= Next(100)`), the cap-1 / accel-0.07 walk (`:53865-53950`, the
-//!   Frog's wet swim `:53917-53927`), the StepDown/StepUp (`:53951-53966`),
-//!   the obstacle jump ladder -6/-5/-4.4 (`:54083-54162`), the
+//!   flag16/flag17 (the danger scan, `:54092-54173`, reaching
+//!   `NPCID.Sets.DangerDetectRange` `ID/NPCID.cs:4841`) read the sibling NPC
+//!   pool; the sim's slot pre-pass (`npc_ai_critter::danger_scan`) stamps
+//!   `Npc::critter_danger`, and the response arm (`danger_flee`) runs here
+//!   at the C#'s pre-state-machine position (a04-s145-2).
+//! * State 0 idle (`:54238-54411`): the localAI[3] countdown; the Frog's
+//!   wet flee (`flag10 && wet`, `:54257-54264`); the else-branch's 0.1
+//!   vx decay (`:54313-54328`), the ai[1] countdown, the drown check
+//!   (`:54344-54355`, skipped for the Frog — flag12), the avoidFalling
+//!   walk-start (`:54364-54384`), and the home-band direction flip /
+//!   `Next(80)` 200-tick turn (`:54387-54411`).
+//! * State 1 walk (`:54413-54870`): the resting-spot return is
+//!   `!TownCritter`-gated (`:54415`, skipped); the home-band ai[1] drain
+//!   (`:54427-54438`), the walk-end idle arm (`:54440-54455`, the critter
+//!   `-= Next(100)`), the cap-1 / accel-0.07 walk (`:54488-54575`, the
+//!   Frog's wet swim `:54542-54552`), the StepDown/StepUp (`:54576-54591`),
+//!   the obstacle jump ladder -6/-5/-4.4 (`:54709-54821`), the
 //!   keepwalking/avoidFalling flips, the critter jump boost ×1.2
-//!   (`:54191-54194`), and the 30-tick stuck detector (`:54226-54242`).
+//!   (`:54817-54820`), and the 30-tick stuck detector (`:54852-54868`).
 //!
 //! ## Documented folds / remainders (all cited)
 //!
 //! * `Main.netMode != 1` → true (single-player) — every host gate runs.
-//! * The door open/close (`:53833-53864` / `:54043-54080`) is
+//! * The door open/close (`:54456-54487` / `:54669-54706`) is
 //!   `townNPC`-gated — critters are not townNPCs, so it never runs.
-//! * The teleport-home (`:53423-53450`) is `!homeless && townNPC`-gated —
-//!   skipped. The pet idle animations (`:53672-53675` / `:53715-53718`)
+//! * The teleport-home (`:54036-54063`) is `!homeless && townNPC`-gated —
+//!   skipped. The pet idle animations (`:54288-54291` / `:54331-54334`)
 //!   are `IsTownPet`-gated — skipped. The sitting (`AI_007_TryForcingSitting`)
-//!   is `!TownCritter`-gated (`:53649`) — skipped.
-//! * The danger scan's sibling pool is empty on the solo path (above);
-//!   the flee hand-off (`TownPartnerWrite::Flee`) and the stinky /
-//!   attack-type branches are town-NPC-only.
+//!   is `!TownCritter`-gated (`:54265`) — skipped.
+//! * The danger scan runs in the sim pre-pass (above); the state 3/4/16/17
+//!   partner write, the flee hand-off (`TownPartnerWrite::Flee`) and the
+//!   stinky / attack-type branches are town-NPC-only.
 //! * `Main.IsItStorming` — the port's `World` carries no storm flag yet;
 //!   the term folds false (the rain/night/eclipse/slimeRain terms stand).
 //! * The integration tail is `UpdateNPC`'s post-AI gravity + the port's
@@ -70,15 +78,18 @@
 //! ## RNG by construction
 //!
 //! The arm's `Main.rand` draws, in per-tick C# order (all on the caller's
-//! `UnifiedRandom`): the idle walk-start `Next(300)` + the critter
-//! `Next(200, 400)` (`:53746-53751`) OR the avoidFalling turn `Next(120)`
-//! (`:53758`); the idle `Next(80)` turn (`:53782`); the walk-end
-//! `Next(300)` + the critter `Next(100)` (`:53820-53824`); the
-//! avoidFalling walk-stop `Next(50)` (`:54013`); the stuck-detector
-//! `Next(300)` + the critter `Next(200, 400)` (`:54232-54236`). The Frog's
-//! wet flee `Next(500, 700)` (`:53644`). `TargetClosest` and the tile
+//! `UnifiedRandom`): the danger response at the head (`:54182`'s
+//! `Next(300)` / `:54216`'s `Next(120)`) before the state machine; the idle
+//! walk-start `Next(300)` + the critter
+//! `Next(200, 400)` (`:54369-54373`) OR the avoidFalling turn `Next(120)`
+//! (`:54381`); the idle `Next(80)` turn (`:54405`); the walk-end
+//! `Next(300)` + the critter `Next(100)` (`:54443-54447`); the
+//! avoidFalling walk-stop `Next(50)` (`:54639`); the state-8 standoff exit
+//! `Next(60)` ×2 (`:54918`/`:54920`); the stuck-detector
+//! `Next(300)` + the critter `Next(200, 400)` (`:54858-54862`). The Frog's
+//! wet flee `Next(500, 700)` (`:54260`). `TargetClosest` and the tile
 //! probes draw NOTHING.
-#![allow(dead_code)] // the 366/367 scorpions + the pooled danger seam land with batch 3
+#![allow(dead_code)] // the shared town helper re-export + test surface
 
 use crate::npc::Npc;
 use crate::npc_ai_town::{
@@ -90,20 +101,23 @@ use tr_core::World;
 
 /// `NPCID.Sets.TownCritter` members this module ports (the census above).
 pub fn is_ported_critter(net_id: i32) -> bool {
-    matches!(net_id, 361 | 362 | 364 | 366 | 367)
+    // a04-s152-3 - the gold pair joins the subset: both are `TownCritter`
+    // (`NPCID.cs:4827`) and the step's table gates already name 445 (the
+    // Frog row at `:53669`).
+    matches!(net_id, 361 | 362 | 364 | 366 | 367 | 443 | 445)
 }
 
 /// The per-tick context the arm reads besides the NPC and the world.
 pub struct TownCritterCtx<'a> {
     /// The `Main.player` slots — feeds the head's `TargetClosest`
-    /// (`:53280`). The port has one session player.
+    /// (`:53894`). The port has one session player.
     pub players: &'a [TargetCandidate],
     /// `Main.EverLastingTicker` for the selection's `targetSetFrame`
-    /// (`NPC.cs:77780`) — 0 until the ticker is plumbed (S1-D-3p).
+    /// (`NPC.cs:78736`) — 0 until the ticker is plumbed (S1-D-3p).
     pub ticker: u64,
 }
 
-/// `NPC.UpdateHomeTileState` (`NPC.cs:52904-52914`) — the home-tile write.
+/// `NPC.UpdateHomeTileState` (`NPC.cs:53516-53527`) — the home-tile write.
 /// The port's `Npc.home` folds homeless + the tiles (the town module's
 /// seam); the message-60 send is the wiring's (RNG-free either way).
 fn update_home_tile_state(npc: &mut Npc, x: i32, y: i32) {
@@ -111,7 +125,7 @@ fn update_home_tile_state(npc: &mut Npc, x: i32, y: i32) {
 }
 
 /// One fixed step of the aiStyle-7 town-critter path
-/// (`NPC.cs:52965-55561`, the TownCritter subset), in C# order. `npc`
+/// (`NPC.cs:53578-56198`, the TownCritter subset), in C# order. `npc`
 /// must carry the kind's `SetDefaults` box (`kind.size()`). The machine
 /// writes velocity / ai / localAI / direction / home; it does NOT
 /// integrate position (the caller runs the gravity + collision tail).
@@ -123,9 +137,21 @@ pub fn town_critter_step(
 ) {
     let net_id = npc.kind.net_id();
     debug_assert!(is_ported_critter(net_id), "the ported TownCritter subset");
+    // `NPC.cs:53793-53797` — the waterfowl takeoff, BEFORE the state machine:
+    // `if ((type == 362 || type == 364 || ...) && Main.netMode != 1 &&
+    // (velocity.Y > 4f || velocity.Y < -4f || wet)) { Transform(type + 1);
+    // return; }` (the 602/608 pair routes to `waterfowl_walker_step`). The
+    // port queues `NPC.Transform` on the `wants_transform` seam — the sim
+    // drain resolves 363/365 (`world_sim/npcs.rs:13639-13672`) — and returns
+    // before the head, so the duck never runs one tick of the walk state.
+    // `wet` is stamped by the caller (`npc.rs::ai_007_town_critter`).
+    if matches!(net_id, 362 | 364) && (npc.vy > 4.0 || npc.vy < -4.0 || npc.wet) {
+        npc.wants_transform = Some(net_id + 1);
+        return;
+    }
     let (w, h) = npc.size();
 
-    // `:52982-52998` — flag, the go-home weather gate.
+    // `:53595-53611` — flag, the go-home weather gate.
     let flag = world.raining
         || !world.day_time
         || world.eclipse
@@ -133,13 +159,13 @@ pub fn town_critter_step(
     // `Main.IsItStorming && position.Y / 16 < worldSurface` — the port's
     // World carries no storm flag yet (the module doc's fold).
 
-    // `:53278-53295` — the critter head: select + face the target, stamp
+    // `:53891-53908` — the critter head: select + face the target, stamp
     // the home tile on the first grounded tick.
     if town::town_critter(net_id) && npc.target == 255 {
         target_closest(npc, world, ctx.players, true, 7, ctx.ticker);
-        // `NPC.cs:53280-53282` reads `Main.player[this.target]`; the fixed
+        // `NPC.cs:53894-53898` reads `Main.player[this.target]`; the fixed
         // 256-slot array always has that entry (`TargetClosest` normally
-        // clamps the 255 sentinel to slot 0, `:77731-77734`), but the port's
+        // clamps the 255 sentinel to slot 0, `:78685-78688`), but the port's
         // `players` is a slot-indexed slice that can be shorter than 256. Use
         // the C# inactive dummy shape for a sentinel/stale target instead of
         // indexing past the slice.
@@ -153,47 +179,73 @@ pub fn town_critter_step(
             npc.sprite_dir = npc.facing;
         }
         if npc.home.is_none() {
-            // `:53293` — UpdateHomeTileState(homeless, (int)((X + width/2)
-            // / 16), homeTileY). The port folds homeless into home; the
-            // homeTileY rides the current feet row (the :53298 shape).
+            // `:53904-53907` — UpdateHomeTileState(homeless, (int)((X + width/2)
+            // / 16), homeTileY). The C# forwards the homeTileY FIELD — the
+            // `-1` declaration default (`:6567`), never re-assigned on this
+            // path — so a critter's ideal rest pair is (homeX, -1) for life.
+            // The port folds homeless into home.
             let hx = ((npc.x + w / 2.0) / 16.0) as i32;
-            let hy = ((npc.y + h + 4.0) / 16.0) as i32;
-            update_home_tile_state(npc, hx, hy);
+            update_home_tile_state(npc, hx, -1);
         }
     } else if npc.home.is_none() && npc.vy == 0.0 {
-        // `:53296-53298` — the non-critter home stamp (the shimmering gate
+        // `:53909-53912` — the non-critter home stamp (the shimmering gate
         // folds false — the port has no shimmering critters).
         let hx = (npc.x + w * 0.5) as i32 / 16;
         let hy = ((npc.y + h + 4.0) / 16.0) as i32;
         update_home_tile_state(npc, hx, hy);
     }
 
-    // `:53300-53303` — the tile coords + the resting-spot floor.
+    // `:53913-53916` — the tile coords + the resting-spot floor.
+    // `:53407-53414` — AI_007_FindGoodRestingSpot opens with
+    // `floorX = homeTileX; floorY = homeTileY;` and returns UNCHANGED when
+    // either is -1. The critter stamp above leaves homeTileY at -1, so the
+    // floor keeps the pair it wrote — (homeX, -1) — and
+    // `IsInAGoodRestingSpot`'s `tileX == idealRestX && tileY == idealRestY`
+    // never holds (the shared helper's own early-return is mirrored here so
+    // `npc_ai_town.rs` stays untouched; the sibling aiStyle-3 critter module
+    // reads the pair the same way).
     let num6 = (npc.x + w / 2.0) as i32 / 16;
     let num7 = ((npc.y + h + 1.0) / 16.0) as i32;
-    let (floor_x, floor_y) = find_good_resting_spot(world, npc, &[], num6, num7, world.day_time);
+    let (floor_x, floor_y) = match npc.home {
+        Some((x, y)) if x != -1 && y != -1 => {
+            find_good_resting_spot(world, npc, &[], num6, num7, world.day_time)
+        }
+        Some(home) => home,
+        None => (-1, -1),
+    };
 
-    // `:53308-53312` — directionY = -1, a zero direction latches +1.
+    // `:53921-53925` — directionY = -1, a zero direction latches +1.
     npc.direction_y = -1;
     if npc.facing == 0 {
         npc.facing = 1;
     }
 
-    // `:53451-53459` — the flag census for the ported critters.
+    // `:54064-54072` — the flag census for the ported critters.
     let flag8 = matches!(net_id, 300 | 447 | 610); // false for the batch
     let flag10 = matches!(net_id, 361 | 445 | 687); // the Frog
     let flag12 = flag10; // flag9 false → flag12 = flag10
-    // flag5 (talk) false, flag16/flag17 (danger) false on the solo path.
+    // flag5 (talk) is always false for a critter.
     let flag5 = false;
-    let flag17 = false;
+    // `:54092-54236` — the danger response. The sibling scan runs in the
+    // sim's slot pre-pass (`npc_ai_critter::danger_scan`, stamped on
+    // `Npc::critter_danger`; `Main.netMode != 1` is the single-player fold),
+    // so only the response arm runs here, at the C#'s pre-state-machine
+    // position. `PrettySafe` is -1 for every ported critter.
+    let flag17 = npc.critter_danger != 0;
+    if flag17 {
+        let currently_drowning = npc.wet && !flag12;
+        crate::npc_ai_critter::danger_flee(
+            npc, world, num6, floor_x, flag12, currently_drowning, rng,
+        );
+    }
 
-    // `:53622` — the state machine.
+    // `:54238` — the state machine.
     if npc.ai[0] == 0.0 {
-        // `:53632-53635` — the localAI[3] countdown.
+        // `:54248-54251` — the localAI[3] countdown.
         if npc.local_ai[3] > 0.0 {
             npc.local_ai[3] -= 1.0;
         }
-        // `:53641-53648` — the Frog's wet flee (flag10 | flag11, wet).
+        // `:54257-54264` — the Frog's wet flee (flag10 | flag11, wet).
         if flag10 && npc.wet {
             npc.ai[0] = 1.0;
             npc.ai[1] = 200.0 + rng.next_range(500, 700) as f32;
@@ -201,13 +253,13 @@ pub fn town_critter_step(
             npc.local_ai[3] = 0.0;
             npc.net_update = true;
         } else {
-            // `:53695-53762` — the critter else-branch (the !TownCritter
-            // home-return at :53649 is skipped).
-            // `:53697-53700` — flag8's 0.5 vx damp (false for the batch).
+            // `:54311-54386` — the critter else-branch (the !TownCritter
+            // home-return at :54265 is skipped).
+            // `:54313-54316` — flag8's 0.5 vx damp (false for the batch).
             if flag8 {
                 npc.vx *= 0.5;
             }
-            // `:53701-53712` — the 0.1 vx decay toward 0.
+            // `:54317-54328` — the 0.1 vx decay toward 0.
             if npc.vx > 0.1 {
                 npc.vx -= 0.1;
             } else if npc.vx < -0.1 {
@@ -215,11 +267,11 @@ pub fn town_critter_step(
             } else {
                 npc.vx = 0.0;
             }
-            // `:53719-53722` — the ai[1] countdown.
+            // `:54335-54338` — the ai[1] countdown.
             if npc.ai[1] > 0.0 {
                 npc.ai[1] -= 1.0;
             }
-            // `:53723-53724` — the idle walk prediction.
+            // `:54339-54343` — the idle walk prediction.
             let mut flag21 = true;
             let probe_x = ((npc.x + w / 2.0 + 15.0 * npc.facing as f32) / 16.0) as i32;
             let probe_y = ((npc.y + h - 16.0) / 16.0) as i32;
@@ -227,7 +279,7 @@ pub fn town_critter_step(
             let (_keep, avoid_falling2) = get_walk_prediction(
                 world, npc, &[], num6, floor_x, flag12, currently_drowning, probe_x, probe_y,
             );
-            // `:53725-53736` — the drown walk-start (the Frog skips it —
+            // `:54344-54355` — the drown walk-start (the Frog skips it —
             // flag12 true; the duck's wet && !flag12 path).
             if npc.wet
                 && !flag12
@@ -242,11 +294,11 @@ pub fn town_critter_step(
                 npc.local_ai[3] = 0.0;
                 npc.net_update = true;
             }
-            // `:53737-53740` — avoidFalling refuses the walk-start.
+            // `:54360-54363` — avoidFalling refuses the walk-start.
             if avoid_falling2 {
                 flag21 = false;
             }
-            // `:53741-53761` — the timer-expiry walk-start / turn.
+            // `:54364-54384` — the timer-expiry walk-start / turn.
             if npc.ai[1] <= 0.0 {
                 if flag21 && !avoid_falling2 {
                     npc.ai[0] = 1.0;
@@ -264,7 +316,7 @@ pub fn town_critter_step(
                 }
             }
         }
-        // `:53764-53786` — the home-band direction flip / the Next(80)
+        // `:54387-54411` — the home-band direction flip / the Next(80)
         // 200-tick turn (the !flag || good-resting-spot gate).
         let good_rest = town::is_in_a_good_resting_spot(
             net_id, npc.ai[0], npc.wet, world.day_time, num6, num7, floor_x, floor_y,
@@ -287,13 +339,13 @@ pub fn town_critter_step(
             }
         }
     } else if npc.ai[0] == 1.0 {
-        // `:53792-53798` — the resting-spot return is !TownCritter-gated
+        // `:54413-54421` — the resting-spot return is !TownCritter-gated
         // (skipped for every ported critter).
-        // `:53801` — flag22, the drown gate (the Frog's flag12 clears it).
+        // `:54424` — flag22, the drown gate (the Frog's flag12 clears it).
         let flag22 = !flag12 && town::drown_collision(world, npc.x, npc.y, w, h, true);
-        // `:53802-53816` — the home-band ai[1] drain + the countdown.
+        // `:54425-54439` — the home-band ai[1] drain + the countdown.
         if !flag22 {
-            // `:53804-53814` — the !homeless && !tileDungeon home-band
+            // `:54427-54437` — the !homeless && !tileDungeon home-band
             // drain (the port's home folds homeless; a critter with a home
             // outside the ±35 band drains 5 off the timer while walking
             // away). The tileDungeon read folds false (the surface critters
@@ -307,7 +359,7 @@ pub fn town_critter_step(
             }
             npc.ai[1] -= 1.0;
         }
-        // `:53817-53832` — the walk-end idle arm.
+        // `:54440-54455` — the walk-end idle arm.
         if npc.ai[1] <= 0.0 {
             npc.ai[0] = 0.0;
             npc.ai[1] = 300.0 + rng.next_max(300) as f32;
@@ -320,16 +372,16 @@ pub fn town_critter_step(
             npc.local_ai[3] = 60.0;
             npc.net_update = true;
         }
-        // `:53865-53950` — the walk velocity. num21 = 1, num22 = 0.07 for
+        // `:54488-54575` — the walk velocity. num21 = 1, num22 = 0.07 for
         // the batch (the 614/299/539/538/639-645/flag9/625/flag8 overrides
-        // are all false; the friendly-flee :53907 needs flag17|flag22).
+        // are all false; the friendly-flee :54530 needs flag17|flag22).
         let mut num21 = 1.0f32;
         let mut num22 = 0.07f32;
         if npc.friendly && (flag17 || flag22) {
             num21 = 1.5 + (1.0 - npc.hp as f32 / npc.max_hp as f32) * 0.9;
             num22 = 0.1;
         }
-        // `:53917-53927` — the Frog's wet swim (flag10 && wet).
+        // `:54542-54552` — the Frog's wet swim (flag10 && wet).
         if flag10 && npc.wet {
             if npc.vx.abs() < 0.05 && npc.vy.abs() < 0.05 {
                 npc.vx += num21 * 10.0 * npc.facing as f32;
@@ -337,26 +389,26 @@ pub fn town_critter_step(
                 npc.vx *= 0.9;
             }
         } else if npc.vx < -num21 || npc.vx > num21 {
-            // `:53928-53934` — the over-cap grounded brake.
+            // `:54553-54558` — the over-cap grounded brake.
             if npc.vy == 0.0 {
                 npc.vx *= 0.8;
                 npc.vy *= 0.8;
             }
         } else if npc.vx < num21 && npc.facing == 1 {
-            // `:53935-53942`.
+            // `:54560-54566`.
             npc.vx += num22;
             if npc.vx > num21 {
                 npc.vx = num21;
             }
         } else if npc.vx > -num21 && npc.facing == -1 {
-            // `:53943-53950` — the C#'s `> num21` clamp is a vanilla quirk
+            // `:54568-54575` — the C#'s `> num21` clamp is a vanilla quirk
             // (it never fires on the negative accel); kept 1:1.
             npc.vx -= num22;
             if npc.vx > num21 {
                 npc.vx = num21;
             }
         }
-        // `:53951-53966` — the StepDown / StepUp.
+        // `:54576-54591` — the StepDown / StepUp.
         let home_y = npc.home.map(|(_, y)| y).unwrap_or(-1);
         let mut flag23 = true;
         if (home_y * 16 - 32) as f32 > npc.y {
@@ -368,7 +420,7 @@ pub fn town_critter_step(
         if npc.vy >= 0.0 {
             town::town_step_up(world, npc, flag23);
         }
-        // `:53967-54196` — the grounded obstacle / jump block.
+        // `:54592-54821` — the grounded obstacle / jump block.
         if npc.vy == 0.0 {
             let num23 = ((npc.x + w / 2.0 + 15.0 * npc.facing as f32) / 16.0) as i32;
             let num24 = ((npc.y + h - 16.0) / 16.0) as i32;
@@ -377,10 +429,10 @@ pub fn town_critter_step(
                 world, npc, &[], num6, floor_x, flag12, flag22, num23, num24,
             );
             let mut flag24 = false;
-            // `:53975-53992` — the drown jump is isLikeATownNPC-gated
+            // `:54600-54618` — the drown jump is isLikeATownNPC-gated
             // (false for the critters) — skipped, flag25 stays false.
             let flag25 = false;
-            // `:53993-54017` — the avoidFalling walk-stop.
+            // `:54619-54643` — the avoidFalling walk-stop.
             if avoid_falling3 && !flag24 {
                 let num29 = ((npc.x + w / 2.0) / 16.0) as i32;
                 let mut num30 = 0;
@@ -403,13 +455,13 @@ pub fn town_critter_step(
                     npc.local_ai[3] = 40.0;
                 }
             }
-            // `:54018-54023` — the stuck-at-X direction flip.
+            // `:54644-54649` — the stuck-at-X direction flip.
             if npc.x == npc.local_ai[3] && !flag24 {
                 npc.facing *= -1;
                 npc.net_update = true;
                 npc.local_ai[3] = num25;
             }
-            // `:54024-54038` — the drown countdown / the -1 latch.
+            // `:54650-54664` — the drown countdown / the -1 latch.
             if flag22 && !flag24 {
                 if npc.local_ai[3] > num25 {
                     npc.local_ai[3] = num25;
@@ -420,17 +472,18 @@ pub fn town_critter_step(
             } else {
                 npc.local_ai[3] = -1.0;
             }
-            // `:54039-54042` — the three probe tiles + the short flag.
+            // `:54665-54668` — the three probe tiles + the short flag.
             let tile5 = town::tile_at(world, num23, num24 - 2);
             let tile4 = town::tile_at(world, num23, num24 - 1);
             let tile3 = town::tile_at(world, num23, num24);
             let flag26 = (h as i32) / 16 < 3;
-            // `:54043-54080` — the door open is townNPC-gated (skipped).
-            // `:54081-54195` — the obstacle jump ladder.
+            // `:54669-54706` — the door open is townNPC-gated (skipped).
+            // `:54709-54821` — the obstacle jump ladder.
             let moving_forward = (npc.vx < 0.0 && npc.facing == -1)
                 || (npc.vx > 0.0 && npc.facing == 1);
             if moving_forward {
                 let mut flag27 = false;
+                let mut flag28 = false;
                 let solid5 = tile5.is_some_and(|t| {
                     town::nactive(t) && town::raw_solid(t.kind) && !town::raw_solid_top(t.kind)
                 });
@@ -440,72 +493,113 @@ pub fn town_critter_step(
                 let solid3 = tile3.is_some_and(|t| {
                     town::nactive(t) && town::raw_solid(t.kind) && !town::top_slope(t)
                 });
-                // `:54087-54112` — the 3-tile wall (the -6 jump).
+                // `:54713-54738` — the 3-tile wall (the -6 jump).
                 if solid5 && (!flag26 || solid4) {
                     if !town::solid_tiles_versatile(world, num23 - npc.facing * 2, num23 - npc.facing, num24 - 5, num24 - 1)
                         && !town::solid_tiles(world, num23, num23, num24 - 5, num24 - 3)
                     {
                         npc.vy = -6.0;
                         npc.net_update = true;
+                    } else if flag17 {
+                        // `:54729-54732` — fleeing into the wall: the standoff
+                        // (flag28) + the turn.
+                        flag28 = true;
+                        flag27 = true;
                     } else if !flag25 {
                         flag27 = true;
                     }
                 } else if solid4 {
-                    // `:54113-54129` — the 2-tile wall (the -5 jump).
+                    // `:54739-54755` — the 2-tile wall (the -5 jump).
                     if !town::solid_tiles_versatile(world, num23 - npc.facing * 2, num23 - npc.facing, num24 - 4, num24 - 1)
                         && !town::solid_tiles(world, num23, num23, num24 - 4, num24 - 2)
                     {
                         npc.vy = -5.0;
                         npc.net_update = true;
+                    } else if flag17 {
+                        // `:54746-54749` — the fleeing standoff.
+                        flag28 = true;
+                        flag27 = true;
                     } else {
                         flag27 = true;
                     }
                 } else if npc.y + h - (num24 * 16) as f32 > 20.0 && solid3 {
-                    // `:54130-54146` — the step-up (the -4.4 jump).
+                    // `:54756-54772` — the step-up (the -4.4 jump).
                     if !town::solid_tiles_versatile(world, num23 - npc.facing * 2, num23, num24 - 3, num24 - 1)
                     {
                         npc.vy = -4.4;
                         npc.net_update = true;
+                    } else if flag17 {
+                        // `:54763-54766` — the fleeing standoff.
+                        flag28 = true;
+                        flag27 = true;
                     } else {
                         flag27 = true;
                     }
                 } else if avoid_falling3 {
-                    // `:54147-54157` — the ledge turn.
+                    // `:54773-54788` — the ledge turn.
                     if !flag25 {
                         flag27 = true;
                     }
+                    if flag17 {
+                        // `:54779-54782` — the fleeing standoff, no turn.
+                        flag28 = true;
+                    }
                 }
-                // `:54163-54170` — flag28 (the friendly flee) is flag17-
-                // gated (false on the solo path) — skipped.
-                // `:54171-54176` — the obstacle direction + velocity flip.
+                // `:54789-54796` — the fleeing standoff: park and enter
+                // state 8 (240 ticks).
+                if flag28 {
+                    keepwalking3 = false;
+                    npc.vx = 0.0;
+                    npc.ai[0] = 8.0;
+                    npc.ai[1] = 240.0;
+                    npc.net_update = true;
+                }
+                // `:54797-54802` — the obstacle direction + velocity flip.
                 if flag27 {
                     npc.facing *= -1;
                     npc.vx *= -1.0;
                     npc.net_update = true;
                 }
-                // `:54177-54181` — keepwalking refreshes the timer.
+                // `:54803-54807` — keepwalking refreshes the timer.
                 if keepwalking3 {
                     npc.ai[1] = 90.0;
                     npc.net_update = true;
                 }
-                // `:54182-54185` — a jump latches the stuck-X.
+                // `:54808-54811` — a jump latches the stuck-X.
                 if npc.vy < 0.0 {
                     npc.local_ai[3] = npc.x;
                 }
             }
-            // `:54187-54190` — the wet jump boost.
+            // `:54813-54816` — the wet jump boost.
             if npc.vy < 0.0 && npc.wet {
                 npc.vy *= 1.2;
             }
-            // `:54191-54194` — the critter jump boost (×1.2, !flag8).
+            // `:54817-54820` — the critter jump boost (×1.2, !flag8).
             if npc.vy < 0.0 && town::town_critter(net_id) && !flag8 {
                 npc.vy *= 1.2;
             }
+        } else if npc.ai[0] == 8.0 {
+            // `:54893-54922` — the standoff hold (state 8): the timer
+            // refreshes while a threat is still stamped (`:54897-54901`),
+            // and expiry draws `Next(60)` twice (`:54918`/`:54920`).
+            npc.vx *= 0.8;
+            npc.ai[1] -= 1.0;
+            if npc.ai[1] < 60.0 && flag17 {
+                npc.ai[1] = 180.0;
+                npc.net_update = true;
+            }
+            if npc.ai[1] <= 0.0 {
+                npc.ai[0] = 0.0;
+                npc.ai[1] = 60.0 + rng.next_max(60) as f32;
+                npc.ai[2] = 0.0;
+                npc.local_ai[3] = 30.0 + rng.next_max(60) as f32;
+                npc.net_update = true;
+            }
         } else if false {
-            // `:54197-54225` — the flag15 (IsTownSlime) airborne ledge
+            // `:54823-54850` — the flag15 (IsTownSlime) airborne ledge
             // brake — false for every ported critter (the module doc).
         }
-        // `:54226-54242` — the 30-tick stuck detector.
+        // `:54852-54868` — the 30-tick stuck detector.
         if npc.old_x == npc.x
             && npc.old_y == npc.y
             && npc.old_vx == npc.vx
@@ -578,7 +672,7 @@ mod tests {
 
     #[test]
     fn the_head_faces_the_target_and_stamps_the_home_tile() {
-        // `:53278-53295` — a targetless critter faces the player and
+        // `:53891-53908` — a targetless critter faces the player and
         // stamps home on the first tick.
         let w = ground();
         let players = [cand(1200.0, 900.0)];
@@ -590,12 +684,12 @@ mod tests {
         assert_eq!(n.facing, 1, "the player is to the right");
         assert_eq!(n.sprite_dir, 1);
         assert!(n.home.is_some(), "the home tile stamps");
-        assert_eq!(n.direction_y, -1, ":53308");
+        assert_eq!(n.direction_y, -1, ":53921");
     }
 
     #[test]
     fn the_idle_decay_zeroes_a_small_velocity() {
-        // `:53701-53712` — the 0.1 decay; a vx inside [-0.1, 0.1] zeroes.
+        // `:54317-54328` — the 0.1 decay; a vx inside [-0.1, 0.1] zeroes.
         let w = ground();
         let players = [cand(1000.0, 900.0)];
         let mut n = duck(1000.0, 944.0);
@@ -609,7 +703,7 @@ mod tests {
         let mut mirror = rng.clone();
         town_critter_step(&mut n, &w, &ctx(&players), &mut rng);
         assert_eq!(n.vx, 0.0, "the dead-band zeroes");
-        // `:53782` — `Main.rand.Next(80) == 0 && localAI[3] == 0f`: the
+        // `:54405` — `Main.rand.Next(80) == 0 && localAI[3] == 0f`: the
         // draw is FIRST and fires every in-band idle tick; only the
         // LATCH is gated by localAI[3] (here it stays > 0, no turn).
         let _ = mirror.next_max(80);
@@ -619,7 +713,7 @@ mod tests {
 
     #[test]
     fn the_walk_accelerates_toward_the_cap_one() {
-        // `:53935-53942` — vx < 1 && direction 1 → += 0.07, clamp 1.
+        // `:54560-54566` — vx < 1 && direction 1 → += 0.07, clamp 1.
         let w = ground();
         let players = [cand(1000.0, 900.0)];
         let mut n = duck(1000.0, 944.0);
@@ -637,7 +731,7 @@ mod tests {
 
     #[test]
     fn the_walk_end_arms_the_critter_idle_timer() {
-        // `:53817-53832` — ai[1] <= 0 → ai[0] 0, ai[1] = 300 + Next(300)
+        // `:54440-54455` — ai[1] <= 0 → ai[0] 0, ai[1] = 300 + Next(300)
         // - Next(100) (the critter arm), localAI[3] = 60.
         let w = ground();
         let players = [cand(1000.0, 900.0)];
@@ -645,7 +739,7 @@ mod tests {
         n.target = 0;
         n.home = Some((62, 60));
         n.ai[0] = 1.0;
-        n.ai[1] = 0.0; // expires this tick (the :53815 decrement → -1)
+        n.ai[1] = 0.0; // expires this tick (the :54438 decrement → -1)
         n.vx = 0.0;
         n.vy = 0.0;
         let mut rng = UnifiedRandom::new(5);
@@ -655,14 +749,14 @@ mod tests {
         let base = mirror.next_max(300);
         let crit = mirror.next_max(100);
         assert_eq!(n.ai[1], 300.0 + base as f32 - crit as f32);
-        // `:54037` — the walk tail's drown `else` overwrites the arm's 60
+        // `:54661` — the walk tail's drown `else` overwrites the arm's 60
         // with -1 in the SAME tick when flag22 is false.
         assert_eq!(n.local_ai[3], -1.0);
     }
 
     #[test]
     fn the_frog_wet_flee_arms_the_swim_timer() {
-        // `:53641-53648` — the Frog (flag10) wet → ai[0] 1, ai[1] =
+        // `:54257-54264` — the Frog (flag10) wet → ai[0] 1, ai[1] =
         // 200 + Next(500, 700).
         let w = ground();
         let players = [cand(1000.0, 900.0)];
@@ -678,5 +772,47 @@ mod tests {
         let draw = mirror.next_range(500, 700);
         assert_eq!(n.ai[1], 200.0 + draw as f32);
         assert_eq!(n.local_ai[3], 0.0);
+    }
+
+    #[test]
+    fn a_wet_duck_queues_the_takeoff_transform() {
+        // `:53793-53797` — a wet (or |vy| > 4) Duck 362 queues
+        // Transform(363) and RETURNS before the state machine.
+        let w = ground();
+        let players = [cand(1200.0, 900.0)];
+        let mut n = duck(1000.0, 944.0);
+        n.target = 0;
+        n.home = Some((62, -1));
+        n.ai[0] = 0.0;
+        n.wet = true;
+        let mut rng = UnifiedRandom::new(0);
+        let mirror = rng.clone();
+        town_critter_step(&mut n, &w, &ctx(&players), &mut rng);
+        assert_eq!(n.wants_transform, Some(363), "the Duck2 request");
+        assert_eq!(n.kind, NpcKind::Duck, "the drain is the sim's job");
+        assert_eq!(rng, mirror, "the takeoff draws nothing");
+        assert_eq!(n.ai[0], 0.0, "no state machine this tick");
+    }
+
+    #[test]
+    fn the_night_home_band_block_skips_a_sentinel_floor() {
+        // `:54387` — at night `!flag` is false and the critter's floor is
+        // (homeX, -1) (`:53411-53414`), so IsInAGoodRestingSpot never holds:
+        // the ±25 band / Next(80) latch block is skipped, drawing nothing.
+        let mut w = ground();
+        w.day_time = false;
+        let players = [cand(1000.0, 900.0)];
+        let mut n = duck(1000.0, 944.0);
+        n.target = 0;
+        n.home = Some((62, -1));
+        n.ai[0] = 0.0;
+        n.ai[1] = 500.0;
+        n.local_ai[3] = 0.0;
+        n.facing = 1;
+        let mut rng = UnifiedRandom::new(0);
+        let mirror = rng.clone();
+        town_critter_step(&mut n, &w, &ctx(&players), &mut rng);
+        assert_eq!(rng, mirror, "no Next(80) draw at night");
+        assert_eq!(n.facing, 1, "no home-band flip");
     }
 }

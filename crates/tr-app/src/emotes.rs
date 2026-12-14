@@ -457,6 +457,12 @@ pub struct EmoteSystem {
     /// (`loop.rs`'s `CursorMoved`, the Bug-17 front-end pattern); the draw
     /// derives its highlight from the pointer directly (house style).
     pub hover: Option<i32>,
+    /// `Main.emoteMouseOver` — the inventory emote button's hover latch for
+    /// `Main.DoStatefulTickSound(ref emoteMouseOver, flag)`
+    /// (`Main.cs:43540`). The click itself plays its own sound 12
+    /// (`:43536`), so a faithful first-hover frame emits the hover tick AND
+    /// the click tick. `#[derive(Default)]` starts it clear.
+    pub emote_button_mouse_over: bool,
 }
 
 impl EmoteGates {
@@ -634,7 +640,6 @@ impl EmoteSystem {
                 frame: 0,
                 frame_counter: 0,
             });
-            self.next_id = self.next_id.max(id);
         }
         self.on_bubble_change(id);
     }

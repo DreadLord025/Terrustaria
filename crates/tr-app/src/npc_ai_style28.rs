@@ -1,5 +1,5 @@
 //! The aiStyle-28 family arm — the Wall of Flesh Eye (`NPC.AI()`'s
-//! `else if (this.aiStyle == 28)` block, `NPC.cs:26053-26208`).
+//! `else if (this.aiStyle == 28)` block, `NPC.cs:26228-26385`).
 //!
 //! S1-D-3 (aiStyle-28 round): this module is the faithful 1:1 port of the
 //! arm as pure functions over `Npc` + a small context seam.
@@ -10,18 +10,18 @@
 //! keeps the raw life ints + the INT band statics fresh in slot order).
 //!
 //! The only type on this style is `NPCID.WallofFleshEye` (114,
-//! `ID/NPCID.cs:10905`); its `SetDefaults` row (`NPC.cs:10361-10377`):
+//! `ID/NPCID.cs:11299`); its `SetDefaults` row (`NPC.cs:10401-10417`):
 //! 100×100 raw, aiStyle 28, damage 50, defense 0, lifeMax 8000,
 //! `SoundID.NPCHit8`/`NPCDeath10`, noGravity, noTileCollide, behindTiles,
 //! knockBackResist 0, scale 1.2, value 80000. `SetDefaults` then multiplies
-//! the raw width/height by the scale (`:17810-17811`), so the live hitbox is
+//! the raw width/height by the scale (`:17970-17971`), so the live hitbox is
 //! 120×120; the port's static table stores that baked size
 //! (`npc/data.rs`: `ai_style() == 28`, size (120, 120)). The arm's
 //! `- height/2` therefore subtracts 60, matching the C#'s post-scale
-//! `base.height` of 120 (`:26070`). There are no per-type branches inside
+//! `base.height` of 120 (`:26246`). There are no per-type branches inside
 //! the arm — the whole block below is the family.
 //!
-//! RNG by construction: the C# arm (`NPC.cs:26053-26208`) draws NO
+//! RNG by construction: the C# arm (`NPC.cs:26228-26385`) draws NO
 //! `Main.rand` — every `Next` in the WoF fight lives in the wall's own
 //! aiStyle-27 arm and the Hungry's aiStyle-29 arm, not here. The pacing
 //! is deterministic counters (`localAI[1]` the tick accumulator,
@@ -32,36 +32,45 @@
 //!
 //! Faithfulness notes vs the live `update_wof_eye` (the wiring round
 //! replaces it with this arm):
-//! * `position.X = wof.position.X` is a LITERAL copy (`:26066`) — no
+//! * `position.X = wof.position.X` is a LITERAL copy (`:26241`) — no
 //!   `- width/2` centering (the live arm subtracts it).
 //! * The band midpoint `(wofDrawAreaBottom + wofDrawAreaTop) / 2`
-//!   (`:26069`) is INTEGER division — both statics are `int`
-//!   (`Main.cs:757`/`:759`); the live arm uses f32 throughout.
+//!   (`:26244`) is INTEGER division — both statics are `int`
+//!   (`Main.cs:840`/`:842`); the live arm uses f32 throughout.
 //! * The hp ladder compares `(double)life < (double)lifeMax * k`
-//!   (`:26127` etc.) in f64, not a precomputed f32 ratio.
-//! * The pacing counters are `localAI[1]`/`localAI[2]` (`:26126`+), not
+//!   (`:26303` etc.) in f64, not a precomputed f32 ratio.
+//! * The pacing counters are `localAI[1]`/`localAI[2]` (`:26302`+), not
 //!   `ai[1]`/`ai[2]` (the live arm rides the wrong array).
-//! * The `CanHit` sight gate (`:26167`) returns BEFORE the counters
+//! * The `CanHit` sight gate (`:26343`) returns BEFORE the counters
 //!   reset — a blocked tick keeps its accumulated `localAI[1]`.
-//! * The aim rotation multiplies the delta by the distance (`:26097-
-//!   26098`, `num377 *= num379` — a C# quirk; the angle is unchanged for
+//! * The aim rotation multiplies the delta by the distance (`:26273-
+//!   26274`, `num377 *= num379` — a C# quirk; the angle is unchanged for
 //!   a positive scale, but the operation order is kept verbatim).
-//! * The shot spawns at centre + one velocity step (`:26203-26205`,
+//! * The shot spawns at centre + one velocity step (`:26380-26382`,
 //!   `vector34.X += num377` before `NewProjectile`), and the shot aim
-//!   uses the FLOAT player half-width (`:26198`, `width * 0.5f`) while
-//!   the rotation aim uses the INTEGER half (`:26093`, `(width / 2)`).
+//!   uses the FLOAT player half-width (`:26374`, `width * 0.5f`) while
+//!   the rotation aim uses the INTEGER half (`:26268`, `(width / 2)`).
 //! * The arm does NOT integrate `position += velocity` — the eye is
 //!   `noTileCollide`, so `UpdateNPC` integrates after `AI()`
-//!   (`NPC.cs:90498`); the caller owns the step.
-//! * `this.active = false` (`:26057`) has no port field — the port's
-//!   death convention `hp = 0` stands in (same as the live arm).
-//! * `realLife = Main.wofNPCIndex` (`:26060`) — the port's carrier
-//!   machinery is worm-keyed (`Npc::carrier_index`); the eye's life
-//!   pool rides the `wof_life` mirror below until a WoF carrier lands.
-//! * `Main.netMode == 1` early return (`:26121-26124`) rides
-//!   `Style28Context::net_client`; `Main.expertMode` (`:26147`) rides
-//!   `Style28Context::expert` (the port is single-difficulty today).
-#![allow(dead_code)] // WIRED (S1-D-3 W-1); the expert arms stay parked behind the classic flag
+//!   (`NPC.cs:91657` `AI();`, integration `:91729-91742`); the caller owns
+//!   the step.
+//! * `this.active = false` (`:26232`) has no port field — the port stands
+//!   it in with `hp = 0` PLUS the `moon_despawn_kill` bypass, so the death
+//!   pass skips checkDead/NPCLoot (loot, coins, kill credit, banner, death
+//!   cue) like the C# deactivation; `spawn_no_cycle` still latches (the
+//!   caller's unconditional write — the recorded residual).
+//! * `realLife = Main.wofNPCIndex` (`:26235`) — MODELLED (a04-s087-1): the
+//!   port's carrier machinery now special-cases `WallOfFleshEye` in
+//!   `Npc::carrier_index`/`Npc::has_carrier` (the carrier is the live
+//!   `WallOfFlesh` slot), so strikes route to the wall's pool and the sim's
+//!   `realLife` pool pass pays/mirrors them (`world_sim/npcs.rs`). The
+//!   `wof_life` mirror below is the AI's own `:26236-26239` read.
+//! * `Main.netMode == 1` early return (`:26297-26300`) rides
+//!   `Style28Context::net_client` (always false — the port is a
+//!   single-player host, where the C# never sees netMode 1 either);
+//!   `Main.expertMode` (`:26323`) rides `Style28Context::expert`, filled
+//!   from the live `npc_expert_mode(world)` (`npc.rs::ai_028_wof_eye_family`).
+#![allow(dead_code)] // WIRED (S1-D-3 W-1); kept for the test-only fixtures
 
 use crate::npc::Npc;
 use crate::npc_target::{target_closest, TargetCandidate};
@@ -73,65 +82,74 @@ use tr_core::World;
 /// wall's own slot.
 #[derive(Clone, Copy, Debug)]
 pub struct Style28Context {
-    /// `Main.wofNPCIndex >= 0` (`NPC.cs:26055`, `Main.cs:755`).
+    /// `Main.wofNPCIndex >= 0` (`NPC.cs:26230`, `Main.cs:838`).
     pub wof_present: bool,
-    /// `Main.npc[Main.wofNPCIndex].life` (`:26061-26064`, `:26127`+).
+    /// `Main.npc[Main.wofNPCIndex].life` (`:26236-26239`, `:26303`+).
     pub wof_life: i32,
     /// `Main.npc[Main.wofNPCIndex].lifeMax` (the ladder's f64 base).
     pub wof_life_max: i32,
-    /// `Main.npc[Main.wofNPCIndex].position.X` (`:26066`).
+    /// `Main.npc[Main.wofNPCIndex].position.X` (`:26241`).
     pub wof_x: f32,
-    /// `Main.npc[Main.wofNPCIndex].direction` (`:26067`).
+    /// `Main.npc[Main.wofNPCIndex].direction` (`:26242`).
     pub wof_dir: i32,
-    /// `Main.wofDrawAreaTop` (`Main.cs:757`) — an INT in the C#.
+    /// `Main.wofDrawAreaTop` (`Main.cs:840`) — an INT in the C#.
     pub wof_draw_top: i32,
-    /// `Main.wofDrawAreaBottom` (`Main.cs:759`) — an INT in the C#.
+    /// `Main.wofDrawAreaBottom` (`Main.cs:842`) — an INT in the C#.
     pub wof_draw_bottom: i32,
-    /// `Main.expertMode` (`:26147-26156`).
+    /// `Main.expertMode` (`:26323-26332`).
     pub expert: bool,
-    /// `Main.netMode == 1` (`:26121`) — the client skips the volley.
+    /// `Main.netMode == 1` (`:26297`) — the client skips the volley.
     pub net_client: bool,
-    /// `Main.EverLastingTicker` for the `targetSetFrame` stamp — not
-    /// plumbed into `Npc::update` yet (same stand-in as `update_zombie`).
+    /// `Main.EverLastingTicker` for the `targetSetFrame` stamp
+    /// (`NPC.cs:78736`). The live caller passes a literal 0
+    /// (`npc.rs::ai_028_wof_eye_family` — the port-wide ticker-plumb
+    /// residual), so `target_set_frame` is stamped 0 on every tick.
     pub ticker: u64,
 }
 
-/// `NPC.AI()`'s aiStyle-28 arm (`NPC.cs:26053-26208`), one tick.
+/// `NPC.AI()`'s aiStyle-28 arm (`NPC.cs:26228-26385`), one tick.
 /// `players` is the target-scan slice (at least one slot — the C# always
 /// has the 255 `Main.player` slots; the port's session player is slot 0).
 /// The shot request rides `Npc::wants_hostile_shot` (the existing seam,
 /// `(type, x, y, vx, vy, damage)`); the C#'s knockback `0f` and
 /// `Main.myPlayer` owner are the tuple's documented non-carried fields.
 pub fn style28_step(npc: &mut Npc, world: &World, ctx: &Style28Context, players: &[TargetCandidate]) {
-    // `:26055-26059` — no wall: deactivate and return.
+    // `:26230-26234` — no wall: deactivate and return.
     if !ctx.wof_present {
-        npc.hp = 0; // `this.active = false` — the port's death convention.
+        // `this.active = false` (`:26232-26233`): the `moon_despawn_kill`
+        // bypass keeps the death pass from running the full checkDead suite
+        // (the C# never reaches it for an inactive NPC).
+        npc.moon_despawn_kill = true;
+        npc.hp = 0;
         return;
     }
-    // `:26060` — `realLife = Main.wofNPCIndex` (the carrier note above).
-    // `:26061-26064` — the life mirror, only while the wall lives.
+    // `:26235` — `realLife = Main.wofNPCIndex` (MODELLED: a04-s087-1 routes
+    // the eye's strikes to the wall via `Npc::carrier_index`).
+    // `:26236-26239` — the AI's life mirror, only while the wall lives. A
+    // strike still booked on the eye via `pending_pool_damage` is paid by the
+    // sim's carrier pass, not here.
     if ctx.wof_life > 0 {
         npc.hp = ctx.wof_life;
     }
-    // `:26065` — `TargetClosest()` runs BEFORE the X/direction mirror,
+    // `:26240` — `TargetClosest()` runs BEFORE the X/direction mirror,
     // so its facing write is overwritten by the wall's direction below.
     target_closest(npc, world, players, true, 28, ctx.ticker);
     let (w, h) = npc.size();
-    // `:26066-26068` — the literal X copy + the direction/sprite mirror.
+    // `:26241-26243` — the literal X copy + the direction/sprite mirror.
     npc.x = ctx.wof_x;
     npc.facing = ctx.wof_dir;
     npc.sprite_dir = npc.facing;
-    // `:26069` — `(wofDrawAreaBottom + wofDrawAreaTop) / 2`: INTEGER
+    // `:26244` — `(wofDrawAreaBottom + wofDrawAreaTop) / 2`: INTEGER
     // division (both statics are `int`), then widened to float.
     let mut num376 = ((ctx.wof_draw_bottom + ctx.wof_draw_top) / 2) as f32;
-    // `:26070` — the half-band pick; `- height/2` sits OUTSIDE the `?:`
+    // `:26245-26246` — the half-band pick; `- height/2` sits OUTSIDE the `?:`
     // and `base.height / 2` is integer division.
     num376 = if !(npc.ai[0] > 0.0) {
         (num376 + ctx.wof_draw_bottom as f32) / 2.0
     } else {
         (num376 + ctx.wof_draw_top as f32) / 2.0
     } - (h as i32 / 2) as f32;
-    // `:26071-26083` — the ±1 band: outside it the velocity is ∓1,
+    // `:26247-26258` — the ±1 band: outside it the velocity is ∓1,
     // inside it zeroes and the position snaps to the target.
     if npc.y > num376 + 1.0 {
         npc.vy = -1.0;
@@ -141,22 +159,27 @@ pub fn style28_step(npc: &mut Npc, world: &World, ctx: &Style28Context, players:
         npc.vy = 0.0;
         npc.y = num376;
     }
-    // `:26084-26091` — the ±5 clamp (two one-sided ifs in the C#).
+    // `:26260-26267` — the ±5 clamp (two one-sided ifs in the C#).
     if npc.vy > 5.0 {
         npc.vy = 5.0;
     }
     if npc.vy < -5.0 {
         npc.vy = -5.0;
     }
-    // The aim (`:26092-26120`). The rotation aim reads the player's
-    // INTEGER half-extents (`:26093-26094`, `(float)(width / 2)`).
-    let p = &players[npc.target as usize];
+    // The aim (`:26268-26296`). The rotation aim reads the player's
+    // INTEGER half-extents (`:26269-26270`, `(float)(width / 2)`). The C#'s
+    // `Main.player[target]` always resolves (a fixed 256-slot array); the
+    // port's slice may be shorter, so a stale target reads the inactive
+    // placeholder instead of panicking (the `npc_target.rs:282` guard).
+    let p = players
+        .get(npc.target as usize)
+        .unwrap_or(&crate::npc_target::NO_TARGET);
     let mut vector34 = (npc.x + w * 0.5, npc.y + h * 0.5);
     let mut num377 = p.x + (p.width / 2) as f32 - vector34.0;
     let mut num378 = p.y + (p.height / 2) as f32 - vector34.1;
     let num379 = (num377 * num377 + num378 * num378).sqrt();
-    // `:26096` — `num380 = num379` is a dead store in the C# (never read).
-    // `:26097-26098` — the delta is MULTIPLIED by the distance (the C#
+    // `:26272` — `num380 = num379` is a dead store in the C# (never read).
+    // `:26273-26274` — the delta is MULTIPLIED by the distance (the C#
     // quirk; kept verbatim — a positive scale leaves atan2's angle).
     num377 *= num379;
     num378 *= num379;
@@ -164,8 +187,8 @@ pub fn style28_step(npc: &mut Npc, world: &World, ctx: &Style28Context, players:
     let npc_mid_x = npc.x + (w as i32 / 2) as f32;
     let p_aim_x = p.x + (p.width / 2) as f32;
     if npc.facing > 0 {
-        // `:26100-26110` — the atan2 is C#'s double `Math.Atan2` narrowed to
-        // f32 (`:26104`); the sibling style-29 arm uses the same seam.
+        // `:26276-26286` — the atan2 is C#'s double `Math.Atan2` narrowed to
+        // f32 (`:26280`); the sibling style-29 arm uses the same seam.
         if p_aim_x > npc_mid_x {
             npc.rotation = (0.0 - num378 as f64).atan2(0.0 - num377 as f64) as f32 + 3.14;
         } else {
@@ -173,18 +196,18 @@ pub fn style28_step(npc: &mut Npc, world: &World, ctx: &Style28Context, players:
             flag42 = false;
         }
     } else if p_aim_x < npc_mid_x {
-        // `:26112-26115` — the `else` covers direction <= 0.
+        // `:26288-26291` — the `else` covers direction <= 0.
         npc.rotation = (num378 as f64).atan2(num377 as f64) as f32 + 3.14;
     } else {
-        // `:26116-26120`.
+        // `:26292-26296`.
         npc.rotation = 0.0;
         flag42 = false;
     }
-    // `:26121-26124` — the client stops here (the server volleys).
+    // `:26297-26300` — the client stops here (the server volleys).
     if ctx.net_client {
         return;
     }
-    // The volley pacing (`:26125-26156`). `num381` is the burst length;
+    // The volley pacing (`:26301-26332`). `num381` is the burst length;
     // the ladder compares in f64 exactly like the C#'s `(double)` casts.
     let below = |k: f64| (ctx.wof_life as f64) < (ctx.wof_life_max as f64) * k;
     let mut num381 = 4i32;
@@ -206,7 +229,7 @@ pub fn style28_step(npc: &mut Npc, world: &World, ctx: &Style28Context, players:
         num381 += 3;
     }
     if ctx.expert {
-        // `:26147-26156`.
+        // `:26323-26332`.
         npc.local_ai[1] += 0.5;
         num381 += 1;
         if below(0.1) {
@@ -215,13 +238,13 @@ pub fn style28_step(npc: &mut Npc, world: &World, ctx: &Style28Context, players:
         }
     }
     if npc.local_ai[2] == 0.0 {
-        // `:26157-26164` — the idle 600-tick gate opens the burst.
+        // `:26333-26340` — the idle 600-tick gate opens the burst.
         if npc.local_ai[1] > 600.0 {
             npc.local_ai[2] = 1.0;
             npc.local_ai[1] = 0.0;
         }
     } else {
-        // `:26165-26170` — the 45-tick shot gate AND the sight line; a
+        // `:26341-26346` — the 45-tick shot gate AND the sight line; a
         // blocked tick returns BEFORE any counter reset.
         if !(npc.local_ai[1] > 45.0)
             || !crate::projectile::can_hit(
@@ -230,15 +253,15 @@ pub fn style28_step(npc: &mut Npc, world: &World, ctx: &Style28Context, players:
         {
             return;
         }
-        // `:26171-26176` — the reset, the burst index, the wrap.
+        // `:26347-26352` — the reset, the burst index, the wrap.
         npc.local_ai[1] = 0.0;
         npc.local_ai[2] += 1.0;
         if npc.local_ai[2] >= num381 as f32 {
             npc.local_ai[2] = 0.0;
         }
         if flag42 {
-            // `:26177-26206` — the shot: speed 9 / damage 11 / type 83
-            // with the hp ladder (`Projectile.cs:1632-1646`: the 83 is
+            // `:26353-26382` — the shot: speed 9 / damage 11 / type 83
+            // with the hp ladder (`Projectile.cs:1663-1676`: the 83 is
             // 4×4, aiStyle 1, hostile, penetrate 3, extraUpdates 2,
             // scale 1.7, timeLeft 600 — the port's `EYE_LASER` row).
             let mut num382 = 9.0f32;
@@ -256,7 +279,7 @@ pub fn style28_step(npc: &mut Npc, world: &World, ctx: &Style28Context, players:
                 num383 += 2;
                 num382 += 2.0;
             }
-            // `:26197-26202` — the shot aim re-reads the centre and uses
+            // `:26373-26378` — the shot aim re-reads the centre and uses
             // the FLOAT player half-extents this time (`width * 0.5f`);
             // the normaliser DIVIDES by the distance (no epsilon floor —
             // a zero distance yields the C#'s NaN/Inf verbatim).
@@ -266,7 +289,7 @@ pub fn style28_step(npc: &mut Npc, world: &World, ctx: &Style28Context, players:
             let scale = num382 / (num377 * num377 + num378 * num378).sqrt();
             num377 *= scale;
             num378 *= scale;
-            // `:26203-26205` — the spawn point steps one velocity ahead
+            // `:26380-26382` — the spawn point steps one velocity ahead
             // of the centre before `NewProjectile`.
             vector34.0 += num377;
             vector34.1 += num378;
@@ -275,7 +298,7 @@ pub fn style28_step(npc: &mut Npc, world: &World, ctx: &Style28Context, players:
         }
     }
     // No `position += velocity` here: the eye is noTileCollide, so
-    // `UpdateNPC` integrates after `AI()` (`NPC.cs:90498`).
+    // `UpdateNPC` integrates after `AI()` (`NPC.cs:91729-91742`, the `AI();` call at `:91657`).
 }
 
 #[cfg(test)]
@@ -330,9 +353,9 @@ mod tests {
         n
     }
 
-    /// `NPC.cs:26055-26059` — without a wall the eye deactivates
-    /// (`active = false` → the port's hp-0 convention) and nothing else
-    /// runs.
+    /// `NPC.cs:26230-26234` — without a wall the eye deactivates
+    /// (`active = false` → the port's `hp = 0` + `moon_despawn_kill`
+    /// bypass) and nothing else runs.
     #[test]
     fn the_eye_deactivates_without_a_wall() {
         let w = air();
@@ -341,11 +364,15 @@ mod tests {
         c.wof_present = false;
         style28_step(&mut n, &w, &c, &[cand(1340.0, 729.0)]);
         assert_eq!(n.hp, 0, "the active=false stand-in");
+        assert!(
+            n.moon_despawn_kill,
+            "the bypass that keeps the death pass off the loot suite"
+        );
         assert_eq!(n.local_ai[1], 0.0, "the arm returned before the pacing");
         assert_eq!(n.x, 1000.0, "no mirror ran");
     }
 
-    /// `NPC.cs:26061-26068` — the life mirror (only while the wall
+    /// `NPC.cs:26236-26243` — the life mirror (only while the wall
     /// lives), the LITERAL X copy (no `- width/2` centering) and the
     /// direction/spriteDirection mirror.
     #[test]
@@ -357,19 +384,19 @@ mod tests {
         c.wof_x = 1234.5;
         c.wof_dir = -1;
         style28_step(&mut n, &w, &c, &[cand(1340.0, 729.0)]);
-        assert_eq!(n.hp, 5000, "life = wof.life (:26063)");
-        assert_eq!(n.x, 1234.5, "position.X = wof.position.X, verbatim (:26066)");
+        assert_eq!(n.hp, 5000, "life = wof.life (:26238)");
+        assert_eq!(n.x, 1234.5, "position.X = wof.position.X, verbatim (:26241)");
         assert_eq!(n.facing, -1);
-        assert_eq!(n.sprite_dir, -1, "spriteDirection = direction (:26068)");
+        assert_eq!(n.sprite_dir, -1, "spriteDirection = direction (:26243)");
         // A dead wall's life does not overwrite the mirror.
         let mut n2 = eye(1100.0);
         n2.hp = 777;
         c.wof_life = 0;
         style28_step(&mut n2, &w, &c, &[cand(1340.0, 729.0)]);
-        assert_eq!(n2.hp, 777, "the life > 0 gate (:26061)");
+        assert_eq!(n2.hp, 777, "the life > 0 gate (:26236)");
     }
 
-    /// `NPC.cs:26069-26083` — the band midpoint is INTEGER division:
+    /// `NPC.cs:26244-26258` — the band midpoint is INTEGER division:
     /// top 1000 + bottom 1601 = 2601 → 1300 (not 1300.5), so the upper
     /// target is (1300 + 1000)/2 - height/2 = 1150 - 60 = 1090 exactly
     /// (the I4-4 120x120 Wall-of-Flesh-eye box). A y of 1090.25 sits
@@ -387,11 +414,11 @@ mod tests {
         // Outside the band: ±1 toward it, no snap.
         let mut n2 = eye(1200.0);
         style28_step(&mut n2, &w, &c, &[cand(1340.0, 729.0)]);
-        assert_eq!(n2.vy, -1.0, "above the target → rise (:26071-26074)");
-        assert_eq!(n2.y, 1200.0, "the arm does not integrate (:90498 owns it)");
+        assert_eq!(n2.vy, -1.0, "above the target → rise (:26247-26250)");
+        assert_eq!(n2.y, 1200.0, "the arm does not integrate (:91737 owns it)");
         let mut n3 = eye(1000.0);
         style28_step(&mut n3, &w, &c, &[cand(1340.0, 729.0)]);
-        assert_eq!(n3.vy, 1.0, "below the target → sink (:26075-26078)");
+        assert_eq!(n3.vy, 1.0, "below the target → sink (:26251-26254)");
         // The lower eye (ai[0] <= 0) picks the bottom half:
         // (1300 + 1601)/2 - 60 = 1390.5.
         let mut n4 = eye(1390.5);
@@ -401,7 +428,7 @@ mod tests {
         assert_eq!(n4.vy, 0.0);
     }
 
-    /// `NPC.cs:26100-26120` — the rotation: facing right with the player
+    /// `NPC.cs:26276-26296` — the rotation: facing right with the player
     /// to the right, `atan2(-dy·d, -dx·d) + 3.14f`. The fixture centres
     /// are 300 right / 400 up apart (dx 300, dy −400, d 500), so the
     /// angle is atan2(4, −3) + 3.14 ≈ 5.354297. With the player BEHIND
@@ -430,7 +457,7 @@ mod tests {
         n2.local_ai[1] = 46.0;
         n2.local_ai[2] = 1.0;
         style28_step(&mut n2, &w, &c, &[cand(500.0, 729.0)]);
-        assert_eq!(n2.rotation, 0.0, "the behind arm (:26106-26110)");
+        assert_eq!(n2.rotation, 0.0, "the behind arm (:26282-26286)");
         assert_eq!(n2.local_ai[2], 2.0, "the burst index advanced");
         assert!(n2.wants_hostile_shot.is_empty(), "flag42 false → no shot");
         // Facing left with the player left: atan2(dy·d, dx·d) + 3.14.
@@ -444,7 +471,7 @@ mod tests {
         assert!((n3.rotation - expected3).abs() < 1e-3, "{}", n3.rotation);
     }
 
-    /// `NPC.cs:26125-26176` — the pacing: the idle 600 gate, the 45-tick
+    /// `NPC.cs:26301-26352` — the pacing: the idle 600 gate, the 45-tick
     /// shot spacing and the `num381` burst wrap (4 at full hp).
     #[test]
     fn the_idle_600_gate_and_the_four_shot_burst_wrap() {
@@ -455,19 +482,19 @@ mod tests {
         // Idle: 600 accumulated → the ++ crosses 600 and opens the burst.
         n.local_ai[1] = 600.0;
         style28_step(&mut n, &w, &c, &p);
-        assert_eq!(n.local_ai[2], 1.0, "the burst opens (:26159-26163)");
+        assert_eq!(n.local_ai[2], 1.0, "the burst opens (:26335-26339)");
         assert_eq!(n.local_ai[1], 0.0);
         assert!(n.wants_hostile_shot.is_empty(), "no shot on the open tick");
         // 45 is not > 45: the gate holds.
         n.local_ai[1] = 44.0;
         style28_step(&mut n, &w, &c, &p);
-        assert_eq!(n.local_ai[1], 45.0, "45 is not > 45 (:26167)");
+        assert_eq!(n.local_ai[1], 45.0, "45 is not > 45 (:26343)");
         assert!(n.wants_hostile_shot.is_empty());
         // Three more shots wrap the index 2 → 3 → 4 → 0 (num381 = 4).
         for want in [2.0, 3.0, 0.0] {
             n.local_ai[1] = 46.0;
             style28_step(&mut n, &w, &c, &p);
-            assert_eq!(n.local_ai[2], want, "the burst index (:26172-26176)");
+            assert_eq!(n.local_ai[2], want, "the burst index (:26348-26352)");
         }
         assert_eq!(n.wants_hostile_shot.len(), 3);
         // Wrapped to idle: a 46-tick accumulator does NOT fire.
@@ -477,7 +504,7 @@ mod tests {
         assert_eq!(n.local_ai[1], 47.0);
     }
 
-    /// `NPC.cs:26127-26156` — the ladder compares `(double)life <
+    /// `NPC.cs:26303-26332` — the ladder compares `(double)life <
     /// (double)lifeMax * k`: at exactly 75 % (6000/8000) the first tier
     /// does NOT fire; one hp below it does. The expert adds 0.5/tick and
     /// a burst slot.
@@ -489,7 +516,7 @@ mod tests {
         c.wof_life = 6000; // exactly 0.75 — the `<` keeps the tier off
         let mut n = eye(1100.0);
         style28_step(&mut n, &w, &c, &p);
-        assert_eq!(n.local_ai[1], 1.0, "6000 < 6000 is false (:26127)");
+        assert_eq!(n.local_ai[1], 1.0, "6000 < 6000 is false (:26303)");
         c.wof_life = 5999;
         let mut n2 = eye(1100.0);
         style28_step(&mut n2, &w, &c, &p);
@@ -499,8 +526,8 @@ mod tests {
         c3.expert = true;
         let mut n3 = eye(1100.0);
         style28_step(&mut n3, &w, &c3, &p);
-        assert_eq!(n3.local_ai[1], 1.5, "the expert 0.5 (:26149)");
-        // The <0.1 tiers: classic +2, expert +2 more (:26144, :26153).
+        assert_eq!(n3.local_ai[1], 1.5, "the expert 0.5 (:26325)");
+        // The <0.1 tiers: classic +2, expert +2 more (:26320, :26329).
         let mut c4 = ctx();
         c4.wof_life = 799; // < 800 = 0.1 * 8000
         let mut n4 = eye(1100.0);
@@ -514,7 +541,7 @@ mod tests {
         assert_eq!(n5.local_ai[1], 8.5);
     }
 
-    /// `NPC.cs:26167` — the sight gate returns BEFORE the counters
+    /// `NPC.cs:26343` — the sight gate returns BEFORE the counters
     /// reset: a solid column between the eye and the player keeps the
     /// accumulated `localAI[1]` and the burst index.
     #[test]
@@ -540,7 +567,7 @@ mod tests {
         assert!(n.wants_hostile_shot.is_empty(), "no shot through the wall");
     }
 
-    /// `NPC.cs:26179-26205` — the shot: type 83, the 9-speed / 11-damage
+    /// `NPC.cs:26353-26382` — the shot: type 83, the 9-speed / 11-damage
     /// base with the <0.5/<0.25/<0.1 ladder, the FLOAT-half aim and the
     /// spawn one velocity step ahead of the centre.
     #[test]
@@ -554,11 +581,11 @@ mod tests {
         n.local_ai[2] = 1.0;
         style28_step(&mut n, &w, &c, &p);
         let shot = n.wants_hostile_shot.last().copied().expect("the volley");
-        assert_eq!(shot.0, 83, "the Eye Laser (:26181)");
-        assert_eq!(shot.5, 11, "the base damage (:26180)");
+        assert_eq!(shot.0, 83, "the Eye Laser (:26357)");
+        assert_eq!(shot.5, 11, "the base damage (:26356)");
         let sp = (shot.3 * shot.3 + shot.4 * shot.4).sqrt();
         assert!((sp - 9.0).abs() < 1e-3, "the 9 speed ({sp})");
-        // The spawn = centre + velocity, exactly (:26203-26205). The
+        // The spawn = centre + velocity, exactly (:26380-26382). The
         // shot aim uses FLOAT halves: the 120x120 eye at (1000, 1100)
         // centres at (1060, 1160); the player centre is (1350, 750).
         assert_eq!(shot.1, 1060.0 + shot.3, "centre.X + vx");
@@ -570,7 +597,7 @@ mod tests {
         n2.local_ai[2] = 1.0;
         style28_step(&mut n2, &w, &c, &p);
         let shot2 = n2.wants_hostile_shot.last().copied().expect("the volley");
-        assert_eq!(shot2.5, 12, "the <0.5 tier (:26182-26186)");
+        assert_eq!(shot2.5, 12, "the <0.5 tier (:26358-26362)");
         let sp2 = (shot2.3 * shot2.3 + shot2.4 * shot2.4).sqrt();
         assert!((sp2 - 10.0).abs() < 1e-3, "the 10 speed ({sp2})");
         // <0.1 (799/8000): speed 13, damage 15 (11+1+1+2).
@@ -580,12 +607,12 @@ mod tests {
         n3.local_ai[2] = 1.0;
         style28_step(&mut n3, &w, &c, &p);
         let shot3 = n3.wants_hostile_shot.last().copied().expect("the volley");
-        assert_eq!(shot3.5, 15, "the <0.1 tier (:26192-26196)");
+        assert_eq!(shot3.5, 15, "the <0.1 tier (:26368-26372)");
         let sp3 = (shot3.3 * shot3.3 + shot3.4 * shot3.4).sqrt();
         assert!((sp3 - 13.0).abs() < 1e-3, "the 13 speed ({sp3})");
     }
 
-    /// `NPC.cs:26121-26124` — the client (`Main.netMode == 1`) mirrors
+    /// `NPC.cs:26297-26300` — the client (`Main.netMode == 1`) mirrors
     /// and aims but never runs the volley pacing.
     #[test]
     fn the_client_returns_before_the_volley() {
@@ -602,7 +629,7 @@ mod tests {
         assert_ne!(n.rotation, 0.0, "the aim still ran");
     }
 
-    /// RNG by construction: the C# arm (`NPC.cs:26053-26208`) contains
+    /// RNG by construction: the C# arm (`NPC.cs:26228-26385`) contains
     /// no `Main.rand.Next` — the port takes no RNG parameter, so two
     /// identical inputs must produce identical state, shot included.
     /// This is the witness that the arm cannot perturb any RNG stream.

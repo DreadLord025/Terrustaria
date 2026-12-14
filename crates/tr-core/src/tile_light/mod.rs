@@ -1,7 +1,7 @@
 //! `Terraria.Graphics.Light.TileLightScanner` — the per-tile seed light.
 //!
 //! The original seeds each visible tile with `GetTileLight`
-//! (`TileLightScanner.cs:87`), which combines surface sunlight, the underworld glow,
+//! (`TileLightScanner.cs:89`), which combines surface sunlight, the underworld glow,
 //! glowing walls, self-lit tile types and liquids. The self-lit dispatch lives in
 //! [`scanner`]; the colour tables and the per-tile `FastRandom` live in [`palette`].
 //!
@@ -23,10 +23,10 @@ use crate::tile::*;
 use crate::unified_random::UnifiedRandom;
 use crate::world::World;
 
-/// `TileLightScanner.ApplyWallLight` (`TileLightScanner.cs:164`) — glowing walls
+/// `TileLightScanner.ApplyWallLight` (`TileLightScanner.cs:167`) — glowing walls
 /// (crystal, gem, living fire...). `wall_paint` is the sparse
 /// `Tile.wallColor()` stand-in (`World::wall_paint`); a painted glowing wall
-/// takes the paint colour at the /765 scaling of `TileLightScanner.cs:318-324`.
+/// takes the paint colour at the /765 scaling of `TileLightScanner.cs:323-329`.
 pub fn apply_wall_light(
     tile: &Tile,
     wall_paint: u8,
@@ -96,7 +96,7 @@ pub fn apply_wall_light(
         }
         _ => {}
     }
-    // `TileLightScanner.cs:318-324`: `if (flag && tile.wallColor() != 0)` —
+    // `TileLightScanner.cs:323-329`: `if (flag && tile.wallColor() != 0)` —
     // ONLY the flag arms (357/175) take the paint colour, at the /765 scaling
     // (3x dimmer than the painted-tile override). W4-d66: the previous
     // `l != 0` proxy painted every glowing wall, which the C# never does.
@@ -121,7 +121,7 @@ pub struct InvisibleBits {
     pub wall: bool,
 }
 
-/// `TileLightScanner.LightIsBlocked` (`TileLightScanner.cs:151-162`): a
+/// `TileLightScanner.LightIsBlocked` (`TileLightScanner.cs:154-165`): a
 /// light-blocking tile blocks, except an `invisibleBlock` one — that blocks
 /// only while invisible blocks are being shown (`DrawInvisibleWalls`); hidden,
 /// light passes through it like air.
@@ -132,24 +132,24 @@ pub fn light_blocked(tile: &Tile, invisible_block: bool, draw_invisible: bool) -
 }
 
 /// Effective `Main.tileNoSunLight[kind]` after the static init
-/// (`Main.cs:8387-8411`). The generated `TILE_NO_SUN_LIGHT` only carries the
+/// (`Main.cs:8673-8697`). The generated `TILE_NO_SUN_LIGHT` only carries the
 /// explicit assignment lines; the static ctor also runs a sweep
 /// `for (l = 0; l < TileID.Count; l++) if (Main.tileSolid[l]) Main.tileNoSunLight[l] = true;`
-/// (`:8389-8393`). That sweep lives in `Initialize_TileAndNPCData2`, which is
-/// called AFTER `Initialize_TileAndNPCData1` (`Main.cs:6609-6610`), so it sees
+/// (`:8673-8681`). That sweep lives in `Initialize_TileAndNPCData2`, which is
+/// called AFTER `Initialize_TileAndNPCData1` (`Main.cs:6894-6895`), so it sees
 /// the *final* `tileSolid` table — every solid kind is no-sun except the
-/// post-sweep clears at `:8396-8411` (the `SUN_TRANSPARENT_SOLID` list below).
+/// post-sweep clears at `:8682-8697` (the `SUN_TRANSPARENT_SOLID` list below).
 /// The `tileNoSunLight[427] = false` / `[435..439] = false` lines at
-/// `:9984,9994` run in `Initialize_TileAndNPCData1`, i.e. BEFORE the sweep, and
+/// `:10270,10272-10280` run in `Initialize_TileAndNPCData1`, i.e. BEFORE the sweep, and
 /// are therefore overwritten. `ApplySurfaceLight`/`ApplyHellLight`/
-/// `UpdateLightToSkyColor` all read this array (`TileLightScanner.cs:3145,
-/// :3242`; `LegacyLighting.cs:458`), so they must use this predicate, not the
+/// `UpdateLightToSkyColor` all read this array (`TileLightScanner.cs:3170,
+/// :3190, :3267, :3273`; `LegacyLighting.cs:457`), so they must use this predicate, not the
 /// raw table.
 ///
 /// B2-1 closed the generator's loop gap, so `TILE_SOLID` now includes the
 /// 435-439 / 255-268 / 727-732 writes and this predicate covers them too.
 pub fn tile_no_sun_light(kind: u16) -> bool {
-    /// `Main.tileNoSunLight[...] = false` at `Main.cs:8396-8411`, applied after
+    /// `Main.tileNoSunLight[...] = false` at `Main.cs:8682-8697`, applied after
     /// the solid sweep: solid kinds that still transmit direct sun light.
     const SUN_TRANSPARENT_SOLID: &[u16] = &[
         546, 379, 54, 328, 459, 19, 189, 196, 48, 232, 460, 541, 388, 748, 750,
@@ -160,11 +160,12 @@ pub fn tile_no_sun_light(kind: u16) -> bool {
     crate::tiledata::TILE_NO_SUN_LIGHT.has(kind) || crate::tiledata::TILE_SOLID.has(kind)
 }
 
-/// `TileLightScanner.ApplySurfaceLight` (`TileLightScanner.cs:3131`) — daylight
+/// `TileLightScanner.ApplySurfaceLight` (`TileLightScanner.cs:3152`) — daylight
 /// through walls and gem walls. `inv` carries the tile's Echo bits.
 ///
 /// The C# shimmer boost draws `Main.rand.NextFloat()` — the *global* `UnifiedRandom`
-/// (`TileLightScanner.cs:3162-3166`) — not the per-tile `FastRandom` that
+/// (`TileLightScanner.cs:3181-3188`: gate `:3181`, lazy `new UnifiedRandom()`
+/// `:3183-3185`, formula `:3187`) — not the per-tile `FastRandom` that
 /// `ApplyWallLight`/`ApplyTileLight` share. Vanilla scans with `FastParallel.For`
 /// over that one unsynchronised global stream (`TileLightScanner.cs:22-43`), so the
 /// exact per-cell sequence is a data race no deterministic port can replay. The port
@@ -172,6 +173,18 @@ pub fn tile_no_sun_light(kind: u16) -> bool {
 /// `NextFloat` mapping) from the scanner seed for this one draw, and deliberately
 /// does NOT advance the per-tile `FastRandom`: `ApplySurfaceLight` has no FastRandom
 /// parameter in C#, so the wall/tile draws that follow must keep vanilla's position.
+///
+/// a17-tlm-01-4 (cross-file, still open): a true shared `Main.rand` stand-in needs a
+/// `UnifiedRandom` carried by `LightParams` (`lighting/params.rs`) or a new
+/// `&mut UnifiedRandom` argument on `scanner::apply_tile_light`
+/// (`tile_light/scanner.rs`) plus its callers — both outside this drain pass — so
+/// the derived per-tile stream stays. Two facts make that acceptable: the seeding
+/// pass runs row-parallel on Rayon (`lighting/mod.rs:506-523`), so one shared
+/// stream would be racy and nondeterministic, and the C# stream is lazily
+/// tick-seeded (`new UnifiedRandom()` -> `Environment.TickCount`,
+/// `UnifiedRandom.cs:18-21`), i.e. vanilla's per-cell values cannot be replayed
+/// even single-threaded. Only the formula, distribution and channel placement are
+/// pinned.
 pub fn apply_surface_light(
     world: &World,
     tile: &Tile,
@@ -210,7 +223,7 @@ pub fn apply_surface_light(
             }
         } else if p.shimmer_alpha > 0.0 {
             // `Main.liquidAlpha[13]` — shimmer brightens the blue channel with
-            // `Main.rand.NextFloat()` (`TileLightScanner.cs:3162-3166`). Draw it
+            // `Main.rand.NextFloat()` (`TileLightScanner.cs:3187`). Draw it
             // from a dedicated per-tile `UnifiedRandom` (the C# algorithm) instead
             // of the shared per-tile `FastRandom`, whose next draw belongs to the
             // wall/tile passes: `ApplySurfaceLight` takes no FastRandom in C#.
@@ -262,7 +275,7 @@ pub fn apply_surface_light(
     }
 }
 
-/// `TileLightScanner.ApplyHellLight` (`TileLightScanner.cs:3240`): the wall
+/// `TileLightScanner.ApplyHellLight` (`TileLightScanner.cs:3261`): the wall
 /// gate accepts a hidden invisibleWall (`:3246`); unlike the surface pass there
 /// is no invisibleBlock transmit exemption here.
 pub fn apply_hell_light(
@@ -495,20 +508,21 @@ mod tests {
         assert_eq!(c, [0.0; 3], "non-light wall gets no hell seed");
     }
 
-    /// E1-7: the effective `Main.tileNoSunLight` (`Main.cs:8387-8411`). The
+    /// E1-7: the effective `Main.tileNoSunLight` (`Main.cs:8673-8697`). The
     /// solid sweep lives at the end of `Initialize_TileAndNPCData2`
-    /// (`:8389-8393`), which runs AFTER `Initialize_TileAndNPCData1`
-    /// (`:6609-6610`), so it sees the final `tileSolid` table. Every solid
+    /// (`:8673-8681`), which runs AFTER `Initialize_TileAndNPCData1`
+    /// (`:6894-6895`), so it sees the final `tileSolid` table. Every solid
     /// kind is therefore no-sun except the post-sweep clears; the
-    /// `tileNoSunLight[427]/[435..439] = false` lines at `:9984,9994` are in
+    /// `tileNoSunLight[427]/[435..439] = false` lines at `:10270,10272-10280` are in
     /// Data1 (before the sweep) and get overwritten. The generated
     /// `TILE_NO_SUN_LIGHT` carries only the raw assignment lines.
     #[test]
     fn e1_7_effective_no_sun_restores_the_solid_sweep() {
-        // Raw table misses the sweep's solid base. (Team blocks 727-732 are
-        // written by a C# loop the generator still omits from TILE_SOLID;
-        // that known W4-d66 data gap is tracked in docs/research/10-lighting.md
-        // and is not recoverable here without a frozen-hash A/B.)
+        // Raw table misses the sweep's solid base. Team blocks 727-732 are now
+        // part of TILE_SOLID (B2-1 closed the generator loop gap), so the sweep
+        // already sets their no-sun bit; `tile_no_sun_light(727..=732)` is true
+        // and matches the C# `for` loop at Main.cs:10256-10260 plus the sweep
+        // at :8677.
         for k in [0u16, 1, 53, 284, 427, 446] {
             assert!(
                 !crate::tiledata::TILE_NO_SUN_LIGHT.has(k),
@@ -516,7 +530,7 @@ mod tests {
             );
             assert!(tile_no_sun_light(k), "effective no-sun must include {k}");
         }
-        // The 15 post-sweep clears (`:8396-8411`) transmit direct sun.
+        // The 15 post-sweep clears (`:8682-8697`) transmit direct sun.
         for k in [
             546u16, 379, 54, 328, 459, 19, 189, 196, 48, 232, 460, 541, 388, 748, 750,
         ] {
@@ -529,7 +543,7 @@ mod tests {
     }
 
     /// E1-N1 witness: the `Main.liquidAlpha[13]` deep-water blue boost
-    /// (`TileLightScanner.cs:3160-3166`) is LIVE, not the dead code the W4-e19
+    /// (`TileLightScanner.cs:3181-3188`) is LIVE, not the dead code the W4-e19
     /// census claimed. `DrawWaters` ramps slot 13 for the ocean style
     /// (`Main.cs:57476-57489`; `IsLiquidStyleWater(13)` is true — only 1/11/14
     /// are excluded; `CalculateWaterStyle` case 4 returns 13 at `:57424`), and

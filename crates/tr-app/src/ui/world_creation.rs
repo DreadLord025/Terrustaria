@@ -27,8 +27,8 @@ use super::color;
 use super::in_rect;
 use super::panel;
 use super::text::{
-    BORDER_STRING_SHADOW, BorderFont, border_string, draw_border_string, hud_text_width,
-    large_text_width,
+    BORDER_STRING_SHADOW, BorderFont, border_string, draw_border_string, draw_border_string_faded,
+    hud_text_width, large_text_width,
 };
 use super::uistate;
 use crate::assets;
@@ -42,7 +42,7 @@ use crate::assets;
 pub const MAX_NAME_LENGTH: usize = 27;
 
 /// `Main.ActiveWorldFileData`'s creation defaults (`SetDefaultOptions`,
-/// `UIWorldCreation.cs:313-326`): a stand-in random name, a blank seed
+/// `UIWorldCreation.cs:314-327`): a stand-in random name, a blank seed
 /// (`ClearSeed` -> `""`, `:317`), the Medium size (`:318`), Normal difficulty
 /// — Journey only when the active player is Journey (`:319-322`) — and Random
 /// evil (`:323`). The size/difficulty/evil ids follow the source's private
@@ -57,12 +57,12 @@ pub struct NewWorldDraft {
     /// `RandomWorldName_*` keys). [`assign_random_world_name`] draws a fresh
     /// name through the same four `SelectRandom` calls and the 1-in-10000
     /// `SpecialWorldName.TheConstant` roll; the default at
-    /// `SetDefaultOptions` (`:313-326`) is the same composition.
+    /// `SetDefaultOptions` (`:314-327`) is the same composition.
     ///
     /// [`assign_random_world_name`]: NewWorldDraft::assign_random_world_name
     pub name: String,
     /// `_optionSeed` — blank means random (`FinishCreatingWorld`'s
-    /// `SetSeedToRandomWithCurrentEvents` branch, `:852-855`).
+    /// `SetSeedToRandomWithCurrentEvents` branch, `:987-989`).
     pub seed: String,
     /// `_optionSize` (`WorldSizeId`): 0 Small / 1 Medium / 2 Large.
     pub size: u8,
@@ -84,7 +84,7 @@ pub struct NewWorldDraft {
     pub is_special_seed_text: bool,
     /// `_secretSeedTextsEntered` (`:137`) — the micro-seed plaintexts the
     /// Advanced tab / seed keyboard enabled (`AddSeedFromSeedmenu`,
-    /// `:1363-1366`).
+    /// `:1372-1375`).
     pub secret_texts: Vec<String>,
     /// `_disabledSecretSeedTextsEntered` (`:139`) — the texts parked by
     /// `EnableSecretSeedOptions(false)` (`:777-783`).
@@ -96,6 +96,11 @@ pub struct NewWorldDraft {
     pub back_hovered_ever: bool,
     /// The Create panel's [`NewWorldDraft::back_hovered_ever`] twin.
     pub create_hovered_ever: bool,
+    /// The Advanced tab's persisted hover latches (`a11-wca-01-1`): the Apply
+    /// panel's `FadedMouseOut` restore (`UIWorldCreationAdvanced.cs:496`) and
+    /// the description title's first-hover-out swap (`:397-400`). Kept on the
+    /// shared draft so they survive the tab hops like the C# state object.
+    pub advanced_hover: super::world_creation_advanced::HoverLatch,
 }
 
 impl Default for NewWorldDraft {
@@ -105,7 +110,7 @@ impl Default for NewWorldDraft {
 }
 
 impl NewWorldDraft {
-    /// `SetDefaultOptions` (`UIWorldCreation.cs:313-326`) over the port's own
+    /// `SetDefaultOptions` (`UIWorldCreation.cs:314-327`) over the port's own
     /// inputs: `world_count` is `Main.WorldList.Count` at `NewWorldClick`
     /// (`UIWorldSelect.cs:113`), `active_difficulty` is
     /// `Main.ActivePlayerFileData.Player.difficulty` (`:319`).
@@ -114,7 +119,7 @@ impl NewWorldDraft {
     /// fresh `WorldFileData` (`:315`), whose `GameMode` is a plain int
     /// initialised to 0 (`WorldFileData.cs:45`). `_optionDifficulty`'s getter
     /// (`:121-131`) proxies `Main.GameMode` → `ActiveWorldFileData.GameMode`
-    /// (`Main.cs:2615-2632`), so it reads **Normal** at that point even when a
+    /// (`Main.cs:2814-2831`), so it reads **Normal** at that point even when a
     /// world from another mode was just loaded; the body's only difficulty
     /// write is the Creative arm for a difficulty-3 player (`:319-322`).
     /// `if active_difficulty == 3 { 3 } else { 0 }` is therefore faithful to
@@ -136,6 +141,7 @@ impl NewWorldDraft {
             disabled_secret_texts: Vec::new(),
             back_hovered_ever: false,
             create_hovered_ever: false,
+            advanced_hover: super::world_creation_advanced::HoverLatch::default(),
         }
     }
 
@@ -149,19 +155,6 @@ impl NewWorldDraft {
         !self.disabled_secret_texts.is_empty()
     }
 
-    /// `FinishCreatingWorld`'s seed join (`UIWorldCreation.cs:991-995`):
-    /// the entered micro-seed plaintexts prepend the base seed text with
-    /// `|` — the form `resolve_seed_text` re-splits. This is the raw join
-    /// (the music read uses it); the creation path wants
-    /// [`Self::finish_seed_text`], which applies the source's base-seed
-    /// selection (K5-11/K5-12).
-    pub fn effective_seed_text(&self) -> String {
-        if self.secret_texts.is_empty() {
-            return self.seed.clone();
-        }
-        format!("{}|{}", self.secret_texts.join("|"), self.seed)
-    }
-
     /// `FinishCreatingWorld`'s exact seed resolution (`UIWorldCreation.cs:
     /// 983-995`, K5-11/K5-12):
     ///
@@ -171,7 +164,7 @@ impl NewWorldDraft {
     ///   blank-seed rule;
     /// - otherwise the base is the typed text, trimmed to
     ///   `MAX_USER_SEED_TEXT_LENGTH = 40` (`Utils.TrimUserString`,
-    ///   `:828`/`WorldFileData.cs:481`);
+    ///   `:832`/`WorldFileData.cs:18`);
     /// - entered micro-seeds prepend the base with `|` (`:991-995`), so a
     ///   blank base randomises BEFORE the join (no trailing `|`).
     ///
@@ -218,7 +211,7 @@ impl NewWorldDraft {
         }
     }
 
-    /// `OnFinishedSettingSeed`'s state write (`UIWorldCreation.cs:817-828`):
+    /// `OnFinishedSettingSeed`'s state write (`UIWorldCreation.cs:821-902`):
     /// the trimmed text first goes through `TryApplyingCopiedSeed`
     /// (`WorldFileData.cs:219-274`), which — on success — writes the world
     /// size/game mode/evil/options and replaces the entered micro-seeds;
@@ -302,7 +295,7 @@ impl NewWorldDraft {
         true
     }
 
-    /// `AddSeedFromSeedmenu` (`:1363-1366`).
+    /// `AddSeedFromSeedmenu` (`:1372-1375`).
     pub fn add_seed_from_seedmenu(&mut self, seed: &str) {
         self.secret_texts.push(seed.to_string());
     }
@@ -656,6 +649,20 @@ pub const DIFFICULTY_ROWS: [[u8; 4]; 4] = [
     uistate::HC_COLOR,            // (`:431`)
 ];
 
+/// `AddWorldDifficultyOptions`'s row-0 `UIText` size (`UIWorldCreation.cs:
+/// 437-441`): `bool flag = Russian || Japanese active`, then
+/// `textSize = ((i == 0) & flag) ? 0.75f : 1f`. Only the Journey
+/// (`WorldDifficultyId.Creative`, `UI.Creative`) row shrinks — the other three
+/// keep 1.
+pub fn journey_title_scale() -> f32 {
+    let flag = matches!(
+        crate::lang::active_culture(),
+        tr_core::localization::GameCulture::Russian
+            | tr_core::localization::GameCulture::Japanese
+    );
+    if flag { 0.75 } else { 1.0 }
+}
+
 /// (label, title tint) per evil button (`:460-477`): `Lang.misc[103]` "Random"
 /// / `Lang.misc[101]` "Corruption" / `Lang.misc[102]` "Crimson" with White /
 /// `Color.MediumPurple` / `Color.IndianRed` (the XNA named colours,
@@ -689,13 +696,15 @@ pub const OPTION_BUTTON_COLOR: [u8; 4] = uistate::INVENTORY_DEFAULT_COLOR;
 /// * `fill` — the `PanelGrayscale` spliced-panel colour, always drawn:
 ///   `Color.Lerp(Color.Black, color, FadeFromBlack = 1) * _opacity = 0.7`
 ///   (`:233`).
-/// * `accent` — the colour of the button's top layer: the selected
-///   `CategoryPanelHighlight` inset rim at `Lerp(color, White, _whiteLerp =
-///   0.7) * 0.7` (`:236`), overridden by the hovered `CategoryPanelBorder`'s
-///   plain white (`:240` — the border draws last when both states hold); with
-///   neither state the same rim formula comes back — the 32x32 option-row
-///   icons' idle tint (`:247`). The 40x40 icon buttons are always selected
-///   (`option: true`), so their icons stay White (see `draw_icon_button`).
+/// * `accent` — the topmost layer: the hovered `CategoryPanelBorder`'s plain
+///   white (`:240`) when `hovered`, otherwise the `Lerp(color, White,
+///   _whiteLerp = 0.7) * 0.7` rim (`:236`), which is also the 32x32
+///   option-row icons' idle tint (`:247`). The rim and the hover border are
+///   **separate** C# passes — the selected rim is not recoloured by hover —
+///   so `draw_option_button` reads the rim from the `hovered = false` call
+///   and draws the border from the plain white. The 40x40 icon buttons are
+///   always selected (`option: true`), so their icons stay White (see
+///   `draw_icon_button`).
 pub fn option_button_colors(selected: bool, hovered: bool, color: [u8; 4]) -> ([u8; 4], [u8; 4]) {
     // `Color.Lerp(Color.Black, color, this.FadeFromBlack) * num` (`:233`) —
     // the lerp with 1.0 is `color` itself.
@@ -703,7 +712,8 @@ pub fn option_button_colors(selected: bool, hovered: bool, color: [u8; 4]) -> ([
     // `Color.Lerp(color, Color.White, this._whiteLerp) * num` (`:236`/`:247`).
     let rim = super::color::mul(lerp_rgb(color, [255, 255, 255, 255], 0.7), 0.7);
     let accent = match (selected, hovered) {
-        // `:240` — the hovered border is `_borderColor` = White.
+        // `:240` — the hovered border is `_borderColor` = White; it is a
+        // separate pass over the rim, not a recolour of it.
         (_, true) => [255, 255, 255, 255],
         // `:236` — the selected rim; `(false, false)` reads the same formula
         // back for the idle icon tint (`:247`).
@@ -1322,7 +1332,7 @@ fn translate_seed(seed_text: &str) -> i32 {
 }
 
 /// `FinishCreatingWorld`'s seed step (`UIWorldCreation.cs:852-858`): a blank
-/// seed takes `SetSeedToRandomWithCurrentEvents` (`:852-855`), a filled one
+/// seed takes `SetSeedToRandomWithCurrentEvents` (`:987-989`), a filled one
 /// `SetSeed(text)` (`:856-858`) whose translation is `translate_seed`. The
 /// port has no `Main.rand` session, so the blank case hashes the name through
 /// the same `Crc32` — deterministic per name, documented as the random-seed
@@ -1346,7 +1356,7 @@ pub fn seed_value(name: &str, seed_text: &str) -> u64 {
 /// seeds arrive with M5-SEED-2.
 ///
 /// The blank case: `SetSeedToRandomWithCurrentEvents`
-/// (`UIWorldCreation.cs:852-855`) picks a fresh random text — the port's
+/// (`UIWorldCreation.cs:987-989`) picks a fresh random text - the port's
 /// deterministic name-hash stand-in therefore yields a classic world, except
 /// in the Halloween window, where A10-7b prepends `pumpkinseason|`
 /// (`finish_seed_text_on`) and resolves the `halloweenGen` micro seed. This
@@ -1370,6 +1380,66 @@ pub fn seed_flags(seed_text: &str) -> tr_core::seeds::SeedFlags {
 pub fn seed_identity(seed_text: &str) -> (tr_core::seeds::SeedFlags, tr_core::seeds::MicroSeedFlags) {
     let (micro, classic, _) = tr_core::seeds::resolve_seed_text(seed_text);
     (classic, micro)
+}
+
+/// The gen-time starter-NPC ledger decoded into the save's `NpcRecord` shape —
+/// W4-g38 C5 / a01-s64-1. The `SpawnStarterNPCs` pass (`WorldGen.cs:19685-19897`)
+/// writes its spawns into `world.gen_npcs` as VANILLA netIDs
+/// (`starter_npcs.rs:168`), while the save persists the town roster as
+/// `WorldSide.npcs` (`SaveNPCs`, `WorldFile.cs:1729`) whose records carry the
+/// port's internal kind id (`NpcKind::to_u16`, `save.rs:198`) and the NPC's
+/// top-left position. The App's load path performs the same decode when it
+/// materialises the ledger (`app/mod.rs:5934-5966`; the background creation
+/// path mirrors it in `app/worldgen_job.rs`). Kinds the bestiary lacks are
+/// skipped — the load path skips them too.
+fn starter_npc_records(
+    ledger: &[tr_core::worldgen::starter_npcs::StarterNpc],
+) -> Vec<tr_core::save::NpcRecord> {
+    ledger
+        .iter()
+        .filter_map(|rec| {
+            let (kind, _) = crate::npc::kind_from_net_id(rec.kind as i32)?;
+            let (w, h) = kind.size();
+            // `NPC.getNewNPCName` (`NPC.cs:7310-7313`): a fixed key (the
+            // anniversary arms) resolves through the language table; otherwise
+            // the ledger's raw category draw word picks the name
+            // (`LanguageManager.cs:419`), leaving "" for a kind with no
+            // category (the C# `_ => ""` arm).
+            let given_name = if !rec.given_name_key.is_empty() {
+                crate::lang::text(rec.given_name_key)
+            } else if let Some(category) = crate::npc_names::name_category(rec.kind as i32) {
+                let count = crate::lang::category_size(category);
+                if count == 0 {
+                    String::new()
+                } else {
+                    // `Next(count) = floor(raw / 2147483647 * count)`, NOT
+                    // `raw % count` (`UnifiedRandom.cs:134-141`, A7-18).
+                    let idx = ((rec.name_roll as f64 / 2147483647.0) * count as f64) as usize;
+                    crate::lang::random_from_category(category, idx.min(count - 1))
+                }
+            } else {
+                String::new()
+            };
+            Some(tr_core::save::NpcRecord {
+                kind: kind.to_u16(),
+                given_name,
+                // `NPC.NewNPC`'s `Bottom = (X, Y)` (`NPC.cs:80770`): the ledger
+                // carries the bottom-centre anchor; the port's `Npc.x/y` is the
+                // top-left position.
+                x: rec.x - w * 0.5,
+                y: rec.y - h,
+                // `SpawnStarterNPCs` sets `homeless = true` on every starter
+                // record (`WorldGen.cs:19712/19736/.../19895`); `home_x/y` is
+                // the independent fallback, not a housed anchor.
+                homeless: true,
+                home_x: rec.home_x,
+                home_y: rec.home_y,
+                // -1 is the ledger's untouched sentinel; `SaveNPCs` writes 0 (the
+                // C# `townNpcVariationIndex` default).
+                variation_index: rec.variation.max(0),
+            })
+        })
+        .collect()
 }
 
 /// `FinishCreatingWorld` (`UIWorldCreation.cs:845-863`) through the port's
@@ -1441,9 +1511,22 @@ pub fn create_world_in(worlds_dir: &Path, draft: &NewWorldDraft) -> anyhow::Resu
     // (`WorldFile.cs:851-855`): the new-world save applies
     // `ResetTempsToDayTime` (`:1006-1038`) before the write.
     world.reset_temps_to_day_time();
+    // `WorldFile.SaveWorldFlags` (`WorldFile.cs:1268`) writes
+    // `DateTime.UtcNow.ToBinary()` on EVERY save — not the loaded value — so a
+    // freshly created world must stamp `LastPlayed` before the write
+    // (a11-save-01-8; the listing's mtime fallback then never fires).
+    world.last_played = tr_core::clock::utc_now_binary();
     // K5-2/D1-1: `Main.GetWorldPathFromName` sanitises the stem and appends
     // `2..n` so two same-named worlds never overwrite each other.
     let path = tr_core::save::world_path_in_dir(worlds_dir, name);
+    // a01-s64-1: `World.starter_npcs` is the save-side town roster every
+    // new-world save reads (`npcs: world.starter_npcs.clone()` below,
+    // `app/mod.rs:8827`, `app/worldgen_job.rs:303`). The generation pass fills
+    // only the netID ledger (`world.gen_npcs`), so decode it here before the
+    // write — a freshly created world then persists its starter NPC and the
+    // load restores it from the file's roster instead of re-running the
+    // ledger path.
+    world.starter_npcs = starter_npc_records(&world.gen_npcs);
     // `SaveChests`'s v7 section carries the gen-time loot (S1-A-4) — a load
     // reads it as the store, nothing re-rolls.
     let side = tr_core::save::WorldSide {
@@ -1520,7 +1603,7 @@ fn seed_title() -> String { crate::lang::text("UI.WorldCreationSeed") }
 fn name_empty() -> String { crate::lang::text("UI.WorldCreationNameEmpty") }
 fn seed_empty() -> String { crate::lang::text("UI.WorldCreationSeedEmpty") }
 
-/// `WorldFileData.MAX_USER_SEED_TEXT_LENGTH` (`WorldFileData.cs:19/:481`) —
+/// `WorldFileData.MAX_USER_SEED_TEXT_LENGTH` (`WorldFileData.cs:18`) -
 /// the seed plate's trim padding (`FillSeedContent`, `UIWorldCreation.cs:746`).
 pub const MAX_USER_SEED_TEXT_LENGTH: usize = 40;
 
@@ -1701,17 +1784,30 @@ pub(crate) fn draw_plate(
 /// the row tint, centred 8px right of the button's centre: the rows build the
 /// title UIText with `titleAlignmentX = 1f, titleWidthReduction = 16f`
 /// (`UIWorldCreation.cs:388, 437, 482`) — `Width (-16, 1)`, `HAlign 1`.
+///
+/// The selected rim and the hovered border are two separate C# passes
+/// (`GroupOptionButton.cs:234-241`): the `CategoryPanelHighlight` rim keeps
+/// `Lerp(color, White, 0.7) * 0.7` whatever `_hovered` says, and the
+/// `CategoryPanelBorder` after it is the plain `_borderColor` = White (`:120`).
+///
+/// `title_scale` is the `UIText` text size the ctor got (`:136`): 1 for every
+/// row except the Journey (Creative) difficulty button, which
+/// `AddWorldDifficultyOptions` builds at 0.75 under Russian/Japanese
+/// (`UIWorldCreation.cs:437-441`). It scales the measure, the 16 px line box
+/// and `DrawSelf`'s `-2*scale` lift.
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn draw_option_button(
     r: &mut SpriteRenderer,
     lookups: &assets::Lookups,
     rect: [f32; 4],
     title: &str,
     title_color: [u8; 4],
+    title_scale: f32,
     icon: Option<tr_render::SheetRect>,
     selected: bool,
     hovered: bool,
 ) {
-    let (fill, accent) = option_button_colors(selected, hovered, OPTION_BUTTON_COLOR);
+    let (fill, rim_color) = option_button_colors(selected, false, OPTION_BUTTON_COLOR);
     uistate::draw_spliced_panel(
         r,
         lookups,
@@ -1739,7 +1835,7 @@ pub(crate) fn draw_option_button(
             10.0,
             10.0,
             10.0,
-            color::tint(accent),
+            color::tint(rim_color),
         );
     }
     if hovered {
@@ -1752,7 +1848,7 @@ pub(crate) fn draw_option_button(
             10.0,
             10.0,
             10.0,
-            color::tint(accent), // `_borderColor` = White (`:120`)
+            color::tint([255, 255, 255, 255]), // `_borderColor` = White (`:120`)
         );
     }
     // The icon at `+1, +1` (`:249`), 32x32 as decoded (`UIWorldCreation.cs:
@@ -1771,28 +1867,28 @@ pub(crate) fn draw_option_button(
         [32.0, 32.0],
         color::tint(icon_tint),
     );
-    // The title `UIText` (`:136-144`): scale 1, V-centred, with `UIText`'s
+    // The title `UIText` (`:136-144`): `title_scale`, V-centred, with `UIText`'s
     // 4x1.5 black shadow pass before the colour (`UIText.cs:156-159`,
     // `ChatManager.DrawColorCodedStringShadow` spread 1.5). The rows build it
     // `titleAlignmentX = 1f, titleWidthReduction = 16f` (`UIWorldCreation.cs:
     // 388, 437, 482`) — `Width (-16, 1)`, `HAlign 1` — so the box ends 16px
     // short of the button's right edge and `UIText` centres the text on it
     // (`TextOriginX = 0.5`): the centre sits 8px right of the button's.
-    // The 16 px line box V-centred in 34 px, then `DrawSelf`'s
+    // The `16*scale` line box V-centred in 34 px, then `DrawSelf`'s
     // `position.Y -= 2*scale` (`UIText.cs:130-139`, `:186`) puts the glyph
-    // top at `rect.y + (34-16)/2 - 2 = +7` (K5-3).
-    // `UIText`'s `SetText` minimum and `HAlign = 1` (`UIElement.cs:315-319`):
-    // the plate is `max(Width(-16,1), MinWidth)` and its right edge pins to the
-    // button's, so the centred glyphs land at
-    // `right - (box + w)/2`. When the text fits (`box = rect.w - 16`) this is
-    // the old centre + 8 px; when it overflows the box stays right-anchored.
-    let w = mouse_text_width(r, lookups, title);
+    // top at `rect.y + (34-16*scale)/2 - 2*scale` (`+7` at scale 1, K5-3).
+    let w = hud_text_width(r, lookups, title, title_scale);
     let box_w = (rect[2] - 16.0).max(w);
-    border_string(
+    // The run draws at the row's `title_scale` (see above); `box_w` is the
+    // `max(Width(-16,1), MinWidth)` element the HAlign 1 pins to the right.
+    draw_border_string_faded(
         r,
         lookups,
+        BorderFont::Ui,
         rect[0] + rect[2] - (box_w + w) * 0.5,
-        rect[1] + (rect[3] - 16.0) * 0.5 - 2.0,
+        rect[1] + (rect[3] - 16.0 * title_scale) * 0.5 - 2.0 * title_scale,
+        title_scale,
+        &BORDER_STRING_SHADOW,
         color::tint(title_color),
         title,
     );
@@ -1920,40 +2016,27 @@ fn hover_description(l: &Layout, mouse: Vec2) -> String {
 }
 
 /// `UIText`'s description box (`AddDescriptionPanel`, `UIWorldCreation.cs:
-/// 328-356`): scale 0.82 (`:343`), `PaddingLeft/Right 20` and the
-/// `Top 5 + PaddingTop 6` text origin (`:347-353`). The C# `UIText` leaves
+/// 328-356`): scale 0.82 (`:343`), `PaddingLeft/Right 5` and the
+/// `Top 5 + PaddingTop 6` text origin (`:347-355`). The C# `UIText` leaves
 /// `IsWrapped = false` (`UIText.cs:82-90`), so the draw is one unwrapped line
-/// (`UIText.cs:178`), centred over the 440 px inner width (`:154`) and
-/// overflowing the panel on both sides when the localized row is wider — no
-/// clamp and no scissor (F2).
+/// (`UIText.cs:178`), centred over the 470 px inner width (`:154`) and shrunk
+/// by `DynamicallyScaleDownToWidth` when the localized row is wider
+/// (`UIText.cs:143-153`) — no clamp, no scissor, no wrap (see
+/// [`description_render_scale`]).
 pub const DESCRIPTION_TEXT_SCALE: f32 = 0.82;
 
-/// The wrapped description rows the 40 px panel could fit — the port's old
-/// bug-13 clamp, now kept only for the pinned wrap test: the live draw is the
-/// C# `UIText`'s single unwrapped centred line (F2, see `draw`), so nothing
-/// calls this in production. Width: `480 - PaddingLeft 20 - PaddingRight 20`
-/// (`:351-352`) divided by the 0.82 scale because `CreateWrappedText`
-/// measures unscaled font metrics. Height: the `Top 5 + PaddingTop 6` origin
-/// (`:347-353`, `:349`) leaves `40 - 11 = 29` px; rows step by
-/// `MouseText.LineSpacing * 0.82` (`UIText.DrawSelf`'s newline advance,
-/// `UIText.cs:50-52`).
-#[cfg_attr(not(test), allow(dead_code))]
-pub fn description_lines(lookups: &assets::Lookups, rect: [f32; 4], text: &str) -> Vec<String> {
-    let max_w = rect[2] - 40.0; // `:351-352`
-    let wrap_w = max_w / DESCRIPTION_TEXT_SCALE;
-    let step = super::text::line_height(lookups) * DESCRIPTION_TEXT_SCALE;
-    let max_lines = (((rect[3] - 11.0) / step).floor() as usize).max(1);
-    let wrapped = super::text_wrap::create_wrapped_text(
-        lookups.ui_font.as_ref(),
-        text,
-        wrap_w,
-        crate::lang::active_culture(),
-    );
-    wrapped
-        .split('\n')
-        .take(max_lines)
-        .map(str::to_string)
-        .collect()
+/// `UIText.DrawSelf`'s `DynamicallyScaleDownToWidth` shrink (`UIText.cs:
+/// 143-153`): the description keeps 0.82 unless its measured width `w`
+/// (already at 0.82) exceeds the inner box, then it shrinks by
+/// `inner_w / w` — `textSize *= num` (`:152`) — so the drawn run lands exactly
+/// on the `480 - PaddingLeft 5 - PaddingRight 5 = 470` px box
+/// (`UIWorldCreation.cs:351-353`).
+pub(crate) fn description_render_scale(inner_w: f32, w: f32) -> f32 {
+    if w > inner_w && w > 0.0 {
+        DESCRIPTION_TEXT_SCALE * inner_w / w
+    } else {
+        DESCRIPTION_TEXT_SCALE
+    }
 }
 
 /// The whole screen in the source's z-order (`UIElement.Draw` draws self, then
@@ -2055,6 +2138,7 @@ pub fn draw(
             rect,
             &size_row_label(k),
             *tint,
+            1.0, // `GroupOptionButton` ctor `textSize = 1f` (`:390`)
             lookups.wc_size_icons[k],
             draft.size == SIZE_ROW_IDS[k],
             in_rect(mouse, rect),
@@ -2068,6 +2152,8 @@ pub fn draw(
             rect,
             &difficulty_row_label(k),
             *tint,
+            // `textSize` (`:437-441`): the Journey row is 0.75 under RU/JA.
+            if k == 0 { journey_title_scale() } else { 1.0 },
             lookups.wc_difficulty_icons[k],
             draft.difficulty == DIFFICULTY_ROW_IDS[k],
             in_rect(mouse, rect),
@@ -2081,6 +2167,7 @@ pub fn draw(
             rect,
             &evil_row_label(k),
             *tint,
+            1.0, // `GroupOptionButton` ctor `textSize = 1f` (`:482`)
             lookups.wc_evil_icons[k],
             draft.evil == EVIL_ROW_IDS[k],
             in_rect(mouse, rect),
@@ -2089,13 +2176,14 @@ pub fn draw(
 
     // The description panel (`AddDescriptionPanel`, `:328-356`): the
     // `CategoryPanelHighlight` sliced panel at `LightGray * 0.7` with the
-    // hovered description at 0.82 (`:343`), the 20 px side padding and
-    // `Top 5 + PaddingTop 6` inside (`:347-353`). The description is a plain
+    // hovered description at 0.82 (`:343`), the `PaddingLeft/Right 5` inner box
+    // and `Top 5 + PaddingTop 6` (`:347-355`). The description is a plain
     // `UIText`: `IsWrapped = false` (`UIText.cs:86`), so vanilla lays out ONE
-    // run (`:178`) and centres it via `TextOriginX = 0.5` (`:154`); an
-    // over-long string overflows both sides of the panel (F2 — no clamp, no
-    // scissor), and the glyphs get the `UIText` 4x1.5 black shadow pass
-    // before the white colour (`:156-159`).
+    // run (`:178`), centres it via `TextOriginX = 0.5` (`:154`) and, because
+    // `DynamicallyScaleDownToWidth = true` (`:355`), shrinks it by
+    // `inner.Width / measured.X` when the run is wider than the box
+    // (`UIText.cs:143-153`) — no wrap, no clamp, no scissor. The glyphs get the
+    // `UIText` 4x1.5 black shadow pass before the white colour (`:156-159`).
     uistate::draw_spliced_panel(
         r,
         lookups,
@@ -2108,19 +2196,25 @@ pub fn draw(
         color::tint(color::mul([211, 211, 211, 255], 0.7)), // `Color.LightGray * 0.7f` (`:341`)
     );
     let desc = hover_description(&l, mouse);
-    // `UIText` centres over the `PaddingLeft/Right 20` inner box (`:351-352`,
-    // `:154`); the `Top 5 + PaddingTop 6` origin (`:349`) then `DrawSelf`'s
-    // `position.Y -= 2*scale` (`UIText.cs:130-139`) — K5-4r's 2*0.82 px lift.
-    let inner_left = l.description[0] + 20.0;
-    let inner_w = l.description[2] - 40.0;
+    // `UIText` centres over the `480 - PaddingLeft 5 - PaddingRight 5 = 470`
+    // inner box (`:351-353`, `:154`); the `Top 5 + PaddingTop 6` origin
+    // (`:349`) then `DrawSelf`'s `position.Y -= 2*scale` (`UIText.cs:130-139`)
+    // — K5-4r's 2*0.82 px lift (that `scale` is `_textScale`, not the shrunk
+    // draw scale).
+    let inner_left = l.description[0] + 5.0;
+    let inner_w = l.description[2] - 10.0;
     let w = hud_text_width(r, lookups, &desc, DESCRIPTION_TEXT_SCALE);
+    // `DynamicallyScaleDownToWidth` (`:355`): `scale *= inner.Width /
+    // textSize.X` when the run overflows (`UIText.cs:143-153`).
+    let scale = description_render_scale(inner_w, w);
+    let w = hud_text_width(r, lookups, &desc, scale);
     draw_border_string(
         r,
         lookups,
         BorderFont::Ui,
         inner_left + (inner_w - w) * 0.5,
         l.description[1] + 11.0 - 2.0 * DESCRIPTION_TEXT_SCALE,
-        DESCRIPTION_TEXT_SCALE,
+        scale,
         &BORDER_STRING_SHADOW,
         [1.0; 4],
         &desc,
@@ -2284,7 +2378,10 @@ mod tests {
         assert!(d.disabled_secret_texts.is_empty());
         // The join (`FinishCreatingWorld`, `:991-995`).
         d.seed = "12345".into();
-        assert_eq!(d.effective_seed_text(), "pumpkinseason|arachnophobia|12345");
+        assert_eq!(
+            d.finish_seed_text_on("W", false),
+            "pumpkinseason|arachnophobia|12345"
+        );
     }
 
     /// K5-11/K5-12 — `FinishCreatingWorld`'s seed resolution
@@ -2334,8 +2431,6 @@ mod tests {
         let mut plain = NewWorldDraft::new(0, 0);
         plain.seed = "12345".into();
         assert_eq!(plain.finish_seed_text_on("W", false), "12345");
-        // The raw join the music read uses still keeps its old shape.
-        assert_eq!(plain.effective_seed_text(), "12345");
     }
 
     /// A10-7b — `SetSeedToRandomWithCurrentEvents` (`WorldFileData.cs:404-412`):
@@ -2511,68 +2606,48 @@ mod tests {
         assert!(!create);
     }
 
-    /// A flat 8 px Mouse-text stand-in (the `text_wrap.rs` test font) so the
-    /// description wrap/clamp math is exact without the retail sheet.
-    fn flat_ui_lookups() -> assets::Lookups {
-        let mut glyphs = std::collections::HashMap::new();
-        for c in ' '..='~' {
-            glyphs.insert(
-                c,
-                assets::FontGlyph {
-                    uv: [0.0; 4],
-                    w: 8.0,
-                    h: 12.0,
-                    pad: [0.0, 0.0],
-                    kerning: [0.0, 8.0, 0.0],
-                    layer: 1,
-                },
-            );
-        }
-        let mut lookups = assets::Lookups::default();
-        lookups.ui_font = Some(assets::UiFont {
-            glyphs,
-            line_spacing: 16.0,
-            spacing: 0.0,
-            fallback: '?',
-        });
-        lookups
+    /// Bug 13 / a11-wc-02-3 (`UIText.DrawSelf`, `UIText.cs:143-153`): the
+    /// description is ONE run at 0.82 centred on the `PaddingLeft/Right 5`
+    /// inner box (`480 - 5 - 5 = 470`, `UIWorldCreation.cs:351-353`), and
+    /// `DynamicallyScaleDownToWidth` (`:355`) shrinks it to fit instead of
+    /// wrapping or clamping.
+    #[test]
+    fn description_scales_down_to_the_470_px_inner_box() {
+        let inner_w = 480.0 - 5.0 - 5.0; // `:351-353`
+        assert_eq!(inner_w, 470.0);
+        // A short row keeps the 0.82 scale and is centred by the caller.
+        assert_eq!(
+            description_render_scale(inner_w, 400.0),
+            DESCRIPTION_TEXT_SCALE
+        );
+        // A wide row shrinks by `inner.Width / textSize.X` (`:145`): the drawn
+        // run (`base * scale`) lands exactly on the 470 px box.
+        let base = 800.0; // 100 chars of the flat 8 px test font
+        let measured = base * DESCRIPTION_TEXT_SCALE;
+        let scale = description_render_scale(inner_w, measured);
+        assert!(scale < DESCRIPTION_TEXT_SCALE);
+        assert!((base * scale - inner_w).abs() < 0.01);
     }
 
-    /// Bug 13 (`AddDescriptionPanel`, `UIWorldCreation.cs:328-356`): the hover
-    /// rows wrap to the sliced panel's 440 px inner width at 0.82 and clamp to
-    /// the rows that fit the 40 px box — no row reaches past the frame.
+    /// `AddWorldDifficultyOptions`'s row-0 `textSize` (`UIWorldCreation.cs:
+    /// 437-441`): 1 under English, 0.75 while Russian/Japanese is active.
     #[test]
-    fn hover_descriptions_wrap_and_clamp_inside_the_description_rect() {
-        let lookups = flat_ui_lookups();
-        let rect = [560.0, 450.0, 480.0, 40.0]; // the 1600x900 layout (`:328-356`)
-        let long = "Super-sized for long term progression and multiple players. \
-                    Bring a friend and explore the whole world.";
-        let lines = description_lines(&lookups, rect, long);
-        assert!(lines.len() >= 1, "{lines:?}");
-        assert!(lines.len() <= 2, "two 16 px rows fit 29 px: {lines:?}");
-        for line in &lines {
-            let drawn_w = line.chars().count() as f32 * 8.0 * DESCRIPTION_TEXT_SCALE;
-            assert!(
-                drawn_w <= 440.0 + 0.01,
-                "{line:?} draws {drawn_w} px past the 440 px inner width"
-            );
-        }
-        let joined = lines.join(" ");
-        for word in long.split_whitespace() {
-            assert!(joined.contains(word), "clamp dropped {word:?}: {lines:?}");
-        }
-        // Three-plus wrapped rows clamp to the two that fit.
-        let extra = "Bigger and better for prolonged exploration, or bringing a \
-                     friend. Plus one more sentence that cannot fit in the panel at all, \
-                     forcing the vertical clamp to drop it.";
-        assert_eq!(description_lines(&lookups, rect, extra).len(), 2);
+    fn journey_title_scale_is_075_only_for_russian_and_japanese() {
+        let _guard = crate::lang::test_lock().lock().unwrap_or_else(|e| e.into_inner());
+        crate::lang::init(tr_core::localization::GameCulture::English);
+        assert_eq!(journey_title_scale(), 1.0);
+        crate::lang::init(tr_core::localization::GameCulture::Russian);
+        assert_eq!(journey_title_scale(), 0.75);
+        crate::lang::init(tr_core::localization::GameCulture::Japanese);
+        assert_eq!(journey_title_scale(), 0.75);
+        crate::lang::init(tr_core::localization::GameCulture::English);
     }
 
     #[test]
     fn draft_defaults_follow_set_default_options() {
         let _guard = crate::lang::test_lock().lock().unwrap_or_else(|e| e.into_inner());
         crate::lang::init(tr_core::localization::GameCulture::English);
-        // `:313-326` with `WorldList.Count = 0` and a Classic active player.
+        // `:314-327` with `WorldList.Count = 0` and a Classic active player.
         let d = NewWorldDraft::new(0, 0);
         // `AssignRandomWorldName` (`:316`, `:1002-1022`): a pool composition,
         // not the old `"World {n+1}"` stand-in.
@@ -2679,9 +2754,12 @@ mod tests {
         // The hovered border: `_borderColor` White (`:120`, `:240`).
         let (_, hover) = option_button_colors(false, true, inv);
         assert_eq!(hover, [255, 255, 255, 255]);
-        // Both states: the border draws last, white wins (`:236` then `:240`).
+        // Both states: the helper still reports the hover border's White
+        // (`:240`), but it is a separate pass — the draw takes the selected
+        // rim from the `hovered = false` call, so hover does not recolour it.
         let (_, both) = option_button_colors(true, true, inv);
         assert_eq!(both, [255, 255, 255, 255]);
+        assert_eq!(option_button_colors(true, false, inv).1, rim);
         // The 32x32 option-row idle icon tint reads the rim formula (`:247`;
         // the always-selected 40x40 icons stay White — `draw_icon_button`).
         let (_, idle) = option_button_colors(false, false, inv);
@@ -3017,5 +3095,57 @@ mod tests {
         // DarkGray * 1.2 = 202.8 -> 202 per colour channel; the alpha wraps
         // 306 -> 50 too (`:89`'s tint path — the vanilla ghosted bunny).
         assert_eq!(color::mul([169, 169, 169, 255], 1.2), [202, 202, 202, 50]);
+    }
+
+    /// a01-s64-1: the synchronous `create_world_in` tail decodes the gen ledger
+    /// (`world.gen_npcs`, vanilla netIDs) into the save-side roster
+    /// (`world.starter_npcs` → `WorldSide.npcs`) exactly as the background
+    /// creation path and the load materialisation do: the port kind id, the
+    /// top-left position (`NPC.NewNPC`'s bottom-centre anchor shifted), the
+    /// homelessness, and the `-1` variation sentinel written as 0.
+    #[test]
+    fn a01_s64_1_the_starter_ledger_decodes_into_the_save_roster() {
+        use tr_core::worldgen::starter_npcs::StarterNpc;
+        let ledger = [
+            // The classic world's homeless Guide at the spawn point
+            // (`WorldGen.cs:19847`), with the anniversary fixed-name key.
+            StarterNpc {
+                kind: 22,
+                x: 1000.0,
+                y: 900.0,
+                home_x: 60,
+                home_y: 52,
+                direction: 1,
+                given_name_key: "GuideNames.Andrew",
+                variation: -1,
+                name_roll: 0,
+            },
+            // A netID outside the bestiary roster — skipped like the load path.
+            StarterNpc {
+                kind: u16::MAX,
+                x: 0.0,
+                y: 0.0,
+                home_x: 0,
+                home_y: 0,
+                direction: -1,
+                given_name_key: "",
+                variation: 0,
+                name_roll: 0,
+            },
+        ];
+        let records = starter_npc_records(&ledger);
+        assert_eq!(records.len(), 1, "an unpresent netID is skipped");
+        let rec = &records[0];
+        assert_eq!(rec.kind, crate::npc::NpcKind::Guide.to_u16());
+        let (w, h) = crate::npc::NpcKind::Guide.size();
+        assert_eq!(rec.x, 1000.0 - w * 0.5);
+        assert_eq!(rec.y, 900.0 - h);
+        assert!(rec.homeless, "every starter spawn is homeless");
+        assert_eq!((rec.home_x, rec.home_y), (60, 52));
+        assert_eq!(rec.variation_index, 0, "the -1 sentinel writes 0");
+        assert!(
+            !rec.given_name.is_empty(),
+            "the fixed anniversary key resolves through the language table"
+        );
     }
 }

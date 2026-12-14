@@ -231,9 +231,11 @@ pub fn crit_roll(rng: &mut dyn DropRng, crit: i32) -> bool {
 /// Each set class flag rolls an independent `Next(1, 101) <= classCrit +
 /// bonusCritChance`; a hit on ANY flag crits. The melee/ranged/magic arms
 /// fire in that order, each consuming its draw only when its flag is set
-/// (`:12890`/`:12894`/`:12898`). `TryConsumingTimerCrit` (`:12902`) and the
-/// monk-set / sentry-backpack arms (`:12903-12916`) are unported accessories
-/// (no port state) and consume nothing. The type-1130 force-false and the
+/// (`:12890`/`:12894`/`:12898`). `TryConsumingTimerCrit` (`:12902`) is
+/// applied by the caller after this roll (the live player reference —
+/// `Player::try_consuming_timer_crit`); the monk-set / sentry-backpack arms
+/// (`:12903-12916`) stay unported accessories (no port state) and consume
+/// nothing. The type-1130 force-false and the
 /// tag's forced crit are applied by the caller around this block.
 pub fn projectile_hit_crit(
     rng: &mut dyn DropRng,
@@ -302,16 +304,61 @@ mod tests {
         assert_eq!(iframes_for(1.0, true, false), 8, "PVP");
     }
 
+    /// A scripted [`DropRng`]: the `Next(-15, 16)` rolls and the `NextFloat`
+    /// draws come from fixed queues. The reroll property lives in the
+    /// *pairing* of the two rolls (low-then-high vs high-then-low), and a
+    /// seeded stream cannot aim at a pairing — this stub can. An exhausted
+    /// queue panics, so an extra draw (a broken gate) fails the test.
+    struct ScriptedRng {
+        rolls: Vec<i32>,
+        floats: Vec<f32>,
+    }
+
+    impl DropRng for ScriptedRng {
+        fn next_range(&mut self, _min: i32, _max: i32) -> i32 {
+            assert!(!self.rolls.is_empty(), "range script exhausted");
+            self.rolls.remove(0)
+        }
+        fn next_float(&mut self) -> f32 {
+            assert!(!self.floats.is_empty(), "float script exhausted");
+            self.floats.remove(0)
+        }
+    }
+
     #[test]
     fn positive_luck_rerolls_keep_the_higher() {
-        // The reroll branch can only raise the result: across many seeds the
-        // luck-1 distribution never lands below the no-luck minimum for the
-        // same first roll.
-        let mut rng = FastRandom::new(9);
-        for _ in 0..100 {
-            let v = damage_var(&mut rng, 100.0, 1.0);
-            assert!((85..=115).contains(&v), "v = {v}");
-        }
+        // Main.cs:67966-67975 — a positive luck reroll *keeps the higher* of
+        // the two rolls. Scripted so the pairing is exact; a kept-lower or a
+        // no-reroll regression changes the result.
+        // First roll -10 % (90); NextFloat 0.5 < 1.0 -> the reroll runs and
+        // lands at +10 % (110) -> the higher one wins.
+        let mut rng = ScriptedRng { rolls: vec![-10, 10], floats: vec![0.5] };
+        assert_eq!(damage_var(&mut rng, 100.0, 1.0), 110);
+        // The reverse pairing must NOT keep the lower: first +10 % (110), the
+        // reroll -10 % (90) -> the first roll survives.
+        let mut rng = ScriptedRng { rolls: vec![10, -10], floats: vec![0.5] };
+        assert_eq!(damage_var(&mut rng, 100.0, 1.0), 110);
+        // The `NextFloat() < luck` gate: 0.75 >= 0.5 spends no reroll draw
+        // (a second range value would panic).
+        let mut rng = ScriptedRng { rolls: vec![10], floats: vec![0.75] };
+        assert_eq!(damage_var(&mut rng, 100.0, 0.5), 110);
+    }
+
+    #[test]
+    fn negative_luck_rerolls_keep_the_lower() {
+        // Main.cs:67977-67984 — the `luck < 0` arm: the reroll fires on
+        // `NextFloat() < 0 - luck` and keeps the LOWER roll.
+        // First +10 % (110); NextFloat 0.5 < 1.0 -> the -10 % reroll (90)
+        // replaces it.
+        let mut rng = ScriptedRng { rolls: vec![10, -10], floats: vec![0.5] };
+        assert_eq!(damage_var(&mut rng, 100.0, -1.0), 90);
+        // The reverse pairing keeps the first roll (the higher one): the
+        // branch never raises the damage.
+        let mut rng = ScriptedRng { rolls: vec![-10, 10], floats: vec![0.5] };
+        assert_eq!(damage_var(&mut rng, 100.0, -1.0), 90);
+        // The gate: NextFloat 0.75 >= 0.5 spends no reroll draw.
+        let mut rng = ScriptedRng { rolls: vec![10], floats: vec![0.75] };
+        assert_eq!(damage_var(&mut rng, 100.0, -0.5), 110);
     }
 
     #[test]

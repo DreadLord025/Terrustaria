@@ -66,15 +66,19 @@
 //!   ONCE: no settle means the state cannot change between iterations.
 //!   Wire contract: `docs/research/95-finish-no-traps-remix-census.md`
 //!   §"QuickWater activation addendum".
-//! - **The tree bridge**: `AddTrees`' density rolls draw the host stream;
-//!   the `TryGrowingTreeByType`/`GrowTree` calls take ONE `UnifiedRandom`
-//!   seeded from it (the `not_the_bees.rs` tree-bridge precedent) AFTER the
-//!   two density draws, so the cloud/conversion sweeps keep the C# order.
+//! - **The tree calls thread the pass stream**: `AddTrees`' two density
+//!   rolls and every `TryGrowingTreeByType`/`GrowTree` draw ride the ONE
+//!   pass stream (`genRand == Main.rand`, `:4445`), so the ash-plants
+//!   restyle after the call resumes at the C# position.
 //!   The kind-5 arm calls `grow_tree` directly (the NTB `:25788` precedent).
 //! - **`TileFrame`/`SquareTileFrame`** ride the post-pipeline framer (the
 //!   M5-STRUCT-5 idiom) — the 82/83/84 herb re-frames and the pad-move
 //!   re-frames draw nothing in-pass.
-//! - **The `Convert` seam** is `spread::convert_cell_flavor` (M5-SPREAD-2c).
+//! - **The `Convert` seam** is the stream-threaded
+//!   `spread::convert_cell_flavor_rng` (M5-SPREAD-2c): the three band calls
+//!   pass the pass stream, so `Convert_ActuallyConvertTile`'s
+//!   tree-validity draws (`:56871`) ride `genRand` in C# order — the
+//!   seed-reset `convert_cell_flavor` wrapper is NOT the live path here.
 //!   The shared hallow map is GERunner's, a superset of `Convert`'s case 2
 //!   in one arm that matters here: it maps the corrupt/crimson jungle
 //!   grass 661/662 → 60, while `Convert(2)` (`:55176-55260`) has NO
@@ -93,11 +97,10 @@ use super::GenOptions;
 use crate::edit::{kill_tile, kill_tile_legacy};
 use crate::growth::{grow_tree, try_growing_tree_by_type};
 use crate::seeds::{MicroSeedFlags, SeedFlags};
-use crate::spread::{convert_cell_flavor, ConversionFlavor};
+use crate::spread::{convert_cell_flavor_rng, ConversionFlavor};
 use crate::tile::{LiquidKind, FLAG_ACTIVE, FLAG_HALF_BRICK};
 use crate::tiledata as td;
 use crate::world::World;
-use crate::UnifiedRandom;
 
 // --- the tile/wall ids the sweeps read --------------------------------------
 
@@ -298,7 +301,9 @@ pub(crate) fn finish_remix_world(world: &mut World, gv: &GenVars, rng: &mut Rng,
                     let wall = wall_at(world, k, l);
                     if wall != WALL_EBONSTONE_UNSAFE && wall != WALL_CRIMSTONE_UNSAFE {
                         let pre_kind = kind_at(world, k, l);
-                        convert_cell_flavor(world, k, l, ConversionFlavor::Hallow, true);
+                        // The stream-threaded Convert: its tree-validity
+                        // draws (`:56871`) ride the pass stream (`genRand`).
+                        convert_cell_flavor_rng(world, k, l, ConversionFlavor::Hallow, true, &mut rng.0);
                         // The case-2 reconciliation (the module note): the
                         // shared hallow map purifies 661/662 → 60, but
                         // Convert(2) has no JungleGrass arm — restore.
@@ -334,10 +339,10 @@ pub(crate) fn finish_remix_world(world: &mut World, gv: &GenVars, rng: &mut Rng,
                     } else {
                         ConversionFlavor::Crimson
                     };
-                    convert_cell_flavor(world, k, l, flavor, true);
+                    convert_cell_flavor_rng(world, k, l, flavor, true, &mut rng.0);
                 } else {
                     // `:26567-26570` — the world-flavour conversion.
-                    convert_cell_flavor(world, k, l, conversion_flavor, true);
+                    convert_cell_flavor_rng(world, k, l, conversion_flavor, true, &mut rng.0);
                 }
             }
             // `:26572-26575` — the marble/granite wall clear (the
@@ -561,17 +566,16 @@ fn place_hallow_plant(world: &mut World, rng: &mut Rng, k: i32, l: i32) {
 /// head `NextDouble` draws run even under `undergroundOnly` (the surface
 /// loop is skipped); the remix underground loop walks
 /// `worldSurface..maxTilesY-300` growing vanity trees on grass-2 at 1/7
-/// (anniversary: always) else the kind-5 forest tree. The tree bridge
-/// `UnifiedRandom` is seeded here (after the two density draws) so the
-/// host stream keeps the C# order through the upstream sweeps.
+/// (anniversary: always) else the kind-5 forest tree. Every draw rides the
+/// pass stream itself (C# `genRand`), so the ash-plants restyle after this
+/// call resumes at the C# position (`:26992-26993`).
 fn add_trees_underground(world: &mut World, rng: &mut Rng, tenth: bool) {
     // `:31366-31367` — the two beach densities, drawn and discarded.
     let _palm_left = 0.1 + rng.next_f64() * 0.35;
     let _palm_right = 0.1 + rng.next_f64() * 0.35;
-    // The tree bridge (the module note): one UnifiedRandom seeded from the
-    // host stream after the two density draws, so the moved draw lands where
-    // the C# reaches `AddTrees` (F5; bundle-586).
-    let mut tree_rng = UnifiedRandom::new(rng.next_u32() as i32);
+    // The tree calls draw the pass stream itself (the C# `genRand ==
+    // Main.rand`, `:4445`), so `AddTrees`' unbounded tree draws advance it
+    // exactly as the host does and the downstream restyle stays in order.
     // `:31420-31446` — the remix-only underground loop.
     let y0 = world.world_surface as i32;
     let y1 = world.height - 300;
@@ -580,13 +584,13 @@ fn add_trees_underground(world: &mut World, rng: &mut Rng, tenth: bool) {
             let grass = world.tile(k, l).is_some_and(|t| t.active() && t.kind == TILE_GRASS);
             if grass && (tenth || rng.range(0, 7) == 0) {
                 if rng.range(0, 2) == 0 {
-                    try_growing_tree_by_type(world, 616, k, l, &mut tree_rng);
+                    try_growing_tree_by_type(world, 616, k, l, rng);
                 } else {
-                    try_growing_tree_by_type(world, 596, k, l, &mut tree_rng);
+                    try_growing_tree_by_type(world, 596, k, l, rng);
                 }
             } else {
                 // The kind-5 arm dispatches to GrowTree (the NTB precedent).
-                grow_tree(world, k, l, &mut tree_rng);
+                grow_tree(world, k, l, rng);
             }
         }
     }

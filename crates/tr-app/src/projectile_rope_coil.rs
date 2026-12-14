@@ -375,6 +375,18 @@ pub(crate) fn coil_step(p: &mut Projectile, world: &mut World, local_owner: u8) 
         let active_now = world.tile(tx, ty).is_some_and(|t| t.active());
         if !active_now {
             // :27272-27279 — place one rope link, bump the placed counter.
+            // a18-p1-1: the entity half of `Collision.EmptyTile`
+            // (`WorldGen.cs:59970`, `Collision.cs:1361-1383`) is a NO-OP for
+            // this lane — every kind the walk writes (213/353/365/366) is
+            // NON-SOLID, so the `!Main.tileSolid[num]` disjunct short-circuits
+            // the occupancy gate (`place.rs:100-103`) no matter whether a
+            // player/NPC rectangle overlaps the cell. `place_tile`'s
+            // `entity_free = true` is therefore exactly faithful here; the
+            // entity-aware seam `place_tile_with_entities` (place.rs:37) is not
+            // re-exported by `tr-core/src/edit.rs` and the live entity list is
+            // not reachable from this crate. Cross-file sweep 2 re-read the
+            // C# and the generated table: the veto is provably inert on this
+            // lane, so `entity_free = true` needs no follow-up (FIXED).
             alternator = false;
             placed_here = true;
             tr_core::edit::place_tile(world, tx, ty, rope_kind);
@@ -1188,5 +1200,27 @@ mod tests {
             call < emit,
             "the chain draws AHEAD of the generic sprite emit (:30136)"
         );
+    }
+
+    // a18-p1-1 — the rope-coil lane never needs the entity half of
+    // `Collision.EmptyTile`: every kind the placement walk writes
+    // (213/353/365/366, `Projectile.cs:27227-27239` / `:27557-27569`) is
+    // NON-SOLID, so the `!Main.tileSolid[num]` disjunct (`WorldGen.cs:59970`)
+    // short-circuits the occupancy gate (`place.rs:100-103`) and a player/NPC
+    // overlap can never flip the result. `place_tile`'s `entity_free = true`
+    // is exactly faithful here (the entity-aware `place_tile_with_entities`
+    // seam is unreachable from this crate — not re-exported by `edit.rs`).
+    #[test]
+    fn a18_p1_1_the_rope_kinds_bypass_the_empty_tile_entity_veto() {
+        for coil in [ROPE_COIL, VINE_ROPE_COIL, SILK_ROPE_COIL, WEB_ROPE_COIL] {
+            let rope = coil_rope_kind(coil);
+            assert!(
+                !td::TILE_SOLID.has(rope),
+                "rope kind {rope} is non-solid, so `!Main.tileSolid[num]` passes (:59970)"
+            );
+        }
+        // The gate this lane is exempt from: a SOLID kind does consult the
+        // entity half — stone (1) is in the set.
+        assert!(td::TILE_SOLID.has(1), "stone is solid");
     }
 }

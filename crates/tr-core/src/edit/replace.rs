@@ -12,7 +12,7 @@ use crate::tile::Tile;
 use crate::tiledata as td;
 use crate::world::World;
 
-use super::{can_pound_tile, ensure_frame_important, kill_tile, square_tile_frame_default, touch, ObjectDrop, TileKill, WALL_UNBREAKABLE};
+use super::{can_pound_tile, ensure_frame_important, kill_tile, touch, ObjectDrop, TileKill, WALL_UNBREAKABLE};
 use crate::unified_random::UnifiedRandom;
 
 /// `WorldGen.ReplaceTile(x, y, targetType, targetStyle)`
@@ -35,10 +35,15 @@ pub struct ReplaceOutcome {
     /// The ORIGINAL cell (the C# `tileSafely` reference тАФ kind/frames for
     /// the dust/sound/drop tails and the campfire frameY offset).
     pub old: Tile,
-    /// The `EliminateNaturalExtras` kills' object-drop records тАФ always
-    /// empty on the live path (the C# `_Single` discards them, `:62655`/
-    /// `:62659`); kept for the caller's uniform resolution shape.
+    /// The `EliminateNaturalExtras` kills' object-drop records тАФ the
+    /// commit phase collects them (the C# `KillTile(x, y┬▒1)` drops on the
+    /// host, `:64489-64492`); the app's host arm spawns them.
     pub drops: Vec<ObjectDrop>,
+    /// The `EliminateNaturalExtras` kills themselves (`(x, y, TileKill)`):
+    /// the full `KillTile(x, y±1)` cascade the C# runs before the write, so
+    /// the app can replay its kill sounds (`block_swap`'s
+    /// `play_kill_sounds` pattern) as well as the drops above.
+    pub kills: Vec<(i32, i32, TileKill)>,
 }
 
 /// `Chest.IsLocked(Tile)` (`Chest.cs:301-316`): the locked chest frames тАФ
@@ -200,42 +205,6 @@ fn clear_block_paint_and_coating(world: &mut World, x: i32, y: i32) {
     world.set_invisible_block(x, y, false);
 }
 
-/// `WorldGen.ReplaceTile_EliminateNaturalExtras(x, y)`
-/// (`WorldGen.cs:62649-62662`): the ReplaceTileBreakUp/Down sets (plus the
-/// cobweb 165's frame rows) above/below the anchor die with a full
-/// `KillTile` тАФ the cascade records collect into `drops`.
-fn eliminate_natural_extras(
-    world: &mut World,
-    x: i32,
-    y: i32,
-    rng: &mut UnifiedRandom,
-    drops: &mut Vec<ObjectDrop>,
-) {
-    if !(x >= 2 && x < world.width - 2 && y >= 2 && y < world.height - 2) {
-        return; // InWorld(x, y, 2)
-    }
-    let up = world.tile(x, y - 1).copied();
-    if up.is_some_and(|t| {
-        t.active()
-            && (td::SET_REPLACE_TILE_BREAK_UP.has(t.kind)
-                || (t.kind == 165 && matches!(t.frame_y, 36 | 54 | 90)))
-    }) {
-        if let Some(kill) = kill_tile(world, x, y - 1, false, rng) {
-            drops.extend(kill.object_drops);
-        }
-    }
-    let down = world.tile(x, y + 1).copied();
-    if down.is_some_and(|t| {
-        t.active()
-            && (td::SET_REPLACE_TILE_BREAK_DOWN.has(t.kind)
-                || (t.kind == 165 && matches!(t.frame_y, 0 | 18 | 72)))
-    }) {
-        if let Some(kill) = kill_tile(world, x, y + 1, false, rng) {
-            drops.extend(kill.object_drops);
-        }
-    }
-}
-
 /// `WorldGen.ReplaceTile_DoActualReplacement_Area`
 /// (`WorldGen.cs:62664-62684`): the chest 2x2 / dresser+campfire 3x2 grid
 /// write (kind + style frames + paint clear per cell), then the
@@ -265,9 +234,9 @@ fn do_actual_replacement_area(
     ensure_frame_important(world, target);
     for k in 0..w {
         for l in 0..h {
-            // `SquareTileFrame(x, y)` тАФ the port's radius-1 reset superset
-            // (the documented reframe deviation, the wiring precedent).
-            framing::reframe_area(world, x + k, y + l, 1, true);
+            // `SquareTileFrame(x, y)` per cell (`:63291`) тАФ the tile-only
+            // helper (the C# area tail calls no `SquareWallFrame`).
+            framing::reframe_tiles_area(world, x + k, y + l, 1, true);
         }
     }
 }
@@ -348,13 +317,13 @@ fn do_actual_replacement_single(
     }
     touch(world, x, y);
     // `:62642-62645` тАФ the truncates-walls membership change re-frames the
-    // wall square; the port's `reframe_area` covers walls too (the
-    // documented superset тАФ the wall-only pass is inside it).
+    // WALL square only (`SquareWallFrame`, `:63254`; the port's
+    // `reframe_walls_area` тАФ no tile pass).
     if td::SET_TRUNCATES_WALLS.has(target) != td::SET_TRUNCATES_WALLS.has(old_kind) {
-        framing::reframe_area(world, x, y, 1, true);
+        framing::reframe_walls_area(world, x, y, 1, true);
     }
-    // `:62646` тАФ `SquareTileFrame(x, y)`.
-    framing::reframe_area(world, x, y, 1, true);
+    // `:62646` тАФ `SquareTileFrame(x, y)` тАФ tile-only (`reframe_tiles_area`).
+    framing::reframe_tiles_area(world, x, y, 1, true);
 }
 
 /// `WorldGen.ReplaceTile(x, y, targetType, targetStyle)`
@@ -385,7 +354,7 @@ pub fn replace_tile_prepare(
     }
     let (mut ax, mut ay) = (x, y);
     move_replace_tile_anchor(&mut ax, &mut ay, target, &old);
-    Some(ReplaceOutcome { x: ax, y: ay, old, drops: Vec::new() })
+    Some(ReplaceOutcome { x: ax, y: ay, old, drops: Vec::new(), kills: Vec::new() })
 }
 
 /// The write phase тАФ `ReplaceTile_DoActualReplacement`
@@ -393,9 +362,9 @@ pub fn replace_tile_prepare(
 /// `HitSwitch` + `SendData(59)` (`:62586-62590`) is app-side: the caller
 /// probes `IsChestRigged(plan.x, plan.y)` BEFORE this call (the frame
 /// check reads the OLD tiles). The `EliminateNaturalExtras` kills'
-/// drops are DISCARDED (the C# `_Single` calls plain `KillTile` with no
-/// collection тАФ `:62655`/`:62659`); `plan.drops` stays empty, kept on the
-/// struct for the caller's uniform resolution shape.
+/// object drops collect into `plan.drops` тАФ the C# `KillTile` there drops
+/// on the host (`KillTile_DropItems` under `netMode != 1`, `:64489-64492`),
+/// and `net_apply`'s host arm resolves the records.
 pub fn replace_tile_commit(
     world: &mut World,
     plan: &mut ReplaceOutcome,
@@ -415,12 +384,17 @@ pub fn replace_tile_commit(
         let offset_y = if plan.old.frame_y >= 36 { 36 } else { 0 };
         do_actual_replacement_area(world, target, style, ax, ay, 3, 2, 0, offset_y);
     } else {
-        // The extras clear runs FIRST inside `_Single` (`:62609`) тАФ the
-        // C# `KillTile(x, y┬▒1)` there discards its drops (no collection at
-        // the call site, `:62655`/`:62659`); the port mirrors that (the
-        // records drop on the floor тАФ the plan's `drops` stays empty).
-        let mut discarded = Vec::new();
-        eliminate_natural_extras(world, ax, ay, rng, &mut discarded);
+        // The extras clear runs FIRST inside `_Single` (`:62609`). The C#
+        // `KillTile(x, y-1)` / `KillTile(x, y+1)` are FULL kills: with
+        // `netMode != 1` they run `KillTile_DropItems` (`:64489-64492`), so
+        // the object-drop records collect into `plan.drops` for the app's
+        // host-side `spawn_object_drops` resolution, and the kills themselves
+        // ride `plan.kills` so the caller replays their cue tables.
+        let kills = eliminate_natural_extras_kills(world, ax, ay, rng);
+        for (_, _, kill) in &kills {
+            plan.drops.extend(kill.object_drops.iter().copied());
+        }
+        plan.kills.extend(kills);
         do_actual_replacement_single(
             world,
             target,
@@ -479,18 +453,9 @@ pub struct Replaced {
 pub fn move_replace_anchor(world: &World, x: i32, y: i32) -> (i32, i32) {
     let (mut x, mut y) = (x, y);
     if let Some(t) = world.tile(x, y) {
-        if td::SET_BASIC_CHEST.has(t.kind) {
-            x -= i32::from(t.frame_x) % 36 / 18;
-            y -= i32::from(t.frame_y) % 36 / 18;
-        }
-        if td::SET_BASIC_DRESSER.has(t.kind) {
-            x -= i32::from(t.frame_x) % 54 / 18;
-            y -= i32::from(t.frame_y) % 36 / 18;
-        }
-        if td::SET_CAMPFIRES.has(t.kind) {
-            x -= i32::from(t.frame_x) % 54 / 18;
-            y -= i32::from(t.frame_y) % 36 / 18;
-        }
+        // One implementation of `WorldGen.MoveReplaceTileAnchor`
+        // (`WorldGen.cs:63296-63313`); `targetType` is unread there.
+        move_replace_tile_anchor(&mut x, &mut y, t.kind, t);
     }
     (x, y)
 }
@@ -536,7 +501,7 @@ pub fn replace_tile_write(
         // kills' cascades see the OLD cell still standing. The chest/
         // dresser/campfire area writes never call it.
         let extras_kills = eliminate_natural_extras_kills(world, ax, ay, rng);
-        replace_single(world, target, style, ax, ay, &old, chest_holds, rng);
+        replace_single(world, target, style, ax, ay, chest_holds);
         return Some(Replaced {
             anchor_x: ax,
             anchor_y: ay,
@@ -592,11 +557,8 @@ fn eliminate_natural_extras_kills(
 }
 
 /// `WorldGen.ReplaceTile_DoActualReplacement_Area`
-/// (`WorldGen.cs:62664-62684`): the multi-cell write, then the per-cell
-/// `SquareTileFrame` walk (the port's `square_tile_frame_default` тАФ the
-/// object drops the support checks produce are discarded like the wiring
-/// callers'; a replacement's own cells were just written, so the checks
-/// find them intact).
+/// (`WorldGen.cs:63274-63294`): the thin entry the `replace_tile_write` caller
+/// uses; the single implementation lives in `do_actual_replacement_area`.
 fn replace_area(
     world: &mut World,
     target: u16,
@@ -607,23 +569,12 @@ fn replace_area(
     h: i32,
     off_x: i32,
     off_y: i32,
-    rng: &mut UnifiedRandom,
+    _rng: &mut UnifiedRandom,
 ) {
-    for i in 0..w {
-        for j in 0..h {
-            if let Some(t) = world.tile_mut(ax + i, ay + j) {
-                t.kind = target;
-                t.frame_x = (style * (w * 18) + i * 18 + off_x) as i16;
-                t.frame_y = (j * 18 + off_y) as i16;
-                clear_block_paint_and_coating(world, ax + i, ay + j);
-            }
-        }
-    }
-    for i in 0..w {
-        for j in 0..h {
-            let _ = square_tile_frame_default(world, ax + i, ay + j, rng);
-        }
-    }
+    // One implementation of `WorldGen.ReplaceTile_DoActualReplacement_Area`
+    // (`WorldGen.cs:63274-63294`): the tail is the tile-only `SquareTileFrame`
+    // walk, never `SquareWallFrame` (`:63291`).
+    do_actual_replacement_area(world, target, style, ax, ay, w, h, off_x, off_y);
 }
 
 /// `WorldGen.ReplaceTile_DoActualReplacement_Single`
@@ -634,71 +585,33 @@ fn replace_single(
     style: i32,
     ax: i32,
     ay: i32,
-    old: &Tile,
-    chest_holds: impl Fn(i32, i32) -> bool,
-    rng: &mut UnifiedRandom,
+    chest_holds: impl Fn(i32, i32) -> bool + Copy,
 ) {
-    let old_kind = old.kind;
-    let Some(t) = world.tile_mut(ax, ay) else {
-        return;
-    };
-    t.kind = target;
-    // `:62612-62619` тАФ the platform/planter-box and torch style frames.
-    if td::SET_PLATFORMS.has(t.kind) || t.kind == 380 {
-        t.frame_y = (style * 18) as i16;
-    }
-    if td::SET_TORCHES.has(t.kind) {
-        t.frame_y = (style * 22) as i16;
-    }
-    clear_block_paint_and_coating(world, ax, ay);
-    // `:62621-62630` тАФ the slope/half-brick flatten, the platform-pair
-    // exception (`CanPoundTile` on the NEW cell).
-    let mut flatten = !can_pound_tile(world, ax, ay, false, chest_holds);
-    if td::SET_PLATFORMS.has(old_kind) && td::SET_PLATFORMS.has(target) {
-        flatten = false;
-    }
-    if flatten {
-        if let Some(t) = world.tile_mut(ax, ay) {
-            t.set_slope(0);
-            t.flags &= !crate::tile::FLAG_HALF_BRICK;
-        }
-    }
-    // `:62631-62641` тАФ the sand paint arms. `RainbowSandAndBlackSandWalls`
-    // is `Main.onlyShimmerOceanWorlds` (`SpecialSeedFeatures.cs:93`,
-    // `Main.cs:2674-2684`: drunk && tenth && !remix && !zenith && !bees);
-    // the plain arm is `tenthAnniversaryWorld && !remix && !notTheBees &&
-    // !dontStarve` (`:62637`). Same seed reads the net-plan caller uses
-    // (`net_apply.rs`), so both API shapes agree.
-    if matches!(target, 53 | 396 | 397) {
-        let seeds = world.seeds;
-        if seeds.contains(crate::seeds::SeedFlags::DRUNK)
-            && seeds.contains(crate::seeds::SeedFlags::TENTH_ANNIVERSARY)
-            && !seeds.contains(crate::seeds::SeedFlags::REMIX)
-            && !seeds.contains(crate::seeds::SeedFlags::ZENITH)
-            && !seeds.contains(crate::seeds::SeedFlags::NOT_THE_BEES)
-        {
-            let paint = rainbow_paint_id(ax, ay, true);
-            if let Some(t) = world.tile_mut(ax, ay) {
-                t.set_paint(paint);
-            }
-        } else if seeds.contains(crate::seeds::SeedFlags::TENTH_ANNIVERSARY)
-            && !seeds.contains(crate::seeds::SeedFlags::REMIX)
-            && !seeds.contains(crate::seeds::SeedFlags::NOT_THE_BEES)
-            && !seeds.contains(crate::seeds::SeedFlags::DONT_STARVE)
-        {
-            if let Some(t) = world.tile_mut(ax, ay) {
-                t.set_paint(7);
-            }
-        }
-    }
-    // `:62642-62645` тАФ the wall-truncation change re-frames the wall
-    // (`SquareWallFrame(i, j)` keeps the default `resetFrame: true`,
-    // `WorldGen.cs:80198`; the port's radius-1 reset superset).
-    if td::SET_TRUNCATES_WALLS.has(target) != td::SET_TRUNCATES_WALLS.has(old_kind) {
-        crate::framing::reframe_area(world, ax, ay, 1, true);
-    }
-    // `:62646` тАФ `SquareTileFrame(topLeftX, topLeftY)`.
-    let _ = square_tile_frame_default(world, ax, ay, rng);
+    // One implementation of `WorldGen.ReplaceTile_DoActualReplacement_Single`
+    // (`WorldGen.cs:63217-63257`); `ReplaceTile_EliminateNaturalExtras`
+    // (`:63219`) already ran in the caller (before the write) in both API
+    // shapes. The sand-paint seed flags are the same reads `net_apply.rs`
+    // hands the split path, so both callers agree.
+    let seeds = world.seeds;
+    let rainbow_sand = seeds.contains(crate::seeds::SeedFlags::DRUNK)
+        && seeds.contains(crate::seeds::SeedFlags::TENTH_ANNIVERSARY)
+        && !seeds.contains(crate::seeds::SeedFlags::REMIX)
+        && !seeds.contains(crate::seeds::SeedFlags::ZENITH)
+        && !seeds.contains(crate::seeds::SeedFlags::NOT_THE_BEES);
+    let tenth_anniversary_plain = seeds.contains(crate::seeds::SeedFlags::TENTH_ANNIVERSARY)
+        && !seeds.contains(crate::seeds::SeedFlags::REMIX)
+        && !seeds.contains(crate::seeds::SeedFlags::NOT_THE_BEES)
+        && !seeds.contains(crate::seeds::SeedFlags::DONT_STARVE);
+    do_actual_replacement_single(
+        world,
+        target,
+        style,
+        ax,
+        ay,
+        chest_holds,
+        rainbow_sand,
+        tenth_anniversary_plain,
+    );
 }
 
 #[cfg(test)]

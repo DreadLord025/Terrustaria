@@ -1322,7 +1322,9 @@ impl ChatMonitor {
 
     /// `ChatCommandProcessor.ProcessIncomingMessage` (`:99-111`): dispatch by
     /// the command name; an unknown/empty name falls back to the default
-    /// `Say` over the received text (`_defaultCommand`).
+    /// `Say` over the received text (`_defaultCommand`). The death counters
+    /// come from the local `Player`; a host-dispatched peer passes its
+    /// `net::PlayerNet` counters to [`Self::execute_command_with_deaths`].
     pub fn execute_command(
         &mut self,
         command: &str,
@@ -1331,6 +1333,28 @@ impl ChatMonitor {
         rng: &mut tr_core::UnifiedRandom,
         emotes: &mut crate::emotes::EmoteSystem,
         player: Option<&crate::player::Player>,
+    ) {
+        self.execute_command_with_deaths(command, text, player_name, rng, emotes, player, None);
+    }
+
+    /// [`Self::execute_command`] with the sender's death counters
+    /// `(numberOfDeathsPVE, numberOfDeathsPVP)` (`DeathCommand.cs:11`,
+    /// `PVPDeathCommand.cs:11`, `AllDeathCommand.cs:12-26`) as
+    /// `(deaths_pve, deaths_pvp)`. A relayed host command runs for a peer
+    /// whose `net::PlayerNet` snapshot is not a `Player`, so the counters
+    /// travel separately; `None` reads them from `player`.
+    #[allow(clippy::too_many_arguments)]
+    // The host relay's peer dispatch (`app/netmodules.rs`) is the caller.
+    #[allow(dead_code)]
+    pub fn execute_command_with_deaths(
+        &mut self,
+        command: &str,
+        text: &str,
+        player_name: &str,
+        rng: &mut tr_core::UnifiedRandom,
+        emotes: &mut crate::emotes::EmoteSystem,
+        player: Option<&crate::player::Player>,
+        deaths: Option<(i16, i16)>,
     ) {
         // `Player.ChatColor()` (`Player.cs:34745-34752`) — the Say line and
         // the overhead both ride the player's difficulty colour (K8-7).
@@ -1425,8 +1449,12 @@ impl ChatMonitor {
             }
             "Death" => {
                 // `DeathCommand` (`:11-18`): the singular/plural keys by the
-                // counter, in the Death color.
-                let count = player.map_or(0, |p| p.deaths_pve);
+                // counter, in the Death color. The host relayed a peer's
+                // `net::PlayerNet` counters through `deaths`.
+                let count = deaths.map_or_else(
+                    || player.map_or(0, |p| p.deaths_pve),
+                    |d| d.0.max(0) as u32,
+                );
                 let key = if count == 1 {
                     "LegacyMultiplayer.25"
                 } else {
@@ -1439,7 +1467,10 @@ impl ChatMonitor {
             }
             "PVPDeath" => {
                 // `PVPDeathCommand` (`:11-18`): the PVP counter, same keys.
-                let count = player.map_or(0, |p| p.deaths_pvp);
+                let count = deaths.map_or_else(
+                    || player.map_or(0, |p| p.deaths_pvp),
+                    |d| d.1.max(0) as u32,
+                );
                 let key = if count == 1 {
                     "LegacyMultiplayer.26"
                 } else {
@@ -1455,11 +1486,16 @@ impl ChatMonitor {
                 // active players ordered by the counter descending — the
                 // port has the one local player.
                 let pvp = command == "AllPVPDeath";
-                let count = player.map_or(0, |p| if pvp {
-                    p.deaths_pvp
-                } else {
-                    p.deaths_pve
-                });
+                let count = match deaths {
+                    Some((pve, pvp_count)) => {
+                        (if pvp { pvp_count } else { pve }).max(0) as u32
+                    }
+                    None => player.map_or(0, |p| if pvp {
+                        p.deaths_pvp
+                    } else {
+                        p.deaths_pve
+                    }),
+                };
                 let key = if count == 1 {
                     if pvp {
                         "LegacyMultiplayer.26"
@@ -1658,6 +1694,54 @@ mod tests {
             chat.messages[0].text,
             "*Belsin was slain by other players 1 time."
         );
+    }
+
+    /// A host-relayed peer has no `Player` (its snapshot is `net::PlayerNet`),
+    /// so the sender's `numberOfDeathsPVE/PVP` pair reaches the command
+    /// through `execute_command_with_deaths` (`DeathCommand.cs:11`,
+    /// `PVPDeathCommand.cs:11`, `AllDeathCommand.cs:12-26`).
+    #[test]
+    fn relayed_death_commands_read_the_peer_counters() {
+        let _guard = crate::lang::test_lock().lock().unwrap_or_else(|e| e.into_inner());
+        crate::lang::init(tr_core::localization::GameCulture::English);
+        let mut chat = ChatMonitor::default();
+        let mut emotes = crate::emotes::EmoteSystem::default();
+        let mut rng = tr_core::UnifiedRandom::new(7);
+        chat.execute_command_with_deaths(
+            "Death",
+            "",
+            "Peer",
+            &mut rng,
+            &mut emotes,
+            None,
+            Some((4, 2)),
+        );
+        assert_eq!(chat.messages[0].text, "*Peer was slain 4 times.");
+        assert_eq!(chat.messages[0].color, COLOR_DEATH);
+        chat.execute_command_with_deaths(
+            "PVPDeath",
+            "",
+            "Peer",
+            &mut rng,
+            &mut emotes,
+            None,
+            Some((4, 1)),
+        );
+        assert_eq!(
+            chat.messages[0].text,
+            "*Peer was slain by other players 1 time."
+        );
+        // A negative wire counter floors to 0, like the `PlayerNet` `i16`.
+        chat.execute_command_with_deaths(
+            "AllDeath",
+            "",
+            "Peer",
+            &mut rng,
+            &mut emotes,
+            None,
+            Some((-1, 0)),
+        );
+        assert_eq!(chat.messages[0].text, "*Peer was slain 0 times.");
     }
 
     #[test]

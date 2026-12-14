@@ -15,7 +15,8 @@
 //! (BuildingBlock/Tools/Consumables) are 1:1.
 
 use crate::itemdata::ItemDef;
-use crate::sortdata::{PROJ_HOOK, TILE_FRAME_IMPORTANT};
+use crate::projectile_id::is_hook_projectile;
+use crate::sortdata::TILE_FRAME_IMPORTANT;
 
 /// The eleven filter slots in `NewCraftingUI`'s construction order
 /// (`NewCraftingUI.cs:282-298`); index `i` is the `i`-th tab of the strip
@@ -132,7 +133,9 @@ fn is_misc_equipment(d: &ItemDef) -> bool {
         && (d.buff_type <= 0 || !crate::buffs::is_light_pet(d.buff_type))
         && (d.buff_type <= 0 || !crate::buffs::is_vanity_pet(d.buff_type))
     {
-        return d.projectile.is_some_and(|p| PROJ_HOOK.get(p));
+        // `Main.projHook` is the `Projectile.aiStyle == 7` set (`Main.cs:6905-6907`);
+        // read the aiStyle-7 predicate, not the stale hand table.
+        return d.projectile.is_some_and(|p| is_hook_projectile(p as i32));
     }
     true
 }

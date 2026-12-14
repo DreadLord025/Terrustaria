@@ -8,11 +8,12 @@
 //! the Angry Trapper, the Moss Hornet, the Steampunker and the Crimson
 //! Axe (`ID/NPCID.cs:11009-11037`).
 //!
-//! Shape: the kinds are NOT in `NpcKind` yet (their AI/spawn machines are
-//! later rounds), so — like `npc_findframe_a.rs` / `npc_findframe_b.rs`
-//! (S1-D-3 waves A/B) — the frame machines land first as pure functions
-//! over a small [`FrameState`]/[`FrameInput`] pair. The wiring seam is
-//! [`find_frame_mid2`]: when a kind joins `NpcKind`, its `find_frame` arm
+//! Shape: every one of these kinds now has an `NpcKind` row, but no
+//! `find_frame` arm routes to them yet, so — like `npc_findframe_a.rs` /
+//! `npc_findframe_b.rs` (S1-D-3 waves A/B) — the frame machines stay pure
+//! functions over a small [`FrameState`]/[`FrameInput`] pair. The seam is
+//! `Npc::find_frame_wave_mid2` (plus the `find_frame_kind_for_cs_id` map,
+//! which is caller-free too): when a `find_frame` arm adopts a kind, it
 //! copies `row`/`counter`/`sprite_dir`/`rotation` out, runs one tick and
 //! copies them back (the `Npc::find_frame_wave_a` bridge precedent).
 //! No RNG is touched (none of these 12 arms draws `Main.rand` — the
@@ -44,10 +45,9 @@
 //!   band's `ExtraFramesCount[178]` = 9 wrap (`NPCID.cs:10464`) is
 //!   carried too.
 
-// W4-g6 wired the `cs_id` hook at the `find_frame` head, but
-// `find_frame_wave_mid2` still has no dispatch caller — the machines stay
-// latent until a `find_frame` arm routes to the bridge; the allow stays
-// for that surface.
+// `find_frame_wave_mid2` (npc.rs) and the `cs_id` map have no dispatch
+// caller yet — the machines stay latent until a `find_frame` arm routes to
+// the bridge; the allow stays for that surface.
 #![allow(dead_code)]
 
 /// The 12 slice-2 kinds, keyed by their VANILLA `NPC.type`

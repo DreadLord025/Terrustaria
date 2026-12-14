@@ -12,7 +12,7 @@
 //! phase 0's hover/shot → dash → decay cycle (`:27106-27324`), the 40%
 //! hp hand-off into the spin-up/spin-down (`:27316-27323`,
 //! `:27326-27386`) and phase 3's approach/flamethrower/dash cycle with
-//! the 1.5x damage / +18 defense writes (`:27387-27624`).
+//! the 1.5x damage / +18 defense writes (`:27581-27583`).
 //!
 //! RNG order on the caller's `UpdateNPCs` stream (`Main.cs:17767`), all
 //! draws preserved even where the visual is a documented skip:
@@ -32,11 +32,15 @@
 //!   port is single-difficulty classic, so the dispatch passes
 //!   false/false and every expert/getGood branch folds to its classic
 //!   value; the branch maths stay ported and witness-tested.
-//! - `NPC.IsMechQueenUp` (`NPC.cs:6868-6883`) needs an active type 127
-//!   (Mech Queen) — the port has no such kind (the S1-D-3j precedent),
-//!   so the dispatch passes `mech_queen: None`; the orbit-anchor /
-//!   reflect / 14-speed / 1200-tick branches stay ported behind the
-//!   [`MechQueenAnchor`] seam.
+//! - `NPC.IsMechQueenUp` (`NPC.cs:6899-6914`) reads `mechQueen`, the
+//!   latch the type-127 head writes at `:27829`. The port carries the latch
+//!   as `Npc::mech_queen_latch` (set by `spawn_mech_queen` and re-armed by
+//!   the head's own style-32 arm) and the sim stamps the queen's
+//!   [`MechQueenAnchor`] at this NPC's slot turn (`world_sim/npcs.rs`), so
+//!   the orbit-anchor / 14-speed / 1200-tick branches are LIVE (a04-s092-1).
+//!   The `reflectsProjectiles` half still has no per-NPC reflect flag — the
+//!   port has no NPC projectile-reflect field, so that write stays inert (a
+//!   documented residual; no projectile hit path consumes it).
 //! - The twin-alive loop (`:27082-27088`) scans the other active
 //!   125/126 slots; the pure fn takes their `timeLeft`s in slot order
 //!   ([`Style31Env::twin_time_lefts`]). `Npc::update_rng` cannot see
@@ -53,16 +57,20 @@
 //!   spin dust spawn through the live `DustPool` (`npc_dust.rs`'s
 //!   shared twins' emitters) on the same stream, argument draws first.
 //!   The gore bodies (144/7/6) stay W4-d55's — their six argument pairs
-//!   are consumed here in order; the phase sounds (3 / 15) stay
-//!   SKIPPED. The flamethrower's Item34 loop (`:27493`) queues its play
-//!   (S1-E-21g).
+//!   are consumed here in order. The spin hand-off's sounds are queued
+//!   (`NpcHit(1)` at `:27554`, `Roar(0)` at `:27565`) and so is the
+//!   phase-3 dash's `Roar(0)` (`:27761`); the flamethrower's Item34 loop
+//!   (`:27493`) queues its play (S1-E-21g).
 //! - `reflectsProjectiles = false` (`:27099`) / `= true` under the
 //!   Mech Queen (`:27330`): the port has no NPC projectile-reflect
 //!   flag; with no Mech Queen the C# value is constant-false, the
 //!   port's default — a no-op, dropped.
-//! - `HitSound = SoundID.NPCHit4` (`:27387`): the port's hit cues ride
-//!   the static per-kind table (`npc/data.rs::hit_sound`, S1-E-21a);
-//!   the dynamic phase-3 write is a documented skip.
+//! - `HitSound = SoundID.NPCHit4` (`:27581`, re-written every phase-3
+//!   tick): the static per-kind table has
+//!   `Spazmatism => "NPC_Hit_1"` (the `SetDefaults` row, `NPC.cs:10587`);
+//!   `Npc::strike_hit_cue` (`npc.rs`) now overrides to `"NPC_Hit_4"`
+//!   while the Spazmatism sits in the terminal phase 3 (`ai[0] == 3`,
+//!   the same window the C# rewrite covers; a04-s092-5(c)).
 //! - `GetAttackDamage_ForProjectiles(25, 22)` / `(30, 27)`
 //!   (`NPC.cs:7052-7055`, `Utils.Remap` over the difficulty): classic
 //!   25 / 30, expert 22 / 27 — the env's `expert` bool picks the
@@ -228,6 +236,10 @@ fn ai_body(
     // `:27021` — `dead3` (the port's single player is slot 0; the
     // `!active` half of the retarget gate is constant-false here).
     let dead3 = player.dead;
+    // `Main.IsItDay()` (`Main.cs:64539-64546`): a Remix world always
+    // reports night (`remixWorld` returns false before `dayTime`) — the
+    // style-30 sibling's fold (`npc_ai_style30.rs:291`).
+    let is_day = !world.seeds.contains(tr_core::seeds::SeedFlags::REMIX) && world.day_time;
     // `:27022-27030` — the aim.
     let num438 = aim_rotation(npc, player);
     // `:27031-27035` — the turn rate (the Mech Queen's phase-3 hover
@@ -271,12 +283,13 @@ fn ai_body(
     crate::npc_dust::twin_drip(
         dust_gate, npc.x, npc.y, w as i32, h, npc.vx, rng, dust, dust_ctx, world,
     );
-    // `:27080-27089` — the twin-alive despawn discouragement: at night,
-    // alive, with the timer under 10, every other active 125/126's
+    // `:27080-27089` — the twin-alive despawn discouragement: when it is
+    // not day, alive, with the timer under 10, every other active 125/126's
     // `timeLeft - 1` raises ours (`DiscourageDespawn`, `:7258-7265`).
     // The port's -1 sentinel keeps the gate/raise on active timers
-    // only (the module note). netMode != 1 is constant-true.
-    if !world.day_time && !dead3 && npc.despawn_timer >= 0 && npc.despawn_timer < 10 {
+    // only (the module note). netMode != 1 is constant-true, and the
+    // gate is `!Main.IsItDay()` (`:27270`).
+    if !is_day && !dead3 && npc.despawn_timer >= 0 && npc.despawn_timer < 10 {
         for &twin_time_left in env.twin_time_lefts {
             let t = twin_time_left - 1;
             if npc.despawn_timer < t {
@@ -301,7 +314,8 @@ fn ai_body(
     // the Mech Queen, the port's default (the module note).
     // `:27100-27105` — the day/dead flee: rise 0.04/tick, arm the
     // 10-tick despawn, leave the machine (the integration still runs).
-    if world.day_time || dead3 {
+    // The gate is `Main.IsItDay() | dead3` (`:27292`).
+    if is_day || dead3 {
         npc.vy -= 0.04;
         npc.encourage_despawn(10);
         return;
@@ -504,11 +518,17 @@ fn ai_body(
             if npc.ai[0] == 3.0 {
                 npc.ai[2] = 0.0;
             } else {
-                // `:27360-27371` — the transition burst: the sounds
-                // (3, 15) are skipped; the gore/dust visuals are
-                // skipped but their draws stay, in order: per gore the two
-                // argument draws THEN the two `NewGore` velocity kicks
-                // (`Gore.cs:1327-1328`), 2 x 3 gores, then 20 dusts x 2.
+                // `:27360-27371` — the transition burst: the hit cue 3
+                // (`:27554`) then the gore/dust visuals, then the roar 15
+                // (`:27565`). The visuals are skipped but their draws
+                // stay, in order: per gore the two argument draws THEN
+                // the two `NewGore` velocity kicks (`Gore.cs:1401-1402`),
+                // 2 x 3 gores, then 20 dusts x 2.
+                npc.wants_sound.push(crate::npc::NpcSoundRequest {
+                    cue: crate::npc::NpcSoundCue::NpcHit(1),
+                    x: npc.x,
+                    y: npc.y,
+                });
                 for _ in 0..2 {
                     for _ in 0..3 {
                         let _gx = rng.next_range(-30, 31) as f32 * 0.2;
@@ -522,6 +542,11 @@ fn ai_body(
                 crate::npc_dust::twin_spin_burst(
                     npc.x, npc.y, w as i32, h as i32, rng, dust, dust_ctx, world,
                 );
+                npc.wants_sound.push(crate::npc::NpcSoundRequest {
+                    cue: crate::npc::NpcSoundCue::Roar(0),
+                    x: npc.x,
+                    y: npc.y,
+                });
             }
         }
         // `:27374` — the per-tick spin dust: 2 draws, also on the
@@ -537,10 +562,10 @@ fn ai_body(
         clamp_dead_band(&mut npc.vy);
         return;
     }
-    // `:27387-27389` — phase 3: the HitSound write is a documented skip
+    // `:27581-27583` — phase 3: the HitSound write is a documented skip
     // (the static cue table); the damage/defense writes ride the
     // overrides. `defDamage` 50 / `defDefense` 10 are the case-126
-    // `SetDefaults` values (`NPC.cs:10544-10545`): (int)(50 * 1.5) = 75,
+    // `SetDefaults` values (`NPC.cs:10584-10585`): (int)(50 * 1.5) = 75,
     // 10 + 18 = 28.
     npc.damage_override = Some((50.0f64 * 1.5) as i32);
     npc.defense_override = Some(10 + 18);
@@ -712,8 +737,13 @@ fn ai_body(
             npc.vy = (npc.vy * (num469 - 1.0) + num463) / num469;
         }
     } else if npc.ai[1] == 1.0 {
-        // `:27563-27578` — the phase-3 dash: sound 15 skipped, the aim
-        // snap, the 14 speed (+2.5 expert), the direct set.
+        // `:27759-27776` — the phase-3 dash: the roar 15 (`:27761`), the
+        // aim snap, the 14 speed (+2.5 expert), the direct set.
+        npc.wants_sound.push(crate::npc::NpcSoundRequest {
+            cue: crate::npc::NpcSoundCue::Roar(0),
+            x: npc.x,
+            y: npc.y,
+        });
         npc.rotation = num438;
         let mut num470 = 14.0f32;
         if env.expert {
@@ -1127,7 +1157,7 @@ mod tests {
         assert_eq!(rng.peek(), witness.peek(), "no burst into phase 3");
     }
 
-    /// Phase 3's stat writes (`:27387-27389`): damage 75, defense 28,
+    /// Phase 3's stat writes (`:27581-27583`): damage 75, defense 28,
     /// every tick of the phase.
     #[test]
     fn s1_d_3_a31_phase_three_writes_the_damage_and_defense() {

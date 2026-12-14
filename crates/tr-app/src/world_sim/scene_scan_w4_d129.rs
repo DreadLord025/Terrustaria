@@ -164,10 +164,10 @@ fn w4_d129_the_banner_decode_convention_pin() {
 
 #[test]
 fn w4_d129_the_dungeon_zone_gate_reads_count_depth_and_wall() {
-    // `SceneMetrics.cs:685`: ZoneDungeon = EnoughTilesForDungeon (250) &&
+    // `SceneMetrics.cs:692`: ZoneDungeon = EnoughTilesForDungeon (250) &&
     // TileCenter.Y > worldSurface && wallDungeon[centre wall]. The driver
     // (`scan_scene_full`) owns the gate; the wall set is 7/8/9/94..=99
-    // (`Main.cs:10596-10607`).
+    // (`Main.cs:10884-10892`).
     let mut world = fixture_world();
     // 250 dungeon bricks (41) at x 450..474, y 100..109 — inside BOTH the
     // row-150 window (y 88..212) and the row-50 window (y 0..112), so the

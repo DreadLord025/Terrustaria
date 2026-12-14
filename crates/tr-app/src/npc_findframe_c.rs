@@ -1,13 +1,13 @@
 //! W4-d48 FindFrame coverage wave C — the FIRST 12 missing HIGH-id
-//! kinds of `NPC.FindFrame` (`NPC.cs:66684-77370`) in the 350-550 band:
+//! kinds of `NPC.FindFrame` (`NPC.cs:67548-78349`) in the 350-550 band:
 //! the surface critters. Ascending census against the port's `npc.rs`
 //! `find_frame` match: 350-352 ride the frost arms, 353/368/369 the
 //! humanoid town group, so the first gap starts at 355. This module
 //! owns exactly the 12 kinds listed in [`FindFrameKind::vanilla_type`];
 //! the next 12 (367 Scorpion onward) ride `task/W4-d49-findframe-high-2`.
 //!
-//! Shape: the kinds are NOT in `NpcKind` yet (the roster wave
-//! `task/W4-d39-npc-kinds-351-420` owns them), so — the
+//! Shape: the kinds were NOT in `NpcKind` when this wave landed (the
+//! roster wave `task/W4-d39-npc-kinds-351-420` added them later), so — the
 //! `npc_findframe_b.rs` (S1-D-3 wave B) precedent — the frame machines
 //! land first as pure functions over a [`FrameState`]/[`FrameInput`]
 //! pair and the `npc.rs::find_frame` wiring is a separate step: when a
@@ -18,9 +18,9 @@
 //!
 //! Row convention: the port tracks frame ROW indices, not pixels — the
 //! C#'s `num` (the sheet height / `Main.npcFrameCount[type]`,
-//! `NPC.cs:66694`) cancels out of every comparison, exactly as in
+//! `NPC.cs:67558`) cancels out of every comparison, exactly as in
 //! `npc.rs::find_frame`'s existing arms. The per-kind row counts are
-//! `Main.npcFrameCount` (`Main.cs:67082`'s 697-entry initializer),
+//! `Main.npcFrameCount` (`Main.cs:2047`'s 697-entry initializer),
 //! counted entry-by-entry in [`FindFrameKind::frame_count`] and
 //! cross-checked against the port's `NPC_FRAME_COUNT` in the tests.
 //!
@@ -34,13 +34,15 @@
 //! worm arm's tile probe is an INPUT ([`FrameInput::slope`]): the C#
 //! reads `Framing.GetTileSafely((int)Center.X/16, (int)position.Y/16)`
 //! and falls through to the tile BELOW when that tile's slope is 0
-//! (`NPC.cs:72807-72815`); the caller resolves that probe, the pure
+//! (`NPC.cs:73753-73761`); the caller resolves that probe, the pure
 //! arm consumes the resolved slope. The snail arm (359/360) delegates
 //! to the already-ported `npc_ai_style67::snail_find_frame`
-//! (`NPC.cs:72238-72295`) — one machine, no second copy.
+//! (`NPC.cs:73184-73241`) — one machine, no second copy.
 
-// The `npc.rs::find_frame` wiring is a later wave (the kinds are not
-// in `NpcKind` yet) — the `npc_findframe_b.rs` precedent.
+// The `npc.rs::find_frame` wiring landed after this wave (the kinds are in
+// `NpcKind` now) — the `npc_findframe_b.rs` precedent. Only 356/361/366 are
+// dispatched to `find_frame_c`; see its dispatch note for the five arms
+// `npc.rs` shadows with inline matches.
 #![allow(dead_code)]
 
 /// The 12 wave-C kinds, keyed by their VANILLA `NPC.type`
@@ -96,18 +98,18 @@ impl FindFrameKind {
     }
 
     /// `Main.npcFrameCount[type]` — the row counts counted entry-by-entry
-    /// out of the 697-entry initializer (`Main.cs:67082-67153`; entry
-    /// `type` sits on line `67084 + type / 10`, slot `type % 10`).
+    /// out of the 697-entry initializer (`Main.cs:2047-2119`; entry
+    /// `type` sits on line `2049 + type / 10`, slot `type % 10`).
     pub fn frame_count(self) -> u32 {
         match self {
-            // Main.cs:67119 (entries 350-359): 355 = 4, 356 = 24,
+            // Main.cs:2084 (entries 350-359): 355 = 4, 356 = 24,
             // 357 = 2, 358 = 4, 359 = 6.
             Self::Firefly => 4,
             Self::Butterfly => 24,
             Self::Worm => 2,
             Self::LightningBug => 4,
             Self::Snail => 6,
-            // Main.cs:67120 (entries 360-369): 360 = 6, 361 = 13,
+            // Main.cs:2085 (entries 360-369): 360 = 6, 361 = 13,
             // 362/363/364/365 = 15, 366 = 4.
             Self::GlowingSnail => 6,
             Self::Frog => 13,
@@ -123,7 +125,7 @@ impl FindFrameKind {
 /// The `NPC` fields `FindFrame` reads/writes for these arms:
 /// `frame.Y / num` (the row), `frameCounter`, `spriteDirection`,
 /// `rotation`, and the worm arm's `localAI[0]` write
-/// (`NPC.cs:72779`/`:72819`/`:72824`). The wiring step copies them
+/// (`NPC.cs:73725`/`:73766`/`:73771`). The wiring step copies them
 /// to/from `Npc`.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct FrameState {
@@ -136,7 +138,7 @@ pub struct FrameState {
     /// `NPC.rotation` — the butterfly/duck-swimmer/worm arms write it.
     pub rotation: f32,
     /// `NPC.localAI[0]` — only the worm arm (357) writes it: the `-2f`
-    /// pin each tick, lifted to 0 on a slope (`NPC.cs:72779`).
+    /// pin each tick, lifted to 0 on a slope (`NPC.cs:73725`).
     pub local_ai0: f32,
 }
 
@@ -144,7 +146,7 @@ pub struct FrameState {
 /// the butterfly's `ai[2]` bank selector, the firefly's `localAI[2]`
 /// glow flag and the worm's resolved tile slope. `ai_action` is not
 /// carried — none of these kinds sets it (the `num2` motion class of
-/// `NPC.cs:66696-66704` is unused by every wave-C arm).
+/// `NPC.cs:67560-67575` is unused by every wave-C arm).
 #[derive(Clone, Copy, Debug)]
 pub struct FrameInput {
     pub vx: f32,
@@ -156,9 +158,9 @@ pub struct FrameInput {
     /// `NPC.ai[2]` — the butterfly's colour-bank index (1..8).
     pub ai2: f32,
     /// `NPC.localAI[2]` — the firefly's glow flag: `<= 0` shifts the
-    /// strip down two rows (`NPC.cs:72705-72708`).
+    /// strip down two rows (`NPC.cs:73651-73654`).
     pub local_ai2: f32,
-    /// The worm arm's resolved tile slope (`NPC.cs:72807-72825`): the
+    /// The worm arm's resolved tile slope (`NPC.cs:73753-73771`): the
     /// caller probes `Framing.GetTileSafely((int)Center.X/16,
     /// (int)position.Y/16)` and, when that tile's `slope() == 0`, the
     /// tile one row BELOW; this is the resulting `slope()` (0 none,
@@ -180,7 +182,7 @@ impl Default for FrameInput {
     }
 }
 
-/// The shared `case 366 : case 367` scuttle machine (`NPC.cs:76820-76850`):
+/// The shared `case 366 : case 367` scuttle machine (`NPC.cs:77772-77802`):
 /// the flip rides the GROUND only (the two one-sided direction ifs); the
 /// idle snaps row 0; the walk accumulator is `|vx| + 1` a tick stepping
 /// at > 6 over the full 4 rows (`frame.Y / num >= npcFrameCount` wraps
@@ -213,14 +215,27 @@ pub fn scorpion_scuttle(s: &mut FrameState, vx: f32, vy: f32, direction: i32, co
     }
 }
 
-/// `NPC.FindFrame` (`NPC.cs:66684`) for the wave-C kinds — one tick.
+/// `NPC.FindFrame` (`NPC.cs:67548`) for the wave-C kinds — one tick.
+///
+/// Dispatch note: only Butterfly (356), Frog (361) and ScorpionBlack (366)
+/// are reached from `npc.rs` — `find_frame_inner` matches Firefly/
+/// LightningBug (355/358), Worm (357), Snail/GlowingSnail (359/360) and
+/// Duck/DuckWhite/Duck2/DuckWhite2 (362-365) with its own inline arms first,
+/// so `find_frame_unwired_waves` never selects those five kinds. Their match
+/// arms below are therefore dead in the production dispatch path — the same
+/// "dead parity twin" shape as the low1/low2 waves. They stay as parity
+/// twins, exercised directly by this module's unit tests, and the spot-checked
+/// copies agree with the C# (firefly `73634-73655`, snail `73184-73241`,
+/// duck `74695-74719`), so there is no behavioural divergence today.
 pub fn find_frame_c(kind: FindFrameKind, s: &mut FrameState, i: &FrameInput) {
     let count = kind.frame_count();
     match kind {
-        // `case 355 : case 358` (`NPC.cs:72688-72709`, shared with 654
+        // `case 355 : case 358` (`NPC.cs:73634-73655`, shared with 654
         // the Lavafly — out of band): the 4/7 two-row blink, then the
         // `localAI[2] <= 0` glow-off shift of +2 rows (the 4-row sheet
-        // is two 2-row banks: lit on top, unlit below).
+        // is two 2-row banks: lit on top, unlit below). DEAD in the
+        // dispatch path — `npc.rs::find_frame_inner` matches 355/358
+        // inline first (the dispatch note above).
         FindFrameKind::Firefly | FindFrameKind::LightningBug => {
             s.sprite_dir = i.direction;
             s.counter += 1.0;
@@ -236,7 +251,7 @@ pub fn find_frame_c(kind: FindFrameKind, s: &mut FrameState, i: &FrameInput) {
                 s.row += 2;
             }
         }
-        // `case 356` (`NPC.cs:72739-72772`, shared with 444/653/661):
+        // `case 356` (`NPC.cs:73685-73718`, shared with 444/653/661):
         // the velocity-fed 7-tick flap (rows 0/1/2/1, reset at
         // `7*4-1 = 27`), the `vx * 0.3` tilt, and the type-356-only
         // colour bank: `frame.Y += (int)(num*3 * (ai[2]-1))` — the
@@ -266,13 +281,14 @@ pub fn find_frame_c(kind: FindFrameKind, s: &mut FrameState, i: &FrameInput) {
             let bank = (3.0f32 * (i.ai2 - 1.0)) as i32;
             s.row = s.row.wrapping_add_signed(bank);
         }
-        // `case 357` (`NPC.cs:72774-72828`, shared with 448/484/606):
+        // `case 357` (`NPC.cs:73720-73774`, shared with 448/484/606):
         // the `localAI[0] = -2` pin, the grounded idle row 1, the
         // 13-tick two-row crawl (`frame.Y > num` wraps to 0 — rows
         // alternate 1/0), the airborne row 1 with the `direction*0.1`
         // spin accumulation, and the slope override (the resolved
         // probe rides `FrameInput::slope`): slope 1 → +0.785 rad,
-        // slope 2 → −0.785, both lifting `localAI[0]` to 0.
+        // slope 2 → −0.785, both lifting `localAI[0]` to 0. DEAD in the
+        // dispatch path — `npc.rs::find_frame_inner` matches 357 inline.
         FindFrameKind::Worm => {
             s.local_ai0 = -2.0;
             if i.vy == 0.0 {
@@ -302,19 +318,20 @@ pub fn find_frame_c(kind: FindFrameKind, s: &mut FrameState, i: &FrameInput) {
                 s.local_ai0 = 0.0;
             }
         }
-        // `case 359 : case 360` (`NPC.cs:72238-72295`, shared with 655
+        // `case 359 : case 360` (`NPC.cs:73184-73241`, shared with 655
         // the MagmaSnail): ALREADY PORTED by the aiStyle-67 module —
         // `snail_find_frame` is the verbatim twin (the `vy > 1` fall
         // rows 4/5 at the 6-tick phase, the 10-tick six-phase walk
         // 0/1/2/3/2/1, the zero-velocity freeze). Delegate, no second
-        // copy (the house shared-helper rule).
+        // copy (the house shared-helper rule). DEAD in the dispatch
+        // path — `npc.rs` matches 359/360 inline first.
         FindFrameKind::Snail | FindFrameKind::GlowingSnail => {
             let (row, counter) =
                 crate::npc_ai_style67::snail_find_frame(i.vx, i.vy, s.row, s.counter);
             s.row = row;
             s.counter = counter;
         }
-        // `case 361` (`NPC.cs:76618-76685`, shared with 445/687): the
+        // `case 361` (`NPC.cs:77570-77637`, shared with 445/687): the
         // frog's three gaits. Wet: the counter zeroes and the |vx|
         // bands pick rows 10/11/12 (the 0.25/0.15 deadbands). Grounded
         // idle: the >6 tick step over rows 0..5 (the `> num*5` wrap
@@ -364,10 +381,11 @@ pub fn find_frame_c(kind: FindFrameKind, s: &mut FrameState, i: &FrameInput) {
                 s.row = 8;
             }
         }
-        // `case 362 : case 364` (`NPC.cs:73747-73771`, shared with 608
+        // `case 362 : case 364` (`NPC.cs:74695-74719`, shared with 608
         // the seagull): the duck walk — the idle snaps row 0 and zeroes
         // the counter; the 4-tick stride climbs rows 3..9 (the wrap at
         // `num*10` returns to 3, the floor clamp lifts any lower row).
+        // DEAD in the dispatch path — `npc.rs` matches 362/364 inline.
         FindFrameKind::Duck | FindFrameKind::DuckWhite => {
             s.sprite_dir = i.direction;
             if i.vx == 0.0 {
@@ -387,11 +405,12 @@ pub fn find_frame_c(kind: FindFrameKind, s: &mut FrameState, i: &FrameInput) {
                 }
             }
         }
-        // `case 363 : case 365` (`NPC.cs:73772-73818`, shared with 609
+        // `case 363 : case 365` (`NPC.cs:74720-74766`, shared with 609
         // the grebe): the duck swimmer — wet paddles rows 1/2 at the
         // 8-tick stride (rotation zeroed); the dry stand pins row 1;
         // the dry flight tilts `vx * 0.1` and strides rows 11..14 at 4
-        // ticks, wrapping at `npcFrameCount` (15) back to 11.
+        // ticks, wrapping at `npcFrameCount` (15) back to 11. DEAD in
+        // the dispatch path — `npc.rs` matches 363/365 inline.
         FindFrameKind::Duck2 | FindFrameKind::DuckWhite2 => {
             s.sprite_dir = i.direction;
             if i.wet {
@@ -426,7 +445,7 @@ pub fn find_frame_c(kind: FindFrameKind, s: &mut FrameState, i: &FrameInput) {
                 }
             }
         }
-        // `case 366` (`NPC.cs:76820-76850`, shared with 367 — wave D's
+        // `case 366` (`NPC.cs:77772-77802`, shared with 367 — wave D's
         // kind): the scuttle rides the shared keep-one machine.
         FindFrameKind::ScorpionBlack => {
             scorpion_scuttle(s, i.vx, i.vy, i.direction, count);
@@ -476,7 +495,7 @@ mod tests {
     }
 
     /// The 12 `Main.npcFrameCount` rows, counted entry-by-entry out of
-    /// the `Main.cs:67082` initializer (the line/slot arithmetic in
+    /// the `Main.cs:2047` initializer (the line/slot arithmetic in
     /// `frame_count`'s doc) and cross-checked against the port's
     /// verbatim `NPC_FRAME_COUNT` table.
     #[test]
@@ -511,7 +530,7 @@ mod tests {
         assert_eq!(find_frame_kind_c(550), None);
     }
 
-    /// The firefly blink (`NPC.cs:72691-72708`): rows 0 for counters
+    /// The firefly blink (`NPC.cs:73637-73654`): rows 0 for counters
     /// 1..3, row 1 for 4..6, the reset at 7; the glow-off `localAI[2]
     /// <= 0` shift adds 2 rows (the unlit bank).
     #[test]
@@ -529,10 +548,10 @@ mod tests {
         );
         let mut s = FrameState { sprite_dir: -1, ..Default::default() };
         find_frame_c(FindFrameKind::Firefly, &mut s, &input(0.0, 0.0));
-        assert_eq!(s.sprite_dir, 1, "spriteDirection = direction (:72691)");
+        assert_eq!(s.sprite_dir, 1, "spriteDirection = direction (:73637)");
     }
 
-    /// The butterfly flap (`NPC.cs:72744-72767`): the counter feeds
+    /// The butterfly flap (`NPC.cs:73690-73713`): the counter feeds
     /// `1 + (|vx|+|vy|)/2` a tick — at vx 1 that is 1.5, so the 7-tick
     /// bands land on ticks 5/10/14 and the reset at 27 on tick 18.
     #[test]
@@ -544,7 +563,7 @@ mod tests {
         );
         let mut s = FrameState::default();
         find_frame_c(FindFrameKind::Butterfly, &mut s, &input(2.0, 0.0));
-        assert_eq!(s.rotation, 0.6, "vx * 0.3 (:72745)");
+        assert_eq!(s.rotation, 0.6, "vx * 0.3 (:73691)");
         assert_eq!(s.sprite_dir, 1);
         // The still hover steps 1 a tick: six ticks row 0, tick 7 row 1.
         assert_eq!(
@@ -553,7 +572,7 @@ mod tests {
         );
     }
 
-    /// The butterfly colour bank (`NPC.cs:72768-72771`): type 356 adds
+    /// The butterfly colour bank (`NPC.cs:73714-73717`): type 356 adds
     /// `(int)(num*3 * (ai[2]-1))` — bank 3 shifts +6 rows over the
     /// 24-row sheet's eight 3-row banks.
     #[test]
@@ -568,7 +587,7 @@ mod tests {
         assert_eq!(s.row, 21);
     }
 
-    /// The worm crawl (`NPC.cs:72779-72806`): the grounded walk steps
+    /// The worm crawl (`NPC.cs:73725-73752`): the grounded walk steps
     /// at counter > 12 alternating rows 1/0 (the `frame.Y > num` wrap),
     /// the idle pins row 1, the air pins row 1 and spins
     /// `direction * 0.1` a tick; `localAI[0]` is pinned -2.
@@ -589,7 +608,7 @@ mod tests {
         assert!((s.rotation - 0.3).abs() < 1e-6, "3 x 0.1 spin");
     }
 
-    /// The worm slope override (`NPC.cs:72816-72825`): slope 1 tilts
+    /// The worm slope override (`NPC.cs:73762-73771`): slope 1 tilts
     /// +0.785 and slope 2 -0.785, both lifting `localAI[0]` to 0; the
     /// resolved probe rides `FrameInput::slope`.
     #[test]
@@ -604,7 +623,7 @@ mod tests {
         assert_eq!((s.rotation, s.local_ai0), (-0.785, 0.0));
     }
 
-    /// The snail delegate (`NPC.cs:72238-72295` via
+    /// The snail delegate (`NPC.cs:73184-73241` via
     /// `npc_ai_style67::snail_find_frame`): the fall rows 4/5 at the
     /// 6-tick phase (reset at 11), the 10-tick six-phase walk, and the
     /// zero-velocity freeze — identical outputs to the style-67 twin.
@@ -623,7 +642,7 @@ mod tests {
         assert_eq!(rows[58], 1, "the reset tick holds row 1");
         let mut s = FrameState { row: 3, counter: 7.0, ..Default::default() };
         find_frame_c(FindFrameKind::Snail, &mut s, &input(0.0, 0.0));
-        assert_eq!((s.row, s.counter), (3, 7.0), "the freeze (:72258)");
+        assert_eq!((s.row, s.counter), (3, 7.0), "the freeze (:73204)");
         // Byte-parity with the delegated machine on a mixed run.
         let (mut row, mut counter) = (0u32, 0.0f32);
         let mut s = FrameState::default();
@@ -637,7 +656,7 @@ mod tests {
         }
     }
 
-    /// The frog's wet bands (`NPC.cs:76622-76637`): |vx| > 0.25 row 10,
+    /// The frog's wet bands (`NPC.cs:77574-77589`): |vx| > 0.25 row 10,
     /// > 0.15 row 11, else row 12; the counter zeroes each wet tick.
     #[test]
     fn the_frog_wet_bands_pick_the_swim_rows() {
@@ -650,7 +669,7 @@ mod tests {
         }
     }
 
-    /// The frog's grounded gaits (`NPC.cs:76638-76676`): the idle
+    /// The frog's grounded gaits (`NPC.cs:77590-77628`): the idle
     /// steps every 7th tick over rows 0..5 (the wrap runs every tick);
     /// the walk rides the 6-tick bands 0/6/8/9 with the reset at 23.
     #[test]
@@ -665,11 +684,11 @@ mod tests {
             [0, 0, 0, 0, 0, 6, 6, 6, 6, 6, 6, 8, 8, 8, 8, 8, 8, 9, 9, 9, 9, 9, 9, 0]
         );
         // The idle wrap: row 6 (a walk leftover) snaps to 0 even on a
-        // non-step tick (`:76648-76651` runs outside the counter gate).
+        // non-step tick (`:77600-77603` runs outside the counter gate).
         let mut s = FrameState { row: 6, ..Default::default() };
         find_frame_c(FindFrameKind::Frog, &mut s, &input(0.0, 0.0));
         assert_eq!(s.row, 0);
-        // The air rows (`:76677-76684`).
+        // The air rows (`:77629-77636`).
         let mut s = FrameState::default();
         find_frame_c(FindFrameKind::Frog, &mut s, &input(0.0, 2.0));
         assert_eq!(s.row, 9);
@@ -677,7 +696,7 @@ mod tests {
         assert_eq!(s.row, 8);
     }
 
-    /// The duck walk (`NPC.cs:73750-73770`): the idle snaps row 0; the
+    /// The duck walk (`NPC.cs:74698-74718`): the idle snaps row 0; the
     /// 4-tick stride clamps into rows 3..9 and wraps 10 -> 3.
     #[test]
     fn the_duck_walk_strides_rows_three_to_nine() {
@@ -693,7 +712,7 @@ mod tests {
         assert_eq!((s.row, s.counter), (3, 0.0), "the 10 -> 3 wrap");
     }
 
-    /// The duck swimmer (`NPC.cs:73775-73817`): wet paddles rows 1/2
+    /// The duck swimmer (`NPC.cs:74723-74765`): wet paddles rows 1/2
     /// at 8 ticks (rotation zeroed), the dry stand pins row 1, the dry
     /// flight strides rows 11..14 at 4 ticks with the 15 -> 11 wrap.
     #[test]
@@ -722,10 +741,10 @@ mod tests {
             rows,
             [11, 11, 11, 12, 12, 12, 12, 13, 13, 13, 13, 14, 14, 14, 14, 11]
         );
-        assert_eq!(s.rotation, 0.2, "vx * 0.1 (:73802)");
+        assert_eq!(s.rotation, 0.2, "vx * 0.1 (:74750)");
     }
 
-    /// The scorpion scuttle (`NPC.cs:76822-76849`): the `|vx| + 1`
+    /// The scorpion scuttle (`NPC.cs:77774-77801`): the `|vx| + 1`
     /// accumulator steps at > 6 over the full 4 rows; the flip rides
     /// the ground only; the idle snaps row 0.
     #[test]
@@ -739,7 +758,7 @@ mod tests {
         let mut s = FrameState::default();
         find_frame_c(FindFrameKind::ScorpionBlack, &mut s, &i);
         assert_eq!(s.sprite_dir, -1);
-        // Airborne: the flip is NOT written (`:76822`'s vy gate).
+        // Airborne: the flip is NOT written (`:77774`'s vy gate).
         let mut s = FrameState { sprite_dir: 1, ..Default::default() };
         i.vy = 2.0;
         find_frame_c(FindFrameKind::ScorpionBlack, &mut s, &i);

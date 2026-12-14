@@ -1,51 +1,70 @@
 //! The gfx-quality gates (S1-B-6) — `Main.gfxQuality`'s adaptive loop
-//! (`Main.cs:16960-17001`), the `qaStyle` override arms (`:17056-17065`) and
-//! the per-update budgets they feed: `Main.maxDustToDraw` (`:17066-17073`),
-//! `Gore.goreTime` (`:17075`), `Liquid.cycles`/`curMaxLiquid` (`:17077-17091`
+//! (`Main.cs:17237-17278`, wall-clock `fpsTimer` window + the `maxQ` arm
+//! `:17258-17262`), the `qaStyle` override arms (`:17329-17340`) and
+//! the per-update budgets they feed: `Main.maxDustToDraw` (`:17341-17349`),
+//! `Gore.goreTime` (`:17350`), `Liquid.cycles`/`curMaxLiquid` (`:17353-17359`
 //! — the port's `LiquidSystem::cycles`/`cur_max_liquid`, S1-A-8's runtime
-//! pair), `LegacyLighting.RenderPhases` (`:17085-17101` — the field rides
-//! for S1-E-19's legacy engine) and `Main.mapTimeMax` (`:16995-17000`). The
-//! snow-dust budget gate (`:13057`) lives on the snowfall's spawn
-//! (`crate::snow::snowing`, W4-d130).
-//! snow-dust budget gate (`:13057`) is `Main.snowing()`'s own break
-//! (`main_dust.rs`, W4-g11 — the retired `snow_cap` stand-in is gone).
+//! pair), `LegacyLighting.RenderPhases` (`:17360-17379` — the field rides
+//! for S1-E-19's legacy engine) and `Main.mapTimeMax` (`:17270-17277`). The
+//! snow-dust budget gate (`:13326`) is `Main.snowing()`'s own break
+//! (`crate::snow::snowing`/`main_dust.rs`, W4-d130/W4-g11 — the retired
+//! `snow_cap` stand-in is gone).
+
+use std::time::{Duration, Instant};
 
 use crate::app::App;
 
-/// `Main.gfxQuality` + its adaptive-loop state (`Main.cs:953`/`:955`).
+/// `Main.gfxQuality` + its adaptive-loop state (`Main.cs:1034`/`:1036`).
 #[derive(Debug)]
 pub(crate) struct GfxQuality {
-    /// `Main.gfxQuality` — starts at the C#'s 1.0 (`Main.cs:66778`) and adapts
+    /// `Main.gfxQuality` — starts at the C#'s 1.0 (`Main.cs:1036`) and adapts
     /// to the frame rate.
     pub quality: f32,
     /// `Main.gfxRate` — the climb step, self-reinforcing on good fps.
     pub rate: f32,
-    /// `Main.fpsCount`/`fpsTimer.ElapsedMilliseconds` (`:16962-16964`).
+    /// `Main.fpsCount` (`:738`) — the frames since the current window's start.
     fps_count: u32,
-    fps_timer: f32,
-    /// `Main.maxDustToDraw` (`:17066-17073`).
+    /// `Main.fpsTimer` (`:740`, started at `:10958`): the wall-clock window
+    /// start. `None` until the first counted frame — the C# gate reads
+    /// `fpsTimer.ElapsedMilliseconds`, never the frame dt.
+    window_start: Option<Instant>,
+    /// `Main.maxQ` (`:1034`) — armed at the declaration and re-armed on the
+    /// hidden-UI/focus-loss sites (`:47412`, `:63455`, `:64158`); the next
+    /// per-second block snaps `gfxQuality` to 1 and disarms it
+    /// (`:17258-17262`).
+    max_q: bool,
+    /// `Main.IsActive` — the other half of the `maxQ && IsActive` gate
+    /// (`:17258`), mirrored from the window focus (`App::window_focused`,
+    /// `loop.rs`'s winit `Focused` event) by [`Self::apply`].
+    active: bool,
+    /// `Main.maxDustToDraw` (`:17341-17349`).
     pub max_dust_to_draw: i32,
-    /// `Gore.goreTime` (`:17075`) — the gore system is S1-E-1's; the value
+    /// `Gore.goreTime` (`:17350`) — the gore system is S1-E-1's; the value
     /// rides here until then.
     pub gore_time: i32,
-    /// `LegacyLighting.RenderPhases` (`:17085-17101`) — the legacy engine's
+    /// `LegacyLighting.RenderPhases` (`:17360-17379`) — the legacy engine's
     /// consumer is S1-E-19's.
     pub render_phases: i32,
-    /// `Main.mapTimeMax` (`:16995-17000`).
+    /// `Main.mapTimeMax` (`:17270-17277`).
     pub map_time_max: i32,
 }
 
 impl Default for GfxQuality {
     fn default() -> Self {
         Self {
-            // `Main.Initialize`: `gfxQuality = 1f` (`Main.cs:66778`) — the
-            // adaptive loop only lowers it from there (the `maxQ` first-second
-            // snap is folded into this seed).
+            // `Main.gfxQuality = 1f` (`Main.cs:1036`) — the adaptive loop only
+            // lowers it from there; the `maxQ` first-second snap (`:17258-17262`)
+            // is the field's own, not this seed.
             quality: 1.0,
             rate: 0.01,
             fps_count: 0,
-            fps_timer: 0.0,
-            // `Main.Initialize`: `maxDustToDraw = 6000` (`Main.cs:66794`);
+            // `fpsTimer.Start()` (`Main.cs:10958`): `None` is the stopped
+            // stopwatch, the first counted frame starts the window.
+            window_start: None,
+            // `Main.maxQ = true` (`Main.cs:1034`).
+            max_q: true,
+            active: true,
+            // `Main.maxDustToDraw = 6000` (`Main.cs:1108`);
             // `apply` recomputes it from the live quality every frame.
             max_dust_to_draw: 6000,
             gore_time: 0,
@@ -55,25 +74,33 @@ impl Default for GfxQuality {
     }
 }
 
-// W4-g11: `snow_cap` retired — the `Main.cs:13057` budget gate is
+// W4-g11: `snow_cap` retired — the `Main.cs:13326` budget gate is
 // `Main.snowing()`'s own per-iteration break over the live type-76 pool
 // population (`main_dust.rs`), not a Rain-vector cap.
 
 impl GfxQuality {
     /// The per-frame half of the adaptive loop
-    /// (`Main.cs:16961-16964`'s counter, the per-second block
-    /// `:16965-17001`): count, and once a second's worth of frames
-    /// accumulated, run the fps arms.
-    pub fn count_frame(&mut self, dt: f32, fps_counted: u32) {
+    /// (`Main.cs:17237-17266`'s counter, the per-second block
+    /// `:17238-17278`): count, and once the `fpsTimer` window reads a real
+    /// second, run the fps arms.
+    ///
+    /// The window is wall-clock (`fpsTimer.ElapsedMilliseconds`), not the
+    /// frame dt — the C# `Restart()` (`:17266`) drops the overshoot instead of
+    /// carrying it. `dt` stays in the signature for `frame_head` but no longer
+    /// sums into the window.
+    pub fn count_frame(&mut self, _dt: f32, fps_counted: u32) {
         self.fps_count += fps_counted;
-        self.fps_timer += dt;
-        if self.fps_timer < 1.0 {
+        let now = Instant::now();
+        let start = *self.window_start.get_or_insert(now);
+        if now.duration_since(start) < Duration::from_secs(1) {
             return;
         }
-        self.fps_timer -= 1.0;
+        // `fpsTimer.Restart()` (`:17266`): the next window starts at `now`,
+        // so a 3.5 s window does not donate its overshoot to the next one.
+        self.window_start = Some(now);
         let fps = self.fps_count as f32;
         self.fps_count = 0;
-        // `:16965-16974`: the climb arm and the drop arm.
+        // `:17240-17249`: the climb arm and the drop arm.
         if fps >= 30.0 + 30.0 * self.quality {
             self.quality += self.rate;
             self.rate += 0.005;
@@ -81,9 +108,15 @@ impl GfxQuality {
             self.rate = 0.01;
             self.quality -= 0.1;
         }
-        // `:16975-16981` — the [0, 1] clamp.
+        // `:17250-17257` — the [0, 1] clamp.
         self.quality = self.quality.clamp(0.0, 1.0);
-        // `:16995-17000` — the map refresh budget.
+        // `:17258-17262` — the `maxQ` arm a17-bga-01-4: the first active
+        // second after an arm snaps `gfxQuality` back to 1 and disarms.
+        if self.max_q && self.active {
+            self.quality = 1.0;
+            self.max_q = false;
+        }
+        // `:17270-17277` — the map refresh budget.
         self.map_time_max = if self.quality < 0.8 {
             ((1.0 - self.quality) * 60.0) as i32
         } else {
@@ -91,19 +124,30 @@ impl GfxQuality {
         };
     }
 
-    /// The per-update gates (`Main.cs:17056-17101` — the `Update` block after
+    /// The per-update gates (`Main.cs:17329-17388` — the `Update` block after
     /// `DoUpdate_AnimateBackgrounds`; `WorldGen.isGeneratingOrLoadingWorld`'s
     /// liquid gate is the generation-side exclusion the port's sim never
-    /// runs under). The `maxQ` arm (`:16984-16987`) has no port writer.
+    /// runs under). It also carries the `maxQ` re-arms: the C# arms the field
+    /// from the draw path (`:47412`/`:63455`/`:64158`) and from
+    /// `BlackFadeCameraTeleport` (`:64268`), which is M6 cinematics and has no
+    /// port writer yet (`camera.rs`'s black-fade stub), so the arm set here is
+    /// the initial `true` (`:1034`) plus the hidden-UI/focus-loss pair.
     pub fn apply(&mut self, app: &mut App) {
-        // `:17056-17065` — the qaStyle overrides.
+        // `:17329-17340` — the qaStyle overrides.
         match app.settings.quality {
             1 => self.quality = 1.0,
             2 => self.quality = 0.5,
             3 => self.quality = 0.0,
             _ => {}
         }
-        // `:17066-17073` — `Main.maxDustToDraw`.
+        // `Main.IsActive` (`:17258`) — the snap gate, mirrored from the window
+        // focus; the unfocused and hidden-UI frames re-arm `maxQ`
+        // (`:63455`'s `if (!IsActive)`, `:47412`/`:64158`'s `if (hideUI)`).
+        self.active = app.window_focused;
+        if !app.window_focused || app.hide_ui {
+            self.max_q = true;
+        }
+        // `:17341-17349` — `Main.maxDustToDraw`.
         let mut max_dust = (6000.0 * (self.quality * 0.7 + 0.3)) as i32;
         if (self.quality as f64) < 0.9 {
             max_dust = (max_dust as f32 * self.quality) as i32;
@@ -112,14 +156,14 @@ impl GfxQuality {
             max_dust = 1000;
         }
         self.max_dust_to_draw = max_dust;
-        // `:17075` — `Gore.goreTime`.
+        // `:17350` — `Gore.goreTime`.
         self.gore_time = (600.0 * self.quality) as i32;
         // J8-1: the pool's static (`Gore.goreTime`) — the value `NewGore`'s
         // sticky/timeLeft chain and its 411-430 `goreTime == 0` arm read
         // (`Gore.cs:1341-1359`, `:1415-1420`, `:1439`). C# writes the field
-        // every update (`Main.cs:17075`); the port's pool must follow.
+        // every update (`Main.cs:17350`); the port's pool must follow.
         app.gore.gore_time = self.gore_time;
-        // `:17077-17091` — the liquid budgets (the runtime pair S1-A-8 walks).
+        // `:17353-17359` — the liquid budgets (the runtime pair S1-A-8 walks).
         app.liquids.set_cycles((17.0 - 10.0 * self.quality) as usize);
         let max_liquid = app.liquids.max_active();
         // The launch flag is process-wide in the C# (`Main.cs:1665`); the
@@ -129,21 +173,21 @@ impl GfxQuality {
         app.liquids.set_reduced_max_liquids(reduced);
         app.liquids
             .set_cur_max_liquid((max_liquid as f64 * 0.25 + max_liquid as f64 * 0.75 * self.quality as f64) as usize);
-        // `:17080-17083` — `Setting_UseReducedMaxLiquids` overrides the
+        // `:17355-17358` — `Setting_UseReducedMaxLiquids` overrides the
         // quality window with `2500 + 2500 * gfxQuality` (W4-g47 census).
         if reduced {
             app.liquids
                 .set_cur_max_liquid((2500.0 + 2500.0 * self.quality) as usize);
         }
-        // `:17105-17113` — quickSettle overrides the quality budgets: the
+        // `:17380-17388` — quickSettle overrides the quality budgets: the
         // full window and a single cycle, so the settle drain walks the
         // whole active list every update (W4-g47). The reduced-liquids
-        // setting caps the override at a flat 5000 (`:17108-17111`).
+        // setting caps the override at a flat 5000 (`:17383-17386`).
         if app.liquids.quick_settle() {
             app.liquids.set_cur_max_liquid(if reduced { 5000 } else { max_liquid });
             app.liquids.set_cycles(1);
         }
-        // `:17085-17101` — the legacy light scanner's render phases.
+        // `:17360-17379` — the legacy light scanner's render phases.
         self.render_phases = if (self.quality as f64) < 0.2 {
             8
         } else if (self.quality as f64) < 0.4 {
@@ -163,25 +207,25 @@ mod tests {
     use super::*;
 
     /// S1-B-6 — the per-update budgets at the qaStyle pins
-    /// (`Main.cs:17056-17101`): the dust floor 1000, the liquid pair
+    /// (`Main.cs:17329-17388`): the dust floor 1000, the liquid pair
     /// (`17 - 10q` / `maxLiquid * 0.25 + maxLiquid * 0.75q`), the render
     /// phases' thresholds and `Gore.goreTime`'s 600 scale.
     #[test]
     fn s1_b_6_the_quality_budgets_follow_the_csharp_formulas() {
         let mut app = crate::app::flow::front_flow_tests::flow_app(None, vec![], vec![]);
         let mut gfx = GfxQuality::default();
-        // The `qaStyle` overrides (`:17056-17065`).
+        // The `qaStyle` overrides (`:17329-17340`).
         app.settings.quality = 1;
         gfx.apply(&mut app);
         assert_eq!(gfx.quality, 1.0);
         assert_eq!(gfx.max_dust_to_draw, 6000, "the full-quality dust cap");
-        assert_eq!(app.liquids.cycles(), 7, "`17 - 10 * 1` (`:17078`)");
+        assert_eq!(app.liquids.cycles(), 7, "`17 - 10 * 1` (`:17353`)");
         assert_eq!(
             app.liquids.cur_max_liquid(),
             app.liquids.max_active(),
             "the full-quality liquid window"
         );
-        assert_eq!(gfx.render_phases, 4, "the >= 0.8 phases (`:17085-17101`)");
+        assert_eq!(gfx.render_phases, 4, "the >= 0.8 phases (`:17360-17379`)");
         assert_eq!(gfx.gore_time, 600);
         assert_eq!(app.gore.gore_time, 600, "J8-1: the pool static follows");
         assert_eq!(gfx.map_time_max, 0, "the map refresh lives above 0.8");
@@ -202,14 +246,14 @@ mod tests {
         assert_eq!(gfx.render_phases, 6, "the 0.4..0.6 phases");
         assert_eq!(gfx.gore_time, 300);
         assert_eq!(app.gore.gore_time, 300);
-        // `mapTimeMax` is the per-second block's own product (`:16995-17000`)
+        // `mapTimeMax` is the per-second block's own product (`:17270-17277`)
         // — the qaStyle arms do not touch it; the adaptive test below pins
         // the formula through `count_frame`.
 
         app.settings.quality = 3;
         gfx.apply(&mut app);
         assert_eq!(gfx.quality, 0.0);
-        // `6000 * 0.3 = 1800`, then `* 0` — floored at 1000 (`:17071-17073`).
+        // `6000 * 0.3 = 1800`, then `* 0` — floored at 1000 (`:17346-17349`).
         assert_eq!(gfx.max_dust_to_draw, 1000, "the dust floor");
         assert_eq!(app.liquids.cycles(), 17, "`17 - 0`");
         assert_eq!(
@@ -222,7 +266,7 @@ mod tests {
         assert_eq!(app.gore.gore_time, 0, "J8-1: q=0 → goreTime 0");
     }
 
-    /// J8-1 — `Main.cs:17075` `Gore.goreTime = (int)(600f * gfxQuality)`
+    /// J8-1 — `Main.cs:17350` `Gore.goreTime = (int)(600f * gfxQuality)`
     /// feeds `NewGore` (`Gore.cs:1341-1359`, `:1415-1420`, `:1439`). The
     /// behavioural witness: after `apply`, the pool's static is the new
     /// value, the `goreTime == 0` spawn arm makes the gore NON-sticky, and a
@@ -233,7 +277,7 @@ mod tests {
         let mut gfx = GfxQuality::default();
         app.settings.quality = 3; // q = 0 → goreTime 0
         gfx.apply(&mut app);
-        assert_eq!(app.gore.gore_time, 0, ":17075 at q=0");
+        assert_eq!(app.gore.gore_time, 0, ":17350 at q=0");
         let mut rng = tr_core::UnifiedRandom::new(11);
         let n = app.gore.new_gore(
             &mut rng,
@@ -251,7 +295,7 @@ mod tests {
         app.gore.slot_mut(n).active = false;
         app.settings.quality = 2; // q = 0.5 → goreTime 300
         gfx.apply(&mut app);
-        assert_eq!(app.gore.gore_time, 300, ":17075 at q=0.5");
+        assert_eq!(app.gore.gore_time, 300, ":17350 at q=0.5");
         let mut rng2 = tr_core::UnifiedRandom::new(12);
         let n2 = app.gore.new_gore(
             &mut rng2,
@@ -265,33 +309,109 @@ mod tests {
         assert_eq!(app.gore.slot(n2).time_left, 300, "`timeLeft = goreTime`");
     }
 
-    /// S1-B-6 — the adaptive loop (`Main.cs:16965-17001`): 60 fps climbs
+    /// Ages the wall-clock `fpsTimer` window past one second, then counts the
+    /// frame — the unit-test stand-in for the real 1 s `Stopwatch` wait
+    /// (`Main.cs:17238`/`:17266`). `count_frame` restarts the window when it
+    /// fires, so every `tick` is a distinct second.
+    fn tick(gfx: &mut GfxQuality, frames: u32) {
+        gfx.window_start = Some(Instant::now() - Duration::from_millis(1001));
+        gfx.count_frame(0.0, frames);
+    }
+
+    /// S1-B-6 — the adaptive loop (`Main.cs:17240-17277`): 60 fps climbs
     /// `gfxQuality` by the self-reinforcing rate (clamped at 1), a low fps
     /// drops it by 0.1 and resets the rate.
     #[test]
     fn s1_b_6_the_adaptive_loop_climbs_and_drops() {
         let mut gfx = GfxQuality::default();
-        // Sixty 60 fps seconds: the climb arm fires per second.
+        // Sixty 60 fps seconds: the climb arm fires per second (the first one
+        // also runs the armed `maxQ` snap, `:17258-17262`).
         for _ in 0..60 {
-            gfx.count_frame(1.0, 60);
+            tick(&mut gfx, 60);
         }
         assert!(
             (gfx.quality - 1.0).abs() < 1e-6,
             "60 fps saturates the quality ({})",
             gfx.quality
         );
-        // A 10 fps second drops 0.1 and resets the rate (`:16970-16974`).
+        assert!(!gfx.max_q, "the first active second disarmed `maxQ`");
+        // A 10 fps second drops 0.1 and resets the rate (`:17245-17249`).
         gfx.quality = 1.0;
         gfx.rate = 0.1;
-        gfx.count_frame(1.0, 10);
+        tick(&mut gfx, 10);
         assert!((gfx.quality - 0.9).abs() < 1e-6, "{}", gfx.quality);
         assert_eq!(gfx.rate, 0.01, "the drop resets the rate");
-        // The map budget rides the same per-second block (`:16995-17000`):
+        // The map budget rides the same per-second block (`:17270-17277`):
         // 0 at the saturation, `(1 - q) * 60` after the drop.
         assert_eq!(gfx.map_time_max, 0, "the map refresh lives above 0.8");
-        gfx.count_frame(1.0, 10);
+        tick(&mut gfx, 10);
         assert!((gfx.quality - 0.8).abs() < 1e-6, "{}", gfx.quality);
         assert_eq!(gfx.map_time_max, (int_ceil((1.0 - gfx.quality) * 60.0)), "the (1 - q) * 60 budget");
+    }
+
+    /// a17-bga-01-3 — the window is the C#'s wall-clock `fpsTimer`, not the
+    /// frame dt: `ElapsedMilliseconds >= 1000` gates the block (`:17238`) and
+    /// `fpsTimer.Restart()` (`:17266`) drops the overshoot instead of carrying
+    /// it into the next window.
+    #[test]
+    fn a17_bga_01_3_the_fps_window_is_wall_clock_and_drops_the_overshoot() {
+        let mut gfx = GfxQuality::default();
+        // A window that has been open 3.5 s fires once and restarts at `now`:
+        // the 2.5 s overshoot is discarded, not banked.
+        gfx.window_start = Some(Instant::now() - Duration::from_millis(3500));
+        gfx.count_frame(0.0, 60);
+        let restarted = gfx.window_start.expect("the window restarted");
+        assert!(
+            restarted.elapsed() < Duration::from_millis(100),
+            "Restart() drops the 2.5 s overshoot"
+        );
+        assert_eq!(gfx.fps_count, 0, "the block consumed the count (`:17265`)");
+        // dt no longer opens the window: 0.9 s of accumulated dt under a fresh
+        // window counts frames but runs no arm (the old `fps_timer` bug).
+        let quality = gfx.quality;
+        gfx.count_frame(0.9, 60);
+        assert_eq!(gfx.fps_count, 60, "the count accumulates");
+        assert!((gfx.quality - quality).abs() < 1e-6, "a 0.9 dt second does not fire");
+    }
+
+    /// a17-bga-01-4 — the `maxQ` arm (`Main.cs:17258-17262`): armed by default
+    /// (`:1034`), it snaps `gfxQuality` to 1 on the first ACTIVE second and
+    /// disarms; the hidden-UI (`:47412`/`:64158`) and focus-loss (`:63455`)
+    /// frames re-arm it, and the snap waits while `!IsActive`.
+    #[test]
+    fn a17_bga_01_4_max_q_snaps_once_and_rearms() {
+        let mut app = crate::app::flow::front_flow_tests::flow_app(None, vec![], vec![]);
+        let mut gfx = GfxQuality::default();
+        // Armed + active: a low-fps second still lands on 1.0.
+        gfx.quality = 0.3;
+        gfx.active = true;
+        tick(&mut gfx, 10);
+        assert_eq!(gfx.quality, 1.0, ":17260 the first-second snap");
+        assert!(!gfx.max_q, "the arm is one-shot");
+        // Disarmed: the next second adapts normally.
+        tick(&mut gfx, 10);
+        assert!((gfx.quality - 0.9).abs() < 1e-6, "{}", gfx.quality);
+        // Focus loss re-arms (`:63455`) and flips the `IsActive` mirror.
+        app.window_focused = false;
+        gfx.apply(&mut app);
+        assert!(gfx.max_q, "`if (!IsActive) maxQ = true`");
+        assert!(!gfx.active);
+        // `maxQ && IsActive` (`:17258`): the snap waits while unfocused.
+        tick(&mut gfx, 10);
+        assert!(gfx.max_q, "still armed while unfocused");
+        assert!((gfx.quality - 0.8).abs() < 1e-6, "the drop arm still runs");
+        // Hidden UI re-arms too (`:47412`/`:64158`).
+        gfx.max_q = false;
+        app.window_focused = true;
+        app.hide_ui = true;
+        gfx.apply(&mut app);
+        assert!(gfx.max_q, "`if (hideUI) maxQ = true`");
+        assert!(gfx.active);
+        // Focus regained: the next second snaps and disarms.
+        app.hide_ui = false;
+        tick(&mut gfx, 10);
+        assert_eq!(gfx.quality, 1.0, "the regain snaps on the next second");
+        assert!(!gfx.max_q);
     }
 
 /// `as i32` truncation the C# casts the budget with.
@@ -299,7 +419,7 @@ fn int_ceil(v: f32) -> i32 {
     v as i32
     }
 
-    /// S1-B-6 — the snow budget formula (`Main.cs:13057`): the witness of
+    /// S1-B-6 — the snow budget formula (`Main.cs:13326`): the witness of
     /// the arithmetic the snowfall's spawn gate now applies verbatim
     /// (`crate::snow::snowing`, W4-d130 — the retired rain-rig cap), now pinned
     /// through `Main.snowing()`'s break
@@ -317,7 +437,7 @@ fn int_ceil(v: f32) -> i32 {
         assert!(half < full && zero < half, "low quality flakes fewer");
     }
 
-    /// W4-g47 — `Main.cs:17105-17113`: quickSettle overrides the quality
+    /// W4-g47 — `Main.cs:17380-17388`: quickSettle overrides the quality
     /// liquid budgets — the full window and a single cycle — so the
     /// settle drain walks the whole list every update. Written, NOT run
     /// (code-only mode).
@@ -331,9 +451,9 @@ fn int_ceil(v: f32) -> i32 {
         assert_eq!(
             app.liquids.cur_max_liquid(),
             app.liquids.max_active(),
-            ":17107 restores the full window"
+            ":17382 restores the full window"
         );
-        assert_eq!(app.liquids.cycles(), 1, ":17112 forces the single cycle");
+        assert_eq!(app.liquids.cycles(), 1, ":17387 forces the single cycle");
         // The flag down: the quality budgets hold again.
         app.liquids.set_quick_settle(false);
         gfx.apply(&mut app);
@@ -344,7 +464,7 @@ fn int_ceil(v: f32) -> i32 {
         );
     }
 
-    /// W4-g47 — `Main.cs:17080-17083`/`:17108-17111`: the
+    /// W4-g47 — `Main.cs:17355-17358`/`:17383-17386`: the
     /// `Setting_UseReducedMaxLiquids` caps — `2500 + 2500 * gfxQuality` on
     /// the quality budget, a flat 5000 on the quickSettle override. The
     /// settings copy is the master (the apply re-seeds the sim field).
@@ -354,18 +474,18 @@ fn int_ceil(v: f32) -> i32 {
         let mut app = crate::app::flow::front_flow_tests::flow_app(None, vec![], vec![]);
         let mut gfx = GfxQuality::default();
         app.settings.reduced_max_liquids = true;
-        // q=1: the quality arm caps at 2500 + 2500 * 1 = 5000 (`:17082`).
+        // q=1: the quality arm caps at 2500 + 2500 * 1 = 5000 (`:17357`).
         app.settings.quality = 1;
         gfx.apply(&mut app);
-        assert_eq!(app.liquids.cur_max_liquid(), 5000, ":17082 the q=1 cap");
+        assert_eq!(app.liquids.cur_max_liquid(), 5000, ":17357 the q=1 cap");
         // q=0: 2500 + 0 = 2500 — NOT the stock quarter window (6250).
         app.settings.quality = 3;
         gfx.apply(&mut app);
-        assert_eq!(app.liquids.cur_max_liquid(), 2500, ":17082 the q=0 cap");
-        // quickSettle: the flat 5000 override (`:17110`), single cycle.
+        assert_eq!(app.liquids.cur_max_liquid(), 2500, ":17357 the q=0 cap");
+        // quickSettle: the flat 5000 override (`:17385`), single cycle.
         app.liquids.set_quick_settle(true);
         gfx.apply(&mut app);
-        assert_eq!(app.liquids.cur_max_liquid(), 5000, ":17110 the flat cap");
+        assert_eq!(app.liquids.cur_max_liquid(), 5000, ":17385 the flat cap");
         assert_eq!(app.liquids.cycles(), 1);
         // The apply re-seeded the sim field from the settings master.
         assert!(app.liquids.reduced_max_liquids(), "the flag rides the sim");

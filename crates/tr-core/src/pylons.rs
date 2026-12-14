@@ -1,4 +1,4 @@
-//! The pylon network — `GameContent/TeleportPylonsSystem.cs`,
+﻿//! The pylon network — `GameContent/TeleportPylonsSystem.cs`,
 //! `TeleportPylonInfo.cs`/`TeleportPylonType.cs` and the
 //! `TELogicSensor`-style shell `TETeleportationPylon.cs`.
 //!
@@ -18,8 +18,9 @@
 //! - `DoesPylonAcceptTeleportation` (`:240-306`): the per-type biome gates
 //!   off `SceneMetrics.EnoughTilesFor*`
 //!
-//! Deviations (ANALYSIS "Pylon network (M7-PYLON-1)"): the remix branches
-//! are skipped (the port generates no remix worlds); the NPC-home scan runs
+//! Deviations (ANALYSIS "Pylon network (M7-PYLON-1)"): the remix branches of
+//! `DoesPylonAcceptTeleportation` (`:261-264`, `:286-290`, `:294-297`) are
+//! ported off `World.seeds`; the NPC-home scan runs
 //! over the caller-provided home list (the town NPC field `homeTileX/Y`
 //! arrives with M4-TOWN); the map-click UI and the net module are P4/MP
 //! scope; the teleport itself is the port's positional move (the effects =
@@ -141,7 +142,6 @@ pub fn does_position_have_enough_npcs(
     homes: &[((i32, i32), (f32, f32))],
     center: (i16, i16),
     needed: i32,
-    world: &World,
 ) -> bool {
     if needed <= 0 {
         return true;
@@ -169,10 +169,10 @@ pub fn does_position_have_enough_npcs(
     false
 }
 
-/// `DoesPylonAcceptTeleportation` (`:240-306`), the non-remix branch: the
-/// per-type biome gate. The inputs are the world's boundaries and the scene
-/// metrics scanned at the pylon (`SceneMetricsScanSettings` with the pylon
-/// as the centre, `:138-142`).
+/// `DoesPylonAcceptTeleportation` (`:240-306`): the per-type biome gate. The
+/// inputs are the world's boundaries (plus the `Main.remixWorld` branches,
+/// `:261-264`/`:286-290`/`:294-297`) and the scene metrics scanned at the
+/// pylon (`SceneMetricsScanSettings` with the pylon as the centre, `:138-142`).
 #[allow(clippy::too_many_arguments)]
 pub fn does_pylon_accept_teleportation(
     metrics: &SceneMetrics,
@@ -181,11 +181,18 @@ pub fn does_pylon_accept_teleportation(
     y: i32,
     world: &World,
 ) -> bool {
+    // `Main.remixWorld` (`WorldFileData.SerializedSeedsSum` bit 32).
+    let remix = world.seeds.contains(crate::seeds::SeedFlags::REMIX);
     match pylon_type {
         // `:241-262`: the surface purity — above the surface, away from the
-        // ocean bands, and no other biome claiming the spot.
+        // ocean bands, and no other biome claiming the spot. `:261-264`: the
+        // remix world rewrites the height band to `rockLayer .. maxTilesY-350`.
         PylonType::SurfacePurity => {
-            let surface_ok = (y as f64) <= world.world_surface;
+            let surface_ok = if remix {
+                (y as f64) > world.rock_layer && y < world.height - 350
+            } else {
+                (y as f64) <= world.world_surface
+            };
             if !surface_ok || x >= world.width - 380 || x <= 380 {
                 return false;
             }
@@ -203,14 +210,27 @@ pub fn does_pylon_accept_teleportation(
         PylonType::Snow => metrics.enough_tiles_for_snow(),
         PylonType::Desert => metrics.enough_tiles_for_desert(),
         // `:280-290`: the ocean bands — above the surface, inside the
-        // 380-tile edges.
+        // 380-tile edges. Remix (`:286-290`) also accepts the
+        // `rockLayer .. maxTilesY-350` band and the inner 0.43/0.57 width.
         PylonType::Beach => {
-            let height_ok = (y as f64) <= world.world_surface
+            let mut height_ok = (y as f64) <= world.world_surface
                 && (y as f64) > world.world_surface * 0.349_999_994_039_535_5;
-            let edge_ok = x >= world.width - 380 || x <= 380;
+            let mut edge_ok = x >= world.width - 380 || x <= 380;
+            if remix {
+                height_ok |= (y as f64) > world.rock_layer && y < world.height - 350;
+                edge_ok |= (x as f64) < world.width as f64 * 0.43
+                    || (x as f64) > world.width as f64 * 0.57;
+            }
             edge_ok && height_ok
         }
-        PylonType::GlowingMushroom => metrics.enough_tiles_for_glowing_mushroom(),
+        // `:293-298`: remix worlds refuse the mushroom pylon in the last 200
+        // rows (the underworld).
+        PylonType::GlowingMushroom => {
+            if remix && y >= world.height - 200 {
+                return false;
+            }
+            metrics.enough_tiles_for_glowing_mushroom()
+        }
         // `:293-294`: below the surface.
         PylonType::Underground => (y as f64) >= world.world_surface,
         PylonType::Victory => true,
@@ -224,17 +244,42 @@ pub fn does_pylon_accept_teleportation(
     }
 }
 
-/// `IsPlayerNearAPylon` (`:207-210`): `IsTileTypeInInteractionRange(597,
-/// TileReachCheckSettings.Pylons)` (`Player.cs:35701-35721`). `Pylons` sets
-/// `OverrideXReach = OverrideYReach = 60` (`TileReachCheckSettings.cs:86-90`),
-/// so the scan is the player tile ±60 on both axes, clamped to the world.
-pub fn is_player_near_a_pylon(world: &World, player_tile: (i32, i32)) -> bool {
+/// `IsPlayerNearAPylon` (`TeleportPylonsSystem.cs:209-212`):
+/// `IsTileTypeInInteractionRange(597, TileReachCheckSettings.Pylons)`
+/// (`Player.cs:36039-36058`). `Pylons` sets `OverrideXReach =
+/// OverrideYReach = 60` (`TileReachCheckSettings.cs:86-90`).
+///
+/// The region comes from the player's BODY rect via
+/// `TileReachCheckSettings.GetTileRegion` (`TileReachCheckSettings.cs:53-62`),
+/// exactly like [`is_player_near_a_pylon_rect`]. Callers pass the live
+/// `position`/`width`/`height` (the 20x42 player body), not a centre tile
+/// (audit a20-s32-1).
+pub fn is_player_near_a_pylon(
+    world: &World,
+    position: (f32, f32),
+    width: f32,
+    height: f32,
+) -> bool {
+    is_player_near_a_pylon_rect(world, position, width, height)
+}
+
+/// The body-rect form of [`is_player_near_a_pylon`]: `GetTileRegion`
+/// (`TileReachCheckSettings.cs:53-62`: `LX = floor(position.X/16) - 60`,
+/// `HX = ceil((position.X + width)/16) - 1 + 60`, likewise Y), the
+/// `Utils.Clamp` to the world (`Player.cs:36043-36046`), then the inclusive
+/// `LX..=HX` × `LY..=HY` tile scan (`:36047-36057`).
+pub fn is_player_near_a_pylon_rect(
+    world: &World,
+    position: (f32, f32),
+    width: f32,
+    height: f32,
+) -> bool {
     let reach = 60;
-    let (px, py) = player_tile;
-    let lx = (px - reach).clamp(0, world.width - 1);
-    let hx = (px + reach).clamp(0, world.width - 1);
-    let ly = (py - reach).clamp(0, world.height - 1);
-    let hy = (py + reach).clamp(0, world.height - 1);
+    let lx = ((position.0 / 16.0) as i32 - reach).clamp(0, world.width - 1);
+    let hx = (((position.0 + width) / 16.0).ceil() as i32 - 1 + reach).clamp(0, world.width - 1);
+    let ly = ((position.1 / 16.0) as i32 - reach).clamp(0, world.height - 1);
+    let hy =
+        (((position.1 + height) / 16.0).ceil() as i32 - 1 + reach).clamp(0, world.height - 1);
     for x in lx..=hx {
         for y in ly..=hy {
             if let Some(t) = world.tile(x, y) {
@@ -269,13 +314,15 @@ pub enum TeleportOutcome {
 /// ladder. `homes` feed the NPC-home checks; `metrics` must be pre-scanned
 /// at the DESTINATION pylon; `usable_metrics` is the callback scanning each
 /// candidate pylon (the port's SceneMetrics is expensive, so the scan stays
-/// the caller's).
+/// the caller's). `player_rect` is the live `(x, y, width, height)` body —
+/// the reach comes from it, not from a centre tile (a20-s32-2).
+#[allow(clippy::too_many_arguments)]
 pub fn handle_teleport_request<F>(
     world: &World,
     pylons: &[PylonInfo],
     info: PylonInfo,
     player_near_pylon: bool,
-    player_tile: (i32, i32),
+    player_rect: (f32, f32, f32, f32),
     homes: &[((i32, i32), (f32, f32))],
     downed_plant_boss: bool,
     metrics: &SceneMetrics,
@@ -291,7 +338,7 @@ where
     }
     // `:106-114`: the destination's NPC homes.
     let needed = npcs_needed(info.pylon_type);
-    if !does_position_have_enough_npcs(homes, (info.x, info.y), needed, world) {
+    if !does_position_have_enough_npcs(homes, (info.x, info.y), needed) {
         return TeleportOutcome::NotEnoughNPCs;
     }
     // `:116-127`: the temple wall guard — the pre-Golem Lihzahrd wall.
@@ -311,13 +358,18 @@ where
     // own gates; the failure stage picks the error key.
     let mut stage = 0u8;
     for p in pylons {
-        if !pylon_in_interaction_range(player_tile, (p.x as i32, p.y as i32)) {
+        if !pylon_in_interaction_range_rect(
+            (player_rect.0, player_rect.1),
+            player_rect.2,
+            player_rect.3,
+            (p.x as i32, p.y as i32),
+        ) {
             continue;
         }
         if stage < 1 {
             stage = 1;
         }
-        if does_position_have_enough_npcs(homes, (p.x, p.y), npcs_needed(p.pylon_type), world) {
+        if does_position_have_enough_npcs(homes, (p.x, p.y), npcs_needed(p.pylon_type)) {
             // `TeleportPylonsSystem.cs:161-164`: the NPC gate passing raises
             // the failure stage to 2 *before* the biome test.
             if stage < 2 {
@@ -333,17 +385,53 @@ where
 }
 
 /// `InTileEntityInteractionRange(x, y, 3, 4, TileReachCheckSettings.Pylons)`
-/// (`Player.cs:32015-32022`): the 3×4 pylon body rect is inflated by -1 px,
-/// the player's centre is clamped to its nearest point, floored to a tile, and
-/// that tile is tested against the 60-tile reach (`TileReachCheckSettings.cs:86-90`).
-/// In tile space the body spans `x..=x+2` × `y..=y+3`.
+/// (`Player.cs:32310-32317`): the 3×4 pylon body rect is inflated by -1 px
+/// (`:32312-32313`), the player's centre is clamped into it
+/// (`Utils.ClosestPointInRect`, `Utils.cs:1645-1665`) and floored to a tile
+/// (`Utils.cs:1891-1894`), and that tile is tested against the body-derived
+/// 60-tile reach (`IsInTileInteractionRange` `Player.cs:32320-32324` ->
+/// `TileReachCheckSettings.GetTileRegion` `TileReachCheckSettings.cs:53-62`
+/// -> `Collision.InTileBounds` `Collision.cs:3792-3797`). In tile space the
+/// body spans `x..=x+2` × `y..=y+3`.
+///
+/// [`pylon_in_interaction_range_rect`] is the exact shape; this tile-only
+/// entry point derives a 16x16 body from the centre tile (the C# player body
+/// is 20x42, so the reach can be up to two tiles narrower on the right/bottom
+/// edge). Kept for the callers that only hold a tile; the teleport ladder
+/// passes the live rect (`handle_teleport_request`'s `player_rect`,
+/// `app/clicks.rs::request_pylon_teleport`, a20-s32-2).
 pub fn pylon_in_interaction_range(player_tile: (i32, i32), pylon: (i32, i32)) -> bool {
+    pylon_in_interaction_range_rect(
+        ((player_tile.0 * 16) as f32, (player_tile.1 * 16) as f32),
+        16.0,
+        16.0,
+        pylon,
+    )
+}
+
+/// The body-rect form of [`pylon_in_interaction_range`] — the C# sequence
+/// verbatim: nearest tile from the inflated pylon rect, then membership in the
+/// `GetTileRegion` box (inclusive at both ends).
+pub fn pylon_in_interaction_range_rect(
+    position: (f32, f32),
+    width: f32,
+    height: f32,
+    pylon: (i32, i32),
+) -> bool {
     let reach = 60;
-    let nearest = (
-        player_tile.0.clamp(pylon.0, pylon.0 + 2),
-        player_tile.1.clamp(pylon.1, pylon.1 + 3),
-    );
-    (player_tile.0 - nearest.0).abs() <= reach && (player_tile.1 - nearest.1).abs() <= reach
+    // `Player.cs:32312-32313`: `Rectangle(x*16, y*16, 48, 64).Inflate(-1, -1)`.
+    let (x0, x1) = (pylon.0 * 16 + 1, pylon.0 * 16 + 47);
+    let (y0, y1) = (pylon.1 * 16 + 1, pylon.1 * 16 + 63);
+    // `Utils.ClosestPointInRect` then `ToTileCoordinates` (`(int)v.X >> 4`).
+    let nx = ((position.0 + width / 2.0).clamp(x0 as f32, x1 as f32) as i32) >> 4;
+    let ny = ((position.1 + height / 2.0).clamp(y0 as f32, y1 as f32) as i32) >> 4;
+    // `TileReachCheckSettings.GetTileRegion` (`TileReachCheckSettings.cs:53-62`).
+    let lx = (position.0 / 16.0) as i32 - reach;
+    let hx = ((position.0 + width) / 16.0).ceil() as i32 - 1 + reach;
+    let ly = (position.1 / 16.0) as i32 - reach;
+    let hy = ((position.1 + height) / 16.0).ceil() as i32 - 1 + reach;
+    // `Collision.InTileBounds` (`Collision.cs:3792-3797`), both ends inclusive.
+    nx >= lx && nx <= hx && ny >= ly && ny <= hy
 }
 
 /// The network scan (`UpdatePylonsListAndBroadcastChanges`, `:62-84`): the
@@ -410,28 +498,27 @@ mod tests {
     fn the_npc_home_check_uses_the_zone_and_100px() {
         // `:203-219`: the homes inside `ZoneScanSize` and < 100 px from the
         // pylon.
-        let w = world();
         let center = (400i16, 100i16);
         // Two homes within 100 tiles of their NPCs.
         let homes = [
             ((399, 99), (399.5, 99.5)),
             ((402, 103), (402.5, 103.5)),
         ];
-        assert!(does_position_have_enough_npcs(&homes, center, 2, &w));
+        assert!(does_position_have_enough_npcs(&homes, center, 2));
         // An NPC 150 tiles from its home counts out.
         let homes = [
             ((399, 99), (399.5, 99.5)),
             ((402, 103), (552.5, 103.5)),
         ];
-        assert!(!does_position_have_enough_npcs(&homes, center, 2, &w));
+        assert!(!does_position_have_enough_npcs(&homes, center, 2));
         // A home outside the ZoneScanSize rect counts out.
         let homes = [
             ((399, 99), (399.5, 99.5)),
             ((490, 100), (490.5, 100.5)),
         ];
-        assert!(!does_position_have_enough_npcs(&homes, center, 2, &w));
+        assert!(!does_position_have_enough_npcs(&homes, center, 2));
         // The Victory pylon needs none.
-        assert!(does_position_have_enough_npcs(&[], center, 0, &w));
+        assert!(does_position_have_enough_npcs(&[], center, 0));
     }
 
     #[test]
@@ -493,7 +580,7 @@ mod tests {
             &pylons,
             pylons[0],
             true,
-            (500, 100),
+            (8000.0, 1600.0, 20.0, 42.0),
             &homes,
             false,
             &metrics,
@@ -506,7 +593,7 @@ mod tests {
             &pylons,
             pylons[0],
             true,
-            (500, 100),
+            (8000.0, 1600.0, 20.0, 42.0),
             &[],
             false,
             &metrics,
@@ -520,14 +607,84 @@ mod tests {
             &pylons,
             pylons[0],
             false,
-            (500, 100),
+            (8000.0, 1600.0, 20.0, 42.0),
             &[],
             false,
             &metrics,
             |_| SceneMetrics::new(),
         );
         assert_eq!(outcome, TeleportOutcome::NotNear);
-        _ = &homes;
+        // The success path (`:145-176`): the destination purity pylon passes
+        // its gates and sits in range with two at-home NPCs, no biome tiles →
+        // Teleported (the break out of the stage loop).
+        let mut w3 = world();
+        put_pylon(&mut w3, 400, 100, 0); // purity
+        w3.tile_entities
+            .place_unchecked(crate::tile_entities::TeKind::TeleportationPylon, 400, 100);
+        let pylons3 = scan_pylons(&w3);
+        assert_eq!(pylons3.len(), 1);
+        let homes3 = [
+            ((399, 102), (399.5, 102.5)),
+            ((401, 102), (401.5, 102.5)),
+        ];
+        let outcome = handle_teleport_request(
+            &w3,
+            &pylons3,
+            pylons3[0],
+            true,
+            (6400.0, 1600.0, 20.0, 42.0),
+            &homes3,
+            false,
+            &metrics,
+            |_| SceneMetrics::new(),
+        );
+        assert_eq!(outcome, TeleportOutcome::Teleported);
+        // Stage 1 (`:181-186`): the only in-range pylon has no NPC homes (the
+        // Victory destination needs none, so the pre-loop gates pass) →
+        // NoUsablePylon(1).
+        let mut w4 = world();
+        put_pylon(&mut w4, 700, 100, 8); // victory destination, out of range
+        put_pylon(&mut w4, 400, 100, 6); // snow in range, no homes
+        w4.tile_entities
+            .place_unchecked(crate::tile_entities::TeKind::TeleportationPylon, 700, 100);
+        w4.tile_entities
+            .place_unchecked(crate::tile_entities::TeKind::TeleportationPylon, 400, 100);
+        let pylons4 = scan_pylons(&w4);
+        assert_eq!(pylons4.len(), 2);
+        let victory4 = *pylons4
+            .iter()
+            .find(|p| p.x == 700)
+            .expect("the victory destination");
+        let outcome = handle_teleport_request(
+            &w4,
+            &pylons4,
+            victory4,
+            true,
+            (6400.0, 1600.0, 20.0, 42.0),
+            &[],
+            false,
+            &metrics,
+            |_| SceneMetrics::new(),
+        );
+        assert_eq!(outcome, TeleportOutcome::NoUsablePylon(1));
+        // Stage 2 (`:161-176`): the in-range snow pylon has its two homes but
+        // fails its biome gate → NoUsablePylon(2).
+        let homes4 = [
+            ((399, 102), (399.5, 102.5)),
+            ((401, 102), (401.5, 102.5)),
+        ];
+        let outcome = handle_teleport_request(
+            &w4,
+            &pylons4,
+            victory4,
+            true,
+            (6400.0, 1600.0, 20.0, 42.0),
+            &homes4,
+            false,
+            &metrics,
+            |_| SceneMetrics::new(),
+        );
+        assert_eq!(outcome, TeleportOutcome::NoUsablePylon(2));
         // The temple wall below the surface → Temple.
         let mut w2 = world();
         put_pylon(&mut w2, 400, 300, 0);
@@ -546,7 +703,7 @@ mod tests {
             &pylons2,
             pylons2[0],
             true,
-            (500, 100),
+            (8000.0, 1600.0, 20.0, 42.0),
             &homes,
             false,
             &metrics,
@@ -569,5 +726,22 @@ mod tests {
         assert_eq!(pylons[0].pylon_type, PylonType::Jungle);
         assert_eq!(pylons[1].pylon_type, PylonType::Victory);
         assert_eq!((pylons[0].x, pylons[0].y), (400, 100));
+    }
+
+    #[test]
+    fn the_near_a_pylon_region_follows_the_body_rect() {
+        // `TileReachCheckSettings.GetTileRegion` (`TileReachCheckSettings.cs:53-62`):
+        // a 20x42 body at (100, 100) reaches `ceil((100+20)/16)-1+60 = 67` in X
+        // and `ceil((100+42)/16)-1+60 = 68` in Y; the centre tile (6, 6) alone
+        // only reaches 66 on both axes.
+        let mut w = world();
+        put_pylon(&mut w, 67, 68, 0);
+        assert!(is_player_near_a_pylon(&w, (100.0, 100.0), 20.0, 42.0));
+        assert!(is_player_near_a_pylon_rect(&w, (100.0, 100.0), 20.0, 42.0));
+        // One tile past the body-derived window still misses.
+        let mut w2 = world();
+        put_pylon(&mut w2, 68, 68, 0);
+        assert!(!is_player_near_a_pylon(&w2, (100.0, 100.0), 20.0, 42.0));
+        assert!(!is_player_near_a_pylon_rect(&w2, (100.0, 100.0), 20.0, 42.0));
     }
 }

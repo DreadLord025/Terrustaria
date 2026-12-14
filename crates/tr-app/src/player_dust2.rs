@@ -94,7 +94,7 @@ pub(crate) fn yoraiz_eye_trail(
     world: &World,
     b: &YoraizEyeDust,
 ) {
-    let dist = (b.new_pt - b.old_pt).length();
+    let dist = ((b.new_pt - b.old_pt).length_squared() as f64).sqrt() as f32;
     let mut num5 = (dist as i32) / 3 + 1;
     if dist % 3.0 != 0.0 {
         num5 += 1;
@@ -238,8 +238,9 @@ pub(crate) fn solar_shield_burst(
 /// The teleport-visuals snapshot: the style, the (post-decrement) time the
 /// gate reads, and the box. The tick runs the time decrements + style-2/3
 /// pin (`player.rs::update_teleport_visuals`); the drain rolls the gate +
-/// spawn. Style 9 (pylon, `TeleportPylonsSystem.SpawnInWorldDust`) is the
-/// pylon lane's — skipped (no `Main.rand` here, the gate draw still rides).
+/// spawn. Style 9 (pylon) rolls only the gate: `SpawnInWorldDust` needs
+/// `lastTeleportPylonStyleUsed`, which this snapshot does not carry — see the
+/// style-9 arm (BLOCKED-CROSSFILE, `player.rs`).
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct TeleportVisualsDust {
     pub style: i32,
@@ -256,8 +257,10 @@ pub(crate) struct TeleportVisualsDust {
 /// 100*time*2` → type 159; style 1: `Next(100) <= 100*time` → type 164;
 /// both `scale = time*1.5`, `noGravity`, `velocity *= 1.1`. Style 4:
 /// `Next(100) <= 100*time` → type 263, portal colour, `noLight`, `noGravity`,
-/// `scale = 1.2`, `fadeIn = 0.4`. Style 9: the gate draw only (pylon spawn
-/// deferred). The gate draw runs even when the spawn culls.
+/// `scale = 1.2`, `fadeIn = 0.4`. Style 9: the gate draw only — the
+/// `SpawnInWorldDust` body (`TeleportPylonsSystem.cs:338-393`) is
+/// BLOCKED-CROSSFILE: it needs the pylon tile style on the snapshot. The gate
+/// draw runs even when the spawn culls.
 pub(crate) fn teleport_visuals(
     rng: &mut UnifiedRandom,
     dust: &mut DustPool,
@@ -298,8 +301,13 @@ pub(crate) fn teleport_visuals(
             }
         }
         9 => {
-            // `:16664` — the gate draw rides; the pylon dust spawn is the
-            // pylon lane's (`TeleportPylonsSystem.SpawnInWorldDust`).
+            // `:16762-16770` — the gate draw rides, but the passed-gate body
+            // `TeleportPylonsSystem.SpawnInWorldDust(lastTeleportPylonStyleUsed,
+            // hitbox.Inflate(5, 5))` is not replayed: the pylon tile style lives
+            // on the Player (`player.rs::last_teleport_pylon_style_used`), not
+            // on this snapshot. BLOCKED-CROSSFILE — the caller must queue it
+            // (a gate pass then also consumes the `NewDust` internals, and the
+            // box is `(x-5, y-5, w+10, h+10)` after the Inflate).
             let _ = rng.next_max(100);
         }
         _ => {}
@@ -362,15 +370,17 @@ pub(crate) fn shiny_stone_sparkle(
     d.no_gravity = true;
     d.velocity *= 0.75;
     d.fade_in = 1.3;
-    // `:19277-19283` — the vector draws feed velocity + position.
+    // `:19383-19389` — `vector.Normalize()` is XNA's UNGUARDED form: a zero
+    // draw yields NaN (`1/sqrt(0) = inf`, `0 * inf = NaN`) exactly like the
+    // C#, which does not call the guarded `Vector2.SafeNormalize`.
     let mut vector = Vec2::new(
         rng.next_range(-100, 101) as f32,
         rng.next_range(-100, 101) as f32,
     );
-    vector = safe_normalize(vector);
+    vector /= vector.length();
     vector *= rng.next_range(50, 100) as f32 * 0.04;
     d.velocity = vector;
-    let mut v2 = safe_normalize(vector);
+    let mut v2 = vector / vector.length();
     v2 *= 34.0;
     d.position = Vec2::new(b.cx, b.cy) - v2;
 }
@@ -453,17 +463,6 @@ pub(crate) fn mana_full_burst(
         d.no_light = true;
         d.no_gravity = true;
         d.velocity *= 0.5;
-    }
-}
-
-/// `Vector2.SafeNormalize(Vector2.Zero)` — the zero-vector guard returns the
-/// fallback (`Utils`/XNA): a zero-length input normalises to `default`.
-fn safe_normalize(v: Vec2) -> Vec2 {
-    let len = v.length();
-    if len > 0.0 {
-        v / len
-    } else {
-        Vec2::ZERO
     }
 }
 

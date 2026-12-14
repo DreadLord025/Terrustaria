@@ -68,6 +68,14 @@ pub const BOOST_LEFT: [bool; 36] = [
 /// frame — 20.
 pub const FIRST_PRESSURE_FRAME: i16 = 20;
 
+/// `Minecart._firstLeftBoostFrame` (`Minecart.cs:532-539`): the first
+/// track_type-2 frame whose `_boostLeft` is true — 31.
+pub const FIRST_LEFT_BOOST_FRAME: i16 = 31;
+
+/// `Minecart._firstRightBoostFrame` (`Minecart.cs:540-544`): the first
+/// track_type-2 frame whose `_boostLeft` is false — 30.
+pub const FIRST_RIGHT_BOOST_FRAME: i16 = 30;
+
 /// `Minecart.GetNearbyTilesSetLookupIndex` (`Minecart.cs:1170-1198`): the
 /// 6-bit mask of which of the six diagonal/side neighbours are track tiles
 /// (314). Bit order: (i−1,j−1)=1, (i−1,j)=2, (i−1,j+1)=4, (i+1,j−1)=8,

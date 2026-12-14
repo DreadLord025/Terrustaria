@@ -927,9 +927,14 @@ fn convert_tree_and_ground_branches(world: &mut World, x: i32, y: i32, new_type:
 /// `TryConvertingOrKillingTreesAboveIfTheyWouldBecomeInvalid`
 /// `:54855-54896`). `rng` is the caller's `WorldGen.genRand` stream (the
 /// g39 explicit-stream precedent) — the frame rolls draw in C# order.
-/// WIRED: `spread::try_kill_invalid_tree_above` (the Convert/clentaminator
-/// path) calls it on the runtime `frame_rng` stand-in; the growth-tick copy
-/// (`growth/trees.rs::kill_invalid_tree_above`) stays kill-only (g17's lane).
+/// WIRED: BOTH peers route the `!flag` switch through this helper —
+/// `spread::try_kill_invalid_tree_above` (the Convert/clentaminator path, which
+/// passes the active `frame_rng`; only its `_legacy` wrapper uses a
+/// seed-derived stand-in) and the growth-tick copy
+/// `growth::trees::kill_invalid_tree_above` (its `!flag` switch at
+/// `growth/trees.rs:691-737` reaches the same cross-conversion arms), so the
+/// growth copy is NOT kill-only. The two copies are duplicated — a candidate
+/// for de-dup per the "extract a shared helper" rule.
 /// The `NetMessage.SendTileSquare` tail (`:55051`) is MP-only.
 pub fn convert_tree_and_ground(
     world: &mut World,

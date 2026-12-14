@@ -27,7 +27,8 @@
 //! - The sonar popup (`PopupText.AssignAsSonarText`) is a draw seam with no
 //!   port consumer; the `SoundID.SonarPotion` trackable cue IS ported
 //!   (S1-E-21h d75 part 2): it queues on `wants_sound` (id 42, style 311)
-//!   inside the bite arms and rides the pool's sound drain — the
+//!   inside the bite arms (one per landed roll; a both-land tick's second cue
+//!   rides `wants_sound_extra`) and rides the pool's sound drain — the
 //!   `GetRandomPitch` NextFloat is audio-only, case 42 draws nothing.
 //! - The chum-bucket projectile book is unported, so `chumsInWater` is 0 and
 //!   `ReduceRemainingChumsInPool` (`:53712`) is a no-op.
@@ -81,6 +82,13 @@ pub struct BobberInputs {
     pub pulley: bool,
     /// `player.dead`.
     pub dead: bool,
+    /// `Main.myPlayer` — the local machine's player id. The C# gates the
+    /// owner-hitbox kill (`:54653`) and the bite accumulator (`:54749`) on
+    /// `Main.myPlayer == owner`, and `Update` runs `AI_061` only on the
+    /// owner's machine. `bobber_step` is called for every aiStyle-61 slot with
+    /// the LOCAL player's snapshot, so a slot whose owner differs must not
+    /// count a bite or be killed against that player (`a06-x106-1`).
+    pub local_owner: u8,
     // `GetFishingConditions` (`Player.cs:42176-42206`).
     /// `FinalFishingLevel` — the bite accumulator's level (`:53826`).
     pub final_level: i32,
@@ -236,23 +244,26 @@ pub(crate) fn bobber_step(
         p.vel.x = (p.vel.x * 9.0 + dx) / 10.0;
         p.vel.y = (p.vel.y * 9.0 + dy) / 10.0;
         p.rot = p.vel.y.atan2(p.vel.x) + 1.57;
-        // `:53730-53733` — the owner hitbox intersect kills (the catch rides
-        // the pool's death hook). Both rects are the C# `Hitbox`
+        // `:54651-54656` — the owner hitbox intersect kills, gated on
+        // `Main.myPlayer == owner` (the catch rides the pool's death hook).
+        // Both rects are the C# `Hitbox`
         // (`new Rectangle((int)position.X, (int)position.Y, width, height)`),
         // so the fractional coordinates are int-truncated before the
         // strict-edge test (F6).
         let px = (pcx - crate::player::WIDTH * 0.5) as i32;
         let py = (pcy - crate::player::HEIGHT * 0.5) as i32;
-        if intersects(
-            p.pos.x as i32,
-            p.pos.y as i32,
-            p.w as i32,
-            p.h as i32,
-            px,
-            py,
-            crate::player::WIDTH as i32,
-            crate::player::HEIGHT as i32,
-        ) {
+        if p.owner == inputs.local_owner
+            && intersects(
+                p.pos.x as i32,
+                p.pos.y as i32,
+                p.w as i32,
+                p.h as i32,
+                px,
+                py,
+                crate::player::WIDTH as i32,
+                crate::player::HEIGHT as i32,
+            )
+        {
             p.active = false;
             p.time_left = 0;
             return false;
@@ -329,8 +340,9 @@ pub(crate) fn bobber_step(
     if !settled {
         return true;
     }
-    // `:53824-53842` — the bite accumulator (ai[1] == 0, local owner).
-    if p.ai[1] == 0.0 {
+    // `:53824-53842` — the bite accumulator (`ai[1] == 0`, local owner only:
+    // the C# gates it on `Main.myPlayer == owner`, `:54749`).
+    if p.ai[1] == 0.0 && p.owner == inputs.local_owner {
         let t = fishing::accumulate_bite(p.local_ai[1], inputs.final_level, rng);
         p.local_ai[1] = t;
         if p.local_ai[1] > 660.0 {
@@ -472,22 +484,31 @@ fn do_a_splash(p: &mut Projectile) {
 }
 
 /// S1-E-21h d75 part 2 — `SetFishingCheckResults`'s sonar cues
-/// (`Projectile.cs:20746-20751`/:20762-20766): `SoundID.SonarPotion`
+/// (`Projectile.cs:20778` item arm / `:20792` enemy arm): `SoundID.SonarPotion`
 /// (id 42, style 311 — the `Sounds/Custom/sonar_potion` trackable,
-/// `SoundID.cs:1740`) at `base.position`, one play per landed roll, the
-/// ITEM arm first (the C# statement order — the single intent slot keeps
-/// the ENEMY cue when both land, the turret-pair fold). The style's
+/// `SoundID.cs:1740`) at `base.position`, ONE independent play per landed
+/// roll. The single `wants_sound` slot folds a same-tick pair, so when both
+/// rolls land the ENEMY cue (the later statement) rides
+/// `wants_sound_extra` — both drain into `pending_proj_sounds` and play, i.e.
+/// two plays, matching the two `PlaySound` calls. The style's
 /// `GetRandomPitch` NextFloat (variance 0.03) is audio-only and case 42
 /// draws nothing from the pass stream. The popup text stays skipped.
 fn sonar_bite_cues(p: &mut Projectile, sonar: bool, rolled_item: u16, rolled_enemy: i32) {
     if !sonar {
         return;
     }
+    let cue = (42, 311, p.pos.x, p.pos.y, 0.0, 1.0);
     if rolled_item > 0 {
-        p.wants_sound = Some((42, 311, p.pos.x, p.pos.y, 0.0, 1.0));
+        p.wants_sound = Some(cue);
     }
     if rolled_enemy > 0 {
-        p.wants_sound = Some((42, 311, p.pos.x, p.pos.y, 0.0, 1.0));
+        // The enemy arm's own `PlaySound(12)`/`PlaySound(42)` (`:20792`), not
+        // a replacement of the item arm's: both play when both rolls landed.
+        if rolled_item > 0 {
+            p.wants_sound_extra = Some(cue);
+        } else {
+            p.wants_sound = Some(cue);
+        }
     }
 }
 
@@ -699,11 +720,11 @@ mod tests {
         assert!(fired, "the bite timer crossed 660 and FishingCheck ran");
     }
 
-    /// S1-E-21h d75 part 2 — the sonar bite cues (`:20746-20751`/
-    /// `:20762-20766`): the trackable intent (42, 311) at `base.position`,
-    /// one per landed roll, gated on the potion flag; the item arm first,
-    /// the enemy arm's intent REPLACES it when both land (the single-slot
-    /// fold). No potion, no roll → no intent.
+    /// S1-E-21h d75 part 2 — the sonar bite cues (`:20778`/`:20792`): the
+    /// trackable intent (42, 311) at `base.position`, one independent play per
+    /// landed roll, gated on the potion flag; when both land, two plays (the
+    /// item cue primary, the enemy cue on `wants_sound_extra`). No potion, no
+    /// roll → no intent.
     #[test]
     fn s1_e_21h_d75_p2_the_sonar_bite_queues_the_trackable() {
         let mut p = bobber(480.0, 320.0);
@@ -720,10 +741,22 @@ mod tests {
         p.wants_sound = None;
         sonar_bite_cues(&mut p, true, 0, 586);
         assert_eq!(p.wants_sound, Some((42, 311, 480.0, 320.0, 0.0, 1.0)));
-        // Both land: the enemy intent wins the slot (the C# order).
+        // Both land: two independent plays — the item arm keeps the primary
+        // slot, the enemy arm's cue rides the follow-up (`:20778`+`:20792`).
         p.wants_sound = None;
+        p.wants_sound_extra = None;
         sonar_bite_cues(&mut p, true, 2300, 586);
         assert_eq!(p.wants_sound, Some((42, 311, 480.0, 320.0, 0.0, 1.0)));
+        assert_eq!(
+            p.wants_sound_extra,
+            Some((42, 311, 480.0, 320.0, 0.0, 1.0)),
+            "the enemy arm's second play"
+        );
+        // One roll only: one play, no follow-up.
+        p.wants_sound = None;
+        p.wants_sound_extra = None;
+        sonar_bite_cues(&mut p, true, 2300, 0);
+        assert!(p.wants_sound.is_some() && p.wants_sound_extra.is_none());
     }
 
     /// W4-d7 F1 — the aiStyle-61 bounce (`:19615-19625`): a blocked X

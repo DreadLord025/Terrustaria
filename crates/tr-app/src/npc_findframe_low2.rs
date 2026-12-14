@@ -1,5 +1,5 @@
 //! W4-d45 — FindFrame low-band slice 2: the SECOND 12 missing case ids
-//! of `NPC.FindFrame` (`NPC.cs:66684-77370`) in the low band, counted
+//! of `NPC.FindFrame` (`NPC.cs:67548-78323`) in the low band, counted
 //! off the wave census (`ff_missing` — every C# top-level case id whose
 //! port has no arm: the `npc.rs::find_frame` match kinds mapped through
 //! the bestiary net ids + the wave-A/wave-B module rosters, diffed
@@ -10,26 +10,25 @@
 //! Goblin Scout, the Bird, the Cursed Hammer / Enchanted Sword pair,
 //! the Giant Bat, the Corruptor, the Clinger, the Angler Fish, the
 //! Green Jellyfish, The Hungry II and the Chaos Elemental
-//! (`ID/NPCID.cs:10815-10917`). Landed in two 6-kind batches
+//! (`ID/NPCID.cs:11209-11311`). Landed in two 6-kind batches
 //! (69/73/74/83/84/93, then 94/101/102/103/116/120).
 //!
-//! Shape: the kinds are NOT in `NpcKind` yet (their AI/spawn machines
-//! are later rounds), so — like `npc_findframe_a.rs` /
-//! `npc_findframe_b.rs` (S1-D-3 waves A/B) and `npc_findframe_mid1.rs`
-//! (W4-d46) — the frame machines land first as pure functions over a
-//! small [`FrameState`]/[`FrameInput`] pair. The wiring is a
-//! `cs_id`-keyed hook at the head of `npc.rs::find_frame`
-//! ([`find_frame_kind_for_cs_id`] + `Npc::find_frame_wave_low2`, the
-//! W4-d46 mid-1 precedent): NO current kind's `cs_id` lands in this set
-//! (the bestiary's net ids skip all twelve — `bestiary.rs`'s entry
-//! list), so the hook is stream-inert today and auto-activates when
-//! the roster wave adds the kinds. No arm draws `Main.rand` (the
-//! floater group's dust spawns are types 60/634's, not the Giant
-//! Bat's), so the wiring cannot move a stream.
+//! Shape: the kinds ARE in `NpcKind` (the roster waves landed) and are
+//! dispatched live from `npc.rs::find_frame` (`npc.rs:22613-22624`),
+//! which routes each of these `NpcKind`s to `Npc::find_frame_wave_low2`
+//! (`npc.rs:35807-35827`, the copy-in/copy-out bridge). The frame
+//! machines stay pure functions over a small [`FrameState`]/
+//! [`FrameInput`] pair — the `npc_findframe_a.rs` / `npc_findframe_b.rs`
+//! (S1-D-3 waves A/B) / `npc_findframe_mid1.rs` (W4-d46) precedent. The
+//! `cs_id`-keyed [`find_frame_kind_for_cs_id`] is the vanilla-id seam
+//! only: it has no production caller (the live bridge keys on `NpcKind`,
+//! not `cs_id`; only this module's tests call it). No arm draws
+//! `Main.rand` (the floater group's dust spawns are types 60/634's, not
+//! the Giant Bat's), so the wiring cannot move a stream.
 //!
 //! Row convention: the port tracks frame ROW indices, not pixels — the
 //! C#'s `num` (the sheet height / `Main.npcFrameCount[type]`,
-//! `NPC.cs:66694`) cancels out of every comparison, exactly as in
+//! `NPC.cs:67558`) cancels out of every comparison, exactly as in
 //! `npc.rs::find_frame`'s existing arms. The per-kind row counts are
 //! `Main.npcFrameCount` (`Main.cs:67082`'s 697-entry initializer), counted
 //! entry-by-entry in [`FindFrameLow2Kind::frame_count`] and cross-checked
@@ -38,65 +37,67 @@
 //! Deliberate skips (recorded in docs/ANALYSIS.md "W4-d45 FindFrame
 //! low-band slice 2"):
 //! * the humanoid town group's `ai[0]` sit/talk/attack pose zones
-//!   (`NPC.cs:68662-69488`) — the port's fighter machines do not model
+//!   (`NPC.cs:69541-70398`) — the port's fighter machines do not model
 //!   them (the `npc_findframe_b.rs::humanoid_fighter_frame` precedent);
 //!   the 73/120 fighters' turn counter leaves `ai[0]` at 0/1
 //!   (`NPC.cs:57381-57397`). Both are aiStyle-3 fighters with NO
-//!   `townNPC` row (`NPC.cs:9732-9746`/`:10453-10465`), so
+//!   `townNPC` row (`NPC.cs:9772-9786`/`:10493-10505`), so
 //!   `num57 = ExtraFramesCount` never applies (`isLikeATownNPC` is
-//!   `townNPC || type == 453`, `:6856-6866`); the 120's `:69647`
+//!   `townNPC || type == 453`, `:6887-6897`); the 120's `:70562`
 //!   air-pin-0 membership IS carried;
-//! * the floater group's type-60 flame dust (`:74839-74843`), the
-//!   type-634 `Main.rand.Next(10)` dust (`:74844-74849`), the 210/211
-//!   double-increment + 0.2 tilt (`:74859-74863`) and the
-//!   49/51/60/634 `num292--` list (`:74867-74870`) — other members',
+//! * the floater group's type-60 flame dust (`:75788-75792`), the
+//!   type-634 `Main.rand.Next(10)` dust (`:75793-75798`), the 210/211
+//!   double-increment + 0.2 tilt (`:75809-75813`) and the
+//!   49/51/60/634 `num292--` list (`:75817-75820`) — other members',
 //!   the Giant Bat is a plain 6-tick full-count member;
 //! * the bird / enchanted-weapon / fish / jellyfish groups' other
 //!   members (297/298/442; 179; 55/57/58/241/465/592/607 — 55/58 are
 //!   already in `npc.rs`; 63/64/242/256 — 63/64 are d44's) — the
 //!   shared arms are ported for this slice's members only (the d44
 //!   slice-1 precedent);
-//! * the disabled profile-texture block (`NPC.cs:68637`, `if (false &&
+//! * the disabled profile-texture block (`NPC.cs:69516`, `if (false &&
 //!   …)`) — dead in the C# itself.
 
-// The wiring is a later round (the kinds are not in `NpcKind` yet) — the
-// `npc_findframe_a.rs`/`npc_findframe_mid1.rs` precedent.
+// The `#![allow(dead_code)]` covers the vanilla-id/`cs_id` seam
+// ([`find_frame_kind_for_cs_id`], no production caller — the live bridge
+// keys on `NpcKind`) and [`FindFrameLow2Kind::vanilla_type`], which only
+// the witnesses call.
 #![allow(dead_code)]
 
 /// The slice-2 kinds, keyed by their VANILLA `NPC.type`
 /// (`ID/NPCID.cs`'s `public const short` rows).
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum FindFrameLow2Kind {
-    /// `NPCID.Antlion` = 69 (`NPCID.cs:10815`) — `case 69`.
+    /// `NPCID.Antlion` = 69 (`NPCID.cs:11209`) — `case 69`.
     Antlion,
-    /// `NPCID.GoblinScout` = 73 (`NPCID.cs:10823`) — `case 73` (the
+    /// `NPCID.GoblinScout` = 73 (`NPCID.cs:11217`) — `case 73` (the
     /// humanoid town case list, the aiStyle-3 fighter path).
     GoblinScout,
-    /// `NPCID.Bird` = 74 (`NPCID.cs:10825`) — `case 74` (the
+    /// `NPCID.Bird` = 74 (`NPCID.cs:11219`) — `case 74` (the
     /// 297/298/442 critter-flap group).
     Bird,
-    /// `NPCID.CursedHammer` = 83 (`NPCID.cs:10843`) — `case 83` (the
+    /// `NPCID.CursedHammer` = 83 (`NPCID.cs:11237`) — `case 83` (the
     /// 84/179 enchanted-weapon spin group).
     CursedHammer,
-    /// `NPCID.EnchantedSword` = 84 (`NPCID.cs:10845`) — `case 84`.
+    /// `NPCID.EnchantedSword` = 84 (`NPCID.cs:11239`) — `case 84`.
     EnchantedSword,
-    /// `NPCID.GiantBat` = 93 (`NPCID.cs:10863`) — `case 93` (the
+    /// `NPCID.GiantBat` = 93 (`NPCID.cs:11257`) — `case 93` (the
     /// floater group, the plain 6-tick member).
     GiantBat,
-    /// `NPCID.Corruptor` = 94 (`NPCID.cs:10865`) — `case 94`.
+    /// `NPCID.Corruptor` = 94 (`NPCID.cs:11259`) — `case 94`.
     Corruptor,
-    /// `NPCID.Clinger` = 101 (`NPCID.cs:10879`) — `case 101`.
+    /// `NPCID.Clinger` = 101 (`NPCID.cs:11273`) — `case 101`.
     Clinger,
-    /// `NPCID.AnglerFish` = 102 (`NPCID.cs:10881`) — `case 102` (the
+    /// `NPCID.AnglerFish` = 102 (`NPCID.cs:11275`) — `case 102` (the
     /// 55/57/58 fish group).
     AnglerFish,
-    /// `NPCID.GreenJellyfish` = 103 (`NPCID.cs:10883`) — `case 103`
+    /// `NPCID.GreenJellyfish` = 103 (`NPCID.cs:11277`) — `case 103`
     /// (the 63/64/242/256 jellyfish group, an `ai[1]` attack member).
     GreenJellyfish,
-    /// `NPCID.TheHungryII` = 116 (`NPCID.cs:10909`) — `case 116`.
+    /// `NPCID.TheHungryII` = 116 (`NPCID.cs:11303`) — `case 116`.
     TheHungryII,
-    /// `NPCID.ChaosElemental` = 120 (`NPCID.cs:10917`) — `case 120`
-    /// (the humanoid town case list, the `:69647` air-pin-0 member).
+    /// `NPCID.ChaosElemental` = 120 (`NPCID.cs:11311`) — `case 120`
+    /// (the humanoid town case list, the `:70562` air-pin-0 member).
     ChaosElemental,
 }
 
@@ -149,10 +150,11 @@ impl FindFrameLow2Kind {
     }
 }
 
-/// The `cs_id`-keyed wiring seam (the W4-d46 mid-1 precedent): map a
-/// kind's vanilla `NPC.type` onto its slice-2 machine. NO current
-/// `NpcKind::cs_id` lands in the set today — the hook is stream-inert
-/// until the roster wave adds the kinds.
+/// The `cs_id`-keyed vanilla-id seam (the W4-d46 mid-1 precedent): map a
+/// kind's vanilla `NPC.type` onto its slice-2 machine. There is no
+/// production caller — the live bridge (`Npc::find_frame_wave_low2`,
+/// `npc.rs:35807-35827`) keys on `NpcKind`, not `cs_id` — so only the
+/// tests exercise this map.
 pub fn find_frame_kind_for_cs_id(cs_id: u16) -> Option<FindFrameLow2Kind> {
     match cs_id {
         69 => Some(FindFrameLow2Kind::Antlion),
@@ -191,7 +193,7 @@ pub struct FrameState {
 /// weapons' `ai[0] == 2` spin gate and the Green Jellyfish's `ai[1]`
 /// attack gate read them; the Angler Fish reads `wet`). `ai_action` is
 /// not carried — none of these kinds reads the `num2` motion class
-/// (`NPC.cs:66696-66704`) in its arm.
+/// (`NPC.cs:67560-67575`) in its arm.
 #[derive(Clone, Copy, Debug)]
 pub struct FrameInput {
     pub vx: f32,
@@ -210,18 +212,18 @@ impl Default for FrameInput {
     }
 }
 
-/// `NPC.FindFrame` (`NPC.cs:66684`) for the slice-2 kinds — one tick.
+/// `NPC.FindFrame` (`NPC.cs:67548`) for the slice-2 kinds — one tick.
 pub fn find_frame_low2(kind: FindFrameLow2Kind, s: &mut FrameState, i: &FrameInput) {
     let count = kind.frame_count();
     match kind {
-        // `case 69` (`NPC.cs:74291-74310`): the Antlion walks rows
+        // `case 69` (`NPC.cs:75239-75258`): the Antlion walks rows
         // 0..count-2 on a 6-tick clock while `ai[0] < 190` (the wrap
         // is INSIDE the step: the row never reaches count-1 through
         // it); `ai[0] >= 190` (the buried pose) pins the LAST row
         // (count-1) and zeroes the counter. No flip/tilt writes.
         FindFrameLow2Kind::Antlion => {
             if i.ai[0] < 190.0 {
-                // `:74294-74303`.
+                // `:75242-75251`.
                 s.counter += 1.0;
                 if s.counter >= 6.0 {
                     s.counter = 0.0;
@@ -231,38 +233,38 @@ pub fn find_frame_low2(kind: FindFrameLow2Kind, s: &mut FrameState, i: &FrameInp
                     }
                 }
             } else {
-                // `:74307-74308`.
+                // `:75255-75256`.
                 s.counter = 0.0;
                 s.row = count - 1;
             }
         }
-        // `case 73` (`NPC.cs:68557` in the humanoid town case list,
-        // `:68634-69655`): the Goblin Scout is an aiStyle-3 fighter
-        // (`:9737`) with NO `townNPC` row, so `num57` = 0 — the walk
+        // `case 73` (`NPC.cs:69436` in the humanoid town case list,
+        // `:69513-70570`): the Goblin Scout is an aiStyle-3 fighter
+        // (`:9777`) with NO `townNPC` row, so `num57` = 0 — the walk
         // band wraps at the FULL 16 rows; the idle snaps to row 0
         // (73 is not the 140/489 idle-row-1 pair nor the 638 cycle);
-        // the air holds row 1 (73 is NOT in the `:69647` pin list).
+        // the air holds row 1 (73 is NOT in the `:70562` pin list).
         FindFrameLow2Kind::GoblinScout => {
             humanoid_fighter_low2(s, i, count, false);
         }
         // `case 74 : case 297 : case 298 : case 442`
-        // (`NPC.cs:73628-73653`): the Bird flips by `direction`
+        // (`NPC.cs:74576-74601`): the Bird flips by `direction`
         // unconditionally, tilts `vx * 0.1`; the FULL still snap
         // (`vx == 0 && vy == 0`) pins row 4 (`num * 4`) + zero
         // counter; otherwise the 4-tick cycle walks rows
         // 0..count-2 (the wrap bound is `count - 1`, so the still
         // row 4 is never reached through the cycle).
         FindFrameLow2Kind::Bird => {
-            // `:73633-73634`.
+            // `:74581-74582`.
             s.sprite_dir = i.direction;
             s.rotation = i.vx * 0.1;
             if i.vx == 0.0 && i.vy == 0.0 {
-                // `:73635-73640`.
+                // `:74583-74588`.
                 s.row = 4;
                 s.counter = 0.0;
                 return;
             }
-            // `:73641-73651` — num124 = count - 1.
+            // `:74589-74599` — num124 = count - 1.
             s.counter += 1.0;
             if s.counter >= 4.0 {
                 s.row += 1;
@@ -272,18 +274,18 @@ pub fn find_frame_low2(kind: FindFrameLow2Kind, s: &mut FrameState, i: &FrameInp
                 s.row = 0;
             }
         }
-        // `case 83 : case 84 : case 179` (`NPC.cs:74622-74641`): the
+        // `case 83 : case 84 : case 179` (`NPC.cs:75570-75589`): the
         // enchanted weapons spin on a 4-tick clock over the FULL
         // count (the wrap is INSIDE the step); `ai[0] == 2` pins
         // row 0 + zero counter. No flip/tilt writes.
         FindFrameLow2Kind::CursedHammer | FindFrameLow2Kind::EnchantedSword => {
             if i.ai[0] == 2.0 {
-                // `:74625-74630`.
+                // `:75573-75578`.
                 s.counter = 0.0;
                 s.row = 0;
                 return;
             }
-            // `:74631-74640`.
+            // `:75579-75588`.
             s.counter += 1.0;
             if s.counter >= 4.0 {
                 s.counter = 0.0;
@@ -293,7 +295,7 @@ pub fn find_frame_low2(kind: FindFrameLow2Kind, s: &mut FrameState, i: &FrameInp
                 }
             }
         }
-        // `case 93` in the floater group (`NPC.cs:74823-74885`,
+        // `case 93` in the floater group (`NPC.cs:75772-75835`,
         // shared with 48/49/51/60/82/137/182/210/211/253/316/634/
         // 662/664): the Giant Bat faces by velocity sign (0 leaves
         // the flip alone), tilts `vx * 0.1`, and steps every 6 ticks
@@ -302,16 +304,16 @@ pub fn find_frame_low2(kind: FindFrameLow2Kind, s: &mut FrameState, i: &FrameInp
         // does not carry 93). The group's dust spawns (60/634) and
         // the 210/211 double-increment are other kinds'.
         FindFrameLow2Kind::GiantBat => {
-            // `:74850-74857`.
+            // `:75800-75807`.
             if i.vx > 0.0 {
                 s.sprite_dir = 1;
             }
             if i.vx < 0.0 {
                 s.sprite_dir = -1;
             }
-            // `:74858`.
+            // `:75808`.
             s.rotation = i.vx * 0.1;
-            // `:74864-74883`.
+            // `:75814-75833`.
             s.counter += 1.0;
             if s.counter >= 6.0 {
                 s.row += 1;
@@ -321,12 +323,12 @@ pub fn find_frame_low2(kind: FindFrameLow2Kind, s: &mut FrameState, i: &FrameInp
                 s.row = 0;
             }
         }
-        // `case 94` (`NPC.cs:76943-76965`): the Corruptor's spit cycle
+        // `case 94` (`NPC.cs:77895-77917`): the Corruptor's spit cycle
         // — the <6/<12/<18 bands over rows 0/1/2, the tail pins row 1
         // (NOT the jellyfish group's row 3) and the >= 23 reset zeroes
         // the counter. No flip/tilt writes.
         FindFrameLow2Kind::Corruptor => {
-            // `:76944-76959`.
+            // `:77896-77911`.
             s.counter += 1.0;
             if s.counter < 6.0 {
                 s.row = 0;
@@ -340,30 +342,30 @@ pub fn find_frame_low2(kind: FindFrameLow2Kind, s: &mut FrameState, i: &FrameInp
                 s.row = 2;
                 return;
             }
-            // `:76960-76964`.
+            // `:77912-77916`.
             s.row = 1;
             if s.counter >= 23.0 {
                 s.counter = 0.0;
             }
         }
-        // `case 101` (`NPC.cs:75018-75029`): the Clinger's wall-crawl
+        // `case 101` (`NPC.cs:75968-75979`): the Clinger's wall-crawl
         // strip steps TWO rows per >6 counter and the clamp is
         // `> num * 2` AFTER the add — from row 2 the add lands 4 and
         // the clamp resets to 0, so the cycle shows only rows 0/2
         // (rows 1/3/4 are unreachable through it). Verbatim quirk.
         FindFrameLow2Kind::Clinger => {
-            // `:75019-75024`.
+            // `:75969-75974`.
             s.counter += 1.0;
             if s.counter > 6.0 {
                 s.row += 2;
                 s.counter = 0.0;
             }
-            // `:75025-75028`.
+            // `:75975-75978`.
             if s.row > 2 {
                 s.row = 0;
             }
         }
-        // `case 102` in the fish group (`NPC.cs:74181-74226`, shared
+        // `case 102` in the fish group (`NPC.cs:75129-75174`, shared
         // with 55/57/58/241/465/592/607): `spriteDirection = direction`
         // UNCONDITIONALLY (no ground gate), then the wet/dry split —
         // wet walks the <6/<12/<18/<24 bands over rows 0/1/2/3 and the
@@ -371,11 +373,11 @@ pub fn find_frame_low2(kind: FindFrameLow2Kind, s: &mut FrameState, i: &FrameInp
         // over rows 4/5 and the tail zeroes the counter (the row HOLDS
         // 5). The d44 CorruptGoldfish's identical arm.
         FindFrameLow2Kind::AnglerFish => {
-            // `:74189`.
+            // `:75137`.
             s.sprite_dir = i.direction;
             s.counter += 1.0;
             if i.wet {
-                // `:74193-74212`.
+                // `:75141-75160`.
                 if s.counter < 6.0 {
                     s.row = 0;
                 } else if s.counter < 12.0 {
@@ -388,17 +390,17 @@ pub fn find_frame_low2(kind: FindFrameLow2Kind, s: &mut FrameState, i: &FrameInp
                     s.counter = 0.0;
                 }
             } else if s.counter < 6.0 {
-                // `:74214-74217`.
+                // `:75162-75165`.
                 s.row = 4;
             } else if s.counter < 12.0 {
-                // `:74218-74221`.
+                // `:75166-75169`.
                 s.row = 5;
             } else {
-                // `:74222-74225`.
+                // `:75170-75173`.
                 s.counter = 0.0;
             }
         }
-        // `case 103` in the jellyfish group (`NPC.cs:73916-73960`,
+        // `case 103` in the jellyfish group (`NPC.cs:74864-74908`,
         // shared with 63/64/242/256): the `ai[1] == 1` attack gate
         // (63/64/103/242 — NOT 256) runs the >4 counter over rows 4..6
         // (BOTH clamps run every tick: >6 wraps to 4, <4 lifts to 4)
@@ -408,7 +410,7 @@ pub fn find_frame_low2(kind: FindFrameLow2Kind, s: &mut FrameState, i: &FrameInp
         // pair's identical arm — 103 IS an attack-gate member.
         FindFrameLow2Kind::GreenJellyfish => {
             if i.ai[1] == 1.0 {
-                // `:73921-73937`.
+                // `:74869-74885`.
                 s.counter += 1.0;
                 if s.counter > 4.0 {
                     s.counter = 0.0;
@@ -422,7 +424,7 @@ pub fn find_frame_low2(kind: FindFrameLow2Kind, s: &mut FrameState, i: &FrameInp
                 }
                 return;
             }
-            // `:73939-73959`.
+            // `:74887-74907`.
             s.counter += 1.0;
             if s.counter < 6.0 {
                 s.row = 0;
@@ -441,13 +443,13 @@ pub fn find_frame_low2(kind: FindFrameLow2Kind, s: &mut FrameState, i: &FrameInp
                 s.counter = 0.0;
             }
         }
-        // `case 116` (`NPC.cs:74091-74112`): The Hungry II aims by
+        // `case 116` (`NPC.cs:75039-75060`): The Hungry II aims by
         // velocity — vx > 0 faces +1 with `rotation = atan2(vy, vx)`;
         // vx < 0 faces -1 with `atan2 + 3.14f` (the LITERAL, not PI —
         // the wave-A demon-eye precedent); vx == 0 writes NEITHER.
         // The 5-tick strip walks the FULL 6 rows.
         FindFrameLow2Kind::TheHungryII => {
-            // `:74092-74101`.
+            // `:75040-75049`.
             if i.vx > 0.0 {
                 s.sprite_dir = 1;
                 s.rotation = i.vy.atan2(i.vx);
@@ -457,7 +459,7 @@ pub fn find_frame_low2(kind: FindFrameLow2Kind, s: &mut FrameState, i: &FrameInp
                 // The original adds the literal `3.14f`, not PI.
                 s.rotation = i.vy.atan2(i.vx) + 3.14;
             }
-            // `:74102-74111`.
+            // `:75050-75059`.
             s.counter += 1.0;
             if s.counter >= 5.0 {
                 s.row += 1;
@@ -467,12 +469,12 @@ pub fn find_frame_low2(kind: FindFrameLow2Kind, s: &mut FrameState, i: &FrameInp
                 s.row = 0;
             }
         }
-        // `case 120` (`NPC.cs:68565` in the humanoid town case list,
-        // `:68634-69655`): the Chaos Elemental is an aiStyle-3
-        // fighter (`:10457`) with NO `townNPC` row, so `num57` = 0 —
+        // `case 120` (`NPC.cs:69444` in the humanoid town case list,
+        // `:69513-70570`): the Chaos Elemental is an aiStyle-3
+        // fighter (`:10497`) with NO `townNPC` row, so `num57` = 0 —
         // the walk band wraps at the FULL 15 rows; the idle snaps to
         // row 0; the air row 1 is OVERWRITTEN to row 0 by the
-        // `:69647` pin list (120 IS a member — the wave-B
+        // `:70562` pin list (120 IS a member — the wave-B
         // AngryBones' identical tail).
         FindFrameLow2Kind::ChaosElemental => {
             humanoid_fighter_low2(s, i, count, true);
@@ -480,15 +482,15 @@ pub fn find_frame_low2(kind: FindFrameLow2Kind, s: &mut FrameState, i: &FrameInp
     }
 }
 
-/// The humanoid-group fighter walk (`NPC.cs:68647-69655`) for this
+/// The humanoid-group fighter walk (`NPC.cs:69513-70570`) for this
 /// slice's non-town members (73/120): the grounded flip
-/// (`:68649-68656` — only `direction` ±1 writes), the idle snap
-/// (`:69515-69519` — row 0; neither member is the 140/489 idle-row-1
+/// (`:69526-69539` — only `direction` ±1 writes), the idle snap
+/// (`:70430-70434` — row 0; neither member is the 140/489 idle-row-1
 /// pair), the `|vx| * 2 + 1` accumulator stepping every > 6 over rows
-/// 2..count-1 (`:69550-69584` — `num108` = 6, `num109` = row 2,
-/// `num57` = 0), and the airborne row 1 (`:69642-69646`) → the
-/// `:69647-69650` pin-0 tail for the 120 (`air_row0`). The town
-/// `ai[0]` pose zones (`:68662-69488`) are unreachable for these
+/// 2..count-1 (`:70467-70499` — `num108` = 6, `num109` = row 2,
+/// `num57` = 0), and the airborne row 1 (`:70559-70560`) → the
+/// `:70562-70565` pin-0 tail for the 120 (`air_row0`). The town
+/// `ai[0]` pose zones (`:69541-70398`) are unreachable for these
 /// aiStyle-3 fighters (`NPC.cs:57381-57397`) and are not carried —
 /// the `npc_findframe_b.rs::humanoid_fighter_frame` precedent.
 fn humanoid_fighter_low2(s: &mut FrameState, i: &FrameInput, count: u32, air_row0: bool) {
@@ -500,11 +502,11 @@ fn humanoid_fighter_low2(s: &mut FrameState, i: &FrameInput, count: u32, air_row
             s.sprite_dir = -1;
         }
         if i.vx == 0.0 {
-            // `NPC.cs:69515-69519`.
+            // `NPC.cs:70430-70434`.
             s.row = 0;
             s.counter = 0.0;
         } else {
-            // `NPC.cs:69550-69584` — the floor, the |vx| * 2 add THEN
+            // `NPC.cs:70467-70499` — the floor, the |vx| * 2 add THEN
             // the ++, the > 6 step, the wrap (num57 = 0).
             if s.row < 2 {
                 s.row = 2;
@@ -520,7 +522,7 @@ fn humanoid_fighter_low2(s: &mut FrameState, i: &FrameInput, count: u32, air_row
             }
         }
     } else {
-        // `NPC.cs:69642-69650`: the group's air row 1, then the pin.
+        // `NPC.cs:70559-70565`: the group's air row 1, then the pin.
         s.counter = 0.0;
         s.row = if air_row0 { 0 } else { 1 };
     }
@@ -563,7 +565,7 @@ mod tests {
         }
     }
 
-    /// The Antlion (`NPC.cs:74292-74309`): the walk strip wraps at
+    /// The Antlion (`NPC.cs:75240-75257`): the walk strip wraps at
     /// count-1 = 4 INSIDE the 6-tick step (rows 0..3 only), and the
     /// `ai[0] >= 190` buried gate pins the last row 4 + zero counter.
     #[test]
@@ -582,10 +584,10 @@ mod tests {
         assert_eq!(s.sprite_dir, 1);
     }
 
-    /// The Goblin Scout's fighter walk (`NPC.cs:69550-69584`): the
+    /// The Goblin Scout's fighter walk (`NPC.cs:70467-70499`): the
     /// `|vx| * 2 + 1` = 3 a tick at vx 1, the row steps at > 6, the
     /// band floor is row 2 and the wrap at the FULL 16 (num57 = 0 —
-    /// no townNPC row at `:9732-9746`) returns to 2.
+    /// no townNPC row at `:9772-9786`) returns to 2.
     #[test]
     fn the_goblin_scout_walk_wraps_at_sixteen_the_full_sheet() {
         let mut s = FrameState::default();
@@ -598,16 +600,16 @@ mod tests {
         assert_eq!(rows, [2, 2, 3, 3, 3, 4]);
         assert_eq!(s.counter, 0.0);
         assert_eq!(s.sprite_dir, 1);
-        // Row 15 + one step = 16 → the wrap to 2 (`:69581-69584`).
+        // Row 15 + one step = 16 → the wrap to 2 (`:70496-70499`).
         s.row = 15;
         s.counter = 6.0;
         find_frame_low2(FindFrameLow2Kind::GoblinScout, &mut s, &i);
         assert_eq!(s.row, 2);
     }
 
-    /// The Goblin Scout's idle row 0 + air row 1 (`NPC.cs:69515-69519`,
-    /// `:69642-69646` — 73 is NOT in the `:69647` pin list), and the
-    /// direction-0 no-flip gate (`:68649-68656`).
+    /// The Goblin Scout's idle row 0 + air row 1 (`NPC.cs:70430-70434`,
+    /// `:70559-70560` — 73 is NOT in the `:70562` pin list), and the
+    /// direction-0 no-flip gate (`:69526-69539`).
     #[test]
     fn the_goblin_scout_idle_air_and_direction_zero() {
         let mut s = FrameState { row: 9, counter: 4.0, sprite_dir: -1, rotation: 0.0 };
@@ -622,7 +624,7 @@ mod tests {
         assert_eq!(s.row, 1);
     }
 
-    /// The Bird (`NPC.cs:73633-73651`): the still snap pins row 4 (the
+    /// The Bird (`NPC.cs:74581-74599`): the still snap pins row 4 (the
     /// last row); the moving 4-tick cycle walks rows 0..3 — the wrap
     /// bound is `count - 1` = 4, so the cycle NEVER shows row 4. The
     /// flip copies direction verbatim (0 included), the tilt vx * 0.1.
@@ -647,7 +649,7 @@ mod tests {
         assert_eq!(s.rotation, -0.2);
     }
 
-    /// The enchanted weapons (`NPC.cs:74625-74640`): the 4-tick spin
+    /// The enchanted weapons (`NPC.cs:75573-75588`): the 4-tick spin
     /// over the FULL 6 rows (the wrap inside the step), the
     /// `ai[0] == 2` pin to row 0 + zero counter. Both ride the arm.
     #[test]
@@ -669,7 +671,7 @@ mod tests {
         }
     }
 
-    /// The Giant Bat's floater strip (`NPC.cs:74850-74883`): the
+    /// The Giant Bat's floater strip (`NPC.cs:75800-75833`): the
     /// velocity flip (0 leaves it alone), the vx * 0.1 tilt, the
     /// 6-tick step over the FULL 4 rows (93 is in neither the
     /// num291=5 override nor the num292-- list).
@@ -733,7 +735,7 @@ mod tests {
         }
     }
 
-    /// The Corruptor's spit cycle (`NPC.cs:76944-76964`): the
+    /// The Corruptor's spit cycle (`NPC.cs:77896-77916`): the
     /// 0/1/2/1 bands at 6/12/18, the >= 23 reset — row 1 holds ticks
     /// 18-23 then the cycle restarts (the tail row is 1, NOT the
     /// jellyfish group's 3).
@@ -745,7 +747,7 @@ mod tests {
         assert_eq!(&rows[17..24], &[1, 1, 1, 1, 1, 1, 0]);
     }
 
-    /// The Clinger (`NPC.cs:75019-75028`): TWO rows per >6 counter,
+    /// The Clinger (`NPC.cs:75969-75978`): TWO rows per >6 counter,
     /// the `> num * 2` clamp AFTER the add — the cycle shows only
     /// rows 0/2 (from row 2 the add lands 4 → clamp 0); an odd preset
     /// row rides 1 → 3 → 0.
@@ -759,7 +761,7 @@ mod tests {
         assert_eq!((s.row, s.counter), (0, 0.0));
     }
 
-    /// The Angler Fish's fish strip (`NPC.cs:74189-74225`): the
+    /// The Angler Fish's fish strip (`NPC.cs:75137-75173`): the
     /// unconditional flip (direction 0 included), the wet 0/1/2/3
     /// bands with the row-3 hold at the >= 24 tail, the dry 4/5 bands
     /// with the row-5 hold at the >= 12 tail (the d44 CorruptGoldfish
@@ -790,8 +792,8 @@ mod tests {
         assert_eq!(s.sprite_dir, 0);
     }
 
-    /// The Green Jellyfish's normal strip (`NPC.cs:73939-73959`) and
-    /// attack gate (`:73921-73937`): 103 IS in the ai[1] gate's type
+    /// The Green Jellyfish's normal strip (`NPC.cs:74887-74907`) and
+    /// attack gate (`:74869-74885`): 103 IS in the ai[1] gate's type
     /// list; the >4 counter steps into the 4..6 band (both clamps),
     /// the gate RETURNS before the normal strip.
     #[test]
@@ -814,7 +816,7 @@ mod tests {
         assert!(s.counter <= 4.0);
     }
 
-    /// The Hungry II (`NPC.cs:74092-74111`): the atan2 aim on both
+    /// The Hungry II (`NPC.cs:75040-75059`): the atan2 aim on both
     /// velocity signs (the `+ 3.14f` literal, not PI), vx == 0 writes
     /// NEITHER flip nor rotation, the 5-tick strip over the FULL 6
     /// rows.
@@ -849,9 +851,9 @@ mod tests {
         assert_eq!(s.row, 0);
     }
 
-    /// The Chaos Elemental (`NPC.cs:69550-69584`, `:69647-69650`):
+    /// The Chaos Elemental (`NPC.cs:70467-70499`, `:70562-70565`):
     /// the fighter walk wraps at the FULL 15 (num57 = 0), and BOTH
-    /// air signs pin row 0 (120 IS in the `:69647` list — the wave-B
+    /// air signs pin row 0 (120 IS in the `:70562` list — the wave-B
     /// AngryBones tail).
     #[test]
     fn the_chaos_elemental_full_fifteen_wrap_and_the_air_pin_zero() {

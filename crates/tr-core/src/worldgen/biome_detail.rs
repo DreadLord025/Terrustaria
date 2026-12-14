@@ -271,16 +271,20 @@ pub(crate) fn empty_tile_check(
 /// on the anchor tile, so the sweep reaches only where 60 exists). The
 /// `Main.tileSolid[379] = true` toggle (`:17844`, Bubble, `TileID.cs:1387`)
 /// has no port consumer and no mutable tileSolid table — skipped (the plan's
-/// toggle-model note; ANALYSIS row in Phase 7). A drunk world short-circuits
-/// the roll (`:17851` `Next(10) == 0 || drunkWorldGen`): it grows a tree on
-/// every tile and draws nothing, so the gate must test the flag first.
+/// toggle-model note; ANALYSIS row in Phase 7). In a drunk world the roll
+/// still happens (`:17851` `Next(10) == 0 || drunkWorldGen` — `Next(10)` is
+/// the left operand, so it advances `genRand` unconditionally); only the
+/// *test* is short-circuited, so every tile grows a tree but the stream is
+/// unchanged.
 /// Vanilla re-seeds every pass (`WorldGenerator.cs:497`); the port draws from
 /// `pass_rng("Jungle Trees")`.
 pub(crate) fn pass_underground_jungle_trees(world: &mut World, world_surface: f64, rng: &mut Rng) {
     let drunk = world.seeds.contains(crate::seeds::SeedFlags::DRUNK);
     for i in 0..world.width {
         for j in (world_surface as i32 - 1)..(world.height - 350) {
-            if !drunk && rng.range(0, 10) != 0 {
+            // The draw is unconditional (`:17851`): `Next(10) == 0 || drunk`.
+            let roll = rng.range(0, 10);
+            if roll != 0 && !drunk {
                 continue;
             }
             grow_underground_tree(world, i, j, rng, 0);
@@ -559,17 +563,19 @@ pub(crate) fn pass_mushroom_and_jungle_plants(
     }
 }
 
-/// `WorldGen.PlaceTile`'s type-71 arm (`WorldGen.cs:59652-59676`) — the
+/// `WorldGen.PlaceTile`'s type-71 arm (`WorldGen.cs:60248-60276`) — the
 /// glowing-mushroom plant the plants pass places on a free mushroom-grass
-/// cell. The below-gate (active, no slope/half-brick, type 70) skips every
-/// draw when it fails. The cattail branch (`j > worldSurface` →
-/// `PlaceCatTail`, `:59656-59659`) is **c33's claimed helper** (research/
-/// 12j-g42) — documented out here; the plain arm (`:59670-59674`) writes
-/// `active/type/frameX = Next(5) * 18`. The outer `PlaceTile` gate
-/// (`Collision.EmptyTile || !tileSolid[71]`, `:59369`) always passes for the
-/// non-solid 71 on a free cell (no players/NPCs at gen time).
-fn place_tile_glowing_mushroom(world: &mut World, i: i32, j: i32, _world_surface: f64, rng: &mut Rng) {
-    // The below-gate (`:59653`).
+/// cell. The below-gate (`:60250`) skips every draw when it fails. The
+/// cattail branch (`:60252-60268`) runs above `Main.worldSurface`: C# calls
+/// `PlaceCatTail` (`:60255`) and, for an in-world point (`:60257`), draws
+/// `genRand.Next(14)` (`:60261`) and that many `GrowCatTail` (`:60264`)
+/// climbs before `SquareTileFrame` (`:60266`). A refused point (`(-1,-1)`)
+/// falls to the plain arm (`:60269-60274`): `active/type/frameX =
+/// Next(5) * 18`. The outer `PlaceTile` gate (`Collision.EmptyTile ||
+/// !tileSolid[71]`, `:59970`) always passes for the non-solid 71 on a free
+/// cell (no players/NPCs at gen time).
+fn place_tile_glowing_mushroom(world: &mut World, i: i32, j: i32, world_surface: f64, rng: &mut Rng) {
+    // The below-gate (`:60250`).
     let below_ok = j + 1 < world.height
         && world.tile(i, j + 1).is_some_and(|t| {
             t.active() && t.slope() == 0 && !t.half_brick() && t.kind == TILE_MUSHROOM_GRASS
@@ -577,10 +583,20 @@ fn place_tile_glowing_mushroom(world: &mut World, i: i32, j: i32, _world_surface
     if !below_ok {
         return;
     }
-    // The cattail branch (`:59655-59669`) is c33's PlaceCatTail — out of this
-    // lane; the plain arm runs (the documented deviation).
-    // `tile.active(true); tile.type = 71; tile.frameX = Next(5) * 18`
-    // (`:59670-59674`).
+    // `:60252-60268`: above the surface the cattail runs first; an in-world
+    // point takes the `Next(14)` climb ladder and returns.
+    if j as f64 > world_surface {
+        let (px, py) = crate::worldgen::ocean::place_cat_tail(world, i, j, rng);
+        if px >= 0 && py >= 0 && px < world.width && py < world.height {
+            let num4 = rng.range(0, 14);
+            for _ in 0..num4 {
+                crate::worldgen::ocean::grow_cat_tail_gen(world, px, py, rng);
+            }
+            crate::edit::square_tile_frame_gen_legacy(world, px, py);
+            return;
+        }
+    }
+    // The plain arm (`:60269-60274`).
     let fx = (rng.range(0, 5) * 18) as i16;
     let idx = world.index(i, j);
     let t = &mut world.tiles[idx];
@@ -620,9 +636,11 @@ fn place_tile_jungle_plant(
         return;
     }
     let flag = below.kind == TILE_LIHZAHRD_BRICK;
-    // `flag2 = j > Main.rockLayer` (the remix disjuncts are out of scope),
-    // forced false on the brick (`:59586-59589`).
-    let mut flag2 = j as f64 > rock_layer;
+    // `flag2 = j > Main.rockLayer || Main.remixWorld || remixWorldGen`
+    // (`:60184`; the remix seed stands for the generation-time flag),
+    // forced false on the brick (`:60185-60188`).
+    let remix = world.seeds.contains(crate::seeds::SeedFlags::REMIX);
+    let mut flag2 = j as f64 > rock_layer || remix;
     if flag {
         flag2 = false;
     }
@@ -998,27 +1016,34 @@ pub(crate) fn pass_muds_walls_in_jungle(
     (min_x, max_x)
 }
 
-/// The worldgen `Vines` pass (`WorldGen.cs:20193-20446`): six per-column
-/// counter loops — surface 52/382, jungle 62 (with the 444 hive overlay),
-/// mushroom 528, ash 636, crimson 205, hallow 638. Each loop refills a `num`
-/// run of vine rows under a `GrowMoreVines` density gate, so the run lengths
-/// are `Next(1, 10)` per anchor, not a per-cell overhang roll.
+/// The worldgen `Vines` pass (`WorldGen.cs:20355-20608`): ONE column sweep
+/// (`for (int i = 5; i < Main.maxTilesX - 5; i++)`, `:20360`) that runs six
+/// counter loops *inside each column* — surface 52/382 (`:20363-20404`),
+/// jungle 62 (`:20406-20529`, with the 444 hive overlay), mushroom 528
+/// (`:20531-20548`), ash 636 (`:20550-20567`), crimson 205 (`:20568-20586`),
+/// hallow 638 (`:20587-20605`). Each loop refills a `num` run of vine rows
+/// under a `GrowMoreVines` density gate, so the run lengths are
+/// `Next(1, 10)` per anchor, not a per-cell overhang roll.
 ///
-/// The `remix`/`notTheBees` arms read `World.seeds` (`:20233-20236`'s remix
-/// `Next(5) == 0 → 382`, `:20259-20307`'s `notTheBees` hive block and the
-/// `:20204-20207` remix scan height).
+/// The `remix`/`notTheBees` arms read `World.seeds` (`:20366-20369`'s remix
+/// scan height and `:20395-20398`'s `Next(5) == 0 → 382`, `:20421-20518`'s
+/// `notTheBees` hive block).
 pub(crate) fn pass_vines(world: &mut World, rng: &mut Rng) {
     let (width, height) = (world.width, world.height);
     let remix = world.seeds.contains(crate::seeds::SeedFlags::REMIX);
     let not_the_bees = world.seeds.contains(crate::seeds::SeedFlags::NOT_THE_BEES);
 
-    // --- the surface 52/382 loop (`:20198-20242`) -------------------------
+    // `num2` (`:20365-20369`) — loop-invariant, so hoisted out of the sweep.
     let surface_rows = if remix {
-        height - 200 // `:20204-20207`
+        height - 200
     } else {
         world.world_surface as i32
-    }; // `num2` (`:20203`)
+    };
+
+    // ONE column sweep (`:20360`): C# wraps all six family loops in this single
+    // `for i`, so a column's later families already see the vines it just grew.
     for i in 5..width - 5 {
+        // --- the surface 52/382 loop (`:20363-20404`) ---------------------
         let mut num = 0i32;
         let mut vine_kind = TILE_VINES;
         for j in 0..surface_rows {
@@ -1042,24 +1067,22 @@ pub(crate) fn pass_vines(world: &mut World, rng: &mut Rng) {
             if !crate::growth::grow_more_vines(world, i, j) {
                 continue;
             }
-            // `:20224-20232` — the wall (here or one below) picks 382.
+            // `:20386-20394` — the wall (here or one below) picks 382.
             let wall_below = world.tile(i, j + 1).map(|t| t.wall).unwrap_or(0);
             vine_kind = TILE_VINES;
             if matches!(wall_here, 68 | 65 | 66 | 63) || matches!(wall_below, 68 | 65 | 66 | 63) {
                 vine_kind = 382;
             }
             if remix && rng.range(0, 5) == 0 {
-                vine_kind = 382; // `:20233-20236`
+                vine_kind = 382; // `:20395-20398`
             }
             if rng.range(0, 5) < 3 {
                 num = rng.range(1, 10);
             }
         }
-    }
 
-    // --- the jungle 62 loop (`:20244-20367`) ------------------------------
-    for i in 5..width - 5 {
-        let mut num = 0i32;
+        // --- the jungle 62 loop (`:20406-20529`) --------------------------
+        num = 0;
         for k in 5..height - 5 {
             if num > 0 && !active_at(world, i, k) {
                 write_vine(world, i, k, TILE_JUNGLE_VINES);
@@ -1077,8 +1100,8 @@ pub(crate) fn pass_vines(world: &mut World, rng: &mut Rng) {
             if !crate::growth::grow_more_vines(world, i, k) {
                 continue;
             }
-            // The 444 hive overlay: the `notTheBees` arm (`:20259-20307`) takes
-            // precedence over the plain arm (`:20308-20356`).
+            // The 444 hive overlay: the `notTheBees` arm (`:20421-20468`) takes
+            // precedence over the plain arm (`:20470-20518`).
             let ntb_above_ok = k < height - 10
                 && world.tile(i, k - 1).is_some_and(|t| {
                     t.active()
@@ -1108,17 +1131,15 @@ pub(crate) fn pass_vines(world: &mut World, rng: &mut Rng) {
                 write_hive_box(world, i, k);
                 continue;
             }
-            // `:20357-20365` — the 226 density cap, then the run length.
+            // `:20519-20527` — the 226 density cap, then the run length.
             let allowed = kind != TILE_LIHZAHRD_BRICK || !too_many_jungle_vines_nearby(world, i, k);
             if allowed && rng.range(0, 5) < 3 {
                 num = rng.range(1, 10);
             }
         }
-    }
 
-    // --- the mushroom 528 loop (`:20368-20386`) ---------------------------
-    for i in 5..width - 5 {
-        let mut num = 0i32;
+        // --- the mushroom 528 loop (`:20531-20548`) -----------------------
+        num = 0;
         for y in 0..height {
             if num > 0 && !active_at(world, i, y) {
                 write_vine(world, i, y, 528);
@@ -1140,11 +1161,9 @@ pub(crate) fn pass_vines(world: &mut World, rng: &mut Rng) {
                 num = rng.range(1, 10);
             }
         }
-    }
 
-    // --- the ash 636 loop (`:20387-20405`, under 23) ----------------------
-    for i in 5..width - 5 {
-        let mut num = 0i32;
+        // --- the ash 636 loop (`:20550-20567`, under 23) ------------------
+        num = 0;
         for y in 0..height {
             if num > 0 && !active_at(world, i, y) {
                 write_vine(world, i, y, 636);
@@ -1165,11 +1184,9 @@ pub(crate) fn pass_vines(world: &mut World, rng: &mut Rng) {
                 num = rng.range(1, 10);
             }
         }
-    }
 
-    // --- the crimson 205 loop (`:20406-20424`, under 199) -----------------
-    for i in 5..width - 5 {
-        let mut num = 0i32;
+        // --- the crimson 205 loop (`:20568-20586`, under 199) -------------
+        num = 0;
         for y in 0..height {
             if num > 0 && !active_at(world, i, y) {
                 write_vine(world, i, y, 205);
@@ -1190,11 +1207,9 @@ pub(crate) fn pass_vines(world: &mut World, rng: &mut Rng) {
                 num = rng.range(1, 10);
             }
         }
-    }
 
-    // --- the hallow 638 loop (`:20425-20443`, under 633) ------------------
-    for i in 5..width - 5 {
-        let mut num = 0i32;
+        // --- the hallow 638 loop (`:20587-20605`, under 633) --------------
+        num = 0;
         for y in 0..height {
             if num > 0 && !active_at(world, i, y) {
                 write_vine(world, i, y, 638);
@@ -1400,9 +1415,11 @@ pub(crate) fn pass_exposed_gems(
                 }
                 // `PlaceTile(j, k, 178, …)` (`:59691-59701`): the
                 // `CheckAndAdjustMultiDirectionalTile` anchor gate runs first
-                // (no RNG); only a gated cell draws the `Next(3)` frame row.
+                // (no RNG); only a gated cell draws the `Next(3)` frame row,
+                // and the arm then runs `SquareTileFrame` (`:60297`) — the
+                // 3×3 re-frame walk's own draws.
                 if world.tile(px, py).is_some_and(|t| !t.active())
-                    && gem_anchor_ok(world, px, py)
+                    && gem_anchor_dir(world, px, py).is_some()
                 {
                     let frame_y = (rng.range(0, 3) * 18) as i16;
                     let i = world.index(px, py);
@@ -1411,6 +1428,7 @@ pub(crate) fn pass_exposed_gems(
                     t.frame_x = (style * 18) as i16;
                     t.frame_y = frame_y;
                     t.flags |= FLAG_ACTIVE;
+                    gem_square_frame(world, px, py, rng);
                 }
             }
         }
@@ -1435,20 +1453,95 @@ fn valid_gem_anchor(world: &World, x: i32, y: i32, dir: u8) -> Option<u16> {
     ok.then_some(t.kind)
 }
 
-/// `WorldGen.CheckAndAdjustMultiDirectionalTile` (`:60314-60366`), boolean
-/// outcome only (the frame direction is discarded by the gem arm): one of the
-/// four face neighbours must be a solid, non-solid-top anchor.
-fn gem_anchor_ok(world: &World, x: i32, y: i32) -> bool {
+/// `WorldGen.CheckAndAdjustMultiDirectionalTile` (`:60314-60366`): one of the
+/// four face neighbours must be a solid, non-solid-top anchor. Returns the
+/// C# `newFrameDirection` (0 below, 1 above, 2 left, 3 right) so the gem's
+/// `TileFrame` re-frame can pick its band.
+fn gem_anchor_dir(world: &World, x: i32, y: i32) -> Option<u8> {
     // `InWorld(i, j, 2)`.
     if x < 2 || y < 2 || x >= world.width - 2 || y >= world.height - 2 {
-        return false;
+        return None;
     }
     let solid_anchor =
         |k: Option<u16>| k.is_some_and(|k| TILE_SOLID.has(k) && !TILE_SOLID_TOP.has(k));
-    solid_anchor(valid_gem_anchor(world, x, y + 1, 1))
-        || solid_anchor(valid_gem_anchor(world, x - 1, y, 2))
-        || solid_anchor(valid_gem_anchor(world, x + 1, y, 3))
-        || solid_anchor(valid_gem_anchor(world, x, y - 1, 0))
+    if solid_anchor(valid_gem_anchor(world, x, y + 1, 1)) {
+        return Some(0);
+    }
+    if solid_anchor(valid_gem_anchor(world, x - 1, y, 2)) {
+        return Some(2);
+    }
+    if solid_anchor(valid_gem_anchor(world, x + 1, y, 3)) {
+        return Some(3);
+    }
+    if solid_anchor(valid_gem_anchor(world, x, y - 1, 0)) {
+        return Some(1);
+    }
+    None
+}
+
+/// The gem arm's `SquareTileFrame` (`:60297`) — the 3×3 `TileFrame` walk in
+/// the C# call order (`:81694-81705`). `TileFrame`'s border and inactive
+/// early-outs (`:82841`, `:82859`) draw nothing. A placed 178 draws its
+/// `Next(3)` frame row again when its anchor gate still passes (and is killed
+/// when it does not, `:86653`); a placed 184 draws its own `Next(3)`
+/// (`:86686`). Other kinds draw nothing in their `TileFrame` arm.
+fn gem_square_frame(world: &mut World, cx: i32, cy: i32, rng: &mut Rng) {
+    for (dx, dy) in [
+        (-1, -1),
+        (-1, 0),
+        (-1, 1),
+        (0, -1),
+        (0, 0),
+        (0, 1),
+        (1, -1),
+        (1, 0),
+        (1, 1),
+    ] {
+        let x = cx + dx;
+        let y = cy + dy;
+        // `TileFrame`'s border early-out (`:82841`).
+        if x <= 5 || y <= 5 || x >= world.width - 5 || y >= world.height - 5 {
+            continue;
+        }
+        let Some(t) = world.tile(x, y) else {
+            continue;
+        };
+        // `TileFrame`'s inactive early-out (`:82859`).
+        if !t.active() {
+            continue;
+        }
+        match t.kind {
+            178 => {
+                let Some(dir) = gem_anchor_dir(world, x, y) else {
+                    // The failed gate kills the gem (`:86653`).
+                    let idx = world.index(x, y);
+                    world.tiles[idx].kind = 0;
+                    world.tiles[idx].flags &= !FLAG_ACTIVE;
+                    continue;
+                };
+                // The band by direction (`:86621-86647`): 0 below the anchor,
+                // 54 above, 108 left, 162 right; the `Next(3)` is drawn either
+                // way, and an out-of-band frame takes `band + roll`.
+                let band: i16 = match dir {
+                    0 => 0,
+                    1 => 54,
+                    2 => 108,
+                    _ => 162,
+                };
+                let roll = (rng.range(0, 3) * 18) as i16;
+                let idx = world.index(x, y);
+                let ty = world.tiles[idx].frame_y;
+                if ty < band || ty > band + 36 {
+                    world.tiles[idx].frame_y = band + roll;
+                }
+            }
+            184 => {
+                // `short num20 = (short)(genRand.Next(3) * 18);` (`:86686`).
+                let _ = rng.range(0, 3);
+            }
+            _ => {}
+        }
+    }
 }
 
 #[cfg(test)]

@@ -24,6 +24,7 @@
 use std::cmp::Ordering;
 
 use tr_core::bestiary::{UnlockState, WorldBestiary};
+use tr_core::localization::Substitution;
 
 use crate::bestiary::{BestiaryEntryDef, ENTRIES};
 use crate::bestiary_tags as tags;
@@ -237,9 +238,15 @@ impl EntryFilterer {
         }
     }
 
-    /// `GetDisplayName` (`:96-99`): "Filters ({Count})".
+    /// `GetDisplayName` (`:96-99`): `Language.GetTextValueWith(
+    /// "BestiaryInfo.Filters", new { ActiveFilters.Count })` — a NAMED
+    /// substitution of the `Filters ({Count})` row (Game.json:1495), not a
+    /// positional `string.Format` argument.
     pub fn display_name(&self) -> String {
-        crate::lang::text_args("BestiaryInfo.Filters", &[self.active.len().to_string()])
+        crate::lang::text_format_with(
+            "BestiaryInfo.Filters",
+            &[("Count", Substitution::Int(self.active.len() as i64))],
+        )
     }
 }
 
@@ -340,7 +347,11 @@ pub fn sort_key<'a>(
     expert: bool,
 ) -> SortKey<'a> {
     let unlock = crate::bestiary::unlock_state_gate(entry, tracker);
-    let stats = crate::bestiary::bestiary_stats(entry, expert);
+    // The sort key's stat rows ride the world difficulty; the sorter only
+    // receives the `expert` flag (`Main.expertMode`), so Classic/Expert are
+    // the two keys it can form. A uniform positive multiplier cannot reorder
+    // the ByStat comparisons, so the Master curve is not needed here.
+    let stats = crate::bestiary::bestiary_stats(entry, if expert { 2.0 } else { 1.0 });
     SortKey {
         entry,
         known: unlock > UnlockState::NotKnownAtAll,
@@ -768,5 +779,32 @@ mod tests {
         assert!(filter_available(0, &tracker));
         assert!(!filter_available(1, &tracker)); // Boss — nothing known
         assert!(!filter_available(3, &tracker)); // Surface tag
+    }
+
+    #[test]
+    fn the_filter_label_fills_the_named_count_substitution() {
+        let _guard = crate::lang::test_lock().lock().unwrap();
+        crate::lang::init(tr_core::localization::GameCulture::English);
+        // GetDisplayName (:96-99): `Language.GetTextValueWith(
+        // "BestiaryInfo.Filters", new { ActiveFilters.Count })` — the row is
+        // `Filters ({Count})` (Game.json:1495), so `{Count}` is a NAMED
+        // substitution (`LocalizedText.FormatWith`); `text_args`' positional
+        // `format_net` would leave the literal braces in place.
+        let mut f = EntryFilterer::default();
+        let expect = |count: i64| {
+            crate::lang::text_format_with(
+                "BestiaryInfo.Filters",
+                &[("Count", Substitution::Int(count))],
+            )
+        };
+        assert_eq!(f.display_name(), expect(0));
+        assert!(
+            !f.display_name().contains("{Count}"),
+            "the named substitution resolves: {}",
+            f.display_name()
+        );
+        f.toggle(1);
+        f.toggle(2);
+        assert_eq!(f.display_name(), expect(2));
     }
 }

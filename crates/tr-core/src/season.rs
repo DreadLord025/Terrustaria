@@ -1,6 +1,6 @@
 //! The seasonal date gates — `Main.checkXMas` / `Main.checkHalloween` /
-//! `Main.isHalloweenDateNow` (`Main.cs:13118-13172`) and
-//! `Main.CheckForMoonEventsStartingTemporarySeasons` (`Main.cs:10901-10937`).
+//! `Main.isHalloweenDateNow` (`Main.cs:13387-13441`) and
+//! `Main.CheckForMoonEventsStartingTemporarySeasons` (`Main.cs:11204-11240`).
 //!
 //! W4-f39 (the user-flagged season/date gap): the port had NO calendar — the
 //! `Main.halloween` / `Main.xMas` statics were stood in by the endless micro
@@ -12,14 +12,16 @@
 //! `DateTime.Now` and compare integers, they consume no `Main.rand`.
 //!
 //! The force flags: `forceXMasForever` / `forceHalloweenForever` are the
-//! `endlessChristmas` / `endlessHalloween` micro seeds (`WorldGen.cs:572-578`
-//! → `Main.cs:13135`/`:13168`), which the port already carries as
+//! `endlessChristmas` / `endlessHalloween` micro seeds (`WorldGen.cs:554-561`
+//! → `Main.cs:13404`/`:13437`), which the port already carries as
 //! `MicroSeedFlags::ENDLESS_CHRISTMAS` / `ENDLESS_HALLOWEEN`. The `*ForToday`
-//! pair is the moon-event temporary season (wave >= 15) — a within-session
-//! transient the port keeps runtime-only (the moon event itself is not saved,
-//! ANALYSIS "The moon-event wave machinery").
+//! pair is the moon-event temporary season (wave >= 15) and it IS persisted in
+//! the `.wld` (`WorldFile.SaveWorldFlags` writes both, WorldFile.cs:1403-1404,
+//! and reads them back at 2360-2361 → `save.rs:1438-1439` / `flags.rs:233-234`,
+//! `flags.rs:744-745`); only the running moon event's wave/points are runtime
+//! state (ANALYSIS "The moon-event wave machinery").
 
-/// `Main.isHalloweenDateNow` (`Main.cs:13141-13155`): the Halloween window is
+/// `Main.isHalloweenDateNow` (`Main.cs:13410-13424`): the Halloween window is
 /// Oct 10-31 plus Nov 1. The C# shape:
 /// `if (day < 10 || month != 10) { if (day <= 1) return month == 11; return
 /// false; } return true;` — i.e. `(month == 10 && day >= 10) || (month == 11
@@ -34,33 +36,36 @@ pub fn is_halloween_date(month: u32, day: u32) -> bool {
     true
 }
 
-/// `Main.checkXMas`'s date term (`Main.cs:13120-13130`): `day >= 15 && month
+/// `Main.checkXMas`'s date term (`Main.cs:13389-13399`): `day >= 15 && month
 /// == 12` — Dec 15-31, the day edge inclusive.
 pub fn is_xmas_date(month: u32, day: u32) -> bool {
     day >= 15 && month == 12
 }
 
-/// `Main.checkXMas` (`Main.cs:13118-13139`): the date window OR either force
+/// `Main.checkXMas` (`Main.cs:13387-13408`): the date window OR either force
 /// flag. `force_today` is the frost-moon temporary season, `force_forever`
 /// the endlessChristmas micro seed. Draw-free.
 pub fn check_xmas(month: u32, day: u32, force_today: bool, force_forever: bool) -> bool {
     is_xmas_date(month, day) || force_today || force_forever
 }
 
-/// `Main.checkHalloween` (`Main.cs:13157-13172`): the date window OR either
+/// `Main.checkHalloween` (`Main.cs:13426-13441`): the date window OR either
 /// force flag. Draw-free.
 pub fn check_halloween(month: u32, day: u32, force_today: bool, force_forever: bool) -> bool {
     is_halloween_date(month, day) || force_today || force_forever
 }
 
-/// `Main.CheckForMoonEventsStartingTemporarySeasons` (`Main.cs:10901-10937`,
+/// `Main.CheckForMoonEventsStartingTemporarySeasons` (`Main.cs:11204-11240`,
 /// the `netMode != 1` arm): re-derive the `*ForToday` pair from the running
 /// moon event's wave. The C# clears both first, then raises one per event at
 /// `waveNumber >= 15`, then the `*Forever` seed suppresses its own today-flag
 /// (the forever flag already keeps the season on, so the broadcast would be
 /// redundant). Returns `(force_halloween_for_today, force_xmas_for_today)`.
 /// The caller snapshots the moon state BEFORE `stopMoonEvent` clears it (the
-/// C# runs this check ahead of `stopMoonEvent`, `Main.cs:65389` vs `:65392`).
+/// C# runs this check ahead of `stopMoonEvent`, `Main.cs:67230` vs `:67233`).
+/// The whole C# body sits behind `if (netMode != 1)` (`Main.cs:11206`): a CLIENT
+/// must not run this (it keeps the server-synced `*ForToday` pair), so the
+/// caller gates the call; the function itself is mode-free.
 /// Draw-free; the change-broadcast is the caller's (UI).
 pub fn moon_event_temporary_seasons(
     pumpkin_moon: bool,
@@ -102,15 +107,13 @@ fn civil_from_days(z: i64) -> (i64, u32, u32) {
     (y + (m <= 2) as i64, m as u32, d as u32)
 }
 
-/// The runtime wall-clock date — the C# `DateTime.Now` reads (`Main.cs:13120`,
-/// `:13143`), which are LOCAL time. On Windows this asks the OS for the local
-/// calendar date (`GetLocalTime`), so the day the gates compare is the same
-/// local day the C# compares. Other targets have no local-timezone API in
-/// `std` and this crate carries no date dependency, so they fall back to the
-/// UTC stand-in (ANALYSIS "World metadata stand-ins"): there a non-zero offset
-/// moves each DAY-bounded edge (`day >= 15 && month == 12`; Oct 10-Nov 1) by
-/// up to one calendar day — e.g. a UTC+10 host at local 2026-12-15 00:30 reads
-/// 2026-12-14 and has not started Christmas. This is the ONLY wall-clock read;
+/// The runtime wall-clock date — the C# `DateTime.Now` reads (`Main.cs:13389`,
+/// `:13412`), which are LOCAL time. On Windows this asks the OS for the local
+/// calendar date (`GetLocalTime`); on unix it asks POSIX `localtime_r`
+/// (`Main.cs:13389-13391` is a local `DateTime.Now` on every platform), so the
+/// day the gates compare is the same local day the C# compares. Only a target
+/// with neither seam (or an OS that leaves the fields zeroed) falls back to the
+/// UTC stand-in (ANALYSIS "World metadata stand-ins"). This is the ONLY wall-clock read;
 /// every decision above takes the pinned `(month, day)` so tests never touch
 /// it. Returns `(month, day)`; an unreadable clock falls back to the Unix
 /// epoch (1970-01-01, no season).
@@ -122,10 +125,11 @@ pub fn now_month_day() -> (u32, u32) {
 /// The runtime wall-clock **date** with its year — the same LOCAL `DateTime.Now`
 /// seam as [`now_month_day`], for the callers that need the full civil date
 /// (the hardcore tombstone engraves `"MMMM d, yyy"`, `Player.DropTombstone`
-/// `Player.cs:39128-39132`). Windows asks `GetLocalTime`; other targets fall
-/// back to UTC per [`now_month_day`]. Returns `(year, month, day)`.
+/// `Player.cs:39128-39132`). Windows asks `GetLocalTime`, unix `localtime_r`;
+/// every other target falls back to UTC per [`now_month_day`].
+/// Returns `(year, month, day)`.
 pub fn now_year_month_day() -> (i64, u32, u32) {
-    #[cfg(windows)]
+    #[cfg(any(windows, unix))]
     {
         if let Some(year_month_day) = local_year_month_day() {
             return year_month_day;
@@ -145,7 +149,7 @@ fn utc_year_month_day() -> (i64, u32, u32) {
 }
 
 /// The LOCAL calendar date via Win32 `GetLocalTime` — the `DateTime.Now` the C#
-/// season and tombstone reads use (`Main.cs:13120`, `:13143`; `Player.cs:39128`).
+/// season and tombstone reads use (`Main.cs:13389`, `:13412`; `Player.cs:39128`).
 /// `None` only if the OS left the month zeroed, which the call's contract rules
 /// out (it has no failure path); the caller then falls back to UTC.
 #[cfg(windows)]
@@ -171,13 +175,77 @@ fn local_year_month_day() -> Option<(i64, u32, u32)> {
     Some((i64::from(st[0]), u32::from(st[1]), u32::from(st[3])))
 }
 
+/// The LOCAL calendar date via POSIX `localtime_r` — the `DateTime.Now` the C#
+/// season and tombstone reads use (`Main.cs:13389`, `:13412`; `Player.cs:39128`).
+/// The non-Windows twin of [`local_year_month_day`]: C# is local-time on every
+/// platform, so a UTC fallback would shift the day-bounded season edges by up
+/// to one calendar day on a host with a non-zero UTC offset.
+#[cfg(unix)]
+fn local_year_month_day() -> Option<(i64, u32, u32)> {
+    /// POSIX `struct tm`, first nine `int` fields (the layout `localtime_r`
+    /// fills; the same prefix on glibc, musl, macOS and the BSDs). The trailing
+    /// slack absorbs the platform-specific `tm_gmtoff`/`tm_zone` tail, so the
+    /// call can never write past this buffer.
+    #[repr(C)]
+    struct Tm {
+        tm_sec: i32,
+        tm_min: i32,
+        tm_hour: i32,
+        tm_mday: i32,
+        tm_mon: i32,
+        tm_year: i32,
+        tm_wday: i32,
+        tm_yday: i32,
+        tm_isdst: i32,
+        _tail: [u8; 32],
+    }
+
+    /// `time_t` width follows the target pointer width on every POSIX ABI.
+    #[cfg(target_pointer_width = "64")]
+    type TimeT = i64;
+    #[cfg(not(target_pointer_width = "64"))]
+    type TimeT = i32;
+
+    unsafe extern "C" {
+        /// `struct tm *localtime_r(const time_t *timep, struct tm *result);`
+        unsafe fn localtime_r(timep: *const TimeT, result: *mut Tm) -> *mut Tm;
+    }
+
+    let secs = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs() as i64)
+        .unwrap_or(0);
+    let secs = secs as TimeT;
+    let mut tm = Tm {
+        tm_sec: 0,
+        tm_min: 0,
+        tm_hour: 0,
+        tm_mday: 0,
+        tm_mon: 0,
+        tm_year: 0,
+        tm_wday: 0,
+        tm_yday: 0,
+        tm_isdst: 0,
+        _tail: [0; 32],
+    };
+    // SAFETY: `secs` is a live `time_t` and `tm` a live, correctly sized
+    // `struct tm` buffer; `localtime_r` keeps no pointer past the call.
+    let ret = unsafe { localtime_r(&secs, &mut tm) };
+    if ret.is_null() || (tm.tm_mon == 0 && tm.tm_mday == 0) {
+        // `localtime_r` reports failure with NULL; a zeroed month/day means the
+        // OS produced nothing usable (the Windows arm's `st[1] == 0` test).
+        return None;
+    }
+    Some((i64::from(tm.tm_year) + 1900, (tm.tm_mon + 1) as u32, tm.tm_mday as u32))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
     #[test]
     fn the_halloween_window_edges_are_inclusive() {
-        // Oct 10-31 + Nov 1 (`Main.cs:13141-13155`). Oct 9 / Nov 2 are out.
+        // Oct 10-31 + Nov 1 (`Main.cs:13410-13424`). Oct 9 / Nov 2 are out.
         assert!(!is_halloween_date(10, 9));
         assert!(is_halloween_date(10, 10));
         assert!(is_halloween_date(10, 31));
@@ -191,7 +259,7 @@ mod tests {
 
     #[test]
     fn the_xmas_window_is_dec_15_to_31() {
-        // `day >= 15 && month == 12` (`Main.cs:13123`).
+        // `day >= 15 && month == 12` (`Main.cs:13392`).
         assert!(!is_xmas_date(12, 14));
         assert!(is_xmas_date(12, 15));
         assert!(is_xmas_date(12, 31));
@@ -215,13 +283,13 @@ mod tests {
 
     #[test]
     fn the_moon_temporary_season_needs_wave_15() {
-        // `waveNumber >= 15` (`Main.cs:10911`/`:10915`).
+        // `waveNumber >= 15` (`Main.cs:11214`/`:11218`).
         assert_eq!(moon_event_temporary_seasons(true, false, 14, false, false), (false, false));
         assert_eq!(moon_event_temporary_seasons(true, false, 15, false, false), (true, false));
         assert_eq!(moon_event_temporary_seasons(false, true, 20, false, false), (false, true));
         // No event up: nothing, whatever the wave.
         assert_eq!(moon_event_temporary_seasons(false, false, 20, false, false), (false, false));
-        // The forever seed suppresses its own today-flag (`:10919-10926`).
+        // The forever seed suppresses its own today-flag (`:11222-11229`).
         assert_eq!(moon_event_temporary_seasons(true, false, 15, true, false), (false, false));
         assert_eq!(moon_event_temporary_seasons(false, true, 15, false, true), (false, false));
     }

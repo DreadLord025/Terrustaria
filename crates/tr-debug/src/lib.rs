@@ -38,6 +38,17 @@ pub const PAD: f32 = 8.0;
 pub const FOOTER_H: f32 = 40.0;
 pub const ICON: f32 = 18.0;
 
+/// Keep the panel fully on screen. The single clamp for both the drag
+/// ([`Panel::drag`]) and the layout ([`Panel::layout`]), so the drawn panel and
+/// the hit-tested panel can never disagree about where the panel is. (There is
+/// no C# counterpart — the F3 workbench is a port-only tool.)
+pub fn clamp_pos(pos: Vec2, screen: Vec2) -> Vec2 {
+    Vec2::new(
+        pos.x.clamp(0.0, (screen.x - PW).max(0.0)),
+        pos.y.clamp(0.0, (screen.y - PH).max(0.0)),
+    )
+}
+
 // ---- The tabs ----
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -133,78 +144,27 @@ impl Panel {
 
     /// How many rows fit the list at the current layout.
     pub fn visible_rows(&self) -> usize {
-        let l = self.layout(Vec2::ZERO);
+        // Only the list height is read; the origin (and therefore the clamp)
+        // is irrelevant here.
+        let l = Layout::new(Vec2::ZERO);
         (l.list[3] / ROW_H).max(0.0) as usize
     }
 
-    /// The layout rects for the panel at its current position.
-    pub fn layout(&self, _screen: Vec2) -> Layout {
-        Layout::new(self.pos)
+    /// The layout rects for the panel at its current position, clamped to
+    /// `screen` so the drawn panel is exactly the hit-tested panel.
+    pub fn layout(&self, screen: Vec2) -> Layout {
+        Layout::new(clamp_pos(self.pos, screen))
     }
 
     // ---- The input ----
 
-    /// A left click at `mouse`, against a list of `rows` entries on the active
-    /// tab. `rows` is only needed to clamp the hit row.
-    pub fn click(&mut self, mouse: Vec2, rows: usize) -> Option<Event> {
-        if !self.open {
-            return None;
-        }
-        let l = self.layout(Vec2::ZERO);
-
-        // The title bar: start a drag.
-        if in_rect(mouse, l.title) {
-            self.drag_offset = Some(Vec2::new(mouse.x - self.pos.x, mouse.y - self.pos.y));
-            return None;
-        }
-        // The tab rail.
-        for (i, (_, tab)) in TABS.iter().enumerate() {
-            let r = l.tab(i);
-            if in_rect(mouse, r) {
-                if self.tab != *tab {
-                    self.tab = *tab;
-                    self.scroll = 0.0;
-                    self.focus = None;
-                }
-                return Some(Event::TabSelected(*tab));
-            }
-        }
-        // The list.
-        if in_rect(mouse, l.list) {
-            let vi = ((mouse.y - l.list[1]) / ROW_H) as usize;
-            let idx = self.scroll_row() + vi;
-            if vi < (l.list[3] / ROW_H) as usize && idx < rows {
-                self.focus = Some(idx);
-                return Some(Event::RowClicked {
-                    tab: self.tab,
-                    row: idx,
-                });
-            }
-        }
-        None
-    }
-
-    /// The wheel: moves the list by `delta` rows (the sign matches winit's `y`).
-    /// Clamped so the last page cannot scroll past the end.
-    pub fn scroll_by(&mut self, delta: f32, rows: usize) -> bool {
-        if !self.open {
-            return false;
-        }
-        let visible = self.visible_rows();
-        let max = rows.saturating_sub(visible) as f32;
-        let next = (self.scroll - delta * 3.0).clamp(0.0, max);
-        if next == self.scroll {
-            return false;
-        }
-        self.scroll = next;
-        true
-    }
-
-    /// The drag move: the title bar is held.
-    pub fn drag(&mut self, mouse: Vec2) -> bool {
+    /// The drag move: the title bar is held. `pos` is clamped to `screen`, so a
+    /// drag can never park the panel off the surface.
+    pub fn drag(&mut self, mouse: Vec2, screen: Vec2) -> bool {
         match self.drag_offset {
             Some(offset) if self.open => {
-                self.pos = Vec2::new(mouse.x - offset.x, mouse.y - offset.y);
+                let target = Vec2::new(mouse.x - offset.x, mouse.y - offset.y);
+                self.pos = clamp_pos(target, screen);
                 true
             }
             _ => false,
@@ -244,11 +204,12 @@ impl Panel {
             None => 0,
             Some(i) => (i as i32 + step).clamp(0, rows as i32 - 1) as usize,
         };
-        if self.focus == Some(next) {
-            return false;
-        }
+        let focus_changed = self.focus != Some(next);
         self.focus = Some(next);
-        // Keep the focused row on screen.
+        // Keep the focused row on screen — even when the clamped step lands on
+        // the row already focused, a boundary press must still restore a row
+        // the wheel scrolled off-screen.
+        let scroll_before = self.scroll;
         let visible = self.visible_rows().max(1);
         let top = self.scroll_row();
         if next < top {
@@ -256,7 +217,7 @@ impl Panel {
         } else if next >= top + visible {
             self.scroll = (next + 1 - visible) as f32;
         }
-        true
+        focus_changed || self.scroll != scroll_before
     }
 
     /// Enter: activates the focused row.
@@ -377,85 +338,19 @@ mod tests {
     }
 
     #[test]
-    fn the_closed_panel_swallows_every_click() {
-        let p = Panel::new();
-        let mut p = p;
-        assert!(p.click(Vec2::new(110.0, 55.0), 100).is_none());
-    }
-
-    #[test]
-    fn the_rail_picks_the_tab_and_resets_scroll_and_focus() {
+    fn the_drag_moves_the_panel_and_the_release_settles_it() {
         let mut p = open_panel();
-        p.scroll = 12.0;
-        p.focus = Some(9);
-        let l = p.layout(Vec2::ZERO);
-        let r = l.tab(2); // Bosses
-        let mouse = Vec2::new(r[0] + 4.0, r[1] + 4.0);
-        assert_eq!(p.click(mouse, 40), Some(Event::TabSelected(Tab::Bosses)));
-        assert_eq!(p.tab, Tab::Bosses);
-        assert_eq!(p.scroll, 0.0);
-        assert_eq!(p.focus, None);
-    }
-
-    #[test]
-    fn the_title_bar_starts_a_drag_and_the_move_follows() {
-        let mut p = open_panel();
-        let l = p.layout(Vec2::ZERO);
-        let grab = Vec2::new(l.title[0] + 5.0, l.title[1] + 5.0);
-        assert_eq!(p.click(grab, 10), None);
-        assert!(p.drag_offset.is_some());
-        assert!(p.drag(Vec2::new(grab.x + 30.0, grab.y + 40.0)));
+        let screen = Vec2::new(1280.0, 720.0);
+        p.drag_offset = Some(Vec2::new(5.0, 5.0));
+        assert!(p.drag(Vec2::new(135.0, 95.0), screen));
         assert_eq!(p.pos, Vec2::new(130.0, 90.0));
+        // The clamp keeps the panel on the surface (`screen - PW/PH`).
+        assert!(p.drag(Vec2::new(-500.0, -500.0), screen));
+        assert_eq!(p.pos, Vec2::ZERO);
+        assert!(p.drag(Vec2::new(1e6, 1e6), screen));
+        assert_eq!(p.pos, Vec2::new(1280.0 - PW, 720.0 - PH));
         assert!(p.end_drag());
         assert!(!p.end_drag(), "the second release has nothing to settle");
-    }
-
-    #[test]
-    fn a_list_click_returns_the_unscrolled_row() {
-        let mut p = open_panel();
-        p.scroll = 5.0;
-        let l = p.layout(Vec2::ZERO);
-        // The third visible row.
-        let mouse = Vec2::new(l.list[0] + 4.0, l.row_y(2) + ROW_H * 0.5);
-        assert_eq!(
-            p.click(mouse, 100),
-            Some(Event::RowClicked {
-                tab: Tab::Items,
-                row: 7,
-            })
-        );
-    }
-
-    #[test]
-    fn a_click_past_the_last_row_is_ignored() {
-        let mut p = open_panel();
-        let l = p.layout(Vec2::ZERO);
-        let mouse = Vec2::new(l.list[0] + 4.0, l.row_y(1) + ROW_H * 0.5);
-        assert_eq!(p.click(mouse, 1), None, "row 1 does not exist");
-        assert_eq!(p.focus, None);
-    }
-
-    #[test]
-    fn the_wheel_clamps_to_the_last_page() {
-        let mut p = open_panel();
-        let visible = p.visible_rows();
-        assert!(visible > 0);
-        assert!(p.scroll_by(-10.0, 1000), "scrolling down moves the list");
-        assert_eq!(p.scroll, 30.0, "three rows per wheel notch");
-        // Drive it past the end.
-        for _ in 0..200 {
-            p.scroll_by(-10.0, 1000);
-        }
-        assert_eq!(p.scroll, (1000 - visible) as f32);
-        assert!(!p.scroll_by(-10.0, 1000), "already at the end");
-        assert!(p.scroll_by(10.0, 1000), "scrolling up moves back");
-    }
-
-    #[test]
-    fn a_list_shorter_than_the_page_cannot_scroll() {
-        let mut p = open_panel();
-        assert!(!p.scroll_by(-10.0, 3), "nothing to scroll");
-        assert_eq!(p.scroll, 0.0);
     }
 
     #[test]
@@ -474,8 +369,9 @@ mod tests {
         );
         // The clamp at both ends.
         p.focus = Some(99);
-        assert!(!p.move_focus(1, 100));
+        assert!(p.move_focus(1, 100), "the clamp re-reveals the last row");
         assert_eq!(p.focus, Some(99));
+        assert!(p.scroll > 0.0, "the clamped press scrolls the row into view");
     }
 
     #[test]
@@ -489,7 +385,8 @@ mod tests {
         // Walk back up: the view must follow upwards too.
         p.focus = Some(0);
         p.scroll = 9.0;
-        assert!(p.move_focus(-1, 500) || p.focus == Some(0));
+        p.move_focus(-1, 500);
+        assert_eq!(p.scroll, 0.0, "a clamped press still restores the focused row");
         p.focus = Some(1);
         assert!(p.move_focus(-1, 500));
         assert_eq!(p.focus, Some(0));

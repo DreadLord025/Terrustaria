@@ -538,6 +538,9 @@ pub fn death_text_key(death: DotDeath) -> (&'static str, u32) {
         DotDeath::Tongued => ("DeathText.WasLicked", 2),
         DotDeath::VampireSunlight => ("DeathText.VampireBurningInDaylight", 6),
         DotDeath::ChlorophyteSpore => ("DeathText.Spored", 1),
+        // a08-r01-4 — the starving lane's `ByOther(18)` (`Lang.cs:1142`:
+        // `"DeathText.Starved_" + (Main.rand.Next(3) + 1)`).
+        DotDeath::Starved => ("DeathText.Starved", 3),
         // W4-g89f — the rod's chaos-state death (`Lang.cs:1095-1103`):
         // ByOther(13) Teleport_1, ByOther(14/15) the gendered rows (the
         // SAME en-US text; the port has no Male flag — ANALYSIS W4-g89f).
@@ -937,6 +940,11 @@ fn death_pipeline(
         // `:39134-39135` — the epitaph: the death text + the date line.
         p.misc_text = format!("{}\n{}", death_text, tombstone_date());
     }
+    // `Player.cs:39327-39336` — the LOCAL player's `KillMe` tail:
+    // `WorldGen.saveToonWhilePlaying()` (the `.plr` + the explored `.map`,
+    // `WorldGen.cs:6809-6817` -> `Player.cs:55419-55424`). The C# wraps it in
+    // try/catch; the port's save calls log their own errors.
+    app.save_toon();
     death_text
 }
 
@@ -1444,9 +1452,20 @@ mod revenge_tests {
         // (`App::active_player_difficulty`). The ghost itself is latched by
         // the live Player's own `difficulty` (set at spawn), not the draft.
         assert_eq!(app.active_player_difficulty(), 0);
-        // Softcore: the same files stay.
-        std::fs::write(&resolved, b"softcore").unwrap();
-        std::fs::write(&resolved_bak, b"softcore bak").unwrap();
+        // Softcore: the same files stay. The fixtures must be VALID `.plr`
+        // bytes, not arbitrary blobs: the death pipeline's
+        // `WorldGen.saveToonWhilePlaying()` (`:38947` -> `save_toon`) reads
+        // the existing file to carry its fields, and a corrupt read runs the
+        // C#-faithful `LoadPlayer` recovery (`player_file.rs:613-681`, the
+        // `.bak` promoted over the `.plr`, `Player.cs:56600-56604`) - which
+        // would consume the `.bak` and make the "kept" assertion measure the
+        // load-recovery instead of the delete gate.
+        let valid = crate::player_file::PlayerFileWrite {
+            name: "Doomed".into(),
+            ..Default::default()
+        };
+        crate::player_file::write_player_file(&resolved, &valid).unwrap();
+        crate::player_file::write_player_file(&resolved_bak, &valid).unwrap();
         let mut soft = flow_app(None, vec![], vec![]);
         soft.session_draft = Some(crate::ui::char_creation::NewPlayerDraft {
             name: "Doomed".into(),

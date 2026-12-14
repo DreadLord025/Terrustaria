@@ -8,6 +8,12 @@ use font8x8::UnicodeFonts;
 /// we also use nearest filtering, but padding keeps UV math forgiving).
 const PAD: u32 = 2;
 
+/// The alpha a frame's pixels must reach to count as "fully opaque". The
+/// plain-frame picker ([`pick_plain_frame`]) and [`Atlas::rect_is_opaque`]
+/// answer the same question, so they share one tolerance instead of the
+/// picker's 250 and the opaque check's 255 disagreeing on a 250..=254 frame.
+const PLAIN_ALPHA: u8 = 250;
+
 /// The page bound the atlas actually packs at. Resolution order:
 ///
 /// 1. `TR_ATLAS_MAX_WIDTH` (harness pin; also the fix13 A/B: `16384` forces
@@ -53,10 +59,12 @@ pub fn set_page_limit(limit: u32) {
     }
 }
 
-/// The cached page-size override (see [`effective_max_width`]). Tests never
-/// probe the adapter: the debug/test profile returns `None`, so unit and
-/// content tests stay on the caller's deterministic `max_width` (and never
-/// spin up a Vulkan instance).
+/// The cached page-size override (see [`effective_max_width`]). The probe is
+/// gated on `debug_assertions`, not `cfg(test)`: in a **debug** build (the
+/// normal `cargo test`) [`probe_adapter_page_limit`] returns `None`, so debug
+/// tests stay on the caller's deterministic `max_width` and never spin up a
+/// Vulkan instance. A **release** test build (`--release`) does probe the
+/// adapter, and the exactly-8192 witnesses then pack at the device page size.
 fn page_limit() -> Option<u32> {
     use std::sync::OnceLock;
     static ENV: OnceLock<Option<u32>> = OnceLock::new();
@@ -217,6 +225,12 @@ pub struct Atlas {
     /// All layer pixels, page-major (page 0 first), each `page_width *
     /// page_height * 4` bytes RGBA8. The GPU upload consumes this verbatim as
     /// a `LayerMajor` texture array.
+    ///
+    /// A flat image dump of this buffer is therefore **not** `width x height`:
+    /// write `page_count` slices of `page_width * page_height * 4` bytes at
+    /// `page_width x page_height` each (or blit them onto the virtual grid page
+    /// by page), exactly like the GPU upload. `sample_offset` is the matching
+    /// pixel decode for sheet-relative reads.
     pub pixels: Vec<u8>,
     pub sheets: HashMap<String, SheetRect>,
     /// One page/layer's pixel dimensions (all pages share them).
@@ -407,9 +421,11 @@ impl Atlas {
         self.pixels.len()
     }
 
-    /// True when every pixel of the 16x16 frame at `(fx, fy)` inside `sheet` is fully
-    /// opaque. Used to skip walls/background that a block covers completely and to
-    /// emit merged black rectangles for fully dark, fully covered cells.
+    /// True when every pixel of the 16x16 frame at `(fx, fy)` inside `sheet`
+    /// is opaque (alpha >= [`PLAIN_ALPHA`], the plain-frame picker's tolerance).
+    /// The answer is stored on `FrameTex.opaque` / `TypeTex.plain_opaque`
+    /// (`tr-app/src/assets.rs`); nothing culls on it today — the wall/background
+    /// skip is the separate `tile_hides_wall` gate (`WallDrawing.FullTile`).
     pub fn frame_is_opaque(&self, sheet: &SheetRect, fx: i16, fy: i16) -> bool {
         if fx < 0 || fy < 0 {
             return false;
@@ -426,7 +442,7 @@ impl Atlas {
         let mut i = self.sample_offset(sheet, fx, fy) + 3;
         for _ in 0..h {
             for x in 0..w {
-                if self.pixels[i + x as usize * 4] != 255 {
+                if self.pixels[i + x as usize * 4] < PLAIN_ALPHA {
                     return false;
                 }
             }
@@ -438,7 +454,14 @@ impl Atlas {
     /// The RGBA byte offset of `(fx, fy)` inside `sheet`'s page — the page
     /// decode the opaque checks (and the tests) share. The sheet never
     /// straddles a page edge, so `sheet.width`/`height` stay inside one page.
-    fn sample_offset(&self, sheet: &SheetRect, fx: u32, fy: u32) -> usize {
+    ///
+    /// Public because `pixels` is page-major with a per-page row stride
+    /// (`page_width`, NOT the virtual `width`), so every out-of-module reader
+    /// must decode through here instead of re-deriving the index from
+    /// [`Atlas::width`]. Callers stay inside `sheet` (`fx < sheet.width`,
+    /// `fy < sheet.height`); like the opaque checks, this does not re-check
+    /// the page bounds.
+    pub fn sample_offset(&self, sheet: &SheetRect, fx: u32, fy: u32) -> usize {
         let pw = self.page_width.max(1);
         let ph = self.page_height.max(1);
         let col = sheet.x / pw;
@@ -483,13 +506,13 @@ struct PagePlan {
 /// atlas skyline packer".
 fn plan_pages(rects: &[(u32, u32)], max_width: u32) -> PagePlan {
     let page_width = max_width.max(1);
-    let bin_width = (page_width - PAD).max(1);
+    let bin_width = page_width.saturating_sub(PAD).max(1);
     // B05: the page HEIGHT is bounded independently of the width — a 16384 px
     // page (16k devices) must still pack a <= 8192 px tall layer so the
     // strict-GPU bound holds. A single sheet taller than the page still owns
     // its layer (`skyline_pack` always places the first rect; retail sheets
     // are all far under 8192).
-    let bin_capacity = (page_width.min(8192) - PAD).max(1);
+    let bin_capacity = page_width.min(8192).saturating_sub(PAD).max(1);
 
     let mut placements: Vec<(u32, u32, u32)> = Vec::with_capacity(rects.len());
     let mut page_used: Vec<u32> = Vec::new();
@@ -722,7 +745,7 @@ fn pick_plain_frame(
                     }
                 }
             }
-            if min_alpha < 250 {
+            if min_alpha < PLAIN_ALPHA {
                 continue;
             }
             let border = border_sum / border_n;

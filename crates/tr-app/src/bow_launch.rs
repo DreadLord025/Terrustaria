@@ -1057,9 +1057,10 @@ mod tests {
     fn s1_p_i13_the_chlorophyte_count_roll_spends_one_draw() {
         // The count roll is ONE Next(3); the per-shot spread draws follow. For
         // a 2-shot volley (Next(3)!=0): 1 count draw + 2 spread draws (shot 1's
-        // pair) = 3. For 3-shot: 1 + 2 + 2 = 5. No crit draw at throw time
-        // (S1-P-i11: the crit is per-hit), so fire's own draws start at the
-        // count roll.
+        // pair) = 3. For 3-shot: 1 + 2 + 4 = 7 (shot 2 gets two pairs, per
+        // `num110>0` + `num110>1`; the third `num110>2` pair needs 4 shots).
+        // No crit draw at throw time (S1-P-i11: the crit is per-hit), so fire's
+        // own draws start at the count roll.
         let mut app = rig(0x5EED);
         let cursor = cursor_right(&app);
         // Replay the count roll to know the shot count.
@@ -1246,7 +1247,10 @@ mod tests {
         // At num61 == 2 (anim 30, remaining 25 or 26) the shot becomes 932 at
         // double damage and double speed, ai1 = miscCounterNormalized*12 % 1.
         let mut app = rig(0x5EED);
-        app.player.as_mut().unwrap().misc_counter = 150; // miscNorm = 0.5
+        // miscCounterNormalized = 110/300 ≈ 0.3667 → ai1 = 0.3667*12 % 1 = 0.4,
+        // a NONZERO value (misc 150 would give 6 % 1 = 0 == the pool default, so
+        // the assertion could not fail on a missing ai1).
+        app.player.as_mut().unwrap().misc_counter = 110;
         let cursor = cursor_right(&app);
         fire(&mut app, 4953, 2, 13.0, 55, 2.0, cursor, 30, 25);
         let shots = live(&app);
@@ -1257,8 +1261,11 @@ mod tests {
             (shots[0].vel.length() - 26.0).abs() < 1e-2,
             "double speed (`:47951`)"
         );
-        // ai1 = (150/300)*12 % 1 = 6 % 1 = 0.
-        assert!(shots[0].ai[1].abs() < 1e-4, "ai1 = miscNorm*12 % 1");
+        // ai1 = (110/300)*12 % 1 = 4.4 % 1 = 0.4 (nonzero, so a default 0.0 fails).
+        assert!(
+            (shots[0].ai[1] - 0.4).abs() < 1e-3,
+            "ai1 = miscNorm*12 % 1, non-vacuous"
+        );
         assert!(!shots[0].no_drop_item, "the 932 prism drops");
     }
 

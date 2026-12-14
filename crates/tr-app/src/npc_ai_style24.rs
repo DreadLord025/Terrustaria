@@ -1,35 +1,39 @@
 //! S1-D-3 — the aiStyle-24 bird family: the `else if (this.aiStyle == 24)`
-//! arm of `NPC.AI` (`NPC.cs:25313-25537`), shared by the 11 vanilla types
+//! arm of `NPC.AI` (`NPC.cs:25483-25707`), shared by the 11 vanilla types
 //! whose `SetDefaults` rows assign `this.aiStyle = 24`:
-//! Bird 74 / BirdBlue 297 / BirdRed 298 (`NPC.cs:9747-9771`), GoldBird 442
-//! (`:14247-14261`), Owl 611 (`:16846-16859`), ScarletMacaw 671 / BlueMacaw
+//! Bird 74 / BirdBlue 297 / BirdRed 298 (`NPC.cs:9787-9811`), GoldBird 442
+//! (`:14287-14301`), Owl 611 (`:16888-16901`), ScarletMacaw 671 / BlueMacaw
 //! 672 / Toucan 673 / YellowCockatiel 674 / GrayCockatiel 675
 //! (`:17496-17565`) and OwlMimic 689 (`:17667-17679`).
 //!
-//! **WIRED for the GoldBird 442 (W4-c10 roster tail, code-only mode).**
-//! The style-axis `24 =>` claim (`npc.rs::ai_024_bird`) runs this arm;
-//! the poop gate's player seam reads the sim-stamped `player_is_cenx`
-//! and the 1080 BirdDroppings request drains through `wants_hostile_shot`
-//! (the c10 phase-2 projectile). The other 10 types (the 74/297/298
-//! trio, the Owl 611, the five jungle birds, the OwlMimic 689) stay the
-//! roster lanes — the owl/mimic block's `neighbors` scan runs over the
-//! empty slice until they land (the documented solo fold).
+//! **WIRED — all 11 style-24 kinds are live.** Every member carries
+//! `aiStyle = 24` in the port's kind table (`npc/data.rs::ai_style`:
+//! GoldBird 442, Bird 74, BirdBlue 297, BirdRed 298, Owl 611, OwlMimic
+//! 689, YellowCockatiel 674, GrayCockatiel 675, ScarletMacaw 671,
+//! BlueMacaw 672, Toucan 673), the style axis routes them here (`npc.rs`,
+//! `24 => self.ai_024_bird_family`) and the sim's ambient pre-pass stamps
+//! `cloud_alpha` + the roost `neighbors` for every one of them
+//! (`world_sim/npcs.rs`, the `ai_style() == 24` gate). The poop gate's
+//! player seam reads the sim-stamped `player_is_cenx`, the 1080
+//! BirdDroppings request drains through `wants_hostile_shot` (the c10
+//! phase-2 projectile) and the OwlMimic 689 reveal's 317 completion drain
+//! is live (`world_sim/npcs.rs`).
 //!
-//! The three `TargetClosest()` call sites (`NPC.cs:25338`, `:25377`,
-//! `:25535`) ride the shared selection helper
-//! (`crate::npc_target::target_closest`, `NPC.cs:77652-77781`); the two
-//! `Player.FindClosest` sites (`:25317`, `:25330`) ride
-//! [`find_closest_player`] (`Player.cs:4942-4967`).
+//! The three `TargetClosest()` call sites (`NPC.cs:25508`, `:25547`,
+//! `:25705`) ride the shared selection helper
+//! (`crate::npc_target::target_closest`, `NPC.cs:78605-78737`); the two
+//! `Player.FindClosest` sites (`:25487`, `:25500`) ride
+//! [`find_closest_player`] (`Player.cs:4937-4962`).
 //!
 //! RNG: the arm's only draw is the poop gate's
-//! `Player.RollOnlyBadLuckExtreme(50)` (`NPC.cs:25319` →
-//! `Player.cs:18208-18211` → `Luck.cs:53-60`): `Main.rand.NextFloat()` is
+//! `Player.RollOnlyBadLuckExtreme(50)` (`NPC.cs:25489` →
+//! `Player.cs:18309-18312` → `GameContent/Luck.cs:53-60`): `Main.rand.NextFloat()` is
 //! consumed ONLY when `luck < 0` (the `&&` short-circuit), and a second
 //! draw `Main.rand.Next(range / 10)` happens ONLY when that float came in
 //! under `-luck`; a non-negative-luck player draws NOTHING and the roll
 //! returns −1 (never 0 — only a Cenx-named player poops then, and the `||`
-//! still evaluates the roll FIRST, `:25319`).
-#![allow(dead_code)] // the 611/689 owl arms + the 10 unported types keep their seams.
+//! still evaluates the roll FIRST, `:25489`).
+#![allow(dead_code)] // the public seam types (BirdDefaults/STYLE24_BIRDS/...) stay crate-visible.
 
 use crate::npc::Npc;
 use crate::npc_target::{target_closest, TargetCandidate};
@@ -52,15 +56,15 @@ pub struct BirdDefaults {
 
 /// The 11 style-24 rows. Every row: damage 0, defense 0, lifeMax 5,
 /// knockBackResist 0.8, NPCHit1/NPCDeath1, value 0 (the `SetDefaults`
-/// default, `NPC.cs:8544`). Citations are the per-type blocks.
+/// default, `NPC.cs:8584`). Citations are the per-type blocks.
 pub const STYLE24_BIRDS: &[BirdDefaults] = &[
-    // NPC.cs:9747-9771 — the 74/297/298 group (14×14, npcSlots 0.4).
+    // NPC.cs:9787-9811 — the 74/297/298 group (14×14, npcSlots 0.4).
     BirdDefaults { ty: 74, width: 14, height: 14, life_max: 5, catch_item: 2015, npc_slots: 0.4, rarity: 0 },
     BirdDefaults { ty: 297, width: 14, height: 14, life_max: 5, catch_item: 2016, npc_slots: 0.4, rarity: 0 },
     BirdDefaults { ty: 298, width: 14, height: 14, life_max: 5, catch_item: 2017, npc_slots: 0.4, rarity: 0 },
-    // NPC.cs:14247-14261 — GoldBird (14×14, npcSlots 0.4, rarity 3).
+    // NPC.cs:14287-14301 — GoldBird (14×14, npcSlots 0.4, rarity 3).
     BirdDefaults { ty: 442, width: 14, height: 14, life_max: 5, catch_item: 2889, npc_slots: 0.4, rarity: 3 },
-    // NPC.cs:16846-16859 — Owl (18×34, npcSlots 0.4).
+    // NPC.cs:16888-16901 — Owl (18×34, npcSlots 0.4).
     BirdDefaults { ty: 611, width: 18, height: 34, life_max: 5, catch_item: 4395, npc_slots: 0.4, rarity: 0 },
     // NPC.cs:17496-17565 — the five jungle birds (14×14, npcSlots 1).
     BirdDefaults { ty: 671, width: 14, height: 14, life_max: 5, catch_item: 5212, npc_slots: 1.0, rarity: 0 },
@@ -68,11 +72,11 @@ pub const STYLE24_BIRDS: &[BirdDefaults] = &[
     BirdDefaults { ty: 673, width: 14, height: 14, life_max: 5, catch_item: 5311, npc_slots: 1.0, rarity: 0 },
     BirdDefaults { ty: 674, width: 14, height: 14, life_max: 5, catch_item: 5312, npc_slots: 1.0, rarity: 0 },
     BirdDefaults { ty: 675, width: 14, height: 14, life_max: 5, catch_item: 5313, npc_slots: 1.0, rarity: 0 },
-    // NPC.cs:17667-17679 — OwlMimic (18×34, npcSlots 0.4, NO catchItem).
+    // NPC.cs:17711-17723 — OwlMimic (18×34, npcSlots 0.4, NO catchItem).
     BirdDefaults { ty: 689, width: 18, height: 34, life_max: 5, catch_item: 0, npc_slots: 0.4, rarity: 0 },
 ];
 
-/// `NPCID.Sets.BirdThatCanPoop` (`NPCID.cs:10435`):
+/// `NPCID.Sets.BirdThatCanPoop` (`NPCID.cs:4779`):
 /// `CreateBoolSet(74, 297, 298, 442, 363, 365, 603, 609, 671, 672, 673,
 /// 674, 675)` — note it includes the four non-style-24 waterfowl (Duck2 363,
 /// DuckWhite2 365, Seagull2 603, Grebe2 609 — the aiStyle-68 swimming forms,
@@ -80,20 +84,20 @@ pub const STYLE24_BIRDS: &[BirdDefaults] = &[
 /// family) and EXCLUDES Owl 611 / OwlMimic 689 (the owls never poop).
 /// (W4-d127 census fix: the prior note mislabelled these "Cardinal 363 /
 /// BlueJay 365 / Seagull 603 / Cormorant 609" — Cardinal is 298 and BlueJay
-/// 297, both style-24 members of THIS family, `NPCID.cs:12394-12395`.)
+/// 297, both style-24 members of THIS family, `NPCID.cs:10751-10752`.)
 pub fn bird_that_can_poop(ty: i32) -> bool {
     matches!(ty, 74 | 297 | 298 | 442 | 363 | 365 | 603 | 609 | 671 | 672 | 673 | 674 | 675)
 }
 
-/// `Player.IsThisCenx` (`Player.cs:18179-18186`): the four dev names,
+/// `Player.IsThisCenx` (`Player.cs:18280-18287`): the four dev names,
 /// compared after `name.ToLower()`.
 pub fn is_this_cenx(name: &str) -> bool {
     let lower = name.to_lowercase();
     lower == "cenx" || lower == "cblox" || lower == "jade lightning" || lower == "cenigit"
 }
 
-/// `Luck.RollOnlyBadLuckExtreme(float luck, int range)` (`Luck.cs:53-60`,
-/// reached via `Player.RollOnlyBadLuckExtreme`, `Player.cs:18208-18211`):
+/// `Luck.RollOnlyBadLuckExtreme(float luck, int range)` (`GameContent/Luck.cs:53-60`,
+/// reached via `Player.RollOnlyBadLuckExtreme`, `Player.cs:18309-18312`):
 /// bad luck only — a negative-luck player rolls `NextFloat()` (one draw),
 /// and on a hit rolls `Next(range / 10)` (a second draw); everything else
 /// returns −1. The `&&` short-circuit means a non-negative luck consumes
@@ -109,7 +113,7 @@ pub fn roll_only_bad_luck_extreme(luck: f32, range: i32, rng: &mut UnifiedRandom
 }
 
 /// `Player.FindClosest(Vector2 Position, int Width, int Height)`
-/// (`Player.cs:4942-4967`): the default is the FIRST active slot (even a
+/// (`Player.cs:4937-4962`): the default is the FIRST active slot (even a
 /// dead one, `:4944-4952`); then the Manhattan scan over active-and-alive
 /// slots with the strict `<` replacement (first slot wins ties,
 /// `:4953-4965`). Both halves are INTEGER divisions
@@ -156,22 +160,22 @@ pub struct Style24Player {
 }
 
 /// One `Main.npc[i]` slot as the owl's night scan sees it
-/// (`NPC.cs:25345-25367`). `is_self` carries the `num328 == base.whoAmI`
+/// (`NPC.cs:25515-25537`). `is_self` carries the `num328 == base.whoAmI`
 /// skip so the slice keeps the C#'s slot order (the same-type `break`
 /// depends on it).
 #[derive(Clone, Copy, Debug)]
 pub struct NeighborNpc {
     pub is_self: bool,
-    /// `Main.npc[i].active` (`:25347`).
+    /// `Main.npc[i].active` (`:25517`).
     pub active: bool,
-    /// `Main.npc[i].townNPC` (`:25351`).
+    /// `Main.npc[i].townNPC` (`:25521`).
     pub town_npc: bool,
-    /// `Main.npc[i].type` (`:25362`).
+    /// `Main.npc[i].type` (`:25532`).
     pub ty: i32,
-    /// `Main.npc[i].ai[0]` (`:25362`).
+    /// `Main.npc[i].ai[0]` (`:25532`).
     pub ai0: f32,
     /// The box (`base.position`/`width`/`height`) for `Center` and
-    /// `Collision.CanHit` (`:25353-25356`).
+    /// `Collision.CanHit` (`:25523-25526`).
     pub x: f32,
     pub y: f32,
     pub width: i32,
@@ -185,13 +189,13 @@ pub struct Style24Ctx<'a> {
     /// The NPC slots in `Main.npc` order, self included (`is_self`).
     pub neighbors: &'a [NeighborNpc],
     /// `Main.netMode` — the port runs 0 (single-player); 1 suppresses the
-    /// poop/mimic/release blocks (`:25315`, `:25328`, `:25378`).
+    /// poop/mimic/release blocks (`:25485`, `:25498`, `:25548`).
     pub net_mode: i32,
-    /// `Main.cloudAlpha` (`:25343`, `:25373`).
+    /// `Main.cloudAlpha` (`:25513`, `:25543`).
     pub cloud_alpha: f32,
-    /// `Main.dayTime` (`:25328`, `:25343`, `:25373`).
+    /// `Main.dayTime` (`:25498`, `:25513`, `:25543`).
     pub day_time: bool,
-    /// `NPC.releaseOwner` (`NPC.cs:6079`, default 255; `:25380`). The
+    /// `NPC.releaseOwner` (`NPC.cs:6079`, default 255; `:25550`). The
     /// field has no `Npc` slot yet — the wiring passes 255 until the
     /// critter-release path lands.
     pub release_owner: i32,
@@ -204,30 +208,30 @@ pub struct Style24Ctx<'a> {
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Style24Outcome {
     /// `Projectile.NewProjectile(..., player.Center.X, base.Center.Y, 0f,
-    /// 0f, 1080, 0, 0f)` (`NPC.cs:25322`): the BirdDroppings 1080
+    /// 0f, 1080, 0, 0f)` (`NPC.cs:25662`): the BirdDroppings 1080
     /// (`ProjectileID.cs:2714`), zero velocity/damage/knockback, at the
     /// carried (x, y).
     pub poop_shot: Option<(f32, f32)>,
-    /// `this.Transform(317)` (`NPC.cs:25333`) — the OwlMimic's DemonEyeOwl
+    /// `this.Transform(317)` (`NPC.cs:25503`) — the OwlMimic's DemonEyeOwl
     /// reveal (`NPCID.cs:11311`). The core reset is applied to the slot
     /// in-place ([`transform_core`]); the full `SetDefaults` (sounds,
-    /// value, knockBackResist, the visuals) rides the wiring.
+    /// knockBackResist, the visuals) rides the wiring.
     pub transform: Option<i32>,
-    /// The arm's last `noGravity` write (`:25325` true, `:25372` false; the
-    /// `:25333` Transform's `SetDefaults` also clears it at `:8535`) — the
+    /// The arm's last `noGravity` write (`:25495` true, `:25542` false; the
+    /// `:25503` Transform's `SetDefaults` also clears it at `:8575`) — the
     /// `Npc` slot has no `noGravity` field yet.
     pub no_gravity: bool,
 }
 
-/// `Collision.CanHit(Entity, Entity)` (`Collision.cs:371-374`) over the
-/// port's shared walk (`crate::projectile::can_hit`, `Collision.cs:381-479`).
+/// `Collision.CanHit(Entity, Entity)` (`Collision.cs:373-376`) over the
+/// port's shared walk (`crate::projectile::can_hit`, `Collision.cs:388-480`).
 fn can_hit_boxes(world: &World, ax: f32, ay: f32, aw: f32, ah: f32, bx: f32, by: f32, bw: f32, bh: f32) -> bool {
     crate::projectile::can_hit(world, ax, ay, aw, ah, bx, by, bw, bh)
 }
 
 /// The shared selection with this arm's fixed arguments —
 /// `this.TargetClosest()` defaults `faceTarget = true`
-/// (`NPC.cs:77652`), `aiStyle` 24 (not the fighter 3, so the centre rule
+/// (`NPC.cs:78605`), `aiStyle` 24 (not the fighter 3, so the centre rule
 /// applies, `:77761`). Runs on an empty slice too: C# `TargetClosest`
 /// always commits (`:77731-77780` — the `target` clamp to slot 0, the
 /// `targetRect` read, the centre facing and the `targetSetFrame` stamp),
@@ -237,17 +241,20 @@ fn select_target(npc: &mut Npc, world: &World, cands: &[TargetCandidate], ticker
     target_closest(npc, world, cands, true, 24, ticker);
 }
 
-/// The core of `NPC.Transform(317)` (`NPC.cs:81084-81114`) that the rest
+/// The core of `NPC.Transform(317)` (`NPC.cs:82064-82125`) that the rest
 /// of THIS arm observes: the ±height reposition around `SetDefaults`
-/// (`:81092-81100` — old height 34 down, new height 32 up → net +2), the
-/// `ai[]`/`localAI[]` zeroing (`SetDefaults`, `:8564-8567`), the
-/// `ClearTarget` 255 sentinel (`:8539`), `netUpdate = true` (`:8530`), the
-/// collide-flag reset (`:8527-8528`), the `TargetClosest()` (`:81101`) and
-/// the life rescale `life * lifeMax / oldLifeMax` floored at 1
+/// (`:82072-82080` — old height 34 down, new height 32 up → net +2), the
+/// `ai[]`/`localAI[]` zeroing (`SetDefaults`, `:8604-8607`), the
+/// `ClearTarget` 255 sentinel (`:8579`), `netUpdate = true` (`:8570`), the
+/// collide-flag reset (`:8527-8528`), `timeLeft = activeTime` (`:8582`),
+/// the `releaseOwner = 255` / `catchItem = 0` head resets (`:8485-8486`),
+/// the `flag = value == 0f` restore (`:82082-82085`, the 689 row's value
+/// is 0 so the reveal drops no coins), the `TargetClosest()` (`:81101`)
+/// and the life rescale `life * lifeMax / oldLifeMax` floored at 1
 /// (`:81106-81110`, integer division). The DemonEyeOwl row: 30×32, aiStyle
-/// 2, lifeMax 75 (`NPC.cs:13007-13019`). The value/knockback/sound/visual
-/// halves (`TransformVisuals`, `GiveTownUniqueDataToNPCsThatNeedIt`) are
-/// the wiring's full-`Transform` job — recorded in ANALYSIS.
+/// 2, lifeMax 75 (`NPC.cs:13047-13059`). The knockback/sound/visual halves
+/// (`TransformVisuals`, `GiveTownUniqueDataToNPCsThatNeedIt`) are the
+/// wiring's full-`Transform` job — recorded in ANALYSIS.
 fn transform_core(npc: &mut Npc, world: &World, cands: &[TargetCandidate], ticker: u64) {
     let (_, old_h) = npc.size();
     let old_life = npc.hp;
@@ -256,14 +263,26 @@ fn transform_core(npc: &mut Npc, world: &World, cands: &[TargetCandidate], ticke
     npc.y += old_h;
     // :81096 SetDefaults(317) — the observable subset.
     npc.size_override = Some((30.0, 32.0)); // :13009-13010
-    npc.ai = [0.0; 4]; // :8564-8567
+    npc.ai = [0.0; 4]; // :8604-8607
     npc.local_ai = [0.0; 4]; // :8568-8571
-    npc.target = 255; // ClearTarget, :8539
+    npc.target = 255; // ClearTarget, :8579
     npc.old_target = npc.target; // :8540
     npc.target_rect = (0, 0, 0, 0); // :8541
-    npc.net_update = true; // :8530
+    npc.net_update = true; // :8570
     npc.collide_x = false; // :8527-8528
     npc.collide_y = false;
+    // :8582 — `timeLeft = activeTime` (750): the reveal must NOT inherit
+    // the critter's expiring despawn countdown.
+    npc.despawn_timer = Npc::ACTIVE_TIME;
+    // :8485-8486 — `releaseOwner = 255` / `catchItem = 0` (the port's
+    // catch item is the kind's row; `npcSlots` (`:8550`) is static per row).
+    npc.release_owner = 255;
+    // :82082-82085 — the `flag = value == 0f` restore: the 689 row sets no
+    // value, so the SetDefaults head write 0 (:8584) stands and the 317
+    // row's 100 is zeroed back (`:13058`). The port's `Npc` has no mutable
+    // `value`; `value_override` is the channel and `Npc::value()` consults it
+    // first (npc.rs), so the reveal drops no coins.
+    npc.value_override = Some(0.0);
     npc.max_hp = 75; // :13014
     // :81099 — `position.Y -= height` (the NEW height).
     npc.y -= 32.0;
@@ -273,11 +292,11 @@ fn transform_core(npc: &mut Npc, world: &World, cands: &[TargetCandidate], ticke
     npc.hp = (old_life * npc.max_hp / old_life_max).max(1);
 }
 
-/// The aiStyle-24 arm (`NPC.cs:25313-25537`), in the C#'s exact order:
+/// The aiStyle-24 arm (`NPC.cs:25483-25707`), in the C#'s exact order:
 /// the poop gate → `noGravity = true` → the owl/mimic block → the
 /// `ai[0]` state machine (0 perched / 2 descend / else fly) → the wet
-/// tail. `ty` is `this.type` (the port's kinds carry no bird rows yet);
-/// the mimic transform flips it to 317 mid-arm exactly as the C# does.
+/// tail. `ty` is `this.type`; the mimic transform flips it to 317 mid-arm
+/// exactly as the C# does.
 pub fn ai_style_24(
     npc: &mut Npc,
     ty: i32,
@@ -294,13 +313,13 @@ pub fn ai_style_24(
     let (mut w, mut h) = npc.size();
     let (mut cx, mut cy) = (npc.x + w * 0.5, npc.y + h * 0.5); // Entity.Center, Entity.cs:50-55
 
-    // :25315-25324 — the poop gate.
+    // :25485-25494 — the poop gate.
     if ctx.net_mode != 1 && npc.ai[0] == 1.0 && bird_that_can_poop(ty) && npc.local_ai[3] == 0.0 {
-        // :25317 — Player.FindClosest(base.position, base.width, base.height).
+        // :25487 — Player.FindClosest(base.position, base.width, base.height).
         let j = find_closest_player(&cands, npc.x, npc.y, w as i32, h as i32);
         if let Some(p) = ctx.players.get(j) {
             let pc = &p.candidate;
-            // :25318-25319 — the column alignment: Center.X inside the
+            // :25488-25489 — the column alignment: Center.X inside the
             // player's [Left.X, Right.X] (Entity.cs:62-84 — position.X ..
             // position.X + width), the player's Top.Y (= position.Y,
             // Entity.cs:86-96) strictly BELOW the bird's Bottom.Y
@@ -314,7 +333,7 @@ pub fn ai_style_24(
                 && can_hit_boxes(world, npc.x, npc.y, w, h, pc.x, pc.y, pc.width as f32, pc.height as f32)
                 && (roll_only_bad_luck_extreme(p.luck, 50, rng) == 0 || p.is_cenx)
             {
-                // :25321-25322.
+                // :25491-25492.
                 npc.local_ai[3] = 1.0;
                 let pcx = pc.x + pc.width as f32 / 2.0; // player Center.X
                 out.poop_shot = Some((pcx, cy));
@@ -322,12 +341,12 @@ pub fn ai_style_24(
         }
     }
 
-    // :25325 — `this.noGravity = true`.
+    // :25495 — `this.noGravity = true`.
     out.no_gravity = true;
 
-    // :25326-25369 — the owl / owl-mimic block.
+    // :25496-25539 — the owl / owl-mimic block.
     if ty == 611 || ty == 689 {
-        // :25328-25335 — the mimic reveal: night, within 80 px of the
+        // :25498-25505 — the mimic reveal: night, within 80 px of the
         // closest player, with line of sight.
         if ty == 689 && ctx.net_mode != 1 && !ctx.day_time {
             let j = find_closest_player(&cands, npc.x, npc.y, w as i32, h as i32);
@@ -335,19 +354,19 @@ pub fn ai_style_24(
                 let pc = &p.candidate;
                 let pcx = pc.x + pc.width as f32 / 2.0;
                 let pcy = pc.y + pc.height as f32 / 2.0;
-                // Vector2.Distance — the Euclidean norm (:25331).
+                // Vector2.Distance — the Euclidean norm (:25501).
                 let dist = ((cx - pcx) * (cx - pcx) + (cy - pcy) * (cy - pcy)).sqrt();
                 if dist < 80.0
                     && can_hit_boxes(world, npc.x, npc.y, w, h, pc.x, pc.y, pc.width as f32, pc.height as f32)
                 {
-                    // :25333 — Transform(317); the arm keeps running with
+                    // :25503 — Transform(317); the arm keeps running with
                     // the NEW type (the C# `this.type` is now 317).
                     transform_core(npc, world, &cands, ctx.ticker);
                     out.transform = Some(317);
-                    // :81096 `SetDefaults(317)` → :8535 — the transform
+                    // :81096 `SetDefaults(317)` → :8575 — the transform
                     // unconditionally clears `noGravity` and the 317 row
-                    // (:13007-13019) does not set it back, so the revealed
-                    // owl leaves this tick falling (`:25372` never runs —
+                    // (:13047-13059) does not set it back, so the revealed
+                    // owl leaves this tick falling (`:25542` never runs —
                     // the owl init just set `ai[0] = 1`).
                     out.no_gravity = false;
                     ty = 317;
@@ -359,23 +378,23 @@ pub fn ai_style_24(
             }
         }
         if npc.local_ai[0] == 0.0 {
-            // :25336-25342 — the one-shot init (also runs right after the
+            // :25506-25512 — the one-shot init (also runs right after the
             // transform: SetDefaults zeroed localAI[0]).
             select_target(npc, world, &cands, ctx.ticker);
             npc.ai[0] = 1.0;
             npc.local_ai[0] = 1.0;
             npc.net_update = true;
         } else if npc.ai[0] == 1.0 && ctx.cloud_alpha == 0.0 && !ctx.day_time {
-            // :25343-25368 — the night roost scan, in slot order.
+            // :25513-25538 — the night roost scan, in slot order.
             for n in ctx.neighbors {
-                // :25347-25350 — skip self and inactive slots.
+                // :25517-25520 — skip self and inactive slots.
                 if n.is_self || !n.active {
                     continue;
                 }
                 let ncx = n.x + n.width as f32 / 2.0;
                 let ncy = n.y + n.height as f32 / 2.0;
                 if n.town_npc {
-                    // :25351-25361 — a town NPC within 96 px horizontally
+                    // :25521-25531 — a town NPC within 96 px horizontally
                     // and 32..320 px BELOW, hidden behind tiles: descend.
                     if (cx - ncx).abs() < 96.0 {
                         let dy = ncy - cy;
@@ -387,7 +406,7 @@ pub fn ai_style_24(
                         }
                     }
                 } else if n.ty == ty && n.ai0 != 1.0 && (cx - ncx).abs() < 320.0 {
-                    // :25362-25366 — a perched same-type neighbour within
+                    // :25532-25536 — a perched same-type neighbour within
                     // 320 px: stay perched-ready and STOP the scan.
                     npc.ai[0] = 1.0;
                     break;
@@ -396,17 +415,17 @@ pub fn ai_style_24(
         }
     }
 
-    // :25370-25522 — the ai[0] state machine.
+    // :25540-25692 — the ai[0] state machine.
     if npc.ai[0] == 0.0 {
-        // :25370-25398 — perched on the ground.
-        out.no_gravity = false; // :25372
+        // :25540-25568 — perched on the ground.
+        out.no_gravity = false; // :25542
         if (ty == 611 || ty == 689) && (ctx.cloud_alpha > 0.0 || ctx.day_time) {
-            // :25373-25376 — rain or day flushes the owl off its perch.
+            // :25543-25546 — rain or day flushes the owl off its perch.
             npc.ai[0] = 1.0;
         }
-        select_target(npc, world, &cands, ctx.ticker); // :25377
+        select_target(npc, world, &cands, ctx.ticker); // :25547
         if ctx.net_mode != 1 {
-            // :25380 — the release/startle gate. The C# compares
+            // :25550 — the release/startle gate. The C# compares
             // `(double)velocity.Y > 0.3`: the float 0.3f widens to
             // 0.30000001192… > the double literal 0.3, so vy == 0.3f
             // DOES startle — kept as the f64 compare.
@@ -415,7 +434,7 @@ pub fn ai_style_24(
                 npc.net_update = true;
                 npc.facing = -npc.facing; // base.direction = -base.direction
             } else if ty != 611 && ty != 689 {
-                // :25386-25396 — the proximity flutter: the player's
+                // :25556-25566 — the proximity flutter: the player's
                 // int-truncated rect vs the bird's rect grown 100 px on
                 // every side, XNA Rectangle.Intersects (strict edges),
                 // or any damage taken.
@@ -427,7 +446,7 @@ pub fn ai_style_24(
                     let intersects = px < bx + bw && bx < px + pw && py < by + bh && by < py + ph;
                     if intersects || npc.hp < npc.max_hp {
                         npc.ai[0] = 1.0;
-                        npc.vy -= 6.0; // :25392
+                        npc.vy -= 6.0; // :25562
                         npc.net_update = true;
                         npc.facing = -npc.facing;
                     }
@@ -435,7 +454,7 @@ pub fn ai_style_24(
             }
         }
     } else if npc.ai[0] == 2.0 {
-        // :25399-25412 — the roost descent.
+        // :25569-25582 — the roost descent.
         npc.vx *= 0.98;
         if npc.vy == 0.0 {
             npc.ai[0] = 0.0;
@@ -446,14 +465,14 @@ pub fn ai_style_24(
             npc.vy = 2.0;
         }
     } else if !cands.get(npc.target.max(0) as usize).map_or(false, |p| p.dead) {
-        // :25413-25522 — the flight (the target player is alive; an
+        // :25583-25692 — the flight (the target player is alive; an
         // absent slot reads like the C#'s inactive default, dead=false).
-        // :25415-25419 — the macaw family flies faster.
+        // :25585-25589 — the macaw family flies faster.
         let mut top_speed = 3.0f32;
         if ty == 671 || ty == 672 || ty == 673 || ty == 674 || ty == 675 {
             top_speed = 4.0;
         }
-        // :25420-25432 — the X bounce off oldVelocity.
+        // :25590-25602 — the X bounce off oldVelocity.
         if npc.collide_x {
             npc.facing *= -1;
             npc.vx = npc.old_vx * -0.5;
@@ -464,7 +483,7 @@ pub fn ai_style_24(
                 npc.vx = 0.0 - top_speed + 1.0;
             }
         }
-        // :25433-25444 — the Y bounce.
+        // :25603-25614 — the Y bounce.
         if npc.collide_y {
             npc.vy = npc.old_vy * -0.5;
             if npc.vy > 0.0 && npc.vy < 1.0 {
@@ -474,7 +493,7 @@ pub fn ai_style_24(
                 npc.vy = -1.0;
             }
         }
-        // :25445-25476 — the X steering. The inner `> num330` / `< -num330`
+        // :25615-25646 — the X steering. The inner `> num330` / `< -num330`
         // tests are the C#'s own (dead on the facing side, live after a
         // bounce pushed the velocity past the cap) — kept verbatim.
         if npc.facing == -1 && npc.vx > 0.0 - top_speed {
@@ -498,35 +517,35 @@ pub fn ai_style_24(
                 npc.vx = top_speed;
             }
         }
-        // :25477-25501 — the ground probe: one column, `direction` tiles
+        // :25647-25671 — the ground probe: one column, `direction` tiles
         // ahead of the centre, 15 rows down from the feet. INTEGER
-        // half-width (`(float)(base.width / 2)`, :25477); the C# (int)
+        // half-width (`(float)(base.width / 2)`, :25647); the C# (int)
         // casts truncate toward zero.
         let col = ((npc.x + (w as i32 / 2) as f32) / 16.0) as i32 + npc.facing;
         let row = ((npc.y + h) / 16.0) as i32;
         let mut no_ground = true; // flag38
         let mut ground_near = false; // flag39
         for r in row..row + 15 {
-            // :25484-25487 — WorldGen.InWorld(col, r) (WorldGen.cs:9688-9695).
+            // :25654-25657 — WorldGen.InWorld(col, r) (WorldGen.cs:9688-9695).
             if col < 0 || col >= world.width || r < 0 || r >= world.height {
                 continue;
             }
-            // :25488-25491 — a null tile is a fresh empty Tile (not solid,
+            // :25658-25661 — a null tile is a fresh empty Tile (not solid,
             // no liquid) — the port's None reads the same.
             let blocked = world.tile(col, r).map_or(false, |t| {
-                // :25492 — `nactive() && tileSolid[type]` (NO solidTop /
+                // :25662 — `nactive() && tileSolid[type]` (NO solidTop /
                 // slope / halfBrick terms here) OR any liquid.
                 (t.active() && !t.inactive() && TILE_SOLID.has(t.kind)) || t.liquid > 0
             });
             if blocked {
                 if r < row + 5 {
-                    ground_near = true; // :25494-25497
+                    ground_near = true; // :25664-25667
                 }
                 no_ground = false;
-                break; // :25499
+                break; // :25669
             }
         }
-        // :25502-25521 — the hover corrections and caps.
+        // :25672-25691 — the hover corrections and caps.
         if no_ground {
             npc.vy += 0.05;
         } else {
@@ -565,9 +584,9 @@ mod tests {
     use crate::npc::NpcKind;
     use tr_core::tile::{Tile, FLAG_ACTIVE};
 
-    /// A bird-shaped slot: the port has no bird kinds yet, so the tests
-    /// ride a carrier kind with the row's `size_override` (the wiring
-    /// does the same until the kinds land).
+    /// A bird-shaped slot: the tests ride a carrier kind with the row's
+    /// `size_override` (the arm reads the explicit `ty` + the box), so the
+    /// kind table's bird rows are not needed.
     fn bird(ty: i32, x: f32, y: f32) -> Npc {
         let row = STYLE24_BIRDS.iter().find(|r| r.ty == ty).unwrap();
         let mut n = Npc::new(NpcKind::Zombie, x, y, 1, 0.0);
@@ -613,7 +632,7 @@ mod tests {
         }
     }
 
-    /// `NPC.cs:9747-9771`, `:14247-14261`, `:16846-16859`,
+    /// `NPC.cs:9787-9811`, `:14287-14301`, `:16888-16901`,
     /// `:17496-17565`, `:17667-17679` — the 11 SetDefaults rows.
     #[test]
     fn the_style24_rows_match_set_defaults() {
@@ -633,7 +652,7 @@ mod tests {
         assert_eq!(bird.npc_slots, 0.4);
     }
 
-    /// `NPCID.cs:10435` — the poop set includes the four non-style-24
+    /// `NPCID.cs:4779` — the poop set includes the four non-style-24
     /// birds and excludes the owls.
     #[test]
     fn the_poop_set_matches_the_npcid_factory() {
@@ -645,7 +664,7 @@ mod tests {
         }
     }
 
-    /// `Player.cs:18179-18186` — the four names, case-insensitive.
+    /// `Player.cs:18280-18287` — the four names, case-insensitive.
     #[test]
     fn the_cenx_names_are_case_insensitive() {
         for name in ["Cenx", "CBLOX", "Jade Lightning", "cenigit"] {
@@ -655,11 +674,11 @@ mod tests {
         assert!(!is_this_cenx("cenx2"));
     }
 
-    /// `Luck.cs:53-60` — the stream witness: for every seed the roll
+    /// `GameContent/Luck.cs:53-60` — the stream witness: for every seed the roll
     /// consumes EXACTLY the draws the C# would, in order (NextFloat, then
     /// Next(5) only on the hit), and returns the same value. The manual
     /// replay pins `next_float` ≡ `Main.rand.NextFloat()` and `next_max`
-    /// ≡ `Main.rand.Next(int)` (unified_random.rs, Utils.cs:1198-1201).
+    /// ≡ `Main.rand.Next(int)` (unified_random.rs, Utils.cs:1225-1228).
     #[test]
     fn the_bad_luck_roll_replays_the_csharp_stream() {
         for seed in 0..64 {
@@ -674,7 +693,7 @@ mod tests {
         }
     }
 
-    /// `Luck.cs:55` — the `&&` short-circuit: luck >= 0 draws NOTHING and
+    /// `GameContent/Luck.cs:55` — the `&&` short-circuit: luck >= 0 draws NOTHING and
     /// returns −1 (so only the Cenx bypass can poop for a lucky player).
     #[test]
     fn non_negative_luck_draws_nothing() {
@@ -686,7 +705,7 @@ mod tests {
         }
     }
 
-    /// `Player.cs:4944-4965` — the first-active default (even dead), then
+    /// `Player.cs:4939-4960` — the first-active default (even dead), then
     /// the alive Manhattan scan with integer halves and first-slot ties.
     #[test]
     fn find_closest_defaults_then_scans_the_living() {
@@ -704,7 +723,7 @@ mod tests {
         assert_eq!(find_closest_player(&[a, b], 500.0, 500.0, 14, 14), 0);
     }
 
-    /// `NPC.cs:25318-25319` — the column gate: the bird's centre X must
+    /// `NPC.cs:25488-25489` — the column gate: the bird's centre X must
     /// sit inside the player's [Left, Right] and the player's top must be
     /// strictly below the bird's bottom; a bird beside the player never
     /// poops even for Cenx.
@@ -718,7 +737,7 @@ mod tests {
         n.ai[0] = 1.0;
         let out = ai_style_24(&mut n, 74, &w, &c, &mut UnifiedRandom::new(1));
         assert_eq!(out.poop_shot, Some((1010.0, 1007.0)), "player Centre.X, bird Centre.Y");
-        assert_eq!(n.local_ai[3], 1.0, "the one-shot latch (:25321)");
+        assert_eq!(n.local_ai[3], 1.0, "the one-shot latch (:25491)");
         // Beside the player: centre 1057 > Right 1020 — no poop.
         let mut n2 = bird(74, 1050.0, 1000.0);
         n2.ai[0] = 1.0;
@@ -727,7 +746,7 @@ mod tests {
         assert_eq!(n2.local_ai[3], 0.0);
     }
 
-    /// `NPC.cs:25315`, `:25321` — the gate needs ai[0] == 1 and an unset
+    /// `NPC.cs:25485`, `:25491` — the gate needs ai[0] == 1 and an unset
     /// localAI[3]; the latch blocks every later tick. The owls (611/689)
     /// are outside the poop set entirely.
     #[test]
@@ -752,7 +771,7 @@ mod tests {
         assert_eq!(out3.poop_shot, None);
     }
 
-    /// `NPC.cs:25380-25385` — the release/startle gate flips the facing
+    /// `NPC.cs:25550-25555` — the release/startle gate flips the facing
     /// and takes off; the `(double)vy > 0.3` widen means vy == 0.3f
     /// startles too (0.3f as f64 > the 0.3 double literal).
     #[test]
@@ -766,7 +785,7 @@ mod tests {
         assert_eq!(n.ai[0], 1.0);
         assert_eq!(n.facing, -1, "the direction flips");
         assert!(n.net_update);
-        assert!(!out.no_gravity, "the perched arm clears noGravity (:25372)");
+        assert!(!out.no_gravity, "the perched arm clears noGravity (:25542)");
         // vy == 0.3f: the double-widened compare startles.
         let c2 = ctx(&players, &[]);
         let mut n2 = bird(74, 1000.0, 1000.0);
@@ -775,7 +794,7 @@ mod tests {
         assert_eq!(n2.ai[0], 1.0, "0.3f widens above the 0.3 double");
     }
 
-    /// `NPC.cs:25386-25396` — the proximity flutter: the grown-100 rect
+    /// `NPC.cs:25556-25566` — the proximity flutter: the grown-100 rect
     /// intersect (or damage) launches with vy -= 6; the owls are exempt.
     #[test]
     fn the_perch_flutters_when_the_player_comes_close() {
@@ -793,7 +812,7 @@ mod tests {
         let mut n2 = bird(74, 1000.0, 1000.0);
         ai_style_24(&mut n2, 74, &w, &c2, &mut UnifiedRandom::new(1));
         assert_eq!(n2.ai[0], 1.0);
-        assert_eq!(n2.vy, -6.0, "the flutter impulse (:25392)");
+        assert_eq!(n2.vy, -6.0, "the flutter impulse (:25562)");
         // Damage alone launches even with the player far away.
         let mut n3 = bird(74, 1000.0, 1000.0);
         n3.hp = 4;
@@ -802,7 +821,7 @@ mod tests {
         assert_eq!(n3.vy, -6.0);
     }
 
-    /// `NPC.cs:25399-25412` — the descent: ×0.98 X damp, landing zeroes
+    /// `NPC.cs:25569-25582` — the descent: ×0.98 X damp, landing zeroes
     /// the state and X, +0.05 gravity capped at 2.
     #[test]
     fn the_descent_damps_and_lands() {
@@ -832,7 +851,7 @@ mod tests {
         assert_eq!(n2.vy, 2.0, "the 2f cap");
     }
 
-    /// `NPC.cs:25415-25444` — the bounce arms: the macaw family's 4f
+    /// `NPC.cs:25585-25614` — the bounce arms: the macaw family's 4f
     /// speed, the oldVelocity × −0.5 bounce and the small-velocity floors.
     #[test]
     fn the_flight_bounces_off_old_velocity() {
@@ -869,7 +888,7 @@ mod tests {
         assert_eq!(n2.vy, -0.95);
     }
 
-    /// `NPC.cs:25477-25521` — the ground probe: solid or liquid within 15
+    /// `NPC.cs:25647-25691` — the ground probe: solid or liquid within 15
     /// rows below the feet brakes (−0.1), within the first 5 rows brakes
     /// harder (−0.2 more); open air sinks (+0.05); the caps hold.
     #[test]
@@ -888,7 +907,7 @@ mod tests {
         // steering: facing 1, vx 0 → +0.1 then +0.05 (still < 0? no: 0.1
         // > 0 skips) → 0.1; probe: near ground → -0.1 - 0.2 = -0.3.
         assert_eq!(n.vy, -0.3, "the near-ground double brake");
-        // Liquid counts as ground too (:25492).
+        // Liquid counts as ground too (:25662).
         let mut w2 = air();
         let i2 = w2.index(63, 70); // row 70: >= 63+5, far ground
         w2.tiles[i2] = Tile { kind: 0, liquid: 1, ..Default::default() };
@@ -911,7 +930,7 @@ mod tests {
         assert_eq!(n4.vy, -4.0, "the rise cap");
     }
 
-    /// `NPC.cs:25523-25536` — the wet tail zeroes ai[1], damps a sinking
+    /// `NPC.cs:25693-25706` — the wet tail zeroes ai[1], damps a sinking
     /// vy ×0.95, floats −0.5 (cap −4) and re-picks the target.
     #[test]
     fn the_wet_tail_floats_and_retargets() {
@@ -933,7 +952,7 @@ mod tests {
         assert_eq!(n.target_set_frame, 7, "the ticker stamp");
     }
 
-    /// `NPC.cs:25343-25368` — the owl's night scan: a hidden town NPC
+    /// `NPC.cs:25513-25538` — the owl's night scan: a hidden town NPC
     /// 32..320 px below sets ai[0] = 2; a perched same-type neighbour
     /// within 320 px keeps ai[0] = 1 and breaks; day/rain skip the scan.
     #[test]
@@ -962,19 +981,37 @@ mod tests {
         n.vy = -1.0; // airborne — a grounded owl would land the same tick
         ai_style_24(&mut n, 611, &w, &c2, &mut UnifiedRandom::new(1));
         assert_eq!(n.ai[0], 2.0, "the hidden town NPC below pulls the roost");
-        // A perched same-type neighbour within 320 px keeps ai[0] = 1.
+        // A same-type neighbour with ai[0] != 1 (the C# `ai[0] != 1f`,
+        // :25532) keeps ai[0] = 1 and BREAKS the scan. The break is the
+        // arm's only observable effect, so a town NPC sits AFTER the
+        // same-type slot: if the arm did not break, that town NPC would
+        // pull the roost to 2.
         let other = NeighborNpc {
             is_self: false, active: true, town_npc: false, ty: 611, ai0: 0.0,
             x: 1200.0, y: 1000.0, width: 18, height: 34,
         };
-        let neighbors2 = [me, other];
+        let neighbors2 = [me, other, town];
         let c3 = Style24Ctx { neighbors: &neighbors2, day_time: false, ..ctx(&players, &[]) };
         let mut n2 = bird(611, 1000.0, 1000.0);
         n2.ai[0] = 1.0;
         n2.local_ai[0] = 1.0;
+        n2.vy = -1.0;
         ai_style_24(&mut n2, 611, &w, &c3, &mut UnifiedRandom::new(1));
-        assert_eq!(n2.ai[0], 1.0);
-        // Daytime: the scan is skipped even with the town NPC there.
+        assert_eq!(n2.ai[0], 1.0, "the same-type arm stops the scan");
+        // …and with the neighbour's ai[0] == 1 the arm does NOT fire, so the
+        // scan reaches the town NPC behind it (`ai[0] != 1f` — NOT
+        // "perched", the old fixture's read).
+        let awake = NeighborNpc { ai0: 1.0, ..other };
+        let neighbors3 = [me, awake, town];
+        let c5 = Style24Ctx { neighbors: &neighbors3, day_time: false, ..ctx(&players, &[]) };
+        let mut n4 = bird(611, 1000.0, 1000.0);
+        n4.ai[0] = 1.0;
+        n4.local_ai[0] = 1.0;
+        n4.vy = -1.0;
+        ai_style_24(&mut n4, 611, &w, &c5, &mut UnifiedRandom::new(1));
+        assert_eq!(n4.ai[0], 2.0, "an ai[0] == 1 neighbour does not break");
+        // Daytime: the scan is skipped even with the town NPC there (the
+        // first arm proves the same fixture pulls to 2 at night).
         let c4 = Style24Ctx { neighbors: &neighbors, ..ctx(&players, &[]) };
         let mut n3 = bird(611, 1000.0, 1000.0);
         n3.ai[0] = 1.0;
@@ -983,7 +1020,7 @@ mod tests {
         assert_eq!(n3.ai[0], 1.0);
     }
 
-    /// `NPC.cs:25328-25335` + `:81084-81110` — the mimic reveal: night,
+    /// `NPC.cs:25498-25505` + `:82064-82090` — the mimic reveal: night,
     /// within 80 px, line of sight → Transform(317): the +2 reposition
     /// (34 down, 32 up), the ai/localAI reset, the 5→75 life rescale and
     /// the init branch re-running on the zeroed localAI[0].
@@ -1020,16 +1057,15 @@ mod tests {
     /// the 689 reveal targets **317 DemonEyeOwl** (aiStyle 2, the eye
     /// family), NOT 473 BigMimicCorruption. `NPCID.cs:11311` DemonEyeOwl
     /// = 317, `:11619` BigMimicCorruption = 473 — distinct kinds. The
-    /// C#'s ONLY 689 Transform is `Transform(317)` (`NPC.cs:25333`); 473
+    /// C#'s ONLY 689 Transform is `Transform(317)` (`NPC.cs:25503`); 473
     /// appears solely as a corrupt-biome SPAWN (`:3738`, the big-mimic
-    /// ladder), never a transform target of the owl. The chain is ROWED
-    /// on the pushed co-lane tips: d38 (6f9dd02db) carries the 317 row
-    /// (data.rs:590/:969 cs_id both ways, ai_style 2 :2645, 30×32 :3231,
-    /// 75 HP :3924, bestiary net_id 317, `DemonEyeOwl => update_eye`);
-    /// b2 (6f275c133) claims the `2 => ai_002_eye_family` axis (npc.rs:
-    /// 4665, the faithful npc_ai_eye re-port). This lane's completion
-    /// drain (`world_sim/npcs.rs`, the 317 COMPLETION-ONLY kind swap)
-    /// closes the chain at the merge. WRITTEN NOT RUN.
+    /// ladder), never a transform target of the owl. The 317 row is in
+    /// THIS tree's kind table (data.rs:672/:1805 cs_id both ways, ai_style
+    /// 2 :6472, 30×32 :7896, 75 HP :10092, bestiary net_id 317) and its
+    /// `2 => self.ai_002_eye_family` axis arm is live (the faithful
+    /// npc_ai_eye re-port). This lane's completion drain
+    /// (`world_sim/npcs.rs`, the 317 COMPLETION-ONLY kind swap) closes
+    /// the chain.
     #[test]
     fn the_mimic_transform_target_is_317_not_473() {
         // The target-kind constants (NPCID.cs).
@@ -1048,7 +1084,7 @@ mod tests {
         assert_eq!(out.transform, Some(demon_eye_owl), "the target is 317");
         assert_ne!(out.transform, Some(big_mimic_corruption), "NOT the 473 mimic");
         // The transform_core's observable row IS the 317 DemonEyeOwl
-        // SetDefaults (NPC.cs:13007-13019): 30×32, aiStyle 2, 75 HP —
+        // SetDefaults (NPC.cs:13047-13059): 30×32, aiStyle 2, 75 HP —
         // the eye family's stats, not a big mimic's (473 is 28×44,
         // aiStyle 87, 3500 HP, the chest-mimic machine, :14508-14520).
         assert_eq!(n.size(), (30.0, 32.0), "the 317 box, not a 473 box");
@@ -1061,10 +1097,10 @@ mod tests {
     }
 
     /// W4-d127 census — the family is EXACTLY the 11 `SetDefaults aiStyle = 24`
-    /// types (9 assignment sites: 74/297/298 share `NPC.cs:9751`), and the
+    /// types (9 assignment sites: 74/297/298 share `NPC.cs:9791`), and the
     /// poop set's four extra members are the aiStyle-68 WATERFOWL, not birds
     /// of this arm. Pins the doc-fix: Cardinal is 298 and BlueJay 297 (both
-    /// style-24 members HERE, `NPCID.cs:12394-12395`), while 363/365/603/609
+    /// style-24 members HERE, `NPCID.cs:10751-10752`), while 363/365/603/609
     /// are Duck2/DuckWhite2/Seagull2/Grebe2 (`NPCID.cs:11403`/`:11407`/
     /// `:11883`/`:11895`) — the old note's "Cardinal 363 / BlueJay 365" was a
     /// mislabel. The owls 611/689 are style-24 but outside `BirdThatCanPoop`.
@@ -1074,12 +1110,12 @@ mod tests {
         assert_eq!(
             members,
             vec![74, 297, 298, 442, 611, 671, 672, 673, 674, 675, 689],
-            "the 11 aiStyle-24 SetDefaults members (NPC.cs:9751/14251/16850/\
+            "the 11 aiStyle-24 SetDefaults members (NPC.cs:9791/14291/16890/\
              17500/17514/17528/17542/17556/17671)"
         );
         // The four waterfowl are in the poop set but NOT style-24 members.
         for ty in [363, 365, 603, 609] {
-            assert!(bird_that_can_poop(ty), "waterfowl {ty} poops (NPCID.cs:10435)");
+            assert!(bird_that_can_poop(ty), "waterfowl {ty} poops (NPCID.cs:4779)");
             assert!(!members.contains(&ty), "waterfowl {ty} is aiStyle-68, not 24");
         }
         // Cardinal 298 / BlueJay 297 ARE style-24 members (the doc-fix).
@@ -1090,11 +1126,13 @@ mod tests {
         assert!(!bird_that_can_poop(611) && !bird_that_can_poop(689));
     }
 
-    /// W4-d127 — the owl's day/night perch gate (`NPC.cs:25373-25376`): a
+    /// W4-d127 — the owl's day/night perch gate (`NPC.cs:25543-25546`): a
     /// perched owl (ai[0] == 0, already initialised) flushes to flight on
     /// DAY or RAIN, and stays perched on a clear NIGHT. The perched owl is
-    /// exempt from the proximity flutter (`:25386`'s `type != 611 && != 689`),
-    /// so the day/night term is the ONLY take-off trigger at rest.
+    /// exempt from the proximity *flutter* (`:25556`'s `type != 611 &&
+    /// != 689`), so the day/rain term is the only AMBIENT take-off trigger at
+    /// rest — the release/startle gate (`:25550`) sits BEFORE the flutter arm
+    /// and has NO type filter, so a released or moving owl takes off too.
     #[test]
     fn the_perched_owl_flushes_by_day_or_rain_and_roosts_by_night() {
         let w = air();
@@ -1112,17 +1150,17 @@ mod tests {
         n2.ai[0] = 0.0;
         n2.local_ai[0] = 1.0;
         ai_style_24(&mut n2, 611, &w, &day, &mut UnifiedRandom::new(1));
-        assert_eq!(n2.ai[0], 1.0, "daytime flushes the owl (:25373-25376)");
+        assert_eq!(n2.ai[0], 1.0, "daytime flushes the owl (:25543-25546)");
         // Rain (cloudAlpha > 0) at night: the flush lifts it too.
         let rain = Style24Ctx { day_time: false, cloud_alpha: 0.5, ..ctx(&players, &[]) };
         let mut n3 = bird(611, 1000.0, 1000.0);
         n3.ai[0] = 0.0;
         n3.local_ai[0] = 1.0;
         ai_style_24(&mut n3, 611, &w, &rain, &mut UnifiedRandom::new(1));
-        assert_eq!(n3.ai[0], 1.0, "rain flushes the owl (:25373's cloudAlpha arm)");
+        assert_eq!(n3.ai[0], 1.0, "rain flushes the owl (:25543's cloudAlpha arm)");
     }
 
-    /// `NPC.cs:25336-25342` — the owl init: localAI[0] == 0 targets, sets
+    /// `NPC.cs:25506-25512` — the owl init: localAI[0] == 0 targets, sets
     /// ai[0] = 1, latches localAI[0] and arms netUpdate exactly once.
     #[test]
     fn the_owl_init_latches_once() {
@@ -1135,18 +1173,19 @@ mod tests {
         assert_eq!(n.ai[0], 1.0);
         assert_eq!(n.local_ai[0], 1.0);
         assert!(n.net_update);
-        assert_eq!(n.target, 0, "the init TargetClosest (:25338)");
+        assert_eq!(n.target, 0, "the init TargetClosest (:25508)");
     }
 
     /// W4-d127 chain-verify — the 317 completion contract: the module's
     /// `transform_core` applies the FULL observable Transform subset
-    /// in-place (`NPC.cs:81092-81110`), so the sim's drain must be
+    /// in-place (`NPC.cs:82072-82090`), so the sim's drain must be
     /// completion-ONLY (the kind swap via `kind_from_net_id(317)`, the
     /// override clear) — a second `transform_to_kind` would reposition
     /// and rescale twice. Pins the exact post-core state the drain
     /// receives: +2 net reposition, the 30x32 override, 75 lifeMax, the
     /// integer rescale floored at 1, the zeroed ai/localAI + re-armed
-    /// owl init, netUpdate true, target re-picked. WRITTEN NOT RUN.
+    /// owl init, the `timeLeft`/`releaseOwner`/value head resets,
+    /// netUpdate true, target re-picked.
     #[test]
     fn the_transform_core_state_is_the_drains_whole_input() {
         let w = air();
@@ -1166,6 +1205,9 @@ mod tests {
         assert_eq!(n.max_hp, 75, "the 317 row (:13014)");
         assert_eq!(n.hp, 15, "1 * 75 / 5 — integer (:81106)");
         assert_eq!(n.local_ai, [1.0, 0.0, 0.0, 0.0], "reset then owl init re-arm");
+        assert_eq!(n.despawn_timer, Npc::ACTIVE_TIME, "timeLeft = activeTime (:8582)");
+        assert_eq!(n.release_owner, 255, "the releaseOwner reset (:8485)");
+        assert_eq!(n.value_override, Some(0.0), "the flag restore (:82082-82085)");
         assert!(n.net_update);
         assert_eq!(n.target, 0, "the Transform TargetClosest (:81101)");
         // The life floor: hp 0 cannot occur (life > 0 gate), but the
@@ -1184,19 +1226,16 @@ mod tests {
         players.iter().map(|p| p.candidate).collect()
     }
 
-    /// W4-d127 chain-verify — the 317 row census (the d38 tip's rows,
-    /// `NPC.cs:13007-13019`): DemonEyeOwl is ROWED on the pushed
-    /// `task/W4-d38-npc-kinds-281-350` tip (data.rs:590/:969 cs_id both
-    /// ways, ai_style 2, bestiary net_id 317) and routes to the eye
-    /// machine (its `update_kind_ai` arm `DemonEyeOwl => update_eye`;
-    /// the b2 tip claims the `2 => ai_002_eye_family` axis). The port's
-    /// own roster (this branch) has no 317 row — the chain's merge gate
-    /// is the d38 landing, NOT a re-row here (one row per kind, the
-    /// census ownership rule). Pins the ROW the transform targets so a
-    /// d38 drift breaks THIS lane's witness too. WRITTEN NOT RUN.
+    /// W4-d127 chain-verify — the 317 row census (`NPC.cs:13047-13059`):
+    /// DemonEyeOwl IS rowed in this tree — `npc/data.rs:672`
+    /// (`DemonEyeOwl => 317`, the cs_id), `:1805` (`317 => DemonEyeOwl`,
+    /// `kind_from_net_id`), `:6472` (ai_style 2), `:7896` (30×32) and
+    /// `:10092` (lifeMax 75) — and routes to the eye machine through the
+    /// live `2 => self.ai_002_eye_family` axis arm. Pins the ROW the
+    /// transform targets so a drift breaks THIS lane's witness too.
     #[test]
     fn the_demon_eye_owl_row_matches_the_d38_census() {
-        // NPC.cs:13007-13019 — 30x32, aiStyle 2, dmg 16, def 6, 75 HP,
+        // NPC.cs:13047-13059 — 30x32, aiStyle 2, dmg 16, def 6, 75 HP,
         // kb 0.7, value 100, NPCHit1/NPCDeath1. The transform_core's
         // observable subset reads exactly these two stat rows:
         let (w, h) = (30.0f32, 32.0f32); // :13009-13010
@@ -1222,11 +1261,16 @@ mod tests {
     /// neighbours, the slot's release_owner and the vanilla cs_id.
     /// Scanned from source like `s1_d_4c_every_kind_has_exactly_one_arm`
     /// — a duplicate arm is dead code (the FIRST wins), so the count
-    /// pin keeps the claim single. WRITTEN NOT RUN.
+    /// pin keeps the claim single.
     #[test]
     fn the_axis_24_claim_is_single_and_routes_the_family() {
         let src = include_str!("npc.rs");
-        let axis = src.find("match self.kind.ai_style()").expect("the style axis");
+        // The aiStyle dispatch scrutinee carries the runtime override
+        // (`NPC.cs:54025`: the Squirrel's `CritterThatCanTurnOnPlayers` arm
+        // writes `aiStyle = 3`), so the axis is the override-aware match.
+        let axis = src
+            .find("match self.ai_style_override.unwrap_or_else(|| self.kind.ai_style())")
+            .expect("the style axis");
         let rest = &src[axis..];
         // The W5 fallback is a block arm (`_ => { self.update_kind_ai(..) }`),
         // not the old expression form — delimit on the arm itself.
@@ -1270,7 +1314,7 @@ mod tests {
     /// is the superset that survives (live luck, the sim stamps, the 317
     /// drain, the gravity gate). The contract is a doc comment on the
     /// arm; this pin keeps it present so a merge that drops it breaks
-    /// the witness. WRITTEN NOT RUN.
+    /// the witness.
     #[test]
     fn the_d38_retire_hunk_is_published_on_the_axis_arm() {
         let src = include_str!("npc.rs");
@@ -1317,25 +1361,23 @@ mod tests {
         assert!(body.contains("app.rain.visual_alpha()"), "the live cloudAlpha");
         assert!(body.contains("n.kind.ai_style() == 24"), "the style gate covers ALL 11 kinds");
         assert!(body.contains("is_self: j == i"), "the whoAmI skip rides the slot index");
-        assert!(body.contains("n.kind.is_town_resident()"), "the townNPC row (:25351)");
+        assert!(body.contains("n.kind.is_town_resident()"), "the townNPC row (:25521)");
         assert!(body.contains("cloud_alpha = cloud"));
         assert!(body.contains("style24_neighbors = snap"));
-        // The stamp fields exist on the Npc ctor (the merge-ready
-        // claim: no kind carries style 24 yet, so the pass no-ops).
+        // The stamp fields exist on the Npc ctor; all 11 style-24 kinds
+        // are rowed, so the pre-pass above actually runs for them.
         let npc_src = include_str!("npc.rs");
         assert!(npc_src.contains("cloud_alpha: 0.0,"), "the clear-sky stock");
         assert!(npc_src.contains("style24_neighbors: Vec::new(),"));
     }
 
-    /// W4-d127 chain item 2 — the family arm's behaviour on a carrier
-    /// slot (no style-24 kind exists on this branch — the census
-    /// ownership rule): a perched carrier bird with the row's box,
-    /// stamped neighbours and a negative-luck player runs the WHOLE
-    /// seam shape the axis arm applies: the module call, the gravity
-    /// tail (perched → gravity ON, the depth-scaled term), the dead-
-    /// band snap and the ground landing. Drives the module + tail
-    /// pieces directly (the private fn's shape is pinned by the source
-    /// witness above). WRITTEN NOT RUN.
+    /// W4-d127 chain item 2 — the perched-bird gravity tail on a carrier
+    /// slot: a perched carrier bird with the row's box, stamped
+    /// neighbours and a negative-luck player runs the WHOLE seam shape
+    /// the axis arm applies: the module call, the gravity tail (perched
+    /// → gravity ON, the depth-scaled term), the dead-band snap and the
+    /// ground landing. Drives the module + tail pieces directly (the
+    /// private fn's shape is pinned by the source witness above).
     #[test]
     fn the_perched_bird_lands_under_the_depth_scaled_gravity() {
         let mut w = air();
@@ -1353,12 +1395,13 @@ mod tests {
         n.ai[0] = 0.0; // perched
         n.local_ai[0] = 1.0;
         let out = ai_style_24(&mut n, 74, &w, &c, &mut UnifiedRandom::new(1));
-        assert!(!out.no_gravity, "the perch arm returns gravity (:25372)");
-        // The tail's gravity term: depth-scaled 0.3 (y/16 = 68.75, the
-        // 60+10*num² floor with width 200 → num² tiny → num2 clamps
-        // 0.25 → 0.075), capped 10.
+        assert!(!out.no_gravity, "the perch arm returns gravity (:25542)");
+        // The tail's gravity term: depth-scaled 0.3. y = 1110 → y/16 =
+        // 69.375; the floor is 60 + 10*(200/4200)² = 60.0227; worldSurface/6
+        // = 10 → num2 = (69.375 - 60.0227)/10 = 0.9352 (inside [0.25, 1], no
+        // clamp) → g = 0.3 * 0.9352 = 0.2806, capped 10.
         let g = crate::npc_ai_golem::body_gravity(n.y, w.width as i32, w.world_surface);
-        assert!(g > 0.0 && g <= 0.3);
+        assert!((g - 0.2806).abs() < 1e-3, "depth-scaled gravity {g}");
         n.vy = (n.vy + g).min(10.0);
         let vy0 = n.vy;
         assert!(vy0 > 0.0, "the perched bird starts falling");

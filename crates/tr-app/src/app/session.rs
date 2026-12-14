@@ -189,21 +189,27 @@ impl App {
     /// `Main.ErasePlayer` (`Main.cs:4772-4791`): a disk-backed card deletes
     /// its `.plr` (the `.bak` and the folder side ride along in
     /// `save_list::erase_player`); a disk-less entry (the session stand-in or
-    /// a fake) drops in memory only — the reopen's re-list rebuilds from the
-    /// (unchanged) disk state.
+    /// a fake) drops in memory only - the reopen's re-list rebuilds from the
+    /// (unchanged) disk state. The card is removed only when the delete
+    /// succeeded, mirroring the C# `LoadPlayers` re-list (`Main.cs:5053`):
+    /// a locked `.plr` keeps its card.
     pub(crate) fn erase_player_entry(&mut self, index: usize) {
         let path = self.players.get(index).and_then(|e| e.path.clone());
-        let _ = ui::save_list::erase_player(path.as_deref());
-        if index < self.players.len() {
-            self.players.remove(index);
+        match ui::save_list::erase_player(path.as_deref()) {
+            Ok(()) => {
+                if index < self.players.len() {
+                    self.players.remove(index);
+                }
+            }
+            Err(e) => log::warn!("player erase failed: {e:#}"),
         }
     }
 
-    /// `Main.EraseWorld` (`Main.cs:4796-4813`): the `.trwld` and its sidecars
-    /// go (`save_list::erase_world`); the C# then re-lists (`Main.LoadWorlds`,
-    /// `:4812`), so the erased card leaves `self.worlds` immediately on a
-    /// successful delete (a failed delete keeps the list, the C# catch skips
-    /// the reload).
+    /// `Main.EraseWorld` (`Main.cs:5056-5078`): the `.trwld`, its sidecars and
+    /// the `.bak`/`.bak2`..`.bak9` chain all go (`save_list::erase_world`,
+    /// `Main.cs:5060-5067`). The C# then re-lists (`Main.LoadWorlds`, `:5073`),
+    /// so the erased card leaves `self.worlds` immediately on a successful
+    /// delete (a failed delete keeps the list, the C# catch skips the reload).
     pub(crate) fn erase_world_entry(&mut self, index: usize) {
         if let Some(path) = self.worlds.get(index).and_then(|w| w.path.clone()) {
             match ui::save_list::erase_world(&path) {
@@ -305,6 +311,14 @@ impl App {
     /// the loading screen. The port lands the driver as an overlay (W4-f23
     /// closeout item 1), so the toggle flips `App.worldgen_debug_open`; the
     /// `DebugOptions.enableDebugCommands` gate is the caller's (`TR_DEBUG`).
+    ///
+    /// Deviation (a11-wgd-01-6): the C# F5 arm only ever **opens**
+    /// (`UIWorldGenDebug.cs:847-857`), and `UIWorldLoad.Update` stops running
+    /// once the state swaps, so a second F5 does nothing; the close is the
+    /// generation-end `SetDebugWorldGenUIVisibility(false)`
+    /// (`WorldGenerator.cs:462`), cleared in `update_world_load` below. The
+    /// port keeps the flip as the menu stand-in for Open — the open-only write
+    /// at the `flow.rs` call site is still pending (cross-file).
     pub(crate) fn worldgen_debug_toggle(&mut self) {
         self.worldgen_debug_open = !self.worldgen_debug_open;
     }
@@ -364,6 +378,13 @@ impl App {
             // menu hops to 6, which `UpdateMenu` turns into the world
             // select (`Main.cs:49468-49472`); `SoundEngine.PlaySound(10)`
             // (`:6603`).
+            // `GenerateWorld`'s tail (`WorldGenerator.cs:462`) —
+            // `SetDebugWorldGenUIVisibility(visible: false)` →
+            // `UIWorldGenDebug.Close()` (`:483`) — tears the debug overlay
+            // down and restores `UIWorldLoad`; the port clears the flag here
+            // so the reopened select carries no stale F5 overlay
+            // (a11-wgd-01-6).
+            self.worldgen_debug_open = false;
             self.world_gen_job = None;
             self.audio.play_menu("Menu_Open");
             self.front_backup = None;
@@ -463,8 +484,11 @@ fn save_created_character(
         hair: draft.hair,
         life: 100,     // `Player.cs:1924`
         life_max: 100, // `:1924`
-        mana: 20,      // `Player.cs:56075`
-        mana_max: 20,  // `:56075`
+        // `statMana` has no ctor initialiser (`Player.cs:1914` -> 0); only the
+        // Journey branch writes 20 (`UICharacterCreation.cs:1743`), while the
+        // Classic/Expert/Master branch leaves it 0 (`:1769-1777`).
+        mana: if draft.difficulty == 3 { 20 } else { 0 },
+        mana_max: 20, // `Player.cs:56802`
         ate_artisan_bread: false, // the ctor default (`Player.cs:56077`)
         // The five shimmer unlocks — fresh-character false (W4-g90 lane 7,
         // ctor `:56078-56083`).
@@ -503,16 +527,16 @@ fn save_created_character(
         // e10's live field is i32, so cast at the file boundary — 132 §4's
         // keep-one transport).
         voice_variant: draft.voice_variant as u8,
-        // K7-X1: `ResetDataForNewPlayer` (`CreativePowers.cs:749-752`) copies
-        // `FarPlacementRangePower._defaultToggleState = true` (`:736`) onto a
-        // fresh JOURNEY character, so its `.plr` must not pin the non-Journey
-        // `written_fresh` (false). A Classic character keeps the golden
-        // fixture's `(false, false, 0f)` bytes.
-        powers: if draft.difficulty == 3 {
-            crate::player_file::CreativePowersSave::default()
-        } else {
-            crate::player_file::CreativePowersSave::written_fresh()
-        },
+        // a15-plr07-8: `SetupPlayerStatsAndInventoryBasedOnDifficulty` calls
+        // `CreativePowerManager.Instance.ResetDataForNewPlayer(_player)`
+        // UNCONDITIONALLY after both the Journey (`difficulty == 3`) and the
+        // classic branches (`UICharacterCreation.cs:1783`), so a freshly
+        // created character of ANY difficulty writes the reset defaults
+        // (`CreativePowers.cs:714-717`/`:754-757`: Godmode false,
+        // FarPlacementRange true, SpawnRate 0.5) — never the non-Journey
+        // `written_fresh` `(false, false, 0f)` (that shape is the golden
+        // harness's un-reset Classic state, not a real creation).
+        powers: crate::player_file::CreativePowersSave::default(),
         // The rest of the per-player tail (loadouts / void vault / research):
         // a fresh character carries the vanilla defaults.
         ..Default::default()
@@ -636,6 +660,11 @@ mod tests {
             }
             assert_eq!(file.armor[3].0, 0, "no Creative Wings");
             assert!(file.buffs.is_empty(), "no starter buff");
+            assert_eq!(
+                (file.mana, file.mana_max),
+                (0, 20),
+                "non-Journey statMana keeps the ctor 0 (`UICharacterCreation.cs:1769-1777`)"
+            );
         });
         crate::test_world_helpers::remove_scratch(&dir);
     }

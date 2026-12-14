@@ -27,9 +27,6 @@
 #![allow(dead_code)]
 
 use super::dungeon::DungeonColor;
-// Restored from 37c0cdc82:21 — lost when 59ae0d914 rebuilt this file from the
-// land-P parent; circle_test_points (kept as a train-only extra) needs it.
-use super::snake_math::Vec2;
 use super::Rng;
 use crate::tile::{Tile, FLAG_ACTIVE};
 use crate::wiring::WireColor;
@@ -599,9 +596,13 @@ impl ControlLine {
         let t = (sy.min(ey) - num as i32).max(bt);
         let r = (sx.max(ex) + 1 + num as i32).min(br);
         let b = (sy.max(ey) + 1 + num as i32).min(bb);
-        // `Rectangle.Intersect` — an empty overlap leaves the inclusive loops
-        // vacuous (the C# walks `i <= Right`, `j <= Bottom`,
-        // `DungeonControlLine.cs:227-231`).
+        // `Rectangle.Intersect` (`DungeonControlLine.cs:274`): an empty
+        // overlap leaves the Rust inclusive loops vacuous, while the C#
+        // `Rectangle.Empty` (Right = Bottom = 0) still runs `Paint(0, 0)`
+        // once through its `i <= Right` / `j <= Bottom` walk (`:274-279`).
+        // That arm is unreachable here: the producer's lines lie inside the
+        // outer dungeon bounds, so the clamped union is never empty (and the
+        // `None` arm above covers "no hitbox" before the walk).
         for i in l..=r {
             for j in t..=b {
                 self.paint_tile(world, rng, i, j, index > 0, index + 1 < len, prev, next, safe);
@@ -931,61 +932,6 @@ impl DitherSnake {
 /// feed's business (no draw). `bounds` = (X, Y, Width, Height) of the
 /// outer potential dungeon bounds.
 #[allow(clippy::too_many_arguments)]
-fn extra_buffer() -> f64 {
-    1.0 / (std::f64::consts::PI / 6.0).cos()
-}
-
-fn circle_test_points() -> [Vec2; 12] {
-    let mut pts = [Vec2::ZERO; 12];
-    for (i, p) in pts.iter_mut().enumerate() {
-        *p = Vec2::UNIT_X.rotated_by(std::f64::consts::TAU * i as f64 / 12.0, Vec2::ZERO);
-    }
-    pts
-}
-
-fn plot_line_bool(
-    x0: i32,
-    y0: i32,
-    x1: i32,
-    y1: i32,
-    mut plot: impl FnMut(i32, i32) -> bool,
-    ok: &mut bool,
-) {
-    if x0 == x1 && y0 == y1 {
-        *ok = plot(x0, y0);
-        return;
-    }
-    let steep = (y1 - y0).abs() > (x1 - x0).abs();
-    let (mut ax0, mut ay0, mut ax1, mut ay1) = (x0, y0, x1, y1);
-    if steep {
-        std::mem::swap(&mut ax0, &mut ay0);
-        std::mem::swap(&mut ax1, &mut ay1);
-    }
-    let num = (ax1 - ax0).abs();
-    let num2 = (ay1 - ay0).abs();
-    let mut num3 = num / 2;
-    let mut num4 = ay0;
-    let num5 = if ax0 < ax1 { 1 } else { -1 };
-    let num6 = if ay0 < ay1 { 1 } else { -1 };
-    let mut i = ax0;
-    while i != ax1 {
-        let (px, py) = if steep { (num4, i) } else { (i, num4) };
-        if !plot(px, py) {
-            *ok = false;
-            return;
-        }
-        num3 -= num2;
-        if num3 >= 0 {
-            i += num5;
-            continue;
-        }
-        num4 += num6;
-        // jump=true: no second plot (Utils.cs:2275-2288).
-        num3 += num;
-        i += num5;
-    }
-}
-
 pub(crate) fn calculate_dungeon_dither_snake(
     rng: &mut Rng,
     max_tiles_x: i32,
@@ -1108,9 +1054,13 @@ pub(crate) fn normalized_distance_safe_from_dither(max_tiles_y: i32) -> f64 {
     1.0 - 0.075 * (max_tiles_y as f64 / 1200.0)
 }
 
+/// `GenVars.dungeonBeachPadding` (`GenVars.cs:452`): the 50-tile inset the
+/// Reset location rolls keep from the beaches.
+pub(crate) const DUNGEON_BEACH_PADDING: i32 = 50;
+
 /// The Reset dungeon-location draw (`WorldGen.cs:11441-11447` /
-/// `:11454-11461`): left = `Next(leftBeachEnd + 50, (int)(maxTilesX┬╖0.2))`,
-/// right = `Next((int)(maxTilesX┬╖0.8), rightBeachStart тИТ 50)`
+/// `:11454-11461`): left = `Next(leftBeachEnd + 50, (int)(maxTilesX*0.2))`,
+/// right = `Next((int)(maxTilesX*0.8), rightBeachStart - 50)`
 /// (`dungeonBeachPadding` 50, `GenVars.cs:452`).
 pub(crate) fn roll_dungeon_location(
     rng: &mut Rng,
@@ -1120,69 +1070,16 @@ pub(crate) fn roll_dungeon_location(
     side_left: bool,
 ) -> i32 {
     if side_left {
-        rng.range(left_beach_end + 50, (max_tiles_x as f64 * 0.2) as i32)
+        rng.range(
+            left_beach_end + DUNGEON_BEACH_PADDING,
+            (max_tiles_x as f64 * 0.2) as i32,
+        )
     } else {
-        rng.range((max_tiles_x as f64 * 0.8) as i32, right_beach_start - 50)
+        rng.range(
+            (max_tiles_x as f64 * 0.8) as i32,
+            right_beach_start - DUNGEON_BEACH_PADDING,
+        )
     }
-}
-
-/// `DungeonUtils.CreatePotentialDungeonBounds` (`DungeonUtils.cs:2067-2087`)
-/// with the crawler's call args (`DungeonCrawler.cs:109`: percentInMiddle
-/// 0.1f, percentOnEdges 0.05f) — the outer bounds only (the inner bounds
-/// have no snake consumer). This is the no-`DungeonEntranceIsUnderground`
-/// variant (`percentOnTop = (worldSurface + 10)/maxTilesY`); the live
-/// pipeline consumes `dungeon_genvars::create_potential_dungeon_bounds`
-/// (entrance-aware, `worldSurfaceHigh` on drunk/noSurface) through
-/// `gv.dual_dungeons`, so this helper survives only for the unit witness.
-/// `percentOnBottom` is `(UnderworldLayer − 10)/maxTilesY` (`Main.cs:2790`:
-/// maxTilesY − 200). Returns the bounds as the C# `DungeonBounds` exposes
-/// them — (X, Y, Width, Height) with Width = Right − Left, Height =
-/// Bottom − Top (`DungeonBounds.cs:33-39`) — plus the `CalculateHitbox`
-/// rectangle (`DungeonBounds.cs:310-322`) as its half-open
-/// (left, top, right, bottom); the paint loop walks `<= right/bottom`.
-pub(crate) fn create_potential_dungeon_bounds(
-    max_tiles_x: i32,
-    max_tiles_y: i32,
-    world_surface: f64,
-    left_dungeon: bool,
-) -> ((i32, i32, i32, i32), Option<(i32, i32, i32, i32)>) {
-    let percent_in_middle = 0.10000000149011612f64; // the C# float literal
-    let percent_on_edges = 0.05000000074505806f64;
-    let percent_on_top = (world_surface + 10.0) / max_tiles_y as f64;
-    let percent_on_bottom = (max_tiles_y as f64 - 200.0 - 10.0) / max_tiles_y as f64;
-    let num = percent_in_middle / 2.0;
-    let num2 = if left_dungeon {
-        (max_tiles_x as f64 * percent_on_edges) as i32
-    } else {
-        (max_tiles_x as f64 * (0.5 + num)) as i32
-    };
-    let num3 = if left_dungeon {
-        (max_tiles_x as f64 * (0.5 - num)) as i32
-    } else {
-        max_tiles_x - (max_tiles_x as f64 * percent_on_edges) as i32
-    };
-    let num4 = (max_tiles_y as f64 * percent_on_top) as i32;
-    let num5 = (max_tiles_y as f64 * percent_on_bottom) as i32;
-    // The clamped setters (`DungeonBounds.cs:53-99` тАФ MathHelper.Clamp then
-    // the (int) truncation; the values here are already integral).
-    let clamp_x = |v: i32| v.clamp(10, max_tiles_x - 10);
-    let clamp_y = |v: i32| v.clamp(10, max_tiles_y - 10);
-    let (mut l, mut r) = (clamp_x(num2), clamp_x(num3));
-    let (mut t, mut b) = (clamp_y(num4), clamp_y(num5));
-    // `CalculateHitbox` (`:310-322`): the degenerate expand mutates the
-    // stored bounds; the hitbox is (X, Y, Width, Height) with the exclusive
-    // Right/Bottom the paint loops walk inclusively.
-    if r <= l {
-        r = l + 1;
-    }
-    if b <= t {
-        b = t + 1;
-    }
-    // The stored bounds' X/Y/Width/Height accessors (`:33-39`) feed
-    // `CalculateDungeonDitherSnake`; the hitbox rectangle's exclusive
-    // Right/Bottom (`:310-322`) are returned as the half-open end, and the
-    // paint loop walks `i <= Right`/`j <= Bottom` inclusively.
-    ((l, t, r - l, b - t), Some((l, t, r, b)))
 }
 
 /// `DitherSnakePass.ApplyPass` (`DitherSnakePass.cs:22-31`) тАФ dungeon 0
@@ -1273,17 +1170,24 @@ mod tests {
         assert_eq!(ids, vec![StyleId::Snow, StyleId::Desert, StyleId::Hallow, StyleId::Temple]);
     }
 
-    /// `ApplyPass`'s snake store (`DitherSnakePass.cs:26/:29`): one snake
-    /// per dungeon, dungeon 0 first тАФ the a == b determinism over the
-    /// stored control chains.
+    /// `ApplyPass`'s snake publication (`DitherSnakePass.cs:31-36`): dungeon 0
+    /// calculates + paints, then dungeon 1 (`:32`/`:35`), so the pass yields
+    /// one snake per dungeon in DUNGEON ORDER. The witness pins the
+    /// per-dungeon wiring (each chain carries only its own dungeon's style
+    /// ids and stays inside its own outer bounds) plus the a == b
+    /// determinism over the stored control chains.
     #[test]
-    fn the_pass_stores_one_snake_per_dungeon() {
+    fn the_pass_publishes_one_snake_per_dungeon_in_dungeon_order() {
         let dungeons: Vec<_> = (0..2)
             .map(|d| {
                 let styles = dual_style_list(d, false, DungeonColor::Blue);
                 let side_left = d == 1;
-                let (bounds, hitbox) =
-                    create_potential_dungeon_bounds(4200, 1200, 300.0, side_left);
+                let (_inner, outer) = super::super::dungeon_genvars::create_potential_dungeon_bounds(
+                    4200, 1200, 300.0, 350.0, 1000, side_left, false,
+                );
+                let bounds = (outer.left(), outer.top(), outer.width(), outer.height());
+                let hb = outer.hitbox();
+                let hitbox = Some((hb.x, hb.y, hb.x + hb.width, hb.y + hb.height));
                 (styles, bounds, hitbox, side_left, if side_left { 500 } else { 3600 })
             })
             .collect();
@@ -1293,7 +1197,46 @@ mod tests {
         };
         let a = run();
         let b = run();
-        assert_eq!(a.len(), 2);
+        assert_eq!(
+            a.len(),
+            dungeons.len(),
+            "`DitherSnakePass.cs:32`/`:35` store one snake per dungeon"
+        );
+        for (n, (snake, (styles, bounds, _, _, _))) in a.iter().zip(&dungeons).enumerate() {
+            let (bx, by, bw, bh) = *bounds;
+            assert!(!snake.lines.is_empty(), "dungeon {n} built a chain");
+            // Every line belongs to ITS dungeon's style list - a swapped
+            // zip (dungeon 1's styles over dungeon 0's bounds) fails here.
+            for line in &snake.lines {
+                assert!(
+                    styles.iter().any(|s| s.id == line.style.id),
+                    "dungeon {n}: foreign style {:?}",
+                    line.style.id
+                );
+            }
+            // The first and last bands both occur (`num23 = i / num15`).
+            assert!(snake.lines.iter().any(|l| l.style.id == styles[0].id), "dungeon {n}: first band");
+            assert!(
+                snake.lines.iter().any(|l| l.style.id == styles[styles.len() - 1].id),
+                "dungeon {n}: last band"
+            );
+            // The chain stays inside ITS own outer bounds (the builder's
+            // origin/extent come from the per-dungeon rect, `:66-70`).
+            for line in &snake.lines {
+                for (x, y) in [line.start.to_point(), line.end.to_point()] {
+                    assert!(
+                        (bx..=bx + bw).contains(&x) && (by..=by + bh).contains(&y),
+                        "dungeon {n}: point ({x}, {y}) outside {bounds:?}"
+                    );
+                }
+            }
+        }
+        // The style sets are disjoint, so the per-snake id check above cannot
+        // pass under a swapped zip (the tautology the band-only pins had).
+        let d0: Vec<StyleId> = dungeons[0].0.iter().map(|s| s.id).collect();
+        let d1: Vec<StyleId> = dungeons[1].0.iter().map(|s| s.id).collect();
+        assert!(d0.iter().all(|id| !d1.contains(id)), "the dungeons' styles are disjoint");
+        // Determinism over the stored control chains (a == b).
         for (sa, sb) in a.iter().zip(&b) {
             assert_eq!(sa.lines.len(), sb.lines.len());
             for (la, lb) in sa.lines.iter().zip(&sb.lines) {
@@ -1302,10 +1245,6 @@ mod tests {
                 assert_eq!(la.style.id, lb.style.id);
             }
         }
-        // Dungeon 0's chain carries the Cavern/evil/Jungle/colour ids,
-        // dungeon 1's the Snow/Desert/Hallow/Temple ids.
-        assert!(a[0].lines.iter().any(|l| l.style.id == StyleId::Cavern));
-        assert!(a[1].lines.iter().any(|l| l.style.id == StyleId::Temple));
     }
 
     /// `NormalizedDistanceSafeFromDither` (`WorldGen.cs:11465`):
@@ -1323,11 +1262,32 @@ mod tests {
     /// ((300+10)/1200┬╖1200, (1200тИТ210)/1200┬╖1200).
     #[test]
     fn the_potential_bounds_match_the_csharp_clamps() {
-        let ((x, y, w, h), hitbox) = create_potential_dungeon_bounds(4200, 1200, 300.0, true);
-        assert_eq!((x, y, w, h), (210, 310, 1679, 680));
-        assert_eq!(hitbox, Some((210, 310, 1889, 990)));
-        let ((x, y, w, h), _) = create_potential_dungeon_bounds(4200, 1200, 300.0, false);
-        // Right: (0.5+0.05f)┬╖4200 = 2310.0000031тАж тЖТ 2310 .. 4200 тИТ 210 = 3990.
+        // The live entrance-aware producer (`dungeon_genvars`); this module's
+        // dead duplicate is gone (a02-DSN2-6 / a02-DSN3-8).
+        let (inner, outer) = super::super::dungeon_genvars::create_potential_dungeon_bounds(
+            4200, 1200, 300.0, 350.0, 1000, true, false,
+        );
+        assert_eq!(
+            (outer.left(), outer.top(), outer.width(), outer.height()),
+            (210, 310, 1679, 680)
+        );
+        assert_eq!(
+            (inner.left(), inner.top(), inner.right(), inner.bottom()),
+            (220, 320, 1879, 980)
+        );
+        let hb = outer.hitbox();
+        assert_eq!((hb.x, hb.y, hb.right(), hb.bottom()), (210, 310, 1889, 990));
+        // The DungeonEntranceIsUnderground arm reads `worldSurfaceHigh` (350),
+        // not `worldSurface` (300): top = (350 + 10)/1200 * 1200 = 360.
+        let (_inner, underground) = super::super::dungeon_genvars::create_potential_dungeon_bounds(
+            4200, 1200, 300.0, 350.0, 1000, true, true,
+        );
+        assert_eq!(underground.top(), 360);
+        let (_inner, outer) = super::super::dungeon_genvars::create_potential_dungeon_bounds(
+            4200, 1200, 300.0, 350.0, 1000, false, false,
+        );
+        let (x, y, w, h) = (outer.left(), outer.top(), outer.width(), outer.height());
+        // Right dungeon: x in [2310, 3990], width 1680.
         assert_eq!((x, y, w, h), (2310, 310, 1680, 680));
     }
 
@@ -1356,6 +1316,26 @@ mod tests {
         // Without a prev тЖТ the endpoint clamp, distance = |value|.
         let (d, p) = line.can_paint(-3, 4, false, true).unwrap();
         assert_eq!((d, p), (5.0, 0.0));
+        // The CrossTangent term (`DungeonControlLine.cs:158`) is dead on an
+        // antiparallel pair (cross == 0); a non-collinear tangent pair pins
+        // it: start tangent (1, 0), end tangent (0, 1), point (5, 3) gives
+        // num6 = 25/34 and
+        // d = |(-3)(9/34) + (5)(25/34) - 4(1)(25/34)(9/34)| = 608/289.
+        let mut skew = ControlLine::new(
+            Vec2D::new(0.0, 0.0),
+            Vec2D::new(10.0, 0.0),
+            10.0,
+            10.0,
+            0,
+            style,
+        );
+        skew.start_tangent = Vec2D::UNIT_X;
+        skew.end_tangent = Vec2D::new(0.0, 1.0);
+        let (d, p) = skew.can_paint(5, 3, true, true).unwrap();
+        assert_eq!(p, 25.0 / 34.0);
+        assert!((d - 608.0 / 289.0).abs() < 1e-12, "cross-tangent distance {d}");
+        // Dropping the -num5*CrossTangent product would leave 49/17.
+        assert!((d - 49.0 / 17.0).abs() > 0.5, "the cross term must bite");
     }
 
     /// The border query (`IsInsideBorder`, `:270-277`): distance <
@@ -1419,12 +1399,35 @@ mod tests {
             assert_eq!(la.progression_stage, lb.progression_stage);
             assert_eq!(la.curve_line, lb.curve_line);
         }
-        // 20 columns ├Ч 4 bands = 80 iterations, minus the row-0 clamp skips
-        // and plus 3 turnaround arcs ├Ч 10 segments тИТ 3 consumed iterations.
-        // The exact count is a function of the location clamp; assert the
-        // shape invariants instead: тЙе 4 lines, one per band minimum, the
-        // end pins ┬▒UnitX (side Left тЖТ +1).
-        assert!(a.lines.len() >= 4);
+        // The exact shape is pinned for this fixed seed/args: 80 iterations,
+        // one row-0 location-clamp skip (i == 1) and the three turnaround
+        // arcs (i == 19/39/59, ten segments each) that consume the next
+        // column's iteration -- 75 chain lines + 30 arc segments = 105.
+        assert_eq!(a.lines.len(), 105);
+        // Line 0 runs from the clamp-fed (dungeon_location, row 0) point to
+        // the i == 2 control point; the radii are the two NextDouble
+        // random-walk lerps seeded at num7 = 87.1875.
+        let l0 = &a.lines[0];
+        assert_close(l0.start.x, 500.0, 0.0, "line 0 start.x");
+        assert_close(l0.start.y, 397.1875, 1e-9, "line 0 start.y");
+        assert_close(l0.end.x, 522.7796052631579, 1e-6, "line 0 end.x");
+        assert_close(l0.end.y, 397.23048336875763, 1e-6, "line 0 end.y");
+        assert_close(l0.start_radius, 87.18750000000001, 1e-9, "line 0 start_radius");
+        assert_close(l0.end_radius, 84.83816027834578, 1e-6, "line 0 end_radius");
+        // The first arc (i == 19) is ten CurveLine segments; its fifth point
+        // sits at num24 = 0.25 on the half-row-down rotation.
+        assert!(a.lines[18].curve_line);
+        assert!(a.lines[18..28].iter().all(|l| l.curve_line));
+        assert!(!a.lines[28].curve_line);
+        assert_close(a.lines[18].end.x, 1743.8536196301388, 1e-6, "arc 0 step 0 x");
+        assert_close(a.lines[18].end.y, 401.21664190052377, 1e-6, "arc 0 step 0 y");
+        assert_close(a.lines[22].end.x, 1802.0833333333333, 1e-6, "arc 0 mid x");
+        assert_close(a.lines[22].end.y, 481.36296707581323, 1e-6, "arc 0 mid y");
+        // The chain ends on the row-3 clamp column, before any arc.
+        let last = a.lines.last().unwrap();
+        assert_close(last.start.x, 452.48355263157896, 1e-6, "last start.x");
+        assert_close(last.end.x, 382.1875, 1e-9, "last end.x");
+        assert_close(last.end.y, 902.290244936467, 1e-6, "last end.y");
         assert_eq!(a.lines[0].start_tangent, Vec2D::UNIT_X);
         assert_eq!(a.lines.last().unwrap().end_tangent, Vec2D::UNIT_X);
         // The stages walk 0..3 in order (never decreasing).
@@ -1471,17 +1474,158 @@ mod tests {
         assert!(bricks > 0, "the Cavern band paints ({bricks})");
     }
 
-    /// The location rolls (`WorldGen.cs:11443/:11447`): left draws inside
-    /// [leftBeachEnd+50, 0.2┬╖width), right inside [0.8┬╖width,
-    /// rightBeachStartтИТ50).
+    /// The location rolls (`WorldGen.cs:11441-11447`): the left dungeon draws
+    /// `Next(leftBeachEnd + 50, (int)(maxTilesX*0.2))`, the right
+    /// `Next((int)(maxTilesX*0.8), rightBeachStart - 50)` - EXACTLY one
+    /// `Next(lo, hi)` sample each (`draws_consumed == Some(1)`), so the four
+    /// seeds' values are frozen (a moved padding or band fails) instead of
+    /// re-stating the call's own interval.
     #[test]
-    fn the_location_rolls_stay_in_their_bands() {
-        for seed in [1u64, 7, 42, 0x0CEA] {
-            let mut rng = Rng(seed);
-            let left = roll_dungeon_location(&mut rng, 4200, 380, 3800, true);
-            assert!((430..840).contains(&left), "left {left}");
-            let right = roll_dungeon_location(&mut rng, 4200, 380, 3800, false);
-            assert!((3360..3750).contains(&right), "right {right}");
+    fn the_location_rolls_pin_the_exact_values_and_the_one_draw_ledger() {
+        assert_eq!(
+            DUNGEON_BEACH_PADDING, 50,
+            "`GenVars.dungeonBeachPadding` (`GenVars.cs:452`)"
+        );
+        for (seed, left, right) in [
+            (1u64, 531i32, 3456i32),
+            (7, 587, 3509),
+            (42, 703, 3620),
+            (0x0CEA, 784, 3697),
+        ] {
+            let mut rl = Rng(seed);
+            assert_eq!(
+                roll_dungeon_location(&mut rl, 4200, 380, 3800, true),
+                left,
+                "seed {seed}: left Next(430, 840)"
+            );
+            assert_eq!(
+                draws_consumed(seed, &rl),
+                Some(1),
+                "seed {seed}: one Next(lo, hi) sample"
+            );
+            let mut rr = Rng(seed);
+            assert_eq!(
+                roll_dungeon_location(&mut rr, 4200, 380, 3800, false),
+                right,
+                "seed {seed}: right Next(3360, 3750)"
+            );
+            assert_eq!(
+                draws_consumed(seed, &rr),
+                Some(1),
+                "seed {seed}: one Next(lo, hi) sample"
+            );
         }
+    }
+
+    /// The exact number of RNG draws a paint run consumed, by replaying the
+    /// stream from `seed` and comparing the full Knuth state; `None` when the
+    /// count falls outside `0..16` (a changed draw order breaks the ledger).
+    fn draws_consumed(seed: u64, after: &Rng) -> Option<usize> {
+        for n in 0..16 {
+            let mut probe = Rng(seed);
+            for _ in 0..n {
+                probe.next_f64();
+            }
+            if probe == *after {
+                return Some(n);
+            }
+        }
+        None
+    }
+
+    fn assert_close(got: f64, want: f64, tol: f64, what: &str) {
+        assert!((got - want).abs() <= tol, "{what}: got {got}, want {want}");
+    }
+
+    /// The paint driver's exact per-band bytes + draw ledger
+    /// (`DungeonControlLine.Paint` `:117-155`, `SkipPaintForEdge` `:173-215`).
+    /// One straight line per tier, painted through the chord-midpoint column
+    /// only: every visited cell lies inside the safe band, so the run consumes
+    /// **zero** draws, and each tier writes its own byte set -- the brick wall
+    /// outside the 350 ring, `350` plus `tier` (and `tier + 16` on the two-px
+    /// inner ring) inside it.
+    #[test]
+    fn the_paint_band_bytes_and_draw_ledger_are_pinned() {
+        let cases = [
+            (StyleId::Cavern, 0),
+            (StyleId::Corruption, 1),
+            (StyleId::Jungle, 2),
+            (StyleId::Dungeon0(DungeonColor::Blue), 3),
+        ];
+        for (id, tier) in cases {
+            let style = SnakeStyle::of(id);
+            let mut snake = DitherSnake::default();
+            snake.add(ControlLine::new(
+                Vec2D::new(20.0, 20.0),
+                Vec2D::new(60.0, 20.0),
+                10.0,
+                10.0,
+                0,
+                style,
+            ));
+            snake.set_tangents();
+            let mut world = World::new("t".into(), 600, 600);
+            let mut rng = Rng(0xBEEF);
+            // x = 40 is the chord midpoint (progress 0.5, so the CanPaint
+            // distance is exactly |y - 20|); the hitbox keeps every cell at
+            // distance <= 8 < 0.925 * 10, inside the safe band.
+            generate_dungeon_dither_snake(
+                &mut world,
+                &mut rng,
+                &snake,
+                Some((40, 12, 40, 28)),
+                0.925,
+            );
+            assert_eq!(
+                draws_consumed(0xBEEF, &rng),
+                Some(0),
+                "{id:?} safe band consumes no draw"
+            );
+            for y in 12i32..=28 {
+                let d = (y - 20).abs();
+                let idx = world.index(40, y);
+                let tile = world.tiles[idx];
+                assert!(tile.active(), "{id:?} y {y} painted");
+                assert_eq!(tile.kind, style.brick_tile, "{id:?} y {y} brick");
+                let paint = world.extras_at(idx) & 0x1f;
+                if tier == 0 || !(5..=8).contains(&d) {
+                    assert_eq!((tile.wall, paint), (style.brick_wall, 0), "{id:?} y {y}");
+                } else {
+                    let want = if d <= 7 { tier + 16 } else { tier };
+                    assert_eq!((tile.wall, paint), (350, want as u8), "{id:?} y {y}");
+                }
+            }
+        }
+    }
+
+    /// The out-of-band fray's draw order (`DungeonControlLine.cs:245-259`):
+    /// a cell just outside the safe band whose Bayer entry loses
+    /// (0.625 < 2/3) consumes exactly one `NextFloat` draw and is skipped.
+    #[test]
+    fn the_out_of_band_fray_consumes_one_draw() {
+        let style = SnakeStyle::of(StyleId::Jungle);
+        let mut snake = DitherSnake::default();
+        snake.add(ControlLine::new(
+            Vec2D::new(20.0, 20.0),
+            Vec2D::new(60.0, 20.0),
+            20.0,
+            20.0,
+            0,
+            style,
+        ));
+        snake.set_tangents();
+        let mut world = World::new("t".into(), 600, 600);
+        // (40, 39) sits at distance 19 (normalized 0.95); Bayer[0][3] = 0.625.
+        let idx = world.index(40, 39);
+        world.tiles[idx] = Tile {
+            kind: 1,
+            wall: 0,
+            flags: FLAG_ACTIVE,
+            ..Default::default()
+        };
+        let mut rng = Rng(1);
+        generate_dungeon_dither_snake(&mut world, &mut rng, &snake, Some((40, 39, 40, 39)), 0.925);
+        assert_eq!(draws_consumed(1, &rng), Some(1), "one NextFloat fray draw");
+        assert_eq!(world.tiles[idx].kind, 1, "the fray skipped the cell");
     }
 }

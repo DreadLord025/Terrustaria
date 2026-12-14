@@ -1,6 +1,6 @@
 //! Minecart tracks — the static rail state machine `Minecart.TrackCollision`
 //! (`Minecart.cs:562-941`), the 36-frame track decode `Minecart.Initialize`
-//! (`Minecart.cs:103-547`) and the query helpers `GetOnTrack` (`:1200-1241`),
+//! (`Minecart.cs:103-547`) and the query helpers `GetOnTrack` (`:1215-1258`),
 //! `OnTrack` (`:1243-1253`), `TrackRotation` (`:1255-1265`) and
 //! `GetMagnetPosition` (`:1290-1294`).
 //!
@@ -13,9 +13,9 @@
 //! calibrated against the default `Minecart.Customization` (`Minecart.cs:29-34`).
 //!
 //! Phase 2 consumed the ride contract (the Player tick slots call
-//! `track_collision`/`on_track`/`track_rotation`/`magnet_position`); the
-//! remaining pre-consumer items keep targeted allows until Phase 3 (sparks)
-//! and M2-MOUNT-3 (the hook-mount snap, the sprite decode) land.
+//! `track_collision`/`on_track`/`track_rotation`/`magnet_position`) and the
+//! cart mount calls `get_on_track`; the remaining pre-consumer item is the
+//! track-sprite decode (`TEXTURE_POSITION`, the rendering follow-up).
 //!
 //! W4-f6 final 4 — the unclaimed track-side dust (research/198, renamed
 //! 67→198 round-1): the four
@@ -24,21 +24,22 @@
 //! 51/53/11/33 cart rows) ride the SAME `wheel_sparks` queue → `spawn_spark`
 //! drain seam as the base 213 (the row's delegate picks the body at queue
 //! time; the TerraFart 50% branch rolls BEFORE the side/speed rolls). The
-//! tick + draw cover 260/211/107 beside the 213. `SpawnFartCloud` (:258, the
-//! fart carts' 3-gore cloud + the 53-only 15-dust tail) is STAGED — its live
-//! triggers are c14's fart sound delegates (the activation seam is documented
-//! at the fn). The f11/e20 lanes are device-wiring (Wiring.cs), no claim here.
+//! tick + draw cover 260/211/107 beside the 213. `SpawnFartCloud` (:271, the
+//! fart carts' 3-gore cloud + the 53-only 15-dust tail) is wired through the
+//! fart sound delegates (c14) — they queue a `FartCloudRequest` that the sim
+//! drain replays inline. The f11/e20 lanes are device-wiring (Wiring.cs), no
+//! claim here.
 
 use glam::Vec2;
 use tr_core::World;
 use tr_core::tile::FLAG_INACTIVE;
 
-/// `Player.defaultGravity` (`Player.cs:57118`) — read by the open-end release
+/// `Player.defaultGravity` (`Player.cs:2494`) — read by the open-end release
 /// (`Minecart.cs:907`) and the landing-effect gate (`Minecart.cs:809`).
 const DEFAULT_GRAVITY: f32 = 0.4;
 
 /// `Minecart.Customization` (`Minecart.cs:21-35`). The vanilla game re-defaults
-/// `Player.MinecartSettings` every tick (`Player.cs:18829`), so the defaults
+/// `Player.MinecartSettings` every tick (`Player.cs:18930`), so the defaults
 /// are the only values the riding physics ever sees.
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct MinecartSettings {
@@ -150,97 +151,97 @@ pub(crate) struct TrackFrameData {
     pub tile_height: [i8; 8],
 }
 
-const fn frame(
-    left: i8,
-    right: i8,
-    track_type: i8,
-    boost_left: bool,
-    tile_height: [i8; 8],
-) -> TrackFrameData {
+/// One `Minecart.Initialize` row (`Minecart.cs:124-428`): the four side/type
+/// fields `:109-112` write live ONCE in `tr_core::minecart` (whose pin test
+/// replays the C# write order, `Minecart.cs:125-427`); this row pulls them by
+/// frame id — `i` is `tile.frameX` — instead of transcribing them a third
+/// time. Only the 8-sub-column height row (the `:437-447` epilogue) is local.
+const fn row(i: usize, tile_height: [i8; 8]) -> TrackFrameData {
     TrackFrameData {
-        left_connection: left,
-        right_connection: right,
-        track_type,
-        boost_left,
+        left_connection: tr_core::minecart::LEFT_SIDE_CONNECTION[i] as i8,
+        right_connection: tr_core::minecart::RIGHT_SIDE_CONNECTION[i] as i8,
+        track_type: tr_core::minecart::TRACK_TYPE[i] as i8,
+        boost_left: tr_core::minecart::BOOST_LEFT[i],
         tile_height,
     }
 }
 
 /// The 36 track frames, transcribed from `Minecart.Initialize`
-/// (`Minecart.cs:124-428`) in frame order.
+/// (`Minecart.cs:124-428`) in frame order — the height rows (`:437-447`
+/// epilogue); the side/type columns come from `tr_core::minecart`.
 pub(crate) const TRACK_FRAMES: [TrackFrameData; 36] = [
     // 0 — the lone piece: open ends at both edges (`Minecart.cs:125-129`).
-    frame(-1, -1, 0, false, [-4, 6, 6, 6, 6, 6, 6, -4]),
+    row(0, [-4, 6, 6, 6, 6, 6, 6, -4]),
     // 1 — straight (`Minecart.cs:131-133`).
-    frame(1, 1, 0, false, [6; 8]),
+    row(1, [6; 8]),
     // 2 — bumper on the left half (`Minecart.cs:135-141`).
-    frame(-1, 1, 0, false, [-1, -1, -1, -1, 6, 6, 6, 6]),
+    row(2, [-1, -1, -1, -1, 6, 6, 6, 6]),
     // 3 — bumper on the right half (`Minecart.cs:143-149`).
-    frame(1, -1, 0, false, [6, 6, 6, 6, -1, -1, -1, -1]),
+    row(3, [6, 6, 6, 6, -1, -1, -1, -1]),
     // 4 — corner: from below (left=2) to straight right (`Minecart.cs:151-159`).
-    frame(2, 1, 0, false, [14, 12, 10, 10, 8, 8, 6, 6]),
+    row(4, [14, 12, 10, 10, 8, 8, 6, 6]),
     // 5 — corner: straight left down to below (right=2) (`Minecart.cs:161-169`).
-    frame(1, 2, 0, false, [6, 6, 8, 8, 10, 10, 12, 14]),
+    row(5, [6, 6, 8, 8, 10, 10, 12, 14]),
     // 6 — corner: straight left up to above (right=0) (`Minecart.cs:171-177`).
-    frame(1, 0, 0, false, [6, 6, 6, 6, 4, 4, 2, 0]),
+    row(6, [6, 6, 6, 6, 4, 4, 2, 0]),
     // 7 — corner: from above (left=0) to straight right (`Minecart.cs:179-185`).
-    frame(0, 1, 0, false, [0, 2, 4, 4, 6, 6, 6, 6]),
+    row(7, [0, 2, 4, 4, 6, 6, 6, 6]),
     // 8 — diagonal down-right (`Minecart.cs:187-193`).
-    frame(0, 2, 0, false, [0, 2, 4, 6, 8, 10, 12, 14]),
+    row(8, [0, 2, 4, 6, 8, 10, 12, 14]),
     // 9 — diagonal up-right (`Minecart.cs:195-201`).
-    frame(2, 0, 0, false, [14, 12, 10, 8, 6, 4, 2, 0]),
+    row(9, [14, 12, 10, 8, 6, 4, 2, 0]),
     // 10 — ramp up from below, dead end (`Minecart.cs:203-211`).
-    frame(2, -1, 0, false, [14, 12, -1, -1, -1, -1, -1, -1]),
+    row(10, [14, 12, -1, -1, -1, -1, -1, -1]),
     // 11 — dead end, ramp down to below (`Minecart.cs:213-221`).
-    frame(-1, 2, 0, false, [-1, -1, -1, -1, -1, -1, 12, 14]),
+    row(11, [-1, -1, -1, -1, -1, -1, 12, 14]),
     // 12 — from above, dead end (`Minecart.cs:223-232`).
-    frame(0, -1, 0, false, [0, 2, 4, -1, -1, -1, -1, -1]),
+    row(12, [0, 2, 4, -1, -1, -1, -1, -1]),
     // 13 — dead end, drops to below (`Minecart.cs:234-243`).
-    frame(-1, 0, 0, false, [-1, -1, -1, -1, -1, 4, 2, 0]),
+    row(13, [-1, -1, -1, -1, -1, 4, 2, 0]),
     // 14 — open end on the left (`Minecart.cs:245-248`).
-    frame(-1, 1, 0, false, [-4, 6, 6, 6, 6, 6, 6, 6]),
+    row(14, [-4, 6, 6, 6, 6, 6, 6, 6]),
     // 15 — open end on the right (`Minecart.cs:250-253`).
-    frame(1, -1, 0, false, [6, 6, 6, 6, 6, 6, 6, -4]),
+    row(15, [6, 6, 6, 6, 6, 6, 6, -4]),
     // 16 — ramp rising right, ramp end (−3) on top (`Minecart.cs:255-263`).
-    frame(2, -1, 0, false, [14, 12, 10, 8, 6, 4, -3, -3]),
+    row(16, [14, 12, 10, 8, 6, 4, -3, -3]),
     // 17 — ramp end (−3) at the bottom left (`Minecart.cs:265-273`).
-    frame(-1, 2, 0, false, [-3, -3, 4, 6, 8, 10, 12, 14]),
+    row(17, [-3, -3, 4, 6, 8, 10, 12, 14]),
     // 18 — from above, ramp end (−3) (`Minecart.cs:275-283`).
-    frame(0, -1, 0, false, [0, 2, 4, 6, 8, 10, -3, -3]),
+    row(18, [0, 2, 4, 6, 8, 10, -3, -3]),
     // 19 — ramp end (−3) at the top left (`Minecart.cs:285-293`).
-    frame(-1, 0, 0, false, [-3, -3, 10, 8, 6, 4, 2, 0]),
+    row(19, [-3, -3, 10, 8, 6, 4, 2, 0]),
     // 20 — pressure: lone piece (`Minecart.cs:295-300`).
-    frame(-1, -1, 1, false, [-4, 6, 6, 6, 6, 6, 6, -4]),
+    row(20, [-4, 6, 6, 6, 6, 6, 6, -4]),
     // 21 — pressure: straight (`Minecart.cs:302-305`).
-    frame(1, 1, 1, false, [6; 8]),
+    row(21, [6; 8]),
     // 22 — pressure: open end left (`Minecart.cs:307-311`).
-    frame(-1, 1, 1, false, [-4, 6, 6, 6, 6, 6, 6, 6]),
+    row(22, [-4, 6, 6, 6, 6, 6, 6, 6]),
     // 23 — pressure: open end right (`Minecart.cs:313-317`).
-    frame(1, -1, 1, false, [6, 6, 6, 6, 6, 6, 6, -4]),
+    row(23, [6, 6, 6, 6, 6, 6, 6, -4]),
     // 24 — bouncy bumper left (`Minecart.cs:319-325`).
-    frame(-1, 1, 0, false, [-2, -2, -2, -2, -2, -2, 6, 6]),
+    row(24, [-2, -2, -2, -2, -2, -2, 6, 6]),
     // 25 — bouncy bumper right (`Minecart.cs:327-333`).
-    frame(1, -1, 0, false, [6, 6, -2, -2, -2, -2, -2, -2]),
+    row(25, [6, 6, -2, -2, -2, -2, -2, -2]),
     // 26 — ramp down from below into bouncy (`Minecart.cs:335-343`).
-    frame(2, -1, 0, false, [14, 12, -2, -2, -2, -2, -2, -2]),
+    row(26, [14, 12, -2, -2, -2, -2, -2, -2]),
     // 27 — bouncy into ramp down (`Minecart.cs:345-353`).
-    frame(-1, 2, 0, false, [-2, -2, -2, -2, -2, -2, 12, 14]),
+    row(27, [-2, -2, -2, -2, -2, -2, 12, 14]),
     // 28 — from above into bouncy (`Minecart.cs:355-364`).
-    frame(0, -1, 0, false, [0, 2, 4, -2, -2, -2, -2, -2]),
+    row(28, [0, 2, 4, -2, -2, -2, -2, -2]),
     // 29 — bouncy drops to below (`Minecart.cs:366-375`).
-    frame(-1, 0, 0, false, [-2, -2, -2, -2, -2, 4, 2, 0]),
+    row(29, [-2, -2, -2, -2, -2, 4, 2, 0]),
     // 30 — booster, straight, boosts right (`Minecart.cs:377-381`).
-    frame(1, 1, 2, false, [6; 8]),
+    row(30, [6; 8]),
     // 31 — booster, straight, boosts left (`Minecart.cs:383-387`).
-    frame(1, 1, 2, true, [6; 8]),
+    row(31, [6; 8]),
     // 32 — booster diagonal down-right, boosts right (`Minecart.cs:389-397`).
-    frame(0, 2, 2, false, [0, 2, 4, 6, 8, 10, 12, 14]),
+    row(32, [0, 2, 4, 6, 8, 10, 12, 14]),
     // 33 — booster diagonal up-right, boosts left (`Minecart.cs:399-407`).
-    frame(2, 0, 2, true, [14, 12, 10, 8, 6, 4, 2, 0]),
+    row(33, [14, 12, 10, 8, 6, 4, 2, 0]),
     // 34 — booster diagonal down-right, boosts left (`Minecart.cs:409-417`).
-    frame(0, 2, 2, true, [0, 2, 4, 6, 8, 10, 12, 14]),
+    row(34, [0, 2, 4, 6, 8, 10, 12, 14]),
     // 35 — booster diagonal up-right, boosts right (`Minecart.cs:419-427`).
-    frame(2, 0, 2, false, [14, 12, 10, 8, 6, 4, 2, 0]),
+    row(35, [14, 12, 10, 8, 6, 4, 2, 0]),
 ];
 
 /// `_texturePosition` (`Minecart.cs:129-427`, decorations `:429-432`, the ×18
@@ -292,9 +293,10 @@ pub(crate) const TEXTURE_POSITION: [(f32, f32); 40] = [
 ];
 
 /// `_firstPressureFrame` / `_firstRightBoostFrame` / `_firstLeftBoostFrame`
-/// (`Minecart.cs:519-546`).
+/// (`Minecart.cs:519-546`). The pressure id is `tr_core::minecart`'s single
+/// source (`FIRST_PRESSURE_FRAME`, `Minecart.cs:519-531`).
 #[allow(dead_code)] // the placement/orientation follow-up reads these ranges
-pub(crate) const FIRST_PRESSURE_FRAME: i16 = 20;
+pub(crate) const FIRST_PRESSURE_FRAME: i16 = tr_core::minecart::FIRST_PRESSURE_FRAME;
 #[allow(dead_code)] // see above
 pub(crate) const FIRST_RIGHT_BOOST_FRAME: i16 = 30;
 #[allow(dead_code)] // see above
@@ -313,12 +315,16 @@ fn is_track_tile(tile: &tr_core::Tile) -> bool {
 /// count). The null-tile arm is the caller's `Option` (a missing tile is
 /// `false`). Sole consumer: `WorldGen.IsItATrigger` (`WorldGen.cs:26817-
 /// 26820`) inside the `ClearBrokenTraps` walk (`:26840-26958`, the
-/// `BrokenTrapCleanup` worldgen pass `:22121-22140`) — that pass has no port
-/// yet (the worldgen-passes lanes), so this rides `dead_code` until it lands;
-/// the cleanup's 314 arm sets `frameX = 1` instead of killing (`:26948-
-/// 26951`). NOT the ride's pressure trip — that reads `TrackCollision`'s
-/// flag3 over the whole type-1 range (`Minecart.cs:809-813` region).
-#[allow(dead_code)] // the BrokenTrapCleanup worldgen pass is the consumer
+/// `BrokenTrapCleanup` worldgen pass `:22121-22140`). That pass IS ported now
+/// (`tr_core::worldgen::cleanup::remove_broken_traps`), but tr-core cannot
+/// depend on tr-app, so it re-implements the 314 test inline in
+/// `cleanup.rs::is_it_a_trigger` (`t.kind == 314 && frame_x 20|21`, exactly
+/// this body). This helper therefore stays a tr-app-side duplicate with no
+/// remaining production caller; the 314 arm there sets `frameX = 1` instead of
+/// killing (`:26948-26951`). NOT the ride's pressure trip — that reads
+/// `TrackCollision`'s flag3 over the whole type-1 range (`Minecart.cs:809-813`
+/// region).
+#[allow(dead_code)] // superseded: cleanup.rs::is_it_a_trigger inlines the 314 test
 pub(crate) fn is_pressure_plate(tile: Option<&tr_core::Tile>) -> bool {
     tile.is_some_and(|t| t.active() && t.kind == 314 && (t.frame_x == 20 || t.frame_x == 21))
 }
@@ -854,12 +860,11 @@ pub(crate) fn on_track(world: &World, position: Vec2, width: i32, height: i32) -
     world.tile(x, y).is_some_and(|t| t.kind == 314)
 }
 
-/// `Minecart.GetOnTrack` (`Minecart.cs:1200-1241`): snap the position so the
+/// `Minecart.GetOnTrack` (`Minecart.cs:1215-1258`): snap the position so the
 /// magnet sits on the nearest valid front-rail sub-column of the track tile at
 /// (`tile_x`, `tile_y`). Returns false when the tile is not a track — the C#
-/// NREs on a missing tile (`:1202` reads it unchecked), which the port treats
+/// NREs on a missing tile (`:1217` reads it unchecked), which the port treats
 /// as "not a track".
-#[allow(dead_code)] // the hook→cart mount snap — M2-MOUNT-3
 pub(crate) fn get_on_track(
     world: &World,
     tile_x: i32,
@@ -1355,6 +1360,9 @@ fn terra_fart_color(amount: f32) -> tr_core::particles::Color {
 /// sand's 268 (`sand.rs`). ONE pass per frame: the C# calls `UpdateDust` once,
 /// so every active slot integrates exactly once (the two clients' separate
 /// tick loops were the batch-review defect).
+///
+/// This no-light entry keeps the bright default (`Color.WHITE`) for the
+/// scripted tests; the live `dust_phase` calls [`tick_lit`].
 pub(crate) fn tick(
     pool: &mut tr_core::particles::DustPool,
     rng: &mut impl tr_core::particles::DustRng,
@@ -1367,6 +1375,69 @@ pub(crate) fn tick(
     show_sandstorm_visuals: bool,
     spawn_ctx: &tr_core::particles::SpawnCtx,
 ) {
+    tick_with_light(
+        pool,
+        rng,
+        max_dust_to_draw,
+        camera,
+        screen,
+        zoom,
+        world,
+        player,
+        show_sandstorm_visuals,
+        spawn_ctx,
+        None,
+    )
+}
+
+/// [`tick`] with the real `Lighting.GetColor` probe: `light_map` is the live
+/// world light map and `brightness` is `LightStyle::brightness`
+/// (`GlobalBrightness`, 1.2 / 1.0 under the Darkness debuff). The physics
+/// chain's only ambient reader is type 43's full-dark kill
+/// (`dust_physics.rs`, `Dust.cs:1412-1438`); the white default made it inert
+/// (a18-dp1-5, the S1-E-5 seam).
+pub(crate) fn tick_lit(
+    pool: &mut tr_core::particles::DustPool,
+    rng: &mut impl tr_core::particles::DustRng,
+    max_dust_to_draw: i32,
+    camera: Vec2,
+    screen: Vec2,
+    zoom: f32,
+    world: &tr_core::World,
+    player: DustPlayerSnap,
+    show_sandstorm_visuals: bool,
+    spawn_ctx: &tr_core::particles::SpawnCtx,
+    light_map: &tr_core::lighting::LightMap,
+    brightness: f32,
+) {
+    tick_with_light(
+        pool,
+        rng,
+        max_dust_to_draw,
+        camera,
+        screen,
+        zoom,
+        world,
+        player,
+        show_sandstorm_visuals,
+        spawn_ctx,
+        Some((light_map, brightness)),
+    )
+}
+
+fn tick_with_light(
+    pool: &mut tr_core::particles::DustPool,
+    rng: &mut impl tr_core::particles::DustRng,
+    max_dust_to_draw: i32,
+    camera: Vec2,
+    screen: Vec2,
+    zoom: f32,
+    world: &tr_core::World,
+    player: DustPlayerSnap,
+    show_sandstorm_visuals: bool,
+    spawn_ctx: &tr_core::particles::SpawnCtx,
+    light_probe: Option<(&tr_core::lighting::LightMap, f32)>,
+) {
     // The `Collision` probes bind the landed tr-app ports (the same seam
     // shape as the pool's `WetProbe`): `Collision.SolidCollision`
     // (`Collision.cs:2700-2734`) and `WetCollision` (`:1572-1651`).
@@ -1376,9 +1447,17 @@ pub(crate) fn tick(
     let wet = |pos: Vec2, w: f32, h: f32| {
         crate::player::wet_collision(world, pos.x, pos.y, w, h)
     };
-    // The bright default: 43 never spuriously dies until the real
-    // `Lighting.GetColor` sample rides the light pass (S1-E-5).
-    let light = |_: i32, _: i32| tr_core::particles::Color::WHITE;
+    // `Lighting.GetColor(x, y)` (`Lighting.cs:216-242`): the light map times
+    // GlobalBrightness as XNA bytes (`main_dust::light_color_bytes`). The
+    // bright default is the no-light test path (`tick`); the live path passes
+    // the frame's map via `tick_lit` (S1-E-5, a18-dp1-5).
+    let light = |x: i32, y: i32| match light_probe {
+        Some((map, brightness)) => {
+            let (r, g, b) = crate::main_dust::light_color_bytes(map, brightness, x, y);
+            tr_core::particles::Color::new(r, g, b, 255)
+        }
+        None => tr_core::particles::Color::WHITE,
+    };
     let mut sand = 0;
     let mut snow = 0;
     // `Main.snowDust` (`Main.cs:621`): the head reset (`Dust.cs:428`) rides
@@ -1425,8 +1504,8 @@ pub(crate) fn tick(
 /// with no light term; the `GetColor` overlay never fires — the spawn colour is
 /// default-black, `Main.cs:39006`); 213 forces draw scale 1 (`:38974-38977`),
 /// 260 keeps `GetVisualScale`. The 211/107 variants are light-tinted: the
-/// generic base + `GetColor` overlay path (`Main.cs:39005-39013`) with the
-/// full-dark kill (`:39015-39017`), the `sand::draw` convention.
+/// generic base + `GetColor` overlay path (`Main.cs:40035-40081`) with the
+/// full-dark kill (`:40082-40085`), the `sand::draw` convention.
 pub(crate) fn draw(
     pool: &mut tr_core::particles::DustPool,
     r: &mut tr_render::sprite::SpriteRenderer,
@@ -1469,9 +1548,11 @@ pub(crate) fn draw(
                 r.push_fx_sprite_rot(to_screen(d.position), [size, size], uv, [a, a, a, a], d.rotation);
             }
             211 | 107 => {
-                // The light-tinted generic path (`Main.cs:39005-39017`).
+                // The light-tinted generic path (`Main.cs:40035-40085`).
                 let pos = d.position;
-                let c = crate::rain::light_at(light, pos);
+                // `:40035` samples at the sprite centre + 4.0 (`(int)((double)
+                // dust.position.X + 4.0) / 16`) — the dust_draw convention.
+                let c = crate::rain::light_at(light, pos + Vec2::splat(4.0));
                 let light_color = tr_core::particles::Color::new(
                     (c[0].clamp(0.0, 1.0) * 255.0) as u8,
                     (c[1].clamp(0.0, 1.0) * 255.0) as u8,
@@ -1479,7 +1560,7 @@ pub(crate) fn draw(
                     255,
                 );
                 let base = tr_core::dust_table::get_alpha(d, light_color);
-                // `Main.cs:39015-39017`: `newColor == Color.Black` deactivates.
+                // `Main.cs:40082-40085`: `newColor == Color.Black` deactivates.
                 if base.r == 0 && base.g == 0 && base.b == 0 && base.a == 0 {
                     pool.slot_mut(i).active = false;
                     continue;
@@ -1497,7 +1578,7 @@ pub(crate) fn draw(
                     base.a as f32 / 255.0,
                 ];
                 r.push_fx_sprite_rot(to_screen(pos), [size, size], uv, tint, d.rotation);
-                // `Main.cs:39006-39013`: the `GetColor` overlay when the spawn
+                // `Main.cs:40073-40080`: the `GetColor` overlay when the spawn
                 // colour is non-zero (the 107 green lerp; 211 keeps default).
                 if d.color.r != 0 || d.color.g != 0 || d.color.b != 0 || d.color.a != 0 {
                     let oc = tr_core::dust_table::get_color(d, base);
@@ -1528,11 +1609,12 @@ fn next_range(rng: &mut u64, min: i32, max_exclusive: i32) -> i32 {
     min + (crate::app::next_rand(rng) % (max_exclusive - min) as u64) as i32
 }
 
-/// `Minecart.WheelSparks` (`Minecart.cs:1623-1630`): the magnet-formula spark
+/// `Minecart.WheelSparks` (`Minecart.cs:1640-1648`): the magnet-formula spark
 /// point, then `spark_count` delegate calls. Each call queues one request —
 /// the pre-`NewDust` rolls of the row's `MinecartDust` delegate
 /// (`DelegateMethods.cs:225-226` and variants) on the client's stream; the
-/// pool's rolls ride the same stream at drain time ([`spawn_spark`]).
+/// pool's rolls ride the same stream at drain time ([`spawn_spark`]), NOT here
+/// (the recorded batch-order deviation, S1-E-1).
 /// `variant` is the row's delegate ([`spark_variant_of`]); the TerraFart 50%
 /// branch (`:350`) rolls HERE, before the side offset + speed rolls (the C#
 /// `if (Main.rand.Next(2) == 0)` precedes the `SparksFart`/green-arm body).
@@ -1546,7 +1628,7 @@ pub(crate) fn wheel_sparks(
     rotation: f32,
     variant: SparkVariant,
 ) {
-    // `:1625` — `Position + (Width/2 − TextureWidth/2, Height/2) +
+    // `:1642-1643` — `Position + (Width/2 − TextureWidth/2, Height/2) +
     // MagnetOffset`, the same arithmetic as `GetMagnetPosition` (`:1290-1294`).
     let at = magnet_position(position, width, height);
     for _ in 0..spark_count {
@@ -1583,8 +1665,8 @@ pub(crate) fn wheel_sparks(
     }
 }
 
-/// `Player.cs:19868-19902` (the left arm, `velocity.X >= 0`) /
-/// `:19926-19958` (the right arm, `velocity.X <= 0`): the Item55 cue, then
+/// `Player.cs:19981-20017` (the left arm, `velocity.X >= 0`) /
+/// `:20039-20075` (the right arm, `velocity.X <= 0`): the Item55 cue, then
 /// the threshold chain over `|velocity.X|` vs `max_run_speed`.
 pub(crate) fn rolling_wheel_sparks(
     sounds: &mut Vec<CartCue>,
@@ -1598,17 +1680,17 @@ pub(crate) fn rolling_wheel_sparks(
     rotation: f32,
     variant: SparkVariant,
 ) {
-    // `:19870/:19928`: Item55 plays on every gate-passing tick, before the
+    // `:19983/:20041`: Item55 plays on every gate-passing tick, before the
     // rolls, at `(int)position + (width/2, height/2)`.
     sounds.push(CartCue {
         cue: "Item_55",
         x: (position.x as i32 + width / 2) as f32,
         y: (position.y as i32 + height / 2) as f32,
     });
-    // `:19871-19872/:19929-19930`: the emitter statics take the ride tilt
+    // `:19981/:20039`: the emitter statics take the ride tilt
     // first (`Minecart.rotation = fullRotation`) — each `sparks_one` below
     // receives it as its `rotation` argument.
-    // `:19873-19886`: the f64 threshold compare — `(double)|vx| >
+    // `:19986-19999`: the f64 threshold compare — `(double)|vx| >
     // (double)max * 0.66` — three independent 50% rolls, each one spark at
     // `position + velocity*0.66/0.33/position`.
     if (velocity.x.abs() as f64) > (max_run_speed as f64) * 0.66 {
@@ -1640,7 +1722,7 @@ pub(crate) fn rolling_wheel_sparks(
             wheel_sparks(sparks, rng, position, width, height, 1, rotation, variant);
         }
     }
-    // `:19888-19898`: `> 0.33·max` — two 2-in-3 rolls at `*0.5`/`position`.
+    // `:20001-20011`: `> 0.33·max` — two 2-in-3 rolls at `*0.5`/`position`.
     else if (velocity.x.abs() as f64) > (max_run_speed as f64) * 0.33 {
         if next_int(rng, 3) != 0 {
             wheel_sparks(
@@ -1658,7 +1740,7 @@ pub(crate) fn rolling_wheel_sparks(
             wheel_sparks(sparks, rng, position, width, height, 1, rotation, variant);
         }
     }
-    // `:19900-19902`: the guaranteed single spark at `position`.
+    // `:20012-20015`: the guaranteed single spark at `position`.
     else {
         wheel_sparks(sparks, rng, position, width, height, 1, rotation, variant);
     }
@@ -1694,15 +1776,33 @@ pub(crate) fn minecart_bumper_sound(
     });
 }
 
+/// One `DelegateMethods.Minecart.SpawnFartCloud` request queued by the fart
+/// sound delegates (`:308-326`) and drained by `world_sim/player.rs` where the
+/// gore/dust pools + the `UpdatePlayers` stream live. `use_delay` is the
+/// bumper arm's `:321-326` default (`true`); jump/landing pass `false`
+/// (`:312`/`:319`).
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct FartCloudRequest {
+    pub position: Vec2,
+    pub width: i32,
+    pub height: i32,
+    pub velocity: Vec2,
+    pub mount_kind: i32,
+    pub use_delay: bool,
+}
+
 /// W4-c14 - `DelegateMethods.Minecart.BumperSoundFart`
 /// (`DelegateMethods.cs:321-326`, `Mount.cs:1100`/`:1108`): Item16 THEN
-/// Item56 - two plays in the C# order, both at the centre rule; the fart
-/// cloud (the `useDelay` default true) is the visual seam.
+/// Item56 - two plays in the C# order, both at the centre rule; then
+/// `SpawnFartCloud(..., useDelay: true)` (`:326`).
 pub(crate) fn minecart_bumper_sound_fart(
     sounds: &mut Vec<CartCue>,
+    clouds: &mut Vec<FartCloudRequest>,
     position: Vec2,
     width: i32,
     height: i32,
+    velocity: Vec2,
+    mount_kind: i32,
 ) {
     let x = (position.x as i32 + width / 2) as f32;
     let y = (position.y as i32 + height / 2) as f32;
@@ -1715,6 +1815,14 @@ pub(crate) fn minecart_bumper_sound_fart(
         cue: "Item_56",
         x,
         y,
+    });
+    clouds.push(FartCloudRequest {
+        position,
+        width,
+        height,
+        velocity,
+        mount_kind,
+        use_delay: true,
     });
 }
 
@@ -1752,31 +1860,45 @@ pub(crate) fn meowcart_bumper_sound(
 
 /// W4-c14 - `DelegateMethods.Minecart.JumpingSoundFart`
 /// (`DelegateMethods.cs:308-312`, the Fart/Terra-Fart carts' delegate,
-/// `Mount.cs:1102`/`:1110`): Item16 at the same centre rule, then the
-/// fart cloud (the gore/dust visuals are the recorded seam). The base
-/// cart's `JumpingSound` is EMPTY (`:244-246`) - only the fart carts play.
+/// `Mount.cs:1102`/`:1110`): Item16 at the same centre rule, then
+/// `SpawnFartCloud(..., useDelay: false)` (`:312`). The base cart's
+/// `JumpingSound` is EMPTY (`:244-246`) - only the fart carts play.
 pub(crate) fn minecart_jumping_sound_fart(
     sounds: &mut Vec<CartCue>,
+    clouds: &mut Vec<FartCloudRequest>,
     position: Vec2,
     width: i32,
     height: i32,
+    velocity: Vec2,
+    mount_kind: i32,
 ) {
     sounds.push(CartCue {
         cue: "Item_16",
         x: (position.x as i32 + width / 2) as f32,
         y: (position.y as i32 + height / 2) as f32,
     });
+    clouds.push(FartCloudRequest {
+        position,
+        width,
+        height,
+        velocity,
+        mount_kind,
+        use_delay: false,
+    });
 }
 
 /// W4-c14 - `DelegateMethods.Minecart.LandingSoundFart`
 /// (`DelegateMethods.cs:314-319`, `Mount.cs:1101`/`:1109`): Item16 THEN
-/// Item53 - two plays in the C# order, both at the centre rule; the fart
-/// cloud is the visual seam.
+/// Item53 - two plays in the C# order, both at the centre rule; then
+/// `SpawnFartCloud(..., useDelay: false)` (`:319`).
 pub(crate) fn minecart_landing_sound_fart(
     sounds: &mut Vec<CartCue>,
+    clouds: &mut Vec<FartCloudRequest>,
     position: Vec2,
     width: i32,
     height: i32,
+    velocity: Vec2,
+    mount_kind: i32,
 ) {
     let x = (position.x as i32 + width / 2) as f32;
     let y = (position.y as i32 + height / 2) as f32;
@@ -1789,6 +1911,14 @@ pub(crate) fn minecart_landing_sound_fart(
         cue: "Item_53",
         x,
         y,
+    });
+    clouds.push(FartCloudRequest {
+        position,
+        width,
+        height,
+        velocity,
+        mount_kind,
+        use_delay: false,
     });
 }
 /// `Minecart._trackSwitchOptions` (`Minecart.cs:449-518`): for each of the 64
@@ -1880,7 +2010,7 @@ fn first_pressure_frame() -> i32 {
 /// precedent). Callers: the wiring flip (`pound: true, mute: true`,
 /// `Minecart.cs:1315`), the hammer pound (`pound: true`, mute FALSE —
 /// `Player.cs:46058`) and the placement refit (`pound: false`,
-/// `WorldGen.cs:85292`, `TileFrameImportant` case 314).
+/// `WorldGen.cs:86803`, `TileFrameImportant` case 314).
 ///
 /// The null-options arm (`:966-975`) is C#-defensive: every one of the 64
 /// masks has a fitting frame (each single-bit mask matches a dead-end ramp),
@@ -2067,7 +2197,7 @@ fn frame_track(world: &mut World, i: i32, j: i32, pound: bool, mute: bool) -> (b
     }
     // `:1163-1166`: `(pound & flag4) && !mute` → KillTile(fail: true) — the
     // app caller runs the 314 fail slice (the Item52 cue + the SquareTileFrame
-    // wake + the case-314 non-pound refit, `WorldGen.cs:85290-85294`).
+    // wake + the case-314 non-pound refit, `WorldGen.cs:86801-86805`).
     (true, pound && flag4 && !mute)
 }
 
@@ -2088,18 +2218,18 @@ pub(crate) fn frame_track_hammer(world: &mut World, i: i32, j: i32) -> bool {
 }
 
 /// The placement/framing caller's slice — `FrameTrack(i, j, pound: false)`
-/// (`WorldGen.cs:85292`, `TileFrameImportant` case 314, reached from
+/// (`WorldGen.cs:86803`, `TileFrameImportant` case 314, reached from
 /// `PlaceTile`'s `SquareTileFrame` tail `:60261` and the fail-kill wake
 /// `:63735`): refit the front to the neighbourhood, preferring a through
 /// connection. The C# bool is unused at the call site; `HandleRopeEndFraming`
-/// (`:85293`) is the rope-framing seam (unported — the rope draw module reads
+/// (`:86804`) is the rope-framing seam (unported — the rope draw module reads
 /// the frames live).
 pub(crate) fn frame_track_place(world: &mut World, i: i32, j: i32) {
     let _ = frame_track(world, i, j, false, false);
 }
 
 /// The `SquareTileFrame` wake's case-314 slice (`WorldGen.cs:80185-80196` →
-/// `TileFrame` → `TileFrameImportant` case 314 `:85290-85294`): the 3×3
+/// `TileFrame` → `TileFrameImportant` case 314 `:86801-86805`): the 3×3
 /// neighbourhood walk refits EVERY active track through
 /// `FrameTrack(pound: false)` — the placement tail (`PlaceTile` `:60261`)
 /// and the hammer fail-kill wake (`KillTile(fail)` `:63735`) both reach it.
@@ -2107,7 +2237,7 @@ pub(crate) fn frame_track_place(world: &mut World, i: i32, j: i32) {
 /// carries the 314 arm (the `SQUARE_FRAME_ORDER` row-major walk, self last
 /// of its row — the refit is order-independent per cell: each reads the
 /// neighbours' KINDS only, `GetNearbyTilesSetLookupIndex` `:1170-1198`).
-/// `HandleRopeEndFraming` (`:85293`) is the rope-framing half — unported
+/// `HandleRopeEndFraming` (`:86804`) is the rope-framing half — unported
 /// (the rope draw module reads the frames live).
 pub(crate) fn refit_tracks_around(world: &mut World, x: i32, y: i32) {
     for (dx, dy) in [
@@ -2179,19 +2309,17 @@ pub(crate) fn flip_switch_track(world: &mut World, i: i32, j: i32) {
     }
 }
 /// `DelegateMethods.Minecart.SpawnFartCloud` (`DelegateMethods.cs:258-306`) —
-/// the fart carts' (51/53) cloud visual, STAGED (research/198, renamed from 67): the live
-/// triggers are c14's fart sound delegates (`JumpingSoundFart` :308-312 /
-/// `LandingSoundFart` :314-319 / `BumperSoundFart` :321-326, which call this
-/// with `useDelay` false/true respectively) — those land on
-/// `task/W4-c14-tile-break-footstep-sounds`, not this branch. `delay` is
-/// `Player.fartKartCloudDelay` (`Player.cs:1614`, decremented per track-rider
-/// tick at `:28098`, max 20 `:1616`). All rolls ride the caller's
+/// the fart carts' (51/53) cloud visual. The three fart sound delegates
+/// (`JumpingSoundFart` :308-312 / `LandingSoundFart` :314-319 / `BumperSoundFart`
+/// :321-326) queue a [`FartCloudRequest`] after their cues; `world_sim/player.rs`
+/// drains it into this fn on the `UpdatePlayers` stream. `delay` is
+/// `Player.fartKartCloudDelay` (`Player.cs:1598`, max 20 `:1600`, decremented
+/// per track-rider tick at `:28292`). All rolls ride the caller's
 /// `UpdatePlayers` stream in C# order (the delegate runs inline inside the
 /// player tick): per gore the `Next(435,438)` type arg evaluates BEFORE the
 /// `NewGore` internals (Y lift, X kick); the 53-only dust tail rolls 2
 /// position NextFloats + the colour NextFloat + the pool chain + 3 velocity
 /// + fadeIn + gravity per dust.
-#[allow(dead_code)] // STAGED - c14's fart sound delegates are the live callers
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn spawn_fart_cloud(
     gore: &mut tr_core::gore::GorePool,
@@ -2398,7 +2526,7 @@ mod tests {
     /// same-type dead end — frame 3 — and reports the fail-kill condition
     /// (`Minecart.cs:1163-1166`); the bumper then cycles 3 → 15 → 25 → 3
     /// (the front-index wrap, `:1091-1108`). The wake's non-pound refit
-    /// (`WorldGen.cs:85292`) keeps each dead end (no through option fits
+    /// (`WorldGen.cs:86803`) keeps each dead end (no through option fits
     /// mask 2 — `num7 == -1`, `:1024-1038`).
     #[test]
     fn dw_e20_the_hammer_pound_cycles_the_dead_end_bumpers() {
@@ -2479,7 +2607,7 @@ mod tests {
     }
 
     /// Research-71 §6 census — the placement wake
-    /// (`WorldGen.cs:60261` → `:85290-85294`): `refit_tracks_around` refits
+    /// (`WorldGen.cs:60261` → `:86801-86805`): `refit_tracks_around` refits
     /// the placed −1 front AND its neighbours. A fresh piece between two
     /// straights takes the through frame 1; the left neighbour's open-end
     /// front (15, right −1) re-fits to the straight 1 against the new
@@ -3046,7 +3174,7 @@ mod tests {
 
     /// DW-1.4 — a regular bumper (−1) dead-stops the cart on the rail: the
     /// march rewinds one step, the residual `velocity.X` is the travelled
-    /// distance (`Minecart.cs:660-668`, `:925-928`) and the cart stays
+    /// distance (`Minecart.cs:660-668`, `:940-943`) and the cart stays
     /// `on_track` at the stop.
     #[test]
     fn bumper_ends_the_run_on_the_rail() {
@@ -3065,8 +3193,10 @@ mod tests {
             assert!(!flags.bouncy_bumper(), "a regular bumper never flips");
             max_magnet_x = max_magnet_x.max(magnet_of(position).x);
         }
-        // The cart stops short of the bumper sub-column (x 552) and sits still.
-        assert!(max_magnet_x <= 552.0, "{max_magnet_x}");
+        // The cart stops at the last sub-column before the bumper (magnet
+        // x 550 = the sub-3 edge, one march step short of the bumper's 552)
+        // and sits still — the `vector4 -= vector6` rewind (`Minecart.cs:660-668`).
+        assert!((max_magnet_x - 550.0).abs() < 1e-3, "{max_magnet_x}");
         assert_eq!(velocity, Vec2::new(0.0, 0.0));
     }
 
@@ -3577,7 +3707,7 @@ mod tests {
         let at = Vec2::new(1000.0, 2000.0);
         let rot = 0.5f32;
         let (cos, sin) = (rot.cos(), rot.sin());
-        // `wheel_sparks` applies the magnet formula first (`Minecart.cs:1625`):
+        // `wheel_sparks` applies the magnet formula first (`Minecart.cs:1642`):
         // the delegate's `dustPosition` is the magnet point.
         let mag = magnet_position(at, 20, 52);
         let mut weightless = 0;
@@ -3637,8 +3767,8 @@ mod tests {
         assert_eq!(da.no_gravity, db.no_gravity);
     }
 
-    /// DW-3.1 (repointed) — `Minecart.WheelSparks` (`Minecart.cs:1623-1630`)
-    /// lands every spark on the magnet point (the `:1625` formula — the same
+    /// DW-3.1 (repointed) — `Minecart.WheelSparks` (`Minecart.cs:1640-1648`)
+    /// lands every spark on the magnet point (the `:1642` formula - the same
     /// arithmetic as `GetMagnetPosition`, `:1290-1294`) and emits exactly
     /// `spark_count` requests, which the pool spawn places at `at ± 13 + 4`.
     #[test]
@@ -4104,7 +4234,7 @@ mod tests {
         assert_eq!(live_type(&pool, 213), 0);
     }
 
-    /// DW-3.2 — the threshold chain (`Player.cs:19873-19902`, mirrored at
+    /// DW-3.2 — the threshold chain (`Player.cs:19986-20017`, mirrored at
     /// `:19931-19959`): three 50% rolls above 0.66·max, two 2-in-3 rolls in
     /// the middle band, one guaranteed below — each accepted roll one spark,
     /// and Item55 queued once per call regardless of the rolls.
@@ -4270,7 +4400,7 @@ mod tests {
     }
 
     /// DW-3.2 + the plan's P3 boundary — the f64 compares
-    /// (`Player.cs:19873/:19888`): the f32 products at exactly 0.66·max
+    /// (`Player.cs:19986/:20001`): the f32 products at exactly 0.66·max
     /// (8.579999923706055) and 0.33·max (4.289999961853027) both sit below
     /// their f64 thresholds, so both fall through the strict `>` into the
     /// lower branch (2 rolls / the guaranteed spark).
@@ -4320,11 +4450,11 @@ mod tests {
 
     /// DW-3.2 — the gate rolls and the per-spark request rolls consume ONE
     /// stream: the hi branch burns 3 gate rolls plus the 3 pre-`NewDust`
-    /// request rolls per accepted spark (`Player.cs:19873-19902` interleaved
+    /// request rolls per accepted spark (`Player.cs:19986-20017` interleaved
     /// with `DelegateMethods.cs:225-226`). This is a BATCH drain, not the C#
     /// order: the pool's 11 spawn rolls run later, at drain time (S1-E-1
     /// phase 2), whereas the C# runs each spark's 11 rolls immediately after
-    /// its gate roll (`Minecart.cs:1626-1629`).
+    /// its gate roll (`Minecart.cs:1644-1647`).
     #[test]
     fn the_gate_rolls_and_spark_rolls_share_one_stream_in_order() {
         let max = 13.0f32;
@@ -4453,7 +4583,16 @@ mod tests {
     #[test]
     fn w4_c14_the_fart_delegates_play_their_cue_pairs_in_order() {
         let mut sounds = Vec::new();
-        minecart_jumping_sound_fart(&mut sounds, Vec2::new(100.7, 208.9), 20, 52);
+        let mut clouds = Vec::new();
+        minecart_jumping_sound_fart(
+            &mut sounds,
+            &mut clouds,
+            Vec2::new(100.7, 208.9),
+            20,
+            52,
+            Vec2::ZERO,
+            51,
+        );
         assert_eq!(
             sounds,
             vec![CartCue {
@@ -4462,20 +4601,44 @@ mod tests {
                 y: 234.0
             }]
         );
+        assert_eq!(clouds.len(), 1, "jump queues one cloud");
+        assert!(!clouds[0].use_delay, "jump passes useDelay:false");
         sounds.clear();
-        minecart_landing_sound_fart(&mut sounds, Vec2::new(100.7, 208.9), 20, 52);
+        clouds.clear();
+        minecart_landing_sound_fart(
+            &mut sounds,
+            &mut clouds,
+            Vec2::new(100.7, 208.9),
+            20,
+            52,
+            Vec2::ZERO,
+            51,
+        );
         assert_eq!(sounds.len(), 2);
         assert_eq!(sounds[0].cue, "Item_16", "the fart first (`:316`)");
         assert_eq!(sounds[1].cue, "Item_53", "then the landing (`:317`)");
         assert_eq!((sounds[0].x, sounds[0].y), (110.0, 234.0));
         assert_eq!((sounds[1].x, sounds[1].y), (110.0, 234.0));
+        assert_eq!(clouds.len(), 1, "landing queues one cloud");
+        assert!(!clouds[0].use_delay, "landing passes useDelay:false");
         sounds.clear();
-        minecart_bumper_sound_fart(&mut sounds, Vec2::new(100.7, 208.9), 20, 52);
+        clouds.clear();
+        minecart_bumper_sound_fart(
+            &mut sounds,
+            &mut clouds,
+            Vec2::new(100.7, 208.9),
+            20,
+            52,
+            Vec2::ZERO,
+            51,
+        );
         assert_eq!(sounds.len(), 2);
         assert_eq!(sounds[0].cue, "Item_16", "the fart first (`:323`)");
         assert_eq!(sounds[1].cue, "Item_56", "then the bumper (`:324`)");
         assert_eq!((sounds[0].x, sounds[0].y), (110.0, 234.0));
         assert_eq!((sounds[1].x, sounds[1].y), (110.0, 234.0));
+        assert_eq!(clouds.len(), 1, "bumper queues one cloud");
+        assert!(clouds[0].use_delay, "bumper passes useDelay:true (`:326`)");
     }
     // -- W4-f6 final 4: the unclaimed track-side spark variants ---------------
     // `DelegateMethods.Minecart.SparksFart/SparksTerraFart/SparksMech/SparksMeow`

@@ -13,19 +13,28 @@
 //! `countTiles`'s `wall != 0` bail reads the port's baseline-wall
 //! adaptation (`spider_gem_moss.rs::has_real_wall` — the terrain pre-lays
 //! dirt/stone/sandstone walls under every solid row); `Spread.Wall`'s
-//! `tile.wall != 0` / `== 0` tests ride the same adaptation. The
+//! `tile.wall != 0` / `== 0` tests ride the same adaptation. The dirt wall 2
+//! is exempt from "real" only ABOVE `rock_layer`, where `terrain.rs`'s pre-lay
+//! writes it (`terrain.rs::fill_terrain`); below the rock layer the pre-lay
+//! writes stone 1, so a wall 2 there can only be the remix sweep-2 paint
+//! (`:17930-17931`) and reads walled, as the C# `tile.wall != 0` does. The
 //! `dualDungeons` desert-loot state is untouched here (no chest draws).
 
 use std::collections::HashSet;
 
 use super::noise::Rng;
+use super::{WALL_DIRT, WALL_SANDSTONE, WALL_STONE};
 use crate::tile::LiquidKind;
 use crate::tiledata::{TILE_SOLID, TILE_SOLID_TOP};
 use crate::world::World;
 
-/// The walls the port's terrain pre-lays (`spider_gem_moss.rs`'s
-/// `BASELINE_WALLS` slice): stone 1, dirt 2, sandstone 187, hardened 216.
-const BASELINE_WALLS: [u16; 4] = [1, 2, 187, 216];
+/// The walls the port's terrain pre-lays below `rock_layer` / in the desert
+/// (`terrain.rs::fill_terrain`): stone 1, sandstone 187, hardened 216. The dirt
+/// wall 2 (`WALL_DIRT` — `WallID.DirtUnsafe`, `WallID.cs:73`) is NOT listed:
+/// the pre-lay writes it only above `rock_layer`, so below the rock layer a
+/// wall 2 is a spread paint (the remix sweep 2) that the C#
+/// `tile.wall != 0` treats as walled; see [`has_real_wall`].
+const BASELINE_WALLS: [u16; 3] = [WALL_STONE, WALL_SANDSTONE, 216];
 
 /// `WallID.Sets.CannotBeReplacedByWallSpread` (`WallID.cs:98`):
 /// {4, 40, 3, 83, 87, 244, 34}.
@@ -55,14 +64,19 @@ fn solid_cave_walls(world: &World, x: i32, y: i32) -> bool {
 
 /// The baseline-wall adaptation (`spider_gem_moss.rs::has_real_wall`): a
 /// real wall is a non-zero wall that is not one of the baseline terrain
-/// walls the port pre-lays (stone 1, dirt 2, sandstone 187, hardened 216).
-/// Wall 0 is NO wall — it must read as unwalled, exactly like the C#
-/// `tile.wall != 0` / `== 0` tests.
-fn has_real_wall(world: &World, x: i32, y: i32) -> bool {
+/// walls the port pre-lays (stone 1, sandstone 187, hardened 216). The dirt
+/// wall 2 is exempt only above `rock_layer`, where the pre-lay writes it
+/// (`terrain.rs::fill_terrain`); below the rock layer the pre-lay writes
+/// stone 1, so a wall 2 there is the remix sweep-2 paint
+/// (`WorldGen.cs:17930-17931`) and must read as walled, exactly like the C#
+/// `tile.wall != 0` tests (`:3310`, `:9539`). Wall 0 is NO wall — it must read
+/// as unwalled, exactly like the C# `tile.wall != 0` / `== 0` tests.
+fn has_real_wall(world: &World, x: i32, y: i32, rock_layer: f64) -> bool {
     let Some(t) = world.tile(x, y) else {
         return true;
     };
-    t.wall != 0 && !BASELINE_WALLS.contains(&t.wall)
+    t.wall != 0
+        && !(BASELINE_WALLS.contains(&t.wall) || (t.wall == WALL_DIRT && (y as f64) < rock_layer))
 }
 
 /// `WorldGen.countTiles`/`nextCount` (`WorldGen.cs:9546-9635`) with the
@@ -81,7 +95,15 @@ struct CaveCounts {
     rock: i32,
 }
 
-fn count_tiles(world: &World, x: i32, y: i32, jungle: bool, lava_ok: bool, max: i32) -> CaveCounts {
+fn count_tiles(
+    world: &World,
+    x: i32,
+    y: i32,
+    jungle: bool,
+    lava_ok: bool,
+    max: i32,
+    rock_layer: f64,
+) -> CaveCounts {
     let mut c = CaveCounts::default();
     let mut seen: HashSet<(i32, i32)> = HashSet::new();
     let mut stack = vec![(x, y)];
@@ -116,7 +138,7 @@ fn count_tiles(world: &World, x: i32, y: i32, jungle: bool, lava_ok: bool, max: 
         }
         // `:9585-9605` — the non-jungle wall/lava bails.
         if !jungle {
-            if has_real_wall(world, x, y) {
+            if has_real_wall(world, x, y, rock_layer) {
                 c.tiles = max;
                 return c;
             }
@@ -162,7 +184,7 @@ fn count_tiles(world: &World, x: i32, y: i32, jungle: bool, lava_ok: bool, max: 
 /// four neighbours. The duplicate-tolerant pop is verbatim (the C# does
 /// not re-check the hashSet on pop). The wall tests ride the baseline
 /// adaptation (the module note).
-fn spread_wall(world: &mut World, x: i32, y: i32, wall: u16) {
+fn spread_wall(world: &mut World, x: i32, y: i32, wall: u16, rock_layer: f64) {
     if x < 0 || y < 0 || x >= world.width || y >= world.height {
         return;
     }
@@ -183,17 +205,17 @@ fn spread_wall(world: &mut World, x: i32, y: i32, wall: u16) {
             // `tile.wall = wall` on the first visit, so the re-pop hits its
             // `tile.wall != 0` test and returns without expanding. The port's
             // wall test is the baseline-wall-adapted `has_real_wall`, which
-            // reads the *pre-laid* dirt wall 2 as "no wall" — for the remix
-            // dirt/grass sweep (wall 2) a re-popped cell therefore never
-            // terminates and re-expands, blowing the wave-front up to
-            // hundreds of thousands of duplicate entries (the `dontdigup`
-            // abort). Skipping a cell already in `seen` restores the C#
-            // one-visit guarantee without changing the written cells.
+            // reads the *pre-laid* dirt wall 2 as "no wall" above the rock
+            // layer — for the remix dirt/grass sweep (wall 2) a re-popped cell
+            // therefore never terminates and re-expands, blowing the
+            // wave-front up to hundreds of thousands of duplicate entries (the
+            // `dontdigup` abort). Skipping a cell already in `seen` restores
+            // the C# one-visit guarantee without changing the written cells.
             if !seen.insert(item) {
                 continue;
             }
             let solid = solid_cave_walls(world, px, py);
-            let walled = has_real_wall(world, px, py);
+            let walled = has_real_wall(world, px, py, rock_layer);
             if solid || walled {
                 // `:3385-3389` — active + unwalled takes the wall.
                 if world.tile(px, py).is_some_and(|t| t.active()) && !walled {
@@ -321,7 +343,7 @@ pub(crate) fn pass_cave_walls(
         if remix {
             y = rng.range(world_surface as i32 + 25, rock_layer as i32);
         }
-        let mut c = count_tiles(world, x, y, false, true, max_tile_count);
+        let mut c = count_tiles(world, x, y, false, true, max_tile_count, rock_layer);
         while (c.tiles >= max_tile_count || c.tiles < 10) && num < 500 {
             num += 1;
             x = rng.range(200, world.width - 200);
@@ -329,7 +351,7 @@ pub(crate) fn pass_cave_walls(
             if remix {
                 y = rng.range(world_surface as i32 + 25, rock_layer as i32);
             }
-            c = count_tiles(world, x, y, false, true, max_tile_count);
+            c = count_tiles(world, x, y, false, true, max_tile_count, rock_layer);
         }
         if num < 500 {
             // `:17744-17783` — the family ladder over the LAST count.
@@ -351,7 +373,7 @@ pub(crate) fn pass_cave_walls(
                     _ => 171,
                 };
             }
-            spread_wall(world, x, y, num3 as u16);
+            spread_wall(world, x, y, num3 as u16, rock_layer);
         }
     }
     // `:17787-17809` — sweep 2 (remix only): the dirt/grass walls over the
@@ -361,16 +383,16 @@ pub(crate) fn pass_cave_walls(
             let mut num4 = 0;
             let mut x2 = rng.range(200, world.width - 200);
             let mut y2 = rng.range(rock_layer as i32, world.height - 350);
-            let mut c = count_tiles(world, x2, y2, false, true, max_tile_count);
+            let mut c = count_tiles(world, x2, y2, false, true, max_tile_count, rock_layer);
             while (c.tiles >= max_tile_count || c.tiles < 10) && num4 < 500 {
                 num4 += 1;
                 x2 = rng.range(200, world.width - 200);
                 y2 = rng.range(rock_layer as i32, world.height - 350);
-                c = count_tiles(world, x2, y2, false, true, max_tile_count);
+                c = count_tiles(world, x2, y2, false, true, max_tile_count, rock_layer);
             }
             if num4 < 500 && c.ice == 0 && c.lava == 0 && c.sand == 0 {
                 let wall = if rng.range(0, 2) != 0 { 63 } else { 2 };
-                spread_wall(world, x2, y2, wall);
+                spread_wall(world, x2, y2, wall, rock_layer);
             }
         }
     }
@@ -385,7 +407,7 @@ pub(crate) fn pass_cave_walls(
         let mut num9 = rng.range(world_surface as i32, lava_line);
         let mut num10 = 0;
         if world.tile(num8, num9).is_some_and(|t| t.wall == 64) {
-            num10 = count_tiles(world, num8, num9, true, false, max_tile_count).tiles;
+            num10 = count_tiles(world, num8, num9, true, false, max_tile_count, rock_layer).tiles;
         }
         while (num10 >= max_tile_count || num10 < 10) && num7 < 1000 {
             num7 += 1;
@@ -395,7 +417,7 @@ pub(crate) fn pass_cave_walls(
             // `:17828-17831` — the wallHouse/244 gate keeps num10 as-is.
             if !crate::edit::wall_house(wall) && wall != 244 {
                 num10 = if wall == 64 {
-                    count_tiles(world, num8, num9, true, false, max_tile_count).tiles
+                    count_tiles(world, num8, num9, true, false, max_tile_count, rock_layer).tiles
                 } else {
                     0
                 };
@@ -439,7 +461,7 @@ mod tests {
     #[test]
     fn count_tiles_measures_the_clean_pocket() {
         let world = pocket_world();
-        let c = count_tiles(&world, 15, 65, false, true, 1500);
+        let c = count_tiles(&world, 15, 65, false, true, 1500, 200.0);
         assert_eq!(c.tiles, 120, "the 12×10 pocket");
         assert!(c.rock > 0, "the stone rim counts");
     }
@@ -449,11 +471,40 @@ mod tests {
         let mut world = pocket_world();
         let i = world.index(15, 65);
         world.tiles[i].wall = 62; // the spider wall — a real wall
-        let c = count_tiles(&world, 15, 65, false, true, 1500);
+        let c = count_tiles(&world, 15, 65, false, true, 1500, 200.0);
         assert_eq!(c.tiles, 1500, "the wall bails the count");
         // The jungle reading skips the wall bail.
-        let cj = count_tiles(&world, 15, 65, true, false, 1500);
+        let cj = count_tiles(&world, 15, 65, true, false, 1500, 200.0);
         assert!(cj.tiles < 1500, "jungle: true ignores the wall");
+    }
+
+    /// The remix sweep 2 paints wall 2 on its pockets BELOW the rock layer
+    /// (`WorldGen.cs:17930-17931`), where the terrain pre-lay had written
+    /// stone 1 — the C# `tile.wall != 0` bail (`:9539`) reads the paint as
+    /// walled, so a later count must NOT report the pocket clean again.
+    #[test]
+    fn count_tiles_bails_on_a_sweep_two_dirt_wall_below_the_rock_layer() {
+        let mut world = pocket_world();
+        let i = world.index(15, 65);
+        world.tiles[i].wall = 2; // the sweep-2 dirt paint
+        let c = count_tiles(&world, 15, 65, false, true, 1500, 40.0);
+        assert_eq!(c.tiles, 1500, "the painted dirt wall bails the count");
+        // Above the rock layer wall 2 IS the pre-lay (the dirt band,
+        // `terrain.rs::fill_terrain`) — still "no wall" for the count.
+        let c2 = count_tiles(&world, 15, 65, false, true, 1500, 200.0);
+        assert!(c2.tiles < 1500, "the pre-laid dirt band reads unwalled");
+    }
+
+    /// `Spread.Wall`'s solid/walled arm (`WorldGen.cs:3310-3316`): an active
+    /// rim carrying the sweep-2 dirt paint (below the rock layer) keeps it —
+    /// the C# `tile.wall != 0` test bails instead of repainting 2 -> 63.
+    #[test]
+    fn spread_wall_protects_a_sweep_two_dirt_rim_below_the_rock_layer() {
+        let mut world = pocket_world();
+        let rim = world.index(9, 65);
+        world.tiles[rim].wall = 2; // the sweep-2 dirt paint
+        spread_wall(&mut world, 15, 65, 63, 40.0);
+        assert_eq!(world.tiles[rim].wall, 2, "the painted dirt wall protects the rim");
     }
 
     #[test]
@@ -463,7 +514,7 @@ mod tests {
         let mut world = pocket_world();
         let rim = world.index(9, 65);
         world.tiles[rim].wall = 62;
-        spread_wall(&mut world, 15, 65, 59);
+        spread_wall(&mut world, 15, 65, 59, 200.0);
         // The open cells take the wall.
         assert_eq!(world.tile(15, 65).unwrap().wall, 59);
         assert_eq!(world.tile(9, 65).unwrap().wall, 62, "the real wall keeps its wall");
@@ -471,7 +522,7 @@ mod tests {
         // so an active rim carrying only the baseline takes the spread wall
         // (the documented adaptation, module header).
         let mut world2 = pocket_world();
-        spread_wall(&mut world2, 15, 65, 59);
+        spread_wall(&mut world2, 15, 65, 59, 200.0);
         assert_eq!(world2.tile(9, 65).unwrap().wall, 59, "the baseline rim takes it");
         // A fresh world for the wall-0 arm: a spread leaves every open cell
         // paved with a REAL wall, so a second spread on the same world could
@@ -479,13 +530,13 @@ mod tests {
         let mut world3 = pocket_world();
         let u = world3.index(22, 65);
         world3.tiles[u].wall = 0;
-        spread_wall(&mut world3, 15, 65, 61);
+        spread_wall(&mut world3, 15, 65, 61, 200.0);
         assert_eq!(world3.tiles[u].wall, 61, "the unwalled active cell takes it");
         // A walled solid rim cell keeps its wall.
         let mut world4 = pocket_world();
         let i = world4.index(22, 65);
         world4.tiles[i].wall = 62;
-        spread_wall(&mut world4, 15, 65, 61);
+        spread_wall(&mut world4, 15, 65, 61, 200.0);
         assert_eq!(world4.tiles[i].wall, 62, "the real wall survives");
     }
 

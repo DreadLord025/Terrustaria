@@ -13,9 +13,9 @@
 //!
 //! TWO sites remain unclaimed by ANY pushed branch (the full-branch
 //! `git grep` sweep, research/94 §10): the Medusa stone-gaze cry
-//! (`NPC.cs:56403` — d22's style-3 core claims only the 22 plain
+//! (`NPC.cs:57049` — d22's style-3 core claims only the 22 plain
 //! walkers, the 480 gaze block is unported; d40's Medusa is data-only)
-//! and the Big Mimic's projectile-reflect tink (`NPC.cs:66429` — d32's
+//! and the Big Mimic's projectile-reflect tink (`NPC.cs:67291` — d32's
 //! style-87 emits the `reflect_request` scan out-field, but no branch
 //! ports the `ReflectProjectile` body's sound). They land here as pure
 //! staged helpers (the `water_exit_jump`/`vile_spit_queue_cry`
@@ -37,22 +37,23 @@ fn queue(npc: &mut Npc, cue: NpcSoundCue, x: f32, y: f32) {
     npc.wants_sound.push(NpcSoundRequest { cue, x, y });
 }
 
-/// `NPC.cs:56400-56404` (AI_003_Fighters' Medusa 480 block): the
-/// stone-gaze cry. The gaze counter's `num25 == 1` tick plays
+/// `NPC.cs:57046-57050` (AI_003_Fighters' Medusa 480 block): the
+/// stone-gaze cry. The gaze counter's `num26 == 1` tick plays
 /// `PlaySound(4, (int)position.X, (int)position.Y, 17)` (the int
-/// overload, case 4 — NO NextFloat). `num25` is `ai[2] + num22 + num24`
-/// (the gaze windup, `:56400`); the cue queues only on the 1 tick.
-/// Returns `true` on the cry tick. The `NPC_Killed_17` bank row + the
-/// `play_npc_death_int` style-17 arm are landed (research/94 §10).
-pub(crate) fn medusa_gaze_cue(npc: &mut Npc, num25: f32) -> bool {
-    if num25 == 1.0 {
+/// overload, case 4 — NO NextFloat). `num26` is `ai[2] + num23 + num25`
+/// (the gaze windup, `:57046`; num23=180, num25=20); the cue queues
+/// only on the 1 tick. Returns `true` on the cry tick. The
+/// `NPC_Killed_17` bank row + the `play_npc_death_int` style-17 arm are
+/// landed (research/94 §10).
+pub(crate) fn medusa_gaze_cue(npc: &mut Npc, num26: f32) -> bool {
+    if num26 == 1.0 {
         queue(npc, NpcSoundCue::NpcDeath(17), npc.x, npc.y);
         return true;
     }
     false
 }
 
-/// `NPC.cs:66427-66429` (`NPC.ReflectProjectile`, the Big Mimic 473-476's
+/// `NPC.cs:67289-67296` (`NPC.ReflectProjectile`, the Big Mimic 473-476's
 /// expert reflect): the reflect tink. `SoundID.Item150` plays at the
 /// PROJECTILE's position (`proj.position`, not the NPC's). The cue
 /// queues the case-2 Item150 chime (the `Item_150` bank row is landed);
@@ -75,7 +76,7 @@ mod tests {
         Npc::new(NpcKind::ChaosBall, 100.0, 200.0, 1, 0.0)
     }
 
-    /// `NPC.cs:56403` + `:66429` — Medusa's gaze cry on num25==1 and the
+    /// `NPC.cs:57049` + `:67291` — Medusa's gaze cry on num26==1 and the
     /// Big Mimic reflect tink at the projectile position; both pushes
     /// are draw-free.
     #[test]

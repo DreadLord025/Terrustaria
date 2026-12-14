@@ -1,9 +1,9 @@
 //! The capture-mode frame driver — the App-side glue that pumps the
 //! [`crate::capture::CaptureManager`] state machine once per frame at the
 //! C# call sites: `CaptureManager.Instance.DrawTick()` at the `DoDraw` head
-//! (`Main.cs:61729`) and `CaptureManager.Instance.Update(context)` in the
-//! interface pass (`DrawInterface_10_CheckCaptureManager`, `Main.cs:46187`;
-//! the fullscreen-map arm, `Main.cs:62166`).
+//! (`Main.cs:63414`) and `CaptureManager.Instance.Update(context)` in the
+//! interface pass (`DrawInterface_10_CheckCaptureManager`, `Main.cs:47420`;
+//! the fullscreen-map arm, `Main.cs:63871`).
 //!
 //! S1-E-17: the manager + interface + camera plumbing are ported whole
 //! (`crate::capture`); the GPU render half (`Main.DrawCapture`,
@@ -46,9 +46,12 @@ impl CaptureRenderer for PendingCaptureRenderer {
 impl App {
     /// The per-frame capture update — `CaptureManager.Instance.Update`
     /// (`CaptureManager.cs:70-73`) at the interface-pass call site
-    /// (`Main.cs:46187` world / `:62166` map). Runs only in the world branch
-    /// (the capture UI is an in-game interface; the front end never draws
-    /// it). The input snapshot mirrors `Main.mouseX/Y`, `mouseLeft/Right`,
+    /// (`Main.cs:47420` world / `:62166` map). It rides the interface pass, so
+    /// it is gated on the menu/front pair only: the front end never draws the
+    /// capture UI, but the update-side focus pause does NOT stop it
+    /// (`DrawInterface_10_CheckCaptureManager` runs inside `DoDraw`, a13-cap-
+    /// 01-9; `frame.rs` calls this after the `DrawTick` head). The input
+    /// snapshot mirrors `Main.mouseX/Y`, `mouseLeft/Right`,
     /// `mouseLeftRelease`, `MouseWorld`, the `ToggleCameraMode` trigger and
     /// the player gates (`CaptureInterface.cs:984`).
     ///
@@ -68,9 +71,15 @@ impl App {
         // uses (`clicks.rs:1702-1705`): camera + (mouse - screen/2) / zoom.
         let mouse_world_x = self.camera.x + (self.mouse_pos.x - sw * 0.5) / self.zoom;
         let mouse_world_y = self.camera.y + (self.mouse_pos.y - sh * 0.5) / self.zoom;
-        // `Main.screenPosition` — the view's world-px top-left.
-        let screen_position_x = self.camera.x - sw * 0.5 / self.zoom;
-        let screen_position_y = self.camera.y - sh * 0.5 / self.zoom;
+        // `Main.screenPosition` = `Camera.UnscaledPosition`
+        // (`PlayerFocusedScreenPosition`, `Main.cs:64280`: the centre -
+        // `Camera.UnscaledSize * 0.5`), i.e. the UNSCALED world-px top-left.
+        // DragBounds roots its screen box in it (`CaptureInterface.cs:394`,
+        // `:430`), so it must not carry the zoom; the scaled top-left
+        // (`Camera.ScaledPosition`) is only wanted by `FullScreenArea`
+        // (`:1163-1164`) and is rebuilt at that call site.
+        let screen_position_x = self.camera.x - sw * 0.5;
+        let screen_position_y = self.camera.y - sh * 0.5;
         let map_fullscreen = self.map.as_ref().is_some_and(|m| m.open);
         let input = CaptureInput {
             mouse_x: self.mouse_pos.x,
@@ -132,10 +141,19 @@ impl App {
     fn run_capture_toolbar(&mut self, action: ToolbarAction, info: &CaptureWorldInfo) {
         match action {
             ToolbarAction::QuickScreenshot => {
-                // `QuickScreenshot` (`:1161-1172`): the full-screen area.
+                // `QuickScreenshot` (`:1176-1184`) → `FullScreenArea`
+                // (`:1155-1167`): the `Camera.ScaledPosition` / `ScaledSize`
+                // rect. `info` now carries the UNSCALED `Main.screenPosition`
+                // the DragBounds arm needs, so the scaled top-left
+                // (`camera - screen/(2*zoom)`) is rebuilt here.
+                let zoom = self.zoom;
+                let scaled_position = (
+                    self.camera.x - info.screen_width as f32 * 0.5 / zoom,
+                    self.camera.y - info.screen_height as f32 * 0.5 / zoom,
+                );
                 let area = crate::capture::CaptureInterface::full_screen_area(
-                    (info.screen_position_x, info.screen_position_y),
-                    (info.screen_width as f32 / self.zoom, info.screen_height as f32 / self.zoom),
+                    scaled_position,
+                    (info.screen_width as f32 / zoom, info.screen_height as f32 / zoom),
                 );
                 self.start_capture_with_area(area);
             }
@@ -237,7 +255,7 @@ impl App {
     }
 
     /// `CaptureManager.Instance.DrawTick()` (`CaptureManager.cs:99-103`) at
-    /// the `DoDraw` head (`Main.cs:61729`): the countdown advances and a
+    /// the `DoDraw` head (`Main.cs:63414`): the countdown advances and a
     /// started capture drains one chunk. S1-G-13 consumers: with
     /// `TR_LAYER_TARGETS` on, the chunk renders through the family
     /// (`Main.DrawCapture`, `Main.cs:56673-57081`) and the finished image
@@ -266,6 +284,12 @@ impl App {
         // the chunk render — the d54 break-seam convention).
         let mut capture_orb_rand = self.world.frame_rng.clone();
         let capture_spawn_ctx = self.spawn_ctx();
+        // `Main.screenPosition.Y` at `Main.cs:58299` — the LIVE camera top in
+        // unscaled world px (`camera - UnscaledSize*0.5`). The
+        // `CameraSpaceEffects` chunk atmo reads `vector.Y + area.Height*8`
+        // (`:58326`), not the live backbuffer centre. Read BEFORE the disjoint
+        // field borrows below (`screen_size` takes `&self`).
+        let live_screen_position_y = self.camera.y - self.screen_size().1 * 0.5;
         // Disjoint field borrows: the renderer owns gpu/renderer/family +
         // the world state; the capture manager pumps the queue separately.
         let gpu = self.gpu.as_ref().unwrap();
@@ -355,7 +379,9 @@ impl App {
             graveyard_visual_intensity: self.scene_state.graveyard_visual_intensity,
             eclipse_light: self.eclipse_light,
             rain_flash: self.rain.flash(),
-            live_atmo: self.atmo,
+            // `Main.screenPosition.Y` at `Main.cs:58299` (computed above,
+            // before the disjoint field borrows).
+            live_screen_position_y,
             allow_sky_movement: self.window_focused && !self.game_paused,
             bg_style: self.bg_style,
             ug_back: &mut self.ug_back,
@@ -405,8 +431,11 @@ impl App {
             compositor,
             cw,
             entities: Some(entities),
-            frame_buffer: None,
-            scaled_buffer: None,
+            // `CaptureCamera.cs:97`/`:155`: the two capture textures live in
+            // the App across the chunks of one capture (one 2048² alloc per
+            // capture, not per chunk); `finish` returns them to `None`.
+            frame_buffer: &mut self.capture_frame_buffer,
+            scaled_buffer: &mut self.capture_scaled_buffer,
         };
         // The finished-image save (`FinishCapture`, `CaptureCamera.cs:370-
         // 398`): the output buffer is read BEFORE `draw_tick` drops it.
@@ -423,6 +452,11 @@ impl App {
         // `world.frame_rng = orb_rand`).
         self.world.frame_rng = capture_orb_rand;
         if finished {
+            // `CaptureCamera.Dispose`/`FinishCapture` (`:395-399`, `:415-418`):
+            // the capture's framebuffers die with the capture; the next one
+            // allocates fresh (one alloc per capture, not per chunk).
+            self.capture_frame_buffer = None;
+            self.capture_scaled_buffer = None;
             if let Some((data, w, h)) = pending_output {
                 if !data.is_empty() && w > 0 && h > 0 {
                     crate::app::capture_render::save_capture_png(&data, w, h, &pending_name);
@@ -509,5 +543,43 @@ mod tests {
         assert!(app.capture.interface.camera_lock);
         let parked = app.capture.interface.camera_settings.as_ref().unwrap();
         assert_eq!(parked.area, crate::capture::CaptureRect::new(100, 200, 51, 51));
+    }
+
+    /// a13-cap-01-6 (in-file half) — `QuickScreenshot` calls `FullScreenArea`
+    /// (`CaptureInterface.cs:1176-1184` → `:1155-1167`), which reads
+    /// `Camera.ScaledPosition/ScaledSize`. The `CaptureWorldInfo` box is the
+    /// UNSCALED `Main.screenPosition`, so the toolbar must rebuild the scaled
+    /// top-left (`camera - screen/(2*zoom)`, `Camera.cs:12-14`). At zoom 2 the
+    /// pinned area is the half-size box, not the unscaled one.
+    #[test]
+    fn s1_e_17_the_quick_screenshot_rebuilds_the_scaled_area() {
+        let mut app = flow_app(None, vec![], vec![]);
+        app.capture.interface.active = true;
+        app.zoom = 2.0;
+        app.camera = Vec2::new(1600.0, 900.0);
+        let info = CaptureWorldInfo {
+            max_tiles_x: app.world.width,
+            max_tiles_y: app.world.height,
+            screen_width: 1280,
+            screen_height: 720,
+            // The UNSCALED `Main.screenPosition` (`capture_driver.rs:78-79`).
+            screen_position_x: 1600.0 - 1280.0 * 0.5,
+            screen_position_y: 900.0 - 720.0 * 0.5,
+        };
+        app.run_capture_toolbar(ToolbarAction::QuickScreenshot, &info);
+        let parked = app.capture.interface.camera_settings.as_ref().unwrap();
+        let scaled = crate::capture::CaptureInterface::full_screen_area(
+            (1600.0 - 1280.0 * 0.5 / 2.0, 900.0 - 720.0 * 0.5 / 2.0),
+            (1280.0 / 2.0, 720.0 / 2.0),
+        );
+        assert_eq!(
+            parked.area, scaled,
+            "ScaledPosition/ScaledSize rebuilt at zoom 2"
+        );
+        let unscaled = crate::capture::CaptureInterface::full_screen_area(
+            (info.screen_position_x, info.screen_position_y),
+            (1280.0, 720.0),
+        );
+        assert_ne!(parked.area, unscaled, "the unscaled box must not leak in");
     }
 }

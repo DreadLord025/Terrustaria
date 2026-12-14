@@ -108,6 +108,10 @@ impl BatchCursor {
 /// `TileBatch.cs:672-725`, applied to the port's fused range). Pure: takes
 /// the keys, returns the draw order. A key list that is already ascending
 /// (the frozen default: all zeros) returns the identity permutation.
+///
+/// Reference/test-only: the production flush (`crate::sprite::reorder_layered`)
+/// inlines the equivalent `sort_by_key`; this pure form pins the C# behaviour
+/// (`Array.Sort(_batches, 0, _batchCount);`, `TileBatch.cs:675`).
 pub fn sorted_draw_order(keys: &[u64]) -> Vec<u32> {
     let mut order: Vec<u32> = (0..keys.len() as u32).collect();
     order.sort_by_key(|&i| keys[i as usize]);
@@ -116,6 +120,9 @@ pub fn sorted_draw_order(keys: &[u64]) -> Vec<u32> {
 
 /// Whether the sort would move anything (all-zero / already-ascending keys
 /// mean the upload can stay the pre-S1-G-11 straight copy).
+///
+/// Test-only companion to [`sorted_draw_order`]: the production flush inlines
+/// the same `windows(2).any(...)` check rather than calling this.
 pub fn needs_reorder(keys: &[u64]) -> bool {
     keys.windows(2).any(|w| w[0] > w[1])
 }

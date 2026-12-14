@@ -1,5 +1,5 @@
 //! W4-f26 — FindFrame extra wave 3: the NEXT census batch of missing
-//! case ids of `NPC.FindFrame` (`NPC.cs:66684-77370`), counted off the
+//! case ids of `NPC.FindFrame` (`NPC.cs:67548-78849`), counted off the
 //! ascending census after the d44/d46-d49/e13/e14 claims (the pushed
 //! branches read: d44 owns 37/43/46/47/48/56/57/61/62/63/64/67, d46
 //! 150/151/152/156/157/158/159/160/162/163/164/165, d47
@@ -12,7 +12,7 @@
 //! 217/218/219** — the Floaty Gross, the Snow Flinx, the Lost Girl, the
 //! Nymph, the Lihzahrd, the Lihzahrd Crawler, the three post-Plantera
 //! dungeon skeletons, the Spiked Jungle Slime, the Moth, the Cyborg and
-//! the three dye beetles (`ID/NPCID.cs:11041-11115`). It is NOT wired:
+//! the three dye beetles (`ID/NPCID.cs:11435-11509`). It is NOT wired:
 //! the bridge (`Npc::find_frame_wave_extra3`, `npc.rs`) has zero call
 //! sites, and the first eight ids are dispatched LIVE to the verbatim
 //! `npc_findframe_extra1` arms, so this module animates nothing (and
@@ -31,32 +31,34 @@
 //! [`FrameState`]/[`FrameInput`] pair (the `npc_findframe_a.rs` /
 //! `npc_findframe_b.rs` S1-D-3 wave-A/B shape). No arm draws
 //! `Main.rand` (the floater group's dust spawns are types 60/634's,
-//! `NPC.cs:74839-74849` — neither is 182), so the wiring cannot move
+//! `NPC.cs:75788-75799` — neither is 182), so the wiring cannot move
 //! a stream.
 //!
 //! Row convention: the port tracks frame ROW indices, not pixels —
 //! the C#'s `num` (the sheet height / `Main.npcFrameCount[type]`,
-//! `NPC.cs:66694`) cancels out of every comparison, exactly as in
+//! `NPC.cs:67551-67558`) cancels out of every comparison, exactly as in
 //! `npc.rs::find_frame`'s existing arms. The per-kind row counts are
-//! `Main.npcFrameCount` (`Main.cs:67082`'s 697-entry initializer),
+//! `Main.npcFrameCount` (`Main.cs:2047`'s 697-entry initializer),
 //! counted entry-by-entry in [`FindFrameExtra3Kind::frame_count`] and
 //! cross-checked against the port's own `render/entities.rs::
 //! NPC_FRAME_COUNT` table.
 //!
 //! Deliberate skips (recorded in docs/ANALYSIS.md "W4-f26 FindFrame
 //! extra wave 3"):
-//! * the floater group's type-60 dust (`NPC.cs:74839-74843`) and the
-//!   type-634 `Main.rand.Next(10)` dust (`:74844-74849`) — neither is
+//! * the floater group's type-60 dust (`NPC.cs:75788-75792`) and the
+//!   type-634 `Main.rand.Next(10)` dust (`:75793-75799`) — neither is
 //!   182; the 210/211 double-increment + `vx * 0.2` tilt
-//!   (`:74859-74863`) and the 49/51/60/634 `num292--` (`:74867-74870`)
+//!   (`:75809-75813`) and the 49/51/60/634 `num297--` (`:75817-75820`)
 //!   are other kinds' too (182 flaps the FULL 5 rows every 6 ticks);
-//! * the humanoid group's town `ai[0]` pose zones' chat-bubble
-//!   `Main.rand` draws (`:69412`/`:69436`, the 637/638/656 talk pairs
-//!   only — the port's `npc_findframe_pet` owns those kinds). The
-//!   Cyborg (209) is the town member here: his 20-22 zone
-//!   (`:68680-68917`) has no case block, so the current row is held
-//!   and [`find_frame_extra3`] carries that hold; the walk/idle/air
-//!   tail (`:69489-69655`) is carried too. The aiStyle-3 fighters
+//! * the humanoid group's town `ai[0]` pose zones' emote side effects
+//!   (`EmoteBubble.NewBubble*`, with the `Main.rand` pick at
+//!   `:70327`/`:70351`; the 637/638/656 talk pairs only — the port's
+//!   `npc_findframe_pet` owns those kinds). The Cyborg (209) is the
+//!   town member here: his 20-22 zone (`:69559-69796`) has no case
+//!   block, so the current row is held, and the town `ai[0]` ladder
+//!   (`:69541-70402`, [`find_frame_extra3`]) carries the pose strips
+//!   with the emote/dust draws omitted; the walk/idle/air tail
+//!   (`:70404-70570`) is carried too. The aiStyle-3 fighters
 //!   (185/196/198/201/202/203) never leave `ai[0]` 0/1 (the turn
 //!   counter, `NPC.cs:57381-57397` — the wave-B note).
 
@@ -69,46 +71,46 @@
 /// (`ID/NPCID.cs`'s `public const short` rows).
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum FindFrameExtra3Kind {
-    /// `NPCID.FloatyGross` = 182 (`NPCID.cs:11041`) — `case 182`
+    /// `NPCID.FloatyGross` = 182 (`NPCID.cs:11435`) — `case 182`
     /// (the 48/49/51/60/82/… floater group).
     FloatyGross,
-    /// `NPCID.SnowFlinx` = 185 (`NPCID.cs:11047`) — the humanoid
-    /// fighter group (`case 185`, `NPC.cs:68575`).
+    /// `NPCID.SnowFlinx` = 185 (`NPCID.cs:11441`) — the humanoid
+    /// fighter group (`case 185`, `NPC.cs:69454`).
     SnowFlinx,
-    /// `NPCID.LostGirl` = 195 (`NPCID.cs:11067`) — `case 195`.
+    /// `NPCID.LostGirl` = 195 (`NPCID.cs:11461`) — `case 195`.
     LostGirl,
-    /// `NPCID.Nymph` = 196 (`NPCID.cs:11069`) — the humanoid fighter
-    /// group (`case 196`, `NPC.cs:68576`).
+    /// `NPCID.Nymph` = 196 (`NPCID.cs:11463`) — the humanoid fighter
+    /// group (`case 196`, `NPC.cs:69455`).
     Nymph,
-    /// `NPCID.Lihzahrd` = 198 (`NPCID.cs:11073`) — the humanoid
-    /// fighter group (`case 198`, `NPC.cs:68578`).
+    /// `NPCID.Lihzahrd` = 198 (`NPCID.cs:11467`) — the humanoid
+    /// fighter group (`case 198`, `NPC.cs:69457`).
     Lihzahrd,
-    /// `NPCID.LihzahrdCrawler` = 199 (`NPCID.cs:11075`) — `case 199`.
+    /// `NPCID.LihzahrdCrawler` = 199 (`NPCID.cs:11469`) — `case 199`.
     LihzahrdCrawler,
-    /// `NPCID.HeadacheSkeleton` = 201 (`NPCID.cs:11079`) — the
-    /// humanoid fighter group (`case 201`, `NPC.cs:68579`).
+    /// `NPCID.HeadacheSkeleton` = 201 (`NPCID.cs:11473`) — the
+    /// humanoid fighter group (`case 201`, `NPC.cs:69458`).
     HeadacheSkeleton,
-    /// `NPCID.MisassembledSkeleton` = 202 (`NPCID.cs:11081`) — the
-    /// humanoid fighter group (`case 202`, `NPC.cs:68580`).
+    /// `NPCID.MisassembledSkeleton` = 202 (`NPCID.cs:11475`) — the
+    /// humanoid fighter group (`case 202`, `NPC.cs:69459`).
     MisassembledSkeleton,
-    /// `NPCID.PantlessSkeleton` = 203 (`NPCID.cs:11083`) — the
-    /// humanoid fighter group (`case 203`, `NPC.cs:68581`).
+    /// `NPCID.PantlessSkeleton` = 203 (`NPCID.cs:11477`) — the
+    /// humanoid fighter group (`case 203`, `NPC.cs:69460`).
     PantlessSkeleton,
-    /// `NPCID.SpikedJungleSlime` = 204 (`NPCID.cs:11085`) — `case 204`
+    /// `NPCID.SpikedJungleSlime` = 204 (`NPCID.cs:11479`) — `case 204`
     /// (the 1/16/59/… slime group).
     SpikedJungleSlime,
-    /// `NPCID.Moth` = 205 (`NPCID.cs:11087`) — `case 205`.
+    /// `NPCID.Moth` = 205 (`NPCID.cs:11481`) — `case 205`.
     Moth,
-    /// `NPCID.Cyborg` = 209 (`NPCID.cs:11095`) — the humanoid TOWN
-    /// group (`case 209`, `NPC.cs:68584`; `townNPC = true`,
-    /// `NPC.cs:11684`).
+    /// `NPCID.Cyborg` = 209 (`NPCID.cs:11489`) — the humanoid TOWN
+    /// group (`case 209`, `NPC.cs:69463`; `townNPC = true`,
+    /// `NPC.cs:11724`).
     Cyborg,
-    /// `NPCID.CochinealBeetle` = 217 (`NPCID.cs:11111`) — the crab
-    /// group (`case 67/217/218/219`, `NPC.cs:74571-74574`).
+    /// `NPCID.CochinealBeetle` = 217 (`NPCID.cs:11505`) — the crab
+    /// group (`case 67/217/218/219`, `NPC.cs:75519-75522`).
     CochinealBeetle,
-    /// `NPCID.CyanBeetle` = 218 (`NPCID.cs:11113`) — the crab group.
+    /// `NPCID.CyanBeetle` = 218 (`NPCID.cs:11507`) — the crab group.
     CyanBeetle,
-    /// `NPCID.LacBeetle` = 219 (`NPCID.cs:11115`) — the crab group.
+    /// `NPCID.LacBeetle` = 219 (`NPCID.cs:11509`) — the crab group.
     LacBeetle,
 }
 
@@ -134,8 +136,8 @@ impl FindFrameExtra3Kind {
         }
     }
 
-    /// `Main.npcFrameCount[type]` (`Main.cs:67082`'s initializer,
-    /// entry `type` on line `67084 + type/10`, slot `type % 10`) —
+    /// `Main.npcFrameCount[type]` (`Main.cs:2047`'s initializer,
+    /// entry `type` on line `2049 + type/10`, slot `type % 10`) —
     /// cross-checked against `render/entities.rs::NPC_FRAME_COUNT`.
     pub fn frame_count(self) -> u32 {
         match self {
@@ -201,7 +203,7 @@ pub struct FrameState {
 
 /// The per-tick inputs the arms read: `velocity`, `direction`, the
 /// `ai` slots and `aiAction` (the slime group's `num2` motion class,
-/// `NPC.cs:66696-66704`).
+/// `NPC.cs:67560-67575`).
 #[derive(Clone, Copy, Debug)]
 pub struct FrameInput {
     pub vx: f32,
@@ -220,31 +222,243 @@ impl Default for FrameInput {
     }
 }
 
-/// `NPC.FindFrame` (`NPC.cs:66684`) for the extra-wave-3 kinds — one
+/// The Cyborg town-pose row guard repeated by the `ai[0]` branches
+/// (`NPC.cs:69546-69550` and its five repeats): a non-zero row must sit
+/// on the `num60` band's edge (`num60-1`, `-2`, `-4`, `-5`), else the
+/// row resets to 0 with the counter.
+fn cyborg_pose_guard(s: &mut FrameState, num60: u32) {
+    if s.row != 0 {
+        let d = num60.wrapping_sub(s.row);
+        if d.wrapping_sub(1) > 1 && d.wrapping_sub(4) > 1 {
+            s.row = 0;
+            s.counter = 0.0;
+        }
+    }
+}
+
+/// The Cyborg `ai[0] == 6` wave ladder (`NPC.cs:69877-69894`): the row
+/// alternates between `num60 - 5` (hand down) and `num60 - 4` (hand up)
+/// with 6-tick blinks to row 0. The dust burst at `:69879-69893` is a
+/// side effect the machine does not take.
+fn cyborg_wave_row(counter: f32, num60: u32) -> u32 {
+    if counter < 10.0 {
+        0
+    } else if counter < 16.0 {
+        num60 - 5
+    } else if counter < 46.0 {
+        num60 - 4
+    } else if counter < 60.0 {
+        num60 - 5
+    } else if counter < 66.0 {
+        0
+    } else if counter < 72.0 {
+        num60 - 5
+    } else if counter < 102.0 {
+        num60 - 4
+    } else if counter < 108.0 {
+        num60 - 5
+    } else if counter < 114.0 {
+        0
+    } else if counter < 120.0 {
+        num60 - 5
+    } else if counter < 150.0 {
+        num60 - 4
+    } else if counter < 156.0 {
+        num60 - 5
+    } else if counter < 162.0 {
+        0
+    } else if counter < 168.0 {
+        num60 - 5
+    } else if counter < 198.0 {
+        num60 - 4
+    } else if counter < 204.0 {
+        num60 - 5
+    } else if counter < 210.0 {
+        0
+    } else if counter < 216.0 {
+        num60 - 5
+    } else if counter < 246.0 {
+        num60 - 4
+    } else if counter < 252.0 {
+        num60 - 5
+    } else if counter < 258.0 {
+        0
+    } else if counter < 264.0 {
+        num60 - 5
+    } else if counter < 294.0 {
+        num60 - 4
+    } else if counter < 300.0 {
+        num60 - 5
+    } else {
+        0
+    }
+}
+
+/// The Cyborg `ai[0] == 3/4` talk ladder (`NPC.cs:70105-70193`, the
+/// single-player `Main.netMode == 0` arms; the emote bubbles at
+/// `:70182`/`:70186` are skipped). `three` selects the `ai[0] == 3`
+/// strip (`num92`), else the `ai[0] == 4` strip (`num93`).
+fn cyborg_talk_row(counter: f32, num60: u32, three: bool) -> u32 {
+    if three {
+        if counter < 10.0 {
+            0
+        } else if counter < 16.0 {
+            num60 - 5
+        } else if counter < 46.0 {
+            num60 - 4
+        } else if counter < 60.0 {
+            num60 - 5
+        } else if counter < 216.0 {
+            0
+        } else if counter == 216.0 {
+            0
+        } else if counter < 286.0 {
+            if counter % 12.0 < 6.0 {
+                num60 - 2
+            } else {
+                0
+            }
+        } else if counter < 320.0 {
+            0
+        } else if counter == 320.0 {
+            0
+        } else if counter < 420.0 {
+            if counter % 16.0 < 8.0 {
+                num60 - 2
+            } else {
+                0
+            }
+        } else {
+            0
+        }
+    } else if counter <= 70.0 {
+        0
+    } else if counter < 160.0 {
+        if counter % 16.0 < 8.0 {
+            num60 - 2
+        } else {
+            0
+        }
+    } else if counter < 166.0 {
+        num60 - 5
+    } else if counter < 186.0 {
+        num60 - 4
+    } else if counter < 200.0 {
+        num60 - 5
+    } else if counter < 320.0 {
+        0
+    } else if counter < 326.0 {
+        num60 - 1
+    } else {
+        0
+    }
+}
+
+/// The Cyborg `ai[0] == 16/17` nod ladder (`NPC.cs:70208-70398`): both
+/// halves write the same `num97` strip, so `flag6` does not matter.
+/// The `localAI`/`Main.rand` emote pick at `:70296-70397` is skipped.
+fn cyborg_nod_row(counter: f32, num60: u32) -> u32 {
+    if counter < 10.0 {
+        0
+    } else if counter < 16.0 {
+        num60 - 5
+    } else if counter < 22.0 {
+        num60 - 4
+    } else if counter < 28.0 {
+        num60 - 5
+    } else if counter < 34.0 {
+        num60 - 4
+    } else if counter < 40.0 {
+        num60 - 5
+    } else if counter == 40.0 {
+        0
+    } else if counter < 70.0 {
+        num60 - 4
+    } else if counter < 76.0 {
+        num60 - 5
+    } else if counter < 82.0 {
+        num60 - 4
+    } else if counter < 88.0 {
+        num60 - 5
+    } else if counter < 94.0 {
+        num60 - 4
+    } else if counter < 100.0 {
+        num60 - 5
+    } else if counter == 100.0 {
+        0
+    } else if counter < 130.0 {
+        num60 - 4
+    } else if counter < 136.0 {
+        num60 - 5
+    } else if counter < 142.0 {
+        num60 - 4
+    } else if counter < 148.0 {
+        num60 - 5
+    } else if counter < 154.0 {
+        num60 - 4
+    } else if counter < 160.0 {
+        num60 - 5
+    } else if counter == 160.0 {
+        0
+    } else if counter < 220.0 {
+        num60 - 4
+    } else if counter < 226.0 {
+        num60 - 5
+    } else {
+        0
+    }
+}
+
+/// `NPC.GetShootingFrame` (`NPC.cs:67314-67345`) for type 209
+/// (`:67333-67343` post-shift) — the `ai[0] == 12` shooting strip.
+fn cyborg_shooting_frame(circle_y: f32) -> u32 {
+    let mut num: i32 = -4;
+    if circle_y < -0.3 {
+        num = 1;
+    }
+    if circle_y < -0.1 {
+        num = 0;
+    }
+    if circle_y > 0.1 {
+        num = 2;
+    }
+    if circle_y > 0.3 {
+        num = 3;
+    }
+    if num == -4 {
+        num = 1;
+    }
+    if circle_y >= -0.1 {
+        num += 1;
+    }
+    num as u32
+}
+
+/// `NPC.FindFrame` (`NPC.cs:67548`) for the extra-wave-3 kinds — one
 /// tick.
 pub fn find_frame_extra3(kind: FindFrameExtra3Kind, s: &mut FrameState, i: &FrameInput) {
     let count = kind.frame_count();
     match kind {
-        // `case 182` in the floater group (`NPC.cs:74823-74885`,
+        // `case 182` in the floater group (`NPC.cs:75772-75835`,
         // shared with 48/49/51/60/82/93/137/210/211/253/316/634/662/
         // 664): faces by velocity sign (0 leaves the flip alone),
         // tilts `vx * 0.1`, and the 6-tick counter walks the FULL 5
-        // rows — 182 is not in the `num292--` list (49/51/60/634,
-        // `:74867-74870`), not the type-48 `num291 = 5` override
-        // (`:74871-74874`), and not the 210/211 double-increment +
-        // 0.2 tilt (`:74859-74863`). The group's dust spawns are
+        // rows — 182 is not in the `num297--` list (49/51/60/634,
+        // `:75817-75820`), not the type-48 `num296 = 5` override
+        // (`:75821-75824`), and not the 210/211 double-increment +
+        // 0.2 tilt (`:75809-75813`). The group's dust spawns are
         // types 60/634's (the header's skip).
         FindFrameExtra3Kind::FloatyGross => {
-            // `:74850-74857`.
+            // `:75800-75807`.
             if i.vx > 0.0 {
                 s.sprite_dir = 1;
             }
             if i.vx < 0.0 {
                 s.sprite_dir = -1;
             }
-            // `:74858`.
+            // `:75808`.
             s.rotation = i.vx * 0.1;
-            // `:74864-74883` — num291 = 6, num292 = the full count.
+            // `:75814-75833` — num296 = 6, num297 = the full count.
             s.counter += 1.0;
             if s.counter >= 6.0 {
                 s.row += 1;
@@ -254,16 +468,16 @@ pub fn find_frame_extra3(kind: FindFrameExtra3Kind, s: &mut FrameState, i: &Fram
                 s.row = 0;
             }
         }
-        // The humanoid-group case list (`NPC.cs:68575-68581` carries
+        // The humanoid-group case list (`NPC.cs:69454-69460` carries
         // 185/196/198/201/202/203) → the shared fighter walk
-        // (`NPC.cs:68647-69655`) via the wave-B keep-one helper (the
+        // (`NPC.cs:69513-70570`) via the wave-B keep-one helper (the
         // e14 ChaosElemental/FaceMonster delegate precedent). None is
-        // `isLikeATownNPC` (`NPC.cs:6856-6866` — only 453 + the town
-        // flag; the six SetDefaults arms `:11365`/`:11510`/`:11537`/
-        // `:11576`/`:11589`/`:11602` set aiStyle 3, no townNPC), so
-        // `num57` = 0 and the walk wraps at the FULL `npcFrameCount`;
-        // none is a town slime, so `num108` = 6 and `num109` = row 2.
-        // The airborne pin list (`:69647`) carries 201/202 (row 0)
+        // `isLikeATownNPC` (`NPC.cs:6887-6897` — only 453 + the town
+        // flag; the six SetDefaults arms `:11401`/`:11546`/`:11573`/
+        // `:11612`/`:11625`/`:11638` set aiStyle 3, no townNPC), so
+        // `num59` = 0 and the walk wraps at the FULL `npcFrameCount`;
+        // none is a town slime, so `num111` = 6 and `num112` = row 2.
+        // The airborne pin list (`:70562`) carries 201/202 (row 0)
         // but NOT 185/196/198/203 (the group's row 1). None is the
         // 140/489 idle-row-1 pair.
         FindFrameExtra3Kind::SnowFlinx
@@ -295,7 +509,7 @@ pub fn find_frame_extra3(kind: FindFrameExtra3Kind, s: &mut FrameState, i: &Fram
             s.sprite_dir = bs.sprite_dir;
             s.rotation = bs.rotation;
         }
-        // `case 195` (`NPC.cs:73146-73171`): the Lost Girl's transform
+        // `case 195` (`NPC.cs:74094-74119`): the Lost Girl's transform
         // ladder — `ai[0]` selects the row in six 3-tick bands
         // (<3/<6/<9/<12/<15 → rows 0..4, else row 5). No counter,
         // sprite or rotation write; the 7th sheet row is never shown
@@ -315,16 +529,16 @@ pub fn find_frame_extra3(kind: FindFrameExtra3Kind, s: &mut FrameState, i: &Fram
                 5
             };
         }
-        // `case 199` (`NPC.cs:75030-75068`): the Lihzahrd Crawler.
-        // The grounded flip writes only on direction ±1 (`:75031-
-        // 75041`). While the row is below 3 the plain counter steps
-        // every > 6 ticks (`:75042-75050` — the crawl-in band); at
+        // `case 199` (`NPC.cs:75980-76018`): the Lihzahrd Crawler.
+        // The grounded flip writes only on direction ±1 (`:75981-
+        // 75991`). While the row is below 3 the plain counter steps
+        // every > 6 ticks (`:75992-76000` — the crawl-in band); at
         // row >= 3 the AIRBORNE tick breaks with NO write (the row
-        // holds, `:75053-75056`), and the grounded tick accumulates
+        // holds, `:76003-76006`), and the grounded tick accumulates
         // `|vx|` stepping every > 12 over rows 3..7, wrapping > 7
-        // back to 3 (`:75057-75066`).
+        // back to 3 (`:76007-76016`).
         FindFrameExtra3Kind::LihzahrdCrawler => {
-            // `:75031-75041`.
+            // `:75981-75991`.
             if i.vy == 0.0 {
                 if i.direction == 1 {
                     s.sprite_dir = 1;
@@ -334,18 +548,18 @@ pub fn find_frame_extra3(kind: FindFrameExtra3Kind, s: &mut FrameState, i: &Fram
                 }
             }
             if s.row < 3 {
-                // `:75042-75050`.
+                // `:75992-76000`.
                 s.counter += 1.0;
                 if s.counter > 6.0 {
                     s.counter = 0.0;
                     s.row += 1;
                 }
             } else {
-                // `:75053-75056` — the air hold.
+                // `:76003-76006` — the air hold.
                 if i.vy != 0.0 {
                     return;
                 }
-                // `:75057-75066`.
+                // `:76007-76016`.
                 s.counter += i.vx.abs();
                 if s.counter > 12.0 {
                     s.counter = 0.0;
@@ -356,19 +570,19 @@ pub fn find_frame_extra3(kind: FindFrameExtra3Kind, s: &mut FrameState, i: &Fram
                 }
             }
         }
-        // `case 204` in the slime group (`NPC.cs:70801-70846`, shared
+        // `case 204` in the slime group (`NPC.cs:71716-71761`, shared
         // with 1/16/59/71/81/138/147/183/184/225/302/304/333-336/535/
         // 537/658/659/667/676): the `num2` motion class doubles the
         // counter while moving/airborne and triples it while
         // attacking; the 8-tick stride walks the 2-row sheet. The
         // `type == 302 || type == 304` spriteDirection snap
-        // (`:70824-70827`) is the town slimes' — 204 writes no flip.
+        // (`:71739-71742`) is the town slimes' — 204 writes no flip.
         // SAME machine as wave A's slime arm (`npc_findframe_a.rs`,
         // the 1/16/… group) — the verbatim twin keeps this branch
         // self-contained (the d49 scorpion precedent); the merger
         // dedupes to one shared arm.
         FindFrameExtra3Kind::SpikedJungleSlime => {
-            // `NPC.cs:66696-66704` — the num2 motion class.
+            // `NPC.cs:67560-67575` — the num2 motion class.
             let num2 = if i.ai_action == 0 {
                 if i.vy < 0.0 {
                     2
@@ -384,7 +598,7 @@ pub fn find_frame_extra3(kind: FindFrameExtra3Kind, s: &mut FrameState, i: &Fram
             } else {
                 0
             };
-            // `:70828-70845`.
+            // `:71743-71760`.
             s.counter += 1.0;
             if num2 > 0 {
                 s.counter += 1.0;
@@ -400,7 +614,7 @@ pub fn find_frame_extra3(kind: FindFrameExtra3Kind, s: &mut FrameState, i: &Fram
                 s.row = 0;
             }
         }
-        // `case 205` (`NPC.cs:74935-74957`): the Moth's half-tick
+        // `case 205` (`NPC.cs:75885-75907`): the Moth's half-tick
         // flutter — `frameCounter += 0.5` then the <2/<4/<6/<8 bands
         // pick rows 0/1/2/1; the `else` zeroes the counter WITHOUT
         // writing the row (the vanilla quirk — the row HOLDS 1 for
@@ -420,37 +634,255 @@ pub fn find_frame_extra3(kind: FindFrameExtra3Kind, s: &mut FrameState, i: &Fram
             }
         }
         // `case 209` in the humanoid-group case list
-        // (`NPC.cs:68584`) → the shared TOWN walk
-        // (`NPC.cs:68647-69655`). The Cyborg IS `isLikeATownNPC`
-        // (`townNPC = true`, `NPC.cs:11684`), so `num57` =
-        // `ExtraFramesCount[209]` = 10 (`NPCID.cs:10464`) and the walk
-        // band wraps at row 26 - 10 = 16 (rows 2..15). He is not a
-        // town slime (`num108` = 6, `num109` = row 2), not the
-        // 140/489 idle-row-1 pair (idle snaps to row 0), and NOT in
-        // the `:69647` air pin list (the air holds row 1). The `ai[0]`
-        // 20-22 pose zone (`:68680-68917`) has no case block for 209
-        // (not a 637/638/656 pet, not a town slime), so the C# keeps
-        // the row it already had (`num62` → `frame.Y = num62 * num`)
-        // and leaves the counter alone; the chat-bubble `Main.rand`
-        // draws belong to the pet kinds' pair (`:69412`/`:69436`).
+        // (`NPC.cs:69463`) → the shared TOWN walk
+        // (`NPC.cs:69513-70570`). The Cyborg IS `isLikeATownNPC`
+        // (`townNPC = true`, `NPC.cs:11724`), so `num60` =
+        // `Main.npcFrameCount[209] - AttackFrameCount[209]` = 26 - 5 =
+        // 21 (`NPCID.cs:4837` ExtraFramesCount[209] = 10 for the walk
+        // wrap, `NPCID.cs:4839` AttackFrameCount[209] = 5,
+        // `NPCID.cs:4851` AttackTime[209] = 60) and the walk band wraps
+        // at row 26 - 10 = 16 (rows 2..15). He is not a town slime
+        // (`num111` = 6, the row floor is 2), not the 140/489
+        // idle-row-1 pair (idle snaps to row 0), and NOT in the
+        // `:70562` air pin list (the air holds row 1). The town `ai[0]`
+        // ladder (`NPC.cs:69541-70402`) picks the dedicated pose
+        // strips; the 20-22 zone (`:69559-69796`) has no case block for
+        // 209 (not a 637/638/656 pet, not a town slime), so the row
+        // holds. The EmoteBubble / Dust / Gore side effects and the
+        // `Main.rand` draws (`:69840`, `:70327`, `:70351`) are skipped —
+        // no arm draws `Main.rand` (see the module header).
         FindFrameExtra3Kind::Cyborg => {
+            // `:69540` — `npcFrameCount[209] - AttackFrameCount[209]`.
+            let num60 = count - 5;
             if i.vy == 0.0 {
-                // `:68649-68656` — only direction ±1 writes.
+                // `:69528-69535` — only direction ±1 writes.
                 if i.direction == 1 {
                     s.sprite_dir = 1;
                 }
                 if i.direction == -1 {
                     s.sprite_dir = -1;
                 }
-                if (20.0..=22.0).contains(&i.ai[0]) {
-                    // `:68680-68917` — the pose zone: hold the current
+                // `CanTalk` (`NPC.cs:6664-6674`) is true for 209 across
+                // this grounded branch: `isLikeATownNPC && aiStyle == 7
+                // && velocity.Y == 0 && !IsTownPet[209]`.
+                if i.ai[0] == 23.0 {
+                    // `:69541-69557` — the two-frame raise, `ai[1] < 6`
+                    // pins the first frame.
+                    s.counter += 1.0;
+                    cyborg_pose_guard(s, num60);
+                    let mut num63 = if s.counter < 6.0 { num60 - 5 } else { num60 - 4 };
+                    if i.ai[1] < 6.0 {
+                        num63 = num60 - 5;
+                    }
+                    s.row = num63;
+                } else if (20.0..=22.0).contains(&i.ai[0]) {
+                    // `:69559-69796` — the pose zone: hold the current
                     // row and counter (no case block matches 209).
+                } else if i.ai[0] == 2.0 {
+                    // `:69797-69815` — the 40/5 ping-pong between row 0
+                    // and the `num60 - 1` bow frame.
+                    s.counter += 1.0;
+                    if s.row == num60 - 1 && s.counter >= 5.0 {
+                        s.row = 0;
+                        s.counter = 0.0;
+                    } else if s.row == 0 && s.counter >= 40.0 {
+                        s.row = num60 - 1;
+                        s.counter = 0.0;
+                    } else if s.row != 0 && s.row != num60 - 1 {
+                        s.row = 0;
+                        s.counter = 0.0;
+                    }
+                } else if i.ai[0] == 11.0 {
+                    // `:69816-69857` — the raise-and-hold pair. The
+                    // `Main.rand.Next(20) == 0` row reset at `:69840` is
+                    // an RNG draw this machine cannot take (it owns no
+                    // stream), so the raised pose holds instead.
+                    s.counter += 1.0;
+                    if s.row == num60 - 1 && s.counter >= 50.0 {
+                        // `:69819-69845` — the hold.
+                    } else if s.row == 0 && s.counter >= 20.0 {
+                        s.row = num60 - 1;
+                        s.counter = 0.0;
+                    } else if s.row != 0 && s.row != num60 - 1 {
+                        s.row = 0;
+                        s.counter = 0.0;
+                    }
+                } else if i.ai[0] == 5.0 {
+                    // `:69858-69866` — the fixed midpoint frame.
+                    s.row = num60 - 3;
+                    s.counter = 0.0;
+                } else if i.ai[0] == 6.0 {
+                    // `:69867-69899` — the wave ladder.
+                    s.counter += 1.0;
+                    cyborg_pose_guard(s, num60);
+                    s.row = cyborg_wave_row(s.counter, num60);
+                    if s.counter >= 300.0 {
+                        s.counter = 0.0;
+                    }
+                } else if i.ai[0] == 7.0 || i.ai[0] == 19.0 {
+                    // `:69900-69940` — 209 is not a town pet, so the
+                    // gate passes (the `:69917`/`:69933` emote bubbles
+                    // are skipped).
+                    s.counter += 1.0;
+                    cyborg_pose_guard(s, num60);
+                    let c = s.counter;
+                    s.row = if c < 16.0 {
+                        0
+                    } else if c == 16.0 {
+                        0
+                    } else if c < 128.0 {
+                        if c % 16.0 < 8.0 {
+                            num60 - 2
+                        } else {
+                            0
+                        }
+                    } else if c < 160.0 {
+                        0
+                    } else if c == 160.0 {
+                        0
+                    } else if c < 220.0 {
+                        if c % 12.0 < 6.0 {
+                            num60 - 2
+                        } else {
+                            0
+                        }
+                    } else {
+                        0
+                    };
+                    if s.counter >= 220.0 {
+                        s.counter = 0.0;
+                    }
+                } else if i.ai[0] == 9.0 {
+                    // `:69941-69962` — the `ai[1]`-gated reach.
+                    s.counter += 1.0;
+                    cyborg_pose_guard(s, num60);
+                    let mut num76 = if s.counter < 10.0 {
+                        0
+                    } else if s.counter < 16.0 {
+                        num60 - 5
+                    } else {
+                        num60 - 4
+                    };
+                    if i.ai[1] < 16.0 {
+                        num76 = num60 - 5;
+                    }
+                    if i.ai[1] < 10.0 {
+                        num76 = 0;
+                    }
+                    s.row = num76;
+                } else if i.ai[0] == 18.0 {
+                    // `:69963-69996` — the three-band ladder is then
+                    // overwritten by `num78 = npcFrameCount[209] - 2` at
+                    // `:69994`, so the row is the fixed count - 2.
+                    s.counter += 1.0;
+                    cyborg_pose_guard(s, num60);
+                    s.row = count - 2;
+                } else if i.ai[0] == 10.0 || i.ai[0] == 13.0 {
+                    // `:69997-70017` — a 10-tick lead-in then the
+                    // 6-tick sweep over `num60..=num60 + 3`.
+                    s.counter += 1.0;
+                    if s.row != 0 {
+                        let d = s.row.wrapping_sub(num60);
+                        if d > 3 {
+                            s.row = 0;
+                            s.counter = 0.0;
+                        }
+                    }
+                    let c = s.counter;
+                    s.row = if c < 10.0 {
+                        0
+                    } else if c < 16.0 {
+                        num60
+                    } else if c < 22.0 {
+                        num60 + 1
+                    } else if c < 28.0 {
+                        num60 + 2
+                    } else if c < 34.0 {
+                        num60 + 3
+                    } else {
+                        0
+                    };
+                } else if i.ai[0] == 15.0 {
+                    // `:70018-70043` — `ai[1] / AttackTime[209] = 60`
+                    // picks the four attack frames.
+                    s.counter += 1.0;
+                    if s.row != 0 {
+                        let d = s.row.wrapping_sub(num60);
+                        if d > 3 {
+                            s.row = 0;
+                            s.counter = 0.0;
+                        }
+                    }
+                    let num84 = i.ai[1] / 60.0;
+                    s.row = if num84 > 0.65 {
+                        num60
+                    } else if num84 > 0.5 {
+                        num60 + 1
+                    } else if num84 > 0.35 {
+                        num60 + 2
+                    } else if num84 > 0.0 {
+                        num60 + 3
+                    } else {
+                        0
+                    };
+                } else if i.ai[0] == 25.0 {
+                    // `:70044-70047`.
+                    s.row = 1;
+                } else if i.ai[0] == 12.0 {
+                    // `:70048-70060` — `num60 + GetShootingFrame(ai[2])`.
+                    s.counter += 1.0;
+                    if s.row != 0 {
+                        let d = s.row.wrapping_sub(num60);
+                        if d > 4 {
+                            s.row = 0;
+                            s.counter = 0.0;
+                        }
+                    }
+                    s.row = num60 + cyborg_shooting_frame(i.ai[2]);
+                } else if i.ai[0] == 14.0 || i.ai[0] == 24.0 {
+                    // `:70061-70089` — the 12-tick alternation over the
+                    // two raised frames; the `ai[0] == 24` emote/reset
+                    // tail (`:70074-70088`) is carried for completeness.
+                    s.counter += 1.0;
+                    if s.row != 0 {
+                        let d = s.row.wrapping_sub(num60);
+                        if d > 1 {
+                            s.row = 0;
+                            s.counter = 0.0;
+                        }
+                    }
+                    s.row =
+                        if (s.counter % 12.0) * 2.0 < 12.0 { num60 } else { num60 + 1 };
+                    if i.ai[0] == 24.0 && s.counter >= 240.0 {
+                        s.row = 0;
+                    }
+                } else if i.ai[0] == 1001.0 {
+                    // `:70090-70094`.
+                    s.row = num60 - 1;
+                    s.counter = 0.0;
+                } else if i.ai[0] == 3.0 || i.ai[0] == 4.0 {
+                    // `:70095-70194` — the talk pair (`CanTalk` holds).
+                    s.counter += 1.0;
+                    cyborg_pose_guard(s, num60);
+                    s.row = cyborg_talk_row(s.counter, num60, i.ai[0] == 3.0);
+                    if s.counter >= 420.0 {
+                        s.counter = 0.0;
+                    }
+                } else if i.ai[0] == 16.0 || i.ai[0] == 17.0 {
+                    // `:70195-70403` — both halves write the same nod
+                    // strip (`flag6 ? num97 : num97`).
+                    s.counter += 1.0;
+                    cyborg_pose_guard(s, num60);
+                    s.row = cyborg_nod_row(s.counter, num60);
+                    if s.counter >= 420.0 {
+                        s.counter = 0.0;
+                    }
                 } else if i.vx == 0.0 {
-                    // `:69515-69519`.
+                    // `:70404-70434` — the idle snap (209 keeps row 0).
                     s.row = 0;
                     s.counter = 0.0;
                 } else {
-                    // `:69521-69585` — num108 = 6, num109 = row 2.
+                    // `:70436-70499` — num111 = 6, the row floor 2.
                     if s.row < 2 {
                         s.row = 2;
                     }
@@ -460,20 +892,21 @@ pub fn find_frame_extra3(kind: FindFrameExtra3Kind, s: &mut FrameState, i: &Fram
                         s.row += 1;
                         s.counter = 0.0;
                     }
-                    // `:69581-69584` — the ExtraFramesCount-10 wrap.
+                    // `:70496-70499` — the `count - ExtraFramesCount`
+                    // (26 - 10) wrap.
                     if s.row >= count - 10 {
                         s.row = 2;
                     }
                 }
             } else {
-                // `:69642-69646` — the group's air row 1 (209 is not
-                // in the `:69647` pin list).
+                // `:70557-70561` — the group's air row 1 (209 is not
+                // in the `:70562` pin list).
                 s.counter = 0.0;
                 s.row = 1;
             }
         }
         // `case 67/217/218/219` — the crab group
-        // (`NPC.cs:74571-74589`; the Crab 67 is main's, the three dye
+        // (`NPC.cs:75519-75537`; the Crab 67 is main's, the three dye
         // beetles are this wave's). The grounded tick writes
         // `spriteDirection = direction` UNCONDITIONALLY (0 included
         // — not the humanoid ±1 gate), the airborne tick leaves the
@@ -482,11 +915,11 @@ pub fn find_frame_extra3(kind: FindFrameExtra3Kind, s: &mut FrameState, i: &Fram
         FindFrameExtra3Kind::CochinealBeetle
         | FindFrameExtra3Kind::CyanBeetle
         | FindFrameExtra3Kind::LacBeetle => {
-            // `:74575-74578`.
+            // `:75523-75526`.
             if i.vy == 0.0 {
                 s.sprite_dir = i.direction;
             }
-            // `:74579-74588`.
+            // `:75527-75536`.
             s.counter += 1.0;
             if s.counter >= 6.0 {
                 s.counter = 0.0;
@@ -518,7 +951,7 @@ mod tests {
     }
 
     /// The frame-count table agrees with the port's verbatim
-    /// `NPC_FRAME_COUNT` (`Main.cs:67082` initializer cross-check).
+    /// `NPC_FRAME_COUNT` (`Main.cs:2047` initializer cross-check).
     #[test]
     fn f26_frame_counts_match_the_port_table() {
         let table = crate::render::entities::NPC_FRAME_COUNT;
@@ -550,7 +983,7 @@ mod tests {
 
     /// 182 FloatyGross: the 6-tick stride over the FULL 5 rows, the
     /// vx-sign flip (0 holds) and the `vx * 0.1` tilt
-    /// (`NPC.cs:74850-74883`).
+    /// (`NPC.cs:75800-75833`).
     #[test]
     fn f26_floaty_gross_flaps_the_full_five_rows() {
         let rows = rows_over(FindFrameExtra3Kind::FloatyGross, input(2.0, -1.0), 31);
@@ -569,7 +1002,7 @@ mod tests {
 
     /// 185 SnowFlinx: the fighter walk — idle row 0, the |vx|*2+1
     /// accumulator over rows 2..11 (the FULL 12), the air row 1 (185
-    /// is NOT in the `:69647` pin list).
+    /// is NOT in the `:70562` pin list).
     #[test]
     fn f26_snow_flinx_walks_the_full_twelve() {
         let idle = rows_over(FindFrameExtra3Kind::SnowFlinx, input(0.0, 0.0), 3);
@@ -582,7 +1015,7 @@ mod tests {
     }
 
     /// 195 LostGirl: the ai[0] transform ladder — six bands, rows
-    /// 0..5, no counter/sprite writes (`NPC.cs:73146-73171`).
+    /// 0..5, no counter/sprite writes (`NPC.cs:74094-74119`).
     #[test]
     fn f26_lost_girl_ladder_reads_ai0() {
         for (ai0, row) in
@@ -599,7 +1032,7 @@ mod tests {
     }
 
     /// 196 Nymph / 198 Lihzahrd: the same fighter walk over their own
-    /// full sheets (14/16 rows); neither is in the `:69647` air pin
+    /// full sheets (14/16 rows); neither is in the `:70562` air pin
     /// list.
     #[test]
     fn f26_nymph_and_lihzahrd_walk_their_full_sheets() {
@@ -618,7 +1051,7 @@ mod tests {
 
     /// 199 LihzahrdCrawler: the crawl-in band (rows 0..3 at > 6
     /// ticks), then the |vx| walk over rows 3..7 at > 12; the air
-    /// tick at row >= 3 HOLDS everything (`NPC.cs:75030-75068`).
+    /// tick at row >= 3 HOLDS everything (`NPC.cs:75980-76018`).
     #[test]
     fn f26_lihzahrd_crawler_two_bands_and_the_air_hold() {
         // Grounded idle: the plain counter climbs 0..3 (7 ticks a row).
@@ -644,7 +1077,7 @@ mod tests {
         assert_eq!((s.row, s.counter), (2, 0.0));
     }
 
-    /// 201/202 pin row 0 in the air (the `:69647` list); 203 keeps
+    /// 201/202 pin row 0 in the air (the `:70562` list); 203 keeps
     /// the group's row 1. All three walk their full sheets.
     #[test]
     fn f26_dungeon_skeletons_air_pins_split() {
@@ -661,7 +1094,7 @@ mod tests {
 
     /// 204 SpikedJungleSlime: the num2 motion class — idle steps
     /// every 8 ticks, moving every 4, attacking every ~3 (the wave-A
-    /// slime shape, `NPC.cs:70828-70845`).
+    /// slime shape, `NPC.cs:71743-71760`).
     #[test]
     fn f26_spiked_jungle_slime_motion_class() {
         let idle = rows_over(FindFrameExtra3Kind::SpikedJungleSlime, input(0.0, 0.0), 9);
@@ -681,7 +1114,7 @@ mod tests {
     }
 
     /// 205 Moth: the half-tick 0/1/2/1 flutter with the reset-tick
-    /// row-HOLD quirk (`NPC.cs:74935-74957`).
+    /// row-HOLD quirk (`NPC.cs:75885-75907`).
     #[test]
     fn f26_moth_flutter_holds_on_the_reset_tick() {
         let rows = rows_over(FindFrameExtra3Kind::Moth, input(0.0, 0.0), 17);
@@ -709,10 +1142,36 @@ mod tests {
         assert_eq!(s.sprite_dir, -1);
     }
 
+    /// 209 Cyborg: the town `ai[0]` pose ladder — `5` is the fixed
+    /// `num60 - 3` midpoint, `25` is row 1, `1001` is the `num60 - 1`
+    /// bow, `10/13` sweep `num60..=num60 + 3`, `15` reads `ai[1] / 60`
+    /// (`NPC.cs:69541-70402`; `num60` = 26 - 5 = 21).
+    #[test]
+    fn f26_cyborg_pose_ladder_picks_the_strips() {
+        let pose = |ai0: f32, ai1: f32| {
+            let mut s = FrameState::default();
+            let i = FrameInput { ai: [ai0, ai1, 0.0, 0.0], ..Default::default() };
+            find_frame_extra3(FindFrameExtra3Kind::Cyborg, &mut s, &i);
+            s.row
+        };
+        assert_eq!(pose(5.0, 0.0), 18, "num60 - 3");
+        assert_eq!(pose(25.0, 0.0), 1);
+        assert_eq!(pose(1001.0, 0.0), 20, "num60 - 1");
+        assert_eq!(pose(10.0, 0.0), 0, "the 10-tick lead-in");
+        assert_eq!(pose(13.0, 10.0), 0, "the sweep starts after the lead-in");
+        assert_eq!(pose(15.0, 0.0), 0, "ai[1] = 0 -> row 0");
+        assert_eq!(pose(15.0, 60.0), 21, "ai[1] = AttackTime -> num60");
+        // The 20-22 zone still holds whatever the row was.
+        let mut s = FrameState { row: 7, counter: 3.0, ..Default::default() };
+        let i = FrameInput { ai: [20.0, 0.0, 0.0, 0.0], ..Default::default() };
+        find_frame_extra3(FindFrameExtra3Kind::Cyborg, &mut s, &i);
+        assert_eq!((s.row, s.counter), (7, 3.0));
+    }
+
     /// 217/218/219 the dye beetles: the crab group's 6-tick stride
     /// over the full 2 rows, the grounded UNCONDITIONAL flip (0
     /// included), the air tick keeps ticking but holds the flip
-    /// (`NPC.cs:74571-74589`).
+    /// (`NPC.cs:75519-75537`).
     #[test]
     fn f26_dye_beetles_crab_group_six_tick_stride() {
         for k in [
@@ -723,7 +1182,7 @@ mod tests {
             let rows = rows_over(k, input(1.0, 0.0), 13);
             assert_eq!(
                 rows,
-                // `NPC.cs:74579-74588`: `++frameCounter >= 6` steps on the
+                // `NPC.cs:75527-75536`: `++frameCounter >= 6` steps on the
                 // 6th tick (not after it), so row 1 holds ticks 6..11.
                 vec![0, 0, 0, 0, 0, 1, 1, 1, 1, 1, 1, 0, 0],
                 "type {}",

@@ -16,10 +16,12 @@
 //! Deviations (docs/ANALYSIS.md):
 //! * `Main.timeForVisualEffects` / `Main.GlobalTimeWrappedHourly` ride the
 //!   `LightParams` the caller already owns.
-//! * The 725 Noir arm tests `Filters.Scene["Noir"].Opacity`; the tile pass has
-//!   no scene-filter input, so the arm is recorded as the C# `flag3 = true`
-//!   skip (no normal glow) and the Noir overlay itself stays unported — the
-//!   monolith never activates in the port (recorded `scene::noir_intensity`).
+//! * The 725 Noir arm tests `Filters.Scene["Noir"].Opacity`; the overlay maths
+//!   is ported ([`glow_mask_plan_with_noir`] takes the opacity), but the tile
+//!   pass has no scene-filter input yet, so [`glow_mask_plan`] feeds `0.0` and
+//!   the monolith never activates in the port (recorded `scene::noir_intensity`).
+//!   Threading the real opacity through the `GlowMaskInput` builder in
+//!   `render/tiles.rs` waits on the Noir filter reader (cross-file).
 //! * The 633 arm's `tileDrawInfo.finalColor` rides the caller's
 //!   `final_light` output (the `GetFinalLight` chain), not a second copy.
 
@@ -296,8 +298,21 @@ fn lava_light_a(tile_x: i32, tile_y: i32, time: f32, solid_above: bool) -> f32 {
 
 /// `Main.tileGlowMask[type] != -1`'s colour switch + draw ladder
 /// (`TileDrawing.cs:1178-1340`). Returns zero quads when the type has no
-/// record, the 129 `frameX < 324` sentinel arm, and the 725 `flag3` skip.
+/// record and on the 129 `frameX < 324` sentinel arm; the 725 arm draws its
+/// Noir overlay only through [`glow_mask_plan_with_noir`] (opacity `0.0` here).
 pub(crate) fn glow_mask_plan(input: &GlowMaskInput) -> GlowMaskPlan {
+    // The production call has no scene-filter opacity yet (`render/tiles.rs`);
+    // the C# reads `Filters.Scene["Noir"].Opacity`, so the reachable value
+    // without a Noir filter reader is `0f` (overlay suppressed).
+    glow_mask_plan_with_noir(input, 0.0)
+}
+
+/// [`glow_mask_plan`] with the 725 arm's `Filters.Scene["Noir"].Opacity`.
+/// `opacity <= 0` is the C# `opacity > 0f` gate failing.
+pub(crate) fn glow_mask_plan_with_noir(
+    input: &GlowMaskInput,
+    noir_opacity: f32,
+) -> GlowMaskPlan {
     let mut plan = GlowMaskPlan {
         quads: [GlowMaskQuad::default(); 16],
         count: 0,
@@ -418,10 +433,28 @@ pub(crate) fn glow_mask_plan(input: &GlowMaskInput) -> GlowMaskPlan {
                 color = [255, 255, 255, 100];
             }
         }
-        // `:1277-1289` — the Noir arm: only the filter-gated overlay draws,
-        // and `flag3` always suppresses the normal glow. The tile pass has no
-        // filter opacity, so nothing draws (the monolith never activates).
-        725 => skip_normal = true,
+        // `:1295-1307` — the Noir monolith overlay: `Filters.Scene["Noir"]`
+        // `Opacity > 0` AND `tileFrameX % 36 == 0` AND `tileFrameY == 54`
+        // draws ONE `drawTexture.Frame()` quad at `vector + (16, 24)` tinted
+        // `new Color(255, 255, 255, 100) * opacity` (XNA scales all four
+        // channels), mirrored when `tileFrameX >= 36`; `flag3 = true` always
+        // suppresses the normal glow. `drawTexture` is already the swapped
+        // `Glow_{371}` sheet here, so `Frame()` is `[0, 0, width, height]`.
+        // The tile pass carries no scene-filter opacity, so the caller feeds
+        // `0.0` and nothing draws (module header `:19-26`).
+        725 => {
+            if noir_opacity > 0.0 && input.frame_x % 36 == 0 && input.frame_y == 54 {
+                plan.quads[plan.count as usize] = GlowMaskQuad {
+                    sheet,
+                    src: [0, 0, input.width as i32, input.height as i32],
+                    color: xna_scale_color([255, 255, 255, 100], noir_opacity),
+                    offset: [16.0, 24.0],
+                    flip: input.frame_x >= 36,
+                };
+                plan.count += 1;
+            }
+            skip_normal = true;
+        }
         _ => {}
     }
 
@@ -659,8 +692,8 @@ mod tests {
 
     /// The table is the 37-row census (`Main.cs:10024-10068`) and the planner
     /// resolves every row: each non-sentinel kind yields at least one quad at
-    /// an unlit cell, the two skip arms (129 below 324, 725's Noir `flag3`)
-    /// yield none.
+    /// an unlit cell, the two skip arms (129 below 324, 725's Noir `flag3`
+    /// with no active filter) yield none.
     #[test]
     fn the_glow_mask_planner_covers_the_37_kinds() {
         assert_eq!(tr_core::glowmask::TILE_GLOW_RECORDS.len(), 37);
@@ -678,6 +711,34 @@ mod tests {
             }
         }
         assert_eq!(drawn, 35, "37 rows minus the 129/725 skip arms");
+    }
+
+    /// 725 draws its Noir overlay only inside the C# gate
+    /// (`TileDrawing.cs:1295-1307`): a live filter, `frameX % 36 == 0` and
+    /// `frameY == 54`; `flag3` still suppresses the normal glow.
+    #[test]
+    fn the_noir_overlay_needs_a_live_filter_and_the_monolith_frame() {
+        // No active filter: the C# `opacity > 0f` gate fails.
+        assert_eq!(glow_mask_plan_with_noir(&input(725, 0, 54), 0.0).count, 0);
+        // Active filter but off-frame (a wall cell, not the monolith face).
+        assert_eq!(glow_mask_plan_with_noir(&input(725, 12, 54), 1.0).count, 0);
+        assert_eq!(glow_mask_plan_with_noir(&input(725, 0, 0), 1.0).count, 0);
+        let plan = glow_mask_plan_with_noir(&input(725, 0, 54), 0.5);
+        assert_eq!(plan.count, 1, "the overlay quad, and no normal glow");
+        let q = plan.quads()[0];
+        assert_eq!(q.sheet, GlowMaskSheet::Glow(371));
+        assert_eq!(q.src, [0, 0, 16, 16], "drawTexture.Frame()");
+        assert_eq!(q.offset, [16.0, 24.0]);
+        // `new Color(255, 255, 255, 100) * 0.5f` scales all four channels.
+        assert_eq!(q.color, [127, 127, 127, 50]);
+        assert!(!q.flip, "frameX 0 is the unmirrored half");
+        // `tileFrameX >= 36` mirrors the draw; modulo 36 still gates.
+        assert!(glow_mask_plan_with_noir(&input(725, 36, 54), 1.0).quads()[0].flip);
+        // Opacity 1 is the full tint.
+        assert_eq!(
+            glow_mask_plan_with_noir(&input(725, 72, 54), 1.0).quads()[0].color,
+            [255, 255, 255, 100]
+        );
     }
 
     /// 129 opens at `frameX >= 324`: four ring copies + the plain 100-alpha

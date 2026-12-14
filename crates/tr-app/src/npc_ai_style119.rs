@@ -139,12 +139,14 @@ pub struct Style119Outcome {
     pub shots: Vec<DandelionSeed>,
 }
 
-/// `NPCUtils.TargetClosestDownwindFromNPC` (`NPCUtils.cs:300-310`)
+/// `NPCUtils.TargetClosestDownwindFromNPC` (`NPCUtils.cs:298-310`)
 /// over the env slice: the player-only `DownwindFromNPC` filter
 /// (`:38-48` — active, !dead, `|dy| < 100`, `|dx| < 600`, the
 /// wind-sign match), the Distance − aggro pick (the direction-0
-/// no-aggro +1000 penalty), then `ShouldFaceTarget` + `FaceTarget`.
-/// The tank-pet steal is inert (the session_candidate convention).
+/// no-aggro +1000 penalty), the tank-pet arm (`:244-256` —
+/// Distance − 200, both `< best` and `< 200`, plus the 1×1
+/// `Collision.CanHit` centre walk), then `ShouldFaceTarget` +
+/// `FaceTarget` (NPC/TankPet face unconditionally, `NPC.cs:78570`).
 /// RNG-free.
 fn target_closest_downwind(npc: &mut Npc, env: &Style119Env<'_>) {
     let (w, h) = npc.size();
@@ -152,12 +154,19 @@ fn target_closest_downwind(npc: &mut Npc, env: &Style119Env<'_>) {
     let mut best_adj = f32::MAX;
     let mut best_dist = f32::MAX;
     let mut best: i32 = -1;
+    // The winning tank projectile's box (`SearchForTarget`'s
+    // `TargetType.TankPet`), `None` while the owner's own hitbox leads.
+    let mut pet_rect: Option<(i32, i32, i32, i32)> = None;
     for (j, p) in env.players.iter().enumerate() {
         if !p.active || p.dead || p.ghost {
             continue;
         }
-        let pcx = p.x + (p.width / 2) as f32;
-        let pcy = p.y + (p.height / 2) as f32;
+        // `NPCUtils.DownwindFromNPC` uses `player.Center`
+        // (`Entity.cs:50-55`: `position + (width/2f, height/2f)`, FLOAT
+        // halves), not an integer half. The box-centre search below
+        // (targetData.Hitbox.Center) is genuinely integer.
+        let pcx = p.x + p.width as f32 / 2.0;
+        let pcy = p.y + p.height as f32 / 2.0;
         let dx = pcx - center.x;
         let dy = (pcy - center.y).abs();
         let adx = dx.abs();
@@ -178,6 +187,39 @@ fn target_closest_downwind(npc: &mut Npc, env: &Style119Env<'_>) {
             best = j as i32;
             best_adj = adj;
             best_dist = d;
+            pet_rect = None; // the owner's hitbox leads again
+        }
+        // `:244-256` — the tank-pet arm. `!flag` is the plain
+        // `npcTypeNoAggro` read (NOT the `direction != 0` gate of the
+        // player arm's +1000 penalty).
+        if let Some(pet) = p.tank_pet {
+            if !p.npc_type_no_aggro {
+                let pet_cx = pet.x + pet.width as f32 / 2.0;
+                let pet_cy = pet.y + pet.height as f32 / 2.0;
+                let d_pet = (((pet_cx - center.x) * (pet_cx - center.x)
+                    + (pet_cy - center.y) * (pet_cy - center.y)) as f64)
+                    .sqrt() as f32;
+                let adj_pet = d_pet - 200.0;
+                if adj_pet < best_adj
+                    && adj_pet < 200.0
+                    && crate::projectile::can_hit(
+                        env.world,
+                        center.x,
+                        center.y,
+                        1.0,
+                        1.0,
+                        pet_cx,
+                        pet_cy,
+                        1.0,
+                        1.0,
+                    )
+                {
+                    best = j as i32;
+                    best_adj = adj_pet;
+                    best_dist = d_pet;
+                    pet_rect = Some((pet.x as i32, pet.y as i32, pet.width, pet.height));
+                }
+            }
         }
     }
     if best == -1 {
@@ -185,9 +227,13 @@ fn target_closest_downwind(npc: &mut Npc, env: &Style119Env<'_>) {
     }
     let p = &env.players[best as usize];
     npc.target = best;
-    npc.target_rect = (p.x as i32, p.y as i32, p.width, p.height);
-    // ShouldFaceTarget (NPC.cs:77619-77641) — the player arm.
-    let face = if p.dead || (p.npc_type_no_aggro && npc.facing != 0) {
+    // `NearestTargetHitbox` (`:92-98`): the pet's box on a TankPet pick.
+    npc.target_rect = pet_rect.unwrap_or((p.x as i32, p.y as i32, p.width, p.height));
+    // ShouldFaceTarget (`NPC.cs:78560-78597`) — the NPC/TankPet arms are
+    // an unconditional true; the Player arm is the gate below.
+    let face = if pet_rect.is_some() {
+        true
+    } else if p.dead || (p.npc_type_no_aggro && npc.facing != 0) {
         false
     } else {
         let stealth_band = (p.width + p.height + w as i32 + h as i32) as f32 / 4.0 + 800.0;
@@ -313,24 +359,26 @@ pub fn style119_step(npc: &mut Npc, env: &mut Style119Env<'_>) -> Style119Outcom
     out
 }
 
-/// `NPC.FindFrame` case 628 (`NPC.cs:77103-77201`) — the LIVE machine
+/// `NPC.FindFrame` case 628 (`NPC.cs:77103-77201` — the LIVE machine
 /// (the bestiary-dummy arm is the documented skip). `frame_row` is
 /// `frame.Y / num`; `wind` is `Main.WindForVisuals`. The
 /// `spriteDirection = !(wind > 0) ? 1 : -1` write is the caller's.
+/// `NPC.frameCounter` is a DOUBLE (`NPC.cs:6499`): the sway increment is
+/// computed in f32 (`1f + 0.5f * |wind|`, `:78080`) then added as f64.
 pub fn dandelion_find_frame(
     frame_row: u32,
-    frame_counter: f32,
+    frame_counter: f64,
     ai0: f32,
     local_ai0: f32,
     wind: f32,
-) -> (u32, f32) {
+) -> (u32, f64) {
     let mut row = frame_row;
     let mut counter = frame_counter;
     if ai0 == 0.0 {
         // `:77122-77154` — the 6-frame sway.
-        let rate = 8.0f32; // num24
+        let rate = 8.0f64; // num24
         if row == 6 {
-            counter += 1.0 + 0.5 * wind.abs();
+            counter += (1.0f32 + 0.5 * wind.abs()) as f64;
             if counter > rate {
                 counter -= rate;
                 row = 0;
@@ -342,7 +390,7 @@ pub fn dandelion_find_frame(
             counter = 0.0;
             return (row, counter);
         }
-        counter += 1.0 + 0.5 * wind.abs();
+        counter += (1.0f32 + 0.5 * wind.abs()) as f64;
         if counter > rate {
             counter -= rate;
             row += 1;
@@ -368,7 +416,10 @@ pub fn dandelion_find_frame(
         }
     } else if local_ai0 == 1.0 {
         // `:77182-77200` — the charge strip.
-        let mut r = (7.0 + (20.0 - 7.0) * (counter / 80.0)) as i32;
+        // `:78138` — `(int)MathHelper.Lerp(7f, 20f, (float)frameCounter / 80f)`:
+        // the cast to f32 happens BEFORE the divide, so the lerp argument
+        // is f32 even though the counter accumulates in f64.
+        let mut r = (7.0f32 + 13.0f32 * (counter as f32 / 80.0)) as i32;
         if r > 19 {
             r = 19;
         }
@@ -483,6 +534,43 @@ mod tests {
         env.wind_speed_current = -0.5;
         let _ = style119_step(&mut n, &mut env);
         assert_eq!(n.ai[0], 0.0, "no arm against the wind");
+    }
+
+    /// `NPCUtils.cs:244-256` — the downwind pick lets the owning player's
+    /// tank pet win on `distance − 200` beating the player metric and
+    /// being `< 200` itself, with a clear 1×1 centre walk; the target
+    /// rect then comes from the projectile and the TankPet arm faces
+    /// unconditionally (`NPC.cs:78570-78571`).
+    #[test]
+    fn w4_d33_s119_the_tank_pet_steals_the_downwind_pick() {
+        let w = air();
+        let mut rng = UnifiedRandom::new(119);
+        // The dandelion centre is (1011, 1020); the player centre
+        // (1310, 1000) is ~300 away, the pet centre (1105, 1015) ~94.
+        let mut p = cand(1300.0, 979.0);
+        p.tank_pet = Some(crate::npc_target::TankPet {
+            index: 5,
+            x: 1100.0,
+            y: 1010.0,
+            width: 10,
+            height: 10,
+        });
+        let players = [p];
+        let mut n = dandelion(1000.0, 1000.0);
+        n.ai[0] = 1.0; // the armed turret — the pick runs every tick
+        let mut env = Style119Env {
+            world: &w,
+            rng: &mut rng,
+            players: &players,
+            wind_speed_current: 0.5,
+            happy_windy_day: true,
+            net_mode: 0,
+        };
+        let _ = style119_step(&mut n, &mut env);
+        assert_eq!(n.target, 0, "the owner slot stays the target index");
+        assert_eq!(n.target_rect, (1100, 1010, 10, 10), "the pet rect wins");
+        assert_eq!(n.facing, 1, "the pet centre is east of the NPC");
+        assert_eq!(n.direction_y, -1, "the pet centre is above the NPC");
     }
 
     /// `:47037-47054` — the seed burst at localAI[1]==40: the

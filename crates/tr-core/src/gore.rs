@@ -177,18 +177,18 @@ pub trait GoreCollision {
     }
 }
 
-/// W4-d79 PITCH SEAL — the case-39 Drip sound seam (`Gore.cs:953`/`:965`).
+/// W4-d79 PITCH SEAL — the case-39 Drip sound seam (`Gore.cs:1026`/`:1038`).
 /// The pool draws the tile-hit arm's `Main.rand.Next(2)` STYLE pick itself
 /// (the C# call-argument position — BEFORE the PlaySound gate, so a refused
 /// play still spends it) and hands the seam the picked style; the wet arm
-/// (`:965`) passes style 2 with NO style draw. `pitch_rng` is the caller's
+/// (`:1038`) passes style 2 with NO style draw. `pitch_rng` is the caller's
 /// `UpdateGores` stream as a `Next(min, max)` closure — the case's own
 /// `Next(-30, 31) * 0.01` pitch draw (`LegacySoundPlayer.cs:1356`) rides it
 /// INSIDE the play, only past the attenuation gate. Called at the C#
 /// statement position (mid-walk, between gore slots) so the stream order
 /// stays the source's — an after-walk queue would move the pitch draw.
 pub trait GoreSound {
-    /// One `SoundEngine.PlaySound(39, x, y, style)` (`Gore.cs:953`/`:965`).
+    /// One `SoundEngine.PlaySound(39, x, y, style)` (`Gore.cs:1026`/`:1038`).
     fn play_drip(
         &mut self,
         x: i32,
@@ -323,7 +323,11 @@ impl SpriteFrame {
 
 /// One gore record — `Gore.cs:14-42` with the static `goreTime` carried by the
 /// pool ([`GorePool::gore_time`]).
-#[derive(Debug, Clone, Copy, PartialEq, Default)]
+///
+/// `Default` is HAND-WRITTEN (`impl Default for Gore` below) because the C#
+/// field initialisers are not the zero value: `sticky = true`,
+/// `timeLeft = goreTime` and `Frame = new SpriteFrame(1, 1)` (`Gore.cs:34-42`).
+#[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Gore {
     /// `Gore.position` (`Gore.cs:18`).
     pub position: Vec2,
@@ -357,17 +361,49 @@ pub struct Gore {
     /// fallback. The pool refreshes it from its injected size map at spawn
     /// and per update tick (the type can re-type inside `NewGore`).
     pub texture_size: Option<(u32, u32)>,
+    /// The PRE-move `position` of this slot's last update tick — the anchor
+    /// the C#'s two in-tick light blocks read before the final
+    /// `position += velocity`: `UpdateLightningBunnySparks` (`Gore.cs:257-261`)
+    /// and the `IsDrip` 716/1383 arm (`:1126`). Written at the head of
+    /// [`GorePool::update_slot`] and seeded at spawn, so the draw-time light
+    /// feed ([`crate::gore`]'s consumers) reads the exact anchor at any number
+    /// of fixed steps per drawn frame (a18-gl1-8; `position - velocity` was
+    /// exact only at exactly one step and with an unmodified velocity).
+    pub emit_position: Vec2,
+}
+
+/// `new Gore()` — the C# field initialisers, NOT the zero value
+/// (`Gore.cs:34-42`): `sticky = true`, `timeLeft = goreTime` (the
+/// static-constructor 600, `Gore.cs:16`, `:1507-1510`), `Frame = new
+/// SpriteFrame(1, 1)`; every other field is the CLR default.
+impl Default for Gore {
+    fn default() -> Self {
+        Self {
+            position: Vec2::ZERO,
+            velocity: Vec2::ZERO,
+            rotation: 0.0,
+            scale: 0.0,
+            alpha: 0,
+            gore_type: 0,
+            light: 0.0,
+            active: false,
+            sticky: true,
+            time_left: GORE_TIME_DEFAULT,
+            behind_tiles: false,
+            frame_counter: 0,
+            frame: SpriteFrame::new(1, 1),
+            texture_size: None,
+            emit_position: Vec2::ZERO,
+        }
+    }
 }
 
 impl Gore {
-    /// The struct-initializer shape: every field of a fresh `new Gore()`
-    /// (`Gore.cs:18-42`) — `sticky = true`, `timeLeft = goreTime`,
-    /// `Frame = new SpriteFrame(1, 1)`, everything else default.
+    /// The struct-initializer shape: the `new Gore()` record with the pool's
+    /// static `goreTime` in `timeLeft` (`Gore.cs:36`, `:1424-1427`).
     fn fresh(gore_time: i32) -> Self {
         Gore {
-            sticky: true,
             time_left: gore_time,
-            frame: SpriteFrame::new(1, 1),
             ..Gore::default()
         }
     }
@@ -617,6 +653,10 @@ impl GorePool {
             gore.behind_tiles = false;
             gore.light = 0.0;
             gore.position = position;
+            // The pre-move anchor for the two in-tick light blocks
+            // (`Gore.cs:257-261`/`:1126`); `update_slot` re-captures it at the
+            // head of every tick (a18-gl1-8).
+            gore.emit_position = position;
             gore.velocity = velocity;
             gore.velocity.y -= rng.next_range(10, 31) as f32 * 0.1;
             gore.velocity.x += rng.next_range(-20, 21) as f32 * 0.1;
@@ -924,8 +964,8 @@ impl GorePool {
     ///
     /// The remaining drops are the entity-light block (`:1059-1082`, no
     /// light system in `tr-core` yet, S1-E-5) and the drip's ripple
-    /// (`:967`); neither draws a random number. The drip's SOUND
-    /// (`:953`/`:965`, case 39) is ported via the [`GoreSound`] seam
+    /// (`:1040`); neither draws a random number. The drip's SOUND
+    /// (`:1026`/`:1038`, case 39) is ported via the [`GoreSound`] seam
     /// (W4-d79 PITCH SEAL) — the tile-hit arm's `Next(2)` style pick draws
     /// on `rng` at the C# argument position. J8-2 wired the three dust
     /// bursts on the same stage stream: 1218's coin sparkle (`:744-747`),
@@ -944,8 +984,12 @@ impl GorePool {
         sound: &mut dyn GoreSound,
         mut dust: Option<(&mut crate::particles::DustPool, &crate::particles::SpawnCtx)>,
     ) {
-        // `Gore.cs:314-325`: the sticky clamp — the world check first, then
+        // `Gore.cs:319-330`: the sticky clamp — the world check first, then
         // the speed cap.
+        // a18-gl1-8: the pre-move anchor the in-tick light blocks read
+        // (`:257-261` spark, `:1126` drip) — captured before anything this
+        // tick can move the slot.
+        self.slots[num].emit_position = self.slots[num].position;
         // W4-g68: re-read the texture size each tick — callers may re-type a
         // slot through `slot_mut` (the drip rows' paint swaps etc.), and the
         // C#'s `Width`/`Height` getters re-evaluate `TextureAssets.Gore[type]`
@@ -1188,18 +1232,18 @@ impl GorePool {
                 && (gore_type as usize) < crate::gore_id::GORE_COUNT
                 && crate::gore_id::is_drip(gore_type as usize)
             {
-                // `Gore.cs:915-977`: the drip's collision pass.
+                // `Gore.cs:1015-1049`: the drip's collision pass.
                 self.update_drip_collision(rng, world, collision, num, sound);
             } else if self.slots[num].sticky {
-                // `Gore.cs:978-1019`: the sticky gore rests and fades.
+                // `Gore.cs:1051-1091`: the sticky gore rests and fades.
                 self.update_sticky(world, collision, flag, num);
             } else {
-                // `Gore.cs:1020-1023`: the free-floating fade.
+                // `Gore.cs:1093-1096`: the free-floating fade.
                 let alpha = crate::gore_id::disappear_speed_alpha_checked(gore_type);
                 self.slots[num].alpha += 2 * alpha;
             }
         }
-        // `Gore.cs:1025-1042`: the 907-909 slope pass.
+        // `Gore.cs:1098-1113`: the 907-909 slope pass.
         if (907..=909).contains(&gore_type) {
             let num37 = (self.collision_sheet_size(num) as f32 * 0.9) as i32;
             let num37 = num37 as f32;
@@ -1468,12 +1512,12 @@ impl GorePool {
         }
     }
 
-    /// `Gore.Update`'s drip collision pass (`Gore.cs:915-977`). Documented
-    /// drops: the 716/1383 shimmer light (`:917-941`, needs
+    /// `Gore.Update`'s drip collision pass (`Gore.cs:1015-1049`). Documented
+    /// drops: the 716/1383 shimmer light (`:933-1014`, needs
     /// `LiquidRenderer.GetShimmerBaseColor`) and the water-shader ripple
-    /// (`:967`) — neither draws a random number. The case-39 sound
-    /// (`:953`/`:965`) is PORTED (W4-d79 PITCH SEAL) via [`GoreSound`]:
-    /// the `flag4` quiet kinds (716/717/943/1160-1162, `:942`) skip both
+    /// (`:1040`) — neither draws a random number. The case-39 sound
+    /// (`:1026`/`:1038`) is PORTED (W4-d79 PITCH SEAL) via [`GoreSound`]:
+    /// the `flag4` quiet kinds (716/717/943/1160-1162, `:1015`) skip both
     /// arms; the tile-hit arm draws ONE `Next(2)` style pick at the C#
     /// argument position (before the gate), the wet arm passes style 2
     /// draw-free.
@@ -1485,7 +1529,7 @@ impl GorePool {
         num: usize,
         sound: &mut dyn GoreSound,
     ) {
-        // `:942` — the quiet drip kinds play neither arm.
+        // `:1015` — the quiet drip kinds play neither arm.
         let gore_type = self.slots[num].gore_type;
         let flag4 = gore_type == 716
             || gore_type == 717
@@ -1499,7 +1543,7 @@ impl GorePool {
                 self.slots[num].frame.current_row = 10;
                 self.slots[num].frame_counter = 0;
                 if !flag4 {
-                    // `:953` — `PlaySound(39, (int)X + 8, (int)Y + 8,
+                    // `:1026` — `PlaySound(39, (int)X + 8, (int)Y + 8,
                     // Main.rand.Next(2))`: the style pick is the call
                     // ARGUMENT (drawn even when the gate refuses); the
                     // casts truncate toward zero.
@@ -1514,15 +1558,15 @@ impl GorePool {
                 self.slots[num].frame.current_row = 10;
                 self.slots[num].frame_counter = 0;
                 if !flag4 {
-                    // `:965` — the wet arm's fixed style 2, NO style draw.
+                    // `:1038` — the wet arm's fixed style 2, NO style draw.
                     let x = self.slots[num].position.x as i32 + 8;
                     let y = self.slots[num].position.y as i32 + 8;
                     sound.play_drip(x, y, 2, &mut |lo, hi| rng.next_range(lo, hi));
                 }
-                // `:967` — the water-shader ripple stays dropped (no
+                // `:1040` — the water-shader ripple stays dropped (no
                 // WaterDistortion filter in the port; draw-free).
             }
-            // `:969-975` — the drip settles on the liquid surface.
+            // `:1042-1048` — the drip settles on the liquid surface.
             let num34 = (self.slots[num].position.x + 8.0) as i32 / 16;
             let num35 = (self.slots[num].position.y + 14.0) as i32 / 16;
             if let Some(t) = world.tile(num34, num35) {
@@ -1535,7 +1579,7 @@ impl GorePool {
         }
     }
 
-    /// `Gore.Update`'s sticky arm (`Gore.cs:978-1019`): the tile pass at the
+    /// `Gore.Update`'s sticky arm (`Gore.cs:1051-1091`): the tile pass at the
     /// texture-derived size (the `IsLoaded` arms read the packed sheet's
     /// `min(Width, Height)` and fall back to the C#'s `32f` when unloaded,
     /// `4f` for the ogre-spit rows), the rest friction and the fade.
@@ -1998,7 +2042,7 @@ impl GorePool {
         if vector4 != vector5 {
             self.slots[num].velocity.y = -1.0;
         }
-        // `:1180` — `(Width, Height) * 0.5f + position`: the source-rect
+        // `:1254` - `(Width, Height) * 0.5f + position`: the source-rect
         // half-size when the sheet is packed (the W4-g68 asset seam), the
         // C#'s `1f` fallback otherwise.
         let point2 = to_tile_coordinates(
@@ -2153,6 +2197,23 @@ mod tests {
         assert_eq!(gore.velocity.y, -1.0);
     }
 
+    /// `new Gore()` (`Gore.cs:34-42`): the field initialisers are NOT the zero
+    /// value — `sticky = true`, `timeLeft = goreTime`, `Frame = new
+    /// SpriteFrame(1, 1)` — so `Default` is hand-written rather than derived.
+    #[test]
+    fn gore_default_mirrors_the_csharp_field_initialisers() {
+        let g = Gore::default();
+        assert!(g.sticky, "Gore.cs:34");
+        assert_eq!(g.time_left, GORE_TIME_DEFAULT, "Gore.cs:36 + the static 600");
+        assert_eq!(g.frame, SpriteFrame::new(1, 1), "Gore.cs:42");
+        assert!(!g.active);
+        assert_eq!(g.texture_size, None);
+        // The pool's spawn record is the same shape with the pool's static
+        // `goreTime` (`Gore.cs:1424-1427`).
+        assert_eq!(Gore::fresh(GORE_TIME_DEFAULT), g);
+        assert_eq!(Gore::fresh(0).time_left, 0);
+    }
+
     /// `Gore.cs:1355-1360` — the `IsDrip` row: 15 frames, behind the tiles
     /// and three times the life.
     #[test]
@@ -2171,6 +2232,12 @@ mod tests {
 
     /// W4-d79 PITCH SEAL — a recording [`GoreSound`] seam: every play's
     /// `(x, y, style)` plus the pitch draws it consumed.
+    ///
+    /// The `(-30, 31)` bounds below are the FAÇADE's, not `gore.rs`'s: the
+    /// production `update_drip_collision` hands the seam a closure and the
+    /// adapter (`crates/tr-app/src/audio.rs`) chooses the range, so this
+    /// witness pins the call shape (one draw, after the style pick) only; the
+    /// real range is pinned by audio.rs's own `play_drip` test (a18-g4-4).
     struct RecordingDripSound {
         plays: Vec<(i32, i32, i32)>,
         pitch_draws: Vec<(i32, i32, i32)>,
@@ -2211,7 +2278,7 @@ mod tests {
         }
     }
 
-    /// W4-d79 PITCH SEAL — `Gore.cs:953`: the tile-hit arm draws ONE
+    /// W4-d79 PITCH SEAL — `Gore.cs:1026`: the tile-hit arm draws ONE
     /// `Next(2)` style pick at the argument position, then the seam's
     /// `Next(-30, 31)` pitch draw, in that order, on the walk's stream;
     /// the frame jumps to 10 and the play lands at `(int)pos + 8`.
@@ -2235,7 +2302,7 @@ mod tests {
         assert_eq!(pool.slot(0).frame.current_row, 10, "the hit jumps the sheet to 10");
     }
 
-    /// W4-d79 PITCH SEAL — `Gore.cs:965`: the wet arm passes the FIXED
+    /// W4-d79 PITCH SEAL — `Gore.cs:1038`: the wet arm passes the FIXED
     /// style 2 with NO style draw — only the pitch draw rides the stream.
     #[test]
     fn w4_d79_the_drip_wet_arm_plays_style_two_without_a_style_draw() {
@@ -2253,9 +2320,11 @@ mod tests {
         assert_eq!(rng.idx, 3, "ONE draw past the spawn pair — no Next(2)");
     }
 
-    /// W4-d79 PITCH SEAL — `Gore.cs:942`: the quiet kinds (716/717/943/
+    /// W4-d79 PITCH SEAL — `Gore.cs:1015`: the quiet kinds (716/717/943/
     /// 1160-1162) skip BOTH arms — zero plays, zero draws, the frame still
-    /// jumps to 10.
+    /// jumps to 10. The two arms are driven separately (`hit` = the tile
+    /// collision, then `wet` on a fresh row): with `hit: true` the wet arm
+    /// (`Gore.cs:1030-1041`) is unreachable, so a second pass pins it.
     #[test]
     fn w4_d79_the_quiet_drip_kinds_play_nothing_and_draw_nothing() {
         for kind in [716, 717, 943, 1160, 1161, 1162] {
@@ -2267,9 +2336,17 @@ mod tests {
             pool.slot_mut(0).frame_counter = 0;
             let mut sound = RecordingDripSound { plays: Vec::new(), pitch_draws: Vec::new() };
             pool.update(&mut rng, &world, &DripCollision { hit: true, wet: true }, 0.0, &mut sound, None);
-            assert!(sound.plays.is_empty(), "kind {kind} is flag4-quiet");
+            assert!(sound.plays.is_empty(), "kind {kind} is flag4-quiet on the tile-hit arm");
             assert_eq!(rng.idx, 2, "kind {kind} draws nothing past the spawn pair");
             assert_eq!(pool.slot(0).frame.current_row, 10);
+            // The wet arm alone: reset the row so the `currentRow < 10` gate
+            // admits it, then a dry tile collision with the wet probe armed.
+            pool.slot_mut(0).frame.current_row = 7;
+            pool.slot_mut(0).frame_counter = 0;
+            pool.update(&mut rng, &world, &DripCollision { hit: false, wet: true }, 0.0, &mut sound, None);
+            assert!(sound.plays.is_empty(), "kind {kind} is flag4-quiet on the wet arm too");
+            assert_eq!(rng.idx, 2, "kind {kind}: the wet arm draws nothing either");
+            assert_eq!(pool.slot(0).frame.current_row, 10, "the wet hit still jumps to 10");
         }
     }
 
@@ -2395,8 +2472,8 @@ mod tests {
 
     /// The ROADMAP's S1-E-4 lifecycle: spawn → `timeLeft` countdown →
     /// alpha fade → deactivation, at the sticky row's one point per tick
-    /// (`Gore.cs:1011-1018`). The spawn sits mid-world because
-    /// `Gore.cs:314-325` probes the world every tick and a gore that drifts
+    /// (`Gore.cs:1084-1091`). The spawn sits mid-world because
+    /// `Gore.cs:319-330` probes the world every tick and a gore that drifts
     /// out is deactivated before the fade can finish.
     #[test]
     fn the_sticky_gore_counts_down_then_fades_out() {
@@ -2426,18 +2503,20 @@ mod tests {
         assert_eq!(pool.slot(0).alpha, 255);
     }
 
-    /// The free-floating fade (`Gore.cs:1020-1023`) is twice the
-    /// `DisappearSpeedAlpha` row: a default type dies after 128 ticks.
+    /// The free-floating fade (`Gore.cs:1093-1096`) is twice the
+    /// `DisappearSpeedAlpha` row: with `goreTime == 0` every type spawns
+    /// non-sticky (`:1415-1418`) and the arm dies after 128 ticks.
     #[test]
     fn the_free_gore_fades_at_double_speed() {
         let mut pool = GorePool::new();
+        // `Gore.cs:1415-1418`: `goreTime == 0` makes every spawn non-sticky —
+        // the only reachable route to the free-floating arm at the default 600.
+        pool.gore_time = 0;
         let mut rng = VecRng::new(vec![10, 20]);
         let world = world();
         let idx = pool.new_gore(&mut rng, &world, Vec2::new(500.0, 900.0), Vec2::ZERO, 1, 1.0);
         assert_eq!(idx, 0);
-        // `Gore.cs:1341-1354` makes every non-listed type sticky; clear it so
-        // the tick takes the free-floating arm.
-        pool.slot_mut(0).sticky = false;
+        assert!(!pool.slot(0).sticky, "goreTime 0 is the non-sticky arm");
         let collisions = NoCollision;
         for _ in 0..127 {
             pool.update(&mut rng, &world, &collisions, 0.0, &mut NoGoreSound, None);
@@ -2478,7 +2557,9 @@ mod tests {
     }
 
     // ---- W4-g68: Gore_UpdateLeaf, the leaf physics the foliage shed now
-    // rides (WRITTEN NOT RUN — code-only mode). ----
+    // rides. The witnesses carry no `#[ignore]`, so a `cargo test -p tr-core`
+    // run executes them; their recorded result lives in `docs/PORT_MAP.md`'s
+    // W4-g68 row (a18-g4-6: this marker used to claim "WRITTEN NOT RUN"). ----
 
     /// A pass-through collision seam: both probes return their inputs, so
     /// the leaf's own velocity math is observable without tile interference.
@@ -2901,39 +2982,62 @@ mod tests {
         assert!(!g.sticky, "the sticky flag is unconditional");
     }
 
-    /// The falling-leaf liquid probe (`Gore.cs:1180`) centres on
-    /// `(Width, Height) * 0.5 + position`. Use a 1-column × 1-row sheet
-    /// (12×12, no padding cut) so the half-size is 6: pos.x 170.1 − the
-    /// tick's −sin(π/180) drift + 6 ≈ 176.08 → tile 11, while the 1f
-    /// fallback's +0.5 stays in tile 10. The liquid in THAT cell flips
-    /// `velocity.Y` to −1 (the rest sentinel).
+    /// The falling-leaf liquid probe (`Gore.cs:1254`) centres on
+    /// `(Width, Height) * 0.5 + position` — the SOURCE-RECT cell times the
+    /// scale, not the raw asset size. A 36×20 sheet on a **2×2 frame** gives
+    /// a 16×8 cell (half 8×4): the probe lands on tile (11, 19) and the
+    /// liquid there flips `velocity.Y` to −1 (the rest sentinel). The raw
+    /// sheet's (36, 20) half — what a `Width`/`Height` swap to the asset size
+    /// would give — would land on (11, 20), and the seam-less 1f fallback on
+    /// (10, 19); both are dry.
     #[test]
     fn w4_g68_the_fall_probe_uses_the_sheet_half_size() {
         let mut world = leaf_physics_world();
-        // The probe box is `(vector.x, vector.y + 6, 4, 4)` with
-        // vector = pos + (4, 0) → (174, 306..310); tile 11 spans x
-        // 176..192 (overlap) and the liquid rect must reach y < 310:
-        // liquid 16 → top 304 + 1 = 305 (the fd9415f3 fixture lesson).
+        // vector = pos + (4, 0) → (174, 311); the probe box is
+        // `(vector.x, vector.y + 6, 4, 4)` → (174, 317..321). Tile 11 spans
+        // x 176..192 (overlap) and the liquid rect must reach y < 321:
+        // liquid 16 → top 305, height 15 → 305..320.
         let i = world.index(11, 19);
         world.tiles[i].liquid = 16;
         let mut pool = GorePool::new();
-        pool.set_texture_sizes(std::collections::HashMap::from([(910, (12, 12))]));
-        spawn_leaf(&mut pool, &world, Vec2::new(170.1, 300.0));
-        // The leaf frame is 32×8; pin it to 1×1 for this probe witness (the
-        // C# reads whatever frame the slot carries — a paint-swapped leaf
-        // can ride any cell shape).
-        pool.slot_mut(0).frame = SpriteFrame::new(1, 1);
+        pool.set_texture_sizes(std::collections::HashMap::from([(910, (36, 20))]));
+        spawn_leaf(&mut pool, &world, Vec2::new(170.1, 311.0));
+        // The leaf frame is 32×8 on the retail sheet; pin the 2×2 framed cell
+        // this witness needs (the C# reads whatever frame the slot carries —
+        // a paint-swapped leaf can ride any cell shape).
+        pool.slot_mut(0).frame = SpriteFrame::new(2, 2);
         pool.update(&mut VecRng::new(vec![]), &world, &FreeCollision, 0.0, &mut NoGoreSound, None);
+        assert_eq!(pool.slot(0).width(), 16.0, "36/2 − 2, not the raw 36");
+        assert_eq!(pool.slot(0).height(), 8.0, "20/2 − 2, not the raw 20");
         assert_eq!(
             pool.slot(0).velocity.y,
             -1.0,
-            "the sheet-sized probe found the liquid at tile 11"
+            "the framed (8, 4) half probes the liquid at tile (11, 19)"
         );
-        // Without the seam the probe reads tile 10 (dry) and keeps falling.
+        // The same sheet on a 1×1 frame is the whole 36×20 cell (half 18×10):
+        // the probe moves to (11, 20), misses the liquid and the leaf keeps
+        // falling — this is what a raw-asset-size read would do.
+        let mut raw = GorePool::new();
+        raw.set_texture_sizes(std::collections::HashMap::from([(910, (36, 20))]));
+        spawn_leaf(&mut raw, &world, Vec2::new(170.1, 311.0));
+        raw.slot_mut(0).frame = SpriteFrame::new(1, 1);
+        raw.update(&mut VecRng::new(vec![]), &world, &FreeCollision, 0.0, &mut NoGoreSound, None);
+        assert_eq!(raw.slot(0).width(), 36.0);
+        assert_eq!(raw.slot(0).velocity.y, std::f32::consts::PI / 180.0, "still falling");
+        // Without the seam `Width`/`Height` are the C# 1f fallback → tile
+        // (10, 19), dry, and exactly one π/180 fall step (NOT the open-ground
+        // resume sentinel 0.1), with the life still running and alpha clear.
         let mut bare = GorePool::new();
-        spawn_leaf(&mut bare, &world, Vec2::new(170.1, 300.0));
+        spawn_leaf(&mut bare, &world, Vec2::new(170.1, 311.0));
         bare.update(&mut VecRng::new(vec![]), &world, &FreeCollision, 0.0, &mut NoGoreSound, None);
-        assert!(bare.slot(0).velocity.y > 0.0);
+        let b = bare.slot(0);
+        assert!(
+            (b.velocity.y - std::f32::consts::PI / 180.0).abs() < 1e-6,
+            "the kept-falling increment, not the 0.1 resume sentinel (got {})",
+            b.velocity.y
+        );
+        assert_eq!(b.time_left, GORE_TIME_DEFAULT - 1, "the life keeps counting");
+        assert_eq!(b.alpha, 0, "no resume fade (the 0.1 arm writes alpha 20+)");
     }
 
     /// The ground freeing up under a resting leaf resumes the fall
@@ -2983,10 +3087,24 @@ mod tests {
 
     /// The J8-2 probe seam: the frozen player-hit speed and solid answer the
     /// gore death probes read (no geometry — the rectangle maths is the App
-    /// seam's `AppGoreCollision` test).
+    /// seam's `AppGoreCollision` test), plus the forwarded `(position, Width,
+    /// Height)` box each probe receives (`Gore.cs:804`, `:864`, `:876`).
     struct ProbeCollision {
         player: Option<f32>,
         solid: bool,
+        player_box: std::cell::Cell<Option<(Vec2, i32, i32)>>,
+        solid_box: std::cell::Cell<Option<(Vec2, i32, i32)>>,
+    }
+
+    impl ProbeCollision {
+        fn new(player: Option<f32>, solid: bool) -> Self {
+            Self {
+                player,
+                solid,
+                player_box: std::cell::Cell::new(None),
+                solid_box: std::cell::Cell::new(None),
+            }
+        }
     }
 
     impl GoreCollision for ProbeCollision {
@@ -3015,10 +3133,12 @@ mod tests {
         ) -> (Vec2, Vec2) {
             (position, velocity)
         }
-        fn player_rect_probe(&self, _position: Vec2, _w: i32, _h: i32) -> Option<f32> {
+        fn player_rect_probe(&self, position: Vec2, w: i32, h: i32) -> Option<f32> {
+            self.player_box.set(Some((position, w, h)));
             self.player
         }
-        fn solid_collision(&self, _world: &World, _position: Vec2, _w: i32, _h: i32) -> bool {
+        fn solid_collision(&self, _world: &World, position: Vec2, w: i32, h: i32) -> bool {
+            self.solid_box.set(Some((position, w, h)));
             self.solid
         }
     }
@@ -3056,6 +3176,7 @@ mod tests {
     /// `Dust.NewDust` per `(float)l < Width*scale*0.8` iteration, each six
     /// stream draws, then `noGravity/alpha 100/scale = this.scale` writes.
     /// The two wind rolls at `:847-848` come first; no timeLeft rolls.
+    /// The gore's 0.5 scale is the `:924` override — 1.0 would be unchanged.
     #[test]
     fn j8_2_the_pages_death_burst_rolls_the_dust_loop() {
         let world = world();
@@ -3066,11 +3187,11 @@ mod tests {
             s.active = true;
             s.gore_type = 411;
             s.time_left = 0;
-            s.scale = 1.0;
+            s.scale = 0.5;
             s.position = Vec2::new(100.0, 100.0);
             s.velocity = Vec2::new(0.0, 1.0);
         }
-        let n = j8_2_burst_len(10.0, 1.0);
+        let n = j8_2_burst_len(10.0, 0.5);
         let mut draws = vec![0i32; 2];
         for _ in 0..n {
             draws.extend_from_slice(&[0, 0, 0, 0, 0, 0]);
@@ -3081,20 +3202,24 @@ mod tests {
         pool.update(
             &mut rng,
             &world,
-            &ProbeCollision { player: None, solid: false },
+            &ProbeCollision::new(None, false),
             0.0,
             &mut NoGoreSound,
             Some((&mut dust, &ctx)),
         );
         assert_eq!(rng.idx, 2 + 6 * n as usize, "two wind rolls + 6 per dust");
         assert_eq!(pool.slot(0).alpha, 255);
+        assert!(!pool.slot(0).active, "alpha 255 deactivates the page");
         let live = j8_2_live_dust(&dust, 176);
         assert_eq!(live.len(), n as usize, "the 176 burst count");
         for &i in &live {
             let d = dust.slot(i);
             assert!(d.no_gravity);
             assert_eq!(d.alpha, 100);
-            assert_eq!(d.scale, 1.0, "the gore scale is copied");
+            assert_eq!(
+                d.scale, 0.5,
+                "the gore scale override (`Gore.cs:924`), not the 1.0 NewDust default"
+            );
         }
     }
 
@@ -3125,10 +3250,8 @@ mod tests {
             let mut rng = VecRng::new(draws);
             let mut dust = crate::particles::DustPool::new();
             let ctx = j8_2_ctx();
-            let collision = ProbeCollision {
-                player: (probe == "player").then_some(0.0),
-                solid: probe == "solid",
-            };
+            let collision =
+                ProbeCollision::new((probe == "player").then_some(0.0), probe == "solid");
             pool.update(
                 &mut rng,
                 &world,
@@ -3140,6 +3263,10 @@ mod tests {
             assert_eq!(pool.slot(0).time_left, 0, "{probe} kills the page");
             assert_eq!(rng.idx, 2 + 6 * n as usize, "{probe}: no timeLeft rolls");
             assert_eq!(j8_2_live_dust(&dust, 176).len(), n as usize);
+            // `Gore.cs:864`/`:876` forward `(int)(Width*scale)` as the box.
+            let want_box = Some((Vec2::new(100.0, 100.0), 10, 10));
+            assert_eq!(collision.player_box.get(), want_box, "{probe}: player box");
+            assert_eq!(collision.solid_box.get(), want_box, "{probe}: solid box");
         }
         // A/B: no probe → the three death rolls and NO dust.
         let mut pool = GorePool::new();
@@ -3158,7 +3285,7 @@ mod tests {
         pool.update(
             &mut rng,
             &world,
-            &ProbeCollision { player: None, solid: false },
+            &ProbeCollision::new(None, false),
             0.0,
             &mut NoGoreSound,
             Some((&mut dust, &ctx)),
@@ -3166,6 +3293,58 @@ mod tests {
         assert_eq!(rng.idx, 5, "two wind rolls + the three timeLeft rolls");
         assert_eq!(pool.slot(0).time_left, 484, "0-1-5-10");
         assert!(j8_2_live_dust(&dust, 176).is_empty());
+    }
+
+    /// J8-2 (pages burst remap) — `Gore.cs:906-918`: the page's death burst
+    /// type is remapped per range, 416-420 → 177, 421-425 → 178, 426-430 →
+    /// 179; every other page keeps the 176 default.
+    #[test]
+    fn j8_2_the_pages_burst_remaps_the_dust_type() {
+        let world = world();
+        let n = j8_2_burst_len(10.0, 1.0);
+        for (page, burst) in [(416, 177), (421, 178), (426, 179)] {
+            let mut pool = GorePool::new();
+            pool.set_texture_sizes(std::collections::HashMap::from([(page, (10, 10))]));
+            {
+                let s = pool.slot_mut(0);
+                s.active = true;
+                s.gore_type = page;
+                s.time_left = 0;
+                s.scale = 1.0;
+                s.position = Vec2::new(100.0, 100.0);
+            }
+            let mut draws = vec![0i32; 2];
+            for _ in 0..n {
+                draws.extend_from_slice(&[0, 0, 0, 0, 0, 0]);
+            }
+            let mut rng = VecRng::new(draws);
+            let mut dust = crate::particles::DustPool::new();
+            let ctx = j8_2_ctx();
+            pool.update(
+                &mut rng,
+                &world,
+                &ProbeCollision::new(None, false),
+                0.0,
+                &mut NoGoreSound,
+                Some((&mut dust, &ctx)),
+            );
+            assert_eq!(
+                rng.idx,
+                2 + 6 * n as usize,
+                "{page}: two wind rolls + 6 per dust"
+            );
+            assert_eq!(
+                j8_2_live_dust(&dust, burst).len(),
+                n as usize,
+                "page {page} remaps to dust {burst}"
+            );
+            assert!(
+                j8_2_live_dust(&dust, 176).is_empty(),
+                "page {page} is not the 176 default"
+            );
+            assert_eq!(pool.slot(0).alpha, 255);
+            assert!(!pool.slot(0).active);
+        }
     }
 
     /// J8-2 (SpecialAI 2) — `Gore.cs:793-841`: the loaded player probe yields
@@ -3195,10 +3374,11 @@ mod tests {
         let mut rng = VecRng::new(draws);
         let mut dust = crate::particles::DustPool::new();
         let ctx = j8_2_ctx();
+        let collision = ProbeCollision::new(Some(5.0), false);
         pool.update(
             &mut rng,
             &world,
-            &ProbeCollision { player: Some(5.0), solid: false },
+            &collision,
             0.0,
             &mut NoGoreSound,
             Some((&mut dust, &ctx)),
@@ -3206,6 +3386,12 @@ mod tests {
         assert_eq!(rng.idx, 2 + 6 * n as usize, "no timeLeft rolls after the hit");
         assert!(pool.slot(0).alpha >= 255, "alpha 255, then the fade tail");
         assert!(!pool.slot(0).active, "the same tick's alpha>=255 kill");
+        // `Gore.cs:804` forwards `(int)(Width*scale)`, `(int)(Height*scale)`.
+        assert_eq!(
+            collision.player_box.get(),
+            Some((Vec2::new(100.0, 100.0), 10, 10)),
+            "the loaded 10x10 sheet probe box"
+        );
         let live = j8_2_live_dust(&dust, 31);
         assert_eq!(live.len(), n as usize);
         for &i in &live {
@@ -3231,13 +3417,52 @@ mod tests {
         pool.update(
             &mut rng,
             &world,
-            &ProbeCollision { player: None, solid: false },
+            &ProbeCollision::new(None, false),
             0.0,
             &mut NoGoreSound,
             Some((&mut dust, &ctx)),
         );
         assert_eq!(rng.idx, 5, "two drift rolls + three timeLeft rolls");
         assert!(j8_2_live_dust(&dust, 31).is_empty());
+        // `timeLeft <= 0` with NO player hit (`num19 == -1`, `Gore.cs:834-841`):
+        // an empty burst — only the alpha/drift prelude draws.
+        let mut pool = GorePool::new();
+        pool.set_texture_sizes(std::collections::HashMap::from([(825, (10, 10))]));
+        {
+            let s = pool.slot_mut(0);
+            s.active = true;
+            s.gore_type = 825;
+            s.time_left = 0;
+            s.alpha = 0;
+            s.scale = 1.0;
+            s.position = Vec2::new(100.0, 100.0);
+        }
+        // The alpha roll (1..7), then the two drift rolls; no burst draws.
+        let mut rng = VecRng::new(vec![1, 0, 0]);
+        let mut dust = crate::particles::DustPool::new();
+        pool.update(
+            &mut rng,
+            &world,
+            &ProbeCollision::new(None, false),
+            0.0,
+            &mut NoGoreSound,
+            Some((&mut dust, &ctx)),
+        );
+        assert_eq!(rng.idx, 3, "the prelude only — no burst draws");
+        // `Gore.cs:836` writes 255, but the `SpecialAI == 2` block
+        // (`:775-855`) is a standalone `if`, so this same tick then falls
+        // into the sticky arm (`:929`/`:1051`): `timeLeft == 0`, so
+        // `:1088-1090` adds `DisappearSpeedAlpha[825] = 1` (`GoreID.cs:13`)
+        // and the slot ends on 256 (the value `:1128` kills).
+        assert_eq!(
+            pool.slot(0).alpha, 256,
+            "255 at Gore.cs:836 + the sticky fade tail's +1"
+        );
+        assert!(!pool.slot(0).active);
+        assert!(
+            j8_2_live_dust(&dust, 31).is_empty(),
+            "no player hit → no type-31 burst"
+        );
     }
 
     /// J8-2 (1218 coin) — `Gore.cs:729-748`: after the existing `Next(5)`
@@ -3268,12 +3493,16 @@ mod tests {
         pool.update(
             &mut rng,
             &world,
-            &ProbeCollision { player: None, solid: false },
+            &ProbeCollision::new(None, false),
             0.0,
             &mut NoGoreSound,
             Some((&mut dust, &ctx)),
         );
         assert_eq!(rng.idx, 7, "Next(5) + the dust's six draws");
+        // The clamp and the damping are both observable this tick
+        // (`Gore.cs:728-736`).
+        assert_eq!(pool.slot(0).time_left, 8, "timeLeft > 8 clamps to 8");
+        assert_eq!(pool.slot(0).velocity.x, 0.95, "velocity.X *= 0.95, above the 0.1 cut");
         let live = j8_2_live_dust(&dust, 245);
         assert_eq!(live.len(), 1, "row 1 picks 245");
         let d = dust.slot(live[0]);
@@ -3281,6 +3510,77 @@ mod tests {
         assert_eq!(d.alpha, 255);
         assert_eq!(d.scale, 0.8);
         assert_eq!(d.velocity, Vec2::ZERO);
+        // The dust gate is `alpha < 100 && velocity.Length() > 0 && Next(5) == 0`
+        // (`Gore.cs:737`): each early-out skips the roll AND the spawn.
+        for (alpha, velocity) in [(100, Vec2::new(1.0, 0.0)), (0, Vec2::ZERO)] {
+            let mut pool = GorePool::new();
+            let mut dust = crate::particles::DustPool::new();
+            {
+                let s = pool.slot_mut(0);
+                s.active = true;
+                s.gore_type = 1218;
+                s.frame = SpriteFrame::new(1, 3);
+                s.frame.current_row = 1;
+                s.frame_counter = 1;
+                s.alpha = alpha;
+                s.velocity = velocity;
+                s.position = Vec2::new(100.0, 100.0);
+                s.time_left = 100;
+                s.sticky = false;
+            }
+            let mut rng = VecRng::new(vec![]);
+            pool.update(
+                &mut rng,
+                &world,
+                &ProbeCollision::new(None, false),
+                0.0,
+                &mut NoGoreSound,
+                Some((&mut dust, &ctx)),
+            );
+            assert_eq!(
+                rng.idx, 0,
+                "alpha {alpha} / velocity {velocity:?} skips the Next(5) gate"
+            );
+            assert!(
+                j8_2_live_dust(&dust, 246).is_empty()
+                    && j8_2_live_dust(&dust, 245).is_empty()
+                    && j8_2_live_dust(&dust, 244).is_empty(),
+                "no row dust on the gated-out coin"
+            );
+        }
+        // The other two rows of the 0/1/2 table (`Gore.cs:740-751`).
+        for (row, dust_type) in [(0, 246), (2, 244)] {
+            let mut pool = GorePool::new();
+            let mut dust = crate::particles::DustPool::new();
+            {
+                let s = pool.slot_mut(0);
+                s.active = true;
+                s.gore_type = 1218;
+                s.frame = SpriteFrame::new(1, 3);
+                s.frame.current_row = row;
+                s.frame_counter = 1;
+                s.alpha = 0;
+                s.velocity = Vec2::new(1.0, 0.0);
+                s.position = Vec2::new(100.0, 100.0);
+                s.time_left = 100;
+                s.sticky = false;
+            }
+            let mut rng = VecRng::new(vec![0, 0, 0, 0, 0, 0, 0]);
+            pool.update(
+                &mut rng,
+                &world,
+                &ProbeCollision::new(None, false),
+                0.0,
+                &mut NoGoreSound,
+                Some((&mut dust, &ctx)),
+            );
+            assert_eq!(rng.idx, 7, "row {row}: Next(5) + six dust draws");
+            assert_eq!(
+                j8_2_live_dust(&dust, dust_type).len(),
+                1,
+                "row {row} picks {dust_type}"
+            );
+        }
     }
 
     /// J8-6 — `Gore.cs:1292-1299`: `NewGore` refuses every spawn while
@@ -3307,6 +3607,15 @@ mod tests {
             "WorldGen.isGeneratingOrLoadingWorld refuses the spawn (:1296-1299)"
         );
         assert_eq!(rng.idx, 0, "the guards draw no random numbers");
+        // `Type == -1` (`Gore.cs:1378-1381`) is a refusal before the slot
+        // scan: the sentinel, no draws, no slot touched.
+        assert_eq!(
+            pool.new_gore(&mut rng, &world, pos, Vec2::ZERO, -1, 1.0),
+            GORE_SENTINEL,
+            "Type == -1 refuses the spawn (:1378-1381)"
+        );
+        assert_eq!(rng.idx, 0, "the type check draws nothing either");
+        assert!(!pool.slot(0).active, "the refused spawn writes no slot");
         pool.generating = false;
         let mut ok_rng = VecRng::new(vec![10, 0, 0, 0, 0, 0, 0]);
         assert_eq!(
@@ -3315,10 +3624,32 @@ mod tests {
             "the unpaused spawn proceeds"
         );
         assert!(pool.slot(0).active);
+        // The success path spends exactly the two velocity kicks
+        // (`Gore.cs:1327-1328`) and lands on the default sticky row.
+        assert_eq!(ok_rng.idx, 2, "Next(10,31) then Next(-20,21)");
+        assert_eq!(pool.slot(0).velocity, Vec2::new(0.0, -1.0));
+        assert_eq!(pool.slot(0).time_left, GORE_TIME_DEFAULT);
+        assert!(pool.slot(0).sticky, "the generic sticky arm (:1424-1427)");
+        // A full pool (`Gore.cs:1308-1320`): the scan finds no inactive slot,
+        // so the sentinel comes back and no field is written.
+        let mut full = GorePool::new();
+        for i in 0..GORE_SLOTS {
+            full.slot_mut(i).active = true;
+        }
+        full.slot_mut(0).position = Vec2::new(7.0, 7.0);
+        let mut full_rng = VecRng::new(vec![]);
+        assert_eq!(
+            full.new_gore(&mut full_rng, &world, pos, Vec2::ZERO, 1, 1.0),
+            GORE_SENTINEL,
+            "a full pool returns the sentinel"
+        );
+        assert_eq!(full_rng.idx, 0, "the full-pool refusal draws nothing");
+        assert_eq!(full.slot(0).position, Vec2::new(7.0, 7.0), "no field writes");
+        assert_eq!(full.slot(0).gore_type, 0);
     }
 
     /// A collision probe that records the width each arm passes
-    /// (`Gore.cs:995`, `:1037`, `:1226`, `:1256`).
+    /// (`Gore.cs:1068`, `:1110`, `:1300`, `:1330`).
     struct SizeProbe {
         tile: std::cell::Cell<f32>,
         slope: std::cell::Cell<f32>,
@@ -3416,8 +3747,8 @@ mod tests {
     }
 
     /// J8-4 — `Gore_UpdateSail`'s falling half uses `min(Width, Height)`
-    /// WITHOUT the `* 0.9` (`Gore.cs:1246-1256`); the rising half keeps the
-    /// `* 0.9` (`:1216-1226`).
+    /// WITHOUT the `* 0.9` (`Gore.cs:1317-1330`); the rising half keeps the
+    /// `* 0.9` (`:1287-1300`). Both halves are exercised below.
     #[test]
     fn j8_4_sail_collision_size_uses_the_loaded_sheet() {
         let world = world();
@@ -3436,7 +3767,27 @@ mod tests {
         assert_eq!(
             probe.tile.get(),
             20.0,
-            "the falling sail's num2 is min(20, 20) with no 0.9 (Gore.cs:1256)"
+            "the falling sail's num2 is min(20, 20) with no 0.9 (Gore.cs:1330)"
+        );
+        // Rising half (`Gore.cs:1287-1300`): `velocity.Y < 0` → `num` is
+        // `min(Width, Height) * 0.9` → 18.
+        let mut pool = GorePool::new();
+        sticky_world_gore(&mut pool, &world, 860);
+        pool.set_texture_sizes(std::collections::HashMap::from([(860, (20, 20))]));
+        pool.slot_mut(0).velocity = Vec2::new(0.0, -1.0);
+        let probe = SizeProbe::default();
+        pool.update(
+            &mut VecRng::new(vec![]),
+            &world,
+            &probe,
+            0.0,
+            &mut NoGoreSound,
+            None,
+        );
+        assert_eq!(
+            probe.tile.get(),
+            18.0,
+            "the rising sail's num is min(20, 20) * 0.9 (Gore.cs:1299)"
         );
     }
 

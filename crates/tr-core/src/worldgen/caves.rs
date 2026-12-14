@@ -10,7 +10,7 @@ use super::{
 use crate::growth::try_growing_tree_by_type;
 use crate::liquid::LiquidSystem;
 use crate::ores::SavedOreTiers;
-use crate::tile::{LiquidKind, FLAG_ACTIVE, FLAG_LIQUID_LAVA};
+use crate::tile::{LiquidKind, FLAG_ACTIVE, FLAG_HALF_BRICK, FLAG_LIQUID_LAVA};
 use crate::world::World;
 
 /// `GenVars.maxTunnels` (`GenVars.cs:234`, static ctor `:459`): the 50-slot
@@ -295,12 +295,12 @@ fn roll_tiers(rng: &mut Rng, flags: crate::seeds::SeedFlags) -> SavedOreTiers {
     super::ore_tier_draws(rng, flags)
 }
 
-/// The band table (`WorldGen.cs:13399-13573`): (kind, density, y0, y1,
+/// The band table (`WorldGen.cs:13460-13665`): (kind, density, y0, y1,
 /// strength lo/hi, steps lo/hi) with the GenVars quartet truncated exactly as
 /// the C# `(int)` casts truncate. Bands 10-11 sit behind `!noSurface &&
-/// !surfaceIsInSpace` (`:13543`) — the gate is applied in `ores_and_shinies`.
+/// !surfaceIsInSpace` (`:13606`) — the gate is applied in `ores_and_shinies`.
 /// The drunk per-blob tier re-rolls that precede each band's `TileRunner`
-/// (`:13401` … `:13562`) ride [`DRUNK_TIER_PAIRS`] — see `ores_and_shinies`.
+/// (`:13460` … `:13562`) ride [`DRUNK_TIER_PAIRS`] - see `ores_and_shinies`.
 fn band_table(
     tiers: &SavedOreTiers,
     layers: &Layers,
@@ -344,7 +344,7 @@ fn band_table(
     ]
 }
 
-/// The remix branch's band table (`WorldGen.cs:13189-13395`): the same nine
+/// The remix branch's band table (`WorldGen.cs:13252-13459`): the same nine
 /// underground bands as the normal branch with three y-window deltas — the
 /// shallow silver band runs `[Main.rockLayer - 100, Main.maxTilesY - 250)`
 /// (`:13301`), the silver deep band `[Main.worldSurface, Main.rockLayer)` at
@@ -383,7 +383,7 @@ fn remix_band_table(
     table
 }
 
-/// One band's blob count (`:13399-13573`): `(int)((double)(maxTilesX *
+/// One band's blob count (`:13460-13665`): `(int)((double)(maxTilesX *
 /// maxTilesY) * density)` — the C# multiplies the int area first. The remix
 /// branch's FIRST copper band alone is float arithmetic
 /// (`(int)((float)(maxTilesX * maxTilesY) * 6E-05f)`, `:13191`); for a large
@@ -396,7 +396,7 @@ fn band_blob_count(width: i32, height: i32, density: f64, remix: bool, band: usi
     }
 }
 
-/// The drunk per-blob tier re-roll pairs (`WorldGen.cs:13401-13573`, the
+/// The drunk per-blob tier re-roll pairs (`WorldGen.cs:13460-13665`, the
 /// normal branch; the remix branch's identical arms at `:13194-13366`): each
 /// of the eleven ore bands precedes its `TileRunner` call with
 /// `if (drunkWorldGen) { if (Next(2) == 0) GenVars.X = normal; else
@@ -439,7 +439,7 @@ const DRUNK_TIER_PAIRS: [(i32, i32); 11] = [
 /// identity the rest of the pipeline does.
 ///
 /// W4-d107: the deferred seed branches land —
-/// * the drunk per-blob tier re-rolls (`:13401` … `:13573`, the remix twins
+/// * the drunk per-blob tier re-rolls (`:13460` … `:13665`, the remix twins
 ///   `:13194` … `:13366`): one `Next(2)` BEFORE each of the eleven ore bands'
 ///   four placement draws picks the normal or alternate tier for that blob
 ///   ([`DRUNK_TIER_PAIRS`]). The re-roll mutates the placement kind only —
@@ -449,7 +449,7 @@ const DRUNK_TIER_PAIRS: [(i32, i32); 11] = [
 ///   half-density loops (`area * 2.25E-05 / 2.0`), crimtane 204 FIRST then
 ///   demonite 22, `[rockLayer, maxTilesY)`, no tier re-roll — they run BEFORE
 ///   the closing evil band, which still runs in full.
-/// * the sky-band gate (`:13543`, remix `:13336`): bands 10-11 run only when
+/// * the sky-band gate (`:13606`, remix `:13336`): bands 10-11 run only when
 ///   `!SecretSeed.noSurface.Enabled && !SecretSeed.surfaceIsInSpace.Enabled`.
 /// * the remix branch (`:13189-13396`): [`remix_band_table`]'s two y-window
 ///   deltas plus the shallower, denser closing evil band; the band ORDER,
@@ -475,7 +475,7 @@ pub(crate) fn ores_and_shinies(
     } else {
         band_table(&tiers, layers, width, height, crimson)
     };
-    // The sky-band gate (`:13543` normal / `:13336` remix): the two surface
+    // The sky-band gate (`:13606` normal / `:13336` remix): the two surface
     // silver/gold bands are skipped whole under noSurface / surfaceIsInSpace.
     let sky_bands = !world.micro_seeds.contains(crate::seeds::MicroSeedFlags::NO_SURFACE)
         && !world
@@ -513,7 +513,7 @@ pub(crate) fn ores_and_shinies(
         }
         let count = band_blob_count(width, height, density, remix, i);
         for _ in 0..count {
-            // The drunk tier re-roll precedes the placement draws (`:13401`
+            // The drunk tier re-roll precedes the placement draws (`:13464`
             // and friends) — eleven bands carry it, the evil band does not.
             let kind = if drunk && i < 11 {
                 let (normal, alternate) = DRUNK_TIER_PAIRS[i];
@@ -581,24 +581,37 @@ pub(crate) fn hellstone(world: &mut World, rng: &mut Rng, world_surface: f64) {
 /// spends draws on this pass stream (the C# `Main.rand`), so the post-settle
 /// third family and hellstone land at their vanilla seats.
 ///
-/// The `:13807-13863` tail is ported here: on remix the
+/// The `:13807-13927` tail is ported here: on remix the
 /// `GenerateUnderworldStartingMound` (`:23558-23645`); on a classic world the
-/// outer-third ash-grass 633 shells plus the 634 ash-tree growth; on a drunk
-/// world the whole-map twins. Only the hell houses (`AddHellHouses`,
-/// `:13840`) stay in the separate `step_hell_forts` stand-in — they are not
-/// 633/634 and own their own pass slot.
+/// outer-third ash-grass 633 shells plus the 634 ash-tree growth
+/// (`:13813-13903`); on a drunk world the whole-map twins (`:13905-13927`).
+/// The hell houses (`AddHellHouses`, `:13904`) are built by
+/// `structures::pass_hell_forts`, handed in as the `hell_forts` closure and
+/// invoked at the C# seat — between the classic/remix ash tail and the drunk
+/// twins — so the builder's draws and the twins' per-iteration `Next(-1,2)`
+/// (`:13909`) / `Next(3)` (`:13921`) sit at the vanilla stream position
+/// (`a01-s10-1`). The port-only `step_hell_forts` slot is a no-op.
 pub(crate) fn underworld(
     world: &mut World,
     rng: &mut Rng,
     water_line: i32,
     lava_line: i32,
+    // `WorldGen.cs:13904` — `AddHellHouses()` sits between the classic/remix
+    // ash tail and the drunk whole-map twins. The builder lives in
+    // `structures::pass_hell_forts` (it needs `hell_top` + `chest_stock`), so
+    // the caller passes it as a closure instead of pulling `structures` into
+    // this module's signature.
+    hell_forts: &mut dyn FnMut(&mut World, &mut Rng),
 ) {
     let (width, height) = (world.width, world.height);
     let flags = world.seeds;
     let micro = world.micro_seeds;
     let bees = flags.not_the_bees_and_for_the_worthy_no_celebration();
-    let no_spider = micro.contains(crate::seeds::MicroSeedFlags::NO_SPIDER_CAVES)
-        && crate::seeds::active_secret_seed_count(micro) < 4;
+    // `SecretSeed.Variations.noSpiders` (`WorldGen.cs:305-315`):
+    // `noSpiderCaves.Enabled && !manySpiderCaves.Enabled` — the `no_spiders()`
+    // helper (seeds.rs:814-816) owns the pair; the old `< 4` gate was the
+    // `actuallyNoTrapsForRealIMeanIt` shape (`:269-279`), not this variation.
+    let no_spider = micro.no_spiders();
     let bees_arm = bees && !no_spider;
     let remix = flags.contains(crate::seeds::SeedFlags::REMIX);
     let drunk = flags.contains(crate::seeds::SeedFlags::DRUNK);
@@ -636,7 +649,10 @@ pub(crate) fn underworld(
                     if j < num2 && rng.range(0, 10) == 0 {
                         t.flags |= FLAG_ACTIVE;
                         t.kind = 51; // cobweb
+                        // `ClearSlope()` (`Tile.cs:130-134`) is two writes:
+                        // slope(0) + halfBrick(false) (`WorldGen.cs:13751`).
                         t.set_slope(0);
+                        t.flags &= !FLAG_HALF_BRICK;
                     }
                 }
             } else {
@@ -955,6 +971,12 @@ pub(crate) fn underworld(
             }
         }
     }
+    // `WorldGen.cs:13904` — `AddHellHouses();` on the SAME `genRand` stream,
+    // between the classic/remix ash tail above and the drunk twins below
+    // (`a01-s10-1`). On a drunk world this seats the twins' `Next(-1, 2)`
+    // (`:13909`) and `Next(3)` (`:13921`) AFTER the fort builder's draws,
+    // exactly like the C#.
+    hell_forts(world, rng);
     if drunk {
         // `:13841-13863` — the whole-map drunk twins (the first y bound
         // re-rolls `Next(-1, 2)` per iteration; the second is fixed).
@@ -1237,7 +1259,7 @@ pub(crate) fn surface_caves(
 /// `beachSandRandomCenter + 20` = 275 + 5 + 40 + 20 = 340.
 const SURFACE_CAVES_BEACH_AVOIDANCE2: i32 = 340;
 
-/// `WorldGen.Caverer` (`WorldGen.cs:79043-79136`): a two-arm random cavern.
+/// `WorldGen.Caverer` (`WorldGen.cs:80412-80521`): a two-arm random cavern.
 /// Case 0 chains `Next(7,9)` short `digTunnel` legs with a `Next(30,50)`
 /// return leg and a `TileRunner` end pocket; case 1 runs `Next(15,30)` wet
 /// legs. Both share the same velocity clamp.
@@ -1315,7 +1337,7 @@ fn caverer(world: &mut World, rng: &mut Rng, x: i32, y: i32, world_surface: f64)
     }
 }
 
-/// `WorldGen.digTunnel` (`WorldGen.cs:79138-79201`): the clamped Manhattan
+/// `WorldGen.digTunnel` (`WorldGen.cs:80523-80587`): the clamped Manhattan
 /// tunnel walk. `wet` fills carved cells with full water (`liquidType(0)`).
 #[allow(clippy::too_many_arguments)]
 fn dig_tunnel(
@@ -1334,7 +1356,7 @@ fn dig_tunnel(
     let mut drift_x = 0.0f64;
     let mut drift_y = 0.0f64;
     let mut radius = size as f64;
-    // `Utils.Clamp(..., num5 + 1, max - num5 - 1)` (`:79147-79148`).
+    // `Utils.Clamp(..., num5 + 1, max - num5 - 1)` (`:80533-80534`).
     let lo = radius + 1.0;
     let hi_x = world.width as f64 - radius - 1.0;
     let hi_y = world.height as f64 - radius - 1.0;
@@ -1350,7 +1372,7 @@ fn dig_tunnel(
         for j in j0..=j1 {
             for k in k0..=k1 {
                 // The per-cell wobble draw happens before the bounds gate
-                // (`:79155`, the C# `&&` order).
+                // (`:80541`, the C# `&&` order).
                 let wobble = radius * (1.0 + rng.range(-10, 11) as f64 * 0.005);
                 if (j as f64 - px).abs() + (k as f64 - py).abs() < wobble
                     && j >= 0
@@ -1537,7 +1559,7 @@ mod tests {
     }
 
     /// DW-4.3: the band table equals the research §1.2 table
-    /// (`WorldGen.cs:13399-13573`, the normal branch).
+    /// (`WorldGen.cs:13460-13665`, the normal branch).
     #[test]
     fn the_band_table_matches_the_csharp_densities() {
         let layers = Layers {
@@ -1647,7 +1669,7 @@ mod worldgen_caves {
     }
 
     /// t2 — the copper veins land inside the C# band depths
-    /// (`WorldGen.cs:13399-13444`, the normal branch): the three bands roll
+    /// (`WorldGen.cs:13462-13508`, the normal branch): the three bands roll
     /// their seed points inside `[worldSurfaceLow, worldSurfaceHigh)` at
     /// `6E-05`, `[worldSurfaceHigh, rockLayerHigh)` at `8E-05` and
     /// `[rockLayerLow, maxTilesY)` at `2E-04`; every placed tile stays
@@ -1731,7 +1753,7 @@ mod worldgen_caves {
     /// `:13382-13395`): the silver/gold deep bands move to
     /// `[worldSurface, rockLayer)`, the closing evil band densifies to
     /// `4.25E-05` on the same shallow window; every other row keeps the
-    /// normal branch's values (`:13191-13301` vs `:13399-13508`).
+    /// normal branch's values (`:13191-13301` vs `:13462-13508`).
     #[test]
     fn w4_d107_the_remix_band_table_moves_the_deep_silver_gold_and_evil_windows() {
         let layers = layers_for(60, 240);
@@ -1761,7 +1783,7 @@ mod worldgen_caves {
         assert_eq!(crimson[11].0, 204);
     }
 
-    /// W4-d107 — the drunk per-blob re-roll pairs (`WorldGen.cs:13401-13573`):
+    /// W4-d107 — the drunk per-blob re-roll pairs (`WorldGen.cs:13460-13665`):
     /// copper ×3, iron ×3, silver ×2, gold, sky silver, sky gold — normal on
     /// `Next(2) == 0`, alternate otherwise, one draw per blob before the
     /// placement quad.
@@ -1855,7 +1877,7 @@ mod worldgen_caves {
         assert_eq!(kinds(&classic, 204), 0, "classic corruption: no crimtane");
     }
 
-    /// W4-d107 — the sky-band gate (`WorldGen.cs:13543`): under
+    /// W4-d107 — the sky-band gate (`WorldGen.cs:13606`): under
     /// `SecretSeed.noSurface` (or `surfaceIsInSpace`) the two sky silver/gold
     /// bands draw NOTHING — the whole pass's stream lands exactly where the
     /// ten-band pass leaves it, while a classic world draws on. Observable
@@ -1902,7 +1924,7 @@ mod worldgen_caves {
         };
         assert!(sky_kinds(&classic) > 0, "the classic sky bands place ore");
         assert_eq!(sky_kinds(&no_surface), 0, "noSurface skips the sky bands");
-        // surfaceIsInSpace gates the same two bands (`:13543`'s second term).
+        // surfaceIsInSpace gates the same two bands (`:13606`'s second term).
         let (space, space_rng) =
             run(MicroSeedFlags::from_sum(MicroSeedFlags::SURFACE_IS_IN_SPACE));
         assert_eq!(sky_kinds(&space), 0);
@@ -2148,7 +2170,7 @@ mod worldgen_caves {
         );
     }
 
-    /// A9-1: `Caverer` (`WorldGen.cs:79043-79136`) opens a stone pocket and
+    /// A9-1: `Caverer` (`WorldGen.cs:80412-80521`) opens a stone pocket and
     /// replays for a seed.
     #[test]
     fn a9_1_caverer_carves_and_replays() {

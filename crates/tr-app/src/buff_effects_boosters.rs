@@ -21,6 +21,14 @@
 //! `player.rs` scan wiring rides the waves' merge step.
 //!
 //! Keep-one notes for the merge step:
+//! - The orb tiers 95-100/170-181 are owned by
+//!   `buff_effects_orbs::apply_orb_arm`: `buff_frame_wiring.rs:273-279` sends
+//!   every orb id there (`is_orb_id`), and only `192|321|396|62` reach
+//!   [`apply_booster_effect_arm`] (`buff_frame_wiring.rs:280-294`). The orb
+//!   arms below therefore mirror the C# `:10342-10461` chain
+//!   (`Player.cs:10417` `else if (buffType[j] >= 95 && buffType[j] <= 97)`
+//!   and its siblings) for parity and unit coverage, but they are UNREACHABLE
+//!   in production; the live counters ride `p.orb_scan`, not [`BoosterState`].
 //! - Ice Barrier 62: the endurance half already sits in the `player.rs`
 //!   match (`player.rs:6526`, reading `max_hp`) and the light in
 //!   `player_lights.rs:280`. This module ports the WHOLE arm (the C# gate is
@@ -348,6 +356,11 @@ fn ice_barrier_arm(
 /// `NotHandled` for ids outside this wave (the caller's `else if` continues),
 /// else the next slot index. Stat/flag writes fold into `e`, the persistent
 /// counters into `s`, the slot mutations run on `slots`.
+///
+/// Note: the production wiring only dispatches `192|321|396|62` here
+/// (`buff_frame_wiring.rs:280-294`); the orb ids 95-100/170-181 are routed to
+/// `buff_effects_orbs::apply_orb_arm` first (`:273-279`, `is_orb_id`), so the
+/// orb arms below are parity/test-only.
 pub fn apply_booster_effect_arm(
     e: &mut BoosterEffects,
     s: &mut BoosterState,

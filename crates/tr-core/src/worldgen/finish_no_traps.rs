@@ -40,10 +40,11 @@
 //!
 //! - **The plate placement** rides the port's `Place1x1` slice
 //!   (`:45188-45235` — the `mini_biomes.rs::place_explosives_tile`
-//!   precedent): `InWorld(x, y, 2)`, the mechanism-on-boulder floor veto,
-//!   a `SolidTile2` floor and an empty cell. `forced: true` bypasses the
-//!   `PlaceTile` occupancy gate (`:59373`) only, not this one. The
-//!   explosives arm does NOT: the C# overwrites the seat tile directly
+//!   precedent): `InWorld(x, y, 2)`, the boulder-floor veto (the
+//!   `place_plate` note: a stand-in for the open boulder window, not a live
+//!   C# conjunct), a `SolidTile2` floor and an empty cell. `forced: true`
+//!   bypasses the `PlaceTile` occupancy gate (`:59373`) only, not this one.
+//!   The explosives arm does NOT: the C# overwrites the seat tile directly
 //!   (`:26140-26145`), and the 3×3 `SolidTile` gate already proves the seat
 //!   is an active solid cell, so there is no empty-cell/floor gate to apply.
 //! - **`TileFrame(resetFrame: true)`** (`:26145`) rides the post-pipeline
@@ -146,12 +147,25 @@ fn wire_run(world: &mut World, sx: i32, sy: i32, tx: i32, ty: i32) {
 }
 
 /// `WorldGen.PlaceTile(x, y, 135, mute, forced, -1, style)`'s `Place1x1`
-/// slice (`:60130-60140` → `:45188-45235`): `InWorld(x, y, 2)`, the
-/// mechanism-on-boulder floor veto (`IsAMechanism[135]` is true,
-/// `TileID.cs` Wiring sets; `Boulders` includes 665 — `TileID.cs:504`), a
-/// `SolidTile2` floor and an empty cell, then active + kind 135 +
-/// `frameY = 18 * style` (the default branch; `frameX` keeps its stored
-/// value). The `forced` flag bypasses the `PlaceTile` occupancy gate only.
+/// slice (`:60130-60140` → `:45188-45235`): `InWorld(x, y, 2)`, a boulder
+/// floor veto, a `SolidTile2` floor and an empty cell, then active + kind
+/// 135 + `frameY = 18 * style` (the default branch; `frameX` keeps its
+/// stored value). The `forced` flag bypasses the `PlaceTile` occupancy gate
+/// only.
+///
+/// The boulder veto is the port's stand-in for the **open**
+/// `SetBoulderSolidity(false)` window (`WorldGen.cs:11035-11049`), not a live
+/// C# conjunct: the source gate reads
+/// `(!TileID.Sets.Wiring.IsAMechanism[type] || tile2.type < 0 ||
+/// !TileID.Sets.Boulders[tile2.type])` (`WorldGen.cs:45652`), and
+/// `IsAMechanism` (`ID/TileID.cs:132`) does **not** list 135, so its first
+/// term is already true and the boulder term short-circuits away. The floor
+/// check is therefore plain `SolidTile2`, which sees the nine
+/// `SetBoulderSolidity` kinds non-solid only while the no-traps sweep has the
+/// window open (665 is never `tileSolid` regardless). This port's
+/// `TILE_SOLID` boot table is static, so the veto — the whole ten-kind
+/// `TileID.Sets.Boulders` set (`ID/TileID.cs:195`) — restores that reading
+/// (the `not_the_bees.rs` window precedent).
 fn place_plate(world: &mut World, x: i32, y: i32, style: i32) {
     if x < 2 || y < 2 || x >= world.width - 2 || y >= world.height - 2 {
         return;
@@ -473,7 +487,7 @@ mod tests {
         // occupied cell refuses
         place_plate(&mut w, 100, 100, 2);
         assert_eq!(w.tiles[w.index(100, 100)].frame_y, 54);
-        // boulder floor refuses (the mechanism-on-boulder veto)
+        // boulder floor refuses (the boulder-floor veto)
         put(&mut w, 120, 121, TILE_LIFE_CRYSTAL_BOULDER);
         place_plate(&mut w, 120, 120, 2);
         assert!(!active_at(&w, 120, 120));
@@ -517,6 +531,61 @@ mod tests {
         assert_eq!(w.tiles[w.index(100, 101)].frame_x, 36);
         assert_eq!(w.tiles[w.index(101, 101)].frame_x, 54);
         assert_eq!(kind_at(&w, 150, 150), TILE_PLATE_CHEST, "the wired chest stays");
+    }
+
+    /// The 8000-chest 1-in-15 item-5346 add-on (`WorldGen.cs:26478-26497`): the
+    /// `Next(15)` draw runs for every chest, and a hit on a slot-1-stocked chest
+    /// fills the first empty slot from index 1 with item 5346 (`SetDefaults`,
+    /// stack 1); a miss draws and writes nothing. The 40×40 world makes both
+    /// tile sweeps empty ranges, so the chest loop's draw is the stream's
+    /// FIRST — the test walks the stream to the wanted band instead of
+    /// hard-coding a seed.
+    #[test]
+    fn the_5346_add_on_writes_on_the_one_in_fifteen_hit() {
+        fn stocked(w: &mut World) {
+            w.chests.push(crate::save::ChestRecord {
+                x: 100,
+                y: 100,
+                name: String::new(),
+                slots: vec![
+                    crate::save::ChestItem { stack: 0, kind: 0, prefix: 0 },
+                    crate::save::ChestItem { stack: 1, kind: 2, prefix: 0 },
+                ],
+            });
+        }
+        /// Advance the stream (one `Next(15)` at a time) until the next draw
+        /// lands in the wanted band; the remaining position is what the pass
+        /// sees first.
+        fn walk(mut rng: Rng, hit: bool) -> Rng {
+            loop {
+                let mut probe = rng.clone();
+                if (probe.range(0, 15) == 0) == hit {
+                    return rng;
+                }
+                rng.range(0, 15);
+            }
+        }
+
+        // The hit: slot 1 is stocked, so index 2 (the first empty slot from
+        // index 1) gets 5346; index 0 is never touched, index 1 keeps its item.
+        let mut w = air(40, 40);
+        stocked(&mut w);
+        let mut hit_rng = walk(Rng(7), true);
+        finish_no_traps(&mut w, &mut hit_rng, &opts(SeedFlags::NO_TRAPS));
+        assert_eq!(w.chests[0].slots.len(), 3, "the empty slot is materialised");
+        assert_eq!(w.chests[0].slots[2].kind, 5346);
+        assert_eq!(w.chests[0].slots[2].stack, 1);
+        assert_eq!(w.chests[0].slots[2].prefix, 0);
+        assert_eq!(w.chests[0].slots[0].stack, 0, "index 0 is never filled");
+        assert_eq!(w.chests[0].slots[1].kind, 2, "slot 1 keeps its item");
+
+        // The miss: the same chest with the draw outside the 1-in-15 band.
+        let mut w = air(40, 40);
+        stocked(&mut w);
+        let mut miss_rng = walk(Rng(7), false);
+        finish_no_traps(&mut w, &mut miss_rng, &opts(SeedFlags::NO_TRAPS));
+        assert_eq!(w.chests[0].slots.len(), 2, "a miss writes nothing");
+        assert_eq!(w.chests[0].slots[1].kind, 2);
     }
 
     /// The statue wiring (`:26023-26066`): a statue whose ±25 search box

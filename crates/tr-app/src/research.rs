@@ -138,6 +138,45 @@ impl ResearchTracker {
         }
     }
 
+    /// `SetSacrificeCountDirectly` (`ItemsSacrificedUnlocksTracker.cs:146-155`):
+    /// the server's authoritative row (`NetCreativeUnlocksModule.cs:19-22` —
+    /// `Main.LocalPlayerCreativeTracker.ItemSacrifices.SetSacrificeCountDirectly(
+    /// persistentId, sacrificeCount)`). The count clamps to
+    /// `Utils.Clamp(sacrificeCount, 0, 9999)` (`:148`), the persistent row is
+    /// always written (`:149`), and the net-id cache is touched only when
+    /// `ItemNetIdsByPersistentIds` resolves the name — that arm alone calls
+    /// `MarkContentsDirty` (`:151-154`). Unlike `Load` (`:184-187`) and
+    /// `RegisterItemSacrifice` (`:118-121`) there is NO alias remap here: the
+    /// C# keys `_sacrificeCountByItemPersistentId` with the wire's persistent
+    /// id verbatim.
+    // The NetCreativeUnlocksModule wire body (netglue module 5) consumes it;
+    // the wire itself is still unmapped (`app/netmodules.rs:32`).
+    #[allow(dead_code)]
+    pub fn set_sacrifice_count_directly(&mut self, name: &str, count: i32) {
+        let value = count.clamp(0, 9999); // `Utils.Clamp(sacrificeCount, 0, 9999)` (`:148`)
+        self.write_row(name, value); // `:149` — last-wins dictionary write
+        let Some(id) = crate::itemdata::NAMES
+            .iter()
+            .position(|n| *n == name)
+            .map(|id| id as u16) // `ItemNetIdsByPersistentIds.TryGetValue` (`:150`)
+        else {
+            return; // an unresolvable name keeps only its persistent row
+        };
+        let cached = value as u32; // the port's u32 cache; 0..=9999 is exact
+        let mut found = false;
+        for (eid, c) in self.counts.iter_mut() {
+            if *eid == id {
+                *c = cached;
+                found = true;
+                break;
+            }
+        }
+        if !found {
+            self.counts.push((id, cached));
+        }
+        self.last_edit_id = self.last_edit_id.wrapping_add(1); // `MarkContentsDirty` (`:154`)
+    }
+
     /// `IsNewlyResearched` (`ItemsSacrificedUnlocksTracker.cs:101-104`).
     pub fn is_newly_researched(&self, item_id: u16) -> bool {
         self.newly.contains(&item_id)
@@ -239,7 +278,19 @@ impl ResearchTracker {
     /// ANALYSIS). The `CreativeResearchItemPersistentIdOverride` remap
     /// (`:184-187`) is applied to the resolved net id and the row is re-keyed
     /// to the credited item's persistent id (`:189-192`).
+    ///
+    /// The C# `Load` always fills a FRESHLY constructed tracker
+    /// (`Player.cs:56818` `creativeTracker = new CreativeUnlocksTracker()`,
+    /// `CreativeUnlocksTracker.cs:7`'s `new ItemsSacrificedUnlocksTracker()`),
+    /// so it replaces the contents rather than merging: a second character
+    /// selected in the same process never inherits the first one's rows. The
+    /// port mirrors that by clearing the three collections up front; unlike
+    /// `Reset` (`:208-216`) the load does NOT call `MarkContentsDirty`, so
+    /// `LastEditId` stays put.
     pub fn load_pairs(&mut self, pairs: &[(String, i32)]) {
+        self.counts.clear(); // `_sacrificesCountByItemIdCache` starts empty
+        self.rows.clear(); // `_sacrificeCountByItemPersistentId` starts empty
+        self.newly.clear(); // `_newlyUnlocked` starts empty
         for (name, count) in pairs {
             // The net-id reverse lookup: the NAMES row whose string matches.
             let Some(id) = crate::itemdata::NAMES
@@ -475,6 +526,16 @@ mod tests {
         let mut neg = ResearchTracker::default();
         neg.load_pairs(&[("Torch".to_string(), -5)]);
         assert_eq!(neg.sacrificed(8), 0);
+        // A reload REPLACES the tracker's contents — the C# `Load` fills a
+        // freshly constructed tracker (`Player.cs:56818`), so a second
+        // character selected in one session never inherits the first's rows.
+        let mut reused = ResearchTracker::default();
+        reused.load_pairs(&[("Torch".to_string(), 100), ("DirtBlock".to_string(), 37)]);
+        assert!(reused.is_fully_researched(8));
+        reused.load_pairs(&[("DirtBlock".to_string(), 37)]);
+        assert_eq!(reused.sacrificed(8), 0, "the previous character's Torch row is gone");
+        assert_eq!(reused.sacrificed(2), 37);
+        assert_eq!(reused.save_pairs(), vec![("DirtBlock".to_string(), 37)]);
     }
 
     /// W4-c24c — `MarkContentsDirty` (`ItemsSacrificedUnlocksTracker.cs:
@@ -501,6 +562,32 @@ mod tests {
         assert_eq!(loaded.last_edit_id(), 0, "Load never marks dirty");
         // The save does not carry the version (only the count pairs).
         assert_eq!(t.save_pairs().len(), 0);
+    }
+
+    /// `SetSacrificeCountDirectly` (`ItemsSacrificedUnlocksTracker.cs:146-155`)
+    /// — the NetCreativeUnlocks client arm (`NetCreativeUnlocksModule.cs:19-22`)
+    /// writes the server's count: `Utils.Clamp(count, 0, 9999)`, the persistent
+    /// row always, the net-id cache + `MarkContentsDirty` only when the name
+    /// resolves (`:150-154`). No alias remap on this path.
+    #[test]
+    fn the_net_sacrifice_count_write_clamps_and_dirties_only_known_names() {
+        let mut t = ResearchTracker::default();
+        t.set_sacrifice_count_directly("Torch", 40);
+        assert_eq!(t.sacrificed(8), 40);
+        assert_eq!(t.last_edit_id(), 1);
+        t.set_sacrifice_count_directly("Torch", 100_000); // clamp high
+        assert_eq!(t.sacrificed(8), 9999);
+        t.set_sacrifice_count_directly("Torch", -7); // clamp low
+        assert_eq!(t.sacrificed(8), 0);
+        let edits = t.last_edit_id();
+        // An unresolvable persistent id keeps its row, never touches the
+        // cache and never calls MarkContentsDirty (`:150` TryGetValue fails).
+        t.set_sacrifice_count_directly("NotAnItem", 12);
+        assert_eq!(t.last_edit_id(), edits);
+        assert_eq!(
+            t.save_pairs(),
+            vec![("Torch".to_string(), 0), ("NotAnItem".to_string(), 12)],
+        );
     }
 
     /// W4-c24c — `CountFullyResearchedItems` (`:60-75`): the denominator is

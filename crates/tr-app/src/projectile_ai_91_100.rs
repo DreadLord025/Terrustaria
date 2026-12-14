@@ -68,10 +68,10 @@
 //! - 99 counterweight: ZERO draws (the machine is pure maths; the
 //!   magicString clone spawn `:67641` is a `NewProjectile` — stream-neutral
 //!   like every spawn, the ghost twin's ai0 = −2 seeds no roll).
-//! - 100: the fire window's per-scatter-ray `Next(4)` +
-//!   `RotatedByRandom` pair + `NextFloat` (`:44603`), in the C#'s order
-//!   BEFORE the ray spawns' damage walks (the pool-side step keeps the
-//!   inline order).
+//! - 100: ZERO draws in the AI body; the fire window's per-scatter-ray
+//!   `Next(4)` + `RotatedByRandom` pair + `NextFloat` (`:44603`) are rolled
+//!   by the pool AFTER the top-3 strike rays' `Damage()` walks — the C#
+//!   order (`:44584-44598` strikes, then `:44600-44605` scatter).
 //!
 //! Documented deviations (the module-wide folds, ANALYSIS "W4-d10"):
 //! - `Lighting.AddLight` (`:32962`, `:44612`) — no per-tick AI light layer
@@ -713,8 +713,9 @@ pub(crate) fn nail_kill(p: &mut Projectile, rng: &mut dyn DropRng, local_owner: 
 /// −5 floor 0, the 0.85 decay, the tick-40 `Next(3)` cadence pick
 /// 10/15/30), 41-60 the hold (velocity zero), 61-210 the coin fountain
 /// (every `ai[1]` ticks one gold coin 73 with the explicit
-/// `RotatedByRandom(2π)` velocity — TWO NextDouble + one NextFloat, the
-/// drop request rides `wants_coin_drop`), 211+ the fade-out (scale
+/// `RotatedByRandom(2π)` velocity — NewItem's two scatter ints then TWO
+/// NextDouble + one NextFloat, the drop request rides `wants_coin_drop`),
+/// 211+ the fade-out (scale
 /// −1/30, alpha +15, the 240 kill). The tail dust gate (`Next(3)` +
 /// the taken branch's `RotatedByRandom(2π)` pair) runs every tick; the
 /// `Lighting.AddLight` (`:32962`) is the light-layer skip.
@@ -758,7 +759,13 @@ pub(crate) fn ai_coin_portal(p: &mut Projectile, rng: &mut dyn DropRng) {
             p.local_ai[0] = 0.0;
             // `Item.NewItem(..., (int)Center.X, (int)Center.Y, 0, 0, 73)`
             // — the 0×0 box's centre is the truncated slot centre
-            // (`Item.cs:49651`). The explicit velocity:
+            // (`Item.cs:49651`). The call passes NO velocity, so NewItem's
+            // gravity arm draws the two scatter ints (`Item.cs:41941-41942`:
+            // `Next(-30,31)` X then `Next(-40,-15)` Y) before the handoff;
+            // they are discarded because `:33480` overwrites the velocity.
+            let _ = rng.next_range(-30, 31);
+            let _ = rng.next_range(-40, -15);
+            // The explicit velocity:
             // `UnitY.RotatedByRandom(2π) * (3,2) * (NextFloat*0.5+0.5)
             //  - UnitY` — TWO NextDouble (the rotation) then ONE NextFloat
             // (the speed), the C#'s left-to-right operand order.
@@ -1411,14 +1418,18 @@ pub(crate) fn counterweight_move(
 ) {
     if p.tile_collide {
         let last = p.vel;
+        // `:17566-17569` — `if (aiStyle == 99 && ai[0] == -2f) { flag6 = false; }`:
+        // the dropped twin's TileCollision calls pass `flag6, flag6`, so
+        // solid-top tiles (platforms) collide for the twin only.
+        let fall_through = p.ai[0] != -2.0;
         let tc = crate::collision::tile_collision(
             world,
             [p.pos.x, p.pos.y],
             [p.vel.x, p.vel.y],
             p.w,
             p.h,
-            true,
-            true,
+            fall_through,
+            fall_through,
         );
         p.vel = Vec2::new(tc.vel[0], tc.vel[1]);
         // `:18402-18413` — the magic-string dropped twin (`ai[0] == -2`):
@@ -1596,9 +1607,10 @@ const OFFSETS_PLAYER_ONHAND: [(f32, f32); 20] = [
 /// What one aiStyle-100 tick hands back to the pool: the top-3 strike
 /// rays' instant `Damage()` walks (`Projectile.cs:44591-44596` — the ray
 /// spawns at the head, jumps to the NPC centre, walks the box, zeroes
-/// its damage and jumps back), the 4 scatter rays' rolled velocities
-/// (`:44600-44605`), and the tail's player writes (`:44629-44631` —
-/// `ChangeDir` / `heldProj` / `SetDummyItemTime(2)`, the
+/// its damage and jumps back), the average rotation the 4 scatter rays
+/// rotate by (`:44599-44605` — the caller rolls them AFTER the strike
+/// `Damage()` walks, the C# order), and the tail's player writes
+/// (`:44629-44631` — `ChangeDir` / `heldProj` / `SetDummyItemTime(2)`, the
 /// `GolfEffect::PlayerWrites` precedent).
 #[derive(Default)]
 pub(crate) struct MedusaTick {
@@ -1606,8 +1618,11 @@ pub(crate) struct MedusaTick {
     /// distance-sorted order (`NPCDistanceByIndexComparator`, `:189-195`
     /// — the Item2 distance compare).
     pub strikes: Vec<(usize, f32, f32)>,
-    /// The 4 scatter velocities, `Some` only on a fire tick.
-    pub scatter: Option<[(f32, f32); 4]>,
+    /// `num5` — the average strike rotation (facing 1 → 0, else π on an
+    /// empty target set), `Some` only on a fire tick. The caller rolls the
+    /// four `Next(4)`/`RotatedByRandom` pairs against it AFTER the strike
+    /// rays' `Damage()` draws (`:44600-44605`).
+    pub scatter_rotation: Option<f32>,
     /// `player.ChangeDir(base.direction)` (`:44629`).
     pub facing: Option<i32>,
     /// The tail ran — `heldProj = whoAmI` + `SetDummyItemTime(2)`
@@ -1625,17 +1640,16 @@ pub(crate) struct MedusaTick {
 /// pay (`flag` is the `:44485` literal true, so `!flag || CheckMana`
 /// DOES evaluate the pay), the top-3 distance-sorted strike rays (each
 /// pins `ai[0] = 180` INSIDE the loop, verbatim), the average-rotation
-/// fallback (facing 1 → 0, else π), the 4 scatter rays' `Next(4)` +
-/// `RotatedByRandom` pair + `NextFloat` rolls, and the common tail: the
+/// fallback (facing 1 → 0, else π) and the common tail: the
 /// rotation 0 (the gravDir=1 fold), `timeLeft = 2`, the
 /// `OffsetsPlayerOnhand` hand anchor through `RotatedRelativePoint` with
 /// the `.Floor()` int truncation (`Utils.cs:1702-1707`).
 ///
 /// The 536 rays are d11's claim (aiStyle 101, `:33165-33221`): until the
 /// row lands the pool-side spawns decline and the head deals no damage
-/// (the module doc's recorded dependency). The scatter rolls stay in the
-/// arm — the C# evaluates the velocity expression BEFORE `NewProjectile`
-/// either way, so the stream position holds.
+/// (the module doc's recorded dependency). The four scatter rolls are NOT
+/// drawn here: the pool runs them after the strike rays' `Damage()` walks
+/// (the C# `:44584-44598` order); this function only hands back `num5`.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn ai_medusa_head(
     p: &mut Projectile,
@@ -1644,7 +1658,7 @@ pub(crate) fn ai_medusa_head(
     mut player: Option<&mut crate::player::Player>,
     aim: Option<Vec2>,
     local_owner: u8,
-    rng: &mut dyn DropRng,
+    _rng: &mut dyn DropRng,
 ) -> MedusaTick {
     let mut tick = MedusaTick::default();
     let player_dir = player.as_deref().map_or(1, |pl| pl.facing);
@@ -1816,29 +1830,10 @@ pub(crate) fn ai_medusa_head(
                         } else {
                             num5 / num4 as f32
                         };
-                        // `:44600-44605` — the 4 scatter rays: Next(4),
-                        // then the taken branch's RotatedByRandom pair
-                        // (TWO NextDouble, `Utils.cs:1697-1700`), then
-                        // the NextFloat speed — the C#'s operand order.
-                        let mut scatter = [(0.0f32, 0.0f32); 4];
-                        for s in scatter.iter_mut() {
-                            let v = if rng.next_range(0, 4) == 0 {
-                                let a = rng.next_float() as f64 * std::f64::consts::TAU
-                                    - rng.next_float() as f64 * std::f64::consts::TAU;
-                                crate::projectile::rotate(Vec2::X, a as f32)
-                            } else {
-                                let a = rng.next_float() as f64 * std::f64::consts::PI
-                                    - rng.next_float() as f64 * std::f64::consts::PI;
-                                crate::projectile::rotate(
-                                    crate::projectile::rotate(Vec2::X, a as f32),
-                                    num5,
-                                )
-                            };
-                            let speed = rng.next_float() * 0.7 + 0.3;
-                            let v = v * Vec2::new(200.0, 50.0) * speed;
-                            *s = (v.x, v.y);
-                        }
-                        tick.scatter = Some(scatter);
+                        // `:44600-44605` — the 4 scatter rays are rolled by
+                        // the pool AFTER the strike rays' `Damage()` walks
+                        // (the C# order); the AI only hands back `num5`.
+                        tick.scatter_rotation = Some(num5);
                         // `:44606-44607`.
                         p.ai[0] = 60.0;
                         p.net_update = true;
@@ -2018,11 +2013,13 @@ mod tests {
     }
 
     /// The style-92 rows (`Projectile.cs:5805-5840`, `:9558-9569`,
-    /// `:10565-10579`): the boxes, the shared 511 identity, the gas trap's
-    /// trap flag, the spore cloud's idStatic-30 + melee + tileCollide false.
+    /// `:10565-10579`): the POST-SCALE boxes (the literal ×1.1 fold at
+    /// `Projectile.cs:10727-10728`: 35×35 / 44×41 / 33×30, 55×55, 33×33),
+    /// the shared 511 identity, the gas trap's trap flag, the spore cloud's
+    /// idStatic-30 + melee + tileCollide false.
     #[test]
     fn w4_d10_s92_the_five_rows_are_verbatim() {
-        for (kind, w, h) in [(511u16, 32.0f32, 32.0f32), (512, 40.0, 38.0), (513, 30.0, 28.0)] {
+        for (kind, w, h) in [(511u16, 35.0f32, 35.0f32), (512, 44.0, 41.0), (513, 33.0, 30.0)] {
             let d = proj_data(kind).unwrap();
             assert_eq!((d.w, d.h), (w, h), "kind {kind}");
             assert_eq!(d.ai_style, 92);
@@ -2035,12 +2032,12 @@ mod tests {
             assert_eq!(d.immunity_identity, 511, "UseGroupStaticImmunity(511)");
         }
         let g = proj_data(1007).unwrap();
-        assert_eq!((g.w, g.h), (50.0, 50.0));
+        assert_eq!((g.w, g.h), (55.0, 55.0));
         assert_eq!(g.ai_style, 92);
         assert!(g.trap);
         assert_eq!(g.scale, 1.1);
         let s = proj_data(1128).unwrap();
-        assert_eq!((s.w, s.h), (30.0, 30.0));
+        assert_eq!((s.w, s.h), (33.0, 33.0));
         assert!(!s.tile_collide);
         assert!(s.melee);
         assert!(s.uses_id_static_immunity);
@@ -2288,8 +2285,8 @@ mod tests {
         assert_eq!(q.w, 10.0);
     }
 
-    /// The 518 row (`Projectile.cs:5879-5888`): 32×32, aiStyle 94, alpha
-    /// 255, tileCollide false, ignoreWater, netImportant, the stock
+    /// The 518 row (`Projectile.cs:5918-5927`): 32×32, aiStyle 94, alpha
+    /// 255, tileCollide false, ignoreWater, the stock netImportant false and
     /// penetrate 1; the 4-frame sheet (`Main.cs:8486`).
     #[test]
     fn w4_d10_s94_the_portal_row_is_verbatim() {
@@ -2299,7 +2296,7 @@ mod tests {
         assert_eq!(d.alpha, 255);
         assert!(!d.tile_collide);
         assert!(d.ignore_water);
-        assert!(d.net_important);
+        assert!(!d.net_important);
         assert_eq!(d.penetrate, 1);
         assert_eq!(crate::projectile::proj_frames(518), 4);
     }
@@ -2308,7 +2305,8 @@ mod tests {
     /// the tail gate draws Next(3) every tick once alpha < 90 (`:32953`),
     /// tick 40 adds ONE cadence Next(3) (CensusRng min → 10), the hold
     /// zeroes the velocity, the fountain drops a coin every ai[1] ticks
-    /// with the 3-draw velocity, the 240 kill.
+    /// with NewItem's two gravity scatter ints (`Item.cs:41941-41942`) then
+    /// the 3-float velocity, the 240 kill.
     #[test]
     fn w4_d10_s94_the_portal_phases_and_fountain() {
         let mut p = proj(518);
@@ -2348,7 +2346,14 @@ mod tests {
         // CensusRng floats are 0: angle 0, speed 0.5 → UnitY*(3,2)*0.5 - Y.
         assert!((vx - 0.0).abs() < 1e-6 && (vy - (1.0 - 1.0)).abs() < 1e-6);
         assert_eq!(rng.floats, 17, "14 tail + TWO rotation + ONE speed");
-        assert_eq!(rng.ranges.len(), 8, "the tail gate is pinned off");
+        // The 8 above + the drop tick's `Item.NewItem` gravity arm
+        // (`Item.cs:41941-41942`: `Next(-30,31)` X then `Next(-40,-15)` Y),
+        // discarded by the `:33480` velocity overwrite but still drawn.
+        assert_eq!(
+            rng.ranges.len(),
+            10,
+            "7 tail gates + the cadence + NewItem's two scatter ints"
+        );
         // The 240 kill: the scale shrinks 1/30 per tick past 210.
         p.ai[0] = 239.0;
         p.wants_coin_drop = None;
@@ -2685,12 +2690,11 @@ mod tests {
     /// d31-shaped 526 payload (`Style83Out.shots`' `HostileShotAi`:
     /// damage 0, ai0/ai1 = the boss-centre target) spawned through the
     /// pool flies the d10 seek and arrives at the packed target. BOTH
-    /// drain owner shapes — the stock `spawn_hostile_ai` 255 (with
-    /// `hostile_local`) and the contract's owner-0 re-pin
-    /// (`NPC.cs:36863`'s `Main.myPlayer`) — simulate identically in
-    /// single-player (the trajectory pin); the re-pin's semantic
-    /// difference is the channel-track tail + the owner field, asserted
-    /// separately.
+    /// drain owner shapes — the stock `spawn_hostile_ai` (now folding its
+    /// owner to `Main.myPlayer`, `Projectile.cs:10931-10945`) and the
+    /// contract's explicit owner-0 re-pin (the same `Main.myPlayer`) —
+    /// simulate identically in single-player (the trajectory pin); in SP
+    /// both slots carry owner 0, the explicit re-pin being a no-op.
     #[test]
     fn w4_d10_s98_the_tablet_payload_composes() {
         let run = |owner_pin: bool| {
@@ -2731,7 +2735,10 @@ mod tests {
         };
         let (stock_path, stock_owner) = run(false);
         let (pinned_path, pinned_owner) = run(true);
-        assert_eq!(stock_owner, 255, "the stock drain's hostile default");
+        // `Projectile.cs:10931-10934` — `Owner == -1` folds to
+        // `Main.myPlayer` (0 in single-player) and `:10945` writes it
+        // verbatim, so the stock drain's hostile default is 0, not 255.
+        assert_eq!(stock_owner, 0, "the stock drain folds to Main.myPlayer");
         assert_eq!(pinned_owner, 0, "the contract's Main.myPlayer re-pin");
         assert_eq!(stock_path, pinned_path, "identical single-player flight");
         // The first tick: lerp(5, 15, 0.1) = 6, integrated.
@@ -3224,12 +3231,12 @@ mod tests {
 
     /// The fire window (`:44552-44607`): a chaseable NPC in range + line
     /// of sight triggers the CheckMana pay, the strike request, the
-    /// ai0 = 60 pin and the 4 scatter rolls — per ray ONE Next(4) + the
-    /// RotatedByRandom pair + ONE NextFloat = 3 floats × 4 rays = 12
-    /// floats + 4 ranges. The CensusRng's next_range → min = 0 takes the
-    /// FULL-circle branch every time.
+    /// ai0 = 60 pin and the `num5` average-rotation handback. The AI body
+    /// itself draws ZERO — the four scatter rays (`:44600-44605`) are
+    /// rolled by the pool AFTER the strike rays' `Damage()` walks (the C#
+    /// order, `:44584-44598` then `:44600-44605`).
     #[test]
-    fn w4_d10_s100_the_fire_window_pays_and_rolls() {
+    fn w4_d10_s100_the_fire_window_pays_and_hands_back_the_rotation() {
         let w = World::new("t".into(), 300, 200);
         let mut pl = crate::player::Player::spawn(&w);
         pl.channel = true;
@@ -3248,11 +3255,11 @@ mod tests {
         );
         assert_eq!(tick.strikes.len(), 1, "the one target");
         assert_eq!(tick.strikes[0].0, 0);
-        assert!(tick.scatter.is_some(), "the 4 scatter rays");
+        assert!(tick.scatter_rotation.is_some(), "the 4-ray rotation");
         assert_eq!(p.ai[0], 60.0, "the fire pin");
         assert!(p.net_update);
-        assert_eq!(rng.ranges, vec![(0, 4); 4], "one Next(4) per ray");
-        assert_eq!(rng.floats, 12, "the pair + speed per ray");
+        assert!(rng.ranges.is_empty(), "the AI draws zero");
+        assert_eq!(rng.floats, 0, "the scatter rolls moved to the pool");
         // The mana pay ran (the row-less channel_item pays 0 — the
         // CheckMana evaluation itself is the witness: slow_magic_use
         // cleared, the bar untouched at amount 0).
@@ -3263,7 +3270,7 @@ mod tests {
         let tick2 = ai_medusa_head(
             &mut p, &w, &[], Some(&mut pl), Some(Vec2::X), 0, &mut rng2,
         );
-        assert!(tick2.scatter.is_none());
+        assert!(tick2.scatter_rotation.is_none());
         assert_eq!(rng2.floats, 0);
     }
 

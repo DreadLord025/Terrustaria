@@ -23,11 +23,12 @@
 //!
 //! Deviations (ANALYSIS "The hurt modifiers (S1-C-7 wave B)"): the retaliate
 //! block's `Main.rand` draws drain at the hitting pass's tail rather than
-//! mid-pass (the S1-E-21c batch convention); master mode is unported
-//! (classic + expert only); the `GetProjectileSource_Accessory` entity
-//! sources have no port model (the Item references fold to armed bools).
+//! mid-pass (the S1-E-21c batch convention); the master ×3/×2 damage arms read
+//! the `buffs.master_mode` mirror (`Main.masterMode`, `Main.cs:2698` — the same
+//! mirror the callers read for `Main.expertMode`); the
+//! `GetProjectileSource_Accessory` entity sources have no port model (the Item
+//! references fold to armed bools).
 
-use glam::Vec2;
 use tr_core::loot::DropRng;
 
 use crate::npc::Npc;
@@ -88,8 +89,9 @@ pub(crate) fn bee_kb(strong: bool, kb: f32) -> f32 {
 /// (brain → star cloak → honeycomb) and RNG draw order. `req` is the hit-moment
 /// snapshot (damage = the final post-floor `num2`, `Player.cs:38378-38383`);
 /// `owner` is the local player id (`Main.myPlayer`); `expert` mirrors
-/// `Main.expertMode` (the port's `buffs.expert_mode` — master mode is
-/// unported, its ×3/×2 arms are cited but unreachable).
+/// `Main.expertMode` (the port's `buffs.expert_mode`); the master ×3/×2 arms
+/// read `p.buffs.master_mode` (`Main.masterMode`) and win the C#'s else-if
+/// chain (`Player.cs:38832-38839`, `:38879-38886`).
 pub fn drain_retaliate(
     p: &mut Player,
     pool: &mut ProjectilePool,
@@ -144,15 +146,28 @@ pub fn drain_retaliate(
         let (cx, cy) = req.center;
         let x = cx + rng.next_range(-40, 40) as f32;
         let y = cy - rng.next_range(20, 60) as f32;
-        pool.spawn(
+        // The C# `NewProjectile` runs `SetDefaults`, so the 565 row applies
+        // (`Projectile.cs:6201-6211`: 28x28, aiStyle 104, penetrate -1,
+        // tileCollide false, ignoreWater, alpha 255, scale 0.8) — the port
+        // carries it as `BRAIN_OF_CONFUSION` (`projectile/data.rs`). The raw
+        // `spawn` installed the `Projectile::default()` box instead. The seam
+        // blanket-sets `friendly = !is_coil(kind)` (true for 565), while the
+        // 565 row keeps the stock `friendly = false` (`Projectile.cs:803`),
+        // so clear it after the spawn.
+        if let Some(slot) = pool.spawn_with_data_ai_owned(
             565,
             owner,
-            Vec2::new(x, y),
-            Vec2::new(req.vx * 0.3, req.vy * 0.3),
+            x,
+            y,
+            req.vx * 0.3,
+            req.vy * 0.3,
             0,
             0.0,
-            false,
-        );
+            0.0,
+            0.0,
+        ) {
+            pool.slots_mut()[slot].friendly = false;
+        }
     }
     // The star cloak (`Player.cs:38432-38481`).
     if p.star_cloak {
@@ -172,10 +187,11 @@ pub fn drain_retaliate(
         if p.snake_cloak_override {
             kind = 1133;
         }
-        // `:38457-38465`: damage 75, ×3 master / ×2 expert. Master mode is
-        // unported (classic + expert only).
+        // `Player.cs:38832-38839`: damage 75, ×3 master / ×2 expert.
         let mut damage_out = 75;
-        if expert {
+        if p.buffs.master_mode {
+            damage_out *= 3;
+        } else if expert {
             damage_out *= 2;
         }
         for _ in 0..3 {
@@ -230,10 +246,12 @@ pub fn drain_retaliate(
         if p.strong_bees && rng.next_range(0, 3) == 0 {
             count += 1;
         }
-        // `:38497-38509`: base 13 (18 with strongBees), ×2 master / ×1.5
-        // expert, truncated to int at the `beeDamage((int)num18)` call.
+        // `Player.cs:38879-38886`: base 13 (18 with strongBees), ×2 master /
+        // ×1.5 expert, truncated to int at the `beeDamage((int)num18)` call.
         let mut base = if p.strong_bees { 18.0 } else { 13.0 };
-        if expert {
+        if p.buffs.master_mode {
+            base *= 2.0;
+        } else if expert {
             base *= 1.5;
         }
         let base = base as i32;
@@ -383,13 +401,15 @@ pub fn drain_football(
             ) {
                 pool.set_ai1(idx, 1.0);
                 pool.set_ai2(idx, stack as f32);
-                // `Projectile.cs:8267-8274`: the 861 row has no `proj_data`
+                // `Projectile.cs:8317-8324`: the 861 row has no `proj_data`
                 // entry, so apply its `SetDefaults` box here (10x10,
-                // friendly; aiStyle 2 is kind-keyed).
+                // friendly, `netImportant` — the `allocate_slot` recycling
+                // guard at `projectile.rs` reads it; aiStyle 2 is kind-keyed).
                 let p = &mut pool.slots_mut()[idx];
                 p.w = 10.0;
                 p.h = 10.0;
                 p.friendly = true;
+                p.net_important = true;
             }
             *slot = crate::item::EMPTY_SLOT;
         }
@@ -412,6 +432,7 @@ pub fn drain_football(
             p.w = 10.0;
             p.h = 10.0;
             p.friendly = true;
+            p.net_important = true;
         }
         *mouse_item = crate::item::EMPTY_SLOT;
     }
@@ -444,6 +465,7 @@ pub fn drain_golf_club_kill(
 mod tests {
     use super::*;
     use crate::npc::NpcKind;
+    use glam::Vec2;
     use tr_core::world::World;
 
     fn player() -> Player {
@@ -677,8 +699,8 @@ mod tests {
 
     #[test]
     fn s1_c_7b_the_star_damage_doubles_in_expert() {
-        // `Player.cs:38457-38465`: 75 classic, ×2 expert (×3 master is
-        // unported).
+        // `Player.cs:38832-38839`: 75 classic, ×2 expert, ×3 master (`if
+        // master ... else if expert` — the master arm below).
         let mut p = player();
         p.star_cloak = true;
         let mut pool = ProjectilePool::new();
@@ -687,6 +709,29 @@ mod tests {
         let r = req(&p, 10);
         drain_retaliate(&mut p, &mut pool, &mut npcs, r, 0, true, &mut rng);
         assert_eq!(pool.slots()[0].damage, 150);
+    }
+
+    #[test]
+    fn s1_c_7b_the_master_arms_outrank_expert() {
+        // `Player.cs:38832-38839`: star 75 ×3 master (225) over ×2 (150).
+        let mut p = player();
+        p.star_cloak = true;
+        p.buffs.master_mode = true;
+        let mut pool = ProjectilePool::new();
+        let mut npcs: [Npc; 0] = [];
+        let mut rng = ScriptRng::with_rolls(&[0; 9]);
+        let r = req(&p, 10);
+        drain_retaliate(&mut p, &mut pool, &mut npcs, r, 0, true, &mut rng);
+        assert_eq!(pool.slots()[0].damage, 225, "75 ×3 master beats the ×2 expert");
+        // `Player.cs:38879-38886`: honeycomb base 13 ×2 master (26) — the
+        // Next(2) add rolls 0, so the bee's damage is exactly the base.
+        let mut p = player();
+        p.honey_comb = true;
+        p.buffs.master_mode = true;
+        let mut pool = ProjectilePool::new();
+        let mut rng = ScriptRng::with_rolls(&[1, 1, 0, 0, 0]);
+        drain_retaliate(&mut p, &mut pool, &mut npcs, r, 0, true, &mut rng);
+        assert_eq!(pool.slots()[0].damage, 26, "13 ×2 master, not ×1.5");
     }
 
     #[test]

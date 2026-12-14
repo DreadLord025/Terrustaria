@@ -14,6 +14,18 @@
 //! scale, life and the target's centre. (The shooter block `:59069+` draws
 //! `Next(-40, 41)` per axis, but that block is OUT of this module.)
 //!
+//! **Citation revision.** The inline `NPC.cs:` anchors in this module are
+//! the port's 1.4.5.8 target-revision lines; the local etalon is the
+//! 1.4.6.2 decompile. Deltas verified against it: the ladder
+//! `57403-58401` sits at `58081-59082` (start +678, closing brace +681),
+//! with the interior arms at +678 (`57486→58164`, `58032→58710`,
+//! `58139→58817`, `58203→58881`) and occasional ±1-3 drift
+//! (`58372→59052` = the expert 489 row; `57817→58498` = the num85 group);
+//! the Frost Legion aiStyle-38 rows `10809/10823/10837` are
+//! `10849/10863/10877` (+40) and their arm `28995-29145` is
+//! `29202-29360` (+207). Locate the C# by the quoted code, not the bare
+//! number.
+//!
 //! **Skipped kinds (sibling-owned, do NOT duplicate):**
 //! - The Frost Moon walkers 338/339/340/342 (`num83` rows `:57637-57648`,
 //!   the scale row `:57693`), 343/348/351 (cap-2 group `:57554`) and 349
@@ -65,8 +77,9 @@ pub struct LadderCtx {
     pub target_center_x: f32,
     pub target_center_y: f32,
     pub target_dead: bool,
-    /// `Main.IsItDay()` / `position.Y > Main.worldSurface * 16.0` — the
-    /// 430-family charge gate.
+    /// `Main.dayTime` raw (`Main.cs:64545`) — the 430-family charge gates read
+    /// `Main.IsItDay()` (`Main.cs:64539-64546`), which also drops `remixWorld`;
+    /// see `is_it_day` below.
     pub day_time: bool,
     pub below_surface: bool,
     /// The `CanHit` ray between the NPC and the target (430 family).
@@ -81,11 +94,21 @@ pub struct LadderCtx {
     pub remix: bool,
 }
 
+/// `Main.IsItDay()` (`Main.cs:64539-64546`): `remixWorld` forces it false.
+impl LadderCtx {
+    fn is_it_day(&self) -> bool {
+        !self.remix && self.day_time
+    }
+}
+
 /// The ladder's side effects beyond velocity: the 305-309 hop flag (the
-/// `flag` at `:57847`, consumed by the obstacle-jump scan at `:59831` —
-/// the scan itself is the port's collision-jump stand-in, so the flag is
-/// carried but not yet read: ANALYSIS deferral) and the 430 family's
-/// `ai[2]`/`ai[3]`/`damage` writes (`:58262-58321`).
+/// `flag` at `:57847`, consumed by the obstacle-jump scan at `:59831`) and
+/// the 430 family's `ai[2]`/`ai[3]`/`damage` writes (`:58262-58321`).
+/// The flag's live readers are `npc_ai_style3`'s `fighter_obstacle_scan_g`
+/// call and the legacy `npc_ai::run_ai3_ladder` entry, which now returns
+/// `Some(fx.hop_flag)` and threads it into the zombie fold's scan
+/// (`npc.rs`'s `update_zombie` → `fighter_obstacle_scan_with_flag6`,
+/// a04-s004-4).
 #[derive(Default)]
 pub struct LadderFx {
     pub hop_flag: bool,
@@ -164,12 +187,10 @@ pub fn apply_ladder(c: &mut LadderCtx) -> Option<((f32, f32), LadderFx)> {
         return None;
     }
     let mut fx = LadderFx::default();
-    // `NPC.cs:57403-57440` — the 159/349 spin arm. 349 is sibling-owned
-    // (`npc_ai_frost_mob.rs`); 159 keeps the arm with its own turn brake.
-    if t == 159 || t == 349 {
-        if t == 349 {
-            return None; // the frost sibling owns 338-352
-        }
+    // `NPC.cs:57403-57440` — the 159 spin arm. The C# names `159 || 349`,
+    // but 349 is sibling-owned and already declined by the 338-352 blanket
+    // above, so only 159 can reach this body.
+    if t == 159 {
         // `:57405-57408` — 159-only: moving against the direction brakes.
         if (c.vx > 0.0 && c.direction < 0) || (c.vx < 0.0 && c.direction > 0) {
             c.vx *= 0.95;
@@ -522,8 +543,9 @@ pub fn apply_ladder(c: &mut LadderCtx) -> Option<((f32, f32), LadderFx)> {
             fx.damage = Some(c.def_damage); // `:58266`
             let cap = 1.0 * (1.0 + (1.0 - c.scale)); // `:58267`
             accel_brake(c, cap, 0.07, 0.8, None);
-            // `:58291-58304` — the close-range stop into the charge state.
-            if c.vy == 0.0 && (!c.day_time || c.below_surface) && !c.target_dead {
+            // `:58970-58983` — the close-range stop into the charge state.
+            // `Main.IsItDay()` (`:58970`), not raw `dayTime`.
+            if c.vy == 0.0 && (!c.is_it_day() || c.below_surface) && !c.target_dead {
                 let dx = c.center_x - c.target_center_x;
                 let dy = c.center_y - c.target_center_y;
                 let dist = (dx * dx + dy * dy).sqrt();
@@ -544,7 +566,7 @@ pub fn apply_ladder(c: &mut LadderCtx) -> Option<((f32, f32), LadderFx)> {
                 c.vx = 0.0;
             }
             let mut ai2 = c.ai2 + 1.0;
-            if ai2 >= 20.0 || c.vy != 0.0 || (c.day_time && !c.below_surface) {
+            if ai2 >= 20.0 || c.vy != 0.0 || (c.is_it_day() && !c.below_surface) {
                 ai2 = 0.0;
             }
             fx.ai2 = Some(ai2);
@@ -1128,6 +1150,16 @@ mod tests {
         c.below_surface = false;
         let (_, fx) = apply_ladder(&mut c).unwrap();
         assert_eq!(fx.ai2, None);
+        // But `Main.IsItDay()` is hard-false in a remix world
+        // (`Main.cs:64539-64546`), so the SAME midday-surface fixture stops.
+        let mut c = ctx(430);
+        c.vx = 1.0;
+        c.target_center_x = 30.0;
+        c.day_time = true;
+        c.below_surface = false;
+        c.remix = true;
+        let (_, fx) = apply_ladder(&mut c).unwrap();
+        assert_eq!(fx.ai2, Some(1.0));
     }
 
     #[test]
@@ -1162,6 +1194,14 @@ mod tests {
         c.day_time = true;
         c.below_surface = false;
         assert_eq!(apply_ladder(&mut c).unwrap().1.ai2, Some(0.0));
+        // Remix: `IsItDay()` is false, so the same fixture does NOT reset
+        // — it ticks 1 → 2 (`:58995`).
+        let mut c = ctx(430);
+        c.ai2 = 1.0;
+        c.day_time = true;
+        c.below_surface = false;
+        c.remix = true;
+        assert_eq!(apply_ladder(&mut c).unwrap().1.ai2, Some(2.0));
     }
 
     // ---- `NPC.cs:58322-58401` — the num107 default arm ----
@@ -1192,9 +1232,6 @@ mod tests {
         }
         // The scale set (`:58374-58377`): 3/132/186-189/200/223/331/332.
         for t in [3u16, 132, 186, 187, 188, 189, 200, 223, 331, 332] {
-            let mut c = ctx(t);
-            c.scale = 0.5;
-            c.vx = 0.0;
             let base = match t {
                 132 => 0.95,
                 186 => 1.1,
@@ -1252,13 +1289,13 @@ mod tests {
             let mut c = ctx(t);
             assert!(apply_ladder(&mut c).is_none(), "type {t} is frost-owned");
         }
-        // The Frost Legion trio never appears in the ladder (aiStyle 38).
+        // The Frost Legion trio never reaches the ladder (aiStyle 38): the
+        // aiStyle-3 router gates on `ai_style()`, so pin the kind table — a
+        // mis-routed 143-145 would run the default arm above.
         for t in [143u16, 144, 145] {
-            // They fall into the default arm if called directly — the
-            // PORT never calls it for them (ai_style() == 38 gates the
-            // wiring); pin that the C# ladder itself has no named arm.
-            let mut c = ctx(t);
-            let _ = apply_ladder(&mut c);
+            let (kind, _) = crate::npc::kind_from_net_id(t as i32)
+                .unwrap_or_else(|| panic!("type {t} is in the roster"));
+            assert_eq!(kind.ai_style(), 38, "type {t} is aiStyle 38, not the ladder");
         }
     }
 }

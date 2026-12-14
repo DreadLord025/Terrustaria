@@ -5,20 +5,20 @@
 //! for these flags, so the census keeps them here next to their consumer
 //! (docs/research/64-item-tooltip-line-census.md).
 //!
-//! DEPRECATED-BY-UNION IN PART (docs/research/128 §3): the four tables
-//! marked below (`has_vanity_effects`, `expert_only`, `tile_wand`,
-//! `chlorophyte_extractinator_consumable`) retire into f28's GenItemData
-//! columns at the f28c merge, and the wiring tile slices lose to f28's
-//! generated bitsets. The PURE ID-set tables (well-fed, loadout-share
-//! contexts, bank block, cursed keys, yoyo/DD2 kinds, alt-use, statue
-//! carve-out) SURVIVE — this module stays their ONE home; f28's inline
-//! copies dedupe INTO it. Nothing is deleted on this branch.
+//! The PURE ID-set tables (well-fed, loadout-share contexts, bank block,
+//! cursed keys, yoyo/DD2 kinds, alt-use, statue carve-out) are the ONE home;
+//! f28's inline copies deduped INTO it (`tooltip_lines2` calls these fns).
+//! The four census tables marked DEPRECATED-BY-UNION (`has_vanity_effects`,
+//! `expert_only`, `tile_wand`, `chlorophyte_extractinator_consumable`) stay
+//! as the write-site witnesses only — the live tooltip reads f28's generated
+//! `ItemDef` columns (`d.has_vanity_effects`, `d.expert`, `d.tile_wand`,
+//! `d.extractinator_consumable`), and their tests pin the C# write list.
 
-/// `BuffID.Sets.IsWellFed` (`BuffID.cs:43`): the three food buffs whose
-/// items print the expert life-regen row (`Main.cs:21005-21009`).
-pub(super) fn is_well_fed(buff_type: i32) -> bool {
-    matches!(buff_type, 26 | 206 | 207)
-}
+/// `BuffID.Sets.IsWellFed` (`BuffID.cs:43`): the ONE definition lives in
+/// `crate::buffs` (`buffs.rs:132` — the three food buffs whose items print
+/// the expert life-regen row, `Main.cs:21005-21009`). Re-exported so the
+/// tooltip keeps its call path without a third copy (`a12-s12-3`).
+pub(super) use crate::buffs::is_well_fed;
 
 /// `Item.hasVanityEffects` — the 21 writes: the direct kinds
 /// (`Item.cs:7164,7307,11468,21270,28801,30254,32304,34739,38188,39183,
@@ -99,10 +99,11 @@ pub(super) fn has_vanity_effects(kind: u16) -> bool {
 
 /// `ItemSlot.canLoadoutShareAt` (`ItemSlot.cs:395-399`): contexts 8-12
 /// (the armour/vanity/accessory/dye columns) — the loadout-share arm of
-/// the tooltip head (`Main.cs:20638`).
-pub(super) fn can_loadout_share_at(context: i32) -> bool {
-    matches!(context, 8..=12)
-}
+/// the tooltip head (`Main.cs:20638`). The ONE definition lives in
+/// `super::loadout` (`loadout.rs:155`, shared with the click paths);
+/// re-exported so `tooltip_lines2::can_loadout_share_at` has a seam
+/// (`a12-s12-2`).
+pub(super) use super::loadout::can_loadout_share_at;
 
 /// `ChestUI.IsBlockedFromTransferIntoChest` (`ChestUI.cs:1291-1302`): the
 /// favorited Money Trough 3213 refuses the piggy bank (bank index 0), the
@@ -227,24 +228,6 @@ pub(super) fn chlorophyte_extractinator_consumable(kind: u16) -> bool {
     matches!(kind, 86 | 1329 | 2337 | 2338 | 2339)
 }
 
-/// `TileID.Sets.Wiring.IsAMechanism` (`TileID.cs:184`).
-fn wiring_is_a_mechanism(tile: u16) -> bool {
-    const SET: &[u16] = &[
-        4, 10, 11, 21, 33, 34, 35, 42, 92, 93, 95, 100, 105, 126, 130, 131, 137, 139, 141, 142,
-        143, 149, 207, 209, 210, 212, 215, 216, 219, 235, 244, 255, 256, 257, 258, 259, 260, 261,
-        262, 263, 264, 265, 266, 267, 268, 314, 335, 338, 349, 356, 386, 387, 388, 389, 405, 406,
-        411, 419, 420, 421, 422, 425, 429, 443, 452, 455, 467, 480, 497, 506, 509, 531, 546, 557,
-        564, 565, 593, 594, 642, 657, 658, 663, 720, 721, 725, 733,
-    ];
-    SET.contains(&tile)
-}
-
-/// `TileID.Sets.Wiring.IsATrigger` (`TileID.cs:185`).
-fn wiring_is_a_trigger(tile: u16) -> bool {
-    const SET: &[u16] = &[132, 135, 136, 144, 411, 423, 440, 441, 468, 476];
-    SET.contains(&tile)
-}
-
 /// `ItemID.Sets.IsWireableStatue` (`ItemID.cs:1581`): the statue kinds whose
 /// tile 105 still counts as wireable (`Main.cs:20942`'s carve-out).
 fn is_wireable_statue(kind: u16) -> bool {
@@ -259,15 +242,17 @@ fn is_wireable_statue(kind: u16) -> bool {
 
 /// The "Wireable" row's gate (`Main.cs:20942`):
 /// `(IsATrigger[tile] || IsAMechanism[tile]) & (tile != 105 || IsWireableStatue[type])`.
-/// DEPRECATED-BY-UNION IN PART (128 §2 row 18 / §3): the two hand-copied
-/// tile slices lose to f28's generated `SET_IS_A_TRIGGER` /
-/// `SET_IS_A_MECHANISM` bitsets; the `is_wireable_statue` carve-out
-/// SURVIVES here as the ONE statue table (f28's inline copy dedupes in).
+/// The tile sides read f28's generated bitsets (`SET_IS_A_TRIGGER` /
+/// `SET_IS_A_MECHANISM`, `TileID.cs:184-185` — set-equal to the retired hand
+/// slices); this is the ONE home for the statue carve-out, and
+/// `tooltip_lines2` calls it (`a12-s12-4`).
 pub(super) fn wireable(kind: u16, tile: Option<u16>) -> bool {
     let Some(t) = tile else {
         return false;
     };
-    (wiring_is_a_trigger(t) || wiring_is_a_mechanism(t)) && (t != 105 || is_wireable_statue(kind))
+    let wiring = tr_core::tiledata::SET_IS_A_TRIGGER.has(t)
+        || tr_core::tiledata::SET_IS_A_MECHANISM.has(t);
+    wiring && (t != 105 || is_wireable_statue(kind))
 }
 
 #[cfg(test)]

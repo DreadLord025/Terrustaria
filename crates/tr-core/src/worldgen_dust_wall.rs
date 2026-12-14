@@ -23,7 +23,7 @@
 //!
 //! WRITTEN NOT RUN (code-only mode).
 
-use crate::particles::{Color, DustPool, SpawnCtx};
+use crate::particles::{Color, DUST_SENTINEL, DustPool, SpawnCtx};
 use crate::unified_random::UnifiedRandom;
 use crate::world::World;
 use glam::Vec2;
@@ -482,7 +482,9 @@ pub fn kill_wall_make_wall_dust(
         let idx = dust.new_dust(
             rng, ctx, world, pos, 16, 16, num, 0.0, 0.0, 0, Color::default(), 1.0,
         );
-        dust.slot_mut(idx).velocity *= 0.4;
+        if idx != DUST_SENTINEL {
+            dust.slot_mut(idx).velocity *= 0.4;
+        }
         return idx;
     }
     // `:62142-62146` — wall 44/346: the disco puff.
@@ -501,7 +503,9 @@ pub fn kill_wall_make_wall_dust(
             Color::new(disco.0, disco.1, disco.2, 255),
             0.75,
         );
-        dust.slot_mut(idx).no_gravity = true;
+        if idx != DUST_SENTINEL {
+            dust.slot_mut(idx).no_gravity = true;
+        }
         return idx;
     }
     // `:62147-62157` — the range-gated generic arm: walls 116-135
@@ -633,8 +637,10 @@ mod tests {
         assert_eq!(d.alpha, 100);
         assert_eq!(d.color, Color::new(200, 100, 50, 255));
         assert!(d.no_gravity);
-        // scale = (1 + jitter*0.01) * 0.75 — the 0.75 argument applied.
-        assert!(d.scale > 0.5 && d.scale < 1.0);
+        // scale = (1 + jitter*0.01) * 0.75 with jitter in [-20,20], so the
+        // real window is [0.6, 0.9] (`Dust.cs:197-198`); a wrong `Scale`
+        // argument (e.g. 0.80 -> 0.936) must not pass.
+        assert!(d.scale >= 0.6 && d.scale <= 0.9);
     }
 
     /// W4-g14 — site 62151: wall 76 resolves num 4 and takes the
@@ -653,6 +659,19 @@ mod tests {
         assert_eq!(d.dust_type, 4);
         assert_eq!(d.alpha, 75);
         assert_eq!(d.color, Color::new(0, 80, 255, 100));
+        // The spawn is the 16x16 box at the cell origin with its own jitter,
+        // mirrored against a `new_dust` of the same shape (`WorldGen.cs:62748`).
+        let mut mpool = DustPool::new();
+        let mut m = UnifiedRandom::new(19);
+        let midx = mpool.new_dust(
+            &mut m, &c, &w, Vec2::new(16.0, 16.0), 16, 16, 4,
+            0.0, 0.0, 75, Color::new(0, 80, 255, 100), 0.75,
+        );
+        assert_eq!(d.position, mpool.slot(midx).position);
+        assert_eq!(d.velocity, mpool.slot(midx).velocity);
+        assert_eq!(d.frame_x, mpool.slot(midx).frame_x);
+        // scale = (1 + jitter*0.01) * 0.75, jitter in [-20,20] -> [0.6, 0.9].
+        assert!(d.scale >= 0.6 && d.scale <= 0.9);
     }
 
     /// W4-g14 — the gemsparkle band 116-135 spawns NOTHING (the

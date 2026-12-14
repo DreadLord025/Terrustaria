@@ -1,5 +1,5 @@
-//! Section 10 (pointer 9): bestiary — `WorldFile.SaveBestiary:3396` /
-//! `WorldFile.LoadBestiary:3402`, whose bytes are
+//! Section 10 (pointer 9): bestiary — `WorldFile.SaveBestiary:3458` /
+//! `WorldFile.LoadBestiary:3464`, whose bytes are
 //! `BestiaryUnlocksTracker.Save/Load` (`BestiaryUnlocksTracker.cs:13-25`, the
 //! Save body `:14-18`, the Load body `:20-25`):
 //! three sub-lists, all keyed by bestiary **credit-id string** (never a net
@@ -13,9 +13,9 @@
 //!    `string` per credit id;
 //! 3. **chats** — `NPCWasChatWithTracker.Save:54-64`: the same shape.
 //!
-//! The section is gated `>= 210` by the loader (`LoadWorld_Version2:1832`
+//! The section is gated `>= 210` by the loader (`LoadWorld_Version2:1857`
 //! — the registry's `gate_210`); below it the C#'s
-//! `LoadBestiaryForVersionsBefore210:3407` calls
+//! `LoadBestiaryForVersionsBefore210:3469` calls
 //! `FillBasedOnVersionBefore210` (`BestiaryUnlocksTracker.cs:48-50`), whose
 //! body is empty, so an old file simply leaves the tracker empty and this
 //! codec is never asked to read anything. The creative section that follows
@@ -144,9 +144,11 @@ pub fn to_wld(tracker: &WorldBestiary) -> WldBestiary {
 
 /// The state-facing load half: `BestiaryUnlocksTracker.Load`'s output over a
 /// fresh tracker. Each half keeps its C# semantics — the kills' pairs
-/// overwrite their key and clamp (`KillTracker::set_kill_count_directly`,
-/// `NPCKillsTracker.cs:40-51`, so a hostile file's duplicate ids are
-/// last-wins), the two sets add (`HashSet.Add`, so a duplicate id stays once).
+/// overwrite their key raw through `KillTracker::load_pairs`
+/// (`NPCKillsTracker.cs:73-82`: `_killCountsByNpcId[key] = value`, no
+/// `SetKillCountDirectly` clamp, so a hostile file's duplicate ids are
+/// last-wins and its raw `i32` survives), the two sets add (`HashSet.Add`, so a
+/// duplicate id stays once).
 pub fn from_wld(records: &WldBestiary) -> WorldBestiary {
     let mut tracker = WorldBestiary::new();
     tracker

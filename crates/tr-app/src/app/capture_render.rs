@@ -31,7 +31,8 @@ const FB: u32 = 2048;
 /// `settings.Area.Center.Y * 16` (`Main.cs:56721`): `Rectangle.Center.Y` is
 /// `Y + Height/2`, and the non-`CameraSpaceEffects` capture arm feeds the
 /// FULL area centre — one value for every chunk, so a multi-chunk sky band
-/// has no seams. The `CameraSpaceEffects` arm uses `cw.live_atmo` instead.
+/// has no seams. The `CameraSpaceEffects` arm instead reads the live camera
+/// top + the CHUNK's half height (`Main.cs:58299-58326`).
 pub(crate) fn capture_area_center_y(area: &CaptureRect) -> f32 {
     ((area.y + area.height / 2) * 16) as f32
 }
@@ -152,10 +153,12 @@ pub(crate) struct CaptureWorld<'a> {
     /// `Main.lightning` (`rain.flash()`) — the capture's `SetBackColor`
     /// lightning flash.
     pub rain_flash: f32,
-    /// The live `Main.atmo` (`UpdateAtmosphereTransparencyToSkyColor`'s
-    /// output). Used when `settings.CameraSpaceEffects` selects the live
-    /// screen centre arm (`Main.cs:56721`).
-    pub live_atmo: f32,
+    /// The LIVE camera top edge (`Main.screenPosition.Y`, the `vector` saved at
+    /// `Main.cs:58299`) in UNSCALED world px. The `CameraSpaceEffects` chunk
+    /// atmo reads `live_screen_position_y + screenHeight/2` with
+    /// `screenHeight = area.Height << 4` (`:58304`/`:58326`), i.e. the live top
+    /// plus the CHUNK's half height.
+    pub live_screen_position_y: f32,
     /// `FocusHelper.AllowSkyMovement` — advances the storm `cloudBGX` during
     /// the capture too, like the live statics.
     pub allow_sky_movement: bool,
@@ -185,10 +188,11 @@ pub(crate) struct GpuCaptureRenderer<'a> {
     /// The `captureEntities` arms' inputs (`Main.cs:56876-57017`); `None`
     /// when the driver has no live entity state (headless tests).
     pub entities: Option<crate::app::capture_entities::CaptureEntities<'a>>,
-    /// `CaptureCamera._frameBuffer` (`:97`).
-    pub frame_buffer: Option<(wgpu::Texture, wgpu::TextureView)>,
+    /// `CaptureCamera._frameBuffer` (`:97`) — App-owned, so the 2048² texture
+    /// survives every chunk of a capture.
+    pub frame_buffer: &'a mut Option<(wgpu::Texture, wgpu::TextureView)>,
     /// `CaptureCamera._scaledFrameBuffer` (`:155`), sized per capture.
-    pub scaled_buffer: Option<(wgpu::Texture, wgpu::TextureView, u32)>,
+    pub scaled_buffer: &'a mut Option<(wgpu::Texture, wgpu::TextureView, u32)>,
 }
 
 impl<'a> GpuCaptureRenderer<'a> {
@@ -212,7 +216,7 @@ impl<'a> GpuCaptureRenderer<'a> {
         if need {
             let tex = tr_render::offscreen_target_on(device, format, size, size, "capture-scaled");
             let view = tex.create_view(&wgpu::TextureViewDescriptor::default());
-            self.scaled_buffer = Some((tex, view, size));
+            *self.scaled_buffer = Some((tex, view, size));
         }
         self.scaled_buffer.as_ref().unwrap().1.clone()
     }
@@ -253,7 +257,7 @@ impl CaptureRenderer for GpuCaptureRenderer<'_> {
                 *a = if i == ws { 1.0 } else { 0.0 };
             }
         }
-        // `Lighting.Initialize()` + four `LightTiles(area)` (`:56727-56732`):
+        // `Lighting.Initialize()` + four `LightTiles(area)` (`Main.cs:58332-58337`):
         // the four calls walk the modern engine's four-state cycle exactly
         // once — Rebuild sets MinimapUpdate(0), then MinimapUpdate (map
         // off → no-op) → ExportMetrics → Scan → Blur+Present
@@ -264,8 +268,12 @@ impl CaptureRenderer for GpuCaptureRenderer<'_> {
         // the frame's presented light — documented deviation.
         let x0 = area.x.max(0);
         let y0 = area.y.max(0);
-        let x1 = (area.x + area.width).min(self.cw.world.width - 1);
-        let y1 = (area.y + area.height).min(self.cw.world.height - 1);
+        // `process()` takes INCLUSIVE tile bounds (`visible_w = x1 - x0 + 1`),
+        // matching the C# `Rectangle(area.X, area.Y, area.Width, area.Height)`
+        // the engine's `area` export names — the last drawn tile is
+        // `area.x + area.width - 1`.
+        let x1 = (area.x + area.width - 1).min(self.cw.world.width - 1);
+        let y1 = (area.y + area.height - 1).min(self.cw.world.height - 1);
         self.cw.light.compute_into(self.cw.world, x0, y0, x1, y1, self.cw.params);
 
         let fb = self.frame_buffer();
@@ -322,7 +330,7 @@ impl CaptureRenderer for GpuCaptureRenderer<'_> {
             |layer, view, cam| {
                 render_capture_layer(
                     gpu, renderer, cw, layer, view, cam, &liquid_alpha, ws,
-                    capture_background, settings, &bg_front, &bg_far,
+                    capture_background, settings, area.height, &bg_front, &bg_far,
                 );
             },
         );
@@ -334,6 +342,37 @@ impl CaptureRenderer for GpuCaptureRenderer<'_> {
         // (`:56980-56988`) → the entity tail (`:56989-57017`) → water
         // (`:57018-57027`).
         let capture_entities = settings.capture_entities;
+        // `Main.cs:58487-58494` — the pre-background `captureEntities` block:
+        // `CacheNPCDraws()`/`CacheProjDraws()` then
+        // `DrawCachedNPCs(this.DrawCacheNPCsMoonMoon, behindTiles: true)`
+        // runs BEFORE `DrawLiquid(bg: true)` (`:58506`), `DrawBackground`
+        // (`:58537`) and `DrawWalls` (`:58540`). The port has no draw cache,
+        // so the MoonMoon bucket (the Moon Lord core/hands/head, membership +
+        // order rebuilt by `NpcDrawPass::MoonMoon`) draws straight from
+        // `ents.npcs`; every other cached NPC keeps riding the post-wall
+        // `CaptureBehind` batch below (`:56951`).
+        if capture_entities {
+            if let Some(ents) = self.entities.as_ref() {
+                renderer.begin_world_batch();
+                crate::render::entities::draw_npcs(
+                    renderer,
+                    self.cw.npc_assets,
+                    ents.npcs,
+                    &*self.cw.light,
+                    self.cw.style,
+                    self.cw.anim_time,
+                    camera,
+                    1.0,
+                    screen,
+                    crate::render::entities::NpcDrawPass::MoonMoon,
+                    None,
+                    None,
+                    0.0,
+                    Some(&*self.cw.lookups),
+                );
+                renderer.render_world_only(gpu, &fb, camera.to_array(), 1.0, self.cw.anim_time, None);
+            }
+        }
         // `DrawLiquid(bg: true, ...)` (`:56895-56901`): the background liquid
         // pass (the `BackWater` target) draws before `DrawBackground`/`DrawWalls`.
         composite_capture(gpu, renderer, self.family, self.compositor, camera, screen, &fb, anim_time, SceneLayer::BackWater);
@@ -359,6 +398,31 @@ impl CaptureRenderer for GpuCaptureRenderer<'_> {
             }
         }
         composite_capture(gpu, renderer, self.family, self.compositor, camera, screen, &fb, anim_time, SceneLayer::Water);
+        // `Main.cs:58641-58644` — the `if (captureMech) { ... DrawWires(); }`
+        // tail: the wire/actuator overlay draws AFTER the foreground liquid and
+        // before the readback. `WiresUI.Settings.DrawWires` is unported, so
+        // `capture_mech: true` (`capture_driver.rs`) resolves the overlay with
+        // the all-normal channels (`builderAccStatus` all 1) and no `HideWires`
+        // — the same "wires always draw" stand-in the live frame's
+        // `frame/draw.rs` twiddles.
+        if settings.capture_mech {
+            let view = crate::render::wires::WireView {
+                hide_wires: false,
+                channels: [1; 5],
+            };
+            renderer.begin_world_batch();
+            crate::render::wires::draw_wires(
+                renderer,
+                self.cw.world,
+                &*self.cw.light,
+                self.cw.style,
+                camera,
+                1.0,
+                screen,
+                &view,
+            );
+            renderer.render_world_only(gpu, &fb, camera.to_array(), 1.0, self.cw.anim_time, None);
+        }
         // GATE RNG fix: the chunk's stream is consumed; restore the fused
         // per-call re-seed semantics for whatever draws next.
         self.cw.scratch.leaf_rng_shared = false;
@@ -370,7 +434,7 @@ impl CaptureRenderer for GpuCaptureRenderer<'_> {
             let size = scaled_framebuffer_size as u32;
             let scaled = self.scaled_buffer(size);
             clear_view(self.gpu, &scaled);
-            self.renderer.draw_target_with(
+            self.renderer.draw_target_scaled_with(
                 self.compositor,
                 self.gpu,
                 &scaled,
@@ -426,6 +490,9 @@ fn render_capture_layer(
     ws: usize,
     capture_background: bool,
     settings: &CaptureSettings,
+    // The CHUNK's tile height — `screenHeight = area.Height << 4` of the
+    // `CameraSpaceEffects` atmo (`Main.cs:58304`/`:58326`).
+    chunk_height: i32,
     bg_front: &[f32; 16],
     bg_far: &[f32; 16],
 ) {
@@ -517,7 +584,16 @@ fn render_capture_layer(
                 // of a multi-chunk capture read a different sky colour (seams
                 // in the sky band). `Rectangle.Center.Y` is `Y + Height/2`.
                 let atmo = if settings.camera_space_effects {
-                    cw.live_atmo
+                    // `Main.cs:58299-58326`: the live camera top (`vector.Y`)
+                    // plus `screenHeight / 2`, where `screenHeight = area.Height
+                    // << 4` is the CHUNK's pixel height (`:58304`). The live
+                    // backbuffer-centre atmo only coincides when
+                    // `area.Height*16 == the live screenHeight`.
+                    tr_core::sky::atmosphere_transparency(
+                        cw.live_screen_position_y + (chunk_height * 16 / 2) as f32,
+                        cw.world.world_surface,
+                        cw.world.width,
+                    )
                 } else {
                     tr_core::sky::atmosphere_transparency(
                         capture_area_center_y(&settings.area),
@@ -562,6 +638,7 @@ fn render_capture_layer(
                         .seeds
                         .contains(tr_core::seeds::SeedFlags::DONT_STARVE),
                     not_retro: true,
+                    in_game_menu_or_server: false,
                 };
                 let mut sky_bytes = tr_core::sky_color::set_back_color(&back_inputs).bg;
                 if !cw
@@ -589,7 +666,10 @@ fn render_capture_layer(
                     color_of_the_skies: tint,
                     atmo,
                     bg_alpha_front: bg_front,
-                    background_enabled: true,
+                    // `Main.BackgroundEnabled` (`Main.cs:61025`, the live
+                    // static `DrawSurfaceBG` reads) — the hellbat ambience
+                    // gate; `DrawCapture` never resets it.
+                    background_enabled: cw.background_enabled,
                     world_surface: cw.world.world_surface,
                 };
                 let mut amb_last = f32::INFINITY;
@@ -630,7 +710,12 @@ fn render_capture_layer(
                     bg_far,
                     tint,
                     0.0,
-                    true,
+                    // `Main.cs:61025`: `DrawSurfaceBG` reads the LIVE
+                    // `Main.BackgroundEnabled` (`if (BackgroundEnabled)` at
+                    // `:61025`, `:61119`, `:61185`, `:61200`); `DrawCapture`
+                    // never resets it, so the capture honours the Backgrounds
+                    // toggle like the live frame (`frame/draw.rs`).
+                    cw.background_enabled,
                     cw.anim_time,
                     cw.counter,
                     cw.mouse_text_color,
@@ -687,6 +772,9 @@ fn render_capture_layer(
                     cw.sky, cw.light, true, 0.0, cw.anim_time, &mut hell_bottom,
                     crate::env::show_invisible(), &capture_metrics, cw.ug_back,
                     cw.shimmer_alpha, cw.background_enabled,
+                    // `DrawCapture` runs player-less, so `player.blind` is
+                    // false: the un-blinded 1.2 field (`Lighting.cs:109-116`).
+                    1.2,
                 );
                 renderer.render_back(gpu, view, layer_cam.to_array(), 1.0, cw.anim_time, None);
                 renderer.restore_back(parked);
@@ -747,6 +835,10 @@ fn draw_capture_tiles(
         cw.gore,
         cw.main_rand,
         cw.emit_effects,
+        // `FocusHelper.AllowMiscDustEffects` (`FocusHelper.cs:39`): the
+        // capture path runs no fixed-step, so its frame is never a
+        // `DrawnThisUpdate` frame (a18-mb1-1).
+        !cw.game_paused,
         cw.vine_wind_counter,
         cw.wiring,
         cw.party_is_up,
@@ -872,7 +964,9 @@ pub(crate) fn save_capture_png(rgba: &[u8], width: i32, height: i32, name: &str)
 
 /// The no-scaling chunk save — `Captures/<folder>/<x>-<y>.png`
 /// (`CaptureCamera.cs:314-368`): crop the raw framebuffer to the chunk's
-/// scaled area and write it.
+/// scaled area and write it. The crop starts at the framebuffer origin
+/// (`int num3 = 0;`, `CaptureCamera.cs:350`): only the DESTINATION is offset
+/// by `ScaledArea.X/Y` — the chunk itself sits at the framebuffer top-left.
 pub(crate) fn save_capture_chunk_png(
     rgba: &[u8],
     fb_width: i32,
@@ -886,11 +980,17 @@ pub(crate) fn save_capture_chunk_png(
         return false;
     }
     let stride = fb_width as usize * 4;
-    let mut cropped = Vec::with_capacity(w * h * 4);
+    // `SaveImage(Texture2D, ...)`: the source index starts at the texture
+    // origin and steps one framebuffer row per output row (`int num3 = 0;`
+    // plus `num3 += texture.Width - width << 2`, `CaptureCamera.cs:350-364`).
+    // `ScaledArea.X/Y` is the chunk's offset in the OUTPUT image
+    // (`CaptureCamera.cs:173`), never a crop origin in the 2048² framebuffer.
+    let mut cropped = vec![0u8; w * h * 4];
     for row in 0..h {
-        let src = ((area.y as usize + row) * stride) + (area.x as usize * 4);
+        let src = row * stride;
+        let dst = row * w * 4;
         if src + w * 4 <= rgba.len() {
-            cropped.extend_from_slice(&rgba[src..src + w * 4]);
+            cropped[dst..dst + w * 4].copy_from_slice(&rgba[src..src + w * 4]);
         }
     }
     let Some(dir) = tr_core::save::default_world_dir() else {

@@ -40,13 +40,21 @@
 //! (the rows are cited; the feed carries no player slice). The rows stay
 //! the lanes' to merge (keep-one — this branch copies NO rows); the arms
 //! match `kind` directly, live the moment a slot can carry the kind.
-//! Accounting: **24 ported sites / 27 light contributions, 16 absent**
-//! (13 still-unrowed kinds + the 2 owner-centre seeds + the `:78556` rand
+//!
+//! **Audit v2 (the row-absence correction):** THREE further kinds this
+//! register had marked "no row" are rowed and now activate as new sub-ifs —
+//! 467/468 CultistBossFireBall(+Clone) (`data.rs:4789`, the 40x40 aiStyle-1
+//! rows) and 312 JackOLantern (`data.rs:7886`); each is an unconditional
+//! self-centre `AddLight`, RNG-free, so the feed stays pure. The seal
+//! round's 19-unrowed census therefore reads 19 − 9 = 10 still unrowed.
+//!
+//! Accounting: **27 ported sites / 30 light contributions, 13 absent**
+//! (10 still-unrowed kinds + the 2 owner-centre seeds + the `:78556` rand
 //! gate). Family headline: c19's sealed 63 covered / 4 absent (its
 //! kind-group register; the phaseblade pair counts once there, twice in
-//! the line census) + e6's 24 covered / 16 absent → the g18 bible §2
-//! **86 covered / 21 absent of 107** merge-state census (63 + 20 + the
-//! 6 now-rowed kinds; the site-granularity reconciliation — the 978
+//! the line census) + e6's 27 covered / 13 absent → the g18 bible §2
+//! **89 covered / 18 absent of 107** merge-state census (63 + 20 + the
+//! 9 now-rowed kinds; the site-granularity reconciliation — the 978
 //! trio's unreachable third term and the 707/708 owner-centre seeds —
 //! is recorded in ANALYSIS "The projectile AI-arm lights, second wave
 //! — SEAL", the e6-side authority the g18 bible §5 names).
@@ -55,8 +63,14 @@
 //!
 //! * `:54173` — 436 BrainScramblerBolt (`AI_001`): `(int)Center/16`,
 //!   (0.3, 1.1, 0.5). PORTED.
-//! * `:54262` — 467 CultistBossFireBall: no row. Absent.
-//! * `:54406` — 468 CultistBossFireBallClone: no row. Absent.
+//! * `:54262` — 467 CultistBossFireBall (`AI_001`): `AddLight(Center, 1.1f,
+//!   0.9f, 0.4f)` (`:55203`), unconditional at the type block's tail after
+//!   the ai[1]/alpha/frame machine (the `Main.rand.Next(4)` dust below it is
+//!   the dust lane's). The Vector2 overload truncates the quotient. PORTED
+//!   (`data.rs:4789` rows 467/468 — the old "no row" claim was stale).
+//! * `:54406` — 468 CultistBossFireBallClone (`AI_001`): `AddLight(Center,
+//!   0.2f, 0.1f, 0.6f)` (`:55350`), same anchor and the same unconditional
+//!   tail. PORTED (`data.rs:4789`).
 //! * `:54571` — 634/635 NebulaBlaze1/2 (`AI_001`): `AddLight(Center, rgb2)`,
 //!   rgb2 = (0.7, 0.1, 0.5) for 634 (`:54470`), (0.4, 0.6, 0.9) for 635
 //!   (`:54481`). PORTED.
@@ -106,7 +120,10 @@
 //!   follows in the C# block is the dust lane's, skipped.
 //! * `:56421` — 819 BloodArrow (`AI_001`'s else-if chain): `Center`,
 //!   (0.3, 0.05, 0.05). PORTED.
-//! * `:57185` — 312 JackOLantern: no row. Absent.
+//! * `:57185` — 312 JackOLantern (`AI_001`): `AddLight(Center, 0.6f, 0.4f,
+//!   0.3f)` at the type block's tail (`:58149`), quotient truncation,
+//!   unconditional (the ai[0]/alpha writes above it are the AI's). PORTED
+//!   (`data.rs:7886` rows 312 — the old "no row" claim was stale).
 //! * `:58213` — 1094 PalworldMinionFoxsparks (`AI_026`): `Center`,
 //!   (0.5, 0.3, 0.1). PORTED.
 //! * `:58226` — 1113 PalworldMinionTrustyFoxsparks (`AI_026`): `Center`,
@@ -166,9 +183,10 @@ use glam::Vec2;
 
 use crate::entity_lights::{tile_x, tile_y, XAnchor};
 use crate::projectile::{
-    BRAIN_SCRAMBLER, CHARGED_BLASTER_ORB, ELECTROSPHERE_MISSILE, EXPLOSIVE_TRAP_1, EXPLOSIVE_TRAP_2,
-    EXPLOSIVE_TRAP_3, FLAME_BURST_TOWER_1, FLAME_BURST_TOWER_2, FLAME_BURST_TOWER_3, FLAMING_WOOD,
-    LASER_DRILL, MISSILE, NEBULA_BLAZE_1, NEBULA_BLAZE_2, RAY_GUNNER, SAUCER_LASER, STARDUST_CELL,
+    BRAIN_SCRAMBLER, CHARGED_BLASTER_ORB, CULTIST_BOSS_FIRE_BALL, CULTIST_BOSS_FIRE_BALL_CLONE,
+    ELECTROSPHERE_MISSILE, EXPLOSIVE_TRAP_1, EXPLOSIVE_TRAP_2, EXPLOSIVE_TRAP_3,
+    FLAME_BURST_TOWER_1, FLAME_BURST_TOWER_2, FLAME_BURST_TOWER_3, FLAMING_WOOD, LASER_DRILL,
+    MISSILE, NEBULA_BLAZE_1, NEBULA_BLAZE_2, RAY_GUNNER, SAUCER_LASER, STARDUST_CELL,
 };
 
 /// The AI-arm `AddLight` sources this projectile contributes for one frame,
@@ -201,6 +219,22 @@ pub(crate) fn proj_ai_lights(
             tile_x(pos, w, XAnchor::CenterTruncated),
             tile_y(pos, h, XAnchor::CenterTruncated),
             [0.3, 1.1, 0.5],
+        ));
+    } else if kind == CULTIST_BOSS_FIRE_BALL || kind == CULTIST_BOSS_FIRE_BALL_CLONE {
+        // `:55203` (467) — `AddLight(base.Center, 1.1f, 0.9f, 0.4f)`;
+        // `:55350` (468) — `AddLight(base.Center, 0.2f, 0.1f, 0.6f)`. Both sit
+        // at the type block's tail, unconditional after the ai[1]/alpha/frame
+        // machine (the `Main.rand.Next(4)` dust that follows is the dust
+        // lane's). The Vector2 overload truncates the QUOTIENT.
+        let rgb = if kind == CULTIST_BOSS_FIRE_BALL {
+            [1.1, 0.9, 0.4]
+        } else {
+            [0.2, 0.1, 0.6]
+        };
+        out.push((
+            tile_x(pos, w, XAnchor::Center),
+            tile_y(pos, h, XAnchor::Center),
+            rgb,
         ));
     } else if kind == NEBULA_BLAZE_1 || kind == NEBULA_BLAZE_2 {
         // `:54571` — `AddLight(base.Center, rgb2)`; rgb2 is the per-kind
@@ -304,6 +338,15 @@ pub(crate) fn proj_ai_lights(
             tile_x(pos, w, XAnchor::Center),
             tile_y(pos, h, XAnchor::Center),
             [0.4, 0.2, 0.4],
+        ));
+    } else if kind == 312 {
+        // `:58138-58150` — the 312 JackOLantern arm's tail: `AddLight(Center,
+        // 0.6f, 0.4f, 0.3f)` (`:58149`), unconditional (the ai[0]/alpha
+        // writes above it are the AI's), quotient truncation.
+        out.push((
+            tile_x(pos, w, XAnchor::Center),
+            tile_y(pos, h, XAnchor::Center),
+            [0.6, 0.4, 0.3],
         ));
     }
     // `AI_026`'s foxsparks pair (`:58203-58227`): the light is
@@ -593,6 +636,9 @@ mod tests {
         // serves resolves a `proj_data` row (the spawn gate).
         for kind in [
             BRAIN_SCRAMBLER,
+            CULTIST_BOSS_FIRE_BALL,
+            CULTIST_BOSS_FIRE_BALL_CLONE,
+            312,
             NEBULA_BLAZE_1,
             NEBULA_BLAZE_2,
             CHARGED_BLASTER_ORB,
@@ -637,6 +683,20 @@ mod tests {
         // quotient-truncation anchor. The 577 twin stays dark (no row).
         assert_eq!(at(576), vec![(10, 11, [0.4, 0.2, 0.4])]);
         assert!(at(577).is_empty());
+    }
+
+    #[test]
+    fn the_cultist_fireballs_and_the_jack_o_lantern_light_quotient_centres() {
+        // `:55203` (467) / `:55350` (468) / `:58149` (312) — all three are
+        // `AddLight(Center, …)` (quotient truncation) at the type block's
+        // tail, unconditional. The 16x16 box at (160, 176) centres on
+        // (168, 184) → (10, 11).
+        assert_eq!(at(CULTIST_BOSS_FIRE_BALL), vec![(10, 11, [1.1, 0.9, 0.4])]);
+        assert_eq!(
+            at(CULTIST_BOSS_FIRE_BALL_CLONE),
+            vec![(10, 11, [0.2, 0.1, 0.6])]
+        );
+        assert_eq!(at(312), vec![(10, 11, [0.6, 0.4, 0.3])]);
     }
 
     #[test]

@@ -39,6 +39,7 @@
 //! stays cosmetic-only — the C# `FrameEverything` runs the checks per cell,
 //! the port's documented approximation (ANALYSIS, contract §2).
 
+use crate::edit::{CellKillEvent, TileKill};
 use crate::tiledata as td;
 use crate::unified_random::UnifiedRandom;
 use crate::world::World;
@@ -59,24 +60,27 @@ fn safe_kind(world: &World, x: i32, y: i32) -> u16 {
     world.tile(x, y).map(|t| t.kind).unwrap_or(0)
 }
 
-/// `WorldGen.CheckVines` (`WorldGen.cs:84858-84960`): the vine type-conversion
+/// `WorldGen.CheckVines` (`WorldGen.cs:86369-86471`): the vine type-conversion
 /// ladder + the support kill. `i, j` is the vine cell, `kind` its type.
 /// Returns `true` when the cell is unchanged (the C# `TileFrame` then runs
-/// the cosmetic framing), `false` when it converted or died (`:81375-81378`
+/// the cosmetic framing), `false` when it converted or died (`:82884-82887`
 /// skips the framing on `false`).
 ///
 /// The ladder reads the cell ABOVE (`j - 1`): its `nactive && !bottomSlope`
 /// type (`num`, `-1` when absent). The eight family flags map that type to
-/// the family vine (`num6`), in the C#'s LAST-write-wins order (`:84883-84914`
+/// the family vine (`num6`), in the C#'s LAST-write-wins order (`:86394-86425`
 /// — ash, mushroom, hallow, jungle, corrupt, crimson, plain, flower). A
 /// mismatch converts the cell (`tileCache.type = num6` + `SquareTileFrame`,
-/// `:84915-84920`); otherwise the per-type support gates (`:84921-84953`)
-/// kill a vine whose support is wrong (`KillTile`, `:84954-84958`).
+/// `:86426-86431`); otherwise the per-type support gates (`:86432-86464`)
+/// kill a vine whose support is wrong (`KillTile`, `:86465-86469`).
 ///
 /// `rng` is the caller's ACTIVE `genRand` stream (contract §2): `CheckVines`
 /// itself draws nothing, but its conversion `SquareTileFrame` and support
 /// `KillTile` re-enter the framing dispatch, whose case-549 arm may re-roll
 /// a neighbouring seaweed tip on the same stream.
+///
+/// This wrapper discards the nested records (a19-V1-01); [`check_vines_record`]
+/// returns them for the cascade's accumulator.
 pub fn check_vines(
     world: &mut World,
     i: i32,
@@ -84,23 +88,42 @@ pub fn check_vines(
     kind: u16,
     rng: &mut UnifiedRandom,
 ) -> bool {
+    check_vines_record(world, i, j, kind, rng).0
+}
+
+/// [`check_vines`] returning the nested `KillTile` / `SquareTileFrame` records
+/// alongside the unchanged/convert-die flag so the caller can fold them into
+/// its `TileKill` accumulator (a19-V1-01): the C# has no accumulator —
+/// `KillTile(i, j)` (`WorldGen.cs:86467`) and `SquareTileFrame(i, j)`
+/// (`:86429`) spawn their drop/dust/sound inline, so the port must surface
+/// them to the app. The kill arm records the killed cell as a
+/// [`CellKillEvent`] (`!survived` only), exactly like `kill_plan_cells`
+/// (`edit/kill.rs`).
+pub fn check_vines_record(
+    world: &mut World,
+    i: i32,
+    j: i32,
+    kind: u16,
+    rng: &mut UnifiedRandom,
+) -> (bool, Vec<TileKill>) {
+    let mut records = Vec::new();
     // `Tile tile = Main.tile[i, j - 1]; if (tile == null) return true;`
-    // (`:84860-84864`). The port's out-of-world read is `None`.
+    // (`:86371-86375`). The port's out-of-world read is `None`.
     let Some(above) = world.tile(i, j - 1) else {
-        return true;
+        return (true, records);
     };
     // `num = -1; if (tile.nactive() && !tile.bottomSlope()) num = tile.type;`
-    // (`:84865-84869`). `nactive` = active && !inactive.
+    // (`:86376-86380`). `nactive` = active && !inactive.
     let num: i32 = if above.active() && !above.inactive() && !above.bottom_slope() {
         above.kind as i32
     } else {
         -1
     };
-    // `if (type == num) return true;` (`:84870-84873`).
+    // `if (type == num) return true;` (`:86381-86384`).
     if kind as i32 == num {
-        return true;
+        return (true, records);
     }
-    // The eight family flags (`:84874-84881`).
+    // The eight family flags (`:86385-86392`).
     let jungle = num == 60 || num == 226 || num == 62;
     let hallow = num == 109 || num == 115 || num == 492;
     let corrupt = num == 23 || num == 636 || num == 661;
@@ -109,7 +132,7 @@ pub fn check_vines(
     let flower = num == 382;
     let mushroom = num == 70 || num == 528;
     let ash = num == 633 || num == 638;
-    // `num6` — the LAST-write-wins ladder (`:84882-84914`), in source order.
+    // `num6` — the LAST-write-wins ladder (`:86393-86425`), in source order.
     let mut num6: u16 = 0;
     if ash {
         num6 = 638;
@@ -136,15 +159,15 @@ pub fn check_vines(
         num6 = 382;
     }
     // `if (num6 != 0 && num6 != type) { tileCache.type = num6;
-    // SquareTileFrame(i, j); return false; }` (`:84915-84920`).
+    // SquareTileFrame(i, j); return false; }` (`:86426-86431`).
     if num6 != 0 && num6 != kind {
         if let Some(t) = world.tile_mut(i, j) {
             t.kind = num6;
         }
-        crate::edit::square_tile_frame_default(world, i, j, rng);
-        return false;
+        records.push(crate::edit::square_tile_frame_record(world, i, j, rng));
+        return (false, records);
     }
-    // The support kill gates (`:84921-84953`). `flag5` starts false; each
+    // The support kill gates (`:86432-86464`). `flag5` starts false; each
     // arm ORs in (the C# writes `flag5 = true` unconditionally per arm).
     let mut kill = num == -1;
     if (kind == 52 || kind == 382) && num != 2 && num != 477 && num != 192 {
@@ -168,12 +191,28 @@ pub fn check_vines(
     if kind == 638 && num != 633 {
         kill = true;
     }
-    // `if (flag5) { KillTile(i, j); return false; }` (`:84954-84958`).
+    // `if (flag5) { KillTile(i, j); return false; }` (`:86465-86469`).
     if kill {
-        crate::edit::kill_tile(world, i, j, false, rng);
-        return false;
+        // The pre-kill cell so the app can resolve this nested `KillTile`'s
+        // `KillTile_DropItems` arm (a19-V1-01, the `kill_plan_cells` shape).
+        let pre = world.tile(i, j).filter(|t| t.active()).copied();
+        if let Some(mut inner) = crate::edit::kill_tile(world, i, j, false, rng) {
+            if !inner.survived {
+                if let Some(pre) = pre {
+                    inner.cell_kills.push(CellKillEvent {
+                        x: i,
+                        y: j,
+                        kind: pre.kind,
+                        frame_x: pre.frame_x,
+                        frame_y: pre.frame_y,
+                    });
+                }
+            }
+            records.push(inner);
+        }
+        return (false, records);
     }
-    true
+    (true, records)
 }
 
 /// `WorldGen.CanUnderwaterPlantGrowHere` (`WorldGen.cs:58542-58576`): the
@@ -238,29 +277,62 @@ pub fn can_underwater_plant_grow_here(
     true
 }
 
-/// `WorldGen.CheckUnderwaterPlant` (`WorldGen.cs:58578-58627`): the seaweed
+/// `WorldGen.CheckUnderwaterPlant` (`WorldGen.cs:59170-59219`): the seaweed
 /// validity sweep + the TIP-FRAME variants. An invalid cell dies
-/// (`KillTile` + `SquareTileFrame`, `:58580-58589`); a valid one gets
+/// (`KillTile` + `SquareTileFrame`, `:59172-59181`); a valid one gets
 /// `frameY = 0` and its `frameX` column re-rolled to match the neighbours:
 /// * a 549 ABOVE (`num`) → column 1-7 (`Next(1,8)*18`) when the current
-///   column is outside 1..=7 (`:58597-58607`);
+///   column is outside 1..=7 (`:59189-59199`);
 /// * else a 549 BELOW (`flag`) → column 7-12 (`Next(7,13)*18`) when outside
-///   7..=12 (`:58608-58618`);
-/// * else (lone) → column 0 when not already 0 (`:58619-58626`).
+///   7..=12 (`:59200-59210`);
+/// * else (lone) → column 0 when not already 0 (`:59211-59218`).
 ///
 /// `rng` is the C# `WorldGen.genRand` (the growth stream). The frame columns
 /// are the rising strip's per-segment source frames
 /// (`DrawRisingVineStrip` `TileDrawing.cs:9173`).
+///
+/// This wrapper discards the nested records (a19-V1-01); the record variant
+/// returns them for the cascade's accumulator.
 pub fn check_underwater_plant(world: &mut World, kind: u16, x: i32, y: i32, rng: &mut UnifiedRandom) {
+    let _ = check_underwater_plant_record(world, kind, x, y, rng);
+}
+
+/// [`check_underwater_plant`] returning the nested `KillTile` /
+/// `SquareTileFrame` records (the C# runs them inline, `WorldGen.cs:59174` /
+/// `:59179`, and has no accumulator), for the caller to fold into its
+/// `TileKill` — the invalid arm's killed cell rides a [`CellKillEvent`]
+/// (`!survived` only), exactly like `kill_plan_cells` (`edit/kill.rs`).
+pub fn check_underwater_plant_record(
+    world: &mut World,
+    kind: u16,
+    x: i32,
+    y: i32,
+    rng: &mut UnifiedRandom,
+) -> Vec<TileKill> {
+    let mut records = Vec::new();
     // `if (!CanUnderwaterPlantGrowHere(type, x, y, ignoreSelf: true))
-    // { KillTile(x, y); SquareTileFrame(x, y); return; }` (`:58580-58589`).
+    // { KillTile(x, y); SquareTileFrame(x, y); return; }` (`:59172-59181`).
     if !can_underwater_plant_grow_here(world, kind, x, y, true) {
-        crate::edit::kill_tile(world, x, y, false, rng);
-        crate::edit::square_tile_frame_default(world, x, y, rng);
-        return;
+        let pre = world.tile(x, y).filter(|t| t.active()).copied();
+        if let Some(mut inner) = crate::edit::kill_tile(world, x, y, false, rng) {
+            if !inner.survived {
+                if let Some(pre) = pre {
+                    inner.cell_kills.push(CellKillEvent {
+                        x,
+                        y,
+                        kind: pre.kind,
+                        frame_x: pre.frame_x,
+                        frame_y: pre.frame_y,
+                    });
+                }
+            }
+            records.push(inner);
+        }
+        records.push(crate::edit::square_tile_frame_record(world, x, y, rng));
+        return records;
     }
     // `num = above.active() && above.type == type; flag = below.active() &&
-    // below.type == type; num2 = frameX / 18; frameY = 0;` (`:58590-58596`).
+    // below.type == type; num2 = frameX / 18; frameY = 0;` (`:59182-59188`).
     let above_same = world
         .tile(x, y - 1)
         .is_some_and(|t| t.active() && t.kind == kind);
@@ -272,7 +344,7 @@ pub fn check_underwater_plant(world: &mut World, kind: u16, x: i32, y: i32, rng:
         t.frame_y = 0;
     }
     if above_same {
-        // `if (1 > num2 || num2 > 7) frameX = Next(1,8)*18;` (`:58599-58606`).
+        // `if (1 > num2 || num2 > 7) frameX = Next(1,8)*18;` (`:59189-59199`).
         if !(1..=7).contains(&col) {
             let fx = (rng.next_range(1, 8) * 18) as i16;
             if let Some(t) = world.tile_mut(x, y) {
@@ -280,7 +352,7 @@ pub fn check_underwater_plant(world: &mut World, kind: u16, x: i32, y: i32, rng:
             }
         }
     } else if below_same {
-        // `if (7 > num2 || num2 > 12) frameX = Next(7,13)*18;` (`:58610-58617`).
+        // `if (7 > num2 || num2 > 12) frameX = Next(7,13)*18;` (`:59200-59210`).
         if !(7..=12).contains(&col) {
             let fx = (rng.next_range(7, 13) * 18) as i16;
             if let Some(t) = world.tile_mut(x, y) {
@@ -288,11 +360,12 @@ pub fn check_underwater_plant(world: &mut World, kind: u16, x: i32, y: i32, rng:
             }
         }
     } else if col != 0 {
-        // `else if (num2 != 0) frameX = 0;` (`:58619-58626`).
+        // `else if (num2 != 0) frameX = 0;` (`:59211-59218`).
         if let Some(t) = world.tile_mut(x, y) {
             t.frame_x = 0;
         }
     }
+    records
 }
 
 #[cfg(test)]

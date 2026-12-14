@@ -4,7 +4,10 @@
 //!
 //! The original computes lighting for the visible screen area inflated by 28 tiles
 //! and blurs it in two passes of four line sweeps. We do the same on demand for the
-//! rect the renderer is about to draw, so panning never shows unlit tiles.
+//! rect the renderer is about to draw, so panning never shows unlit tiles. The
+//! compute/blur rect here is 60 tiles per side — that 28 plus the D3 `CACHE_MARGIN`
+//! (32), a deliberate deviation recorded in `docs/ANALYSIS.md:769-773`; vanilla stops
+//! at 28 (`LightingEngine.cs:120`).
 //!
 //! [`LightEngine`] is the seam the renderer and simulation code talk through,
 //! mirroring `Terraria.Graphics.Light.ILightingEngine`; [`LightMap`] is the built-in
@@ -29,9 +32,13 @@ pub use params::{LightMode, LightParams, LightStyle, GLOBAL_BRIGHTNESS};
 /// Extra tiles around the visible rect (`LightingEngine.AREA_PADDING`); the blur pulls
 /// light in from outside the screen, so the border must not be visible.
 pub const AREA_PADDING: i32 = 28;
-/// D3: extra tiles cached around the visible rect. While the camera pans within this
-/// margin the previous light map is reused without recomputing, and the visible area
-/// always keeps at least `AREA_PADDING` of computed context around it.
+/// D3: extra tiles cached around the visible rect. A repeated call inside the cached
+/// valid region can reuse the previous light map without recomputing (same-frame only —
+/// the cache key carries the per-frame `mouse_text_color`/`rng_seed`), and the visible area
+/// always keeps at least `AREA_PADDING` of computed context around it. The seeded and
+/// blurred rect is therefore `AREA_PADDING + CACHE_MARGIN` = 60 tiles per side, not
+/// vanilla's 28 (`LightingEngine.cs:120`, `area.Inflate(28, 28)`) — a deliberate D3
+/// deviation documented in `docs/ANALYSIS.md:769-773`, not a defect.
 pub const CACHE_MARGIN: i32 = 32;
 
 /// Rects with at least this many cells seed and sweep rows on Rayon's persistent
@@ -83,13 +90,14 @@ pub struct LightMap {
     pub w: i32,
     pub h: i32,
     /// The caller's visible rect (the pre-padding `compute` args), as the
-    /// half-open `[x, x + w)` / `[y, y + h)` C# Rectangle the engine exports
-    /// (`LightingEngine.cs:252-269`). `x0/y0/w/h` above are the padded
-    /// computation rect; consumers that mirror the engine's `area` (the map
-    /// export) read this pair AS-IS. `ExportToMiniMap`'s `+28 / -56` is
-    /// applied to `_activeProcessedArea` (the already 28-inflated scan rect
-    /// from `ProcessScan`, `:117`), so it collapses to this rect — the map
-    /// consumer must NOT inset it a second time.
+    /// INCLUSIVE tile bounds `[x0, x0 + w - 1]` the C# `Rectangle` carries
+    /// (`LightingEngine.cs:252-269`); `visible_x0 + visible_w` is the
+    /// exclusive end the map export loops to. `x0/y0/w/h` above are the
+    /// padded computation rect; consumers that mirror the engine's `area`
+    /// (the map export) read this pair AS-IS. `ExportToMiniMap`'s `+28 / -56`
+    /// is applied to `_activeProcessedArea` (the already 28-inflated scan
+    /// rect from `ProcessScan`, `:117`), so it collapses to this rect — the
+    /// map consumer must NOT inset it a second time.
     pub visible_x0: i32,
     pub visible_y0: i32,
     pub visible_w: i32,
@@ -112,12 +120,17 @@ pub struct LightMap {
     /// once per `Blur()` (after its two passes) and sampled per water cell via
     /// `WithModifier(index).Next(98,100)`.
     blur_rng: FastRandom,
-    /// `LightMap.LightDecayThroughWater` (`LightMap.cs:49-53`): persists
-    /// across frames. `UpdateLightDecay` only assigns it for the styles its
-    /// switch lists (`LightingEngine.cs:147-182`, no `default`), so an
-    /// unlisted style keeps this vector instead of resetting to
-    /// [`DEFAULT_WATER_DECAY`].
-    pub(super) water_decay: [f32; 3],
+    /// `LightMap.LightDecayThroughWater` (`LightMap.cs:49-53`) — the
+    /// double-buffered pair: C# keeps one slot per `LightMap` and swaps the
+    /// active/working maps on `Present` (`LightingEngine.cs:140`), so the
+    /// value a blur reads is the one that map held as *active* two blurs ago.
+    /// `UpdateLightDecay` only assigns it for the styles its switch lists
+    /// (`LightingEngine.cs:147-182`, no `default`), so an unlisted style keeps
+    /// the slot's old vector instead of resetting to [`DEFAULT_WATER_DECAY`].
+    pub(super) water_decay: [[f32; 3]; 2],
+    /// Which `water_decay` slot the next blur reads/writes; flipped on
+    /// `Present` (`LightingEngine.cs:140`).
+    pub(super) water_decay_parity: usize,
 }
 
 impl Default for LightMap {
@@ -170,7 +183,8 @@ impl LightMap {
             // water jitter. Deterministic seed keeps the stream stable.
             blur_rng: FastRandom::new(0),
             // `LightMap()` constructor (`LightMap.cs:49-53`).
-            water_decay: DEFAULT_WATER_DECAY,
+            water_decay: [DEFAULT_WATER_DECAY; 2],
+            water_decay_parity: 0,
         }
     }
 
@@ -283,7 +297,7 @@ impl LightMap {
         ]
     }
 
-    /// `Lighting.GetColor4Slice` (`Lighting.cs:530-586`): four **raw** quadrant
+    /// `Lighting.GetColor4Slice` (`Lighting.cs:548-590`): four **raw** quadrant
     /// samples. Each quadrant takes the **darker** of its two axis neighbours
     /// with no centre blend. [`Self::quad4`] folds the centre in for the
     /// cave-background consumer; the tile consumer averages once itself
@@ -329,8 +343,11 @@ impl LightMap {
         sum / self.colors.len() as f32
     }
 
-    /// Computes light for the tiles in `rect` (inclusive tile bounds), expanding it by
-    /// `AREA_PADDING` so the blurred result has no visible border.
+    /// Computes light for the caller's rect — INCLUSIVE tile bounds `[x0, x1]`
+    /// / `[y0, y1]` (the C# `Rectangle` shape `LightingEngine.cs:118-122`
+    /// receives: `visible_w = x1 - x0 + 1`), expanding it
+    /// by `AREA_PADDING` plus the D3 `CACHE_MARGIN` (60 tiles per side) so the blurred
+    /// result has no visible border.
     pub fn compute(
         world: &World,
         x0: i32,
@@ -416,8 +433,8 @@ impl LightMap {
         // `lights` is only ever compared for equality, so its exact meaning is
         // free here.
         key.lights = lights_key.wrapping_mul(0x9E37_79B9_7F4A_7C15) ^ extras_cache_key(world);
-        // The caller's visible rect (half-open, the C# `Rectangle` shape),
-        // clamped to the world. Consumers mirroring `LightingEngine`'s
+        // The caller's visible rect (INCLUSIVE tile bounds, the C# `Rectangle`
+        // shape), clamped to the world. Consumers mirroring `LightingEngine`'s
         // `area` export (`:252-269`) read this, not the padded compute rect.
         let vx0 = x0.clamp(0, world.width - 1);
         let vy0 = y0.clamp(0, world.height - 1);
@@ -425,14 +442,17 @@ impl LightMap {
         let vy1 = y1.clamp(0, world.height - 1);
         self.visible_x0 = vx0;
         self.visible_y0 = vy0;
-        self.visible_w = (vx1 - vx0).max(0);
-        self.visible_h = (vy1 - vy0).max(0);
+        self.visible_w = (vx1 - vx0 + 1).max(0);
+        self.visible_h = (vy1 - vy0 + 1).max(0);
         // `TR_NOCACHE=1` forces the full compute every frame so benchmarks can
-        // measure the uncached path (D2 is otherwise almost always a hit).
+        // measure the uncached path.
         static NO_CACHE: OnceLock<bool> = OnceLock::new();
         let no_cache = *NO_CACHE.get_or_init(|| std::env::var_os("TR_NOCACHE").is_some());
-        // D3: the cached map covers the previous visible rect plus CACHE_MARGIN; a
-        // camera pan that stays inside that valid region reuses it untouched.
+        // D3: the cached map covers the previous visible rect plus CACHE_MARGIN, but
+        // the key carries the volatile per-frame `mouse_text_color`/`rng_seed` (both
+        // change the output), so a hit only coalesces repeated calls *within* one
+        // frame — the four-`LightTiles` census. Across frames the map is recomputed,
+        // exactly like C# rescanning on every `ProcessScan`.
         if !no_cache
             && self.cache_key == Some(key)
             && x0 >= self.valid_x0
@@ -606,10 +626,10 @@ fn seed(world: &World, tile: &Tile, x: i32, y: i32, p: &LightParams) -> [f32; 3]
         block: world.invisible_block(x, y),
         wall: world.invisible_wall(x, y),
     };
-    // `TileLightScanner._random.WithModifier(x, y)` (`TileLightScanner.cs:91`): one
+    // `TileLightScanner._random.WithModifier(x, y)` (`TileLightScanner.cs:93`): one
     // stream per tile.
     let mut rng = FastRandom::new(p.rng_seed).with_modifier(x, y);
-    // `TileLightScanner.GetTileLight` (`TileLightScanner.cs:92`): surface light
+    // `TileLightScanner.GetTileLight` (`TileLightScanner.cs:94`): surface light
     // seeds every tile up to the GLOBAL `(int)Main.worldSurface`, never a
     // per-column terrain/liquid cutoff. A valley whose floor lies below the
     // average surface line therefore gets no direct sun seed and is lit only by
@@ -707,7 +727,7 @@ mod tests {
     }
 
     /// E1-6: `GetTileLight` seeds surface light for every tile with
-    /// `y <= (int)Main.worldSurface` (`TileLightScanner.cs:92`) — a single
+    /// `y <= (int)Main.worldSurface` (`TileLightScanner.cs:94`) — a single
     /// GLOBAL line, never a per-column terrain/liquid cutoff. Air below the
     /// line gets no direct sky seed and is lit only by the `LightMap` blur
     /// carried down from the seeded rows above: 0.91^5 ≈ 0.624 at five rows
@@ -741,7 +761,7 @@ mod tests {
 
     /// E1-6 (liquid arm): `ApplySurfaceLight` keeps seeding through a liquid
     /// cell above the surface via its `liquid < 200` / shimmer arms
-    /// (`TileLightScanner.cs:3151-3166`); the removed column cutoff stopped at
+    /// (`TileLightScanner.cs:3172-3188`); the removed column cutoff stopped at
     /// the first liquid and left the air above the line below it unseeded.
     #[test]
     fn surface_seed_does_not_stop_at_liquid() {
@@ -843,13 +863,15 @@ mod tests {
 
     /// S1-G-13 consumers (the four `LightTiles` census): `DrawCapture`'s
     /// `for (j = 0; j < 4; j++) Lighting.LightTiles(area)`
-    /// (`Main.cs:56729-56732`) walks the modern engine's four-state cycle
+    /// (`Main.cs:58332-58337`) walks the modern engine's four-state cycle
     /// exactly once — MinimapUpdate (map off → no-op) → ExportMetrics →
     /// Scan → Blur+Present (`LightingEngine.cs:76-113,237-244`). The
     /// visible light is ONE scan+blur; re-running the same rect is a D2
-    /// cache hit (no recompute, no colour change) — the port's single
-    /// `compute_into` is truly equivalent, and a hypothetical 4-call
-    /// shape would be three no-ops. ANALYSIS "The four LightTiles calls".
+    /// cache hit (no recompute, no colour change), so a hypothetical 4-call
+    /// shape would be three no-ops. "Equivalent" is structural only: the
+    /// port does one scan+blur of the same four-sweep shape with a wider
+    /// scan ring (AREA_PADDING + CACHE_MARGIN = 60 vs vanilla 28 —
+    /// a17-lm-01-1, ANALYSIS.md:769-773). ANALYSIS "The four LightTiles calls".
     #[test]
     fn repeated_compute_into_the_same_rect_is_a_cache_hit() {
         let mut w = World::new("t".into(), 64, 400);
@@ -875,7 +897,7 @@ mod tests {
         assert_eq!(lm.colors, colors, "the light is unchanged — one scan+blur");
     }
 
-    /// The M1.5-LIGHT-3 wall: `LightIsBlocked` (`TileLightScanner.cs:151-162`)
+    /// The M1.5-LIGHT-3 wall: `LightIsBlocked` (`TileLightScanner.cs:154-165`)
     /// treats an `invisibleBlock` tile as blocking only while invisible blocks
     /// are shown; hidden, light passes through — pinned at the mask level, the
     /// exact spot the vanilla branch lives in (`GetTileMask` → `Solid`).
@@ -926,7 +948,7 @@ mod tests {
         );
     }
 
-    /// `TileLightScanner.cs:3149`: a hidden invisible sun-blocking tile still
+    /// `TileLightScanner.cs:3170`: a hidden invisible sun-blocking tile still
     /// receives the sun seed when the exemption's four neighbours are dry.
     /// Pinned at the seed level (`apply_surface_light`) — the blur would flood
     /// the probe from its neighbours and hide the gate.
@@ -972,7 +994,7 @@ mod tests {
         assert_eq!(c2, [0.0; 3], "visible no-sun tile gets no seed");
     }
 
-    /// `TileLightScanner.cs:3149`: a hidden invisibleWall qualifies for the sun
+    /// `TileLightScanner.cs:3170`: a hidden invisibleWall qualifies for the sun
     /// seed like a light-passing wall; shown, it behaves like a normal wall.
     #[test]
     fn hidden_invisible_wall_admits_sun() {
@@ -1100,7 +1122,7 @@ mod tests {
 
     #[test]
     fn water_jitter_uses_fastrandom_with_modifier_next_98_100() {
-        // `LightMap.cs:219`: `(float)_random.WithModifier((ulong)i).Next(98, 100) / 100f` (S1-A-6).
+        // `LightMap.cs:223`: `(float)_random.WithModifier((ulong)i).Next(98, 100) / 100f` (S1-A-6).
         let rng = FastRandom::new(0);
         for i in [0usize, 1, 2, 17, 255, 1024, 65535, 1_000_000] {
             let j = blur::water_jitter(&rng, i);

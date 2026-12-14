@@ -5,8 +5,10 @@
 //! 49 981 lines). The item USE / PICKUP / SPAWN dust lives in
 //! `WorldItem.cs` — the world-drop entity — exactly as research/15's
 //! per-file table records (`WorldItem.cs | 17 | 1 | none | MISSING`).
-//! This module ports those 17 `Dust.NewDust*` sites + documents the one
-//! `Gore.NewGore` sibling (`:653`, the gore lane's).
+//! This module ports the eight live production `Dust.NewDust*` sites this
+//! lane owns (sparkle, star burn, 4143 expiry, 3822 despawn, meteorite,
+//! pixie, star `% 12`, bag `% 12`) + documents the one `Gore.NewGore`
+//! sibling (`:651-654`, the gore lane's).
 //!
 //! **Pool contract (W4-d50):** every spawn rides the verbatim
 //! `tr_core::particles::DustPool::new_dust` / `new_dust_perfect`
@@ -26,20 +28,21 @@
 //! `items = &mut app.items` is held (the `world_sim/npcs.rs` dust convention).
 //! The caller captures `app.spawn_ctx()` once per tick before the borrow.
 //!
-//! Site map (line-ordered, the 17 dust sites):
+//! Site map (line-ordered, the eight live production dust sites this file
+//! owns — the entry/exit liquid splash pairs now live in `world_sim/items.rs`):
 //! * `:461`  — `UpdateShimmer`'s shimmered sparkle (309), 1/30 gate.
 //! * `:649`  — `DespawnIfMeetingConditions` fallen-star (75) daytime burn (15 ×10).
 //! * `:661`  — the 4143 mana-cloak-star expiry (15 ×20, CornflowerBlue→Indigo lerp).
 //! * `:670`  — the 3822 DD2-energy despawn (61, Next(18,24) count).
-//! * `:892`/`:971` — entry/exit SHIMMER splash (308 ×10, colour Next(6)).
-//! * `:919`/`:998` — entry/exit HONEY splash (152 ×5).
-//! * `:932`/`:1011` — entry/exit WATER splash (`dustWater()` ×10).
-//! * `:946`/`:1025` — entry/exit LAVA splash (35 ×5).
+//! * the four entry/exit liquid splash pairs (`:892`/`:971` shimmer 308,
+//!   `:919`/`:998` honey 152, `:932`/`:1011` water, `:946`/`:1025` lava 35) are
+//!   RETIRED here (347 §2.1): the keeper is `world_sim/items.rs::item_splash`.
 //! * `:1217` — `UpdateItem_VisualEffects` meteorite (116) 1/250 gate (6).
 //! * `:1299` — pixie dust (501) 1/6 gate (55, `this.color`).
 //! * `:1629` — fallen-star (75) `% 12` sparkle (`NewDustPerfect` 228).
 //! * `:1641` — boss-bag `% 12` sparkle (`NewDustPerfect` 279).
-//! * `:1671` — `ShimmerEffect` transform burst (309 ×20, colour Next(6)).
+//! * `:1671` — `ShimmerEffect` transform burst (309 ×20, colour Next(6)) —
+//!   WITNESS-ONLY here: production runs `shimmer.rs::shimmer_effect`.
 //!
 //! The `Gore.NewGore` siblings (`:651-654`, the fallen-star burn's 16/17 gore
 //! ×3) are the gore-body lane's (W4-d55/f10) — this site is the cross-lane
@@ -122,7 +125,8 @@ fn next_vector2_circular_edge(rng: &mut UnifiedRandom, half_w: f32, half_h: f32)
 /// branch), so the draw rides `UpdateItems` BEFORE the movement half's draws.
 ///
 /// `shimmered` is the gate; a dry transformed drop still sparkles (the C#
-/// arm is not liquid-gated). Returns `true` when a dust spawned.
+/// arm is not liquid-gated). Returns `true` when the 1/30 gate passed — also
+/// `true` when `NewDust` refused at the menu (the sentinel write still lands).
 pub(crate) fn shimmered_sparkle(s: &mut DustSink, drop: &ItemDrop) -> bool {
     if !drop.shimmered {
         return false;
@@ -308,6 +312,7 @@ pub(crate) fn boss_bag_sparkle(s: &mut DustSink, drop: &ItemDrop) -> bool {
 /// reservation (`:641`) and removes the drop. Returns `true` when the burn
 /// fired (the drop should air out).
 pub(crate) fn fallen_star_burn(s: &mut DustSink, drop: &ItemDrop, day_time: bool, remix: bool, was_grabbed: bool) -> bool {
+    // `was_grabbed` duplicates the caller's `!was_grabbed` gate, exactly as C# `:656` duplicates `:406`.
     if drop.kind != 75 || !day_time || remix || drop.shimmered || was_grabbed {
         return false;
     }
@@ -378,11 +383,18 @@ pub(crate) fn dd2_energy_despawn(s: &mut DustSink, drop: &ItemDrop, dd2_ongoing:
 /// `WorldItem.ShimmerEffect` (`WorldItem.cs:1661-1689`): the transform burst
 /// — 20 × `NewDust(shimmerPositon, 1, 1, 309)`, each `scale *= 1.2` and the
 /// `Next(6)` colour pick. The `SoundID.Item176` play precedes the loop
-/// (`:1668`); the port plays it through the item-use façade (the audio-only
-/// `GetRandomPitch` NextFloat, variance 0). Called from `GetShimmered`'s tail
-/// (`:1846`) — still inside the `UpdateItems` swap.
+/// (`:1668`); the port plays it through the item-use façade, which spends the
+/// private `GetRandomPitch` `NextFloat` (variance 0, `audio.rs:2135`) AND — for
+/// this style's case-2 default pitch arm — one `Next(-6, 7)` on the caller
+/// `s.rng` (`sound.rs:415`; 176 also takes the ×0.9 volume tweak). Called from
+/// `GetShimmered`'s tail (`:1846`) — still inside the `UpdateItems` swap.
 ///
 /// The `netMode == 2` server branch (`:1663-1667`) is dropped (single-player).
+///
+/// TEST-ONLY duplicate: production runs `crate::shimmer::shimmer_effect`
+/// (`shimmer.rs:378`), which owns the shipped burst; this copy exists only for
+/// `w4_g15_shimmer_effect_burst`, hence the `#[cfg(test)]` gate.
+#[cfg(test)]
 pub(crate) fn shimmer_effect(s: &mut DustSink, center: Vec2) {
     // `:1668` — Item176 (the SOUND_STYLES index, `soundid.rs:329`).
     let idx176 = crate::soundid::SOUND_STYLES
@@ -525,7 +537,7 @@ mod tests {
         let mut d = drop_at(2, 100.0, 100.0);
         d.shimmered = true;
         witness.next_max(30); // the gate
-        nd_draws(&mut witness, 14, 14);
+        nd_draws(&mut witness, SIZE as i32, SIZE as i32);
         witness.next_range(-8, 5);
         witness.next_range(-8, 5);
         witness.next_max(6);
@@ -611,7 +623,7 @@ mod tests {
         };
         if gate == 0 {
             assert!(fired);
-            nd_draws(&mut witness, 14, 14);
+            nd_draws(&mut witness, SIZE as i32, SIZE as i32);
             assert_eq!(rng, witness, "gate + NewDust's six");
             let slot = pool.slots().iter().find(|p| p.active).expect("a dust");
             assert_eq!(slot.dust_type, 55);
@@ -842,10 +854,21 @@ mod tests {
         let mut pool = DustPool::new();
         let mut audio = crate::audio::Audio::new(None);
         let mut rng = UnifiedRandom::new(7);
+        let mut witness = UnifiedRandom::new(7);
+        // The Item176 play spends the private `GetRandomPitch` float on
+        // `sound_style_random` (not this stream) PLUS one `Next(-6, 7)` on the
+        // caller stream (the case-2 default pitch arm, `sound.rs:415`), then
+        // each of the 20 dust spends NewDust's six + the colour pick.
+        witness.next_range(-6, 7);
+        for _ in 0..20 {
+            nd_draws(&mut witness, 1, 1);
+            witness.next_max(6); // the colour pick
+        }
         {
             let mut s = DustSink { rng: &mut rng, dust: &mut pool, world: &w, ctx: &c, audio: &mut audio };
             shimmer_effect(&mut s, Vec2::new(100.0, 100.0));
         }
+        assert_eq!(rng, witness, "Item176 pitch + 20 × (NewDust six + colour)");
         let active: Vec<_> = pool.slots().iter().filter(|p| p.active).collect();
         assert_eq!(active.len(), 20);
         for p in &active {
@@ -890,9 +913,9 @@ mod tests {
         let mut witness = UnifiedRandom::new(seed);
         witness.next_max(30); // the gate
         // NewDust refused (menu): no default-block draws. The post-arms draw.
-        witness.next_range(-8, 5);
-        witness.next_range(-8, 5);
-        witness.next_max(6);
+        let jx = witness.next_range(-8, 5);
+        let jy = witness.next_range(-8, 5);
+        let roll = witness.next_max(6);
         let mut d = drop_at(2, 100.0, 100.0);
         d.shimmered = true;
         let fired = {
@@ -901,6 +924,27 @@ mod tests {
         };
         assert!(fired, "the slot index is returned even on refusal");
         assert_eq!(rng, witness, "menu refusal: gate + post-arms only");
-        assert!(!pool.slot(DUST_SENTINEL).active, "the sentinel stays inactive");
+        // The post-arms must land on slot 6000 (the C# writes `Main.dust[6000]`,
+        // `Dust.cs:80`) — a regression that wrote them to a scanned slot would
+        // leave the never-drawn sentinel at its defaults instead.
+        let sentinel = pool.slot(DUST_SENTINEL);
+        assert!(!sentinel.active, "the sentinel stays inactive");
+        assert_eq!(
+            (sentinel.position.x, sentinel.position.y),
+            (jx as f32, jy as f32),
+            "the two Next(-8,5) jitters land on the zero-initialised sentinel"
+        );
+        assert_eq!(sentinel.velocity, Vec2::ZERO, "velocity stays zero (0 × 0.3)");
+        assert_eq!(sentinel.color, shimmer_palette(roll), "the Next(6) colour lands");
+        // The slot default scale is 0.0, so `*= 1.1` stays 0.0 — a live spawn's
+        // NewDust write would have set it near 1.0 before the post-arms.
+        assert_eq!(sentinel.scale, 0.0, "the refused NewDust never set scale");
+        assert!(
+            pool.slots()
+                .iter()
+                .enumerate()
+                .all(|(i, p)| i == DUST_SENTINEL || !p.active),
+            "no other slot is written on a menu refusal"
+        );
     }
 }

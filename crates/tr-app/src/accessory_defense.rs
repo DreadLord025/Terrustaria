@@ -7,7 +7,9 @@
 //! * the Obsidian Shield 397 (`Player.cs:15209-15213`): `noKnockback` +
 //!   `fireWalk`;
 //! * the Paladin's/Frozen/Hero shields 938/3997/3998 (`:15348-15353`):
-//!   `noKnockback` always, `hasPaladinShield` only above 25% life;
+//!   `noKnockback` always, `hasPaladinShield` only above 25% life, plus
+//!   the Frozen Shield's half-life Ice Barrier (buff 62, `:14981-14984`,
+//!   shared with the Frozen Turtle Shell 1253);
 //! * the Silver Shield 6183 (`:14605-14609`) and the Restoration Shield
 //!   6188 (`:14629-14631`): the knockback/fire-walk halves;
 //! * the Ankh Shield 1613's `noKnockback` + `fireWalk` (`:15552-15554` —
@@ -31,15 +33,22 @@
 //! item's `Item.defense` (`GrantArmorBenefits`, `Player.cs:13121`, the
 //! generic sum at `player.rs:3595-3601`).
 //!
-//! Deliberately out (docs/ANALYSIS.md "S1-C-12 wave C"): the Frozen
-//! Shield's half-life Ice Barrier buff
-//! (`:14888-14891`, buff arms = E-7), the `waterWalk`/`lavaRose` halves
-//! of the boot rows (movement = wave A / unported), the Paladin's
-//! Shield multiplayer team-dust arm (`:15354-15365`, single player) and
-//! the Shimmer Cloak 5355's `shimmerImmune` (`:15528-15531`, no shimmer
-//! float machine). The "palladium/mythril/orichalcum/titanium/chlorophyte
-//! shields" and a "Plantera bulb" accessory do not exist in
-//! `ItemID.cs` — the real family is the one above.
+//! The `lavaRose` half of the Lava Waders / Terraspark rows 908/5000
+//! (`:15273`; the flag also arrives from `:14546`/`:14564`/`:15443` — the
+//! Molten Skull Rose 4003, the Obsidian Skull Rose 4004 and the bare Lava
+//! Rose 1323 are granted here too) rides the
+//! `lavaImmune |= ashWoodBonus && lavaRose` fold (`:27869`) and the
+//! hit/burn cut (`:27897-27901`). Deliberately out (docs/ANALYSIS.md
+//! "S1-C-12 wave C"): the Paladin's Shield multiplayer team-dust arm
+//! (`:15354-15365`, single player) and the Shimmer Cloak 5355's
+//! `shimmerImmune` (`:15528-15531`, no shimmer float machine). The
+//! `waterWalk`/`waterWalk2` halves of 907/908/5000 already ride the main
+//! `apply_equip_functional` match (`player.rs`, consumed by the StepDown
+//! call sites), so this module adds only their `fireWalk` half; the
+//! Frozen Shield's half-life Ice Barrier (buff 62, `:14981-14984`) is
+//! granted here since S1-C-12 wave C. The "palladium/mythril/orichalcum/
+//! titanium/chlorophyte shields" and a "Plantera bulb" accessory do not
+//! exist in `ItemID.cs` — the real family is the one above.
 //!
 //! Order: the C# runs these rows interleaved per slot inside
 //! `UpdateEquips`' 3..10 loop (`Player.cs:14602-14604`); every row here
@@ -80,6 +89,20 @@ pub fn apply_defense_accessories(p: &mut Player) {
                 if p.hp as f32 > p.max_hp as f32 * 0.25 {
                     p.has_paladin_shield = true;
                 }
+                // `Player.cs:14981-14984` — the Frozen Shield's half-life
+                // Ice Barrier: `AddBuff(62, 5)` (ticks, `buffs.rs:222`)
+                // while `statLife <= statLifeMax2 * 0.5` (non-strict). The
+                // Paladin's Shield 938 is not in that row.
+                if kind == 3997 && p.hp as f32 <= p.max_hp as f32 * 0.5 {
+                    p.buffs.add_buff(62, 5);
+                }
+            }
+            // `Player.cs:14981-14984` — the Frozen Turtle Shell 1253: the
+            // same half-life Ice Barrier gate, with no knockback half.
+            1253 => {
+                if p.hp as f32 <= p.max_hp as f32 * 0.5 {
+                    p.buffs.add_buff(62, 5);
+                }
             }
             // `Player.cs:14445-14447` — the Hero Shield's switch arm:
             // `aggro += 400` (the knockback/paladin half is the
@@ -113,16 +136,27 @@ pub fn apply_defense_accessories(p: &mut Player) {
             // The bare `fireWalk` granters: the Obsidian Skull
             // (`:15130-15133`), the Obsidian Horseshoe (`:15203-15208`,
             // its `noFallDmg`/luck halves ride wave A), the Obsidian
-            // Water Walking Boots (`:15158-15162`, `waterWalk2` = A),
-            // the Lava Waders / Terraspark Boots (`:15167-15173`, the
-            // `lavaMax += 420` half already rides `player.rs:4110-4113`),
-            // the Molten Charm (`:14448-14450`), the Molten Skull Rose
-            // (`:14451-14454`), the Obsidian Skull Rose (`:14469-14472`)
-            // and the Lava Skull (`:14473-14475`). `lavaRose` has no
-            // ported consumer and stays out.
+            // Water Walking Boots (`:15158-15162`, its `waterWalk2`
+            // half rides the main match), the Lava Waders / Terraspark
+            // Boots (`:15167-15173`, the `waterWalk` and `lavaMax += 420`
+            // halves also ride the main match), the Molten Charm
+            // (`:14448-14450`), the Molten Skull Rose (`:14451-14454`),
+            // the Obsidian Skull Rose (`:14469-14472`) and the Lava
+            // Skull (`:14473-14475`).
             193 | 396 | 907 | 908 | 5000 | 3999 | 4003 | 4004 | 4038 => {
                 p.fire_walk = true;
+                // `Player.cs:14544-14546`/`:14562-14564`/`:15268-15274`:
+                // the Molten Skull Rose 4003, the Obsidian Skull Rose 4004,
+                // the Lava Waders 908 and the Terraspark Boots 5000 also arm
+                // `lavaRose` (`lavaImmune |= ashWoodBonus && lavaRose`,
+                // `:27869`).
+                if matches!(kind, 908 | 5000 | 4003 | 4004) {
+                    p.lava_rose = true;
+                }
             }
+            // `Player.cs:15441-15444` — the Obsidian Rose 1323 arms only
+            // `lavaRose` (the lava-immune pairing at `:27869`).
+            1323 => p.lava_rose = true,
             _ => {}
         }
     }
@@ -184,6 +218,32 @@ mod tests {
             p.hp = 26;
             p.update(&w, PlayerInput::default());
             assert!(p.has_paladin_shield, "{kind} just above 25%");
+        }
+    }
+
+    /// `Player.cs:14981-14984` — the Frozen Shield 3997 and the Frozen
+    /// Turtle Shell 1253 arm the Ice Barrier (buff 62, 5 ticks) while
+    /// `statLife <= statLifeMax2 * 0.5` (non-strict); the Paladin's Shield
+    /// 938 and the Hero Shield 3998 are not in that row.
+    #[test]
+    fn the_frozen_pair_arms_the_ice_barrier_below_half_life() {
+        for kind in [3997u16, 1253] {
+            let (w, mut p) = rig();
+            equip(&w, &mut p, kind);
+            assert_eq!(p.buffs.find_buff_index(62), None, "{kind} at full life");
+            p.hp = p.max_hp / 4;
+            p.update(&w, PlayerInput::default());
+            assert!(
+                p.buffs.find_buff_index(62).is_some(),
+                "{kind} arms the barrier below half life"
+            );
+        }
+        for kind in [938u16, 3998] {
+            let (w, mut p) = rig();
+            equip(&w, &mut p, kind);
+            p.hp = p.max_hp / 4;
+            p.update(&w, PlayerInput::default());
+            assert_eq!(p.buffs.find_buff_index(62), None, "{kind} is not in the row");
         }
     }
 
@@ -285,6 +345,55 @@ mod tests {
         let (w, mut p) = rig();
         equip(&w, &mut p, 908);
         assert_eq!(p.lava_max, 420);
+        // `:15273`/`:14546`/`:14564`/`:15443` — the lava-rose half of the
+        // waders/terraspark rows plus the bare Lava Rose 1323.
+        for kind in [908u16, 5000, 4003, 4004, 1323] {
+            let (w, mut p) = rig();
+            equip(&w, &mut p, kind);
+            assert!(p.lava_rose, "{kind} grants lavaRose");
+        }
+        for kind in [193u16, 396, 907, 3999, 4038] {
+            let (w, mut p) = rig();
+            equip(&w, &mut p, kind);
+            assert!(!p.lava_rose, "{kind} is not a lavaRose row");
+        }
+    }
+
+    /// `Player.cs:27869-27901` — the lava-rose consumer: with the Ash Wood
+    /// set the pair reads lava-immune (`lavaImmune |= ashWoodBonus &&
+    /// lavaRose`); alone the rose cuts the 80/420 hit's burn to 210.
+    #[test]
+    fn the_lava_rose_cuts_the_lava_burn_and_completes_the_ash_wood_immunity() {
+        let w = World::new("t".into(), 64, 800);
+        let mut rng = tr_core::UnifiedRandom::default();
+        // The rose alone: the 80-damage hit lands, the burn is 420 - 210.
+        let mut p = Player::spawn(&w);
+        p.max_hp = 500;
+        p.hp = 500;
+        p.lava_rose = true;
+        p.in_lava = true;
+        p.lava_wet = true;
+        p.lava_time = 0;
+        p.update_survival(&w, &mut rng);
+        assert!(p.hp < 500, "the rose alone does not block the hit");
+        let on_fire = p.buffs.find_buff_index(24).expect("On Fire lands");
+        let burn = p.buffs.buff_time[on_fire];
+        assert!(
+            (200..=210).contains(&burn),
+            "burn cut to 210, not 420 (got {burn})"
+        );
+        // The pair: the fold makes the player lava-immune — no hit, no burn.
+        let mut p = Player::spawn(&w);
+        p.max_hp = 500;
+        p.hp = 500;
+        p.lava_rose = true;
+        p.ash_wood_bonus = true;
+        p.in_lava = true;
+        p.lava_wet = true;
+        p.lava_time = 0;
+        p.update_survival(&w, &mut rng);
+        assert_eq!(p.hp, 500, "the ash-wood + rose pair is lava-immune");
+        assert_eq!(p.buffs.find_buff_index(24), None, "no burn either");
     }
 
     /// `ResetEffects` (`Player.cs:18355-18356`, `:18777`): taking the

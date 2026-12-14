@@ -45,8 +45,10 @@
 //! `NPC.cs:74836-74884` (the shared 662/664 case): the 662 path skips
 //! the type-60/634 dust arms and the 210/211 double-counter; the
 //! vx-sign spriteDirection, `rotation = vx * 0.1`, the 6-tick row
-//! advance over `Main.npcFrameCount[662] = 4`.
-//! [`ghost_find_frame`] ports the pair (the style73 convention).
+//! advance over `Main.npcFrameCount[662] = 4`. The LIVE seam is
+//! `Npc::find_frame_wave_extra7k(E7k::PirateGhost)`
+//! (`npc_findframe_extra7k.rs`), so this module carries no second copy
+//! (a04-s065-4).
 #![allow(dead_code)] // wiring deferred — the kind + dispatch arm land with the roster wave
 
 use crate::npc::Npc;
@@ -92,9 +94,6 @@ pub const PIRATE_GHOST: PirateGhostDefaults = PirateGhostDefaults {
     trap_immune: true,
     no_gravity: true,
 };
-
-/// `Main.npcFrameCount[662]` = 4 (`Main.cs:67150`, the 660-669 row).
-pub const PIRATE_GHOST_FRAME_COUNT: u32 = 4;
 
 /// One `Main.npc[i]` slot as the separation scan sees it (`:44870`).
 #[derive(Clone, Copy, Debug)]
@@ -216,27 +215,10 @@ pub fn style122_step(npc: &mut Npc, env: &mut Style122Env<'_>) -> Style122Outcom
     out
 }
 
-/// `NPC.FindFrame` case 662 (`NPC.cs:74836-74884`) — the 6-tick row
-/// advance over the 4-row sheet (the style73 convention). The vx-sign
-/// spriteDirection + `rotation = vx * 0.1` writes are the caller's.
-pub fn ghost_find_frame(frame_row: u32, frame_counter: f32) -> (u32, f32) {
-    let mut counter = frame_counter + 1.0;
-    let mut row = frame_row;
-    if counter >= 6.0 {
-        row += 1;
-        counter = 0.0;
-    }
-    if row >= PIRATE_GHOST_FRAME_COUNT {
-        row = 0;
-    }
-    (row, counter)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::npc::NpcKind;
-    use tr_core::UnifiedRandom;
 
     /// A 662-shaped NPC (the style73 placeholder convention).
     fn ghost(x: f32, y: f32) -> Npc {
@@ -284,7 +266,6 @@ mod tests {
         assert_eq!(d.knock_back_resist, 0.2);
         assert_eq!(d.value, 0.0);
         assert!(d.no_tile_collide && d.lava_immune && d.trap_immune && d.no_gravity);
-        assert_eq!(PIRATE_GHOST_FRAME_COUNT, 4);
     }
 
     /// `:44845-44849` — the spawn cue fires once (the localAI[0] latch).
@@ -412,34 +393,27 @@ mod tests {
         assert!((n.vy - unit.y * step).abs() < 1e-5, "vy {}", n.vy);
     }
 
-    /// `NPC.cs:74836-74884` — the 6-tick row advance wraps at 4.
-    #[test]
-    fn w4_d33_s122_the_find_frame_wraps_at_four() {
-        assert_eq!(ghost_find_frame(0, 4.0), (0, 5.0));
-        assert_eq!(ghost_find_frame(0, 5.0), (1, 0.0));
-        assert_eq!(ghost_find_frame(3, 5.0), (0, 0.0), "the wrap");
-    }
-
-    /// The whole arm is draw-free: 60 ticks leave the stream untouched.
+    /// The whole arm is draw-free: `style122_step` takes no `&mut
+    /// UnifiedRandom` (:165), so 60 ticks from identical state must leave
+    /// identical state — a draw would have to come from a shared/global
+    /// stream and would diverge between the two runs.
     #[test]
     fn w4_d33_s122_the_arm_draws_nothing() {
         let w = air();
         let players = [cand(300.0, 100.0)];
-        let mut rng = UnifiedRandom::new(122);
-        let mut n = ghost(100.0, 100.0);
-        let mut env = Style122Env {
-            world: &w,
-            players: &players,
-            neighbors: &[],
-            ticker: 7,
+        let run = || {
+            let mut n = ghost(100.0, 100.0);
+            let mut env = Style122Env {
+                world: &w,
+                players: &players,
+                neighbors: &[],
+                ticker: 7,
+            };
+            for _ in 0..60 {
+                let _ = style122_step(&mut n, &mut env);
+            }
+            (n.x, n.y, n.vx, n.vy, n.alpha, n.local_ai, n.ai)
         };
-        for _ in 0..60 {
-            let _ = style122_step(&mut n, &mut env);
-        }
-        assert_eq!(
-            rng.peek(),
-            UnifiedRandom::new(122).peek(),
-            "the 122 arm is draw-free"
-        );
+        assert_eq!(run(), run(), "the 122 arm is draw-free");
     }
 }

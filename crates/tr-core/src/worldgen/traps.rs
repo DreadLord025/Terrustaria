@@ -1,14 +1,15 @@
-//! The `Traps` pass (`WorldGen.cs:18657-18786`, W4-d104 pass 34) +
-//! `placeTrap` (`:8922-9513`, the dart/boulder/explosive/geyser cases) +
-//! `PlaceSandTrap` (`:35463-35735`) + the boulder-proximity helpers
-//! (`:8806-8860`).
+//! The `Traps` pass (`WorldGen.cs:18786-18916`, W4-d104 pass 34) +
+//! `placeTrap` (`:8870-9465`, the dart/boulder/explosive/geyser cases) +
+//! `PlaceSandTrap` (`:35878-36155`) + the boulder-proximity helpers
+//! (`:8735-8857`).
 //!
 //! The pass scatters `width * 0.05` traps over the underground (the
 //! `getGoodWorldGen` ×1.5), each a 1150-attempt retry onto a wall-less
 //! cell below the surface outside the ocean band, then `width * 0.003`
 //! sand traps onto the wall-187 desert columns. The `tileSolid[379]`
-//! geyser window rides the predicates (the temple `spike_solid`
-//! precedent); the `placingTraps` flag has no port-side consumer.
+//! `TileID.Bubble` window (`:18790`/`:18914`) rides the predicates (the
+//! temple `spike_solid` precedent); the `placingTraps` flag has no
+//! port-side consumer.
 //!
 //! Deviations (ANALYSIS "Traps (W4-d104)"): the noTraps seed arms (the
 //! ×100/×5/×2 counts, the TNT barrels, the boulder-solidity flips, the
@@ -28,9 +29,9 @@ fn is_boulder(kind: u16) -> bool {
     td::SET_BOULDERS.has(kind)
 }
 
-/// `WorldGen.SolidTile` (`WorldGen.cs:70111-70132`) under the Traps
-/// window: `tileSolid[379]` (the geyser) is false for the whole pass
-/// (`:18661`, restored `:18785`); a null tile reads solid.
+/// `WorldGen.SolidTile` (`WorldGen.cs:70872-70893`) under the Traps
+/// window: `tileSolid[379]` (`TileID.Bubble`) is false for the whole pass
+/// (`:18790`, restored `:18914`); a null tile reads solid.
 fn solid_trap(world: &World, x: i32, y: i32) -> bool {
     let Some(t) = world.tile(x, y) else {
         return true;
@@ -46,7 +47,7 @@ fn solid_trap(world: &World, x: i32, y: i32) -> bool {
         && !t.inactive()
 }
 
-/// `WorldGen.SolidTile2` (`WorldGen.cs:70134-70151`) under the window.
+/// `WorldGen.SolidTile2` (`WorldGen.cs:71253-71272`) under the window.
 fn solid2_trap(world: &World, x: i32, y: i32) -> bool {
     let Some(t) = world.tile(x, y) else {
         return true;
@@ -57,7 +58,7 @@ fn solid2_trap(world: &World, x: i32, y: i32) -> bool {
     t.active() && td::TILE_SOLID.has(t.kind) && t.slope() == 0 && !t.half_brick() && !t.inactive()
 }
 
-/// `WorldGen.SolidTileAllowBottomSlope` (`WorldGen.cs:70167-70190`)
+/// `WorldGen.SolidTileAllowBottomSlope` (`WorldGen.cs:70928-70950`)
 /// under the window.
 fn solid_allow_bottom_slope_trap(world: &World, x: i32, y: i32) -> bool {
     let Some(t) = world.tile(x, y) else {
@@ -68,18 +69,19 @@ fn solid_allow_bottom_slope_trap(world: &World, x: i32, y: i32) -> bool {
     }
     t.active()
         && (td::TILE_SOLID.has(t.kind) || td::TILE_SOLID_TOP.has(t.kind))
-        && (!t.top_slope() || td::SET_PLATFORMS.has(t.kind))
+        && (!t.top_slope()
+            || (td::SET_PLATFORMS.has(t.kind) && crate::torch::platform_proper_top_frame(t.frame_x)))
         && !t.half_brick()
         && !t.inactive()
 }
 
-/// `WorldGen.placeTrap_CanContinue` (`WorldGen.cs:8909-8920`): the
+/// `WorldGen.placeTrap_CanContinue` (`WorldGen.cs:8857`): the
 /// wall-350 veto (the dual-dungeon bounds half is the seed lane's).
 fn trap_can_continue(world: &World, x: i32, y: i32) -> bool {
     world.tile(x, y).map(|t| t.wall).unwrap_or(0) != 350
 }
 
-/// `WorldGen.IsTileNearby` (`WorldGen.cs:8862-8884`). Shared with the
+/// `WorldGen.IsTileNearby` (`WorldGen.cs:8810`). Shared with the
 /// Spawn Point pass (W4-d104 pass 36).
 pub(crate) fn is_tile_nearby(world: &World, x: i32, y: i32, kind: u16, distance: i32) -> bool {
     let step = if kind == 235 { 3 } else { 1 };
@@ -95,7 +97,7 @@ pub(crate) fn is_tile_nearby(world: &World, x: i32, y: i32, kind: u16, distance:
     false
 }
 
-/// `WorldGen.AreAnyTilesInSetNearby` (`WorldGen.cs:8787-8804`) over the
+/// `WorldGen.AreAnyTilesInSetNearby` (`WorldGen.cs:8735`) over the
 /// boulder set.
 fn boulder_nearby(world: &World, x: i32, y: i32, distance: i32) -> bool {
     for i in (x - distance)..=(x + distance) {
@@ -108,7 +110,7 @@ fn boulder_nearby(world: &World, x: i32, y: i32, distance: i32) -> bool {
     false
 }
 
-/// `WorldGen.CanGeneratePressurePlateAt` (`WorldGen.cs:11029-11049`).
+/// `WorldGen.CanGeneratePressurePlateAt` (`WorldGen.cs:11055-11085`).
 fn can_pressure_plate_at(world: &World, i: i32, j: i32) -> bool {
     if i < 3 || j < 3 || i >= world.width - 3 || j >= world.height - 3 {
         return false;
@@ -123,7 +125,7 @@ fn can_pressure_plate_at(world: &World, i: i32, j: i32) -> bool {
     true
 }
 
-/// `WorldGen.closeEnoughToDungeonToSpawnGhoulder` (`WorldGen.cs:8806-8828`):
+/// `WorldGen.closeEnoughToDungeonToSpawnGhoulder` (`WorldGen.cs:8754-8776`):
 /// the ±1000 dungeon-wall scan on the dungeon's side (the port's dungeon
 /// side is fixed Right — M5-BIOME).
 fn close_to_dungeon(world: &World, x: i32, y: i32) -> bool {
@@ -150,7 +152,7 @@ fn close_to_dungeon(world: &World, x: i32, y: i32) -> bool {
 }
 
 /// `WorldGen.closeEnoughToSpidersToSpawnSpiderBoulder`
-/// (`WorldGen.cs:8830-8844`): the ±80 wall-62 scan.
+/// (`WorldGen.cs:8778-8796`): the ±80 wall-62 scan.
 fn close_to_spiders(world: &World, x: i32, y: i32) -> bool {
     let num = 80;
     let mut i = x - num;
@@ -168,7 +170,7 @@ fn close_to_spiders(world: &World, x: i32, y: i32) -> bool {
 }
 
 /// `WorldGen.closeEnoughToLavaToSpawnLavaBoulder`
-/// (`WorldGen.cs:8846-8860`): the ±60 lava scan.
+/// (`WorldGen.cs:8794-8808`): the ±60 lava scan.
 fn close_to_lava(world: &World, x: i32, y: i32) -> bool {
     let num = 60;
     let mut i = x - num;
@@ -188,7 +190,7 @@ fn close_to_lava(world: &World, x: i32, y: i32) -> bool {
     false
 }
 
-/// `WorldGen.oceanDepths` (`WorldGen.cs:10963-10973`) — the trap
+/// `WorldGen.oceanDepths` (`WorldGen.cs:10989-11000`) - the trap
 /// scatter's ocean re-roll. Shared with the Piles pass (W4-d104 pass 35).
 pub(crate) fn ocean_depths_trap(world: &World, x: i32, y: i32, ocean_level: f64) -> bool {
     if y as f64 > ocean_level {
@@ -197,7 +199,7 @@ pub(crate) fn ocean_depths_trap(world: &World, x: i32, y: i32, ocean_level: f64)
     x < 380 || x > world.width - 380
 }
 
-/// `WorldGen.Place1x1` (`WorldGen.cs:45188-45233`) — the mechanism /
+/// `WorldGen.Place1x1` (`WorldGen.cs:45626-45673`) — the mechanism /
 /// plate write: the `SolidTile2` seat + clear-cell gate (the
 /// mechanism-over-boulder veto), then the frame write (the default
 /// `frameY = style * 18`; the 36/144/239 `frameX = style * 18` arm).
@@ -212,6 +214,13 @@ fn place_1x1(world: &mut World, x: i32, y: i32, kind: u16, style: i32) {
         return;
     }
     if let Some(t) = world.tile_mut(x, y) {
+        // `PlaceTile`'s pre-step (`:60070-60073`): an inactive destination
+        // gets `Clear(Tile | TilePaint | Slope)` — zero kind / frames /
+        // slope / halfBrick, so a reused cell cannot keep a stale frame.
+        t.set_slope(0);
+        t.flags &= !FLAG_HALF_BRICK;
+        t.frame_x = 0;
+        t.frame_y = 0;
         t.flags |= FLAG_ACTIVE;
         t.kind = kind;
         if matches!(kind, 36 | 144 | 239) {
@@ -223,7 +232,7 @@ fn place_1x1(world: &mut World, x: i32, y: i32, kind: u16, style: i32) {
     }
 }
 
-/// `WorldGen.Place2x2` (`WorldGen.cs:51330-51420`) — the boulder write:
+/// `WorldGen.Place2x2` (`WorldGen.cs:51859-51949`) — the boulder write:
 /// the ±5 bounds, the 2×2 clear scan, the `nactive && (SolidTile2 ||
 /// tileTable)` floor under both columns, then the frame grid at
 /// `(x-1, y-1)` (`frameX = k*18`, `frameY = style*36 + l*18`). The
@@ -290,7 +299,7 @@ fn wire_walk(world: &mut World, x2: i32, num: i32, tx: i32, ty: i32) {
     }
 }
 
-/// `WorldGen.placeTrap` (`WorldGen.cs:8922-9513`) — the shared head
+/// `WorldGen.placeTrap` (`WorldGen.cs:8870-9465`) - the shared head
 /// (the can-continue gate, the shimmer veto, the drop scan with the
 /// near-underworld latch, the boulder-nearby / wall / lava gates, the
 /// type roll, the 3×3 clear box, the spike-below veto, the pressure-
@@ -398,7 +407,7 @@ fn place_trap(
     }
 }
 
-/// `placeTrap` case 0 (`WorldGen.cs:9057-9201`) — the dart trap: the
+/// `placeTrap` case 0 (`WorldGen.cs:9012-9155`) - the dart trap: the
 /// left/right wall walks at the `num - Next(3)` row, the 5..50 distance
 /// gates, the door/spike housing vetoes, the plate (style 2 on a wall,
 /// else `Next(2, 4)`), the `KillTile` niche, the 137 dart (the +18
@@ -475,9 +484,15 @@ fn trap_dart(world: &mut World, x2: i32, num: i32, floor_wall: u16, rng: &mut Rn
     place_1x1(world, x2, num, 135, plate_style);
     // `:9162`: the dart's niche.
     kill(world, wall_x, num11);
-    // `:9171`: the dart (the classic num17 = 0 — the notTheBees/noTraps
-    // arm is the seed lane's).
-    place_1x1(world, wall_x, num11, 137, 0);
+    // `:9171` via `PlaceTile`'s gate-free 137 branch (`:60347-60351`):
+    // no `SolidTile2` floor / boulder veto (that gate is `Place1x1`'s,
+    // reached only by 135/141). The classic num17 = 0 — the
+    // notTheBees/noTraps arm is the seed lane's.
+    if let Some(t) = world.tile_mut(wall_x, num11) {
+        t.flags |= FLAG_ACTIVE;
+        t.kind = 137;
+        t.frame_y = 0;
+    }
     if from_left {
         if let Some(t) = world.tile_mut(wall_x, num11) {
             t.frame_x += 18;
@@ -487,7 +502,7 @@ fn trap_dart(world: &mut World, x2: i32, num: i32, floor_wall: u16, rng: &mut Rn
     true
 }
 
-/// `placeTrap` case 1 (`WorldGen.cs:9205-9405`) — the boulder trap: the
+/// `placeTrap` case 1 (`WorldGen.cs:9156-9356`) - the boulder trap: the
 /// upward 5×4 solid-body scan (the dungeon/actuator/boulder vetoes, the
 /// dirt/stone/mud count), the 5..40 height gate, the chest-nearby veto,
 /// the boulder-nearby veto, the shaft carve, the stone rim, the plate
@@ -625,7 +640,7 @@ fn place_stone(world: &mut World, x: i32, y: i32) {
     }
 }
 
-/// `placeTrap` case 2 (`WorldGen.cs:9406-9463`) — the explosive trap:
+/// `placeTrap` case 2 (`WorldGen.cs:9357-9415`) - the explosive trap:
 /// the `Next(4, 7)`-deep column walk, the ±2 solid box, the `KillTile`
 /// niche, the 141 explosive (`frameY = 18 * Next(2)`), the plate
 /// (`Next(2, 4)`), the wire walk.
@@ -673,7 +688,7 @@ fn trap_explosive(world: &mut World, x2: i32, num: i32, rng: &mut Rng) -> bool {
     false
 }
 
-/// `placeTrap` case 3 (`WorldGen.cs:9460-9500`) — the geyser trap: the
+/// `placeTrap` case 3 (`WorldGen.cs:9416-9455`) - the geyser trap: the
 /// right-cell clear gate, the non-lava liquid veto, the two-column
 /// solid floor, the 443 pair (`frameX = 18*l + 36*Next(2)`).
 fn trap_geyser(world: &mut World, x2: i32, num: i32, rng: &mut Rng) -> bool {
@@ -720,7 +735,7 @@ fn clear_tile(t: &mut Tile) {
     t.flags &= !(FLAG_HALF_BRICK | FLAG_ACTIVE | crate::tile::FLAG_INACTIVE);
 }
 
-/// `WorldGen.PlaceSandTrap` (`WorldGen.cs:35463-35735`): the desert
+/// `WorldGen.PlaceSandTrap` (`WorldGen.cs:35878-36155`): the desert
 /// sand trap — the drop scan to the underworld layer, the sand/hardened/
 /// sandstone + wall-216/187 gate, the ±25 wire/chest/painting/door/
 /// platform/chair/219/314 veto box, the ±2×+1..+3 solid floor, the
@@ -762,11 +777,7 @@ fn place_sand_trap(world: &mut World, i: i32, j: i32, rng: &mut Rng) -> bool {
             let Some(t) = world.tile(l, m) else {
                 continue;
             };
-            if world.wires.get(l, m, crate::wiring::WireColor::Red)
-                || world.wires.get(l, m, crate::wiring::WireColor::Blue)
-                || world.wires.get(l, m, crate::wiring::WireColor::Green)
-                || world.wires.get(l, m, crate::wiring::WireColor::Yellow)
-            {
+            if world.wires.get(l, m, crate::wiring::WireColor::Red) {
                 return false;
             }
             if matches!(t.kind, 21 | 467)
@@ -974,7 +985,7 @@ fn place_sand_trap(world: &mut World, i: i32, j: i32, rng: &mut Rng) -> bool {
     true
 }
 
-/// The `Traps` pass (`WorldGen.cs:18657-18786`, W4-d104 pass 34): the
+/// The `Traps` pass (`WorldGen.cs:18786-18916`, W4-d104 pass 34): the
 /// classic trap scatter (`width * 0.05`, the `getGoodWorldGen` ×1.5,
 /// the skyblock /5 + 100-budget) then the sand-trap scatter
 /// (`width * 0.003`, the ×1.5). The noTraps arms (the count multipliers,

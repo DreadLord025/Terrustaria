@@ -1,8 +1,10 @@
 //! Packed map colour lookup and biome gradients.
 //!
-//! Ports `MapHelper.Initialize` (`decompiled/Terraria/Map/MapHelper.cs:1683-1788`):
-//! per-tile colours first, then per-wall, then the four liquid colours, the
-//! 256-entry sky/dirt/rock gradients and finally the single hell colour.
+//! Ports the tail of `MapHelper.Initialize`
+//! (`decompiled/Terraria/Map/MapHelper.cs:1272-1790`): the four liquid colours
+//! (`:1272-1278`), the per-wall table (`:1279-1661`), the 256-entry sky/dirt/rock
+//! gradients (`:1662-1690`) and the single hell colour (`:1781`). The per-tile
+//! colour table is generated into `mapdata::TILE_COLORS`.
 
 use std::sync::OnceLock;
 
@@ -178,9 +180,14 @@ impl MapColorTable {
         }
     }
 
-    /// Colour at packed index `ty`; out of range yields `[0, 0, 0]`.
+    /// Colour at packed index `ty` (`colorLookup[tile.Type]`, `MapHelper.cs:1879`).
+    ///
+    /// The C# indexes `colorLookup[tile.Type]` with no guard, so an out-of-range
+    /// packed index panics here exactly where it throws `IndexOutOfRangeException`
+    /// in vanilla. `MapTile.ty` is a raw `u16` straight from the `.map` file
+    /// (`map/file.rs`), so a corrupt/foreign map can carry such an index.
     pub fn color(&self, ty: u16) -> [u8; 3] {
-        self.lookup.get(ty as usize).copied().unwrap_or([0, 0, 0])
+        self.lookup[ty as usize]
     }
 }
 
@@ -196,7 +203,7 @@ pub fn color_table() -> &'static MapColorTable {
     TABLE.get_or_init(MapColorTable::new)
 }
 
-/// `MapHelper.CalcSkyGradient` (`MapHelper.cs:2078-2081`), called with
+/// `MapHelper.CalcSkyGradient` (`MapHelper.cs:2079-2083`), called with
 /// `maxSkyGradients == 256`, so `(maxSkyGradients - 1) == 255`.
 pub(super) fn calc_sky_gradient(j: i32, world_surface: f64) -> u16 {
     color_table().sky_position + (255.0 * (j as f64 / world_surface)) as u8 as u16
@@ -301,5 +308,15 @@ mod tests {
             "the glowing mushroom shares the colour (:519)"
         );
         assert_eq!(crate::mapdata::TILE_COLORS[238][0], [225, 128, 206, 255]);
+    }
+
+    /// `colorLookup[tile.Type]` is indexed unguarded (`MapHelper.cs:1879`), so a
+    /// bogus packed type must panic instead of painting the tile opaque black
+    /// (a15-map06-3).
+    #[test]
+    #[should_panic]
+    fn out_of_range_packed_index_panics_like_the_c_sharp() {
+        let table = MapColorTable::new();
+        let _ = table.color(3000);
     }
 }

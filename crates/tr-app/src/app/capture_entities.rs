@@ -59,7 +59,9 @@ fn world_batch(
 /// unported — the gore pool's behind pass is a documented gap),
 /// `MoonlordDeathDrama.DrawPieces`/`DrawExplosions` (`:56944-56945`), then
 /// the UNCONDITIONAL `DrawCachedNPCs(BehindNonSolidTiles, behindTiles:
-/// true)` (`:56951` — runs even without `captureEntities`).
+/// true)` (`:56951`) — the call runs even without `captureEntities`, but its
+/// cache is empty then (`Main.cs:58487-58494`/`:39114`), so the port feeds
+/// an empty slice (a13-cap-01-4).
 pub(crate) fn draw_capture_mid_entities(
     gpu: &tr_render::Gpu,
     renderer: &mut SpriteRenderer,
@@ -83,16 +85,22 @@ pub(crate) fn draw_capture_mid_entities(
         });
     }
     // `DrawCachedNPCs(this.DrawCacheNPCsBehindNonSolidTiles, behindTiles:
-    // true)` (`Main.cs:56951`) — unconditional, like the C#.
+    // true)` (`Main.cs:56951`) — the CALL is unconditional, but the list it
+    // iterates is filled only by `CacheNPCDraws()` inside
+    // `if (captureEntities)` (`Main.cs:58487-58494`) and cleared at its
+    // head (`Main.cs:39114`), so with the flag off the C# draws nothing
+    // while this pass would scan `ents.npcs` (a13-cap-01-4).
+    let behind_npcs: &[crate::npc::Npc] = if capture_entities { ents.npcs } else { &[] };
     world_batch(gpu, renderer, camera, fb, cw.anim_time, |r| {
         crate::render::entities::draw_npcs(
-            r, cw.npc_assets, ents.npcs, cw.light, cw.style, cw.anim_time,
+            r, cw.npc_assets, behind_npcs, cw.light, cw.style, cw.anim_time,
             camera, 1.0, screen,
             crate::render::entities::NpcDrawPass::CaptureBehind,
             // No empress/party/glow context exists for the chunk render.
             None,
             None,
             0.0,
+            Some(&*cw.lookups),
         );
     });
 }
@@ -113,8 +121,26 @@ pub(crate) fn draw_capture_waterfalls(
     fb: &wgpu::TextureView,
     liquid_alpha: &[f32; 15],
 ) {
-    let (x0, y0, x1, y1) = capture_view_rect(cw.world, camera, screen);
-    cw.waterfall.find_waterfalls(cw.world, [x0, y0, x1, y1], true);
+    // `FindWaterfalls` takes no rect (`WaterfallManager.cs:119-126`): it reads
+    // the raw `Main.screenPosition` / `screenWidth` / `screenHeight`, the same
+    // values the draw arm feeds `ScreenInfo` — so the `-1`/`+2` margins and the
+    // world clamps apply exactly once, like the draw-time call
+    // (`world_sim::liquids::find_waterfalls_at_draw`). The old `±1` pre-clamp
+    // here added those margins twice and narrowed the scan (a03-W1-3).
+    let screen_info = tr_core::waterfall::ScreenInfo {
+        position: [camera.x - screen.x * 0.5, camera.y - screen.y * 0.5],
+        width: screen.x,
+        height: screen.y,
+    };
+    cw.waterfall.find_waterfalls(
+        cw.world,
+        tr_core::waterfall::WaterfallManager::scan_view(
+            screen_info.position,
+            screen_info.width,
+            screen_info.height,
+        ),
+        true,
+    );
     let (lights, _ambient_scan, _ambient_scan2) = cw.waterfall.draw(
         cw.world, cw.light, cw.style, cw.anim_time, liquid_alpha,
         // `Main.mouseTextColor` — the sparkle tint pulse; the capture keeps
@@ -123,15 +149,7 @@ pub(crate) fn draw_capture_waterfalls(
         // The capture's sparkle seed is 0 (the chunk render pins no frame
         // count); the stream stays deterministic per chunk.
         0,
-        // `Main.screenPosition`/`screenWidth`/`screenHeight` are world pixels
-        // (`WaterfallManager.cs:381`, `:687-691`, `:710-714`), not the tile
-        // rect `capture_view_rect` returns — pass the camera's pixel-space
-        // view exactly like the frame path (`frame/draw.rs:1563-1567`).
-        tr_core::waterfall::ScreenInfo {
-            position: [camera.x - screen.x * 0.5, camera.y - screen.y * 0.5],
-            width: screen.x,
-            height: screen.y,
-        },
+        screen_info,
         false,
     );
     let quads = cw.waterfall.take_quads();
@@ -187,6 +205,7 @@ pub(crate) fn draw_capture_entity_tail(
             None,
             None,
             0.0,
+            Some(&*cw.lookups),
         );
         for it in ents.items {
             it.draw(
@@ -206,6 +225,12 @@ pub(crate) fn draw_capture_entity_tail(
     renderer.begin_world_batch();
     renderer.fx.clear();
     renderer.ui.clear();
+    // a13-cap-01-5: the fx/ui ranges draw through the identity camera at
+    // `FB_SIZE * 0.5` (`render_screen_ranges`), so every screen-space
+    // conversion below must use the 2048² framebuffer size, not the chunk's
+    // `area * 16` screen (which differs for a partial final chunk and
+    // shifted every fx/ui sprite by `(2048 - area*16)/2` px).
+    let fx_screen = Vec2::splat(FB_SIZE);
     // F7-5 — the projectile hand anchor is `Player.MountedCenter`
     // (`Main.cs:27936`/`:29204`), not the box centre + gfxOffY. The yoyo
     // string's `gfxOffY` half rides the separate argument.
@@ -219,7 +244,7 @@ pub(crate) fn draw_capture_entity_tail(
         .unwrap_or(0);
     for p in ents.projectiles.slots().iter().filter(|p| p.active) {
         p.draw_with_hand(
-            renderer, cw.lookups, cw.light, camera, 1.0, screen, hand, hand_gfx,
+            renderer, cw.lookups, cw.light, camera, 1.0, fx_screen, hand, hand_gfx,
             cw.anim_time % 3600.0,
             0.0,
             (cw.anim_time as f64 * 60.0) % 216000.0,
@@ -235,18 +260,45 @@ pub(crate) fn draw_capture_entity_tail(
         cw.style.brightness,
         camera,
         1.0,
-        screen,
+        fx_screen,
         0.0,
     );
     crate::render::gore::draw(
         &*cw.gore, renderer, cw.lookups, cw.light, cw.style, cw.anim_time,
-        camera, 1.0, screen,
+        camera, 1.0, fx_screen,
     );
     crate::sand::draw(
-        &mut *cw.dust, renderer, cw.lookups, cw.light, cw.style.brightness, camera, 1.0, screen,
+        &mut *cw.dust, renderer, cw.lookups, cw.light, cw.style.brightness, camera, 1.0, fx_screen,
+        // `Main.maxDustToDraw` at gfx-quality 1.0 (`Main.cs:66794`,
+        // `:17341-17348`); the chunk render pins no adaptive quality.
+        6000,
+    );
+    // g67: the rain collision splashes — `Main.DrawDust`'s `dustWater()`
+    // family slots (`Rain.cs:122`), the same world-effect range as the rain.
+    crate::rain::draw_splashes(
+        &mut *cw.dust, renderer, cw.lookups, cw.light, cw.style.brightness,
+        camera, 1.0, fx_screen,
+        // `Main.maxDustToDraw` at gfx-quality 1.0 (`Main.cs:66794`,
+        // `:17066-17073`); the chunk render pins no adaptive quality.
+        6000,
     );
     crate::minecart::draw(
-        &mut *cw.dust, renderer, cw.lookups, cw.light, camera, 1.0, screen,
+        &mut *cw.dust, renderer, cw.lookups, cw.light, camera, 1.0, fx_screen,
+    );
+    // W4-d130: the type-76 snowflakes (`Main.cs:38968-39018`).
+    crate::snow::draw(
+        &mut *cw.dust, renderer, cw.lookups, cw.light, cw.style.brightness, camera, 1.0, fx_screen,
+    );
+    // J8-3: `Main.DrawDust`'s generic pass over every type the four
+    // specialised passes above do not own (`dust_draw::handled_elsewhere`).
+    let dust_globals = tr_core::dust_table::DustDrawGlobals {
+        mouse_text_color: cw.mouse_text_color,
+        day_time: cw.world.day_time,
+        disco_rgb: cw.params.disco.map(i32::from),
+    };
+    crate::dust_draw::draw(
+        &mut *cw.dust, renderer, cw.lookups, cw.light, cw.style.brightness,
+        camera, 1.0, fx_screen, &dust_globals, &mut *cw.main_rand, 6000,
     );
     render_screen_ranges(gpu, renderer, camera, fb, cw.anim_time);
     renderer.restore_back(parked_back);
@@ -282,18 +334,6 @@ fn render_screen_ranges(
 /// `CaptureCamera.FRAMEBUFFER_PIXEL_SIZE` (`CaptureCamera.cs:36`) — the
 /// identity camera's centre for the screen-space ranges.
 const FB_SIZE: f32 = 2048.0;
-
-/// The capture view rect (zoom 1) — the chunk's visible tile rectangle.
-fn capture_view_rect(world: &tr_core::World, camera: Vec2, screen: Vec2) -> (i32, i32, i32, i32) {
-    let half = screen * 0.5;
-    let min = camera - half;
-    let max = camera + half;
-    let x0 = ((min.x / 16.0).floor() as i32 - 1).clamp(0, world.width - 1);
-    let x1 = ((max.x / 16.0).ceil() as i32 + 1).clamp(0, world.width - 1);
-    let y0 = ((min.y / 16.0).floor() as i32 - 1).clamp(0, world.height - 1);
-    let y1 = ((max.y / 16.0).ceil() as i32 + 1).clamp(0, world.height - 1);
-    (x0, y0, x1, y1)
-}
 
 #[cfg(test)]
 mod tests {
@@ -332,13 +372,17 @@ mod tests {
     }
 
     /// The waterfall arm forces the find (`FindWaterfalls(forced: true)`,
-    /// `Main.cs:56968`) and swaps the lights one frame late.
+    /// `Main.cs:56968`), feeds it the same `screenPosition`/`screenWidth`
+    /// `ScreenInfo` the draw gets (`WaterfallManager.cs:119-126`) and swaps
+    /// the lights one frame late.
     #[test]
     fn the_capture_waterfall_arm_forces_the_find_and_swaps_the_lights() {
         let ce = include_str!("capture_entities.rs");
         let wf = &ce[ce.find("pub(crate) fn draw_capture_waterfalls").unwrap()
             ..ce.find("pub(crate) fn draw_capture_entity_tail").unwrap()];
-        assert!(wf.contains("find_waterfalls(cw.world, [x0, y0, x1, y1], true)"));
+        assert!(wf.contains("WaterfallManager::scan_view("));
+        assert!(wf.contains("find_waterfalls("));
+        assert!(wf.contains("screen_info,"));
         assert!(wf.contains("cw.scratch.waterfall_lights = lights;"));
     }
 }

@@ -1,7 +1,8 @@
 //! The text-box element — W4-d83 (research/18b row 54): `UITextBox`
-//! (`GameContent/UI/Elements/UITextBox.cs:9-111`, an *internal*
+//! (`GameContent/UI/Elements/UITextBox.cs:9-102`, an *internal*
 //! `UITextPanel<string>` subclass). The on-screen keyboard's write/backspace
-//! halves are landed (`keyboard.rs:183-246`, the caret draw `:764-808`);
+//! halves are landed (`keyboard.rs:282-284`/`:324-329`, the caret draw
+//! `:1335-1341` with `tick_caret` at `:334-337`);
 //! this module carries the element's own state machine: the max-length
 //! trim + cursor clamp, the cursor walk, the draw's cursor-to-end pin and
 //! the 40-frame input ticker with its caret offsets. The IME composition
@@ -9,7 +10,7 @@
 
 use super::search_bar::{trim_last_character, trim_user_string};
 
-/// `UITextBox` (`UITextBox.cs:9-111`), research/18b row 54 (W4-d83).
+/// `UITextBox` (`UITextBox.cs:9-102`), research/18b row 54 (W4-d83).
 /// Lengths and the cursor count **UTF-16 code units** like C# `string.Length`.
 #[derive(Clone, Debug, PartialEq)]
 pub struct TextBox {
@@ -73,7 +74,20 @@ impl TextBox {
     pub fn write(&mut self, text: &str) {
         let units: Vec<u16> = self.text.encode_utf16().collect();
         let ins: Vec<u16> = text.encode_utf16().collect();
-        let at = self.cursor.min(units.len());
+        let mut at = self.cursor.min(units.len());
+        // `string.Insert` never splits a pair: `CursorRight`/`CursorLeft` walk
+        // code UNITS, so the cursor can park between a high and a low
+        // surrogate. Snap the insert to the pair's start — otherwise the
+        // `from_utf16_lossy` rejoin below replaces BOTH orphaned halves with
+        // U+FFFD (the C# keeps the lone surrogate units). One guarded step is
+        // the closest lossless form without WTF-16 storage.
+        if at > 0
+            && at < units.len()
+            && (0xD800..=0xDBFF).contains(&units[at - 1])
+            && (0xDC00..=0xDFFF).contains(&units[at])
+        {
+            at -= 1;
+        }
         let mut joined = units[..at].to_vec();
         joined.extend_from_slice(&ins);
         joined.extend_from_slice(&units[at..]);
@@ -162,6 +176,18 @@ mod tests {
         b.write("yy");
         assert_eq!(b.text.len(), 20);
         assert_eq!(b.cursor, 6, "SetText's clamp then Write's `+= text.Length`");
+    }
+
+    /// `Write` (`:38-42`) — a cursor parked between a surrogate pair (the
+    /// code-UNIT walks can stop there) snaps the insert to the pair's start,
+    /// so the lossy rejoin keeps the emoji instead of two U+FFFD.
+    #[test]
+    fn write_never_splits_a_surrogate_pair() {
+        let mut b = TextBox::new("a😀b", 1.0, false);
+        b.cursor = 2; // between the high and the low surrogate
+        b.write("x");
+        assert_eq!(b.text, "ax😀b");
+        assert_eq!(b.cursor, 3, "the raw insert length still advances");
     }
 
     /// `Backspace`/cursor walks (`:56-78`): backspace drops the LAST char

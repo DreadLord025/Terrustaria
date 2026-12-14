@@ -57,7 +57,10 @@
 //! seam is contested by the in-flight tile-draw siblings (g28-g32, d56-d60).
 //! The drains emit pure [`DrainSprite`] plans (no GPU), so the maths is
 //! unit-testable; the wiring step resolves each plan's UV through
-//! `render/tiles.rs::resolve_tile_frame` and pushes it. Intended call sites:
+//! `render/tiles.rs::resolve_tile_frame` and pushes it — the sheet comes from
+//! [`DrainSprite::sheet_kind`] (`dd.sheet_kind_override.unwrap_or(kind)`, the
+//! `tiles.rs:1680` convention, so the 83→84 blooming-herb re-pick reaches the
+//! drain path). Intended call sites:
 //! * `app/frame/draw.rs` after the cached tile pass — run
 //!   [`post_draw_drain_order`] over the g30 registry instead of the inline
 //!   grass/vine/sunflower draws (`tiles.rs:671-751`, `838-851`).
@@ -214,6 +217,8 @@ pub(crate) fn is_visible(world: &World, x: i32, y: i32, show_invisible: bool) ->
 /// through `resolve_tile_frame` and pushes at `pos - origin` rotated by `rot`.
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct DrainSprite {
+    /// The tile id (paint/light lookup). The atlas SHEET is
+    /// [`DrainSprite::sheet_kind`] — the 83→84 blooming-herb re-pick rides `dd`.
     pub kind: u16,
     /// The cell the sprite belongs to (light/paint lookup at the wiring).
     pub x: i32,
@@ -240,6 +245,18 @@ pub(crate) struct DrainSprite {
     pub glow: Option<DrainGlow>,
 }
 
+impl DrainSprite {
+    /// The sheet the wiring must sample: `GetTileDrawTexture`'s re-pick
+    /// (`dd.sheet_kind_override`, the blooming-herb 83→84 swap,
+    /// `TileDrawing.cs:1450-1455` / `:8535-8539`) over the cell's own kind —
+    /// the live pass's `dd.sheet_kind_override.unwrap_or(tile.kind)` contract
+    /// (`tiles.rs:1680`). `kind` stays the tile id (paint/light lookup); only
+    /// the atlas sheet moves.
+    pub(crate) fn sheet_kind(&self) -> u16 {
+        self.dd.sheet_kind_override.unwrap_or(self.kind)
+    }
+}
+
 /// A glowmask follow-up draw (`TileDrawing.cs:8375-8378`/`:9025-9028`/
 /// `:9585-9588`): the same transform, a different source rect + colour.
 #[derive(Clone, Copy, Debug)]
@@ -253,6 +270,16 @@ pub(crate) struct DrainGlow {
     pub mask: u16,
     /// Source-rect Y offset added to the base rect (the sunflower's `num2`).
     pub src_y_add: i16,
+    /// `glowSourceRect` omits `addFrX` where the sprite rect applies it
+    /// (`TileDrawing.cs:6178` for 656/701) — the wiring builds the glow X from
+    /// the raw `tileFrameX` when set, from `tileFrameX + addFrX` otherwise.
+    pub omit_add_fr_x: bool,
+    /// `glowSourceRect`'s height is the FULL `tileHeight`
+    /// (`TileDrawing.cs:6164-6198`), not the sprite's `tileHeight -
+    /// halfBrickHeight` (`:8556`): 637's glow is 16 px tall on a half-brick
+    /// cell whose sprite is 8 (`:6188` vs `:8556`). `false` = the sprite
+    /// height (the sunflower's `:9218` and 592's `:9702`/`:9791` rects).
+    pub full_height: bool,
     pub color: [f32; 4],
 }
 
@@ -359,7 +386,28 @@ fn drain_draw_data(world: &World, x: i32, y: i32, kind: u16, fx: i16, fy: i16) -
     let solid_above = world.tile(x, y - 1).is_some_and(|t| {
         t.active() && td::TILE_SOLID.has(t.kind) && !td::TILE_SOLID_TOP.has(t.kind)
     });
-    let dd = draw_data(kind, x, y, fx, fy, 0, solid_above);
+    let mut dd = draw_data(kind, x, y, fx, fy, 0, solid_above);
+    // The world-probing half of `GetTileDrawData` (`GetTileDrawTexture`'s
+    // re-pick + the `DrawSingleTile` switch) that every C# drain also runs: it
+    // holds the 83 herb-maturity sheet swap — a harvestable/blooming herb draws
+    // `Tiles_84`, not the non-bloom `Tiles_83` (`TileDrawing.cs:1149-1151` /
+    // `:1450-1455`, repeated by `DrawGrass` `:8535-8539` and
+    // `DrawAnyDirectionalGrass` `:8593-8597`). The live tile pass calls it right
+    // after `draw_data` (`tiles.rs:1456-1470`); the drains used to skip it, so
+    // the WindyGrass bucket always drew the green sheet.
+    //
+    // `wx` is the world's persisted rain snapshot (`world.raining` /
+    // `world.max_raining`, which the save path restores as `Main.raining` /
+    // `Main.cloudAlpha`); the drain seam carries no `App.rain` handle, so the
+    // live-rain half is the `ShadowInputs` extension the pixel merge owns (the
+    // live pass feeds `params.raining` there). `Main.remixWorld` has no port
+    // state — the live pass passes false (`tiles.rs:1453-1459`), same here.
+    let wx = tr_core::growth::WeatherCtx {
+        raining: world.raining,
+        cloud_alpha: world.max_raining,
+        remix_world: false,
+    };
+    dd.apply_world_corrections(world, kind, x, y, fx, fy, 0, &wx);
     let half = if world.tile(x, y).is_some_and(|t| t.half_brick()) {
         8
     } else {
@@ -395,8 +443,11 @@ fn has_draw_texture(tile: &tr_core::Tile) -> bool {
 /// (the tile's own sheet, `Color.Lerp(White, tileLight, 0.75f)`) set a glow;
 /// every other sway id leaves `glowTexture` null and `DrawGrass` skips the
 /// `DrawNatureGlowmask` call (`:8375-8378`). The glow reuses the sprite's
-/// transform, so the plan only carries the sheet + colour (`src_y_add = 0`:
-/// both rects are the cell rect, `:6067`/`:6077`).
+/// transform, but NOT always its rect: the C# `glowSourceRect` is the full
+/// `tileHeight` for all three (`:6164-6198`) while the sprite is
+/// `tileHeight - halfBrickHeight` (`:8556`), and 656/701 drop `addFrX`
+/// (`:6178`) where 637 keeps it (`:6188`) — hence the two rect flags on
+/// [`DrainGlow`]. `src_y_add = 0`: their `addFrY` is 0 (`:6164-6198`).
 fn windy_grass_glow(kind: u16, base: [f32; 3], mouse_text_color: u8) -> Option<DrainGlow> {
     let color = match kind {
         // `new Color(255, 255, 255, 0) * (mouseTextColor / 255f)` (`:6068`):
@@ -428,6 +479,11 @@ fn windy_grass_glow(kind: u16, base: [f32; 3], mouse_text_color: u8) -> Option<D
     Some(DrainGlow {
         mask,
         src_y_add: 0,
+        // `:6178` — 656/701 read the raw `tileFrameX`; `:6188` keeps `addFrX`.
+        omit_add_fr_x: kind != 637,
+        // `:6164-6198` — the glow rect is the full `tileHeight`; the sprite
+        // (`:8556`) drops `halfBrickHeight`.
+        full_height: true,
         color,
     })
 }
@@ -620,6 +676,11 @@ pub(crate) fn drain_any_directional_grass(
             moss_glow_color(tile.frame_x).map(|c| DrainGlow {
                 mask: 127,
                 src_y_add: 0,
+                // `DrawAnyDirectionalGrass` draws the glow from the SPRITE
+                // rect (`:8658` — `tileFrameX + addFrX`, `tileHeight -
+                // halfBrickHeight`), not the `GetTileDrawData` record.
+                omit_add_fr_x: false,
+                full_height: false,
                 color: [
                     c[0] as f32 / 255.0,
                     c[1] as f32 / 255.0,
@@ -892,6 +953,11 @@ pub(crate) fn multi_tile_grass_in_wind(
                     // the tile sheet (`:8929-8933`), so the sentinel.
                     mask: crate::drawdata_cases_a::TILE_SHEET_GLOW,
                     src_y_add: num2,
+                    // `:9218` — the sunflower glow reuses the sprite rect
+                    // (`tileFrameX + addFrX`, `tileHeight - halfBrickHeight`)
+                    // plus the 74/28-px `num2` band.
+                    omit_add_fr_x: false,
+                    full_height: false,
                     color: [1.0, 1.0, 1.0, 1.0], // `color = White` (`:8930`).
                 })
             } else {
@@ -1189,11 +1255,10 @@ pub(crate) fn multi_tile_vines_in_wind(
         vector2[1] -= 8.0;
     }
     // The style state (`:9257-9262`): `num3` the optional height override,
-    // `num4` the X sway scale, `num5` the Y sway scale, `num2` the rotation
+    // `num5` the Y sway scale, `num2` the rotation
     // multiplier (negated at `:9451`), `flag2` the +16 anchor lift, `flag3`
     // the 698 wind-cancel.
     let mut num3: Option<f32> = None;
-    let mut num4 = 1.0f32;
     let mut num5 = -4.0f32;
     let mut flag2 = false;
     let mut flag3 = false;
@@ -1223,16 +1288,13 @@ pub(crate) fn multi_tile_vines_in_wind(
             num5 = 0.0;
         }
         591 => {
-            num4 = 0.5;
             num5 = -2.0;
         }
         592 => {
-            num4 = 0.5;
             num5 = -2.0;
             glow_592 = true;
         }
         698 => {
-            num4 = 0.5;
             num5 = -1.0;
             // `offSet.X -= 10f` (`:9443`) — applied to `vector3` below, like
             // the C# offSet (an anchor shift, not the draw position).
@@ -1300,7 +1362,13 @@ pub(crate) fn multi_tile_vines_in_wind(
             // (A=127) AFTER (`:9518`). The discarded `% 1f` computation at
             // `:9508` is dead — the glow re-derives it at `:9516`.
             if tile.kind == 660 && j == top_left_y + size_y - 1 {
-                let hue = (((i + j) % 200) as f32 * 0.11 + global_time / 360.0) % 1.0;
+                // `:9516` — `hslToRgb((float)Main.timeForVisualEffects, 1f, 0.8f)`
+                // plus the `(i + j) % 200` phase: the C# clock is the frame
+                // counter, not the seconds clock (`a16-d03-1`). `global_time`
+                // is `anim_time % 3600` seconds, so `* 60` is the frame
+                // convention already used by the live renderer
+                // (`multi_tile_vines.rs:424`).
+                let hue = (((i + j) % 200) as f32 * 0.11 + (global_time * 60.0) / 360.0) % 1.0;
                 let hsl = tr_core::tile_light::hsl_to_rgb(hue, 1.0, 0.8);
                 fairy_jars.push(DrainFairyJar {
                     x: i,
@@ -1326,6 +1394,10 @@ pub(crate) fn multi_tile_vines_in_wind(
                         // `color = new Color(255, 255, 255, 0)`.
                         mask: 294,
                         src_y_add: 0,
+                        // `:9702`/`:9791` — the 592 glow draws the sprite
+                        // `rectangle` unchanged.
+                        omit_add_fr_x: false,
+                        full_height: false,
                         color: [1.0, 1.0, 1.0, 0.0],
                     })
                 } else {
@@ -1429,9 +1501,8 @@ fn drain_dead_cells_jar(
     // The whole three-draw block is gated on
     // `TileEntity.TryGetAt<TEDeadCellsDisplayJar>(topLeftX, topLeftY)`
     // (`:9520`, the ANCHOR — not the per-cell position): without that TE the
-    // jar draws only its body (`:9512`), never the lid rows. The TE payload
-    // carries no rare/expert — fed 0/0 (the d57 TeItem-runtime deferral); an
-    // empty jar keeps the default `(150,150,255)` lid (`num12 = 1`).
+    // jar draws only its body (`:9512`), never the lid rows. An empty jar
+    // keeps the default `(150,150,255)` lid (`num12 = 1`).
     let Some(entity) = world
         .tile_entities
         .get_at(top_left_x as i16, top_left_y as i16)
@@ -1455,9 +1526,14 @@ fn drain_dead_cells_jar(
         2 => (20.0, 0),
         _ => (22.0, -1),
     }; // `:9524-9538`.
-    // The rarity colour (`:9543-9558`).
+    // The rarity colour (`:9543-9558`): `num12 = item.rare`, forced to -12
+    // when `item.expert` (`:9549-9553`). `TeItem` stores only
+    // type/prefix/stack, but `rare`/`expert` are per-TYPE `Item.SetDefaults`
+    // properties (registry rows), so the lid colour is derivable from
+    // `it.kind` — feeding a hardcoded 0 gave every stored item the rare-0
+    // white lid instead of its popup colour.
     let (rare, expert) = match item {
-        Some(_) => (0, false), // TeItem has no rare/expert — the d57 deferral.
+        Some(it) => crate::registry::get(it.kind).map_or((0, false), |d| (d.rare, d.expert)),
         None => (1, false),
     };
     let color3 = jar_rarity_color(rare, expert, disco, master_color);
@@ -2082,6 +2158,29 @@ mod tests {
         assert!(seam.flags.is_empty()); // no roll for a gated cell
     }
 
+    /// Witness: the drain path runs the `GetTileDrawData` world corrections —
+    /// a Daybloom (83, style 0 = `frameX / 18`) blooms by day
+    /// (`WorldGen.IsAlchemyPlantHarvestable`, `WorldGen.cs:66148-66175`) and
+    /// the draw texture re-picks sheet 84 (`TileDrawing.cs:1149-1151` /
+    /// `:1450-1455`, the `DrawGrass` repeat at `:8535-8539`). Before the fix
+    /// the drain left `sheet_kind_override` at `None` and drew `Tiles_83`.
+    #[test]
+    fn w4_g31_drain_grass_blooming_herb_picks_sheet_84() {
+        let mut w = world(20, 40);
+        w.day_time = true;
+        put(&mut w, 5, 20, 83, 0, 0); // style 0 = daybloom
+        let wind = calm_wind();
+        let light = LightMap::new();
+        let mut rng = UnifiedRandom::new(1);
+        let mut seam = PlainLight;
+        let mut out = Vec::new();
+        drain_grass(&w, &wind, &light, 0.0, &mut rng, &mut seam, false, &[(5, 20)], &mut out);
+        assert_eq!(out.len(), 1);
+        assert_eq!(out[0].dd.sheet_kind_override, Some(84));
+        assert_eq!(out[0].sheet_kind(), 84);
+        assert_eq!(out[0].kind, 83, "the tile id itself stays 83");
+    }
+
     // -- DrawAnyDirectionalGrass --------------------------------------------
 
     /// Witness: the four-direction switch (`TileDrawing.cs:8429-8467`) —
@@ -2210,8 +2309,30 @@ mod tests {
         }
     }
 
+    /// Witness: the glow source rect is NOT always the sprite rect
+    /// (`TileDrawing.cs:6164-6198` vs `:8556`) — 637/656/701 all use the full
+    /// `tileHeight`, and 656/701 drop `addFrX` (`:6178`) while 637 keeps it
+    /// (`:6188`). The plan carries the overrides (`a16-d02-3`).
+    #[test]
+    fn w4_g31_windy_grass_glow_source_rect() {
+        let g637 = windy_grass_glow(637, [0.0, 0.0, 0.0], 255).unwrap();
+        assert_eq!(g637.mask, crate::drawdata_cases_a::TILE_SHEET_GLOW);
+        assert!(g637.full_height, "637's glowSourceRect is the full tileHeight");
+        assert!(!g637.omit_add_fr_x, "637 keeps addFrX (:6188)");
+        for kind in [656, 701] {
+            let g = windy_grass_glow(kind, [0.0, 0.0, 0.0], 255).unwrap();
+            assert_eq!(g.mask, 329);
+            assert!(g.full_height, "{kind}'s glowSourceRect is the full tileHeight");
+            assert!(g.omit_add_fr_x, "{kind} reads the raw tileFrameX (:6178)");
+            assert_eq!(g.src_y_add, 0);
+        }
+        // Only the three sway ids glow (`:6064-6079`).
+        assert!(windy_grass_glow(2, [0.0, 0.0, 0.0], 255).is_none());
+    }
+
     /// Witness: the 493 golf-flag flip (`TileDrawing.cs:8983-8997`) — the
-    /// wind sign flips the sprite and shifts it ±6 px.
+    /// wind sign flips the sprite and moves the pivot ±6 px (`vector2.X`),
+    /// gated on `frameY == 0`.
     #[test]
     fn w4_g31_multi_tile_grass_golf_flag_wind_flip() {
         let mut w = world(20, 40);
@@ -2239,6 +2360,25 @@ mod tests {
         let top_pos = out_pos.iter().find(|s| s.y == 20).unwrap();
         let top_neg = out_neg.iter().find(|s| s.y == 20).unwrap();
         assert_ne!(top_pos.flip, top_neg.flip);
+        // The ±6 px shift lands on `vector2.X` (`:8983-8997`), i.e. on the
+        // ORIGIN (`:8999`): the two wind signs take opposite branches, 12 px
+        // apart. `abs() - 12` alone would pass at 0, so require |Δ| == 12.
+        let shift = (top_pos.origin[0] - top_neg.origin[0]).abs();
+        assert!(
+            (shift - 12.0).abs() < 1e-3,
+            "the ±6 px shift must land on the origin (got a {shift} px gap)"
+        );
+        // The `frameY == 0` gate: the (5, 21) cell (frameY 18) is NOT shifted
+        // by either wind sign, so its origin stays `vector.X - i*16` = 8
+        // (`:8919-8999`).
+        let lower_pos = out_pos.iter().find(|s| s.y == 21).unwrap();
+        let lower_neg = out_neg.iter().find(|s| s.y == 21).unwrap();
+        assert_eq!(lower_pos.origin[0], lower_neg.origin[0]);
+        assert!(
+            (lower_pos.origin[0] - 8.0).abs() < 1e-3,
+            "a frameY != 0 cell must not take the ±6 shift (got {})",
+            lower_pos.origin[0]
+        );
     }
 
     // -- DrawMultiTileVinesInWind -------------------------------------------
@@ -2266,11 +2406,19 @@ mod tests {
             [0, 0, 0], 0.0, 0, 0.0, &mut out, &mut fairy, &mut jars, &mut flames,
         );
         assert!(!out.is_empty());
-        // The anchor vector is lifted: vector.y = 20*16 - 2 - 8 = 310.
-        // Each cell's origin = vector - vector3; the top cell (j=20, top=0)
-        // has vector3.y = 20*16 + (-2-8) = 310, so origin.y = 310 - 310 = 0.
+        // The anchor vector is lifted: vector.y = 20*16 - 2 - 8 = 310 and
+        // vector2.y = -10. The origin is invariant under the lift
+        // (vector - vector3 shifts both terms), so origin.y == 0 is only a
+        // secondary check; the LIFT witness is the moved draw position: with
+        // calm wind (`wind_cycle == 0` -> `vector4_y == 0`) the top cell's
+        // `pos.y` is 310 lifted vs 318 without (`a16-d05-1`).
         let top = out.iter().find(|s| s.y == 20).unwrap();
         assert!((top.origin[1] - 0.0).abs() < 1e-3);
+        assert!(
+            (top.pos[1] - 310.0).abs() < 1e-3,
+            "the platform lift moves the draw position by 8 px (got {})",
+            top.pos[1]
+        );
     }
 
     /// Witness: the 660 fairy-jar bottom row (`TileDrawing.cs:9505-9519`) —
@@ -2329,8 +2477,12 @@ mod tests {
         );
         // 7 flames per cell, 14 total; all derive from the FIRST cell's seed.
         assert_eq!(flames.len(), 14);
-        // Replay the first cell's seed independently: the first 7 quads'
-        // offsets match a fresh single-cell run, proving the seed latched.
+        // Replay the first cell's seed independently. The quad position is
+        // `vector6 + (x2, y2)` (`:9519-9522`/`:9590-9600`), where
+        // `vector6 = (5*16 + 1*16/2, 20*16 - 2) = (88, 318)` (calm wind ->
+        // `vector4_y == 0`; the 42 style's `num5 = 0` pins Y too). Pinning the
+        // ABSOLUTE position — not `pos - x2` re-added — is what catches a
+        // wrong `x2`/`y2` or a wrong anchor.
         let seed0 = tr_core::flame::frame_seed_for(12345, 5, 20);
         let mut s = seed0;
         let fd = tr_core::flame::tile_flame_data(5, 20, 42, 0, 36, 12345, 0.0, [0, 0, 0]);
@@ -2338,11 +2490,14 @@ mod tests {
         for k in 0..7 {
             let x2 = tr_core::flame::random_int(&mut s, fd.rx.0, fd.rx.1) as f32 * fd.mx;
             let y2 = tr_core::flame::random_int(&mut s, fd.ry.0, fd.ry.1) as f32 * fd.my;
-            // The quad pos is the shared anchor (vector5) + the offset; both
-            // cells share vector5.x, so the x delta from the anchor equals x2.
-            let anchor_x = flames[k].pos[0] - x2;
-            assert!((flames[k].pos[0] - (anchor_x + x2)).abs() < 1e-3);
-            let _ = y2;
+            assert!(
+                (flames[k].pos[0] - (88.0 + x2)).abs() < 1e-3,
+                "quad {k} X must be the shared anchor 88 + the seeded offset"
+            );
+            assert!(
+                (flames[k].pos[1] - (318.0 + y2)).abs() < 1e-3,
+                "quad {k} Y must be the shared anchor 318 + the seeded offset"
+            );
         }
         // The second cell's flames reuse seed0 -> identical X offsets to the
         // first cell's (a fresh per-cell seed would diverge).
@@ -2460,11 +2615,33 @@ mod tests {
 
     /// Witness: the `_rand` stream is shared across the grass drains in pass
     /// order — MultiTileGrass (pass 2) consumes its per-cell rolls before
-    /// Grass (pass 6), so the flags arrive in that order. UNION (contract
-    /// §1.4): also re-runs the SAME inputs through the per-pass dispatch
-    /// with one shared fresh stream — the flags must match exactly.
+    /// Grass (pass 6). The oracle is the literal cell sequence plus the rolls
+    /// a fresh `UnifiedRandom(1)` deals, and a hand-ordered arm (Grass first)
+    /// proves `POST_DRAW_DRAIN_ORDER` decides which cell rolls first.
     #[test]
     fn w4_g31_rand_stream_shared_across_drains_in_order() {
+        /// Records `(x, y, Next(4)==0)` per drained cell: the pass order and
+        /// the roll attribution in one value (a self-comparison cannot see
+        /// either).
+        struct CellRecorder {
+            cells: Vec<(i32, i32, bool)>,
+        }
+        impl DrainCellLight for CellRecorder {
+            fn cell_light(
+                &mut self,
+                _world: &World,
+                x: i32,
+                y: i32,
+                _kind: u16,
+                _frame_x: i16,
+                _frame_y: i16,
+                base: [f32; 3],
+                can_do_dust: bool,
+            ) -> [f32; 3] {
+                self.cells.push((x, y, can_do_dust));
+                base
+            }
+        }
         let mut w = world(20, 40);
         // A 2x2 multi-tile grass (236) at (5,20) + a windy-grass cell at (9,20).
         for dx in 0..2 {
@@ -2479,7 +2656,7 @@ mod tests {
         let wind = calm_wind();
         let light = LightMap::new();
         let mut rng = UnifiedRandom::new(1);
-        let mut seam = CountingLight { flags: Vec::new() };
+        let mut seam = CellRecorder { cells: Vec::new() };
         let mut ported = RecordingBodies::default();
         let mut sprites = Vec::new();
         let mut fairy = Vec::new();
@@ -2491,28 +2668,33 @@ mod tests {
             false, [0, 0, 0], 0.0, 0, 0.0, &buckets.points, &mut sprites, &mut fairy,
             &mut rising, &mut jars, &mut flames,
         );
-        // 4 multi-tile cells + 1 grass cell = 5 rolls, in pass order.
-        assert_eq!(seam.flags.len(), 5);
-        // The per-pass fold (contract §1.4): re-running the SAME world
-        // through drain_one_pass per step, threading ONE fresh _rand in
-        // POST_DRAW_DRAIN_ORDER, reproduces the block driver's flags
-        // exactly — the stream sharing survives the dispatch split.
-        let mut rng2 = UnifiedRandom::new(1);
-        let mut seam2 = CountingLight { flags: Vec::new() };
-        let mut ported2 = RecordingBodies::default();
-        let mut sprites2 = Vec::new();
-        let mut fairy2 = Vec::new();
-        let mut rising2 = Vec::new();
-        let mut jars2 = Vec::new();
-        let mut flames2 = Vec::new();
-        for pass in POST_DRAW_DRAIN_ORDER {
+        // 4 multi-tile cells (pass 2, `i` then `j`: `:8754`) then the grass
+        // cell (pass 6) — the shared stream is drained in that order.
+        let order: Vec<(i32, i32)> = seam.cells.iter().map(|c| (c.0, c.1)).collect();
+        assert_eq!(
+            order,
+            vec![(5, 20), (5, 21), (6, 20), (6, 21), (9, 20)],
+            "the per-cell rolls must follow POST_DRAW_DRAIN_ORDER"
+        );
+        // The flags are the 5 `Next(4)` draws of one stream (`:8346`/`:8403`).
+        let mut replay = UnifiedRandom::new(1);
+        let expected: Vec<bool> = (0..5).map(|_| replay.next_max(4) == 0).collect();
+        let flags: Vec<bool> = seam.cells.iter().map(|c| c.2).collect();
+        assert_eq!(flags, expected, "the per-cell flags are the shared stream");
+        // The order IS load-bearing: with Grass first, draw 0 belongs to
+        // (9, 20) and the multi-tile anchor takes draw 1.
+        let mut rev = CellRecorder { cells: Vec::new() };
+        let mut rng_rev = UnifiedRandom::new(1);
+        for pass in [DrainPass::Grass, DrainPass::MultiTileGrass] {
             drain_one_pass(
-                pass, &w, &wind, &light, 0.0, 0.0, 0.0, &mut rng2, &mut seam2,
-                &mut ported2, false, [0, 0, 0], 0.0, 0, 0.0, &buckets.points,
-                &mut sprites2, &mut fairy2, &mut rising2, &mut jars2, &mut flames2,
+                pass, &w, &wind, &light, 0.0, 0.0, 0.0, &mut rng_rev, &mut rev,
+                &mut ported, false, [0, 0, 0], 0.0, 0, 0.0, &buckets.points,
+                &mut sprites, &mut fairy, &mut rising, &mut jars, &mut flames,
             );
         }
-        assert_eq!(seam2.flags, seam.flags, "the per-pass fold keeps the stream");
+        assert_eq!(rev.cells.len(), 5, "the hand-ordered run drains the same 5 cells");
+        assert_eq!(rev.cells[0], (9, 20, expected[0]));
+        assert_eq!(rev.cells[1], (5, 20, expected[1]));
     }
 
     // -- The rarity colour + rgbToHsl ---------------------------------------

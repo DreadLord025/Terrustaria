@@ -5,30 +5,33 @@
 //! that ends the event, and one drop per `MakeRain` spawn slot per tick with the
 //! original fall velocity (`wind * 18, 14` px/tick). Drops are drawn rotated around
 //! their top-left origin with the local light colour, and die on solid or wet tiles
-//! (`Collision.SolidCollision`/`WetCollision`, `Rain.cs:117`) with a splash — the
+//! (`Collision.SolidCollision`/`WetCollision`, `Rain.cs:120`) with a splash — the
 //! gfx-quality-gated `Dust.NewDust(position - velocity, 2, 2, Dust.dustWater())`
-//! recipe (`Rain.cs:120-131`, g67 `40128e5d` transplanted onto this branch's
+//! recipe (`Rain.cs:123-133`, g67 `40128e5d` transplanted onto this branch's
 //! verbatim core, `docs/research/83-weather-reconcile.md` §3) drained into the
 //! App's shared `DustPool` (the d50 contract), the water-style splash family
-//! (33/98..105/123/288) whose per-tick physics is the `Dust.cs:1834-1874` arm
-//! (`water_splash_arm` below). The ambient snowfall is NOT this rig's: vanilla's `Main.snowing()`
-//! (`Main.cs:13032-13116`) spawns `Dust` type 76 into the shared pool wherever the
+//! (33/98..105/123/288) whose per-tick physics is the `Dust.cs:1909-1949` arm
+//! in the shared `dust_physics::type_chain`. The ambient snowfall is NOT this
+//! rig's: vanilla's `Main.snowing()`
+//! (`Main.cs:13297-13386`) spawns `Dust` type 76 into the shared pool wherever the
 //! scene metrics count snow tiles at the surface — `crate::snow` owns that spawn,
 //! AI and draw (W4-d130); the old biome-gated flake approximation is retired.
-//! with a splash. In a snow biome the event renders as snowfall instead: no rain
-//! drops. W4-g11: the ambient flakes are the verbatim `Main.snowing()` port
-//! (`main_dust.rs`, `Main.cs:13032-13116`) spawning type-76 dust into the shared
+//! W4-g11: the ambient flakes are the verbatim `Main.snowing()` port
+//! (`main_dust.rs`, `Main.cs:13297-13386`) spawning type-76 dust into the shared
 //! `DustPool` — the retired session-local `Snowflake` vector stand-in is gone
-//! (the `:17238` slot runs once per `Main.Update` on the bare `Main.rand`, NOT
+//! (the `:17513` slot runs once per `Main.Update` on the bare `Main.rand`, NOT
 //! per rain tick; `world_sim::scene_scan::update_scene` owns the call).
 //!
 //! Since M1.4-BG-22 the event lifecycle is the vanilla `UpdateTime` rain section
-//! (`Main.cs:64833-64949`) — the `ladyBugRainBoost` drain, the `rainTime` drain with
+//! (`Main.cs:66658-66787`) — the `ladyBugRainBoost` drain, the `rainTime` drain with
 //! the strength-change roll while raining, and the ×5.75/×4.25/ladybug start rolls
 //! with the `86400/dayRate` denominators plus `StartRain`/`ChangeRain`/`StopRain` —
 //! driven once per 60 Hz world tick (`world_sim::weather::update_world_tick`); the
-//! old session-local schedule is retired. Every roll consumes Rain's own splitmix
-//! stream (the WEATHER-2 per-consumer-stream convention).
+//! old session-local schedule is retired. Those event rolls belong to the named
+//! `UpdateTime` stream (`using (SwapRandom("UpdateTime"))`, `Main.cs:18075-18077`):
+//! the weather tick passes `app.rngs.stream(RngKey::UpdateTime)` through
+//! `update_time_named` (a20-s10-1), and Rain's own splitmix serves only the drop
+//! sim (the documented drop-stream deviation) and the legacy no-App test entry.
 //!
 //! Storms also thicken the cloud deck (`Background_112/113` layered behind the
 //! mountains) and, above 0.65 intensity, throw random lightning flashes.
@@ -41,13 +44,14 @@
 //! ambient `Main.UpdateWeather` chain [`Rain::thunder_step`] ports. That
 //! seed chain's port stand-in lives in `storm_lightning.rs` (not called from
 //! production); the ambient chain is gated only on `Main.IsItStorming` (and
-//! the graveyard arm), per `Main.cs:58782-58833`. Deferred with the separate
+//! the graveyard arm), per `Main.cs:60416-60467`. Deferred with the separate
 //! chain: the thunder-bolt projectile arms (`Projectile.cs:12776`'s `1090`
 //! heal/colour pair, `:14823`'s `1091` colour and `:39871`'s
 //! `!Main.moreLightningSeed && Main.noLightningSeed` skip) — the port spawns
 //! no thunder-bolt projectile, so those three arms have no seam yet.
 
 use glam::Vec2;
+use tr_core::UnifiedRandom;
 use tr_core::World;
 use tr_core::lighting::LightMap;
 use tr_core::tiledata as td;
@@ -55,22 +59,17 @@ use tr_render::sprite::SpriteRenderer;
 
 use crate::assets;
 
-/// `Main.maxRain` (`Main.cs:66801`).
+/// `Main.maxRain` (`Main.cs:1148`).
 const MAX_DROPS: usize = 750;
 const TICKS_PER_SEC: f32 = 60.0;
 /// `cloudAlpha` change per tick while raining (vanilla `0.0005 * dayRate`).
 const RAMP_PER_TICK: f32 = 0.0005;
-/// The `cloudBGAlpha` ramp step (`Main.cs:59360/59368`) — the C# moves it by
+/// The `cloudBGAlpha` ramp step (`Main.cs:61029/61037`) — the C# moves it by
 /// `0.0005f * dayRate` per DRAW inside `DrawSurfaceBG`'s surface gate, toward
 /// 1 while `cloudBGActive > 0f` and toward 0 otherwise; the port runs it in
 /// [`Rain::cloud_bg_draw_step`] at the draw head (W4-g69 deviation fix — the
 /// retired session schedule's 10×-per-tick intensity chase is gone).
 const CLOUD_BG_RAMP_PER_DRAW: f32 = 0.0005;
-/// `Main.numClouds` stand-in (batch-I/land-HI): `ChangeRain` reads the
-/// pinned stand-in; band 2 stays dead at 100 (W4-g69 live gate is separate).
-const NUM_CLOUDS_STAND_IN: i32 = 100;
-/// Water-splash dust lifetime (the splash alpha ramp).
-const SPLASH_LIFE: f32 = 0.32;
 const DROP_W: f32 = 2.0;
 const DROP_H: f32 = 40.0;
 
@@ -81,23 +80,14 @@ struct Drop {
     vel: Vec2,
     scale: f32,
     rot: f32,
-    /// Rain frame type (`waterStyle * 3 + rand(3)`, `Rain.cs:205`).
+    /// Rain frame type (`waterStyle * 3 + rand(3)`, `Rain.cs:210`).
     kind: u8,
-}
-
-/// A `WaterfallManager.TrySparkling` particle: `Dust.NewDust(..., 43, ...)` with
-#[derive(Clone, Copy, Debug)]
-struct Splash {
-    pos: Vec2,
-    vel: Vec2,
-    life: f32,
-    frame: u8,
 }
 
 /// One `WaterfallManager.TrySparkling` particle: `Dust.NewDust(..., 43, ...)`
 /// with the velocity zeroed (`WaterfallManager.cs:1061-1062`), drawn from the
 /// `Dust` sheet's frame 43. The fields mirror `Dust`'s type-43 state so the
-/// `Dust.cs:1402-1442` AI and the `GetAlpha` chain (`:2685-2724`) run
+/// `Dust.cs:1477-1523` AI and the `GetAlpha` chain (`:2502-2810`) run
 /// verbatim: `alpha` is the C# fade counter (0 opaque, 255 invisible), NOT an
 /// opacity multiplier.
 #[derive(Clone, Copy, Debug)]
@@ -108,7 +98,7 @@ struct Sparkle {
     scale: f32,
     /// `Dust.alpha` (`Dust.cs:170` pass-through; TrySparkling passes 254).
     alpha: f32,
-    /// `Dust.rotation` (`Dust.cs:1404`: `+= 0.1 * scale` per tick).
+    /// `Dust.rotation` (`Dust.cs:1479`: `+= 0.1 * scale` per tick).
     rotation: f32,
     /// `Dust.frame.Y` — `10 * Main.rand.Next(3)` at spawn (`Dust.cs:175`).
     frame_y: u8,
@@ -120,23 +110,23 @@ pub struct Rain {
     /// `Main.maxRaining`: intensity the event ramps toward.
     target: f32,
     raining: bool,
-    /// `Main.rainTime`: ticks left in the current event (`Main.cs:64874` drains it
+    /// `Main.rainTime`: ticks left in the current event (`Main.cs:66710` drains it
     /// by `dayRate` per world tick); 0 outside an event.
     rain_time: i32,
     /// `FreezeRainPower.Enabled` (`CreativePowers.cs:1507-1538`): the world
-    /// tick copies the power in per step (`Main.cs:64866`/`:64893` read the
+    /// tick copies the power in per step (`Main.cs:66702`/`:66730` read the
     /// manager live; the port snapshots like the other cross-system inputs).
     freeze_rain: bool,
-    /// `Main.ladyBugRainBoost` (`Main.cs:64833-64836`): the ladybug-death rain
+    /// `Main.ladyBugRainBoost` (`Main.cs:66669-66672`): the ladybug-death rain
     /// window, drained by `dayRate` per tick and gating the third start arm
-    /// (`Main.cs:64920`). The setter side (M4 ladybug deaths) is not ported — the
+    /// (`Main.cs:66757`). The setter side (M4 ladybug deaths) is not ported — the
     /// field is inert until then.
     lady_bug_rain_boost: i32,
     /// TR_NO_WEATHER: the port's scheduler switch — with it the C#-shaped rolls
     /// never run (the retired session schedule honoured the same switch).
     calm: bool,
     /// `Main.cloudBGAlpha`: storm cloud-bank opacity, 0..1 - ramped per draw
-    /// by [Rain::cloud_bg_draw_step] (`Main.cs:59358-59373`, W4-g69).
+    /// by [Rain::cloud_bg_draw_step] (`Main.cs:61027-61042`, W4-g69).
     cloud_bg: f32,
     /// `Main.lightning`: the flash brightness ramping up via `lightningSpeed`
     /// and decaying via `lightningDecay`, 0..1.
@@ -149,28 +139,14 @@ pub struct Rain {
     lightning_speed: f32,
     /// `Main.lightningDecay`: the flash fall rate.
     lightning_decay: f32,
-    /// `Main.IsItStorming` (`Player/Wind` sticky flag) for this tick.
-    storming: bool,
-    /// `Main.rain` — the 750-slot pool (`Main.cs:66801`): slot order IS the
+    /// `Main.rain` — the 750-slot pool (`Main.cs:1148`): slot order IS the
     /// `DrawRain`/`Update` walk order and `NewRain` takes the first inactive
-    /// slot (`Rain.cs:187-194`), so the pool keeps fixed slots, never compacts.
+    /// slot (`Rain.cs:192-199`), so the pool keeps fixed slots, never compacts.
     drops: Vec<Drop>,
     sparkles: Vec<Sparkle>,
-    /// The camera is in a snow biome: rain is replaced by snowfall. W4-g11:
-    /// the flakes themselves live in the shared `DustPool` (`Main.snowing`,
-    /// `main_dust.rs`); this flag only suppresses the rain-drop spawn.
-    snow_mode: bool,
-    /// The gfx-quality value the snow cap scales with (S1-B-6) — the
-    /// weather pass copies `App.gfx_quality.quality` in.
-    pub gfx_quality: f32,
-    /// `Main.waterStyle` at spawn time (`Rain.cs:205` reads the stored
-    /// static, not a re-derivation): the weather pass copies the frame's
-    /// `CalculateWaterStyle` value in — the fountain head arm included
-    /// (`Main.cs:57390-57393`).
-    pub water_style: u32,
     /// F-13 (deep_worldsim) — a DELIBERATE DEVIATION: the C#'s
     /// `Rain.NewRain`/`Rain.Update` draw the bare `Main.rand` stream
-    /// (`Rain.cs:54-55,120,159-162,202-205`), but the port keeps its private
+    /// (`Rain.cs:56-57,123,162-165,207-210`), but the port keeps its private
     /// splitmix stream here (the `UnifiedRandom` world-tick stream is only
     /// used by the weather/event halves). Threading `app.rngs.global()`
     /// through `update`/`tick`/`spawn`/`update_drops` changes the drop and
@@ -179,10 +155,19 @@ pub struct Rain {
     rng: u64,
     forced: Option<f32>,
     accum: f32,
+    /// `FocusHelper.AllowRain` (`FocusHelper.cs:57` = `GameplayActive` =
+    /// `IsSelectedApplication && !Main.gamePaused`): the spawn gate
+    /// (`Main.cs:17495`) and every active drop's `Update` inside `DrawRain`
+    /// (`Main.cs:39868-39871`) sit behind it. Default `true` (the world-tick
+    /// tests drive the drop sim without a window); `world_sim/weather.rs::
+    /// update_rain` snapshots the live predicate through
+    /// [`Rain::set_allow_rain`] once per frame. Two separate C# methods read
+    /// the same property, hence the setter rather than a per-call argument.
+    allow_rain: bool,
 }
 
 /// The cross-system inputs of the vanilla lightning chain
-/// (`Main.UpdateWeather`, `Main.cs:58784-58829`): the vanilla reads them
+/// (`Main.UpdateWeather`, `Main.cs:60418-60467`): the vanilla reads them
 /// from Main statics.
 #[derive(Clone, Copy)]
 pub struct ThunderInputs {
@@ -200,21 +185,27 @@ pub struct ThunderInputs {
     pub graveyard_intensity: f32,
     /// `Main.shimmerAlpha` (mutes `NewLightning`).
     pub shimmer_alpha: f32,
-    /// `Main.thunderSkipSound` (`Main.cs:58759`): the strike's cue is
+    /// `Main.thunderSkipSound` (`Main.cs:60361`): the strike's cue is
     /// skipped. Only `NewLightning(instant: true, skipSound: true)`
     /// (`ParticleOrchestrator.cs:1043`, unported) sets it, so it stays false
     /// in the port — carried here because the strike gate reads it.
     pub thunder_skip_sound: bool,
-    /// `Main.SceneMetrics.Center` (`Main.cs:58752`): the strike's origin.
+    /// `FocusHelper.UpdateBackgroundThunder` (`FocusHelper.cs:73-83`):
+    /// `true` while the game is the selected application, else
+    /// `Main.SettingPlayWhenUnfocused`. The strike's cue is gated on it
+    /// (`Main.cs:60375/60393`); the caller gathers
+    /// `window_focused || settings.play_when_unfocused` (`world_sim/weather.rs`).
+    pub update_background_thunder: bool,
+    /// `Main.SceneMetrics.Center` (`Main.cs:60381`): the strike's origin.
     pub scene_center: [f32; 2],
-    /// `Main.worldSurface * 16` (`Main.cs:58764`'s `num2`): the strike's y
+    /// `Main.worldSurface * 16` (`Main.cs:60388`'s `num2`): the strike's y
     /// clamp.
     pub world_surface_px: f32,
     /// E3-9: `Main.FlashyEffectsWorld` — the "Thunder Effects" setting. The
-    /// whole `NewLightning` body is gated on it (`Main.cs:58710`).
+    /// whole `NewLightning` body is gated on it (`Main.cs:60344`).
     pub flashy_effects_world: bool,
     /// E3-9: `Main.remixWorld` — the storm-arm else-if appends
-    /// `!Main.remixWorld` (`Main.cs:58782`).
+    /// `!Main.remixWorld` (`Main.cs:60416`).
     pub remix_world: bool,
 }
 
@@ -232,6 +223,7 @@ impl Default for ThunderInputs {
             graveyard_intensity: 0.0,
             shimmer_alpha: 0.0,
             thunder_skip_sound: false,
+            update_background_thunder: true,
             scene_center: [0.0, 0.0],
             world_surface_px: 0.0,
             flashy_effects_world: true,
@@ -240,7 +232,7 @@ impl Default for ThunderInputs {
     }
 }
 
-/// One thunder strike cue (`Main.cs:58747-58766`), produced by
+/// One thunder strike cue (`Main.cs:60376-60397`), produced by
 /// [`Rain::thunder_step`] and played by the weather tick.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct ThunderStrike {
@@ -272,16 +264,16 @@ pub struct RainInputs {
     pub zoom: f32,
     /// `Main.dayRate` — the visual-ramp scale.
     pub day_rate: i32,
-    /// `Main.windSpeedCurrent` — the live wind (`Rain.cs:56/93`).
+    /// `Main.windSpeedCurrent` — the live wind (`Rain.cs:56/96`).
     pub wind_speed_current: f32,
     /// `Main.player[Main.myPlayer].velocity` — the spawn-window shaping
-    /// (`Rain.cs:50-57`); zero when no player exists.
+    /// (`Rain.cs:49-59`); zero when no player exists.
     pub player_velocity: Vec2,
     /// `Main.shimmerAlpha` (`Rain.cs:32`).
     pub shimmer_alpha: f32,
     /// `Main.atmo` (`Rain.cs:182-186`).
     pub atmo: f32,
-    /// `Main.SceneMetrics.SnowTileCount` (`Rain.cs:181`).
+    /// `Main.SceneMetrics.SnowTileCount` (`Rain.cs:184`).
     pub snow_tile_count: i32,
     /// `WorldGen.Skyblock.lowTiles` — the `SnowTileThreshold` skyblock arm
     /// (`SceneMetrics.cs:154-163`: 300 low-tiles / 1500 normal). The port
@@ -290,15 +282,15 @@ pub struct RainInputs {
     pub skyblock_low_tiles: bool,
     /// `Main.SceneMetrics.ZoneRain` (`Rain.cs:32`).
     pub zone_rain: bool,
-    /// `Main.waterStyle` (`Rain.cs:162/205` — the frame type).
+    /// `Main.waterStyle` (`Rain.cs:165/210` — the frame type).
     pub water_style: u32,
-    /// `NPC.AnyDanger(quickBossNPCCheck: true)` (`Rain.cs:37-45`).
+    /// `NPC.AnyDanger(quickBossNPCCheck: true)` (`Rain.cs:39-47`).
     pub any_danger: bool,
-    /// `Main.gfxQuality` (`Rain.cs:120/176-180`).
+    /// `Main.gfxQuality` (`Rain.cs:123/179-183`).
     pub gfx_quality: f32,
-    /// `Main.remixWorld` (`Rain.cs:84/110-116`).
+    /// `Main.remixWorld` (`Rain.cs:86/113-119`).
     pub remix_world: bool,
-    /// `Main.gameMenu` (`Rain.cs:84/103-109`, g67b `d2dd8989` fold): the
+    /// `Main.gameMenu` (`Rain.cs:86/106-112`, g67b `d2dd8989` fold): the
     /// `Rain.Update` kill-only arm (+2000, no gate roll, no splash) and the
     /// `MakeRain` spawn-through-solids disjunct. The port's frame gates the
     /// weather cluster out of menus, so production passes the front-state
@@ -306,17 +298,39 @@ pub struct RainInputs {
     pub game_menu: bool,
 }
 
-/// Bridges the Rain stream into [`tr_core::loot::DropRng`] for `Luck.RollLuck`
-/// (`Main.cs:64668`): `Random.Next(min,max)` / `NextDouble()` semantics over
-/// Rain's `range`/`rand01`.
-struct RainLootRng<'a>(&'a mut Rain);
+/// The event-roll source (`a20-s10-1`): `Some` is the named `UpdateTime`
+/// stream the C# draws from inside `using (SwapRandom("UpdateTime"))`
+/// (`Main.cs:18075-18077`) — there is no `Main.rand` read in
+/// `Main.UpdateTime`. `None` is Rain's own splitmix, the legacy entry the
+/// signal tests pin (they run `update_time` without an `App`).
+type EventRng<'a> = Option<&'a mut UnifiedRandom>;
 
-impl tr_core::loot::DropRng for RainLootRng<'_> {
+/// `Random.Next(min, max)` from the event source; one `Sample()` per call on
+/// both paths, so the draw COUNT never depends on which stream is wired.
+fn event_range(ev: &mut EventRng<'_>, rain: &mut Rain, lo: u32, hi: u32) -> u32 {
+    match ev {
+        Some(rng) => rng.next_range(lo as i32, hi as i32) as u32,
+        None => rain.range(lo, hi),
+    }
+}
+
+/// Bridges the event source into [`tr_core::loot::DropRng`] for `Luck.RollLuck`
+/// (`Main.cs:66487`): `Random.Next(min,max)` / `NextFloat()` semantics over
+/// the named stream (or Rain's `range`/`rand01` on the legacy path).
+struct EventLoot<'a, 'b> {
+    ev: &'a mut EventRng<'b>,
+    rain: &'a mut Rain,
+}
+
+impl tr_core::loot::DropRng for EventLoot<'_, '_> {
     fn next_range(&mut self, min: i32, max: i32) -> i32 {
-        self.0.range(min.max(0) as u32, max.max(0) as u32) as i32
+        event_range(&mut *self.ev, self.rain, min.max(0) as u32, max.max(0) as u32) as i32
     }
     fn next_float(&mut self) -> f32 {
-        self.0.rand01()
+        match self.ev {
+            Some(rng) => rng.next_float(),
+            None => self.rain.rand01(),
+        }
     }
 }
 
@@ -342,18 +356,15 @@ impl Rain {
             cloud_bg: 0.0,
             flash: 0.0,
             thunder_delay: 0,
-            storming: false,
             thunder_distance: 0,
             lightning_speed: 0.0,
             lightning_decay: 0.008,
             drops: vec![Drop::default(); MAX_DROPS],
             sparkles: Vec::with_capacity(64),
-            snow_mode: false,
-            gfx_quality: 0.0,
-            water_style: 0,
             rng,
             forced,
             accum: 0.0,
+            allow_rain: true,
         }
     }
 
@@ -369,8 +380,8 @@ impl Rain {
     }
 
     /// `Main.cloudAlpha` RAW - the cloud spawn/kill gates read the unclamped
-    /// intensity (`Cloud.cs:116`, `Main.cs:58980-59001`; W4-g69); the
-    /// snowfall's intensity/budget reads it too (`Main.cs:13044-13046`).
+    /// intensity (`Cloud.cs:116,128-136`; W4-g69); the
+    /// snowfall's intensity/budget reads it too (`Main.cs:13309-13314`).
     pub fn raw_alpha(&self) -> f32 {
         self.intensity
     }
@@ -381,14 +392,14 @@ impl Rain {
         self.intensity
     }
 
-    /// `Main.lightning` (`Main.cs:1207`): the flash brightness the sky tint's
-    /// lerp-to-white reads (`SetBackColor`, `:63905-63916`). W4-g70 lane 8.
+    /// `Main.lightning` (`Main.cs:2685`): the flash brightness the sky tint's
+    /// lerp-to-white reads (`SetBackColor`, `:65624-65633`). W4-g70 lane 8.
     pub fn flash(&self) -> f32 {
         self.flash
     }
 
     /// `Main.cloudAlpha` RAW (W4-g11): `Main.snowing()`'s formulas read the
-    /// unclamped value (`Main.cs:13044-13046` — the event can push it past 1).
+    /// unclamped value (`Main.cs:13309-13314` — the event can push it past 1).
     pub(crate) fn intensity_value(&self) -> f32 {
         self.intensity
     }
@@ -399,11 +410,11 @@ impl Rain {
         self.raining
     }
 
-    /// `Main.IsItRaining` (`Main.cs:2597`: `cloudAlpha > 0f`) — g67b
+    /// `Main.IsItRaining` (`Main.cs:2796`: `cloudAlpha > 0f`) — g67b
     /// `112d1b20`'s census fix: the ambience scheduler's sunny/calm gates
     /// (`AmbienceServer.cs:32/:50`), the ambient-sky entity aborts
     /// (`AmbientSky.cs:216` passim), the music rain branches
-    /// (`Main.cs:12859/:12880/:12932/:12973`), the town quiet-sky gate
+    /// (`Main.cs:12351/:12383/:12424/:12439`), the town quiet-sky gate
     /// (`:12670/:12674`) and the storm-lightning relaxation
     /// (`WorldGen.cs:71871`) all read the CLOUD, not the event flag — a
     /// post-`StopRain` cloud ramp still counts as raining for them.
@@ -422,13 +433,13 @@ impl Rain {
         }
     }
 
-    /// `Main.rainTime`: ticks left in the event (`Main.cs:64874` drains it).
+    /// `Main.rainTime`: ticks left in the event (`Main.cs:66710` drains it).
     pub(crate) fn rain_time(&self) -> i32 {
         self.rain_time
     }
 
     /// The world tick's per-step copy of `FreezeRainPower.Enabled`
-    /// (`Main.cs:64866`/`:64893` read the manager live).
+    /// (`Main.cs:66702`/`:66730` read the manager live).
     pub(crate) fn set_freeze_rain(&mut self, frozen: bool) {
         self.freeze_rain = frozen;
     }
@@ -436,9 +447,9 @@ impl Rain {
     /// `ModifyRainPower.UpdateInfoFromSliderValueCache`
     /// (`CreativePowers.cs:1320-1330`): cache 0 → `StopRain(instant: true)`,
     /// else `StartRain(instant: true, strengthOverride: cache)`. The full
-    /// `StartRain` ladder still rolls (`Main.cs:64676-64723`) — the override
+    /// `StartRain` ladder still rolls (`Main.cs:66496-66543`) — the override
     /// only replaces `ChangeRain`'s strength draw; `instant` snaps
-    /// `cloudAlpha := maxRaining` (`:64736-64739`).
+    /// `cloudAlpha := maxRaining` (`:66572-66575`).
     pub(crate) fn set_rain_power(
         &mut self,
         cache: f32,
@@ -473,7 +484,7 @@ impl Rain {
     }
 
     /// A test hook (not a behaviour): sets `Main.raining` for the scene-scan
-    /// tests without running the event machine (`Main.cs:64725`'s setter).
+    /// tests without running the event machine (`Main.cs:66545`'s setter).
     #[cfg(test)]
     pub(crate) fn set_raining_for_test(&mut self, raining: bool) {
         self.raining = raining;
@@ -508,35 +519,101 @@ impl Rain {
         self.drops.iter().filter(|d| d.active).count()
     }
 
+    /// `FocusHelper.AllowRain` (`FocusHelper.cs:57` = `GameplayActive`) — the
+    /// spawn + drop-advance gate. Snapshot by `world_sim/weather.rs::
+    /// update_rain` once per frame; default `true` keeps the world-tick
+    /// witnesses (which have no window) driving the drop sim.
+    pub(crate) fn set_allow_rain(&mut self, allow: bool) {
+        self.allow_rain = allow;
+    }
+
     /// Storm cloud-bank opacity (`Main.cloudBGAlpha`).
     pub fn cloud_bg(&self) -> f32 {
         self.cloud_bg
     }
 
-    /// `DrawSurfaceBG`'s `cloudBGAlpha` ramp (`Main.cs:59358-59373`), verbatim:
+    /// `WorldFile.cs:2169` (`LoadWorldFlags`): `Main.cloudBGAlpha =
+    /// ((double)cloudBGActive < 1.0) ? 0f : 1f`. Seed the overcast deck from
+    /// the SAVED bank on a load, before the first [`Rain::cloud_bg_draw_step`]
+    /// ramp (a17-cld-01-3); the `:2170` re-roll of `cloudBGActive` then
+    /// evolves it through the normal draw path.
+    pub(crate) fn seed_cloud_bg_from_saved(&mut self, cloud_bg_active: i32) {
+        self.cloud_bg = if (cloud_bg_active as f64) < 1.0 {
+            0.0
+        } else {
+            1.0
+        };
+    }
+
+    /// `DrawSurfaceBG`'s `cloudBGAlpha` ramp (`Main.cs:61027-61042`), verbatim:
     /// `cloudBGActive > 0f` → `+= 0.0005f * dayRate` capped at 1, else
     /// `-= 0.0005f * dayRate` floored at 0. Runs once per DRAW at the draw
     /// head (`app/frame/draw.rs`), inside the C#'s own gate chain —
     /// `!drunkWorldGen && ShouldDrawSurfaceBackground() && screenPosition.Y/16
-    /// <= worldSurface + 10` (`:59354`) AND `BackgroundEnabled` (`:59356`);
+    /// <= worldSurface + 10` (`:61023`) AND `BackgroundEnabled` (`:61025`);
     /// the caller evaluates the gates. `dayRate` is the RAW value (no
     /// `max(1, …)` — the C# multiplies the unclamped static, so dayRate 0
     /// freezes the deck). W4-g69 deviation fix: the retired session schedule
     /// chased the rain intensity at 10× per tick instead.
     pub(crate) fn cloud_bg_draw_step(&mut self, cloud_bg_active: f32, day_rate: i32) {
-        // `Main.cs:59358-59365`.
+        // `Main.cs:61029-61034`.
         if cloud_bg_active > 0.0 {
             self.cloud_bg += CLOUD_BG_RAMP_PER_DRAW * day_rate as f32;
             if self.cloud_bg > 1.0 {
                 self.cloud_bg = 1.0;
             }
         } else {
-            // `Main.cs:59366-59373`.
+            // `Main.cs:61035-61042`.
             self.cloud_bg -= CLOUD_BG_RAMP_PER_DRAW * day_rate as f32;
             if self.cloud_bg < 0.0 {
                 self.cloud_bg = 0.0;
             }
         }
+    }
+
+    /// The two-arm `Main.cloudAlpha` ramp (`Main.cs:63615-63641`): while
+    /// raining, chase `maxRaining` in BOTH directions with the overshoot snap;
+    /// while dry, decay toward 0 UNCONDITIONALLY (`maxRaining` is not read —
+    /// the earlier single clamp-toward-target was observation-equal only
+    /// because `StopRain` zeroes the target). `num5 = 0.0005 * max(1, dayRate)`
+    /// per step (`:63605-63609`).
+    fn ramp_cloud_alpha(&mut self, day_rate: i32) {
+        let rate = day_rate.max(1) as f32;
+        let ramp = RAMP_PER_TICK * rate;
+        if self.raining {
+            // `:63617-63632`.
+            if self.intensity > self.target {
+                self.intensity -= ramp;
+                if self.intensity < self.target {
+                    self.intensity = self.target;
+                }
+            } else if self.intensity < self.target {
+                self.intensity += ramp;
+                if self.intensity > self.target {
+                    self.intensity = self.target;
+                }
+            }
+        } else {
+            // `:63634-63641`: the dry decay, floor 0.
+            self.intensity -= ramp;
+            if self.intensity < 0.0 {
+                self.intensity = 0.0;
+            }
+        }
+    }
+
+    /// The draw-side half of the `cloudAlpha` ramp (`Main.cs:63615-63641`): the
+    /// C# ramp sits at `DoDraw` method level (no `gamePaused` return between
+    /// `:63392` and `:63605`), so it keeps easing while the world is paused.
+    /// The port's [Self::tick] owns the unpaused cadence (the 60 Hz
+    /// accumulator); this step is what `app/frame/draw.rs` runs on the frames
+    /// the pause/focus gate skips (`a17-rain-02-5`). Exactly one of the two
+    /// runs per frame, so the ramp never double-steps.
+    pub(crate) fn cloud_alpha_paused_step(&mut self, day_rate: i32) {
+        if self.forced.is_some() {
+            return;
+        }
+        self.ramp_cloud_alpha(day_rate);
     }
 
     fn next_u64(&mut self) -> u64 {
@@ -551,7 +628,7 @@ impl Rain {
         (self.next_u64() >> 40) as f32 / (1u32 << 24) as f32
     }
 
-    /// `Main.NewLightning` (`Main.cs:58708-58733`): the whole body is gated
+    /// `Main.NewLightning` (`Main.cs:60342-60369`): the whole body is gated
     /// on `Main.FlashyEffectsWorld && !(Main.shimmerAlpha > 0f)` (E3-9), then
     /// the tiered thunder delay, the distance copy, and the flash rise/decay
     /// rates.
@@ -567,8 +644,10 @@ impl Rain {
             self.range(11, 61) as i32
         };
         self.thunder_distance = self.thunder_delay;
-        self.lightning_decay = self.range(0, 1000) as f32 / 1000.0 * 0.05 + 0.008;
-        self.lightning_speed = self.range(0, 1000) as f32 / 1000.0 * 0.05 + 0.05;
+        // `:60359-60360`: `rand.NextFloat()` — a continuous 0..1 sample, not
+        // the old 1/1000 lattice (`Next(1000) / 1000.0`).
+        self.lightning_decay = self.rand01() * 0.05 + 0.008;
+        self.lightning_speed = self.rand01() * 0.05 + 0.05;
     }
 
     fn range(&mut self, lo: u32, hi: u32) -> u32 {
@@ -585,7 +664,15 @@ impl Rain {
     /// visual ramps only — the event lifecycle moved onto the shared world tick
     /// (`update_time`, driven by `world_sim::weather::update_world_tick`) and the
     /// lightning chain runs there too (`thunder_step`). `day_rate` scales the
-    /// ramps (`Main.cs:61902-61906`'s `num4 < 1 → 1` clamp shape).
+    /// ramps (`Main.cs:63605-63609`'s `num4 < 1 → 1` clamp shape).
+    ///
+    /// KNOWN DEVIATION (a17-rain-02-5): the C# ramps `cloudAlpha` at method
+    /// level in `DoDraw` (`Main.cs:63605-63641`, no `gamePaused` return), so it
+    /// eases per DRAW. The port's unpaused cadence stays on this 60 Hz
+    /// accumulator (the per-frame-rate deviation the whole drop sim shares);
+    /// the paused/focus-paused frames are covered by
+    /// [`Self::cloud_alpha_paused_step`] at the draw head, so the ramp never
+    /// freezes with the pause gate (`app/frame/world.rs`).
     ///
     /// `pool` is the splash drain seam (g67 `40128e5d`, transplanted per
     /// `docs/research/83-weather-reconcile.md` §3): `Some((DustPool, SpawnCtx))`
@@ -631,43 +718,18 @@ impl Rain {
             // M1.4-BG-22 phase 2: the session schedule (timer rolls) is retired —
             // the vanilla state machine (`update_time`) runs on the shared world
             // tick. Only the `cloudAlpha` ramp remains here, per rain tick
-            // (documented deviation vs C#'s per-draw ramp, `Main.cs:61909-61924`),
-            // scaled by `max(1, dayRate)` (`:61902-61906`). The `gameMenu` ×20
-            // arm (`:61907-61910`) folds — the port's rain rig never ticks in
+            // (documented deviation vs C#'s per-draw ramp, `Main.cs:63615-63641`),
+            // scaled by `max(1, dayRate)` (`:63605-63609`). The `gameMenu` ×20
+            // arm (`:63611-63614`) folds — the port's rain rig never ticks in
             // the menus (the front end runs `update_menu_music`, not this).
-            let rate = i.day_rate.max(1) as f32;
-            let ramp = RAMP_PER_TICK * rate;
-            // `Main.cs:61911-61937` — the TWO-arm shape (W4-d130 final):
-            // while raining, `cloudAlpha` chases `maxRaining` in BOTH
-            // directions with the overshoot snap; while NOT raining it
-            // decays toward 0 UNCONDITIONALLY — `maxRaining` is not read
-            // (the earlier single clamp-toward-target was observation-equal
-            // only because `StopRain` zeroes the target; the C# arm is
-            // independent of it).
-            if self.raining {
-                // `:61913-61928`.
-                if self.intensity > self.target {
-                    self.intensity -= ramp;
-                    if self.intensity < self.target {
-                        self.intensity = self.target;
-                    }
-                } else if self.intensity < self.target {
-                    self.intensity += ramp;
-                    if self.intensity > self.target {
-                        self.intensity = self.target;
-                    }
-                }
-            } else {
-                // `:61930-61937`: the dry decay, floor 0.
-                self.intensity -= ramp;
-                if self.intensity < 0.0 {
-                    self.intensity = 0.0;
-                }
-            }
+            // The paused frames' half of the C# per-draw ramp is
+            // [`Self::cloud_alpha_paused_step`] at the draw head
+            // (`a17-rain-02-5`).
+            self.ramp_cloud_alpha(i.day_rate);
         }
 
         // `cloudBGAlpha` no longer ramps here: the C# walks it per DRAW inside
-        // `DrawSurfaceBG` (`Main.cs:59358-59373`), ported as
+        // `DrawSurfaceBG` (`Main.cs:61027-61042`), ported as
         // `cloud_bg_draw_step` at the draw head (W4-g69 deviation fix).
 
         // The lightning chain (`Main.UpdateWeather`'s
@@ -675,37 +737,42 @@ impl Rain {
         // `thunder_step`, called from `world_sim::weather::update_world_tick`
         // — not here with the drop sim.
 
-        // `Main.cs:17220-17223`: `if (FocusHelper.AllowRain && cloudAlpha > 0f)
+        // `Main.cs:17495-17498`: `if (FocusHelper.AllowRain && cloudAlpha > 0f)
         // Rain.MakeRain();` — the spawn runs BEFORE the drops' `Update` (which
-        // the C# runs inside `DrawRain`, `Main.cs:38819-38822`). The port keeps
+        // the C# runs inside `DrawRain`, `Main.cs:39868-39871`). The port keeps
         // both on this 60 Hz accumulator, spawn-then-update per tick.
-        if self.intensity > 0.0 {
+        // Both halves sit behind `FocusHelper.AllowRain`
+        // (`IsSelectedApplication && !gamePaused`, `FocusHelper.cs:57`), the
+        // frame's snapshot in `self.allow_rain` (`a17-rain-02-4`).
+        if self.allow_rain && self.intensity > 0.0 {
             self.spawn(world, i);
         }
-        self.update_drops(world, i, pool);
+        if self.allow_rain {
+            self.update_drops(world, i, pool);
+        }
         // The splash particles are `DustPool` slots now (g67's lane,
         // transplanted) — the shared `update_dust` pass ticks them
-        // (`water_splash_arm`), nothing to advance here.
+        // (`dust_physics::type_chain`), nothing to advance here.
         // Each tick advances the drops at the original 60 Hz velocity.
-        // `Dust.cs:1402-1442` — the type-43 sparkle AI: spin, grow to scale 1
-        // (which sets `alpha = 255`, the C# invisible arm), then shrink until
-        // the dust is gone. `C#` kills on the light-emission threshold; the
-        // port keeps shrinking to zero because the AI arm has no light sink
-        // here (recorded deviation, docs/ANALYSIS.md).
+        // `Dust.cs:1477-1523` — the type-43 sparkle AI: spin, grow to scale 1
+        // (which sets `alpha = 255`, where `GetAlpha`'s A is 0), then the port
+        // retires it. Vanilla instead keeps the dust alive on its light
+        // emission and only kills at `num78/79/80 < 0.05`; the AI arm has no
+        // light sink here (recorded deviation, docs/ANALYSIS.md).
         for s in &mut self.sparkles {
-            s.rotation += 0.1 * s.scale; // `:1404`
+            s.rotation += 0.1 * s.scale; // `:1479`
             if s.alpha < 255.0 {
-                s.scale += 0.09; // `:1417`
+                s.scale += 0.09; // `:1492`
                 if s.scale >= 1.0 {
-                    s.scale = 1.0; // `:1418-1420`
-                    s.alpha = 255.0; // `:1421`
+                    s.scale = 1.0; // `:1493-1495`
+                    s.alpha = 255.0; // `:1496`
                 }
             } else {
-                // `:1424-1434` — the shrink tail is unreachable at the port's
+                // `:1499-1509` — the shrink tail is unreachable at the port's
                 // exact scale: `alpha` only reaches 255 on the tick `scale` is
-                // snapped to 1.0 (`:1418-1421`), and both `scale < 0.8` /
+                // snapped to 1.0 (`:1493-1496`), and both `scale < 0.8` /
                 // `scale < 0.5` are then false. Vanilla retires the dust on the
-                // light threshold (`:1435-1437`, `num48/49/50 < 0.05`); the port
+                // light threshold (`:1510-1513`, `num78/79/80 < 0.05`); the port
                 // has no type-43 light sink here (docs/ANALYSIS.md), and an
                 // alpha-255 sparkle is fully invisible, so it is retired on the
                 // next tick instead of lingering forever (the pre-fix bug).
@@ -715,9 +782,9 @@ impl Rain {
         self.sparkles.retain(|s| s.alpha < 255.0);
     }
 
-    /// `Main.UpdateWeather`'s lightning chain (`Main.cs:58737-58829`) — the
+    /// `Main.UpdateWeather`'s lightning chain (`Main.cs:60371-60468`) — the
     /// `currentDayRateIteration == 0` arm vanilla runs ONCE per `Main.Update`
-    /// (`Main.cs:17228-17231`), so the world tick calls this once per 60 Hz
+    /// (`Main.cs:17503-17506`), so the world tick calls this once per 60 Hz
     /// step, never per dayRate iteration. The thunder-sound delay counts
     /// down; the flash rises via `lightningSpeed` and decays via
     /// `lightningDecay`; at delay 0 the storming roll re-arms with the
@@ -725,7 +792,7 @@ impl Rain {
     /// the vanilla reads from Main statics.
     ///
     /// Returns the thunder strike cue when the delay reaches 0 this tick
-    /// (`Main.cs:58752-58761`, M6-AUDIO-1) — the position, the focus/skip
+    /// (`Main.cs:60381-60396`, M6-AUDIO-1) — the position, the focus/skip
     /// gate and the cue-slot/pitch rolls all resolve inside Rain's own
     /// stream like the vanilla's `Main.rand` draws. `is_playing(slot)` is
     /// the engine's `SoundInstanceThunder[slot].State == Playing` — the
@@ -745,9 +812,14 @@ impl Rain {
     /// B8 — [`Self::thunder_step`] with the `PlaySound` audibility prologue
     /// (`LegacySoundPlayer.cs:369-436`). Case 43's slot/pitch draws sit
     /// AFTER that prologue, so a muted / out-of-range strike consumes the
-    /// flip draw (`Main.cs:58746`, before `PlaySound` at `:58761`) but none
+    /// flip draw (`Main.cs:60383`, before `PlaySound` at `:60395`) but none
     /// of the cue draws; `audible(x, y)` reports whether the prologue keeps
     /// the strike audible at its computed position.
+    ///
+    /// `a17-rain-02-1` closure: vanilla reaches this chain only through
+    /// `for (i = 0; i < dayRate; i++) UpdateWeather(...)` (`Main.cs:17503-17505`),
+    /// so a frozen `dayRate` (0) skips it — the caller's `if day_rate > 0`
+    /// guard (`world_sim/weather.rs`) is the loop's entry condition.
     pub(crate) fn thunder_step_gated(
         &mut self,
         weather: ThunderInputs,
@@ -758,7 +830,7 @@ impl Rain {
         if self.thunder_delay > 0 {
             self.thunder_delay -= 1;
             if self.thunder_delay == 0 {
-                // `Main.cs:58751-58768`: the strike — the position
+                // `Main.cs:60379-60397`: the strike — the position
                 // (`thunderDistance * 15` off the scene centre, clamped to
                 // `worldSurface * 16 - 500`) behind the focus/skip gate, then
                 // the case-43 cue family (the re-roll loop + the pitch).
@@ -769,8 +841,11 @@ impl Rain {
                     flip_left,
                     weather.world_surface_px,
                 );
+                // `Main.cs:60375/60393`: `updateBackgroundThunder` is
+                // `FocusHelper.UpdateBackgroundThunder` — true while the window
+                // is the selected application, else `SettingPlayWhenUnfocused`.
                 if crate::ambient_sound::thunder_plays_when_focused(
-                    true,
+                    weather.update_background_thunder,
                     weather.thunder_skip_sound,
                 ) && audible(x, y)
                 {
@@ -785,20 +860,17 @@ impl Rain {
                         pitch,
                     });
                 }
-                // The vanilla drains `thunderDistance` to 0 with the strike;
-                // the re-arm roll below reads it as 0.
-                self.thunder_distance = 0;
             }
         }
         if self.lightning_speed > 0.0 {
-            // `:58771-58778`: the flash rise, capped at 1.
+            // `:60399-60406`: the flash rise, capped at 1.
             self.flash += self.lightning_speed;
             if self.flash >= 1.0 {
                 self.flash = 1.0;
                 self.lightning_speed = 0.0;
             }
         } else if self.flash > 0.0 {
-            // `:58779-58783`: the flash decay — no floor in the C#; the value
+            // `:60410-60415`: the flash decay — no floor in the C#; the value
             // may go slightly negative and the next strike's rise starts from
             // it (`SetBackColor`'s `lightning > 0` gate hides the tick).
             self.flash -= self.lightning_decay;
@@ -807,40 +879,43 @@ impl Rain {
             && weather.atmo >= 1.0
             && !weather.remix_world
         {
-            // `Main.cs:58782-58829`: the ambient chain gated ONLY on
+            // `Main.cs:60416-60468`: the ambient chain gated ONLY on
             // `IsItStorming` (plus the graveyard arm). E3-10: the
             // `noLightning`/`moreLightning` seed gates belong to
             // `WorldGen.SpawnStormLightning` (`WorldGen.cs:71866-71881`),
             // a DIFFERENT chain that the port's `storm_lightning.rs`
             // stand-in models and production does not call. E3-9:
-            // `!Main.remixWorld` sits on the outer else-if (`:58782`).
+            // `!Main.remixWorld` sits on the outer else-if (`:60416`).
             if weather.storming {
-                // `:58784-58829`: the storming roll. The tier multipliers
+                // `:60418-60459`: the storming roll. The tier multipliers
                 // shrink the delay window with heavier rain and stronger
-                // wind targets.
+                // wind targets. The C# widens the f32 to double before each
+                // compare (`(double)maxRaining > 0.8`, `:60422`), so 0.8f
+                // (0.800000011920929) DOES clear the 0.8 tier — compare in
+                // f64, not f32.
                 let mut num3 = 600.0f32;
                 let mut num4 = 1600.0f32;
-                if weather.max_raining > 0.8 {
+                if (weather.max_raining as f64) > 0.8 {
                     num3 *= 0.6;
                     num4 *= 0.8;
                 }
-                if weather.max_raining > 0.7 {
+                if (weather.max_raining as f64) > 0.7 {
                     num3 *= 0.7;
                     num4 *= 0.9;
                 }
-                if weather.max_raining > 0.6 {
+                if (weather.max_raining as f64) > 0.6 {
                     num3 *= 0.8;
                     num4 *= 0.95;
                 }
-                if weather.wind_target.abs() > 0.7 {
+                if (weather.wind_target.abs() as f64) > 0.7 {
                     num3 *= 0.6;
                     num4 *= 0.8;
                 }
-                if weather.wind_target.abs() > 0.6 {
+                if (weather.wind_target.abs() as f64) > 0.6 {
                     num3 *= 0.7;
                     num4 *= 0.9;
                 }
-                if weather.wind_target.abs() > 0.5 {
+                if (weather.wind_target.abs() as f64) > 0.5 {
                     num3 *= 0.8;
                     num4 *= 0.95;
                 }
@@ -851,40 +926,116 @@ impl Rain {
                     self.new_lightning(weather.flashy_effects_world, weather.shimmer_alpha);
                 }
             } else if weather.graveyard_intensity >= 0.9 && self.range(0, 120) == 0 {
-                // `:58830-58833`: the graveyard lightning.
+                // `:60460-60467`: the graveyard lightning.
                 self.new_lightning(weather.flashy_effects_world, weather.shimmer_alpha);
             }
         }
         strike
     }
 
-    /// `Main.UpdateTime`'s rain section (`Main.cs:64833-64949`), driven once per
+    /// `Main.UpdateTime`'s rain section (`Main.cs:66658-66787`), driven once per
     /// 60 Hz world tick from `world_sim::weather::update_world_tick` — after the
-    /// dayRate wind loop, before `Sandstorm.UpdateTime` (`Main.cs:64966`).
+    /// dayRate wind loop, before `Sandstorm.UpdateTime` (`Main.cs:66803`).
     ///
-    /// C# order: the lanterns-up storm-deck head clamp (`:64825-64831`,
-    /// W4-c39 graft), the `ladyBugRainBoost` drain (`:64833-64836`), the outer
+    /// C# order: the lanterns-up storm-deck head clamp (`:66661-66668`,
+    /// W4-c39 graft), the `ladyBugRainBoost` drain (`:66669-66672`), the outer
     /// `(netMode != 1 && !gameMenu) && (isThereAWorldSurface || remixWorld)` gate
-    /// (`:64846` — netMode 0 and an in-game tick make the first conjunct true),
-    /// the raining branch (`:64864-64888`), then the not-raining start arms
-    /// (`:64890-64923`). The slime-rain block after them (`:64925-64949`) is
-    /// the weather tick's (W4-f39). `FreezeRainPower` does not exist in the
-    /// port — its gates resolve to the C# shape with false. There is no
-    /// `Main.dayTime` gate on the start arms (only the slime roll is day-gated).
+    /// (`:66682` — netMode 0 and an in-game tick make the first conjunct true;
+    /// for a netMode == 1 CLIENT the whole block is skipped), the raining branch
+    /// (`:66700-66725`), then the not-raining start arms (`:66726-66761`). The
+    /// slime-rain block after them (`:66762-66787`) is the weather tick's
+    /// (W4-f39). `FreezeRainPower` does not exist in the port — its gates
+    /// resolve to the C# shape with false. There is no `Main.dayTime` gate on
+    /// the start arms (only the slime roll is day-gated).
+    ///
+    /// KNOWN GAP (a20-s17-1) — CLOSED: the `netMode != 1` conjunct (and the
+    /// `netMode == 2` host arm, which `!is_client` also satisfies) is applied
+    /// by the caller (`world_sim/weather.rs::update_world_time`, `not_client`
+    /// gating this call), so an MP client never runs this machine. The
+    /// surface half stays here (the C# `&&` second conjunct).
     ///
     /// W4-f39 (folded, final phase): `slime_rain`/`lanterns_up`/
     /// `next_night_lanterns` are `Main.slimeRain` / `LanternNight.LanternsUp` /
     /// `LanternNight.NextNightIsLanternNight` sampled at the branch entry —
-    /// the `:64868-64871` lanterns-up `StopRain` arm inside the raining
-    /// branch, and the `:64890` `!slimeRain && !LanternsUp &&
+    /// the `:66704-66707` lanterns-up `StopRain` arm inside the raining
+    /// branch, and the `:66726` `!slimeRain && !LanternsUp &&
     /// !NextNightIsLanternNight` gate on the start arms.
     ///
     /// `cloud_bg_active`/`num_clouds` are the live `CloudField` statics
     /// (`Main.cloudBGActive`/`Main.numClouds`) the ×4.25 gate and `ChangeRain`'s
     /// band ladder read (W4-g69 deviation fix — the stand-ins are retired).
+    ///
+    /// a20-s10-1: every event roll below rides the named `UpdateTime` stream
+    /// ([`Self::update_time_named`]) — the C# runs the whole `UpdateTime`
+    /// inside `using (SwapRandom("UpdateTime"))` (`Main.cs:18075-18077`), so
+    /// it never touches Rain's drop-stream splitmix. [`Self::update_time`]
+    /// keeps the legacy private-stream entry for the signal tests (and any
+    /// caller without an `App`).
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn update_time(
         &mut self,
+        day_rate: i32,
+        world: &mut World,
+        any_player_120: bool,
+        remix_world: bool,
+        player_luck: f32,
+        slime_rain: bool,
+        lanterns_up: bool,
+        next_night_lanterns: bool,
+        cloud_bg_active: f32,
+        num_clouds: i32,
+    ) {
+        self.update_time_inner(
+            None,
+            day_rate,
+            world,
+            any_player_120,
+            remix_world,
+            player_luck,
+            slime_rain,
+            lanterns_up,
+            next_night_lanterns,
+            cloud_bg_active,
+            num_clouds,
+        );
+    }
+
+    /// `Main.UpdateTime`'s rain section on the named stream (`a20-s10-1`):
+    /// the weather tick passes `app.rngs.stream(RngKey::UpdateTime)`.
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn update_time_named(
+        &mut self,
+        event_rng: &mut UnifiedRandom,
+        day_rate: i32,
+        world: &mut World,
+        any_player_120: bool,
+        remix_world: bool,
+        player_luck: f32,
+        slime_rain: bool,
+        lanterns_up: bool,
+        next_night_lanterns: bool,
+        cloud_bg_active: f32,
+        num_clouds: i32,
+    ) {
+        self.update_time_inner(
+            Some(event_rng),
+            day_rate,
+            world,
+            any_player_120,
+            remix_world,
+            player_luck,
+            slime_rain,
+            lanterns_up,
+            next_night_lanterns,
+            cloud_bg_active,
+            num_clouds,
+        );
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn update_time_inner(
+        &mut self,
+        mut ev: EventRng<'_>,
         day_rate: i32,
         world: &mut World,
         any_player_120: bool,
@@ -902,12 +1053,12 @@ impl Rain {
         if self.forced.is_some() || self.calm {
             return;
         }
-        // W4-c39 / F1: `Main.cs:64825-64831` — `UpdateTime`'s head, BEFORE
+        // W4-c39 / F1: `Main.cs:66661-66668` — `UpdateTime`'s head, BEFORE
         // the ladybug drain: while the lanterns are up `Main.cloudBGActive`
         // is cleared and `numClouds` caps at 30. `cloudBGActive` is the
-        // overcast state machine's INPUT (the `:64916` gate and ChangeRain's
+        // overcast state machine's INPUT (the `:66753` gate and ChangeRain's
         // band ladder read it), NOT the drawn `cloudBGAlpha` opacity — the
-        // latter only ramps in `DrawSurfaceBG` (`:59358-59373`), so it must
+        // latter only ramps in `DrawSurfaceBG` (`:61029-61042`), so it must
         // keep its value and fade out per draw. The weather tick already
         // applies the same clamp to the live `CloudField` before this call
         // (`world_sim/weather.rs`); clamping the local copies here keeps
@@ -917,89 +1068,95 @@ impl Rain {
         } else {
             (cloud_bg_active, num_clouds)
         };
-        // `Main.cs:64833-64836`.
+        // `Main.cs:66669-66672`.
         if self.lady_bug_rain_boost > 0 {
             self.lady_bug_rain_boost -= day_rate;
         }
-        // `Main.cs:2788`: `isThereAWorldSurface => worldSurface > 50.0`; the
+        // `Main.cs:2998`: `isThereAWorldSurface => worldSurface > 50.0`; the
         // `remixWorld` half reads Wind's stand-in field.
         let world_surface_ok = world.world_surface > 50.0;
         if !(world_surface_ok || remix_world) {
             return;
         }
         if self.raining {
-            // `Main.cs:64864-64888` — the drain and the strength-change roll,
-            // the whole block behind `!FreezeRainPower.Enabled` (`:64866`).
+            // `Main.cs:66700-66725` — the drain and the strength-change roll,
+            // the whole block behind `!FreezeRainPower.Enabled` (`:66702`).
             if !self.freeze_rain {
-                // W4-f39: `Main.cs:64868-64871` — a lantern night ends the rain
+                // W4-f39: `Main.cs:66704-66707` — a lantern night ends the rain
                 // at once (no drain, no strength roll); the else arm is the
-                // `rainTime` drain + the strength-change roll (`:64872-64887`).
+                // `rainTime` drain + the strength-change roll (`:66708-66724`).
                 if lanterns_up {
-                    self.stop_rain(world); // `:64870`
+                    self.stop_rain(world); // `:66706`
                 } else {
-                    // `Main.cs:64874` — the drain.
+                    // `Main.cs:66710` — the drain.
                     self.rain_time -= day_rate;
                     if day_rate > 0 {
-                        // `:64875` — always true today (`day_rate()` is 60|1); the
+                        // `:66711` — always true today (`day_rate()` is 60|1); the
                         // gate is the C# shape.
-                        let num = 86400 / day_rate / 24; // `:64877`
+                        let num = 86400 / day_rate / 24; // `:66713`
                         if self.rain_time <= 0 {
-                            self.stop_rain(world); // `:64880`
-                        } else if self.range(0, (num * 2) as u32) == 0 {
-        self.change_rain_live(cloud_bg_active, num_clouds); // `:64882-64885` (W4-g69 live gate)
+                            self.stop_rain(world); // `:66716`
+                        } else if event_range(&mut ev, self, 0, (num * 2) as u32) == 0 {
+                            // `:66718-66721` (W4-g69 live gate).
+                            self.change_rain_live_named(ev.as_deref_mut(), cloud_bg_active, num_clouds);
                         }
                     }
                 }
             }
         } else if !slime_rain && !lanterns_up && !next_night_lanterns {
-            // `Main.cs:64890`: `!Main.slimeRain && !LanternNight.LanternsUp &&
+            // `Main.cs:66726`: `!Main.slimeRain && !LanternNight.LanternsUp &&
             // !LanternNight.NextNightIsLanternNight` (W4-f39 — the live event
             // flags, sampled at the branch entry by the caller).
-            let num2 = 86400 / if day_rate == 0 { 1 } else { day_rate }; // `:64892`
-            // `:64893`: `!FreezeRainPower.Enabled && Main.dayRate != 0`.
+            let num2 = 86400 / if day_rate == 0 { 1 } else { day_rate }; // `:66728`
+            // `:66730`: `!FreezeRainPower.Enabled && Main.dayRate != 0`.
             let mut flag = !self.freeze_rain && day_rate != 0;
             if flag && !any_player_120 {
-                // `:64894-64909`: the 255-player `statLifeMax >= 120` scan; the
+                // `:66731-66746`: the 255-player `statLifeMax >= 120` scan; the
                 // port has one player and the tick computes the bool.
                 flag = false;
             }
             if flag {
                 // The start arms in C# order — each gate short-circuits before
                 // its roll, exactly like the `&&` chains.
-                if self.range(0, ((num2 as f64) * 5.75) as u32) == 0 {
-                    self.start_rain_live(
+                if event_range(&mut ev, self, 0, ((num2 as f64) * 5.75) as u32) == 0 {
+                    self.start_rain_live_named(
+                        &mut ev,
                         world,
                         remix_world,
                         player_luck,
                         cloud_bg_active,
                         num_clouds,
-                    ); // `:64912-64914`
+                    ); // `:66749-66751`
                 } else if cloud_bg_active >= 1.0
-                    && self.range(0, ((num2 as f64) * 4.25) as u32) == 0
+                    && event_range(&mut ev, self, 0, ((num2 as f64) * 4.25) as u32) == 0
                 {
-                    // `:64916-64918`: `cloudBGActive >= 1f` — the live
+                    // `:66753-66755`: `cloudBGActive >= 1f` — the live
                     // overcast state machine's value (`CloudField`, W4-g69).
-                    self.start_rain_live(
+                    self.start_rain_live_named(
+                        &mut ev,
                         world,
                         remix_world,
                         player_luck,
                         cloud_bg_active,
                         num_clouds,
                     );
-                } else if self.lady_bug_rain_boost > 0 && self.range(0, num2 as u32) == 0 {
-                    self.start_rain_live(
+                } else if self.lady_bug_rain_boost > 0
+                    && event_range(&mut ev, self, 0, num2 as u32) == 0
+                {
+                    self.start_rain_live_named(
+                        &mut ev,
                         world,
                         remix_world,
                         player_luck,
                         cloud_bg_active,
                         num_clouds,
-                    ); // `:64920-64922`
+                    ); // `:66757-66759`
                 }
             }
         }
     }
 
-    /// `Main.StartRain` (`Main.cs:64659-64727`). The `instant`/`strengthOverride`
+    /// `Main.StartRain` (`Main.cs:66478-66546`). The `instant`/`strengthOverride`
     /// params default to the C# values (the scheduler's callers never pass
     /// them; the rain power's slider does — `CreativePowers.cs:1328`) and
     /// `IsRainingForever` has no save field — both cited inline. `player_luck`
@@ -1009,9 +1166,9 @@ impl Rain {
         self.start_rain_with(world, remix_world, player_luck, false, None);
     }
 
-    /// The weather scheduler's `StartRain` (`Main.cs:64912/:64916/:64920`):
+    /// The weather scheduler's `StartRain` (`Main.cs:66749/:66753/:66757`):
     /// the tail `ChangeRain` reads the LIVE `Main.cloudBGActive`/
-    /// `Main.numClouds` (`:64730`), threaded from the caller's `CloudField`
+    /// `Main.numClouds` (`:66555`), threaded from the caller's `CloudField`
     /// snapshot (W4-g69). The parameterised power path keeps the pinned
     /// stand-in via [`Rain::start_rain_with`].
     pub(crate) fn start_rain_live(
@@ -1022,7 +1179,31 @@ impl Rain {
         cloud_bg_active: f32,
         num_clouds: i32,
     ) {
+        self.start_rain_live_named(
+            &mut None,
+            world,
+            remix_world,
+            player_luck,
+            cloud_bg_active,
+            num_clouds,
+        );
+    }
+
+    /// The weather scheduler's `StartRain` on the named `UpdateTime` stream
+    /// (`a20-s10-1`): the same body as [`Self::start_rain_live`], with the
+    /// event rolls drawn from `ev`.
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn start_rain_live_named(
+        &mut self,
+        ev: &mut EventRng<'_>,
+        world: &mut World,
+        remix_world: bool,
+        player_luck: f32,
+        cloud_bg_active: f32,
+        num_clouds: i32,
+    ) {
         let coin = self.start_rain_impl(
+            ev.as_deref_mut(),
             world,
             remix_world,
             player_luck,
@@ -1038,9 +1219,14 @@ impl Rain {
     /// The parameterised `StartRain(instant, strengthOverride)` — the rain
     /// power's `UpdateInfoFromSliderValueCache` arm (`CreativePowers.cs:1328`).
     /// `cloud_bg_active`/`num_clouds` feed the `ChangeRain` tail (the live
-    /// `Main.cloudBGActive`/`Main.numClouds` statics, W4-g69).
+    /// `Main.cloudBGActive`/`Main.numClouds` statics, W4-g69); the callers
+    /// without a live snapshot fall through to the same `ChangeRain` tail
+    /// with the clear-sky band inputs (both the test hook and the power path
+    /// carry a `strengthOverride`, which replaces the ladder outright).
+    #[allow(clippy::too_many_arguments)]
     fn start_rain_impl(
         &mut self,
+        mut ev: EventRng<'_>,
         world: &World,
         remix_world: bool,
         player_luck: f32,
@@ -1049,9 +1235,9 @@ impl Rain {
         live_cloud: Option<(f32, i32)>,
     ) -> Option<i32> {
         let mut coin_out: Option<i32> = None;
-        // `Main.cs:64661`.
+        // `Main.cs:66480`.
         if !remix_world && world.world_surface > 50.0 && !self.raining {
-            // `Main.cs:64663-64667`: `range = 25`; the tenth-anniversary
+            // `Main.cs:66482-66487`: `range = 25`; the tenth-anniversary
             // world (not getGood) narrows it to 5 (W4-f39 Phase B compose —
             // the port HAS the anniversary seed now). The roll's DRAW COUNT
             // is unchanged at luck 0 (one `Next(range)`); only the
@@ -1059,73 +1245,81 @@ impl Rain {
             let anniversary = world.seeds.contains(tr_core::seeds::SeedFlags::TENTH_ANNIVERSARY)
                 && !world.seeds.contains(tr_core::seeds::SeedFlags::FOR_THE_WORTHY);
             let range = if anniversary { 5 } else { 25 };
-            // `Main.cs:64668`: `GetPlayerWithHighestLuck().RollLuck(range)` —
-            // consumed on the Rain stream like every rain roll (WEATHER-2); a
+            // `Main.cs:66487`: `GetPlayerWithHighestLuck().RollLuck(range)` —
+            // consumed on the `UpdateTime` stream like every rain roll; a
             // hit branch draws 2 more, exactly like the C# branch shape.
             let hit = {
-                let mut loot_rng = RainLootRng(self);
+                let mut loot_rng = EventLoot {
+                    ev: &mut ev,
+                    rain: &mut *self,
+                };
                 tr_core::loot::roll_luck(&mut loot_rng, player_luck, range) == 0
             };
             if hit {
-                // `Main.cs:64670-64673`: the coin-rain value — W4-f45 stores it
+                // `Main.cs:66488-66494`: the coin-rain value — W4-f45 stores it
                 // into `World.coin_rain` (the `.wld` flags block carries it,
                 // `:1423`); the coin projectiles themselves are unported
                 // (M2/M4), so the value round-trips without a spawn.
                 let num = world.width as f32 / 4200.0; // `Main.maxTilesX`
-                let coin_rain = self.range(75, 151) as i32 * 100 * 100;
+                let coin_rain = event_range(&mut ev, self, 75, 151) as i32 * 100 * 100;
                 coin_out = Some((coin_rain as f32 * num) as i32);
             }
         }
-        // `Main.cs:64676-64701`: the `rainTime` ladder.
-        let num3 = 86400 / 24; // `num2`/`num3` at `:64676-64677`
-        let mut num4 = self.range((num3 * 8) as u32, 86400) as i64; // `:64678`
-        if self.range(0, 3) == 0 {
-            num4 += self.range(0, num3 as u32) as i64; // `:64679-64682`
+        // `Main.cs:66496-66522`: the `rainTime` ladder.
+        let num3 = 86400 / 24; // `num2`/`num3` at `:66496-66497`
+        let mut num4 = event_range(&mut ev, self, (num3 * 8) as u32, 86400) as i64; // `:66498`
+        if event_range(&mut ev, self, 0, 3) == 0 {
+            num4 += event_range(&mut ev, self, 0, num3 as u32) as i64; // `:66499-66502`
         }
-        if self.range(0, 4) == 0 {
-            num4 += self.range(0, (num3 * 2) as u32) as i64; // `:64683-64686`
+        if event_range(&mut ev, self, 0, 4) == 0 {
+            num4 += event_range(&mut ev, self, 0, (num3 * 2) as u32) as i64; // `:66503-66506`
         }
-        if self.range(0, 5) == 0 {
-            num4 += self.range(0, (num3 * 2) as u32) as i64; // `:64687-64690`
+        if event_range(&mut ev, self, 0, 5) == 0 {
+            num4 += event_range(&mut ev, self, 0, (num3 * 2) as u32) as i64; // `:66507-66510`
         }
-        if self.range(0, 6) == 0 {
-            num4 += self.range(0, (num3 * 3) as u32) as i64; // `:64691-64694`
+        if event_range(&mut ev, self, 0, 6) == 0 {
+            num4 += event_range(&mut ev, self, 0, (num3 * 3) as u32) as i64; // `:66511-66514`
         }
-        if self.range(0, 7) == 0 {
-            num4 += self.range(0, (num3 * 4) as u32) as i64; // `:64695-64698`
+        if event_range(&mut ev, self, 0, 7) == 0 {
+            num4 += event_range(&mut ev, self, 0, (num3 * 4) as u32) as i64; // `:66515-66518`
         }
-        if self.range(0, 8) == 0 {
-            num4 += self.range(0, (num3 * 5) as u32) as i64; // `:64699-64702`
+        if event_range(&mut ev, self, 0, 8) == 0 {
+            num4 += event_range(&mut ev, self, 0, (num3 * 5) as u32) as i64; // `:66519-66522`
         }
-        // `Main.cs:64703-64719`: the strength ladder.
+        // `Main.cs:66523-66539`: the strength ladder.
         let mut num5 = 1.0f32;
-        if self.range(0, 2) == 0 {
+        if event_range(&mut ev, self, 0, 2) == 0 {
             num5 += 0.05;
         }
-        if self.range(0, 3) == 0 {
+        if event_range(&mut ev, self, 0, 3) == 0 {
             num5 += 0.1;
         }
-        if self.range(0, 4) == 0 {
+        if event_range(&mut ev, self, 0, 4) == 0 {
             num5 += 0.15;
         }
-        if self.range(0, 5) == 0 {
+        if event_range(&mut ev, self, 0, 5) == 0 {
             num5 += 0.2;
         }
-        // `Main.cs:64720-64723`: `IsRainingForever` has no save field — the
+        // `Main.cs:66540-66543`: `IsRainingForever` has no save field — the
         // assignment always runs (the C# gate is skipped, cited).
-        self.rain_time = (num4 as f32 * num5) as i32; // `:64722` `(int)((float)num4 * num5)`
-        if let Some((cloud_bg_active, num_clouds)) = live_cloud {
-            self.change_rain_live_with(instant, strength_override, cloud_bg_active, num_clouds);
-        } else {
-            self.change_rain_with(instant, strength_override); // `:64724`
+        self.rain_time = (num4 as f32 * num5) as i32; // `:66542` `(int)((float)num4 * num5)`
+        {
+            // `:66544` — the single `ChangeRain` tail. Callers without a live
+            // cloud snapshot (the test hook and the power path) pass the
+            // clear-sky band inputs; the power path always carries a
+            // `strengthOverride`, which replaces the ladder outright, so the
+            // band inputs only matter for the band-3 draws of the test hook
+            // (`numClouds` 0 and 100 select the same band).
+            let (cloud_bg_active, num_clouds) = live_cloud.unwrap_or((0.0, 100));
+            self.change_rain_live_with(&mut ev, instant, strength_override, cloud_bg_active, num_clouds);
         }
-        self.raining = true; // `:64725`
+        self.raining = true; // `:66545`
         coin_out
     }
 
     /// `StartRain` (W4-f45 coin lane): the weather path owns a `&mut World`,
     /// so the coin-rain roll's value is stored into `World.coin_rain`
-    /// (`:64670-64673`). The RNG draws are identical to the power path.
+    /// (`:66488-66494`). The RNG draws are identical to the power path.
     pub(crate) fn start_rain_with(
         &mut self,
         world: &mut World,
@@ -1134,113 +1328,91 @@ impl Rain {
         instant: bool,
         strength_override: Option<f32>,
     ) {
-        let coin = self.start_rain_impl(world, remix_world, player_luck, instant, strength_override, None);
+        let coin = self.start_rain_impl(
+            None,
+            world,
+            remix_world,
+            player_luck,
+            instant,
+            strength_override,
+            None,
+        );
         if let Some(coin) = coin {
             world.coin_rain = coin;
         }
     }
 
-    /// `StartRain` from the Journey power slider (`CreativePowers.cs:1328`):
-    /// the caller only lends `&World` (out-of-scope `journey_clicks.rs`), so
-    /// the coin value is consumed (no world mirror) - the batch-I shape.
+    /// `StartRain` from the Journey power slider (`CreativePowers.cs:1328` →
+    /// `Main.StartRain(instant: true, _sliderCurrentValueCache)`): the coin
+    /// block is `if ((range == 0) | guaranteeCoinRain)` and runs independent of
+    /// `instant`/`strengthOverride` (`:66488-66494`), so the rolled value must
+    /// land in `World.coin_rain` exactly as the weather path does.
     fn start_rain_power(
         &mut self,
-        world: &World,
+        world: &mut World,
         remix_world: bool,
         player_luck: f32,
         instant: bool,
         strength_override: Option<f32>,
     ) {
-        let _ = self.start_rain_impl(world, remix_world, player_luck, instant, strength_override, None);
+        self.start_rain_with(world, remix_world, player_luck, instant, strength_override);
     }
 
-    /// `Main.ChangeRain` (`Main.cs:64728-64740`). The `instant`/`strengthOverride`
-    /// params default to the C# values (the scheduler's callers never pass
-    /// them); `numClouds` reads the static cloud-field stand-in and
-    /// `cloudBGActive >= 1f` the `cloudBGAlpha` stand-in — the live cloud
-    /// system (`Main.cs:58952-59036`) is unported.
-    fn change_rain(&mut self) {
-        self.change_rain_with(false, None);
-    }
-
-    /// The parameterised `ChangeRain(instant, strengthOverride)` — the rain
-    /// power's slider passes its cache as the override (`CreativePowers.cs:1328`
-    /// → `Main.cs:64730`'s `strengthOverride.HasValue` arm, which consumes NO
-    /// strength draws).
-    fn change_rain_with(&mut self, instant: bool, strength_override: Option<f32>) {
-        let val = if let Some(v) = strength_override {
-            v // `:64730`: the override replaces the whole band ladder
-        } else if self.cloud_bg >= 1.0 || NUM_CLOUDS_STAND_IN > 150 {
-            // `Main.cs:64730` band 1: `Next(40,91)` / `Next(20,91)` ×0.01.
-            if self.range(0, 3) != 0 {
-                self.range(40, 91) as f32 * 0.01
-            } else {
-                self.range(20, 91) as f32 * 0.01
-            }
-        } else if NUM_CLOUDS_STAND_IN > 100 {
-            // Band 2: dead with the 100-cloud stand-in (100 is not > 100).
-            if self.range(0, 3) != 0 {
-                self.range(20, 61) as f32 * 0.01
-            } else {
-                self.range(10, 71) as f32 * 0.01
-            }
-        } else {
-            // Band 3: `Next(5,31)` / `Next(5,41)` ×0.01.
-            if self.range(0, 3) != 0 {
-                self.range(5, 31) as f32 * 0.01
-            } else {
-                self.range(5, 41) as f32 * 0.01
-            }
-        };
-        // `Main.cs:64731-64734`: the `IsRainingForever` `max(val, 0.1f)` floor —
-        // no save field, skipped (cited).
-        self.target = val; // `:64735` `Main.maxRaining = val`
-        // `:64736-64739`: the `instant` arm snaps `cloudAlpha := maxRaining`.
-        if instant {
-            self.intensity = self.target;
-        }
-    }
-
-    /// params default to the C# values (the port's callers never pass them).
+    /// `Main.ChangeRain` (`Main.cs:66548-66576`) — the band ladder every
+    /// `StartRain` arm shares; [`Self::change_rain_live_with`] adds the
+    /// `instant`/`strengthOverride` parameters.
+    ///
     /// `cloud_bg_active` is `Main.cloudBGActive` and `num_clouds` is
     /// `Main.numClouds` — the LIVE `CloudField` statics (W4-g69 deviation fix:
-    /// the band ladder read the pinned `NUM_CLOUDS_STAND_IN`/`cloud_bg`
-    /// stand-ins until the pool went live). The compares are the C#'s
-    /// `(double)numClouds > 150.0` / `> 100.0`.
+    /// the pinned `NUM_CLOUDS_STAND_IN`/`cloud_bg` stand-ins are retired).
+    /// The compares are the C#'s `(double)numClouds > 150.0` / `> 100.0`.
     pub(crate) fn change_rain_live(&mut self, cloud_bg_active: f32, num_clouds: i32) {
-        let val = if cloud_bg_active >= 1.0 || (num_clouds as f64) > 150.0 {            // `Main.cs:64730` band 1: `Next(40,91)` / `Next(20,91)` ×0.01.
-            if self.range(0, 3) != 0 {
-                self.range(40, 91) as f32 * 0.01
+        self.change_rain_live_named(None, cloud_bg_active, num_clouds)
+    }
+
+    /// `Main.ChangeRain` on the named `UpdateTime` stream (`a20-s10-1`).
+    pub(crate) fn change_rain_live_named(
+        &mut self,
+        mut ev: EventRng<'_>,
+        cloud_bg_active: f32,
+        num_clouds: i32,
+    ) {
+        let val = if cloud_bg_active >= 1.0 || (num_clouds as f64) > 150.0 {
+            // `Main.cs:66555` band 1: `Next(40,91)` / `Next(20,91)` ×0.01.
+            if event_range(&mut ev, self, 0, 3) != 0 {
+                event_range(&mut ev, self, 40, 91) as f32 * 0.01
             } else {
-                self.range(20, 91) as f32 * 0.01
+                event_range(&mut ev, self, 20, 91) as f32 * 0.01
             }
         } else if (num_clouds as f64) > 100.0 {
             // Band 2: `Next(20,61)` / `Next(10,71)` ×0.01 — live now that
             // numClouds walks past 100 on overcast/rain days.
-            if self.range(0, 3) != 0 {
-                self.range(20, 61) as f32 * 0.01
+            if event_range(&mut ev, self, 0, 3) != 0 {
+                event_range(&mut ev, self, 20, 61) as f32 * 0.01
             } else {
-                self.range(10, 71) as f32 * 0.01
+                event_range(&mut ev, self, 10, 71) as f32 * 0.01
             }
         } else {
             // Band 3: `Next(5,31)` / `Next(5,41)` ×0.01.
-            if self.range(0, 3) != 0 {
-                self.range(5, 31) as f32 * 0.01
+            if event_range(&mut ev, self, 0, 3) != 0 {
+                event_range(&mut ev, self, 5, 31) as f32 * 0.01
             } else {
-                self.range(5, 41) as f32 * 0.01
+                event_range(&mut ev, self, 5, 41) as f32 * 0.01
             }
         };
-        // `Main.cs:64731-64734`: the `IsRainingForever` `max(val, 0.1f)` floor —
+        // `Main.cs:66567-66570`: the `IsRainingForever` `max(val, 0.1f)` floor —
         // no save field, skipped (cited).
-        self.target = val; // `:64735` `Main.maxRaining = val`
+        self.target = val; // `:66571` `Main.maxRaining = val`
     }
 
     /// The live `ChangeRain` tail with the power-path parameters: the
     /// `strengthOverride` arm still replaces the whole band ladder
-    /// (`Main.cs:64730`), the `instant` arm snaps `cloudAlpha`
-    /// (`:64736-64739`), and without an override the live static ladder runs.
+    /// (`Main.cs:66551-66554`), the `instant` arm snaps `cloudAlpha`
+    /// (`:66572-66575`), and without an override the live static ladder runs.
+    #[allow(clippy::too_many_arguments)]
     fn change_rain_live_with(
         &mut self,
+        ev: &mut EventRng<'_>,
         instant: bool,
         strength_override: Option<f32>,
         cloud_bg_active: f32,
@@ -1249,7 +1421,7 @@ impl Rain {
         if let Some(v) = strength_override {
             self.target = v;
         } else {
-            self.change_rain_live(cloud_bg_active, num_clouds);
+            self.change_rain_live_named(ev.as_deref_mut(), cloud_bg_active, num_clouds);
         }
         if instant {
             self.intensity = self.target;
@@ -1258,31 +1430,31 @@ impl Rain {
 
     /// `StopRain(instant: true)` — the rain power's cache-0 arm
     /// (`CreativePowers.cs:1324`): `cloudAlpha := maxRaining` (0) at once.
-    /// `StopRain` clears `Main.coinRain` in EVERY arm (`Main.cs:64651`), so
+    /// `StopRain` clears `Main.coinRain` in EVERY arm (`Main.cs:66470`), so
     /// the instant path clears `World.coin_rain` too (F2).
     pub(crate) fn stop_rain_instant(&mut self, world: &mut World) {
         self.stop_rain_with(true);
-        world.coin_rain = 0; // `:64651`
+        world.coin_rain = 0; // `:66470`
     }
 
     fn stop_rain_with(&mut self, instant: bool) {
-        self.rain_time = 0; // `:64648`
-        self.raining = false; // `:64649`
-        self.target = 0.0; // `:64650` `Main.maxRaining = 0f`
-        // `:64651` `Main.coinRain = 0` — never stored (see `start_rain`).
-        // `:64652-64655`: the `instant` arm snaps `cloudAlpha` to `maxRaining`.
+        self.rain_time = 0; // `:66467`
+        self.raining = false; // `:66468`
+        self.target = 0.0; // `:66469` `Main.maxRaining = 0f`
+        // `:66470` `Main.coinRain = 0` — never stored (see `start_rain`).
+        // `:66471-66474`: the `instant` arm snaps `cloudAlpha` to `maxRaining`.
         if instant {
             self.intensity = self.target;
         }
     }
 
-    /// `Main.StopRain` (`Main.cs:64644-64658`): the event clears and
+    /// `Main.StopRain` (`Main.cs:66463-66476`): the event clears and
     /// `cloudAlpha` decays through the visual ramp. Runs the canonical
-    /// `stop_rain_with(false)` ramp AND clears `World.coin_rain` (`:64651`,
+    /// `stop_rain_with(false)` ramp AND clears `World.coin_rain` (`:66470`,
     /// W4-f45) - the union's two bodies merged.
     pub(crate) fn stop_rain(&mut self, world: &mut World) {
         self.stop_rain_with(false);
-        world.coin_rain = 0; // `:64651` `Main.coinRain = 0` (W4-f45)
+        world.coin_rain = 0; // `:66470` `Main.coinRain = 0` (W4-f45)
     }
 
     /// Takes a batch of `WaterfallManager.TrySparkling` spawns (world pixels).
@@ -1307,14 +1479,14 @@ impl Rain {
         }
     }
 
-    /// `Rain.Update` (`Rain.cs:96-133`) over the fixed pool, in slot order —
-    /// the C# runs it inside `DrawRain` per active slot (`Main.cs:38819-38822`);
+    /// `Rain.Update` (`Rain.cs:99-136`) over the fixed pool, in slot order —
+    /// the C# runs it inside `DrawRain` per active slot (`Main.cs:39868-39871`);
     /// the port's 60 Hz accumulator owns the cadence (the draw stays pure).
-    /// `gamePaused` is folded out (the weather cluster is pause-gated);
+    /// `gamePaused` folds into the caller's pause gate (`Rain.cs:101-104`);
     /// `gameMenu` never holds in-world. The death probes are the real
-    /// `Collision.SolidCollision`/`WetCollision` 2x2 boxes (`:117`); the
-    /// `:120` impact roll fires for ALL THREE `:117` kills (below-screen
-    /// included) and NEVER for the remix kill-only arm (`:110-116`).
+    /// `Collision.SolidCollision`/`WetCollision` 2x2 boxes (`:120`); the
+    /// `:123` impact roll fires for ALL THREE `:120` kills (below-screen
+    /// included) and NEVER for the remix kill-only arm (`:113-119`).
     ///
     /// `pool` is the splash drain seam (g67): the world tick hands it the
     /// App's `DustPool` + `SpawnCtx` (the d50 contract — the spawn rides
@@ -1326,7 +1498,7 @@ impl Rain {
         i: &RainInputs,
         mut pool: Option<(&mut tr_core::particles::DustPool, &tr_core::particles::SpawnCtx)>,
     ) {
-        // `:112/:117`: `screenPosition.Y + screenHeight + 100f` — the C# uses
+        // `:115/:120`: `screenPosition.Y + screenHeight + 100f` — the C# uses
         // the UNSCALED `Main.screenPosition` (the camera centre minus half the
         // backbuffer, `PlayerFocusedScreenPosition`) and the raw `screenHeight`,
         // so the kill line is zoom-independent (`Camera.cs:8-14`). The port's
@@ -1338,12 +1510,12 @@ impl Rain {
             if !d.active {
                 continue;
             }
-            // `:102`: `position += velocity` — runs under EVERY arm, the
+            // `:105`: `position += velocity` — runs under EVERY arm, the
             // menu/remix kill-only ones included.
             d.pos += d.vel;
-            // `:103-116`: the gameMenu (+2000f) / remixWorld (+100f) kill-only
-            // arms — `active = false` and NOTHING else: the :120 impact roll
-            // sits inside the :117 else-if, so these arms never roll and
+            // `:106-119`: the gameMenu (+2000f) / remixWorld (+100f) kill-only
+            // arms — `active = false` and NOTHING else: the :123 impact roll
+            // sits inside the :120 else-if, so these arms never roll and
             // never probe collisions. The menu arm is g67b `d2dd8989`'s
             // (the earlier "gameMenu never holds in-world" fold dropped it).
             let die = if i.game_menu {
@@ -1351,7 +1523,7 @@ impl Rain {
             } else if i.remix_world {
                 d.pos.y > bottom
             } else {
-                // `:117`: solid OR bottom OR wet — the C# `||` short-circuits,
+                // `:120`: solid OR bottom OR wet — the C# `||` short-circuits,
                 // so the wet probe runs only when dry AND on-screen.
                 let solid =
                     crate::player::Player::solid_collision(world, d.pos.x, d.pos.y, 2.0, 2.0);
@@ -1360,11 +1532,11 @@ impl Rain {
                     && !below
                     && crate::player::wet_collision(world, d.pos.x, d.pos.y, 2.0, 2.0);
                 if solid || below || wet {
-                    // `:119` first: the drop dies BEFORE the roll/spawn.
+                    // `:122` first: the drop dies BEFORE the roll/spawn.
                     d.active = false;
-                    // `:120-131`: ONE combined branch — the gate rolls
+                    // `:123-133`: ONE combined branch — the gate rolls
                     // `Main.rand.Next(100)` for ALL THREE kills, the
-                    // below-screen one included (`:120` sits outside the
+                    // below-screen one included (`:123` sits outside the
                     // NewDust call). The g67 reading is correct (006bc04d /
                     // 40128e5d); the earlier collision-only gate was WRONG
                     // and is fixed here (docs/research/83). The gate rolls
@@ -1385,7 +1557,7 @@ impl Rain {
         }
     }
 
-    /// `Rain.MakeRain` (`Rain.cs:30-89`) + `Rain.NewRain` (`:166-207`),
+    /// `Rain.MakeRain` (`Rain.cs:30-92`) + `Rain.NewRain` (`:169-212`),
     /// verbatim: the attempt rate `screenWidth / MaxWorldViewSize.X * 25 *
     /// (0.25 + cloudAlpha)` with the `NPC.AnyDanger` 0.05 throttle, the
     /// player-velocity spawn window, the wind lead (`windSpeedCurrent * 15 *
@@ -1393,7 +1565,7 @@ impl Rain {
     /// inactive slot within `maxRain * cloudAlpha` scaled by gfxQuality, the
     /// snow-tile suppression `(1 - (snow/threshold)^2)` and `atmo^9`.
     /// RNG order per attempt: x-window roll, y roll, then (on an open tile)
-    /// the scale roll and the frame roll — exactly `Rain.cs:54-55` + `:202-205`.
+    /// the scale roll and the frame roll — exactly `Rain.cs:56-57` + `:207-210`.
     fn spawn(&mut self, world: &World, i: &RainInputs) {
         // `:32`: netMode 2 / gamePaused / gameMenu fold out (the pause gate
         // owns the cluster); ZoneRain + shimmer gate verbatim.
@@ -1401,7 +1573,7 @@ impl Rain {
             return;
         }
         // `:36`: `screenWidth / MaxWorldViewSize.X * 25f * (0.25f + cloudAlpha)`
-        // — MaxWorldViewSize.X = 1920 (`Main.cs:66714`).
+        // - MaxWorldViewSize.X = 1920 (`Main.cs:762`).
         let mut num = i.screen.x / 1920.0 * 25.0 * (0.25 + 1.0 * self.intensity);
         // `:37-45`: the AnyDanger 0.05 cut with the >1 → <1 floor.
         if i.any_danger {
@@ -1417,21 +1589,21 @@ impl Rain {
         let mut attempt = 0.0_f32;
         while attempt < num {
             attempt += 1.0;
-            // `:49-53`: the window widens while the player rises.
+            // `:51-55`: the window widens while the player rises.
             let mut num3 = 600;
             if i.player_velocity.y < 0.0 {
                 num3 += (i.player_velocity.y.abs() * 30.0) as i32;
             }
-            // `:54-55`: the two window rolls (X then Y — the C# order).
+            // `:56-57`: the two window rolls (X then Y — the C# order).
             let mut x = self.range_signed(
                 view_min.x as i32 - num3,
                 view_min.x as i32 + i.screen.x as i32 + num3,
             ) as f32;
             let y = view_min.y - self.range(20, 100) as f32;
-            // `:56-57`: the wind lead and the player-velocity lead.
+            // `:58-59`: the wind lead and the player-velocity lead.
             x -= i.wind_speed_current * 15.0 * 40.0;
             x += i.player_velocity.x * 40.0;
-            // `:58-65`: the world-edge clamps.
+            // `:60-67`: the world-edge clamps.
             if x < 0.0 {
                 x = 0.0;
             }
@@ -1439,10 +1611,10 @@ impl Rain {
             if x > max_x {
                 x = max_x;
             }
-            // `:66-83`: the tile indices, clamped to the world.
+            // `:68-85`: the tile indices, clamped to the world.
             let num4 = ((x as i32) / 16).clamp(0, world.width - 1);
             let num5 = ((y as i32) / 16).clamp(0, world.height - 1);
-            // `:84`: remixWorld OR gameMenu spawns anywhere (the menu
+            // `:86`: remixWorld OR gameMenu spawns anywhere (the menu
             // disjunct is g67b `5c9398ea`'s); else open sky only —
             // `!SolidTile && wall <= 0`.
             let open = i.remix_world || i.game_menu || {
@@ -1460,28 +1632,28 @@ impl Rain {
             if !open {
                 continue;
             }
-            // `:86`: `NewRain(GetRainFallVelocity(), vector)` — the budget
+            // `:88-89`: `NewRain(GetRainFallVelocity(), vector)` — the budget
             // rolls no RNG; the scale + frame rolls fire only on a taken slot.
             self.new_rain(Vec2::new(x, y), i);
         }
     }
 
-    /// `Rain.NewRain` (`Rain.cs:166-207`): the slot budget then the drop
-    /// fields. `GetRainFallVelocity` (`:91-94`) is `(windSpeedCurrent * 18, 14)`.
+    /// `Rain.NewRain` (`Rain.cs:169-212`): the slot budget then the drop
+    /// fields. `GetRainFallVelocity` (`:94-97`) is `(windSpeedCurrent * 18, 14)`.
     fn new_rain(&mut self, position: Vec2, i: &RainInputs) {
-        // `:169-173`: `num2 = (int)(maxRain * cloudAlpha)`, capped at maxRain.
+        // `:171-175`: `num2 = (int)(maxRain * cloudAlpha)`, capped at maxRain.
         let mut num2 = (MAX_DROPS as f32 * self.intensity) as i32;
         if num2 > MAX_DROPS as i32 {
             num2 = MAX_DROPS as i32;
         }
-        // `:174-175`: the depth factor is COMPUTED AND DISCARDED in the C#
+        // `:176-178`: the depth factor is COMPUTED AND DISCARDED in the C#
         // (a bare `Math.Max(...)` statement) — no effect, kept as a note.
-        // `:176-180`: the gfxQuality scale below 0.9.
+        // `:179-183`: the gfxQuality scale below 0.9.
         let num4 = (1.0 + i.gfx_quality) / 2.0;
         if (num4 as f64) < 0.9 {
             num2 = (num2 as f32 * num4) as i32;
         }
-        // `:181-182`: the snow-tile suppression, then `atmo^9`.
+        // `:184-186`: the snow-tile suppression, then `atmo^9`.
         // `SceneMetrics.SnowTileThreshold` is skyblock-aware (300 low-tiles /
         // 1500 normal, `SceneMetrics.cs:154-163`); the flag rides
         // `RainInputs.skyblock_low_tiles` ← `World.skyblock_low_tiles`
@@ -1491,11 +1663,11 @@ impl Rain {
         let num5 = (i.snow_tile_count as f32 / snow_threshold).clamp(0.0, 1.0);
         num2 = (((num2 as f32) * (1.0 - num5 * num5)) as i32 as f64
             * (i.atmo as f64).powf(9.0)) as i32;
-        // `:183-186`: below 0.4 atmo nothing spawns.
+        // `:187-191`: below 0.4 atmo nothing spawns.
         if (i.atmo as f64) < 0.4 {
             num2 = 0;
         }
-        // `:187-198`: the first inactive slot within the budget.
+        // `:192-199`: the first inactive slot within the budget.
         let mut slot = None;
         for (s, d) in self.drops.iter().enumerate().take(num2.max(0) as usize) {
             if !d.active {
@@ -1506,9 +1678,9 @@ impl Rain {
         let Some(s) = slot else {
             return;
         };
-        // `:199-205`: the drop fields — scale roll then frame roll.
+        // `:205-210`: the drop fields — scale roll then frame roll.
         let scale = 1.0 + self.range_signed(-20, 21) as f32 * 0.01;
-        // `:93`: `GetRainFallVelocity` — the LIVE wind, no sine term.
+        // `:96`: `GetRainFallVelocity` — the LIVE wind, no sine term.
         let vel = Vec2::new(i.wind_speed_current * 18.0, 14.0) * scale;
         let kind = (i.water_style * 3 + self.range(0, 3)) as u8;
         self.drops[s] = Drop {
@@ -1516,33 +1688,33 @@ impl Rain {
             pos: position,
             vel,
             scale,
-            // `:204`: `atan2(velocity.X, 0f - velocity.Y)`.
+            // `:209`: `atan2(velocity.X, 0f - velocity.Y)`.
             rot: vel.x.atan2(-vel.y),
             kind,
         };
     }
     // W4-g11: `update_snow`/`spawn_snow` (the session-local `Snowflake`
     // vector stand-in) are retired — the ambient flakes are `Main.snowing()`
-    // (`Main.cs:13032-13116`, the `main_dust.rs` port) spawning type-76 dust
-    // into the shared `DustPool` at the `Main.cs:17238` slot; the pool's
+    // (`Main.cs:13297-13386`, the `main_dust.rs` port) spawning type-76 dust
+    // into the shared `DustPool` at the `Main.cs:17513` slot; the pool's
     // generic `UpdateDust` pass integrates them (the 76 physics arm is the
     // d50 `dust_physics` lane's).
 
-    /// `Rain.NewRainForced` (`Rain.cs:135-164`, g67b `5c9398ea` fold): the
+    /// `Rain.NewRainForced` (`Rain.cs:138-167`, g67b `5c9398ea` fold): the
     /// Eyebrella vanity drip (`Player.DoEyebrellaRainEffect`,
     /// `Player.cs:14308-14331` — the `UpdateEquips` arm `:13083-13087`,
     /// g67 `356a1ac0` fold, drained in `world_sim/player.rs`). Unlike
     /// `NewRain` it ignores cloudAlpha/snow/atmo: the budget is `maxRain` cut
-    /// by the gfx `(1+q)/2` when q<0.9 (`:139-143`), then the first inactive
+    /// by the gfx `(1+q)/2` when q<0.9 (`:142-146`), then the first inactive
     /// slot takes the spawn. Returns the slot index, or `maxRain` when full
-    /// (`:152-155`). RNG order: scale roll then frame roll (`:159-162`).
+    /// (`:155-158`). RNG order: scale roll then frame roll (`:162-165`).
     pub(crate) fn new_rain_forced(&mut self, i: &RainInputs, position: Vec2, velocity: Vec2) -> usize {
-        let mut num2 = MAX_DROPS as i32; // `:138`
-        let num3 = (1.0 + i.gfx_quality) / 2.0; // `:139`
+        let mut num2 = MAX_DROPS as i32; // `:141`
+        let num3 = (1.0 + i.gfx_quality) / 2.0; // `:142`
         if num3 < 0.9 {
-            num2 = (num2 as f32 * num3) as i32; // `:140-143`
+            num2 = (num2 as f32 * num3) as i32; // `:143-146`
         }
-        // `:144-155`: the first inactive slot under the budget (the fixed
+        // `:147-158`: the first inactive slot under the budget (the fixed
         // 750-slot pool keeps its holes — the same scan `new_rain` runs).
         let mut slot = None;
         for (s, d) in self.drops.iter().enumerate().take(num2.max(0) as usize) {
@@ -1554,7 +1726,7 @@ impl Rain {
         let Some(s) = slot else {
             return MAX_DROPS;
         };
-        // `:159-162`: scale, velocity, rotation, frame type.
+        // `:162-165`: scale, velocity, rotation, frame type.
         let scale = 1.0 + self.range_signed(-20, 21) as f32 * 0.01;
         let vel = velocity * scale;
         let kind = (i.water_style * 3 + self.range(0, 3)) as u8;
@@ -1569,14 +1741,14 @@ impl Rain {
         s
     }
 
-    /// The `Rain.Update` splash recipe (`Rain.cs:122-130`, g67 `40128e5d`
+    /// The `Rain.Update` splash recipe (`Rain.cs:122-134`, g67 `40128e5d`
     /// transplanted per docs/research/83 §3): one
     /// `Dust.NewDust(position - velocity, 2, 2, Dust.dustWater())` through the
     /// shared pool (the d50 contract — its rolls ride Rain's own stream via
     /// `SplitmixRand`, the WEATHER-2 per-consumer convention), then the eight
     /// slot writes on the returned index — the refused sentinel included
     /// (`Main.dust[6000]`, the sand.rs convention). The caller rolled the
-    /// `Next(100) < gfxQuality * 100` gate (`:120`).
+    /// `Next(100) < gfxQuality * 100` gate (`:123`).
     fn spawn_splash(
         &mut self,
         pool: &mut tr_core::particles::DustPool,
@@ -1586,7 +1758,7 @@ impl Rain {
         pos: Vec2,
         vel: Vec2,
     ) {
-        // `Dust.dustWater()` (`Dust.cs:402-418`): the per-water-style splash id.
+        // `Dust.dustWater()` (`Dust.cs:410-426`): the per-water-style splash id.
         let idx = pool.new_dust(
             &mut crate::app::SplitmixRand(&mut self.rng),
             ctx,
@@ -1602,7 +1774,7 @@ impl Rain {
             1.0,
         );
         let d = pool.slot_mut(idx);
-        // `:123-130` — the eight writes, in order.
+        // `:126-133` — the eight writes, in order.
         d.position.x -= 2.0;
         d.position.y += 2.0;
         d.alpha = 38;
@@ -1613,15 +1785,15 @@ impl Rain {
         d.no_gravity = true;
     }
 
-    /// `Main.DrawRain` (`Main.cs:38800-38826`) — the drop pass, verbatim
+    /// `Main.DrawRain` (`Main.cs:39849-39875`) — the drop pass, verbatim
     /// colour math: the 2x40 frame at `type * 4`, the light sampled at
-    /// `(int)(position + 4) >> 4` per axis (`:38813`), the `* 0.85` tint and
-    /// the shimmer `* (1 - shimmerAlpha)` (`:38814-38817`), drawn rotated
-    /// about the top-left origin (`:38818`, `origin = Vector2.Zero`).
+    /// `(int)(position + 4) >> 4` per axis (`:39862`), the `* 0.85` tint and
+    /// the shimmer `* (1 - shimmerAlpha)` (`:39863-39866`), drawn rotated
+    /// about the top-left origin (`:39867`, `origin = Vector2.Zero`).
     /// Drawn in the always-rebuilt world-effect range (screen space, under
     /// the map batches and the interface), so the cached world instance
     /// range (G6) is unaffected by the moving drops. The C#'s in-draw
-    /// `rain.Update()` (`:38819-38822`) rides the 60 Hz accumulator instead
+    /// `rain.Update()` (`:39868-39871`) rides the 60 Hz accumulator instead
     /// (`update_drops`) — the recorded cadence deviation.
     #[allow(clippy::too_many_arguments)]
     pub fn draw(
@@ -1638,9 +1810,9 @@ impl Rain {
         // The splash dust draws through the pool's own `DrawDust` entry
         // (`draw_splashes`, the g67 seam). `Main.DrawRain` itself has no
         // early-out: the waterfall sparkles are independent `Dust` 43 slots
-        // (`Main.cs:38828-39024`) and must draw with no rain drops. The
+        // (`Main.cs:39877-40095`) and must draw with no rain drops. The
         // lightning flash only lerps the sky colour (`SetBackColor`,
-        // `Main.cs:63905-63916`), so it is NOT a reason to draw here.
+        // `Main.cs:65624-65633`), so it is NOT a reason to draw here.
         if self.drop_count() == 0 && self.sparkles.is_empty() {
             return;
         }
@@ -1650,7 +1822,7 @@ impl Rain {
                 (p.y - camera.y) * zoom + screen.y * 0.5,
             ]
         };
-        // `:38813`: `Lighting.GetColor((int)(pos.X + 4f) >> 4, ...)` — the
+        // `:39862`: `Lighting.GetColor((int)(pos.X + 4f) >> 4, ...)` — the
         // tile containing `pos + 4`, NOT the dust convention's bare `pos/16`
         // (g67d `7aaf66f0`'s census re-pin: the two differ in each cell's
         // 12..15 px band).
@@ -1666,7 +1838,7 @@ impl Rain {
                 continue;
             };
             let c = light_tile(d.pos);
-            // `:38813-38817`: the XNA byte chain (GetColor → *0.85 → shimmer).
+            // `:39862-39866`: the XNA byte chain (GetColor → *0.85 → shimmer).
             let tint = rain_tint(c, brightness, shimmer_alpha);
             r.push_fx_sprite_rot(
                 to_screen(d.pos),
@@ -1680,15 +1852,18 @@ impl Rain {
         // the type-76 pool slots draw through the dust lane (`Main.DrawDust`,
         // the d50 draw pass), not here.
         // `WaterfallManager.TrySparkling`'s `Dust` 43 sparkles: `DrawDust`'s
-        // generic path (`Main.cs:38968-39018`) with `GetAlpha`'s type-43 arm
-        // (`Dust.cs:2685-2724`) and `GetVisualScale`/`GetVisualRotation`
-        // (`Dust.cs:2774-2790`), drawn at the `(4, 4)` origin.
+        // generic path (`Main.cs:40035-40085`) with `GetAlpha`'s type-43 arm
+        // (`Dust.cs:2762-2765`) and `GetVisualScale`/`GetVisualRotation`
+        // (`Dust.cs:2852-2865`), drawn at the `(4, 4)` origin.
         for s in &self.sparkles {
-            // The spawn row (`Dust.cs:175`): `frame.Y = 10 * Next(3)`.
-            let Some(uv) = lookups.dust_uv(430, s.frame_y as i32 * 10, 8, 8) else {
+            // The spawn row (`Dust.cs:175-182`): `frame.X = 10 * Type` (430 for
+            // type 43) and `frame.Y = 10 * Next(3)`, already in SHEET PIXELS —
+            // `s.frame_y` stores the `frame.Y` value verbatim, so pass it as-is
+            // (the old `* 10` sampled rows 0/100/200 instead of 0/10/20).
+            let Some(uv) = lookups.dust_uv(430, s.frame_y as i32, 8, 8) else {
                 continue;
             };
-            // `:38968`: `Lighting.GetColor((int)(pos.X + 4) / 16, …)` bytes.
+            // `:40035`: `Lighting.GetColor((int)(pos.X + 4) / 16, …)` bytes.
             let raw = light_at(light, s.pos + Vec2::splat(4.0));
             let num = brightness * 255.0;
             let byte = |v: f32| ((v * num) as i32).min(255).max(0) as u8;
@@ -1698,7 +1873,7 @@ impl Rain {
                 byte(raw[2]),
                 255,
             );
-            // `Dust.cs:2431` + the type-43 tenth-rate arm (`:2685-2687`).
+            // `Dust.cs:2508` + the type-43 tenth-rate arm (`:2762-2765`).
             let num = (255.0 - s.alpha) / 255.0;
             let num = (num + 9.0) / 10.0;
             let tint = [
@@ -1708,7 +1883,7 @@ impl Rain {
                 // `:2715-2723`: `newColor.A - this.alpha`, clamped 0..255.
                 ((255.0 - s.alpha) as i32).clamp(0, 255) as u8 as f32 / 255.0,
             ];
-            // The `(4, 4)` origin (`:39005`), same rotated-anchor emulation as
+            // The `(4, 4)` origin (`:40072`), same rotated-anchor emulation as
             // the splash pass.
             let anchor = to_screen(s.pos);
             let origin = 4.0 * s.scale * zoom;
@@ -1723,10 +1898,10 @@ impl Rain {
     }
 }
 
-/// `Main.DrawRain`'s light-sample tile (`Main.cs:38813`):
+/// `Main.DrawRain`'s light-sample tile (`Main.cs:39862`):
 /// `Lighting.GetColor((int)(rain.position.X + 4f) >> 4, (int)(…Y + 4f) >> 4)` —
 /// the tile containing `pos + 4`, arithmetic-shifted. Differs from the dust
-/// convention (`:38968`'s `(pos+4)/16`, [`light_at`]) in the 12..15 px band of
+/// convention (`:40035`'s `(pos+4)/16`, [`light_at`]) in the 12..15 px band of
 /// each cell, where the `+4` crosses the tile edge. (g67d `7aaf66f0`'s
 /// `rain_light_tile`, extracted so the draw closure and the witness share it —
 /// the d130 retire compose; the semantics were already in the inline closure.)
@@ -1734,14 +1909,14 @@ pub(crate) fn rain_light_tile(p: Vec2) -> (i32, i32) {
     (((p.x + 4.0) as i32) >> 4, ((p.y + 4.0) as i32) >> 4)
 }
 
-/// `Main.DrawRain`'s colour chain (`Main.cs:38813-38817`) as XNA bytes:
+/// `Main.DrawRain`'s colour chain (`Main.cs:39862-39866`) as XNA bytes:
 /// `Lighting.GetColor` truncates `light * 255` per channel and clamps at 255
-/// (`Lighting.cs:224-240`, alpha 255), `* 0.85f` byte-casts every channel,
+/// (`Lighting.cs:222-250`, alpha 255), `* 0.85f` byte-casts every channel,
 /// then `shimmerAlpha > 0` multiplies by `1 - shimmerAlpha` with another byte
 /// cast. Returns the normalised `[f32; 4]` the sprite pipeline consumes.
 pub(crate) fn rain_tint(light: [f32; 3], brightness: f32, shimmer_alpha: f32) -> [f32; 4] {
     // `Lighting.GetColor` multiplies the raw sample by `GlobalBrightness`
-    // before the `*255` (`Lighting.cs:216-242`, the `:38813` call site).
+    // before the `*255` (`Lighting.cs:230`, the `:39862` call site).
     let num = brightness * 255.0;
     let byte = |v: f32| ((v * num).min(255.0) as i32) as u8;
     let c = [byte(light[0]), byte(light[1]), byte(light[2]), 255u8];
@@ -1756,87 +1931,33 @@ pub(crate) fn rain_tint(light: [f32; 3], brightness: f32, shimmer_alpha: f32) ->
     out
 }
 
-/// The splash-dust family — every id `Dust.dustWater()` (`Dust.cs:402-418`)
+/// The splash-dust family — every id `Dust.dustWater()` (`Dust.cs:410-426`)
 /// can return: the water-style-0 default 33 and the per-style rows
-/// 98..=105 / 123 / 288. The shared `UpdateDust` hook ([`water_splash_arm`])
-/// and the `DrawDust` entry ([`draw_splashes`]) filter on it.
+/// 98..=105 / 123 / 288. The `DrawDust` entry ([`draw_splashes`]) filters on
+/// it; the per-tick physics is the shared `tr_core::dust_physics::type_chain`
+/// (the `update_dust` loop, `particles.rs:465`).
 pub(crate) fn is_splash_type(t: i32) -> bool {
     matches!(t, 33 | 98..=105 | 123 | 288)
 }
 
-/// `Dust.UpdateDust`'s splash-family arm (`Dust.cs:1834-1874`, g67 `40128e5d`
-/// transplanted per docs/research/83 §3): the
-/// `308 | 33 | 52 | 266 | 98..=105 | 123 | 288` if-block — a standalone
-/// statement of the C#'s FIRST ladder (between the `:477` move and the fresh
-/// `if (type >= 130 …)` chain head at `:2130`), so the hook returns `false`
-/// and the second chain's final `else if (type != 304 && noGravity)` tail
-/// (`:2335`) still runs alongside — the minecart/sand convention. The arm
-/// draws NO `Main.rand` (the probes are pure collision reads); the shared
-/// loop's ChildSafety arm never fires for these ids (`ChildSafety.cs:32`).
-///
-/// The 308/52/266 members of the C# list are carried verbatim; today only
-/// the `dustWater()` family spawns through this seam.
-pub(crate) fn water_splash_arm(d: &mut tr_core::particles::Dust, world: &World) -> bool {
-    if !matches!(d.dust_type, 308 | 33 | 52 | 266 | 98..=105 | 123 | 288) {
-        return false;
-    }
-    // `:1836-1844`: the still-in-X arm — solid contact zeroes the scale,
-    // then the spin and the nibble run regardless.
-    if d.velocity.x == 0.0 {
-        if crate::player::Player::solid_collision(world, d.position.x, d.position.y, 2.0, 2.0) {
-            d.scale = 0.0;
-        }
-        d.rotation += 0.5;
-        d.scale -= 0.01;
-    }
-    // `:1845-1849`: the wet probe fades the splash into the surface.
-    if crate::player::wet_collision(world, d.position.x, d.position.y, 4.0, 4.0) {
-        d.alpha += 20;
-        d.scale -= 0.1;
-    }
-    // `:1850-1855`: the fade pair, then the alpha-255 kill.
-    d.alpha += 2;
-    d.scale -= 0.005;
-    if d.alpha > 255 {
-        d.scale = 0.0;
-    }
-    // `:1856-1859`: the fall-speed clamp.
-    if d.velocity.y > 4.0 {
-        d.velocity.y = 4.0;
-    }
-    // `:1860-1873`: the no-gravity spray — the sign-picked spin, the grow,
-    // the X stretch and the sink.
-    if d.no_gravity {
-        if d.velocity.x < 0.0 {
-            d.rotation -= 0.2;
-        } else {
-            d.rotation += 0.2;
-        }
-        d.scale += 0.03;
-        d.velocity.x *= 1.05;
-        d.velocity.y += 0.15;
-    }
-    false
-}
-
-/// `Main.DrawDust`'s generic path (`Main.cs:38836-39018`, g67 `40128e5d`
+/// `Main.DrawDust`'s generic path (`Main.cs:39877-40095`, g67 `40128e5d`
 /// transplanted) over the pool's splash-family slots (`dustWater()`,
 /// [`is_splash_type`]): the light sample at `(position + 4) / 16`
-/// (`:38968`), the `GetAlpha` tint (`:38973`, the default formula for the
+/// (`:40035`), the `GetAlpha` tint (`:40040`, the default formula for the
 /// whole family — `dust_table`), the `(4, 4)` origin rotated draw at
-/// `GetVisualScale` (`:39005`), the `GetColor` overlay when the spawn colour
-/// is non-zero (`:39006-39012`, never for rain — `default(Color)`), and the
-/// full-dark kill (`:39015`). The scan is bounded by the live
-/// `Main.maxDustToDraw` (`:38836`, `:17066-17074`), exactly like DrawDust.
+/// `GetVisualScale` (`:40072`), the `GetColor` overlay when the spawn colour
+/// is non-zero (`:40073-40080`, never for rain — `default(Color)`), and the
+/// full-dark kill (`:40082`). The scan is bounded by the live
+/// `Main.maxDustToDraw` (`:39885`, `:17341-17348`), exactly like DrawDust.
 ///
-/// The 4×4 on-screen cull rect (`:38832`/`:38847`) is ported verbatim
+/// The 4×4 on-screen cull rect (`:39881`/`:39896`) is ported verbatim
 /// (g67b `2c452eddb` fold — the earlier "documented widening" was WRONG):
 /// `Main.DrawDust`'s live rect is the ±1000/±1050 slack box
 /// (`screenPosition + (-1000, -1050, screenWidth+2000, screenHeight+2100)`
-/// — `:38832` overwrites `:38831`'s ±500/±50 box; the trail types'
-/// `rectangle = rectangle2` restore at `:38845` is a no-op because both
+/// — `:39881` overwrites `:39880`'s ±500/±50 box; the trail types'
+/// `rectangle = rectangle2` restore at `:39894` is a no-op because both
 /// hold the same wide rect). A dust whose 4×4 box misses it is DEACTIVATED
-/// (`:39020-39022`'s else arm), not merely skipped. The rect is world-px
+/// (`:40087-40090`'s else arm), not merely skipped. The rect is world-px
 /// (no zoom term), mapped through the camera-centred view's top-left.
 pub(crate) fn draw_splashes(
     pool: &mut tr_core::particles::DustPool,
@@ -1849,27 +1970,27 @@ pub(crate) fn draw_splashes(
     screen: Vec2,
     max_dust_to_draw: i32,
 ) {
-    // `:38832`: the cull rect off `Main.screenPosition` (the UNSCALED view
+    // `:39881`: the cull rect off `Main.screenPosition` (the UNSCALED view
     // top-left — `Camera.cs:8-14`; the rect is zoom-independent).
     let screen_pos = camera - screen * 0.5;
     let cull = splash_cull_rect(screen_pos, screen);
-    // `Main.cs:38836` walks `i < Main.maxDustToDraw` (6000 -> 1000 by gfx
-    // quality, `:17066-17074`), never the whole pool.
+    // `Main.cs:39885` walks `i < Main.maxDustToDraw` (6000 -> 1000 by gfx
+    // quality, `:17341-17348`), never the whole pool.
     let limit = (max_dust_to_draw.max(0) as usize).min(tr_core::particles::DUST_SENTINEL);
     for i in 0..limit {
         if !pool.slot(i).active || !is_splash_type(pool.slot(i).dust_type) {
             continue;
         }
         let d = *pool.slot(i);
-        // `:38847` + `:39020-39022`: outside the rect → deactivate, no draw.
+        // `:39896` + `:40087-40090`: outside the rect → deactivate, no draw.
         if !dust_in_cull_rect(d.position, cull) {
             pool.slot_mut(i).active = false;
             continue;
         }
-        // `:38968`: `Lighting.GetColor((int)((double)pos.X + 4.0) / 16, …)`
+        // `:40035`: `Lighting.GetColor((int)((double)pos.X + 4.0) / 16, …)`
         // as XNA bytes (the gore-pass convention, `render/gore.rs`).
         let raw = light_at(light, d.position + Vec2::splat(4.0));
-        // `Lighting.GetColor`'s `GlobalBrightness` multiply (`Lighting.cs:224`).
+        // `Lighting.GetColor`'s `GlobalBrightness` multiply (`Lighting.cs:230`).
         let num = brightness * 255.0;
         let byte = |v: f32| ((v * num) as i32).min(255).max(0) as u8;
         let new_color = tr_core::particles::Color::new(
@@ -1879,7 +2000,7 @@ pub(crate) fn draw_splashes(
             255,
         );
         let tint = tr_core::dust_table::get_alpha(&d, new_color);
-        // `:38849`/`:39005`: the visual scale and rotation (304-only pins
+        // `:40087`/`:40072`: the visual scale and rotation (304-only pins
         // never fire for this family).
         let scale = tr_core::dust_table::get_visual_scale(&d);
         let rot = tr_core::dust_table::get_visual_rotation(&d);
@@ -1887,7 +2008,7 @@ pub(crate) fn draw_splashes(
         else {
             continue;
         };
-        // The `(4, 4)` origin (`:39005`): XNA rotates about `position` with
+        // The `(4, 4)` origin (`:40072`): XNA rotates about `position` with
         // the origin scaled by scale·zoom — the rotated top-left is
         // `anchor − R(rot)·(origin·scale·zoom)` (the gore `plan_quad`
         // emulation, `render/gore.rs:190-200`).
@@ -1912,7 +2033,7 @@ pub(crate) fn draw_splashes(
             tint.a as f32 / 255.0,
         ];
         r.push_fx_sprite_rot(pos, size, uv, tint_f, rot);
-        // `:39006-39012`: the overlay only when the spawn colour is packed
+        // `:40073-40080`: the overlay only when the spawn colour is packed
         // non-zero — rain spawns `default(Color)`, so this arm is dead here
         // but kept verbatim for the family's other future spawners.
         if d.color != tr_core::particles::Color::default() {
@@ -1932,7 +2053,7 @@ pub(crate) fn draw_splashes(
                 );
             }
         }
-        // `:39015-39017`: `newColor == Color.Black` deactivates — XNA's
+        // `:40082-40085`: `newColor == Color.Black` deactivates — XNA's
         // Black is `(0, 0, 0, 255)` (packed 0xFF000000), so only an
         // alpha-0 dust in full dark dies; a faded dust in the dark draws
         // invisibly and survives, exactly like the C#.
@@ -1942,11 +2063,11 @@ pub(crate) fn draw_splashes(
     }
 }
 
-/// `Main.DrawDust`'s on-screen cull rect (`Main.cs:38832`, g67b `2c452eddb`
+/// `Main.DrawDust`'s on-screen cull rect (`Main.cs:39881`, g67b `2c452eddb`
 /// fold): the ±1000/±1050 slack box off `Main.screenPosition` —
 /// `(screenX-1000, screenY-1050, screenWidth+2000, screenHeight+2100)`.
-/// `:38831`'s ±500/±50 box is overwritten before the loop; the trail
-/// types' `:38845` restore copies the SAME wide rect back, so one rect
+/// `:39880`'s ±500/±50 box is overwritten before the loop; the trail
+/// types' `:39894` restore copies the SAME wide rect back, so one rect
 /// covers the whole family. World px, no zoom term. Returns `(x, y, w, h)`.
 pub(crate) fn splash_cull_rect(screen_pos: Vec2, screen: Vec2) -> (i32, i32, i32, i32) {
     (
@@ -1957,9 +2078,9 @@ pub(crate) fn splash_cull_rect(screen_pos: Vec2, screen: Vec2) -> (i32, i32, i32
     )
 }
 
-/// `Main.cs:38847`: `new Rectangle((int)pos.X, (int)pos.Y, 4, 4).Intersects(rect)`
+/// `Main.cs:39896`: `new Rectangle((int)pos.X, (int)pos.Y, 4, 4).Intersects(rect)`
 /// — XNA's strict-`<` intersection on both axes (the `Dust.cs:98` spawn-cull
-/// convention). A miss means the `:39020-39022` else arm deactivates the dust.
+/// convention). A miss means the `:40087-40090` else arm deactivates the dust.
 pub(crate) fn dust_in_cull_rect(position: Vec2, rect: (i32, i32, i32, i32)) -> bool {
     let (rx, ry, rw, rh) = rect;
     let sx = position.x as i32;
@@ -1968,11 +2089,19 @@ pub(crate) fn dust_in_cull_rect(position: Vec2, rect: (i32, i32, i32, i32)) -> b
 }
 // W4-g11: the `rain_zone` surface approximation retired with `spawn_snow` —
 // `Main.snowing()` gates on `SceneMetrics.SnowTileCount`/`SurfaceAtmospherics`
-// (`Main.cs:13040`), not a camera-column probe.
+// (`Main.cs:13305`), not a camera-column probe.
 
 /// `Lighting.GetColor` for a world-space point. A sample outside the processed
 /// light rect returns `Vector3.Zero` in the C# (`LightingEngine.cs:65-74`) —
 /// [`LightMap::get`] already does that, so the coordinates are not clamped.
+///
+/// KNOWN GAP (a17-rain-05-6): the empty-map arm below returns full-bright
+/// `[1.0; 3]`, which has NO C# counterpart (`Lighting.cs:222-250` returns
+/// `Color.White` only under `Main.gameMenu`; the engine's out-of-rect value is
+/// zero). Dropping the arm to `[0.0; 3]` is the C# shape, but every other
+/// caller shares this helper (`dust_draw`, `sand`, `snow`, `minecart`,
+/// `projectile`) and `dust_draw.rs`'s `a_bright_dust_survives_the_black_kill`
+/// witness pins the white read — a cross-file change.
 pub(crate) fn light_at(light: &LightMap, p: Vec2) -> [f32; 3] {
     if light.w <= 0 || light.h <= 0 {
         return [1.0; 3];
@@ -2048,12 +2177,46 @@ mod tests {
     }
 
     /// The live splash-dust population (`dustWater()`'s family,
-    /// `Dust.cs:402-418`).
+    /// `Dust.cs:410-426`).
     fn splash_count(pool: &tr_core::particles::DustPool) -> usize {
         pool.slots()[..tr_core::particles::DUST_SENTINEL]
             .iter()
             .filter(|d| d.active && is_splash_type(d.dust_type))
             .count()
+    }
+
+    /// The PRODUCTION splash-physics arm: `Dust.UpdateDust`'s
+    /// `308|33|52|266|98..=105|123|288` block (`Dust.cs:1909-1949`) through
+    /// `tr_core::dust_physics::type_chain` — the same copy the shared
+    /// `update_dust` loop runs (`particles.rs:465`). The g67 witnesses drive
+    /// the executed code instead of a local duplicate.
+    fn splash_chain(d: &mut tr_core::particles::Dust, world: &World) {
+        let solid = |p: Vec2, w: f32, h: f32| {
+            crate::player::Player::solid_collision(world, p.x, p.y, w, h)
+        };
+        let wet = |p: Vec2, w: f32, h: f32| {
+            crate::player::wet_collision(world, p.x, p.y, w, h)
+        };
+        let light = |_: i32, _: i32| tr_core::particles::Color::default();
+        let mut spawns: Vec<tr_core::dust_physics::DustChildSpawn> = Vec::new();
+        let mut sand = 0;
+        let mut snow = 0;
+        let mut rng = tr_core::UnifiedRandom::new(0);
+        let mut env = tr_core::dust_physics::DustPhysicsEnv {
+            world,
+            show_sandstorm_visuals: false,
+            player_vx: 0.0,
+            player_vy: 0.0,
+            player_wet: false,
+            player_center: Vec2::ZERO,
+            solid_collision: &solid,
+            wet_collision: &wet,
+            light_color: &light,
+            spawns: &mut spawns,
+            sand_storm_count: &mut sand,
+            snow_dust: &mut snow,
+        };
+        tr_core::dust_physics::type_chain(d, &mut rng, &mut env);
     }
 
     #[test]
@@ -2086,9 +2249,9 @@ mod tests {
 
     /// W4-g73 retire phase (re-grafted at batch-K onto d130's RainInputs
     /// shape) — `Rain.NewRain` reads the STORED `Main.waterStyle`
-    /// (`Rain.cs:205`: `type = waterStyle*3 + Next(3)`), not a spawn-time
+    /// (`Rain.cs:210`: `type = waterStyle*3 + Next(3)`), not a spawn-time
     /// camera re-derivation: the fountain head arm's colour
-    /// (`Main.cs:57390-57393`, latched by `update_rain` into
+    /// (`SceneMetrics.cs:485-530`, latched by `update_rain` into
     /// `RainInputs.water_style`) reaches the drop frame types. The fixture
     /// camera derives OCEAN (13) from the 64-wide world's edge rule — a
     /// flowing underground-desert fountain (colour 12) must override it:
@@ -2111,17 +2274,34 @@ mod tests {
             rain.update(&w, &i, 1.0 / 60.0, None);
         }
         assert!(
+            rain.drop_count() > 0,
+            "the fixture must spawn drops before the gate is witnessed"
+        );
+        assert!(
             rain.drops.iter().filter(|d| d.active).all(|d| (36..=38).contains(&d.kind)),
             "every live drop rides the fountain style 12, not the biome's 13"
         );
     }
     #[test]
     fn calm_weather_has_no_drops() {
-        let w = ground();
-        let mut rain = Rain::with_forced(9, None, true);
-        run(&mut rain, &w, 240);
-        assert_eq!(rain.drop_count(), 0);
-        assert_eq!(rain.visual_alpha(), 0.0);
+        // a17-rain-06-2: the calm switch is the load-bearing gate here, so
+        // drive the event machine directly instead of a forced, never-spawning
+        // instance (the old body could not fail with the switch removed).
+        let mut w = rain_world();
+        let mut calm = Rain::with_forced(9, None, true);
+        let state = calm.rng;
+        calm.update_time(1, &mut w, true, false, 0.0, false, false, false, 0.0, 100);
+        assert_eq!(calm.rng, state, "the calm switch skips every event roll");
+        assert_eq!(calm.max_raining(), 0.0);
+        assert!(!calm.is_raining());
+        // The same call without the switch DOES draw the first start roll, so
+        // the stream assertion above is not vacuous.
+        let mut live = Rain::with_forced(9, None, false);
+        let live_state = live.rng;
+        live.update_time(1, &mut w, true, false, 0.0, false, false, false, 0.0, 100);
+        assert_ne!(live.rng, live_state, "without the switch the first arm rolls");
+        assert_eq!(calm.drop_count(), 0);
+        assert_eq!(calm.visual_alpha(), 0.0);
     }
 
     /// One drop pinned into a fixed slot at an exact position, so the NEXT
@@ -2148,7 +2328,7 @@ mod tests {
         // below-screen kill AND the wet kill. Hand-derived on Rain's stream:
         // each kill consumes exactly ONE gate draw at quality 0 (the gate
         // fails, no splash); g67's 40128e5d reading, re-verified against
-        // Rain.cs:96-133 (docs/research/83).
+        // Rain.cs:99-136 (docs/research/83).
         // (a) below-screen: an all-air world, camera bottom + 100 = 600;
         // the drop steps to y 605 > 600, dry and on-screen-solid-free.
         let mut w = World::new("air".into(), 64, 64);
@@ -2253,7 +2433,7 @@ mod tests {
 
     #[test]
     fn snow_tiles_suppress_the_rain_budget_not_the_event() {
-        // `Rain.cs:181-182`: `num2 *= 1 - (SnowTileCount/1500)^2` — at the
+        // `Rain.cs:184-186`: `num2 *= 1 - (SnowTileCount/1500)^2` — at the
         // threshold the budget is 0 and NO drops spawn even with ZoneRain up
         // (vanilla's snowfall is `Main.snowing()`'s dust, `crate::snow`, not
         // a rain-rig mode). Half the threshold keeps 3/4 of the budget.
@@ -2264,8 +2444,10 @@ mod tests {
         for _ in 0..120 {
             full.update(&w, &i, 1.0 / 60.0, None);
         }
+        // The force pin re-arms `raining` every tick, so an `is_raining`
+        // assertion here would be tautological (a20-s20-4); the snow arm only
+        // scales the slot budget (`Rain.cs:184-186`).
         assert_eq!(full.drop_count(), 0, "the snow suppression zeroes the budget");
-        assert!(full.is_raining(), "the event itself keeps running");
 
         let mut half = Rain::with_forced(17, Some(1.0), false);
         i.snow_tile_count = tr_core::scene::thresholds::SNOW_TILE_NORMAL / 2;
@@ -2273,14 +2455,15 @@ mod tests {
             half.update(&w, &i, 1.0 / 60.0, None);
         }
         assert!(half.drop_count() > 0, "3/4 of the budget still spawns");
-        assert_eq!(full.drop_count(), 0, "no rain drops while snowing");
     }
 
-    /// W4-g11 keep-one: leaving the snow biome re-arms the rain spawn on the
-    /// next tick (the `snow_mode` flag is the only gate).
+    /// The `Rain.NewRain` budget gate (`Rain.cs:184-191`): the `atmo^9` scaling
+    /// and the `atmo < 0.4` outright zero. Vanilla has NO snow-mode rain gate —
+    /// snow only scales the slot budget (`:184-186`), so this witness pins the
+    /// atmo factor alone.
     #[test]
     fn the_atmo_gate_and_power_nine_shape_the_budget() {
-        // `Rain.cs:182-186`: `num2 = (int)(num2 * atmo^9)`, and `atmo < 0.4`
+        // `Rain.cs:187-191`: `num2 = (int)(num2 * atmo^9)`, and `atmo < 0.4`
         // zeroes it outright. At atmo 0.8 the budget is 750 * 0.8^9 ≈ 100.
         let w = ground();
         let mut low = Rain::with_forced(19, Some(1.0), false);
@@ -2307,7 +2490,7 @@ mod tests {
 
     #[test]
     fn the_fall_velocity_reads_the_live_wind() {
-        // `Rain.cs:91-94` + `:203-204`: `velocity = (windSpeedCurrent * 18,
+        // `Rain.cs:94-97` + `:208-209`: `velocity = (windSpeedCurrent * 18,
         // 14) * scale`, `rotation = atan2(v.X, -v.Y)` — the frozen seed-time
         // wind snapshot + sine term are retired (W4-d130).
         let w = ground();
@@ -2323,18 +2506,36 @@ mod tests {
             rain.update(&w, &i, 1.0 / 60.0, None);
         }
         assert!(rain.drop_count() > 0);
+        // The C# reads the LIVE `Main.windSpeedCurrent` at spawn (`Rain.cs:96`),
+        // so change it between ticks: a construction-time snapshot would leave
+        // every later drop on the old value. Free slot 0 so the tick definitely
+        // takes one new spawn (the first inactive slot is chosen).
+        rain.drops[0].active = false;
+        i.wind_speed_current = -0.8;
+        rain.update(&w, &i, 1.0 / 60.0, None);
+        let mut new_wind_drops = 0;
         for d in rain.drops.iter().filter(|d| d.active) {
+            let old = 0.5 * 18.0 * d.scale;
+            let new = -0.8 * 18.0 * d.scale;
             assert!(
-                (d.vel.x - 0.5 * 18.0 * d.scale).abs() < 1e-4,
-                "vx {} != wind*18*scale {}",
+                (d.vel.x - old).abs() < 1e-4 || (d.vel.x - new).abs() < 1e-4,
+                "vx {} is neither wind 0.5 ({}) nor wind -0.8 ({})",
                 d.vel.x,
-                0.5 * 18.0 * d.scale
+                old,
+                new
             );
+            if (d.vel.x - new).abs() < 1e-4 {
+                new_wind_drops += 1;
+            }
             assert!((d.vel.y - 14.0 * d.scale).abs() < 1e-4);
             assert!((d.rot - d.vel.x.atan2(-d.vel.y)).abs() < 1e-6);
             assert!((0.8..=1.2).contains(&d.scale), "scale {}", d.scale);
             assert!(d.kind < 3, "waterStyle 0 frames 0..2, got {}", d.kind);
         }
+        assert!(
+            new_wind_drops > 0,
+            "a drop spawned after the change carries the new wind"
+        );
     }
 
     #[test]
@@ -2342,8 +2543,8 @@ mod tests {
         // One pinned tick of `MakeRain`/`NewRain` replayed straight from the
         // C# on the Rain stream: 27 attempts at the 1600-px rate
         // (`1600/1920 * 25 * 1.25 = 26.04`, `i < num` admits i = 0..26), each
-        // rolling X then Y (`Rain.cs:54-55`), then — every tile open in the
-        // fixture — the scale and frame rolls (`:202-205`). Values AND the
+        // rolling X then Y (`Rain.cs:56-57`), then — every tile open in the
+        // fixture — the scale and frame rolls (`Rain.cs:207`/`:210`). Values AND the
         // exact stream position must match.
         let w = ground();
         let mut rain = Rain::with_forced(7, Some(1.0), false);
@@ -2385,7 +2586,7 @@ mod tests {
 
     #[test]
     fn the_any_danger_throttle_cuts_the_attempt_rate() {
-        // `Rain.cs:37-45`: `num *= 0.05` under AnyDanger. At the 1600-px
+        // `Rain.cs:39-47`: `num *= 0.05` under AnyDanger. At the 1600-px
         // storm rate 26.04 → 1.302 → the float loop admits i = 0,1 → 2
         // attempts (vs 27 open). The `num2 > 1 && num < 1 → num = 1` floor
         // is count-invisible (the loop admits i=0 for any num > 0, floored
@@ -2412,7 +2613,7 @@ mod tests {
 
     #[test]
     fn the_gfx_quality_scale_bites_below_09() {
-        // `Rain.cs:176-180`: `num4 = (1 + gfxQuality)/2`; below 0.9 the
+        // `Rain.cs:179-183`: `num4 = (1 + gfxQuality)/2`; below 0.9 the
         // budget scales by it. At quality 0.5 num4 = 0.75 → 750 * 0.75 = 562.
         // An all-air world keeps the drops alive to the bottom kill, so the
         // steady-state population (~675 at the 27/tick rate) reaches past the
@@ -2440,7 +2641,7 @@ mod tests {
 
     #[test]
     fn the_draw_tint_is_the_xna_byte_chain() {
-        // `Main.cs:38813-38817`: GetColor bytes * 0.85 (byte cast), then
+        // `Main.cs:39862-39866`: GetColor bytes * 0.85 (byte cast), then
         // * (1 - shimmerAlpha) (another byte cast) — two truncations, alpha
         // included (255 * 0.85 = 216).
         let white = [1.0, 1.0, 1.0];
@@ -2469,7 +2670,7 @@ mod tests {
     fn storms_ramp_the_cloud_deck_and_lightning_decays() {
         let w = ground();
         let mut rain = Rain::with_forced(23, Some(1.0), false);
-        // The deck ramps per DRAW now (`Main.cs:59358-59373` via the
+        // The deck ramps per DRAW now (`Main.cs:61027-61042` via the
         // draw head, W4-g69) - drive the step alongside the drop-sim tick
         // with the overcast state active, exactly like the wired frame.
         for _ in 0..600 {
@@ -2491,7 +2692,7 @@ mod tests {
         for _ in 0..30 {
             rain.thunder_step(ThunderInputs::default(), &|_| false);
         }
-        // `Main.cs:58776-58781` leaves the decay slightly negative (the next
+        // `Main.cs:60410-60415` leaves the decay slightly negative (the next
         // strike's rise starts from it); no floor at zero.
         assert!(
             rain.flash.abs() < 1e-5,
@@ -2502,7 +2703,7 @@ mod tests {
 
     #[test]
     fn thunder_step_emits_one_strike_when_the_delay_runs_out() {
-        // M6-AUDIO-1: `Main.cs:58751-58766`'s strike — a delay of 1 fires its
+        // M6-AUDIO-1: `Main.cs:60379-60397`'s strike — a delay of 1 fires its
         // cue on the next tick and the strike consumes Rain's own stream
         // (the flip, the slot, the pitch — three draws per strike).
         let mut rain = Rain::with_forced(31, None, false);
@@ -2530,15 +2731,15 @@ mod tests {
         );
         assert_eq!(rain.thunder_delay, 0);
         assert_eq!(
-            rain.thunder_distance, 0,
-            "the vanilla drains it with the strike"
+            rain.thunder_distance, 4,
+            "the C# keeps the distance after a non-instant strike"
         );
         // No delay: no strike, and the stream is untouched.
         assert_eq!(rain.thunder_step(weather, &|_| false), None);
     }
 
     // E3-9/E3-10: the ambient `Main.UpdateWeather` chain is gated ONLY on
-    // `Main.IsItStorming` (`Main.cs:58782-58833`); the `noLightning` /
+    // `Main.IsItStorming` (`Main.cs:60416-60467`); the `noLightning` /
     // `moreLightning` seeds belong to `WorldGen.SpawnStormLightning`, and
     // `FlashyEffectsWorld` / `!remixWorld` gate the chain.
     #[test]
@@ -2546,7 +2747,7 @@ mod tests {
         // The chain's arming inputs: `Main.atmo == 1` (the surface band) and
         // a tile centre above the rock layer, with no pending thunder delay.
         // Every case is counted, not sampled: one arm = the flash's rising
-        // edge after `new_lightning` (`Main.cs:58708-58733`).
+        // edge after `new_lightning` (`Main.cs:60342-60369`).
         let storm = ThunderInputs {
             storming: true,
             atmo: 1.0,
@@ -2569,7 +2770,7 @@ mod tests {
         };
         let base = arms(41, storm);
         assert!(base > 0, "the classic storm roll armed");
-        // `:58710`: the "Thunder Effects" off arm suppresses `NewLightning`.
+        // `:60344`: the "Thunder Effects" off arm suppresses `NewLightning`.
         assert_eq!(
             arms(
                 41,
@@ -2581,7 +2782,7 @@ mod tests {
             0,
             "FlashyEffectsWorld off suppresses the chain"
         );
-        // The shimmer mute (`:58710`'s `!(shimmerAlpha > 0f)`).
+        // The shimmer mute (`:60344`'s `!(shimmerAlpha > 0f)`).
         assert_eq!(
             arms(
                 41,
@@ -2593,7 +2794,7 @@ mod tests {
             0,
             "shimmer mutes NewLightning"
         );
-        // `:58782`: the whole else-if is `&& !Main.remixWorld`.
+        // `:60416`: the whole else-if is `&& !Main.remixWorld`.
         assert_eq!(
             arms(
                 41,
@@ -2664,8 +2865,8 @@ mod tests {
 
     #[test]
     fn max_raining_is_the_ramp_target_not_the_visible_intensity() {
-        // `Main.maxRaining` (`Main.cs:64735`, set by `ChangeRain`) is the target
-        // the visible `cloudAlpha` ramps toward (`Main.cs:61913-61926`); the
+        // `Main.maxRaining` (`Main.cs:66571`, set by `ChangeRain`) is the target
+        // the visible `cloudAlpha` ramps toward (`Main.cs:63617-63632`); the
         // WaterDistortion rain term reads the target (`SceneState.cs:129`).
         let w = ground();
         let mut calm = Rain::with_forced(9, None, true);
@@ -2680,7 +2881,7 @@ mod tests {
         assert!(ramping.visual_alpha() < 0.8, "intensity still ramping");
 
         // A forced storm pins both (`TR_RAIN`), and the event end resets it to 0
-        // (`Main.cs:64650`, via `StopRain` from `update_time`'s drain).
+        // (`Main.cs:66469`, via `StopRain` from `update_time`'s drain).
         let mut forced = Rain::with_forced(13, Some(1.5), false);
         run(&mut forced, &w, 2);
         assert_eq!(forced.max_raining(), 1.5);
@@ -2689,7 +2890,7 @@ mod tests {
         ending.target = 0.8;
         ending.rain_time = 0;
         let mut tall = ground();
-        tall.world_surface = 200.0; // `isThereAWorldSurface` (`Main.cs:2788`)
+        tall.world_surface = 200.0; // `isThereAWorldSurface` (`Main.cs:2998`)
         ending.update_time(1, &mut tall, true, false, 0.0, false, false, false, 0.0, 100);
         assert_eq!(ending.max_raining(), 0.0);
         assert!(!ending.is_raining());
@@ -2706,7 +2907,7 @@ mod tests {
         assert!(a > 0.1 && a < 0.5, "ramp {a}");
     }
 
-    /// W4-d130 final — the ramp's TWO arms (`Main.cs:61911-61937`): the
+    /// W4-d130 final — the ramp's TWO arms (`Main.cs:63615-63641`): the
     /// raining arm chases `maxRaining` in BOTH directions with the
     /// overshoot snap; the NOT-raining arm decays toward 0 ignoring
     /// `maxRaining` entirely.
@@ -2721,7 +2922,7 @@ mod tests {
         start.target = 0.8;
         start.update(&w, &i, step, None);
         assert!((start.intensity - 0.0005).abs() < 1e-9);
-        // The ChangeRain DOWN-shift while still raining (`:61913-61919`):
+        // The ChangeRain DOWN-shift while still raining (`:63617-63623`):
         // intensity 0.8, new target 0.3 — the ramp walks DOWN and snaps
         // at the target (no overshoot below it).
         let mut down = Rain::with_forced(11, None, false);
@@ -2729,15 +2930,15 @@ mod tests {
         down.target = 0.3;
         down.intensity = 0.3002;
         down.update(&w, &i, step, None);
-        assert_eq!(down.intensity, 0.3, "the overshoot snap (`:61916-61919`)");
-        // The up-shift snap (`:61924-61927`).
+        assert_eq!(down.intensity, 0.3, "the overshoot snap (`:63620-63623`)");
+        // The up-shift snap (`:63628-63631`).
         let mut up = Rain::with_forced(11, None, false);
         up.raining = true;
         up.target = 0.3;
         up.intensity = 0.2998;
         up.update(&w, &i, step, None);
         assert_eq!(up.intensity, 0.3, "the up overshoot snap");
-        // The rain-STOP decay (`:61930-61937`): NOT raining with a stale
+        // The rain-STOP decay (`:63634-63641`): NOT raining with a stale
         // NON-ZERO maxRaining — the C# ignores the target and decays to 0.
         // (StopRain zeroes the target in the live flow; this pins the arm
         // itself, the shape the earlier clamp-toward-target lacked.)
@@ -2748,7 +2949,7 @@ mod tests {
         dry.update(&w, &i, step, None);
         assert!((dry.intensity - 0.0005).abs() < 1e-9, "decays DOWN, not up");
         dry.update(&w, &i, step, None);
-        assert_eq!(dry.intensity, 0.0, "the 0 floor (`:61933-61936`)");
+        assert_eq!(dry.intensity, 0.0, "the 0 floor (`:63637-63640`)");
         // The floor holds — no negative drift on further dry ticks.
         dry.update(&w, &i, step, None);
         assert_eq!(dry.intensity, 0.0);
@@ -2802,7 +3003,7 @@ mod tests {
     #[test]
     fn test_DW_1_1_thunder_arm_runs_once_per_tick_not_per_day_rate_iteration() {
         // `Main.UpdateWeather`'s lightning chain sits in the
-        // `currentDayRateIteration == 0` arm (`Main.cs:58739`), so a dial
+        // `currentDayRateIteration == 0` arm (`Main.cs:60373`), so a dial
         // fast-forward (dayRate 60) must advance it once per world tick —
         // here 3 → 2, not 3 → 0 with a re-arm.
         use crate::app::flow::front_flow_tests::flow_app;
@@ -2840,44 +3041,46 @@ mod tests {
     }
 
     /// A `ground()` world above the `isThereAWorldSurface` gate
-    /// (`Main.worldSurface > 50.0`, `Main.cs:2788`) so `update_time` runs.
+    /// (`Main.worldSurface > 50.0`, `Main.cs:2998`) so `update_time` runs.
     fn rain_world() -> World {
         let mut w = ground();
         w.world_surface = 200.0;
         w
     }
 
-    /// Mirrors `Main.StartRain`'s full draw sequence (`Main.cs:64659-64738`)
+    /// Mirrors `Main.StartRain`'s full draw sequence (`Main.cs:66478-66546`)
     /// on the replay stream: the coin arm (`RollLuck(25)` at luck 0 — one
     /// draw — plus the `Next(75,151)` roll on a hit), the `rainTime` ladder
-    /// (`:64676-64701`), the strength ladder (`:64703-64719`), then
-    /// `ChangeRain`'s lowest band (`:64730` — the replay's callers pass
+    /// (`:66496-66522`), the strength ladder (`:66523-66539`), then
+    /// `ChangeRain`'s lowest band (`:66555-66566` — the replay's callers pass
     /// numClouds 100 / cloudBGActive 0, so `numClouds > 150`/`> 100` are
     /// false). Returns the
     /// expected `(rainTime, maxRaining, final stream state)`.
-    /// The coin-rain gate's head (`Main.cs:64666-64673`) as the C# branch
+    /// The coin-rain gate's head (`Main.cs:66483-66494`) as the C# branch
     /// shape: luck 0 takes the plain `Next(25)` (one draw), luck 1.0 always
     /// takes the hit branch (float gate + inner `Next(12, 25)` + outer
-    /// `Next(inner, 25)`); the coin value is consumed-but-not-spawned on a
+    /// `Next(inner)`); the coin value is consumed-but-not-spawned on a
     /// hit either way.
     fn replay_start_rain_head(r: &mut StreamReplay, player_luck: f32) {
         if player_luck > 0.0 {
             let _gate = r.next_u64(); // `NextFloat() < luck` — always true at 1.0
             let inner = r.next(12, 25); // `Next(range / 2, range)`
-            let outer = r.next(inner, 25); // `Next(inner, range)`
+            // `Luck.cs:9`: `Main.rand.Next(Main.rand.Next(range / 2, range))`
+            // — the OUTER draw is `Next(inner)` = 0..inner, not inner..25.
+            let outer = r.next(0, inner);
             if outer == 0 {
-                let _coin = r.next(75, 151); // `Main.cs:64672` — consumed
+                let _coin = r.next(75, 151); // `Main.cs:66492` — consumed
             }
         } else if r.next(0, 25) == 0 {
-            let _coin = r.next(75, 151); // `Main.cs:64672` — consumed
+            let _coin = r.next(75, 151); // `Main.cs:66492` — consumed
         }
     }
 
-    /// The post-gate rainTime ladder + ChangeRain band (`Main.cs:64678+`),
+    /// The post-gate rainTime ladder + ChangeRain band (`Main.cs:66498+`),
     /// shared by the luck-0 and luck-1 replays.
     fn replay_start_rain_tail(r: &mut StreamReplay) -> (i32, f32, u64) {
         let num3 = 86400 / 24;
-        let mut num4 = r.next((num3 * 8) as u64, 86400) as i64; // `:64678`
+        let mut num4 = r.next((num3 * 8) as u64, 86400) as i64; // `:66498`
         if r.next(0, 3) == 0 {
             num4 += r.next(0, num3 as u64) as i64;
         }
@@ -2909,7 +3112,7 @@ mod tests {
         if r.next(0, 5) == 0 {
             num5 += 0.2;
         }
-        // `Main.cs:64730`, band 3.
+        // `Main.cs:66565`, band 3.
         let val = if r.next(0, 3) != 0 {
             r.next(5, 31) as f32 * 0.01
         } else {
@@ -2926,7 +3129,7 @@ mod tests {
 
     #[test]
     fn test_DW_2_1_start_rain_ladder_matches_the_csharp_replay() {
-        // The ladder of `Main.StartRain` (`Main.cs:64659-64727`) replayed
+        // The ladder of `Main.StartRain` (`Main.cs:66478-66546`) replayed
         // straight from the C# — values AND exact stream position must match
         // at pinned seeds covering both coin-arm outcomes and fired/skipped
         // bonus gates.
@@ -2949,7 +3152,7 @@ mod tests {
 
     #[test]
     fn test_DW_2_1_change_rain_band_gates_pick_by_live_cloud_statics() {
-        // `Main.cs:64730`: the bands gate on `cloudBGActive >= 1f ||
+        // `Main.cs:66555`: the bands gate on `cloudBGActive >= 1f ||
         // (double)numClouds > 150.0`, then `(double)numClouds > 100.0` —
         // W4-g69: both inputs are the LIVE CloudField statics now, so all
         // three bands are reachable (the stand-in kept the middle dead).
@@ -3038,7 +3241,7 @@ mod tests {
         assert!(!rain.is_raining());
         assert_eq!(rain.max_raining(), 0.0);
         assert_eq!(rain.rain_time, 0);
-        // `Main.cs:64652-64655`: without `instant` the visible `cloudAlpha`
+        // `Main.cs:66471-66474`: without `instant` the visible `cloudAlpha`
         // decays through the ramp — `StopRain` leaves the field alone.
         rain.intensity = 0.5;
         rain.stop_rain(&mut w);
@@ -3047,7 +3250,7 @@ mod tests {
 
     #[test]
     fn test_DW_2_2_start_denominator_8280_at_day_rate_60_vs_496800_at_1() {
-        // `Main.cs:64892` + `:64912`: `num2 = 86400 / max(1, dayRate)`; the
+        // `Main.cs:66728` + `:66749`: `num2 = 86400 / max(1, dayRate)`; the
         // first start arm rolls `Next((int)(num2 * 5.75))` — 1440·5.75 = 8280
         // at dayRate 60, 86400·5.75 = 496800 at dayRate 1. A first draw
         // ≡ 0 mod 8280 but not mod 496800 starts the rain only at dayRate 60.
@@ -3064,12 +3267,9 @@ mod tests {
 
         let mut slow = Rain::with_forced(fire_at_60, None, false);
         slow.update_time(1, &mut w, true, false, 0.0, false, false, false, 0.0, 100);
-        assert!(fast.is_raining(), "the ×5.75 roll hit at dayRate 60");
-
-        let mut slow = Rain::with_forced(fire_at_60, None, false);
         assert!(
             !slow.is_raining(),
-            "dayRate 1 rolls the plain 86400·5.75 denominator"
+            "dayRate 1: the 8280-only seed misses the 496800 denominator"
         );
 
         // A draw ≡ 0 mod 496800 hits BOTH denominators (496800 = 8280 × 60) —
@@ -3082,7 +3282,6 @@ mod tests {
         assert!(both_fast.is_raining());
         let mut both_slow = Rain::with_forced(fire_at_both, None, false);
         both_slow.update_time(1, &mut w, true, false, 0.0, false, false, false, 0.0, 100);
-        assert!(both_fast.is_raining());
         assert!(
             both_slow.is_raining(),
             "the plain 86400 shape fired at dayRate 1"
@@ -3091,7 +3290,7 @@ mod tests {
 
     #[test]
     fn test_DW_2_2_rain_time_zero_boundary_stops_rain_without_rolling() {
-        // `Main.cs:64874-64886`: the drain hits `rainTime <= 0` (exactly 0 is
+        // `Main.cs:66710-66724`: the drain hits `rainTime <= 0` (exactly 0 is
         // the boundary) → `StopRain`, and the `else if` roll is never
         // evaluated — the stream stays put.
         let mut w = rain_world();
@@ -3103,7 +3302,7 @@ mod tests {
         rain.update_time(1, &mut w, true, false, 0.0, false, false, false, 0.0, 100);
         assert!(!rain.is_raining());
         assert_eq!(rain.max_raining(), 0.0);
-        assert_eq!(rain.rain_time, 0, "StopRain pins rainTime to 0 (`:64648`)");
+        assert_eq!(rain.rain_time, 0, "StopRain pins rainTime to 0 (`:66467`)");
         assert_eq!(rain.rng, state, "no roll is consumed on the stop arm");
 
         // One tick above the boundary survives and rolls (`rainTime` 2 → 1).
@@ -3116,7 +3315,7 @@ mod tests {
         assert_eq!(alive.rain_time, 1);
     }
 
-    /// W4-f39 (folded, final phase) — the `:64868-64871` lanterns-up arm:
+    /// W4-f39 (folded, final phase) — the `:66704-66707` lanterns-up arm:
     /// a lantern night STOPS the rain at once — no `rainTime` drain, no
     /// strength-change roll, the stream untouched.
     #[test]
@@ -3128,13 +3327,13 @@ mod tests {
         rain.rain_time = 50_000;
         let state = rain.rng;
         rain.update_time(1, &mut w, true, false, 0.0, false, true, false, 0.0, 100);
-        assert!(!rain.is_raining(), "LanternsUp → StopRain (`:64870`)");
+        assert!(!rain.is_raining(), "LanternsUp → StopRain (`:66706`)");
         assert_eq!(rain.max_raining(), 0.0);
         assert_eq!(rain.rain_time, 0, "StopRain pins rainTime, not the drain");
         assert_eq!(rain.rng, state, "no strength roll on the lantern arm");
     }
 
-    /// W4-c39 (graft, research/114 §13) — the `:64825-64831` head clamp:
+    /// W4-c39 (graft, research/114 §13) — the `:66661-66668` head clamp:
     /// `UpdateTime`'s head clears `cloudBGActive` while the lanterns are up
     /// — BEFORE the ladybug drain and the rain branches, draw-free. The
     /// `numClouds` cap at 30 is outcome-neutral (the 100 stand-in's
@@ -3148,9 +3347,9 @@ mod tests {
         rain.lady_bug_rain_boost = 100;
         let state = rain.rng;
         rain.update_time(1, &mut w, true, false, 0.0, false, true, false, 0.0, 100);
-        // `Main.cs:64825-64831` clamps the cloudBGActive TRIGGER, not the
+        // `Main.cs:66661-66668` clamps the cloudBGActive TRIGGER, not the
         // `cloudBGAlpha` opacity: the deck keeps its value and fades through
-        // the per-draw ramp (`:59358-59373`).
+        // the per-draw ramp (`:61027-61042`).
         assert_eq!(rain.cloud_bg(), 0.8, "the lantern head leaves cloudBGAlpha");
         assert_eq!(rain.lady_bug_rain_boost, 99, "the drain still runs");
         assert_eq!(rain.rng, state, "the clamp draws nothing");
@@ -3161,7 +3360,7 @@ mod tests {
         assert_eq!(plain.cloud_bg(), 0.8);
     }
 
-    /// W4-f39 (folded, final phase) — the `:64890` gate on the start arms:
+    /// W4-f39 (folded, final phase) — the `:66726` gate on the start arms:
     /// `!slimeRain && !LanternsUp && !NextNightIsLanternNight`. Each flag
     /// closes the arms BEFORE any roll — a fire-seeded stream stays put.
     #[test]
@@ -3187,8 +3386,8 @@ mod tests {
 
     #[test]
     fn test_update_time_night_start_roll_fires_without_a_day_time_gate() {
-        // `Main.cs:64912-64923`: the start arms carry no `Main.dayTime` gate —
-        // only the slime-rain roll at `:64925` is day-gated, and that block is
+        // `Main.cs:66749-66761`: the start arms carry no `Main.dayTime` gate —
+        // only the slime-rain roll at `:66762` is day-gated, and that block is
         // M4. A hit on the ×5.75 bound starts rain regardless of time of day.
         let mut w = rain_world();
         let fire = (1..8_000_000u64)
@@ -3202,8 +3401,8 @@ mod tests {
 
     #[test]
     fn test_lady_bug_boost_drains_by_day_rate_and_arms_the_third_start_roll() {
-        // `Main.cs:64833-64836`: the boost drains by dayRate per tick (the
-        // setter side — M4 ladybug deaths — is inert); `:64920-64922`: the
+        // `Main.cs:66669-66672`: the boost drains by dayRate per tick (the
+        // setter side — M4 ladybug deaths — is inert); `:66757-66759`: the
         // third start arm only rolls while the boost is up, after the first
         // arm missed and with the storm gate down (`cloud_bg` 0 skips the
         // second arm's roll entirely).
@@ -3232,9 +3431,6 @@ mod tests {
 
         let mut quiet = Rain::with_forced(fire, None, false);
         quiet.update_time(60, &mut w, true, false, 0.0, false, false, false, 0.0, 100);
-        assert!(rain.is_raining(), "the ladybug arm fired");
-
-        let mut quiet = Rain::with_forced(fire, None, false);
         assert!(
             !quiet.is_raining(),
             "boost 0 gates the third arm before its roll"
@@ -3243,10 +3439,10 @@ mod tests {
 
     #[test]
     fn test_DW_2_3_cloud_alpha_ramp_moves_60x_at_day_rate_60() {
-        // `Main.cs:61902-61924`: `num5 = 0.0005 * max(1, dayRate)` per step
+        // `Main.cs:63605-63634`: `num5 = 0.0005 * max(1, dayRate)` per step
         // toward `maxRaining` — one visual tick at dayRate 60 moves 60× the
         // dry constant. The storm deck's own ramp is per-draw now
-        // (`cloud_bg_draw_step`, `Main.cs:59358-59373`) — witnessed below.
+        // (`cloud_bg_draw_step`, `Main.cs:61027-61042`) — witnessed below.
         let w = ground();
         let step = 1.0 / 60.0;
         let mut i = inputs();
@@ -3275,7 +3471,7 @@ mod tests {
 
         // The storm deck (`cloudBGAlpha`) no longer rides the drop-sim tick:
         // `cloud_bg_draw_step` runs per DRAW at the C# rate —
-        // `0.0005 * dayRate` RAW (`Main.cs:59360/59368`), toward 1 while
+        // `0.0005 * dayRate` RAW (`Main.cs:61029/61037`), toward 1 while
         // cloudBGActive > 0 and toward 0 otherwise (W4-g69 deviation fix).
         let mut deck = Rain::with_forced(11, None, false);
         i.day_rate = 60;
@@ -3298,7 +3494,7 @@ mod tests {
 
     #[test]
     fn w4_g69_cloud_bg_draw_step_replays_the_csharp_ramp() {
-        // `Main.cs:59358-59373` verbatim: active > 0 climbs 0.0005*dayRate
+        // `Main.cs:61027-61042` verbatim: active > 0 climbs 0.0005*dayRate
         // capped at 1; active <= 0 falls the same step floored at 0; the
         // RAW dayRate 0 freezes it (no max(1, …) — the C# multiplies the
         // unclamped static).
@@ -3369,7 +3565,7 @@ mod tests {
     }
 
     /// W4-f39 Phase B compose (d130 retire) — the anniversary coin-rain range
-    /// (`Main.cs:64663-64667`): `tenthAnniversaryWorld && !getGoodWorld`
+    /// (`Main.cs:66482-66487`): `tenthAnniversaryWorld && !getGoodWorld`
     /// narrows `RollLuck(range)` from 25 to 5. The DRAW COUNT at luck 0 is
     /// unchanged (one `Next(range)`, plus the coin draw on a hit) — only the
     /// denominator moves. WRITTEN NOT RUN (code-only).
@@ -3416,7 +3612,7 @@ mod tests {
 
     #[test]
     fn test_DW_2_4_coin_rain_roll_is_consumed_without_a_spawn() {
-        // `Main.cs:64668-64673`: on a `RollLuck(25)` hit the coin value
+        // `Main.cs:66488-66494`: on a `RollLuck(25)` hit the coin value
         // (`Next(75,151) * 100 * 100 * maxTilesX/4200f`) is stored into
         // `World.coin_rain` (W4-f45) but never spawned — coin projectiles are
         // unported (M2/M4). The stream position proves both draws happened; the
@@ -3440,18 +3636,19 @@ mod tests {
         let num = 64.0f32 / 4200.0; // `ground()` is 64 tiles wide
         let want_coin_rain = ((coin as i32 * 100 * 100) as f32 * num) as i32;
         assert_eq!(w.coin_rain, want_coin_rain, "coinRain stored (W4-f45)");
-        // `StopRain` zeroes it (`Main.cs:64651`).
+        // `StopRain` zeroes it (`Main.cs:66470`).
         rain.stop_rain(&mut w);
         assert_eq!(w.coin_rain, 0, "StopRain clears coinRain");
     }
 
     #[test]
     fn test_DW_3_4_coin_rain_luck_selects_the_branch_without_reordering() {
-        // DW-3.4 — `Main.cs:64668` rides the real player luck: at luck 1.0
+        // DW-3.4 — `Main.cs:66487` rides the real player luck: at luck 1.0
         // the hit branch always fires and consumes its 3 draws (float gate +
-        // inner Next(12, 25) + outer Next(inner, 25)) where luck 0 consumes
-        // the single plain Next(25) — the same stream, branch-selected, no
-        // reordering; the ladder tail behind the gate is unchanged.
+        // inner Next(12, 25) + outer Next(inner) — `Luck.cs:9`), where luck 0
+        // consumes the single plain Next(25) — the same stream,
+        // branch-selected, no reordering; the ladder tail behind the gate is
+        // unchanged.
         let mut w = rain_world();
         for seed in [42u64, 1337, 90_210, 271_828] {
             let mut rain = Rain::with_forced(seed, None, false);
@@ -3497,8 +3694,8 @@ mod tests {
     // g67 `40128e5d`'s seven witnesses, adapted to this branch's fixed
     // 750-slot pool (`pin_drop` instead of the compacted-Vec push, quality
     // through `RainInputs` instead of the `Rain.gfx_quality` field) per
-    // docs/research/83 §3. Derived by hand from the C# (`Rain.cs:96-133`,
-    // `Dust.cs:75-256`'s default block, `Dust.cs:1834-1874`) over the port's
+    // docs/research/83 §3. Derived by hand from the C# (`Rain.cs:99-136`,
+    // `Dust.cs:75-256`'s default block, `Dust.cs:1909-1949`) over the port's
     // splitmix seam (`app/frame.rs`'s `SplitmixRand`): one `next_rand` step
     // per draw, the 53-bit sample, the C# `Next` conversions.
 
@@ -3545,8 +3742,11 @@ mod tests {
         let ctx = splash_ctx();
         // Replay the expected stream on a twin of Rain's seeded state.
         let mut twin = rain.rng;
-        let gate = (crate::app::next_rand(&mut twin) % 100) as f32;
-        assert!(gate < 100.0, "full quality: the gate always passes");
+        // `Rain.cs:123`: the gate is `Main.rand.Next(100) < gfxQuality * 100f`.
+        // This draw is the stream advance the twin below must match; at quality
+        // 1 the comparison is unconditionally true, so asserting the sample is
+        // tautological (`x % 100` is always < 100) — a20-s22-1.
+        let _gate = crate::app::next_rand(&mut twin);
         // The default block, `Dust.cs:153-193` through SplitmixRand.
         let mut sr = crate::app::SplitmixRand(&mut twin);
         use tr_core::particles::DustRng;
@@ -3680,11 +3880,15 @@ mod tests {
         assert_eq!(splash_count(&pool), 1, "wet impacts splash too");
     }
 
-    /// g67 witness — `water_splash_arm` (`Dust.cs:1834-1874`), the
+    /// g67 witness — the production splash arm (`Dust.cs:1909-1949`) through
+    /// `tr_core::dust_physics::type_chain` (the executed shared copy), the
     /// no-gravity spray on a dry, still-X splash: the solid probe zeroes
     /// nothing (open air), the spin +0.5 then the −0.01 nibble, the fade
     /// pair (+2 alpha, −0.005 scale), the sign-picked +0.2 spin, the +0.03
-    /// grow, the ×1.05 X stretch and the +0.15 sink. No RNG draws.
+    /// grow, the ×1.05 X stretch and the +0.15 sink. No RNG draws. The chain
+    /// then layers the generic `:2071-2074` drag (vx ×0.99), the
+    /// `:2079-2082` rotation rebuild (`+= vx * 0.5`) and the `:2119-2129`
+    /// burn-out (−0.01 scale) — the values below include them.
     #[test]
     fn w4_g67_the_splash_arm_runs_the_1834_chain() {
         let w = World::new("air".into(), 64, 64);
@@ -3699,16 +3903,40 @@ mod tests {
             active: true,
             ..Default::default()
         };
-        let matched = water_splash_arm(&mut d, &w);
-        assert!(!matched, "FIRST-ladder arm: the gravity tail still runs");
+        // The arm is a bare statement (the FIRST-ladder sentinel is NOT data):
+        // it always runs the family ladder and never returns a match flag.
+        splash_chain(&mut d, &w);
         // Still X: rotation +0.5, scale −0.01; fade +2/−0.005; noGravity:
         // X ≥ 0 → +0.2 spin, +0.03 scale, ×1.05 X, +0.15 Y.
         assert_eq!(d.alpha, 40);
-        assert!((d.scale - (0.6 - 0.01 - 0.005 + 0.03)).abs() < 1e-6);
+        assert!((d.scale - (0.6 - 0.01 - 0.005 + 0.03 - 0.01)).abs() < 1e-6);
         assert!((d.rotation - 0.7).abs() < 1e-6);
         assert_eq!(d.velocity.x, 0.0);
         assert!((d.velocity.y - (-1.0 + 0.15)).abs() < 1e-6);
-        // Moving X < 0: the −0.2 spin arm, no still-X block.
+        // Still-X in a SOLID tile (`Dust.cs:1913-1916`): the toggle collapses,
+        // and the SAME spin/nibble/fade/no-gravity ladder runs after it.
+        let mut ws = World::new("air".into(), 64, 64);
+        let idx = ws.index(31, 18); // tile (31,18) covers px 496..512 × 288..304
+        ws.tiles[idx].kind = 1; // dirt — TILE_SOLID
+        ws.tiles[idx].flags |= tr_core::tile::FLAG_ACTIVE;
+        let mut d = tr_core::particles::Dust {
+            dust_type: 33,
+            position: Vec2::new(500.0, 300.0),
+            velocity: Vec2::new(0.0, -1.0),
+            alpha: 38,
+            scale: 0.6,
+            rotation: 0.0,
+            no_gravity: true,
+            active: true,
+            ..Default::default()
+        };
+        splash_chain(&mut d, &ws);
+        // 0.0 (solid) − 0.01 (still-X nibble) − 0.005 (fade) + 0.03 (grow)
+        // − 0.01 (generic burn-out).
+        assert!((d.scale - 0.005).abs() < 1e-6, "scale {}", d.scale);
+        assert!((d.rotation - 0.7).abs() < 1e-6, "the spin still runs");
+        // Moving X < 0: the −0.2 spin arm, no still-X block; the chain's drag
+        // (vx ×0.99) and rotation rebuild (`+= vx * 0.5`) follow.
         let mut d = tr_core::particles::Dust {
             dust_type: 33,
             velocity: Vec2::new(-2.0, 5.0),
@@ -3718,9 +3946,15 @@ mod tests {
             active: true,
             ..Default::default()
         };
-        water_splash_arm(&mut d, &w);
-        assert!((d.rotation - -0.2).abs() < 1e-6, "the negative-X spin");
-        assert!((d.velocity.x - -2.1).abs() < 1e-6, "×1.05");
+        splash_chain(&mut d, &w);
+        assert!(
+            (d.rotation - (-0.2 - 2.1 * 0.99 * 0.5)).abs() < 1e-6,
+            "the negative-X spin + the generic rebuild"
+        );
+        assert!(
+            (d.velocity.x - -2.1 * 0.99).abs() < 1e-6,
+            "×1.05 then the generic ×0.99 drag"
+        );
         assert!(
             (d.velocity.y - 4.15).abs() < 1e-6,
             "the >4 clamp then the +0.15 sink"
@@ -3739,10 +3973,10 @@ mod tests {
             active: true,
             ..Default::default()
         };
-        water_splash_arm(&mut d, &ww);
+        splash_chain(&mut d, &ww);
         assert_eq!(d.alpha, 60, "38 + 20 (wet) + 2 (fade)");
-        assert!((d.scale - (0.6 - 0.1 - 0.005 + 0.03)).abs() < 1e-6);
-        // The alpha-255 kill zeroes the scale (`:1852-1855`).
+        assert!((d.scale - (0.6 - 0.1 - 0.005 + 0.03 - 0.01)).abs() < 1e-6);
+        // The alpha-255 kill zeroes the scale (`Dust.cs:1925-1930`).
         let mut d = tr_core::particles::Dust {
             dust_type: 33,
             velocity: Vec2::new(1.0, 0.0),
@@ -3752,20 +3986,29 @@ mod tests {
             active: true,
             ..Default::default()
         };
-        water_splash_arm(&mut d, &w);
+        splash_chain(&mut d, &w);
         assert_eq!(d.alpha, 256);
-        assert_eq!(d.scale, 0.03, "zeroed then the +0.03 grow");
-        // A non-family type is a no-op (the hook falls through).
+        assert!(
+            (d.scale - 0.02).abs() < 1e-6,
+            "zeroed, +0.03 grow, −0.01 burn-out: {}",
+            d.scale
+        );
+        // A non-family type takes NO arm write: type 999 leaves the alpha alone
+        // and only the generic tail (burn-out −0.01) touches the scale.
         let mut d = tr_core::particles::Dust {
-            dust_type: 213,
+            dust_type: 999,
             scale: 1.0,
             alpha: 10,
             active: true,
             ..Default::default()
         };
-        let before = d;
-        assert!(!water_splash_arm(&mut d, &w));
-        assert_eq!(d, before);
+        splash_chain(&mut d, &w);
+        assert_eq!(d.alpha, 10, "no splash-arm alpha write");
+        assert!(
+            (d.scale - 0.99).abs() < 1e-6,
+            "only the generic −0.01 burn-out: {}",
+            d.scale
+        );
     }
 
     /// g67 witness — the splash family rides the SHARED `update_dust`
@@ -3917,7 +4160,7 @@ mod tests {
         assert_eq!(splash_count(&pool), 0);
     }
 
-    /// g67b witness (5c9398ea) — `NewRainForced` (`Rain.cs:135-164`): the
+    /// g67b witness (5c9398ea) — `NewRainForced` (`Rain.cs:138-167`): the
     /// budget is `maxRain` cut by `(1+q)/2` when q<0.9, ignoring
     /// cloudAlpha/snow/atmo. At q 0 the cap is 375; the 376th spawn refuses
     /// with the `maxRain` sentinel. The spawn takes the `:159-162` shape.
@@ -3946,7 +4189,7 @@ mod tests {
     }
 
     /// g67b witness (112d1b20) — `ClearRain` (`Rain.cs:22-28`) empties the
-    /// field; `IsItRaining` (`Main.cs:2597`) follows `cloudAlpha`, NOT the
+    /// field; `IsItRaining` (`Main.cs:2796`) follows `cloudAlpha`, NOT the
     /// event flag.
     #[test]
     fn w4_g67_clear_rain_and_is_it_raining_semantics() {
@@ -3968,8 +4211,8 @@ mod tests {
         assert!(!rain.is_it_raining(), "cloudAlpha 0 → not raining");
     }
 
-    /// g67b witness (2c452eddb) — the `DrawDust` cull rect (`Main.cs:38832`
-    /// / `:38847` / `:39020-39022`): the ±1000/±1050 slack box off
+    /// g67b witness (2c452eddb) — the `DrawDust` cull rect (`Main.cs:39881`
+    /// / `:39896` / `:40087-40090`): the ±1000/±1050 slack box off
     /// `screenPosition`, the 4×4 strict-`<` intersection, and the else-arm
     /// DEACTIVATION (the old widening dropped the kill). Pure geometry —
     /// both draw loops (splashes + snow 76) apply exactly this test before
@@ -3978,7 +4221,7 @@ mod tests {
     fn w4_g67_drawdust_cull_rect_is_the_wide_box_with_an_else_kill() {
         // screenPosition (0,0), screen 1600×900 → rect (-1000,-1050,3600,3000).
         let rect = splash_cull_rect(Vec2::ZERO, Vec2::new(1600.0, 900.0));
-        assert_eq!(rect, (-1000, -1050, 3600, 3000), ":38832's wide box");
+        assert_eq!(rect, (-1000, -1050, 3600, 3000), ":39881's wide box");
         // Inside: a splash near the view centre.
         assert!(dust_in_cull_rect(Vec2::new(800.0, 450.0), rect));
         // The slack margins: just inside the left/top edges still draw.
@@ -4002,7 +4245,7 @@ mod tests {
     }
 
     /// W4-g67 witness (folded `f8c4b659`, research/134 R5) — the skyblock
-    /// snow-threshold arm (`Rain.cs:181` via `SceneMetrics.SnowTileThreshold`,
+    /// snow-threshold arm (`Rain.cs:184` via `SceneMetrics.SnowTileThreshold`,
     /// `SceneMetrics.cs:154-163`): 300 snow tiles fully suppress the budget on
     /// a low-tiles skyblock world (ratio 1 → budget 0) but barely suppress on
     /// a normal world (300/1500 = 0.2 → budget 720 > the 26-attempt spawn).
@@ -4034,7 +4277,7 @@ mod tests {
     }
 
     /// W4-g67d witness (final phase 3, `7aaf66f0`) — the DrawRain light-sample
-    /// tile is `(int)(pos + 4f) >> 4` (`Main.cs:38813`), NOT the dust
+    /// tile is `(int)(pos + 4f) >> 4` (`Main.cs:39862`), NOT the dust
     /// convention's bare `pos/16`: in the 12..15 px band of a cell the `+4`
     /// crosses into the NEXT tile. The d130 draw carried the semantics inline
     /// since `ea4863d9`; this pins the extracted helper both share.

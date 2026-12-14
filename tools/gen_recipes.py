@@ -119,14 +119,15 @@ class Ctx:
         for m in re.finditer(r"public const (?:sbyte|short|ushort|int) (\w+) = (\d+);", item_cs):
             self.item_names.setdefault(int(m.group(2)), m.group(1))
 
-        m = re.search(r"Sets\.TextureCopyLoad = Sets\.Factory\.CreateIntSet\((-?\d+), ([^)]*)\);", item_cs)
-        self.tex_copy = {int(a): int(b) for a, b in re.findall(r"(\d+), (\d+)", m.group(2))} if m else {}
+        mt = re.search(r"\bTextureCopyLoad\s*=\s*(?:Sets\.)?Factory\.CreateIntSet\((-?\d+), ([^)]*)\);",
+                       item_cs)
+        self.tex_copy = {int(a): int(b) for a, b in re.findall(r"(\d+), (\d+)", mt.group(2))} if mt else {}
 
         self.tile_ids = {"None": -1}
         for m in re.finditer(r"public const ushort (\w+) = (\d+);", tile_cs):
             self.tile_ids[m.group(1)] = int(m.group(2))
 
-        m = re.search(r"Sets\.Platforms = Sets\.Factory\.CreateBoolSet\(([^)]*)\)", tile_cs)
+        m = re.search(r"\bPlatforms\s*=\s*(?:Sets\.)?Factory\.CreateBoolSet\(([^)]*)\)", tile_cs)
         self.platforms = {int(x) for x in re.findall(r"\d+", m.group(1))} if m else set()
 
         # The port's group table: c# field name -> (rust const, members).
@@ -183,8 +184,8 @@ class Ctx:
             hbody = method_body(item_body_src, re.escape(hm.group(0)))
             if hbody is None:
                 continue
-            if not re.search(r"this\.(createTile|createWall)\s*=", hbody) and not re.search(
-                r"this\.(?:DefaultTo)\w+\(", hbody
+            if not re.search(r"(?:this\.)?(createTile|createWall)\s*=", hbody) and not re.search(
+                r"(?:this\.)?DefaultTo\w+\(", hbody
             ):
                 continue
             params = []
@@ -208,7 +209,7 @@ class Ctx:
                 delegate (`DefaultToMonolith` -> `DefaultToPlaceableTile`,
                 `Item.cs:47761-47768`), so the body is interpreted line by line
                 with the call's arguments bound to the parameters."""
-                mc = re.match(r"\t+this\.(DefaultTo\w+)\(", line)
+                mc = re.match(r"\t+(?:this\.)?(DefaultTo\w+)\(", line)
                 if not (mc and mc.group(1) in self.default_helpers):
                     return False
                 if not line.rstrip().endswith(");"):
@@ -241,7 +242,7 @@ class Ctx:
                             else:
                                 env[pname] = eval_case_expr(dflt, iid, self, f"{mc.group(1)} default", env)
                     for hline in hbody.splitlines():
-                        ma = re.fullmatch(r"\t+this\.(createTile|createWall) = (.+);", hline)
+                        ma = re.fullmatch(r"\t+(?:this\.)?(createTile|createWall) = (.+);", hline)
                         if ma:
                             v = eval_expr(ma.group(2), env, self, f"Item.cs case {iid} {mc.group(1)}")
                             if v is not None:
@@ -264,7 +265,7 @@ class Ctx:
                 for line in ibody.splitlines():
                     if apply_tile_call(line, rng):
                         continue
-                    ma = re.fullmatch(r"\t+this\.(createTile|createWall) = (.+);", line)
+                    ma = re.fullmatch(r"\t+(?:this\.)?(createTile|createWall) = (.+);", line)
                     if ma:
                         table = self.cs_tiles if ma.group(1) == "createTile" else self.cs_walls
                         for iid in rng:
@@ -290,7 +291,7 @@ class Ctx:
                 # `this.DefaultToPlaceableWall(27);` and friends.
                 if apply_tile_call(line, case_ids):
                     continue
-                m = re.fullmatch(r"\t+this\.(createTile|createWall) = (.+);", line)
+                m = re.fullmatch(r"\t+(?:this\.)?(createTile|createWall) = (.+);", line)
                 if m and case_ids:
                     table = self.cs_tiles if m.group(1) == "createTile" else self.cs_walls
                     for iid in case_ids:
@@ -600,16 +601,17 @@ FOR_RE = re.compile(r"for \(int (\w+) = (-?\d+); \1 <= (\d+); \1\+\+\)\s*\n\s*\{
 FOR_LT_RE = re.compile(r"for \(int (\w+) = (-?\d+); \1 < (\d+); \1\+\+\)\s*\n\s*\{")
 FOR_ARR_RE = re.compile(r"for \(int (\w+) = 0; \1 < array\.GetLength\(0\); \1\+\+\)\s*\n\s*\{")
 ARRAY_RE = re.compile(r"int\[,\] array = new int\[\d+, ?2\]\s*\n\s*\{(.*?)\n\s*\};", re.S)
-STATUE_RE = re.compile(r"Recipe\.AddCritterStatueRecipe\(([^)]*)\);")
+STATUE_RE = re.compile(r"(?:Recipe\.)?AddCritterStatueRecipe\(([^)]*)\);")
 # The zero-arg furniture helpers and the parametric furniture-set helper. The
 # statue form is matched by STATUE_RE, `AddRecipe` is the row terminator, and
 # `AddCustomShimmerResult` lives verbatim in `shimmer.rs`; all three are kept
-# out (otherwise `min(marks)` would pick this branch on a tie).
+# out (otherwise `min(marks)` would pick this branch on a tie). The 1.4.6.2
+# decompilation drops the `Recipe.` qualifier, so it is optional here.
 HELPER_RE = re.compile(
-    r"Recipe\.(Add(?!Recipe\b|CritterStatueRecipe\b|CustomShimmerResult\b)\w+)"
+    r"(?:Recipe\.)?(Add(?!Recipe\b|CritterStatueRecipe\b|CustomShimmerResult\b)\w+)"
     r"\(([^()]*)\);"
 )
-TAIL_RE = re.compile(r"Recipe\.CreateReverseWallRecipes\(\);")
+TAIL_RE = re.compile(r"(?:Recipe\.)?CreateReverseWallRecipes\(\);")
 
 
 def inline_local_literals(body):
@@ -789,10 +791,15 @@ def parse_all(ctx):
     m = re.search(r"public static void SetupRecipes\(\)\s*\n\t\{", ctx.recipe_cs[start:])
     body = method_body(ctx.recipe_cs[start:], r"public static void SetupRecipes\(\)\s*\n\t\{")
     expanded = expand_body(body, ctx, "SetupRecipes")
+    # The 1.4.6.2 decompilation writes the static `Recipe.currentRecipe` field
+    # unqualified (`currentRecipe.createItem.SetDefaults(8);`, `Recipe.cs:610`)
+    # and calls `AddRecipe();` bare (`:616`). Qualify the field reference once
+    # so `parse_block`'s patterns and the row splitter see one canonical form.
+    expanded = re.sub(r"(?<![\w.])currentRecipe\.", "Recipe.currentRecipe.", expanded)
 
     rows = []
     env = {}
-    for chunk in expanded.split("Recipe.AddRecipe();"):
+    for chunk in re.split(r"(?:Recipe\.)?AddRecipe\(\);", expanded):
         if "Recipe.currentRecipe.createItem" not in chunk:
             # bookkeeping or empty chunk
             if re.search(r"Recipe\.currentRecipe\.", chunk):
@@ -862,7 +869,12 @@ def reverse_rows(rows, ctx):
                 tile = ctx.cs_tiles.get(cid, -1)
                 hit = tile >= 0 and tile in ctx.platforms
             if hit:
-                rev = Row(row.origin + " reverse")
+                # The derived row's provenance label is the pass that made it
+                # (`CreateReverseWallRecipes` `Recipe.cs:15148` /
+                # `CreateReversePlatformRecipes` `:15149`), matching the
+                # committed table's `// N: <item> x1, <pass>` headers.
+                rev = Row("CreateReverseWallRecipes" if want_walls
+                          else "CreateReversePlatformRecipes")
                 rev.create = [src_slot[0], src_slot[1]]
                 rev.required = [[cid, row.create[1], None]]
                 rev.tile = row.tile
@@ -882,11 +894,11 @@ def reverse_rows(rows, ctx):
 def emit(rows, ctx):
     lines = [
         "// GENERATED by `tools/gen_recipes.py` from the decompiled",
-        "// `Terraria/Recipe.cs` `SetupRecipes` (1.4.5.8) - do not edit by hand;",
-        "// rerun `python tools/gen_recipes.py`. The rows are in the C#",
-        "// registration order (the UI listing order). The file is ONE",
-        "// expression (`&[Recipe, ...]`) so `include!` can splice it into the",
-        "// `RECIPES` static.",
+        "// `Terraria/Recipe.cs` `SetupRecipes` (decompiler tree 1.4.6.2; the port",
+        "// targets 1.4.5.8) - do not edit by hand; rerun",
+        f"// `python tools/gen_recipes.py`. The {len(rows)} rows are in the C#",
+        "// registration order (the UI listing order). The file is ONE expression",
+        "// (`&[Recipe, ...]`) so `include!` can splice it into the `RECIPES` static.",
         "&[",
     ]
     for n, row in enumerate(rows):
@@ -957,7 +969,7 @@ def main():
         print(f"check ok ({len(rows)} rows)")
         return 0
 
-    OUT.write_text(text, encoding="utf-8", newline="\n")
+    OUT.write_text(text, encoding="utf-8")
     print(f"wrote {OUT} ({len(rows)} rows)")
     print(f"skipped: {len(ctx.skipped)}")
     for origin, why in ctx.skipped[:25]:

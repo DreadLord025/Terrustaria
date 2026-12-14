@@ -8,8 +8,10 @@
 //! count needed for the full research. The E-grade (the unobtainable) rows
 //! are skipped like the vanilla's `flag`.
 
-/// The (ItemID const name, needed count) rows, sorted by the name — the
-/// lookup rides [`crate::itemdata::NAMES`]'s binary search.
+/// The (ItemID const name, needed count) rows, sorted by name — the lookup
+/// binary-searches THIS table by the [`crate::itemdata::NAMES`] entry for the
+/// id (the C# keys by id directly, `CreativeItemSacrificesCatalog.cs:98`);
+/// `NAMES` itself is a direct index, never searched.
 pub static SACRIFICES: [(&str, u32); 6139] = [
     ("AHorribleNightforAlchemy", 1),
     ("AMachineforTerrarians", 1),

@@ -22,6 +22,12 @@ use tr_render::{Atlas, SpriteRenderer};
 /// legs, pants, shoes, hair. Frames are 40x56 on the 40-px-wide strips.
 /// `Default` is hand-written: the two 50-entry mount arrays exceed the
 /// `[T; N]: Default` bound for N > 32.
+///
+/// `Clone` is what the per-variant draw needs: `draw_player` clones the base
+/// set and swaps the 13 `Players[skinVar, part]` sheets for a non-zero
+/// `skinVariant` (`PlayerDrawLayers.cs:1187`; the variant chain resolves
+/// through `ui::char_creation::variant_player_assets`).
+#[derive(Clone)]
 pub(crate) struct PlayerAssets {
     pub(crate) head: Option<BgTex>,
     pub(crate) eye_whites: Option<BgTex>,
@@ -45,6 +51,10 @@ pub(crate) struct PlayerAssets {
     /// `Player_0_13`: the shirt sleeve over the back arm
     /// (`TextureAssets.Players[skinVar, 13]`, `PlayerDrawLayers.cs:1362`).
     pub(crate) arm_shirt: Option<BgTex>,
+    /// `Player_0_9` = `PlayerTextureID.ArmHand` (`Players[skinVar, 9]`): the
+    /// front hand drawn under `missingHand` (`PlayerDrawLayers.cs:3651` at
+    /// the body frame, `:3735` at the composite front-arm frame).
+    pub(crate) arm_hand: Option<BgTex>,
     pub(crate) legs: Option<BgTex>,
     pub(crate) pants: Option<BgTex>,
     pub(crate) shoes: Option<BgTex>,
@@ -67,6 +77,18 @@ pub(crate) struct PlayerAssets {
     pub(crate) wings: Vec<Option<BgTex>>,
     /// The `GlowMask` overlays `DrawPlayer_09_Wings` uses (`Glow_{id}`).
     pub(crate) wing_glow: Vec<(u16, Option<BgTex>)>,
+    /// The armor/accessory `GlowMask` overlays outside the wing family:
+    /// `PlayerDrawSet.legsGlowMask` (17/187/199/212/249/250/274/303/306/307,
+    /// `PlayerDrawSet.cs:746-806`), the ChickenBonesRobe coat glow (363,
+    /// `PlayerDrawLayers.cs:1840-1849`), the held-item glows (195/218/220) and
+    /// the Shimmer Cloak glitter (331, `:3926-3977`).
+    pub(crate) player_glow: Vec<(u16, Option<BgTex>)>,
+    /// `TextureAssets.Extra[73]` (`Images/Extra_73`): the Moon Lord leg
+    /// armor's animated 18x26 sprite (`PlayerDrawLayers.cs:1504-1538`).
+    pub(crate) extra_73: Option<BgTex>,
+    /// `TextureAssets.Extra[278]` (`Images/Extra_278`): the second legs-60
+    /// sprite (`PlayerDrawLayers.cs:1549-1555`, `:1473-1477`).
+    pub(crate) extra_278: Option<BgTex>,
     /// Armor sheets by vanilla armor slot (`TextureAssets.ArmorHead[n]` etc.,
     /// `AssetInitializer.cs:163-186`): index == the `ArmorIDs.Head/Body/Legs`
     /// slot, the full `Head.Count` / `Body.Count` / `Legs.Count` arrays. The
@@ -127,6 +149,12 @@ pub(crate) struct PlayerAssets {
     pub(crate) acc_face: [Option<BgTex>; 24],
     pub(crate) acc_hand_off: [Option<BgTex>; 19],
     pub(crate) acc_hand_on: [Option<BgTex>; 33],
+    /// The composite hand-accessory families (`Images/Accessories/
+    /// Acc_HandsOff_`/`Acc_HandsOn_`, `AssetInitializer.cs:498-505`) the
+    /// `UsesNewFramingCode` slots draw at the composite arm frames
+    /// (`PlayerDrawLayers.cs:1420-1428`/`:3845-3854`).
+    pub(crate) acc_hand_off_composite: [Option<BgTex>; 19],
+    pub(crate) acc_hand_on_composite: [Option<BgTex>; 33],
     pub(crate) acc_shoe: [Option<BgTex>; 31],
     pub(crate) acc_balloon: [Option<BgTex>; 20],
     pub(crate) acc_front: [Option<BgTex>; 18],
@@ -164,6 +192,7 @@ impl Default for PlayerAssets {
             undershirt: None,
             under_arm: None,
             arm_shirt: None,
+            arm_hand: None,
             legs: None,
             pants: None,
             shoes: None,
@@ -173,6 +202,9 @@ impl Default for PlayerAssets {
             hair_alt_styles: Vec::new(),
             wings: Vec::new(),
             wing_glow: Vec::new(),
+            player_glow: Vec::new(),
+            extra_73: None,
+            extra_278: None,
             armor_head: Vec::new(),
             armor_body: Vec::new(),
             armor_legs: Vec::new(),
@@ -191,6 +223,8 @@ impl Default for PlayerAssets {
             acc_face: [None; 24],
             acc_hand_off: [None; 19],
             acc_hand_on: [None; 33],
+            acc_hand_off_composite: [None; 19],
+            acc_hand_on_composite: [None; 33],
             acc_shoe: [None; 31],
             acc_balloon: [None; 20],
             acc_front: [None; 18],
@@ -255,6 +289,7 @@ pub(crate) fn make_player_assets(atlas: &Atlas) -> PlayerAssets {
         undershirt: sky_tex(atlas, "Player_0_5", None),
         under_arm: sky_tex(atlas, "Player_0_8", None),
         arm_shirt: sky_tex(atlas, "Player_0_13", None),
+        arm_hand: sky_tex(atlas, "Player_0_9", None),
         legs: sky_tex(atlas, "Player_0_10", None),
         pants: sky_tex(atlas, "Player_0_11", None),
         shoes: sky_tex(atlas, "Player_0_12", None),
@@ -285,6 +320,12 @@ pub(crate) fn make_player_assets(atlas: &Atlas) -> PlayerAssets {
             .iter()
             .map(|&id| (id, sky_tex(atlas, &format!("Glow_{id}"), None)))
             .collect(),
+        player_glow: super::player_layers::PLAYER_GLOW_IDS
+            .iter()
+            .map(|&id| (id, sky_tex(atlas, &format!("Glow_{id}"), None)))
+            .collect(),
+        extra_73: sky_tex(atlas, "Extra_73", None),
+        extra_278: sky_tex(atlas, "Extra_278", None),
         armor_head: armor_sheets("Armor_Head", crate::id_tables::ARMOR_HEAD_COUNT),
         // W4-d6 residual 6 — the Spectre head pair (`AssetInitializer.cs:
         // 163-186` indexes by the armor slot: file number == slot).
@@ -365,6 +406,12 @@ pub(crate) fn make_player_assets(atlas: &Atlas) -> PlayerAssets {
         acc_face: acc_sheets::<24>(atlas, "Acc_Face"),
         acc_hand_off: acc_sheets::<19>(atlas, "Acc_HandsOff"),
         acc_hand_on: acc_sheets::<33>(atlas, "Acc_HandsOn"),
+        // `AssetInitializer.cs:498-505` — the composite families
+        // (`Images/Accessories/Acc_HandsOn_`/`Acc_HandsOff_`), drawn at the
+        // `comp{Front,Back}ArmFrame` cells for `UsesNewFramingCode` slots
+        // (`PlayerDrawLayers.cs:1420-1428`/`:3845-3854`).
+        acc_hand_off_composite: acc_sheets::<19>(atlas, "Accessories/Acc_HandsOff"),
+        acc_hand_on_composite: acc_sheets::<33>(atlas, "Accessories/Acc_HandsOn"),
         acc_shoe: acc_sheets::<31>(atlas, "Acc_Shoes"),
         acc_balloon: acc_sheets::<20>(atlas, "Acc_Balloon"),
         acc_front: acc_sheets::<18>(atlas, "Acc_Front"),
@@ -467,6 +514,20 @@ pub(crate) struct NpcAssets {
     pub(crate) wof_chain12: Option<BgTex>,
     pub(crate) wof_chain4: Option<BgTex>,
     pub(crate) destroyer: Option<BgTex>,
+    /// `TextureAssets.PumpkingCloak` (`Images/PumpkingCloak`,
+    /// `AssetInitializer.cs`): the Pumpking's 5-row cloak strip the
+    /// `type == 327` block draws under the body (`Main.cs:23085-23091`).
+    pub(crate) pumpking_cloak: Option<BgTex>,
+    /// `TextureAssets.PumpkingFace` (`Images/PumpkingFace`): the Pumpking's
+    /// white face overlay + the nine jitter ghosts (`Main.cs:26254-26262`).
+    pub(crate) pumpking_face: Option<BgTex>,
+    /// `TextureAssets.Dest[0..2]` (`Images/Dest1..3`,
+    /// `AssetInitializer.cs:699-701`): the Destroyer segments' glow strips
+    /// (`Main.cs:26155-26158`).
+    pub(crate) dest_glow: [Option<BgTex>; 3],
+    /// `TextureAssets.Probe` (`Images/Probe`, `AssetInitializer.cs:879`): the
+    /// Probe's glow strip (`Main.cs:26163-26166`).
+    pub(crate) probe_glow: Option<BgTex>,
     pub(crate) prime: Option<BgTex>,
     pub(crate) retinazer: Option<BgTex>,
     pub(crate) spazmatism: Option<BgTex>,
@@ -1146,6 +1207,13 @@ pub(crate) fn make_npc_assets(atlas: &Atlas) -> NpcAssets {
         wof_chain12: npc_tex(atlas, "Chain12"),
         wof_chain4: npc_tex(atlas, "Chain4"),
         destroyer: npc_tex(atlas, "NPC_134"),
+        // The Destroyer / Pumpking overlays (`TextureAssets.Dest/Probe/
+        // PumpkingCloak/PumpkingFace`). They ride `assets.rs`'s
+        // `STATIC_SHEET_NAMES`, so the lookups resolve from the packed atlas.
+        pumpking_cloak: npc_tex(atlas, "PumpkingCloak"),
+        pumpking_face: npc_tex(atlas, "PumpkingFace"),
+        dest_glow: std::array::from_fn(|i| npc_tex(atlas, &format!("Dest{}", i + 1))),
+        probe_glow: npc_tex(atlas, "Probe"),
         prime: npc_tex(atlas, "NPC_127"),
         retinazer: npc_tex(atlas, "NPC_125"),
         spazmatism: npc_tex(atlas, "NPC_126"),
@@ -1368,23 +1436,6 @@ pub(crate) fn make_npc_assets(atlas: &Atlas) -> NpcAssets {
         servant_of_cthulhu: npc_tex(atlas, "NPC_5"),
         hungry: npc_tex(atlas, "NPC_115"),
         leech: npc_tex(atlas, "NPC_117"),
-    }
-}
-
-/// `FindFrame` case 222 (`NPC.cs:73054-73082`): the Queen Bee's charge
-/// half is gated on `localAI[0] == 1` and walks rows 0..3; every other
-/// tick walks the flight rows 4..11. `npc.rs`'s `find_frame` arm
-/// (`NpcKind::QueenBee`) always advances the flight rows, so remap the
-/// flight counter's 5-tick cadence onto the charge rows when the AI's
-/// charge flag is set (`npc_ai_style43.rs`'s `local_ai[0] = 1.0`,
-/// `NPC.cs:30329`). A future `find_frame` fix that writes 0..3 directly
-/// passes through unchanged.
-fn npc_draw_frame(n: &Npc) -> u32 {
-    let f = n.frame();
-    if n.kind == NpcKind::QueenBee && n.local_ai[0] == 1.0 && f >= 4 {
-        (f - 4) % 4
-    } else {
-        f
     }
 }
 
@@ -1691,40 +1742,16 @@ fn tower_draw<'a>(
 /// the default 0 (`Main.cs:22004`). The `townNPC && ai[0] == 5` sitting
 /// row (`:22171-22182`) and the parrots' `+10` (`:22183-22186`) ride
 /// after the chain.
-fn npc_add_height(n: &Npc) -> f32 {
+pub(crate) fn npc_add_height(n: &Npc) -> f32 {
     use NpcKind::*;
-    // `n.townNPC` in the C# — the port's `is_town_npc` list is narrower
-    // than the vanilla's (it omits the Mechanic/the Wizard and the rest of
-    // the post-1.1 arrivals; the Tavernkeep joined it in W4-d41), so the
-    // vanilla's own `townNPC = true` family is added here rather than in
-    // the enum helper the housing/town machine reads.
-    let town = n.kind.is_town_npc()
-        || matches!(
-            n.kind,
-            // The vanilla `townNPC = true` sellers with no housing entry.
-            // The BOUND forms (123/124's captured twins, the webbed
-            // Stylist) are `townNPC = false` in the C#, so they must stay
-            // out of the sitting row.
-            Mechanic
-                | Wizard
-                | Stylist
-                | Angler
-                | SleepingAngler
-                | TaxCollector
-                | Golfer
-                | SleepingGolfer
-                | Zoologist
-                | Princess
-                | DyeTrader
-                | PartyGirl
-                | TravellingMerchant
-                // W4-d120 — the four town kinds' `townNPC = true` rows
-                // (the sitting-row gate below, `Main.cs:22169`).
-                | SantaClaus
-                | Truffle
-                | Steampunker
-                | Cyborg
-        );
+    // `Main.cs:22590`'s `theNPC.townNPC` is the vanilla FLAG, not the
+    // housing set: [`NpcKind::is_town_npc_flag`] carries every ported
+    // `townNPC = true` kind — the housing set, the eleven moving sellers,
+    // the Old Man, the Pirate 229 (`townNPC = true`, `NPC.cs:11955`) and the
+    // four d120 rows — and drops the non-town sleepers 376/589 (only
+    // `friendly = true`, `NPC.cs:13838`/`:16694`). The hand-built list here
+    // missed the Pirate and wrongly added the two sleepers.
+    let town = n.kind.is_town_npc_flag();
     let v = match n.kind {
         // `:22005-22008` 125 (the Retinazer) and `:22025-22028` 126 (the
         // Spazmatism) — both 30.
@@ -1946,7 +1973,7 @@ fn npc_rotation_origin(n: &Npc, frame_h: f32, size: [f32; 2]) -> [f32; 2] {
 /// `469`/`357`/`467` ids) has no port kind. The `694` Water Bolt Mimic's
 /// `num45`/`num46` terms (`:23096-23113`) ride the c3 keeper at merge
 /// (research/343 §1 — d43's 694 variant retires onto c3's).
-fn npc_anchor_nudge(n: &Npc) -> f32 {
+pub(crate) fn npc_anchor_nudge(n: &Npc) -> f32 {
     use NpcKind::*;
     let mut num46 = 0.0;
     // `float num47 = Main.NPCAddHeight(rCurrentNPC);` — the function
@@ -2840,8 +2867,14 @@ fn prime_limb_bones(n: &Npc, head: Option<(f32, f32)>) -> [(f32, f32, f32); 2] {
 /// shrinking the final link to the remainder, the FIRST-vector
 /// `atan2(dy, dx) − 1.57` rotation (the C# never re-aims inside the
 /// loop). The caller samples the light where each link is drawn.
-fn plantera_chain_links(from: (f32, f32), to: (f32, f32)) -> Vec<(f32, f32, f32, f32)> {
+fn plantera_chain_links(
+    from: (f32, f32),
+    to: (f32, f32),
+    net_offset: (f32, f32),
+) -> Vec<(f32, f32, f32, f32)> {
     let (mut x, mut y) = from;
+    // `Main.cs:22808-22810`: the fixed rotation comes from the BARE body
+    // centre deltas (no `netOffset`).
     let mut dx = to.0 - x;
     let mut dy = to.1 - y;
     let rot = dy.atan2(dx) - 1.57;
@@ -2868,8 +2901,10 @@ fn plantera_chain_links(from: (f32, f32), to: (f32, f32)) -> Vec<(f32, f32, f32,
         x += dx;
         y += dy;
         out.push((x, y, rot, h));
-        dx = to.0 - x;
-        dy = to.1 - y;
+        // `Main.cs:22827-22828`: the post-step re-aim DOES add the body's
+        // `netOffset` (the pre-loop `:22808-22809` deltas do not).
+        dx = to.0 + net_offset.0 - x;
+        dy = to.1 + net_offset.1 - y;
         dist = (dx * dx + dy * dy).sqrt();
         if dist <= 0.0 {
             break;
@@ -3992,7 +4027,13 @@ fn generic_anchor<'a>(
     w: f32,
     h: f32,
 ) -> (Option<&'a BgTex>, f32, [f32; 2], [f32; 2]) {
-    let fh = tex.map_or(40.0, |t| t.h / count as f32);
+    // `NPC.SetFrameSize` (`NPC.cs:90780-90800`) slices the frame with INTEGER
+    // division (`TextureAssets.Npc[type].Height() / Main.npcFrameCount[type]`);
+    // only the DRAW position uses the float `Height() * scale / frameCount`
+    // (`Main.cs:25511`). The float here sampled the wrong rows of a sheet whose
+    // height is not a multiple of its row count (NPC_677: 110/4 = 27.5 vs the
+    // vanilla 27) — `vanilla_row_h` carries the integer height.
+    let fh = tex.map_or(40.0, |t| vanilla_row_h(t, count));
     let fw = tex.map_or(18.0, |t| t.w);
     (
         tex,
@@ -4084,7 +4125,12 @@ fn uses_generic_anchor(kind: NpcKind) -> bool {
             | NpcKind::DD2KoboldWalkerT3
             | NpcKind::DD2OgreT2
             | NpcKind::DD2OgreT3
-            | NpcKind::DD2Bartender
+            // `Main.cs:25329` — the Moon Lord core's body draws at the NPC's
+            // `Center` with `origin = frame.Size() / 2` (the plate and torso
+            // halves at `:25326-25328` ride `ml_extra_parts`), no `+4` and no
+            // `(height - frame_h)/2` term: the kind must keep the frame-centred
+            // arm top and skip `generic_anchor_shift_y`.
+            | NpcKind::MoonLordCore
             | NpcKind::DD2EterniaCrystal
             | NpcKind::ChaosBall
             | NpcKind::BurningSphere
@@ -4138,6 +4184,58 @@ fn uses_dd2_centre(kind: NpcKind) -> bool {
             // generic bottom one.
             | NpcKind::Creeper
             | NpcKind::PrismaticLacewing
+            // `Main.cs:23609`'s shared trail/afterglow block, which draws the
+            // body at `Center - frame*scale/2 + halfSize*scale + nudge`
+            // (`:23866-23869`) — the frame-centre anchor, NOT the generic
+            // bottom `+4`. The port's arms already return the frame-centred
+            // top-left for every kind below (generic_anchor /
+            // pumpkin_moon_draw / scaled_anchor), so this only drops the
+            // `(h - frame_h)/2 + 4` term. Members: Vortex trio 426-428, the
+            // Ancient cultist squidhead 521, Ancient Doom 523, the desert
+            // elemental 541, the sand sharks 542-545, Tumbleweed 546,
+            // Flying Antlion 581, the Dreadnautilus 618, the Goblin Shark
+            // 620 and the fairy critters 583-585.
+            | NpcKind::VortexHunter
+            | NpcKind::VortexAlien
+            | NpcKind::VortexHeadcrab
+            | NpcKind::AncientCultistSquidhead
+            | NpcKind::AncientDoom
+            | NpcKind::SandElemental
+            | NpcKind::SandShark
+            | NpcKind::SandsharkCorrupt
+            | NpcKind::SandsharkCrimson
+            | NpcKind::SandsharkHallow
+            | NpcKind::Tumbleweed
+            | NpcKind::FlyingAntlion
+            | NpcKind::BloodNautilus
+            | NpcKind::GoblinShark
+            | NpcKind::FairyCritterPink
+            | NpcKind::FairyCritterGreen
+            | NpcKind::FairyCritterBlue
+            // `Main.cs:24578-24584` (the fishron hazards) and the `case 370/
+            // 372/373` arm (`:25007-25010`) draw at the same frame-centre
+            // anchor; 510/454/621's chains (`Main.cs:47159`'s 1.5 bar family)
+            // ride the DD2 afterglow block's shape too.
+            | NpcKind::DukeFishron
+            | NpcKind::DetonatingBubble
+            | NpcKind::Sharkron
+            | NpcKind::Sharkron2
+            | NpcKind::CultistDragonHead
+            | NpcKind::CultistDragonBody1
+            | NpcKind::CultistDragonBody2
+            | NpcKind::CultistDragonBody3
+            | NpcKind::CultistDragonBody4
+            | NpcKind::CultistDragonTail
+            | NpcKind::BloodEelHead
+            | NpcKind::BloodEelBody
+            | NpcKind::BloodEelTail
+            // `Main.cs:24799-24831` (`case 402`), `:24840-24844` (`case 519`)
+            // and `:24863-24880` (`case 522`) build the same `Center -
+            // frame*scale/2 + halfSize*scale` top; the orb draws with origin
+            // `value85.Size() / 2f`.
+            | NpcKind::StardustWormHead
+            | NpcKind::SolarGoop
+            | NpcKind::AncientLight
     )
 }
 
@@ -4277,10 +4375,85 @@ pub(crate) fn draw_player(
     zoom: f32,
     screen: Vec2,
 ) -> u32 {
+    // `PlayerDrawLayers` reads `TextureAssets.Players[drawinfo.skinVar, part]`
+    // for every body part (`PlayerDrawLayers.cs:1187` and the part arms),
+    // with `skinVar = drawPlayer.skinVariant` (`PlayerDrawSet.cs:372`). The
+    // port resolved only `Player_0_*`, so every style rendered as the default
+    // male body. `ui::char_creation::variant_player_assets` is the draw-time
+    // `PlayerDataInitializer` CopyVariant resolver; merge its part sheets over
+    // the base set (armor/accessory/mount slots stay the shared tables).
+    let variant_assets;
+    let assets: &PlayerAssets = if player.skin_variant != 0 {
+        let v = crate::ui::char_creation::variant_player_assets(
+            r,
+            player.skin_variant as i32,
+            player.hair,
+        );
+        let mut m = assets.clone();
+        // A variant sheet the atlas did not pack keeps the base `Player_0_*`
+        // art (the C# would draw the variant file; the atlas wave packs only
+        // variant 0, so the fallback is the documented stand-in rather than
+        // an invisible body).
+        m.head = v.head.or(m.head);
+        m.eye_whites = v.eye_whites.or(m.eye_whites);
+        m.eyes = v.eyes.or(m.eyes);
+        // The base `torso` is the 80x224 crop (the two columns `torso_cell`
+        // reaches — `make_player_assets`); the variant sheet needs the same
+        // pixel crop, mapped onto ITS uv rect.
+        m.torso = crop_sheet(v.torso, 0.0, 0.0, 80.0, 224.0).or(m.torso);
+        m.torso_undershirt = v.torso_undershirt.or(m.torso_undershirt);
+        m.undershirt = v.undershirt.or(m.undershirt);
+        m.shirt = v.shirt.or(m.shirt);
+        m.arm = v.arm.or(m.arm);
+        m.under_arm = v.under_arm.or(m.under_arm);
+        m.arm_shirt = v.arm_shirt.or(m.arm_shirt);
+        m.legs = v.legs.or(m.legs);
+        m.pants = v.pants.or(m.pants);
+        m.shoes = v.shoes.or(m.shoes);
+        variant_assets = m;
+        &variant_assets
+    } else {
+        assets
+    };
     let layers = player_draw_layers(
         assets, lookups, player, held, armor, light, style, anim_time,
     );
     push_layers(r, &layers, camera, zoom, screen)
+}
+
+/// Crop a packed sheet handle to a source-pixel rect (the `sky_tex` `crop`
+/// argument's arithmetic, applied to an already-resolved handle).
+fn crop_sheet(t: Option<BgTex>, x: f32, y: f32, w: f32, h: f32) -> Option<BgTex> {
+    t.map(|t| {
+        let du = (t.uv[2] - t.uv[0]) / t.w.max(1.0);
+        let dv = (t.uv[3] - t.uv[1]) / t.h.max(1.0);
+        BgTex {
+            uv: [
+                t.uv[0] + x * du,
+                t.uv[1] + y * dv,
+                t.uv[0] + (x + w) * du,
+                t.uv[1] + (y + h) * dv,
+            ],
+            w,
+            h,
+        }
+    })
+}
+
+/// `Player.visible_wings()` (`player.rs`, the `UpdateVisibleAccessories` wings
+/// arm — `Player.cs:36782-36789` + `UpdateVisibleAccessory` `:36965-36968` +
+/// the wet-merman clear `:35928-35931`), mirrored here because the canonical
+/// helper is private to `player.rs` (one-word `pub(crate)` there would let this
+/// copy go — `BLOCKED-CROSSFILE`). `Main.instance.LoadWings` and the wing
+/// layer both read the VISIBLE slot (`PlayerDrawLayers.cs:665/669`), never
+/// `wingsLogic`: a hidden functional wing draws nothing while `wingsLogic`
+/// still holds the gameplay slot.
+fn visible_wings_for_draw(p: &Player) -> i32 {
+    // The single `UpdateVisibleAccessories` wing-slot derivation lives on
+    // `Player::visible_wings` (`Player.cs:36784`/`:36967`/`:35928`);
+    // DrawPlayer_09_Wings reads the VISIBLE slot, not `wingsLogic`
+    // (`PlayerDrawLayers.cs:665`).
+    p.visible_wings()
 }
 
 /// The composite layer set [`draw_player`] pushes — split out so the
@@ -4391,6 +4564,38 @@ pub(crate) fn player_draw_layers(
     let light_eyebrella = style.shade(light.get(tx, ty_eyebrella), tx, ty_eyebrella, anim_time);
     // F6-23 — the draw-only accessory slots + dyes (`Player.cs:36753-37001`).
     let acc = super::player_layers::visible_accessory_slots(player);
+    // `PlayerDrawSet.cs:432-437`: `Mount.currentShader = drawPlayer.mount.Cart
+    // ? drawPlayer.cMinecart : drawPlayer.cMount`, and `0` when no mount is
+    // active. [`PlayerCompositeState::c_mount`] IS that shader (its doc:
+    // `Player.cs:9600-9604` `cMount = miscDyes[3]`), so the cart swap lands
+    // here — `apply_dye`'s `PlayerPart::Mount => s.c_mount` stays as-is.
+    // `MountData.minecart` is the `Mount.Cart` row flag (`SetAsMinecart`,
+    // `Mount.cs:2747-2799`).
+    let mount_shader = if player.mount.is_active() {
+        if player.mount.data().is_some_and(|d| d.minecart) {
+            player.c_minecart
+        } else {
+            player.c_mount
+        }
+    } else {
+        0
+    };
+    // `Player.cs:36310-36320` — `PlayerFrame`'s face-suppression /
+    // `OverrideHelmet` block (a09-IT04-1). A face item in the OverrideHelmet
+    // set (`ArmorIDs.cs:2182`, 2/3/4/19) drops the head armor (`head = -1`)
+    // and the face-head slot; every other slot clears `face` unless it draws
+    // under the hair (5, `ArmorIDs.cs:2184`). The (287, 23) pair is exempt.
+    let mut head_armor = head_armor;
+    let mut face = player.face;
+    let mut face_head = player.face_head;
+    if head_armor > 0 && face > 0 && (head_armor != 287 || face != 23) {
+        if crate::id_tables::FACE_OVERRIDE_HELMET.contains(&(face as i32)) {
+            head_armor = -1;
+            face_head = -1;
+        } else if !crate::id_tables::FACE_DRAW_IN_UNDER_HAIR.contains(&(face as i32)) {
+            face = -1;
+        }
+    }
     let state = PlayerCompositeState {
         origin: [
             player.x - 10.0 + seat_pos_offset[0] + sleep_pos_offset[0] + mount_visual_x,
@@ -4488,6 +4693,7 @@ pub(crate) fn player_draw_layers(
         c_hand_off: acc.c_hand_off,
         c_face: acc.c_face,
         c_face_head: acc.c_face_head,
+        c_face_flower: acc.c_face_flower,
         // The live `Main.essScale`/`Main.DiscoR/G/B` are not threaded into
         // the draw call; the boot values are the documented stand-in (the
         // pulse/disco held-item arms still take the exact code path).
@@ -4501,8 +4707,11 @@ pub(crate) fn player_draw_layers(
         // W4-d115 wiring round — the Acc_Neck layer's inputs: the sim's
         // `update_visible_neck_accessory` re-derives both per tick.
         neck: player.neck,
-        face: player.face,
-        face_head: player.face_head,
+        face,
+        face_head,
+        // The face-flower family is not a sim field in this port; the draw-only
+        // fold (`visible_accessory_slots`) resolves it (`Player.cs:37283`).
+        face_flower: acc.face_flower,
         c_neck: player.c_neck,
         // The live `Player.compositeFrontArm`/`compositeBackArm`
         // (`Player.cs:1906`) — the sim assigns them per `useStyle`/`holdStyle`
@@ -4534,7 +4743,8 @@ pub(crate) fn player_draw_layers(
         c_head: player.c_head,
         c_body: player.c_body,
         c_legs: player.c_legs,
-        c_mount: player.c_mount,
+        c_mount: mount_shader,
+        c_minecart: player.c_minecart,
         c_wings: player.c_wings,
         sitting: player.sitting,
         seat_y_offset,
@@ -4547,7 +4757,10 @@ pub(crate) fn player_draw_layers(
         hair_color: rgb3(player.hair_color),
         hair_style: player.hair,
         // `DrawPlayer_09_Wings` inputs (`PlayerDrawLayers.cs:635-644`).
-        wings: player.wings_logic,
+        // `Main.instance.LoadWings(drawPlayer.wings)` / the `wings <= 0`
+        // early-out read the VISIBLE slot, not `wingsLogic`
+        // (`PlayerDrawLayers.cs:665-669`).
+        wings: visible_wings_for_draw(player),
         wing_frame: player.wing_frame,
         wing_animated: {
             // `ShouldDrawWingsThatAreAlwaysAnimated` (`Player.cs:30737-30748`).
@@ -4727,6 +4940,22 @@ fn armor_effect_ghosts(
     if (head == 80 || head == 79 || head == 78 || head == 283) && body == 51 && legs == 47 {
         set(false, false, false, false, true);
     }
+    // `Player.cs:37473-37477`: the Shadow armor set (head 4 / body 27 /
+    // legs 26) with THREE Shadow Dyes (`GetEffectiveDye(0..2).dye == 30`,
+    // i.e. `ItemID.ShadowDye = 2871`) arms the shadow AND the outline.
+    // `player.dye_slots[0..2]` is the port's effective armor dye cache
+    // (`UpdateDyes`' `c_head/c_body/c_legs` source), so the gate reads the
+    // same bytes the shader pass does.
+    const SHADOW_DYE: u16 = 2871;
+    if head == 4
+        && body == 27
+        && legs == 26
+        && player.dye_slots[0] == SHADOW_DYE
+        && player.dye_slots[1] == SHADOW_DYE
+        && player.dye_slots[2] == SHADOW_DYE
+    {
+        set(true, false, true, false, false);
+    }
     // `Player.cs:37105-37112`: the EOC shield trace takes precedence over
     // the `dashDelay < 0` shadow flag (the C# `else if`), and the four
     // dash-mount rows arm their own trails (`:37045-37069`). The port's
@@ -4740,6 +4969,11 @@ fn armor_effect_ghosts(
             10 => vx > m.dash_speed - m.run_speed / 2.0,
             44 => vx > m.dash_speed - m.run_speed / 4.0,
             45 => vx > m.dash_speed * 0.9,
+            // `Player.cs:37385-37388`: `mount.Active && mount.Type == 3 &&
+            // velocity.Y != 0f && !SlimeDontHyperJump` arms the shadow. The
+            // port's mount id is the `Mount.Type`; only type 3 (the slime
+            // mount) carries the row — the 50 slime variant does not.
+            3 => player.vy != 0.0,
             _ => false,
         };
         if dash_shadow {
@@ -4919,7 +5153,20 @@ pub(crate) fn draw_dodge_afterimages(
         let mut layers = player_draw_layers(
             assets, lookups, &copy, None, armor, light, style, anim_time,
         );
-        layers.retain(|l| l.part != super::player_layers::PlayerPart::BeetleOrb);
+        // `PlayerDrawLayers.cs:4053` (`DrawPlayer_36_CTG` returns on
+        // `shadow != 0f`) and `:3132` (`DrawPlayer_26_SolarShield` draws only
+        // at `shadow == 0f`) suppress those layers in every ghost copy — the
+        // dodge/armour ghosts pass `shadow` 0.5..0.9. The port's state only
+        // carries `draw_shadow_for(invis, swing)` (= 0 here), so the layers
+        // must be dropped by tag instead.
+        layers.retain(|l| {
+            !matches!(
+                l.part,
+                super::player_layers::PlayerPart::BeetleOrb
+                    | super::player_layers::PlayerPart::Ctg
+                    | super::player_layers::PlayerPart::SolarShield
+            )
+        });
         for l in &mut layers {
             l.color[0] *= factor;
             l.color[1] *= factor;
@@ -5027,9 +5274,9 @@ pub(crate) fn draw_ghost(
 /// world's `(-10, -10)` at s = 1). The preview faces right —
 /// `PreparePreview_Main`'s `direction = 1` (`UICharacterCreation.cs:616`).
 ///
-/// The port decodes only the base body sheets (no per-variant sets), so every
-/// `skinVariant` renders the base male frame — the documented preview
-/// deviation that mirrors the char-select card's. `hair_style` selects the
+/// The caller passes the variant's own [`PlayerAssets`] (`ui::char_creation::
+/// variant_player_assets`) — the world draw ([`draw_player`]) resolves the
+/// same chain itself for `player.skinVariant != 0`. `hair_style` selects the
 /// `Player_Hair_{hair+1}` strip. `female` selects
 /// the +2 composite row (`PlayerDrawSet.cs:2040-2042`) for a caller that does
 /// hold a female sheet; the base `Player_0_*` set is variant 0 (male), so the
@@ -5367,6 +5614,15 @@ pub(crate) fn draw_npc_health_bars(
     camera: Vec2,
     zoom: f32,
     screen: Vec2,
+    // `Main.expertMode` (`Main.cs:45928`'s `!expertMode || type != 266`).
+    expert: bool,
+    // `player[myPlayer].Center` (`Main.cs:47166`) — the nearest-segment scan.
+    player_center: Option<(f32, f32)>,
+    // `Collision.CanHit(player[myPlayer].Center, 1, 1, npc[j].Center, 1, 1)`
+    // (`Main.cs:47170`).
+    world: &tr_core::World,
+    // `Main.destroyerHB` (`Main.cs:366`): the shared 49:50 smoothing state.
+    destroyer_hb: &std::cell::Cell<Vec2>,
 ) {
     let (Some(hb1), Some(hb2)) = (
         lookups.ui_health_bar1.as_ref(),
@@ -5376,9 +5632,13 @@ pub(crate) fn draw_npc_health_bars(
         return;
     };
     // R-23: `for (num = maxNPCs - 1; num >= 0; num--)` (`Main.cs:45830`)
-    // — the lowest slot ends up on top.
-    for npc in npcs.iter().rev() {
-        if !npc_shows_health_bar(npc) {
+    // — the lowest slot ends up on top. The index rides the worm-head
+    // dispatch (`DrawInterface_Healthbar_Worm` scans FORWARD from the head).
+    // `destroyer_bar_done` is the C#'s `flag` (`Main.cs:47160`): the
+    // 134-136 family draws ONE shared bar per frame.
+    let mut destroyer_bar_done = false;
+    for (idx, npc) in npcs.iter().enumerate().rev() {
+        if !npc_shows_health_bar_expert(npc, expert) {
             continue;
         }
         // `position += netOffset` (`Main.cs:45831`, restored at `:46108`) —
@@ -5390,6 +5650,134 @@ pub(crate) fn draw_npc_health_bars(
             &n_owned
         };
         let (w, h) = n.size();
+        // `Main.cs:47157-47199`: the Destroyer family's shared smoothed bar —
+        // one draw for the whole chain, 1.5x. The C# picks the segment
+        // nearest `player[myPlayer].Center` (with `Collision.CanHit`) and
+        // smooths its position 49:50 in `Main.destroyerHB`; this pass carries
+        // both (the player centre and the `Cell` anchor) from the draw
+        // driver.
+        if matches!(n.kind.cs_id(), 134..=136) {
+            if destroyer_bar_done {
+                continue;
+            }
+            destroyer_bar_done = true;
+            // `Main.cs:47162-47176`: the scan picks the 134-136 segment
+            // NEAREST `player[myPlayer].Center` that `Collision.CanHit`
+            // reaches; `vector` is that segment's top-left position.
+            let (pcx, pcy) = player_center.unwrap_or((camera.x, camera.y));
+            let mut num4 = 999_999.0f32;
+            let mut best: Option<Vec2> = None;
+            for c in npcs.iter().filter(|c| {
+                c.hp > 0 && matches!(c.kind.cs_id(), 134..=136)
+            }) {
+                let (cw, ch) = c.size();
+                let ccx = c.x + cw * 0.5;
+                let ccy = c.y + ch * 0.5;
+                let d = (pcx - ccx).hypot(pcy - ccy);
+                if d < num4
+                    && crate::projectile::can_hit(
+                        world, pcx, pcy, 1.0, 1.0, ccx, ccy, 1.0, 1.0,
+                    )
+                {
+                    num4 = d;
+                    best = Some(Vec2::new(c.x, c.y));
+                }
+            }
+            let nearest = best.unwrap_or(Vec2::ZERO);
+            // `if (num4 < (float)screenWidth)` (`:47177`); otherwise
+            // `destroyerHB = new Vector2(0f, 0f)` (`:47199`).
+            if !(num4 < screen.x) {
+                destroyer_hb.set(Vec2::ZERO);
+                continue;
+            }
+            // `:47179-47186` — the 49:50 smoothing, seeded directly while
+            // the anchor is still the `(0,0)` sentinel.
+            let prev = destroyer_hb.get();
+            let smoothed = if prev.x < 100.0 && prev.y < 100.0 {
+                nearest
+            } else {
+                (prev * 49.0 + nearest) / 50.0
+            };
+            destroyer_hb.set(smoothed);
+            // The bar's life reads the head (`num5 = realLife`, `:47188-47191`);
+            // the port resolves the 134 head slot directly.
+            let head = npcs
+                .iter()
+                .find(|c| c.kind.cs_id() == 134 && c.hp > 0);
+            let life = head.map_or(n.hp, |c| c.hp);
+            let max_life = head.map_or(n.max_hp, |c| c.max_hp);
+            let scale = 1.5;
+            let ratio = life as f32 / max_life.max(1) as f32;
+            let rgb = crate::combat_text::bar_color(ratio);
+            // `Lighting.Brightness` at the OUTER NPC's centre, lifted by
+            // `(num6 + 1) / 2` (`Main.cs:47192-47194`).
+            let tx = ((n.x + w * 0.5) / TILE_PX) as i32;
+            let ty = ((n.y + h * 0.5) / TILE_PX) as i32;
+            let raw = light.get(tx, ty);
+            let brightness =
+                (style.brightness * (raw[0] + raw[1] + raw[2]) / 3.0 + 1.0) * 0.5;
+            let a = brightness * 0.95;
+            let color = [
+                (rgb[0] as f32 / 255.0 * a).clamp(0.0, 1.0),
+                (rgb[1] as f32 / 255.0 * a).clamp(0.0, 1.0),
+                (rgb[2] as f32 / 255.0 * a).clamp(0.0, 1.0),
+                a.clamp(0.0, 1.0),
+            ];
+            // `DrawHealthBar(vector.X + width/2, vector.Y + height/2, ...)`
+            // (`Main.cs:47195`) — the smoothed anchor plus the outer NPC's
+            // half box.
+            let wx = smoothed.x + w * 0.5;
+            let wy = smoothed.y + h * 0.5;
+            let sx = (wx - camera.x) * zoom + screen.x * 0.5 - 18.0 * scale * zoom;
+            let sy = (wy - camera.y) * zoom + screen.y * 0.5;
+            let bar_w = match crate::combat_text::health_bar_rect(
+                crate::combat_text::Rect {
+                    x: n.x,
+                    y: n.y,
+                    width: w,
+                    height: h,
+                },
+                life,
+                max_life,
+            ) {
+                Some(bar) => bar.width as i32,
+                None => continue,
+            };
+            for (is_hb1, src_x, dst_x, width) in crate::combat_text::bar_slices(bar_w) {
+                let sheet = if is_hb1 { hb1 } else { hb2 };
+                let uv = lookups.health_bar_uv(
+                    sheet,
+                    src_x,
+                    0,
+                    width,
+                    crate::combat_text::BAR_HEIGHT as u32,
+                );
+                r.push_ui_sprite(
+                    [sx + dst_x as f32 * scale * zoom, sy],
+                    [
+                        width as f32 * scale * zoom,
+                        crate::combat_text::BAR_HEIGHT * scale * zoom,
+                    ],
+                    uv,
+                    color,
+                );
+            }
+            continue;
+        }
+        let (wx, wy) = if let Some(tail_id) = worm_health_bar_tail(n.kind.cs_id()) {
+            let (vx, vy) = worm_health_bar_anchor(n, npcs, idx, tail_id);
+            // `Main.cs:47372-47373`: `vector = (head.position + tail.position)
+            // / 2f`, then `DrawHealthBar(vector.X + head.width/2, vector.Y +
+            // head.height/2, ...)`.
+            (vx + w * 0.5, vy + h * 0.5)
+        } else {
+            // `Main.cs:46023-46024`: `X = position.X + width / 2`,
+            // `Y = position.Y + height + num3` (`num3 = 10 + NPCAddHeight`).
+            (
+                n.x + w * 0.5,
+                n.y + h + crate::combat_text::BAR_GAP + npc_add_height(n),
+            )
+        };
         let box_ = crate::combat_text::Rect {
             x: n.x,
             y: n.y,
@@ -5430,9 +5818,15 @@ pub(crate) fn draw_npc_health_bars(
         // `Main.cs:46023-46024`: `num3 += NPCAddHeight`, then
         // `X = position.X + width / 2`, `Y = position.Y + height + num3` —
         // and the interface pass's screen mapping.
-        let sx = (n.x + w * 0.5 - camera.x) * zoom + screen.x * 0.5 - 18.0 * scale;
-        let sy = (n.y + h + crate::combat_text::BAR_GAP + npc_add_height(n) - camera.y) * zoom
-            + screen.y * 0.5;
+        // `Main.cs:22340`'s `float num3 = X - 18f * scale;` runs INSIDE the
+        // "Vanilla: Entity Health Bars" layer, which is registered with no
+        // scale argument (`Main.cs:45948-45952`) and therefore defaults to
+        // `InterfaceScaleType.Game` → `Main.GameViewMatrix.ZoomMatrix`
+        // (`UI/GameInterfaceLayer.cs:23-26`): the 18-px offset, the per-slice
+        // `dst_x * scale` step and the quad size all grow with RenderZoom,
+        // exactly like the anchor here. The old code zoomed only the anchor.
+        let sx = (wx - camera.x) * zoom + screen.x * 0.5 - 18.0 * scale * zoom;
+        let sy = (wy - camera.y) * zoom + screen.y * 0.5;
         // `Main.DrawHealthBar`'s slices (`Main.cs:21976-21998`): below 34
         // filled pixels the C# keeps a 2 px seam (Hb2 columns 2..4 at the
         // fill edge, Hb1 columns 32..34 capping it); at 34+ the two sheets
@@ -5441,13 +5835,51 @@ pub(crate) fn draw_npc_health_bars(
             let sheet = if is_hb1 { hb1 } else { hb2 };
             let uv = lookups.health_bar_uv(sheet, src_x, 0, width, crate::combat_text::BAR_HEIGHT as u32);
             r.push_ui_sprite(
-                [sx + dst_x as f32 * scale, sy],
-                [width as f32 * scale, crate::combat_text::BAR_HEIGHT * scale],
+                [sx + dst_x as f32 * scale * zoom, sy],
+                [
+                    width as f32 * scale * zoom,
+                    crate::combat_text::BAR_HEIGHT * scale * zoom,
+                ],
                 uv,
                 color,
             );
         }
     }
+}
+
+/// `Main.cs:47205-47248`'s `switch (type)` head → tail dispatch: the twelve
+/// worm heads whose bar `DrawInterface_Healthbar_Worm` draws at the head/tail
+/// midpoint. `None` for every kind on the ordinary below-box bar
+/// (`HealthBarDrawSettings == 1`).
+fn worm_health_bar_tail(head_id: u16) -> Option<u16> {
+    Some(match head_id {
+        7 => 9,
+        95 => 97,
+        10 => 12,
+        87 => 92,
+        412 => 414,
+        39 => 41,
+        98 => 100,
+        454 => 459,
+        510 => 512,
+        621 => 623,
+        513 => 515,
+        117 => 119,
+        _ => return None,
+    })
+}
+
+/// `Main.DrawInterface_Healthbar_Worm`'s midpoint probe
+/// (`Main.cs:47362-47372`): the first NPC AFTER the head in slot order whose
+/// type is `tail_id`; when no tail is found the C# leaves `nPC = head`, so the
+/// midpoint collapses onto the head's own position.
+fn worm_health_bar_anchor(head: &Npc, npcs: &[Npc], from: usize, tail_id: u16) -> (f32, f32) {
+    let tail = npcs
+        .iter()
+        .skip(from + 1)
+        .find(|c| c.hp > 0 && c.kind.cs_id() == tail_id)
+        .unwrap_or(head);
+    ((head.x + tail.x) * 0.5, (head.y + tail.y) * 0.5)
 }
 
 /// The `DrawInterface_14_EntityHealthBars` per-NPC gates before the
@@ -5458,10 +5890,21 @@ pub(crate) fn draw_npc_health_bars(
 /// `dontTakeDamageStillShowLife = true` default is type 412, the solar
 /// crawltipede head, `NPC.cs:15279-15280`), and the cultist's ritual-phase
 /// exclusion `(type != 439 && type != 440) || ai[0] != 5f`
-/// (`Main.cs:45928`; the expert-Brain and StatueMimic terms of that line
-/// are no-ops — the port is single-difficulty normal and ships no 690).
-fn npc_shows_health_bar(n: &Npc) -> bool {
+/// (`Main.cs:45928`; the expert-Brain term `!expertMode || type != 266`
+/// reads the world flag the pass's caller threads in; the `type != 690`
+/// StatueMimic term is enforced below).
+fn npc_shows_health_bar_expert(n: &Npc, expert: bool) -> bool {
     if n.hp <= 0 || n.shimmer_transparency > 0.0 {
+        return false;
+    }
+    // `Main.cs:45928`: `!expertMode || type != 266` — the Brain of Cthulhu
+    // draws no bar in expert/master worlds.
+    if expert && n.kind == NpcKind::BrainOfCthulhu {
+        return false;
+    }
+    // `Main.cs:47155`: `type != 690` — the Statue Mimic NEVER shows a bar
+    // (the kind IS wired: `NpcKind::StatueMimic => 690`).
+    if n.kind == NpcKind::StatueMimic {
         return false;
     }
     if n.dont_take_damage && n.kind != NpcKind::SolarCrawltipedeHead {
@@ -5505,16 +5948,24 @@ fn npc_shows_health_bar(n: &Npc) -> bool {
     true
 }
 
+/// The `!expertMode` probe the unit tests drive; the live pass calls
+/// [`npc_shows_health_bar_expert`] with the world's flag.
+#[cfg(test)]
+fn npc_shows_health_bar(n: &Npc) -> bool {
+    npc_shows_health_bar_expert(n, false)
+}
+
 /// The boss-scale 1.5 list of `DrawInterface_14_EntityHealthBars`
 /// (`Main.cs:45839-45922`), restricted to the kinds the port ships:
 /// 4/35/36/50/113/114/125-131/222/245-249/262/266/551/564/565/576/577/439.
 /// The unshipped ids (370 Duke Fishron, 454/510/621 the late-game worm
 /// heads) have no port kind. The Wyvern's 87 arm (`Main.cs:45911-45914`)
 /// lands with S1-D-3 wyvern; its dedicated worm health bar
-/// (`DrawInterface_Healthbar_Worm(npc, 92, scale)`, `Main.cs`'s case-87
-/// arm) stays with the open worm-bar work (S1-D-6b). The Destroyer's
-/// 134-136 arm (`:45930-45975`, the smoothed shared bar) stays there too
-/// (`docs/ANALYSIS.md`).
+/// (`DrawInterface_Healthbar_Worm(npc, 92, scale)`) is ported by
+/// [`worm_health_bar_tail`]/[`worm_health_bar_anchor`] and drawn at the
+/// head/tail midpoint in [`draw_npc_health_bars`]. The Destroyer's 134-136
+/// arm (`Main.cs:47157-47199`) takes the same 1.5 scale; its shared
+/// 49:50-smoothed draw lives in [`draw_npc_health_bars`].
 fn npc_health_bar_scale(kind: NpcKind) -> f32 {
     use NpcKind::*;
     match kind {
@@ -5556,6 +6007,11 @@ fn npc_health_bar_scale(kind: NpcKind) -> f32 {
         // W4-d9 wiring: `Main.cs:45915-45918` — `if (type == 510 || type
         // == 454 || type == 621) scale = 1.5f`.
         | CultistDragonHead
+        // `Main.cs:47157-47159`: `if (type >= 134 && type <= 136) { scale =
+        // 1.5f; ... }` — the Destroyer family rides the shared smoothed bar.
+        | TheDestroyer
+        | TheDestroyerBody
+        | TheDestroyerTail
         | AncientCultist => 1.5,
         _ => 1.0,
     }
@@ -5700,9 +6156,14 @@ pub(crate) fn draw_npcs(
     // `BirthdayParty.PartyIsUp`, the moon phase + day flag (the colour hash)
     // and the lookups the Extra_72 hat strip rides.
     party: Option<(bool, u8, bool, &assets::Lookups)>,
-    // W4-d70: `MoonLordScreenShaderData.LatestFilterStrength` — the
+    // W4-d70: `MoonLordScreenShaderData.LatestFilterStrength` - the
     // `GetMoonLordColoring` (`Main.cs:26325`) input for the Moon Lord family.
     latest_filter_strength: f32,
+    // `Main.cs:24071-24099` - the Statue Mimic's six-cell composite reads
+    // `TextureAssets.Tile[105]` (the port's world tile sheet). `None` (the
+    // capture/UI callers and a world without a statue) falls back to the
+    // NPC_690 sprite.
+    lookups: Option<&assets::Lookups>,
 ) -> u32 {
     let mut quads = 0;
     // `Main.CacheNPCDraws`'s Moon Moon list is rebuilt once per frame;
@@ -5814,6 +6275,61 @@ pub(crate) fn draw_npcs(
         // `position.Y + height + 4`, `Main.cs:25513`) and the Deerclops'
         // off `Bottom` (`Main.cs:26337`).
         let (w, h) = n.size();
+        // `Main.cs:24071-24099` — the Statue Mimic is NOT an NPC sprite: the
+        // arm calls `LoadTiles(105)` and assembles the tile-105 statue from a
+        // 2x3 grid of 16x16 cells at `Center - (0, 3)`, indexed by
+        // `ai[1] % 55` (X pair) / `ai[1] / 55` (Y triplet, `+3` when
+        // `direction == 1`). The NPC_690 arm below stays as the fallback for a
+        // world whose Tiles_105 sheet is not packed.
+        if n.kind == NpcKind::StatueMimic {
+            if let Some(tile) = lookups
+                .and_then(|l| l.tiles.get(105))
+                .and_then(|t| t.as_ref())
+            {
+                let num92 = n.ai[1] as i32;
+                let num95 = num92 % 55;
+                let mut num96 = num92 / 55;
+                if n.sprite_dir == 1 {
+                    num96 += 3;
+                }
+                let center = snap_to_screen(
+                    [n.x + w * 0.5, n.y + h * 0.5 - 3.0],
+                    camera,
+                    zoom,
+                    screen,
+                );
+                // `rCurrentNPC.GetAlpha(npcColor)` (`NPC.cs:93406-93412`).
+                let alpha = 1.0 - n.alpha as f32 / 255.0;
+                let statue_tint = [c[0] * alpha, c[1] * alpha, c[2] * alpha, alpha];
+                let (s, co) = n.rotation.sin_cos();
+                for num97 in 0..2i32 {
+                    for num98 in 0..3i32 {
+                        let fx = num95 * 2 + num97;
+                        let fy = num96 * 3 + num98;
+                        if fx < 0 || fy < 0 {
+                            continue;
+                        }
+                        let idx = fy as u32 * tile.cols + fx as u32;
+                        let Some(frame) = tile.frames.get(idx as usize) else {
+                            continue;
+                        };
+                        // `origin6 = (1 - num97, 1.5 - num98) * 16`
+                        // (`Main.cs:24096`).
+                        let origin = [
+                            (1 - num97) as f32 * 16.0,
+                            (1.5 - num98 as f32) * 16.0,
+                        ];
+                        let top_left = [
+                            center[0] - origin[0] * co + origin[1] * s,
+                            center[1] - origin[0] * s - origin[1] * co,
+                        ];
+                        r.push_sprite_rot(top_left, [16.0, 16.0], frame.uv, statue_tint, n.rotation);
+                        quads += 1;
+                    }
+                }
+                continue;
+            }
+        }
         let (tex, frame_h, size, pos) = match n.kind {
             NpcKind::Slime => (
                 assets.slime.as_ref(),
@@ -6176,13 +6692,25 @@ pub(crate) fn draw_npcs(
                     [n.x + w * 0.5 - ox, n.y + h - 170.0]
                 },
             ),
-            // The tavernkeeper: the 16-frame NPC_550 strip over the 18x40.
-            NpcKind::DD2Bartender => (
-                assets.tavern.as_ref(),
-                assets.tavern.as_ref().map_or(40.0, |t| t.h / 16.0),
-                [18.0, 40.0],
-                [n.x, n.y],
-            ),
+            // The tavernkeeper: the NPC_550 town strip over the 18x40 frames —
+            // `Main.npcFrameCount[550] = 25` (`Main.cs:2104`) and the port's
+            // own row table agrees (`NpcKind::DD2Bartender => 25`,
+            // `npc/data.rs`); the arm used to divide by 16 (the old walk
+            // band), sampling the sheet 25/16 too low.
+            NpcKind::DD2Bartender => {
+                // `Main.npcFrameCount[550] = 25` (`Main.cs:2104`); the port's
+                // row table agrees (`NpcKind::DD2Bartender => 25`).
+                let fh = assets.tavern.as_ref().map_or(40.0, |t| t.h / 25.0);
+                // `Main.cs:25511` — Type 550 has no dedicated `DrawNPCDirect`
+                // arm, so it takes the generic anchor's frame-centred top (the
+                // `+4`/`(h - frame_h)/2` shift rides `generic_anchor_shift_y`).
+                (
+                    assets.tavern.as_ref(),
+                    fh,
+                    [18.0, fh],
+                    [n.x + w * 0.5 - 9.0, n.y + h * 0.5 - fh * 0.5],
+                )
+            }
             // The crystal: the NPC_548 strip over the 40x40 frames.
             NpcKind::DD2EterniaCrystal => (
                 assets.crystal.as_ref(),
@@ -8506,7 +9034,14 @@ pub(crate) fn draw_npcs(
             // `a   = fade + (1 - fade) * k.a/255`. The old single
             // `c*k*fade` folded both multiplicands and lost the second draw
             // (0.123 alpha instead of 0.583 for the classic blue slime).
-            let k = n.slime.stats().color;
+            // `NPC.color` (`GetColor`'s type-1 arm): the SetDefaults variant
+            // colour, mutated by the paint tint (`NPC.cs:61272-61388`). A
+            // `{0,0,0,0}` field means the variant default.
+            let k = if n.color == [0, 0, 0, 0] {
+                n.slime.stats().color
+            } else {
+                n.color
+            };
             if k == [0, 0, 0, 0] {
                 // `GetColor` on a default colour emits nothing (`:25513` gate).
                 [c[0] * fade, c[1] * fade, c[2] * fade, fade]
@@ -8868,14 +9403,26 @@ pub(crate) fn draw_npcs(
             // `Main.cs:23537`'s `spriteEffects ^ FlipHorizontally` cancels
             // the generic `:23124-23128` flip, so the body faces the other
             // way whenever `spriteDirection != 1`.
-            flip_uv(npc_frame_uv(tex, frame_h, npc_draw_frame(n)), flip_dir <= 0)
+            flip_uv(npc_frame_uv(tex, frame_h, n.frame()), flip_dir <= 0)
         } else if matches!(n.kind, NpcKind::DD2OgreT2 | NpcKind::DD2OgreT3) {
             // B08: the Ogre's own block (`Main.cs:23788-23826`) samples the
             // raw cell on the 5x10 grid; its draw XORs the generic flip
             // (`:23826`), so `spriteDirection == 1` draws unflipped.
             flip_uv(ogre_frame_uv(tex, n.frame()), flip_dir != 1)
+        } else if matches!(
+            n.kind,
+            NpcKind::DD2DrakinT2
+                | NpcKind::DD2DrakinT3
+                | NpcKind::DD2WitherBeast
+                | NpcKind::DD2WitherBeastT3
+        ) {
+            // `Main.cs:23679-23687`: the Drakins (570/571) and Wither Beasts
+            // (568/569) `spriteEffects ^= FlipHorizontally` on top of the
+            // base flip, so `spriteDirection == 1` draws unflipped (the
+            // Betsy/Ogre XOR shape).
+            flip_uv(npc_frame_uv(tex, frame_h, n.frame()), flip_dir <= 0)
         } else {
-            flip_uv(npc_frame_uv(tex, frame_h, npc_draw_frame(n)), flip_dir > 0)
+            flip_uv(npc_frame_uv(tex, frame_h, n.frame()), flip_dir > 0)
         };
         // `Main.cs:25234-25237`: types 182/289 trim 2 px off the frame's
         // height (the drawn sprite is 2*scale shorter); `:25285` trims one
@@ -9049,13 +9596,15 @@ pub(crate) fn draw_npcs(
                 });
                 if let Some(body) = body {
                     // The C# start is the minion's `Entity.Center`
-                    // (`:22385`/`:22418`); the end is
-                    // `Main.npc[plantBoss].Center + netOffset`
-                    // (`:22405-22406`/`:22438-22439`).
+                    // (`:22385`/`:22418`); the end is the body's CENTRE for
+                    // the fixed rotation and the first step, and the
+                    // `Center + netOffset` only for the post-step re-aim
+                    // (`Main.cs:22808-22810` vs `:22827-22828`).
                     let from = n.center();
                     let (bcx, bcy) = body.center();
-                    let to = (bcx + body.net_offset.x, bcy + body.net_offset.y);
-                    for (lx, ly, rot, h) in plantera_chain_links(from, to) {
+                    let to = (bcx, bcy);
+                    let off = (body.net_offset.x, body.net_offset.y);
+                    for (lx, ly, rot, h) in plantera_chain_links(from, to, off) {
                         let atx = (lx / TILE_PX) as i32;
                         let aty = (ly / TILE_PX) as i32;
                         let ac = style.shade(light.get(atx, aty), atx, aty, anim_time);
@@ -9379,10 +9928,12 @@ pub(crate) fn draw_npcs(
                 for i in 0..4u32 {
                     let a = i as f32 * std::f32::consts::FRAC_PI_2;
                     let (sx, sy) = a.sin_cos();
+                    // `Main.cs:24218-24222`: the Solar's extra `Vector2.UnitX
+                    // * 2f` is an X-only shift — the port had it on Y.
                     let ghost = [
-                        pos[0] + (n.vx * sy - n.vy * sx) * base_off,
-                        pos[1] + (n.vx * sx + n.vy * sy) * base_off
+                        pos[0] + (n.vx * sy - n.vy * sx) * base_off
                             + if n.kind == NpcKind::SolarTower { 2.0 } else { 0.0 },
+                        pos[1] + (n.vx * sx + n.vy * sy) * base_off,
                     ];
                     r.push_sprite(snap_to_screen(ghost, camera, zoom, screen), size, guv, [
                         1.0, 1.0, 1.0, 1.0
@@ -9424,6 +9975,104 @@ pub(crate) fn draw_npcs(
                 ]);
             }
             quads += 1;
+        }
+        // `Main.cs:26155-26166` — the Destroyer segments' and the Probe's
+        // glow strips: drawn at the body's OWN anchor/frame with the
+        // `Color(255,255,255,0) * (1 - alpha/255)` tint. `Dest[0..2]` is
+        // `Dest[type - 134]`, so the family order is HEAD (134) -> Dest1,
+        // BODY (135) -> Dest2, TAIL (136) -> Dest3. `Dest` is gated on
+        // `npcColor != Black`; the Probe's copy is ungated.
+        if matches!(
+            n.kind,
+            NpcKind::TheDestroyer
+                | NpcKind::TheDestroyerBody
+                | NpcKind::TheDestroyerTail
+                | NpcKind::Probe
+        ) {
+            let glow = match n.kind {
+                NpcKind::TheDestroyer => assets.dest_glow[0].as_ref(),
+                NpcKind::TheDestroyerBody => assets.dest_glow[1].as_ref(),
+                NpcKind::TheDestroyerTail => assets.dest_glow[2].as_ref(),
+                _ => assets.probe_glow.as_ref(),
+            };
+            if let Some(gtex) = glow {
+                let gate = n.kind == NpcKind::Probe || tint[0] + tint[1] + tint[2] > 0.0;
+                if gate {
+                    let guv = npc_frame_uv(gtex, frame_h, n.frame());
+                    let guv = flip_uv(guv, flip_dir > 0);
+                    let g = fade;
+                    r.push_sprite(
+                        snap_to_screen(pos, camera, zoom, screen),
+                        size,
+                        guv,
+                        [g, g, g, g],
+                    );
+                    quads += 1;
+                }
+            }
+        }
+        // `Main.cs:23085-23091` — the Pumpking's five-row cloak strip at
+        // `Center + (0, 80)`, origin `(W/2, H/10)`, row `(int)localAI[1]`.
+        if n.kind == NpcKind::Pumpking {
+            if let Some(cloak) = assets.pumpking_cloak.as_ref() {
+                let rows = 5u32;
+                let row = (n.local_ai[1].max(0.0) as u32).min(rows - 1);
+                let (ccx, ccy) = (cx, cy + 80.0);
+                push_centered(
+                    r,
+                    [ccx, ccy],
+                    [cloak.w, cloak.h / 5.0],
+                    [cloak.w * 0.5, cloak.h / 10.0],
+                    strip_row_uv(cloak, rows, row),
+                    tint,
+                    0.0,
+                    camera,
+                    zoom,
+                    screen,
+                );
+                quads += 1;
+            }
+        }
+        // `Main.cs:26254-26262` — the Pumpking's white face overlay on the
+        // body's own anchor/frame, then nine `110 - i*10` grey copies at
+        // `rand.Next(-10, 11) * 0.2` per axis. The face pass uses the RAW
+        // `Color.White` (not `GetAlpha`), so the body's alpha fade does not
+        // dim it. `Main.rand` is a global
+        // stream the port cannot share across passes; the jitter rolls from
+        // a per-NPC frame-pinned `UnifiedRandom` (the sparkle convention).
+        if n.kind == NpcKind::Pumpking {
+            if let Some(face) = assets.pumpking_face.as_ref() {
+                let fuv = flip_uv(npc_frame_uv(face, frame_h, n.frame()), flip_dir > 0);
+                r.push_sprite(
+                    snap_to_screen(pos, camera, zoom, screen),
+                    size,
+                    fuv,
+                    [1.0, 1.0, 1.0, 1.0],
+                );
+                quads += 1;
+                let mut rng = tr_core::unified_random::UnifiedRandom::new(
+                    (n.uid as i32)
+                        .wrapping_mul(0x9E37)
+                        .wrapping_add(n.frame() as i32),
+                );
+                for i in 1..10u32 {
+                    let k = (110 - i * 10) as f32 / 255.0;
+                    let jx = rng.next_range(-10, 11) as f32 * 0.2;
+                    let jy = rng.next_range(-10, 11) as f32 * 0.2;
+                    r.push_sprite(
+                        snap_to_screen(
+                            [pos[0] + jx, pos[1] + jy],
+                            camera,
+                            zoom,
+                            screen,
+                        ),
+                        size,
+                        fuv,
+                        [k, k, k, k],
+                    );
+                    quads += 1;
+                }
+            }
         }
         quads += 1;
         // No health bar here: `Main.DrawNPC` (`Main.cs:22469`) /
@@ -9576,24 +10225,26 @@ mod anchor_tests {
 
     /// fix12-boss-draw (#37) — `FindFrame` case 222 (`NPC.cs:73054-73068`):
     /// `localAI[0] == 1` selects the charge rows 0..3, the other ticks the
-    /// flight rows 4..11. The port's `find_frame` still walks 4..11, so the
-    /// draw remaps that counter; a future 0..3 writer passes through.
+    /// flight rows 4..11. The port's `find_frame` arm implements the C# gate
+    /// itself (`npc.rs`: `if self.local_ai[0] == 1.0 { ... if self.frame >= 4
+    /// { self.frame = 0 } }`, mirroring `NPC.cs:74009-74012`), so `frame` is
+    /// ALREADY 0..3 while charging and the draw samples it verbatim. The old
+    /// draw-side remap fired only on a hand-set counter and its `7 -> 3`
+    /// contradicted the C# `7 -> 0` (the row never reaches the draw).
     #[test]
-    fn fix12_the_queen_bee_charge_uses_rows_0_to_3() {
+    fn the_queen_bee_draw_samples_the_find_frame_rows_verbatim() {
         let mut n = bare(NpcKind::QueenBee);
-        n.frame = 7;
         n.local_ai[0] = 0.0;
-        assert_eq!(npc_draw_frame(&n), 7, "the flight half is unchanged");
+        for f in 0..12u32 {
+            n.frame = f;
+            assert_eq!(n.frame(), f, "the flight half passes through");
+        }
+        // The reachable charge band (find_frame clamps `>= 4` to row 0).
         n.local_ai[0] = 1.0;
-        assert_eq!(npc_draw_frame(&n), 3, "7 → the charge half's row 3");
-        n.frame = 4;
-        assert_eq!(npc_draw_frame(&n), 0, "4 → the charge half's row 0");
-        n.frame = 2;
-        assert_eq!(npc_draw_frame(&n), 2, "an already-charge row passes");
-        // The remap is Queen Bee-only.
-        n.kind = NpcKind::SkeletronHead;
-        n.frame = 7;
-        assert_eq!(npc_draw_frame(&n), 7);
+        for f in 0..4u32 {
+            n.frame = f;
+            assert_eq!(n.frame(), f, "the charge rows pass through");
+        }
     }
 
     /// fix12-boss-draw (#39) — the Prime limbs' two-bone chain
@@ -9630,10 +10281,12 @@ mod anchor_tests {
     /// fix12-boss-draw (#40) — the Plantera chain walk
     /// (`Main.cs:22383-22409`): 16-px links, the `< 32` tail shrinking to
     /// `(int)remaining − 32 + 16`, and the rotation fixed from the FIRST
-    /// vector (the C# never re-aims inside the loop).
+    /// vector (the C# never re-aims inside the loop). The body's `netOffset`
+    /// joins only the post-step re-aim (`:22827-22828`), so a zero offset is
+    /// the old bare-centre walk.
     #[test]
     fn fix12_the_plantera_chain_walks_16px_links() {
-        let links = plantera_chain_links((100.0, 100.0), (100.0, 200.0));
+        let links = plantera_chain_links((100.0, 100.0), (100.0, 200.0), (0.0, 0.0));
         assert_eq!(links.len(), 6, "five 16-px links plus the 4-px tail");
         for (i, l) in links.iter().take(5).enumerate() {
             assert!((l.0 - 100.0).abs() < 1e-4, "link {i} x");
@@ -9645,8 +10298,15 @@ mod anchor_tests {
         assert!((tail.3 - 4.0).abs() < 1e-4);
         let want = 100.0f32.atan2(0.0) - 1.57;
         assert!(links.iter().all(|l| (l.2 - want).abs() < 1e-6));
+        // The offset bends only the links AFTER the first step
+        // (`Main.cs:22808` vs `:22827`).
+        let off = plantera_chain_links((100.0, 100.0), (100.0, 200.0), (8.0, 0.0));
+        assert_eq!(off.len(), links.len());
+        assert!((off[0].0 - 100.0).abs() < 1e-4, "link 0 ignores netOffset");
+        assert!(off[1].0 > off[0].0 + 1.0, "link 1 leans toward +X");
+        assert!((off[0].2 - want).abs() < 1e-6, "the rotation stays the bare-centre one");
         // A degenerate overlap draws nothing (the C# NaN divide).
-        assert!(plantera_chain_links((5.0, 5.0), (5.0, 5.0)).is_empty());
+        assert!(plantera_chain_links((5.0, 5.0), (5.0, 5.0), (0.0, 0.0)).is_empty());
     }
 
     /// fix/player-motion-blur — the entity-snapping invariant: an unrotated
@@ -10086,8 +10746,8 @@ mod anchor_tests {
     /// their vanilla rows over the REAL .xnb dims (the pinned LZX harness,
     /// `tools/_d125_sheets_measure.js`: NPC_636 166x352, NPC_661 24x72),
     /// both sheets are packed (`D125_SHEETS` + `STATIC_SHEET_NAMES`), the
-    /// bestiary order table carries both slots, and the draw arms' generic
-    /// anchor keeps the sheet width (the d35 packing-audit shape).
+    /// bestiary order table carries both slots, and the row height is
+    /// `SetFrameSize`'s integer division (the d35 packing-audit shape).
     #[test]
     fn the_d125_strips_divide_into_their_vanilla_rows() {
         // (kind, sheet w, sheet h, npcFrameCount[type]) — Main.cs:67147
@@ -10099,12 +10759,7 @@ mod anchor_tests {
         for &(kind, w, h, rows) in cases {
             let net = texture_net_id(kind);
             assert_eq!(npc_rows(net), rows, "{kind:?}: NPC_{net} rows");
-            // This is the D125 wave, not d35's roster (the copy-paste D35
-            // check would fail even though 636/661 are packed).
-            assert!(D125_SHEETS.contains(&(net as u32)), "{kind:?} packed");
-            let t = sheet(w, h);
-            let npc = bare(kind);
-            let (tex, fh, size, _) = generic_anchor(Some(&t), rows, &npc, 20.0, 40.0);
+            // This is the D125 wave, not d35's roster.
             assert!(D125_SHEETS.contains(&(net as u32)), "{kind:?} packed");
             assert!(
                 crate::assets::STATIC_SHEET_NAMES.contains(&format!("NPC_{net}").as_str()),
@@ -10114,18 +10769,34 @@ mod anchor_tests {
                 crate::assets::BESTIARY_NPC_SHEET_IDS.contains(&net),
                 "NPC_{net} has no bestiary sheet slot"
             );
+            // `NPC.SetFrameSize` (`NPC.cs:90780-90800`): the row height is
+            // the INTEGER `Height() / npcFrameCount[type]` — the anchor seam
+            // (`vanilla_row_h`) every d125 kind's arm rides.
             let t = sheet(w, h);
-            let npc = bare(kind);
-            let (tex, fh, size, _) = pumpkin_moon_draw(Some(&t), rows, &npc, 100.0, 100.0);
-            assert!(tex.is_some());
+            let fh = vanilla_row_h(&t, rows);
             assert_eq!(fh, h / rows as f32, "{kind:?}: whole rows");
-            assert_eq!(size, [w, fh], "{kind:?}: the frame keeps the sheet width");
             assert!(fh.fract() == 0.0, "{kind:?}: a fractional row means a wrong divisor");
+            // NPC_661 (the Lacewing) is the afterglow block's pumpkin arm
+            // (`Main.cs:23609` member, `pumpkin_moon_draw`); the Empress
+            // draws through `draw_empress`, whose body rect is the same
+            // `SetFrameSize` row (`Main.cs:26632`) — no generic_anchor
+            // binding here (the old copy was shadowed/dead).
+            if kind == NpcKind::PrismaticLacewing {
+                let npc = bare(kind);
+                let (tex, p_fh, size, _) = pumpkin_moon_draw(Some(&t), rows, &npc, 100.0, 100.0);
+                assert!(tex.is_some());
+                assert_eq!(p_fh, fh, "{kind:?}: the draw row matches the frame row");
+                assert_eq!(size, [w, fh], "{kind:?}: the frame keeps the sheet width");
+            }
         }
-        // The 12 deferred kinds stay OUT of the packing list (the wyvern
-        // precedent): their draw arms ask npc_sheet, get None, and skip.
-        for id in [79u32, 80, 84, 85, 86, 103, 104, 109, 110, 120, 122, 140] {
-            assert!(!D35_SHEETS.contains(&id), "NPC_{id} must stay deferred");
+        // The d125 roster is the two packed kinds; the 12 deferred ids are a
+        // D35_SHEET affair and stay out of the D125 list (this block used to
+        // re-check D35_SHEETS verbatim from the d35 test).
+        assert_eq!(D125_SHEETS.len(), 2, "D125_SHEETS is the 636/661 pair");
+        assert!(D125_SHEETS.contains(&636) && D125_SHEETS.contains(&661));
+        // …and the two d125 sheets never leak onto the d35 roster.
+        for id in [636u32, 661] {
+            assert!(!D35_SHEETS.contains(&id), "NPC_{id} is a d125, not d35, sheet");
         }
     }
 
@@ -11323,6 +11994,11 @@ mod offset_fix {
         // && ShowLife, nothing about townNPC (`Main.cs:45835`).
         let g = bare(NpcKind::Guide);
         assert!(npc_shows_health_bar(&g));
+        // `Main.cs:45928`: `!expertMode || type != 266` — the Brain of
+        // Cthulhu loses its bar in expert/master worlds.
+        let b = bare(NpcKind::BrainOfCthulhu);
+        assert!(npc_shows_health_bar(&b));
+        assert!(!npc_shows_health_bar_expert(&b, true));
     }
 
     /// `Main.cs:45839-45922`: the boss-scale 1.5 list covers every shipped
@@ -11364,9 +12040,11 @@ mod offset_fix {
         assert_eq!(npc_health_bar_scale(NpcKind::Slime), 1.0);
         assert_eq!(npc_health_bar_scale(NpcKind::Zombie), 1.0);
         assert_eq!(npc_health_bar_scale(NpcKind::Guide), 1.0);
-        // The Destroyer's shared-bar arm is the open worm work (S1-D-6b),
-        // not this list — its head keeps the ordinary scale here.
-        assert_eq!(npc_health_bar_scale(NpcKind::TheDestroyer), 1.0);
+        // The Destroyer family's bar is 1.5x (`Main.cs:47157-47159`); the
+        // shared smoothed draw itself is [`draw_npc_health_bars`]'s arm.
+        assert_eq!(npc_health_bar_scale(NpcKind::TheDestroyer), 1.5);
+        assert_eq!(npc_health_bar_scale(NpcKind::TheDestroyerBody), 1.5);
+        assert_eq!(npc_health_bar_scale(NpcKind::TheDestroyerTail), 1.5);
     }
 }
 

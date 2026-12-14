@@ -1,32 +1,35 @@
 //! The aiStyle-116 family — the Water Striders
-//! (`NPC.AI_116_WaterStriders`, `NPC.cs:47518-47578`, dispatched at
-//! `:41084-41087`). W4-d33, research/25 row 116, CODE-ONLY MODE (no
+//! (`NPC.AI_116_WaterStriders`, `NPC.cs:48097-48157`, dispatched at
+//! `:41549-41551`). W4-d33, research/25 row 116, CODE-ONLY MODE (no
 //! compiler invoked; the witness tests below are written, not run).
 //!
 //! ## Census
 //!
 //! The family has TWO vanilla members: the WaterStrider 612 /
-//! GoldWaterStrider 613 (`ID/NPCID.cs:11901-11903`; the shared
-//! `SetDefaults` row `NPC.cs:16860-16879`). The census of
-//! `this.aiStyle = 116;` returns exactly that one row (`:16864`) — no
+//! GoldWaterStrider 613 (`ID/NPCID.cs:12295-12297`; the shared
+//! `SetDefaults` row `NPC.cs:16902-16922`). The census of
+//! `this.aiStyle = 116;` returns exactly that one row (`:16906`) — no
 //! projectile-space user. The `UpdateNPC` liquid pass also pins
-//! `wetCount = 10` for the style (`:93077-93080` — the never-dry
-//! strider; the wiring's liquid pass owns it, documented). The port's
-//! roster has no strider kind — the module lands UNWIRED (the
-//! `npc_ai_style73.rs` precedent).
+//! `wetCount = 10` for the style (`:94360-94363` — the never-dry
+//! strider; the wiring's liquid pass owns it, documented). The kinds
+//! 612/613 ARE in the port's roster and the style IS claimed by the
+//! aiStyle dispatch (`116 => self.axis_style116(...)`, `npc.rs:9087`;
+//! `axis_style116` at `npc.rs:15426`). The FindFrame 612/613 machine is
+//! dispatched too: `npc.rs:17530-17547` calls [`strider_find_frame`] and
+//! makes the caller-owned `spriteDirection = Sign(vx)` write.
 //!
 //! ## The machine
 //!
 //! The surface-skating hopper: it rides the water line, damps on the
 //! surface, and hops on a random timer.
 //!
-//! The water line (`:47520-47545`): `GetWaterLine(Center tile)` —
+//! The water line (`:48100-48124`): `GetWaterLine(Center tile)` —
 //! found: below the line (`Center.Y > waterLine`) the -0.8 lift capped
 //! -4 with the `Bottom.Y - 1 + vy` overshoot clamp to the line; at or
 //! above it `vy = Min(vy, waterLine - (Bottom.Y - 1))` and the
 //! on-surface flag sets. No line but wet: the -0.3 lift.
 //!
-//! The hop gate (`:47546-47577`): `(int)ai[0] != 0` RETURNS (the
+//! The hop gate (`:48125-48156`): `(int)ai[0] != 0` RETURNS (the
 //! caller's state lock). `ai[1]++`; `vx *= 0.9`; a zero vy damps
 //! `vx *= 0.6` again. `flag2 = wet | onSurface` (the NON-short-circuit
 //! `|`); `flag3 = flag2 || vy == 0`. The timer roll: `Next(120, 241)`
@@ -44,7 +47,7 @@
 //!
 //! ## FindFrame cases 612/613
 //!
-//! `NPC.cs:69773-69834`: the bestiary-dummy arm (the 50-tick
+//! `NPC.cs:70688-70749`: the bestiary-dummy arm (the 50-tick
 //! WrappedLerp cycle — the port has no bestiary dummies, documented
 //! skip); the live arm: the `frame.Y == 0 && Next(180) != 0` idle
 //! freeze (the DRAW stays even when frozen), the vx-sign
@@ -52,14 +55,14 @@
 //! jump-row snaps, the 10/2/60 tick rates, the 5-row wrap.
 //! `Main.npcFrameCount[612/613] = 5`. [`strider_find_frame`] ports the
 //! live pair (the style73 convention).
-#![allow(dead_code)] // wiring deferred — the kind + dispatch arm land with the roster wave
+#![allow(dead_code)] // the default-row fields + WATER_STRIDER_FRAME_COUNT are test-only pins (npc.rs reads only water_movement_speed)
 
 use crate::collision::get_water_line;
 use crate::npc::Npc;
 use glam::Vec2;
 use tr_core::{UnifiedRandom, World};
 
-/// The shared type-612/613 `SetDefaults` row (`NPC.cs:16860-16879`),
+/// The shared type-612/613 `SetDefaults` row (`NPC.cs:16902-16922`),
 /// verbatim. NOTE: no `noGravity` write — the strider falls under the
 /// caller's normal gravity; the arm's lifts fight it.
 pub struct WaterStriderDefaults {
@@ -84,7 +87,7 @@ pub struct WaterStriderDefaults {
     pub honey_movement_speed: f32,
 }
 
-/// `NPC.cs:16860-16879` — `else if (this.type == 612 || 613)`.
+/// `NPC.cs:16902-16922` — `else if (this.type == 612 || 613)`.
 pub const WATER_STRIDER: WaterStriderDefaults = WaterStriderDefaults {
     width: 10,
     height: 10,
@@ -102,7 +105,7 @@ pub const WATER_STRIDER: WaterStriderDefaults = WaterStriderDefaults {
     honey_movement_speed: 1.0,
 };
 
-/// `Main.npcFrameCount[612/613]` = 5 (`Main.cs:67145`, the 610-619
+/// `Main.npcFrameCount[612/613]` = 5 (`Main.cs:2110`, the 610-619
 /// row: `6, 13, 5, 5, 7, 5, 14, 14, 4, 6` — indices 612/613 are the
 /// 3rd/4th entries).
 pub const WATER_STRIDER_FRAME_COUNT: u32 = 5;
@@ -113,14 +116,14 @@ pub struct Style116Env<'a> {
     pub rng: &'a mut UnifiedRandom,
 }
 
-/// One fixed step of the aiStyle-116 arm (`NPC.cs:47518-47578`), in C#
+/// One fixed step of the aiStyle-116 arm (`NPC.cs:48097-48157`), in C#
 /// order. The caller owns the movement integration (the row has NO
 /// noGravity — the normal gravity tail applies after `AI()`).
 pub fn style116_step(npc: &mut Npc, env: &mut Style116Env<'_>) {
     let (w, h) = npc.size();
     let center = Vec2::new(npc.x + w / 2.0, npc.y + h / 2.0);
     let mut on_surface = false; // flag
-                                // `:47521-47545` — the water line.
+                                // `:48100-48124` — the water line.
     let tx = center.x as i32 >> 4;
     let ty = center.y as i32 >> 4;
     if let Some(water_line) = get_water_line(env.world, tx, ty) {
@@ -140,17 +143,17 @@ pub fn style116_step(npc: &mut Npc, env: &mut Style116Env<'_>) {
     } else if npc.wet {
         npc.vy -= 0.3;
     }
-    // `:47546-47549` — the state lock.
+    // `:48125-48128` — the state lock.
     if npc.ai[0] as i32 != 0 {
         return;
     }
-    // `:47550-47555` — the counter + the damps.
+    // `:48129-48134` — the counter + the damps.
     npc.ai[1] += 1.0;
     npc.vx *= 0.9;
     if npc.vy == 0.0 {
         npc.vx *= 0.6;
     }
-    // `:47556-47562` — the flags + the DOUBLE timer roll (the C# `|`
+    // `:48135-48141` — the flags + the DOUBLE timer roll (the C# `|`
     // is non-short-circuit; both sides are pure reads).
     let in_water = npc.wet || on_surface; // flag2
     let can_hop = in_water || npc.vy == 0.0; // flag3
@@ -161,7 +164,7 @@ pub fn style116_step(npc: &mut Npc, env: &mut Style116Env<'_>) {
     if !can_hop || npc.ai[1] < threshold as f32 {
         return;
     }
-    // `:47567-47577` — the hop.
+    // `:48146-48156` — the hop.
     npc.ai[1] = 0.0;
     npc.vx = env.rng.next_float_direction() * 5.0;
     npc.net_update = true;
@@ -173,11 +176,12 @@ pub fn style116_step(npc: &mut Npc, env: &mut Style116Env<'_>) {
     }
 }
 
-/// `NPC.FindFrame` cases 612/613 (`NPC.cs:69773-69834`) — the LIVE
+/// `NPC.FindFrame` cases 612/613 (`NPC.cs:70688-70749`) — the LIVE
 /// pair (the bestiary-dummy arm is the documented skip). `frame_row`
 /// is `frame.Y / num`; the `Next(180)` idle-freeze draw happens ONLY
 /// at row 0 and is consumed here (the rng parameter). The
-/// `spriteDirection = Sign(vx)` write is the caller's.
+/// `spriteDirection = Sign(vx)` write is the caller's (`npc.rs:17544-17546`,
+/// C# `:70711-70714`).
 pub fn strider_find_frame(
     frame_row: u32,
     frame_counter: f32,
@@ -186,7 +190,7 @@ pub fn strider_find_frame(
     ai1: f32,
     rng: &mut UnifiedRandom,
 ) -> (u32, f32) {
-    // `:69787-69795` — the idle freeze (the draw stays).
+    // `:70702-70710` — the idle freeze (the draw stays).
     let mut advance = true; // flag13
     if frame_row == 0 && rng.next_max(180) != 0 {
         advance = false;
@@ -196,7 +200,7 @@ pub fn strider_find_frame(
         counter += 1.0;
     }
     let mut row = frame_row;
-    // `:69800-69823` — the rate + the jump snaps.
+    // `:70715-70738` — the rate + the jump snaps.
     let mut rate = 10; // num286
     let fast = vx.abs() > 1.0; // flag14
     if ai1 == 1.0 {
@@ -215,7 +219,7 @@ pub fn strider_find_frame(
             rate = 2;
         }
     }
-    // `:69824-69832` — the advance + the 5-row wrap.
+    // `:70739-70747` — the advance + the 5-row wrap.
     if counter >= rate as f32 {
         counter = 0.0;
         row += 1;
@@ -246,7 +250,7 @@ mod tests {
         World::new("t".into(), 400, 300)
     }
 
-    /// `NPC.cs:16860-16879` — the shared row, field by field.
+    /// `NPC.cs:16902-16922` — the shared row, field by field.
     #[test]
     fn w4_d33_s116_the_defaults_row() {
         let d = &WATER_STRIDER;
@@ -264,7 +268,7 @@ mod tests {
         assert_eq!(WATER_STRIDER_FRAME_COUNT, 5);
     }
 
-    /// `:47546-47549` — the state lock returns before the counter and
+    /// `:48125-48128` — the state lock returns before the counter and
     /// the rolls (the water-line lift still ran).
     #[test]
     fn w4_d33_s116_the_state_lock() {
@@ -283,7 +287,7 @@ mod tests {
         assert_eq!(rng.peek(), UnifiedRandom::new(116).peek(), "no draws");
     }
 
-    /// `:47556-47562` — the DOUBLE timer roll: the dry grounded hopper
+    /// `:48135-48141` — the DOUBLE timer roll: the dry grounded hopper
     /// draws Next(120,241) THEN Next(60,241) (both stay); the wet one
     /// draws only the first.
     #[test]
@@ -316,7 +320,7 @@ mod tests {
         assert_eq!(rng.peek(), oracle.peek(), "the wet single roll");
     }
 
-    /// `:47567-47577` — the hop: the NextFloatDirection ×5 vx, the
+    /// `:48146-48156` — the hop: the NextFloatDirection ×5 vx, the
     /// dry hop's -2 vy + ai[1]=60 cooldown; the wet hop keeps vy and
     /// ai[1]=0.
     #[test]
@@ -355,7 +359,7 @@ mod tests {
         assert_eq!(n.vy, -0.3);
     }
 
-    /// `:47521-47541` — the water-line ride: below the line the -0.8
+    /// `:48100-48124` — the water-line ride: below the line the -0.8
     /// lift with the overshoot clamp; at/above it the Min snap + the
     /// on-surface flag (the single-roll path).
     #[test]
@@ -387,7 +391,7 @@ mod tests {
         assert_eq!(n.vy, want);
     }
 
-    /// `NPC.cs:69773-69834` — the idle freeze draw, the jump-row snap,
+    /// `NPC.cs:70688-70749` — the idle freeze draw, the jump-row snap,
     /// the 5-row wrap.
     #[test]
     fn w4_d33_s116_the_find_frame() {
@@ -417,28 +421,51 @@ mod tests {
         assert_eq!(row, 4);
     }
 
-    /// The stream parity: 300 ticks match a cloned twin bit-for-bit.
+    /// The stream parity: an INDEPENDENT replay of the documented C# draw
+    /// order (`NPC.cs:48129-48156`: Next(120,241), then Next(60,241)
+    /// when dry, plus ONE NextFloatDirection on the hop) must land on the
+    /// same stream and the same vx/ai[1] over 300 ticks. Unlike a cloned
+    /// twin this pins the constants and the draw order, not merely
+    /// determinism.
     #[test]
     fn w4_d33_s116_the_run_is_twin_stable() {
-        let w = air();
-        let mut a = strider(280.0, 280.0);
-        let mut b = a.clone();
-        let mut rng_a = UnifiedRandom::new(612);
-        let mut rng_b = UnifiedRandom::new(612);
+        let w = air(); // dry: `wet` never flips and there is no water line
+        let mut n = strider(280.0, 280.0);
+        let mut rng = UnifiedRandom::new(612);
+        let mut oracle = UnifiedRandom::new(612);
+        // The oracle's own copy of the fields the step reads back.
+        let mut ai1 = 0.0f32;
+        let mut vy = 0.0f32;
+        let mut vx = 0.0f32;
         for tick in 0..300 {
-            let mut env_a = Style116Env {
+            let mut env = Style116Env {
                 world: &w,
-                rng: &mut rng_a,
+                rng: &mut rng,
             };
-            style116_step(&mut a, &mut env_a);
-            let mut env_b = Style116Env {
-                world: &w,
-                rng: &mut rng_b,
-            };
-            style116_step(&mut b, &mut env_b);
-            assert_eq!(rng_a.peek(), rng_b.peek(), "stream @{tick}");
-            assert_eq!(a.vx.to_bits(), b.vx.to_bits(), "vx @{tick}");
-            assert_eq!(a.ai[1].to_bits(), b.ai[1].to_bits(), "timer @{tick}");
+            style116_step(&mut n, &mut env);
+            // `:48129-48134` — the counter + the damps.
+            ai1 += 1.0;
+            vx *= 0.9;
+            if vy == 0.0 {
+                vx *= 0.6;
+            }
+            // `:48135-48141` — the double roll (dry: both draws stay).
+            let _first = oracle.next_range(120, 241);
+            let threshold = oracle.next_range(60, 241);
+            let can_hop = vy == 0.0; // !flag2 in a dry world
+            if can_hop && ai1 >= threshold as f32 {
+                // `:48146-48156` — the hop.
+                ai1 = 0.0;
+                vx = oracle.next_float_direction() * 5.0;
+                if vy == 0.0 {
+                    vy = -2.0;
+                }
+                ai1 = 60.0;
+            }
+            assert_eq!(rng.peek(), oracle.peek(), "stream @{tick}");
+            assert_eq!(n.vx.to_bits(), vx.to_bits(), "vx @{tick}");
+            assert_eq!(n.ai[1].to_bits(), ai1.to_bits(), "timer @{tick}");
+            assert_eq!(n.vy.to_bits(), vy.to_bits(), "vy @{tick}");
         }
     }
 }

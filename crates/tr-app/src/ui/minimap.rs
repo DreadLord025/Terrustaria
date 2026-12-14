@@ -331,19 +331,34 @@ pub fn apply_key_zoom(zoom_in: bool, zoom_out: bool, scale: &mut f32) {
     }
 }
 
-/// `Main.RecommendedEquipmentAreaPushUp` (`Main.cs:2967-2977`): `610` when the
+/// `Main.RecommendedEquipmentAreaPushUp` (`Main.cs:3179-3189`): `610` when the
 /// Demon Heart / master-mode accessory row can show (the port's
-/// `ExtraAccessoryShow`), else `600`; `PushEquipmentAreaUp` stays off
-/// (`+30` unmodelled). K10-22.
-pub fn main_m_h(minimap_live: bool, screen_h: f32, extra_row: bool) -> f32 {
-    if !minimap_live {
-        return 0.0; // `Main.mH = 0` (`Main.cs:45772`)
+/// `ExtraAccessoryShow`) plus `PushEquipmentAreaUp * 30`, else `600` — the
+/// `+30` row is unmodelled, so the setting stays off. K10-22.
+///
+/// `Main.DrawInterface_16_MapOrMinimap` (`Main.cs:46998-47026`): `mH = 0`,
+/// then `if (!mapEnabled) return;` (`:47000-47004`) — a disabled map never
+/// reaches the clamp; `mH = 256` only for the live minimap
+/// (`!mapFullscreen && mapStyle == 1`, `:47005-47007`); then the
+/// **unconditional** `PlayerInput.SetZoom_UI(); if (mH +
+/// RecommendedEquipmentAreaPushUp > screenHeight) mH = screenHeight -
+/// RecommendedEquipmentAreaPushUp;` (`:47021-47025`). Because it is
+/// unconditional, the `mH == 0` branch (fullscreen map, or `mapStyle != 1`)
+/// is clamped too: at the 600 pt logical floor with the 610 push-up that is
+/// `mH = -10`, exactly as the C#.
+pub fn main_m_h_with_map_enabled(
+    map_enabled: bool,
+    minimap_live: bool,
+    screen_h: f32,
+    extra_row: bool,
+) -> f32 {
+    if !map_enabled {
+        return 0.0; // `Main.mH = 0; if (!mapEnabled) { return; }` (`Main.cs:47000-47004`)
     }
-    let m_h = 256.0; // `Main.mH = 256` (`Main.cs:45780`)
+    let m_h = if minimap_live { 256.0 } else { 0.0 }; // `Main.mH = 256` (`Main.cs:47005-47007`)
     let push_up = if extra_row { 610.0 } else { 600.0 };
-    // `if (Main.mH + this.RecommendedEquipmentAreaPushUp > Main.screenHeight)
-    //      Main.mH = Main.screenHeight - this.RecommendedEquipmentAreaPushUp;`
-    // (`Main.cs:45795-45798`).
+    // `if (mH + RecommendedEquipmentAreaPushUp > screenHeight) mH =
+    // screenHeight - RecommendedEquipmentAreaPushUp;` (`Main.cs:47021-47025`).
     if m_h + push_up > screen_h {
         return screen_h - push_up;
     }
@@ -757,14 +772,33 @@ mod tests {
 
     #[test]
     fn main_m_h_truth_table() {
-        // 856 <= 900: no clamp (`Main.cs:45795-45798`).
-        assert_eq!(main_m_h(true, 900.0, false), 256.0);
-        assert_eq!(main_m_h(false, 900.0, false), 0.0);
+        // 856 <= 900: no clamp (`Main.cs:47021-47025`).
+        assert_eq!(main_m_h_with_map_enabled(true, true, 900.0, false), 256.0);
+        assert_eq!(main_m_h_with_map_enabled(false, false, 900.0, false), 0.0);
         // 256 + 600 > 800: `Main.mH = 800 - 600`.
-        assert_eq!(main_m_h(true, 800.0, false), 200.0);
+        assert_eq!(main_m_h_with_map_enabled(true, true, 800.0, false), 200.0);
         // K10-22: the Demon Heart / master-mode row pushes up 610.
-        assert_eq!(main_m_h(true, 900.0, true), 256.0);
-        assert_eq!(main_m_h(true, 800.0, true), 190.0);
+        assert_eq!(main_m_h_with_map_enabled(true, true, 900.0, true), 256.0);
+        assert_eq!(main_m_h_with_map_enabled(true, true, 800.0, true), 190.0);
+    }
+
+    #[test]
+    fn main_m_h_clamps_the_zero_branch_when_the_map_is_enabled() {
+        // `mH = 0` + `if (!mapEnabled) { return; }` (`Main.cs:47000-47004`):
+        // a disabled map never reaches the clamp, whatever the push-up.
+        assert_eq!(main_m_h_with_map_enabled(false, false, 600.0, true), 0.0);
+        // `if (!mapFullscreen && mapStyle == 1) { mH = 256; }`
+        // (`Main.cs:47005-47007`): the fullscreen map / `mapStyle != 1`
+        // leaves `mH` at 0, yet the clamp at `:47021-47025` is unconditional
+        // — at the 600 pt logical floor with the 610 push-up C# yields -10.
+        assert_eq!(main_m_h_with_map_enabled(true, false, 600.0, true), -10.0);
+        // 0 + 600 <= 900 / 600: no clamp, `mH` stays 0.
+        assert_eq!(main_m_h_with_map_enabled(true, false, 900.0, false), 0.0);
+        assert_eq!(main_m_h_with_map_enabled(true, false, 600.0, false), 0.0);
+        // The live-minimap rows keep their values through the new entry.
+        assert_eq!(main_m_h_with_map_enabled(true, true, 900.0, false), 256.0);
+        assert_eq!(main_m_h_with_map_enabled(true, true, 800.0, false), 200.0);
+        assert_eq!(main_m_h_with_map_enabled(true, true, 800.0, true), 190.0);
     }
 
     #[test]

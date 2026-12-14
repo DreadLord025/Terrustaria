@@ -176,18 +176,21 @@ pub(crate) fn can_place_projectile_pressure_pad(
 
 /// `TETeleportationPylon.PlacementPreviewHook_CheckIfCanPlace`
 /// (`TETeleportationPylon.cs:153-161`): `1` when a pylon of the requested
-/// style already exists, else `0`. `Main.PylonSystem.HasPylonOfType` is a
-/// tile-entity cache derived from the active pylon tiles; the port answers the
-/// same question from the tiles (`IsTileValidForEntity`'s `frameY == 0 &&
-/// frameX % 54 == 0`, `:135-139`), which also covers a pylon placed before its
-/// entity book entry is wired.
+/// style already exists, else `0`. `Main.PylonSystem.HasPylonOfType`
+/// (`TeleportPylonsSystem.cs:41-44`) asks the pylon type->position book that
+/// `UpdatePylonsListAndBroadcastChanges` (`:60-75`) builds from the
+/// `TETeleportationPylon` tile-entity book, so this hook asks the same book
+/// ([`crate::pylons::scan_pylons`]) rather than walking every world tile
+/// (audit a18-h1-1: the previous `world.tiles` scan was an O(width*height)
+/// pass — ~20M cells per 3x4-def anchor).
 ///
-/// Performance risk: this is an O(width*height) tile scan per `CanPlace` test
-/// of a pylon (a 8400x2400 world is ~20M cells). Acceptable today — pylon
-/// placement is a click and there is no placement preview loop — but a preview
-/// consumer or a fast-path must switch to a `PylonSystem`-style type->position
-/// book (the TE book already exists, this hook simply cannot rely on the
-/// after-placement hook yet). See review P2-4.
+/// The requested `style` is `GetPylonTypeFromPylonTileStyle(style)` — the
+/// unchecked `(TeleportPylonType)style` cast (`:170-173`) — and the network
+/// entry's type is `GetPylonStyleFromTile`'s `frameX / 54` (`:110-113`) fed
+/// through the same cast, so `HasPylonOfType` is an exact style (= enum
+/// value) match: an out-of-range style still matches a placed tile of the
+/// same style (the narrowing `(byte)` cast only enters `SpawnInWorldDust`,
+/// `:343`).
 pub(crate) fn pylon_check_if_can_place(
     world: &World,
     _x: i32,
@@ -198,16 +201,12 @@ pub(crate) fn pylon_check_if_can_place(
     _alternate: i32,
 ) -> i32 {
     // `GetPylonTypeFromPylonTileStyle(style)` is `(TeleportPylonType)style`
-    // (`:170-173`); an out-of-range style cannot match a placed pylon.
-    if crate::pylons::PylonType::from_tile_style(style).is_none() {
-        return 0;
-    }
-    let already = world.tiles.iter().any(|t| {
-        t.active()
-            && t.kind == 597
-            && t.frame_y == 0
-            && (t.frame_x as i32) % 54 == 0
-            && (t.frame_x as i32) / 54 == style
+    // (`:170-173`); no `is_none -> 0` gate, because the C# compare is on the
+    // raw cast value (a 597 tile of style 11 still matches a request for 11).
+    let already = crate::pylons::scan_pylons(world).iter().any(|p| {
+        world
+            .tile(p.x as i32, p.y as i32)
+            .is_some_and(|t| (t.frame_x as i32) / 54 == style)
     });
     if already {
         1
@@ -251,6 +250,41 @@ mod tests {
             possible_pressure_pad_directions(&actuated, 5, 5),
             (false, false, false, false),
             "actuated solid below is not a support (nactive)"
+        );
+    }
+
+    /// a18-h1-1: `HasPylonOfType(GetPylonTypeFromPylonTileStyle(style))`
+    /// (`TeleportPylonsSystem.cs:41-44`) compares the unchecked
+    /// `(TeleportPylonType)style` value, so a 597 tile of an out-of-range style
+    /// (11) still matches a request for that same style; the old
+    /// `from_tile_style(..).is_none() -> 0` gate answered 0 there.
+    #[test]
+    fn a18_h1_1_out_of_range_pylon_style_still_matches() {
+        let mut world = World::new("t".into(), 16, 16);
+        let i = world.index(5, 5);
+        world.tiles[i] = Tile {
+            kind: 597,
+            frame_x: 11 * 54,
+            ..Default::default()
+        };
+        world.tiles[i].flags |= FLAG_ACTIVE;
+        world
+            .tile_entities
+            .place_unchecked(crate::tile_entities::TeKind::TeleportationPylon, 5, 5);
+        assert_eq!(
+            pylon_check_if_can_place(&world, 5, 5, 597, 11, 1, 0),
+            1,
+            "style 11 matches the 11-style tile (raw cast compare)"
+        );
+        assert_eq!(
+            pylon_check_if_can_place(&world, 5, 5, 597, 12, 1, 0),
+            0,
+            "a different out-of-range style is still a distinct value"
+        );
+        assert_eq!(
+            pylon_check_if_can_place(&world, 5, 5, 597, 0, 1, 0),
+            0,
+            "a real style does not match the 11-style tile"
         );
     }
 }

@@ -1166,20 +1166,40 @@ mod tests {
     }
 
     /// `GolfHelper.cs:434-457` — the strike writes: timeLeft 18000, the
-    /// negative ai[1] reset then ++, localAI[1] = 1, and RecordSwing's
-    /// fresh-record-on-first-hit.
+    /// negative ai[1] reset then ++, localAI[1] = 1, the material-dampened
+    /// velocity, and RecordSwing's fresh-record-on-first-hit.
     #[test]
     fn the_strike_writes_the_four_fields_and_records_the_swing() {
-        let w = world(64, 64);
+        let mut w = world(64, 64);
+        // An active tile under the ball's Bottom + 1 px (500+3.5, 507+1 →
+        // tile (31, 31)) so the material blend actually runs:
+        // `hit_golf_ball_velocity` early-returns with no active tile.
+        solid(&mut w, 31, 31, 1);
+        // A half-dampening table (the `tr_core::golf` Half witness) so the
+        // velocity blend is real — the identity table would prove nothing.
+        struct Half;
+        impl GolfMaterials for Half {
+            fn get(&self, _k: u16) -> tr_core::golf::GolfPhysics {
+                tr_core::golf::GolfPhysics {
+                    club_impact_dampening: 0.5,
+                    impact_dampening_resistance_efficiency: 1.0,
+                    ..tr_core::golf::GolfPhysics::default()
+                }
+            }
+        }
         let mut p = ball(GOLF_BALL, 500.0, 500.0);
         p.ai[1] = -1.0; // the tee sentinel
         let mut state = GolfState::new();
-        let mats = default_materials();
+        let mats = Half;
         strike_golf_ball(&mut p, 7, Vec2::new(10.0, 0.0), 0.0, &w, &mats, &mut state);
         assert_eq!(p.time_left, 18000);
         assert_eq!(p.ai[1], 1.0, "-1 → 0 → 1");
         assert_eq!(p.local_ai[1], 1.0);
-        assert_eq!(p.vel, Vec2::new(10.0, 0.0), "the identity material keeps the velocity");
+        assert_eq!(
+            p.vel,
+            Vec2::new(5.0, 0.0),
+            "rough 0 fully applies the half club dampening (GolfHelper.cs:457-460)"
+        );
         // The swing recorded: a second strike from 160 px away scores
         // (160/16)/(1+2) = 3 at the full timer.
         p.pos = Vec2::new(660.0, 500.0);
@@ -1239,9 +1259,11 @@ mod tests {
         // The mouse near (33*16+8, 31*16+8) = (536, 504): the x=33 tee wins.
         let t = tee_placement_target(&w, Vec2::new(500.0, 500.0), Vec2::new(536.0, 504.0), reach);
         assert_eq!(t, Some((33, 31)));
-        // The mouse near the x=29 column: the (29, 29) candidate wins —
-        // the (29, 30) tee never entered the list (the inner break).
-        let t = tee_placement_target(&w, Vec2::new(500.0, 500.0), Vec2::new(472.0, 472.0), reach);
+        // The mouse at the (29, 30) centre (472, 488): with the inner break
+        // (Player.cs:50319-50322) only (29, 29) is a candidate for the x=29
+        // column, and it wins at 16 px. Without the break (29, 30) would be
+        // listed at 0 px and win, so this assertion pins the break.
+        let t = tee_placement_target(&w, Vec2::new(500.0, 500.0), Vec2::new(472.0, 488.0), reach);
         assert_eq!(t, Some((29, 29)));
         // Outside the reach box: no placement.
         let t = tee_placement_target(&w, Vec2::new(500.0, 500.0), Vec2::new(536.0, 504.0), (40, 40, 50, 50));
@@ -1468,8 +1490,10 @@ mod tests {
     }
 
     /// `GolfHelper.cs:84-113` — the cup scores only past the 90-tick delay
-    /// and for the local owner; the ball always dies; the multi-stroke
-    /// hole pins the timer; the zero-hit ball prints nothing.
+    /// and for the local owner (`:88`); the ball always dies (`:114`); the
+    /// multi-stroke hole pins the timer (`:94-97`); a zero-hit ball prints
+    /// nothing (`:119`) but still trips the wiring; a foreign-owned ball is
+    /// refused by the owner gate.
     #[test]
     fn the_cup_scores_past_the_delay_and_always_kills() {
         let mut state = GolfState::new();
@@ -1509,5 +1533,34 @@ mod tests {
         assert_eq!(score, 5);
         // The timer reset: the next cup inside the delay scores nothing.
         assert!(!state.should_score_hole());
+
+        // (a) A zero-hit ball past the delay (the tee ball dropped in
+        // untouched): silent — no chat line and no explosion draws — but the
+        // wiring trip still fires and the ball dies; the score is untouched.
+        for _ in 0..90 {
+            state.update(4039, 0, 0, None);
+        }
+        assert!(state.should_score_hole(), "the delay passed again");
+        let mut zero = ball(GOLF_BALL, 700.0, 500.0);
+        zero.ai[1] = 0.0;
+        let (text, cue, wire) = put_ball_in_cup(
+            &mut zero, 2, (31, 31), &mut state, &mut score, "Tester", 0, &mut rng,
+        );
+        assert_eq!((text, cue), (None, None), "0 hits prints nothing (GolfHelper.cs:119)");
+        assert_eq!(wire, Some((31, 31)), "the wiring trip still fires");
+        assert!(!zero.active, "the unconditional kill");
+        assert_eq!(score, 5, "a zero-hit ball accumulates nothing");
+
+        // (b) A ball owned by a non-local player: the `proj.owner ==
+        // Main.myPlayer` gate (GolfHelper.cs:88) refuses the whole body, so
+        // no text/cue/wire and no score; the ball still dies.
+        let mut other = ball(GOLF_BALL, 700.0, 500.0);
+        other.owner = 1;
+        let (text, cue, wire) = put_ball_in_cup(
+            &mut other, 3, (31, 31), &mut state, &mut score, "Tester", 0, &mut rng,
+        );
+        assert_eq!((text, cue, wire), (None, None, None), "the local-owner gate refuses");
+        assert!(!other.active, "the unconditional kill");
+        assert_eq!(score, 5, "another player's ball scores nothing");
     }
 }

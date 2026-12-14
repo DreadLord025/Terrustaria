@@ -27,21 +27,14 @@
 //!    `if horseman` block (`npc_ai_unicorn.rs`) at `NPC.cs:62421-62439`:
 //!    AFTER the 480-tick lob (and its draws) and the `AddLight`, BEFORE
 //!    the stuck-counter block (`:62441`). The landed W-10 seam SPLITS it:
-//!    the `Next(3)` gate and the taken branch's two jitter `NextFloat`s
-//!    ARE consumed in-step on the caller's `UpdateNPCs` stream (the arm
-//!    queues `GallopDustAi`), but the `NewDustPerfect` spawn and its
-//!    seven pool-internal draws ride the sim drain (`world_sim/npcs.rs`,
-//!    the hostile-shot drain convention) AFTER the tick's whole AI pass —
-//!    the recorded placement deviation, `ANALYSIS.md` "W-10 unicorn
-//!    tails". The `pool`/`ctx` threading sketched here was NOT taken:
-//!    W-10 kept `unicorn_step` pool-free and replayed the spawn at the
-//!    drain (the dispatch's `dust`/`dust_ctx` ARE in scope, so the
-//!    in-step port is possible — it is just not what landed). Hence
-//!    `horseman_gallop_dust` below has NO production caller: it is the
-//!    same pool-side sequence as a standalone seam, kept as the reference
-//!    the drain mirrors. Wiring it in-step (the parity fix) must REPLACE
-//!    that drain replay, not add to it — doing both spawns the dust
-//!    twice. `frame_row` is `npc.frame` (LAST tick's FindFrame row, the
+//!    the `Next(3)` gate, the taken branch's two jitter `NextFloat`s and the
+//!    `NewDustPerfect` spawn with its seven pool-internal draws are ALL
+//!    consumed in-step on the caller's `UpdateNPCs` stream when the caller
+//!    passes the sim pool (`npc_ai_unicorn::unicorn_step_with_dust`); the
+//!    pool-less witnesses keep the `GallopDustAi` queue + the
+//!    `world_sim/npcs.rs` drain replay, so the live path can never spawn the
+//!    dust twice (a04-s148-1).
+//!    `frame_row` is `npc.frame` (LAST tick's FindFrame row, the
 //!    same value the C# reads mid-AI), `bottom` is `(x + w/2, y + h)`
 //!    (`Entity.cs:122-125`), `velocity` is `(vx, vy)`.
 //! 3. **`horseman_light`** — the C# `AddLight` (`NPC.cs:62420`) is
@@ -112,10 +105,8 @@
 //!
 //! The light, the FindFrame arms and the gfxOffY decay draw nothing.
 
-// Five of the six fns are wired at the union points above; only
-// `horseman_gallop_dust` has no production caller (the sim drain replays
-// its sequence — union point 2), so the module keeps `allow(dead_code)`.
-#![allow(dead_code)]
+// All six fns are wired; `horseman_gallop_dust` is the in-step pool path
+// (the queue is the pool-less witnesses' fallback), so it carries no allow.
 
 use glam::Vec2;
 use tr_core::particles::{Color, DustPool, SpawnCtx};
@@ -143,7 +134,11 @@ pub(crate) fn horseman_find_frame(
     frame_row: u32,
 ) -> (i32, f32, u32) {
     let mut sprite_dir = sprite_dir;
-    let mut counter = frame_counter;
+    // `NPC.frameCounter` is a C# `double` (`NPC.cs:6499`): accumulate the
+    // f32 addend in f64 so the `>= 8.0` edge is the source's exact sum.
+    // The stored field is still f32 at the boundary (`npc.rs:4226`) until
+    // it is widened — only the in-arm maths is exact here.
+    let mut counter = f64::from(frame_counter);
     let mut row = frame_row;
     // `:74466-74479` — grounded or wet: the ±1 velocity dead-band, else
     // the facing (`base.direction`).
@@ -162,7 +157,7 @@ pub(crate) fn horseman_find_frame(
     }
     // `:74486-74496` — the gallop: |vx| per tick, advance at >= 8,
     // wrap past row 10 back to row 1 (row 0 is the jump frame).
-    counter += vx.abs();
+    counter += f64::from(vx.abs());
     if counter >= 8.0 {
         counter = 0.0;
         row += 1;
@@ -170,7 +165,7 @@ pub(crate) fn horseman_find_frame(
             row = 1;
         }
     }
-    (sprite_dir, counter, row)
+    (sprite_dir, counter as f32, row)
 }
 
 /// `FindFrame`'s case 329 (`NPC.cs:74375-74403`) — the Hellhound's
@@ -196,8 +191,10 @@ pub(crate) fn hellhound_find_frame(
     }
     // `:74388-74402` — grounded: the sprite rides the facing, the
     // counter accrues |vx| * 0.4, advance at > 4 (strict), clamp the
-    // walk cycle to rows 2..=9 (both ends wrap to 2).
-    let mut counter = frame_counter + vx.abs() * 0.4;
+    // walk cycle to rows 2..=9 (both ends wrap to 2). The product is the
+    // C# float (`Math.Abs(velocity.X) * 0.4f`, `:75337`), the accumulator
+    // a `double` (`NPC.cs:6499`) — widen only after the f32 multiply.
+    let mut counter = f64::from(frame_counter) + f64::from(vx.abs() * 0.4);
     let mut row = frame_row;
     if counter > 4.0 {
         counter = 0.0;
@@ -209,7 +206,7 @@ pub(crate) fn hellhound_find_frame(
             row = 2;
         }
     }
-    (facing, counter, row)
+    (facing, counter as f32, row)
 }
 
 /// The Horseman's gallop dust (`NPC.cs:62421-62439`) — the pool-side
@@ -217,15 +214,13 @@ pub(crate) fn hellhound_find_frame(
 /// gate, the two `NextFloat` jitters, then `NewDustPerfect(pos, 6,
 /// velocity)` with its seven pool-internal draws and the post-writes.
 ///
-/// **No production caller.** The landed W-10 seam consumes the gate and
-/// jitters in-step in `npc_ai_unicorn::unicorn_step` (it queues
-/// `GallopDustAi`) and replays this exact spawn at the sim drain
-/// (`world_sim/npcs.rs`) after the tick's AI pass — the recorded
-/// placement deviation, `ANALYSIS.md` "W-10 unicorn tails". Wiring this
-/// function in-step (the parity fix; the dispatch's `dust`/`dust_ctx`
-/// are already in scope) therefore means REPLACING that drain replay,
-/// not adding to it: doing both would spawn the dust twice. The
-/// witnesses below are its only callers (module docs, union point 2).
+/// **Wired in-step** (a04-s148-1): `npc_ai_unicorn::unicorn_step_with_dust`
+/// calls this at the C# position (`NPC.cs:62421-62439`) whenever the sim
+/// passes the dust pool (`npc.rs::update_style_axis`, the 315/329 arm and the
+/// 546 Tumbleweed caller), so the seven pool-internal draws land on the
+/// `UpdateNPCs` stream inline. The `GallopDustAi` queue in `npc.rs` survives
+/// only for the pool-less witnesses (it is fed solely from the `dust: None`
+/// branch, so the live path can never spawn the dust twice).
 ///
 /// `frame_row` is `Npc::frame` (= the C# `frame.Y / frame.Height`, the
 /// `num4 < 1` clamp included — a loaded sheet row is never 0). `bottom`

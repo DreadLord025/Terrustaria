@@ -28,8 +28,9 @@
 //! `SoundID.Item60` cue (`:36092`) rides `wants_sound`; the
 //! `Lighting.AddLight` (`:36150`) has no per-frame port layer; the
 //! `Main.expertMode` read rides the owner's `buffs.expert_mode` (the
-//! `damage_pve` precedent). The `Kill()` dust burst (`Projectile.cs:72374-
-//! 72393`) is a separate death-hook census — see [`sandnado_mark_kill_draws`].
+//! `damage_pve` precedent). The `Kill()` dust burst
+//! (`Projectile.cs:73678-73698`) is a separate death-hook census — see
+//! [`sandnado_mark_kill_draws`].
 
 use glam::Vec2;
 use tr_core::loot::DropRng;
@@ -97,8 +98,13 @@ impl Projectile {
             self.local_ai[0] = 0.8;
             self.direction = 1;
             let center = Vec2::new(self.pos.x + self.w * 0.5, self.pos.y + self.h * 0.5);
-            let point9_x = center.x as i32 / 16;
-            let point9_y = center.y as i32 / 16;
+            // `base.Center.ToTileCoordinates()` (`Projectile.cs:36727`;
+            // `Utils.cs:1891-1894`): `(int)X >> 4` — the arithmetic shift
+            // floors negatives (NOT `/ 16`, which truncates toward zero and
+            // maps `(-16, 0)` to tile 0 instead of -1). Same as the sibling
+            // `ai_sandnado` port (`projectile_ai_sandnado.rs:155`).
+            let point9_x = (center.x as i32) >> 4;
+            let point9_y = (center.y as i32) >> 4;
             let snapped = Vec2::new(point9_x as f32 * 16.0 + 8.0, point9_y as f32 * 16.0 + 8.0);
             self.pos = snapped - Vec2::new(self.w * 0.5, self.h * 0.5);
         }
@@ -160,18 +166,24 @@ impl Projectile {
     }
 }
 
-/// `Kill()`'s type-658 dust burst (`Projectile.cs:72374-72393`) as the DRAW
+/// `Kill()`'s type-658 dust burst (`Projectile.cs:73678-73698`) as the DRAW
 /// CENSUS: 10 dust 269, each a `Next(3) == 0` gate; on a 0 TWO
-/// `Next(-10, 11)` (fadeIn `:72381` + scale `:72382`), else ONE
-/// `Next(-10, 11)` (scale `:72387`). The dust bodies are skipped; the
+/// `Next(-10, 11)` (fadeIn `:73685` + scale `:73686`), else ONE
+/// `Next(-10, 11)` (scale `:73690`). The dust bodies are skipped; the
 /// explicit draws stay on the stream in the C#'s order.
+///
+/// a07-sand-01-1 (OPEN): the C# emits the 269 `NewDust` FIRST in every
+/// iteration (`:73682`, 7 internals) and this census is not yet dispatched
+/// from the kill host — both need the `projectile.rs` death block (signature
+/// takes `&mut crate::projectile_dust::ProjDust` like
+/// `style128_sandnado_plume_658`).
 pub(crate) fn sandnado_mark_kill_draws(rng: &mut dyn DropRng) {
     for _ in 0..10 {
         if rng.next_range(0, 3) == 0 {
-            let _ = rng.next_range(-10, 11); // fadeIn `:72381`
-            let _ = rng.next_range(-10, 11); // scale `:72382`
+            let _ = rng.next_range(-10, 11); // fadeIn `:73685`
+            let _ = rng.next_range(-10, 11); // scale `:73686`
         } else {
-            let _ = rng.next_range(-10, 11); // scale `:72387`
+            let _ = rng.next_range(-10, 11); // scale `:73690`
         }
     }
 }
@@ -258,6 +270,11 @@ mod w4_d13_style128_tests {
         assert_eq!(p.direction, 1);
         // centre tile (6, 6) → snap (104, 104); pos = (97, 97).
         assert_eq!(p.pos, Vec2::new(97.0, 97.0), "the tile-grid snap");
+        // `(int)X >> 4` floors negatives: centre (-10, -10) → tile (-1, -1)
+        // → snap (-8, -8); `/ 16` would truncate to tile 0 and land on +1.
+        let mut n = mark(Vec2::new(-17.0, -17.0));
+        let _ = tick(&mut n, &mut rng, false);
+        assert_eq!(n.pos, Vec2::new(-15.0, -15.0), "the negative floor");
         assert_eq!(p.local_ai[1], 1.0, "the age tick");
         assert_eq!(p.sound_delay, -1, "the Item60 latch");
         assert_eq!(p.wants_sound.map(|r| (r.0, r.1)), Some((2, 60)));
@@ -304,7 +321,7 @@ mod w4_d13_style128_tests {
         assert_eq!(p.time_left, 0);
     }
 
-    /// The Kill census (`:72374-72393`): 10 Next(3) gates; a 0 draws two
+    /// The Kill census (`:73678-73698`): 10 Next(3) gates; a 0 draws two
     /// Next(-10,11), else one. With the census rng returning min (0), every
     /// gate passes → 10 + 20 = 30 range draws.
     #[test]

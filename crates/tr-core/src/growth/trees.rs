@@ -295,12 +295,31 @@ pub fn empty_tile_check(
 /// `WorldGen.AttemptToGrowTreeFromSapling` (:72810-72925)'s port slice: the
 /// kind-20 sapling's default arm → `GrowTree` (the gem/ash/vanity saplings
 /// 595/615/590+ and the palm-arm styles ride the settings profiles — the
-/// port's surface gen spawns the common saplings only).
+/// port's surface gen spawns the common saplings only). Every caller of this
+/// port is the runtime growth tick, so the dispatched bodies run with
+/// `generating = false` (their tenthAnniversary paint rolls fire).
 pub fn attempt_grow_tree_from_sapling(
     world: &mut World,
     x: i32,
     y: i32,
     underground: bool,
+    rng: &mut UnifiedRandom,
+) -> bool {
+    // The C# defaults (`treeHeightAddon = 0`, `ignoreWalls = false`).
+    attempt_grow_tree_from_sapling_ext(world, x, y, underground, 0, false, rng)
+}
+
+/// The `AttemptToGrowTreeFromSapling(..., treeHeightAddon, ignoreWalls)`
+/// overload (`WorldGen.cs:73617`): the fertilizer cloud's call passes the
+/// +15 addon and `ignoreWalls: true` (`Projectile.cs:24425/24427`), so both
+/// args thread down to the height roll and the wall gate (a07-powder-01-2).
+pub fn attempt_grow_tree_from_sapling_ext(
+    world: &mut World,
+    x: i32,
+    y: i32,
+    underground: bool,
+    tree_height_addon: i32,
+    ignore_walls: bool,
     rng: &mut UnifiedRandom,
 ) -> bool {
     // `InWorld(x, y, 2)` (`:72813-72816`).
@@ -327,25 +346,25 @@ pub fn attempt_grow_tree_from_sapling(
             if style == 10 {
                 // `:72833-72835` — `flag = TryGrowingTreeByType(634, …);
                 // return flag` (the result rides the grow, not a flat true).
-                try_growing_tree_by_type(world, 634, x, y, rng)
+                try_growing_tree_by_type_phase(world, 634, x, y, tree_height_addon, ignore_walls, rng, false)
             } else if (6..=9).contains(&style) {
                 // `:72836-72845`.
                 if underground && !bees && !remix {
                     return false;
                 }
-                try_growing_tree_by_type(world, 323, x, y, rng)
+                try_growing_tree_by_type_phase(world, 323, x, y, tree_height_addon, ignore_walls, rng, false)
             } else {
                 // `:72846-72852` — the default arm's underground gate was
                 // missing the bees/remix exemption in the old port.
                 if underground && !bees && !remix {
                     return false;
                 }
-                try_growing_tree_by_type(world, 5, x, y, rng)
+                try_growing_tree_by_type_phase(world, 5, x, y, tree_height_addon, ignore_walls, rng, false)
             }
         }
         // The sakura (`:72850-72861`) and willow (`:72862-72873`) saplings.
-        595 => try_growing_tree_by_type(world, 596, x, y, rng),
-        615 => try_growing_tree_by_type(world, 616, x, y, rng),
+        595 => try_growing_tree_by_type_phase(world, 596, x, y, tree_height_addon, ignore_walls, rng, false),
+        615 => try_growing_tree_by_type_phase(world, 616, x, y, tree_height_addon, ignore_walls, rng, false),
         // The gem saplings (`:72874-72905`): underground only, the profile
         // by the style.
         590 => {
@@ -365,7 +384,7 @@ pub fn attempt_grow_tree_from_sapling(
                 6 => 589,
                 _ => 587,
             };
-            try_growing_tree_by_type(world, tree, x, y, rng)
+            try_growing_tree_by_type_phase(world, tree, x, y, tree_height_addon, ignore_walls, rng, false)
         }
         _ => false,
     }
@@ -376,17 +395,35 @@ pub fn attempt_grow_tree_from_sapling(
 /// not a replace — the wall/liquid behind the tree survive, as in vanilla
 /// (the `biome_detail::place_tree_tile` precedent). The bounds guard is
 /// defensive (the C# indexes the padded tile array).
-fn put_tree_tile(world: &mut World, x: i32, y: i32, fx: i16, fy: i16, paint: u8) {
+fn put_tree_tile(world: &mut World, x: i32, y: i32, fx: i16, fy: i16, paint: u8, src: usize) {
     if x < 0 || y < 0 || x >= world.width || y >= world.height {
         return;
     }
     let idx = world.index(x, y);
+    // `UseBlockColors(cache)` (`:30739` and the branch siblings): the ground's
+    // Glow/Echo coating rides the write; `set_paint` below then applies the
+    // cache's colour (the tenthAnniversary roll when it fired).
+    super::copy_paint_and_coating(world, idx, src);
     let t = &mut world.tiles[idx];
     t.flags |= FLAG_ACTIVE;
     t.kind = 5;
     t.set_paint(paint);
     t.frame_x = fx;
     t.frame_y = fy;
+}
+
+/// The grown tree's `TileColorCache.Color` (`GrowTree` `:30085-30089`,
+/// `GrowTreeWithSettings` `:30715-30719`, `GrowPalmTree` `:27408-27412`): the
+/// ground's paint, replaced by the tenthAnniversary re-roll
+/// `genRand.Next(1, 13)` when the world is not generating and the caller's
+/// seed gate holds. One draw in that case, none otherwise — the caller places
+/// the call where the C# draws (before its height roll).
+fn tree_paint<R: WorldGenRand>(ground_paint: u8, rng: &mut R, generating: bool, tenth: bool) -> u8 {
+    if !generating && tenth {
+        (1 + rng.next_max(12)) as u8
+    } else {
+        ground_paint
+    }
 }
 
 /// `WorldGen.GrowTree` (`:29767-29980`), verbatim (W4-g42 G5): the sapling
@@ -404,13 +441,33 @@ fn put_tree_tile(world: &mut World, x: i32, y: i32, fx: i16, fy: i16, paint: u8)
 ///
 /// `treeHeightAddon`/`ignoreWalls` default to 0/false (every port caller
 /// passes the defaults — the `grow_tree_with_settings` precedent); the
-/// tenthAnniversary paint roll (`:29783-29786`) is gated on
-/// `!isGeneratingOrLoadingWorld` and the port has no runtime genRand here, so
-/// it parks (paint = the ground's `BlockColorAndCoating`). `RangeFrame`
+/// tenthAnniversary paint roll (`:30085-30089`) is gated on
+/// `!isGeneratingOrLoadingWorld`, so it runs only for the runtime callers
+/// that reach [`grow_tree_phase`] with `generating = false` (otherwise the
+/// paint is the ground's `BlockColorAndCoating`). `RangeFrame`
 /// (`:30248`) now runs at the tail through [`reframe_tree_span`]; the
 /// `frame_important[5]` boot bit is set first so the tree cells keep their
 /// explicit frames.
 pub fn grow_tree<R: WorldGenRand>(world: &mut World, i: i32, y: i32, rng: &mut R) -> bool {
+    // The worldgen plants pass (`isGeneratingOrLoadingWorld`); the C# default
+    // args (`treeHeightAddon = 0`, `ignoreWalls = false`).
+    grow_tree_phase(world, i, y, 0, false, rng, true)
+}
+
+/// The phase-aware [`grow_tree`]: `generating` mirrors
+/// `WorldGen.isGeneratingOrLoadingWorld`; only the runtime growth reaches it
+/// with `false` (the sapling dispatcher and its callers). `tree_height_addon`
+/// and `ignore_walls` are the `GrowTree(..., treeHeightAddon, ignoreWalls)`
+/// overload (`WorldGen.cs:30069`).
+fn grow_tree_phase<R: WorldGenRand>(
+    world: &mut World,
+    i: i32,
+    y: i32,
+    tree_height_addon: i32,
+    ignore_walls: bool,
+    rng: &mut R,
+    generating: bool,
+) -> bool {
     let not_the_bees = world.seeds.contains(crate::seeds::SeedFlags::NOT_THE_BEES);
     let remix = world.seeds.contains(crate::seeds::SeedFlags::REMIX);
     // The sapling stack walk (:29769).
@@ -434,12 +491,11 @@ pub fn grow_tree<R: WorldGenRand>(world: &mut World, i: i32, y: i32, rng: &mut R
         return false;
     }
     let ground_kind = ground.kind;
-    let paint = ground.paint();
     // The wall arm (:29779-29780): `flag = ignoreWalls ||
     // DefaultTreeWallTest(wall)`; the gate is `soil && (((remix && j >
     // surface) || notTheBees || wall == 0) | flag) && neighbour`.
     let above_wall = world.tile(i, j - 1).map_or(0, |t| t.wall);
-    let flag = ALLOWS_PLANTS_TO_GROW.contains(&above_wall); // ignoreWalls = false
+    let flag = ignore_walls || ALLOWS_PLANTS_TO_GROW.contains(&above_wall); // `:30081`
     let wall_ok = (remix && (j as f64) > world.world_surface) || not_the_bees || above_wall == 0 || flag;
     if !is_tile_type_fit_for_tree(ground_kind) || !wall_ok {
         return false;
@@ -452,18 +508,34 @@ pub fn grow_tree<R: WorldGenRand>(world: &mut World, i: i32, y: i32, rng: &mut R
     if !neighbour_soil {
         return false;
     }
+    // `TileColorCache cache = Main.tile[i, j].BlockColorAndCoating()` and the
+    // tenthAnniversary colour roll right after it (`:30085-30089`) — inside
+    // the gate block, before the height roll, and only at runtime.
+    let tenth = world
+        .seeds
+        .contains(crate::seeds::SeedFlags::TENTH_ANNIVERSARY)
+        && ((!not_the_bees && !world.seeds.contains(crate::seeds::SeedFlags::DONT_STARVE)) || remix);
+    let paint = tree_paint(ground.paint(), rng, generating, tenth);
+    // The `UseBlockColors(cache)` source cell (the ground the cache came from).
+    let src = world.index(i, j);
     // The height roll (:29788-29795): `Next(5,17) + addon`, the errorWorld
     // re-roll and the extraLivingTrees bonus (both flag-gated; a classic
     // world draws neither).
-    let mut num2 = rng.range(5, 17);
+    let mut num2 = rng.range(5, 17) + tree_height_addon;
     let micro = world.micro_seeds;
+    // `errorWorld.Enabled && genRand.Next(adj) == 0` (`:30092-30095`) — a
+    // MISS of the re-roll still falls through to the extraLivingTrees arm
+    // (`:30096-30099`), it does not skip the whole chain. The draws keep
+    // their order: the adjustment roll first, then the Next(0, 11) bonus.
+    let mut error_reroll = false;
     if micro.contains(crate::seeds::MicroSeedFlags::ERROR_WORLD) {
         let active = crate::seeds::active_secret_seed_count(micro);
         // `Variations.errorWorldAdjustment(3.0)` (`:329-336`).
         let adj = if active < 1 { 4 } else { (3.0 * ((active + 3) / 4) as f64) as i32 };
-        if rng.next(adj) == 0 {
-            num2 = rng.range(2, 101);
-        }
+        error_reroll = rng.next(adj) == 0;
+    }
+    if error_reroll {
+        num2 = rng.range(2, 101);
     } else if micro.contains(crate::seeds::MicroSeedFlags::EXTRA_LIVING_TREES) {
         num2 += rng.range(0, 11);
     }
@@ -513,23 +585,23 @@ pub fn grow_tree<R: WorldGenRand>(world: &mut World, i: i32, y: i32, rng: &mut R
             7 => (110, 66 + dy),
             _ => (0, dy),
         };
-        put_tree_tile(world, i, k, fx, fy, paint);
+        put_tree_tile(world, i, k, fx, fy, paint, src);
         // The left branch (:29981-30021).
         if num5 == 5 || num5 == 7 {
             let num4 = rng.next(3) as i16;
             if rng.next(3) < 2 && !flag3 {
-                put_tree_tile(world, i - 1, k, 44, 198 + num4 * 22, paint);
+                put_tree_tile(world, i - 1, k, 44, 198 + num4 * 22, paint, src);
             } else {
-                put_tree_tile(world, i - 1, k, 66, num4 * 22, paint);
+                put_tree_tile(world, i - 1, k, 66, num4 * 22, paint, src);
             }
         }
         // The right branch (:30022-30077).
         if num5 == 6 || num5 == 7 {
             let num4 = rng.next(3) as i16;
             if rng.next(3) < 2 && !flag3 {
-                put_tree_tile(world, i + 1, k, 66, 198 + num4 * 22, paint);
+                put_tree_tile(world, i + 1, k, 66, 198 + num4 * 22, paint, src);
             } else {
-                put_tree_tile(world, i + 1, k, 88, 66 + num4 * 22, paint);
+                put_tree_tile(world, i + 1, k, 88, 66 + num4 * 22, paint, src);
             }
         }
     }
@@ -556,25 +628,25 @@ pub fn grow_tree<R: WorldGenRand>(world: &mut World, i: i32, y: i32, rng: &mut R
     // The forks (:30111-30156) — unconditional writes (the C# overwrites).
     if num6 == 0 || num6 == 1 {
         let num4 = rng.next(3) as i16;
-        put_tree_tile(world, i + 1, j - 1, 22, 132 + num4 * 22, paint);
+        put_tree_tile(world, i + 1, j - 1, 22, 132 + num4 * 22, paint, src);
     }
     if num6 == 0 || num6 == 2 {
         let num4 = rng.next(3) as i16;
-        put_tree_tile(world, i - 1, j - 1, 44, 132 + num4 * 22, paint);
+        put_tree_tile(world, i - 1, j - 1, 44, 132 + num4 * 22, paint, src);
     }
     // The base row frame (:30157-30200).
     let num4 = rng.next(3) as i16;
     match num6 {
-        0 => put_tree_tile(world, i, j - 1, 88, 132 + num4 * 22, paint),
-        1 => put_tree_tile(world, i, j - 1, 0, 132 + num4 * 22, paint),
-        2 => put_tree_tile(world, i, j - 1, 66, 132 + num4 * 22, paint),
+        0 => put_tree_tile(world, i, j - 1, 88, 132 + num4 * 22, paint, src),
+        1 => put_tree_tile(world, i, j - 1, 0, 132 + num4 * 22, paint, src),
+        2 => put_tree_tile(world, i, j - 1, 66, 132 + num4 * 22, paint, src),
         _ => {} // num6 3: no soil neighbour — the base keeps its trunk frame
     }
     // The top-row rewrite (:30201-30240): `Next(13) != 0 && !flag3` keeps the
     // canopy marker (frameX 22), else the plain trunk art (frameX 0).
     let canopy = rng.next(13) != 0 && !flag3;
     let num4 = rng.next(3) as i16;
-    put_tree_tile(world, i, j - num2, if canopy { 22 } else { 0 }, 198 + num4 * 22, paint);
+    put_tree_tile(world, i, j - num2, if canopy { 22 } else { 0 }, 198 + num4 * 22, paint, src);
     // The frame-important boot bit for the grown tree kind MUST be set before
     // the reframe below (a non-important tree cell would have its explicit
     // frame recomputed by `TileFrame`).
@@ -740,7 +812,7 @@ pub(crate) fn kill_invalid_tree_above(
 /// `WallID.Sets.AllowsPlantsToGrow` (`WallID.cs:97`): the wall set
 /// `DefaultTreeWallTest` (`WorldGen.cs:30260-30267`) reads — the vanity and
 /// ash profiles' `WallTest`. Hand-transcribed (the generated tables carry
-/// neither set). The overworld flower arm reads it too (`:59543`).
+/// neither set). The overworld flower arm reads it too (`:60140`).
 pub(super) fn allows_plants_to_grow(wall: u16) -> bool {
     ALLOWS_PLANTS_TO_GROW.contains(&wall)
 }
@@ -763,9 +835,28 @@ pub fn try_growing_tree_by_type<R: WorldGenRand>(
     y: i32,
     rng: &mut R,
 ) -> bool {
+    // The worldgen plants pass (`isGeneratingOrLoadingWorld`).
+    try_growing_tree_by_type_phase(world, tree_tile_type, x, y, 0, false, rng, true)
+}
+
+/// The phase-aware [`try_growing_tree_by_type`]: `generating` rides down into
+/// the growth bodies so the tenthAnniversary paint roll only fires at runtime
+/// (`!WorldGen.isGeneratingOrLoadingWorld`).
+fn try_growing_tree_by_type_phase<R: WorldGenRand>(
+    world: &mut World,
+    tree_tile_type: u16,
+    x: i32,
+    y: i32,
+    tree_height_addon: i32,
+    ignore_walls: bool,
+    rng: &mut R,
+    generating: bool,
+) -> bool {
     let profile = match tree_tile_type {
         // `case 5: result = GrowTree(...)` (`:30348-30350`).
-        5 => return grow_tree(world, x, y, rng),
+        5 => {
+            return grow_tree_phase(world, x, y, tree_height_addon, ignore_walls, rng, generating)
+        }
         587 => GrowTreeSettings::GEM_TREE_RUBY,
         588 => GrowTreeSettings::GEM_TREE_DIAMOND,
         583 => GrowTreeSettings::GEM_TREE_TOPAZ,
@@ -779,11 +870,20 @@ pub fn try_growing_tree_by_type<R: WorldGenRand>(
         // The palms ride their own port (`grow_palm_tree` below), not a
         // settings profile — the kind-20 styles 6-9 arm's target.
         323 => {
-            return grow_palm_tree(world, x, y, rng);
+            return grow_palm_tree_phase(world, x, y, tree_height_addon, ignore_walls, rng, generating);
         }
         _ => return false,
     };
-    grow_tree_with_settings(world, x, y, profile, rng)
+    grow_tree_with_settings_phase(
+        world,
+        x,
+        y,
+        profile,
+        tree_height_addon,
+        ignore_walls,
+        rng,
+        generating,
+    )
 }
 
 /// `WorldGen.GrowTreeWithSettings` (`WorldGen.cs:30388-30847`): the
@@ -791,16 +891,37 @@ pub fn try_growing_tree_by_type<R: WorldGenRand>(
 /// wall gates, the height roll, the trunk frame table (the `num5` branch
 /// shapes with the `num4` column pick, the left/right branch arms), the
 /// side-ground caps and the top cap, closing with `RangeFrame`. The
-/// `TreeHeightAddon`/`ignoreWalls` args park (the callers pass 0/false);
+/// `TreeHeightAddon`/`ignoreWalls` thread into the height roll and the wall
+/// gate (`:30690`);
 /// the errorWorld height arm (`:30420-30423`) and the profile `WallTest`
 /// delegates are verbatim (W4-g42 tail). The tenthAnniversary paint roll
-/// (`:30414-30417`) parks — runtime-only + seed-gated (M5-SEED-1).
+/// (`:30715-30719`) runs only for the runtime callers that reach
+/// [`grow_tree_with_settings_phase`] with `generating = false`, and only for
+/// the sakura/willow profiles (596/616).
 pub fn grow_tree_with_settings<R: WorldGenRand>(
     world: &mut World,
     checked_x: i32,
     checked_y: i32,
     settings: GrowTreeSettings,
     rng: &mut R,
+) -> bool {
+    // The worldgen plants pass (`isGeneratingOrLoadingWorld`); the C# default
+    // args.
+    grow_tree_with_settings_phase(world, checked_x, checked_y, settings, 0, false, rng, true)
+}
+
+/// The phase-aware [`grow_tree_with_settings`] (`generating` =
+/// `WorldGen.isGeneratingOrLoadingWorld`). `tree_height_addon`/`ignore_walls`
+/// are `GrowTreeWithSettings(..., treeHeightAddon, ignoreWalls)` (`:30690`).
+fn grow_tree_with_settings_phase<R: WorldGenRand>(
+    world: &mut World,
+    checked_x: i32,
+    checked_y: i32,
+    settings: GrowTreeSettings,
+    tree_height_addon: i32,
+    ignore_walls: bool,
+    rng: &mut R,
+    generating: bool,
 ) -> bool {
     // The sapling stack walk (`:30390-30393`).
     let mut num = checked_y;
@@ -830,9 +951,10 @@ pub fn grow_tree_with_settings<R: WorldGenRand>(
     // (`GemTreeWallTest` for the gem profiles, `DefaultTreeWallTest` for the
     // vanity/ash ones; W4-g42 tail — the old port ran the default set for
     // every profile, refusing gem saplings against the stone-wall family).
-    let wall_ok = world
-        .tile(checked_x, num - 1)
-        .is_some_and(|t| settings.wall.test(t.wall));
+    let wall_ok = ignore_walls
+        || world
+            .tile(checked_x, num - 1)
+            .is_some_and(|t| settings.wall.test(t.wall));
     if !settings.ground.test(ground.kind) || !wall_ok {
         return false;
     }
@@ -846,15 +968,25 @@ pub fn grow_tree_with_settings<R: WorldGenRand>(
         return false;
     }
     // `BlockColorAndCoating` (`:30413`): the ground's paint rides onto every
-    // written tile. The tenthAnniversary colour roll (`:30414-30417`) is
-    // seed-gated AND runtime-only (`!isGeneratingOrLoadingWorld`) and parks
-    // (M5-SEED-1).
-    let paint = ground.paint();
+    // written tile. The tenthAnniversary colour roll (`:30715-30719`) is
+    // seed-gated, runtime-only (`!isGeneratingOrLoadingWorld`) and limited to
+    // the sakura/willow profiles.
+    let tenth = (settings.tree_tile_type == 596 || settings.tree_tile_type == 616)
+        && world
+            .seeds
+            .contains(crate::seeds::SeedFlags::TENTH_ANNIVERSARY)
+        && ((!world.seeds.contains(crate::seeds::SeedFlags::NOT_THE_BEES)
+            && !world.seeds.contains(crate::seeds::SeedFlags::DONT_STARVE))
+            || world.seeds.contains(crate::seeds::SeedFlags::REMIX));
+    let paint = tree_paint(ground.paint(), rng, generating, tenth);
+    // The `BlockColorAndCoating` source cell (`:30715`).
+    let src = world.index(checked_x, num);
     // The height roll (`:30418-30423`): `Next(min, max+1) + addon`, then the
     // errorWorld re-roll — `Next(errorWorldAdjustment(2.0)) == 0` picks
     // `Next(3, 15)` below the surface line or `Next(3, 50)` above it
-    // (W4-g42 tail; the addon parks at 0 — every ported caller's default).
-    let mut num3 = rng.next_range(settings.tree_height_min, settings.tree_height_max + 1);
+    // (W4-g42 tail; the addon is the fertilizer call's `treeHeightAddon`).
+    let mut num3 = rng.next_range(settings.tree_height_min, settings.tree_height_max + 1)
+        + tree_height_addon;
     if world
         .micro_seeds
         .contains(crate::seeds::MicroSeedFlags::ERROR_WORLD)
@@ -909,6 +1041,7 @@ pub fn grow_tree_with_settings<R: WorldGenRand>(
             _ => (0, 22 * num4),
         };
         let idx = world.index(checked_x, i);
+        super::copy_paint_and_coating(world, idx, src);
         let t = &mut world.tiles[idx];
         t.flags |= FLAG_ACTIVE;
         t.kind = settings.tree_tile_type;
@@ -924,6 +1057,7 @@ pub fn grow_tree_with_settings<R: WorldGenRand>(
                 (66, 22 * num4)
             };
             let idx = world.index(checked_x - 1, i);
+            super::copy_paint_and_coating(world, idx, src);
             let t = &mut world.tiles[idx];
             t.flags |= FLAG_ACTIVE;
             t.kind = settings.tree_tile_type;
@@ -940,6 +1074,7 @@ pub fn grow_tree_with_settings<R: WorldGenRand>(
                 (88, 66 + 22 * num4)
             };
             let idx = world.index(checked_x + 1, i);
+            super::copy_paint_and_coating(world, idx, src);
             let t = &mut world.tiles[idx];
             t.flags |= FLAG_ACTIVE;
             t.kind = settings.tree_tile_type;
@@ -968,11 +1103,11 @@ pub fn grow_tree_with_settings<R: WorldGenRand>(
     // The side caps (`:30704-30746`).
     if flag5 {
         let num4 = rng.next_max(3);
-        write_tree_frame(world, checked_x + 1, num - 1, settings.tree_tile_type, paint, 22, 132 + 22 * num4);
+        write_tree_frame(world, checked_x + 1, num - 1, settings.tree_tile_type, paint, 22, 132 + 22 * num4, src);
     }
     if flag4 {
         let num4 = rng.next_max(3);
-        write_tree_frame(world, checked_x - 1, num - 1, settings.tree_tile_type, paint, 44, 132 + 22 * num4);
+        write_tree_frame(world, checked_x - 1, num - 1, settings.tree_tile_type, paint, 44, 132 + 22 * num4, src);
     }
     // The centre cap (`:30748-30783`).
     let num4 = rng.next_max(3);
@@ -986,7 +1121,7 @@ pub fn grow_tree_with_settings<R: WorldGenRand>(
         (0, 132 + 22 * num4) // the vanilla else-if chain leaves the cell untouched — the port writes nothing
     };
     if flag4 || flag5 {
-        write_tree_frame(world, checked_x, num - 1, settings.tree_tile_type, paint, fx, fy);
+        write_tree_frame(world, checked_x, num - 1, settings.tree_tile_type, paint, fx, fy, src);
     }
     // The top cap (`:30803-30840`): the `Next(13)` gate draws FIRST, then the
     // taken branch's `Next(3)` column pick (W4-g42 tail: the old port drew
@@ -998,7 +1133,7 @@ pub fn grow_tree_with_settings<R: WorldGenRand>(
     } else {
         (0, 198 + 22 * num4)
     };
-    write_tree_frame(world, checked_x, num - num3, settings.tree_tile_type, paint, fx, fy);
+    write_tree_frame(world, checked_x, num - num3, settings.tree_tile_type, paint, fx, fy, src);
     // The frame-important boot bit for the grown tree kind (the `grow_tree`
     // precedent — the runtime kill cascade / framer must recognise the tile).
     if world.frame_important.len() <= settings.tree_tile_type as usize {
@@ -1021,8 +1156,12 @@ fn write_tree_frame(
     paint: u8,
     fx: i32,
     fy: i32,
+    src: usize,
 ) {
     let idx = world.index(x, y);
+    // `UseBlockColors(cache)` (`:30904`/`:30950`/`:31011`/`:31033`): the
+    // cache colour below plus the ground's Glow/Echo coating.
+    super::copy_paint_and_coating(world, idx, src);
     let t = &mut world.tiles[idx];
     t.flags |= FLAG_ACTIVE;
     t.kind = kind;
@@ -1039,11 +1178,30 @@ fn write_tree_frame(
 /// `growth::spread_grass` / `evil::spread_grass` precedent) — same maths,
 /// same frame table.
 ///
-/// `treeHeightAddon`/`ignoreWalls` park (every ported caller passes 0 /
-/// false); the `RangeFrame`/`NetMessage` closing arms are the framer's /
+/// `treeHeightAddon`/`ignoreWalls` thread into the height roll, the clear box
+/// and the wall gate (`:27428/27437/27419`); the `RangeFrame`/`NetMessage` closing arms are the framer's /
 /// MP's job (the `grow_tree` convention). The lean walk's `num5 != num4`
-/// gate (`:27185`) is verbatim (W4-g42 tail).
+/// gate (`:27185`) is verbatim (W4-g42 tail). The tenthAnniversary paint roll
+/// (`:27408-27412`) runs only for the runtime callers that reach
+/// [`grow_palm_tree_phase`] with `generating = false`.
 pub fn grow_palm_tree<R: WorldGenRand>(world: &mut World, i: i32, y: i32, rng: &mut R) -> bool {
+    // The worldgen plants pass (`isGeneratingOrLoadingWorld`); the C# default
+    // args.
+    grow_palm_tree_phase(world, i, y, 0, false, rng, true)
+}
+
+/// The phase-aware [`grow_palm_tree`] (`generating` =
+/// `WorldGen.isGeneratingOrLoadingWorld`). `tree_height_addon`/`ignore_walls`
+/// are `GrowPalmTree(..., treeHeightAddon, ignoreWalls)` (`:27391`).
+fn grow_palm_tree_phase<R: WorldGenRand>(
+    world: &mut World,
+    i: i32,
+    y: i32,
+    tree_height_addon: i32,
+    ignore_walls: bool,
+    rng: &mut R,
+    generating: bool,
+) -> bool {
     if i < 0 || y < 0 || i >= world.width || y >= world.height {
         return false;
     }
@@ -1062,13 +1220,22 @@ pub fn grow_palm_tree<R: WorldGenRand>(world: &mut World, i: i32, y: i32, rng: &
         Some(t) if t.active() && !t.half_brick() && t.slope() == 0 => t,
         _ => return false,
     };
-    // `BlockColorAndCoating` (`:27134`): the ground's paint rides the trunk.
-    // The tenthAnniversary colour roll (`:27135-27138`) parks with M5-SEED-1.
-    let paint = ground.paint();
-    // The wall test + the liquid gate (`:27142-27146`).
-    let wall_ok = world
-        .tile(i, num - 1)
-        .is_some_and(|t| ALLOWS_PLANTS_TO_GROW.contains(&t.wall));
+    // `BlockColorAndCoating` (`:27408`): the ground's paint rides the trunk.
+    // The tenthAnniversary colour roll (`:27408-27412`) is runtime-only
+    // (`!isGeneratingOrLoadingWorld`), has no other seed gate, and is drawn
+    // BEFORE the wall/liquid/sand gates — a failed palm still burns it.
+    let tenth = world
+        .seeds
+        .contains(crate::seeds::SeedFlags::TENTH_ANNIVERSARY);
+    let paint = tree_paint(ground.paint(), rng, generating, tenth);
+    // The `BlockColorAndCoating` source cell (`:27408`).
+    let src = world.index(i, num);
+    // The wall test + the liquid gate (`:27142-27146`); `ignoreWalls ||
+    // DefaultTreeWallTest` (`:27419`).
+    let wall_ok = ignore_walls
+        || world
+            .tile(i, num - 1)
+            .is_some_and(|t| ALLOWS_PLANTS_TO_GROW.contains(&t.wall));
     if world.tile(i, num - 1).is_some_and(|t| t.liquid != 0) || !wall_ok {
         return false;
     }
@@ -1080,18 +1247,19 @@ pub fn grow_palm_tree<R: WorldGenRand>(world: &mut World, i: i32, y: i32, rng: &
     if !empty_tile_check(world, i, i, num - 2, num - 1, Some(20)) {
         return false;
     }
-    let num2 = 20;
+    let num2 = 20 + tree_height_addon;
     if !empty_tile_check(world, i - 1, i + 1, num - num2, num - 3, Some(20)) {
         return false;
     }
     // The height roll and the lean (`:27158-27159`).
-    let num3 = rng.next_range(10, 21);
+    let num3 = rng.next_range(10, 21) + tree_height_addon;
     let num4 = rng.next_range(-8, 9) * 2;
     let mut num5: i16 = 0;
     for j in 0..num3 {
         if j == 0 {
             // The base (`:27168-27176`): the 66-column, the straight frameY.
             let idx = world.index(i, num - 1);
+            super::copy_paint_and_coating(world, idx, src);
             let t = &mut world.tiles[idx];
             t.flags |= FLAG_ACTIVE;
             t.kind = 323;
@@ -1104,6 +1272,7 @@ pub fn grow_palm_tree<R: WorldGenRand>(world: &mut World, i: i32, y: i32, rng: &
             // The top (`:27177-27185`): the 22·Next(4, 7) column.
             let fx = 22 * rng.next_range(4, 7);
             let idx = world.index(i, num - 1 - j);
+            super::copy_paint_and_coating(world, idx, src);
             let t = &mut world.tiles[idx];
             t.flags |= FLAG_ACTIVE;
             t.kind = 323;
@@ -1144,6 +1313,7 @@ pub fn grow_palm_tree<R: WorldGenRand>(world: &mut World, i: i32, y: i32, rng: &
         }
             let fx = 22 * rng.next_range(0, 3);
             let idx = world.index(i, num - 1 - j);
+            super::copy_paint_and_coating(world, idx, src);
             let t = &mut world.tiles[idx];
             t.flags |= FLAG_ACTIVE;
             t.kind = 323;
@@ -1151,6 +1321,22 @@ pub fn grow_palm_tree<R: WorldGenRand>(world: &mut World, i: i32, y: i32, rng: &
             t.frame_x = fx as i16;
             t.frame_y = num5;
         }
+    // The frame-important boot bit for the palm kind MUST be set before the
+    // reframe below (`Main.tileFrameImportant[323] = true`, `Main.cs:8010` —
+    // the `grow_tree`/`grow_tree_with_settings` precedent). Vanilla honours
+    // the static from boot, so `TileFrame` returns at the `tileFrameImportant`
+    // gate (`WorldGen.cs:82862-82868`) and the explicit palm frames survive
+    // the `RangeFrame`; a bare `World::new` world carries no boot mirror
+    // (`worldgen::pipeline::boot_statics` / the `.wld` load fill it), so
+    // without the bit `reframe_tree_span` autotiles the just-written trunk.
+    if world.frame_important.len() <= 323 {
+        world.frame_important.resize(crate::tiledata::TILE_COUNT, false);
+    }
+    world.frame_important[323] = true;
+    // `RangeFrame(i - 2, num - num3 - 1, i + 2, num + 1)` (`:27478`): the
+    // closing reframe every other grow performs (the C# loop's own
+    // x-3..=x+3 / y=(num-num3-2)..=(num+2) rectangle).
+    reframe_tree_span(world, i, num - num3 - 2, num + 2);
     true
 }
 
@@ -1315,6 +1501,37 @@ mod tests {
         );
         let top = trunk[0];
         assert!(matches!(top.0, 88 | 110 | 132), "the top column {top:?}");
+        // The lean walk (`:27438-27476`): `num4 = Next(-8, 9) * 2`, then
+        // `num5 += sign(num4) * 2` per segment. Re-derive the target from a
+        // fresh oracle: `attempt_grow_tree_from_sapling` passes addon 0 and
+        // the tenthAnniversary paint roll draws nothing (no seed), so the
+        // first two draws ARE the height then the lean.
+        let mut oracle = UnifiedRandom::new(11);
+        let _height = oracle.next_range(10, 21);
+        let lean = oracle.next_range(-8, 9) * 2;
+        let base = *trunk.last().unwrap();
+        assert_eq!(base.1, 0, "the base frameY is the walk's start");
+        assert!(
+            trunk.iter().all(|(_, fy)| *fy % 2 == 0 && (-16..=16).contains(fy)),
+            "every frameY is an even ±16 lean: {trunk:?}"
+        );
+        // The base (the last cell) writes frameY 0, so the per-segment check
+        // covers the trunk above it only.
+        for pair in trunk[..trunk.len() - 1].windows(2) {
+            assert!(
+                (pair[1].1 - pair[0].1).abs() <= 2,
+                "the lean advances at most ±2 per segment: {pair:?}"
+            );
+        }
+        if lean != 0 {
+            assert!(
+                trunk.iter().any(|(_, fy)| *fy != 0),
+                "the lean walk moved (target {lean})"
+            );
+            assert_eq!(top.1.signum(), lean.signum() as i16, "the lean direction");
+        } else {
+            assert!(trunk.iter().all(|(_, fy)| *fy == 0), "a zero lean holds 0");
+        }
     }
 
     #[test]
@@ -1374,9 +1591,14 @@ mod tests {
             "the non-soil ground refuses"
         );
         // A blocked clear box (a tile inside the height window) refuses too.
+        // The ground is FOREST GRASS 2 on purpose: the willow's vanity ground
+        // test (`Conversion.Grass` minus 23/199) accepts it, so the refusal
+        // below has to come from `EmptyTileCheck` (`:30727`). With the jungle
+        // grass 60 the old case used, the ground test already refused and the
+        // box was never read (the case duplicated the dirt-1 one above).
         let mut w2 = world();
         for dx in -2i32..=2 {
-            put(&mut w2, 100 + dx, 210, 60, 0);
+            put(&mut w2, 100 + dx, 210, 2, 0);
         }
         put(&mut w2, 100, 209, 615, 0);
         put(&mut w2, 100, 205, 1, 0); // the blocker inside the box
@@ -1384,6 +1606,19 @@ mod tests {
         assert!(
             !attempt_grow_tree_from_sapling(&mut w2, 100, 209, false, &mut rng2),
             "the occupied clear box refuses"
+        );
+        // The jungle-grass 60 row is the GROUND-TEST negative instead: it is
+        // not in `VanityTreeGroundTest` (`:30619-30630`), so the willow
+        // refuses it with a fully clear box.
+        let mut w3 = world();
+        for dx in -2i32..=2 {
+            put(&mut w3, 100 + dx, 210, 60, 0);
+        }
+        put(&mut w3, 100, 209, 615, 0);
+        let mut rng3 = UnifiedRandom::new(11);
+        assert!(
+            !attempt_grow_tree_from_sapling(&mut w3, 100, 209, false, &mut rng3),
+            "the jungle-grass 60 ground fails the willow's vanity ground test"
         );
     }
 
@@ -1508,6 +1743,17 @@ mod tests {
         w3.tiles[i].set_liquid_kind(crate::tile::LiquidKind::Lava);
         let mut rng3 = UnifiedRandom::new(7);
         assert!(!grow_shroom(&mut w3, 100, 200, &mut rng3, true), "the lava gate refuses");
+        // A wall above the ground cell (`:31610`'s `tile[i, y-1].wall == 0`):
+        // the gate's negative case — a port that dropped the wall test would
+        // stay green without this fixture.
+        let mut w4 = world();
+        for dx in -2i32..=2 {
+            put(&mut w4, 100 + dx, 200, 70, 0);
+        }
+        let wi = w4.index(100, 199);
+        w4.tiles[wi].wall = 1;
+        let mut rng4 = UnifiedRandom::new(7);
+        assert!(!grow_shroom(&mut w4, 100, 200, &mut rng4, true), "the wall above refuses");
     }
 
     /// W4-g42 G5: the `EmptyTileCheck` 71-ignore arm tolerates 71-cells and
@@ -1625,6 +1871,16 @@ mod tests {
             w.frame_important.get(587).copied().unwrap_or(false),
             "the grown tree kind's frame-important bit is booted"
         );
+        // The C# truth is the static table (`tileFrameImportant[583-589] =
+        // true`, `Main.cs:8046-8052`), not the grow-time write — pin the
+        // registry mirror that `wld/mod.rs:407-409` copies into the world.
+        // The set is `TileID.Sets.IsATreeTrunk` (583-589/596/616/634).
+        for kind in [583u16, 584, 585, 586, 587, 588, 589, 596, 616, 634] {
+            assert!(
+                crate::tileobject::frame_important(kind),
+                "the registry's tileFrameImportant[{kind}]"
+            );
+        }
         // An actuated (inactive) ground refuses (`nactive()` is false).
         let mut w2 = world();
         for dx in -2i32..=2 {

@@ -15,8 +15,8 @@
 //!   friendly, `penetrate = -1`, magic, `alpha = 255`, `light = 0.3f`,
 //!   `tileCollide = false`, `ignoreWater = true`, `scale = 1.25f`, the
 //!   same id-static pair).
-//! The port has no rows for either, so this module lands UNWIRED (the
-//! `npc_ai_style25` precedent).
+//! Both rows (`projectile/data.rs` `250`/`251`, the 251's 0.3 light) and
+//! the aiStyle-46 dispatch arm (`projectile.rs`) are live (H2-8).
 //!
 //! ## The machine (verbatim)
 //!
@@ -49,7 +49,7 @@
 //! The arm draws NO `Main.rand` (`:28107-28199` contains no Next/NextFloat).
 //! The fn takes no RNG parameter; the witness pins the stream (written,
 //! not run).
-#![allow(dead_code)] // UNWIRED (W4-d5): the 250/251 rows + the dispatch arm are the wiring step
+#![allow(dead_code)] // 250/251 rows + aiStyle-46 arm landed (H2-8)
 
 use crate::projectile::Projectile;
 use glam::Vec2;

@@ -53,54 +53,11 @@
 //! App's pulsing `mouse_text_color`), and [`blazing_wheel_frame`] drives
 //! the kind's `find_frame` row. See docs/ANALYSIS.md "The Blazing Wheel arm
 //! (S1-D-3 aiStyle-21)" + "The small-kinds wiring wave".
-#![allow(dead_code)] // WIRED by S1-D-3-wire-smallkinds (axis 21 + the light feed); the defaults row + witnesses stay as the audit cross-check
 
 use crate::collision::no_slope_collision;
 use crate::npc::Npc;
 use crate::npc_target::{target_closest, TargetCandidate};
 use tr_core::World;
-
-/// The type-72 `SetDefaults` row (`NPC.cs:9714-9731`), verbatim. The
-/// `HitSound`/`DeathSound` are `SoundID.NPCHit1`/`NPCDeath1` =
-/// `LegacySoundStyle(3, 1)`/`(4, 1)` (`ID/SoundID.cs:1257`/`:1315`).
-pub struct BlazingWheelDefaults {
-    pub npc_slots: f32,
-    pub width: i32,
-    pub height: i32,
-    pub ai_style: i32,
-    pub damage: i32,
-    pub defense: i32,
-    pub life_max: i32,
-    pub alpha: i32,
-    pub behind_tiles: bool,
-    /// `(SoundType, Style)` — `SoundID.NPCHit1`.
-    pub hit_sound: (i32, i32),
-    /// `(SoundType, Style)` — `SoundID.NPCDeath1`.
-    pub death_sound: (i32, i32),
-    pub knock_back_resist: f32,
-    pub no_gravity: bool,
-    pub dont_take_damage: bool,
-    pub scale: f32,
-}
-
-/// `NPC.cs:9714-9731` — `else if (this.type == 72)`.
-pub const BLAZING_WHEEL: BlazingWheelDefaults = BlazingWheelDefaults {
-    npc_slots: 0.3,
-    width: 34,
-    height: 34,
-    ai_style: 21,
-    damage: 24,
-    defense: 100,
-    life_max: 100,
-    alpha: 100,
-    behind_tiles: true,
-    hit_sound: (3, 1),
-    death_sound: (4, 1),
-    knock_back_resist: 0.0,
-    no_gravity: true,
-    dont_take_damage: true,
-    scale: 1.2,
-};
 
 /// `Main.npcFrameCount[72]` = 4 (`Main.cs:67082`'s array, the 70-79 row
 /// `16, 2, 4, 6, ...` at `Main.cs:67092`).
@@ -315,27 +272,6 @@ mod tests {
             ..Default::default()
         };
         w.tiles[i].flags |= FLAG_ACTIVE;
-    }
-
-    /// `NPC.cs:9714-9731` — the SetDefaults row, field by field.
-    #[test]
-    fn the_defaults_row_matches_the_csharp() {
-        let d = &BLAZING_WHEEL;
-        assert_eq!(d.npc_slots, 0.3);
-        assert_eq!((d.width, d.height), (34, 34));
-        assert_eq!(d.ai_style, 21);
-        assert_eq!(d.damage, 24);
-        assert_eq!(d.defense, 100);
-        assert_eq!(d.life_max, 100);
-        assert_eq!(d.alpha, 100);
-        assert!(d.behind_tiles);
-        assert_eq!(d.hit_sound, (3, 1), "SoundID.NPCHit1 (SoundID.cs:1257)");
-        assert_eq!(d.death_sound, (4, 1), "SoundID.NPCDeath1 (SoundID.cs:1315)");
-        assert_eq!(d.knock_back_resist, 0.0);
-        assert!(d.no_gravity);
-        assert!(d.dont_take_damage);
-        assert_eq!(d.scale, 1.2);
-        assert_eq!(BLAZING_WHEEL_FRAME_COUNT, 4, "Main.cs:67092");
     }
 
     /// `NPC.cs:24617-24622` — the init runs TargetClosest once, pins

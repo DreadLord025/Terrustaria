@@ -296,8 +296,11 @@ fn reward_main(
 }
 
 /// `Player.RemoveAnglerAccOptionsFromRewardPool` (`Player.cs:56646-56683`):
-/// an owned item removes its row — and the families (3721/5064, the
-/// High-Tier boots, the 5140-5146 set) remove their whole group.
+/// an owned item removes its row — and the upgrade families remove their
+/// three ingredients (3721/5064 = the Angler & Lavaproof Tackle Bags → the
+/// fishing-accessory 2373 High Test Fishing Line / 2374 Angler Earring /
+/// 2375 Tackle Box; 3036/3123/3124/5358-5361 the Fish Finder/PDA/Cell/
+/// Shellphone line; 5140-5146 the fishing bobbers).
 fn remove_acc_options(pool: &mut Vec<u16>, owned: u16) {
     match owned {
         3721 | 5064 => {
@@ -535,7 +538,18 @@ mod tests {
         let b = angler_quest_swap(&gates, &mut UnifiedRandom::new(7));
         let c = angler_quest_swap(&gates, &mut UnifiedRandom::new(8));
         assert_eq!(a, b, "the same seed rolls the same index");
-        assert!(QUEST_POOL.contains(&QUEST_POOL[a as usize]), "a pool row");
+        // The all-false classic gates reject the hard_mode / crimson /
+        // progression rows (`Main.cs:3762-3899`), so the loop can only stop
+        // on an ACCEPTED row - a broken ladder would let one of these out.
+        let item = QUEST_POOL[a as usize];
+        assert!(
+            !matches!(
+                item,
+                2454 | 2462 | 2463 | 2465 | 2468 | 2471 | 2473 | 2477 | 2480 | 2483 | 2484 | 2476
+                    | 2453
+            ),
+            "rejected row {item} rolled under the classic gates"
+        );
         assert_ne!(a, c, "the next seed moves");
     }
 
@@ -608,8 +622,9 @@ mod tests {
     }
 
     /// `DropAnglerAccByMissing`'s pool filter (`Player.cs:56585-56683`): an
-    /// owned 3721 removes the boot family (2373/2374/2375) from the pool, so
-    /// a 3721-owner never sees one of the three.
+    /// owned 3721 (Angler Tackle Bag) removes its fishing-accessory family
+    /// (2373/2374/2375) from the pool, so a 3721-owner never sees one of the
+    /// three.
     #[test]
     fn the_reward_accessory_pool_drops_the_owned_families() {
         let mut pool: Vec<u16> = vec![2373, 2374, 2375, 3120, 5139];

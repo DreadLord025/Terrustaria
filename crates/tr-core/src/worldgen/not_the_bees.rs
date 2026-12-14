@@ -13,25 +13,28 @@
 //! Deviations from the C#, all deliberate and pinned here (the
 //! `finish_seeds.rs` / `spider_gem_moss.rs` precedent):
 //!
-//! - **`SkipOnDualDungeons` reads false** (`:25089-25105`): the port has no
-//!   `InAnyPotentialDungeonBounds` model (the `ocean.rs:620` /
-//!   `mini_biomes.rs:1902` precedent). The `dualDungeons.Enabled` paint-14
-//!   arms (`:25191`, `:25297`) still fire on the micro flag — they need no
-//!   bounds.
+//! - **`SkipOnDualDungeons` reads the dual-dungeon bounds** (`:25363-25379`):
+//!   the cell test is the `GenVars` f24 dual setup's outer potential rects
+//!   plus the dungeon brick/cracked/wall sets (the style quads' brick rows
+//!   stand in for the per-dungeon `isDungeonTile/Wall` extensions). The two
+//!   `dualDungeons.Enabled` paint-14 arms (`:25191`, `:25297`) still fire on
+//!   the micro flag — they need no bounds.
 //! - **`PlaceTile`-shaped writes use the port's single-tile idiom**
 //!   (`spider_gem_moss.rs:54`): kind + active + `frame_x/y = -1` (the framer
-//!   recomputes at the pipeline end). The C# plant-arm RNG schedule
-//!   (`:59507-59620`, `IsFitToPlaceFlowerIn` / `NextFromList`) is NOT modelled
-//!   — the port has no plant engine. The larva 231 rides a verbatim
-//!   `Place3x3` (`:53534-53634`, draw-free).
+//!   recomputes at the pipeline end). The exception is the flower arm
+//!   (`:60104-60166`, `IsFitToPlaceFlowerIn` / the `Next(13)` thorn rolls /
+//!   the wall style draws): the two plant call sites ride the shared
+//!   `growth::place_flower_tile` so their `genRand` chain matches the C#. The
+//!   larva 231 rides a verbatim `Place3x3` (`:53534-53634`, draw-free).
 //! - **`TileFrame(571)` / `SquareTileFrame` ride the post-pipeline framing
 //!   seam** (the M5-STRUCT-5 idiom) — no in-pass framing.
 //! - **The `tileSolid[379]` window** (`:25394` false / `:25792` true): the
 //!   port's `TILE_SOLID` boot table is immutable, so the in-window solid
-//!   tests veto 379 explicitly (`bubble_solid = false`). `OverGrownDungeon`
-//!   runs after the restore; its only `SolidTile3` use is the `dualDungeons`
-//!   disjunct (`:23996`), which reads false in the port, so no post-restore
-//!   solid test is needed.
+//!   tests veto 379 explicitly (`bubble_solid = false`) — the DST
+//!   `Spread.Wall2` flood included. `OverGrownDungeon` runs after the restore,
+//!   so its `SolidTile3` read (`:24261`) tests the boot table as-is; that read
+//!   only feeds the `dualDungeons.Enabled` disjunct, which fires on the
+//!   `MicroSeedFlags::DUAL_DUNGEONS` flag.
 //! - **Tree growth shares the pass stream**: `growth::{grow_tree,
 //!   try_growing_tree_by_type}` are generic over `WorldGenRand`, so the host
 //!   passes its own `Rng` and the tree draws land on the same
@@ -51,13 +54,14 @@
 
 use std::collections::{HashSet, VecDeque};
 
+use super::micro_surface::solid_tile3;
 use super::noise::Rng;
 use super::pipeline::{GenVars, Streams};
 use super::spider_gem_moss::spider_wall_remover;
 use super::GenOptions;
 use crate::edit::{kill_tile, kill_tile_legacy};
-use crate::growth::{grow_tree, spread_grass, try_growing_tree_by_type};
-use crate::seeds::{active_secret_seed_count, MicroSeedFlags, SeedFlags};
+use crate::growth::{grow_tree, place_flower_tile, spread_grass, try_growing_tree_by_type};
+use crate::seeds::{MicroSeedFlags, SeedFlags};
 use crate::tile::{FLAG_ACTIVE, FLAG_LIQUID_HONEY, FLAG_LIQUID_LAVA};
 use crate::tiledata as td;
 use crate::world::World;
@@ -197,10 +201,49 @@ fn solid_or_sloped(world: &World, x: i32, y: i32) -> bool {
         .is_some_and(|t| t.active() && td::TILE_SOLID.has(t.kind) && !td::TILE_SOLID_TOP.has(t.kind) && !t.inactive())
 }
 
+/// `WorldGen.SkipOnDualDungeons` (`WorldGen.cs:25363-25379`): true when a
+/// dual-dungeon world's cell sits inside a potential outer dungeon rect and
+/// carries a dungeon brick/cracked brick or a dungeon wall. The f24 dual
+/// setup's style quads supply the per-dungeon brick/wall extensions (the
+/// port has no `DungeonTileSets` ledger in this pass).
+fn skip_on_dual_dungeons(world: &World, gv: &GenVars, x: i32, y: i32, dual: bool) -> bool {
+    if !dual {
+        return false;
+    }
+    let Some(setup) = gv.dual_dungeons.as_ref() else {
+        return false;
+    };
+    // `DungeonUtils.InAnyPotentialDungeonBounds(x, y)` — the OUTER rects.
+    if !setup.dungeons.iter().any(|d| d.outer.contains(x, y)) {
+        return false;
+    }
+    let kind = kind_at(world, x, y);
+    if active_at(world, x, y)
+        && (TILE_DUNGEON.contains(&kind)
+            || td::SET_CRACKED_BRICKS.has(kind)
+            || setup.styles.iter().flatten().any(|s| s.brick_tile == kind))
+    {
+        return true;
+    }
+    let wall = wall_at(world, x, y);
+    (wall > 0 && WALL_DUNGEON.contains(&wall))
+        || setup.styles.iter().flatten().any(|s| s.brick_wall == wall)
+}
+
 /// The single-tile placement idiom (the module note): kind + active, frames
 /// left to the framer. Refuses an occupied cell (the C# `EmptyTile` gate).
 fn place_single(world: &mut World, x: i32, y: i32, kind: u16) -> bool {
     if !in_world(world, x, y, 0) || active_at(world, x, y) {
+        return false;
+    }
+    // `PlaceTile`'s wet-cell refusal (`WorldGen.cs:60065-60068`): the kinds
+    // 3/20/24/27/32/51/69/72/201/352/529/624/637/656/697/700/701 refuse a
+    // cell that already holds liquid (the plant arms ride
+    // `place_flower_tile`, so the cobweb 51 is the one live reader here).
+    const WET_REFUSED: [u16; 17] = [
+        3, 20, 24, 27, 32, 51, 69, 72, 201, 352, 529, 624, 637, 656, 697, 700, 701,
+    ];
+    if WET_REFUSED.contains(&kind) && world.tile(x, y).is_some_and(|t| t.liquid > 0) {
         return false;
     }
     if let Some(t) = world.tile_mut(x, y) {
@@ -245,11 +288,14 @@ fn set_honey(world: &mut World, x: i32, y: i32) {
     }
 }
 
-/// `SecretSeed.Variations.noSpiderCavesActuallyNoSpiderCaves`
-/// (`WorldGen.cs:270-278`) — the short-list veto (the `spider_gem_moss.rs`
-/// helper is module-private; re-derived here).
+/// `SecretSeed.Variations.noSpiders` (`WorldGen.cs:305-315`) — the gate the
+/// DST spider-web arm reads at `WorldGen.cs:25906`. 1.4.6.2 dropped the 1.4.5
+/// `noSpiderCavesActuallyNoSpiderCaves` short-list (`activeSecretSeedCount < 4`)
+/// in favour of `noSpiderCaves.Enabled && !manySpiderCaves.Enabled`, i.e.
+/// [`MicroSeedFlags::no_spiders`] (`seeds.rs`), so the count no longer matters
+/// and `manySpiderCaves` now re-enables the arm.
 fn no_spider_caves_actually(micro: MicroSeedFlags) -> bool {
-    micro.contains(MicroSeedFlags::NO_SPIDER_CAVES) && active_secret_seed_count(micro) < 4
+    micro.no_spiders()
 }
 
 /// The `NotTheBees` solid-tile conversion cascade (`WorldGen.cs:25195-25267`):
@@ -519,7 +565,7 @@ pub(crate) fn not_the_bees(world: &mut World, gv: &GenVars, rng: &mut Rng, opts:
     // `>= Right` true.
     for i in 5..width - 5 {
         for j in 5..height - 180 {
-            not_the_bees_cell(world, rng, i, j, num, num2, lava_line, flags, remix, tenth, dst, drunk, dual);
+            not_the_bees_cell(world, gv, rng, i, j, num, num2, lava_line, flags, remix, tenth, dst, drunk, dual);
         }
     }
 }
@@ -528,6 +574,7 @@ pub(crate) fn not_the_bees(world: &mut World, gv: &GenVars, rng: &mut Rng, opts:
 #[allow(clippy::too_many_arguments)]
 fn not_the_bees_cell(
     world: &mut World,
+    gv: &GenVars,
     rng: &mut Rng,
     i: i32,
     j: i32,
@@ -572,10 +619,14 @@ fn not_the_bees_cell(
         centre_strip_arm(world, rng, i, j, flags);
         return;
     }
-    // `:25182-25190` — SkipOnDualDungeons reads false (no bounds model); the
-    // vines → hive conversion.
+    // `:25382-25388` — the dual-dungeon skip: a dungeon brick/cracked cell or
+    // a dungeon wall inside the potential outer bounds keeps its conversion
+    // back (only the paint-14 arms fire on it).
+    let skip_dual = skip_on_dual_dungeons(world, gv, i, j, dual);
+    // `:25182-25190` — the vines → hive conversion (`52` is skipped on dual;
+    // vine flowers `382` still convert).
     let kind = kind_at(world, i, j);
-    if kind == TILE_VINES || kind == TILE_VINE_FLOWERS {
+    if (!skip_dual && kind == TILE_VINES) || kind == TILE_VINE_FLOWERS {
         set_kind(world, i, j, TILE_JUNGLE_VINES);
     }
     // `:25191-25194` — the dual-dungeon paint (needs no bounds).
@@ -591,7 +642,8 @@ fn not_the_bees_cell(
     let dst_ok = !dst
         || remix
         || !matches!(kind, 1 | 147 | 161 | 30 | 321 | 158 | 190 | 162);
-    if (solid_or_sloped(world, i, j) || (active_at(world, i, j) && td::SET_CRACKED_BRICKS.has(kind)))
+    if !skip_dual
+        && (solid_or_sloped(world, i, j) || (active_at(world, i, j) && td::SET_CRACKED_BRICKS.has(kind)))
         && dst_ok
         && !td::SET_ORE.has(kind)
         && !matches!(kind, 368 | 367 | 123 | 40 | 379)
@@ -599,7 +651,7 @@ fn not_the_bees_cell(
         convert_solid_cell(world, rng, i, j, num2, lava_line, flags);
     }
     // `:25268-25296` — the exposed-hive grass skirts (inland band).
-    if !remix && j < height - 50 && j > 50 && i > BEACH_DISTANCE + 220 && i < width - BEACH_DISTANCE - 220 {
+    if !skip_dual && !remix && j < height - 50 && j > 50 && i > BEACH_DISTANCE + 220 && i < width - BEACH_DISTANCE - 220 {
         hive_skirt(world, rng, i, j, TILE_HIVE, TILE_JUNGLE_GRASS);
         hive_skirt(world, rng, i, j, TILE_CRISPY_HONEY, 70);
     }
@@ -608,10 +660,13 @@ fn not_the_bees_cell(
         world.set_wall_paint(i, j, 14);
     }
     // `:25301-25338` — the wall conversion.
-    convert_wall(world, rng, i, j, num2, flags);
+    if !skip_dual {
+        convert_wall(world, rng, i, j, num2, flags);
+    }
     // `:25339-25357` — the liquid honey arm.
     let liquid = world.tile(i, j).map_or(0, |t| t.liquid);
-    if (!tenth || remix || !((j as f64) < world.world_surface))
+    if !skip_dual
+        && (!tenth || remix || !((j as f64) < world.world_surface))
         && (!dst || remix)
         && liquid > 0
         && j <= lava_line + 2
@@ -633,7 +688,9 @@ fn not_the_bees_cell(
 /// jungle grass converts to corrupt/crimson jungle, the bee hive below dies,
 /// and the plant above swaps to the evil plant (or dies if detritus/herbs).
 /// `radius` is 20 (10 on remix); `crimson` picks the 662/201 pair over 661/24.
-fn evil_radius(world: &mut World, m: i32, n: i32, radius: i32, crimson: bool) {
+/// The plant swap is `PlaceTile`'s flower arm (`:60104-60166`), so its
+/// `genRand` draws ride `rng`.
+fn evil_radius(world: &mut World, rng: &mut Rng, m: i32, n: i32, radius: i32, crimson: bool) {
     let (jungle, plant) = if crimson {
         (TILE_CRIMSON_JUNGLE, TILE_CRIMSON_PLANTS)
     } else {
@@ -649,7 +706,9 @@ fn evil_radius(world: &mut World, m: i32, n: i32, radius: i32, crimson: bool) {
                 let above = kind_at(world, x, y - 1);
                 if active_at(world, x, y - 1) && (above == TILE_JUNGLE_PLANTS || above == TILE_JUNGLE_PLANTS2) {
                     deactivate(world, x, y - 1);
-                    place_single(world, x, y - 1, plant);
+                    // `:25504-25506` / `:25517-25519` — `PlaceTile(…, 24/201)`:
+                    // the flower arm (fit gate + the `Next(13)` thorn roll).
+                    place_flower_tile(world, x, y - 1, plant, &mut rng.0);
                 } else if crimson && (above == TILE_PLANT_DETRITUS || above == TILE_IMMATURE_HERBS) {
                     // `:25507-25515` — the CRIMSON arm nests this else-if
                     // inside the `active && type == 60` block.
@@ -680,7 +739,15 @@ fn finish_cell(
     cloud_row: i32,
     lava_line: i32,
     flags: SeedFlags,
+    gv: &GenVars,
+    dual: bool,
 ) {
+    // `:25714-25717` — the per-cell dual-dungeon `continue` (before `num8`
+    // and every draw): a dual world's dungeon brick/cracked cell or dungeon
+    // wall inside a potential outer rect keeps the whole cell.
+    if skip_on_dual_dungeons(world, gv, m, n, dual) {
+        return;
+    }
     let remix = flags.contains(SeedFlags::REMIX);
     let dst = flags.contains(SeedFlags::DONT_STARVE);
     let tenth = flags.contains(SeedFlags::TENTH_ANNIVERSARY);
@@ -710,9 +777,9 @@ fn finish_cell(
     // `:25463-25493` — the corrupt radius.
     let num9 = if remix { 10 } else { 20 };
     if num8 == TILE_EBONSTONE || (remix && num8 == TILE_CORRUPT_GRASS && (n as f64) < world.world_surface) {
-        evil_radius(world, m, n, num9, false);
+        evil_radius(world, rng, m, n, num9, false);
     } else if num8 == TILE_CRIMSTONE || (remix && num8 == TILE_CRIMSON_GRASS && (n as f64) < world.world_surface) {
-        evil_radius(world, m, n, num9, true);
+        evil_radius(world, rng, m, n, num9, true);
     }
     // `:25520-25523` — the vines on a hive/jungle/mahogany-leaf seat → hive.
     if (num8 == TILE_VINE_FLOWERS || num8 == TILE_VINES)
@@ -849,7 +916,9 @@ fn place_larva(world: &mut World, x: i32, y: i32) {
 /// order is identical (a cell's wall is set before its neighbours enqueue).
 /// `maxWallOut2 = 5000` caps the non-solid conversions; wall 62 stops at air
 /// and spreads 8-way + the ±2 x arms (`WallSpreadStopsAtAir`, `WallID.cs:99`).
-pub(crate) fn spread_wall2(world: &mut World, x: i32, y: i32, wall_type: u16) {
+/// `bubble_solid` models the `tileSolid[379]` window: the DST arm passes
+/// false (the flood runs inside `FinishNotTheBees`, `WorldGen.cs:25668`).
+pub(crate) fn spread_wall2(world: &mut World, x: i32, y: i32, wall_type: u16, bubble_solid: bool) {
     if !in_world(world, x, y, 0) {
         return;
     }
@@ -867,7 +936,7 @@ pub(crate) fn spread_wall2(world: &mut World, x: i32, y: i32, wall_type: u16) {
         if cur == wall_type || WALL_NO_SPREAD.contains(&cur) {
             continue;
         }
-        if !solid_tile(world, cx, cy, true) {
+        if !solid_tile(world, cx, cy, bubble_solid) {
             if stops_at_air && cur == 0 {
                 continue;
             }
@@ -921,6 +990,9 @@ fn dst_surface_seeds(world: &mut World, rng: &mut Rng, flags: SeedFlags) {
                 veto = !veto;
             }
             if !veto {
+                // `:25910-25920` — the C# `for` increment runs on `continue`
+                // too, so the row advances exactly once per iteration.
+                y += 1;
                 continue;
             }
             let mut open = false;
@@ -964,7 +1036,7 @@ fn dst_surface_seeds(world: &mut World, rng: &mut Rng, flags: SeedFlags) {
                 }
             }
             if open && seed.0 > -1 && seed.1 > -1 {
-                spread_wall2(world, seed.0, seed.1, WALL_SPIDER);
+                spread_wall2(world, seed.0, seed.1, WALL_SPIDER, false);
             }
             y += 1;
         }
@@ -1027,7 +1099,9 @@ fn surface_strip(world: &mut World, rng: &mut Rng, cloud_row: i32, remix: bool) 
                         try_growing_tree_by_type(world, 596, x, y, rng);
                     }
                     if !active_at(world, x, y - 1) {
-                        place_single(world, x, y - 1, TILE_PLANTS);
+                        // `:26052` — `PlaceTile(num41, num40 - 1, 3)`: the flower
+                        // arm, not the plain single-tile write.
+                        place_flower_tile(world, x, y - 1, TILE_PLANTS, &mut rng.0);
                     }
                 }
                 if kind_at(world, x, y) == TILE_MUD {
@@ -1035,8 +1109,10 @@ fn surface_strip(world: &mut World, rng: &mut Rng, cloud_row: i32, remix: bool) 
                 }
             } else {
                 // `:25788` — TryGrowingTreeByType(5) dispatches to GrowTree
-                // (`:30348-30350`); the port's settings dispatch has no kind-5
-                // arm, so call grow_tree directly (same target).
+                // (`:30645-30652`, `case 5: result = GrowTree(...)`); the
+                // port's `try_growing_tree_by_type` has the same arm
+                // (`trees.rs:827` — `5 => grow_tree_phase`), so the direct
+                // `grow_tree` call below hits the identical target.
                 grow_tree(world, x, y, rng);
             }
         }
@@ -1048,8 +1124,8 @@ fn surface_strip(world: &mut World, rng: &mut Rng, cloud_row: i32, remix: bool) 
 /// bricks (an open cell above), with a tree/jungle-plant above and a 1-in-3
 /// vine cascade below. The port's dungeon side is fixed Right, so the Left
 /// anchor draw is overwritten (both draws run, the C# order). Runs after the
-/// `tileSolid[379]` restore.
-fn over_grown_dungeon(world: &mut World, rng: &mut Rng) {
+/// `tileSolid[379]` restore (`dual` is `SecretSeed.dualDungeons.Enabled`).
+fn over_grown_dungeon(world: &mut World, rng: &mut Rng, dual: bool) {
     let (width, height) = (world.width, world.height);
     for _ in 0..width {
         // `:23976-23980` — the Left anchor draw, then the Right overwrite.
@@ -1067,17 +1143,17 @@ fn over_grown_dungeon(world: &mut World, rng: &mut Rng) {
                 }
                 let flag = !active_at(world, j - 1, k - 1) || !active_at(world, j, k - 1) || !active_at(world, j + 1, k - 1);
                 // `:23996` — `if (A || B) continue;`: A is the enclosed-brick
-                // test below, B is `(flag || !SolidTile3(j, k-1)) &&
-                // dualDungeons.Enabled` (the port's dualDungeons reads false,
-                // so B never fires). Vanilla therefore converts only the
-                // NON-enclosed dungeon bricks (an open cell above).
+                // test below; B is `(flag || !SolidTile3(j, k-1)) &&
+                // SecretSeed.dualDungeons.Enabled` (`:24261`). In a classic
+                // world B never fires, so only the NON-enclosed dungeon bricks
+                // (an open cell above) convert.
                 let enclosed = !flag
                     && active_at(world, j - 1, k)
                     && active_at(world, j + 1, k)
                     && active_at(world, j - 1, k + 1)
                     && active_at(world, j, k + 1)
                     && active_at(world, j + 1, k - 1);
-                if enclosed {
+                if enclosed || ((flag || !solid_tile3(world, j, k - 1)) && dual) {
                     continue;
                 }
                 set_kind(world, j, k, TILE_JUNGLE_GRASS);
@@ -1189,14 +1265,16 @@ pub(crate) fn finish_not_the_bees(world: &mut World, gv: &GenVars, rng: &mut Rng
     if ftw && !tenth {
         spider_wall_search(world, rng);
     }
-    // `:25436-25630` — the main conversion sweep.
+    // `:25436-25630` — the main conversion sweep (the dual skip is its first
+    // per-cell statement, `:25714`).
+    let dual = opts.micro_flags.contains(MicroSeedFlags::DUAL_DUNGEONS);
     for m in 25..width - 25 {
         for n in 25..height - 25 {
-            finish_cell(world, rng, m, n, cloud_row, lava_line, flags);
+            finish_cell(world, rng, m, n, cloud_row, lava_line, flags, gv, dual);
         }
     }
-    // `:25632-25752` — the DST spider-web arm (the noSpiderCaves short-list
-    // veto reads the micro flags).
+    // `:25632-25752` — the DST spider-web arm (`!noSpiders` reads the micro
+    // flags; the 1.4.6.2 gate ignores the secret-seed count).
     if dst && !remix && !no_spider_caves_actually(opts.micro_flags) {
         dst_surface_seeds(world, rng, flags);
         dst_cobwebs(world, rng);
@@ -1204,9 +1282,9 @@ pub(crate) fn finish_not_the_bees(world: &mut World, gv: &GenVars, rng: &mut Rng
     // `:25754-25791` — the surface strip.
     surface_strip(world, rng, cloud_row, remix);
     // `:25792` — tileSolid[379] = true (the boot table already carries it).
-    // `:25793-25796` — OverGrownDungeon (!remix).
+    // `:25793-25796` - OverGrownDungeon (!remix).
     if !remix {
-        over_grown_dungeon(world, rng);
+        over_grown_dungeon(world, rng, dual);
     }
 }
 
@@ -1436,7 +1514,7 @@ mod tests {
         for px in 40..80 {
             wall(&mut w, px, 60, 1);
         }
-        spread_wall2(&mut w, 50, 60, WALL_SPIDER);
+        spread_wall2(&mut w, 50, 60, WALL_SPIDER, false);
         assert_eq!(w.tiles[w.index(50, 60)].wall, WALL_SPIDER);
         assert_eq!(w.tiles[w.index(79, 60)].wall, WALL_SPIDER);
         // The air beyond the corridor stays wall 0 (the flood stops at air).
@@ -1459,7 +1537,7 @@ mod tests {
         put(&mut w, 52, 60, TILE_STONE);
         wall(&mut w, 52, 60, 1);
         wall(&mut w, 53, 60, 1);
-        spread_wall2(&mut w, 50, 60, WALL_SPIDER);
+        spread_wall2(&mut w, 50, 60, WALL_SPIDER, false);
         assert_eq!(w.tiles[w.index(50, 60)].wall, WALL_SPIDER);
         assert_eq!(w.tiles[w.index(51, 60)].wall, WALL_SPIDER, "the first solid cell takes the wall");
         assert_eq!(w.tiles[w.index(52, 60)].wall, WALL_SPIDER, "the ±2 jump reaches the second solid cell");
@@ -1487,10 +1565,11 @@ mod tests {
         assert_ne!(blocked.tiles[blocked.index(50, 62)].kind, TILE_LARVA);
     }
 
-    /// The `no_spider_caves_actually` veto (`:270-278`): a short secret-seed
-    /// list with noSpiderCaves reads true; a long list (≥4) reads false.
+    /// The `no_spider_caves_actually` veto (`WorldGen.cs:305-315`, read at
+    /// `:25906`): a lone noSpiderCaves reads true regardless of the secret-seed
+    /// count; manySpiderCaves cancels it, and an empty flag set reads false.
     #[test]
-    fn the_no_spider_caves_veto_reads_the_secret_count() {
+    fn the_no_spider_caves_veto_reads_the_cave_flags() {
         let micro = MicroSeedFlags::from(MicroSeedFlags::NO_SPIDER_CAVES);
         assert!(no_spider_caves_actually(micro));
         let long = MicroSeedFlags::from(
@@ -1499,14 +1578,25 @@ mod tests {
                 | MicroSeedFlags::PAINT_EVERYTHING_NEGATIVE
                 | MicroSeedFlags::COAT_EVERYTHING_ECHO,
         );
-        assert!(!no_spider_caves_actually(long));
+        assert!(
+            no_spider_caves_actually(long),
+            "1.4.6.2 ignores the secret-seed count"
+        );
+        let both = MicroSeedFlags::from(
+            MicroSeedFlags::NO_SPIDER_CAVES | MicroSeedFlags::MANY_SPIDER_CAVES,
+        );
+        assert!(
+            !no_spider_caves_actually(both),
+            "manySpiderCaves cancels noSpiderCaves"
+        );
         assert!(!no_spider_caves_actually(MicroSeedFlags::from(0)));
     }
 
     /// The full-pipeline a == b determinism witness: an NTB+FTW world generates
     /// byte-identically across two runs (the host's draws are deterministic),
-    /// and differs from a classic world (the conversion actually runs). Written
-    /// NOT run (code-only).
+    /// and differs from a classic world (the conversion actually runs). A
+    /// normal `#[test]` — it runs the full pipeline three times at 512x512 and
+    /// is not excluded from anything.
     #[test]
     fn the_ntb_world_is_reproducible_and_distinct_from_classic() {
         let ntb = GenOptions {

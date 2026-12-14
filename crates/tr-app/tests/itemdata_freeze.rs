@@ -24,8 +24,20 @@ use std::path::PathBuf;
 /// the shop flags, alpha/stringColor, the equip slots, etc. — plus the
 /// `REDIRECTS` and `INFECTED_SEED_SHOOT_SPEED` tables).
 // Re-pinned at the wave7 gate (2026-12-10): c0041 re-ran the generator with the late ItemID redirect rows, so the generated table legitimately moved; `python tools/GenItemData/gen.py --check` is green.
-const DATA_FNV1A64: u64 = 0xaa04_bf6c_d667_2126;
-/// `ItemID.Count` (`ItemID.cs:14861`) — the number of `ItemDef` rows.
+// Re-pinned 2026-12-14 (the a09-I01-5 / a09-I07-1 generator pass). The 6 196
+// `ItemDef` rows — every field the freeze exists to protect — are byte-identical
+// to the previous pin; the only fingerprinted delta is the `#[cfg(test)]` module
+// the generator emits into this file: `emit_test_module` dropped the no-op
+// `if id != 4010 {` wrapper (the loop already `continue`s on 4010) and stopped
+// freezing 6160/6170/6171 as `TurnToAir` rows (they have real `SetDefaults`
+// cases — `decompiled/Terraria/Item.cs:39719`, `:39786`, `:39794` — that the
+// generator does not yet emit; `registry.rs`'s `ITEM_CORRECTIONS` supplies them).
+// Old value 0xaa04_bf6c_d667_2126 was verified to be the exact FNV1A64 of the
+// pre-change file, so this is a template-only re-pin, not a data drift.
+const DATA_FNV1A64: u64 = 0x37b0_ee3e_4818_9a27;
+/// `ItemID.Count` — the number of `ItemDef` rows: `public static readonly
+/// short Count = 6196;` (`ItemID.cs:13936`; the old `:14861` pin belonged to the
+/// pre-1.4.6.2 dump, the current `ItemID.cs` has 14 719 lines).
 const ROWS: usize = 6196;
 
 #[test]
@@ -57,7 +69,7 @@ fn the_generated_item_table_is_frozen() {
     assert_eq!(
         rows, ROWS,
         "the item table must carry {ROWS} `ItemDef` rows (`ItemID.Count`, \
-         ItemID.cs:14861)"
+         ItemID.cs:13936)"
     );
     assert!(
         text.contains("pub static ITEMS: [ItemDef; 6196] = ["),

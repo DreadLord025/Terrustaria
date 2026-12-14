@@ -31,11 +31,16 @@
 //! slice (`DesertHive.cs:210-221` — the post-carve walk on the
 //! `biomes::tile_smooth_slope_one` seam, RNG-free); `CleanupArea`'s
 //! `SquareWallFrame`/`TileFrame` pair runs over the C# hive rectangle through
-//! [`crate::framing::reframe_rect`]; the
+//! [`crate::framing::reframe_rect_cross`] (the five per-cell rolls + the
+//! one-cell `frameNeighbors` ring, a01-s39-3); the
+//! per-cell variant rolls still ride `world.frame_rng` rather than the pass
+//! [`Rng`] (a01-s39-3 residual — threading the pass stream needs a
+//! `framing.rs` API change, `reframe_area_inner` is the only writer of the
+//! roll); the
 //! `Main.tileSolid[484] = false` poke is a load-order detail the port's tile
 //! data does not model.
 
-use crate::framing::{reframe_rect, reframe_walls_area};
+use crate::framing::{reframe_rect_cross, reframe_walls_area};
 use crate::seeds::{MicroSeedFlags, SeedFlags};
 use crate::tile::{FLAG_ACTIVE, FLAG_HALF_BRICK, FLAG_LIQUID_HONEY, FLAG_LIQUID_LAVA, FLAG_LIQUID_SHIMMER};
 use crate::tile_light::FastRandom;
@@ -57,8 +62,6 @@ const TILE_ANTLION: u16 = 485;
 const TILE_PALWORLD_DIGTOISE_SLEEPING: u16 = 751;
 /// `TileID.RollingCactus` (`TileID.cs:1597`).
 const TILE_ROLLING_CACTUS: u16 = 484;
-/// `TileID.Stalactite` (`TileID.cs:959`).
-const TILE_STALACTITE: u16 = 165;
 /// The desert pile tile the variance pass plants on exposed sandstone
 /// (`AddTileVariance`'s `WorldGen.PlaceTile(..., 187, style 29 + Next(6))` —
 /// `TileID.LargePiles2`, `TileID.cs:1003`).
@@ -710,8 +713,8 @@ fn place_clusters_area_gen(
                         }
                     } else if !remix {
                         if let Some(t) = world.tile_mut(i, j) {
-                            // `tile.lava(lava: true)` (`Tile.cs:345`).
-                            t.liquid = 255;
+                            // `tile.lava(true)` (`Tile.cs:350-360`) flips the
+                            // liquid TYPE bits only — the amount is untouched.
                             t.flags &= !(FLAG_LIQUID_HONEY | FLAG_LIQUID_SHIMMER);
                             t.flags |= FLAG_LIQUID_LAVA;
                         }
@@ -750,7 +753,7 @@ fn place_clusters_area_gen(
                             }
                         } else if !remix {
                             if let Some(t) = world.tile_mut(i, j) {
-                                t.liquid = 255;
+                                // `tile.lava(true)` — the liquid amount stays.
                                 t.flags &= !(FLAG_LIQUID_HONEY | FLAG_LIQUID_SHIMMER);
                                 t.flags |= FLAG_LIQUID_LAVA;
                             }
@@ -910,7 +913,18 @@ fn add_tile_variance(
             } else if flag && rng.chance(5) {
                 place_tile(world, x, y - 1, TILE_ROLLING_CACTUS, 0);
             } else if (flag ^ flag2) && rng.chance(5) {
-                place_tile(world, x, y + if flag { -1 } else { 1 }, TILE_STALACTITE, 0);
+                // `WorldGen.PlaceTile(..., 165, mute: true, forced: true)`
+                // dispatches to `PlaceTight` (`WorldGen.cs:60525-60529`): the
+                // two `genRand` draws (`Next(2)`/`Next(3)`, `:38754`) and the
+                // 1-or-2-cell frame pair (`:38762-38882`) belong to the pass
+                // stream (a01-s38-2).
+                super::spider_gem_moss::place_tight(
+                    world,
+                    rng,
+                    x,
+                    y + if flag { -1 } else { 1 },
+                    false,
+                );
             } else if flag && rng.chance(5) {
                 let style = 29 + rng.range(0, 6);
                 place_tile(world, x, y - 1, TILE_PILE, style);
@@ -919,33 +933,39 @@ fn add_tile_variance(
     }
 }
 
-/// `WorldGen.PlaceTile(x, y, type, style)`'s world write (`AddTileVariance`'s
-/// props): an active tile with an explicit style frame.
+/// `WorldGen.PlaceTile`'s per-type dispatch for `AddTileVariance`'s props
+/// (`DesertHive.cs:474-496`): 485 → `PlaceObject` (the `Style2x2`
+/// antlion-larva object, `WorldGen.cs:60319-60322`), 484/751 → `Place2x2`
+/// (`:60335-60338`, `:60792-60794`), 187 → `Place3x2` (`:60592-60600`).
+/// The existing 2x2/3x2 helpers carry the C# emptiness/floor gates, the
+/// 5-tile edge clamp and the multi-cell frames (a01-s39-1/-2); the 165
+/// stalactite arm is `PlaceTight` and rides
+/// [`super::spider_gem_moss::place_tight`] at the call site (a01-s38-2).
 fn place_tile(world: &mut World, x: i32, y: i32, kind: u16, style: i32) {
-    if let Some(t) = world.tile_mut(x, y) {
-        t.kind = kind;
-        t.flags |= FLAG_ACTIVE;
-        t.set_slope(0);
-        t.frame_x = (style * 18) as i16;
-        t.frame_y = 0;
+    match kind {
+        484 => super::place_helpers::place_2x2(world, x, y, 484, 0),
+        751 => super::place_helpers::place_2x2(world, x, y, 751, 0),
+        187 => super::place_helpers::place_3x2(world, x, y, 187, style),
+        485 => {
+            let _ = crate::edit::place_object(world, x, y, 485, style, -1, -1);
+        }
+        _ => {}
     }
 }
 
 /// `CleanupArea` (`DesertBiome.cs:55-71`): the hive ±20 wall/tile reframe.
 fn cleanup_area(world: &mut World, hive: Rect) {
-    // The C# loops `[Hive.Left-20, Hive.Right+20) × [Hive.Top-20, Hive.Bottom+20)`
-    // (`DesertBiome.cs:59-70`), not a square. A single radius of `Width/2 + 20`
-    // spans only `Width + 40` rows, so the hive's upper/lower quarters (Height ≈
-    // 2·Width) kept stale wall/tile frames (F4). `reframe_rect` walks the exact
-    // inclusive rectangle (last cell = Right+19 / Bottom+19 for the C# half-open
-    // bound).
-    reframe_rect(
+    // `DesertBiome.cs:58-70`: `i in [Left-20, Right+20)`, `j in [Top-20,
+    // Bottom+20)`, each cell gated to `0 < i/j < max-1`, then
+    // `SquareWallFrame(i, j)` + `WorldUtils.TileFrame(i, j, true)` — the cross
+    // helper reproduces the five per-cell rolls and the one-cell ring
+    // (a01-s39-3; the old widened `reframe_rect` rolled once per cell).
+    reframe_rect_cross(
         world,
         hive.left() - 20,
         hive.top() - 20,
         hive.right() + 19,
         hive.bottom() + 19,
-        true,
     );
 }
 

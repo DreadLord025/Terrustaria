@@ -123,11 +123,6 @@ pub fn is_melee_buff(buff_type: i32) -> bool {
     in_set(&MELEE_BUFF_IDS, buff_type)
 }
 
-/// `Main.pvpBuff` (`Main.cs:8941+`) — the `Player.AddBuff` remote-peer
-/// branch's gate (`Player.cs:5271`, the `55 AddPlayerBuffPvP` send). The
-/// caller (`net_player_sync::add_buff_remote_pvp`) is a parked decision
-/// helper until the c27 55 wire merges, so the non-test build sees no live
-/// caller yet — the allow rides until then.
 /// `BuffID.Sets.IsWellFed` (`ID/BuffID.cs:43`, `CreateBoolSet(26, 206, 207)`)
 /// — the three Well Fed tiers. `QuickBuff_ShouldBotherUsingThisBuff`
 /// (`Player.cs:5986-5990`) refuses a second well-fed buff while any tier
@@ -138,7 +133,10 @@ pub fn is_well_fed(buff_type: i32) -> bool {
     matches!(buff_type, 26 | 206 | 207)
 }
 
-#[allow(dead_code)]
+/// `Main.pvpBuff` — see [`PVP_BUFF_IDS`]. The `Player.AddBuff` remote-peer
+/// gate (`Player.cs:5266`, the `55 AddPlayerBuffPvP` send); live callers are
+/// the msg-55 reader (`app/netglue.rs:2087`) and the send helper
+/// (`app/net_player_sync.rs:269`), so no `allow(dead_code)` is needed.
 pub fn is_pvp_buff(buff_type: i32) -> bool {
     in_set(&PVP_BUFF_IDS, buff_type)
 }
@@ -181,11 +179,18 @@ fn add_buff_time_additively_to_cap(buff_type: i32) -> i32 {
 
 /// The player's 44 buff slots plus the `buffImmune` table.
 ///
-/// `resist_cold` / `dead_cells_potion_station` / `expert_mode` mirror
-/// `Player.resistCold`, `Player.deadCellsPotionStation` and `Main.expertMode`
-/// (`Player.cs:5424-5447`). The port has no sources for them yet, so they stay
-/// `false` until those systems land — the `AddBuff` chain already applies their
-/// rules exactly as written.
+/// `resist_cold` / `dead_cells_potion_station` / `expert_mode` /
+/// `master_mode` mirror `Player.resistCold`, `Player.deadCellsPotionStation`
+/// and `Main.expertMode` / `Main.masterMode` (`Player.cs:5424-5447`,
+/// `Main.cs:2698-2700`). `buff_frame_wiring` ORs the per-tick buff grants
+/// into `resist_cold`/`dead_cells_potion_station` (`buff_frame_wiring.rs:588`,
+/// `:595`); both difficulty flags are stamped from the world difficulty every
+/// tick — `expert_mode` in `world_sim/player.rs` (`update_player`,
+/// `app.expert_mode()`) and `master_mode` in `world_sim/npcs.rs`'s NPC tick
+/// (`npc_master_mode(world)`), matching the live `Main.expertMode`/
+/// `Main.masterMode` getters (a08-b01-4).
+/// What `AddBuff` needs in addition is the `ResetEffects` clear, which
+/// `resist_cold` is still missing — see that field.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct BuffSlots {
     /// `Player.buffType[44]`; 0 = empty slot.
@@ -194,9 +199,21 @@ pub struct BuffSlots {
     pub buff_time: [i32; MAX_BUFFS],
     /// `Player.buffImmune[BuffID.Count]` (`Player.cs:1514`, `BuffID.cs:997`).
     pub buff_immune: [bool; BUFF_ID_COUNT],
+    /// `Player.resistCold` — set by the Warmth buff (124, `Player.cs:10281-10284`)
+    /// and cleared every tick by `ResetEffects`' `resistCold = false;`
+    /// (`Player.cs:18835`, also `UpdateDead` `:17067`). NOTE: that per-tick clear
+    /// lives in `player.rs` `reset_effects` and is still missing there, so the
+    /// flag currently latches `true` forever once Warmth fires (audit
+    /// a08-b01-1 — cross-file fix).
     pub resist_cold: bool,
     pub dead_cells_potion_station: bool,
+    /// `Main.expertMode` (`Main.cs:2700`): `Main.Difficulty >= Expert`.
     pub expert_mode: bool,
+    /// `Main.masterMode` (`Main.cs:2698`): `Main.Difficulty >= Master`. A
+    /// Master world is also an Expert one, so
+    /// `add_buff_determine_buff_time_to_add` reads `expert_mode` as the gate
+    /// and this flag only picks 2.5 over 2.0 (`GameDifficultyData.cs:75`).
+    pub master_mode: bool,
 }
 
 impl Default for BuffSlots {
@@ -208,6 +225,7 @@ impl Default for BuffSlots {
             resist_cold: false,
             dead_cells_potion_station: false,
             expert_mode: false,
+            master_mode: false,
         }
     }
 }
@@ -232,6 +250,17 @@ impl BuffSlots {
     }
 
     fn add_buff_inner(&mut self, buff_type: i32, time: i32, from_net_pvp: bool) {
+        // `Player.AddBuff`'s `buffImmune[type]` read (`Player.cs:5260`) is
+        // unguarded in the C# — `type` is trusted there (`AddBuff` callers pass
+        // a table id), so an out-of-range id throws. The port's ids can arrive
+        // off the wire instead: `PlayerBuffPvp.buff_type` is a `u16` and the
+        // msg-55 reader (`AddPlayerBuffPvP`) calls straight through, so any
+        // 401..=65535 would index past `buffImmune[BuffID.Count]`. Drop the
+        // malformed id (same guard as `find_buff_index`, `Player.cs:5250`);
+        // in-range ids keep the C# semantics bit for bit.
+        if buff_type <= 0 || buff_type as usize >= BUFF_ID_COUNT {
+            return;
+        }
         if self.buff_immune[buff_type as usize] {
             return;
         }
@@ -268,11 +297,16 @@ impl BuffSlots {
             time = (time as f32 * 1.2f32) as i32;
         }
         if self.expert_mode && buff_time_is_extended_with_game_difficulty(buff_type) {
-            // `GameDifficultyData.DebuffTimeMultiplier.Sample(Main.Difficulty)`:
-            // Classic 1 → Expert 2 → Master 2.5 (`GameDifficultyData.cs:81-92`).
-            // The port carries only the expert flag today (Master is unported —
-            // `hurt_modifiers.rs:91-92`), so the sample lands on the expert 2.0.
-            time = (2.0f32 * time as f32) as i32;
+            // `Player.cs:5429-5432`:
+            // `if (Main.expertMode && BuffTimeIsExtendedWithGameDifficulty[type])
+            //   time = (int)(GameDifficultyData.DebuffTimeMultiplier.Sample(
+            //   Main.Difficulty) * (float)time);`
+            // The curve is Classic 1 / Expert 2 / Master 2.5
+            // (`GameDifficultyData.cs:75`); the gate is always false on
+            // Classic, and `master_mode` picks 2.5 over 2.0 (the C# `(int)`
+            // cast truncates toward zero, `as i32` matches).
+            let multiplier = if self.master_mode { 2.5f32 } else { 2.0f32 };
+            time = (multiplier * time as f32) as i32;
         }
         if self.resist_cold {
             match buff_type {
@@ -447,6 +481,17 @@ impl BuffSlots {
             return None;
         }
         (0..MAX_BUFFS).find(|&i| self.buff_time[i] >= 1 && self.buff_type[i] == buff_type)
+    }
+
+    /// [`BuffSlots::find_buff_index`] without the live-time gate: the C# buff
+    /// switch reads the slot it just decremented, so an expiry-tick entry
+    /// (`buffTime == 0`, `buffType` still set, `Player.cs:9940-9950`) still
+    /// runs its arm with time 0 (a08-po03-1).
+    pub fn find_buff_slot_including_expired(&self, buff_type: i32) -> Option<usize> {
+        if buff_type <= 0 || buff_type as usize >= BUFF_ID_COUNT {
+            return None;
+        }
+        (0..MAX_BUFFS).find(|&i| self.buff_type[i] == buff_type)
     }
 
     /// The timer head of `Player.UpdateBuffs` (`Player.cs:9869-9876`): expired and
@@ -708,6 +753,30 @@ mod tests {
     }
 
     #[test]
+    fn debuff_time_multiplier_follows_the_difficulty_curve() {
+        // `GameDifficultyData.DebuffTimeMultiplier` (`GameDifficultyData.cs:75`):
+        // Classic 1 / Expert 2 / Master 2.5, sampled only under the
+        // `Main.expertMode` gate (`Player.cs:5429-5432`). On Fire (20) is one of
+        // the `BuffTimeIsExtendedWithGameDifficulty` ids.
+        let mut classic = BuffSlots::default();
+        classic.add_buff(20, 100);
+        assert_eq!(classic.buff_time[0], 100, "classic: the gate is false");
+        let mut expert = BuffSlots {
+            expert_mode: true,
+            ..BuffSlots::default()
+        };
+        expert.add_buff(20, 100);
+        assert_eq!(expert.buff_time[0], 200, "expert: x2");
+        let mut master = BuffSlots {
+            expert_mode: true,
+            master_mode: true,
+            ..BuffSlots::default()
+        };
+        master.add_buff(20, 7);
+        assert_eq!(master.buff_time[0], 17, "master: x2.5, 17.5 truncates");
+    }
+
+    #[test]
     fn full_debuff_bar_rejects_everything() {
         let mut b = BuffSlots::default();
         for (i, &id) in DEBUFF_IDS.iter().enumerate().take(MAX_BUFFS) {
@@ -716,8 +785,11 @@ mod tests {
         }
         b.add_buff(400, 100); // debuff not already present — no slot to evict
         b.add_buff(2, 100); // positive — same rejection (Player.cs:5331-5334)
-        assert_eq!(b.active_count(), MAX_BUFFS);
-        assert!(!b.active_types().contains(&500));
+        // Neither requested id may appear, and the bar is untouched: 400 is a
+        // debuff (no non-debuff slot to find) and 2 would need one too.
+        assert!(!b.active_types().contains(&400));
+        assert!(!b.active_types().contains(&2));
+        assert_eq!(b.active_types(), DEBUFF_IDS[..MAX_BUFFS].to_vec());
     }
 
     #[test]

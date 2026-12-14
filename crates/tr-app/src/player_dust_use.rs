@@ -51,12 +51,16 @@
 //!
 //! * The melee enchant/frostBurn/magmaStone gates read the C#
 //!   `sItem.melee && !sItem.noMelee && !sItem.noUseGraphic` triple
-//!   (`Player.cs:44918`/`:44925`/`:45017`); `noMelee`/`noUseGraphic` come
-//!   from the `item` censuses (`no_melee`/`no_use_graphic`) because the
-//!   generated `ItemDef` does not carry the two flags. The `:44913-44917`
-//!   phase-color AddLight arm is the light lane's (skipped). The
-//!   `:45028-45045` mount-62-65 AddLight + type-306 dust is the mount/light
-//!   lane's (skipped — no port mount 62-65 visual).
+//!   (`Player.cs:44918`/`:44925`/`:45017`); `noMelee`/`noUseGraphic` ARE the
+//!   generated `ItemDef.no_melee`/`.no_use_graphic` columns
+//!   (`itemdata.rs:193,196`) and `item::no_melee` / `item::no_use_graphic`
+//!   simply read them (`item.rs:96/108`). The `:44913-44917` phase-color
+//!   AddLight arm is the light lane's (skipped). The `:45499-45517`
+//!   mount-62-65 AddLight + type-306 dust: the AddLight half rides
+//!   `player_lights_b`'s `chillet_swing_light`; the dust half is
+//!   [`chillet_mount_swing_dust`], called from
+//!   `world_sim::editing::item_use_visuals_tick` after its 1304 arm (the C#
+//!   order, a08-pdu01-2).
 //! * The swung-path arms (121, 795-802) read `GetPointOnSwungItemPath`
 //!   (`melee_swing::point_on_swung_item_path`, `Player.cs:44742-44752`)
 //!   with the caller's `itemRotation`/`itemLocation`/`itemScale`; the
@@ -67,6 +71,7 @@
 //!   `a = byte.MaxValue`).
 
 use glam::Vec2;
+use tr_core::dust_table::lerp_color;
 use tr_core::particles::{Color, DustPool, SpawnCtx};
 use tr_core::{UnifiedRandom, World};
 
@@ -388,8 +393,76 @@ pub fn item_use_dust_tail(
         d.velocity.x *= 2.0;
         d.velocity.y *= 2.0;
     }
-    // (The `:45028-45045` mount-62-65 AddLight + type-306 dust is the
-    // mount/light lane's — no port mount 62-65 visual.)
+    // `:45499-45517` — the mount-62-65 AddLight + type-306 dust: the light
+    // half is `player_lights_b::chillet_swing_light`, the dust half is
+    // [`chillet_mount_swing_dust`] (called by the same caller, after its 1304
+    // arm).
+}
+
+/// `Player.ItemCheck_EmitUseVisuals`' mount arm (`Player.cs:45499-45517`):
+/// the Chillet-style mounts 62-65 swing dust. The C# gate is
+/// `!mount.Active || (mount.Type != 62 && ... != 65) || !sItem.melee ||
+/// sItem.noMelee || sItem.noUseGraphic` → return; then the `Next(3) != 0`
+/// spawn of a type-306 `NewDust` at the item rectangle with the melee speed,
+/// `noGravity`, `velocity *= 0.2`, and a `NextFloat()^3` white lerp from the
+/// mount's base colour (63/65 take the warm `(1, 0.7, 0.5)`). The AddLight
+/// half already rides `player_lights_b::chillet_swing_light`; the caller is
+/// `world_sim::editing::item_use_visuals_tick` (after its 1304 arm, the C#
+/// order — `:45495-45499`), wired in a08-pdu01-2.
+pub fn chillet_mount_swing_dust(
+    mount_active: bool,
+    mount_kind: i32,
+    state: &ItemUseDustState,
+    dust: &mut DustPool,
+    ctx: &SpawnCtx,
+    rng: &mut UnifiedRandom,
+    world: &World,
+) {
+    // `:45499-45502` — the mount/melee gate (the C# early return).
+    if !mount_active || !(62..=65).contains(&mount_kind) || !state.melee_contact() {
+        return;
+    }
+    // `:45505` — `if (Main.rand.Next(3) != 0)` SPAWNS: the non-zero roll
+    // opens the gate and the two zero rolls return. The draw happens only
+    // past the mount gate, so a non-Chillet use must not roll it.
+    if rng.next_max(3) == 0 {
+        return;
+    }
+    // `:45507` — `Dust.NewDust(itemRectangle, 306, velocity.X*0.2f +
+    // direction*3, velocity.Y*0.2f, 100, default, 1.25f)`; the rect and
+    // velocity ride the shared state (the same `:44786` melee speed).
+    let (sx, sy) = state.melee_speed();
+    let tl = state.top_left();
+    let idx = dust.new_dust(
+        rng,
+        ctx,
+        world,
+        tl,
+        state.rect_w,
+        state.rect_h,
+        306,
+        sx,
+        sy,
+        100,
+        Color::default(),
+        1.25,
+    );
+    // `:45508-45510` — noGravity, then `velocity *= 0.2f` on both axes.
+    let d = dust.slot_mut(idx);
+    d.no_gravity = true;
+    d.velocity *= 0.2;
+    // `:45511-45516` — `num29 = NextFloat()`; the colour lerps white by
+    // `num29^3` from the mount's base (`63`/`65` warm, else violet). The
+    // base is `new Color(0.9f, 0.7f, 1f)` / `(1f, 0.7f, 0.5f)` — the
+    // ctor's truncating `*255` → (229, 178, 255) / (255, 178, 127).
+    let num29 = rng.next_float();
+    let t = num29 * num29 * num29;
+    let base = if mount_kind == 63 || mount_kind == 65 {
+        Color::new(255, 178, 127, 255)
+    } else {
+        Color::new(229, 178, 255, 255)
+    };
+    d.color = lerp_color(base, Color::WHITE, t);
 }
 
 /// The meleeEnchant ladder's dust-only rows (`Player.cs:44927-45015`),
@@ -493,7 +566,7 @@ fn rotate(v: Vec2, angle: f32) -> Vec2 {
 
 #[cfg(test)]
 mod tests {
-    use super::ItemUseDustState;
+    use super::*;
 
     fn state(melee: bool, no_melee: bool, no_use_graphic: bool) -> ItemUseDustState {
         ItemUseDustState {
@@ -539,5 +612,86 @@ mod tests {
         assert!(!crate::item::no_melee(4));
         assert!(crate::item::no_use_graphic(6));
         assert!(!crate::item::no_use_graphic(4));
+    }
+
+    /// a08-pdu01-2 — the mount-62-65 swing dust (`Player.cs:45499-45517`):
+    /// the mount/melee gate draws nothing, the `Next(3)` spawn gate, the
+    /// type-306 payload (rect position, melee speed ×0.2, alpha 100), the
+    /// `noGravity`, the `1 + Next(-20,21)*0.01` scale ×1.25, and the
+    /// `NextFloat()^3` white lerp from the mount's base colour.
+    #[test]
+    fn a08_pdu01_2_the_chillet_mount_swing_dust_spawns_type_306() {
+        let w = World::new("t".into(), 400, 240);
+        let ctx = SpawnCtx {
+            screen_size: Vec2::new(1920.0, 1080.0),
+            max_dust_to_draw: 6000,
+            ..Default::default()
+        };
+        let st = ItemUseDustState {
+            vx: 7.5,
+            ..state(true, false, false)
+        };
+        let mut dust = DustPool::new();
+        // `:45499-45502` — the mount / melee gate returns before any draw.
+        let mut rng = UnifiedRandom::new(1);
+        let mut control = UnifiedRandom::new(1);
+        chillet_mount_swing_dust(false, 62, &st, &mut dust, &ctx, &mut rng, &w);
+        chillet_mount_swing_dust(true, 61, &st, &mut dust, &ctx, &mut rng, &w);
+        chillet_mount_swing_dust(true, 62, &state(false, false, false), &mut dust, &ctx, &mut rng, &w);
+        chillet_mount_swing_dust(true, 62, &state(true, true, false), &mut dust, &ctx, &mut rng, &w);
+        chillet_mount_swing_dust(true, 65, &state(true, false, true), &mut dust, &ctx, &mut rng, &w);
+        assert!(dust.slots().iter().all(|d| !d.active), "the gate spawns nothing");
+        assert_eq!(rng.next(), control.next(), "the gate draws nothing");
+        // A seed whose `Next(3) != 0` opens the spawn gate (`:45505`).
+        let mut seed = 2;
+        while UnifiedRandom::new(seed).next_max(3) == 0 {
+            seed += 1;
+        }
+        let mut rng = UnifiedRandom::new(seed);
+        let mut witness = UnifiedRandom::new(seed);
+        witness.next_max(3); // the spawn gate.
+        chillet_mount_swing_dust(true, 62, &st, &mut dust, &ctx, &mut rng, &w);
+        let i = dust
+            .slots()
+            .iter()
+            .position(|d| d.active)
+            .expect("the arm spawned one dust");
+        let d = *dust.slot(i);
+        assert_eq!(d.dust_type, 306);
+        assert_eq!(d.alpha, 100);
+        assert!(d.no_gravity, "the C# sets noGravity (`:45508`)");
+        // The default block's six draws, then the colour's NextFloat.
+        let px = st.rect_x + witness.next_max(st.rect_w - 4) as f32 + 4.0;
+        let py = st.rect_y + witness.next_max(st.rect_h - 4) as f32 + 4.0;
+        let (sx, sy) = st.melee_speed();
+        let vx = (witness.next_range(-20, 21) as f32 * 0.1 + sx) * 0.2;
+        let vy = (witness.next_range(-20, 21) as f32 * 0.1 + sy) * 0.2;
+        witness.next_max(3); // the frame row.
+        let scale = (1.0 + witness.next_range(-20, 21) as f32 * 0.01) * 1.25;
+        let num29 = witness.next_float();
+        let t = num29 * num29 * num29;
+        assert_eq!(d.position, Vec2::new(px, py));
+        assert!((d.velocity.x - vx).abs() < 1e-6, "vx {} != {vx}", d.velocity.x);
+        assert!((d.velocity.y - vy).abs() < 1e-6, "vy {} != {vy}", d.velocity.y);
+        assert!((d.scale - scale).abs() < 1e-6, "scale {} != {scale}", d.scale);
+        assert_eq!(
+            d.color,
+            lerp_color(Color::new(229, 178, 255, 255), Color::WHITE, t),
+            "the 62/64 violet base lerps white by NextFloat^3"
+        );
+        // `:45513-45516` — mounts 63/65 take the warm base (same t).
+        let mut warm = DustPool::new();
+        let mut rng = UnifiedRandom::new(seed);
+        chillet_mount_swing_dust(true, 63, &st, &mut warm, &ctx, &mut rng, &w);
+        let wi = warm
+            .slots()
+            .iter()
+            .position(|d| d.active)
+            .expect("the warm arm spawned one dust");
+        assert_eq!(
+            warm.slot(wi).color,
+            lerp_color(Color::new(255, 178, 127, 255), Color::WHITE, t),
+            "the 63/65 warm base lerps white by NextFloat^3"
+        );
     }
 }

@@ -1,5 +1,5 @@
 //! The hell parallax stack (`Main.DrawUnderworldBackground` /
-//! `DrawUnderworldBackgroundLayer`, `Main.cs:52665-52796`), ported verbatim and
+//! `DrawUnderworldBackgroundLayer`, `Main.cs:54123-54256`), ported verbatim and
 //! LIVE.
 //!
 //! Wiring (J5-13, c3-sky): the five `TextureAssets.Underworld[Main.underworldBG
@@ -7,7 +7,7 @@
 //! the WORLD half of the multi-page atlas (`assets::load_world_sheets`, after
 //! the surface-bg rows); `render/sky.rs::draw_underworld_background` runs right
 //! after `draw_surface_bg` and before `draw_background` — the `DrawBG` order
-//! (`Main.cs:64049-64053`) — and the capture path calls it too (`Main.cs:56840`).
+//! (`Main.cs:65773-65777`) — and the capture path calls it too (`Main.cs:58450`).
 //! The `underworldBG` style byte is owned: read/written by
 //! `wld/sections/flags.rs:210/674` and rolled by `worldgen/bg_rolls.rs`.
 //!
@@ -44,18 +44,18 @@
 //! only time input is `Main.GlobalTimeWrappedHourly` (the 4-frame animation
 //! cycle). Witnessed line-by-line against the source.
 
-/// `WorldGen.setBG` case 9 (`WorldGen.cs:7609-7635`): the rolled underworld
+/// `WorldGen.setBG` case 9 (`WorldGen.cs:7557-7582`): the rolled underworld
 /// style expands into the five `Main.underworldBG` layer texture indices.
 /// The `default:` arm covers style 0 (and any out-of-range byte).
 pub(crate) fn underworld_bg_set(style: i32) -> [i32; 5] {
     match style {
-        1 => [5, 6, 7, 8, 9],   // WorldGen.cs:7620-7626
-        2 => [10, 11, 12, 13, 9], // WorldGen.cs:7627-7633 — shares layer 9
-        _ => [0, 1, 2, 3, 4],   // WorldGen.cs:7613-7619 (default)
+        1 => [5, 6, 7, 8, 9],   // WorldGen.cs:7568-7573
+        2 => [10, 11, 12, 13, 9], // WorldGen.cs:7575-7580 — shares layer 9
+        _ => [0, 1, 2, 3, 4],   // WorldGen.cs:7561-7567 (default)
     }
 }
 
-/// `Main.DrawUnderworldBackground`'s gate + push-up (`Main.cs:52665-52670`).
+/// `Main.DrawUnderworldBackground`'s gate + push-up (`Main.cs:54123-54128`).
 /// The pass runs only when the screen bottom reaches `(maxTilesY - 220) * 16`;
 /// `pushUp = (zoomForPushUp - 1) * 0.5 * 200` lifts every layer at zoom > 1.
 pub(crate) fn underworld_pass_visible(
@@ -63,17 +63,21 @@ pub(crate) fn underworld_pass_visible(
     screen_height: f32,
     max_tiles_y: i32,
 ) -> bool {
-    // Main.cs:52667: `if (!(screenY + screenHeight < (maxTilesY - 220) * 16f))`
+    // Main.cs:54125: `if (!(screenPosition.Y + (float)screenHeight < (maxTilesY - 220) * 16f))`
+    // `Main.screenHeight` is the truncated int that `PlayerInput.SetZoom_Scaled`
+    // stores (`(int)((float)_originalScreenHeight * scale)`); the port carries it
+    // as the fractional `screen.y / zoom`, so truncate once here.
+    let screen_height = (screen_height as i32) as f32;
     !(screen_pos_y + screen_height < (max_tiles_y - 220) as f32 * 16.0)
 }
 
-/// `Main.cs:52670`: `(zoomForPushUp - 1f) * 0.5f * 200f`.
+/// `Main.cs:54128`: `(zoomForPushUp - 1f) * 0.5f * 200f`.
 pub(crate) fn underworld_push_up(zoom_for_push_up: f32) -> f32 {
     (zoom_for_push_up - 1.0) * 0.5 * 200.0
 }
 
 /// One layer's draw plan — the source rect, scale, anchor and the tiled
-/// positions `DrawUnderworldBackgroundLayer` computes (`Main.cs:52684-52796`).
+/// positions `DrawUnderworldBackgroundLayer` computes (`Main.cs:54142-54256`).
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct UnderworldLayerPlan {
     /// `value2` — the source rectangle (the 4-frame sheets pick a quadrant).
@@ -81,32 +85,32 @@ pub(crate) struct UnderworldLayerPlan {
     /// `num3` — the draw scale (1.3, or 0.5 for texture 4).
     pub scale: f32,
     /// `num2` — the parallax divisor `layerTextureIndex * 2 + 3`; the depth
-    /// tracker boundary is `1 / (1/num2)` = `num2` (`Main.cs:52774`).
+    /// tracker boundary is `1 / (1/num2)` = `num2` (`Main.cs:54232`).
     pub depth: f32,
     /// `num10` — the scaled tile width (`num3 * value2.Width`).
     pub tile_w: f32,
     /// `num11` AFTER the off-screen walk — the first drawn tile index is
-    /// `first_index - 2` (`Main.cs:52786`).
+    /// `first_index - 2` (`Main.cs:54246`).
     pub first_index: i32,
-    /// The loop's last index, inclusive (`num11 + 4 + num12`, `:52786`).
+    /// The loop's last index, inclusive (`num11 + 4 + num12`, `:54246`).
     pub last_index: i32,
-    /// The `.Floor()`ed seed position (`Main.cs:52780`) BEFORE the off-screen
+    /// The `.Floor()`ed seed position (`Main.cs:54238`) BEFORE the off-screen
     /// walk — the walk only ever adds whole `tile_w` steps to X.
     pub seed_position: [f32; 2],
     /// `position` after the walk — the first tile's screen-space top-left;
-    /// each next tile adds `tile_w` to X (`Main.cs:52794`).
+    /// each next tile adds `tile_w` to X (`Main.cs:54254`).
     pub position: [f32; 2],
-    /// The layer-0 black fill row (`Main.cs:52789-52793`): `(x, y, w, h)` with
+    /// The layer-0 black fill row (`Main.cs:54249-54252`): `(x, y, w, h)` with
     /// the (11, 3, 7) tint; `None` for the other layers. `h` clamps at 0.
     pub black_fill: Option<[i32; 4]>,
 }
 
-/// `Main.DrawUnderworldBackgroundLayer` (`Main.cs:52684-52796`), verbatim.
+/// `Main.DrawUnderworldBackgroundLayer` (`Main.cs:54142-54256`), verbatim.
 /// `tex_w`/`tex_h` are the sheet dims (`TextureAssets.Underworld[num]`),
 /// `global_time` is `Main.GlobalTimeWrappedHourly`, `screen_offset` is
-/// `screenPosition + (screenWidth >> 1, screenHeight >> 1)` (`:52669`),
+/// `screenPosition + (screenWidth >> 1, screenHeight >> 1)` (`:54127`),
 /// `underworld_layer` is `Main.UnderworldLayer` (`maxTilesY - 200`,
-/// `Main.cs:2790`).
+/// `Main.cs:3000`).
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn underworld_layer_plan(
     layer_texture_index: i32,
@@ -120,7 +124,12 @@ pub(crate) fn underworld_layer_plan(
     global_time: f32,
     underworld_layer: i32,
 ) -> UnderworldLayerPlan {
-    // Main.cs:52693-52699: the half-size anchor, the parallax divisor, the
+    // `Main.screenWidth`/`screenHeight` are ints — `PlayerInput.SetZoom_Scaled`
+    // stores `(int)((float)_originalScreenWidth * scale)` — while the port is
+    // handed the fractional `screen / zoom`. Truncate once here so every use
+    // below matches the C# int, like `(float)screenWidth` does at `:54237`.
+    let screen = [(screen[0] as i32) as f32, (screen[1] as i32) as f32];
+    // Main.cs:54151-54157: the half-size anchor, the parallax divisor, the
     // full-sheet source rect, the 1.3 scale, the zero offset, num4 = 0.
     let mut vec = [tex_w as f32 * 0.5, tex_h as f32 * 0.5];
     let num2 = (layer_texture_index * 2) as f32 + 3.0;
@@ -128,8 +137,8 @@ pub(crate) fn underworld_layer_plan(
     let mut src = [0, 0, tex_w, tex_h];
     let mut num3 = 1.3f32;
     let mut zero = [0.0f32; 2];
-    let num4 = 0.0f32; // Main.cs:52699 — never reassigned; the += num4 are no-ops
-    // Main.cs:52700-52772: the per-texture switch. The 4-frame cycle is
+    let num4 = 0.0f32; // Main.cs:54157 — never reassigned; the += num4 are no-ops
+    // Main.cs:54158-54230: the per-texture switch. The 4-frame cycle is
     // `(int)(GlobalTimeWrappedHourly * 8f) % 4`; textures 1/6/7/8/13 pick a
     // quadrant and halve the anchor. NOTE texture 1's quadrant is TRANSPOSED
     // vs the others: `(num9 >> 1)` picks the COLUMN, `num9 % 2` the ROW.
@@ -137,28 +146,28 @@ pub(crate) fn underworld_layer_plan(
     let half = [tex_w >> 1, tex_h >> 1];
     match tex_id {
         1 => {
-            // Main.cs:52702-52709.
+            // Main.cs:54160-54167.
             src = [(frame >> 1) * half[0], frame % 2 * half[1], half[0], half[1]];
             vec = [vec[0] * 0.5, vec[1] * 0.5];
             zero[1] += 175.0;
         }
-        2 => zero[1] += 100.0, // Main.cs:52710-52712
-        3 => zero[1] += 75.0,  // Main.cs:52713-52715
+        2 => zero[1] += 100.0, // Main.cs:54168-54170
+        3 => zero[1] += 75.0,  // Main.cs:54171-54173
         4 => {
-            // Main.cs:52716-52719: the 48x1300 strip draws at 0.5.
+            // Main.cs:54174-54177: the 48x1300 strip draws at 0.5.
             num3 = 0.5;
             zero[1] -= 0.0;
         }
-        5 => zero[1] += num4, // Main.cs:52720-52722
+        5 => zero[1] += num4, // Main.cs:54178-54180
         6 => {
-            // Main.cs:52723-52731.
+            // Main.cs:54181-54189.
             src = [frame % 2 * half[0], (frame >> 1) * half[1], half[0], half[1]];
             vec = [vec[0] * 0.5, vec[1] * 0.5];
             zero[1] += num4;
             zero[1] += -60.0;
         }
         7 => {
-            // Main.cs:52732-52741.
+            // Main.cs:54190-54199.
             src = [frame % 2 * half[0], (frame >> 1) * half[1], half[0], half[1]];
             vec = [vec[0] * 0.5, vec[1] * 0.5];
             zero[1] += num4;
@@ -166,32 +175,32 @@ pub(crate) fn underworld_layer_plan(
             zero[1] += 90.0;
         }
         8 => {
-            // Main.cs:52742-52750.
+            // Main.cs:54200-54208.
             src = [frame % 2 * half[0], (frame >> 1) * half[1], half[0], half[1]];
             vec = [vec[0] * 0.5, vec[1] * 0.5];
             zero[1] += num4;
             zero[1] += 90.0;
         }
         9 => {
-            // Main.cs:52751-52754.
+            // Main.cs:54209-54212.
             zero[1] += num4;
             zero[1] -= 30.0;
         }
-        10 => zero[1] += 250.0 * num2, // Main.cs:52755-52757
-        11 => zero[1] += 100.0 * num2, // Main.cs:52758-52760
-        12 => zero[1] += 20.0 * num2,  // Main.cs:52761-52763
+        10 => zero[1] += 250.0 * num2, // Main.cs:54213-54215
+        11 => zero[1] += 100.0 * num2, // Main.cs:54216-54218
+        12 => zero[1] += 20.0 * num2,  // Main.cs:54219-54221
         13 => {
-            // Main.cs:52764-52771: the 20*num2 lift AND the quadrant cycle.
+            // Main.cs:54222-54229: the 20*num2 lift AND the quadrant cycle.
             zero[1] += 20.0 * num2;
             src = [frame % 2 * half[0], (frame >> 1) * half[1], half[0], half[1]];
             vec = [vec[0] * 0.5, vec[1] * 0.5];
         }
         _ => {} // textures 0/14+: the full sheet at 1.3, no offset
     }
-    // Main.cs:52773-52775: scale the anchor, then lift by the zoom push-up.
+    // Main.cs:54231-54233: scale the anchor, then lift by the zoom push-up.
     vec = [vec[0] * num3, vec[1] * num3];
     zero[1] -= push_up;
-    // Main.cs:52776-52777: the tile width and the first index — the WHOLE
+    // Main.cs:54234-54235: the tile width and the first index — the WHOLE
     // numerator `(float)(int)(screenOffset.X * vector.X - vec.X + zero.X -
     // (float)(screenWidth >> 1))` truncates to int BEFORE the divide by num10,
     // then the quotient casts to int again.
@@ -199,11 +208,11 @@ pub(crate) fn underworld_layer_plan(
     let mut num11 = (((screen_offset[0] * vector - vec[0] + zero[0]
         - (screen[0] as i32 >> 1) as f32) as i32 as f32)
         / num10) as i32;
-    // Main.cs:52778: the anchor floors AFTER the index computation.
+    // Main.cs:54236: the anchor floors AFTER the index computation.
     vec = [vec[0].floor(), vec[1].floor()];
-    // Main.cs:52779: `Math.Ceiling((float)screenWidth / num10)` — int cast.
+    // Main.cs:54237: `Math.Ceiling((float)screenWidth / num10)` — int cast.
     let num12 = (screen[0] / num10).ceil() as i32;
-    // Main.cs:52780: the position chain. The X pitch is
+    // Main.cs:54238: the position chain. The X pitch is
     // `(int)(num3 * ((float)(value2.Width - 1) / vector.X))` — width MINUS ONE,
     // divided by the parallax factor, scaled, truncated. The Y anchor is
     // `UnderworldLayer * 16f`. Then `+ vec - screenOffset`, parallax-scaled,
@@ -223,13 +232,13 @@ pub(crate) fn underworld_layer_plan(
             + zero[1])
             .floor(),
     ];
-    // Main.cs:52781-52785: walk the first tile on-screen (strict `< 0`).
+    // Main.cs:54241-54245: walk the first tile on-screen (strict `< 0`).
     let seed_position = position;
     while position[0] + num10 < 0.0 {
         num11 += 1;
         position[0] += num10;
     }
-    // Main.cs:52789-52793: layer 0 paints the (11,3,7) black fill under every
+    // Main.cs:54249-54252: layer 0 paints the (11,3,7) black fill under every
     // tile, from the tile's scaled bottom to the screen bottom (clamped >= 0).
     let black_fill = if layer_texture_index == 0 {
         let num13 = (position[1] + src[3] as f32 * num3) as i32;
@@ -273,7 +282,7 @@ mod underworld_bg_tests {
 
     #[test]
     fn the_style_sets_match_set_bg_case_nine() {
-        // WorldGen.cs:7613-7633.
+        // WorldGen.cs:7561-7581.
         assert_eq!(underworld_bg_set(0), [0, 1, 2, 3, 4]);
         assert_eq!(underworld_bg_set(1), [5, 6, 7, 8, 9]);
         assert_eq!(underworld_bg_set(2), [10, 11, 12, 13, 9]);
@@ -283,12 +292,12 @@ mod underworld_bg_tests {
 
     #[test]
     fn the_gate_and_push_up_match_the_head() {
-        // Main.cs:52667: visible when screenY + screenH >= (maxTilesY-220)*16.
+        // Main.cs:54125: visible when screenPosition.Y + screenH >= (maxTilesY-220)*16.
         // (1200-220)*16 = 15680.
         assert!(underworld_pass_visible(15000.0, 900.0, 1200)); // 15900 >= 15680
         assert!(!underworld_pass_visible(14000.0, 900.0, 1200)); // 14900 < 15680
         assert!(underworld_pass_visible(14780.0, 900.0, 1200)); // == 15680 inclusive
-        // Main.cs:52670: (zoom-1)*0.5*200.
+        // Main.cs:54128: (zoom-1)*0.5*200.
         assert_eq!(underworld_push_up(1.0), 0.0);
         assert_eq!(underworld_push_up(1.5), 50.0);
         assert_eq!(underworld_push_up(2.0), 100.0);
@@ -296,7 +305,7 @@ mod underworld_bg_tests {
 
     #[test]
     fn the_depth_ladder_is_two_per_layer_plus_three() {
-        // Main.cs:52694-52695 + :52774: DrawToDepth(1/vector.X) = num2.
+        // Main.cs:54152-54153 + :54232: DrawToDepth(1/vector.X) = num2.
         let (so, sp, sc) = scene();
         for layer in 0..5 {
             let p = underworld_layer_plan(layer, 0, 1024, 858, so, sp, sc, 0.0, 0.0, 1000);
@@ -306,7 +315,7 @@ mod underworld_bg_tests {
 
     #[test]
     fn texture_one_transposes_the_quadrant_and_lifts_175() {
-        // Main.cs:52702-52709: column = frame>>1, row = frame%2 (the OTHER
+        // Main.cs:54160-54167: column = frame>>1, row = frame%2 (the OTHER
         // animated sheets swap these), anchor halved, +175 Y.
         let (so, sp, sc) = scene();
         // 2048x1900 sheet (Underworld 1's real dims), frame at t=0.30s:
@@ -324,7 +333,7 @@ mod underworld_bg_tests {
 
     #[test]
     fn texture_four_draws_the_strip_at_half_scale() {
-        // Main.cs:52716-52719: num3 = 0.5, the 48x1300 strip (Underworld 4).
+        // Main.cs:54174-54177: num3 = 0.5, the 48x1300 strip (Underworld 4).
         let (so, sp, sc) = scene();
         let p = underworld_layer_plan(4, 4, 48, 1300, so, sp, sc, 0.0, 0.0, 1000);
         assert_eq!(p.scale, 0.5);
@@ -334,7 +343,7 @@ mod underworld_bg_tests {
 
     #[test]
     fn the_static_lifts_and_the_num2_scaled_lifts() {
-        // Main.cs:52710-52715/52751-52763: textures 2/3/9 lift 100/75/-30;
+        // Main.cs:54168-54173/54209-54221: textures 2/3/9 lift 100/75/-30;
         // 10/11/12/13 lift 250/100/20/20 times num2. The C# position chain is
         // `(... + vec - screenOffset) * vector + screenOffset - screenPosition
         // - vec + zero` — the anchor is parallax-scaled INSIDE and subtracted
@@ -353,7 +362,7 @@ mod underworld_bg_tests {
         let t0 = underworld_layer_plan(2, 0, 1024, 858, so, sp, sc, 0.0, 0.0, 1000);
         assert_eq!(t0.seed_position[1], -35.0);
         assert_eq!(t10.seed_position[1], 1715.0);
-        // The push-up subtracts AFTER the lifts (Main.cs:52775): zoom 2's
+        // The push-up subtracts AFTER the lifts (Main.cs:54233): zoom 2's
         // 100 px push moves the seed 62 -> -38.
         let pushed = underworld_layer_plan(0, 0, 1024, 858, so, sp, sc, 100.0, 0.0, 1000);
         assert_eq!(pushed.seed_position[1], -38.0);
@@ -367,7 +376,7 @@ mod underworld_bg_tests {
 
     #[test]
     fn the_index_walk_and_loop_bounds_match() {
-        // Main.cs:52777-52786: the truncated numerator, the width-minus-one
+        // Main.cs:54235-54246: the truncated numerator, the width-minus-one
         // pitch, the strict off-screen walk, the -2/+4+ceil loop span.
         // Expectations derived with exact f32 arithmetic (every intermediate
         // rounded, mirroring the port's op order): vector = 1/3f;
@@ -387,13 +396,13 @@ mod underworld_bg_tests {
         // num12 = ceil(1600/1331.19995) = 2; the loop spans first-2 .. first+4+2.
         assert_eq!(p.last_index, 9 + 4 + 2);
         assert!(p.position[0] + p.tile_w >= 0.0);
-        // The walk's X step is num10, NOT the pitch (Main.cs:52794 vs :52780).
+        // The walk's X step is num10, NOT the pitch (Main.cs:54254 vs :54238).
         assert_eq!(p.position[0] - p.seed_position[0], 2.0 * p.tile_w);
     }
 
     #[test]
     fn layer_zero_paints_the_black_fill_row() {
-        // Main.cs:52789-52793: only layerTextureIndex == 0; y = position.Y +
+        // Main.cs:54249-54252: only layerTextureIndex == 0; y = position.Y +
         // srcH*scale truncated; h = max(0, screenH - y); the (11,3,7) tint is
         // the caller's (the plan carries the rect).
         let (so, sp, sc) = scene();
@@ -417,7 +426,7 @@ mod underworld_bg_tests {
     #[test]
     fn the_wired_plan_emits_on_screen_tiles() {
         // J5-13: the wiring consumes the loop `first_index - 2 ..= last_index`
-        // (`Main.cs:52786-52794`) and every step adds `tile_w`. The floor
+        // (`Main.cs:54246-54254`) and every step adds `tile_w`. The floor
         // camera must produce at least one tile whose rect overlaps the screen
         // (non-empty points), and the loop must span the whole width.
         let (so, sp, sc) = scene();
@@ -443,7 +452,7 @@ mod underworld_bg_tests {
 
     #[test]
     fn the_frame_cycle_wraps_every_half_second() {
-        // Main.cs:52704: (int)(GlobalTimeWrappedHourly * 8f) % 4 — one frame
+        // Main.cs:54162: (int)(GlobalTimeWrappedHourly * 8f) % 4 — one frame
         // per 0.125 s, wrapping at 4 (0.5 s).
         let (so, sp, sc) = scene();
         let f = |t: f32| {

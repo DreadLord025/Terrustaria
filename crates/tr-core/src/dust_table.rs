@@ -15,7 +15,8 @@
 //!   (`Dust.cs:1819-1828`) and is sequenced by S1-E-3.
 //! - **light** - the ~70 `Lighting.AddLight` arms spread over
 //!   `Dust.cs:485-2050` need the entity-light seam, i.e. S1-E-5.
-//! - **the id names** - `DustID`'s 196 named constants are transcribed at
+//! - **the id names** - `DustID`'s 184 primary named constants (+ the 23
+//!   `t_*`/Gem aliases, 207 rows) are transcribed at
 //!   `tr-app::id_tables::DUST_ID` (S1-F-6); the port keeps no second copy.
 //!
 //! Two arms read `Main` globals: type 157 reads `Main.mouseTextColor`

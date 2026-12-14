@@ -1,14 +1,14 @@
 //! W4-d5 (aiStyle-49) — the Bunny Cannon's ExplosiveBunny (281):
 //! `Projectile.AI`'s `else if (this.aiStyle == 49)` block
-//! (`Projectile.cs:28243-28322`), its `HandleMovement` collision arm
-//! (`:18833-18860`) and its `Kill()` hook (`:75749-75803`), ported 1:1 as
+//! (`Projectile.cs:28583-28671`), its `HandleMovement` collision arm
+//! (`:18850-18878`) and its `Kill()` hook (`:77341-77404`), ported 1:1 as
 //! PURE machines (code-only mode: no compiler/tests were run on this
 //! branch; the witness tests below are written, not executed).
 //!
 //! ## Census (research/156 row 49, finding F2 — was 26d, registry §3)
 //!
-//! ONE vanilla member: ExplosiveBunny 281 (`ProjectileID.cs:1116`,
-//! `SetDefaults` `Projectile.cs:3676-3687`: 28×28, friendly, `alpha = 255`,
+//! ONE vanilla member: ExplosiveBunny 281 (`ProjectileID.cs:1014`,
+//! `SetDefaults` `Projectile.cs:3710-3721`: 28×28, friendly, `alpha = 255`,
 //! `timeLeft = 600`, the id-static immunity pair (true, 10),
 //! `penetrate = -1`). The port carries the `CANNON_BUNNY` const
 //! (`projectile/data.rs:1164`, anchors the `BunnyCannonCanFire` scan) and
@@ -16,13 +16,15 @@
 //! and aiStyle 49 dispatches `bunny_step_with_dust` at
 //! `projectile.rs:39211`. The `ai_style2` `162 | 281` ladder
 //! (projectile.rs:2658) mirrors the C#'s DEAD `AI_002` type-281 branch
-//! (`:23321-23365`): 281 rides aiStyle 49, so `AI_002` never runs for it
-//! in C# either — faithful mirror, kept. `bunny_kill` (the 281 death
-//! hook) and `bunny_bounce` (the blocked-move arm) are still uncalled;
-//! wiring them into the death / blocked-move path is the documented
-//! follow-up (audit 481 F2/F3).
+//! (`:23488-23541`): 281 rides aiStyle 49, so `AI_002` never runs for it
+//! in C# either — faithful mirror, kept. The live paths now exist as the
+//! pool's own copies: `Projectile::bunny_move` (`projectile.rs`, the
+//! blocked-move release arm, `:18850-18879`) and
+//! `ProjectilePool::bunny_kill_tail` (`projectile.rs`, the death resize +
+//! `Damage()` + cues, `:77341-77404`); the two fns here stay the
+//! witness-pinned reference bodies (they draw the same stream).
 //!
-//! ## The AI machine (verbatim, `:28243-28322`)
+//! ## The AI machine (verbatim, `:28583-28671`)
 //!
 //! * `ai[0] == -2` → `hostile = true`, Kill, return; `ai[0] == -3` → Kill,
 //!   return (the released-bunny corpse states).
@@ -37,7 +39,7 @@
 //!   kicks).
 //! * `ai[0] == -1` — the rest: rotation 0, `vx *= 0.95`, `vy += 0.2`.
 //!
-//! ## The movement arm (verbatim, `:18833-18860`)
+//! ## The movement arm (verbatim, `:18850-18878`)
 //!
 //! On a blocked move: `flag15 = |vx| + |vy| < 2 || ai[0] == -1`, forced
 //! false at −2/−3. flag15 + local owner → `NPC.ReleaseNPC(Style:
@@ -45,12 +47,12 @@
 //! + `ai[0] = -3` + netUpdate. Else the 0.5× per-axis bounce against
 //! `lastVelocity`.
 //!
-//! ## The Kill hook (verbatim, `:75749-75803`)
+//! ## The Kill hook (verbatim, `:77341-77404`)
 //!
 //! `ai[0] != -3` only: sound 4 (int overload, style 1), gore 76 + 77 (each
 //! TWO call-site `Next(-20,21) * 0.2` velocity draws, X then Y, + the two
 //! NewGore internal kicks — Y `Next(10,31)` then X `Next(-20,21)`,
-//! `Gore.cs:1327-1328` — then `velocity -= base.velocity * 0.5`), Item14,
+//! `Gore.cs:1401-1402` — then `velocity -= base.velocity * 0.5`), Item14,
 //! 20× dust 31 + 10×2 dust 6 (no call-site draws), 4× gore `Next(61,64)`
 //! (+ kicks, ×0.4 velocity, the ±1 cardinal nudges); `damage > 0` → the
 //! 128×128 centre-preserving resize, `ai[0] == -2` → hostile, `Damage()`.
@@ -59,11 +61,14 @@
 //!
 //! The gore BODIES (no draw layer) — every call-site draw and the
 //! NewGore internal kicks STAY (the `projectile_ai_misc` G3 convention).
-//! The ChildSafety replacement draws (`Gore.cs:1334-1339`) are the standing
+//! The ChildSafety replacement draws (`Gore.cs:1408-1414`) are the standing
 //! port scope-out (ChildSafety off). The `Damage()` walk is the wiring
 //! caller's (the resized box rides the slot; [`BunnyKill`] reports the
-//! intent). The sounds ride `wants_sound` (single slot — the last cue
-//! wins on a multi-cue tick, the boomerang precedent).
+//! intent). The two Kill sounds ride the two-slot cue pair — the thud
+//! `(4, 1)` on `wants_sound`, `SoundID.Item14` `(2, 14)` on
+//! `wants_sound_extra` — and the dispatch drains both into
+//! `pending_proj_sounds` in C# order (`projectile.rs`, the aiStyle-197
+//! barnacle pair precedent), so neither cue is lost.
 //!
 //! ## The g65-Kill-309 compose (research/361 §3)
 //!
@@ -71,7 +76,7 @@
 //! (the g65-Kill-309 owed pool, `Kill-remainder-309-distinct-kinds-ALL-
 //! 406-Dust.NewDust-sites-ported-or-accounted`, g65 FINAL research/346):
 //!
-//! * The Kill hook's 20× dust-31 + 10×2 dust-6 (`:75759-75771`) ride
+//! * The Kill hook's 20× dust-31 + 10×2 dust-6 (`:77353-77368`) ride
 //!   g65's `projectile_death_dust.rs` 281 drain arm (`:3295` at
 //!   `b0842907c`) — the SAME 20-draw gore census kept in the SAME order
 //!   (g65 keeps the interleaved gore draws per its bible §5; g16's
@@ -79,12 +84,12 @@
 //!   This module keeps the cues + the gore-draw census + the resize/Damage
 //!   state; at the merge the gore census drops from ONE side only
 //!   (research/361's drop-hunk), never both.
-//! * The tick-3 fuse spark's 10× dust-31 + 5×2 dust-6 (`:28290-28305`)
+//! * The tick-3 fuse spark's 10× dust-31 + 5×2 dust-6 (`:28630-28651`)
 //!   ride g63's `projectile_trail_dust.rs::bunny_burst` (STAGED, its
 //!   activation contract cites this module). The ONE gore
 //!   `Next(61,64)` + kicks stay HERE until the g16 `tombstone_landing_gore`
 //!   seam activates (g63's emitter keeps only the argument draw).
-#![allow(dead_code)] // `bunny_kill`/`bunny_bounce` still await the death/blocked-move wiring (audit 481 F2/F3)
+#![allow(dead_code)] // `bunny_kill`/`bunny_bounce` are the witness-pinned reference bodies; the live copies are `Projectile::bunny_move` / `ProjectilePool::bunny_kill_tail`
 
 use crate::projectile::Projectile;
 use glam::Vec2;
@@ -92,14 +97,14 @@ use tr_core::World;
 use tr_core::loot::DropRng;
 use tr_core::particles::{DustPool, SpawnCtx};
 
-/// `ProjectileID.ExplosiveBunny` (`ProjectileID.cs:1116`).
+/// `ProjectileID.ExplosiveBunny` (`ProjectileID.cs:1014`).
 pub const EXPLOSIVE_BUNNY: u16 = 281;
 
-/// The `SetDefaults` row (`Projectile.cs:3676-3687`):
+/// The `SetDefaults` row (`Projectile.cs:3710-3721`):
 /// (width, height, timeLeft, penetrate, alpha, idStaticNPCHitCooldown).
 pub const BUNNY_DEFAULTS: (f32, f32, i32, i32, i32, i32) = (28.0, 28.0, 600, -1, 255, 10);
 
-/// One `Gore.NewGore` internal-kick pair (`Gore.cs:1327-1328`): Y first
+/// One `Gore.NewGore` internal-kick pair (`Gore.cs:1401-1402`): Y first
 /// (`-= Next(10,31) * 0.1`), then X (`+= Next(-20,21) * 0.1`). The gore
 /// body is the documented skip; the kicks stay on the stream.
 fn gore_kicks(rng: &mut dyn DropRng) {
@@ -107,7 +112,7 @@ fn gore_kicks(rng: &mut dyn DropRng) {
     let _ = rng.next_range(-20, 21);
 }
 
-/// `AI()`'s aiStyle-49 arm (`Projectile.cs:28243-28322`), verbatim. Test /
+/// `AI()`'s aiStyle-49 arm (`Projectile.cs:28583-28671`), verbatim. Test /
 /// dust-free entry (the tick-3 burst bodies are skipped; the gore draws stay).
 pub fn bunny_step(p: &mut Projectile, rng: &mut dyn DropRng) {
     bunny_step_inner(p, rng, None, None, None);
@@ -134,9 +139,9 @@ fn bunny_step_inner(
     ctx: Option<&SpawnCtx>,
     world: Option<&World>,
 ) {
-    // `:28245-28255` — the corpse states.
+    // `:28585-28595` — the corpse states.
     if p.ai[0] == -2.0 {
-        p.hostile = true; // `:28247` — C# sets hostile and leaves friendly alone
+        p.hostile = true; // `:28587` — C# sets hostile and leaves friendly alone
         p.kill_time_left = p.time_left;
         p.active = false;
         p.time_left = 0;
@@ -148,43 +153,43 @@ fn bunny_step_inner(
         p.time_left = 0;
         return;
     }
-    // `:28256-28260` — the fuse hiss re-arm.
+    // `:28596-28600` — the fuse hiss re-arm.
     if p.sound_delay == 0 {
         p.sound_delay = 3000;
         p.wants_sound = Some((2, 14, p.pos.x, p.pos.y, 0.0, 1.0));
     }
     if p.ai[0] >= 0.0 {
-        // `:28263-28271` — the facing latch.
+        // `:28601-28611` — the facing latch.
         if p.vel.x > 0.0 {
             p.direction = 1;
         } else if p.vel.x < 0.0 {
             p.direction = -1;
         }
         p.sprite_direction = p.direction;
-        // `:28272-28273` — the counter + the signed spin.
+        // `:28612-28613` — the counter + the signed spin.
         p.ai[0] += 1.0;
         p.rot += p.vel.x * 0.05 + p.direction as f32 * 0.05;
-        // `:28274-28278` — the 18-tick gravity.
+        // `:28614-28618` — the 18-tick gravity.
         if p.ai[0] >= 18.0 {
             p.vel.y += 0.28;
             p.vel.x *= 0.99;
         }
-        // `:28279-28282` — the DOUBLE-compare Y cap (15.9f truncates below
+        // `:28619-28622` — the DOUBLE-compare Y cap (15.9f truncates below
         // the 15.9 double, so a capped vy never re-triggers).
         if p.vel.y as f64 > 15.9 {
             p.vel.y = 15.9;
         }
-        // `:28283-28286` — the first two ticks stay hidden.
+        // `:28623-28626` — the first two ticks stay hidden.
         if !(p.ai[0] > 2.0) {
             return;
         }
         p.alpha = 0;
-        // `:28288-28314` — the tick-3 fuse spark: the dust loops' bodies
+        // `:28628-28662` — the tick-3 fuse spark: the dust loops' bodies
         // are g63's STAGED `bunny_burst` (research/361 §3 — activation
         // adds the pool internals, no explicit dust draws exist here);
         // the ONE gore draws Next(61,64) + its kicks (g16's body seam).
         if p.ai[0] == 3.0 {
-            // `:28290-28305` — the dust bodies (the live path emits them here;
+            // `:28630-28651` — the dust bodies (the live path emits them here;
             // the test path skips them).
             if let (Some(dust), Some(ctx), Some(world)) =
                 (dust.as_deref_mut(), ctx, world)
@@ -197,20 +202,20 @@ fn bunny_step_inner(
                     world,
                 );
             }
-            // `:28308` — the ONE gore draw + its kicks (kept here, the gore
+            // `:28652-28661` — the ONE gore draw + its kicks (kept here, the gore
             // body is the gore lane's).
             let _ = rng.next_range(61, 64);
             gore_kicks(rng);
         }
     } else if p.ai[0] == -1.0 {
-        // `:28316-28321` — the rest branch.
+        // `:28665-28670` — the rest branch.
         p.rot = 0.0;
         p.vel.x *= 0.95;
         p.vel.y += 0.2;
     }
 }
 
-/// One `NPC.ReleaseNPC` request (`Projectile.cs:18844`): the wiring sim
+/// One `NPC.ReleaseNPC` request (`Projectile.cs:18863`): the wiring sim
 /// resolves it into the NPC vec (the `wants_mark_spawn` pattern).
 #[derive(Clone, Copy, Debug)]
 pub struct BunnyRelease {
@@ -220,11 +225,11 @@ pub struct BunnyRelease {
     pub y: i32,
     /// `Type: 614` — the vanilla Bunny.
     pub npc_type: u16,
-    /// `who: this.owner` — the releasing projectile's owner index (`:18844`).
+    /// `who: this.owner` — the releasing projectile's owner index (`:18863`).
     pub who: u8,
 }
 
-/// `HandleMovement`'s type-281 collision arm (`Projectile.cs:18833-18860`),
+/// `HandleMovement`'s type-281 collision arm (`Projectile.cs:18850-18878`),
 /// verbatim. The wiring caller invokes it when the move was blocked, with
 /// the pre-collision `lastVelocity`; the free move stays the generic tail.
 pub fn bunny_bounce(
@@ -232,14 +237,14 @@ pub fn bunny_bounce(
     last_vel: Vec2,
     local_owner: u8,
 ) -> Option<BunnyRelease> {
-    // `:18835-18839` — the slow/rest release gate, forced off at −2/−3.
+    // `:18852-18856` — the slow/rest release gate, forced off at −2/−3.
     let mut flag15 = p.vel.x.abs() + p.vel.y.abs() < 2.0 || p.ai[0] == -1.0;
     if p.ai[0] == -2.0 || p.ai[0] == -3.0 {
         flag15 = false;
     }
     if flag15 {
         if p.owner == local_owner {
-            // `:18844-18846` — the release + the corpse latch.
+            // `:18861-18864` — the release + the corpse latch.
             let release = BunnyRelease {
                 style: (if p.vel.x > 0.0 { 1 } else { 2 }) + 2,
                 x: (p.pos.x + p.w * 0.5) as i32,
@@ -253,7 +258,7 @@ pub fn bunny_bounce(
         }
         None
     } else {
-        // `:18851-18858` — the 0.5× per-axis bounce.
+        // `:18868-18877` — the 0.5× per-axis bounce.
         if p.vel.x != last_vel.x {
             p.vel.x = (0.0 - last_vel.x) * 0.5;
         }
@@ -264,40 +269,58 @@ pub fn bunny_bounce(
     }
 }
 
-/// The Kill hook's outcome (`Projectile.cs:75788-75801`): `damage > 0`
+/// One `SoundEngine.PlaySound` request in the `wants_sound` shape —
+/// `(sound id, style, x, y, pitchOffset, volumeScale)`.
+pub type BunnyCue = (u16, i32, f32, f32, f32, f32);
+
+/// The Kill hook's outcome (`Projectile.cs:77389-77402`): `damage > 0`
 /// resized the box to 128×128 (applied to the slot) and ran `Damage()` —
 /// the wiring caller owns the damage walk.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct BunnyKill {
     pub damage: bool,
+    /// `:77345` + `:77352` — the C# plays BOTH cues: the int-overload thud
+    /// `PlaySound(4, …, Style = 1)` and then `PlaySound(SoundID.Item14, …)`
+    /// (`LegacySoundStyle(2, 14)`). They are parked on the two cue slots
+    /// (`wants_sound` / `wants_sound_extra`) and replayed here in C# order
+    /// as well. `None` slots for the `ai[0] == -3` corpse gate (it plays
+    /// nothing).
+    pub cues: [Option<BunnyCue>; 2],
 }
 
-/// `Kill()`'s type-281 hook (`Projectile.cs:75749-75803`), verbatim. The
+/// `Kill()`'s type-281 hook (`Projectile.cs:77341-77404`), verbatim. The
 /// 20-draw gore census: 76 (2 call-site + 2 kicks), 77 (same), then 4×
 /// (Next(61,64) + 2 kicks) — in that order.
 pub fn bunny_kill(p: &mut Projectile, rng: &mut dyn DropRng) -> BunnyKill {
     let mut out = BunnyKill::default();
     if p.ai[0] != -3.0 {
-        // `:75753` — the int-overload NPCHit thud (style 1 default).
-        p.wants_sound = Some((4, 1, p.pos.x, p.pos.y, 0.0, 1.0));
-        // `:75754-75757` — gore 76 + 77: the call-site velocity pair
+        // `:77345` — the int-overload NPCHit thud (style 1 default).
+        let thud: BunnyCue = (4, 1, p.pos.x, p.pos.y, 0.0, 1.0);
+        p.wants_sound = Some(thud);
+        // `:77346-77349` — gore 76 + 77: the call-site velocity pair
         // (X then Y, `Next(-20,21) * 0.2`), then the internal kicks.
         for _ in 0..2 {
             let _ = rng.next_range(-20, 21);
             let _ = rng.next_range(-20, 21);
             gore_kicks(rng);
         }
-        // `:75758` — the explosion blast (the last cue wins the slot).
-        p.wants_sound = Some((2, 14, p.pos.x, p.pos.y, 0.0, 1.0));
-        // `:75759-75771` — the dust loops: bodies + internals are the g65
+        // `:77352` — the explosion blast. The C# plays BOTH (thud at
+        // `:77345`, Item14 here); the second slot keeps it alive beside the
+        // primary one, and the dispatch drains `wants_sound` then
+        // `wants_sound_extra` into `pending_proj_sounds` in that order
+        // (`projectile.rs`, the aiStyle-197 pair).
+        let blast: BunnyCue = (2, 14, p.pos.x, p.pos.y, 0.0, 1.0);
+        p.wants_sound_extra = Some(blast);
+        out.cues = [Some(thud), Some(blast)];
+        // `:77353-77368` — the dust loops: bodies + internals are the g65
         // drain's 281 arm (research/361 §3, the g65-Kill-309 compose); the
         // loops roll no explicit draws, so nothing stays on this stream.
-        // `:75772-75787` — the 4 cardinal gibs.
+        // `:77369-77388` — the 4 cardinal gibs.
         for _ in 0..4 {
             let _ = rng.next_range(61, 64);
             gore_kicks(rng);
         }
-        // `:75788-75801` — the resize + the Damage intent.
+        // `:77389-77402` — the resize + the Damage intent.
         if p.damage > 0 {
             let cx = p.pos.x + p.w * 0.5;
             let cy = p.pos.y + p.h * 0.5;
@@ -305,7 +328,7 @@ pub fn bunny_kill(p: &mut Projectile, rng: &mut dyn DropRng) -> BunnyKill {
             p.h = 128.0;
             p.pos = Vec2::new(cx - 64.0, cy - 64.0);
             if p.ai[0] == -2.0 {
-                p.hostile = true; // `:75798` — C# sets hostile and leaves friendly alone
+                p.hostile = true; // `:77397` — C# sets hostile and leaves friendly alone
             }
             out.damage = true;
         }
@@ -338,7 +361,7 @@ mod tests {
         }
     }
 
-    /// `:28245-28255` — −2 flips hostile and kills; −3 kills silently.
+    /// `:28585-28595` — −2 flips hostile and kills; −3 kills silently.
     #[test]
     fn w4_d5_s49_the_corpse_states_kill() {
         let mut rng = UnifiedRandom::new(49);
@@ -346,7 +369,7 @@ mod tests {
         p.ai[0] = -2.0;
         bunny_step(&mut p, &mut rng);
         assert!(!p.active);
-        assert!(p.hostile, "−2 flips hostile (`:28247`)");
+        assert!(p.hostile, "−2 flips hostile (`:28587`)");
         assert!(p.friendly, "the C# never clears friendly");
         let mut p = bunny();
         p.ai[0] = -3.0;
@@ -355,7 +378,7 @@ mod tests {
         assert!(p.friendly, "−3 keeps friendly");
     }
 
-    /// `:28256-28286` — the fuse re-arms 3000 once; the first two ticks
+    /// `:28596-28626` — the fuse re-arms 3000 once; the first two ticks
     /// keep alpha 255; tick 3 clears alpha and draws EXACTLY 3 (the gore
     /// pick + its two kicks).
     #[test]
@@ -386,7 +409,7 @@ mod tests {
         assert_eq!(rng.next_range(0, 999), oracle.next_range(0, 999));
     }
 
-    /// `:28274-28282` — the 18-tick gravity and the DOUBLE-compare cap:
+    /// `:28614-28622` — the 18-tick gravity and the DOUBLE-compare cap:
     /// vy 15.9f (15.899999618…) does NOT exceed the 15.9 double, so a
     /// capped vy stays; 15.95 caps to 15.9f.
     #[test]
@@ -409,7 +432,7 @@ mod tests {
         assert_eq!(p.vel.y, 15.9, "the capped value never re-triggers");
     }
 
-    /// `:28316-28321` — the −1 rest: rotation 0, vx ×0.95, vy +0.2.
+    /// `:28665-28670` — the −1 rest: rotation 0, vx ×0.95, vy +0.2.
     #[test]
     fn w4_d5_s49_the_rest_branch_damps() {
         let mut rng = UnifiedRandom::new(2);
@@ -423,7 +446,7 @@ mod tests {
         assert!((p.vel.y - 1.2).abs() < 1e-6);
     }
 
-    /// `:18835-18846` — a slow bunny releases NPC 614 (style 3 right /
+    /// `:18852-18864` — a slow bunny releases NPC 614 (style 3 right /
     /// 4 left) at (int Centre.X, int Bottom.Y − 4) and latches −3.
     #[test]
     fn w4_d5_s49_the_slow_bunny_releases() {
@@ -441,7 +464,7 @@ mod tests {
         assert_eq!(r.style, 4, "vx <= 0 → 2 + 2");
     }
 
-    /// `:18849-18858` — a fast bunny bounces at 0.5× per changed axis;
+    /// `:18868-18877` — a fast bunny bounces at 0.5× per changed axis;
     /// the −2/−3 states force the bounce even when slow.
     #[test]
     fn w4_d5_s49_the_fast_bunny_bounces_half() {
@@ -459,7 +482,7 @@ mod tests {
         assert_eq!(p.vel.x, -0.25);
     }
 
-    /// `:75749-75801` — the Kill hook draws EXACTLY 20 Next calls in
+    /// `:77341-77402` — the Kill hook draws EXACTLY 20 Next calls in
     /// order (76: 2+2, 77: 2+2, 4× gib: 1+2), resizes to 128×128 about
     /// the centre and reports the Damage intent; −3 draws NOTHING.
     #[test]
@@ -490,6 +513,37 @@ mod tests {
         assert!(!out.damage);
         assert_eq!((p.w, p.h), (28.0, 28.0));
         assert_eq!(rng.next_range(0, 999), oracle.next_range(0, 999));
+    }
+
+    /// `:77345` + `:77352` — the Kill hook queues BOTH cues: the
+    /// int-overload thud `(4, style 1)` on `wants_sound`, then
+    /// `SoundID.Item14` `(2, 14)` on `wants_sound_extra`, so the dispatch
+    /// drains (and plays) both in C# order. `BunnyKill::cues` reports the
+    /// same pair. The −3 corpse gate queues neither.
+    #[test]
+    fn w4_d5_s49_the_kill_keeps_both_cues() {
+        let mut rng = UnifiedRandom::new(11);
+        let mut p = bunny();
+        let out = bunny_kill(&mut p, &mut rng);
+        assert_eq!(out.cues[0].map(|c| (c.0, c.1)), Some((4, 1)), "the thud");
+        assert_eq!(out.cues[1].map(|c| (c.0, c.1)), Some((2, 14)), "Item14");
+        // Both cues sit on the pre-resize position (the C# order).
+        assert_eq!((out.cues[0].unwrap().2, out.cues[0].unwrap().3), (1600.0, 800.0));
+        assert_eq!((out.cues[1].unwrap().2, out.cues[1].unwrap().3), (1600.0, 800.0));
+        // The pair rides the two cue slots (the dispatch pushes
+        // `wants_sound` then `wants_sound_extra` onto `pending_proj_sounds`).
+        assert_eq!(p.wants_sound.map(|r| (r.0, r.1)), Some((4, 1)), "the thud slot");
+        assert_eq!(
+            p.wants_sound_extra.map(|r| (r.0, r.1)),
+            Some((2, 14)),
+            "the Item14 slot"
+        );
+        let mut p = bunny();
+        p.ai[0] = -3.0;
+        let out = bunny_kill(&mut p, &mut rng);
+        assert_eq!(out.cues, [None, None], "−3 plays nothing");
+        assert_eq!(p.wants_sound, None);
+        assert_eq!(p.wants_sound_extra, None);
     }
 
     /// The g65-Kill-309 compose (research/361 §3): g65's 281 drain arm

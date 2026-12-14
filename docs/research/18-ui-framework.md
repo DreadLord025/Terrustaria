@@ -32,7 +32,7 @@ and the root dimensions `PlayerInput.OriginalScreenSize / Main.UIScale`
 Rust: `crates/tr-app/src/ui/` is an **immediate-mode** kit — no retained tree, no
 `UserInterface` object, no layer registry (ruling documented at
 `uistate.rs:6-12`, `pointer.rs:5-16`, `framework.rs:5-17`). The shared machinery
-is `uistate.rs` (871: the layout pass + vanilla colours + `DrawSplicedPanel` +
+is `uistate.rs` (1479: the layout pass + vanilla colours + `DrawSplicedPanel` +
 text panel + image buttons), `framework.rs` (177: the flat hit order),
 `pointer.rs` (432: the pointer machine), `select_hit.rs` (36: element ids),
 `cards.rs`, `panel.rs`, `text.rs`, `sliders.rs`, `color.rs`, `cursor.rs`,
@@ -61,10 +61,10 @@ text panel + image buttons), `framework.rs` (177: the flat hit order),
   release edge (click only if `lastDown.ContainsPoint`, :246).
 - `UserInterface.cs::SetState`/`GoBack`/`AddToHistory`/`ResetState` (:276-322).
 - `crates/tr-app/src/ui/uistate.rs::Style` (:26-46) — `StyleDimension`.
-- `uistate.rs::xna_clamp` (:50-52) — `Math.Max(min, Math.Min(max, value))`.
-- `uistate.rs::resolve` (:83-107) — the layout pass, pure; margins now in
-  `resolve_with_margins` (W4-d87).
-- `uistate.rs::inner` (:111-118) — the padding tail of `Recalculate` (:298-303).
+- `uistate.rs::xna_clamp` (:53-65) — `Math.Max(min, Math.Min(max, value))`.
+- `uistate.rs::resolve` (:134-150) — the layout pass, pure; margins now in
+  `resolve_with_margins` (W4-d87, :198-247).
+- `uistate.rs::inner` (:289-299) — the padding tail of `Recalculate` (:298-303).
 - `framework.rs::Element`/`get_element_at` (:36-80) — the flat hit order.
 - `pointer.rs::PointerState::{tick,press,release,mouse_captured,reset_on_state_change}`
   (:122-227) — the `HandleClick` edges + the 500/200 ms constants (:24-30).
@@ -92,12 +92,12 @@ text panel + image buttons), `framework.rs` (177: the flat hit order),
 | C# subsystem | Status | Rust location | Evidence / notes |
 | --- | --- | --- | --- |
 | `StyleDimension` px + percent | PORTED | `uistate.rs::Style` :26-46 | `GetValue` = px + pct·container (:17-20 of StyleDimension.cs); constructors match :24-32 |
-| Clamp `MathHelper.Clamp` | PORTED | `uistate.rs::xna_clamp` :50-52 | min-wins when min>max; test `xna_clamp_keeps_the_min_when_min_exceeds_max` |
-| Layout math `:308-320` | PORTED | `uistate.rs::resolve` :83-107 | min/max clamp before alignment (:99-101); tests `resolve_*` |
-| Margins `:293-297`, `:317-318` | PORTED (W4-d87, 2026-11-20) | `uistate.rs::resolve_with_margins` | inflate-before-align (`:317-319`), shrink-after (`:293-296`); `resolve` delegates at `margin=[0;4]` bit-identically; tests `resolve_margins_*`, `resolve_zero_margins_is_bit_identical_to_the_old_margin_free_pass` |
+| Clamp `MathHelper.Clamp` | PORTED | `uistate.rs::xna_clamp` :53-65 | min-wins when min>max; `Math.Min/Max` NaN propagation mirrored; test `xna_clamp_keeps_the_min_when_min_exceeds_max` |
+| Layout math `:308-320` | PORTED | `uistate.rs::resolve` :134-150 | min/max clamp before alignment (:99-101); tests `resolve_*` |
+| Margins `:293-297`, `:317-318` | PORTED (W4-d87, 2026-11-20) | `uistate.rs::resolve_with_margins` | inflate-before-align (`:317-319`), shrink-after (`:293-296`); `resolve` delegates at `margin=[0;4]` bit-identically; tests `resolve_margins_*`, `resolve_zero_margins_matches_the_hand_derived_rects` |
 | Margins `:293-297`, `:317-318` | ~~MISSING~~ **PORTED (REFRESH: d87 `75009f973`)** | `uistate::resolve_with_margins` | inflate-before-align, shrink-after; `resolve` delegates at 0 margins bit-identically |
-| Padding / inner rect `:298-303` | PORTED | `uistate.rs::inner` :111-118 | test `resolve_padding_shrinks_the_inner_rect_only` |
-| Parent = `UIList` ⇒ height ∞ `:288-291` | MISSING | `uistate.rs:73-75` | admitted in code; list rows derive arithmetically per screen |
+| Padding / inner rect `:298-303` | PORTED | `uistate.rs::inner` :289-299 | test `resolve_padding_shrinks_the_inner_rect_only` |
+| Parent = `UIList` ⇒ height ∞ `:288-291` | PORTED | `uistate.rs::resolve_in_list` :249-276 | test `resolve_in_list_gives_the_child_an_infinite_parent_height` (:1082-1170) |
 | Root dims `UserInterface.cs:332-336` | PARTIAL | per-screen root rects (`char_select::select_player` etc.) | `Main.UIScale` ported (`settings::ui_scale_max`, `Settings::ui_scale`, the `GameUI.UIScale` bar) but the `GetDimensions()` division is still not applied to the per-screen rects (S1-H-3; docs/ANALYSIS.md) |
 | `RecalculateChildren` | MISSING (n/a) | — | no retained tree; each screen re-derives its own rects per frame |
 | Hit test `GetElementAt` `:324-352` | PARTIAL | `framework.rs::get_element_at` :64-80 | flat only; recursion (:341) a no-op on flat lists; `PassThroughMouseInteraction` (:333) unmodelled (never set) |
@@ -121,8 +121,8 @@ text panel + image buttons), `framework.rs` (177: the flat hit order),
 | State stack `_history`/`GoBack` :305-322 | ~~MISSING~~ **PORTED (REFRESH: d87 `164cb7090`)** | `ui/pointer.rs` (SetState/GoBack/AddToHistory, the 33→29 history sawtooth) | the dead-code claim **VERIFIED 2026-11-21** (W4-d85 doc-sweep: all 8 `.GoBack()` hits are UIState-own methods; `_history` is write-only in 1.4.5.8) — d87 ports the machinery anyway for the seam's completeness |
 | `GameInterfaceLayer` / `InterfaceScaleType` | ~~MISSING~~ **PARTIAL (REFRESH: d87 `164cb7090`)** | the 43-layer `Main.cs:44718-44918` table + the stop-on-false walk | the named layer list + the three scale spaces landed as data; the per-layer zoom matrix application stays the follow-up (d87's own PARTIAL mark) |
 | `UIPanel` 9-slice / separators / scrollbar sprite | PORTED | `panel.rs` :1-21 (`CORNER`/`BAR` constants) | draw-only; thumb drag per screen |
-| `UITextPanel` / `UIImageButton` / `UIColoredImageButton` | PORTED | `uistate.rs:290-527` | tests `text_panel_rect_*`, `lookups_default_*` |
-| `Utils.DrawSplicedPanel` | PORTED | `uistate.rs::spliced_rects` :168-219 | incl. the `:2593` top-right quirk; 4 tests |
+| `UITextPanel` / `UIImageButton` / `UIColoredImageButton` | PORTED | `uistate.rs:461-826` | tests `text_panel_rect_*`, `lookups_default_*`, `text_panel_colors_*`, `image_button_tint_*`, `centred_dst_*` |
+| `Utils.DrawSplicedPanel` | PORTED | `uistate.rs::spliced_rects` :350-406 | incl. the `:2593` top-right quirk; 4 tests |
 
 ## Gap list — C# UI classes with no Rust counterpart
 
@@ -294,7 +294,7 @@ fns across 31 files (framework-relevant subset):
 - Margins, snap points and the layer/state stack are now covered (W4-d87,
   2026-11-20): `uistate.rs` `resolve_margins_align_the_inflated_box_then_shrink`,
   `resolve_margins_clamp_the_content_size_before_inflating`,
-  `resolve_zero_margins_is_bit_identical_to_the_old_margin_free_pass`;
+  `resolve_zero_margins_matches_the_hand_derived_rects`;
   `snap.rs` 5 (`snap_calculate_is_position_plus_offset_plus_anchor_times_size`,
   `get_snap_points_is_self_then_children_in_append_order`, …);
   `state_stack.rs` 7 (`go_back_pops_two_and_reappends_one`,
@@ -314,8 +314,8 @@ fns across 31 files (framework-relevant subset):
    `uistate::resolve_with_margins` ports `:293-297` + `:317-318` in C# order
    (clamp → inflate → align the inflated box → shrink); `resolve` /
    `resolve_with_max_h` / `resolve_in_list` delegate at `margin = [0; 4]`,
-   bit-identical for every existing caller (pinned by
-   `resolve_zero_margins_is_bit_identical_to_the_old_margin_free_pass`). The
+   bit-identical for every existing caller (pinned against hand-derived rects by
+   `resolve_zero_margins_matches_the_hand_derived_rects`). The
    earlier text read: `uistate.rs:54-58,105` documents that margins
    cancel at 0 and omits them. All current callers pass 0, so behaviour matches
    today, but any new element with a margin diverges invisibly. Behavioural,

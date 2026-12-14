@@ -29,8 +29,10 @@
 //! The pop gate (`:43715-43728`): `wet || collideX || (collideY &&
 //! oldVy < 0)` — the `oldVx + direction*8` X-rewind, the no-face
 //! retarget, the facing flip + `vx = direction*2`, `life = -1`,
-//! HitEffect (the gore + transform arm below), `active = false`,
-//! netUpdate, the DeathSound — RETURN.
+//! `active = false`, netUpdate, the DeathSound — RETURN. The C# calls
+//! HitEffect between `life = -1` and `active = false`
+//! (`NPC.cs:44216-44218`); the port runs that ONE HitEffect from the
+//! canonical death arm below, never here.
 //!
 //! The collideY snap (`:43729-43733`): `oldVy > 0 ? 1 : -1` + the
 //! no-face retarget.
@@ -58,6 +60,14 @@
 //! outcome seam), the `unlockedSlimePurpleSpawn` latch (the wiring's
 //! world-state flag + the netMode-2 SendData 7).
 //!
+//! ONE execution: the C# calls `HitEffect()` exactly once from the pop
+//! (`NPC.cs:44217`), and the `active = false` that follows (`:44218`)
+//! means `checkDead` never reaches it again. The port runs it once too
+//! — from `npc_hit_effect_a::hit_effect` (the `:82751-82784` arm),
+//! reached by `death_hit_effect_dispatch` for the popped balloon in the
+//! same pass's dead set. [`style125_step`] does NOT re-run the burst
+//! (the former local copy doubled every pop: 8 gores, 2x the draws).
+//!
 //! ## The collision box
 //!
 //! `GetTileCollisionParameters` (`NPC.cs:92821-92829`): the balloon's
@@ -66,10 +76,13 @@
 //!
 //! ## RNG order (by construction)
 //!
-//! The pop: per gore 5 argument draws (Circular(15,15)/(5,5) = 2
-//! NextFloat, Circular(2,2) = 2, the type Next(3) for the three colour
-//! gores, the vy NextFloat) then the pool internals. Everything else
-//! draws NOTHING; TargetClosest is RNG-free.
+//! [`style125_step`] draws NOTHING: TargetClosest is RNG-free and the
+//! HitEffect burst is not run here. The burst's argument order rides
+//! the single canonical arm in the death pass (the same
+//! `RngKey::UpdateNpcs` stream): per gore 5 argument draws
+//! (Circular(15,15)/(5,5) = 2 NextFloat, Circular(2,2) = 2, the type
+//! Next(3) for the three colour gores, the vy NextFloat) then the pool
+//! internals.
 //!
 //! ## FindFrame
 //!
@@ -78,7 +91,6 @@
 #![allow(dead_code)] // wiring deferred — the kind + dispatch arm land with the roster wave
 
 use crate::npc::Npc;
-use crate::npc_ai_style37::rotated_by;
 use crate::npc_target::{target_closest, TargetCandidate, NO_TARGET};
 use glam::Vec2;
 use tr_core::gore::GorePool;
@@ -142,19 +154,24 @@ pub struct Style125Env<'a> {
 /// The arm's per-tick side effects beyond the NPC state.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Style125Outcome {
-    /// The pop (`:43722-43726`): `life = -1` + HitEffect (the gore
-    /// burst ran INSIDE the step) + `active = false`. The caller owes
+    /// The pop (`:43715-43728`): `life = -1` + `active = false`. The
+    /// HitEffect burst is NOT run here (the canonical
+    /// `npc_hit_effect_a` arm owns it, once per pop); the caller owes
     /// the pool removal.
     pub died: bool,
     /// The pop's `SoundEngine.PlaySound(this.DeathSound, position)`
     /// — `(type, style, x, y)` = NPCDeath63 `(4, 63)`.
     pub sounds: Vec<(i32, i32, f32, f32)>,
     /// The HitEffect release (`:81771`): `Transform(680)` — the
-    /// TownSlimePurple. The wiring runs the full Transform (the
-    /// position re-anchor `Bottom + (0,48)` already applied here).
+    /// TownSlimePurple. NOT produced by [`style125_step`] any more: the
+    /// canonical `npc_hit_effect_a` arm owns the release (the position
+    /// re-anchor `Bottom + (0,48)` + the transform request). Kept as
+    /// the declared seam the adapter still drains.
     pub transform: Option<i32>,
-    /// The `unlockedSlimePurpleSpawn` latch (`:81772-81779`) — the
-    /// wiring's world-state flag (the SendData 7 on netMode 2).
+    /// The `unlockedSlimePurpleSpawn` latch (`:81772-81779`) — NOT
+    /// produced by [`style125_step`]; the canonical `npc_hit_effect_a`
+    /// arm reports it and `death_hit_effect_dispatch` raises the world
+    /// flag. Kept as the declared seam the adapter still drains.
     pub unlock_purple_slime: bool,
     /// The X-rewind amount (`oldVx + direction*8`) applied on the pop.
     pub pop_rewind: Option<f32>,
@@ -176,20 +193,6 @@ fn math_sign(v: f32) -> i32 {
     }
 }
 
-/// `Utils.NextVector2Unit` (`Utils.cs:1261-1264`) — ONE NextFloat.
-fn next_vector2_unit(rng: &mut UnifiedRandom) -> Vec2 {
-    let angle = std::f32::consts::PI * 2.0 * rng.next_float();
-    Vec2::new((angle as f64).cos() as f32, (angle as f64).sin() as f32)
-}
-
-/// `Utils.NextVector2Circular` (`Utils.cs:1266-1269`) — the unit draw
-/// THEN a second NextFloat radius scale.
-fn next_vector2_circular(rng: &mut UnifiedRandom, half_w: f32, half_h: f32) -> Vec2 {
-    let unit = next_vector2_unit(rng);
-    let r = rng.next_float();
-    Vec2::new(unit.x * half_w * r, unit.y * half_h * r)
-}
-
 /// The target slot's candidate — the style16 `target_of` fallback.
 fn target_of<'a>(npc: &Npc, players: &'a [TargetCandidate]) -> &'a TargetCandidate {
     // `Main.player[this.target]` (`NPC.cs:43775`) indexes the fixed 256-slot
@@ -203,50 +206,6 @@ fn target_of<'a>(npc: &Npc, players: &'a [TargetCandidate]) -> &'a TargetCandida
         0
     };
     players.get(i).unwrap_or(&NO_TARGET)
-}
-
-/// The HitEffect type-686 arm (`NPC.cs:81752-81781`) — the `life <= 0`
-/// gore burst + the town-slime release. The caller sets `life = -1`
-/// (the port's `hp`) BEFORE calling, exactly like the pop path.
-fn balloon_hit_effect(npc: &mut Npc, env: &mut Style125Env<'_>, out: &mut Style125Outcome) {
-    if npc.hp > 0 {
-        return; // the `life <= 0` gate (`:81752`)
-    }
-    let (w, h) = npc.size();
-    let bottom = Vec2::new(npc.x + w / 2.0, npc.y + h);
-    // `:81754-81755` — the gore base + the rotated anchor.
-    let gore_base = 1143;
-    let (rx, ry) = rotated_by(0.0, -50.0, npc.rotation as f64, 0.0, 0.0);
-    let anchor = bottom + Vec2::new(rx, ry);
-    // `:81756-81761` — the three colour gores.
-    for _ in 0..3 {
-        let pos = anchor + next_vector2_circular(env.rng, 15.0, 15.0);
-        let vel = next_vector2_circular(env.rng, 2.0, 2.0);
-        let ty = gore_base + env.rng.next_max(3);
-        let idx = env
-            .gore
-            .new_gore_perfect(env.rng, env.world, pos, vel, ty, 1.0);
-        let g = env.gore.slot_mut(idx);
-        g.velocity.y -= env.rng.next_float();
-        g.velocity *= 4.0;
-    }
-    // `:81762-81767` — the single 1146 gore (the (5,5) circle).
-    let pos = anchor + next_vector2_circular(env.rng, 5.0, 5.0);
-    let vel = next_vector2_circular(env.rng, 2.0, 2.0);
-    let idx = env
-        .gore
-        .new_gore_perfect(env.rng, env.world, pos, vel, 1146, 1.0);
-    let g = env.gore.slot_mut(idx);
-    g.velocity.y -= env.rng.next_float();
-    g.velocity *= 4.0;
-    // `:81768-81780` — the non-client release.
-    if env.net_mode != 1 {
-        // `position = Bottom + (0, 48)`.
-        npc.x = bottom.x;
-        npc.y = bottom.y + 48.0;
-        out.transform = Some(680);
-        out.unlock_purple_slime = true;
-    }
 }
 
 /// `NPC.GetTileCollisionParameters`'s 686 arm
@@ -309,7 +268,11 @@ pub fn style125_step(npc: &mut Npc, env: &mut Style125Env<'_>) -> Style125Outcom
         npc.facing *= -1;
         npc.vx = npc.facing as f32 * 2.0;
         npc.hp = -1; // `this.life = -1`
-        balloon_hit_effect(npc, env, &mut out);
+        // `HitEffect()` (`:44217`) is NOT re-run here: it executes exactly
+        // once, from the canonical `npc_hit_effect_a::hit_effect` 686 arm,
+        // which the death pass reaches for this balloon (it is in the same
+        // pass's dead set). A local copy here doubled every pop (8 gores,
+        // 2x the draws) — the C# calls it once, before `active = false`.
         out.died = true; // `active = false`
         npc.net_update = true;
         out.sounds.push((4, 63, npc.x, npc.y));
@@ -481,16 +444,18 @@ mod tests {
         assert_eq!(n.rotation, 0.1, "vx 2 * 0.05");
     }
 
-    /// `:43715-43728` + `:81752-81781` — the pop: the rewind, the
-    /// facing flip, life -1, the 4-gore burst (5 draws each), the
-    /// Transform(680) + the unlock latch, the death flag.
+    /// `:43715-43728` — the pop: the rewind, the facing flip, life -1,
+    /// the death flag, the DeathSound. The HitEffect burst/Transform/
+    /// unlock latch are NOT this step's any more: they run once from the
+    /// canonical `npc_hit_effect_a::hit_effect` 686 arm (the death pass),
+    /// so the pop itself must draw NOTHING.
     #[test]
     fn w4_d33_s125_the_pop_and_release() {
         let w = air();
         let mut gore = GorePool::new();
         let players = [cand(300.0, 100.0)];
         let mut rng = UnifiedRandom::new(125);
-        let mut oracle = UnifiedRandom::new(125);
+        let oracle = UnifiedRandom::new(125);
         let mut n = balloon(100.0, 100.0);
         n.wet = true;
         n.old_vx = 1.0;
@@ -509,26 +474,14 @@ mod tests {
         assert_eq!(n.facing, -1);
         assert_eq!(n.vx, -2.0);
         assert_eq!(out.pop_rewind, Some(9.0));
-        assert_eq!(out.transform, Some(680));
-        assert!(out.unlock_purple_slime);
+        // The release rides the single canonical arm (`:82771-82783`).
+        assert_eq!(out.transform, None, "not produced here");
+        assert!(!out.unlock_purple_slime, "not produced here");
         assert!(out.sounds.iter().any(|&(t, s, _, _)| (t, s) == (4, 63)));
-        // The 4 gores: each 2+2 circular + the type (3 only) + the vy.
-        for g in 0..4 {
-            oracle.next_float();
-            oracle.next_float();
-            oracle.next_float();
-            oracle.next_float();
-            if g < 3 {
-                oracle.next_max(3);
-            }
-            // `Gore.cs:1327-1328` — NewGore's own velocity nudges:
-            // Next(10, 31) then Next(-20, 21), BEFORE the caller's vy.
-            oracle.next_range(10, 31);
-            oracle.next_range(-20, 21);
-            oracle.next_float();
-        }
-        assert_eq!(env.rng.peek(), oracle.peek(), "the gore argument order");
-        // The client pops but does NOT release.
+        // No HitEffect in the pop → the step draws NOTHING (`NPC.cs:44217`
+        // fires once, from the death pass); the untouched twin proves it.
+        assert_eq!(env.rng.peek(), oracle.peek(), "the pop draws nothing");
+        // The client pops the same way (this step never releases).
         let mut n = balloon(100.0, 100.0);
         n.wet = true;
         env.net_mode = 1;

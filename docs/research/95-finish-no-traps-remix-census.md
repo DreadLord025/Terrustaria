@@ -68,7 +68,7 @@ in d107's pushed claims or code. UNCLAIMED; taken.
 | tile sets | `td::{SET_CLOUDS, SET_CRACKED_BRICKS, SET_ORE, SET_BOULDERS, TILE_SOLID, TILE_SOLID_TOP, TILE_LAVA_DEATH}`; `WallID.Sets.AllowsPlantsToGrow` hand-transcribed (the `trees.rs` precedent) |
 | `MicroSeedFlags` | `ERROR_WORLD` / `SURFACE_IS_IN_SPACE` / `RANDOM_SPAWN` / `NO_SURFACE` all exist (`seeds.rs:575-603`) — the remix gates read them directly |
 | `Liquid.QuickWater(-2)` | MISSING — the port has no worldgen liquid settle (d107's `extraLiquid` deferral precedent). Documented no-op: the spawn-box loop's re-flood recheck reads the cleared box and exits after one iteration |
-| chest inventories | the port's chests carry no item stacks — the `FinishNoTraps` 8000-chest 5346 loop iterates nothing: no RNG draws, no writes (the `finish_seeds.rs` module-note precedent) |
+| chest inventories | the port's chests DO carry item stacks (`WorldChest::slots`, `ChestItem`) — the `FinishNoTraps` 8000-chest 5346 loop draws `Next(15)` per stocked chest and fills the slots from index 1 with 5346; it is a no-op ONLY when `world.chests` is empty (no chest-stock hook in this pass has run yet). Witnessed by `finish_no_traps::tests::the_5346_add_on_writes_on_the_one_in_fifteen_hit` |
 
 ## Deviations pinned by this task (all in the module notes + ANALYSIS)
 
@@ -82,7 +82,9 @@ in d107's pushed claims or code. UNCLAIMED; taken.
    unsupported 141 inside `TileFrame`; the port pops it at the framer).
 4. The case-2 `Convert` jungle-grass restore (the shared hallow map is a
    superset; the host keeps the C# state for the 661/662 → 109 arm).
-5. The chest 5346 add-on — inventory-free chests, no draws.
+5. The chest 5346 add-on — implemented: `Next(15)` per stocked chest, slot 1
+   must hold an item, then every index from 1 is `SetDefaults(5346)`; a no-op
+   only for an empty `world.chests` (pinned by the unit witness).
 6. The boulder solidity window as a local helper (immutable boot table).
 
 Both hosts are flag-gated (`NO_TRAPS` / `REMIX`): a classic world enters

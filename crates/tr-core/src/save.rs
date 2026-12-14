@@ -21,61 +21,64 @@ const MAGIC: &[u8; 8] = b"TRWLD01\0";
 /// v5 appended the bed spawn (the vanilla keeps it in the *player* file's
 /// `spX/spY` arrays, `Player.cs:54877-54888` — the port's single-player world
 /// save carries it world-side, `World::bed_spawn`); v6 appended the world
-/// flags block (the C# `SaveWorldFlags` progression subset, `WorldFile.cs:1238-1430`),
-/// the wire side table and the tile entities (`SaveTileEntities`, `WorldFile.cs:3302-3313`)
-/// and the world chests (`SaveChests`, `WorldFile.cs:1606-1676`). The v6 tail on this
+/// flags block (the C# `SaveWorldFlags` progression subset, `WorldFile.cs:1255-1448`),
+/// the wire side table and the tile entities (`SaveTileEntities`, `WorldFile.cs:3364`)
+/// and the world chests (`SaveChests`, `WorldFile.cs:1632-1702`). The v6 tail on this
 /// branch instead carries the classic secret-seed flags (`World.seeds` — the
-/// `SaveWorldFlags` byte block, `WorldFile.cs:1238-1250`, as the port's own u16
+/// `SaveWorldFlags` byte block, `WorldFile.cs:1255-1267`, as the port's own u16
 /// bitmask; the C# `.wld` stores the nine booleans and re-derives the seed from the
 /// stored seed *text*), so the v6 block below is re-assembled as v7. v8 appended the
 /// banner kill counts (`BannerSystem.Save`, `BannerSystem.cs:172-186`); v9 appended the
-/// bestiary kill counts (`NPCKillsTracker.Save`, `NPCKillsTracker.cs:59-70`); v10 appended
-/// the town NPCs (`SaveNPCs`'s block B, `WorldFile.cs:1703-1750`); v11 appended the
+/// bestiary kill counts (`NPCKillsTracker.Save`, `NPCKillsTracker.cs:60-71`); v10 appended
+/// the town NPCs (`SaveNPCs`'s block B, `WorldFile.cs:1740-1761`); v11 appended the
 /// saved ore tiers (`WorldGen.SavedOreTiers`, the C#'s world-flags bytes,
-/// `WorldFile.cs:1315-1321` + `:1444-1450`).
+/// `WorldFile.cs:1332-1334` + `:1405-1408`).
 /// v12 appended the two secret-seed bitmasks (the classic `World.seeds` u16
-/// — the `SaveWorldFlags` nine booleans, `WorldFile.cs:1238-1250` — and the
+/// — the `SaveWorldFlags` nine booleans, `WorldFile.cs:1255-1267` — and the
 /// M5-SEED-2 `World.micro_seeds` u64); the C# `.wld` stores the nine
 /// booleans in the flags block and re-derives the micro seeds from the seed
 /// text, so the port carries both as its own tail block.
 /// v13 appended the signs and the weighted pressure plates (`LoadSigns` /
-/// `LoadWeightedPressurePlates`, `WorldFile.cs:1666-1685` / `:3373-3384`).
+/// `LoadWeightedPressurePlates`, `WorldFile.cs:2862-2905` / `:3435-3445`).
 /// Both are `World` fields the port already loaded from the C# `.wld`
 /// (M6-SAVE-1), so a `.trwld` round trip used to drop them.
-/// v15 appended `NPC.downedQueenSlime` (`WorldFile.cs:1396`'s flags byte —
+/// v15 appended `NPC.downedQueenSlime` (`WorldFile.cs:1413`'s flags byte —
 /// the Queen Slime's stock gate, `Chest.cs:3428`, reads it; S1-F-16); a
 /// pre-v15 file loads with the flag down.
 /// v14 appended the rain event's triple (`Main.raining`/`rainTime`/
 /// `maxRaining` — the C#'s flag block writes the save-time snapshot
-/// `_tempRaining`/`_tempRainTime`/`_tempMaxRain`, `WorldFile.cs:1312-1314`,
+/// `_tempRaining`/`_tempRainTime`/`_tempMaxRain`, `WorldFile.cs:1329-1331`,
 /// and `SetOngoingToTemps` `:159-162` restores it on load, `cloudAlpha` :=
 /// `maxRaining`); a pre-v14 file loads with the event off, which is also
 /// what the vanilla does for a world saved before the rain block existed.
 /// v16 appended the five surface-background style bytes (`WorldGen.corruptBG`
-/// / `jungleBG` / `hallowBG` / `crimsonBG` at `WorldFile.cs:1319-1323` and
-/// `mushroomBG` at `:1375`) that the `DrawSurfaceBG_*` variants resolve their
+/// / `jungleBG` / `hallowBG` / `crimsonBG` at `WorldFile.cs:1336-1340` and
+/// `mushroomBG` at `:1392`) that the `DrawSurfaceBG_*` variants resolve their
 /// `Background_<id>` sheets from; a pre-v16 file loads the `setBG` defaults.
 /// v18 appended the three town-pet license world flags (`NPC.boughtCat` /
-/// `boughtDog` / `boughtBunny`, `WorldFile.cs:1392-1394`) the 4829/4830/4910
+/// `boughtDog` / `boughtBunny`, `WorldFile.cs:1409-1411`) the 4829/4830/4910
 /// Pet License use-unlocks raise (W4-g87); a pre-v18 file loads them false.
 /// v18 also carries the three remaining surface style bytes (`snowBG`/
-/// `desertBG`/`oceanBG`, `WorldFile.cs:1321`/`:1324-1325`, the W4-g71 lane)
+/// `desertBG`/`oceanBG`, `WorldFile.cs:1338`/`:1341-1342`, the W4-g71 lane)
 /// and the whole fixed BG/flag/identity head (batch-M); a pre-v18 file loads
 /// those three at the slot-0 defaults. The land-MD 115-byte head supersedes
 /// batch-M's 107-byte head (Lead arbitration v615 / f43b) — see the writer.
+/// The 107-byte batch-M layout **never shipped**: every v18 file on disk
+/// carries the 115-byte head, so `VERSION` 24 does not need a separate
+/// sentinel to tell the two shapes apart.
 /// v18 also appended `Main.dungeonX/dungeonY` (`Main.cs:1115-1117`, the C#'s
-/// flags block `WorldFile.cs:1275-1276`) — the dungeon entrance anchor the
+/// flags block `WorldFile.cs:1296-1297`) — the dungeon entrance anchor the
 /// Plantera bulb event reads (W4-c31 jungle residuals); a pre-v18 file loads
 /// 0/0. v18 appended the packed framing variants (`World::variants`, the
 /// runtime `Tile.bTileHeader2` bits 4-7, `Tile.cs:464-482`) as a dense
 /// `width*height` byte block (W4-d109, the save half of S1-A-3). The C#
-/// `.wld` never serializes these bits (`SaveWorldTiles` `WorldFile.cs:1432-1604`),
+/// `.wld` never serializes these bits (`SaveWorldTiles` `WorldFile.cs:1450-1629`),
 /// so this is a port-only persistence: a v18 load restores them and sets
 /// `World::variants_from_save`, and the full-world framing passes reuse the
 /// stored values (`TileFrame`/`WallFrame` resetFrame:false) instead of
 /// re-rolling. A pre-v18 file loads with the `World::new` zeros and re-rolls.
 /// v19 appended `World.game_mode` (`Main.GameMode` — `SaveWorldFlags` writes
-/// it first, `WorldFile.cs:1238-1240`, and `LoadWorldFlags` reads it back,
+/// it first, `WorldFile.cs:1255-1257`, and `LoadWorldFlags` reads it back,
 /// `:1985`) to the fixed header after the size block; a pre-v19 file reads as
 /// 0/Classic, which is exactly what the port used to hard-code (K5-1).
 /// v20 appended the per-world Journey powers (`IPersistentPerWorldContent`
@@ -85,7 +88,7 @@ const MAGIC: &[u8; 8] = b"TRWLD01\0";
 /// `.trwld` save path used to drop them (only the `.wld` wrote the section),
 /// so a reload reset every per-world power; a pre-v20 file loads none
 /// (`CreativePowers::new` defaults) — exactly the pre-section vanilla arm.
-/// v21 appended the Angler's per-day state (`WorldFile.cs:1329-1333`'s
+/// v21 appended the Angler's per-day state (`WorldFile.cs:1346-1350`'s
 /// `anglerWhoFinishedToday` count+names plus the port's SP-collapsed
 /// `anglerQuestFinished`/`anglerQuestTurnedIn` booleans, D5-1). The `.wld`
 /// recovers the finished flag by deriving it from the name list after
@@ -95,8 +98,8 @@ const MAGIC: &[u8; 8] = b"TRWLD01\0";
 /// derive still runs for whichever list it has).
 /// v22 appended the `SaveWorldFlags` boolean tail the port had World fields
 /// for but never wrote: `savedWizard`/`savedStylist`/`savedTaxCollector`/
-/// `savedGolfer`/`savedBartender` (`WorldFile.cs:1294,1336-1338,1373`) and the
-/// eight `unlocked*Spawn` seller unlocks (`:1399-1406`, T21-2). A pre-v22 file
+/// `savedGolfer`/`savedBartender` (`WorldFile.cs:1311,1353-1355,1390`) and the
+/// eight `unlocked*Spawn` seller unlocks (`:1416-1423`, T21-2). A pre-v22 file
 /// loads them false — the vanilla's own reset arm — and, crucially, the new
 /// tail rides AFTER v21's Angler section so every already-written v21 file
 /// still parses byte-for-byte.
@@ -111,7 +114,7 @@ const MAGIC: &[u8; 8] = b"TRWLD01\0";
 /// defaults (all-false seeds, Classic evil, no hardmode/completion).
 /// v23 appends the two world dates the Select World card renders — the
 /// `WorldFileData.CreationTime` and `LastPlayed` `DateTime.ToBinary` longs
-/// (`WorldFile.cs:1250-1251`, load reads `:301-313`) — to the fixed prefix.
+/// (`WorldFile.cs:1267-1268`, load reads `:301-313`) — to the fixed prefix.
 /// They already ride the v18 identity block, but that block sits after the
 /// tile body; the listing only reads the 8 KiB prefix, so it could not see
 /// them and fell back to the filesystem stamps. The C# loader's own fallback
@@ -120,11 +123,11 @@ const MAGIC: &[u8; 8] = b"TRWLD01\0";
 ///
 /// v23 appended the remaining `SaveWorldFlags` world-tail state (T21-3/T21-4)
 /// that the port had `World` fields for but never wrote: `cloudBGActive`
-/// (`WorldFile.cs:1326`), `numClouds`/`windSpeedTarget` (`:1327-1328`), the
-/// cultist delay (`:1340`), the party quad + celebrant list (`:1361-1368`), the
-/// lantern quad (`:1381-1384`), the 13 tree-top variations (`TreeTopsInfo.cs:
-/// 47-54`), the two `*ForToday` force-season bools (`:1386-1387`) and the
-/// world-generation manifest string (`:1429`). The section is appended after
+/// (`WorldFile.cs:1343`), `numClouds`/`windSpeedTarget` (`:1344-1345`), the
+/// cultist delay (`:1357`), the party quad + celebrant list (`:1378-1385`), the
+/// lantern quad (`:1398-1401`), the 13 tree-top variations (`TreeTopsInfo.cs:
+/// 47-54`), the two `*ForToday` force-season bools (`:1403-1404`) and the
+/// world-generation manifest string (`:1447`). The section is appended after
 /// v22's fixed 13-byte tail — v22's header 5 + tail 13 layout is untouched —
 /// and ends with a `u32` block-length footer so the test-only downgrade can
 /// peel it without parsing. A pre-v23 file keeps the `World::new` defaults.
@@ -133,7 +136,7 @@ const MAGIC: &[u8; 8] = b"TRWLD01\0";
 /// full 14-byte `Tile` + a `u16` count and ranked tiles by whole-`Tile`
 /// equality, so the baked `frame_x/frame_y`/wall-frame bytes broke nearly
 /// every run (9.24 B/tile measured on a real world). The body is now the
-/// vanilla `SaveWorldTiles` record stream (`WorldFile.cs:1432-1604`,
+/// vanilla `SaveWorldTiles` record stream (`WorldFile.cs:1450-1629`,
 /// `wld::sections::tiles::write`) — column-major chained headers with
 /// `Tile.isTheSameAs` batching (`wld::load_tiles` on the read side) — which
 /// reproduces the C# 0.58 B/tile. Frames of non-important tiles are not in
@@ -145,17 +148,23 @@ const MAGIC: &[u8; 8] = b"TRWLD01\0";
 /// values), and the v<=23 reader keeps the old row-major layout.
 ///
 /// **Not** in this version, and why: the TownManager rooms
-/// (`WorldFile.cs:1687-1701`), the bestiary sights/chats
+/// (`WorldFile.cs:3447-3451`), the bestiary sights/chats
 /// (`Bestiary.Sights`/`Chats`) and the CreativePowers table live on the
 /// App side in this port (`tr-app/src/town.rs`, `bestiary.rs`, `creative.rs`),
 /// and `tr-core` cannot see them — they need a `WorldSide` twin on the app's
 /// save path, which is the recorded M6-SAVE-1b remainder. `Main.weatherCounter`
-/// is re-armed on every load (`WorldFile.cs:761`), so it is intentionally not a
+/// is re-armed on every load (`WorldFile.cs:777`), so it is intentionally not a
 /// file field (L1-7 closes the live re-arm instead). The vanilla's own
 /// file-absent temps (`_tempSandstorm*`/`_tempParty*`/`_tempLanternNight*` - no
 /// writer or loader site in `WorldFile.cs`) reset on load by design, so the
 /// port saves none of them either (S1-J-7).
-pub const VERSION: u32 = 24;
+/// The on-disk format version. v24 has always carried the 115-byte v18 UNION
+/// head: the 107-byte batch-M layout never shipped, so the head is not gated
+/// on a separate sentinel/version (the seven v18 witnesses pin 115).
+/// v25 narrows the v23 `numClouds` world-tail field to the C# `short`
+/// (`WorldFile.cs:1344` `writer.Write((short)Main.numClouds)`, read
+/// `:2171` `ReadInt16`); a v24 file keeps the old 4-byte `i32`.
+pub const VERSION: u32 = 25;
 
 /// The v7+ sections' payload — the world chests, the banner kill counts, the
 /// bestiary kill counts and the town NPCs. New sections grow this struct
@@ -173,7 +182,7 @@ pub struct WorldSide {
     pub npcs: Vec<NpcRecord>,
     /// `WorldGen.SavedOreTiers` (`WorldGen.cs:3283-3297`) — seven `i32` metal
     /// tiers; `None` for a file written before v11, whose World carries the
-    /// static defaults (the C#'s own reset arm, `WorldFile.cs:796-814`).
+    /// static defaults (the C#'s own reset arm, `WorldFile.cs:2376-2381`).
     pub ore_tiers: Option<[i32; 7]>,
     /// The per-world Journey powers — the same derived records the `.wld`'s
     /// section 11 carries (`tr-app/src/creative.rs::persistent_powers`), kept
@@ -184,10 +193,14 @@ pub struct WorldSide {
 
 /// One town NPC — the C# `SaveNPCs` block-B record (`active`, `netID`,
 /// `givenName`, `position.X/Y`, `homeless`, `homeTileX/Y`, the variation
-/// `BitsByte`, `homelessDespawn`, `WorldFile.cs:1703-1750`). The port stores
-/// its own internal kind id (not the netID), its `Npc` carries no variation
-/// index beyond the slimes', and `homelessDespawn` is a runtime flag the C#
-/// saves for its load validation only — all three recorded in the doc.
+/// `BitsByte`, `homelessDespawn`, `WorldFile.cs:1740-1761`). The port stores
+/// its own internal kind id (not the netID). `homelessDespawn` is **not**
+/// merely a load-validation flag: the C# writes it unconditionally (`:1760`),
+/// reads it at `version >= 315` (`:2951-2953`) and the live game uses it as
+/// the homeless-despawn trigger (`WorldGen.cs:5097/5119/5131`). The port's
+/// `Npc` carries the live field but this record does not persist it yet —
+/// restoring it needs a field here plus the app-side record build/load loop
+/// (`BLOCKED-CROSSFILE: tr-app/src/app/saveglue.rs, tr-app/src/app/mod.rs`).
 #[derive(Clone, Debug, PartialEq)]
 pub struct NpcRecord {
     /// The port's internal `NpcKind` id (`npc::NpcKind::to_u16`) — the
@@ -205,9 +218,11 @@ pub struct NpcRecord {
     /// `NPC.homeTileX/Y` while housed.
     pub home_x: i32,
     pub home_y: i32,
-    /// `NPC.townNpcVariationIndex` (`SaveNPCs:1731`'s BitsByte bit 0-2
-    /// payload) — W4-f43b: the v18 per-record tail byte; the license pets'
-    /// rolled variant survives the reload. A pre-v18 record loads 0.
+    /// `NPC.townNpcVariationIndex` — the restored C# writes it as a full
+    /// `int32` after a `BitsByte` whose bit 0 is the `townNPC` flag
+    /// (`WorldFile.cs:1753-1759`), not as a bits 0-2 payload. The port stores
+    /// and clamps it to one port-native byte on the v18 per-record tail; the
+    /// license pets' rolled variant survives the reload.
     pub variation_index: i32,
 }
 
@@ -232,7 +247,7 @@ pub struct BannerClaimable {
 }
 
 /// One bestiary entry's kill count — the C# `NPCKillsTracker.Save` shape
-/// (the persistent-id string + `int32` per entry, `NPCKillsTracker.cs:59-70`);
+/// (the persistent-id string + `int32` per entry, `NPCKillsTracker.cs:60-71`);
 /// both stores key by the credit id, so each record carries its string.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct BestiaryKill {
@@ -242,7 +257,7 @@ pub struct BestiaryKill {
 
 /// One item inside a chest record — the C# `SaveChests` slot shape
 /// (`int16 stack`, then `int32 itemType` + `byte prefix` while the stack is
-/// positive, `WorldFile.cs:1606-1676`); the stack is widened to `i32` for
+/// positive, `WorldFile.cs:1632-1702`); the stack is widened to `i32` for
 /// the port's `u32` counts (the vanilla cap is 9999, far inside `i16`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct ChestItem {
@@ -267,12 +282,39 @@ pub struct ChestRecord {
 }
 
 pub fn default_world_dir() -> Option<PathBuf> {
+    // `Program.cs:188`: the C# honours `-savedirectory <path>` before anything
+    // else — `SavePath` becomes the launch override and `Main.WorldPath` is
+    // `SavePath/Worlds` (`Main.cs:1993`). The port applies the same root here,
+    // so `default_players_dir` (`Terrustaria/Players`) follows it too.
+    if let Some(root) = savedirectory_override() {
+        return Some(root.join("Worlds"));
+    }
     Some(
         documents_dir()?
             .join("My Games")
             .join("Terrustaria")
             .join("Worlds"),
     )
+}
+
+/// The C# `-savedirectory <path>` launch parameter (`Program.cs:188`,
+/// `LaunchParameters["-savedirectory"]`): the first wins, matching
+/// `Utils.ParseArguements`. Both the space-separated and `=` forms are read.
+fn savedirectory_override() -> Option<PathBuf> {
+    use std::ffi::OsStr;
+    let mut args = std::env::args_os().skip(1);
+    while let Some(arg) = args.next() {
+        if arg.as_os_str() == OsStr::new("-savedirectory") {
+            return args.next().map(PathBuf::from);
+        }
+        if let Some(path) = arg
+            .to_str()
+            .and_then(|s| s.strip_prefix("-savedirectory="))
+        {
+            return Some(PathBuf::from(path));
+        }
+    }
+    None
 }
 
 /// The C# `Environment.GetFolderPath(Environment.SpecialFolder.Personal)` that
@@ -282,7 +324,9 @@ pub fn default_world_dir() -> Option<PathBuf> {
 /// vanilla and the port. A `USERPROFILE` that names a different profile than
 /// the shell's (a test/portable pin) wins over the Known Folder, which would
 /// otherwise ignore the override; the `%USERPROFILE%\Documents` join is the
-/// fallback when the shell query fails.
+/// fallback when the shell query fails. On non-Windows targets the Documents
+/// dir is `$HOME/Documents` (the C# `SpecialFolder.Personal` ≈ `HOME`), so a
+/// Linux/macOS build does not degrade to `None`.
 fn documents_dir() -> Option<PathBuf> {
     #[cfg(windows)]
     {
@@ -303,8 +347,17 @@ fn documents_dir() -> Option<PathBuf> {
             return Some(docs);
         }
     }
-    let home = std::env::var_os("USERPROFILE")?;
-    Some(PathBuf::from(home).join("Documents"))
+    // Non-Windows: `Environment.SpecialFolder.Personal` is `$HOME/Documents`.
+    // (The old tail read `USERPROFILE` on every platform, so a Unix build
+    // always returned `None` and the callers turned that into a CWD-relative
+    // root.)
+    #[cfg(not(windows))]
+    {
+        if let Some(home) = std::env::var_os("HOME") {
+            return Some(PathBuf::from(home).join("Documents"));
+        }
+    }
+    None
 }
 
 /// `CSIDL_PERSONAL`/`CSIDL_PROFILE` (`shlobj.h`): the shell's Documents and
@@ -372,7 +425,7 @@ fn same_path(a: &Path, b: &Path) -> bool {
 }
 
 /// The world-name → filename half of `Main.GetWorldPathFromName`
-/// (`Main.cs:4847-4856`): invalid filename characters become `-`, spaces
+/// (`Main.cs:5107-5116`): invalid filename characters become `-`, spaces
 /// become `_`, and only then `.` becomes `_`. `Path.GetInvalidFileNameChars()`
 /// on the shipped Windows target includes `*`, so the C# loop maps it to `-`
 /// before the later `Replace("*","_")` (which is consequently dead on Windows;
@@ -395,28 +448,42 @@ fn world_file_stem(name: &str) -> String {
     stem.replace('.', "_")
 }
 
-/// The reserved Windows device names (`CON`, `PRN`, `AUX`, `NUL`, `COM1`..`COM9`,
-/// `LPT1`..`LPT9`). **Port deviation**, not a C# port: the
-/// `Main.GetWorldPathFromName` `\\.\` guard (`Main.cs:4853-4860`) never fires
-/// for the world path — the stem is always joined onto the absolute
-/// `Main.WorldPath` with a `.wld` extension, and `Path.GetFullPath` returns a
-/// normal path for `<dir>\CON.wld` (only a bare `CON`/`NUL` becomes `\\.\`).
-/// Vanilla therefore writes `CON.wld`; on Windows that name is the console
-/// device, so the port appends `_` to keep `File::create`/`rename` writing a
-/// real file (`CON` -> `CON_.trwld`). Recorded in ANALYSIS "World path naming".
+/// The reserved Windows device names (`CON`, `PRN`, `AUX`, `NUL`, `CONIN$`,
+/// `CONOUT$`, `COM1`..`COM9`, `LPT1`..`LPT9` — the ASCII digits plus the
+/// superscript `¹`/`²`/`³` forms Win32 also reserves). **Port deviation**, not
+/// a C# port: the `Main.GetWorldPathFromName` `\\.\` guard
+/// (`Main.cs:5118-5121`) never fires for the world path — the stem is always
+/// joined onto the absolute `Main.WorldPath` with a `.wld` extension, and
+/// `Path.GetFullPath` returns a normal path for `<dir>\CON.wld` (only a bare
+/// `CON`/`NUL` becomes `\\.\`). Vanilla therefore writes `CON.wld`; on Windows
+/// that name is the console device, so the port appends `_` to keep
+/// `File::create`/`rename` writing a real file (`CON` -> `CON_.trwld`).
+/// Recorded in ANALYSIS "World path naming".
 fn is_reserved_device_name(stem: &str) -> bool {
-    let upper = stem.trim_end().to_ascii_uppercase();
-    if matches!(upper.as_str(), "CON" | "PRN" | "AUX" | "NUL") {
+    let trimmed = stem.trim_end();
+    let upper = trimmed.to_ascii_uppercase();
+    if matches!(
+        upper.as_str(),
+        "CON" | "PRN" | "AUX" | "NUL" | "CONIN$" | "CONOUT$"
+    ) {
         return true;
     }
-    let bytes = upper.as_bytes();
-    bytes.len() == 4
-        && (bytes.starts_with(b"COM") || bytes.starts_with(b"LPT"))
-        && bytes[3].is_ascii_digit()
-        && bytes[3] != b'0'
+    let mut chars = upper.chars();
+    // Win32 reserves `COM`/`LPT` + one digit (ASCII 1..9, or the superscript
+    // ¹/²/³ forms), so test chars, not UTF-8 bytes.
+    let (Some(a), Some(b), Some(c)) = (chars.next(), chars.next(), chars.next()) else {
+        return false;
+    };
+    if !((a == 'C' && b == 'O' && c == 'M') || (a == 'L' && b == 'P' && c == 'T')) {
+        return false;
+    }
+    let Some(d) = chars.next() else {
+        return false;
+    };
+    chars.next().is_none() && matches!(d, '1'..='9' | '¹' | '²' | '³')
 }
 
-/// `Main.GetWorldPathFromName` (`Main.cs:4847-4871`): sanitize the display
+/// `Main.GetWorldPathFromName` (`Main.cs:5107-5131`): sanitize the display
 /// name into a file stem ([`world_file_stem`]), append `_` when the stem is a
 /// reserved Windows device name (a port deviation — [`is_reserved_device_name`];
 /// the C# `\\.\` guard never fires for `<WorldPath>\<stem>.wld`), then — when
@@ -467,7 +534,10 @@ fn rebase_v24_tiles_to_legacy(bytes: &mut Vec<u8>) -> Option<()> {
     r.take(n)?; // name
     let width = r.i32()?;
     let height = r.i32()?;
-    if width <= 0 || height <= 0 {
+    // Mirror `parse`'s trust boundary (`:1526-1528`) — the seam also runs over
+    // caller-supplied bytes, so a bogus header must not make `World::new`
+    // allocate an engine-impossible world.
+    if width <= 0 || height <= 0 || width > MAX_TILES_X || height > MAX_TILES_Y {
         return None;
     }
     r.i32()?; // game_mode (v19)
@@ -482,6 +552,9 @@ fn rebase_v24_tiles_to_legacy(bytes: &mut Vec<u8>) -> Option<()> {
     r.u8()?; // day_time
     r.take(2)?; // moon type / phase
     let imp_len = r.u32()? as usize;
+    if imp_len > 1 << 16 {
+        return None; // the reader's same cap (`parse:1564-1566`)
+    }
     let imp = r.take(imp_len)?;
     let importance: Vec<bool> = imp.iter().map(|&b| b != 0).collect();
     let tile_start = r.pos();
@@ -525,27 +598,44 @@ pub fn downgrade_trwld_header(bytes: &mut Vec<u8>, version: u32) {
         return;
     }
     let mut current = u32::from_le_bytes(bytes[8..12].try_into().unwrap());
+    // True when the tail came from the caller's already-truncated buffer
+    // rather than a fresh v23 re-serialise: such a buffer has no genuine v23
+    // length footer, so the peel below must not run on it.
+    let mut rebased = false;
     // v24 changed the tile body (and dropped the v18 dense variants block).
     // The old-version readers below only know the pre-v24 layout, so re-encode
     // before patching the version. A complete buffer is re-serialised at v23
-    // (which restores the variants block a v18..v23 reader expects); the
-    // older-version tests truncate their tails first, so their buffer is not
-    // parseable — those fall back to the in-place tile-body rebase (the target
-    // reader never looks at the v18+ trailers it ignores).
-    if current >= 24 && version < 24 {
+    // (which restores the variants block a v18..v23 reader expects); a v24
+    // target is re-serialised at v24 itself (the same header/tails, the
+    // 4-byte `numClouds` the v25 writer narrowed). The older-version tests
+    // truncate their tails first, so their buffer is not parseable — those
+    // fall back to the in-place tile-body rebase only for a pre-v18 target,
+    // whose reader never looks at the v18+ trailers.
+    if current >= 24 && version < current {
+        let target = if version >= 24 { 24 } else { 23 };
         let mut reserialised = false;
         if version >= 18
             && let Ok((world, side)) = parse(bytes)
         {
             let mut out = Vec::new();
-            if write_world_at(&mut out, &world, &side, 23).is_ok() {
+            if write_world_at(&mut out, &world, &side, target).is_ok() {
                 *bytes = out;
-                current = 23;
+                current = target;
                 reserialised = true;
             }
         }
-        if !reserialised && rebase_v24_tiles_to_legacy(bytes).is_some() {
-            current = 23;
+        if !reserialised {
+            // A v18..v23 reader consumes the dense `World::variants` block the
+            // rebase never appends, and its `LoadWorldTiles` cannot parse the
+            // pre-v24 body without a real v23 footer. Refuse to fake a
+            // downgrade: leave the (still v24/v25) buffer untouched.
+            if version >= 18 {
+                return;
+            }
+            if rebase_v24_tiles_to_legacy(bytes).is_some() {
+                current = 23;
+                rebased = true;
+            }
         }
     }
     let name_len = u32::from_le_bytes(bytes[20..24].try_into().unwrap()) as usize;
@@ -554,7 +644,10 @@ pub fn downgrade_trwld_header(bytes: &mut Vec<u8>, version: u32) {
     // pair then drains from right after the v22 listing flags, so the v22/v19
     // drains below see their old offsets.
     if current >= 23 && version < 23 {
-        if bytes.len() >= V23_LEN_FOOTER {
+        // A rebased (caller-truncated) buffer has no genuine v23 length
+        // footer — the old `current >= 23` gate let the footer read random
+        // trailing bytes and truncate the fixture.
+        if !rebased && bytes.len() >= V23_LEN_FOOTER {
             let len = u32::from_le_bytes(
                 bytes[bytes.len() - V23_LEN_FOOTER..]
                     .try_into()
@@ -575,9 +668,13 @@ pub fn downgrade_trwld_header(bytes: &mut Vec<u8>, version: u32) {
         if at + 5 <= bytes.len() {
             bytes.drain(at..at + 5);
         }
-        // ...and the appended 13-byte seller-flags tail (T21-2).
-        let len = bytes.len();
-        bytes.truncate(len.saturating_sub(V22_FLAGS_LEN));
+        // ...and the appended 13-byte seller-flags tail (T21-2). A rebased
+        // (caller-truncated) buffer ends at the target layout already, so the
+        // end-relative peel would eat real bytes.
+        if !rebased {
+            let len = bytes.len();
+            bytes.truncate(len.saturating_sub(V22_FLAGS_LEN));
+        }
     }
     if current >= 19 && version < 19 {
         let at = 24 + name_len + 8;
@@ -604,7 +701,7 @@ pub fn achievements_path() -> Option<PathBuf> {
 }
 
 /// The name → filename half of `Main.GetPlayerPathFromName`
-/// (`Main.cs:4822-4829`): `.` and `*` become `_`, the Windows
+/// (`Main.cs:5082-5089`): `.` and `*` become `_`, the Windows
 /// invalid-filename set becomes `-`, spaces become `_`. The character-name
 /// validation rules are unchanged — this is the file-name sanitizer only.
 fn player_file_stem(name: &str) -> String {
@@ -625,7 +722,7 @@ fn player_file_stem(name: &str) -> String {
 }
 
 /// `Main.GetPlayerPathFromName`'s candidate path *before* the existence walk
-/// (`Main.cs:4831`): `<sanitized name>.plr` under [`default_players_dir`],
+/// (`Main.cs:5095`): `<sanitized name>.plr` under [`default_players_dir`],
 /// never suffixed. This is the port's stand-in for the file a character was
 /// bound to when no `PlayerFileData.Path` is parked (`App::play_player`): the
 /// base-name file, exactly the pre-suffix-walk behaviour.
@@ -633,20 +730,24 @@ pub fn player_path_for_name(name: &str) -> Option<PathBuf> {
     Some(default_players_dir()?.join(format!("{}.plr", player_file_stem(name))))
 }
 
-/// `Main.GetPlayerPathFromName` (`Main.cs:4820-4845`): sanitize the name
-/// (`player_file_stem`, `:4822-4829`), then — if `<name>.plr` already exists
+/// `Main.GetPlayerPathFromName` (`Main.cs:5080-5105`): sanitize the name
+/// (`player_file_stem`, `:5082-5089`), then — if `<name>.plr` already exists
 /// — walk `num = 2, 3, …` until `<name><num>.plr` is free and append the
-/// number *after* the whole stem (`:4835-4843`, the C#'s `text += num`, so
+/// number *after* the whole stem (`:5097-5102`, the C#'s `text += num`, so
 /// there is no separator: `Zealot` → `Zealot2` → `Zealot3`). The walk reuses
 /// the first gap (a `Zealot.plr` + `Zealot3.plr` directory takes `Zealot2`),
 /// because the C# `while` stops at the first missing number.
 ///
-/// The C#'s `\\\\.\\` device-path guard (`:4831-4834`) has no Rust analogue
-/// here: [`default_players_dir`] is always a normal absolute directory. The
-/// existence test is the OS's own (`FileUtilities.Exists` → `File.Exists`),
-/// so duplicate detection keeps the platform's case rules — case-insensitive
-/// on Windows (`Zealot.plr` collides with `zealot`), case-sensitive
-/// elsewhere, exactly like the vanilla on each platform.
+/// The C#'s `\\\\.\\` device-path guard (`:5091-5094`) has no Rust analogue
+/// here: [`default_players_dir`] is always a normal absolute directory, so
+/// `Path.GetFullPath` never yields the `\\.\` prefix (the guard is dead in the
+/// C# too). Unlike the world path, [`player_path_in_dir`] deliberately does
+/// not apply [`is_reserved_device_name`]: a character named `CON`/`NUL`/
+/// `COM1` degrades exactly like vanilla. The existence test is the OS's own
+/// (`FileUtilities.Exists` → `File.Exists`), so duplicate detection keeps the
+/// platform's case rules — case-insensitive on Windows (`Zealot.plr` collides
+/// with `zealot`), case-sensitive elsewhere, exactly like the vanilla on each
+/// platform.
 pub fn default_player_path(name: &str) -> Option<PathBuf> {
     Some(player_path_in_dir(&default_players_dir()?, name))
 }
@@ -656,25 +757,46 @@ pub fn default_player_path(name: &str) -> Option<PathBuf> {
 /// testable without touching `USERPROFILE`.
 fn player_path_in_dir(dir: &Path, name: &str) -> PathBuf {
     let mut stem = player_file_stem(name);
-    // `FileUtilities.Exists(text2 + sep + text + ".plr")` (`:4835`).
+    // `FileUtilities.Exists(text2 + sep + text + ".plr")` (`:5095`).
     if dir.join(format!("{stem}.plr")).exists() {
         let mut num = 2;
         // `while (FileUtilities.Exists(... + text + num + ".plr")) num++;`
-        // (`:4837-4841`).
+        // (`:5097-5101`).
         while dir.join(format!("{stem}{num}.plr")).exists() {
             num += 1;
         }
-        // `text += num` (`:4842`) — the number rides the whole stem.
+        // `text += num` (`:5102`) — the number rides the whole stem.
         stem.push_str(&num.to_string());
     }
     dir.join(format!("{stem}.plr"))
 }
 
+/// The C# `WorldFile.IOLock` (`WorldFile.cs:900`, `Monitor.TryEnter(IOLock)`)
+/// — one process-wide monitor serialises every world write, so two savers of
+/// the same world can never interleave their temp files.
+static SAVE_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+/// Makes each write's temp file unique per call (pid + counter), so even
+/// without the lock two concurrent savers cannot share one `.tmp`.
+static SAVE_TMP_SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
 pub fn save(path: &Path, world: &World, side: &WorldSide) -> Result<()> {
+    // The C# serialises the whole save body under `IOLock` (`WorldFile.cs:900`
+    // ..`917-920`); this guard is the port's equivalent. A poisoned lock only
+    // means an earlier save panicked — the bytes are still written under the
+    // same exclusion, so recover rather than propagate.
+    let _guard = SAVE_LOCK
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
     if let Some(dir) = path.parent() {
         std::fs::create_dir_all(dir).with_context(|| format!("creating {}", dir.display()))?;
     }
-    let tmp = path.with_extension("trwld.tmp");
+    // A unique temp per call: the old pure-function-of-the-target name let two
+    // savers truncate each other's in-flight file. The target keeps its
+    // extension, so `<stem>.trwld` becomes `<stem>.trwld.<pid>.<seq>.tmp` and
+    // `rename` still installs it over the exact target.
+    let seq = SAVE_TMP_SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let tmp = path.with_extension(format!("trwld.{}.{seq}.tmp", std::process::id()));
     // The C# `InternalSaveWorld` (`WorldFile.cs:916-963`) writes the file and
     // then reads it back before rotating the `.bak` chain; the port writes a
     // temp file and renames it over the target. Three durability details the
@@ -740,13 +862,23 @@ fn write_world_at(
     w.write_all(MAGIC)?;
     w.write_all(&version.to_le_bytes())?;
     w.write_all(&world.seed.to_le_bytes())?;
-    let name = world.name.as_bytes();
+    // `WorldFile.cs:892-895`: `_SaveWorld` normalises an empty world name to
+    // "World" before any writer runs. The port's `World` may still carry the
+    // empty `World::new` name (a test fixture, a headless generator), so the
+    // writer applies the same fallback — a v18 identity / listing read then
+    // sees the same non-empty display name vanilla writes.
+    let name = if world.name.is_empty() {
+        "World"
+    } else {
+        world.name.as_str()
+    };
+    let name = name.as_bytes();
     w.write_all(&(name.len() as u32).to_le_bytes())?;
     w.write_all(name)?;
     w.write_all(&world.width.to_le_bytes())?;
     w.write_all(&world.height.to_le_bytes())?;
     // v19: `Main.GameMode` — `SaveWorldFlags` writes it as the first flags
-    // field (`WorldFile.cs:1238-1240`) and `LoadWorldFlags` reads it back
+    // field (`WorldFile.cs:1255-1257`) and `LoadWorldFlags` reads it back
     // (`:1985`). A pre-v19 `.trwld` has no such byte and loads as 0/Classic
     // (K5-1: the card's difficulty and the Journey join gate read it).
     w.write_all(&world.game_mode.to_le_bytes())?;
@@ -761,7 +893,7 @@ fn write_world_at(
         u8::from(world.downed_moon_lord),
     ])?;
     // v23: the listing dates (`WorldFileData.CreationTime`/`LastPlayed`,
-    // `WorldFile.cs:1250-1251`). The v18 identity block after the tiles still
+    // `WorldFile.cs:1267-1268`). The v18 identity block after the tiles still
     // carries the same values; this fixed-prefix copy is what lets the Select
     // World listing render "Created:" and sort by recency without reading the
     // body (a pre-v23 file uses the C# fs fallbacks, `:305-317`).
@@ -777,7 +909,7 @@ fn write_world_at(
     // `Main.tileFrameImportant` (`Main.cs:1429`). A world that never ran the
     // framing pass (a test fixture, a hand-built world) carries the empty
     // `World::new` table; write the compiled one instead — the same table the
-    // `.wld` `SaveFileFormatHeader` emits (`WorldFile.cs:1186`) and the
+    // `.wld` `SaveFileFormatHeader` emits (`WorldFile.cs:1187-1203`) and the
     // reader's `load_tiles` needs to know which records carry frames.
     let packed: Vec<u8> = if world.frame_important.is_empty() {
         (0..crate::tiledata::TILE_COUNT)
@@ -791,7 +923,7 @@ fn write_world_at(
 
     if version >= 24 {
         // v24: the vanilla tile-record stream (`SaveWorldTiles`,
-        // `WorldFile.cs:1432-1604`) — column-major, the chained header bytes
+        // `WorldFile.cs:1450-1629`) — column-major, the chained header bytes
         // and `Tile.isTheSameAs` batching. The old v<=23 row-major full-`Tile`
         // RLE wrote 9.24 B/tile on a real world; this is the C# 0.58 B/tile
         // shape.
@@ -851,7 +983,7 @@ fn write_world_at(
     }
     // v6 (re-assembled as v7): the classic secret-seed flags
     // (`WorldFile.SaveWorldFlags`'s nine `Main.*` booleans,
-    // `WorldFile.cs:1238-1250`) as the port's own `serializedSeedsSum`
+    // `WorldFile.cs:1255-1267`) as the port's own `serializedSeedsSum`
     // bitmask (`WorldFileData.cs:157-197`). D1-19: this is the SECOND write
     // of the same u16 (the v22 fixed header above is the first). It is kept
     // as a FROZEN LAYOUT: `read_flags_v6` has always consumed it here, and
@@ -869,7 +1001,7 @@ fn write_world_at(
     let mut sec = crate::binio::Writer::new();
     world.tile_entities.write_all(&mut sec);
     w.write_all(&sec.into_inner())?;
-    // v7: the world chests — `SaveChests`'s shape (`WorldFile.cs:1606-1676`):
+    // v7: the world chests — `SaveChests`'s shape (`WorldFile.cs:1632-1702`):
     // a u32 count, then per chest the anchor, the name and the slots.
     let chests = &side.chests;
     w.write_all(&(chests.len() as u32).to_le_bytes())?;
@@ -883,8 +1015,12 @@ fn write_world_at(
         w.write_all(name)?;
         w.write_all(&(chest.slots.len() as u32).to_le_bytes())?;
         for slot in &chest.slots {
-            w.write_all(&slot.stack.to_le_bytes())?;
-            if slot.stack != 0 {
+            // `WorldFile.cs:1689-1693`: the C# clamps a negative stack to 1 on
+            // save (`if (item.stack < 0) item.stack = 1;`) and only writes the
+            // type/prefix while the stack is positive.
+            let stack = if slot.stack < 0 { 1 } else { slot.stack };
+            w.write_all(&stack.to_le_bytes())?;
+            if stack != 0 {
                 w.write_all(&slot.kind.to_le_bytes())?;
                 w.write_all(&[slot.prefix])?;
             }
@@ -898,7 +1034,7 @@ fn write_world_at(
         w.write_all(&banner.kills.to_le_bytes())?;
     }
     // v9: the bestiary kill counts — `NPCKillsTracker.Save`'s shape
-    // (`NPCKillsTracker.cs:59-70`): a u32 count, then per entry the
+    // (`NPCKillsTracker.cs:60-71`): a u32 count, then per entry the
     // persistent-id string (the file's u32 length + UTF-8 convention) and
     // the count. The vanilla rides them in the world file's section 10; the
     // port had them on the `.trplayer` sidecar (the recorded deviation), and
@@ -911,7 +1047,7 @@ fn write_world_at(
         w.write_all(&entry.kills.to_le_bytes())?;
     }
     // v10: the town NPCs — `SaveNPCs`'s block-B record shape
-    // (`WorldFile.cs:1703-1750`): the kind, the given name, the pixel
+    // (`WorldFile.cs:1740-1761`): the kind, the given name, the pixel
     // position, the homeless flag and the home tile. The block-A shimmer
     // list and block-C `SavesAndLoads` passives ride the C#'s arrays the port
     // does not model (documented in ANALYSIS).
@@ -933,7 +1069,7 @@ fn write_world_at(
     }
     // v11: the saved ore tiers — the seven `i32` tiers in the `SavedOreTiers`
     // field order (the C# rides them in the world-flags block,
-    // `WorldFile.cs:1315-1321` for the hardmode trio + `:1444-1450` for the
+    // `WorldFile.cs:1332-1334` for the hardmode trio + `:1405-1408` for the
     // pre-hardmode quartet; the port's own section, the same values).
     w.write_all(&[side.ore_tiers.is_some() as u8])?;
     if let Some(tiers) = &side.ore_tiers {
@@ -943,7 +1079,8 @@ fn write_world_at(
     }
     // v12: the secret-seed bitmasks — the classic u16 (`World.seeds`, the
     // `SaveWorldFlags` nine booleans) then the micro u64
-    // (`World.micro_seeds`, the 37 `SecretSeed` flags).
+    // (`World.micro_seeds`, the 38 `SecretSeed` flags — the a02 pair
+    // `NO_SPIDER_CAVES`/`MANY_SPIDER_CAVES` included, `seeds.rs::no_spiders`).
     w.write_all(&world.seeds.sum().to_le_bytes())?;
     w.write_all(&world.micro_seeds.sum().to_le_bytes())?;
     // v13: the signs and the weighted pressure plates. Both are `World`
@@ -970,18 +1107,18 @@ fn write_world_at(
     }
     // v14: the rain event's triple — the C#'s flag block writes the
     // save-time snapshot of `Main.raining`/`Main.rainTime`/`Main.maxRaining`
-    // (`WorldFile.cs:1312-1314`), and the loader reads them back into the
+    // (`WorldFile.cs:1329-1331`), and the loader reads them back into the
     // temps (`:2127-2130`) for `SetOngoingToTemps` (`:159-162`) to apply.
     // The save path syncs the App's live `Rain` into these fields first
     // (the C#'s `SetTempToOngoing`, `:1058-1060`).
     w.write_all(&[u8::from(world.raining)])?;
     w.write_all(&world.rain_time.to_le_bytes())?;
     w.write_all(&world.max_raining.to_le_bytes())?;
-    // v15: `NPC.downedQueenSlime` (`WorldFile.cs:1396`'s flags byte).
+    // v15: `NPC.downedQueenSlime` (`WorldFile.cs:1413`'s flags byte).
     w.write_all(&[u8::from(world.downed_queen_slime)])?;
     // v16: the five surface-background style bytes the renderer resolves ids
     // from — the vanilla rides them in the flags block (`WorldFile.cs:
-    // 1319-1323`, `:1375`); the port's own block, same values, same order.
+    // 1336-1340`, `:1392`); the port's own block, same values, same order.
     w.write_all(&[
         world.corrupt_bg_style,
         world.jungle_bg_style,
@@ -994,11 +1131,11 @@ fn write_world_at(
     // shape.
     w.write_all(&[u8::from(world.downed_fishron)])?;
     // v18: the town-pet license world flags (W4-g87) — the C#'s
-    // `NPC.boughtCat`/`boughtDog`/`boughtBunny` (`WorldFile.cs:1392-1394`),
+    // `NPC.boughtCat`/`boughtDog`/`boughtBunny` (`WorldFile.cs:1409-1411`),
     // the 4829/4830/4910 Pet License use-unlocks. At the union merge these
     // 3 bytes seat [57..60] of the v18 head.
     // v18 UNION fixed head, batch-M compose (research/218 §1-FULL.2 per
-    // g88 103 §L3-ARBITER A3 — the strict-C#-row order; the 64a-stable
+    // g88 103 §L3-ARBITER A3 — the A3 offsets; the 64a-stable
     // books-in-prefix order is OVERRULED). The lanes present in this batch
     // seat their blocks at the A3 offsets: g70 forest [0..16] → g71 surface
     // [47..50] → identity [71..115]. The UNCLAIMED seats (g72 cave [16..47]
@@ -1014,12 +1151,21 @@ fn write_world_at(
     // flag tail (crimson [50] + moon quintet [51..56]) is UNCHANGED; the HEAD
     // gains f43b's `blue` at [61] and the 7 slime unlock bytes at [64..71],
     // books move [61..63] → [62..64], and the 44-byte identity block moves
-    // [63..107] → [71..115]. Every truncation constant moved 107 → 115.
+    // [63..107] → [71..115]. Every truncation constant moved 107 → 115. (The
+    // 107-byte layout never shipped, so there is no legacy shape to read.)
+    //
+    // DEVIATION (a15-save03-9): the head is **not** strict C# row order. The
+    // C# writes `treeStyle[0..3]` in the forest seat (`WorldFile.cs:1273-1276`)
+    // and `treeBG1`/`treeBG2..4` much later (`:1335`, `:1394-1396`); the port
+    // seats `World.forest_bg_styles` at [12..16] and carries the C#
+    // `treeStyle[0..3]` in the v23 tail (`write_flags_v23`), matched by the
+    // `parse` v18 arm and `read_flags_v23`. The values round-trip; only the
+    // seat differs from the C# row.
     for x in world.tree_x {
         w.write_all(&x.to_le_bytes())?; // [0..12]
     }
     w.write_all(&world.forest_bg_styles)?; // [12..16] treeBG1..4
-    // [16..47] cave block (W4-g72 — `WorldFile.cs:1260-1269`, the same
+    // [16..47] cave block (W4-g72 — `WorldFile.cs:1277-1283`, the same
     // values the `.wld` flags block carries; caveBackX[3] never persisted).
     for i in 0..3 {
         w.write_all(&world.cave_back_x[i].to_le_bytes())?; // [16..28]
@@ -1043,31 +1189,31 @@ fn write_world_at(
     // 115-byte head at its A3 offsets — do NOT append it a second time.
     // GROUP 5: batch-B's d109 additions (dungeonX/Y 8 B + the dense variants
     // block) append AFTER this head; they do NOT touch the [50..60] seats.
-    w.write_all(&[u8::from(world.crimson)])?; // [50] :1281
+    w.write_all(&[u8::from(world.crimson)])?; // [50] :1298
     w.write_all(&[
         u8::from(world.downed_halloween_king),
         u8::from(world.downed_halloween_tree),
         u8::from(world.downed_christmas_ice_queen),
         u8::from(world.downed_christmas_santank),
         u8::from(world.downed_christmas_tree),
-    ])?; // [51..56] :1347-1351
-    w.write_all(&[world.underworld_bg_style])?; // [56] :1376 (g71 seat, live)
+    ])?; // [51..56] :1364-1368
+    w.write_all(&[world.underworld_bg_style])?; // [56] :1393 (g71 seat, live)
     // [57..71] pets/empress/blue/books/7 slimes — f45-owned mirrors, with
     // the f43b arbitration adding `blue` + the seven slime-colour unlocks.
     w.write_all(&[
         u8::from(world.bought_cat),
         u8::from(world.bought_dog),
         u8::from(world.bought_bunny),
-    ])?; // [57..60] :1392-1394
-    w.write_all(&[u8::from(world.downed_empress_of_light)])?; // [60] :1395
-    // f43b slot: the blue town-slime unlock (`WorldFile.cs:1398`).
-    w.write_all(&[u8::from(world.unlocked_slime_blue_spawn)])?; // [61] :1398
+    ])?; // [57..60] :1409-1411
+    w.write_all(&[u8::from(world.downed_empress_of_light)])?; // [60] :1412
+    // f43b slot: the blue town-slime unlock (`WorldFile.cs:1415`).
+    w.write_all(&[u8::from(world.unlocked_slime_blue_spawn)])?; // [61] :1415
     w.write_all(&[
         u8::from(world.combat_book_volume_two_was_used),
         u8::from(world.peddlers_satchel_was_used),
-    ])?; // [62..64] :1407-1408
+    ])?; // [62..64] :1424-1425
     // f43b slot: the seven remaining town-slime colour unlocks
-    // (`WorldFile.cs:1409-1415`, the W4-f45 Ph13 mirrors).
+    // (`WorldFile.cs:1426-1432`, the W4-f45 Ph13 mirrors).
     w.write_all(&[
         u8::from(world.unlocked_slime_green_spawn),
         u8::from(world.unlocked_slime_old_spawn),
@@ -1076,9 +1222,9 @@ fn write_world_at(
         u8::from(world.unlocked_slime_red_spawn),
         u8::from(world.unlocked_slime_yellow_spawn),
         u8::from(world.unlocked_slime_copper_spawn),
-    ])?; // [64..71] :1409-1415
+    ])?; // [64..71] :1426-1432
     // v18: the world-identity block (W4-c43) — the `.wld` header's identity
-    // fields (`WorldFile.cs:1225-1227` + `SaveWorldFlags:1250-1251`), the
+    // fields (`WorldFile.cs:1242-1244` + `SaveWorldFlags:1267-1268`), the
     // same values the retail writer emits; a `.trwld` round trip used to
     // drop them.
     // [71..115] identity block (c43/f45 claim — the fields already live on
@@ -1089,14 +1235,14 @@ fn write_world_at(
     w.write_all(&world.creation_time.to_le_bytes())?; // [99..107]
     w.write_all(&world.last_played.to_le_bytes())?; // [107..115]
     // W4-d109 / batch-B (the save half of S1-A-3): the dungeon entrance
-    // anchor (`Main.cs:1115-1117`, `WorldFile.cs:1275-1276`) and the packed
+    // anchor (`Main.cs:1115-1117`, `WorldFile.cs:1296-1297`) and the packed
     // framing-variants block ride AFTER group4's SEALED 115-byte head. They
     // do NOT touch the [50..60] v18 tail seats (crimson [50] + moon quintet
     // [51..56] + pet license [57..60]) — no byte is double-booked.
     w.write_all(&world.dungeon_x.to_le_bytes())?; // [115..119]
     w.write_all(&world.dungeon_y.to_le_bytes())?; // [119..123]
     // v24: the v18 dense `World::variants` block is gone. The C# never
-    // serializes the runtime bits (`SaveWorldTiles` `WorldFile.cs:1432-1604`);
+    // serializes the runtime bits (`SaveWorldTiles` `WorldFile.cs:1450-1629`);
     // the seed-pinned `frame_world`/`frame_walls` pass re-rolls the identical
     // values on load, exactly like a `.wld` load or a generated world. The
     // downgrade seam still emits it for a v18..v23 target.
@@ -1132,7 +1278,7 @@ fn write_world_at(
         }
     }
     // v21: the Angler's per-day state (D5-1) — `SaveWorldFlags`'s
-    // `anglerWhoFinishedToday` count + names (`WorldFile.cs:1329-1333`, the
+    // `anglerWhoFinishedToday` count + names (`WorldFile.cs:1346-1350`, the
     // `anglerWhoFinishedToday.Count` i32 then a string each) plus the port's
     // SP collapse of `Main.anglerQuestFinished`/the hand-in bool. The `.wld`
     // re-derives `anglerQuestFinished` from the list after `LoadWorld`
@@ -1158,13 +1304,13 @@ fn write_world_at(
     // (T21-3/T21-4, F1). It rides after v22's fixed 13-byte tail, so the v22
     // layout is unchanged; a pre-v23 file ends there and is not asked for
     // these bytes.
-    write_flags_v23(w, world)?;
+    write_flags_v23(w, world, version)?;
     Ok(())
 }
 
 /// The fixed size of the v22 flags tail — five `saved*` booleans
-/// (`WorldFile.cs:1294,1336-1338,1373`) and eight `unlocked*Spawn` booleans
-/// (`:1399-1406`), one byte each. The back-compat tests subtract it from the
+/// (`WorldFile.cs:1311,1353-1355,1390`) and eight `unlocked*Spawn` booleans
+/// (`:1416-1423`), one byte each. The back-compat tests subtract it from the
 /// end of a current-writer payload.
 const V22_FLAGS_LEN: usize = 5 + 8;
 
@@ -1174,15 +1320,15 @@ const V22_FLAGS_LEN: usize = 5 + 8;
 /// player had already unlocked for respawn (T21-2).
 fn write_flags_v22(w: &mut impl Write, world: &World) -> Result<()> {
     w.write_all(&[
-        // `WorldFile.cs:1294` — `NPC.savedWizard`.
+        // `WorldFile.cs:1311` — `NPC.savedWizard`.
         u8::from(world.saved_wizard),
-        // `:1336-1338` — `NPC.savedStylist`/`savedTaxCollector`/`savedGolfer`.
+        // `:1353-1355` — `NPC.savedStylist`/`savedTaxCollector`/`savedGolfer`.
         u8::from(world.saved_stylist),
         u8::from(world.saved_tax_collector),
         u8::from(world.saved_golfer),
-        // `:1373` — `NPC.savedBartender`.
+        // `:1390` — `NPC.savedBartender`.
         u8::from(world.saved_bartender),
-        // `:1399-1406` — the eight `unlocked*Spawn` seller unlocks
+        // `:1416-1423` — the eight `unlocked*Spawn` seller unlocks
         // (`unlockedMerchantSpawn`, `unlockedDemolitionistSpawn`,
         // `unlockedPartyGirlSpawn`, `unlockedDyeTraderSpawn`,
         // `unlockedTruffleSpawn`, `unlockedArmsDealerSpawn`,
@@ -1207,61 +1353,91 @@ const V23_LEN_FOOTER: usize = 4;
 
 /// The smallest v23 trailer (empty celebrant/extra lists + empty manifest): the
 /// fixed fields plus the length footer. Used only to sanity-check the downgrade
-/// peel against a truncated buffer.
-const V23_MIN_LEN: usize = 155;
+/// peel against a truncated buffer. The v25 field widths (the `numClouds`
+/// `short`, 153 B) make the floor 153; a v24 trailer is 2 B longer and still
+/// passes the floor.
+const V23_MIN_LEN: usize = 153;
 
 /// v23: the consolidated remaining `SaveWorldFlags` world-tail state (T21-3/
 /// T21-4, F1). The `.trwld` had `World` fields for all of these but no writer,
 /// so a native reload reset the event/wind progress and the tree-top
 /// variations. The block rides after v22's fixed 13-byte tail and is
 /// length-footered as described on [`V23_LEN_FOOTER`].
-fn write_flags_v23(w: &mut impl Write, world: &World) -> Result<()> {
+fn write_flags_v23(w: &mut impl Write, world: &World, version: u32) -> Result<()> {
+    // The reader hard-caps the three length-prefixed fields (`read_flags_v23`:
+    // celebrants/extra spawn points <= 1<<16, manifest <= 1<<20). Enforce the
+    // same domain here so a save can never emit a buffer the reader refuses.
+    if world.party_celebrants.len() > 1 << 16 {
+        bail!(
+            "party celebrant count {} exceeds the 65536 read cap",
+            world.party_celebrants.len()
+        );
+    }
+    if world.extra_spawn_points.len() > 1 << 16 {
+        bail!(
+            "extra spawn point count {} exceeds the 65536 read cap",
+            world.extra_spawn_points.len()
+        );
+    }
+    if world.manifest_json.len() > 1 << 20 {
+        bail!(
+            "world manifest length {} exceeds the 1 MiB read cap",
+            world.manifest_json.len()
+        );
+    }
     let mut b: Vec<u8> = Vec::new();
     b.write_all(&[
-        u8::from(world.saved_mech),             // `WorldFile.cs:1295`
-        u8::from(world.downed_clown),           // `:1297`
-        u8::from(world.after_party_of_doom),    // `:1305`
+        u8::from(world.saved_mech),             // `WorldFile.cs:1312`
+        u8::from(world.downed_clown),           // `:1314`
+        u8::from(world.after_party_of_doom),    // `:1322`
     ])?;
     for style in world.tree_style {
-        b.write_all(&style.to_le_bytes())?; // `:1254-1257` (treeStyle 0..3)
+        b.write_all(&style.to_le_bytes())?; // `WorldFile.cs:1273-1276` (treeStyle 0..3)
     }
-    b.write_all(&world.cloud_bg_active.to_le_bytes())?; // `:1326`
-    b.write_all(&world.num_clouds.to_le_bytes())?; // `:1327`
-    b.write_all(&world.wind_speed_target.to_le_bytes())?; // `:1328`
-    b.write_all(&[u8::from(world.saved_angler)])?; // `:1334`
-    b.write_all(&(world.angler_quest as i32).to_le_bytes())?; // `:1335`
-    b.write_all(&world.cultist_delay.to_le_bytes())?; // `:1340`
+    b.write_all(&world.cloud_bg_active.to_le_bytes())?; // `:1343`
+    // `WorldFile.cs:1344` writes `(short)Main.numClouds`; v25 narrowed the
+    // field to that 2-byte width. A v24 file keeps the old 4-byte copy so the
+    // already-written saves still parse (`a15-save04-1`).
+    if version >= 25 {
+        b.write_all(&(world.num_clouds as i16).to_le_bytes())?;
+    } else {
+        b.write_all(&world.num_clouds.to_le_bytes())?;
+    }
+    b.write_all(&world.wind_speed_target.to_le_bytes())?; // `:1345`
+    b.write_all(&[u8::from(world.saved_angler)])?; // `:1351`
+    b.write_all(&world.angler_quest.to_le_bytes())?; // `:1352`
+    b.write_all(&world.cultist_delay.to_le_bytes())?; // `:1357`
     b.write_all(&[
-        u8::from(world.fast_forward_to_dawn),   // `:1342`
-        u8::from(world.fast_forward_to_dusk),   // `:1416`
-        u8::from(world.downed_martians),        // `:1344`
-        u8::from(world.downed_ancient_cultist), // `:1345`
-        u8::from(world.lunar_apocalypse_is_up), // `:1360`
-        u8::from(world.party_manual),           // `:1361`
-        u8::from(world.party_genuine),          // `:1362`
+        u8::from(world.fast_forward_to_dawn),   // `:1359`
+        u8::from(world.fast_forward_to_dusk),   // `:1433`
+        u8::from(world.downed_martians),        // `:1361`
+        u8::from(world.downed_ancient_cultist), // `:1362`
+        u8::from(world.lunar_apocalypse_is_up), // `:1377`
+        u8::from(world.party_manual),           // `:1378`
+        u8::from(world.party_genuine),          // `:1379`
     ])?;
-    b.write_all(&world.party_cooldown.to_le_bytes())?; // `:1363`
+    b.write_all(&world.party_cooldown.to_le_bytes())?; // `:1380`
     b.write_all(&(world.party_celebrants.len() as u32).to_le_bytes())?;
     for id in &world.party_celebrants {
-        b.write_all(&id.to_le_bytes())?; // `:1364-1368`
+        b.write_all(&id.to_le_bytes())?; // `:1381-1385`
     }
-    b.write_all(&[u8::from(world.sandstorm_happening)])?; // `:1369`
-    b.write_all(&world.sandstorm_time_left.to_le_bytes())?; // `:1370`
-    b.write_all(&world.sandstorm_severity.to_le_bytes())?; // `:1371`
-    b.write_all(&world.sandstorm_intended_severity.to_le_bytes())?; // `:1372`
-    b.write_all(&world.lantern_night_cooldown.to_le_bytes())?; // `:1381`
+    b.write_all(&[u8::from(world.sandstorm_happening)])?; // `:1386`
+    b.write_all(&world.sandstorm_time_left.to_le_bytes())?; // `:1387`
+    b.write_all(&world.sandstorm_severity.to_le_bytes())?; // `:1388`
+    b.write_all(&world.sandstorm_intended_severity.to_le_bytes())?; // `:1389`
+    b.write_all(&world.lantern_night_cooldown.to_le_bytes())?; // `:1398`
     b.write_all(&[
-        u8::from(world.lantern_night_genuine), // `:1382`
-        u8::from(world.lantern_night_manual),  // `:1383`
-        u8::from(world.lantern_night_next_night_is_genuine), // `:1384`
+        u8::from(world.lantern_night_genuine), // `:1399`
+        u8::from(world.lantern_night_manual),  // `:1400`
+        u8::from(world.lantern_night_next_night_is_genuine), // `:1401`
         u8::from(world.dd2_downed_t1),         // `DD2Event.Save`
         u8::from(world.dd2_downed_t2),
         u8::from(world.dd2_downed_t3),
-        u8::from(world.combat_book_was_used),  // `:1380`
-        u8::from(world.downed_deerclops),      // `:1397`
+        u8::from(world.combat_book_was_used),  // `:1397`
+        u8::from(world.downed_deerclops),      // `:1414`
     ])?;
-    b.write_all(&world.meteor_shower_count.to_le_bytes())?; // `:1422`
-    b.write_all(&world.coin_rain.to_le_bytes())?; // `:1423`
+    b.write_all(&world.meteor_shower_count.to_le_bytes())?; // `:1439`
+    b.write_all(&world.coin_rain.to_le_bytes())?; // `:1440`
     b.write_all(&(world.extra_spawn_points.len() as u32).to_le_bytes())?;
     for &(x, y) in &world.extra_spawn_points {
         b.write_all(&x.to_le_bytes())?; // `ExtraSpawnPointManager.Write`
@@ -1270,9 +1446,9 @@ fn write_flags_v23(w: &mut impl Write, world: &World) -> Result<()> {
     for v in world.tree_tops {
         b.write_all(&(v as i32).to_le_bytes())?; // `TreeTopsInfo.Save`
     }
-    b.write_all(&[u8::from(world.downed_mech_boss_any)])?; // `:1289` (D5-8)
-    // The seasonal force flags (`:1386-1387`) and the `WorldGen.Manifest`
-    // JSON (`:1429`, D5-6).
+    b.write_all(&[u8::from(world.downed_mech_boss_any)])?; // `:1306` (D5-8)
+    // The seasonal force flags (`:1403-1404`) and the `WorldGen.Manifest`
+    // JSON (`:1447`, D5-6).
     b.write_all(&[
         u8::from(world.force_halloween_for_today),
         u8::from(world.force_xmas_for_today),
@@ -1280,7 +1456,7 @@ fn write_flags_v23(w: &mut impl Write, world: &World) -> Result<()> {
     let manifest = world.manifest_json.as_bytes();
     b.write_all(&(manifest.len() as u32).to_le_bytes())?;
     b.write_all(manifest)?;
-    // The original seed text (`WorldFile.cs:1224` writes
+    // The original seed text (`WorldFile.cs:1241` writes
     // `WorldFileData.SeedText` into the `.wld`). It rides before the length
     // footer; an older v23 file (written before this field) has only the
     // footer there. A world that never had a text (`seed_text_known == false`,
@@ -1300,18 +1476,18 @@ fn write_flags_v23(w: &mut impl Write, world: &World) -> Result<()> {
 const V6_FLAGS_LEN: usize = 16 + 16 + 14 * 4 + 2 * 8 + 4;
 
 /// v6: the flags block — the port's `World` fields that the C#
-/// `SaveWorldFlags` persists (`WorldFile.cs:1238-1430`), grouped with the C#
+/// `SaveWorldFlags` persists (`WorldFile.cs:1255-1448`), grouped with the C#
 /// line citations. The port's extra state that the C# does not save (the
 /// slime-rain flag/kill counter, the DD2 wave counter, the tower shields as
 /// live values) rides its group with the deviation noted; the runtime-only
 /// fields (the WoF/Golem/boss write-through anchors, `travel_shop`, the
 /// App-side weather block) stay out.
 fn write_flags_v6(w: &mut impl Write, world: &World) -> Result<()> {
-    // `_tempBloodMoon`/`_tempEclipse` (`:1277-1278`), the downed-boss ladder
-    // (`:1282-1294`: Boss1/2/3, QueenBee, MechBoss1/2/3, PlantBoss, GolemBoss,
+    // `_tempBloodMoon`/`_tempEclipse` (`:1294-1295`), the downed-boss ladder
+    // (`:1299-1310`: Boss1/2/3, QueenBee, MechBoss1/2/3, PlantBoss, GolemBoss,
     // SlimeKing, savedGoblin — `savedWizard`/`savedMech`/`savedStylist` etc.
-    // ride the v22 tail below), the invasion downed flags (`:1296-1299`) and
-    // `unlockedSlimeBlueSpawn` (`:1398`).
+    // ride the v22 tail below), the invasion downed flags (`:1313-1316`) and
+    // `unlockedSlimeBlueSpawn` (`:1415`).
     w.write_all(&[
         u8::from(world.blood_moon),
         u8::from(world.eclipse),
@@ -1330,11 +1506,11 @@ fn write_flags_v6(w: &mut impl Write, world: &World) -> Result<()> {
         u8::from(world.downed_frost),
         u8::from(world.downed_pirates),
     ])?;
-    // `shadowOrbSmashed`/`spawnMeteor`/`hardMode` (`:1300-1304`), the DD2
+    // `shadowOrbSmashed`/`spawnMeteor`/`hardMode` (`:1317-1321`), the DD2
     // event flag (`DD2Event.Save`, `DD2Event.cs:151-156` — the port carries the
     // live event state instead of only the tier flags), `downedMoonlord`
-    // (`:1346`), `slimeRainTime`'s companion flag and kill counter (port-only),
-    // `TowerActive*` (`:1357-1360`) and `downedTower*` (`:1352-1355`).
+    // (`:1363`), `slimeRainTime`'s companion flag and kill counter (port-only),
+    // `TowerActive*` (`:1373-1376`) and `downedTower*` (`:1369-1372`).
     w.write_all(&[
         u8::from(world.shadow_orb_smashed),
         u8::from(world.spawn_meteor),
@@ -1353,11 +1529,11 @@ fn write_flags_v6(w: &mut impl Write, world: &World) -> Result<()> {
         u8::from(world.downed_tower_stardust),
         0, // reserved — keeps the two bool groups 16 bytes each
     ])?;
-    // `shadowOrbCount`/`altarCount` (`:1302-1303`), the invasion block
-    // (`:1306-1309` + `invasionSizeStart` `:1339`), the slime-rain counter
+    // `shadowOrbCount`/`altarCount` (`:1319-1320`), the invasion block
+    // (`:1323-1326` + `invasionSizeStart` `:1356`), the slime-rain counter
     // (port-only), the DD2 wave counters (port-only) and the tower shields —
     // the C# never saves the shields; its load re-arms every active tower to
-    // `ShieldStrengthTowerMax` (`NPC.cs:2234-2249`). The four slots stay in
+    // `ShieldStrengthTowerMax` (`WorldFile.cs:2261-2276`). The four slots stay in
     // the frozen block for back-compat, but the reader discards them.
     for v in [
         world.shadow_orb_count,
@@ -1436,35 +1612,28 @@ fn read_flags_v6(r: &mut Reader<'_>, world: &mut World) -> Result<()> {
     ] {
         *field = r.i32()?;
     }
-    // `NPC.cs:2234-2249`: the `.wld` never stores the shield strengths; the
-    // load re-arms every **active** tower to `ShieldStrengthTowerMax` and
-    // leaves the rest at the process default 0. The port keeps the four slots
-    // in the frozen block (back-compat) but discards what was persisted.
+    // `WorldFile.cs:2261-2276`: the `.wld` never stores the shield strengths;
+    // the load re-arms every **active** tower to `ShieldStrengthTowerMax` and
+    // leaves an inactive tower's value untouched (the C# has no `else`
+    // branch). The port keeps the four slots in the frozen block for
+    // back-compat; only an inactive tower keeps the persisted value.
     let shield_max = if world.downed_moon_lord {
         world.lunar_shield_power_normal / 2
     } else {
         world.lunar_shield_power_normal
     };
-    world.tower_shield_solar = if world.tower_active_solar {
-        shield_max
-    } else {
-        0
-    };
-    world.tower_shield_vortex = if world.tower_active_vortex {
-        shield_max
-    } else {
-        0
-    };
-    world.tower_shield_nebula = if world.tower_active_nebula {
-        shield_max
-    } else {
-        0
-    };
-    world.tower_shield_stardust = if world.tower_active_stardust {
-        shield_max
-    } else {
-        0
-    };
+    if world.tower_active_solar {
+        world.tower_shield_solar = shield_max;
+    }
+    if world.tower_active_vortex {
+        world.tower_shield_vortex = shield_max;
+    }
+    if world.tower_active_nebula {
+        world.tower_shield_nebula = shield_max;
+    }
+    if world.tower_active_stardust {
+        world.tower_shield_stardust = shield_max;
+    }
     world.invasion_x = r.f64()?;
     world.slime_rain_time = r.f64()?;
     world.dd2_wave_kills = r.f32()?;
@@ -1492,13 +1661,6 @@ pub fn load(path: &Path) -> Result<(World, WorldSide)> {
     parse(&data).with_context(|| format!("parsing {}", path.display()))
 }
 
-/// The side sections of a parsed save — the chests and the banners alone
-/// (the world is parsed and dropped, so callers that only walk the stores
-/// keep one entry point).
-pub fn parse_side(data: &[u8]) -> Result<WorldSide> {
-    parse(data).map(|(_, side)| side)
-}
-
 /// The engine's largest selectable world (`Main.maxTilesX`/`Main.maxTilesY`);
 /// `parse`'s size guard rejects anything above these before the tile vectors
 /// are allocated.
@@ -1516,7 +1678,11 @@ pub fn parse(data: &[u8]) -> Result<(World, WorldSide)> {
     }
     let seed = r.u64()?;
     let name_len = r.u32()? as usize;
-    let name = String::from_utf8_lossy(r.take(name_len)?).into_owned();
+    // The file's string convention is UTF-8 (what `BinaryWriter.Write(string)`
+    // emits); `.NET ReadString` throws on invalid bytes, so reject rather than
+    // silently replace them (`from_utf8_lossy`).
+    let name = String::from_utf8(r.take(name_len)?.to_vec())
+        .map_err(|e| anyhow!("world name is not UTF-8: {e}"))?;
     let width = r.i32()?;
     let height = r.i32()?;
     // `Main.maxTilesX`/`Main.maxTilesY`'s engine ceiling (the largest selectable
@@ -1574,7 +1740,7 @@ pub fn parse(data: &[u8]) -> Result<(World, WorldSide)> {
         let importance = world.frame_important.clone();
         let start = r.position();
         // `load_tiles`'s only version arm is the pre-105 `FixHearts` walk
-        // (`WorldFile.cs:2716-2720`); a `.trwld` is not that old `.wld`
+        // (`WorldFile.cs:2750`); a `.trwld` is not that old `.wld`
         // namespace, so pass 105 to skip it.
         let end = crate::wld::load_tiles_at(data, start, &mut world, &importance, 105)?;
         r.seek_to(end)?;
@@ -1641,7 +1807,7 @@ pub fn parse(data: &[u8]) -> Result<(World, WorldSide)> {
     if version >= 5 && r.u8()? != 0 {
         let x = r.i32()?;
         let y = r.i32()?;
-        // `Player.CheckSpawn_Internal` (`Player.cs:54544`) gates the cell
+        // `Player.CheckSpawn_Internal` (`Player.cs:55265`) gates the cell
         // inclusive on both edges and uses `maxTilesX` for the Y bound too (a
         // vanilla quirk); the C# then rejects a `Main.tile[x, y - 1]` outside
         // the array, which is the `y <= height` guard here.
@@ -1667,7 +1833,7 @@ pub fn parse(data: &[u8]) -> Result<(World, WorldSide)> {
         world.wires = WireState::read(&mut r.0).ok_or_else(|| eof(r.0.pos()))?;
         let tes = TileEntities::read_all(&mut r.0, &world).ok_or_else(|| eof(r.0.pos()))?;
         world.tile_entities = tes;
-        // v7: the world chests (`LoadChests`'s shape `WorldFile.cs:2723-2805` —
+        // v7: the world chests (`LoadChests`'s shape `WorldFile.cs:2754-2860` —
         // the port keeps the store's implicit-air compression instead of the
         // vanilla fixed `maxItems`, and drops the vanilla's pre-count validity
         // sweep: the anchors are re-checked by the app when the store is built).
@@ -1679,9 +1845,10 @@ pub fn parse(data: &[u8]) -> Result<(World, WorldSide)> {
     if version >= 8 {
         side.banners = read_banners_v8(&mut r)?;
     }
-    // v9: the bestiary kill counts (the C#'s world-file section 10 — the
-    // side sections' counting order is the C#'s `SaveWorld_Version2` order
-    // wherever the port has the state).
+    // v9: the bestiary kill counts (the C#'s world-file section 10). The side
+    // sections are **port-native**: their order (chests, banners, bestiary,
+    // NPCs, ore tiers, seeds, signs, plates) is the port's own and does not
+    // mirror the C# `SaveWorld_Version2` pointer order.
     if version >= 9 {
         side.bestiary = read_bestiary_v9(&mut r)?;
     }
@@ -1719,17 +1886,28 @@ pub fn parse(data: &[u8]) -> Result<(World, WorldSide)> {
     if version >= 13 {
         let count = r.u32()? as usize;
         world.signs = Vec::with_capacity(count.min(4096));
+        // `LoadSigns` (`WorldFile.cs:2871-2883`) keeps a record only when its
+        // anchor is an active `Main.tileSign` tile, and the duplicate pass
+        // (`:2886-2905`) drops a later sign on an already-seen position. The
+        // `.wld` reader applies both (`wld/sections/signs.rs:106-125`); the
+        // `.trwld` path used to keep every record.
+        let mut seen: std::collections::HashSet<(i32, i32)> =
+            std::collections::HashSet::with_capacity(count.min(4096));
         for _ in 0..count {
             let len = r.u32()? as usize;
             // The file's string convention (u32 length + UTF-8), the same one
             // the world name and the chest names use.
             let text = String::from_utf8(r.take(len)?.to_vec())
                 .map_err(|e| anyhow!("sign text at {len} bytes is not UTF-8: {e}"))?;
-            world.signs.push(crate::wld::sections::WldSign {
-                text,
-                x: r.i32()?,
-                y: r.i32()?,
-            });
+            let x = r.i32()?;
+            let y = r.i32()?;
+            let anchored = world
+                .tile(x, y)
+                .is_some_and(|t| t.active() && is_sign_kind(t.kind));
+            if !anchored || !seen.insert((x, y)) {
+                continue;
+            }
+            world.signs.push(crate::wld::sections::WldSign { text, x, y });
         }
         let count = r.u32()? as usize;
         world.pressure_plates = Vec::with_capacity(count.min(65536));
@@ -1799,18 +1977,18 @@ pub fn parse(data: &[u8]) -> Result<(World, WorldSide)> {
         world.snow_bg_style = r.u8()?; // [47]
         world.desert_bg_style = r.u8()?; // [48]
         world.ocean_bg_style = r.u8()?; // [49]
-        world.crimson = r.u8()? != 0; // [50] :1281
+        world.crimson = r.u8()? != 0; // [50] :1298
         world.downed_halloween_king = r.u8()? != 0; // [51]
         world.downed_halloween_tree = r.u8()? != 0; // [52]
         world.downed_christmas_ice_queen = r.u8()? != 0; // [53]
         world.downed_christmas_santank = r.u8()? != 0; // [54]
         world.downed_christmas_tree = r.u8()? != 0; // [55]
-        world.underworld_bg_style = r.u8()?; // [56] :1376
+        world.underworld_bg_style = r.u8()?; // [56] :1393
         world.bought_cat = r.u8()? != 0; // [57]
         world.bought_dog = r.u8()? != 0; // [58]
         world.bought_bunny = r.u8()? != 0; // [59]
-        world.downed_empress_of_light = r.u8()? != 0; // [60] :1395
-        world.unlocked_slime_blue_spawn = r.u8()? != 0; // [61] :1398 (f43b)
+        world.downed_empress_of_light = r.u8()? != 0; // [60] :1412
+        world.unlocked_slime_blue_spawn = r.u8()? != 0; // [61] :1415 (f43b)
         world.combat_book_volume_two_was_used = r.u8()? != 0; // [62]
         world.peddlers_satchel_was_used = r.u8()? != 0; // [63]
         world.unlocked_slime_green_spawn = r.u8()? != 0; // [64]
@@ -1880,7 +2058,7 @@ pub fn parse(data: &[u8]) -> Result<(World, WorldSide)> {
     // pre-v23 file keeps the `World::new` defaults; the length footer after the
     // block is deliberately left unread (append-only trailing bytes).
     if version >= 23 {
-        read_flags_v23(&mut r, &mut world)?;
+        read_flags_v23(&mut r, &mut world, version)?;
     }
     world.revision = 0;
     Ok((world, side))
@@ -1907,7 +2085,7 @@ fn read_flags_v22(r: &mut Reader<'_>, world: &mut World) -> Result<()> {
 
 /// The v23 reader — the exact inverse of [`write_flags_v23`]. The trailing
 /// length footer is not consumed (see the writer).
-fn read_flags_v23(r: &mut Reader<'_>, world: &mut World) -> Result<()> {
+fn read_flags_v23(r: &mut Reader<'_>, world: &mut World, version: u32) -> Result<()> {
     world.saved_mech = r.u8()? != 0;
     world.downed_clown = r.u8()? != 0;
     world.after_party_of_doom = r.u8()? != 0;
@@ -1915,15 +2093,19 @@ fn read_flags_v23(r: &mut Reader<'_>, world: &mut World) -> Result<()> {
         *style = r.i32()?;
     }
     world.cloud_bg_active = r.i32()?;
-    world.num_clouds = r.i32()?;
+    // `Main.numClouds` is a C# `short` (`WorldFile.cs:1344` write `(short)`,
+    // `:2171` read `ReadInt16`), not a widened `i32` (`a15-save04-1`): v25
+    // narrowed the field. A v24 file still carries the old 4-byte copy.
+    world.num_clouds = if version >= 25 {
+        r.i16()? as i32
+    } else {
+        r.i32()?
+    };
     world.wind_speed_target = r.f32()?;
     world.saved_angler = r.u8()? != 0;
-    // `Main.anglerQuest` is a C# `int` (`WorldFile.cs:2166`); the port's field
-    // is a `u8`, so a hand-written/mis-versioned value is rejected instead of
-    // silently losing its high byte (`save.rs`'s trust boundary).
-    let angler_quest = r.i32()?;
-    world.angler_quest = u8::try_from(angler_quest)
-        .map_err(|_| anyhow!("angler quest {angler_quest} out of range"))?;
+    // `Main.anglerQuest` is a C# `int` (`WorldFile.cs:2192`); the port keeps
+    // the full i32 (a15-tw03-3), so the value round-trips exactly.
+    world.angler_quest = r.i32()?;
     world.cultist_delay = r.i32()?;
     world.fast_forward_to_dawn = r.u8()? != 0;
     world.fast_forward_to_dusk = r.u8()? != 0;
@@ -1977,16 +2159,21 @@ fn read_flags_v23(r: &mut Reader<'_>, world: &mut World) -> Result<()> {
     if manifest_len > 1 << 20 {
         bail!("bad world manifest length {manifest_len}");
     }
-    world.manifest_json = String::from_utf8_lossy(r.take(manifest_len)?).into_owned();
-    // The original seed text (`WorldFile.cs:1224`) rides the same
+    world.manifest_json = String::from_utf8(r.take(manifest_len)?.to_vec())
+        .map_err(|e| anyhow!("world manifest is not UTF-8: {e}"))?;
+    // The original seed text (`WorldFile.cs:1241`) rides the same
     // length-footered block after the manifest. An older v23 file ends at the
     // footer, which the parser leaves unread; the appended text is only
     // accepted when its u32 length exactly fills the space before that footer
     // (an unknown trailing section is ignored, as before).
     if r.0.remaining() > V23_LEN_FOOTER {
         let len = r.u32()? as usize;
-        if len <= 4096 && len == r.0.remaining().saturating_sub(V23_LEN_FOOTER) {
-            let text = String::from_utf8_lossy(r.take(len)?).into_owned();
+        // The exact-space check already bounds the read; the old `len <= 4096`
+        // cap silently dropped a longer seed text that the writer can emit.
+        // Keep only a generous 1 MiB sanity cap.
+        if len <= 1 << 20 && len == r.0.remaining().saturating_sub(V23_LEN_FOOTER) {
+            let text = String::from_utf8(r.take(len)?.to_vec())
+                .map_err(|e| anyhow!("seed text is not UTF-8: {e}"))?;
             world.set_seed_text(text);
         }
     }
@@ -1994,13 +2181,16 @@ fn read_flags_v23(r: &mut Reader<'_>, world: &mut World) -> Result<()> {
 }
 
 /// The v21 Angler reader — the name list half of the exact inverse of the v21
-/// write (`WorldFile.cs:1329-1333`'s count + strings).
+/// write (`WorldFile.cs:1346-1350`'s count + strings).
 fn read_angler_v21(r: &mut Reader<'_>) -> Result<Vec<String>> {
     let count = r.u32()? as usize;
     let mut names = Vec::with_capacity(count.min(1024));
     for _ in 0..count {
         let len = r.u32()? as usize;
-        names.push(String::from_utf8_lossy(r.take(len)?).into_owned());
+        names.push(
+            String::from_utf8(r.take(len)?.to_vec())
+                .map_err(|e| anyhow!("angler name is not UTF-8: {e}"))?,
+        );
     }
     Ok(names)
 }
@@ -2055,28 +2245,33 @@ fn read_bestiary_v9(r: &mut Reader<'_>) -> Result<Vec<BestiaryKill>> {
     let mut out = Vec::with_capacity(count.min(4096));
     for _ in 0..count {
         let id_len = r.u32()? as usize;
-        let credit_id = String::from_utf8_lossy(r.take(id_len)?).into_owned();
+        let credit_id = String::from_utf8(r.take(id_len)?.to_vec())
+            .map_err(|e| anyhow!("bestiary credit id is not UTF-8: {e}"))?;
         let kills = r.i32()?;
         out.push(BestiaryKill { credit_id, kills });
     }
     Ok(out)
 }
 
-/// The v10 NPC reader — the exact inverse of the v10 write; `version` gates
-/// the v18 per-record variation tail byte (W4-f43b — a pre-v18 record loads 0).
-fn read_npcs_v10(r: &mut Reader<'_>, version: u32) -> Result<Vec<NpcRecord>> {
+/// The v10 NPC reader — the exact inverse of the v10 write. The per-record
+/// variation byte is read **unconditionally**: the writer has always emitted it
+/// (`SaveNPCs` writes the BitsByte + `townNpcVariationIndex`,
+/// `WorldFile.cs:1753-1759`) and `downgrade_trwld_header` never strips it
+/// (W4-f43b — a pre-v18 record written by an older build still carries it).
+fn read_npcs_v10(r: &mut Reader<'_>, _version: u32) -> Result<Vec<NpcRecord>> {
     let count = r.u32()? as usize;
     let mut out = Vec::with_capacity(count.min(1024));
     for _ in 0..count {
         let kind = r.u16()?;
         let name_len = r.u32()? as usize;
-        let given_name = String::from_utf8_lossy(r.take(name_len)?).into_owned();
+        let given_name = String::from_utf8(r.take(name_len)?.to_vec())
+            .map_err(|e| anyhow!("NPC given name is not UTF-8: {e}"))?;
         let x = r.f32()?;
         let y = r.f32()?;
         let homeless = r.u8()? != 0;
         let home_x = r.i32()?;
         let home_y = r.i32()?;
-        let variation_index = if version >= 18 { r.u8()? as i32 } else { 0 };
+        let variation_index = r.u8()? as i32;
         out.push(NpcRecord {
             kind,
             given_name,
@@ -2095,11 +2290,18 @@ fn read_npcs_v10(r: &mut Reader<'_>, version: u32) -> Result<Vec<NpcRecord>> {
 fn read_chests_v7(r: &mut Reader<'_>) -> Result<Vec<ChestRecord>> {
     let count = r.u32()? as usize;
     let mut out = Vec::with_capacity(count.min(8192));
+    // `LoadChests` (`WorldFile.cs:2815-2830`) drops a later chest whose anchor
+    // repeats an earlier one (`Chest.RemoveChest`), keeping the first — the
+    // store keys by the anchor too (`Chest.cs:108-112`), so a duplicate would
+    // otherwise shadow.
+    let mut seen: std::collections::HashSet<(i32, i32)> =
+        std::collections::HashSet::with_capacity(count.min(8192));
     for _ in 0..count {
         let x = r.i32()?;
         let y = r.i32()?;
         let name_len = r.u32()? as usize;
-        let name = String::from_utf8_lossy(r.take(name_len)?).into_owned();
+        let name = String::from_utf8(r.take(name_len)?.to_vec())
+            .map_err(|e| anyhow!("chest name is not UTF-8: {e}"))?;
         let slots = r.u32()? as usize;
         let mut items = Vec::with_capacity(slots.min(64));
         for _ in 0..slots {
@@ -2113,19 +2315,32 @@ fn read_chests_v7(r: &mut Reader<'_>) -> Result<Vec<ChestRecord>> {
                 continue;
             }
             items.push(ChestItem {
-                stack,
+                // `WorldFile.cs:2797-2802`: a negative stack (a corrupt or
+                // pre-clamp record) still carries the type/prefix and becomes
+                // stack 1, exactly like the C# `item.stack = 1`.
+                stack: stack.max(1),
                 kind: r.u16()?,
                 prefix: r.u8()?,
             });
         }
-        out.push(ChestRecord {
-            x,
-            y,
-            name,
-            slots: items,
-        });
+        if seen.insert((x, y)) {
+            out.push(ChestRecord {
+                x,
+                y,
+                name,
+                slots: items,
+            });
+        }
     }
     Ok(out)
+}
+
+/// `Main.tileSign` (`Main.cs:10081-10084`): the four tile kinds a sign text
+/// may sit on (55 Sign, 85 Tombstones, 425 Announcement Box, 573 Tattered Wood
+/// Sign). Hand-transcribed exactly like `wld/sections/signs.rs:53-55` (that
+/// predicate is private to the module).
+fn is_sign_kind(kind: u16) -> bool {
+    matches!(kind, 55 | 85 | 425 | 573)
 }
 
 fn read_tile(r: &mut Reader) -> Result<Tile> {
@@ -2233,7 +2448,7 @@ mod tests {
         w.time = 27000.0;
         w.moon_type = 5;
         w.moon_phase = 3;
-        w.frame_important = vec![false; 754];
+        w.frame_important = vec![false; crate::tiledata::TILE_COUNT];
         w.frame_important[5] = true;
         for x in 0..64 {
             let i = w.index(x, 20);
@@ -2257,7 +2472,7 @@ mod tests {
         w.tiles[i].set_paint(3);
         w.tiles[i].set_wall_frame(4, 2);
         // A frame-important kind (5's bit is the only one set): its frames DO
-        // ride the stream (`SaveWorldTiles:1449-1481`).
+        // ride the stream (`WorldFile.cs:1450-1629`).
         let fi = w.index(10, 40);
         w.tiles[fi] = Tile {
             kind: 5,
@@ -2266,6 +2481,10 @@ mod tests {
             flags: FLAG_ACTIVE,
             ..Default::default()
         };
+        // A wired cell: the wire colours ride the record header bits in the
+        // stream (`Tile.cs:623-672`) and the port reads them into `World.wires`.
+        w.wires.set(2, 3, WireColor::Red, true);
+        w.wires.set(3, 3, WireColor::Blue, true);
         // v3 extras: wall paint + the Echo bit on (3, 0); the zero byte at
         // (7, 7) collapses back to absent.
         w.set_wall_paint(3, 0, 4);
@@ -2279,19 +2498,30 @@ mod tests {
         assert_eq!(back.seed, 99);
         let t = back.tiles[back.index(5, 30)];
         // The wall autotile cell (`Tile.wall_frame`) is a runtime variant the
-        // C# does not serialize (`SaveWorldTiles` `WorldFile.cs:1432-1604`);
+        // C# does not serialize (`SaveWorldTiles` `WorldFile.cs:1450-1629`);
         // the slope/paint do ride the record, and the wall paint (extras) is
         // carried by the v3 extras section, not this cell.
         assert_eq!(
             (t.slope(), t.paint(), t.wall_col(), t.wall_row()),
             (2, 3, 0, 0)
         );
+        // The v24 record stream (`SaveWorldTiles`, `WorldFile.cs:1500-1558`)
+        // must carry the wall id, the liquid byte and its kind flag too — the
+        // old witness only checked slope/paint/wall frame (a15-tw04-8).
+        assert_eq!(
+            (t.wall, t.liquid, t.flags & crate::tile::FLAG_LIQUID_LAVA),
+            (2, 200, crate::tile::FLAG_LIQUID_LAVA)
+        );
+        // The wire colours ride the header bits in that stream (`Tile.cs:623-
+        // 672`); the port reads them back into `World.wires`.
+        assert!(back.wires.get(2, 3, WireColor::Red), "red wire survives");
+        assert!(back.wires.get(3, 3, WireColor::Blue), "blue wire survives");
         assert_eq!(back.world_surface, 12.5);
         assert_eq!((back.moon_type, back.moon_phase), (5, 3));
         assert!(back.frame_important[5]);
         // v24: the vanilla stream writes frames only for frame-important
         // kinds. The kind-5 tile keeps its frames; the non-important active
-        // cells load with the `-1` recompute sentinel (`WorldFile.cs:2574-2575`)
+        // cells load with the `-1` recompute sentinel (`WorldFile.cs:2601-2605`)
         // that `framing::frame_world` consumes, exactly like a `.wld` load.
         let imp = back.tiles[back.index(10, 40)];
         assert_eq!((imp.frame_x, imp.frame_y), (18, 36));
@@ -2308,16 +2538,19 @@ mod tests {
         assert!(!back.invisible_block(7, 7), "the zero byte collapses");
     }
 
-    /// B03 — the v24 tile body must stay at the C# ~0.58 B/tile on the largest
-    /// world, not the old 9.24 B/tile (186 MB of a 210 MB save). The test fills
-    /// a full 8400x2400 world with non-important tiles whose baked frames vary
-    /// every cell: the old whole-`Tile` RLE could not batch any run, while the
-    /// v24 `isTheSameAs` stream ignores those frames. It also pins native
-    /// within 1 MB of the equivalent `.wld` body.
+    /// B03 — the v24 tile body must stay near the C# ~0.58 B/tile, not the old
+    /// 9.24 B/tile full-`Tile` RLE (which could not batch a run once the baked
+    /// frames varied). The fixture is a 2000x1200 world — not the 20M-tile
+    /// engine maximum, which the unit suite should not allocate twice — whose
+    /// non-important tiles vary every cell's baked frames; the `isTheSameAs`
+    /// stream ignores those frames. The old "within 1 MB of the `.wld`" check
+    /// compared one writer against itself (both call
+    /// `wld::sections::tiles::write`), so it was tautological; a per-tile byte
+    /// bound replaces it (a15-tw04-9).
     #[test]
     fn v24_the_tile_body_stays_within_the_size_budget() {
-        const W: i32 = MAX_TILES_X;
-        const H: i32 = MAX_TILES_Y;
+        const W: i32 = 2000;
+        const H: i32 = 1200;
         let mut w = World::new("size".into(), W, H);
         w.frame_important = vec![false; crate::tiledata::TILE_COUNT];
         for y in 0..H {
@@ -2340,22 +2573,18 @@ mod tests {
             }
         }
         let native = to_bytes(&w, &WorldSide::default()).unwrap();
-        let wld = crate::wld::to_bytes(
-            &w,
-            &crate::wld::sections::SectionData::default(),
-            0,
-        )
-        .unwrap();
         assert!(
             native.len() < 20 * 1024 * 1024,
             "v24 native body {} B exceeds the 20 MB bound",
             native.len()
         );
+        // A real content bound: the C#-shaped stream is well under 2 B/tile for
+        // this fixture, while the old full-`Tile` RLE (14 B + 2 B per run when
+        // every cell differs) would blow past it.
         assert!(
-            native.len() < wld.len() + 1024 * 1024,
-            "native {} B vs wld {} B: the v24 body must track the .wld",
-            native.len(),
-            wld.len()
+            native.len() < 2 * (W as usize * H as usize),
+            "v24 native body {} B exceeds the 2 B/tile bound",
+            native.len()
         );
         // It still round-trips the header/geometry (the frames re-roll on the
         // caller's framing pass, exactly like a `.wld` load).
@@ -2389,7 +2618,7 @@ mod tests {
         // DW-1.4: a pristine v3 file (the current stream stripped of the
         // v4 tail (2 bytes) and the v5 tail (1 presence byte — the world has
         // no bed spawn), the version field restored) loads with both
-        // cooldowns at 0. (+44: the v18 identity block rides the stream end.)
+        // cooldowns at 0. (+115: the whole v18 head rides the stream end.)
         let mut w = World::new("Test".into(), 32, 32);
         w.sundial_cooldown = 7;
         let mut buf = Vec::new();
@@ -2399,9 +2628,10 @@ mod tests {
         // + the v6 flags block + wires/TEs 8 + the five empty v7..v11
         // counts 20 + the ore presence 1 + the v12 seed masks 10 +
         // EMPTY_V16_TAIL (signs/plates 8 + rain 9 + v15 1 + v16 5 + v17 1
-        // + the v18 UNION head 115). The old `- 3` literal predated the
-        // tail's growth (stale on the code-only lanes) — merger re-pin.
-        buf.truncate(buf.len() - (v18_tail_len(&buf) + 2 + 1 + 2 + V6_FLAGS_LEN + 4 * 4 + 5 * 4 + 1 + 10 + EMPTY_V16_TAIL));
+        // + the v18 UNION head 115), then the v18+ trailers (claimable 4 +
+        // creative 4 + angler 6 + v22 13 + the v23 tail). The old `- 3`
+        // literal predated the tail's growth (stale on the code-only lanes).
+        buf.truncate(buf.len() - (v18_tail_len(&buf) + 2 + 1 + 2 + V6_FLAGS_LEN + 4 * 4 + 5 * 4 + 1 + 10 + EMPTY_V16_TAIL + EMPTY_CLAIMABLE_TRAILER + EMPTY_CREATIVE_TRAILER + EMPTY_ANGLER_TRAILER + V22_FLAGS_LEN + v23_tail_len(&buf)));
         downgrade(&mut buf, 3);
         let (back, _chests) = parse(&buf).unwrap();
         assert_eq!(back.sundial_cooldown, 0);
@@ -2504,8 +2734,9 @@ mod tests {
         // the fixed flags block + four empty colour counts + one empty
         // entity count + the five empty v7..v11 counts (20) + the ore
         // presence (1) + the v12 masks (10) + EMPTY_V16_TAIL (signs/plates
-        // + v14 rain + v15 + v16 + v17 fishron + the v18 UNION head 115).
-        buf.truncate(buf.len() - (v18_tail_len(&buf) + V6_FLAGS_LEN + 4 * 4 + 4 + 5 * 4 + 1 + 10 + EMPTY_V16_TAIL));
+        // + v14 rain + v15 + v16 + v17 fishron + the v18 UNION head 115
+        // + the v18+ trailers (claimable/creative/angler/v22/v23)).
+        buf.truncate(buf.len() - (v18_tail_len(&buf) + V6_FLAGS_LEN + 4 * 4 + 5 * 4 + 1 + 10 + EMPTY_V16_TAIL + EMPTY_CLAIMABLE_TRAILER + EMPTY_CREATIVE_TRAILER + EMPTY_ANGLER_TRAILER + V22_FLAGS_LEN + v23_tail_len(&buf)));
         downgrade(&mut buf, 6);
         let (back, side) = parse(&buf).unwrap();
         let chests = side.chests;
@@ -2538,7 +2769,7 @@ mod tests {
 
     #[test]
     fn m5_seed_2_the_micro_seed_flags_round_trip_in_v12() {
-        // M5-SEED-2: the v12 block also carries the 37 micro-seed flags as
+        // M5-SEED-2: the v12 block also carries the 38 micro-seed flags as
         // the u64 bitmask; a classic world keeps all bits 0 and a seeded
         // world survives the save/load.
         let mut w = World::new("Test".into(), 32, 32);
@@ -2555,8 +2786,18 @@ mod tests {
         assert_eq!(back.micro_seeds, w.micro_seeds);
         // A v11 file (the same stream minus the v12 block and the v13..v16
         // tails, the version byte restored) loads as the classic world it was.
-        // (+44: the v18 identity block.)
-        buf.truncate(buf.len() - v18_tail_len(&buf) - 10 - EMPTY_V16_TAIL);
+        // (+115: the v18 head rides the stream end.)
+        buf.truncate(
+            buf.len()
+                - v18_tail_len(&buf)
+                - 10
+                - EMPTY_V16_TAIL
+                - EMPTY_CLAIMABLE_TRAILER
+                - EMPTY_CREATIVE_TRAILER
+                - EMPTY_ANGLER_TRAILER
+                - V22_FLAGS_LEN
+                - v23_tail_len(&buf),
+        );
         downgrade(&mut buf, 11);
         let (back, _) = parse(&buf).unwrap();
         assert_eq!(back.micro_seeds, crate::seeds::MicroSeedFlags::none());
@@ -2568,7 +2809,7 @@ mod tests {
         // (research/218 §1-FULL.2): the three band boundaries + the four
         // styles + the variant bytes survive the save; `cave_back_x[3]`
         // stays 0 (never rolled/persisted — the C# writes only [0..3],
-        // `WorldFile.cs:1260-1262`).
+        // `WorldFile.cs:1277-1279`).
         let mut w = World::new("Test".into(), 32, 32);
         w.cave_back_x = [120, 240, 290, 7]; // [3] must NOT round-trip
         w.cave_back_style = [3, 1, 7, 5];
@@ -2585,7 +2826,17 @@ mod tests {
         // (`Main.cs:6603`) fires before any load and does not restore them
         // (research/64 §2 corrected: the load overwrites the boot roll).
         let mut v17 = buf.clone();
-        v17.truncate(v17.len() - v18_tail_len(&v17) - 8 - 115);
+        v17.truncate(
+            v17.len()
+                - v18_tail_len(&v17)
+                - V22_FLAGS_LEN
+                - EMPTY_ANGLER_TRAILER
+                - EMPTY_CREATIVE_TRAILER
+                - EMPTY_CLAIMABLE_TRAILER
+                - v23_tail_len(&v17)
+                - 8
+                - 115,
+        );
         downgrade(&mut v17, 17);
         let (back17, _) = parse(&v17).unwrap();
         assert_eq!(back17.cave_back_x, [0; 4]);
@@ -2597,7 +2848,7 @@ mod tests {
     fn m6_save_1b_the_signs_and_plates_round_trip_in_v13() {
         // M6-SAVE-1b: the signs and the weighted pressure plates are `World`
         // fields the C# `.wld` already loads (`LoadSigns`,
-        // `WorldFile.cs:1666-1685`; `LoadWeightedPressurePlates`, `:3373-3384`),
+        // `WorldFile.cs:2862-2905`; `LoadWeightedPressurePlates`, `:3373-3384`),
         // but the `.trwld` had no twin, so a native save dropped them.
         let mut w = World::new("Test".into(), 32, 32);
         let mut buf = Vec::new();
@@ -2605,6 +2856,14 @@ mod tests {
         let (back, _) = parse(&buf).unwrap();
         assert!(back.signs.is_empty(), "an empty world writes no signs");
         assert!(back.pressure_plates.is_empty());
+
+        // The v13 reader mirrors `LoadSigns`' anchor test (`WorldFile.cs:2871-
+        // 2883`): a record only survives on an active `Main.tileSign` tile.
+        for &(x, y) in &[(3, 7), (9, 4)] {
+            let i = w.index(x, y);
+            w.tiles[i].kind = 55; // Sign
+            w.tiles[i].flags |= FLAG_ACTIVE;
+        }
 
         w.signs = vec![
             crate::wld::sections::WldSign {
@@ -2646,14 +2905,31 @@ mod tests {
         // length guess.
         let cur_len = buf.len();
         let mut v12 = buf.clone();
-        // The v13 block is the tail: 4 + (4+len+8) + 4 + 8 bytes, then the
-        // v14 rain block (9 bytes), the v15 flag (1), the v16 styles (5),
-        // the v17 fishron flag (1) and the v18 UNION fixed head (115 B — the
-        // W4-g87 pet-license flags [57..60] + the g71 styles + the f43b
-        // blue/7-slime slots + identity; research/218 §1-FULL.2 per 103 A3,
-        // land-MD 107→115 supersede).
-        let tail = v18_tail_len(&v12) + 4 + (4 + "first — ünïcode".len() + 8) + (4 + "second".len() + 8) + 4 + 8 + 9 + 1 + 5 + 1 + 8 + 115;
-        v12.truncate(cur_len - tail - 1);
+        // The v13 block is the tail: the signs' u32 count (4) + two records
+        // (4+len+8 each) + the plates' u32 count (4) + two plate records
+        // (2*8), then the v14 rain block (9), the v15 flag (1), the v16
+        // styles (5), the v17 fishron flag (1), the v18 UNION head (115), the
+        // dungeon pair (8) and the v18+ trailers (claimable/creative/angler/
+        // v22/v23). The old `- 1` and the single `+ 8` for two plates
+        // under-counted the tail.
+        let tail = v18_tail_len(&v12)
+            + 4
+            + (4 + "first — ünïcode".len() + 8)
+            + (4 + "second".len() + 8)
+            + 4
+            + 2 * 8
+            + 9
+            + 1
+            + 5
+            + 1
+            + 8
+            + 115
+            + EMPTY_CLAIMABLE_TRAILER
+            + EMPTY_CREATIVE_TRAILER
+            + EMPTY_ANGLER_TRAILER
+            + V22_FLAGS_LEN
+            + v23_tail_len(&v12);
+        v12.truncate(cur_len - tail);
         downgrade(&mut v12, 12);
         let (back, _) = parse(&v12).unwrap();
         assert!(back.signs.is_empty(), "a v12 file has no sign block");
@@ -2766,8 +3042,8 @@ mod tests {
     #[test]
     fn dw_2_1_the_v6_flags_wires_and_tes_round_trip() {
         // DW-2.1: the v6 tail carries the `SaveWorldFlags` progression subset
-        // (`WorldFile.cs:1238-1430`), the wire side table and the tile-entity
-        // books (`SaveTileEntities`, `WorldFile.cs:3302-3313`) across a
+        // (`WorldFile.cs:1255-1448`), the wire side table and the tile-entity
+        // books (`SaveTileEntities`, `WorldFile.cs:3364`) across a
         // save/load.
         let mut w = World::new("Test".into(), 64, 48);
         // One flag from every group.
@@ -2807,7 +3083,7 @@ mod tests {
         w.wires.set(9, 9, WireColor::Yellow, false); // the clear round-trips too
         // The tile entities — a dummy with its npc, an item frame, a logic
         // sensor and a pylon. The load-side re-validation (`LoadTileEntities`
-        // `WorldFile.cs:3315+`) reads the anchor tiles, so the entities sit on
+        // `WorldFile.cs:3377`) reads the anchor tiles, so the entities sit on
         // their real kinds/frames.
         for &(x, y, kind, frame_y) in &[
             (5, 5, 378, 0i16), // TrainingDummy
@@ -2830,6 +3106,9 @@ mod tests {
             stack: 12,
         }));
         let sensor = w.tile_entities.place_unchecked(TeKind::LogicSensor, 7, 7);
+        // The sensor is mid liquid-grace when the save happens (a live
+        // `CountedData` countdown, `TELogicSensor.cs:260-268`) — the point of
+        // the assertion below is that the 15 is NOT part of the file.
         w.tile_entities.by_id_mut(sensor).unwrap().data = TeData::Logic {
             check: 2,
             on: true,
@@ -2861,7 +3140,7 @@ mod tests {
         assert_eq!(back.dd2_wave, 3);
         assert_eq!(back.dd2_spawn_hold, 90);
         // The loader re-arms every ACTIVE pillar to `ShieldStrengthTowerMax`
-        // (`WorldFile.cs:2237-2249`; the port's `wld/sections/flags.rs:632`
+        // (`WorldFile.cs:2261-2276`; the port's `wld/sections/flags.rs:632`
         // mirror), so the file's 4000 is clamped to the 50 the halved
         // (Moon-Lord-downed) maximum reads.
         assert_eq!(back.tower_shield_nebula, 50);
@@ -2894,12 +3173,18 @@ mod tests {
                 stack: 12
             }))
         );
+        // `TELogicSensor.WriteExtraData` (`TELogicSensor.cs:381-388`) writes
+        // only `(byte)logicCheck` + `On`, and `ReadExtraData` (`:390-397`)
+        // reads back only those two; `CountedData` (`:37`) is runtime-only, so
+        // a loaded sensor keeps the field's default `0` (the 15 write → 0 read
+        // in `wld/sections/tile_entities.rs:183-187,469-477`). The disk round
+        // trip therefore restores check/on but restarts the grace.
         assert_eq!(
             back.tile_entities.get_by_id(sensor).unwrap().data,
             TeData::Logic {
                 check: 2,
                 on: true,
-                counted: 15
+                counted: 0
             }
         );
         assert_eq!(back.tile_entities.get_at(8, 8).map(|e| e.id), Some(pylon));
@@ -2909,7 +3194,7 @@ mod tests {
     #[test]
     fn s1_j_7_rain_round_trips_load_after_quit() {
         // The C#'s save-time snapshot rides the flags block
-        // (`_tempRaining`/`_tempRainTime`/`_tempMaxRain`, `WorldFile.cs:1312-1314`;
+        // (`_tempRaining`/`_tempRainTime`/`_tempMaxRain`, `WorldFile.cs:1329-1331`;
         // `SetTempToOngoing` `:1058-1060` refreshes the temps before the write) and
         // `SetOngoingToTemps` (`:159-162`) restores it on load — load-after-quit
         // keeps the rain event (`Main.cloudAlpha` comes back as `maxRaining`).
@@ -2929,7 +3214,7 @@ mod tests {
     #[test]
     fn s1_f_16_the_queen_slime_flag_round_trips() {
         // `NPC.downedQueenSlime` rides the vanilla `.wld` flags block
-        // (`WorldFile.cs:1396`) and the Skeleton Merchant's rank gate reads
+        // (`WorldFile.cs:1413`) and the Skeleton Merchant's rank gate reads
         // it (`Chest.cs:3428`); the port's v15 tail carries the same bit.
         let mut w = World::new("Test".into(), 64, 48);
         w.downed_queen_slime = true;
@@ -2951,7 +3236,7 @@ mod tests {
     }
 
     /// W4-g87 — the three town-pet license world flags (`NPC.boughtCat`/
-    /// `boughtDog`/`boughtBunny`, `WorldFile.cs:1392-1394`) ride the v18 tail.
+    /// `boughtDog`/`boughtBunny`, `WorldFile.cs:1409-1411`) ride the v18 tail.
     /// All three survive the save/load; a pre-v18 file loads them false.
     #[test]
     fn w4_g87_the_pet_license_flags_round_trip_in_v18() {
@@ -2965,10 +3250,22 @@ mod tests {
         assert!(back.bought_cat, "boughtCat survives");
         assert!(back.bought_dog, "boughtDog survives");
         assert!(back.bought_bunny, "boughtBunny survives");
-        // A pre-v18 file (the 3-byte tail truncated, the version patched)
-        // loads all three false — the vanilla's own reset arm.
+        // A pre-v18 file: cut the whole v18 head, the dungeon pair and the
+        // v18+ trailers, so the buffer genuinely ends after the v17 fishron
+        // byte. (The old `- 3` only clipped the v23 footer; the downgrade
+        // seam then re-serialised the World at v23, so the fixture was never
+        // pre-v18 — a15-tw04-6.)
         let mut v17 = buf.clone();
-        v17.truncate(v17.len() - 3);
+        v17.truncate(
+            v17.len()
+                - (115
+                    + 8
+                    + EMPTY_CLAIMABLE_TRAILER
+                    + EMPTY_CREATIVE_TRAILER
+                    + EMPTY_ANGLER_TRAILER
+                    + V22_FLAGS_LEN
+                    + v23_tail_len(&v17)),
+        );
         downgrade(&mut v17, 17);
         let (back, _) = parse(&v17).unwrap();
         assert!(!back.bought_cat, "a pre-v18 file resets boughtCat");
@@ -2979,11 +3276,15 @@ mod tests {
     #[test]
     fn w4_c43_the_world_identity_round_trips_in_v18() {
         // W4-c43: the v18 tail carries the `.wld` header's identity fields
-        // (`WorldFile.cs:1225-1227` + `SaveWorldFlags:1250-1251`) — a
+        // (`WorldFile.cs:1242-1244` + `SaveWorldFlags:1267-1268`) — a
         // `.trwld` round trip used to drop them (the audit's placeholder
         // finding, research/42).
         let mut w = World::new("Test".into(), 32, 32);
-        w.generator_version = 140_015_933_8497; // `CreateMetadata:603`
+        // The generator stamp is identity metadata: the C# writes
+        // 1413044240385 (`WorldFile.cs:607`, `Main.cs:230`) and every C#
+        // consumer tests `!= 0` / `>= 777389080577`
+        // (`WorldFileData.cs:103-105`).
+        w.generator_version = 1_413_044_240_385;
         w.unique_id = [1, 2, 3, 4, 5, 6, 7, 0x48, 0x89, 10, 11, 12, 13, 14, 15, 16];
         w.world_id = 0x1234_5678;
         w.creation_time = 0x48DF_4506_E391_C000u64 as i64; // the fixture clock
@@ -2999,7 +3300,17 @@ mod tests {
         // A pre-v18 file (the block truncated, the version patched) loads the
         // `World::new` zeros — the values the pre-W4-c43 saves carried.
         let mut v17 = buf.clone();
-        v17.truncate(v17.len() - v18_tail_len(&v17) - 8 - 115); // d109 pair + v18 head
+        v17.truncate(
+            v17.len()
+                - v18_tail_len(&v17)
+                - V22_FLAGS_LEN
+                - EMPTY_ANGLER_TRAILER
+                - EMPTY_CREATIVE_TRAILER
+                - EMPTY_CLAIMABLE_TRAILER
+                - v23_tail_len(&v17)
+                - 8
+                - 115,
+        ); // d109 pair + v18 head
         downgrade(&mut v17, 17);
         let (back, _) = parse(&v17).unwrap();
         assert_eq!(back.generator_version, 0);
@@ -3011,12 +3322,20 @@ mod tests {
 
     #[test]
     fn w4_c43_the_created_identity_stamp_follows_create_metadata() {
-        // `WorldFile.CreateMetadata` (`WorldFile.cs:600-604`): the stamp sets
-        // the version literal, a v4-shaped GUID and a Utc-kind CreationTime.
+        // `WorldFile.CreateMetadata` (`WorldFile.cs:594-618`) sets the version
+        // literal and a v4-shaped GUID; its CreationTime is `DateTime.Now`
+        // (`:604`, Kind Local → `ToBinary` bit 63), while `LastPlayed` is
+        // `DateTime.UtcNow` (`:1268`). The port's Utc-kind stamp (bit 62) is a
+        // documented deviation (`clock.rs:8-14`, ANALYSIS "The save files'
+        // wall clock"), not C# behaviour (a15-tw04-13).
         let mut w = World::new("Test".into(), 32, 32);
         let mut rng = crate::unified_random::UnifiedRandom::new(1234);
         crate::wld::stamp_created_identity(&mut w, &mut rng);
-        assert_eq!(w.generator_version, crate::wld::WORLD_GENERATOR_VERSION);
+        // The literal (not the same constant) so the stamp is actually pinned.
+        // The C# `CreateMetadata` writes 1413044240385 (`WorldFile.cs:607`,
+        // `Main.cs:230`); the port stamps the same literal, pinned here
+        // directly (not via the constant) so a constant regression is caught.
+        assert_eq!(w.generator_version, 1_413_044_240_385);
         assert_eq!(w.unique_id[7] & 0xF0, 0x40, "the GUID version nibble is 4");
         assert_eq!(w.unique_id[8] & 0xC0, 0x80, "the RFC-4122 variant bits");
         assert_ne!(w.creation_time & (0x4000_0000_0000_0000u64 as i64), 0, "Utc kind");
@@ -3046,8 +3365,9 @@ mod tests {
         // the fixed flags block + four empty colour counts + one empty
         // entity count + the five empty v7..v11 counts (20) + the ore
         // presence (1) + the v12 masks (10) + EMPTY_V16_TAIL (signs/plates
-        // + v14 rain + v15 + v16 + v17 + the v18 UNION head 115).
-        buf.truncate(buf.len() - (v18_tail_len(&buf) + 2 + V6_FLAGS_LEN + 4 * 4 + 4 + 5 * 4 + 1 + 10 + EMPTY_V16_TAIL));
+        // + v14 rain + v15 + v16 + v17 + the v18 UNION head 115 + the v18+
+        // trailers (claimable/creative/angler/v22/v23)).
+        buf.truncate(buf.len() - (v18_tail_len(&buf) + 2 + V6_FLAGS_LEN + 4 * 4 + 5 * 4 + 1 + 10 + EMPTY_V16_TAIL + EMPTY_CLAIMABLE_TRAILER + EMPTY_CREATIVE_TRAILER + EMPTY_ANGLER_TRAILER + V22_FLAGS_LEN + v23_tail_len(&buf)));
         downgrade(&mut buf, 5);
         let (back, _chests) = parse(&buf).unwrap();
         assert!(!back.hard_mode);
@@ -3096,7 +3416,7 @@ mod tests {
 
     #[test]
     fn dw_2_2_the_chests_round_trip_in_v7() {
-        // DW-2.2: the v7 tail carries `SaveChests`'s shape (`WorldFile.cs:1606-1676`)
+        // DW-2.2: the v7 tail carries `SaveChests`'s shape (`WorldFile.cs:1632-1702`)
         // — the anchor, the name (the effective one, renamed or default) and the
         // slots, including interior airs (the implicit-air compression) and the
         // prefixed items.
@@ -3354,7 +3674,7 @@ mod tests {
     #[test]
     fn dw_2_4_the_bestiary_counts_round_trip_in_v9() {
         // DW-2.4: the v9 tail carries `NPCKillsTracker.Save`'s counts
-        // (the credit-id string + int32, `NPCKillsTracker.cs:59-70`) — the
+        // (the credit-id string + int32, `NPCKillsTracker.cs:60-71`) — the
         // vanilla's world-file section; the port had them on the `.trplayer`
         // sidecar, and that line stays the back-compat fallback.
         let mut w = World::new("Test".into(), 32, 32);
@@ -3470,7 +3790,7 @@ mod tests {
     #[test]
     fn dw_2_5_the_town_npcs_round_trip_in_v10() {
         // DW-2.5: the v10 tail carries `SaveNPCs`'s block-B record shape
-        // (`WorldFile.cs:1703-1750`): the kind, the given name, the pixel
+        // (`WorldFile.cs:1740-1761`): the kind, the given name, the pixel
         // position, the homeless flag and the home tile — the vanilla's
         // per-world town roster (the port's internal kind ids).
         let mut w = World::new("Test".into(), 32, 32);
@@ -3649,7 +3969,7 @@ mod tests {
     fn dw_2_6_a_v10_payload_loads_default_tiers() {
         // DW-2.6: a v10 payload (the version field patched) carries no ore
         // section — the World keeps the static defaults (the C#'s reset arm,
-        // `WorldFile.cs:796-814`), which is exactly the pre-fix state.
+        // `WorldFile.cs:2376-2381`), which is exactly the pre-fix state.
         let mut w = World::new("Test".into(), 32, 32);
         let side = WorldSide {
             chests: Vec::new(),
@@ -3711,7 +4031,7 @@ mod tests {
     #[test]
     fn the_five_surface_bg_styles_round_trip() {
         // `SaveWorldFlags` writes `WorldGen.corruptBG`/`jungleBG`/`hallowBG`/
-        // `crimsonBG` at `WorldFile.cs:1319-1323` and `mushroomBG` at `:1375`;
+        // `crimsonBG` at `WorldFile.cs:1336-1340` and `mushroomBG` at `:1392`;
         // `LoadWorldFlags` reads them back at `:2211-2218` and `:2219-2221`.
         let mut w = World::new("Test".into(), 32, 32);
         w.corrupt_bg_style = 3;
@@ -3741,7 +4061,7 @@ mod tests {
     #[test]
     fn w4_g70_the_forest_set_block_round_trips_in_v18() {
         // `Main.treeX[0..3]` + `WorldGen.treeBG1..4` ride the vanilla flags
-        // block (`WorldFile.cs:1255-1258` / `:1319`, `:1376-1379`); the
+        // block (`WorldFile.cs:1270-1272` / `:1335`, `:1394-1396`); the
         // port's v18 UNION head carries the same values at the A3 offsets
         // [0..16] (research/218 §1-FULL.2).
         let mut w = World::new("Test".into(), 64, 48);
@@ -3759,7 +4079,17 @@ mod tests {
         // patched) keeps the `WorldGen.Reset` defaults (`World::new`):
         // dividers at maxTilesX, all four styles 0.
         let mut v17 = buf.clone();
-        v17.truncate(v17.len() - v18_tail_len(&v17) - 8 - 115);
+        v17.truncate(
+            v17.len()
+                - v18_tail_len(&v17)
+                - V22_FLAGS_LEN
+                - EMPTY_ANGLER_TRAILER
+                - EMPTY_CREATIVE_TRAILER
+                - EMPTY_CLAIMABLE_TRAILER
+                - v23_tail_len(&v17)
+                - 8
+                - 115,
+        );
         downgrade(&mut v17, 17);
         let (back, _) = parse(&v17).unwrap();
         assert_eq!(back.tree_x, [64, 64, 64]);
@@ -3789,7 +4119,17 @@ mod tests {
         let mut old = Vec::new();
         let w0 = World::new("Test".into(), 32, 32);
         write_world(&mut old, &w0, &WorldSide::default()).unwrap();
-        old.truncate(old.len() - v18_tail_len(&old) - 8 - 115);
+        old.truncate(
+            old.len()
+                - v18_tail_len(&old)
+                - V22_FLAGS_LEN
+                - EMPTY_ANGLER_TRAILER
+                - EMPTY_CREATIVE_TRAILER
+                - EMPTY_CLAIMABLE_TRAILER
+                - v23_tail_len(&old)
+                - 8
+                - 115,
+        );
         downgrade(&mut old, 17);
         let (back17, _) = parse(&old).unwrap();
         assert_eq!(
@@ -3800,7 +4140,7 @@ mod tests {
     // ---- W4-d109: the v18 framing-variants block (the save half of S1-A-3) ----
 
     /// B03: v24 dropped the dense variants block (the C# resets and re-rolls
-    /// the runtime bits, `SaveWorldTiles` `WorldFile.cs:1432-1604`), so a
+    /// the runtime bits, `SaveWorldTiles` `WorldFile.cs:1450-1629`), so a
     /// current file loads `variants_from_save == false`. The v18..v23 reader
     /// still restores the block; the downgrade seam's v23 re-encode exercises
     /// that path, including both 2-bit fields (a wall variant of 3).
@@ -3868,10 +4208,12 @@ mod tests {
         }
         w.downed_fishron = true;
         let mut buf = Vec::new();
-        write_world(&mut buf, &w, &WorldSide::default()).unwrap();
-        // Downgrade the version to 17. A v24 buffer has no dense v18 block to
-        // peel (`v18_tail_len` is 0); the old reader re-rolls the bits.
+        // Build a genuine v23 buffer: it carries the dense v18 variants block
+        // (a v24 buffer does not, so `v18_tail_len` would be 0 and the
+        // truncation a no-op — a15-tw04-7). The old reader re-rolls the bits.
+        write_world_at(&mut buf, &w, &WorldSide::default(), 23).unwrap();
         let v18 = v18_tail_len(&buf);
+        assert!(v18 > 0, "a v23 file carries the dense variants block");
         downgrade(&mut buf, 17);
         buf.truncate(buf.len().saturating_sub(v18));
         let (back, _) = parse(&buf).unwrap();
@@ -3921,7 +4263,7 @@ mod tests {
         assert_eq!(a, b);
     }
 
-    // --- `Main.GetPlayerPathFromName`'s duplicate-name walk (`Main.cs:4820-4845`)
+    // --- `Main.GetPlayerPathFromName`'s duplicate-name walk (`Main.cs:5080-5105`)
 
     /// A scratch Players dir for the suffix-walk tests. Unique per call (the
     /// test binary's pid + a counter), so the parallel tests cannot collide.
@@ -3947,7 +4289,7 @@ mod tests {
     }
 
     /// The first character keeps the bare name, and the sanitizer rules are
-    /// unchanged (`:4822-4829`: `.`/`*` → `_`, the invalid set → `-`,
+    /// unchanged (`:5082-5089`: `.`/`*` → `_`, the invalid set → `-`,
     /// spaces → `_`).
     #[test]
     fn get_player_path_keeps_a_free_name_unchanged() {
@@ -3962,7 +4304,7 @@ mod tests {
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
-    /// A taken name walks `2, 3, 4, …` (`:4835-4843`): the second character
+    /// A taken name walks `2, 3, 4, …` (`:5097-5102`): the second character
     /// becomes `Zealot2.plr`, the third `Zealot3.plr`, rather than overwriting.
     #[test]
     fn get_player_path_suffixes_duplicates_in_order() {
@@ -3987,7 +4329,7 @@ mod tests {
     }
 
     /// The `while` stops at the FIRST free number, so a gap is reused
-    /// (`:4837-4841`): `Zealot.plr` + `Zealot3.plr` resolve to `Zealot2.plr`.
+    /// (`:5097-5101`): `Zealot.plr` + `Zealot3.plr` resolve to `Zealot2.plr`.
     #[test]
     fn get_player_path_reuses_the_first_number_gap() {
         let dir = player_path_scratch("suffix-gap");
@@ -4001,7 +4343,7 @@ mod tests {
     }
 
     /// The number is appended to the whole sanitized stem with no separator
-    /// (`text += num`, `:4842`), so the empty-ish names still walk: `""` →
+    /// (`text += num`, `:5102`), so the empty-ish names still walk: `""` →
     /// `.plr` → `2.plr` → `3.plr`, and a dotted name keeps the concatenation
     /// order (`Zealot_v1` → `Zealot_v12`).
     #[test]
@@ -4040,10 +4382,10 @@ mod tests {
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
-    // --- K5-2 / D1-1: `Main.GetWorldPathFromName` (`Main.cs:4847-4871`) ------
+    // --- K5-2 / D1-1: `Main.GetWorldPathFromName` (`Main.cs:5107-5131`) ------
 
     /// The world-name sanitizer: invalid filename chars → `-`, spaces → `_`,
-    /// then `.` → `_` (`Main.cs:4851-4855`). On Windows `*` is in
+    /// then `.` → `_` (`Main.cs:5111-5115`). On Windows `*` is in
     /// `Path.GetInvalidFileNameChars()`, so it takes the `-` arm (the C#
     /// `Replace("*","_")` only fires on Unix); `A:B*C` → `A-B-C`.
     #[test]
@@ -4059,7 +4401,7 @@ mod tests {
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
-    /// `Main.GetWorldPathFromName`'s `\\.\` guard (`Main.cs:4853-4856`): a
+    /// `Main.GetWorldPathFromName`'s `\\.\` guard (`Main.cs:5118-5121`): a
     /// reserved Windows device name gets `_` appended, so `CON` is not the
     /// console device. Case-insensitive, `CON.txt` already lost its dot.
     #[test]
@@ -4085,7 +4427,7 @@ mod tests {
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
-    /// A taken world name walks `2, 3, 4, …` (`:4859-4867`): the second world
+    /// A taken world name walks `2, 3, 4, …` (`:5122-5130`): the second world
     /// becomes `Name2.trwld`, never overwriting the first (K5-2 data loss).
     /// The walk reuses the first gap, exactly like the player path.
     #[test]
@@ -4131,7 +4473,7 @@ mod tests {
     }
 
     /// W5 worldselect: v23 duplicates `CreationTime`/`LastPlayed` into the
-    /// fixed prefix (`WorldFile.cs:1250-1251`), so the world-select listing
+    /// fixed prefix (`WorldFile.cs:1267-1268`), so the world-select listing
     /// reads them from the 8 KiB header without the tile body. A pre-v23
     /// payload keeps the 0 sentinels (the C# fs fallback, `:305-317`).
     #[test]
@@ -4200,7 +4542,7 @@ mod tests {
     }
 
     /// D5-1 — the `.trwld` v21 Angler section: `Main.anglerWhoFinishedToday`
-    /// (the C#'s count + name list, `WorldFile.cs:1329-1333`) plus the port's
+    /// (the C#'s count + name list, `WorldFile.cs:1346-1350`) plus the port's
     /// SP-collapsed `anglerQuestFinished`/`anglerQuestTurnedIn` booleans
     /// survive a reload of a port-native world; a pre-v21 file loads the
     /// empty/false set (and `App::new`'s `WorldGen.cs:6833-6836` derive still
@@ -4230,7 +4572,7 @@ mod tests {
     }
 
     /// T21-2 — the `.trwld` v22 saved/unlocked seller booleans
-    /// (`WorldFile.cs:1294,1336-1338,1373,1399-1406`): the five `saved*`
+    /// (`WorldFile.cs:1311,1353-1355,1390,1416-1423`): the five `saved*`
     /// rescue flags and the eight `unlocked*Spawn` seller unlocks survive a
     /// reload of a port-native world.
     #[test]
@@ -4252,22 +4594,22 @@ mod tests {
         let mut buf = Vec::new();
         write_world(&mut buf, &w, &WorldSide::default()).unwrap();
         let (back, _) = parse(&buf).unwrap();
-        assert!(back.saved_wizard, "savedWizard :1294");
-        assert!(back.saved_stylist, "savedStylist :1336");
-        assert!(back.saved_tax_collector, "savedTaxCollector :1337");
-        assert!(back.saved_golfer, "savedGolfer :1338");
-        assert!(back.saved_bartender, "savedBartender :1373");
-        assert!(back.unlocked_merchant_spawn, "unlockedMerchantSpawn :1399");
+        assert!(back.saved_wizard, "savedWizard :1311");
+        assert!(back.saved_stylist, "savedStylist :1353");
+        assert!(back.saved_tax_collector, "savedTaxCollector :1354");
+        assert!(back.saved_golfer, "savedGolfer :1355");
+        assert!(back.saved_bartender, "savedBartender :1390");
+        assert!(back.unlocked_merchant_spawn, "unlockedMerchantSpawn :1416");
         assert!(
             back.unlocked_demolitionist_spawn,
-            "unlockedDemolitionistSpawn :1400"
+            "unlockedDemolitionistSpawn :1417"
         );
-        assert!(back.unlocked_party_girl, "unlockedPartyGirlSpawn :1401");
-        assert!(back.unlocked_dye_trader_spawn, "unlockedDyeTraderSpawn :1402");
-        assert!(back.unlocked_truffle_spawn, "unlockedTruffleSpawn :1403");
-        assert!(back.unlocked_arms_dealer_spawn, "unlockedArmsDealerSpawn :1404");
-        assert!(back.unlocked_nurse_spawn, "unlockedNurseSpawn :1405");
-        assert!(back.unlocked_princess, "unlockedPrincessSpawn :1406");
+        assert!(back.unlocked_party_girl, "unlockedPartyGirlSpawn :1418");
+        assert!(back.unlocked_dye_trader_spawn, "unlockedDyeTraderSpawn :1419");
+        assert!(back.unlocked_truffle_spawn, "unlockedTruffleSpawn :1420");
+        assert!(back.unlocked_arms_dealer_spawn, "unlockedArmsDealerSpawn :1421");
+        assert!(back.unlocked_nurse_spawn, "unlockedNurseSpawn :1422");
+        assert!(back.unlocked_princess, "unlockedPrincessSpawn :1423");
     }
 
     /// T21-2 back-compat: an already-written v21 file ends at the Angler
@@ -4328,6 +4670,33 @@ mod tests {
         w.force_halloween_for_today = true;
         w.force_xmas_for_today = true;
         w.manifest_json = "{\"Version\":326,\"GitSHA\":\"abc\"}".into();
+        // The remaining v23 fields the same writer emits — the old witness
+        // only checked ~16 of the ~40 values (a15-tw04-10).
+        w.saved_mech = true;
+        w.downed_clown = true;
+        w.after_party_of_doom = true;
+        w.tree_style = [1, 2, 3, 4];
+        w.saved_angler = true;
+        w.angler_quest = 7;
+        w.fast_forward_to_dawn = true;
+        w.fast_forward_to_dusk = true;
+        w.downed_martians = true;
+        w.downed_ancient_cultist = true;
+        w.lunar_apocalypse_is_up = true;
+        w.sandstorm_happening = true;
+        w.sandstorm_time_left = 4321;
+        w.sandstorm_severity = 0.25;
+        w.sandstorm_intended_severity = 0.75;
+        w.dd2_downed_t1 = true;
+        w.dd2_downed_t2 = true;
+        w.dd2_downed_t3 = true;
+        w.combat_book_was_used = true;
+        w.downed_deerclops = true;
+        w.meteor_shower_count = 5;
+        w.coin_rain = 2;
+        w.extra_spawn_points = vec![(10, -20), (33, 44)];
+        w.downed_mech_boss_any = true;
+        w.set_seed_text("12345");
         let mut buf = Vec::new();
         write_world(&mut buf, &w, &WorldSide::default()).unwrap();
         assert_eq!(&buf[8..12], VERSION.to_le_bytes());
@@ -4346,6 +4715,24 @@ mod tests {
         assert_eq!(back.tree_tops, w.tree_tops);
         assert!(back.force_halloween_for_today && back.force_xmas_for_today);
         assert_eq!(back.manifest_json, w.manifest_json);
+        assert!(back.saved_mech && back.downed_clown && back.after_party_of_doom);
+        assert_eq!(back.tree_style, [1, 2, 3, 4]);
+        assert!(back.saved_angler);
+        assert_eq!(back.angler_quest, 7);
+        assert!(back.fast_forward_to_dawn && back.fast_forward_to_dusk);
+        assert!(back.downed_martians && back.downed_ancient_cultist);
+        assert!(back.lunar_apocalypse_is_up);
+        assert!(back.sandstorm_happening);
+        assert_eq!(back.sandstorm_time_left, 4321);
+        assert!((back.sandstorm_severity - 0.25).abs() < f32::EPSILON);
+        assert!((back.sandstorm_intended_severity - 0.75).abs() < f32::EPSILON);
+        assert!(back.dd2_downed_t1 && back.dd2_downed_t2 && back.dd2_downed_t3);
+        assert!(back.combat_book_was_used && back.downed_deerclops);
+        assert_eq!(back.meteor_shower_count, 5);
+        assert_eq!(back.coin_rain, 2);
+        assert_eq!(back.extra_spawn_points, vec![(10, -20), (33, 44)]);
+        assert!(back.downed_mech_boss_any);
+        assert_eq!(back.seed_text, "12345");
 
         // A v22-shaped file (the v23 tail peeled, the version patched) loads
         // the World::new defaults for every v23 field.

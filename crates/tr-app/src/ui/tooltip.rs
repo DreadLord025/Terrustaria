@@ -34,6 +34,12 @@ const MOUSE_TEXT_OFFSET: f32 = 14.0;
 /// product is not what the sprite batch sees.
 const TOOLTIP_BG: [f32; 4] = [21.0 / 255.0, 23.0 / 255.0, 74.0 / 255.0, 235.0 / 255.0];
 
+/// `Main.cs:42977-42979`: `new Color(23, 25, 81, 255) * 0.925f * 0.85f` — the
+/// same per-channel byte truncation as [`TOOLTIP_BG`], twice
+/// (`23*0.925 -> 21`, `21*0.85 -> 17`; `25 -> 23 -> 19`; `81 -> 74 -> 62`;
+/// `255 -> 235 -> 199`).
+const SIGN_HOVER_BG: [f32; 4] = [17.0 / 255.0, 19.0 / 255.0, 62.0 / 255.0, 199.0 / 255.0];
+
 /// The nine destination rectangles of `Utils.DrawInvBG` (`Utils.cs:2548-2572`): 10 px
 /// corners, the middle/corner cells stretched to fill, clamped to a 20x20 minimum
 /// (`Utils.cs:2555-2562`).
@@ -229,7 +235,9 @@ pub fn mouse_text_layout(
     if y + h + MOUSE_TEXT_MARGIN > screen.y {
         y = screen.y - h - MOUSE_TEXT_MARGIN;
     }
-    (x, y)
+    // The C# coordinates are `int`s (`:20225-20243`); truncate like
+    // [`item_tooltip_layout`].
+    (x as i32 as f32, y as i32 as f32)
 }
 
 /// One `MouseText` line height (`DynamicSpriteFont.MeasureString(...).Y`). The built-in
@@ -829,9 +837,12 @@ pub fn draw_item_tooltip(
     // plain arm. `Main.ThickMouse` adds `+6/+6` in both cases (`:20203-20207`;
     // the default `MouseBorderColor` makes it thick, `:66513-66514`).
     // `item_tooltip_layout` adds the remaining `+14` origin.
+    // `:20208-20211`: the carried-item `+34` X shift runs before the
+    // `HoverItem` arm (`:20213`), so the item tooltip inherits it too.
     let thick = if pulse.thick_mouse { 6.0 } else { 0.0 };
     let hacked_origin = if opaque_box { 2.0 } else { 0.0 };
-    let mouse = mouse + Vec2::splat(thick + hacked_origin);
+    let held = if pulse.holding_item { 34.0 } else { 0.0 };
+    let mouse = mouse + Vec2::new(thick + hacked_origin + held, thick + hacked_origin);
     let (rect, tx, ty) = item_tooltip_layout(mouse, w, h, screen, opaque_box);
     // `Main.cs:20398-20403`: the box draws only while the setting is on.
     if let Some(rect) = rect {
@@ -956,7 +967,14 @@ pub fn draw_mouse_text_block(
     let tint = pulse.text;
     let mut line_y = 0.0;
     for (text, color) in lines {
-        let line = [color[0] * tint, color[1] * tint, color[2] * tint, tint];
+        // The XNA `Color * float` byte multiply truncates per channel
+        // (`(byte)(c * num2)`, `:20406`) — the same cadence the item path uses.
+        let line = [
+            (color[0] * 255.0 * tint) as u8 as f32 / 255.0,
+            (color[1] * 255.0 * tint) as u8 as f32 / 255.0,
+            (color[2] * 255.0 * tint) as u8 as f32 / 255.0,
+            tint,
+        ];
         // `ChatManager.DrawColorCodedStringWithShadow` (`ChatManager.cs:333-344`)
         // at the `spread = 2` the interface text uses.
         for dir in [(-2.0f32, 0.0f32), (2.0, 0.0), (0.0, -2.0), (0.0, 2.0)] {
@@ -975,50 +993,31 @@ pub fn draw_mouse_text_block(
     }
 }
 
-/// Index of the slot drawn under `mouse`. Open inventory: the 10x5 grid at
-/// `inventoryScale = 0.85` (`Main.DrawInventory`). Closed: the hotbar, whose slots are
+/// Index of the slot drawn under `mouse` on the closed hotbar, whose slots are
 /// 52x52 scaled by `hotbarScale` and strided by 4 px (`GUIHotbarDrawInner`,
 /// `Main.cs:43613-43639`). Empty slots are not hoverable (`Main.cs:20213`).
+/// The open-inventory grid hit test lives in `inventory::HoverRef` (the
+/// `draw_hud` hover map), not here.
 pub fn hovered_slot(
     mouse: Vec2,
-    inventory_open: bool,
-    _selected: usize,
     hotbar_scales: &[f32; HOTBAR],
     inventory: &[ItemSlot; INV],
 ) -> Option<usize> {
     let hit = |x: f32, y: f32, s: f32| {
         mouse.x >= x && mouse.x <= x + s && mouse.y >= y && mouse.y <= y + s
     };
-    if inventory_open {
-        let inv_scale = 0.85f32;
-        let slot = 52.0 * inv_scale;
-        // `Main.cs:41024-41027`: `i` (columns) is the outer loop and `j` (rows) the
-        // inner one; the cell origin is `(int)(20f + i*56*scale)` — an int, so the
-        // hover rect truncates, it does not keep the fractional product.
-        for i in 0..10usize {
-            for j in 0..5usize {
-                let idx = i + j * 10;
-                let x = (20.0 + i as f32 * 56.0 * inv_scale) as i32 as f32;
-                let y = (20.0 + j as f32 * 56.0 * inv_scale) as i32 as f32;
-                if hit(x, y, slot) {
-                    return (inventory[idx].count > 0).then_some(idx);
-                }
-            }
+    // `GUIHotbarDrawInner` (`Main.cs:43614-43639`): the closed hotbar shares
+    // the draw pass's per-slot geometry — `slot::closed_hotbar_metrics` gives
+    // the row `y`, the truncated x advance and the untruncated hover size the
+    // C# hit test compares against (`Main.mouseX <= num + Width * scale`).
+    let mut x = 20.0;
+    for i in 0..HOTBAR {
+        let scale = hotbar_scales[i].clamp(0.75, 1.0);
+        let (y, advance, size) = slot::closed_hotbar_metrics(scale);
+        if hit(x, y, size) {
+            return (inventory[i].count > 0).then_some(i);
         }
-    } else {
-        // `GUIHotbarDrawInner` (`Main.cs:43614-43639`): the closed hotbar shares
-        // the draw pass's per-slot geometry — `slot::closed_hotbar_metrics` gives
-        // the row `y`, the truncated x advance and the untruncated hover size the
-        // C# hit test compares against (`Main.mouseX <= num + Width * scale`).
-        let mut x = 20.0;
-        for i in 0..HOTBAR {
-            let scale = hotbar_scales[i].clamp(0.75, 1.0);
-            let (y, advance, size) = slot::closed_hotbar_metrics(scale);
-            if hit(x, y, size) {
-                return (inventory[i].count > 0).then_some(i);
-            }
-            x += advance;
-        }
+        x += advance;
     }
     None
 }
@@ -1084,12 +1083,7 @@ pub fn draw_sign_hover_tooltip(
             w.trunc() + 20.0,
             30.0 * line_amount + 5.0 + 2.0,
         ];
-        let bg = [
-            23.0 / 255.0 * 0.925 * 0.85,
-            25.0 / 255.0 * 0.925 * 0.85,
-            81.0 / 255.0 * 0.925 * 0.85,
-            0.925 * 0.85,
-        ];
+        let bg = SIGN_HOVER_BG;
         draw_inv_bg(r, lookups, rect, bg);
     }
     for (l, line) in lines.iter().enumerate() {
@@ -1148,6 +1142,34 @@ mod tests {
         };
         let rows = item_tooltip_lines(1, &row, TooltipContext::default());
         assert!(rows.iter().any(|(t, _)| t == &format!("-2{boost}")));
+        // `:20804-20815` — the fishing rows: a pole prints
+        // `GameUI.PrecentFishingPower` (the vanilla typo key) then
+        // `GameUI.BaitRequired`; a bait item prints `GameUI.BaitPower`.
+        let row = crate::itemdata::ItemDef {
+            fishing_pole: 40,
+            ..*copper_pickaxe
+        };
+        let rows = item_tooltip_lines(1, &row, TooltipContext::default());
+        let fishing = crate::lang::game_ui_fmt("PrecentFishingPower", 40);
+        assert!(
+            rows.iter().any(|(t, _)| *t == fishing),
+            "the fishing-power row: {rows:?}"
+        );
+        let bait_required = crate::lang::game_ui("BaitRequired");
+        assert!(
+            rows.iter().any(|(t, _)| *t == bait_required),
+            "the bait-required row: {rows:?}"
+        );
+        let row = crate::itemdata::ItemDef {
+            bait: 50,
+            ..*copper_pickaxe
+        };
+        let rows = item_tooltip_lines(1, &row, TooltipContext::default());
+        let bait = crate::lang::game_ui_fmt("BaitPower", 50);
+        assert!(
+            rows.iter().any(|(t, _)| *t == bait),
+            "the bait-power row: {rows:?}"
+        );
     }
 
     use super::*;
@@ -1234,6 +1256,12 @@ mod tests {
             mouse_text_layout(Vec2::new(1590.0, 890.0), 50.0, 20.0, screen, false, false),
             (1600.0 - 50.0 - 40.0, 900.0 - 20.0 - 40.0)
         );
+        // A fractional measured width still lands on a `(int)` origin
+        // (`:20225-20243`): 1600 - 50.5 - 40 = 1509.5 -> 1509.
+        assert_eq!(
+            mouse_text_layout(Vec2::new(1590.0, 890.0), 50.5, 20.0, screen, false, false),
+            (1509.0, 840.0)
+        );
     }
 
     /// `Main.SettingsEnabled_OpaqueBoxBehindTooltips` (`Main.cs:20381-20403`):
@@ -1261,106 +1289,68 @@ mod tests {
     }
 
     #[test]
+    fn hovered_slot_hits_the_hotbar_slot_under_the_mouse() {
+        let mut inv: [ItemSlot; INV] =
+        std::array::from_fn(|_| ItemSlot { kind: 0, name: "", count: 0, prefix: 0 });
+        // All slots at scale 1.0: the first cell is (20, 20, 52) and the
+        // advance is 56 px (`GUIHotbarDrawInner`, `Main.cs:43614-43639`).
+        assert_eq!(
+            hovered_slot(Vec2::new(40.0, 40.0), &[1.0; HOTBAR], &inv),
+            None,
+            "an empty slot is not hoverable (Main.cs:20213)"
+        );
+        inv[0] = ItemSlot { kind: 9, name: "Wood", count: 5, prefix: 0 };
+        assert_eq!(
+            hovered_slot(Vec2::new(40.0, 40.0), &[1.0; HOTBAR], &inv),
+            Some(0)
+        );
+        // The second cell starts at x = 20 + 56 = 76.
+        inv[1] = ItemSlot { kind: 9, name: "Wood", count: 5, prefix: 0 };
+        assert_eq!(
+            hovered_slot(Vec2::new(100.0, 40.0), &[1.0; HOTBAR], &inv),
+            Some(1)
+        );
+        // Past the last slot (10 * 56 + 52 = 612) nothing hovers.
+        assert_eq!(
+            hovered_slot(Vec2::new(700.0, 40.0), &[1.0; HOTBAR], &inv),
+            None
+        );
+    }
+
+    #[test]
     fn hovered_slot_none_when_not_over_a_cell() {
         let inv: [ItemSlot; INV] =
         std::array::from_fn(|_| ItemSlot { kind: 0, name: "", count: 0, prefix: 0 });
-        assert_eq!(hovered_slot(Vec2::new(2.0, 2.0), false, 0, &[1.0; HOTBAR], &inv), None);
+        assert_eq!(hovered_slot(Vec2::new(2.0, 2.0), &[1.0; HOTBAR], &inv), None);
     }
 
-    /// The stat lines `item_tooltip_lines` builds for an item kind, in the
-    /// C#'s order (`Main.cs:20631-20800`).
-    fn stat_lines(kind: u16) -> Vec<String> {
-        let Some(d) = registry::get(kind) else {
-            return Vec::new();
-        };
-        let mut out = Vec::new();
-        if d.damage > 0 {
-            let suffix = match d.class {
-                registry::DamageClass::Melee => 2,
-                registry::DamageClass::Ranged => 3,
-                registry::DamageClass::Magic => 4,
-                registry::DamageClass::Summon => 53,
-                _ => 55,
-            };
-            out.push(format!("{}{}", d.damage, crate::lang::tip(suffix)));
-            if matches!(
-                d.class,
-                registry::DamageClass::Melee
-                    | registry::DamageClass::Ranged
-                    | registry::DamageClass::Magic
-            ) {
-                out.push(format!("{}{}", d.crit, crate::lang::tip(5)));
-            }
-            if d.use_style != 0 {
-                let tier = if d.use_animation <= 8 {
-                    6
-                } else if d.use_animation <= 20 {
-                    7
-                } else if d.use_animation <= 25 {
-                    8
-                } else if d.use_animation <= 30 {
-                    9
-                } else if d.use_animation <= 35 {
-                    10
-                } else if d.use_animation <= 45 {
-                    11
-                } else if d.use_animation <= 55 {
-                    12
-                } else {
-                    13
-                };
-                out.push(crate::lang::tip(tier));
-            }
-            let kb = if d.knock_back == 0.0 {
-            14
-        } else if d.knock_back <= 1.5 {
-            15
-        } else if d.knock_back <= 3.0 {
-            16
-        } else if d.knock_back <= 4.0 {
-            17
-        } else if d.knock_back <= 6.0 {
-            18
-        } else if d.knock_back <= 7.0 {
-            19
-        } else if d.knock_back <= 9.0 {
-            20
-        } else if d.knock_back <= 11.0 {
-            21
-        } else {
-            22
-        };
-        out.push(crate::lang::tip(kb));
-        }
-        if d.defense > 0 {
-            out.push(format!("{}{}", d.defense, crate::lang::tip(25)));
-        }
-        if d.pick > 0 {
-            out.push(format!("{}{}", d.pick, crate::lang::tip(26)));
-        }
-        if d.axe > 0 {
-            out.push(format!("{}{}", d.axe * 5, crate::lang::tip(27)));
-        }
-        if d.hammer > 0 {
-            out.push(format!("{}{}", d.hammer, crate::lang::tip(28)));
-        }
-        out
+    /// The production rows for an item kind without row 0 (the hover name):
+    /// the witnesses below pin `item_tooltip_lines` (`Main.cs:20631-20800`)
+    /// instead of a reimplementation.
+    fn stat_rows(kind: u16) -> Vec<String> {
+        let d = registry::get(kind).expect("a registered item kind");
+        item_tooltip_lines(kind, d, TooltipContext::default())
+            .into_iter()
+            .map(|(text, _)| text)
+            .skip(1)
+            .collect()
     }
 
     #[test]
     fn a_copper_shortsword_shows_damage_crit_use_time_and_a_knockback_word() {
-        // The Copper Shortsword (item 1907? — any registered sword) — the
-        // first row carries the damage and its class suffix through
-        // `LegacyTooltip.2` (melee), the crit row `LegacyTooltip.5`, then the
-        // use-time tier and the knockback word.
         // The Iron Shortsword (6): melee, damage 8, crit 0, useAnimation 12,
-        // knockBack 4 (`itemdata.rs`).
-        let lines = stat_lines(6);
-        assert_eq!(lines.len(), 4, "damage + crit + use time + knockback: {lines:?}");
-        assert_eq!(lines[0], format!("8{}", crate::lang::tip(2))); // melee suffix
-        assert_eq!(lines[1], format!("0{}", crate::lang::tip(5))); // crit
-        assert_eq!(lines[2], crate::lang::tip(7)); // useAnimation 12 -> the <=20 tier
-        assert_eq!(lines[3], crate::lang::tip(17)); // knockBack 4 -> the <=4 word (`Main.cs:20769-20772`)
+        // knockBack 4 (`itemdata.rs`). The four stat rows follow the hover
+        // name in the C#'s order (`Main.cs:20672-20801`); any `Item.ToolTip`
+        // description rows trail them.
+        let rows = stat_rows(6);
+        assert!(rows.len() >= 4, "damage + crit + use time + knockback: {rows:?}");
+        let expected = [
+            format!("8{}", crate::lang::tip(2)), // melee suffix
+            format!("0{}", crate::lang::tip(5)), // crit
+            crate::lang::tip(7),                 // useAnimation 12 -> the <=20 tier
+            crate::lang::tip(17), // knockBack 4 -> the <=4 word (`Main.cs:20769-20772`)
+        ];
+        assert_eq!(&rows[..4], expected.as_slice(), "{rows:?}");
     }
 
     #[test]
@@ -1368,17 +1358,35 @@ mod tests {
         // A pickaxe (pick > 0, axe 0) shows the pick row only.
         // The Iron Pickaxe (1): pick 43, axe 0 — the pick row shows, the axe
         // row does not (`itemdata.rs`).
-        let lines = stat_lines(1);
+        let rows = stat_rows(1);
         assert!(
-            lines.iter().any(|l| l.contains(&crate::lang::tip(26))),
-            "{lines:?}"
+            rows.iter().any(|l| l.contains(&crate::lang::tip(26))),
+            "{rows:?}"
         );
-        assert!(!lines.iter().any(|l| l.contains(&crate::lang::tip(27))));
+        assert!(!rows.iter().any(|l| l.contains(&crate::lang::tip(27))));
     }
 
     #[test]
     fn a_plain_block_has_no_stat_rows() {
-        assert!(stat_lines(2).is_empty());
+        // The Dirt Block (2): no damage/crit/use-time/knockback/tool rows.
+        // It still carries the generic rows every placeable material block
+        // does: `Main.cs:21324-21330` — `createTile > -1` and `consumable`
+        // print `Lang.tip[33]` ("Can be placed", `Legacy.json:775`) —
+        // and `:21342-21346` — `material` prints `Lang.tip[36]`
+        // ("Material", `Legacy.json:778`). The per-item `Item.ToolTip`
+        // description rows follow both (`:21362-21376`).
+        let rows = stat_rows(2);
+        let mut expected = vec![crate::lang::tip(33), crate::lang::tip(36)];
+        if let Some(text) = crate::lang::item_tooltip_text(2) {
+            expected.extend(text.split('\n').map(str::to_string));
+        }
+        assert_eq!(rows, expected, "{rows:?}");
+        for tool in [25, 26, 27, 28] {
+            assert!(
+                !rows.iter().any(|l| l.contains(&crate::lang::tip(tool))),
+                "{rows:?}"
+            );
+        }
     }
 
     /// W4-c24c — the Journey sacrifice row (`Main.cs:21318-21333`): the
@@ -2131,7 +2139,7 @@ mod tests {
     }
 
     /// `Main.cs:21152-21265`: the accessory prefixes print fixed green
-    /// rows — Hard 62 "+1 defense", Warding 66 "+20 mana" (the literal
+    /// rows — Hard 62 "+1 defense", Arcane 66 "+20 mana" (the literal
     /// space), Quick 2 67 "+2% critical strike chance".
     #[test]
     fn w4_e16_the_accessory_prefixes_print_the_fixed_rows() {

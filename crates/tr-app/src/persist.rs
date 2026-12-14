@@ -23,8 +23,8 @@
 //! 1. the unlock line — `usedAegisFruit usedGummyWorm usedAmbrosia
 //!    usedAegisCrystal usedArcaneCrystal usedGalaxyPearl` 0/1 (tokens
 //!    1-3 g89c's fruit-first positions kept; tokens 4/5/6 the crystal
-//!    trio in the vanilla `.plr` relative order `Player.cs:54781`/
-//!    `:54783`/`:54784`; token 7 RESERVED for DD2),
+//!    trio in the vanilla `.plr` relative order `Player.cs:55504`/
+//!    `:55506`/`:55507`; token 7 RESERVED for DD2),
 //! 2. the life-maxima pair — `statLifeMax statLifeMax2` (TWO tokens),
 //! 3. the mana-maxima pair — `statManaMax statManaMax2` (TWO tokens),
 //! 4. the artisan-bread flag line — `ateArtisanBread` 0/1 (ONE token,
@@ -32,14 +32,16 @@
 //! 5. the loadout index line — `currentLoadoutIndex equipShareFlags`
 //!    (TWO tokens, g55's block after bread),
 //! 6. three stored-set lines — each 20 armor kinds + 10 dye kinds +
-//!    10 hide flags + the set's 30-bit share word (41 tokens each),
+//!    10 hide flags + the set's 30-bit share word + the 20 armor + 10 dye
+//!    slot prefixes (71 tokens each; a pre-fix 41-token line loads every
+//!    prefix 0),
 //! 7. the biome-torch pair line — `unlockedBiomeTorches UsingBiomeTorches`
 //!    0/1 (TWO tokens, f33's pair, the v11 bump; appended AFTER the
 //!    loadout block per research/103 §6 rule 5 — the LAST post-dye line
 //!    is its self-identifying position; the pair is NOT unlock tokens —
-//!    `unlockedBiomeTorches` is the `:54777` `.plr` bool OUTSIDE the
+//!    `unlockedBiomeTorches` is the `:55500` `.plr` bool OUTSIDE the
 //!    260+ unlock block, and `UsingBiomeTorches` is the
-//!    `builderAccStatus[11]` toggle property, `Player.cs:3950-3964`).
+//!    `builderAccStatus[11]` toggle property, `Player.cs:3937-3951`).
 //!
 //! The reader tolerates every predecessor. v8/v9/v10/v11: the FIRST
 //! post-dye line is positionally the unlock line (g89b/g89c's contract;
@@ -91,123 +93,127 @@ pub struct SavedPlayer {
     pub x: f32,
     pub y: f32,
     pub hp: i32,
-    /// `Player.statMana` (`Player.cs:54774`'s write, `:55225`'s read
-    /// with the `:55231-55234` 400 clamp) — the live mana pool, the
+    /// `Player.statMana` (`Player.cs:55497`'s write, `:55949`'s read
+    /// with the `:55955-55958` 400 clamp) — the live mana pool, the
     /// header line's optional FOURTH token. `None` on files written
     /// before the token landed, so the loader leaves the live pool
     /// (hydrated from the `.plr`) untouched.
     pub mana: Option<i32>,
-    /// `Player.statLifeMax` / `statLifeMax2` (`Player.cs:54773`'s write,
-    /// `:55220-55224`'s read) — version 7 of the sidecar (W4-g88: the
+    /// `Player.statLifeMax` / `statLifeMax2` (`Player.cs:55496`'s write,
+    /// `:55944-55948`'s read) — version 7 of the sidecar (W4-g88: the
     /// Life Fruit's permanent +5 and the crystals' +20, `life_fruit.rs`
     /// / `crystals.rs`). Older files load `None` and the loader keeps
     /// the fresh-default maxima. `(permanent, effective)`.
     pub life_max: Option<(i32, i32)>,
-    /// `Player.statManaMax` / `statManaMax2` (`Player.cs:54775`'s write,
-    /// `:55226-55229`'s read clamp 200) — the v7 superset's mana pair
+    /// `Player.statManaMax` / `statManaMax2` (`Player.cs:55498`'s write,
+    /// `:55950-55954`'s read clamp 200) — the v7 superset's mana pair
     /// (W4-g88: the Mana Crystal's permanent +20). `None` on older
     /// files and on g89's flag-only v7. `(permanent, effective)`.
     pub mana_max: Option<(i32, i32)>,
-    /// `Player.usedAegisFruit` (`Player.cs:854`, save `:54782` / load
-    /// `:55256`) — version 7 of the sidecar (W4-g89's flag, g88's
+    /// `Player.usedAegisFruit` (`Player.cs:840`, save `:55505` / load
+    /// `:55980`) — version 7 of the sidecar (W4-g89's flag, g88's
     /// superset carries it at the SAME post-dye position); older files
     /// load with the unlock absent.
     pub used_aegis_fruit: bool,
-    /// `Player.usedGummyWorm` (`Player.cs:2074`, save `:54785` / load
-    /// `:55259`) — version 8 of the sidecar (W4-g89b `9bf03ede`), the
+    /// `Player.usedGummyWorm` (`Player.cs:846`, save `:55508` / load
+    /// `:55983`) — version 8 of the sidecar (W4-g89b `9bf03ede`), the
     /// SECOND token on the unlock line (the superset keeps g89b's
-    /// position). The permanent +3 fishing skill (`:12857-12860`).
+    /// position). The permanent +3 fishing skill (`:12940`).
     pub used_gummy_worm: bool,
-    /// `Player.usedAmbrosia` (`Player.cs:862`, save `:54786` / load
-    /// `:55260`) — version 9 of the sidecar (W4-g89c `78766306`), the
+    /// `Player.usedAmbrosia` (`Player.cs:848`, save `:55509` / load
+    /// `:55984`) — version 9 of the sidecar (W4-g89c `78766306`), the
     /// THIRD token on the unlock line (the superset keeps g89c's
     /// position). The permanent mining/placement speed
-    /// (`:12861-12866` — `pickSpeed -= 0.05f; tileSpeed += 0.05f;
-    /// wallSpeed += 0.05f`).
+    /// (`:12944`).
     pub used_ambrosia: bool,
-    /// `Player.usedAegisCrystal` (`Player.cs:852`, save `:54781` / load
-    /// `:55255`) — version 10 of the sidecar (the crystal fold: g90b
+    /// `Player.usedAegisCrystal` (`Player.cs:838`, save `:55504` / load
+    /// `:55979`) — version 10 of the sidecar (the crystal fold: g90b
     /// `e76ee133`'s flag, a6 `f23385e5`'s 5337 use arm), the FOURTH
     /// token on the unlock line (the vanilla `.plr` relative order among
     /// the crystal trio). The permanent +0.2 life-regen ramp
-    /// (`:19113-19116`). Older files load false (ctor `:56078`).
+    /// (`:19214`). Older files load false (ctor `:56805`).
     pub used_aegis_crystal: bool,
-    /// `Player.usedArcaneCrystal` (`Player.cs:856`, save `:54783` / load
-    /// `:55257`) — version 10 (g90b/a6), the FIFTH token on the unlock
-    /// line. The permanent mana-regen rows (`:19430-19433` delay −0.05 +
-    /// `:19453-19456` regen +statManaMax2/50). Older files load false
-    /// (ctor `:56080`).
+    /// `Player.usedArcaneCrystal` (`Player.cs:842`, save `:55506` / load
+    /// `:55981`) — version 10 (g90b/a6), the FIFTH token on the unlock
+    /// line. The permanent mana-regen rows (`:19538` delay −0.05 +
+    /// `:19561` regen +statManaMax2/50). Older files load false
+    /// (ctor `:56807`).
     pub used_arcane_crystal: bool,
-    /// `Player.usedGalaxyPearl` (`Player.cs:858`, save `:54784` / load
-    /// `:55258`) — version 10 (g90b/a6), the SIXTH token on the unlock
-    /// line. The permanent +0.03 luck (`:29142-29145`). g90b's shape
+    /// `Player.usedGalaxyPearl` (`Player.cs:844`, save `:55507` / load
+    /// `:55982`) — version 10 (g90b/a6), the SIXTH token on the unlock
+    /// line. The permanent +0.03 luck (`:29385`). g90b's shape
     /// kept: the Player field is the persistence owner; `update_luck`
     /// mirrors it into `LuckState.used_galaxy_pearl` (a6's use arm sets
     /// the LuckState field directly — the merger reconciles per
-    /// research/138). Older files load false (ctor `:56081`).
+    /// research/138). Older files load false (ctor `:56808`).
     pub used_galaxy_pearl: bool,
-    /// `Player.ateArtisanBread` (`Player.cs:2048`) — version 7 (W4-g90,
+    /// `Player.ateArtisanBread` (`Player.cs:2032`) — version 7 (W4-g90,
     /// folded into the superset as the FOURTH post-dye line); older files
-    /// load false (the ctor default, `Player.cs:56077`). The vanilla
-    /// persists it in the `.plr` (`Serialize:54779`, `Deserialize:55245`,
+    /// load false (the ctor default, `Player.cs:56804`). The vanilla
+    /// persists it in the `.plr` (`Serialize:55502`, `Deserialize:55969`,
     /// gate 256); the port's live-session sidecar carries it so the
     /// permanent +4 crafting reach survives a `.trwld` reload.
     pub ate_artisan_bread: bool,
-    /// `Player.unlockedBiomeTorches` (`Player.cs:2046`, save `:54777` /
-    /// load `:55241`, gate 229) — the Torch God's Favor permanent unlock
+    /// `Player.unlockedBiomeTorches` (`Player.cs:2030`, save `:55500` /
+    /// load `:55965`, gate 229) — the Torch God's Favor permanent unlock
     /// (W4-f33 `8a000407`'s pair, folded as the v11 torch line AFTER the
     /// loadout block — research/103 §2b). NOT an unlock-line token: the
     /// `.plr` writes it OUTSIDE the 260+ block. Older files load false.
     /// The use arm (5043) + the conversion consumers stay f33's lane.
     pub unlocked_biome_torches: bool,
-    /// `Player.UsingBiomeTorches` (`Player.cs:3950-3964` — the
+    /// `Player.UsingBiomeTorches` (`Player.cs:3937-3951` — the
     /// `unlockedBiomeTorches && builderAccStatus[11] == 0` property,
-    /// save `:54778` / load `:55242`) — the builder-toggle half of the
+    /// save `:55501` / load `:55966`) — the builder-toggle half of the
     /// f33 pair (v11). The restore writes the toggle through the
     /// property setter (`builder_acc_status[11]`), never a second
     /// field. Older files load false.
     pub using_biome_torches: bool,
-    /// `Player.CurrentLoadoutIndex` (`Player.cs:3207`) — version 7
+    /// `Player.CurrentLoadoutIndex` (`Player.cs:3194`) — version 7
     /// (W4-g55 `cde865fc`, folded AFTER the bread line per the superset
     /// contract); older files load on loadout 0. The active set rides the
     /// `armor`/`dye` lines; this is which of the three sets is live.
     pub current_loadout_index: usize,
-    /// `Player.Loadouts[3]` (`Player.cs:3200-3204`) — version 7 (W4-g55);
+    /// `Player.Loadouts[3]` (`Player.cs:3187-3192`) — version 7 (W4-g55);
     /// older files load three empty sets. Each stored set is 20 armor
-    /// kinds + 10 dye kinds + 10 hide flags + the 30-bit share word (the
-    /// sidecar keeps kinds, like the `armor`/`dye` lines — no
-    /// prefix/stack; `EquipmentLoadout.Serialize`,
-    /// `EquipmentLoadout.cs:31-45`).
+    /// kinds + 10 dye kinds + 10 hide flags + the 30-bit share word, plus
+    /// (a15-persist01-3) the 20 armor + 10 dye slot prefixes — the C#
+    /// `EquipmentLoadout.Serialize` writes each slot through
+    /// `Item.Serialize(writer, writeFavorite: true)`
+    /// (`EquipmentLoadout.cs:31-45`, `Item.cs:42102-42111`: type, stack,
+    /// prefix, favorited). A pre-fix 41-token line loads every prefix 0.
     pub loadouts: [crate::loadout::EquipmentLoadout; 3],
     /// The LIVE equip set's share flags (`Item.favorited` over armor[0..20]
     /// then dye[0..10]) — version 7 (W4-g55); older files load 0.
     pub equip_share_flags: u32,
     pub inventory: [(u16, u32); 50],
     pub coins: u64,
-    /// `Player.armor[0..3]` item ids — head, body, legs (0 = empty). Version 4
-    /// of the sidecar; older files load with all three empty.
+    /// `Player.armor[0..3]` item ids — head, body, legs (0 = empty), the
+    /// vanilla `type, prefix, favorited` triple per slot
+    /// (`Player.cs:55535-55540`). Version 4 of the sidecar; older files load
+    /// with all three empty.
     pub armor: [u16; 3],
     /// `Player.dye[0..10]` item ids (0 = empty) — version 6; older files load
     /// with all ten empty. The vanilla writes the dye array straight after
     /// the armor, `type, prefix, favorited` per slot without a stack
-    /// (`Player.cs:54818-54822`); the port keeps the kinds (the slot model
+    /// (`Player.cs:55541-55546`); the port keeps the kinds (the slot model
     /// carries no prefix/favorited) and restores each as a single stack.
     pub dye: [u16; 10],
     /// `Main.BestiaryTracker.Kills`' pairs — version 5; older files load
     /// with none. Vanilla keeps the same pairs in world-file section 11
     /// (`NPCKillsTracker.Save`, M6-SAVE-1's scope).
     pub kills: Vec<(String, i32)>,
-    /// `Player.extraAccessory` (`Player.cs:866`, the Demon Heart's permanent
-    /// sixth accessory slot, use-grant `:45197`) — version 7 of the sidecar
-    /// (W4-g87). The `.plr` half (`Serialize:54776`) is the f44 verify-sweep's
+    /// `Player.extraAccessory` (`Player.cs:852`, the Demon Heart's permanent
+    /// sixth accessory slot, use-grant `:45669`) — version 7 of the sidecar
+    /// (W4-g87). The `.plr` half (`Serialize:55499`) is the f44 verify-sweep's
     /// lane; this is the live-session `.trplayer` carrier. Older files load
     /// false. Rides the self-identifying `dh` line (the g88 research/103 §6
     /// rule-5 contract — a sentinel prefix, never a bare numeric line).
     pub extra_accessory: bool,
-    /// `Player.unlockedSuperCart` (`Player.cs:2052`, the Minecart Powerup's
-    /// permanent Super Cart unlock, use-grant `:45209`) — version 7 (W4-g87),
+    /// `Player.unlockedSuperCart` (`Player.cs:2036`, the Minecart Powerup's
+    /// permanent Super Cart unlock, use-grant `:45681`) — version 7 (W4-g87),
     /// the second token of the `dh` line. The `.plr` half is the super-cart
-    /// BitsByte (`Serialize:54914-54918`, f44's lane). Older files load false.
+    /// BitsByte (`Serialize:55638-55642`, load `:56436-56438`; f44's lane).
+    /// Older files load false.
     pub unlocked_super_cart: bool,
 }
 
@@ -215,12 +221,28 @@ pub fn player_path(world: &Path) -> PathBuf {
     world.with_extension("trplayer")
 }
 
+/// The character-scoped player-state sidecar:
+/// `<plr-folder>/<world-stem>.trplayer` (the [`map_path_for_player`]
+/// derivation). C# keeps the whole player state inside the per-character
+/// `.plr` (`Player.InternalSavePlayerFile`, `Player.cs:55440-55471`:
+/// `playerFile.Path`, no world-keyed player file), so the world-adjacent
+/// [`player_path`] stays only as the file-less session fallback — two
+/// characters on one world must not share one state file. Callers pass the
+/// active character's `.plr` path.
+pub fn player_path_for_player(world: &Path, player_path: &Path) -> PathBuf {
+    map_path_for_player(world, player_path).with_extension("trplayer")
+}
+
 /// `Item.netDefaults`' id normalisation (`Item.cs:49930-49933`, the
 /// `type >= ItemID.Count` branch the inventory loop mirrors at
-/// `Player.cs:55345-55355`): a kind the registry does not know (a foreign
-/// or future-file id) turns to air instead of a phantom `"Item"` slot.
+/// `Player.cs:55547-55553`): a kind the registry does not know (a foreign
+/// or future-file id) turns to air instead of a phantom `"Item"` slot. Also
+/// applies `FixAgainstExploit`'s banned-set gate (`Item.cs:41682-41686`:
+/// `ItemsThatShouldNotBeInInventory[type]` -> `TurnToAir()`).
 fn sanitize_kind(kind: u16) -> u16 {
-    if crate::registry::get(kind).is_some() {
+    if crate::registry::get(kind).is_some()
+        && !tr_core::wiring::ITEMS_THAT_SHOULD_NOT_BE_IN_INVENTORY.contains(&kind)
+    {
         kind
     } else {
         0
@@ -228,26 +250,48 @@ fn sanitize_kind(kind: u16) -> u16 {
 }
 
 /// One stored loadout slot from its kind: a single-stack item (the sidecar
-/// carries kinds only, like the `armor`/`dye` lines — no prefix/stack), or
-/// air for kind 0.
+/// carries kinds + prefixes, like the `armor`/`dye` lines — no stack), or
 /// air for kind 0 (W4-g55 `d2210b91`'s helper, folded verbatim).
 fn loadout_item(kind: u16) -> crate::item::ItemSlot {
-    if kind == 0 || crate::registry::get(kind).is_none() {
+    loadout_item_with_prefix(kind, 0)
+}
+
+/// [`loadout_item`] with the stored slot's prefix (a15-persist01-3): the C#
+/// `EquipmentLoadout.Serialize` writes each slot through
+/// `Item.Serialize(writer, writeFavorite: true)` (`EquipmentLoadout.cs:31-45`),
+/// and `Item.cs:42102-42111` writes `type, stack, prefix, favorited` — the
+/// prefix is part of the persisted slot. `FixAgainstExploit`
+/// (`Item.cs:41688-41695`) resets a prefix the item cannot roll.
+fn loadout_item_with_prefix(kind: u16, prefix: u16) -> crate::item::ItemSlot {
+    let kind = sanitize_kind(kind);
+    if kind == 0 {
         crate::item::EMPTY_SLOT
     } else {
         crate::item::ItemSlot {
             kind,
             name: crate::registry::name(kind),
             count: 1,
-            prefix: 0,
+            prefix: sanitize_prefix(kind, prefix),
         }
+    }
+}
+
+/// `Item.FixAgainstExploit`'s prefix reset (`Item.cs:41688-41695`): a prefix
+/// the kind cannot roll resets to 0 (`ResetPrefix`).
+fn sanitize_prefix(kind: u16, prefix: u16) -> u16 {
+    if prefix == 0 {
+        return 0;
+    }
+    match crate::prefix::rollable_prefixes(kind) {
+        Some(set) if set.contains(&prefix) => prefix,
+        _ => 0,
     }
 }
 /// W4-g56 — the void-vault favorites sidecar: `<world>.trvault` beside the
 /// `.trwld`/`.trplayer`. The C# rides `bank4.item[i].favorited` in the `.plr`
-/// (`Player.cs:54856-54862`, the favourited bool at release >= 255,
-/// `Deserialize:55495`; research/99 row 47) plus the `voidVaultInfo` BitsByte
-/// (`:54863`, gate 199, row 48). The port's `.plr` writer (`player_file.rs`)
+/// (`Player.cs:55579-55585`, the favourited bool at release >= 255,
+/// `Deserialize:56212-56222`; research/99 row 47) plus the `voidVaultInfo` BitsByte
+/// (`:55586`, gate 199, row 48). The port's `.plr` writer (`player_file.rs`)
 /// emits those rows at fresh-ctor defaults and its reader drops them — the
 /// full bank4 byte-shape is W4-f44's lane (`task/W4-f44-save-plr-2`, the
 /// `PlayerFile.bank4` model + the verify-sweep), and the live-session
@@ -268,10 +312,9 @@ pub fn vault_favorites_path(world: &Path) -> PathBuf {
 /// W4-g56 character-scoped vault-favorites path:
 /// `<player-folder>/<world-stem>.trvault` (the [`map_path_for_player`]
 /// derivation). C# stores `bank4.item[i].favorited` inside the character
-/// file (`Player.cs:54856-54862`), never the world, so the world-adjacent
+/// file (`Player.cs:55579-55585`), never the world, so the world-adjacent
 /// [`vault_favorites_path`] is only the no-character fallback: two
 /// characters on one world must not share one 40-bit mask.
-#[allow(dead_code)] // the save/load call sites switch in the compile-fix wave
 pub fn vault_favorites_path_for_player(world: &Path, player_path: &Path) -> PathBuf {
     map_path_for_player(world, player_path).with_extension("trvault")
 }
@@ -284,13 +327,37 @@ fn write_vault_favorites(
     for f in favorites {
         s.push(if *f { '1' } else { '0' });
     }
-    std::fs::write(path, s)
+    // One previous generation is kept and the live file is replaced
+    // atomically (`Player.cs:55453-55456`: the `.plr` writer copies the old
+    // file to `path + ".bak"` before truncating it), so a torn write can
+    // never leave the only copy half-written.
+    if path.exists() {
+        let _ = std::fs::copy(path, path.with_extension("trvault.bak"));
+    }
+    let tmp = path.with_extension("trvault.tmp");
+    std::fs::write(&tmp, s)?;
+    std::fs::rename(&tmp, path)
 }
 
 fn read_vault_favorites(path: &Path) -> Option<[bool; crate::bank::BANK_SLOTS]> {
+    // a15-persist01-9: the mask is fixed-width, so cap the read BEFORE
+    // slurping the file — a corrupted/huge file must not allocate unbounded.
+    // The writer emits exactly `BANK_SLOTS` bytes; a hand-edited file may add
+    // a CRLF.
+    const MAX_BYTES: u64 = crate::bank::BANK_SLOTS as u64 + 4;
+    if std::fs::metadata(path).ok()?.len() > MAX_BYTES {
+        return None;
+    }
     let s = std::fs::read_to_string(path).ok()?;
+    // Reject anything that is not exactly `BANK_SLOTS` of `0`/`1`: a
+    // truncated/garbled line is damage, not an all-false mask (the writer
+    // always emits the full row set).
+    let line = s.trim();
+    if line.len() != crate::bank::BANK_SLOTS || !line.chars().all(|c| c == '0' || c == '1') {
+        return None;
+    }
     let mut out = [false; crate::bank::BANK_SLOTS];
-    for (slot, ch) in out.iter_mut().zip(s.trim().chars()) {
+    for (slot, ch) in out.iter_mut().zip(line.chars()) {
         *slot = ch == '1';
     }
     Some(out)
@@ -305,7 +372,6 @@ pub fn save_vault_favorites(world: &Path, favorites: &[bool; crate::bank::BANK_S
 /// Character-scoped half of [`save_vault_favorites`] (see
 /// [`vault_favorites_path_for_player`]); the caller passes the active
 /// character's `.plr` path.
-#[allow(dead_code)] // the save call site switches in the compile-fix wave
 pub fn save_vault_favorites_for_player(
     world: &Path,
     player_path: &Path,
@@ -318,8 +384,9 @@ pub fn save_vault_favorites_for_player(
 }
 
 /// Read the vault favorites sidecar; `None` when absent (a fresh world keeps
-/// the all-false default). A short/garbled line loads the slots it can and
-/// defaults the rest (the back-compat shape the `.trplayer` reader uses).
+/// the all-false default). A malformed line (not exactly `BANK_SLOTS` `0`/`1`
+/// chars) is rejected as `None` instead of being read as an all-false mask, so
+/// damage is distinguishable from "nothing starred".
 pub fn load_vault_favorites(world: &Path) -> Option<[bool; crate::bank::BANK_SLOTS]> {
     read_vault_favorites(&vault_favorites_path(world))
 }
@@ -327,7 +394,6 @@ pub fn load_vault_favorites(world: &Path) -> Option<[bool; crate::bank::BANK_SLO
 /// Character-scoped half of [`load_vault_favorites`] (see
 /// [`vault_favorites_path_for_player`]); the caller passes the active
 /// character's `.plr` path.
-#[allow(dead_code)] // the load call site switches in the compile-fix wave
 pub fn load_vault_favorites_for_player(
     world: &Path,
     player_path: &Path,
@@ -349,13 +415,16 @@ pub fn map_path(world: &Path) -> PathBuf {
 }
 
 /// K5-7 — the explored-map sidecar for the **active player**:
-/// `<Players>/<plr-stem>/<world-stem>.map`, the port's stand-in for
-/// `WorldMap.TryGetMapPath`'s `playerFileData.Path` minus `.plr` +
-/// `WorldFileData.MapFileName` (`WorldMap.cs:233-242`). The C# name is the
-/// world's `WorldId`/`UniqueId` (`WorldFileData.cs:95-104`); the port's header
-/// carries neither, so the stable-mtime world **stem** is the documented
-/// stand-in. `player_path` is the `.plr`/`.trplayer` path, matching the C#'s
-/// `Substring(0, Length - 4)` folder derivation.
+/// `<Players>/<plr-stem>/<world-stem>.map` (the `.plr` folder plus the world
+/// file stem). The C# name is `playerFileData.Path` minus `.plr` +
+/// `WorldFileData.MapFileName` (`WorldMap.cs:233-242`), where `MapFileName` is
+/// the world's `UniqueId`/`WorldId` (`WorldFileData.cs:105-117`). The port
+/// DOES hold both ids (`World::world_id`/`unique_id`) and already writes the
+/// vanilla name on the save side (`tr_core::map::map_file_name`,
+/// `saveglue.rs:1091-1094`); this stem-keyed path is the `has_been_played`
+/// listing carrier and the no-player listing fallback, kept for the save-list
+/// probe (`ui/save_list.rs:304`). `player_path` is the `.plr`/`.trplayer` path,
+/// matching the C# `Substring(0, Length - 4)` folder derivation.
 pub fn map_path_for_player(world: &Path, player_path: &Path) -> PathBuf {
     let folder = player_path.with_extension("");
     let stem = world
@@ -375,15 +444,89 @@ pub fn save(
     kills: &[(String, i32)],
     equip_share_flags: u32,
 ) -> std::io::Result<()> {
+    write_player_state(
+        &player_path(world),
+        player,
+        inventory,
+        coins,
+        armor,
+        dye,
+        kills,
+        equip_share_flags,
+    )
+}
+
+/// Character-scoped half of [`save`] (see [`player_path_for_player`]); the
+/// caller passes the active character's `.plr` path so two characters on one
+/// world keep separate state files (`Player.cs:55440-55471` keys the whole
+/// player state on `playerFile.Path`).
+pub fn save_for_player(
+    world: &Path,
+    player_path: &Path,
+    player: &Player,
+    inventory: [(u16, u32); 50],
+    coins: u64,
+    armor: [u16; 3],
+    dye: &[u16; 10],
+    kills: &[(String, i32)],
+    equip_share_flags: u32,
+) -> std::io::Result<()> {
+    write_player_state(
+        &player_path_for_player(world, player_path),
+        player,
+        inventory,
+        coins,
+        armor,
+        dye,
+        kills,
+        equip_share_flags,
+    )
+}
+
+fn write_player_state(
+    file: &Path,
+    player: &Player,
+    inventory: [(u16, u32); 50],
+    coins: u64,
+    armor: [u16; 3],
+    dye: &[u16; 10],
+    kills: &[(String, i32)],
+    equip_share_flags: u32,
+) -> std::io::Result<()> {
+    // a15-persist02-2: never overwrite a sidecar written by a NEWER port.
+    // `read_player_state` returns `None` for an unknown version, so the caller
+    // treats such a file as absent — this version-blind writer would then
+    // truncate it on the next exit-save. Refuse instead and keep the newer
+    // file intact (the C# keeps it and reports `StatusID.LaterVersion`):
+    // `Player.cs:55812-55818`.
+    if let Ok(existing) = std::fs::read_to_string(file) {
+        let first = existing.lines().next().unwrap_or("").trim();
+        let version = match first.split_once(' ') {
+            Some((magic, v)) if magic == "TRPLAYER" => v.trim(),
+            _ => first,
+        };
+        if let Ok(v) = version.parse::<u32>() {
+            if v > 11 {
+                return Err(std::io::Error::new(
+                    std::io::ErrorKind::InvalidData,
+                    format!("refusing to overwrite newer player sidecar v{v}"),
+                ));
+            }
+        }
+    }
     // Version 11 SUPERSET (the module header's contract): the unlock
     // line first (`usedAegisFruit usedGummyWorm usedAmbrosia
     // usedAegisCrystal usedArcaneCrystal usedGalaxyPearl`,
-    // `Player.cs:54782`/`:54785`/`:54786` + the crystal trio
-    // `:54781`/`:54783`/`:54784` in the vanilla relative order), then
+    // `Player.cs:55505`/`:55508`/`:55509` + the crystal trio
+    // `:55504`/`:55506`/`:55507` in the vanilla relative order), then
     // the pairs, the bread flag, the loadout block and the f33
     // biome-torch pair line LAST (the v11 append).
+    // a15-persist02-3: line 1 carries the `TRPLAYER` magic before the bare
+    // version — a random text file that happens to start with a number is
+    // no longer indistinguishable from a player sidecar. The reader still
+    // accepts the bare legacy version as an explicitly marked fallback.
     let mut s = format!(
-        "11\n{} {} {} {}\n",
+        "TRPLAYER 11\n{} {} {} {}\n",
         player.x, player.y, player.hp, player.mana
     );
     for (kind, count) in inventory {
@@ -400,20 +543,20 @@ pub fn save(
     }
     s.push_str("\n");
     // Version 6: the dye slot kinds on their own line (the vanilla order —
-    // dye directly after armor, `Player.cs:54818-54822`).
+    // dye directly after armor, `Player.cs:55541-55546`).
     for kind in dye {
         s.push_str(&format!("{kind} "));
     }
     s.push_str("\n");
     // Version 10 SUPERSET (the module header's contract, the
     // g88⨉g89⨉g89b⨉g89c⨉g90⨉g55⨉g90b⨉a6 fold): the unlock line FIRST
-    // (g89c's fruit-first tokens 1-3 kept, `Player.cs:54782`/`:54785`/
-    // `:54786`; the crystal trio appends as tokens 4/5/6 in the vanilla
-    // `.plr` relative order `:54781`/`:54783`/`:54784` — the v10 bump
+    // (g89c's fruit-first tokens 1-3 kept, `Player.cs:55505`/`:55508`/
+    // `:55509`; the crystal trio appends as tokens 4/5/6 in the vanilla
+    // `.plr` relative order `:55504`/`:55506`/`:55507` — the v10 bump
     // per research/122 §3; token 7 reserved for DD2), then the
-    // life pair (`statLifeMax statLifeMax2`, `:54773`), then the mana pair
-    // (`statManaMax statManaMax2`, `:54775`), then the artisan-bread flag
-    // (`Player.ateArtisanBread`, `:54779`, W4-g90). Vanilla rides them all
+    // life pair (`statLifeMax statLifeMax2`, `:55496`), then the mana pair
+    // (`statManaMax statManaMax2`, `:55498`), then the artisan-bread flag
+    // (`Player.ateArtisanBread`, `:55502`, W4-g90). Vanilla rides them all
     // in the .plr; the port's live-session sidecar appends them after dye.
     s.push_str(&format!(
         "{} {} {} {} {} {}\n",
@@ -428,10 +571,12 @@ pub fn save(
     s.push_str(&format!("{} {}\n", player.mana_max_base, player.mana_max));
     s.push_str(&format!("{}\n", u8::from(player.ate_artisan_bread)));
     // Version 7 SUPERSET, the g55 fold (`d2210b91`): the loadout block
-    // AFTER the bread line (`Player.cs:3200-3207`). The index, the live
+    // AFTER the bread line (`Player.cs:3187-3194`). The index, the live
     // set's share word, then each stored set as 20 armor kinds + 10 dye
-    // kinds + 10 hide flags + its share word. Kinds only, like the
-    // armor/dye lines above (the sidecar carries no prefix/stack).
+    // kinds + 10 hide flags + its share word, and (a15-persist01-3) the 20
+    // armor prefixes + 10 dye prefixes appended after the share word
+    // (71 tokens) so a reforged accessory in a stored set returns with its
+    // prefix (`EquipmentLoadout.cs:31-45`, `Item.cs:42102-42111`).
     s.push_str(&format!("{} {}\n", player.current_loadout_index, equip_share_flags));
     for loadout in &player.loadouts {
         for item in loadout.armor {
@@ -443,30 +588,55 @@ pub fn save(
         for hide in loadout.hide {
             s.push_str(&format!("{} ", hide as u8));
         }
-        s.push_str(&format!("{}\n", loadout.favorited));
+        s.push_str(&format!("{} ", loadout.favorited));
+        // The slot prefixes (a15-persist01-3): 20 armor, then 10 dye, the
+        // same order as the kind rows above.
+        for item in loadout.armor {
+            s.push_str(&format!("{} ", item.prefix));
+        }
+        for item in loadout.dye {
+            s.push_str(&format!("{} ", item.prefix));
+        }
+        s.push('\n');
     }
     // Version 11 SUPERSET, the f33 fold (`8a000407`): the Torch God's
     // Favor biome-torch pair (`Player.unlockedBiomeTorches` /
-    // `UsingBiomeTorches`, `Player.cs:54777-54778` writes /
-    // `:55241-55242` reads, gate 229) appended AFTER the loadout block —
+    // `UsingBiomeTorches`, `Player.cs:55500-55501` writes /
+    // `:55965-55966` reads, gate 229) appended AFTER the loadout block —
     // the LAST post-dye line is its self-identifying position
     // (research/103 §6 rule 5's append rule; f33's own writer parked it
     // FIRST after dye, the superset reader's v7 torch-only recognition
     // loads that shape). The pair is NOT an unlock-line token — token 7
     // stays DD2-RESERVED; the toggle half rides the property getter
-    // (`builderAccStatus[11]`, `:3950-3964`).
+    // (`builderAccStatus[11]`, `:3937-3951`).
     s.push_str(&format!(
         "{} {}\n",
         u8::from(player.unlocked_biome_torches),
         u8::from(player.using_biome_torches())
     ));
-    std::fs::write(player_path(world), s)
+    std::fs::write(file, s)
 }
 
 pub fn load(world: &Path) -> Option<SavedPlayer> {
-    let s = std::fs::read_to_string(player_path(world)).ok()?;
+    read_player_state(&player_path(world))
+}
+
+/// Character-scoped half of [`load`] (see [`player_path_for_player`]).
+pub fn load_for_player(world: &Path, player_path: &Path) -> Option<SavedPlayer> {
+    read_player_state(&player_path_for_player(world, player_path))
+}
+
+fn read_player_state(file: &Path) -> Option<SavedPlayer> {
+    let s = std::fs::read_to_string(file).ok()?;
     let mut lines = s.lines();
-    let version = lines.next()?.trim();
+    let header = lines.next()?.trim();
+    // a15-persist02-3 — line 1 is `TRPLAYER <version>`; a file without the
+    // magic is only read when the bare legacy version number is the whole
+    // line (an explicitly marked fallback for the pre-magic fixtures).
+    let version = match header.split_once(' ') {
+        Some((magic, v)) if magic == "TRPLAYER" => v.trim(),
+        _ => header,
+    };
     let migrate = match version {
         // Version 4 adds the equipped armor line; 5 the bestiary kills; 6 the
         // dye kinds; 7 the SUPERSET post-dye block (the module header's
@@ -483,14 +653,16 @@ pub fn load(world: &Path) -> Option<SavedPlayer> {
         "1" | "2" => true,
         _ => return None,
     };
-    // A truncated/edited line keeps the readable prefix instead of
-    // discarding the whole sidecar (`Player.cs`'s binary reader has no
-    // "one bad token means a fresh character" mode).
-    let mut pos = lines.next().unwrap_or("").split_whitespace();
-    let x = pos.next().and_then(|t| t.parse().ok()).unwrap_or(0.0);
-    let y = pos.next().and_then(|t| t.parse().ok()).unwrap_or(0.0);
-    let hp = pos.next().and_then(|t| t.parse().ok()).unwrap_or(0);
-    // `Player.statMana` (`Player.cs:55225`, clamped to 400 at `:55231-55234`)
+    // The three core header tokens are mandatory: a garbled/truncated header
+    // fails the whole load instead of inventing a `(0, 0, 0)` spawn. The C#
+    // reader wraps the whole read in try/catch and returns a fresh Player
+    // with `StatusID.UnknownError` on any malformed read (`Player.cs:55795-
+    // 55845`); it never fabricates a position.
+    let mut pos = lines.next()?.split_whitespace();
+    let x: f32 = pos.next()?.parse().ok()?;
+    let y: f32 = pos.next()?.parse().ok()?;
+    let hp: i32 = pos.next()?.parse().ok()?;
+    // `Player.statMana` (`Player.cs:55949`, clamped to 400 at `:55955-55958`)
     // — the optional FOURTH header token; older files (the v1-v11 3-token
     // `x y hp` line) load `None` and keep the `.plr`-hydrated pool.
     let mana = pos
@@ -507,8 +679,17 @@ pub fn load(world: &Path) -> Option<SavedPlayer> {
         if migrate {
             kind = crate::registry::migrate_kind(kind);
         }
-        let count = inv_line.next().and_then(|c| c.parse().ok()).unwrap_or(0);
-        *slot = (sanitize_kind(kind), count);
+        let count: u32 = inv_line.next().and_then(|c| c.parse().ok()).unwrap_or(0);
+        // `FixAgainstExploit` (`Item.cs:41680-41696`): a stack over the
+        // item's `maxStack` is clamped on load.
+        let kind = sanitize_kind(kind);
+        // A banned/unknown kind is air (`TurnToAir`), so its stack is 0 too.
+        let count = if kind == 0 {
+            0
+        } else {
+            count.min(crate::registry::max_stack(kind))
+        };
+        *slot = (kind, count);
     }
     // The coin line was added after the original format; older files default to 0.
     let coins = lines
@@ -532,8 +713,11 @@ pub fn load(world: &Path) -> Option<SavedPlayer> {
         let count: usize = parts.next().and_then(|c| c.parse().ok()).unwrap_or(0);
         for _ in 0..count {
             let Some(id) = parts.next() else { break };
+            // A malformed pair skips only itself instead of truncating the
+            // tail: the writer escapes nothing, so one bad token must not
+            // discard the later pairs (the earlier ones are kept).
             let Some(value) = parts.next().and_then(|v| v.parse().ok()) else {
-                break;
+                continue;
             };
             kills.push((id.to_string(), value));
         }
@@ -550,10 +734,10 @@ pub fn load(world: &Path) -> Option<SavedPlayer> {
     // Version 7/8/9/10 SUPERSET (the module header's contract).
     // v8/v9/v10 (the current writer, the crystal fold): the FIRST
     // post-dye line is POSITIONALLY the unlock line — token 1 the aegis
-    // flag (`Player.cs:55256`), token 2 the gummy worm (`:55259`), token
-    // 3 the ambrosia (`:55260`), token 4 the aegis crystal (`:55255`),
-    // token 5 the arcane crystal (`:55257`), token 6 the galaxy pearl
-    // (`:55258`); short lines back-read (a v7 one-token line loads
+    // flag (`Player.cs:55980`), token 2 the gummy worm (`:55983`), token
+    // 3 the ambrosia (`:55984`), token 4 the aegis crystal (`:55979`),
+    // token 5 the arcane crystal (`:55981`), token 6 the galaxy pearl
+    // (`:55982`); short lines back-read (a v7 one-token line loads
     // worm/ambrosia/crystals false, a v8 two-token line loads
     // ambrosia/crystals false, a v9 three-token line loads the crystal
     // trio false — the v10 back-read), token 7+ is RESERVED (DD2) and
@@ -566,16 +750,17 @@ pub fn load(world: &Path) -> Option<SavedPlayer> {
     // lines, ALL one-token — research/135 §2's rule, positional
     // bread/crystal/arcane/pearl/gummy/ambrosia). Otherwise the FIRST
     // one-token line is the aegis flag (g89's line), the SECOND is the
-    // artisan-bread flag (g90's line, `:55245`).
+    // artisan-bread flag (g90's line, `:55969`).
     // Both versions: the FIRST two-token line after the unlock walk is
-    // the life pair (`:55220-55224`, permanent half clamps to 500), the
-    // SECOND the mana pair (`:55226-55229`, clamps to 200); the g55
+    // the life pair (`:55944-55948`, permanent half clamps to 500), the
+    // SECOND the mana pair (`:55950-55954`, clamps to 200); the g55
     // loadout block adds a THIRD two-token shape — the index/share line —
-    // identified by the 41-token stored-set lines that follow it (20
-    // armor + 10 dye + 10 hide + the share word,
+    // identified by the set lines that follow it (20 armor + 10 dye + 10
+    // hide + the share word, 41 tokens; the current writer appends the 30
+    // slot prefixes, 71 tokens,
     // `EquipmentLoadout.cs:31-45`): the two-token line directly BEFORE
     // the first set line is the index line, NOT a maxima pair
-    // (`Utils.Clamp` index to 0..2, `Player.cs:55720-55727`).
+    // (`Utils.Clamp` index to 0..2, `Player.cs:56447`).
     // v11 adds a FOURTH: the LAST non-empty two-token 0/1 line of the
     // post-dye block is the f33 biome-torch pair (the writer appends it
     // after the loadout block; a v10 file ends at the sets and loads
@@ -609,6 +794,10 @@ pub fn load(world: &Path) -> Option<SavedPlayer> {
     if matches!(version, "7" | "8" | "9" | "10" | "11") {
         // One stored-set line: ARMOR + DYE + HIDE kinds/flags + the word.
         const SET_TOKENS: usize = crate::inv::ARMOR + crate::inv::DYE + crate::loadout::HIDE + 1;
+        // a15-persist01-3 — the current writer appends the 20 armor + 10 dye
+        // slot prefixes AFTER the share word (71 tokens); a pre-fix line has
+        // 41 tokens and loads every prefix 0.
+        const SET_TOKENS_WITH_PREFIX: usize = SET_TOKENS + crate::inv::ARMOR + crate::inv::DYE;
         let mut post: Vec<Vec<&str>> = lines
             .map(|l| l.split_whitespace().collect::<Vec<_>>())
             .collect();
@@ -625,8 +814,8 @@ pub fn load(world: &Path) -> Option<SavedPlayer> {
                 used_gummy_worm = unlock.get(1).is_some_and(|t| *t == "1");
                 used_ambrosia = unlock.get(2).is_some_and(|t| *t == "1");
                 // The v10 crystal trio (g90b/a6): tokens 4/5/6 in the
-                // vanilla `.plr` relative order (`:54781`/`:54783`/
-                // `:54784`). A v9 three-token line back-reads all three
+                // vanilla `.plr` relative order (`:55504`/`:55506`/
+                // `:55507`). A v9 three-token line back-reads all three
                 // false (research/122 §3.1/§4.4).
                 used_aegis_crystal = unlock.get(3).is_some_and(|t| *t == "1");
                 used_arcane_crystal = unlock.get(4).is_some_and(|t| *t == "1");
@@ -649,7 +838,7 @@ pub fn load(world: &Path) -> Option<SavedPlayer> {
             && nonempty[0].iter().all(|t| *t == "0" || *t == "1");
         if v7_six_line {
             // g90b lane-7 (`e76ee133`): the `.plr` write order
-            // `:54781-54786` minus the g89 fruit, bread (`:54779`)
+            // `:55504-55509` minus the g89 fruit, bread (`:55502`)
             // leading — 135 §1's table, read positionally.
             ate_artisan_bread = nonempty[0][0] == "1";
             used_aegis_crystal = nonempty[1][0] == "1";
@@ -661,55 +850,65 @@ pub fn load(world: &Path) -> Option<SavedPlayer> {
             post.clear();
         } else if v7_torch_only {
             // f33 torch-only (`8a000407`): unlockedBiomeTorches /
-            // UsingBiomeTorches (`Player.cs:55241-55242`). A maxima
+            // UsingBiomeTorches (`Player.cs:55965-55966`). A maxima
             // pair's permanent half starts at 100/20 — an all-0/1
             // two-token lone line is unambiguously the torch pair.
             unlocked_biome_torches = nonempty[0][0] == "1";
             using_biome_torches = nonempty[0][1] == "1";
             post.clear();
         }
-        let set_start = post.iter().position(|t| t.len() == SET_TOKENS);
+        let set_start = post.iter().position(|t| {
+            t.len() == SET_TOKENS || t.len() == SET_TOKENS_WITH_PREFIX
+        });
         let idx_line = match set_start {
             Some(i) if i > 0 && post[i - 1].len() == 2 => Some(i - 1),
             _ => None,
         };
         // v11: the superset writer appends the f33 torch pair as the LAST
-        // post-dye line (`Player.cs:54777-54778` writes / `:55241-55242`
-        // reads). Recognise it by that append position rather than by a
-        // preceding 41-token set line: a v11 block whose set line did not
-        // survive (truncated/hand-edited) still loads its trailing 0/1
-        // pair instead of leaving it to the maxima walk. An all-0/1 pair
-        // cannot be a maxima pair (the permanent halves start at 100/20,
-        // the v7 torch-only rule), so the only collision is the index/share
-        // pair: without sets the writer's order is `… bread | index pair |
-        // torch pair` — a trailing pair that IS the index (the file ends
-        // there) keeps no torch line.
+        // post-dye line (`Player.cs:55500-55501` writes / `:55965-55966`
+        // reads). Anchor it STRUCTURALLY — the last all-0/1 two-token line
+        // that is not the loadout index/share pair — not by "the final
+        // line": a legacy v7 `dh <extra> <superCart>` sentinel (or any
+        // other trailing line) can follow the pair, and a bare
+        // `rposition(|t| !t.is_empty())` then missed the pair and fed it to
+        // the maxima walk. An all-0/1 pair cannot be a maxima pair (the
+        // permanent halves start at 100/20, the v7 torch-only rule), so the
+        // only collision is the index/share pair, excluded via `idx_line`.
         let torch_line = if version == "11" {
             let is_bool_pair =
                 |t: &[&str]| t.len() == 2 && t.iter().all(|tok| *tok == "0" || *tok == "1");
-            match post.iter().rposition(|t| !t.is_empty()) {
-                Some(last) if is_bool_pair(&post[last]) => {
-                    let has_set = post.iter().any(|t| t.len() == SET_TOKENS);
-                    if has_set {
-                        Some(last)
-                    } else {
-                        let idx = post.iter().position(|t| t.len() == 1).and_then(|bread| {
-                            post.iter()
-                                .enumerate()
-                                .skip(bread + 1)
-                                .find(|(_, t)| t.len() == 2)
-                                .map(|(n, _)| n)
-                        });
-                        match idx {
-                            Some(idx) => (last > idx).then_some(last),
-                            // No bread flag at all (a hand-truncated v11):
-                            // an all-0/1 pair cannot be a maxima pair, so
-                            // the trailing one is the torch line.
-                            None => Some(last),
-                        }
-                    }
+            let mut candidate = None;
+            for n in (0..post.len()).rev() {
+                if Some(n) != idx_line && !post[n].is_empty() && is_bool_pair(&post[n]) {
+                    candidate = Some(n);
+                    break;
                 }
-                _ => None,
+            }
+            if set_start.is_some() {
+                // With the 41-token set lines present the index pair is
+                // already excluded, so the trailing bool pair is the torch.
+                candidate
+            } else {
+                // No set line (a truncated/hand-edited v11): the writer's
+                // order is `… bread | index pair | torch pair`; the index
+                // pair can itself be all-0/1 (`0 0`), so only a pair AFTER
+                // the first two-token line following the bread flag is the
+                // torch line.
+                let idx = post.iter().position(|t| t.len() == 1).and_then(|bread| {
+                    post.iter()
+                        .enumerate()
+                        .skip(bread + 1)
+                        .find(|(_, t)| t.len() == 2)
+                        .map(|(n, _)| n)
+                });
+                match (candidate, idx) {
+                    (Some(last), Some(idx)) => (last > idx).then_some(last),
+                    // No bread flag at all (a hand-truncated v11): an
+                    // all-0/1 pair cannot be a maxima pair, so the trailing
+                    // one is the torch line.
+                    (Some(last), None) => Some(last),
+                    (None, _) => None,
+                }
             }
         } else {
             None
@@ -745,8 +944,8 @@ pub fn load(world: &Path) -> Option<SavedPlayer> {
                         continue;
                     };
                     // The permanent `statLifeMax`/`statManaMax` half clamps to
-                    // the C# read bound (`Player.cs:55220-55224`,
-                    // `:55226-55229`); the derived effective half
+                    // the C# read bound (`Player.cs:55944-55948`,
+                    // `:55950-55954`); the derived effective half
                     // (`statLifeMax2`/`statManaMax2`) is never read from a file
                     // or clamped by C# - it is reset to the permanent value in
                     // ResetEffects (`:18388-18389`) and then legitimately
@@ -762,14 +961,43 @@ pub fn load(world: &Path) -> Option<SavedPlayer> {
                         mana_max = Some((base.min(200), effective));
                     }
                 }
-                SET_TOKENS => {
+                SET_TOKENS | SET_TOKENS_WITH_PREFIX => {
                     if set_no < loadouts.len() {
                         let l = &mut loadouts[set_no];
+                        // a15-persist01-3: the 71-token shape appends the
+                        // armor/dye prefixes after the share word.
+                        let prefixed = toks.len() == SET_TOKENS_WITH_PREFIX;
                         for (i, item) in l.armor.iter_mut().enumerate() {
-                            *item = loadout_item(toks[i].parse().unwrap_or(0));
+                            let kind = toks[i].parse().unwrap_or(0);
+                            let prefix = if prefixed {
+                                toks[SET_TOKENS + i].parse().unwrap_or(0)
+                            } else {
+                                0
+                            };
+                            *item = loadout_item_with_prefix(kind, prefix);
                         }
                         for (j, item) in l.dye.iter_mut().enumerate() {
-                            *item = loadout_item(toks[crate::inv::ARMOR + j].parse().unwrap_or(0));
+                            let kind = toks[crate::inv::ARMOR + j].parse().unwrap_or(0);
+                            let prefix = if prefixed {
+                                toks[SET_TOKENS + crate::inv::ARMOR + j].parse().unwrap_or(0)
+                            } else {
+                                0
+                            };
+                            *item = loadout_item_with_prefix(kind, prefix);
+                        }
+                        // `EquipmentLoadout.FixLoadedData`'s
+                        // `FixLoadedData_EliminiateDuplicateAccessories`
+                        // (`Player.cs:56524-56542`): a duplicate accessory in
+                        // armor[3..10] turns to air.
+                        for i in 3..crate::inv::ARMOR {
+                            if l.armor[i].kind == 0 {
+                                continue;
+                            }
+                            for j in i + 1..crate::inv::ARMOR {
+                                if l.armor[j].kind == l.armor[i].kind {
+                                    l.armor[j] = crate::item::EMPTY_SLOT;
+                                }
+                            }
                         }
                         for (k, hide) in l.hide.iter_mut().enumerate() {
                             *hide = toks[crate::inv::ARMOR + crate::inv::DYE + k]
@@ -910,13 +1138,16 @@ mod tests {
     fn w4_g87_the_demon_heart_and_super_cart_dh_line_back_reads() {
         let world = World::new("t".into(), 32, 32);
         let mut p = Player::spawn(&world);
-        p.extra_accessory = true; // the Demon Heart use-grant (`:45197`)
-        p.unlocked_super_cart = true; // the Minecart Powerup grant (`:45209`)
+        p.extra_accessory = true; // the Demon Heart use-grant (`:45669`)
+        p.unlocked_super_cart = true; // the Minecart Powerup grant (`:45681`)
         let dir = crate::test_world_helpers::test_scratch("persist-g87-dh");
         let path = dir.join("tr-persist-g87.trwld");
         save(&path, &p, [(0, 0); 50], 0, [0, 0, 0], &[0; 10], &[], 0).unwrap();
         let text = std::fs::read_to_string(player_path(&path)).unwrap();
-        assert!(text.starts_with("11\n"), "the merged writer emits the v11 superset");
+        assert!(
+            text.starts_with("TRPLAYER 11\n"),
+            "the merged writer emits the v11 superset"
+        );
         assert!(!text.lines().any(|l| l.starts_with("dh ")), "the v7 line retired");
         let s = load(&path).expect("sidecar");
         assert!(!s.extra_accessory, "the sidecar no longer carries it");
@@ -954,7 +1185,7 @@ mod tests {
     }
 
     /// W4-g90: the v7 artisan-bread line round-trips — the permanent 5326
-    /// unlock (`Player.ateArtisanBread`, `Player.cs:2048`) survives the
+    /// unlock (`Player.ateArtisanBread`, `Player.cs:2032`) survives the
     /// sidecar save/load.
     #[test]
     fn the_artisan_bread_flag_round_trips() {
@@ -970,7 +1201,7 @@ mod tests {
     }
 
     /// W4-g90: a v6 sidecar (no bread line) loads false — the ctor default
-    /// (`Player.cs:56077`), the same version-gate shape as the dye line.
+    /// (`Player.cs:56804`), the same version-gate shape as the dye line.
     #[test]
     fn version_6_loads_with_no_bread() {
         let dir = crate::test_world_helpers::test_scratch("persist-v6-bread");
@@ -993,7 +1224,7 @@ mod tests {
     }
 
     /// W4-g90 lane 7: the five shimmer unlocks round-trip through the v7
-    /// flag block (`Player.cs:54781-54786` minus the g89-owned fruit).
+    /// flag block (`Player.cs:55504-55509` minus the g89-owned fruit).
     #[test]
     fn w4_g90_the_shimmer_unlocks_round_trip() {
         let world = World::new("t".into(), 32, 32);
@@ -1042,8 +1273,8 @@ mod tests {
     }
 
     /// W4-g89 — the permanent Aegis Fruit unlock round-trips through the
-    /// sidecar's unlock line (v7 wrote it; save `Player.cs:54782` / load
-    /// `:55256`): the flag survives the world reload, so the +4 booster
+    /// sidecar's unlock line (v7 wrote it; save `Player.cs:55505` / load
+    /// `:55980`): the flag survives the world reload, so the +4 booster
     /// (`:12853-12856`) resumes with the character.
     #[test]
     fn w4_g89_the_aegis_fruit_unlock_round_trips() {
@@ -1063,8 +1294,8 @@ mod tests {
     }
 
     /// W4-g89 — the Gummy Worm unlock rides the v8 unlock line's SECOND
-    /// token (`Player.usedGummyWorm`, save `Player.cs:54785` / load
-    /// `:55259`); a v7 file (one token) loads with the worm absent while
+    /// token (`Player.usedGummyWorm`, save `Player.cs:55508` / load
+    /// `:55983`); a v7 file (one token) loads with the worm absent while
     /// the fruit half still reads.
     #[test]
     fn w4_g89_the_gummy_worm_unlock_round_trips_and_v7_back_reads() {
@@ -1096,8 +1327,8 @@ mod tests {
     }
 
     /// W4-g89c — the Ambrosia unlock rides the v9 unlock line's THIRD
-    /// token (`Player.usedAmbrosia`, save `Player.cs:54786` / load
-    /// `:55260`); a v8 two-token line loads with the ambrosia absent while
+    /// token (`Player.usedAmbrosia`, save `Player.cs:55509` / load
+    /// `:55984`); a v8 two-token line loads with the ambrosia absent while
     /// both earlier halves still read.
     #[test]
     fn w4_g89c_the_ambrosia_unlock_round_trips_and_v8_back_reads() {
@@ -1130,8 +1361,8 @@ mod tests {
     }
 
     /// W4-g89i — the Aegis Crystal unlock rides the v10 unlock line's
-    /// FOURTH token (`Player.usedAegisCrystal`, save `Player.cs:54781` /
-    /// load `:55255`; the binding g88-v10 order crystal=4/arcane=5/pearl=6,
+    /// FOURTH token (`Player.usedAegisCrystal`, save `Player.cs:55504` /
+    /// load `:55979`; the binding g88-v10 order crystal=4/arcane=5/pearl=6,
     /// research/138 §6); a v9 three-token line loads with the crystal
     /// absent while all three earlier halves still read.
     #[test]
@@ -1192,7 +1423,7 @@ mod tests {
 
     /// W4-f33 — the Torch God's Favor biome-torch pair round-trips the v7
     /// sidecar line (`Player.unlockedBiomeTorches` / `UsingBiomeTorches`,
-    /// save `Player.cs:54777-54778` / load `:55241-55242`): the permanent
+    /// save `Player.cs:55500-55501` / load `:55965-55966`): the permanent
     /// unlock survives the world reload, so the biome torches resume with
     /// the character.
     #[test]
@@ -1344,8 +1575,8 @@ mod tests {
     }
 
     /// W4-g88: the v7 read clamps the permanent life cap at 500
-    /// (`Player.cs:55221-55224`) and the permanent mana cap at 200
-    /// (`:55227-55229`) — the superset block's both pairs.
+    /// (`Player.cs:55944-55948`) and the permanent mana cap at 200
+    /// (`:55950-55954`) — the superset block's both pairs.
     #[test]
     fn version_7_clamps_the_permanent_caps() {
         let dir = crate::test_world_helpers::test_scratch("persist-v7-clamp");
@@ -1498,7 +1729,7 @@ mod tests {
         let path = dir.join("tr-persist-v11-superset.trwld");
         save(&path, &p, [(0, 0); 50], 0, [0; 3], &[0; 10], &[], 1 << 5).unwrap();
         let text = std::fs::read_to_string(player_path(&path)).unwrap();
-        assert!(text.starts_with("11\n"), "the superset writer emits v11");
+        assert!(text.starts_with("TRPLAYER 11\n"), "the superset writer emits v11");
         let post_dye: Vec<&str> = text.lines().skip(7).collect();
         assert_eq!(post_dye.len(), 9, "unlock/life/mana/bread/index + 3 sets + torch");
         assert_eq!(
@@ -1764,8 +1995,8 @@ mod tests {
 
     /// The v10 fold witness: a SIX-token unlock line under version 10
     /// reads all six flags positionally — the crystal trio in the
-    /// vanilla `.plr` relative order (token 4 aegis-crystal `:54781`,
-    /// token 5 arcane `:54783`, token 6 pearl `:54784`).
+    /// vanilla `.plr` relative order (token 4 aegis-crystal `:55504`,
+    /// token 5 arcane `:55506`, token 6 pearl `:55507`).
     #[test]
     fn the_six_token_unlock_line_reads_under_v10() {
         let dir = crate::test_world_helpers::test_scratch("persist-v10-6tok");
@@ -1830,7 +2061,7 @@ mod tests {
     /// writer — ONE two-token 0/1 pair directly after dye) loads
     /// losslessly: no maxima pair can be all-0/1 (the permanent halves
     /// start at 100/20), so the lone all-boolean pair is unambiguously
-    /// the biome-torch pair (`Player.cs:55241-55242`).
+    /// the biome-torch pair (`Player.cs:55965-55966`).
     #[test]
     fn f33s_torch_only_v7_loads_positionally() {
         let dir = crate::test_world_helpers::test_scratch("persist-v7-f33");
@@ -1846,8 +2077,8 @@ mod tests {
         line.push_str("\n1 1\n"); // f33's pair: unlocked + using
         std::fs::write(player_path(&path), line).unwrap();
         let s = load(&path).expect("f33's v7 sidecar");
-        assert!(s.unlocked_biome_torches, "the :54777 unlock reads");
-        assert!(s.using_biome_torches, "the :54778 toggle reads");
+        assert!(s.unlocked_biome_torches, "the :55500 unlock reads");
+        assert!(s.using_biome_torches, "the :55501 toggle reads");
         assert_eq!(s.life_max, None, "NOT misparsed as the life pair");
         assert_eq!(s.mana_max, None);
         assert!(!s.used_aegis_fruit);
@@ -1921,7 +2152,7 @@ mod tests {
     /// The v11 fold witness: the toggle half rides the PROPERTY, not a
     /// second field — unlocked with the builder toggle OFF writes
     /// `1 0` (the getter's `builderAccStatus[11] == 0` gate,
-    /// `Player.cs:3950-3964`), and a locked player writes `0 0` even
+    /// `Player.cs:3937-3951`), and a locked player writes `0 0` even
     /// with slot 11 at 0 (the getter's unlock gate).
     #[test]
     fn the_torch_toggle_half_rides_the_property_getter() {
@@ -2050,7 +2281,7 @@ mod tests {
     }
 
     /// The fold witness: the index read clamps to 0..2 (`Utils.Clamp`,
-    /// `Player.cs:55720-55727`'s .plr read) — a corrupt index 9 loads 2.
+    /// `Player.cs:56447`'s .plr read) — a corrupt index 9 loads 2.
     #[test]
     fn the_loadout_index_clamps_on_read() {
         let dir = crate::test_world_helpers::test_scratch("persist-loadout-clamp");
@@ -2181,6 +2412,151 @@ mod tests {
             load_vault_favorites(&path).unwrap(),
             [false; crate::bank::BANK_SLOTS]
         );
+        // a15-persist01-9: a truncated/garbled line is rejected as `None`
+        // instead of being silently read as an all-false mask.
+        std::fs::write(vault_favorites_path(&path), "10").unwrap();
+        assert!(
+            load_vault_favorites(&path).is_none(),
+            "a short line is damage, not an all-false mask"
+        );
+        crate::test_world_helpers::remove_scratch(&dir);
+    }
+
+    /// a15-persist02-11: a garbled header fails the load instead of inventing
+    /// a `(0, 0, 0)` spawn (`Player.cs:55795-55845`: the C# aborts on a
+    /// malformed read and never fabricates a position).
+    #[test]
+    fn a_garbled_header_fails_the_load() {
+        let dir = crate::test_world_helpers::test_scratch("persist-bad-header");
+        let path = dir.join("tr-persist-bad-header.trwld");
+        std::fs::write(player_path(&path), "11\nnot a position\n").unwrap();
+        assert!(
+            load(&path).is_none(),
+            "a garbled header is not a (0,0,0) spawn"
+        );
+        crate::test_world_helpers::remove_scratch(&dir);
+    }
+
+    /// a15-persist02-12: a trailing legacy `dh` sentinel must not hide the
+    /// v11 biome-torch pair — the reader anchors the pair structurally (the
+    /// last all-0/1 two-token line), not as the literal last line.
+    #[test]
+    fn a_trailing_dh_line_does_not_hide_the_v11_torch_pair() {
+        let world = World::new("t".into(), 32, 32);
+        let mut p = Player::spawn(&world);
+        p.unlocked_biome_torches = true;
+        p.set_using_biome_torches(true);
+        let dir = crate::test_world_helpers::test_scratch("persist-torch-dh-tail");
+        let path = dir.join("tr-persist-torch-dh-tail.trwld");
+        save(&path, &p, [(0, 0); 50], 0, [0; 3], &[0; 10], &[], 0).unwrap();
+        let mut legacy = std::fs::read_to_string(player_path(&path)).unwrap();
+        legacy.push_str("dh 1 1\n");
+        std::fs::write(player_path(&path), legacy).unwrap();
+        let s = load(&path).expect("the dh-tailed v11 sidecar");
+        assert!(s.unlocked_biome_torches, "the torch unlock survives the tail");
+        assert!(s.using_biome_torches, "the toggle survives the tail");
+        assert!(s.extra_accessory, "the legacy dh sentinel still reads");
+        crate::test_world_helpers::remove_scratch(&dir);
+    }
+
+    /// a15-persist01-3: a stored loadout slot keeps its prefix through the
+    /// sidecar — `EquipmentLoadout.Serialize` writes `type/stack/prefix/
+    /// favorited` per slot (`EquipmentLoadout.cs:31-45`,
+    /// `Item.cs:42102-42111`); the pre-fix line carried kinds only, so a
+    /// reforged accessory in a stored set returned to base quality.
+    #[test]
+    fn a15_persist01_3_the_stored_loadout_keeps_its_prefix() {
+        let world = World::new("t".into(), 32, 32);
+        let mut p = Player::spawn(&world);
+        // Armor slots 3.. are the accessory/vanity slots — the loadout family
+        // that actually rolls prefixes. Pick any registered accessory kind
+        // plus one of its legal prefixes.
+        let kind = (1u16..5000)
+            .find(|&k| {
+                crate::prefix::rollable_prefixes(k)
+                    == Some(crate::prefix::PREFIXES_FOR_ACCESSORIES)
+            })
+            .expect("a prefixable accessory kind");
+        let prefix = crate::prefix::PREFIXES_FOR_ACCESSORIES[3];
+        p.loadouts[1].armor[3] = loadout_item_with_prefix(kind, prefix);
+        // A prefix the kind cannot roll resets on read (FixAgainstExploit).
+        let bad = loadout_item_with_prefix(kind, u16::MAX);
+        assert_eq!(bad.prefix, 0, "an unrollable prefix resets to 0");
+        let dir = crate::test_world_helpers::test_scratch("persist-loadout-prefix");
+        let path = dir.join("tr-persist-loadout-prefix.trwld");
+        save(&path, &p, [(0, 0); 50], 0, [0, 0, 0], &[0; 10], &[], 0).unwrap();
+        let s = load(&path).expect("v11 sidecar");
+        assert_eq!(s.loadouts[1].armor[3].kind, kind);
+        assert_eq!(s.loadouts[1].armor[3].prefix, prefix);
+        // A pre-fix 41-token set line still loads (every prefix 0).
+        let text = std::fs::read_to_string(player_path(&path)).unwrap();
+        let mut legacy = text
+            .lines()
+            .map(|l| {
+                let toks: Vec<&str> = l.split_whitespace().collect();
+                if toks.len() == 71 {
+                    toks[..41].join(" ")
+                } else {
+                    l.to_string()
+                }
+            })
+            .collect::<Vec<_>>()
+            .join("\n");
+        legacy.push('\n');
+        std::fs::write(player_path(&path), legacy).unwrap();
+        let old = load(&path).expect("the 41-token set line loads");
+        assert_eq!(old.loadouts[1].armor[3].kind, kind);
+        assert_eq!(
+            old.loadouts[1].armor[3].prefix, 0,
+            "a 41-token line carries no prefix"
+        );
+        crate::test_world_helpers::remove_scratch(&dir);
+    }
+
+    /// a15-persist02-3: line 1 carries the `TRPLAYER` magic, so a random text
+    /// file that happens to start with a number is no longer read as a player
+    /// sidecar. The bare legacy version stays a fallback (the pre-fix files).
+    #[test]
+    fn a15_persist02_3_the_header_carries_the_magic() {
+        let world = World::new("t".into(), 32, 32);
+        let p = Player::spawn(&world);
+        let dir = crate::test_world_helpers::test_scratch("persist-magic");
+        let path = dir.join("tr-persist-magic.trwld");
+        save(&path, &p, [(0, 0); 50], 0, [0, 0, 0], &[0; 10], &[], 0).unwrap();
+        let text = std::fs::read_to_string(player_path(&path)).unwrap();
+        assert!(text.starts_with("TRPLAYER 11\n"), "the magic rides line 1");
+        // A magic line naming an unsupported version fails the load.
+        std::fs::write(player_path(&path), "TRPLAYER 99\n1.0 2.0 100\n").unwrap();
+        assert!(load(&path).is_none(), "an unknown version is rejected");
+        // a15-persist02-2: the writer must not truncate that newer file — it
+        // refuses instead (`StatusID.LaterVersion`'s C# intent, `Player.cs:55812-55818`).
+        let newer = "TRPLAYER 99\n1.0 2.0 100\n".to_string();
+        let refused = save(&path, &p, [(0, 0); 50], 0, [0, 0, 0], &[0; 10], &[], 0);
+        assert!(refused.is_err(), "a newer sidecar is not overwritten");
+        assert_eq!(
+            std::fs::read_to_string(player_path(&path)).unwrap(),
+            newer,
+            "the newer file survives the refused save",
+        );
+        // The bare legacy version still loads (the marked fallback).
+        let mut legacy = String::from("11\n1.0 2.0 100\n");
+        for _ in 0..50 {
+            legacy.push_str("0 0 ");
+        }
+        legacy.push_str("\n0\n0 0 0\n0 \n");
+        for _ in 0..10 {
+            legacy.push_str("0 ");
+        }
+        legacy.push_str("\n0 0 0 0 0 0\n100 100\n20 20\n0\n0 0\n");
+        for _ in 0..3 {
+            for _ in 0..41 {
+                legacy.push_str("0 ");
+            }
+            legacy.push('\n');
+        }
+        legacy.push_str("0 0\n");
+        std::fs::write(player_path(&path), legacy).unwrap();
+        assert_eq!(load(&path).expect("the legacy bare version").x, 1.0);
         crate::test_world_helpers::remove_scratch(&dir);
     }
 }

@@ -1,7 +1,7 @@
 //! W4-f26 slice 7i — FindFrame extra wave 7i: the NEXT 4 TRULY
-//! unclaimed case ids of `NPC.FindFrame` (`NPC.cs:66684-77370`) after
+//! unclaimed case ids of `NPC.FindFrame` (`NPC.cs:67548-78323`) after
 //! the 7h slice — **646/647/648/649**, the first four gem bunnies
-//! (`ID/NPCID.cs:11969/:11971/:11973/:11975`). SMALL batch by design
+//! (`ID/NPCID.cs:12363/:12365/:12367/:12369`). SMALL batch by design
 //! (the 400-storm brief: 4 kinds, not the full seven-bunny run —
 //! 650/651/652 stay unclaimed for the next slice).
 //!
@@ -32,7 +32,7 @@
 //!   ZERO arms — the ONLY kind-name hits are the
 //!   `creative_sacrifices.rs`/`itemdata.rs`/`lang_tables.rs` data
 //!   rows, not arms; the d44 refresh-4 §6 rows for 646-649 still say
-//!   **UNCLAIMED** (`NPC.cs:76859-76862`).
+//!   **UNCLAIMED** (`NPC.cs:77811-77814`).
 //!
 //! Census: the 7h post-state **36 unclaimed** − 4 = **32 unclaimed**
 //! after this slice. The 32-id worklist: 634 (the RNG SporeBat — its
@@ -40,26 +40,26 @@
 //! 657-662 (6), 664, 667, 669, 671-677 (7), 687-689 (3), 691-696 (6).
 //!
 //! The arm — the hop group `case 46/47/303/337/443/464/540/614/
-//! 646-652` (`NPC.cs:76851-76904`, our labels `:76859-76862`; 540 is
+//! 646-652` (`NPC.cs:77803-77856`, our labels `:77811-77814`; 540 is
 //! the f27-claimed bunny twin — the VERBATIM ONE-group machine copy,
 //! the 7g/7h precedent; the wiring merge keeps one):
 //!
-//! * grounded (`vy == 0`): the ±1 direction flip (`:76868-76875`),
-//!   the idle row-0 zero + break (`:76876-76881`), the
+//! * grounded (`vy == 0`): the ±1 direction flip (`:77820-77827`),
+//!   the idle row-0 zero + break (`:77828-77833`), the
 //!   `|vx| * 1f` THEN `++` accumulator with the STRICT >6.0 step
-//!   (`:76882-76888`), the wrap at `row >= count` back to row **0**
-//!   (`:76889-76892` — the FULL 7 rows walk, NO count−1 decrement
+//!   (`:77834-77840`), the wrap at `row >= count` back to row **0**
+//!   (`:77841-77844` — the FULL 7 rows walk, NO count−1 decrement
 //!   (the squirrel's `:76497` decrement does NOT apply here) and NO
 //!   lift-to-start-row);
-//! * air: row **4** rising (`:76894-76898`) / row **6** falling
-//!   (`:76899-76903`), both counter-zeroed with the sprite UNTOUCHED
+//! * air: row **4** rising (`:77846-77850`) / row **6** falling
+//!   (`:77851-77855`), both counter-zeroed with the sprite UNTOUCHED
 //!   (the grounded-only flip). Unlike the squirrel arm the two air
 //!   checks are `else if (Y < 0)` / `else if (Y > 0)` — the vy != 0
 //!   gate makes the second condition redundant, same behaviour.
 //!
-//! `SetDefaults` gives all seven bunnies aiStyle 7 (`NPC.cs:17238-
-//! 17248`, the `type >= 646 && type <= 652` block, aiStyle at
-//! `:17242`) — the hop arm reads NO aiStyle at all (no dead branch to
+//! `SetDefaults` gives all seven bunnies aiStyle 7 (`NPC.cs:17282-
+//! 17293`, the `type >= 646 && type <= 652` block, aiStyle at
+//! `:17286`) — the hop arm reads NO aiStyle at all (no dead branch to
 //! document, unlike the squirrel's backpedal).
 //!
 //! Shape: the kinds are NOT in `NpcKind` yet (the roster wave owns
@@ -69,14 +69,14 @@
 //! by `cs_id`.
 //!
 //! RNG: NONE — the mechanical grep over the cited range
-//! (`:76851-76904`, 54 lines) = ZERO `Main.rand`/`.Next(`/`NextFloat`/
+//! (`:77803-77856`, 54 lines) = ZERO `Main.rand`/`.Next(`/`NextFloat`/
 //! `NextDouble`. World reads: NONE — the body reads only
 //! velocity/direction (the extra-7b FrameInput seam needs no
 //! resolved world booleans this wave).
 //!
 //! Row convention: frame ROW indices, not pixels (the C#'s `num`
-//! cancels). Frame counts `Main.npcFrameCount` (`Main.cs:67082`'s
-//! 697-entry initializer): 646-649 = **7** each (`:67148` entries
+//! cancels). Frame counts `Main.npcFrameCount` (`Main.cs:2047`'s
+//! 697-entry initializer): 646-649 = **7** each (`:2049-2050` entries
 //! 8-11) — counted entry-by-entry in
 //! [`FindFrameExtra7iKind::frame_count`] and cross-checked against
 //! `render/entities.rs::NPC_FRAME_COUNT` (all 697 slots re-diffed =
@@ -90,17 +90,17 @@
 /// (`ID/NPCID.cs`'s `public const short` rows).
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum FindFrameExtra7iKind {
-    /// `NPCID.GemBunnyAmethyst` = 646 (`NPCID.cs:11969`) — the hop
-    /// group (`NPC.cs:76859`).
+    /// `NPCID.GemBunnyAmethyst` = 646 (`NPCID.cs:12363`) — the hop
+    /// group (`NPC.cs:77811`).
     GemBunnyAmethyst,
-    /// `NPCID.GemBunnyTopaz` = 647 (`NPCID.cs:11971`) — the same
-    /// group (`NPC.cs:76860`).
+    /// `NPCID.GemBunnyTopaz` = 647 (`NPCID.cs:12365`) — the same
+    /// group (`NPC.cs:77812`).
     GemBunnyTopaz,
-    /// `NPCID.GemBunnySapphire` = 648 (`NPCID.cs:11973`) — the same
-    /// group (`NPC.cs:76861`).
+    /// `NPCID.GemBunnySapphire` = 648 (`NPCID.cs:12367`) — the same
+    /// group (`NPC.cs:77813`).
     GemBunnySapphire,
-    /// `NPCID.GemBunnyEmerald` = 649 (`NPCID.cs:11975`) — the same
-    /// group (`NPC.cs:76862`).
+    /// `NPCID.GemBunnyEmerald` = 649 (`NPCID.cs:12369`) — the same
+    /// group (`NPC.cs:77814`).
     GemBunnyEmerald,
 }
 
@@ -115,8 +115,8 @@ impl FindFrameExtra7iKind {
         }
     }
 
-    /// `Main.npcFrameCount[type]` (`Main.cs:67082`'s initializer,
-    /// counted entry-by-entry): 646-649 = 7 (`:67148` entries 8-11).
+    /// `Main.npcFrameCount[type]` (`Main.cs:2047`'s initializer,
+    /// counted entry-by-entry): 646-649 = 7 (`:2049-2050` entries 8-11).
     pub fn frame_count(self) -> u32 {
         7
     }
@@ -174,40 +174,40 @@ impl Default for FrameInput {
     }
 }
 
-/// `NPC.FindFrame` (`NPC.cs:66684`) for the extra-wave-7i kinds — one
-/// tick, the hop-group body (`NPC.cs:76866-76903`).
+/// `NPC.FindFrame` (`NPC.cs:67548`) for the extra-wave-7i kinds — one
+/// tick, the hop-group body (`NPC.cs:77818-77855`).
 pub fn find_frame_extra7i(kind: FindFrameExtra7iKind, s: &mut FrameState, i: &FrameInput) {
     if i.vy == 0.0 {
-        // `:76868-76875`.
+        // `:77820-77827`.
         if i.direction == 1 {
             s.sprite_dir = 1;
         }
         if i.direction == -1 {
             s.sprite_dir = -1;
         }
-        // `:76876-76881`.
+        // `:77828-77833`.
         if i.vx == 0.0 {
             s.row = 0;
             s.counter = 0.0;
             return;
         }
-        // `:76882-76888` — |vx| * 1f THEN ++, STRICT > 6.0.
+        // `:77834-77840` — |vx| * 1f THEN ++, STRICT > 6.0.
         s.counter += i.vx.abs() * 1.0;
         s.counter += 1.0;
         if s.counter > 6.0 {
             s.row += 1;
             s.counter = 0.0;
         }
-        // `:76889-76892` — the FULL-count wrap to 0 (no decrement).
+        // `:77841-77844` — the FULL-count wrap to 0 (no decrement).
         if s.row >= kind.frame_count() {
             s.row = 0;
         }
     } else if i.vy < 0.0 {
-        // `:76894-76898`.
+        // `:77846-77850`.
         s.counter = 0.0;
         s.row = 4;
     } else {
-        // `:76899-76903` (the C#'s `else if (Y > 0)` — the vy != 0
+        // `:77851-77855` (the C#'s `else if (Y > 0)` — the vy != 0
         // gate makes the condition redundant).
         s.counter = 0.0;
         s.row = 6;
@@ -244,7 +244,7 @@ mod tests {
     }
 
     /// The frame-count table agrees with the port's verbatim
-    /// `NPC_FRAME_COUNT` (`Main.cs:67082` initializer cross-check).
+    /// `NPC_FRAME_COUNT` (`Main.cs:2047` initializer cross-check).
     #[test]
     fn f26s7i_frame_counts_match_the_port_table() {
         let table = crate::render::entities::NPC_FRAME_COUNT;

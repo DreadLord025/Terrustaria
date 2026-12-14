@@ -62,6 +62,14 @@
 //! audit-landed, 4 absent** (731; the phaseblade pair; 756; the 978 trio
 //! term stays site 26's unreachable third kind, not a separate site).
 //!
+//! **Round 5 (the phaseblade pair, sites 35/36):** the 18 light-carrying
+//! `IsAPhaseblade` kinds (1059-1076, 1101/1102) now emit their centre +
+//! tile-above pair (`phase_blade_color`); the 1074 stays dark by the C#
+//! `type != 1074` gate. Accounting: **63 ported sites (59 in this feed +
+//! 4 rand-armed in the sim) / 67 light contributions, 2 audit-landed, 2
+//! absent** (731; 756). The 1101/1102 rainbow reads the palette at phase
+//! 0 until the feed carries `misc_counter` (the `draw.rs` follow-up).
+//!
 //! **The site register (all 67, in line order):**
 //!
 //! * `:16655` — site 1, the 870 Jack 'O Lantern's `FloodFillTile` +
@@ -189,14 +197,14 @@
 //!   mining states). PORTED — rowed by W4-d21.
 //! * `:39020`/`:39021` — sites 35/36, the phaseblade/phaser pair
 //!   `AddLight((int)(Center/16), r,g,b)` + the tile above (AI_003's
-//!   `IsAPhaseblade` block, `Item.GetPhaseColor·0.5`). Absent: no
-//!   1059-1072/1074-1076/1101/1102 row (round-4 re-probe: d75's part-5
-//!   census re-confirms the 19-kind set, `ProjectileID.cs:192`). Task
-//!   seed: the rows are `:10006-10058` (three arms: 38x38 / 46x46 /
+//!   `IsAPhaseblade` block, `Item.GetPhaseColor·0.5`). PORTED round 5 —
+//!   the rows are `data.rs:3678`/`:3691` (three arms: 38x38 / 46x46 /
 //!   the 1074 46x46, aiStyle 3, melee, penetrate −1, local immunity 10);
-//!   the colour is `Item.GetPhaseColor` (`Item.cs:49053-49168` — the
-//!   eight direct hues, the 1101/1102 `MultiLerp(miscCounterNormalized)`
-//!   cycle) and the 1074 lights NOTHING (`type != 1074` gate).
+//!   the colour is `Item.GetPhaseColor` (`Item.cs:41243-41300`; the
+//!   register anchor `:49053-49168` — the eight direct hues, the
+//!   1101/1102 `MultiLerp(miscCounterNormalized)` cycle, read at phase 0
+//!   here — the feed carries no counter, ANALYSIS) and the 1074 lights
+//!   NOTHING (`type != 1074` gate, `:39673`).
 //! * `:39783` — site 37, the storm-lightning's
 //!   `AddLight(Center, GetLightningColor·num9)` (AI_203, types
 //!   1091/1117/1122). PORTED — 1091/1117 rowed by W4-d21, 1122 by
@@ -966,8 +974,56 @@ pub(crate) fn proj_lights_a(
                 c[2] as f32 / 255.0 * 0.5,
             ],
         ));
+    } else if matches!(
+        p.kind,
+        1059..=1064 | 1065..=1070 | 1071 | 1072 | 1075 | 1076 | 1101 | 1102
+    ) {
+        // `:39669-39676` — AI_003's phaseblade/phaser pair, inside the
+        // `Sets.IsAPhaseblade` block (`ProjectileID.cs:33`, the 19-kind set):
+        // `color = Item.GetPhaseColor(type) * 0.5f` (the byte-truncating
+        // `Color * 0.5f`), then `AddLight((int)(Center.X / 16f),
+        // (int)(Center.Y / 16f), r, g, b)` and the SAME colour at
+        // `(int)(Center.Y / 16f) - 1`. The `type != 1074` gate (`:39673`)
+        // excludes the 1074 (it has a row but lights nothing). The
+        // 1101/1102 rainbow sabers read
+        // `Main.LocalPlayer.miscCounterNormalized` (`Item.cs:41289`); this
+        // feed carries no counter, so the pair reads its spawn phase (0) —
+        // the state-driven precedent (ANALYSIS).
+        let c = phase_blade_color(p.kind);
+        let rgb = [
+            (c[0] as f32 * 0.5) as u8 as f32 / 255.0,
+            (c[1] as f32 * 0.5) as u8 as f32 / 255.0,
+            (c[2] as f32 * 0.5) as u8 as f32 / 255.0,
+        ];
+        out.push((cx, cy, rgb));
+        out.push((cx, cy - 1, rgb));
     }
     out
+}
+
+/// `Item.GetPhaseColor(type)` (`Item.cs:41243-41300`): the nine-entry
+/// `_phaseColors` ramp (1059-1064, 1071, 1075, 1059 again — the phasers
+/// 1065-1070/1072/1076 share their blade's hue). Bytes are the
+/// `Color(float, float, float)` truncation (`(int)(v * 255)`, clamped — the
+/// 1.2/1.05 channels saturate at 255). The 1101/1102 rainbow pair is
+/// `Utils.MultiLerp(miscCounterNormalized, _phaseColors)`; the feed carries
+/// no `miscCounter`, so it reads the palette head (phase 0 = the 1059 blue).
+fn phase_blade_color(kind: u16) -> [u8; 3] {
+    match kind {
+        1059 | 1065 => [25, 127, 255],  // (0.1, 0.5, 1.2)
+        1060 | 1066 => [255, 51, 25],   // (1, 0.2, 0.1)
+        1061 | 1067 => [25, 255, 51],   // (0.1, 1, 0.2)
+        1062 | 1068 => [204, 25, 255],  // (0.8, 0.1, 1)
+        1063 | 1069 => [204, 229, 255], // (0.8, 0.9, 1)
+        1064 | 1070 => [204, 204, 0],   // (0.8, 0.8, 0)
+        1071 | 1072 => [229, 127, 0],   // (0.9, 0.5, 0)
+        1075 | 1076 => [255, 25, 102],  // (1.05, 0.1, 0.4)
+        1101 | 1102 => {
+            let c = crate::ui::slot::phase_color(kind, 0, false);
+            [c[0], c[1], c[2]]
+        }
+        _ => [255, 255, 255], // Color.White
+    }
 }
 
 /// `Projectile.GetCeleb2Color` (`Projectile.cs:52550-52563`): the
@@ -1457,21 +1513,58 @@ mod tests {
         // are below. The 465 cultist orb was rows-only owed at round 4 but
         // F8-1 rowed it (`data.rs:4700`) and wired its AI arm, so it now
         // lights (its witness is with the 466/580 arm above). What stays
-        // absent: the still-unrowed kinds — the 731 thunder staff (31), the
-        // phaseblades (35-36, the 19-kind set), the 756 sharp tears (62);
-        // the 978 Volcano's d12 row is aiStyle 189, not the trio's 117 (the
-        // third term unreachable); and the 248 FlowerPowPetal (aiStyle 1,
-        // never reaches AI_196) plus the 973/972 sword beams (rowed by
-        // d19/d20 but with NO light arm — the wave-1 register misattributed
-        // sites 45/46 to them). A slot carrying any of them feeds no light.
+        // absent: the still-unrowed kinds — the 731 thunder staff (31) and
+        // the 756 sharp tears (62); the 978 Volcano's d12 row is aiStyle
+        // 189, not the trio's 117 (the third term unreachable); and the 248
+        // FlowerPowPetal (aiStyle 1, never reaches AI_196) plus the 973/972
+        // sword beams (rowed by d19/d20 but with NO light arm — the wave-1
+        // register misattributed sites 45/46 to them). The phaseblades
+        // (sites 35/36) now LIGHT — their witness is the pair test below;
+        // only the 1074 stays dark, by the C# `type != 1074` gate. A slot
+        // carrying any of the kinds here feeds no light.
         for kind in [
-            978u16, 731, 1059, 1074, 248, 973, 972, 756,
+            978u16, 731, 1074, 248, 973, 972, 756,
             // The rand-gated four: armed in the sim, dark in this feed.
             409, 590, 849, 912,
         ] {
             let p = slot(kind);
             assert!(proj_lights_a(&p, None, DISCO).is_empty(), "kind {kind}");
         }
+    }
+
+    #[test]
+    fn the_phaseblade_pair_lights_the_centre_and_the_tile_above() {
+        // Sites 35/36 (`:39669-39676`, the `Sets.IsAPhaseblade` block):
+        // `Item.GetPhaseColor(type) * 0.5f` (byte-truncated) at the centre
+        // and at `Center.Y - 1`. The 1059 blue (0.1, 0.5, 1.2) → (25, 127,
+        // 255) → ×0.5 → (12, 63, 127). The 16x16 box at (160, 176) centres
+        // on tile (10, 11); the tile above is (10, 10).
+        let rgb = [12.0 / 255.0, 63.0 / 255.0, 127.0 / 255.0];
+        assert_eq!(
+            proj_lights_a(&slot(1059), None, DISCO),
+            vec![(10, 11, rgb), (10, 10, rgb)]
+        );
+        // All 18 light-carrying kinds (the 19-kind `IsAPhaseblade` set minus
+        // the 1074): the pair, same colour at both anchors. The phasers
+        // 1065-1070/1072/1076 share their blade's hue.
+        for kind in [
+            1059u16, 1060, 1061, 1062, 1063, 1064, 1065, 1066, 1067, 1068, 1069, 1070, 1071,
+            1072, 1075, 1076, 1101, 1102,
+        ] {
+            let got = proj_lights_a(&slot(kind), None, DISCO);
+            assert_eq!(got.len(), 2, "kind {kind}");
+            assert_eq!((got[0].0, got[0].1), (10, 11), "kind {kind}");
+            assert_eq!((got[1].0, got[1].1), (10, 10), "kind {kind}");
+            assert_eq!(got[0].2, got[1].2, "kind {kind}");
+        }
+        // The rainbow sabers start on the palette head (phase 0 = the 1059
+        // blue) — the counter-less spawn fold.
+        assert_eq!(proj_lights_a(&slot(1101), None, DISCO)[0].2, rgb);
+        assert_eq!(proj_lights_a(&slot(1102), None, DISCO)[0].2, rgb);
+        // The phaser 1065 is the same blue as its blade.
+        assert_eq!(proj_lights_a(&slot(1065), None, DISCO)[0].2, rgb);
+        // The `type != 1074` gate (`:39673`): the 1074 lights NOTHING.
+        assert!(proj_lights_a(&slot(1074), None, DISCO).is_empty());
     }
 
     #[test]

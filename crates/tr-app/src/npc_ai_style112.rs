@@ -73,8 +73,9 @@
 //! the ai[3]==15 chime + ≤15 damp; the cos-modulated circle (the
 //! `(int)(t/50)` step, `cos(step)*2π/16` phase, `cos(step*2)*10+8`
 //! height, the 0.02 offset step); ai[3] > 200 non-client →
-//! `active = false` + the single-player [`fairy_effects`] burst (the
-//! server's life=0 + SendData 23/112 ride the net seam, documented).
+//! `active = false` + the single-player [`fairy_effects`] burst; the
+//! server branch writes `life = 0` (the SendData 23/112 packets ride a
+//! net seam this module does not carry — documented, unported).
 //!
 //! State 7 (`:48589-48596`): the 0.05×direction X accel clamped ±10,
 //! the -0.025 Y drift clamped ±5, EncourageDespawn(10).
@@ -218,8 +219,9 @@ pub struct Style112Env<'a> {
 pub struct Style112Outcome {
     /// The state-5 expiry (`:48575`): `active = false` — the caller
     /// owes the pool removal. The single-player FairyEffects burst
-    /// already ran INSIDE the step; the server's life=0 + SendData
-    /// 23/112 ride the net seam (documented, unported).
+    /// already ran INSIDE the step; the server branch's `life = 0` also
+    /// lands inside the step, while the SendData 23/112 packets ride a
+    /// net seam this module does not carry (documented, unported).
     pub died: bool,
     /// The `SoundEngine.PlaySound` cues in C# order —
     /// `(type, style, x, y)`: the state-3/5/4 chimes `(27, 1)` at the
@@ -465,14 +467,20 @@ fn drop_to_fly(npc: &mut Npc, target_cx: f32, center: Vec2) {
 }
 
 /// `NPC.FairyEffects` (`NPC.cs:48652-48683`): the 40-dust type-278
-/// burst + the Item4 chime. `color_index` is `type - 583` (0/1/2).
+/// burst + the Item4 chime. `color_index` is `type - 583`; C# selects
+/// the pair by EQUALITY (`:49238-49250`) — 1 → green, 2 → blue, and
+/// anything else (the out-of-family / negative index) stays HotPink.
 pub fn fairy_effects(
     position: Vec2,
-    color_index: usize,
+    color_index: i32,
     env: &mut Style112Env<'_>,
     out: &mut Style112Outcome,
 ) {
-    let (c1, c2) = FAIRY_COLORS[color_index.min(2)];
+    let (c1, c2) = match color_index {
+        1 => FAIRY_COLORS[1],
+        2 => FAIRY_COLORS[2],
+        _ => FAIRY_COLORS[0],
+    };
     let num = 4.0f32;
     for i in 0..40 {
         // The Lerp NextFloat draws BEFORE the NewDust internals.
@@ -933,10 +941,16 @@ pub fn style112_step(npc: &mut Npc, npc_type: i32, env: &mut Style112Env<'_>) ->
             if env.net_mode != 1 && npc.ai[3] > 200.0 {
                 out.died = true; // `active = false`
                 if env.net_mode == 0 {
-                    fairy_effects(center, (npc_type - 583) as usize, env, &mut out);
+                    fairy_effects(center, npc_type - 583, env, &mut out);
+                } else if env.net_mode == 2 {
+                    // `:49164-49169` — the server despawn: `life = 0`
+                    // then `SendData(23)` + `SendData(112, …, type - 583)`.
+                    // The life write lands here; the two packet sends
+                    // have no seam in this module (`Style112Outcome`
+                    // carries no packet buffer — the caller would emit
+                    // them), documented, unported.
+                    npc.hp = 0;
                 }
-                // netMode 2: life = 0 + SendData 23/112 — the net
-                // seam (documented, unported).
             }
         }
         7 => {
@@ -976,7 +990,14 @@ pub fn style112_step(npc: &mut Npc, npc_type: i32, env: &mut Style112Env<'_>) ->
     // `:48618-48640` — the glow dust.
     let (c1, c2) = FAIRY_COLORS[((npc_type - 583).max(0) as usize).min(2)];
     let num17 = 4.0f32;
-    if (env.time_for_visuals as i32) % 2 == 0 {
+    // `:48613` — `(int)Main.timeForVisualEffects % 2 == 0`. The C# double
+    // holds an integral tick (it is `++`'d by 1.0), so the cast is exact
+    // and the gate is a strict 2-tick alternation. The port's stamp is
+    // `anim_time * 60` (an f32-backed sum), which lands at k +/- ~1e-7;
+    // a bare `as i32` would truncate k to k-1 on the negative-error
+    // ticks and flip the parity. Round to the nearest tick first — the
+    // same integer the C# cast produces.
+    if (env.time_for_visuals.round() as i64) % 2 == 0 {
         npc.x += npc.net_offset.x;
         npc.y += npc.net_offset.y;
         let c = Vec2::new(npc.x + w / 2.0, npc.y + h / 2.0);
@@ -1301,13 +1322,15 @@ mod tests {
     }
 
     /// `:48573-48585` + `:48652-48683` — the state-5 expiry: the
-    /// death flag + the 40-dust FairyEffects burst (each dust draws
-    /// the Lerp NextFloat then Next(0,17)) + the Item4 chime.
+    /// death flag + the 40-dust FairyEffects burst (each dust draws the
+    /// Lerp NextFloat, the six NewDust internals, then Next(0,17)) +
+    /// the Item4 chime. The LIVE dust ctx is used so the burst body
+    /// actually runs and lands 40 active slots.
     #[test]
     fn w4_d33_s112_the_sparkle_despawn() {
         let w = air();
         let mut pool = DustPool::new();
-        let c = menu_ctx();
+        let c = spawn_ctx();
         let players = [cand(100000.0, 100000.0)];
         let neighbors: [FairyNeighbor; 0] = [];
         let mut rng = UnifiedRandom::new(112);
@@ -1333,11 +1356,25 @@ mod tests {
             out.sounds.iter().any(|&(t, s, _, _)| (t, s) == (2, 4)),
             "Item4"
         );
+        // The full per-dust draw sequence: the Lerp NextFloat, then the
+        // NewDust default block (width, height, vx, vy, frame row,
+        // scale), then the fadeIn roll (`Dust.cs:153-193` +
+        // `NPC.cs:49263`).
         for _ in 0..40 {
             oracle.next_float(); // the Lerp
+            oracle.next_max(4); // position.X: Next(max(w-4))
+            oracle.next_max(4); // position.Y: Next(max(h-4))
+            oracle.next_range(-20, 21); // velocity.X
+            oracle.next_range(-20, 21); // velocity.Y
+            oracle.next_max(3); // frame row
+            oracle.next_range(-20, 21); // scale jitter
             oracle.next_range(0, 17); // the fadeIn
         }
         assert_eq!(env.rng.peek(), oracle.peek(), "the burst draw order");
+        // Every dust landed in a live slot (the menu ctx used to refuse
+        // them all before any RNG draw).
+        let active = env.dust.slots().iter().filter(|d| d.active).count();
+        assert_eq!(active, 40, "the 40-dust burst");
         // The client never expires.
         let mut n = fairy(100.0, 100.0);
         n.ai[2] = 5.0;
@@ -1469,26 +1506,27 @@ mod tests {
         assert_eq!(fairy_find_frame(3, 3.0), (0, 0.0), "the wrap");
     }
 
-    /// The full-pool stream parity: 40 ticks on the REAL dust ctx must
-    /// match a cloned twin bit-for-bit (the style101 twin precedent).
+    /// The full-pool run on the REAL dust ctx, checked against an
+    /// independent expectation instead of a same-seed clone: the spawn
+    /// hop drops to state 1 on tick 0, and the `(int)timeForVisuals %
+    /// 2 == 0` gate (`:49215`) stamps exactly one type-278 glow dust on
+    /// each of the 20 even ticks. Every glow dust is the type-583 pink
+    /// pair (HotPink/LightPink — the red channel is 255 under the Lerp).
     #[test]
-    fn w4_d33_s112_the_full_pool_run_is_twin_stable() {
+    fn w4_d33_s112_the_full_pool_run_stamps_glow_dusts() {
         let w = air();
         let c = spawn_ctx();
         let players = [cand(300.0, 300.0)];
         let neighbors: [FairyNeighbor; 0] = [];
         let mut a = fairy(280.0, 280.0);
-        let mut b = a.clone();
-        let mut pool_a = DustPool::new();
-        let mut pool_b = DustPool::new();
-        let mut rng_a = UnifiedRandom::new(583);
-        let mut rng_b = UnifiedRandom::new(583);
+        let mut pool = DustPool::new();
+        let mut rng = UnifiedRandom::new(583);
         for tick in 0..40 {
-            let mut env_a = Style112Env {
+            let mut env = Style112Env {
                 world: &w,
-                dust: &mut pool_a,
+                dust: &mut pool,
                 dust_ctx: &c,
-                rng: &mut rng_a,
+                rng: &mut rng,
                 players: &players,
                 neighbors: &neighbors,
                 net_mode: 0,
@@ -1496,23 +1534,18 @@ mod tests {
                 ticker: 7,
                 local_player: None,
             };
-            let _ = style112_step(&mut a, 583, &mut env_a);
-            let mut env_b = Style112Env {
-                world: &w,
-                dust: &mut pool_b,
-                dust_ctx: &c,
-                rng: &mut rng_b,
-                players: &players,
-                neighbors: &neighbors,
-                net_mode: 0,
-                time_for_visuals: tick as f64,
-                ticker: 7,
-                local_player: None,
-            };
-            let _ = style112_step(&mut b, 583, &mut env_b);
-            assert_eq!(rng_a.peek(), rng_b.peek(), "stream @{tick}");
-            assert_eq!(a.vx.to_bits(), b.vx.to_bits(), "vx @{tick}");
-            assert_eq!(a.ai[2].to_bits(), b.ai[2].to_bits(), "state @{tick}");
+            let _ = style112_step(&mut a, 583, &mut env);
+            if tick == 0 {
+                assert_eq!(a.ai[2], 1.0, "the near-player spawn hop");
+            }
+        }
+        // Even ticks 0, 2, …, 38 → 20 glow dusts.
+        let active = pool.slots().iter().filter(|d| d.active).count();
+        assert_eq!(active, 20, "one glow dust per even tick");
+        for d in pool.slots().iter().filter(|d| d.active) {
+            assert_eq!(d.dust_type, 278, "the glow dust type");
+            assert_eq!(d.color.r, 255, "the HotPink-family red channel");
+            assert!(d.no_gravity && d.no_light, "the glow-dust flags");
         }
     }
 }

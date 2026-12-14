@@ -56,13 +56,12 @@ pub(crate) struct Layers {
     /// per-column rock start, both raw.
     ///
     /// The C# ≥ 20 recentering (`TerrainPass.cs:217-228`) is deliberately not
-    /// applied: it guards a degenerate case that needs the C# rock line (6-35 %
-    /// of the world height below the surface) — the model's rock line sits only
-    /// `dirt_depth` (16-22) below the surface, so the guard would fire on every
-    /// world and drag `surface_high` below the mean surface, shifting the
-    /// surface ore bands underground. A normal C# world never recenters, so the
-    /// raw quartet is what reproduces the normal-world band geometry
-    /// (ANALYSIS "OresAndShinies fidelity (M5-ORES-1)").
+    /// applied: it guards a degenerate case (`num7 < num6 + 20`). The model's
+    /// rock line now sits the full C# `num4` distance below the surface
+    /// (`TerrainPass.cs:64-65`, 0.06-0.35 H), so `rock_low` lands far below
+    /// `surface_high + 20` on every supported size and the guard would not
+    /// fire — the normal-world case, where the raw quartet reproduces the band
+    /// geometry (ANALYSIS "OresAndShinies fidelity (M5-ORES-1)").
     pub(crate) surface_low: f64,
     pub(crate) surface_high: f64,
     pub(crate) rock_low: f64,
@@ -78,9 +77,29 @@ pub(crate) fn surface_height_map(
     noise: &Noise,
     left_beach_end: i32,
     right_beach_start: i32,
+    // `TerrainPass.cs:58` `configuration.Get<int>("FlatBeachPadding")`: the
+    // beach band (and its feature suppression, `:87`/`:134-137`) starts
+    // `padding` columns further inland than the raw `GenVars` anchors.
+    flat_beach_padding: i32,
 ) -> SurfaceMap {
     // --- surface height map -------------------------------------------------
-    let avg = height as f32 * 0.30;
+    // `TerrainPass.cs:62-63`: the C# seeds `num3 = H * 0.3 *
+    // Next(90,110) * 0.005` — 0.135 H..0.164 H — and the per-column band clamp
+    // right after (`:117-147`) lifts it to `num10 * H` (0.17 H, +0.02 on a
+    // small world: `GetWorldSize() == 0` ⇒ `maxTilesX <= 4200`,
+    // `WorldGen.cs:6507-6510`). The seeded value is dead under that clamp, so
+    // the base row is the band floor directly and no RNG draw is added (the
+    // classic stream stays byte-identical). The band is `[num10 H, num11 H]`;
+    // the old flat 0.30 H base sat *below* every row the C# can produce
+    // (audit a01-s01-1). The drunk-world arm (`num10 = 0.15`, `num11 = 0.28`,
+    // `:123-127`) is not read here — this function sees no seed flags — so a
+    // drunk world keeps the classic band (pre-existing compact-model scope).
+    let band_floor = if width <= 4200 { 0.19 } else { 0.17 };
+    let band_ceiling = 0.26;
+    // `(int)`-style truncation, as the C# casts `num3` in `FillColumn`.
+    let band_low = (height as f32 * band_floor) as i32;
+    let band_high = (height as f32 * band_ceiling) as i32;
+    let avg = band_low as f32;
     let spawn_center = width / 2;
     // An inland desert west of spawn (small worlds skip it). The band is kept clear
     // of the spawn plateau and the lake.
@@ -110,7 +129,7 @@ pub(crate) fn surface_height_map(
             let t = 1.0 - dist / 45.0;
             h = h * (1.0 - t * 0.7) + avg * t * 0.7;
         }
-        surface[x as usize] = (h.round() as i32).clamp(80, height - 340);
+        surface[x as usize] = (h.round() as i32).clamp(band_low, band_high);
     }
     // Flatten the desert into smooth dunes so it reads differently from the forest.
     if desert_enabled {
@@ -127,7 +146,7 @@ pub(crate) fn surface_height_map(
             let dune =
                 avg + (x as f32 * 0.045).sin() * 5.0 + noise.value(x as f32 * 0.02, 9.0) * 4.0;
             surface[x as usize] = (surface[x as usize] as f32 * (1.0 - blend)
-                + dune.clamp(80.0, (height - 340) as f32) * blend)
+                + dune.clamp(band_low as f32, band_high as f32) * blend)
                 .round() as i32;
         }
     }
@@ -162,17 +181,25 @@ pub(crate) fn surface_height_map(
     }
 
     // Ocean beaches at both edges: the vanilla flat shelf. `TerrainPass`
-    // clamps the near-beach surface flat and featureless (`TerrainPass.cs:
-    // 131-134`'s beach band, `:84`'s `num2 = leftBeachEnd + FlatBeachPadding`
-    // feature suppression) and `Beaches` later carves the ocean prism below
-    // it (`WorldGen.cs:14888+`), anchoring the water line to the live surface.
-    // The model keeps its own interior curve, so the shelf is the model's sea
-    // level held flat over the beach width and blended out over 30 columns
-    // (deviation: compact interior, vanilla shelf structure — ANALYSIS
-    // "Ocean passes fidelity (M5-OCEAN)"); the old t²·30 ramp dip is gone,
-    // the seafloor profile is `Beaches`' `TuneOceanDepth` curve from P2 on.
-    let sea_level = (avg as i32 + 4).clamp(90, height - 300);
-    let right_beach_end = width - right_beach_start;
+    // clamps the near-beach surface band (`TerrainPass.cs:134-137`) to
+    // `[num10 * H, num9]` with `num9 = 0.23 * H` (`:85`) and suppresses the
+    // feature walk across it (`:87`'s `num2 = leftBeachEnd + FlatBeachPadding`)
+    // and `Beaches` later carves the ocean prism below it
+    // (`WorldGen.cs:14888+`), anchoring the water line to the live surface.
+    // The model keeps its own interior curve, so the shelf is held flat at the
+    // C# beach band's midpoint (0.21 H — inside the `[0.19 H, 0.23 H]` beach
+    // band) and blended out over 30 columns (deviation: compact interior,
+    // vanilla shelf structure — ANALYSIS "Ocean passes fidelity (M5-OCEAN)").
+    // The `FlatBeachPadding` inset of the band (`TerrainPass.cs:58`, `:87`'s
+    // `num2 = leftBeachEnd + num`, `:134-137`'s `i < leftBeachEnd + num ||
+    // i > rightBeachStart - num`): the shelf (standing in for the feature
+    // suppression too) starts `padding` columns inland of the raw anchors.
+    // a01-s01-4: the padding now rides the pass config through
+    // `pipeline.rs::step_terrain_height_map`.
+    let left_shelf_end = (left_beach_end + flat_beach_padding).min(width - 1);
+    let right_shelf_start = (right_beach_start - flat_beach_padding).max(left_shelf_end + 1);
+    let sea_level = height * 21 / 100;
+    let right_beach_end = width - right_shelf_start;
     let shelf = |d: i32, beach_end: i32| -> f32 {
         if d < beach_end {
             1.0
@@ -180,8 +207,8 @@ pub(crate) fn surface_height_map(
             (((beach_end + 30) - d) as f32 / 30.0).clamp(0.0, 1.0)
         }
     };
-    for x in 0..(left_beach_end + 30).min(width) {
-        let k = shelf(x, left_beach_end);
+    for x in 0..(left_shelf_end + 30).min(width) {
+        let k = shelf(x, left_shelf_end);
         surface[x as usize] = (surface[x as usize] as f32 * (1.0 - k) + sea_level as f32 * k)
             .round() as i32;
     }
@@ -246,16 +273,17 @@ pub(crate) fn fill_terrain(
     // (`WorldGen.cs:2069-2085`, the cloud-wall wipe above `Main.worldSurface`)
     // lives in `micro_surface.rs` — this is the terrain half only.
     //
-    // Mapping onto the port's compact parameters: the height map's band is
-    // `.clamp(80, height - 340)` (`surface_height_map`), so `height - 340` is
-    // the model's `num11 * maxTilesY` analogue (a flat offset that keeps the
-    // underground deep enough for the compact cave/ore bands, NOT a fraction of
-    // the height), and the C#'s 0.26 → 0.22 delta — 0.04 of the world height —
-    // is subtracted from it below. Because the model's surface never reaches
-    // that ceiling on any supported size, the ceiling arm does not bind in
-    // practice: the load-bearing arm is the 8 % headroom, which raises the
-    // terrain top to `heights[x] - 0.08 * height` (0.22 * height on a default
-    // 1200-tall world, whose mean surface is 0.30 * height). Recorded as a
+    // Mapping onto the port's compact parameters: the surface row now lives in
+    // the C# band `[num10 H, num11 H]` (`surface_height_map`,
+    // `TerrainPass.cs:117-147`), while `height - 340` stays the model's
+    // `num11 * maxTilesY` analogue (a flat offset that keeps the underground
+    // deep enough for the compact cave/ore bands, NOT a fraction of the
+    // height), and the C#'s 0.26 → 0.22 delta — 0.04 of the world height — is
+    // subtracted from it below. Because the model's surface (≤ 0.26 H) never
+    // reaches that ceiling on any supported size, the ceiling arm does not bind
+    // in practice: the load-bearing arm is the 8 % headroom, which raises the
+    // terrain top to `heights[x] - 0.08 * height` (96 rows on a default
+    // 1200-tall world, whose surface sits at 0.19-0.26 * height). Recorded as a
     // compact-model deviation (ANALYSIS).
     let space = world.micro_seeds.contains(MicroSeedFlags::SURFACE_IS_IN_SPACE);
     let space_headroom = if space {
@@ -282,14 +310,20 @@ pub(crate) fn fill_terrain(
     // `num8` analogue; the ≥20 recentering at `:217-228` is not modelled.
     let rock_raw = (height as f64 * 0.43).max(world_surface + 65.0);
     let rock_layer = world_surface + ((rock_raw - world_surface) / 6.0).floor() * 6.0;
+    // `GenVars.rockLayer = num4` (`TerrainPass.cs:232`): the RAW running rock
+    // line before the /6 snap — the remix lava override reads it (`:218`,
+    // A1-5/a01-s22-5). Published on the world for the pipeline step.
+    world.rock_raw = rock_raw;
     // `Main.UnderworldLayer => Main.maxTilesY - 200` (`Main.cs:2790`): the ash
     // band and every "below the underworld layer" test use this line.
     let hell_top = (height - 200) as i32;
     // The `GenVars` quartet (`TerrainPass.cs:73-76,88-91`): min/max of the
     // per-column surface (num5/num6) and of the per-column rock start (num7/num8).
-    // The model's per-column rock start is the dirt→stone transition `top +
-    // dirt_depth` (the C# walks a smoother num4 line — ANALYSIS "OresAndShinies
-    // fidelity").
+    // The model's per-column rock start is the dirt→stone transition
+    // `recorded + dirt_depth` — the C# `num4` line (`TerrainPass.cs:64-65`,
+    // `:178-188`: seeded at `num3 + 0.2 H`, walked by
+    // `Next(0,3)`/`Next(-2,3)` and clamped to
+    // `[num3 + 0.06 H, num3 + 0.35 H]`).
     let surface_low = surface.iter().min().copied().unwrap_or(0) as f64;
     let mut rock_low = f64::INFINITY;
     let mut rock_high = f64::NEG_INFINITY;
@@ -304,12 +338,19 @@ pub(crate) fn fill_terrain(
         // column is painted exactly as before.
         let recorded = surface[x as usize];
         let top = (recorded - space_headroom).min(space_band).max(2);
-        let dirt_depth = 16 + (noise.value(x as f32 * 0.05, 3.0) * 6.0) as i32;
+        // `TerrainPass.cs:64-65,178-188`: the rock line `num4` is seeded at
+        // `num3 + 0.2 H` (× `Next(90,110) * 0.01` = 0.9..1.09), walked by
+        // `while (Next(0,3) == 0) num4 += Next(-2,3)` and clamped to
+        // `[num3 + 0.06 H, num3 + 0.35 H]`. The compact model keeps its noise
+        // x-walk for that per-column wander, scaled onto the C# band — the old
+        // fixed 16..=22 rows put the dirt→stone line 10-22 rows below the
+        // surface instead of 0.06-0.35 H (audit a01-s01-2).
+        let rock_depth = height as f32 * 0.2 * (1.0 + noise.value(x as f32 * 0.05, 3.0) * 0.1);
+        let dirt_depth = rock_depth.clamp(height as f32 * 0.06, height as f32 * 0.35) as i32;
         // The dirt → stone transition stays on the anchor row, as the C#'s
         // rock line `num4` tracks `num3` and not the shifted fill top (the
-        // vanilla dirt sheet under a `surfaceIsInSpace` world is therefore
-        // `0.06 * height + dirt_depth` thick, and the port's stays
-        // `dirt_depth + headroom`).
+        // port's dirt sheet under a `surfaceIsInSpace` world is therefore
+        // `dirt_depth + headroom` thick).
         let rock_line = (recorded + dirt_depth) as f64;
         rock_low = rock_low.min(rock_line);
         rock_high = rock_high.max(rock_line);
@@ -383,7 +424,7 @@ mod tests {
     fn fill_terrain_records_the_layer_quartet() {
         let mut world = World::new("test".into(), 400, 800);
         let noise = Noise { seed: 42 };
-        let map = surface_height_map(400, 800, &noise, 140, 800 - 140);
+        let map = surface_height_map(400, 800, &noise, 140, 800 - 140, 0);
         let layers = fill_terrain(&mut world, 400, 800, &noise, &map);
 
         let raw_max = map.heights.iter().copied().max().unwrap_or(0) as f64;
@@ -393,11 +434,14 @@ mod tests {
         assert!(layers.surface_low <= layers.avg_surface);
         assert!(layers.avg_surface <= layers.surface_high);
         // rock_low/rock_high are the raw min/max of the model's rock line
-        // `top + dirt_depth` (dirt_depth ∈ 16..=22).
-        let rock_line = |x: i32| {
-            let d = 16 + (noise.value(x as f32 * 0.05, 3.0) * 6.0) as i32;
-            (map.heights[x as usize] + d) as f64
+        // `recorded + dirt_depth` — the C# `num4` distance
+        // (`TerrainPass.cs:64-65,178-188`): 0.2 H, wandered by the noise walk
+        // and clamped to [0.06 H, 0.35 H].
+        let dirt_depth = |x: i32| {
+            (800.0f32 * 0.2 * (1.0 + noise.value(x as f32 * 0.05, 3.0) * 0.1))
+                .clamp(800.0 * 0.06, 800.0 * 0.35) as i32
         };
+        let rock_line = |x: i32| (map.heights[x as usize] + dirt_depth(x)) as f64;
         let (mut lo, mut hi) = (f64::INFINITY, f64::NEG_INFINITY);
         for x in 0..400 {
             lo = lo.min(rock_line(x));
@@ -427,7 +471,7 @@ mod tests {
         let noise = Noise { seed: 42 };
         let mut classic = World::new("t".into(), width, height);
         classic.micro_seeds = MicroSeedFlags::none();
-        let map = surface_height_map(width, height, &noise, 140, width - 140);
+        let map = surface_height_map(width, height, &noise, 140, width - 140, 0);
         let layers = fill_terrain(&mut classic, width, height, &noise, &map);
         // The classic column starts exactly at the height-map row, as DIRT
         // (`Spreading Grass` converts it later, after Living Trees).
@@ -473,7 +517,7 @@ mod tests {
     fn the_classic_fill_ignores_the_unrelated_micro_flags() {
         let (width, height) = (400, 800);
         let noise = Noise { seed: 42 };
-        let map = surface_height_map(width, height, &noise, 140, width - 140);
+        let map = surface_height_map(width, height, &noise, 140, width - 140, 0);
         let mut a = World::new("t".into(), width, height);
         let mut b = World::new("t".into(), width, height);
         b.micro_seeds = MicroSeedFlags::from(MicroSeedFlags::DIG_EXTRA_HOLES);

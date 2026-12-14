@@ -36,8 +36,11 @@
 //!   floats), type `61 + Next(3)`, kicks, then the velocity OVERWRITE
 //!   `(PI*2*i/8).ToRotationVector2() * NextFloat * 8` (one more float).
 //!
+//! Wired (W4-g16 final): `Projectile::gore_death_arms` keeps the six
+//! arms for kinds 284/286/712/41/183/1023, so every body below has its
+//! production caller and the interim `#![allow(dead_code)]` is gone.
+//!
 //! See docs/ANALYSIS.md "The Projectile gore sites (W4-g16)".
-#![allow(dead_code)] // wiring deferred (code-only mode)
 
 use crate::projectile::Projectile;
 use crate::projectile_gore_h::confetti_gores_vel;

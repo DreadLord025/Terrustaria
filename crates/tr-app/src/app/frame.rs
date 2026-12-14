@@ -1,12 +1,13 @@
 //! The frame orchestrator — `Main.Draw`'s port. One `frame()` per
-//! `RedrawRequested`: the sim-facing timers, the animated colour cycles,
+//! `RedrawRequested`, whose update half only runs on an accepted 1/60 tick
+//! (`Main.cs:17281-17295`, see [`App::frame`]): the sim-facing timers, the animated colour cycles,
 //! the light parameters, the world-instance cache (G6) and the world plus
 //! interface draw. Plus the benchmark epilogue and the two RNG helpers the
 //! world simulation shares. (A7: extracted from `main.rs` whole.)
 
 mod world;
 mod draw;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use glam::Vec2;
 use wgpu::util::DeviceExt;
@@ -15,9 +16,40 @@ use crate::app::App;
 use crate::sound;
 use crate::ui;
 
+/// `Main.TARGET_FRAME_TIME` (`Main.cs:2411`, `1f / 60f`): the fixed update
+/// step — the C# stamps it onto `gameTime` before the whole `DoUpdate` body
+/// runs (`Main.cs:17290`), so every per-frame counter advances at 60 Hz
+/// whatever the display refresh is.
+pub(crate) const TARGET_FRAME_TIME: f32 = 1.0 / 60.0;
+
+/// Whether [`App::frame`] gates the update half on the banked 1/60 clock. The
+/// real loop presents on the same 1/60 cadence — `about_to_wait` re-arms a
+/// `ControlFlow::WaitUntil(last_frame + TARGET_FRAME_TIME)` gate (`app/loop.rs`,
+/// the `Main.EndDraw` wait, `Main.cs:63362-63379`) — so it must still bank the
+/// wall step exactly like `Main.UpdateTimeAccumulator` (`Main.cs:17281-17295`)
+/// to absorb the present jitter; without the bank the whole `DoUpdate` body ran
+/// once per **rendered** frame. The headless test harness instead drives one
+/// synthetic update per `frame()` call (there is no presenter to bank against),
+/// and the `TR_BENCH` pass keeps its uncapped render path (the pacing bypass
+/// mirrors the `AutoNoVsync` one), so both keep the wall step.
+const FIXED_STEP_CLOCK_LIVE: bool = !cfg!(test);
+
+/// `Main.cs:17281-17295` — the update clock's banked-step decision: given the
+/// wall-clock step since the last *accepted* update, yield the fixed 1/60 step
+/// to run plus the backlog to keep banked (clamped to three steps, `:17295`),
+/// or `None` when less than one step has accrued — the C# returns before every
+/// counter on such a refresh (`:17282-17288`), so nothing in the body runs.
+fn banked_update_step(wall_step: f32) -> Option<(f32, f32)> {
+    if wall_step < TARGET_FRAME_TIME {
+        return None;
+    }
+    let backlog = (wall_step - TARGET_FRAME_TIME).min(3.0 * TARGET_FRAME_TIME);
+    Some((TARGET_FRAME_TIME, backlog))
+}
+
 /// Records one **draw**-branch phase for the draw-order pinning test
 /// (`S1-B-7`). A no-op outside `cfg(test)` — the names make the
-/// `Main.DoDraw` order (`Main.cs:62249-62326`) assertable instead of only
+/// `Main.DoDraw` order (`Main.cs:63934-64008`) assertable instead of only
 /// readable. A free function (not an `App` method): the draw branch holds
 /// a mutable borrow of the GPU handle across the passes.
 #[inline]
@@ -52,7 +84,7 @@ pub(crate) fn front_draws_own_cursor(
 impl App {
     /// Records one world-branch phase for the order-pinning test below
     /// (`S1-B-1`). A no-op outside `cfg(test)` — the phase names exist to make
-    /// the `Main.DoUpdateInWorld_Inner` order (`Main.cs:17745-17822`) assertable
+    /// the `Main.DoUpdateInWorld_Inner` order (`Main.cs:18024-18102`) assertable
     /// instead of only readable.
     #[inline]
     fn phase(&self, #[cfg_attr(not(test), allow(unused_variables))] name: &'static str) {
@@ -122,18 +154,23 @@ impl App {
     }
 
     /// The per-frame head — `Main.Draw`'s top region, named by S1-B-8: the
-    /// live language substitutions, the `TR_SHOT`-pinned frame step, the
-    /// per-frame counters the rest of the frame reads (the zoom keys, the
-    /// adaptive fps counter, the step-key snapshot pair, the animation clock),
-    /// the always-run UI/animation ticks and the autosave budget. Runs on
-    /// **every** frame — menus and focus pauses included — exactly like the
+    /// live language substitutions, the accepted fixed step, the per-frame
+    /// counters the rest of the frame reads (the zoom keys, the adaptive fps
+    /// counter, the step-key snapshot pair, the animation clock), the
+    /// always-run UI/animation ticks and the autosave budget. Runs once per
+    /// **accepted** update — menus and focus pauses included — exactly like the
     /// vanilla's Update/Draw head, so it must stay out of the in-world branch.
+    /// The DRAW-side interface state (the reforge head, the IngameOptions
+    /// hover, the Settings button, the equip page, the mouse-carried object)
+    /// lives in [`App::frame_draw_side_state`], because the C# computes it in
+    /// `DrawInterface` after the whole update (a13-frame-01-4).
     ///
-    /// `now` is the frame's `Instant`, taken by the caller because the draw half
-    /// timestamps its filter/render passes off the same stamp. Yields
-    /// `(dt, anim_time)`: the frame step (the `TR_SHOT` pin) and the animation
-    /// clock snapshot the draw passes key on.
-    fn frame_head(&mut self, now: Instant) -> (f32, f32) {
+    /// `dt` is the step [`App::frame`]'s update clock accepted: exactly
+    /// `TARGET_FRAME_TIME` (1/60, `Main.cs:17290`) in the live loop, the clamped
+    /// wall step in the headless / `TR_BENCH` harnesses, and the 1/60 pin under
+    /// `TR_SHOT`. Yields `(dt, anim_time)`: that step and the animation clock
+    /// snapshot the draw passes key on.
+    fn frame_head(&mut self, dt: f32) -> (f32, f32) {
         // W4-g86 research/244 phase 1 — the `DoUpdate` head's ONCE-per-frame
         // `Main.LocalPlayer.cursorItemIconReversed = false` (`Main.cs:16842`,
         // after the showSplash return :16832-16840, before the capture gate
@@ -148,16 +185,9 @@ impl App {
 
         // `TR_SHOT` pins the animation clock: the sky's twinkle/drift phases read
         // `anim_time`, and wall-clock jitter between runs would make two shots of
-        // the same scene differ in a few pixels. A fixed 1/60 step (what vsync
-        // delivers anyway) keeps `anim_time = frames / 60` exact.
-        let dt = if self.shot_path.is_some() {
-            1.0 / 60.0
-        } else {
-            now.duration_since(self.last_frame)
-                .as_secs_f32()
-                .clamp(0.0, 0.1)
-        };
-        self.last_frame = now;
+        // the same scene differ in a few pixels. The 1/60 pin is the live
+        // clock's accepted step anyway (`Main.cs:17290`), so `anim_time =
+        // frames / 60` stays exact; the pin itself lives in `frame()`'s clock.
         self.frame_count += 1;
         // Main.cs:16801-16815,18376 — view zoom keys (S1-B-5). The capture
         // gate returns before the update in C# (`Main.cs:16886-16890`), and
@@ -177,11 +207,12 @@ impl App {
         // S1-B-3 — the step keys' snapshot pair (`WorldUpdateStepper.cs:39-43`):
         // `down` reads live (the frame's events have landed), then the
         // previous-frame pin shifts — the `Main.oldKeyState = Main.keyState`
-        // analog (`Main.cs:18381-18382`, inside `DoUpdate_HandleInput`). Every
-        // frame shifts it — menus and focus pauses included — exactly like the
-        // C# snapshot; only the capture gate freezes it (`Main.cs:16886-16890`
-        // returns before `:18381`).
-        if !self.capture.is_capturing() {
+        // analog (`Main.cs:18653-18663`, inside `DoUpdate_HandleInput`). Every
+        // frame shifts it — menus included — exactly like the C# snapshot. Both
+        // the capture gate (`Main.cs:17161-17165`) and the focus-pause return
+        // (`:17402-17413`, which precedes `DoUpdate_HandleInput` at `:17433`)
+        // sit ahead of the C# snapshot, so either state freezes the pair.
+        if !self.capture.is_capturing() && !self.focus_paused_now() {
             self.step_input_was = std::mem::replace(
                 &mut self.step_input_down,
                 crate::world_stepper::WorldUpdateStepper::get_step_key_state(
@@ -198,10 +229,16 @@ impl App {
         // offsets scale by `1/RenderZoom`, so the per-tick delta is the raw
         // screen delta / RenderZoom. The counterweight channel push
         // (`Projectile.cs:67521`) drains `mouse_tick_delta` through
-        // `YoyoInputs` at the projectile tick.
-        let screen = Vec2::from(self.screen_size());
-        self.mouse_tick_delta = (self.mouse_pos - self.mouse_tick_prev) / self.render_zoom(screen);
-        self.mouse_tick_prev = self.mouse_pos;
+        // `YoyoInputs` at the projectile tick. Both update-side returns (the
+        // capture gate `Main.cs:17161-17165`, the focus pause `:17402-17413`)
+        // sit ahead of `DoUpdate_HandleInput` (`:17433`), so neither shifts
+        // the pair.
+        if !self.capture.is_capturing() && !self.focus_paused_now() {
+            let screen = Vec2::from(self.screen_size());
+            self.mouse_tick_delta =
+                (self.mouse_pos - self.mouse_tick_prev) / self.render_zoom(screen);
+            self.mouse_tick_prev = self.mouse_pos;
+        }
         // `Main.GlobalTimerPaused` (`CaptureCamera.cs:112`/`:390`): the
         // animation clock is frozen for the capture. `anim_time` feeds the
         // sky/star/shimmer shader phases, so between chunks it must not drift.
@@ -244,84 +281,6 @@ impl App {
         if !self.capture.is_capturing() {
             self.slot_glow.update_interface();
         }
-        // `Main.DrawInventory`'s reforge head (`Main.cs:41557-41578`): the
-        // button's hover-scale animation, the unhovered cooldown clear and
-        // the force-close gate. Runs every frame the menu is open (the C#
-        // block sits in `DrawInventory`, which runs whenever `playerInventory`).
-        self.update_reforge_menu();
-        // `Main.DrawInterface_26_InterfaceLogic3` (`Main.cs:45676-45683`):
-        // with the inventory closed, `InReforgeMenu = false` and the slot
-        // item returns through `dropItemCheck` (`Player.cs:5123-5127`).
-        if !self.inventory_open && self.in_reforge_menu {
-            self.in_reforge_menu = false;
-            self.mouse_reforge = false;
-            self.return_reforge_slot();
-        }
-        // `IngameOptions.Draw`'s per-frame hover/animation state and its
-        // `SoundEngine.PlaySound(12)`/`(10)` cues (`IngameOptions.cs:157-199`,
-        // `:421-436`) — plus the sticky bar drag (`:424`). Runs on every frame
-        // like the vanilla's, and before the HUD borrows the state. The drag
-        // reads `Main.mouseLeft` — the physical left button (`mine_down`), not
-        // the front-end pointer machine's `left_held`, which only tracks the
-        // 888 screens' presses.
-        if let Some(cue) = crate::ui::ingame_options::update(self, self.mine_down) {
-            // W4-d79 — the options-screen hover/animation cues (cases 10/12)
-            // ride the single-voice pool (draw-free).
-            self.audio.play_menu(cue);
-        }
-        // `Main.DrawInterface_29_SettingsButton` (`Main.cs:45513-45527`): the
-        // Settings button's position, its `exitScale` hover animation and the
-        // `_settingsButtonIsPushedToSide` latch. Runs every frame the button is
-        // visible (`playerInventory || ingameOptionsWindow || dead`) because the
-        // inventory's accessory column reads the latch. The C# draws it on the
-        // death screen too (`Main.cs:45527`'s `|| Main.LocalPlayer.dead`).
-        if self.inventory_open
-            || self.ingame_options.open
-            || self.player.as_ref().is_some_and(|p| p.dead)
-        {
-            // `Main.DrawInterface_29_SettingsButton` runs under `SetZoom_UI`
-            // (`Main.cs:62403` -> `DrawInterface`): the button layout and
-            // hover read the logical interface screen/pointer, not the raw
-            // backbuffer (review confirm P1).
-            let (sw, sh) = self.hud_screen_size();
-            let (m_h, mouse) = (self.main_m_h(), self.hud_pointer());
-            let dead = self.player.as_ref().is_some_and(|p| p.dead);
-            // W4-g22 — the previous frame's `Main.mouseExit` latch: the C#'s
-            // `ref mouseOver` reads last frame's value at `:45599`.
-            let was_over = self.ingame_options.button_mouse_over;
-            crate::ui::ingame_options::refresh_button(
-                &mut self.ingame_options,
-                &self.lookups,
-                Vec2::new(sw, sh),
-                m_h,
-                dead,
-                mouse,
-                // `Main.cs:45508`: the LIVE row count (W4-g87) — the Demon
-                // Heart's slot-8 row shifts the Settings-button avoidance.
-                crate::ui::inventory::ExtraAccessoryShow::of(self.player.as_ref()).count(),
-                false,
-            );
-            // W4-g22 — `Main.DrawSettingButton`'s hover-enter cue
-            // (`Main.cs:45599-45603`): ONE sound 12 on the `!mouseOver` edge.
-            // The `IgnoreMouseInterface`/`mouseInterface` gates (`:45595`/
-            // `:45597`) are not modelled by the port's HUD hover (the pointer
-            // lockout covers the 888 side only) — constants-on here.
-            if let Some(cue) = crate::main_sounds::settings_button_tick(
-                self.ingame_options.button_mouse_over,
-                was_over,
-                true,
-            ) {
-                self.audio.play(cue);
-            }
-        }
-        // `Main.DrawPageIcons`' tail (`Main.cs:42864-42867`): the drawn page is
-        // whatever the held item forces (`ItemSlot.SelectEquipPage`), else the
-        // page the player selected with the tabs. Recomputed every frame so the
-        // auto-jump is undone the moment the cursor stack empties.
-        self.resolve_equip_page();
-        // `DrawInterface_38_MouseCarriedObject`'s per-frame head lifecycle
-        // (`Main.cs:45185-45211`) + the closed-inventory clear (`:45666`).
-        self.refresh_mouse_npc();
         // `Main.DoUpdate_AnimateDiscoRGB` (`Main.cs:17146`): the disco-ball
         // colour cycle. It sits after the focus-pause return (`:17127-17138`)
         // and after the capture gate (`:16886-16890`), so both freeze it.
@@ -365,6 +324,103 @@ impl App {
         }
 
         (dt, anim_time)
+    }
+
+    /// The draw side's per-frame interface state — the block `frame_head`
+    /// used to compute (a13-frame-01-4). Every call here is a DRAW-side pass in
+    /// the C#: `DrawInventory`'s reforge head (`Main.cs:42650-42671`),
+    /// `IngameOptions.Draw`'s hover/scale cues, `DrawInterface_29_SettingsButton`
+    /// (`Main.cs:46750-46765`), `DrawPageIcons`' tail (`Main.cs:43996-44000`)
+    /// and `DrawInterface_38_MouseCarriedObject` (`Main.cs:46347`). All of them
+    /// are reached from `DrawInterface(gameTime)` (`Main.cs:46087`) inside
+    /// `DoDraw` (`Main.cs:63392`), i.e. AFTER the whole `DoUpdate` ended
+    /// (`SceneState.Update` is its tail, `Main.cs:18096`), so they must run
+    /// after `update_world_frame`, not in the update head — otherwise the
+    /// world tick reads one frame of stale/early UI state.
+    fn frame_draw_side_state(&mut self) {
+        // `Main.DrawInventory`'s reforge head (`Main.cs:42650-42671`): the
+        // button's hover-scale animation, the unhovered cooldown clear and
+        // the force-close gate. Runs every frame the menu is open (the C#
+        // block sits in `DrawInventory`, which runs whenever `playerInventory`).
+        self.update_reforge_menu();
+        // `Main.DrawInterface_26_InterfaceLogic3` (`Main.cs:46896-46909`): with
+        // the inventory closed, `InReforgeMenu = false` and the slot item
+        // returns through `dropItemCheck` (`Player.cs:5123-5127`).
+        if !self.inventory_open && self.in_reforge_menu {
+            self.in_reforge_menu = false;
+            self.mouse_reforge = false;
+            self.return_reforge_slot();
+        }
+        // `IngameOptions.Draw`'s per-frame hover/animation state and its
+        // `SoundEngine.PlaySound(12)`/`(10)` cues (`IngameOptions.cs:157-199`,
+        // `:421-436`) — plus the sticky bar drag (`:424`). Runs on every frame
+        // like the vanilla's, and before the HUD borrows the state. The drag
+        // reads `Main.mouseLeft` — the physical left button (`mine_down`), not
+        // the front-end pointer machine's `left_held`, which only tracks the
+        // 888 screens' presses.
+        if let Some(cue) = crate::ui::ingame_options::update(self, self.mine_down) {
+            // W4-d79 — the options-screen hover/animation cues (cases 10/12)
+            // ride the single-voice pool (draw-free).
+            self.audio.play_menu(cue);
+        }
+        // `Main.DrawInterface_29_SettingsButton` (`Main.cs:46750-46765`): the
+        // Settings button's position, its `exitScale` hover animation and the
+        // `_settingsButtonIsPushedToSide` latch. Runs every frame the button is
+        // visible (`playerInventory || dead`) because the inventory's
+        // accessory column reads the latch. The C# draws it on the death
+        // screen too (`Main.cs:46753`'s `|| LocalPlayer.dead`).
+        // The `ingameOptionsWindow` leg never draws it: layer 11
+        // (`DrawInterface_11_IngameOptionsMenu`, `Main.cs:47391-47404`) returns
+        // false and aborts `DrawInterface`, so the scale/hover flags freeze at
+        // the values the press arm left (`Main.cs:46831-46836`). Gate on the
+        // closed panel to mirror that.
+        if !self.ingame_options.open
+            && (self.inventory_open || self.player.as_ref().is_some_and(|p| p.dead))
+        {
+            // `Main.DrawInterface_29_SettingsButton` runs under `SetZoom_UI`
+            // (`Main.cs:62403` -> `DrawInterface`): the button layout and
+            // hover read the logical interface screen/pointer, not the raw
+            // backbuffer (review confirm P1).
+            let (sw, sh) = self.hud_screen_size();
+            let (m_h, mouse) = (self.main_m_h(), self.hud_pointer());
+            let dead = self.player.as_ref().is_some_and(|p| p.dead);
+            // W4-g22 — the previous frame's `Main.mouseExit` latch: the C#'s
+            // `ref mouseOver` reads last frame's value at `:45599`.
+            let was_over = self.ingame_options.button_mouse_over;
+            crate::ui::ingame_options::refresh_button(
+                &mut self.ingame_options,
+                &self.lookups,
+                Vec2::new(sw, sh),
+                m_h,
+                dead,
+                mouse,
+                // `Main.cs:45508`: the LIVE row count (W4-g87) — the Demon
+                // Heart's slot-8 row shifts the Settings-button avoidance.
+                crate::ui::inventory::ExtraAccessoryShow::of(self.player.as_ref()).count(),
+                false,
+            );
+            // W4-g22 — `Main.DrawSettingButton`'s hover-enter cue
+            // (`Main.cs:45599-45603`): ONE sound 12 on the `!mouseOver` edge.
+            // The `IgnoreMouseInterface`/`mouseInterface` gates (`:45595`/
+            // `:45597`) are not modelled by the port's HUD hover (the pointer
+            // lockout covers the 888 side only) — constants-on here.
+            if let Some(cue) = crate::main_sounds::settings_button_tick(
+                self.ingame_options.button_mouse_over,
+                was_over,
+                true,
+            ) {
+                self.audio.play(cue);
+            }
+        }
+        // `Main.DrawPageIcons`' tail (`Main.cs:43996-44000`,
+        // `ItemSlot.SelectEquipPage` + the `EquipPage = EquipPageSelected`
+        // fallback): the drawn page is whatever the held item forces, else the
+        // page the player selected with the tabs. Recomputed every frame so the
+        // auto-jump is undone the moment the cursor stack empties.
+        self.resolve_equip_page();
+        // `DrawInterface_38_MouseCarriedObject`'s per-frame head lifecycle
+        // (`Main.cs:46347-46410`) + the closed-inventory clear (`:46892`).
+        self.refresh_mouse_npc();
     }
 
     /// The shared per-frame setup — the region between the head and the two
@@ -426,7 +482,12 @@ impl App {
         let hud_h = screen.y / self.settings.applied_ui_scale(screen.x, screen.y);
         let extra_row =
             crate::ui::inventory::ExtraAccessoryShow::of(self.player.as_ref()).count() > 0;
-        let m_h = crate::ui::minimap::main_m_h(minimap_live, hud_h, extra_row);
+        let m_h = crate::ui::minimap::main_m_h_with_map_enabled(
+            self.settings.map_enabled,
+            minimap_live,
+            hud_h,
+            extra_row,
+        );
 
         // `FocusHelper.cs:160-163`: while the focused window draws the game's own
         // cursor the OS pointer is hidden (`Main.instance.IsMouseVisible = false`).
@@ -475,6 +536,9 @@ impl App {
                 generating_or_loading: false,
                 server: matches!(self.net, crate::app::NetRole::Host(_)),
             });
+            // `Main.musicVolume` — the tracked `SoundType.Music` slider
+            // (`ActiveSound.cs:160-162`), mirrored next to the listener.
+            self.audio.set_music_volume(self.settings.music_volume);
 
             // `SoundEngine.Update` (`SoundEngine.cs:48-68`, S1-E-23): the pause
             // edge (`FocusHelper.PauseSounds` = `!GameplayActive && netMode == 0`,
@@ -569,24 +633,35 @@ impl App {
         // S1-E-17: the loading screen's per-frame update (`UIWorldLoad.Update`
         // + the `worldGenCallback` completion tail) — the progress latch and
         // the result poll run before the draw, exactly as the C# `UpdateMenu`
-        // drives `MenuUI.Update` ahead of `DoDraw`.
-        self.update_world_load();
+        // drives `MenuUI.Update` ahead of `DoDraw`. The capture gate
+        // (`Main.cs:17161-17165`) returns before every `UpdateMenu` path, so a
+        // capturing frame freezes it.
+        if !self.capture.is_capturing() {
+            self.update_world_load();
+        }
 
         // `UIVirtualKeyboard.DrawSelf`'s tail (`:789-796`): the sign/chest
         // editor syncs its live text into `Main.npcChatText` every drawn
         // frame (`CopyTextToSign`/`CopyTextToChest`) — the dialog draw
         // reads it. Runs on the front path too (the world branch parks
-        // while a front screen is live). W4-f22.
-        self.keyboard_sync_chat_text();
+        // while a front screen is live). W4-f22. The capture gate
+        // (`Main.cs:17161-17165`) freezes the UI-state pass it rides.
+        if !self.capture.is_capturing() {
+            self.keyboard_sync_chat_text();
+        }
 
         // The Advanced tab's Everything-icon glitch walker — the
         // `UIImageFramed.OnUpdate` closure ticks on every `MenuUI.Update`
         // (`WorldSeedOption_Everything.cs:79-96`), drawing from the bare
-        // `Main.rand` (the front end runs outside every swap).
-        if matches!(
-            self.front,
-            Some(crate::app::flow::FrontScreen::WorldCreationAdvanced(_))
-        ) {
+        // `Main.rand` (the front end runs outside every swap). The capture
+        // gate (`Main.cs:17161-17165`) returns before `MenuUI.Update`, so a
+        // capturing frame freezes it.
+        if !self.capture.is_capturing()
+            && matches!(
+                self.front,
+                Some(crate::app::flow::FrontScreen::WorldCreationAdvanced(_))
+            )
+        {
             self.world_advanced_glitch.tick(self.rngs.global());
         }
 
@@ -681,6 +756,12 @@ impl App {
             // above it keeps the menu/front path alive — nothing to call here,
             // its per-frame work is draw/event-driven).
             self.game_paused = true;
+        } else if self.menu.is_some() || self.front.is_some() {
+            // `Main.UpdateMenu` (`Main.cs:20136`, reached from the `gameMenu`
+            // arm at `:17443`): a live menu/front update clears `gamePaused`,
+            // so the pause a previous focus-paused frame latched never rides
+            // into `pause_sounds`/`amb_world_live`.
+            self.game_paused = false;
         }
 
         focus_paused
@@ -693,8 +774,19 @@ impl App {
     fn bestiary_open_latch(&mut self, screen: Vec2) {
         if self.bestiary_open {
             if !self.bestiary_ui.opened {
-                // K6-13r: the env-driven open reads the same `Main.expertMode`.
-                self.bestiary_ui.expert = matches!(self.world.game_mode, 1 | 2);
+                // K6-13r: the env-driven open reads the same `Main.expertMode`
+                // (`Main.cs:2899` = `Difficulty >= Expert`), i.e. the faithful
+                // ladder in `App::expert_mode()` (creative override + the
+                // For-the-Worthy bump included), not the raw `game_mode`.
+                self.bestiary_ui.expert = self.expert_mode();
+                // `Main.Difficulty` (`Main.cs:2901`) — the stat card's
+                // `ScaleStats_ByDifficulty` curves (`NPC.cs:18215-18224`).
+                self.bestiary_ui.difficulty = self.world_difficulty();
+                // `WorldGen.crimson` (the live `World.crimson`): the
+                // Desert Djinn / Tomb Crawler portrait-backdrop arm
+                // (`BestiaryPortraitBackgroundBasedOnWorldEvilProviderPreference
+                // InfoElement.cs:22-28`, a11-best-07-1).
+                self.bestiary_ui.crimson = self.world.crimson;
                 self.bestiary_ui.on_open(&self.bestiary, screen);
             } else if self.bestiary_ui.on_resize(&self.bestiary, screen) {
                 // `UIBestiaryTest.Recalculate` → `FillBestiarySpaceWithEntries`
@@ -708,13 +800,98 @@ impl App {
     }
 
     pub(crate) fn frame(&mut self) {
-        // The frame's wall-clock stamp: the head derives `dt` from it (the
-        // `TR_SHOT` pin aside) and the draw half's filter/render passes
-        // timestamp off it, so the orchestrator takes it and hands it down.
+        // The frame's wall-clock stamp: the update clock banks the step against
+        // it and the draw half's filter/render passes timestamp off it, so the
+        // orchestrator takes it and hands it down.
         let now = Instant::now();
-        let (dt, anim_time) = self.frame_head(now);
+        // `Main.cs:17281-17295` — the fixed-step update clock. `DoUpdate` banks
+        // the wall step in `UpdateTimeAccumulator`, returns while it falls short
+        // of `TARGET_FRAME_TIME` (`:17282-17288`), then REPLACES the step with
+        // exactly one 1/60 tick (`:17290`) and clamps the backlog to three ticks
+        // (`:17294-17295`). Without this gate the whole body ran once per
+        // *rendered* frame — a present that wakes before its deadline still
+        // lands here, and on a >60 Hz display every per-frame counter ticked at
+        // the monitor rate.
+        let wall_step = now.duration_since(self.last_frame).as_secs_f32();
+        let (dt, banked) = if self.shot_path.is_some() {
+            // The `TR_SHOT` pin: the fixed 1/60 step whatever the wall clock says.
+            (TARGET_FRAME_TIME, 0.0)
+        } else if FIXED_STEP_CLOCK_LIVE && self.bench_frames.is_none() {
+            match banked_update_step(wall_step) {
+                Some(accepted) => accepted,
+                // Less than a whole tick banked: the C# returns before every
+                // counter (and suppresses the draw), so this refresh runs nothing.
+                None => return,
+            }
+        } else {
+            // The headless harness drives one synthetic update per call and
+            // `TR_BENCH` measures the uncapped render path: keep the wall step.
+            (wall_step.clamp(0.0, 0.1), 0.0)
+        };
+        // The stamp the clock consumed: `now` minus the banked backlog (the
+        // `UpdateTimeAccumulator` left after `:17294-17295`); a short bank is
+        // carried into the next refresh.
+        self.last_frame = now - Duration::from_secs_f32(banked);
+        let (dt, anim_time) = self.frame_head(dt);
         let (screen, m_h) = self.frame_shared_setup(dt);
+        // `Netplay.UpdateInMainThread` (`Main.cs:17170`): the incoming packets
+        // are consumed at the TOP of the update — after the capture gate
+        // (`:17161-17165`) and BEFORE the `gameMenu` return (`:17180`), so the
+        // poll runs on menu/front frames too. The net-offset decay
+        // (`UpdateNetOffset`, `Player.cs:28721-28749`) follows the applied
+        // snapshots. The old slot was the draw-half spine, i.e. after the
+        // frame's world sim.
+        if !self.capture.is_capturing() {
+            self.poll_net();
+            self.net_interp_tick(dt);
+        }
+        // W4-g86 research/244 phase 1 — `Main.MouseOversClear` (`Main.cs:17035`
+        // → `:46503-46513`), the FULL cursor-icon quad: `enabled = false; ID =
+        // 0; Text = ""; Push = 0` (:46507-46510), ahead of the player pass that
+        // re-arms them in reach. The PLAYER field is the one g79's paint gates
+        // + the icon pass read (Batch-H keep-one). The `_mouseTextCache` pair
+        // (:46505-46506) has no port cache; the `signHover = -1`/`signBubble =
+        // false` pair (:46511-46512) rides the unported sign-hover lane (f22's
+        // neighbour, research/244 §4.4). `cursorItemIconReversed` is NOT
+        // cleared here — it resets once per frame at the `DoUpdate` head
+        // (:16842, `frame_head`).
+        //
+        // The C# order is capture gate (:17161-17165) → `MouseOversClear()`
+        // (:17310) → focus return (:17400-17413): the quad therefore clears on
+        // a focus-paused frame too, and never while capturing. Menu/front
+        // frames keep the interface pass's own lifecycle.
+        if self.menu.is_none() && self.front.is_none() && !self.capture.is_capturing() {
+            if let Some(p) = self.player.as_mut() {
+                p.cursor_item_icon_enabled = false;
+            }
+            self.cursor_item_icon_enabled = false;
+            self.cursor_item_icon_id = 0;
+            self.cursor_item_icon_text.clear();
+            self.cursor_item_icon_push = 0;
+        }
         let focus_paused = self.frame_focus_pause();
+        // a13-frame-02-3 — `DoUpdate_AnimateBackgrounds` (`Main.cs:17327`) and
+        // `Animation.UpdateAll` (`:17328`) run ABOVE the focus return
+        // (`Main.cs:17400-17413`), so an unfocused frame still steps the hill
+        // animators. `update_world_frame` owns the same call on a focused frame
+        // (after `UpdateAudio` `:17319`, the C# order); this arm covers the
+        // focus-paused path the world branch never reaches.
+        let in_world_keyboard = matches!(
+            self.front.as_ref(),
+            Some(crate::app::flow::FrontScreen::Keyboard(s))
+                if matches!(
+                    s.tail,
+                    crate::app::flow::KeyboardTail::ChestRename
+                        | crate::app::flow::KeyboardTail::SignEdit
+                )
+        );
+        if focus_paused
+            && self.menu.is_none()
+            && (self.front.is_none() || in_world_keyboard)
+            && !self.capture.is_capturing()
+        {
+            self.animate_backgrounds_phase();
+        }
 
         // `InGameNotificationsTracker.Update()` (`Main.cs:17045`): the popup
         // timers tick on every update — menus included (the call sits before
@@ -726,16 +903,15 @@ impl App {
 
         // S1-B-8 — the in-world branch (`DoUpdateInWorld`'s port): one fn
         // per phase, in the C#'s order — see `frame/world.rs`.
-        if !focus_paused && self.menu.is_none() && self.front.is_none() {
-            // S1-W4-g81 residuals — `Main.MouseOversClear` (`Main.cs:17035`
-            // → `:46503-46513`): the per-update cursor-icon clear, ahead of
-            // the player pass that re-arms it in reach. (Batch-H keep-one:
-            // the C# clears `Main.player[myPlayer].cursorItemIconEnabled` —
-            // the PLAYER field, the one g79's paint gates + the icon pass
-            // read; the g81 App-field mirror dropped, one truth.)
-            if let Some(p) = self.player.as_mut() {
-                p.cursor_item_icon_enabled = false;
-            }
+        // a13-mod-05-2: the in-game chest/sign rename is a `Main.InGameUI`
+        // overlay, NOT a menu (`IngameFancyUI.OpenVirtualKeyboard`,
+        // `IngameFancyUI.cs:86-160`, never touches `Main.gameMenu`), so the
+        // world keeps advancing under the keyboard and `CanPauseGame`
+        // (`Main.cs:17590-17605`) decides the entity pause instead.
+        let in_world_branch = !focus_paused
+            && self.menu.is_none()
+            && (self.front.is_none() || in_world_keyboard);
+        if in_world_branch {
             // `IngameFancyUI.OpenUIState` → `UIBestiaryTest.OnOpenPage`
             // (`:63-66`): the env-driven open (`TR_BESTIARY`) builds its
             // working set on the first open frame; the click-open already
@@ -746,20 +922,6 @@ impl App {
             // deselect on the first frame and clamped `at` to a foreign box).
             let (hud_w, hud_h) = self.hud_screen_size();
             self.bestiary_open_latch(Vec2::new(hud_w, hud_h));
-            // W4-g86 research/244 phase 1 — `Main.MouseOversClear`
-            // (`Main.cs:17035` → `:46503-46513`), the FULL cursor-icon quad:
-            // `enabled = false; ID = 0; Text = ""; Push = 0` (:46507-46510),
-            // ahead of the player pass that re-arms them in reach. The
-            // `_mouseTextCache` pair (:46505-46506) has no port cache; the
-            // `signHover = -1`/`signBubble = false` pair (:46511-46512) rides
-            // the unported sign-hover lane (f22's neighbour, research/244
-            // §4.4). `cursorItemIconReversed` is NOT cleared here — it resets
-            // once per frame at the `DoUpdate` head (:16842, `frame_head`).
-            // S1-W4-g81 carried the enabled-only clear; the quad completes it.
-            self.cursor_item_icon_enabled = false;
-            self.cursor_item_icon_id = 0;
-            self.cursor_item_icon_text.clear();
-            self.cursor_item_icon_push = 0;
             // S1-E-17: `DoUpdate`'s capture gate (`Main.cs:16886-16890`):
             // `if (CaptureManager.Instance.IsCapturing) { FocusHelper.UpdateFocus;
             // return; }` — the world branch sits after this return. The port
@@ -769,11 +931,6 @@ impl App {
             if !self.capture.is_capturing() {
                 self.update_world_frame(dt, screen);
             }
-            // S1-E-17: `CaptureManager.Instance.Update` at the interface-pass
-            // call site (`Main.cs:46187` world / `:62166` map) — the capture
-            // selection UI is an in-game interface, so it rides the world
-            // branch (the front end never draws it).
-            self.update_capture(screen);
         }
         // The `OnAchievementCompleted` subscribers (`AchievementManager.cs:
         // 180-187` → `InGameNotificationsTracker.AddCompleted` +
@@ -787,30 +944,58 @@ impl App {
         // bed/spawn notices) plays its 12, in append order. The achievement
         // subscriber drained its own lines already; this covers the rest.
         self.chat.drain_new_text_cues(&self.audio);
+        // a13-frame-01-4 — the draw-side interface state (the reforge head, the
+        // IngameOptions hover/scale cues, the Settings button, the equip page
+        // and the mouse-carried object) belongs to `DrawInterface`
+        // (`Main.cs:46087`, inside `DoDraw` `Main.cs:63392`), which the C# only
+        // reaches AFTER the whole `DoUpdate` (`Main.cs:18096`). It therefore
+        // runs here — the draw half's boundary — not in the update head.
+        self.frame_draw_side_state();
         // S1-B-8 — the draw-half pre-snapshot spine (see `frame/world.rs`);
         // the pure field snapshots below stay inline: the draw region's
         // borrow scaffolding, consumed by the destructure.
         self.draw_half_pre_snapshots(dt);
         // S1-E-17: `CaptureManager.Instance.DrawTick()` at the `DoDraw` head
-        // (`Main.cs:61729`) — the countdown advances and a started capture
+        // (`Main.cs:63414`) — the countdown advances and a started capture
         // drains one chunk (the GPU render is the S1-G-13 seam).
         self.capture_draw_tick();
+        // S1-E-17: `CaptureManager.Instance.Update` at the interface-pass
+        // call site (`Main.cs:47420` world / `:63871` map) — the capture
+        // selection UI is an in-game interface, so it is gated on the
+        // menu/front pair only (the front end never draws it). The C# runs it
+        // INSIDE `DoDraw` — `DrawInterface` (`Main.cs:64143` → layer 10,
+        // `:47420`) is not gated by the update-side focus pause
+        // (`:17127-17138` returns from *Update* only), so the selection UI
+        // must keep updating while the window is unfocused (a13-cap-01-9).
+        // It still sits after the `DrawTick` head (`:63414`), so a countdown
+        // that locks/unlocks the camera this frame is seen by the interface's
+        // CameraLock early return (:992-995) on the SAME frame.
+        if self.menu.is_none() && self.front.is_none() {
+            self.update_capture(screen);
+        }
         // S1-B-8 — the draw region (`Main.DoDraw`'s body): the pre-snapshot
         // locals, the destructure and the gpu block live in
         // `frame/draw.rs::draw_region`, verbatim; it yields the frame's stats.
-        let (stats, tile_stats) = match self.draw_region(
-            now, dt, anim_time, screen, m_h,
-        ) {
-            Some(pair) => pair,
-            None => return,
-        };
+        //
+        // a11-cs-02-5: snapshot the list offset this Draw is about to use. The
+        // C# lifts the rows only in `UIList.DrawSelf` (`UIList.cs:179-186`), so
+        // next frame's `UserInterface.Update` hit-test (`:206`) must read THIS
+        // value, not a wheel/drag write that lands after the input pass.
+        self.front_scroll_drawn = self.front_scroll;
+        let drawn = self.draw_region(now, dt, anim_time, screen, m_h);
         // `WorldUpdateStepper.DrawnThisUpdate = true` (`Main.cs:62478`): the
         // END-of-Draw mark, after the passes ran — on every Draw, menus and
         // front screens included (the C# set is in `DoDraw`'s tail, which both
         // paths reach). The W4-g13 dust emitters read `FocusHelper.Allow*`
         // (= `!DrawnThisUpdate`) DURING `draw_region`, so the flag stays clear
-        // through the draw and is set here.
+        // through the draw and is set here. a13-draw-07-4: also set when the
+        // surface acquire failed — `DoDraw` has no early exit, so the tail
+        // (this mark included) runs on that frame too.
         self.stepper.drawn_this_update = true;
+        let (stats, tile_stats) = match drawn {
+            Some(pair) => pair,
+            None => return,
+        };
         self.tile_stats = tile_stats;
         if self.stats_on {
             self.stats_acc.add(&tile_stats);
@@ -819,7 +1004,15 @@ impl App {
             }
         }
         self.last_stats = stats;
-        let ms = dt * 1000.0;
+        // The frame-time sample the debug readout and `TR_BENCH` average: in the
+        // live loop it is the real wall interval the tick was accepted on (the
+        // fixed step is 1/60 by construction, so `dt` alone would read 60 fps
+        // even when the loop runs slower); the harnesses keep the step.
+        let ms = if FIXED_STEP_CLOCK_LIVE && self.shot_path.is_none() {
+            wall_step * 1000.0
+        } else {
+            dt * 1000.0
+        };
         self.frame_history.push_back(ms);
         if self.frame_history.len() > 240 {
             self.frame_history.pop_front();
@@ -863,7 +1056,7 @@ impl App {
 
 /// `S1-B-1` order pin: the world branch records each phase name it runs, so a
 /// headless `App::frame` can *prove* the `Main.DoUpdateInWorld_Inner`
-/// (`Main.cs:17745-17822`) sequence instead of a reviewer only reading it.
+/// (`Main.cs:18024-18102`) sequence instead of a reviewer only reading it.
 ///
 /// Thread-local because the test binary runs cases on parallel threads, and
 /// `cfg(test)`-only so the release build pays nothing.
@@ -886,7 +1079,7 @@ pub(crate) mod phase_trace {
 }
 
 /// The draw branch's phase trace (`S1-B-7`): the `Main.DoDraw` order
-/// (`Main.cs:62249-62326`) made assertable. Separate from the update
+/// (`Main.cs:63934-64008`) made assertable. Separate from the update
 /// trace — the two run in different branches of `frame()`.
 pub(crate) mod draw_phase_trace {
     use std::cell::RefCell;
@@ -959,67 +1152,83 @@ mod tests {
 
     /// The world-branch sequence, transcribed from the C#:
     ///
-    /// - players → spawn NPCs → NPCs (`Main.cs:17757`, `:17878`, `:17898`)
-    /// - gores (unported) → **projectiles** → **items** → dust → leashed
-    ///   (unported) → floating text (unported) → **time**
-    ///   (`:17971`, `:17976`, `:18004`, `:18047`, `:18083`)
-    /// - `WorldGen.UpdateWorld` (`WorldGen.cs:71495-71630`): wiring → tile
-    ///   entities → liquid → growth (`:18105`)
-    /// - then the port's environment cluster (rain / weather / scene state /
-    ///   windy day / ambience / event skies), the tile-edit pass, the net pass
-    ///   and the map.
+    /// - players → spawn NPCs → NPCs (`Main.cs:18036`, `:18041`, `:18049`)
+    /// - gores → **projectiles** → **items** → dust → floating text → **time**
+    ///   (`:18053`, `:18057`, `:18061`, `:18065`, `:18073`, `:18077`)
+    /// - `WorldGen.UpdateWorld` (`WorldGen.cs:72263`): wiring → tile
+    ///   entities → lunar → liquid → growth (`:72277-72299`, growth from
+    ///   `:72318`)
+    /// - then the environment cluster (rain / weather / windy day / ambience /
+    ///   event skies), the tile-edit pass, the net pass (`:18088`), the ambient
+    ///   wind system (`:18091`), the step-gated `SceneState.Update` tail
+    ///   (`:18096`) and — last of the
+    ///   update-branch list because it is a `DoDraw` pass (`:63522-63524`,
+    ///   `:63566`) — the map; the chat decay (`:17557`) closes the branch.
     ///
     /// Every phase name is emitted once per in-world frame.
-    const WORLD_PHASES: [&str; 26] = [
-        // `Main.DoUpdate_AnimateBackgrounds` (`Main.cs:17052`, W4-g70): the
-        // pre-gate forest-set hill animators, now BEFORE `AnimateTiles` (F-10).
+    const WORLD_PHASES: [&str; 27] = [
+        // `Main.DoUpdate_AnimateBackgrounds` (`Main.cs:17327`, W4-g70): the
+        // pre-gate forest-set hill animators (F-10).
         "animate_backgrounds",
-        "waterfalls",
-        // `Main.AnimateTiles` (`Main.cs:17150`): the pre-gate Animate cluster.
-        "animate_tiles",
-        // `SkyManager.Instance.Update` (`Main.cs:17139`, F-04): the event skies
-        // (lantern / party / sandstorm / slime), pre-gate, before windy-day.
+        // `SkyManager.Instance.Update` (`Main.cs:17414`, F-04): the event skies
+        // (lantern / party / sandstorm / slime), pre-gate, BEFORE the
+        // waterfalls (`:17423`) and `AnimateTiles` (`:17425`) — the C# order
+        // (the old array inverted the three line numbers it cited).
         "event_skies",
-        // `Main.UpdateWindyDayState` (`Main.cs:17185`, F-03): pre-gate.
+        "waterfalls",
+        // `Main.AnimateTiles` (`Main.cs:17425`): the pre-gate Animate cluster.
+        "animate_tiles",
+        // `Main.UpdateWindyDayState` (called at `Main.cs:17460`, F-03): pre-gate.
         "windy_day",
-        // F-05: `AmbienceServer.Update` (`Main.cs:17214`) before the weather.
+        // F-05: `AmbienceServer.Update` (`Main.cs:17491`) before the weather.
         "ambience",
-        // F-06a: `Rain.MakeRain` + `UpdateWeather` (`Main.cs:17222-17231`).
+        // F-06a: `Rain.MakeRain` (`Main.cs:17497`) + `UpdateWeather` (`:17505`).
         "weather",
         "rain",
-        // --- the `DoUpdateInWorld` step body (`Main.cs:17278`) ---
+        // --- the `DoUpdateInWorld` step body (`Main.cs:17553`) ---
         "players",
-        // F-01: `Player.ItemCheck` (`Player.cs:28285`) is the tail of
-        // `Player.Update`, i.e. inside `UpdateWorld_Players` (`Main.cs:17840`).
+        // F-01: `Player.ItemCheck` (`Player.cs:43000`, called at `:32122`) is
+        // the tail of `Player.Update`, i.e. inside `UpdateWorld_Players`
+        // (`Main.cs:18036`).
         "editing",
         "npcs",
-        // `Main.UpdateWorld_Gores` (`Main.cs:17971`, called at `:17771`) sits
-        // between the NPCs and the projectiles.
+        // `Main.UpdateWorld_Gores` (`Main.cs:18053`, called from
+        // `DoUpdateInWorld_Inner`) sits between the NPCs and the projectiles.
         "gores",
         "projectiles",
         "items",
         "dust",
-        // `Main.UpdateWorld_FloatingText` (`Main.cs:17791-17793`, F-02): the
+        // `Main.UpdateWorld_FloatingText` (`Main.cs:18073`, F-02): the
         // combat + popup text walk between Dust and Time.
         "floating_text",
-        // E3-1: `Main.UpdateWorld_Time` (`Main.cs:17795` -> `:64961-64962`),
-        // including the rain/slime half (F-06b).
+        // E3-1: `Main.UpdateWorld_Time` (`Main.cs:18077` -> `UpdateTime`
+        // `:66658`), including the rain/slime half (F-06b).
         "time",
         "wiring",
         "tile_entities",
-        // `WorldGen.UpdateLunarApocalypse` (`WorldGen.cs:71511`, F-15).
+        // `WorldGen.UpdateLunarApocalypse` (`WorldGen.cs:72279` call,
+        // `:88289` definition, F-15).
         "lunar_apocalypse",
         "liquids",
         "growth",
-        // `Main.UpdateWorld_ServerOrClient` (`Main.cs:17806`).
+        // `Main.UpdateWorld_ServerOrClient` (`Main.cs:18088`).
         "net",
-        "map",
+        // `Main._ambientWindSys.Update()` (`Main.cs:18091`, FIXED-TEST): the
+        // graveyard wind-gore spawner sits after the `UpdateServerOrClient`
+        // scope (`:18086-18089`) and its `Chest.UpdateChestFrames()` (`:18090`),
+        // before `TilesRenderer.Update()`/`SceneState.Update` (`:18092-18096`).
+        "ambient_wind",
         // S1-B-3 Phase 2 (decision #5): `SceneState.Update` sits in
-        // `DoUpdateInWorld_Inner`'s step-gated tail (`Main.cs:17816`), after
-        // the camera walks.
+        // `DoUpdateInWorld_Inner`'s step-gated tail (`Main.cs:18096`), after
+        // the camera walks (`:18094-18095`) — i.e. inside the UPDATE.
         "scene_state",
-        // `Main.chatMonitor.Update()` (`Main.cs:17282`): after the gated
-        // `DoUpdateInWorld`, under the `!paused` arm.
+        // a13-world-04-5: the map half (`Main.mapTime--` `Main.cs:63522-63524`,
+        // `MapUpdateQueue.Update()` `:63566`) lives in `DoDraw` (`:63392`),
+        // which runs after the whole `DoUpdate` — so it follows
+        // `SceneState.Update`, not the other way round.
+        "map",
+        // `Main.chatMonitor.Update()` (`Main.cs:17557`): the update tail after
+        // the gated `DoUpdateInWorld` (`:17553-17555`), under the `!paused` arm.
         "chat",
     ];
 
@@ -1071,44 +1280,48 @@ mod tests {
         // The draw passes moved to `frame/draw.rs` with the draw region
         // (S1-B-8 phase 3); the pin scans that module's text.
         let frame = include_str!("frame/draw.rs");
-        // The world pass's entity phases, in `DrawWorld`'s order
-        // (`Main.cs:56989-57008`): the NPCs behind non-solid tiles → the NPCs
-        // behind the solid tiles → the NPCs over the tiles → the cached NPC
-        // projectiles → the players after the projectiles → the cached NPCs
-        // over the players → the dropped items. (`Main.cs:62249-62326` keeps
-        // the same entity order inside the draw-cache layers.)
+        // The world pass's entity phases, in `DoDraw_WallsTilesNPCs`'s order
+        // (`Main.cs:64983-65019`): the moon-moon NPCs → the NPCs behind the
+        // non-solid tiles → the NPCs behind the solid tiles → the players
+        // locked to a tile (`DrawPlayers_BehindNPCs`, `:65018`) → the NPCs over
+        // the tiles → the cached NPC projectiles (`:65108-65109`) → the players
+        // after the projectiles (`DrawPlayers_AfterProjectiles`, `:63961`) →
+        // the cached NPCs over the players.
         assert_eq!(
             draw_phase_calls(tiles),
             [
                 "npcs_moon_moon",
                 "npcs_behind_non_solid",
                 "npcs_behind_tiles",
+                "players_behind_npcs",
                 "npcs",
                 "npcs_projectiles",
                 "player",
                 "npcs_over_players",
                 "items"
             ],
-            "the entities must follow Main.cs:56989-57008 / 62249-62326"
+            "the entities must follow Main.cs:64983-65019"
         );
-        // The frame's draw passes: the sky (`:62080`) → the world pass
-        // (`:62249`) → the rain/dust (`:62279`/`:62293`) → the wires
-        // (`:62303`) → the projectiles over the wires UI (`:62315`) → the
-        // combat text (`:62340-62396`, the `Main.combatText` walk) → the
-        // ordinary NPC health bars (`DrawInterface_14_EntityHealthBars`,
-        // `:45810`).
+        // The frame's draw passes, in `DoDraw`'s order (`Main.cs:63392`): the
+        // sky/background (`:63914`) → the world pass (`DoDraw_WallsTilesNPCs`,
+        // `:63934`) → **the projectiles** (`:63956`, ahead of items/rain/gore/
+        // dust) → the items (`:63983`) → the rain (`:63984`) → the dust
+        // (`:63998`) → the waters/wires (`:64005-64008`) → the combat text
+        // (`:64046-64104`, the `Main.combatText` walk that closes `DoDraw`) →
+        // the ordinary NPC health bars (`DrawInterface_14_EntityHealthBars`,
+        // `:47037`, called at `:45950`).
         assert_eq!(
             draw_phase_calls(frame),
             [
                 "sky",
                 "world",
+                "projectiles",
                 "rain",
                 "wires",
-                "projectiles",
                 "combat_text",
                 "entity_health_bars"
             ],
-            "the draw passes must follow Main.cs:62249-62326"
+            "the draw passes must follow Main.cs:63934-64008 (projectiles before rain/wires)"
         );
     }
 
@@ -1119,7 +1332,7 @@ mod tests {
         assert_eq!(
             phase_trace::take(),
             WORLD_PHASES,
-            "the world branch must follow Main.cs:17745-17822 (projectiles before \
+            "the world branch must follow Main.cs:18024-18102 (projectiles before \
              items, time after dust, WorldGen after time)"
         );
         // A second frame records the same sequence: the trace is per frame.
@@ -1285,9 +1498,9 @@ mod tests {
             phase_trace::take(),
             [
                 "animate_backgrounds",
+                "event_skies",
                 "waterfalls",
                 "animate_tiles",
-                "event_skies",
                 "windy_day",
                 // Gate-4 D1 / B2-F4: the map half lives in `Main.DoDraw`
                 // (`Main.cs:61818-61821`, `:61862`), which keeps running
@@ -1323,9 +1536,9 @@ mod tests {
             phase_trace::take(),
             [
                 "animate_backgrounds",
+                "event_skies",
                 "waterfalls",
                 "animate_tiles",
-                "event_skies",
                 "windy_day",
                 // Gate-4 D1 / B2-F4: the map half lives in `Main.DoDraw`
                 // (`Main.cs:61818-61821`, `:61862`), which keeps running
@@ -1420,9 +1633,9 @@ mod tests {
             phase_trace::take(),
             [
                 "animate_backgrounds",
+                "event_skies",
                 "waterfalls",
                 "animate_tiles",
-                "event_skies",
                 "windy_day",
                 // Gate-4 D1 / B2-F4: the map half lives in `Main.DoDraw`
                 // (`Main.cs:61818-61821`, `:61862`), which keeps running
@@ -1551,9 +1764,15 @@ mod tests {
             app.game_paused,
             "an unfocused window pauses the world (Main.cs:17138)"
         );
-        assert!(
-            phase_trace::take().is_empty(),
-            "the world branch is skipped while focus-paused"
+        // a13-frame-02-3: the C# runs `DoUpdate_AnimateBackgrounds`
+        // (`Main.cs:17327`) + `Animation.UpdateAll` (`:17328`) ABOVE the focus
+        // return (`:17400-17413`), so a focus-paused frame keeps the hill
+        // animators (and the frame clock) alive; every other world phase is
+        // skipped.
+        assert_eq!(
+            phase_trace::take(),
+            ["animate_backgrounds"],
+            "a focus-paused frame runs only the pre-gate animate cluster"
         );
         assert_eq!(app.world.time, time0, "the clock froze");
         assert_eq!(app.game_update_count, count0, "no world step ran");
@@ -1886,11 +2105,11 @@ mod tests {
     }
 
     /// Decision #5 resolved — `SceneState.Update` rides the step gate:
-    /// `Main.cs:17816` sits inside `DoUpdateInWorld_Inner`'s tail (after the
-    /// camera walks `:17814-17815`), so a stepper-blocked frame freezes it
+    /// `Main.cs:18096` sits inside `DoUpdateInWorld_Inner`'s tail (after the
+    /// camera walks `:18094-18095`), so a stepper-blocked frame freezes it
     /// while the pre-gate weather cluster stays live (decision #6 — the
-    /// C# `:17278` gate sits after that cluster). A stepping frame runs the
-    /// full pinned branch with `scene_state` at its tail.
+    /// C# `:17553` gate sits after that cluster). A stepping frame runs the
+    /// full pinned branch with `scene_state` at the tail of the update body.
     #[test]
     fn s1_b_3_scene_state_is_step_gated() {
         let mut app = in_world_app();
@@ -1899,13 +2118,15 @@ mod tests {
         let trace = phase_trace::take();
         assert!(
             !trace.contains(&"scene_state"),
-            "a stepper-blocked frame freezes SceneState.Update (Main.cs:17816)"
+            "a stepper-blocked frame freezes SceneState.Update (Main.cs:18096)"
         );
         assert!(
             trace.contains(&"weather") && trace.contains(&"rain"),
             "the weather cluster stays live on stepper-blocked frames (decision #6)"
         );
-        // The 12th held frame steps — the full branch, `scene_state` last.
+        // The 12th held frame steps — the full branch, `scene_state` at the
+        // update-body tail (the `map`/`chat` entries that follow are its
+        // draw-side/update-tail neighbours, `Main.cs:63524` / `:17557`).
         app.keys.insert(KeyCode::End);
         for _ in 1..=11 {
             app.frame();
@@ -1915,7 +2136,7 @@ mod tests {
         assert_eq!(
             phase_trace::take(),
             WORLD_PHASES,
-            "the stepping frame runs the full pinned branch, scene_state at the tail"
+            "the stepping frame runs the full pinned branch, scene_state at the update-body tail"
         );
     }
 
@@ -1964,15 +2185,15 @@ mod tests {
             phase_trace::take(),
             [
                 "animate_backgrounds",
+                "event_skies",
                 "waterfalls",
                 "animate_tiles",
-                "event_skies",
                 "windy_day",
                 "ambience",
                 "weather",
                 "rain",
                 "map",
-                // `Main.chatMonitor.Update()` (`Main.cs:17282`) sits after
+                // `Main.chatMonitor.Update()` (`Main.cs:17557`) sits after
                 // the `DoUpdateInWorld` gate - it ticks on blocked frames.
                 "chat",
             ],
@@ -2090,98 +2311,44 @@ mod tests {
 
     // ---- S1-B-8 phase 1: the frame's named head / setup / pause arms ----
 
-    /// The source slice of one `impl App` fn — from its signature to the next
-    /// top-level item in the impl block. The S1-B-8 marker scans read it, so a
-    /// citation that slipped out of an extracted body (or a body that lost its
-    /// split) fails the scan instead of passing silently against the whole
-    /// file. The needle is the full signature, so a param-set rewrite of the
-    /// head also drops the slice's start and the test that reads it.
-    fn fn_body<'a>(src: &'a str, sig: &str) -> &'a str {
-        let start = src
-            .find(sig)
-            .unwrap_or_else(|| panic!("frame.rs no longer defines `{sig}`"));
-        let rest = &src[start + sig.len()..];
-        let end = ["\n    fn ", "\n    pub(crate) fn "]
-            .iter()
-            .filter_map(|needle| rest.find(needle))
-            .min()
-            .unwrap_or(rest.len());
-        &rest[..end]
-    }
-
-    /// S1-B-8 DW-1.1 — the three named fns exist with their documented yields,
-    /// the orchestrator is the four-line head that hands the stamp and the
-    /// yields down, and each extracted body still carries its A/B/C citation
-    /// markers: the per-line grep-diff of the phase, made repeatable.
+    /// S1-B-8 DW-1.1 (behavioural) — the three named fns are the frame's
+    /// head/setup/pause contract, asserted on the state each one moves: the
+    /// head advances the clock by one accepted step and pins the step key, the
+    /// setup yields the inline 1600x900 fallback plus the live minimap height,
+    /// and the pause arm yields `false` for a focused window.
     #[test]
-    fn s1_b_8_phase1_the_frame_head_is_extracted() {
-        let src = include_str!("frame.rs");
-        let head_sig = "fn frame_head(&mut self, now: Instant) -> (f32, f32)";
-        let setup_sig = "fn frame_shared_setup(&mut self, dt: f32) -> (Vec2, f32)";
-        let pause_sig = "fn frame_focus_pause(&mut self) -> bool";
-        assert!(src.contains(head_sig), "frame_head must keep its shape");
-        assert!(src.contains(setup_sig), "frame_shared_setup must keep its shape");
-        assert!(src.contains(pause_sig), "frame_focus_pause must keep its shape");
-        // The orchestrator takes the stamp at its head and passes it on.
+    fn s1_b_8_phase1_the_head_setup_and_pause_yield_their_behaviour() {
+        let mut app = in_world_app();
+        app.map = Some(crate::map::WorldMap::new(&app.world));
+        let frames0 = app.frame_count;
+        let anim0 = app.anim_time;
+        app.keys.insert(KeyCode::End);
+        let (dt, anim_time) = app.frame_head(super::TARGET_FRAME_TIME);
+        assert_eq!(
+            dt,
+            super::TARGET_FRAME_TIME,
+            "the head runs the accepted fixed step"
+        );
+        assert_eq!(app.frame_count, frames0 + 1, "one head run per accepted tick");
         assert!(
-            src.contains("let now = Instant::now();"),
-            "frame() takes the frame's Instant at its head"
+            (anim_time - (anim0 + dt)).abs() < 1e-6,
+            "the yielded animation clock is the post-step value"
+        );
+        assert!(app.step_input_down, "End pinned the live step key");
+        let (screen, m_h) = app.frame_shared_setup(dt);
+        assert_eq!(
+            screen,
+            Vec2::new(1600.0, 900.0),
+            "the setup yields the inline headless screen"
         );
         assert!(
-            src.contains("let (dt, anim_time) = self.frame_head(now);"),
-            "frame() calls frame_head with the stamp"
+            (m_h - 256.0).abs() < 1e-6,
+            "the setup yields the live minimap height ({m_h})"
         );
         assert!(
-            src.contains("let (screen, m_h) = self.frame_shared_setup(dt);"),
-            "frame() hands dt to frame_shared_setup and takes both yields"
+            !app.frame_focus_pause(),
+            "a focused window is not focus-paused (Main.cs:17128-17141)"
         );
-        assert!(
-            src.contains("let focus_paused = self.frame_focus_pause();"),
-            "frame() takes the pause flag from frame_focus_pause"
-        );
-
-        // A — the head: the TR_SHOT dt pin and the per-frame counters.
-        let head = fn_body(src, head_sig);
-        for marker in [
-            "`TR_SHOT` pins the animation clock",
-            "Main.cs:16801-16815,18376",
-            "Main.cs:16961-16964",
-            "WorldUpdateStepper.cs:39-43",
-            "UserInterface.cs:203-204",
-            "Main.cs:17048-17051",
-            "IngameOptions.cs:157-199",
-            "Main.cs:45513-45527",
-            "Main.cs:42864-42867",
-            "Main.cs:19751-19765",
-        ] {
-            assert!(head.contains(marker), "frame_head lost `{marker}`");
-        }
-        // B — the setup: the inline screen, mH, cursor, audio, ambience,
-        // menu music and the world swap.
-        let setup = fn_body(src, setup_sig);
-        for marker in [
-            "Main.cs:45771-45783",
-            "FocusHelper.cs:160-163",
-            "SoundEngine.cs:48-68",
-            "Main.cs:13466-13509",
-            "LegacySoundPlayer.cs:383-397",
-            // The strength/50 multiplier arm (the class name rides the line
-            // above the `:1249-1279` marker).
-            "`:1249-1279`",
-            ":12455",
-            "Main.LoadWorld",
-        ] {
-            assert!(setup.contains(marker), "frame_shared_setup lost `{marker}`");
-        }
-        // C — the focus pause: the wantsToPause arm and its two side effects.
-        let pause = fn_body(src, pause_sig);
-        for marker in [
-            "Main.cs:17128-17141",
-            "Main.cs:17129-17134",
-            "Main.cs:17138",
-        ] {
-            assert!(pause.contains(marker), "frame_focus_pause lost `{marker}`");
-        }
     }
 
     /// W4-d10 — the frame head's `UpdateMainMouse` snapshot
@@ -2192,39 +2359,37 @@ mod tests {
     #[test]
     fn w4_d10_the_frame_head_shifts_the_mouse_tick_delta() {
         let mut app = crate::app::flow::front_flow_tests::flow_app(None, vec![], vec![]);
-        let now = std::time::Instant::now();
         app.zoom = 2.0;
         app.mouse_pos = Vec2::new(100.0, 50.0);
         app.mouse_tick_prev = Vec2::new(90.0, 40.0);
-        app.frame_head(now);
+        app.frame_head(super::TARGET_FRAME_TIME);
         assert_eq!(app.mouse_tick_delta, Vec2::new(5.0, 5.0), "(10,10)/zoom 2");
         assert_eq!(app.mouse_tick_prev, Vec2::new(100.0, 50.0), "the shift");
         // The next frame with no motion: the delta zeroes (lastMouse catches
         // up — the C# pair converges when the pointer rests).
-        app.frame_head(now);
+        app.frame_head(super::TARGET_FRAME_TIME);
         assert_eq!(app.mouse_tick_delta, Vec2::ZERO, "a still pointer");
         assert_eq!(app.mouse_tick_prev, Vec2::new(100.0, 50.0));
     }
 
-    /// S1-B-8 DW-1.1 (behavioural half) — `frame_head` yields the pinned frame
-    /// step and the animation clock: dt is the clamped wall step, `anim_time`
-    /// advances by exactly dt, the step-key snapshot shifts, and the `TR_SHOT`
-    /// pin overrides the wall clock with the fixed 1/60 step — all as the
-    /// single `frame()` did before the split.
+    /// S1-B-8 DW-1.1 (behavioural half) — `frame_head` runs on the accepted
+    /// update step: `anim_time` advances by exactly the yielded step, the
+    /// step-key snapshot shifts, and the update clock (`Main.cs:17281-17295`,
+    /// `banked_update_step`) banks the wall step, gates the sub-step refreshes,
+    /// hands the body exactly one 1/60 tick and clamps the backlog to three.
     #[test]
     fn s1_b_8_phase1_the_frame_head_yields_the_pinned_dt_and_clock() {
         let mut app = crate::app::flow::front_flow_tests::flow_app(None, vec![], vec![]);
-        // A frame 100 ms late: the clamp at the head yields exactly 0.1 s.
-        let now = std::time::Instant::now();
-        app.last_frame = now - std::time::Duration::from_millis(100);
         let frames0 = app.frame_count;
         let anim0 = app.anim_time;
         let down0 = app.step_input_down;
         app.keys.insert(KeyCode::End);
-        let (dt, anim_time) = app.frame_head(now);
-        assert!((dt - 0.1).abs() < 1e-6, "dt is the clamped frame step ({dt})");
-        assert!(app.last_frame == now, "the head stores the caller's stamp");
-        assert_eq!(app.frame_count, frames0 + 1, "one head run per frame");
+        let (dt, anim_time) = app.frame_head(super::TARGET_FRAME_TIME);
+        assert!(
+            (dt - super::TARGET_FRAME_TIME).abs() < 1e-9,
+            "the head runs the accepted fixed step ({dt})"
+        );
+        assert_eq!(app.frame_count, frames0 + 1, "one head run per accepted tick");
         assert!(
             (app.anim_time - (anim0 + dt)).abs() < 1e-6,
             "anim_time advanced by exactly dt"
@@ -2240,14 +2405,22 @@ mod tests {
             app.step_input_was == down0,
             "the previous frame's pin shifted into step_input_was"
         );
-        // The TR_SHOT pin (`Main.cs`'s deterministic-frame contract): whatever
-        // the wall clock says, the step is the fixed 1/60.
-        app.shot_path = Some(std::path::PathBuf::from("s1-b-8-shot.png"));
-        app.last_frame = now - std::time::Duration::from_millis(100);
-        let (pinned, _) = app.frame_head(now);
+        // The update clock (`Main.cs:17281-17295`): a sub-step refresh banks
+        // and runs nothing, a whole step is accepted as exactly 1/60, and the
+        // backlog clamps to three steps (`:17294-17295`).
         assert!(
-            (pinned - 1.0 / 60.0).abs() < 1e-9,
-            "TR_SHOT pins dt to 1/60 ({pinned})"
+            super::banked_update_step(super::TARGET_FRAME_TIME * 0.5).is_none(),
+            "less than a tick banked runs nothing"
+        );
+        let (step, backlog) =
+            super::banked_update_step(super::TARGET_FRAME_TIME).expect("a whole tick is accepted");
+        assert_eq!(step, super::TARGET_FRAME_TIME);
+        assert_eq!(backlog, 0.0, "a whole tick banks no backlog");
+        let (step, backlog) = super::banked_update_step(0.1).expect("a late frame is accepted");
+        assert_eq!(step, super::TARGET_FRAME_TIME, "the step is always 1/60");
+        assert!(
+            (backlog - 3.0 * super::TARGET_FRAME_TIME).abs() < 1e-9,
+            "the backlog clamps to three ticks ({backlog})"
         );
     }
 
@@ -2369,486 +2542,276 @@ mod tests {
     /// own order — the shape the draw phases of Phase 3 follow.
     #[test]
     fn s1_b_8_phase1_the_re_borrow_strategy_is_the_frame_contract() {
-        // The signatures as function items: a coercion failure is the pin.
-        let _head: fn(&mut App, std::time::Instant) -> (f32, f32) = App::frame_head;
+        // The signatures as function items: a coercion failure is the pin. The
+        // head takes the update clock's accepted step, not the wall stamp.
+        let _head: fn(&mut App, f32) -> (f32, f32) = App::frame_head;
         let _setup: fn(&mut App, f32) -> (Vec2, f32) = App::frame_shared_setup;
         let _pause: fn(&mut App) -> bool = App::frame_focus_pause;
-        // The orchestrator's head, driven straight: one stamp, then the three
-        // sequential `&mut self` re-borrows (each borrow ends at its call).
+        // The orchestrator's head, driven straight: one accepted step, then the
+        // three sequential `&mut self` re-borrows (each borrow ends at its call).
         let mut app = in_world_app();
-        let now = std::time::Instant::now();
-        let (dt, anim_time) = app.frame_head(now);
+        let frames0 = app.frame_count;
+        let anim0 = app.anim_time;
+        let (dt, anim_time) = app.frame_head(super::TARGET_FRAME_TIME);
         let (screen, m_h) = app.frame_shared_setup(dt);
         let focus_paused = app.frame_focus_pause();
-        assert!(dt > 0.0, "the head yielded a frame step");
-        assert!(anim_time >= dt, "the clock advanced with the step");
+        // The behavioural half (a13-frame-03-4 — the old `dt > 0`/`m_h >= 0`
+        // asserts were tautologies): the head really ran its per-frame work.
+        assert_eq!(
+            dt,
+            super::TARGET_FRAME_TIME,
+            "the head echoes the accepted fixed step"
+        );
+        assert_eq!(app.frame_count, frames0 + 1, "one head run per accepted tick");
+        assert!(
+            (app.anim_time - (anim0 + dt)).abs() < 1e-6,
+            "the animation clock advanced by exactly dt"
+        );
+        assert_eq!(
+            anim_time, app.anim_time,
+            "the yield is the post-step animation clock"
+        );
         assert_eq!(screen, Vec2::new(1600.0, 900.0), "the setup yielded the fallback");
-        assert!(m_h >= 0.0, "the setup yielded the minimap height");
+        assert_eq!(m_h, 0.0, "no live minimap -> Main.mH = 0 (Main.cs:45772)");
         assert!(
             !focus_paused,
             "a focused window is not focus-paused (Main.cs:17128-17141)"
         );
     }
 
-    /// S1-B-8 DW-1.3 — the `TR_*` reads stay with the blocks that own them:
-    /// the `TR_SHOT` pin reads `shot_path` inside the head (twice: the dt pin
-    /// and the adaptive fps counter) and the cursor gate reads
-    /// `env::no_hud()` inside the setup; neither read crossed the split.
+    /// S1-B-8 DW-1.3 (behavioural) — the head's capture gate freezes every read
+    /// behind `Main.cs:16886-16890` while the always-run `:16842`
+    /// `cursorItemIconReversed` clear still fires: a capturing frame moves no
+    /// animation clock, no step-key snapshot, no `UpdateMainMouse` pair and no
+    /// team cooldown.
     #[test]
-    fn s1_b_8_phase1_the_env_reads_stay_inside_the_extracted_bodies() {
-        let src = include_str!("frame.rs");
-        let head = fn_body(src, "fn frame_head(&mut self, now: Instant) -> (f32, f32)");
-        let setup = fn_body(src, "fn frame_shared_setup(&mut self, dt: f32) -> (Vec2, f32)");
-        let pins = head.matches("self.shot_path.is_some()").count();
+    fn s1_b_8_phase1_the_head_reads_freeze_behind_the_capture_gate() {
+        let mut app = in_world_app();
+        let settings = crate::capture::CaptureSettings {
+            area: crate::capture::CaptureRect::new(0, 0, 300, 300),
+            ..Default::default()
+        };
+        app.capture.capture(settings).unwrap();
+        assert!(app.capture.is_capturing());
+        app.cursor_item_icon_reversed = true;
+        app.team_cooldown = 5;
+        app.mouse_pos = Vec2::new(200.0, 100.0);
+        app.mouse_tick_prev = Vec2::new(10.0, 10.0);
+        let anim0 = app.anim_time;
+        let was0 = app.step_input_was;
+        let delta0 = app.mouse_tick_delta;
+        app.keys.insert(KeyCode::End);
+        app.frame_head(super::TARGET_FRAME_TIME);
+        assert!(
+            !app.cursor_item_icon_reversed,
+            "the always-run :16842 clear fires while capturing"
+        );
+        assert_eq!(app.anim_time, anim0, "the animation clock is frozen");
         assert_eq!(
-            pins, 2,
-            "the TR_SHOT pin's two shot_path reads stay in frame_head"
+            app.mouse_tick_prev,
+            Vec2::new(10.0, 10.0),
+            "no UpdateMainMouse shift"
         );
-        assert!(
-            head.contains("self.last_frame = now;"),
-            "frame_head owns the frame stamp store"
-        );
-        let cursors = setup.matches("crate::env::no_hud()").count();
-        assert_eq!(
-            cursors, 1,
-            "the cursor gate's no_hud read stays in frame_shared_setup"
-        );
-        // The reads did not migrate across the A/B boundary.
-        assert!(
-            !head.contains("crate::env::no_hud"),
-            "no_hud belongs to the setup, not the head"
-        );
-        assert!(
-            !setup.contains("shot_path"),
-            "shot_path belongs to the head, not the setup"
-        );
+        assert_eq!(app.mouse_tick_delta, delta0, "the tick delta is frozen");
+        assert_eq!(app.step_input_was, was0, "no step-key snapshot shift");
+        assert_eq!(app.team_cooldown, 5, "the team cooldown is frozen");
     }
 
-    /// S1-B-8 phase 2: the in-world branch lives in `frame::world` as one fn
-    /// per `phase("…")` site, and the orchestrator (`update_world_frame`)
-    /// calls them in the frozen S1-B-1 order. The include scan pins the fn
-    /// set; the behavioural order is `the_world_branch_runs_in_the_csharp_
-    /// update_order`'s, which walks the trace through the new module.
+    /// S1-B-8 phase 2 (behavioural) — each named phase of the in-world branch
+    /// runs exactly once per frame: the trace is the single
+    /// `Main.DoUpdateInWorld` walk (`Main.cs:18024-18102`), not a per-phase
+    /// fan-out — and a front-end frame runs none of them.
     #[test]
     fn s1_b_8_phase2_the_world_branch_calls_the_named_phase_fns() {
-        let world = include_str!("frame/world.rs");
-        for name in [
-            "in_world_click_cluster",
-            "in_world_pause_gates",
-            "in_world_step_gate",
-            "world_step_head",
-            "players_phase",
-            "npcs_phase",
-            "gores_phase",
-            "projectiles_phase",
-            "items_phase",
-            "dust_phase",
-            "time_phase",
-            "wiring_phase",
-            "tile_entities_phase",
-            "liquids_phase",
-            "growth_phase",
-            "waterfalls_phase",
-            "animate_tiles_phase",
-            "animate_backgrounds_phase",
-            "weather_cluster",
-            "windy_day_phase",
-            "ambience_phase",
-            "event_skies_phase",
-            "floating_text_phase",
-            "net_phase",
-            "lunar_apocalypse_phase",
-            "map_phase",
-            "camera_scene_tail",
-            "chat_phase",
-            "gfx_quality_apply",
-        ] {
-            assert!(
-                world.contains(&format!("fn {name}(")),
-                "the extracted fn {name} exists in frame/world.rs"
+        let mut app = in_world_app();
+        app.frame();
+        let trace = phase_trace::take();
+        assert_eq!(
+            trace.len(),
+            WORLD_PHASES.len(),
+            "one phase record per named phase, no doubles"
+        );
+        for name in WORLD_PHASES {
+            assert_eq!(
+                trace.iter().filter(|n| **n == name).count(),
+                1,
+                "the phase `{name}` runs exactly once per in-world frame"
             );
         }
-        // The orchestrator's frozen call order — the same sequence the
-        // `phase()` trace walks (the C#'s `DoUpdateInWorld_Inner`, with the
-        // port's documented fusions). The slice is bounded at the next
-        // `pub(super) fn` so the spine's statements don't bleed in.
-        let orch = world
-            .split("pub(super) fn update_world_frame")
-            .nth(1)
-            .expect("the world-branch orchestrator")
-            .split("pub(super) fn draw_half_pre_snapshots")
-            .next()
-            .expect("the spine follows the orchestrator")
-            .to_string();
-        let calls: Vec<&str> = orch
-            .lines()
-            .filter_map(|l| {
-                let l = l.trim();
-                let idx = l.find("self.")?;
-                let rest = &l[idx + 5..];
-                let end = rest.find('(')?;
-                Some(&rest[..end])
-            })
-            .collect();
-        assert_eq!(
-            calls,
-            vec![
-                // The keyboard/chat head ticks run before the click cluster.
-                "chat.input_tick",
-                "update_chat_interaction",
-                "in_world_click_cluster",
-                // F-09: the gfx budgets are pre-gate, before the entity step.
-                "gfx_quality_apply",
-                // F-10: backgrounds BEFORE the Animate cluster.
-                "animate_backgrounds_phase",
-                "waterfalls_phase",
-                "animate_tiles_phase",
-                // F-04: SkyManager pre-gate.
-                "event_skies_phase",
-                // F-03: WindyDay pre-gate.
-                "windy_day_phase",
-                "in_world_pause_gates",
-                "in_world_step_gate",
-                // F-05: ambience before the weather cluster.
-                "ambience_phase",
-                // F-06a: the pre-gate weather half before the entity step.
-                "weather_cluster",
-                "world_step_head",
-                "players_phase",
-                "npcs_phase",
-                // `Main.UpdateWorld_Gores` (`Main.cs:17971`, called at
-                // `:17771-17774`): between the NPCs and the projectiles.
-                "gores_phase",
-                "projectiles_phase",
-                "items_phase",
-                "dust_phase",
-                // F-02: UpdateWorld_FloatingText between Dust and Time.
-                "floating_text_phase",
-                "time_phase",
-                // `UpdateWorld_WorldGenAndInvasion` returns on a client
-                // (`Main.cs:18101-18104`): the orchestrator's role guard.
-                "is_client",
-                "wiring_phase",
-                "tile_entities_phase",
-                // F-15: UpdateLunarApocalypse after TileEntity.PerformUpdates.
-                "lunar_apocalypse_phase",
-                "liquids_phase",
-                "growth_phase",
-                // `Main.UpdateWorld_ServerOrClient` (`Main.cs:17806`).
-                "net_phase",
-                "map_phase",
-                "camera_scene_tail",
-                // `Main.chatMonitor.Update()` (`Main.cs:17282`) - under `!paused`.
-                "chat_phase",
-            ],
-            "the orchestrator's call order is the frozen phase order"
-        );
-        // The orchestrator is the branch's only body: `frame()` delegates.
-        let src = include_str!("frame.rs");
+        app.front = Some(FrontScreen::CharSelect);
+        app.frame();
         assert!(
-            src.contains("self.update_world_frame(dt, screen);"),
-            "frame() hands the in-world branch to frame::world"
+            phase_trace::take().is_empty(),
+            "a front-end frame runs no world phase"
         );
     }
 
-    /// S1-B-8 phase 2: the gate arms ride the extracted fns unchanged — the
-    /// pause/step gates wrap exactly the phases they wrapped before the split
-    /// (S1-B-3's per-gate traces assert the behaviour; this pins the text).
+    /// S1-B-8 phase 2 (behavioural) — the pause and step gates wrap exactly the
+    /// phases they wrapped before the split: a stepper-blocked frame keeps the
+    /// pre-gate Animate cluster, the weather cluster, the map and the chat tail
+    /// live while every step-gated entity/net phase stays frozen.
     #[test]
-    fn s1_b_8_phase2_the_gate_arms_are_unchanged() {
-        let orch = include_str!("frame/world.rs")
-            .replace("\r\n", "\n")
-            .split("pub(super) fn update_world_frame")
-            .nth(1)
-            .expect("the world-branch orchestrator")
-            .split("pub(super) fn draw_half_pre_snapshots")
-            .next()
-            .expect("the spine follows the orchestrator")
-            .to_string();
-        let arm = |gate: &str, call: &str| {
-            format!("{} {{\n            self.{};\n        }}", gate, call)
-        };
-        // F-03/F-04: `SkyManager.Instance.Update` (`Main.cs:17139`) and
-        // `UpdateWindyDayState` (`:17185`) are PRE-gate — they run before
-        // `in_world_pause_gates`.
-        assert!(
-            orch.contains("self.event_skies_phase(dt);")
-                && orch.contains("self.windy_day_phase();")
-                && orch.find("self.event_skies_phase(dt);").unwrap()
-                    < orch.find("self.in_world_pause_gates();").unwrap(),
-            "event skies + windy day are pre-gate"
-        );
-        // F-05/F-06a: ambience (`:17214`) and the pre-gate weather half
-        // (`:17222-17231`) share the `!paused` arm, before the step body.
-        assert!(
-            orch.contains("self.ambience_phase(dt);")
-                && orch.contains("self.weather_cluster(dt, screen);")
-                && orch.find("self.ambience_phase(dt);").unwrap()
-                    < orch.find("self.weather_cluster(dt, screen);").unwrap()
-                && orch.find("self.weather_cluster(dt, screen);").unwrap()
-                    < orch.find("self.world_step_head();").unwrap(),
-            "ambience + weather under !paused before the step"
-        );
-        // Gate-4 D1 / B2-F4: the map countdown + queue live in `DoDraw`
-        // (`Main.cs:61818-61821`, `:61862`), so they also run on paused
-        // frames; the phase stays top-level, after the step gate, not inside
-        // the `!paused`/`step_allowed` arms.
-        assert!(
-            orch.contains("self.map_phase(dt);")
-                && orch.find("self.in_world_step_gate(paused);").unwrap()
-                    < orch.find("self.map_phase(dt);").unwrap(),
-            "map follows the step gate and is not pause-gated"
-        );
-        assert!(
-            !orch.contains(&arm("if !paused", "map_phase(dt)")),
-            "map is not back under !paused"
-        );
-        assert!(
-            orch.contains("self.players_phase(dt, screen);")
-                && orch.contains("self.net_phase(dt);"),
-            "players (with ItemCheck) + net ride the step gate"
-        );
-        assert!(
-            orch.contains(&arm("if step_allowed", "camera_scene_tail(dt, screen)")),
-            "the camera walks + scene_state under the step gate"
-        );
-        assert!(
-            orch.contains(&arm("if !paused", "chat_phase()")),
-            "the chat timers decay under the pause gate only (Main.cs:17282 is post-step-gate)"
-        );
+    fn s1_b_8_phase2_the_pause_and_step_gates_wrap_the_step_phases() {
+        let mut app = in_world_app();
+        app.stepper.toggle_paused(app.game_update_count);
+        app.frame();
+        let blocked = phase_trace::take();
+        for live in [
+            "animate_backgrounds",
+            "event_skies",
+            "waterfalls",
+            "animate_tiles",
+            "windy_day",
+            "ambience",
+            "weather",
+            "rain",
+            "map",
+            "chat",
+        ] {
+            assert!(
+                blocked.contains(&live),
+                "a stepper-blocked frame keeps `{live}` live (Main.cs:17278 sits after it)"
+            );
+        }
+        for frozen in [
+            "players",
+            "editing",
+            "npcs",
+            "gores",
+            "projectiles",
+            "items",
+            "dust",
+            "floating_text",
+            "time",
+            "wiring",
+            "tile_entities",
+            "lunar_apocalypse",
+            "liquids",
+            "growth",
+            "net",
+            "scene_state",
+        ] {
+            assert!(
+                !blocked.contains(&frozen),
+                "`{frozen}` is inside the Main.cs:17278 step gate"
+            );
+        }
+        // The positive control: the same rig unpaused runs the whole step body.
+        let mut app = in_world_app();
+        app.frame();
+        let stepping = phase_trace::take();
+        for step_only in ["players", "net", "scene_state"] {
+            assert!(
+                stepping.contains(&step_only),
+                "an unpaused frame runs `{step_only}`"
+            );
+        }
     }
 
-    /// S1-B-8 phase 2 / E6-7: `Main.DoDraw_UpdateCameraPosition` is called
-    /// ONCE per drawn frame in `draw_half_pre_snapshots` (`Main.cs:61832`).
-    /// The old duplicated pair doubled the lerp/decay rate and was dropped.
+    /// S1-B-8 phase 2 / E6-7 (behavioural) — `Main.DoDraw_UpdateCameraPosition`
+    /// walks ONCE per drawn frame (`Main.cs:61832`): one `draw_half_pre_snapshots`
+    /// decays `camera_y` by exactly one 2-unit step, not two (the old duplicate
+    /// call doubled the lerp/decay rate).
     #[test]
     fn s1_b_8_phase2_the_camera_at_draw_call_is_singular() {
-        let spine = include_str!("frame/world.rs")
-            .split("pub(super) fn draw_half_pre_snapshots")
-            .nth(1)
-            .expect("the pre-snapshot spine fn");
-        let calls = spine
-            .matches("crate::world_sim::camera::update_camera_at_draw")
-            .count();
+        let mut app = in_world_app();
+        app.follow_player = true;
+        app.camera_state.camera_y = 6.0;
+        app.draw_half_pre_snapshots(0.0);
         assert_eq!(
-            calls, 1,
-            "the camera-at-draw walks once per frame (Main.cs:61832)"
+            app.camera_state.camera_y, 4.0,
+            "one draw-time camera walk decays camera_y by exactly 2"
         );
-        // The orchestrator's own body carries no camera walk (they all live in
-        // the spine now).
-        let src = include_str!("frame.rs");
-        let frame_body = src
-            .split("pub(crate) fn frame(&mut self)")
-            .nth(1)
-            .expect("the orchestrator")
-            .split("pub(crate) fn finish_bench")
-            .next()
-            .expect("the epilogue follows the orchestrator");
+    }
+
+    /// S1-B-8 phase 3 (behavioural) — the draw half runs on every drawn frame,
+    /// the front end included: a front-screen frame reaches the `DoDraw` tail
+    /// (`Main.cs:62478` marks `DrawnThisUpdate`) without running any world
+    /// update phase.
+    #[test]
+    fn s1_b_8_phase3_the_draw_half_still_marks_a_front_end_frame() {
+        let mut app = in_world_app();
+        app.front = Some(FrontScreen::CharSelect);
+        app.stepper.drawn_this_update = false;
+        app.frame();
+        assert!(
+            app.stepper.drawn_this_update,
+            "the draw half's tail marks DrawnThisUpdate behind a front screen"
+        );
+        assert!(
+            phase_trace::take().is_empty(),
+            "the front-end frame runs no world phase"
+        );
+    }
+
+    /// S1-B-8 phase 3 (behavioural) — the orchestrator runs exactly one accepted
+    /// step, one world branch and one `DoDraw` tail per `frame()`: the frame and
+    /// game-update counters move by one and the draw mark is set.
+    #[test]
+    fn s1_b_8_phase3_the_orchestrator_runs_one_step_and_one_draw() {
+        let mut app = in_world_app();
+        let frames0 = app.frame_count;
+        let updates0 = app.game_update_count;
+        app.stepper.drawn_this_update = false;
+        app.frame();
+        assert_eq!(app.frame_count, frames0 + 1, "one frame head per frame()");
         assert_eq!(
-            frame_body.matches("update_camera_at_draw").count(),
-            0,
-            "frame() itself no longer carries the camera walks"
+            app.game_update_count,
+            updates0 + 1,
+            "one world step per frame()"
         );
+        assert!(app.stepper.drawn_this_update, "one DoDraw tail per frame()");
     }
 
-    /// S1-B-8 phase 3: the draw region (the pre-snapshot locals, the
-    /// destructure and the gpu block) lives in `frame/draw.rs::draw_region`,
-    /// moved verbatim - the `draw_phase` markers and the S1-B-7 order pin
-    /// scan it (repointed), and `frame()` consumes the returned stats.
-    #[test]
-    fn s1_b_8_phase3_the_draw_region_lives_in_frame_draw() {
-        let draw = include_str!("frame/draw.rs");
-        assert!(
-            draw.contains("pub(super) fn draw_region("),
-            "the draw region fn exists in frame/draw.rs"
-        );
-        for marker in ["sky", "world", "rain", "wires", "projectiles"] {
-            assert!(
-                draw.contains(&format!("draw_phase(\"{marker}\")")),
-                "the {marker} marker moved with the draw region"
-            );
-        }
-        assert!(
-            draw.contains("let App {"),
-            "the destructure moved with the region (no name rewriting)"
-        );
-        assert!(
-            draw.contains("if let (Some(gpu), Some(renderer)) ="),
-            "the gpu/renderer gate moved with the region"
-        );
-        assert!(
-            draw.contains("return None;"),
-            "the early return yields None (the epilogue skips, as before)"
-        );
-        let src = include_str!("frame.rs");
-        assert!(
-            src.contains("let (stats, tile_stats) = match self.draw_region("),
-            "frame() consumes draw_region's stats for the epilogue"
-        );
-    }
-
-    /// S1-B-8 phase 3: the orchestrator is thin - its body is the phase-list
-    /// calls plus the epilogue, and the draw region's heavy body lives in the
-    /// module (the file's centre of gravity moved with it).
-    #[test]
-    fn s1_b_8_phase3_the_orchestrator_is_a_phase_list() {
-        let src = include_str!("frame.rs");
-        let frame_body = src
-            .split("pub(crate) fn frame(&mut self)")
-            .nth(1)
-            .expect("the orchestrator")
-            .split("pub(crate) fn finish_bench")
-            .next()
-            .expect("the epilogue follows the orchestrator");
-        for call in [
-            "self.frame_head(now);",
-            "self.frame_shared_setup(dt);",
-            "self.frame_focus_pause();",
-            "self.update_world_frame(dt, screen);",
-            "self.draw_half_pre_snapshots(dt);",
-            "self.draw_region(",
-        ] {
-            assert!(
-                frame_body.contains(call),
-                "the orchestrator calls {call}"
-            );
-        }
-        assert!(
-            !frame_body.contains("let App {"),
-            "the destructure lives in frame/draw.rs"
-        );
-        assert!(
-            !frame_body.contains("if let (Some(gpu), Some(renderer)) ="),
-            "the gpu gate lives in frame/draw.rs"
-        );
-    }
-
-    /// W4-g34 union tick-order witness (WRITTEN NOT RUN — f14's
-    /// `w4_f14_the_cage_tick_rides_the_animate_tiles_tail` retargeted to
-    /// frame/world.rs + the `animate(bool, rand)` parameter form,
-    /// research/197 §5): `AnimateTiles_CritterCages()` rides `AnimateTiles`'
-    /// TAIL (`Main.cs:19303`) — the cage tick runs AFTER `animate_tiles`
-    /// inside the SAME `tile_anim_step` closure on the SAME
-    /// `rngs.global()` stream.
-    #[test]
-    fn the_cage_tick_rides_the_animate_tiles_tail() {
-        let world = include_str!("frame/world.rs");
-        let body = world
-            .split("fn animate_tiles_phase")
-            .nth(1)
-            .expect("the animate-tiles phase")
-            .split("fn weather_cluster")
-            .next()
-            .expect("the phase ends before the weather cluster");
-        let tiles = body.find("animator.animate_tiles(wind, rng, false)").expect("the tile tick");
-        // The lighting-only `cage_anim` ticks on a CLONE of the stream so the
-        // shared `Main.rand` walk stays in step with `cages`
-        // (`Main.cs:19303`'s single `AnimateTiles_CritterCages`).
-        let cages = body
-            .find("cage_anim.animate(critter_cage, &mut cage_light_rng)")
-            .expect("the cage lighting tick");
-        let tick = body.find("step.tick(dt, |_|").expect("the shared stepper");
-        assert!(tick < tiles && tiles < cages, "the cage call is the AnimateTiles tail");
-        // One stepper, one stream — no separate accumulator or rng.
-        assert_eq!(body.matches("step.tick").count(), 1);
-        assert!(body.contains("let rng = self.rngs.global();"));
-        assert!(body.contains("let step = &mut self.tile_anim_step;"));
-    }
-    /// W4-f14 tick-order witness: `Main.AnimateTiles_CritterCages()` rides
-    /// `AnimateTiles`'s TAIL (`Main.cs:19303`, after the tile-493 counter)
-    /// — the cage tick runs AFTER `animate_tiles` inside the SAME
-    /// `tile_anim_step` closure on the SAME `rngs.global()` stream.
+    /// W4-f14 (behavioural) — `Main.AnimateTiles_CritterCages()` rides the
+    /// `AnimateTiles` tail of the in-world frame (`Main.cs:19303`, the same
+    /// global stream): the animator advances only inside a world-update frame,
+    /// never behind a front-end frame.
     #[test]
     fn w4_f14_the_cage_tick_rides_the_animate_tiles_tail() {
-        let world = include_str!("frame/world.rs");
-        let body = world
-            .split("fn animate_tiles_phase")
-            .nth(1)
-            .expect("the animate-tiles phase")
-            .split("fn weather_cluster")
-            .next()
-            .expect("the phase ends before the weather cluster");
-        let tiles = body.find("animator.animate_tiles(wind, rng, false)").expect("the tile tick");
-        let cages = body
-            .find("cages.animate_critter_cages(rng)")
-            .expect("the cage tick");
-        let tick = body.find("step.tick(dt, |_|").expect("the shared stepper");
-        assert!(tick < tiles && tiles < cages, "the cage call is the AnimateTiles tail");
-        // One stepper, one stream — no separate accumulator or rng.
-        assert_eq!(body.matches("step.tick").count(), 1);
-        assert!(body.contains("let rng = self.rngs.global();"));
-        assert!(body.contains("let step = &mut self.tile_anim_step;"));
+        let mut app = in_world_app();
+        app.cages.critter_cage = true;
+        let key0 = app.cages.anim_key();
+        app.front = Some(FrontScreen::CharSelect);
+        app.frame();
+        assert_eq!(
+            app.cages.anim_key(),
+            key0,
+            "no world update walks AnimateTiles behind a front screen"
+        );
+        app.front = None;
+        // The front frame's draw clears the proximity flag (`TileDrawing.cs:474`).
+        app.cages.critter_cage = true;
+        // A real 1/60 wall step, so the shared `tile_anim_step` accumulator
+        // fires its per-tick closure on this frame.
+        app.last_frame =
+            std::time::Instant::now() - std::time::Duration::from_secs_f64(1.0 / 60.0);
+        app.frame();
+        assert_ne!(
+            app.cages.anim_key(),
+            key0,
+            "the in-world frame's AnimateTiles tail ticks the cage animator"
+        );
     }
 
-    /// W4-g34 union key-gate witness (WRITTEN NOT RUN — f14's
-    /// `w4_f14_the_cage_key_is_view_gated_and_the_draw_takes_the_animator`
-    /// retargeted to frame/draw.rs's `tile_anim` FNV-mix form, research/197
-    /// §2.4/§5): the cage contribution is `anim_key()` gated on ANY active
-    /// cage kind in the view rect (`is_cage_kind`, all 92 — a lane-2-only
-    /// gate would stale the g33-half cages), cage-free views keep the
-    /// pre-wiring key, and the draw receives the animator + the flag.
+    /// W4-f14 (behavioural) — the G6 `cage_anim` key input is the animator's
+    /// `anim_key()`: stable while the tables stand still, changed the moment
+    /// `AnimateTiles_CritterCages` steps a slot (`Main.cs:19303`). The draw's
+    /// active-cage view gate is not observable headlessly, so it is no longer
+    /// pinned by a source scan.
     #[test]
-    fn the_cage_key_is_view_gated_and_the_draw_takes_the_animator() {
-        let draw = include_str!("frame/draw.rs").replace("\r\n", "\n");
-        // The cage arm is its own `cage_anim:` key now (the pre-merge
-        // `tile_anim` form this test was written against is gone); the key
-        // hashes the table-driven animator `self.cages`, not the lighting
-        // `self.cage_anim`.
-        let key_block = draw
-            .split("cage_anim: {")
-            .nth(1)
-            .expect("the cage key arm")
-            .split("net_key: {")
-            .next()
-            .expect("the net key follows");
-        assert!(
-            key_block.contains("tr_core::drawdata_furniture::is_cage_kind(t.kind)"),
-            "the gate probes ALL cage kinds (the union)"
+    fn w4_f14_the_cage_key_tracks_the_animator_state() {
+        let mut app = in_world_app();
+        let key0 = app.cages.anim_key();
+        assert_eq!(app.cages.anim_key(), key0, "the key is stable without a tick");
+        app.cages.critter_cage = true;
+        app.cages
+            .animate_critter_cages(&mut tr_core::UnifiedRandom::new(1));
+        assert_ne!(
+            app.cages.anim_key(),
+            key0,
+            "a cage tick changes the key the draw hashes"
         );
-        assert!(key_block.contains("t.active()"), "inactive cells stay out");
-        assert!(key_block.contains("self.cages.anim_key()"));
-        assert_eq!(key_block.matches("anim_key()").count(), 1, "the cage key");
-        let gated = key_block
-            .split("if any_cage {")
-            .nth(1)
-            .expect("the view gate");
-        assert!(gated.contains("} else {"), "a cage-free view keeps the base key");
-        // The draw call feeds the animator + the proximity flag (the animator
-        // now rides `self.cages`, draw.rs:2328/5313).
-        assert!(draw.contains("&mut self.cages,"));
-        assert!(draw.contains("&mut self.critter_cage,"));
-    }
-    /// W4-f14 key-gate witness: the G6 `cage_anim` input is the animator's
-    /// `anim_key()` gated on an active cage kind in the view rect (the
-    /// `tile_anim` key's convention) — cage-free views keep the pre-wiring
-    /// cache behaviour, and the draw receives the animator by `&mut` (the
-    /// flag clear/set side effects).
-    #[test]
-    fn w4_f14_the_cage_key_is_view_gated_and_the_draw_takes_the_animator() {
-        let draw = include_str!("frame/draw.rs").replace("\r\n", "\n");
-        let key_block = draw
-            .split("cage_anim: {")
-            .nth(1)
-            .expect("the cage key arm")
-            .split("net_key: {")
-            .next()
-            .expect("the net key follows");
-        assert!(
-            key_block.contains("tr_core::drawdata_furniture::is_cage_kind(t.kind)"),
-            "the gate probes the cage kinds"
-        );
-        assert!(key_block.contains("t.active()"), "inactive cells stay out");
-        // The table-driven cage animator that the draw reads is `self.cages`
-        // (the f14 rename); `cage_anim` is the lighting-only table.
-        assert!(key_block.contains("self.cages.anim_key()"));
-        let gated = key_block
-            .split("if any_cage {")
-            .nth(1)
-            .expect("the view gate");
-        assert!(gated.contains("} else {"), "a cage-free view keeps 0");
-        assert_eq!(key_block.matches("anim_key()").count(), 1);
-        // The draw call feeds the animator mutably (the flag rides it).
-        assert!(draw.contains("&mut self.cages,"));
     }
 
     // ---- W4-g86 research/244 phase 1: the cursorItemIcon clears ------------
@@ -2945,15 +2908,13 @@ pub(crate) fn next_rand(state: &mut u64) -> u64 {
     z ^ (z >> 31)
 }
 
-pub(crate) fn rand01(state: &mut u64) -> f32 {
-    (next_rand(state) >> 40) as f32 / (1u32 << 24) as f32
-}
-
 /// The dust pool's draw seam over the port's splitmix u64 stream state
-/// (S1-E-1 phase 2): the same state the client rolls — no new streams or
-/// instances — fed straight to `DustPool::new_dust`. One splitmix step per
-/// draw, the C# `Next` conversions (`UnifiedRandom.cs:120-141`) over the
-/// 53-bit sample.
+/// (S1-E-1 phase 2): a private per-system stream, not the C# 56-bit
+/// subtractive generator (`UnifiedRandom.cs:28-88`). One splitmix step per
+/// draw yields a 53-bit fraction that the `next_max`/`next_range` arms scale
+/// like the C# `(int)(Sample() * max)` conversions (`UnifiedRandom.cs:120-141`);
+/// the C# `Sample()` itself is 31-bit and `Next(min, max)` has a
+/// large-range arm this seam does not carry.
 pub(crate) struct SplitmixRand<'a>(pub(crate) &'a mut u64);
 
 impl SplitmixRand<'_> {
@@ -2973,17 +2934,4 @@ impl tr_core::particles::DustRng for SplitmixRand<'_> {
     fn next_float(&mut self) -> f32 {
         self.sample() as f32
     }
-}
-
-/// The u64 streams' `Main.rand.Next(max)`-shaped roll — `next_rand` modulo,
-/// the same shape `Rain::range` uses (uniform over 0..hi).
-pub(crate) fn rand_range(state: &mut u64, hi: u32) -> u32 {
-    (next_rand(state) % hi.max(1) as u64) as u32
-}
-
-/// The u64 streams' signed `Main.rand.Next(min, max)` — the critter
-/// family's pitch draws (`Next(-70, 1)` and friends,
-/// `LegacySoundPlayer.cs:450`-family) ride it.
-pub(crate) fn rand_range_signed(state: &mut u64, lo: i32, hi: i32) -> i32 {
-    lo + (next_rand(state) % (hi.saturating_sub(lo).max(1)) as u64) as i32
 }

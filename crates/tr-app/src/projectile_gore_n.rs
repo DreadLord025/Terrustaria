@@ -52,23 +52,38 @@ pub fn rocket_bomb_gores(
     rng: &mut dyn DropRng,
     world: &World,
 ) {
-    rocket_corner_gores(p, gore, rng, world);
+    // `:79729`/`:79759` - C# runs `Resize(22, 22)` BEFORE the corners; the
+    // resize (`Projectile.cs:22490-22496`) parks `position` on the old
+    // `Center`, so the four `NewGoreDirect(position, ...)` anchors are the
+    // OLD centre minus (11, 11). These kinds are 14x14, and the dispatch
+    // still hands the un-resized slot, so re-derive it here (identity once
+    // the caller resizes). The shared `rocket_corner_gores` reads `p.pos`,
+    // so hand it the recentred copy.
+    let mut q = p.clone();
+    q.pos = Vec2::new(p.pos.x + p.w * 0.5, p.pos.y + p.h * 0.5) - Vec2::splat(11.0);
+    rocket_corner_gores(&q, gore, rng, world);
 }
 
 /// Site 143 — the 776-804 cluster's four corners (`Projectile.cs:78051-
 /// 78062`): the two-pass loop with `num49 = 2..=2` — ONE pass at scale 0.8,
-/// four `NewGoreDirect(pos, Zero, Next(61,64))`, scale-before-signs ±1.
+/// four `NewGoreDirect(anchor, Zero, Next(61,64))`, scale-before-signs ±1.
+/// `anchor` is the OLD centre minus (11, 11) (`Resize(22, 22)` at `:79769`).
 pub fn cluster_bomb_gores(
     p: &Projectile,
     gore: &mut GorePool,
     rng: &mut dyn DropRng,
     world: &World,
 ) {
+    // `:79769`-`:79804` - C# recentres to 22x22 before the gores, so the
+    // spawn anchor is the old centre minus (11, 11); the dispatch still
+    // hands the un-resized 14x14 slot, so re-derive it (identity after a
+    // resize).
+    let anchor = Vec2::new(p.pos.x + p.w * 0.5, p.pos.y + p.h * 0.5) - Vec2::splat(11.0);
     // `:78051-78062` - the nested loop emits (-,-), (-,+), (+,-), (+,+).
     let signs = [(-1.0, -1.0), (-1.0, 1.0), (1.0, -1.0), (1.0, 1.0)];
     for (sx, sy) in signs {
         let ty = rng.next_range(61, 64);
-        let idx = gore.new_gore_direct(&mut crate::projectile::DynGoreRng(rng), world, p.pos, Vec2::ZERO, ty, 1.0);
+        let idx = gore.new_gore_direct(&mut crate::projectile::DynGoreRng(rng), world, anchor, Vec2::ZERO, ty, 1.0);
         let g = gore.slot_mut(idx);
         g.velocity *= 0.8;
         g.velocity.x += sx;
@@ -157,11 +172,14 @@ mod tests {
         let mut twin = UnifiedRandom::new(99);
         // `:78053-78055` — both loops run -1..1 step 2: (-,-), (-,+), (+,-), (+,+).
         let signs = [(-1.0, -1.0), (-1.0, 1.0), (1.0, -1.0), (1.0, 1.0)];
+        // anchor = old centre - 11 = (100 + 80/2 - 11) = 129.
+        let anchor = Vec2::new(129.0, 129.0);
         for (i, (sx, sy)) in signs.iter().enumerate() {
             let _ = twin.next_range(61, 64);
             let ky = twin.next_range(10, 31);
             let kx = twin.next_range(-20, 21);
             let kicked = Vec2::new(kx as f32 * 0.1, -(ky as f32 * 0.1)) * 0.8;
+            assert_eq!(gore.slot(i).position, anchor);
             assert_eq!(gore.slot(i).velocity, kicked + Vec2::new(*sx, *sy));
         }
         assert_eq!(rng.peek(), twin.peek());

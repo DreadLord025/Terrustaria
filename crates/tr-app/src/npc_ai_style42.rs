@@ -1,69 +1,62 @@
 //! S1-D-3 (aiStyle-42) — the Lost Girl's machine: `NPC.AI()`'s
-//! `else if (this.aiStyle == 42)` arm (`NPC.cs:30160-30189`), the ONLY
-//! user of the style in the C# (`SetDefaults` case 195, `NPC.cs:11496`;
-//! `NPCID.LostGirl = 195`, `NPCID.cs:11067`). The girl stands still until
+//! `else if (this.aiStyle == 42)` arm (`NPC.cs:30386-30416`), the ONLY
+//! user of the style in the C# (`SetDefaults` case 195, `NPC.cs:11536`;
+//! `NPCID.LostGirl = 195`, `NPCID.cs:11461`). The girl stands still until
 //! a player comes within 200 px with a clear sight line, or until she is
 //! disturbed (any X velocity, rising/fast-falling Y velocity, or any
 //! damage taken); then `ai[0]` counts 1 → 21 and `Transform(196)` turns
-//! her into the Nymph (`NPCID.Nymph = 196`, `NPCID.cs:11069`, aiStyle 3,
-//! `NPC.cs:11510`).
+//! her into the Nymph (`NPCID.Nymph = 196`, `NPCID.cs:11463`, aiStyle 3,
+//! `NPC.cs:11550`).
 //!
-//! **UNWIRED module (code-only mode, 2026-11-18).** The port's `NpcKind`
-//! has no LostGirl/Nymph variants yet and `npc/data.rs`'s id/ai_style/
-//! stat tables are contested by the in-flight S1-D-3 sibling branches,
-//! so this slice lands as pure functions with the kind-table rows +
-//! dispatch wiring deferred to the family's merge step (the
-//! `drawdata_anim.rs` / `render/special_tiles.rs` pattern). Intended
-//! call sites:
-//! * [`lost_girl_ai`] — `update_rng`'s `match self.kind.ai_style()` axis
-//!   (`npc.rs`), a `42 =>` arm once `NpcKind::LostGirl` carries
-//!   `ai_style() == 42` (`NPC.cs:11496`).
-//! * [`transform_to`] with [`NYMPH`] — the arm's `Transform(196)`
-//!   (`NPC.cs:30186`); the wiring step also swaps `npc.kind` to the new
-//!   `NpcKind::Nymph` (the port's in-place kind-swap convention, the
-//!   Stardust CellSmall's `Transform(405)`, `npc.rs::update_stardust_cell`).
+//! **WIRED.** `NpcKind::LostGirl` carries `ai_style() == 42` (the
+//! `npc/data.rs` rows) and `update_rng`'s `42 =>` arm (`npc.rs:8652-8659`)
+//! runs [`lost_girl_ai`] every tick; on the transform tick the arm swaps
+//! the kind via `Npc::transform_to_kind(NpcKind::Nymph)` (`npc.rs:8657`),
+//! which also resets `frame_counter` (`npc.rs:13096`). [`transform_to`]
+//! with [`NYMPH`] applies the `Transform(196)` maths (`NPC.cs:30413`)
+//! inside the lost-girl step.
 //!
 //! RNG by construction: the whole path is draw-free. The arm
-//! (`NPC.cs:30160-30189`) contains no `Main.rand` call; `TargetClosest`
-//! (`NPC.cs:77652-77781`) is a deterministic scan; `Transform(196)`
-//! (`NPC.cs:81084-81145`) draws nothing on the 195→196 path —
-//! `SetDefaults` case 196 (`NPC.cs:11506-11519`) has no rand row,
-//! `TransformVisuals` (`NPC.cs:80963-81033`) has NO (195,196) arm (its
+//! (`NPC.cs:30386-30416`) contains no `Main.rand` call; `TargetClosest`
+//! (`NPC.cs:78605-78737`) is a deterministic scan; `Transform(196)`
+//! (`NPC.cs:82064-82125`) draws nothing on the 195→196 path —
+//! `SetDefaults` case 196 (`NPC.cs:11546-11559`) has no rand row,
+//! `TransformVisuals` (`NPC.cs:81943-82013`) has NO (195,196) arm (its
 //! rand-drawing arms are 478→479, 406→405, 428→427, 427→426 only), and
-//! `GiveTownUniqueDataToNPCsThatNeedIt` (`:80839`) is town-only (196 is
+//! `GiveTownUniqueDataToNPCsThatNeedIt` (`:81818`) is town-only (196 is
 //! not a town NPC). The functions therefore take no RNG parameter at
 //! all — a draw is impossible by signature; the witness test pins the
 //! untouched stream across 600 ticks.
 //!
 //! Deliberate stand-ins (recorded in docs/ANALYSIS.md "The Lost Girl's
 //! aiStyle-42 machine"):
-//! * The C# `Main.netMode != 1` gate (`NPC.cs:81086`) folds to the host
+//! * The C# `Main.netMode != 1` gate (`NPC.cs:82066`) folds to the host
 //!   path (the port is single-player/host); the `netMode == 2` SendData
-//!   pair (`:81131-81135`) is unported wire work.
+//!   pair (`:82111-82115`) is unported wire work.
 //! * `TransformVisuals`' `position += netOffset` / `-= netOffset` pair
-//!   (`:80965`, `:81032`) is a no-op in single-player (`net_offset` is
+//!   (`:81945`, `:82012`) is a no-op in single-player (`net_offset` is
 //!   zero on the host, `npc.rs`'s field doc) and there is no (195,196)
 //!   visual arm — dropped whole.
-//! * `altTexture = 0` (`NPC.cs:81143`) has no port field (no altTexture
+//! * `altTexture = 0` (`NPC.cs:82123`) has no port field (no altTexture
 //!   system yet) — dropped.
-//! * `frameCounter = 0` (`SetDefaults`, `NPC.cs:8529`) rides the private
-//!   `Npc::frame_counter`; the wiring step resets it inside `npc.rs`
-//!   (this module resets the public `frame` row, the
-//!   `update_stardust_cell` convention).
+//! * `frameCounter = 0.0` (`SetDefaults`, `NPC.cs:8569`) is written by
+//!   [`transform_to`] into the public `Npc::frame_counter` beside the
+//!   `frame` reset (the `transform_to_kind` / `update_stardust_cell`
+//!   convention, `npc.rs:13096`).
 //! * The stat swap (damage 10→35, defense 30→16, kb 0.5→0.4, rarity 2,
 //!   value 2 gold both) rides the kind tables — [`LOST_GIRL`]/[`NYMPH`]
 //!   carry the cited rows for the wiring step; only `lifeMax` (the
-//!   Transform life-share input, `NPC.cs:81106`) and the hitbox height
-//!   (the reposition, `:81094`/`:81099`) are applied here.
-#![allow(dead_code)] // UNWIRED — see the module doc; the wiring is the S1-D-3 merge step.
+//!   Transform life-share input, `NPC.cs:82086`) and the hitbox height
+//!   (the reposition, `:82074`/`:82079`) are applied here.
+#![allow(dead_code)] // the stat/rarity/value columns are the `npc/data.rs` kind-table witnesses; only the Transform inputs are read here.
 
 use crate::npc::Npc;
 use crate::player::Player;
 use tr_core::World;
 
-/// One `SetDefaults` row as `Transform` reads it (`NPC.cs:81084-81145`):
-/// the hitbox (the `withReposition` shift, `:81094`/`:81099`), `lifeMax`
-/// (the life share, `:81106`) and the identity/stat constants the
+/// One `SetDefaults` row as `Transform` reads it (`NPC.cs:82064-82125`):
+/// the hitbox (the `withReposition` shift, `:82074`/`:82079`), `lifeMax`
+/// (the life share, `:82086`) and the identity/stat constants the
 /// wiring step folds into the kind tables.
 #[derive(Clone, Copy, Debug)]
 pub struct KindDefaults {
@@ -80,9 +73,9 @@ pub struct KindDefaults {
     pub rarity: i32,
 }
 
-/// `SetDefaults` case 195 (`NPC.cs:11492-11505`): 18x40, aiStyle 42,
+/// `SetDefaults` case 195 (`NPC.cs:11532-11545`): 18x40, aiStyle 42,
 /// dmg 10, def 30, 250 HP, kb 0.5, rarity 2, value 2 gold;
-/// HitSound NPCHit1 / DeathSound NPCDeath1 (`:11500-11501`).
+/// HitSound NPCHit1 / DeathSound NPCDeath1 (`:11540-11541`).
 pub const LOST_GIRL: KindDefaults = KindDefaults {
     width: 18.0,
     height: 40.0,
@@ -95,9 +88,9 @@ pub const LOST_GIRL: KindDefaults = KindDefaults {
     rarity: 2,
 };
 
-/// `SetDefaults` case 196 (`NPC.cs:11506-11519`): 18x40, aiStyle 3,
+/// `SetDefaults` case 196 (`NPC.cs:11546-11559`): 18x40, aiStyle 3,
 /// dmg 35, def 16, 300 HP, kb 0.4, rarity 2, value 2 gold;
-/// HitSound NPCHit1 / DeathSound NPCDeath2 (`:11514-11515`).
+/// HitSound NPCHit1 / DeathSound NPCDeath2 (`:11554-11555`).
 pub const NYMPH: KindDefaults = KindDefaults {
     width: 18.0,
     height: 40.0,
@@ -110,49 +103,55 @@ pub const NYMPH: KindDefaults = KindDefaults {
     rarity: 2,
 };
 
-/// `NPC.TargetClosest()` (`NPC.cs:30162`, the arm's head) through the
-/// shared selection (`npc_target.rs`, `NPC.cs:77652-77781`) — the single
+/// `NPC.TargetClosest()` (`NPC.cs:30388`, the arm's head) through the
+/// shared selection (`npc_target.rs`, `NPC.cs:78605-78737`) — the single
 /// session player as slot 0, the stock aggro/no-aggro/tank values (the
-/// S1-D-3p convention). RNG-free (`:77652-77781` has no `Next`).
-fn target_closest(npc: &mut Npc, world: &World, player: &Player) {
+/// S1-D-3p convention). RNG-free (`:78605-78737` has no `Next`).
+///
+/// `ai_style` is `this.aiStyle` at the moment of the call: 42 on the
+/// arm's own ticks, but the NEW kind's 3 after `SetDefaults(196)`
+/// (`NPC.cs:11550`, run before `TargetClosest`, `:82076`/`:82081`) —
+/// `SetTargetTrackingValues` keys its bottom-edge facing arm on
+/// `aiStyle == 3` (`:78717-78723`).
+fn target_closest(npc: &mut Npc, world: &World, player: &Player, ai_style: i32) {
     let cand = crate::npc_target::session_candidate(player);
     // The `EverLastingTicker` stamp's only reader is the unported
     // target-line fade — 0 until the caller migration (S1-D-3p).
-    crate::npc_target::target_closest(npc, world, &[cand], true, 42, 0);
+    crate::npc_target::target_closest(npc, world, &[cand], true, ai_style, 0);
 }
 
-/// `NPC.Transform(int newType, ...)` (`NPC.cs:81084-81145`) with the
+/// `NPC.Transform(int newType, ...)` (`NPC.cs:82064-82125`) with the
 /// default arguments the arm passes (`Transform(196)`: ai0..3 = 0,
 /// `withReposition = true`), on the host path (`Main.netMode != 1`,
-/// `:81086`). The kind/stat-table swap is the wiring step (see the
-/// module doc); this applies the generic Transform maths the C# runs
-/// around `SetDefaults`.
+/// `:82066`). The kind/stat-table swap is `Npc::transform_to_kind`
+/// (`npc.rs:8657`, the arm's caller); this applies the generic Transform
+/// maths the C# runs around `SetDefaults`.
 pub fn transform_to(npc: &mut Npc, world: &World, player: &Player, new: &KindDefaults) {
-    // `:81088-81091` — the value-zero flag and the life share inputs.
+    // `:82068-82071` — the value-zero flag and the life share inputs.
     // `value` rides the kind table (both 195 and 196 carry 20000, so
-    // `flag` is false for this pair — the `:81102-81105` reset is a
+    // `flag` is false for this pair — the `:82082-82085` reset is a
     // no-op here); `num`/`num2` are the PRE-defaults life pair.
     let num = npc.hp;
     let num2 = npc.max_hp;
-    // `:81092-81095` — `withReposition`: the bottom edge is held across
+    // `:82072-82075` — `withReposition`: the bottom edge is held across
     // the defaults swap (`position.Y += height` BEFORE, `-= height`
-    // AFTER, `:81097-81100`). Both rows are 18x40, so the net shift is
+    // AFTER, `:82077-82080`). Both rows are 18x40, so the net shift is
     // zero — the maths is kept verbatim for a future unequal pair.
     let (_, old_h) = npc.size();
     npc.y += old_h;
-    // `SetDefaults(newType)` (`:81096`) — the fields this module owns:
+    // `SetDefaults(newType)` (`:82076`) — the fields this module owns:
     // the hitbox (`size_override`, the King Slime convention), lifeMax,
     // the `SetDefaults` head's scale 1 / alpha 0 / netUpdate true
-    // (`NPC.cs:8525`/`:8530`/`:8536`), the ai/localAI zero loops
-    // (`:8564-8571`), `ClearTarget()`'s 255 + `oldTarget` latch
-    // (`:8539-8540`) and the frame reset (the `update_stardust_cell`
-    // convention; `frameCounter` is private — the wiring step).
+    // (`NPC.cs:8565`/`:8570`/`:8576`), the ai/localAI zero loops
+    // (`:8604-8611`), `ClearTarget()`'s 255 + `oldTarget` latch
+    // (`:8579-8580`) and the frame + frameCounter resets
+    // (`:8569`, the `transform_to_kind` convention, `npc.rs:13096`).
     //
     // The rest of the `SetDefaults` head must run too, or the Nymph
     // inherits the Lost Girl's state: `timeLeft = activeTime`
-    // (`NPC.cs:8542` — otherwise a nearly-expired despawn countdown
-    // carries over), `rotation = 0f` (`:8523`), the collision latches
-    // (`:8527-8528`) and `dontTakeDamage = false` (`:8507`).
+    // (`NPC.cs:8582` — otherwise a nearly-expired despawn countdown
+    // carries over), `rotation = 0f` (`:8563`), the collision latches
+    // (`:8567-8568`) and `dontTakeDamage = false` (`:8547`).
     npc.size_override = Some((new.width, new.height));
     npc.max_hp = new.life_max;
     npc.scale = 1.0;
@@ -169,49 +168,56 @@ pub fn transform_to(npc: &mut Npc, world: &World, player: &Player, new: &KindDef
     npc.old_target = 255;
     npc.target_rect = (0, 0, 0, 0);
     npc.frame = 0;
+    // `frameCounter = 0.0` (`SetDefaults`, `NPC.cs:8569`) — the public
+    // field (`npc.rs:4227`), the shared `transform_to_kind` reset.
+    npc.frame_counter = 0.0;
     npc.y -= new.height;
-    // `:81101` — Transform re-picks the target after the defaults.
-    target_closest(npc, world, player);
-    // `:81106-81110` — the life share: INTEGER `num * lifeMax / num2`
+    // `:82081` — Transform re-picks the target after the defaults. The
+    // style is the NEW kind's (`SetDefaults(196)` → aiStyle 3,
+    // `NPC.cs:11550`), not the arm's 42: the bottom-edge facing arm keys
+    // on `aiStyle == 3` (`:78717-78723`).
+    target_closest(npc, world, player, new.ai_style);
+    // `:82086-82090` — the life share: INTEGER `num * lifeMax / num2`
     // (C# int multiply then truncate-toward-zero divide), floored at 1.
     npc.hp = num * npc.max_hp / num2;
     if npc.hp <= 0 {
         npc.hp = 1;
     }
-    // `:81111-81114` — the ai0..3 arguments (all 0 for `Transform(196)`;
+    // `:82091-82094` — the ai0..3 arguments (all 0 for `Transform(196)`;
     // the SetDefaults zero loop already wrote them — kept explicit).
     npc.ai = [0.0; 4];
-    // `:81115-81130` — the newType switch: 196 is NOT in the town list
+    // `:82095-82110` — the newType switch: 196 is NOT in the town list
     // (107/108/124/353/369/550/588/679/680/683/684), no home-tile write.
-    // `:81131-81135` — the netMode==2 SendData pair: unported wire work.
-    // `:81136` — TransformVisuals(195, 196): no arm matches (see the
+    // `:82111-82115` — the netMode==2 SendData pair: unported wire work.
+    // `:82116` — TransformVisuals(195, 196): no arm matches (see the
     // module doc); the netOffset pair is a single-player no-op.
-    // `:81137-81142` — town-only data + homeless/achievement: 196 is
-    // not a town NPC. `:81143` altTexture: no port field.
+    // `:82117-82122` — town-only data + homeless/achievement: 196 is
+    // not a town NPC. `:82123` altTexture: no port field.
 }
 
-/// One fixed step of the aiStyle-42 arm (`NPC.cs:30160-30189`). Returns
-/// `true` on the tick `Transform(196)` fires (`:30186`) — the transform
-/// maths is applied via [`transform_to`] with [`NYMPH`]; the wiring step
-/// additionally swaps `npc.kind`. No RNG parameter: the arm is draw-free
-/// by construction (see the module doc).
+/// One fixed step of the aiStyle-42 arm (`NPC.cs:30386-30416`). Returns
+/// `true` on the tick `Transform(196)` fires (`:30413`) — the transform
+/// maths is applied via [`transform_to`] with [`NYMPH`]; the arm's caller
+/// (`npc.rs:8656-8658`) then swaps `npc.kind` via
+/// `Npc::transform_to_kind(NpcKind::Nymph)`. No RNG parameter: the arm is
+/// draw-free by construction (see the module doc).
 pub fn lost_girl_ai(npc: &mut Npc, world: &World, player: &Player) -> bool {
-    // `:30162` — TargetClosest runs EVERY tick, before the state split.
-    target_closest(npc, world, player);
+    // `:30388` — TargetClosest runs EVERY tick, before the state split.
+    target_closest(npc, world, player, LOST_GIRL.ai_style);
     if npc.ai[0] == 0.0 {
-        // `:30165-30174` — the calm-state trigger: a picked target
+        // `:30391-30400` — the calm-state trigger: a picked target
         // within 200 px of the NPC's centre with a clear sight line.
         if npc.target >= 0 {
             let (w, h) = npc.size();
-            // `:30167` — vector74 = position + size * 0.5f.
+            // `:30393` — vector74 = position + size * 0.5f.
             let cx = npc.x + w * 0.5;
             let cy = npc.y + h * 0.5;
-            // `:30168-30169` — num616 aims at the player's centre X,
+            // `:30394-30395` — num616 aims at the player's centre X,
             // num617 at the player's TOP edge (`position.Y`, NOT the
             // centre — the C# asymmetry is kept verbatim).
             let dx = player.x + crate::player::WIDTH * 0.5 - cx;
             let dy = player.y - cy;
-            // `:30170` — `(float)Math.Sqrt(dx*dx + dy*dy) < 200f` AND
+            // `:30397` — `(float)Math.Sqrt(dx*dx + dy*dy) < 200f` AND
             // `Collision.CanHit(position, width, height, player.position,
             // player.width, player.height)` (`Collision.cs:381-479`,
             // the port's Manhattan walk in `projectile::can_hit`).
@@ -231,7 +237,7 @@ pub fn lost_girl_ai(npc: &mut Npc, world: &World, player: &Player) -> bool {
                 npc.ai[0] = 1.0;
             }
         }
-        // `:30175-30178` — the disturbance trigger: ANY X velocity, a
+        // `:30402-30405` — the disturbance trigger: ANY X velocity, a
         // rising or faster-than-2 falling Y velocity, or damage taken.
         // (Runs even when the sight trigger above already fired — the
         // C# has no else; the write is idempotent.)
@@ -239,8 +245,8 @@ pub fn lost_girl_ai(npc: &mut Npc, world: &World, player: &Player) -> bool {
             npc.ai[0] = 1.0;
         }
     } else {
-        // `:30182-30187` — the count-up: 1 → 21, clamped at 21, then
-        // `Transform(196)` (which zeroes ai[0] again, `:81111`).
+        // `:30408-30414` — the count-up: 1 → 21, clamped at 21, then
+        // `Transform(196)` (which zeroes ai[0] again, `:82091`).
         npc.ai[0] += 1.0;
         if npc.ai[0] >= 21.0 {
             npc.ai[0] = 21.0;
@@ -280,21 +286,21 @@ mod tests {
         p
     }
 
-    /// `NPC.cs:30163-30178` — the calm state holds: no player in range,
+    /// `NPC.cs:30389-30405` — the calm state holds: no player in range,
     /// zero X velocity, Y velocity inside [0, 2], full life.
     #[test]
     fn s1_d_3_s42_the_calm_state_holds_while_undisturbed() {
         let w = air();
         let p = player_at(100.0 * TILE_PX + 500.0, 40.0 * TILE_PX);
         let mut n = girl(100.0 * TILE_PX, 40.0 * TILE_PX);
-        n.vy = 2.0; // the `> 2f` bound is strict (`:30175`)
+        n.vy = 2.0; // the `> 2f` bound is strict (`:30402`)
         for _ in 0..10 {
             assert!(!lost_girl_ai(&mut n, &w, &p));
             assert_eq!(n.ai[0], 0.0);
         }
     }
 
-    /// `NPC.cs:30167-30173` — a player within 200 px with a clear sight
+    /// `NPC.cs:30393-30399` — a player within 200 px with a clear sight
     /// line flips ai[0] to 1. num617 aims at the player's TOP edge: with
     /// equal y the offset is -20 (the NPC's half-height), not 0.
     #[test]
@@ -308,7 +314,7 @@ mod tests {
         assert_eq!(n.target, 0, "TargetClosest picked the session player");
     }
 
-    /// `NPC.cs:30170` — the range test is STRICT `< 200f`: at exactly
+    /// `NPC.cs:30397` — the range test is STRICT `< 200f`: at exactly
     /// 200 px (dy = 0 via the player's top edge) the girl stays calm;
     /// one pixel closer triggers.
     #[test]
@@ -328,7 +334,7 @@ mod tests {
         assert_eq!(n2.ai[0], 1.0, "199 px triggers");
     }
 
-    /// `NPC.cs:30170` — `Collision.CanHit` gates the trigger: a solid
+    /// `NPC.cs:30397` — `Collision.CanHit` gates the trigger: a solid
     /// wall column between the two boxes blocks the sight line even
     /// inside 200 px (the Manhattan walk, `Collision.cs:381-479`).
     #[test]
@@ -349,10 +355,10 @@ mod tests {
         // The disturbance trigger still fires through the wall.
         n.hp -= 1;
         lost_girl_ai(&mut n, &w, &p);
-        assert_eq!(n.ai[0], 1.0, "damage bypasses the sight gate (:30175)");
+        assert_eq!(n.ai[0], 1.0, "damage bypasses the sight gate (:30402)");
     }
 
-    /// `NPC.cs:30175-30178` — each disturbance term alone flips the
+    /// `NPC.cs:30402-30405` — each disturbance term alone flips the
     /// state: vx != 0, vy < 0, vy > 2, life != lifeMax. The vy == 2
     /// boundary stays calm.
     #[test]
@@ -371,9 +377,9 @@ mod tests {
         }
     }
 
-    /// `NPC.cs:30182-30187` — the count climbs 1 per tick and the
+    /// `NPC.cs:30408-30414` — the count climbs 1 per tick and the
     /// transform fires on the tick ai[0] reaches 21 (20 ticks after the
-    /// trigger). Transform zeroes ai[0] (`:81111`).
+    /// trigger). Transform zeroes ai[0] (`:82091`).
     #[test]
     fn s1_d_3_s42_the_count_reaches_21_and_transforms() {
         let w = air();
@@ -385,14 +391,14 @@ mod tests {
             assert_eq!(n.ai[0], tick as f32);
         }
         assert!(lost_girl_ai(&mut n, &w, &p), "the 21st tick transforms");
-        assert_eq!(n.ai[0], 0.0, "Transform(196) zeroes ai (:81111)");
+        assert_eq!(n.ai[0], 0.0, "Transform(196) zeroes ai (:82091)");
         assert_eq!(n.max_hp, NYMPH.life_max, "the Nymph's 300 HP row");
     }
 
-    /// `NPC.cs:81092-81110` — the Transform maths: the bottom-edge
+    /// `NPC.cs:82072-82090` — the Transform maths: the bottom-edge
     /// reposition nets zero for the equal 18x40 boxes, the life share is
     /// the INTEGER `num * 300 / 250` (125 → 150), floored at 1 (1 → 1),
-    /// and TargetClosest re-runs after the defaults (`:81101`).
+    /// and TargetClosest re-runs after the defaults (`:82081`).
     #[test]
     fn s1_d_3_s42_the_transform_shares_life_and_holds_the_bottom() {
         let w = air();
@@ -406,17 +412,17 @@ mod tests {
         assert_eq!(n.hp, 150, "125 * 300 / 250 = 150 (int maths)");
         assert_eq!(n.ai, [0.0; 4]);
         assert_eq!(n.local_ai, [0.0; 4]);
-        assert_eq!(n.target, 0, "the post-defaults TargetClosest (:81101)");
-        assert!(n.net_update, "SetDefaults arms netUpdate (:8530)");
+        assert_eq!(n.target, 0, "the post-defaults TargetClosest (:82081)");
+        assert!(n.net_update, "SetDefaults arms netUpdate (:8570)");
         // The floor: 1 * 300 / 250 = 1 (already >= 1); a 0-life input
-        // would floor to 1 (`:81107-81110`).
+        // would floor to 1 (`:82087-82090`).
         let mut n2 = girl(100.0 * TILE_PX, 40.0 * TILE_PX);
         n2.hp = 1;
         transform_to(&mut n2, &w, &p, &NYMPH);
         assert_eq!(n2.hp, 1);
     }
 
-    /// `NPC.cs:30162` — TargetClosest runs every tick, including the
+    /// `NPC.cs:30388` — TargetClosest runs every tick, including the
     /// counting ticks: the facing tracks the player while ai[0] climbs.
     #[test]
     fn s1_d_3_s42_the_target_tracks_while_counting() {
@@ -434,9 +440,9 @@ mod tests {
     }
 
     /// RNG witness (written, NOT run — code-only mode): the arm
-    /// (`NPC.cs:30160-30189`), `TargetClosest` (`:77652-77781`) and the
-    /// 195→196 `Transform` path (`:81084-81145`, no TransformVisuals arm,
-    /// no rand in `SetDefaults` case 196 `:11506-11519`) contain no
+    /// (`NPC.cs:30386-30416`), `TargetClosest` (`:78605-78737`) and the
+    /// 195→196 `Transform` path (`:82064-82125`, no TransformVisuals arm,
+    /// no rand in `SetDefaults` case 196 `:11546-11559`) contain no
     /// `Main.rand.Next`. The functions take no RNG parameter, so the
     /// `UpdateNPCs` stream cannot advance: two identically seeded
     /// streams, one carried alongside 600 machine ticks, must yield the
@@ -461,7 +467,7 @@ mod tests {
         }
     }
 
-    /// The cited `SetDefaults` rows (`NPC.cs:11492-11519`) — the wiring
+    /// The cited `SetDefaults` rows (`NPC.cs:11532-11559`) — the wiring
     /// step's kind-table pin: the pair shares the 18x40 box and the
     /// 2-gold value; the Nymph swaps aiStyle 42 → 3, 250 → 300 HP,
     /// 10 → 35 dmg, 30 → 16 def, 0.5 → 0.4 kb.

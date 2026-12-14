@@ -226,14 +226,9 @@ pub(crate) fn chest_glow_tint(context: i32, time: i32, hue: f32) -> Option<[f32;
     let t = time as f32 / GLOW_TIME as f32;
     let amount = t * t / 2.0;
     // `Color.Lerp(value4, value5, num9 * num9 / 2f)` — XNA's per-channel byte
-    // lerp (`(byte)(a + (b - a) * amount)`, truncation toward zero).
-    let lerp = |a: u8, b: u8| (a as f32 + (b as f32 - a as f32) * amount) as u8;
-    Some(color::tint([
-        lerp(base[0], hsl[0]),
-        lerp(base[1], hsl[1]),
-        lerp(base[2], hsl[2]),
-        lerp(base[3], hsl[3]),
-    ]))
+    // lerp (`(byte)(a + (b - a) * amount)`, truncation toward zero), shared with
+    // `ui::color::lerp`.
+    Some(color::tint(color::lerp(base, hsl, amount)))
 }
 
 #[cfg(test)]

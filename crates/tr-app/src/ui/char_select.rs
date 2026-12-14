@@ -26,7 +26,10 @@ use super::in_rect;
 use super::panel;
 use super::push_whole;
 use super::save_list;
-use super::text::{border_string, hud_text_width, large_text_width};
+use super::text::{
+    border_string, draw_border_string_faded, hud_text_width, large_text_width, BorderFont,
+    BORDER_STRING_SHADOW,
+};
 use super::uistate::{self, Style};
 use crate::assets;
 
@@ -68,16 +71,20 @@ pub const PANEL_PADDING: [f32; 4] = [12.0; 4];
 pub const CARD_PADDING: [f32; 4] = [6.0; 4];
 
 /// The card buttons in ctor order (`UICharacterListItem.cs:71-121`); the cloud
-/// button (:89-100) is skipped — `SocialAPI.Cloud == null` (plan §J.2). These
-/// ordinals key only the [`button_label`] table — the `card_buttons` sheet
-/// array is a different order, mapped by [`button_sheet`].
+/// button sits between the favourite and the rename (`:90-101` — present on
+/// retail because `SocialAPI.Cloud != null`, `SocialAPI.cs:81-86`/`:107`).
+/// These ordinals key only the [`button_label`] table — the `card_buttons`
+/// sheet array is a different order, mapped by [`button_sheet`].
 pub const BUTTON_PLAY: usize = 0;
 /// The favourite toggle (`:80-87`).
 pub const BUTTON_FAVORITE: usize = 1;
+/// The cloud-save button (`:90-100`) — drawn inert: the port has no cloud
+/// saves (`a11-cs-01-1`).
+pub const BUTTON_CLOUD: usize = 2;
 /// The rename button (`:101-107`).
-pub const BUTTON_RENAME: usize = 2;
+pub const BUTTON_RENAME: usize = 3;
 /// The delete button (`:109-121`) — right-aligned, label on the right.
-pub const BUTTON_DELETE: usize = 3;
+pub const BUTTON_DELETE: usize = 4;
 
 // --- Colours -------------------------------------------------------------------
 
@@ -126,7 +133,20 @@ pub struct Layout {
     /// bottom. Both the row rects (via [`Layout::inner_list`]) and the
     /// scrollbar handle ([`panel::scrollbar_handle_at`]) read it, so a scrolled
     /// row and its hit-test stay one rect (Review Focus 2).
+    ///
+    /// Divergence (`a11-cs-02-5`): the source lifts the rows only in
+    /// `DrawSelf` (`UIList.cs:179-186`), i.e. AFTER `UserInterface.Update`'s
+    /// hit-test (`:206`) and `ScrollWheel` (`:225`), so a click/hover always
+    /// sees the PREVIOUSLY drawn offset. [`Layout::drawn_scroll`] carries that
+    /// snapshot when the App supplies it ([`Layout::with_drawn_scroll`]) and
+    /// [`Layout::input_list`] / [`Layout::input_scroll`] resolve the hit-tests
+    /// from it; the draw keeps reading `scroll`.
     pub scroll: f32,
+    /// The offset the LAST draw used (`UIList.DrawSelf`'s `GetValue()`), or
+    /// `None` while the App has not snapshotted one — then the live `scroll`
+    /// is the input offset too. `a11-cs-02-5`'s in-file half; the App-side
+    /// wiring (capture after the draw) lives in `app/flow.rs`.
+    pub drawn_scroll: Option<f32>,
 }
 
 impl Layout {
@@ -135,12 +155,24 @@ impl Layout {
     /// itself stays the viewport the draw clips and the hit-test filters by
     /// (`UIList.cs:59`'s `OverflowHidden`, `framework.rs`'s `viewport`).
     pub fn inner_list(&self) -> [f32; 4] {
-        [
-            self.list[0],
-            self.list[1] - self.scroll,
-            self.list[2],
-            self.list[3],
-        ]
+        self.list_at(self.scroll)
+    }
+
+    /// [`Layout::inner_list`] at the hit-test offset — the last drawn
+    /// `UIScrollbar.ViewPosition` (`a11-cs-02-5`: `UserInterface.Update`'s
+    /// `GetElementAt` runs before `UIList.DrawSelf` lifts the rows).
+    pub fn input_list(&self) -> [f32; 4] {
+        self.list_at(self.input_scroll())
+    }
+
+    /// The scroll the input pass must test against: the drawn snapshot when the
+    /// App set one, else the live value.
+    pub fn input_scroll(&self) -> f32 {
+        self.drawn_scroll.unwrap_or(self.scroll)
+    }
+
+    fn list_at(&self, scroll: f32) -> [f32; 4] {
+        [self.list[0], self.list[1] - scroll, self.list[2], self.list[3]]
     }
 
     /// The screen with `scroll` applied and clamped by `UIList.UpdateScrollbar`'s
@@ -150,6 +182,22 @@ impl Layout {
     pub fn with_scroll(&self, scroll: f32, cards: usize) -> Layout {
         let mut l = *self;
         l.scroll = clamp_scroll(scroll, l.list[3], list_content_height(cards));
+        l
+    }
+
+    /// [`Layout::with_scroll`] plus the `a11-cs-02-5` snapshot: `drawn_scroll`
+    /// is the `UIScrollbar.ViewPosition` the last draw resolved, so the
+    /// hit-tests ([`Layout::input_list`], [`scrollbar_hit`]) see the previous
+    /// frame's offset while the wheel and the drag write the live one — the
+    /// `UserInterface.Update` (hit-test `:206`) before `UIList.DrawSelf`
+    /// (`:179-186`) order. The App passes its `front_scroll_drawn` here.
+    pub fn with_drawn_scroll(&self, drawn_scroll: f32, cards: usize) -> Layout {
+        let mut l = *self;
+        l.drawn_scroll = Some(clamp_scroll(
+            drawn_scroll,
+            l.list[3],
+            list_content_height(cards),
+        ));
         l
     }
 }
@@ -282,8 +330,10 @@ pub fn layout(screen: Vec2, header_w: f32, list_w: f32) -> Layout {
         back,
         new,
         // A freshly built screen is unscrolled; the wheel and the scrollbar
-        // write the offset through [`Layout::with_scroll`].
+        // write the offset through [`Layout::with_scroll`], the App snapshots
+        // it through [`Layout::with_drawn_scroll`].
         scroll: 0.0,
+        drawn_scroll: None,
     }
 }
 
@@ -357,10 +407,12 @@ pub fn scrollbar_press(l: &Layout, cards: usize, mouse: Vec2) -> Option<(f32, Op
     if !scrollbar_attaches(l.list[3], content_h) || !in_rect(mouse, l.scrollbar) {
         return None;
     }
-    let handle = panel::scrollbar_handle_at(l.scrollbar, l.list[3], content_h, l.scroll);
+    // `UIScrollbar.DrawSelf` updates `ViewPosition` during the draw, so the
+    // handle the input pass tests is the last drawn one (`a11-cs-02-5`).
+    let handle = panel::scrollbar_handle_at(l.scrollbar, l.list[3], content_h, l.input_scroll());
     if in_rect(mouse, handle) {
         // `:134-135` — the grab keeps the pointer's offset inside the handle.
-        return Some((l.scroll, Some(mouse.y - handle[1])));
+        return Some((l.input_scroll(), Some(mouse.y - handle[1])));
     }
     // `:140` — a track press centres the handle under the pointer.
     Some((
@@ -428,13 +480,16 @@ pub struct CardLayout {
     pub play: [f32; 4],
     /// `ButtonFavorite*` 22x22, `Left 28` (`:80-88`).
     pub favorite: [f32; 4],
-    /// `ButtonRename` 22x22, `Left 52` — the cloud button is skipped
-    /// (`SocialAPI.Cloud == null`, `:89-100`), so rename takes its 52.
+    /// The cloud-save button 22x22, `Left 52` (`:90-100`) — the inactive sheet,
+    /// drawn inert (`a11-cs-01-1`).
+    pub cloud: [f32; 4],
+    /// `ButtonRename` 22x22, `Left 76` — the cloud slot's `+24` shifts it
+    /// (`:101-107`).
     pub rename: [f32; 4],
     /// `ButtonDelete` 22x22, `HAlign 1` + `VAlign 1` (`:109-113`).
     pub delete: [f32; 4],
     /// The hover label, `Left num` where the ctor's `num` is
-    /// 4 + 24 + 24 + 24 + 4 = 80 (`:71-122`), `Top -3`, `VAlign 1` (`:122-127`);
+    /// 4 + 24*4 + 4 = 104 (`:71-127`), `Top -3`, `VAlign 1` (`:122-127`);
     /// the empty `UIText` is 0 wide and 16 tall (`UIText.cs:186-189`).
     pub label: [f32; 4],
     /// The delete hover label, `Left -30`, `HAlign 1`, `Top -3`, `VAlign 1`
@@ -458,11 +513,23 @@ pub struct CardLayout {
     pub mana_icon: [f32; 4],
     /// The mana text: `+ 10 + Mana.Width()` on x (22), `+3` on y (`:341-342`).
     pub mana_text: [f32; 2],
-    /// The difficulty panel: `+ (200 + 5)`, 140 px (English; the 180 px arm is
-    /// the Russian culture, `:346-349`) (`:343-350`).
+    /// The difficulty panel: `+ (200 + 5)`, 140 px — or 180 px under the
+    /// Russian culture, which also pushes the play-time plate 40 px right
+    /// (`:346-351`, `:378`).
     pub difficulty_panel: [f32; 4],
     /// The play-time panel: the rest of the inner width (`:372-375`).
     pub playtime_panel: [f32; 4],
+}
+
+/// The difficulty plate's width (`UICharacterListItem.cs:346-351`): 140 px, or
+/// 180 px while the Russian culture is active. The play-time plate follows at
+/// `+ (width + 5)` (`:378`).
+fn difficulty_width(russian: bool) -> f32 {
+    if russian {
+        180.0
+    } else {
+        140.0
+    }
 }
 
 /// Row `index`'s card geometry. See [`CardLayout`] for the field-by-field cites.
@@ -478,21 +545,30 @@ pub fn card_layout(row_rect: [f32; 4], index: usize) -> CardLayout {
     let preview = [ix + 4.0, iy, 59.0, 58.0];
     let preview_right = preview[0] + preview[2]; // DrawSelf's `num` (`:322`)
 
-    // The ctor's `num` walk (`:71-122`): 4 (play), +24 (favorite at 28), +24
-    // (rename at 52; the cloud slot's +24 is skipped with `SocialAPI.Cloud`),
-    // +24 (the delete slot), +4 -> the label at 80.
-    let num = 4.0 + 24.0 + 24.0 + 24.0 + 4.0;
+    // The ctor's `num` walk (`:71-127`): 4 (play), +24 (favorite at 28), +24
+    // (cloud at 52, always present on retail: `SocialAPI.Cloud != null`),
+    // +24 (rename at 76), +24 (the delete slot), +4 -> the label at 104.
+    let num = 4.0 + 24.0 * 4.0 + 4.0;
     // `UIText` is 16 tall at scale 1 and 0 wide while empty (`UIText.cs:186-189`).
     let label_h = 16.0;
     let label_y = bottom - label_h - 3.0; // `Top.Set(-3f)` + `VAlign 1`
 
+    // `:346-351` / `:378` — the difficulty plate is 140 px, or 180 px under the
+    // Russian culture, and the play-time plate starts `num3 + 5` after it. The
+    // active culture is the process-wide `Language.ActiveCulture`
+    // ([`crate::lang::active_culture`]) — the C# `GameCulture...IsActive`.
+    let difficulty_w = difficulty_width(
+        crate::lang::active_culture() == tr_core::localization::GameCulture::Russian,
+    );
+
     CardLayout {
         card,
         preview,
-        // The 22x22 image buttons, `VAlign 1` (`:73/:81/:102/:111`).
+        // The 22x22 image buttons, `VAlign 1` (`:73/:81/:94/:102/:111`).
         play: [ix + 4.0, bottom - 22.0, 22.0, 22.0],
         favorite: [ix + 28.0, bottom - 22.0, 22.0, 22.0],
-        rename: [ix + 52.0, bottom - 22.0, 22.0, 22.0],
+        cloud: [ix + 52.0, bottom - 22.0, 22.0, 22.0],
+        rename: [ix + 76.0, bottom - 22.0, 22.0, 22.0],
         // `HAlign = 1f` + `VAlign = 1f` (`:110-112`).
         delete: [ix + iw - 22.0, bottom - 22.0, 22.0, 22.0],
         label: [ix + num, label_y, 0.0, label_h],
@@ -519,14 +595,13 @@ pub fn card_layout(row_rect: [f32; 4], index: usize) -> CardLayout {
         // `vector2.X += 10f + Mana.Width()` — the retail sheet is 22 px wide
         // (`Images/Mana` decodes at 22x24), text `+3` (`:341-342`).
         mana_text: [preview_right + 6.0 + 32.0 + 65.0 + 10.0 + 22.0, iy + 32.0],
-        // `vector.X += num2 + 5f`, `num3 = 140f` (English; RU would be 180,
-        // `:345-349`).
-        difficulty_panel: [preview_right + 6.0 + 205.0, iy + 29.0, 140.0, 27.0],
+        // `vector.X += num2 + 5f`, `num3` = 140 (RU: 180, `:345-351`).
+        difficulty_panel: [preview_right + 6.0 + 205.0, iy + 29.0, difficulty_w, 27.0],
         // `vector.X += num3 + 5f`, `num4 = inner right - vector4.X` (`:372-374`).
         playtime_panel: [
-            preview_right + 6.0 + 205.0 + 145.0,
+            preview_right + 6.0 + 205.0 + difficulty_w + 5.0,
             iy + 29.0,
-            ix + iw - (preview_right + 6.0 + 205.0 + 145.0),
+            ix + iw - (preview_right + 6.0 + 205.0 + difficulty_w + 5.0),
             27.0,
         ],
     }
@@ -665,9 +740,11 @@ pub fn button_label(button: usize, is_favorite: bool) -> String {
 // `[ButtonPlay, ButtonFavoriteActive, ButtonFavoriteInactive, ButtonRename,
 // ButtonDelete]`) for the `BUTTON_*` ctor ordinals above — the key of
 // [`button_label`]'s table — is `ui::cards::button_sheet`: the favourite owns
-// two sheets, so every button after it sits one later (`BUTTON_RENAME` = 2,
-// sheet 3). Indexing the array with a raw ordinal drew the wrong sprite
+// two sheets, so the rename ordinal (3) lands on sheet 3 and the delete on
+// sheet 4. Indexing the array with a raw ordinal drew the wrong sprite
 // (Task 3b review fix 1), so every card button draw resolves its sheet there.
+// The cloud button has no `card_buttons` sheet at all — it draws
+// `Lookups::card_cloud[1]` (inactive).
 
 // --- Hit-testing -----------------------------------------------------------------
 
@@ -692,6 +769,13 @@ pub enum CardAction {
     /// `OnLeftDoubleClick` → `PlayGame` (`UICharacterListItem.cs:68-69`): the
     /// second press of the same card inside 500 ms.
     DoubleClickPlay(usize),
+}
+
+/// The cloud button's hit id for `card`. The cloud ids follow every card's
+/// `PARTS` block and the extras block (`select_hit::card_extra(cards, cards, 0)`),
+/// so [`card_hit`] can tell a cloud press apart before the card decomposition.
+fn cloud_id(card: usize, cards: usize) -> u32 {
+    select_hit::card_extra(cards, cards, 0) + card as u32
 }
 
 /// The screen's click table. `favorites` carries one flag per card — the
@@ -741,6 +825,17 @@ pub fn card_hit(
     if id == select_hit::BACK {
         return (None, Some(CardAction::Back)); // `GoBackClick` (`:116-120`)
     }
+    // The cloud button (`UICharacterListItem.cs:90-100`) has no port action
+    // (no cloud saves), but it is still an appended child: a press is inert and
+    // must swallow the card body's play double-click, exactly like the C#'s
+    // `OnLeftClick`/`OnLeftDoubleClick` split (`a11-cs-01-1`).
+    let cloud_base = cloud_id(0, favorites.len());
+    if id >= cloud_base {
+        let card = (id - cloud_base) as usize;
+        if card < favorites.len() {
+            return (Some(card), None);
+        }
+    }
     // The card's extra children (`UICharacterListItem.cs:66-133`), appended
     // after the five-part block: the 59x58 `UICharacter` preview and its two
     // hover labels. A preview double-click is its own `PlayGame` subscription
@@ -789,11 +884,12 @@ pub fn card_hit(
 /// the edge is half-painted and still hit above it.
 fn elements(l: &Layout, favorites: &[bool]) -> Vec<super::framework::Element> {
     let mut out = Vec::with_capacity(
-        favorites.len() * (select_hit::PARTS + select_hit::EXTRA_PARTS) as usize + 3,
+        favorites.len() * (select_hit::PARTS + select_hit::EXTRA_PARTS + 1) as usize + 3,
     );
     // The rows ride on the translated inner list (`UIList.cs:181`); the
-    // viewport stays the `UIList`'s own rect (`UIList.cs:59`).
-    let rows = l.inner_list();
+    // viewport stays the `UIList`'s own rect (`UIList.cs:59`). The hit table
+    // uses the LAST DRAWN offset when the App snapshotted one (`a11-cs-02-5`).
+    let rows = l.input_list();
     for i in 0..favorites.len() {
         let c = card_layout(rows, i);
         // The body first: the buttons are the card's appended children
@@ -819,6 +915,14 @@ fn elements(l: &Layout, favorites: &[bool]) -> Vec<super::framework::Element> {
         out.push(super::framework::Element::row_child(
             c.favorite,
             select_hit::card_part(i, select_hit::PART_FAVORITE),
+            body,
+            l.list,
+        ));
+        // The cloud button (`:90-100`), appended between the favourite and the
+        // rename; inert (no cloud saves in the port) but it owns the press.
+        out.push(super::framework::Element::row_child(
+            c.cloud,
+            cloud_id(i, favorites.len()),
             body,
             l.list,
         ));
@@ -880,7 +984,9 @@ pub fn scrollbar_hit(l: &Layout, cards: usize, mouse: Vec2) -> Option<u32> {
     if !scrollbar_attaches(l.list[3], content_h) {
         return None;
     }
-    let handle = panel::scrollbar_handle_at(l.scrollbar, l.list[3], content_h, l.scroll);
+    // `UIScrollbar.DrawSelf` updates `ViewPosition` during the draw, so the
+    // handle the input pass tests is the last drawn one (`a11-cs-02-5`).
+    let handle = panel::scrollbar_handle_at(l.scrollbar, l.list[3], content_h, l.input_scroll());
     in_rect(mouse, handle).then_some(select_hit::SCROLLBAR)
 }
 
@@ -935,11 +1041,16 @@ fn draw_card(
     time: f32,
 ) {
     let c = card_layout(l.inner_list(), index);
-    // The hover is the element under the pointer: `GetElementAt` only descends
-    // into a row whose ancestors contain the point (`UserInterface.cs:202-213`,
-    // `UIElement.cs:327-341`), so a row overflowing the list's bottom edge is
-    // not hovered while the pointer is outside the `UIList` (B6/F1).
-    let hovered = in_rect(mouse, c.card) && in_rect(mouse, l.list);
+    // The hover is the ELEMENT under the pointer: `UserInterface.Update` raises
+    // MouseOver on exactly one `GetElementAt` hit (`UserInterface.cs:206-215`),
+    // so the header/Back/New chrome that overlaps a card keeps it unhovered
+    // (`a11-cs-01-5`).
+    let hovered = in_rect(mouse, c.card)
+        && in_rect(mouse, l.list)
+        && !in_rect(mouse, l.header)
+        && !in_rect(mouse, l.back)
+        && !in_rect(mouse, l.new)
+        && !in_rect(mouse, l.scrollbar);
     let (bg, border) = card_colors(hovered);
     // `UIPanel.DrawSelf` (`UIPanel.cs:68-76`): background, then border.
     panel::draw_panel(r, lookups, lookups.ui_panel_bg, c.card, color::tint(bg));
@@ -994,11 +1105,23 @@ fn draw_card(
     );
     let (diff_text, diff_color) = difficulty_text(entry.difficulty);
     let diff_w = hud_text_width(r, lookups, &diff_text, 1.0);
-    border_string(
+    // `UICharacterListItem.cs:374-377`: scale-to-fit against `num4 = num3 - 6`
+    // and centre with the SCALED width (`num3 * 0.5 - x * num5 * 0.5`), then
+    // draw at `num5` (`a11-cs-01-3`).
+    let diff_max_w = c.difficulty_panel[2] - 6.0;
+    let diff_scale = if diff_w > diff_max_w {
+        diff_max_w / diff_w
+    } else {
+        1.0
+    };
+    draw_border_string_faded(
         r,
         lookups,
-        c.difficulty_panel[0] + c.difficulty_panel[2] * 0.5 - diff_w * 0.5,
+        BorderFont::Ui,
+        c.difficulty_panel[0] + c.difficulty_panel[2] * 0.5 - diff_w * diff_scale * 0.5,
         c.difficulty_panel[1] + 3.0,
+        diff_scale,
+        &BORDER_STRING_SHADOW,
         color::tint(diff_color),
         &diff_text,
     );
@@ -1033,6 +1156,12 @@ fn draw_card(
     if let Some(sheet) = lookups.ui_player_background {
         push_whole(r, lookups, &sheet, c.preview, [1.0; 4]);
     }
+    // The pet branch stays deferred (`a11-cs-01-4`): `PreparePetProjectiles`
+    // (`UICharacter.cs:55-66`) reads `miscEquips[0]`/`hideMisc[0]`, which
+    // [`save_list::PlayerEntry`] does not carry, and `DrawPets` (`:132-152`)
+    // needs a projectile preview draw the UI path has none of — so this is the
+    // no-pet anchor (`:124-129`, without the `result.X -= 10f` pet shift; the
+    // pure helpers are already in `ui/char_creation.rs:1680-1707`).
     let anchor = [
         c.preview[0] + c.preview[2] * 0.5 - 10.0,
         c.preview[1] + c.preview[3] * 0.5 - 21.0,
@@ -1092,8 +1221,19 @@ fn draw_card(
         fav_hover,
         if entry.is_favorite { 0.8 } else { 0.4 },
     );
-    // Rename is ctor ordinal 2 but sheet 3 — the favourite's second sheet
-    // shifts everything after it ([`button_sheet`], Task 3b review fix 1).
+    // The cloud button (`:90-100`): the inactive sheet (the port has no cloud
+    // saves), at the default `_visibilityInactive = 0.4`; the hover tint still
+    // applies but the click is inert (`a11-cs-01-1`).
+    draw_card_button(
+        r,
+        lookups,
+        lookups.card_cloud[1],
+        c.cloud,
+        hovered && in_rect(mouse, c.cloud),
+        0.4,
+    );
+    // Rename is ctor ordinal 3 but sheet 3 — the favourite's second sheet
+    // shifts it ([`button_sheet`], Task 3b review fix 1).
     draw_card_button(
         r,
         lookups,
@@ -1372,6 +1512,9 @@ mod tests {
 
     #[test]
     fn card_layout_matches_the_source_rows() {
+        // The culture drives `num3` (`:346-351`), so pin English for the oracle.
+        let _lang = crate::lang::test_lock().lock().unwrap();
+        crate::lang::init(tr_core::localization::GameCulture::English);
         // `card_layout([487, 232, 626, 96], 0)` — the plan's one-arg oracle as
         // the index-0 call.
         let c = card_layout([487.0, 232.0, 626.0, 96.0], 0);
@@ -1380,16 +1523,18 @@ mod tests {
         assert_eq!(uistate::inner(c.card, CARD_PADDING), [493.0, 238.0, 614.0, 84.0]);
         // The 59x58 preview at Left 4 (`:66-67`).
         assert_eq!(c.preview, [497.0, 238.0, 59.0, 58.0]);
-        // The buttons: VAlign 1 -> bottom of the inner 322 - 22; pitch 24, no
-        // cloud so rename takes 52 (`:71-108`); delete HAlign 1 (`:109-113`).
+        // The buttons: VAlign 1 -> bottom of the inner 322 - 22; pitch 24 with
+        // the cloud at 52 (`SocialAPI.Cloud != null`, `:71-108`), rename 76;
+        // delete HAlign 1 (`:109-113`).
         assert_eq!(c.play, [497.0, 300.0, 22.0, 22.0]);
         assert_eq!(c.favorite, [521.0, 300.0, 22.0, 22.0]);
-        assert_eq!(c.rename, [545.0, 300.0, 22.0, 22.0]);
+        assert_eq!(c.cloud, [545.0, 300.0, 22.0, 22.0]);
+        assert_eq!(c.rename, [569.0, 300.0, 22.0, 22.0]);
         assert_eq!(c.delete, [1085.0, 300.0, 22.0, 22.0]);
-        // The labels: Left 80 (4+24+24+24+4, `:71-122`), Top -3 + VAlign 1 with
+        // The labels: Left 104 (4+24*4+4, `:71-127`), Top -3 + VAlign 1 with
         // the 16-tall empty `UIText` (`UIText.cs:186-189`); the delete label's
         // right edge anchors 30 px in (`:128-133`).
-        assert_eq!(c.label, [573.0, 303.0, 0.0, 16.0]);
+        assert_eq!(c.label, [597.0, 303.0, 0.0, 16.0]);
         assert_eq!(c.delete_label, [1077.0, 303.0, 0.0, 16.0]);
         // DrawSelf extras (`:317-380`).
         assert_eq!(c.name_pos, [562.0, 236.0]); // preview right 556 + 6 / 238 - 2
@@ -1405,6 +1550,9 @@ mod tests {
 
     #[test]
     fn card_layout_row_3_shifts_every_rect() {
+        // `num3` reads the active culture (`:346-351`) — pin English.
+        let _lang = crate::lang::test_lock().lock().unwrap();
+        crate::lang::init(tr_core::localization::GameCulture::English);
         let a = card_layout(LIST, 0);
         let b = card_layout(LIST, 3);
         let dy = 3.0 * CARD_PITCH; // 3*101 = 303
@@ -1412,6 +1560,7 @@ mod tests {
         assert_eq!(b.preview, [a.preview[0], a.preview[1] + dy, 59.0, 58.0]);
         assert_eq!(b.play, [a.play[0], a.play[1] + dy, 22.0, 22.0]);
         assert_eq!(b.favorite, [a.favorite[0], a.favorite[1] + dy, 22.0, 22.0]);
+        assert_eq!(b.cloud, [a.cloud[0], a.cloud[1] + dy, 22.0, 22.0]);
         assert_eq!(b.rename, [a.rename[0], a.rename[1] + dy, 22.0, 22.0]);
         assert_eq!(b.delete, [a.delete[0], a.delete[1] + dy, 22.0, 22.0]);
         assert_eq!(b.label, [a.label[0], a.label[1] + dy, 0.0, 16.0]);
@@ -1433,6 +1582,47 @@ mod tests {
         );
         // Absolute anchor: row 3's card top is 232 + 303.
         assert_eq!(b.card, [487.0, 535.0, 626.0, 96.0]);
+    }
+
+    #[test]
+    fn difficulty_plate_widens_for_russian_and_pushes_the_play_time_plate() {
+        // `:346-351`, `:378`: RU `num3` = 180 (40 px wider) and the play-time
+        // plate starts `num3 + 5` after the difficulty plate, so its x follows.
+        let _lang = crate::lang::test_lock().lock().unwrap();
+        crate::lang::init(tr_core::localization::GameCulture::English);
+        assert_eq!(difficulty_width(false), 140.0);
+        assert_eq!(difficulty_width(true), 180.0);
+        assert_eq!(difficulty_width(true) - difficulty_width(false), 40.0);
+        let c = card_layout([487.0, 232.0, 626.0, 96.0], 0);
+        assert_eq!(c.difficulty_panel[2], difficulty_width(false));
+        assert_eq!(
+            c.playtime_panel[0],
+            c.difficulty_panel[0] + c.difficulty_panel[2] + 5.0
+        );
+        // Under RU the same anchors put the play-time x 185 px after the
+        // difficulty plate (180 + 5) — 40 px further right than English.
+        let ru_x = c.difficulty_panel[0] + difficulty_width(true) + 5.0;
+        assert_eq!(ru_x - c.playtime_panel[0], 40.0);
+    }
+
+    #[test]
+    fn the_cloud_button_is_an_inert_press() {
+        // `UICharacterListItem.cs:90-100`: the cloud button is appended between
+        // the favourite and the rename; a press is inert but must not reach the
+        // card body's play double-click (`a11-cs-01-1`).
+        let l = resolved_layout(Vec2::new(1600.0, 900.0), 100.0, 7);
+        let favorites = [false; 7];
+        let c0 = card_layout(l.list, 0);
+        assert_eq!(c0.cloud[0], c0.favorite[0] + 24.0);
+        assert_eq!(c0.rename[0], c0.cloud[0] + 24.0);
+        assert_eq!(
+            card_hit(&l, &favorites, center(c0.cloud), false),
+            (Some(0), None)
+        );
+        assert_eq!(
+            card_hit(&l, &favorites, center(c0.cloud), true),
+            (Some(0), None)
+        );
     }
 
     #[test]
@@ -1577,8 +1767,13 @@ mod tests {
         assert_eq!(l.back, [475.0, 805.0, 315.0, 50.0]); // y 805-855
         assert_eq!(l.new, [810.0, 805.0, 315.0, 50.0]);
         let favorites = [false; 6];
-        // Card 5's rename button and Back share (550, 815) — Back wins.
-        let p = Vec2::new(550.0, 815.0);
+        // Card 5's rename button and Back share (580, 815) — Back wins.
+        // The rename sits at `Left 76` (`UICharacterListItem.cs:102-104`) because
+        // the cloud button (`:90-101`, `SocialAPI.Cloud != null` on Steam,
+        // `Social/SocialAPI.cs:107`) takes 52 and pushes it one 24 px step right;
+        // card 5's inner x is 493, so rename spans 569-591 (the 550 of the old
+        // pre-cloud layout is now inside the cloud button at 545-567).
+        let p = Vec2::new(580.0, 815.0);
         assert!(in_rect(p, c5.rename));
         assert!(in_rect(p, l.back));
         assert_eq!(card_hit(&l, &favorites, p, false), (None, Some(CardAction::Back)));
@@ -1923,6 +2118,25 @@ mod tests {
         assert!(wheel_target(&l, 8, Vec2::new(500.0, 400.0)));
         assert!(!wheel_target(&l, 8, over_bar(400.0)));
         assert!(!wheel_target(&l, 8, Vec2::new(500.0, 830.0)));
+    }
+
+    #[test]
+    fn a11_cs_02_5_the_hit_test_reads_the_last_drawn_scroll() {
+        // `UIList.DrawSelf` (`:179-186`) lifts the rows AFTER
+        // `UserInterface.Update`'s hit-test (`:206`), so the input pass must
+        // resolve the rows at the previous draw's offset (`a11-cs-02-5`).
+        let l = resolved_layout(SCREEN, 100.0, 8);
+        let live = l.with_scroll(120.0, 8); // the wheel's write
+        assert_eq!((live.scroll, live.input_scroll()), (120.0, 120.0));
+        let drawn = live.with_drawn_scroll(40.0, 8); // the App snapshot
+        assert_eq!((drawn.scroll, drawn.input_scroll()), (120.0, 40.0));
+        assert_eq!(drawn.inner_list()[1], 112.0, "the draw keeps the live offset");
+        assert_eq!(drawn.input_list()[1], 192.0, "the hit-test uses the drawn one");
+        // A point that only card 0's drawn box covers: the snapshot resolves
+        // card 0, the live offset resolves card 1 (232 - 120 + 101 = 213).
+        let p = Vec2::new(drawn.input_list()[0] + 300.0, 280.0);
+        assert_eq!(card_hit(&drawn, &[false; 8], p, false), (Some(0), None));
+        assert_eq!(card_hit(&live, &[false; 8], p, false), (Some(1), None));
     }
 
     // --- W4-d81 batch 7: UICharacterListItem (census row 17) --------------------

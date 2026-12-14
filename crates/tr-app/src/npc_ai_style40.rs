@@ -78,7 +78,7 @@
 //! 2. `:29860` `Next(180, 900)` — EVERY gated tick (the threshold).
 //! Classic difficulty draws NOTHING. `TargetClosest`
 //! (`NPC.cs:77652-77781`), `Collision.CanHit` (`:381-479`),
-//! `NPCCanStickToWalls` (`:55787-55833`), the size probes
+//! `NPCCanStickToWalls` (`:56427-56473`), the size probes
 //! (`Collision.cs:2455-2545`) and `Transform` (`:81084-81145` — the
 //! walk `SetDefaults` rows are constants; `TransformVisuals`
 //! `:80963+` has no branch for these five pairs) are all RNG-free.
@@ -100,8 +100,8 @@
 //!
 //! Stand-ins (the style39 convention): `this.type` rides
 //! [`Style40Type`] (the kinds are unported); `justHit` rides
-//! `ctx.just_hit` (the wiring maps `hurt_cd > 0` — the documented
-//! widening); `Main.expertMode`/`Main.netMode` ride the ctx (the
+//! `ctx.just_hit` (the wiring maps `Npc::just_hit`, the one-tick flag
+//! cleared in `NPC.Update`); `Main.expertMode`/`Main.netMode` ride the ctx (the
 //! style30/32 wiring precedent); `EverLastingTicker` is the ticker-0
 //! stand-in. `confused` reads the buff engine's Confused (31) directly
 //! (`NPC.cs:92029-92032` — the `update_frost_legion` precedent).
@@ -181,7 +181,7 @@ pub struct Style40Context {
     /// `Main.netMode` (`:29847`/`:29849`) — 0 single-player.
     pub net_mode: i32,
     /// `this.justHit` (`:29843`/`:29852`) — the wiring maps
-    /// `hurt_cd > 0` (the style39 documented widening).
+    /// `Npc::just_hit` (the one-tick flag cleared in `NPC.Update`).
     pub just_hit: bool,
     /// `Main.EverLastingTicker` for `TargetClosest`'s stamp — the
     /// ticker-0 stand-in (the `update_zombie` convention).
@@ -270,18 +270,21 @@ fn adjusted_walk_hitbox(npc: &Npc, world: &World) -> Option<(f32, f32)> {
     .map(|p| ((p[0] as i32) as f32, (p[1] as i32) as f32))
 }
 
-/// `NPC.NPCCanStickToWalls(int transformID)` (`NPC.cs:55787-55810`):
-/// probe the ADJUSTED hitbox's centre when the resize fits, else the
-/// current centre. The temporary position/size swap is folded into
-/// the centre arithmetic (the adjusted box's centre — no observable
-/// state escapes the C# helper).
+/// `NPC.NPCCanStickToWalls(int transformID)` (`NPC.cs:56427-56450`):
+/// probe the ADJUSTED hitbox's centre when the resize fits; a false
+/// result there falls through to the ORIGINAL centre scan (`:56449`).
+/// The temporary position/size swap is folded into the centre
+/// arithmetic (the adjusted box's centre — no observable state
+/// escapes the C# helper).
 fn can_stick_to_walls(npc: &Npc, world: &World) -> bool {
     if let Some((ax, ay)) = adjusted_walk_hitbox(npc, world) {
-        return can_stick_to_walls_at(
+        if can_stick_to_walls_at(
             world,
             ax + WALK_SIZE.0 * 0.5,
             ay + WALK_SIZE.1 * 0.5,
-        );
+        ) {
+            return true;
+        }
     }
     let (w, h) = npc.size();
     can_stick_to_walls_at(world, npc.x + w * 0.5, npc.y + h * 0.5)
@@ -330,6 +333,10 @@ pub fn style40_step(
     let (w, h) = npc.size();
     let pcx = p.x + (p.width / 2) as f32;
     let pcy = p.y + (p.height / 2) as f32;
+    // `Entity.Center` (`:30071`, `:30085`) — the FLOAT half, distinct from
+    // the aim-snap's integer half above.
+    let fcx = p.x + p.width as f32 * 0.5;
+    let fcy = p.y + p.height as f32 * 0.5;
     let cx = npc.x + w * 0.5;
     let cy = npc.y + h * 0.5;
     // `:29684-29692` — the 8-px grid snap of BOTH centres (the C#
@@ -481,7 +488,7 @@ pub fn style40_step(
     if ctx.net_mode != 1 {
         // `:29849` — the spit gate (the type list keeps the WALK ids
         // 163/236 verbatim; only 237/238 reach it here).
-        let spit_los = crate::projectile::can_hit(world, cx, cy, 1.0, 1.0, pcx, pcy, 1.0, 1.0);
+        let spit_los = crate::projectile::can_hit(world, cx, cy, 1.0, 1.0, fcx, fcy, 1.0, 1.0);
         if !confused
             && ctx.net_mode != 1
             && ctx.expert
@@ -501,8 +508,8 @@ pub fn style40_step(
             // `:29860-29867` — draw 2: the threshold, EVERY gated tick.
             if npc.local_ai[0] > rng.next_range(180, 900) as f32 {
                 npc.local_ai[0] = 0.0;
-                let mut dx = pcx - cx;
-                let mut dy = pcy - cy;
+                let mut dx = fcx - cx;
+                let mut dy = fcy - cy;
                 // `Vector2.Normalize()` then ×8 — the zero-length
                 // guard is the port's house fold (the frost legion's
                 // `inv` precedent; the C# would NaN).
@@ -903,6 +910,31 @@ mod tests {
         let mut n2 = crawler();
         let out2 = style40_step(&mut n2, &w, &p, &ctx(Style40Type::WallCreeperWall), &mut rng);
         assert!(out2.transform.is_some(), "4 is not > 4");
+    }
+
+    /// `:56438-56449` — when the resized box fits but its centre is NOT
+    /// wall-backed, the false adjusted scan must FALL THROUGH to the
+    /// ORIGINAL centre scan (the C# restores the box and re-probes,
+    /// `NPC.cs:56440-56449`). Wall tiles in the original-only row 62
+    /// stick the crawler even though the adjusted centre sees ≤4.
+    #[test]
+    fn the_original_centre_fallback_sticks_when_the_adjusted_box_does_not() {
+        let mut w = air();
+        // Original centre (2018, 1018) → tile (126, 63): 3x3 rows 62-64.
+        // Adjusted centre (2018, 1026) → tile (126, 64): rows 63-65.
+        for (i, j) in [(125, 62), (126, 62), (127, 62), (125, 63), (126, 63)] {
+            let idx = w.index(i, j);
+            w.tiles[idx].wall = 4;
+        }
+        let p = [cand(2600.0, 1000.0)];
+        let mut n = crawler();
+        let mut rng = UnifiedRandom::new(1);
+        let out = style40_step(&mut n, &w, &p, &ctx(Style40Type::WallCreeperWall), &mut rng);
+        assert!(
+            out.transform.is_none(),
+            "the original-centre scan sticks (>4, :56449) even when the adjusted centre sees 2"
+        );
+        assert_eq!(n.local_ai[1], 0.0, "the latch decrements, no transform");
     }
 
     /// `:29894-29897` — the latch floors at 0 on non-transform ticks.

@@ -76,20 +76,6 @@ fn resource_set_label_name(key: &str) -> &str {
     }
 }
 
-fn resource_set_label(key: &str) -> &'static str {
-    match key {
-        "New" => "Fancy",
-        "Default" => "Classic",
-        "HorizontalBarsWithFullText" => "Bars 3",
-        "HorizontalBarsWithText" => "Bars 2",
-        "HorizontalBars" => "Bars",
-        "NewWithText" => "Fancy 2",
-        // An unknown key normalizes to the first set
-        // (`PlayerResourceSetsManager.cs:74-83`).
-        _ => "Fancy",
-    }
-}
-
 /// `SelectionHolder.CycleSelection` (`SelectionHolder.cs:44-58`) and its
 /// `CycleResourceSet` twin (`PlayerResourceSetsManager.cs:84-101`): walk the
 /// options, remember the last one *before* the active selection and activate
@@ -194,14 +180,23 @@ pub(super) const CREDITS_CATEGORY_KEYS: [&str; 18] = [
 ];
 
 /// The credits page's body rows: every `CreditsRollCategory_*` line in the
-/// composer's order (`CreditsRollComposer.cs:75-121`), then the port's own
-/// credit as a distinct pair of rows. The retail rows come straight from the
-/// active culture's resource file through `Language.FindAll` semantics —
-/// `dialog_row` preserves the file's insertion order, so `Playtesting` stays
-/// 1, 2, … 79 instead of a lexical mis-sort. No name is invented here.
+/// composer's order (`CreditsRollComposer.cs:75-121`), with the port's own
+/// credit inserted before `CreditsRollCategory_EndingNotes` so the roll still
+/// ends on vanilla's "Thank you for playing!" (`:121`, then `num6`/`endTime`
+/// at `:161-163`). The retail rows come straight from the active culture's
+/// resource file through `Language.FindAll` semantics — `dialog_row` preserves
+/// the file's insertion order, so `Playtesting` stays 1, 2, … 79 instead of a
+/// lexical mis-sort. No name is invented here.
 pub(super) fn credits_lines() -> Vec<CreditsLine> {
     let mut lines = Vec::new();
     for key in CREDITS_CATEGORY_KEYS {
+        // The Rust port's own credit — the owner, from README.md's Author
+        // section. Kept visibly separate from the retail roll, but before
+        // the final `EndingNotes` segment (vanilla's roll ends there).
+        if key == "CreditsRollCategory_EndingNotes" {
+            lines.push(CreditsLine { text: "Terrustaria".to_string(), title: true });
+            lines.push(CreditsLine { text: "DreadLord025".to_string(), title: false });
+        }
         let prefix = format!("{key}.");
         let count = crate::lang::dialog_count(&prefix);
         for i in 0..count {
@@ -212,10 +207,6 @@ pub(super) fn credits_lines() -> Vec<CreditsLine> {
             lines.push(CreditsLine { text, title: i == 0 });
         }
     }
-    // The Rust port's own credit — the owner, from README.md's Author
-    // section. Kept visibly separate from the retail roll.
-    lines.push(CreditsLine { text: "Terrustaria".to_string(), title: true });
-    lines.push(CreditsLine { text: "DreadLord025".to_string(), title: false });
     lines
 }
 
@@ -255,7 +246,8 @@ impl Menu {
         }
     }
 
-    // `menuMode == 11`.
+    // `menuMode == 0` (`Main.cs:50242-50326`): `num12 = 0`, `num2 = 220`,
+    // `num4 = 52`, `num5 = 7` (`:50256-50259`).
     fn main_items(&self) -> Vec<Item> {
         vec![
             // `Lang.menu[12]`/`[13]`/`[131]` + `UI.ResourcePacks`, `Lang.menu[14]`,
@@ -284,7 +276,8 @@ impl Menu {
         ]
     }
 
-    // `menuMode == 112`.
+    // `menuMode == 11` (`Main.cs:51071-51139`): `num2 = 210`, `num4 = 37`,
+    // `num5 = 8`, `array4[7] = 8`, every `array7` 0.75 (`:51073-51080`).
     fn settings_items(&self) -> Vec<Item> {
         vec![
             // `Lang.menu[114]`/`[210]`/`[63]`/`[65]`/`[218]`/`[219]`/`[103]`/`[5]`
@@ -304,7 +297,8 @@ impl Menu {
         ]
     }
 
-    // `menuMode == 1112`.
+    // `menuMode == 112` (`Main.cs:51140-51235`): `num2 = 250`, `num4 = 52`,
+    // `num5 = 6`, `array4[5] = 18`, every `array7` 0.78 (`:51142-51149`).
     fn general_items(&self) -> Vec<Item> {
         let s = &self.settings;
         vec![
@@ -317,8 +311,8 @@ impl Menu {
         ]
     }
 
-    // `menuMode == 1111`. Note the original leaves `array7` at 1.0 for the Back
-    // row here (only the first ten rows are set to 0.6), so Back is bigger.
+    // `menuMode == 1112` (`Main.cs:51236-51355`): `num2 = 210`, `num4 = 28`,
+    // `num5 = 12`, `array4[11] = 16`, every `array7` 0.6 (`:51238-51245`).
     fn interface_items(&self) -> Vec<Item> {
         let s = &self.settings;
         vec![
@@ -398,14 +392,10 @@ impl Menu {
         ]
     }
 
-    // menuMode 12 (`Main.cs:50699-50736`): `num41` is 0 without Steam
-    // networking (`SocialAPI.Network != null`, `:50700`), so the four
-    // rows are Join via IP / Join via Steam / Host & Play / Back
-    // (`:50702`, `:50703`, `1 + num41` `:50704`, `2 + num41` `:50705`).
-    // Vanilla routes both joins through the character select
-    // (`:50713-50730`, then `:66241`/`:66234-66236`); the port has no
-    // character picker yet (P6), so the rows open the input screens
-    // directly (plan Task 6 deviations).
+    // `menuMode == 1111` (`Main.cs:51356-51465`): `num2 = 186`, `num4 = 30`,
+    // nine 0.6 rows plus the `Lang.menu[5]` Back at `array4[9] = 8`
+    // (`:51447-51464`). The Back row keeps the 1.0 default — only the first
+    // nine `array7` entries are set to 0.6 — so Back is bigger.
     fn video_items(&self) -> Vec<Item> {
         let s = &self.settings;
         vec![
@@ -432,15 +422,6 @@ impl Menu {
         ]
     }
 
-    // menuMode 13 (`Main.cs:50737-50883`, the keyboard branch from
-    // `:50790`): `num5 = 11`, `num2 = 180`, `num4 = 30`
-    // (`:50798-50800`). Row 0 is the `Lang.menu[89]` header
-    // (`:50801-50802`), row 1 the input text with the blinker cursor
-    // (`:50803-50814`), rows 2-8 the recent servers at scale 0.6
-    // (`:50834-50848` — the port keeps no recents, so they stay the
-    // blank non-clickable rows), row 9 `Lang.menu[4]` "Accept"
-    // (`:50815-50817`) and row 10 `Lang.menu[5]` "Back"
-    // (`:50832-50833`).
     // menuMode 12 (`Main.cs:50699-50735`): `num41 = (SocialAPI.Network != null)
     // ? 1 : 0` — the retail PC build ships Steam, so `num41 = 1` and the
     // screen has **four** rows (`num5 = 3 + num41`, `:50735`) over the 250/80
@@ -487,10 +468,13 @@ impl Menu {
         ]
     }
 
-    // menuMode 26 (`Main.cs:50362-50380`): `num5 = 3`, `array9[0] = ""`,
-    // `array9[1] = Lang.menu[65]` with `array4[1] = 10` and
-    // `array[1] = true`, `array9[2] = Lang.menu[5]` with
-    // `array4[2] = 250`; Back opens 11 (`:50375-50379`).
+    // `menuMode == 13` (`Main.cs:52055-52206`): `num5 = 11`, `num2 = 180`,
+    // `num4 = 30` (`:52119-52121`). Row 0 is the `Lang.menu[89]` header
+    // (`:52122-52123`), row 1 the input text with the blinker cursor
+    // (`:52124-52135`), rows 2-8 the recent servers at scale 0.6
+    // (`:52155-52169` — the port keeps no recents, so they stay the
+    // blank non-clickable rows), row 9 `Lang.menu[4]` "Accept"
+    // (`:52136-52138`) and row 10 `Lang.menu[5]` "Back" (`:52153-52154`).
     fn join_ip_items(&self) -> Vec<Item> {
             // `array9[1] = Main.getIP` plus `|` on the blink frame — the
             // `|` frame also nudges the row one pixel right
@@ -534,10 +518,10 @@ impl Menu {
             ]
     }
 
-    // menuMode 28 (`Main.cs:50381-50400`): the branch refreshes
-    // `Main.caveParallax = 1 - bgScroll / 500` (`:50382`), `num5 = 3`,
-    // `array9[1] = Lang.menu[52]` (header), `array4[2] = 170`; Back
-    // opens 1111 (`:50395-50399`).
+    // `menuMode == 26` (`Main.cs:51732-51750`): `num5 = 3`, `array9[0] = ""`,
+    // `array9[1] = Lang.menu[65]` with `array4[1] = 10` and
+    // `array[1] = true`, `array9[2] = Lang.menu[5]` with
+    // `array4[2] = 250`; Back opens 11 (`:51744-51749`).
     fn volume_items(&self) -> Vec<Item> {
         vec![
             Item::new("", Act::None),
@@ -546,8 +530,10 @@ impl Menu {
         ]
     }
 
-    // menuMode 1125 (`Main.cs:50242-50317`): `num5 = 7`,
-    // `array4[6] = 18` (`:50245`), every `array7` 0.73 (`:50247-50251`).
+    // `menuMode == 28` (`Main.cs:51751-51770`): the branch refreshes
+    // `Main.caveParallax = 1 - bgScroll / 500` (`:51753`), `num2 = 240`,
+    // `num4 = 60`, `num5 = 3`, `array9[1] = Lang.menu[52]` (header),
+    // `array4[2] = 170`; Back opens 1111 (`:51767`).
     fn parallax_items(&self) -> Vec<Item> {
         vec![
             Item::new("", Act::None),
@@ -556,10 +542,10 @@ impl Menu {
         ]
     }
 
-    // menuMode 25 (`Main.cs:50318-50339`): `num5 = 3`,
-    // `array9[1] = Lang.menu[64]` with `array4[1] = 10` and
-    // `array[1] = true`, `array4[2] = 250`; the HSL sliders draw before
-    // the rows and Back opens 1125 (`:50333-50338`).
+    // `menuMode == 1125` (`Main.cs:51612-51687`): `num2 = 232`, `num4 = 38`,
+    // `num5 = 7`, `array4[6] = 18` (`:51614-51617`), every `array7` 0.73
+    // (`:51618-51621`). Rows 0-1 seed `Main.selColor` from the stored colour
+    // and open 25 / 252 (`:51623-51639`); Back opens 11 (`:51680-51685`).
     fn cursor_items(&self) -> Vec<Item> {
         let s = &self.settings;
         vec![
@@ -619,8 +605,10 @@ impl Menu {
         ]
     }
 
-    // menuMode 252 (`Main.cs:50340-50361`): the `Lang.menu[217]` twin —
-    // same rows, full-range luminosity and the alpha bar.
+    // `menuMode == 25` (`Main.cs:51688-51709`): `num5 = 3`, `array9[0] = ""`,
+    // `array9[1] = Lang.menu[64]` with `array4[1] = 10` and
+    // `array[1] = true`, `array4[2] = 250`; the colour sliders draw before
+    // the rows and Back opens 1125 (`:51702-51707`).
     fn cursor_color_items(&self) -> Vec<Item> {
         vec![
             Item::new("", Act::None),
@@ -629,14 +617,9 @@ impl Menu {
         ]
     }
 
-    // menuMode 111 (`Main.cs:50169-50241`): `num2 = 210`, `num4 = 55`,
-    // every `array7` 0.85 (`:50170-50174`). The window-resolution
-    // system is out of scope (spec §9.1), so rows 0-3 keep their
-    // vanilla labels but show the not-ported notice where the original
-    // cycles display modes (`:50179-50191`), toggles
-    // `PendingBorderlessState` (`:50198-50204`), calls
-    // `ToggleFullScreen` (`:50206-50210`) or `SetResolution`
-    // (`:50212-50227`).
+    // `menuMode == 252` (`Main.cs:51710-51731`): the `Lang.menu[217]` twin —
+    // same rows, full-range luminosity and the alpha bar; Back opens 1125
+    // (`:51725-51730`).
     fn border_color_items(&self) -> Vec<Item> {
         vec![
             Item::new("", Act::None),
@@ -700,14 +683,10 @@ impl Menu {
         ]
     }
 
-    // menuMode 1213 (`Main.cs:48493-48535`): the `Lang.menu[102]`
-    // header at `array4[0] = -20` (`:48527`), the twelve
-    // `Language.*` rows, then `array9[num10] = Lang.menu[5]` Back with
-    // `array4[13] = 9` (`:48510`, `:48528`) — draw y `200 + 26*13 + 9`
-    // = 547. `array7` 0.65, header 0.85, Back 0.8 (`:48529-48534`).
-    // Language switching is out of scope (spec §9.1), so the rows show
-    // the not-ported notice (`Main.cs:48519-48523` would call
-    // `LanguageManager.SetLanguage`).
+    // `menuMode == 2008` (`Main.cs:51466-51537`): `num2 = 210`, `num4 = 28`,
+    // `num5 = 9`, `array4[8] = 24`, every `array7` 0.6 (`:51468-51475`). The
+    // header forces `array[0] = true`, 0.7 and `array4[0] -= 8`
+    // (`:51477-51480`); Back opens 1111 (`:51530-51535`).
     fn effects_items(&self) -> Vec<Item> {
         let s = &self.settings;
         vec![
@@ -766,14 +745,12 @@ impl Menu {
         ]
     }
 
-    // menuMode 1212 (`Main.cs:48458-48491`): the first-launch picker —
-    // the same `Lang.menu[102]` header (`array4[0] = -20`, `:48464`)
-    // and twelve `Language.*` rows at `num2 = 200`, `num4 = 30`
-    // (`:48460-48462`), no Back row, `array7[0] = 1f` (`:48483`),
-    // languages 0.65. The original enters it on first launch
-    // (`Main.cs:10655`); here it is reachable only via `TR_PAGE=1212`,
-    // and a language row shows the same notice (the original would
-    // `SetLanguage` and jump to menuMode 0, `:48484-48490`).
+    // `menuMode == 1213` (`Main.cs:49839-49881`): the `Lang.menu[102]`
+    // header at `array4[0] = -20` (`:49873`), the twelve `Language.*` rows,
+    // then `array9[13] = Lang.menu[5]` Back with `array4[13] = 9`
+    // (`:49855-49856`, `:49874`) — draw y `200 + 26*13 + 9` = 547.
+    // `array7` 0.65, header 0.85, Back 0.8 (`:49875-49880`). A row calls
+    // `LanguageManager.SetLanguage` (`:49864-49870`).
     fn language_items(&self) -> Vec<Item> {
         // `array9[0] = Lang.menu[102]` (`Main.cs:48495`) and the twelve
         // `Language.GetTextValue("Language.*")` rows in the `:48497-48508`
@@ -800,10 +777,13 @@ impl Menu {
         rows
     }
 
-    // menuMode 1127 (`Main.cs:50638-50698`): `num2 = 250`, `num4 = 52`,
-    // `num5 = 4`, `array4[3] = 18`, every `array7` 0.78
-    // (`:50639-50646`). Draw y = `250 + 52*i + array4[i]`
-    // (`Main.cs:51769`): 250, 302, 354, 424.
+    // `menuMode == 1212` (`Main.cs:49804-49838`): the first-launch picker —
+    // the `Lang.menu[102]` header (`array4[0] = -20`, `:49810`) and twelve
+    // `Language.*` rows at `num2 = 200`, `num4 = 30` (`:49807-49808`), no
+    // Back row, `array7[0] = 1f` (`:49829`), languages 0.65. The original
+    // enters it on first launch (`Main.cs:10655`); here it is reachable only
+    // via `TR_PAGE=1212`. A row `SetLanguage`s and jumps to menuMode 0
+    // (`:49830-49837`).
     fn language_initial_items(&self) -> Vec<Item> {
         // menuMode 1212 (`Main.cs:48458-48491`): the same `Lang.menu[102]`
         // header and twelve `Language.*` rows, no Back row; a row
@@ -823,15 +803,11 @@ impl Menu {
         rows
     }
 
-    // menuMode 27 (`Main.cs:50501-50637`): `num2 = 176`, `num4 = 22`,
-    // `num5 = 16`. Rows 0-13 are the bind list — the raw `Lang.menu`
-    // value (trailing spaces kept) + the bind name
-    // (`:50527-50540`), left-aligned at `array5 = -80` with scale 0.45
-    // (`:50543-50545`); the row being rebound shows `"_"` instead of
-    // its bind (`:50523-50526`). Unreachable upstream — no
-    // `menuMode = 27` assignment exists under `decompiled/` (the
-    // Settings "Controls" row opens 1127, whose Keybindings row opens
-    // the 888 UIState) — `TR_PAGE=27` only.
+    // `menuMode == 1127` (`Main.cs:51986-52046`): `num2 = 250`, `num4 = 52`,
+    // `num5 = 4`, `array4[3] = 18`, every `array7` 0.78 (`:51988-51995`):
+    // the reversed-bonus row (`:51997`), the three-state quick-trash row
+    // (`:52004-52011`), `Lang.menu[222]` (`:52031`) and Back (`:52039`),
+    // which opens 11 (`:52043`).
     fn controls_items(&self) -> Vec<Item> {
         let s = &self.settings;
         vec![
@@ -873,13 +849,16 @@ impl Menu {
         ]
     }
 
-    // menuMode 272727 (`Main.cs:50401-50500`): `num2 = 200`,
-    // `num4 = 30`, `num5 = 14` — but only rows 0-7 get labels and the
-    // item loop skips the nulls (`Main.cs:51654`), so the screen shows
-    // eight rows. The six map binds are left-aligned at
-    // `array5 = -140`, scale 0.55 (`:50433-50435`), labels [106..111]
-    // + bind (`:50425-50430`); the row being rebound shows `"_"`.
-    // Unreachable upstream — `TR_PAGE=272727` only.
+    // `menuMode == 27` (`Main.cs:51861-51985`): `num2 = 176`, `num4 = 22`,
+    // `num5 = 16`. Rows 0-13 are the bind list — the raw `Lang.menu`
+    // value (trailing spaces kept) + the bind name (`:51875-51888`),
+    // left-aligned at `array5 = -80` with scale 0.45 (`:51889-51894`); the
+    // row being rebound shows `"_"` instead of its bind (`:51871-51874`).
+    // Row 14 is the reset (`array7` 0.8, `array4 = 6`, `:51895-51896`), row
+    // 15 Back (`:51898-51899`) opens 11 (`:51904`). Unreachable upstream —
+    // no `menuMode = 27` assignment exists under `decompiled/` (the
+    // Settings "Controls" row opens 1127, whose Keybindings row opens
+    // the 888 UIState) — `TR_PAGE=27` only.
     fn keybindings_items(&self) -> Vec<Item> {
             let mut rows = Vec::new();
             for (i, prefix) in KEYBIND_ROWS.iter().enumerate() {
@@ -903,13 +882,13 @@ impl Menu {
             rows
     }
 
-    // menuMode 131 (`Main.cs:50884-50964`): keeps the vanilla
-    // `num2`/`num4` defaults of 250/80 (`:48419-48421`). Row 0 is the
-    // `Lang.menu[90]` header (`:50903`, `array[0] = true` at
-    // `:50947`), row 1 the input with the blinker (`:50937-50948`,
-    // `array4[1] = -20` at `:50949`), row 2 `Lang.menu[4]` "Accept"
-    // (`:50950-50951`, `array4[2] = 20`) and row 3 `Lang.menu[5]`
-    // "Back" (`:50952`).
+    // `menuMode == 272727` (`Main.cs:51771-51860`): `num2 = 200`,
+    // `num4 = 30`, `num5 = 14` — but only rows 0-7 get labels (the null
+    // entries are skipped by the draw loop), so the screen shows eight
+    // rows. The six map binds are left-aligned at `array5 = -140`, scale
+    // 0.55 (`:51791-51796`), labels [106..111] + bind (`:51785-51790`);
+    // the row being rebound shows `"_"` (`:51781-51784`). Unreachable
+    // upstream — `TR_PAGE=272727` only.
     fn map_keys_items(&self) -> Vec<Item> {
             let mut rows = Vec::new();
             for (i, prefix) in MAP_KEY_ROWS.iter().enumerate() {

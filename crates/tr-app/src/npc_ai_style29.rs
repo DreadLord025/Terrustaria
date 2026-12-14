@@ -1,5 +1,5 @@
 //! The aiStyle-29 family arm — the Hungry (`NPC.AI()`'s
-//! `else if (this.aiStyle == 29)` block, `NPC.cs:26209-26404`).
+//! `else if (this.aiStyle == 29)` block, `NPC.cs:26386-26583`).
 //!
 //! S1-D-3 (aiStyle-29 round): this module is the faithful 1:1 port of the
 //! arm as a pure function over `Npc` + a small context seam.
@@ -9,27 +9,29 @@
 //! from the World's wall mirror (the raw life ints, the width, the INT
 //! band statics — the sim's per-NPC write-through) and the strike-tick
 //! `Npc::just_hit` flag (armed by the hurt paths, cleared at the update
-//! tail, `NPC.cs:81274`/`:90516`).
+//! tail, `NPC.cs:91755`).
 //!
 //! The only type on this style is `NPCID.TheHungry` (115, the WoF's
-//! leech minion); its `SetDefaults` row (`NPC.cs:10378-10392`): 30×30,
+//! leech minion); its `SetDefaults` row (`NPC.cs:10418-10432`): 30×30,
 //! aiStyle 29, damage 30, defense 10, lifeMax 240,
 //! `SoundID.NPCHit9`/`NPCDeath11`, noGravity, noTileCollide, behindTiles,
-//! knockBackResist 1.1. `NPCID.TheHungryII` (116, `NPC.cs:10393-10404`)
+//! knockBackResist 1.1. `NPCID.TheHungryII` (116, `NPC.cs:10433-10444`)
 //! is NOT on this style — it is the 30×32 aiStyle-2 jumper (80 HP). The
 //! port's static tables already carry 115 (`npc/data.rs`:
 //! `ai_style() == 29`, size (30, 30), def 10, 240 HP). There are no
 //! per-type branches inside the arm — the whole block below is the
 //! family. The init spawns live on the wall's aiStyle-27 arm
-//! (`NPC.cs:26041-26051`, the 11 Hungries at `ai[0] = i * 0.1 - 0.05`;
-//! the port's sim resolve: `world_sim/npcs.rs:3605-3613`). The expert
-//! respawn roll above it (`:25999-26039`) draws `Main.rand` but lives
+//! (`NPC.cs:26218-26225`, the 11 Hungries at `ai[0] = i * 0.1 - 0.05`
+//! from the ladder `npc_ai_style27.rs:609-666`; the port's sim resolve:
+//! the `wof_spawns` drain, `world_sim/npcs.rs:13255-13311`, witnessed at
+//! `world_sim/npcs.rs:22910-22990`). The expert
+//! respawn roll above it (`:26172-26212`) draws `Main.rand` but lives
 //! on the WALL's arm, not this one.
 //!
-//! RNG by construction: the C# arm (`NPC.cs:26209-26404`) draws NO
+//! RNG by construction: the C# arm (`NPC.cs:26386-26583`) draws NO
 //! `Main.rand` — every pacing value is a deterministic counter
 //! (`ai[1]` the recoil pause, `ai[2]` the dive cycle) or an hp-band
-//! comparison; `TargetClosest` (`NPC.cs:77652-77781`) is a deterministic
+//! comparison; `TargetClosest` (`NPC.cs:78605-78665`) is a deterministic
 //! Manhattan scan. The port therefore takes no RNG parameter at all;
 //! the witness test `the_arm_is_deterministic_without_an_rng` pins two
 //! identical inputs to identical state.
@@ -37,52 +39,54 @@
 //! Faithfulness notes vs the live `update_hungry` (the wiring round
 //! replaces it with this arm):
 //! * The anchor X is the wall's `position.X + (float)(width / 2)` — the
-//!   wall's INTEGER half-width (`:26280`); the live arm uses `wof_x`
+//!   wall's INTEGER half-width (`:26457`); the live arm uses `wof_x`
 //!   alone (the wall's left edge), a ~50-px offset.
 //! * The hp ladder compares `(double)life < (double)lifeMax * k`
-//!   (`:26225`/`:26238`) in f64 against the wall's raw ints; the live
+//!   (`:26402`/`:26415`) in f64 against the wall's raw ints; the live
 //!   arm reads the sim's precomputed f32 `World.wof_hp_ratio`.
 //! * `TargetClosest()` runs right after the wall-presence gate
-//!   (`:26220`) — the live arm never selects a target.
-//! * `damage = defDamage` resets EVERY tick (`:26223`); the tier writes
-//!   `GetAttackDamage_ScaledByDifficulty(num388)` (`:26253`,
-//!   `NPC.cs:7036-7039` — the classic multiplier is 1, so 60/45). The
+//!   (`:26397`) — the live arm never selects a target.
+//! * `damage = defDamage` resets EVERY tick (`:26400`); the tier writes
+//!   `GetAttackDamage_ScaledByDifficulty(num388)` (`:26430`,
+//!   `NPC.cs:7070-7073` — the classic multiplier is 1, so 60/45). The
 //!   live arm's override never falls back to the kind's base 30.
 //! * The high tier does NOT reset the defense to defDefense in the
-//!   classic path (`:26225-26250` only writes 30/20; the `defense =
-//!   defDefense` restore is expert-only, `:26257`) — the live arm
+//!   classic path (`:26402-26427` only writes 30/20; the `defense =
+//!   defDefense` restore is expert-only, `:26434`) — the live arm
 //!   clears its override at full hp, dropping 20→10 a tick early.
-//! * `ai[2]++` runs AFTER the anchor reads (`:26284`), and the dive's
-//!   `(int)(num387 * 1.3f)` truncates (`:26287`).
+//! * `ai[2]++` runs AFTER the anchor reads (`:26461`), and the dive's
+//!   `(int)(num387 * 1.3f)` truncates (`:26464`).
 //! * The aim deltas use INTEGER half-extents on BOTH entities
-//!   (`:26294-26295`, `(float)(width / 2)`), not `center()`'s float
-//!   halves; the leash clamp reuses `num393` as the scale (`:26301`).
+//!   (`:26471-26472`, `(float)(width / 2)`), not `center()`'s float
+//!   halves; the leash clamp reuses `num393` as the scale (`:26478`).
 //! * The recoil chain has the C#'s third arm: `ai[1] < 0` resets to 0
-//!   (`:26389-26392`) — the live arm lets a negative pause run forever.
+//!   (`:26568-26571`) — the live arm lets a negative pause run forever.
 //! * `spriteDirection = ±1` rides the two one-sided aim ifs
-//!   (`:26395`/`:26400`); a dead-centre aim (`num391 == 0`) keeps the
+//!   (`:26574`/`:26579`); a dead-centre aim (`num391 == 0`) keeps the
 //!   previous flip AND rotation. The left-facing rotation adds the
-//!   literal `3.14f` (`:26401`, not π). The live arm writes neither
+//!   literal `3.14f` (`:26580`, not π). The live arm writes neither
 //!   the flip nor the +3.14.
-//! * `justHit` (`:26211-26214`) runs BEFORE the wall-presence gate —
+//! * `justHit` (`:26388-26391`) runs BEFORE the wall-presence gate —
 //!   the port has no per-tick flag, so `Style29Context::just_hit` is
 //!   the seam (the wiring maps the strike tick; the live arm's
 //!   `hurt_cd > 0` stand-in re-arms the pause for the whole cooldown).
 //! * The arm does NOT integrate `position += velocity` — the Hungry is
-//!   `noTileCollide` (`:10390`), so `UpdateNPC` integrates after `AI()`;
+//!   `noTileCollide` (`:10430`), so `UpdateNPC` integrates after `AI()`;
 //!   the caller owns the step (the live arm integrates inline).
-//! * `this.active = false` (`:26217`) has no port field — the port's
-//!   death convention `hp = 0` stands in (same as the live arm).
-//! * `Lighting.AddLight(centre/16, 0.3, 0.2, 0.1)` (`:26403`) is the
+//! * `this.active = false` (`:26394`) has no port field — the port's
+//!   death convention `hp = 0` plus `Npc::moon_despawn_kill` stands in,
+//!   so the deactivation is silent: no checkDead, bestiary, banner,
+//!   loot or death sound (the `npc_ai_prime_limbs.rs:281-282` idiom).
+//! * `Lighting.AddLight(centre/16, 0.3, 0.2, 0.1)` (`:26582`) is the
 //!   entity-light follow-up (S1-E-5's NPC family) — landed S1-D-3 W-1d
 //!   on the draw-side feed (`npc_lights::npc_light`'s Hungry row, the
 //!   CenterTruncated anchor).
-//! * The expert arms (`:26229-26236`/`:26242-26249` the accel bonuses,
-//!   `:26255-26279` the defense restore + the whoAmI-mod leash ladder,
-//!   `:26338-26367` the hp-scaled speed cap + the wall-side catch-up
+//! * The expert arms (`:26406-26413`/`:26419-26426` the accel bonuses,
+//!   `:26432-26456` the defense restore + the whoAmI-mod leash ladder,
+//!   `:26514-26546` the hp-scaled speed cap + the wall-side catch-up
 //!   +6) are ported verbatim behind `Style29Context::expert` — the port
 //!   is single-difficulty today, so the wiring passes false. Note
-//!   `:26341` divides two INTs (`life / lifeMax` → 1 only at full hp,
+//!   `:26518` divides two INTs (`life / lifeMax` → 1 only at full hp,
 //!   0 at ANY damaged hp — so all four cap bands fire) — kept verbatim,
 //!   not "fixed" to a float ratio.
 #![allow(dead_code)] // WIRED (S1-D-3 W-1); the expert arms stay parked behind the classic flag
@@ -94,40 +98,40 @@ use tr_core::World;
 /// The WoF state the arm reads through `Main`'s statics + the wall NPC.
 /// The caller (the future style-axis arm) fills it from the wall's own
 /// slot — the sim's `World.wof_*` write-through
-/// (`world_sim/npcs.rs:3646-3649`) carries presence/x/dir today; the
-/// raw life ints, the wall width and the INT band statics are the
-/// wiring round's additions.
+/// (`world_sim/npcs.rs:9671-9672`/`:10495-10506`) carries presence/x/dir
+/// today; the raw life ints, the wall width and the INT band statics are
+/// the wiring round's additions.
 #[derive(Clone, Copy, Debug)]
 pub struct Style29Context {
-    /// `Main.wofNPCIndex >= 0` (`NPC.cs:26215`, `Main.cs:755`).
+    /// `Main.wofNPCIndex >= 0` (`NPC.cs:26392`, `Main.cs:838`).
     pub wof_present: bool,
-    /// `Main.npc[Main.wofNPCIndex].life` (`:26225`/`:26238`/`:26341`).
+    /// `Main.npc[Main.wofNPCIndex].life` (`:26402`/`:26415`/`:26518`).
     pub wof_life: i32,
     /// `Main.npc[Main.wofNPCIndex].lifeMax` (the ladder's f64 base).
     pub wof_life_max: i32,
-    /// `Main.npc[Main.wofNPCIndex].position.X` (`:26280`).
+    /// `Main.npc[Main.wofNPCIndex].position.X` (`:26457`).
     pub wof_x: f32,
-    /// `Main.npc[Main.wofNPCIndex].width` (`:26280` — an INT; the
+    /// `Main.npc[Main.wofNPCIndex].width` (`:26457` — an INT; the
     /// anchor adds `(float)(width / 2)`, integer division).
     pub wof_width: i32,
-    /// `Main.npc[Main.wofNPCIndex].velocity.X` (`:26359`/`:26363`,
+    /// `Main.npc[Main.wofNPCIndex].velocity.X` (`:26538`/`:26542`,
     /// the expert catch-up gate).
     pub wof_vx: f32,
-    /// `Main.npc[Main.wofNPCIndex].Center.X` (`:26359`/`:26363`;
+    /// `Main.npc[Main.wofNPCIndex].Center.X` (`:26538`/`:26542`;
     /// `Entity.Center` uses FLOAT halves, `Entity.cs:54`).
     pub wof_center_x: f32,
-    /// `Main.wofDrawAreaTop` (`Main.cs:757`) — an INT in the C#.
+    /// `Main.wofDrawAreaTop` (`Main.cs:840`) — an INT in the C#.
     pub wof_draw_top: i32,
-    /// `Main.wofDrawAreaBottom` (`Main.cs:759`) — an INT in the C#.
+    /// `Main.wofDrawAreaBottom` (`Main.cs:842`) — an INT in the C#.
     pub wof_draw_bottom: i32,
-    /// `Main.expertMode` (`:26229`/`:26242`/`:26255`/`:26338`).
+    /// `Main.expertMode` (`:26406`/`:26419`/`:26432`/`:26515`).
     pub expert: bool,
-    /// `NPC.justHit` (`:26211`) — the strike-tick flag. The port has no
+    /// `NPC.justHit` (`:26388`) — the strike-tick flag. The port has no
     /// per-tick flag field yet; the wiring maps the hit event (the
     /// live arm's `hurt_cd > 0` stand-in is NOT this flag — it stays
     /// true for the whole cooldown).
     pub just_hit: bool,
-    /// `base.whoAmI` (`:26258-26277`, the expert leash ladder) — the
+    /// `base.whoAmI` (`:26435-26454`, the expert leash ladder) — the
     /// NPC's slot index (`Npc::slot`).
     pub who_am_i: i32,
     /// `Main.EverLastingTicker` for the `targetSetFrame` stamp — not
@@ -135,11 +139,11 @@ pub struct Style29Context {
     pub ticker: u64,
 }
 
-/// `NPC.GetAttackDamage_ScaledByDifficulty` (`NPC.cs:7036-7039`):
+/// `NPC.GetAttackDamage_ScaledByDifficulty` (`NPC.cs:7070-7073`):
 /// `(int)(normalDamage * EnemyDamageMultiplier.Sample(difficulty))`.
 /// The curve's keys are Journey 0.5→0.5, Master 3→3, Legendary
-/// 4→5.3333335 (`GameDifficultyData.cs:84`); Classic is difficulty 1
-/// (`GameDifficultyLevel.cs:18`) — between Journey and Master the
+/// 4→5.3333335 (`GameDifficultyData.cs:65`); Classic is difficulty 1
+/// (`GameDifficultyLevel.cs:7`) — between Journey and Master the
 /// sample is exactly 1, so the classic tier damage is `num388` itself.
 /// The port is single-difficulty (classic); the expert/master sample
 /// lands with the difficulty system.
@@ -147,33 +151,38 @@ fn attack_damage_scaled_by_difficulty(normal_damage: f32) -> i32 {
     normal_damage as i32
 }
 
-/// `NPC.AI()`'s aiStyle-29 arm (`NPC.cs:26209-26404`), one tick.
+/// `NPC.AI()`'s aiStyle-29 arm (`NPC.cs:26386-26583`), one tick.
 /// `players` is the target-scan slice (at least one slot — the C# always
 /// has the 255 `Main.player` slots; the port's session player is slot 0).
 pub fn style29_step(npc: &mut Npc, world: &World, ctx: &Style29Context, players: &[TargetCandidate]) {
-    // `:26211-26214` — justHit arms the recoil pause BEFORE the
+    // `:26388-26391` — justHit arms the recoil pause BEFORE the
     // wall-presence gate (a hit on the wall's death tick still writes).
     if ctx.just_hit {
         npc.ai[1] = 10.0;
     }
-    // `:26215-26219` — no wall: deactivate and return.
+    // `:26392-26396` — no wall: deactivate and return.
     if !ctx.wof_present {
-        npc.hp = 0; // `this.active = false` — the port's death convention.
+        // `this.active = false` — the port's death convention: hp 0 PLUS
+        // the `moon_despawn_kill` bypass, so the silent deactivation never
+        // runs the checkDead tail (bestiary, banner, loot, coins, death
+        // sound) — the same idiom as `npc_ai_prime_limbs.rs:281-282`.
+        npc.hp = 0;
+        npc.moon_despawn_kill = true;
         return;
     }
-    // `:26220` — TargetClosest (faceTarget = true; the facing write is
+    // `:26397` — TargetClosest (faceTarget = true; the facing write is
     // the selection's, the arm's own flips below are spriteDirection).
     target_closest(npc, world, players, true, 29, ctx.ticker);
-    // `:26221-26224` — the accel, the leash, the per-tick damage reset
+    // `:26398-26401` — the accel, the leash, the per-tick damage reset
     // (`damage = defDamage`; the port's override-None = the kind base).
     let mut num386 = 0.1f32;
     let mut num387 = 300.0f32;
     npc.damage_override = None;
     let mut num388 = 0i32;
-    // `:26225-26250` — the hp ladder in f64 against the wall's raw ints.
+    // `:26402-26427` — the hp ladder in f64 against the wall's raw ints.
     let below = |k: f64| (ctx.wof_life as f64) < (ctx.wof_life_max as f64) * k;
     if below(0.5) {
-        // `:26227-26236`.
+        // `:26404-26413`.
         num388 = 60;
         npc.defense_override = Some(30);
         if !ctx.expert {
@@ -182,7 +191,7 @@ pub fn style29_step(npc: &mut Npc, world: &World, ctx: &Style29Context, players:
             num386 += 0.066;
         }
     } else if below(0.75) {
-        // `:26240-26249`.
+        // `:26417-26426`.
         num388 = 45;
         npc.defense_override = Some(20);
         if !ctx.expert {
@@ -192,13 +201,13 @@ pub fn style29_step(npc: &mut Npc, world: &World, ctx: &Style29Context, players:
         }
     }
     // NOTE: the classic high tier writes NO defense — the C# only
-    // restores defDefense in the expert block below (`:26257`).
-    // `:26251-26254` — the tier damage through the difficulty scale.
+    // restores defDefense in the expert block below (`:26434`).
+    // `:26428-26431` — the tier damage through the difficulty scale.
     if num388 > 0 {
         npc.damage_override = Some(attack_damage_scaled_by_difficulty(num388 as f32));
     }
     if ctx.expert {
-        // `:26255-26279` — the defense restore + the whoAmI-mod ladder.
+        // `:26432-26456` — the defense restore + the whoAmI-mod ladder.
         npc.defense_override = None; // `defense = defDefense`
         if ctx.who_am_i % 4 == 0 {
             num387 *= 1.75;
@@ -217,25 +226,25 @@ pub fn style29_step(npc: &mut Npc, world: &World, ctx: &Style29Context, players:
         }
         num387 *= 0.75;
     }
-    // `:26280-26283` — the anchor: the wall's X + its INTEGER half-width,
-    // the band row at `ai[0]`. `:26281`'s `y2 = wof.position.Y` is a dead
-    // store — `:26283` overwrites it before any read. The band statics
-    // are INTs (`Main.cs:757`/`:759`); the difference widens to float.
+    // `:26457-26460` — the anchor: the wall's X + its INTEGER half-width,
+    // the band row at `ai[0]`. `:26458`'s `y2 = wof.position.Y` is a dead
+    // store — `:26460` overwrites it before any read. The band statics
+    // are INTs (`Main.cs:840`/`:842`); the difference widens to float.
     let num389 = ctx.wof_x + (ctx.wof_width / 2) as f32;
     let num390 = (ctx.wof_draw_bottom - ctx.wof_draw_top) as f32;
     let y2 = ctx.wof_draw_top as f32 + num390 * npc.ai[0];
-    // `:26284-26292` — the dive cycle: after 100 ticks the leash grows
+    // `:26461-26469` — the dive cycle: after 100 ticks the leash grows
     // ×1.3 with an INT truncation, resetting at 200.
     npc.ai[2] += 1.0;
     if npc.ai[2] > 100.0 {
-        // `:26287` `(int)(num387 * 1.3f)` - the FLOAT literal: the f32
+        // `:26464` `(int)(num387 * 1.3f)` - the FLOAT literal: the f32
         // product (700 * 1.3f32 = 909.99994 -> 909), not the f64 one.
         num387 = (num387 * 1.3f32) as i32 as f32;
         if npc.ai[2] > 200.0 {
             npc.ai[2] = 0.0;
         }
     }
-    // `:26293-26296` — the aim deltas with INTEGER half-extents on both
+    // `:26470-26473` — the aim deltas with INTEGER half-extents on both
     // entities (`(float)(width / 2)`, not `center()`'s float halves).
     let (w, h) = npc.size();
     let p = &players[npc.target as usize];
@@ -245,13 +254,13 @@ pub fn style29_step(npc: &mut Npc, world: &World, ctx: &Style29Context, players:
         p.y + (p.height / 2) as f32 - (h as i32 / 2) as f32 - y2;
     let mut num393 = (num391 * num391 + num392 * num392).sqrt();
     if npc.ai[1] == 0.0 {
-        // `:26299-26304` — the leash clamp: num393 becomes the scale.
+        // `:26476-26481` — the leash clamp: num393 becomes the scale.
         if num393 > num387 {
             num393 = num387 / num393;
             num391 *= num393;
             num392 *= num393;
         }
-        // `:26305-26336` — the approach with the sign-flip double-add
+        // `:26482-26513` — the approach with the sign-flip double-add
         // (`num386 * 2.5f` — 0.25 classic, NOT a hardcoded 0.25).
         if npc.x < num389 + num391 {
             npc.vx += num386;
@@ -275,8 +284,8 @@ pub fn style29_step(npc: &mut Npc, world: &World, ctx: &Style29Context, players:
                 npc.vy -= num386 * 2.5;
             }
         }
-        // `:26337-26367` — the speed cap: 4 classic; the expert arm
-        // scales it by the wall's INT-divided hp ratio (`:26341` —
+        // `:26514-26546` — the speed cap: 4 classic; the expert arm
+        // scales it by the wall's INT-divided hp ratio (`:26518` —
         // `life / lifeMax` is INTEGER division: 1 only at full hp, 0
         // at any damaged hp → all four bands fire) and adds the
         // wall-side catch-up +6.
@@ -305,7 +314,7 @@ pub fn style29_step(npc: &mut Npc, world: &World, ctx: &Style29Context, players:
                 num394 += 6.0;
             }
         }
-        // `:26368-26383` — the four one-sided clamps.
+        // `:26547-26562` — the four one-sided clamps.
         if npc.vx > num394 {
             npc.vx = num394;
         }
@@ -319,18 +328,18 @@ pub fn style29_step(npc: &mut Npc, world: &World, ctx: &Style29Context, players:
             npc.vy = 0.0 - num394;
         }
     } else if npc.ai[1] > 0.0 {
-        // `:26385-26388` — the recoil pause ticks down.
+        // `:26564-26567` — the recoil pause ticks down.
         npc.ai[1] -= 1.0;
     } else {
-        // `:26389-26392` — a negative pause snaps to 0.
+        // `:26568-26571` — a negative pause snaps to 0.
         npc.ai[1] = 0.0;
     }
-    // `:26393-26402` — the two one-sided aim ifs: the sprite flip and
+    // `:26572-26581` — the two one-sided aim ifs: the sprite flip and
     // the rotation (the left arm adds the literal 3.14f). A dead-centre
     // aim (num391 == 0) writes NEITHER — the previous flip/rotation hold.
     if num391 > 0.0 {
         npc.sprite_dir = 1;
-        // `:26396` `(float)Math.Atan2(num392, num391)` - the double seam:
+        // `:26575` `(float)Math.Atan2(num392, num391)` - the double seam:
         // widen, atan2 in f64, cast back (the house Math.* pattern).
         npc.rotation = (num392 as f64).atan2(num391 as f64) as f32;
     }
@@ -338,11 +347,11 @@ pub fn style29_step(npc: &mut Npc, world: &World, ctx: &Style29Context, players:
         npc.sprite_dir = -1;
         npc.rotation = (num392 as f64).atan2(num391 as f64) as f32 + 3.14;
     }
-    // `:26403` — Lighting.AddLight(centre/16, 0.3, 0.2, 0.1): the
+    // `:26582` — Lighting.AddLight(centre/16, 0.3, 0.2, 0.1): the
     // entity-light feed (S1-D-3 W-1d, `npc_lights::npc_light`'s Hungry
     // row — the draw-side collection, RNG-free).
     // No `position += velocity` here: the Hungry is noTileCollide
-    // (`NPC.cs:10390`), so `UpdateNPC` integrates after `AI()`.
+    // (`NPC.cs:10430`), so `UpdateNPC` integrates after `AI()`.
 }
 
 #[cfg(test)]
@@ -399,9 +408,10 @@ mod tests {
         n
     }
 
-    /// `NPC.cs:26215-26219` — without a wall the Hungry deactivates
-    /// (`active = false` → the port's hp-0 convention) and nothing else
-    /// runs; `:26211-26214` — the justHit write lands BEFORE the gate.
+    /// `NPC.cs:26392-26396` — without a wall the Hungry deactivates
+    /// (`active = false` → the port's hp-0 convention plus the
+    /// `moon_despawn_kill` bypass) and nothing else runs;
+    /// `:26388-26391` — the justHit write lands BEFORE the gate.
     #[test]
     fn the_hungry_deactivates_without_a_wall_but_just_hit_still_writes() {
         let w = air();
@@ -411,12 +421,13 @@ mod tests {
         c.just_hit = true;
         style29_step(&mut n, &w, &c, &[cand(1340.0, 1279.0)]);
         assert_eq!(n.hp, 0, "the active=false stand-in");
-        assert_eq!(n.ai[1], 10.0, "justHit precedes the gate (:26211)");
+        assert!(n.moon_despawn_kill, "the deactivation bypasses checkDead");
+        assert_eq!(n.ai[1], 10.0, "justHit precedes the gate (:26388)");
         assert_eq!(n.ai[2], 0.0, "the arm returned before the dive cycle");
         assert_eq!(n.damage_override, None, "no tier ran");
     }
 
-    /// `NPC.cs:26280-26283` — the anchor X carries the wall's INTEGER
+    /// `NPC.cs:26457-26460` — the anchor X carries the wall's INTEGER
     /// half-width: left edge 1000 + width/2 (100/2 = 50) = 1050. A
     /// Hungry parked exactly on the anchor with the player on the same
     /// row gets NO acceleration (both approach comparisons are strict).
@@ -431,13 +442,13 @@ mod tests {
         // Y aim: 1300 - 15 - 1300 = -15 → park y at 1285.
         let mut n = hungry(1035.0, 1285.0);
         style29_step(&mut n, &w, &c, &[cand(1040.0, 1279.0)]);
-        assert_eq!(n.vx, 0.0, "x == num389 + num391 → no accel (:26305/:26313)");
-        assert_eq!(n.vy, 0.0, "y == y2 + num392 → no accel (:26321/:26329)");
+        assert_eq!(n.vx, 0.0, "x == num389 + num391 → no accel (:26482/:26490)");
+        assert_eq!(n.vy, 0.0, "y == y2 + num392 → no accel (:26498/:26506)");
         // The live arm's anchor (wof_x alone) would sit 50 px left and
         // accelerate here — the witness of the missing half-width.
     }
 
-    /// `NPC.cs:26223-26254` — the classic tiers: full hp resets the
+    /// `NPC.cs:26400-26431` — the classic tiers: full hp resets the
     /// damage to defDamage (override None) and writes NO defense; the
     /// <75% tier is 45 dmg / def 20 / leash 500; the <50% tier is
     /// 60 dmg / def 30 / leash 700. The ladder is f64 against raw ints.
@@ -452,8 +463,8 @@ mod tests {
         n.defense_override = Some(20);
         n.damage_override = Some(45);
         style29_step(&mut n, &w, &c, &players);
-        assert_eq!(n.damage_override, None, "damage = defDamage (:26223)");
-        assert_eq!(n.defense_override, Some(20), "no classic defense restore (:26225-26250)");
+        assert_eq!(n.damage_override, None, "damage = defDamage (:26400)");
+        assert_eq!(n.defense_override, Some(20), "no classic defense restore (:26402-26427)");
         // 74% hp: the <0.75 tier.
         c.wof_life = 5920; // 8000 * 0.74
         let mut n = hungry(1050.0, 1300.0);
@@ -473,7 +484,7 @@ mod tests {
         assert_eq!(n.damage_override, Some(45), "(double)4000 < 8000*0.5 is false");
     }
 
-    /// `NPC.cs:26284-26292` + `:26299-26304` — the dive cycle: at tick
+    /// `NPC.cs:26461-26469` + `:26476-26481` — the dive cycle: at tick
     /// 101 the leash 300 becomes `(int)(300 * 1.3f)` = 390; at tick 201
     /// `ai[2]` wraps to 0. The witness is behavioural: a player 350 px
     /// out is clamped at the base leash (the approach steers toward the
@@ -505,16 +516,16 @@ mod tests {
         let mut n3 = hungry(1050.0, 1300.0);
         n3.ai[2] = 200.0; // → 201 → wrap
         style29_step(&mut n3, &w, &c, &players);
-        assert_eq!(n3.ai[2], 0.0, "ai[2] > 200 resets (:26288-26291)");
+        assert_eq!(n3.ai[2], 0.0, "ai[2] > 200 resets (:26465-26468)");
         // The truncation witness uses the C#'s FLOAT literal 1.3f
-        // (`:26287`): f32 700 * 1.3f32 = 909.99994 -> (int) 909 (the
+        // (`:26464`): f32 700 * 1.3f32 = 909.99994 -> (int) 909 (the
         // f64-literal form would round to 910 - not the C#'s value).
         assert_eq!((300.0f32 * 1.3f32) as i32, 390);
         assert_eq!((500.0f32 * 1.3f32) as i32, 650);
         assert_eq!((700.0f32 * 1.3f32) as i32, 909);
     }
 
-    /// `NPC.cs:26299-26304` — beyond the leash the aim vector scales to
+    /// `NPC.cs:26476-26481` — beyond the leash the aim vector scales to
     /// exactly the leash length; inside it, it is untouched.
     #[test]
     fn the_leash_clamps_the_aim_vector_to_the_radius() {
@@ -542,7 +553,7 @@ mod tests {
         assert_eq!(n2.vx, 0.1);
     }
 
-    /// `NPC.cs:26305-26336` — the sign-flip double-add: moving away
+    /// `NPC.cs:26482-26513` — the sign-flip double-add: moving away
     /// from the target adds `num386 + num386 * 2.5f` = 0.35 in one tick.
     #[test]
     fn the_sign_flip_double_add_is_num386_times_2_point_5() {
@@ -553,7 +564,7 @@ mod tests {
         let mut n = hungry(1050.0, 1300.0);
         n.vx = -1.0;
         style29_step(&mut n, &w, &c, &[cand(1200.0, 1279.0)]);
-        assert_eq!(n.vx, -0.65, "0.1 + 0.1*2.5 on the flip (:26307-26311)");
+        assert_eq!(n.vx, -0.65, "0.1 + 0.1*2.5 on the flip (:26484-26488)");
         // No flip when already moving toward the target: +0.1 only.
         let mut n2 = hungry(1050.0, 1300.0);
         n2.vx = 1.0;
@@ -561,7 +572,7 @@ mod tests {
         assert_eq!(n2.vx, 1.1);
     }
 
-    /// `NPC.cs:26368-26383` — the classic speed cap is 4 on both axes,
+    /// `NPC.cs:26547-26562` — the classic speed cap is 4 on both axes,
     /// applied as four one-sided clamps after the approach.
     #[test]
     fn the_classic_speed_cap_is_four() {
@@ -575,7 +586,7 @@ mod tests {
         assert_eq!(n.vy, -4.0);
     }
 
-    /// `NPC.cs:26297`/`:26385-26392` — the recoil chain: ai[1] == 0
+    /// `NPC.cs:26474`/`:26564-26571` — the recoil chain: ai[1] == 0
     /// chases; ai[1] > 0 ticks down with NO movement; ai[1] < 0 snaps
     /// to 0 (the live arm misses this third arm).
     #[test]
@@ -588,15 +599,15 @@ mod tests {
         n.vx = 2.0;
         style29_step(&mut n, &w, &c, &players);
         assert_eq!(n.ai[1], 2.0);
-        assert_eq!(n.vx, 2.0, "the pause branch does not steer (:26385-26388)");
+        assert_eq!(n.vx, 2.0, "the pause branch does not steer (:26564-26567)");
         let mut n2 = hungry(1050.0, 1300.0);
         n2.ai[1] = -5.0;
         style29_step(&mut n2, &w, &c, &players);
-        assert_eq!(n2.ai[1], 0.0, "the else arm resets (:26389-26392)");
+        assert_eq!(n2.ai[1], 0.0, "the else arm resets (:26568-26571)");
         assert_eq!(n2.vx, 0.0, "the reset tick does not chase either");
     }
 
-    /// `NPC.cs:26393-26402` — the aim ifs write spriteDirection and the
+    /// `NPC.cs:26572-26581` — the aim ifs write spriteDirection and the
     /// rotation; the left arm adds the literal 3.14f; a dead-centre aim
     /// (num391 == 0) keeps the previous flip AND rotation.
     #[test]
@@ -624,7 +635,7 @@ mod tests {
         assert_eq!(n3.rotation, 1.234, "and the rotation");
     }
 
-    /// `NPC.cs:26220` — TargetClosest runs every tick: the target slot
+    /// `NPC.cs:26397` — TargetClosest runs every tick: the target slot
     /// and the facing follow the nearest living player.
     #[test]
     fn the_arm_selects_its_target_through_target_closest() {
@@ -639,7 +650,7 @@ mod tests {
         assert_eq!(n.facing, 1, "the selection faces the target");
     }
 
-    /// `NPC.cs:26255-26279` — the expert ladder: the defense restores
+    /// `NPC.cs:26432-26456` — the expert ladder: the defense restores
     /// to defDefense, the leash rides the whoAmI mods (both %4 and %3
     /// arms stack) and the final ×0.75. whoAmI 0: 300 ×1.75 ×1.5 ×0.75
     /// = 590.625. The accel bonus replaces the leash growth at <50%.
@@ -654,9 +665,9 @@ mod tests {
         let mut n = hungry(1050.0, 1300.0);
         n.defense_override = Some(30);
         style29_step(&mut n, &w, &c, &players);
-        assert_eq!(n.defense_override, None, "defense = defDefense (:26257)");
+        assert_eq!(n.defense_override, None, "defense = defDefense (:26434)");
         // The accel witness: 0.1 + 0.066 = 0.166 per step.
-        assert_eq!(n.vx, 0.1 + 0.066, "num386 += 0.066 (:26235)");
+        assert_eq!(n.vx, 0.1 + 0.066, "num386 += 0.066 (:26412)");
         // whoAmI 5: %4==1 (×1.5), %3==2 (no arm) → 300 ×1.5 ×0.75 =
         // 337.5. The behavioural witness: a 320-px aim (length ≈ 320.35)
         // is freed by the 337.5 leash, a 500-px aim (≈ 500.22) clamped.
@@ -673,7 +684,7 @@ mod tests {
         let mut n5 = hungry(1050.0, 1300.0);
         style29_step(&mut n5, &w, &c, &[cand(1555.0, 1279.0)]);
         assert_eq!(n5.vx, 0.1 + 0.066, "whoAmI 0: the 590.625 leash frees it");
-        // The expert speed cap (:26338-26367): `life / lifeMax` is INT
+        // The expert speed cap (:26514-26546): `life / lifeMax` is INT
         // division — at 3920/8000 it is 0, so ALL four hp bands fire:
         // num395 = 1.5 + 0.7 + 0.7 + 0.9 + 0.9 = 4.7 → the cap is
         // 4 + (4.7*1.25+0.3)*0.35; the Hungry sits left of the wall's
@@ -719,12 +730,13 @@ mod tests {
         }
     }
 
-    /// The SetDefaults row witness (`NPC.cs:10378-10392`): the port's
+    /// The SetDefaults row witness (`NPC.cs:10418-10432`): the port's
     /// static tables carry the Hungry's 30×30 box, aiStyle 29, def 10
     /// and 240 HP — the arm's integer half-extents read 15/15. (The
-    /// base damage 30 rides the `pub(super)` `contact_damage` table,
-    /// `npc/data.rs:2487` — not reachable from this module; the tier
-    /// test above witnesses the override path the contact reads.)
+    /// base damage 30 rides the `pub(crate)` `contact_damage` table,
+    /// `npc/data.rs:10641` (the Hungry row `:10679`) — not reachable from
+    /// this module; the tier test above witnesses the override path the
+    /// contact reads.)
     #[test]
     fn the_hungry_defaults_match_the_set_defaults_row() {
         let n = Npc::new(NpcKind::Hungry, 0.0, 0.0, 1, 0.0);

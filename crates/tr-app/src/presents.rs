@@ -11,7 +11,7 @@
 //! `tr_core::loot` + `loot_db_gen` (S1-P-i52). This module is the OPEN
 //! half. The seasonal item tables are verbatim: the Present's
 //! hardmode-gated Snow Globe 602, the Coal 1922 / Dog Whistle 1927
-//! rares, the Red Ryder 1870 + 30-60 Musket Balls 97, the six 1/150
+//! rares, the Red Ryder 1870 + 30-60 Musket Balls 97, the five 1/150
 //! rows (Candy Cane Sword/Pickaxe/Hook, Fruitcake Chakram, Hand
 //! Warmer), the 1/15 five-way costume-set pick, the candy-cane block
 //! tails; the Goodie Bag's two 1/150 rares (Bat Hook 1800, Unlucky
@@ -38,8 +38,9 @@
 //!   586 ×20-49; else Green Candy Cane Block 591 ×20-49.
 //! - The Goodie Bag's costume case 10 grants (1766, 1775, 1776) — the
 //!   Witch set, NOT the contiguous 1766-1768 (`:9558`); case 18 grants
-//!   (1851, 1852) where 1851 ALSO sits in the 1/10 painting range
-//!   (`:9522`).
+//!   the Treasure Hunter pair (1851, 1852) (`:9582`) — 1851 is NOT in
+//!   the 1/10 painting range, which is `Next(1846, 1851)` = 1846-1850
+//!   only (`:9522`).
 //!
 //! Census: `docs/research/184-expert-drop-trees-census.md`.
 
@@ -212,7 +213,7 @@ pub fn open_goodie_bag<R: PrefixRandom + ?Sized>(rng: &mut R, out: &mut Vec<BagG
         15 => &[1824],
         16 => &[1838, 1839, 1840],
         17 => &[1841, 1842, 1843],
-        _ => &[1851, 1852], // `:9582` — 1851 also sits in the paint range
+        _ => &[1851, 1852], // `:9582` — the Treasure Hunter pair (not a painting)
     };
     for &p in pieces {
         quick_spawn(rng, out, p, 1);

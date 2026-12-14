@@ -6,8 +6,9 @@
 //! The C# has two seed registries: the nine classic *options* (this module —
 //! drunk / anniversary / For The Worthy / don't starve / not the bees / no
 //! traps / remix / everything / skyblock, `WorldGenerationOptions.cs:30-41`)
-//! and the 38 modular 1.4.5 *micro* seeds (the BCrypt-hashed
-//! `WorldGen.SecretSeed`, `WorldGen.cs:3022-3058` — M5-SEED-2's scope).
+//! and the 38 modular *micro* seeds (37 from 1.4.5 plus 1.4.6's
+//! `manySpiderCaves`; the BCrypt-hashed `WorldGen.SecretSeed`,
+//! `WorldGen.cs:329-403` — M5-SEED-2's scope).
 //!
 //! Everything here is pure: a seed *text* resolves to the option (by numeric
 //! value or by the alnum-lowered name, `WorldGenerationOptions.cs:66-83`),
@@ -383,7 +384,7 @@ impl SeedFlags {
 /// `WorldFileData.GetSerializedSeedsSum` (`WorldFileData.cs:157-197`): the
 /// nine classic-seed bits (drunk 1, bees 2, worthy 4, anniversary 8, starve
 /// 16, remix 32, traps 64, zenith 128, skyblock 256). The `SeedFlags` bits
-/// are the same values, so the sum is the masked bit pattern. The 37 micro
+/// are the same values, so the sum is the masked bit pattern. The 38 micro
 /// seeds are not part of this sum (the C# `GetSerializedSeedsSum` never reads
 /// them).
 pub fn serialized_seeds_sum(flags: SeedFlags) -> i32 {
@@ -478,6 +479,14 @@ pub struct ServerConfigFlag {
 /// `GetOptionFromSeedText`, `:66-90`), and the line never enables a seed on
 /// its own. `None` = no `ServerConfigName` matched (`Normal`'s name is
 /// `null`, `:9`, which the C# `!= null` guard skips).
+///
+/// **UNWIRED** (audit a01-s56-3): the C# calls this per config line from
+/// `Main.cs:5362` (`WorldGenerationOptions.TryEnablingFlagFrom(text2)`), but
+/// the port has no server-config reader yet — no `crates/` code parses a
+/// `seed_` line, so this function is an export-only seam, not live
+/// behaviour. Wire it from the `serverconfig.txt` load path (apply
+/// `auto_gen_enabled` to the matching option) before treating a config line
+/// as effective.
 pub fn flag_for_server_config(name: &str, enabled: bool) -> Option<ServerConfigFlag> {
     // `:99-104` — the C# splits on '=' and uses `array[0].Trim().ToLower()`;
     // the caller passes that name piece. Unlike the seed-text lookup it does
@@ -651,13 +660,13 @@ mod tests {
     }
 }
 // ---------------------------------------------------------------------------
-// M5-SEED-2: the 37 modular micro-seeds
+// M5-SEED-2: the 38 modular micro-seeds
 // ---------------------------------------------------------------------------
 
-// The 1.4.5 modular micro-seeds - the second registry beside the classic
-// options (M5-SEED-2). `WorldGen.SecretSeed` registers 37 seeds as
+// The 1.4.5/1.4.6 modular micro-seeds - the second registry beside the classic
+// options (M5-SEED-2). `WorldGen.SecretSeed` registers 38 seeds as
 // `SecretSeed.Register(localization, SoundID.MenuAccept, "<base64 code>")`
-// in its static ctor (`WorldGen.cs:3022-3058`); a seed text unlocks one by
+// in its static ctor (`WorldGen.cs:329-403`); a seed text unlocks one by
 // hashing it (`Secrets.ToSecret` - [`crate::bcrypt`] plus the deterministic
 // shuffle) and comparing to the code. Unlike the classic options there is no
 // plaintext table anywhere in the game: recognition IS the hash check, so
@@ -666,11 +675,11 @@ mod tests {
 // the `serializedSeedsSum` mirror and must stay byte-identical, M5-SEED-1).
 // `activeSecretSeedCount` (`WorldGen.cs:425-427`, maintained by
 // `SecretSeed.Enable`/`Disable`) is every `Variations` gate's input and
-// counts ONLY the 37 micro objects - the classic options are a separate
+// counts ONLY the 38 micro objects - the classic options are a separate
 // registry (`WorldGenerationOptions`) and never touch it (A5-1/A10-4):
 // [`active_secret_seed_count`] takes just the micro bitset.
 
-/// The 37 micro-seed flags as a 64-bit bitset, beside the classic
+/// The 38 micro-seed flags as a 64-bit bitset, beside the classic
 /// `SeedFlags`. `Default` = a classic world, so every existing generated
 /// world and pinned hash is unchanged until a caller sets the bits.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -753,6 +762,10 @@ impl MicroSeedFlags {
     pub const MORE_LIGHTNING: u64 = 1 << 35;
     /// `SecretSeed.noLightning` (registration order #37).
     pub const NO_LIGHTNING: u64 = 1 << 36;
+    /// `SecretSeed.manySpiderCaves` (registration order #38, the 1.4.6 row):
+    /// only consulted by `Variations.noSpiders` (`WorldGen.cs:305-315`) and
+    /// the SpiderCaves/honey-webs passes (`:17536`, `:20184`).
+    pub const MANY_SPIDER_CAVES: u64 = 1 << 37;
 }
 
 impl MicroSeedFlags {
@@ -789,6 +802,18 @@ impl MicroSeedFlags {
     pub fn count(self) -> u32 {
         self.bits.count_ones()
     }
+
+    /// `SecretSeed.Variations.noSpiders` (`WorldGen.cs:305-315`, the 1.4.6
+    /// shape): `noSpiderCaves.Enabled && !manySpiderCaves.Enabled`. This is the
+    /// gate every SpiderCaves consumer reads (`:570`, `:675`, `:13735-13758`,
+    /// `:17471`, `:19803`, `:25906`), and it replaced 1.4.5's
+    /// `noSpiderCavesActuallyNoSpiderCaves` (`count < 4`) /
+    /// `noSpiderCavesILiedMoreSpiderCaves` pair: `MANY_SPIDER_CAVES` alone no
+    /// longer skips the pass - it re-enables the caves and fires the "I lied"
+    /// sweep (`:17536-17538`).
+    pub const fn no_spiders(self) -> bool {
+        self.contains(Self::NO_SPIDER_CAVES) && !self.contains(Self::MANY_SPIDER_CAVES)
+    }
 }
 
 impl std::ops::BitOr<u64> for MicroSeedFlags {
@@ -812,9 +837,9 @@ impl From<u64> for MicroSeedFlags {
     }
 }
 
-/// `SecretSeed.Register` order (`WorldGen.cs:3022-3058`) == the field
-/// declaration order (`:341-413`) == the `AllSecretSeeds` walk order
-/// (`Register` appends, `:483-488`) — the port keeps that order so a
+/// `SecretSeed.Register` order (`WorldGen.cs:329-403`) == the field
+/// declaration order (same block) == the `AllSecretSeeds` walk order
+/// (`Register` appends, `:458-463`) — the port keeps that order so a
 /// future first-match tie-break and the count semantics match. The
 /// base64 `_code` strings are copied verbatim from the C#.
 pub const MICRO_SEED_ORDER: &[(&str, &str)] = &[
@@ -855,6 +880,7 @@ pub const MICRO_SEED_ORDER: &[(&str, &str)] = &[
     ("dualDungeons", "ypBuvKpqKay//OvhG2COriSpGT7f4YY3"),
     ("moreLightning", "QvWX07AQaEJGhn5VUcbw4QQa0grflInc"),
     ("noLightning", "Kun6qdhFp8ia236+svHD27t2t3OMJ+0B"),
+    ("manySpiderCaves", "HcI4sABKySuQW6o5j1ap3FlIPqey+xr5"),
 ];
 
 /// The BCrypt-derived seed code - `Utilities/Secrets.cs:16-26`: `CryptRaw`
@@ -929,7 +955,7 @@ pub fn bit_for_id(id: &str) -> u64 {
     1 << idx
 }
 
-/// The 37 `SecretSeed.Enable` calls of one world-creation entry - the
+/// The 38 `SecretSeed.Enable` calls of one world-creation entry - the
 /// `|`-split plaintexts `FinishCreatingWorld` joins
 /// (`UIWorldCreation.cs:993`) and `TryParseSecretSeed` re-splits
 /// (`WorldFileData.cs:292-308`).
@@ -948,7 +974,7 @@ pub fn micro_flags_for_texts<'a>(texts: impl IntoIterator<Item = &'a str>) -> Mi
 
 /// `SecretSeed.Variations`'s count gate - `activeSecretSeedCount`
 /// (`WorldGen.cs:425`) is incremented ONLY by `SecretSeed.Enable`/
-/// decremented by `Disable` (`:527-551`) for the 37 micro objects. The nine
+/// decremented by `Disable` (`:527-551`) for the 38 micro objects. The nine
 /// classic `WorldSeedOption_*` flags are a SEPARATE registry
 /// (`WorldBuilding/WorldGenerationOptions.cs:27-40`) and never touch the
 /// counter, so this takes only the micro bitset (A5-1/A10-4).
@@ -984,8 +1010,8 @@ mod micro_tests {
     use super::*;
 
     #[test]
-    fn the_registrations_are_37_and_the_codes_are_base64() {
-        assert_eq!(MICRO_SEED_ORDER.len(), 37);
+    fn the_registrations_are_38_and_the_codes_are_base64() {
+        assert_eq!(MICRO_SEED_ORDER.len(), 38);
         for (id, code) in MICRO_SEED_ORDER {
             assert_eq!(code.len(), 32, "{id}");
             assert!(
@@ -995,10 +1021,17 @@ mod micro_tests {
                 "{id}"
             );
         }
-        // Registration order == the field declaration order (`WorldGen.cs:341-413`).
+        // Registration order == the field declaration order (`WorldGen.cs:329-403`).
         assert_eq!(MICRO_SEED_ORDER[0].0, "paintEverythingGray");
         assert_eq!(MICRO_SEED_ORDER[4].0, "noSurface");
         assert_eq!(MICRO_SEED_ORDER[36].0, "noLightning");
+        // The 1.4.6 row is appended last, so bits 0-36 stay put (`:403`).
+        assert_eq!(MICRO_SEED_ORDER[37].0, "manySpiderCaves");
+        assert_eq!(
+            bit_for_id("manySpiderCaves"),
+            MicroSeedFlags::MANY_SPIDER_CAVES
+        );
+        assert_eq!(MicroSeedFlags::MANY_SPIDER_CAVES, 1 << 37);
     }
 
     #[test]
@@ -1038,5 +1071,28 @@ mod micro_tests {
         assert_eq!(micro, MicroSeedFlags::none());
         assert_eq!(classic, SeedFlags::from(SeedFlags::FOR_THE_WORTHY));
         assert_eq!(base, "for the worthy");
+    }
+
+    /// a02-G3-1/a02-G4-2 — the 1.4.6 `Variations.noSpiders` pair
+    /// (`WorldGen.cs:305-315`, `manySpiderCaves` registered at `:403`): only a
+    /// lone `NO_SPIDER_CAVES` skips the pass; adding `MANY_SPIDER_CAVES` makes
+    /// the pass run and the "I lied" sweep fire (`:17536-17538`), and
+    /// `MANY_SPIDER_CAVES` on its own changes nothing.
+    #[test]
+    fn no_spiders_needs_no_spider_caves_without_many_spider_caves() {
+        let alone = MicroSeedFlags::from(MicroSeedFlags::NO_SPIDER_CAVES);
+        assert!(alone.no_spiders(), "a lone noSpiderCaves skips the pass");
+        let both = MicroSeedFlags::from_sum(
+            MicroSeedFlags::NO_SPIDER_CAVES | MicroSeedFlags::MANY_SPIDER_CAVES,
+        );
+        assert!(!both.no_spiders(), "manySpiderCaves re-enables the caves");
+        assert!(
+            !MicroSeedFlags::from(MicroSeedFlags::MANY_SPIDER_CAVES).no_spiders(),
+            "manySpiderCaves alone is not a no-spider world"
+        );
+        assert!(!MicroSeedFlags::none().no_spiders());
+        // Both bits still count as two active secrets - the gate no longer
+        // reads `active_secret_seed_count`.
+        assert_eq!(active_secret_seed_count(both), 2);
     }
 }

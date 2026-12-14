@@ -74,8 +74,9 @@
 //!   gamepad state false the lookup gates on `Main.SmartCursorIsUsed`
 //!   alone (the runtime `smart_cursor_used`) and every provider runs its
 //!   full-interaction arm.
-//! * `Main.hideUI` has no port state (the F11 toggle is unported) — the
-//!   outline gate's `hide_ui` reads false.
+//! * `Main.hideUI` is `App::hide_ui` (`app/mod.rs:1331`, the F11 toggle):
+//!   `InSmartCursorHighlightArea` refuses while it is set (`Main.cs:4161`),
+//!   and the outline/pylon passes pass it through (`frame/draw.rs`).
 //! * `Main.DrawSmartInteract` (`Main.cs:46660-46691`, the aimed-cell
 //!   MagicPixel marker) has NO call site anywhere in the 1.4.5.8
 //!   decompile — dead code, deliberately not ported.

@@ -17,14 +17,15 @@
 //!   are left to wave B so the effects are not applied twice.
 //! - The summon keep-alives inside the block (`:10800-10976`) already landed
 //!   with the summon-arms table; this loop leaves those slots alone.
-//! - Sunflower (146, `:10999-11004`): the movement half already lives in the
-//!   `player.rs` match (`:3816`); this module adds only the missing
-//!   `sunflower = true` flag half so the two halves together are 1:1.
-//! - Torch God's Favor (376, `:10995-10998` → `TorchGodsFlavor`
-//!   `:40185-40235`) is DEFERRED: it needs `BiomeTorchPlaceStyle` and the
-//!   aiStyle-1084 torch projectile, neither ported. The arm still consumes
-//!   the C# `Main.rand.Next(10)` gate draw (`Player.cs:40187`) so the
-//!   stream stays aligned; the flavour scan itself lands later.
+//! - Sunflower (146, `:10999-11004`): the movement half lives in the
+//!   `buff_frame_wiring.rs` slot loop (so the multiply sees a lower-slot 192
+//!   moveSpeed add); this module adds only the `sunflower = true` flag half so
+//!   the two halves together are 1:1.
+//! - Torch God's Favor (376, `Player.cs:11070-11073` → `TorchGodsFlavor`
+//!   `:40582-40631`): ported — the `Next(10)` gate, the owned-1084 early-out,
+//!   the 1000-iteration `Next(minValue, num+1)`/`Next(minValue2, num2+1)` scan
+//!   over the `NPC.sWidth`/`sHeight` box (biome-torch + dungeon-wall gate) and
+//!   the two `Next(400, 401)` draws before the 1084 spawn (`torch_gods_flavor`).
 //! - The C# `petFlag*`/light-pet bools map onto `Player::pet_flags`, indexed
 //!   by the PET PROJECTILE id (the C# flags are per-pet, and buff 341 sets
 //!   two of them — the King Slime and Queen Slime pet flags shared with
@@ -33,8 +34,9 @@
 //!   precedes the wiring pass's late-pet grants — that is why this pass
 //!   must not clear them.
 
+use glam::Vec2;
 use crate::npc::{Npc, NpcKind};
-use crate::player::{Player, HEIGHT, WIDTH};
+use crate::player::Player;
 use crate::projectile::ProjectilePool;
 use tr_core::loot::DropRng;
 
@@ -100,8 +102,11 @@ const PET_BUFF_ARMS: &[(i32, u16)] = &[
 ];
 
 /// The weapon-imbuement (flask) arms (`Player.cs:12013-12044`):
-/// `(buff id, meleeEnchant value)`. The on-hit consumers
-/// (`Player.cs:44925-45015`) are not ported yet; the flag is the ported half.
+/// `(buff id, meleeEnchant value)`. The on-hit consumers ARE ported:
+/// `Player.StatusToNPC` (`:6493-6523`) → `melee_on_hit::status_to_npc_flags`
+/// (wired at `world_sim/editing.rs:14438`), and the use-lane ladder
+/// (`:45394-45480`) → `player_dust_use`/`player_gore_d`. The remaining gap
+/// is the 289 confetti spawn (`:44918-44921`).
 const IMBUE_ARMS: &[(i32, u8)] = &[
     (71, 1), // :12013 WeaponImbueVenom
     (73, 2), // :12017 WeaponImbueCursedFlames
@@ -126,7 +131,10 @@ fn spawn_pet_if_needed(p: &mut Player, pool: &mut ProjectilePool, j: usize, proj
         return;
     }
     // `base.whoAmI == Main.myPlayer` always holds in the single-player port.
-    let (mut cx, cy) = (p.x + WIDTH * 0.5, p.y + HEIGHT * 0.5);
+    // The anchor is the LIVE hitbox centre (`Player.cs:11091` →
+    // `Entity.cs:50-55`, `position + width/2, + height/2`): mounts resize
+    // `WIDTH`/`HEIGHT`, so the constants are wrong here.
+    let (mut cx, cy) = p.center();
     if p.buffs.buff_type[j] == 341 {
         let off = 10.0 * p.facing as f32;
         if proj == 934 {
@@ -177,6 +185,7 @@ pub fn update_accessory_buff_arms(
     p: &mut Player,
     pool: &mut ProjectilePool,
     npcs: &[Npc],
+    world: &tr_core::World,
     rng: &mut dyn DropRng,
 ) {
     // `ResetEffects` clears (`Player.cs:18707` gross, `:18708` tongued,
@@ -207,8 +216,13 @@ pub fn update_accessory_buff_arms(
     let mut j = 0usize;
     while j < crate::buffs::MAX_BUFFS {
         let buff = p.buffs.buff_type[j];
-        // The C# chain guard (`Player.cs:9871-9874`): empty/expired slots skip.
-        if buff <= 0 || p.buffs.buff_time[j] <= 0 {
+        // The C# chain guard (`Player.cs:9942`) tests `buffTime[j] <= 0` BEFORE
+        // the `buffTime[j]--` (`:9948`); the port decrements in
+        // `buffs::update_buffs_tick` first, so a slot that reached 0 THIS tick
+        // must still run its arm (it may re-pin, e.g. 38/152). Only a genuinely
+        // negative slot is expired here — mirroring
+        // `buff_frame_wiring.rs:257`.
+        if buff <= 0 || p.buffs.buff_time[j] < 0 {
             j += 1;
             continue;
         }
@@ -230,16 +244,17 @@ pub fn update_accessory_buff_arms(
                 p.buffs.buff_time[j] = 10;
                 p.tongued = true;
             }
-            // `Player.cs:10995-10998` — Torch God's Favor (376): DEFERRED
-            // (`TorchGodsFlavor` `:40185-40235` needs BiomeTorchPlaceStyle +
-            // the 1084 torch AI). The `Main.rand.Next(10)` gate draw
-            // (`:40187`) still runs so the stream stays aligned.
+            // `Player.cs:11070-11073` — Torch God's Favor (376):
+            // `TorchGodsFlavor` (`:40582-40631`). The `Next(10)` gate is the
+            // arm's first draw; a 0 (1/10) opens the 1000-iteration torch scan.
             376 => {
-                let _ = rng.next_max(10);
+                if rng.next_max(10) == 0 {
+                    torch_gods_flavor(p, pool, world, rng);
+                }
             }
             // `Player.cs:10999-11004` — Sunflower (146): the flag half only;
-            // the `moveSpeed += 0.1; *= 1.1` half already runs in the
-            // `player.rs` match (`:3816`) — do NOT re-apply it here.
+            // the `moveSpeed += 0.1; *= 1.1` half runs in the
+            // `buff_frame_wiring.rs` slot loop — do NOT re-apply it here.
             146 => p.sunflower = true,
             // `Player.cs:11005-11018` — Shadow Orb light pet (19 → proj 18).
             19 => spawn_pet_if_needed(p, pool, j, 18),
@@ -273,7 +288,8 @@ pub fn update_accessory_buff_arms(
                 // `:11286-11297`) key on the pet projectile like the rest.
                 p.pet_flags[usize::from(proj)] = true;
                 if p.owned_projectile_counts[usize::from(proj)] == 0 {
-                    let (cx, cy) = (p.x + WIDTH * 0.5, p.y + HEIGHT * 0.5);
+                    // The live hitbox centre (`Player.cs:11091`).
+                    let (cx, cy) = p.center();
                     // W4-d2 — the fairies carry aiStyle-11 rows now: the
                     // data-carrying spawn applies SetDefaults and centres
                     // the box (`Projectile.cs:10876-10877`).
@@ -325,15 +341,15 @@ pub fn update_accessory_buff_arms(
             }
             // `Player.cs:11355-11368` — Penguin pet (41 → proj 112).
             41 => spawn_pet_if_needed(p, pool, j, 112),
-            // `Player.cs:11369-11377` — Magic Lantern (152 → proj 492).
+            // `Player.cs:11444-11452` — Magic Lantern (152 → proj 492).
             // W4-d9 wiring: the arm sets the DEDICATED `magicLantern` bool
-            // (`:11372`), NOT the generic pet flag — the aiStyle-90 arm's
+            // (`:11447`), NOT the generic pet flag — the aiStyle-90 arm's
             // keep-alive reads it (`Projectile.cs:32393-32396`). The spawn
             // rides the data-carrying seam (the 492 row landed with W4-d9,
             // so the pool's `proj_data` dispatch runs the lantern AI — the
             // rowless `pool.spawn` the shared handler uses would leave the
             // slot inert). `NewProjectile` centres the box on the player's
-            // centre (`:11375`, `Projectile.cs:10876-10877`); the port's
+            // centre (`:11450`, `Projectile.cs:10876-10877`); the port's
             // spawn seam takes the top-left, so the half-box subtracts.
             152 => {
                 p.buffs.buff_time[j] = 18000;
@@ -385,10 +401,93 @@ pub fn update_accessory_buff_arms(
     }
 }
 
+/// `Player.TorchGodsFlavor` (`Player.cs:40582-40631`) — the Torch God's Favor
+/// (buff 376) tick. Runs only after the `Next(10)` gate hit (`:40584`).
+fn torch_gods_flavor(
+    p: &Player,
+    pool: &mut ProjectilePool,
+    world: &tr_core::World,
+    rng: &mut dyn DropRng,
+) {
+    // `:40588-40594` — an owned 1084 already in flight cancels the scan (and
+    // every later draw).
+    let owned_in_flight = pool.slots().iter().any(|pr| {
+        pr.active && pr.kind == crate::projectile::TORCH_GOD_HELPER && pr.owner == 0
+    });
+    if owned_in_flight {
+        return;
+    }
+    // `:40595-40597` — the target tile type is the plain torch (4), the style
+    // the player's live biome torch (`useWithoutTorchGodsFavor: true`).
+    let style = crate::world_sim::editing::biome_torch_place_style(p, world);
+    let (cx, cy) = p.center();
+    // `:40598-40601` — `NPC.sWidth`/`sHeight` (`NPC.cs:6798`/`:6800` =
+    // 1920/1200) as a tile box around `Center` (int-truncated, then /16).
+    let min_x = ((cx - 1920.0 / 2.0) as i32) / 16;
+    let max_x = ((cx + 1920.0 / 2.0) as i32) / 16;
+    let min_y = ((cy - 1200.0 / 2.0) as i32) / 16;
+    let max_y = ((cy + 1200.0 / 2.0) as i32) / 16;
+    // `:40603-40630` — the 1000-draw scan (two draws per iteration).
+    for _ in 0..1000 {
+        let tx = rng.next_range(min_x, max_x + 1); // `:40605`
+        let ty = rng.next_range(min_y, max_y + 1); // `:40606`
+        if !world.in_bounds(tx, ty) {
+            continue; // `:40607-40610`
+        }
+        let Some(t) = world.tile(tx, ty) else { continue };
+        if !(t.active() && t.kind == 4) {
+            continue; // `:40612`
+        }
+        // `!(ZoneDungeon ^ Main.wallDungeon[tile.wall])` (`:40612`).
+        if p.zones.dungeon ^ tr_core::scene::is_dungeon_wall(t.wall) {
+            continue;
+        }
+        // `:40614-40615` — the torch's style, a DIFFERENT biome torch.
+        let torch_style = i32::from(t.frame_y) / 22;
+        if !crate::projectile_ai_guns::is_a_biome_torch(torch_style) || torch_style == style {
+            continue;
+        }
+        // `:40617-40625` — launch 1500 px out along the tile direction from
+        // `Center`, plus the two `Next(400, 401)` draws (always 400).
+        let mut dir = Vec2::new(tx as f32 - cx / 16.0, ty as f32 - cy / 16.0);
+        let inv = 1.0 / dir.length();
+        dir *= inv;
+        dir *= 1500.0;
+        let mut spawn = Vec2::new(cx - dir.x, cy - dir.y);
+        spawn.x += rng.next_range(400, 401) as f32; // `:40621`
+        spawn.y += rng.next_range(400, 401) as f32; // `:40622`
+        let mut aim = Vec2::new(
+            (tx * 16 + 8) as f32 - spawn.x,
+            (ty * 16 + 8) as f32 - spawn.y,
+        );
+        let inv = 1.0 / aim.length();
+        aim *= inv;
+        aim *= 16.0; // `:40623-40625`
+        // `:40626` — `NewProjectile(..., 1084, 0, 0f, whoAmI, style, num4, num5)`:
+        // ai0 = style, ai1 = tile X, ai2 = tile Y.
+        if let Some(slot) = pool.spawn_with_data_ai_owned(
+            crate::projectile::TORCH_GOD_HELPER,
+            0,
+            spawn.x,
+            spawn.y,
+            aim.x,
+            aim.y,
+            0,
+            0.0,
+            style as f32,
+            tx as f32,
+        ) {
+            pool.slots_mut()[slot].ai[2] = ty as f32;
+        }
+        break; // `:40627`
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::player::Player;
+    use crate::player::{HEIGHT, WIDTH};
     use tr_core::world::World;
 
     fn player() -> Player {
@@ -418,7 +517,8 @@ mod tests {
     }
 
     fn run(p: &mut Player, pool: &mut ProjectilePool, npcs: &[Npc], rng: &mut dyn DropRng) {
-        update_accessory_buff_arms(p, pool, npcs, rng);
+        let world = World::new("t".into(), 64, 800);
+        update_accessory_buff_arms(p, pool, npcs, &world, rng);
     }
 
     fn wof() -> Npc {
@@ -466,7 +566,7 @@ mod tests {
         let i = p.buffs.find_buff_index(38).unwrap();
         assert_eq!(p.buffs.buff_time[i], 10);
         // Expiry clears the flag on the next pass (ResetEffects stand-in).
-        p.buffs.buff_time[i] = 0;
+        p.buffs.buff_time[i] = -1;
         run(&mut p, &mut pool, &[], &mut NoTrigger);
         assert!(!p.tongued);
     }
@@ -488,7 +588,7 @@ mod tests {
     fn s1_e_7c_light_pets_spawn_once_and_pin_18000() {
         // `Player.cs:11005-11032`, `:11254-11267`. W4-d9 wiring: the 152
         // MagicLantern arm left this loop — it sets the DEDICATED
-        // `magicLantern` bool (`:11372`), not the generic pet flag; its own
+        // `magicLantern` bool (`:11447`), not the generic pet flag; its own
         // witness (`w4_d9_the_magic_lantern_arm_*`) pins it.
         for (buff, proj) in [(19, 18u16), (155, 500), (190, 650)] {
             let mut p = player();
@@ -516,11 +616,12 @@ mod tests {
         }
     }
 
-    /// W4-d9 wiring — the buff-152 MagicLantern arm (`Player.cs:11369-
-    /// 11377`): the dedicated `magicLantern` bool (`:11372`), the 18000
+    /// W4-d9 wiring — the buff-152 MagicLantern arm (`Player.cs:11444-
+    /// 11451`): the dedicated `magicLantern` bool (`:11447`), the 18000
     /// pin, the data-carrying 492 spawn at the player's centre (the
     /// aiStyle-90 keep-alive reads the bool, `Projectile.cs:32393-32396`).
-    /// WRITTEN, NOT RUN (code-only mode).
+    /// a08-bea01-6: the code-only marker is retired — the witness runs with
+    /// the suite against the arm at `buff_effects_accessory.rs:354-370`.
     #[test]
     fn w4_d9_the_magic_lantern_arm_sets_the_bool_and_spawns_the_row() {
         let mut p = player();
@@ -547,7 +648,7 @@ mod tests {
         assert!(p.magic_lantern, "the bool re-sets each pass");
         // Expiry clears the bool on the next pass (the ResetEffects
         // stand-in, `Player.cs:18485`).
-        p.buffs.buff_time[i] = 0;
+        p.buffs.buff_time[i] = -1;
         run(&mut p, &mut pool, &[], &mut NoTrigger);
         assert!(!p.magic_lantern);
     }
@@ -743,7 +844,7 @@ mod tests {
         run(&mut p, &mut pool, &[], &mut NoTrigger);
         assert_eq!(p.melee_enchant, 1);
         let i = p.buffs.find_buff_index(71).unwrap();
-        p.buffs.buff_time[i] = 0;
+        p.buffs.buff_time[i] = -1;
         run(&mut p, &mut pool, &[], &mut NoTrigger);
         assert_eq!(p.melee_enchant, 0);
     }

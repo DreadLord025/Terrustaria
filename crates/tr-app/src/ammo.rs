@@ -1075,7 +1075,7 @@ mod tests {
         let full = cycling(AmmoCyclingMode::FullInventory, 0);
         assert_eq!(super::pick(&empty, &equip, 40, Some(&full)), None);
         // A cycling mode other than `None` never widens the pick: with only a
-        // grid stack the AmmoSlots mode still lands on it.
+        // grid stack the Random mode still lands on it.
         let inv = inv_with(&[(9, 40, 1)]);
         let random = cycling(AmmoCyclingMode::Random, 7);
         assert_eq!(
@@ -1246,9 +1246,9 @@ mod tests {
                 "{what}: saved {saves}/{shots} = {got:.3}, want ~{rate:.3}"
             );
         }
-        // The two 2/3 shooters are NOT each other's swap: 3475 saves when the
-        // draw is non-zero, 3930 when it is zero — the same stream therefore
-        // gives a different pattern for each.
+        // The 2/3 Vortex Beater and the 1/2 Celebration Mk2 are NOT each other's
+        // swap: 3475 saves when the draw is non-zero, 3930 when it is zero — the
+        // same stream therefore gives a different pattern for each.
         let mut a = tr_core::UnifiedRandom::new(99);
         let mut b = tr_core::UnifiedRandom::new(99);
         let a_seq: Vec<bool> = (0..120).map(|_| roll(3475, &mut a)).collect();
@@ -1344,11 +1344,20 @@ mod tests {
         // with 3475-3540/3930/5134 rollers unset spends exactly ONE draw, the
         // one its own arm takes — the arms the brief's new set added did not
         // change the six guns' streams.
+        // Pinned against the raw stream: a 98-only chain spends EXACTLY one draw
+        // per shot (`Player.cs:53611` is a single `Main.rand.Next(3)`), so 200
+        // shots must land the cursor exactly where 200 bare `next()` calls do.
+        // A stray draw from an unmatched arm (an item-keyed arm that forgot its
+        // key) would desynchronise the two streams.
         let mut a = tr_core::UnifiedRandom::new(4242);
-        let mut b = tr_core::UnifiedRandom::new(4242);
         for _ in 0..200 {
-            assert_eq!(roll(98, &mut a), roll(98, &mut b), "the Minishark's stream");
+            roll(98, &mut a);
         }
+        let mut expected = tr_core::UnifiedRandom::new(4242);
+        for _ in 0..200 {
+            expected.next();
+        }
+        assert_eq!(a, expected, "the Minishark spends one draw per shot");
         // The two 1/3 additions (3930, 5134) draw from the same modulus as the
         // Minishark but only for their own kinds: a 3930 shot and a 98 shot from
         // one seed differ, because the arms are keyed on the kind.
@@ -1677,9 +1686,10 @@ mod tests {
         //  - `434` Clockwork: `!ItemAnimationJustStarted` draws nothing (0) — the
         //    arm has no `Main.rand` (`Player.cs:53631`);
         //  - each of the six guns spends 1 (their own roll);
-        //  - each of the four gunProj items spends 1 (its own roll) even when
-        //    `dontConsume` seeds the flag true — the C# evaluates the arms
-        //    regardless of the argument and only the RESULT is discarded;
+        //  - the three gunProj items with a chain arm (3475, 3930, 3540) spend 1
+        //    draw even when `dontConsume` seeds the flag true — the C# evaluates
+        //    the arms regardless of the argument and only the RESULT is
+        //    discarded; 3854 has no arm in the C# either, so it spends 0;
         //  - `Random` cycling spends 1 more (`Player.cs:53575`, Phase 4's pick).
         let seed = 0xABCD_1234u64;
         let stream_after = |seed: u64, n: usize| {
@@ -1738,7 +1748,7 @@ mod tests {
         let mut plain = tr_core::UnifiedRandom::new(seed as i32);
         let _ = not_consume(1319, 949, 166, &windows(), &AmmoFlags::default(), false, &mut plain);
         assert_eq!(plain, stream_after(seed, 0), "the plain-world 1319 arm: no draw");
-        // Each gunProj item spends exactly one draw with dontConsume true.
+        // The three armed gunProj items spend exactly one draw with dontConsume true.
         for shooter in [3475u16, 3930, 3540] {
             let mut c = tr_core::UnifiedRandom::new(seed as i32);
             let _ = not_consume(
@@ -1756,6 +1766,23 @@ mod tests {
                 "gunProj {shooter}: its own roll, dontConsume true"
             );
         }
+        // 3854 (DD2 Phoenix Bow) has no arm in the C# chain either: it spends
+        // zero draws even with dontConsume true.
+        let mut phoenix = tr_core::UnifiedRandom::new(seed as i32);
+        let _ = not_consume(
+            3854,
+            AMMO_ARROW,
+            0,
+            &windows(),
+            &AmmoFlags::default(),
+            true,
+            &mut phoenix,
+        );
+        assert_eq!(
+            phoenix,
+            stream_after(seed, 0),
+            "gunProj 3854: no chain arm, dontConsume true still draws nothing"
+        );
         // An unmatched shooter with every flag false spends nothing at all.
         let mut d = tr_core::UnifiedRandom::new(seed as i32);
         assert!(!roll(39, &mut d), "the wooden bow");
@@ -1903,7 +1930,8 @@ mod tests {
         assert_eq!((c.offset, c.cooldown), (0, 0));
         // `Player.Update_AmmoCycler` (`Player.cs:28419-28426`): while the
         // cooldown counts down the offset is untouched; the tick that zeroes the
-        // cooldown resets the offset. A cooldown of 1 or less resets at once.
+        // cooldown resets the offset. A stored cooldown of 1 resets on the first
+        // tick; a stored 0 is a no-op (the C# guards with `> 0`).
         c.cooldown = 3;
         c.offset = 7;
         c.tick();
@@ -1996,10 +2024,13 @@ mod tests {
 
     #[test]
     fn test_DW_1_1_the_pair_table_transcribes_all_60_ammoid_pairs() {
-        // The expected transcription, re-read from `ID/AmmoID.cs:22-128` at build
-        // time and written out here independently of the const under test (so a
-        // typo on either side fails this test): the five launchers × the twelve
-        // rocket kinds, in the C# literal's row order (759, 758, 760, 1946, 3930).
+        // The expected transcription is a hard-coded literal that DUPLICATES
+        // `SPECIFIC_LAUNCHER_AMMO_PROJECTILE_MATCHES` — nothing is re-read from
+        // `ID/AmmoID.cs` at build time, so it is a second transcription rather
+        // than an independent oracle (a typo copied into both places passes).
+        // The anchor cells below are spot-checked against the quoted
+        // `AmmoID.cs` rows: the five launchers × the twelve rocket kinds, in the
+        // C# literal's row order (759, 758, 760, 1946, 3930).
         let expected: [(u16, u16, u16); 60] = [
             // 759 Rocket Launcher (`AmmoID.cs:24-41`).
             (759, 771, 134),
@@ -2131,13 +2162,20 @@ mod tests {
 
     #[test]
     fn test_DW_1_1_a_non_table_launcher_or_ammo_never_matches() {
-        // The table keys on the LAUNCHER's kind and the ammo KIND (category), not
-        // on the ammo item: a launcher the table does not list (the Electrosphere
-        // Launcher 2796) and a non-rocket ammo kind (the Wooden Arrow 40, the
-        // Green Solution 780) both miss.
+        // The table keys on the LAUNCHER's kind and the ammo ITEM id (`item.type`
+        // in `PickAmmo_TryFindingSpecificMatches`, `Player.cs:54135`), not on the
+        // ammo category: 772/773/774 are distinct item keys sharing category 771.
+        // A launcher the table does not list (the Electrosphere Launcher 2796) and
+        // a non-rocket ammo id (the Wooden Arrow 40, the Green Solution 780) both
+        // miss.
         assert_eq!(super::specific_launcher_ammo_match(2796, 771), None);
         assert_eq!(super::specific_launcher_ammo_match(759, 40), None);
         assert_eq!(super::specific_launcher_ammo_match(759, 780), None);
+        // Discriminating probe: 772 is a Rocket II item whose category is 771, so
+        // an item-id lookup resolves to 137 while a category-keyed one would give
+        // the base rocket's 134.
+        assert_eq!(super::specific_launcher_ammo_match(759, 772), Some(137));
+        assert_eq!(super::specific_launcher_ammo_match(759, 771), Some(134));
         assert_eq!(
             super::specific_launcher_ammo_match(96, 1350),
             None,

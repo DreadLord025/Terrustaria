@@ -1,15 +1,15 @@
 //! The aiStyle-86 family — the shadow-flame apparitions (`NPC.AI()`'s
-//! `else if (this.aiStyle == 86)` arm, `NPC.cs:37221-37470`). W4-d32,
+//! `else if (this.aiStyle == 86)` arm, `NPC.cs:37623-37881`). W4-d32,
 //! research/25 row 86 (MISSING → ported), CODE-ONLY MODE (no compiler
 //! invoked; the witness tests below are written, not run).
 //!
 //! ## Census
 //!
 //! The census of `this.aiStyle = 86;` across the decompiled tree
-//! returns exactly two NPC hits: `NPC.cs:15746` (the
-//! ShadowFlameApparition 472, `ID/NPCID.cs:11617`, the Goblin
-//! Summoner's cast spawn) and `NPC.cs:15772` (the
-//! AncientCultistSquidhead 521, `ID/NPCID.cs:11719`, the cultist
+//! returns exactly two NPC hits: `NPC.cs:15786` (the
+//! ShadowFlameApparition 472, `ID/NPCID.cs:12011`, the Goblin
+//! Summoner's cast spawn) and `NPC.cs:15812` (the
+//! AncientCultistSquidhead 521, `ID/NPCID.cs:12113`, the cultist
 //! ritual's squid). No dynamic `aiStyle` reassignment to 86 exists.
 //! Both kinds have an `NpcKind` (`NpcKind::ShadowFlameApparition`,
 //! `NpcKind::AncientCultistSquidhead`) and both map `ai_style() == 86`;
@@ -19,38 +19,38 @@
 //!
 //! ## The machine
 //!
-//! The head (`:37223-37233`): the alpha fade-in (−30/tick, floor 0),
+//! The head (`:37625-37635`): the alpha fade-in (−30/tick, floor 0),
 //! `noGravity = true`, `noTileCollide = true`, `knockBackResist = 0f`
 //! (returned in [`Style86Outcome::knock_back_resist`] — `Npc` has no
 //! mutable kb field, the style74 precedent).
 //!
-//! The sibling repulsion (`:37234-37260`): every OTHER active
+//! The sibling repulsion (`:37636-37662`): every OTHER active
 //! same-type NPC within 50 px of the centre pushes both bodies apart
 //! along the normalized delta ×0.4 — the pool step mutates the
 //! sibling's velocity too (the `style75_step` slot-aligned pool
-//! precedent). The zero-delta guard (`:37246-37256`) tests the
+//! precedent). The zero-delta guard (`:37648-37658`) tests the
 //! NORMALIZED vector's components against 0 — a true zero delta
 //! normalizes to NaN (XNA's unguarded `Normalize`), NaN != 0, so the
 //! ±1 whoAmI tie-break only fires on an exact-zero normalized pair;
 //! the port keeps the literal comparisons (the C# NaN propagation is
 //! preserved, the `normalize_xna` style74 precedent).
 //!
-//! The 472 materialize (`:37261-37316`): while `localAI[0] < 120`,
+//! The 472 materialize (`:37664-37723`): while `localAI[0] < 120`,
 //! the FIRST tick (`localAI[0] == 0`) plays `SoundID.Item8`
-//! (`ID/SoundID.cs:1391`, (2, 8)), retargets, kicks `velocity.X` ±2
+//! (`ID/SoundID.cs:430`, (2, 8)), retargets, kicks `velocity.X` ±2
 //! by `direction`, and spins the 20-dust shadow ring around
 //! `Center - (0, 18)` under the netOffset round trip; then
 //! `localAI[0]++` and the fade trickle — `(1 - localAI[0]/120) * 20`
 //! gated `Next(5) == 0` body dusts (type 27, alpha 100, velocity
 //! ×0.3 + body ×0.75, noGravity).
 //!
-//! The 521 materialize (`:37317-37342`): the same first-tick
+//! The 521 materialize (`:37724-37753`): the same first-tick
 //! sound/retarget/kick (NO ring), `localAI[0]++`, then TWO type-228
 //! box dusts per fading tick (the ±10 box inflation, alpha 100,
 //! scale 2, noGravity + noLight) — and the 521 tail
-//! (`:37458-37469`) repeats ONE such dust EVERY tick, all states.
+//! (`:37869-37880`) repeats ONE such dust EVERY tick, all states.
 //!
-//! The four-state hover (`:37343-37457`): state 0 latches
+//! The four-state hover (`:37754-37868`): state 0 latches
 //! `ai[1] = direction`; state 1 strafes along `ai[1]` (the 472 row
 //! 0.3 accel / 7 cap / 4 Y-clamp / 660 X-threshold / 4 Y-divisor; the
 //! 521 row 0.7 / 14 / 6 / 500 / 3 — the Y-divisor jumps to 15 when
@@ -64,22 +64,22 @@
 //! ## RNG census (by construction)
 //!
 //! The arm's explicit `Main.rand` draws, in C# order:
-//! 1. The 472 first-tick ring (`:37283-37292`), 20 iterations of
+//! 1. The 472 first-tick ring (`:37683-37701`), 20 iterations of
 //!    FIVE draws each: `Next(-100, 101)` X, `Next(-100, 101)` Y,
 //!    `Next(0, 100)` radius, `Next(50, 90)` speed, `Next(2)` the
 //!    noGravity/scale pick — with the `Dust.NewDust` internal draws
-//!    (`Dust.cs:75-256`, the real `DustPool::new_dust`) between the
+//!    (`Dust.cs:76-256`, the real `DustPool::new_dust`) between the
 //!    fourth and fifth of each iteration.
-//! 2. The 472 fade trickle (`:37302-37314`): one `Next(5)` per
+//! 2. The 472 fade trickle (`:37704-37721`): one `Next(5)` per
 //!    iteration of the float-bounded loop (`num1205 < num1204`,
 //!    strict), each success spawning one NewDust 27 (internal
 //!    draws).
-//! 3. The 521 fade pair + tail (`:37337`/`:37464`): NO explicit
+//! 3. The 521 fade pair + tail (`:37747`/`:37875`): NO explicit
 //!    draws — only the NewDust 228 internals.
 //!
 //! The states draw NOTHING (`TargetClosest` is deterministic,
 //! `npc_target.rs`). The witnesses isolate the explicit draws with
-//! the menu ctx (NewDust refuses BEFORE any draw, `Dust.cs:77` — the
+//! the menu ctx (NewDust refuses BEFORE any draw, `Dust.cs:78` — the
 //! style74 `menu_ctx` precedent) and replay them against a mirrored
 //! oracle stream; the full-pool witnesses pin the interleaved
 //! stream on cloned twins.
@@ -106,7 +106,7 @@ use glam::Vec2;
 use tr_core::particles::{Color, DustPool, SpawnCtx};
 use tr_core::{UnifiedRandom, World};
 
-/// The type-472 `SetDefaults` row (`NPC.cs:15742-15755`), verbatim.
+/// The type-472 `SetDefaults` row (`NPC.cs:15782-15795`), verbatim.
 pub struct ShadowFlameDefaults {
     pub width: i32,
     pub height: i32,
@@ -114,16 +114,16 @@ pub struct ShadowFlameDefaults {
     pub damage: i32,
     pub defense: i32,
     pub life_max: i32,
-    /// `(SoundType, Style)` — `SoundID.NPCHit52` (`ID/SoundID.cs:1308`).
+    /// `(SoundType, Style)` — `SoundID.NPCHit52` (`ID/SoundID.cs:264`).
     pub hit_sound: (i32, i32),
-    /// `(SoundType, Style)` — `SoundID.NPCDeath55` (`ID/SoundID.cs:1369`).
+    /// `(SoundType, Style)` — `SoundID.NPCDeath55` (`ID/SoundID.cs:386`).
     pub death_sound: (i32, i32),
     pub knock_back_resist: f32,
     pub value: f32,
     pub npc_slots: f32,
 }
 
-/// `NPC.cs:15742-15755` — `else if (this.type == 472)`.
+/// `NPC.cs:15782-15795` — `else if (this.type == 472)`.
 pub const SHADOW_FLAME_APPARITION: ShadowFlameDefaults = ShadowFlameDefaults {
     width: 40,
     height: 24,
@@ -138,7 +138,7 @@ pub const SHADOW_FLAME_APPARITION: ShadowFlameDefaults = ShadowFlameDefaults {
     npc_slots: 0.1,
 };
 
-/// `NPC.cs:15768-15779` — `else if (this.type == 521)` (the
+/// `NPC.cs:15808-15819` — `else if (this.type == 521)` (the
 /// AncientCultistSquidhead; the row leaves value/npcSlots at the
 /// head defaults).
 pub const CULTIST_SQUIDHEAD: ShadowFlameDefaults = ShadowFlameDefaults {
@@ -162,11 +162,11 @@ pub struct Style86Env<'a> {
     /// The `Main.player` slots as `TargetClosest` sees them.
     pub players: &'a [TargetCandidate],
     /// `Main.EverLastingTicker` for the `targetSetFrame` stamp
-    /// (`NPC.cs:77780`).
+    /// (`NPC.cs:78736`).
     pub ticker: u64,
-    /// `Main.dust` — the shared 6001-slot pool (`Dust.cs:75-256`).
+    /// `Main.dust` — the shared 6001-slot pool (`Dust.cs:76-256`).
     pub dust: &'a mut DustPool,
-    /// The `Main` statics `NewDust` reads (`Dust.cs:77-98`).
+    /// The `Main` statics `NewDust` reads (`Dust.cs:78-99`).
     pub dust_ctx: &'a SpawnCtx,
     /// The `Main.rand` stream — every draw cited in the module header
     /// rides it.
@@ -176,12 +176,12 @@ pub struct Style86Env<'a> {
 /// The arm's per-tick side effects beyond the NPC state.
 #[derive(Default, Debug, PartialEq)]
 pub struct Style86Outcome {
-    /// The head's `knockBackResist = 0f` write (`:37233`) — every
+    /// The head's `knockBackResist = 0f` write (`:37635`) — every
     /// tick, both kinds (the style74 kb seam).
     pub knock_back_resist: Option<f32>,
     /// The first-tick `SoundEngine.PlaySound(SoundID.Item8, Center)`
-    /// request (`:37268` 472 / `:37321` 521) — (2, 8),
-    /// `ID/SoundID.cs:1391`.
+    /// request (`:37671` 472 / `:37731` 521) — (2, 8),
+    /// `ID/SoundID.cs:430`.
     pub sound_item8: bool,
 }
 
@@ -200,12 +200,12 @@ fn normalize_xna(x: f32, y: f32) -> (f32, f32) {
 
 /// `Main.player[this.target].Center` (`Entity.cs:50-58`: `position +
 /// (width / 2f, height / 2f)` — FLOAT half-extents, not the integer
-/// `width / 2`). The C# states read the slot directly (`NPC.cs:37374`,
-/// `:37388`, `:37392`, `:37439`) after a `TargetClosest`, which leaves
+/// `width / 2`). The C# states read the slot directly (`NPC.cs:37785`,
+/// `:37799`, `:37803`, `:37850`) after a `TargetClosest`, which leaves
 /// `target` in range; vanilla's fixed `Main.player` always holds slot 0,
 /// so an out-of-range port target (`< 0`, the `-1` fixture default, or
 /// the `255` "no target" sentinel) falls back to slot 0, mirroring the
-/// `target = 0` reset (`NPC.cs:77731-77733`). Only an empty port slice
+/// `target = 0` reset (`NPC.cs:78687`). Only an empty port slice
 /// (no player modelled at all) returns `None`; the caller then skips the
 /// target reads instead of indexing out of bounds.
 fn player_center(npc: &Npc, players: &[TargetCandidate]) -> Option<(f32, f32)> {
@@ -219,11 +219,12 @@ fn player_center(npc: &Npc, players: &[TargetCandidate]) -> Option<(f32, f32)> {
     Some((p.x + p.width as f32 / 2.0, p.y + p.height as f32 / 2.0))
 }
 
-/// One fixed step of the aiStyle-86 arm (`NPC.cs:37221-37470`), in
+/// One fixed step of the aiStyle-86 arm (`NPC.cs:37623-37881`), in
 /// C# order. `npcs` is the slot-aligned pool, `me` this NPC's slot
 /// (`whoAmI`), `types` the slot-aligned vanilla type table (the
-/// wiring seam — module docs). The caller owns the raw movement
-/// integration after `AI()` and drains [`Style86Outcome`].
+/// wiring seam — module docs); a type row missing for a slot reads as
+/// `-1` (matches no kind) rather than panicking. The caller owns the
+/// raw movement integration after `AI()` and drains [`Style86Outcome`].
 pub fn style86_step(
     npcs: &mut [Npc],
     me: usize,
@@ -231,19 +232,22 @@ pub fn style86_step(
     env: &mut Style86Env<'_>,
 ) -> Style86Outcome {
     let mut out = Style86Outcome::default();
-    let ty = types[me];
-    // `:37223-37230` — the alpha fade-in (the C# int alpha; the port's
+    // The type table is a caller-supplied parallel slice; read it
+    // totally so a short table skips (C# reads `Main.npc[num].type`
+    // off the same record, `NPC.cs:37638`).
+    let ty = *types.get(me).unwrap_or(&-1);
+    // `:37625-37632` — the alpha fade-in (the C# int alpha; the port's
     // u8 saturates at 0 identically after the floor).
     if npcs[me].alpha > 0 {
         npcs[me].alpha = npcs[me].alpha.saturating_sub(30);
     }
-    // `:37231-37233` — noGravity/noTileCollide are the caller's raw
+    // `:37633-37635` — noGravity/noTileCollide are the caller's raw
     // integration (module docs); the kb write rides the outcome.
     out.knock_back_resist = Some(0.0);
-    // `:37234-37260` — the sibling repulsion, slot order.
+    // `:37636-37662` — the sibling repulsion, slot order.
     let (cx, cy) = npcs[me].center();
     for j in 0..npcs.len() {
-        if j == me || npcs[j].hp <= 0 || types[j] != ty {
+        if j == me || npcs[j].hp <= 0 || types.get(j).copied() != Some(ty) {
             continue;
         }
         let (jx, jy) = npcs[j].center();
@@ -254,7 +258,7 @@ pub fn style86_step(
         let (nx, ny) = normalize_xna(dx, dy);
         dx = nx;
         dy = ny;
-        // `:37246-37256` — the literal zero test on the NORMALIZED
+        // `:37648-37658` — the literal zero test on the NORMALIZED
         // pair (NaN fails it, exactly like the C#).
         if dx == 0.0 && dy == 0.0 {
             dx = if j > me { 1.0 } else { -1.0 };
@@ -266,12 +270,12 @@ pub fn style86_step(
         npcs[j].vx += dx;
         npcs[j].vy += dy;
     }
-    // `:37261-37316` — the 472 materialize.
+    // `:37664-37723` — the 472 materialize.
     if ty == 472 {
         let num1201 = 120.0f32;
         if npcs[me].local_ai[0] < num1201 {
             if npcs[me].local_ai[0] == 0.0 {
-                // `:37268-37277` — the cast sound, the retarget, the kick.
+                // `:37671-37680` — the cast sound, the retarget, the kick.
                 out.sound_item8 = true;
                 target_closest(&mut npcs[me], env.world, env.players, true, 86, env.ticker);
                 if npcs[me].facing > 0 {
@@ -279,7 +283,7 @@ pub fn style86_step(
                 } else {
                     npcs[me].vx -= 2.0;
                 }
-                // `:37278-37298` — the 20-dust ring under the netOffset
+                // `:37681-37701` — the 20-dust ring under the netOffset
                 // round trip.
                 npcs[me].x += npcs[me].net_offset.x;
                 npcs[me].y += npcs[me].net_offset.y;
@@ -325,7 +329,7 @@ pub fn style86_step(
                 npcs[me].x -= npcs[me].net_offset.x;
                 npcs[me].y -= npcs[me].net_offset.y;
             }
-            // `:37300-37314` — the counter bump, then the fade trickle.
+            // `:37704-37721` — the counter bump, then the fade trickle.
             npcs[me].local_ai[0] += 1.0;
             let num1204 = (1.0 - npcs[me].local_ai[0] / num1201) * 20.0;
             let mut num1205 = 0i32;
@@ -362,7 +366,7 @@ pub fn style86_step(
             }
         }
     }
-    // `:37317-37342` — the 521 materialize (no ring).
+    // `:37724-37753` — the 521 materialize (no ring).
     if ty == 521 && npcs[me].local_ai[0] < 120.0 {
         if npcs[me].local_ai[0] == 0.0 {
             out.sound_item8 = true;
@@ -402,20 +406,20 @@ pub fn style86_step(
             npcs[me].y -= npcs[me].net_offset.y;
         }
     }
-    // `:37343-37457` — the four-state hover. The C# reads
-    // `Main.player[this.target]` in states 1 and 3 (`:37374`, `:37388`,
-    // `:37392`, `:37439`), both entered after a `TargetClosest`; the
+    // `:37754-37868` — the four-state hover. The C# reads
+    // `Main.player[this.target]` in states 1 and 3 (`:37785`, `:37799`,
+    // `:37803`, `:37850`), both entered after a `TargetClosest`; the
     // shared `player_center` resolves the slot (falling back to slot 0
     // for an out-of-range target) and skips only when the port models no
     // player at all (empty slice).
     let (cx, cy) = npcs[me].center();
     if npcs[me].ai[0] == 0.0 {
-        // `:37343-37348`.
+        // `:37754-37759`.
         target_closest(&mut npcs[me], env.world, env.players, true, 86, env.ticker);
         npcs[me].ai[0] = 1.0;
         npcs[me].ai[1] = npcs[me].facing as f32;
     } else if npcs[me].ai[0] == 1.0 {
-        // `:37349-37401` — the strafe.
+        // `:37760-37812` — the strafe.
         target_closest(&mut npcs[me], env.world, env.players, true, 86, env.ticker);
         if let Some((pcx, pcy)) = player_center(&npcs[me], env.players) {
             let (num1210, num1211, num1212, num1213, mut num1214) = if ty == 521 {
@@ -448,7 +452,7 @@ pub fn style86_step(
             }
         }
     } else if npcs[me].ai[0] == 2.0 {
-        // `:37402-37424` — the dive.
+        // `:37813-37835` — the dive.
         let (num1216, num1217, num1218) = if ty == 521 {
             (0.3f32, 0.9f32, 7.0f32)
         } else {
@@ -465,9 +469,9 @@ pub fn style86_step(
             npcs[me].ai[1] = npcs[me].facing as f32;
         }
     } else if npcs[me].ai[0] == 3.0 {
-        // `:37425-37457` — the climb-back. The C# reads the player
-        // directly with NO entry retarget (`:37439`); state 2's exit
-        // already ran `TargetClosest` (`:37420`).
+        // `:37836-37868` — the climb-back. The C# reads the player
+        // directly with NO entry retarget (`:37850`); state 2's exit
+        // already ran `TargetClosest` (`:37831`).
         if let Some((pcx, pcy)) = player_center(&npcs[me], env.players) {
             let (num1219, num1220, num1221, num1222) = if ty == 521 {
                 (0.6f32, 0.3f32, 7.0f32, 0.9f32)
@@ -491,7 +495,7 @@ pub fn style86_step(
             }
         }
     }
-    // `:37458-37469` — the 521 every-tick tail dust.
+    // `:37869-37880` — the 521 every-tick tail dust.
     if ty == 521 {
         let num1223 = 10.0f32;
         npcs[me].x += npcs[me].net_offset.x;
@@ -579,7 +583,7 @@ mod tests {
         }
     }
 
-    /// The menu ctx: `NewDust` refuses BEFORE any draw (`Dust.cs:77`)
+    /// The menu ctx: `NewDust` refuses BEFORE any draw (`Dust.cs:78`)
     /// — isolates the arm's EXPLICIT Next draws (the style74 fixture).
     fn menu_ctx() -> SpawnCtx {
         SpawnCtx {
@@ -588,7 +592,7 @@ mod tests {
         }
     }
 
-    /// `NPC.cs:15742-15755` / `:15768-15779` — the two SetDefaults
+    /// `NPC.cs:15782-15795` / `:15808-15819` — the two SetDefaults
     /// rows, field by field.
     #[test]
     fn w4_d32_s86_the_two_defaults_rows() {
@@ -610,7 +614,7 @@ mod tests {
         assert_eq!(s.knock_back_resist, 0.0);
     }
 
-    /// `:37223-37233` — the alpha fade floors at 0 and the kb write
+    /// `:37625-37635` — the alpha fade floors at 0 and the kb write
     /// fires every tick.
     #[test]
     fn w4_d32_s86_the_head_fades_alpha_and_zeroes_the_kb() {
@@ -640,7 +644,7 @@ mod tests {
         assert_eq!(npcs[0].alpha, 0, "the floor holds");
     }
 
-    /// `:37234-37260` — two same-type bodies within 50 px push apart
+    /// `:37636-37662` — two same-type bodies within 50 px push apart
     /// symmetrically along the normalized delta ×0.4; a 521 sibling
     /// (different type) is ignored.
     #[test]
@@ -671,7 +675,7 @@ mod tests {
         assert_eq!(npcs[0].vy, 0.0);
     }
 
-    /// `:37279-37297` + `:37302-37314` — the 472 FIRST tick's explicit
+    /// `:37683-37701` + `:37704-37721` — the 472 FIRST tick's explicit
     /// draw census under the menu ctx: 20 ring iterations × 5 draws
     /// (X, Y, radius, speed, the Next(2) pick) + the fade trickle's
     /// 20 Next(5) gates (`localAI[0]` = 1 → num1204 = 19.8333, the
@@ -713,7 +717,7 @@ mod tests {
         assert!(npcs[0].vx >= 2.0 - 0.4, "the ±2 direction kick");
     }
 
-    /// `:37300-37314` — a mid-fade tick (localAI[0] = 60 → 61,
+    /// `:37704-37721` — a mid-fade tick (localAI[0] = 60 → 61,
     /// num1204 = (1 − 61/120) × 20 = 9.8333 → 10 Next(5) gates, NO
     /// ring, NO sound).
     #[test]
@@ -744,7 +748,7 @@ mod tests {
         assert_eq!(rng.peek(), oracle.peek(), "the trickle gate count");
     }
 
-    /// `:37317-37342` + `:37458-37469` — the 521 materialize draws NO
+    /// `:37724-37753` + `:37869-37880` — the 521 materialize draws NO
     /// explicit Next (the dusts are NewDust internals only): under
     /// the menu ctx the first tick's stream is untouched, the sound
     /// fires, the counter bumps; the tail runs every tick.
@@ -771,7 +775,7 @@ mod tests {
         assert_eq!(rng.peek(), UnifiedRandom::new(86).peek(), "no explicit draws");
     }
 
-    /// `:37343-37348` + `:37349-37401` — state 0 latches the side;
+    /// `:37754-37759` + `:37760-37812` — state 0 latches the side;
     /// state 1 accelerates along it, caps at 7 (472), and the Y
     /// smoothing uses the 4-divisor (15 past the clamp).
     #[test]
@@ -802,7 +806,7 @@ mod tests {
         assert!(npcs[0].vy.abs() < 4.0);
     }
 
-    /// `:37388-37400` — past the 660-px X-threshold the strafe flips
+    /// `:37799-37811` — past the 660-px X-threshold the strafe flips
     /// to the dive with the ±1 Y-side pick (`Center.Y + 20 > pcy`).
     #[test]
     fn w4_d32_s86_the_strafe_flips_to_the_dive_past_the_threshold() {
@@ -826,11 +830,11 @@ mod tests {
         };
         let _ = style86_step(&mut npcs, 0, &[472], &mut env);
         assert_eq!(npcs[0].ai[0], 2.0);
-        // `:37392-37399`: cy + 20 (132) > pcy (421) is FALSE → ai[1] = +1.
+        // `:37803-37810`: cy + 20 (132) > pcy (421) is FALSE → ai[1] = +1.
         assert_eq!(npcs[0].ai[1], 1.0, "the body above the player picks the +1 side");
     }
 
-    /// `:37402-37457` — the dive/climb exits: state 2 exits to 3 on
+    /// `:37813-37868` — the dive/climb exits: state 2 exits to 3 on
     /// the (−1, 1) X band, state 3 exits to 0 on the (−1, 1) Y band.
     #[test]
     fn w4_d32_s86_the_dive_and_climb_exit_bands() {
@@ -925,5 +929,32 @@ mod tests {
             assert_eq!(npcs_a[0].vx.to_bits(), npcs_b[0].vx.to_bits(), "vx @{tick}");
             assert_eq!(npcs_a[0].ai[0].to_bits(), npcs_b[0].ai[0].to_bits(), "ai0 @{tick}");
         }
+    }
+
+    /// `NPC.cs:78736` — every retarget stamps `targetSetFrame` with
+    /// `Main.EverLastingTicker`; the machine forwards `env.ticker`
+    /// verbatim (the live axis still passes 0 — the `npc.rs`
+    /// `axis_style86` plumbing gap).
+    #[test]
+    fn w4_d32_s86_the_retarget_stamps_the_everlasting_ticker() {
+        let w = air();
+        let players = [cand(2000.0, 2000.0)];
+        let mut pool = DustPool::new();
+        let c = menu_ctx();
+        let mut rng = UnifiedRandom::new(7);
+        let mut npcs = [apparition(100.0, 100.0)];
+        npcs[0].local_ai[0] = 120.0; // past the materialize
+        // `ai[0] == 0`: the state-0 entry retargets (`:37754-37759`).
+        let mut env = Style86Env {
+            world: &w,
+            players: &players,
+            ticker: 7,
+            dust: &mut pool,
+            dust_ctx: &c,
+            rng: &mut rng,
+        };
+        let _ = style86_step(&mut npcs, 0, &[472], &mut env);
+        assert_eq!(npcs[0].target, 0, "the retarget commits to the slot");
+        assert_eq!(npcs[0].target_set_frame, 7, "the EverLastingTicker stamp");
     }
 }

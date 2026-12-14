@@ -2,11 +2,12 @@
 //!
 //! C# `Lighting.AddLight` funnels every overload into
 //! `Lighting.AddLight(int i, int j, float r, float g, float b)`
-//! (`Lighting.cs:157-163`), which appends to the active engine's per-frame list
-//! behind `!Main.gamePaused && Main.netMode != 2` (`LightingEngine.cs:51-54`).
-//! The engine then max-merges that list onto the working light map
-//! (`LightingEngine.cs:208-235`), one frame late. [`EntityLights`] is that pair
-//! of lists.
+//! (`Lighting.cs:161-167`), which appends to the active engine's per-frame list
+//! behind `!Main.gamePaused && Main.netMode != 2` (`Lighting.cs:163`).
+//! `LightingEngine.ApplyPerFrameLights` then max-merges that list onto the
+//! working light map (`LightingEngine.cs:211-236`) **in the same update it was
+//! filled** — the swap runs inside that pass, at its end. [`EntityLights`] is
+//! that pair of lists.
 //!
 //! Ported here: `WorldItem.UpdateItem_VisualEffects`'s RNG-free `AddLight`
 //! arms (`WorldItem.cs:1295-1648`) and `UpdateShimmer`'s shimmered glow
@@ -48,32 +49,60 @@ pub(crate) const BOSS_BAG: &[u16] = &[
 /// `Item.createTile` for a torch (`TileID.Torches = 4`).
 const TILE_TORCHES: u16 = 4;
 
-/// The per-frame `AddLight` list pair (`LightingEngine.cs:36-38`,
+/// The per-frame `AddLight` list pair (`LightingEngine.cs:35-37`,
 /// `_perFrameLights` / `_oldPerFrameLights`).
 ///
-/// Vanilla applies the **previous** frame's list because `LightTiles` runs
-/// before the update that refills the current one; [`Self::end_frame`] is that
-/// swap (`LightingEngine.cs:228-233`).
+/// [`Self::end_frame`] is the `Utils.Swap` + `Clear` that closes
+/// `LightingEngine.ApplyPerFrameLights` (`LightingEngine.cs:229-236`), and it
+/// runs **before** the light pass reads [`Self::visible`] — so the pass sees
+/// THIS update's sources, not the previous one's. The C# normal case is the
+/// same one: `_perFrameLights` is the list it applies; `_oldPerFrameLights`
+/// is only used when a second pass runs in the same update
+/// (`LightingEngine.cs:214-217`).
 #[derive(Default)]
 pub(crate) struct EntityLights {
     current: Vec<DynamicLight>,
     previous: Vec<DynamicLight>,
+    /// `Main.gamePaused`, sampled once per frame before the feeds
+    /// ([`Self::set_paused`]). While set, [`Self::add`] drops sources exactly
+    /// like `Lighting.AddLight`'s `!Main.gamePaused` gate (`Lighting.cs:163`).
+    paused: bool,
 }
 
 impl EntityLights {
-    /// `ILightingEngine.AddLight` (`LightingEngine.cs:51-54`): append one
-    /// source. The gate (`Lighting.cs:159`) is the caller's.
+    /// Sample `Main.gamePaused` for this frame's feeds. The port has no
+    /// server-side draw, so `Lighting.cs:163`'s `netMode == 2` half needs no
+    /// arm.
+    pub(crate) fn set_paused(&mut self, paused: bool) {
+        self.paused = paused;
+    }
+
+    /// `ILightingEngine.AddLight` (`LightingEngine.cs:51-57`): append one
+    /// source. `Lighting.AddLight`'s `!Main.gamePaused` gate (`Lighting.cs:163`)
+    /// is applied here through [`Self::set_paused`]; the `netMode == 2` half
+    /// has no port analogue (no server-side draw).
+    ///
+    /// The C# freshness window (`Main.GameUpdateCount -
+    /// _perFrameLightSwapUpdateCount <= 8`, `LightingEngine.cs:53`) is not
+    /// enforced here: the port's feeds all run in the frame pass immediately
+    /// before [`Self::end_frame`], so every appended source belongs to the
+    /// update being lit. Enforcing it needs the app's `GameUpdateCount`.
     pub(crate) fn add(&mut self, x: i32, y: i32, rgb: [f32; 3]) {
+        if self.paused {
+            return;
+        }
         self.current.push(DynamicLight { x, y, rgb });
     }
 
-    /// The list the light pass consumes: the previous frame's sources
-    /// (`LightingEngine.cs:210-214`).
+    /// The list the light pass consumes (C# `_perFrameLights`, the normal case
+    /// of `LightingEngine.cs:211-217`): the sources the frame pass added and
+    /// [`Self::end_frame`] swapped in, this same update.
     pub(crate) fn visible(&self) -> &[DynamicLight] {
         &self.previous
     }
 
-    /// `Utils.Swap` + `Clear` + the stamp (`LightingEngine.cs:228-233`).
+    /// `Utils.Swap` + `Clear` + the `_perFrameLightSwapUpdateCount` stamp
+    /// (`LightingEngine.cs:229-236`).
     pub(crate) fn end_frame(&mut self) {
         std::mem::swap(&mut self.current, &mut self.previous);
         self.current.clear();
@@ -139,7 +168,7 @@ pub(crate) fn tile_y(pos: Vec2, size: f32, anchor: XAnchor) -> i32 {
     }
 }
 
-/// `Player.UpdateBuffs`' Shine arm (`Player.cs:9993-9996`, S1-E-7 wave A):
+/// `Player.UpdateBuffs`' Shine arm (`Player.cs:10068-10071`, S1-E-7 wave A):
 /// `Lighting.AddLight((int)(position.X + width / 2) / 16, (int)(position.Y +
 /// height / 2) / 16, 0.8f, 0.95f, 1f)` while buff 11 is held. The C# truncates
 /// the centre coordinate to int BEFORE the /16 (`XAnchor::CenterTruncated`);
@@ -156,10 +185,12 @@ pub(crate) fn shine_light(p: &crate::player::Player) -> Option<(i32, i32, [f32; 
 /// `Lighting.AddLight(base.Center, (1f - shimmerTime) * 0.8f, …)` — a white
 /// light that fades as the transformed drop's ramp dries back to 0. The
 /// `AddLight(Vector2, …)` overload truncates the quotient per axis
-/// (`Lighting.cs:140-143`, `XAnchor::Center`). RNG-free: the `Next(30)` dust
-/// branch ahead of it (`:459-481`) is skipped wholesale (the shimmer dust
-/// pass is not ported), so this feeds from the frame pass beside
-/// [`item_light`] without touching the `UpdateItems` stream.
+/// (`Lighting.cs:140-143`, `XAnchor::Center`). RNG-free *here*: the `Next(30)`
+/// dust branch ahead of it (`:459-481`) rides the fixed step as
+/// [`crate::item_dust::shimmered_sparkle`] (`world_sim/items.rs:931-939`,
+/// inside the `!was_grabbed && shimmered` arm), so this light half feeds from
+/// the frame pass beside [`item_light`] without touching the `UpdateItems`
+/// stream.
 pub(crate) fn shimmer_light(
     shimmered: bool,
     shimmer_time: f32,
@@ -456,7 +487,7 @@ mod tests {
 
     #[test]
     fn s1_e_7a_shine_lights_the_players_center_tile() {
-        // `Player.cs:9993-9996`: the truncating `/16` anchor — centre
+        // `Player.cs:10068-10071`: the truncating `/16` anchor — centre
         // (170.9, 661.0) → (170/16, 661/16) = (10, 41), NOT (10, 41) via the
         // quotient form (170.9/16 = 10.68 → 10 the same, but 661/16 = 41.3 →
         // 41 vs (int)661/16 = 41 — the negative/edge case differs; the
@@ -556,17 +587,24 @@ mod tests {
     }
 
     #[test]
-    fn the_right_edge_anchor_truncates_before_dividing() {
-        // `:1541` uses `(int)Center.X / 16`, which differs from
-        // `(int)(Center.X / 16)` for negative pixel positions.
+    fn the_center_truncated_anchor_truncates_before_dividing() {
+        // `:1541` uses `(int)Center.X / 16` — truncate the coordinate, then
+        // divide.
         let (x, _, _) = item_light(&def(1326), Vec2::new(-20.0, -20.0), 16.0, false, &params())
             .expect("1326 lights");
         // center = -12.0; `(int)-12 / 16` = -12 / 16 = 0 in Rust (truncating).
         assert_eq!(x, 0);
-        // The `(int)(v / 16)` form would floor to -1 instead.
+        // `(int)(v / 16f)` also truncates toward zero (`(int)(-0.75f) == 0`), so
+        // the quotient form matches `(int)v / 16` here; only a pre-truncated
+        // coordinate can differ.
         let (x2, _, _) = item_light(&def(1970), Vec2::new(-20.0, -20.0), 16.0, false, &params())
             .expect("1970 lights");
         assert_eq!(x2, 0);
+        // A real `XAnchor::Right` (no pre-truncation) negative witness: item
+        // 41's right edge is -40 + 16 = -24 → -24 / 16f = -1.5 → (int) = -1.
+        let (xr, _, _) = item_light(&def(41), Vec2::new(-40.0, -40.0), 16.0, false, &params())
+            .expect("41 lights");
+        assert_eq!(xr, -1);
     }
 
     /// W4-g20 — `WorldItem.UpdateShimmer`'s `:482` glow: only a shimmered
@@ -603,18 +641,25 @@ mod tests {
     }
 
     #[test]
-    fn the_per_frame_list_is_one_frame_late() {
+    fn the_per_frame_list_reads_the_current_frame() {
         let mut lights = EntityLights::default();
         lights.add(1, 2, [0.5, 0.5, 0.5]);
-        assert!(lights.visible().is_empty(), "the first frame has no sources");
+        // The pass reads the list after `end_frame` swapped the frame's
+        // sources in (`LightingEngine.cs:213-217`), so before the swap the
+        // visible list is still empty.
+        assert!(lights.visible().is_empty(), "the swap has not run yet");
         lights.end_frame();
         assert_eq!(lights.visible().len(), 1);
         assert_eq!(lights.visible()[0].x, 1);
         lights.add(3, 4, [0.1, 0.2, 0.3]);
-        assert_eq!(lights.visible().len(), 1, "the new source waits a frame");
+        assert_eq!(
+            lights.visible().len(),
+            1,
+            "the source enters on the swap, in the update it was added"
+        );
         let before = lights.key();
         lights.end_frame();
-        // `end_frame` swaps then clears `current` (`LightingEngine.cs:228-233`),
+        // `end_frame` swaps then clears `current` (`LightingEngine.cs:229-236`),
         // so `previous` now holds exactly the one source added during the frame
         // just ended — the earlier source is gone, not accumulated.
         assert_eq!(lights.visible().len(), 1);

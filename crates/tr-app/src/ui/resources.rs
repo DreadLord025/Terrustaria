@@ -835,59 +835,91 @@ pub fn draw_buffs(
         }
         let [x, y] = buff_slot_pos(num3);
         num3 += 1;
-        // The icon (`:43311`): the full sheet tinted by the slot alpha. A
-        // buff with no extracted sheet draws a grey 32×32 placeholder box
-        // on the white UV (the crafting-slot convention, `ui/crafting.rs`
-        // — documented in docs/ANALYSIS.md) so the slot still fades, texts,
-        // hover-tooltips and right-click-cancels instead of silently
-        // vanishing. The C# never misses (`TextureAssets.Buff[num]` loads
-        // eagerly, `AssetInitializer.cs`); the port's atlas is enumeration-
-        // only, hence the stand-in.
-        let a = buff_alpha[i];
-        let rect = lookups.buff_icons.get(&(bt as u16));
-        let (w, h, tint) = match rect {
-            Some(rect) => (
-                rect.width as f32,
-                rect.height as f32,
-                [a, a, a, a],
-            ),
-            // The grey box at the crafting convention's 0.5, still riding
-            // the slot alpha so the fade/hover reads the same.
-            None => (32.0, 32.0, [0.5 * a, 0.5 * a, 0.5 * a, 0.5 * a]),
-        };
-        let uv = lookups.hud_uv(rect).unwrap_or_else(|| r.white_uv());
-        r.push_ui_sprite([x, y], [w, h], uv, tint);
-        // The icon text (`:43316-43327`): `buff_icon_text` picks the counter
-        // or the duration — `FontAssets.ItemStack` at 0.8 under the icon,
-        // tinted by the SAME slot-alpha colour as the icon (`:43314`'s
-        // `color`, reused at `:43327`). The S1-E-6 pass drew it white at
-        // 0.85 on the Mouse_Text font — three verbatim deltas, fixed by
-        // W4-c26 + the W4-f12 final icon census (composed here; the f12
-        // inline selection is this same `buff_icon_text` body).
-        if let Some(text) = buff_icon_text(player, i, vampire_seed) {
-            hud_item_text(r, lookups, x, y + h, 0.8, [a, a, a, a], &text);
-        }
-        // The hover + the right-click removal (`:43329-43349`). The C#'s
-        // `!PlayerInput.IgnoreMouseInterface` gate has no port counterpart.
-        // `ui::in_rect_strict` is the same open-on-every-edge comparison
-        // (`:43329`'s strict `<`/`>` on all four sides) — the shared seam,
-        // not a private copy.
-        if crate::ui::in_rect_strict(mouse, [x, y, w, h]) {
+        if draw_buff_icon(
+            r, lookups, player, buff_alpha, i, x, y, mouse, right_click, removals, vampire_seed,
+        ) {
             hovered = Some(i);
-            buff_alpha[i] += 0.1;
-            // `:43333` — `Main.mouseRight && Main.mouseRightRelease`.
-            if right_click {
-                removals.push(i);
-            }
-        } else {
-            buff_alpha[i] -= 0.05;
         }
-        // The clamp (`:43355-43361`).
-        if buff_alpha[i] > 1.0 {
-            buff_alpha[i] = 1.0;
-        } else if (buff_alpha[i] as f64) < 0.4 {
-            buff_alpha[i] = 0.4;
+    }
+    hovered
+}
+
+/// `Main.DrawBuffIcon` (`Main.cs:44452-44513`) for one slot at `(x, y)`: the
+/// icon tinted by `buff_alpha[slot]`, the icon text (`buff_icon_text`), the
+/// hover raise / idle decay, the right-click cancel request and the
+/// `[0.4, 1]` clamp. Returns the hovered slot (the C#'s `drawBuffText`).
+///
+/// Two call sites share it: the HUD row's walk (`DrawInterface_Resources_
+/// Buffs`, `:44361`) and the misc-equip page's grid (`:42423` — `num23/num24`
+/// offset, a 46 px pitch and the `num29`-row columns).
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn draw_buff_icon(
+    r: &mut SpriteRenderer,
+    lookups: &assets::Lookups,
+    player: &Player,
+    buff_alpha: &mut [f32; crate::buffs::MAX_BUFFS],
+    i: usize,
+    x: f32,
+    y: f32,
+    mouse: Vec2,
+    right_click: bool,
+    removals: &mut Vec<usize>,
+    vampire_seed: bool,
+) -> bool {
+    let bt = player.buffs.buff_type[i];
+    // `if (num == 0) return drawBuffText;` (`:44455-44458`) — the slot-type
+    // gate, unchanged by the caller's empty-slot reset.
+    if bt == 0 {
+        return false;
+    }
+    // The icon (`:44459-44460`): the full sheet tinted by the slot alpha. A
+    // buff with no extracted sheet draws a grey 32×32 placeholder box
+    // on the white UV (the crafting-slot convention, `ui/crafting.rs`
+    // — documented in docs/ANALYSIS.md) so the slot still fades, texts,
+    // hover-tooltips and right-click-cancels instead of silently
+    // vanishing. The C# never misses (`TextureAssets.Buff[num]` loads
+    // eagerly, `AssetInitializer.cs`); the port's atlas is enumeration-
+    // only, hence the stand-in.
+    let a = buff_alpha[i];
+    let rect = lookups.buff_icons.get(&(bt as u16));
+    let (w, h, tint) = match rect {
+        Some(rect) => (rect.width as f32, rect.height as f32, [a, a, a, a]),
+        // The grey box at the crafting convention's 0.5, still riding
+        // the slot alpha so the fade/hover reads the same.
+        None => (32.0, 32.0, [0.5 * a, 0.5 * a, 0.5 * a, 0.5 * a]),
+    };
+    let uv = lookups.hud_uv(rect).unwrap_or_else(|| r.white_uv());
+    r.push_ui_sprite([x, y], [w, h], uv, tint);
+    // The icon text (`:44461-44473`): `buff_icon_text` picks the counter
+    // or the duration — `FontAssets.ItemStack` at 0.8 under the icon,
+    // tinted by the SAME slot-alpha colour as the icon (`:44459`'s
+    // `color`, reused at `:44472`). The S1-E-6 pass drew it white at
+    // 0.85 on the Mouse_Text font — three verbatim deltas, fixed by
+    // W4-c26 + the W4-f12 final icon census (composed here; the f12
+    // inline selection is this same `buff_icon_text` body).
+    if let Some(text) = buff_icon_text(player, i, vampire_seed) {
+        hud_item_text(r, lookups, x, y + h, 0.8, [a, a, a, a], &text);
+    }
+    // The hover + the right-click removal (`:44474-44499`). The C#'s
+    // `!PlayerInput.IgnoreMouseInterface` gate has no port counterpart.
+    // `ui::in_rect_strict` is the same open-on-every-edge comparison
+    // (`:44474`'s strict `<`/`>` on all four sides) — the shared seam,
+    // not a private copy.
+    let hovered = crate::ui::in_rect_strict(mouse, [x, y, w, h]);
+    if hovered {
+        buff_alpha[i] += 0.1;
+        // `:44478` / `:44491-44494` — `Main.mouseRight && Main.mouseRightRelease`.
+        if right_click {
+            removals.push(i);
         }
+    } else {
+        buff_alpha[i] -= 0.05;
+    }
+    // The clamp (`:44500-44507`).
+    if buff_alpha[i] > 1.0 {
+        buff_alpha[i] = 1.0;
+    } else if (buff_alpha[i] as f64) < 0.4 {
+        buff_alpha[i] = 0.4;
     }
     hovered
 }

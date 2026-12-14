@@ -14,9 +14,11 @@
 //! profile then discards that name and re-draws; the one variant profile in
 //! the starter set (the white bunny 656) instead rolls `Next(6)` and draws
 //! from the rolled `BunnyNames_<variant>` category (`Profiles.cs:214-222`) —
-//! three words in all. The pass draws from its own `pass_rng("Guide")`
-//! stream (the per-pass contract), so the insertion shifts no other step's
-//! ledger. The `TownNPCProfiles` variant *selection* and the shimmered-town
+//! three words in all. On a For-the-Worthy world every `NPC.NewNPC` first
+//! spends one `Main.rand.Next(3)` word (`NPC.cs:81731-81741`), so each spawn
+//! costs that word ahead of its profile words. The pass draws from its own
+//! `pass_rng("Guide")` stream (the per-pass contract), so the insertion
+//! shifts no other step's ledger. The `TownNPCProfiles` variant *selection* and the shimmered-town
 //! overrides are not ported (no profile table): the 656 name still resolves
 //! through `BunnyNames_White` whatever variant the bunny rolled. The
 //! anniversary arms set their fixed names/variation indices verbatim.
@@ -25,12 +27,12 @@
 //! - The `BirthdayParty.CelebratingNPCs` list (`:19728+`) is runtime party
 //!   state, not world state — the anniversary spawns land, the party does
 //!   not start at generation.
-//! - `NPC.unlockedMerchantSpawn`/`unlockedDemolitionistSpawn`/`boughtBunny`
-//!   and `unlockedSlimePurpleSpawn` have no `World` field yet; the arms that
-//!   set them are recorded here and the flags land with the town-arrival
-//!   task. `savedTaxCollector`, `savedMech`, `unlockedPrincessSpawn`,
-//!   `unlockedPartyGirlSpawn` and `unlockedSlimeRainbowSpawn` DO have fields
-//!   and are set.
+//! - Every spawn-owned arrival flag lands: `unlockedMerchantSpawn` (the
+//!   anniversary Angler `:19761` and the standalone bees Angler `:19869`),
+//!   `unlockedDemolitionistSpawn` (`:19878`), `boughtBunny` (`:19814`) and
+//!   `unlockedSlimePurpleSpawn` (`:19809`), alongside `savedTaxCollector`,
+//!   `savedMech`, `unlockedPrincessSpawn`, `unlockedPartyGirlSpawn` and
+//!   `unlockedSlimeRainbowSpawn`.
 //! - The tenth-anniversary first spawn's home is `Main.spawnTileX/Y`
 //!   (`:19709-19710`) while every later spawn homes at its own adjusted
 //!   floor position — kept verbatim.
@@ -161,7 +163,14 @@ pub(crate) fn pass_starter_npcs(
     // (`Profiles.cs:214-217`) and `GetNameForVariant` draws the name from the
     // rolled category (`:219-222`), so it spends three words and the third is
     // the kept name.
+    // `NPC.NewNPC`'s For-the-Worthy pre-draw (`NPC.cs:81731-81741`): every
+    // spawn on a `Main.getGoodWorld` pass burns one `Main.rand.Next(3)` word
+    // before `GiveTownUniqueDataToNPCsThatNeedIt` runs — so it rides the head
+    // of the same per-spawn profile draw.
     let mut name_draw = |rng: &mut super::Rng| -> u32 {
+        if good {
+            let _ = rng.next_u32();
+        }
         let _ = rng.next_u32();
         rng.next_u32()
     };
@@ -238,8 +247,8 @@ pub(crate) fn pass_starter_npcs(
             };
             let name_roll = name_draw(rng);
             if bees && !remix {
-                // `NPC.unlockedMerchantSpawn = true` (`:19761`) — no World
-                // field yet (the module header's deviation).
+                // `NPC.unlockedMerchantSpawn = true` (`:19761`).
+                world.unlocked_merchant_spawn = true;
             } else {
                 world.unlocked_princess = true;
             }
@@ -290,14 +299,14 @@ pub(crate) fn pass_starter_npcs(
                 world.unlocked_slime_rainbow_spawn = true;
                 (681u16, "SlimeNames_Rainbow.Slimestar", -1)
             } else if drunk {
-                // `NPC.unlockedSlimePurpleSpawn` (`:19809`) — no World field
-                // yet (the module header's deviation).
+                // `NPC.unlockedSlimePurpleSpawn` (`:19809`).
+                world.unlocked_slime_purple_spawn = true;
                 (680, "SlimeNames_Purple.Slimefors", -1)
             } else {
-                // `NPC.boughtBunny = true` (`:19814`) — no World field yet
-                // (the module header's deviation); the white bunny still
+                // `NPC.boughtBunny = true` (`:19814`); the white bunny still
                 // lands, and the pass pins `townNpcVariationIndex = 1` after
                 // the spawn (`:19815`).
+                world.bought_bunny = true;
                 (656, "", 1)
             };
             // The bunny's `VariantNPCProfile` is the only starter profile
@@ -405,8 +414,9 @@ pub(crate) fn pass_starter_npcs(
         );
     } else if bees && !starve {
         // `:19862-19870` — the Angler; `NPC.unlockedMerchantSpawn = true`
-        // (`:19869`) has no World field yet (the module header's deviation).
+        // (`:19869`).
         let name_roll = name_draw(rng);
+        world.unlocked_merchant_spawn = true;
         push(
             world,
             StarterNpc {
@@ -423,8 +433,9 @@ pub(crate) fn pass_starter_npcs(
         );
     } else if good {
         // `:19871-19879` — the Demolitionist; `NPC.unlockedDemolitionistSpawn`
-        // (`:19878`) has no World field yet (the module header's deviation).
+        // (`:19878`).
         let name_roll = name_draw(rng);
+        world.unlocked_demolitionist_spawn = true;
         push(
             world,
             StarterNpc {
@@ -663,14 +674,16 @@ mod tests {
     #[test]
     fn the_good_world_spawns_the_demolitionist() {
         let mut w = flat_world(200, 200, 100);
-        pass_starter_npcs(
-            &mut w,
-            &opts(SeedFlags::FOR_THE_WORTHY),
-            100,
-            94,
-            &mut Rng::from_seed(7),
-        );
+        let mut rng = Rng::from_seed(7);
+        pass_starter_npcs(&mut w, &opts(SeedFlags::FOR_THE_WORTHY), 100, 94, &mut rng);
         assert_eq!(w.gen_npcs.len(), 1);
         assert_eq!(w.gen_npcs[0].kind, 38);
+        // Three words: `NPC.NewNPC`'s FTW `Main.rand.Next(3)` pre-draw
+        // (`NPC.cs:81731-81741`) ahead of the profile pair.
+        let mut replay = Rng::from_seed(7);
+        for _ in 0..3 {
+            let _ = replay.next_u32();
+        }
+        assert_eq!(rng.next_u32(), replay.next_u32());
     }
 }

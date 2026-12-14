@@ -3,35 +3,39 @@
 //!
 //! The vanilla emitters and their port status:
 //!
-//! * **Blizzard loops** (`SceneState.cs:189-253`) — the two tracked ambient
+//! * **Blizzard loops** (`SceneState.cs:235-297`) — the two tracked ambient
 //!   loops (`blizzard_strong_loop`/`blizzard_inside_building_loop`, gated by
-//!   `ZoneRain && ZoneSnow` with the ±0.01 volume ramp and the
-//!   cloudAlpha/outside-weather split). Ported here as
+//!   `ZoneRain && ZoneSnow` (`:102`) with the ±0.01 volume ramp (`:256`) and
+//!   the cloudAlpha/outside-weather split (`:257`)). Ported here as
 //!   [`blizzard_loop_volumes`]; the engine half lives in
 //!   `audio.rs::set_ambient_loop`.
-//! * **Critter sounds** (`NPC.cs:92244-92340`, `UpdateNPC_CritterSounds`) —
+//! * **Critter sounds** (`NPC.cs:93505-93608`, `UpdateNPC_CritterSounds`) —
 //!   the one-shot bird/frog/ambient cues with the type gates and the
 //!   per-type variation. The table lives here and the caller rides the NPC
 //!   update loop (`world_sim/npcs.rs`). The C# calls the emitter at
-//!   `NPC.cs:90323`, BEFORE `AI()` (`:90423`); the port defers it to the sim
+//!   `NPC.cs:91588`, BEFORE `AI()` (`:91657`); the port defers it to the sim
 //!   tail after the machine's draws — a latent RNG-order inversion once a
 //!   critter kind lands (none matches the table today). The legacy
 //!   zombie-family voice resolution ([`critter_legacy_voice`]) consumes the
 //!   same stream in the C#'s order.
-//! * **Liquid-change sounds** (`WorldGen.cs:4632-4650`,
+//! * **Liquid-change sounds** (`WorldGen.cs:4535-4558`,
 //!   `PlayLiquidChangeSound`) — the water/lava/honey merge cues fired from
 //!   `Liquid.CreateLiquidMergeTile` (`Liquid.cs:1345-1347`). The cue table
 //!   lives here; the tr-core liquid engine queues its merge events
 //!   (`LiquidSystem::drain_merge_events`) and the liquid tick plays them.
-//! * **Thunder** (`Main.cs:58741-58766`) — the strike position and the
-//!   `FocusHelper.UpdateBackgroundThunder` / `thunderSkipSound` gates; the
-//!   position math and the gating table live here, the cue plays from the
-//!   weather tick.
+//! * **Thunder** (`Main.cs:60342-60411`) — the strike position (`:60381-60396`)
+//!   and the `FocusHelper.UpdateBackgroundThunder` / `thunderSkipSound` gates
+//!   (`FocusHelper.cs:73-83`, `Main.cs:60393`); the position math and the
+//!   gating table live here, the cue plays from the weather tick.
 //!
-//! All of these are ambient cues: they follow `Main.ambientVolume`
-//! (`LegacySoundPlayer.DoesSoundScaleWithAmbientVolume` `:1440-1460` and
-//! `ActiveSound.DetermineIntendedVolume`'s `SoundType.Ambient` case
-//! `ActiveSound.cs:155-165`) and are silent in the menu. Determinism: none of
+//! The blizzard, critter and thunder emitters are ambient cues: they follow
+//! `Main.ambientVolume` (`LegacySoundPlayer.DoesSoundScaleWithAmbientVolume`
+//! `:1451-1472` and `ActiveSound.DetermineIntendedVolume`'s
+//! `SoundType.Ambient` case `ActiveSound.cs:155-165`) and are silent in the
+//! menu. The liquid-change cues are NOT: they ride legacy types 19/42, which
+//! `DoesSoundScaleWithAmbientVolume` never lists, so they scale with
+//! `Main.soundVolume` (`LegacySoundPlayer.cs:427`) with no `Main.gameMenu`
+//! mute (`:425-428`). Determinism: none of
 //! the emitters touch the world RNG; the rolls they make (the critter rolls,
 //! the thunder slot/pitch) come from the owning system's own stream.
 
@@ -64,7 +68,7 @@ pub fn blizzard_inside_loop_style() -> crate::tracked_sound::TrackedStyle {
 }
 
 /// `Utils.MoveTowards(float original, float target, float amount)`
-/// (`Utils.cs:1782-1793`) — the signed step with overshoot snap.
+/// (`Utils.cs:1864-1877`) — the signed step with overshoot snap.
 ///
 /// Kept here (rather than calling `tr_core::scene`'s identical helper) so the
 /// emitter math stays a pure function of its inputs, like the vanilla
@@ -81,20 +85,20 @@ pub fn move_towards(original: f32, target: f32, amount: f32) -> f32 {
     stepped
 }
 
-/// The blizzard pair's per-frame volumes (`SceneState.cs:210-228`), reduced to
+/// The blizzard pair's per-frame volumes (`SceneState.cs:256-273`), reduced to
 /// what the emitter needs. Returns `(strong, inside, volume)` — the
 /// `_blizzardSoundVolume` is threaded through `volume` so the caller can hold
 /// it as state.
 ///
-/// `blizzard` = `metrics.ZoneRain && metrics.ZoneSnow` (`SceneState.cs:80`);
-/// `cloud_alpha` = `Main.cloudAlpha` (`:211`'s `num11`);
+/// `blizzard` = `metrics.ZoneRain && metrics.ZoneSnow` (`SceneState.cs:102`);
+/// `cloud_alpha` = `Main.cloudAlpha` (`:257`'s `num11`);
 /// `outside_weather_intensity` = `SceneState.outsideWeatherEffectIntensity`
-/// (`:175`, the behind-backwall fade). `SceneState.MoveTowards` SNAPS to the
+/// (`:176`, the behind-backwall fade). `SceneState.MoveTowards` SNAPS to the
 /// target while `skipTransitions` is set (`:479-491`, true on the load frame
 /// after `Reset`); the caller (`world_sim/scene_scan.rs`) implements that by
 /// feeding the already-snapped start, so this ramp runs from 1.0/0.0 on the
 /// load frame. Otherwise vanilla always ramps the volume and only spells the
-/// split out while it is above 0 (`:214-228`); the zeros are returned the
+/// split out while it is above 0 (`:260-273`); the zeros are returned the
 /// same way.
 pub fn blizzard_loop_volumes(
     blizzard: bool,
@@ -102,13 +106,13 @@ pub fn blizzard_loop_volumes(
     outside_weather_intensity: f32,
     volume: f32,
 ) -> (f32, f32, f32) {
-    // `:210`: the ramp toward `flag ? 1 : 0` at 0.01 per update.
+    // `:256`: the ramp toward `flag ? 1 : 0` at 0.01 per update.
     let volume = move_towards(volume, if blizzard { 1.0 } else { 0.0 }, 0.01);
     if volume <= 0.0 {
-        // `:229-247`: both instances mute and drop their slot ids.
+        // `:277-292`: both instances mute and drop their slot ids.
         return (0.0, 0.0, volume);
     }
-    // `:211`: `min(1, cloudAlpha * 2) * outsideWeatherEffectIntensity` splits
+    // `:257`: `min(1, cloudAlpha * 2) * outsideWeatherEffectIntensity` splits
     // the pair — more outside weather pushes the strong track up.
     let num11 = (cloud_alpha * 2.0).min(1.0) * outside_weather_intensity;
     (num11 * volume, (1.0 - num11) * volume, volume)
@@ -119,7 +123,7 @@ pub fn blizzard_loop_volumes(
 /// kind, `Liquid.cs:1345`), this module maps it to the cue table.
 pub use tr_core::liquid::TileChangeType;
 
-/// One `PlayLiquidChangeSound` row (`WorldGen.cs:4632-4650`).
+/// One `PlayLiquidChangeSound` row (`WorldGen.cs:4535-4558`).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct LiquidChangeCue {
     /// The asset name: the `Sounds/Custom/<cue>.xnb` trackable name for the
@@ -135,8 +139,8 @@ pub struct LiquidChangeCue {
     pub variations: u32,
     /// The per-case `num2` multiplier the `LegacySoundPlayer` applies:
     /// 1.0 for the `Liquids*` tracks, 0.75 for the shimmer arm — case 19's
-    /// `num2 *= 0.75f` for variants 4/5 (`LegacySoundPlayer.cs:880-884`;
-    /// `WorldGen.cs:4644`'s trailing `4` is the Style argument, not a
+    /// `num2 *= 0.75f` for variants 4/5 (`LegacySoundPlayer.cs:881-884`;
+    /// `WorldGen.cs:4549`'s trailing `4` is the Style argument, not a
     /// volume scale).
     pub volume_scale: f32,
     /// The shimmer arm's case-19 pitch roll bounds (`Next(-20, 1)`,
@@ -148,7 +152,7 @@ pub struct LiquidChangeCue {
 /// `WorldGen.PlayLiquidChangeSound`'s merge table: the honey/lava pairs use
 /// `SoundID.Liquids*` (three variations each, `SoundID.cs:1600-1602`'s
 /// `CreateTrackable(name, 3, SoundType.Ambient)`), the three shimmer arms
-/// share the legacy `PlaySound(19, x, y, Style 4)` (`WorldGen.cs:4644-4650`)
+/// share the legacy `PlaySound(19, x, y, Style 4)` (`WorldGen.cs:4548-4556`)
 /// — case 19's `SoundSplash[4]`.
 pub fn liquid_change_cue(event: TileChangeType) -> Option<LiquidChangeCue> {
     let cue = match event {
@@ -176,11 +180,11 @@ pub fn liquid_change_cue(event: TileChangeType) -> Option<LiquidChangeCue> {
         TileChangeType::ShimmerWater
         | TileChangeType::ShimmerLava
         | TileChangeType::ShimmerHoney => LiquidChangeCue {
-            // `PlaySound(19, x, y, 4)` (`WorldGen.cs:4644-4650`) → case 19 →
+            // `PlaySound(19, x, y, 4)` (`WorldGen.cs:4548-4556`) → case 19 →
             // `SoundSplash[4]` (`LegacySoundPlayer.cs:871`, the Style doubles
             // as the splash variant). Variant 4 cuts the volume ×0.75 and
-            // jitters the pitch `Next(-20, 1)` (`:880-884`); the playing
-            // guard (`:872-874`) and the 4↔5 cross-guard (`:896-909`) are
+            // jitters the pitch `Next(-20, 1)` (`:881-884`); the playing
+            // guard (`:872-874`) and the 4↔5 cross-guard (`:892-909`) are
             // both wired in `Audio::play_liquid_change`.
             cue: "Splash_4",
             sound_type: 19,
@@ -193,7 +197,7 @@ pub fn liquid_change_cue(event: TileChangeType) -> Option<LiquidChangeCue> {
     Some(cue)
 }
 
-/// `Main.cs:58747-58766`'s thunder strike: the position, the `Next(2)` side
+/// `Main.cs:60381-60396`'s thunder strike: the position, the `Next(2)` side
 /// flip and the world-surface clamp, as a pure function of the frame's
 /// inputs so the weather tick can call it inside its own RNG stream.
 ///
@@ -211,44 +215,49 @@ pub fn thunder_strike_position(
     if y > world_surface_px - 500.0 {
         y = world_surface_px - 500.0;
     }
-    // The strike's `x`/`y` are `int`s at the PlaySound call (`:58761`), so
+    // The strike's `x`/`y` are `int`s at the PlaySound call (`:60395`), so
     // the fractional part is truncated.
     (x.trunc(), y.trunc())
 }
 
-/// `FocusHelper.UpdateBackgroundThunder` (`FocusHelper.cs:73-79`) combined
-/// with the `!Main.thunderSkipSound` half of the gate (`Main.cs:58759`):
-/// whether the strike's cue plays. `allow_unfocused` carries
-/// `Main.SettingPlayWhenUnfocused` for the unfocused window (BG-20's
-/// deviation pins it); `skip_sound` = `Main.thunderSkipSound`
-/// (`NewLightning(skipSound:)`, `:58727`, only set true by the unported
-/// `ParticleOrchestrator.cs:1043`).
-pub fn thunder_plays_when_focused(allow_unfocused: bool, skip_sound: bool) -> bool {
-    !skip_sound && allow_unfocused
+/// `FocusHelper.UpdateBackgroundThunder` (`FocusHelper.cs:73-83`) combined
+/// with the `!Main.thunderSkipSound` half of the gate (`Main.cs:60393`):
+/// whether the strike's cue plays. `background_thunder` IS the value of
+/// `FocusHelper.UpdateBackgroundThunder`: `true` in the focused branch (the
+/// property returns `true` unconditionally there, without reading the
+/// setting) and `Main.SettingPlayWhenUnfocused` in the unfocused one.
+/// BG-20: the caller gathers the property's value once per frame
+/// (`world_sim/weather.rs`'s `thunder_inputs`, `window_focused ||
+/// settings.play_when_unfocused`); `skip_sound` =
+/// `Main.thunderSkipSound` (`NewLightning(skipSound:)`, `Main.cs:60342`,
+/// only set true by the unported `ParticleOrchestrator.cs:1043`).
+pub fn thunder_plays_when_focused(background_thunder: bool, skip_sound: bool) -> bool {
+    !skip_sound && background_thunder
 }
 
-/// The critter sound table (`NPC.cs:92244-92340`,
+/// The critter sound table (`NPC.cs:93505-93608`,
 /// `UpdateNPC_CritterSounds`) — the only emitter that plays ambience from NPC
-/// AI. Returns the legacy sound id and its `volumeScale` (the `Style`
-/// argument doubles as the per-type variation for type 32,
-/// `LegacySoundPlayer.cs:1125-1185`).
+/// AI. Returns `(sound_id, style)` — the legacy sound id and the `Style`
+/// argument (`PlaySound`'s fourth parameter; it doubles as the per-type
+/// variation for type 32, `LegacySoundPlayer.cs:1133-1143`).
 ///
 /// Gates, in the C#'s if/else-if order (a matching arm consumes its roll even
 /// when the inner condition fails — the RNG order is part of the contract):
-/// 611/689 night `Next(700)` → 46; 602-603 day `Next(1200)` → 44; 362-365 day
-/// `Next(200)` → 30; 361/445/687 slow + (night or below surface) `Next(200)`
-/// → 31; the 74/297/298/442/671-675 day `time < 18000` `Next(400)` family →
-/// 32/67/68/69; 300/447/610 `Next(1800)` → 33. `roll(hi)` stands in for
-/// `Main.rand.Next(hi)`.
+/// 611/689 night `Next(700)` → 46 (`:93511`); 602-603 day `Next(1200)` → 44
+/// (`:93515`); 362-365 day `Next(200)` → 30 (`:93519`); 361/445/687 slow +
+/// (night or below surface) `Next(200)` → 31 (`:93526`); the
+/// 74/297/298/442/671-675 day `time < 18000` `Next(400)` family →
+/// 32/67/68/69 (`:93533-93602`); 300/447/610 `Next(1800)` → 33
+/// (`:93604`). `roll(hi)` stands in for `Main.rand.Next(hi)`.
 pub fn critter_sound_cue(
     npc_type: i32,
     day_time: bool,
-    // `Main.time` (the 18000 gate, `:92276`).
+    // `Main.time` (the 18000 gate, `:93535`).
     clock: f64,
     // `Main.worldSurface * 16` for the 361/445/687 underground half.
     world_surface_px: f32,
     y: f32,
-    // `Math.Abs(base.velocity.X)` (`:92273`).
+    // `Math.Abs(base.velocity.X)` (`:93528`).
     speed_x: f32,
     roll: &mut dyn FnMut(u32) -> u32,
 ) -> Option<(u32, f32)> {
@@ -479,7 +488,7 @@ pub fn critter_legacy_voice(
         // (`ai[3] == 60 && Next(2) == 0`) sits inside the aiStyle-16
         // arm's `this.type == 615` block (`:23572`) — the DOLPHIN
         // (`NPCID.cs:11907`), NOT a duck: the waterfowl quack is case 30
-        // (`UpdateNPC_CritterSounds` `:92257-92262`, the 362-365 row).
+        // (`UpdateNPC_CritterSounds` `:93519-93524`, the 362-365 row).
         // The Dolphin is unported; the arm stays table-complete. The
         // playing guard BEFORE the pitch draw, ×0.3, `Next(-10, 11)`.
         45 => {
@@ -507,7 +516,7 @@ pub fn critter_legacy_voice(
             })
         }
         // S1-E-21e — the fighter-moan cases (`AI_003_Fighters`,
-        // `NPC.cs:57340-57367`). Case 14 (`:793-824`): NO pitch draw and no
+        // `NPC.cs:58018-58045`). Case 14 (`:793-824`): NO pitch draw and no
         // playing guard — the style-542 slot 7, the 489/586 `Next(21, 24)`
         // pair and the default `Next(3)`, all ×0.4, the array entry
         // overwritten without a Stop (the old voice plays out).
@@ -620,7 +629,7 @@ pub(crate) fn zombie_asset(slot: usize) -> &'static str {
         22 => "Zombie_22",
         23 => "Zombie_23",
         // W4-f2 - the IdleSounds Style-is-the-slot rows 24-87
-        // (NPC.cs:90081-90205; the case-29 full switch's x0.5 band,
+        // (NPC.cs:91345-91469; the case-29 full switch's x0.5 band,
         // LegacySoundPlayer.cs:1009-1011).
         24 => "Zombie_24",
         25 => "Zombie_25",
@@ -731,6 +740,11 @@ pub(crate) fn zombie_asset(slot: usize) -> &'static str {
 /// aiStyle-3 machines (the martian shooters, the scutlix rider, the vortex
 /// rifleman, …) have claimed `ai[3]` for their own state in the port; their
 /// C# idle-counter share lands with each machine's full migration. The
+/// kinds the port routes through `npc_ai_style3::fighter_core_step`
+/// (`npc.rs:7997-8007`) ARE included (a19-asound-fighter-1): that machine's
+/// chase gate reads `ai[3]` (`npc_ai_style3.rs:196`), so a missing kind
+/// leaves the C# counter (`NPC.cs:57797-57826`) unticked at 0 and the
+/// `:58014` gate permanently open. The
 /// Headless Horseman/Hellhound walker stand-ins are aiStyle 26 in the C#
 /// (`AI_026_Unicorns`), not AI_003 — excluded.
 pub fn fighter_walker_kind(kind: crate::npc::NpcKind) -> bool {
@@ -741,7 +755,7 @@ pub fn fighter_walker_kind(kind: crate::npc::NpcKind) -> bool {
             // S1-D-3z — the ten wave-A zombie variants + the five holiday
             // zombies ride the SAME plain `update_zombie` walker, so their
             // `ai[3]` is free for the idle counter and their C# moan arms
-            // (`NPC.cs:57340` lists 132/161/186-189/200/223/319-321/331-332)
+            // (`NPC.cs:58018` lists 132/161/186-189/200/223/319-321/331-332)
             // draw the family's one `Next(1000)` on the caller stream.
             | DoctorBones
             | TheGroom
@@ -760,8 +774,8 @@ pub fn fighter_walker_kind(kind: crate::npc::NpcKind) -> bool {
             | ZombieSweater
             // S1-D-3z — the Blood Zombie (489) rides the same plain
             // walker; its moan is the 489/586 `Next(800)` arm
-            // (`NPC.cs:57344`, `fighter_ambient_moans` below), NOT the
-            // family's `Next(1000)` (489 is absent from the `:57340`
+            // (`NPC.cs:58022`, `fighter_ambient_moans` below), NOT the
+            // family's `Next(1000)` (489 is absent from the `:58018`
             // list) — the kind gate keeps the draw shape exact.
             | BloodZombie
             | Skeleton
@@ -774,11 +788,11 @@ pub fn fighter_walker_kind(kind: crate::npc::NpcKind) -> bool {
             // W4-g8 machine round 3 — the Vampire 159 rides the plain
             // aiStyle-3 walker (`update_vampire` → `update_skeleton`); its
             // `ai[3]` is free for the idle counter and its moan is the
-            // type-159 `Next(500)` arm (`NPC.cs:57352-57355`, case 29
+            // type-159 `Next(500)` arm (`NPC.cs:58030-58033`, case 29
             // style 7 — `fighter_ambient_moans` below).
             | Vampire
             // W4-f42 — the desert aiStyle-3 walkers: the mummies (78/79/80/
-            // 630) draw their own `Next(500)` moan (`NPC.cs:57348`,
+            // 630) draw their own `Next(500)` moan (`NPC.cs:58026`,
             // `fighter_ambient_moans` below) and the WalkingAntlion (580)
             // draws nothing — both ride the same idle counter.
             | Mummy
@@ -799,9 +813,9 @@ pub fn fighter_walker_kind(kind: crate::npc::NpcKind) -> bool {
             | Splinterling
             // W4-d37 — the NPCID 211-280 band's aiStyle-3 walkers ride the
             // shared `walker_step_fighter` (their `ai[3]` is free for the idle
-            // counter). The armored bones 269-280 draw the `:57364` 1000-roll
+            // counter). The armored bones 269-280 draw the `:58042` 1000-roll
             // moan; the other walkers have no moan arm (the type lists at
-            // `:57340`/`:57364` name none of them) — the counter-only kinds.
+            // `:58018`/`:58042` name none of them) — the counter-only kinds.
             | CochinealBeetle
             | CyanBeetle
             | LacBeetle
@@ -826,35 +840,26 @@ pub fn fighter_walker_kind(kind: crate::npc::NpcKind) -> bool {
             | HellArmoredBonesSpikeShield
             | HellArmoredBonesMace
             | HellArmoredBonesSword
-            // W4-d23 — the Vampire (159) rides the plain
-            // `walker_step_fighter` machine (`update_skeleton`), so its
-            // `ai[3]` is free for the idle counter; its moan is the
-            // 159-only `Next(500)` arm (`NPC.cs:57352-57355`,
-            // `fighter_ambient_moans`' case 29 style 7), NOT the
-            // family's `Next(1000)` (159 is absent from the `:57340`
-            // list) — the Blood Zombie's kind-gate precedent.
-            | Vampire
             // W4-d22 (style-3 axis): the shared core's newly claimed plain
             // walkers — their `ai[3]` is the C# idle counter now (the core
-            // reads it at the `:57336` chase gate). None of these ids sits
-            // in the moan type lists (`NPC.cs:57340-57364`), so the moan
+            // reads it at the `:58014` chase gate). None of these ids sits
+            // in the moan type lists (`NPC.cs:58018-58042`), so the moan
             // emitter stays draw-free for them; the counter is the change.
             // The martian engineer/zapper/walker (386/389/520) and the
             // officer (383) are NOT here — their head machines own ai[2]/
             // ai[3] state (the deferred per-type ports).
             | GrayGrunt
-            | PirateCaptainsMate
             | Scutlix
             | VortexSoldier
             | SolarSpearman
             // W4-d41 — the cavern crawdads ride the same counter-only
-            // walker (the `:57072` flag8 list names 494-506; neither is
-            // in the `:57340` moan list — the counter runs, the moan
+            // walker (the `:57749` flag8 list names 494-506; neither is
+            // in the `:58018` moan list — the counter runs, the moan
             // arms stay silent).
             | Crawdad
             | Crawdad2
             // W4-d41 — the salamanders ride the same counter-only walker
-            // (the `:57072` flag8 list names 494-506; the `:57083-57118`
+            // (the `:57749` flag8 list names 494-506; the `:57760-57795`
             // flag10 switch freezes the counter while ai[2] > 0 — the
             // shooter's stop state).
             | Salamander
@@ -867,17 +872,17 @@ pub fn fighter_walker_kind(kind: crate::npc::NpcKind) -> bool {
             | Salamander8
             | Salamander9
             // W4-d41 — the antlion charger rides the same counter-only
-            // walker (the `:57072` flag8 list names 508).
+            // walker (the `:57749` flag8 list names 508).
             | GiantWalkingAntlion
             // W4-d36 E4b - Frankenstein rides the same plain
-            // `update_skeleton` walker; 162 IS in the `:57340` 1000-roll
-            // moan list (+ its own `:57356` 500-roll - the ambient wave's
+            // `update_skeleton` walker; 162 IS in the `:58018` 1000-roll
+            // moan list (+ its own `:58034` 500-roll - the ambient wave's
             // remainder keeps that arm out until the moan port lands).
             | Frankenstein
             // W4-d36 E4 batch 2 — the remaining fighters ride the same
             // plain walker (the Swamp Thing's dwell pre-arm returns before
             // it, but the counter still ticks), so their `ai[3]` is free
-            // for the idle counter. The moan arms: 167 is in the `:57340`
+            // for the idle counter. The moan arms: 167 is in the `:58018`
             // 1000-roll list; 163/166 are in NEITHER moan list — the gate
             // keeps their draw shape exact (the rolls never fire).
             | BlackRecluse
@@ -886,18 +891,18 @@ pub fn fighter_walker_kind(kind: crate::npc::NpcKind) -> bool {
             // W4-d36 E4 batch 3 — the Corrupt Penguin / Face Monster ride
             // the same plain `update_skeleton` walker, so their `ai[3]` is
             // free for the idle counter. The moan arms: 168 is in NEITHER
-            // moan list (its `:57340` absence keeps the draw shape exact);
-            // 181 carries its OWN `:57360` 500-roll, case 29 style 8 —
+            // moan list (its `:58018` absence keeps the draw shape exact);
+            // 181 carries its OWN `:58038` 500-roll, case 29 style 8 —
             // LIVE in `fighter_ambient_moans` below.
             | CorruptPenguin
             | FaceMonster
             // W4-d36 E4 batch 4 — the four ride the same plain
             // `update_skeleton` walker (the Lihzahrd's transform request
             // returns nothing before it), so their `ai[3]` is free for
-            // the idle counter. The moan arms: 197 IS in the `:57340`
+            // the idle counter. The moan arms: 197 IS in the `:58018`
             // 1000-roll list (LIVE below); 185 is in NEITHER AI_003 moan
             // list; 198/199 carry their OWN `IdleSounds` 1000-roll
-            // (`NPC.cs:90103-90106`, style Next(36,38)) — the unported
+            // (`NPC.cs:91367-91370`, style Next(36,38)) — the unported
             // IdleSounds wave's remainder, so the gate keeps their
             // AI_003 draw shape exact (the rolls never fire).
             | SnowFlinx
@@ -906,7 +911,7 @@ pub fn fighter_walker_kind(kind: crate::npc::NpcKind) -> bool {
             | LihzahrdCrawler
             // W4-d36 E4 batch 5 — the bone trio ride the same plain
             // `update_skeleton` walker, so their `ai[3]` is free for the
-            // idle counter; all three ARE in the `:57340` 1000-roll moan
+            // idle counter; all three ARE in the `:58018` 1000-roll moan
             // list (LIVE in `fighter_ambient_moans`). The Icy Merman
             // rides the shooter machine (the pirate/martian precedent —
             // the shooters stay OUT of this gate) and is in NEITHER moan
@@ -914,28 +919,37 @@ pub fn fighter_walker_kind(kind: crate::npc::NpcKind) -> bool {
             | HeadacheSkeleton
             | MisassembledSkeleton
             | PantlessSkeleton
-            // W4-d23 — the Vampire (159) rides the plain
-            // `walker_step_fighter` machine (`update_skeleton`), so its
-            // `ai[3]` is free for the idle counter; its moan is the
-            // 159-only `Next(500)` arm (`NPC.cs:57352-57355`,
-            // `fighter_ambient_moans`' case 29 style 7), NOT the
-            // family's `Next(1000)` (159 is absent from the `:57340`
-            // list) — the Blood Zombie's kind-gate precedent.
-            | Vampire
+            // a19-asound-fighter-1 — the aiStyle-3 kinds the port routes
+            // through `npc_ai_style3::fighter_core_step` (`npc.rs:7997-8007`).
+            // The C# counter block (`NPC.cs:57797-57826`) runs for every
+            // AI_003 fighter and the very next gate (`:58014`) reads that
+            // slot; the 31/77 pair also sits in the `:58018` 1000-roll moan
+            // list (`fighter_ambient_moans`), the rest are draw-free.
+            | AngryBones
+            | ArmoredSkeleton
+            | BoneLee
+            | Clown
+            | CrimsonBunny
+            | CrimsonPenguin
+            | GoblinScout
+            | PossessedArmor
+            | Werewolf
     )
 }
 
-/// S1-E-21e — `AI_003_Fighters`' idle counter (`NPC.cs:57034-57145`): the
+/// S1-E-21e - `AI_003_Fighters`' idle counter (`NPC.cs:57711-57826`): the
 /// `num57` cap (60; the type-120 row's 180 — its `-120` teleport arm is
-/// unported), the `flag9`/`flag10` type gates (`:57076-57118`), the
-/// turnaround `flag7` (`:57122-57125`), the stuck-or-idle `ai[3]++` / the
-/// moving `ai[3]--` (`:57126-57133`), the `num57 * 10` wrap (`:57134-57137`),
-/// the `justHit` reset (`:57138-57141`) and the player-hitbox reset
-/// (`:57146-57149` — the `Main.player[target].Hitbox.Intersects` read).
+/// unported), the `flag9`/`flag10` type gates (`:57753-57795`), the
+/// turnaround `flag7` (`:57799-57802`), the stuck-or-idle `ai[3]++` / the
+/// moving `ai[3]--` (`:57803-57810`), the `num57 * 10` wrap (`:57811-57814`),
+/// the `justHit` reset (`:57815-57818`) and the player-hitbox reset
+/// (`:57823-57826` — the `Main.player[target].Hitbox.Intersects` read).
 /// `x`/`old_x` are the C#'s `position.X`/`oldPosition.X` at AI time: the
-/// previous tick's pre-integration stamp (`NPC.cs:90496`), which the port's
+/// previous tick's pre-integration stamp (the `Entity.Update` position copy,
+/// `NPC.cs:91735`/`:91737`'s `oldPosition = position` + `position += velocity`
+/// shape), which the port's
 /// `old_x` still holds when this runs ahead of `update_rng`. The
-/// `ai[3] == num57` `netUpdate` flag (`:57142-57145`) has no net seam here.
+/// `ai[3] == num57` `netUpdate` flag (`:57819-57822`) has no net seam here.
 /// `just_hit` rides the port's established `hurt_cd > 0` stand-in
 /// (`npc.rs:13420`) — the counter rests at 0 through the hurt cooldown
 /// instead of the C#'s single-tick reset (ANALYSIS, S1-E-21e).
@@ -951,11 +965,11 @@ pub fn fighter_idle_counter(
     just_hit: bool,
     player_intersects: bool,
 ) -> f32 {
-    // `int num57 = 60;` + the type-120 row (`NPC.cs:57034-57037`).
+    // `int num57 = 60;` + the type-120 row (`NPC.cs:57711-57714`).
     let num57 = if npc_type == 120 { 180.0 } else { 60.0 };
-    // `flag9` (`:57076-57081`): the sigil/sigil-adjacent types 425/471.
+    // `flag9` (`:57753-57758`): the sigil/sigil-adjacent types 425/471.
     let flag9 = npc_type == 425 || npc_type == 471;
-    // `flag10` (`:57082-57118`): the busy-with-action types freeze the
+    // `flag10` (`:57759-57795`): the busy-with-action types freeze the
     // counter while `ai[2] > 0`.
     let flag10 = !(matches!(
         npc_type,
@@ -990,9 +1004,9 @@ pub fn fighter_idle_counter(
     ) && ai2 > 0.0);
     let mut ai3 = ai3;
     if !flag9 && flag10 {
-        // `flag7` (`:57122-57125`): grounded and moving against the facing.
+        // `flag7` (`:57799-57802`): grounded and moving against the facing.
         let flag7 = vy == 0.0 && ((vx > 0.0 && facing < 0) || (vx < 0.0 && facing > 0));
-        // `:57126-57133` — the C#'s `|` is non-short-circuiting; both sides
+        // `:57803-57810` — the C#'s `|` is non-short-circuiting; both sides
         // are pure reads, so the port's `||` keeps the value.
         if x == old_x || ai3 >= num57 || flag7 {
             ai3 += 1.0;
@@ -1013,25 +1027,25 @@ pub fn fighter_idle_counter(
 }
 
 /// S1-E-21e — `DespawnEncouragement_AIStyle3_Fighters_NotDiscouraged`
-/// (`NPC.cs:60300-60330`), the moan arms' gate (`:57336`), ported whole:
-/// the long `if` condition (`:60302`) — the five live scene terms (eclipse,
+/// (`NPC.cs:60995-61025`), the moan arms' gate (`:58014`), ported whole:
+/// the long `if` condition (`:60997`) — the five live scene terms (eclipse,
 /// day, statue, surface, graveyard), the event terms (snow-moon 343/350,
 /// goblin invasion 26/27/28/111/471, don't-starve 163/164, pirate invasion
 /// 212-216, martian invasion 381/382/383/385/386/389/391/520), the
 /// unconditional exclusion list (31/294-296/47/67/77/78-80/630/110/120/
 /// 168/181/185/198/199/206/217-220/239/243/254/255/257/258/291-293/379/
 /// 380/464/470/424/73/624), the 631 `ai[2]` and 411 `ai[1]` arms — and the
-/// switch (`:60304-60327`): the case-listed types (409/415/419/425/427-429/
+/// switch (`:60999-61022`): the case-listed types (409/415/419/425/427-429/
 /// 508/524-527/580/582) and 528/529/530/532 break to `return true`, every
 /// other type returns `NPCID.Sets.CritterThatCanTurnOnPlayers[npcID]`
 /// (`NPCID.cs:10436`: 645/639/644/642/643/641/640/299/539/538 — false for
 /// the zombie 3 and the skeleton 21). A condition failure falls through to
-/// `return true` (`:60329`) — the excluded moan types (the mummies 78-80/
+/// `return true` (`:61024`) — the excluded moan types (the mummies 78-80/
 /// 630, the face monster 181, 110, 31/77/291-296) are NOT discouraged even
 /// on a non-eclipse day above the surface. `npcInstance` is never null at
 /// the moan call site, so the null arms fold to the instance reads.
 ///
-/// `is_it_day` is the C# `Main.IsItDay()` (`Main.cs:62825-62832`): false on
+/// `is_it_day` is the C# `Main.IsItDay()` (`Main.cs:64539-64546`): false on
 /// a remix world regardless of the clock, so the caller must fold the seed
 /// check into this argument rather than passing raw `day_time` (B1).
 #[allow(clippy::too_many_arguments)]
@@ -1049,7 +1063,7 @@ pub fn fighter_not_discouraged(
     ai1: f32,
     ai2: f32,
 ) -> bool {
-    // `:60302` — the whole condition, term for term.
+    // `:60997` — the whole condition, term for term.
     let cond = !eclipse
         && is_it_day
         && !spawned_from_statue
@@ -1104,7 +1118,7 @@ pub fn fighter_not_discouraged(
         )
         && (npc_type != 411 || (!(ai1 >= 180.0) && !(ai1 < 90.0)));
     if cond {
-        // `:60304-60327` — the switch: the case-listed types break to the
+        // `:60999-61022` — the switch: the case-listed types break to the
         // tail's `return true`; the default returns the critter set unless
         // the type is 528/529/530/532 (those break too).
         match npc_type {
@@ -1117,13 +1131,13 @@ pub fn fighter_not_discouraged(
             }
         }
     }
-    // `:60329` — the early-exit path: NOT discouraged.
+    // `:61024` — the early-exit path: NOT discouraged.
     true
 }
 
-/// S1-E-21e — `AI_003_Fighters`' ambient moan arms (`NPC.cs:57336-57368`):
+/// S1-E-21e — `AI_003_Fighters`' ambient moan arms (`NPC.cs:58014-58046`):
 /// behind `ai[3] < num57 && DespawnEncouragement_AIStyle3_Fighters_
-/// NotDiscouraged` (`:57336`) and `shimmerTransparency < 1f` (`:57338`),
+/// NotDiscouraged` (`:58014`) and `shimmerTransparency < 1f` (`:58016`),
 /// seven independent `if` arms each roll `Main.rand.Next(N) == 0` on the
 /// `UpdateNPCs` stream (`Main.cs:17767`) and play their legacy cue at the
 /// NPC's position. The arms are NOT else-chained — the type-162
@@ -1137,10 +1151,10 @@ pub fn fighter_not_discouraged(
 /// `not_discouraged` is the caller's
 /// [`fighter_not_discouraged`] — the full
 /// `DespawnEncouragement_AIStyle3_Fighters_NotDiscouraged` port
-/// (`NPC.cs:60300-60330`): the `:60302` condition's event/exclusion terms
+/// (`NPC.cs:60995-61025`): the `:60997` condition's event/exclusion terms
 /// are NOT vacuous for the moan type sets — the mummies 78-80/630, the
 /// face monster 181, and 31/77/110/291-296 sit in the unconditional
-/// exclusion list and reach `return true` (`:60329`) even on a day above
+/// exclusion list and reach `return true` (`:61024`) even on a day above
 /// the surface; the non-excluded types (the zombie 3, the skeleton 21)
 /// fall to the switch's default `CritterThatCanTurnOnPlayers` arm (false
 /// for both), so for them the five live scene terms decide.
@@ -1152,16 +1166,16 @@ pub fn fighter_ambient_moans(
     rng: &mut tr_core::UnifiedRandom,
     play: &mut dyn FnMut(u32, i32, &mut tr_core::UnifiedRandom),
 ) {
-    // `:57336` — `num57` is 60 for every type the arms name (the 120 row's
+    // `:58014` — `num57` is 60 for every type the arms name (the 120 row's
     // 180 cannot reach an arm).
     if !(idle_counter < 60.0 && not_discouraged) {
         return;
     }
-    // `:57338` — the shimmer gate wraps ALL seven arms.
+    // `:58016` — the shimmer gate wraps ALL seven arms.
     if !(shimmer_transparency < 1.0) {
         return;
     }
-    // `:57340-57343` — the zombie/skeleton family's 1000-roll, case 14.
+    // `:58018-58021` — the zombie/skeleton family's 1000-roll, case 14.
     if matches!(
         npc_type,
         3 | 691
@@ -1205,35 +1219,35 @@ pub fn fighter_ambient_moans(
             play(14, 1, rng);
         }
     }
-    // `:57344-57347` — the 489/586 pair's 800-roll, case 14 with the type
+    // `:58022-58025` — the 489/586 pair's 800-roll, case 14 with the type
     // as the Style (the `Next(21, 24)` slot arm).
     if (npc_type == 489 || npc_type == 586) && rng.next_max(800) == 0 {
         play(14, npc_type, rng);
     }
-    // `:57348-57351` — the mummy family's 500-roll, case 26.
+    // `:58026-58029` — the mummy family's 500-roll, case 26.
     if matches!(npc_type, 78 | 79 | 80 | 630) && rng.next_max(500) == 0 {
         play(26, 1, rng);
     }
-    // `:57352-57355` — the vampire's 500-roll, case 29 style 7.
+    // `:58030-58033` — the vampire's 500-roll, case 29 style 7.
     if npc_type == 159 && rng.next_max(500) == 0 {
         play(29, 7, rng);
     }
-    // `:57356-57359` — Frankenstein's own 500-roll, case 29 style 6.
+    // `:58034-58037` — Frankenstein's own 500-roll, case 29 style 6.
     if npc_type == 162 && rng.next_max(500) == 0 {
         play(29, 6, rng);
     }
-    // `:57360-57363` — the face monster's 500-roll, case 29 style 8.
+    // `:58038-58041` — the face monster's 500-roll, case 29 style 8.
     if npc_type == 181 && rng.next_max(500) == 0 {
         play(29, 8, rng);
     }
-    // `:57364-57367` — the armored-bones 269-280 range's 1000-roll, case 14.
+    // `:58042-58045` — the armored-bones 269-280 range's 1000-roll, case 14.
     if (269..=280).contains(&npc_type) && rng.next_max(1000) == 0 {
         play(14, 1, rng);
     }
 }
 
-/// W4-f2 — `NPC.IdleSounds` (`NPC.cs:90075-90208`), called from
-/// `UpdateNPC` at `:90422` immediately BEFORE `AI()`: ONE else-if chain
+/// W4-f2 — `NPC.IdleSounds` (`NPC.cs:91339-91472`), called from
+/// `UpdateNPC` at `:91656` immediately BEFORE `AI()`: ONE else-if chain
 /// of per-type `Main.rand.Next(N) == 0` gates, each playing legacy case
 /// 29 (the Style-is-the-slot zombie bank, `LegacySoundPlayer.cs:
 /// 1008-1050` — the full per-style switch S1-E-21e ported "for the later
@@ -1242,8 +1256,8 @@ pub fn fighter_ambient_moans(
 /// and the FIRST matching arm's gate roll is the only one consumed
 /// (a failed gate draws once and falls out; the later arms' rolls never
 /// run for that type). The `shimmerTransparency > 0` head gate
-/// (`:90077`) wraps the whole chain; arm 6 carries the `base.wet` term
-/// (`:90099`) INSIDE its condition, so a dry 63/64/103 falls through to
+/// (`:91341`) wraps the whole chain; arm 6 carries the `base.wet` term
+/// (`:91363`) INSIDE its condition, so a dry 63/64/103 falls through to
 /// the later arms' type tests (none match those types — the chain ends
 /// draw-free for them).
 ///
@@ -1253,7 +1267,7 @@ pub fn fighter_ambient_moans(
 /// all on the `UpdateNPCs` stream (`Main.cs:17767`). The style-roll
 /// arms (`Next(24, 26)` etc.) draw AFTER the gate roll passed and
 /// BEFORE the play's own guard/pitch (the C#'s argument evaluation
-/// order, `:90081`).
+/// order, `:91345`).
 pub fn idle_sounds(
     npc_type: i32,
     wet: bool,
@@ -1261,34 +1275,34 @@ pub fn idle_sounds(
     rng: &mut tr_core::UnifiedRandom,
     play: &mut dyn FnMut(u32, i32, &mut tr_core::UnifiedRandom),
 ) {
-    // `:90077` — the shimmered state silences the whole chain.
+    // `:91341` — the shimmered state silences the whole chain.
     if shimmer_transparency > 0.0 {
         return;
     }
-    // `:90079-90082` — the Hungry pair's 900-roll, styles Next(24, 26).
+    // `:91343-91346` — the Hungry pair's 900-roll, styles Next(24, 26).
     if (npc_type == 239 || npc_type == 240) && rng.next_max(900) == 0 {
         let style = rng.next_range(24, 26);
         play(29, style, rng);
     }
-    // `:90083-90086` — the 62/156 pair's 700-roll, Next(26, 30).
+    // `:91347-91350` — the 62/156 pair's 700-roll, Next(26, 30).
     else if (npc_type == 62 || npc_type == 156) && rng.next_max(700) == 0 {
         let style = rng.next_range(26, 30);
         play(29, style, rng);
     }
-    // `:90087-90090` — type 177's 600-roll, Next(30, 32).
+    // `:91351-91354` — type 177's 600-roll, Next(30, 32).
     else if npc_type == 177 && rng.next_max(600) == 0 {
         let style = rng.next_range(30, 32);
         play(29, style, rng);
     }
-    // `:90091-90094` — type 226's 800-roll, pinned style 32.
+    // `:91355-91358` — type 226's 800-roll, pinned style 32.
     else if npc_type == 226 && rng.next_max(800) == 0 {
         play(29, 32, rng);
     }
-    // `:90095-90098` — type 153's 1000-roll, pinned style 33.
+    // `:91359-91362` — type 153's 1000-roll, pinned style 33.
     else if npc_type == 153 && rng.next_max(1000) == 0 {
         play(29, 33, rng);
     }
-    // `:90099-90102` — the wet 63/64/103 trio's 1000-roll, Next(34, 36).
+    // `:91363-91366` — the wet 63/64/103 trio's 1000-roll, Next(34, 36).
     // The `base.wet` term is INSIDE the condition: a dry trio member
     // falls through (no later arm names those types — zero further draws).
     else if wet && (npc_type == 63 || npc_type == 64 || npc_type == 103)
@@ -1297,130 +1311,130 @@ pub fn idle_sounds(
         let style = rng.next_range(34, 36);
         play(29, style, rng);
     }
-    // `:90103-90106` — the 198/199 pair's 1000-roll, Next(36, 38).
+    // `:91367-91370` — the 198/199 pair's 1000-roll, Next(36, 38).
     else if (npc_type == 198 || npc_type == 199) && rng.next_max(1000) == 0 {
         let style = rng.next_range(36, 38);
         play(29, style, rng);
     }
-    // `:90107-90110` — the 170/180/171 trio's 600-roll, Next(38, 41).
+    // `:91371-91374` — the 170/180/171 trio's 600-roll, Next(38, 41).
     else if (npc_type == 170 || npc_type == 180 || npc_type == 171)
         && rng.next_max(600) == 0
     {
         let style = rng.next_range(38, 41);
         play(29, style, rng);
     }
-    // `:90111-90114` — the Angry Nimbus's 700-roll, Next(41, 44).
+    // `:91375-91378` — the Angry Nimbus's 700-roll, Next(41, 44).
     else if npc_type == 250 && rng.next_max(700) == 0 {
         let style = rng.next_range(41, 44);
         play(29, style, rng);
     }
-    // `:90115-90118` — type 580's 800-roll, pinned style 44.
+    // `:91379-91382` — type 580's 800-roll, pinned style 44.
     else if npc_type == 580 && rng.next_max(800) == 0 {
         play(29, 44, rng);
     }
-    // `:90119-90122` — type 582's 800-roll, pinned style 44.
+    // `:91383-91386` — type 582's 800-roll, pinned style 44.
     else if npc_type == 582 && rng.next_max(800) == 0 {
         play(29, 44, rng);
     }
-    // `:90123-90126` — type 581's 800-roll, Next(44, 47).
+    // `:91387-91390` — type 581's 800-roll, Next(44, 47).
     else if npc_type == 581 && rng.next_max(800) == 0 {
         let style = rng.next_range(44, 47);
         play(29, style, rng);
     }
-    // `:90127-90130` — type 508's 800-roll, pinned style 44.
+    // `:91391-91394` — type 508's 800-roll, pinned style 44.
     else if npc_type == 508 && rng.next_max(800) == 0 {
         play(29, 44, rng);
     }
-    // `:90131-90134` — type 509's 800-roll, Next(44, 47).
+    // `:91395-91398` — type 509's 800-roll, Next(44, 47).
     else if npc_type == 509 && rng.next_max(800) == 0 {
         let style = rng.next_range(44, 47);
         play(29, style, rng);
     }
-    // `:90135-90138` — type 494's 600-roll, pinned style 47.
+    // `:91399-91402` — type 494's 600-roll, pinned style 47.
     else if npc_type == 494 && rng.next_max(600) == 0 {
         play(29, 47, rng);
     }
-    // `:90139-90142` — the Deadly Sphere's 700-roll, Next(48, 50).
+    // `:91403-91406` — the Deadly Sphere's 700-roll, Next(48, 50).
     else if npc_type == 467 && rng.next_max(700) == 0 {
         let style = rng.next_range(48, 50);
         play(29, style, rng);
     }
-    // `:90143-90146` — type 468's 700-roll, Next(50, 53).
+    // `:91407-91410` — type 468's 700-roll, Next(50, 53).
     else if npc_type == 468 && rng.next_max(700) == 0 {
         let style = rng.next_range(50, 53);
         play(29, style, rng);
     }
-    // `:90147-90150` — the Dungeon Spirit's 400-roll, Next(53, 55).
+    // `:91411-91414` — the Dungeon Spirit's 400-roll, Next(53, 55).
     else if npc_type == 288 && rng.next_max(400) == 0 {
         let style = rng.next_range(53, 55);
         play(29, style, rng);
     }
-    // `:90151-90154` — the 524-527 quartet's 700-roll, Next(55, 57).
+    // `:91415-91418` — the 524-527 quartet's 700-roll, Next(55, 57).
     else if (npc_type == 524 || npc_type == 525 || npc_type == 526 || npc_type == 527)
         && rng.next_max(700) == 0
     {
         let style = rng.next_range(55, 57);
         play(29, style, rng);
     }
-    // `:90155-90158` — the 496/497 pair's 600-roll, Next(57, 59).
+    // `:91419-91422` — the 496/497 pair's 600-roll, Next(57, 59).
     else if (npc_type == 496 || npc_type == 497) && rng.next_max(600) == 0 {
         let style = rng.next_range(57, 59);
         play(29, style, rng);
     }
-    // `:90159-90162` — type 389's 800-roll, Next(59, 61).
+    // `:91423-91426` — type 389's 800-roll, Next(59, 61).
     else if npc_type == 389 && rng.next_max(800) == 0 {
         let style = rng.next_range(59, 61);
         play(29, style, rng);
     }
-    // `:90163-90166` — the Goblin Summoner's 600-roll, Next(61, 63).
+    // `:91427-91430` — the Goblin Summoner's 600-roll, Next(61, 63).
     else if npc_type == 471 && rng.next_max(600) == 0 {
         let style = rng.next_range(61, 63);
         play(29, style, rng);
     }
-    // `:90167-90170` — type 482's 600-roll, Next(63, 66).
+    // `:91431-91434` — type 482's 600-roll, Next(63, 66).
     else if npc_type == 482 && rng.next_max(600) == 0 {
         let style = rng.next_range(63, 66);
         play(29, style, rng);
     }
-    // `:90171-90174` — the Martian Drone's 700-roll, Next(66, 69).
+    // `:91435-91438` — the Martian Drone's 700-roll, Next(66, 69).
     else if npc_type == 388 && rng.next_max(700) == 0 {
         let style = rng.next_range(66, 69);
         play(29, style, rng);
     }
-    // `:90175-90178` — the Martian Walker's 800-roll, Next(69, 73).
+    // `:91439-91442` — the Martian Walker's 800-roll, Next(69, 73).
     else if npc_type == 520 && rng.next_max(800) == 0 {
         let style = rng.next_range(69, 73);
         play(29, style, rng);
     }
-    // `:90179-90182` — Mothron's 600-roll, pinned style 73.
+    // `:91443-91446` — Mothron's 600-roll, pinned style 73.
     else if npc_type == 477 && rng.next_max(600) == 0 {
         play(29, 73, rng);
     }
-    // `:90183-90186` — type 258's 700-roll, Next(74, 78).
+    // `:91447-91450` — type 258's 700-roll, Next(74, 78).
     else if npc_type == 258 && rng.next_max(700) == 0 {
         let style = rng.next_range(74, 78);
         play(29, style, rng);
     }
-    // `:90187-90190` — type 252's 700-roll, pinned style 78.
+    // `:91451-91454` — type 252's 700-roll, pinned style 78.
     else if npc_type == 252 && rng.next_max(700) == 0 {
         play(29, 78, rng);
     }
-    // `:90191-90194` — type 469's 700-roll, Next(79, 81).
+    // `:91455-91458` — type 469's 700-roll, Next(79, 81).
     else if npc_type == 469 && rng.next_max(700) == 0 {
         let style = rng.next_range(79, 81);
         play(29, style, rng);
     }
-    // `:90195-90198` — the 253/82 pair's 700-roll, Next(81, 84).
+    // `:91459-91462` — the 253/82 pair's 700-roll, Next(81, 84).
     else if (npc_type == 253 || npc_type == 82) && rng.next_max(700) == 0 {
         let style = rng.next_range(81, 84);
         play(29, style, rng);
     }
-    // `:90199-90202` — the 498-506 range's 600-roll, Next(84, 86).
+    // `:91463-91466` — the 498-506 range's 600-roll, Next(84, 86).
     else if (498..=506).contains(&npc_type) && rng.next_max(600) == 0 {
         let style = rng.next_range(84, 86);
         play(29, style, rng);
     }
-    // `:90203-90206` — the Scutlix's 700-roll, Next(86, 87) (a one-slot
+    // `:91467-91470` — the Scutlix's 700-roll, Next(86, 87) (a one-slot
     // range — the draw still happens, `UnifiedRandom.cs:126-130`).
     else if npc_type == 391 && rng.next_max(700) == 0 {
         let style = rng.next_range(86, 87);
@@ -1429,7 +1443,7 @@ pub fn idle_sounds(
 }
 
 /// W4-f2 — the `Collision_WaterCollision` splash state
-/// (`NPC.cs:93052-93275`), the `Entity` wet flags the pass reads/writes.
+/// (`NPC.cs:94335-94558`), the `Entity` wet flags the pass reads/writes.
 /// Kept as a plain snapshot so the pass stays a pure fn of its inputs
 /// (the `idle_sounds` shape); the sim copies the `Npc` fields in and the
 /// mutated state back out.
@@ -1446,7 +1460,7 @@ pub struct WaterWetState {
     pub lava_wet: bool,
     pub honey_wet: bool,
     pub shimmer_wet: bool,
-    /// `Entity.velocity.X` — the exit edge halves it (`NPC.cs:93179`,
+    /// `Entity.velocity.X` — the exit edge halves it (`NPC.cs:94462`,
     /// BEFORE the wet clear + the splash arms). e9b's wiring write,
     /// adopted into the pure pass (research/94 §9): the sim snapshots
     /// `Npc::vx` in and copies it back out; only the exit edge writes.
@@ -1454,21 +1468,21 @@ pub struct WaterWetState {
 }
 
 /// W4-f2 — `NPC.Collision_WaterCollision`'s splash-cue half
-/// (`NPC.cs:93052-93275`, called from `UpdateCollision` `:92526` AFTER
+/// (`NPC.cs:94335-94558`, called from `UpdateCollision` `:93809` AFTER
 /// `AI()`): the entry/exit edges arm the `wetCount` 10-tick cooldown and
 /// play legacy case 19 (`LegacySoundPlayer.cs:871-910` — the
 /// `splash_case19` styles-4/5 arms S1-E-21f ported for THIS wave).
 ///
-/// The never-wet head gate (`:93055`) zeroes `wetCount` and forces
+/// The never-wet head gate (`:94338`) zeroes `wetCount` and forces
 /// `lava = false` for its kinds/styles; aiStyle 116 pins `wetCount` to
-/// 10 every tick (`:93077-93080`). The entry edge (`flag && !wet &&
-/// wetCount == 0`, `:93087`) plays shimmer 4 / honey 1 / water 0 / lava
-/// 1; the exit edge (`!flag && wet && wetCount == 0`, `:93185`) plays
+/// 10 every tick (`:94360-94363`). The entry edge (`flag && !wet &&
+/// wetCount == 0`, `:94368`) plays shimmer 4 / honey 1 / water 0 / lava
+/// 1; the exit edge (`!flag && wet && wetCount == 0`, `:94468`) plays
 /// shimmer 5 / honey 1 / water 0 / lava 1 — the exit arms read the OLD
 /// per-liquid latches. The per-liquid kind/noGravity exclusion gates
 /// ride each arm; BOTH exit gates drop the `type != 147` term their
-/// entry twins carry — the exit-lava gate (`:93267` vs `:93169`) and the
-/// exit-WATER gate (`:93250` vs `:93152`, the reconcile finding,
+/// entry twins carry — the exit-lava gate (`:94550` vs `:94452`) and the
+/// exit-WATER gate (`:94533` vs `:94435`, the reconcile finding,
 /// research/94 §6) — the C# quirks kept verbatim.
 ///
 /// RNG: the pass itself draws NOTHING — the case-19 pitch draw rides the
@@ -1481,17 +1495,40 @@ pub struct WaterWetState {
 /// gate-then-draw order (`LegacySoundPlayer.cs:411-436`, then `:872-874`,
 /// then `:884/888`) with NO extra draw on an out-of-range/muted or
 /// playing-slot refusal.
-/// The dust bursts (`:93096-93118` etc.) are the documented visual skip
-/// (the dust lanes' territory, the E21f player-splash precedent); the
-/// exit velocity.X halving (`:93179`) rides [`WaterWetState::vx`] (the
-/// e9b union, research/94 §9); the type-620 exit jump (`:93181-93184`) is
+/// The dust bursts (`:94379-94401` etc.) are the documented visual skip
+/// (the dust lanes' territory, the E21f player-splash precedent). RNG
+/// consequence (a19-asound-water-12): the C# runs the burst BEFORE each
+/// `PlaySound` — `Dust.NewDust` plus, on the shimmer arms, one
+/// `Main.rand.Next(6)` per particle (`:94386`/`:94484`), i.e. dozens of
+/// `npcs_rng` draws per water-touch tick — so the port's per-tick stream
+/// diverges from vanilla on those ticks; among the SOUND draws the
+/// relative order is preserved. Replaying the burst needs the dust lane
+/// (and the `npcs_rng` handle in this signature); the divergence is
+/// recorded in research/94 §4. The
+/// exit velocity.X halving (`:94462`) rides [`WaterWetState::vx`] (the
+/// e9b union, research/94 §9); the type-620 exit jump (`:94464-94467`) is
 /// [`water_exit_jump`], applied by the sim caller at the exit edge (the
 /// 620 kind is ported; its aiStyle-107 target machine is not).
 ///
 /// `wet_now`/`honey_now`/`shimmer_now` are THIS tick's
 /// `Collision.WetCollision` results (`npc_ai_slime::wet_collision`);
 /// `lava` is the `Collision_LavaCollision` result with the type-441
-/// refusal (`:93318-93321`) already applied by the caller.
+/// refusal (`:94601-94604`) already applied by the caller.
+/// `Collision_WaterCollision`'s never-wet head gate (`NPC.cs:94338-94343`):
+/// the kind/style `ai[0]` list that refuses every wet latch (its own dust
+/// body included). Shared by the emitter and the pre-AI wet stamp
+/// (a05-S05-108-3), so the two cannot disagree.
+pub fn never_wet(npc_type: i32, ai_style: i32, ai0: f32) -> bool {
+    (npc_type == 690 && ai0 == 0.0)
+        || npc_type == 72
+        || ai_style == 21
+        || ai_style == 67
+        || npc_type == 376
+        || npc_type == 579
+        || npc_type == 541
+        || (ai_style == 7 && ai0 == 25.0)
+}
+
 pub fn water_collision_sounds(
     npc_type: i32,
     ai_style: i32,
@@ -1504,15 +1541,8 @@ pub fn water_collision_sounds(
     lava: bool,
     play: &mut dyn FnMut(i32),
 ) {
-    // `:93055-93060` — the never-wet head gate.
-    let never_wet = (npc_type == 690 && ai0 == 0.0)
-        || npc_type == 72
-        || ai_style == 21
-        || ai_style == 67
-        || npc_type == 376
-        || npc_type == 579
-        || npc_type == 541
-        || (ai_style == 7 && ai0 == 25.0);
+    // `:94338-94343` - the never-wet head gate.
+    let never_wet = never_wet(npc_type, ai_style, ai0);
     let mut lava = lava;
     let flag;
     if never_wet {
@@ -1520,7 +1550,7 @@ pub fn water_collision_sounds(
         state.wet_count = 0;
         lava = false;
     } else {
-        // `:93063-93075` — WetCollision + the honey/shimmer latches.
+        // `:94346-94359` — WetCollision + the honey/shimmer latches.
         flag = wet_now;
         if honey_now {
             state.honey_wet = true;
@@ -1529,12 +1559,12 @@ pub fn water_collision_sounds(
             state.shimmer_wet = true;
         }
     }
-    // `:93077-93080` — aiStyle 116 pins the cooldown.
+    // `:94360-94363` — aiStyle 116 pins the cooldown.
     if ai_style == 116 {
         state.wet_count = 10;
     }
-    // The shared water/shimmer exclusion gate (`:93119`/`:93152`/
-    // `:93217`/`:93250`): the long kind/style list OR the type-615
+    // The shared water/shimmer exclusion gate (`:94402`/`:94435`/
+    // `:94500`/`:94533`): the long kind/style list OR the type-615
     // override. The honey/lava gates use the shorter list (no 376/579/
     // 362/364/361/445/68 terms).
     let water_gate = (npc_type != 376
@@ -1561,8 +1591,8 @@ pub fn water_collision_sounds(
         && npc_type != 300
         && ai_style != 39
         && !no_gravity;
-    // W4-f2 reconcile (research/94 §6) — the exit-WATER gate (`:93250`)
-    // DROPS the `type != 147` term its entry twin (`:93152`) carries —
+    // W4-f2 reconcile (research/94 §6) — the exit-WATER gate (`:94533`)
+    // DROPS the `type != 147` term its entry twin (`:94435`) carries —
     // the SECOND 147-quirk (both e9 and the original f2 pass reused the
     // entry gate here). Latent in practice (147 Pinky is aiStyle 1,
     // excluded everywhere) but kept verbatim like the lava twin.
@@ -1581,8 +1611,8 @@ pub fn water_collision_sounds(
         && npc_type != 445
         && !no_gravity)
         || npc_type == 615;
-    // The entry-lava gate (`:93169`) carries `type != 147`; the exit-lava
-    // gate (`:93267`) drops it — two distinct gates, kept verbatim.
+    // The entry-lava gate (`:94452`) carries `type != 147`; the exit-lava
+    // gate (`:94550`) drops it — two distinct gates, kept verbatim.
     let lava_entry_gate = ai_style != 1
         && npc_type != 1
         && npc_type != 16
@@ -1599,65 +1629,65 @@ pub fn water_collision_sounds(
         && ai_style != 39
         && !no_gravity;
     if flag {
-        // `:93087-93175` — the entry edge.
+        // `:94368-94458` — the entry edge.
         if !state.wet && state.wet_count == 0 {
             state.wet_count = 10;
             if !lava {
                 if state.shimmer_wet {
                     if npc_type != 617 && npc_type != 616 && npc_type != 625 {
                         if water_gate {
-                            play(4); // `:93121`
+                            play(4); // `:94404`
                         }
                     }
                 } else if state.honey_wet {
                     if honey_gate {
-                        play(1); // `:93138` — the default Style 1
+                        play(1); // `:94421` — the default Style 1
                     }
                 } else if npc_type != 617 && npc_type != 616 && npc_type != 625 {
                     if water_gate {
-                        play(0); // `:93154`
+                        play(0); // `:94437`
                     }
                 }
             } else if lava_entry_gate {
-                play(1); // `:93171` — the lava arm, default Style 1
+                play(1); // `:94454` — the lava arm, default Style 1
             }
         }
-        state.wet = true; // `:93175`
+        state.wet = true; // `:94458`
     } else if state.wet {
-        // `:93177-93272` — the exit edge. The velocity halving
-        // (`:93179`) runs FIRST, before the wet clear + the arms (e9b's
+        // `:94460-94555` — the exit edge. The velocity halving
+        // (`:94462`) runs FIRST, before the wet clear + the arms (e9b's
         // wiring write, adopted into the pass — research/94 §9); the
-        // type-620 jump (`:93181-93184`) is staged as [`water_exit_jump`]
+        // type-620 jump (`:94464-94467`) is staged as [`water_exit_jump`]
         // (the 620 kind is unported — research/94 §8a).
-        state.vx *= 0.5; // `:93179`
-        state.wet = false; // `:93180`
+        state.vx *= 0.5; // `:94462`
+        state.wet = false; // `:94463`
         if state.wet_count == 0 {
             state.wet_count = 10;
             if !state.lava_wet {
                 if state.shimmer_wet {
                     if npc_type != 617 && npc_type != 616 && npc_type != 625 {
                         if water_gate {
-                            play(5); // `:93219`
+                            play(5); // `:94502`
                         }
                     }
                 } else if state.honey_wet {
                     if honey_gate {
-                        play(1); // `:93236`
+                        play(1); // `:94519`
                     }
                 } else if npc_type != 617 && npc_type != 616 && npc_type != 625 {
                     if water_exit_gate {
-                        play(0); // `:93252` — the gate at `:93250` drops 147
+                        play(0); // `:94535` — the gate at `:94533` drops 147
                     }
                 }
             } else if lava_exit_gate {
-                play(1); // `:93269`
+                play(1); // `:94552`
             }
         }
     }
 }
 
 /// W4-f2 doc-sweep (research/94 §8a) — the type-620 water-exit jump
-/// (`NPC.cs:93181-93184`, inside `Collision_WaterCollision`'s exit edge
+/// (`NPC.cs:94464-94467`, inside `Collision_WaterCollision`'s exit edge
 /// AFTER the velocity.X halving + wet clear, BEFORE the wetCount check):
 /// `if (type == 620 && GetTargetData().Center.Y < base.Center.Y)
 /// velocity.Y -= 8f` — the GoblinShark leaps when its target sits ABOVE
@@ -1671,7 +1701,7 @@ pub fn water_collision_sounds(
 /// do NOT jump. RNG-free.
 pub fn water_exit_jump(npc_type: i32, target_center_y: f32, center_y: f32) -> f32 {
     if npc_type == 620 && target_center_y < center_y {
-        -8.0 // `:93183`
+        -8.0 // `:94466`
     } else {
         0.0
     }
@@ -1695,10 +1725,10 @@ pub fn water_collision_tail(state: &mut WaterWetState) {
     }
 }
 
-/// `Main.cs:58741-58759`'s thunder strike tick (the `currentDayRateIteration
+/// `Main.cs:60374-60396`'s thunder strike tick (the `currentDayRateIteration
 /// == 0` arm of `UpdateWeather`): decrements `thunder_delay` and, on the tick
 /// it reaches 0, returns the cue position — or `None` when the focus/skip gate
-/// (`Main.cs:58759`) blocks it. The flash math stays in `rain.rs`.
+/// (`Main.cs:60393`) blocks it. The flash math stays in `rain.rs`.
 pub fn thunder_strike(
     thunder_delay: &mut i32,
     thunder_distance: i32,
@@ -1722,25 +1752,27 @@ pub fn thunder_strike(
         world_surface_px,
     );
     // The gate is `FocusHelper.UpdateBackgroundThunder && !thunderSkipSound`
-    // (`Main.cs:58759`); the port's unfocused-window handling is pinned off
-    // (BG-20's deviation), so the focus half reduces to the focused default.
+    // (`Main.cs:60393`); the port's unfocused-window handling is pinned off
+    // (BG-20's deviation), so the focus half reduces to the focused default
+    // (`FocusHelper.UpdateBackgroundThunder` is `true` while focused,
+    // `FocusHelper.cs:77-81`).
     if !thunder_plays_when_focused(true, weather.thunder_skip_sound) {
         return None;
     }
     Some((x, y))
 }
 
-/// One `Main.Ambience` liquid-loop decision (`Main.cs:13475-13508` +
+/// One `Main.Ambience` liquid-loop decision (`Main.cs:13739-13782` +
 /// `LegacySoundPlayer.PlaySound`'s `:360-435` head + cases 34/35
-/// `:1249-1307`). The caller runs it every ¼ s (`Main.ambientCounter`'s
-/// 15-tick gate, `Main.cs:13468-13473`) and feeds the result to
+/// `:1256-1307`). The caller runs it every ¼ s (`Main.ambientCounter`'s
+/// 15-tick gate, `Main.cs:13741-13746`) and feeds the result to
 /// `Audio::set_liquid_loop`.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct LiquidLoopUpdate {
     /// The `SoundInstanceLiquid[n]` slot: true while the loop plays.
     pub playing: bool,
     /// The C# `(int)` truncations of the `PlaySound(34/35, x, y, strength)`
-    /// call (`Main.cs:13477`/`:13500`) — -1 keeps the 2D arm.
+    /// call (`Main.cs:13750`/`:13773`) — -1 keeps the 2D arm.
     pub x: i32,
     pub y: i32,
     pub strength: i32,
@@ -1760,20 +1792,20 @@ pub struct LiquidLoopUpdate {
 /// the lavafall arm). `triple` is `(strength, x, y)` — the App store order;
 /// `lava` is `Main.ambientLava(X/Y/Strength)` in the same order, read only
 /// by channel 1. `screen_center` is `Main.screenPosition + (screenWidth/2,
-/// screenHeight/2)` with the int halving (`Main.cs:13488-13489`),
+/// screenHeight/2)` with the int halving (`Main.cs:13761-13762`),
 /// `camera_center` is `Main.Camera.Center` (the attenuation origin,
 /// `LegacySoundPlayer.cs:390`). `ambient_volume` is `Main.ambientVolume`;
-/// `game_menu` zeroes it (`:420-423` — `FocusHelper.QuietAmbientSounds` is
+/// `game_menu` zeroes it (`:419-423` — `FocusHelper.QuietAmbientSounds` is
 /// pinned false, the BG-20 deviation). `playing` is the slot's current
 /// state (`SoundInstanceLiquid[n] != null && State == Playing`);
 /// `shimmer_alpha` is `Main.shimmerAlpha` (the `1 - shimmerAlpha` factor
-/// of cases 34/35, `:1256`/`:1286`).
+/// of cases 34/35, `:1265`/`:1297`).
 ///
-/// The lavafall arm's position pick (`Main.cs:13488-13496`): the Manhattan
+/// The lavafall arm's position pick (`Main.cs:13761-13769`): the Manhattan
 /// distances of the pooled-lava and lavafall triples to the screen centre
 /// decide which position plays; the strength is ALWAYS the sum
-/// `ambientLavafallStrength + ambientLavaStrength` (`:13497`). The play
-/// gate is the LAVAFALL strength alone (`:13498`), so pooled lava with no
+/// `ambientLavafallStrength + ambientLavaStrength` (`:13770`). The play
+/// gate is the LAVAFALL strength alone (`:13771`), so pooled lava with no
 /// lavafall takes the stop arm.
 ///
 /// The per-channel volume walk delegates to the shared pure
@@ -1793,7 +1825,7 @@ pub fn liquid_loop_update(
 ) -> LiquidLoopUpdate {
     let (mut strength, mut x, mut y) = triple;
     if channel == 1 {
-        // `Main.cs:13488-13497`: the Manhattan pick + the strength sum.
+        // `Main.cs:13761-13770`: the Manhattan pick + the strength sum.
         let d_lava = (lava.1 - screen_center.0).abs() + (lava.2 - screen_center.1).abs();
         let d_fall = (x - screen_center.0).abs() + (y - screen_center.1).abs();
         if d_fall < d_lava {
@@ -1805,7 +1837,7 @@ pub fn liquid_loop_update(
         }
         strength = triple.0 + lava.0;
     }
-    // The `(int)` casts of the PlaySound call (`Main.cs:13477`/`:13500`).
+    // The `(int)` casts of the PlaySound call (`Main.cs:13750`/`:13773`).
     let (xi, yi, si) = (x as i32, y as i32, strength as i32);
     let stop = LiquidLoopUpdate {
         playing: false,
@@ -1815,10 +1847,10 @@ pub fn liquid_loop_update(
         volume_pan: None,
         pitch: None,
     };
-    // The play gate: the channel's OWN strength (`:13475`/`:13498`) — the
+    // The play gate: the channel's OWN strength (`:13748`/`:13771`) — the
     // lavafall arm's summed strength only rides the PlaySound argument.
     // The else arm plays a zero-strength stop only while the loop was live
-    // (`_isWaterfallMusicPlaying`, `:13482-13486`); stopping an already
+    // (`_isWaterfallMusicPlaying`, `:13755-13760`); stopping an already
     // stopped slot is a no-op, so the port folds both into the stop record.
     if triple.0 <= 0.0 {
         return stop;
@@ -1871,15 +1903,15 @@ pub fn liquid_loop_update(
 mod tests {
     use super::*;
 
-    /// `Main.cs:13477` + `LegacySoundPlayer.cs:390-396`/`:1251-1256`: the
-    /// waterfall play truncates the triple to ints BEFORE the attenuation
-    /// (the position is `(int)x, (int)y`), the pan divides by
-    /// `MaxWorldViewSize.X * 0.5` = 960 (NOT the live screen width), and
-    /// the volume is atten × min(strength/50, 1) × 0.2 × (1 - shimmerAlpha).
+    /// `Main.cs:13739-13782`: the waterfall wrapper's own arms — the
+    /// `(int)` truncation of the triple, the strength gate and the slot/pitch
+    /// bookkeeping. The attenuation/pan/volume maths is `sound.rs`'s
+    /// (`liquid_ambience_plays_the_triple_with_int_truncation` /
+    /// `liquid_ambience_pan_rides_the_fixed_1920_view`, a19-asound-tests-1-12)
+    /// and is not re-pinned here.
     #[test]
     fn the_waterfall_loop_truncates_and_pans_against_the_1920_view() {
-        // Strength 30.9 → (int)30; position (168.7, 168.2) → (168, 168);
-        // camera at (0, 0): dist = sqrt(2)·168, dx = 168.
+        // Strength 30.9 → (int)30; position (168.7, 168.2) → (168, 168).
         let u = liquid_loop_update(
             0,
             (30.9, 168.7, 168.2),
@@ -1893,12 +1925,7 @@ mod tests {
         );
         assert_eq!((u.x, u.y, u.strength), (168, 168, 30));
         assert!(u.playing);
-        let dist = (168.0f32 * 168.0 + 168.0 * 168.0).sqrt();
-        let expected = (1.0 - dist / 2500.0) * (30.0 / 50.0) * 0.2;
-        let (volume, pan) = u.volume_pan.expect("in range");
-        assert!((volume - expected).abs() < 1e-6);
-        // The 960 divisor: 168/960, not 168/(screen/2).
-        assert!((pan - 168.0 / 960.0).abs() < 1e-6);
+        assert!(u.volume_pan.is_some(), "in range");
         // Fresh create: no pitch write (`:1272-1275`).
         assert_eq!(u.pitch, None);
         // The re-volume arm sets Pitch = -0.2 (`:1268`).
@@ -1953,6 +1980,27 @@ mod tests {
         );
         assert!(!u.playing);
         assert_eq!(u.volume_pan, None);
+        // a19-asound-tests-1-2 — the xi == -1 leg (`:1257-1262`) needs a
+        // POSITIVE-strength triple: the sentinel gives the 2D attenuation
+        // (volume > 0) and must still take the stop record.
+        let sentinel = liquid_loop_update(
+            0,
+            (30.0, -1.0, -1.0),
+            (0.0, -1.0, -1.0),
+            (0.0, 0.0),
+            (0.0, 0.0),
+            1.0,
+            false,
+            true,
+            0.0,
+        );
+        assert!(!sentinel.playing);
+        assert_eq!(sentinel.volume_pan, None);
+        assert_eq!(
+            (sentinel.x, sentinel.y, sentinel.strength),
+            (-1, -1, 30),
+            "the stop record keeps the truncated sentinel position"
+        );
     }
 
     /// `Main.cs:13488-13497`: the lavafall arm picks the position by the
@@ -1975,10 +2023,7 @@ mod tests {
             0.0,
         );
         assert_eq!((u.x, u.y, u.strength), (100, 0, 50));
-        let (volume, pan) = u.volume_pan.expect("in range");
-        let expected = (1.0 - 100.0 / 2500.0) * 1.0 * 0.65;
-        assert!((volume - expected).abs() < 1e-6);
-        assert!((pan - 100.0 / 960.0).abs() < 1e-6);
+        assert!(u.volume_pan.is_some(), "in range");
         // The lavafall position wins when it is nearer.
         let v = liquid_loop_update(
             1,
@@ -2026,9 +2071,11 @@ mod tests {
         assert_eq!(again.pitch, Some(0.0));
     }
 
-    /// `LegacySoundPlayer.cs:417-423`: the menu zeroes the ambient scale
-    /// (the `Main.gameMenu` arm), so the loop stops; the shimmer factor
-    /// (`:1256`) scales the volume down without stopping until it hits 0.
+    /// The wrapper's forwarding of `Main.gameMenu` / `Main.shimmerAlpha`
+    /// into the stop record (the scaling maths itself is `sound.rs`'s
+    /// `liquid_ambience_scales_with_the_slider_menu_and_shimmer`,
+    /// a19-asound-tests-1-12): the menu zeroes the ambient scale and full
+    /// shimmer mutes the loop, so both compose to the stop record.
     #[test]
     fn the_menu_mutes_and_the_shimmer_factor_scales_the_loop() {
         let near = (40.0, 100.0, 0.0);
@@ -2037,15 +2084,6 @@ mod tests {
         );
         assert!(!menu.playing);
         assert_eq!(menu.volume_pan, None);
-        let full = liquid_loop_update(
-            0, near, (0.0, -1.0, -1.0), (0.0, 0.0), (0.0, 0.0), 1.0, false, false, 0.0,
-        );
-        let shimmered = liquid_loop_update(
-            0, near, (0.0, -1.0, -1.0), (0.0, 0.0), (0.0, 0.0), 1.0, false, false, 0.5,
-        );
-        let (v_full, _) = full.volume_pan.unwrap();
-        let (v_half, _) = shimmered.volume_pan.unwrap();
-        assert!((v_half - v_full * 0.5).abs() < 1e-6);
         // Full shimmer (alpha 1) stops the loop outright.
         let muted = liquid_loop_update(
             0, near, (0.0, -1.0, -1.0), (0.0, 0.0), (0.0, 0.0), 1.0, false, true, 1.0,
@@ -2095,7 +2133,7 @@ mod tests {
     /// TAIL-ACTIVATION-2 (research/141 §8.1) — the landed roster lanes'
     /// ambient-key census witness, table-side (WRITTEN NOT RUN; the
     /// kinds live on d42/f42, not this base). The `IdleSounds` ladder
-    /// names the antlion trio (580/581/582, `:90115-90126`) but NEVER the
+    /// names the antlion trio (580/581/582, `:91379-91390`) but NEVER the
     /// buried Antlion 69 — f42's rowed 69 draws nothing through the idle
     /// seam, while d42's WalkingAntlion 580 / LarvaeAntlion 582 pin slot
     /// 44 and f42's FlyingAntlion 581 ranges Next(44, 47). The
@@ -2117,9 +2155,9 @@ mod tests {
         );
         assert_eq!(rolls.calls, 0, "69 is outside the critter table");
         // The d42 critter rows: the Owl 611 hoots only at night
-        // (`:92249`, Next(700), case 46); the Seagull 602/603 pair only
-        // by day (`:92253`, Next(1200), case 44); the Rat 610 any time
-        // (`:92337`, Next(1800), case 33). The day-gated arms draw
+        // (`:93511`, Next(700), case 46); the Seagull 602/603 pair only
+        // by day (`:93515`, Next(1200), case 44); the Rat 610 any time
+        // (`:93604`, Next(1800), case 33). The day-gated arms draw
         // NOTHING off-gate (the `&&` short-circuit precedes the roll).
         let mut rolls = Rolls::new();
         assert_eq!(
@@ -2187,8 +2225,8 @@ mod tests {
         // cloudAlpha*2 = 1.0 → the strong track owns the split at full ramp.
         let (strong, inside, v) = blizzard_loop_volumes(true, 0.5, 1.0, 1.0);
         assert_eq!((strong, inside, v), (1.0, 0.0, 1.0));
-        // Half ramp, half clouds: the ramp runs first (`:210` then `:211`),
-        // so 0.5 → 0.51 and the split 0.5 gives 0.255 strong / 0.245 inside.
+        // Half ramp, half clouds: the ramp runs first (`:256` then `:257`),
+        // so 0.5 → 0.51 and the split 0.5 gives 0.255 strong / 0.255 inside.
         let (strong, inside, ramped) = blizzard_loop_volumes(true, 0.25, 1.0, 0.5);
         assert!((ramped - 0.51).abs() < 1e-6, "ramped {ramped}");
         assert!((strong - 0.51 * 0.5).abs() < 1e-6, "strong {strong}");
@@ -2198,7 +2236,7 @@ mod tests {
         assert!((strong - 0.4).abs() < 1e-6);
         assert!((inside - 0.6).abs() < 1e-6);
         // Off: the ramp walks down and the pair keeps playing through the
-        // 100-frame fade (`:210-227`); the mute lands only at volume 0.
+        // 100-frame fade (`:256-273`); the mute lands only at volume 0.
         let (strong, inside, v) = blizzard_loop_volumes(false, 0.5, 1.0, 1.0);
         assert!((v - 0.99).abs() < 1e-6, "ramped {v}");
         assert!((strong - 0.99).abs() < 1e-6 && inside == 0.0);
@@ -2228,9 +2266,14 @@ mod tests {
 
     #[test]
     fn thunder_skip_sound_blocks_the_cue() {
+        // The C# `FocusHelper.UpdateBackgroundThunder` reads `true` while
+        // focused and `Main.SettingPlayWhenUnfocused` while not
+        // (`FocusHelper.cs:73-83`); the gate ANDs in `!thunderSkipSound`
+        // (`Main.cs:60393`). All four rows of that truth table:
         assert!(thunder_plays_when_focused(true, false));
         assert!(!thunder_plays_when_focused(true, true));
         assert!(!thunder_plays_when_focused(false, false));
+        assert!(!thunder_plays_when_focused(false, true));
     }
 
     #[test]
@@ -2247,15 +2290,41 @@ mod tests {
             None
         );
         assert_eq!(delay, 1);
-        // Second tick: 1 → 0, the strike fires.
+        // Second tick: 1 → 0, the strike fires. `Rolls::new()` returns
+        // `1 % 2` = 1 on the flip roll (NOT left), so x = +2*15 and y is the
+        // unclamped centre; the position is truncated at the PlaySound call.
         let hit = thunder_strike(&mut delay, 2, (0.0, 0.0), 5000.0, &weather, &mut roll(&mut rolls));
-        assert!(hit.is_some());
+        assert_eq!(hit, Some((30.0, 0.0)));
+        assert_eq!(rolls.calls, 1, "the strike tick spends exactly one flip roll");
         assert_eq!(delay, 0);
         // And a delay of 0 never strikes again.
         assert_eq!(
             thunder_strike(&mut delay, 2, (0.0, 0.0), 5000.0, &weather, &mut roll(&mut rolls)),
             None
         );
+        assert_eq!(rolls.calls, 1, "the spent-delay arm draws nothing");
+        // a19-asound-tests-1-3 — `thunderSkipSound` gates the cue AFTER the
+        // flip roll is drawn (`Main.cs:60393`), so the roll is still spent.
+        let skip = crate::rain::ThunderInputs {
+            thunder_skip_sound: true,
+            ..Default::default()
+        };
+        let mut delay = 1;
+        let mut rolls = Rolls::new();
+        assert_eq!(
+            thunder_strike(&mut delay, 2, (0.0, 0.0), 5000.0, &skip, &mut roll(&mut rolls)),
+            None
+        );
+        assert_eq!(delay, 0);
+        assert_eq!(rolls.calls, 1, "the skip gate runs after the flip roll");
+        // A fractional centre is truncated: 10.7 + 30 = 40.7 → 40, 20.9 → 20.
+        let mut delay = 1;
+        let mut rolls = Rolls::new();
+        assert_eq!(
+            thunder_strike(&mut delay, 2, (10.7, 20.9), 5000.0, &weather, &mut roll(&mut rolls)),
+            Some((40.0, 20.0))
+        );
+        assert_eq!(rolls.calls, 1);
     }
 
     /// A signed `Main.rand.Next(min, max)` stand-in over [`Rolls`]: the same
@@ -2307,8 +2376,8 @@ mod tests {
     #[test]
     fn thunder_cue_pick_rerolls_while_the_slot_is_playing() {
         // `LegacySoundPlayer.cs:456-464`: every draw lands on a playing slot
-        // for the first five re-rolls, then the engine frees up — the pick
-        // takes the sixth draw's slot. 1 initial + 5 re-rolls + the pitch.
+        // for the first four re-rolls, then the engine frees up — the pick
+        // takes the fifth draw's slot. 1 initial + 4 re-rolls + the pitch.
         let mut state = Rolls::new();
         let (cue, picked, _) = thunder_cue_pick(
             &mut signed_roll(&mut state, &|lo, hi, call| {
@@ -2336,51 +2405,43 @@ mod tests {
 
     #[test]
     fn liquid_change_cues_match_the_case_tables() {
-        // The trackable pairs: `Sounds/Custom/<name>_<0..2>`, volume 1, no
-        // legacy pitch roll (`SoundID.cs:1600-1602`).
-        let lava_water = liquid_change_cue(TileChangeType::LavaWater).unwrap();
-        assert_eq!(lava_water.cue, "liquids_water_lava");
-        assert_eq!(lava_water.sound_type, 42);
-        assert_eq!(lava_water.variations, 3);
-        assert_eq!(lava_water.volume_scale, 1.0);
-        assert_eq!(lava_water.pitch_roll, None);
-        // The shimmer arm: `PlaySound(19, x, y, Style 4)` → case 19's
-        // `SoundSplash[4]`, volume ×0.75 and `Next(-20, 1)` pitch
-        // (`LegacySoundPlayer.cs:871-884`).
-        let shimmer = liquid_change_cue(TileChangeType::ShimmerWater).unwrap();
-        assert_eq!(shimmer.cue, "Splash_4");
-        assert_eq!(shimmer.sound_type, 19);
-        assert_eq!(shimmer.variations, 1);
-        assert_eq!(shimmer.volume_scale, 0.75);
-        assert_eq!(shimmer.pitch_roll, Some((-20, 1)));
+        // a19-asound-tests-1-13 — drive ALL six merge kinds, not just the
+        // lava-water / shimmer-water pair: the three `Liquids*` rows ride
+        // the trackable type 42 (3 variations, volume 1, no legacy pitch
+        // roll, `SoundID.cs:1600-1602`), the three shimmer arms share
+        // `PlaySound(19, x, y, Style 4)` → `SoundSplash[4]` with volume
+        // ×0.75 and `Next(-20, 1)` (`LegacySoundPlayer.cs:871-884`).
+        for (event, cue) in [
+            (TileChangeType::LavaWater, "liquids_water_lava"),
+            (TileChangeType::HoneyWater, "liquids_honey_water"),
+            (TileChangeType::HoneyLava, "liquids_honey_lava"),
+        ] {
+            let row = liquid_change_cue(event).unwrap_or_else(|| panic!("{event:?} has a row"));
+            assert_eq!(row.cue, cue, "{event:?}");
+            assert_eq!(row.sound_type, 42, "{event:?}");
+            assert_eq!(row.variations, 3, "{event:?}");
+            assert_eq!(row.volume_scale, 1.0, "{event:?}");
+            assert_eq!(row.pitch_roll, None, "{event:?}");
+        }
+        for event in [
+            TileChangeType::ShimmerWater,
+            TileChangeType::ShimmerLava,
+            TileChangeType::ShimmerHoney,
+        ] {
+            let row = liquid_change_cue(event).unwrap_or_else(|| panic!("{event:?} has a row"));
+            assert_eq!(row.cue, "Splash_4", "{event:?}");
+            assert_eq!(row.sound_type, 19, "{event:?}");
+            assert_eq!(row.variations, 1, "{event:?}");
+            assert_eq!(row.volume_scale, 0.75, "{event:?}");
+            assert_eq!(row.pitch_roll, Some((-20, 1)), "{event:?}");
+        }
         assert!(liquid_change_cue(TileChangeType::None).is_none());
     }
 
     #[test]
     fn critter_voices_resolve_the_zombie_family_in_order() {
-        // Case 44 (`:1051-1062`): `Next(106, 109)` → the slot asset, no
-        // guard, ×0.2, `Next(-70, 1) * 0.01`.
-        let mut state = Rolls::new();
-        let voice = critter_legacy_voice(
-            44,
-            1,
-            &mut signed_roll(&mut state, &|lo, hi, call| {
-                if call == 0 {
-                    Some(107)
-                } else if call == 1 {
-                    Some(-30)
-                } else {
-                    Some(lo)
-                }
-            }),
-            &|_| unreachable!("case 44 has no guard"),
-        )
-        .unwrap();
-        assert_eq!(voice.slot, 107);
-        assert_eq!(voice.asset, "Zombie_107");
-        assert_eq!(voice.volume_mult, 0.2);
-        assert_eq!(voice.pitch, -30.0f32 * 0.01);
-        assert_eq!(state.calls, 2);
+        // Case 44 is pinned by `w4_c10_the_quack_and_cry_voices_draw_in_order`
+        // (a19-asound-tests-1-11: one witness, not two).
 
         // Case 46 (`:1063-1076`): the 110/111 guards return null; then the
         // slot draw, the rare `Next(300)` swap (`Next(3) == 0 → 114`) and
@@ -2393,6 +2454,7 @@ mod tests {
             .is_none(),
             "a busy 111 blocks the whole cue"
         );
+        assert_eq!(state.calls, 0, "the guard precedes any draw");
         let mut state = Rolls::new();
         let voice = critter_legacy_voice(
             46,
@@ -2424,6 +2486,7 @@ mod tests {
             .is_none(),
             "a busy style slot blocks the cue"
         );
+        assert_eq!(state.calls, 0, "the guard precedes any draw");
         let mut state = Rolls::new();
         let voice = critter_legacy_voice(
             32,
@@ -2506,10 +2569,9 @@ mod tests {
             critter_sound_cue(674, false, 1000.0, 3000.0, 3000.0, 0.0, &mut roll(&mut state)),
             None
         );
-        // Night crawler family (611) fires 46 at night behind Next(700).
-        let mut state = Rolls::with_zero(0);
-        let gate = critter_sound_cue(611, false, 1000.0, 300.0, 300.0, 0.0, &mut roll(&mut state));
-        assert_eq!(gate, Some((46, 1.0)));
+        // Night crawler family (611) is covered by
+        // `w4_e9_tail_activation_2_the_landed_roster_ambient_census`
+        // (a19-asound-tests-1-10) — keep only the unique rows here.
         // An NPC outside every table is silent.
         let mut state = Rolls::new();
         assert_eq!(
@@ -2518,40 +2580,73 @@ mod tests {
         );
     }
 
+    /// a19-asound-tests-1-1 — the 74/297/298/442/671-675 day family
+    /// (`NPC.cs:93533-93602`): the 400-roll, the per-type variation
+    /// sub-draws (74/298 `Next(3)`, 442 `Next(5)`), the 671-675 pin arms,
+    /// and the `clock >= 18000` early return that draws NOTHING (`:93535`).
     #[test]
-    fn critter_roll_is_consumed_even_when_the_roll_fails() {
-        // A 362..365 bird BY DAY with a failing Next(200): the C#'s
-        // `Main.dayTime && Main.rand.Next(200) == 0` still draws the roll
-        // (`NPC.cs:92267`) and the branch ends the chain — the stream moves
-        // by one. The port's closure counts the call.
-        let mut calls = 0u32;
-        let mut roll = |hi: u32| {
-            calls += 1;
-            1 % hi.max(1)
-        };
+    fn critter_day_family_rolls_and_the_time_gate() {
+        // zeros at call 0 (the 400 roll) and call 1 (the 3/5 sub-roll).
+        let mut state = Rolls { calls: 0, zeros: vec![0, 1] };
         assert_eq!(
-            critter_sound_cue(363, true, 1000.0, 3000.0, 3000.0, 0.0, &mut roll),
-            None
+            critter_sound_cue(74, true, 1000.0, 3000.0, 3000.0, 0.0, &mut roll(&mut state)),
+            Some((32, 18.0)),
+            "the 74 sub-roll's zero takes the 18 style (:93546-93552)"
         );
-        assert_eq!(calls, 1);
-        // At night the day gate short-circuits first — the C# draws nothing.
-        let mut calls = 0u32;
-        let mut roll = |hi: u32| {
-            calls += 1;
-            1 % hi.max(1)
-        };
+        assert_eq!(state.calls, 2, "400 roll + Next(3)");
+        let mut state = Rolls { calls: 0, zeros: vec![0, 1] };
         assert_eq!(
-            critter_sound_cue(363, false, 1000.0, 3000.0, 3000.0, 0.0, &mut roll),
-            None
+            critter_sound_cue(298, true, 1000.0, 3000.0, 3000.0, 0.0, &mut roll(&mut state)),
+            Some((32, 19.0)),
+            "the 298 sub-roll's zero takes the 19 style (:93561-93567)"
         );
-        assert_eq!(calls, 0);
+        assert_eq!(state.calls, 2, "400 roll + Next(3)");
+        let mut state = Rolls { calls: 0, zeros: vec![0, 1] };
+        assert_eq!(
+            critter_sound_cue(442, true, 1000.0, 3000.0, 3000.0, 0.0, &mut roll(&mut state)),
+            Some((32, 16.0)),
+            "the 442 Next(5) case 0 takes style 16 (:93586-93588)"
+        );
+        assert_eq!(state.calls, 2, "400 roll + Next(5)");
+        // 297 pins style 16 with NO sub-draw (`:93555-93558`).
+        let mut state = Rolls::with_zero(0);
+        assert_eq!(
+            critter_sound_cue(297, true, 1000.0, 3000.0, 3000.0, 0.0, &mut roll(&mut state)),
+            Some((32, 16.0))
+        );
+        assert_eq!(state.calls, 1, "the pin arm draws no style roll");
+        // The 671-675 pin arms (`:93570-93581`) — one 400 roll each.
+        for (ty, cue) in [(671, 68u32), (672, 68), (673, 69), (674, 67), (675, 67)] {
+            let mut state = Rolls::with_zero(0);
+            assert_eq!(
+                critter_sound_cue(ty, true, 1000.0, 3000.0, 3000.0, 0.0, &mut roll(&mut state)),
+                Some((cue, 1.0)),
+                "type {ty}"
+            );
+            assert_eq!(state.calls, 1, "type {ty}: one Next(400)");
+        }
+        // `Main.time == 18000` fails the `< 18000` gate BEFORE the roll
+        // (`:93535-93538`) — zero draws.
+        for ty in [74, 297, 298, 442, 671, 674] {
+            let mut state = Rolls::new();
+            assert_eq!(
+                critter_sound_cue(ty, true, 18000.0, 3000.0, 3000.0, 0.0, &mut roll(&mut state)),
+                None,
+                "type {ty}: the clock gate"
+            );
+            assert_eq!(state.calls, 0, "type {ty}: no draw past 18000");
+        }
     }
 
+    // a19-asound-tests-1-9 — `critter_roll_is_consumed_even_when_the_roll_fails`
+    // was folded into `w4_c10_the_waterfowl_ambient_rows_census` (it already
+    // pins 362 day+fail → 1 draw and every duck night → 0 draws).
+
     /// W4-c10 sweep — the waterfowl ambient census
-    /// (`NPC.UpdateNPC_CritterSounds`, `NPC.cs:92249-92340`): the ducks
-    /// 362-365 quack case 30 by day behind `Next(200)` (`:92257-92262`),
+    /// (`NPC.UpdateNPC_CritterSounds`, `NPC.cs:93505-93608`): the ducks
+    /// 362-365 quack case 30 by day behind `Next(200)` (`:93519-93524`),
     /// the seagulls 602/603 cry case 44 by day behind `Next(1200)`
-    /// (`:92253-92256`), the grebes 608/609 match NO row — silent, zero
+    /// (`:93515-93518`), the grebes 608/609 match NO row — silent, zero
     /// draws. The hit/death rows are the SetDefaults NPCHit1/NPCDeath1
     /// (`:13621-13622` etc., landed phase 1); there is NO takeoff/
     /// landing cue (the TransformVisuals census: the pairs match no
@@ -2563,7 +2658,7 @@ mod tests {
             let mut state = Rolls::with_zero(0);
             let cue =
                 critter_sound_cue(ty, true, 1000.0, 3000.0, 3000.0, 0.0, &mut roll(&mut state));
-            assert_eq!(cue, Some((30, 1.0)), "type {ty} quacks (:92261)");
+            assert_eq!(cue, Some((30, 1.0)), "type {ty} quacks (:93523)");
             assert_eq!(state.calls, 1, "type {ty}: one Next(200)");
             // Night: the day gate short-circuits — NO draw.
             let mut night = Rolls::new();
@@ -2574,17 +2669,17 @@ mod tests {
             assert_eq!(night.calls, 0, "type {ty}: the night gate draws nothing");
         }
         // The seagulls: day + Next(1200) == 0 → case 44 (the row sits
-        // ABOVE the duck row, an independent if — `:92253`).
+        // ABOVE the duck row, an independent if — `:93515`).
         for ty in [602, 603] {
             let mut state = Rolls::with_zero(0);
             let cue =
                 critter_sound_cue(ty, true, 1000.0, 3000.0, 3000.0, 0.0, &mut roll(&mut state));
-            assert_eq!(cue, Some((44, 1.0)), "type {ty} cries (:92255)");
+            assert_eq!(cue, Some((44, 1.0)), "type {ty} cries (:93517)");
             assert_eq!(state.calls, 1, "type {ty}: one Next(1200)");
         }
         // The grebes 608/609: no row in the whole chain — silent, and
         // the else-if ladder draws NOTHING for them (the 361/445/687
-        // row's speed gate is on the else branch, `:92264`).
+        // row's speed gate is on the else branch, `:93526`).
         for ty in [608, 609] {
             for day in [true, false] {
                 let mut state = Rolls::new();
@@ -2840,16 +2935,16 @@ mod tests {
         assert_eq!(state.calls, 1);
     }
 
-    /// S1-E-21e — `fighter_idle_counter`'s branches (`NPC.cs:57034-57149`).
+    /// S1-E-21e — `fighter_idle_counter`'s branches (`NPC.cs:57711-57826`).
     #[test]
     fn s1_e_21e_the_idle_counter_follows_the_branch_table() {
-        // Stuck (`position.X == oldPosition.X`, `:57126`): the counter ticks
+        // Stuck (`position.X == oldPosition.X`, `:57803`): the counter ticks
         // up even while moving fast.
         assert_eq!(
             fighter_idle_counter(3, 0.0, 5.0, 2.0, 0.0, 1, 100.0, 100.0, false, false),
             6.0
         );
-        // Moving with the facing (`:57130-57132`): |vx| > 0.9 decrements.
+        // Moving with the facing (`:57807-57809`): |vx| > 0.9 decrements.
         assert_eq!(
             fighter_idle_counter(3, 0.0, 5.0, 2.0, 0.0, 1, 100.0, 90.0, false, false),
             4.0
@@ -2859,7 +2954,7 @@ mod tests {
             fighter_idle_counter(3, 0.0, 5.0, 0.5, 0.0, 1, 100.0, 90.0, false, false),
             5.0
         );
-        // The turnaround `flag7` (`:57122-57125`): grounded, moving against
+        // The turnaround `flag7` (`:57799-57802`): grounded, moving against
         // the facing — ticks up despite the motion.
         assert_eq!(
             fighter_idle_counter(3, 0.0, 5.0, 2.0, 0.0, -1, 100.0, 90.0, false, false),
@@ -2870,13 +2965,13 @@ mod tests {
             fighter_idle_counter(3, 0.0, 60.0, 2.0, 0.0, 1, 100.0, 90.0, false, false),
             61.0
         );
-        // The `num57 * 10` wrap (`:57134-57137`): 601 → 0.
+        // The `num57 * 10` wrap (`:57811-57814`): 601 → 0.
         assert_eq!(
             fighter_idle_counter(3, 0.0, 600.0, 0.0, 0.0, 1, 100.0, 100.0, false, false),
             0.0
         );
-        // The `justHit` reset (`:57138-57141`) and the player-hitbox reset
-        // (`:57146-57149`) both zero the counter.
+        // The `justHit` reset (`:57815-57818`) and the player-hitbox reset
+        // (`:57823-57826`) both zero the counter.
         assert_eq!(
             fighter_idle_counter(3, 0.0, 5.0, 0.0, 0.0, 1, 100.0, 100.0, true, false),
             0.0
@@ -2885,12 +2980,12 @@ mod tests {
             fighter_idle_counter(3, 0.0, 5.0, 0.0, 0.0, 1, 100.0, 100.0, false, true),
             0.0
         );
-        // `flag9` (the sigil types 425/471, `:57076-57081`): frozen.
+        // `flag9` (the sigil types 425/471, `:57753-57758`): frozen.
         assert_eq!(
             fighter_idle_counter(425, 0.0, 5.0, 0.0, 0.0, 1, 100.0, 100.0, false, false),
             5.0
         );
-        // `flag10` (the busy-with-action types, `:57082-57118`): frozen
+        // `flag10` (the busy-with-action types, `:57759-57795`): frozen
         // while `ai[2] > 0`, live once it clears.
         assert_eq!(
             fighter_idle_counter(110, 3.0, 5.0, 0.0, 0.0, 1, 100.0, 100.0, false, false),
@@ -2900,7 +2995,7 @@ mod tests {
             fighter_idle_counter(110, 0.0, 5.0, 0.0, 0.0, 1, 100.0, 100.0, false, false),
             6.0
         );
-        // The type-120 row's 180 cap (`:57036-57038`): the wrap is 1800.
+        // The type-120 row's 180 cap (`:57713-57715`): the wrap is 1800.
         assert_eq!(
             fighter_idle_counter(120, 0.0, 600.0, 0.0, 0.0, 1, 100.0, 100.0, false, false),
             601.0
@@ -2908,7 +3003,7 @@ mod tests {
     }
 
     /// S1-E-21e — `fighter_ambient_moans`' roll consumption
-    /// (`NPC.cs:57336-57367`): the seven arms are independent `if`s on the
+    /// (`NPC.cs:58014-58045`): the seven arms are independent `if`s on the
     /// `UpdateNPCs` stream; a matching type consumes its roll even when the
     /// roll fails, and the type-162 Frankenstein matches TWO arms.
     #[test]
@@ -2936,7 +3031,7 @@ mod tests {
         assert_eq!(rng.peek(), witness.peek());
 
         // The 489/586 pair's 800-roll arm carries the TYPE as the Style
-        // (the case-14 `Next(21, 24)` slot arm, `:57344-57347`).
+        // (the case-14 `Next(21, 24)` slot arm, `:58022-58025`).
         for npc_type in [489, 586] {
             let mut rng = UnifiedRandom::new(146);
             let mut witness = UnifiedRandom::new(146);
@@ -2949,7 +3044,7 @@ mod tests {
             assert_eq!(rng.peek(), witness.peek());
         }
 
-        // The mummy family's 500-roll → case 26 (`:57348-57351`).
+        // The mummy family's 500-roll → case 26 (`:58026-58029`).
         for npc_type in [78, 79, 80, 630] {
             let mut rng = UnifiedRandom::new(146);
             let mut witness = UnifiedRandom::new(146);
@@ -2963,7 +3058,7 @@ mod tests {
         }
 
         // The vampire 159 → case 29 style 7, Frankenstein 162 → style 6,
-        // the face monster 181 → style 8 (`:57352-57363`).
+        // the face monster 181 → style 8 (`:58030-58041`).
         for (npc_type, style) in [(159, 7), (181, 8)] {
             let mut rng = UnifiedRandom::new(146);
             let mut witness = UnifiedRandom::new(146);
@@ -2977,7 +3072,7 @@ mod tests {
         }
 
         // The armored-bones 269-280 range's 1000-roll → case 14
-        // (`:57364-57367`).
+        // (`:58042-58045`).
         for npc_type in [269, 280] {
             let mut rng = UnifiedRandom::new(146);
             let mut witness = UnifiedRandom::new(146);
@@ -3014,7 +3109,7 @@ mod tests {
 
         // The gates are draw-free: the idle counter at the cap, a
         // discouraged fighter, and a fully-shimmered NPC each consume
-        // nothing (`:57336`/`:57338`).
+        // nothing (`:58014`/`:58016`).
         for (counter, not_discouraged, shimmer) in
             [(60.0, true, 0.0), (0.0, false, 0.0), (0.0, true, 1.0)]
         {
@@ -3046,7 +3141,7 @@ mod tests {
     /// five holiday kinds) are plain `update_zombie` walkers: their `ai[3]`
     /// is free for the idle counter (`fighter_walker_kind`) and the holiday
     /// types 319-321/331-332 sit in the C#'s zombie-family 1000-roll moan
-    /// arm (`NPC.cs:57340`), consuming exactly ONE draw per qualifying
+    /// arm (`NPC.cs:58018`), consuming exactly ONE draw per qualifying
     /// tick on the caller stream.
     #[test]
     fn s1_d_3z_the_zombie_variants_are_walker_kinds_and_moan_once() {
@@ -3097,8 +3192,36 @@ mod tests {
         }
     }
 
+    /// a19-asound-fighter-1 — the nine aiStyle-3 kinds the port routes
+    /// through `npc_ai_style3::fighter_core_step` are walker kinds too:
+    /// their `ai[3]` is the C# idle counter (`NPC.cs:57797-57826`), so the
+    /// gate must admit them or the counter never ticks.
+    #[test]
+    fn a19_the_fighter_core_step_kinds_are_walker_kinds() {
+        use crate::npc::NpcKind;
+        for kind in [
+            NpcKind::AngryBones,
+            NpcKind::ArmoredSkeleton,
+            NpcKind::BoneLee,
+            NpcKind::Clown,
+            NpcKind::CrimsonBunny,
+            NpcKind::CrimsonPenguin,
+            NpcKind::GoblinScout,
+            NpcKind::PossessedArmor,
+            NpcKind::Werewolf,
+        ] {
+            assert!(fighter_walker_kind(kind), "{kind:?} ticks the ai[3] counter");
+        }
+        // The counter is type-generic: a stationary walker under the cap
+        // increments (the `:57803-57806` arm).
+        assert_eq!(
+            fighter_idle_counter(31, 0.0, 0.0, 0.0, 0.0, -1, 100.0, 100.0, false, false),
+            1.0
+        );
+    }
+
     /// S1-E-21e — `fighter_not_discouraged`'s table
-    /// (`NPC.cs:60300-60330`): the `:60302` condition, the switch's
+    /// (`NPC.cs:60995-61025`): the `:60997` condition, the switch's
     /// case-list / critter-set default and the `:60329` early-exit tail.
     /// The excluded moan types are NOT discouraged even by day above the
     /// surface — the Lead-review witness.
@@ -3119,12 +3242,12 @@ mod tests {
             assert!(!gate(t, true), "type {t}: day above surface discourages");
             assert!(gate(t, false), "type {t}: night is not discouraged");
         }
-        // The five live scene terms each open the gate by day (`:60302`).
+        // The five live scene terms each open the gate by day (`:60997`).
         assert!(fighter_not_discouraged(3, 100.0, 800.0, true, true, false, false, false, 0, false, 0.0, 0.0)); // eclipse
         assert!(fighter_not_discouraged(3, 100.0, 800.0, false, true, true, false, false, 0, false, 0.0, 0.0)); // statue
         assert!(fighter_not_discouraged(3, 900.0, 800.0, false, true, false, false, false, 0, false, 0.0, 0.0)); // below surface
         assert!(fighter_not_discouraged(3, 100.0, 800.0, false, true, false, true, false, 0, false, 0.0, 0.0)); // graveyard
-        // THE EXCLUDED MOAN TYPES (`:60302`'s unconditional list): the
+        // THE EXCLUDED MOAN TYPES (`:60997`'s unconditional list): the
         // condition fails, the tail returns TRUE — not discouraged even on
         // a plain day above the surface. The mummies 78-80/630 ride moan
         // arm 3, the face monster 181 arm 6, 110/31/77/291-296 arm 1.
@@ -3144,7 +3267,7 @@ mod tests {
         for t in [26, 212, 381, 163, 343] {
             assert!(!gate(t, true), "type {t} without its event: day discourages");
         }
-        // The 631 `ai[2]` arm and the 411 `ai[1]` band (`:60302`), by day
+        // The 631 `ai[2]` arm and the 411 `ai[1]` band (`:60997`), by day
         // so the term is the only difference.
         assert!(fighter_not_discouraged(631, 100.0, 800.0, false, true, false, false, false, 0, false, 0.0, 1.0));
         assert!(!fighter_not_discouraged(631, 100.0, 800.0, false, true, false, false, false, 0, false, 0.0, 0.0));
@@ -3159,7 +3282,7 @@ mod tests {
         assert!(gate(528, true), "the 528-532 break arm");
     }
 
-    /// W4-f2 — `IdleSounds`' else-if chain (`NPC.cs:90079-90206`, all 32
+    /// W4-f2 — `IdleSounds`' else-if chain (`NPC.cs:91343-91470`, all 32
     /// arms): a matching type consumes its gate roll, then (on a hit) the
     /// style roll, then the play's case-29 pitch draw — in that order, on
     /// the caller's stream. Seed 146 draws 0 on every gate (the derived
@@ -3188,7 +3311,7 @@ mod tests {
             (171, false, 600, Some((38, 41)), 39),
             (250, false, 700, Some((41, 44)), 42),
             (580, false, 800, None, 44),
-            // Batch 2 — arms 11-20 (`:90119-90158`).
+            // Batch 2 — arms 11-20 (`:91383-91422`).
             (582, false, 800, None, 44),
             (581, false, 800, Some((44, 47)), 45),
             (508, false, 800, None, 44),
@@ -3203,7 +3326,7 @@ mod tests {
             (527, false, 700, Some((55, 57)), 56),
             (496, false, 600, Some((57, 59)), 58),
             (497, false, 600, Some((57, 59)), 58),
-            // Batch 3 — arms 21-30 (`:90159-90198`).
+            // Batch 3 — arms 21-30 (`:91423-91462`).
             (389, false, 800, Some((59, 61)), 60),
             (471, false, 600, Some((61, 63)), 62),
             (482, false, 600, Some((63, 66)), 64),
@@ -3215,7 +3338,7 @@ mod tests {
             (469, false, 700, Some((79, 81)), 80),
             (253, false, 700, Some((81, 84)), 82),
             (82, false, 700, Some((81, 84)), 82),
-            // Batch 4 — arms 31-32 (`:90199-90206`), the chain's tail.
+            // Batch 4 — arms 31-32 (`:91463-91470`), the chain's tail.
             (498, false, 600, Some((84, 86)), 85),
             (506, false, 600, Some((84, 86)), 85),
             (391, false, 700, Some((86, 87)), 86),
@@ -3241,8 +3364,8 @@ mod tests {
     }
 
     /// W4-f2 — the chain's draw-free paths: the shimmer head gate
-    /// (`:90077`), a failed gate (ONE draw, the else-if falls out — no
-    /// later arm's roll runs), the dry wet-trio fall-through (`:90099`'s
+    /// (`:91341`), a failed gate (ONE draw, the else-if falls out — no
+    /// later arm's roll runs), the dry wet-trio fall-through (`:91363`'s
     /// `base.wet` term is inside the condition), and an unlisted type
     /// (zero draws — no arm's type test matches).
     #[test]
@@ -3319,8 +3442,8 @@ mod tests {
         assert_eq!(state.calls, 0, "the guard precedes the pitch draw");
     }
 
-    /// W4-f2 — the water-collision entry quartet (`NPC.cs:93121`/
-    /// `:93138`/`:93154`/`:93171`): a dry→wet edge arms `wetCount` 10 and
+    /// W4-f2 — the water-collision entry quartet (`NPC.cs:94404`/
+    /// `:94421`/`:94437`/`:94454`): a dry→wet edge arms `wetCount` 10 and
     /// plays the per-liquid style (shimmer 4 / honey 1 / water 0 / lava
     /// 1). The pass draws NOTHING itself (the case-19 pitch rides inside
     /// the caller's play); the `play` stand-in records the style.
@@ -3348,8 +3471,8 @@ mod tests {
         }
     }
 
-    /// W4-f2 — the water-collision exit quartet (`NPC.cs:93219`/
-    /// `:93236`/`:93252`/`:93269`): a wet→dry edge reads the OLD
+    /// W4-f2 — the water-collision exit quartet (`NPC.cs:94502`/
+    /// `:94519`/`:94535`/`:94552`): a wet→dry edge reads the OLD
     /// per-liquid latches (shimmer 5 / honey 1 / water 0 / lava 1) and
     /// arms the cooldown; the tail then clears the latches.
     #[test]
@@ -3377,7 +3500,7 @@ mod tests {
             assert_eq!(plays, vec![style], "lava={lava_wet} shimmer={shimmer_wet} honey={honey_wet}");
             assert_eq!(st.wet_count, 10);
             assert!(!st.wet, "the exit clears wet");
-            assert_eq!(st.vx, 2.0, ":93179's halving (e9b union, research/94 §9)");
+            assert_eq!(st.vx, 2.0, ":94462's halving (e9b union, research/94 §9)");
             // The tail clears the latches on the dry state + ticks down.
             water_collision_tail(&mut st);
             assert!(!st.lava_wet && !st.honey_wet && !st.shimmer_wet);
@@ -3385,12 +3508,12 @@ mod tests {
         }
     }
 
-    /// W4-f2 — the water-collision gates: the never-wet head (`:93055`)
+    /// W4-f2 — the water-collision gates: the never-wet head (`:94338`)
     /// zeroes the cooldown and forces lava false; the `wetCount != 0`
     /// cooldown suppresses the play; the noGravity/kind exclusion gates
     /// block the cue; the exit-lava gate drops the `type != 147` term
-    /// its entry twin carries (`:93169` vs `:93267`); the exit-WATER gate
-    /// (`:93250`) drops it too — the reconcile's second quirk pin.
+    /// its entry twin carries (`:94452` vs `:94550`); the exit-WATER gate
+    /// (`:94533`) drops it too — the reconcile's second quirk pin.
     #[test]
     fn w4_f2_water_collision_the_gates_block_and_the_lava_quirk() {
         // The never-wet head: aiStyle 21 (the Blazing Wheel) — wetCount
@@ -3430,8 +3553,8 @@ mod tests {
         water_collision_sounds(147, 0, 0.0, false, &mut st, false, false, false, false, &mut |s| plays.push(s));
         assert_eq!(plays, vec![1], "the exit lava gate drops the 147 term");
         // W4-f2 reconcile (research/94 §6) — the SECOND quirk: the
-        // exit-WATER gate (`:93250`) drops 147 too (the entry twin
-        // `:93152` carries it). Entry: type 147 @ aiStyle 0, water
+        // exit-WATER gate (`:94533`) drops 147 too (the entry twin
+        // `:94435` carries it). Entry: type 147 @ aiStyle 0, water
         // overlap — the entry gate blocks.
         let mut st = WaterWetState::default();
         let mut plays: Vec<i32> = Vec::new();
@@ -3444,7 +3567,7 @@ mod tests {
         assert_eq!(plays, vec![0], "the exit water gate drops the 147 term");
     }
 
-    /// W4-f2 doc-sweep (research/94 §8a) — `NPC.cs:93181-93184`: the
+    /// W4-f2 doc-sweep (research/94 §8a) — `NPC.cs:94464-94467`: the
     /// type-620 exit jump fires ONLY for 620 with the target centre
     /// STRICTLY above the body's centre (the −8 velocity.Y delta); any
     /// other type, an equal centre or a below-target draws the zero.

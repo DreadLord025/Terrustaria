@@ -9,6 +9,17 @@
 //! The body below is kept faithful to the C# for reference and for the
 //! direct-call tests.
 //!
+//! Audit v2 a04-s106-3: this is a second, already-stale copy of the machine
+//! (the live path is `npc.rs`'s `update_golem_rng` fist branch). Deleting it
+//! also retires `npc.rs`'s five direct-call witnesses (`the_golem_family_
+//! spawn_fade`, `the_golem_fist_side_gate_and_damage_tiers`,
+//! `the_golem_fists_follow_wind_up_and_dash`), the `mod` line in
+//! `main.rs` and the `anchors.txt` canary row — a cross-file change left to
+//! the aiStyle-47 wiring wave. Until then `ai_047_golem_fist` carries
+//! `#[cfg(test)]`, so the duplicate is NOT compiled into the shipping crate
+//! (the spec's "#[cfg(test)]-only" option): `update_golem_rng`'s fist branch
+//! is the single shipped implementation.
+//!
 //! The machine: the tether to the body's anchor (the follow, state 0), the
 //! 60-contact cadence into the 30-tick wind-up (state 1), the dash
 //! (state 2) and the dead state-3 hover. The anchor rides the World's
@@ -23,9 +34,10 @@
 //! random number and needs no stream (the signature carries none).
 //!
 //! Documented deviations (ANALYSIS "The Golem family's display"):
-//! * `GetMyBalance` (`:19233`, `:18483-18491`) is 1.0 for the solo unscaled
-//!   player; the good-world `+3` (`:19234-19237`) and the outside-the-
-//!   temple/jungle-or-above-surface `*2` (`:19238-19241`) stay off.
+//! * `GetMyBalance` (`:19233`) is the shared gate
+//!   (`npc_ai_golem::enrage_balance`): solo 1, `+3` on `Main.getGoodWorld`
+//!   (`:19234-19237`, the FTW seed) and `*2` outside both the temple and
+//!   the jungle (or above the world surface) (`:19238-19241`).
 //! * The dust arms (`:19337-19353`, `:19417-19422`) and the dash's Item14
 //!   sound (`:19413-19416`) / good-world torch break (`:19394-19411`) are
 //!   skipped.
@@ -36,18 +48,23 @@
 //! * The state-3 hover (`:19451-19502`) is dead in the vanilla AI (nothing
 //!   sets `ai[0] = 3` for the fists) and is not carried.
 
+#[cfg(test)]
 use crate::npc::{Npc, NpcKind};
+#[cfg(test)]
 use crate::player::Player;
-use tr_core::{World, TILE_PX};
+#[cfg(test)]
+use tr_core::World;
 
 /// `AI_047_GolemFist` (`NPC.cs:19231-19503`) for one fist, then the
 /// `noTileCollide`/`UpdateCollision` step. `left` is the type-247 arm (the
 /// `this.type == 247` folds); the right fist is 248.
+///
+/// `#[cfg(test)]` (audit v2 a04-s106-3): this second copy is not compiled
+/// into the shipping crate — `npc.rs::update_golem_rng`'s fist branch is the
+/// single shipped implementation, and this arm is kept only as the
+/// direct-call cross-check.
+#[cfg(test)]
 pub(crate) fn ai_047_golem_fist(npc: &mut Npc, world: &World, player: &Player) {
-    // `:19233` — `num = GetMyBalance()`. Solo unscaled => 1.0
-    // (`:18485-18487`); the good-world / zone multipliers stay off
-    // (ANALYSIS). The `(num + 3) / 4` speed factor below is thus x1.
-    let num = 1.0f32;
     // `:19242-19246` — `NPC.golemBoss < 0` => `StrikeNPCNoInteraction(9999)`.
     // The sim also kills the parts on the body's absence
     // (`world_sim/npcs.rs`); the guard keeps the standalone step faithful.
@@ -64,6 +81,19 @@ pub(crate) fn ai_047_golem_fist(npc: &mut Npc, world: &World, player: &Player) {
     let (w, h) = npc.size();
     let (cx, cy) = npc.center();
     let (pcx, pcy) = player.center();
+    // `:19233-19241` — `num = GetMyBalance()` (solo 1), `+3` on
+    // `Main.getGoodWorld`, then `*2` outside BOTH the temple and the jungle
+    // or above the world surface. Shared with the live arms
+    // (`npc_ai_golem::enrage_balance`); the `(num + 3) / 4` speed factors
+    // below read it.
+    let num = crate::npc_ai_golem::enrage_balance(
+        world.seeds.contains(tr_core::seeds::SeedFlags::FOR_THE_WORTHY),
+        3.0,
+        player.zones.temple,
+        player.zones.jungle,
+        pcy,
+        (world.world_surface * 16.0) as f32,
+    );
     // `this.type == 247` — the left fist (`NPCID.GolemFistLeft`, 247).
     let left = npc.kind == NpcKind::GolemFistLeft;
     // `:19258-19259` — the anchor: `body.Center + body.velocity +
@@ -206,7 +236,10 @@ pub(crate) fn ai_047_golem_fist(npc: &mut Npc, world: &World, player: &Player) {
             // anchor, after `:19334`) at the player, normalized to num6.
             let ddx = pcx - anchor_x;
             let ddy = pcy - anchor_y;
-            let d = (ddx * ddx + ddy * ddy).sqrt().max(0.001);
+            // `:19380-19383` — raw `sqrt`, NO denominator guard: at d == 0
+            // the division is +Infinity and the products are NaN (0 * Inf),
+            // exactly as the reference (the live arm's `npc.rs` note, W1-6).
+            let d = (ddx * ddx + ddy * ddy).sqrt();
             let num9 = num6 / d;
             npc.vx = ddx * num9;
             npc.vy = ddy * num9;
@@ -260,36 +293,40 @@ pub(crate) fn ai_047_golem_fist(npc: &mut Npc, world: &World, player: &Player) {
     // fists rode pre-axis. `AI_047_GolemFist` never writes `direction`/
     // `spriteDirection` (the `TargetClosest` calls own `facing`; `sprite_dir`
     // keeps the ctor's `-1`, `NPC.cs:6515`), so the pre-axis velocity-sign
-    // facing write is dropped. The off-world kill below is port-local: no
-    // C# counterpart was found (`NPC.cs`/`Main.cs`; audit B4 is ambiguous
-    // about a `Main.UpdateNPCs` site), so it is kept only as the golem
-    // family's standing guard.
+    // facing write is dropped.
     if npc.local_ai[0] != 0.0 {
-        // `noTileCollide` — the raw add (`NPC.cs:90496-90498`).
+        // `noTileCollide` — the raw add (`NPC.cs:91729-91742`).
         npc.x += npc.vx;
         npc.y += npc.vy;
     } else {
-        // `UpdateCollision` (`NPC.cs:90490-90492`, `:92523-92580`): the
-        // X-then-Y blocked-axis move with the collide latches.
+        // `UpdateCollision` (`NPC.cs:93820-93823`) + `Collision_MoveWhileDry`
+        // (`:93874-93890`): `ApplyTileCollision` zeroes the blocked axis,
+        // then the latches are derived from the velocity DELTA
+        // (`oldVelocity.X != velocity.X`), the `Collision.up` ceiling clamp
+        // applies (`velocity.Y = 0.01f`), and the resolved velocity
+        // integrates. `type == 247/248` are excluded from the slope/stair
+        // pass at `:93855`, so the flat rect probe is the whole move.
         npc.collide_x = false;
         npc.collide_y = false;
+        let old_vx = npc.vx;
+        let old_vy = npc.vy;
         let nx = npc.x + npc.vx;
         if !crate::player::collides_rect(world, nx, npc.y, w, h) {
             npc.x = nx;
         } else {
             npc.vx = 0.0;
-            npc.collide_x = true;
         }
         let ny = npc.y + npc.vy;
         if !crate::player::collides_rect(world, npc.x, ny, w, h) {
             npc.y = ny;
         } else {
-            npc.vy = 0.0;
-            npc.collide_y = true;
+            // `:93876-93879` — `if (Collision.up) velocity.Y = 0.01f`
+            // (an up-move hit keeps the 0.01 nudge, not a plain zero).
+            npc.vy = if old_vy < 0.0 { 0.01 } else { 0.0 };
         }
-    }
-    if npc.y > world.height as f32 * TILE_PX + 400.0 {
-        npc.hp = 0;
+        // `:93880-93887` — the latches come from the resolved velocity.
+        npc.collide_x = npc.vx != old_vx;
+        npc.collide_y = npc.vy != old_vy;
     }
 }
 
@@ -362,8 +399,15 @@ mod tests {
     #[test]
     fn s1_d_3_the_fist_follows_wind_up_and_dash() {
         // `:19231-19503` — the follow to the anchor, the 60-contact into the
-        // 30 wind-up, the 12-speed dash. The player stands LEFT of the left
-        // fist's anchor so the side gate lets the transition through.
+        // 30 wind-up, the dash. The dash speed is `num6 = 12` (`NPC.cs:19410`)
+        // then `num6 *= (num + 3f) / 4f` (`NPC.cs:19423`); `num` is the
+        // `GetMyBalance()` result DOUBLED to 2 because the player stands
+        // outside both zones (`NPC.cs:19287-19290`:
+        // `(!ZoneLihzhardTemple && !ZoneJungle) || Center.Y < worldSurface*16`
+        // — here neither `zones.temple` nor `zones.jungle` is set), so the
+        // factor is 5/4 and the lunge is 12 * 1.25 = 15. The player stands
+        // LEFT of the left fist's anchor so the side gate lets the transition
+        // through.
         let w = anchor_world();
         let mut player = crate::player::Player::spawn(&w);
         player.x = 60.0 * 16.0;
@@ -378,13 +422,19 @@ mod tests {
         }
         assert_eq!(f.ai[0], 2.0, "the dash state after the wind-up");
         let sp = (f.vx * f.vx + f.vy * f.vy).sqrt();
-        assert!((sp - 12.0).abs() < 2.0, "the 12-speed lunge ({sp})");
+        // 12 * (2 + 3) / 4 = 15 (`NPC.cs:19410`, `:19423`).
+        assert!((sp - 15.0).abs() < 1.0, "the 12*(num+3)/4 lunge ({sp})");
     }
 
     #[test]
     fn s1_d_3_the_damaged_body_speeds_the_cadence_and_dash() {
-        // `:19301-19304` / `:19370-19373` — the damaged body adds +10 to the
-        // cadence (11x) and +10 to the dash speed (12 -> 22).
+        // `:19301-19304` / `:19370-19373` (current tree `NPC.cs:19350-19353`
+        // / `:19419-19422`) — the damaged body adds `10f * num5` to the
+        // cadence and `+10f` to the dash base. With `num = 2` (solo `1`,
+        // doubled outside both temple and jungle, `NPC.cs:19287-19290`)
+        // `num5 = 2`, so the contact tick adds 2 + 20 = 22 (60/22 -> the
+        // third contact tick crosses 60), and the dash is
+        // (12 + 10) * (2 + 3) / 4 = 22 * 1.25 = 27.5 (`NPC.cs:19410-19423`).
         let mut w = anchor_world();
         w.golem_hp_ratio = 0.5;
         let mut player = crate::player::Player::spawn(&w);
@@ -400,10 +450,11 @@ mod tests {
         }
         assert_eq!(f.ai[0], 2.0, "the dash state after the wind-up");
         let sp = (f.vx * f.vx + f.vy * f.vy).sqrt();
-        assert!((sp - 22.0).abs() < 2.0, "the 12+10 damaged lunge ({sp})");
+        // (12 + 10) * (2 + 3) / 4 = 27.5 (`NPC.cs:19410`, `:19419-19423`).
+        assert!((sp - 27.5).abs() < 1.0, "the 12+10 damaged lunge ({sp})");
         assert!(
             transition_tick.expect("the transition fires") < 10,
-            "the 11x cadence is fast"
+            "the damaged cadence is fast"
         );
     }
 

@@ -78,7 +78,7 @@ pub fn slime_database() -> &'static ItemDropDatabase {
 }
 
 /// The full registration table - `ItemDropDatabase.Populate()` ported by
-/// `tools/gen_loot.py` into [`crate::loot_db_gen`] (1405 net-id registrations
+/// `tools/gen_loot.py` into [`crate::loot_db_gen`] (1577 net-id registrations
 /// over the 643 C# register sites, the families expanded per
 /// `NPCID.NetIdMap`). The executor resolves a dead NPC's net id against this.
 pub fn database() -> &'static ItemDropDatabase {
@@ -297,9 +297,11 @@ mod s1_e_14_tests {
         DropRng, LootFlags, LootNpc,
     };
 
-    /// The Empress's without-repeats options (`ItemDropDatabase.cs:610` — the
-    /// C# ctor passes dropCount 2 and ten options; the plan's "11" miscounted).
-    const EMPRESS_BUNDLE: [i32; 10] = [3063, 3389, 3065, 1553, 3930, 3541, 3570, 3571, 3569, 5480];
+    /// The Moon Lord's without-repeats options (`ItemDropDatabase.cs:613`, NPC
+    /// 398 — the C# ctor passes dropCount 2 and ten options; the plan's "11"
+    /// miscounted). The real Empress (636) pool is a different one:
+    /// `ItemDropRule.OneFromOptions(1, 4923, 4952, 4953, 4914)` at `:335`.
+    const MOON_LORD_BUNDLE: [i32; 10] = [3063, 3389, 3065, 1553, 3930, 3541, 3570, 3571, 3569, 5480];
     const MECH_SPAWNERS: [i32; 3] = [556, 544, 557];
     /// Skeletron's five RedHat items (`ItemDropDatabase.cs:570-574`).
     const RED_HAT_ITEMS: [i32; 5] = [5624, 5625, 5626, 5737, 5628];
@@ -366,13 +368,13 @@ mod s1_e_14_tests {
     }
 
     #[test]
-    fn s1_e_14_empress_drops_two_distinct_options_behind_not_expert() {
+    fn s1_e_14_moon_lord_drops_two_distinct_options_behind_not_expert() {
         // DW-2.1 — the registered bundle (the last of 398's rows, the C#
         // `RegisterBoss_MoonLord` order) drops exactly 2 distinct options of
         // the ten, per a same-seed replay of the Next(count)/RemoveAt order.
         let db = database();
         let rules = db.rules_for_npc(398);
-        assert!(rules.len() >= 8, "the spliced Empress rows");
+        assert!(rules.len() >= 8, "the spliced Moon Lord rows");
         let bundle = rules.last().expect("the bundle row");
         let mut rng = tr_core::tile_light::FastRandom::new(7);
         let mut i = s1_info(
@@ -391,11 +393,11 @@ mod s1_e_14_tests {
         assert_eq!(out.len(), 2, "dropCount 2: {out:?}");
         assert_ne!(out[0].item, out[1].item, "without repeats");
         for req in &out {
-            assert!(EMPRESS_BUNDLE.contains(&req.item), "an option: {req:?}");
+            assert!(MOON_LORD_BUNDLE.contains(&req.item), "an option: {req:?}");
             assert_eq!(req.stack, 1);
         }
         let mut r2 = tr_core::tile_light::FastRandom::new(7);
-        let mut avail: Vec<i32> = EMPRESS_BUNDLE.to_vec();
+        let mut avail: Vec<i32> = MOON_LORD_BUNDLE.to_vec();
         let mut expect = Vec::new();
         for _ in 0..2 {
             let idx = r2.next_range(0, avail.len() as i32);
@@ -426,7 +428,7 @@ mod s1_e_14_tests {
             let mut out = Vec::new();
             try_dropping(db, 398, &mut i, &mut out);
             out.into_iter()
-                .filter(|r| EMPRESS_BUNDLE.contains(&r.item))
+                .filter(|r| MOON_LORD_BUNDLE.contains(&r.item))
                 .map(|r| r.item)
                 .collect::<Vec<_>>()
         };

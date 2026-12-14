@@ -33,10 +33,11 @@
 //!   (`:21524`, restored `:21940`); the local [`solid_tile`] reads the
 //!   bubble as non-solid accordingly (the stock table has it solid,
 //!   `Main.cs:9468`).
-//! - Final Cleanup (`:22143`) pokes `Main.tileSolid[484] = false` (the
-//!   rolling cactus non-solid for the sweep) — a load-order detail the
-//!   port's tile data does not model (the `desert.rs` precedent); the
-//!   sweep's boulder arm reads the stock `Sets.Boulders` membership.
+//! - Final Cleanup (`:22337`) pokes `Main.tileSolid[484] = false` (the
+//!   rolling cactus non-solid for the sweep); the port models it with the
+//!   pass-local [`fc_solid`] / [`fc_solid_not_top`] tests the sweep's
+//!   `SolidTile`/`tileSolid` readers use. The boulder arm still reads the
+//!   stock `Sets.Boulders` membership (the poke does not touch it).
 //! - The Final Cleanup `TileFrame(i, j)` calls (`:22240`, `:22376`) ride
 //!   the post-pipeline framing seam (the port carries no gen-time
 //!   `TileFrame`; the R3/R4 passes document the same deferral).
@@ -837,6 +838,21 @@ fn solid_not_top(kind: u16) -> bool {
     td::TILE_SOLID.has(kind) && !td::TILE_SOLID_TOP.has(kind)
 }
 
+/// `WorldGen.SolidTile(i, j+1)` (`:22349`) under the Final Cleanup head poke
+/// `Main.tileSolid[484] = false` (`:22337`): the rolling cactus 484 reads
+/// non-solid for the whole sweep, exactly as the C# table does after the poke.
+/// Used only by [`final_cleanup_sweep`]; the boulder arm's `Sets.Boulders`
+/// membership is untouched.
+fn fc_solid(world: &World, x: i32, y: i32) -> bool {
+    super::biome_detail::solid_tile(world, x, y) && kind_at(world, x, y) != 484
+}
+
+/// `Main.tileSolid[type] && !Main.tileSolidTop[type]` (`:22400`, `:22406`) with
+/// the same Final Cleanup poke: kind 484 is non-solid inside the sweep.
+fn fc_solid_not_top(kind: u16) -> bool {
+    solid_not_top(kind) && kind != 484
+}
+
 /// `Tile.ClearTile` (`Tile.cs:123-128`): ClearSlope + active(false) +
 /// inActive(false) — the kind, wall, frames and liquid survive.
 fn clear_tile(t: &mut Tile) {
@@ -1043,7 +1059,7 @@ fn final_cleanup_sweep(world: &mut World, ws: f64, rock_layer: f64, opts: &GenOp
             let sand_kind = kind_at(world, i, j);
             let is_sand = matches!(sand_kind, 53 | 112 | 234 | 224 | 123);
             if world.tile(i, j).is_some_and(|t| t.active())
-                && !super::biome_detail::solid_tile(world, i, j + 1)
+                && !fc_solid(world, i, j + 1)
                 && is_sand
             {
                 let below_active = world.tile(i, j + 1).is_some_and(|t| t.active());
@@ -1090,7 +1106,7 @@ fn final_cleanup_sweep(world: &mut World, ws: f64, rock_layer: f64, opts: &GenOp
                         }
                     } else if world
                         .tile(i, num2)
-                        .is_some_and(|t| t.active() && solid_not_top(t.kind))
+                        .is_some_and(|t| t.active() && fc_solid_not_top(t.kind))
                     {
                         // `:22206-22210` — flatten the solid support.
                         if let Some(t) = world.tile_mut(i, num2) {
@@ -1100,7 +1116,7 @@ fn final_cleanup_sweep(world: &mut World, ws: f64, rock_layer: f64, opts: &GenOp
                     }
                 } else if world
                     .tile(i, j + 1)
-                    .is_some_and(|t| solid_not_top(t.kind) && (t.top_slope() || t.half_brick()))
+                    .is_some_and(|t| fc_solid_not_top(t.kind) && (t.top_slope() || t.half_brick()))
                 {
                     // `:22212-22216` — flatten a sloped/half support below.
                     if let Some(t) = world.tile_mut(i, j + 1) {
@@ -1358,8 +1374,9 @@ pub(crate) fn final_cleanup(world: &mut World, gv: &mut GenVars, streams: &mut S
     // surface-desert head gate and the poo scatter draw from it in order; the
     // stashed continuation feeds `step_seed_finish`.
     let mut fc_rng = streams.pass_rng();
-    // `:22143` — `Main.tileSolid[484] = false` is a load-order poke the port's
-    // tile data does not model (the `desert.rs` precedent, module doc).
+    // `:22337` — `Main.tileSolid[484] = false`: the sweep reads the rolling
+    // cactus as non-solid through [`fc_solid`] / [`fc_solid_not_top`] (the
+    // boulder arm's `Sets.Boulders` membership is untouched, module doc).
     // `:22144` — the wall-hole fill over the surface band.
     fill_wall_holes_in_area(world, 0, 0, world.width, ws as i32);
     // `:22146-22149` — the surface-desert gate

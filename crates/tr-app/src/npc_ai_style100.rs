@@ -6,13 +6,14 @@
 //! ## Census
 //!
 //! The family has exactly ONE vanilla member: the AncientLight 522
-//! (`NPCID.AncientLight`, `SetDefaults` row `NPC.cs:15780-15794`).
+//! (`NPCID.AncientLight`, `SetDefaults` row `NPC.cs:15820-15834`).
 //! The census of `this.aiStyle = 100;` across the decompiled tree
-//! returns exactly two hits: `NPC.cs:15784` (the `type == 522`
-//! branch) and `Projectile.cs:6098` (projectile space, out of NPC
-//! scope). The port's roster has no `NpcKind::AncientLight` — the
-//! module lands UNWIRED (the `npc_ai_style73.rs` precedent), keyed on
-//! the vanilla `npc_type` until the roster wave.
+//! returns exactly two hits: `NPC.cs:15824` (the `type == 522`
+//! branch) and `Projectile.cs:6138` (projectile space, out of NPC
+//! scope). The roster carries the kind (`NpcKind::AncientLight => 522`,
+//! `ai_style() == 100`) and `npc.rs`'s `100 => self.axis_style100(…)`
+//! dispatch arm wires this module, so it is NOT the `npc_ai_style73.rs`
+//! placeholder; `npc_type` still carries the vanilla id into the step.
 //!
 //! ## The machine
 //!
@@ -56,7 +57,7 @@
 //!
 //! `NPC.FindFrame` (`NPC.cs:66684`) has NO case 522 — the frame never
 //! advances (`Main.npcFrameCount[522] = 1`). Nothing to port.
-#![allow(dead_code)] // wiring deferred — the kind + dispatch arm land with the roster wave
+#![allow(dead_code)] // the defaults const/frame-count are read only by the tests
 
 use crate::npc::Npc;
 use crate::npc_ai_style37::rotated_by;
@@ -64,7 +65,7 @@ use glam::Vec2;
 use tr_core::particles::{Color, DustPool, SpawnCtx};
 use tr_core::{UnifiedRandom, World};
 
-/// The type-522 `SetDefaults` row (`NPC.cs:15780-15794`), verbatim.
+/// The type-522 `SetDefaults` row (`NPC.cs:15820-15834`), verbatim.
 pub struct AncientLightDefaults {
     pub width: i32,
     pub height: i32,
@@ -81,7 +82,7 @@ pub struct AncientLightDefaults {
     pub alpha: u8,
 }
 
-/// `NPC.cs:15780-15794` — `else if (this.type == 522)`.
+/// `NPC.cs:15820-15834` — `else if (this.type == 522)`.
 pub const ANCIENT_LIGHT: AncientLightDefaults = AncientLightDefaults {
     width: 26,
     height: 26,
@@ -151,7 +152,7 @@ fn rotated_by_random(v: Vec2, max_radians: f64, rng: &mut UnifiedRandom) -> Vec2
 /// SkyBlue, `noGravity`, `scale += 0.5 + NextFloat()`.
 pub fn light_hit_effect(npc: &Npc, env: &mut Style100Env<'_>) {
     // `:83026` — the spin pair (two NextDouble).
-    let spin = rotated_by_random(Vec2::new(0.0, -3.0), std::f64::consts::PI, env.rng);
+    let spin = rotated_by_random(Vec2::new(0.0, -3.0), std::f32::consts::PI as f64, env.rng);
     let (cx, cy) = npc.center();
     // `:83029-83037` — the 24-iteration ring.
     for i in 0..24 {
@@ -176,8 +177,11 @@ pub fn light_hit_effect(npc: &Npc, env: &mut Style100Env<'_>) {
             // (`(float)Math.PI * 2f * num127 / num126`) then widens.
             let angle = (std::f32::consts::PI * 2.0 * i as f32 / 24.0) as f64;
             let (rx, ry) = rotated_by(spin.x, spin.y, angle, 0.0, 0.0);
-            let speed = (0.8 + env.rng.next_float() * 0.4) * 2.0;
-            d.velocity = Vec2::new(rx * 1.05 * speed, ry * 1.0 * speed);
+            // C# multiplies left-to-right:
+            // `spin.RotatedBy(angle) * vector12 * (0.8f + NextFloat()*0.4f) * 2f`,
+            // so keep the factor unfolded to match per-component rounding.
+            let f = 0.8 + env.rng.next_float() * 0.4;
+            d.velocity = Vec2::new(rx * 1.05 * f * 2.0, ry * 1.0 * f * 2.0);
             d.color = SKY_BLUE;
             d.no_gravity = true;
             d.scale += 0.5 + env.rng.next_float();
@@ -325,7 +329,7 @@ mod tests {
     use super::*;
     use crate::npc::NpcKind;
 
-    /// A 522-shaped NPC (the style73 placeholder convention).
+    /// A 522-shaped NPC built from the [`ANCIENT_LIGHT`] copy of the roster row.
     fn light(x: f32, y: f32) -> Npc {
         let d = &ANCIENT_LIGHT;
         let mut n = Npc::new(NpcKind::Zombie, x, y, 1, 0.0);
@@ -354,7 +358,7 @@ mod tests {
         SpawnCtx { game_menu: true, ..spawn_ctx() }
     }
 
-    /// `NPC.cs:15780-15794` — the SetDefaults row, field by field.
+    /// `NPC.cs:15820-15834` — the SetDefaults row, field by field.
     #[test]
     fn w4_d33_s100_the_defaults_row() {
         let d = &ANCIENT_LIGHT;
@@ -366,6 +370,28 @@ mod tests {
         assert!(d.no_gravity);
         assert!(d.no_tile_collide, "the 522 ghosts through tiles");
         assert_eq!(ANCIENT_LIGHT_FRAME_COUNT, 1);
+    }
+
+    /// The [`ANCIENT_LIGHT`] copy must agree with the live roster row
+    /// (`npc::data`'s `NpcKind::AncientLight`) — the two sources of truth
+    /// for `NPC.cs:15820-15834` must not drift silently.
+    #[test]
+    fn w4_d33_s100_the_defaults_copy_matches_the_roster() {
+        let d = &ANCIENT_LIGHT;
+        let kind = NpcKind::AncientLight;
+        let shell = Npc::new(kind, 0.0, 0.0, 1, 0.0);
+        assert_eq!(kind.size(), (d.width as f32, d.height as f32), "width/height");
+        assert_eq!(kind.ai_style() as i32, d.ai_style, "aiStyle");
+        assert_eq!(kind.max_hp(), d.life_max, "lifeMax");
+        assert_eq!(kind.contact_damage(), d.damage, "damage");
+        assert_eq!(shell.defense(), d.defense, "defense");
+        assert_eq!(kind.no_gravity(), d.no_gravity, "noGravity");
+        assert_eq!(kind.no_tile_collide(), d.no_tile_collide, "noTileCollide");
+        // `NPC.cs:15833` — knockBackResist 0. `Npc::knock_back_resist`
+        // still lacks an AncientLight arm (npc.rs's catch-all 1.0), so the
+        // accessor cannot be tied here; pin the C# value of the copy and
+        // flag the cross-file gap (BLOCKED-CROSSFILE: npc.rs).
+        assert_eq!(d.knock_back_resist, 0.0, "knockBackResist");
     }
 
     /// `:39993-39999` — the latch fires on ai[0] >= 0 (a POSITIVE

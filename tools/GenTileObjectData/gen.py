@@ -65,7 +65,7 @@ random style range/specific random styles/flatten anchors/the four anchors +
 wall/anchor tile lists/liquid placement + death flags/coordinate rules/style
 wrap-multiplier-line-skip-horizontal/alternates/sub-tiles/Uses* flags) plus
 `frame_important` from `Main.tileFrameImportant` (Main.cs assignments +
-`AddEchoFurnitureTile` :8412-8420/:8426-8431 + the 435..439 loop :9986-9994).
+`AddEchoFurnitureTile` :8698-8717 + the 435..439 loop :10272-10281).
 
 Documented callback seams (wave A — data generated, runtime hooks stay
 callbacks in the port):
@@ -458,6 +458,12 @@ class Interp:
 
     def eval(self, expr):
         e = expr.strip()
+        # The 1.4.6.2 Initialize() spells the cursors bare inside the class
+        # (`new AnchorData(AnchorType.SolidTile, newTile.Width, 0)` :2165); the
+        # arms below were written against `TileObjectData.newTile`. Qualify the
+        # bare references so both dialects resolve to the same cursor object.
+        e = re.sub(r"(?<![\w.])(newTile|newSubTile|newAlternate)\b",
+                   r"TileObjectData.\1", e)
         if e == "null":
             return None
         if e == "true":
@@ -514,7 +520,7 @@ class Interp:
         m = re.fullmatch(r"new List<TileObjectData>\(\)", e)
         if m:
             return []
-        m = re.fullmatch(r"TileObjectData\.GetStyle_(\w+)", e)
+        m = re.fullmatch(r"(?:TileObjectData\.)?GetStyle_(\w+)", e)
         if m:
             return ("getstyle", m.group(1))
         m = re.fullmatch(r"TileObjectDirection\.(\w+)", e)
@@ -536,7 +542,7 @@ class Interp:
         m = re.fullmatch(r"(\d+)\s*\+\s*TileObjectData\.(newTile|newSubTile|newAlternate)\.(\w+)", e)
         if m:
             return int(m.group(1)) + self.cursor[m.group(2)].get(m.group(3))
-        m = re.fullmatch(r"TileObjectData\.(Style\w+)", e)
+        m = re.fullmatch(r"(?:TileObjectData\.)?(Style\w+)", e)
         if m:
             return self.styles[m.group(1)]
         if e == "TileObjectData._baseObject":
@@ -564,6 +570,16 @@ class Interp:
         s = s.strip()
         if not s:
             return
+        # The 1.4.6.2 decompile writes Initialize() INSIDE the class, so every
+        # member access is unqualified (`_baseObject = new TileObjectData();`
+        # :2118, `addTile(227);` :2209, `readOnlyData = true;` :5014). The arms
+        # below were written against an older copy that spelled them
+        # `TileObjectData.<member>`. Re-attach the qualifier so one arm set
+        # interprets both dialects (identical statement semantics).
+        if re.match(r"(?:_baseObject|_data|newTile|newSubTile|newAlternate|"
+                    r"addTile|addBaseTile|addSubTile|addSubTileRange|addAlternate|"
+                    r"readOnlyData)\b", s):
+            s = "TileObjectData." + s
         # -- the Initialize prelude (:2117-2126), interpreted not hardcoded --
         if s == "TileObjectData._baseObject = new TileObjectData()":
             self.base = TOD()
@@ -577,7 +593,7 @@ class Interp:
         if s == "TileObjectData._data.Add(null)":
             return  # the null-fill loop; data already None
         m = re.fullmatch(r"TileObjectData\.(newTile|newSubTile|newAlternate) = "
-                         r"new TileObjectData\(TileObjectData\._baseObject\)", s)
+                         r"new TileObjectData\((?:TileObjectData\.)?_baseObject\)", s)
         if m:
             self.fresh(m.group(1))
             return
@@ -605,7 +621,7 @@ class Interp:
             self.counts["addTile"] += 1
             self.fresh("newTile")
             return
-        m = re.fullmatch(r"TileObjectData\.addBaseTile\(out TileObjectData\.(\w+)\)", s)
+        m = re.fullmatch(r"TileObjectData\.addBaseTile\(out (?:TileObjectData\.)?(\w+)\)", s)
         if m:
             nt = self.cursor["newTile"]
             nt.calculate()
@@ -665,7 +681,7 @@ class Interp:
         if m:
             self.cursor[m.group(1)].calculate()
             return
-        m = re.fullmatch(r"TileObjectData\.(newTile|newSubTile|newAlternate)\._parent = TileObjectData\.(newTile|newSubTile|newAlternate)", s)
+        m = re.fullmatch(r"TileObjectData\.(newTile|newSubTile|newAlternate)\._parent = (?:TileObjectData\.)?(newTile|newSubTile|newAlternate)", s)
         if m:
             self.cursor[m.group(1)].parent = self.cursor[m.group(2)]
             return
@@ -678,7 +694,7 @@ class Interp:
             grid[int(m.group(2))][int(m.group(3))] = tuple(
                 int(m.group(i)) for i in range(4, 8))
             return
-        m = re.fullmatch(r"TileObjectData\.(newTile|newSubTile|newAlternate)\.Alternates\.Add\(TileObjectData\.(newTile|newSubTile|newAlternate)\)", s)
+        m = re.fullmatch(r"TileObjectData\.(newTile|newSubTile|newAlternate)\.Alternates\.Add\((?:TileObjectData\.)?(newTile|newSubTile|newAlternate)\)", s)
         if m:
             self.cursor[m.group(1)].modules["alternates"]["data"].append(
                 self.cursor[m.group(2)])
@@ -812,22 +828,25 @@ def parse_initialize(src):
 
 def parse_frame_important(main_src):
     table = [False] * TILE_COUNT
-    for m in re.finditer(r"Main\.tileFrameImportant\[(\d+)\]\s*=\s*(true|false)\s*;", main_src):
+    # The 1.4.6.2 Main.cs writes the tables bare inside the class
+    # (`tileFrameImportant[15] = true;`); older dumps spelled `Main.` here.
+    for m in re.finditer(r"(?:Main\.)?tileFrameImportant\[(\d+)\]\s*=\s*(true|false)\s*;", main_src):
         idx = int(m.group(1))
         if 0 <= idx < TILE_COUNT:
             table[idx] = m.group(2) == "true"
-    # AddEchoFurnitureTile (:8426-8431) marks its argument frame-important.
-    for m in re.finditer(r"Main\.AddEchoFurnitureTile\((\d+)\)\s*;", main_src):
+    # AddEchoFurnitureTile (:8698-8717, the method body at :8712-8717) marks
+    # its argument frame-important.
+    for m in re.finditer(r"(?:Main\.)?AddEchoFurnitureTile\((\d+)\)\s*;", main_src):
         idx = int(m.group(1))
         if 0 <= idx < TILE_COUNT:
             table[idx] = True
-    # The 435..439 loop (:9986-9994) — find `for` headers whose body assigns
+    # The 435..439 loop (:10272-10281) — find `for` headers whose body assigns
     # tileFrameImportant[<var>].
     for m in re.finditer(
             r"for \(int (\w+) = (\d+); \w+ <= (\d+); \w+\+\+\)\s*\{([^}]*)\}",
             main_src):
         var, lo, hi, block = m.group(1), int(m.group(2)), int(m.group(3)), m.group(4)
-        if re.search(rf"Main\.tileFrameImportant\[{var}\]\s*=\s*true\s*;", block):
+        if re.search(rf"(?:Main\.)?tileFrameImportant\[{var}\]\s*=\s*true\s*;", block):
             for idx in range(lo, hi + 1):
                 if 0 <= idx < TILE_COUNT:
                     table[idx] = True
@@ -839,10 +858,11 @@ def parse_frame_important(main_src):
 # --------------------------------------------------------------------------
 
 def parse_no_cell_drop(wg_src):
-    """`WorldGen.KillTile_GetItemDrops` (`WorldGen.cs:63964-66092`): the big
-    case-label group that ends in a bare `break;` (:66090) — those kinds drop
-    nothing per-cell (their loot rides the `Check*` cascade record / the pot
-    event / RNG rolls). The port's `cell_drops` used `def_for_tile(...).is_some()`
+    """`WorldGen.KillTile_GetItemDrops`' empty case group
+    (`WorldGen.cs:66384-66725`, the 342 top-level labels closed by the bare
+    `break;` at :66726): those kinds drop nothing per-cell (their loot rides
+    the `Check*` cascade record / the pot event / RNG rolls). The port's
+    `cell_drops` used `def_for_tile(...).is_some()`
     as the gate, which only matched the wooden slice; with the full registry it
     would swallow the torch/platform/orb drops, so the gate becomes this
     generated table (the C#'s actual empty group)."""
@@ -1117,7 +1137,10 @@ def generate(root: Path):
     main_src = (root / "decompiled" / "Terraria" / "Main.cs").read_text(encoding="utf-8")
     tile_id_src = (root / "decompiled" / "Terraria" / "ID" / "TileID.cs").read_text(
         encoding="utf-8")
-    m = re.search(r"TileID\.Count\s*=\s*(\d+)\s*;", tile_id_src)
+    # The 1.4.6.2 decompile declares the constant unqualified inside id class
+    # (`public static readonly ushort Count = 754;`, TileID.cs:1945); older
+    # dumps wrote `TileID.Count = <n>;`. Accept both spellings — same value.
+    m = re.search(r"(?<!\w)(?:TileID\.)?Count\s*=\s*(\d+)\s*;", tile_id_src)
     assert m and int(m.group(1)) == TILE_COUNT, "TileID.Count drift"
 
     interp = parse_initialize(src)
@@ -1157,6 +1180,8 @@ def generate(root: Path):
     out.append("// @generated by tools/GenTileObjectData/gen.py from the decompiled Terraria")
     out.append("// sources (TileObjectData.cs Initialize :2110-5014, interpreted 1:1 — see the")
     out.append("// generator doc for the C# semantics). Do not edit by hand.")
+    out.append("// Reference dump: Terraria v1.4.6.2 (Main.cs:222 versionStringBecauseTheyreTheSame,")
+    out.append("// :226 assemblyVersionNumber); the port targets 1.4.5.8 (docs/ANALYSIS.md:45).")
     out.append("")
     out.append("//! The full `TileObjectData` registry: every `addTile` of `Initialize`")
     out.append("//! (:2110-5014), resolved through the copy-on-write builder chain.")
@@ -1196,15 +1221,15 @@ def generate(root: Path):
     out.append("];")
     out.append("")
     out.append("/// `Main.tileFrameImportant` (Main.cs assignments + AddEchoFurnitureTile")
-    out.append("/// :8412-8431 + the 435..439 loop :9986-9994).")
+    out.append("/// :8698-8717 + the 435..439 loop :10272-10281).")
     out.append("pub static FRAME_IMPORTANT: [bool; TILE_COUNT] = [")
     for i in range(0, TILE_COUNT, 16):
         row = ", ".join(rust_bool(v) for v in fi[i:i + 16])
         out.append(f"    {row},")
     out.append("];")
     out.append("")
-    out.append("/// `WorldGen.KillTile_GetItemDrops`' empty case group (`WorldGen.cs:63988-66090`,")
-    out.append("/// the labels closed by a bare `break;`): these kinds drop nothing per-cell —")
+    out.append("/// `WorldGen.KillTile_GetItemDrops`' empty case group (`WorldGen.cs:66384-66725`,")
+    out.append("/// the 342 labels closed by a bare `break;`): these kinds drop nothing per-cell —")
     out.append("/// their loot rides the `Check*` cascade record / the pot event / the RNG rolls.")
     out.append("/// The `cell_drops` gate (the wooden slice used `def_for_tile(...).is_some()`).")
     out.append("pub static KILL_TILE_NO_CELL_DROP: [bool; TILE_COUNT] = [")

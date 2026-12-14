@@ -116,13 +116,10 @@ pub fn merged_reports(general: &[Report], workshop: Option<&[Report]>) -> Vec<Re
     out
 }
 
-/// `PopulateLogs` (`UIReportsPage.cs:142-184`): the reports ordered by
-/// `timeReported`. Empty input draws the initial-message row instead.
-pub fn sorted_reports(reports: &[Report]) -> Vec<&Report> {
-    let mut out: Vec<&Report> = reports.iter().collect();
-    out.sort_by_key(|r| r.time_reported);
-    out
-}
+// `PopulateLogs` (`UIReportsPage.cs:142-184`) orders by `timeReported`; the
+// merge applies it once at open (`merged_reports`, `Main.cs:52352-52363`),
+// so the draw reads `ReportsState.reports` directly instead of re-sorting
+// every frame.
 
 /// `ListPadding = 40f` (`UIReportsPage.cs:112`).
 pub const LIST_PADDING: f32 = 40.0;
@@ -230,17 +227,15 @@ pub fn row_height(lines: usize, lookups: &Lookups) -> f32 {
 /// single-item special case dropping the padding. The empty log's
 /// initial-message row counts as one item between the two empties.
 pub fn content_height(row_heights: &[f32]) -> f32 {
-    // items = [empty(0)] + rows + [empty(0)]; N = rows + 2.
-    let n = row_heights.len() + 2;
-    let pad = if n == 1 { 0.0 } else { LIST_PADDING };
-    let mut h = 0.0;
-    for rh in std::iter::once(&0.0)
-        .chain(row_heights.iter())
-        .chain(std::iter::once(&0.0))
-    {
-        h += rh + pad;
-    }
-    h
+    // items = [empty(0)] + rows + [empty(0)]; N = rows + 2, never 1. The
+    // shared `UIList.RecalculateChildren` port (`uistate.rs:278-285`) owns
+    // the per-item padding and the `Count == 1` drop, so the two screens
+    // cannot drift.
+    let items: Vec<f32> = std::iter::once(0.0)
+        .chain(row_heights.iter().copied())
+        .chain(std::iter::once(0.0))
+        .collect();
+    uistate::list_total_height(&items, LIST_PADDING)
 }
 
 /// `UIScrollbar.GoToBottom` (`UIScrollbar.cs:80-83`): `ViewPosition =
@@ -421,14 +416,17 @@ pub fn back_hit(screen: Vec2, mouse: Vec2) -> bool {
 }
 
 /// The wheel target: the list rect (the `UIInnerList.ContainsPoint`
-/// always-true, `UIList.cs:16-19`) or the attached scrollbar.
+/// always-true, `UIList.cs:16-19`), EXCLUDING the attached scrollbar. The
+/// `UIScrollbar` is a separate element with no `ScrollWheel` override
+/// (`UIScrollbar.cs`), so a notch over the bar never reaches the list
+/// (`char_select.rs::wheel_target`'s shape).
 pub fn wheel_target(screen: Vec2, mouse: Vec2, view_h: f32, content_h: f32) -> bool {
     let container = container_rect(screen);
     let panel = panel_rect(&container);
     let log = log_rect(&panel);
     let attached = scrollbar_attaches(view_h, content_h);
     let list = list_rect(&log, attached);
-    in_rect(mouse, list) || (attached && in_rect(mouse, scrollbar_rect(&log)))
+    in_rect(mouse, list) && !(attached && in_rect(mouse, scrollbar_rect(&log)))
 }
 
 // --- Draw --------------------------------------------------------------------
@@ -509,24 +507,27 @@ pub fn draw_screen(
     // list (`:147-160`), i.e. `list.w - 20`. `Recalculate` resolves the
     // attach two-pass: the detached list decides, then the attached list
     // re-wraps 15 px narrower (`:194`/`:200`).
-    let rows = sorted_reports(reports);
+    let rows: Vec<&Report> = reports.iter().collect();
     let (attached, _) = log_content(&log, &rows, lookups);
     let list = list_rect(&log, attached);
     let wrapped: Vec<Vec<String>> = if rows.is_empty() {
         vec![wrap_lines(
-            r,
             lookups,
             &lang::text("Workshop.ReportLogsInitialMessage"),
-            1.0,
             empty_wrap_w(&list),
         )]
     } else {
         rows.iter()
-            .map(|rep| wrap_lines(r, lookups, &rep.text, 1.0, report_wrap_w(&list)))
+            .map(|rep| wrap_lines(lookups, &rep.text, report_wrap_w(&list)))
             .collect()
     };
     let heights: Vec<f32> = wrapped.iter().map(|lines| row_height(lines.len(), lookups)).collect();
     let content = content_height(&heights);
+    // `UIScrollbar.SetView` clamps the view into `[0, maxViewSize]`
+    // (`UIScrollbar.cs:74`); nothing re-clamps the stored scroll after a
+    // window resize, so the draw clamps the one it uses (the wheel path
+    // clamps too, `flow.rs`'s `reports_wheel`).
+    let scroll = scroll.clamp(0.0, (content - list[3]).max(0.0));
 
     r.push_clip(list);
     // The lattice: the leading empty element (0 + 40), then the rows.
@@ -583,7 +584,11 @@ pub fn draw_screen(
     let back = back_rect(&container);
     let label = lang::text("UI.Back");
     let style = super::cards::fat_button_style();
-    let w = text::hud_text_width(r, lookups, &label, style.text_scale);
+    // `UITextPanel`'s `large` label measures with the Death font UNSCALED
+    // (`_textSize.X = MeasureString(text).X`, `UITextPanel.cs:126-131`);
+    // `uistate::draw_text_panel` applies the single `text_scale` itself
+    // (`uistate.rs:575`) — measuring at 0.7 here would scale twice.
+    let w = text::large_text_width(r, lookups, &label);
     uistate::draw_faded_text_panel(
         r,
         lookups,
@@ -596,91 +601,35 @@ pub fn draw_screen(
     );
 }
 
-/// The renderer-free line count of [`wrap_lines`] — the wheel path's
-/// content-height read (the retail font's metrics when loaded, the
-/// built-in bitmap's 8 px-per-char advance otherwise — the
-/// `SpriteRenderer::text_width` fallback at `font_glyph_px = 8`,
-/// `app/loop.rs:71`). Explicit `\n` is a hard line break: the C#
-/// `WrappedTextBuilder.Build` commits the working line on `\n`
-/// (`WrappedTextBuilder.cs:155-167`) and `ChatManager.LayoutSnippets`
-/// re-splits the result on it (`ChatManager.cs:151-172`), so a newline
-/// starts a new visual line instead of vanishing into the previous word.
+/// The renderer-free line count of [`wrap_lines`] — the attach/height path's
+/// content read. Both this and the drawn rows come from the one shared
+/// [`super::text_wrap::create_wrapped_text`] port (`WrappedTextBuilder.Build`,
+/// `WrappedTextBuilder.cs:151-170`), so the measured height and the drawn
+/// rows cannot disagree.
 pub(crate) fn wrap_line_count(text_in: &str, max_w: f32, lookups: &Lookups) -> usize {
-    let width = |s: &str| -> f32 {
-        match &lookups.ui_font {
-            Some(f) => text::font_width(f, s, 1.0),
-            None => s.chars().count() as f32 * 8.0,
-        }
-    };
-    // A paragraph is the run between two explicit newlines. Trailing
-    // empty paragraphs produce no positioned snippet in `LayoutSnippets`
-    // (`:153-172`), so they add no line to `GetStringSize`'s height.
-    let paragraphs: Vec<&str> = text_in.split('\n').collect();
-    let effective = paragraphs
-        .iter()
-        .rposition(|p| !p.is_empty())
-        .map_or(0, |i| i + 1);
-    let mut lines = 0usize;
-    for paragraph in &paragraphs[..effective] {
-        let mut current_w = 0.0f32;
-        let mut has_word = false;
-        let mut wrapped = 0usize;
-        for word in paragraph.split_whitespace() {
-            let ww = width(word);
-            let space = if has_word { width(" ") } else { 0.0 };
-            if has_word && current_w + space + ww > max_w {
-                wrapped += 1;
-                current_w = ww;
-            } else {
-                current_w += space + ww;
-            }
-            has_word = true;
-        }
-        // Every paragraph, including an interior empty one, occupies one
-        // line; the greedy wrap may add more.
-        lines += wrapped + 1;
-    }
-    lines.max(1)
+    wrap_lines(lookups, text_in, max_w).len()
 }
 
-/// `UIText.IsWrapped`'s word wrap (`ChatManager.LayoutSnippets` at the
-/// inner width) — the bestiary's greedy word wrap shape. Explicit `\n`
-/// is a hard break, exactly as `WrappedTextBuilder.Build` commits the
-/// line on it and `LayoutSnippets` re-splits the wrapped text
-/// (`WrappedTextBuilder.cs:155-167`, `ChatManager.cs:151-172`); the
-/// greedy wrap only applies inside each paragraph.
-fn wrap_lines(
-    r: &SpriteRenderer,
-    lookups: &Lookups,
-    text_in: &str,
-    scale: f32,
-    max_w: f32,
-) -> Vec<String> {
-    let mut lines = Vec::new();
-    let paragraphs: Vec<&str> = text_in.split('\n').collect();
-    let effective = paragraphs
-        .iter()
-        .rposition(|p| !p.is_empty())
-        .map_or(0, |i| i + 1);
-    for paragraph in &paragraphs[..effective] {
-        let mut current = String::new();
-        for word in paragraph.split_whitespace() {
-            let candidate = if current.is_empty() {
-                word.to_string()
-            } else {
-                format!("{current} {word}")
-            };
-            if !current.is_empty() && text::hud_text_width(r, lookups, &candidate, scale) > max_w {
-                lines.push(std::mem::take(&mut current));
-                current = word.to_string();
-            } else {
-                current = candidate;
-            }
-        }
-        lines.push(current);
-    }
-    if lines.is_empty() {
-        lines.push(String::new());
+/// `UIText.IsWrapped`'s wrap: `DynamicSpriteFont.CreateWrappedText(text,
+/// maxWidth, culture)` (`DynamicSpriteFont.cs:329-341`) — the shared
+/// [`super::text_wrap::create_wrapped_text`] port of
+/// `WrappedTextBuilder.Build` (`WrappedTextBuilder.cs:151-170`): explicit
+/// `\n` is a hard break (`:155-167`), an over-wide word is hyphen-broken
+/// (`AppendWithHardBreaks`, `:117-149`), and the Chinese cultures may break
+/// between most glyphs (`StringReaderWrapExtension.cs:44-51`). Trailing
+/// empty paragraphs produce no positioned snippet
+/// (`ChatManager.LayoutSnippets`, `ChatManager.cs:151-172`), so the tail
+/// empty rows are dropped.
+fn wrap_lines(lookups: &Lookups, text_in: &str, max_w: f32) -> Vec<String> {
+    let wrapped = super::text_wrap::create_wrapped_text(
+        lookups.ui_font.as_ref(),
+        text_in,
+        max_w,
+        crate::lang::active_culture(),
+    );
+    let mut lines: Vec<String> = wrapped.split('\n').map(str::to_string).collect();
+    while lines.len() > 1 && lines.last().is_some_and(|line| line.is_empty()) {
+        lines.pop();
     }
     lines
 }
@@ -792,8 +741,13 @@ mod tests {
         // A short log: the list rect scrolls, the bar is detached.
         assert!(wheel_target(screen, Vec2::new(700.0, 400.0), 496.0, 128.0));
         assert!(!wheel_target(screen, Vec2::new(1040.0, 400.0), 496.0, 128.0));
-        // Overflowing: the bar attaches and takes the wheel.
-        assert!(wheel_target(screen, Vec2::new(1030.0, 400.0), 496.0, 1000.0));
+        // Overflowing: the bar attaches, and a notch over it is the bar's
+        // (no `ScrollWheel` override, `UIScrollbar.cs`) — the list body
+        // still scrolls.
+        assert!(wheel_target(screen, Vec2::new(700.0, 400.0), 496.0, 1000.0));
+        assert!(!wheel_target(screen, Vec2::new(1030.0, 400.0), 496.0, 1000.0));
+        // The bar band inside the list rect (1018..1025.5) is excluded too.
+        assert!(!wheel_target(screen, Vec2::new(1020.0, 400.0), 496.0, 1000.0));
     }
 
     /// `GeneralIssueReporter.AddReport`/`GetReports`

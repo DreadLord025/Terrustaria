@@ -1,38 +1,44 @@
 //! The aiStyle-101 family — the Ancient Doom (`NPC.AI()`'s
-//! `else if (this.aiStyle == 101)` arm, `NPC.cs:40067-40146`). W4-d33,
+//! `else if (this.aiStyle == 101)` arm, `NPC.cs:40507-40587`). W4-d33,
 //! research/25 row 101, CODE-ONLY MODE (no compiler invoked; the
 //! witness tests below are written, not run).
 //!
 //! ## Census
 //!
 //! The family has exactly ONE vanilla member: the AncientDoom 523
-//! (`NPCID.AncientDoom`, `SetDefaults` row `NPC.cs:15795-15812`). The
+//! (`NPCID.AncientDoom`, `SetDefaults` row `NPC.cs:15835-15852`). The
 //! census of `this.aiStyle = 101;` across the decompiled tree returns
-//! three hits: `NPC.cs:15799` (the `type == 523` branch) and
-//! `Projectile.cs:6111`/`:6401` (projectile space, out of NPC scope).
-//! The port's roster has no `NpcKind::AncientDoom` — the module lands
-//! UNWIRED (the `npc_ai_style73.rs` precedent), keyed on the vanilla
-//! `npc_type` until the roster wave.
+//! three hits: `NPC.cs:15839` (the `type == 523` branch) and
+//! `Projectile.cs:6151`/`:6442` (projectile space, out of NPC scope;
+//! the 593 bolt row at `:6460`).
+//! The port's roster carries `NpcKind::AncientDoom` (`npc.rs:2930-2936`,
+//! `npc/data.rs:1276`/`:2208` map 523 <-> AncientDoom); the AI arm and
+//! its FindFrame are wired (`npc.rs:9062` dispatch -> `axis_style101` ->
+//! `style101_step` at `:14768`; FindFrame at `:22515`). Only the Lunatic
+//! Cultist's 523 spawn loop stays deferred (`npc_ai_cultist.rs` state 8,
+//! which needs a `&World`), and `ANCIENT_DOOM` is not yet read by
+//! production.
 //!
 //! ## The machine
 //!
 //! The cultist's summoned doom orb: a 420-tick fuse growing from
 //! invisible to full size, anchored to the Lunatic Cultist (439) in
-//! the NPC slot `ai[0]`. The anchor gate (`:40075-40090`):
+//! the NPC slot `ai[0]`. The anchor gate (`:40515-40530`):
 //! `flag109 = !(ai[1] >= 0) || !anchor.active`; a NON-439 anchor also
 //! sets it (the orb dies when its cultist is replaced); a 439 anchor
 //! below half life doubles the growth step (`num1374 = 2`), below a
 //! quarter triples it (`= 3`) — both INTEGER `lifeMax / 2` divisions.
 //!
-//! The growth (`:40091-40096`): `ai[1] += step`;
+//! The growth (`:40531-40537`): `ai[1] += step`;
 //! `t = Clamp(ai[1] / 120, 0, 1)`; the `position = Center; scale =
 //! Lerp(0, 1, t); Center = position` round trip (an identity for the
 //! box — scale does not resize it — ported verbatim anyway);
 //! `alpha = (int)(255 - t*255)`.
 //!
-//! The three dust gates (`:40097-40126`), each `Next(6) == 0`:
+//! The three dust gates (`:40538-40567`), each `Next(6) == 0`:
 //! 1. type 27 at `Center - v*20` where `v = UnitY.RotatedByRandom(2π)`
-//!    (TWO `NextDouble`); `noGravity`; position re-seeded to
+//!    (TWO `NextDouble`; the max is the widened `float32` 2π =
+//!    `6.2831854820251465`, `:40540`); `noGravity`; position re-seeded to
 //!    `Center - v*Next(10,21)*scale`; velocity `v.RotatedBy(π/2)*4`;
 //!    `scale = 0.5 + NextFloat()`; `fadeIn = 0.5`.
 //! 2. type 240 at `Center - v*30`; `noGravity`; position
@@ -42,16 +48,20 @@
 //!    velocity ZERO; `scale = 0.5 + NextFloat()`; `fadeIn = 0.5`;
 //!    `noLight`.
 //!
-//! The shimmer pair (`:40127-40128`): `localAI[0] += π/60`;
+//! The rotation arguments are the C# `float` constants widened to
+//! double (`6.2831854820251465`, `±1.5707963705062866`), so the ported
+//! `f32` consts are cast to `f64` rather than using an `f64` 2π.
+//!
+//! The shimmer pair (`:40568-40569`): `localAI[0] += π/60`;
 //! `localAI[1] = 0.25 + UnitY.RotatedBy(ai[1]*2π/60).Y * 0.25` (the
 //! draw-layer's pulse inputs — no draws here).
 //!
-//! The fuse (`:40129-40140`): at `ai[1] >= 420` the death flag sets
+//! The fuse (`:40570-40581`): at `ai[1] >= 420` the death flag sets
 //! and, on a non-client (`netMode != 1`), FOUR type-593
 //! (`ProjectileID.AncientDoomProjectile`) bolts fire from the centre
 //! at `(0, -4).RotatedBy(π/2 * i)` for i in 0..4 — the cardinal cross,
 //! `this.damage`, knockback 0, owner `Main.myPlayer`. The death
-//! (`:40141-40145`): `HitEffect(0, 9999.0)` + `active = false`.
+//! (`:40582-40586`): `HitEffect(0, 9999.0)` + `active = false`.
 //!
 //! ## RNG order (by construction)
 //!
@@ -62,20 +72,21 @@
 //! and the four bolts draw NOTHING.
 //!
 //! `HitEffect(0, 9999.0)` for 523 is a NO-OP: no type arm in the whole
-//! `NPC.cs:81654-89834` chain matches 523 (the standalone ifs, the
+//! `NPC.cs:82647-91094` chain matches 523 (the standalone ifs, the
 //! 552-family chain, the 516/519/522 chain, the gold-critter gate and
 //! the generic else-chain all miss; the final else returns at
-//! `:89813-89815`), so it spawns nothing and draws nothing. The row's
+//! `:91073-91075`), so it spawns nothing and draws nothing. The row's
 //! `DeathSound = NPCDeath6` is NOT played on this path — the arm sets
 //! `active = false` directly, never `checkDead`.
 //!
 //! ## FindFrame case 523
 //!
-//! `NPC.cs:72127-72136`: `++frameCounter >= 6` advances the row and
-//! zeroes the counter, wrapping at `Main.npcFrameCount[523] = 5`.
-//! [`doom_find_frame`] ports it as the pure pair function (the
-//! style73 `turret_find_frame` convention).
-#![allow(dead_code)] // wiring deferred — the kind + dispatch arm land with the roster wave
+//! The live port is `npc_findframe_extra7d::FindFrameExtra7dKind::AncientDoom`
+//! (`npc_findframe_extra7d.rs:241-251`, dispatched at `npc.rs:22515`):
+//! `NPC.cs:73073-73083` — `++frameCounter >= 6` advances the row and
+//! zeroes the counter, wrapping at `Main.npcFrameCount[523] = 5`. This
+//! module carries no duplicate.
+#![allow(dead_code)] // the AI/FindFrame dispatch is wired (npc.rs); only the cultist's 523 spawner stays deferred
 
 use crate::npc::Npc;
 use crate::npc_ai_style37::rotated_by;
@@ -83,8 +94,8 @@ use glam::Vec2;
 use tr_core::particles::{Color, DustPool, SpawnCtx};
 use tr_core::{UnifiedRandom, World};
 
-/// The type-523 `SetDefaults` row (`NPC.cs:15795-15812`), verbatim.
-/// The row writes `alpha = 0` then `alpha = 255` (`:15807`/`:15810`)
+/// The type-523 `SetDefaults` row (`NPC.cs:15835-15852`), verbatim.
+/// The row writes `alpha = 0` then `alpha = 255` (`:15847`/`:15850`)
 /// — the final 255 wins.
 pub struct AncientDoomDefaults {
     pub width: i32,
@@ -105,7 +116,7 @@ pub struct AncientDoomDefaults {
     pub can_ghost_heal: bool,
 }
 
-/// `NPC.cs:15795-15812` — `else if (this.type == 523)`.
+/// `NPC.cs:15835-15852` — `else if (this.type == 523)`.
 pub const ANCIENT_DOOM: AncientDoomDefaults = AncientDoomDefaults {
     width: 42,
     height: 42,
@@ -127,7 +138,7 @@ pub const ANCIENT_DOOM: AncientDoomDefaults = AncientDoomDefaults {
 pub const ANCIENT_DOOM_FRAME_COUNT: u32 = 5;
 
 /// The anchor slot view — `Main.npc[(int)this.ai[0]]` as the arm
-/// reads it (`:40075-40086`). The wiring caller fills it from the
+/// reads it (`:40515-40526`). The wiring caller fills it from the
 /// pool slot; the pure module never indexes the pool itself.
 #[derive(Clone, Copy, Debug)]
 pub struct DoomAnchor {
@@ -151,14 +162,14 @@ pub struct Style101Env<'a> {
     /// The `ai[0]` slot's view (the wiring seam — module docs).
     pub anchor: DoomAnchor,
     /// `Main.netMode` (0 single-player, 1 client, 2 server) — the
-    /// fuse bolts fire on `!= 1` (`:40132`).
+    /// fuse bolts fire on `!= 1` (`:40573`).
     pub net_mode: i32,
     /// `this.damage` at the call — the SetDefaults 30 unless the
     /// spawn scaled it (the wiring caller's value).
     pub damage: i32,
 }
 
-/// The `Projectile.NewProjectile` request of the fuse (`:40137`).
+/// The `Projectile.NewProjectile` request of the fuse (`:40578`).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct DoomBolt {
     /// `ProjectileID.AncientDoomProjectile` = 593.
@@ -173,16 +184,16 @@ pub struct DoomBolt {
 /// The arm's per-tick side effects beyond the NPC state.
 #[derive(Default, Debug, PartialEq)]
 pub struct Style101Outcome {
-    /// The death flag (`:40141-40145`): `HitEffect(0, 9999.0)` is the
+    /// The death flag (`:40582-40586`): `HitEffect(0, 9999.0)` is the
     /// documented no-op (module docs); the caller owes only the
     /// `active = false` deactivation.
     pub died: bool,
-    /// The fuse's four cardinal bolts (`:40134-40138`), in i order.
+    /// The fuse's four cardinal bolts (`:40575-40579`), in i order.
     /// Empty on every other tick.
     pub shots: Vec<DoomBolt>,
 }
 
-/// `Utils.RotatedByRandom(maxRadians)` (`Utils.cs:1697-1700`): TWO
+/// `Utils.RotatedByRandom(maxRadians)` (`Utils.cs:1777-1780`): TWO
 /// `NextDouble` draws, `+first×max − second×max`.
 fn rotated_by_random(v: Vec2, max_radians: f64, rng: &mut UnifiedRandom) -> Vec2 {
     let a = rng.next_double() * max_radians;
@@ -191,18 +202,18 @@ fn rotated_by_random(v: Vec2, max_radians: f64, rng: &mut UnifiedRandom) -> Vec2
     Vec2::new(x, y)
 }
 
-/// One fixed step of the aiStyle-101 arm (`NPC.cs:40067-40146`), in
+/// One fixed step of the aiStyle-101 arm (`NPC.cs:40507-40587`), in
 /// C# order. The caller owns the raw movement integration after
 /// `AI()` (the row's `noGravity`/`noTileCollide` are both true) and
 /// drains [`Style101Outcome`].
 pub fn style101_step(npc: &mut Npc, env: &mut Style101Env<'_>) -> Style101Outcome {
     let mut out = Style101Outcome::default();
-    // `:40069-40074` — the C# locals, verbatim.
+    // `:40509-40514` - the C# locals, verbatim.
     let fuse = 420.0f32; // num1372
     let fade = 120.0f32; // num1373
     let mut step = 1.0f32; // num1374
     let shot_speed = 4.0f32; // num1375
-    // `:40075-40090` — the anchor gate.
+    // `:40515-40530` - the anchor gate.
     let mut dies = !(npc.ai[1] >= 0.0) || !env.anchor.active;
     if env.anchor.npc_type == 439 {
         if env.anchor.life < env.anchor.life_max / 2 {
@@ -214,7 +225,7 @@ pub fn style101_step(npc: &mut Npc, env: &mut Style101Env<'_>) -> Style101Outcom
     } else {
         dies = true;
     }
-    // `:40091-40096` — the growth + the Centre round trip.
+    // `:40531-40537` - the growth + the Centre round trip.
     npc.ai[1] += step;
     let t = (npc.ai[1] / fade).clamp(0.0, 1.0);
     let (cx, cy) = npc.center();
@@ -226,9 +237,12 @@ pub fn style101_step(npc: &mut Npc, env: &mut Style101Env<'_>) -> Style101Outcom
     npc.y = cy - h / 2.0;
     npc.alpha = (255.0 - t * 255.0) as u8;
     let (cx, cy) = npc.center();
-    // `:40097-40106` — dust gate 1 (type 27).
+    // `:40538-40547` - dust gate 1 (type 27). The rotation max and the
+    // pi/2 spin below are the C# `float` constants widened to `f64`
+    // (`6.2831854820251465`, `1.5707963705062866`; `:40540`/`:40544`),
+    // not an `f64` 2π.
     if env.rng.next_max(6) == 0 {
-        let v = rotated_by_random(Vec2::new(0.0, 1.0), 2.0 * std::f64::consts::PI, env.rng);
+        let v = rotated_by_random(Vec2::new(0.0, 1.0), std::f32::consts::TAU as f64, env.rng);
         let idx = env.dust.new_dust(
             env.rng,
             env.dust_ctx,
@@ -248,15 +262,15 @@ pub fn style101_step(npc: &mut Npc, env: &mut Style101Env<'_>) -> Style101Outcom
             d.no_gravity = true;
             let r = env.rng.next_range(10, 21) as f32;
             d.position = Vec2::new(cx - v.x * r * npc.scale, cy - v.y * r * npc.scale);
-            let (rx, ry) = rotated_by(v.x, v.y, std::f64::consts::FRAC_PI_2, 0.0, 0.0);
+            let (rx, ry) = rotated_by(v.x, v.y, std::f32::consts::FRAC_PI_2 as f64, 0.0, 0.0);
             d.velocity = Vec2::new(rx * 4.0, ry * 4.0);
             d.scale = 0.5 + env.rng.next_float();
             d.fade_in = 0.5;
         }
     }
-    // `:40107-40116` — dust gate 2 (type 240, the -π/2 spin).
+    // `:40548-40557` - dust gate 2 (type 240, the -π/2 spin).
     if env.rng.next_max(6) == 0 {
-        let v = rotated_by_random(Vec2::new(0.0, 1.0), 2.0 * std::f64::consts::PI, env.rng);
+        let v = rotated_by_random(Vec2::new(0.0, 1.0), std::f32::consts::TAU as f64, env.rng);
         let idx = env.dust.new_dust(
             env.rng,
             env.dust_ctx,
@@ -275,15 +289,15 @@ pub fn style101_step(npc: &mut Npc, env: &mut Style101Env<'_>) -> Style101Outcom
             let d = env.dust.slot_mut(idx);
             d.no_gravity = true;
             d.position = Vec2::new(cx - v.x * 20.0 * npc.scale, cy - v.y * 20.0 * npc.scale);
-            let (rx, ry) = rotated_by(v.x, v.y, -std::f64::consts::FRAC_PI_2, 0.0, 0.0);
+            let (rx, ry) = rotated_by(v.x, v.y, -(std::f32::consts::FRAC_PI_2 as f64), 0.0, 0.0);
             d.velocity = Vec2::new(rx * 2.0, ry * 2.0);
             d.scale = 0.5 + env.rng.next_float();
             d.fade_in = 0.5;
         }
     }
-    // `:40117-40126` — dust gate 3 (type 240, still, noLight).
+    // `:40558-40567` - dust gate 3 (type 240, still, noLight).
     if env.rng.next_max(6) == 0 {
-        let v = rotated_by_random(Vec2::new(0.0, 1.0), 2.0 * std::f64::consts::PI, env.rng);
+        let v = rotated_by_random(Vec2::new(0.0, 1.0), std::f32::consts::TAU as f64, env.rng);
         let idx = env.dust.new_dust(
             env.rng,
             env.dust_ctx,
@@ -307,12 +321,12 @@ pub fn style101_step(npc: &mut Npc, env: &mut Style101Env<'_>) -> Style101Outcom
             d.no_light = true;
         }
     }
-    // `:40127-40128` — the shimmer pair (the draw layer's inputs).
+    // `:40568-40569` - the shimmer pair (the draw layer's inputs).
     npc.local_ai[0] += std::f32::consts::PI / 60.0;
     let angle = (npc.ai[1] * (std::f32::consts::PI * 2.0) / 60.0) as f64;
     let (_, uy) = rotated_by(0.0, 1.0, angle, 0.0, 0.0);
     npc.local_ai[1] = 0.25 + uy * 0.25;
-    // `:40129-40140` — the fuse + the cardinal cross.
+    // `:40570-40581` - the fuse + the cardinal cross.
     if npc.ai[1] >= fuse {
         dies = true;
         if env.net_mode != 1 {
@@ -330,28 +344,12 @@ pub fn style101_step(npc: &mut Npc, env: &mut Style101Env<'_>) -> Style101Outcom
             }
         }
     }
-    // `:40141-40145` — HitEffect(0, 9999.0) is the 523 no-op (module
+    // `:40582-40586` - HitEffect(0, 9999.0) is the 523 no-op (module
     // docs); the deactivation is the caller's seam.
     if dies {
         out.died = true;
     }
     out
-}
-
-/// `NPC.FindFrame` case 523 (`NPC.cs:72127-72136`): the 6-tick row
-/// advance over the 5-row sheet (the style73 `turret_find_frame`
-/// convention — `frame_row` is `frame.Y / num`).
-pub fn doom_find_frame(frame_row: u32, frame_counter: f32) -> (u32, f32) {
-    let mut counter = frame_counter + 1.0; // `++this.frameCounter`
-    let mut row = frame_row;
-    if counter >= 6.0 {
-        row += 1;
-        counter = 0.0;
-        if row >= ANCIENT_DOOM_FRAME_COUNT {
-            row = 0;
-        }
-    }
-    (row, counter)
 }
 
 #[cfg(test)]
@@ -393,7 +391,7 @@ mod tests {
         SpawnCtx { game_menu: true, ..spawn_ctx() }
     }
 
-    /// `NPC.cs:15795-15812` — the SetDefaults row, field by field.
+    /// `NPC.cs:15835-15852` — the SetDefaults row, field by field.
     #[test]
     fn w4_d33_s101_the_defaults_row() {
         let d = &ANCIENT_DOOM;
@@ -408,7 +406,7 @@ mod tests {
         assert_eq!(ANCIENT_DOOM_FRAME_COUNT, 5);
     }
 
-    /// `:40075-40091` — the anchor step ladder: full life steps 1,
+    /// `:40515-40531` — the anchor step ladder: full life steps 1,
     /// below half steps 2, below quarter steps 3 (the INTEGER
     /// lifeMax divisions).
     #[test]
@@ -434,7 +432,7 @@ mod tests {
         }
     }
 
-    /// `:40075-40090` + `:40141-40145` — a dead anchor, a non-439
+    /// `:40515-40530` + `:40582-40586` — a dead anchor, a non-439
     /// anchor and a negative counter each kill the orb (the growth
     /// still runs first).
     #[test]
@@ -463,7 +461,7 @@ mod tests {
         assert!(style101_step(&mut n, &mut env).died, "the negative counter");
     }
 
-    /// `:40091-40096` — the fade ramp: at ai[1] = 60 the scale is 0.5
+    /// `:40531-40537` — the fade ramp: at ai[1] = 60 the scale is 0.5
     /// and alpha 127; the Centre round trip leaves the box in place.
     #[test]
     fn w4_d33_s101_the_fade_ramp_and_the_centre_round_trip() {
@@ -489,16 +487,20 @@ mod tests {
         assert_eq!((n.x, n.y), (100.0, 100.0), "the identity round trip");
     }
 
-    /// `:40097-40126` — the three-gate draw census under the menu
-    /// ctx: each passing gate draws 2 NextDouble + (gate 1 only)
-    /// Next(10,21) + NextFloat. The mirrored oracle replays it.
+    /// `:40538-40567` — the three-gate draw census, pinned against the
+    /// C# `Main.rand` stream rather than replaying itself. Seed 148
+    /// passes gate 1 only, so one step consumes exactly seven draws:
+    /// three `Next(6)` gates plus gate 1's `NextDouble` pair,
+    /// `Next(10, 21)` and `NextFloat`. The expected `peek` is the value
+    /// an independent .NET-port trace produces after those seven draws
+    /// (that trace reproduces the `unified_random` goldens exactly), so
+    /// an off-by-one in the gate order would move it.
     #[test]
     fn w4_d33_s101_the_three_gates_draw_in_order() {
         let w = air();
         let mut pool = DustPool::new();
         let c = menu_ctx();
-        let mut rng = UnifiedRandom::new(101);
-        let mut oracle = UnifiedRandom::new(101);
+        let mut rng = UnifiedRandom::new(148);
         let mut n = doom(100.0, 100.0);
         let mut env = Style101Env {
             world: &w,
@@ -510,20 +512,17 @@ mod tests {
             damage: 30,
         };
         let _ = style101_step(&mut n, &mut env);
-        for gate in 0..3 {
-            if oracle.next_max(6) == 0 {
-                oracle.next_double();
-                oracle.next_double();
-                if gate == 0 {
-                    oracle.next_range(10, 21);
-                }
-                oracle.next_float();
-            }
-        }
-        assert_eq!(rng.peek(), oracle.peek(), "the gate draw order");
+        assert_eq!(rng.peek(), -662_564_225, "seed-148 post-step peek");
+        // Gate 1 passed, so its tail writes landed on the sentinel slot
+        // (`new_dust` returns `DUST_SENTINEL` under the menu ctx, which
+        // sits at `slots.len() - 1`).
+        let sentinel = pool.slots().len() - 1;
+        let d = pool.slot(sentinel);
+        assert!(d.no_gravity, "gate 1 sets noGravity");
+        assert_eq!(d.fade_in, 0.5);
     }
 
-    /// `:40129-40140` — the fuse fires the four cardinal bolts (up,
+    /// `:40570-40581` — the fuse fires the four cardinal bolts (up,
     /// right, down, left — the (0,-4) spin) and sets the death flag;
     /// a client (netMode 1) dies WITHOUT bolts.
     #[test]
@@ -560,44 +559,36 @@ mod tests {
         assert!(out.shots.is_empty(), "the client never fires");
     }
 
-    /// `NPC.cs:72127-72136` — the 6-tick row advance wraps at 5.
+    /// `:40538-40567` — the REAL `Dust.NewDust` draws, pinned against
+    /// the C# trace: seed 148 passes all three gates on the live ctx,
+    /// so three dusts spawn in slots 0..3. The `frame_y` values witness
+    /// three `Next(3)` draws inside `new_dust` (`10*Next(3)`, plus the
+    /// type-240 `+60` sheet shift), and the post-step `peek` witnesses
+    /// the exact draw count — a `NewDust` off-by-one moves both.
     #[test]
-    fn w4_d33_s101_the_find_frame_wraps_at_five() {
-        let (row, counter) = doom_find_frame(0, 4.0);
-        assert_eq!((row, counter), (0, 5.0));
-        let (row, counter) = doom_find_frame(0, 5.0);
-        assert_eq!((row, counter), (1, 0.0));
-        let (row, counter) = doom_find_frame(4, 5.0);
-        assert_eq!((row, counter), (0, 0.0), "the wrap");
-    }
-
-    /// The full-pool stream parity: 30 ticks on the REAL dust ctx
-    /// must match a cloned twin step bit-for-bit (the style86
-    /// twin-pool precedent).
-    #[test]
-    fn w4_d33_s101_the_full_pool_run_is_twin_stable() {
+    fn w4_d33_s101_the_real_dust_pool_matches_the_c_stream() {
         let w = air();
         let c = spawn_ctx();
-        let mut a = doom(600.0, 600.0);
-        let mut b = a.clone();
-        let mut pool_a = DustPool::new();
-        let mut pool_b = DustPool::new();
-        let mut rng_a = UnifiedRandom::new(523);
-        let mut rng_b = UnifiedRandom::new(523);
-        for tick in 0..30 {
-            let mut env_a = Style101Env {
-                world: &w, dust: &mut pool_a, dust_ctx: &c, rng: &mut rng_a,
-                anchor: cultist(32000), net_mode: 0, damage: 30,
-            };
-            let _ = style101_step(&mut a, &mut env_a);
-            let mut env_b = Style101Env {
-                world: &w, dust: &mut pool_b, dust_ctx: &c, rng: &mut rng_b,
-                anchor: cultist(32000), net_mode: 0, damage: 30,
-            };
-            let _ = style101_step(&mut b, &mut env_b);
-            assert_eq!(rng_a.peek(), rng_b.peek(), "stream @{tick}");
-            assert_eq!(a.scale.to_bits(), b.scale.to_bits(), "scale @{tick}");
-            assert_eq!(a.local_ai[1].to_bits(), b.local_ai[1].to_bits(), "pulse @{tick}");
-        }
+        let mut pool = DustPool::new();
+        let mut rng = UnifiedRandom::new(148);
+        let mut n = doom(600.0, 600.0);
+        let mut env = Style101Env {
+            world: &w,
+            dust: &mut pool,
+            dust_ctx: &c,
+            rng: &mut rng,
+            anchor: cultist(32000),
+            net_mode: 0,
+            damage: 30,
+        };
+        let _ = style101_step(&mut n, &mut env);
+        assert_eq!(rng.peek(), -1_207_880_399, "seed-148 post-step peek");
+        let types: Vec<i32> = (0..3).map(|i| pool.slot(i).dust_type).collect();
+        assert_eq!(types, vec![27, 240, 240]);
+        let rows: Vec<i32> = (0..3).map(|i| pool.slot(i).frame_y).collect();
+        assert_eq!(rows, vec![20, 80, 70], "the new_dust Next(3) draws");
+        assert!(pool.slot(0).no_gravity && pool.slot(1).no_gravity);
+        assert!(pool.slot(2).no_light);
+        assert_eq!(pool.slot(2).velocity, Vec2::ZERO);
     }
 }

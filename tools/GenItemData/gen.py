@@ -111,8 +111,8 @@ def read_lines(path):
 def parse_id_consts(path, cls):
     """`public const <int|short|ushort|byte> NAME = VALUE;` → {name: value}.
 
-    AmmoID.cs declares plain static ints filled in its static constructor
-    (`AmmoID.Arrow = 40;`) — that form is parsed too.
+    AmmoID.cs declares plain static ints (`public static int Arrow = 40;`) — that
+    form is parsed too, as is the older `AmmoID.Arrow = 40;` static-ctor form.
     """
     consts = {}
     pat = re.compile(r"public const (?:int|short|ushort|byte|sbyte) (\w+) = (-?\d+);")
@@ -120,6 +120,13 @@ def parse_id_consts(path, cls):
         m = pat.match(line.strip())
         if m:
             consts[m.group(1)] = int(m.group(2))
+    if not consts:
+        # `public static int Arrow = 40;` (1.4.6.2 AmmoID.cs layout)
+        pat1b = re.compile(r"public static (?:int|short|ushort|byte|sbyte) (\w+) = (-?\d+);")
+        for i, line in enumerate(read_lines(path)):
+            m = pat1b.match(line.strip())
+            if m:
+                consts[m.group(1)] = int(m.group(2))
     if not consts:
         pat2 = re.compile(r"%s\.(\w+) = (\d+);" % re.escape(cls))
         for i, line in enumerate(read_lines(path)):
@@ -132,8 +139,14 @@ def parse_id_consts(path, cls):
 
 
 def parse_bool_set(itemid_text, expr, src):
-    """`Sets.NAME = Sets.Factory.CreateBoolSet(a, b, ...);` → set of ids."""
-    m = re.search(re.escape(expr) + r" = Sets\.Factory\.CreateBoolSet\(([0-9,\s]*)\);", itemid_text)
+    """`Sets.NAME = Sets.Factory.CreateBoolSet(a, b, ...);` → set of ids.
+
+    1.4.6.2 writes the sets inside the `Sets` class, so the qualifier is a bare
+    `Factory.CreateBoolSet(...)` and the field is `public static bool[] NAME =`.
+    """
+    name = expr.split(".")[-1]
+    m = re.search(r"\b" + re.escape(name) + r"\s*=\s*(?:Sets\.)?Factory\.CreateBoolSet\(([^)]*)\);",
+                  itemid_text)
     if not m:
         fail(src, 1, "cannot find bool set " + expr)
     return {int(x) for x in m.group(1).split(",") if x.strip()}
@@ -141,8 +154,9 @@ def parse_bool_set(itemid_text, expr, src):
 
 def parse_int_set_values(itemid_text, expr, src):
     """`Sets.NAME = Sets.Factory.CreateIntSet(default, k1, v1, ...);` → values ≥ 0."""
-    m = re.search(re.escape(expr) + r" = Sets\.Factory\.CreateIntSet\(\s*(-?\d+)\s*,([0-9,\s]*)\);",
-                  itemid_text)
+    name = expr.split(".")[-1]
+    m = re.search(r"\b" + re.escape(name) + r"\s*=\s*(?:Sets\.)?Factory\.CreateIntSet\(\s*(-?\d+)\s*,"
+                  r"([^)]*)\);", itemid_text)
     if not m:
         fail(src, 1, "cannot find int set " + expr)
     nums = [int(x) for x in m.group(2).split(",") if x.strip()]
@@ -157,31 +171,29 @@ def parse_int_set_values(itemid_text, expr, src):
 # ---------------------------------------------------------------------------
 
 def parse_soundid():
-    """Parse the `SoundID` static ctor into an ordered style list.
+    """Parse the `SoundID` `LegacySoundStyle` field initializers into an ordered list.
 
     Returns (styles, by_name) where styles is a list of dicts in source order
     and by_name maps the field name to its index. Each style dict carries:
       name, sound_id, style, variations, volume, pitch_variance, sound_type
       (0 Sound / 1 Ambient / 2 Music), trackable (base asset name or None).
 
-    The forms (all from the ctor body, SoundID.cs:1254-1768):
+    The forms (all field initializers, SoundID.cs:162-1178):
       new LegacySoundStyle(id, style)               base, 1 variation
       ... .WithVolume(v) / .WithVolumePerceived(v) / .WithPitchVariance(v)
-      SoundID.CreateTrackable(name[, variations][, type|defaults][, max])
-      SoundID.Other.WithVolume(v)                   copy with a volume override
-    `SoundStyleDefaults`, the int counts and the null maps are not styles.
+      CreateTrackable(name[, variations][, type|defaults][, max])
+      Other.WithVolume(v)                           copy with a volume override
+    `SoundStyleDefaults` and the int/float count fields are not styles.
     """
     lines = read_lines(SOUNDID_CS)
-    start = next(i for i, l in enumerate(lines) if "static SoundID()" in l)
-    depth = 0
-    end = None
-    for i in range(start, len(lines)):
-        depth += lines[i].count("{") - lines[i].count("}")
-        if depth == 0 and i > start:
-            end = i
-            break
-    if end is None:
-        fail("SoundID.cs", start + 1, "static ctor has no closing brace")
+    start = next((i for i, l in enumerate(lines)
+                  if "public static readonly LegacySoundStyle" in l), None)
+    if start is None:
+        fail("SoundID.cs", 1, "no LegacySoundStyle field initializers")
+    # The style block ends at the helper methods that follow it; the row regex
+    # below cannot match a method body, but bounding the scan keeps that explicit.
+    end = next((i for i, l in enumerate(lines)
+                if "public static void FillAccessMap()" in l), len(lines))
 
     styles = []
     by_name = {}
@@ -207,30 +219,32 @@ def parse_soundid():
                 st["pitch_variance"] = arg
         return st
 
-    for l in lines[start + 1:end]:
-        m = re.match(r"\s*SoundID\.(\w+) = (.+);$", l)
+    # The `SoundStyleDefaults` fields sit above the style block
+    # (`private static readonly SoundStyleDefaults ItemDefaults = ...`, :20).
+    for i in range(start):
+        dm = re.match(r"\s*(?:private|public|internal) static readonly SoundStyleDefaults "
+                      r"(\w+) = new SoundStyleDefaults\(([^,]+),\s*([^,)]+)", lines[i])
+        if dm:
+            defaults[dm.group(1)] = (num(dm.group(2)), num(dm.group(3)))
+
+    for i in range(start, end):
+        m = re.match(r"\s*public static readonly LegacySoundStyle (\w+) = (.+);$", lines[i])
         if not m:
             continue
         name, rhs = m.group(1), m.group(2).strip()
-        if rhs == "null" or re.fullmatch(r"\d+", rhs):
-            continue  # the null maps / the int counts
-        dm = re.match(r"new SoundStyleDefaults\(([^,]+),\s*([^)]+)\)", rhs)
-        if dm:
-            defaults[name] = (num(dm.group(1)), num(dm.group(2)))
-            continue
         st = {"name": name, "sound_id": 0, "style": 0, "variations": 1,
               "volume": 1.0, "pitch_variance": 0.0, "sound_type": 0,
-              "trackable": None}
+              "trackable": None, "max_instances": 0}
         lm = re.match(r"new LegacySoundStyle\((\d+),\s*(\d+)\)", rhs)
         if lm:
             st["sound_id"] = int(lm.group(1))
             st["style"] = int(lm.group(2))
             apply_mods(st, rhs)
-        elif rhs.startswith("SoundID.CreateTrackable("):
+        elif rhs.startswith("CreateTrackable("):
             # the matching close paren of CreateTrackable( — mods follow it
             depth = 0
             close = None
-            for k in range(len("SoundID.CreateTrackable(") - 1, len(rhs)):
+            for k in range(len("CreateTrackable"), len(rhs)):
                 if rhs[k] == "(":
                     depth += 1
                 elif rhs[k] == ")":
@@ -238,7 +252,9 @@ def parse_soundid():
                     if depth == 0:
                         close = k
                         break
-            inner = rhs[len("SoundID.CreateTrackable("):close]
+            if close is None:
+                fail("SoundID.cs", i + 1, "unbalanced CreateTrackable call")
+            inner = rhs[len("CreateTrackable("):close]
             # split top-level args (the name is a quoted string)
             args = [a.strip() for a in re.split(r",(?=(?:[^\"]*\"[^\"]*\")*[^\"]*$)", inner)]
             asset = args[0].strip('"')
@@ -248,19 +264,24 @@ def parse_soundid():
             for a in args[1:]:
                 if re.fullmatch(r"\d+", a):
                     # the first bare int is `variations`; a later one is
-                    # `maxInstances` (no cap in the port)
+                    # `maxInstances` (`CreateTrackable(string name, int
+                    # variations, SoundType type = SoundType.Sound, int
+                    # maxInstances = 0)`, SoundID.cs:1210-1229).
                     if not seen_int:
                         variations = int(a)
                         seen_int = True
-                elif a == "SoundType.Ambient":
-                    sound_type = 1
-                elif a == "SoundType.Music":
-                    sound_type = 2
-                elif a == "SoundType.Sound":
-                    sound_type = 0
-                elif a.startswith("SoundID."):
-                    dv = defaults[a[len("SoundID."):]]
-                    st["volume"], st["pitch_variance"] = dv
+                    else:
+                        st["max_instances"] = int(a)
+                elif a.startswith("SoundType."):
+                    sound_type = {"SoundType.Sound": 0, "SoundType.Ambient": 1,
+                                  "SoundType.Music": 2}.get(a)
+                    if sound_type is None:
+                        fail("SoundID.cs", i + 1, "unknown sound type " + a)
+                else:
+                    key = a[len("SoundID."):] if a.startswith("SoundID.") else a
+                    if key not in defaults:
+                        fail("SoundID.cs", i + 1, "unknown sound defaults " + a)
+                    st["volume"], st["pitch_variance"] = defaults[key]
             st["sound_id"] = 42
             st["style"] = trackable_count
             st["variations"] = variations
@@ -270,15 +291,16 @@ def parse_soundid():
             # `name_0..name_{variations-1}` (SoundID.cs:1218-1228).
             trackable_count += variations
             apply_mods(st, rhs)
-        elif re.match(r"SoundID\.\w+\.WithVolume", rhs):
-            src_name = rhs[len("SoundID."):].split(".")[0]
+        else:
+            cm = re.match(r"(?:SoundID\.)?(\w+)\.WithVolume", rhs)
+            if not cm:
+                fail("SoundID.cs", i + 1, "unhandled style form: " + rhs)
+            src_name = cm.group(1)
             if src_name not in by_name:
-                fail("SoundID.cs", start + 1, "copy references unknown style " + src_name)
+                fail("SoundID.cs", i + 1, "copy references unknown style " + src_name)
             st = dict(styles[by_name[src_name]])
             st["name"] = name
             apply_mods(st, rhs)
-        else:
-            fail("SoundID.cs", start + 1, "unhandled style form: " + rhs)
         by_name[name] = len(styles)
         styles.append(st)
     if len(styles) < 400:
@@ -325,9 +347,9 @@ def price_value(kind, args, src, line):
 
 
 def parse_named_prices(item_lines):
-    """`private readonly int NAME = Item.sellPrice(...);` (Item.cs:71-79) → values."""
+    """`private readonly int NAME = sellPrice(...);` (Item.cs:71-79) → values."""
     prices = {}
-    pat = re.compile(r"private readonly int (\w+) = Item\.(sell|buy)Price\(([\d,\s]*)\);")
+    pat = re.compile(r"private readonly int (\w+) = (?:Item\.)?(sell|buy)Price\(([\d,\s]*)\);")
     for i, line in enumerate(item_lines[:200]):
         m = pat.match(line.strip())
         if m:
@@ -354,12 +376,12 @@ def parse_named_prices(item_lines):
 #   ('skip', line, what, why)
 # ---------------------------------------------------------------------------
 
-ASSIGN_RE = re.compile(r"this\.(\w+)\s*=\s*(.+)$")
-COMPOUND_RE = re.compile(r"this\.(\w+)\s*(\+=|-=|\*=|/=)\s*(.+)$")
-INCDEC_RE = re.compile(r"this\.(\w+)\s*(\+\+|--)$")
+ASSIGN_RE = re.compile(r"(?:this\.)?(\w+)\s*=\s*(.+)$")
+COMPOUND_RE = re.compile(r"(?:this\.)?(\w+)\s*(\+=|-=|\*=|/=)\s*(.+)$")
+INCDEC_RE = re.compile(r"(?:this\.)?(\w+)\s*(\+\+|--)$")
 LOCAL_RE = re.compile(r"(?:int|short|ushort|byte|sbyte|float)\s+(\w+)\s*=\s*(.+)$")
 LOCAL_ASSIGN_RE = re.compile(r"(\w+)\s*=\s*(.+)$")
-CALL_RE = re.compile(r"this\.(\w+)\((.*)$")
+CALL_RE = re.compile(r"(?:this\.)?(\w+)\((.*)$")
 
 
 def parse_call_args(argstr):
@@ -505,45 +527,51 @@ def parse_stmt_at(lines, i, src):
         m = LOCAL_RE.match(body)
         if m:
             return ("local", line, m.group(1), m.group(2)), i + 1
-        m = re.match(r"this\.SetDefaults([1-5])\((.+)\)$", body)
+        m = re.match(r"SetDefaults([1-5])\((.+)\)$", body)
         if m:
             return ("sdcall", line, "SetDefaults" + m.group(1), m.group(2)), i + 1
-        if body.startswith("this."):
-            m = ASSIGN_RE.match(body)
-            if m:
-                field, rhs = m.group(1), m.group(2)
+        m = COMPOUND_RE.match(body)
+        if m:
+            field, op, rhs = m.group(1), m.group(2), m.group(3)
+            if field in THIS_SKIP_FIELDS:
+                return ("skip", line, "compound " + field, THIS_SKIP_FIELDS[field]), i + 1
+            if field not in ITEM_FIELD_NAMES:
+                return ("localcompound", line, field, op, rhs), i + 1
+            check_assignable(field, src_name, line)
+            return ("compound", line, field, op, rhs), i + 1
+        m = INCDEC_RE.match(body)
+        if m:
+            field, op = m.group(1), m.group(2)
+            if field in THIS_SKIP_FIELDS:
+                return ("skip", line, "incdec " + field, THIS_SKIP_FIELDS[field]), i + 1
+            plus = "+=" if op == "++" else "-="
+            if field not in ITEM_FIELD_NAMES:
+                return ("localcompound", line, field, plus, "1"), i + 1
+            check_assignable(field, src_name, line)
+            return ("compound", line, field, plus, "1"), i + 1
+        m = ASSIGN_RE.match(body)
+        if m:
+            field, rhs = m.group(1), m.group(2)
+            if field == "type" and not body.startswith("this."):
+                # bare `type = N;` re-points the switch parameter (see exec).
+                return ("localassign", line, field, rhs), i + 1
+            if field in ITEM_FIELD_NAMES:
                 if field in THIS_SKIP_FIELDS:
                     return ("skip", line, "assign " + field, THIS_SKIP_FIELDS[field]), i + 1
                 check_assignable(field, src_name, line)
                 return ("assign", line, field, rhs), i + 1
-            m = COMPOUND_RE.match(body)
-            if m:
-                field, op, rhs = m.group(1), m.group(2), m.group(3)
-                if field in THIS_SKIP_FIELDS:
-                    return ("skip", line, "compound " + field, THIS_SKIP_FIELDS[field]), i + 1
-                check_assignable(field, src_name, line)
-                return ("compound", line, field, op, rhs), i + 1
-            m = INCDEC_RE.match(body)
-            if m:
-                field, op = m.group(1), m.group(2)
-                if field in THIS_SKIP_FIELDS:
-                    return ("skip", line, "incdec " + field, THIS_SKIP_FIELDS[field]), i + 1
-                check_assignable(field, src_name, line)
-                return ("compound", line, field, "+=" if op == "++" else "-=", "1"), i + 1
-            m = CALL_RE.match(body)
-            if m:
-                name, argstr = m.group(1), m.group(2)
-                if name in SKIP_CALLS:
-                    return ("skip", line, "call " + name, SKIP_CALLS[name]), i + 1
-                if name in HELPER_TABLE:
-                    args, named = parse_call_args(argstr)
-                    return ("call", line, name, args, named), i + 1
-                fail(src_name, line, "unsupported method call: " + body[:100])
-            fail(src_name, line, "unsupported this-statement: " + body[:100])
-        m = LOCAL_ASSIGN_RE.match(body)
+            # not an Item field: an assignment to a local declared earlier
+            return ("localassign", line, field, rhs), i + 1
+        m = CALL_RE.match(body)
         if m:
-            return ("localassign", line, m.group(1), m.group(2)), i + 1
-        fail(src_name, line, "unsupported statement: " + body[:100])
+            name, argstr = m.group(1), m.group(2)
+            if name in SKIP_CALLS:
+                return ("skip", line, "call " + name, SKIP_CALLS[name]), i + 1
+            if name in HELPER_TABLE:
+                args, named = parse_call_args(argstr)
+                return ("call", line, name, args, named), i + 1
+            fail(src_name, line, "unsupported method call: " + body[:100])
+        fail(src_name, line, "unsupported this-statement: " + body[:100])
     fail(src_name, line, "unsupported statement: " + s[:100])
 
 
@@ -854,7 +882,7 @@ class ExprParser:
             return True
         if name == "false":
             return False
-        if name in ("Item.sellPrice", "Item.buyPrice"):
+        if name in ("Item.sellPrice", "Item.buyPrice", "sellPrice", "buyPrice"):
             self.expect("(")
             args = self.call_args()
             self.expect(")")
@@ -897,6 +925,13 @@ class ExprParser:
             return env["locals"][name]
         if name in env["loopvars"]:
             return env["loopvars"][name]
+        # Bare member reference (`bait > 0`, `useTime < 1`) — the 1.4.6.2
+        # decompilation drops the `this.` qualifier. Locals/loop vars above
+        # shadow the fields, matching C#.
+        if name in env["prices"]:
+            return env["prices"][name]
+        if name in env["row"]:
+            return env["row"][name]
         fail(self.src, self.line, "unknown identifier in expression: " + name)
 
     def call_args(self):
@@ -950,7 +985,7 @@ def eval_cond(cond, env, src, line):
     return bool(ExprParser(tokenize(cond, src, line), env, src, line).parse())
 
 
-VARIANT_COND_RE = re.compile(r"this\.Variant\s*(==|!=)\s*ItemVariants\.(\w+)Variant$")
+VARIANT_COND_RE = re.compile(r"(?:this\.)?Variant\s*(==|!=)\s*ItemVariants\.(\w+)Variant$")
 
 
 # ---------------------------------------------------------------------------
@@ -1022,7 +1057,7 @@ def exec_stmts(stmts, ctx, type_value, src, casemap=None, in_switch=False):
             # value first, then the outer ones (same value)
             fields = [field]
             while True:
-                m = re.match(r"^\(this\.(\w+) = (.+)\)$", rhs)
+                m = re.match(r"^\((?:this\.)?(\w+) = (.+)\)$", rhs)
                 if not m:
                     break
                 fields.append(m.group(1))
@@ -1041,6 +1076,13 @@ def exec_stmts(stmts, ctx, type_value, src, casemap=None, in_switch=False):
             delta = eval_expr(rhs, env, src, line)
             ctx.row[field] = apply_compound(op, ctx.row[field], delta, src, line)
             ctx.write_log.append(field)
+        elif kind == "localcompound":
+            _, _, name, op, rhs = st
+            env = ctx.env(type_value)
+            if name not in ctx.locals:
+                fail(src, line, "compound op on unset local " + name)
+            delta = eval_expr(rhs, env, src, line)
+            ctx.locals[name] = apply_compound(op, ctx.locals[name], delta, src, line)
         elif kind == "call":
             _, _, name, args, named = st
             env = ctx.env(type_value)
@@ -1247,12 +1289,19 @@ def _cond_infected(ctx, type_value, body, src, line):
 
 
 SPECIAL_CONDS = {
+    "type >= 1803 && type <= 1807": _cond_redirect,
+    "Main.projHook[shoot]": _cond_projhook,
+    "ItemID.Sets.IsDrill[type] || ItemID.Sets.IsChainsaw[type] || type == 1262": _cond_drill,
+    "ItemID.Sets.IsFood[type]": _cond_isfood,
+    "type > 0 && type < ItemID.Count && ItemID.Sets.Deprecated[type]": _cond_deprecated,
+    "Main.infectedSeed": _cond_infected,
+    # 1.4.5.8 form (the `this.`-qualified source) — kept so either decompilation
+    # layout dispatches to the same handler.
     "this.type >= 1803 && this.type <= 1807": _cond_redirect,
     "Main.projHook[this.shoot]": _cond_projhook,
     "ItemID.Sets.IsDrill[this.type] || ItemID.Sets.IsChainsaw[this.type] || this.type == 1262": _cond_drill,
     "ItemID.Sets.IsFood[this.type]": _cond_isfood,
     "this.type > 0 && this.type < ItemID.Count && ItemID.Sets.Deprecated[this.type]": _cond_deprecated,
-    "Main.infectedSeed": _cond_infected,
 }
 
 
@@ -1282,59 +1331,70 @@ def h_SetShopValues(ctx, type_value, args, named, src, line, env):
 
 
 def h_DefaultToFood(ctx, type_value, args, named, src, line, env):
-    """Item.cs:48541-48568 (UseSound Item3/Item2)."""
-    gulp = bool(_arg(args, named, "useGulpSound", 4, False, env, src, line))
-    anim = _arg(args, named, "animationTime", 5, 17, env, src, line)
+    """`DefaultToFood(int foodbuff, int foodbuffduration, bool useGulpSound = false,
+    int animationTime = 17)` (Item.cs:40747-40772; UseSound Item3/Item2)."""
+    gulp = bool(_arg(args, named, "useGulpSound", 2, False, env, src, line))
+    anim = _arg(args, named, "animationTime", 3, 17, env, src, line)
     _set_sound(ctx, "Item3" if gulp else "Item2")
     ctx.row["useStyle"] = 9 if gulp else 2
     ctx.row["useTurn"] = True
     ctx.row["useTime"] = anim
     ctx.row["useAnimation"] = anim
     ctx.row["consumable"] = True
-    ctx.row["width"] = _arg(args, named, "newwidth", 0, None, env, src, line)
-    ctx.row["height"] = _arg(args, named, "newheight", 1, None, env, src, line)
-    ctx.row["buffType"] = _arg(args, named, "foodbuff", 2, None, env, src, line)
-    ctx.row["buffTime"] = _arg(args, named, "foodbuffduration", 3, None, env, src, line)
+    ctx.row["buffType"] = eval_expr(args[0], env, src, line)
+    ctx.row["buffTime"] = eval_expr(args[1], env, src, line)
     ctx.row["rare"] = 1
     ctx.row["value"] = price_value("buy", [0, 0, 20], src, line)
 
 
 def h_DefaultToHealingPotion(ctx, type_value, args, named, src, line, env):
-    """Item.cs:48570-48583."""
-    anim = _arg(args, named, "animationTime", 3, 17, env, src, line)
+    """`DefaultToHealingPotion(int healingAmount, int animationTime = 17)`
+    (Item.cs:40774-40785)."""
+    anim = _arg(args, named, "animationTime", 1, 17, env, src, line)
     _set_sound(ctx, "Item3")
     ctx.row["useStyle"] = 9
     ctx.row["useTurn"] = True
     ctx.row["useTime"] = anim
     ctx.row["useAnimation"] = anim
     ctx.row["consumable"] = True
-    ctx.row["width"] = eval_expr(args[0], env, src, line)
-    ctx.row["height"] = eval_expr(args[1], env, src, line)
     ctx.row["rare"] = 1
     ctx.row["value"] = price_value("buy", [0, 0, 20], src, line)
     ctx.row["potion"] = True
-    ctx.row["healLife"] = eval_expr(args[2], env, src, line)
+    ctx.row["healLife"] = eval_expr(args[0], env, src, line)
 
 
 def h_DefaultToHeadgear(ctx, type_value, args, named, src, line, env):
-    """Item.cs:48591-48596."""
-    ctx.row["width"] = eval_expr(args[0], env, src, line)
-    ctx.row["height"] = eval_expr(args[1], env, src, line)
-    ctx.row["headSlot"] = eval_expr(args[2], env, src, line)
+    """1.4.6.2: `DefaultToHeadgear(int helmetArtID)` (Item.cs:40793-40796). The
+    1.4.5.8 form was `(newwidth, newheight, headSlot)`; that shape is still
+    accepted so the 1.4.5.8-shaped table stays reproducible."""
+    if len(args) >= 3 or "newwidth" in named:
+        ctx.row["width"] = _arg(args, named, "newwidth", 0, None, env, src, line)
+        ctx.row["height"] = _arg(args, named, "newheight", 1, None, env, src, line)
+        ctx.row["headSlot"] = eval_expr(args[2], env, src, line)
+    else:
+        ctx.row["headSlot"] = eval_expr(args[0], env, src, line)
 
 
 def h_DefaultToBody(ctx, type_value, args, named, src, line, env):
-    """Item.cs:48598-48603."""
-    ctx.row["width"] = eval_expr(args[0], env, src, line)
-    ctx.row["height"] = eval_expr(args[1], env, src, line)
-    ctx.row["bodySlot"] = eval_expr(args[2], env, src, line)
+    """1.4.6.2: `DefaultToBody(int bodySlotID)` (Item.cs:40798-40801); 1.4.5.8
+    form `(newwidth, newheight, bodySlot)`."""
+    if len(args) >= 3 or "newwidth" in named:
+        ctx.row["width"] = _arg(args, named, "newwidth", 0, None, env, src, line)
+        ctx.row["height"] = _arg(args, named, "newheight", 1, None, env, src, line)
+        ctx.row["bodySlot"] = eval_expr(args[2], env, src, line)
+    else:
+        ctx.row["bodySlot"] = eval_expr(args[0], env, src, line)
 
 
 def h_DefaultToLegs(ctx, type_value, args, named, src, line, env):
-    """Item.cs:48605-48610."""
-    ctx.row["width"] = eval_expr(args[0], env, src, line)
-    ctx.row["height"] = eval_expr(args[1], env, src, line)
-    ctx.row["legSlot"] = eval_expr(args[2], env, src, line)
+    """1.4.6.2: `DefaultToLegs(int legSlotID)` (Item.cs:40803-40806); 1.4.5.8
+    form `(newwidth, newheight, legSlot)`."""
+    if len(args) >= 3 or "newwidth" in named:
+        ctx.row["width"] = _arg(args, named, "newwidth", 0, None, env, src, line)
+        ctx.row["height"] = _arg(args, named, "newheight", 1, None, env, src, line)
+        ctx.row["legSlot"] = eval_expr(args[2], env, src, line)
+    else:
+        ctx.row["legSlot"] = eval_expr(args[0], env, src, line)
 
 
 def h_DefaultToAccessory(ctx, type_value, args, named, src, line, env):
@@ -1708,9 +1768,11 @@ def h_MakeUsableWithChlorophyteExtractinator(ctx, type_value, args, named, src, 
 
 
 def h_DefaultToGolfClub(ctx, type_value, args, named, src, line, env):
-    """Item.cs:48515-48527 (UseSound = null)."""
-    ctx.row["width"] = eval_expr(args[0], env, src, line)
-    ctx.row["height"] = eval_expr(args[1], env, src, line)
+    """1.4.6.2: `DefaultToGolfClub()` (Item.cs:40725-40735; UseSound = null).
+    1.4.5.8 took `(newwidth, newheight)`; the size args are honoured when given."""
+    if args or "newwidth" in named:
+        ctx.row["width"] = _arg(args, named, "newwidth", 0, None, env, src, line)
+        ctx.row["height"] = _arg(args, named, "newheight", 1, None, env, src, line)
     _set_sound(ctx, None)
     ctx.row["channel"] = True
     ctx.row["useStyle"] = 8
@@ -1719,13 +1781,15 @@ def h_DefaultToGolfClub(ctx, type_value, args, named, src, line, env):
     ctx.row["shoot"] = 722
     ctx.row["useAnimation"] = 12
     ctx.row["useTime"] = 12
-    ctx.row["noMelee"] = True        # :48526
+    ctx.row["noMelee"] = True        # :40734
 
 
 def h_DefaultToLawnMower(ctx, type_value, args, named, src, line, env):
-    """Item.cs:48529-48539 (UseSound Item23)."""
-    ctx.row["width"] = eval_expr(args[0], env, src, line)
-    ctx.row["height"] = eval_expr(args[1], env, src, line)
+    """1.4.6.2: `DefaultToLawnMower()` (Item.cs:40737-40745, UseSound Item23).
+    1.4.5.8 took `(newwidth, newheight)`; the size args are honoured when given."""
+    if args or "newwidth" in named:
+        ctx.row["width"] = _arg(args, named, "newwidth", 0, None, env, src, line)
+        ctx.row["height"] = _arg(args, named, "newheight", 1, None, env, src, line)
     ctx.row["holdStyle"] = 1
     ctx.row["useStyle"] = 11
     ctx.row["useAnimation"] = 30
@@ -1897,12 +1961,12 @@ def stock_row():
 # ---------------------------------------------------------------------------
 
 METHOD_SPANS = [
-    ("SetDefaults1", 1387, 12929),
-    ("SetDefaults2", 12931, 21378),
-    ("SetDefaults3", 21380, 27649),
-    ("SetDefaults4", 27659, 35442),
-    ("SetDefaults5", 35462, 47751),
-    ("SetFoodDefaults", 48040, 48393),
+    ("SetDefaults1", "private void SetDefaults1(int type)"),
+    ("SetDefaults2", "private void SetDefaults2(int type)"),
+    ("SetDefaults3", "private void SetDefaults3(int type)"),
+    ("SetDefaults4", "private void SetDefaults4(int type)"),
+    ("SetDefaults5", "private void SetDefaults5(int type)"),
+    ("SetFoodDefaults", "private void SetFoodDefaults(int type)"),
 ]
 
 
@@ -2158,21 +2222,21 @@ def scan_recipes(recipe_lines, groups, full_ids, texture_copy_load):
             except SystemExit:
                 pass  # not a simple int local — ignored (stacks of arrays etc.)
             continue
-        m = re.match(r"(?:Recipe\.currentRecipe\.)?requiredItem\[\d+\]\.SetDefaults\((.*)\);", s)
+        m = re.match(r"(?:(?:Recipe\.)?currentRecipe\.)?requiredItem\[\d+\]\.SetDefaults\((.*)\);", s)
         if m:
             for item in resolve(m.group(1), line):
                 if item > 0:
                     direct.add(item)
                     cur_ings[0] = (cur_ings[0] or []) + [item]
             continue
-        m = re.match(r"(?:Recipe\.currentRecipe\.)?RequireGroup\(RecipeGroups\.(\w+)\);", s)
+        m = re.match(r"(?:(?:Recipe\.)?currentRecipe\.)?RequireGroup\(RecipeGroups\.(\w+)\);", s)
         if m:
             if m.group(1) not in groups:
                 fail("Recipe.cs", line, "unknown recipe group " + m.group(1))
             used_group_members.update(groups[m.group(1)])
             cur_ings[0] = (cur_ings[0] or []) + list(groups[m.group(1)])
             continue
-        m = re.match(r"(?:Recipe\.currentRecipe\.)?createItem\.SetDefaults\((.*)\);", s)
+        m = re.match(r"(?:(?:Recipe\.)?currentRecipe\.)?createItem\.SetDefaults\((.*)\);", s)
         if m:
             ids = resolve(m.group(1), line)
             cur_create[0] = ids[0] if ids else 0
@@ -2184,7 +2248,7 @@ def scan_recipes(recipe_lines, groups, full_ids, texture_copy_load):
             continue
         # field tweaks on the recipe's items (`createItem.stack = 3;`,
         # Recipe.cs SetupRecipes) do not change which ids are ingredients
-        m = re.match(r"(?:Recipe\.currentRecipe\.)?(?:createItem|requiredItem\[\d+\])\.\w+ = ", s)
+        m = re.match(r"(?:(?:Recipe\.)?currentRecipe\.)?(?:createItem|requiredItem\[\d+\])\.\w+ = ", s)
         if m:
             continue
         if re.search(r"requiredItem|createItem|RequireGroup|AddIngredient", s):
@@ -2239,7 +2303,7 @@ def parse_set_ingredients(recipe_lines):
         if m:
             locals_[m.group(1)] = int(m.group(2))
             continue
-        m = re.match(r"(?:Recipe\.currentRecipe\.)?SetIngredients\((.*)\);$", s)
+        m = re.match(r"(?:(?:Recipe\.)?currentRecipe\.)?SetIngredients\((.*)\);$", s)
         if not m:
             continue
         for k, a in enumerate([p.strip() for p in m.group(1).split(",")]):
@@ -2298,38 +2362,44 @@ def compute_material(rows, itemid_text, ids):
 # ---------------------------------------------------------------------------
 
 def parse_variant_registrations():
-    """`ItemVariants.AddVariant(id, ItemVariants.XVariant, ItemVariants.YCondition)`
-    (:121-145) → [(id, variant, condition)] in registration order."""
+    """`AddVariant(id, XVariant, YCondition)` (:122-146) → [(id, variant, condition)].
+
+    1.4.6.2 emits the calls (and the enum-ish names) without the `ItemVariants.`
+    qualifier.
+    """
     lines = read_lines(ITEMVARIANTS_CS)
     out = []
-    pat = re.compile(r"ItemVariants\.AddVariant\((\d+), ItemVariants\.(\w+)Variant,"
-                     r"\s*ItemVariants\.(\w+)\)")
+    pat = re.compile(r"(?:ItemVariants\.)?AddVariant\((\d+),\s*(?:ItemVariants\.)?(\w+)Variant,"
+                     r"\s*(?:ItemVariants\.)?(\w+)\)")
     for i, line in enumerate(lines):
         m = pat.search(line)
         if m:
             out.append((int(m.group(1)), m.group(2), m.group(3)))
     if len(out) != 25:
-        fail("ItemVariants.cs", 121, "expected 25 AddVariant registrations, got %d" % len(out))
+        fail("ItemVariants.cs", 1, "expected 25 AddVariant registrations, got %d" % len(out))
     return out
 
 
 def parse_net_defaults(item_lines):
-    """netDefaults (Item.cs:1211-1367): case -N → SetDefaults(M)."""
-    span = "\n".join(item_lines[1210:1367])
-    pairs = re.findall(r"case (-\d+):\s*\n\s*this\.SetDefaults\((\d+)\);", span)
+    """netDefaults (Item.cs: `public void netDefaults(int type)`): case -N → SetDefaults(M)."""
+    lo, hi = find_method_span(item_lines, "public void netDefaults(int type)", "Item.cs")
+    span = "\n".join(item_lines[lo + 1:hi - 1])
+    pairs = re.findall(r"case (-\d+):\s*\n\s*(?:this\.)?SetDefaults\((\d+)\);", span)
     out = sorted({(int(a), int(b)) for a, b in pairs})
     if len(out) != 48:
-        fail("Item.cs", 1211, "expected 48 netDefaults cases, got %d" % len(out))
+        fail("Item.cs", lo + 1, "expected 48 netDefaults cases, got %d" % len(out))
     return out
 
 
 def parse_on_created(item_lines):
-    """OnCreated (Item.cs:48936-48942): type 5437 → SetDefaults(5358)."""
-    span = "\n".join(item_lines[48935:48942])
-    pairs = re.findall(r"this\.type == (\d+)\)\s*\{\s*this\.SetDefaults\((\d+)\);", span)
+    """OnCreated (`public void OnCreated(ItemCreationContext context)`): 5437 → 5358."""
+    lo, hi = find_method_span(item_lines, "public void OnCreated(ItemCreationContext context)",
+                              "Item.cs")
+    span = "\n".join(item_lines[lo + 1:hi - 1])
+    pairs = re.findall(r"(?:this\.)?type == (\d+)\)\s*\{\s*(?:this\.)?SetDefaults\((\d+)\);", span)
     out = sorted({(int(a), int(b)) for a, b in pairs})
     if out != [(5437, 5358)]:
-        fail("Item.cs", 48936, "unexpected OnCreated table: %s" % out)
+        fail("Item.cs", lo + 1, "unexpected OnCreated table: %s" % out)
     return out
 
 
@@ -2348,7 +2418,7 @@ def parse_projhook_set():
     ids = set()
     sites = 0
     for i in range(span_lo, span_hi):
-        if lines[i].strip() != "this.aiStyle = 7;":
+        if lines[i].strip() not in ("this.aiStyle = 7;", "aiStyle = 7;"):
             continue
         sites += 1
         indent = len(lines[i]) - len(lines[i].lstrip("\t"))
@@ -2361,8 +2431,8 @@ def parse_projhook_set():
                 break
         if cond is None:
             fail("Projectile.cs", i + 1, "aiStyle = 7 without an enclosing if")
-        found = [int(n) for n in re.findall(r"this\.type == (\d+)", cond)]
-        for lo, hi in re.findall(r"this\.type >= (\d+) && this\.type <= (\d+)", cond):
+        found = [int(n) for n in re.findall(r"(?:this\.)?type == (\d+)", cond)]
+        for lo, hi in re.findall(r"(?:this\.)?type >= (\d+) && (?:this\.)?type <= (\d+)", cond):
             found.extend(range(int(lo), int(hi) + 1))
         if not found:
             fail("Projectile.cs", i + 1, "unrecognized projHook condition: " + cond)
@@ -2565,6 +2635,12 @@ RUST_FIELDS = [
 # used to accept the write and drop it silently at emit).
 _RUST_ASSIGNABLE = {key for _rust, key, _kind in RUST_FIELDS if key}
 
+# Every C# `Item` member name the statement parser may see written without the
+# `this.` qualifier (the 1.4.6.2 decompilation emits bare `useTime = 14;`):
+# a bare `NAME = RHS;` is a field write when NAME is one of these, and a local
+# assignment otherwise.
+ITEM_FIELD_NAMES = _RUST_ASSIGNABLE | set(THIS_SKIP_FIELDS) | {"type"}
+
 
 def check_assignable(field, src, line):
     """Refuse a `this.FIELD` write that has no `ItemDef` home (G3-5)."""
@@ -2655,8 +2731,10 @@ STRUCT_TEMPLATE = """/// One item's effective defaults — what `Item.SetDefault
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct ItemDef {
     pub id: u16,
-    /// The `ItemID` const name (`ID/ItemID.cs`) — the identifier, not the
-    /// localized display name.
+    /// The item's display name — the `ItemID` identifier de-camel-cased and
+    /// space-split (`"DirtBlock"` → `"Dirt Block"`, `tools/GenItemData/gen.py`'s
+    /// `display_split`); the identifier itself lives in
+    /// [`NAMES`]/`ID/ItemID.cs`.
     pub name: &'static str,
     /// `Item.maxStack` (`Item.cs:49017`, `CommonMaxStack = 9999`).
     pub max_stack: u32,
@@ -2690,7 +2768,7 @@ pub struct ItemDef {
     pub leg_slot: i16,
     /// `Item.defense` (`Item.cs:49012`, stock 0).
     pub defense: u8,
-    /// `Item.lifeRegen` (`Item.cs:49013`, stock 0): the extra life-per-second
+    /// `Item.lifeRegen` (`Item.cs:41182`, stock 0): the extra life-per-second
     /// row the worn item carries (the Band of Regeneration's 2, the charm
     /// line's larger values) — `Player.UpdateLifeRegen`'s `lifeRegen` input.
     pub life_regen: i32,
@@ -2762,8 +2840,9 @@ pub struct ItemDef {
     pub magic: bool,
     /// `Item.summon` (`Item.cs:48978`, stock false).
     pub summon: bool,
-    /// `Item.thrown` (C# field default false; no `ResetStats` write) — the
-    /// fifth damage class.
+    /// Port-local legacy fifth damage-class slot: always `false` — the
+    /// 1.4.6.2 `Item` has no `thrown` member (no `ResetStats` write, and
+    /// `rg thrown Item.cs` is empty), so nothing can set it (a09-I01-6).
     pub thrown: bool,
     /// `Item.vanity` (`Item.cs:48986`, stock false) — the vanity-armour flag.
     pub vanity: bool,
@@ -3210,8 +3289,8 @@ SPOT_CHECKS = [
         ("rare", 3, "Item.cs:2718 rare = 3"),
         ("value", 125000, "Item.cs:2714 hellPrice = sellPrice(0,2,50) = 125000"),
         ("knock_back", 5.5, "Item.cs:2719 knockBack = 5.5f"),
-        ("width", 26, "Item.cs:2716 width = 26"),
-        ("height", 28, "Item.cs:2717 height = 28"),
+        ("width", 26, "width = 26 - the targeted 1.4.5.8 SetDefaults body; the 1.4.6.2 case 112 (:2481-2503) sets no width/height at all (a09-I01-4)"),
+        ("height", 28, "height = 28 - same 1.4.5.8 source as width"),
         ("class", "DamageClass::Magic", "Item.cs:2722 magic = true"),
         ("projectile", ("Some", 15), "Item.cs:2713 shoot = 15"),
     ]),
@@ -3299,22 +3378,20 @@ def emit_test_module(spot_checks, food_ids, deprecated_ids, bait_rare3, variant_
     lines.append("        // (DefaultToFood) or, for case-less 4010, the stock shape + holdStyle 1.")
     lines.append("        let food = [%s];" % ", ".join(str(i) for i in sorted(food_ids)))
     lines.append("        assert_eq!(food.len(), %d);" % len(food_ids))
-    lines.append("        // 4010 is Deprecated (ItemID.cs:1316) — TurnToAir zeroes it")
+    lines.append("        // 4010 is Deprecated (ItemID.cs:1098) — TurnToAir zeroes it")
     lines.append("        // (Item.cs:48921-48924); the epilogue holdStyle never applies.")
     lines.append("        assert!(same_except_id(&ITEMS[4010], &ITEMS[0]));")
     lines.append("        for &id in &food {")
     lines.append("            if id == 4010 { continue; }")
     lines.append("            let d = &ITEMS[id as usize];")
     lines.append("            assert_eq!(d.hold_style, 1, \"id {id}\"); // Item.cs:48913-48916")
-    lines.append("            if id != 4010 {")
-    lines.append("                // DefaultToFood — Item.cs:48541-48568")
-    lines.append("                assert!(d.consumable, \"id {id}\");")
-    lines.append("                assert!(d.use_turn, \"id {id}\");")
-    lines.append("                assert_eq!((d.use_time, d.use_animation), (17, 17), \"id {id}\");")
-    lines.append("                // rare/value come from the per-id SetShopValues call —")
-    lines.append("                // the DefaultToFood stock (rare 1, buyPrice(0,0,20) = 2000) is")
-    lines.append("                // overridden for most foods, so only the timings pin here.")
-    lines.append("            }")
+    lines.append("            // DefaultToFood — Item.cs:48541-48568")
+    lines.append("            assert!(d.consumable, \"id {id}\");")
+    lines.append("            assert!(d.use_turn, \"id {id}\");")
+    lines.append("            assert_eq!((d.use_time, d.use_animation), (17, 17), \"id {id}\");")
+    lines.append("            // rare/value come from the per-id SetShopValues call —")
+    lines.append("            // the DefaultToFood stock (rare 1, buyPrice(0,0,20) = 2000) is")
+    lines.append("            // overridden for most foods, so only the timings pin here.")
     lines.append("        }")
     lines.append("        // bait rare ladder — Item.cs:48838-48852: bait >= 50 → rare 3")
     lines.append("        for &id in &[%s] {" % ", ".join(str(i) for i in bait_rare3))
@@ -3324,8 +3401,18 @@ def emit_test_module(spot_checks, food_ids, deprecated_ids, bait_rare3, variant_
     lines.append("        for k in 0..5 {")
     lines.append("            assert!(same_except_id(&ITEMS[1803 + k], &ITEMS[1533 + k]), \"redirect {k}\");")
     lines.append("        }")
-    lines.append("        // deprecated ids → TurnToAir ⇒ the id-0 row — Item.cs:48921-48924, :49884-48990")
-    lines.append("        for &id in &[%s] {" % ", ".join(str(i) for i in sorted(deprecated_ids)))
+    lines.append("        // deprecated ids → TurnToAir ⇒ the id-0 row — Item.cs:48921-48924")
+    lines.append("        // (a09-I01-5: the old second span `:49884-48990` was reversed and")
+    lines.append("        // named no C# range).")
+    lines.append("        // 6160 SharpBarb / 6170 TimerCrit / 6171 BejeweledStaff are NOT deprecated:")
+    lines.append("        // their real cases are `DefaultToAccessory` + `SetShopValues(Orange3,")
+    lines.append("        // sellPrice(0,1))` (Item.cs:39719-39722 / :39786-39789) and")
+    lines.append("        // `DefaultToStaff(126, 6f, 22, 15)` + `SetWeaponValues(27, 6f)` +")
+    lines.append("        // `SetShopValues(Pink5, sellPrice(0,1))` (Item.cs:39794-39798). The")
+    lines.append("        // generator still emits the band's zero rows for them, so they must not")
+    lines.append("        // be asserted as air here; registry.rs's `ITEM_CORRECTIONS` supplies the")
+    lines.append("        // 6160/6170/6171 rows until the table is regenerated.")
+    lines.append("        for &id in &[%s] {" % ", ".join(str(i) for i in sorted(i for i in deprecated_ids if i not in (6160, 6170, 6171))))
     lines.append("            assert!(same_except_id(&ITEMS[id as usize], &ITEMS[0]), \"deprecated {id}\");")
     lines.append("        }")
     lines.append("    }")
@@ -3352,7 +3439,7 @@ def emit_test_module(spot_checks, food_ids, deprecated_ids, bait_rare3, variant_
     lines.append("            .filter(|r| r.condition.is_none())")
     lines.append("            .collect();")
     lines.append("        assert_eq!(deltas.len(), %d);" % len(variant_rows))
-    lines.append("        // 112 Stronger — Item.cs:2716-2723")
+    lines.append("        // 112 Stronger - Item.cs:2495-2502")
     lines.append("        let r112 = deltas")
     lines.append("            .iter()")
     lines.append("            .find(|r| r.id == 112 && r.variant == ItemVariant::Stronger)")
@@ -3524,14 +3611,31 @@ def check(out_path):
 def main():
     if "--check" in sys.argv[1:]:
         sys.exit(check(OUT))
+    if "--soundid" in sys.argv[1:]:
+        regenerate_soundid()
+        return
     _main_inner()
+
+
+def regenerate_soundid():
+    """Regenerate ONLY `crates/tr-app/src/soundid.rs` (`--soundid`).
+
+    The item table half of this pipeline is blocked on the 1.4.5.8 reference
+    `Item.cs` (see the module docstring); the SoundID table is independent
+    (`ID/SoundID.cs` only), so it can be refreshed without touching
+    `itemdata.rs`.
+    """
+    global _SOUND_STYLES, _SOUND_BY_NAME
+    _SOUND_STYLES, _SOUND_BY_NAME = parse_soundid()
+    SOUNDID_OUT.write_text(emit_soundid(_SOUND_STYLES), encoding="utf-8", newline="\r\n")
+    print("wrote %s (%d styles)" % (SOUNDID_OUT, len(_SOUND_STYLES)))
 
 
 def emit_soundid(styles):
     """`crates/tr-app/src/soundid.rs` — the SoundID style table (S1-E-21 wave A).
 
-    One row per `LegacySoundStyle` field in the static ctor's source order
-    (`SoundID.cs:1254-1768`); `ItemDef.use_sound` indexes into it. The
+    One row per `LegacySoundStyle` field initializer in source order
+    (`SoundID.cs:162-1178`); `ItemDef.use_sound` indexes into it. The
     trackable rows carry the `Sounds/Custom/` asset base name; the legacy
     rows resolve to `Sounds/Item_<style>` etc. app-side.
     """
@@ -3539,15 +3643,18 @@ def emit_soundid(styles):
     lines.append("// @generated by tools/GenItemData from the decompiled Terraria sources.")
     lines.append("// Do not edit by hand.")
     lines.append("")
-    lines.append("//! `Terraria.ID.SoundID`'s `LegacySoundStyle` fields, in the static ctor's")
-    lines.append("//! source order (`SoundID.cs:1254-1768`) — S1-E-21 wave A. `ItemDef.use_sound`")
-    lines.append("//! indexes this table. Regenerate with `python tools/GenItemData/gen.py`.")
+    lines.append("//! `Terraria.ID.SoundID`'s `LegacySoundStyle` fields, in source order")
+    lines.append("//! (`SoundID.cs:162-1178`, the `LegacySoundStyle` field initializers) — S1-E-21")
+    lines.append("//! wave A. `ItemDef.use_sound` indexes this table. Regenerate with")
+    lines.append("//! `python tools/GenItemData/gen.py`.")
     lines.append("")
     lines.append("/// One `LegacySoundStyle` field (`SoundID.cs`): the legacy `(SoundId, Style)`")
     lines.append("/// pair, the variation count, the baked `Volume`/`PitchVariance`")
     lines.append("/// (`WithVolume`/`WithVolumePerceived`/`WithPitchVariance`), the `SoundType`")
-    lines.append("/// (0 Sound / 1 Ambient / 2 Music) and the trackable asset base name")
-    lines.append("/// (`Some` ⇔ `SoundId == 42`, `LegacySoundStyle.IsTrackable`).")
+    lines.append("/// (0 Sound / 1 Ambient / 2 Music), the trackable asset base name")
+    lines.append("/// (`Some` ⇔ `SoundId == 42`, `LegacySoundStyle.IsTrackable`) and the")
+    lines.append("/// `LegacySoundStyle.MaxTrackedInstances` cap (`CreateTrackable`'s")
+    lines.append("/// `maxInstances`, 0 = uncapped — only `DD2_FlameburstTowerShot` is non-zero).")
     lines.append("#[derive(Clone, Copy, Debug, PartialEq)]")
     lines.append("pub struct SoundStyleDef {")
     lines.append("    pub name: &'static str,")
@@ -3558,20 +3665,85 @@ def emit_soundid(styles):
     lines.append("    pub pitch_variance: f32,")
     lines.append("    pub sound_type: u8,")
     lines.append("    pub trackable: Option<&'static str>,")
+    lines.append("    /// `LegacySoundStyle.MaxTrackedInstances` (`Audio/LegacySoundStyle.cs:18,34`);")
+    lines.append("    /// 0 = no cap. Fed by `CreateTrackable(name, variations, type, maxInstances)`.")
+    lines.append("    pub max_instances: u8,")
     lines.append("}")
     lines.append("")
-    lines.append("/// The %d styles in ctor order (`ItemDef.use_sound`'s index space)." % len(styles))
+    lines.append("/// The %d styles in source order (`ItemDef.use_sound`'s index space)." % len(styles))
     lines.append("pub static SOUND_STYLES: [SoundStyleDef; %d] = [" % len(styles))
     for st in styles:
         track = "None" if st["trackable"] is None else "Some(%s)" % rust_str(st["trackable"])
         lines.append(
             "    SoundStyleDef { name: %s, sound_id: %d, style: %d, variations: %d, "
-            "volume: %s, pitch_variance: %s, sound_type: %d, trackable: %s },"
+            "volume: %s, pitch_variance: %s, sound_type: %d, trackable: %s, "
+            "max_instances: %d },"
             % (rust_str(st["name"]), st["sound_id"], st["style"], st["variations"],
                rust_float(st["volume"]), rust_float(st["pitch_variance"]),
-               st["sound_type"], track))
+               st["sound_type"], track, st["max_instances"]))
     lines.append("];")
     lines.append("")
+    # The `(sound_id, style)` ambiguity guard (a19-xref-soundid-4). Emitted from
+    # the generator so `--check` reproduces it and a regeneration cannot drop it.
+    lines.extend("""#[cfg(test)]
+mod tests {
+    use super::SOUND_STYLES;
+
+    /// `(sound_id, style)` is not a unique key: C# declares volume/pitch override
+    /// variants of the same legacy pair (`SoundID.cs:442`/`:840`, `:482`/`:1098`/`:1100`,
+    /// `:484`/`:1140`, `:534`/`:816`, `:640`/`:642`, `:866`/`:996`, `:868`/`:998`).
+    /// Consumers resolve a style with `.position(|s| s.sound_id == .. && s.style == ..)`,
+    /// which collapses each group to its **first** row (the plain one); this pins that
+    /// order so a reorder of the generated table fails loudly instead of silently
+    /// selecting a variant (`a19-xref-soundid-4`).
+    #[test]
+    fn ambiguous_sound_id_style_keys_resolve_to_the_plain_row_first() {
+        let groups: &[&[(u8, i32, &str)]] = &[
+            &[(2, 14, "Item14"), (2, 14, "DD2_GoblinBomb")],
+            &[(2, 34, "Item34"), (2, 34, "FoxparksFlame"), (2, 34, "LeafBlower")],
+            &[(2, 35, "Item35"), (2, 35, "BellHurt")],
+            &[(2, 60, "Item60"), (2, 60, "MysticBloom")],
+            &[(2, 113, "Item113"), (2, 113, "Item113_Quiet")],
+            &[(42, 29, "DD2_BetsyFireballShot"), (42, 29, "DD2_BetsysWrathShot")],
+            &[(42, 32, "DD2_BetsyFireballImpact"), (42, 32, "DD2_BetsysWrathImpact")],
+        ];
+
+        for group in groups {
+            let (sound_id, style, _) = group[0];
+            let hits: Vec<&str> = SOUND_STYLES
+                .iter()
+                .filter(|s| s.sound_id == sound_id && s.style == style)
+                .map(|s| s.name)
+                .collect();
+            let expected: Vec<&str> = group.iter().map(|(_, _, name)| *name).collect();
+            assert_eq!(
+                hits, expected,
+                "({sound_id}, {style}) rows changed order; a `.position()` lookup now selects a different row"
+            );
+        }
+
+        // ...and these seven keys are the only duplicated pairs in the table.
+        let mut keys: Vec<(u8, i32)> = SOUND_STYLES.iter().map(|s| (s.sound_id, s.style)).collect();
+        keys.sort_unstable();
+        let mut duplicated = Vec::new();
+        let mut i = 0;
+        while i < keys.len() {
+            let mut j = i + 1;
+            while j < keys.len() && keys[j] == keys[i] {
+                j += 1;
+            }
+            if j - i > 1 {
+                duplicated.push(keys[i]);
+            }
+            i = j;
+        }
+        assert_eq!(
+            duplicated,
+            vec![(2, 14), (2, 34), (2, 35), (2, 60), (2, 113), (42, 29), (42, 32)],
+            "the set of duplicated (sound_id, style) keys changed"
+        );
+    }
+}""".splitlines())
     return "\n".join(lines)
 
 
@@ -3580,9 +3752,9 @@ def _main_inner():
     _SOUND_STYLES, _SOUND_BY_NAME = parse_soundid()
     item_lines = read_lines(ITEM_CS)
     itemid_text = "\n".join(read_lines(ITEMID_CS))
-    count = re.search(r"\bItemID\.Count = (\d+);", itemid_text)
+    count = re.search(r"(?:ItemID\.)?\bCount = (\d+);", itemid_text)
     if not count or int(count.group(1)) != ITEM_COUNT:
-        fail("ItemID.cs", 14861, "ItemID.Count mismatch")
+        fail("ItemID.cs", 1, "ItemID.Count mismatch")
     ids = {
         "ItemID": parse_id_consts(ITEMID_CS, "ItemID"),
         "AmmoID": parse_id_consts(AMMOID_CS, "AmmoID"),
@@ -3608,11 +3780,26 @@ def _main_inner():
         "hairdye_ids": hairdye_ids,
     }
     parsed = {}
-    for name, lo, hi in METHOD_SPANS:
-        # spans are 1-based header..closing-brace; body = the `{` line (0-based lo)
-        # through the line before the closing `}` (0-based hi - 1)
-        parsed[name] = parse_stmts(item_lines, lo, hi - 1, "Item.cs")
-    parsed["epilogue"] = parse_stmts(item_lines, 48712, 48925, "Item.cs")
+    for name, signature in METHOD_SPANS:
+        # The spans are resolved from the source itself: the decompiled file's
+        # line numbers are a formatting artifact (blank-line / attribute churn),
+        # so a hardcoded table drifts silently. `find_method_span` returns
+        # (header_index, index_past_closing_brace), both 0-based.
+        lo, hi = find_method_span(item_lines, signature, "Item.cs")
+        parsed[name] = parse_stmts(item_lines, lo + 1, hi - 1, "Item.cs")
+    epi_lo, epi_hi = find_method_span(
+        item_lines, "public void SetDefaults(int Type, ItemVariant variant = null)", "Item.cs")
+    # The dispatcher head (variant/negative guards + the SetDefaults1..5 routing
+    # chain, documented by `route_method`) is not interpreted; the epilogue
+    # starts with the first statement after `SetDefaults5(type);`.
+    route = next((k for k in range(epi_lo, epi_hi)
+                  if item_lines[k].strip() == "SetDefaults5(type);"), None)
+    if route is None:
+        fail("Item.cs", epi_lo + 1, "cannot locate the SetDefaults5(type); routing call")
+    start = route + 1
+    while start < epi_hi and item_lines[start].strip() in ("", "{", "}"):
+        start += 1
+    parsed["epilogue"] = parse_stmts(item_lines, start, epi_hi - 1, "Item.cs")
     registrations = parse_variant_registrations()
     by_value = {}
     for const_name, value in ids["ItemID"].items():
@@ -3658,12 +3845,12 @@ def _main_inner():
                 is_food, [d for d in deprecated if 0 <= d < ITEM_COUNT],
                 bait_rare3, multi_flags, redirects, seed_overrides)
     _last_variants = all_variants
-    OUT.write_text(text, encoding="utf-8")
+    OUT.write_text(text, encoding="utf-8", newline="\r\n")
     # The SoundID table rides the same pipeline (S1-E-21 wave A): written next
     # to OUT so a scratch run (`run_pipeline`/`check`) never touches the tree.
     sound_path = OUT.parent / "soundid.rs"
     sound_text = emit_soundid(_SOUND_STYLES)
-    sound_path.write_text(sound_text, encoding="utf-8")
+    sound_path.write_text(sound_text, encoding="utf-8", newline="\r\n")
     print("wrote %s (%d styles)" % (sound_path, len(_SOUND_STYLES)))
     print("wrote %s (%d bytes, %d rows, %d variant rows, %d material ids)"
           % (OUT, len(text), ITEM_COUNT, len(all_variants), len(material_set)))

@@ -1,8 +1,8 @@
 //! W4-e13 FindFrame coverage extra-1 — the FIRST 15 remaining
-//! `NPC.FindFrame` case ids (`NPC.cs:66684-77370`) after the d44-d49
+//! `NPC.FindFrame` case ids (`NPC.cs:67548-78323`) after the d44-d49
 //! waves' claims, landed 6 kinds per commit. The ascending census
 //! (every C# top-level `case` label of the switch on `this.type`,
-//! `NPC.cs:66705`, diffed against the port's `npc.rs::find_frame` arms
+//! `NPC.cs:67576`, diffed against the port's `npc.rs::find_frame` arms
 //! mapped through `cs_id` + the wave-A/B rosters, minus the d44 low-1
 //! 37/43/46/47/48/56/57/61/62/63/64/67, the d45 low-2 claim
 //! 69/73/74/83/84/93/94/101/102/103/116/120, the d46 mid-1
@@ -37,23 +37,25 @@
 //!
 //! Row convention: the port tracks frame ROW indices, not pixels —
 //! the C#'s `num` (the sheet height / `Main.npcFrameCount[type]`,
-//! `NPC.cs:66694`) cancels out of every comparison, exactly as in
+//! `NPC.cs:67558`) cancels out of every comparison, exactly as in
 //! `npc.rs::find_frame`'s existing arms. The per-kind row counts are
-//! `Main.npcFrameCount` (`Main.cs:67082`'s 697-entry initializer),
+//! `Main.npcFrameCount` (`Main.cs:2047`'s 697-entry initializer),
 //! counted entry-by-entry in [`FindFrameExtra1Kind::frame_count`] and
 //! cross-checked against the port's `NPC_FRAME_COUNT` in the tests.
 //!
 //! Deliberate skips (recorded in docs/ANALYSIS.md "W4-e13 FindFrame
 //! extra-1"): the humanoid group's town `ai[0]` pose zones
-//! (`NPC.cs:68662-69488` — the sit/talk/attack/emote poses; the port's
-//! town machines do not model them, the `npc_findframe_mid1.rs`
-//! precedent — the zones carry `Main.rand` draws at `:68944`/`:68951`/
-//! `:68959` that the skip keeps off every stream), and the case-group
+//! (`NPC.cs:69541-70403` — the sit/attack/emote poses; only the
+//! `ai[0] == 5` rest row (`:69858-69866`) and the 3/4 talk table
+//! (`:70095-70194`) are ported, the `npc_findframe_mid1.rs` precedent
+//! for the rest — the skipped zones carry `Main.rand` draws at
+//! `:69823`/`:69831`/`:69840` that the skip keeps off every stream),
+//! and the case-group
 //! siblings outside this wave's 15 (the eye group's 23/169/317/318/660,
 //! the floater group's 253/316/634/662/664, the penguin group's
 //! 168/470 — d47 owns 168, the humanoid list's many later-wave ids).
 //! The penguin arm is the SAME machine as d47's 168 CorruptPenguin
-//! (`case 148/149/168/470`, `NPC.cs:76392`), but d47 is an in-flight
+//! (`case 148/149/168/470`, `NPC.cs:77344`), but d47 is an in-flight
 //! sibling branch — the verbatim twin lands here so this branch
 //! compiles alone; the merger dedupes to one shared arm (the keep-one
 //! pattern, the d49 scorpion precedent), noted in ANALYSIS.
@@ -97,7 +99,7 @@ pub enum FindFrameExtra1Kind {
     /// two-clock).
     LihzahrdCrawler,
     /// `NPCID.HeadacheSkeleton` = 201 — the humanoid fighter group
-    /// (the `:69647` air pin-0 pair).
+    /// (the `:70562` air pin-0 pair).
     HeadacheSkeleton,
     /// `NPCID.MisassembledSkeleton` = 202 — the fighter group (the
     /// air pin-0 pair).
@@ -127,32 +129,32 @@ impl FindFrameExtra1Kind {
     }
 
     /// `Main.npcFrameCount[type]` — the row counts counted entry-by-entry
-    /// out of the 697-entry initializer (`Main.cs:67082-67153`; entry
-    /// `type` sits on line `67084 + type / 10`, slot `type % 10`).
+    /// out of the 697-entry initializer (`Main.cs:2047-2119`; entry
+    /// `type` sits on line `2049 + type / 10`, slot `type % 10`).
     pub fn frame_count(self) -> u32 {
         match self {
-            // Main.cs:67096 (entries 120-129): 121 = 4.
+            // Main.cs:2061 (entries 120-129): 121 = 4.
             Self::Slimer => 4,
-            // Main.cs:67097 (entries 130-139): 137 = 4.
+            // Main.cs:2062 (entries 130-139): 137 = 4.
             Self::IlluminantBat => 4,
-            // Main.cs:67098 (entries 140-149): 141 = 3, 142 = 25,
+            // Main.cs:2063 (entries 140-149): 141 = 3, 142 = 25,
             // 148 = 12, 149 = 12.
             Self::ToxicSludge => 3,
             Self::SantaClaus => 25,
             Self::Penguin => 12,
             Self::PenguinBlack => 12,
-            // Main.cs:67102 (entries 180-189): 181 = 16, 182 = 5,
+            // Main.cs:2067 (entries 180-189): 181 = 16, 182 = 5,
             // 185 = 12.
             Self::FaceMonster => 16,
             Self::FloatyGross => 5,
             Self::SnowFlinx => 12,
-            // Main.cs:67103 (entries 190-199): 195 = 7, 196 = 14,
+            // Main.cs:2068 (entries 190-199): 195 = 7, 196 = 14,
             // 198 = 16, 199 = 8.
             Self::LostGirl => 7,
             Self::Nymph => 14,
             Self::Lihzahrd => 16,
             Self::LihzahrdCrawler => 8,
-            // Main.cs:67104 (entries 200-209): 201 = 15, 202 = 15.
+            // Main.cs:2069 (entries 200-209): 201 = 15, 202 = 15.
             Self::HeadacheSkeleton => 15,
             Self::MisassembledSkeleton => 15,
         }
@@ -188,8 +190,8 @@ pub fn find_frame_kind_for_cs_id(cs_id: u16) -> Option<FindFrameExtra1Kind> {
 /// The `NPC` fields `FindFrame` reads/writes for these arms:
 /// `frame.Y / num` (the row), `frameCounter`, `spriteDirection`,
 /// `rotation` (the Slimer/floater tilt) and `localAI[0]` (the Slimer's
-/// one-shot latch `NPC.cs:74014`, the penguin colour bank
-/// `NPC.cs:76398-76409`). The wiring step copies them to/from `Npc`.
+/// one-shot latch `NPC.cs:74962`, the penguin colour bank
+/// `NPC.cs:77349-77362`). The wiring step copies them to/from `Npc`.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct FrameState {
     /// `frame.Y / num` — the sheet row.
@@ -224,19 +226,19 @@ impl Default for FrameInput {
     }
 }
 
-/// `NPC.FindFrame` (`NPC.cs:66684`) for the extra-1 kinds — one tick.
+/// `NPC.FindFrame` (`NPC.cs:67548`) for the extra-1 kinds — one tick.
 pub fn find_frame_extra1(kind: FindFrameExtra1Kind, s: &mut FrameState, i: &FrameInput) {
     match kind {
-        // `case 121` in the eye group (`NPC.cs:73994-74059`, shared
+        // `case 121` in the eye group (`NPC.cs:74942-75008`, shared
         // with 2/23/169/190-194/317/318/660): the one-shot
         // `localAI[0] == 0` latch pins row 2 and sets the flag
-        // (`:74014-74018` — 660 shares it, not this wave's). 121 is in
-        // NEITHER flip list's first arm (`:74019` carries
-        // 2/190-194/317/318), so the `else if` (`:74032`, the 2/121/660
+        // (`:74962-74966` — 660 shares it, not this wave's). 121 is in
+        // NEITHER flip list's first arm (`:74967` carries
+        // 2/190-194/317/318), so the `else if` (`:74980`, the 2/121/660
         // arm) runs: the velocity-sign flip (0 leaves it) + the
         // `vx * 0.1` tilt. The 8-tick strip (`num142` = 8 — the 6 is
-        // type 660's, `:74046-74049`) walks the full 4 rows. The type-23
-        // dust (`:74007-74013`) is another member's, skipped.
+        // type 660's, `:74994-74997`) walks the full 4 rows. The type-23
+        // dust (`:74955-74961`) is another member's, skipped.
         FindFrameExtra1Kind::Slimer => {
             if s.local_ai0 == 0.0 {
                 s.local_ai0 = 1.0;
@@ -258,15 +260,15 @@ pub fn find_frame_extra1(kind: FindFrameExtra1Kind, s: &mut FrameState, i: &Fram
                 s.row = 0;
             }
         }
-        // `case 137` in the floater group (`NPC.cs:74823-74884`, shared
+        // `case 137` in the floater group (`NPC.cs:75772-75835`, shared
         // with 48/49/51/60/82/93/182/210/211/253/316/634/662/664): the
         // velocity-sign flip (0 leaves it), the `vx * 0.1` tilt (the
-        // 210/211 0.2 + double-increment override `:74859-74863` is
+        // 210/211 0.2 + double-increment override `:75809-75813` is
         // other members'), the 6-tick strip (`num291` = 6 — the 5 is
-        // type 48's, `:74871-74874`) over the FULL 4 rows (`num292` —
-        // the `--` list 49/51/60/634 `:74867-74870` does not carry 137).
-        // The group's dust spawns (60's flame `:74839-74843`, 634's
-        // `Next(10)`-gated `:74844-74849`) are other members' — no RNG
+        // type 48's, `:75821-75824`) over the FULL 4 rows (`num292` —
+        // the `--` list 49/51/60/634 `:75817-75820` does not carry 137).
+        // The group's dust spawns (60's flame `:75788-75792`, 634's
+        // `Next(10)`-gated `:75793-75799`) are other members' — no RNG
         // for 137.
         FindFrameExtra1Kind::IlluminantBat => {
             if i.vx > 0.0 {
@@ -285,11 +287,11 @@ pub fn find_frame_extra1(kind: FindFrameExtra1Kind, s: &mut FrameState, i: &Fram
                 s.row = 0;
             }
         }
-        // `case 141` (`NPC.cs:72977-72994`): the ToxicSludge faces by
-        // `direction` UNCONDITIONALLY (0 included, `:72978`); the air
-        // pins row 2 and breaks BEFORE the counter (`:72979-72983` —
+        // `case 141` (`NPC.cs:73925-73942`): the ToxicSludge faces by
+        // `direction` UNCONDITIONALLY (0 included, `:73926`); the air
+        // pins row 2 and breaks BEFORE the counter (`:73927-73931` —
         // the counter holds); the ground steps every 8 ticks and wraps
-        // past row 1 back to 0 (`:72990-72993` — the `> num` check, so
+        // past row 1 back to 0 (`:73938-73941` — the `> num` check, so
         // row 2 is air-only on the 3-row sheet).
         FindFrameExtra1Kind::ToxicSludge => {
             s.sprite_dir = i.direction;
@@ -306,30 +308,33 @@ pub fn find_frame_extra1(kind: FindFrameExtra1Kind, s: &mut FrameState, i: &Fram
                 s.row = 0;
             }
         }
-        // The humanoid-group case list (`NPC.cs:68568` carries 142) →
-        // the shared fighter/town walk (`NPC.cs:68647-69655`). Santa is
-        // `townNPC` (`SetDefaults` `:10793`), so `num57` =
-        // `ExtraFramesCount[142]` = 9 (`NPCID.cs:10464`) — the walk
+        // The humanoid-group case list (`NPC.cs:69447` carries 142) →
+        // the shared fighter/town walk (`NPC.cs:69513-70571`). Santa is
+        // `townNPC` (`SetDefaults` `:10833`), so `num59` =
+        // `ExtraFramesCount[142]` = 9 (`NPCID.cs:4837`) — the walk
         // wraps at 25 - 9 = 16 (the attack rows 16..24 are never
-        // walked). Not `IsTownSlime` (`NPCID.cs:10119`), so `num108` = 6
-        // / `num109` = row 2; the idle snaps to row 0 (142 is not the
-        // 140/489 idle-row-1 pair, `:69510`); the air holds the group's
-        // row 1 (142 is NOT in the `:69647` pin list). The town `ai[0]`
-        // pose zones (`:68662-69488`) are the documented skip.
+        // walked). Not `IsTownSlime` (`NPCID.cs:4448`), so `num111` = 6
+        // / `num112` = row 2; the idle snaps to row 0 (142 is not the
+        // 140/489 idle-row-1 pair, `:70425`); the air holds the group's
+        // row 1 (142 is NOT in the `:70562` pin list). The `ai[0] == 5`
+        // rest row (`:69858-69866`) and the 3/4 talk table
+        // (`:70095-70194`, `AttackFrameCount[142]` = 4) are ported; the
+        // other town pose zones (`:69541-70403`) are the documented
+        // skip.
         FindFrameExtra1Kind::SantaClaus => {
-            humanoid_frame_extra1(s, i, kind.frame_count(), 9, false);
+            humanoid_frame_extra1(s, i, kind.frame_count(), 9, 4, false);
         }
         // The penguin group (`case 148/149/168/470`,
-        // `NPC.cs:76392-76456`): the `localAI[0]` 2/3/4 colour bank
-        // offsets EVERY row write +3/+6/+9 (`num40`, `:76397-76410`).
+        // `NPC.cs:77344-77409`): the `localAI[0]` 2/3/4 colour bank
+        // offsets EVERY row write +3/+6/+9 (`num40`, `:77349-77362`).
         // The grounded flip writes only on direction ±1; the idle
-        // snaps to the bank row + zero counter (`:76421-76426`); the
+        // snaps to the bank row + zero counter (`:77373-77377`); the
         // walk accumulates `|vx| * 1` and the <6/<12/<15 bands pick
         // rows 0/1/2 (+bank), the >=15 tail zeroes the counter AND
-        // writes row 2 (+bank) (`:76443-76444` — unlike the case-3
+        // writes row 2 (+bank) (`:77395-77396` — unlike the case-3
         // walker's hold quirk, the penguin tail writes the row). Both
         // air arms write row 2 (+bank) + zero counter
-        // (`:76446-76455`). 168/470 are d47/later-wave kinds — the
+        // (`:77398-77407`). 168/470 are d47/later-wave kinds — the
         // verbatim twin of d47's machine (the keep-one note above).
         FindFrameExtra1Kind::Penguin | FindFrameExtra1Kind::PenguinBlack => {
             let bank: u32 = if s.local_ai0 == 2.0 {
@@ -365,27 +370,27 @@ pub fn find_frame_extra1(kind: FindFrameExtra1Kind, s: &mut FrameState, i: &Fram
                     s.row = 2 + bank;
                 }
             } else {
-                // `:76446-76455` — the rise and fall arms are identical.
+                // `:77398-77407` — the rise and fall arms are identical.
                 s.counter = 0.0;
                 s.row = 2 + bank;
             }
         }
-        // The humanoid-group case list (`NPC.cs:68574-68578` carries
+        // The humanoid-group case list (`NPC.cs:69453-69457` carries
         // 181/185/196/198) → the shared fighter walk
-        // (`NPC.cs:68647-69655`). None is `isLikeATownNPC` (the
+        // (`NPC.cs:69513-70571`). None is `isLikeATownNPC` (the
         // `townNPC = true` census over `SetDefaults` carries none of
-        // the four), so `num57` = 0 and the walk wraps at the FULL
-        // `npcFrameCount`; none is `IsTownSlime`, so `num108` = 6 /
-        // `num109` = row 2. None is in the airborne pin list
-        // (`:69647` — 201/202 are, later in this wave), so the air
+        // the four), so `num59` = 0 and the walk wraps at the FULL
+        // `npcFrameCount`; none is `IsTownSlime`, so `num111` = 6 /
+        // `num112` = row 2. None is in the airborne pin list
+        // (`:70562` — 201/202 are, later in this wave), so the air
         // holds the group's row 1; none is the 140/489 idle-row-1 pair.
         FindFrameExtra1Kind::FaceMonster
         | FindFrameExtra1Kind::SnowFlinx
         | FindFrameExtra1Kind::Nymph
         | FindFrameExtra1Kind::Lihzahrd => {
-            humanoid_frame_extra1(s, i, kind.frame_count(), 0, false);
+            humanoid_frame_extra1(s, i, kind.frame_count(), 0, 0, false);
         }
-        // `case 182` in the floater group (`NPC.cs:74823-74884`): the
+        // `case 182` in the floater group (`NPC.cs:75772-75835`): the
         // same machine as the IlluminantBat above — the velocity-sign
         // flip, the `vx * 0.1` tilt, the 6-tick strip — over the FULL
         // 5 rows (`num292` = 5; the `--` list 49/51/60/634 does not
@@ -407,7 +412,7 @@ pub fn find_frame_extra1(kind: FindFrameExtra1Kind, s: &mut FrameState, i: &Fram
                 s.row = 0;
             }
         }
-        // `case 195` (`NPC.cs:73146-73171`): the LostGirl's pose ladder
+        // `case 195` (`NPC.cs:74094-74119`): the LostGirl's pose ladder
         // — `ai[0]` <3/<6/<9/<12/<15 picks rows 0/1/2/3/4, the `else`
         // row 5. No counter, no sprite/rotation write; row 6 of the
         // 7-row sheet is never written by this machine.
@@ -426,14 +431,14 @@ pub fn find_frame_extra1(kind: FindFrameExtra1Kind, s: &mut FrameState, i: &Fram
                 s.row = 5;
             }
         }
-        // `case 199` (`NPC.cs:75030-75068`): the LihzahrdCrawler's
+        // `case 199` (`NPC.cs:75980-76018`): the LihzahrdCrawler's
         // two-clock. The grounded flip writes only on direction ±1
-        // (`:75031-75041` — the air keeps the old facing). Rows 0..2
-        // climb on the +1 counter stepping every > 6 (`:75042-75050`);
-        // at row >= 3 the AIR breaks without a write (`:75053-75056` —
+        // (`:75981-75991` — the air keeps the old facing). Rows 0..2
+        // climb on the +1 counter stepping every > 6 (`:75992-76000`);
+        // at row >= 3 the AIR breaks without a write (`:76003-76006` —
         // the row AND counter hold), the ground accumulates `|vx|`
         // stepping every > 12 over rows 3..7, wrapping past 7 back to
-        // 3 (`:75057-75066`).
+        // 3 (`:76007-76016`).
         FindFrameExtra1Kind::LihzahrdCrawler => {
             if i.vy == 0.0 {
                 if i.direction == 1 {
@@ -463,31 +468,33 @@ pub fn find_frame_extra1(kind: FindFrameExtra1Kind, s: &mut FrameState, i: &Fram
                 }
             }
         }
-        // The humanoid-group case list (`NPC.cs:68579-68580` carries
+        // The humanoid-group case list (`NPC.cs:69458-69459` carries
         // 201/202) → the shared fighter walk. Neither is town-like, so
-        // `num57` = 0 and the walk wraps at the full 15; BOTH are in
-        // the airborne pin list (`:69647`), so the air snaps to row 0
+        // `num59` = 0 and the walk wraps at the full 15; BOTH are in
+        // the airborne pin list (`:70562`), so the air snaps to row 0
         // (the 201/202 pair, the wave-B AngryBones precedent).
         FindFrameExtra1Kind::HeadacheSkeleton | FindFrameExtra1Kind::MisassembledSkeleton => {
-            humanoid_frame_extra1(s, i, kind.frame_count(), 0, true);
+            humanoid_frame_extra1(s, i, kind.frame_count(), 0, 0, true);
         }
     }
 }
 
-/// The humanoid-group walk (`NPC.cs:68647-69655`) for the extra-1
-/// members: the grounded flip (`:68649-68656` — only `direction` ±1
-/// writes), the idle snap to row 0 (`:69515-69519` — none of these is
-/// the 140/489 idle-row-1 quirk), the `|vx| * 2 + 1` accumulator
-/// (`:69552-69553`) stepping every > 6 (`num108` = 6) over rows
-/// 2..count-1-extra (`num109` = row 2, the wrap at
-/// `npcFrameCount - num57`, `:69581`), and the airborne row 1 → pin-0
-/// tail (`:69642-69650`). The town `ai[0]` pose zones
-/// (`:68662-69488`) are a documented skip (see the header).
+/// The humanoid-group walk (`NPC.cs:69513-70571`) for the extra-1
+/// members: the grounded flip (`:69528-69535` — only `direction` ±1
+/// writes), the `ai[0] == 5` rest row (`:69858-69866`) and the 3/4 talk
+/// table (`:70095-70194`, the town member only), the idle snap to row 0
+/// (`:70430-70434` — none of these is the 140/489 idle-row-1 quirk),
+/// the `|vx| * 2 + 1` accumulator (`:70467-70468`) stepping every > 6
+/// (`num111` = 6) over rows 2..count-1-extra (`num112` = row 2, the
+/// wrap at `npcFrameCount - num59`, `:70496-70499`), and the airborne
+/// row 1 → pin-0 tail (`:70557-70565`). The other town `ai[0]` pose
+/// zones (`:69541-70403`) are a documented skip (see the header).
 fn humanoid_frame_extra1(
     s: &mut FrameState,
     i: &FrameInput,
     count: u32,
     extra: u32,
+    attack: u32,
     air_row0: bool,
 ) {
     if i.vy == 0.0 {
@@ -497,32 +504,115 @@ fn humanoid_frame_extra1(
         if i.direction == -1 {
             s.sprite_dir = -1;
         }
+        // `NPC.cs:69858-69866` — the `ai[0] == 5` rest pose pins
+        // `num60 - 3` and zeroes the counter. Only the town member of
+        // this group ever carries `ai[0] == 5` (AI_007 writes it).
+        if i.ai[0] == 5.0 {
+            s.counter = 0.0;
+            s.row = count
+                .saturating_sub(attack)
+                .saturating_sub(3);
+            return;
+        }
+        // `NPC.cs:70095-70194` — the 3/4 talk table (the `CanTalk`
+        // gate holds for the town member; aiStyle-3 fighters keep
+        // `ai[0]` at 0/1). The emote-bubble draws are the skip.
+        if i.ai[0] == 3.0 || i.ai[0] == 4.0 {
+            talk_pose_extra1(s, i, count.saturating_sub(attack));
+            return;
+        }
         if i.vx == 0.0 {
-            // `NPC.cs:69515-69519`: the idle row 0.
+            // `NPC.cs:70430-70434`: the idle row 0.
             s.row = 0;
             s.counter = 0.0;
         } else {
-            // `NPC.cs:69552-69553`: the accumulator.
+            // `NPC.cs:70467-70468`: the accumulator.
             s.counter += i.vx.abs() * 2.0;
             s.counter += 1.0;
-            // `:69572-69575`: the walk band's floor (row 2).
+            // `:70487-70490`: the walk band's floor (row 2).
             if s.row < 2 {
                 s.row = 2;
             }
-            // `:69576-69580`: the step.
+            // `:70491-70495`: the step.
             if s.counter > 6.0 {
                 s.row += 1;
                 s.counter = 0.0;
             }
-            // `:69581-69584`: the wrap at `npcFrameCount - num57`.
+            // `:70496-70499`: the wrap at `npcFrameCount - num59`.
             if s.row >= count.saturating_sub(extra) {
                 s.row = 2;
             }
         }
     } else {
-        // `NPC.cs:69642-69650`: the group's air row 1, then the pin list.
+        // `NPC.cs:70557-70565`: the group's air row 1, then the pin list.
         s.counter = 0.0;
         s.row = if air_row0 { 0 } else { 1 };
+    }
+}
+
+/// The town talk pose (`NPC.cs:70095-70194`, `ai[0]` 3 = talker, 4 =
+/// listener). `CanTalk` is assumed: only the town member of the
+/// extra-1 humanoid group reaches these states (the aiStyle-3 fighters
+/// keep `ai[0]` at 0/1). The `:70182-70187` emote-bubble side effects
+/// are the documented skip — only the row/counter writes are ported,
+/// and they are the only state this pass can observe.
+fn talk_pose_extra1(s: &mut FrameState, i: &FrameInput, num60: u32) {
+    let mut counter = s.counter + 1.0;
+    // `:70098-70104` — reset a row outside {0, n-1, n-2, n-4, n-5}.
+    let row = s.row as i64;
+    let n = num60 as i64;
+    let keep = row == 0 || n - 1 == row || n - 2 == row || n - 4 == row || n - 5 == row;
+    if !keep {
+        s.row = 0;
+        counter = 0.0;
+    }
+    let n = num60;
+    let row = if i.ai[0] == 3.0 {
+        // `:70110-70149` — num92 (the talker's table).
+        if counter < 10.0 {
+            0
+        } else if counter < 16.0 {
+            n.saturating_sub(5)
+        } else if counter < 46.0 {
+            n.saturating_sub(4)
+        } else if counter < 60.0 {
+            n.saturating_sub(5)
+        } else if counter < 216.0 {
+            0
+        } else if counter < 286.0 {
+            if counter % 12.0 < 6.0 { n.saturating_sub(2) } else { 0 }
+        } else if counter < 320.0 {
+            0
+        } else if counter < 420.0 {
+            if counter % 16.0 < 8.0 { n.saturating_sub(2) } else { 0 }
+        } else {
+            0
+        }
+    } else {
+        // `:70150-70176` — num93 (the listener's table).
+        if counter < 70.0 {
+            0
+        } else if counter < 160.0 {
+            if counter % 16.0 < 8.0 { n.saturating_sub(2) } else { 0 }
+        } else if counter < 166.0 {
+            n.saturating_sub(5)
+        } else if counter < 186.0 {
+            n.saturating_sub(4)
+        } else if counter < 200.0 {
+            n.saturating_sub(5)
+        } else if counter < 320.0 {
+            0
+        } else if counter < 326.0 {
+            n.saturating_sub(1)
+        } else {
+            0
+        }
+    };
+    s.row = row;
+    s.counter = counter;
+    // `:70190-70193` — the 420-tick loop.
+    if s.counter >= 420.0 {
+        s.counter = 0.0;
     }
 }
 
@@ -545,7 +635,7 @@ mod tests {
     }
 
     /// The `Main.npcFrameCount` rows, counted entry-by-entry out of
-    /// the `Main.cs:67082` initializer and cross-checked against the
+    /// the `Main.cs:2047` initializer and cross-checked against the
     /// port's `NPC_FRAME_COUNT` table.
     #[test]
     fn the_extra1_frame_counts_match_the_main_initializer() {
@@ -605,7 +695,7 @@ mod tests {
         }
     }
 
-    /// The Slimer (`NPC.cs:73994-74059`): the one-shot latch pins row 2
+    /// The Slimer (`NPC.cs:74942-75008`): the one-shot latch pins row 2
     /// on the first tick, then the 8-tick strip walks rows 2/3/0/1;
     /// the flip + tilt ride the velocity sign.
     #[test]
@@ -637,7 +727,7 @@ mod tests {
         assert_eq!(t.rotation, 0.0);
     }
 
-    /// The IlluminantBat (`NPC.cs:74823-74884`): the 6-tick strip over
+    /// The IlluminantBat (`NPC.cs:75772-75835`): the 6-tick strip over
     /// the full 4 rows, the velocity-sign flip + 0.1 tilt.
     #[test]
     fn the_illuminant_bat_flaps_four_rows_every_six_ticks() {
@@ -654,7 +744,7 @@ mod tests {
         );
     }
 
-    /// The ToxicSludge (`NPC.cs:72977-72994`): the ground 0/1 cycle on
+    /// The ToxicSludge (`NPC.cs:73925-73942`): the ground 0/1 cycle on
     /// the 8-tick clock (the `> num` wrap keeps row 2 air-only), the
     /// air pins row 2 WITHOUT ticking the counter, the flip is
     /// unconditional (direction 0 writes 0).
@@ -674,8 +764,8 @@ mod tests {
         assert_eq!(t.sprite_dir, 0, "the unconditional direction copy");
     }
 
-    /// Santa (`NPC.cs:68568` → `:68647-69655`): the walk wraps at
-    /// 25 - 9 = 16 (ExtraFramesCount[142] = 9, `NPCID.cs:10464`), the
+    /// Santa (`NPC.cs:69447` → `:69513-70571`): the walk wraps at
+    /// 25 - 9 = 16 (ExtraFramesCount[142] = 9, `NPCID.cs:4837`), the
     /// idle snaps to row 0, the air holds row 1 (not in the pin list).
     #[test]
     fn santa_walks_rows_two_to_fifteen_and_wraps_at_sixteen() {
@@ -685,10 +775,10 @@ mod tests {
         assert_eq!(rows[2], 3, "the third tick steps");
         // Rows 2..15 = 14 rows; row r (r >= 2) lands on tick 3(r-2),
         // so row 15 lands on tick 39 and holds through tick 41; tick
-        // 42 steps to 16 → the wrap at npcFrameCount - num57 = 16.
+        // 42 steps to 16 → the wrap at npcFrameCount - num59 = 16.
         assert_eq!(rows[38], 15);
         assert_eq!(rows[40], 15);
-        assert_eq!(rows[41], 2, "the wrap at npcFrameCount - num57 = 16");
+        assert_eq!(rows[41], 2, "the wrap at npcFrameCount - num59 = 16");
         let mut s = FrameState { row: 9, counter: 4.0, ..Default::default() };
         find_frame_extra1(FindFrameExtra1Kind::SantaClaus, &mut s, &input(0.0, 0.0));
         assert_eq!((s.row, s.counter), (0, 0.0), "the idle snap");
@@ -696,7 +786,53 @@ mod tests {
         assert_eq!((s.row, s.counter), (1, 0.0), "the air row 1");
     }
 
-    /// The penguins (`NPC.cs:76392-76456`): the walk bands <6/<12/<15
+    /// The extra-1 town pose minimum (`NPC.cs:69858-69866`,
+    /// `:70095-70194`): the `ai[0] == 5` rest row (num60 = 25 - 4 = 21
+    /// → row 18) and the 3/4 talk tables (`num92` = 16/17/16/0,
+    /// `num93` = 0/19). The `:70182-70187` emote draws are skipped.
+    #[test]
+    fn santa_rests_on_row_eighteen_and_runs_the_talk_tables() {
+        let mut i = input(1.0, 0.0);
+        i.ai[0] = 5.0;
+        let mut s = FrameState { row: 2, counter: 3.0, ..Default::default() };
+        find_frame_extra1(FindFrameExtra1Kind::SantaClaus, &mut s, &i);
+        assert_eq!((s.row, s.counter), (18, 0.0), "the ai[0] == 5 rest row");
+
+        // Talker (ai[0] == 3): the counter bands 10/16/46/60.
+        let mut i = input(0.0, 0.0);
+        i.ai[0] = 3.0;
+        let mut s = FrameState::default();
+        let mut rows = Vec::new();
+        for _ in 0..61 {
+            find_frame_extra1(FindFrameExtra1Kind::SantaClaus, &mut s, &i);
+            rows.push(s.row);
+        }
+        assert_eq!(rows[9], 16, "counter 10..15 → num60-5");
+        assert_eq!(rows[15], 17, "counter 16..45 → num60-4");
+        assert_eq!(rows[45], 16, "counter 46..59 → num60-5");
+        assert_eq!(rows[60], 0, "counter 60..215 → row 0");
+
+        // Listener (ai[0] == 4): the <70 idle then the 16-tick flicker.
+        let mut i = input(0.0, 0.0);
+        i.ai[0] = 4.0;
+        let mut s = FrameState::default();
+        let mut rows = Vec::new();
+        for _ in 0..81 {
+            find_frame_extra1(FindFrameExtra1Kind::SantaClaus, &mut s, &i);
+            rows.push(s.row);
+        }
+        assert_eq!(rows[68], 0, "the <70 band");
+        assert_eq!(rows[69], 19, "70..159, 70 % 16 = 6 → num60-2");
+        assert_eq!(rows[75], 0, "76 % 16 = 12 → row 0");
+        assert_eq!(rows[79], 19, "80 % 16 = 0 → num60-2");
+
+        // The `:70098-70104` out-of-band reset.
+        let mut s = FrameState { row: 5, counter: 2.0, ..Default::default() };
+        find_frame_extra1(FindFrameExtra1Kind::SantaClaus, &mut s, &i);
+        assert_eq!((s.row, s.counter), (0, 0.0), "row 5 is outside the table");
+    }
+
+    /// The penguins (`NPC.cs:77344-77409`): the walk bands <6/<12/<15
     /// over rows 0/1/2, the >=15 tail zeroes the counter AND writes
     /// row 2, the idle snaps to row 0, both air arms pin row 2.
     #[test]
@@ -721,7 +857,7 @@ mod tests {
         }
     }
 
-    /// The penguin colour banks (`NPC.cs:76397-76410`): localAI[0]
+    /// The penguin colour banks (`NPC.cs:77349-77362`): localAI[0]
     /// 2/3/4 offset every row write +3/+6/+9.
     #[test]
     fn the_penguin_banks_offset_every_row_write() {
@@ -739,9 +875,9 @@ mod tests {
         }
     }
 
-    /// The fighter group (`NPC.cs:68574-68578` → `:68647-69655`):
-    /// num57 = 0 so the walk wraps at the FULL count; the air holds
-    /// row 1 (none of the four is in the `:69647` pin list); the idle
+    /// The fighter group (`NPC.cs:69453-69457` → `:69513-70571`):
+    /// num59 = 0 so the walk wraps at the FULL count; the air holds
+    /// row 1 (none of the four is in the `:70562` pin list); the idle
     /// snaps to row 0.
     #[test]
     fn the_fighter_group_wraps_at_the_full_count_and_holds_air_row_one() {
@@ -765,7 +901,7 @@ mod tests {
         }
     }
 
-    /// The FloatyGross (`NPC.cs:74823-74884`): the floater machine over
+    /// The FloatyGross (`NPC.cs:75772-75835`): the floater machine over
     /// the FULL 5 rows (the `--` list does not carry 182).
     #[test]
     fn the_floaty_gross_flaps_five_rows_every_six_ticks() {
@@ -783,7 +919,7 @@ mod tests {
         );
     }
 
-    /// The LostGirl (`NPC.cs:73146-73171`): the ai[0] <3/<6/<9/<12/<15
+    /// The LostGirl (`NPC.cs:74094-74119`): the ai[0] <3/<6/<9/<12/<15
     /// ladder over rows 0..5; no counter/sprite/rotation write.
     #[test]
     fn the_lost_girl_pose_ladder_reads_ai_zero() {
@@ -810,7 +946,7 @@ mod tests {
         }
     }
 
-    /// The LihzahrdCrawler (`NPC.cs:75030-75068`): the rows 0..2 climb
+    /// The LihzahrdCrawler (`NPC.cs:75980-76018`): the rows 0..2 climb
     /// on the 7-tick +1 clock (step at > 6), the rows 3..7 crawl on the
     /// |vx| > 12 clock wrapping past 7 to 3; the air at row >= 3 holds
     /// BOTH row and counter; the flip is ground-only.
@@ -845,7 +981,7 @@ mod tests {
         assert_eq!((u.row, u.counter), (2, 0.0), "the climb runs in the air too");
     }
 
-    /// The 201/202 skeleton pair (`NPC.cs:68579-68580` → `:69647`):
+    /// The 201/202 skeleton pair (`NPC.cs:69458-69459` → `:70562`):
     /// the fighter walk wraps at the full 15, the air snaps to row 0
     /// (both are in the pin list).
     #[test]

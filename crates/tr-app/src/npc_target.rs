@@ -1,5 +1,5 @@
 //! The shared NPC target selection — `NPC.TargetClosest` /
-//! `TryTrackingTarget` / `SetTargetTrackingValues` (`NPC.cs:77652-77781`,
+//! `TryTrackingTarget` / `SetTargetTrackingValues` (`NPC.cs:78605-78737`,
 //! S1-D-3p). Every aiStyle machine that calls `TargetClosest` in the C#
 //! picks its player here: the Manhattan-distance scan with the `aggro`
 //! offset, the `npcTypeNoAggro` +1000 penalty, the tank-pet steal, and the
@@ -8,7 +8,7 @@
 //!
 //! The port has one session player, so the caller passes a slice of
 //! [`TargetCandidate`]s indexed by player slot (the C# loops the 255
-//! `Main.player` slots, `NPC.cs:77658-77664`; a slot the port does not
+//! `Main.player` slots, `NPC.cs:78611-78617`; a slot the port does not
 //! model is simply absent from the slice). The candidate carries exactly
 //! the `Player` fields the three methods read.
 
@@ -16,12 +16,12 @@ use crate::npc::Npc;
 use tr_core::World;
 
 /// The `Main.projectile[tankPet]` box the tank arm reads
-/// (`NPC.cs:77703-77709`, `:77717-77727`). The rect is captured at pick
+/// (`NPC.cs:78656-78662`, `:78671-78681`). The rect is captured at pick
 /// time — the C# re-reads the projectile in `SetTargetTrackingValues`,
 /// but nothing moves it between the two calls in one `TargetClosest`.
 #[derive(Clone, Copy, Debug)]
 pub struct TankPet {
-    /// The projectile slot (`Player.tankPet`, `Player.cs:870`).
+    /// The projectile slot (`Player.tankPet`, `Player.cs:856`).
     pub index: i32,
     pub x: f32,
     pub y: f32,
@@ -32,36 +32,36 @@ pub struct TankPet {
 /// One `Main.player[j]` slot as the target scan sees it.
 #[derive(Clone, Copy, Debug)]
 pub struct TargetCandidate {
-    /// `Player.active` (`NPC.cs:77660`).
+    /// `Player.active` (`NPC.cs:78613`).
     pub active: bool,
-    /// `Player.dead` (`NPC.cs:77660`, `:77736`).
+    /// `Player.dead` (`NPC.cs:78613`, `:78690`).
     pub dead: bool,
-    /// `Player.ghost` (`NPC.cs:77660`, `Player.cs:1350`) — the port has no
+    /// `Player.ghost` (`NPC.cs:78613`, `Player.cs:1334`) — the port has no
     /// hardcore ghosts, so the wiring passes false.
     pub ghost: bool,
-    /// `Player.position` (`NPC.cs:77735`).
+    /// `Player.position` (`NPC.cs:78689`).
     pub x: f32,
     pub y: f32,
     /// `Player.width`/`height` (the 20×42 hitbox).
     pub width: i32,
     pub height: i32,
-    /// `Player.aggro` (`Player.cs:1446`) — the stealth offset
-    /// (`NPC.cs:77688`) and the facing-inheritance gate (`:77749`).
+    /// `Player.aggro` (`Player.cs:1430`) — the stealth offset
+    /// (`NPC.cs:78641`) and the facing-inheritance gate (`:78703`).
     pub aggro: i32,
-    /// `Player.itemAnimation` (`NPC.cs:77749`) — carried as `0`/`1`, the
+    /// `Player.itemAnimation` (`NPC.cs:78703`) — carried as `0`/`1`, the
     /// `FrameInputs::swing_active` mapping of `itemAnimation > 0`; every
     /// consumer only tests `== 0`, so the magnitude is not needed (the raw
     /// seconds counter `swing_anim` truncated to `0` for sub-second swings).
     pub item_animation: i32,
-    /// `Player.npcTypeNoAggro[this.type]` (`Player.cs:2994`,
-    /// `NPC.cs:77689`/`:77701`/`:77740`) — one bool for THIS npc's type.
+    /// `Player.npcTypeNoAggro[this.type]` (`Player.cs:2978`,
+    /// `NPC.cs:78642`/`:78654`/`:78694`) — one bool for THIS npc's type.
     pub npc_type_no_aggro: bool,
-    /// `Player.tankPet >= 0` (`NPC.cs:77701`) with the projectile's box.
+    /// `Player.tankPet >= 0` (`NPC.cs:78654`) with the projectile's box.
     pub tank_pet: Option<TankPet>,
 }
 
 /// `Main.player[255]` — the C# `Main.player` array is a fixed 256 slots
-/// (`Main.cs:6700-6704`), so every `Main.player[this.target]` read is in
+/// (`Main.cs:1834`), so every `Main.player[this.target]` read is in
 /// bounds even for the `ClearTarget` sentinel 255; that element is the
 /// inactive dummy (position `Vector2.Zero`, stock 20×42 box, every flag
 /// false, no tank pet). The port's `players` is a slot-indexed slice that may
@@ -100,23 +100,27 @@ pub fn session_candidate(player: &crate::player::Player) -> TargetCandidate {
         ghost: false,
         x: player.x,
         y: player.y,
-        width: crate::player::WIDTH as i32,
-        height: crate::player::HEIGHT as i32,
-        // `Player.aggro` (`Player.cs:1446`) — the field landed with the
+        // A04/s107-2 — the live instance box (the C# `SetTargetTracking
+        // Values` reads `Main.player[target].width/height`, `NPC.cs:
+        // 78667-78678`): a mount resizes it, so the stock constants are
+        // wrong for the facing/targetRect compares.
+        width: player.width as i32,
+        height: player.height as i32,
+        // `Player.aggro` (`Player.cs:1430`) - the field landed with the
         // walker migration; the stealth writers are still unported.
         aggro: player.aggro,
-        // `Player.itemAnimation > 0` (`NPC.cs:77749`) — `swing_active` is
+        // `Player.itemAnimation > 0` (`NPC.cs:78703`) — `swing_active` is
         // the exact `itemAnimation > 0` mapping (`world_sim/player.rs`); the
         // raw `swing_anim` is seconds and truncated to `0` for every
         // sub-second swing, which made the inheritance gate read "always
         // idle".
         item_animation: player.frame_inputs.swing_active as i32,
-        // `Player.npcTypeNoAggro[this.type]` (`Player.cs:2994`) — the
+        // `Player.npcTypeNoAggro[this.type]` (`Player.cs:2978`) — the
         // per-type flag for THIS npc is resolved by the caller that knows
         // the kind (`session_candidate_for`); the plain seam keeps the
         // stock false (every flag is false until the calm writers land).
         npc_type_no_aggro: false,
-        // `Player.tankPet` (`Player.cs:870`) — the slot landed, but the
+        // `Player.tankPet` (`Player.cs:856`) — the slot landed, but the
         // port has no projectile table to read the pet's box from; the
         // steal stays inert (None) until the pet system lands.
         tank_pet: None,
@@ -124,7 +128,7 @@ pub fn session_candidate(player: &crate::player::Player) -> TargetCandidate {
 }
 
 /// [`session_candidate`] with the per-kind `npcTypeNoAggro` flag resolved
-/// (`NPC.cs:77689`/`:77701`/`:77740` index `Main.player[j].npcTypeNoAggro
+/// (`NPC.cs:78642`/`:78654`/`:78694` index `Main.player[j].npcTypeNoAggro
 /// [this.type]`): the migrated walker callers pass their `NpcKind::cs_id`.
 pub fn session_candidate_for(
     player: &crate::player::Player,
@@ -136,12 +140,12 @@ pub fn session_candidate_for(
     cand
 }
 
-/// `NPC.TargetClosest(bool faceTarget = true)` (`NPC.cs:77652-77666`):
+/// `NPC.TargetClosest(bool faceTarget = true)` (`NPC.cs:78605-78619`):
 /// scan the player slots, then commit the tracking values. `ai_style` is
-/// `this.aiStyle` (the `:77761` fighter arm); the port's kinds carry no
+/// `this.aiStyle` (the `:78717` fighter arm); the port's kinds carry no
 /// general aiStyle table yet, so the caller passes its C# style.
-/// `ticker` is `Main.EverLastingTicker` (`Main.cs:413`, `:17177`) for the
-/// `targetSetFrame` stamp (`:77780`).
+/// `ticker` is `Main.EverLastingTicker` (`Main.cs:421`, `:17452`) for the
+/// `targetSetFrame` stamp (`:78736`).
 pub fn target_closest(
     npc: &mut Npc,
     world: &World,
@@ -150,13 +154,13 @@ pub fn target_closest(
     ai_style: i32,
     ticker: u64,
 ) {
-    // `:77654-77657` — the scan accumulators.
+    // `:78607-78610` — the scan accumulators.
     let mut distance = 0.0f32;
     let mut real_dist = 0.0f32;
     let mut t = false;
     let mut tank_target = -1i32;
     let mut tank_rect = (0i32, 0i32, 0i32, 0i32);
-    // `:77658-77664` — the slot loop, in slot order.
+    // `:78611-78617` — the slot loop, in slot order.
     for (j, p) in players.iter().enumerate() {
         if p.active && !p.dead && !p.ghost {
             try_tracking_target(
@@ -184,7 +188,7 @@ pub fn target_closest(
     );
 }
 
-/// `NPC.TryTrackingTarget` (`NPC.cs:77684-77711`): the Manhattan distance
+/// `NPC.TryTrackingTarget` (`NPC.cs:78637-78665`): the Manhattan distance
 /// minus `aggro`, the `npcTypeNoAggro` +1000 penalty while the NPC already
 /// faces somewhere, the strict `<` replacement (first slot wins ties),
 /// and the tank-pet steal (distance −200, both `< distance` and `< 200`,
@@ -205,13 +209,13 @@ fn try_tracking_target(
     // `Entity.Center` (`Entity.cs:50-55`): position + size/2.
     let center_x = p.x + p.width as f32 / 2.0;
     let center_y = p.y + p.height as f32 / 2.0;
-    // `:77687-77692`.
+    // `:78640-78645`.
     let num = (center_x - cx).abs() + (center_y - cy).abs();
     let mut num2 = num - p.aggro as f32;
     if p.npc_type_no_aggro && npc.facing != 0 {
         num2 += 1000.0;
     }
-    // `:77693-77700`.
+    // `:78646-78653`.
     if !*t || num2 < *distance {
         *t = true;
         *tank_target = -1;
@@ -219,7 +223,7 @@ fn try_tracking_target(
         *distance = num2;
         npc.target = j as i32;
     }
-    // `:77701-77710` — the tank pet.
+    // `:78654-78663` — the tank pet.
     if let Some(pet) = p.tank_pet {
         if !p.npc_type_no_aggro {
             let pet_cx = pet.x + pet.width as f32 / 2.0;
@@ -236,7 +240,7 @@ fn try_tracking_target(
     }
 }
 
-/// `NPC.SetTargetTrackingValues` (`NPC.cs:77713-77781`): the tank rect or
+/// `NPC.SetTargetTrackingValues` (`NPC.cs:78667-78737`): the tank rect or
 /// the player rect (int-truncated position), the dead/no-aggro facing
 /// suppression, the `oldTarget` inheritance gate, the centre facing with
 /// the aiStyle-3 bottom-edge `directionY` arm, the `confused` flip, the
@@ -254,11 +258,11 @@ fn set_target_tracking_values(
 ) {
     let (w, h) = npc.size();
     // The C# facing comparisons use INTEGER half-extents
-    // (`(float)(base.width / 2)`, `:77719`/`:77724`/`:77752`/`:77757`).
+    // (`(float)(base.width / 2)`, `:78673`/`:78678`/`:78708`/`:78713`).
     let half_w = (w as i32 / 2) as f32;
     let half_h = (h as i32 / 2) as f32;
     if tank_target >= 0 {
-        // `:77715-77727` — the tank projectile's rect and centre facing.
+        // `:78669-78681` — the tank projectile's rect and centre facing.
         npc.target_rect = tank_rect;
         let (rx, ry, rw, rh) = tank_rect;
         npc.facing = 1;
@@ -270,8 +274,8 @@ fn set_target_tracking_values(
             npc.direction_y = -1;
         }
     } else {
-        // `:77731-77734` — the no-player fallback clamps a stale/sentinel
-        // `target` to slot 0, then `:77736` reads `Main.player[this.target]`.
+        // `:78685-78688` — the no-player fallback clamps a stale/sentinel
+        // `target` to slot 0, then `:78690` reads `Main.player[this.target]`.
         // `Main.player` is a fixed 256-slot array, so the C# read can never
         // miss; the port's slice is slot-indexed and may be shorter (or
         // empty in a test/front-end tick), so fall back to the C# inactive
@@ -280,9 +284,9 @@ fn set_target_tracking_values(
             npc.target = 0;
         }
         let p = players.get(npc.target as usize).unwrap_or(&NO_TARGET);
-        // `:77735` — `new Rectangle((int)position.X, (int)position.Y, w, h)`.
+        // `:78689` — `new Rectangle((int)position.X, (int)position.Y, w, h)`.
         npc.target_rect = (p.x as i32, p.y as i32, p.width, p.height);
-        // `:77736-77743` — a dead or no-aggro target is tracked, not faced.
+        // `:78690-78697` — a dead or no-aggro target is tracked, not faced.
         if p.dead {
             face_target = false;
         }
@@ -290,15 +294,15 @@ fn set_target_tracking_values(
             face_target = false;
         }
         if face_target {
-            // `:77746-77747` — the C# discards two reads (`_ = aggro`,
+            // `:78700-78701` — the C# discards two reads (`_ = aggro`,
             // `_ = (h+w+h+w)/4`); they have no effect.
-            // `:77748-77749` — the facing inheritance: a stealthed
+            // `:78702-78703` — the facing inheritance: a stealthed
             // (aggro < 0), idle (itemAnimation == 0) player that was
             // already the target keeps the NPC's current facing —
             // unless the NPC is a boss.
             let flag = npc.old_target >= 0 && npc.old_target <= 254;
             if !((p.item_animation == 0 && p.aggro < 0) & flag & !npc.boss) {
-                // `:77751-77760` — centre facing (ties face +1).
+                // `:78707-78716` — centre facing (ties face +1).
                 npc.facing = 1;
                 if ((npc.target_rect.0 + npc.target_rect.2 / 2) as f32) < npc.x + half_w {
                     npc.facing = -1;
@@ -307,7 +311,7 @@ fn set_target_tracking_values(
                 if ((npc.target_rect.1 + npc.target_rect.3 / 2) as f32) < npc.y + half_h {
                     npc.direction_y = -1;
                 }
-                // `:77761-77768` — the fighters compare BOTTOM edges:
+                // `:78717-78724` — the fighters compare BOTTOM edges:
                 // `targetRect.Y + Height <= position.Y + height`.
                 if ai_style == 3 {
                     npc.direction_y = 1;
@@ -318,15 +322,15 @@ fn set_target_tracking_values(
             }
         }
     }
-    // `:77772-77775` — the Confused debuff (31) flips the facing. The C#
+    // `:78728-78731` — the Confused debuff (31) flips the facing. The C#
     // latches `this.confused` from `buffType[i] == 31` in the buff scan
-    // (`NPC.cs:92029-92032`); the port reads the buff engine directly.
+    // (`NPC.cs:93291-93294`); the port reads the buff engine directly.
     if npc.buffs.find_buff_index(31).is_some() {
         npc.facing *= -1;
     }
-    // `:77776-77779` — the net-sync change flag, gated on the collision
+    // `:78732-78735` — the net-sync change flag, gated on the collision
     // axes (`oldDirection`/`oldDirectionY`/`oldTarget` are latched by
-    // `UpdateNPC` before the AI, `NPC.cs:90393-90395`).
+    // `UpdateNPC` before the AI, `NPC.cs:91627-91629`).
     if (npc.facing != npc.old_direction
         || npc.direction_y != npc.old_direction_y
         || npc.target != npc.old_target)
@@ -335,7 +339,7 @@ fn set_target_tracking_values(
     {
         npc.net_update = true;
     }
-    // `:77780`.
+    // `:78736`.
     npc.target_set_frame = ticker;
 }
 
@@ -370,7 +374,7 @@ mod tests {
         World::new("t".into(), 200, 120)
     }
 
-    /// `NPC.cs:77687-77699` — the pick is Manhattan distance minus aggro,
+    /// `NPC.cs:78640-78652` — the pick is Manhattan distance minus aggro,
     /// not Euclidean and not a range window: a farther player with a
     /// strong negative-aggro offset (stealth) loses to a nearer one, and
     /// a positive offset can pull the pick to the farther slot.
@@ -389,12 +393,12 @@ mod tests {
         far2.aggro = 200;
         target_closest(&mut n, &w, &[near, far2], true, 3, 7);
         assert_eq!(n.target, 1, "the aggro offset pulls the pick");
-        assert_eq!(n.target_set_frame, 7, "the ticker stamp (:77780)");
+        assert_eq!(n.target_set_frame, 7, "the ticker stamp (:78736)");
     }
 
-    /// `NPC.cs:77689-77692` — `npcTypeNoAggro` adds 1000 to the metric
+    /// `NPC.cs:78642-78645` — `npcTypeNoAggro` adds 1000 to the metric
     /// while the NPC faces somewhere, so the other slot wins; and
-    /// `:77740-77743` suppresses the facing write for the tracked
+    /// `:78694-78697` suppresses the facing write for the tracked
     /// no-aggro target.
     #[test]
     fn no_aggro_penalises_the_pick_and_suppresses_facing() {
@@ -412,11 +416,11 @@ mod tests {
         solo.npc_type_no_aggro = true;
         target_closest(&mut n2, &w, &[solo], true, 3, 0);
         assert_eq!(n2.target, 0);
-        assert_eq!(n2.facing, -1, "the facing write is suppressed (:77740)");
+        assert_eq!(n2.facing, -1, "the facing write is suppressed (:78694)");
         assert_eq!(n2.target_rect, (1200, 979, 20, 42), "the rect is still set");
     }
 
-    /// `NPC.cs:77735`, `:77751-77760` — the rect truncates the position
+    /// `NPC.cs:78689`, `:78707-78716` — the rect truncates the position
     /// to ints; the facing compares int centres with the NPC's INTEGER
     /// half-width, and ties face +1.
     #[test]
@@ -437,7 +441,7 @@ mod tests {
         assert_eq!(n2.direction_y, 1, "the y tie faces +1");
     }
 
-    /// `NPC.cs:77761-77768` — aiStyle 3 compares BOTTOM edges with `<=`,
+    /// `NPC.cs:78717-78724` — aiStyle 3 compares BOTTOM edges with `<=`,
     /// not centres: a player whose centre is below the NPC's centre but
     /// whose feet are level with the NPC's feet still reads as "above".
     #[test]
@@ -459,7 +463,7 @@ mod tests {
         assert_eq!(n3.direction_y, 1, "the centre tie faces +1");
     }
 
-    /// `NPC.cs:77748-77749` — the oldTarget inheritance: an idle
+    /// `NPC.cs:78702-78703` — the oldTarget inheritance: an idle
     /// (itemAnimation == 0), stealthed (aggro < 0) player that was
     /// already the target (oldTarget in 0..=254) keeps the NPC's facing;
     /// a boss ignores the gate.
@@ -494,7 +498,7 @@ mod tests {
         assert_eq!(n3.facing, 1, "the boss ignores the inheritance");
     }
 
-    /// `NPC.cs:77772-77775` — Confused (buff 31) flips the facing after
+    /// `NPC.cs:78728-78731` — Confused (buff 31) flips the facing after
     /// every write.
     #[test]
     fn confused_flips_the_facing() {
@@ -506,7 +510,7 @@ mod tests {
         assert_eq!(n.facing, -1, "the confused flip mirrors the aim");
     }
 
-    /// `NPC.cs:77701-77709`, `:77715-77727` — the tank pet steals the
+    /// `NPC.cs:78654-78662`, `:78669-78681` — the tank pet steals the
     /// target when its (Manhattan − 200) beats the player metric and is
     /// itself < 200 with a clear 1×1 centre walk; the rect and facing
     /// then come from the projectile.
@@ -543,7 +547,7 @@ mod tests {
         assert_eq!(n2.target_rect.2, 20, "the nearer player keeps the rect");
     }
 
-    /// `NPC.cs:77706` — the `Collision.CanHit` centre walk blocks the
+    /// `NPC.cs:78660` — the `Collision.CanHit` centre walk blocks the
     /// tank steal through a wall.
     #[test]
     fn the_tank_steal_needs_line_of_sight() {
@@ -575,7 +579,7 @@ mod tests {
         );
     }
 
-    /// `NPC.cs:77736-77739`, `:77731-77734` — a dead picked player is
+    /// `NPC.cs:78690-78693`, `:78685-78688` — a dead picked player is
     /// tracked without facing; with no live candidates the target falls
     /// back to slot 0.
     #[test]
@@ -586,12 +590,12 @@ mod tests {
         let mut p = cand(1200.0, 1000.0 - 21.0);
         p.dead = true;
         target_closest(&mut n, &w, &[p], true, 3, 0);
-        assert_eq!(n.target, 0, "the fallback slot (:77731-77734)");
+        assert_eq!(n.target, 0, "the fallback slot (:78685-78688)");
         assert_eq!(n.facing, -1, "a dead target is not faced");
         assert_eq!(n.target_rect, (1200, 979, 20, 42));
     }
 
-    /// `NPC.cs:77776-77779` — netUpdate arms on a target/facing change
+    /// `NPC.cs:78732-78735` — netUpdate arms on a target/facing change
     /// only while neither collision axis is blocked.
     #[test]
     fn net_update_arms_on_change_unless_colliding() {
@@ -626,7 +630,7 @@ mod tests {
     #[test]
     fn the_zombie_wires_the_shared_selection() {
         let mut w = World::new("t".into(), 200, 120);
-        // Night: the daytime despawn-discouragement gate (`NPC.cs:57336`)
+        // Night: the daytime despawn-discouragement gate (`NPC.cs:58014`)
         // must not silence the chase — the zombie is a night kind.
         w.day_time = false;
         for x in 0..200 {

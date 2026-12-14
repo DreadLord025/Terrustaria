@@ -514,10 +514,17 @@ fn attempt_find_teleport_spot_near_books(
     None
 }
 
-/// `NPC.AI_FindNearbyBook` (`NPC.cs:62308-62364`): the 693's book shot
-/// search. Collects up to 20 `TileID.Books` (50) tiles in the
-/// `searchPosition + (searchWidth, searchHeight)` box (row-major), then
-/// picks one via `Next(count)`. Returns the chosen book tile.
+/// `NPC.AI_FindNearbyBook` (`NPC.cs:63054-63110`): the 693's book shot
+/// search. Collects `TileID.Books` (50) tiles in the
+/// `searchPosition + (searchWidth, searchHeight)` box (row-major) into
+/// the C#'s fixed `Point[20]` (`NPC.cs:6615`/`:63058`), then picks one
+/// via `Next(count)`. Returns the chosen book tile.
+///
+/// Faithful to the C#: the 20-book cap breaks only the INNER x-loop
+/// (`:63089-63092`), so the outer y-loop keeps scanning and a 21st book
+/// writes index 20 — the C# `nearbyBooks[20]` out-of-range. The fixed
+/// array reproduces that fault (Rust panic / C# IndexOutOfRange) instead
+/// of silently clamping the candidate set like a growable Vec would.
 fn find_nearby_book(
     world: &World,
     search: (i32, i32),
@@ -525,31 +532,34 @@ fn find_nearby_book(
     height: i32,
     rng: &mut UnifiedRandom,
 ) -> Option<(i32, i32)> {
-    // `:62313-62318` — the clamped search box.
+    // `:63060-63063` — the clamped search box.
     let x0 = search.0.max(0);
     let x1 = (search.0 + width).min(world.width);
     let y0 = search.1.max(0);
     let y1 = (search.1 + height).min(world.height);
-    // `:62319-62343` — the row-major collection (≤20, `_nearbyBooks`).
-    let mut books: Vec<(i32, i32)> = Vec::new();
+    // `:63057-63059` — `Point[20]` + its `num2` cursor (`_nearbyBooks`).
+    let mut books = [(0i32, 0i32); 20];
+    let mut count = 0usize;
+    // `:63067-63094` — the row-major collection; the cap breaks only the
+    // inner loop (the outer y-loop keeps scanning).
     for y in y0..y1 {
         for x in x0..x1 {
             if world.tile(x, y).is_some_and(|t| t.active() && t.kind == 50) {
-                books.push((x, y));
-                if books.len() >= 20 {
-                    break;
+                // `:63088` — `nearbyBooks[num2++] = new Point(j, i)`; a
+                // 21st book writes index 20 and faults like the C# array.
+                books[count] = (x, y);
+                count += 1;
+                if count >= 20 {
+                    break; // `:63089-63092` — the inner break only
                 }
             }
         }
-        if books.len() >= 20 {
-            break;
-        }
     }
-    // `:62356-62362` — the pick: Next(count).
-    if books.is_empty() {
+    // `:63104-63108` — the pick: Next(count).
+    if count == 0 {
         return None;
     }
-    let idx = rng.next_max(books.len() as i32) as usize;
+    let idx = rng.next_max(count as i32) as usize;
     Some(books[idx])
 }
 
@@ -970,15 +980,23 @@ pub fn ai_style_8_step(
                 let inv = speed / (ax * ax + ay * ay).sqrt();
                 ax *= inv;
                 ay *= inv;
-                // `:21203-21214` — the projectile + damage: 290/30 default,
-                // 291/40 the diabolists, 293/40 the ragged casters. The
-                // classic difficulty keeps the normal damage (`:21215`,
-                // GetAttackDamage_ForProjectiles at Classic = normal).
+                // `:21203-21214` — the projectile + the NORMAL damage: 290/30
+                // default, 291/40 the diabolists, 293/40 the ragged casters.
                 let (proj, dmg) = match npc.kind {
                     NpcKind::DiabolistRed | NpcKind::DiabolistWhite => (291u16, 40),
                     NpcKind::RaggedCaster | NpcKind::RaggedCasterOpenCoat => (293u16, 40),
                     _ => (290u16, 30),
                 };
+                // `:21302` — `GetAttackDamage_ForProjectiles(num104,
+                // (float)num104 * 0.8f)` = `(int)Utils.Remap(difficulty,
+                // Classic, Expert, normal, normal*0.8)` and `GetLerpValue`
+                // clamps at Expert: `npc.difficulty` is the `NPC.difficulty`
+                // mirror (`apply_scale_stats` / `ScaleStats`, running the
+                // world's game mode + the Journey slider), so Expert/Master
+                // take the LOWERED value — 24 for 290, 32 for 291/293;
+                // Classic keeps the normal damage.
+                let t = (npc.difficulty - 1.0).clamp(0.0, 1.0); // Classic 1 → Expert 2
+                let dmg = (dmg as f32 + (dmg as f32 * 0.8 - dmg as f32) * t) as i32;
                 // `:21217-21224` — the diabolist's 291 carries the player's
                 // centre in ai0/ai1 (the homing target); the others fire
                 // plain. Both ride the HardmodeDungeonSkeletonShot modifier.
@@ -1442,6 +1460,36 @@ mod tests {
         p.x = x;
         p.y = y;
         p
+    }
+
+    /// W4-g5 — a walled corridor for the 693 book teleport: dungeon-wall
+    /// (WallID 7) wallpaper on rows 100..141 across columns 90..=110, solid
+    /// boundary columns at x = 90/110 (`TILE_SOLID`), and a `TileID.Books`
+    /// (50) shelf at (91, 130) and (109, 130). With the target tile (100,
+    /// 110) and `max_range` 10 the box is x 90..111 / y 100..121; the
+    /// horizontal scan always stops on a boundary, so the book column is
+    /// 91 for direction -1 and 109 for +1.
+    fn dungeon_book_corridor() -> World {
+        let mut w = World::new("t".into(), 200, 200);
+        for y in 100..141 {
+            for x in 90..=110 {
+                let i = w.index(x, y);
+                w.tiles[i] = Tile { wall: 7, ..Default::default() };
+            }
+        }
+        for y in 100..141 {
+            for x in [90, 110] {
+                let i = w.index(x, y);
+                w.tiles[i] = Tile { kind: 1, ..Default::default() };
+                w.tiles[i].flags |= FLAG_ACTIVE;
+            }
+        }
+        for x in [91, 109] {
+            let i = w.index(x, 130);
+            w.tiles[i] = Tile { kind: 50, ..Default::default() };
+            w.tiles[i].flags |= FLAG_ACTIVE;
+        }
+        w
     }
 
     /// W4-d52 — the solo-test entry: a fresh scratch pool + the permissive
@@ -2040,6 +2088,33 @@ mod tests {
         }
     }
 
+    /// `NPC.cs:21302` — the dungeon caster shot's damage rides
+    /// `GetAttackDamage_ForProjectiles(dmg, dmg * 0.8)`: `NPC.difficulty`
+    /// (the `apply_scale_stats` mirror) keeps 40 at Classic and lowers it to
+    /// 32 at Expert/Master (the clamped remap). The Diabolist's 291 is the
+    /// observable arm (281-286 all route here).
+    #[test]
+    fn w4_g5_the_dungeon_caster_shot_damage_remaps_by_difficulty() {
+        for (difficulty, expected) in [(1.0f32, 40i32), (2.0, 32), (3.0, 32)] {
+            let w = ground_air();
+            let p = player_at(100.0 * 16.0, 116.0 * 16.0);
+            let mut n =
+                Npc::new(NpcKind::DiabolistRed, 96.0 * 16.0, 120.0 * 16.0 - 40.0, 1, 0.0);
+            n.hp = n.max_hp;
+            n.ai[0] = 10.0;
+            n.ai[1] = 26.0; // the -- lands 25 — the shoot tick
+            n.difficulty = difficulty;
+            let mut rng = UnifiedRandom::new(7);
+            ai_style_8_step_draws(&mut n, &w, &p, &mut rng);
+            let shot = n
+                .wants_hostile_shot_ai
+                .first()
+                .expect("the 291 shot queued");
+            assert_eq!(shot.kind, 291, "the DiabolistBolt");
+            assert_eq!(shot.damage, expected, "difficulty {difficulty}");
+        }
+    }
+
     /// `NPC.cs:18937`/`:21097`/`:21101` — the W4-d128 L1 fix: the Fire
     /// Imp's teleport search rides the DEFAULT radius 20 (the probe's
     /// bounds are ±20, NOT num88 = 5), while the post-teleport windup
@@ -2058,7 +2133,10 @@ mod tests {
         assert!(n.ai[2] != 0.0 && n.ai[3] != 0.0, "a spot was chosen");
         // The stream proof: whole (X, Y) pairs in the ±20 bounds — the
         // radius-5 bounds would desynchronize this probe. The ambient
-        // Next(6) rides AFTER the search.
+        // Next(6) rides AFTER the search: a pass (`== 0`, `:21461`) spends
+        // the type-6 `NewDust` block (7 internals, `:21463`) too.
+        let (bw, bh) = n.size();
+        let (bw, bh) = (bw as i32, bh as i32);
         let mut pairs = 0;
         let mut probe = UnifiedRandom::new(7);
         loop {
@@ -2066,7 +2144,9 @@ mod tests {
             let _y = probe.next_range(97, 138);
             pairs += 1;
             let mut with_ambient = probe.clone();
-            let _ = with_ambient.next_max(6);
+            if with_ambient.next_max(6) == 0 {
+                burst_block(&mut with_ambient, 6, bw, bh);
+            }
             if with_ambient == rng {
                 break;
             }
@@ -2302,9 +2382,11 @@ mod tests {
         assert_eq!(rng, mirror, "the two NextFloat + no ambient draw");
     }
 
-    /// `NPC.cs:19009-19085` — the 693's book teleport: the >125-tile
+    /// `NPC.cs:19057-19133` — the 693's book teleport: the >125-tile
     /// Euclidean bail draws NOTHING; a nearby dungeon-wall book tile is
-    /// found via the Next(2) direction seed + the X-then-Y pairs.
+    /// found via the Next(2) direction seed + the X-then-Y pairs, the
+    /// horizontal scan and both wall scans, and the destination is
+    /// `(bookX - direction, bookY + 1)` (`:19111-19112`).
     #[test]
     fn w4_g5_the_librarian_skeleton_book_teleport_bail_and_search() {
         let w = ground_air();
@@ -2318,6 +2400,97 @@ mod tests {
         );
         assert!(spot.is_none());
         assert_eq!(rng, before, "the >125-tile bail consumes no draws");
+
+        // The success half: the first accepted pair's scan lands on a
+        // boundary column (91 or 109), the down scan finds the shelf at
+        // row 130, and the destination is (bookX - direction, 131).
+        let w2 = dungeon_book_corridor();
+        let mut rng2 = UnifiedRandom::new(7);
+        let spot2 = attempt_find_teleport_spot_near_books(
+            &w2,
+            &mut rng2,
+            (100.0 * 16.0, 116.0 * 16.0),
+            (100, 110),
+            10,
+            &tp,
+        );
+        // `:19068` — the Next(2) direction seed; the accepted attempt
+        // flips it once (`:19082`) and returns.
+        let mut replay = UnifiedRandom::new(7);
+        let direction = (replay.next_max(2) * 2 - 1) * -1;
+        // `:19071-19072` — the X-then-Y pairs. Only an x in 91..=109 passes
+        // the wall gate: 90/110 are the solid boundary columns (active).
+        let mut attempts = 0;
+        loop {
+            let x = replay.next_range(90, 111);
+            let _y = replay.next_range(100, 121);
+            attempts += 1;
+            if matches!(x, 91..=109) {
+                break;
+            }
+            assert!(attempts < 100, "the fixture always lands on a boundary");
+        }
+        assert_eq!(replay, rng2, "the Next(2) seed + the pair draws");
+        let book_x = if direction < 0 { 91 } else { 109 };
+        assert_eq!(
+            spot2,
+            Some((book_x - direction, 131)),
+            "the shelf at row 130 -> (bookX - direction, bookY + 1)"
+        );
+    }
+
+    /// `NPC.cs:19135-19182` — the vertical book scan: a `TileID.Books`
+    /// tile is the hit, a solid tile stops the scan, the telefrag union
+    /// skips the book (returns false, not out-of-bounds), and leaving the
+    /// world reports out-of-bounds.
+    #[test]
+    fn w4_g5_the_book_search_wall_walks_the_column() {
+        let mut w = World::new("t".into(), 200, 200);
+        // Column 50: dungeon wallpaper rows 90..=160, a shelf at 120 and a
+        // solid floor at 150.
+        for y in 90..=160 {
+            let i = w.index(50, y);
+            w.tiles[i] = Tile { wall: 7, ..Default::default() };
+        }
+        let i = w.index(50, 120);
+        w.tiles[i] = Tile { kind: 50, ..Default::default() };
+        w.tiles[i].flags |= FLAG_ACTIVE;
+        let i = w.index(50, 150);
+        w.tiles[i] = Tile { kind: 1, ..Default::default() };
+        w.tiles[i].flags |= FLAG_ACTIVE;
+        let far = TelefragPlayer {
+            x: 10.0,
+            y: 10.0,
+            width: 20,
+            height: 42,
+            vx: 0.0,
+            vy: 0.0,
+            dead: false,
+        };
+        // Downward from 110 hits the shelf at 120 (`:19152-19178`).
+        assert_eq!(
+            book_search_wall(&w, 50, 110, true, &far),
+            (Some((50, 120)), false)
+        );
+        // Upward from 140 finds the same shelf (`:19120-19130` shape).
+        assert_eq!(
+            book_search_wall(&w, 50, 140, false, &far),
+            (Some((50, 120)), false)
+        );
+        // The solid floor stops the downward scan, no book below.
+        assert_eq!(book_search_wall(&w, 50, 140, true, &far), (None, false));
+        // A telefrag union over the shelf skips it (`:19173-19176`).
+        let on_book = TelefragPlayer {
+            x: 50.0 * 16.0,
+            y: 120.0 * 16.0,
+            ..far
+        };
+        assert_eq!(
+            book_search_wall(&w, 50, 110, true, &on_book),
+            (None, false)
+        );
+        // Off the bottom of the world is the out-of-bounds arm (`:19145-19148`).
+        assert_eq!(book_search_wall(&w, 50, 199, true, &far), (None, true));
     }
 
     /// W4-d52 — the caster teleport burst (2 x 50 type-27 dust) ordered
@@ -2355,7 +2528,7 @@ mod tests {
         if ambient_pass {
             burst_block(&mut probe, 172, bw, bh);
         }
-        assert_eq!(rng.peek(), probe.peek(), "both bursts + the ambient arm");
+        assert_eq!(rng, probe, "both bursts + the ambient arm");
         assert_eq!(
             dust.slots().iter().filter(|s| s.active).count(),
             100 + ambient_pass as usize
@@ -2414,7 +2587,7 @@ mod tests {
                     };
                     burst_block(&mut probe, ty, bw, bh);
                 }
-                assert_eq!(rng.peek(), probe.peek(), "{kind:?} ambient stream @{tick}");
+                assert_eq!(rng, probe, "{kind:?} ambient stream @{tick}");
                 for s in dust.slots_mut() {
                     s.active = false;
                 }
@@ -2422,7 +2595,7 @@ mod tests {
             match kind {
                 NpcKind::DesertDjinn => {
                     assert_eq!(passes, 0, "533 is light-only");
-                    assert_eq!(rng.peek(), UnifiedRandom::new(52).peek(), "533 drew nothing");
+                    assert_eq!(rng, UnifiedRandom::new(52), "533 drew nothing");
                 }
                 NpcKind::DarkCaster => assert!(passes > 100, "the 2-in-3 gate fired {passes}/200"),
                 _ => assert!(passes > 5 && passes < 80, "the gate fired {passes}/200"),

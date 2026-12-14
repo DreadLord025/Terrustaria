@@ -972,7 +972,13 @@ pub fn style75_step(
             let mut v = rotated_by(Vec2::new(vx, 1.0), jitter);
             v *= 0.5;
             v.y = 0.0 - v.y.abs();
-            dust.slot_mut(idx).velocity = v;
+            // `Main.dust[num].velocity = ...` (`NPC.cs:36416` etc). On a
+            // scratch pool `new_dust` returns the `DUST_SENTINEL` index with
+            // no such slot — skip the unobservable write instead of
+            // panicking (the `particles.rs:803/840` precedent).
+            if let Some(d) = dust.slots_mut().get_mut(idx) {
+                d.velocity = v;
+            }
         }
     }
     out
@@ -1042,10 +1048,14 @@ mod tests {
         vec![member(rider, 1000.0, 1000.0), member(host, 2000.0, 1500.0)]
     }
 
-    /// The census: exactly six rider kinds map onto the arm, and the
-    /// hosts/Transform targets resolve for the slot checks.
+    /// The census, split into the six RIDERS (`this.aiStyle = 75;` rows,
+    /// independent data at `npc/data.rs:6297-6299`) versus the HOSTS and
+    /// Transform targets, plus a behavioural check: only a rider enters the
+    /// arm (the `matches!(ty, 390 | 392 | 393 | 394 | 416 | 492)` gate),
+    /// while every host returns an empty [`Style75Out`] and no state change.
     #[test]
     fn the_census_maps_the_six_riders_and_their_hosts() {
+        let w = air();
         for (kind, ty) in [
             (NpcKind::ScutlixRider, 390),
             (NpcKind::MartianSaucer, 392),
@@ -1053,6 +1063,33 @@ mod tests {
             (NpcKind::MartianSaucerCannon, 394),
             (NpcKind::FlyingDutchmanCannon, 492),
             (NpcKind::SolarDrakomireRider, 416),
+        ] {
+            // The port's own `ai_style` table is an INDEPENDENT source for
+            // the rider set (not a restatement of `pool_type`).
+            assert_eq!(kind.ai_style(), 75, "{kind:?} is an aiStyle-75 row");
+            assert_eq!(pool_type(&member(kind, 0.0, 0.0)), Some(ty));
+            // Behaviour: the rider gate lets the kind through. With no host
+            // at slot 9 the 390/416 Transform and everyone else dies — a
+            // short-circuit at the gate would instead return the default.
+            let mut pool = vec![member(kind, 1000.0, 1000.0)];
+            pool[0].local_ai[0] = 1.0; // past the 390/416 spawn latch
+            pool[0].ai[0] = 9.0; // a host slot with no NPC behind it
+            let mut dust = DustPool::new();
+            let mut rng = UnifiedRandom::new(1);
+            let out = style75_step(
+                &mut pool, 0, &w, &[cand(2000.0, 2000.0)], &ctx(), &mut dust, &dust_ctx(),
+                &mut rng,
+            );
+            match ty {
+                390 => assert_eq!(out.transform, Some(382), ":36448 Transform(382)"),
+                416 => assert_eq!(out.transform, Some(518), ":36452 Transform(518)"),
+                _ => {
+                    assert!(out.died, "{kind:?}: the orphan dies (:36456-36458)");
+                    assert_eq!(pool[0].hp, 0);
+                }
+            }
+        }
+        for (kind, ty) in [
             (NpcKind::Scutlix, 391),
             (NpcKind::MartianSaucerCore, 395),
             (NpcKind::SolarDrakomire, 415),
@@ -1060,14 +1097,32 @@ mod tests {
             (NpcKind::RayGunner, 382),
             (NpcKind::SolarSpearman, 518),
         ] {
+            assert_ne!(kind.ai_style(), 75, "{kind:?} is not a rider row");
             assert_eq!(pool_type(&member(kind, 0.0, 0.0)), Some(ty));
+            // Behaviour: a host kind hits the rider gate and changes nothing.
+            let mut pool = vec![member(kind, 1000.0, 1000.0)];
+            let mut dust = DustPool::new();
+            let mut rng = UnifiedRandom::new(1);
+            let out = style75_step(
+                &mut pool, 0, &w, &[cand(2000.0, 2000.0)], &ctx(), &mut dust, &dust_ctx(),
+                &mut rng,
+            );
+            assert!(out.shots.is_empty() && out.sounds.is_empty());
+            assert!(out.spawn_carrier.is_none() && out.transform.is_none() && !out.died);
+            assert_eq!((pool[0].hp, pool[0].ai[0]), (1000, 0.0), "{kind:?}");
         }
         assert_eq!(pool_type(&member(NpcKind::Zombie, 0.0, 0.0)), None);
     }
 
-    /// `NPC.cs:35508-35514` — the 390 first tick latches localAI[0],
-    /// requests the 391 at the truncated centre, syncs, and does NOT
-    /// fall into the Transform branch (the one-tick fold).
+    /// `NPC.cs:35884-35889` — the 390 first tick latches localAI[0], requests
+    /// the 391 at the truncated centre and syncs. The port then RETURNS (the
+    /// documented one-tick fold, `a04-s126-3`): the C# `ai[0] = NewNPC(...)`
+    /// falls straight through to the ride, so the spawn tick also snaps,
+    /// mirrors and increments `ai[1]` (`:36035-36061`). The fold is pinned
+    /// here (nothing is snapped/advanced), then the caller's post-tick
+    /// carrier is emulated and the next tick shows the ride the fold skipped.
+    /// The fallback uses a REAL dead carrier slot (`ai[0] = 9`, no slot 9),
+    /// not the rider's own 0.
     #[test]
     fn the_scutlix_rider_spawns_its_carrier_once() {
         let w = air();
@@ -1082,11 +1137,33 @@ mod tests {
         assert_eq!(out.spawn_carrier, Some((391, 1009.0, 920.0)));
         assert!(pool[0].net_update);
         assert!(out.transform.is_none(), "no Transform on the spawn tick");
-        // The second tick (carrier still absent) DOES transform.
+        // The fold: the C# would already ride the fresh carrier this tick.
+        assert_eq!((pool[0].x, pool[0].y), (1000.5, 900.9), "no snap yet");
+        assert_eq!((pool[0].ai[1], pool[0].gfx_off_y), (0.0, 0.0), "no ai[1]/gfx mirror yet");
+        // The caller now allocates the 391 (Bottom at the trunc centre); the
+        // following tick runs the ride the spawn tick skipped.
+        pool.push(member(NpcKind::Scutlix, 2000.0, 1500.0));
+        pool[0].ai[0] = 1.0;
+        pool[1].vx = 3.0;
+        pool[1].vy = 1.0;
+        pool[1].facing = -1;
+        pool[1].sprite_dir = -1;
+        pool[1].gfx_off_y = 2.5;
+        let out = style75_step(
+            &mut pool, 0, &w, &[cand(1200.0, 900.0)], &ctx(), &mut dust, &dust_ctx(), &mut rng,
+        );
+        // Host centre (2030, 1520), offset UnitY·−14, halves (9, 20).
+        assert_eq!((pool[0].x, pool[0].y), (2021.0, 1486.0), "the ride snap (:36039-36042)");
+        assert_eq!(pool[0].gfx_off_y, 2.5);
+        assert_eq!((pool[0].facing, pool[0].sprite_dir), (-1, -1));
+        assert_eq!(pool[0].ai[1], 1.0, "the ride's ai[1]++ (:36058-36060)");
+        assert!(out.spawn_carrier.is_none());
+        // The fallback: a dead carrier slot behind `ai[0]` (no slot 9).
+        pool[0].ai[0] = 9.0;
         let out2 = style75_step(
             &mut pool, 0, &w, &[cand(1200.0, 900.0)], &ctx(), &mut dust, &dust_ctx(), &mut rng,
         );
-        assert_eq!(out2.transform, Some(382), ":36058 Transform(382)");
+        assert_eq!(out2.transform, Some(382), ":36448 Transform(382)");
         assert!(out2.spawn_carrier.is_none(), "the latch fired once");
     }
 
@@ -1254,13 +1331,18 @@ mod tests {
             assert_eq!(pool[1].ai[0], if expert { 1.0 } else { 3.0 });
             assert_eq!((pool[1].ai[1], pool[1].ai[2], pool[1].ai[3]), (0.0, 0.0, 0.0));
             assert!(pool[1].net_update);
-            // A LIVE turret blocks the bridge.
+            // A LIVE turret blocks the bridge; core ai[3] = 0 also takes
+            // the `% 200 == 0` crew-mark arm (`:35952`).
             pool[1].ai = [0.5, 0.0, 0.0, 0.0];
             pool[2].hp = 100;
+            pool[0].net_update = false;
+            pool[2].net_update = false;
             let _ = style75_step(
                 &mut pool, 0, &w, &[cand(2000.0, 1500.0)], &c, &mut dust, &dust_ctx(), &mut rng,
             );
             assert_eq!(pool[1].ai[0], 0.5, "the live crew blocks the bridge");
+            assert!(pool[2].net_update, "the %200 crew mark syncs the live turret");
+            assert!(pool[0].net_update, "the %200 arm syncs the shell too");
         }
     }
 
@@ -1349,6 +1431,8 @@ mod tests {
         assert!((s.vx - (jitter.cos() as f32) * 8.0).abs() < 1e-3);
         assert!((s.vy - (jitter.sin() as f32) * 8.0).abs() < 1e-3);
         assert_eq!(rng, oracle);
+        // `:36227` — ONE Item39 cue at the cannon centre per fired missile.
+        assert_eq!(out.sounds, vec![(39, 2109.0, 1532.0)]);
         // The vulnerable core (ai[0] == 1) silences the battery.
         pool[1].ai[0] = 1.0;
         pool[1].ai[3] = 480.0;
@@ -1358,6 +1442,18 @@ mod tests {
         );
         assert!(out.shots.is_empty(), "flag81 gates the shot");
         assert_eq!(rng, witness, "the gate short-circuits BEFORE the draw");
+        // `:36210` — the Expert damage row: 50 → 37, same draws/cue.
+        pool[1].ai[0] = 0.0;
+        pool[1].ai[3] = 460.0;
+        let mut c = ctx();
+        c.difficulty = 2.0;
+        let mut rng = UnifiedRandom::new(70);
+        let out = style75_step(
+            &mut pool, 0, &w, &[cand(2500.0, 1500.0)], &c, &mut dust, &dust_ctx(), &mut rng,
+        );
+        assert_eq!(out.shots.len(), 1);
+        assert_eq!((out.shots[0].kind, out.shots[0].damage), (448, 37), ":36210 expert");
+        assert_eq!(out.sounds, vec![(39, 2109.0, 1532.0)]);
     }
 
     /// `NPC.cs:35758-35820` — the Dutchman cannon: the 240 reload, the
@@ -1366,7 +1462,7 @@ mod tests {
     /// here at the module level.)
     #[test]
     fn the_dutchman_cannon_reloads_and_aims() {
-        let w = air();
+        let mut w = air();
         let mut pool = pair(NpcKind::FlyingDutchmanCannon, NpcKind::FlyingDutchman);
         pool[0].ai[0] = 1.0;
         pool[0].ai[1] = 0.0; // seat 0 → x offset −122
@@ -1400,6 +1496,36 @@ mod tests {
         assert!(out.shots.is_empty());
         assert_eq!(pool[0].ai[2], 6.0, "9 − 3 (:35804-35807)");
         assert_eq!(rng, witness);
+        // `:36193-36200` — no sight: the aim CLEARS (ai[2] = 0) and the
+        // old aim raises netUpdate. A stone at (150, 97) blocks the
+        // cannon (tile 143, 97) → player (tile 156, 98) walk.
+        if let Some(t) = w.tile_mut(150, 97) {
+            t.flags |= tr_core::tile::FLAG_ACTIVE;
+            t.kind = 1; // stone — TILE_SOLID
+        }
+        pool[0].ai[2] = 6.0;
+        pool[0].ai[3] = 10.0; // not the 240 shell, not the 2 retarget
+        pool[0].net_update = false;
+        let out = style75_step(
+            &mut pool, 0, &w, &[cand(2500.0, 1554.0)], &ctx(), &mut dust, &dust_ctx(), &mut rng,
+        );
+        assert!(out.shots.is_empty());
+        assert_eq!(pool[0].ai[2], 0.0, "the no-sight clear (:36199)");
+        assert!(pool[0].net_update, "the cleared aim syncs (:36197)");
+        assert_eq!(rng, witness, "the clear draws nothing");
+        // `:36140-36143` — the one-shot ai[3] == 2 TargetClosest(false):
+        // seed 1 so this tick ticks it to 2 and the closer slot 1 wins.
+        pool[0].ai[2] = 6.0;
+        pool[0].ai[3] = 1.0;
+        pool[0].target = 0;
+        let out = style75_step(
+            &mut pool, 0, &w, &[cand(2500.0, 1500.0), cand(2300.0, 1554.0)], &ctx(), &mut dust,
+            &dust_ctx(), &mut rng,
+        );
+        assert_eq!(pool[0].ai[3], 2.0);
+        assert_eq!(pool[0].target, 1, "the 2.0 retarget snaps to the nearest slot");
+        assert!(out.shots.is_empty());
+        assert_eq!(rng, witness, "TargetClosest draws nothing");
     }
 
     /// `NPC.cs:35909-35920` — the deathray: ONLY the window's entry
@@ -1520,7 +1646,19 @@ mod tests {
             }
         }
         assert_eq!(out.shots.len(), want_shots);
-        assert_eq!(rng, oracle, "the full battery + dust stream, in C# order");
+        // `:36307-36308` — every battery missile is the 450 at the classic
+        // 30 damage; each hit ALSO queues one Item39 cue (`:36370` etc).
+        assert!(out.shots.iter().all(|s| (s.kind, s.damage) == (450, 30)));
+        assert_eq!(out.sounds.len(), want_shots, "one Item39 cue per hit");
+        assert!(out.sounds.iter().all(|s| s.0 == 39));
+        // The draws replayed here are the battery gates/hits and the dust
+        // chain, in C# order. The C# ALSO burns one `Main.rand.Next(-6, 7)`
+        // per Item39 cue (`LegacySoundPlayer.cs:632`) INSIDE the same arm
+        // (`NPC.cs:36370/36382/36398/36410`, before the dust block); this
+        // port defers those pitch draws to the caller's cue drain (the
+        // module docs' recorded deviation), so this witness pins the draw
+        // COUNT and the order up to — not including — the pitch draws.
+        assert_eq!(rng, oracle, "the battery + dust draws, in C# order (pitch draws deferred)");
         // Outside every window with the core in the death phase (3 —
         // no bridge, no phase-2 opening): zero battery rolls; only the
         // dust gates draw.
@@ -1558,6 +1696,9 @@ mod tests {
             }
         }
         assert_eq!(out.shots.len(), want_shots);
+        assert!(out.shots.iter().all(|s| (s.kind, s.damage) == (450, 30)), ":36308 classic");
+        assert_eq!(out.sounds.len(), want_shots, "one Item39 cue per hit");
+        assert!(out.sounds.iter().all(|s| s.0 == 39));
         assert_eq!(rng3, oracle3);
         // The 440..580 window: maxValue4 = 90, maxValue5 = 60 (swapped).
         pool[1].ai[3] = 500.0;
@@ -1579,7 +1720,56 @@ mod tests {
             }
         }
         assert_eq!(out.shots.len(), want_shots);
+        assert!(out.shots.iter().all(|s| (s.kind, s.damage) == (450, 30)), ":36308 classic");
+        assert_eq!(out.sounds.len(), want_shots, "one Item39 cue per hit");
+        assert!(out.sounds.iter().all(|s| s.0 == 39));
         assert_eq!(rng4, oracle4);
+        // A seed whose FIRST turret-side gate fires: the 450's kind,
+        // damage (`GetAttackDamage_ForProjectiles(30, 25)`, `:36308`), the
+        // (−UnitX·Next(50,70), +UnitY·Next(30,45)) muzzle and the
+        // (−NextDouble·3, +1) rotated ×3 velocity are pinned here — the
+        // blocks above only count shots and mirror the draws.
+        let mut seed = 0;
+        loop {
+            let mut probe = UnifiedRandom::new(seed);
+            if probe.next_max(120) == 0 {
+                break;
+            }
+            seed += 1;
+        }
+        pool[1].ai[0] = 2.0; // the phase-2 120/120 window
+        pool[1].ai[3] = 10.0;
+        let mut rng5 = UnifiedRandom::new(seed);
+        let mut oracle5 = rng5.clone();
+        let out = style75_step(
+            &mut pool, 0, &w, &[cand(2500.0, 1500.0)], &ctx(), &mut dust, &dust_ctx(), &mut rng5,
+        );
+        assert_eq!(oracle5.next_max(120), 0);
+        let vx = -1.0 * oracle5.next_double() as f32 * 3.0;
+        let jitter = (oracle5.next_double() - 0.5) * 0.7853981852531433;
+        let mx = oracle5.next_range(50, 70) as f32;
+        let my = oracle5.next_range(30, 45) as f32;
+        let s = out.shots[0];
+        assert_eq!((s.kind, s.damage), (450, 30), ":36308 classic");
+        let c = Vec2::new(2060.0, 1547.0);
+        assert!((s.x - (c.x - mx)).abs() < 1e-3, "the −UnitX·Next(50,70) muzzle");
+        assert!((s.y - (c.y + my)).abs() < 1e-3, "the +UnitY·Next(30,45) muzzle");
+        let c2 = jitter.cos() as f32;
+        let s2 = jitter.sin() as f32;
+        assert!((s.vx - (vx * c2 - 1.0 * s2) * 3.0).abs() < 1e-3, "the rotated velocity X");
+        assert!((s.vy - (vx * s2 + 1.0 * c2) * 3.0).abs() < 1e-3, "the rotated velocity Y");
+        assert_eq!(out.sounds.len(), out.shots.len(), "one Item39 cue per hit");
+        assert!(out.sounds.iter().all(|s| s.0 == 39));
+        assert!((out.sounds[0].1 - c.x).abs() < 1e-3 && (out.sounds[0].2 - c.y).abs() < 1e-3);
+        // Expert drops the 450's damage to the 25 row on the same draws.
+        let mut cexpert = ctx();
+        cexpert.difficulty = 2.0;
+        let mut rng6 = UnifiedRandom::new(seed);
+        let out = style75_step(
+            &mut pool, 0, &w, &[cand(2500.0, 1500.0)], &cexpert, &mut dust, &dust_ctx(), &mut rng6,
+        );
+        assert_eq!(out.shots[0].damage, 25, ":36308 expert");
+        assert_eq!(out.sounds.len(), out.shots.len());
     }
 
     /// `NPC.cs:36027-36033` — one dust emitter in isolation: the
@@ -1636,31 +1826,82 @@ mod tests {
             }
         }
         assert_eq!(rng, oracle, "the dust chain replays exactly");
-        // The FIRST spawned slot (index 0 unless the pool refused).
+        // The FIRST spawned slot — a fresh full pool always has slot 0 free.
         let d = dust.slot(0);
-        if d.active {
-            // The shell centre: the core's centre (2060, 1545) + the
-            // rotated UnitY·2 (rotation 0) → (2060, 1547).
-            let c = Vec2::new(2060.0, 1547.0);
-            assert_eq!(d.dust_type, ty);
-            assert!((d.position.x - (c.x - mx + px)).abs() < 1e-3);
-            assert!((d.position.y - (c.y + my + py)).abs() < 1e-3);
-            assert_eq!(d.frame_y, 10 * frame_row + 30 * (ty / 100));
-            assert!((d.scale - scale).abs() < 1e-4);
-            assert_eq!(d.alpha, 100);
-            // The overwritten velocity: rotated (vx, 1) × 0.5, Y ≤ 0.
-            let c2 = jitter.cos() as f32;
-            let s2 = jitter.sin() as f32;
-            let ovx = (vx * c2 - 1.0 * s2) * 0.5;
-            let ovy = (vx * s2 + 1.0 * c2) * 0.5;
-            assert!((d.velocity.x - ovx).abs() < 1e-4);
-            assert!((d.velocity.y - (0.0 - ovy.abs())).abs() < 1e-4);
-            assert!(d.velocity.y <= 0.0);
-        } else {
-            // The pool refused (off-screen/pressure) — the sentinel
-            // still received the velocity writes and the draws.
-            assert!(dust.slot(DUST_SENTINEL).velocity.y <= 0.0);
+        assert!(d.active, "the fresh pool spawns the first dust slot");
+        // The shell centre: the core's centre (2060, 1545) + the rotated
+        // UnitY·2 (rotation 0) → (2060, 1547).
+        let c = Vec2::new(2060.0, 1547.0);
+        assert_eq!(d.dust_type, ty);
+        assert!((d.position.x - (c.x - mx + px)).abs() < 1e-3);
+        assert!((d.position.y - (c.y + my + py)).abs() < 1e-3);
+        assert_eq!(d.frame_y, 10 * frame_row + 30 * (ty / 100));
+        assert!((d.scale - scale).abs() < 1e-4);
+        assert_eq!(d.alpha, 100);
+        // The overwritten velocity: rotated (vx, 1) × 0.5, Y = −|Y|.
+        let c2 = jitter.cos() as f32;
+        let s2 = jitter.sin() as f32;
+        let ovx = (vx * c2 - 1.0 * s2) * 0.5;
+        let ovy = (vx * s2 + 1.0 * c2) * 0.5;
+        assert!((d.velocity.x - ovx).abs() < 1e-4);
+        assert!((d.velocity.y - (0.0 - ovy.abs())).abs() < 1e-4);
+        assert!(d.velocity.y <= 0.0);
+
+        // EXHAUSTION (`Main.dust[6000]`): every real slot active makes
+        // `new_dust` return the sentinel WITHOUT the found-slot internals
+        // (position/frame/scale), so only the gate/position/type/velocity
+        // draws run. The velocity overwrite still lands on the sentinel
+        // (the C# writes it, `NPC.cs:36416`) — asserted to the exact
+        // vector, not a `<= 0` bound a never-written slot satisfies.
+        let mut seed2 = 0;
+        loop {
+            let mut p = UnifiedRandom::new(seed2);
+            if p.next_max(8) == 0 {
+                let _ = p.next_range(50, 70);
+                let _ = p.next_range(15, 30);
+                let _ = p.next_max(4);
+                let _ = p.next_double();
+                let _ = p.next_double();
+                // The other three gates must all miss (only emitter 0).
+                if (0..3).all(|_| p.next_max(8) != 0) {
+                    break;
+                }
+            }
+            seed2 += 1;
         }
+        let mut full = DustPool::new();
+        for s in full.slots_mut().iter_mut().take(6000) {
+            s.active = true;
+        }
+        let mut rng2 = UnifiedRandom::new(seed2);
+        let mut oracle2 = rng2.clone();
+        let _ = style75_step(
+            &mut pool, 0, &w, &[cand(2500.0, 1500.0)], &ctx(), &mut full, &dust_ctx(), &mut rng2,
+        );
+        assert_eq!(oracle2.next_max(8), 0);
+        let _ = oracle2.next_range(50, 70);
+        let _ = oracle2.next_range(15, 30);
+        let _ = oracle2.next_max(4);
+        let vx2 = -1.0 * oracle2.next_double() as f32 * 3.0;
+        let j2 = (oracle2.next_double() - 0.5) * 0.7853981852531433;
+        for _ in 0..3 {
+            assert_ne!(oracle2.next_max(8), 0, "only the first gate fires");
+        }
+        assert_eq!(rng2, oracle2, "the refused spawn skips the internals draws");
+        let (c2, s2) = (j2.cos() as f32, j2.sin() as f32);
+        let want_vx = (vx2 * c2 - 1.0 * s2) * 0.5;
+        let want_vy = 0.0 - ((vx2 * s2 + 1.0 * c2) * 0.5).abs();
+        let sentinel = full.slot(DUST_SENTINEL);
+        assert!(
+            (sentinel.velocity.x - want_vx).abs() < 1e-4,
+            "the sentinel velocity X ({}, want {want_vx})",
+            sentinel.velocity.x
+        );
+        assert!(
+            (sentinel.velocity.y - want_vy).abs() < 1e-4,
+            "the sentinel velocity Y ({}, want {want_vy})",
+            sentinel.velocity.y
+        );
     }
 
     /// `NPC.cs:36064-36069` — a saucer part whose core slot is dead
@@ -1713,5 +1954,180 @@ mod tests {
         assert_eq!(pool[0].x, 2030.0 - 9.0 + 10.0);
         assert_eq!(pool[0].y, 1520.0 - 20.0 - 30.0);
         assert_eq!(pool[0].sprite_dir, -1, "the carrier's sprite mirrors");
+    }
+
+    /// `NPC.cs:35923-35927` (392) / `:35999-36003` (393) /
+    /// `:36013-36017` (394) / `:36028-36032` (492) — the mount transform:
+    /// `vector132 *= host.scale`, then `.RotatedBy(host.rotation)`, then
+    /// `rotation = host.rotation`. Every arm is pinned at scale 2 /
+    /// rotation 0.7, so a dropped `* scale`, a dropped `RotatedBy` or a
+    /// dropped `rotation` mirror moves the expectation (the default
+    /// scale-1 / rotation-0 hosts leave all three invisible).
+    #[test]
+    fn the_mount_transform_scales_and_rotates_with_the_host() {
+        let w = air();
+        let scale = 2.0f32;
+        let rot = 0.7f32;
+        let (cos, sin) = ((rot as f64).cos() as f32, (rot as f64).sin() as f32);
+        for (rider, host, base) in [
+            // `:35923` — UnitY·2.
+            (
+                NpcKind::MartianSaucer,
+                NpcKind::MartianSaucerCore,
+                Vec2::new(0.0, 2.0),
+            ),
+            // `:35999` — UnitY·29 + UnitX·60 (the ai[1] == 1 seat).
+            (
+                NpcKind::MartianSaucerTurret,
+                NpcKind::MartianSaucerCore,
+                Vec2::new(60.0, 29.0),
+            ),
+            // `:36013` — UnitY·−13 + UnitX·49 (the ai[1] == 1 seat).
+            (
+                NpcKind::MartianSaucerCannon,
+                NpcKind::MartianSaucerCore,
+                Vec2::new(49.0, -13.0),
+            ),
+            // `:36028` — (−122 + 68·ai[1]) × the ship's flip, −6: seat 1
+            // and spriteDirection −1 give (−54, −6) unscaled.
+            (
+                NpcKind::FlyingDutchmanCannon,
+                NpcKind::FlyingDutchman,
+                Vec2::new(-54.0, -6.0),
+            ),
+        ] {
+            let mut pool = vec![member(rider, 1000.0, 1000.0), member(host, 2000.0, 1500.0)];
+            pool[0].ai[0] = 1.0;
+            pool[0].ai[1] = 1.0; // the 393/394 +X seat, the 492 seat 1
+            pool[1].ai[0] = 1.0; // vulnerable phase: no bridge, no shots
+            pool[1].sprite_dir = -1; // the 492 flip → +1
+            pool[1].scale = scale;
+            pool[1].rotation = rot;
+            let hc = center(&pool[1]);
+            let (rw, rh) = pool[0].size();
+            let mut dust = DustPool::new();
+            let mut rng = UnifiedRandom::new(14);
+            let _ = style75_step(
+                &mut pool, 0, &w, &[cand(9000.0, 9000.0)], &ctx(), &mut dust, &dust_ctx(), &mut rng,
+            );
+            let scaled = base * scale;
+            let off = Vec2::new(
+                scaled.x * cos - scaled.y * sin,
+                scaled.x * sin + scaled.y * cos,
+            );
+            assert_eq!(pool[0].rotation, rot, "{rider:?}: the rotation mirror");
+            let want_x = hc.x - (rw as i32 / 2) as f32 + off.x;
+            let want_y = hc.y - (rh as i32 / 2) as f32 + off.y;
+            assert!(
+                (pool[0].x - want_x).abs() < 1e-3,
+                "{rider:?}: x {} != {want_x} (scaled+rotated offset)",
+                pool[0].x
+            );
+            assert!(
+                (pool[0].y - want_y).abs() < 1e-3,
+                "{rider:?}: y {} != {want_y} (scaled+rotated offset)",
+                pool[0].y
+            );
+        }
+    }
+
+    /// `NPC.cs:36413-36444` — each of the four dead-crew dust emitters in
+    /// isolation: the gate order, the per-side X range/sign
+    /// (`Next(50,70)` lower / `Next(30,60)` upper), the Y range
+    /// (`Next(15,30)` lower / `Next(-30,-10)` upper) and the velocity X
+    /// factor (×3 lower / ×2 upper). The seed scan pins one emitter per
+    /// case, so spawned slot 0 is that emitter's dust.
+    #[test]
+    fn each_dead_crew_dust_emitter_pins_its_csharp_ranges() {
+        let w = air();
+        for (k, left, upper) in [
+            (0usize, true, false), // `:36413` — the left turret side
+            (1, false, false),     // `:36421` — the right turret side
+            (2, true, true),       // `:36429` — the left cannon side
+            (3, false, true),      // `:36437` — the right cannon side
+        ] {
+            // Find a seed whose gates fire emitter k FIRST (all earlier
+            // gates miss) — a deterministic scan, no behavioural claim.
+            let mut seed = 0;
+            loop {
+                let mut probe = UnifiedRandom::new(seed);
+                let mut gates = [false; 4];
+                for g in gates.iter_mut() {
+                    *g = probe.next_max(8) == 0;
+                }
+                if gates[k] && !gates[..k].iter().any(|&g| g) {
+                    break;
+                }
+                seed += 1;
+            }
+            let mut pool = pair(NpcKind::MartianSaucer, NpcKind::MartianSaucerCore);
+            pool[0].ai[0] = 1.0;
+            pool[0].local_ai = [9.0, 9.0, 9.0, 9.0];
+            pool[1].ai[0] = 3.0; // the death phase: no battery window
+            pool[1].ai[3] = 700.0;
+            let mut dust = DustPool::new();
+            let mut rng = UnifiedRandom::new(seed);
+            let mut oracle = rng.clone();
+            let _ = style75_step(
+                &mut pool, 0, &w, &[cand(2500.0, 1500.0)], &ctx(), &mut dust, &dust_ctx(), &mut rng,
+            );
+            for _ in 0..k {
+                assert_ne!(oracle.next_max(8), 0, "emitter {k}: an earlier gate fired");
+            }
+            assert_eq!(oracle.next_max(8), 0);
+            let (lo, hi) = if upper { (30, 60) } else { (50, 70) };
+            let mx = oracle.next_range(lo, hi) as f32;
+            let my = if upper {
+                oracle.next_range(-30, -10) as f32
+            } else {
+                oracle.next_range(15, 30) as f32
+            };
+            let ty = if oracle.next_max(4) != 0 { 31 } else { 228 };
+            let px = oracle.next_max(1) as f32 + 4.0;
+            let py = oracle.next_max(12) as f32 + 4.0;
+            let _ = oracle.next_range(-20, 21);
+            let _ = oracle.next_range(-20, 21);
+            let _ = oracle.next_max(3);
+            let _ = oracle.next_range(-20, 21);
+            if ty == 228 {
+                let _ = oracle.next_range(-10, 6);
+            }
+            let sx = if upper { 2.0 } else { 3.0 };
+            let vx = (if left { -1.0 } else { 1.0 }) * oracle.next_double() as f32 * sx;
+            let jitter = (oracle.next_double() - 0.5) * 0.7853981852531433;
+            for j in k + 1..4 {
+                if oracle.next_max(8) == 0 {
+                    let _ = replay_dust_hit(&mut oracle, j >= 2);
+                }
+            }
+            assert_eq!(rng, oracle, "emitter {k}: the dust chain replays exactly");
+            let c = center(&pool[0]);
+            let d = dust.slot(0);
+            assert!(d.active, "emitter {k} spawned the first dust slot");
+            assert_eq!(d.dust_type, ty);
+            let want_x = if left { c.x - mx } else { c.x + mx } + px;
+            assert!(
+                (d.position.x - want_x).abs() < 1e-3,
+                "emitter {k}: X sign/range ({} != {want_x})",
+                d.position.x
+            );
+            let want_y = c.y + my + py;
+            assert!(
+                (d.position.y - want_y).abs() < 1e-3,
+                "emitter {k}: Y range ({} != {want_y})",
+                d.position.y
+            );
+            let (c2, s2) = (jitter.cos() as f32, jitter.sin() as f32);
+            let want_vx = (vx * c2 - 1.0 * s2) * 0.5;
+            let want_vy = 0.0 - ((vx * s2 + 1.0 * c2) * 0.5).abs();
+            assert!(
+                (d.velocity.x - want_vx).abs() < 1e-4,
+                "emitter {k}: velocity X (×{sx})"
+            );
+            assert!(
+                (d.velocity.y - want_vy).abs() < 1e-4,
+                "emitter {k}: velocity Y = −|Y|"
+            );
+        }
     }
 }

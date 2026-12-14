@@ -1,32 +1,36 @@
 //! The aiStyle-118 family — the Seahorses
-//! (`NPC.AI_118_Seahorses`, `NPC.cs:47071-47125`, dispatched at
-//! `:41092-41095`). W4-d33, research/25 row 118, CODE-ONLY MODE (no
+//! (`NPC.AI_118_Seahorses`, `NPC.cs:47647-47701`, dispatched at
+//! `:41557-41560`). W4-d33, research/25 row 118, CODE-ONLY MODE (no
 //! compiler invoked; the witness tests below are written, not run).
 //!
 //! ## Census
 //!
 //! The family has TWO vanilla members: the Seahorse 626 /
-//! GoldSeahorse 627 (`ID/NPCID.cs:11929-11931`; the shared
-//! `SetDefaults` row `NPC.cs:17051-17071`). The census of
-//! `this.aiStyle = 118;` returns exactly that one row (`:17055`) — no
-//! projectile-space user. The port's roster has no seahorse kind —
-//! the module lands UNWIRED (the `npc_ai_style73.rs` precedent).
+//! GoldSeahorse 627 (`ID/NPCID.cs:12323-12325`; the shared
+//! `SetDefaults` row `NPC.cs:17094-17115`). The census of
+//! `this.aiStyle = 118;` returns exactly that one row (`:17098`) — no
+//! projectile-space user. Both kinds EXIST in the port's roster
+//! (`NpcKind::Seahorse` / `GoldSeahorse`, npc.rs) and aiStyle 118 is
+//! LIVE through the style axis (`Npc::update_style_axis` →
+//! `axis_style118`, npc.rs:9043), so [`style118_step`] runs in the sim.
+//! The only unwired piece is the `FindFrame` row map
+//! ([`seahorse_frame_row`] — see the `dead_code` note below).
 //!
 //! ## The machine
 //!
 //! The swimming critter: `ai[0]` is the swim ANGLE, `ai[1]` the rest
-//! timer. `noGravity = wet` (`:47073` — the outcome seam; the dry
+//! timer. `noGravity = wet` (`:47649` — the outcome seam; the dry
 //! seahorse falls under the caller's gravity).
 //!
-//! The surface flag (`:47074-47075`): `GetWaterLineIterate(Center
+//! The surface flag (`:47650-47651`): `GetWaterLineIterate(Center
 //! tile)` — the line > 0 AND `Top.Y - line < 20` (the near-surface
 //! band). The C# writes `waterLineHeight = 0` on failure; the port's
 //! `None` reads the same (the flag false).
 //!
-//! Dry (`:47076-47083`): a zero vy damps `vx *= 0.95`; the rotation
+//! Dry (`:47652-47659`): a zero vy damps `vx *= 0.95`; the rotation
 //! ACCUMULATES `(vx + vy)/2 * 0.05` (the flop spin).
 //!
-//! Wet (`:47084-47108`): `ai[1]--`; at ≤ 0 the swim kick —
+//! Wet (`:47660-47684`): `ai[1]--`; at ≤ 0 the swim kick —
 //! `velocity += ai[0].ToRotationVector2() * 0.06`; the length check
 //! `num > 3 || num < -3` (the SECOND clause is DEAD — Length() is
 //! never negative; verbatim) clamps ONLY vx to ±3 (the C# writes X
@@ -36,7 +40,7 @@
 //! damps ×0.95. `rotation = vx * 0.1` (the OVERWRITE, not the dry
 //! accumulate).
 //!
-//! The bounce tail (`:47109-47124`): `flag2 = collideY && wet &&
+//! The bounce tail (`:47685-47700`): `flag2 = collideY && wet &&
 //! (!surface || vy < 0)`; `collideX | flag2` (the NON-short-circuit
 //! `|`) reflects the angle's X (collideX) / Y (flag2) components,
 //! re-derives `ai[0] = v.ToRotation()`, and re-aims the velocity at
@@ -49,20 +53,20 @@
 //!
 //! ## FindFrame cases 626/627
 //!
-//! `NPC.cs:76780-76819`: the vx-sign spriteDirection (the `!(vx < 0)`
+//! `NPC.cs:77732-77770`: the vx-sign spriteDirection (the `!(vx < 0)`
 //! form — 0 faces +1); the bestiary-dummy arm (the documented skip);
 //! the LIVE arm is a pure velocity-length → row map: dry → 0,
 //! `len > 0.15` → 3, `> 0.05` → 2, `> 0.025` → 1, else 0. NO counter.
-//! `Main.npcFrameCount[626/627] = 6`. [`seahorse_frame_row`] ports the
-//! map.
-#![allow(dead_code)] // wiring deferred — the kind + dispatch arm land with the roster wave
+//! `Main.npcFrameCount[626/627] = 6` (`Main.cs:2047`, row `:2111`).
+//! [`seahorse_frame_row`] ports the map.
+#![allow(dead_code)] // covers `seahorse_frame_row` until the FindFrame arm lands (npc.rs); the kind + style axis are wired
 
 use crate::collision::get_water_line_iterate;
 use crate::npc::Npc;
 use glam::Vec2;
 use tr_core::{UnifiedRandom, World};
 
-/// The shared type-626/627 `SetDefaults` row (`NPC.cs:17051-17071`),
+/// The shared type-626/627 `SetDefaults` row (`NPC.cs:17094-17115`),
 /// verbatim. NOTE: no `noGravity` write — the ARM sets it per tick
 /// (`= wet`).
 pub struct SeahorseDefaults {
@@ -83,7 +87,7 @@ pub struct SeahorseDefaults {
     pub gold_rarity: i32,
 }
 
-/// `NPC.cs:17051-17071` — `else if (this.type == 626 || 627)`.
+/// `NPC.cs:17094-17115` — `else if (this.type == 626 || 627)`.
 pub const SEAHORSE: SeahorseDefaults = SeahorseDefaults {
     width: 16,
     height: 20,
@@ -98,7 +102,7 @@ pub const SEAHORSE: SeahorseDefaults = SeahorseDefaults {
     gold_rarity: 3,
 };
 
-/// `Main.npcFrameCount[626/627]` = 6 (`Main.cs:67146`, the 620-629
+/// `Main.npcFrameCount[626/627]` = 6 (`Main.cs:2047`, the 620-629
 /// row: `21, 1, 1, 1, 11, 12, 6, 6, 17, 6`).
 pub const SEAHORSE_FRAME_COUNT: u32 = 6;
 
@@ -111,7 +115,7 @@ pub struct Style118Env<'a> {
 /// The arm's per-tick side effects beyond the NPC state.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Style118Outcome {
-    /// The `noGravity = wet` write (`:47073`) — the `Npc` slot has no
+    /// The `noGravity = wet` write (`:47649`) — the `Npc` slot has no
     /// field (the style24 seam).
     pub no_gravity: bool,
 }
@@ -121,29 +125,29 @@ fn length(v: Vec2) -> f32 {
     ((v.x * v.x + v.y * v.y) as f64).sqrt() as f32
 }
 
-/// One fixed step of the aiStyle-118 arm (`NPC.cs:47071-47125`), in C#
+/// One fixed step of the aiStyle-118 arm (`NPC.cs:47647-47701`), in C#
 /// order. The caller owns the movement integration (the gravity tail
 /// applies when `no_gravity` is false) and drains
 /// [`Style118Outcome`].
 pub fn style118_step(npc: &mut Npc, env: &mut Style118Env<'_>) -> Style118Outcome {
     let mut out = Style118Outcome::default();
-    // `:47073` — the per-tick gravity flip.
+    // `:47649` — the per-tick gravity flip.
     out.no_gravity = npc.wet;
     let (w, h) = npc.size();
     let center = Vec2::new(npc.x + w / 2.0, npc.y + h / 2.0);
-    // `:47074-47075` — the surface flag.
+    // `:47650-47651` — the surface flag.
     let tx = center.x as i32 >> 4;
     let ty = center.y as i32 >> 4;
     let water_line = get_water_line_iterate(env.world, tx, ty).unwrap_or(0.0);
     let near_surface = water_line > 0.0 && npc.y - water_line < 20.0; // flag
     if !npc.wet {
-        // `:47076-47083` — the dry flop.
+        // `:47652-47659` — the dry flop.
         if npc.vy == 0.0 {
             npc.vx *= 0.95;
         }
         npc.rotation += (npc.vx + npc.vy) / 2.0 * 0.05;
     } else {
-        // `:47084-47108` — the swim.
+        // `:47660-47684` — the swim.
         npc.ai[1] -= 1.0;
         if npc.ai[1] <= 0.0 {
             let a = npc.ai[0];
@@ -151,10 +155,10 @@ pub fn style118_step(npc: &mut Npc, env: &mut Style118Env<'_>) -> Style118Outcom
             npc.vx += kick.x;
             npc.vy += kick.y;
             let len = length(Vec2::new(npc.vx, npc.vy)); // num
-                                                         // `:47091` — the `num < -3` clause is DEAD (Length() >= 0);
+                                                         // `:47667` — the `num < -3` clause is DEAD (Length() >= 0);
                                                          // verbatim.
             if len > 3.0 || len < -3.0 {
-                // `:47093` — the clamp writes X ALONE.
+                // `:47669` — the clamp writes X ALONE.
                 npc.vx = 3.0f32.min((-3.0f32).max(npc.vx));
                 npc.ai[1] = env.rng.next_range(450, 600) as f32;
                 npc.ai[0] = env.rng.next_float() * (std::f32::consts::PI * 2.0);
@@ -169,7 +173,7 @@ pub fn style118_step(npc: &mut Npc, env: &mut Style118Env<'_>) -> Style118Outcom
         }
         npc.rotation = npc.vx * 0.1;
     }
-    // `:47109-47124` — the bounce tail.
+    // `:47685-47700` — the bounce tail.
     let bounce_y = npc.collide_y && npc.wet && (!near_surface || npc.vy < 0.0); // flag2
     if npc.collide_x | bounce_y {
         let a = npc.ai[0];
@@ -191,7 +195,7 @@ pub fn style118_step(npc: &mut Npc, env: &mut Style118Env<'_>) -> Style118Outcom
     out
 }
 
-/// `NPC.FindFrame` cases 626/627 (`NPC.cs:76780-76819`) — the LIVE
+/// `NPC.FindFrame` cases 626/627 (`NPC.cs:77732-77770`) — the LIVE
 /// velocity-length → row map (the bestiary-dummy arm is the
 /// documented skip; NO counter). The `spriteDirection = !(vx < 0) ?
 /// 1 : -1` write is the caller's.
@@ -231,7 +235,7 @@ mod tests {
         World::new("t".into(), 400, 300)
     }
 
-    /// `NPC.cs:17051-17071` — the shared row, field by field.
+    /// `NPC.cs:17094-17115` — the shared row, field by field.
     #[test]
     fn w4_d33_s118_the_defaults_row() {
         let d = &SEAHORSE;
@@ -246,7 +250,7 @@ mod tests {
         assert_eq!(SEAHORSE_FRAME_COUNT, 6);
     }
 
-    /// `:47073` + `:47076-47083` — the dry flop: noGravity false, the
+    /// `:47649` + `:47652-47659` — the dry flop: noGravity false, the
     /// zero-vy ×0.95 damp, the ACCUMULATING rotation.
     #[test]
     fn w4_d33_s118_the_dry_flop() {
@@ -272,7 +276,7 @@ mod tests {
         );
     }
 
-    /// `:47086-47107` — the wet rest damp + the rotation OVERWRITE;
+    /// `:47662-47683` — the wet rest damp + the rotation OVERWRITE;
     /// the kick at ai[1] ≤ 0 adds the 0.06 angle vector.
     #[test]
     fn w4_d33_s118_the_wet_rest_and_kick() {
@@ -308,7 +312,7 @@ mod tests {
         assert_eq!(n.vy, 0.0);
     }
 
-    /// `:47089-47101` — the over-speed re-roll: the X-ONLY clamp, the
+    /// `:47665-47677` — the over-speed re-roll: the X-ONLY clamp, the
     /// Next(450,600) + NextFloat draws, the near-surface π fold.
     #[test]
     fn w4_d33_s118_the_overspeed_reroll() {
@@ -334,7 +338,7 @@ mod tests {
         assert!(n.net_update);
     }
 
-    /// `:47109-47124` — the bounce: collideX reflects the angle's X,
+    /// `:47685-47700` — the bounce: collideX reflects the angle's X,
     /// the velocity re-aims at the SAME length.
     #[test]
     fn w4_d33_s118_the_bounce_reflect() {
@@ -361,7 +365,7 @@ mod tests {
         assert!(n.ai[0].abs() > 3.0);
     }
 
-    /// `NPC.cs:76780-76819` — the velocity-length row map.
+    /// `NPC.cs:77732-77770` — the velocity-length row map.
     #[test]
     fn w4_d33_s118_the_frame_row_map() {
         assert_eq!(seahorse_frame_row(false, 5.0, 5.0), 0, "dry → 0");

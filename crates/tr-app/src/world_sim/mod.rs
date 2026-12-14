@@ -8,6 +8,7 @@
 //! methods, in the original call order.
 
 pub(crate) mod camera;
+pub(crate) mod ambient_wind;
 pub(crate) mod bg_animation;
 // W4-g86: the cursorItemIcon overlay feed — the self-contained hover-icon
 // decode arms (research/244 the system seed + owner contract).

@@ -1,22 +1,24 @@
 //! W4-d5 (aiStyle-43) — the CrystalLeafShot (227), `Projectile.AI`'s
-//! `else if (this.aiStyle == 43)` block (`Projectile.cs:27860-27892`) plus
-//! its `Kill()` hook (`:74524-74533`), ported 1:1 as a PURE machine
+//! `else if (this.aiStyle == 43)` block (`Projectile.cs:28191-28228`) plus
+//! its `Kill()` hook (`:76033-76044`), ported 1:1 as a PURE machine
 //! (the witness tests below run under `cargo test`).
 //!
 //! ## Census (research/156 row 43 — was 26d, registry §3)
 //!
-//! ONE vanilla member: CrystalLeafShot 227 (`ProjectileID.cs:1008`,
-//! `SetDefaults` `Projectile.cs:3124-3136`: `netImportant`,
+//! ONE vanilla member: CrystalLeafShot 227 (`ProjectileID.cs:906`,
+//! `SetDefaults` `Projectile.cs:3158-3170`: `netImportant`,
 //! `tileCollide = false`, 14×14, friendly, `penetrate = 1`,
-//! `timeLeft = 180`, `extraUpdates = 180`, `hide = true`). The port has no
-//! `proj_data` row, so this module lands UNWIRED (the `npc_ai_style25`
-//! precedent). The 226 leaf's spawn request (`projectile_ai_style42`) is
-//! the producer; the wiring round adds the row + the dispatch arm.
+//! `timeLeft = 180`, `extraUpdates = 180`, `hide = true`). The 227
+//! `proj_data` row (`projectile/data.rs:7870`) and the aiStyle-43 dispatch
+//! arm (`projectile.rs:39926`) are live (H2-7), and the death cue is the
+//! live `kill_tail_cue` 227 row (`projectile.rs:38033`; `leaf_shot_kill`
+//! keeps the draw-free intent). The 226
+//! leaf's spawn request (`projectile_ai_style42`) is the producer.
 //!
 //! ## The machine (verbatim)
 //!
-//! * `:27862` — `rotation = atan2(velocity.Y, velocity.X) + 3.14f`.
-//! * `:27863-27875` — the one-shot cue: `soundDelay == 0 && type == 227`
+//! * `:28193` — `rotation = atan2(velocity.Y, velocity.X) + 3.14f`.
+//! * `:28194-28207` — the one-shot cue: `soundDelay == 0 && type == 227`
 //!   latches `soundDelay = -1`, plays sound 6 (the INT overload
 //!   `PlaySound(6, (int)X, (int)Y)` — default style 1) and spawns 8× dust
 //!   157 through [`crystal_leaf_burst_227`] — the W4-e3 STAGED emitter
@@ -24,15 +26,18 @@
 //!   draws are REPLACED by the emitter — the g63 body-skip supersede
 //!   convention). Per dust: `NewDust` internals FIRST, then `noGravity`,
 //!   `velocity *= 3`, `scale = 1.5`, then the POST-spawn
-//!   `velocity += base.velocity * NextFloat()` (`:27870-27873`).
-//! * `:27876-27878` — the hue chain: `num320 = (((1 − timeLeft/180) * −6 *
+//!   `velocity += base.velocity * NextFloat()` (`:28206`).
+//! * `:28209-28213` — the hue chain: `num320 = (((1 − timeLeft/180) * −6 *
 //!   0.85 + 0.33) % 1 + 1) % 1`; `Lerp(hslToRgb(num320, 1, 0.5), Red,
 //!   Remap(num320, 0.33, 0.7, 0, 1))`, then `Lerp(value, Lerp(LimeGreen,
 //!   Gold, 0.3), value.R / 255f)`.
-//! * `:27879-27891` — `if (frameCounter++ >= 1)`: reset to 0 and (local
-//!   owner only) request the ChlorophyteLeafCrystalShot particle with
-//!   `UniqueInfoPiece = (byte)(rgbToHsl(value).X * 255f)`. The post-
-//!   increment fires every OTHER tick (old value ≥ 1).
+//! * `:28214-28227` — the local-owner velocity accumulator:
+//!   `localAI[0] += velocity.Length();` and, once it reaches 12f, reset it
+//!   to 0 and request the ChlorophyteLeafCrystalShot particle with
+//!   `UniqueInfoPiece = (byte)(rgbToHsl(value).X * 255f)`. The whole block
+//!   is inside `if (owner == Main.myPlayer)`; the cadence is therefore
+//!   speed-driven (a 227 travels 180 extra-update sub-steps per tick), not
+//!   a tick latch.
 //!
 //! ## Skips (documented)
 //!
@@ -43,32 +48,33 @@
 //! ignores (`LegacySoundPlayer.cs:706-716`). The pass-tail drain already
 //! selects it: `world_sim/projectiles.rs:1252-1257` routes `id == 6` to the
 //! Grass façade (`audio.rs:4312-4325`, the one `Next(-30, 31)` pitch). The
-//! remaining wiring follow-up is the 227 `proj_data` row + dispatch arm,
-//! not the cue route — the intent + the −1 latch are the observable state.
+//! death cue is the live 227 `kill_tail_cue` row (`projectile.rs:38033`,
+//! `Projectile.cs:76035`), not the AI cue route — the intent + the −1
+//! latch are the observable state.
 //! The Kill hook's 15× dust-157 bodies + their 15
 //! `NextFloat` draws are W4-g65's (`projectile_death_dust.rs`'s 227 drain
-//! arm, `:74524-74534`, snapshot→drain on the live stream) — the g65
+//! arm, `:76033-76044`, snapshot→drain on the live stream) — the g65
 //! body-lane supersede; `leaf_shot_kill` keeps only the id-6 cue intent.
 //!
 //! ## RNG contract
 //!
 //! The AI arm: per dust, the `NewDust` internals then ONE POST-spawn
-//! `NextFloat` (`:27873`), ×8, first tick only (the soundDelay latch) —
+//! `NextFloat` (`:28206`), ×8, first tick only (the soundDelay latch) —
 //! the e3 emitter's draw order, no longer a bare 8-float census. The Kill
 //! hook draws NOTHING at the machine (the cue is draw-free); its 15
 //! `NextFloat` + internals ride the g65 death drain. Both on the
 //! `UpdateProjectiles` stream, in the C#'s order.
-#![allow(dead_code)] // UNWIRED (W4-d5): the 227 row + the dispatch arm are the wiring step
+#![allow(dead_code)] // 227 row + aiStyle-43 arm landed (H2-7); leaf_shot_kill pending
 
 use crate::projectile::{Projectile, get_lerp_value};
 use tr_core::loot::DropRng;
 use tr_core::particles::{Color, DustPool, DustRng, SpawnCtx};
 use tr_core::World;
 
-/// `ProjectileID.CrystalLeafShot` (`ProjectileID.cs:1008`).
+/// `ProjectileID.CrystalLeafShot` (`ProjectileID.cs:906`).
 pub const CRYSTAL_LEAF_SHOT: u16 = 227;
 
-/// The `SetDefaults` row (`Projectile.cs:3124-3136`):
+/// The `SetDefaults` row (`Projectile.cs:3158-3170`):
 /// (width, height, timeLeft, penetrate, extraUpdates).
 pub const SHOT_DEFAULTS: (f32, f32, i32, i32, u32) = (14.0, 14.0, 180, 1, 180);
 
@@ -89,7 +95,7 @@ impl DustRng for LeafDustRng<'_> {
     }
 }
 
-/// `:27867-27874` — the 227's first-tick 8× dust-157 burst: the W4-e3
+/// `:28198-28207` — the 227's first-tick 8× dust-157 burst: the W4-e3
 /// STAGED emitter `style43_crystal_leaf_burst_227`
 /// (`projectile_dust.rs:1707`, research/231 row 1) ACTIVATED — body
 /// verbatim (merger keep-one with e3's copy; this lane's machine is its
@@ -137,26 +143,26 @@ fn lerp_rgb(a: [u8; 3], b: [u8; 3], t: f32) -> [u8; 3] {
     [lerp_byte(a[0], b[0], t), lerp_byte(a[1], b[1], t), lerp_byte(a[2], b[2], t)]
 }
 
-/// The hue chain (`Projectile.cs:27876-27878` + `:27888`): the shot's
+/// The hue chain (`Projectile.cs:28209-28213` + `:28224`): the shot's
 /// rainbow colour and its `UniqueInfoPiece` byte. `Main.hslToRgb` /
 /// `Main.rgbToHsl` are the ported `ui::color` pair (banker's-rounded bytes
 /// out, float hue back); `Utils.Remap` is the clamped `GetLerpValue` ramp.
 pub fn leaf_shot_hue(time_left: i32) -> (u8, [u8; 3]) {
-    // `:27876` — the double-mod wrap keeps the hue in [0, 1).
+    // `:28210` — the double-mod wrap keeps the hue in [0, 1).
     let num320 = (((1.0 - time_left as f32 / 180.0) * -6.0 * 0.85 + 0.33) % 1.0 + 1.0) % 1.0;
-    // `:27877` — hsl → the Red lerp over the 0.33..0.7 remap.
+    // `:28211-28212` — hsl → the Red lerp over the 0.33..0.7 remap.
     let base = crate::ui::color::hsl_to_rgb(num320 as f64, 1.0, 0.5, 255);
     let red_t = get_lerp_value(0.33, 0.7, num320);
     let mut value = lerp_rgb([base[0], base[1], base[2]], [255, 0, 0], red_t);
-    // `:27878` — the LimeGreen→Gold 0.3 blend, weighted by value.R / 255.
+    // `:28213` — the LimeGreen→Gold 0.3 blend, weighted by value.R / 255.
     let lime_gold = lerp_rgb([50, 205, 50], [255, 215, 0], 0.3);
     value = lerp_rgb(value, lime_gold, value[0] as f32 / 255.0);
-    // `:27888` — `(byte)(Main.rgbToHsl(value).X * 255f)`.
+    // `:28224` — `(byte)(Main.rgbToHsl(value).X * 255f)`.
     let (h, _, _) = crate::ui::color::rgb_to_hsl([value[0], value[1], value[2], 255]);
     ((h as f32 * 255.0) as u8, value)
 }
 
-/// `AI()`'s aiStyle-43 arm (`Projectile.cs:27860-27892`), verbatim.
+/// `AI()`'s aiStyle-43 arm (`Projectile.cs:28191-28228`), verbatim.
 /// `local_owner` is `Main.myPlayer`; the particle request itself is the
 /// documented render skip — the latch + the hue stay. The dust burst is
 /// the activated e3 emitter ([`crystal_leaf_burst_227`]).
@@ -169,26 +175,28 @@ pub fn leaf_shot_step(
     ctx: &SpawnCtx,
     local_owner: u8,
 ) {
-    // `:27862` — the velocity-facing spin (+π: the sheet faces down-left).
+    // `:28193` — the velocity-facing spin (+π: the sheet faces down-left).
     p.rot = p.vel.y.atan2(p.vel.x) + 3.14;
-    // `:27863-27875` — the one-shot cue (the −1 latch never re-arms: the
-    // generic decrement only runs while positive, `:16768-16771`).
+    // `:28194-28207` — the one-shot cue (the −1 latch never re-arms: the
+    // generic decrement only runs while positive, `:16778-16780`).
     if p.sound_delay == 0 && p.kind == CRYSTAL_LEAF_SHOT {
         p.sound_delay = -1;
         // `SoundEngine.PlaySound(6, (int)X, (int)Y)` — the int overload's
         // default style 1 (case 6 ignores it; the pass-tail `id == 6` arm
         // routes the Grass façade, `world_sim/projectiles.rs:1252`).
         p.wants_sound = Some((6, 1, p.pos.x, p.pos.y, 0.0, 1.0));
-        // `:27867-27874` — the 8× dust-157 burst, pool internals + the
+        // `:28198-28207` — the 8× dust-157 burst, pool internals + the
         // POST-spawn NextFloat blend (the e3 emitter, activated).
         crystal_leaf_burst_227(p, world, dust, rng, ctx);
     }
-    // `:27879-27891` — the post-increment latch: fires every other tick.
-    let old = p.frame_counter;
-    p.frame_counter += 1;
-    if old >= 1 {
-        p.frame_counter = 0;
-        if p.owner == local_owner {
+    // `:28214-28227` — the localAI[0] velocity accumulator: every sub-step
+    // adds `velocity.Length()`, and at ≥ 12f it resets and (local owner
+    // only) refreshes the ChlorophyteLeafCrystalShot request. The whole
+    // block is owner-gated in the C#.
+    if p.owner == local_owner {
+        p.local_ai[0] += p.vel.length();
+        if p.local_ai[0] >= 12.0 {
+            p.local_ai[0] = 0.0;
             // The ChlorophyteLeafCrystalShot particle request — render
             // state, skipped; `leaf_shot_hue(p.time_left)` is its payload.
             let _ = leaf_shot_hue(p.time_left);
@@ -196,11 +204,11 @@ pub fn leaf_shot_step(
     }
 }
 
-/// `Kill()`'s type-227 hook (`Projectile.cs:74524-74533`): the sound-6 int
+/// `Kill()`'s type-227 hook (`Projectile.cs:76033-76044`): the sound-6 int
 /// play (draw-free) — the same `(6, 1, …)` cue the AI arm queues; the
 /// drain's `id == 6` arm plays Grass (`LegacySoundPlayer.cs:706-716`). The
 /// 15× dust-157 bodies + their POST-spawn
-/// `NextFloat` blends (`:74529-74532`) are W4-g65's death drain
+/// `NextFloat` blends (`:76038-76042`) are W4-g65's death drain
 /// (`projectile_death_dust.rs`'s 227 arm — snapshot→drain on the live
 /// `UpdateProjectiles` stream); the g65 body-lane supersedes this hook's
 /// former 15-float census, exactly like the AI burst's e3 supersede.
@@ -245,7 +253,7 @@ mod tests {
         World::new("test".into(), 64, 64)
     }
 
-    /// `:27862` — the rotation faces the velocity + π.
+    /// `:28193` — the rotation faces the velocity + π.
     #[test]
     fn w4_d5_s43_the_rotation_faces_the_velocity_plus_pi() {
         let (w, c) = (world(), ctx());
@@ -259,7 +267,7 @@ mod tests {
         assert!((p.rot - (3.14 - std::f32::consts::FRAC_PI_2)).abs() < 1e-5);
     }
 
-    /// `:27863-27875` — the first tick latches soundDelay −1, queues the
+    /// `:28194-28207` — the first tick latches soundDelay −1, queues the
     /// id-6 cue and emits EXACTLY 8 dust-157 bodies through the pool
     /// (noGravity, scale 1.5); later ticks emit nothing. The draw-mirror
     /// witness below pins the stream position.
@@ -319,37 +327,47 @@ mod tests {
         assert_eq!(rng.next_range(0, 1000), mirror.next_range(0, 1000), "stream re-aligned");
     }
 
-    /// `:27879` — the post-increment fires every OTHER tick: counter
-    /// 0→1 (no fire), 1→0 (fire), 0→1, …
+    /// `:28214-28227` — the localAI[0] accumulator: `velocity.Length()`
+    /// every sub-step, the request at ≥ 12 (a speed-2 shot refreshes every
+    /// 6 steps). The C# has no `frameCounter` write in this arm.
     #[test]
-    fn w4_d5_s43_the_frame_latch_fires_every_other_tick() {
+    fn w4_d5_s43_the_local_ai_accumulator_fires_at_twelve() {
         let (w, c) = (world(), ctx());
         let mut dust = DustPool::new();
         let mut rng = UnifiedRandom::new(1);
-        let mut p = shot(Vec2::new(1.0, 0.0));
+        let mut p = shot(Vec2::new(2.0, 0.0));
         p.sound_delay = -1; // silence the cue's burst
         let mut fires = 0;
-        for tick in 0..10 {
-            let old = p.frame_counter;
+        for tick in 0..12 {
             leaf_shot_step(&mut p, &w, &mut dust, &mut rng, &c, 0);
-            if old >= 1 {
+            assert_eq!(p.frame_counter, 0, "the arm never touches frameCounter @{tick}");
+            if p.local_ai[0] == 0.0 {
                 fires += 1;
-                assert_eq!(p.frame_counter, 0, "fire resets @{tick}");
             } else {
-                assert_eq!(p.frame_counter, 1, "no fire increments @{tick}");
+                // Partial accumulation: 2, 4, 6, 8, 10 (then the 6th fires).
+                assert_eq!(p.local_ai[0], 2.0 * ((tick % 6) + 1) as f32, "partial @{tick}");
             }
         }
-        assert_eq!(fires, 5);
+        assert_eq!(fires, 2, "12 steps of speed 2 = two refreshes");
+        // `:28214` — the accumulator is inside `owner == Main.myPlayer`: a
+        // foreign-owned shot neither accumulates nor resets.
+        let mut q = shot(Vec2::new(12.0, 0.0));
+        q.sound_delay = -1;
+        q.owner = 7;
+        for _ in 0..4 {
+            leaf_shot_step(&mut q, &w, &mut dust, &mut rng, &c, 0);
+        }
+        assert_eq!(q.local_ai[0], 0.0, "non-owner keeps localAI[0] untouched");
     }
 
-    /// `:27876-27878` — the hue at spawn (timeLeft 180): num320 = 0.33,
+    /// `:28209-28213` — the hue at spawn (timeLeft 180): num320 = 0.33,
     /// the Red remap is 0, so the colour is hslToRgb(0.33, 1, 0.5) lerped
     /// toward LimeGreen/Gold by its own R/255. The piece byte round-trips
     /// through rgbToHsl.
     #[test]
     fn w4_d5_s43_the_hue_chain_is_byte_exact_at_spawn() {
         let (piece, value) = leaf_shot_hue(180);
-        // `:27876` — the exact f32 expression (the `+1 %1` step rounds
+        // `:28210` — the exact f32 expression (the `+1 %1` step rounds
         // through 1.33f32, so the hue is 0.33000004, NOT the 0.33 literal;
         // the Red remap is therefore 8.05e-8, not 0, and its per-channel
         // truncation drops G 255 -> 254 before the LimeGreen/Gold blend).
@@ -373,7 +391,7 @@ mod tests {
 
     /// The Kill hook queues the id-6 cue and draws NOTHING — the 15×
     /// dust-157 bodies + their NextFloat blends ride the g65 death drain
-    /// (`projectile_death_dust.rs`'s 227 arm, `:74524-74534`).
+    /// (`projectile_death_dust.rs`'s 227 arm, `:76033-76044`).
     #[test]
     fn w4_d5_s43_the_kill_hook_queues_the_cue_draw_free() {
         let mut rng = UnifiedRandom::new(5);

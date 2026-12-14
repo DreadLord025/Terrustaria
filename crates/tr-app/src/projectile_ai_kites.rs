@@ -157,7 +157,7 @@ pub(crate) fn kite_step(
     // `!active` return `:17027`).
     let Some(pl) = player else {
         kill(p);
-        kite_move(p, world, rng);
+        kite_move(p, world, rng, local_owner);
         return;
     };
     // `:48424-48425` — the held-proj pin + the life refresh (EVERY
@@ -187,7 +187,7 @@ pub(crate) fn kite_step(
         // The C# `return` lands in `Update`, which still runs
         // `HandleMovement` (`:17015`) before the `!active` return
         // (`:17027`) — the dying kite integrates one final step.
-        kite_move(p, world, rng);
+        kite_move(p, world, rng, local_owner);
         return;
     }
     // `:48452-48459` — the KiteFlyingInfo: BobOffset 0, WindForVisuals,
@@ -205,7 +205,7 @@ pub(crate) fn kite_step(
     // `HandleMovement` (`:17015`) — the kite's slide half. The C# runs it
     // BEFORE the `!active` return (`:17027`), so a slot the reel kill just
     // ended still integrates one final step (the `kill_step` convention).
-    kite_move(p, world, rng);
+    kite_move(p, world, rng, local_owner);
 }
 
 /// `KiteLogic` (`Projectile.cs:48466-48693`) — the reel counter, the
@@ -433,19 +433,36 @@ fn kite_logic(
 /// the wet/dry integrate. The dry arm splits a move longer than
 /// `min(colW,colH).clamp(3,16)` (= 4 px for a 4x4 kite) into <=4 px hoik
 /// sub-steps plus a final slope pass (`:17702-17845`), else one pass
-/// (`:17849`). A blocked move (the post-move velocity differs from
-/// `lastVelocity`, `:17896-17899`) consumes the `Next(3)` cut roll
-/// (`:17948`) — the FIRST `&&` operand, so it is drawn even when the
-/// kite's `damage == -1` skips the cut body. The per-type bounce chain
+/// (`:17849`). A blocked move — the post-move velocity differs from
+/// `lastVelocity` (`:17896-17899`) OR any slope pass shifted the box or the
+/// velocity (`flag`, `:17485`) — consumes the `Next(3)` cut roll (`:17948`)
+/// — the FIRST `&&` operand, so it is drawn even when the kite's
+/// `damage == -1` skips the cut body. The `Collision.SwitchTiles` pair
+/// (objType 4: `:17805` per hoik step, `:19883` the tail) parks on the
+/// boulder slot for the world-sim drain (the boulder precedent). The
+/// per-type bounce chain
 /// EXCLUDES aiStyle 160 (`:18398`) — no bounce, no kill. The wet factor
 /// is the centre-cell liquid stand-in (the `flail_wet_factor` idiom,
 /// ANALYSIS).
-fn kite_move(p: &mut Projectile, world: &World, rng: &mut dyn DropRng) {
+fn kite_move(p: &mut Projectile, world: &World, rng: &mut dyn DropRng, local_owner: u8) {
     let last = p.vel;
+    // `:17023-17025` — `oldPosition` latches immediately before
+    // `HandleMovement`; the `:19879` tail pad scan compares against it.
+    let old_pos = p.pos;
     let (col_w, col_h, anchor) = collision_params(p.kind, p.w, p.h);
     let center = Vec2::from(p.center());
     let mut vector = center - Vec2::new(col_w, col_h) * anchor;
     let mut wet_vel = p.vel;
+    // `:17485` — the `flag` accumulator: EVERY slope pass that shifts the box
+    // position or the velocity marks the move blocked, not only the final
+    // `lastVelocity` compare (`:17912`). `:17964` draws the `Next(3)` on
+    // `flag`, so a slope that snaps the box without touching the velocity
+    // still rolls it (the wet arm `:17690-17705`, the hoik steps
+    // `:17779-17794`, the post-loop pass `:17839-17853`, the single pass
+    // `:17886-17900`). `flag2` (`:17486`) = the hoik loop ran — it
+    // suppresses the tail `:19879` pad scan.
+    let mut blocked = false;
+    let mut hoik_ran = false;
     if p.tile_collide {
         if p.wet {
             // `:17612-17655` — the wet arm: one `TileCollision` pass,
@@ -487,6 +504,14 @@ fn kite_move(p: &mut Projectile, world: &World, rng: &mut dyn DropRng) {
                 col_h,
                 true,
             );
+            // `:17690-17705` — the wet arm's `flag` writes.
+            if vector.x != sc.pos[0]
+                || vector.y != sc.pos[1]
+                || p.vel.x != sc.vel[0]
+                || p.vel.y != sc.vel[1]
+            {
+                blocked = true;
+            }
             p.pos = Vec2::new(sc.pos[0], sc.pos[1]) + (p.pos - vector);
             p.vel = Vec2::new(sc.vel[0], sc.vel[1]);
         } else {
@@ -519,6 +544,9 @@ fn kite_move(p: &mut Projectile, world: &World, rng: &mut dyn DropRng) {
                     if num5 > 300 {
                         break;
                     }
+                    // `:17748` — `vector9` snapshots the box top-left for the
+                    // step's SwitchTiles compare (`:17803`).
+                    let vector9 = vector;
                     let num6 = num3.min(num2);
                     num3 -= num6;
                     let tc = crate::collision::tile_collision(
@@ -542,10 +570,31 @@ fn kite_move(p: &mut Projectile, world: &World, rng: &mut dyn DropRng) {
                         col_h,
                         true,
                     );
+                    // `:17779-17794` — the step's `flag` writes.
+                    if vector.x != sc.pos[0]
+                        || vector.y != sc.pos[1]
+                        || p.vel.x != sc.vel[0]
+                        || p.vel.y != sc.vel[1]
+                    {
+                        blocked = true;
+                    }
                     let delta = p.pos - vector;
                     vector = Vec2::new(sc.pos[0], sc.pos[1]);
                     p.pos = vector + delta;
                     p.vel = Vec2::new(sc.vel[0], sc.vel[1]);
+                    // `:17803-17806` — the per-step `SwitchTiles` (objType 4)
+                    // when the box moved and the owner is local. Every kite is
+                    // `null` in `ProjectileID.Sets.ForcePlateDetection`
+                    // (`ProjectileID.cs:297-364`), so `flag4` is false. Parked
+                    // for the world-sim drain (the boulder precedent).
+                    if p.owner == local_owner && vector != vector9 {
+                        p.wants_boulder_switches.push((
+                            vector.x, vector.y, vector9.x, vector9.y,
+                            col_w as i32, col_h as i32, 4,
+                        ));
+                    }
+                    // `:17802` — `flag2`: the hoik loop ran.
+                    hoik_ran = true;
                     zero += p.vel;
                 }
                 p.vel = zero;
@@ -565,6 +614,14 @@ fn kite_move(p: &mut Projectile, world: &World, rng: &mut dyn DropRng) {
                     col_h,
                     true,
                 );
+                // `:17839-17853` — the post-loop `flag` writes.
+                if vector.x != sc.pos[0]
+                    || vector.y != sc.pos[1]
+                    || p.vel.x != sc.vel[0]
+                    || p.vel.y != sc.vel[1]
+                {
+                    blocked = true;
+                }
                 let delta = p.pos - vector;
                 vector = Vec2::new(sc.pos[0], sc.pos[1]);
                 p.pos = vector + delta;
@@ -589,20 +646,45 @@ fn kite_move(p: &mut Projectile, world: &World, rng: &mut dyn DropRng) {
                     col_h,
                     true,
                 );
+                // `:17886-17900` — the single pass's `flag` writes.
+                if vector.x != sc.pos[0]
+                    || vector.y != sc.pos[1]
+                    || p.vel.x != sc.vel[0]
+                    || p.vel.y != sc.vel[1]
+                {
+                    blocked = true;
+                }
                 p.pos = Vec2::new(sc.pos[0], sc.pos[1]) + (p.pos - vector);
                 p.vel = Vec2::new(sc.vel[0], sc.vel[1]);
             }
         }
     }
-    // `:17896-17948` — a changed post-move velocity is a blocked move; the
-    // `Next(3)` cut roll is the FIRST `&&` operand, consumed regardless of
-    // the trailing owner/damage gates (the cut body stays unported).
-    if p.vel != last {
+    // `:17912-17919` — a changed post-move velocity marks the move blocked;
+    // so does any slope pass that shifted the box or the velocity (`flag`,
+    // `:17485`). `:17964` draws the `Next(3)` cut roll on `flag`, and the
+    // roll is the FIRST `&&` operand — consumed regardless of the trailing
+    // owner/damage gates (the cut body stays unported).
+    if blocked || p.vel != last {
         let _ = rng.next_range(0, 3);
     }
     // `UpdatePosition` (`:20439-20446`): wet integrates the scaled
     // velocity, dry the full velocity.
     p.pos += if p.wet { wet_vel } else { p.vel };
+    // `:19879-19884` — the tail `SwitchTiles` (objType 4): `!flag2`
+    // (`hoik_ran`), a moved box, the local owner and `tileCollide | flag5`
+    // (flag5 = false for every kite). The scan box's top-left is
+    // `position + Size/2 - (colW,colH) * anchor` (`:19882-19883`). Parked for
+    // the world-sim drain (the boulder precedent).
+    if !hoik_ran && p.owner == local_owner && p.tile_collide && p.pos != old_pos {
+        let v25 = Vec2::new(
+            p.w * 0.5 - col_w * anchor.x,
+            p.h * 0.5 - col_h * anchor.y,
+        );
+        p.wants_boulder_switches.push((
+            p.pos.x + v25.x, p.pos.y + v25.y, old_pos.x + v25.x, old_pos.y + v25.y,
+            col_w as i32, col_h as i32, 4,
+        ));
+    }
 }
 
 #[cfg(test)]

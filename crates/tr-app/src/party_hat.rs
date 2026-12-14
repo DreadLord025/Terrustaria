@@ -13,10 +13,8 @@
 //! `UsesPartyHat` here is life-agnostic (the C# property has no life gate;
 //! the DRAW caller adds `hp > 0`, the HitEffect caller gates `hp <= 0`).
 //!
-//! Deviations (recorded): the shimmer-variant per-type offsets
-//! (`Main.cs:27029-27060`) are dropped — a shimmered town NPC wearing a hat
-//! would be mis-anchored (reachable only if the shimmered roster draws hats),
-//! so only the normal table is carried. The `IsABestiaryIconDummy` /
+//! The shimmer-variant per-type offsets (`Main.cs:27716-27747`) ARE carried
+//! (`hat_type_offsets`'s `shimmer` arm); the `IsABestiaryIconDummy` /
 //! `IsAPortraitDummy` gates fold to false (the port draws no bestiary/portrait
 //! dummies through this pass). The town-pet / town-slime special cases
 //! (`:26945-27028`, types 637/638/656 and 670/678-684) ARE ported: those
@@ -231,11 +229,13 @@ fn framing_group_offset(ty: i32, frame: u32) -> i32 {
 ///   the frame index);
 /// * `num4` — the base Y offset (`Main.cs:27016-27022`: town slime 682 → 2,
 ///   683 → -2, else 0);
+/// * the shimmer-variant `num3`/`num4` overrides (`Main.cs:27716-27747`, the
+///   `NPC.IsShimmerVariant` arm) ride the `shimmer` flag;
 /// * `num6` — the `ai[0] == 5` Y lift (`Main.cs:27067-27099`, per-type, else 0
 ///   when not attacking);
 /// * `num7` — the closing X offset (`Main.cs:27110-27162`).
-fn hat_type_offsets(ty: i32, attacking: bool) -> (i32, i32, i32, i32) {
-    let num3 = match ty {
+fn hat_type_offsets(ty: i32, attacking: bool, shimmer: bool) -> (i32, i32, i32, i32) {
+    let mut num3 = match ty {
         // `Main.cs:26945-27000`: the Princess / town cat / dog / bunny base.
         663 => 1,
         637 => 6,
@@ -250,11 +250,35 @@ fn hat_type_offsets(ty: i32, attacking: bool) -> (i32, i32, i32, i32) {
         684 => -4,
         _ => 0,
     };
-    let num4 = match ty {
+    let mut num4 = match ty {
         682 => 2,
         683 => -2,
         _ => 0,
     };
+    // `Main.cs:27716-27747`: the `NPC.IsShimmerVariant` per-type `num3`/`num4`
+    // overrides. No town-slime or 637/656 row overlaps, so this placement
+    // (before `hat_draw`'s per-frame 637/656 tweaks) is order-equivalent to
+    // the C# after the town-slime switch.
+    if shimmer {
+        match ty {
+            38 => {
+                num3 += 2;
+                num4 = -2;
+            }
+            178 | 228 => {
+                num3 = -4;
+                num4 = -4;
+            }
+            107 => {
+                num3 = 2;
+                num4 = -6;
+            }
+            54 => num4 = -6,
+            160 => num4 = -2,
+            108 | 124 | 208 | 209 | 227 => num4 = -4,
+            _ => {}
+        }
+    }
     let num6 = if attacking {
         match ty {
             38 => -8,
@@ -338,7 +362,11 @@ pub(crate) fn hat_draw(
     if is_town_slime(ty) {
         num5 = -num5;
     }
-    let (mut num3, num4, num6, num7) = hat_type_offsets(ty, n.ai[0] == 5.0);
+    let (mut num3, num4, num6, num7) = hat_type_offsets(
+        ty,
+        n.ai[0] == 5.0,
+        crate::npc_hit_effect_a::is_shimmer_variant(ty, n.variation_index),
+    );
     // `Main.cs:26949-26999`: the town-cat 637 / bunny 656 `num3` per-frame
     // tweaks. C# clamps the frame index to 0 past the group row first, but
     // every case below sits under the 28/26-long group rows, so it cannot
@@ -530,9 +558,31 @@ mod w5_npc_stats_tests {
         assert_eq!(framing_group_offset(160, 12), 0); // GROUP3[12]
 
         // The attack-pose Y lift and the closing X offset.
-        assert_eq!(hat_type_offsets(178, true).2, -6);
-        assert_eq!(hat_type_offsets(160, false).3, -3);
-        assert_eq!(hat_type_offsets(209, false).3, -3);
-        assert_eq!(hat_type_offsets(178, false).3, 1);
+        assert_eq!(hat_type_offsets(178, true, false).2, -6);
+        assert_eq!(hat_type_offsets(160, false, false).3, -3);
+        assert_eq!(hat_type_offsets(209, false, false).3, -3);
+        assert_eq!(hat_type_offsets(178, false, false).3, 1);
+    }
+
+    /// The `NPC.IsShimmerVariant` `num3`/`num4` overrides (`Main.cs:27716-27747`).
+    /// WRITTEN NOT RUN (code-only).
+    #[test]
+    fn w5_npc_stats_party_hat_shimmer_offsets_match_csharp() {
+        assert_eq!(hat_type_offsets(38, false, true).0, 2); // num3 += 2
+        assert_eq!(hat_type_offsets(38, false, true).1, -2);
+        assert_eq!(hat_type_offsets(178, false, true).0, -4);
+        assert_eq!(hat_type_offsets(178, false, true).1, -4);
+        assert_eq!(hat_type_offsets(228, false, true).0, -4);
+        assert_eq!(hat_type_offsets(228, false, true).1, -4);
+        assert_eq!(hat_type_offsets(107, false, true).0, 2);
+        assert_eq!(hat_type_offsets(107, false, true).1, -6);
+        assert_eq!(hat_type_offsets(54, false, true).1, -6);
+        assert_eq!(hat_type_offsets(160, false, true).1, -2);
+        for ty in [108, 124, 208, 209, 227] {
+            assert_eq!(hat_type_offsets(ty, false, true).1, -4, "type {ty}");
+        }
+        // Without the shimmer flag the arm is skipped.
+        assert_eq!(hat_type_offsets(38, false, false).0, 0);
+        assert_eq!(hat_type_offsets(38, false, false).1, 0);
     }
 }

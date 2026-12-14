@@ -5,8 +5,10 @@
 //! `npc.rs` integrates, the `update_cave_bat` convention):
 //! * **Vulture (61)** — aiStyle 17 (`NPC.cs:24022-24152`): the perched
 //!   takeoff + the bounce-flight chase.
-//! * **Antlion (69)** — aiStyle 19 (`NPC.cs:24407-24536`): the buried
-//!   sand-ball spit + the surface emergence.
+//! * **Antlion (69)** — aiStyle 19 (`NPC.cs:24552-24690`): the buried
+//!   sand-ball spit + the surface emergence. The machine itself is
+//!   `npc_ai_style19::ai_style19` (the single 1:1 port); `antlion_ai` below
+//!   only adapts its effect queues onto the `Npc` seams.
 //! * **FlyingAntlion (581)** — aiStyle 44 (`NPC.cs:30861-31124`, the 581
 //!   rows `:30987-31019`): the bounce-flight hover.
 //! * **Tumbleweed (546)** — aiStyle 26: the shared `AI_026_Unicorns` core
@@ -25,10 +27,10 @@
 //! `NewDust` (type 32), whose own cull/pressure/default draws ride the same
 //! stream.
 
-use crate::npc::{HostileShotAi, Npc, NpcKind};
+use crate::npc::{Npc, NpcKind};
 use crate::npc_target::{target_closest, TargetCandidate};
 use crate::player::Player;
-use tr_core::particles::{Color, DustPool, SpawnCtx};
+use tr_core::particles::{DustPool, SpawnCtx};
 use tr_core::{UnifiedRandom, World};
 
 /// The per-tick gravity/collision flags the C# AI writes — the caller
@@ -166,11 +168,12 @@ pub fn vulture_ai(npc: &mut Npc, world: &World, player: &Player) -> DesertOutcom
     out
 }
 
-/// W4-f42 — `AI_019` (`NPC.cs:24407-24536`), the Antlion's buried spit +
-/// surface emergence. Queues the sand-ball shot into `wants_hostile_shot_ai`;
-/// returns the emergence flags. The burrow-dust arm (`:24517-24528`) spawns
-/// the type-32 puff; its `Next(2)` gate + the optional `Next(2)`
-/// noGravity/scale gate ride the caller's stream.
+/// W4-f42 — `AI_019` (`NPC.cs:24552-24690`), the Antlion's buried spit +
+/// surface emergence. Delegates to `npc_ai_style19::ai_style19` and queues
+/// its effects (the sand-ball shot into `wants_hostile_shot_ai`, the Item5
+/// cue into `wants_sound`); the emergence flags come back as
+/// [`DesertOutcome`]. The burrow-dust arm (`:24517-24528`) spawns the
+/// type-32 puff on the caller's stream.
 pub fn antlion_ai(
     npc: &mut Npc,
     world: &World,
@@ -179,145 +182,24 @@ pub fn antlion_ai(
     dust: &mut DustPool,
     dust_ctx: &SpawnCtx,
 ) -> DesertOutcome {
-    let (w, h) = npc.size();
-    target_closest(npc, world, &[cand(player)], true, 19, 0);
-    let (cx, cy) = (npc.x + w * 0.5, npc.y + h * 0.5);
-    // `:24411-24417` — the aim vector scaled to 12.
-    let num273 = 12.0f32;
-    let mut num274 = player.x + crate::player::WIDTH * 0.5 - cx;
-    let mut num275 = player.y - cy;
-    let len = (num274 * num274 + num275 * num275).sqrt();
-    let num276 = num273 / len;
-    num274 *= num276;
-    num275 *= num276;
-    // `:24418-24444` — the directionY < 0 aim cone.
-    let mut flag28 = false;
-    if npc.direction_y < 0 {
-        npc.rotation = num275.atan2(num274) + 1.57;
-        flag28 = !((npc.rotation as f64) < -1.2) && !((npc.rotation as f64) > 1.2);
-        if player.dead {
-            flag28 = false;
-        }
-        npc.rotation = npc.rotation.clamp(-0.8, 0.8);
-        if npc.vx != 0.0 {
-            npc.vx *= 0.9;
-            // The C#'s `||` (`:24438`) — verbatim (always true post-×0.9).
-            if npc.vx > -0.1 || npc.vx < 0.1 {
-                npc.vx = 0.0;
-                npc.net_update = true;
-            }
-        }
+    // ONE aiStyle-19 machine: `npc_ai_style19::ai_style19` is the 1:1
+    // `AI_019` port (`NPC.cs:24552-24690`). This wrapper was a second,
+    // independently written copy; it now only adapts the machine's effect
+    // queues onto the `Npc` seams (`wants_sound` / `wants_hostile_shot_ai`).
+    let (outcome, fx) =
+        crate::npc_ai_style19::ai_style19(npc, world, &[cand(player)], 0, rng, dust, dust_ctx);
+    for (_, x, y) in fx.sounds {
+        npc.wants_sound.push(crate::npc::NpcSoundRequest {
+            cue: crate::npc::NpcSoundCue::Item5,
+            x,
+            y,
+        });
     }
-    // `:24445-24452` — the cooldown decrement (the Item5 cue at 200).
-    if npc.ai[0] > 0.0 {
-        if npc.ai[0] == 200.0 {
-            npc.wants_sound.push(crate::npc::NpcSoundRequest {
-                cue: crate::npc::NpcSoundCue::Item5,
-                x: npc.x,
-                y: npc.y,
-            });
-        }
-        npc.ai[0] -= 1.0;
+    npc.wants_hostile_shot_ai.extend(fx.shots);
+    DesertOutcome {
+        no_gravity: outcome.no_gravity,
+        no_tile_collide: outcome.no_tile_collide,
     }
-    // `:24453-24484` — the spit.
-    if npc.ai[0] == 0.0 {
-        let num277 = (cx / 16.0) as i32;
-        let num278 = ((npc.y + h + 8.0) / 16.0) as i32;
-        if flag28 {
-            // `NPC.cs:24459` — `Collision.CanHit(this, player5)` walks the
-            // Bresenham line between the full NPC/player boxes' centre tiles
-            // (`projectile::can_hit`), unlike the FlyingAntlion's `:30932`
-            // 1×1-centre `CanHit` and this module's other `CanHitLine` call.
-            if crate::npc_ai_bat::global_firing_distance_check(npc.center(), player.center())
-                && crate::projectile::can_hit(
-                    world,
-                    npc.x,
-                    npc.y,
-                    w,
-                    h,
-                    player.x,
-                    player.y,
-                    player.width,
-                    player.height,
-                )
-            {
-                npc.ai[0] = 200.0;
-                npc.wants_hostile_shot_ai.push(HostileShotAi {
-                    kind: crate::projectile::SAND_BALL_FALLING,
-                    x: cx,
-                    y: cy,
-                    vx: num274,
-                    vy: num275,
-                    damage: 10,
-                    ai0: 2.0,
-                    ai1: 0.0,
-                    scale: None,
-                });
-                npc.net_update = true;
-            }
-        } else if world.tile(num277, num278).is_some_and(|t| t.kind == 421 || t.kind == 422) {
-            // `:24470-24483` — the hardened-sand spit along the rotation.
-            let num280 = npc.rotation - 1.57;
-            num274 = num280.cos() * num273;
-            num275 = num280.sin() * num273;
-            npc.ai[0] = 200.0;
-            npc.wants_hostile_shot_ai.push(HostileShotAi {
-                kind: crate::projectile::SAND_BALL_FALLING,
-                x: cx,
-                y: cy,
-                vx: num274,
-                vy: num275,
-                damage: 10,
-                ai0: 2.0,
-                ai1: 0.0,
-                scale: None,
-            });
-            npc.net_update = true;
-        }
-    }
-    // `:24485-24530` — the floor probe: solid under the feet → emerge
-    // (noGravity + noTileCollide, vy −0.2); else burrow (gravity on) + the
-    // dust arm.
-    let num282 = (npc.x as i32) / 16;
-    let num283 = ((npc.x + (w as i32 / 2) as f32) as i32) / 16;
-    let num284 = ((npc.x + w) as i32) / 16;
-    let num285 = ((npc.y + h) as i32) / 16;
-    let solid_under = |tx: i32| {
-        world.tile(tx, num285).is_some_and(|t| {
-            t.active() && !t.inactive() && tr_core::tiledata::TILE_SOLID.has(t.kind)
-        })
-    };
-    if solid_under(num282) || solid_under(num283) || solid_under(num284) {
-        npc.vy = -0.2;
-        return DesertOutcome { no_gravity: true, no_tile_collide: true };
-    }
-    // `:24517-24528` — the burrow dust: `Next(2)` gate, then `NewDust` (type
-    // 32) at the feet, the velocity flip on the spawned slot, and the
-    // optional `Next(2)` noGravity/scale gate.
-    if rng.next_max(2) == 0 {
-        let idx = dust.new_dust(
-            rng,
-            dust_ctx,
-            world,
-            glam::Vec2::new(npc.x - 4.0, npc.y + h - 8.0),
-            w as i32 + 8,
-            24,
-            32,
-            0.0,
-            npc.vy / 2.0,
-            0,
-            Color::TRANSPARENT,
-            1.0,
-        );
-        let d = dust.slot_mut(idx);
-        d.velocity.x *= 0.4;
-        d.velocity.y *= -1.0;
-        if rng.next_max(2) == 0 {
-            d.no_gravity = true;
-            d.scale += 0.2;
-        }
-    }
-    DesertOutcome { no_gravity: false, no_tile_collide: false }
 }
 
 /// W4-f42 — `AI_044` (`NPC.cs:30861-31124`), the FlyingAntlion's bounce-flight
@@ -338,7 +220,7 @@ pub fn flying_antlion_ai(npc: &mut Npc, world: &World, player: &Player) -> Deser
     // player is wet/dead/out-of-line, else the decrement.
     let num663 = npc.target;
     let num664 = npc.facing;
-    let can_hit = crate::projectile::can_hit_line(
+    let can_hit = crate::projectile::can_hit(
         world,
         npc.x + w * 0.5,
         npc.y + h * 0.5,

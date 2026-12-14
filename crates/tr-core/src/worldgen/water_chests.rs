@@ -1,5 +1,5 @@
 //! The `Water Chests` pass (`GenPassNameID.UnderwaterChests`,
-//! `WorldGen.cs:17245-17355`): the ocean-cave treasure chests around the
+//! `WorldGen.cs:17357-17468`): the ocean-cave treasure chests around the
 //! `GenVars.oceanCaveTreasure` anchors, then the water-chest scatter (the
 //! 186/4404/277/187 main-item cycle with the 1/10 water-breathing 863
 //! override) over the world's water cells — all through the faithful
@@ -8,7 +8,7 @@
 //! Deviations: the `extraLiquid` arms (the 268 flipper main, the ×3 count,
 //! the 6-item treasure list) ride the micro flag; the `Main.starGame` /
 //! vampire loot arms ride the S1-A-4 hook's deferrals. The two scatter
-//! re-draw loops are UNBOUNDED in the C# (`:17323-17327`/`:17341-17345` —
+//! re-draw loops are UNBOUNDED in the C# (`:17434-17440`/`:17452-17458` —
 //! they spin until a water cell appears); the port keeps them verbatim
 //! (the generated worlds always carry ocean water; a waterless fixture
 //! must not call the scatter — the size guard covers the sub-vanilla
@@ -32,9 +32,9 @@ fn next_from_list(rng: &mut Rng, list: &[u16]) -> u16 {
     list[rng.range(0, list.len() as i32) as usize]
 }
 
-/// The `Water Chests` pass (`WorldGen.cs:17245-17355`). The skyblock gate
-/// (`denyAllGeneration`, `:17247`) lives in the step adapter. The treasure
-/// anchors run first and unconditionally (`:17250-17270`); the scatter bands
+/// The `Water Chests` pass (`WorldGen.cs:17357-17468`). The skyblock gate
+/// (`denyAllGeneration`, `:17359`) lives in the step adapter. The treasure
+/// anchors run first and unconditionally (`:17362-17382`); the scatter bands
 /// (`Next(50, maxTilesX-50)`, `Next(1, UnderworldLayer)`,
 /// `Next(50, UnderworldLayer)` and `Next(worldSurface, UnderworldLayer)`)
 /// throw in the C# only when a band is inverted, so the port skips the
@@ -52,10 +52,10 @@ pub(crate) fn pass_water_chests(
     mut stock: Option<&mut super::chest_stock::ChestStockHook<'_>>,
 ) {
     let uw = underworld_layer(world);
-    // `:17250-17270` — the ocean-cave treasure anchors (unconditional; every
+    // `:17362-17382` — the ocean-cave treasure anchors (unconditional; every
     // `Next` band here is always valid).
-    for i in 0..gv.num_ocean_cave_treasure as usize {
-        // `:17252-17256`: the 5-item list is drawn UNCONDITIONALLY; the
+    for i in 0..gv.num_ocean_cave_treasure.max(0) as usize {
+        // `:17364-17368`: the 5-item list is drawn UNCONDITIONALLY; the
         // extraLiquid arm draws the 6-item list on top of it.
         let mut main = next_from_list(rng, &[863, 186, 277, 187, 4404]);
         if extra_liquid {
@@ -66,7 +66,7 @@ pub(crate) fn pass_water_chests(
         let mut num = 2.0f64;
         while !flag && num < 50.0 {
             num += 0.1;
-            // `:17262-17264` — the widening box draws and the x shift.
+            // `:17374-17376` — the widening box draws and the x shift.
             let mut num2 = rng.range(tx - num as i32, tx + num as i32 + 1);
             let num3 = rng.range(ty - (num as i32) / 2, ty + (num as i32) / 2 + 1);
             num2 = if num2 >= world.width {
@@ -74,7 +74,7 @@ pub(crate) fn pass_water_chests(
             } else {
                 (num2 as f64 - num / 2.0) as i32
             };
-            // `:17265-17268` — `WorldGen.InWorld(num2, num3)` (fluff 0)
+            // `:17377-17379` — `WorldGen.InWorld(num2, num3)` (fluff 0)
             // gates the tile read (the C# `&&` short-circuit), then the
             // deep-water gate and the style-17 trySlope place.
             let in_world = world.in_bounds(num2, num3);
@@ -87,7 +87,7 @@ pub(crate) fn pass_water_chests(
                     world, num2, num3, main, false, 17, true, 0,
                     world_surface, rock_layer, flags,
                     gv.desert_hive_high, gv.desert_hive_low,
-                    &mut gv.hell_chest, gv.hell_chest_item.len(), rng,
+                    &mut gv.hell_chest, &gv.hell_chest_item, rng,
                 ) {
                     super::chest_stock::stock_placed_chest(
                         world, stock.as_deref_mut(), rng, p.x, p.y, p.style, p.kind, main, false,
@@ -97,7 +97,7 @@ pub(crate) fn pass_water_chests(
             }
         }
     }
-    // `:17271-17277` — the scatter. `Next(50, maxTilesX-50)` throws below a
+    // `:17383-17389` — the scatter. `Next(50, maxTilesX-50)` throws below a
     // 100-wide world and the first `Next(1, UnderworldLayer)` below 1; the
     // port returns instead (sub-vanilla fixtures only). The count below is
     // the extraLiquid ×3.
@@ -112,7 +112,7 @@ pub(crate) fn pass_water_chests(
     let mut j = 0;
     while (j as f64) < 9.0 * num5 {
         j += 1;
-        // `:17280-17316` — the main-item cycle with the 1/10 override.
+        // `:17400-17429` — the main-item cycle with the 1/10 override.
         let mut num6: u16;
         num4 += 1;
         let max_value = if flags.anniversary { 7 } else { 10 };
@@ -133,7 +133,7 @@ pub(crate) fn pass_water_chests(
                 }
             }
         }
-        // `:17317-17334` — scatter arm 1: any water above the underworld
+        // `:17430-17447` — scatter arm 1: any water above the underworld
         // (the re-draw band's y floor moves 1 → 50 after the first draw).
         let mut flag2 = false;
         let mut num7 = 0;
@@ -157,7 +157,7 @@ pub(crate) fn pass_water_chests(
                 world, num8, num9, num6, false, 17, try_slope, 0,
                 world_surface, rock_layer, flags,
                 gv.desert_hive_high, gv.desert_hive_low,
-                &mut gv.hell_chest, gv.hell_chest_item.len(), rng,
+                &mut gv.hell_chest, &gv.hell_chest_item, rng,
             ) {
                 super::chest_stock::stock_placed_chest(
                     world, stock.as_deref_mut(), rng, p.x, p.y, p.style, p.kind, num6, false,
@@ -169,7 +169,7 @@ pub(crate) fn pass_water_chests(
                 break;
             }
         }
-        // `:17335-17352` — scatter arm 2: water below the surface (the
+        // `:17448-17465` — scatter arm 2: water below the surface (the
         // remix bypass is NOT in this arm's gate, verbatim).
         let mut flag2 = false;
         let mut num7 = 0;
@@ -192,7 +192,7 @@ pub(crate) fn pass_water_chests(
                 world, num10, num11, num6, false, 17, try_slope, 0,
                 world_surface, rock_layer, flags,
                 gv.desert_hive_high, gv.desert_hive_low,
-                &mut gv.hell_chest, gv.hell_chest_item.len(), rng,
+                &mut gv.hell_chest, &gv.hell_chest_item, rng,
             ) {
                 super::chest_stock::stock_placed_chest(
                     world, stock.as_deref_mut(), rng, p.x, p.y, p.style, p.kind, num6, false,
@@ -260,7 +260,7 @@ mod tests {
         let chests = world
             .tiles
             .iter()
-            .filter(|t| t.active() && t.kind == 21 && t.frame_x >= 17 * 18)
+            .filter(|t| t.active() && t.kind == 21 && t.frame_x >= 36 * 17)
             .count();
         assert!(chests >= 4, "a style-17 2×2 lands ({chests})");
     }

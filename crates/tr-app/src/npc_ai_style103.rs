@@ -1,5 +1,5 @@
 //! The aiStyle-103 family — the Sand Sharks (`NPC.AI()`'s
-//! `else if (this.aiStyle == 103)` arm, `NPC.cs:40543-40723`). W4-d33,
+//! `else if (this.aiStyle == 103)` arm, `NPC.cs:40985-41170`). W4-d33,
 //! research/25 row 103, CODE-ONLY MODE (no compiler invoked; the
 //! witness tests below are written, not run).
 //!
@@ -7,76 +7,76 @@
 //!
 //! The family has FOUR vanilla members: the SandShark 542 and its
 //! Corrupt 543 / Crimson 544 / Hallow 545 variants
-//! (`ID/NPCID.cs:11761-11767`; `SetDefaults` rows
-//! `NPC.cs:15912-15971`). The census of `this.aiStyle = 103;` across the
-//! decompiled tree returns exactly those four hits (`:15917`, `:15932`,
-//! `:15947`, `:15962`) — no projectile-space user. The four rows are
+//! (`ID/NPCID.cs:12155-12161`; `SetDefaults` rows
+//! `NPC.cs:15952-16011`). The census of `this.aiStyle = 103;` across the
+//! decompiled tree returns exactly those four hits (`:15957`, `:15972`,
+//! `:15987`, `:16002`) — no projectile-space user. The four rows are
 //! identical except damage/defense/lifeMax/knockBackResist: all 100×24,
-//! noGravity, behindTiles, value 400, NPCHit1/NPCDeath1. The port's
-//! roster has no sand-shark kind — the module lands UNWIRED (the
-//! `npc_ai_style73.rs` precedent), keyed on the vanilla `npc_type`
-//! until the roster wave. The W4-d33 wiring note (f42's roster-wave
-//! routing): when the kinds land, the axis' 103 arm feeds `cs_id()`
-//! to `style103_step` — the ai_style AXIS dispatch, NOT a kind match
-//! (the 112/113/114 arms' precedent).
+//! noGravity, behindTiles, value 400, NPCHit1/NPCDeath1. The four kinds
+//! are landed (`NpcKind::SandShark` / `SandsharkCorrupt` /
+//! `SandsharkCrimson` / `SandsharkHallow`) and the ai_style AXIS dispatch
+//! routes `103` to [`style103_step`] via `npc.rs`'s `axis_style103`
+//! (NOT a kind match, the 112/113/114 arms' precedent). The remix seam
+//! is real too: the caller feeds `remix_world` from
+//! `tr_core::seeds::SeedFlags::REMIX`, not a hardcoded `false`.
 //!
 //! ## The machine
 //!
 //! The sand swimmer: inside sand (or wet) it burrows and lunges;
-//! outside it falls like a fish. The sand gate (`:40550-40551`):
+//! outside it falls like a fish. The sand gate (`:40994-40995`):
 //! `flag120 = (Center tile nactive && (Conversion.Sand || Sandstone ||
 //! HardenedSand)) | wet` — the NON-short-circuit `|` (both sides read).
-//! `TargetClosest(faceTarget: false)` (`:40553`) refreshes the target
+//! `TargetClosest(faceTarget: false)` (`:40997`) refreshes the target
 //! rect WITHOUT facing; `vector221` is that rect's centre (the XNA
 //! `Rectangle.Center` — INTEGER half-extents). `flag121` (the chase
-//! gate, `:40555-40558`): the target's `velocity.Y > -0.1`, not dead,
+//! gate, `:40999-41002`): the target's `velocity.Y > -0.1`, not dead,
 //! and `Distance > 150`.
 //!
-//! The surfacing cooldown (`:40559-40566`): `localAI[0] == -1` (the
+//! The surfacing cooldown (`:41003-41010`): `localAI[0] == -1` (the
 //! lunge marker) off-sand re-arms to 20; any positive value counts
 //! down.
 //!
-//! In sand (`:40567-40691`): the swim cadence (`:40569-40582`) —
+//! In sand (`:41011-41138`): the swim cadence (`:41013-41026`) —
 //! `soundDelay == 0` sets it to `Clamp(Distance/40, 10, 20)` truncated
 //! and plays `PlaySound(15, Center, 4)` (the audio seam). The dead
-//! `num1409 = ai[1]` (`:40583`) is computed and never read — documented.
-//! `flag122` (`:40585-40590`): the tile at `(Center + (0,24))` shifted
+//! `num1409 = ai[1]` (`:41027`) is computed and never read — documented.
+//! `flag122` (`:41029-41034`): the tile at `(Center + (0,24))` shifted
 //! TWO rows up is sand-family; `ai[1] = flag122` (the render layer's
-//! submerged flag). `ai[2] < 30` counts up (`:40592-40595`).
+//! submerged flag). `ai[2] < 30` counts up (`:41036-41039`).
 //!
-//! The chase arm (`flag121`, `:40596-40638`): `TargetClosest()` (faces),
+//! The chase arm (`flag121`, `:41040-41085`): `TargetClosest()` (faces),
 //! `velocity += (direction, directionY) * 0.15`, caps ±5 X / ±3 Y. The
-//! lookahead tile (`:40617`): `Center + SafeNormalize(v) *
+//! lookahead tile (`:41061`): `Center + SafeNormalize(v) *
 //! Size.Length()/2 + v` — sand-family OR (wet AND liquid > 0) blocks
-//! the lunge. The lunge gate (`:40628`): not blocked, `Sign(vx) ==
-//! direction`, `Distance < 400` (700 on `Main.remixWorld` — the port
-//! runs false, the env seam), and `ai[2] >= 30 || ai[2] < 0`. The
-//! lunge (`:40630-40636`): at `localAI[0] == 0` play `PlaySound(14,
+//! the lunge. The lunge gate (`:41074`): not blocked, `Sign(vx) ==
+//! direction`, `Distance < 400` (700 on `Main.remixWorld` — red from
+//! `SeedFlags::REMIX`), and `ai[2] >= 30 || ai[2] < 0`. The
+//! lunge (`:41076-41083`): at `localAI[0] == 0` play `PlaySound(14,
 //! Center, 542)` and mark `localAI[0] = -1`; `ai[2] = -30`;
 //! `velocity = DirectionTo(vector221 + (0,-80)) * 12` — the 80-px-high
 //! leap aim, speed 12.
 //!
-//! The cruise arm (`!flag121`, `:40639-40690`): collideX flips vx AND
+//! The cruise arm (`!flag121`, `:41086-41137`): collideX flips vx AND
 //! direction (+netUpdate); collideY flips vy, `directionY =
 //! Sign(vy)`, `ai[0] = directionY` (+netUpdate) — then the bob OVERWRITES
-//! `ai[0]` from `flag122` (`:40660-40667`: -1 in sand above, +1 below;
+//! `ai[0]` from `flag122` (`:41107-41114`: -1 in sand above, +1 below;
 //! the collideY write survives only into the same tick's bob input —
 //! verbatim). `vx += direction * 0.1`, the ±6 band damps ×0.95. The Y
-//! bob (`:40668-40689`): `ai[0] == -1` → `vy -= 0.01`, below -0.06
+//! bob (`:41115-41136`): `ai[0] == -1` → `vy -= 0.01`, below -0.06
 //! flips `ai[0] = 1`; else `vy += 0.01`, above 0.06 flips `ai[0] = -1`;
 //! the ±0.4 band damps ×0.95.
 //!
-//! Off sand (`:40692-40713`): `vy == 0` (on ground) runs the ±1-band
+//! Off sand (`:41139-41160`): `vy == 0` (on ground) runs the ±1-band
 //! X crawl (`flag121` retargets first); then `vy += 0.3` capped 10 and
 //! `ai[0] = 1` — the fall.
 //!
-//! The tilt tail (`:40714-40722`): `rotation = vy * direction * 0.1`
+//! The tilt tail (`:41161-41169`): `rotation = vy * direction * 0.1`
 //! clamped ±0.2.
 //!
 //! ## RNG order (by construction)
 //!
 //! The arm draws NOTHING: `TargetClosest` is RNG-free
-//! (`NPC.cs:77652-77781`), the tile probes and the velocity maths draw
+//! (`NPC.cs:78605-78736`), the tile probes and the velocity maths draw
 //! nothing, and the two `PlaySound` cues ride the audio seam (the
 //! style75 `sounds` convention — the int overloads 15/4 and 14/542 are
 //! recorded, the pitch draws belong to the sound family). The witness
@@ -84,14 +84,14 @@
 //!
 //! ## FindFrame cases 542-545
 //!
-//! `NPC.cs:74681-74692`: `spriteDirection = direction`; the counter
+//! `NPC.cs:75629-75639`: `spriteDirection = direction`; the counter
 //! increments, wraps at 16, and the row is `(int)(counter / 4)` over
-//! the 4-row sheet (`Main.npcFrameCount[542..545] = 4`, `Main.cs:67138`
-//! — the 540-549 row `7, 13, 4, 4, 4, 4, …`). The live machine is
+//! the 4-row sheet (`Main.npcFrameCount[542..545] = 4`, `Main.cs:2047`
+//! decl / `:2103` the 540-549 row `7, 13, 4, 4, 4, 4, …`). The live machine is
 //! `npc_findframe_extra10` (`FindFrameExtra10Kind::SandShark`);
 //! `shark_find_frame` only adapts that arm to the `(row, counter)` pair
 //! the in-file witness uses.
-#![allow(dead_code)] // wiring deferred — the kind + dispatch arm land with the roster wave
+#![allow(dead_code)] // some helpers are exercised only by the inline witnesses
 
 use crate::bow_launch::safe_normalize;
 use crate::npc::Npc;
@@ -106,7 +106,7 @@ use tr_core::tiledata::{
 use tr_core::World;
 
 /// One of the four type-542..545 `SetDefaults` rows
-/// (`NPC.cs:15912-15971`), verbatim. All four share the box, sounds,
+/// (`NPC.cs:15952-16011`), verbatim. All four share the box, sounds,
 /// value and flags; only the four stat fields differ.
 pub struct SandSharkDefaults {
     pub ty: i32,
@@ -116,9 +116,9 @@ pub struct SandSharkDefaults {
     pub damage: i32,
     pub defense: i32,
     pub life_max: i32,
-    /// `(SoundType, Style)` — `SoundID.NPCHit1` (`SoundID.cs:1257`).
+    /// `(SoundType, Style)` — `SoundID.NPCHit1` (`SoundID.cs:162`).
     pub hit_sound: (i32, i32),
-    /// `(SoundType, Style)` — `SoundID.NPCDeath1` (`SoundID.cs:1315`).
+    /// `(SoundType, Style)` — `SoundID.NPCDeath1` (`SoundID.cs:278`).
     pub death_sound: (i32, i32),
     /// `this.value = 400f` — the C# float field.
     pub value: f32,
@@ -127,7 +127,7 @@ pub struct SandSharkDefaults {
     pub behind_tiles: bool,
 }
 
-/// `NPC.cs:15912-15971` — the four rows in type order.
+/// `NPC.cs:15952-16011` — the four rows in type order.
 pub const SAND_SHARKS: [SandSharkDefaults; 4] = [
     SandSharkDefaults {
         ty: 542,
@@ -191,8 +191,8 @@ pub const SAND_SHARKS: [SandSharkDefaults; 4] = [
     },
 ];
 
-/// `Main.npcFrameCount[542..=545]` = 4 (`Main.cs:67138`, the 540-549
-/// row: `7, 13, 4, 4, 4, 4, …`).
+/// `Main.npcFrameCount[542..=545]` = 4 (`Main.cs:2047` decl, `:2103`
+/// the 540-549 row: `7, 13, 4, 4, 4, 4, …`).
 pub const SAND_SHARK_FRAME_COUNT: u32 = 4;
 
 /// The per-tick environment (the `Style102Env` shape).
@@ -201,10 +201,11 @@ pub struct Style103Env<'a> {
     /// The `Main.player[]` slots as `TargetClosest` sees them.
     pub players: &'a [TargetCandidate],
     /// `Main.player[j].velocity.Y` per slot — the chase gate reads it
-    /// (`:40555`); the parallel-slice seam (the style102 precedent).
+    /// (`:40999`); the parallel-slice seam (the style102 precedent).
     pub players_vy: &'a [f32],
-    /// `Main.remixWorld` — the lunge range 400 → 700 (`:40624-40627`).
-    /// The port has no remix flag; the wiring passes false.
+    /// `Main.remixWorld` — the lunge range 400 → 700 (`:41069-41073`).
+    /// Red from `tr_core::seeds::SeedFlags::REMIX` (`npc.rs`'s
+    /// `axis_style103`), not a hardcoded false.
     pub remix_world: bool,
     /// `Main.EverLastingTicker` for the selection's `targetSetFrame`.
     pub ticker: u64,
@@ -216,7 +217,7 @@ pub struct Style103Outcome {
     /// The `SoundEngine.PlaySound(type, Center, style)` int-overload
     /// cues in C# order — `(type, style, x, y)` (the style75 `sounds`
     /// seam widened with the type): the swim cadence `(15, 4)`
-    /// (`:40581`) and the lunge cry `(14, 542)` (`:40632`). The audio
+    /// (`:41025`) and the lunge cry `(14, 542)` (`:41078`). The audio
     /// family owns the pitch draws.
     pub sounds: Vec<(i32, i32, f32, f32)>,
 }
@@ -243,7 +244,7 @@ fn distance(a: Vec2, b: Vec2) -> f32 {
 /// `Framing.GetTileSafely(x, y)` (`Framing.cs:426-436`) — out-of-world
 /// or null reads an empty tile: the port's `None`. The sand-family
 /// test: `nactive() && (Conversion.Sand || Sandstone || HardenedSand)`
-/// (`:40551`).
+/// (`:40995`).
 fn sand_at(world: &World, x: i32, y: i32) -> bool {
     world.tile(x, y).is_some_and(|t| {
         t.active()
@@ -254,13 +255,13 @@ fn sand_at(world: &World, x: i32, y: i32) -> bool {
     })
 }
 
-/// `ToTileCoordinates` (`Utils.cs:1807-1810`): `(int)v >> 4`.
+/// `ToTileCoordinates` (`Utils.cs:1891-1894`): `(int)v >> 4`.
 fn tile_of(v: Vec2) -> (i32, i32) {
     (v.x as i32 >> 4, v.y as i32 >> 4)
 }
 
 /// The target slot's candidate — the style16 `target_of` fallback. The C#
-/// reads the fixed 256-slot `Main.player` array (`:40555`), so an empty or
+/// reads the fixed 256-slot `Main.player` array (`:40999`), so an empty or
 /// short port slice reads the inactive dummy slot [`NO_TARGET`] instead of
 /// indexing `players[0]` (the `npc_target` seam).
 fn target_of<'a>(npc: &Npc, players: &'a [TargetCandidate]) -> &'a TargetCandidate {
@@ -272,28 +273,28 @@ fn target_of<'a>(npc: &Npc, players: &'a [TargetCandidate]) -> &'a TargetCandida
     players.get(i).unwrap_or(&NO_TARGET)
 }
 
-/// One fixed step of the aiStyle-103 arm (`NPC.cs:40543-40723`), in C#
+/// One fixed step of the aiStyle-103 arm (`NPC.cs:40985-41170`), in C#
 /// order. The caller owns the movement integration after `AI()` (the
 /// rows' `noGravity` is true — the arm's own gravity is the off-sand
 /// fall) and drains [`Style103Outcome`].
 pub fn style103_step(npc: &mut Npc, env: &Style103Env<'_>) -> Style103Outcome {
     let mut out = Style103Outcome::default();
     let (w, h) = npc.size();
-    // `:40545-40548` — the unset facing picks a target first.
+    // `:40987-40990` — the unset facing picks a target first.
     if npc.facing == 0 {
         target_closest(npc, env.world, env.players, true, 103, env.ticker);
     }
-    // `:40549-40551` — the sand gate. The C# `|` is NON-short-circuit;
+    // `:40992-40995` — the sand gate. The C# `|` is NON-short-circuit;
     // both sides are pure reads, so the port's `||` is equivalent.
     let (cx, cy) = (npc.x + w / 2.0, npc.y + h / 2.0);
     let (tx, ty) = tile_of(Vec2::new(cx, cy));
     let in_sand = sand_at(env.world, tx, ty) || npc.wet; // flag120
-    // `:40553` — the no-face retarget (always runs).
+    // `:40997` — the no-face retarget (always runs).
     target_closest(npc, env.world, env.players, false, 103, env.ticker);
-    // `:40554` — targetRect.Center: the XNA INTEGER half-extents.
+    // `:40998` — targetRect.Center: the XNA INTEGER half-extents.
     let r = npc.target_rect;
     let aim = Vec2::new((r.0 + r.2 / 2) as f32, (r.1 + r.3 / 2) as f32);
-    // `:40555-40558` — the chase gate.
+    // `:40999-41002` — the chase gate.
     let p = target_of(npc, env.players);
     let pvy = if npc.target >= 0 && (npc.target as usize) < env.players_vy.len() {
         env.players_vy[npc.target as usize]
@@ -302,7 +303,7 @@ pub fn style103_step(npc: &mut Npc, env: &Style103Env<'_>) -> Style103Outcome {
     };
     let dist = distance(Vec2::new(cx, cy), aim);
     let chase = pvy > -0.1 && !p.dead && dist > 150.0; // flag121
-                                                       // `:40559-40566` — the surfacing cooldown.
+                                                       // `:41003-41010` — the surfacing cooldown.
     if npc.local_ai[0] == -1.0 && !in_sand {
         npc.local_ai[0] = 20.0;
     }
@@ -310,7 +311,7 @@ pub fn style103_step(npc: &mut Npc, env: &Style103Env<'_>) -> Style103Outcome {
         npc.local_ai[0] -= 1.0;
     }
     if in_sand {
-        // `:40569-40582` — the swim cadence.
+        // `:41013-41026` — the swim cadence.
         if npc.sound_delay == 0 {
             let mut cadence = dist / 40.0; // num1408
             if cadence < 10.0 {
@@ -322,19 +323,19 @@ pub fn style103_step(npc: &mut Npc, env: &Style103Env<'_>) -> Style103Outcome {
             npc.sound_delay = cadence as i32;
             out.sounds.push((15, 4, cx, cy));
         }
-        // `:40583` — num1409 = ai[1] is computed and NEVER read (the
+        // `:41027` — num1409 = ai[1] is computed and NEVER read (the
         // documented dead local).
-        // `:40585-40591` — the submerged flag: (Center + (0,24)) two
+        // `:41029-41035` — the submerged flag: (Center + (0,24)) two
         // rows up.
         let (px, py) = tile_of(Vec2::new(cx, cy + 24.0));
         let sand_above = sand_at(env.world, px, py - 2); // flag122
         npc.ai[1] = if sand_above { 1.0 } else { 0.0 };
-        // `:40592-40595` — the lunge charge.
+        // `:41036-41039` — the lunge charge.
         if npc.ai[2] < 30.0 {
             npc.ai[2] += 1.0;
         }
         if chase {
-            // `:40596-40616` — the chase accel + caps.
+            // `:41040-41060` — the chase accel + caps.
             target_closest(npc, env.world, env.players, true, 103, env.ticker);
             npc.vx += npc.facing as f32 * 0.15;
             npc.vy += npc.direction_y as f32 * 0.15;
@@ -350,7 +351,7 @@ pub fn style103_step(npc: &mut Npc, env: &Style103Env<'_>) -> Style103Outcome {
             if npc.vy < -3.0 {
                 npc.vy = -3.0;
             }
-            // `:40617-40622` — the lookahead: Center + unit(v) *
+            // `:41061-41064` — the lookahead: Center + unit(v) *
             // Size.Length()/2 + v. Size.Length() is XNA's f64 root of
             // the f32 sum.
             let v = Vec2::new(npc.vx, npc.vy);
@@ -361,9 +362,9 @@ pub fn style103_step(npc: &mut Npc, env: &Style103Env<'_>) -> Style103Outcome {
             if !blocked && npc.wet {
                 blocked = env.world.tile(ax, ay).is_some_and(|t| t.liquid > 0);
             }
-            // `:40623-40627` — the lunge range (the remix seam).
+            // `:41069-41073` — the lunge range (the remix seam).
             let range = if env.remix_world { 700.0 } else { 400.0 };
-            // `:40628-40637` — the lunge.
+            // `:41074-41083` — the lunge.
             if !blocked
                 && math_sign(npc.vx) == npc.facing
                 && dist < range
@@ -383,13 +384,13 @@ pub fn style103_step(npc: &mut Npc, env: &Style103Env<'_>) -> Style103Outcome {
                 npc.vy = d.y * n * 12.0;
             }
         } else {
-            // `:40641-40646` — the collideX flip.
+            // `:41088-41093` — the collideX flip.
             if npc.collide_x {
                 npc.vx *= -1.0;
                 npc.facing *= -1;
                 npc.net_update = true;
             }
-            // `:40647-40653` — the collideY flip (the ai[0] write is
+            // `:41094-41100` — the collideY flip (the ai[0] write is
             // overwritten by the bob below — verbatim).
             if npc.collide_y {
                 npc.net_update = true;
@@ -397,19 +398,19 @@ pub fn style103_step(npc: &mut Npc, env: &Style103Env<'_>) -> Style103Outcome {
                 npc.direction_y = math_sign(npc.vy);
                 npc.ai[0] = npc.direction_y as f32;
             }
-            // `:40654-40659` — the X cruise + the ±6 damp.
+            // `:41101-41106` — the X cruise + the ±6 damp.
             let cruise_cap = 6.0; // num1411
             npc.vx += npc.facing as f32 * 0.1;
             if npc.vx < 0.0 - cruise_cap || npc.vx > cruise_cap {
                 npc.vx *= 0.95;
             }
-            // `:40660-40667` — the bob direction from the sand above.
+            // `:41107-41114` — the bob direction from the sand above.
             if sand_above {
                 npc.ai[0] = -1.0;
             } else {
                 npc.ai[0] = 1.0;
             }
-            // `:40668-40685` — the Y bob.
+            // `:41115-41132` — the Y bob.
             let bob_band = 0.06; // num1412
             let bob_accel = 0.01; // num1413
             if npc.ai[0] == -1.0 {
@@ -423,13 +424,13 @@ pub fn style103_step(npc: &mut Npc, env: &Style103Env<'_>) -> Style103Outcome {
                     npc.ai[0] = -1.0;
                 }
             }
-            // `:40686-40689` — the ±0.4 damp.
+            // `:41133-41136` — the ±0.4 damp.
             if npc.vy > 0.4 || npc.vy < -0.4 {
                 npc.vy *= 0.95;
             }
         }
     } else {
-        // `:40694-40706` — the grounded crawl.
+        // `:41141-41152` — the grounded crawl.
         if npc.vy == 0.0 {
             if chase {
                 target_closest(npc, env.world, env.players, true, 103, env.ticker);
@@ -440,14 +441,14 @@ pub fn style103_step(npc: &mut Npc, env: &Style103Env<'_>) -> Style103Outcome {
                 npc.vx *= 0.95;
             }
         }
-        // `:40707-40712` — the fall.
+        // `:41154-41159` — the fall.
         npc.vy += 0.3;
         if npc.vy > 10.0 {
             npc.vy = 10.0;
         }
         npc.ai[0] = 1.0;
     }
-    // `:40714-40722` — the tilt tail.
+    // `:41161-41169` — the tilt tail.
     npc.rotation = npc.vy * npc.facing as f32 * 0.1;
     if npc.rotation < -0.2 {
         npc.rotation = -0.2;
@@ -458,7 +459,7 @@ pub fn style103_step(npc: &mut Npc, env: &Style103Env<'_>) -> Style103Outcome {
     out
 }
 
-/// `NPC.FindFrame` cases 542-545 (`NPC.cs:74681-74692`) — a `(frame_row,
+/// `NPC.FindFrame` cases 542-545 (`NPC.cs:75629-75639`) — a `(frame_row,
 /// frameCounter)` adapter over the live `npc_findframe_extra10` arm
 /// (`FindFrameExtra10Kind::SandShark`), kept for the in-file witness. The
 /// counter wraps at 16; the row is `(int)(counter/4)` over the 4-row sheet.
@@ -533,7 +534,7 @@ mod tests {
         World::new("t".into(), 400, 300)
     }
 
-    /// `NPC.cs:15912-15971` — the four rows, field by field.
+    /// `NPC.cs:15952-16011` — the four rows, field by field.
     #[test]
     fn w4_d33_s103_the_defaults_rows() {
         let stats = [
@@ -556,7 +557,7 @@ mod tests {
         assert_eq!(SAND_SHARK_FRAME_COUNT, 4);
     }
 
-    /// `:40550-40551` + `:40692-40713` — the sand gate splits the
+    /// `:40994-40995` + `:41139-41160` — the sand gate splits the
     /// machine: in sand the swim cadence fires (soundDelay 0 → the
     /// clamped Distance/40 + the (15,4) cue); off sand the 0.3 fall
     /// runs and ai[0] = 1.
@@ -602,7 +603,7 @@ mod tests {
         assert_eq!(n.vx, 0.1);
     }
 
-    /// `:40555-40558` — the chase gate: the target's vy > -0.1, alive,
+    /// `:40999-41002` — the chase gate: the target's vy > -0.1, alive,
     /// Distance > 150. A falling target (vy -1) or a near one (≤150)
     /// cruises instead.
     #[test]
@@ -647,7 +648,7 @@ mod tests {
         assert_eq!(n.vx, 0.1, "the near cruise");
     }
 
-    /// `:40628-40637` — the lunge: charged (ai[2] ≥ 30), aimed with the
+    /// `:41074-41083` — the lunge: charged (ai[2] ≥ 30), aimed with the
     /// sign, in range, unblocked (the lookahead tile is air) → the
     /// speed-12 leap at aim+(0,-80), ai[2] = -30, the (14,542) cry and
     /// the -1 marker. The desert world blocks it (the lookahead is
@@ -703,7 +704,7 @@ mod tests {
         assert!(!out.sounds.iter().any(|&(t, s, _, _)| (t, s) == (14, 542)));
     }
 
-    /// `:40559-40566` — the surfacing cooldown: the -1 marker off sand
+    /// `:41003-41010` — the surfacing cooldown: the -1 marker off sand
     /// re-arms to 20, then counts down each tick; in sand it stays.
     #[test]
     fn w4_d33_s103_the_surfacing_cooldown() {
@@ -735,7 +736,7 @@ mod tests {
         assert_eq!(n.local_ai[0], -1.0, "the marker survives in sand");
     }
 
-    /// `:40641-40667` — the cruise flips: collideX negates vx AND the
+    /// `:41088-41114` — the cruise flips: collideX negates vx AND the
     /// facing (+netUpdate); collideY negates vy and writes directionY —
     /// then the bob overwrites ai[0] from the sand-above flag (the
     /// verbatim overwrite).
@@ -776,7 +777,7 @@ mod tests {
         assert!((n.vx - (-2.1)).abs() < 1e-5);
     }
 
-    /// `:40714-40722` — the tilt tail: vy * direction * 0.1 clamped
+    /// `:41161-41169` — the tilt tail: vy * direction * 0.1 clamped
     /// ±0.2.
     #[test]
     fn w4_d33_s103_the_tilt_clamps() {
@@ -801,7 +802,7 @@ mod tests {
         assert_eq!(n.rotation, -0.2);
     }
 
-    /// `NPC.cs:74681-74692` — the 16-tick counter over the 4-row sheet:
+    /// `NPC.cs:75629-75639` — the 16-tick counter over the 4-row sheet:
     /// row = (int)(counter/4), the wrap at 16 zeroes both.
     #[test]
     fn w4_d33_s103_the_find_frame_rows() {

@@ -1,5 +1,5 @@
 //! The save files' wall-clock seam — .NET `DateTime` ticks / `ToBinary`
-//! (`WorldFile.cs:1250-1251`, `Player.cs:54909`, `LoadPlayer:55098`).
+//! (`WorldFile.cs:1267-1268`, `Player.cs:55632`, `LoadPlayer:55822`).
 //!
 //! .NET ticks are 100 ns units since 0001-01-01T00:00:00; the Unix epoch sits
 //! at tick 621355968000000000. `DateTime.ToBinary` (the form both file formats
@@ -7,7 +7,7 @@
 //! (bit 62 set), `Local` = `10` (bit 63 set, ticks offset-adjusted),
 //! `Unspecified` = `00`. The port owns no time zone database, so every stamp
 //! it writes is **Utc** — `CreationTime`'s C# source is `DateTime.Now`
-//! (`WorldFile.CreateMetadata:600`, kind Local); the port's Utc stand-in is a
+//! (`WorldFile.CreateMetadata:604`, kind Local); the port's Utc stand-in is a
 //! documented deviation (ANALYSIS "The save files' wall clock"). Reads mask
 //! the kind bits off (`DateTime.FromBinary`'s Utc arm); a Local-kind value
 //! from a foreign file is read as its stored ticks without the offset
@@ -39,8 +39,8 @@ pub fn from_binary_ticks(binary: i64) -> i64 {
     binary & !KIND_MASK
 }
 
-/// `DateTime.UtcNow.ToBinary()` right now (`WorldFile.cs:1251`,
-/// `Player.cs:54909`). A clock before the Unix epoch reads as the epoch
+/// `DateTime.UtcNow.ToBinary()` right now (`WorldFile.cs:1268`,
+/// `Player.cs:55632`). A clock before the Unix epoch reads as the epoch
 /// (the port's floor — no file format can carry a negative stamp meaningfully).
 pub fn utc_now_binary() -> i64 {
     let now = SystemTime::now()
@@ -50,7 +50,7 @@ pub fn utc_now_binary() -> i64 {
 }
 
 /// `File.GetLastWriteTimeUtc(path).ToBinary()` — the load-side fallbacks
-/// (`WorldFile.cs:317`, `Player.cs:55098`). `GetLastWriteTimeUtc` returns a
+/// (`WorldFile.cs:321`, `Player.cs:55822`). `GetLastWriteTimeUtc` returns a
 /// Utc-kind DateTime, so the stamp carries bit 62. `None` when the file's
 /// mtime cannot be read.
 pub fn file_mtime_binary(path: &Path) -> Option<i64> {
@@ -60,7 +60,7 @@ pub fn file_mtime_binary(path: &Path) -> Option<i64> {
 }
 
 /// `File.GetCreationTime(path).ToBinary()` — the pre-141 `.wld` fallback
-/// (`WorldFile.cs:713-723`). `GetCreationTime` returns a Local-kind DateTime;
+/// (`WorldFile.cs:733`). `GetCreationTime` returns a Local-kind DateTime;
 /// the port's Utc stand-in matches [`utc_now_binary`]'s documented deviation.
 /// `None` when the platform/filesystem does not expose a creation time.
 pub fn file_created_binary(path: &Path) -> Option<i64> {

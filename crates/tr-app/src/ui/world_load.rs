@@ -18,10 +18,11 @@
 //! `Main.gameTips` (`:117-118`) is research/19 M3.
 //! SOUND CENSUS (W4-g24 FINAL, research/146 §4): the screen's ONE audible
 //! cue is `Update`'s Inventory-abort `PlaySound(11)`
-//! (`UIWorldLoad.cs:57`) — landed in `session.rs::world_load_queue_abort`
-//! (`Menu_Close`, once per queue via the `!QueuedAbort` gate; the pure
-//! `queue_abort_on_inventory` below returns the edge, the caller owns the
-//! play). The bar itself (`UIGenProgressBar`) is CUE-LESS — zero
+//! (`UIWorldLoad.cs:57`) — landed whole in
+//! `session.rs::world_load_queue_abort` (`Menu_Close`, once per queue via the
+//! `!QueuedAbort` gate; that arm also owns the `CurrentController != null`
+//! job gate and the flag write, so this module carries no abort queuer).
+//! The bar itself (`UIGenProgressBar`) is CUE-LESS — zero
 //! `PlaySound` in the element; the F5 arm (`:50-53`) opens `UIWorldGenDebug`
 //! which is ALSO cue-less (f23's pass-icons/debug-elements ports carry no
 //! sound sites) and stays DEBUG-DEFERRED. The generation-start 10
@@ -319,19 +320,6 @@ impl WorldLoadState {
         self.message_top = self.bar_top - 70.0;
     }
 
-    /// `Update`'s Inventory-abort arm (`UIWorldLoad.cs:54-58`): the trigger
-    /// queues the abort once (the `!QueuedAbort` gate) and plays legacy
-    /// sound 11. Returns whether the abort was newly queued so the caller
-    /// owns the `SoundEngine.PlaySound(11)` side effect.
-    pub(crate) fn queue_abort_on_inventory(&mut self, inventory_trigger: bool) -> bool {
-        if inventory_trigger && !self.queued_abort {
-            self.queued_abort = true;
-            true
-        } else {
-            false
-        }
-    }
-
     /// `Draw`'s progress latch (`UIWorldLoad.cs:69`): `_progress =
     /// WorldGenerator.CurrentGenerationProgress`. `None` hides the screen
     /// (`:70-73` — `base.Draw` only runs when the snapshot exists).
@@ -493,7 +481,13 @@ pub(crate) fn draw(
 /// `UIGenProgressBar.DrawSelf`'s sprite half (`UIGenProgressBar.cs:70-84`):
 /// the two `DrawFilling2` bars, then the outer frame + the lower strip.
 fn draw_bar(r: &mut SpriteRenderer, lookups: &assets::Lookups, rect: [f32; 4], frame: GenBarFrame) {
-    let (x, y) = (rect[0], rect[1]);
+    // C# truncates the bar origin at every use: `DrawFilling2` casts each
+    // `(int)topLeft.X/Y` (`:131-133`) and the frame comes from
+    // `GetDimensions().ToRectangle()` (`:81-82`, `(int)` on X/Y). An odd
+    // screen width puts X at `(screenW - 612) / 2 = N.5`, which the source
+    // snaps DOWN, so truncate once here (`.trunc()` == `(int)` for these
+    // non-negative coords) and let the integer offsets stay integral.
+    let (x, y) = (rect[0].trunc(), rect[1].trunc());
     // `:74-78` — the long bar: filled = the evil colour, separator =
     // Lerp(color, Black, 0.5), empty = (48,48,48). DrawFilling2 at
     // topLeft + (20,40), height 16, total 570.
@@ -760,18 +754,6 @@ mod tests {
         assert_eq!(state.message_top, 300.0);
     }
 
-    /// The Inventory-abort arm (`:54-58`): queues once, the sound fires once
-    /// (the return value), a held trigger does not re-queue.
-    #[test]
-    fn inventory_trigger_queues_abort_once() {
-        let mut state = WorldLoadState::new();
-        assert!(!state.queue_abort_on_inventory(false));
-        assert!(!state.queued_abort);
-        assert!(state.queue_abort_on_inventory(true));
-        assert!(state.queued_abort);
-        assert!(!state.queue_abort_on_inventory(true));
-    }
-
     /// `Draw`'s null gate (`:69-73`) and `DrawSelf`'s zero defaults
     /// (`:78-80`): no snapshot -> nothing draws, the bar still receives
     /// (0, 0) when DrawSelf runs.
@@ -809,7 +791,9 @@ mod tests {
         crate::lang::init(tr_core::localization::GameCulture::English);
         let mut state = WorldLoadState::new();
         state.set_progress(Some(progress(0.5, 0.25, "Generating")));
-        state.queue_abort_on_inventory(true);
+        // The flag is written by `session.rs::world_load_queue_abort` (the C#
+        // arm's whole body); `DrawSelf` only reads it (`:86`).
+        state.queued_abort = true;
         let text = state.draw_self_message(WorldLoadFlags::default());
         assert_eq!(text, crate::lang::text("UI.Canceling"));
         assert!(!text.is_empty());

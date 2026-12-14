@@ -224,10 +224,11 @@ impl HitTile {
     /// other slot bubbles up to order[1]. The C# then writes
     /// `order[1] = tileId` unconditionally (`:236`), so a found slot that
     /// already sits at order[0] is duplicated to order[1]; the port mirrors
-    /// that. Only the unreachable not-found walk (`num > MAX_HITTILES`) is
-    /// skipped — its C# bubble would read `order[501]` out of bounds, and
-    /// `AddDamage` only ever sorts a slot `HitObject` returned, which is
-    /// always present in `order`.
+    /// that. The unreachable not-found walk is not skipped: with `num =
+    /// MAX_HITTILES + 1` the bubble reads and writes `order[501]` and panics,
+    /// exactly like the C# `IndexOutOfRange` at `HitTile.cs:229-231`. The
+    /// branch cannot run because `AddDamage` only ever sorts a slot
+    /// `HitObject` returned, which is always present in `order`.
     fn sort_slots(&mut self, tile_id: usize) {
         if tile_id == self.buffer_location {
             self.buffer_location = self.order[MAX_HITTILES];

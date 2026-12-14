@@ -28,8 +28,10 @@
 //! * `world_surface` defaults to +infinity, which is treated as "not
 //!   configured yet": the altitude gate in `GetWindCycle` is skipped until the
 //!   caller supplies `Main.worldSurface`.
-//! * The C# wind counters are `double`; the public counter helper uses `f32` as
-//!   specified. This only loses fractional phase after very long sessions.
+//! * The C# wind counters are `double`; the port's counters stay `f32`, but
+//!   [`advance_phase`] folds the integer part away at [`COUNTER_WRAP`], so only
+//!   the fractional phase (all `cycle`'s `cos` reads) is carried and the f32
+//!   ULP never stalls the sway (a17-wind-01-2).
 //!
 //! There is no `windSpeedSet` in the 1.4.5.8 decompile; the second persistent
 //! counter used by the walk is `Main.extremeWindCounter` (`Main.cs:1269`,
@@ -44,10 +46,18 @@ const WIND_TAU: f64 = 6.283_185_482_025_146_5;
 const GRASS_PERIOD: f32 = 180.0;
 const TREE_PERIOD: f32 = 240.0;
 
+/// f32 phase cap for the sway counters: `advance_*` folds the counter back
+/// into `[0, 1)` once it passes this mark. The C# keeps the counters in
+/// `double`, so they never stall; an f32 counter at >= 2^19 has a ULP bigger
+/// than the largest per-tick increment (5/180), and `+=` would then round back
+/// to the same value and freeze the sway for good (a17-wind-01-2). At 1024
+/// the ULP is ~1.2e-4, far below the smallest increment, and only the
+/// fractional phase reaches `cycle`'s `cos`, so the fold is exact.
+const COUNTER_WRAP: f32 = 1024.0;
+
 /// `Main.WindSpeedCurrent` / `Main.WindSpeedTarget` / `Main.windCounter` /
 /// `Main.extremeWindCounter` plus the state `GetWindCycle` needs from the world.
 use crate::rng::Xorshift64;
-use crate::tiledata::TileSet;
 use crate::world::World;
 
 #[derive(Clone, Debug)]
@@ -99,7 +109,7 @@ pub struct Wind {
     pub storming: bool,
     /// `TileDrawing._windGrid` (`TileDrawing.cs:114`, S1-G-8): the player-
     /// moved gust grid the push family reads. The `Update` chain rides the
-    /// frame's sway-counter pass (`TileDrawing.cs:377-378`).
+    /// frame's sway-counter pass (`TileDrawing.cs:382-383`).
     pub wind_grid: WindGrid,
 }
 
@@ -280,13 +290,21 @@ impl Wind {
                 if !strong_wind && self.speed_target.abs() > 0.35 {
                     self.speed_target = 0.35 * self.speed_target.signum();
                 }
-                if self.speed_target.abs() > 0.3 {
+                // `if ((double)Math.Abs(windSpeedTarget) > 0.3)` (`:60561-60570`):
+                // the C# widens the f32 target to double before comparing, so the
+                // literals are the doubles 0.3 / 0.5 / 0.7. An f32-to-f32 compare
+                // would use their f32 neighbours instead — `0.3f32` widens to
+                // 0.30000001192092896 (> 0.3), and `0.7f32` is 0.699999988079071,
+                // so the extreme arms (and their RNG draws) would be skipped at
+                // exactly 0.3f32 / 0.7f32.
+                let abs_target = f64::from(self.speed_target.abs());
+                if abs_target > 0.3 {
                     self.extreme_counter += self.rng.range(5, 11);
                 }
-                if self.speed_target.abs() > 0.5 {
+                if abs_target > 0.5 {
                     self.extreme_counter += self.rng.range(10, 21);
                 }
-                if self.speed_target.abs() > 0.7 {
+                if abs_target > 0.7 {
                     self.extreme_counter += self.rng.range(15, 31);
                 }
             } else {
@@ -423,14 +441,24 @@ impl Wind {
 /// `num = Utils.GetLerpValue(0.08, 1.2, |Main.WindForVisuals|, clamped)`.
 pub fn advance_counter(counter: &mut f32, wind_speed: f32) {
     let num = visual_wind_amount(wind_speed);
-    *counter += 1.0 / GRASS_PERIOD + 1.0 / GRASS_PERIOD * num * 4.0;
+    advance_phase(counter, 1.0 / GRASS_PERIOD + 1.0 / GRASS_PERIOD * num * 4.0);
 }
 
 /// `TileDrawing.Update`, tree-canopy counter (`TileDrawing.cs:372`):
 /// `counter += 1/240 + 1/240 * num * 2`, same `num` as [`advance_counter`].
 pub fn advance_tree_counter(counter: &mut f32, wind_speed: f32) {
     let num = visual_wind_amount(wind_speed);
-    *counter += 1.0 / TREE_PERIOD + 1.0 / TREE_PERIOD * num * 2.0;
+    advance_phase(counter, 1.0 / TREE_PERIOD + 1.0 / TREE_PERIOD * num * 2.0);
+}
+
+/// Add one tick's counter increment, folding the integer part away at
+/// [`COUNTER_WRAP`] so the f32 phase cannot stall (a17-wind-01-2).
+#[inline]
+fn advance_phase(counter: &mut f32, delta: f32) {
+    *counter += delta;
+    if *counter >= COUNTER_WRAP {
+        *counter %= 1.0;
+    }
 }
 
 /// `Utils.GetLerpValue(0.08f, 1.2f, |Main.WindForVisuals|, clamped: true)`.
@@ -491,7 +519,7 @@ pub struct WindTime {
 /// `GetWindTime` and convert the decay into the sway push. The lookup wraps
 /// the grid modulo its size (`:43`), so a cell read always lands — the grid
 /// only has to cover the screen for the stamps to be coherent
-/// (`TileDrawing.cs:7773-7778`'s `SetSize(lastTileX - firstTileX, ...)`).
+/// (`TileDrawing.cs:7926-7930`'s `SetSize(lastTileX - firstTileX, ...)`).
 #[derive(Clone, Debug)]
 pub struct WindGrid {
     grid: Vec<WindCoord>,
@@ -609,7 +637,7 @@ fn cs_sign(value: f32) -> i32 {
     }
 }
 
-/// `Collision.GetTilesIn` (`Collision.cs:4350-4372`): every tile the pixel
+/// `Collision.GetTilesIn` (`Collision.cs:4381-4401`): every tile the pixel
 /// rect overlaps, clamped to `maxTilesX - 1` / `maxTilesY - 40` — the
 /// `Main.tile[i, j] != null` filter is the port's in-bounds check.
 pub fn get_tiles_in(
@@ -693,7 +721,7 @@ impl Wind {
         }
     }
 
-    /// `TileDrawing.GetWindGridPush` (`TileDrawing.cs:8554-8563`): the
+    /// `TileDrawing.GetWindGridPush` (`TileDrawing.cs:8738-8746`): the
     /// triangle push over the `pushAnimationTimeTotal` window — the rise in
     /// the second half, the fall in the first, signed by the recorded
     /// direction.
@@ -716,7 +744,7 @@ impl Wind {
         }
     }
 
-    /// `TileDrawing.GetWindGridPush2Axis` (`TileDrawing.cs:8565-8578`): the
+    /// `TileDrawing.GetWindGridPush2Axis` (`TileDrawing.cs:8748-8761`): the
     /// same triangle on both axes.
     pub fn get_wind_grid_push_2axis(
         &self,
@@ -741,7 +769,7 @@ impl Wind {
         }
     }
 
-    /// `TileDrawing.GetWindGridPushComplex` (`TileDrawing.cs:8580-8607`):
+    /// `TileDrawing.GetWindGridPushComplex` (`TileDrawing.cs:8763-8779`):
     /// the `loops` saw-tooth push over one window, optionally flipping the
     /// direction every other loop.
     pub fn get_wind_grid_push_complex(
@@ -1104,8 +1132,9 @@ mod tests {
             );
         }
 
-        // 420 ticks at full sway add 420 * (6/420) = 6 — the flower's cycle is
-        // six times slower than the grass one at the same wind.
+        // 420 ticks at full sway add 420 * (6/420) = 6; the grass counter adds
+        // 5/180 per tick, so the flower's 70-tick period is ≈1.94× the grass
+        // 36-tick period at the same wind (`TileDrawing.cs:378-379`).
         let mut counter = 0.0_f32;
         for _ in 0..420 {
             advance_sunflower_counter(&mut counter, 1.2);
@@ -1184,7 +1213,7 @@ mod tests {
         assert!(wind.in_a_place_with_wind(&w, -1, 10, 2, 1), "the skip arm");
         // Below the surface line the height gate refuses first.
         assert!(!wind.in_a_place_with_wind(&w, -1, 100, 2, 1), "the height gate");
-        // An in-world liquid cell still refuses (`:86875`).
+        // An in-world liquid cell still refuses (`WorldGen.cs:88471`).
         let i = w.index(0, 10);
         w.tiles[i].liquid = 1;
         assert!(!wind.in_a_place_with_wind(&w, -1, 10, 2, 1), "the liquid refusal");
@@ -1363,13 +1392,13 @@ mod tests {
         // Fully out of bounds on x: every cell skipped -> still passes.
         assert!(w.in_a_place_with_wind(&world, 25, 10, 2, 5));
 
-        // An in-world liquid cell still refuses (`:86875`).
+        // An in-world liquid cell still refuses (`WorldGen.cs:88471`).
         world.tile_mut(5, 10).unwrap().liquid = 10;
         assert!(!w.in_a_place_with_wind(&world, 4, 10, 2, 1));
         world.tile_mut(5, 10).unwrap().liquid = 0;
 
         // An in-world wind-blocking wall still refuses; an AllowsWind wall
-        // (150) does not (`WallID.Sets.AllowsWind`, `:86875`).
+        // (150) does not (`WallID.Sets.AllowsWind`, `WorldGen.cs:88471`).
         world.tile_mut(5, 10).unwrap().wall = 1; // blocks
         assert!(!w.in_a_place_with_wind(&world, 5, 10, 1, 1));
         world.tile_mut(5, 10).unwrap().wall = 150; // allows wind
@@ -1381,28 +1410,17 @@ mod tests {
     }
 }
 
-/// `TileID.Sets.SwaysInWindBasic` (`TileID.cs:549`): the 1x1 tiles drawn by
-/// `TileDrawing.DrawGrass` with the grass wind counter
+/// `TileID.Sets.SwaysInWindBasic` (`TileID.cs:273`, read by
+/// `TileDrawing.DrawGrass` at `TileDrawing.cs:7861`): the 1x1 tiles drawn with
+/// the grass wind counter
 /// (`{ 3, 20, 24, 61, 703, 71, 73, 74, 83, 84, 110, 113, 201, 227, 529, 590,
-/// 595, 615, 624, 700, 656, 701, 637 }`). Hand-transcribed — the tiledata
-/// generator is due its own regeneration pass; the test below asserts every
-/// listed id.
-pub static SWAYS_IN_WIND_BASIC: TileSet = TileSet::from_words(&[
-    0x2000_0000_0110_0008,
-    0x0002_4000_0018_0680,
-    0x0000_0000_0000_0000,
-    0x0000_0008_0000_0200,
-    0x0000_0000_0000_0000,
-    0x0000_0000_0000_0000,
-    0x0000_0000_0000_0000,
-    0x0000_0000_0000_0000,
-    0x0000_0000_0002_0000,
-    0x2001_0080_0008_4000,
-    0xb000_0000_0001_0000,
-    0x0000_0000_0000_0000,
-]);
+/// 595, 615, 624, 700, 656, 701, 637 }`). Re-exported from the generator's
+/// `tiledata::SET_SWAYS_IN_WIND_BASIC`, so the drawing path and the test oracle
+/// read the C#-generated table itself instead of a second hand transcription
+/// that could drift.
+pub use crate::tiledata::SET_SWAYS_IN_WIND_BASIC as SWAYS_IN_WIND_BASIC;
 
-/// `WallID.Sets.AllowsWind` (`WallID.cs:95`): walls that do not block the wind
+/// `WallID.Sets.AllowsWind` (`WallID.cs:54`): walls that do not block the wind
 /// (`{ 0, 150, 138, 145, 107, 152, 140, 139, 141, 106, 245, 315, 317 }`).
 pub fn wall_allows_wind(wall: u16) -> bool {
     matches!(
@@ -1447,14 +1465,14 @@ pub fn leaf_frequency(wind_speed: f32) -> i32 {
 /// `counter += 1/420 + 1/420 * num * 5`.
 pub fn advance_sunflower_counter(counter: &mut f32, wind_speed: f32) {
     let num = visual_wind_amount(wind_speed);
-    *counter += 1.0 / 420.0 + 1.0 / 420.0 * num * 5.0;
+    advance_phase(counter, 1.0 / 420.0 + 1.0 / 420.0 * num * 5.0);
 }
 
 /// `TileDrawing.Update`'s vine counter (`TileDrawing.cs:375`):
 /// `counter += 1/120 + 1/120 * num * 0.4000000059604645`.
 pub fn advance_vine_counter(counter: &mut f32, wind_speed: f32) {
     let num = visual_wind_amount(wind_speed);
-    *counter += 1.0 / 120.0 + 1.0 / 120.0 * num * 0.400_000_005_960_464_5;
+    advance_phase(counter, 1.0 / 120.0 + 1.0 / 120.0 * num * 0.400_000_005_960_464_5);
 }
 
 #[cfg(test)]
@@ -1462,6 +1480,10 @@ mod set_tests {
     use super::*;
     use crate::wind::leaf_frequency;
 
+    /// The `IDS` literal below is `TileID.Sets.SwaysInWindBasic`
+    /// (`TileID.cs:273`) transcribed once from the C#; `SWAYS_IN_WIND_BASIC` is
+    /// the generator's `tiledata::SET_SWAYS_IN_WIND_BASIC`, so this asserts the
+    /// generated table against the source list instead of a copy against a copy.
     #[test]
     fn sways_in_wind_basic_matches_the_csharp_list() {
         const IDS: [u16; 23] = [
@@ -1476,6 +1498,24 @@ mod set_tests {
         }
     }
 
+    /// `WallID.Sets.AllowsWind` (`WallID.cs:54`): the table-driven witness over
+    /// every id of the C# set — 0 plus the twelve fence walls — and the
+    /// `Factory.CreateBoolSet` default for the blockers the refusal tests lean
+    /// on (1 = stone wall, 2 / 63). `in_a_place_with_wind` gets one case per
+    /// class in the tests above (`wall = 1` refuses, `wall = 150` passes).
+    #[test]
+    fn wall_allows_wind_matches_the_csharp_set() {
+        const ALLOWS: [u16; 13] = [
+            0, 150, 138, 145, 107, 152, 140, 139, 141, 106, 245, 315, 317,
+        ];
+        for id in ALLOWS {
+            assert!(wall_allows_wind(id), "wall {id} must allow wind");
+        }
+        for id in [1u16, 2, 63, 4, 5, 16, 21, 30, 69, 100, 200, 300, 400] {
+            assert!(!wall_allows_wind(id), "wall {id} must block wind");
+        }
+    }
+
     #[test]
     fn leaf_frequency_table_matches_the_source() {
         assert_eq!(leaf_frequency(0.0), 2000 * 7);
@@ -1486,7 +1526,7 @@ mod set_tests {
         assert_eq!(leaf_frequency(1.5), 10 * 7);
     }
 
-    /// S1-G-8's gust sequence test (`TileDrawing.cs:8554-8563` +
+    /// S1-G-8's gust sequence test (`TileDrawing.cs:8738-8746` +
     /// `WindGrid.cs:41-71`): a right-moving player stamps `(5, 5)` with
     /// direction `(+1, 0)`; the 20-tick 0.35 push is the rise/fall triangle
     /// — the fall half peaks at the window's midpoint and expires at 0.
@@ -1572,7 +1612,29 @@ mod set_tests {
             (160.0, 90.0),
         );
         let t = wind.wind_grid.get_wind_time(10, 20, 20);
-        assert!(t.time_left < 3, "no fresh stamp landed");
+        assert_eq!(
+            (t.time_left, t.direction_x, t.direction_y),
+            (1, 1, -1),
+            "the off-camera gate stamped nothing: the cell keeps the previous \
+             tick's stamp (1 tick decayed, direction (+1, -1)) — a fresh stamp \
+             would read time_left 0 and re-write the direction"
+        );
+        // Positive control beside the negative one: the same player, same
+        // tick, camera back over the hitbox DOES stamp (`time_left == 0`).
+        wind.scan_player(
+            &world,
+            top_left,
+            bottom_right,
+            (3.0, 0.0),
+            camera,
+            (1600.0, 900.0),
+        );
+        let t = wind.wind_grid.get_wind_time(10, 20, 20);
+        assert_eq!(
+            (t.time_left, t.direction_x, t.direction_y),
+            (0, 1, 0),
+            "an on-camera player stamps this tick"
+        );
     }
 
     /// `WindGrid.GetWindTime`'s modulo lookup (`WindGrid.cs:43`): a read
@@ -1608,7 +1670,7 @@ mod set_tests {
         );
     }
 
-    /// `TileDrawing.GetWindGridPushComplex` (`TileDrawing.cs:8580-8607`):
+    /// `TileDrawing.GetWindGridPushComplex` (`TileDrawing.cs:8763-8779`):
     /// the `loops` saw-tooth with the per-loop direction flip.
     #[test]
     fn the_complex_push_flips_direction_per_loop() {
@@ -1617,15 +1679,19 @@ mod set_tests {
         for _ in 0..10 {
             wind.wind_grid.update();
         }
-        // Stamp at tick 10, then tick 15: time_left 5 of a 60 window →
-        // num = 5/60, num2 = 0 (5/60*3 = 0.25 → int 0), num3 = 0.25
-        // (≤ 0.5 → the rise arm).
+        // Stamp at tick 10, then read at tick 40: time_left 30 of a 60 window →
+        // num = 30/60, num2 = (30/60*3 = 1.5 → int 1, odd so the flip fires),
+        // num3 = 0.5 (not > 0.5 → the rise arm); the flipped push is
+        // 0.5 * 1.26 * (-1) * (3 - 1) = -1.26 (`TileDrawing.cs:8769-8778`).
         wind.wind_grid.set_wind_time(2, 2, 1, 0);
-        for _ in 0..5 {
+        for _ in 0..30 {
             wind.wind_grid.update();
         }
         let push = wind.get_wind_grid_push_complex(2, 2, 60, 1.26, 3, true);
-        assert!((push - 0.25 * 1.26 * 1.0 * 3.0).abs() < 1e-5, "push {push}");
+        assert!(
+            (push - (0.5 * 1.26 * -1.0 * 2.0)).abs() < 1e-5,
+            "push {push} (the odd num2 must negate)"
+        );
     }
 }
 
@@ -1646,7 +1712,17 @@ mod rng_probe {
             counts[r as usize] += 1;
         }
         let small = counts[0..13].iter().sum::<u32>();
-        eprintln!("small(<13)={} large(>=13)={}", small, 3000 - small);
-        eprintln!("counts: {:?}", &counts[..15]);
+        // The calm branch is `rand.Next(30) < 13` (`Main.cs:60537`), i.e.
+        // 13/30 = 1300 of the 3000 rolls (measured 1346 for this seed). The
+        // band is ~7 sigma wide, so it pins the split without being
+        // seed-fragile; the per-bucket floor catches a skewed tail.
+        assert!(
+            (1100..=1500).contains(&small),
+            "P(rand.Next(30) < 13) ~ 13/30 of 3000, got {small}"
+        );
+        assert!(
+            counts.iter().all(|&c| c > 40),
+            "every tier bucket ~100 of 3000, counts: {counts:?}"
+        );
     }
 }

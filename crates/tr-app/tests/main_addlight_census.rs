@@ -3,12 +3,12 @@
 //! The full-file census (W4-f9 `c2740784`, re-derived independently here)
 //! finds EXACTLY FIVE `Lighting.AddLight` call sites in `Main.cs` — all in
 //! `DrawProj`'s grapple-chain draws:
-//! * `:29016/29020/29024/29028` — the type-332 Christmas-hook chain's four
-//!   rotating colour rows (`num112` 0..3, wrap at `:29039-29043`), anchored
-//!   `(int)vector19.X / 16` — truncate the coordinate FIRST (`:29012-29013`).
-//! * `:29186` — the type-488 Illuminant-hook chain's per-stepped-link light,
+//! * `:29754/29758/29762/29766` — the type-332 Christmas-hook chain's four
+//!   rotating colour rows (`num111` 0..3, wrap at `:29779-29782`), anchored
+//!   `(int)vector19.X / 16` — truncate the coordinate FIRST (`:29750-29751`).
+//! * `:29927` — the type-488 Illuminant-hook chain's per-stepped-link light,
 //!   via the `AddLight(Vector2, …)` overload's QUOTIENT anchor
-//!   `(int)(position.X / 16f)` (`Lighting.cs:140-143`).
+//!   `(int)(position.X / 16f)` (`Lighting.cs:144-147`).
 //!
 //! All five are ported by W4-e8's `tile_lights.rs`
 //! (`christmas_hook_chain_lights` / `illuminant_hook_chain_lights`); the
@@ -65,11 +65,11 @@ fn the_main_cs_addlight_census_is_exactly_five_sites() {
     assert_eq!(
         sites,
         vec![
-            (29016, "Lighting.AddLight(i2, j2, 0f, 0.2f, 0.2f);"),
-            (29020, "Lighting.AddLight(i2, j2, 0.1f, 0.2f, 0f);"),
-            (29024, "Lighting.AddLight(i2, j2, 0.2f, 0.1f, 0f);"),
-            (29028, "Lighting.AddLight(i2, j2, 0.2f, 0f, 0.2f);"),
-            (29186, "Lighting.AddLight(center2, 0.2f, 0f, 0.175f);"),
+            (29754, "Lighting.AddLight(i2, j2, 0f, 0.2f, 0.2f);"),
+            (29758, "Lighting.AddLight(i2, j2, 0.1f, 0.2f, 0f);"),
+            (29762, "Lighting.AddLight(i2, j2, 0.2f, 0.1f, 0f);"),
+            (29766, "Lighting.AddLight(i2, j2, 0.2f, 0f, 0.2f);"),
+            (29927, "Lighting.AddLight(center2, 0.2f, 0f, 0.175f);"),
         ],
         "the Main.cs AddLight census moved — re-run the W4-f9/g19 census and \
          re-pin the family registers (e8 tile_lights.rs cites these lines)"
@@ -112,22 +112,22 @@ fn the_christmas_hook_arm_structure_is_pinned() {
     let lines: Vec<&str> = text.lines().collect();
     // The 332 arm gate and the walk's exits/anchor/step/wrap — the exact
     // statements e8's `christmas_hook_chain_lights` replays.
-    assert_eq!(line_at(&lines, 28991), "else if (proj.type == 332)");
-    assert_eq!(line_at(&lines, 29002), "if (num115 < 30f)");
-    assert_eq!(line_at(&lines, 29007), "if (float.IsNaN(num115))");
+    assert_eq!(line_at(&lines, 29729), "else if (proj.type == 332)");
+    assert_eq!(line_at(&lines, 29740), "if (num114 < 30f)");
+    assert_eq!(line_at(&lines, 29745), "if (float.IsNaN(num114))");
     // Truncate-then-divide anchor — NOT the quotient form (differs < 0).
-    assert_eq!(line_at(&lines, 29012), "int i2 = (int)vector19.X / 16;");
-    assert_eq!(line_at(&lines, 29013), "int j2 = (int)vector19.Y / 16;");
-    assert_eq!(line_at(&lines, 29030), "num115 = 16f / num115;");
-    assert_eq!(line_at(&lines, 29040), "if (num112 > 3)");
-    assert_eq!(line_at(&lines, 29042), "num112 = 0;");
-    // The light is sampled at the PRE-step position: the anchor (:29012)
-    // precedes the step (:29030-29034) in source order — pinned by the
-    // line numbers above; the colour rows sit between them (:29014-29029).
-    assert_eq!(line_at(&lines, 29014), "if (num112 == 0)");
-    assert_eq!(line_at(&lines, 29018), "if (num112 == 1)");
-    assert_eq!(line_at(&lines, 29022), "if (num112 == 2)");
-    assert_eq!(line_at(&lines, 29026), "if (num112 == 3)");
+    assert_eq!(line_at(&lines, 29750), "int i2 = (int)vector19.X / 16;");
+    assert_eq!(line_at(&lines, 29751), "int j2 = (int)vector19.Y / 16;");
+    assert_eq!(line_at(&lines, 29768), "num114 = 16f / num114;");
+    assert_eq!(line_at(&lines, 29779), "if (num111 > 3)");
+    assert_eq!(line_at(&lines, 29781), "num111 = 0;");
+    // The light is sampled at the PRE-step position: the anchor (:29750)
+    // precedes the step (:29768-29772) in source order — pinned by the
+    // line numbers above; the colour rows sit between them (:29752-29767).
+    assert_eq!(line_at(&lines, 29752), "if (num111 == 0)");
+    assert_eq!(line_at(&lines, 29756), "if (num111 == 1)");
+    assert_eq!(line_at(&lines, 29760), "if (num111 == 2)");
+    assert_eq!(line_at(&lines, 29764), "if (num111 == 3)");
 }
 
 #[test]
@@ -135,24 +135,24 @@ fn the_illuminant_hook_arm_structure_is_pinned() {
     let text = read_source("Terraria/Main.cs");
     let lines: Vec<&str> = text.lines().collect();
     // The shared chain arm's gate lists 486..489; the 488 sheet is
-    // Chains[type - 486] = Chains[2], num116 = its Height.
-    assert!(line_at(&lines, 29046).contains("proj.type >= 486 && proj.type <= 489"));
-    assert_eq!(line_at(&lines, 29071), "if (proj.type >= 486 && proj.type <= 489)");
+    // Chains[type - 486] = Chains[2], num115 = its Height.
+    assert!(line_at(&lines, 29785).contains("proj.type >= 486 && proj.type <= 489"));
+    assert_eq!(line_at(&lines, 29810), "if (proj.type >= 486 && proj.type <= 489)");
     assert_eq!(
-        line_at(&lines, 29073),
+        line_at(&lines, 29812),
         "value11 = TextureAssets.Chains[proj.type - 486].Value;"
     );
-    assert_eq!(line_at(&lines, 29088), "float num116 = value11.Height;");
+    assert_eq!(line_at(&lines, 29827), "float num115 = value11.Height;");
     // The exit is checked BEFORE the step; the light rides the STEPPED
     // center2 through the Vector2 overload (quotient anchor).
-    assert_eq!(line_at(&lines, 29146), "if (vector21.Length() < num116 + 1f)");
-    assert_eq!(line_at(&lines, 29173), "center2 += vector22 * num116;");
-    assert_eq!(line_at(&lines, 29184), "if (proj.type == 488)");
+    assert_eq!(line_at(&lines, 29887), "if (vector21.Length() < num115 + 1f)");
+    assert_eq!(line_at(&lines, 29914), "center2 += vector22 * num115;");
+    assert_eq!(line_at(&lines, 29925), "if (proj.type == 488)");
     // The num117 offset switch lists 383/446/489/487 only — 488 has none.
-    assert_eq!(line_at(&lines, 29099), "case 383:");
-    assert_eq!(line_at(&lines, 29102), "case 446:");
-    assert_eq!(line_at(&lines, 29105), "case 489:");
-    assert_eq!(line_at(&lines, 29108), "case 487:");
+    assert_eq!(line_at(&lines, 29839), "case 383:");
+    assert_eq!(line_at(&lines, 29842), "case 446:");
+    assert_eq!(line_at(&lines, 29845), "case 489:");
+    assert_eq!(line_at(&lines, 29848), "case 487:");
 }
 
 #[test]
@@ -161,27 +161,27 @@ fn the_lighting_cs_funnel_and_gate_are_pinned() {
     let lines: Vec<&str> = text.lines().collect();
     // The Vector2 float overload: QUOTIENT truncation `(int)(v / 16f)`.
     assert_eq!(
-        line_at(&lines, 140),
+        line_at(&lines, 144),
         "public static void AddLight(Vector2 position, float r, float g, float b)"
     );
     assert_eq!(
-        line_at(&lines, 142),
-        "Lighting.AddLight((int)(position.X / 16f), (int)(position.Y / 16f), r, g, b);"
+        line_at(&lines, 146),
+        "AddLight((int)(position.X / 16f), (int)(position.Y / 16f), r, g, b);"
     );
     // The torch overload: truncate-then-divide `(int)v / 16` — the THIRD
     // anchor shape, distinct from both above below zero.
     assert_eq!(
-        line_at(&lines, 154),
-        "Lighting.AddLight((int)position.X / 16, (int)position.Y / 16, R, G, B);"
+        line_at(&lines, 158),
+        "AddLight((int)position.X / 16, (int)position.Y / 16, R, G, B);"
     );
     // Every overload funnels into the int form behind the pause/server gate.
     assert_eq!(
-        line_at(&lines, 157),
+        line_at(&lines, 161),
         "public static void AddLight(int i, int j, float r, float g, float b)"
     );
-    assert_eq!(line_at(&lines, 159), "if (!Main.gamePaused && Main.netMode != 2)");
+    assert_eq!(line_at(&lines, 163), "if (!Main.gamePaused && Main.netMode != 2)");
     assert_eq!(
-        line_at(&lines, 161),
-        "Lighting._activeEngine.AddLight(i, j, new Vector3(r, g, b));"
+        line_at(&lines, 165),
+        "_activeEngine.AddLight(i, j, new Vector3(r, g, b));"
     );
 }

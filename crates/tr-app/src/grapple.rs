@@ -412,9 +412,6 @@ fn latch_center(world: &World, tx: i32, ty: i32) -> Vec2 {
 pub(crate) struct HookPull {
     /// The velocity that replaces the player's.
     pub vel: Vec2,
-    /// `GoingDownWithGrapple` — the pull points down, so the platforms fall
-    /// through (`:22655-22658`).
-    pub going_down: bool,
     /// `preferredPlayerDirectionToSet` (`:22670-22676`) — only the Squirrel
     /// Hook sets it; `ChangeDir` reads it when the pull's X is exactly 0.
     pub dir: Option<i32>,
@@ -517,11 +514,7 @@ pub(crate) fn grapple_pull(
     // because the `> num9` guard (num9 >= 11) short-circuits the small case.
     let factor = if dist > pull_speed { pull_speed / dist } else { 1.0 };
     let vel = to_hook * factor;
-    Some(HookPull {
-        vel,
-        going_down: vel.y > 0.0,
-        dir,
-    })
+    Some(HookPull { vel, dir })
 }
 
 /// The Squirrel Hook's rotation → the x of its forward unit vector; the C#
@@ -1017,11 +1010,17 @@ mod tests {
         let mut h = hook(HOOK, 0.0, 0.0);
         let pc = player(2600.0, 0.0);
         assert!(ai_hook(&mut h, &w, pc, false, false, None, &[]).dead, ">2500 px kills");
-        // The cap is `>`, so exactly 2500 survives.
+        // The cap is `>`, so exactly 2500 survives. The helper centres the hook
+        // at (0,0) (`pos = x - w/2`), so the centre distance is exactly 2500.
         let mut edge = hook(HOOK, 0.0, 0.0);
-        edge.pos = Vec2::ZERO;
         let t = ai_hook(&mut edge, &w, player(2500.0, 0.0), false, false, None, &[]);
         assert!(!t.dead, "exactly 2500 px survives");
+        // One half-pixel past the boundary must die.
+        let mut over = hook(HOOK, 0.0, 0.0);
+        assert!(
+            ai_hook(&mut over, &w, player(2500.5, 0.0), false, false, None, &[]).dead,
+            "2500.5 px kills"
+        );
         let mut live = hook(HOOK, 0.0, 0.0);
         assert!(ai_hook(&mut live, &w, player(10.0, 0.0), true, false, None, &[]).dead, "a dead owner kills");
     }
@@ -1050,11 +1049,6 @@ mod tests {
         assert!((hand.rot - expect).abs() < 1e-5, "the 256 offset: {}", hand.rot);
     }
 
-    // The end-of-phase state is behaviourally green: a hook spawned through the
-    // pool flies, latches, and the attached center drives the pull
-    // (`GrappleMovement`, `Player.cs:22757-22856`). This is the bridge the
-    // multi-hook phase replaces.
-    #[test]
     // The end-of-phase state is behaviourally green: a hook spawned through the
     // pool flies, latches, and the attached center drives the pull
     // (`GrappleMovement`, `Player.cs:22757-22856`). This is the bridge the
@@ -1094,12 +1088,11 @@ mod tests {
             }
         }
         let c = latched.expect("the hook latches");
-        // The pull vector points at the attached center and is capped at 11.
-        let to_hook = c - center;
-        let len = to_hook.length();
-        assert!(len > 0.0);
-        let pull = to_hook * (11.0 / len).min(1.0);
-        assert!((pull.length() - 11.0).abs() < 1e-3, "the pull is capped at 11");
+        // The pull vector points at the attached center and is capped at 11 —
+        // read through `grapple_pull` (`GetGrapplingForces`, `:22757-22856`).
+        let pull = grapple_pull(&[(HOOK, c, 0.0)], center, Vec2::ZERO).expect("a pull");
+        assert!((pull.vel.length() - 11.0).abs() < 1e-3, "the pull is capped at 11");
+        assert!(pull.vel.dot(c - center) > 0.0, "the pull points at the hook");
     }
 }
 
@@ -1292,7 +1285,6 @@ mod hook_multi_tests {
         // player is (-80, -60) and its cap is 14 (the first hook's type).
         assert!((pull.vel.length() - 14.0).abs() < 1e-3, "the Bat Hook's cap 14");
         assert!(pull.vel.x < 0.0 && pull.vel.y < 0.0, "toward the average");
-        assert!(!pull.going_down);
         // A single hook is the PHYS-6 case unchanged.
         let p = grapple_pull(&[(HOOK, Vec2::new(0.0, -14.0), 0.0)], Vec2::ZERO, Vec2::ZERO).unwrap();
         assert!((p.vel.length() - 11.0).abs() < 1e-3, "the Hook's cap 11");
@@ -1315,18 +1307,9 @@ mod hook_multi_tests {
             tick(&mut pool, &mut w, center);
         }
         assert_eq!(pool.hook_counts(0).1, 1, "one latched");
-        let hooks: Vec<usize> = pool
-            .slots()
-            .iter()
-            .enumerate()
-            .filter(|(_, pr)| {
-                pr.active && pr.owner == 0 && proj_data(pr.kind).is_some_and(|d| d.ai_style == 7)
-            })
-            .map(|(i, _)| i)
-            .collect();
-        for i in hooks {
-            pool.kill(i);
-        }
+        // The ported sweep (`RemoveAllGrapplingHooks`, `Player.cs:33882-33894`):
+        // clears the owner's blacklist and kills its aiStyle-7 slots.
+        pool.remove_all_grappling_hooks(0);
         assert_eq!(pool.hook_counts(0).1, 0, "the owner's hooks are gone");
         assert_eq!(pool.active_count(), 1, "the arrow survives");
     }
@@ -1517,8 +1500,8 @@ mod crack_tests {
     }
 }
 
-/// W3-i39 — the grapple census fixes, witnessed against the C# lines. Tests
-/// WRITTEN NOT RUN (code-only swarm). Each pins one corrected deviation.
+/// W3-i39 — the grapple census fixes, witnessed against the C# lines. Each
+/// pins one corrected deviation.
 #[cfg(test)]
 mod i39_census_tests {
     use super::*;
@@ -1561,7 +1544,7 @@ mod i39_census_tests {
     /// adds the NON-solid cells. A hook in the open air (default inactive tiles)
     /// blacklists that air; the solid ground row stays latchable. The port's
     /// `World::tile` yields a default tile in bounds (the C# null arm is
-    /// unreachable), so the active gate decides. WRITTEN NOT RUN.
+    /// unreachable), so the active gate decides.
     #[test]
     fn i39_the_blacklist_covers_the_air_not_the_ground() {
         let w = ground();
@@ -1599,11 +1582,15 @@ mod i39_census_tests {
         h.ai[0] = 2.0;
         h.pos = Vec2::ZERO;
         ai_hook(&mut h, &w, pc, false, false, None, &[]);
-        // The snap ran before the attached re-validation; rot is a quarter-turn
-        // multiple (here 0). Banker's and away-from-zero agree at −0.4995, but
-        // the snap itself (round to a quarter turn) is the witnessed behaviour.
-        let snapped = tr_core::damage::round_bankers((h.rot / q) as f64) as f32;
-        assert!((h.rot - snapped * q).abs() < 1e-4, "quarter-turn snap: {}", h.rot);
+        // The snap is C# `Math.Round` (`:52578-52582`), i.e. banker's: at
+        // (100,100) the quotient is −0.4995, which rounds to 0 and zeroes rot.
+        // Assert the concrete value rather than re-running `round_bankers`.
+        assert_eq!(h.rot, 0.0, "the snap zeroes this rotation");
+        // The mode discriminates at a TRUE half: banker's rounds to even,
+        // while half-away would give −3 / 1 / 2 here.
+        assert_eq!(tr_core::damage::round_bankers(-2.5), -2);
+        assert_eq!(tr_core::damage::round_bankers(0.5), 0);
+        assert_eq!(tr_core::damage::round_bankers(1.5), 2);
     }
 
     /// `:52600-52603` — the Skeletron Hand (256) rotation is `atan2 + 3.9250002f`.
@@ -1716,7 +1703,6 @@ mod i39_census_tests {
     /// (int truncation then arithmetic shift, NO clamp). The scan bounds clamp
     /// the UPPER to `maxTiles` (not `maxTiles-1`), so the last in-bounds column
     /// is still scanned. A hook near the right edge latches the edge column.
-    /// WRITTEN NOT RUN.
     #[test]
     fn i39_the_scan_reaches_the_last_in_bounds_column() {
         // The ground() world is 200 wide; put a solid tile in the last column
@@ -1738,7 +1724,6 @@ mod i39_census_tests {
     /// W3-i39 retry — `tile_coord` matches `ToTileCoordinates` (`Utils.cs:1809`):
     /// `(int)vec >> 4`. For a negative coordinate the int truncates toward zero
     /// then the arithmetic shift floors — e.g. -1 → 0 >> 4 = -1 (not 0).
-    /// WRITTEN NOT RUN.
     #[test]
     fn i39_tile_coord_is_the_csharp_shift() {
         assert_eq!(tile_coord(0.0), 0);

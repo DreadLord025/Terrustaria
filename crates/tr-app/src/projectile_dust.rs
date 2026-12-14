@@ -6,7 +6,7 @@
 //! the 497 trail. Later batches add the spark window / 306 trail / 54 tail
 //! (`:23541-23688`), the aiStyle-4 Vilethorn fade (`:23784-23812`), the
 //! aiStyle-5 falling-star family (`:23954-24098`), the aiStyle-6 first-tick
-//! burst (`:24128-24150`), the aiStyle-8 magic-bolt chain (`:24259-24336`)
+//! burst (`:24128-24150`), the aiStyle-8 magic-bolt chain (`:24441-24515`)
 //! and the STAGED aiStyle-152 emitters (`:22297-22345` — the machine is the
 //! pushed W4-d16 lane's; see the section note).
 //!
@@ -904,7 +904,7 @@ pub(crate) fn style5_comet_tail(p: &Projectile, world: &World, d: &mut ProjDust)
 
 // ---------------------------------------------------------------------------
 // Batch 4 — the aiStyle-6 first-tick burst (`Projectile.cs:24128-24150`),
-// the aiStyle-8 magic-bolt chain (`:24259-24336`) and the STAGED aiStyle-152
+// the aiStyle-8 magic-bolt chain (`:24441-24515`) and the STAGED aiStyle-152
 // emitters (`:22297-22345` — the machine is the pushed W4-d16 lane's
 // `projectile_ai_misc::ai_super_star_slash`; these emitters replace its
 // count-only skip blocks at the merge, the e2 "staged emitters" precedent).
@@ -972,11 +972,11 @@ pub(crate) fn style6_burst(
 }
 
 // ---------------------------------------------------------------------------
-// aiStyle 8 — the magic-bolt chain (`Projectile.cs:24259-24336`).
+// aiStyle 8 — the magic-bolt chain (`Projectile.cs:24441-24515`).
 // ---------------------------------------------------------------------------
 
-/// `:24259-24264` — the 27 Water Bolt's lava-bounce burst: four dust-31
-/// (×0.6 velocity, Y −2). The trailing `Next(3)` gore gate (`:24265-24271`)
+/// `:24467-24473` — the 27 Water Bolt's lava-bounce burst: four dust-31
+/// (×0.6 velocity, Y −2). The trailing `Next(3)` gore gate (`:24474-24481`)
 /// is the gore lane's skip (the caller keeps its draws).
 pub(crate) fn style8_water_bolt_lava(p: &Projectile, world: &World, d: &mut ProjDust) {
     for _ in 0..4 {
@@ -998,7 +998,7 @@ pub(crate) fn style8_water_bolt_lava(p: &Projectile, world: &World, d: &mut Proj
     }
 }
 
-/// `:24274-24278` — the 27 Water Bolt's `ai[1] == 1` dust-31: the `Next(2)`
+/// `:24484-24489` — the 27 Water Bolt's `ai[1] == 1` dust-31: the `Next(2)`
 /// gate, then the centre puff (×0.2 velocity, scale 0.8).
 pub(crate) fn style8_water_bolt_trail(p: &Projectile, world: &World, d: &mut ProjDust) {
     if p.ai[1] == 1.0 && d.rng.next_range(0, 2) == 0 {
@@ -1019,7 +1019,7 @@ pub(crate) fn style8_water_bolt_trail(p: &Projectile, world: &World, d: &mut Pro
     }
 }
 
-/// `:24279-24300` — the 27 Water Bolt's dust-172 trail: the `ai[1] == 0 ||
+/// `:24490-24515` — the 27 Water Bolt's dust-172 trail: the `ai[1] == 0 ||
 /// Next(5) == 0` gate, then the five-dust ladder (the 4-px inset box, ×0.1
 /// velocity + 0.1·vel, the position pull) and the `Next(5)` dust-172 extra
 /// (×0.25 velocity + 0.5·vel, scale 0.6).
@@ -1157,10 +1157,10 @@ pub(crate) fn style8_default(
 //    itself; leaving d16's `(next_float, next_float)` pair beside the call
 //    DOUBLE-DRAWS the circular pair;
 // 3. REPLACE the `Next(3)` + `localAI[1]` blocks (`:22334-22347`) with ONE
-//    `star_slash_976` call, and MOVE d16's `local_ai[1] = 1.0` latch to
-//    AFTER the call (the emitter reads the pre-latch value; the C# latches
-//    before the loop but the loop is inside the emitter). The `NextFloat`
-//    pair loop must go — the emitter draws it per dust.
+//    `star_slash_976` call — the emitter draws the `Next(3)` gate and sets the
+//    `localAI[1] = 1.0` latch itself (the C# latches before the loop but the
+//    loop is inside the emitter), so d16 must NOT latch it again. The
+//    `NextFloat` pair loop must go — the emitter draws it per dust.
 // Draw order per dust: the `NewDustDirect` internals FIRST, then the
 // velocity overwrite's draws (`:22300` / `:22345` evaluate after the call).
 // ---------------------------------------------------------------------------
@@ -1197,11 +1197,12 @@ pub(crate) fn star_slash_dust(p: &Projectile, world: &World, d: &mut ProjDust) {
 
 /// `:22334-22347` — the 976 Terraprisma slash's dust: the `Next(3)` dust-40
 /// trail (noGravity, ×0.5 velocity), then the `localAI[1] == 0` one-shot
-/// 10-dust burst (each with the two `NextFloat` velocity draws). The caller
-/// owns the `localAI[1]` latch (set AFTER this call, as the C# orders it).
+/// 10-dust burst (each with the two `NextFloat` velocity draws). The latch is
+/// the emitter's own (C# `localAI[1] = 1f;` before the loop,
+/// `:22477-22480`).
 // STAGED (the W4-d16 lane owns the machine) — see `star_slash_dust`.
 #[allow(dead_code)]
-pub(crate) fn star_slash_976(p: &Projectile, world: &World, d: &mut ProjDust) {
+pub(crate) fn star_slash_976(p: &mut Projectile, world: &World, d: &mut ProjDust) {
     if d.rng.next_range(0, 3) == 0 {
         let idx = d.new_dust_direct(
             world,
@@ -1220,6 +1221,7 @@ pub(crate) fn star_slash_976(p: &Projectile, world: &World, d: &mut ProjDust) {
         dust.velocity = p.vel * 0.5;
     }
     if p.local_ai[1] == 0.0 {
+        p.local_ai[1] = 1.0;
         for _ in 0..10 {
             let idx = d.new_dust_direct(
                 world,
@@ -2611,7 +2613,7 @@ fn math_lerp(a: f32, b: f32, amount: f32) -> f32 {
     a + (b - a) * amount
 }
 
-/// `:36094-36117` — the 658 SandnadoHostileMark's spawn plume (aiStyle-128,
+/// `:36699-36721` — the 658 SandnadoHostileMark's spawn plume (aiStyle-128,
 /// STAGED — the d13 `projectile_ai_sandnado_mark` machine keeps the
 /// explicit draws, bodies skipped; this REPLACES that census). The caller
 /// gates `localAI[1] < 30`. ONE dust-269: amount = NextFloat FIRST, then
@@ -2642,7 +2644,7 @@ pub(crate) fn style128_sandnado_plume_658(p: &Projectile, world: &World, d: &mut
     dust.velocity.y = d.rng.next_float() * -0.5 - 1.0;
 }
 
-/// `:36152-36177` — the 658's TWO orbit-dust loops (aiStyle-128, STAGED —
+/// `:36757-36782` — the 658's TWO orbit-dust loops (aiStyle-128, STAGED -
 /// the d13 machine's skip). Each: 2 iterations, a Next(10)==0 gate; the
 /// spin = UnitY.RotatedBy(i·π) — the FIRST loop additionally
 /// .RotatedBy(rotation), the second does NOT (the C# asymmetry); dust 267
@@ -2694,7 +2696,7 @@ pub(crate) fn style128_sandnado_orbits_658(
     }
 }
 
-/// `:36414-36432` — the 672 DD2ElderWins' destruction motes (aiStyle-132,
+/// `:37027-37043` — the 672 DD2ElderWins' destruction motes (aiStyle-132,
 /// STAGED — the d14 `ai_elder_wins` machine's skip). The caller gates
 /// `localAI[1] >= 1`; count = `1 + (int)(0 − vel.Y)` (the C# int cast
 /// truncates toward zero). Per iteration: the Next(2)==0 gate; rise =
@@ -2746,16 +2748,19 @@ pub(crate) fn style132_elder_wins_motes_672(p: &Projectile, world: &World, d: &m
 // ---------------------------------------------------------------------------
 
 /// `ProjectileID.Sets` stand-in: the kinds whose `SetDefaults` arm writes
-/// `noEnchantmentVisuals = true` (`Projectile.cs:2683/3147/3160/4350/4810/
-/// 4834/5766/6182/6582/7171/7383/7400/7518/7714/8872/9011/9234/10280/10338/
-/// 10575/10595` — types 181/228/229/344/399/401/504/566/611/669/697/698/709/
-/// 732/933/954/979/1100/1108/1128/1129). The `Update` gate (`:16700-16703`)
-/// skips the whole visuals call for them.
+/// `noEnchantmentVisuals = true` (`Projectile.cs:2717/3181/3194/4384/4845/
+/// 4869/5803/6222/6623/7213/7427/7444/7562/7758/8926/9065/9288/10335/10393/
+/// 10631/10651` — types 181/228/229/344/399/401/504/566/611/669/697/698/709/
+/// 732/933/954/979/1100/1108/1128/1129) plus the WHOLE shared arms
+/// `type >= 400 && type <= 402` (`:4847-4870`, so 400/401/402) and
+/// `type >= 1107 && type <= 1109` (`:10371-10394`, so 1107/1108/1109) — the
+/// flag sits on the outer arm, not on the per-type `if`. The `Update` gate
+/// (`:16733-16736`) skips the whole visuals call for them.
 pub(crate) fn no_enchantment_visuals(kind: u16) -> bool {
     matches!(
         kind,
-        181 | 228 | 229 | 344 | 399 | 401 | 504 | 566 | 611 | 669 | 697 | 698 | 709 | 732
-            | 933 | 954 | 979 | 1100 | 1108 | 1128 | 1129
+        181 | 228 | 229 | 344 | 399 | 400 | 401 | 402 | 504 | 566 | 611 | 669 | 697 | 698 | 709
+            | 732 | 933 | 954 | 979 | 1100 | 1107 | 1108 | 1109 | 1128 | 1129
     )
 }
 
@@ -2777,17 +2782,18 @@ pub(crate) fn arrow_trail_kind(kind: u16) -> bool {
 /// moment; the drain replays the draws + post-arms on the
 /// `UpdateProjectiles` stream.
 pub(crate) enum DustBurst {
-    /// `EmitEnchantmentVisualsAt` (`:17320-17467`) — the owner-flag snapshot.
+    /// `EmitEnchantmentVisualsAt` (`:17331-17481`) — the owner-flag snapshot.
     Enchantment(EnchantmentBurst),
     /// The per-tick arrow trail (`:17036-17077`).
     ArrowTrail { kind: u16, pos: Vec2, w: i32, h: i32, vel: Vec2 },
-    /// The stationary Vortex-bolt 229 puff (`:17117-17125`).
+    /// The stationary Vortex-bolt 229 puff (`:17119-17127`; the 580 twin
+    /// shares the body at `:17128-17136`).
     StationaryTrail { at: Vec2, rot: f32 },
-    /// The Sword Beam's 30-puff impact burst (`:19809-19814`).
+    /// The Sword Beam's 30-puff impact burst (`:19823-19848`).
     SwordBeam { pos: Vec2, w: i32, h: i32 },
-    /// The Light Disc's bounce sparks (`LightDisc_Bounce` `:20317-20329`):
+    /// The Light Disc's bounce sparks (`LightDisc_Bounce` `:20338-20350`):
     /// the hit point, the surface normal and the PRE-bounce velocity (the
-    /// reflect reads it). Both callers (`:13074` NPC-hit, `:19518` tile).
+    /// reflect reads it). Both callers (`:13032-13034` NPC-hit, `:19537` tile).
     LightDiscBounce { hit_point: Vec2, normal: Vec2, vel: Vec2 },
     /// W4-d53 batch 4 — the wet entry/exit splash (`:16843-16996`, the
     /// generic wet machine's edge): the slot position/box at the C# read
@@ -2798,12 +2804,13 @@ pub(crate) enum DustBurst {
 }
 
 /// The enchantment-visuals snapshot — everything `EmitEnchantmentVisualsAt`
-/// reads off the projectile + `Main.player[owner]` at the `:16702` call
+/// reads off the projectile + `Main.player[owner]` at the `:16735` call
 /// moment (PRE-AI: the C# runs the visuals before the AI dispatch).
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct EnchantmentBurst {
-    /// The emit box — the plain position/width/height, or the whip-tip box
-    /// (`UpdateEnchantmentVisuals` `:17307-17313`).
+    /// The emit box — the plain position/width/height
+    /// (`UpdateEnchantmentVisuals` `:17307-17309`), or the whip-tip box
+    /// (`:17322-17323`).
     pub pos: Vec2,
     pub w: i32,
     pub h: i32,
@@ -2822,14 +2829,14 @@ pub(crate) struct EnchantmentBurst {
     pub melee_enchant: u8,
 }
 
-/// `UpdateEnchantmentVisuals` (`:17290-17318`) + the owner reads: build the
+/// `UpdateEnchantmentVisuals` (`:17301-17329`) + the owner reads: build the
 /// emit box(es) and snapshot the flags. The aiStyle-190/191 ring arm
-/// (`:17299-17306`, W4-d53 batch 3 — d19 landed the 190 rows/machine)
+/// (`:17310-17316`, W4-d53 batch 3 — d19 landed the 190 rows/machine)
 /// emits TWO boxes: `num` walks −π/4 → +π/4 by π/2, each a
 /// `Utils.CenteredRectangle(Center + (rotation+num).ToRotationVector2() *
 /// 70·scale, (60·scale, 60·scale))` whose TopLeft/Width/Height feed
 /// `EmitEnchantmentVisualsAt`. The whip arm fills the control-point curve
-/// and centres the box on its TIP (`:17311-17312`); every other kind the
+/// and centres the box on its TIP (`:17320-17323`); every other kind the
 /// plain box. Called at the sub-step head, ahead of the minion block + AI,
 /// exactly as the C# orders it. Returns one burst per emit call.
 pub(crate) fn enchantment_burst(
@@ -2840,7 +2847,7 @@ pub(crate) fn enchantment_burst(
     let (w, h) = (p.w as i32, p.h as i32);
     let ai_style = crate::projectile::proj_data(p.kind).map_or(255, |d| d.ai_style);
     let boxes: Vec<(Vec2, i32, i32)> = if ai_style == 190 || ai_style == 191 {
-        // `:17301-17304` — the two ring rectangles (the C# float loop's
+        // `:17312-17315` — the two ring rectangles (the C# float loop's
         // −π/4 and +π/4 steps; the third comparison π/4+π/2 > π/4 exits).
         let (cx, cy) = p.center();
         let center = Vec2::new(cx, cy);
@@ -2863,7 +2870,7 @@ pub(crate) fn enchantment_burst(
     } else if tr_core::whip::is_whip(p.kind) {
         match p.whip_settings {
             Some(settings) => {
-                // `FillWhipControlPoints(this, list)` (`:17310`) — the
+                // `FillWhipControlPoints(this, list)` (`:17321-17322`) — the
                 // DEFAULT args: getActualCollisionPoints false, frameOffset
                 // 0 (the damage walk's `true` sweep is a different call).
                 let arm = owner_center
@@ -2884,7 +2891,7 @@ pub(crate) fn enchantment_burst(
                 };
                 let pts = tr_core::whip::fill_whip_control_points(&inputs, &settings);
                 let tip = pts.last().copied().unwrap_or(p.pos);
-                // `:17312` — `(vector.X - width/2, vector.Y - height/2)`,
+                // `:17323` — `(vector.X - width/2, vector.Y - height/2)`,
                 // the C# int division.
                 vec![(Vec2::new(tip.x - (w / 2) as f32, tip.y - (h / 2) as f32), w, h)]
             }
@@ -3089,7 +3096,7 @@ fn wet_splash(
     }
 }
 
-/// The Sword Beam's impact burst (`Projectile.cs:19809-19814`): 30 type-64
+/// The Sword Beam's impact burst (`Projectile.cs:19823-19848`): 30 type-64
 /// puffs at the impact position, box = the beam's own, alpha 100,
 /// `Color.White`, scale 1.8; each noGravity + `velocity *= Next(1,7)` (the
 /// kick draw rides AFTER the pool's own rolls). Type 64 is in the `:214-219`
@@ -3117,7 +3124,7 @@ fn reflect(v: Vec2, n: Vec2) -> Vec2 {
     v - 2.0 * v.dot(n) * n
 }
 
-/// `LightDisc_Bounce` (`Projectile.cs:20317-20329`): the reflected velocity
+/// `LightDisc_Bounce` (`Projectile.cs:20338-20350`): the reflected velocity
 /// `spinningpoint = Reflect(velocity, normal)`, then 4 iterations — each a
 /// type-306 `NewDustPerfect` at the hit point whose velocity is the
 /// spinningpoint rotated by `π/4 * NextFloatDirection()` then scaled by
@@ -3138,7 +3145,7 @@ fn light_disc_bounce(
 ) {
     let spinningpoint = reflect(vel, normal);
     for _ in 0..4 {
-        // `:20322` — the rotate angle (NextFloatDirection) THEN the radius
+        // `:20343` — the rotate angle (NextFloatDirection) THEN the radius
         // scale (NextFloat), both argument draws ahead of the NewDust.
         let angle = std::f32::consts::FRAC_PI_4 * rng.next_float_direction();
         let speed = 0.6 * rng.next_float();
@@ -3146,11 +3153,11 @@ fn light_disc_bounce(
         let idx = dust.new_dust_perfect(
             rng, ctx, world, hit_point, 306, Some(v), 200, Color::default(), 1.6,
         );
-        // `:20323` — the colour lerp draw, then the write.
+        // `:20344` — the colour lerp draw, then the write.
         let t = rng.next_float();
         dust.slot_mut(idx).color =
             lerp_color(Color::new(219, 253, 0, 255), Color::new(0, 255, 255, 255), t);
-        // `:20324-20327` — the CloneDust (a fresh NewDust + the field copy),
+        // `:20345-20348` — the CloneDust (a fresh NewDust + the field copy),
         // then the White / scale-1 / alpha-50 overwrite.
         let clone = dust.clone_dust(rng, ctx, world, idx);
         let c = dust.slot_mut(clone);
@@ -3224,11 +3231,11 @@ fn arrow_trail(
     }
 }
 
-/// The stationary Vortex-bolt trail (`Projectile.cs:17117-17125`, site
+/// The stationary Vortex-bolt trail (`Projectile.cs:17119-17127`, site
 /// 17122): while `velocity == Zero` at the mode-1 history shift, one type-229
 /// puff at the OLDEST ring entry — the angle = `rotation + π/2 ± π/2` (the
 /// `Next(2)` sign), the radius `NextDouble()*2 + 2`, then noGravity +
-/// scale 1.7. The 466 twin (`:17108-17116`, W4-d53 batch 3) shares this
+/// scale 1.7. The 580 twin (`:17128-17136`, W4-d53 batch 3) shares this
 /// body verbatim — the kind never enters the burst.
 fn stationary_trail(
     rng: &mut UnifiedRandom,
@@ -3238,7 +3245,7 @@ fn stationary_trail(
     at: Vec2,
     rot: f32,
 ) {
-    // `:17119` — the sign draw, then `:17120` the NextDouble radius.
+    // `:17121` — the sign draw, then `:17122` the NextDouble radius.
     let sign = if rng.next_max(2) == 1 { -1.0f32 } else { 1.0 };
     let angle = rot + std::f32::consts::FRAC_PI_2 + sign * std::f32::consts::FRAC_PI_2;
     let r = (rng.next_double() * 2.0 + 2.0) as f32;
@@ -3249,7 +3256,7 @@ fn stationary_trail(
     d.scale = 1.7;
 }
 
-/// `EmitEnchantmentVisualsAt` (`Projectile.cs:17320-17467`) — the owner-flag
+/// `EmitEnchantmentVisualsAt` (`Projectile.cs:17331-17481`) — the owner-flag
 /// dust chain, verbatim draw order. Every gate short-circuits exactly as the
 /// C# `&&` does (a failed leading condition draws NOTHING).
 fn enchantment_visuals(
@@ -3477,17 +3484,16 @@ fn enchantment_visuals(
 // The velocity blend's `RotatedBy` is deterministic — no draws inside.
 // ---------------------------------------------------------------------------
 
-/// `AI_151_SuperStar`'s dust gate (`Projectile.cs:22157-22167`), iteration
+/// `AI_151_SuperStar`'s dust gate (`Projectile.cs:22280-22291`), iteration
 /// `i` of the `for i in 0..2` loop: the `Next(8)` gate, then ONE type-228
 /// `NewDustDirect` at the projectile box (alpha 127), ×0.25 velocity,
 /// scale 1.3, noGravity, then `velocity += velocity.RotatedBy(π/8 *
 /// (1 - 2i)) * 0.2` (the +π/8 / −π/8 pair). Type 228 is in the `:214-219`
 /// tweak family (one extra `Next(-10,6)` inside the pool).
-// STAGED (the W4-d16 lane owns the machine): the witnesses are the only
-// caller until the merge feeds d16's skip block — the e3 precedent.
-#[allow(dead_code)]
+/// The `UpdateProjectiles` aiStyle-151 arm owns the caller (the emitter
+/// re-draws the gate, so the AI must not draw it twice — a07-dust-05-1).
 pub(crate) fn super_star_dust(
-    rng: &mut UnifiedRandom,
+    rng: &mut dyn DropRng,
     dust: &mut DustPool,
     ctx: &SpawnCtx,
     world: &World,
@@ -3497,9 +3503,20 @@ pub(crate) fn super_star_dust(
     vel: Vec2,
     i: i32,
 ) {
-    if rng.next_max(8) == 0 {
+    if rng.next_range(0, 8) == 0 {
         let idx = dust.new_dust_direct(
-            rng, ctx, world, pos, w, h, 228, 0.0, 0.0, 127, Color::default(), 1.0,
+            &mut ProjDustRng(rng),
+            ctx,
+            world,
+            pos,
+            w,
+            h,
+            228,
+            0.0,
+            0.0,
+            127,
+            Color::default(),
+            1.0,
         );
         let d = dust.slot_mut(idx);
         d.velocity *= 0.25;
@@ -3511,33 +3528,27 @@ pub(crate) fn super_star_dust(
 }
 
 // ---------------------------------------------------------------------------
-// STAGED boulder-family emitters (W4-d53 FINAL phase, the 11-skips re-probe:
-// d3 `2d01693ca` rowed the aiStyle-25 family AFTER the batch-3 census — its
-// `projectile_ai_boulder::bounce_ladder` keeps the 1053 dust as "no explicit
-// draws" and the 1048 dust as count-only rectangle-pair draws). DROP-IN
-// CONTRACT (the d16/e3 precedent, one edit per site on the d3 side at merge):
-// * 1053 (`:18945-18957`): capture `(pos, w, h)` at the ladder's dust-skip
-//   comment into a slot intent; the dispatch forwards a LavaBoulderImpact
-//   burst; the drain calls `lava_boulder_impact_dust`. No draws to remove.
-// * 1048 (`:19242-19246`): REPLACE the ladder's
-//   `for _ in 0..10 { let _ = (rng.next_float(), rng.next_float()); }`
-//   block with the intent capture — the emitter RE-DRAWS the pairs itself,
-//   so keeping the ladder's draws beside the drain DOUBLE-DRAWS them. The
-//   trailing PooFly particle draws (`:19247-19254`) STAY in the ladder (the
-//   particle lane's, d3 owns them); the dust moving to the tail inverts the
-//   dust-then-flies order within the block — the recorded queue→drain
-//   deviation family (the per-tick draw COUNT is identical).
+// Boulder-family emitters (W4-d53 FINAL phase, the 11-skips re-probe): d3
+// `2d01693ca` rowed the aiStyle-25 family and its
+// `projectile_ai_boulder::bounce_ladder` ALREADY carries both bodies verbatim
+// — the 1053 dust is inline at `:1096-1117` (Projectile.cs:18964-18976, the
+// ten scale-2 + scale-1.25 type-6 pairs) and the 1048 dust at `:1256-1263`
+// (Projectile.cs:19261-19265, the per-iteration rectangle-pair type-322
+// block). The two emitters below are therefore DEAD DUPLICATES: their only
+// caller is each emitter's witness, and the merge owes no edit on the d3
+// side. They stay as the census doubles those witnesses pin against the
+// ladder's live stream.
 // ---------------------------------------------------------------------------
 
-/// The LavaBoulder 1053's hard-landing dust (`Projectile.cs:18947-18956`,
-/// sites 18949/18952): TEN iterations, each TWO type-6 `NewDust` at the box
+/// The LavaBoulder 1053's hard-landing dust (`Projectile.cs:18960-18988`,
+/// loop 18966-18975): TEN iterations, each TWO type-6 `NewDust` at the box
 /// `(pos.X, pos.Y + 8)` × `(width, height − 8)`, alpha 100 — the first scale
 /// 2 with `velocity *= 8` + noGravity, the second scale 1.25 with
 /// `velocity *= 2`, `velocity.X *= 1.5`, `velocity.Y -= 2`. No argument
 /// draws (every argument is a constant); type 6 is in the `Dust.cs:214-219`
 /// tweak family (one extra `Next(-10,6)` per dust, INSIDE new_dust).
-// STAGED (the W4-d3 lane owns the ladder): the witnesses are the only
-// caller until the merge feeds the ladder's dust skip — the e3 precedent.
+// TEST-ONLY duplicate: the live body is `projectile_ai_boulder::bounce_ladder`
+// (`:1096-1117`); the witnesses are the only caller here.
 #[allow(dead_code)]
 pub(crate) fn lava_boulder_impact_dust(
     rng: &mut UnifiedRandom,
@@ -3550,12 +3561,12 @@ pub(crate) fn lava_boulder_impact_dust(
 ) {
     let at = Vec2::new(pos.x, pos.y + 8.0);
     for _ in 0..10 {
-        // `:18949-18951` — the scale-2 puff, ×8 velocity kick.
+        // `:18968-18970` — the scale-2 puff, ×8 velocity kick.
         let idx = nd(rng, dust, ctx, world, at, w, h - 8, 6, 0.0, 0.0, 100, Color::default(), 2.0);
         let d = dust.slot_mut(idx);
         d.velocity *= 8.0;
         d.no_gravity = true;
-        // `:18952-18955` — the scale-1.25 puff, ×2 then ×1.5 X / −2 Y.
+        // `:18971-18974` — the scale-1.25 puff, ×2 then ×1.5 X / −2 Y.
         let idx = nd(rng, dust, ctx, world, at, w, h - 8, 6, 0.0, 0.0, 100, Color::default(), 1.25);
         let d = dust.slot_mut(idx);
         d.velocity *= 2.0;
@@ -3564,8 +3575,8 @@ pub(crate) fn lava_boulder_impact_dust(
     }
 }
 
-/// The Poulder 1048's hard-bounce dust (`Projectile.cs:19242-19246`, site
-/// 19245): TEN type-322 `NewDust`, each anchored at
+/// The Poulder 1048's hard-bounce dust (`Projectile.cs:19261-19265`, site
+/// 19263): TEN type-322 `NewDust`, each anchored at
 /// `NextVector2FromRectangle(base.Hitbox) − Vector2.One` (the Hitbox is
 /// `((int)pos.X, (int)pos.Y, width, height)`, `Entity.cs:171-176` — the
 /// truncating casts), box 2×2, speed `(−velocity.X·0.5, −velocity.Y·0.5)`
@@ -3573,8 +3584,8 @@ pub(crate) fn lava_boulder_impact_dust(
 /// Draw order per iteration: the rectangle's TWO `NextFloat` (X first,
 /// `Utils.cs:1256-1259`), then the NewDust internals; no post-writes (the
 /// C# discards the dust). Type 322 draws no extra tweak roll.
-// STAGED (the W4-d3 lane owns the ladder): the witnesses are the only
-// caller until the merge REPLACES the ladder's count-only pair draws.
+// TEST-ONLY duplicate: the live body is `projectile_ai_boulder::bounce_ladder`
+// (`:1256-1263`); the witnesses are the only caller here.
 #[allow(dead_code)]
 pub(crate) fn poulder_bounce_dust(
     rng: &mut UnifiedRandom,
@@ -3589,7 +3600,7 @@ pub(crate) fn poulder_bounce_dust(
     // `Entity.cs:175` — the (int) truncating Hitbox origin.
     let (rx, ry) = (pos.x as i32, pos.y as i32);
     for _ in 0..10 {
-        // `:19244` — NextVector2FromRectangle: the X float THEN the Y float.
+        // `:19263` — NextVector2FromRectangle: the X float THEN the Y float.
         let vx = rx as f32 + rng.next_float() * w as f32;
         let vy = ry as f32 + rng.next_float() * h as f32;
         let at = Vec2::new(vx - 1.0, vy - 1.0);
@@ -3755,7 +3766,7 @@ mod d53_tests {
         }
     }
 
-    /// W4-d53 — `Projectile.cs:17117-17125`: the stationary 580 puff draws
+    /// W4-d53 — `Projectile.cs:17128-17136`: the stationary 580 puff draws
     /// the `Next(2)` sign, the `NextDouble` radius, then the six default
     /// rolls (type 229 has no tweak draw); the post-arms write noGravity +
     /// scale 1.7 at the oldest ring entry.
@@ -4066,7 +4077,7 @@ mod d53_tests {
         );
     }
 
-    /// W4-d53 — `Projectile.cs:19809-19814`: the Sword Beam's 30 type-64
+    /// W4-d53 — `Projectile.cs:19823-19848`: the Sword Beam's 30 type-64
     /// puffs, each the six default rolls + the type-64 tweak draw, then the
     /// `Next(1,7)` velocity kick. The post-arms write noGravity + White +
     /// alpha 100 + scale 1.8 (the pool's jitter rides the scale).
@@ -4092,7 +4103,7 @@ mod d53_tests {
         assert_eq!(d.alpha, 100);
     }
 
-    /// W4-d53 — `Projectile.cs:20317-20329`: the Light Disc bounce's 4
+    /// W4-d53 — `Projectile.cs:20338-20350`: the Light Disc bounce's 4
     /// iterations, each 15 draws (NextFloatDirection + NextFloat + the
     /// Perfect's 6 + the colour NextFloat + the CloneDust's 6). The source
     /// is type 306 alpha 200 scale 1.6 with the (219,253,0)→Cyan lerp; the
@@ -4189,7 +4200,7 @@ mod d53_tests {
         );
     }
 
-    /// W4-d53 batch 3 — `Projectile.cs:17108-17116`: the 466 arc's
+    /// W4-d53 batch 3 — `Projectile.cs:17119-17127`: the 466 arc's
     /// stationary trail is the 580 twin's body verbatim (the same
     /// `Next(2)` sign + `NextDouble` radius + type-229 block + noGravity/
     /// scale-1.7 writes). The row + TrailingMode-1 entry landed with it;
@@ -4202,8 +4213,8 @@ mod d53_tests {
         assert_eq!(trailing_mode(VORTEX_RITUAL_BOLT), 1);
         let row = crate::projectile::proj_data(CULTIST_LIGHTNING_ORB_ARC).expect("the 466 row");
         assert_eq!((row.w, row.h, row.ai_style, row.extra_updates), (14.0, 14.0, 88, 4));
-        assert_eq!(row.alpha, 255, "`:5398`");
-        assert!(row.tile_collide, "`:5400`");
+        assert_eq!(row.alpha, 255, "`:5435`");
+        assert!(row.tile_collide, "`:5437`");
         // `:5399`'s ignoreWater — the data tail's ignore_water census does
         // not list the 466/580 pair (the 580 row keeps false too, the
         // pre-existing S1-D-4 gap); the wet machine's ignoreWater gate
@@ -4227,7 +4238,7 @@ mod d53_tests {
         assert_eq!(d.dust_type, 229);
     }
 
-    /// W4-d53 batch 3 — `Projectile.cs:17299-17306`: the aiStyle-190/191
+    /// W4-d53 batch 3 — `Projectile.cs:17310-17316`: the aiStyle-190/191
     /// ring builder emits TWO boxes per call — the −π/4 and +π/4 steps of
     /// the C# float loop — each `CenteredRectangle(Center + dir·70·scale,
     /// 60·scale)` with the (int) truncating casts. A plain kind still
@@ -4255,7 +4266,7 @@ mod d53_tests {
             }
             _ => panic!("the plain box is an Enchantment burst"),
         }
-        // The ring geometry, hand-derived (`:17303`): center (100, 100),
+        // The ring geometry, hand-derived (`:17314`): center (100, 100),
         // rotation 0, scale 1 → the ±π/4 dirs (√2/2, ±√2/2)·70 =
         // (49.497, ±49.497); the centered 60×60 rect's top-left truncates
         // to (119, 20) and (119, 119).
@@ -4272,7 +4283,7 @@ mod d53_tests {
         let _ = Projectile::default(); // the type import anchor
     }
 
-    /// W4-d53 batch 3 — `Projectile.cs:22157-22167`: the STAGED SuperStar
+    /// W4-d53 batch 3 — `Projectile.cs:22280-22291`: the STAGED SuperStar
     /// 728 emitter's census — per iteration the `Next(8)` gate, then (on a
     /// pass) the type-228 Direct block (the six default rolls + the 228
     /// tweak draw). The velocity blend is deterministic (no draws). The
@@ -4475,7 +4486,7 @@ mod d53_tests {
         );
     }
 
-    /// W4-d53 FINAL — `Projectile.cs:18947-18956`: the 1053 impact pair draws
+    /// W4-d53 FINAL — `Projectile.cs:18960-18988`: the 1053 impact pair draws
     /// NO argument rolls — 10 iterations × two type-6 default blocks (each
     /// with the `:214-219` tweak's extra `Next(-10,6)`), box (31, 23) at
     /// (pos.x, pos.y+8). The post-arms: puff A ×8 vel + noGravity, puff B
@@ -4511,7 +4522,7 @@ mod d53_tests {
         }
     }
 
-    /// W4-d53 FINAL — `Projectile.cs:19242-19246`: the 1048 bounce dust draws
+    /// W4-d53 FINAL — `Projectile.cs:19261-19265`: the 1048 bounce dust draws
     /// the rectangle's X float THEN Y float per iteration (the
     /// NextVector2FromRectangle pair), then the type-322 default block (no
     /// tweak draw); the anchor is the pair − Vector2.One, the box 2×2 clamps
@@ -4545,21 +4556,19 @@ mod d53_tests {
         }
     }
 
-    /// W4-d53 FINAL — the drop-in contract census: d3's ladder
-    /// (`projectile_ai_boulder::bounce_ladder`, tip 2d01693ca) keeps the
-    /// 1053 dust as NO draws and the 1048 dust as 10 count-only
-    /// rectangle-pair draws + the PooFly count/pair draws. The emitters
-    /// replay EXACTLY the C# site's draws — the 1048's 10 pairs move from
-    /// the ladder to the drain (the merge must DELETE the ladder's pairs,
-    /// keeping the flies); the 1053 adds 20 type-6 blocks the ladder never
-    /// drew. The row census pins both kinds rowed at 31×31 aiStyle 25.
+    /// W4-d53 FINAL — the draw-order census: d3's ladder
+    /// (`projectile_ai_boulder::bounce_ladder`, tip 2d01693ca) already carries
+    /// the 1053 body inline (`:1096-1117`) and the 1048 per-iteration
+    /// rectangle-pair + type-322 block (`:1256-1263`), so
+    /// `lava_boulder_impact_dust`/`poulder_bounce_dust` are test-only
+    /// duplicates. This witness pins the 1048's C# order
+    /// (`Projectile.cs:19261-19265`): the pair THEN the block per dust — the
+    /// old counts-then-blocks replay could not tell the orders apart because
+    /// `UnifiedRandom::peek()` compares the raw seed difference only.
     #[test]
     fn w4_d53_boulder_sites_are_rowed_on_d3() {
-        // The rows are d3's (unmerged here) — the contract pins the C#
-        // SetDefaults the merge will carry: `:1833-1850` (1053) and
-        // `:9928-9937` (1048), both 31×31 aiStyle 25 trap.
-        // The 1048 emitter's draw count equals the ladder's count-only
-        // block: 10 × (2 floats) + 10 × 6 default rolls.
+        // The rows: `:1864-1872` (1053) and `:9981-9990` (1048), both
+        // 31×31 aiStyle 25 trap.
         let w = ground_air();
         let c = ctx(&w);
         let mut rng = UnifiedRandom::new(7);
@@ -4571,11 +4580,9 @@ mod d53_tests {
         );
         for _ in 0..10 {
             let _ = (probe.next_float(), probe.next_float());
-        }
-        for _ in 0..10 {
             burst_block(&mut probe, 322, 2, 2);
         }
-        assert_eq!(rng.peek(), probe.peek(), "the pairs-then-blocks split matches the C# order");
+        assert_eq!(rng.peek(), probe.peek(), "the per-dust pair-then-block order matches the C#");
     }
 }
 
@@ -5126,7 +5133,11 @@ mod tests {
             assert_eq!(white.color, Color::WHITE);
             // The White ring's scale is the 0.4 arg × the pool's jitter
             // (1 ± 0.2, `Dust.cs:190`) — the Blue ring's is 1.0 × jitter.
-            assert!(white.scale >= 0.32 && white.scale <= 0.48, "0.4 × jitter");
+            // The jitter max is (1 + 20·0.01f)·0.4f = 0.48000001907348633f,
+            // 1 ulp above the 0.48f literal (0.47999998927116394) — pin the
+            // exact f32 product so k = +20 is not falsely rejected.
+            let max_white = (1.0f32 + 20.0f32 * 0.01f32) * 0.4f32;
+            assert!(white.scale >= 0.32 && white.scale <= max_white, "0.4 × jitter");
             assert!(blue.scale >= 0.8 && blue.scale <= 1.2, "1.0 × jitter");
             assert!(blue.no_light && blue.no_gravity);
             assert!(white.no_light && white.no_gravity);
@@ -5402,7 +5413,7 @@ mod tests {
         assert_eq!(rng.next(), mirror.next(), "the full replay stays aligned");
     }
 
-    /// W4-e3 batch 4 — `:24259-24300`: the WaterBolt's lava burst (4 dust-31
+    /// W4-e3 batch 4 — `:24441-24515`: the WaterBolt's lava burst (4 dust-31
     /// ×0.6 −2 Y), the ai[1]==1 Next(2) centre trail (×0.2) and the
     /// ai[1]==0 five-dust 172 ladder + the Next(5) extra. Mirrored.
     #[test]
@@ -5486,7 +5497,7 @@ mod tests {
         assert_eq!(trng.next_range(0, 1000), tmirror.next_range(0, 1000));
     }
 
-    /// W4-e3 batch 4 — `:24309-24336`: the cursed flame's dust-75 at
+    /// W4-e3 batch 4 — `:24527-24555`: the cursed flame's dust-75 at
     /// pos+vel (scale 3·scale, noGravity), the frost/default dust-135/6
     /// pairs (×0.2 vel, scale 2, noGravity, ×0.3), the 258 getGoodWorld
     /// noLight arm. Mirrored.
@@ -5538,7 +5549,7 @@ mod tests {
         }
     }
 
-    /// W4-e3 batch 4 (STAGED 152) — `:22292-22312`: the 977/1045 centre
+    /// W4-e3 batch 4 (STAGED 152) — `:22428-22449`: the 977/1045 centre
     /// trail's Next(8) gate + the NextVector2Circular(1,1) pair + 0.5·vel.
     /// Mirrored; the emitter is the drop-in for d16's count-only skip.
     #[test]
@@ -5583,10 +5594,11 @@ mod tests {
         }
     }
 
-    /// W4-e3 batch 4 (STAGED 152) — `:22334-22347`: the 976's Next(3) trail
+    /// W4-e3 batch 4 (STAGED 152) — `:22450-22485`: the 976's Next(3) trail
     /// + the localAI[1]==0 one-shot 10-dust burst (the two NextFloat velocity
-    /// draws per dust). The latch is the CALLER's (set after the call) — the
-    /// second call with the latch set spawns only the gated trail.
+    /// draws per dust). The latch is the EMITTER's (`localAI[1] = 1f` before
+    /// the loop) — the second call with the latch set spawns only the gated
+    /// trail.
     #[test]
     fn w4_e3_b4_star_slash_976_trail_and_one_shot_burst() {
         let w = world();
@@ -5597,7 +5609,7 @@ mod tests {
         let mut mpool = DustPool::new();
         let mut mirror = UnifiedRandom::new(201);
         let mut d = ProjDust { pool: &mut pool, ctx: &c, rng: &mut rng };
-        star_slash_976(&p, &w, &mut d);
+        star_slash_976(&mut p, &w, &mut d);
         // Mirror the first call: the Next(3) trail gate + the 10-dust burst.
         if mirror.next_range(0, 3) == 0 {
             let idx = mpool.new_dust_direct(
@@ -5628,11 +5640,12 @@ mod tests {
             assert_eq!(pool.slot(i).velocity, mpool.slot(i).velocity);
         }
         assert_eq!(rng.next_range(0, 1000), mirror.next_range(0, 1000));
-        // The caller latches localAI[1]; the second call draws only the gate.
-        p.local_ai[1] = 1.0;
+        // The emitter already latched localAI[1]; the second call draws only
+        // the gate.
+        assert_eq!(p.local_ai[1], 1.0, "the emitter self-latches");
         let before = active(&pool).len();
         let mut d2 = ProjDust { pool: &mut pool, ctx: &c, rng: &mut rng };
-        star_slash_976(&p, &w, &mut d2);
+        star_slash_976(&mut p, &w, &mut d2);
         let gate = mirror.next_range(0, 3);
         if gate == 0 {
             mpool.new_dust_direct(
@@ -5644,11 +5657,11 @@ mod tests {
         assert_eq!(rng.next_range(0, 1000), mirror.next_range(0, 1000));
     }
 
-    /// W4-e3 coverage phase — `:78338-78350`: the bomb family's 20× dust-31
+    /// W4-e3 coverage phase — `:80078-80132`: the bomb family's 20× dust-31
     /// (×1.4 velocity) + 10× the dust-6 pair (2.5 noGravity ×5 / 1.5 ×3).
     /// The caller resized to 22×22. Mirrored record-for-record on a twin
     /// stream; the four `Next(61,64)` gore rows are NOT part of this lane
-    /// (they run in `goblin_bomb_gores`), so the mirror stops at `:78350`.
+    /// (they run in `goblin_bomb_gores`), so the mirror stops at `:80099`.
     #[test]
     fn w4_e3_cov_bomb_family_dust_counts_and_gore_types() {
         let w = world();
@@ -5699,12 +5712,12 @@ mod tests {
         assert_eq!(rng.next_range(0, 1000), mirror.next_range(0, 1000));
     }
 
-    /// W4-e3 coverage phase — `:78405-78417`: the big bomb's 50× dust-31
+    /// W4-e3 coverage phase — `:80133-80185`: the big bomb's 50× dust-31
     /// (scale 2, ×1.4) + 80× the dust-6 pair (3 noGravity ×5 / 2 ×3). The
     /// caller resized to 200×200 (the dynamite). Mirrored; the noGravity
     /// alternation pins (every pair's FIRST dust). The eight `Next(61,64)`
     /// gore rows are NOT part of this lane (they run in
-    /// `dynamite_boulder_gores`), so the mirror stops at `:78417`.
+    /// `dynamite_boulder_gores`), so the mirror stops at `:80165`.
     #[test]
     fn w4_e3_cov_big_bomb_dust_counts_and_pair_shape() {
         let w = world();
@@ -5751,7 +5764,7 @@ mod tests {
         assert_eq!(rng.next_range(0, 1000), mirror.next_range(0, 1000));
     }
 
-    /// W4-e3 coverage batch B — `:70502-70515`: the dig snap's sign pair +
+    /// W4-e3 coverage batch B — `:71596-71610`: the dig snap's sign pair +
     /// the dominant-axis zeroing. The four axis cases + the four diagonals.
     /// WRITTEN NOT RUN.
     #[test]
@@ -5771,7 +5784,7 @@ mod tests {
         assert_eq!(scarab_dig_snap(Vec2::new(-1.0, 1.0)), Vec2::new(1.0, -1.0));
     }
 
-    /// W4-e3 coverage batch B — `:78224-78284`: the scarab's 60 smoke +
+    /// W4-e3 coverage batch B — `:79974-80046`: the scarab's 60 smoke +
     /// 30×3 triple + 3×13 ring dusts (the f32 1/12 drift runs THIRTEEN per
     /// ring) + the four gore TYPE draws. The base velocity-X clamp fires
     /// once (|4| > 0.25 → 0.25, the rest no-op). Mirrored on a twin stream.
@@ -5889,7 +5902,7 @@ mod tests {
         assert_eq!(rng.next_range(0, 1000), mirror.next_range(0, 1000));
     }
 
-    /// W4-e3 coverage batch B — `:78455-78497`: the confetti's 8 type-rolled
+    /// W4-e3 coverage batch B — `:80198-80247`: the confetti's 8 type-rolled
     /// (219+Next(5)) + 15×2 pair (139+Next(4)) dusts, the type arg BEFORE
     /// the internals, then the four independent Next(2) gates each with a
     /// Next(276,283) when taken. Mirrored. WRITTEN NOT RUN.
@@ -5953,7 +5966,7 @@ mod tests {
         assert_eq!(rng.next_range(0, 1000), mirror.next_range(0, 1000));
     }
 
-    /// W4-e3 coverage batch B — `:78506-78513`: the acorn's 10× dust-2 at
+    /// W4-e3 coverage batch B — `:80255-80262`: the acorn's 10× dust-2 at
     /// the Centre (10×10 box), noGravity, ×2 − oldVel·0.3, the POST-spawn
     /// Next(150)·0.001 scale bump. Mirrored. WRITTEN NOT RUN.
     #[test]
@@ -5990,7 +6003,7 @@ mod tests {
         assert_eq!(rng.next_range(0, 1000), mirror.next_range(0, 1000));
     }
 
-    /// W4-e3 AI-inline window — `:56042-56055`: the 1006's Next(8) gate,
+    /// W4-e3 AI-inline window — `:57005-57018`: the 1006's Next(8) gate,
     /// the wet-halved velocity, Circular(4,4)'s unit+radius pair, the hue
     /// NextFloat BEFORE the scale NextFloat (argument order), the Perfect
     /// 306 + fadeIn = scale+0.05, then the CloneDust twin (White, −0.3).
@@ -6062,7 +6075,7 @@ mod tests {
         assert_eq!(rng2.next_range(0, 1000), UnifiedRandom::new(31).next_range(0, 1000));
     }
 
-    /// W4-e3 AI-inline window — `:56746-56752`: the 981's 1-in-6 dust-279
+    /// W4-e3 AI-inline window — `:57709-57715`: the 981's 1-in-6 dust-279
     /// with the velocity args, noLightEmittance + noGravity + ×0.2.
     /// Mirrored over 24 ticks. WRITTEN NOT RUN.
     #[test]
@@ -6100,7 +6113,7 @@ mod tests {
         assert_eq!(rng.next_range(0, 1000), mirror.next_range(0, 1000));
     }
 
-    /// W4-e3 AI-inline window — `:29238-29303`: the 1042's 6×324 trail
+    /// W4-e3 AI-inline window — `:29642-29715`: the 1042's 6×324 trail
     /// (three alpha gates each, the Centre−v·i/6 position, the ×0.2 tail,
     /// the Next(6) colour) + the Next(4) extra (scale 0.6, no alpha gates,
     /// no position rewrite). Mirrored. WRITTEN NOT RUN.
@@ -6165,8 +6178,8 @@ mod tests {
         assert_eq!(rng.next_range(0, 1000), mirror.next_range(0, 1000));
     }
 
-    /// W4-e3 AI-inline window — `:27867-27874` (the 227's 8×157, the
-    /// POST-spawn NextFloat velocity blend) + `:28832-28838` (the 321's
+    /// W4-e3 AI-inline window — `:28198-28207` (the 227's 8×157, the
+    /// POST-spawn NextFloat velocity blend) + `:29196-29204` (the 321's
     /// inset dust-6, noLight, scale 1.4). Mirrored. WRITTEN NOT RUN.
     #[test]
     fn w4_e3_style43_burst227_and_style55_head321_mirror() {
@@ -6995,7 +7008,7 @@ mod tests {
         assert_eq!(rng.next_range(0, 1000), mirror.next_range(0, 1000));
     }
 
-    /// W4-e3 AI-inline window — `:36094-36177`: the 658 plume (amount
+    /// W4-e3 AI-inline window — `:36699-36782`: the 658 plume (amount
     /// NextFloat FIRST, the X-lerp second, the >−1.2-gated velocity.X
     /// NextFloat, the unconditional velocity.Y NextFloat) + the two orbit
     /// loops (first .RotatedBy(rotation), second NOT; Next(10) gates every
@@ -7063,7 +7076,7 @@ mod tests {
         assert_eq!(rng.next_range(0, 1000), mirror.next_range(0, 1000));
     }
 
-    /// W4-e3 AI-inline window — `:36414-36432`: the 672 motes at vel.Y −4
+    /// W4-e3 AI-inline window — `:37027-37043`: the 672 motes at vel.Y −4
     /// (count 5): the Next(2) gate per iteration, rise NextFloat, the
     /// X-jitter NextFloat, the integer Next(3) phase, the Lerp NextFloat,
     /// the Perfect 27 (25,25,25,25), the velocity.Y NextFloat. Mirrored.

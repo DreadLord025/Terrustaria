@@ -8,8 +8,10 @@
 //! kinds, and [`exchange_resident_pet`] is the live-Npc
 //! `RerollVariationForNPCType` adapter the a6 license else-arm dispatches
 //! (research/138 §12.2's contract, g10-kinds → f43-splice → a6 dispatch).
-//! The arrival gates ride [`crate::town_arrival`]'s machine; Santa 142 has
-//! no ported kind yet so his arm stays closed (the pure fns keep it verbatim).
+//! The arrival gates ride [`crate::town_arrival`]'s machine; Santa 142 is a
+//! ported kind (`NpcKind::SantaClaus`, `cs_id` 142 — `npc/data.rs`) whose gate
+//! sits on that ladder (`NPC.downedFrost && xMas`, `Main.cs:67883-67886`), so
+//! only the [`TAIL_KINDS`] splice row is omitted (the pure fns keep him).
 //!
 //! Census correction: the directive's "town pet slimes (701-707)" does not
 //! match this decompile — `NPCID.Count = 697` (`ID/NPCID.cs:12581`) and the
@@ -37,26 +39,11 @@
 //!   The wiring passes the caller's active stage stream to both slots; the
 //!   pure fns keep them as separate injected closures.
 // W4-f43b: the SPLICE section is wired; the pure census fns the wiring does
-// not consume yet (Santa's arm — no ported kind; the ladder-tail/canSpawn
-// tables — the machine spells the arms per-kind; the head-id map — the
-// renderer's variant-texture lane) stay verbatim + witness-pinned.
+// not consume yet (Santa's arm — the ladder seats the kind and the id-keyed
+// splice row stays out; the ladder-tail/canSpawn tables — the machine spells
+// the arms per-kind; the head-id map — the renderer's variant-texture lane)
+// stay verbatim + witness-pinned.
 #![allow(dead_code)]
-
-/// `Main.checkXMas` (`Main.cs:13118-13139`): Christmas is Dec 15-31 on the
-/// wall clock; either force flag overrides. The date inputs are injected so
-/// the sim stays deterministic (the caller supplies the local date).
-pub(crate) fn check_xmas(day: u32, month: u32, force_today: bool, force_forever: bool) -> bool {
-    // `:13123-13130` — `day >= 15 && month == 12`.
-    let mut x_mas = day >= 15 && month == 12;
-    // `:13131-13138` — the two force flags.
-    if force_today {
-        x_mas = true;
-    }
-    if force_forever {
-        x_mas = true;
-    }
-    x_mas
-}
 
 /// `Player.ItemCheck_UsePetLicenses` (`Player.cs:45352-45366`): the three
 /// license items, their town-pet type, the chat key and the net-message data
@@ -371,7 +358,8 @@ pub(crate) struct TailFlags {
     pub(crate) genuine_party: bool,
     /// `NPC.downedFrost` (`Main.cs:65852`).
     pub(crate) downed_frost: bool,
-    /// `Main.xMas` — [`check_xmas`].
+    /// `Main.xMas` — `tr_core::season::check_xmas` (`Main.cs:13387-13408`)
+    /// over the caller's injected local date.
     pub(crate) x_mas: bool,
     /// `NPC.unlockedPrincessSpawn` (`Main.cs:65949-65952`).
     pub(crate) unlocked_princess: bool,
@@ -540,8 +528,11 @@ use crate::npc::{Npc, NpcKind};
 use tr_core::UnifiedRandom;
 
 /// The g10 town-pet kinds in the tail's id order — the `NpcKind` twin of the
-/// 13 census arms minus Santa 142 (no ported Santa kind yet: his
-/// [`tail_can_spawn`]/[`santa_ladder_arm`] rows stay pure-fn-only). The
+/// 13 census arms minus Santa 142: this table stays an id-keyed splice lane,
+/// while Santa is a real kind (`NpcKind::SantaClaus`, `cs_id` 142) whose
+/// arrival gate [`crate::town_arrival`]'s ladder already carries
+/// (`NPC.downedFrost && xMas`, `Main.cs:67883-67886`) and whose
+/// [`tail_can_spawn`]/[`santa_ladder_arm`] rows stay pure-fn-only. The
 /// Princess 663 already rides the 21-kind ladder; her flag9 widens below.
 pub(crate) const TAIL_KINDS: [(i32, NpcKind); 11] = [
     (637, NpcKind::TownCat),
@@ -567,12 +558,12 @@ pub(crate) fn tail_kind(npc_type: i32) -> Option<NpcKind> {
 
 /// [`TailFlags`] from the live World + the caller's season/party inputs.
 /// `genuine_party` is `BirthdayParty.GenuineParty`
-/// (`app.world_events.genuine_party`); `x_mas` is [`check_xmas`] over the
-/// injected local date + the two force flags (`Main.cs:13118-13139` — the
-/// endlessChristmas micro seed is `forceXMasForever`,
-/// `WorldGen.cs:572-578`); the anniversary/getGoodWorld pair reads the
-/// classic seed flags (`Main.tenthAnniversaryWorld`/`Main.getGoodWorld`,
-/// `Main.cs:65945`).
+/// (`app.world_events.genuine_party`); `x_mas` is
+/// `tr_core::season::check_xmas(month, day, …)` over the injected local date +
+/// the two force flags (`Main.cs:13387-13408` — the endlessChristmas micro seed
+/// is `forceXMasForever`, `WorldGen.cs:572-578`); the anniversary/getGoodWorld
+/// pair reads the classic seed flags
+/// (`Main.tenthAnniversaryWorld`/`Main.getGoodWorld`, `Main.cs:65945`).
 pub(crate) fn tail_flags_from_world(
     world: &tr_core::world::World,
     genuine_party: bool,
@@ -810,19 +801,6 @@ mod tests {
 
     fn no_residents(_: i32) -> i32 {
         0
-    }
-
-    /// `Main.cs:13123-13138`: Dec 15-31 only; the force flags override any
-    /// date. RNG-free.
-    #[test]
-    fn the_xmas_window_is_december_fifteen_through_thirty_one() {
-        assert!(!check_xmas(14, 12, false, false));
-        assert!(check_xmas(15, 12, false, false));
-        assert!(check_xmas(31, 12, false, false));
-        assert!(!check_xmas(1, 1, false, false));
-        assert!(!check_xmas(20, 11, false, false));
-        assert!(check_xmas(1, 6, true, false), "forceXMasForToday");
-        assert!(check_xmas(1, 6, false, true), "forceXMasForever");
     }
 
     /// `Player.cs:45440`: the license gate — item time zero AND (unbought OR
@@ -1163,7 +1141,11 @@ mod tests {
             assert!(!PRINCESS_ROSTER.contains(&id), "not a resident-count type");
             assert_eq!(tail_kind(id), Some(kind));
         }
-        assert_eq!(tail_kind(142), None, "no ported Santa kind");
+        assert_eq!(
+            tail_kind(142),
+            None,
+            "the id-keyed splice lane omits 142; Santa rides town_arrival's ladder"
+        );
         assert_eq!(tail_kind(663), None, "the Princess rides the base ladder");
         assert_eq!(TAIL_KINDS.len(), 11);
     }

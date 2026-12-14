@@ -404,11 +404,17 @@ impl LegacyCaches {
 /// for the wiring step to push on [`LAYER_TILES`] with `Color.Black`.
 /// Faithful quirk: `EndStrip` does NOT reset the strip — calling it twice
 /// emits the same quad twice (the C# struct leaves `startX`/`endX` alone,
-/// `:30-37`); `Draw` constructs a fresh helper per call (`:497`).
+/// `:30-37`); `Draw` constructs a fresh helper per call (`:497`). The quad
+/// is also suppressed entirely while shimmer is at full strength
+/// (`startX != endX && Main.shimmerAlpha != 1f`, `:32`) — the field
+/// [`Self::shimmer_alpha`] mirrors `Main.shimmerAlpha`, fed at wiring.
 pub(crate) struct DrawBlackHelper {
     /// The ctor's `layer` (`:5`) — `Draw` passes `Layer_Tiles` (`:497`).
     pub layer: u32,
     pub draw_offset: [f32; 2],
+    /// `Main.shimmerAlpha` (`DrawBlackHelper.cs:32`): a strip emits only
+    /// when this is NOT exactly `1f`.
+    pub shimmer_alpha: f32,
     y: i32,
     start_x: i32,
     end_x: i32,
@@ -416,9 +422,10 @@ pub(crate) struct DrawBlackHelper {
 
 impl DrawBlackHelper {
     /// The primary ctor (`DrawBlackHelper.cs:5`): `y = startX = endX = 0`
-    /// (`:11-15`).
-    pub fn new(layer: u32, draw_offset: [f32; 2]) -> Self {
-        Self { layer, draw_offset, y: 0, start_x: 0, end_x: 0 }
+    /// (`:11-15`). `shimmer_alpha` is `Main.shimmerAlpha` (the C# reads it
+    /// from the global inside `EndStrip`; the port threads it in — `:32`).
+    pub fn new(layer: u32, draw_offset: [f32; 2], shimmer_alpha: f32) -> Self {
+        Self { layer, draw_offset, shimmer_alpha, y: 0, start_x: 0, end_x: 0 }
     }
 
     /// `DrawBlack` (`DrawBlackHelper.cs:17-28`): extend the strip when the
@@ -437,9 +444,10 @@ impl DrawBlackHelper {
     }
 
     /// `EndStrip` (`DrawBlackHelper.cs:30-37`): emit the pending strip iff
-    /// `startX != endX`. No state reset (see the struct doc).
+    /// `startX != endX && Main.shimmerAlpha != 1f` (the same conjunct order
+    /// as the C#). No state reset (see the struct doc).
     pub fn end_strip(&mut self, screen_pos: [f32; 2]) -> Option<[f32; 4]> {
-        if self.start_x == self.end_x {
+        if self.start_x == self.end_x || self.shimmer_alpha == 1.0 {
             return None;
         }
         Some([
@@ -928,7 +936,7 @@ mod tests {
     /// maths, and `EndStrip` does NOT reset (a second call re-emits).
     #[test]
     fn w4_g32_the_black_helper_merges_strips() {
-        let mut h = DrawBlackHelper::new(LAYER_TILES, [0.0, 0.0]);
+        let mut h = DrawBlackHelper::new(LAYER_TILES, [0.0, 0.0], 0.0);
         let sp = [0.0, 0.0];
         assert_eq!(h.draw_black(5, 10, sp), None, "the fresh strip is empty");
         assert_eq!(h.draw_black(6, 10, sp), None);
@@ -939,7 +947,7 @@ mod tests {
         // The C# quirk: EndStrip leaves startX/endX, so it re-emits.
         assert_eq!(h.end_strip(sp), Some([144.0, 160.0, 16.0, 16.0]));
         // A fresh helper (Draw constructs one per call, :497) emits nothing.
-        assert_eq!(DrawBlackHelper::new(LAYER_TILES, [0.0, 0.0]).end_strip(sp), None);
+        assert_eq!(DrawBlackHelper::new(LAYER_TILES, [0.0, 0.0], 0.0).end_strip(sp), None);
     }
 
     /// Witness: the strip flush applies `- screenPosition + drawOffset`
@@ -947,12 +955,34 @@ mod tests {
     /// at the same x (`:19`).
     #[test]
     fn w4_g32_the_black_strip_offset_and_row_break() {
-        let mut h = DrawBlackHelper::new(LAYER_TILES, [192.0, 192.0]);
+        let mut h = DrawBlackHelper::new(LAYER_TILES, [192.0, 192.0], 0.0);
         let sp = [32.0, 16.0];
         assert_eq!(h.draw_black(5, 10, sp), None);
         // Row change at the SAME x: flush the one-cell strip.
         assert_eq!(h.draw_black(5, 11, sp), Some([240.0, 336.0, 16.0, 16.0]));
         assert_eq!(h.end_strip(sp), Some([240.0, 352.0, 16.0, 16.0]));
+    }
+
+    /// Witness: `EndStrip` suppresses the strip at full shimmer
+    /// (`DrawBlackHelper.cs:32`: `startX != endX && Main.shimmerAlpha != 1f`).
+    /// At `shimmerAlpha == 1` a pending run emits nothing (mid-run flush and
+    /// the epilogue alike); any other value emits as usual.
+    #[test]
+    fn w4_g32_the_black_strip_is_suppressed_at_full_shimmer() {
+        let sp = [0.0, 0.0];
+        let mut h = DrawBlackHelper::new(LAYER_TILES, [0.0, 0.0], 1.0);
+        assert_eq!(h.draw_black(5, 10, sp), None, "empty strip still flushes nothing");
+        assert_eq!(h.draw_black(6, 10, sp), None);
+        assert_eq!(h.end_strip(sp), None, "full shimmer drops the pending strip (:32)");
+        // The mid-run flush is gated too: the row break cannot emit at 1.0.
+        let mut h = DrawBlackHelper::new(LAYER_TILES, [0.0, 0.0], 1.0);
+        assert_eq!(h.draw_black(5, 10, sp), None);
+        assert_eq!(h.draw_black(5, 11, sp), None, "row-break flush gated (:24 calls EndStrip)");
+        assert_eq!(h.end_strip(sp), None, "epilogue gated (:728)");
+        // Any partially-transparent shimmer keeps the strip.
+        let mut h = DrawBlackHelper::new(LAYER_TILES, [0.0, 0.0], 0.5);
+        assert_eq!(h.draw_black(5, 10, sp), None);
+        assert_eq!(h.end_strip(sp), Some([80.0, 160.0, 16.0, 16.0]));
     }
 
     /// Witness: the NON-SOLID `Draw` step order (`TileDrawing.cs:465-

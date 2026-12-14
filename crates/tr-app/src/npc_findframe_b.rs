@@ -1,5 +1,5 @@
 //! S1-D-3 FindFrame coverage wave B — the MID/HIGH-id kinds of
-//! `NPC.FindFrame` (`NPC.cs:66684-77370`) that the port's `npc.rs`
+//! `NPC.FindFrame` (`NPC.cs:67548-78323`) that the port's `npc.rs`
 //! `find_frame` match does not carry yet: the dungeon skeletons, the
 //! mummies, the hallowed/corrupt surface family (pixie/unicorn/gastropod),
 //! the mimics, the wolf, the jungle hopper pair and the hardmode dungeon
@@ -23,17 +23,17 @@
 //!
 //! Row convention: the port tracks frame ROW indices, not pixels — the
 //! C#'s `num` (the sheet height / `Main.npcFrameCount[type]`,
-//! `NPC.cs:66694`) cancels out of every comparison, exactly as in
+//! `NPC.cs:67558`) cancels out of every comparison, exactly as in
 //! `npc.rs::find_frame`'s existing arms. The per-kind row counts are
 //! `Main.npcFrameCount` (`Main.cs:67082`'s 697-entry initializer), counted
 //! entry-by-entry in [`FindFrameKind::frame_count`].
 //!
 //! Deliberate skips (recorded in docs/ANALYSIS.md "S1-D-3 FindFrame wave
 //! B"): the `IsABestiaryIconDummy` branches (the port has no bestiary
-//! dummy), the humanoid arm's town `ai[0]` pose zones (`NPC.cs:68662-69488`
+//! dummy), the humanoid arm's town `ai[0]` pose zones (`NPC.cs:69541-70405`
 //! — unreachable for these aiStyle-3 fighters, whose `AI_003_Fighters`
-//! turn counter only ever leaves `ai[0]` at 0 or 1, `NPC.cs:57381-57397`),
-//! the disabled profile-texture block (`NPC.cs:68637`, `if (false && …)`),
+//! turn counter only ever leaves `ai[0]` at 0 or 1, `NPC.cs:58059-58075`),
+//! the disabled profile-texture block (`NPC.cs:69516`, `if (false && …)`),
 //! and the dust spawns of the case-48 group's OTHER members (60/634 —
 //! not this wave's kinds).
 
@@ -201,7 +201,7 @@ pub struct FrameState {
 
 /// The per-tick inputs the arms read: `velocity`, `direction`, `wet` and
 /// the `ai` slots. `ai_action` is not carried — none of these kinds sets
-/// it (the `num2` motion class of `NPC.cs:66696-66704` is unused by every
+/// it (the `num2` motion class of `NPC.cs:67560-67570` is unused by every
 /// wave-B arm).
 #[derive(Clone, Copy, Debug)]
 pub struct FrameInput {
@@ -220,14 +220,14 @@ impl Default for FrameInput {
     }
 }
 
-/// `NPC.FindFrame` (`NPC.cs:66684`) for the wave-B kinds — one tick.
+/// `NPC.FindFrame` (`NPC.cs:67548`) for the wave-B kinds — one tick.
 pub fn find_frame_b(kind: FindFrameKind, s: &mut FrameState, i: &FrameInput) {
     let count = kind.frame_count();
     match kind {
-        // The humanoid-group case list (`NPC.cs:68543-68634` carries
+        // The humanoid-group case list (`NPC.cs:69422-69512` carries
         // 31/77/78/79/80/104/140/167/197/294/296/630) → the shared
-        // fighter walk (`NPC.cs:68647-69655`). None is `isLikeATownNPC`
-        // (`NPC.cs:6856-6866` — only 453 + the town flag), so `num57` = 0
+        // fighter walk (`NPC.cs:69513-70571`). None is `isLikeATownNPC`
+        // (`NPC.cs:6887-6897` — only 453 + the town flag), so `num57` = 0
         // and the walk wraps at the FULL `npcFrameCount`; none is a town
         // slime, so `num108` = 6 and `num109` = row 2 for all of them.
         FindFrameKind::AngryBones
@@ -242,7 +242,7 @@ pub fn find_frame_b(kind: FindFrameKind, s: &mut FrameState, i: &FrameInput) {
         | FindFrameKind::AngryBonesBig
         | FindFrameKind::AngryBonesBigHelmet
         | FindFrameKind::BloodMummy => {
-            // The airborne pin list (`NPC.cs:69647`): 31/77/140/167/197/
+            // The airborne pin list (`NPC.cs:70562`): 31/77/140/167/197/
             // 294/296 snap to row 0 in the air; the mummies (78/79/80/
             // 630) and the werewolf (104) keep the group's row 1.
             let air_row0 = matches!(
@@ -255,12 +255,12 @@ pub fn find_frame_b(kind: FindFrameKind, s: &mut FrameState, i: &FrameInput) {
                     | FindFrameKind::AngryBonesBig
                     | FindFrameKind::AngryBonesBigHelmet
             );
-            // The idle quirk (`NPC.cs:69510-69514`): the PossessedArmor
+            // The idle quirk (`NPC.cs:70425-70429`): the PossessedArmor
             // (140) stands on row 1, not row 0.
             let idle_row1 = kind == FindFrameKind::PossessedArmor;
             humanoid_fighter_frame(s, i, count, air_row0, idle_row1);
         }
-        // `case 34` (`NPC.cs:77055-77066`): the Cursed Skull's plain
+        // `case 34` (`NPC.cs:78007-78018`): the Cursed Skull's plain
         // 4-tick strip over its 3 rows — no direction/rotation write.
         FindFrameKind::CursedSkull => {
             s.counter += 1.0;
@@ -272,7 +272,7 @@ pub fn find_frame_b(kind: FindFrameKind, s: &mut FrameState, i: &FrameInput) {
                 s.row = 0;
             }
         }
-        // `case 75` (`NPC.cs:74113-74133`): the Pixie faces by VELOCITY
+        // `case 75` (`NPC.cs:75061-75081`): the Pixie faces by VELOCITY
         // (vx > 0 → 1, else -1 — even at vx == 0), tilts `vx * 0.1`, and
         // runs the 4-tick strip over its 4 rows.
         FindFrameKind::Pixie => {
@@ -287,7 +287,7 @@ pub fn find_frame_b(kind: FindFrameKind, s: &mut FrameState, i: &FrameInput) {
                 s.row = 0;
             }
         }
-        // `case 82` in the floater group (`NPC.cs:74823-74884`, shared
+        // `case 82` in the floater group (`NPC.cs:75776-75835`, shared
         // with 48/49/51/60/93/137/182/210/211/253/316/634/662/664): the
         // Wraith faces by velocity sign (0 leaves the flip alone), tilts
         // `vx * 0.1`, and steps every 6 ticks (`num291` = 6 — the 5 is
@@ -311,7 +311,7 @@ pub fn find_frame_b(kind: FindFrameKind, s: &mut FrameState, i: &FrameInput) {
                 s.row = 0;
             }
         }
-        // `case 85` (`NPC.cs:73443-73515`, shared with the mimics 341/
+        // `case 85` (`NPC.cs:74391-74463`, shared with the mimics 341/
         // 629): the closed chest (`ai[0] == 0`) pins row 0; the open
         // chest's counter walks DOWN on the ground and UP in the air,
         // clamped to 0..12 (`num189 * 4`), and the bands pick rows
@@ -363,7 +363,7 @@ pub fn find_frame_b(kind: FindFrameKind, s: &mut FrameState, i: &FrameInput) {
                 s.row += 12;
             }
         }
-        // `case 86` (`NPC.cs:74404-74464`): the Unicorn's two gaits. The
+        // `case 86` (`NPC.cs:75352-75412`): the Unicorn's two gaits. The
         // flip rides the ground (or wet) with the ±2 velocity deadband;
         // the air pins row 15, the stand row 0; the trot (`|vx| < 3`)
         // accumulates `|vx|` to 6 over rows 1..8, the gallop to 10 over
@@ -410,7 +410,7 @@ pub fn find_frame_b(kind: FindFrameKind, s: &mut FrameState, i: &FrameInput) {
                 }
             }
         }
-        // `case 109` (`NPC.cs:74606-74621`): the Clown flips only while
+        // `case 109` (`NPC.cs:75554-75569`): the Clown flips only while
         // grounded AND moving with the facing (the `vx <= 0 && dir < 0`
         // / `vx >= 0 && dir > 0` gate), and the `|vx|` accumulator keeps
         // its remainder (`-= 7`) across the 12-row wrap.
@@ -429,8 +429,8 @@ pub fn find_frame_b(kind: FindFrameKind, s: &mut FrameState, i: &FrameInput) {
                 }
             }
         }
-        // `case 110` (`NPC.cs:76017-76059`, shared with 214/215/216/293)
-        // and `case 206` (`NPC.cs:76060-76098`): two identical archer
+        // `case 110` (`NPC.cs:76969-77011`, shared with 214/215/216/293)
+        // and `case 206` (`NPC.cs:77012-77050`): two identical archer
         // arms — the shot pose pins row `(int)ai[2]` while grounded, the
         // walk climbs rows 6..count-1 at `|vx| * 3` (step at > 6), the
         // air holds row 0.
@@ -464,7 +464,7 @@ pub fn find_frame_b(kind: FindFrameKind, s: &mut FrameState, i: &FrameInput) {
                 s.row = 0;
             }
         }
-        // `case 122` (`NPC.cs:73607-73627`): the Gastropod faces by
+        // `case 122` (`NPC.cs:74555-74575`): the Gastropod faces by
         // `direction`, tilts `vx * 0.05`; the laser charge (`ai[3] > 0`)
         // pins row `3 + (int)(ai[3] / 8)` (rows 3..10 of the 11-row
         // sheet) with the counter parked; the flight runs the 8-tick
@@ -487,7 +487,7 @@ pub fn find_frame_b(kind: FindFrameKind, s: &mut FrameState, i: &FrameInput) {
                 }
             }
         }
-        // `case 155` (`NPC.cs:74311-74374`): the Wolf. The air pins rows
+        // `case 155` (`NPC.cs:75259-75322`): the Wolf. The air pins rows
         // 10 (rising) / 11 (falling) WITHOUT touching the counter; the
         // stand row 0; the turn-in-place band (facing against a slow
         // `|vx| < 4` velocity) walks rows 0 → 1 → 2 at 6 ticks a row and
@@ -536,10 +536,10 @@ pub fn find_frame_b(kind: FindFrameKind, s: &mut FrameState, i: &FrameInput) {
             }
             s.row = row;
         }
-        // `case 174` (`NPC.cs:73172-73202`): the Herpling's hop poses —
+        // `case 174` (`NPC.cs:74120-74150`): the Herpling's hop poses —
         // grounded row 0, rising faster than 1.5 row 1, falling faster
         // than 1.5 row 3, the slow arc row 2. The ±1.5 comparisons ride
-        // the C#'s `(double)` cast (`:73190`/`:73194`) — the exact
+        // the C#'s `(double)` cast (`:74138`/`:74142`) — the exact
         // literals compare identically in f32. The bestiary-dummy strip
         // (`:73173-73185`) is not ported (no dummy in the port).
         FindFrameKind::Herpling => {
@@ -553,7 +553,7 @@ pub fn find_frame_b(kind: FindFrameKind, s: &mut FrameState, i: &FrameInput) {
                 s.row = 2;
             }
         }
-        // `case 177` (`NPC.cs:73203-73226`): the Derpling's crouch — 10
+        // `case 177` (`NPC.cs:74151-74174`): the Derpling's crouch — 10
         // grounded ticks on row 1, then row 0 with the counter PARKED at
         // 30 (every later grounded tick re-enters the `>= 10` branch, so
         // the crouch holds until it jumps); the rise keeps the counter,
@@ -574,10 +574,10 @@ pub fn find_frame_b(kind: FindFrameKind, s: &mut FrameState, i: &FrameInput) {
                 s.row = 2;
             }
         }
-        // `case 289` (`NPC.cs:72652-72675`): the Giant Cursed Skull's
+        // `case 289` (`NPC.cs:73598-73621`): the Giant Cursed Skull's
         // 8-tick cycle — rows 0 (counter 1..3), 1 (4..7), 2 (the 8th
         // tick, which resets). The C#'s follow-up `if (frameCounter >
-        // 12)` (`:72666-72669`) is DEAD (the counter was just zeroed)
+        // 12)` (`:73612-73615`) is DEAD (the counter was just zeroed)
         // and is not carried — the `npc.rs` GolemHeadFree precedent.
         // `ai[3] == 1` (the spin attack) shifts the whole cycle +3 rows
         // onto the sheet's second bank (6 rows).
@@ -612,15 +612,15 @@ pub fn find_frame_kind_b(vanilla_type: i16) -> Option<FindFrameKind> {
     })
 }
 
-/// The humanoid-group fighter walk (`NPC.cs:68647-69655`) for the
-/// non-town members: the grounded flip (`:68649-68656` — only `direction`
-/// ±1 writes), the idle snap (`:69489-69519` — row 0, or row 1 for the
+/// The humanoid-group fighter walk (`NPC.cs:69513-70571`) for the
+/// non-town members: the grounded flip (`:69528-69539` — only `direction`
+/// ±1 writes), the idle snap (`:70425-70434` — row 0, or row 1 for the
 /// PossessedArmor), the `|vx| * 2 + 1` accumulator stepping every > 6
-/// over rows 2..count-1 (`:69521-69585` — `num108` = 6, `num109` = row 2,
-/// `num57` = 0), and the airborne row 1 → pin-0 tail (`:69642-69650`).
-/// The town `ai[0]` pose zones (`:68662-69488`) are unreachable for these
+/// over rows 2..count-1 (`:70436-70500` — `num108` = 6, `num109` = row 2,
+/// `num57` = 0), and the airborne row 1 → pin-0 tail (`:70557-70565`).
+/// The town `ai[0]` pose zones (`:69541-70405`) are unreachable for these
 /// aiStyle-3 fighters (their turn counter leaves `ai[0]` at 0/1,
-/// `NPC.cs:57381-57397`) and are not carried — the `humanoid_town_frame`
+/// `NPC.cs:58059-58075`) and are not carried — the `humanoid_town_frame`
 /// precedent in `npc.rs`. Shared with `npc_findframe_extra2` (the
 /// Chaos Elemental 120 / Face Monster 181 ride the same group) — the
 /// keep-one house rule, the d48 snail-delegate precedent.
@@ -648,7 +648,7 @@ pub(crate) fn humanoid_fighter_frame(
             s.sprite_dir = -1;
         }
         if i.vx == 0.0 {
-            // `NPC.cs:69510-69514`: type 140 idles on row 1.
+            // `NPC.cs:70425-70429`: type 140 idles on row 1.
             s.row = if idle_row1 { 1 } else { 0 };
             s.counter = 0.0;
         } else {
@@ -666,7 +666,7 @@ pub(crate) fn humanoid_fighter_frame(
             }
         }
     } else {
-        // `NPC.cs:69642-69650`: the group's air row 1, then the pin list.
+        // `NPC.cs:70557-70565`: the group's air row 1, then the pin list.
         s.counter = 0.0;
         s.row = if air_row0 { 0 } else { 1 };
     }
@@ -728,7 +728,7 @@ mod tests {
         }
     }
 
-    /// The mummy walk (`NPC.cs:69521-69585`): `|vx| * 2 + 1` = 3 a tick
+    /// The mummy walk (`NPC.cs:70436-70500`): `|vx| * 2 + 1` = 3 a tick
     /// at vx 1, the row steps at > 6 (every 3rd tick), the band floor is
     /// row 2 and the wrap at 16 returns to 2.
     #[test]
@@ -751,8 +751,8 @@ mod tests {
     }
 
     /// The idle/air split of the humanoid group: the mummy idles row 0
-    /// and flies row 1 (`NPC.cs:69517`/`:69645`); the AngryBones' air
-    /// row is pinned to 0 (`NPC.cs:69647-69650`); the airborne tick
+    /// and flies row 1 (`NPC.cs:70427`/`:70560`); the AngryBones' air
+    /// row is pinned to 0 (`NPC.cs:70562-70565`); the airborne tick
     /// never writes `spriteDirection`.
     #[test]
     fn the_humanoid_group_idle_and_air_rows_follow_the_pin_list() {
@@ -761,7 +761,7 @@ mod tests {
         assert_eq!((s.row, s.counter), (0, 0.0));
         find_frame_b(FindFrameKind::Mummy, &mut s, &input(0.0, 2.0));
         // The idle tick above ran with the default `direction = 1`, so the
-        // grounded flip (`NPC.cs:68648-68651`) already wrote +1; the air
+        // grounded flip (`NPC.cs:69527-69530`) already wrote +1; the air
         // tick itself never writes `spriteDirection` and leaves it at 1.
         assert_eq!((s.row, s.counter, s.sprite_dir), (1, 0.0, 1));
         find_frame_b(FindFrameKind::AngryBones, &mut s, &input(0.0, 2.0));
@@ -788,7 +788,7 @@ mod tests {
         }
     }
 
-    /// The PossessedArmor quirk (`NPC.cs:69510-69514`): the idle stands
+    /// The PossessedArmor quirk (`NPC.cs:70425-70429`): the idle stands
     /// on row 1, and the walk's floor clamp lifts it to row 2.
     #[test]
     fn the_possessed_armor_idles_on_row_one() {
@@ -799,7 +799,7 @@ mod tests {
         assert_eq!(s.row, 2);
     }
 
-    /// The grounded flip rides `direction` ±1 only (`NPC.cs:68649-68656`);
+    /// The grounded flip rides `direction` ±1 only (`NPC.cs:69528-69539`);
     /// direction 0 leaves the sprite alone.
     #[test]
     fn the_humanoid_flip_gates_on_the_direction_sign() {
@@ -813,7 +813,7 @@ mod tests {
         assert_eq!(s.sprite_dir, 1);
     }
 
-    /// The Pixie (`NPC.cs:74113-74133`): the velocity flip (even at
+    /// The Pixie (`NPC.cs:75061-75081`): the velocity flip (even at
     /// vx 0 → -1), the 0.1 tilt, the 4-tick strip over 4 rows.
     #[test]
     fn the_pixie_flips_by_velocity_and_cycles_four_rows() {
@@ -833,7 +833,7 @@ mod tests {
         assert_eq!(s.sprite_dir, -1);
     }
 
-    /// The Cursed Skull (`NPC.cs:77055-77066`): the plain 4-tick strip
+    /// The Cursed Skull (`NPC.cs:78007-78018`): the plain 4-tick strip
     /// over 3 rows, no sprite/rotation write.
     #[test]
     fn the_cursed_skull_cycles_three_rows_every_four_ticks() {
@@ -849,7 +849,7 @@ mod tests {
         assert_eq!(s.rotation, 0.5);
     }
 
-    /// The Wraith (`NPC.cs:74823-74884`): the 6-tick strip over the full
+    /// The Wraith (`NPC.cs:75776-75835`): the 6-tick strip over the full
     /// 4 rows, the velocity-sign flip (0 leaves it), the 0.1 tilt.
     #[test]
     fn the_wraith_floats_on_the_six_tick_four_row_strip() {
@@ -869,7 +869,7 @@ mod tests {
         assert_eq!(s.sprite_dir, -1);
     }
 
-    /// The Mimic (`NPC.cs:73443-73515`): the closed chest pins row 0;
+    /// The Mimic (`NPC.cs:74391-74463`): the closed chest pins row 0;
     /// the open chest's counter climbs in the air to the 12 clamp (row
     /// 5) and walks back down on the ground; the `ai[3]` biome banks
     /// shift +6/+12.
@@ -906,7 +906,7 @@ mod tests {
         assert_eq!(s3.row, 1 + 12);
     }
 
-    /// The Unicorn (`NPC.cs:74404-74464`): the stand row 0, the trot's
+    /// The Unicorn (`NPC.cs:75352-75412`): the stand row 0, the trot's
     /// 6-accumulator over rows 1..8, the gallop's 10-accumulator over
     /// rows 9..14, the air row 15, and the ±2 flip deadband.
     #[test]
@@ -946,7 +946,7 @@ mod tests {
         assert_eq!(s.sprite_dir, 1);
     }
 
-    /// The Clown (`NPC.cs:74606-74621`): the `|vx|` accumulator keeps
+    /// The Clown (`NPC.cs:75554-75569`): the `|vx|` accumulator keeps
     /// its remainder across steps, and the flip gate needs ground +
     /// moving-with-the-facing.
     #[test]
@@ -1003,7 +1003,7 @@ mod tests {
         }
     }
 
-    /// The Gastropod (`NPC.cs:73607-73627`): the 8-tick flight strip
+    /// The Gastropod (`NPC.cs:74555-74575`): the 8-tick flight strip
     /// over rows 0..2, the laser charge pins `3 + ai[3]/8`, the 0.05
     /// tilt and the `direction` flip.
     #[test]
@@ -1029,7 +1029,7 @@ mod tests {
         assert_eq!(s.row, 10);
     }
 
-    /// The Wolf (`NPC.cs:74311-74374`): the air rows 10/11 keep the
+    /// The Wolf (`NPC.cs:75259-75322`): the air rows 10/11 keep the
     /// counter, the landing enters the run at row 12, the run's 0.4
     /// accumulator steps at > 8 over rows 3..9, and the turn-in-place
     /// band walks 0 → 1 → 2 at 6 ticks a row then parks.
@@ -1068,8 +1068,8 @@ mod tests {
         let turn = FrameInput { vx: -1.0, direction: 1, ..Default::default() };
         let mut s = FrameState { row: 5, ..Default::default() };
         find_frame_b(FindFrameKind::Wolf, &mut s, &turn);
-        // The snap (`NPC.cs:74332-74336`) zeroes the counter, then the SAME
-        // tick falls through to `if (num283 < 2) frameCounter++` (`:74337`)
+        // The snap (`NPC.cs:75280-75284`) zeroes the counter, then the SAME
+        // tick falls through to `if (num283 < 2) frameCounter++` (`:75287`)
         // — the counter is 1.0, not 0.0 (the 14-tick list below is derived
         // from that 1.0 start).
         assert_eq!((s.row, s.counter, s.sprite_dir), (0, 1.0, 1));
@@ -1088,7 +1088,7 @@ mod tests {
         assert_eq!(s.sprite_dir, -1);
     }
 
-    /// The Herpling (`NPC.cs:73186-73201`): the four hop poses with the
+    /// The Herpling (`NPC.cs:74134-74149`): the four hop poses with the
     /// exact ±1.5 boundaries (the slow arc rides row 2).
     #[test]
     fn the_herpling_picks_its_hop_pose_by_the_vertical_speed() {
@@ -1099,7 +1099,7 @@ mod tests {
         }
     }
 
-    /// The Derpling (`NPC.cs:73203-73226`): 9 grounded ticks on row 1,
+    /// The Derpling (`NPC.cs:74151-74174`): 9 grounded ticks on row 1,
     /// the 10th crouches to row 0 with the counter parked at 30 (the
     /// crouch holds); the rise keeps the counter, the fall resets it.
     #[test]
@@ -1120,7 +1120,7 @@ mod tests {
         assert_eq!((s.row, s.counter), (2, 0.0));
     }
 
-    /// The Giant Cursed Skull (`NPC.cs:72652-72675`): the 8-tick cycle
+    /// The Giant Cursed Skull (`NPC.cs:73598-73621`): the 8-tick cycle
     /// rows 0/0/0/1/1/1/1/2, and the `ai[3] == 1` spin bank shifts +3.
     #[test]
     fn the_giant_cursed_skull_cycles_eight_ticks_and_shifts_the_spin_bank() {
@@ -1137,7 +1137,7 @@ mod tests {
     }
 
     /// The wiring seam maps EXACTLY the two residual fighter ids
-    /// (294/296, `NPC.cs:68591/:68593` — research/125 §14); 289 is
+    /// (294/296, `NPC.cs:69470/:69472` — research/125 §14); 289 is
     /// EXCLUDED per the d38 E3 dedupe (the d38 inline arm is the kept
     /// twin), the module's other 22 kinds are NOT claimed by this
     /// batch, and the band edges stay outside. WRITTEN NOT RUN.

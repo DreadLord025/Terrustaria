@@ -38,6 +38,7 @@
 //! vanilla draw area).
 #![allow(dead_code)] // UNWIRED — see the module doc; the wiring is the pass-family merge step.
 
+use crate::render::tile_draw_pass::LegacyCaches;
 use crate::render::vines;
 use std::collections::HashSet;
 use tr_core::tiledata as td;
@@ -399,29 +400,69 @@ pub(crate) fn apply_cell_class(
     }
 }
 
-/// `CacheSpecialDraws_Part1`'s Tree tail (`TileDrawing.cs:4260-4284`), called
-/// from `DrawSingleTile` (`:992`) with the `GetTileDrawData`-corrected
+/// `CacheSpecialDraws_Part1`'s two TE-FREE legacy arms (`TileDrawing.cs:4280-4287`):
+/// the 620 Empress-butterfly jar registers at draw frame (0, 0) and the 237
+/// `SunOrb` at (18, 0). Both are pure frame tests — no `TileEntityType<T>.Find`
+/// — and both sit ABOVE the `skipDraw` early-out (`:4288-4291`), so they
+/// register even for a cell that will not draw. `DrawSpecialTilesLegacy` then
+/// draws `TextureAssets.SunOrb` for the 237 (`:8063-8066`) and the butterfly
+/// cage for the 620 (`:8158`), hence [`LegacyCaches`] and not a
+/// `TileCounterType` bucket.
+pub(crate) fn cache_legacy_point(
+    x: i32,
+    y: i32,
+    kind: u16,
+    draw_frame_x: i16,
+    draw_frame_y: i16,
+    legacy: &mut LegacyCaches,
+) {
+    if legacy_point(kind, draw_frame_x, draw_frame_y) {
+        legacy.add_special_legacy_point(x, y);
+    }
+}
+
+/// The pure frame test behind [`cache_legacy_point`] (`TileDrawing.cs:4280-
+/// 4287`): `tileType == 620 && frameX == 0 && frameY == 0` (the butterfly
+/// jar) or `tileType == 237 && frameX == 18 && frameY == 0` (the sun orb).
+/// Shared with the fused draw pass, which registers the same points into its
+/// per-pass list.
+pub(crate) fn legacy_point(kind: u16, draw_frame_x: i16, draw_frame_y: i16) -> bool {
+    (kind == 620 && draw_frame_x == 0 && draw_frame_y == 0)
+        || (kind == 237 && draw_frame_x == 18 && draw_frame_y == 0)
+}
+
+/// `CacheSpecialDraws_Part1`'s Tree tail (`TileDrawing.cs:4292-4316`), called
+/// from `DrawSingleTile` (`:1001`) with the `GetTileDrawData`-corrected
 /// `tileFrameX/tileFrameY` (the overrides included — the port's caller passes
-/// `frame_x_override.unwrap_or(tile.frame_x)`). The 323 palm fronds
-/// (`88 <= frameX <= 132`) and the trunk-branch cells of the tree family
-/// (`frameY >= 198 && frameX >= 22`) register a Tree point so `DrawTrees`
-/// (`:8052`) draws the canopy/branches there. The legacy TE arms above the
-/// `skipDraw` gate (`:4154-4255`) need the TileEntity store — out of scope
-/// (research/09 row "Tile-entity-bearing furniture"); this is the Tree half.
+/// `frame_x_override.unwrap_or(tile.frame_x)`) and `skip_draw = !flag`
+/// (`:1001`; `flag` is the `IsVisible`-driven draw flag of `:979-996`). The
+/// 323 palm fronds (`88 <= frameX <= 132`) and the trunk-branch cells of the
+/// tree family (`frameY >= 198 && frameX >= 22`) register a Tree point so
+/// `DrawTrees` (`:8052`) draws the canopy/branches there. The `skipDraw`
+/// early-out (`:4288-4291`) precedes the switch, so a hidden cell registers
+/// NO Tree point. Of the six legacy arms above that gate (`:4186-4279` —
+/// 395/698/520/471/470/475) every one calls `TileEntityType<T>.Find`, so
+/// they still need the TileEntity store (research/09 row
+/// "Tile-entity-bearing furniture"); the two arms that are pure frame tests
+/// live in [`cache_legacy_point`].
 pub(crate) fn cache_tree_point(
     x: i32,
     y: i32,
     kind: u16,
     draw_frame_x: i16,
     draw_frame_y: i16,
+    skip_draw: bool,
     reg: &mut SpecialPoints,
 ) {
     let fx = draw_frame_x as i32;
     let fy = draw_frame_y as i32;
+    if skip_draw {
+        return;
+    }
     let tree = match kind {
-        // `case 323` (`:4262-4267`).
+        // `case 323` (`:4294-4298`).
         323 => fx <= 132 && fx >= 88,
-        // `case 5/583-589/596/616/634` (`:4268-4283`).
+        // `case 5/583-589/596/616/634` (`:4300-4315`).
         5 | 583 | 584 | 585 | 586 | 587 | 588 | 589 | 596 | 616 | 634 => fy >= 198 && fx >= 22,
         _ => false,
     };
@@ -738,25 +779,52 @@ mod tests {
         assert_eq!(classify_tile(227, 204, 0, true), CellClass::SingleTile);
     }
 
-    /// Witness: `CacheSpecialDraws_Part1`'s Tree tail (`:4260-4284`) — the
+    /// Witness: `CacheSpecialDraws_Part1`'s Tree tail (`:4292-4316`) — the
     /// 323 frond column band and the trunk family's branch rows; the gates
-    /// read the DRAW-DATA frames (the caller passes the overrides).
+    /// read the DRAW-DATA frames (the caller passes the overrides). The
+    /// `skipDraw` early-out (`:4288-4291`) precedes the switch, so a hidden
+    /// cell registers nothing here.
     #[test]
     fn w4_g30_the_tree_tail_registers_canopy_cells() {
         let mut reg = SpecialPoints::new();
         // 323 palm: 88 <= frameX <= 132 inclusive, any row.
-        cache_tree_point(1, 1, 323, 88, 0, &mut reg);
-        cache_tree_point(2, 1, 323, 132, 54, &mut reg);
-        cache_tree_point(3, 1, 323, 87, 0, &mut reg);
-        cache_tree_point(4, 1, 323, 133, 0, &mut reg);
+        cache_tree_point(1, 1, 323, 88, 0, false, &mut reg);
+        cache_tree_point(2, 1, 323, 132, 54, false, &mut reg);
+        cache_tree_point(3, 1, 323, 87, 0, false, &mut reg);
+        cache_tree_point(4, 1, 323, 133, 0, false, &mut reg);
         // The trunk family: frameY >= 198 AND frameX >= 22.
-        cache_tree_point(5, 1, 5, 22, 198, &mut reg);
-        cache_tree_point(6, 1, 589, 44, 220, &mut reg);
-        cache_tree_point(7, 1, 5, 22, 197, &mut reg);
-        cache_tree_point(8, 1, 5, 21, 198, &mut reg);
+        cache_tree_point(5, 1, 5, 22, 198, false, &mut reg);
+        cache_tree_point(6, 1, 589, 44, 220, false, &mut reg);
+        cache_tree_point(7, 1, 5, 22, 197, false, &mut reg);
+        cache_tree_point(8, 1, 5, 21, 198, false, &mut reg);
         // Non-tree kinds never register.
-        cache_tree_point(9, 1, 0, 22, 198, &mut reg);
+        cache_tree_point(9, 1, 0, 22, 198, false, &mut reg);
         assert_eq!(reg.buckets[0], vec![(1, 1), (2, 1), (5, 1), (6, 1)]);
+        // `skipDraw` (`:4288`): the same canopy cell registers nothing.
+        cache_tree_point(10, 1, 5, 22, 198, true, &mut reg);
+        assert_eq!(reg.buckets[0], vec![(1, 1), (2, 1), (5, 1), (6, 1)]);
+    }
+
+    /// Witness: `CacheSpecialDraws_Part1`'s two TE-free legacy arms
+    /// (`:4280-4287`) — the 620 jar at draw frame (0, 0) and the 237 SunOrb
+    /// at (18, 0) register in the LEGACY list, and they do so ABOVE the
+    /// `skipDraw` gate (the arm has no `skip_draw` argument, matching C#'s
+    /// registration before the `:4288` early-out).
+    #[test]
+    fn w4_g30_the_frame_tested_legacy_arms_register() {
+        let mut legacy = LegacyCaches::default();
+        // 620: only the (0, 0) draw frame is the jar's anchor.
+        cache_legacy_point(1, 2, 620, 0, 0, &mut legacy);
+        cache_legacy_point(3, 2, 620, 18, 0, &mut legacy);
+        cache_legacy_point(4, 2, 620, 0, 18, &mut legacy);
+        // 237: only the (18, 0) draw frame is the SunOrb's anchor.
+        cache_legacy_point(5, 2, 237, 18, 0, &mut legacy);
+        cache_legacy_point(6, 2, 237, 0, 0, &mut legacy);
+        cache_legacy_point(7, 2, 237, 18, 18, &mut legacy);
+        // Every other kind stays out of the legacy list.
+        cache_legacy_point(8, 2, 395, 0, 0, &mut legacy);
+        cache_legacy_point(9, 2, 0, 0, 0, &mut legacy);
+        assert_eq!(legacy.legacy_points, vec![(1, 2), (5, 2)]);
     }
 
     /// A 40x60 world with a reverse-vine (549) column at x=10, rows 20-22,

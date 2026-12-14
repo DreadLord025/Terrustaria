@@ -82,10 +82,10 @@ def main():
     # `Recipe.AddRecipe();` (`Recipe.cs:16545-16607`); all 399 rows must be in
     # the table, not silently dropped by the old zero-arg-only splice.
     call_sites = len(
-        re.findall(r"Recipe\.AddStandardFurnitureSetRecipes\(", ctx.recipe_cs)
+        re.findall(r"(?<!static void )(?:Recipe\.)?AddStandardFurnitureSetRecipes\(", ctx.recipe_cs)
     )
-    per_set = ctx.helper_defs["AddStandardFurnitureSetRecipes"][1].count(
-        "Recipe.AddRecipe();"
+    per_set = len(
+        re.findall(r"(?:Recipe\.)?AddRecipe\(\);", ctx.helper_defs["AddStandardFurnitureSetRecipes"][1])
     )
     check(call_sites == 21, f"AddStandardFurnitureSetRecipes calls {call_sites} != 21")
     check(per_set == 19, f"per-set recipe count {per_set} != 19")
@@ -145,7 +145,7 @@ def main():
     )
 
     out = gen_recipes.reverse_rows(rows, ctx)
-    reverse_rows = [r for r in out if r.origin.endswith(" reverse")]
+    reverse_rows = [r for r in out if r.flags.get("reverse")]
     check(len(reverse_rows) == GOLDEN_REVERSE, f"reverse rows {len(reverse_rows)} != {GOLDEN_REVERSE}")
 
     # The emitted reverse rows must equal the independently transcribed rule.

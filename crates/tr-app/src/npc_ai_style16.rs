@@ -94,11 +94,6 @@ pub struct Ai16Ctx<'a> {
     /// `hurt_cd` cooldown (the retired stand-in re-puffed through the
     /// whole cooldown tail at the `:23518-23521` deflate boundary, the
     /// W95 defect class; the W4-c4 follow-up wires the flag).
-    /// `NPC.justHit` (`:23502`/`:23518`) — the Pufferfish's puff latch. The
-    /// caller supplies the ONE-TICK `Npc::just_hit` strike flag (set on the
-    /// strike tick, cleared at the `UpdateNPC` tail `:90516`) — NOT the
-    /// `hurt_cd` cooldown, which stays >0 for the whole hurt window and
-    /// would re-puff every tick (the c4e research/148 keeper fold).
     pub just_hit: bool,
     /// `Main.EverLastingTicker` for the `targetSetFrame` stamp
     /// (`NPC.cs:77780`) — 0 until the ticker is plumbed (the S1-D-3p
@@ -167,14 +162,16 @@ pub fn ai_016_step(
 /// The target slot's candidate. The C# indexes `Main.player[this.target]`
 /// (255 slots always exist); the port's slice holds the session player, so
 /// an unset/stale slot falls back to slot 0 — the same fallback
-/// `SetTargetTrackingValues` applies (`NPC.cs:77731-77734`).
-fn target_of<'a>(npc: &Npc, players: &'a [TargetCandidate]) -> &'a TargetCandidate {
+/// `SetTargetTrackingValues` applies (`NPC.cs:77731-77734`). An EMPTY slice
+/// yields `None` (the C# would index the inactive slot 0) so the callers
+/// skip the target-dependent block instead of panicking.
+fn target_of<'a>(npc: &Npc, players: &'a [TargetCandidate]) -> Option<&'a TargetCandidate> {
     let i = if npc.target >= 0 && (npc.target as usize) < players.len() {
         npc.target as usize
     } else {
         0
     };
-    &players[i]
+    players.get(i)
 }
 
 /// `Tile.topSlope()` (`Tile.cs:290-298`): slope 1 or 2.
@@ -424,14 +421,15 @@ pub fn ai_016_arm(
         let mut flag25 = false;
         if ty != 55 && ty != 592 && ty != 607 && ty != 615 && ty != 688 {
             target_closest(npc, world, ctx.players, false, 16, ctx.ticker);
-            let p = target_of(npc, ctx.players);
-            if ctx.player_wet
-                && !p.dead
-                && crate::projectile::can_hit(
-                    world, npc.x, npc.y, w, h, p.x, p.y, p.width as f32, p.height as f32,
-                )
-            {
-                flag25 = true;
+            if let Some(p) = target_of(npc, ctx.players) {
+                if ctx.player_wet
+                    && !p.dead
+                    && crate::projectile::can_hit(
+                        world, npc.x, npc.y, w, h, p.x, p.y, p.width as f32, p.height as f32,
+                    )
+                {
+                    flag25 = true;
+                }
             }
         }
         // `:23709-23736` — the slope flips at the feet. `num254 =
@@ -557,11 +555,12 @@ pub fn ai_016_arm(
                 // re-read from the player's POSITION.Y (`:23855-23862`),
                 // the 0.2 X accel with the ±2 damp, the 0.02 Y drift with
                 // the directionY-dependent thresholds.
-                let p = target_of(npc, ctx.players);
-                if p.y > npc.y {
-                    npc.direction_y = 1;
-                } else {
-                    npc.direction_y = -1;
+                if let Some(p) = target_of(npc, ctx.players) {
+                    if p.y > npc.y {
+                        npc.direction_y = 1;
+                    } else {
+                        npc.direction_y = -1;
+                    }
                 }
                 npc.vx += npc.facing as f32 * 0.2;
                 if npc.vx < -2.0 || npc.vx > 2.0 {
@@ -669,25 +668,26 @@ pub fn ai_016_arm(
         // `(Center - player.Center).SafeNormalize(Zero).ToRotation()`
         // (`Utils.cs:1837-1844`, `:1655-1658`), the spriteDirection -1 π
         // fold, `MathHelper.WrapAngle`, the ±0.3 clamp.
-        let p = target_of(npc, ctx.players);
-        let dx = (npc.x + w / 2.0) - (p.x + p.width as f32 / 2.0);
-        let dy = (npc.y + h / 2.0) - (p.y + p.height as f32 / 2.0);
-        let len = (dx * dx + dy * dy).sqrt();
-        let (nx, ny) = if len == 0.0 || len.is_nan() {
-            (0.0, 0.0) // SafeNormalize(Vector2.Zero)
-        } else {
-            (dx / len, dy / len)
-        };
-        npc.rotation = ny.atan2(nx);
-        if npc.sprite_dir == -1 {
-            npc.rotation += std::f32::consts::PI;
-        }
-        npc.rotation = wrap_angle(npc.rotation);
-        if npc.rotation < -0.3 {
-            npc.rotation = -0.3;
-        }
-        if npc.rotation > 0.3 {
-            npc.rotation = 0.3;
+        if let Some(p) = target_of(npc, ctx.players) {
+            let dx = (npc.x + w / 2.0) - (p.x + p.width as f32 / 2.0);
+            let dy = (npc.y + h / 2.0) - (p.y + p.height as f32 / 2.0);
+            let len = (dx * dx + dy * dy).sqrt();
+            let (nx, ny) = if len == 0.0 || len.is_nan() {
+                (0.0, 0.0) // SafeNormalize(Vector2.Zero)
+            } else {
+                (dx / len, dy / len)
+            };
+            npc.rotation = ny.atan2(nx);
+            if npc.sprite_dir == -1 {
+                npc.rotation += std::f32::consts::PI;
+            }
+            npc.rotation = wrap_angle(npc.rotation);
+            if npc.rotation < -0.3 {
+                npc.rotation = -0.3;
+            }
+            if npc.rotation > 0.3 {
+                npc.rotation = 0.3;
+            }
         }
     } else {
         // `:24008-24019` — the generic tilt: `vy * direction * 0.1`, ±0.2.
@@ -959,6 +959,8 @@ mod tests {
         let players = [cand(1300.0, 1200.0)]; // right and below
         let mut n = fish(NpcKind::Piranha, 1000.0, 1000.0);
         n.wet = true;
+        // Arm a non-zero bob so the chase's `ai[0] = 0` reset really runs.
+        n.ai[0] = -1.0;
         n.vx = 2.95;
         n.vy = 1.95;
         let mut rng = UnifiedRandom::new(1);
@@ -1112,6 +1114,42 @@ mod tests {
         assert!(n.net_update);
     }
 
+    /// `NPC.cs:23678-23681` — the Dolphin surface-splash gate is the
+    /// module's THIRD load-bearing draw: at `ai[3] == 60` inside the
+    /// water-line arm exactly one `Next(2)` lands, and never on any other
+    /// tick. The world seeds liquid in the Dolphin's own top tile so
+    /// `get_water_line` returns `Some` (the air world cannot reach the arm).
+    #[test]
+    fn the_dolphin_surface_splash_draws_exactly_at_tick_sixty() {
+        let mut w = air();
+        let players = [cand(1300.0, 1000.0)];
+        let mut n = fish(NpcKind::Goldfish, 1000.0, 1000.0); // stand-in body
+        n.wet = true;
+        n.facing = 1;
+        n.ai[2] = 2.0; // the surface float state (:23635)
+        n.ai[3] = 59.0; // the tick before the gate
+        let (wf, _) = n.size();
+        let top_tx = (1000.0 + wf / 2.0) as i32 >> 4;
+        let top_ty = 1000i32 >> 4;
+        let iw = w.index(top_tx, top_ty);
+        w.tiles[iw].liquid = 200;
+        assert!(
+            crate::collision::get_water_line(&w, top_tx, top_ty).is_some(),
+            "the seeded column must carry water"
+        );
+        let mut rng = UnifiedRandom::new(12);
+        let mut mirror = rng.clone();
+        let _gate = mirror.next_max(2);
+        ai_016_arm(615, &mut n, &w, &ctx(&players, false), &mut rng);
+        assert_eq!(n.ai[3], 60.0, "the incremented counter hits the gate");
+        assert_eq!(rng, mirror, "exactly the third draw (:23678)");
+        // One tick later the gate is behind us: no draw.
+        let mut mirror2 = rng.clone();
+        ai_016_arm(615, &mut n, &w, &ctx(&players, false), &mut rng);
+        assert_eq!(n.ai[3], 61.0);
+        assert_eq!(rng, mirror2, "the gate fires only at 60");
+    }
+
     /// `NPC.cs:23774-23802` — the Arapaima's chase: the 0.25/0.2 accel and
     /// the ASYMMETRIC caps — past 8 snaps to 7, past 5 snaps to 4.
     #[test]
@@ -1120,6 +1158,8 @@ mod tests {
         let players = [cand(1300.0, 1200.0)];
         let mut n = fish(NpcKind::Goldfish, 1000.0, 1000.0);
         n.wet = true;
+        // Arm a non-zero bob so the chase's `ai[0] = 0` reset really runs.
+        n.ai[0] = -1.0;
         n.vx = 9.0;
         n.vy = 6.0;
         let mut rng = UnifiedRandom::new(6);
@@ -1182,13 +1222,28 @@ mod tests {
         let mut n = fish(NpcKind::Goldfish, 1600.0, 1600.0);
         n.wet = true;
         n.facing = 1;
-        let (wf, _) = n.size();
-        let wi = wf as i32;
-        let want_x = (1600.0 + (wi / 2) as f32 + (wi + 8) as f32) as i32 / 16;
-        let want_y = (1600.0 + 2.0) as i32 / 16;
         let mut rng = UnifiedRandom::new(9);
         let fx = ai_016_arm(102, &mut n, &w, &ctx(&players, false), &mut rng);
-        assert_eq!(fx.light, Some((want_x, want_y, [0.07, 0.04, 0.025])));
+        // The 20-wide stand-in body, facing 1: `(1600 + 20/2 + 1*(20+8))/16`
+        // = `1638/16` = 102 and `(1600 + 2)/16` = 100. Hardcoded — the old
+        // witness re-derived the expression with the arm and could not fail.
+        assert_eq!(fx.light, Some((102, 100, [0.07, 0.04, 0.025])));
+    }
+
+    /// `NPC.cs:11033-11034` + the data rows — the per-type boxes the arm's
+    /// `size()` reads. Every other witness builds the 20x18 Goldfish
+    /// stand-in, so a wrong per-type row would otherwise pass silently.
+    #[test]
+    fn the_per_type_boxes_match_the_csharp_rows() {
+        for (kind, want) in [
+            (NpcKind::AnglerFish, (18.0, 20.0)),
+            (NpcKind::Arapaima, (74.0, 20.0)),
+            (NpcKind::Pufferfish, (32.0, 16.0)),
+            (NpcKind::Orca, (120.0, 34.0)),
+        ] {
+            let n = fish(kind, 0.0, 0.0);
+            assert_eq!(n.size(), want, "the per-type size row");
+        }
     }
 
     /// `NPC.cs:23709-23736` + `Tile.cs:290-318` — the feet slope flip:
@@ -1309,6 +1364,48 @@ mod tests {
             style16_find_frame(157, false, 0.0, 1, 0.0, 0.0, 6, &mut f2, &mut c2, &mut dir);
         }
         assert_eq!(c2, 0.0, "the dry double-count laps at 20");
+    }
+
+    /// `NPC.cs:74181-74226` — the shared six-row flap case
+    /// (`55 | 57 | 58 | 102 | 241 | 465 | 592 | 607`): wet walks rows 0..3
+    /// on the 6-tick bands and wraps the counter at 24 (the frame keeps the
+    /// last row); dry walks rows 4/5 and wraps at 12. The five LIVE wired
+    /// kinds (57/241/465/592/607) ride exactly this case, so it is the one
+    /// that must not drift. WRITTEN, NOT RUN.
+    #[test]
+    fn the_wired_family_frame_walks_the_wet_flap_and_dry_flop() {
+        for ty in [55, 57, 58, 102, 241, 465, 592, 607] {
+            let mut frame = 0u32;
+            let mut counter = 0.0f32;
+            let mut dir = 0i32;
+            // Wet: rows 0/1/2/3 at 6 ticks each (row = counter / 6).
+            for t in 1..=23u32 {
+                style16_find_frame(
+                    ty, true, 0.0, -1, 0.0, 0.0, 6, &mut frame, &mut counter, &mut dir,
+                );
+                assert_eq!(frame, t / 6, "{ty} wet tick {t}");
+                assert_eq!(dir, -1, "{ty} sprite faces the direction (:74184)");
+            }
+            style16_find_frame(
+                ty, true, 0.0, -1, 0.0, 0.0, 6, &mut frame, &mut counter, &mut dir,
+            );
+            assert_eq!(counter, 0.0, "{ty} the 24-tick lap resets");
+            assert_eq!(frame, 3, "{ty} the reset keeps the last wet row");
+            // Dry: rows 4/5 at 6 ticks each; tick 12 resets the counter.
+            let mut f2 = 0u32;
+            let mut c2 = 0.0f32;
+            for t in 1..=11u32 {
+                style16_find_frame(
+                    ty, false, 0.0, 1, 0.0, 0.0, 6, &mut f2, &mut c2, &mut dir,
+                );
+                assert_eq!(f2, 4 + t / 6, "{ty} dry tick {t}");
+            }
+            style16_find_frame(
+                ty, false, 0.0, 1, 0.0, 0.0, 6, &mut f2, &mut c2, &mut dir,
+            );
+            assert_eq!(c2, 0.0, "{ty} the 12-tick dry lap resets");
+            assert_eq!(f2, 5, "{ty} the dry reset keeps row 5");
+        }
     }
 
     /// `NPC.cs:74227-74243` — the Dolphin's 7-tick strip over rows

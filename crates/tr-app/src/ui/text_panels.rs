@@ -7,16 +7,34 @@
 //! `CategoryPanelBorder` hover overlay; the selectable one inserts a second
 //! inset splice while selected. The panel pieces ride
 //! `uistate::spliced_rects`; the text draw is the base's (`DrawText`).
+//!
+//! Wiring note (audit a12-s15-6, closed): [`PackInfoButton`] has a live
+//! caller — the resource-packs screen builds its plan at
+//! `ui::resource_packs.rs`'s info-button arm (`draw_pack_card`) and draws
+//! `plan.base` / `plan.hover_border`, which also restores the C# `(int)` rect
+//! truncation. [`SelectableTextPanel`]/[`SelectableDraw`] have no caller
+//! anywhere in `crates/`, matching the decompile, which never instantiates
+//! `UISelectableTextPanel` (declaration only, `UISelectableTextPanel.cs:9-56`)
+//! — a parked port, not a wiring gap. [`base_panel_tint`] is the shared tint
+//! both plans use.
 
-use super::char_creation::lerp_rgb;
 use super::color;
+
+/// `Color.Lerp(a, b, t)` in **byte space** — `(int)(x + (y - x) * t)` on the
+/// `u8` channels, the same arithmetic as `tr_core::dust_table::lerp_color`;
+/// not the `char_creation::lerp_rgb` `/255 … *255` vector round-trip, whose
+/// different f32 operation order can disagree by 1 at a truncation boundary.
+fn lerp_byte(a: [u8; 4], b: [u8; 4], t: f32) -> [u8; 4] {
+    let ch = |x: u8, y: u8| (x as f32 + (y as f32 - x as f32) * t) as i64 as u8;
+    [ch(a[0], b[0]), ch(a[1], b[1]), ch(a[2], b[2]), ch(a[3], b[3])]
+}
 
 /// The shared base splice tint (`UIResourcePackInfoButton.cs:43`,
 /// `UISelectableTextPanel.cs:44`): `Color.Lerp(Color.Black, _color, 0.8f) *
 /// 0.5f` — `_color` is the `UITextPanel.TextColor` (White by default,
-/// `UITextPanel.cs:18`).
+/// `UITextPanel.cs:18`). Lerp is byte space, cf. `dust_table::lerp_color`.
 pub fn base_panel_tint(text_color: [u8; 4]) -> [u8; 4] {
-    color::mul(lerp_rgb([0, 0, 0, 255], text_color, 0.8), 0.5)
+    color::mul(lerp_byte([0, 0, 0, 255], text_color, 0.8), 0.5)
 }
 
 /// `UIResourcePackInfoButton<T>` (`UIResourcePackInfoButton.cs:9-51`),
@@ -133,7 +151,7 @@ impl SelectableTextPanel {
             Some((
                 [r[0] + num, r[1] + num, r[2] - num * 2, r[3] - num * 2], // `:47`
                 color::mul(
-                    lerp_rgb(self.text_color, [255, 255, 255, 255], 0.7),
+                    lerp_byte(self.text_color, [255, 255, 255, 255], 0.7),
                     0.5,
                 ),
             ))
@@ -182,5 +200,24 @@ mod tests {
         let idle = p.draw_plan([0.0, 0.0, 100.0, 30.0], false, false);
         assert_eq!(idle.selected, None);
         assert_eq!(idle.hover_border, None);
+    }
+
+    /// Both tints lerp in byte space (`Color.Lerp`; cf.
+    /// `dust_table::lerp_color`), not through the `char_creation::lerp_rgb`
+    /// vector round-trip — the White-only cases above agree under either, so
+    /// pin a non-white `_color`.
+    #[test]
+    fn the_tints_lerp_in_byte_space_on_non_white_colours() {
+        // `(int)(0 + 65 * 0.8f)` = 52, then `* 0.5` = 26; alpha 255 -> 127.
+        assert_eq!(base_panel_tint([65, 65, 65, 255]), [26, 26, 26, 127]);
+        // `Lerp((65,65,65), White, 0.7)` = 198, then `* 0.5` = 99; alpha -> 127.
+        let p = SelectableTextPanel {
+            text_color: [65, 65, 65, 255],
+            draw_panel: true,
+        };
+        let d = p.draw_plan([0.0, 0.0, 40.0, 20.0], false, true);
+        assert_eq!(d.selected, Some(([4, 4, 32, 12], [99, 99, 99, 127])));
+        assert_eq!(d.base, Some(([0, 0, 40, 20], [26, 26, 26, 127])));
+        assert_eq!(d.hover_border, None);
     }
 }

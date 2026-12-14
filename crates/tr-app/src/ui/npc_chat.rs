@@ -102,6 +102,35 @@ pub(crate) fn happiness_label() -> String {
     crate::lang::text("UI.NPCCheckHappiness")
 }
 
+/// `PetAnimal.Condition` (`NPCInteractions.cs:153-158`):
+/// `NPCID.Sets.IsTownPet[TalkNPCType]` — the talked-to NPC is one of the
+/// eleven town pets (`NpcKind::is_town_pet`, `NPCID.cs:10118`).
+pub(crate) fn is_town_pet_interaction(
+    npcs: &[crate::npc::Npc],
+    talk_npc: Option<usize>,
+) -> bool {
+    talk_npc.is_some_and(|i| npcs.get(i).is_some_and(|n| n.kind.is_town_pet()))
+}
+
+/// `PetAnimal.GetText` (`NPCInteractions.cs:160-163`):
+/// `Language.GetTextValue("UI.PetTheAnimal")`.
+pub(crate) fn pet_label() -> String {
+    crate::lang::text("UI.PetTheAnimal")
+}
+
+/// The live row plus the town-pet `PetAnimal` button (`NPCInteractions.cs:521`,
+/// registered between `AnglerQuest` `:520` and `OldManCurse` `:522`). The live
+/// draw (`draw_interactions`) and click (`app/clicks.rs`) build the row inline
+/// in the same order; this builder is the headless twin.
+#[allow(dead_code)] // headless twin — the live paths build the row inline
+pub(crate) fn interactions_with_pet(sign_open: bool, edit_sign: bool, pet: bool) -> Vec<String> {
+    let mut rows = interactions(sign_open, edit_sign);
+    if pet {
+        rows.push(pet_label());
+    }
+    rows
+}
+
 /// The panel's box (`NPCChatPanel.cs:65-68` via the selection half's
 /// `chat_box_rect`/`chat_box_height`): `[x, y, w, h]` in UI pixels.
 /// `interaction_count` is the live label count ([`interaction_count`]) —
@@ -112,8 +141,19 @@ pub(crate) fn panel_rect(
     chat_text: &str,
     interaction_count: usize,
 ) -> [f32; 4] {
-    let base = chat_box_rect(screen.x as i32, screen.y as i32);
     let lines = panel_lines(lookups, chat_text).len();
+    panel_rect_for_lines(screen, lines, interaction_count)
+}
+
+/// [`panel_rect`] for an already-wrapped line count — the draw path computes
+/// `panel_lines` once and reuses it for the box, the lines and the button
+/// row, instead of re-wrapping `chat_text` per call (the C# caches the wrap
+/// in `TextDisplayCache.PrepareCache`, `TextDisplayCache.cs:19-30`).
+/// `pub(crate)` so the `ui::mod.rs` callers that sit outside the draw (the
+/// portrait `TopLeft` and the `mouseInterface` panel hit test) can pass the
+/// same count instead of wrapping the text a second and third time per frame.
+pub(crate) fn panel_rect_for_lines(screen: Vec2, lines: usize, interaction_count: usize) -> [f32; 4] {
+    let base = chat_box_rect(screen.x as i32, screen.y as i32);
     let h = chat_box_height(lines, interaction_lines(interaction_count));
     [base.x as f32, base.y as f32, base.w as f32, h as f32]
 }
@@ -141,6 +181,17 @@ pub(crate) fn interaction_rects(
     labels: &[String],
 ) -> Vec<[f32; 4]> {
     let panel = panel_rect(lookups, screen, chat_text, labels.len());
+    interaction_rects_for_panel(lookups, panel, labels)
+}
+
+/// [`interaction_rects`] for a precomputed [`panel_rect`] box — the draw
+/// path passes the panel it already laid out, so the text wraps once per
+/// frame instead of twice.
+fn interaction_rects_for_panel(
+    lookups: &Lookups,
+    panel: [f32; 4],
+    labels: &[String],
+) -> Vec<[f32; 4]> {
     let il = interaction_lines(labels.len()) as f32;
     let base_x = panel[0] + 30.0;
     let base_y = panel[1] + panel[3] - 22.0 * il + (2.0 * (il - 1.0)).max(0.0) - 4.0;
@@ -308,14 +359,16 @@ pub(crate) fn draw_panel(
     edit_sign: bool,
     blinker: &mut super::chest::TextBlinker,
     stardew: bool,
+    pet: bool,
 ) -> bool {
     let lines = panel_lines(lookups, chat_text);
     // `PrepareInteractions`' live count (`NPCChatPanel.cs:164-175`): Close +
-    // the sign's Edit/Save + Purify + Happiness, in registration order.
+    // the sign's Edit/Save + Purify + Pet + Happiness, in registration order.
     let live = interactions(sign_open, edit_sign).len()
         + usize::from(stardew)
+        + usize::from(pet)
         + usize::from(happiness);
-    let panel = panel_rect(lookups, screen, chat_text, live);
+    let panel = panel_rect_for_lines(screen, lines.len(), live);
     let (x, y, _w, h) = (panel[0], panel[1], panel[2], panel[3]);
     // `:71-72` — the top splice (source `(0, 0, ChatBack.Width(), h−30)`)
     // and the bottom 30 px (`(0, Height−30, Width, 30)`), both at scale 1:
@@ -334,26 +387,49 @@ pub(crate) fn draw_panel(
             tint,
         );
     }
-    // `DrawText` (`:215-235`): `allowRichText` is true while talking
-    // (`:38`), so the lines ride `DrawColorCodedStringWithShadow` (`:228`)
-    // — the black four-way shadow at spread 2 (`ChatManager.cs:246-249`,
-    // `:376-382`), then the colour.
+    // `DrawText` (`:215-235`): `allowRichText` is `talkNPC != -1` (`:38`) —
+    // true while talking, false while a sign is open — so talk lines ride
+    // `DrawColorCodedStringWithShadow` (`:228`; shadow
+    // `baseColor.MultiplyRGBA(Color.Black)` = `(0,0,0,A)`, spread 2 —
+    // `ChatManager.cs:335-345`) while sign lines ride `DrawBorderStringFourWay`
+    // (`:234`; opaque `Color.Black`, `Utils.cs:2625-2657`). The sign case is
+    // `sign_open`; the panel only draws without a sign while talking, so
+    // `!sign_open` is the in-file twin of `allowRichText` (a `talk_npc` param
+    // would touch the ui/mod.rs + frame/draw.rs callers).
     let m = (pulse.text * 255.0) as i32;
     let num = (m * 2 + 255) / 3; // `:63`
     let text_tint = [num as f32 / 255.0; 4];
     const SHADOW_RING: [[f32; 2]; 4] = [[2.0, 0.0], [-2.0, 0.0], [0.0, 2.0], [0.0, -2.0]];
+    let talking = !sign_open;
     for (i, line) in lines.iter().enumerate() {
-        text::draw_border_string(
-            r,
-            lookups,
-            text::BorderFont::Ui,
-            x + 20.0,
-            y + 20.0 + i as f32 * 30.0,
-            1.0,
-            &SHADOW_RING,
-            text_tint,
-            line,
-        );
+        let lx = x + 20.0;
+        let ly = y + 20.0 + i as f32 * 30.0;
+        // `:228` fades the shadow with the text alpha; `:234` keeps it opaque.
+        if talking {
+            text::draw_border_string_faded(
+                r,
+                lookups,
+                text::BorderFont::Ui,
+                lx,
+                ly,
+                1.0,
+                &SHADOW_RING,
+                text_tint,
+                line,
+            );
+        } else {
+            text::draw_border_string(
+                r,
+                lookups,
+                text::BorderFont::Ui,
+                lx,
+                ly,
+                1.0,
+                &SHADOW_RING,
+                text_tint,
+                line,
+            );
+        }
     }
     // The sign-edit caret (`DrawText` `:236-262`, W4-f22): only while
     // `Main.editSign` and the last line exists; the x rides the last
@@ -369,7 +445,9 @@ pub(crate) fn draw_panel(
         let cy = y + 20.0 + (lines.len() - 1) as f32 * 30.0;
         blinker.advance();
         if blinker.on {
-            text::draw_border_string(
+            // `:263` draws the caret with `DrawColorCodedStringWithShadow`
+            // regardless of `allowRichText` — the faded shadow.
+            text::draw_border_string_faded(
                 r,
                 lookups,
                 text::BorderFont::Ui,
@@ -385,13 +463,13 @@ pub(crate) fn draw_panel(
     draw_interactions(
         r,
         lookups,
-        screen,
-        chat_text,
+        panel,
         pulse,
         mouse,
         sign_open,
         edit_sign,
         stardew,
+        pet,
         happiness,
     );
     super::in_rect(mouse, panel)
@@ -407,29 +485,33 @@ pub(crate) fn draw_panel(
 fn draw_interactions(
     r: &mut SpriteRenderer,
     lookups: &Lookups,
-    screen: Vec2,
-    chat_text: &str,
+    panel: [f32; 4],
     pulse: UiPulse,
     mouse: Vec2,
     sign_open: bool,
     edit_sign: bool,
     stardew: bool,
+    pet: bool,
     happiness: bool,
 ) {
     // W4-f30 + W4-f22 union: ONE interaction row. `NPCChatPanel.
     // PrepareInteractions` (`:164-175`) preserves `NPCInteractions.All`'s
     // registration order: CloseChat (`NPCInteractions.cs:515`), OpenSign
-    // (`:516`), StardewValleyBit (`:517`), ... ReportHappiness (`:529`).
-    // `DrawButtons` (`:98-156`) walks that list left-to-right, so this row is
-    // Close, then the sign's Edit/Save, then Purify, then Happiness.
+    // (`:516`), StardewValleyBit (`:517`), ... PetAnimal (`:521`), ...
+    // ReportHappiness (`:529`). `DrawButtons` (`:98-156`) walks that list
+    // left-to-right, so this row is Close, then the sign's Edit/Save, then
+    // Purify, then Pet, then Happiness.
     let mut labels = interactions(sign_open, edit_sign);
     if stardew {
         labels.push(crate::dryad_stardew::give_cola_button_text());
     }
+    if pet {
+        labels.push(pet_label());
+    }
     if happiness {
         labels.push(happiness_label());
     }
-    let rects = interaction_rects(lookups, screen, chat_text, &labels);
+    let rects = interaction_rects_for_panel(lookups, panel, &labels);
     for (label, rect) in labels.iter().zip(rects.iter()) {
         draw_interaction(r, lookups, *rect, label, pulse, mouse);
     }
@@ -442,6 +524,7 @@ fn draw_interactions(
 /// left/centre-Y (`:120-122`) with the hover x-shift
 /// `−(1.2−0.9)·width·0.5` (`:125`).
 /// The Happiness button's draw (JFL/g58).
+#[allow(dead_code)] // kept for the merge lane — `draw_interaction` covers the live row
 fn happiness_interaction_button(
     r: &mut SpriteRenderer,
     lookups: &Lookups,
@@ -1030,6 +1113,28 @@ mod tests {
         assert!(!crate::happiness::can_show_homeless_text(Some(&tm)));
     }
 
+    /// `NPCInteractions.PetAnimal` (`NPCInteractions.cs:153-169`): the
+    /// Condition is `NPCID.Sets.IsTownPet[TalkNPCType]` (`:157`) and the label
+    /// `UI.PetTheAnimal` (`:162`); the row rides after the base list only while
+    /// the gate holds.
+    #[test]
+    fn the_pet_row_gates_on_the_town_pet() {
+        let _guard = crate::lang::test_lock().lock().unwrap_or_else(|e| e.into_inner());
+        crate::lang::init(tr_core::localization::GameCulture::English);
+        let mut cat = Npc::new(crate::npc::NpcKind::TownCat, 100.0, 100.0, 1, 0.0);
+        cat.hp = cat.max_hp;
+        let guide = Npc::new(crate::npc::NpcKind::Guide, 100.0, 100.0, 1, 0.0);
+        let npcs = vec![cat, guide];
+        assert!(is_town_pet_interaction(&npcs, Some(0)), "a town cat offers Pet");
+        assert!(!is_town_pet_interaction(&npcs, Some(1)), "the Guide does not");
+        assert!(!is_town_pet_interaction(&npcs, None));
+        assert_eq!(interactions_with_pet(false, false, false), interactions(false, false));
+        let with = interactions_with_pet(false, false, true);
+        assert_eq!(with.len(), 2, "Close + Pet");
+        assert_eq!(with[1], pet_label());
+        assert_eq!(pet_label(), crate::lang::text("UI.PetTheAnimal"));
+    }
+
     /// `SetTalkNPC(-1)` resets `currentShoppingSettings` to `NotInShop`
     /// (`Player.cs:4383-4386`, `ShoppingSettings.cs:9-13`).
     #[test]
@@ -1124,41 +1229,10 @@ mod tests {
         assert_eq!(app.npc_chat_portrait_frame_counter, 9, "the close is hop-free");
     }
 }
-// g49 union compile-fix: `mod tests` closed here — the Dryad-status helpers
-// below are production code (called from `ui::mod::draw_hud`), not tests.
-
-/// The rect at an explicit row origin (`:97`/`:117`).
-fn button_rect_at(lookups: &Lookups, label: &str, x: f32, y: f32) -> [f32; 4] {
-    [x, y, label_width(lookups, label), 22.0]
-}
-
-
-/// The label's drawn width at scale 0.9, shrunk to fit 260 px
-/// (`NPCChatPanel.cs:112-117`).
-fn label_width(lookups: &Lookups, label: &str) -> f32 {
-    let w0 = text::ui_font_width(lookups, label, 0.9).unwrap_or(label.chars().count() as f32 * 8.0 * 0.9);
-    let shrink = if w0 > 260.0 { 260.0 / w0 } else { 1.0 };
-    (w0 * shrink).trunc()
-}
-
-
-/// The `DryadPurification` button's condition (`NPCInteractions.cs:107-114`):
-/// the talk NPC is the Dryad (type 20) and the Stardew bit cannot play. The
-/// port has no `CanDryadPlayStardewAnimation` (the cola/Stardew override is
-/// deferred, module header), so the gate folds to the type check — the same
-/// fold the selection half's `player_has_cola` ladder keeps.
-pub(crate) fn dryad_status_active(npcs: &[crate::npc::Npc], talk_npc: Option<usize>) -> bool {
-    talk_npc.is_some_and(|i| {
-        npcs.get(i).is_some_and(|n| n.kind == crate::npc::NpcKind::Dryad)
-    })
-}
-
-
-/// The `DryadPurification` status button's hit rect — the SECOND interaction
-/// (`NPCInteractions.cs:518` registers it after `CloseChat` `:515`), so its
-/// row index is 1: `rectangle.X += rectangle.Width + 30` (`NPCChatPanel.cs:135`)
-/// past the Close button.
-pub(crate) fn dryad_status_button_rect(lookups: &Lookups, screen: Vec2, chat_text: &str) -> [f32; 4] {
-    let close = close_button_rect(lookups, screen, chat_text);
-    button_rect_at(lookups, &crate::lang::inter(49), close[0] + close[2] + 30.0, close[1])
-}
+// g49 — the Dryad-status helpers (`dryad_status_active`,
+// `dryad_status_button_rect`) and their `button_rect_at`/`label_width`
+// collaborators were dead: nothing called them and `DryadPurification`
+// (`NPCInteractions.cs:519`) is unported (the purity report rides the
+// unported Dryad world-status dialog). Removed with the false
+// "called from `ui::mod::draw_hud`" note; re-add under `#[allow(dead_code)]`
+// if the Dryad-purification UI lands.

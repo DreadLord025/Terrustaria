@@ -168,13 +168,24 @@ pub(crate) fn sky_screen_composite_order() -> [&'static str; 2] {
 /// The `ugBackTransition` cross-fade overlay tint (`Main.cs:53077-53081`,
 /// `:53371-53375`, `:53628-53631`, `:53790-53794`): the OLD style's sheet draws
 /// over the new one with every channel (incl. alpha) byte-truncated by
-/// `transition`. `base` is the lit cell colour (rgb 0..1, a 1); the C# reads
-/// `Lighting.GetColor` bytes, multiplies by `backgroundColor` (0.9) then by
-/// `ugBackTransition`, casting to byte each step. The port keeps the engine's
-/// 0..1 light and folds the same truncation: `(byte)(c*255*t)/255`.
+/// `transition`.
+///
+/// `base` is one BYTE-QUANTISED channel per component (`b / 255.0`), not
+/// continuous light. The sole caller, `bg.rs::ug_old_sheet_tint`, rebuilds both
+/// earlier casts itself — `(byte)(255*L)` (`Lighting.GetColor`, `Main.cs:54532`),
+/// the `backgroundColor` 0.9 re-truncation `(byte)((int)c * 0.9)` (`:54533`) and
+/// the `1 - localShimmerAlpha` dim (`:54786`) — and hands the result here with a
+/// `+0.5` nudge so this helper's `(c*255) as u8` recovers exactly that byte.
+/// The one cast below is therefore the C# chain's LAST truncation
+/// (`color7.R = (byte)((float)(int)color7.R * ugBackTransition)`, `:54540`; the
+/// cave-cell/8x8 arms are `:54711-54717`, `:54751-54757`), reproducing
+/// `trunc(trunc(255*L)*0.9*t)` rather than a one-step `trunc(255*L*0.9*t)`.
+/// Do NOT feed this raw continuous light: with a non-byte input the cast would
+/// fold the 0.9 into the same truncation and sit up to 1 LSB brighter.
 ///
 /// LIVE since the W4-g72 closeout: `bg.rs::push_cave_cell`'s fade arm and the
-/// surface-row second loop call this with the base cell's already-lit colour;
+/// surface-row second loop call `ug_old_sheet_tint` (which routes its
+/// pre-transition byte through this helper);
 /// the dirt corner-lit overlay (`Main.cs:53681-53687`) instead scales the
 /// corner sum by the transition inside `GetCornerColors` (`Lighting.cs:299`)
 /// and sets the alpha to `(byte)(255*transition)` — that arm folds the scale

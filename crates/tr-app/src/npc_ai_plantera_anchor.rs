@@ -69,8 +69,7 @@
 //!
 //! THE MERGE UNION (four modules, no file overlap): at merge the sim's
 //! kind-262 dispatch replaces the centre fallback with
-//! `hook_anchor(&app.npcs, type_of, boss)` (or
-//! `hook_centroid(..).unwrap_or(boss.center())`) and passes the result
+//! `hook_centroid(..).unwrap_or(boss.center())` and passes the result
 //! into `npc_ai_plantera::step`'s `hook_anchor` parameter. No edit to
 //! any of the four sibling modules is needed — this module is new.
 //!
@@ -117,17 +116,6 @@ pub fn hook_centroid(npcs: &[Npc], type_of: impl Fn(&Npc) -> i32) -> Option<(f32
     Some((sum_x / count as f32, sum_y / count as f32)) // `:31761-31762`
 }
 
-/// The merge-union call site in one fn: the centroid when hooks live,
-/// `(NaN, NaN)` otherwise — exactly the parameter `npc_ai_plantera::step`
-/// receives as `hook_anchor` (the C#'s zero-count division). The sim's
-/// pre-pass stores the `Option` instead (the first-tick / NaN fold lives
-/// in `update_plantera`), so this convenience wrapper is test-only.
-#[allow(dead_code)]
-pub fn hook_anchor(npcs: &[Npc], type_of: impl Fn(&Npc) -> i32, boss: &Npc) -> (f32, f32) {
-    let _ = boss;
-    hook_centroid(npcs, type_of).unwrap_or((f32::NAN, f32::NAN))
-}
-
 // ---- witness tests (WRITTEN, NOT RUN — code-only mode, no compiler) ----
 #[cfg(test)]
 mod tests {
@@ -154,14 +142,14 @@ mod tests {
     }
 
     /// `NPC.cs:31749` + `:31761-31762` — an empty pool (or no hook) is
-    /// the zero-count case: `None` from the walk, which the union fn maps
+    /// the zero-count case: `None` from the walk, which the caller maps
     /// to the C#'s NaN pair (`÷ 0`).
     #[test]
     fn s1_d_3_minions_the_centroid_is_none_without_hooks() {
         assert_eq!(hook_centroid(&[], type_of), None);
         let b = boss(100.0, 200.0);
         assert_eq!(hook_centroid(&[b.clone()], type_of), None);
-        let (ax, ay) = hook_anchor(&[b.clone()], type_of, &b);
+        let (ax, ay) = hook_centroid(&[b.clone()], type_of).unwrap_or((f32::NAN, f32::NAN));
         assert!(ax.is_nan() && ay.is_nan(), "the C# zero-count NaN pair");
         // A dead hook (hp = 0, the port's `active` reading) never rides.
         let mut dead = hook(10.0, 20.0);
@@ -174,9 +162,11 @@ mod tests {
     #[test]
     fn s1_d_3_minions_one_hook_anchors_at_its_own_centre() {
         let h = hook(100.0, 200.0);
-        let b = boss(0.0, 0.0);
         assert_eq!(hook_centroid(&[h.clone()], type_of), Some(h.center()));
-        assert_eq!(hook_anchor(&[h.clone()], type_of, &b), h.center());
+        assert_eq!(
+            hook_centroid(&[h.clone()], type_of).unwrap_or((f32::NAN, f32::NAN)),
+            h.center()
+        );
     }
 
     /// `NPC.cs:31747-31762` — three hooks: the slot-order f32 average;

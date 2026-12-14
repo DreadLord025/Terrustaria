@@ -71,6 +71,11 @@ pub enum DotDeath {
     VampireSunlight,
     /// `ByOther(23)` - chlorophyteSpore (generic lane).
     ChlorophyteSpore,
+    /// `ByOther(18)` — the starving lane's kill (`Player.cs:19443-19461`;
+    /// `DeathText.Starved_1..3`, `Lang.cs:1142`). Not part of the two DoT
+    /// priority chains: the starving branch early-returns between the fast
+    /// and generic lanes.
+    Starved,
     /// `ByOther(13)` - the Rod of Discord's chaos-state teleport death
     /// (`Player.cs:45521`, W4-g89f). NOT a DoT-lane reason - the rod arm
     /// books it directly; the `Next(2)` male/female variant roll
@@ -100,6 +105,14 @@ pub struct RegenInputs {
     // also derives `dot_fast_lane` and the two death reasons.
     pub dot_regen: i32,
     pub dot_resets_time: bool,
+    /// "A DoT buff is held" — the per-buff `if (poisoned)` / `if (burned)` /
+    /// … gates (`:19050-19196`), which the C# evaluates per branch and NOT on
+    /// the folded net: Poisoned's −4 with Honey's +4 mitigation
+    /// (`:19096-19103`) nets 0 in [`RegenInputs::dot_regen`] and is still
+    /// clamped. Bleeding is NOT part of this gate — it only zeroes the ramp
+    /// (`:19281-19284`). The caller derives it from the held buffs
+    /// (`player.rs::derive_dot_inputs`).
+    pub dot_held: bool,
     /// The fast-lane condition `burned || suffocating || (tongued && expert)`
     /// (`:19313`): −600/5 drain chunks with their own death reason and an
     /// early return before the generic lane.
@@ -143,26 +156,48 @@ pub struct RegenInputs {
     /// `powerups::use_shimmer_permanent`; the engine reads the flag.
     pub used_arcane_crystal: bool,
     // — items / misc states (M3-EQUIP) —
-    /// The Honey buff's flat `lifeRegen += 2` (`Player.cs:19134-19138`); the
-    /// engine applies it AFTER the Shiny Stone `flag` block's +4 and BEFORE
-    /// the campfire/heart auras (the C# order). Its `lifeRegenTime += 2` still
-    /// rides [`RegenInputs::extra_time`]. The C# gate is `Player.honey`, the
+    /// The Honey buff's `lifeRegenTime += 2f` / `lifeRegen += 2` pair
+    /// (`Player.cs:19235-19239`), applied AFTER the Shiny Stone `flag` block's
+    /// +4 and BEFORE the starving setup, the campfire/heart auras (the C#
+    /// order). The caller still folds the timer half into
+    /// [`RegenInputs::extra_time`] (`player.rs`, the `extra_time` row's
+    /// `+ if self.holding(48) { 2.0 }`), so the engine
+    /// subtracts it back out of the pre-snap add and re-applies it here
+    /// (a08-r01-1). The C# gate is `Player.honey`, the
     /// buff-48 latch (`:10070-10073`, cleared by `ResetEffects` `:18351`;
     /// granted on honey contact `:27746`) — the caller's `holding(48)` matches
     /// (the LIQUID contact flag is `Collision.honey`, a different field).
     pub honey: bool,
-    /// soulDrain / heartyMeal / shinyStone-still regen adds
-    /// (`:19156-19168`), folded by the owner. Honey's flat +2 is NOT here —
-    /// it has its own [`RegenInputs::honey`] slot (`:19134-19138`).
+    /// The remaining owner-side regen adds (`:19262-19272`): soulDrain and
+    /// heartyMeal have their OWN slots below, so this folds only the other
+    /// rows. Honey's flat +2 is NOT here — it has its own
+    /// [`RegenInputs::honey`] slot (`:19235-19239`).
     pub extra_regen: i32,
-    /// soulDrain +2, shinyStone-still +4, honey +2 time adds
-    /// (`:19121-19137`), folded by the owner (the aegis +0.2 has its OWN
-    /// slot below — the C# adds it BETWEEN the base +1 and these).
+    /// `Player.soulDrain` (the Spirit Flame swing): `> 0` adds
+    /// `lifeRegenTime += 2f` BEFORE the Shiny Stone snap (`:19222-19225`),
+    /// then `num3 = (5 + soulDrain) / 2` to BOTH the timer and the regen
+    /// AFTER the starving setup (`:19262-19267`, integer division).
+    pub soul_drain: i32,
+    /// `Player.heartyMeal` (buff 336): the flat `num4 = 3 * 120 / 60` regen
+    /// add (`:19268-19272`), right after the soulDrain `num3` row.
+    pub hearty_meal: bool,
+    /// The folded `lifeRegenTime` adds: the crimson `+1` (`:19218-19221`)
+    /// PLUS honey's `+2` (`:19237`, folded by the caller's `extra_time` row:
+    /// `+ if self.holding(48) { 2.0 }`) — that fold is the
+    /// caller contract the split below relies on. The aegis `+0.2`
+    /// (`:19214-19217`) and the soulDrain pair (`:19222-19225` /
+    /// `:19262-19267`) have their OWN slots — the C# adds each at its own
+    /// point in the f32 accumulation stream. Honey's add belongs AFTER the
+    /// Shiny Stone snap (`:19226-19239`), so the engine takes its `+2` back out
+    /// of this fold and re-applies it in the [`RegenInputs::honey`] arm
+    /// (a08-r01-1); if the caller ever drops its `+2` term, that subtraction
+    /// must go with it.
     pub extra_time: f32,
     /// `Player.usedAegisCrystal` (`Player.cs:852`): the 5337 permanent
     /// `lifeRegenTime += 0.2f` (`:19113-19116`) — its own slot so the add
     /// runs BETWEEN the base `+1` (`:19112`) and the crimson `+1`
-    /// (`:19117-19120`)/soulDrain adds folded into `extra_time`, the C#'s
+    /// (`:19117-19120`) folded into `extra_time` (soulDrain now has its own
+    /// slots above), the C#'s
     /// f32 accumulation order (W4-a6 reconcile: the g90 lane-7 shape,
     /// research/138 §2 — pre-summing 0.2+1.0 into `extra_time` reorders
     /// the f32 adds).
@@ -192,6 +227,18 @@ pub struct RegenInputs {
     pub sitting_or_sleeping: bool,
     pub expert_mode: bool,
     pub well_fed: bool,
+    /// `Player.starving` (buff 334, the hunger scan): zeroes a positive
+    /// regen, the counter and the ramp, then pins
+    /// `lifeRegen = -(120 * statLifeMax2 / 3000).max(4)` (`:19240-19261`).
+    /// The drain lane (`:19443-19461`) chunks `120 * num12` of the counter for
+    /// `(statLifeMax2 / 50).max(2)` damage and kills with `ByOther(18)`
+    /// (`DeathText.Starved_1..3`, `Lang.cs:1141-1142`).
+    pub starving: bool,
+    /// `Player.ZoneDesert` (`:19447`): doubles the starving drain (`dmg =
+    /// (ZoneDesert || ZoneSnow) ? num12 * 2 : num12`).
+    pub zone_desert: bool,
+    /// `Player.ZoneSnow` — the second half of that doubling (`:19447`).
+    pub zone_snow: bool,
     // — movement —
     /// `velocity.X != 0f && grappling[0] < 0` (`:19241`).
     pub moving_x: bool,
@@ -217,6 +264,7 @@ impl Default for RegenInputs {
             max_mana: 0,
             dot_regen: 0,
             dot_resets_time: false,
+            dot_held: false,
             dot_fast_lane: false,
             dot_death_fast: DotDeath::Burned,
             dot_death_generic: DotDeath::Burned,
@@ -230,6 +278,8 @@ impl Default for RegenInputs {
             used_arcane_crystal: false,
             honey: false,
             extra_regen: 0,
+            soul_drain: 0,
+            hearty_meal: false,
             extra_time: 0.0,
             aegis_crystal: false,
             arcane_crystal: false,
@@ -240,6 +290,9 @@ impl Default for RegenInputs {
             sitting_or_sleeping: false,
             expert_mode: false,
             well_fed: false,
+            starving: false,
+            zone_desert: false,
+            zone_snow: false,
             moving_x: false,
             standing_still: false,
             grappling: false,
@@ -264,12 +317,13 @@ pub fn update_life_regen(
     // added to `lifeRegen` before `UpdateLifeRegen` runs — so the engine seeds
     // with that fold instead of 0, and the DoT branches clamp IT (`:18951` etc.).
     state.life_regen = in_.extra_regen;
-    // The gate is "any DoT held", not `dot_regen != 0`: the caller folds
-    // honey's +4 mitigation into `dot_regen` (`player.rs:17644`), so the net
-    // can be 0 while a DoT is still held and vanilla still clamps (`:18951`
-    // etc.). Bleeding rides `dot_resets_time` too but does not drain, so it
-    // only zeroes the ramp — the C# `:19178-19181`, the separate late reset.
-    let any_dot = in_.dot_regen != 0 || (in_.dot_resets_time && !in_.bleed);
+    // The gate is "a DoT buff is held", not `dot_regen != 0`: the caller folds
+    // honey's +4 mitigation into `dot_regen` (`player.rs:17714-17716`), so the
+    // net can be 0 while a DoT is still held and vanilla still clamps
+    // (`:19050-19058` etc.). That held-buff fact is the caller's `dot_held`
+    // slot — `dot_resets_time` cannot carry it, because Bleeding sets that too
+    // (`player.rs:17708-17710`) and must only zero the ramp (`:19281-19284`).
+    let any_dot = in_.dot_held || in_.dot_regen != 0 || (in_.dot_resets_time && !in_.bleed);
     if any_dot {
         if state.life_regen > 0 {
             state.life_regen = 0;
@@ -282,22 +336,35 @@ pub fn update_life_regen(
         state.life_regen_time = 0.0;
     }
     state.life_regen_time += 1.0; // (`:19112`)
-    // `:19113-19116` — the Aegis Crystal's +0.2, between the base +1 and
-    // the crimson/soulDrain adds folded into `extra_time` (W4-a6 reconcile,
-    // the g90 lane-7 slot — the C#'s f32 accumulation order).
-    // the crimson/soulDrain adds folded into `extra_time` (the g90 lane-7
-    // slot, research/138 §3.3 — the C#'s f32 accumulation order).
+    // `:19214-19217` — the Aegis Crystal's +0.2, between the base +1 and the
+    // crimson +1 folded into `extra_time` (W4-a6 reconcile, the g90 lane-7
+    // slot — the C#'s f32 accumulation order, research/138 §3.3).
     if in_.aegis_crystal {
         state.life_regen_time += 0.2;
     }
     state.life_regen_time += in_.extra_time;
+    // `:19235-19239` — honey's `lifeRegenTime += 2f` belongs AFTER the Shiny
+    // Stone `flag` block's `+4` (`:19226-19234`), but the caller folds it into
+    // `extra_time` (that row adds `+ if self.holding(48) { 2.0 }`; the crimson
+    // `+1` rides the same f32). Take it back out here and re-apply it in the
+    // honey arm below, which reproduces the C# stream (`... crimson +1, snap,
+    // +4, honey +2`) instead of the folded early one (a08-r01-1).
+    if in_.honey {
+        state.life_regen_time -= 2.0;
+    }
+    // `:19222-19225` — soulDrain's pre-snap `lifeRegenTime += 2f`, after the
+    // crimson fold and BEFORE the Shiny Stone snap (the second soulDrain row,
+    // `num3`, lands after the starving setup — below).
+    if in_.soul_drain > 0 {
+        state.life_regen_time += 2.0;
+    }
     // `:19104-19107` — the Nebula Life booster zeroes any negative regen.
     // In the C# the check runs inside `UpdateLifeRegen` after `ResetEffects`
     // has already folded the accessory rows (`GrantArmorBenefits`) and the
     // Nebula buff's `lifeRegen += 6 * level` (`:10451`) into `lifeRegen`, so
     // `18 - 20` nets to 0 here (not `0 + 18`). `extra_regen` carries that
     // accessory+buff fold, so the zero must sit AFTER it. Of the C# rows after
-    // the check, honey's flat +2 (`:19134-19138`) now has its own arm below
+    // the check, honey's flat +2 (`:19235-19239`) now has its own arm below
     // (still after this zero, as in the source); only the campfire/heart
     // auras follow it here.
     if state.life_regen < 0 && in_.nebula_level_life > 0 {
@@ -322,11 +389,44 @@ pub fn update_life_regen(
         state.life_regen_time += 4.0;
         state.life_regen += 4;
     }
-    // `:19134-19138` — the Honey buff's flat `lifeRegen += 2`, AFTER the
-    // Shiny Stone `flag` block's +4 and BEFORE the starving lane and the
-    // campfire/heart aura adds (the C# order; the +2 time rides `extra_time`).
+    // `:19235-19239` — the Honey buff's pair: `lifeRegenTime += 2f` AND
+    // `lifeRegen += 2`, AFTER the Shiny Stone `flag` block's +4 and BEFORE the
+    // starving setup, the soulDrain/heartyMeal rows and the campfire/heart
+    // auras (the C# order, `Player.cs:19226-19239`). The caller folds the timer
+    // half into `extra_time` (its `+ if self.holding(48) { 2.0 }` term); the
+    // pre-snap add above subtracts it back out, so the f32 stream here is the
+    // C#'s (flag's +4, then honey's +2) rather than honey-at-the-fold
+    // (a08-r01-1).
     if in_.honey {
+        state.life_regen_time += 2.0;
         state.life_regen += 2;
+    }
+    // `:19240-19261` — the starving setup: wipe a positive regen, the counter
+    // and the ramp, then pin the flat drain `num2 = 120 * statLifeMax2 / 3000`
+    // (floor 4). It runs after honey and before the soulDrain `num3` row.
+    if in_.starving {
+        if state.life_regen > 0 {
+            state.life_regen = 0;
+        }
+        if state.life_regen_count > 0 {
+            state.life_regen_count = 0;
+        }
+        if state.life_regen_time > 0.0 {
+            state.life_regen_time = 0.0;
+        }
+        let num2 = (120 * in_.max_life / 3000).max(4);
+        state.life_regen = -num2;
+    }
+    // `:19262-19267` — soulDrain's second row: `num3 = (5 + soulDrain) / 2`
+    // (integer division) into BOTH the timer and the regen.
+    if in_.soul_drain > 0 {
+        let num3 = (5 + in_.soul_drain) / 2;
+        state.life_regen_time += num3 as f32;
+        state.life_regen += num3;
+    }
+    // `:19268-19272` — heartyMeal's flat `num4 = 3 * 120 / 60` = 6 regen.
+    if in_.hearty_meal {
+        state.life_regen += 6;
     }
     if in_.campfire {
         state.life_regen += 1;
@@ -340,9 +440,10 @@ pub fn update_life_regen(
     if in_.bleed {
         state.life_regen_time = 0.0;
     }
-    // The starving lane early-returns in the C# as well (the regen setup
-    // `:19139-19158` and the drain lane `:19337-19355`) — it arrives with
-    // M2-BUFF-7. The burned/suffocation fast lane landed below.
+    // `:19443-19461` — the starving lane's drain lives AFTER the fast lane and
+    // before the generic `-120` loop (the C# `if (starving) { … return; }`);
+    // the setup block above (`:19240-19261`) pins the negative regen that
+    // feeds its counter. See the branch below.
     let mut num3 = 0.0f32;
     for t in [300.0, 600.0, 900.0, 1200.0, 1500.0, 1800.0, 2400.0, 3000.0] {
         if state.life_regen_time >= t {
@@ -447,6 +548,31 @@ pub fn update_life_regen(
                 // tick (docs/ANALYSIS.md, Phase 4).
                 *life = 0;
                 return Some(in_.dot_death_fast);
+            }
+        }
+        return None;
+    }
+    // `:19443-19461` — the starving lane, between the fast and generic drains:
+    // `num12 = (statLifeMax2 / 50).max(2)`, `dmg = (ZoneDesert || ZoneSnow) ?
+    // num12 * 2 : num12`, `num13 = 120 * num12`, then the chunk loop whose
+    // kill is `ByOther(18)` (`DeathText.Starved_1..3`, `Lang.cs:1142`). The
+    // setup block earlier (`:19240-19261`) pins the regen that fills the
+    // counter this loop walks.
+    if in_.starving {
+        let num12 = (in_.max_life / 50).max(2);
+        let dmg = if in_.zone_desert || in_.zone_snow {
+            num12 * 2
+        } else {
+            num12
+        };
+        let num13 = 120 * num12;
+        while state.life_regen_count <= -num13 {
+            state.life_regen_count += num13;
+            *life -= dmg; // `HurtLifeRegen(dmg)` (`:19452`)
+            if *life <= 0 {
+                // Deviation: see the fast lane — one death per tick.
+                *life = 0;
+                return Some(DotDeath::Starved);
             }
         }
         return None;
@@ -574,7 +700,7 @@ fn apply_nebula_buff_mana(state: &mut RegenState, level: i32, mana: &mut i32, ma
 
 /// `Player.UpdateManaRegen` (`Player.cs:19418-19563`). Returns true when this
 /// tick refilled the last missing mana point (the full-bar sound + dust in the
-/// C# — W4-d79 wired the cue + burst through `Player::take_mana_refill`).
+/// C# — W4-d79 wired the cue + burst through the `pending_mana_full` lane).
 /// `manaRegenDelayBonus` has no grant source in the source (`:18656` is
 /// its only write, 0f) — folded out (noted in ANALYSIS). The
 /// `DebugOptions.DrawManaEstimates` block (`:19486-19531`, flag TRUE at
@@ -918,6 +1044,76 @@ mod tests {
         in_.extra_time = 1.0;
         let _ = update_life_regen(&mut st, &in_, &mut life);
         assert!((st.life_regen_time - 3.4).abs() < 1e-5, "1.2 + 1.0 + 1.2");
+    }
+
+    /// a08-r01-1 — the Honey buff's `lifeRegenTime += 2f` (`Player.cs:19237`)
+    /// lands AFTER the Shiny Stone `flag` block's snap/+4 (`:19226-19234`), not
+    /// with the crimson `+1` fold (`:19218-19221`) the caller packs it into
+    /// (`player.rs`'s `extra_time` row adds `+ if self.holding(48) { 2.0 }`).
+    /// Ramp 1796 + crimson 1 = 1797 → snap 1800 → +4 = 1804 → honey's +2 = 1806;
+    /// folding honey early instead gives 1804.
+    #[test]
+    fn honey_timer_add_lands_after_the_shiny_stone_block() {
+        let mut st = RegenState::default();
+        st.life_regen_time = 1796.0;
+        let mut life = 100;
+        let mut in_ = inputs(400, 200);
+        in_.shiny_stone_still = true;
+        in_.honey = true;
+        in_.extra_time = 3.0; // crimson +1 and honey +2, the caller's fold
+        let _ = update_life_regen(&mut st, &in_, &mut life);
+        assert_eq!(st.life_regen_time, 1806.0, "snap, +4, then honey's +2");
+    }
+
+    /// a08-r01-4 — the starving lane: the setup (`Player.cs:19240-19261`)
+    /// wipes the positive regen/counter/ramp and pins
+    /// `-(120 * statLifeMax2 / 3000).max(4)`, and the drain (`:19443-19461`)
+    /// chunks `120 * num12` of the counter for `(statLifeMax2 / 50).max(2)`
+    /// damage, doubled in the desert/snow, killing with `ByOther(18)`.
+    #[test]
+    fn the_starving_lane_pins_the_drain_and_chunks_the_counter() {
+        // max 200 → the setup pins -(120*200/3000) = -8; num12 = 200/50 = 4,
+        // num13 = 480. A pre-armed counter -600 (minus the tick's -8) crosses
+        // one chunk: count -128, 4 hp lost.
+        let mut st = RegenState {
+            life_regen_time: 2000.0,
+            life_regen_count: -600,
+            ..Default::default()
+        };
+        let mut life = 200;
+        let mut in_ = inputs(200, 20);
+        in_.starving = true;
+        let death = update_life_regen(&mut st, &in_, &mut life);
+        assert!(death.is_none(), "one chunk, still alive");
+        assert_eq!(st.life_regen_count, -128, "-608 + 480");
+        assert_eq!(life, 196, "HurtLifeRegen(4)");
+        assert_eq!(st.life_regen, -8, "the pinned -(120*max/3000) drain");
+        assert_eq!(
+            st.life_regen_time, 0.0,
+            "the setup wipes the ramp after the base +1 (`:19240-19261`)"
+        );
+        // `(ZoneDesert || ZoneSnow)` doubles the damage (`:19447`).
+        let mut st = RegenState {
+            life_regen_count: -600,
+            ..Default::default()
+        };
+        let mut life = 200;
+        let mut snow = in_;
+        snow.zone_snow = true;
+        let _ = update_life_regen(&mut st, &snow, &mut life);
+        assert_eq!(life, 192, "the snow/desert doubling");
+        // The killing chunk books `DotDeath::Starved` (`ByOther(18)`).
+        let mut st = RegenState {
+            life_regen_count: -600,
+            ..Default::default()
+        };
+        let mut life = 3;
+        let death = update_life_regen(&mut st, &in_, &mut life);
+        assert_eq!(death, Some(DotDeath::Starved));
+        assert_eq!(life, 0);
+        // `DeathText.Starved_1..3` (`Lang.cs:1142`).
+        let (key, variants) = crate::death::death_text_key(DotDeath::Starved);
+        assert_eq!((key, variants), ("DeathText.Starved", 3));
     }
 
     #[test]
@@ -1503,5 +1699,77 @@ mod tests {
         in2.extra_time = 1.0;
         let _ = update_life_regen(&mut plain, &in2, &mut life2);
         assert_eq!(plain.life_regen_time, 3.0, "1.0 + 1.0 + 1.0");
+    }
+
+    // ---- a08-r01: the held-DoT gate and the missing regen rows --------------
+
+    #[test]
+    fn a08_r01_dot_held_clamps_when_the_folded_net_is_zero() {
+        // `:19050-19058` — the clamp is per buff, not on the folded net:
+        // Poisoned's −4 plus Honey's +4 mitigation (`:19096-19103`) nets 0 in
+        // `dot_regen`, and vanilla still zeroes a positive regen. Bleeding sets
+        // `dot_resets_time` too (`player.rs:17708-17710`), so that flag cannot
+        // be the gate — the caller's `dot_held` is.
+        let tick = |held: bool| -> i32 {
+            let mut st = RegenState {
+                life_regen_time: 2000.0,
+                ..Default::default()
+            };
+            let mut life = 300;
+            let mut in_ = inputs(400, 20);
+            in_.extra_regen = 5; // the accessory fold — a POSITIVE regen
+            in_.dot_regen = 0; // poisoned −4 + honey +4
+            in_.dot_resets_time = true;
+            in_.bleed = true; // the buff that made the flag ambiguous
+            in_.dot_held = held;
+            let _ = update_life_regen(&mut st, &in_, &mut life);
+            st.life_regen
+        };
+        assert_eq!(tick(false), 5, "no held fact → the DoT clamp is skipped");
+        assert_eq!(tick(true), 0, "the held DoT zeroes the positive fold");
+    }
+
+    #[test]
+    fn a08_r01_soul_drain_and_hearty_meal_add_their_rows() {
+        // `:19222-19225` — the pre-snap `lifeRegenTime += 2f`; `:19262-19267` —
+        // `num3 = (5 + soulDrain) / 2` into BOTH the timer and the regen;
+        // `:19268-19272` — `num4 = 3 * 120 / 60` = 6 regen, no timer.
+        let mut st = RegenState::default();
+        let mut life = 100;
+        let mut in_ = inputs(400, 20);
+        in_.soul_drain = 3;
+        let _ = update_life_regen(&mut st, &in_, &mut life);
+        assert_eq!(st.life_regen_time, 7.0, "base +1, pre-snap +2, num3 +4");
+        assert_eq!(st.life_regen, 4, "num3 = (5 + 3) / 2");
+        let mut st2 = RegenState::default();
+        let mut in2 = inputs(400, 20);
+        in2.hearty_meal = true;
+        let _ = update_life_regen(&mut st2, &in2, &mut life);
+        assert_eq!(st2.life_regen, 6, "3 * 120 / 60");
+        assert_eq!(st2.life_regen_time, 1.0, "heartyMeal adds no timer");
+    }
+
+    #[test]
+    fn a08_r01_starving_wipes_the_ramp_and_pins_the_flat_drain() {
+        // `:19240-19261` — the positive regen, the counter and the ramp are
+        // wiped, then `lifeRegen = -(120 * statLifeMax2 / 3000).max(4)`.
+        let mut st = RegenState {
+            life_regen_time: 2000.0,
+            life_regen_count: 50,
+            ..Default::default()
+        };
+        let mut life = 300;
+        let mut in_ = inputs(400, 20);
+        in_.starving = true;
+        let _ = update_life_regen(&mut st, &in_, &mut life);
+        assert_eq!(st.life_regen_time, 0.0, "the ramp is wiped");
+        assert_eq!(st.life_regen, -16, "120 * 400 / 3000 = 16");
+        assert_eq!(st.life_regen_count, -16, "the counter wiped, then the drain");
+        // The floor of 4: max 100 → 120 * 100 / 3000 = 4 exactly.
+        let mut st2 = RegenState::default();
+        let mut in2 = inputs(100, 20);
+        in2.starving = true;
+        let _ = update_life_regen(&mut st2, &in2, &mut life);
+        assert_eq!(st2.life_regen, -4, "the floor of 4 (`:19256-19259`)");
     }
 }

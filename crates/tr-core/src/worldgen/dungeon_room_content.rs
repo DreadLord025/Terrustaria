@@ -4,13 +4,13 @@
 //! - the cracked-brick solidity toggle + chance roll
 //!   (`WorldGen.SetCrackedBrickSolidity`, `WorldGen.cs:11022-11027`;
 //!   `DungeonHallSettings.CrackedBrickChance`, `DungeonHallSettings.cs:15`;
-//!   the `NextDouble() <= chance` roll, `LegacyDungeonHall.cs:79-82`),
+//!   the `NextDouble() <= chance` roll, `LegacyDungeonHall.cs:209-211`),
 //! - the dual `isDungeonTile`/`isCrackedBrick`/… set clones + the
 //!   `IsConsidered*` family (`DungeonCrawler.cs:133-183`,
 //!   `DungeonUtils.cs:1809-1957`),
 //! - the room-object helpers `GenerateDungeonWaterCandle`/`PotionBottle`/
-//!   `Pot`/`Book` + `FirstSolid` (`DungeonUtils.cs:373-413/:514-543`),
-//! - the shelf-style rolls (`DungeonCrawler.cs:256-267`) and the
+//!   `Pot`/`Book` + `FirstSolid` (`DungeonUtils.cs:373-413/:532-561`),
+//! - the shelf-style rolls (`DungeonCrawler.cs:260-271`) and the
 //!   `DungeonGlobalBookshelves` pass (`DungeonGlobalBookshelves.cs:23-207`),
 //! - the GroundFurniture selection layer (R2): the wall-keyed default
 //!   item rows + the style substitution chain + the `Next(13)` kind
@@ -49,9 +49,9 @@
 use crate::tile::FLAG_ACTIVE;
 use crate::world::World;
 
-use super::dungeon::HallSeed;
+use super::dungeon::{DungeonEntranceType, HallSeed};
 use super::dungeon_bounds::DungeonBounds;
-use super::dungeon_features::{is_dungeon_wall, DungeonFootprint, DUNGEON_WALLS};
+use super::dungeon_features::{is_dungeon_wall, DungeonFootprint, FeatureKind, DUNGEON_WALLS};
 use super::noise::Rng;
 use super::place_helpers::{
     place_1x2, place_1x_x, place_2x1, place_2x2, place_2x3_wall, place_2x_x, place_3x2,
@@ -100,7 +100,7 @@ pub const CRACKED_BRICK_CHANCE: f64 = 0.166;
 /// zigzag arm and the `:346` arm).
 pub const ZIGZAG_CHANCE: f64 = 0.66;
 
-/// `LegacyDungeonHall.cs:79-82` — `flag = unifiedRandom.NextDouble() <=
+/// `LegacyDungeonHall.cs:209-211` — `flag = unifiedRandom.NextDouble() <=
 /// CrackedBrickChance`, gated on `chance > 0.0` (the 0.0 pins skip the
 /// draw entirely — the stream must NOT advance). `r` is the per-hall
 /// `UnifiedRandom(RandomSeed)` stream; [`HallSeed`] is the port's accepted
@@ -615,7 +615,7 @@ pub(crate) fn get_platform_style(s: &RoomStyle, r: &mut HallSeed) -> i32 {
 
 // --- the dual set clones + IsConsidered* ------------------------------------
 
-/// `WallID.Sets.Glass` (`WallID.cs:91`).
+/// `WallID.Sets.Glass` (`WallID.cs:46`).
 const WALL_GLASS: &[u16] = &[21, 88, 89, 90, 91, 92, 241, 93, 243, 242];
 
 /// `Main.tileDungeon` (`Main.cs:7992-7997`) — the six dungeon bricks.
@@ -855,7 +855,7 @@ fn solid_allow_bottom_slope(world: &World, x: i32, y: i32, cracked: CrackedSolid
         && !t.inactive()
 }
 
-/// `DungeonUtils.FirstSolid` (`DungeonUtils.cs:514-543`): the
+/// `DungeonUtils.FirstSolid` (`DungeonUtils.cs:532-561`): the
 /// `maxTilesX * 5` budget walk from `current` toward the ceiling/floor,
 /// stopping at the first solid-allow-slope tile; the loop condition keeps
 /// `y` in `(10, maxTilesY - 10)` and (when bounds are given) inside them.
@@ -897,36 +897,35 @@ pub(crate) fn first_solid(
     point
 }
 
-/// `WorldGen.PlaceTile(x, y, kind, mute: true)`'s object arm for the 1x1
-/// dungeon objects (13/49/50) — the `tileobject` registry seam
-/// (`skyblock.rs:1089`'s `place_object` pattern): `CanPlace`/`Place` draw
-/// on `world.place_rng` (the C# `Main.rand`), NOT the pass stream.
-fn place_object_1x1(world: &mut World, x: i32, y: i32, kind: u16) {
-    let Some(def) = crate::tileobject::def_for_tile(kind) else {
-        return;
-    };
-    let mut rand = std::mem::take(&mut world.place_rng);
-    let instance = crate::tileobject::can_place(
-        world,
-        x,
-        y,
-        def,
-        0,
-        1,
-        None,
-        &mut rand,
-        world.tile_object_random_cache,
-    );
-    world.place_rng = rand;
-    if let Some(instance) = instance {
-        crate::tileobject::place(world, &instance);
-    }
+/// `WorldGen.PlaceTile(x, y, kind, mute: true)`'s 1x1 object arm for the
+/// dungeon objects (13/49/50) — the `case 13/33/49/50/78/174/372/646`
+/// dispatch (`WorldGen.cs:60571-60583`): `PlaceOnTable1x1(i, j, num, style)`
+/// then `SquareTileFrame(i, j)`.
+///
+/// The draw stream is the PASS stream: `WorldGen.genRand` IS `Main.rand`
+/// (`WorldGen.cs:4349`) and each pass reseeds `Main.rand` from the world
+/// seed (`WorldBuilding/WorldGenerator.cs:499`), so `PlaceOnTable1x1`'s
+/// type-50 `genRand.Next(5)` (`WorldGen.cs:45811-45814`) advances the same
+/// stream the dungeon pass carries — NOT `world.place_rng` (the port's
+/// runtime `Main.rand` stand-in).
+fn place_object_1x1(world: &mut World, r: &mut Rng, x: i32, y: i32, kind: u16) {
+    place_on_table_1x1(world, r, x, y, kind as i32, 0);
+    crate::edit::square_tile_frame_gen_legacy(world, x, y);
+}
+
+/// [`place_object_1x1`] on a [`HallSeed`]-wrapped pass stream (the
+/// Bookshelves pass carries the dungeon stream; `take_inner`/`restore_inner`
+/// are the accepted bridge to the `noise::Rng` placement helpers).
+fn place_object_1x1_pass(world: &mut World, r: &mut HallSeed, x: i32, y: i32, kind: u16) {
+    let mut pass = super::noise::PassRng(r.take_inner());
+    place_object_1x1(world, &mut pass, x, y, kind);
+    r.restore_inner(pass.0);
 }
 
 /// `DungeonUtils.GenerateDungeonWaterCandle` (`DungeonUtils.cs:373-376`):
 /// `PlaceTile(placeX, placeY, 49, mute: true)`.
-pub(crate) fn generate_dungeon_water_candle(world: &mut World, x: i32, y: i32) {
-    place_object_1x1(world, x, y, 49);
+pub(crate) fn generate_dungeon_water_candle(world: &mut World, r: &mut Rng, x: i32, y: i32) {
+    place_object_1x1(world, r, x, y, 49);
 }
 
 /// `DungeonUtils.GenerateDungeonPotionBottle` (`:378-392`): PlaceTile 13,
@@ -934,7 +933,7 @@ pub(crate) fn generate_dungeon_water_candle(world: &mut World, x: i32, y: i32) {
 /// 18/36. The frameX write happens even if the tile is somehow inactive
 /// (the C# checks `.type == 13`, not `.active()` — verbatim).
 pub(crate) fn generate_dungeon_potion_bottle(world: &mut World, r: &mut Rng, x: i32, y: i32) {
-    place_object_1x1(world, x, y, 13);
+    place_object_1x1(world, r, x, y, 13);
     let Some(t) = world.tile(x, y).copied() else {
         return;
     };
@@ -1010,12 +1009,18 @@ pub(crate) fn generate_dungeon_pot(world: &mut World, r: &mut Rng, x: i32, y: i3
 /// `genRand.Next(50) == 0` waterbolt roll, then the two-arg form.
 pub(crate) fn generate_dungeon_book(world: &mut World, r: &mut Rng, x: i32, y: i32) {
     let waterbolt = r.range(0, 50) == 0;
-    generate_dungeon_book_waterbolt(world, x, y, waterbolt);
+    generate_dungeon_book_waterbolt(world, r, x, y, waterbolt);
 }
 
 /// `DungeonUtils.GenerateDungeonBook(placeX, placeY, waterbolt)`
 /// (`:405-413`): PlaceTile 50, then the waterbolt frameX 90 when
 /// `placeY > (worldSurface + rockLayer) / 2` AND the cell took type 50.
+///
+/// The Placement itself is `PlaceOnTable1x1` (`WorldGen.cs:45778-45816`),
+/// whose type-50 tail writes `frameX = 18 * genRand.Next(5)`
+/// (`:45811-45814`) — one pass-stream draw per placed book (the port's
+/// [`place_on_table_1x1`] performs it). The waterbolt arm then OVERWRITES
+/// that frameX with 90.
 ///
 /// VERBATIM C# QUIRK (`:409`): the type check reads
 /// `Main.tile[placeY, placeY].type` — the Y coordinate indexed as BOTH
@@ -1025,8 +1030,14 @@ pub(crate) fn generate_dungeon_book(world: &mut World, r: &mut Rng, x: i32, y: i
 /// inside `PlaceTile`'s caller context; the port's `tile()` returns None
 /// → the check fails → no frameX write (the safe reading of the same
 /// arm; cited deviation).
-pub(crate) fn generate_dungeon_book_waterbolt(world: &mut World, x: i32, y: i32, waterbolt: bool) {
-    place_object_1x1(world, x, y, 50);
+pub(crate) fn generate_dungeon_book_waterbolt(
+    world: &mut World,
+    r: &mut Rng,
+    x: i32,
+    y: i32,
+    waterbolt: bool,
+) {
+    place_object_1x1(world, r, x, y, 50);
     let depth_ok = (y as f64) > (world.world_surface + world.rock_layer) / 2.0;
     // The `Main.tile[placeY, placeY]` quirk — verbatim.
     let quirk_took_book = world.tile(y, y).is_some_and(|t| t.kind == 50);
@@ -1040,7 +1051,7 @@ pub(crate) fn generate_dungeon_book_waterbolt(world: &mut World, x: i32, y: i32,
 // --- the shelf styles + the Bookshelves pass --------------------------------
 
 /// `DungeonCrawler.SetupDungeonDataVariables`'s shelfStyles rolls
-/// (`DungeonCrawler.cs:256-267`): three distinct `Next(9, 13)` picks with
+/// (`DungeonCrawler.cs:260-271`): three distinct `Next(9, 13)` picks with
 /// the C#'s dedupe while-loops (slot 1 ≠ slot 0; slot 2 ≠ both).
 pub(crate) fn roll_shelf_styles(r: &mut HallSeed) -> [i32; 3] {
     let mut shelf = [0i32; 3];
@@ -1084,9 +1095,21 @@ pub(crate) struct BookshelfData<'a> {
     /// arm (`DungeonGlobalBookshelves.cs:31-39`).
     pub dual: bool,
     /// `data.CanGenerateFeatureAt`'s ported terms (the footprint's
-    /// world-bounds + wall-350 gate; the entrance/protected-bounds terms
-    /// have no port objects — the `dungeon_features` convention).
+    /// world-bounds + wall-350 gate plus the `dungeonEntrance` veto —
+    /// `can_generate_at_feature`; the protected-bounds / generated-feature /
+    /// generated-room terms have no port objects — the `dungeon_features`
+    /// convention).
     pub footprint: &'a DungeonFootprint,
+    /// `data.dungeonEntrance.Bounds` — the entrance rectangle the
+    /// `CanGenerateFeatureAt` veto reads (`DungeonData.cs:134-137`).
+    pub entrance: Option<(i32, i32, i32, i32)>,
+    /// `data.dungeonEntrance`'s type (Dome/Tower refuse bookshelves inside
+    /// their bounds).
+    pub entrance_type: DungeonEntranceType,
+    /// The placed pit traps' `Bounds` hitboxes (`DungeonPitTrap.cs:167`): a
+    /// generated pit vetoes `DungeonGlobalBookshelves` inside its bounds
+    /// (`DungeonPitTrap.cs:33-39`).
+    pub feature_bounds: &'a [(i32, i32, i32, i32)],
 }
 
 /// `DungeonGlobalBookshelves.Bookshelves` (`DungeonGlobalBookshelves.cs:
@@ -1098,18 +1121,21 @@ pub(crate) struct BookshelfData<'a> {
 /// 7x7 platform-proximity veto, the 3-tall headroom test, the run-length
 /// walk (`k`), the style-0 waterbolt-book flag (`flag3`), the
 /// `GetPlatformStyle`/`GetBookshelfMinMaxSizes` overrides, the
-/// wall-variant shelf-style pick, the per-shelf `TileFrame`, the inline
-/// waterbolt book (`:131-139` — its `Next(50)` roll runs AFTER the
-/// PlaceTile, unlike the helper's), and the bottle/candle tail
-/// (`:144-196`) with the dual water-candle minimum (5/10/15 by world
-/// size, `:31-38`).
+/// Per-shelf `TileFrame` (`:130`, via
+/// `edit::square_tile_frame_gen_legacy`), the inline waterbolt book (`:131-139`
+/// — its `Next(50)` roll runs AFTER the PlaceTile, unlike the helper's), and
+/// the bottle/candle tail (`:144-196`) with the dual water-candle minimum
+/// (5/10/15 by world size, `:31-38`).
 ///
-/// Cited skips: `WorldGen.TileFrame(num5, num6)` (`:130`) — the port's
-/// platform framing has no `TileFrame` twin for tile 19 (the
-/// `edit::place_platform` legacy write keeps `frameY = 18 * style` and
-/// `frameX` as-is; the C#'s platform merge-frame chain
-/// `WorldGen.cs:85368-85471` is unported), so the shelf keeps its written
-/// frame; the `data.dungeonEntrance` discard (`:26`) is a no-op.
+/// Cited skip: the `data.dungeonEntrance` discard (`:26`) is a no-op; the
+/// `CanGenerateFeatureAt` entrance term is wired through
+/// `can_generate_at_feature` (`FeatureKind::Bookshelves`) and the
+/// generated-pit term through `feature_bounds` (the placed pits' `Bounds`,
+/// `DungeonPitTrap.cs:33-39`). The protected-bounds term and the
+/// `BiomeDungeonRoom` veto (`BiomeDungeonRoom.cs:27-34`, shelves refused
+/// inside a generated biome room) have no port objects: the port's crawler
+/// produces only `LegacyDungeonRoom`s and no protected bounds, so both are
+/// vacuous today (the `dungeon_features` convention).
 pub(crate) fn bookshelves(world: &mut World, r: &mut HallSeed, data: &BookshelfData<'_>) -> i32 {
     let mut num = 0; // attempts since the last placed run
     let num2 = 1000; // the attempt budget
@@ -1179,8 +1205,21 @@ pub(crate) fn bookshelves(world: &mut World, r: &mut HallSeed, data: &BookshelfD
                     // sets flag = false (never read again; re-initialised
                     // next iteration) and `continue`s, SKIPPING the
                     // budget check at `:201`. The port keeps the
-                    // continue verbatim.
-                    if data.footprint.can_generate_at(world, num5, num6) {
+                    // continue verbatim. The generated-pit term
+                    // (`DungeonPitTrap.cs:33-39`) vetoes the shelf inside a
+                    // placed pit's hitbox.
+                    if data.footprint.can_generate_at_feature(
+                        world,
+                        num5,
+                        num6,
+                        FeatureKind::Bookshelves,
+                        data.entrance,
+                        data.entrance_type,
+                    ) && !data
+                        .feature_bounds
+                        .iter()
+                        .any(|&(l, t, r, b)| num5 >= l && num5 < r && num6 >= t && num6 < b)
+                    {
                         // `:86-91`: the run-length walk.
                         let mut k = num5;
                         let num8 = num5;
@@ -1246,13 +1285,16 @@ pub(crate) fn bookshelves(world: &mut World, r: &mut HallSeed, data: &BookshelfD
                                 if world.frame_important.len() > 19 {
                                     world.frame_important[19] = true;
                                 }
-                                // `:130` WorldGen.TileFrame — cited skip (doc).
+                                // `:130` `WorldGen.TileFrame(num5, num6)` — the
+                                // platform merge-frame chain runs over the just-written
+                                // shelf cell (it only re-reads neighbours, no draws).
+                                crate::edit::square_tile_frame_gen_legacy(world, num5, num6);
                                 if flag3 {
                                     // `:131-139`: the inline waterbolt book —
                                     // PlaceTile FIRST, then the Next(50) roll
                                     // (the helper's order is roll-first; this
                                     // arm is verbatim its own).
-                                    place_object_1x1(world, num5, num6 - 1, 50);
+                                    place_object_1x1_pass(world, r, num5, num6 - 1, 50);
                                     let roll = r.range_i(0, 50) == 0;
                                     let depth_ok = (num6 as f64)
                                         > (world.world_surface + world.rock_layer) / 2.0;
@@ -1282,7 +1324,7 @@ pub(crate) fn bookshelves(world: &mut World, r: &mut HallSeed, data: &BookshelfD
                                         0 => 13,
                                         _ => 49,
                                     };
-                                    place_object_1x1(world, num5, ty, kind);
+                                    place_object_1x1_pass(world, r, num5, ty, kind);
                                     let t = world.tile(num5, ty).copied();
                                     if t.is_some_and(|t| t.kind == 13) {
                                         let fx = if r.range_i(0, 2) == 0 { 18 } else { 36 };
@@ -1294,7 +1336,7 @@ pub(crate) fn bookshelves(world: &mut World, r: &mut HallSeed, data: &BookshelfD
                                         num4 -= 1;
                                     }
                                 } else {
-                                    place_object_1x1(world, num5, ty, 13);
+                                    place_object_1x1_pass(world, r, num5, ty, 13);
                                     if world.tile(num5, ty).is_some_and(|t| t.kind == 13) {
                                         let fx = if r.range_i(0, 2) == 0 { 18 } else { 36 };
                                         if let Some(cell) = world.tile_mut(num5, ty) {
@@ -1962,9 +2004,9 @@ fn solid_gen(world: &World, x: i32, y: i32) -> bool {
     })
 }
 
-/// `WorldGen.KillTile`'s generation strip (`WorldGen.cs:63517`, the
-/// `ocean.rs:1907` convention): inactive, type/frames cleared, wall and
-/// liquid kept.
+/// `WorldGen.KillTile`'s generation strip (`WorldGen.cs:64514-64519`, the
+/// `ocean.rs:1907` convention): inactive, type 0, frames -1, paint and
+/// coating cleared, `frameNumber` 0, wall and liquid kept.
 pub(crate) fn kill_tile_gen(world: &mut World, x: i32, y: i32) {
     if !in_world_gen(world, x, y, 0) {
         return;
@@ -1974,93 +2016,348 @@ pub(crate) fn kill_tile_gen(world: &mut World, x: i32, y: i32) {
     if !t.active() {
         return;
     }
-    t.flags &= !FLAG_ACTIVE;
+    // `WorldGen.cs:64514-64519`: `active(false); halfBrick(false);
+    // frameX = -1; frameY = -1; ClearBlockPaintAndCoating(); frameNumber(0);`
+    // then `:64546-64547` `type = 0; inActive(false);`. `-1` is the port's
+    // must-recompute sentinel (tile.rs). `ClearBlockPaintAndCoating` is
+    // `color(0) + fullbrightBlock(false) + invisibleBlock(false)`
+    // (`Tile.cs:904-909`), so the paint byte (`meta`), the Glow coat
+    // (`FLAG_FULLBRIGHT`), the Echo coat (`extras`) and `frameNumber`
+    // (`variants`) all reset with it.
+    t.flags &= !(FLAG_ACTIVE | crate::tile::FLAG_HALF_BRICK | crate::tile::FLAG_INACTIVE);
     t.kind = 0;
-    t.frame_x = 0;
-    t.frame_y = 0;
+    t.frame_x = -1;
+    t.frame_y = -1;
+    t.set_paint(0);
+    t.flags &= !crate::tile::FLAG_FULLBRIGHT;
+    world.set_frame_number(i, 0);
+    world.set_invisible_block(x, y, false);
 }
 
 /// `ItemID.Sets.DerivedPlacementDetails[item]` / `(createTile, placeStyle)`
-/// for the dungeon furniture items this pass can select — read from
-/// `Item.SetDefaults` (the `tr-app` `itemdata.rs` generated table). The
-/// classic `GroundFurniture` only places its default rows (the style-0
-/// wrapper's item arrays are empty), so the blue/green/pink + painted
-/// "Gothic" rows are exhaustive here; dual-style substitutes live in
-/// `furniture_style_items` and are out of this pass's classic scope.
+/// for the dungeon furniture items — the table the C# `WorldGen.PlaceTile`
+/// resolves each chosen item through (`DungeonGlobalGroundFurniture.cs:577-580`,
+/// `num5 = GroundFurniture_GetFurnitureItem(...)` then
+/// `ItemID.Sets.DerivedPlacementDetails[num5]`; `:862-873`), read from
+/// `Item.SetDefaults` (the `tr-app` `itemdata.rs` generated table).
+///
+/// The rows cover EVERY id `furniture_style_items` can substitute — the
+/// blue/green/pink defaults, the painted-band "Gothic" rows, the
+/// GlowingMushroom rows and each dual quad's style rows (Cavern, Snow,
+/// Desert, Corruption, Crimson, Hallow, Jungle, Beehive, Temple, Shimmer,
+/// Spider, LivingWood(Mahogany), Crystal). Earlier this was the 68
+/// default-row ids only, so every non-style-0 dual substitution fell to
+/// `None` and never placed; the C# has no item→tile hardcoding beyond this
+/// one `DerivedPlacementDetails` table.
 fn furniture_tile(item: i32) -> Option<(u16, i32)> {
     Some(match item {
-        1396 => (15, 13),  // Blue Dungeon Chair
-        1397 => (14, 10),  // Blue Dungeon Table
-        1398 => (18, 11),  // Blue Dungeon Work Bench
-        1399 => (15, 14),  // Green Dungeon Chair
-        1400 => (14, 11),  // Green Dungeon Table
-        1401 => (18, 12),  // Green Dungeon Work Bench
-        1402 => (15, 15),  // Pink Dungeon Chair
-        1403 => (14, 12),  // Pink Dungeon Table
-        1404 => (18, 13),  // Pink Dungeon Work Bench
-        1405 => (33, 1),   // Blue Dungeon Candle
-        1406 => (33, 2),   // Green Dungeon Candle
-        1407 => (33, 3),   // Pink Dungeon Candle
+        32 => (14, 0), // Wooden Table
+        34 => (15, 0), // Wooden Chair
+        36 => (18, 0), // Work Bench
+        105 => (33, 0), // Candle
+        224 => (79, 0), // Bed
+        333 => (87, 0), // Piano
+        334 => (88, 0), // Dresser
+        336 => (90, 0), // Bathtub
+        342 => (93, 0), // Tiki Torch
+        349 => (100, 0), // Candelabra
+        354 => (101, 0), // Bookcase
+        359 => (104, 0), // Grandfather Clock
+        628 => (15, 2), // Ebonwood Chair
+        629 => (15, 3), // Rich Mahogany Chair
+        630 => (15, 4), // Pearlwood Chair
+        635 => (18, 1), // Ebonwood Work Bench
+        636 => (18, 2), // Rich Mahogany Work Bench
+        637 => (18, 3), // Pearlwood Work Bench
+        638 => (14, 1), // Ebonwood Table
+        639 => (14, 2), // Rich Mahogany Table
+        640 => (14, 3), // Pearlwood Table
+        641 => (87, 1), // Ebonwood Piano
+        642 => (87, 2), // Rich Mahogany Piano
+        643 => (87, 3), // Pearlwood Piano
+        644 => (79, 1), // Ebonwood Bed
+        645 => (79, 2), // Rich Mahogany Bed
+        646 => (79, 3), // Pearlwood Bed
+        647 => (88, 1), // Ebonwood Dresser
+        648 => (88, 2), // Rich Mahogany Dresser
+        649 => (88, 3), // Pearlwood Dresser
+        713 => (174, 0), // Platinum Candle
+        714 => (173, 0), // Platinum Candelabra
+        806 => (15, 5), // Living Wood Chair
+        809 => (15, 8), // Flesh Chair
+        810 => (15, 9), // Mushroom Chair
+        813 => (18, 6), // Flesh Work Bench
+        814 => (18, 7), // Mushroom Work Bench
+        828 => (14, 5), // Flesh Table
+        829 => (14, 6), // Living Wood Table
+        915 => (15, 11), // Shadewood Chair
+        916 => (18, 9), // Shadewood Work Bench
+        917 => (14, 8), // Shadewood Table
+        918 => (88, 4), // Shadewood Dresser
+        919 => (87, 4), // Shadewood Piano
+        920 => (79, 4), // Shadewood Bed
+        1143 => (15, 12), // Lihzahrd Chair
+        1144 => (14, 9), // Lihzahrd Table
+        1145 => (18, 10), // Lihzahrd Work Bench
+        1152 => (105, 43), // Lihzahrd Statue
+        1153 => (105, 44), // Lihzahrd Watcher Statue
+        1154 => (105, 45), // Lihzahrd Guardian Statue
+        1396 => (15, 13), // Blue Dungeon Chair
+        1397 => (14, 10), // Blue Dungeon Table
+        1398 => (18, 11), // Blue Dungeon Work Bench
+        1399 => (15, 14), // Green Dungeon Chair
+        1400 => (14, 11), // Green Dungeon Table
+        1401 => (18, 12), // Green Dungeon Work Bench
+        1402 => (15, 15), // Pink Dungeon Chair
+        1403 => (14, 12), // Pink Dungeon Table
+        1404 => (18, 13), // Pink Dungeon Work Bench
+        1405 => (33, 1), // Blue Dungeon Candle
+        1406 => (33, 2), // Green Dungeon Candle
+        1407 => (33, 3), // Pink Dungeon Candle
         1408 => (105, 46), // Blue Dungeon Vase
         1409 => (105, 47), // Green Dungeon Vase
         1410 => (105, 48), // Pink Dungeon Vase
-        1414 => (101, 1),  // Blue Dungeon Bookcase
-        1415 => (101, 2),  // Green Dungeon Bookcase
-        1416 => (101, 3),  // Pink Dungeon Bookcase
-        1470 => (79, 5),   // Blue Dungeon Bed
-        1471 => (79, 6),   // Green Dungeon Bed
-        1472 => (79, 7),   // Pink Dungeon Bed
-        1509 => (15, 17),  // Gothic Chair
-        1510 => (14, 14),  // Gothic Table
-        1511 => (18, 15),  // Gothic Work Bench
-        1512 => (101, 5),  // Gothic Bookcase
-        2376 => (87, 11),  // Blue Dungeon Piano
-        2377 => (87, 12),  // Green Dungeon Piano
-        2378 => (87, 13),  // Pink Dungeon Piano
-        2386 => (88, 5),   // Blue Dungeon Dresser
-        2387 => (88, 6),   // Green Dungeon Dresser
-        2388 => (88, 7),   // Pink Dungeon Dresser
-        2402 => (89, 6),   // Blue Dungeon Sofa
-        2403 => (89, 7),   // Green Dungeon Sofa
-        2404 => (89, 8),   // Pink Dungeon Sofa
-        2645 => (93, 24),  // Blue Dungeon Lamp (tile 93, style 24)
-        2646 => (93, 25),  // Green Dungeon Lamp
-        2647 => (93, 26),  // Pink Dungeon Lamp
-        2658 => (90, 21),  // Blue Dungeon Bathtub
-        2659 => (90, 22),  // Green Dungeon Bathtub
-        2660 => (90, 23),  // Pink Dungeon Bathtub
-        2664 => (100, 22), // Blue Dungeon Candelabra (tile 100, style 22)
+        1414 => (101, 1), // Blue Dungeon Bookcase
+        1415 => (101, 2), // Green Dungeon Bookcase
+        1416 => (101, 3), // Pink Dungeon Bookcase
+        1470 => (79, 5), // Blue Dungeon Bed
+        1471 => (79, 6), // Green Dungeon Bed
+        1472 => (79, 7), // Pink Dungeon Bed
+        1509 => (15, 17), // Gothic Chair
+        1510 => (14, 14), // Gothic Table
+        1511 => (18, 15), // Gothic Work Bench
+        1512 => (101, 5), // Gothic Bookcase
+        1707 => (15, 22), // Honey Chair
+        1717 => (14, 19), // Honey Table
+        1721 => (79, 11), // Honey Bed
+        2021 => (101, 7), // Ebonwood Bookcase
+        2022 => (101, 8), // Flesh Bookcase
+        2023 => (101, 9), // Honey Bookcase
+        2026 => (101, 12), // Rich Mahogany Bookcase
+        2027 => (101, 13), // Pearlwood Bookcase
+        2030 => (101, 16), // Lihzahrd Bookcase
+        2031 => (101, 17), // Frozen Bookcase
+        2046 => (33, 5), // Ebonwood Candle
+        2047 => (33, 6), // Flesh Candle
+        2049 => (33, 8), // Frozen Candle
+        2050 => (33, 9), // Rich Mahogany Candle
+        2051 => (33, 10), // Pearlwood Candle
+        2052 => (33, 11), // Lihzahrd Candle
+        2067 => (79, 14), // Flesh Bed
+        2068 => (79, 15), // Frozen Bed
+        2069 => (79, 16), // Lihzahrd Bed
+        2073 => (90, 2), // Ebonwood Bathtub
+        2074 => (90, 3), // Flesh Bathtub
+        2076 => (90, 5), // Frozen Bathtub
+        2077 => (90, 6), // Rich Mahogany Bathtub
+        2078 => (90, 7), // Pearlwood Bathtub
+        2079 => (90, 8), // Lihzahrd Bathtub
+        2083 => (93, 2), // Ebonwood Lamp
+        2084 => (93, 3), // Flesh Lamp
+        2086 => (93, 5), // Frozen Lamp
+        2087 => (93, 6), // Rich Mahogany Lamp
+        2088 => (93, 7), // Pearlwood Lamp
+        2089 => (93, 8), // Lihzahrd Lamp
+        2093 => (100, 2), // Ebonwood Candelabra
+        2094 => (100, 3), // Flesh Candelabra
+        2095 => (100, 4), // Honey Candelabra
+        2098 => (100, 7), // Rich Mahogany Candelabra
+        2099 => (100, 8), // Pearlwood Candelabra
+        2100 => (100, 9), // Frozen Candelabra
+        2101 => (100, 10), // Lihzahrd Candelabra
+        2124 => (90, 11), // Honey Bathtub
+        2126 => (90, 13), // Living Wood Bathtub
+        2127 => (90, 14), // Shadewood Bathtub
+        2129 => (93, 11), // Honey Lamp
+        2131 => (93, 13), // Living Wood Lamp
+        2132 => (93, 14), // Shadewood Lamp
+        2135 => (101, 18), // Living Wood Bookcase
+        2136 => (101, 19), // Shadewood Bookcase
+        2139 => (79, 19), // Living Wood Bed
+        2149 => (100, 13), // Living Wood Candelabra
+        2150 => (100, 14), // Shadewood Candelabra
+        2153 => (33, 14), // Living Wood Candle
+        2154 => (33, 15), // Shadewood Candle
+        2240 => (104, 4), // Honey Clock
+        2245 => (87, 5), // Living Wood Piano
+        2246 => (87, 6), // Flesh Piano
+        2247 => (87, 7), // Frozen Piano
+        2248 => (14, 24), // Frozen Table
+        2251 => (18, 19), // Honey Work Bench
+        2252 => (18, 20), // Frozen Work Bench
+        2255 => (87, 9), // Honey Piano
+        2288 => (15, 28), // Frozen Chair
+        2376 => (87, 11), // Blue Dungeon Piano
+        2377 => (87, 12), // Green Dungeon Piano
+        2378 => (87, 13), // Pink Dungeon Piano
+        2385 => (87, 20), // Lihzahrd Piano
+        2386 => (88, 5), // Blue Dungeon Dresser
+        2387 => (88, 6), // Green Dungeon Dresser
+        2388 => (88, 7), // Pink Dungeon Dresser
+        2395 => (88, 14), // Honey Dresser
+        2396 => (88, 15), // Lihzahrd Dresser
+        2397 => (89, 1), // Sofa
+        2398 => (89, 2), // Ebonwood Sofa
+        2399 => (89, 3), // Rich Mahogany Sofa
+        2400 => (89, 4), // Pearlwood Sofa
+        2401 => (89, 5), // Shadewood Sofa
+        2402 => (89, 6), // Blue Dungeon Sofa
+        2403 => (89, 7), // Green Dungeon Sofa
+        2404 => (89, 8), // Pink Dungeon Sofa
+        2411 => (89, 15), // Honey Sofa
+        2413 => (89, 17), // Mushroom Sofa
+        2416 => (89, 20), // Lihzahrd Sofa
+        2537 => (90, 18), // Mushroom Bathtub
+        2538 => (79, 23), // Mushroom Bed
+        2540 => (101, 24), // Mushroom Bookcase
+        2541 => (100, 19), // Mushroom Candelabra
+        2542 => (33, 19), // Mushroom Candle
+        2545 => (88, 17), // Mushroom Dresser
+        2547 => (93, 19), // Mushroom Lamp
+        2548 => (87, 22), // Mushroom Piano
+        2550 => (14, 27), // Mushroom Table
+        2593 => (104, 10), // Ebonwood Clock
+        2594 => (104, 11), // Frozen Clock
+        2595 => (104, 12), // Lihzahrd Clock
+        2596 => (104, 13), // Living Wood Clock
+        2597 => (104, 14), // Rich Mahogany Clock
+        2598 => (104, 15), // Flesh Clock
+        2599 => (104, 16), // Mushroom Clock
+        2602 => (104, 19), // Pearlwood Clock
+        2604 => (104, 21), // Shadewood Clock
+        2633 => (18, 26), // Living Wood Work Bench
+        2634 => (89, 26), // Flesh Sofa
+        2635 => (89, 27), // Frozen Sofa
+        2636 => (89, 28), // Living Wood Sofa
+        2640 => (88, 23), // Flesh Dresser
+        2645 => (93, 24), // Blue Dungeon Lamp
+        2646 => (93, 25), // Green Dungeon Lamp
+        2647 => (93, 26), // Pink Dungeon Lamp
+        2648 => (33, 22), // Honey Candle
+        2658 => (90, 21), // Blue Dungeon Bathtub
+        2659 => (90, 22), // Green Dungeon Bathtub
+        2660 => (90, 23), // Pink Dungeon Bathtub
+        2664 => (100, 22), // Blue Dungeon Candelabra
         2665 => (100, 23), // Green Dungeon Candelabra
         2666 => (100, 24), // Pink Dungeon Candelabra
+        3889 => (15, 36), // Crystal Chair
+        3890 => (33, 30), // Crystal Candle
+        3892 => (93, 31), // Crystal Lamp
+        3893 => (100, 31), // Crystal Candelabra
+        3895 => (90, 31), // Crystal Bathtub
+        3897 => (79, 31), // Crystal Bed
+        3898 => (104, 28), // Crystal Clock
         3900 => (104, 30), // Dungeon Clock Blue
         3901 => (104, 31), // Dungeon Clock Green
         3902 => (104, 32), // Dungeon Clock Pink
-        5739 => (90, 47),  // Gothic Bathtub
-        5740 => (79, 47),  // Gothic Bed
-        5741 => (88, 47),  // Gothic Dresser
+        3909 => (18, 31), // Crystal Workbench
+        3911 => (88, 28), // Crystal Dresser
+        3913 => (88, 30), // Frozen Dresser
+        3914 => (88, 31), // Living Wood Dresser
+        3915 => (87, 30), // Crystal Piano
+        3917 => (101, 32), // Crystal Book Case
+        3918 => (89, 33), // Crystal Sofa
+        3920 => (469, 0), // Crystal Table
+        3958 => (90, 33), // Lesion Bathtub
+        3959 => (79, 33), // Lesion Bed
+        3960 => (101, 34), // Lesion Bookcase
+        3961 => (100, 33), // Lesion Candelabra
+        3962 => (33, 32), // Lesion Candle
+        3963 => (15, 38), // Lesion Chair
+        3966 => (104, 34), // Lesion Clock
+        3968 => (88, 33), // Lesion Dresser
+        3969 => (93, 33), // Lesion Lamp
+        3971 => (87, 33), // Lesion Piano
+        3973 => (89, 36), // Lesion Sofa
+        3974 => (469, 2), // Lesion Table
+        3975 => (18, 34), // Lesion Workbench
+        4298 => (90, 38), // Sandstone Bathtub
+        4299 => (79, 38), // Sandstone Bed
+        4300 => (101, 39), // Sandstone Bookcase
+        4301 => (88, 38), // Sandstone Dresser
+        4302 => (100, 38), // Sandstone Candelabra
+        4303 => (33, 37), // Sandstone Candle
+        4304 => (15, 43), // Sandstone Chair
+        4306 => (104, 39), // Sandstone Clock
+        4308 => (93, 38), // Sandstone Lamp
+        4310 => (87, 38), // Sandstone Piano
+        4313 => (89, 41), // Sandstone Sofa
+        4314 => (469, 7), // Sandstone Table
+        4315 => (18, 39), // Sandstone Workbench
+        5548 => (90, 43), // Aetherium Bathtub
+        5549 => (79, 43), // Aetherium Bed
+        5550 => (101, 44), // Aetherium Bookcase
+        5551 => (88, 43), // Aetherium Dresser
+        5552 => (100, 43), // Aetherium Candelabra
+        5553 => (33, 42), // Aetherium Candle
+        5554 => (15, 48), // Aetherium Chair
+        5557 => (104, 44), // Aetherium Clock
+        5559 => (93, 43), // Aetherium Lamp
+        5561 => (87, 43), // Aetherium Piano
+        5564 => (89, 47), // Aetherium Sofa
+        5565 => (469, 12), // Aetherium Table
+        5566 => (18, 44), // Aetherium Workbench
+        5739 => (90, 47), // Gothic Bathtub
+        5740 => (79, 47), // Gothic Bed
+        5741 => (88, 47), // Gothic Dresser
         5742 => (100, 47), // Gothic Candelabra
-        5743 => (33, 46),  // Gothic Candle
+        5743 => (33, 46), // Gothic Candle
         5746 => (104, 48), // Gothic Clock
-        5748 => (93, 47),  // Gothic Lamp
-        5750 => (87, 47),  // Gothic Piano
-        5753 => (89, 51),  // Gothic Sofa
-        // GlowingMushroom rows (`DungeonGenerationStyles.cs:594-633`; the
-        // `(createTile, placeStyle)` pairs from `Item.SetDefaults` —
-        // `itemdata.rs` ids 810/814/2413/2537/2538/2540-2542/2545/2547/2548/
-        // 2550/2599).
-        810 => (15, 9),    // Mushroom Chair
-        814 => (18, 7),    // Mushroom Work Bench
-        2413 => (89, 17),  // Mushroom Sofa
-        2537 => (90, 18),  // Mushroom Bathtub
-        2538 => (79, 23),  // Mushroom Bed
-        2540 => (101, 24), // Mushroom Bookcase
-        2541 => (100, 19), // Mushroom Candelabra
-        2542 => (33, 19),  // Mushroom Candle
-        2545 => (88, 17),  // Mushroom Dresser
-        2547 => (93, 19),  // Mushroom Lamp
-        2548 => (87, 22),  // Mushroom Piano
-        2550 => (14, 27),  // Mushroom Table
-        2599 => (104, 16), // Mushroom Clock
+        5748 => (93, 47), // Gothic Lamp
+        5750 => (87, 47), // Gothic Piano
+        5753 => (89, 51), // Gothic Sofa
+        5756 => (90, 48), // Demonite Bathtub
+        5757 => (79, 48), // Demonite Bed
+        5758 => (101, 48), // Demonite Bookcase
+        5759 => (100, 48), // Demonite Candelabra
+        5760 => (33, 47), // Demonite Candle
+        5761 => (15, 52), // Demonite Chair
+        5764 => (104, 49), // Demonite Clock
+        5766 => (88, 48), // Demonite Dresser
+        5767 => (93, 48), // Demonite Lamp
+        5769 => (87, 48), // Demonite Piano
+        5772 => (89, 52), // Demonite Sofa
+        5773 => (469, 16), // Demonite Table
+        5775 => (18, 48), // Demonite Workbench
+        5777 => (90, 49), // Crimtane Bathtub
+        5778 => (79, 49), // Crimtane Bed
+        5779 => (101, 49), // Crimtane Bookcase
+        5780 => (100, 49), // Crimtane Candelabra
+        5781 => (33, 48), // Crimtane Candle
+        5782 => (15, 53), // Crimtane Chair
+        5785 => (104, 50), // Crimtane Clock
+        5787 => (88, 49), // Crimtane Dresser
+        5788 => (93, 49), // Crimtane Lamp
+        5790 => (87, 49), // Crimtane Piano
+        5793 => (89, 53), // Crimtane Sofa
+        5794 => (469, 17), // Crimtane Table
+        5796 => (18, 49), // Crimtane Workbench
+        5798 => (90, 50), // Snow Bathtub
+        5799 => (79, 50), // Snow Bed
+        5800 => (101, 50), // Snow Bookcase
+        5801 => (100, 50), // Snow Candelabra
+        5802 => (33, 49), // Snow Candle
+        5803 => (15, 54), // Snow Chair
+        5806 => (104, 51), // Snow Clock
+        5808 => (88, 50), // Snow Dresser
+        5809 => (93, 50), // Snow Lamp
+        5811 => (87, 50), // Snow Piano
+        5814 => (89, 54), // Snow Sofa
+        5815 => (469, 18), // Snow Table
+        5817 => (18, 50), // Snow Workbench
+        5879 => (90, 54), // Stone Bathtub
+        5880 => (79, 54), // Stone Bed
+        5881 => (101, 54), // Stone Bookcase
+        5882 => (100, 54), // Stone Candelabra
+        5883 => (33, 53), // Stone Candle
+        5884 => (15, 57), // Stone Chair
+        5887 => (104, 55), // Stone Clock
+        5888 => (88, 54), // Stone Dresser
+        5889 => (93, 54), // Stone Lamp
+        5891 => (87, 54), // Stone Piano
+        5893 => (89, 58), // Stone Sofa
+        5894 => (469, 21), // Stone Table
+        5896 => (18, 54), // Stone Workbench
         _ => return None,
     })
 }
@@ -2092,8 +2389,9 @@ fn place_furniture_item(world: &mut World, r: &mut Rng, x: i32, y: i32, item: i3
         79 | 90 => place_4x2(world, x, y, kind, 1, style),
         // `case 92/93/453`: Place1xX (lamp).
         93 => place_1x_x(world, x, y, kind, style),
-        // `case 94/95/97/98/99/100/...`: Place2x2 (candelabra).
-        100 => place_2x2(world, x, y, kind, style),
+        // `case 94/95/97/98/99/100/125/126/172/173/287/751/752`: Place2x2
+        // (candelabra) — 173 is the Platinum Candelabra row (`:60780-60794`).
+        100 | 173 => place_2x2(world, x, y, kind, style),
         // `case 104/105`: Place2xX (clock / vase).
         104 | 105 => place_2x_x(world, x, y, kind, style),
         _ => {}
@@ -2699,7 +2997,7 @@ pub(crate) fn ground_furniture_dual(
             } else {
                 let placed = actually_generate_furniture(
                     world, fp, styles, dungeon_walls, wall, fx, fy, &mut alch2, &mut zero, &mut candles, true,
-                    true, r,
+                    false, r,
                 );
                 if placed {
                     true
@@ -2907,17 +3205,37 @@ fn near_picture2(world: &World, x: i32, y: i32) -> bool {
 }
 
 /// `DungeonData.CanGenerateFeatureInArea(feature, x, y, fluff)`
-/// (`DungeonData.cs:92-122`) over the port's `can_generate_at`.
+/// (`DungeonData.cs:92-122`): the `fluff` box is built by `DungeonBounds`
+/// and its corners are CLAMPED to `[10, max - 10]` (`DungeonBounds.cs:53-99`)
+/// before the inclusive `Hitbox.Left..=Right` / `Top..=Bottom` walk, and every
+/// cell goes through `CanGenerateFeatureAt` — the port's `can_generate_at`
+/// plus the `dungeonEntrance` term for `feature`.
 fn can_generate_in_area(
     world: &World,
     fp: &DungeonFootprint,
     x: i32,
     y: i32,
     fluff: i32,
+    entrance: Option<(i32, i32, i32, i32)>,
+    entrance_type: DungeonEntranceType,
 ) -> bool {
-    for i in (x - fluff)..=(x + fluff) {
-        for j in (y - fluff)..=(y + fluff) {
-            if !fp.can_generate_at(world, i, j) {
+    // `DungeonBounds.SetBounds`'s per-edge clamps (`DungeonBounds.cs:53-99`).
+    let clamp_w = |v: i32| v.clamp(10, (world.width - 10).max(10));
+    let clamp_h = |v: i32| v.clamp(10, (world.height - 10).max(10));
+    let left = clamp_w(x - fluff);
+    let right = clamp_w(x + fluff);
+    let top = clamp_h(y - fluff);
+    let bottom = clamp_h(y + fluff);
+    for i in left..=right {
+        for j in top..=bottom {
+            if !fp.can_generate_at_feature(
+                world,
+                i,
+                j,
+                FeatureKind::Paintings,
+                entrance,
+                entrance_type,
+            ) {
                 return false;
             }
         }
@@ -2977,12 +3295,19 @@ fn place_painting(
 
 /// `DungeonGlobalPaintings.Paintings` (`DungeonGlobalPaintings.cs:28-314`).
 /// `bounds` is the `:493`-inflated `dungeonBounds` (the port's `fp_light`);
-/// `wall0` is `data.wallVariants[0]`.
+/// `wall0` is `data.wallVariants[0]`. `entrance`/`entrance_type` feed the
+/// `CanGenerateFeatureAt` entrance veto (Dome/Tower refuse paintings inside
+/// their bounds); `global_feature_scalar` is `DungeonData.globalFeatureScalar`
+/// (1.0 for a legacy dungeon, `max(1, rooms/20)` under DualDungeon —
+/// `DungeonCrawler.cs:383/:389`).
 pub(crate) fn paintings(
     world: &mut World,
     fp: &DungeonFootprint,
     styles: &[RoomStyle],
     wall0: u16,
+    entrance: Option<(i32, i32, i32, i32)>,
+    entrance_type: DungeonEntranceType,
+    global_feature_scalar: f64,
     r: &mut Rng,
 ) {
     // `:32-44` — the lihzahrd cap (the large-world `Next(2)` is part of the
@@ -2994,8 +3319,9 @@ pub(crate) fn paintings(
         _ => 1,
     };
     let num = world.width as f32 / 4200f32;
-    // `:45-47`
-    let num3 = ((100f32 * num) as f64 * (1.0f64).max(1.0 * 0.75)) as i32;
+    // `:45-48` — `num3 = max(1.0, globalFeatureScalar * 0.75)`, then
+    // `(int)((100f * num) * num3)` (f32 `num` widened to f64).
+    let num3 = ((100f32 * num) as f64 * (1.0f64).max(global_feature_scalar * 0.75)) as i32;
     let mut num4 = num3 * 3;
     let lo_x = fp.left;
     let hi_x = fp.right;
@@ -3129,7 +3455,7 @@ pub(crate) fn paintings(
                     0 => {
                         // `:162-171`
                         let entry = get_painting_entry(styles, wall_gen(world, num5, num6), wall0, r);
-                        if can_generate_in_area(world, fp, num5, num6, 3)
+                        if can_generate_in_area(world, fp, num5, num6, 3, entrance, entrance_type)
                             && !near_picture(world, num5, num6)
                         {
                             place_painting(world, num5, num6, entry, &mut lihzahrd_placed);
@@ -3139,7 +3465,7 @@ pub(crate) fn paintings(
                         // `:172-241`
                         let mut entry =
                             get_painting_entry(styles, wall_gen(world, num5, num6), wall0, r);
-                        if can_generate_in_area(world, fp, num5, num6, 3) {
+                        if can_generate_in_area(world, fp, num5, num6, 3, entrance, entrance_type) {
                             if !active_gen(world, num5, num6) {
                                 place_painting(world, num5, num6, entry, &mut lihzahrd_placed);
                             }
@@ -3167,7 +3493,7 @@ pub(crate) fn paintings(
                                         down += 1;
                                     }
                                     cy = (up + (down - 1)) / 2;
-                                    if can_generate_in_area(world, fp, num5, cy, 3) {
+                                    if can_generate_in_area(world, fp, num5, cy, 3, entrance, entrance_type) {
                                         entry = get_painting_entry(
                                             styles,
                                             wall_gen(world, num5, cy),
@@ -3210,7 +3536,7 @@ pub(crate) fn paintings(
                                         down += 1;
                                     }
                                     cy = (up + (down - 1)) / 2;
-                                    if can_generate_in_area(world, fp, num5, cy, 3) {
+                                    if can_generate_in_area(world, fp, num5, cy, 3, entrance, entrance_type) {
                                         entry = get_painting_entry(
                                             styles,
                                             wall_gen(world, num5, cy),
@@ -3238,7 +3564,7 @@ pub(crate) fn paintings(
                         // `:242-311`
                         let mut entry =
                             get_painting_entry(styles, wall_gen(world, num5, num6), wall0, r);
-                        if can_generate_in_area(world, fp, num5, num6, 3) {
+                        if can_generate_in_area(world, fp, num5, num6, 3, entrance, entrance_type) {
                             if !active_gen(world, num5, num6) {
                                 place_painting(world, num5, num6, entry, &mut lihzahrd_placed);
                             }
@@ -3266,7 +3592,7 @@ pub(crate) fn paintings(
                                         right += 1;
                                     }
                                     cx = (left + (right - 1)) / 2;
-                                    if can_generate_in_area(world, fp, cx, num6, 3) {
+                                    if can_generate_in_area(world, fp, cx, num6, 3, entrance, entrance_type) {
                                         entry = get_painting_entry(
                                             styles,
                                             wall_gen(world, cx, num6),
@@ -3309,7 +3635,7 @@ pub(crate) fn paintings(
                                         right += 1;
                                     }
                                     cx = (left + (right - 1)) / 2;
-                                    if can_generate_in_area(world, fp, cx, num6, 3) {
+                                    if can_generate_in_area(world, fp, cx, num6, 3, entrance, entrance_type) {
                                         entry = get_painting_entry(
                                             styles,
                                             wall_gen(world, cx, num6),
@@ -3358,7 +3684,13 @@ mod tests {
         let classic = DungeonTileSets::build(&quad0, false);
         assert_eq!(classic.is_dungeon_tile, vec![41, 43, 44, 677, 678, 679]);
         assert_eq!(classic.is_cracked_brick, vec![481, 482, 483]);
-        assert_eq!(classic.is_dungeon_wall_glass, WALL_GLASS.to_vec());
+        // `WallID.Sets.Glass` (`WallID.cs:46`) by hand — NOT a copy of the
+        // `WALL_GLASS` constant `build` seeds from (the old check compared
+        // the same const to itself).
+        assert_eq!(
+            classic.is_dungeon_wall_glass,
+            vec![21, 88, 89, 90, 91, 92, 241, 93, 243, 242]
+        );
         let dual = DungeonTileSets::build(&quad0, true);
         // Cavern's sub-styles ride the walk: Shimmer 667/322, Spider
         // 156/62, LivingWood 191/244 (+ cracked 192).
@@ -3372,8 +3704,8 @@ mod tests {
             assert!(dual.is_dungeon_wall.contains(&w), "wall {w}");
         }
         // Window glass: Cavern 21/4, Shimmer 93/149, Jungle 91/42,
-        // Beehive 89/172, current 91/96.
-        for w in [21, 4, 93, 149, 91, 42, 89, 172, 96] {
+        // Beehive 89/172, Corruption 88/41, current 91/96.
+        for w in [21, 4, 93, 149, 91, 42, 89, 172, 88, 41, 96] {
             assert!(dual.is_dungeon_wall_glass.contains(&w), "glass {w}");
         }
         // Edge walls: Cavern 5, Spider 36, LivingWood 196, Corruption 33,
@@ -3395,8 +3727,20 @@ mod tests {
             DungeonTileSets::build(&[CAVERN], true),
             DungeonTileSets::build(&quad1, true),
         ];
-        // Main.tileDungeon arm: 677 is a dungeon tile even with no sets.
-        assert!(is_considered_dungeon_tile(&sets, 0, 677, false));
+        // The Main.tileDungeon arm ALONE: an empty set (no style rows, no
+        // cloned statics) still admits 677 but refuses a style-derived id
+        // (`DungeonUtils.cs:1853`), so the arm is exercised rather than
+        // masked by `build`'s MAIN_TILE_DUNGEON seed (`DungeonCrawler.cs:133`).
+        let empty = vec![DungeonTileSets {
+            is_dungeon_tile: vec![],
+            is_cracked_brick: vec![],
+            is_pit_trap_tile: vec![],
+            is_dungeon_wall: vec![],
+            is_dungeon_wall_edge: vec![],
+            is_dungeon_wall_glass: vec![],
+        }];
+        assert!(is_considered_dungeon_tile(&empty, 0, 677, false));
+        assert!(!is_considered_dungeon_tile(&empty, 0, 161, false)); // Snow: set-only
         assert!(!is_considered_dungeon_tile(&sets, 0, 0, false)); // the >0 guard
         // Snow's 161 is only in dungeon 1's sets.
         assert!(!is_considered_dungeon_tile(&sets, 0, 161, false));
@@ -3411,14 +3755,17 @@ mod tests {
         // Any-wall union: edge 31 (Snow) is not isDungeonWall but IS any.
         assert!(!is_considered_dungeon_wall(&sets, 1, 31, false));
         assert!(is_considered_any_dungeon_wall(&sets, 1, 31, false));
-        // Main.wallDungeon arm: 94 passes every wall predicate.
-        assert!(is_considered_dungeon_wall(&sets, 0, 94, false));
-        assert!(is_considered_dungeon_wall_edge(&sets, 0, 94, false));
+        // Main.wallDungeon arm alone: 94 passes every wall predicate on the
+        // EMPTY set while the style-only wall 349 does not (`:1938/:1961`).
+        assert!(is_considered_dungeon_wall(&empty, 0, 94, false));
+        assert!(is_considered_dungeon_wall_edge(&empty, 0, 94, false));
+        assert!(!is_considered_dungeon_wall(&empty, 0, 349, false));
+        assert!(!is_considered_any_dungeon_wall(&empty, 0, 349, false));
     }
 
     /// The cracked-chance roll: the 0.0 pins draw NOTHING; the default
     /// 0.166 and the dual 1.0 draw one NextDouble each
-    /// (`LegacyDungeonHall.cs:79-82`, `DungeonHallSettings.cs:15`).
+    /// (`LegacyDungeonHall.cs:209-211`, `DungeonHallSettings.cs:15`).
     #[test]
     fn w4_f24_cracked_chance_roll_pins_and_stream() {
         let mut a = HallSeed::new(7);
@@ -3429,8 +3776,30 @@ mod tests {
         // chance 1.0 always cracks (NextDouble <= 1.0), one draw.
         let mut c = HallSeed::new(7);
         assert!(roll_cracked_brick(&mut c, 1.0));
-        // The default chance is the C# constant.
-        assert_eq!(CRACKED_BRICK_CHANCE, 0.166);
+        // …and it spent exactly ONE stream step: a fresh seed advanced once
+        // sees the same position (a gate that skipped the draw would leave
+        // c ahead; a two-draw arm would leave it behind).
+        let mut c_twin = HallSeed::new(7);
+        c_twin.next(1000);
+        assert_eq!(
+            c.next(1000),
+            c_twin.next(1000),
+            "the 1.0 chance spends exactly one NextDouble"
+        );
+        // The default-chance arm: value AND one-draw contract against an
+        // oracle that spends the same `NextDouble`.
+        let mut d = HallSeed::new(7);
+        let got = roll_cracked_brick(&mut d, CRACKED_BRICK_CHANCE);
+        let mut d_oracle = HallSeed::new(7);
+        assert_eq!(got, d_oracle.next_double() <= CRACKED_BRICK_CHANCE);
+        assert_eq!(
+            d.next(1000),
+            d_oracle.next(1000),
+            "the 0.166 default spends exactly one NextDouble"
+        );
+        // (The old `assert_eq!(CRACKED_BRICK_CHANCE, 0.166)` compared the
+        // constant to its own literal — it could never fail. The value is
+        // pinned by the caller draw ledger above instead.)
         // Determinism: same seed, same roll sequence.
         let roll_seq = || {
             let mut r = HallSeed::new(99);
@@ -3458,7 +3827,7 @@ mod tests {
     }
 
     /// FirstSolid walks to the floor/ceiling within the budget and bounds
-    /// (`DungeonUtils.cs:514-543`).
+    /// (`DungeonUtils.cs:532-561`).
     #[test]
     fn w4_f24_first_solid_walks_to_the_floor() {
         let mut w = World::new("first-solid".into(), 200, 200);
@@ -3474,18 +3843,27 @@ mod tests {
         // Ceiling walk finds the same slab from below… no — from above:
         let got = first_solid(&w, true, (50, 110), None, CrackedSolidity(true));
         assert_eq!(got, (50, 100));
-        // A cracked-brick floor with solidity OFF is walked through.
+        // A cracked-brick floor with solidity OFF is walked through — and the
+        // walk then runs to the world margin, which is its exact terminal
+        // point (the old `!= 100` also passed for a walk that never moved).
         if let Some(t) = w.tile_mut(60, 100) {
             t.kind = 481;
         }
         let got = first_solid(&w, false, (60, 90), None, CrackedSolidity(false));
-        assert_ne!(got.1, 100); // walked past the non-solid cracked brick
+        assert_eq!(got, (60, 190)); // walked past the non-solid cracked brick
         let got = first_solid(&w, false, (60, 90), None, CrackedSolidity(true));
         assert_eq!(got, (60, 100));
+        // A supplied DungeonBounds stops the walk (`DungeonUtils.cs:532-561`:
+        // `bounds == null || bounds.Contains(currentPoint)`).
+        let mut b = DungeonBounds::new(200, 200);
+        b.set_bounds(40, 80, 80, 95); // bottom is exclusive: 95 is outside
+        let bounded = first_solid(&w, false, (50, 90), Some(&b), CrackedSolidity(true));
+        assert_eq!(bounded, (50, 95), "the walk breaks at the bounds edge");
+        assert!(!b.contains(50, 95) && b.contains(50, 94));
     }
 
     /// The shelf-style rolls are three distinct Next(9,13) picks
-    /// (`DungeonCrawler.cs:256-267`); a == b replay.
+    /// (`DungeonCrawler.cs:260-271`); a == b replay.
     #[test]
     fn w4_f24_shelf_styles_are_distinct_and_deterministic() {
         let roll = || {
@@ -3498,6 +3876,31 @@ mod tests {
         assert_ne!(a[0], a[1]);
         assert_ne!(a[2], a[0]);
         assert_ne!(a[2], a[1]);
+        // The draw ledger (`DungeonCrawler.cs:260-271`): slot 0 is the seed's
+        // FIRST `Next(9, 13)`; slot 1 the second (re-rolled while equal);
+        // slot 2 the third (re-rolled while equal to either). An oracle
+        // replay of exactly that order pins the starting position, the order
+        // and the draw count — a roll moved off the front of the stream, or a
+        // dedupe loop that drew in a different order, diverges.
+        let mut oracle = HallSeed::new(7);
+        let mut expected = [0i32; 3];
+        expected[0] = oracle.range_i(9, 13);
+        expected[1] = oracle.range_i(9, 13);
+        while expected[1] == expected[0] {
+            expected[1] = oracle.range_i(9, 13);
+        }
+        expected[2] = oracle.range_i(9, 13);
+        while expected[2] == expected[0] || expected[2] == expected[1] {
+            expected[2] = oracle.range_i(9, 13);
+        }
+        assert_eq!(a, expected, "the three Next(9,13) draws + dedupe re-rolls");
+        let mut after = HallSeed::new(7);
+        roll_shelf_styles(&mut after);
+        assert_eq!(
+            after.next(1000),
+            oracle.next(1000),
+            "the roll spends the oracle's draw count"
+        );
     }
 
     /// GetPlatformStyle: the empty style-0 list draws nothing and returns
@@ -3510,6 +3913,14 @@ mod tests {
         let mut b = HallSeed::new(7);
         assert_eq!(get_platform_style(&style0, &mut a), -1);
         assert_eq!(a.range_i(0, 1000), b.range_i(0, 1000)); // no draw consumed
+        // A non-empty list spends exactly one Next(len) (pinned on the
+        // stream, not only the mapped style).
+        let mut p = HallSeed::new(3);
+        let mut q = HallSeed::new(3);
+        let ps = get_platform_style(&CAVERN, &mut p);
+        let _ = q.range_i(0, CAVERN.platform_items.len() as i32);
+        assert_eq!(p.range_i(0, 1000), q.range_i(0, 1000), "one Next(len)");
+        assert!(ps == 0 || ps == 43, "got {ps}");
         // Cavern's [94, 4416] → styles {0, 43}.
         let mut r = HallSeed::new(3);
         for _ in 0..16 {
@@ -3555,53 +3966,98 @@ mod tests {
         assert!(style_for_wall(&quad0, 1).is_none());
     }
 
+    /// A C#-valid 3x2 table (kind 14, style 0) anchored at `(x, y)`:
+    /// `WorldGen.Place3x2` writes `frameX = (col - x) * 18`,
+    /// `frameY = (row - y) * 18` for the six cells, and `Check3x2`
+    /// (`WorldGen.cs:49692-49725`) demands exactly those frames plus a
+    /// `SolidTileAllowBottomSlope` under each column. That gate matters here
+    /// because every `WorldGen.PlaceTile` call for the 1x1 dungeon objects
+    /// ends in `SquareTileFrame(i, j)` (`WorldGen.cs:60571-60583`): a LONE
+    /// `14` cell is judged broken by `Check3x2` and killed together with the
+    /// whole 3-column region (`:49908-49923`), after which
+    /// `CheckOnTable1x1` (`:43968-43982`) kills the object that sat on it.
+    fn valid_table(w: &mut World, x: i32, y: i32) {
+        for (col, row) in [(0, 0), (1, 0), (2, 0), (0, 1), (1, 1), (2, 1)] {
+            if let Some(t) = w.tile_mut(x + col, y + row) {
+                t.kind = 14;
+                t.flags |= FLAG_ACTIVE;
+                t.frame_x = (col * 18) as i16;
+                t.frame_y = (row * 18) as i16;
+            }
+        }
+        // Stone (kind 1, `Main.tileSolid[1]`) under the table's two rows.
+        for col in 0..3 {
+            if let Some(t) = w.tile_mut(x + col, y + 2) {
+                t.kind = 1;
+                t.flags |= FLAG_ACTIVE;
+            }
+        }
+    }
+
     /// The waterbolt book's `Main.tile[placeY, placeY]` quirk is kept 1:1
     /// (`DungeonUtils.cs:409`): the frameX write needs the (y,y) cell to
-    /// hold type 50, not the (x,y) cell.
+    /// hold type 50, not the (x,y) cell. The placement itself is
+    /// `PlaceOnTable1x1` (`WorldGen.cs:45811-45814`), whose type-50 tail
+    /// spends ONE pass-stream `Next(5)` and writes `frameX = 18 * draw` —
+    /// the 90 arm then overwrites it.
     #[test]
     fn w4_f24_waterbolt_book_keeps_the_yy_quirk() {
         let mut w = World::new("book-quirk".into(), 200, 400);
         w.world_surface = 50.0;
         w.rock_layer = 150.0; // midpoint 100 — place below it
-        // A floor under both the target (30, 120) and the quirk cell
-        // (120, 120)… the quirk cell needs a book AT (120,120).
-        // A shelf (table 14) under the book sites: `WorldGen.PlaceTile`'s
-        // type-50 arm routes through `PlaceOnTable1x1`, which needs a table
-        // below (plain stone refuses).
-        for x in 0..200 {
-            if let Some(t) = w.tile_mut(x, 121) {
-                t.kind = 14;
-                t.flags |= FLAG_ACTIVE;
-            }
-        }
+        // The quirk cell (120, 120) needs a book AT (120,120). The book
+        // sites need a real shelf (table 14): `WorldGen.PlaceTile`'s type-50
+        // arm routes through `PlaceOnTable1x1`, which needs a table below
+        // (plain stone refuses) — and its trailing `SquareTileFrame`
+        // survives only a full 3x2 table ([`valid_table`]).
+        valid_table(&mut w, 29, 121); // the (30, 120) book
+        valid_table(&mut w, 39, 121); // the (40, 120) book
+        valid_table(&mut w, 49, 91); // the (50, 90) book
         // Pre-place a book at the quirk cell (120, 120).
         if let Some(t) = w.tile_mut(120, 120) {
             t.kind = 50;
             t.flags |= FLAG_ACTIVE;
         }
-        generate_dungeon_book_waterbolt(&mut w, 30, 120, true);
+        let mut r1 = Rng::from_seed(11);
+        generate_dungeon_book_waterbolt(&mut w, &mut r1, 30, 120, true);
         let t = w.tile(30, 120).copied().unwrap();
         assert_eq!(t.kind, 50);
         assert_eq!(t.frame_x, 90); // the quirk cell held a book
-        // Without the quirk-cell book, no frameX write even when the
-        // placed cell took the book.
+        // The type-50 tail spent exactly one pass draw:
+        // `18 * genRand.Next(5)` (`WorldGen.cs:45813`).
+        let mut twin = Rng::from_seed(11);
+        twin.range(0, 5);
+        assert_eq!(r1.next_max(1000), twin.next_max(1000), "one Next(5) per book");
+        // Without the quirk-cell book, no frameX 90 — and the frameX is
+        // PlaceOnTable1x1's `18 * genRand.Next(5)` binding, not 0.
         if let Some(t) = w.tile_mut(120, 120) {
             t.kind = 1;
         }
-        generate_dungeon_book_waterbolt(&mut w, 40, 120, true);
+        let mut probe = Rng::from_seed(13);
+        let expected_fx = (18 * probe.range(0, 5)) as i16;
+        let mut r2 = Rng::from_seed(13);
+        generate_dungeon_book_waterbolt(&mut w, &mut r2, 40, 120, true);
         let t = w.tile(40, 120).copied().unwrap();
         assert_eq!(t.kind, 50);
+        assert_eq!(t.frame_x, expected_fx, "the PlaceOnTable1x1 type-50 binding");
         assert_ne!(t.frame_x, 90);
-        // Above the depth midpoint: never a waterbolt frame.
-        if let Some(t) = w.tile_mut(120, 120) {
-            t.kind = 50;
-        }
-        if let Some(t) = w.tile_mut(50, 91) {
-            t.kind = 1;
+        // Above the depth midpoint (y=90 < 100): even with the (y,y) quirk
+        // cell holding a book, the 90 arm must not fire. The book still
+        // places (a table sits under it) and keeps `PlaceOnTable1x1`'s
+        // `18 * Next(5)` binding — that is what discriminates the depth
+        // gate (`DungeonUtils.cs:420-428`).
+        if let Some(t) = w.tile_mut(90, 90) {
+            t.kind = 50; // the (placeY, placeY) quirk cell
             t.flags |= FLAG_ACTIVE;
         }
-        generate_dungeon_book_waterbolt(&mut w, 50, 90, true);
-        assert_ne!(w.tile(50, 90).unwrap().frame_x, 90);
+        let mut probe3 = Rng::from_seed(17);
+        let expected_fx3 = (18 * probe3.range(0, 5)) as i16;
+        let mut r3 = Rng::from_seed(17);
+        generate_dungeon_book_waterbolt(&mut w, &mut r3, 50, 90, true);
+        let t = w.tile(50, 90).copied().unwrap();
+        assert_eq!(t.kind, 50, "the book placed through the table anchor");
+        assert_eq!(t.frame_x, expected_fx3, "the depth gate refused the 90 arm");
+        assert_ne!(t.frame_x, 90);
     }
 
     /// The potion bottle's frameX pick is 18/36 on a Next(2)
@@ -3610,11 +4066,14 @@ mod tests {
     fn w4_f24_potion_bottle_frame_pick() {
         let run = || {
             let mut w = World::new("bottle".into(), 200, 200);
-            for x in 0..200 {
-                if let Some(t) = w.tile_mut(x, 101) {
-                    t.kind = 1;
-                    t.flags |= FLAG_ACTIVE;
-                }
+            // A C#-valid 3x2 table under each bottle: `PlaceTile(13)` runs
+            // `PlaceOnTable1x1` + `SquareTileFrame` (`WorldGen.cs:60571-
+            // 60583`), and `Check3x2` (`:49692-49725`) needs the full 3x2
+            // frames plus a solid floor per column — the `SquareTileFrame`
+            // that follows the place tears a LONE `14` cell (and the bottle
+            // on it) down ([`valid_table`]).
+            for x in [29, 39, 49] {
+                valid_table(&mut w, x, 101);
             }
             let mut r = Rng::from_seed(11);
             for x in [30, 40, 50] {
@@ -3627,6 +4086,9 @@ mod tests {
         };
         let a = run();
         assert_eq!(a, run());
+        // Non-vacuity: the table floor really admits every bottle (the old
+        // dirt fixture refused the anchor and the frameX loop never ran).
+        assert!(a.iter().all(|(kind, _)| *kind == 13), "{a:?}");
         for (kind, fx) in a {
             if kind == 13 {
                 assert!(fx == 18 || fx == 36, "frameX {fx}");
@@ -3659,6 +4121,15 @@ mod tests {
         assert_eq!(t.frame_y, (18 + 10 * 36) as i16); // bottom row, style 10
         // Outside the centre band the remix flag does not veto.
         assert!(place_pot(&mut w, &mut r, 20, 299, 28, 11, true));
+        // PlacePot's Next(3) variant draw (`WorldGen.cs:54097`) reaches
+        // frameX; a twin that spends the same draw sees the same stream.
+        let mut pa = Rng::from_seed(31);
+        let mut pb = Rng::from_seed(31);
+        assert!(place_pot(&mut w, &mut pa, 30, 299, 28, 10, false));
+        let variant = pb.range(0, 3) * 36;
+        let t = w.tile(30, 299).copied().unwrap();
+        assert_eq!(t.frame_x, variant as i16); // k = 0: frameX = 0*18 + num
+        assert_eq!(pa.next_max(1000), pb.next_max(1000), "one Next(3) per pot");
     }
 
     /// The Bookshelves pass places shelf runs against a dungeon-brick
@@ -3714,6 +4185,9 @@ mod tests {
                 current: 0,
                 dual: true,
                 footprint: &fp,
+                entrance: None,
+                entrance_type: DungeonEntranceType::Legacy,
+                feature_bounds: &[],
             };
             let runs = bookshelves(&mut w, &mut r, &data);
             // Collect the placed platforms (kind 19) inside the room.
@@ -3732,11 +4206,21 @@ mod tests {
         let (runs_b, shelves_b) = run();
         assert_eq!(runs_a, runs_b);
         assert_eq!(shelves_a, shelves_b);
-        // The pass targets maxTilesX/20 = 20 runs (placed or budgeted).
+        // The pass stops at the maxTilesX/20 loop bound (placed or budgeted).
         assert_eq!(runs_a, 400 / 20);
-        // Every shelf frame is a shelfStyles pick (9..13 → 162..216).
+        // Non-vacuity: the pass actually placed shelves. The old witness
+        // only compared against the LOOP BOUND (`while num3 < width/20`
+        // returns it unconditionally), so a no-op pass passed.
+        assert!(!shelves_a.is_empty(), "no shelf placed");
+        // Every shelf frame is one of the three rolled shelf styles
+        // (`DungeonCrawler.cs:260-271`), not merely somewhere in 9..13.
+        let mut style_seed = HallSeed::new(23);
+        let expected_styles = roll_shelf_styles(&mut style_seed);
         for (_, _, fy) in &shelves_a {
-            assert!((9 * 18..13 * 18).contains(fy), "frameY {fy}");
+            assert!(
+                expected_styles.iter().any(|s| (*s * 18) as i16 == *fy),
+                "frameY {fy} is not a rolled shelf style {expected_styles:?}"
+            );
         }
     }
 
@@ -3785,8 +4269,35 @@ mod tests {
         // A real pick draws one Next(len).
         let v = get_furniture_item(1, &mut a, 1397, Some(&[32, 5894]));
         assert!(v == 32 || v == 5894);
-        // The full chain: Temple's vase row is the only non-null one.
+        // The one-draw contract pinned on the stream, not just the value: a
+        // twin that spends the same Next(len) sees the same position.
+        let mut e = Rng::from_seed(29);
+        let mut f = Rng::from_seed(29);
+        let picked = get_furniture_item(1, &mut e, 1397, Some(&[32, 5894]));
+        let _ = f.range(0, 2);
+        assert_eq!(e.next_max(1000), f.next_max(1000), "one Next(len) per pick");
+        assert!(picked == 32 || picked == 5894);
+        // The chain's ORDER is observable with Cavern's 2-long lamp and
+        // 3-long candelabra lists (`DungeonGenerationStyles.cs:326-342`):
+        // the C# draws lamp BEFORE candelabra
+        // (`DungeonGlobalGroundFurniture.cs:359-360`), so a swapped pair
+        // lands on a different stream and picks different items.
         let defaults = furniture_defaults(7, 7);
+        let cavern = furniture_style_items(1).unwrap();
+        let mut g = Rng::from_seed(23);
+        let mut probe = Rng::from_seed(23);
+        let (c_items, c_style0) = furniture_items_for_style(defaults, 1, &cavern, &mut g);
+        assert!(!c_style0);
+        // table/workbench/candle/bookcase/chair/bed/piano/dresser/sofa/bathtub
+        // consume 2/2/3/2/2/2/2/2/2/2 draws in order (vase_or_statue is None).
+        for len in [2, 2, 3, 2, 2, 2, 2, 2, 2, 2] {
+            probe.range(0, len);
+        }
+        let lamp_pick = probe.range(0, 2);
+        let candelabra_pick = probe.range(0, 3);
+        assert_eq!(c_items.lamp, [342, 5889][lamp_pick as usize]);
+        assert_eq!(c_items.candelabra, [349, 714, 5882][candelabra_pick as usize]);
+        // The full chain: Temple's vase row is the only non-null one.
         let temple = furniture_style_items(10).unwrap();
         let mut r = Rng::from_seed(3);
         let (items, style0) = furniture_items_for_style(defaults, 10, &temple, &mut r);
@@ -3816,7 +4327,7 @@ mod tests {
     fn w4_f24_furniture_kind_ladder() {
         let run = |items: FurnitureItems| {
             let mut r = Rng::from_seed(41);
-            (0..32).map(|_| roll_furniture_kind(&items, &mut r)).collect::<Vec<_>>()
+            (0..4096).map(|_| roll_furniture_kind(&items, &mut r)).collect::<Vec<_>>()
         };
         let blue = furniture_defaults(7, 7);
         let a = run(blue);
@@ -3842,15 +4353,19 @@ mod tests {
         let c = run(stripped);
         assert!(c.iter().all(|&k| [0, 1, 3, 4].contains(&k)));
         // The `:368` swapped pair, verbatim: kind 10 is rejected by the
-        // CANDELABRA being −1 (not the lamp), kind 11 by the LAMP.
+        // CANDELABRA being −1 (not the lamp), kind 11 by the LAMP. The
+        // 4096-draw sample makes both directions a proof, not a 32-draw
+        // guess: an un-swapped guard would show 10 here and never 11.
         let mut swap_a = blue;
         swap_a.candelabra = -1; // lamp stays present
         let sa = run(swap_a);
         assert!(!sa.contains(&10)); // kind 10 rejected via candelabra
+        assert!(sa.contains(&11)); // kind 11 survives: the LAMP is present
         let mut swap_b = blue;
         swap_b.lamp = -1; // candelabra stays present
         let sb = run(swap_b);
         assert!(!sb.contains(&11)); // kind 11 rejected via lamp
+        assert!(sb.contains(&10)); // kind 10 survives: the CANDELABRA is present
     }
 
     /// The area tables + the 1.75f width gate (`:372-554`).
@@ -4118,7 +4633,16 @@ mod tests {
         let run = || {
             let mut w = room(300, 300);
             let mut rng = crate::worldgen::noise::PassRng::from_seed(0x9A1D_7E5);
-            paintings(&mut w, &fp, &styles, 7, &mut rng);
+            paintings(
+                &mut w,
+                &fp,
+                &styles,
+                7,
+                None,
+                DungeonEntranceType::Legacy,
+                1.0,
+                &mut rng,
+            );
             let count = w
                 .tiles
                 .iter()

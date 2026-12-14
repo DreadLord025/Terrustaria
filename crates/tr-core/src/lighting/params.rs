@@ -197,8 +197,10 @@ pub struct LightParams {
     pub disco: [u8; 3],
     /// `Main.GlobalTimeWrappedHourly` (wall-clock seconds mod 3600).
     pub global_time: f32,
-    /// `Main.timeForVisualEffects` (ticks since start).
-    pub time_for_visuals: f32,
+    /// `Main.timeForVisualEffects` (ticks since start). C# declares it
+    /// `public static double` (`Main.cs:1280`), so the scanner input keeps the
+    /// full double resolution (a17-tls-03-3).
+    pub time_for_visuals: f64,
     /// `Main.time` (0..=54000 within a day).
     pub time: f32,
     /// `Main.dayTime`.
@@ -218,7 +220,7 @@ pub struct LightParams {
     /// Seed for the per-tile `FastRandom` (`TileLightScanner._random`).
     pub rng_seed: u64,
     /// `TileLightScannerOptions.DrawInvisibleWalls` — `Main.
-    /// ShouldShowInvisibleBlocksAndWalls()` (`Main.cs:58023`, fed at
+    /// ShouldShowInvisibleBlocksAndWalls()` (`Main.cs:59650-59657`, fed at
     /// `LightingEngine.cs:124`/`LegacyLighting.cs:726`): echo-coated
     /// (invisible) blocks and walls keep blocking/qualifying for light only
     /// while the player can see them; hidden, light passes through. W4-g78
@@ -232,10 +234,12 @@ pub struct LightParams {
     /// `DrawWaters`/`RenderWater` value (`Main.cs:57378`), read by
     /// `LightTiles` at `:62145`.
     pub water_style: u8,
-    /// `Main.SceneState.airLightDecay` (`SceneState.cs:279`): the ramped
+    /// `Main.SceneState.airLightDecay` (`SceneState.cs:16`, set to `1f` by
+    /// `Reset` at `:51`, ramped by `UpdateLightDecay` at `:325-326`): the
     /// post-shimmer/FTW multiplier applied to the air decay.
     pub air_light_decay: f32,
-    /// `Main.SceneState.solidLightDecay` (`SceneState.cs:280`).
+    /// `Main.SceneState.solidLightDecay` (`SceneState.cs:18`, reset to `1f`
+    /// at `:52`, ramped at `:326`).
     pub solid_light_decay: f32,
     /// `Main.SceneMetrics.PerspectivePlayer.nightVision`
     /// (`LightingEngine.cs:183-188`): the Night Owl per-frame x1.03.
@@ -248,6 +252,15 @@ pub struct LightParams {
     pub headcovered: bool,
 }
 
+/// Deliberate Rust test fixtures, **not** a mirror of the `Main` static
+/// initialisers: C# starts at `Main.time = 13500.0` (`Main.cs:1278`),
+/// `Main.tileColor` at the zero `Color` (`Main.cs:1264`) and
+/// `Main.mouseTextColor` at byte 0 (`Main.cs:1784`, it only ramps 190..=255
+/// in `Update`). The live frame path fills every field from the world
+/// snapshot (`app/frame/draw.rs:1057`), so only tests see these values; they
+/// stay at the brighter `[1, 1, 1]`/225/54000 defaults so the existing
+/// witnesses can keep asserting non-zero ambient light without restating
+/// each field.
 impl Default for LightParams {
     fn default() -> Self {
         Self {
@@ -295,7 +308,10 @@ impl LightParams {
             demon_torch: self.demon_torch.to_bits(),
             disco: self.disco,
             global_time: self.global_time.to_bits(),
-            time_for_visuals: self.time_for_visuals.to_bits(),
+            // The key narrows the double clock to its f32 image so the
+            // frame key stays byte-identical to the pre-a17 hash (determinism
+            // contract: `WorldFrameKey` contents must not change).
+            time_for_visuals: (self.time_for_visuals as f32).to_bits(),
             time: self.time.to_bits(),
             day_time: self.day_time,
             raining: self.raining,

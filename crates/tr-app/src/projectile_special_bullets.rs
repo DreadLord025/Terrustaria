@@ -124,8 +124,9 @@ use tr_core::World;
 use crate::npc::Npc;
 use crate::projectile::{
     can_hit, chaseable, chaseable_held, find_target_with_line_of_sight, npc_center, Projectile,
-    CHLOROPHYTE_BULLET, CURSED_BULLET, GOLDEN_BULLET, HIGH_VELOCITY_BULLET, ICHOR_BULLET,
-    METEOR_SHOT, NANO_BULLET, SILVER_BULLET, SPECIAL_BULLET_KINDS, VENOM_BULLET,
+    CHLOROPHYTE_BULLET, CRYSTAL_BULLET, CURSED_BULLET, EXPLODING_BULLET, GOLDEN_BULLET,
+    HIGH_VELOCITY_BULLET, ICHOR_BULLET, METEOR_SHOT, NANO_BULLET, PARTY_BULLET, SILVER_BULLET,
+    SPECIAL_BULLET_KINDS, VENOM_BULLET,
 };
 
 /// Whether this module owns the kind's aiStyle-1 arm. Disjoint from the
@@ -202,6 +203,32 @@ pub(crate) fn step_dust(
         let speed = ((p.vel.x * p.vel.x + p.vel.y * p.vel.y) as f64).sqrt() as f32;
         if p.alpha > 0 {
             p.alpha -= ((speed as f64 * 0.9) as i64 as u8) as i32;
+        }
+        if p.alpha < 0 {
+            p.alpha = 0;
+        }
+    }
+    // `:56552-56583` — the shared `alpha -= 15` fade switch. Its case list
+    // carries 36/89/104/279/283-287 (this module's kinds; 14/20/83/84/100/
+    // 110/158-161/180/389 and the 576/577 pair are other modules' kinds):
+    // `if (alpha > 0) alpha -= 15; if (alpha < 0) alpha = 0;`. All nine
+    // rows spawn at alpha 255 (`projectile/data.rs` SetDefaults slices), so
+    // the default `GetAlpha`'s `(255 - alpha)/255` darkens them in — without
+    // this arm the bullets would draw fully transparent forever.
+    if matches!(
+        p.kind,
+        METEOR_SHOT
+            | CRYSTAL_BULLET
+            | CURSED_BULLET
+            | ICHOR_BULLET
+            | VENOM_BULLET
+            | PARTY_BULLET
+            | NANO_BULLET
+            | EXPLODING_BULLET
+            | GOLDEN_BULLET
+    ) {
+        if p.alpha > 0 {
+            p.alpha -= 15;
         }
         if p.alpha < 0 {
             p.alpha = 0;
@@ -302,7 +329,9 @@ fn chlorophyte_homing(
     // `:56822-56846` — the acquire scan, only while `ai[1] == 0f`: every
     // chaseable NPC inside the Manhattan 300 with a clear `Collision.
     // CanHit` line; the running minimum wins (a true nearest — the
-    // later index takes an exact tie, `<` not `<=`). The C# writes
+    // earlier index keeps an exact tie: the strict `<` here mirrors the
+    // C# `num196 < num191`, so an equal-distance LATER NPC never replaces
+    // the current pick). The C# writes
     // `ai[1] = num190 + 1` AFTER the loop (`:56841-56844`) and resets
     // `flag5 = false` (`:56845`) — the held-target block below re-sets
     // it from the fresh lock, so the acquire tick DOES steer.
@@ -615,9 +644,11 @@ mod tests {
     }
 
     /// The witness step wrapper — W4-d1 SEAL widened `step` with the
-    /// pass's rng (the 981 drip gate); the eleven S1-P-i18 kinds draw
-    /// nothing, so a fresh stream per call keeps every pre-existing
-    /// witness byte-identical.
+    /// pass's rng (the 981 drip gate). Of the twelve S1-P-i18 kinds only
+    /// the 981 drip (one `Next(6)`) and the 207's `alpha < 170` trail dust
+    /// spend draws on it; every other kind is draw-free, and both drawing
+    /// kinds run on a per-call `FastRandom::new(7)` here, so every
+    /// pre-existing witness stays byte-identical.
     fn step(p: &mut Projectile, w: &World, npcs: &[Npc], imm: &[i32]) {
         super::step(p, w, npcs, imm, &mut FastRandom::new(7));
     }

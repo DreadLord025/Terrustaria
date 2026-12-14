@@ -4,8 +4,12 @@
 //! call them and own the relay sends (`NetMessage.TrySendData` sites).
 //!
 //! The message handler runs outside every `SwapRandom` (`Main.cs:16895`'s
-//! NpcStrike precedent — S1-E-21i), so every RNG draw here rides the bare
-//! global stream (`app.rngs.global()`).
+//! NpcStrike precedent — S1-E-21i), so most RNG draws here ride the bare
+//! global stream (`app.rngs.global()`). The `21` replace handler's
+//! `KillTile_PlaySounds`/`AttemptFossilShattering` and the client chest-place
+//! cue instead run on the canonical seams' `UpdatePlayers` stream (the
+//! `block_swap` `play_kill_sounds`/`attempt_fossil_shattering` pattern,
+//! ED-14/ED-15).
 
 use glam::Vec2;
 use tr_core::{edit, TILE_PX};
@@ -45,12 +49,32 @@ fn entity_cell_blocked(
         x0 < px + w && x1 > px && y0 < py + h && y1 > py
     };
     if let Some(p) = player {
-        if !p.dead && overlaps(p.x, p.y, player::WIDTH, p.height) {
+        // `Collision.EmptyTile` (`Collision.cs:1368-1373`): active, not dead,
+        // not a ghost, and the box is built from the TRUNCATED `position`
+        // (`(int)position.X`), not the raw f32 (a14-p01-5).
+        if !p.dead
+            && !p.ghost
+            && overlaps(
+                (p.x as i32) as f32,
+                (p.y as i32) as f32,
+                player::WIDTH,
+                p.height,
+            )
+        {
             return true;
         }
     }
     for peer in peers.values() {
-        if !peer.dead && overlaps(peer.x, peer.y, player::WIDTH, player::HEIGHT) {
+        // The peer's own box is not carried by `PlayerNet` yet — the constant
+        // 20x42 fallback is the recorded deviation (a14-p01-5).
+        if !peer.dead
+            && overlaps(
+                (peer.x as i32) as f32,
+                (peer.y as i32) as f32,
+                player::WIDTH,
+                player::HEIGHT,
+            )
+        {
             return true;
         }
     }
@@ -65,13 +89,57 @@ fn entity_cell_blocked(
 /// a stocked chest 21/467 or dresser 88 refuses the placement overwrite
 /// (`flag16 = true`, the host answers `SendTileSquare(-1, x, y, 5)`); an
 /// empty one is destroyed (the store entry removed, the local open index
-/// closed silently, `Chest.cs:625-645`). The 470/475 TE arms have no port
-/// tile entities (they read breakable — the C# `IsBreakable` with no entity
-/// is true). Returns `true` when the tile SURVIVES.
+/// closed silently, `Chest.cs:625-645`). The 470/475 arm mirrors the core
+/// twin (`tr-core/edit/kill.rs:965-1001`): the display doll / hat rack keeps
+/// the cell standing while its tile entity holds any real item
+/// (`!TEDisplayDoll.IsBreakable` / `!TEHatRack.IsBreakable`,
+/// `:62519-62526`). Returns `true` when the tile SURVIVES.
 fn should_tile_survive(app: &mut App, x: i32, y: i32) -> bool {
     let Some(t) = app.world.tile(x, y).copied() else {
         return false;
     };
+    // `:62519-62526` — 470/475: `!IsBreakable` = the entity holds a real item
+    // (the anchor decode is `Framing_CheckTile`'s, the core `te_break_origin`).
+    if t.kind == 470 || t.kind == 475 {
+        use tr_core::tile_entities::{TeData, TeKind};
+        let (dx, dy, te) = if t.kind == 470 {
+            (
+                i32::from(t.frame_x) / 18 % 2,
+                i32::from(t.frame_y) / 18 % 3,
+                TeKind::DisplayDoll,
+            )
+        } else {
+            (
+                i32::from(t.frame_x) / 18 % 3,
+                i32::from(t.frame_y) / 18 % 4,
+                TeKind::HatRack,
+            )
+        };
+        let Some(entity) = app
+            .world
+            .tile_entities
+            .get_at((x - dx) as i16, (y - dy) as i16)
+        else {
+            return false;
+        };
+        if entity.kind != te {
+            return false;
+        }
+        return match &entity.data {
+            TeData::DisplayDoll {
+                equip, dye, misc, ..
+            } => equip
+                .iter()
+                .chain(dye.iter())
+                .chain(std::iter::once(misc))
+                .any(|slot| slot.is_some_and(|item| !item.is_air())),
+            TeData::HatRack(items, dyes) => items
+                .iter()
+                .chain(dyes.iter())
+                .any(|slot| slot.is_some_and(|item| !item.is_air())),
+            _ => false,
+        };
+    }
     let anchor = if tr_core::tiledata::SET_BASIC_CHEST.has(t.kind) {
         // `:62500-62505` — frameX/18 folded mod 2, frameY/18 rows up.
         let mut num = i32::from(t.frame_x) / 18;
@@ -117,7 +185,7 @@ fn holds_items(chests: &[crate::craft::WorldChest]) -> impl Fn(i32, i32) -> bool
     move |x, y| {
         chests
             .iter()
-            .any(|c| c.tile == (x, y) && c.slots.iter().any(|s| s.count > 0))
+            .any(|c| c.tile == (x, y) && c.slots.iter().any(|s| s.kind > 0 && s.count > 0))
     }
 }
 
@@ -146,11 +214,61 @@ fn place_tile_gate_open(app: &App, x: i32, y: i32, kind: u16) -> bool {
     empty || non_solid || convert
 }
 
+/// `WorldGen.PlaceTile(forced: true)`'s plain single-tile kind set
+/// (`WorldGen.cs:59970`): the forced flag bypasses ONLY the `Collision.EmptyTile`
+/// occupancy gate. Every legacy arm that re-gates after it keeps that gate in C#
+/// too — the convert-on-place family (`:59972-59999`), the moss rewrite
+/// (`:59425-59448`), the coral 81 anchor, the drip tiles (`:59450-59453`) and the
+/// liquid refusals (`:59454-59472`) — as do the kinds with a dedicated arm
+/// (torches 4, platforms 19, tracks 314, planters 380, the alchemy plants, the
+/// `TileObject`-registered objects). This predicate excludes all of those so only
+/// the plain default write (`:60831-60833`) is force-applied.
+fn plain_default_arm(kind: u16, style: i32) -> bool {
+    use tr_core::tiledata as td;
+    !tr_core::tileobject::routes_through_tile_object(kind, style)
+        && !tr_core::tileobject::tile_alch(kind)
+        && !matches!(
+            kind,
+            2 | 4 | 19 | 23 | 60 | 70 | 81 | 109 | 199 | 314 | 380 | 633 | 661 | 662
+        )
+        && !td::TILE_MOSS.has(kind)
+        && !td::SET_IS_A_DRIP_TILE.has(kind)
+        && !matches!(
+            kind,
+            3 | 20 | 24 | 27 | 32 | 51 | 69 | 72 | 201 | 352 | 529 | 624 | 700 | 637 | 656 | 701 | 697
+        )
+}
+
+/// The `17` kind-1 placement (`WorldGen.PlaceTile`, `MessageBuffer.cs:1225`).
+/// `forced` is C#'s flag: when set, the occupancy gate is bypassed (`:59970`), so
+/// an occupied cell is no longer silently refused. The normal
+/// [`edit::place_item_tile`] route still covers the `TileObject`/special arms;
+/// only the plain single-tile kinds that it refused fall back to the gate-free
+/// [`edit::place_tile_forced`] write (the falling-tile settle's seam,
+/// `projectile_ai_falling.rs:647`). The extra legacy gates (moss/convert/drip/81/
+/// liquid) are not bypassed by C#'s `forced` either, so those kinds keep the
+/// normal route (`place_tile_forced` would over-bypass them).
+fn place_tile_net(app: &mut App, x: i32, y: i32, kind: u16, style: i32, forced: bool) {
+    // The reader passes `plr: -1` (`MessageBuffer.cs:1225`), so the object
+    // route's `direction` is `PlaceObject`'s default -1, not a facing
+    // (`WorldGen.cs:51954`); the port's `place_item_tile` forwards it to
+    // `TileObject.CanPlace` only (`edit/place.rs`), whose alternate exclusion
+    // keys on it (a14-g19-3).
+    if edit::place_item_tile(&mut app.world, x, y, kind, style, -1) {
+        return;
+    }
+    if forced && plain_default_arm(kind, style) {
+        let _ = edit::place_tile_forced(&mut app.world, x, y, kind);
+    }
+}
+
 /// The five `Dust.NewDust(new Vector2(i * 16, j * 16), 16, 16, 50)` puffs in
 /// `WorldGen.KillWire`/`KillActuator` (`WorldGen.cs:58132-58135`,
-/// `:58032-58035`) — every successful kill, on both netModes. The message
-/// handler runs outside every `SwapRandom`, so the `Main.rand` draws ride the
-/// bare global stream (`Dust.NewDust`'s default `Alpha = 0`, `Scale = 1`).
+/// `:58032-58035`) — the CLIENT arm only: `Dust.NewDust` returns 6000 before
+/// any cull or RNG draw when `Main.netMode == 2` (`Dust.cs:94-97`), so the
+/// host must not run this (a14-p01-7). The message handler runs outside every
+/// `SwapRandom`, so the `Main.rand` draws ride the bare global stream
+/// (`Dust.NewDust`'s default `Alpha = 0`, `Scale = 1`).
 fn wire_kill_dust(app: &mut App, x: i32, y: i32) {
     let ctx = app.spawn_ctx();
     let pos = Vec2::new(x as f32 * TILE_PX, y as f32 * TILE_PX);
@@ -170,6 +288,50 @@ fn wire_kill_dust(app: &mut App, x: i32, y: i32) {
             1.0,
         );
     }
+}
+
+/// The `17` kind-2 `fail` arm (`WorldGen.KillWall(x, y, fail)`,
+/// `MessageBuffer.cs:1229`): the fail tick keeps the wall, plays the
+/// `KillWall_PlaySounds` cue (`WorldGen.cs:60982` runs before the fail return
+/// `:60992-60995`), emits the three `KillWall_MakeWallDust` puffs (`:60983-60991`,
+/// `num = 3` on the fail arm) and re-frames the cell (`edit::kill_wall`'s
+/// `WallBreak::Failed` arm). a14-g19-2: the old arm dropped the whole call on
+/// `fail`. `spawn_dust` is the `netMode` split — `Dust.NewDust` returns before
+/// every draw at `netMode == 2` (`Dust.cs:94-97`), so only the client draws
+/// (a14-p01-7); the draws ride the bare global stream (the message handler runs
+/// outside every `SwapRandom`, S1-E-21i).
+fn wall_break_fail(app: &mut App, x: i32, y: i32, spawn_dust: bool) {
+    let Some(edit::WallBreak::Failed(wall)) = edit::kill_wall(&mut app.world, x, y, true) else {
+        return;
+    };
+    app.audio.play_wall_break_sound(
+        edit::kill_wall_sound(wall),
+        x as f32 * TILE_PX,
+        y as f32 * TILE_PX,
+        app.rngs.global(),
+    );
+    if spawn_dust {
+        // `WorldGen.cs:60987-60991` — three `KillWall_MakeWallDust` bodies on
+        // the fail arm; the wall→dust ladder is the tr-core canonical port
+        // (`world_dust_wall::wall_break_burst`, the local `break_wall` seam).
+        let ctx = app.spawn_ctx();
+        let mut gen_rng = app.world.frame_rng.clone();
+        let rng = app.rngs.global();
+        crate::world_dust_wall::wall_break_burst(
+            rng,
+            &mut gen_rng,
+            app.disco,
+            &mut app.dust,
+            &ctx,
+            &app.world,
+            x,
+            y,
+            wall,
+            3,
+        );
+        app.world.frame_rng = gen_rng;
+    }
+    app.world_key = None;
 }
 
 /// The `17 TileManipulation` reader (`MessageBuffer.cs:1119-1288`) — the
@@ -205,19 +367,22 @@ pub(crate) fn host_tile_edit(app: &mut App, server: &net::Server, id: u32, e: ne
     // The kind dispatch (`:1157-1275`), in the C#'s if-chain order.
     match e.kind {
         0 => {
-            // `WorldGen.KillTile(x, y, fail)` (`:1159`). The fail flag is the
-            // dust/sound-only break (`WorldGen.cs:63709-63737`); the port's
-            // kill seam has no effect-only flavour, so a forced fail skips
-            // the break (the fail-dust is the visual seam, ANALYSIS).
+            // `WorldGen.KillTile(x, y, fail)` (`:1159`). C# calls it on BOTH
+            // the break and the fail arms: the fail tick does not remove the
+            // cell but still plays the cue, converts the grass/brick family
+            // and re-frames (`WorldGen.cs:63709-63736`) — a14-p01-4. The host
+            // runs no dust (`Dust.cs:94-97`).
             if !fail {
                 crate::world_sim::editing::replicated_break(app, x, y, false, true);
+            } else {
+                crate::world_sim::editing::replicated_break_fail(app, x, y, false);
             }
         }
         1 => {
             // `:1165-1174` — the survive check, then `PlaceTile(forced =
-            // !survived, style)`. The port's placement route is the item-use
-            // dispatcher (the same `TileObject.CanPlace`/`Place` the C#
-            // `PlaceTile` runs for registered kinds).
+            // !survived, style)`. The forced flag bypasses the occupancy gate
+            // only (`:59970`), so the forced arm falls back to the gate-free
+            // default write when the item route refuses an occupied cell.
             let mut forced = true;
             if should_tile_survive(app, x, y) {
                 survived = true;
@@ -225,18 +390,19 @@ pub(crate) fn host_tile_edit(app: &mut App, server: &net::Server, id: u32, e: ne
             }
             let kind = e.value as u16;
             if forced {
-                let _ = edit::place_item_tile(&mut app.world, x, y, kind, e.style as i32, 1);
+                place_tile_net(app, x, y, kind, e.style as i32, true);
             } else if place_tile_gate_open(app, x, y, kind) {
                 // `PlaceTile(forced: false)` still runs the full acceptance
                 // gate (an active cell / entity overlap blocks unless the new
                 // kind is non-solid or the convert-on-place family applies).
-                let _ = edit::place_item_tile(&mut app.world, x, y, kind, e.style as i32, 1);
+                place_tile_net(app, x, y, kind, e.style as i32, false);
             }
             app.world_key = None;
         }
         2 => {
-            // `WorldGen.KillWall(x, y, fail)` (`:1177`) — the fail flag is
-            // the dust-only break; the port's seam has no fail flavour.
+            // `WorldGen.KillWall(x, y, fail)` (`:1177`) — the fail flag keeps
+            // the wall but still plays the cue and re-frames it
+            // (`WorldGen.cs:60982`, `:60992-60995`; a14-g19-2).
             if !fail {
                 if let Some(wall) = edit::break_wall(&mut app.world, x, y) {
                     app.audio.play_wall_break_sound(
@@ -247,6 +413,9 @@ pub(crate) fn host_tile_edit(app: &mut App, server: &net::Server, id: u32, e: ne
                     );
                 }
                 app.world_key = None;
+            } else {
+                // The host runs no dust (`Dust.cs:94-97`).
+                wall_break_fail(app, x, y, false);
             }
         }
         3 => {
@@ -257,9 +426,12 @@ pub(crate) fn host_tile_edit(app: &mut App, server: &net::Server, id: u32, e: ne
         4 => {
             // `KillTile(fail, effectOnly: false, noItem: true)` (`:1185`) —
             // the actuator-rod break: the hit cell drops no item (the
-            // cascade records still run).
+            // cascade records still run). The fail tick still runs the cue +
+            // conversions (`:63709-63736`, a14-p01-4); host dust is off.
             if !fail {
                 crate::world_sim::editing::replicated_break(app, x, y, true, true);
+            } else {
+                crate::world_sim::editing::replicated_break_fail(app, x, y, false);
             }
         }
         5 | 6 | 10 | 11 | 12 | 13 | 16 | 17 => {
@@ -288,8 +460,8 @@ pub(crate) fn host_tile_edit(app: &mut App, server: &net::Server, id: u32, e: ne
                 if !place {
                     let rng = app.rngs.global();
                     crate::world_sim::items::spawn_item_drop(&mut app.items, rng, 530, 1, x, y);
-                    // `KillWire`'s five type-50 puffs (`WorldGen.cs:58132-58135`).
-                    wire_kill_dust(app, x, y);
+                    // The host runs no dust: `Dust.NewDust` early-returns on
+                    // `netMode == 2` (`Dust.cs:94-97`, a14-p01-7).
                 }
                 app.world_key = None;
             }
@@ -316,8 +488,7 @@ pub(crate) fn host_tile_edit(app: &mut App, server: &net::Server, id: u32, e: ne
                 if e.kind == 9 {
                     let rng = app.rngs.global();
                     crate::world_sim::items::spawn_item_drop(&mut app.items, rng, 849, 1, x, y);
-                    // `KillActuator`'s five type-50 puffs (`WorldGen.cs:58032-58035`).
-                    wire_kill_dust(app, x, y);
+                    // The host runs no dust (`Dust.cs:94-97`, a14-p01-7).
                 }
                 app.world_key = None;
             }
@@ -359,15 +530,17 @@ pub(crate) fn host_tile_edit(app: &mut App, server: &net::Server, id: u32, e: ne
         }
         20 => {
             // `:1251-1262` — the boulder break: `KillTile(x, y, flag15)`.
-            // With `fail` the C# runs only the dust/type-normalise branch and
-            // leaves the tile standing (`WorldGen.cs:63709-63737`), so the
-            // port's effect-less seam skips the break, exactly like kinds 0/4.
-            // The relay value is 1 when the tile is still active with the same
-            // type (always 1 for a `fail`), else 0.
+            // With `fail` the C# still runs the fail tick — the cue, the
+            // grass/brick conversions and the re-frame — and only the
+            // removal is skipped (`WorldGen.cs:63709-63736`, a14-p01-4).
+            // The relay value is read AFTER the kill/normalise (`:1308`),
+            // so a converted cell relays 0.
             if in_world(&app.world, x, y, 2) {
                 let kind = app.world.tile(x, y).map(|t| t.kind);
                 if !fail {
                     crate::world_sim::editing::replicated_break(app, x, y, false, true);
+                } else {
+                    crate::world_sim::editing::replicated_break_fail(app, x, y, false);
                 }
                 let still = app
                     .world
@@ -470,15 +643,21 @@ pub(crate) fn client_tile_edit(app: &mut App, e: net::TileEdit) {
                     |wx, wy| world.tile_active(wx, wy),
                     |wx, wy| world.tile(wx, wy).map_or(0, |t| t.wall),
                 );
+            } else {
+                // `WorldGen.KillTile(x, y, flag23)` (`:1211`) runs on the
+                // fail arm too: the cue, the 3-dust burst, the grass/brick
+                // conversions and the re-frame (a14-p01-4 / a14-g19-2). The
+                // crack book clears only on `!flag23` (`:1212-1215`).
+                crate::world_sim::editing::replicated_break_fail(app, x, y, true);
             }
         }
         1 => {
             // The C# still evaluates `CheckTileBreakability2_ShouldTileSurvive`
             // (`:1168`), but it early-returns `false` on `Main.netMode == 1`
             // (`WorldGen.cs:62489-62492`), so `forced` stays true and the
-            // client force-places exactly as this arm does.
+            // client force-places (`:59970` bypasses the occupancy gate).
             let kind = e.value as u16;
-            let _ = edit::place_item_tile(&mut app.world, x, y, kind, e.style as i32, 1);
+            place_tile_net(app, x, y, kind, e.style as i32, true);
             app.world_key = None;
         }
         2 => {
@@ -492,6 +671,11 @@ pub(crate) fn client_tile_edit(app: &mut App, e: net::TileEdit) {
                     );
                 }
                 app.world_key = None;
+            } else {
+                // `WorldGen.KillWall(x, y, flag23)` (`:1229`) keeps the wall
+                // on the fail tick but still plays the cue, the 3-puff dust
+                // and re-frames (`WorldGen.cs:60982-60995`; a14-g19-2).
+                wall_break_fail(app, x, y, true);
             }
         }
         3 => {
@@ -501,6 +685,9 @@ pub(crate) fn client_tile_edit(app: &mut App, e: net::TileEdit) {
         4 => {
             if !fail {
                 crate::world_sim::editing::replicated_break(app, x, y, true, false);
+            } else {
+                // The fail tick: cue + dust + conversions (a14-p01-4).
+                crate::world_sim::editing::replicated_break_fail(app, x, y, true);
             }
         }
         5 | 6 | 10 | 11 | 12 | 13 | 16 | 17 => {
@@ -587,10 +774,15 @@ pub(crate) fn client_tile_edit(app: &mut App, e: net::TileEdit) {
         }
         20 => {
             // The host's boulder relay (`:1259`): the client kills too (no
-            // drops — the `netMode != 1` gate). A `fail` leaves the tile
-            // standing, exactly like the host arm (`WorldGen.cs:63709-63737`).
-            if in_world(&app.world, x, y, 2) && !fail {
-                crate::world_sim::editing::replicated_break(app, x, y, true, false);
+            // drops — the `netMode != 1` gate). A `fail` still runs the fail
+            // tick (cue + dust + conversions + re-frame) without removing the
+            // cell, exactly like the host arm (a14-p01-4).
+            if in_world(&app.world, x, y, 2) {
+                if !fail {
+                    crate::world_sim::editing::replicated_break(app, x, y, true, false);
+                } else {
+                    crate::world_sim::editing::replicated_break_fail(app, x, y, true);
+                }
             }
         }
         22 => {
@@ -629,11 +821,16 @@ pub(crate) fn client_tile_edit(app: &mut App, e: net::TileEdit) {
 /// The local-echo skip (`:1098`) never fires on the port's wire (the host
 /// relays with `ignoreClient = sender`).
 pub(crate) fn host_player_hp(app: &mut App, server: &net::Server, id: u32, hp: i16, max_hp: i16) {
-    if let Some(p) = app.remote_players.get_mut(&id) {
-        p.hp = hp as i32;
-        p.max_hp = (max_hp as i32).max(20);
-        p.dead = p.hp <= 0; // `:1111`
-    }
+    // a14-g02-11 — the C# writes `Main.player[num145]` unconditionally
+    // (`MessageBuffer.cs:1156-1163`): the slot entry exists for every
+    // `CONNECTED` peer, and `16` is on the gate whitelist before `12
+    // PlayerSpawn` created the port's snapshot. Create it on demand instead
+    // of dropping a pre-spawn health update.
+    let p = app.remote_players.entry(id).or_default();
+    p.id = id;
+    p.hp = hp as i32;
+    p.max_hp = (max_hp as i32).max(20);
+    p.dead = p.hp <= 0; // `:1111`
     server.broadcast_except(
         &S2c::PlayerHp {
             player_id: id as u8,
@@ -644,12 +841,19 @@ pub(crate) fn host_player_hp(app: &mut App, server: &net::Server, id: u32, hp: i
     ); // `:1114`
 }
 
-/// The `16` client half: a peer's health lands in the snapshot store.
+/// The `16` client half: a peer's health lands in the snapshot store (created
+/// on demand for a pre-spawn slot, the C# `Main.player[num145]` always
+/// existing — a14-g02-11).
 pub(crate) fn client_player_hp(app: &mut App, player_id: u8, hp: i16, max_hp: i16) {
-    if let Some(p) = app.remote_players.get_mut(&(player_id as u32)) {
-        p.hp = hp as i32;
-        p.max_hp = (max_hp as i32).max(20);
-        p.dead = p.hp <= 0; // `:1111`
+    let id = player_id as u32;
+    let p = app.remote_players.entry(id).or_default();
+    p.id = id;
+    p.hp = hp as i32;
+    p.max_hp = (max_hp as i32).max(20);
+    p.dead = p.hp <= 0; // `:1111`
+    // a14-g19-8: a revived peer clears the `135 DeadPlayer` ghost alpha.
+    if p.hp > 0 {
+        p.immune_alpha = 0;
     }
 }
 
@@ -857,151 +1061,17 @@ pub(crate) fn client_toggle_pvp(app: &mut App, player_id: u8, hostile: bool) {
     }
 }
 
-/// `WorldGen.PlaceChest(x, y, type, notNearOtherChests: false, style)`
-/// (`WorldGen.cs:57813-57846`): the boulder gate below, then
-/// `TileObject.CanPlace`/`Place` + `Chest.CreateChest`. Returns the store
-/// index or -1. The `netMode == 1` send tail (`:57837-57844`) is the local
-/// placement path's, not the reader's — the reader relays its own `34`.
-fn place_chest(app: &mut App, x: i32, y: i32, kind: u16, style: i32) -> i32 {
-    // `:57816-57819` — a boulder under either column refuses.
-    for dx in 0..2 {
-        if app
-            .world
-            .tile(x + dx, y + 1)
-            .is_some_and(|t| tr_core::tiledata::SET_BOULDERS.has(t.kind))
-        {
-            return -1;
-        }
-    }
-    let Some(def) = tr_core::tileobject::def_for_tile(kind) else {
-        return -1;
-    };
-    let mut rand = std::mem::take(&mut app.world.place_rng);
-    let instance = tr_core::tileobject::can_place(
-        &app.world,
-        x,
-        y,
-        def,
-        style,
-        1,
-        None,
-        &mut rand,
-        app.world.tile_object_random_cache,
-    );
-    app.world.place_rng = rand;
-    let Some(instance) = instance else {
-        return -1;
-    };
-    if !tr_core::tileobject::place(&mut app.world, &instance) {
-        return -1;
-    }
-    // `Chest.CreateChest(objectData.xCoord, objectData.yCoord)` (`:57830`).
-    match crate::chest::find_empty_chest(&app.world_chests, instance.x_coord, instance.y_coord) {
-        Some(_) => {
-            let idx = crate::chest::create_chest(
-                &mut app.world_chests,
-                instance.x_coord,
-                instance.y_coord,
-            );
-            idx as i32
-        }
-        None => -1,
-    }
-}
-
-/// The `34 ChestUpdates` reader (`MessageBuffer.cs:1984-2158`) — the host's
-/// apply + relay. `b4` maps 0/1 chest place/destroy (21), 2/3 dresser (88),
-/// 4/5 chest2 (467); the host zeroes the wire index (`:1991-1994`) and
-/// answers the placement's store index (or -1 + the item drop on refusal).
-/// The destroy arms decode the object's top-left, `KillTile` it and relay
-/// the found index when the tile died.
-pub(crate) fn host_chest_updates(app: &mut App, server: &net::Server, id: u32, u: net::ChestUpdates) {
-    let (mut x, mut y) = (u.x as i32, u.y as i32);
-    let style = u.style as i32;
-    let action = u.action;
-    // The placement kinds and their tile types (`:2003`/:2045/:2080).
-    let (place_kind, destroy_kind): (u16, u16) = match action {
-        0 | 1 => (21, 21),
-        2 | 3 => (88, 88),
-        4 | 5 => (467, 467),
-        _ => return,
-    };
-    if matches!(action, 0 | 2 | 4) {
-        // The placement arm (`:2001-2017`/:2043-2055/:2078-2094`).
-        let result = place_chest(app, x, y, place_kind, style);
-        if result == -1 {
-            // The refusal: relay -1 to the asker + drop the item
-            // (`Item.NewItem(..., noBroadcast: true)`, `:2010`).
-            let drop = if action == 2 {
-                crate::chest::item_drop_dressers(style)
-            } else {
-                crate::chest::get_item_drop_chests(style, action == 4)
-            };
-            if drop > 0 {
-                let rng = app.rngs.global();
-                crate::world_sim::items::spawn_item_drop(&mut app.items, rng, drop, 1, x, y);
-            }
-            server.send(
-                id,
-                &S2c::ChestUpdates(net::ChestUpdates {
-                    chest: -1,
-                    ..u
-                }),
-            );
-            return;
-        }
-        // The success: relay the index to EVERYONE (`:2015`).
-        server.broadcast(&S2c::ChestUpdates(net::ChestUpdates {
-            chest: result as i16,
-            ..u
-        }));
-        app.world_key = None;
-        return;
-    }
-    // The destroy arms (`:2019-2039`/:2057-2074/:2096-2115`): the tile must
-    // be the object kind; decode the top-left, FindChest, KillTile, relay
-    // the index when the tile died.
-    let Some(t) = app.world.tile(x, y).copied() else {
-        return;
-    };
-    if t.kind != destroy_kind {
-        return; // the C# `goto default` falls through to nothing
-    }
-    if action == 3 {
-        // Dresser: frameX % 54 / 18 columns, frameY % 36 row (`:2061-2065`).
-        x -= i32::from(t.frame_x) % 54 / 18;
-        if t.frame_y % 36 != 0 {
-            y -= 1;
-        }
-    } else {
-        // Chest: frameX % 36 / frameY % 36 (`:2023-2030`/:2100-2107).
-        if t.frame_x % 36 != 0 {
-            x -= 1;
-        }
-        if t.frame_y % 36 != 0 {
-            y -= 1;
-        }
-    }
-    let number = crate::chest::find_chest(&app.world_chests, x, y)
-        .map(|i| i as i32)
-        .unwrap_or(-1);
-    crate::world_sim::editing::replicated_break(app, x, y, false, true);
-    if !app.world.tile_active(x, y) {
-        // `:2035` — the relay carries style 0 and the found index.
-        server.broadcast(&S2c::ChestUpdates(net::ChestUpdates {
-            action,
-            x: x as i16,
-            y: y as i16,
-            style: 0,
-            chest: number as i16,
-        }));
-    }
-}
-
 /// The `34` client half (`MessageBuffer.cs:2124-2157`): the direct
 /// placement/destroy pass — `PlaceChestDirect`/`PlaceDresserDirect` write the
 /// tiles + the store slot at the host's index, `DestroyChestDirect` removes
 /// it; the refusal (-1) kills the tile. Sound 0 plays on a placement.
+///
+/// a14-g03-11: the host half that used to live in this file
+/// (`net_apply::place_chest` + a second `net_apply::host_chest_updates`) had
+/// no caller — the live `34` handler is `App::host_chest_updates` in
+/// `netglue.rs` — and its `place_chest` bypassed the
+/// `tr_core::edit::can_kill_tile` `Chest.CanDestroyChest` gate the live path
+/// keeps, so it was deleted.
 pub(crate) fn client_chest_updates(app: &mut App, u: net::ChestUpdates) {
     let (x, y) = (u.x as i32, u.y as i32);
     let style = u.style as i32;
@@ -1012,8 +1082,16 @@ pub(crate) fn client_chest_updates(app: &mut App, u: net::ChestUpdates) {
                 crate::world_sim::editing::replicated_break(app, x, y, true, false);
                 return;
             }
-            app.audio
-                .play_at("Dig_1", x as f32 * TILE_PX, y as f32 * TILE_PX, 1.0);
+            // `SoundEngine.PlaySound(0, x*16, y*16)` (`:2124-2157`) — a14-p02-2:
+            // the per-case dispatcher (case 0 = the Dig family's
+            // `Next(3)`+`Next(-10, 11)`) on the `UpdatePlayers` stream, not the
+            // pinned `play_at("Dig_1")`.
+            app.audio.play_kill_cue(
+                (0, 1),
+                x as f32 * TILE_PX,
+                y as f32 * TILE_PX,
+                app.rngs.stream(crate::app::RngKey::UpdatePlayers),
+            );
             let kind = if u.action == 0 { 21 } else { 467 };
             crate::chest::place_chest_direct(app, x, y, kind, style, id);
             app.world_key = None;
@@ -1023,8 +1101,16 @@ pub(crate) fn client_chest_updates(app: &mut App, u: net::ChestUpdates) {
                 crate::world_sim::editing::replicated_break(app, x, y, true, false);
                 return;
             }
-            app.audio
-                .play_at("Dig_1", x as f32 * TILE_PX, y as f32 * TILE_PX, 1.0);
+            // `SoundEngine.PlaySound(0, x*16, y*16)` (`:2124-2157`) — a14-p02-2:
+            // the per-case dispatcher (case 0 = the Dig family's
+            // `Next(3)`+`Next(-10, 11)`) on the `UpdatePlayers` stream, not the
+            // pinned `play_at("Dig_1")`.
+            app.audio.play_kill_cue(
+                (0, 1),
+                x as f32 * TILE_PX,
+                y as f32 * TILE_PX,
+                app.rngs.stream(crate::app::RngKey::UpdatePlayers),
+            );
             crate::chest::place_dresser_direct(app, x, y, 88, style, id);
             app.world_key = None;
         }
@@ -1200,8 +1286,10 @@ pub(crate) fn tile_square(app: &App, x: i32, y: i32, w: i32, h: i32) -> net::Sec
     );
     let (wi, hi) = (i32::from(w), i32::from(h));
     let mut records = Vec::with_capacity((wi * hi) as usize);
-    for dy in 0..hi {
-        for dx in 0..wi {
+    // `NetMessage.cs:584-587`: x in the OUTER loop, y inner — the wire is
+    // x-major (`records[i]` = `(x + i / h, y + i % h)`), AUDIT a14-n16-1.
+    for dx in 0..wi {
+        for dy in 0..hi {
             records.push(app.tile_record_at(i32::from(x) + dx, i32::from(y) + dy));
         }
     }
@@ -1243,16 +1331,24 @@ fn replace_tile_apply(
     // visual seam, the kind-0 precedent); the count is derived, not spawned.
     let _dust = crate::collision::tile_dust_amount(old.kind, false, old.frame_x);
     // `KillTile_PlaySounds(x, y, fail: false, tileSafely)` (`:62575`) — the
-    // ORIGINAL cell's cue table, on the moved anchor.
+    // ORIGINAL cell's cue table, on the moved anchor. a14-p02-2: the faithful
+    // per-case dispatcher (the same one `block_swap`'s `play_kill_sounds` runs)
+    // carries the C# picker's `Main.rand` draws (`WorldGen.cs:63556-63559`) —
+    // case 0's `Next(3)`+`Next(-10, 11)`, case 21's `Next(3)`, case 2's style
+    // table — on the active `UpdatePlayers` stream instead of the pinned
+    // `kill_cue`/`play_at` pair (ED-14).
     let sounds = edit::kill_tile_sound(old.kind, old.frame_x, false);
     let (px, py) = (ax as f32 * TILE_PX, ay as f32 * TILE_PX);
     for cue in [sounds.primary, sounds.extra, sounds.shatter]
         .into_iter()
         .flatten()
     {
-        if let Some((name, volume)) = crate::world_sim::editing::kill_cue(cue) {
-            app.audio.play_at(name, px, py, volume);
-        }
+        app.audio.play_kill_cue(
+            cue,
+            px,
+            py,
+            app.rngs.stream(crate::app::RngKey::UpdatePlayers),
+        );
     }
     if host {
         // `KillTile_DropItems(x, y, tileSafely, includeLargeObjectDrops:
@@ -1321,11 +1417,16 @@ fn replace_tile_apply(
                         .tile(k, l)
                         .is_some_and(|t| t.active() && t.kind == 404);
                     if (k != ax || l != ay) && fossil {
-                        // The genRand stand-in: one global throw seeds the
-                        // FastRandom (the break_drop_events convention).
-                        let seed = app.rngs.global().next() as u64;
-                        let mut fossil_rng = tr_core::tile_light::FastRandom::new(seed);
-                        if fossil_rng.next(max) == 0 {
+                        // `WorldGen.genRand` IS the active `Main.rand` stream
+                        // (ED-15): one `next_max` per fossil neighbour — the
+                        // block_swap `attempt_fossil_shattering` pattern, not a
+                        // reseeded `FastRandom` (a14-p02-3).
+                        if app
+                            .rngs
+                            .stream(crate::app::RngKey::UpdatePlayers)
+                            .next_max(max)
+                            == 0
+                        {
                             crate::world_sim::editing::replicated_break(app, k, l, true, true);
                             if let Some(server) = server {
                                 // `SendData(17, -1, -1, null, 0, k, l)`
@@ -1350,6 +1451,17 @@ fn replace_tile_apply(
             && crate::app::netglue::is_rigged(&app.world, ax, ay)
         {
             app.wiring.hit_switch(&mut app.world, ax, ay);
+            // a14-p02-4(b) — `SoundEngine.PlaySound(28, px, py, 0)` for the
+            // trip: the block_swap local trip drains the same click queue
+            // (`block_swap.rs`, `WorldGen.cs:62586-62590`). The host's
+            // positioned gate refuses (netMode 2), draw-free.
+            for (px, py) in app.wiring.take_switch_clicks() {
+                app.audio.play_switch_click(
+                    px as f32,
+                    py as f32,
+                    app.rngs.stream(crate::app::RngKey::UpdatePlayers),
+                );
+            }
             if let Some(server) = server {
                 server.broadcast(&S2c::HitSwitch(net::HitSwitch {
                     x: ax as i16,
@@ -1383,10 +1495,34 @@ fn replace_tile_apply(
         tenth_plain,
         app.rngs.stream(crate::app::RngKey::UpdatePlayers),
     );
-    // The EliminateNaturalExtras kills' records — always empty (the C#
-    // `_Single` discards them); the resolution shape stays uniform.
+    // The `ReplaceTile_EliminateNaturalExtras` kills' object-drop records —
+    // `replace_tile_commit` collects them into `plan.drops` AND the kills
+    // into `plan.kills`: the C# `KillTile(x, y±1)` there runs
+    // `KillTile_DropItems` on the host (`netMode != 1`,
+    // `WorldGen.cs:64489-64492`) plus its cue table. The client discards the
+    // drops (the loot arrives as `21`).
     if host {
         spawn_object_drops(app, std::mem::take(&mut plan.drops));
+    }
+    // `ReplaceTile_EliminateNaturalExtras`'s `KillTile` cue tables
+    // (`KillTile_PlaySounds`, `fail: false`) — the same per-case dispatcher
+    // `block_swap.rs::play_kill_sounds` runs, at each killed cell on the
+    // `UpdatePlayers` stream (the kills precede the write in C#;
+    // `WorldGen.cs:62649-62662`).
+    for (kx, ky, kill) in &plan.kills {
+        let sounds = edit::kill_tile_sound(kill.kind, 0, false);
+        let (px, py) = (*kx as f32 * TILE_PX, *ky as f32 * TILE_PX);
+        for cue in [sounds.primary, sounds.extra, sounds.shatter]
+            .into_iter()
+            .flatten()
+        {
+            app.audio.play_kill_cue(
+                cue,
+                px,
+                py,
+                app.rngs.stream(crate::app::RngKey::UpdatePlayers),
+            );
+        }
     }
     app.world_key = None;
     true

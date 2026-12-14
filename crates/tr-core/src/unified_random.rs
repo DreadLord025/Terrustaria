@@ -1,5 +1,5 @@
 //! The C# `Main.rand` stream: `Terraria.Utilities.UnifiedRandom`
-//! (`decompiled/Terraria/Utilities/UnifiedRandom.cs:1-159`).
+//! (`decompiled/Terraria/Utilities/UnifiedRandom.cs:1-160`).
 //!
 //! This is the .NET Framework `System.Random` algorithm — a Knuth subtractive
 //! generator over a 56-entry `int` seed array, **not** xoshiro and **not** the
@@ -15,7 +15,7 @@
 //! divergence here means the port, not the oracle, drifted.
 //!
 //! The `Vector2`/`Vector2D`/`Point`/`Rectangle`/`IntRange` extension helpers in
-//! `Utils.cs:1198-1299` are intentionally not ported yet: `tr-core` has no
+//! `Utils.cs:1225-1336` are intentionally not ported yet: `tr-core` has no
 //! shared geometry types to hang them on, and inventing parallel ones with no
 //! consumer would violate the "extend, don't duplicate" rule. The scalar
 //! helpers that build on `Sample()` (`NextFloat`, `NextFloatDirection`,
@@ -64,7 +64,7 @@ impl UnifiedRandom {
         r
     }
 
-    /// `SetSeed` (`UnifiedRandom.cs:28-60`): the .NET Framework Knuth warm-up.
+    /// `SetSeed` (`UnifiedRandom.cs:28-61`): the .NET Framework Knuth warm-up.
     pub fn set_seed(&mut self, seed: i32) {
         // :30-33 — wipe the array.
         for slot in self.seed_array.iter_mut() {
@@ -76,11 +76,11 @@ impl UnifiedRandom {
         // step below is wrapping (`wrapping_*`); extreme seeds drive the array
         // out of the non-negative range and the C# silently overflows.
         let mut num = MSEED.wrapping_sub(if seed == i32::MIN { MBIG } else { seed.abs() });
-        // :35
-        self.seed_array[55] = num;
         // :36
+        self.seed_array[55] = num;
+        // :37
         let mut num2 = 1i32;
-        // :37-47
+        // :38-48
         for j in 1..55 {
             let num3 = (21 * j % 55) as usize;
             self.seed_array[num3] = num2;
@@ -90,7 +90,7 @@ impl UnifiedRandom {
             }
             num = self.seed_array[num3];
         }
-        // :48-58
+        // :49-59
         for _k in 1..5 {
             for l in 1..56 {
                 self.seed_array[l] =
@@ -100,23 +100,23 @@ impl UnifiedRandom {
                 }
             }
         }
-        // :59
+        // :60
         self.inext = 0;
     }
 
-    /// `InternalSample` (`UnifiedRandom.cs:67-88`): one subtractive step.
+    /// `InternalSample` (`UnifiedRandom.cs:68-89`): one subtractive step.
     fn internal_sample(&mut self) -> i32 {
-        // :69-73
+        // :70-74
         let mut num = self.inext + 1;
         if num > 55 {
             num = 1;
         }
-        // :74-78
+        // :75-79
         let mut num2 = num + 21;
         if num2 > 55 {
             num2 -= 55;
         }
-        // :79-85
+        // :80-86
         let (idx, idx2) = (num as usize, num2 as usize);
         let mut num3 = self.seed_array[idx].wrapping_sub(self.seed_array[idx2]);
         if num3 == MBIG {
@@ -124,19 +124,19 @@ impl UnifiedRandom {
         }
         num3 = num3.wrapping_add((num3 >> 31) & 0x7FFF_FFFF);
         self.seed_array[idx] = num3;
-        // :86-87
+        // :87-88
         self.inext = num;
         num3
     }
 
-    /// `Sample` (`UnifiedRandom.cs:62-65`): `InternalSample() * 2^-31`.
+    /// `Sample` (`UnifiedRandom.cs:63-66`): `InternalSample() * 2^-31`.
     fn sample(&mut self) -> f64 {
         self.internal_sample() as f64 * 4.656612875245797e-10
     }
 
-    /// `Peek` (`UnifiedRandom.cs:90-103`): the next raw difference, no advance.
+    /// `Peek` (`UnifiedRandom.cs:91-104`): the next raw difference, no advance.
     pub fn peek(&self) -> i32 {
-        // :92-101
+        // :93-102
         let mut num = self.inext + 1;
         if num > 55 {
             num = 1;
@@ -145,77 +145,77 @@ impl UnifiedRandom {
         if num2 > 55 {
             num2 -= 55;
         }
-        // :102 — the raw difference, WITHOUT the `InternalSample` correction.
+        // :103 — the raw difference, WITHOUT the `InternalSample` correction.
         self.seed_array[num as usize].wrapping_sub(self.seed_array[num2 as usize])
     }
 
-    /// `Next()` (`UnifiedRandom.cs:105-108`).
+    /// `Next()` (`UnifiedRandom.cs:106-109`).
     pub fn next(&mut self) -> i32 {
         self.internal_sample()
     }
 
-    /// `GetSampleForLargeRange` (`UnifiedRandom.cs:110-118`).
+    /// `GetSampleForLargeRange` (`UnifiedRandom.cs:111-119`).
     fn get_sample_for_large_range(&mut self) -> f64 {
-        // :112
+        // :113
         let mut num = self.internal_sample();
-        // :113-116 — the second draw decides the sign.
+        // :114-117 — the second draw decides the sign.
         if self.internal_sample() % 2 == 0 {
             num = -num;
         }
-        // :117
+        // :118
         (num as f64 + 2147483646.0) / 4294967293.0
     }
 
-    /// `Next(int minValue, int maxValue)` (`UnifiedRandom.cs:120-132`).
+    /// `Next(int minValue, int maxValue)` (`UnifiedRandom.cs:121-133`).
     ///
     /// Faithful detail: the C# draws from `Sample()` even for an empty range
     /// (`min == max` → `Sample() * 0 + min`), so this stream advances there.
     pub fn next_range(&mut self, min: i32, max: i32) -> i32 {
-        // :122-125
+        // :123-126
         assert!(min <= max, "minValue must be less than maxValue");
-        // :126
+        // :127
         let num = max as i64 - min as i64;
-        // :127-130
+        // :128-131
         if num <= i32::MAX as i64 {
             (self.sample() * num as f64) as i32 + min
         } else {
-            // :131
+            // :132
             ((self.get_sample_for_large_range() * num as f64) as i64 + min as i64) as i32
         }
     }
 
-    /// `Next(int maxValue)` (`UnifiedRandom.cs:134-141`).
+    /// `Next(int maxValue)` (`UnifiedRandom.cs:135-142`).
     pub fn next_max(&mut self, max: i32) -> i32 {
-        // :136-139
+        // :137-140
         assert!(max >= 0, "maxValue must be positive.");
-        // :140
+        // :141
         (self.sample() * max as f64) as i32
     }
 
-    /// `NextDouble()` (`UnifiedRandom.cs:143-146`).
+    /// `NextDouble()` (`UnifiedRandom.cs:144-147`).
     pub fn next_double(&mut self) -> f64 {
         self.sample()
     }
 
-    /// `NextBytes(byte[])` (`UnifiedRandom.cs:148-158`).
+    /// `NextBytes(byte[])` (`UnifiedRandom.cs:149-159`).
     pub fn next_bytes(&mut self, buffer: &mut [u8]) {
-        // :154-157
+        // :155-158
         for slot in buffer.iter_mut() {
             *slot = (self.internal_sample() % 256) as u8;
         }
     }
 
-    /// `Utils.NextFloat(this UnifiedRandom)` (`Utils.cs:1198-1201`).
+    /// `Utils.NextFloat(this UnifiedRandom)` (`Utils.cs:1225-1228`).
     pub fn next_float(&mut self) -> f32 {
         self.next_double() as f32
     }
 
-    /// `Utils.NextFloatDirection` (`Utils.cs:1203-1206`).
+    /// `Utils.NextFloatDirection` (`Utils.cs:1230-1233`).
     pub fn next_float_direction(&mut self) -> f32 {
         self.next_double() as f32 * 2.0 - 1.0
     }
 
-    /// `Utils.NextFromList<T>` (`Utils.cs:1213-1216`): `objs[Next(len)]`.
+    /// `Utils.NextFromList<T>` (`Utils.cs:1240-1243`): `objs[Next(len)]`.
     pub fn next_from_slice<T: Copy>(&mut self, objs: &[T]) -> T {
         objs[self.next_max(objs.len() as i32) as usize]
     }
@@ -300,6 +300,16 @@ mod tests {
         assert_next_stream(i32::MIN, &GOLDEN_I32_MIN);
     }
 
+    /// Cross-file oracle pin (audit a18-pa3-9): `particles.rs`'s hand-traced
+    /// `S42`/`S1` prefixes must stay byte-identical to the golden arrays here,
+    /// so a typo in either copy fails a test instead of silently re-basing
+    /// every hand-traced dust draw.
+    #[test]
+    fn the_particle_oracle_prefix_matches_the_golden_arrays() {
+        assert_eq!(crate::particles::tests::S42, GOLDEN_42[..10]);
+        assert_eq!(crate::particles::tests::S1, GOLDEN_1[..10]);
+    }
+
     /// `NextDouble()` is `Sample()`, compared by exact bit pattern so the
     /// `4.656612875245797e-10` scale cannot drift.
     #[test]
@@ -329,7 +339,7 @@ mod tests {
         }
     }
 
-    /// `Next(min, max)` truncation (`UnifiedRandom.cs:129`).
+    /// `Next(min, max)` truncation (`UnifiedRandom.cs:130`).
     #[test]
     fn golden_next_range() {
         let expected: [i32; 32] = [
@@ -342,7 +352,7 @@ mod tests {
         }
     }
 
-    /// `Next(max)` (`UnifiedRandom.cs:140`).
+    /// `Next(max)` (`UnifiedRandom.cs:141`).
     #[test]
     fn golden_next_max() {
         let expected: [i32; 32] = [
@@ -355,7 +365,7 @@ mod tests {
         }
     }
 
-    /// `NextBytes` (`UnifiedRandom.cs:154-157`).
+    /// `NextBytes` (`UnifiedRandom.cs:155-158`).
     #[test]
     fn golden_next_bytes() {
         let expected = [
@@ -368,7 +378,7 @@ mod tests {
     }
 
     /// `Peek` returns the next raw difference without advancing
-    /// (`UnifiedRandom.cs:90-103`).
+    /// (`UnifiedRandom.cs:91-104`).
     #[test]
     fn golden_peek() {
         let mut r = UnifiedRandom::new(42);
@@ -376,7 +386,7 @@ mod tests {
         assert_eq!(r.next(), 1434747710);
     }
 
-    /// `Utils.NextFromList` (`Utils.cs:1213-1216`) draws `Next(len)`.
+    /// `Utils.NextFromList` (`Utils.cs:1240-1243`) draws `Next(len)`.
     #[test]
     fn next_from_slice_matches_next_max_indexing() {
         let objs = [10, 20, 30, 40, 50];
@@ -388,8 +398,8 @@ mod tests {
         }
     }
 
-    /// The `max - min > int.MaxValue` branch (`UnifiedRandom.cs:131`) that goes
-    /// through `GetSampleForLargeRange` (`:110-118`).
+    /// The `max - min > int.MaxValue` branch (`UnifiedRandom.cs:132`) that goes
+    /// through `GetSampleForLargeRange` (`:111-119`).
     #[test]
     fn golden_next_large_range() {
         let expected: [i32; 16] = [
@@ -420,7 +430,7 @@ mod tests {
         }
     }
 
-    /// `Utils.NextFloat` = `(float)NextDouble()` (`Utils.cs:1200`), pinned by
+    /// `Utils.NextFloat` = `(float)NextDouble()` (`Utils.cs:1227`), pinned by
     /// f32 bit pattern so the C# float cast rounding is exact.
     #[test]
     fn golden_next_float_bits() {
@@ -436,7 +446,7 @@ mod tests {
     }
 
     /// `Utils.NextFloatDirection` = `(float)NextDouble() * 2f - 1f`
-    /// (`Utils.cs:1205`).
+    /// (`Utils.cs:1232`).
     #[test]
     fn golden_next_float_direction_bits() {
         let expected: [u32; 16] = [
@@ -456,7 +466,7 @@ mod tests {
 
     /// Faithful C# detail: `Next(min, max)` draws from `Sample()` even when the
     /// range is empty (`min == max` → `Sample() * 0 + min`,
-    /// `UnifiedRandom.cs:126-129`), so the next `Next()` is the *second* raw
+    /// `UnifiedRandom.cs:127-130`), so the next `Next()` is the *second* raw
     /// draw, not the first.
     #[test]
     fn golden_empty_range_still_draws() {

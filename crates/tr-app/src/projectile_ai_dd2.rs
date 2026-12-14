@@ -13,23 +13,23 @@
 //!   `:7419-7432`).
 //! - aiStyle 144: `AI_144_DD2Pet` `:70038-70324` (the 701/702/703 row
 //!   `:7433-7446`, the 764 row `:7866-7878`, the 1050 row `:9953-9966`).
-//! - aiStyle 145: `AI_145_BookStaffStorm` `:70326-70468` (the 704 row
+//! - aiStyle 145: `AI_145_BookStaffStorm` `:71410-71562` (the 704 row
 //!   `:7447-7460`).
-//! - aiStyle 146: `AI_146_DD2Victory` `:53960-53962` — an EMPTY C# body
+//! - aiStyle 146: `AI_146_DD2Victory` `:54890-54892` — an EMPTY C# body
 //!   (the 713 row `:7560-7571`); the port keeps the arm a documented no-op.
-//! - aiStyle 148: `AI_148_StarSpawner` `:53094-53128` (the 720 row
+//! - aiStyle 148: `AI_148_StarSpawner` `:54010-54044` (the 720 row
 //!   `:7617-7625`) + `Star.StarFall`/`Star.Fall` (`Star.cs`) + the spawned
-//!   FallingStar 12's row (`Projectile.cs:924-938`).
+//!   FallingStar 12's row (`Projectile.cs:939-953`).
 //!
 //! RNG contract (the `UpdateProjectiles` stream, `Main.cs:17775-17777`):
 //! every EXPLICIT `Main.rand` draw at the call sites stays, in the C#'s
 //! order; the `Dust.NewDust*` internal rolls go with the dust pool (the
 //! `projectile_ai_misc` precedent). The `Gore.NewGoreDirect` internal kicks
 //! DO stay — `Next(10, 31)` on Y first, then `Next(-20, 21)` on X
-//! (`Gore.cs:1327-1328`, the LEAD-REVIEW G3 standard). `NextVector2Square`
-//! is 2 `NextDouble` draws (`Utils.cs:1251-1254`, the
+//! (`Gore.cs:1401-1402`, the LEAD-REVIEW G3 standard). `NextVector2Square`
+//! is 2 `NextDouble` draws (`Utils.cs:1278-1281`, the
 //! `npc_ai_frost_boss_b` census convention); `Utils.SelectRandom` is one
-//! `Next(choices.Length)` (`Utils.cs:2459-2462`).
+//! `Next(choices.Length)` (`Utils.cs:2620-2623`).
 //!
 //! Recorded folds (docs/ANALYSIS.md "The W4-d15 DD2 slice"):
 //! - the tracked sounds (`AI_143`'s `DD2_GhastlyGlaiveImpactGhost`
@@ -63,9 +63,10 @@
 //!   machine IS ported (`star_field::StarField::star_fall` picks the
 //!   nearest star, sets `falling`, rolls both values; `render/sky.rs`
 //!   already draws the trail and `world_sim/projectiles.rs` drains
-//!   `Projectiles::take_starfall()`), but the producer is unwired — the
-//!   148 arm still inlines the two rolls as the census and `pending_starfall`
-//!   has no setter — so the visual fall stays a skip until that wire lands.
+//!   `Projectiles::take_starfall()`). The 148 arm now parks the spawner's
+//!   world X on `Dd2Tick::starfall`; the dispatch stores it and the drain
+//!   runs `star_fall`, so the two rolls keep their C# order there
+//!   (`a17-star-01-1`).
 //!   The one-shot gate keeps the C#'s `Main.netMode != 2` form as
 //!   single-player true.
 //! - `AI_142`'s `player.heldProj` write rides the mutable player channel
@@ -163,8 +164,12 @@ pub(crate) struct Dd2Tick {
     pub shots: Vec<Dd2Shot>,
     /// `player.reuseDelay = 2` (`:69966`) — the pass converts to seconds.
     pub reuse_delay: Option<i32>,
-    /// `player.heldProj = base.whoAmI` (`:69822`) — the slot index.
+    /// `player.heldProj = base.whoAmI` (`:69822`) - the slot index.
     pub held_proj: Option<i32>,
+    /// `Star.StarFall(position.X)` (`:54023`) - the spawner parks the world X
+    /// and the world-sim drain resolves it (`Projectiles::pending_starfall`),
+    /// so `Star.Fall`'s two rolls stay in `StarField::star_fall`.
+    pub starfall: Option<f32>,
 }
 
 /// One queued 1050 shake-tick effect request — the
@@ -208,7 +213,7 @@ fn direction_to(origin: Vec2, target: Vec2) -> Vec2 {
 /// `:69865`), then the `Next(3)` gate (`:69871`) and the taken branch's
 /// TWO floats (scale `:69876` + fadeIn `:69877`). The 708's sub-shot arm
 /// (`:69907-69925`) draws `NextVector2Square(-0.2, 0.2)` = 2 `NextDouble`
-/// (`Utils.cs:1251-1254`) THEN `Next(4)` (`:69923`) — the switch
+/// (`Utils.cs:1278-1281`) THEN `Next(4)` (`:69923`) — the switch
 /// overwrite (`:69911-69922`) keeps the draws spent; the two dust gates
 /// (`k = 0, 2`, `:69926`) roll `Next(6)` each and the taken branch one
 /// `NextFloat` (`:69948`) + one `Next(3)` (`:69954`). The dust bodies
@@ -434,14 +439,18 @@ pub(crate) fn ai_monk_staff_t1_explosion(p: &mut Projectile, world: &World, rng:
     }
 }
 
-/// `CreateImpactExplosion_SleepyOctopod` (`Projectile.cs:69680-69731`) —
+/// `CreateImpactExplosion_SleepyOctopod` (`Projectile.cs:70752-70803`) —
 /// the tile walk as the DRAW CENSUS: `num = 3f` (the velocity.X kick
 /// scale), `num2 = 4` (the dust layer), `num3 = 0.75f` (the scale pin).
 /// Per qualifying tile: the dust amount × multiplier, then that many
-/// `KillTile_MakeTileDust` bodies (each one `NextFloat` velocity.Y scale,
-/// `:69709`; the X kick `:69710` rolls its own `NextFloat`), then
-/// `num2 >= 2`'s second row of amount−1 (one `NextFloat` each, `:69720`;
-/// the X kick `:69721` is fixed — no draw). `KillTile_GetTileDustAmount`
+/// `KillTile_MakeTileDust` bodies — each body's `genRand` type draws first
+/// (`kill_tile_make_tile_dust_draws` in the misc module, shared
+/// with the ground explosion: the same gate, `WorldGen.cs:66687`, so the
+/// 2/23/25/37/58/76/109/204/370/477/478/492/641/661/684 `Next(2)` and the
+/// 385/633 rows), then one `NextFloat` velocity.Y scale (`:70781`; the X
+/// kick `:70782` rolls its own `NextFloat`) — then `num2 >= 2`'s second row
+/// of amount−1 (the same type draws, then one `NextFloat` each, `:70792`;
+/// the X kick `:70793` is fixed — no draw). `KillTile_GetTileDustAmount`
 /// rides the misc module's port (`WorldGen.cs:66597-66685`).
 fn impact_explosion_sleepy_octopod(
     _p: &Projectile,
@@ -458,11 +467,11 @@ fn impact_explosion_sleepy_octopod(
     let mut caused_shockwaves = false;
     for i in x0..=x1 {
         for j in y0..=y1 {
-            // `:69690-69693` — the radius gate against the tile CORNER.
+            // `:70762-70765` — the radius gate against the tile CORNER.
             if origin.distance(Vec2::new(i as f32 * 16.0, j as f32 * 16.0)) > explosion_range {
                 continue;
             }
-            // `:69694-69703` — the exposed full-solid gate (the
+            // `:70766-70775` — the exposed full-solid gate (the
             // create_ground_explosion shape).
             let Some(t) = world.tile(i, j) else { continue };
             let solid = tr_core::tiledata::TILE_SOLID.has(t.kind);
@@ -479,18 +488,22 @@ fn impact_explosion_sleepy_octopod(
             if above_full_solid {
                 continue;
             }
-            // `:69704-69713` — the first dust row: TWO NextFloats each
-            // (the Y scale `:69709` + the X kick's `0.3+0.7*NextFloat`
-            // `:69710`).
+            // `:70776-70785` — the first dust row: each body's
+            // `KillTile_MakeTileDust` type draws (`:70779`), then TWO
+            // NextFloats (the Y scale `:70781` + the X kick's
+            // `0.3+0.7*NextFloat` `:70782`).
             let amount = crate::projectile_ai_misc::kill_tile_dust_amount_fail(t.kind, t.frame_x)
                 * dust_amount_multiplier;
             for _ in 0..amount {
+                crate::projectile_ai_misc::kill_tile_make_tile_dust_draws(t.kind, rng);
                 let _ = rng.next_float();
                 let _ = rng.next_float();
             }
-            // `:69714-69724` — num2 = 4 >= 2: the second row, amount−1
-            // dusts with ONE NextFloat each (`:69720`).
+            // `:70786-70796` — num2 = 4 >= 2: the second row, amount−1
+            // dusts, each with its `KillTile_MakeTileDust` type draws
+            // (`:70790`) then ONE NextFloat (`:70792`).
             for _ in 0..(amount - 1) {
+                crate::projectile_ai_misc::kill_tile_make_tile_dust_draws(t.kind, rng);
                 let _ = rng.next_float();
             }
             if amount > 0 {
@@ -878,7 +891,7 @@ pub(crate) fn ai_dd2_pet(
     }
 }
 
-/// `AI_145_BookStaffStorm` (`Projectile.cs:70326-70468`) — the Tome of
+/// `AI_145_BookStaffStorm` (`Projectile.cs:71410-71562`) — the Tome of
 /// Infinite Wisdom's twister 704. The 300-tick age (the `localAI[0] >=
 /// 16` fast-forward jumps it to 285), the solid/wet column probe's
 /// ±2/±4 velocity steps (clamped ±16), the < 270 swirl dust (3 explicit
@@ -886,7 +899,7 @@ pub(crate) fn ai_dd2_pet(
 /// draws) and the three gore gates (1-in-5, 1-in-7, 1-in-7 — each taken
 /// branch: `NextVector2Square(0,1)` = 2 doubles, one float,
 /// `SelectRandom` = one `Next(3)`, then the `NewGore` kicks `Next(10,31)`
-/// Y-first + `Next(-20,21)` X, `Gore.cs:1327-1328`).
+/// Y-first + `Next(-20,21)` X, `Gore.cs:1401-1402`).
 ///
 /// The tracked twister loop + its volume ramp (`:70329-70343`) fold to
 /// the inert `SlotId.Invalid` latch (the 143 precedent); the
@@ -987,10 +1000,10 @@ pub(crate) fn ai_book_staff_storm(p: &mut Projectile, world: &World, rng: &mut d
 /// One `Gore.NewGoreDirect(TopLeft + NextVector2Square(0,1)*Size,
 /// (vel.x*1.5, −NextFloat()*16), SelectRandom(rand, 1007, 1008, 1008))`
 /// draw row (`Projectile.cs:70444`/`:70454`/`:70463`): the position pair
-/// (2 `NextDouble`, `Utils.cs:1251-1254`), the velocity float, the
-/// `SelectRandom` `Next(3)` (`Utils.cs:2459-2462`), then the `NewGore`
+/// (2 `NextDouble`, `Utils.cs:1278-1281`), the velocity float, the
+/// `SelectRandom` `Next(3)` (`Utils.cs:2620-2623`), then the `NewGore`
 /// internal kicks — Y first `Next(10,31)`, X `Next(-20,21)`
-/// (`Gore.cs:1327-1328`, the G3 standard). The gore body + the
+/// (`Gore.cs:1401-1402`, the G3 standard). The gore body + the
 /// timeLeft/alpha writes are the pool skip.
 fn gore_1007_1008(rng: &mut dyn DropRng) {
     let _ = rng.next_double(); // the position X
@@ -1001,17 +1014,17 @@ fn gore_1007_1008(rng: &mut dyn DropRng) {
     let _ = rng.next_range(-20, 21); // the NewGore X kick
 }
 
-/// `AI_146_DD2Victory` (`Projectile.cs:53960-53962`) — an EMPTY C# body:
+/// `AI_146_DD2Victory` (`Projectile.cs:54890-54892`) — an EMPTY C# body:
 /// the DD2 victory banner 713 (`:7560-7571`) drifts on its spawn velocity
 /// until the 900-tick life drains. The port keeps the arm a documented
 /// no-op (the dispatch's free integrate is the whole behaviour); the fn
 /// exists so the census pin sees a live arm and the mapping stays
 /// discoverable.
 pub(crate) fn ai_dd2_victory(_p: &mut Projectile) {
-    // `:53960-53962` — `{ }`. No state writes, no draws.
+    // `:54890-54892` — `{ }`. No state writes, no draws.
 }
 
-/// `AI_148_StarSpawner` (`Projectile.cs:53094-53128`) — the falling-star
+/// `AI_148_StarSpawner` (`Projectile.cs:54010-54044`) — the falling-star
 /// spawner 720 (the natural starfall, `WorldGen.cs:71828-71856`). Daylight
 /// kills (non-remix); the age climbs by `Main.dayRate`; the one-shot
 /// `localAI[0]` latch rolls the BACKGROUND-star fall census when the
@@ -1025,10 +1038,10 @@ pub(crate) fn ai_dd2_victory(_p: &mut Projectile) {
 /// non-falling background star and `Star.Fall()` (`:160-169`) rolls
 /// `Next(700,1001)` then `Next(-400,401)` — the machine exists
 /// (`star_field::StarField::star_fall` picks, sets `falling`, rolls both;
-/// `render/sky.rs:1644-1659` draws the trail), but the request producer is
-/// still unwired (`Projectiles::pending_starfall` has no setter), so the
-/// draws stay on the stream as the census and the visual fall is the
-/// recorded skip. The pick itself draws nothing; the
+/// `render/sky.rs:1644-1659` draws the trail). The arm parks the world X on
+/// `Dd2Tick::starfall`; the dispatch stores it in `Projectiles::pending_starfall`
+/// and the world-sim drain calls `star_fall` (a17-star-01-1), so this arm
+/// draws nothing itself. The pick itself draws nothing; the
 /// no-star case (an empty sky) draws nothing either — the port's sky
 /// always carries stars (`make_stars` seeds 200-400), so the census
 /// folds the found-star branch. `Star.Fall`'s secret-seed gate
@@ -1041,7 +1054,7 @@ pub(crate) fn ai_star_spawner(
     o: &Dd2Owner,
     world: &World,
     local_owner: u8,
-    rng: &mut dyn DropRng,
+    _rng: &mut dyn DropRng,
 ) -> Dd2Tick {
     let mut tick = Dd2Tick::default();
     // `:53096-53100` — daylight kills (the remix world keeps flying).
@@ -1052,19 +1065,16 @@ pub(crate) fn ai_star_spawner(
     }
     // `:53101` — the day-rate age climb.
     p.ai[0] += world.day_rate() as f32;
-    // `:53102-53109` — the one-shot background-star fall census.
+    // `:53102-53109` — the one-shot background-star fall request. The C#
+    // calls `Star.StarFall(position.X)` here; the port parks the world X on
+    // the tick and the world-sim pass resolves it through the same
+    // `UpdateProjectiles` stream (the `pending_starfall` seam), so
+    // `Star.Fall`'s two rolls stay in `star_field::StarField::star_fall`
+    // (`a17-star-01-1`).
     if p.local_ai[0] == 0.0 {
         p.local_ai[0] = 1.0;
         if (o.player_pos.y as f64) < world.world_surface * 16.0 {
-            // `Star.Fall` (`Star.cs:162-168`) — the secret-seed gate:
-            // `!WorldGen.SecretSeed.anySecretSeedIsActive` is
-            // `activeSecretSeedCount > 0` (`WorldGen.cs:425/429`), i.e. the
-            // 37 micro-seed flags — NOT the nine classic serialized flags
-            // (`seeds.sum()`).
-            if tr_core::seeds::active_secret_seed_count(world.micro_seeds) == 0 {
-                let _ = rng.next_range(700, 1001); // the fallSpeed.Y roll
-                let _ = rng.next_range(-400, 401); // the fallSpeed.X roll
-            }
+            tick.starfall = Some(p.pos.x);
         }
     }
     // `:53110-53113` — the owner + 180-age gate.
@@ -1093,7 +1103,7 @@ pub(crate) fn ai_star_spawner(
     // — the C# passes base.position.X/Y; the dispatch recentres on the
     // row's half-box, so the request pre-adds it) and the kill.
     // `:53126` passes `base.position.X/Y`; `NewProjectile` treats those as a
-    // CENTRE (`:10876-10877`), so the dispatch's later half-box subtraction
+    // CENTRE (`:10943-10944`), so the dispatch's later half-box subtraction
     // (`projectile.rs` aiStyle-148 drain) yields a child centre at
     // `base.position` -- no pre-added half here.
     tick.shots.push(Dd2Shot {
@@ -1216,6 +1226,22 @@ mod tests {
         assert!(p.active);
         assert_eq!(rng.floats, 24 * 2 + 23 + 25 * 2, ":69705-69724 + :69739-69755");
         assert!(rng.ranges.is_empty());
+    }
+
+    /// The same one-tile tick over GRASS (kind 2): the 121 body floats
+    /// hold, and every `KillTile_MakeTileDust` body adds its `Next(2)` type
+    /// pick (`:70779` / `:70790`) — 24 first-row + 23 second-row = 47
+    /// ranges (`WorldGen.cs:68364`, the 2/477 arm).
+    #[test]
+    fn tick_one_over_one_grass_tile_adds_the_make_tile_dust_picks() {
+        let mut w = world();
+        put(&mut w, 102, 62, 2); // grass — amount 3 (the fail table default)
+        let mut p = proj(MONK_STAFF_T1_EXPLOSION);
+        let mut rng = census();
+        ai_monk_staff_t1_explosion(&mut p, &w, &mut rng);
+        assert_eq!(rng.floats, 121, "the dust-body floats are unchanged");
+        assert_eq!(rng.ranges.len(), 24 + 23, "one `Next(2)` per dust body");
+        assert!(rng.ranges.iter().all(|&r| r == (0, 2)), "the type pick");
     }
 
     /// No qualifying tile → `causedShockwaves = false` → BOTH rings:
@@ -1791,7 +1817,7 @@ mod tests {
     }
 
     /// The 713 row is verbatim `SetDefaults` (`Projectile.cs:7560-7571`);
-    /// the AI body is empty (`:53960-53962`) — the arm writes nothing.
+    /// the AI body is empty (`:54890-54892`) — the arm writes nothing.
     #[test]
     fn the_713_row_and_the_empty_body() {
         use crate::projectile::DD2_VICTORY;
@@ -1811,7 +1837,7 @@ mod tests {
     }
 
     /// The 720/12 rows are verbatim `SetDefaults`
-    /// (`Projectile.cs:7617-7625`/`:924-938`).
+    /// (`Projectile.cs:7617-7625`/`:939-953`).
     #[test]
     fn the_starfall_rows_are_verbatim() {
         use crate::projectile::{FALLING_STAR_SPAWNER, NATURAL_FALLING_STAR};
@@ -1847,26 +1873,29 @@ mod tests {
         let tick = ai_star_spawner(&mut p, &o, &w, 0, &mut rng);
         assert!(!p.active, ":53098");
         assert!(tick.shots.is_empty());
+        assert!(tick.starfall.is_none());
         assert!(rng.ranges.is_empty(), "the kill precedes the latch");
-        // Night: the latch fires once, the census draws in order.
+        // Night: the latch fires once and parks the world X for the
+        // Star.Fall drains; the two rolls moved to `StarField::star_fall`.
         w.day_time = false;
         let mut p = proj(FALLING_STAR_SPAWNER);
         let tick = ai_star_spawner(&mut p, &o, &w, 0, &mut rng);
         assert!(p.active);
         assert_eq!(p.local_ai[0], 1.0, ":53104");
         assert_eq!(p.ai[0], w.day_rate() as f32, ":53101");
-        assert_eq!(rng.ranges, vec![(700, 1001), (-400, 401)], "Star.cs:166-167");
+        assert_eq!(tick.starfall, Some(p.pos.x), ":53107 - Star.StarFall");
+        assert!(rng.ranges.is_empty(), "the Fall rolls live in the drain");
         assert!(tick.shots.is_empty(), "under 180");
-        // The second tick: the latch holds, no more draws.
-        let n = rng.ranges.len();
-        ai_star_spawner(&mut p, &o, &w, 0, &mut rng);
-        assert_eq!(rng.ranges.len(), n, ":53102 — the one-shot");
-        // Below the surface: no census at all.
+        // The second tick: the latch holds, no new request.
+        let tick = ai_star_spawner(&mut p, &o, &w, 0, &mut rng);
+        assert!(tick.starfall.is_none(), ":53102 - the one-shot");
+        // Below the surface: no request at all.
         let mut deep_o = o;
         deep_o.player_pos = Vec2::new(1600.0, w.world_surface as f32 * 16.0 + 100.0);
         let mut p2 = proj(FALLING_STAR_SPAWNER);
         let mut rng2 = census();
-        ai_star_spawner(&mut p2, &deep_o, &w, 0, &mut rng2);
+        let tick2 = ai_star_spawner(&mut p2, &deep_o, &w, 0, &mut rng2);
+        assert!(tick2.starfall.is_none(), ":53105");
         assert!(rng2.ranges.is_empty(), ":53105");
         assert_eq!(p2.local_ai[0], 1.0, "the latch still fires");
     }
@@ -1901,7 +1930,7 @@ mod tests {
         assert!((s.vx - -(4.0 * 0.35)).abs() < 1e-4, ":53116-53123");
         assert_eq!(s.vy, 6.0);
         // `:53126` passes `base.position` (the top-left); `NewProjectile`
-        // recentres (`:10876-10877`), which the dispatch mirrors by
+        // recentres (`:10943-10944`), which the dispatch mirrors by
         // subtracting the child's half-box. The raw request therefore stays
         // at the spawner's top-left.
         assert_eq!(s.x, 1600.0);

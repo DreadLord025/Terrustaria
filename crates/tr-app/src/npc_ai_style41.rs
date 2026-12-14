@@ -7,12 +7,12 @@
 //! Bomb 378 (`:13825-13838`: 20x26, damage 120, defense 30, lifeMax 200,
 //! kb 0.5, value 450). `ID/NPCID.cs:11025`/`:11031`/`:11433`.
 //!
-//! **Unwired module (code-only mode, the S1-D-3 aiStyle-28 precedent):**
-//! none of the three kinds has an `NpcKind` yet, so there is no kind arm
-//! to make unreachable — the dispatch claim (`update_rng`'s `41 =>` arm)
-//! lands with the kinds (the S1-D-5 types work). The step is keyed on the
-//! C# type id (`npc_type`), exactly like the arm's `this.type == 177` /
-//! `== 378` branches; the wiring passes `kind.to_u16() as i32`.
+//! **Wired:** all three kinds carry `NpcKind` rows and the live dispatch
+//! (`npc.rs`'s `41 =>` arm) calls [`style41_step`] — Herpling 174, Derpling
+//! 177 (`npc/data.rs`'s kind table) and Chattering Teeth Bomb 378. The step
+//! is keyed on the C# type id (`npc_type`), exactly like the arm's
+//! `this.type == 177` / `== 378` branches; the wiring passes
+//! `kind.cs_id() as i32`.
 //!
 //! ## RNG order (by construction)
 //!
@@ -28,67 +28,83 @@
 //!    `Next(-20, 21)` (`Gore.cs:1327-1328`), then the caller's velocity
 //!    nudges `Next(-10, 11)` ×2 — all in C# order (the gore ENTITY spawn
 //!    stays W4-d55's lane).
-//! 3. the sounds (`:29961` Item14, `:30083` style 29/124) — the port's
-//!    AI arms carry no audio (the `LegacySoundPlayer` pitch jitter draws
-//!    ride the audio pass, `LegacySoundPlayer.cs:613-632`).
+//! 3. the sounds (`NPC.cs:30187` Item14, `:30309` style 29/124) — queued
+//!    on `wants_sound` (`NpcSoundCue::Item14`, `FighterMoan(124)`); the
+//!    sim's drain runs `play_npc_item_cue` / `play_fighter_moan` AFTER
+//!    this tick's AI draws on the `UpdateNPCs` stream, so case 2's
+//!    `Next(3)` (`LegacySoundPlayer.cs:815-821`) and case 29's
+//!    `Next(-10, 11)` (`:1048`) stay in the shared stream.
 //!
-//! The witnesses below replay the cited draws on a cloned stream
-//! (WRITTEN NOT RUN — code-only mode).
+//! The witnesses below replay the cited draws on a cloned stream.
 //!
 //! ## The AI / integration split
 //!
 //! The C# arm's three `return`s (`:29971` explosion, `:29981` arming,
 //! `:30120` no-target) exit `AI()` only — `UpdateNPC` STILL runs the
-//! gravity + collision afterwards (`NPC.cs:90465-90503`). The port folds
+//! gravity + collision afterwards (`NPC.cs:91614-91731`). The port folds
 //! that integration into the family step (the frost-legion shape,
 //! `npc.rs` `update_frost_legion`), so `style41_step` runs `ai_041_body`
 //! (which may return early, exactly like `AI()`) and THEN integrates on
-//! every path — no tick is parked. Gravity 0.3 / maxFallSpeed 10
-//! (`UpdateNPC_UpdateGravity`, `:90880-90881` — NOT the port's generic
-//! `GRAVITY`/`MAX_FALL` 0.4/8, a pre-existing deviation outside this
-//! task), the wet 0.5 slowdown (`Collision_MoveWhileWet`, `:92785-92804`,
-//! `waterMovementSpeed` `:6015`), the ±0.005 f64 X deadband (`:90473`).
-//! `oldVelocity` is captured before the resolve (`:92538`) and
-//! `collideX`/`collideY` latch on a changed axis (`:92597-92604`) — the
-//! next tick's wet bounce reads them. Slopes/platforms stay unported like
-//! every family arm (the axis-separated `collides_rect` stand-in).
+//! every path — no tick is parked. The depth-scaled gravity + fall cap
+//! (`Npc::apply_depth_gravity` — `UpdateNPC_UpdateGravity`,
+//! `NPC.cs:92134-92212`: base 0.3 / maxFallSpeed 10 `:92136-92137`, the
+//! depth factor `:92182-92193`, the wet rows 0.2/7 water, 0.1/4 honey,
+//! 0.15/5.5 shimmer `:92194-92211`; the wet merge reads the stamped
+//! `wet`/`honey_wet`/`shimmer_wet`, but this step stamps only `wet`, so the
+//! gravity merge takes the water row — the per-liquid split is the move's,
+//! below), the per-liquid wet slowdown
+//! (`Collision_MoveWhileWet`, `:94068-94088`: shimmer 0.375 / honey 0.25
+//! / lava+water 0.5 — `NPC.cs:6029-6035`), the ±0.005 f64 X deadband
+//! (`:90473`). `oldVelocity` is captured before the tile clip (`:93821`)
+//! and `collideX`/`collideY` latch on a changed axis (`:93880-93887`/
+//! `:94075-94084`) — the next tick's wet bounce reads them. Slopes stay
+//! unported like every family arm (the `TileCollision` clip + dry/wet
+//! move: `Collision_MoveNormal` `:94006-94009`, `MoveWhileDry`
+//! `:93874-93888`, `MoveWhileWet` `:94068-94088`).
 //!
 //! ## Documented stand-ins
 //!
 //! * `NPC.wet` (`CheckFacetedLiquid`'s faceted cache, `:90474`'s read)
-//!   rides the port's `is_wet` — any water tile overlapping the body
-//!   (the swimmer's stand-in, `npc.rs:13821`); honey/lava/shimmer wet
-//!   are unported, so only the water slowdown applies.
+//!   rides the port's `is_wet` — any liquid tile overlapping the body
+//!   (the swimmer's stand-in, `npc.rs:13821`), so the wet gravity merge
+//!   takes the 0.2/7 water row. The `UpdateCollision` move instead reads
+//!   `npc_ai_slime::wet_collision` (the exact `Collision.WetCollision`
+//!   box) for the honey/shimmer slowdown (`:93828-93845`); lava keeps
+//!   the water 0.5 (`NPC.cs:6029-6031`).
 //! * `Main.player[this.target]` (`:29976`/`:30036-30037`/`:30125`) —
 //!   the C# reads slot 255 (the inactive zero player) before the first
 //!   target pick; the port's one session player stands in on every
 //!   tick. The airborne `target >= 255` return (`:30118`) is kept
 //!   literally.
-//! * `life = -1; HitEffect(); active = false` (`:29966-29968`) rides
-//!   the port's hp-0 death convention (the sim's retain drops it; the
-//!   `HitEffect` gore is the same documented skip).
+//! * `life = -1; HitEffect(); active = false` (`NPC.cs:30190-30195`)
+//!   rides the port's silent-despawn convention (`despawn_timer = 0` +
+//!   `damage_override = Some(0)`, the aiStyle-104 snail shape): no
+//!   `checkDead` runs for an `active = false` body in 1.4.6.2, so the
+//!   retain drops the slot with no loot / coins / bestiary credit / death
+//!   cue; the `HitEffect` gore is the same documented skip.
 //! * The gore ENTITY spawn (`:29954`) is W4-d55's lane — only its RNG
 //!   intake is consumed here (5 argument/nudge draws plus the 2
-//!   `NewGore`-internal draws, 7 per gore); the audio arms stay the
-//!   documented skips (the RNG header); the `netOffset` add/subtract pairs
+//!   `NewGore`-internal draws, 7 per gore); the two sounds are queued on
+//!   `wants_sound` (the RNG header); the `netOffset` add/subtract pairs
 //!   are kept verbatim around the spawns (zero in single-player).
-#![allow(dead_code)] // wiring deferred (code-only mode) — the kinds + dispatch claim are the follow-up
 
-use crate::npc::{is_wet, Npc};
+use crate::npc::{is_wet, Npc, NpcSoundCue, NpcSoundRequest};
 use crate::npc_target::{target_closest, TargetCandidate};
-use crate::player::{collides_rect, Player};
+use crate::player::Player;
 use glam::Vec2;
 use tr_core::particles::{Color, DustPool, SpawnCtx};
-use tr_core::{UnifiedRandom, World, TILE_PX};
+use tr_core::{UnifiedRandom, World};
 
-/// `NPC.gravity` / `maxFallSpeed` for these kinds
-/// (`UpdateNPC_UpdateGravity`, `NPC.cs:90880-90881` — no per-type
-/// override touches 174/177/378).
-const GRAVITY: f32 = 0.3;
-const MAX_FALL: f32 = 10.0;
-/// `NPC.waterMovementSpeed` (`NPC.cs:6015`) — the wet integration's
-/// slowdown (`Collision_MoveWhileWet`, `:92791`).
+/// `NPC.waterMovementSpeed`/`lavaMovementSpeed` (`NPC.cs:6029-6031`) — the
+/// wet integration's water/lava slowdown (`Collision_MoveWhileWet`,
+/// `:94068-94088`; lava falls to this else arm).
 const WATER_SLOWDOWN: f32 = 0.5;
+
+/// `NPC.honeyMovementSpeed` (`NPC.cs:6033`).
+const HONEY_SLOWDOWN: f32 = 0.25;
+
+/// `NPC.shimmerMovementSpeed` (`NPC.cs:6035`).
+const SHIMMER_SLOWDOWN: f32 = 0.375;
 
 /// The C# unchecked `(int)` float cast (ECMA-335 `conv.i4`): NaN and any
 /// out-of-range value (incl. ±inf) become `int.MinValue` on the x86
@@ -155,52 +171,90 @@ pub fn style41_step(
 
     ai_041_body(npc, world, player, npc_type, rng, dust, dust_ctx);
 
-    // The generic post-AI integration (`UpdateNPC`, `NPC.cs:90465-90503`)
-    // — runs even on the AI's early-return paths, exactly like the
-    // vanilla. Gravity + fall cap (`:90465-90472`), the ±0.005 f64 X
-    // deadband (`:90473-90476`), the wet 0.5 slowdown (`:92791`) and the
-    // axis-separated tile resolve (the frost-legion stand-in for
-    // `UpdateCollision`; slopes/platforms unported).
-    npc.vy = (npc.vy + GRAVITY).min(MAX_FALL);
+    // The generic post-AI integration (`UpdateNPC`'s `UpdateCollision`,
+    // `NPC.cs:91731` / `:93805-93852`, after the gravity pass at `:91614`)
+    // — runs even on the AI's early-return paths, exactly like the vanilla.
+    // Gravity + fall cap (`Npc::apply_depth_gravity` — the depth-scaled
+    // 0.3/10 plus the wet 0.2/7 row, `:92134-92212`), the ±0.005 f64 X
+    // deadband (`:90473-90476`), `ApplyTileCollision`'s velocity clip
+    // (`Collision_MoveNormal` → `Collision.TileCollision`, `:94006-94009`)
+    // and the dry/wet move (`Collision_MoveWhileDry` `:93874-93888` /
+    // `Collision_MoveWhileWet` `:94068-94088` — a clipped axis moves at its
+    // full clipped speed, only the free axis is scaled). `WalkDownSlopes`
+    // is the recorded fold (slopes/platforms unported).
+    npc.apply_depth_gravity(world);
     if (npc.vx as f64) < 0.005 && (npc.vx as f64) > -0.005 {
         npc.vx = 0.0;
     }
-    // `Entity.oldVelocity` (`:92538`) — captured before the resolve;
-    // the wet bounce reads it next tick.
+    // `Entity.oldVelocity` (`:93821`) — captured before the clip; the wet
+    // bounce reads it next tick.
     npc.old_vx = npc.vx;
     npc.old_vy = npc.vy;
     npc.collide_x = false;
     npc.collide_y = false;
     let (w, h) = npc.size();
-    let slow = if npc.wet { WATER_SLOWDOWN } else { 1.0 };
-    // `Collision.TileCollision` probes at the FULL velocity (`NPC.cs:92544`)
-    // and `Collision_MoveWhileWet` then moves by `velocity * Slowdown`
-    // (`:92791-92804`): the probe is un-scaled and only the accepted
-    // displacement is halved; a blocked axis zeroes the velocity and
-    // latches the collide flag (this resolve+move stand-in).
-    let probe_x = npc.x + npc.vx;
-    if !collides_rect(world, probe_x, npc.y, w, h) {
-        npc.x += npc.vx * slow;
+    // `Collision.WetCollision` (`Collision.cs:1575-1655`, reached via
+    // `Collision_WaterCollision` `NPC.cs:94346-94358`) at the collision
+    // box: the FIRST liquid cell drives the honey/shimmer latch and the
+    // per-liquid `Slowdown` (`:93828-93845`: shimmer 0.375 / honey 0.25 /
+    // lava and water 0.5 — `NPC.cs:6029-6035`). Lava counts as wet in the
+    // water pass, so it falls to `lavaMovementSpeed` 0.5 (the else arm).
+    let (wet_now, honey_wet, shimmer_wet) =
+        crate::npc_ai_slime::wet_collision(world, npc.x, npc.y, w as i32, h as i32);
+    // `Collision_MoveNormal` (`:94006-94009`): the wall-limited velocity at
+    // the full probe, `fallThrough`/`fall2` false (the style-41 kinds take
+    // the `Collision_DecideFallThroughPlatforms` default).
+    let tc = crate::collision::tile_collision(
+        world,
+        [npc.x, npc.y],
+        [npc.vx, npc.vy],
+        w,
+        h,
+        false,
+        false,
+    );
+    npc.vx = tc.vel[0];
+    npc.vy = tc.vel[1];
+    if wet_now {
+        // `MoveWhileWet` (`:94068-94088`).
+        if tc.up {
+            npc.vy = 0.01;
+        }
+        let slow = if shimmer_wet {
+            SHIMMER_SLOWDOWN
+        } else if honey_wet {
+            HONEY_SLOWDOWN
+        } else {
+            WATER_SLOWDOWN
+        };
+        let mut mx = npc.vx * slow;
+        let mut my = npc.vy * slow;
+        if npc.vx != npc.old_vx {
+            mx = npc.vx;
+            npc.collide_x = true;
+        }
+        if npc.vy != npc.old_vy {
+            my = npc.vy;
+            npc.collide_y = true;
+        }
+        npc.x += mx;
+        npc.y += my;
     } else {
-        npc.vx = 0.0;
-        npc.collide_x = true;
+        // `MoveWhileDry` (`:93874-93888`): the ceiling bump, the collide
+        // flags on the clip, the full-speed integration.
+        if tc.up {
+            npc.vy = 0.01;
+        }
+        if npc.old_vx != npc.vx {
+            npc.collide_x = true;
+        }
+        if npc.old_vy != npc.vy {
+            npc.collide_y = true;
+        }
+        npc.x += npc.vx;
+        npc.y += npc.vy;
     }
-    let probe_y = npc.y + npc.vy;
-    if !collides_rect(world, npc.x, probe_y, w, h) {
-        npc.y += npc.vy * slow;
-        npc.on_ground = false;
-    } else if npc.vy > 0.0 {
-        let ty = ((probe_y + h) / TILE_PX).floor() as i32;
-        npc.y = ty as f32 * TILE_PX - h;
-        npc.vy = 0.0;
-        npc.on_ground = true;
-        npc.collide_y = true;
-    } else if npc.vy < 0.0 {
-        let ty = (probe_y / TILE_PX).floor() as i32;
-        npc.y = (ty + 1) as f32 * TILE_PX;
-        npc.vy = 0.0;
-        npc.collide_y = true;
-    }
+    npc.on_ground = npc.collide_y && npc.vy >= 0.0;
 }
 
 /// The `AI()` aiStyle-41 block (`NPC.cs:29899-30159`). The `return`s
@@ -330,15 +384,28 @@ fn ai_041_body(
                     let _nvx = rng.next_range(-10, 11) as f32 * 0.05;
                     let _nvy = rng.next_range(-10, 11) as f32 * 0.05;
                 }
-                // `:29959-29962` — the == 9 Item14 sound: the audio pass
-                // owns it (the module header).
+                if npc.ai[2] == 9.0 {
+                    // `NPC.cs:30185-30188` — `PlaySound(SoundID.Item14,
+                    // position)`: queued for the sim's drain, which runs
+                    // case 2's one `Next(3)` pitch
+                    // (`LegacySoundPlayer.cs:815-821`) on this tick's
+                    // `UpdateNPCs` stream.
+                    npc.wants_sound.push(NpcSoundRequest {
+                        cue: NpcSoundCue::Item14,
+                        x: npc.x,
+                        y: npc.y,
+                    });
+                }
             }
             if npc.ai[2] == 1.0 {
-                // `:29964-29969` — `life = -1; HitEffect(); active =
-                // false`: the port's hp-0 death convention (the sim's
-                // retain drops `hp <= 0`; `HitEffect`'s gore is the
-                // same documented skip).
-                npc.hp = 0;
+                // `NPC.cs:30190-30195` — `life = -1; HitEffect(); active =
+                // false`: a SILENT removal (C# never calls `checkDead` on
+                // an `active = false` body, so no loot/coins/bestiary
+                // credit/death cue). The timer-0 retain drops the slot
+                // this tick (the aiStyle-104 snail convention); `HitEffect`'s
+                // gore is the same documented skip.
+                npc.despawn_timer = 0;
+                npc.damage_override = Some(0);
             }
             npc.x -= npc.net_offset.x;
             npc.y -= npc.net_offset.y;
@@ -474,8 +541,16 @@ fn ai_041_body(
                 // `:30079-30108` — the Herpling/bomb 4-hop cycle: three
                 // -5/5 hops then the -9/3 big hop.
                 if npc_type == 378 {
-                    // `:30081-30084` — `PlaySound(29, x, y, 124)`: the
-                    // documented audio skip (draw 3).
+                    // `NPC.cs:30307-30310` — `PlaySound(29, (int)position.X,
+                    // (int)position.Y, 124)`: the moan case with style 124 as
+                    // the slot (`LegacySoundPlayer.cs:1008-1050`), queued for
+                    // the sim's drain — its `Next(-10, 11)` pitch
+                    // (`:1048`) lands on this tick's `UpdateNPCs` stream.
+                    npc.wants_sound.push(NpcSoundRequest {
+                        cue: NpcSoundCue::FighterMoan(124),
+                        x: npc.x,
+                        y: npc.y,
+                    });
                 }
                 if npc.ai[1] == 3.0 {
                     npc.vy = -9.0;
@@ -600,6 +675,16 @@ mod tests {
             max_dust_to_draw: 6000,
         }
     }
+
+    /// The dry depth-scaled gravity `Npc::apply_depth_gravity` adds at
+    /// `y` (`UpdateNPC_UpdateGravity`, `NPC.cs:92136-92193`) — the
+    /// arena's rows sit past the depth knee, so this is the flat 0.3.
+    fn dry_gravity(w: &World, y: f32) -> f32 {
+        crate::npc_ai_golem::body_gravity(y, w.width as i32, w.world_surface)
+    }
+
+    /// The wet merge's water row (`NPC.cs:92206-92210`): 0.2, cap 7.
+    const WET_GRAVITY: f32 = 0.2;
 
     /// A stand-in carrier with the kind's `SetDefaults` box — the kinds
     /// have no `NpcKind` yet (the module header); the wiring's kinds
@@ -729,14 +814,15 @@ mod tests {
             n.vx = 0.0;
             n.ai[0] = 0.0;
             let x0 = n.x;
+            let g = dry_gravity(&w, n.y);
             style41_step(&mut n, &w, &player, 174, &mut UnifiedRandom::new(0), &mut DustPool::new(), &permissive_ctx(&w));
             if hop < 3 {
-                assert_eq!(n.vy, -5.0 + GRAVITY, "small hop + gravity");
+                assert_eq!(n.vy, -5.0 + g, "small hop + gravity");
                 assert_eq!(n.ai[0], -120.0);
                 assert_eq!(n.ai[1], (hop + 1) as f32);
                 assert_eq!(n.ai[3], 0.0, "no anchor on the small hops");
             } else {
-                assert_eq!(n.vy, -9.0 + GRAVITY, "big hop + gravity");
+                assert_eq!(n.vy, -9.0 + g, "big hop + gravity");
                 assert_eq!(n.ai[0], -200.0);
                 assert_eq!(n.ai[1], 0.0);
                 assert_eq!(n.ai[3], x0, "the big hop anchors the X");
@@ -758,13 +844,14 @@ mod tests {
             n.vy = 0.0;
             n.vx = 0.0;
             n.ai[0] = 0.0;
+            let g = dry_gravity(&w, n.y);
             style41_step(&mut n, &w, &player, 177, &mut UnifiedRandom::new(0), &mut DustPool::new(), &permissive_ctx(&w));
             if hop < 2 {
-                assert_eq!(n.vy, -7.5 + GRAVITY);
+                assert_eq!(n.vy, -7.5 + g);
                 assert_eq!(n.ai[0], -120.0);
                 assert_eq!(n.ai[1], (hop + 1) as f32);
             } else {
-                assert_eq!(n.vy, -11.5 + GRAVITY);
+                assert_eq!(n.vy, -11.5 + g);
                 assert_eq!(n.ai[0], -200.0);
                 assert_eq!(n.ai[1], 0.0);
             }
@@ -849,13 +936,15 @@ mod tests {
         style41_step(&mut n, &w, &player, 378, &mut UnifiedRandom::new(0), &mut DustPool::new(), &permissive_ctx(&w));
         assert_eq!(n.ai[2], 9.0, "the head decrement ran first");
         assert_eq!(n.x, x0 + 10.0 - 80.0, "20/2 = 10 in, 160/2 = 80 out");
-        // The centring (-67) then the post-return gravity fall (+0.3).
-        assert_eq!(n.y, y0 + 13.0 - 80.0 + GRAVITY);
+        // The centring (-67) then the post-return gravity fall (the
+        // depth-scaled 0.075 at this y).
+        let g1 = dry_gravity(&w, y0 + 13.0 - 80.0);
+        assert_eq!(n.y, y0 + 13.0 - 80.0 + g1);
         assert_eq!(n.size_override, Some((160.0, 160.0)));
         assert!(n.dont_take_damage);
         assert!(n.hp > 0, "tick 1 of the fuse: still alive");
         // Ticks 2..8: the 160-box centring nets zero (+80 -80), so X is
-        // stable; each tick's velocity reset + gravity falls 0.3.
+        // stable; each tick's velocity reset + the depth-scaled gravity.
         let x1 = n.x;
         for _ in 0..7 {
             style41_step(&mut n, &w, &player, 378, &mut UnifiedRandom::new(0), &mut DustPool::new(), &permissive_ctx(&w));
@@ -866,7 +955,10 @@ mod tests {
         // Tick 9: ai[2] 2 → 1, the death fires.
         style41_step(&mut n, &w, &player, 378, &mut UnifiedRandom::new(0), &mut DustPool::new(), &permissive_ctx(&w));
         assert_eq!(n.ai[2], 1.0);
-        assert_eq!(n.hp, 0, "life = -1 / active = false → the hp-0 convention");
+        // `life = -1; active = false` — the silent deactivate: hp keeps
+        // its value, the timer-0 retain drops the slot with no death pass.
+        assert_eq!(n.despawn_timer, 0, "the silent-despawn arm");
+        assert!(n.hp > 0, "the death pass never sees this body");
     }
 
     /// `NPC.cs:29984-30013` — the wet bounce: the collideX quirk SETS
@@ -908,7 +1000,7 @@ mod tests {
         m.old_vy = -3.0; // was rising
         m.vy = 0.0;
         style41_step(&mut m, &w, &player, 174, &mut UnifiedRandom::new(0), &mut DustPool::new(), &permissive_ctx(&w));
-        assert_eq!(m.vy, 5.0 * 0.95 - 0.3 + GRAVITY);
+        assert_eq!(m.vy, 5.0 * 0.95 - 0.3 + WET_GRAVITY);
         // A falling oldVelocity takes the -2 arm instead.
         let mut f = hopper(174, 80.0 * 16.0);
         f.y -= 100.0;
@@ -918,7 +1010,7 @@ mod tests {
         f.old_vy = 3.0;
         f.vy = 0.0;
         style41_step(&mut f, &w, &player, 174, &mut UnifiedRandom::new(0), &mut DustPool::new(), &permissive_ctx(&w));
-        assert_eq!(f.vy, -2.0 - 0.3 + GRAVITY, "the falling bounce -2, lift 0.3");
+        assert_eq!(f.vy, -2.0 - 0.3 + WET_GRAVITY, "the falling bounce -2, lift 0.3");
         // The buoyancy cap: a strong rise floors at -4 before gravity.
         let mut c = hopper(174, 80.0 * 16.0);
         c.y -= 100.0;
@@ -926,7 +1018,7 @@ mod tests {
         c.target = 0;
         c.vy = -10.0;
         style41_step(&mut c, &w, &player, 174, &mut UnifiedRandom::new(0), &mut DustPool::new(), &permissive_ctx(&w));
-        assert_eq!(c.vy, -4.0 + GRAVITY, "the -4 cap");
+        assert_eq!(c.vy, -4.0 + WET_GRAVITY, "the -4 cap");
         // The Derpling never runs the wet block.
         let mut d = hopper(177, 80.0 * 16.0);
         d.y -= 100.0;
@@ -937,7 +1029,7 @@ mod tests {
         d.vy = -10.0;
         style41_step(&mut d, &w, &player, 177, &mut UnifiedRandom::new(0), &mut DustPool::new(), &permissive_ctx(&w));
         assert_eq!(d.facing, 1, "177 is excluded from the wet bounce");
-        assert_eq!(d.vy, -10.0 + GRAVITY, "no buoyancy for the Derpling");
+        assert_eq!(d.vy, -10.0 + WET_GRAVITY, "no buoyancy for the Derpling");
     }
 
     /// `NPC.cs:30116-30158` — the airborne steer: the 3 cap (Herpling)
@@ -991,9 +1083,10 @@ mod tests {
         t.target = 255;
         t.vy = -5.0;
         t.vx = 1.0;
+        let gt = dry_gravity(&w, t.y);
         style41_step(&mut t, &w, &player, 174, &mut UnifiedRandom::new(0), &mut DustPool::new(), &permissive_ctx(&w));
         assert_eq!(t.vx, 1.0, "no steer without a target");
-        assert_eq!(t.vy, -5.0 + GRAVITY, "the integration still runs");
+        assert_eq!(t.vy, -5.0 + gt, "the integration still runs");
     }
 
     /// `NPC.cs:30122-30134` — the Derpling's above-player hover damp:
@@ -1010,11 +1103,12 @@ mod tests {
         n.vy = -5.0;
         n.vx = 2.0;
         n.facing = 1;
+        let gh = dry_gravity(&w, n.y);
         style41_step(&mut n, &w, &player, 177, &mut UnifiedRandom::new(0), &mut DustPool::new(), &permissive_ctx(&w));
         // vx: ×0.92 = 1.84 (no steer — flag49 blocks it).
         assert_eq!(n.vx, 2.0 * 0.92);
-        // vy: ×0.9 +0.1 = -4.4, then gravity +0.3 = -4.1.
-        assert_eq!(n.vy, -5.0 * 0.9 + 0.1 + GRAVITY);
+        // vy: ×0.9 +0.1 = -4.4, then the depth-scaled gravity = -4.1.
+        assert_eq!(n.vy, -5.0 * 0.9 + 0.1 + gh);
     }
 
     /// `NPC.cs:30110-30113` — the windup frame hint: ai[0] in [-30, 0)

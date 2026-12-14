@@ -1,36 +1,51 @@
 //! The Steam Workshop list rows — W4-d83 (research/18b rows 58-60):
 //! `UIWorkshopImportWorldListItem`
-//! (`GameContent/UI/Elements/UIWorkshopImportWorldListItem.cs:14-199`),
+//! (`GameContent/UI/Elements/UIWorkshopImportWorldListItem.cs:15-207`),
 //! `UIWorkshopPublishResourcePackListItem`
-//! (`UIWorkshopPublishResourcePackListItem.cs:13-216`) and
-//! `UIWorkshopPublishWorldListItem` (`UIWorkshopPublishWorldListItem.cs`).
+//! (`UIWorkshopPublishResourcePackListItem.cs:13-221`) and
+//! `UIWorkshopPublishWorldListItem`
+//! (`UIWorkshopPublishWorldListItem.cs:12-149`).
 //! The port carries the colour state machines, the info-panel layout walks
 //! and the click gates; the SocialAPI/Workshop calls, the rejection menu
 //! and the virtual keyboard are the caller's seams (the keyboard itself is
-//! `keyboard.rs`).
+//! `keyboard.rs`). The live screens (`ui/workshop_publish.rs::publish_row` /
+//! `import_row`) call this file's `row_card` and `info_layout` walks, so the
+//! layout is single-sourced here (a11-wrow-01-1/-4).
 
 use super::char_creation::lerp_rgb;
 use super::color;
 
-/// The shared rest pair (`UIWorkshopImportWorldListItem.cs:80-84`,
+/// The shared rest pair (`UIWorkshopImportWorldListItem.cs:81-85`,
 /// `UIWorkshopPublishResourcePackListItem.cs:114-123`):
 /// bg `(63,82,151)*0.7`, border `(89,116,213)*0.7` — XNA truncation.
 pub const REST_BG: [u8; 4] = [44, 57, 105, 178];
 pub const REST_BORDER: [u8; 4] = [62, 81, 149, 178];
-/// The shared hover pair (`:74-78`, `:103-106`): opaque
+/// The shared hover pair (`:75-79`, `:103-106`): opaque
 /// `(73,94,171)` / `(89,116,213)`.
 pub const HOVER_BG: [u8; 4] = [73, 94, 171, 255];
 pub const HOVER_BORDER: [u8; 4] = [89, 116, 213, 255];
 
+/// Row `index`'s card rect — the `InitializeAppearance` box the C# sets
+/// before `DrawSelf`: 82 px tall at an 87 px pitch
+/// (`UIWorkshopPublishResourcePackListItem.cs:95-101`,
+/// `UIWorkshopPublishWorldListItem.cs:54-60`) or 96 px at 101 for the import
+/// row (`UIWorkshopImportWorldListItem.cs:67-73`), `SetPadding(6)`. The live
+/// rows call this (`workshop_publish.rs::publish_row`/`import_row`); the
+/// icon / play / badge / label anchors stay in the caller because their sizes
+/// come from the measured sheets.
+pub fn row_card(row_rect: [f32; 4], index: usize, height: f32, pitch: f32) -> [f32; 4] {
+    [row_rect[0], row_rect[1] + index as f32 * pitch, row_rect[2], height]
+}
+
 /// `UIWorkshopImportWorldListItem`
-/// (`UIWorkshopImportWorldListItem.cs:14-199`), research/18b row 58
+/// (`UIWorkshopImportWorldListItem.cs:15-207`), research/18b row 58
 /// (W4-d83): the downloaded-world import row. 96 px tall, padding 6
-/// (`:66-72`); the import click opens the rename keyboard only for a valid
-/// world (`:96-105`), the label shows `UI.Import` only while the play
-/// button is hovered (`:86-94`).
+/// (`:67-73`); the import click opens the rename keyboard only for a valid
+/// world (`:97-106`), the label shows `UI.Import` only while the play
+/// button is hovered (`:87-95`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct WorkshopImportWorldRow {
-    /// `_orderInList` (`:26`) — `CompareTo`'s key (`:123-130`).
+    /// `_orderInList` (`:27`) — `CompareTo`'s key (`:124-130`).
     pub order_in_list: i32,
     /// `BackgroundColor` — starts [`REST_BG`].
     pub background_color: [u8; 4],
@@ -41,9 +56,9 @@ pub struct WorkshopImportWorldRow {
 }
 
 impl WorkshopImportWorldRow {
-    /// The ctor's appearance half (`:30-57`, `:66-72`): rest colours, no
+    /// The ctor's appearance half (`:31-58`, `:67-73`): rest colours, no
     /// label; the world icon sits at Left 4, the play button at Left 4
-    /// VAlign 1, the label at Left 28 (4+24) Top -3 VAlign 1 (`:38-54`).
+    /// VAlign 1, the label at Left 28 (4+24) Top -3 VAlign 1 (`:38-56`).
     pub fn new(order_in_list: i32) -> Self {
         Self {
             order_in_list,
@@ -53,7 +68,7 @@ impl WorkshopImportWorldRow {
         }
     }
 
-    /// `MouseOver`/`MouseOut` (`:132-142`).
+    /// `MouseOver`/`MouseOut` (`:133-143`).
     pub fn mouse_over(&mut self) {
         self.background_color = HOVER_BG;
         self.border_color = HOVER_BORDER;
@@ -64,7 +79,7 @@ impl WorkshopImportWorldRow {
         self.border_color = REST_BORDER;
     }
 
-    /// `PlayMouseOver`/`ButtonMouseOut` (`:86-94`): the label swap.
+    /// `PlayMouseOver`/`ButtonMouseOut` (`:87-95`): the label swap.
     pub fn button_mouse_over(&mut self) {
         self.label_shown = true;
     }
@@ -73,7 +88,7 @@ impl WorkshopImportWorldRow {
         self.label_shown = false;
     }
 
-    /// `ImportButtonClick_ImportWorldToLocalFiles`'s gate (`:96-105`):
+    /// `ImportButtonClick_ImportWorldToLocalFiles`'s gate (`:97-106`):
     /// fires only when the listening element **is** the event target and
     /// the world data is valid — then `PlaySound(10)` + the rename keyboard
     /// (`Workshop.EnterNewNameForImportedWorld`, allowEmpty, max 27).
@@ -82,13 +97,13 @@ impl WorkshopImportWorldRow {
         listening_is_target && data_valid
     }
 
-    /// `OnFinishedSettingName` (`:107-114`): the new display name is
+    /// `OnFinishedSettingName` (`:108-115`): the new display name is
     /// `name.Trim()` before the workshop import call.
     pub fn finished_name(name: &str) -> String {
         name.trim().to_string()
     }
 
-    /// The name row's text + colour (`:157-163`): a valid world draws its
+    /// The name row's text + colour (`:158-165`): a valid world draws its
     /// cropped name in White; an invalid one greys it and prefixes
     /// `"(" + StatusID.Search.GetName(LoadStatus) + ") "` — the status name
     /// is the caller's lookup (the port's `LoadStatus` ids are unported).
@@ -103,13 +118,13 @@ impl WorkshopImportWorldRow {
         }
     }
 
-    /// The `DrawSelf` info-panel walk (`:151-198`). `icon_right` is
-    /// `num = worldIcon.X + Width` (`:156`), `icon_y` the icon's Y (the
-    /// name anchors 2 px above it, `:166`), `inner` the card's inner
+    /// The `DrawSelf` info-panel walk (`:152-206`). `icon_right` is
+    /// `num = worldIcon.X + Width` (`:157`), `icon_y` the icon's Y (the
+    /// name anchors 2 px above it, `:168`), `inner` the card's inner
     /// dimensions. Returns the three panel rects (difficulty 100 px,
     /// world-size 150/+40 px, creation-date fills the rest) and the name /
     /// divider anchors. The 3-piece panel itself is
-    /// `cards::inner_panel_rects` (the identical `DrawPanel`, `:144-149`).
+    /// `cards::inner_panel_rects` (the identical `DrawPanel`, `:145-149`).
     pub fn info_layout(
         icon_right: f32,
         icon_y: f32,
@@ -118,23 +133,23 @@ impl WorkshopImportWorldRow {
         has_world_size: bool,
         english: bool,
     ) -> ImportInfoLayout {
-        let mut x = icon_right + 6.0; // `:170`
+        let mut x = icon_right + 6.0; // `:172`
         let y = inner[1] + 29.0;
-        let difficulty = [x, y, 100.0, 0.0]; // `:171-172`
-        x += 100.0 + 5.0; // `:178`
+        let difficulty = [x, y, 100.0, 0.0]; // `:172-175`
+        x += 100.0 + 5.0; // `:183`
         let world_size = if has_world_size {
-            let w = if english { 150.0 } else { 190.0 }; // `:181-185` +40
+            let w = if english { 150.0 } else { 190.0 }; // `:186-190` +40
             let r = [x, y, w, 0.0];
-            x += w + 5.0; // `:190`
+            x += w + 5.0; // `:196`
             Some(r)
         } else {
             None
         };
-        let date_w = inner[0] + inner[2] - x; // `:192`
+        let date_w = inner[0] + inner[2] - x; // `:198`
         ImportInfoLayout {
-            name_pos: [icon_right + 6.0, icon_y - 2.0], // `:166`
-            divider_pos: [icon_right, inner[1] + 21.0], // `:169`
-            divider_scale_x: (outer[0] + outer[2] - icon_right) / 8.0, // `:169`
+            name_pos: [icon_right + 6.0, icon_y - 2.0], // `:168`
+            divider_pos: [icon_right, inner[1] + 21.0], // `:171`
+            divider_scale_x: (outer[0] + outer[2] - icon_right) / 8.0, // `:171`
             difficulty,
             world_size,
             date: [x, y, date_w, 0.0],
@@ -142,28 +157,28 @@ impl WorkshopImportWorldRow {
     }
 }
 
-/// The import row's layout outputs (`UIWorkshopImportWorldListItem.cs:151-198`).
+/// The import row's layout outputs (`UIWorkshopImportWorldListItem.cs:152-206`).
 /// Panel heights are placeholders — the 3-piece draw uses the sheet height
 /// (`cards::draw_inner_panel`).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct ImportInfoLayout {
-    /// The world-name anchor (`:166`): `(num + 6, worldIcon.Y - 2)` — the
+    /// The world-name anchor (`:168`): `(num + 6, worldIcon.Y - 2)` — the
     /// caller passes the icon's Y through `name_pos[1]`.
     pub name_pos: [f32; 2],
-    /// The divider's position (`:169`): `(num, inner.Y + 21)`.
+    /// The divider's position (`:171`): `(num, inner.Y + 21)`.
     pub divider_pos: [f32; 2],
-    /// The divider's x-scale (`:169`): `(outer.Right - num) / 8`.
+    /// The divider's x-scale (`:171`): `(outer.Right - num) / 8`.
     pub divider_scale_x: f32,
-    /// The difficulty panel (`:170-172`), 100 px.
+    /// The difficulty panel (`:172-182`), 100 px.
     pub difficulty: [f32; 4],
-    /// The world-size panel (`:179-191`), 150 px (190 non-English) or none.
+    /// The world-size panel (`:184-196`), 150 px (190 non-English) or none.
     pub world_size: Option<[f32; 4]>,
-    /// The creation-date panel (`:192-193`), the remaining inner width.
+    /// The creation-date panel (`:198-205`), the remaining inner width.
     pub date: [f32; 4],
 }
 
 /// `UIWorkshopPublishResourcePackListItem`
-/// (`UIWorkshopPublishResourcePackListItem.cs:13-216`), research/18b row 59
+/// (`UIWorkshopPublishResourcePackListItem.cs:13-221`), research/18b row 59
 /// (W4-d83): the pack publish row. 82 px tall, padding 6 (`:95-101`); a
 /// non-publishable pack (a zip) greys both colour states (`:107-122`) and
 /// its click routes to the rejection menu instead (`:125-147`).
@@ -246,32 +261,32 @@ impl WorkshopPublishPackRow {
         Some(!self.can_publish) // `:133-147`
     }
 
-    /// The `DrawSelf` two-panel walk (`:187-215`): both panels share
-    /// `num2 = (inner.W - 22 - iconArea.W - publishButton.W) / 2` (`:194`),
+    /// The `DrawSelf` two-panel walk (`:187-220`): both panels share
+    /// `num2 = (inner.W - 22 - iconArea.W - publishButton.W) / 2` (`:195`),
     /// the publish button's height, at `y = inner.Y + inner.H - height`
-    /// (`:196`); the second sits `num2 + 5` right (`:205`). The panels are
-    /// 10/10/10/10 **spliced** (`:182-185`, unlike the import row's
-    /// 3-piece). The name draws at `(iconRight + 8, inner.Y + 3)` (`:193`).
+    /// (`:196-197`); the second sits `num2 + 5` right (`:208-210`). The panels
+    /// are 10/10/10/10 **spliced** (`:182-185`, unlike the import row's
+    /// 3-piece). The name draws at `(iconRight + 8, inner.Y + 3)` (`:194`).
     pub fn info_layout(
         inner: [f32; 4],
         icon_area_w: f32,
         publish_button_size: [f32; 2],
     ) -> PackInfoLayout {
         let num = inner[0] + 4.0 + icon_area_w; // the icon area sits Left 4 (`:53`)
-        let panel_w = (inner[2] - 22.0 - icon_area_w - publish_button_size[0]) / 2.0; // `:194`
-        let h = publish_button_size[1]; // `:195`
-        let y = inner[1] + inner[3] - h; // `:196`
+        let panel_w = (inner[2] - 22.0 - icon_area_w - publish_button_size[0]) / 2.0; // `:195`
+        let h = publish_button_size[1]; // `:196`
+        let y = inner[1] + inner[3] - h; // `:197`
         let x = num + 8.0;
         PackInfoLayout {
-            name_pos: [num + 8.0, inner[1] + 3.0], // `:193`
-            author_panel: [x, y, panel_w, h],      // `:197-198`
-            version_panel: [x + panel_w + 5.0, y, panel_w, h], // `:205-207`
+            name_pos: [num + 8.0, inner[1] + 3.0], // `:194`
+            author_panel: [x, y, panel_w, h],      // `:197-199`
+            version_panel: [x + panel_w + 5.0, y, panel_w, h], // `:208-210`
         }
     }
 }
 
 /// The publish-pack row's layout outputs
-/// (`UIWorkshopPublishResourcePackListItem.cs:187-215`).
+/// (`UIWorkshopPublishResourcePackListItem.cs:187-220`).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct PackInfoLayout {
     pub name_pos: [f32; 2],
@@ -282,14 +297,14 @@ pub struct PackInfoLayout {
 }
 
 /// `UIWorkshopPublishWorldListItem`
-/// (`UIWorkshopPublishWorldListItem.cs:11-140`), research/18b row 60
+/// (`UIWorkshopPublishWorldListItem.cs:12-149`), research/18b row 60
 /// (W4-d83): the world publish row. Same 82 px / padding 6 chrome as the
-/// pack row (`:53-59`) but **no** canPublish grey arms (`:61-71` are the
+/// pack row (`:54-60`) but **no** canPublish grey arms (`:62-72` are the
 /// plain shared pairs) and no rejection routing — the click only checks
-/// the target (`:73-79`).
+/// the target (`:74-80`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct WorkshopPublishWorldRow {
-    /// `_orderInList` (`:21`).
+    /// `_orderInList` (`:22`).
     pub order_in_list: i32,
     /// `BackgroundColor`.
     pub background_color: [u8; 4],
@@ -298,7 +313,7 @@ pub struct WorkshopPublishWorldRow {
 }
 
 impl WorkshopPublishWorldRow {
-    /// The ctor's appearance half (`:25-31`, `:53-59`).
+    /// The ctor's appearance half (`:26-46`, `:54-60`).
     pub fn new(order_in_list: i32) -> Self {
         Self {
             order_in_list,
@@ -307,7 +322,7 @@ impl WorkshopPublishWorldRow {
         }
     }
 
-    /// `MouseOver`/`MouseOut` (`:90-100`) — the plain shared pairs.
+    /// `MouseOver`/`MouseOut` (`:91-101`) — the plain shared pairs.
     pub fn mouse_over(&mut self) {
         self.background_color = HOVER_BG;
         self.border_color = HOVER_BORDER;
@@ -318,16 +333,16 @@ impl WorkshopPublishWorldRow {
         self.border_color = REST_BORDER;
     }
 
-    /// `PublishButtonClick` (`:73-79`): only the target check — opens
+    /// `PublishButtonClick` (`:74-80`): only the target check — opens
     /// `WorkshopPublishInfoStateForWorld` (the caller's state push).
     pub fn publish_click(&self, listening_is_target: bool) -> bool {
         listening_is_target
     }
 
-    /// The `DrawSelf` two-panel walk (`:107-139`): like the pack row's
-    /// split, but the panels start at `num + 6` (not +8, `:116`), the
-    /// name anchors at `inner.Y + 3` (`:113`), and the **second** panel
-    /// (world size) grows +40 for non-English cultures (`:127-131`) —
+    /// The `DrawSelf` two-panel walk (`:108-148`): like the pack row's
+    /// split, but the panels start at `num + 6` (not +8, `:119`), the
+    /// name anchors at `inner.Y + 3` (`:116`), and the **second** panel
+    /// (world size) grows +40 for non-English cultures (`:135-137`) —
     /// the first (difficulty) keeps `num2`.
     pub fn info_layout(
         inner: [f32; 4],
@@ -335,22 +350,22 @@ impl WorkshopPublishWorldRow {
         publish_button_size: [f32; 2],
         english: bool,
     ) -> PublishWorldLayout {
-        let num = inner[0] + 4.0 + icon_w; // the icon sits Left 4 (`:33`)
-        let num2 = (inner[2] - 22.0 - icon_w - publish_button_size[0]) / 2.0; // `:114`
-        let h = publish_button_size[1]; // `:115`
-        let y = inner[1] + inner[3] - h; // `:116`
+        let num = inner[0] + 4.0 + icon_w; // the icon sits Left 4 (`:34`)
+        let num2 = (inner[2] - 22.0 - icon_w - publish_button_size[0]) / 2.0; // `:117`
+        let h = publish_button_size[1]; // `:118`
+        let y = inner[1] + inner[3] - h; // `:119`
         let x = num + 6.0;
-        let size_w = if english { num2 } else { num2 + 40.0 }; // `:127-131`
+        let size_w = if english { num2 } else { num2 + 40.0 }; // `:135-137`
         PublishWorldLayout {
-            name_pos: [num + 6.0, inner[1] + 3.0], // `:113`
-            difficulty_panel: [x, y, num2, h],     // `:117-118`
-            size_panel: [x + num2 + 5.0, y, size_w, h], // `:126-132`
+            name_pos: [num + 6.0, inner[1] + 3.0], // `:116`
+            difficulty_panel: [x, y, num2, h],     // `:120-122`
+            size_panel: [x + num2 + 5.0, y, size_w, h], // `:134-139`
         }
     }
 }
 
 /// The publish-world row's layout outputs
-/// (`UIWorkshopPublishWorldListItem.cs:107-139`).
+/// (`UIWorkshopPublishWorldListItem.cs:108-148`).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct PublishWorldLayout {
     pub name_pos: [f32; 2],
@@ -364,7 +379,7 @@ pub struct PublishWorldLayout {
 mod tests {
     use super::*;
 
-    /// The publish-world row (`UIWorkshopPublishWorldListItem.cs:53-139`):
+    /// The publish-world row (`UIWorkshopPublishWorldListItem.cs:54-148`):
     /// plain colour pairs (no grey arms), target-only click, the +6 panel
     /// origin and the second panel's non-English +40.
     #[test]
@@ -385,11 +400,11 @@ mod tests {
         assert_eq!(l.difficulty_panel, [80.0, 79.0, 159.0, 41.0]);
         assert_eq!(l.size_panel, [244.0, 79.0, 159.0, 41.0]);
         let ru = WorkshopPublishWorldRow::info_layout([10.0, 50.0, 500.0, 70.0], 60.0, [100.0, 41.0], false);
-        assert_eq!(ru.size_panel, [244.0, 79.0, 199.0, 41.0], "+40 (`:130`)");
+        assert_eq!(ru.size_panel, [244.0, 79.0, 199.0, 41.0], "+40 (`:137`)");
         assert_eq!(ru.difficulty_panel[2], 159.0, "the first panel keeps num2");
     }
 
-    /// The import row (`UIWorkshopImportWorldListItem.cs:74-105`): the
+    /// The import row (`UIWorkshopImportWorldListItem.cs:75-115`): the
     /// colour swap, the label latch, the valid+target click gate and the
     /// name trim.
     #[test]
@@ -417,7 +432,7 @@ mod tests {
         assert_eq!(c, [128, 128, 128, 255]);
     }
 
-    /// The import layout walk (`:170-197`): 100 px difficulty, 150/190 px
+    /// The import layout walk (`:172-205`): 100 px difficulty, 150/190 px
     /// size (culture gate), the date fills the inner remainder; the
     /// divider scales by (outer.Right - num)/8.
     #[test]
@@ -454,7 +469,7 @@ mod tests {
             true,
         );
         assert_eq!(no_size.world_size, None);
-        assert_eq!(no_size.date[0], 211.0, "the date slides left (`:192`)");
+        assert_eq!(no_size.date[0], 211.0, "the date slides left (`:198`)");
     }
 
     /// The publish-pack row (`UIWorkshopPublishResourcePackListItem.cs:103-147`):

@@ -5,6 +5,28 @@
 //! def 10, dmg 45, 20000 HP, kb 0, noGravity + noTileCollide, boss,
 //! value 120000, npcSlots 5).
 //!
+//! **Citations are 1.4.5.8-numbered** (the port's target). The tree on
+//! disk is 1.4.6.2, where the aiStyle-30 block sits 179-186 lines later
+//! (`26584-27202`, drift not constant). Verified 1.4.5.8 → 1.4.6.2
+//! pairs: span `26405-27014` → `26584-27202`; retarget `26407-26410` →
+//! `26586-26589`; aim `26412-26420` → `26591-26601`; dust gate `26460`
+//! → `26641`; twin loop `26466-26475` → `26647-26656`; `vector36`
+//! `26476-26484` → `26657-26667`; day flee `26486-26491` →
+//! `26669-26674`; shot jitter `26636-26637` → `26820-26821`; dash
+//! `26645-26663` → `26829-26849`; 40% hand-off `26702-26709` →
+//! `26887-26894`; gore burst `26747-26752` → `26932-26937`; dust burst
+//! `26753-26756` → `26938-26941`; stats `26773-26775` → `26958-26960`;
+//! phase-3 DeathLaser `26890-26906` → `27075-27092`; strafe ladder
+//! `26970-26990` → `27155-27177`; `SetDefaults` 125 `10522-10537` →
+//! `10562-10578`; `IsMechQueenUp` `6868-6883` → `6899-6914`;
+//! `DiscourageDespawn` `7258-7265` → `7292-7299`;
+//! `GetAttackDamage_ForProjectiles` `7052-7055` → `7086-7089`;
+//! `IsItDay` `62825-62832` → `64539-64546`; `Gore.NewGore` kicks
+//! `1327-1328` → `1401-1402`; `noTileCollide` integration
+//! `90494-90498` → `93888-93890`; `oldVelocity` latch `92538-92540` →
+//! `93821-93823`; `NPCID.cs` Retinazer `10927` → `11321`,
+//! TheDestroyerBody `10947` → `11341`.
+//!
 //! **WIRED (S1-D-3-wire-retinazer).** The mislabeled live arm —
 //! `npc.rs::update_retinazer`, a port of the aiStyle-57 MourningWood arm
 //! (`NPC.cs:32761-33043`) running under the Retinazer's kind dispatch
@@ -47,6 +69,13 @@
 //! 4. per-tick spin dust: 2 argument draws `Next(-30, 31) * 0.2`
 //!    plus the 6 `NewDust` internals = 8 (`:26760`), also on the
 //!    transition tick, AFTER the burst.
+//!
+//! The dust counts above assume the pool's ChildSafety gate is OFF
+//! (`DustPool::new`'s `ChildSafety::default`, `particles.rs`). An
+//! ARMED blood pool — type 5 is `DangerousDust` (`ChildSafety.cs:13`,
+//! `Dust.cs:201-220`) — draws `Next(2)` and, on survival,
+//! `NextFloat` + `Next(3)`: 7 or 9 internals per dust, so 184 is the
+//! disarmed/default (non-blood) census, not a universal one.
 //! **NO other draws**: the dashes (`:26645-26701`) roll nothing (unlike
 //! the brief's "dash rolls" — the C# has none), and BOTH phase-3
 //! DeathLaser shots (`:26890-26906`, `:26991-27003`) fire with NO jitter
@@ -64,15 +93,16 @@
 //!   hover, the +0.3x4 shot ladder, the 15 dash, the 9.5/0.175
 //!   approach, the 10 laser, the +1.5 strafe timer).
 //! - `NPC.IsMechQueenUp` (`NPC.cs:6868-6883`) needs an active type 127
-//!   — the port has no such kind (the S1-D-3j precedent), so the
-//!   dispatch passes `mech_queen: None`; the orbit-anchor / 14-speed /
-//!   1200-tick / reflect branches stay ported behind the style31
+//!   with the `mechQueen` latch: the sim stamps
+//!   [`Npc::mech_queen_anchor`] from the latched `NpcKind::SkeletronPrime`
+//!   at each eye's slot turn (a04-s090-1), so the orbit-anchor /
+//!   14-speed / 1200-tick / reflect branches run behind the style31
 //!   module's [`crate::npc_ai_style31::MechQueenAnchor`] seam (shared
 //!   data struct — the anchor maths are identical bar the X sign, see
 //!   `:26481`'s **-150** vs style31's +150).
 //! - `NPC.npcsFoundForCheckActive[135]` (`:26581`, TheDestroyerBody —
 //!   `NPCID.cs:10947`) gates the queen's shot cadence 90 vs 120; the
-//!   env carries it as `destroyer_body_active` (false in the port).
+//!   sim stamps it as [`Npc::destroyer_body_active`] beside the anchor.
 //! - The twin-alive loop (`:26468-26474`) scans the other active
 //!   125/126 slots; the pure fn takes their `timeLeft`s in slot order
 //!   ([`Style30Env::twin_time_lefts`]). `Npc::update_rng` cannot see
@@ -98,12 +128,13 @@
 //!   consumed in C# order (the style-4 dust-only-seam precedent, the
 //!   slots are dropped); the sounds (3 / 15) stay SKIPPED.
 //! - `reflectsProjectiles = false` (`:26485`) / `= true` under the
-//!   Mech Queen (`:26716`): the port has no NPC projectile-reflect
-//!   flag; with no Mech Queen the C# value is constant-false, the
-//!   port's default — a no-op, dropped.
-//! - `HitSound = SoundID.NPCHit4` (`:26775`): the port's hit cues ride
+//!   Mech Queen (`:26899-26902`): [`Npc::reflects_projectiles`] carries
+//!   the spin-arm write; the unconditional `false` is still the slot
+//!   default, so it stays a cited no-op (a04-s090-2).
+//! - `HitSound = SoundID.NPCHit4` (`:26960`): the port's hit cues ride
 //!   the static per-kind table (`npc/data.rs::hit_sound`, S1-E-21a);
-//!   the dynamic phase-3 write is a documented skip.
+//!   the dynamic phase-3 write rides `Npc::hit_sound_override`
+//!   (a04-s090-3).
 //! - `GetAttackDamage_ForProjectiles(20, 19)` / `(25, 23)` / `(18, 17)`
 //!   (`NPC.cs:7052-7055`, `Utils.Remap` over the difficulty): classic
 //!   20 / 25 / 18, expert 19 / 23 / 17 — the env's `expert` bool picks
@@ -183,7 +214,7 @@ fn aim_rotation(npc: &Npc, player: &Player) -> f32 {
     let (w, h) = npc.size();
     let a = npc.x + (w as i32 / 2) as f32 - player.x - (player.width as i32 / 2) as f32;
     let b = npc.y + h - 59.0 - player.y - (player.height as i32 / 2) as f32;
-    let mut num397 = b.atan2(a) + 1.57;
+    let mut num397 = (b as f64).atan2(a as f64) as f32 + 1.57;
     // `:26413-26420` — the ±6.283 wrap (the C#'s truncated 2π).
     if num397 < 0.0 {
         num397 += 6.283;
@@ -223,10 +254,11 @@ fn clamp_dead_band(v: &mut f32) {
 /// (`NPC.cs:26468-26474`, the style-31 sibling at `:27083-27089`): the
 /// OTHER slots passing `is_twin` (active type 125/126 — the caller's
 /// `hp > 0` liveness gate), their `timeLeft`s in SLOT order. The port's
-/// `despawn_timer` -1 "no timer" sentinel reads as an active C# slot's
-/// freshly-set `timeLeft` — the raise loop gates on OUR timer anyway
-/// ([`Style30Env::twin_time_lefts`]), so the sentinel passes through
-/// unchanged and only ever fails the `despawn_timer < t` comparison.
+/// `despawn_timer` -1 "no timer" sentinel is NOT a C# value: every NPC
+/// leaves `SetDefaults` with `timeLeft = activeTime` 750 (`:8582`,
+/// `:6195`) and a `NewNPC`'d twin carries the 937 window
+/// ([`Npc::NEW_NPC_TIME_LEFT`]), so a negative carrier maps to the
+/// window instead of reading as `-2` after the caller's `- 1`.
 pub fn twin_time_left_scan(
     npcs: &[Npc],
     who: usize,
@@ -235,7 +267,13 @@ pub fn twin_time_left_scan(
     npcs.iter()
         .enumerate()
         .filter(|(j, n)| *j != who && is_twin(n))
-        .map(|(_, n)| n.despawn_timer)
+        .map(|(_, n)| {
+            if n.despawn_timer < 0 {
+                Npc::NEW_NPC_TIME_LEFT
+            } else {
+                n.despawn_timer
+            }
+        })
         .collect()
 }
 
@@ -519,7 +557,7 @@ fn ai_body(
                 clamp_dead_band(&mut npc.vx);
                 clamp_dead_band(&mut npc.vy);
             } else {
-                npc.rotation = npc.vy.atan2(npc.vx) - 1.57;
+                npc.rotation = (npc.vy as f64).atan2(npc.vx as f64) as f32 - 1.57;
             }
             // `:26685-26700` — the 70-tick cycle: FOUR dashes, then
             // back to the hover.
@@ -547,8 +585,10 @@ fn ai_body(
         return;
     }
     if npc.ai[0] == 1.0 || npc.ai[0] == 2.0 {
-        // `:26714-26717` — the queen's spin reflects projectiles (no
-        // port flag; the module note).
+        // `:26714-26717` - the queen's spin reflects projectiles.
+        if env.mech_queen.is_some() {
+            npc.reflects_projectiles = true; // `:26899-26902`
+        }
         // `:26718-26733` — the spin ramp: +0.005 up to 0.5 (phase 1),
         // -0.005 down to 0 (phase 2).
         if npc.ai[0] == 1.0 {
@@ -615,9 +655,10 @@ fn ai_body(
         clamp_dead_band(&mut npc.vy);
         return;
     }
-    // `:26773-26775` — phase 3: the HitSound write is a documented skip
-    // (the static cue table); the damage/defense writes ride the
-    // overrides. C# reads the LIVE difficulty-scaled `defDamage`
+    // `:26773-26775` — phase 3: the HitSound write (`:26958-26960`,
+    // SoundID.NPCHit4) rides the phase-conditioned cue override in
+    // `Npc::strike_hit_cue` (a04-s090-3, the Spazmatism shape); the
+    // damage/defense writes ride the overrides. C# reads the LIVE difficulty-scaled `defDamage`
     // (`:18165`,`:18178`; expert doubles 45 → 90) and `defDefense` 10
     // (`NPC.cs:10527-10528`): (int)(defDamage * 1.5), defDefense + 10.
     let def_damage = npc
@@ -687,7 +728,7 @@ fn ai_body(
         cy = npc.y + h * 0.5;
         num422 = pcx - cx;
         num423 = pcy - cy;
-        npc.rotation = num423.atan2(num422) - 1.57;
+        npc.rotation = (num423 as f64).atan2(num422 as f64) as f32 - 1.57;
         // `:26869-26872` — the netMode == 1 return is constant-false
         // (single-player), folded away.
         // `:26873-26889` — the laser timer with the hp ladder.
@@ -778,7 +819,7 @@ fn ai_body(
     cy = npc.y + h * 0.5;
     num432 = pcx - cx;
     num433 = pcy - cy;
-    npc.rotation = num433.atan2(num432) - 1.57;
+    npc.rotation = (num433 as f64).atan2(num432 as f64) as f32 - 1.57;
     // netMode != 1 is constant-true.
     // `:26970-26990` — the laser timer: the fractional hp ladder
     // (+0.5 / +0.75 / +1 / +1.5) and the expert's flat +1.5.
@@ -876,6 +917,10 @@ mod tests {
     /// X then Y `Next(w-4)`/`Next(h-4)`, velocity X then Y
     /// `Next(-20,21)`, `frame.Y Next(3)`, `scale Next(-20,21)` — six draws.
     /// The dimensions pass through the C#'s own `max(_, 5)` clamp.
+    /// **Six internals is the ChildSafety-OFF count** (the scratch pools'
+    /// `DustPool::new`); an ARMED blood pool adds `Next(2)` and, on
+    /// survival, `NextFloat` + `Next(3)` (7 or 9 — `Dust.cs:201-220`,
+    /// type 5 is `DangerousDust`).
     fn witness_dust(rng: &mut UnifiedRandom, width: i32, height: i32) {
         let n2 = width.max(5);
         let n3 = height.max(5);
@@ -930,7 +975,7 @@ mod tests {
         // Re-derive `num397` independently: atan2(y: B, x: A).
         let a = n.x + 50.0 - p.x - 10.0;
         let b = n.y + 110.0 - 59.0 - p.y - 21.0;
-        let mut expect = b.atan2(a) + 1.57;
+        let mut expect = (b as f64).atan2(a as f64) as f32 + 1.57;
         if expect < 0.0 {
             expect += 6.283;
         } else if (expect as f64) > 6.283 {
@@ -1156,7 +1201,7 @@ mod tests {
         n.vy = 0.0;
         retinazer_ai(&mut n, &w, &p, &mut rng, &env(), &mut tr_core::particles::DustPool::new(), &dctx());
         assert_eq!(n.vx, 10.0);
-        assert!((n.rotation - (0.0f32.atan2(10.0) - 1.57)).abs() < 1e-5);
+        assert!((n.rotation - ((0.0f64).atan2(10.0) as f32 - 1.57)).abs() < 1e-5);
         // The 70-tick wrap: dash 4 returns to the hover.
         n.ai = [0.0, 2.0, 69.0, 3.0];
         retinazer_ai(&mut n, &w, &p, &mut rng, &env(), &mut tr_core::particles::DustPool::new(), &dctx());
@@ -1185,10 +1230,11 @@ mod tests {
 
     /// RNG witness, the spin (`:26734-26770`): a plain spin tick draws
     /// the gate + the 2 dust draws; the 100-tick transition into
-    /// ai[0]==2 adds the 52-draw burst BEFORE the per-tick pair; the
+    /// ai[0]==2 adds the 184-draw burst BEFORE the per-tick pair (52 of
+    /// them the argument rolls: 6 gores x 2 + 20 dusts x 2); the
     /// transition into ai[0]==3 zeroes ai[2] and draws no burst.
     #[test]
-    fn s1_d_3_a30_the_spin_burst_draws_fifty_two_then_the_pair() {
+    fn s1_d_3_a30_the_spin_burst_draws_184_then_the_pair() {
         let w = world();
         let p = player(&w);
         let mut n = ret(60.0 * TILE_PX, 60.0 * TILE_PX);
@@ -1284,7 +1330,7 @@ mod tests {
         assert_eq!((sx, sy), (cx + evx * 15.0, cy + evy * 15.0));
         // The rotation snapped to the plain atan2 (:26868), not the
         // preamble's 0.1 turn.
-        assert_eq!(n.rotation, (pcy - cy).atan2(pcx - cx) - 1.57);
+        assert_eq!(n.rotation, ((pcy - cy) as f64).atan2((pcx - cx) as f64) as f32 - 1.57);
     }
 
     /// The 300-tick flip (`:26856-26864`): ai[1]=1, the counters reset,

@@ -64,7 +64,7 @@
 //!   W4-d53 S1-P-i57 (R-244-1) ACTIVATED: [`wet_velocity`] is the integrate-swap
 //!   helper — the `:17612-17655` factor + blocked-axis restore on the
 //!   full-velocity `TileCollision` result, gated by [`update_position_skips`]
-//!   (the `:20435` skip list) + the `:17476` free-move gate + the `:17590` latch
+//!   (the `:20456` skip list) + the `:17476` free-move gate + the `:17590` latch
 //!   / aiStyle-10 exemptions. It is PURE (returns the displacement, no slot
 //!   writes, no draws — RNG-neutral physics, not stream). The 5 swap points
 //!   (kill_step 54 callers / ai_style1_flight / special_arrows bounce / the
@@ -130,12 +130,25 @@ fn wet_drag(post: glam::Vec2, before: glam::Vec2, f: f32) -> glam::Vec2 {
     wet
 }
 
+/// `correctSlopeCollision` (`Projectile.cs:461`) — set from
+/// `Main.projPet[Type]` in `SetDefaults` (`:722`), plus the three explicit
+/// `= true` overrides: 1098 (`:10304`), 1105 (`:10356`), 1123 (`:10568`).
+/// `HandleMovement`'s wet slope post-pass runs only when this is FALSE
+/// (`:17670 if (!correctSlopeCollision)`).
+fn correct_slope_collision(kind: u16) -> bool {
+    crate::projectile::proj_pet(kind) || matches!(kind, 1098 | 1105 | 1123)
+}
+
 /// THE `wet_velocity` helper (S1-P-i57, R-244-1): the integrate-swap vector
 /// for the generic movement funnels — the C# `wetVelocity` local that
 /// `UpdatePosition` (`:20439-20446`) integrates while wet. PURE (no slot
-/// writes, no draws): the per-arm collision stand-ins own the velocity
-/// rewrite, this returns only the displacement.
-/// * dry (`wet_factor` `None`) OR skip-listed (`:20435`, see
+/// writes, no draws): it returns only the displacement. NOTE (a06-x109-5):
+/// the C# `HandleMovement` also assigns `velocity = Collision.TileCollision(...)`
+/// (`:17631`/`:17645`/`:17659`), so after a blocked-axis wet tick the slot's
+/// `velocity` is the POST-collision value; this helper does NOT perform that
+/// field write-back (a `&mut Projectile` signature + the ~51 call-site update
+/// is still owed — see ANALYSIS/a06-x109-5).
+/// * dry (`wet_factor` `None`) OR skip-listed (`:20456`, see
 ///   [`update_position_skips`]) → `p.vel` untouched — byte-identical to the
 ///   pre-port integrate, no probe. The golf/aiStyle-4/latch kinds keep their
 ///   engines and full-velocity movement while wet (the gate exempts them).
@@ -145,14 +158,20 @@ fn wet_drag(post: glam::Vec2, before: glam::Vec2, f: f32) -> glam::Vec2 {
 ///   capture — the recorded one-tick lead, the Lead's RETIRE refine).
 /// * `tileCollide = true` wet → the `:17612-17655` wet arm's VALUE (the d3
 ///   `boulder_movement` reference): FULL-velocity `TileCollision` then
-///   [`wet_drag`] scale + blocked-axis restore.
+///   [`wet_drag`] scale + blocked-axis restore, then the `:17670-17712`
+///   slope post-pass ([`correct_slope_collision`] gate; the slope's
+///   position delta folds into the returned displacement).
 ///
 /// Folds (recorded, ANALYSIS): the `flag6` fall-through pair folds `true`
 /// (the boulder precedent — the per-kind `:17479-17582` switch is the dry
 /// probe stand-ins' own deviation); the `:17590` 440/449/606-ai[1]==1 /
-/// 466/580/640-localAI[1] latch gate and the `:17656-17698` wet slope pass
-/// stay with the dry arms' existing folds; `GetCollisionParams`' per-kind
-/// box overrides fold to the slot box (the boulder precedent). The C# wet
+/// 466/580/640-localAI[1] latch gate stays with the dry arms' existing
+/// fold; `GetCollisionParams`' per-kind box overrides now ride the shared
+/// [`Projectile::collision_params`] table (`:19887`) — the probe collides
+/// `Center - (cw, ch) * resizeAnchor`, not the slot box (a06-x109-3).
+/// The `:17670-17712` wet slope post-pass is
+/// PORTED ([`correct_slope_collision`] + [`crate::collision::slope_collision`],
+/// its position delta folded into the returned displacement). The C# wet
 /// arm's `base.velocity` rewrite is the stand-ins' concern, not this
 /// integrate vector's (the d3 full port owns its own). The aiStyle-10
 /// falling-block arm (`:17592`) runs its OWN `TileCollision` chain and never
@@ -178,20 +197,53 @@ pub(crate) fn wet_velocity(p: &Projectile, world: &World) -> glam::Vec2 {
         return p.vel;
     }
     let before = p.vel;
+    // `:17603` — `vector = Center - new Vector2(colWidth, colHeight) *
+    // resizeAnchor` (`GetCollisionParams`, `:19887`): the probe box is NOT
+    // the slot box for the shrunk/anchor rows (aiStyle 60, 969, the DD2
+    // sentries, the phaseblades, …). One table serves the dry probes and this
+    // one (a06-x109-3).
+    let (cw, ch, ox, oy) = p.collision_params();
+    let probe_box = [p.pos.x + ox, p.pos.y + oy];
     let tc = crate::collision::tile_collision(
         world,
-        [p.pos.x, p.pos.y],
+        probe_box,
         [p.vel.x, p.vel.y],
-        p.w,
-        p.h,
+        cw,
+        ch,
         true,
         true,
     );
     let post = glam::Vec2::new(tc.vel[0], tc.vel[1]);
-    wet_drag(post, before, f)
+    let mut disp = wet_drag(post, before, f);
+    // `:17670-17712` — the wet SLOPE post-pass, gated on `!correctSlopeCollision`
+    // (`:722` = `Main.projPet[type]`; the 1098/1105/1123 overrides flip it true).
+    // C# collides the BOX (`vector`) with the post-`TileCollision` velocity, then
+    // writes `position = vector + vector6` (`vector6 = position - box`); the port
+    // folds that position delta into the pure displacement. The slope's
+    // `velocity.Z/W` slot write-back (`:17709-17710`) is the a06-x109-5 lane, not
+    // this vector's.
+    if !correct_slope_collision(p.kind) {
+        let sc = crate::collision::slope_collision(
+            world,
+            probe_box,
+            [post.x, post.y],
+            cw,
+            ch,
+            true,
+        );
+        if style == 137 {
+            // `:17674-17687` — the aiStyle-137 variant takes ONLY the Y axis.
+            disp.y += sc.pos[1] - probe_box[1];
+        } else {
+            // `:17706-17710` — both axes.
+            disp.x += sc.pos[0] - probe_box[0];
+            disp.y += sc.pos[1] - probe_box[1];
+        }
+    }
+    disp
 }
 
-/// `UpdatePosition`'s skip list (`Projectile.cs:20435`) VERBATIM: aiStyles
+/// `UpdatePosition`'s skip list (`Projectile.cs:20456`) VERBATIM: aiStyles
 /// 4/38/84/148, the aiStyle-7 `ai[0] == 2` attached-hook latch, the
 /// 440/449/606 `ai[1] == 1` latch, aiStyle-93 `ai[0] < 0`, the
 /// 540/756/818/856/961/1041/1125/933/1100 kinds and `IsAGolfBall`
@@ -668,7 +720,7 @@ mod tests {
         assert_eq!(wet_velocity(&p, &w), Vec2::new(8.0, 4.0), "free move: full velocity");
     }
 
-    /// `:20435` skip-list gate — the golf balls (`IsAGolfBall`, `ProjectileID.
+    /// `:20456` skip-list gate — the golf balls (`IsAGolfBall`, `ProjectileID.
     /// cs:428`) and the aiStyle-4/38/84/148 kinds keep full-velocity movement
     /// while wet (the gate exempts them from the drag; their engines own the
     /// position). The dead `AI_015_HandleMovementCollision_Old` (`:44171`, no
@@ -731,7 +783,10 @@ mod tests {
                 w.tiles[i].flags |= tr_core::tile::FLAG_ACTIVE;
             }
         }
-        let mut p = shot(3);
+        // A STOCK-box kind: kind 1 (the Wooden Arrow, 10×10, aiStyle 1) is in
+        // NO `GetCollisionParams` arm, so the probe box is the slot box (kind
+        // 3 is the 6×6 arm and would probe a shrunk, centred box).
+        let mut p = shot(1);
         p.tile_collide = true;
         p.wet = true;
         p.pos = Vec2::new(470.0, 101.0 * 16.0); // right edge 480 = the wall face

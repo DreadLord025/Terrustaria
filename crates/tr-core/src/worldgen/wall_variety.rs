@@ -1,6 +1,6 @@
-//! The `Wall Variety` pass (`WorldGen.cs:16697-16754`,
+//! The `Wall Variety` pass (`WorldGen.cs:16800-16860`,
 //! `GenPassNameID.CaveWallVariety`): the unsafe natural-wall retexture over
-//! enclosed cave pockets — a mushroom-grass (60) pocket gains the jungle
+//! enclosed cave pockets — a jungle-grass (60) pocket gains the jungle
 //! unsafe walls 204-207, a stone (1) floor with no wall above gains the dirt
 //! unsafe 196-199 / lava unsafe 208-211 / rocks unsafe 212-215 families by
 //! depth. The shape/action framework the pass rides (`ShapeFloodFill`,
@@ -8,10 +8,18 @@
 //! `Actions.PlaceWall`/`Blank`/`ContinueWrapper`/`Custom`/`Chain`) is ported
 //! inline here, the `desert_entrances.rs` precedent.
 //!
-//! Deviations: `Actions.PlaceWall`'s `SquareWallFrame` self + 4 neighbours
-//! (`Actions.cs:536-547`) is a visual frame pass — deferred per the port's
-//! plain-write convention (`tile_runner.rs::place_wall`,
-//! `mini_biomes.rs`'s wall-78 interiors). `ShapeData`'s `HashSet<Point16>`
+//! `Actions.PlaceWall` (`Actions.cs:536-547`) runs `WorldGen.SquareWallFrame`
+//! on the written cell and its four neighbours (`:81707-81718`), each a 3×3
+//! `framing::reframe_walls_area` with the centre reset roll — the
+//! `desert_entrances.rs::place_wall_action` precedent. The reset roll rides
+//! `world.frame_rng`, the port's `genRand` stand-in (the two-stream split,
+//! `temple.rs`'s `:2580` note), not the pass's xorshift `Rng`.
+//!
+//! Deviations: the preceding `FragileIceOverIceBiomeWater` pass leaves
+//! `Main.tileSolid[226] = false` / `[162] = false` set until `:17090-17091`,
+//! so this pass's solidity window reads those two kinds as non-solid
+//! (a local predicate, the `cave_walls.rs:8-12` precedent — the port's
+//! generated `TILE_SOLID` has both bits set). `ShapeData`'s `HashSet<Point16>`
 //! iteration order (`ShapeData.cs:65-68` → `ModShapes.OuterOutline`'s
 //! `foreach`) is insertion order for an add-only set that `Clear()`s between
 //! placements (the .NET entries-array walk); the port keeps a `Vec` in
@@ -24,8 +32,7 @@ use std::collections::{HashSet, VecDeque};
 use super::noise::Rng;
 use crate::world::World;
 
-/// `WorldGen.shimmerSafetyDistance` (`WorldGen.cs:4156`, static ctor
-/// `:86915`: 150).
+/// `WorldGen.shimmerSafetyDistance` (`WorldGen.cs:4060`: 150).
 const SHIMMER_SAFETY_DISTANCE: f64 = 150.0;
 
 /// `ShapeData` (`ShapeData.cs:9-114`): the relative-coordinate cell set.
@@ -56,12 +63,20 @@ impl ShapeData {
 }
 
 /// `WorldGen.SolidOrSlopedTile(Tile, includePlatforms: false)`
-/// (`WorldGen.cs:69985-70009`): active, `tileSolid`, not `tileSolidTop`,
+/// (`WorldGen.cs:70745`): active, `tileSolid`, not `tileSolidTop`,
 /// not wired-inactive — slopes and half-bricks pass. (The
 /// `mini_biomes.rs::solid_or_sloped` slice.)
+///
+/// The pass-local solidity window: `WorldGen.cs:16796-16797` leaves
+/// `Main.tileSolid[226] = false` / `Main.tileSolid[162] = false` in place
+/// from the preceding pass until the `:17090-17091` restore, so the
+/// lihzahrd brick (226) and the breakable ice (162) read non-solid here
+/// (the `cave_walls.rs::solid_cave_walls` precedent for the same trick).
 fn solid_or_sloped(world: &World, x: i32, y: i32) -> bool {
     world.tile(x, y).is_some_and(|t| {
         t.active()
+            && t.kind != 162
+            && t.kind != 226
             && crate::tiledata::TILE_SOLID.has(t.kind)
             && !crate::tiledata::TILE_SOLID_TOP.has(t.kind)
             && (t.flags & crate::tile::FLAG_INACTIVE) == 0
@@ -107,7 +122,7 @@ fn is_touching(world: &World, x: i32, y: i32, ids: &[u16]) -> bool {
 }
 
 /// `ShapeFloodFill(maximumActions)` (`ShapeFloodFill.cs:17-58`) carrying the
-/// pass's action chain (`WorldGen.cs:16731-16739`):
+/// pass's action chain (`WorldGen.cs:16837-16845`):
 /// `IsNotSolid → Blank().Output(shapeData) → ContinueWrapper(IsTouching…
 /// → Custom(foundInvalidTile = true))`. A failed `IsNotSolid` returns
 /// `Fail()` = false (`GenAction.cs:34-37`), so the cell is NOT visited and
@@ -121,7 +136,7 @@ fn flood_fill(
     world: &World,
     origin: (i32, i32),
     maximum_actions: i32,
-    mushroom: bool,
+    jungle: bool,
     shape: &mut ShapeData,
 ) -> (bool, bool) {
     let (ox, oy) = origin;
@@ -138,11 +153,11 @@ fn flood_fill(
         // The successful apply: Blank.Output records, the touching chain
         // runs for the foundInvalidTile side effect, UnitApply returns true.
         shape.add(x - ox, y - oy);
-        // The stone chain's two IsTouching gates (`:16731`): the first
-        // includes the mushroom grass 60, the second does not — only a cell
-        // touching the second list reaches the Custom. The mushroom chain
-        // (`:16735`) carries the second list alone.
-        let touches = if mushroom {
+        // The stone chain's two IsTouching gates (`:16837`): the first
+        // includes the jungle grass 60, the second does not — only a cell
+        // touching the second list reaches the Custom. The jungle (60) chain
+        // (`:16841`) carries the second list alone.
+        let touches = if jungle {
             is_touching(world, x, y, &[147, 161, 396, 397, 70, 191])
         } else {
             is_touching(world, x, y, &[60, 147, 161, 396, 397, 70, 191])
@@ -195,20 +210,32 @@ const OUTLINE_OFFSETS: [(i32, i32); 8] = [
 /// `Actions.SkipWalls(87, 86, 244) → Actions.PlaceWall(num4)`
 /// (`Modifiers.cs:471-491`, `Actions.cs:524-549`): the lihzahrd-unsafe /
 /// hive-unsafe / living-wood-unsafe walls are skipped; every other cell
-/// takes the wall unconditionally (the plain-write convention — see the
-/// module note). Out-of-bounds writes fold away (the C# `Main.tile` array
-/// carries the border padding).
+/// takes the wall unconditionally, then `WorldGen.SquareWallFrame` runs for
+/// the cell and its four neighbours (`:538-546`, the default
+/// `neighbors: true`) — five 3×3 `framing::reframe_walls_area` calls with
+/// the centre reset roll, in the C# call order (the
+/// `desert_entrances.rs::place_wall_action` precedent). The roll rides
+/// `world.frame_rng` (the port's `genRand` stand-in). Out-of-bounds writes
+/// fold away (the C# `Main.tile` array carries the border padding).
 fn place_wall_skip(world: &mut World, x: i32, y: i32, wall: u16) {
-    if let Some(t) = world.tile_mut(x, y) {
+    {
+        let Some(t) = world.tile_mut(x, y) else {
+            return;
+        };
         if t.wall == 87 || t.wall == 86 || t.wall == 244 {
             return;
         }
         t.wall = wall;
     }
+    crate::framing::reframe_walls_area(world, x, y, 1, true);
+    crate::framing::reframe_walls_area(world, x + 1, y, 1, true);
+    crate::framing::reframe_walls_area(world, x - 1, y, 1, true);
+    crate::framing::reframe_walls_area(world, x, y - 1, 1, true);
+    crate::framing::reframe_walls_area(world, x, y + 1, 1, true);
 }
 
 /// `WorldUtils.Gen(point, ModShapes.OuterOutline(shapeData, useDiagonals:
-/// true, useInterior: true), …)` (`WorldGen.cs:16742`, `ModShapes.cs:43-61`):
+/// true, useInterior: true), …)` (`WorldGen.cs:16848`, `ModShapes.cs:43-61`):
 /// every recorded cell (the interior arm) plus its 8-neighbour ring cells
 /// that are NOT in the set, in discovery order. The origin is the FLOOR
 /// cell `(x, y)` while the data was recorded relative to `(x, y - 1)` — the
@@ -226,7 +253,7 @@ fn outer_outline_place(world: &mut World, origin: (i32, i32), shape: &ShapeData,
 }
 
 /// `WorldGen.RandomWorldPoint(top, right, bottom, left)`
-/// (`WorldGen.cs:27111-27114`): X first (`Next(left, maxTilesX - right)`),
+/// (`WorldGen.cs:27386`): X first (`Next(left, maxTilesX - right)`),
 /// then Y (`Next(top, maxTilesY - bottom)`).
 fn random_world_point(rng: &mut Rng, world: &World, top: i32, right: i32, bottom: i32, left: i32) -> (i32, i32) {
     (
@@ -242,14 +269,14 @@ fn distance(a: (f64, f64), b: (f64, f64)) -> f64 {
     (dx * dx + dy * dy).sqrt()
 }
 
-/// The `Wall Variety` pass (`WorldGen.cs:16697-16754`). `num` placements
+/// The `Wall Variety` pass (`WorldGen.cs:16800-16860`). `num` placements
 /// (`300 * worldArea / 5040000`), a 100000-failure budget; each attempt
 /// draws a world point below the surface (the shimmer safety re-draw loop
-/// `:16710-16713`), picks the wall family from the floor tile (`:16718-16727`
+/// `:16816-16819`), picks the wall family from the floor tile (`:16824-16832`
 /// — the classic and remix arms verbatim), floods the pocket above
 /// (`ShapeFloodFill(1000)`), and places the outline only when the pocket is
-/// >50 cells, fully drained and touches no invalid tile (`:16740`). The
-/// skyblock gate (`denyAllGeneration`, `:16699`/`:3131`) lives in the step
+/// >50 cells, fully drained and touches no invalid tile (`:16846`). The
+/// skyblock gate (`denyAllGeneration`, `:16804`/`:3084`) lives in the step
 /// adapter. Sub-vanilla size guard: the point bands must be non-empty
 /// (the mining-explosives convention — the C# `Next` throws otherwise).
 pub(crate) fn pass_wall_variety(
@@ -265,7 +292,7 @@ pub(crate) fn pass_wall_variety(
     if world.width <= 4 || world.height - 190 < top {
         return;
     }
-    // `:16702-16705` — the placement count and the failure budget.
+    // `:16807-16811` — the placement count and the failure budget.
     let mut num = (300.0 * ((world.width * world.height) as f64 / 5040000.0)) as i32;
     let mut num3 = 100000;
     let mut shape = ShapeData::default();
@@ -297,10 +324,10 @@ pub(crate) fn pass_wall_variety(
         let kind = tile.kind;
         let above_wall = world.tile(x, y - 1).map_or(0, |t| t.wall);
         let above_active = world.tile(x, y - 1).is_some_and(|t| t.active());
-        // `:16718-16727` — the wall family pick (the draws happen before
+        // `:16824-16832` — the wall family pick (the draws happen before
         // the `!tile2.active()` gate, verbatim).
-        let mushroom = kind == 60;
-        let wall: u16 = if mushroom {
+        let jungle = kind == 60;
+        let wall: u16 = if jungle {
             (204 + rng.range(0, 4)) as u16
         } else if kind == 1 && above_wall == 0 {
             if remix {
@@ -322,9 +349,9 @@ pub(crate) fn pass_wall_variety(
             0
         };
         if wall != 0 && !above_active {
-            // `:16730-16739` — the flood over the pocket above the floor.
-            let (complete, found_invalid) = flood_fill(world, (x, y - 1), 1000, mushroom, &mut shape);
-            // `:16740-16748` — the >50-cell, drained, clean-pocket gate.
+            // `:16837-16845` — the flood over the pocket above the floor.
+            let (complete, found_invalid) = flood_fill(world, (x, y - 1), 1000, jungle, &mut shape);
+            // `:16846-16854` — the >50-cell, drained, clean-pocket gate.
             if shape.count() > 50 && complete && !found_invalid {
                 outer_outline_place(world, (x, y), &shape, wall);
                 num -= 1;
@@ -433,9 +460,9 @@ mod tests {
     }
 
     #[test]
-    fn mushroom_floor_paints_the_jungle_unsafe_family() {
+    fn jungle_floor_paints_the_jungle_unsafe_family() {
         let mut world = pocket_world();
-        // Turn every floor tile into mushroom grass (60).
+        // Turn every floor tile into jungle grass (60).
         for x in 0..300 {
             let i = world.index(x, 71);
             world.tiles[i].kind = 60;

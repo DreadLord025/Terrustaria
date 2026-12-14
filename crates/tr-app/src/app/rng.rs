@@ -1,9 +1,22 @@
 //! `Main.SwapRandom`'s named per-stage RNG streams (`Main.cs:3204-3215`).
 //!
 //! The C# keeps one dictionary on `Main` (`Main.cs:1294-1295`), fills it lazily
-//! with `new UnifiedRandom(Main.ActiveWorldFileData.Seed)` per key
-//! (`:3210-3212`) and swaps the entry into `Main.rand` for the duration of a
+//! with `new UnifiedRandom(_sessionRngSeed ^ key.GetHashCode())` per key
+//! (`:3424`, `_sessionRngSeed = (int)DateTime.Now.Ticks` at `:1396`) and swaps
+//! the entry into `Main.rand` for the duration of a
 //! `using (Main.SwapRandom("Key"))` block (`:17732-17809`).
+//!
+//! **DELIBERATE DEVIATION — the seeding (a13-rng-01-1).** Vanilla keys every
+//! stage stream off the process clock XORed with `string.GetHashCode`, i.e. a
+//! different, non-reproducible seed per process and per key. The port instead
+//! seeds each stream with the WORLD seed, so a world replays byte-identically
+//! from one run to the next (the same contract that makes `world_hash` and the
+//! `generation_is_reproducible_for_a_seed` tests meaningful). This is recorded,
+//! not accidental: copying `DateTime.Now.Ticks` would make the fixed-step
+//! simulation non-deterministic and is explicitly out of scope (ANALYSIS
+//! "RNG order contract"; the golden stream tests below pin the world-seed
+//! behaviour). The stream SPLIT (one independent `UnifiedRandom` per key,
+//! `stream()`/`global()`) is vanilla's; only the initial seed value differs.
 //!
 //! **The dictionary's lifetime (corrected from the S1-A-2 note):** `Main._rngs`
 //! is created once per process in `Main.Initialize()` (`Main.cs:6465`, the
@@ -15,9 +28,8 @@
 //!
 //! The port needs no swap: `Main.rand` is only ever read through the stream of
 //! the stage that is running, so the stage asks the registry for its key and
-//! passes the `&mut UnifiedRandom` down. Every key is seeded with the same
-//! integer the C# passes to `UnifiedRandom`'s constructor — the streams diverge
-//! only by how many draws each stage has consumed, exactly like vanilla.
+//! passes the `&mut UnifiedRandom` down. The streams diverge only by how many
+//! draws each stage has consumed, exactly like vanilla.
 //! [`NamedRngs::global`] stands in for the bare `Main.rand` draws that run
 //! outside every swap.
 
@@ -164,8 +176,10 @@ impl NamedRngs {
     }
 
     /// `Main.SwapRandom(key)` without the swap: returns the key's stream,
-    /// creating it as `new UnifiedRandom(Main.ActiveWorldFileData.Seed)`
-    /// (`Main.cs:3210-3212`) on first use.
+    /// creating it on first use. The C# seed is
+    /// `_sessionRngSeed ^ key.GetHashCode()` (`Main.cs:3424`); the port
+    /// deliberately substitutes the world seed so the stream is reproducible
+    /// (the a13-rng-01-1 deviation, module doc).
     pub(crate) fn stream(&mut self, key: RngKey) -> &mut UnifiedRandom {
         let seed = self.world_seed;
         self.streams
@@ -267,6 +281,9 @@ mod tests {
 
     #[test]
     fn every_stream_is_seeded_with_the_world_seed() {
+        // The a13-rng-01-1 deviation: vanilla seeds each key with
+        // `_sessionRngSeed ^ key.GetHashCode()` (clock-derived); the port
+        // pins the world seed so a world replays identically (module doc).
         let mut rngs = NamedRngs::new(42);
         for key in RngKey::ALL {
             let got: Vec<i32> = (0..GOLDEN_42.len())
@@ -286,7 +303,8 @@ mod tests {
         assert_eq!(items, GOLDEN_42[..DRAWS]);
 
         // Drawing from UpdateItems must not advance any other stage: each key
-        // starts its own `UnifiedRandom` from the same seed (`Main.cs:3212`).
+        // starts its own `UnifiedRandom` (the split is vanilla's; only the
+        // initial seed differs, a13-rng-01-1).
         assert_eq!(rngs.stream(RngKey::UpdateNpcs).next(), GOLDEN_42[0]);
         assert_eq!(rngs.stream(RngKey::UpdateTime).next(), GOLDEN_42[0]);
     }

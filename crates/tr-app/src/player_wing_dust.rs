@@ -75,7 +75,7 @@ pub(crate) fn drain_wing_air(app: &mut App, b: WingAirDust) {
                 d.fade_in = 1.1;
                 d.no_gravity = true;
                 d.no_light = true;
-                d.no_light_emittance = false;
+                d.no_light_emittance = b.no_light_emittance;
                 d.velocity *= 0.3;
             }
         }
@@ -87,7 +87,7 @@ pub(crate) fn drain_wing_air(app: &mut App, b: WingAirDust) {
                 d.fade_in = 1.1;
                 d.no_gravity = true;
                 d.no_light = true;
-                d.no_light_emittance = false;
+                d.no_light_emittance = b.no_light_emittance;
                 d.velocity *= 0.3;
             }
         }
@@ -97,7 +97,7 @@ pub(crate) fn drain_wing_air(app: &mut App, b: WingAirDust) {
                 let idx = nd(app, Vec2::new(cx + back_off(b.facing), mid_y), 30, 30, 6, 0.0, 0.0, 200, Color::default(), 2.0);
                 let d = app.dust.slot_mut(idx);
                 d.no_gravity = true;
-                d.no_light_emittance = false;
+                d.no_light_emittance = b.no_light_emittance;
                 d.velocity *= 0.3;
             }
         }
@@ -107,7 +107,7 @@ pub(crate) fn drain_wing_air(app: &mut App, b: WingAirDust) {
                 let idx = nd(app, Vec2::new(cx + back_off(b.facing), mid_y), 30, 30, 55, 0.0, 0.0, 200, Color::default(), 1.0);
                 let d = app.dust.slot_mut(idx);
                 d.velocity *= 0.3;
-                d.no_light_emittance = false;
+                d.no_light_emittance = b.no_light_emittance;
             }
         }
         // `:30830-30841`: wings 5 — 1/3 type-58 at the lower box.
@@ -115,7 +115,7 @@ pub(crate) fn drain_wing_air(app: &mut App, b: WingAirDust) {
             if roll(app, 3) {
                 let idx = nd(app, Vec2::new(cx + low_off(b.facing), b.y), 18, b.height as i32, 58, 0.0, 0.0, 255, Color::default(), 1.2);
                 let d = app.dust.slot_mut(idx);
-                d.no_light_emittance = false;
+                d.no_light_emittance = b.no_light_emittance;
                 d.velocity *= 0.3;
             }
         }
@@ -131,7 +131,7 @@ pub(crate) fn drain_wing_air(app: &mut App, b: WingAirDust) {
                 let d = app.dust.slot_mut(idx);
                 d.no_gravity = true;
                 d.velocity *= 0.3;
-                d.no_light_emittance = false;
+                d.no_light_emittance = b.no_light_emittance;
                 if rng.next_max(10) == 0 {
                     d.fade_in = 2.0;
                 }
@@ -459,8 +459,10 @@ fn bat_sparkles(app: &mut App, b: &WingFrameDust) {
 /// `ui::color` round-trip); TWO type-182 puffs over the body box (speed =
 /// player velocity, alpha 127), each pinned to a foot corner (facing-left
 /// shifts X −4), velocity ±2 X / +2 Y minus 0.3× the player velocity, then
-/// a `CloneDust` at ×0.65 scale/fadeIn re-tinted White. The clone's
-/// `dustIndex != 6000` guard is the pool's own sentinel early-return.
+/// a `CloneDust` at ×0.65 scale/fadeIn re-tinted White. The `dustIndex !=
+/// 6000` gate is on the source slot; the pool's own `>= maxDustToDraw`
+/// early return (`Dust.cs:272`) hands the source back, so the ×0.65/White
+/// writes land on it in place.
 fn fairy_eye_pair(app: &mut App, b: &WingFrameDust) {
     let (h, _, _) = crate::ui::color::rgb_to_hsl(b.eye_color);
     let c = crate::ui::color::hsl_to_rgb(h, 1.0, 0.5, 255);
@@ -493,11 +495,14 @@ fn fairy_eye_pair(app: &mut App, b: &WingFrameDust) {
             d.velocity.x = d.velocity.x + sign - b.vx * 0.3;
             d.velocity.y = d.velocity.y + 2.0 - b.vy * 0.3;
         }
-        // `:30349-30357`: the clone (sentinel-guarded inside the pool).
+        // `:30349-30357`: `if (dust5.dustIndex != 6000)` gates on the SOURCE
+        // index, then writes ×0.65 scale/fadeIn + White to the returned slot
+        // — which is the source itself when the pool's cap refuses the clone
+        // (`Dust.cs:272`), so the writes land in place.
         let ctx = app.spawn_ctx();
         let rng = app.rngs.stream(crate::app::RngKey::UpdatePlayers);
         let clone = app.dust.clone_dust(rng, &ctx, &app.world, idx);
-        if clone != idx {
+        if idx != tr_core::particles::DUST_SENTINEL {
             let d = app.dust.slot_mut(clone);
             d.scale *= 0.65;
             d.fade_in *= 0.65;
@@ -796,6 +801,7 @@ mod tests {
             vx: 3.0,
             vy: -5.01,
             facing: 1,
+            no_light_emittance: false,
         }
     }
 
@@ -1366,7 +1372,6 @@ mod tests {
     }
 
     // -- W4-g66 gap-fill: the wings-33/38/47/49/50 appearance arms ----------
-    // Witnesses WRITTEN NOT RUN (code-only mode).
 
     /// `:30324-30358` — the Fairy-33 pair: the eye-colour HSL round-trip,
     /// the two foot-corner pins, the ±2 velocity folds and the ×0.65 White
@@ -1588,8 +1593,16 @@ mod tests {
         let mut b = frame_burst(49);
         b.wing_frame = 6;
         b.just_switched = true;
-        let lum = heroicis_light_lum(&app, &b);
-        assert!(lum > 0.0, "the sky-lit centre passes some gates: {lum}");
+        // Player.cs:30941-30942, reproduced independently of the helper:
+        // the sky-lit centre tile (310/16=19, 621/16=38) samples white, so
+        // HSL lightness 1.0 saturates the 0.2→0.4 remap to 1.
+        let sample = app.light.get(19, 38);
+        let byte = |v: f32| ((v * 1.2 * 255.0) as i32).clamp(0, 255) as u8;
+        let bytes = [byte(sample[0]), byte(sample[1]), byte(sample[2]), 255];
+        let (_, _, l) = crate::ui::color::rgb_to_hsl(bytes);
+        let lum = ((l as f32 - 0.2) / 0.2).clamp(0.0, 1.0);
+        assert_eq!(lum, 1.0, "the lit sample saturates the HSL remap");
+        assert_eq!(heroicis_light_lum(&app, &b), lum, "the helper agrees with the C# sample");
         drain_wing_frame(&mut app, b);
         let slots = live(&app);
         let mut rng = UnifiedRandom::new(0x5EED);

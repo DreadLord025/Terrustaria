@@ -225,6 +225,10 @@ pub(crate) struct FilterDriver {
     pub(crate) heat: Option<FilterParams>,
     /// WaterDistortion's uniform while its filter is visible.
     pub(crate) water: Option<FilterParams>,
+    /// `Main.tileColor` (`ApplyColorOfTheSkiesToTiles`, `Main.cs:64891-64899`)
+    /// — the frame's tile tint, cached for consumers outside the world update
+    /// (the keyboard's text lerp, `UIVirtualKeyboard.cs:875-878`).
+    pub(crate) tile_color: [f32; 3],
     /// `Filters.Scene["MoonLordShake"].GetShader().Intensity` — the
     /// `UseIntensity` the ritual tick feeds (`Main.cs:64980`, S1-G-6); it
     /// persists while the filter is inactive, like the C# shader state.
@@ -233,6 +237,30 @@ pub(crate) struct FilterDriver {
     pub(crate) moon_lord_shake_wanted: bool,
     /// MoonLordShake's uniform while its filter is visible.
     pub(crate) moon_lord_shake: Option<FilterParams>,
+    /// `Overlays.Scene["Sandstorm"]`'s uniform while its overlay is visible:
+    /// the storm's background side renders inside the scene
+    /// (`SceneState.cs:140`), never in the `EndCapture` pick
+    /// (`FilterManager.cs:154-180`).
+    pub(crate) sandstorm_overlay: Option<FilterParams>,
+    /// `Overlays.Scene["Blizzard"]`'s uniform while its overlay is visible
+    /// (`SceneState.cs:169-178`).
+    pub(crate) blizzard_overlay: Option<FilterParams>,
+    /// The last storm `(UseIntensity, UseOpacity, overlay UseOpacity)` the
+    /// sandstorm writes produced while `Filters.Scene["Sandstorm"].IsActive()`
+    /// held (`SceneState.cs:177-182`): those writes sit inside the `IsActive`
+    /// block, so after the deactivate edge vanilla keeps the values frozen
+    /// while only the 1 s board fade drains (`FilterManager.cs:109-116`).
+    sandstorm_freeze: Option<(f32, f32, f32)>,
+    /// The celestial-pillar `Filters.Scene["…"]` uniform while `Tower` is
+    /// visible (`SceneState.cs:81-84`). A plain `Filters.Scene` row, so it
+    /// applies its own pass instead of competing for the single tint slot.
+    pub(crate) tower: Option<FilterParams>,
+    /// The monolith mini-tower uniform while `MiniTower` is visible
+    /// (`SceneState.cs:87-90`).
+    pub(crate) minitower: Option<FilterParams>,
+    /// The `MoonLord`/`MonolithMoonLord` uniform while `MoonLord` is visible
+    /// (`SceneState.cs:85,91`).
+    pub(crate) moon_lord: Option<FilterParams>,
     /// W4-c40: the `SceneState.cs:97` condition
     /// (`Main.UseStormEffects && Sandstorm.ShowSandstormVisuals()`) — the
     /// SAME boolean the Sandstorm filter manage reads; the SkyManager half
@@ -265,6 +293,7 @@ impl FilterDriver {
             use_heat_distortion: true,
             pins,
             water_fx: WaterShader::new(),
+            tile_color: [1.0, 1.0, 1.0],
             heat_intensity: 4.0,
             output: None,
             winner: None,
@@ -272,6 +301,12 @@ impl FilterDriver {
             moon_lord_shake_intensity: None,
             moon_lord_shake_wanted: false,
             moon_lord_shake: None,
+            sandstorm_overlay: None,
+            blizzard_overlay: None,
+            sandstorm_freeze: None,
+            tower: None,
+            minitower: None,
+            moon_lord: None,
             sandstorm_visuals_on: false,
             // `MoonLordScreenShaderData.cs:98-101`: the static ctor starts
             // `LatestFilterStrength` at 1.
@@ -295,13 +330,15 @@ impl FilterDriver {
 
     /// The pass chain for this frame, in vanilla stack order
     /// (`FilterManager.EndCapture`, `FilterManager.cs:154-200`: ascending
-    /// `EffectPriority`): HeatDistortion (Low), the tint winner (Medium/High),
-    /// WaterDistortion (VeryHigh). Empty = no filter (the caller runs the
-    /// passthrough). `water_in_view` = the liquid pass drew at least one rect;
-    /// without water the distortion is the identity by construction, so its
-    /// pass (and the mask target) is skipped.
+    /// `EffectPriority`): HeatDistortion (Low), the `Overlays.Scene` storm
+    /// twins (the scene-side layer), the tint winner (Medium/High), the
+    /// tower/monolith/MoonLord rows (Medium/High/VeryHigh) and finally
+    /// WaterDistortion/MoonLordShake (VeryHigh). Empty = no filter (the caller
+    /// runs the passthrough). `water_in_view` = the liquid pass drew at least
+    /// one rect; without water the distortion is the identity by construction,
+    /// so its pass (and the mask target) is skipped.
     pub(crate) fn chain(&self, water_in_view: bool) -> Vec<FilterPass> {
-        let mut items: Vec<(EffectPriority, FilterPass)> = Vec::with_capacity(3);
+        let mut items: Vec<(EffectPriority, FilterPass)> = Vec::with_capacity(6);
         let mut push = |priority, params: FilterParams, pass: PassId| {
             items.push((priority, FilterPass { params, pass }));
         };
@@ -312,8 +349,37 @@ impl FilterDriver {
                 PassId::HEAT_DISTORTION,
             );
         }
+        // The `Overlays.Scene` storm twins: vanilla draws them inside the scene
+        // (`SceneState.cs:140,169-178`), before `EndCapture` stacks the filters.
+        if let Some(p) = self.sandstorm_overlay {
+            push(
+                FilterId::SandstormOverlay.priority(),
+                p,
+                PassId::SANDSTORM_BACKGROUND,
+            );
+        }
+        if let Some(p) = self.blizzard_overlay {
+            push(
+                FilterId::BlizzardOverlay.priority(),
+                p,
+                PassId::BLIZZARD_BACKGROUND,
+            );
+        }
         if let (Some(p), Some(id)) = (self.output, self.winner) {
             push(id.priority(), p, PassId(p.pass_index));
+        }
+        // The tower/monolith/MoonLord rows are ordinary `Filters.Scene` entries
+        // (`ScreenEffectInitializer.cs:14-24`) that stack in the `EndCapture`
+        // list at their own priorities (`FilterManager.cs:154-180`) — they never
+        // compete for the single tint slot.
+        if let Some(p) = self.tower {
+            push(FilterId::Tower.priority(), p, PassId::TOWER);
+        }
+        if let Some(p) = self.minitower {
+            push(FilterId::MiniTower.priority(), p, PassId::MINI_TOWER);
+        }
+        if let Some(p) = self.moon_lord {
+            push(FilterId::MoonLord.priority(), p, PassId::MOON_LORD);
         }
         if let (Some(p), true) = (self.water, water_in_view) {
             push(
@@ -354,6 +420,10 @@ impl FilterDriver {
         // before `UpdateWorld`'s `SceneState.Update` (`:17816`): the fades step
         // first, then the conditions and parameters.
         self.board.update(inputs.dt);
+        // `Main.tileColor` (`ApplyColorOfTheSkiesToTiles`, `Main.cs:64891-64899`)
+        // is a Main static in the C#; cache it so consumers outside this pass
+        // (the keyboard text lerp) see the same frame value.
+        self.tile_color = inputs.tile_color;
         // `WaterShaderData.Update` (`WaterShaderData.cs:117-134`) rides the
         // same list walk; its clock uses the previous frame's UseIntensity.
         if self.board.in_list(FilterId::WaterDistortion) {
@@ -474,17 +544,19 @@ impl FilterDriver {
             inputs.skip_transitions,
         );
         // S1-G-6: the MoonLordShake gate — `NPC.MoonLordCountdown > 0`
-        // (`Main.cs:64976`); the direct `Filters.Scene.Activate/Deactivate`
-        // calls of `:64976-64984` are the same active-edge flip the board's
-        // `manage` performs. The vanilla deactivates abruptly (the direct
-        // `Deactivate`, no fade-out) — the board's fade-out is the recorded
-        // deviation (ANALYSIS).
+        // (`Main.cs:66810-66823`); the direct `Filters.Scene.Activate/Deactivate`
+        // calls there are the same active-edge flip the board's `manage`
+        // performs. `Deactivate` only clears `Filter.Active` (`Filter.cs:44-47`):
+        // the opacity then drains at 1/s (`FilterManager.cs:109-116`) and
+        // `EndCapture` keeps applying every `IsVisible` filter (`:164`), so the
+        // pass must survive the ~1 s fade-out — gate on `is_visible`, not
+        // `is_active`.
         self.board.manage(
             FilterId::MoonLordShake,
             self.moon_lord_shake_wanted,
             inputs.skip_transitions,
         );
-        self.moon_lord_shake = if self.board.is_active(FilterId::MoonLordShake) {
+        self.moon_lord_shake = if self.board.is_visible(FilterId::MoonLordShake) {
             Some(self.build_params(FilterId::MoonLordShake, metrics, state, inputs))
         } else {
             None
@@ -519,19 +591,73 @@ impl FilterDriver {
         }
 
         // The parameter updates (`:107-188`) apply to shader objects that keep
-        // their values; only the winner's uniform is rendered, so the driver
-        // rebuilds it fresh each frame. The one observable freeze — storm
-        // `Use*` persisting after their condition dies — reproduces
-        // implicitly: the inputs move slowly relative to the 1 s fade (ANALYSIS).
+        // their values; only the visible rows' uniforms are rendered, so the
+        // driver rebuilds each of them fresh every frame (the tint winner plus
+        // the stacked tower/overlay rows below). The storm `Use*` writes sit
+        // inside `Filters.Scene["Sandstorm"].IsActive()` (`SceneState.cs:177-182`),
+        // so after the deactivate edge vanilla stops updating them and only the
+        // 1 s board fade drains (`FilterManager.cs:109-116`); the cached triple
+        // below replays the last active-frame values through that window. The
+        // Blizzard writes are gated on the rain+snow `flag` (`:212-227`), not on
+        // the filter, so they keep tracking the live inputs while it fades.
         // `Filter.IsVisible` folds the shader's own opacity in (`Filter.cs:65`),
         // so the pick sees each filter's `CombinedOpacity` for this frame.
         let weather = state.outside_weather_effect_intensity;
+        if self.board.is_active(FilterId::Sandstorm) {
+            self.sandstorm_freeze = Some(self.sandstorm_shader_values(weather, inputs));
+        }
         self.winner = self
             .board
             .winner_by(|id| self.combined_opacity(metrics, id, weather, inputs));
         self.output = self
             .winner
             .map(|id| self.build_params(id, metrics, state, inputs));
+        // The tower/monolith/MoonLord rows are ordinary `Filters.Scene` entries
+        // (`ScreenEffectInitializer.cs:14-24`): each visible one applies its own
+        // pass in the `EndCapture` stack (`FilterManager.cs:154-180`) instead of
+        // competing for the single tint slot, so build their uniforms from the
+        // board state and let `chain` stack them (they are absent from
+        // `FilterId::FILTERS`, which only pools the tint competitors).
+        // `Filter.IsVisible` is the same `CombinedOpacity > 0` test as the pick
+        // (`Filter.cs:63-70`): a drained shader opacity ships no pass.
+        let tower_visible = self.combined_opacity(metrics, FilterId::Tower, weather, inputs) > 0.0;
+        let minitower_visible =
+            self.combined_opacity(metrics, FilterId::MiniTower, weather, inputs) > 0.0;
+        let moon_lord_visible =
+            self.combined_opacity(metrics, FilterId::MoonLord, weather, inputs) > 0.0;
+        let sandstorm_overlay_visible =
+            self.combined_opacity(metrics, FilterId::SandstormOverlay, weather, inputs) > 0.0;
+        let blizzard_overlay_visible =
+            self.combined_opacity(metrics, FilterId::BlizzardOverlay, weather, inputs) > 0.0;
+        self.tower = if tower_visible {
+            Some(self.build_params(FilterId::Tower, metrics, state, inputs))
+        } else {
+            None
+        };
+        self.minitower = if minitower_visible {
+            Some(self.build_params(FilterId::MiniTower, metrics, state, inputs))
+        } else {
+            None
+        };
+        self.moon_lord = if moon_lord_visible {
+            Some(self.build_params(FilterId::MoonLord, metrics, state, inputs))
+        } else {
+            None
+        };
+        // The `Overlays.Scene` storm twins keep their own slot: the background
+        // side fades in as the foreground `UseOpacity` drains behind a backwall
+        // (`SceneState.cs:140,169-178`, `Filter.cs:63-70`), and it renders in
+        // the scene layer rather than through the tint pick.
+        self.sandstorm_overlay = if sandstorm_overlay_visible {
+            Some(self.build_params(FilterId::SandstormOverlay, metrics, state, inputs))
+        } else {
+            None
+        };
+        self.blizzard_overlay = if blizzard_overlay_visible {
+            Some(self.build_params(FilterId::BlizzardOverlay, metrics, state, inputs))
+        } else {
+            None
+        };
         // The distortions chain on top of the tint winner (vanilla stacks every
         // visible filter, `FilterManager.EndCapture`); see `chain`.
         self.heat = self.board.is_visible(FilterId::HeatDistortion).then(|| {
@@ -589,10 +715,37 @@ impl FilterDriver {
         params
     }
 
+    /// `Filters.Scene["Sandstorm"].GetShader()`'s `(UseIntensity, UseOpacity)`
+    /// plus the `Overlays.Scene["Sandstorm"]` `UseOpacity`
+    /// (`SceneState.cs:177-182`): the live values while the foreground filter
+    /// is active, the cached triple once it deactivated — vanilla's writes sit
+    /// inside the `IsActive` block, so the shader keeps its last values while
+    /// only the board fade drains (`FilterManager.cs:109-116`).
+    fn sandstorm_shader_values(
+        &self,
+        weather: f32,
+        inputs: &SceneVisualInputs<'_>,
+    ) -> (f32, f32, f32) {
+        if !self.board.is_active(FilterId::Sandstorm) {
+            if let Some(frozen) = self.sandstorm_freeze {
+                return frozen;
+            }
+        }
+        let (intensity, fg) = sandstorm_foreground_params(inputs.storm.severity, weather);
+        (
+            intensity,
+            fg,
+            sandstorm_background_opacity(inputs.storm.severity, weather),
+        )
+    }
+
     /// `ScreenShaderData.CombinedOpacity` (`:84`) of a tint filter this frame:
     /// the board fade times the shader's `UseOpacity` value
-    /// (`SceneState.cs:136-188`). A storm reports the stronger of its
-    /// foreground/background sides — the side `build_params` would render.
+    /// (`SceneState.cs:136-188`). A storm reports only its own side — the
+    /// foreground `Filter` folds in `UseOpacity` (whose weather factor goes to 0
+    /// behind a backwall), the `Overlays.Scene` twin the background complement;
+    /// the overlay never enters the pick (`FilterId::FILTERS`), it renders from
+    /// its own board slot (`FilterManager.cs:154-180`).
     fn combined_opacity(
         &self,
         metrics: &SceneMetrics,
@@ -619,22 +772,39 @@ impl FilterDriver {
                         inputs.shimmer_alpha,
                     )
             }
-            FilterId::Sandstorm | FilterId::SandstormOverlay => {
-                let severity = inputs.storm.severity;
-                let (_, fg) = sandstorm_foreground_params(severity, weather);
-                let bg = sandstorm_background_opacity(severity, weather);
-                (fg * fade(FilterId::Sandstorm)).max(bg * fade(FilterId::SandstormOverlay))
+            // `SceneState.cs:136-138`: the foreground `Filter`'s
+            // `UseOpacity = Min(1, Severity * 1.5) * outsideWeatherEffectIntensity`
+            // — the background side is a different entry and never feeds this.
+            // The cached value stands in once the filter deactivated (`:177-182`
+            // sits inside the `IsActive` block).
+            FilterId::Sandstorm => {
+                let (_, fg, _) = self.sandstorm_shader_values(weather, inputs);
+                fg * fade(FilterId::Sandstorm)
             }
-            FilterId::Blizzard | FilterId::BlizzardOverlay => {
-                // `SceneState.cs:169-178`: remix pins cloudAlpha to 0.4 and the
-                // Deerclops fade scales both terms.
+            // `SceneState.cs:140`: the overlay's complement opacity.
+            FilterId::SandstormOverlay => {
+                let (_, _, bg) = self.sandstorm_shader_values(weather, inputs);
+                bg * fade(FilterId::SandstormOverlay)
+            }
+            // `SceneState.cs:169-178`: remix pins cloudAlpha to 0.4 and the
+            // Deerclops fade scales both terms.
+            FilterId::Blizzard => {
                 let cloud_alpha = if inputs.remix { 0.4 } else { inputs.cloud_alpha };
-                let (_, fg, bg) = blizzard_foreground_params(
+                let (_, fg, _) = blizzard_foreground_params(
                     cloud_alpha,
                     weather,
                     inputs.deerclops_smoothed,
                 );
-                (fg * fade(FilterId::Blizzard)).max(bg * fade(FilterId::BlizzardOverlay))
+                fg * fade(FilterId::Blizzard)
+            }
+            FilterId::BlizzardOverlay => {
+                let cloud_alpha = if inputs.remix { 0.4 } else { inputs.cloud_alpha };
+                let (_, _, bg) = blizzard_foreground_params(
+                    cloud_alpha,
+                    weather,
+                    inputs.deerclops_smoothed,
+                );
+                bg * fade(FilterId::BlizzardOverlay)
             }
             _ => fade(id),
         }
@@ -716,25 +886,24 @@ impl FilterDriver {
                 // Initializer colors (`ScreenEffectInitializer.cs:30-33`).
                 params.color = [1.1, 1.0, 0.5, 0.0];
                 params.secondary_color = [0.7, 0.5, 0.3, 0.0];
-                let severity = inputs.storm.severity;
                 let weather = state.outside_weather_effect_intensity;
-                let (fg_intensity, fg_shader) = sandstorm_foreground_params(severity, weather);
-                let bg_shader = sandstorm_background_opacity(severity, weather);
-                // The post pass cannot draw behind the scene and the plan pins
-                // one filter: run whichever side of the vanilla cross-fade
-                // currently dominates (foreground in the open, background
-                // behind backwalls). The overlay's intensity stays at the
-                // initializer's 0.4 — `ApplyVisuals` never re-sets it.
-                let fg = fg_shader * self.board.opacity(FilterId::Sandstorm);
-                let bg = bg_shader * self.board.opacity(FilterId::SandstormOverlay);
-                if fg >= bg {
+                // Each storm entry carries its own shader opacity
+                // (`SceneState.cs:136-141`): the foreground `Filter` the open-air
+                // side, the `Overlays.Scene` twin the behind-backwall complement.
+                // The pair is frozen once the filter deactivates (`:177-182`).
+                let (fg_intensity, fg_shader, bg_shader) =
+                    self.sandstorm_shader_values(weather, inputs);
+                if id == FilterId::Sandstorm {
                     params.pass_index = tr_render::PassId::SANDSTORM_FOREGROUND.0;
                     params.intensity = fg_intensity;
-                    params.opacity = fg;
+                    params.opacity = fg_shader * self.board.opacity(FilterId::Sandstorm);
                 } else {
+                    // The overlay's intensity stays at the initializer's 0.4 —
+                    // `ApplyVisuals` never re-sets it (`:140`).
                     params.pass_index = tr_render::PassId::SANDSTORM_BACKGROUND.0;
                     params.intensity = 0.4;
-                    params.opacity = bg;
+                    params.opacity =
+                        bg_shader * self.board.opacity(FilterId::SandstormOverlay);
                 }
                 // Both storm shaders force `UseTargetPosition(_texturePosition)`
                 // at Apply time (`SandstormShaderData.cs:25-29`).
@@ -754,16 +923,16 @@ impl FilterDriver {
                     weather,
                     inputs.deerclops_smoothed,
                 );
-                let fg = fg_shader * self.board.opacity(FilterId::Blizzard);
-                let bg = bg_shader * self.board.opacity(FilterId::BlizzardOverlay);
-                if fg >= bg {
+                if id == FilterId::Blizzard {
                     params.pass_index = tr_render::PassId::BLIZZARD_FOREGROUND.0;
                     params.intensity = fg_intensity;
-                    params.opacity = fg;
+                    params.opacity = fg_shader * self.board.opacity(FilterId::Blizzard);
                 } else {
+                    // `UseOpacity(1 - num9)` on the `Overlays.Scene` twin
+                    // (`SceneState.cs:177`); its intensity stays at 0.4.
                     params.pass_index = tr_render::PassId::BLIZZARD_BACKGROUND.0;
                     params.intensity = 0.4;
-                    params.opacity = bg;
+                    params.opacity = bg_shader * self.board.opacity(FilterId::BlizzardOverlay);
                 }
                 params.target_pos = self.blizzard_fx.texture_pos();
                 params.direction = self.blizzard_fx.direction();
@@ -978,19 +1147,42 @@ mod tests {
         assert!((params.opacity - opacity).abs() < 1e-6);
         // The scroll rides the shader state (uTargetPosition).
         assert_eq!(params.target_pos, driver.sandstorm_fx.texture_pos());
-
-        // Behind a backwall the weather intensity drains → the BACKGROUND
-        // overlay pass takes over (its opacity is the complement).
-        state.outside_weather_effect_intensity = 0.0;
-        let params = driver
-            .apply_visuals(&metrics, &mut state, &inputs)
-            .expect("storm still active");
-        assert_eq!(params.pass_index, tr_render::PassId::SANDSTORM_BACKGROUND.0);
-        let bg = sandstorm_background_opacity(0.8, 0.0);
-        assert!((params.opacity - bg).abs() < 1e-6);
+        // In the open the background complement is 0: no overlay pass.
         assert!(
-            (params.intensity - 0.4).abs() < 1e-6,
+            driver.sandstorm_overlay.is_none(),
+            "1 - weather = 0 in the open"
+        );
+
+        // Behind a backwall the weather intensity drains: the foreground
+        // `Filter`'s `UseOpacity` goes to 0, so `Filter.IsVisible` is false and
+        // it drops out of the pick (`Filter.cs:63-70`) instead of shadowing a
+        // later filter. The `Overlays.Scene` twin keeps its complement opacity
+        // from its own slot (`SceneState.cs:140`).
+        state.outside_weather_effect_intensity = 0.0;
+        let params = driver.apply_visuals(&metrics, &mut state, &inputs);
+        assert!(
+            params.is_none(),
+            "the foreground Filter is not visible at weather 0"
+        );
+        let bg = sandstorm_background_opacity(0.8, 0.0);
+        let overlay = driver
+            .sandstorm_overlay
+            .expect("the overlay slot draws the background side");
+        assert_eq!(
+            overlay.pass_index,
+            tr_render::PassId::SANDSTORM_BACKGROUND.0
+        );
+        assert!((overlay.opacity - bg).abs() < 1e-6);
+        assert!(
+            (overlay.intensity - 0.4).abs() < 1e-6,
             "initializer intensity"
+        );
+        assert!(
+            driver
+                .chain(false)
+                .iter()
+                .any(|p| p.pass == tr_render::PassId::SANDSTORM_BACKGROUND),
+            "the background pass rides the chain"
         );
 
         // With the graphics toggle off nothing activates.
@@ -1030,14 +1222,108 @@ mod tests {
         assert!((params.intensity - intensity).abs() < 1e-6);
         assert!((params.opacity - fg).abs() < 1e-6);
         assert_eq!(params.target_pos, driver.blizzard_fx.texture_pos());
+        assert!(
+            driver.blizzard_overlay.is_none(),
+            "1 - num9 = 0 in the open"
+        );
 
-        // Behind a backwall the background overlay wins.
+        // Behind a backwall the foreground `UseOpacity` (num9) drains to 0 —
+        // the Filter is not visible (`Filter.cs:63-70`) — and the
+        // `Overlays.Scene` twin carries `1 - num9` from its own slot.
         state.outside_weather_effect_intensity = 0.0;
-        let params = driver
+        assert!(
+            driver
+                .apply_visuals(&metrics, &mut state, &inputs)
+                .is_none(),
+            "the foreground Filter is not visible at weather 0"
+        );
+        let overlay = driver
+            .blizzard_overlay
+            .expect("the overlay slot draws the background side");
+        assert_eq!(overlay.pass_index, tr_render::PassId::BLIZZARD_BACKGROUND.0);
+        assert!(
+            (overlay.opacity - 1.0).abs() < 1e-6,
+            "1 - num9 at ow=0"
+        );
+    }
+
+    #[test]
+    fn tower_minitower_and_moon_lord_rows_ride_the_chain() {
+        // `ScreenEffectInitializer.cs:14-24`: the tower/monolith/MoonLord rows
+        // are ordinary `Filters.Scene` entries that stack in `EndCapture`
+        // (`FilterManager.cs:154-180`), so their passes must be reachable even
+        // though the single tint slot only pools `FilterId::FILTERS`.
+        let mut metrics = SceneMetrics::new();
+        metrics.center = [1600.0, 400.0];
+        metrics.closest_npc_position[493] = [1600.0, 300.0]; // Stardust pillar
+        let mut state = SceneState::new();
+        let storm = Sandstorm::new();
+        let mut inputs = inputs_with(&storm);
+        inputs.skip_transitions = true;
+        let mut driver = FilterDriver::new();
+        driver.use_heat_distortion = false;
+        driver.wave_quality = 0;
+        assert!(
+            driver
+                .apply_visuals(&metrics, &mut state, &inputs)
+                .is_none(),
+            "the tower never claims the tint slot"
+        );
+        let tower = driver.tower.expect("the pillar tint is visible");
+        assert_eq!(tower.pass_index, tr_render::PassId::TOWER.0);
+        assert!((tower.opacity - 0.5).abs() < 1e-6, "Stardust UseOpacity 0.5");
+        assert_eq!(tower.color, [0.0, 0.5, 1.0, 0.0]);
+        assert_eq!(tower.target_pos, [1600.0, 290.0], "anchor - (0, 10)");
+        assert!(
+            driver
+                .chain(false)
+                .iter()
+                .any(|p| p.pass == tr_render::PassId::TOWER),
+            "the tower pass is in the chain"
+        );
+
+        // The monolith mini-towers (`:87-90`) with no pillar in range.
+        let mut metrics = SceneMetrics::new();
+        metrics.center = [1600.0, 400.0];
+        metrics.active_monolith_type = 2; // MonolithStardust
+        let mut driver = FilterDriver::new();
+        driver.use_heat_distortion = false;
+        driver.wave_quality = 0;
+        assert!(driver
             .apply_visuals(&metrics, &mut state, &inputs)
-            .expect("blizzard still active");
-        assert_eq!(params.pass_index, tr_render::PassId::BLIZZARD_BACKGROUND.0);
-        assert!((params.opacity - 1.0).abs() < 1e-6, "1 - num9 at ow=0");
+            .is_none());
+        let mini = driver.minitower.expect("the monolith tint is visible");
+        assert_eq!(mini.pass_index, tr_render::PassId::MINI_TOWER.0);
+        assert!(
+            (mini.opacity - 0.5).abs() < 1e-6,
+            "Stardust row UseOpacity 0.5"
+        );
+        assert!(driver
+            .chain(false)
+            .iter()
+            .any(|p| p.pass == tr_render::PassId::MINI_TOWER));
+
+        // `MonolithMoonLord` (`:91`) rides the `FilterMoonLord` pass.
+        let mut metrics = SceneMetrics::new();
+        metrics.center = [1600.0, 400.0];
+        metrics.active_monolith_type = 4;
+        let mut driver = FilterDriver::new();
+        driver.use_heat_distortion = false;
+        driver.wave_quality = 0;
+        assert!(driver
+            .apply_visuals(&metrics, &mut state, &inputs)
+            .is_none());
+        let ml = driver.moon_lord.expect("the Moon Lord tint is visible");
+        assert_eq!(ml.pass_index, tr_render::PassId::MOON_LORD.0);
+        assert_eq!(
+            ml.target_pos,
+            [1600.0, 400.0],
+            "the monolith aims at the scene centre with strength 1"
+        );
+        assert!(driver
+            .chain(false)
+            .iter()
+            .any(|p| p.pass == tr_render::PassId::MOON_LORD));
     }
 
     /// A driver whose graveyard has been live since a snapped first frame.

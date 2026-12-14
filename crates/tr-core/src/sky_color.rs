@@ -1,18 +1,18 @@
-//! `Main.SetBackColor` (`Main.cs:63452-63924`) — the whole sky-colour chain in
+//! `Main.SetBackColor` (`Main.cs:65170-65643`) — the whole sky-colour chain in
 //! XNA byte space: the day/night ramps, the blood-moon night, the rain and
 //! graveyard dims, the four biome influences, the moon-phase light floor, the
 //! solar-eclipse tint, the remix override and the lightning flash, ending in
 //! `ModifyHorizonLight`. The pure outputs are [`BackColors`]; the caller
 //! (`app/frame/draw.rs`) applies `ApplyColorOfTheSkiesToTiles` and
 //! `UpdateAtmosphereTransparencyToSkyColor` after it, exactly like `Main.Draw`
-//! (`Main.cs:61971-61983`).
+//! (`Main.cs:63675-63687`).
 //!
 //! Deliberate remainders (documented in `docs/research/79-doc-sweep-sky.md`):
-//! the Don't Starve hooks (`DontStarveSeed.cs:9-59`), the aurora tint
-//! (`AuroraSky.ModifyTileColor`, `Main.cs:63922`) and the menu/server flat-35
-//! night (`Main.cs:63560-63565`) have no live port input yet — the DontStarve
-//! arms are coded behind the world's seed flag, the other two are noted at
-//! their C# sites.
+//! the Don't Starve hooks (`DontStarveSeed.cs:9-59`) and the aurora tint
+//! (`AuroraSky.ModifyTileColor`, `Main.cs:65641`). The Don't Starve arms are
+//! coded behind the world's seed flag; the aurora is noted at its C# site. The
+//! menu/server flat-35 night (`Main.cs:65278-65283`) is live through
+//! [`BackColorInputs::in_game_menu_or_server`].
 
 use crate::World;
 
@@ -23,12 +23,12 @@ pub struct BackColors {
     pub bg: [u8; 3],
     pub sun: [u8; 3],
     pub moon: [u8; 3],
-    /// `Main.eclipseLight` after the step (`Main.cs:63845-63860`) — the caller
+    /// `Main.eclipseLight` after the step (`Main.cs:65563-65578`) — the caller
     /// stores it back (it decays across frames).
     pub eclipse_light: f32,
 }
 
-/// `InfoToSetBackColor` (`Main.cs:61971-61981`): the scene influences the draw
+/// `InfoToSetBackColor` (`Main.cs:63675-63685`): the scene influences the draw
 /// pass snapshots. The ratios are the raw `count / TileMax` floats — NOT the
 /// zone thresholds (`SceneMetrics.cs:923-939`: Corruption/Crimson max 1000,
 /// Jungle 700, Mushroom 160).
@@ -38,10 +38,13 @@ pub struct BackColorInputs {
     pub day: bool,
     /// `Main.moonPhase` (0 = full, `Enums/MoonPhase.cs`).
     pub moon_phase: u8,
-    /// `info.BloodMoonActive` = `Main.bloodMoon || SceneMetrics.BloodMoonMonolith`
-    /// (`Main.cs:61979`). `DontStarveSeed.ModifyMinimumLightColorAtNight` reads
-    /// the bare `Main.bloodMoon` instead (`DontStarveSeed.cs:45`), so the live
-    /// snapshot is built as a [`WorldBackColorInputs`] that carries both.
+    /// `info.BloodMoonActive` = `Main.bloodMoon || SceneMetrics.BloodMoonMonolith
+    /// || LocalPlayer.bloodMoonMonolithShader` (`Main.cs:63683`).
+    /// `DontStarveSeed.ModifyMinimumLightColorAtNight` reads the bare
+    /// `Main.bloodMoon` instead (`DontStarveSeed.cs:45`), so the live snapshot is
+    /// built as a [`WorldBackColorInputs`] that carries both. The player-shader
+    /// term is not sourced yet (that subsystem is unported), so [`inputs_from`]
+    /// ORs only the first two.
     pub blood_moon: bool,
     pub eclipse: bool,
     /// The previous frame's `Main.eclipseLight`.
@@ -70,18 +73,21 @@ pub struct BackColorInputs {
     /// `Lighting.NotRetro` (`Lighting.cs:63-73`): mode is neither Retro nor
     /// Trippy.
     pub not_retro: bool,
+    /// `info.isInGameMenuOrIsServer` = `gameMenu || netMode == 2`
+    /// (`Main.cs:63677`): gates the flat-35 night sky (`:65278-65283`).
+    pub in_game_menu_or_server: bool,
 }
 
 /// The live snapshot: [`BackColorInputs`] plus `Main.bloodMoon`'s raw value.
 ///
 /// `SetBackColor` receives the composite `info.BloodMoonActive`
-/// (`Main.cs:61979`) in [`BackColorInputs::blood_moon`], but
+/// (`Main.cs:63683`) in [`BackColorInputs::blood_moon`], but
 /// `DontStarveSeed.ModifyMinimumLightColorAtNight` reads the bare
 /// `Main.bloodMoon` field (`DontStarveSeed.cs:45`), which is NOT ORed with
 /// `SceneMetrics.BloodMoonMonolith`. Carrying both keeps the two reads apart.
 #[derive(Clone, Copy, Debug)]
 pub struct WorldBackColorInputs {
-    /// The `InfoToSetBackColor` fields (`Main.cs:61971-61981`).
+    /// The `InfoToSetBackColor` fields (`Main.cs:63675-63685`).
     pub inputs: BackColorInputs,
     /// `Main.bloodMoon` — the event itself, without the monolith term.
     pub main_blood_moon: bool,
@@ -90,7 +96,7 @@ pub struct WorldBackColorInputs {
 /// What [`set_back_color`] needs from a snapshot: the composite inputs and the
 /// raw `Main.bloodMoon` used by the Don't Starve floor.
 pub trait BackColorSource {
-    /// The `InfoToSetBackColor` snapshot (`Main.cs:61971-61981`).
+    /// The `InfoToSetBackColor` snapshot (`Main.cs:63675-63685`).
     fn back_color_inputs(&self) -> &BackColorInputs;
     /// `Main.bloodMoon` (`DontStarveSeed.cs:45`).
     fn main_blood_moon(&self) -> bool;
@@ -127,7 +133,7 @@ fn b(v: f32) -> u8 {
     (v as i32) as u8
 }
 
-/// `Main.GetMoonPhase()`'s minimal-light grade (`Main.cs:63792-63813`):
+/// `Main.GetMoonPhase()`'s minimal-light grade (`Main.cs:65510-65531`):
 /// Full 19, three-quarters 17, half 15, quarter 13, new 11. The C# seeds
 /// `minimalLight = 15` before the `switch` and has no `default` arm, so any
 /// out-of-range phase keeps 15 (the port must NOT mask with `& 7`, which would
@@ -185,8 +191,8 @@ fn fix_biome_darkness(orig: [u8; 3], rgb: [i32; 3], dont_starve: bool) -> [u8; 3
     })
 }
 
-/// `Main.SetBackColor` (`Main.cs:63452-63924`), verbatim in order. The horizon
-/// blend (`:63921`) runs AFTER this in the caller — it needs the gradient
+/// `Main.SetBackColor` (`Main.cs:65170-65643`), verbatim in order. The horizon
+/// blend (`:65640`) runs AFTER this in the caller — it needs the gradient
 /// tables that live in `render::sky`.
 pub fn set_back_color<S: BackColorSource>(source: &S) -> BackColors {
     let main_blood_moon = source.main_blood_moon();
@@ -195,7 +201,7 @@ pub fn set_back_color<S: BackColorSource>(source: &S) -> BackColors {
     let mut bg = [255u8; 3];
     let mut sun = [255u8; 3];
     let mut moon = [255u8; 3];
-    // --- the day ramps (`:63460-63492`). The first `if` is NOT chained to the
+    // --- the day ramps (`:65178-65210`). The first `if` is NOT chained to the
     // second pair, so a time inside both windows would take both (unreachable
     // on the 0..54000 day).
     if i.day {
@@ -214,7 +220,7 @@ pub fn set_back_color<S: BackColorSource>(source: &S) -> BackColors {
             bg = [b(t * 20.0 + 235.0), b(t * 135.0 + 120.0), b(t * 85.0 + 170.0)];
         }
     }
-    // --- the night ramps (`:63493-63545`).
+    // --- the night ramps (`:65211-65263`).
     if !i.day {
         if i.blood_moon {
             if num < 16200.0 {
@@ -223,7 +229,7 @@ pub fn set_back_color<S: BackColorSource>(source: &S) -> BackColors {
                 bg = [b(40.0 - t * 40.0 + 35.0), b(t * 20.0 + 15.0), b(t * 20.0 + 15.0)];
             } else {
                 let t = ((num / 32400.0 - 0.5) * 2.0) as f32;
-                // `:63510-63515`: the C# writes the pale ramp and then
+                // `:65228-65233`: the C# writes the pale ramp and then
                 // OVERWRITES it with the red one — the second triple wins.
                 moon = [b(t * 50.0 + 205.0), b(t * 100.0 + 155.0), b(t * 100.0 + 155.0)];
                 moon = [b(t * 10.0 + 205.0), b(t * 170.0 + 55.0), b(t * 200.0 + 55.0)];
@@ -242,7 +248,7 @@ pub fn set_back_color<S: BackColorSource>(source: &S) -> BackColors {
             bg = dont_starve_night(bg, i.moon_phase, num);
         }
     }
-    // --- rain dim (`:63546-63552`), graveyard dim (`:63553-63559`).
+    // --- rain dim (`:65264-65270`), graveyard dim (`:65271-65277`).
     if i.cloud_alpha > 0.0 && !i.remix {
         let n = 1.0 - i.cloud_alpha * 0.9 * i.atmo;
         bg = bg.map(|c| b(c as f32 * n));
@@ -251,9 +257,13 @@ pub fn set_back_color<S: BackColorSource>(source: &S) -> BackColors {
         let n = 1.0 - i.graveyard * 0.6;
         bg = bg.map(|c| b(c as f32 * n));
     }
-    // `:63560-63565`: the menu/server night flat 35 — the port's menus draw
-    // their own backdrop, no in-world caller (documented remainder).
-    // --- corruption (`:63566-63616`).
+    // `:65278-65283`: `if (isInGameMenuOrIsServer && !dayTime)` forces a flat
+    // 35 grey so the title/front screen and a server keep a visible night sky
+    // instead of falling to the ramp's near-black.
+    if i.in_game_menu_or_server && !i.day {
+        bg = [35, 35, 35];
+    }
+    // --- corruption (`:65284-65334`).
     if i.corruption > 0.0 {
         let n = i.corruption.min(1.0);
         let rgb = [
@@ -266,13 +276,13 @@ pub fn set_back_color<S: BackColorSource>(source: &S) -> BackColors {
         let rgb = [
             sun[0] as i32 - (100.0 * n * (sun[0] as f32 / 255.0)) as i32,
             sun[1] as i32 - (100.0 * n * (sun[1] as f32 / 255.0)) as i32,
-            // `:63600`: the B term multiplies by 0f — a no-op subtraction.
+            // `:65318`: the B term multiplies by 0f — a no-op subtraction.
             sun[2] as i32 - (0.0 * n * (sun[2] as f32 / 255.0)) as i32,
         ]
         .map(|v| v.max(15));
         sun = rgb.map(|v| v as u8);
     }
-    // --- crimson (`:63617-63666`). `:63627`'s R term reads the G byte —
+    // --- crimson (`:65335-65384`). `:65345`'s R term reads the G byte —
     // verbatim.
     if i.crimson > 0.0 {
         let n = i.crimson.min(1.0);
@@ -283,7 +293,7 @@ pub fn set_back_color<S: BackColorSource>(source: &S) -> BackColors {
         ]
         .map(|v| v.max(15));
         bg = fix_biome_darkness(bg, rgb, i.dont_starve);
-        // `:63649-63650`: only G and B drop; R keeps its value.
+        // `:65367-65368`: only G and B drop; R keeps its value.
         let rgb = [
             sun[0] as i32,
             sun[1] as i32 - (90.0 * n * (sun[1] as f32 / 255.0)) as i32,
@@ -292,8 +302,8 @@ pub fn set_back_color<S: BackColorSource>(source: &S) -> BackColors {
         .map(|v| v.max(15));
         sun = rgb.map(|v| v as u8);
     }
-    // --- jungle (`:63667-63723`): R and B drop, G untouched (the >255 clamp
-    // at `:63679` is dead on a byte input).
+    // --- jungle (`:65385-65441`): R and B drop, G untouched (the >255 clamp
+    // at `:65397` is dead on a byte input).
     if i.jungle > 0.0 {
         let n = i.jungle.min(1.0);
         let rgb = [
@@ -310,9 +320,9 @@ pub fn set_back_color<S: BackColorSource>(source: &S) -> BackColors {
         .map(|v| v.max(15));
         sun = rgb.map(|v| v as u8);
     }
-    // --- mushroom (`:63724-63791`): NO 1.0 cap on the influence (the smoothed
+    // --- mushroom (`:65442-65509`): NO 1.0 cap on the influence (the smoothed
     // value is already clamped upstream). The moon's G term reads moon.R and
-    // the R term reads moon.G (`:63773-63774`) — verbatim cross-reads.
+    // the R term reads moon.G (`:65491-65492`) — verbatim cross-reads.
     if i.mushroom > 0.0 {
         let n = i.mushroom;
         let rgb = [
@@ -337,8 +347,8 @@ pub fn set_back_color<S: BackColorSource>(source: &S) -> BackColors {
         .map(|v| v.max(15));
         moon = rgb.map(|v| v as u8);
     }
-    // --- the moon-phase floor (`:63792-63829`), then the blood-moon floor 25
-    // (`:63830-63844`).
+    // --- the moon-phase floor (`:65510-65547`), then the blood-moon floor 25
+    // (`:65548-65562`).
     let floor = if i.dont_starve {
         // `DontStarveSeed.cs:45` reads the bare `Main.bloodMoon`, not the
         // composite `info.BloodMoonActive` used by the ramps above.
@@ -350,7 +360,7 @@ pub fn set_back_color<S: BackColorSource>(source: &S) -> BackColors {
     if i.blood_moon {
         bg = bg.map(|c| c.max(25));
     }
-    // --- the eclipse step (`:63845-63898`): the light rides the day clock
+    // --- the eclipse step (`:65563-65616`): the light rides the day clock
     // (time / 1242, capped at 1) and decays 0.01 per call otherwise.
     let mut eclipse_light = i.eclipse_light;
     if i.eclipse && i.day {
@@ -377,8 +387,8 @@ pub fn set_back_color<S: BackColorSource>(source: &S) -> BackColors {
             bg = [bg[0].max(20), bg[1].max(14), bg[2].max(6)];
         }
     }
-    // --- remix override (`:63899-63904`) and the lightning flash
-    // (`:63905-63916`, `MathHelper.Lerp` toward white).
+    // --- remix override (`:65618-65623`) and the lightning flash
+    // (`:65624-65635`, `MathHelper.Lerp` toward white).
     if i.remix {
         bg = [1, 1, 1];
     }
@@ -388,7 +398,7 @@ pub fn set_back_color<S: BackColorSource>(source: &S) -> BackColors {
             b((v + (1.0 - v) * i.lightning) * 255.0)
         });
     }
-    // `:63917-63920`: the moon is white unless the blood moon is up — the
+    // `:65636-65639`: the moon is white unless the blood moon is up — the
     // night ramps above only survive through the blood-moon arm.
     if !i.blood_moon {
         moon = [255, 255, 255];
@@ -397,7 +407,7 @@ pub fn set_back_color<S: BackColorSource>(source: &S) -> BackColors {
 }
 
 /// `Main.SmoothedMushroomLightInfluence`'s per-draw walk
-/// (`Main.cs:61945-61970`): toward `MushroomTileCount / MushroomTileMax` (160)
+/// (`Main.cs:63649-63674`): toward `MushroomTileCount / MushroomTileMax` (160)
 /// at ±0.01 while any mushroom tile is in the scan, −0.02 otherwise, clamped
 /// to 0..1.
 pub fn smooth_mushroom_influence(current: f32, mushroom_tile_count: i32) -> f32 {
@@ -416,17 +426,17 @@ pub fn smooth_mushroom_influence(current: f32, mushroom_tile_count: i32) -> f32 
     v.clamp(0.0, 1.0)
 }
 
-/// `Main.ApplyColorOfTheSkiesToTiles` (`Main.cs:63175-63183`): the integer
+/// `Main.ApplyColorOfTheSkiesToTiles` (`Main.cs:64891-64899`): the integer
 /// `(R + G + B + 7·channel) / 10` per channel. `SkyManager.ProcessTileColor`
-/// (`:63182`) has no active sky in the port.
+/// (`:64898`) has no active sky in the port.
 pub fn apply_sky_to_tiles(bg: [u8; 3]) -> [u8; 3] {
     let sum = bg[0] as u32 + bg[1] as u32 + bg[2] as u32;
     std::array::from_fn(|c| ((sum + 7 * bg[c] as u32) / 10) as u8)
 }
 
 /// The colour half of `Main.UpdateAtmosphereTransparencyToSkyColor`
-/// (`Main.cs:63201-63209`): `ColorOfTheSkies *= atmo` per byte, black at
-/// `atmo <= 0.01`. Runs AFTER the tile colour is taken (`Main.cs:61982-61983`),
+/// (`Main.cs:64918-64926`): `ColorOfTheSkies *= atmo` per byte, black at
+/// `atmo <= 0.01`. Runs AFTER the tile colour is taken (`Main.cs:63686-63687`),
 /// so the underground tiles keep the undimmed light while the sky gradient
 /// fades out with depth.
 pub fn atmo_dim_sky(bg: [u8; 3], atmo: f32) -> [u8; 3] {
@@ -437,7 +447,7 @@ pub fn atmo_dim_sky(bg: [u8; 3], atmo: f32) -> [u8; 3] {
 }
 
 /// The `InfoToSetBackColor` snapshot from the live world/scene state
-/// (`Main.cs:61971-61981`). `time` is the caller's (quantised) clock.
+/// (`Main.cs:63675-63685`). `time` is the caller's (quantised) clock.
 /// `blood_moon` is the composite `info.BloodMoonActive`; `main_blood_moon`
 /// keeps `Main.bloodMoon` for the Don't Starve floor (`DontStarveSeed.cs:45`).
 pub fn inputs_from(
@@ -452,6 +462,7 @@ pub fn inputs_from(
     time: f64,
     day: bool,
     not_retro: bool,
+    in_game_menu_or_server: bool,
 ) -> WorldBackColorInputs {
     WorldBackColorInputs {
         main_blood_moon: world.blood_moon,
@@ -473,6 +484,7 @@ pub fn inputs_from(
             remix: world.seeds.contains(crate::seeds::SeedFlags::REMIX),
             dont_starve: world.seeds.contains(crate::seeds::SeedFlags::DONT_STARVE),
             not_retro,
+            in_game_menu_or_server,
         },
     }
 }
@@ -504,7 +516,27 @@ mod tests {
             remix: false,
             dont_starve: false,
             not_retro: true,
+            in_game_menu_or_server: false,
         }
+    }
+
+    #[test]
+    fn menu_and_server_night_sky_is_flat_35() {
+        // `Main.cs:65278-65283`: `isInGameMenuOrIsServer && !dayTime` forces a
+        // flat 35 grey AFTER the night ramp and BEFORE the moon-phase floor.
+        let mut i = base();
+        i.day = false;
+        i.time = 16200.0; // first night tick: the ramp yields (5,5,5)
+        i.in_game_menu_or_server = true;
+        assert_eq!(set_back_color(&i).bg, [35, 35, 35]);
+        // In-world the same tick keeps the ramp floored by the full moon's 19.
+        i.in_game_menu_or_server = false;
+        assert_eq!(set_back_color(&i).bg, [19, 19, 19]);
+        // A day menu keeps the normal day colour.
+        i.day = true;
+        i.time = 27000.0;
+        i.in_game_menu_or_server = true;
+        assert_eq!(set_back_color(&i).bg, [255, 255, 255]);
     }
 
     #[test]
@@ -517,7 +549,7 @@ mod tests {
 
     #[test]
     fn dawn_ramp_truncates_like_the_byte_cast() {
-        // t = 0 (`:63462-63470`): bg (25,35,35), sun (55,75,5).
+        // t = 0 (`:65180-65188`): bg (25,35,35), sun (55,75,5).
         let mut i = base();
         i.time = 0.0;
         let c = set_back_color(&i);
@@ -530,14 +562,14 @@ mod tests {
 
     #[test]
     fn midnight_plain_night_floors_at_the_phase_minimum() {
-        // time 16200, plain night (`:63531-63539`): t = 0 → (5,5,5), lifted
-        // to the full-moon floor 19 (`:63810-63811`).
+        // time 16200, plain night (`:65249-65257`): t = 0 → (5,5,5), lifted
+        // to the full-moon floor 19 (`:65528-65529`).
         let mut i = base();
         i.day = false;
         i.time = 16200.0;
         let c = set_back_color(&i);
         assert_eq!(c.bg, [19, 19, 19]);
-        // The moon is WHITE outside a blood moon (`:63917-63920`).
+        // The moon is WHITE outside a blood moon (`:65636-65639`).
         assert_eq!(c.moon, [255, 255, 255]);
         // New moon (phase 4) floors at 11.
         i.moon_phase = 4;
@@ -546,9 +578,9 @@ mod tests {
 
     #[test]
     fn blood_moon_midnight_keeps_the_red_ramp_and_floor_25() {
-        // `:63507-63519` at t = 0: bg (75,15,15) — R = 40-0+35; the floor 25
-        // (`:63830-63844`) lifts G/B to 25. The moon keeps the red ramp
-        // (205,55,55) — the second write wins (`:63513-63515`).
+        // `:65225-65237` at t = 0: bg (75,15,15) — R = 40-0+35; the floor 25
+        // (`:65548-65562`) lifts G/B to 25. The moon keeps the red ramp
+        // (205,55,55) — the second write wins (`:65231-65233`).
         let mut i = base();
         i.day = false;
         i.time = 16200.0;
@@ -560,7 +592,7 @@ mod tests {
 
     #[test]
     fn blood_moon_late_night_overwrite_is_the_red_triple() {
-        // time 32400 → t = 1 (`:63509`): the pale triple (255,255,255) is
+        // time 32400 → t = 1 (`:65227`): the pale triple (255,255,255) is
         // overwritten by (215,225,255); bg R = 40-40+35 = 35, G/B 35.
         let mut i = base();
         i.day = false;
@@ -573,7 +605,7 @@ mod tests {
 
     #[test]
     fn rain_dim_multiplies_the_byte_then_truncates() {
-        // Noon white, cloudAlpha 0.5, atmo 1 (`:63546-63552`):
+        // Noon white, cloudAlpha 0.5, atmo 1 (`:65264-65270`):
         // n = 1 - 0.45 = 0.55 → (byte)(255 * 0.55) = 140.
         let mut i = base();
         i.cloud_alpha = 0.5;
@@ -585,7 +617,7 @@ mod tests {
 
     #[test]
     fn graveyard_dim_stacks_after_the_rain() {
-        // cloudAlpha 0 (no rain), graveyard 0.5 (`:63553-63559`):
+        // cloudAlpha 0 (no rain), graveyard 0.5 (`:65271-65277`):
         // n = 1 - 0.3 = 0.7 → 178.
         let mut i = base();
         i.graveyard = 0.5;
@@ -594,21 +626,21 @@ mod tests {
 
     #[test]
     fn corruption_tint_hits_bg_and_sun_with_the_15_floor() {
-        // Noon, influence 1 (`:63566-63616`): bg 255 - (int)(90/140/70) =
+        // Noon, influence 1 (`:65284-65334`): bg 255 - (int)(90/140/70) =
         // (165,115,185); sun (155,155,255) — the B term multiplies by 0.
         let mut i = base();
         i.corruption = 1.0;
         let c = set_back_color(&i);
         assert_eq!(c.bg, [165, 115, 185]);
         assert_eq!(c.sun, [155, 155, 255]);
-        // Influence > 1 caps at 1 (`:63569-63572`).
+        // Influence > 1 caps at 1 (`:65287-65290`).
         i.corruption = 2.0;
         assert_eq!(set_back_color(&i).bg, [165, 115, 185]);
     }
 
     #[test]
     fn crimson_r_term_reads_the_green_byte() {
-        // `:63627`: R -= 40 * n * G/255. On a (100,200,255) sky at n = 1:
+        // `:65345`: R -= 40 * n * G/255. On a (100,200,255) sky at n = 1:
         // R = 100 - 31 = 69, G = 200 - 86 = 114, B = 255 - 140 = 115.
         let mut i = base();
         i.time = 0.0; // bg (25,35,35) — too dark to show the cross-read
@@ -616,13 +648,13 @@ mod tests {
         let dark = set_back_color(&i);
         // R = 25 - (int)(40*35/255) = 25 - 5 = 20; G = 35 - (int)(110*35/255)
         // = 35 - 15 = 20; B = 35 - (int)(140*35/255) = 35 - 19 = 16 — then
-        // the unconditional full-moon floor 19 (`:63818-63829`) lifts B.
+        // the unconditional full-moon floor 19 (`:65536-65547`) lifts B.
         assert_eq!(dark.bg, [20, 20, 19]);
     }
 
     #[test]
     fn jungle_leaves_green_alone() {
-        // `:63677-63678`: only R and B drop. Dawn bg (25,35,35) at n = 1:
+        // `:65395-65396`: only R and B drop. Dawn bg (25,35,35) at n = 1:
         // R = 25 - 3 = 22, G = 35, B = 35 - 9 = 26.
         let mut i = base();
         i.time = 0.0;
@@ -632,7 +664,7 @@ mod tests {
 
     #[test]
     fn mushroom_cross_reads_the_moon_channels() {
-        // Blood-moon midnight, influence 1 (`:63770-63775`): moon (205,55,55)
+        // Blood-moon midnight, influence 1 (`:65488-65493`): moon (205,55,55)
         // → G -= 140*205/255 = 112 → floor 15; R -= 170*55/255 = 36 → 169;
         // B -= 190*55/255 = 40 → 15. bg (75,25,25) → all floor 15, then the
         // blood floor lifts to 25.
@@ -648,8 +680,8 @@ mod tests {
 
     #[test]
     fn eclipse_rides_the_clock_and_decays() {
-        // `:63845-63851`: time 621.0001 → light 0.50000008 (f32). The DAWN
-        // ramp also runs (`:63462-63470`): t = 621.0001/13500 → bg (35,45,45).
+        // `:65563-65569`: time 621.0001 → light 0.50000008 (f32). The DAWN
+        // ramp also runs (`:65180-65188`): t = 621.0001/13500 → bg (35,45,45).
         // The eclipse factors 0.5375/0.52/0.5 give (int) 18/23/22; R floors
         // at 20. sun (255,127,67).
         let mut i = base();
@@ -659,10 +691,10 @@ mod tests {
         assert!((c.eclipse_light - 0.5).abs() < 1e-6);
         assert_eq!(c.bg, [20, 23, 22]);
         assert_eq!(c.sun, [255, 127, 67]);
-        // Not retro (`:63883-63897`): G floors at 14, B at 6 — on the dawn
-        // ramp. The stored light decays 0.5 → 0.49 (`:63853-63859`); factors
+        // Not retro (`:65602-65615`): G floors at 14, B at 6 — on the dawn
+        // ramp. The stored light decays 0.5 → 0.49 (`:65572-65578`); factors
         // 0.54675/0.5296/0.51 on bg (25,35,35) give (int) 13/18/17 → R floors
-        // at 20 (both the `:63875` and the retro `:63885` arms).
+        // at 20 (both the `:65594` and the retro `:65604` arms).
         let mut j = base();
         j.eclipse_light = 0.5;
         j.not_retro = false;
@@ -677,11 +709,11 @@ mod tests {
         let mut i = base();
         i.remix = true;
         assert_eq!(set_back_color(&i).bg, [1, 1, 1]);
-        // Lightning 1.0 on the remix 1 (`:63905-63916`): the lerp lands
+        // Lightning 1.0 on the remix 1 (`:65624-65635`): the lerp lands
         // exactly on white.
         i.lightning = 1.0;
         assert_eq!(set_back_color(&i).bg, [255, 255, 255]);
-        // Lightning 0.33 on the dawn ramp bg (25,35,35) (`:63905-63916`):
+        // Lightning 0.33 on the dawn ramp bg (25,35,35) (`:65624-65635`):
         // R: 25/255 = 0.098039 → lerp → 0.395686 → ×255 = 100.9 → 100;
         // G/B: 35/255 = 0.137255 → 0.421961 → 107.6 → 107.
         i.remix = false;
@@ -707,7 +739,7 @@ mod tests {
 
     #[test]
     fn tile_colour_is_the_integer_seven_tenths_blend() {
-        // `:63179-63181`: (R+G+B+7R)/10 integer division.
+        // `:64895-64897`: (R+G+B+7R)/10 integer division.
         assert_eq!(apply_sky_to_tiles([255, 255, 255]), [255, 255, 255]);
         assert_eq!(apply_sky_to_tiles([19, 19, 19]), [19, 19, 19]);
         // (100,50,25): sum 175 → R (175+700)/10 = 87, G 52, B 35.
@@ -724,17 +756,17 @@ mod tests {
 
     #[test]
     fn mushroom_influence_walks_at_the_cadence() {
-        // `:61947-61961`: +0.01 toward a positive target, −0.02 to zero.
+        // `:63651-63665`: +0.01 toward a positive target, −0.02 to zero.
         assert!((smooth_mushroom_influence(0.0, 160) - 0.01).abs() < 1e-6);
         assert!((smooth_mushroom_influence(0.5, 0) - 0.48).abs() < 1e-6);
-        // `:61947-61956`: the two `if`s are NOT else-if, so a step that
+        // `:63651-63660`: the two `if`s are NOT else-if, so a step that
         // crosses the target is taken back in the same tick — target 1.0
         // from 0.999 adds then subtracts (`+0.01` → 1.009, `-0.01` →
         // 0.9990001 in f32), never landing ON 1.0.
         assert!((smooth_mushroom_influence(0.999, 160) - 0.999).abs() < 1e-6);
-        // The clamp at 1 (`:61966-61969`) still caps a value above it.
+        // The clamp at 1 (`:63670-63673`) still caps a value above it.
         assert_eq!(smooth_mushroom_influence(1.2, 160), 1.0);
-        // Below zero clamps (`:61962-61965`).
+        // Below zero clamps (`:63666-63669`).
         assert_eq!(smooth_mushroom_influence(0.01, 0), 0.0);
     }
 }

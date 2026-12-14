@@ -1623,7 +1623,9 @@ mod tests {
         init(GameCulture::English);
         set_language(GameCulture::Russian);
         assert_eq!(npc_name(22), "Гид");
-        assert_eq!(npc_name(-1), "Слизлинг");
+        // `NPCName.Slimeling` in the shipped 1.4.6.2 data is "Слизнячок"
+        // (`decompiled/Terraria.Localization.Content.ru-RU.NPCs.json:570`).
+        assert_eq!(npc_name(-1), "Слизнячок");
         assert_eq!(buff_name(24), "В огне!");
         assert_eq!(emoji_name(0), "сердце");
         assert_eq!(map_object_name_for_tile(6, 0), "Железо");
@@ -1646,9 +1648,11 @@ mod tests {
         // through `SlimeVariant::localized_name` — no hardcoded English.
         use crate::npc::SlimeVariant;
         assert_eq!(SlimeVariant::Blue.localized_name(), "Синий слизень");
-        assert_eq!(SlimeVariant::Green.localized_name(), "Зеленый слизень");
+        // `NPCName.GreenSlime` ships "Зелёный слизень" (with `ё`) in the
+        // 1.4.6.2 data (`decompiled/Terraria.Localization.Content.ru-RU.NPCs.json:572`).
+        assert_eq!(SlimeVariant::Green.localized_name(), "Зелёный слизень");
         assert_eq!(SlimeVariant::Pinky.localized_name(), "Пинки");
-        assert_eq!(npc_name_or(-1, "bundled"), "Слизлинг");
+        assert_eq!(npc_name_or(-1, "bundled"), "Слизнячок");
         set_language(GameCulture::English);
         // An id outside the caches answers the caller's English fallback
         // (`Lang.GetNPCName` → `LocalizedText.Empty`, `Lang.cs:190`).

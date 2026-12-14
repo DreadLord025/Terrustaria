@@ -18,11 +18,11 @@
 //!
 //! UNWIRED until B6: the setup draws only under
 //! `MicroSeedFlags::DUAL_DUNGEONS` (the Dunes-pass dual setup,
-//! `WorldGen.cs:11520-11525`, and the gated snake step) — a classic world
+//! `WorldGen.cs:11551-11559`, and the gated snake step) — a classic world
 //! runs neither, so both classic world-hash pins stay; `a == b` untouched.
 
 use super::dither_snake::DitherSnakeDungeon;
-use super::dungeon::DungeonColor;
+use super::dungeon::{DungeonColor, DungeonGenVarSetup};
 use super::dungeon_bounds::DungeonBounds;
 use super::dungeon_control_line::SnakeStyle;
 use crate::seeds::{MicroSeedFlags, SeedFlags};
@@ -106,7 +106,7 @@ pub(crate) fn style_current_dungeon(color: DungeonColor, brick_wall: u16) -> Sna
 /// `SetupDungeonGenVarVariables` (`DungeonCrawler.cs:56-108`). Returns the
 /// rolled [`DungeonColor`] and the effective brick wall (the drunk
 /// `genRand.Next(3)` overrides it to 7/8/9, `:94-108`). `rng` is the Dunes
-/// pass stream (`WorldGen.genRand` at the `:11519/:11523` call sites).
+/// pass stream (`WorldGen.genRand` at the `:11553/:11557` call sites).
 ///
 /// The remix pin (`:57-60`: `crimson ? 2 : 0`) needs the crimson-side flag;
 /// the port passes it explicitly. The window-wall triples (`:68-91`) and
@@ -219,19 +219,25 @@ pub(crate) fn dual_dungeon_styles_with_wall(
 /// One dungeon's setup product — the bounds + side + location + style quad
 /// the snake step (B6) consumes. `dungeon_location` is the port's
 /// `spans().dungeon_x` (the C# `GenVars.CurrentDungeonGenVars.dungeonLocation`,
-/// set by the dungeon placement); the second dungeon mirrors it across the
-/// world centre (the dual-dungeon layout — the port's documented adaptation
-/// until the second-dungeon content lane lands the faithful placement).
+/// set by the dungeon placement); the second dungeon's location is the C#
+/// `genRand.Next` over the opposite beach band (`WorldGen.cs:11489`/`:11493`),
+/// drawn on the Reset stream by `pipeline::reset_genvars` and threaded in as
+/// `dual_dungeon_location` (a02-DSN2-1).
 #[derive(Clone, Debug)]
 pub(crate) struct DualDungeonSetup {
     pub dungeons: Vec<DitherSnakeDungeon>,
     pub styles: Vec<Vec<SnakeStyle>>,
+    /// The two `SetupDungeonGenVarVariables` products (`DungeonCrawler.cs:54-213`)
+    /// in roll order (dungeon 0, dungeon 1): colour, drunk wall, entrance type
+    /// and the pregen seed.
+    pub setups: Vec<DungeonGenVarSetup>,
 }
 
 /// `SetupDungeonGenVarVariables` for both dungeons (the Dunes-pass dual
-/// setup, `WorldGen.cs:11520-11525`: dungeon 1 then dungeon 0, each a fresh
-/// colour roll) + the bounds + the style quads. `rng` is the Dunes pass
-/// stream; the two colour rolls run in the C#'s order (dungeon 1 first).
+/// setup, `WorldGen.cs:11551-11559`: dungeon 0 first, then dungeon 1 inside
+/// the `dualDungeons` block, each a fresh colour roll) + the bounds + the
+/// style quads. `rng` is the Dunes pass stream; the two colour rolls run in
+/// the C#'s order (dungeon 0 first).
 /// `crimson` is `WorldGen.crimson` (the evil flavour, `opts.crimson`).
 pub(crate) fn setup_dual_dungeons(
     rng: &mut super::Rng,
@@ -243,6 +249,7 @@ pub(crate) fn setup_dual_dungeons(
     world_surface: f64,
     world_surface_high: f64,
     dungeon_location: i32,
+    dual_dungeon_location: i32,
 ) -> DualDungeonSetup {
     let underworld_layer = max_y - 200; // Main.UnderworldLayer (Main.cs:2790)
     let entrance_underground = if flags.contains(SeedFlags::DRUNK) {
@@ -250,14 +257,24 @@ pub(crate) fn setup_dual_dungeons(
     } else {
         micro.contains(MicroSeedFlags::NO_SURFACE)
     };
-    // The C# rolls dungeon 0 first (`:11519`), then dungeon 1 inside the
-    // dual block (`:11522-11524`). The port keeps that `:11519`-then-`:11523`
-    // draw order.
-    let (color0, wall0) = roll_dungeon_color(rng, flags, crimson);
-    let (color1, _wall1) = roll_dungeon_color(rng, flags, crimson);
+    // The C# runs a FULL `SetupDungeonGenVarVariables` per dungeon
+    // (`WorldGen.cs:11553`, then `:11556-11558` inside the `dualDungeons`
+    // block), dungeon 0 first: each call draws the colour `Next(3)`, the drunk
+    // `Next(3)` re-roll, the entrance-type loop's two `Next(3)` per iteration
+    // and the pregen `Next()` (`DungeonCrawler.cs:56-210`). Drawing the two
+    // colours back-to-back (`roll_dungeon_color` twice) pulled dungeon 1's
+    // colour in >= 2 `Next(3)` early and left the Dunes stream short by both
+    // entrance loops, so roll the whole setup once per dungeon here.
+    let surface_is_in_space = micro.contains(MicroSeedFlags::SURFACE_IS_IN_SPACE);
+    let setup0 = DungeonGenVarSetup::roll(rng, flags, crimson, surface_is_in_space);
+    let setup1 = DungeonGenVarSetup::roll(rng, flags, crimson, surface_is_in_space);
+    let (color0, wall0) = (setup0.color, setup0.brick_wall);
     let left0 = dungeon_location < max_x / 2;
-    // The second dungeon sits on the opposite side (the dual layout).
-    let location1 = max_x - dungeon_location;
+    // The second dungeon sits on the opposite side (the dual layout). Its
+    // column is the C# Reset draw (`WorldGen.cs:11489`/`:11493`) — the port
+    // now receives it from `reset_genvars` (a02-DSN2-1) instead of mirroring
+    // the first column across the centre.
+    let location1 = dual_dungeon_location;
     let left1 = !left0;
     let (_inner0, outer0) = create_potential_dungeon_bounds(
         max_x, max_y, world_surface, world_surface_high, underworld_layer, left0, entrance_underground,
@@ -266,7 +283,8 @@ pub(crate) fn setup_dual_dungeons(
         max_x, max_y, world_surface, world_surface_high, underworld_layer, left1, entrance_underground,
     );
     let (quad0, quad1) = dual_dungeon_styles_with_wall(crimson, color0, wall0);
-    let _ = color1; // the second quad is fixed (Snow/Desert/Hallow/Temple)
+    // The second quad is fixed (Snow/Desert/Hallow/Temple); `setup1` is kept
+    // for its consumed draws + the entrance/pregen values.
     let dungeons = vec![
         DitherSnakeDungeon {
             outer: outer0,
@@ -281,7 +299,7 @@ pub(crate) fn setup_dual_dungeons(
             style_count: quad1.len(),
         },
     ];
-    DualDungeonSetup { dungeons, styles: vec![quad0, quad1] }
+    DualDungeonSetup { dungeons, styles: vec![quad0, quad1], setups: vec![setup0, setup1] }
 }
 
 #[cfg(test)]

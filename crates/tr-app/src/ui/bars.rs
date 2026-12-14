@@ -110,6 +110,11 @@ pub struct BossBarEnv {
     /// `(ShieldStrengthTower*, ShieldStrengthTowerMax)` in solar / vortex /
     /// nebula / stardust order (`NPC.cs:6795-6806`).
     pub tower_shields: [(i32, i32); 4],
+    /// `Main.LocalPlayer.ZoneTowerSolar/Vortex/Nebula/Stardust`
+    /// (`Player.cs:16818-16821`, fed by `SceneMetrics.CloseEnoughTo*Tower`
+    /// in the same order as `tower_shields`): the `IsPlayerInCombatArea()`
+    /// gate each Lunar Pillar bar applies (`LunarPillarBigProgessBar.cs:28-31`).
+    pub tower_zones: [bool; 4],
 }
 
 thread_local! {
@@ -217,10 +222,24 @@ pub fn select_boss(
     screen_size: [f32; 2],
     env: &BossBarEnv,
 ) -> Option<BossBar> {
+    select_boss_index(npcs, player_center, screen_top_left, screen_size, env).map(|(_, bar)| bar)
+}
+
+/// a13-draw-05-2 — [`select_boss`] with the tracked NPC's slot, so the caller
+/// can latch it like `BigProgressBarSystem._currentBar`/`_info.npcIndexToAimAt`
+/// (`BigProgressBarSystem.cs:82-92`, `:136-155`). The C# re-scans only while
+/// `_currentBar == null`; otherwise it just re-validates the latched bar.
+pub fn select_boss_index(
+    npcs: &[Npc],
+    player_center: (f32, f32),
+    screen_top_left: [f32; 2],
+    screen_size: [f32; 2],
+    env: &BossBarEnv,
+) -> Option<(usize, BossBar)> {
     let track = Rect::inflated(screen_top_left, screen_size, 5000.0);
     let deerclops_rect = Rect::inflated(screen_top_left, screen_size, 960.0);
-    let mut best: Option<(f32, BossBar)> = None;
-    for n in npcs {
+    let mut best: Option<(f32, usize, BossBar)> = None;
+    for (i, n) in npcs.iter().enumerate() {
         // `BigProgressBarSystem.cs:188` only tests `nPC.active`; the port's
         // npc list holds active NPCs (the death retain sweeps the corpses), so
         // no extra `hp` gate here - the bar may outlive HP 0 by the death
@@ -235,14 +254,30 @@ pub fn select_boss(
         let distance = (dx * dx + dy * dy).sqrt();
         // `if (num > num2 && ...)` (`:191`): strict, so ties keep the earlier
         // slot.
-        if best.as_ref().is_some_and(|(nearest, _)| distance >= *nearest) {
+        if best.as_ref().is_some_and(|(nearest, _, _)| distance >= *nearest) {
             continue;
         }
         if let Some(bar) = collect_bar(n, npcs, env, deerclops_rect) {
-            best = Some((distance, bar));
+            best = Some((distance, i, bar));
         }
     }
-    best.map(|(_, bar)| bar)
+    best.map(|(_, i, bar)| (i, bar))
+}
+
+/// a13-draw-05-2 — the latched bar's re-validation
+/// (`IBigProgressBar.ValidateAndCollectNecessaryInfo`, reached from
+/// `BigProgressBarSystem.Update` at `BigProgressBarSystem.cs:87-91`): re-read
+/// the stored NPC slot's bar without re-running the nearest scan.
+pub fn bar_for_npc_index(
+    npcs: &[Npc],
+    index: usize,
+    screen_top_left: [f32; 2],
+    screen_size: [f32; 2],
+    env: &BossBarEnv,
+) -> Option<BossBar> {
+    let n = npcs.get(index)?;
+    let deerclops_rect = Rect::inflated(screen_top_left, screen_size, 960.0);
+    collect_bar(n, npcs, env, deerclops_rect)
 }
 
 /// One `TryTracking` validation + `ValidateAndCollectNecessaryInfo` call
@@ -289,7 +324,9 @@ fn twins_bar(aimed: &Npc, npcs: &[Npc]) -> BossBar {
 /// live 13/14/15 segments against `body.lifeMax * (segments + 2)`.
 fn eater_of_worlds_bar(npcs: &[Npc], env: &BossBarEnv) -> BossBar {
     let segments = if env.expert { 70 } else { 65 } + 2; // `NPC.cs:50927-50934`
-    let max = NpcKind::EaterOfWorldsBody.max_hp() * segments;
+    // `_segmentForReference.lifeMax * num2` (`EaterOfWorldsProgressBar.cs:31-33`):
+    // the live body's scaled max, not the static kind base.
+    let max = live_piece_max(npcs, NpcKind::EaterOfWorldsBody) * segments;
     let current = npcs
         .iter()
         .filter(|n| {
@@ -323,7 +360,7 @@ fn brain_bar(aimed: &Npc, npcs: &[Npc], env: &BossBarEnv) -> BossBar {
 /// `GolemHeadProgressBar.ValidateAndCollectNecessaryInfo` (`:20-47`): the body
 /// (245) and head (246) share one pool.
 fn golem_bar(npcs: &[Npc]) -> BossBar {
-    let max = NpcKind::Golem.max_hp() + NpcKind::GolemHead.max_hp();
+    let max = live_piece_max(npcs, NpcKind::Golem) + live_piece_max(npcs, NpcKind::GolemHead);
     let current = npcs
         .iter()
         .filter(|n| {
@@ -335,11 +372,14 @@ fn golem_bar(npcs: &[Npc]) -> BossBar {
 }
 
 /// `LunarPillarBigProgessBar.ValidateAndCollectNecessaryInfo` (`:12-42`): the
-/// pillar plus its shield. The C# `IsPlayerInCombatArea()` zone gate has no
-/// port analogue yet (the `ZoneTower*` flags are not tracked), so a selected
-/// pillar is treated as in-combat; the 5000 px tracking rect is the outer
-/// bound.
+/// pillar plus its shield, gated by the local player's
+/// `IsPlayerInCombatArea()` — the pillar's own `ZoneTower*` flag
+/// (`SolarFlarePillarBigProgressBar.cs:15-18` etc., `:28-31`).
 fn pillar_bar(n: &Npc, env: &BossBarEnv, index: usize) -> Option<BossBar> {
+    // `:28-31`: `!IsPlayerInCombatArea()` refuses the bar.
+    if !env.tower_zones.get(index).copied().unwrap_or(false) {
+        return None;
+    }
     if n.ai[2] == 1.0 {
         return None;
     }
@@ -369,9 +409,9 @@ fn moon_lord_bar(aimed: &Npc, npcs: &[Npc]) -> Option<BossBar> {
     if (!target_valid || aimed.hp <= 0) && !has_piece {
         return None;
     }
-    let max = moon_lord_piece_max(npcs, NpcKind::MoonLordCore)
-        + moon_lord_piece_max(npcs, NpcKind::MoonLordHead)
-        + moon_lord_piece_max(npcs, NpcKind::MoonLordHand) * 2;
+    let max = live_piece_max(npcs, NpcKind::MoonLordCore)
+        + live_piece_max(npcs, NpcKind::MoonLordHead)
+        + live_piece_max(npcs, NpcKind::MoonLordHand) * 2;
     let current = npcs
         .iter()
         .filter(|n| n.hp > 0 && is_moon_lord_piece(n.kind) && !moon_lord_bad_ai(n))
@@ -387,24 +427,31 @@ fn is_moon_lord_piece(kind: NpcKind) -> bool {
     )
 }
 
-/// B06: `MoonLordProgressBar` builds a fresh reference dummy with the aimed
-/// NPC's `GetMatchingSpawnParams().SetDefaults(type, params)` (`:32-38`), so
-/// the bar's max is the SCALED lifeMax, not `NpcKind::max_hp()`'s base value.
-/// The live parts already carry the spawn-scaled `max_hp`; use the first one
-/// per kind (falling back to the base when a part is absent).
-fn moon_lord_piece_max(npcs: &[Npc], kind: NpcKind) -> i32 {
+/// B06 / a12-s01-2: the C# aggregate bars build their max pool from a fresh
+/// reference dummy seeded with the aimed NPC's spawn params —
+/// `MoonLordProgressBar.cs:33-40`, `GolemHeadProgressBar.cs:33-36`,
+/// `EaterOfWorldsProgressBar.cs:31-33` (`body.lifeMax`),
+/// `PirateShipBigProgressBar.cs:37-38`, `MartianSaucerBigProgressBar.cs:41-47` —
+/// so the max is the SCALED lifeMax, not `NpcKind::max_hp()`'s base value.
+/// Live NPCs already carry the spawn-scaled `max_hp` (`npc_scaling::scale_stats`
+/// applies the Expert/Master life curve); use the first part of the kind
+/// (falling back to the base when a part is absent).
+fn live_piece_max(npcs: &[Npc], kind: NpcKind) -> i32 {
     npcs.iter()
         .find(|n| n.kind == kind)
         .map_or(kind.max_hp(), |n| n.max_hp)
 }
 
-/// `MoonLordProgressBar.IsInBadAI` (`:52-67`).
+/// `MoonLordProgressBar.IsInBadAI` (`:54-69`).
 fn moon_lord_bad_ai(n: &Npc) -> bool {
     if n.kind == NpcKind::MoonLordCore {
         if n.ai[0] == 2.0 || n.ai[0] == -1.0 {
             return true;
         }
-        if n.moon_local[3] == 0.0 {
+        // The core's own `localAI[3]` init latch (`NPC.cs:41163-41168`), not
+        // the HEAD's `localAI[3]` lid frame (`moon_local[3]`,
+        // `NPC.cs:42364-42380`).
+        if !n.moon_spawn_latch {
             return true;
         }
     }
@@ -419,7 +466,7 @@ fn pirate_ship_bar(npcs: &[Npc]) -> Option<BossBar> {
     // `nPC.type != 491` → `TryFindingAnotherPirateShipPiece` (`:27-33`).
     npcs.iter()
         .find(|n| n.hp > 0 && n.kind == NpcKind::FlyingDutchman)?;
-    let max = NpcKind::FlyingDutchmanCannon.max_hp() * 4;
+    let max = live_piece_max(npcs, NpcKind::FlyingDutchmanCannon) * 4;
     let current = npcs
         .iter()
         .filter(|n| n.hp > 0 && n.kind == NpcKind::FlyingDutchmanCannon)
@@ -435,11 +482,11 @@ fn martian_saucer_bar(npcs: &[Npc], env: &BossBarEnv) -> Option<BossBar> {
     npcs.iter()
         .find(|n| n.hp > 0 && n.kind == NpcKind::MartianSaucerCore)?;
     let max = if env.expert {
-        NpcKind::MartianSaucerCore.max_hp()
+        live_piece_max(npcs, NpcKind::MartianSaucerCore)
     } else {
         0
-    } + NpcKind::MartianSaucerCannon.max_hp() * 2
-        + NpcKind::MartianSaucerTurret.max_hp() * 2;
+    } + live_piece_max(npcs, NpcKind::MartianSaucerCannon) * 2
+        + live_piece_max(npcs, NpcKind::MartianSaucerTurret) * 2;
     let current = npcs
         .iter()
         .filter(|n| {
@@ -971,8 +1018,15 @@ mod tests {
         Npc::new(kind, x, y, 1, 0.0)
     }
 
+    /// The tests' default env: no expert / good-world, no shields, and the
+    /// local player standing in all four tower zones (the pillar bars' gate,
+    /// `LunarPillarBigProgessBar.cs:28-31`) so the head-table checks see the
+    /// bars; `pillar_bar_carries_its_shield` re-tests the gate off.
     fn env() -> BossBarEnv {
-        BossBarEnv::default()
+        BossBarEnv {
+            tower_zones: [true; 4],
+            ..BossBarEnv::default()
+        }
     }
 
     /// The one-NPC selection at the 1600x900 tracking rect (screen top-left
@@ -1048,10 +1102,11 @@ mod tests {
             assert_eq!(bar.head_index, head, "{kind:?}");
         }
         // The core alone is valid only outside the `localAI[3] == 0` bad-AI
-        // state (`MoonLordProgressBar.cs:52-67`).
+        // state (`MoonLordProgressBar.cs:60-63`) — the port's
+        // `moon_spawn_latch` latch (`NPC.cs:41163-41168`).
         let mut core = npc(NpcKind::MoonLordCore);
         assert!(select_one(&core).is_none());
-        core.moon_local[3] = 1.0;
+        core.moon_spawn_latch = true;
         assert_eq!(select_one(&core).unwrap().head_index, 8);
     }
 
@@ -1249,9 +1304,9 @@ mod tests {
         core.hp = 50000;
         hand_a.hp = 25000;
         hand_b.hp = 25000;
-        // `localAI[3]` nonzero keeps the core valid (`:58-61`); the port's
-        // sim stores that slot in `moon_local`.
-        core.moon_local[3] = 1.0;
+        // `localAI[3]` nonzero keeps the core valid (`MoonLordProgressBar.cs:60-63`);
+        // the port's sim arm is the `moon_spawn_latch` one-shot latch.
+        core.moon_spawn_latch = true;
         let npcs = vec![head, core.clone(), hand_a, hand_b];
         let bar = select_boss(
             &npcs,
@@ -1353,6 +1408,18 @@ mod tests {
         .unwrap();
         assert_eq!((bar.head_index, bar.life_current, bar.life_max), (27, 12000, 20000));
         assert_eq!(bar.shield(), Some((40.0, 50.0)));
+        // `:28-31`: `IsPlayerInCombatArea()` — the bar needs the local
+        // player's OWN tower zone; another pillar's zone (or none) refuses.
+        let vortex_zone = BossBarEnv {
+            tower_zones: [false, true, false, false],
+            ..env()
+        };
+        assert!(select_one_env(&solar, &vortex_zone).is_none());
+        let no_zone = BossBarEnv {
+            tower_zones: [false; 4],
+            ..env()
+        };
+        assert!(select_one_env(&solar, &no_zone).is_none());
         solar.ai[2] = 1.0;
         assert!(select_one(&solar).is_none());
     }

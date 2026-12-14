@@ -37,8 +37,10 @@ pub struct LocalizedText {
     key: String,
     /// `_value.ToString()`: the raw loaded string.
     value: String,
-    /// `EnglishValue`: the value while the default culture is active.
-    english_value: String,
+    /// `EnglishValue`: the value recorded while the default culture is active;
+    /// `None` is the C# `null` that `SetValue` leaves behind otherwise
+    /// (`LocalizedText.cs:60-63`).
+    english_value: Option<String>,
     parsed: Option<VariableText>,
 }
 
@@ -50,16 +52,18 @@ impl LocalizedText {
         let text = text.into();
         let parsed = VariableText::try_create(&text);
         LocalizedText {
-            english_value: if english { text.clone() } else { String::new() },
+            english_value: if english { Some(text.clone()) } else { None },
             key,
             value: text,
             parsed,
         }
     }
 
-    /// `LocalizedText.Empty`.
+    /// `LocalizedText.Empty` (`new LocalizedText("", "")` runs before the manager
+    /// exists, so `SetValue`'s guard skips it, `EnglishValue` stays null and
+    /// `HasValue` is true: `LocalizedText.cs:9,33,60`).
     pub fn empty() -> Self {
-        LocalizedText::new("", "", true)
+        LocalizedText::new("", "", false)
     }
 
     /// `LocalizedText.ConditionsMet` (`LocalizedText.cs:35-45`): a plain
@@ -82,14 +86,15 @@ impl LocalizedText {
         &self.value
     }
 
-    /// `EnglishValue`.
-    pub fn english_value(&self) -> &str {
-        &self.english_value
+    /// `EnglishValue` (`null` until a load under the default culture sets it).
+    pub fn english_value(&self) -> Option<&str> {
+        self.english_value.as_deref()
     }
 
-    /// `HasValue`.
+    /// `HasValue`: `EnglishValue != Key` — a null English value differs from any
+    /// key, including the empty one (`LocalizedText.cs:33`).
     pub fn has_value(&self) -> bool {
-        self.english_value != self.key
+        self.english_value.as_deref() != Some(self.key.as_str())
     }
 
     /// `SetValue`, called after a load: only the default culture records the English
@@ -97,7 +102,7 @@ impl LocalizedText {
     fn set_value(&mut self, value: impl Into<String>, english: bool) {
         let value = value.into();
         if english {
-            self.english_value = value.clone();
+            self.english_value = Some(value.clone());
         }
         self.parsed = VariableText::try_create(&value);
         self.value = value;
@@ -347,15 +352,18 @@ impl LanguageManager {
                 }
             }
             // `Invariant.Assert(condition, "Replacement loop created when attempts to
-            // parse: {0}", value.UnformattedValue)` (`LanguageManager.cs:180`).
-            debug_assert!(
-                stabilised,
-                "Replacement loop created when attempts to parse: {}",
-                self.localized_texts
-                    .get(&key)
-                    .map(|t| t.unformatted_value())
-                    .unwrap_or_default()
-            );
+            // parse: {0}", value.UnformattedValue)` (`LanguageManager.cs:180`):
+            // `Invariant` only logs — it never throws (`Invariant.cs:14-42`), so the
+            // port logs instead of `debug_assert!`ing.
+            if !stabilised {
+                eprintln!(
+                    "Invariant Failed: Replacement loop created when attempts to parse: {}",
+                    self.localized_texts
+                        .get(&key)
+                        .map(|t| t.unformatted_value())
+                        .unwrap_or_default()
+                );
+            }
         }
     }
 
@@ -413,18 +421,22 @@ impl LanguageManager {
     /// `LanguageManager.RandomFromCategory`, taking the RNG index explicitly so the
     /// caller controls determinism.
     pub fn random_from_category(&mut self, category: &str, index: usize) -> LocalizedText {
+        // `new LocalizedText(categoryName + ".RANDOM", …)` runs `SetValue` under the
+        // active culture, so the English value is only recorded for the default one
+        // (`LanguageManager.cs:429`, `LocalizedText.cs:60-63`).
+        let english = self.active_culture == Some(GameCulture::DEFAULT);
         let Some(keys) = self.category_grouped_keys.get(category) else {
             return LocalizedText::new(
                 format!("{category}.RANDOM"),
                 format!("{category}.RANDOM"),
-                false,
+                english,
             );
         };
         if keys.is_empty() {
             return LocalizedText::new(
                 format!("{category}.RANDOM"),
                 format!("{category}.RANDOM"),
-                false,
+                english,
             );
         }
         let name = keys[index % keys.len()].clone();
@@ -433,18 +445,21 @@ impl LanguageManager {
 
     /// `LanguageManager.IndexedFromCategory`.
     pub fn indexed_from_category(&mut self, category: &str, index: usize) -> LocalizedText {
+        // `new LocalizedText(categoryName + ".INDEXED", …)` records the English value
+        // only while the default culture is active (`LanguageManager.cs:438`).
+        let english = self.active_culture == Some(GameCulture::DEFAULT);
         let Some(keys) = self.category_grouped_keys.get(category) else {
             return LocalizedText::new(
                 format!("{category}.INDEXED"),
                 format!("{category}.INDEXED"),
-                false,
+                english,
             );
         };
         if keys.is_empty() {
             return LocalizedText::new(
                 format!("{category}.INDEXED"),
                 format!("{category}.INDEXED"),
-                false,
+                english,
             );
         }
         let name = keys[index % keys.len()].clone();
@@ -552,7 +567,7 @@ mod tests {
         assert!(m.get_text("ItemName.DirtBlock").has_value());
         assert_eq!(
             m.get_text("ItemName.DirtBlock").english_value(),
-            "Dirt Block"
+            Some("Dirt Block")
         );
         // Unknown keys keep the key itself (`GetTextValue`).
         assert_eq!(m.get_text_value("Missing.Key"), "Missing.Key");

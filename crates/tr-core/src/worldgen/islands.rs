@@ -1712,7 +1712,7 @@ fn island_house(
         world.height,
         0,
         gv_hell,
-        5,
+        &super::HELL_CHEST_ITEMS_CLASSIC,
         rng,
     );
     if let Some(p) = placed {

@@ -18,9 +18,21 @@
 //! edge-detects `World.slime_rain` at the update seam instead (the five
 //! start/stop call sites stay world-only). Same-tick behaviour: the sky
 //! generates on the first update after the flag rises and drains
-//! (`_isLeaving`) after it falls. The load path (`WorldFile.cs:767-769`'s
+//! (`_isLeaving`) after it falls. The load path (`WorldFile.cs:783-786`'s
 //! `StartSlimeRain(announce: false)` when `slimeRainTime > 0`) is covered
 //! by the same edge — the `.trwld` v6 block restores the flag.
+//!
+//! Known load-path timing deviation (a17-slm-01-7): the C# calls
+//! `Activate("Slime")` — `GenerateSlimes` — at the tail of the load
+//! sequence (`WorldFile.cs:783-786`), i.e. before the first in-world
+//! `DoUpdate` recomputes `Main.screenPosition`, so its scatter uses the
+//! pre-load (menu-time) camera. The port generates on the first update
+//! after the `World.slime_rain` edge with the live camera
+//! (`app/frame/world.rs:1026-1039` → `SlimeSkyCtx.screen_position_y`), so
+//! the restored scatter's Y band (`num`, `SlimeSky.cs:92-93`) can differ
+//! by the camera delta. The RNG stream shape and every draw are the same;
+//! a faithful fix needs a load-path `activate_from_load(ctx)` in
+//! `app/mod.rs` (the a17-slm-01-7 cross-file follow-up).
 //!
 //! The draw is a depth-sandwich member (`SkyManager.DrawToDepth`): slimes
 //! span depths 1.6..3.35 (+0.5 on the 1/60 rare variant), drawn far-first
@@ -119,6 +131,23 @@ impl SlimeSky {
 
     pub(crate) fn is_active(&self) -> bool {
         self.active
+    }
+
+    /// The load-path `Activate("Slime")` (`SlimeSky.cs:229-234`, reached from
+    /// `WorldFile.cs:783-786`'s `StartSlimeRain(announce: false)` while the
+    /// `.wld` is still loading): `GenerateSlimes` with the PRE-LOAD context —
+    /// the C# reads `Main.screenPosition.Y`/`Main.screenHeight` before the
+    /// first in-world `DoUpdate` recomputes them from the camera
+    /// (`SlimeSky.cs:92`), so the caller snapshots the (menu-time) view top
+    /// around the world install. `was_up = true` consumes the
+    /// `World.slime_rain` edge, so the first `update` does not re-generate
+    /// with the live camera. Called from the world-install glue in
+    /// `app/mod.rs` right after `StartSlimeRain(announce: false)` (a17-slm-01-7).
+    pub(crate) fn activate_from_load(&mut self, ctx: &SlimeSkyCtx) {
+        self.generate(ctx);
+        self.active = true;
+        self.leaving = false;
+        self.was_up = true;
     }
 
     /// The per-frame entry: the `Main.slimeRain` activation edges, then

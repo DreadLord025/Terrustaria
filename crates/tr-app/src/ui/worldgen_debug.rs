@@ -42,28 +42,32 @@ use tr_core::worldgen::pipeline::ExecutedStep;
 pub(crate) struct DebugFeed {
     /// The executed steps in execution order (`pipeline::executed_steps`).
     pub steps: Vec<ExecutedStep>,
-    /// `Controller.CurrentPass.Name` (`UIWorldGenDebug.cs:245`) — "" between
+    /// `Controller.CurrentPass.Name` (`UIWorldGenDebug.cs:241`) — "" between
     /// steps.
     pub current_step: String,
-    /// `WorldGen.Manifest.GenPassResults.Count` (`UIWorldGenDebug.cs:247`).
+    /// `WorldGen.Manifest.GenPassResults.Count` (`UIWorldGenDebug.cs:243`).
     pub completed_steps: usize,
+    /// The job's secret seeds (`pipeline::pass_disabled_by_special_seeds` /
+    /// the registration gates) — a01-s16-3's real-flag skip count.
+    pub micro_flags: tr_core::seeds::MicroSeedFlags,
+    pub classic_flags: tr_core::seeds::SeedFlags,
 }
 
 /// `GenPassElement`'s row geometry as the pass list builds it
-/// (`UIWorldGenDebug.cs:1061-1066`): `Height.Set(32f)` overrides the ctor's
-/// 96 (`:450`), `PaddingLeft = 7f`, `Width = -4f` (the list width minus 4).
+/// (`UIWorldGenDebug.cs:1057-1062`): `Height.Set(32f)` overrides the ctor's
+/// 96 (`:446`), `PaddingLeft = 7f`, `Width = -4f` (the list width minus 4).
 pub const ROW_HEIGHT: f32 = 32.0;
 pub const ROW_PADDING_LEFT: f32 = 7.0;
 
-/// The overlay's layout — the `controlListArea` (`UIWorldGenDebug.cs:914-920`:
+/// The overlay's layout — the `controlListArea` (`UIWorldGenDebug.cs:907-913`:
 /// 450 wide, `Height = -60f + 1f`, `Top = 30f`, `Left = 10f`) minus the control
 /// panel the port does not draw (the controller actions are d86 scope). The
 /// pass list fills the area; the scrollbar rides its right edge.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct Layout {
-    /// The pass-list rect (the `GenPassList`, `:1048-1057`).
+    /// The pass-list rect (the `GenPassList`, `:1044-1053`).
     pub list: [f32; 4],
-    /// The scrollbar rect (`UIScrollbar`, `:1070-1076`: `Top = 34f`,
+    /// The scrollbar rect (`UIScrollbar`, `:1066-1072`: `Top = 34f`,
     /// `Height = -38f + 1f`, `Left = -1f`, `HAlign = 1f`).
     pub scrollbar: [f32; 4],
 }
@@ -75,19 +79,27 @@ pub(crate) fn layout(screen: Vec2) -> Layout {
     let area = [10.0, 30.0, 450.0, (screen.y - 60.0).max(0.0)];
     // The control panel (50 px + 2 gap, `:1015`) is not drawn (d86 scope), so
     // the scroll panel starts at the area top. `scrollPanel` PaddingTop 8 and
-    // PaddingLeft 4 (`:1025-1028`); the GenPassList `Top = 30f` and
-    // `Height = -30f + 100%` (`:1050-1052`) sit below the 28 px search bar
+    // PaddingLeft 4 (`:1021-1024`); the GenPassList `Top = 30f` and
+    // `Height = -30f + 100%` (`:1044-1048`) sit below the 28 px search bar
     // (`:1037`) the port does not draw either — the list's top is the panel
     // inner top + 30 and its height excludes that slot.
+    // The `scrollPanel` (`:1012-1024`) is 300 px wide inside the 450 px
+    // `controlListArea`, with PaddingLeft/Right 4 (`:1023-1024`) — its inner
+    // width is 292, NOT the controlListArea's 450.
+    let inner_w = 300.0 - 4.0 - 4.0;
     let list = [
         area[0] + 4.0,
         area[1] + 8.0 + 30.0,
-        area[2] - 8.0 - 20.0,
+        // `GenPassList` `Width = -20f + 100%` of that 292 px inner width
+        // (`:1044-1053`): 272, so a row (`Width = -4f`, `:1059`) is 268.
+        inner_w - 20.0,
         (area[3] - 16.0 - 30.0).max(0.0),
     ];
     // `UIScrollbar`: HAlign 1 (right edge), Left -1, Top 34, Height = -38 + 1f.
     let scrollbar = [
-        area[0] + area[2] - 20.0 - 1.0,
+        // Right-aligned inside the 292 px scrollPanel inner area
+        // (`:1066-1072`): 14 + 292 - 20 - 1 = 285.
+        area[0] + 4.0 + inner_w - 20.0 - 1.0,
         area[1] + 34.0,
         20.0,
         (area[3] - 38.0).max(0.0),
@@ -102,25 +114,41 @@ pub(crate) fn content_height(rows: usize) -> f32 {
 }
 
 /// Rows in `0..=index` that append no `GenPassResult` and so never bump
-/// `completed_steps` (`end_step`): a special-seed-disabled row (`!enabled`,
-/// `DisablePassesForSpecialSeeds`) and the one conditional registration, the
-/// `Dual Dungeons Dither Snake` (`pass_registration_gate_closed`,
-/// `WorldGen.cs:14753-14755` — a classic world never registers it). Counting
-/// through the row itself keeps its own marker correct; the same
-/// `enabled && vanilla != "Dual Dungeons Dither Snake"` filter the progress
-/// test uses (`app/worldgen_job.rs`).
-fn skipped_through(steps: &[ExecutedStep], index: usize) -> usize {
+/// `completed_steps` (`end_step`): a special-seed-disabled row
+/// (`pass_disabled_by_special_seeds`, evaluated with the job's REAL
+/// `MicroSeedFlags`/`SeedFlags`) and the two conditional registrations
+/// (`pass_registration_gate_closed_for`'s dither snake, `WorldGen.cs:14823-14826`,
+/// and `jungle_registration_gate_closed`, `:12464-12467` — a classic world never
+/// registers the snake, a skyblock world neither). Counting through the row
+/// itself keeps its own marker correct (a01-s16-3).
+fn skipped_through(steps: &[ExecutedStep], index: usize, feed: &DebugFeed) -> usize {
     let end = (index + 1).min(steps.len());
     steps[..end]
         .iter()
-        .filter(|s| !s.enabled || s.vanilla == "Dual Dungeons Dither Snake")
+        .filter(|s| {
+            !s.enabled
+                || tr_core::worldgen::pipeline::pass_disabled_by_special_seeds(
+                    s.vanilla,
+                    feed.micro_flags,
+                    feed.classic_flags,
+                )
+                || tr_core::worldgen::pipeline::pass_registration_gate_closed_for(
+                    s.vanilla,
+                    feed.micro_flags,
+                    feed.classic_flags,
+                )
+                || tr_core::worldgen::pipeline::jungle_registration_gate_closed(
+                    s.vanilla,
+                    feed.classic_flags,
+                )
+        })
         .count()
 }
 
-/// `GenPassElement`'s state for one executed step (`UIWorldGenDebug.cs:243-275`):
-/// `IsRunning` = `Controller.CurrentPass == Pass` (`:245`), `HasCompleted` =
-/// `GenPassResults.Count > Index` (`:247`), `Skipped` = the result's flag
-/// (`:249-259`). `IsHighlighted`/`CurrentTargetPass` are the controller's
+/// `GenPassElement`'s state for one executed step (`UIWorldGenDebug.cs:239-271`):
+/// `IsRunning` = `Controller.CurrentPass == Pass` (`:241`), `HasCompleted` =
+/// `GenPassResults.Count > Index` (`:243`), `Skipped` = the result's flag
+/// (`:245-255`). `IsHighlighted`/`CurrentTargetPass` are the controller's
 /// alt-click highlight / pause target — both off in the read-only driver (no
 /// controller actions, d86 scope).
 ///
@@ -130,12 +158,17 @@ fn skipped_through(steps: &[ExecutedStep], index: usize) -> usize {
 /// special-seed-disabled pass (`DisablePassesForSpecialSeeds`, which the C#
 /// appends as `Skipped=true` WITHOUT the `Start`/`End` bookends,
 /// `WorldGenerator.cs:488-495`) and the conditionally-registered `Dual Dungeons
-/// Dither Snake` (`pass_registration_gate_closed`, `WorldGen.cs:14753-14755` — a
+/// Dither Snake` (`pass_registration_gate_closed`, `WorldGen.cs:14823-14826` — a
 /// CLASSIC world never `AddGenerationPass`es it). Comparing `completed_steps` to
 /// the raw row index lags the marker one row after every such step, so
 /// `skipped_through` adds those rows back and the classic world's dither-snake
-/// gap no longer shifts every later row. The port leaves `skipped` false (the
-/// hook reports no per-step skip flag).
+/// gap no longer shifts every later row.
+///
+/// `Skipped` (`:245-255`) reads the completed row's result flag: `RunPass`
+/// returns `{Skipped=true}` for every `!pass.Enabled` (`WorldGenerator.cs:488-497`),
+/// so a row whose pass the special-seed table disabled draws `Skipped`/DarkGreen
+/// once the run reaches it (before that it stays `Disabled`, matching the C#
+/// `if (HasCompleted)` guard).
 ///
 /// Residual (dual-dungeons worlds): the feed does not carry the registration
 /// gate, so the dither snake is treated as unregistered on every world. On a
@@ -148,10 +181,13 @@ pub(crate) fn pass_state(
     feed: &DebugFeed,
     search: &str,
 ) -> PassState {
+    // `HasCompleted` (`:243`): the aligned result count past this row.
+    let completed = feed.completed_steps + skipped_through(&feed.steps, index, feed) > index;
     PassState {
         running: !feed.current_step.is_empty() && feed.current_step == step.name,
-        completed: feed.completed_steps + skipped_through(&feed.steps, index) > index,
-        skipped: false,
+        completed,
+        // `Skipped` (`:245-255`): the result's flag, false before completion.
+        skipped: !step.enabled && completed,
         enabled: step.enabled,
         highlighted: false,
         is_target: false,
@@ -159,7 +195,7 @@ pub(crate) fn pass_state(
     }
 }
 
-/// The pass row's icon spec — `GetPassIcon` (`UIWorldGenDebug.cs:418-429`)
+/// The pass row's icon spec — `GetPassIcon` (`UIWorldGenDebug.cs:414-425`)
 /// through the executed-step name mapping (`pipeline::pass_name_id` →
 /// `get_step_icon`, the W4-f23 deviation fix). A port-only step (no vanilla
 /// pass) takes the bestiary-64 fallback.
@@ -167,10 +203,10 @@ pub(crate) fn step_icon(step: &ExecutedStep) -> IconSpec {
     worldgen_pass_icons::get_step_icon(step.name)
 }
 
-/// The icon's draw rect inside a row — `AddIcon` (`UIWorldGenDebug.cs:431-443`):
+/// The icon's draw rect inside a row — `AddIcon` (`UIWorldGenDebug.cs:427-439`):
 /// the `UIImage` child centred in the 26 px box with integer halving
 /// (`icon_child_offsets`), positioned in the panel's padded inner area
-/// (PaddingLeft 7 `:1065`, PaddingTop 2 `:449`). Returns
+/// (PaddingLeft 7 `:1061`, PaddingTop 2 `:445`). Returns
 /// `(left, top, width, height)` relative to the row origin.
 pub(crate) fn icon_rect(spec: IconSpec, tex_size: [i32; 2]) -> [f32; 4] {
     let entry = match spec {
@@ -182,9 +218,9 @@ pub(crate) fn icon_rect(spec: IconSpec, tex_size: [i32; 2]) -> [f32; 4] {
     };
     let (ox, oy) = elements::icon_child_offsets(&entry);
     [
-        // The panel's inner area starts at PaddingLeft 7 (`:1065` overrides
-        // the ctor's SetPadding(2) left), PaddingTop 2 (`:449`); the UIImage
-        // child's Left/Top (`:438-439`) ride the inner area.
+        // The panel's inner area starts at PaddingLeft 7 (`:1061` overrides
+        // the ctor's SetPadding(2) left), PaddingTop 2 (`:445`); the UIImage
+        // child's Left/Top (`:434-435`) ride the inner area.
         ROW_PADDING_LEFT + ox as f32,
         2.0 + oy as f32,
         entry.width as f32,
@@ -192,7 +228,7 @@ pub(crate) fn icon_rect(spec: IconSpec, tex_size: [i32; 2]) -> [f32; 4] {
     ]
 }
 
-/// The overlay draw — `UIWorldGenDebug.DrawChildren` (`:1425-1431`) over the
+/// The overlay draw — `UIWorldGenDebug.DrawChildren` (`:1422-1428`) over the
 /// loading screen: the pass-list rows in execution order, each a `UIPanel`
 /// (`pass_panel_colors`) with its icon, index and name (`pass_text_color`),
 /// lifted by the scroll position and clipped to the list rect. The hovered
@@ -213,7 +249,7 @@ pub(crate) fn draw(
     let content_h = content_height(rows);
     let scroll = super::char_select::clamp_scroll(scroll, l.list[3], content_h);
 
-    // The scroll panel's background (`UIPanel`, `:1016-1028`) — the default
+    // The scroll panel's background (`UIPanel`, `:1012-1024`) — the default
     // panel colour the port's crafting panel also uses.
     let bg = color::tint(color::mul(color::shift_blue_to_cyan([63, 82, 151, 255]), 0.7));
     let border = color::tint(color::mul(color::shift_blue_to_cyan([89, 116, 213, 255]), 0.7));
@@ -229,7 +265,7 @@ pub(crate) fn draw(
         if y + ROW_HEIGHT < l.list[1] || y > l.list[1] + l.list[3] {
             continue;
         }
-        // `GenPassElement.Width = -4f` (`:1063`): each row is the GenPassList
+        // `GenPassElement.Width = -4f` (`:1059`): each row is the GenPassList
         // width minus 4.
         let row = [l.list[0], y, l.list[2] - 4.0, ROW_HEIGHT];
         let state = pass_state(step, i, feed, "");
@@ -238,16 +274,16 @@ pub(crate) fn draw(
         panel::draw_panel(r, lookups, lookups.ui_panel_bg, row, color::tint(row_bg));
         panel::draw_panel(r, lookups, lookups.ui_panel_border, row, color::tint(row_border));
 
-        // The icon (`AddIcon`, `:431-443`) — the bestiary tags sheet for the
+        // The icon (`AddIcon`, `:427-439`) — the bestiary tags sheet for the
         // bestiary specs; the item specs fall back to the item icon.
         let spec = step_icon(step);
         draw_icon(r, lookups, spec, [row[0], row[1]]);
 
         // The index (`UIText(this.Index.ToString(), 0.5f)`, Left 2, Top 2,
-        // `:455-460`) and the name (`UIText(pass.Name)`, Left 32, Top 4,
-        // `:462-467`), both in `pass_text_color` (`:468-473`) — child
+        // `:451-456`) and the name (`UIText(pass.Name)`, Left 32, Top 4,
+        // `:458-463`), both in `pass_text_color` (`:464-469`) — child
         // positions ride the panel's padded inner area (PaddingLeft 7,
-        // PaddingTop 2, `:1065`/`:449`).
+        // PaddingTop 2, `:1061`/`:445`).
         let text_col = color::tint(elements::pass_text_color(&state));
         let ix = row[0] + ROW_PADDING_LEFT;
         let iy = row[1] + 2.0;
@@ -265,7 +301,7 @@ pub(crate) fn draw(
     }
     r.pop_clip();
 
-    // The scrollbar (`UIScrollbar`, `:1070-1078`) at the live view.
+    // The scrollbar (`UIScrollbar`, `:1066-1072`) at the live view.
     panel::draw_scrollbar(
         r,
         lookups,
@@ -315,18 +351,44 @@ fn draw_fake_item_tooltip(
     screen: Vec2,
 ) {
     // `ItemTooltip.FromHardcodedText`: the name override plus the description's
-    // newline-split lines. An empty description adds no blank row.
+    // newline-split lines. An empty description adds no blank row. Each line is
+    // parsed into `[c/HEX:...]` snippets — the C# hands the hardcoded text to
+    // `ChatManager.DrawColorCodedStringWithShadow` (`Main.cs:20839`), which
+    // renders the description's `[c/FFA500:...]` (elements `:647`) in orange
+    // rather than printing the markup.
     let name_color = super::tooltip::item_name_color(elements::TOOLTIP_ITEM_RARITY);
-    let mut lines: Vec<(String, [f32; 4])> = vec![(title.to_string(), name_color)];
+    let mut lines: Vec<Vec<(String, [f32; 4])>> = vec![vec![(title.to_string(), name_color)]];
     for line in desc.split('\n') {
-        if !line.is_empty() {
-            lines.push((line.to_string(), [1.0, 1.0, 1.0, 1.0]));
+        if line.is_empty() {
+            continue;
         }
+        let mut spans: Vec<(String, [f32; 4])> = Vec::new();
+        for span in crate::chat::parse_message(line, [255, 255, 255]) {
+            if span.text.is_empty() {
+                continue;
+            }
+            spans.push((
+                span.text,
+                [
+                    span.color[0] as f32 / 255.0,
+                    span.color[1] as f32 / 255.0,
+                    span.color[2] as f32 / 255.0,
+                    1.0,
+                ],
+            ));
+        }
+        lines.push(spans);
     }
     let lh = super::text::line_height(lookups);
     let mut w = 0.0f32;
-    for (text, _) in &lines {
-        w = w.max(super::text::hud_text_width(r, lookups, text, 1.0));
+    for spans in &lines {
+        // `ChatManager.GetStringSize` sums the tag-free snippet widths
+        // (`ChatManager.cs:118-128`).
+        let line_w: f32 = spans
+            .iter()
+            .map(|(text, _)| super::text::hud_text_width(r, lookups, text, 1.0))
+            .sum();
+        w = w.max(line_w);
     }
     let h = lh * lines.len() as f32;
     // `Main.MouseTextInner`: mouse +14, then `ThickMouse` +6/+6
@@ -342,27 +404,30 @@ fn draw_fake_item_tooltip(
     }
     let tint = pulse.text;
     let mut line_y = 0.0;
-    for (text, color) in &lines {
-        let line = [color[0] * tint, color[1] * tint, color[2] * tint, tint];
-        // `ChatManager.DrawColorCodedStringWithShadow` (`ChatManager.cs:333-344`)
-        // at the interface `spread = 2`.
-        for dir in [(-2.0f32, 0.0f32), (2.0, 0.0), (0.0, -2.0), (0.0, 2.0)] {
-            hud_text(
-                r,
-                lookups,
-                tx + dir.0,
-                ty + line_y + dir.1,
-                1.0,
-                [0.0, 0.0, 0.0, tint],
-                text,
-            );
+    for spans in &lines {
+        let mut pen = tx;
+        for (text, color) in spans {
+            let line = [color[0] * tint, color[1] * tint, color[2] * tint, tint];
+            // `ChatManager.DrawColorCodedStringWithShadow` (`ChatManager.cs:333-344`)
+            // at the interface `spread = 2`.
+            for dir in [(-2.0f32, 0.0f32), (2.0, 0.0), (0.0, -2.0), (0.0, 2.0)] {
+                hud_text(
+                    r,
+                    lookups,
+                    pen + dir.0,
+                    ty + line_y + dir.1,
+                    1.0,
+                    [0.0, 0.0, 0.0, tint],
+                    text,
+                );
+            }
+            pen += super::text::hud_text_run(r, lookups, pen, ty + line_y, 1.0, line, text);
         }
-        hud_text(r, lookups, tx, ty + line_y, 1.0, line, text);
         line_y += lh;
     }
 }
 
-/// One pass icon (`AddIcon`'s `UIImage`, `:431-443`): the bestiary specs frame
+/// One pass icon (`AddIcon`'s `UIImage`, `:427-439`): the bestiary specs frame
 /// the `Icon_Tags_Shadow` sheet; the item specs draw the item icon; the
 /// image-frame specs fall back to the bestiary sheet (the port packs no
 /// `Tiles_3` UI sheet — the Grass row's `FromImageFrame` quirk draws the
@@ -378,7 +443,7 @@ fn draw_icon(
             let Some(sheet) = lookups.ui_bestiary_tags_shadow else { return };
             let tex = [sheet.width as i32, sheet.height as i32];
             let rect = icon_rect(spec, tex);
-            // `FromBestiaryIcon` frames 16×5 at (i % 16, i / 16) (`:191`).
+            // `FromBestiaryIcon` frames 16×5 at (i % 16, i / 16) (`:185`).
             let cell_w = sheet.width / 16;
             let cell_h = sheet.height / 5;
             let sx = (i % 16) as u32 * cell_w;
@@ -392,7 +457,7 @@ fn draw_icon(
             );
         }
         IconSpec::Item(i) => {
-            // `FromItem` (`:197-215`): the item's own sheet at the 20 px fit.
+            // `FromItem` (`:191-209`): the item's own sheet at the 20 px fit.
             let Some((uv, w, h)) = lookups.item_icon(i as u16) else { return };
             let rect = icon_rect(spec, [w as i32, h as i32]);
             r.push_ui_sprite(
@@ -403,7 +468,7 @@ fn draw_icon(
             );
         }
         IconSpec::ImageFrame(_, i, _, _) => {
-            // The `FromImageFrame` specs (the Grass row's Tiles_3, `:325`) —
+            // The `FromImageFrame` specs (the Grass row's Tiles_3, `:321`) -
             // the port packs no such UI sheet; fall back to the bestiary
             // tags cell the index names (the quirk's draw is documented).
             draw_icon(r, lookups, IconSpec::Bestiary(i), row_origin);
@@ -421,6 +486,8 @@ mod tests {
             steps: tr_core::worldgen::pipeline::executed_steps(MicroSeedFlags::none()),
             current_step: String::new(),
             completed_steps: 0,
+            micro_flags: MicroSeedFlags::none(),
+            classic_flags: tr_core::seeds::SeedFlags::none(),
         }
     }
 
@@ -437,7 +504,7 @@ mod tests {
         // The first step runs.
         f.current_step = f.steps[0].name.to_string();
         let s0 = pass_state(&f.steps[0], 0, &f, "");
-        assert!(s0.running, "CurrentPass == Pass (`:245`)");
+        assert!(s0.running, "CurrentPass == Pass (`:241`)");
         assert!(!s0.completed);
         // Two steps completed: rows 0 and 1 completed, row 2 not.
         f.current_step = f.steps[2].name.to_string();
@@ -467,7 +534,7 @@ mod tests {
         }
     }
 
-    /// The search filter (`MatchesSearch`, `:1373-1380`): whitespace matches
+    /// The search filter (`MatchesSearch`, `:1370-1377`): whitespace matches
     /// all, a substring narrows, case-insensitive.
     #[test]
     fn the_search_filter_dims_non_matching_rows() {

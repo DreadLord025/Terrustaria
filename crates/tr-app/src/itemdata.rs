@@ -19,8 +19,10 @@ use crate::registry::DamageClass;
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct ItemDef {
     pub id: u16,
-    /// The `ItemID` const name (`ID/ItemID.cs`) — the identifier, not the
-    /// localized display name.
+    /// The item's display name — the `ItemID` identifier de-camel-cased and
+    /// space-split (`"DirtBlock"` → `"Dirt Block"`, `tools/GenItemData/gen.py`'s
+    /// `display_split`); the identifier itself lives in
+    /// [`NAMES`]/`ID/ItemID.cs`.
     pub name: &'static str,
     /// `Item.maxStack` (`Item.cs:49017`, `CommonMaxStack = 9999`).
     pub max_stack: u32,
@@ -54,7 +56,7 @@ pub struct ItemDef {
     pub leg_slot: i16,
     /// `Item.defense` (`Item.cs:49012`, stock 0).
     pub defense: u8,
-    /// `Item.lifeRegen` (`Item.cs:49013`, stock 0): the extra life-per-second
+    /// `Item.lifeRegen` (`Item.cs:41182`, stock 0): the extra life-per-second
     /// row the worn item carries (the Band of Regeneration's 2, the charm
     /// line's larger values) — `Player.UpdateLifeRegen`'s `lifeRegen` input.
     pub life_regen: i32,
@@ -126,8 +128,9 @@ pub struct ItemDef {
     pub magic: bool,
     /// `Item.summon` (`Item.cs:48978`, stock false).
     pub summon: bool,
-    /// `Item.thrown` (C# field default false; no `ResetStats` write) — the
-    /// fifth damage class.
+    /// Port-local legacy fifth damage-class slot: always `false` — the
+    /// 1.4.6.2 `Item` has no `thrown` member (no `ResetStats` write, and
+    /// `rg thrown Item.cs` is empty), so nothing can set it (a09-I01-6).
     pub thrown: bool,
     /// `Item.vanity` (`Item.cs:48986`, stock false) — the vanity-armour flag.
     pub vanity: bool,
@@ -7426,7 +7429,7 @@ pub static VARIANT_OVERRIDES: &[VariantOverride] = &[
     VariantOverride { id: 5334, variant: ItemVariant::Enabled, condition: Some(SeedCondition::Mechdusa), set: &[] },
     VariantOverride { id: 5687, variant: ItemVariant::Weaker, condition: Some(SeedCondition::Skyblock), set: &[] },
     VariantOverride { id: 5688, variant: ItemVariant::Weaker, condition: Some(SeedCondition::Skyblock), set: &[] },
-    // Item.cs:2716 (delta)
+    // Item.cs:2495 (delta)
     VariantOverride { id: 112, variant: ItemVariant::Stronger, condition: None, set: &[VOp::Set(VField::Rare, VVal::Int(6)), VOp::Set(VField::Value, VVal::Int(500000)), VOp::Set(VField::Damage, VVal::Int(85)), VOp::Set(VField::UseAnimation, VVal::Int(12)), VOp::Set(VField::UseTime, VVal::Int(12))] },
     // Item.cs:3270 (delta)
     VariantOverride { id: 157, variant: ItemVariant::Stronger, condition: None, set: &[VOp::Set(VField::Value, VVal::Int(250000)), VOp::Set(VField::Rare, VVal::Int(8)), VOp::Set(VField::Damage, VVal::Int(90)), VOp::Set(VField::UseAnimation, VVal::Int(10)), VOp::Set(VField::UseTime, VVal::Int(5))] },
@@ -7597,9 +7600,9 @@ mod tests {
         assert_eq!(ITEMS[112].value, 125000);
         // Item.cs:2719 knockBack = 5.5f
         assert_eq!(ITEMS[112].knock_back, 5.5);
-        // Item.cs:2716 width = 26
+        // width = 26 - the targeted 1.4.5.8 SetDefaults body; the 1.4.6.2 case 112 (:2481-2503) sets no width/height at all (a09-I01-4)
         assert_eq!(ITEMS[112].width, 26);
-        // Item.cs:2717 height = 28
+        // height = 28 - same 1.4.5.8 source as width
         assert_eq!(ITEMS[112].height, 28);
         // Item.cs:2722 magic = true
         assert_eq!(ITEMS[112].class, DamageClass::Magic);
@@ -7652,22 +7655,20 @@ mod tests {
         // (DefaultToFood) or, for case-less 4010, the stock shape + holdStyle 1.
         let food = [353, 357, 967, 969, 1787, 1911, 1912, 1919, 1920, 2266, 2267, 2268, 2425, 2426, 2427, 3195, 3532, 4009, 4010, 4011, 4012, 4013, 4014, 4015, 4016, 4017, 4018, 4019, 4020, 4021, 4022, 4023, 4024, 4025, 4026, 4027, 4028, 4029, 4030, 4031, 4032, 4033, 4034, 4035, 4036, 4037, 4282, 4283, 4284, 4285, 4286, 4287, 4288, 4289, 4290, 4291, 4292, 4293, 4294, 4295, 4296, 4297, 4403, 4411, 4614, 4615, 4616, 4617, 4618, 4619, 4620, 4621, 4622, 4623, 4624, 4625, 5009, 5041, 5042, 5092, 5093, 5275, 5277, 5278, 5537, 5645];
         assert_eq!(food.len(), 86);
-        // 4010 is Deprecated (ItemID.cs:1316) — TurnToAir zeroes it
+        // 4010 is Deprecated (ItemID.cs:1098) — TurnToAir zeroes it
         // (Item.cs:48921-48924); the epilogue holdStyle never applies.
         assert!(same_except_id(&ITEMS[4010], &ITEMS[0]));
         for &id in &food {
             if id == 4010 { continue; }
             let d = &ITEMS[id as usize];
             assert_eq!(d.hold_style, 1, "id {id}"); // Item.cs:48913-48916
-            if id != 4010 {
-                // DefaultToFood — Item.cs:48541-48568
-                assert!(d.consumable, "id {id}");
-                assert!(d.use_turn, "id {id}");
-                assert_eq!((d.use_time, d.use_animation), (17, 17), "id {id}");
-                // rare/value come from the per-id SetShopValues call —
-                // the DefaultToFood stock (rare 1, buyPrice(0,0,20) = 2000) is
-                // overridden for most foods, so only the timings pin here.
-            }
+            // DefaultToFood — Item.cs:48541-48568
+            assert!(d.consumable, "id {id}");
+            assert!(d.use_turn, "id {id}");
+            assert_eq!((d.use_time, d.use_animation), (17, 17), "id {id}");
+            // rare/value come from the per-id SetShopValues call —
+            // the DefaultToFood stock (rare 1, buyPrice(0,0,20) = 2000) is
+            // overridden for most foods, so only the timings pin here.
         }
         // bait rare ladder — Item.cs:48838-48852: bait >= 50 → rare 3
         for &id in &[1999, 2673, 2676, 2891, 2893, 2895, 4340, 4362, 4419] {
@@ -7677,8 +7678,18 @@ mod tests {
         for k in 0..5 {
             assert!(same_except_id(&ITEMS[1803 + k], &ITEMS[1533 + k]), "redirect {k}");
         }
-        // deprecated ids → TurnToAir ⇒ the id-0 row — Item.cs:48921-48924, :49884-48990
-        for &id in &[2772, 2773, 2775, 2777, 2778, 2780, 2782, 2783, 2785, 2881, 3462, 3463, 3465, 3847, 3848, 3849, 3850, 3851, 3861, 3862, 3978, 4010, 4058, 4722, 6143, 6160, 6170, 6171] {
+        // deprecated ids → TurnToAir ⇒ the id-0 row — Item.cs:48921-48924
+        // (a09-I01-5: the old second span `:49884-48990` was reversed and
+        // named no C# range).
+        // 6160 SharpBarb / 6170 TimerCrit / 6171 BejeweledStaff are NOT deprecated:
+        // their real cases are `DefaultToAccessory` + `SetShopValues(Orange3,
+        // sellPrice(0,1))` (Item.cs:39719-39722 / :39786-39789) and
+        // `DefaultToStaff(126, 6f, 22, 15)` + `SetWeaponValues(27, 6f)` +
+        // `SetShopValues(Pink5, sellPrice(0,1))` (Item.cs:39794-39798). The
+        // generator still emits the band's zero rows for them, so they must not
+        // be asserted as air here; registry.rs's `ITEM_CORRECTIONS` supplies the
+        // 6160/6170/6171 rows until the table is regenerated.
+        for &id in &[2772, 2773, 2775, 2777, 2778, 2780, 2782, 2783, 2785, 2881, 3462, 3463, 3465, 3847, 3848, 3849, 3850, 3851, 3861, 3862, 3978, 4010, 4058, 4722, 6143] {
             assert!(same_except_id(&ITEMS[id as usize], &ITEMS[0]), "deprecated {id}");
         }
     }
@@ -7705,7 +7716,7 @@ mod tests {
             .filter(|r| r.condition.is_none())
             .collect();
         assert_eq!(deltas.len(), 25);
-        // 112 Stronger — Item.cs:2716-2723
+        // 112 Stronger - Item.cs:2495-2502
         let r112 = deltas
             .iter()
             .find(|r| r.id == 112 && r.variant == ItemVariant::Stronger)

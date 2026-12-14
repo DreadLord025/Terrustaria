@@ -10,10 +10,12 @@
 //! `NPC.cs:15985-15997`). The census of `this.aiStyle = 104;` across the
 //! decompiled tree returns two hits: `NPC.cs:15989` (the `type == 547`
 //! branch) and `Projectile.cs:6165` (the projectile-space 565 row — a
-//! different machine, out of NPC scope). The port's roster has no
-//! DD2AttackerTest kind — the module lands UNWIRED (the
-//! `npc_ai_style73.rs` precedent), keyed on the vanilla `npc_type`
-//! until the roster wave.
+//! different machine, out of NPC scope). The roster has no DD2AttackerTest
+//! kind yet, so no `NpcKind`'s `ai_style()` returns 104 (`npc/data.rs`);
+//! the module IS registered (`main.rs:304`) and IS dispatched
+//! (`npc.rs:9084` `104 => self.axis_style104`, `:14943` → `:14952`), but
+//! that arm stays unreachable until the roster wave (the
+//! `npc_ai_style73.rs` precedent).
 //!
 //! ## The machine
 //!
@@ -32,12 +34,11 @@
 //!
 //! ## FindFrame
 //!
-//! No case 547 exists in `NPC.FindFrame` (the `case 547:` at
-//! `:78377` is `GetNPCInvasionGroup`, a different switch);
-//! `Main.npcFrameCount[547] = 1` (`Main.cs:67138`, the 540-549 row
-//! `7, 13, 4, 4, 4, 4, 1, 1, 1, 8` — index 547 is the 8th entry).
-//! Nothing to port.
-#![allow(dead_code)] // wiring deferred — the kind + dispatch arm land with the roster wave
+//! No `case 547` exists in `NPC.FindFrame` (or anywhere in `NPC.cs`);
+//! `Main.npcFrameCount[547] = 1` (`Main.cs:2047` the array, `:2103` the
+//! 540-549 row `7, 13, 4, 4, 4, 4, 1, 1, 1, 8` — index 547 is the 8th
+//! entry). Nothing to port.
+#![allow(dead_code)] // registered + dispatched, but no NpcKind reaches ai_style 104 yet
 
 use crate::npc::Npc;
 
@@ -72,7 +73,7 @@ pub const DD2_ATTACKER_TEST: Dd2AttackerTestDefaults = Dd2AttackerTestDefaults {
     no_tile_collide: true,
 };
 
-/// `Main.npcFrameCount[547]` = 1 (`Main.cs:67138`, the 540-549 row).
+/// `Main.npcFrameCount[547]` = 1 (`Main.cs:2103`, the 540-549 row).
 pub const DD2_ATTACKER_TEST_FRAME_COUNT: u32 = 1;
 
 /// The arm's per-tick side effects beyond the NPC state.
@@ -102,7 +103,6 @@ pub fn style104_step(npc: &mut Npc) -> Style104Outcome {
 mod tests {
     use super::*;
     use crate::npc::NpcKind;
-    use tr_core::UnifiedRandom;
 
     /// A 547-shaped NPC (the style73 placeholder convention).
     fn dummy(x: f32, y: f32) -> Npc {
@@ -128,27 +128,25 @@ mod tests {
         assert_eq!(DD2_ATTACKER_TEST_FRAME_COUNT, 1);
     }
 
-    /// `:40726` — the whole arm: the death flag fires and NOTHING else
-    /// moves (the state snapshot is bit-identical, the stream untouched).
+    /// The one-line arm (`:41173`) — the death flag fires and NOTHING else
+    /// moves (the state snapshot is bit-identical; the step's only other
+    /// effect is the `despawn_timer = 0` arm the C# `active = false` maps
+    /// to). The step takes no `&mut UnifiedRandom`, so draw-freeness is
+    /// structural, not asserted here.
     #[test]
     fn w4_d33_s104_the_one_line_despawn() {
-        let mut rng = UnifiedRandom::new(104);
         let mut n = dummy(100.0, 100.0);
         n.vx = 3.0;
         n.vy = -2.0;
         n.ai[0] = 7.0;
-        let before = (n.x, n.y, n.vx, n.vy, n.ai[0], n.net_update);
+        let before = (n.x, n.y, n.vx, n.vy, n.ai[0], n.net_update, n.hp, n.max_hp);
         let out = style104_step(&mut n);
         assert!(out.died, "active = false");
         assert_eq!(
-            (n.x, n.y, n.vx, n.vy, n.ai[0], n.net_update),
+            (n.x, n.y, n.vx, n.vy, n.ai[0], n.net_update, n.hp, n.max_hp),
             before,
-            "nothing else moves"
+            "nothing else moves (hp included: no `life = 0`)"
         );
-        assert_eq!(
-            rng.peek(),
-            UnifiedRandom::new(104).peek(),
-            "the 104 arm is draw-free"
-        );
+        assert_eq!(n.despawn_timer, 0, "the `active = false` analogue");
     }
 }

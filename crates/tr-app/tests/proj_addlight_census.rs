@@ -1,18 +1,18 @@
 //! The Projectile.cs `Lighting.AddLight` census freeze (W4-f7, proj batch 3).
 //!
 //! The full-file census (re-derived independently here from the gitignored
-//! `decompiled/` junction, 79 791 lines) finds EXACTLY 107 `Lighting.AddLight`
+//! `decompiled/` junction, 81 535 lines) finds EXACTLY 107 `Lighting.AddLight`
 //! call sites in `Projectile.cs` - every `AddLight` token in the file is one
 //! of them (no bare/engine-direct/comment forms). The claim map:
 //!
-//! * Sites 1-67 (`:16655`...`:54071`) - W4-c19's slice (the `ProjLight`
-//!   chain `:16153-16661` plus the AI-arm lights through `AI_001`'s head).
+//! * Sites 1-67 (`:16680`...`:55011`) - W4-c19's slice (the `ProjLight`
+//!   chain `:16175-16686` plus the AI-arm lights through `AI_001`'s head).
 //!   Claimed by branch name; at probe time c19 sat clean at main `a725acb0`
 //!   with nothing pushed (the in-flight probe).
-//! * Sites 68-107 (`:54173`...`:78556`) - W4-e6's LANDED second wave
+//! * Sites 68-107 (`:55113`...`:80306`) - W4-e6's LANDED second wave
 //!   (`origin/task/W4-e6-addlight-proj-2` `c8b072b6`, commits `3ece0525` /
 //!   `66d75adb` / `fceb64db`): `proj_ai_lights.rs`, 20 ported / 23 lights,
-//!   20 absent (18 unrowed kinds + the `:78556` rand-gated electrification
+//!   20 absent (18 unrowed kinds + the `:80306` rand-gated electrification
 //!   scan). This round re-audited every ported arm against its C# window
 //!   (verbatim - colours, anchors, gates, pair order) and every absent
 //!   kind against `projectile/data.rs::proj_data` (no row resolves for any
@@ -73,117 +73,117 @@ fn the_projectile_cs_addlight_census_is_exactly_107_sites() {
     assert_eq!(
         sites,
         vec![
-            (16655, "Lighting.AddLight(base.Center, rgb);"),
-            (16659, "Lighting.AddLight((int)((base.position.X + (float)(base.width / 2)) / 16f), (int)((base.position.Y + (float)(base.height / 2)) / 16f), num, num2, num3);"),
-            (17343, "Lighting.AddLight(rgb: ((player.mount.Type == 63 || player.mount.Type == 65) ? new Vector3(0.6f, 0.3f, 0.1f) : new Vector3(0.5f, 0.1f, 0.6f)) * 0.5f, position: boxPosition + new Vector2((float)boxWidth / 2f, (float)boxHeight / 2f));"),
-            (24307, "Lighting.AddLight(r: (0.5f + num73) / 2f, g: (0.5f + num74) / 2f, b: (0.5f + num75) / 2f, position: base.Center);"),
-            (24877, "Lighting.AddLight(base.Center, 0.25f, 0.2f, 0f);"),
-            (24881, "Lighting.AddLight(base.Center, 0.15f, 0.15f, 0.15f);"),
-            (25394, "Lighting.AddLight(base.Center, 0.3f, 0.25f, 0.1f);"),
-            (27920, "Lighting.AddLight(base.Center, 0.3f, 0.6f, 0.8f);"),
-            (29674, "Lighting.AddLight(base.Center, 0.8f, 0.3f, 0.1f);"),
-            (29678, "Lighting.AddLight(base.Center, 0.3f, 0.5f, 0.7f);"),
-            (30378, "Lighting.AddLight((int)base.Center.X / 16, (int)base.Center.Y / 16, 0.1f, 0.4f, 0.6f);"),
-            (31212, "Lighting.AddLight((int)base.Center.X / 16, (int)base.Center.Y / 16, 0.3f * num655, 0.4f * num655, 1f * num655);"),
-            (31864, "Lighting.AddLight(base.Center, 0.3f, 0.75f, 0.9f);"),
-            (31893, "Lighting.AddLight(vector89, 0.3f, 0.75f, 0.9f);"),
-            (31998, "Lighting.AddLight(base.Center, 0.4f, 0.85f, 0.9f);"),
-            (32049, "Lighting.AddLight(base.Center, 0.3f, 0.45f, 0.5f);"),
-            (32155, "Lighting.AddLight(base.Center, 0.3f, 0.45f, 0.5f);"),
-            (32384, "Lighting.AddLight(base.Center, 1.1f, 0.9f, 0.4f);"),
-            (32410, "Lighting.AddLight(base.position, 0.35f, 0.35f, 0.1f);"),
-            (32962, "Lighting.AddLight(base.Center, 0.8f * 0.3f, 181f / 255f * 0.3f, 72f / 255f * 0.3f);"),
-            (33580, "Lighting.AddLight(base.Center, 0.5f, 0.1f, 0.3f);"),
-            (34226, "Lighting.AddLight(base.Center, num832 * num835, num833 * num835, num834 * num835);"),
-            (34265, "Lighting.AddLight(base.Center, newColor3.ToVector3() * 0.5f);"),
-            (34402, "Lighting.AddLight(base.Center + base.velocity * 3f, portalColor.ToVector3() * 0.5f);"),
-            (34416, "Lighting.AddLight(base.Center, new Vector3(0.075f, 0.3f, 0.15f));"),
-            (34487, "Lighting.AddLight(base.Center, 0.9f, 0.8f, 0.6f);"),
-            (34802, "Lighting.AddLight(base.Center, 0.7f, 0.2f, 0.6f);"),
-            (36150, "Lighting.AddLight(base.Center, newColor4.ToVector3() * 0.5f);"),
-            (37022, "Lighting.AddLight(base.Center, new Vector3(0.2f, 0.5f, 0.8f) * Utils.Remap(this.ai[0], 0f, 60f, 0.5f, 1f));"),
-            (37070, "Lighting.AddLight(base.Center, new Vector3(0.3f, 0.9f, 0.7f) * this.Opacity);"),
-            (37821, "Lighting.AddLight(base.Center, 0.2f, 0.5f, 0.7f);"),
-            (38000, "Lighting.AddLight(base.Center, num23 * num25, num23 * num26, num23 * num27);"),
-            (38458, "Lighting.AddLight(base.Center, Vector3.One * 0.3f);"),
-            (38707, "Lighting.AddLight(base.Center, 0.3f, 0.3f, 0.1f);"),
-            (39020, "Lighting.AddLight((int)(base.Center.X / 16f), (int)(base.Center.Y / 16f), r, g, b);"),
-            (39021, "Lighting.AddLight((int)(base.Center.X / 16f), (int)(base.Center.Y / 16f) - 1, r, g, b);"),
-            (39783, "Lighting.AddLight(rgb: color.ToVector3() * num9, position: base.Center);"),
-            (40038, "Lighting.AddLight(base.Center, 1f, 0f, 0f);"),
-            (40046, "Lighting.AddLight(base.Center, 0.2f * num, 0.275f * num, 0.075f * num);"),
-            (40507, "Lighting.AddLight(base.Center, vector);"),
-            (40513, "Lighting.AddLight(base.Center, vector * Utils.Remap(this.timeLeft, 120f, 0f, 1f, 0f));"),
-            (40892, "Lighting.AddLight(base.Center, 0.2f, 0.6f, 0.7f);"),
-            (40896, "Lighting.AddLight(base.Center, 0.8f, 0.7f, 0.4f);"),
-            (41031, "Lighting.AddLight(base.Center, Vector3.One * 0.3f);"),
-            (41775, "Lighting.AddLight(base.Center + this.rotation.ToRotationVector2() * 85f * this.scale, value.ToVector3());"),
-            (42181, "Lighting.AddLight(base.Center, value.ToVector3());"),
-            (42206, "Lighting.AddLight(base.Center, value3.ToVector3());"),
-            (43172, "Lighting.AddLight(base.Center, vector4 * 0.5f * this.Opacity);"),
-            (43173, "Lighting.AddLight(mountedCenter, vector5 * this.Opacity * 0.15f);"),
-            (44612, "Lighting.AddLight(base.Center, 0.9f, 0.75f, 0.1f);"),
-            (44662, "Lighting.AddLight(base.Center, 0.9f, 0.9f, 0.7f);"),
-            (46037, "Lighting.AddLight(base.Center, 0.65f, 0.9f, 1f);"),
-            (46588, "Lighting.AddLight(base.Center, Color.HotPink.ToVector3() * 0.3f);"),
-            (47569, "Lighting.AddLight(rgb: new Vector3(1f, 0.6f, 0.1f) * num2, position: base.Center);"),
-            (47649, "Lighting.AddLight(base.Center, color.ToVector3());"),
-            (47846, "Lighting.AddLight(r2.Center.ToVector2(), new Vector3(0.2f, 0f, 0.4f));"),
-            (48011, "Lighting.AddLight(r16.Center.ToVector2(), new Vector3(0.1f, 0.1f, 0.2f));"),
-            (49283, "Lighting.AddLight(base.Center, Vector3.One * 0.5f);"),
-            (49287, "Lighting.AddLight(base.Center, Vector3.One * 0.8f);"),
-            (49291, "Lighting.AddLight(base.Center, Color.Lerp(Main.OurFavoriteColor, Color.White, 0.8f).ToVector3() * 1f);"),
-            (49464, "Lighting.AddLight(base.Center, 0.9f, 0.1f, 0.3f);"),
-            (51492, "Lighting.AddLight(base.Center, new Vector3(0.5f, 0.1f, 0.1f) * this.scale);"),
-            (52606, "Lighting.AddLight(mountedCenter, 0f, 0.4f, 0.3f);"),
-            (52641, "Lighting.AddLight(mountedCenter, vector2);"),
-            (52642, "Lighting.AddLight(base.Center, vector2);"),
-            (52890, "Lighting.AddLight(base.Center, this.GetCeleb2Color().ToVector3() * 0.5f);"),
-            (54071, "Lighting.AddLight(base.Center + base.velocity * 3f, rgb);"),
-            (54173, "Lighting.AddLight((int)base.Center.X / 16, (int)base.Center.Y / 16, 0.3f, 1.1f, 0.5f);"),
-            (54262, "Lighting.AddLight(base.Center, 1.1f, 0.9f, 0.4f);"),
-            (54406, "Lighting.AddLight(base.Center, 0.2f, 0.1f, 0.6f);"),
-            (54571, "Lighting.AddLight(base.Center, rgb2);"),
-            (54674, "Lighting.AddLight((int)base.Center.X / 16, (int)base.Center.Y / 16, 0.4f, 0.85f, 0.9f);"),
-            (54714, "Lighting.AddLight((int)base.Center.X / 16, (int)base.Center.Y / 16, 0.4f, 0.85f, 0.9f);"),
-            (54755, "Lighting.AddLight((int)base.Center.X / 16, (int)base.Center.Y / 16, 0.3f, 0.45f, 0.8f);"),
-            (54784, "Lighting.AddLight((int)base.Center.X / 16, (int)base.Center.Y / 16, 0.25f, 0.4f, 0.7f);"),
-            (54788, "Lighting.AddLight((int)base.Center.X / 16, (int)base.Center.Y / 16, 0.7f, 0.65f, 0.3f);"),
-            (54792, "Lighting.AddLight(base.Center, 0.7f, 0.3f, 0.3f);"),
-            (54831, "Lighting.AddLight((int)base.Center.X / 16, (int)base.Center.Y / 16, 0.4f, 0.1f, 0.2f);"),
-            (54835, "Lighting.AddLight((int)base.Center.X / 16, (int)base.Center.Y / 16, 0.4f, 0.1f, 0.3f);"),
-            (54858, "Lighting.AddLight((int)base.Center.X / 16, (int)base.Center.Y / 16, 0.15f, 0.15f, 0.4f);"),
-            (54932, "Lighting.AddLight((int)base.Center.X / 16, (int)base.Center.Y / 16, 0.3f, 0.8f, 1.1f);"),
-            (54968, "Lighting.AddLight((int)base.Center.X / 16, (int)base.Center.Y / 16, 0.5f, 0.2f, 1.1f);"),
-            (54992, "Lighting.AddLight(base.Center, 1.1f, 0.3f, 0.4f);"),
-            (55137, "Lighting.AddLight((int)base.Center.X / 16, (int)base.Center.Y / 16, 0.9f, 0.6f, 0.2f);"),
-            (55171, "Lighting.AddLight((int)base.Center.X / 16, (int)base.Center.Y / 16, 0.9f, 0.6f, 0.2f);"),
-            (56126, "Lighting.AddLight(base.Center, vector36.X, vector36.Y, vector36.Z);"),
-            (56294, "Lighting.AddLight(base.Center, 0.1f, 0.3f, 0.4f);"),
-            (56298, "Lighting.AddLight(base.Center, 0.4f, 0.2f, 0.4f);"),
-            (56421, "Lighting.AddLight(base.Center, 0.3f, 0.05f, 0.05f);"),
-            (57185, "Lighting.AddLight(base.Center, 0.6f, 0.4f, 0.3f);"),
-            (58213, "Lighting.AddLight(base.Center, 0.5f, 0.3f, 0.1f);"),
-            (58226, "Lighting.AddLight(base.Center, 0.5f, 0.3f, 0.1f);"),
-            (61228, "Lighting.AddLight((int)base.Center.X / 16, (int)base.Center.Y / 16, 0.9f, 0.6f, 0.2f);"),
-            (65120, "Lighting.AddLight(base.Center, 0.2f, 0.6f, 0.7f);"),
-            (66272, "Lighting.AddLight((int)base.Center.X / 16, (int)base.Center.Y / 16, vector7.X, vector7.Y, vector7.Z);"),
-            (66683, "Lighting.AddLight(vector24, 0.8f, 0.8f, 0.8f);"),
-            (66736, "Lighting.AddLight(vector25, 0.8f, 0.8f, 0.8f);"),
-            (68124, "Lighting.AddLight(base.Center, new Vector3(0.4f, 0.2f, 0.1f));"),
-            (68125, "Lighting.AddLight(base.Bottom + new Vector2(0f, -10f), new Vector3(0.4f, 0.2f, 0.1f));"),
-            (68172, "Lighting.AddLight(base.Center, new Vector3(0.4f, 0.2f, 0.1f) * 1.2f);"),
-            (68173, "Lighting.AddLight(base.Bottom + new Vector2(0f, -10f), new Vector3(0.4f, 0.2f, 0.1f) * 1.2f);"),
-            (68224, "Lighting.AddLight(base.Center, new Vector3(0.4f, 0.2f, 0.1f) * 1.5f);"),
-            (68225, "Lighting.AddLight(base.Bottom + new Vector2(0f, -10f), new Vector3(0.4f, 0.2f, 0.1f) * 1.5f);"),
-            (69332, "Lighting.AddLight(base.Center, 0.6f, 0.5f, 0.3f);"),
-            (69507, "Lighting.AddLight(player.Center, 0.75f, 0.9f, 1.15f);"),
-            (69885, "Lighting.AddLight(player.Center, 0.75f, 0.9f, 1.15f);"),
-            (78556, "Lighting.AddLight(x, y, 1f, 1f, 1f);"),
+            (16680, "Lighting.AddLight(Center, rgb);"),
+            (16684, "Lighting.AddLight((int)((position.X + (float)(width / 2)) / 16f), (int)((position.Y + (float)(height / 2)) / 16f), num, num2, num3);"),
+            (17355, "Lighting.AddLight(boxPosition + new Vector2((float)boxWidth / 2f, (float)boxHeight / 2f), vector * 0.5f);"),
+            (24525, "Lighting.AddLight(Center, num72, num73, num74);"),
+            (25111, "Lighting.AddLight(Center, 0.25f, 0.2f, 0f);"),
+            (25115, "Lighting.AddLight(Center, 0.15f, 0.15f, 0.15f);"),
+            (25653, "Lighting.AddLight(Center, 0.3f, 0.25f, 0.1f);"),
+            (28257, "Lighting.AddLight(Center, 0.3f, 0.6f, 0.8f);"),
+            (30095, "Lighting.AddLight(Center, 0.8f, 0.3f, 0.1f);"),
+            (30099, "Lighting.AddLight(Center, 0.3f, 0.5f, 0.7f);"),
+            (30815, "Lighting.AddLight((int)Center.X / 16, (int)Center.Y / 16, 0.1f, 0.4f, 0.6f);"),
+            (31703, "Lighting.AddLight((int)Center.X / 16, (int)Center.Y / 16, 0.3f * num682, 0.4f * num682, 1f * num682);"),
+            (32374, "Lighting.AddLight(Center, 0.3f, 0.75f, 0.9f);"),
+            (32405, "Lighting.AddLight(vector82, 0.3f, 0.75f, 0.9f);"),
+            (32512, "Lighting.AddLight(Center, 0.4f, 0.85f, 0.9f);"),
+            (32563, "Lighting.AddLight(Center, 0.3f, 0.45f, 0.5f);"),
+            (32672, "Lighting.AddLight(Center, 0.3f, 0.45f, 0.5f);"),
+            (32907, "Lighting.AddLight(Center, 1.1f, 0.9f, 0.4f);"),
+            (32933, "Lighting.AddLight(base.position, 0.35f, 0.35f, 0.1f);"),
+            (33512, "Lighting.AddLight(Center, num806 * 0.3f, num807 * 0.3f, num808 * 0.3f);"),
+            (34142, "Lighting.AddLight(Center, 0.5f, 0.1f, 0.3f);"),
+            (34799, "Lighting.AddLight(Center, num867, num868, num869);"),
+            (34838, "Lighting.AddLight(Center, newColor3.ToVector3() * 0.5f);"),
+            (34977, "Lighting.AddLight(Center + velocity * 3f, portalColor.ToVector3() * 0.5f);"),
+            (34991, "Lighting.AddLight(Center, new Vector3(0.075f, 0.3f, 0.15f));"),
+            (35064, "Lighting.AddLight(Center, 0.9f, 0.8f, 0.6f);"),
+            (35389, "Lighting.AddLight(Center, 0.7f, 0.2f, 0.6f);"),
+            (36755, "Lighting.AddLight(Center, newColor4.ToVector3() * 0.5f);"),
+            (37638, "Lighting.AddLight(Center, new Vector3(0.2f, 0.5f, 0.8f) * Utils.Remap(ai[0], 0f, 60f, 0.5f, 1f));"),
+            (37686, "Lighting.AddLight(Center, new Vector3(0.3f, 0.9f, 0.7f) * Opacity);"),
+            (38449, "Lighting.AddLight(Center, 0.2f, 0.5f, 0.7f);"),
+            (38638, "Lighting.AddLight(Center, num24 * num26, num24 * num27, num24 * num28);"),
+            (39112, "Lighting.AddLight(Center, Vector3.One * 0.3f);"),
+            (39361, "Lighting.AddLight(Center, 0.3f, 0.3f, 0.1f);"),
+            (39675, "Lighting.AddLight((int)(Center.X / 16f), (int)(Center.Y / 16f), r, g, b);"),
+            (39676, "Lighting.AddLight((int)(Center.X / 16f), (int)(Center.Y / 16f) - 1, r, g, b);"),
+            (40451, "Lighting.AddLight(Center, rgb);"),
+            (40712, "Lighting.AddLight(Center, 1f, 0f, 0f);"),
+            (40721, "Lighting.AddLight(Center, 0.2f * num, 0.275f * num, 0.075f * num);"),
+            (41183, "Lighting.AddLight(Center, vector);"),
+            (41189, "Lighting.AddLight(Center, vector * Utils.Remap(timeLeft, 120f, 0f, 1f, 0f));"),
+            (41570, "Lighting.AddLight(Center, 0.2f, 0.6f, 0.7f);"),
+            (41574, "Lighting.AddLight(Center, 0.8f, 0.7f, 0.4f);"),
+            (41717, "Lighting.AddLight(Center, Vector3.One * 0.3f);"),
+            (42479, "Lighting.AddLight(Center + rotation.ToRotationVector2() * 85f * scale, value.ToVector3());"),
+            (42898, "Lighting.AddLight(Center, value5.ToVector3());"),
+            (42923, "Lighting.AddLight(Center, value7.ToVector3());"),
+            (43943, "Lighting.AddLight(Center, vector5 * 0.5f * Opacity);"),
+            (43944, "Lighting.AddLight(mountedCenter, vector6 * Opacity * 0.15f);"),
+            (45408, "Lighting.AddLight(Center, 0.9f, 0.75f, 0.1f);"),
+            (45458, "Lighting.AddLight(Center, 0.9f, 0.9f, 0.7f);"),
+            (46860, "Lighting.AddLight(Center, 0.65f, 0.9f, 1f);"),
+            (47422, "Lighting.AddLight(Center, Color.HotPink.ToVector3() * 0.3f);"),
+            (48417, "Lighting.AddLight(Center, rgb);"),
+            (48498, "Lighting.AddLight(Center, color.ToVector3());"),
+            (48698, "Lighting.AddLight(r2.Center.ToVector2(), new Vector3(0.2f, 0f, 0.4f));"),
+            (48865, "Lighting.AddLight(r16.Center.ToVector2(), new Vector3(0.1f, 0.1f, 0.2f));"),
+            (50159, "Lighting.AddLight(Center, Vector3.One * 0.5f);"),
+            (50163, "Lighting.AddLight(Center, Vector3.One * 0.8f);"),
+            (50167, "Lighting.AddLight(Center, Color.Lerp(Main.OurFavoriteColor, Color.White, 0.8f).ToVector3() * 1f);"),
+            (50340, "Lighting.AddLight(Center, 0.9f, 0.1f, 0.3f);"),
+            (52384, "Lighting.AddLight(Center, new Vector3(0.5f, 0.1f, 0.1f) * scale);"),
+            (53508, "Lighting.AddLight(mountedCenter, 0f, 0.4f, 0.3f);"),
+            (53543, "Lighting.AddLight(mountedCenter, vector2);"),
+            (53544, "Lighting.AddLight(Center, vector2);"),
+            (53802, "Lighting.AddLight(Center, GetCeleb2Color().ToVector3() * 0.5f);"),
+            (55011, "Lighting.AddLight(Center + velocity * 3f, rgb);"),
+            (55113, "Lighting.AddLight((int)Center.X / 16, (int)Center.Y / 16, 0.3f, 1.1f, 0.5f);"),
+            (55203, "Lighting.AddLight(Center, 1.1f, 0.9f, 0.4f);"),
+            (55350, "Lighting.AddLight(Center, 0.2f, 0.1f, 0.6f);"),
+            (55517, "Lighting.AddLight(Center, rgb2);"),
+            (55620, "Lighting.AddLight((int)Center.X / 16, (int)Center.Y / 16, 0.4f, 0.85f, 0.9f);"),
+            (55660, "Lighting.AddLight((int)Center.X / 16, (int)Center.Y / 16, 0.4f, 0.85f, 0.9f);"),
+            (55701, "Lighting.AddLight((int)Center.X / 16, (int)Center.Y / 16, 0.3f, 0.45f, 0.8f);"),
+            (55732, "Lighting.AddLight((int)Center.X / 16, (int)Center.Y / 16, 0.25f, 0.4f, 0.7f);"),
+            (55736, "Lighting.AddLight((int)Center.X / 16, (int)Center.Y / 16, 0.7f, 0.65f, 0.3f);"),
+            (55740, "Lighting.AddLight(Center, 0.7f, 0.3f, 0.3f);"),
+            (55779, "Lighting.AddLight((int)Center.X / 16, (int)Center.Y / 16, 0.4f, 0.1f, 0.2f);"),
+            (55783, "Lighting.AddLight((int)Center.X / 16, (int)Center.Y / 16, 0.4f, 0.1f, 0.3f);"),
+            (55806, "Lighting.AddLight((int)Center.X / 16, (int)Center.Y / 16, 0.15f, 0.15f, 0.4f);"),
+            (55880, "Lighting.AddLight((int)Center.X / 16, (int)Center.Y / 16, 0.3f, 0.8f, 1.1f);"),
+            (55916, "Lighting.AddLight((int)Center.X / 16, (int)Center.Y / 16, 0.5f, 0.2f, 1.1f);"),
+            (55941, "Lighting.AddLight(Center, 1.1f, 0.3f, 0.4f);"),
+            (56086, "Lighting.AddLight((int)Center.X / 16, (int)Center.Y / 16, 0.9f, 0.6f, 0.2f);"),
+            (56120, "Lighting.AddLight((int)Center.X / 16, (int)Center.Y / 16, 0.9f, 0.6f, 0.2f);"),
+            (57089, "Lighting.AddLight(Center, vector27.X, vector27.Y, vector27.Z);"),
+            (57257, "Lighting.AddLight(Center, 0.1f, 0.3f, 0.4f);"),
+            (57261, "Lighting.AddLight(Center, 0.4f, 0.2f, 0.4f);"),
+            (57384, "Lighting.AddLight(Center, 0.3f, 0.05f, 0.05f);"),
+            (58149, "Lighting.AddLight(Center, 0.6f, 0.4f, 0.3f);"),
+            (59188, "Lighting.AddLight(Center, 0.5f, 0.3f, 0.1f);"),
+            (59201, "Lighting.AddLight(Center, 0.5f, 0.3f, 0.1f);"),
+            (62232, "Lighting.AddLight((int)Center.X / 16, (int)Center.Y / 16, 0.9f, 0.6f, 0.2f);"),
+            (66141, "Lighting.AddLight(Center, 0.2f, 0.6f, 0.7f);"),
+            (67306, "Lighting.AddLight((int)Center.X / 16, (int)Center.Y / 16, vector5.X, vector5.Y, vector5.Z);"),
+            (67721, "Lighting.AddLight(vector20, 0.8f, 0.8f, 0.8f);"),
+            (67774, "Lighting.AddLight(vector21, 0.8f, 0.8f, 0.8f);"),
+            (69172, "Lighting.AddLight(Center, new Vector3(0.4f, 0.2f, 0.1f));"),
+            (69173, "Lighting.AddLight(Bottom + new Vector2(0f, -10f), new Vector3(0.4f, 0.2f, 0.1f));"),
+            (69220, "Lighting.AddLight(Center, new Vector3(0.4f, 0.2f, 0.1f) * 1.2f);"),
+            (69221, "Lighting.AddLight(Bottom + new Vector2(0f, -10f), new Vector3(0.4f, 0.2f, 0.1f) * 1.2f);"),
+            (69272, "Lighting.AddLight(Center, new Vector3(0.4f, 0.2f, 0.1f) * 1.5f);"),
+            (69273, "Lighting.AddLight(Bottom + new Vector2(0f, -10f), new Vector3(0.4f, 0.2f, 0.1f) * 1.5f);"),
+            (70398, "Lighting.AddLight(Center, 0.6f, 0.5f, 0.3f);"),
+            (70577, "Lighting.AddLight(player.Center, 0.75f, 0.9f, 1.15f);"),
+            (70958, "Lighting.AddLight(player.Center, 0.75f, 0.9f, 1.15f);"),
+            (80306, "Lighting.AddLight(x, y, 1f, 1f, 1f);"),
         ],
         "the Projectile.cs AddLight census moved - re-run the W4-c19/e6/f7 \
          census and re-pin the family registers (proj_lights.rs cites \
-         :16153-16661, proj_ai_lights.rs cites :54173-:78556)"
+         :16175-16686, proj_ai_lights.rs cites :55113-:80306)"
     );
     // No other AddLight spelling exists in the file: the token count equals
     // the site count (the g19 Main.cs negative-census form).
@@ -198,7 +198,7 @@ fn the_projectile_cs_addlight_census_is_exactly_107_sites() {
 fn projectile_cs_has_no_engine_direct_light_writes() {
     let text = read_source("Terraria/Projectile.cs");
     // No engine internals are touched directly - every light rides the
-    // Lighting.AddLight funnel (Lighting.cs:157-163).
+    // Lighting.AddLight funnel (Lighting.cs:161-167).
     for token in ["_activeEngine", "perFrameLights", "LightingEngine", "DynamicLight"] {
         assert_eq!(
             text.matches(token).count(),
@@ -237,19 +237,19 @@ fn the_two_claimed_slices_cover_all_107_sites() {
         .map(|(i, _)| i + 1)
         .collect();
     assert_eq!(nums.len(), 107);
-    // W4-c19's claimed slice: sites 1-67, :16655 (the 870 ProjLight arm)
-    // through :54071 (the last pre-AI_001-tail site).
-    assert_eq!(nums[0], 16655);
-    assert_eq!(nums[66], 54071);
-    // W4-e6's LANDED slice: sites 68-107, :54173 (the 436 arm) through
-    // :78556 (the rand-gated electrification scan).
-    assert_eq!(nums[67], 54173);
-    assert_eq!(nums[106], 78556);
+    // W4-c19's claimed slice: sites 1-67, :16680 (the 870 ProjLight arm)
+    // through :55011 (the last pre-AI_001-tail site).
+    assert_eq!(nums[0], 16680);
+    assert_eq!(nums[66], 55011);
+    // W4-e6's LANDED slice: sites 68-107, :55113 (the 436 arm) through
+    // :80306 (the rand-gated electrification scan).
+    assert_eq!(nums[67], 55113);
+    assert_eq!(nums[106], 80306);
     // The ProjLight boundary: the chain's two sites sit inside the method
-    // (:16153-16661); every later site is an AI-arm light.
-    assert_eq!(line_at(&lines, 16153), "public void ProjLight()");
-    assert_eq!(nums[1], 16659);
-    assert!(nums[2] > 16661, "a third ProjLight-internal site appeared");
+    // (:16175-16686); every later site is an AI-arm light.
+    assert_eq!(line_at(&lines, 16175), "public void ProjLight()");
+    assert_eq!(nums[1], 16684);
+    assert!(nums[2] > 16686, "a third ProjLight-internal site appeared");
     // The remainder beyond both claims is EMPTY by construction: 67 + 40
     // = 107 = the whole census. Nothing is left for a fourth batch.
     assert_eq!(67 + 40, nums.len());
@@ -264,68 +264,78 @@ fn the_second_waves_ported_arm_structure_is_pinned() {
     // themselves are frozen in the census table above; these are their
     // structural contexts.
     // AI_001's per-type arms.
-    assert_eq!(line_at(&lines, 54150), "if (this.type == 436)");
-    assert_eq!(line_at(&lines, 54470), "Vector3 rgb2 = new Vector3(0.7f, 0.1f, 0.5f);");
-    assert_eq!(line_at(&lines, 54481), "rgb2 = new Vector3(0.4f, 0.6f, 0.9f);");
+    assert_eq!(line_at(&lines, 55090), "if (type == 436)");
+    assert_eq!(line_at(&lines, 55416), "Vector3 rgb2 = new Vector3(0.7f, 0.1f, 0.5f);");
+    assert_eq!(line_at(&lines, 55427), "rgb2 = new Vector3(0.4f, 0.6f, 0.9f);");
     // The 459 box rewrite keeps the centre invariant (position = Center,
     // width = height = (int)(22*scale), Center = position).
-    assert_eq!(line_at(&lines, 54670), "base.position = base.Center;");
-    assert_eq!(line_at(&lines, 54672), "base.width = (base.height = (int)(22f * this.scale));");
-    assert_eq!(line_at(&lines, 54673), "base.Center = base.position;");
+    assert_eq!(line_at(&lines, 55616), "position = Center;");
+    assert_eq!(line_at(&lines, 55618), "width = (height = (int)(22f * scale));");
+    assert_eq!(line_at(&lines, 55619), "Center = position;");
     // The 442 alpha gate + the localAI[1] >= 120 kill BEFORE the light.
-    assert_eq!(line_at(&lines, 54747), "if (this.alpha == 0)");
-    assert_eq!(line_at(&lines, 54750), "if (this.localAI[1] >= 120f)");
+    assert_eq!(line_at(&lines, 55693), "if (alpha == 0)");
+    assert_eq!(line_at(&lines, 55696), "if (localAI[1] >= 120f)");
     // The 440/449/606 shared arm's 449 sub-if.
-    assert_eq!(line_at(&lines, 54772), "if (this.type == 440 || this.type == 449 || this.type == 606)");
-    assert_eq!(line_at(&lines, 54786), "if (this.type == 449)");
+    assert_eq!(line_at(&lines, 55720), "if (type == 440 || type == 449 || type == 606)");
+    assert_eq!(line_at(&lines, 55734), "if (type == 449)");
     // The twin orange arms' gates; the rand-bearing dust halves follow.
-    assert_eq!(line_at(&lines, 55130), "if (this.type == 350)");
-    assert_eq!(line_at(&lines, 55164), "if (this.type == 325)");
+    assert_eq!(line_at(&lines, 56079), "if (type == 350)");
+    assert_eq!(line_at(&lines, 56113), "if (type == 325)");
     // The 819 else-if chain tail.
-    assert_eq!(line_at(&lines, 56388), "else if (this.type == 819)");
+    assert_eq!(line_at(&lines, 57351), "else if (type == 819)");
     // AI_026's foxsparks pair - unconditional inside each type block.
-    assert_eq!(line_at(&lines, 58203), "if (this.type == 1094)");
-    assert_eq!(line_at(&lines, 58216), "if (this.type == 1113)");
+    assert_eq!(line_at(&lines, 59178), "if (type == 1094)");
+    assert_eq!(line_at(&lines, 59191), "if (type == 1113)");
     // AI_062's StardustCell block.
-    assert_eq!(line_at(&lines, 65110), "if (this.type == 613)");
+    assert_eq!(line_at(&lines, 66131), "if (type == 613)");
     // AI_075's LaserDrill: the hand anchor, the localAI[0] cycle, the
     // distance gate, the triangle wave, the >=30f flood half (skipped),
     // and the TAIL pin AFTER the light (the ported-but-dark deviation).
-    assert_eq!(line_at(&lines, 66135), "Vector2 vector = player.RotatedRelativePoint(mountedCenter);");
-    assert_eq!(line_at(&lines, 66251), "this.localAI[0]++;");
-    assert_eq!(line_at(&lines, 66252), "if (this.localAI[0] >= 60f)");
-    assert_eq!(line_at(&lines, 66256), "if (Vector2.Distance(vector, base.Center) >= 5f)");
-    assert_eq!(line_at(&lines, 66258), "float num12 = this.localAI[0] / 60f;");
-    assert_eq!(line_at(&lines, 66259), "if (num12 > 0.5f)");
-    assert_eq!(line_at(&lines, 66261), "num12 = 1f - num12;");
+    assert_eq!(line_at(&lines, 67165), "Vector2 vector = player.RotatedRelativePoint(mountedCenter);");
+    assert_eq!(line_at(&lines, 67283), "localAI[0]++;");
+    assert_eq!(line_at(&lines, 67284), "if (localAI[0] >= 60f)");
+    assert_eq!(line_at(&lines, 67288), "if (Vector2.Distance(vector, Center) >= 5f)");
+    assert_eq!(line_at(&lines, 67290), "float num12 = localAI[0] / 60f;");
+    assert_eq!(line_at(&lines, 67291), "if (num12 > 0.5f)");
+    assert_eq!(line_at(&lines, 67293), "num12 = 1f - num12;");
+    // The triangle-wave lerp now decompiles as three statements (the two
+    // endpoint colours, then the Lerp) instead of one `vector7` line.
     assert_eq!(
-        line_at(&lines, 66263),
-        "Vector3 vector7 = Vector3.Lerp(new Vector3(0f, 1f, 0.7f), new Vector3(0f, 0.7f, 1f), 1f - num12 * 2f) * 0.5f;"
+        line_at(&lines, 67295),
+        "Vector3 value2 = new Vector3(0f, 1f, 0.7f);"
     );
-    assert_eq!(line_at(&lines, 66264), "if (Vector2.Distance(vector, base.Center) >= 30f)");
     assert_eq!(
-        line_at(&lines, 67329),
-        "base.position = player.RotatedRelativePoint(mountedCenter) - base.Size / 2f;"
+        line_at(&lines, 67296),
+        "Vector3 value3 = new Vector3(0f, 0.7f, 1f);"
+    );
+    assert_eq!(
+        line_at(&lines, 67297),
+        "Vector3 vector5 = Vector3.Lerp(value2, value3, 1f - num12 * 2f) * 0.5f;"
+    );
+    assert_eq!(line_at(&lines, 67298), "if (Vector2.Distance(vector, Center) >= 30f)");
+    assert_eq!(
+        line_at(&lines, 68372),
+        "position = player.RotatedRelativePoint(mountedCenter) - Size / 2f;"
     );
     // AI_130's tower cases - the Centre light then the Bottom+(0,-10) light.
-    assert_eq!(line_at(&lines, 68122), "case 663:");
-    assert_eq!(line_at(&lines, 68170), "case 665:");
-    assert_eq!(line_at(&lines, 68222), "case 667:");
+    assert_eq!(line_at(&lines, 69170), "case 663:");
+    assert_eq!(line_at(&lines, 69218), "case 665:");
+    assert_eq!(line_at(&lines, 69270), "case 667:");
     // AI_138's shared tail AFTER the sentry-backpack reposition arm.
-    assert_eq!(line_at(&lines, 69330), "this.AI_Sentries_HeavySlingReposition();");
+    assert_eq!(line_at(&lines, 69351), "AI_Sentries_HeavySlingReposition();");
     // The electrification scan's rand gate (the absent-wholesale reason).
-    assert_eq!(line_at(&lines, 78549), "if (Main.rand.Next(4) == 0)");
+    assert_eq!(line_at(&lines, 80299), "if (Main.rand.Next(4) == 0)");
     // Entity.cs: Center halves FLOAT (width/2f), Bottom = pos + full height
     // - the feed's `w * 0.5` centre and `pos.y + h` bottom are exact.
     let entity = read_source("Terraria/Entity.cs");
     let elines: Vec<&str> = entity.lines().collect();
     assert_eq!(
         line_at(&elines, 54),
-        "return new Vector2(this.position.X + (float)this.width / 2f, this.position.Y + (float)this.height / 2f);"
+        "return new Vector2(position.X + (float)width / 2f, position.Y + (float)height / 2f);"
     );
     assert_eq!(
         line_at(&elines, 126),
-        "return new Vector2(this.position.X + (float)this.width / 2f, this.position.Y + (float)this.height);"
+        "return new Vector2(position.X + (float)width / 2f, position.Y + (float)height);"
     );
 }
 
@@ -335,30 +345,30 @@ fn the_lighting_cs_funnel_and_gate_are_pinned() {
     let lines: Vec<&str> = text.lines().collect();
     // The Vector3 overload (the rgb2/colour-vector arms): QUOTIENT truncation.
     assert_eq!(
-        line_at(&lines, 135),
+        line_at(&lines, 139),
         "public static void AddLight(Vector2 position, Vector3 rgb)"
     );
     assert_eq!(
-        line_at(&lines, 137),
-        "Lighting.AddLight((int)(position.X / 16f), (int)(position.Y / 16f), rgb.X, rgb.Y, rgb.Z);"
+        line_at(&lines, 141),
+        "AddLight((int)(position.X / 16f), (int)(position.Y / 16f), rgb.X, rgb.Y, rgb.Z);"
     );
     // The Vector2 float overload: the same QUOTIENT truncation.
     assert_eq!(
-        line_at(&lines, 140),
+        line_at(&lines, 144),
         "public static void AddLight(Vector2 position, float r, float g, float b)"
     );
     assert_eq!(
-        line_at(&lines, 142),
-        "Lighting.AddLight((int)(position.X / 16f), (int)(position.Y / 16f), r, g, b);"
+        line_at(&lines, 146),
+        "AddLight((int)(position.X / 16f), (int)(position.Y / 16f), r, g, b);"
     );
     // Every overload funnels into the int form behind the pause/server gate.
     assert_eq!(
-        line_at(&lines, 157),
+        line_at(&lines, 161),
         "public static void AddLight(int i, int j, float r, float g, float b)"
     );
-    assert_eq!(line_at(&lines, 159), "if (!Main.gamePaused && Main.netMode != 2)");
+    assert_eq!(line_at(&lines, 163), "if (!Main.gamePaused && Main.netMode != 2)");
     assert_eq!(
-        line_at(&lines, 161),
-        "Lighting._activeEngine.AddLight(i, j, new Vector3(r, g, b));"
+        line_at(&lines, 165),
+        "_activeEngine.AddLight(i, j, new Vector3(r, g, b));"
     );
 }

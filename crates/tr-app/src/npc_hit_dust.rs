@@ -641,15 +641,25 @@ impl HitDustSnapshot {
     }
 }
 
-/// `this.color` for the ported kinds — the `SetDefaults` census: the
-/// only writers are the slime-variant rows (`NPC.cs:7685-7753` +
-/// `:8583`), the MotherSlime's `:8975` and the unported 537's `:15869`;
-/// every other kind keeps `this.color = default` (`NPC.cs:8526`, XNA
-/// `default(Color)` = all-zero).
+/// `this.color` for the ported kinds — the `SetDefaults` census seeds it from
+/// the slime-variant rows (`NPC.cs:7685-7753` + `:8583`, `Npc::slime`'s
+/// `variant.stats().color`), the MotherSlime's `:8975` and the unported 537's
+/// `:15869`; every other kind keeps `this.color = default` (`NPC.cs:8526`,
+/// XNA `default(Color)` = all-zero). The type-1 RUNTIME writes land on
+/// [`Npc::color`] (`npc.rs`): the paint tint (`NPC.cs:61281`) and the `ai[1]`
+/// morph rows (`:61285-61385`) lerp it in place (`npc_ai_slime.rs`), and the
+/// hit arm reads it (`:85862`, `Dust.NewDust(..., this.color)`), so a
+/// painted/morphed blue slime tints its gel dust with the live colour.
 fn hit_color(n: &Npc) -> Color {
     match n.kind {
         NpcKind::Slime => {
-            let c = n.slime.stats().color;
+            // `render/entities.rs:8912-8915`'s resolve: the live tint when a
+            // runtime writer set it, else the variant's `SetDefaults` colour.
+            let c = if n.color == [0, 0, 0, 0] {
+                n.slime.stats().color
+            } else {
+                n.color
+            };
             Color::new(c[0], c[1], c[2], c[3])
         }
         // `NPC.cs:8975` — the MotherSlime's own row.
@@ -1398,11 +1408,15 @@ pub fn replay_hit_dust(
                     num161 * 2, num161 * 2, 229, 0.0, 0.0, 0, Color::default(), 1.0,
                 ); // `:83419`
                 let d = dust.slot_mut(idx);
-                // `:83421-83422` — Normalize(pos - Centre); the zero
-                // vector normalizes to zero (XNA).
+                // `:83421-83422` — `Vector2.Normalize(pos - Centre)` is
+                // XNA's `v * (1f / (float)Math.Sqrt(x*x + y*y))`: the f32
+                // sum squares feed a DOUBLE sqrt, the reciprocal is
+                // multiplied (not divided), and there is NO zero guard —
+                // a zero offset gives `0 * +Inf` = NaN, not zero.
                 let off = Vec2::new(d.position.x - s.cx, d.position.y - s.cy);
-                let len = off.length();
-                let n = if len > 0.0 { off / len } else { Vec2::ZERO };
+                let sq = off.x * off.x + off.y * off.y;
+                let inv = 1.0f32 / ((sq as f64).sqrt() as f32);
+                let n = off * inv;
                 d.position = Vec2::new(
                     s.cx + n.x * num161 as f32 * s.scale - 4.0,
                     s.cy + n.y * num161 as f32 * s.scale - 4.0,
@@ -3288,8 +3302,9 @@ mod tests {
             );
             let d = twin.slot_mut(idx);
             let off = Vec2::new(d.position.x - 120.0, d.position.y - 110.0);
-            let len = off.length();
-            let n = if len > 0.0 { off / len } else { Vec2::ZERO };
+            let sq = off.x * off.x + off.y * off.y;
+            let inv = 1.0f32 / ((sq as f64).sqrt() as f32);
+            let n = off * inv;
             d.position = Vec2::new(120.0 + n.x * 10.0 * 1.3 - 4.0, 110.0 + n.y * 10.0 * 1.3 - 4.0);
             if i < 30 {
                 let vlen = d.velocity.length();

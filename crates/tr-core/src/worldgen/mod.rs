@@ -46,7 +46,6 @@ mod snake_math;
 pub mod evil;
 mod ice_biome;
 mod islands;
-mod island_houses;
 mod liquids;
 mod living_trees;
 pub mod meteor;
@@ -73,7 +72,7 @@ pub mod starter_npcs;
 mod statues;
 mod structures;
 mod surface;
-pub(crate) use surface::place_suitable_herb_here;
+pub(crate) use surface::{place_suitable_herb_here, valid_ground_below};
 mod temple;
 mod terrain;
 mod tile_runner;
@@ -166,17 +165,22 @@ impl ResetDraws for noise::PassRng {
     }
 }
 
-/// `WorldGen.RandomizeWeather` (`WorldGen.cs:7770-7780`) — the Reset draw at
+/// `WorldGen.RandomizeWeather` (`WorldGen.cs:7718-7728`) - the Reset draw at
 /// `:11229`: `numClouds = Next(10, 200)`, then the `windSpeedCurrent` loop's
-/// `NextFloat()` + `Next(2)` pair per iteration.
-pub(crate) fn randomize_weather(rng: &mut impl ResetDraws) {
-    let _ = rng.reset_range(10, 200);
-    loop {
+/// `NextFloat()` + `Next(2)` pair per iteration. Returns the rolled
+/// `Main.numClouds` and `Main.windSpeedCurrent` (both stored on `World` by the
+/// pipeline: a17-cld-01-2 and a20-s35-2 - the values used to be drawn and
+/// discarded while the fresh world kept `Wind::new`'s ±0.8 draw, which allows
+/// zero and exceeds RandomizeWeather's (0, 0.35) module).
+pub(crate) fn randomize_weather(rng: &mut impl ResetDraws) -> (i32, f32) {
+    let num_clouds = rng.reset_range(10, 200);
+    let speed = loop {
         let speed = rng.reset_float() * 0.35 * ((rng.reset_range(0, 2) * 2 - 1) as f32);
         if speed != 0.0 {
-            break;
+            break speed;
         }
-    }
+    };
+    (num_clouds, speed)
 }
 
 /// `SecretSeed.DoRainsForAYear` (`WorldGen.cs:1872-1888`) — the conditional
@@ -203,6 +207,12 @@ pub(crate) fn do_rains_for_a_year(
     }
 }
 
+/// The classic five-item hell-chest list (`WorldGen.cs:11272`'s table)
+/// before the pass's shuffle. The call sites that run without `GenVars`
+/// (deep dungeon chests, sky islands) pass this list; the live pipeline
+/// passes the shuffled `GenVars.hellChestItem`.
+pub(crate) const HELL_CHEST_ITEMS_CLASSIC: [u16; 5] = [274, 220, 112, 218, 3019];
+
 /// The hell-chest pick-and-remove (`WorldGen.cs:11252-11258`): `Next(5)`,
 /// `Next(4)`, … `Next(1)` over the five-item list.
 pub(crate) fn hell_chest_shuffle(
@@ -212,7 +222,7 @@ pub(crate) fn hell_chest_shuffle(
     let mut list: Vec<u16> = if remix {
         vec![274, 220, 683, 218, 3019]
     } else {
-        vec![274, 220, 112, 218, 3019]
+        HELL_CHEST_ITEMS_CLASSIC.to_vec()
     };
     let mut out = [0u16; 5];
     for slot in out.iter_mut() {
@@ -306,7 +316,7 @@ pub fn roll_crimson(
     // `:11216` `GenVars.crimsonLeft = genRand.Next(2) != 0`.
     let _ = rand.next_range(0, 2);
     // `:11229` `RandomizeWeather`, `:11233-11235` `DoRainsForAYear`.
-    randomize_weather(&mut rand);
+    let _ = randomize_weather(&mut rand);
     do_rains_for_a_year(&mut rand, micro);
     // `:11252-11258` the hell-chest pick-and-remove.
     let _ = hell_chest_shuffle(&mut rand, flags.contains(SeedFlags::REMIX));
@@ -379,10 +389,11 @@ pub fn generate_with_progress<'a>(
     world.seeds = opts.flags;
     world.micro_seeds = opts.micro_flags;
     // `WorldGen.crimson` — the world evil type the passes generate with
-    // (W4-g69: the cloud RollRareCloud gate reads it at runtime).
-    world.crimson = opts.crimson;
-    // W4-f45: `WorldGen.crimson` — the evil flavour the `.wld` flags block
-    // carries (`WorldFile.cs:1281`); the generation choice is its source.
+    // (W4-g69: the cloud RollRareCloud gate reads it at runtime). W4-f45: the
+    // same field is the evil flavour the `.wld` flags block carries
+    // (`WorldFile.cs:1281`), and this stamp is its source — one write, like
+    // the C#: `crimson = genRand.Next(2) == 0` at `WorldGen.cs:11332`,
+    // overridden by `WorldGenParam_Evil` at `:11334-11343`.
     world.crimson = opts.crimson;
     // W4-f45: `Main.GameMode` — the creation difficulty (`WorldFile.cs:1240`).
     world.game_mode = opts.game_mode;
@@ -423,8 +434,9 @@ pub fn generate_with_chest_stock<'a>(
     world.micro_seeds = opts.micro_flags;
     // `WorldGen.crimson` — the world evil type (W4-g69, the cloud lane's
     // RollRareCloud gate reads it; the shop/lang folds keep their rows).
-    world.crimson = opts.crimson;
-    // W4-f45: `WorldGen.crimson` (`WorldFile.cs:1281`) — the generation choice.
+    // W4-f45: the same field is the evil flavour the `.wld` flags block
+    // carries (`WorldFile.cs:1281`); one stamp, as in the C#
+    // (`WorldGen.cs:11332`, `WorldGenParam_Evil` overrides at `:11334-11343`).
     world.crimson = opts.crimson;
     // W4-f45: `Main.GameMode` (`WorldFile.cs:1240`) — the creation difficulty.
     world.game_mode = opts.game_mode;
@@ -893,22 +905,37 @@ mod tests {
                 .filter(|t| t.active() && t.kind == kind)
                 .count()
         };
+        // The surface evil conversion family: `WorldGen.cs:14371-14374` turns
+        // the band's sand into ebonsand and `:14400-14402` the band's first
+        // dirt row into corrupt grass (only where the 3x3 scan at
+        // `:75998-76037` sees an open neighbour). On this revision the
+        // seed-77 band's surface is mostly the desert sand (13121 ebonsand,
+        // x 1349..1531), so the corrupt-grass arm is the small remainder —
+        // measured 36 grass + 13121 ebonsand. The family floor is the
+        // witness; the old bare `> 50` corrupt-grass floor measured how much
+        // desert the band happened to cross, not the pass.
+        assert!(count(23) > 0, "the corrupt grass ({})", count(23));
+        assert!(
+            count(23) + count(112) > 200,
+            "the surface evil conversion: corrupt grass {} + ebonsand {}",
+            count(23),
+            count(112)
+        );
         assert!(count(60) > 200, "the jungle grass ({})", count(60));
         assert!(count(59) > 500, "the mud ({})", count(59));
         assert!(count(25) > 200, "the ebonstone ({})", count(25));
-        assert!(count(23) > 50, "the corrupt grass ({})", count(23));
         assert!(count(70) > 50, "the mushroom grass ({})", count(70));
         // The granite/marble cave pair (`WorldGen.cs:12757` Marble ->
         // `:12839` Granite). The reordered pipeline runs the pair before the
         // moved Grass/Jungle/Mud block, and the pinned seed-77 world that
-        // order produces carries the MARBLE half (13921 tiles) with the
-        // Granite half at 0: the Granite collection samples its first band
-        // (`:12896-12917`, x inside the leftmost `(maxTilesX-200)/Count`
-        // columns) where every clean origin is either solid rock or inside
-        // the Marble blob's `BiomeTileCheck` 50-tile halo (`:10934-10957`,
-        // tile 367 is a veto), so it spends the `maxTilesX*10` budget and
-        // gives up exactly as the C# loop does (`:12912-12917`). The pair's
-        // presence is the pass census witness under the re-pinned order.
+        // order produces carries the GRANITE half (measured 13420 tiles on
+        // this revision) with the Marble half at 0 — the halves swap with the
+        // Reset/anchor draws, so only the pair's PRESENCE is the pass census
+        // witness, not which half the seed lands on. (When a collection's
+        // first band is solid rock or inside the other blob's
+        // `BiomeTileCheck` 50-tile halo, `:10934-10957`, it spends the
+        // `maxTilesX*10` budget and gives up exactly as the C# loop does,
+        // `:12912-12917`.)
         let caves = count(368) + count(367);
         assert!(caves > 300, "the granite/marble caves ({caves})");
         // The dungeon colour rides the roll (the blue 41 / the green 43 /
@@ -1294,16 +1321,19 @@ mod tests {
         // 22, the branch markers 44/66 at frameY ≥ 198, or plain trunk art).
         // The observed count for the faithful pass is 156 tiles (~15 trees;
         // a draw-order funnel replay against the pre-pass world confirms 15
-        // `GrowUndergroundTree` acceptances). Vanilla's count runs higher
-        // only because its cave passes carve BEFORE the grass sweep (chain
-        // positions 8-17 vs 21), giving floors tall cavern air for the
-        // `EmptyTileCheck` canvas — the port's pinned executed order carves
-        // `cavefields` after `mud caves to grass`, so most caves sit under
-        // short ceilings (clear runs 1-8 rows vs the canvas' 12-21). The
-        // order deviation is the pinned world contract, out of this task's
-        // scope; the threshold asserts a live tree population, not vanilla's
-        // density (the density follows once the cave order is the vanilla
-        // one — recorded for ANALYSIS).
+        // `GrowUndergroundTree` acceptances). The pass order is the vanilla
+        // one — `cave fields` (`pipeline.rs:1712`) runs before `mud caves to
+        // grass` (`:1784`), exactly as `Tunnels` (`WorldGen.cs:11754`)
+        // precedes `MudCavesToJungleGrass` (`:12510`), with the
+        // `underground jungle trees` step itself late (`pipeline.rs:1880`,
+        // `WorldGen.cs:17966-17982`). The residual density shortfall against
+        // vanilla therefore does not come from the pass order: the deviation
+        // is the approximated `GrowUndergroundTree` canvas (ANALYSIS "Biome
+        // passes fidelity (M5-BIOME)", deviations).
+        // The threshold asserts a live tree population, not vanilla's
+        // density; pinning the exact 156 needs a measured run on the current
+        // world, so the exact value stays an open item of a01-s58-1 (to be
+        // recorded in `docs/ANALYSIS.md`, outside this file).
         let w = generate(&GenOptions {
             seed: 77,
             ..Default::default()

@@ -31,7 +31,7 @@
 //! the live stream is NOT consumed, so the pre-wiring ambience/animator
 //! interleave stays bit-for-bit until a cage tile enters the view.
 
-use crate::drawdata_furniture::{CageAnim, CAGE_FRAMES};
+pub use crate::drawdata_furniture::{CageAnim, CAGE_FRAMES};
 use crate::unified_random::UnifiedRandom;
 
 const N: usize = CAGE_FRAMES as usize;
@@ -97,7 +97,9 @@ pub struct CritterCageAnimator {
     turtle: CageTable,
     fairy_jar: CageTable,
     jellyfish: CageTable2<3>,
-    jellyfish_mode: [[u8; N]; 3],
+    /// `Main.jellyfishCageMode` (`byte[3, cageFrames]`, `Main.cs:66948`) —
+    /// the tile-light scanner's `cage_mode` input (`frame/draw.rs`).
+    pub jellyfish_mode: [[u8; N]; 3],
     worm: CageTable,
     maggot: CageTable,
     rat: CageTable,

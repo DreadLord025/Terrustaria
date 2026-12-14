@@ -16,17 +16,17 @@ use crate::app::App;
 use crate::registry;
 use crate::world_sim::items;
 use glam::Vec2;
-use tr_core::TILE_PX;
 use tr_core::extract;
 use tr_core::tileobject::{self, Interaction};
 
 /// One extraction attempt at `(tx, ty)` with the cursor at `world_pos`.
 ///
-/// Returns the swing length in seconds when the action fired (`Player.ApplyItemTime`,
-/// `Player.cs:4416-4433` — the extractinator's swing IS its action time, the
-/// `SetItemTime` shape at `:4406-4413`, scaled ×0.33 on the chlorophyte
-/// extractinator `:41673-41677`), or `None` when this tick extracts nothing
-/// (the caller then falls through to the place route unchanged).
+/// Returns the ACTION time (itemTime) in seconds when the action fired
+/// (`Player.ApplyItemTime`, `Player.cs:4409-4418` — `SetItemTime` writes
+/// itemTime/itemTimeMax only, `:4394-4401`, scaled ×0.33 on the chlorophyte
+/// extractinator `:42073-42076`), or `None` when this tick extracts nothing
+/// (the caller then falls through to the place route unchanged). The SWING is
+/// the use start's `ApplyItemAnimation` (useAnimation 15), not this value.
 pub(crate) fn use_extractinator(app: &mut App, tx: i32, ty: i32, world_pos: Vec2) -> Option<f32> {
     let held = app.inventory[app.selected];
     if held.count == 0 {
@@ -43,12 +43,13 @@ pub(crate) fn use_extractinator(app: &mut App, tx: i32, ty: i32, world_pos: Vec2
     {
         return None;
     }
-    // The reach gate (`Player.cs:41669`): `IsInTileInteractionRange(tx, ty,
-    // TileReachCheckSettings.Simple, item.tileBoost + blockRange)`. Every
-    // extractinator input has `tileBoost = 0` (the C# bodies carry no
-    // `tileBoost`), and the port has no `blockRange` (the builder-potion buff
-    // 107 / gizmo-pack 407) — so the plain Simple region is the gate.
-    if !in_simple_reach(app, tx, ty) {
+    // The reach gate (`Player.cs:42068`): `IsInTileInteractionRange(tx, ty,
+    // TileReachCheckSettings.Simple, item.tileBoost + blockRange)` — the
+    // Simple rectangle off the grown `Player.tileRangeX/Y`, `+TB` on BOTH
+    // axes (`TileReachCheckSettings.cs:45-62`), where `TB` is the held item's
+    // `tileBoost` plus the player's `blockRange` (the builder buff 107 /
+    // Gizmo Pack 407, `Player.cs:10233-10238`/`:15525-15528`).
+    if !in_simple_reach(app, tx, ty, registry::get(held.kind).map_or(0, |d| d.tile_boost)) {
         return None;
     }
     let is_chlorophyte = tile.kind == 642;
@@ -159,11 +160,12 @@ pub(crate) fn use_extractinator(app: &mut App, tx: i32, ty: i32, world_pos: Vec2
     Some(secs)
 }
 
-/// `Player.ApplyItemTime(Item, float)` (`Player.cs:4421-4433`): `val =
+/// `Player.ApplyItemTime(Item, float)` (`Player.cs:4409-4418`): `val =
 /// (int)(useTime * multiplier)`, floored at 1 when `useTime > 0`
-/// (`:4424-4426`), and `SetItemTime` then makes the swing and the item time the
-/// same value (`:4406-4413`). `is_chlorophyte` is the ×0.33 multiplier of
-/// `:41673-41677` (10 → 3 frames for the standard 10-frame inputs).
+/// (`:4413-4416`), then `SetItemTime` writes itemTime/itemTimeMax only
+/// (`:4394-4401`) — the swing is never touched. `is_chlorophyte` is the ×0.33
+/// multiplier of `:42073-42076` (10 → 3 frames for the standard 10-frame
+/// inputs).
 fn apply_item_time_secs(app: &App, is_chlorophyte: bool) -> f32 {
     let held = app.inventory[app.selected];
     let use_time = registry::get(held.kind).map_or(0, |d| d.use_time);
@@ -178,18 +180,18 @@ fn apply_item_time_secs(app: &App, is_chlorophyte: bool) -> f32 {
 }
 
 /// `Player.IsInTileInteractionRange` over `TileReachCheckSettings.Simple`
-/// (`Player.cs:32025-32030`, `TileReachCheckSettings.cs:45-54` — ranges 5/3,
-/// `GetTileRegion`'s `:44-55` math, `Collision.InTileBounds` inclusive).
-/// `tileBoost + blockRange` is 0 for every extractinator input.
-fn in_simple_reach(app: &App, tx: i32, ty: i32) -> bool {
+/// (`Player.cs:32025-32030`, `DataStructures/TileReachCheckSettings.cs:45-62`):
+/// the rect off the grown `Player.tileRangeX/Y` (defaults 5/3), `+TB` on both
+/// axes, `TileReachLimit = 20`, `Collision.InTileBounds` inclusive — the same
+/// helper the place route uses (`editing.rs`). `item_tile_boost` is the held
+/// item's `tileBoost`; the player's `block_range` is added here (`:42068`).
+fn in_simple_reach(app: &App, tx: i32, ty: i32, item_tile_boost: i32) -> bool {
+    let (range_x, range_y) = super::editing::mining_tile_range(app);
     let Some(p) = app.player.as_ref() else {
         return false;
     };
-    let lx = (p.x / TILE_PX) as i32 - 5;
-    let hx = ((p.x + crate::player::WIDTH) / TILE_PX).ceil() as i32 - 1 + 5;
-    let ly = (p.y / TILE_PX) as i32 - 3;
-    let hy = ((p.y + p.height) / TILE_PX).ceil() as i32 - 1 + 3;
-    (lx..=hx).contains(&tx) && (ly..=hy).contains(&ty)
+    let tb = item_tile_boost + p.block_range;
+    super::editing::tile_in_reach_rect(p, tx, ty, range_x, range_y, tb)
 }
 
 /// `Main.rand` scatter helper kept local to the tests.
@@ -198,6 +200,7 @@ mod tests {
     use super::*;
     use crate::app::flow::front_flow_tests::flow_app;
     use crate::player::Player;
+    use tr_core::TILE_PX;
     use tr_core::edit;
     use tr_core::tile::{Tile, FLAG_ACTIVE};
 
@@ -255,8 +258,8 @@ mod tests {
         let pos = Vec2::new(tx as f32 * TILE_PX, ty as f32 * TILE_PX);
         let before = app.items.len();
         let secs = use_extractinator(&mut app, tx, ty, pos).expect("silt extracts");
-        // Silt's useTime is 10 frames (`Item.cs:6319-6345`) — the swing is the
-        // action time, no multiplier on tile 219.
+        // Silt's useTime is 10 frames (`Item.cs:6319-6345`) — the returned
+        // ACTION time, no multiplier on tile 219.
         assert!((secs - 10.0 / 60.0).abs() < 1e-6);
         assert_eq!(app.inventory[app.selected].count, 4, "one silt consumed");
         assert_eq!(app.items.len(), before + 1, "one drop spawned");
@@ -384,6 +387,21 @@ mod tests {
         let (mut a, tx, ty) = extract_world(219);
         *a.rngs
             .stream(crate::app::RngKey::UpdatePlayers) = tr_core::UnifiedRandom::new(4242);
+        // The isolation reference for the other stage streams: each named
+        // stream is seeded on first use with `_sessionRngSeed ^
+        // key.GetHashCode()` (`Main.cs:3416-3427`, the seed at `:1396`) — a
+        // PER-KEY seed, not the world seed and never a plain
+        // `UnifiedRandom::new(0)`. So the pristine state is the stream's own
+        // start: snapshot each one before the single extraction (the same
+        // pattern as the altar-smash DW-1.1 pin in `world_sim/editing.rs`).
+        let keys = [
+            crate::app::RngKey::UpdateItems,
+            crate::app::RngKey::UpdateNpcs,
+            crate::app::RngKey::UpdateProjectiles,
+            crate::app::RngKey::UpdateWorldGen,
+        ];
+        let pristine: Vec<tr_core::UnifiedRandom> =
+            keys.iter().map(|&key| a.rngs.stream(key).clone()).collect();
         let pos = Vec2::new(tx as f32 * TILE_PX, ty as f32 * TILE_PX);
         use_extractinator(&mut a, tx, ty, pos);
         assert!(!a.items.is_empty(), "the extraction spawned its drop");
@@ -419,15 +437,10 @@ mod tests {
             "the stream ended exactly where the replay does"
         );
         // The isolation: the other stage streams never moved.
-        for key in [
-            crate::app::RngKey::UpdateItems,
-            crate::app::RngKey::UpdateNpcs,
-            crate::app::RngKey::UpdateProjectiles,
-            crate::app::RngKey::UpdateWorldGen,
-        ] {
+        for (key, before) in keys.into_iter().zip(pristine) {
             assert_eq!(
                 *a.rngs.stream(key),
-                tr_core::UnifiedRandom::new(0),
+                before,
                 "{} stayed pristine",
                 key.name()
             );

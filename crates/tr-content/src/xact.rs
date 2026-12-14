@@ -92,7 +92,11 @@ impl MiniFormat {
                     929, 1487, 1280, 2230, 8917, 8192, 4459, 5945, 2304, 1536, 1485, 1008, 2731,
                     4096, 6827, 5462, 1280,
                 ];
-                WMA[(self.block_align_field & 0x1F) as usize]
+                // `wBlockAlign` is an 8-bit field but the conversion table has
+                // only 17 rows; `xwbdump.cpp` falls through to `return 0`.
+                WMA.get((self.block_align_field & 0x1F) as usize)
+                    .copied()
+                    .unwrap_or(0)
             }
         }
     }
@@ -174,6 +178,9 @@ pub struct XactWaveBank {
     pub entries: Vec<XactWaveBankEntry>,
     /// Absolute file offset of the wave-data segment (`segments[4].offset`).
     pub data_offset: u64,
+    /// Declared length of the wave-data segment (`segments[4].length`), used to
+    /// bound `PlayRegion` reads taken from untrusted entry metadata.
+    pub data_len: u64,
 }
 
 impl XactWaveBank {
@@ -195,6 +202,7 @@ impl XactWaveBank {
             )
         });
         let data_offset = u64::from(segments[4].0);
+        let data_len = u64::from(segments[4].1);
 
         // BANKDATA.
         let bank_off = u64::from(segments[0].0);
@@ -257,17 +265,35 @@ impl XactWaveBank {
         Ok(Self {
             entries,
             data_offset,
+            data_len,
         })
     }
 
     /// Read one entry's compressed bytes by seeking to `dataOffset + playOffset`.
-    /// Returns an empty vector for an out-of-range index.
+    /// Returns an empty vector for an out-of-range index or region.
     pub fn read_data(&self, path: &Path, index: usize) -> Result<Vec<u8>> {
         let Some(entry) = self.entries.get(index) else {
             return Ok(Vec::new());
         };
-        let start = self.data_offset + u64::from(entry.play_offset);
+        // `PlayRegion` is raw entry metadata and therefore untrusted: bound it by
+        // the declared ENTRYWAVEDATA segment and by the bytes actually present
+        // before allocating, mirroring the ENTRYMETADATA guard in `open`.
+        let play_offset = u64::from(entry.play_offset);
+        let play_length = u64::from(entry.play_length);
+        let Some(end_of_entry) = play_offset.checked_add(play_length) else {
+            return Ok(Vec::new());
+        };
+        let Some(start) = self.data_offset.checked_add(play_offset) else {
+            return Ok(Vec::new());
+        };
+        let Some(end) = self.data_offset.checked_add(end_of_entry) else {
+            return Ok(Vec::new());
+        };
         let mut file = File::open(path).with_context(|| format!("opening {:?}", path))?;
+        let file_len = file.metadata().context("stat-ing the wave bank")?.len();
+        if end_of_entry > self.data_len || end > file_len {
+            return Ok(Vec::new());
+        }
         file.seek(SeekFrom::Start(start))?;
         let mut data = vec![0u8; entry.play_length as usize];
         file.read_exact(&mut data)
@@ -304,8 +330,12 @@ impl XactSoundBank {
         let name_entries_off = u32_at(0x42)? as usize;
 
         let read_cstr = |o: usize| -> String {
-            let end = raw[o..].iter().position(|&b| b == 0).unwrap_or(0) + o;
-            String::from_utf8_lossy(&raw[o..end]).into_owned()
+            let Some(rest) = raw.get(o..) else {
+                return String::new();
+            };
+            // A missing NUL yields the rest of the file, not an empty name.
+            let end = rest.iter().position(|&b| b == 0).unwrap_or(rest.len());
+            String::from_utf8_lossy(&rest[..end]).into_owned()
         };
 
         let mut cues = Vec::with_capacity(simple_count);
@@ -317,7 +347,12 @@ impl XactSoundBank {
             else {
                 break;
             };
-            let name_off = u32_at(name_entries_off + i * 6)? as usize;
+            // Tolerate a truncated name-table record the same way the cue-record
+            // loop above does, instead of discarding every cue already parsed.
+            let Ok(name_off) = u32_at(name_entries_off + i * 6) else {
+                break;
+            };
+            let name_off = name_off as usize;
             if name_off >= raw.len() || sound_off + 12 > raw.len() {
                 continue;
             }
@@ -337,10 +372,19 @@ impl XactSoundBank {
             .map(|(_, wb, t)| (*wb, *t))
     }
 
-    /// Wave-bank entry index for `Music_{id}`, the cue `LegacyAudioSystem` loads
-    /// (`LoadCue(i, "Music_" + i)`).
+    /// `(wave_bank_index, track_index)` for `Music_{id}`, the cue
+    /// `LegacyAudioSystem` loads (`LoadCue(i, "Music_" + i)`). The bank index is
+    /// kept instead of dropped: the cue table may name a bank other than 0.
+    pub fn music_cue(&self, id: u32) -> Option<(u16, u32)> {
+        self.get_cue(&format!("Music_{id}"))
+    }
+
+    /// Wave-bank entry index for `Music_{id}` — for bank-0-only callers
+    /// (`adpcm.rs`'s retail decode helper). The app's `MusicSystem` iterates
+    /// [`Self::cues`] instead, so the per-cue wave-bank index is honoured
+    /// (`audio.rs`, a19-content-audio-codec-5).
     pub fn music_track(&self, id: u32) -> Option<u32> {
-        self.get_cue(&format!("Music_{id}")).map(|(_, track)| track)
+        self.music_cue(id).map(|(_, track)| track)
     }
 }
 
@@ -378,6 +422,26 @@ mod tests {
         // blockAlign = (48 + 22) * 2 = 140, which divides every play length.
         assert_eq!(f.block_align(), 140);
         assert_eq!(f.samples_per_block(), 128);
+    }
+
+    #[test]
+    fn mini_format_wma_block_align_is_bounded_by_the_table() {
+        // `wBlockAlign` is 8 bits but the WMA table has 17 rows; `xwbdump.cpp`
+        // returns 0 outside it instead of indexing out of bounds.
+        let in_range = MiniFormat::decode(0b11 | (16 << 23));
+        assert_eq!(in_range.block_align(), 1280);
+        assert_eq!(MiniFormat::decode(0b11 | (17 << 23)).block_align(), 0);
+        assert_eq!(MiniFormat::decode(0b11 | (0xFF << 23)).block_align(), 0);
+    }
+
+    #[test]
+    fn music_cue_keeps_the_wave_bank_index() {
+        let bank = XactSoundBank {
+            cues: vec![("Music_7".to_string(), 2, 5)],
+        };
+        assert_eq!(bank.music_cue(7), Some((2, 5)));
+        assert_eq!(bank.music_track(7), Some(5));
+        assert_eq!(bank.music_cue(8), None);
     }
 
     /// The retail bank is local-only; this pins the parser against it when present.

@@ -4,7 +4,7 @@
 //! `main.rs` whole.)
 
 use std::sync::Arc;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use glam::Vec2;
 use tr_core::TILE_PX;
@@ -12,7 +12,7 @@ use tr_render::{Gpu, SpriteRenderer};
 use winit::application::ApplicationHandler;
 use winit::dpi::{PhysicalPosition, PhysicalSize};
 use winit::event::{ElementState, MouseButton, MouseScrollDelta, WindowEvent};
-use winit::event_loop::ActiveEventLoop;
+use winit::event_loop::{ActiveEventLoop, ControlFlow};
 use winit::keyboard::{KeyCode, PhysicalKey};
 use winit::window::{Fullscreen, Window, WindowId};
 
@@ -134,24 +134,45 @@ fn clamped_display_size(width: i32, height: i32) -> (u32, u32) {
 }
 
 /// The swapchain extent for the live window: fullscreen renders the chosen
-/// internal resolution and lets presentation stretch it
+/// internal resolution (floored at the 800×600 minimum, `Main.cs:68219-68222`)
+/// and lets presentation stretch it
 /// (`Main.SetDisplayMode`'s `PreferredBackBufferWidth/Height = width/height`,
 /// `Main.cs:66374-66392`); windowed uses the client rect, but the C# still
 /// forces it even and clamps to 800×600..4096 (`Main.cs:66370-66373`, the
 /// form's `MinimumSize` is `:66344-66345`).
+///
+/// `proportional` selects the C# over-cap pre-clamp: the
+/// borderless/maximized/fullscreen arm scales the size down proportionally
+/// (`Main.cs:68160-68171`), while the plain resizable window's else-branch
+/// hard-clamps each axis independently with `Math.Min`
+/// (`Main.cs:68200-68201`).
 fn surface_size_for(
     fullscreen: bool,
     internal: (u32, u32),
     client: PhysicalSize<u32>,
+    proportional: bool,
 ) -> PhysicalSize<u32> {
     if fullscreen {
-        PhysicalSize::new(internal.0.max(1), internal.1.max(1))
-    } else {
+        // `Main.cs:68219-68222`: the axes are masked even and floored at
+        // `minScreenW`/`minScreenH` (800×600) on this same arm.
+        PhysicalSize::new(
+            internal.0.max(MIN_SCREEN_W as u32),
+            internal.1.max(MIN_SCREEN_H as u32),
+        )
+    } else if proportional {
         let (width, height) = clamped_display_size(
             client.width.min(i32::MAX as u32) as i32,
             client.height.min(i32::MAX as u32) as i32,
         );
         PhysicalSize::new(width, height)
+    } else {
+        // `width = Math.Min(width, maxScreenW); height = Math.Min(height,
+        // maxScreenH);` (`Main.cs:68200-68201`) — no aspect-preserving rescale
+        // on a plain window; the even mask + 800×600 floor still apply.
+        PhysicalSize::new(
+            backbuffer_width(client.width.min(i32::MAX as u32) as i32),
+            backbuffer_height(client.height.min(i32::MAX as u32) as i32),
+        )
     }
 }
 
@@ -334,10 +355,13 @@ impl ApplicationHandler for App {
         };
         // `Main.LoadSettings`' windowed branch sets
         // `form.MinimumSize = new Size(Main.minScreenW, Main.minScreenH)`
-        // (`Main.cs:66344-66345`); the fullscreen forms have no such floor.
-        if !matches!(
+        // (`Main.cs:66344-66345`) — the plain-windowed else-branch only. The
+        // borderless/maximized/fullscreen arm clears it to `new Size(0, 0)`
+        // first (`SetDisplayMode`, `Main.cs:68154`), so those boots carry no
+        // floor.
+        if matches!(
             mode,
-            BootWindowMode::Fullscreen | BootWindowMode::BorderlessFullscreen
+            BootWindowMode::DeterministicWindowed | BootWindowMode::Windowed { .. }
         ) {
             attrs = attrs.with_min_inner_size(PhysicalSize::new(
                 MIN_SCREEN_W as u32,
@@ -443,15 +467,16 @@ impl ApplicationHandler for App {
     fn window_event(&mut self, event_loop: &ActiveEventLoop, _id: WindowId, event: WindowEvent) {
         match event {
             WindowEvent::CloseRequested => {
-                // `Main.QuitGame` (`Main.cs:47849-47857`): `SaveSettings()`
-                // before the exit — the live window state (size, maximize,
+                // `Main.QuitGame` (`Main.cs:49184-49193`): `SaveSettings()`
+                // and `Exit()` — settings only, no player and no world write
+                // (the world survives an X-close through Save-and-Exit or the
+                // 10-minute autosave). The live window state (size, maximize,
                 // borderless/fullscreen) is read back into `config.json`. The
                 // open menu's Settings clone carries the live language/binds,
                 // so fold it first or the pick reverts (B11).
                 self.fold_menu_settings();
                 crate::ui::ingame_options::sync_display(self);
                 let _ = self.settings.save();
-                self.save_world();
                 event_loop.exit();
             }
             WindowEvent::Resized(_size) => {
@@ -475,8 +500,22 @@ impl ApplicationHandler for App {
             // the window's focus is the pause source's input. `frame()`'s
             // focus-pause arm (`app/frame.rs`) consumes it with
             // `SettingPlayWhenUnfocused` (`FocusHelper.cs:137-138`).
+            //
+            // The lost focus also drops every held input bit: the vanilla
+            // re-samples the polled state from an unfocused source every
+            // update (`keyState = ... default(KeyboardState)` when
+            // `!FocusHelper.AllowInputProcessing`, `Main.cs:18662`;
+            // `MouseInfo = new MouseState(..., Released)` while unfocused,
+            // `PlayerInput.cs:1412-1416`) and hard-resets on the transition
+            // (`ResetInputsOnActiveStateChange`, `PlayerInput.cs:507-529`).
+            // The winit event routes never deliver the matching key-up or
+            // button-up for a key held across the switch, so those bits would
+            // stay latched — clear them here instead.
             WindowEvent::Focused(focused) => {
                 self.window_focused = focused;
+                if !focused {
+                    self.reset_held_input();
+                }
             }
             WindowEvent::RedrawRequested => {
                 // Re-anchor before the frame: the whole immediate-mode UI root
@@ -844,10 +883,15 @@ impl ApplicationHandler for App {
                 // The F3 workbench's list scroll (the panel consumes the wheel
                 // while it is open and the pointer is over it).
                 #[cfg(feature = "debug")]
-                if tr_debug::in_rect(self.hud_pointer(), self.debug_panel.layout(Vec2::ZERO).panel)
-                    && crate::debug_panel::handle_scroll(self, d)
                 {
-                    return;
+                    let (dsw, dsh) = self.hud_screen_size();
+                    if tr_debug::in_rect(
+                        self.hud_pointer(),
+                        self.debug_panel.layout(Vec2::new(dsw, dsh)).panel,
+                    ) && crate::debug_panel::handle_scroll(self, d)
+                    {
+                        return;
+                    }
                 }
                 // `UIBestiaryTest.ScrollWheel` (`:846-850`): the wheel goes
                 // to the info page's scrollbar while the screen is open
@@ -1038,15 +1082,23 @@ impl ApplicationHandler for App {
                         let target = crate::hotbar::clamp_hotbar_offset(
                             self.selection.hotbar as i32 - step,
                         );
-                        if self.selection.select(self.selected, target, false) {
+                        // `Player.cs:482`: `player.inventory[item].IsAir` — the
+                        // caller supplies the REAL flag (a12-s34-4), not `false`.
+                        let item_is_air = self
+                            .inventory
+                            .get(target)
+                            .is_some_and(|s| s.is_air());
+                        if self.selection.select(self.selected, target, item_is_air) {
                             self.audio.play_menu("Menu_Tick");
                         }
-                        // `Select`'s afk resets (`Player.cs:515-516`,
-                        // W4-d15 final + W4-d16 residual 8) — every local
-                        // selection, cue or not.
-                        if let Some(p) = self.player.as_mut() {
-                            p.afk_counter = 0;
-                            p.afk_counter_for_kiting = 0;
+                        // `Select`'s afk resets (`Player.cs:499-500`) sit PAST
+                        // the `:482-485` air refusal — the refused arm keeps the
+                        // counters.
+                        if target < 10 || !item_is_air {
+                            if let Some(p) = self.player.as_mut() {
+                                p.afk_counter = 0;
+                                p.afk_counter_for_kiting = 0;
+                            }
                         }
                     }
                 }
@@ -1060,6 +1112,20 @@ impl ApplicationHandler for App {
                     // `PlayerInput.MouseKeys` append), so it must not drive it.
                     MouseButton::Left => {
                         self.mouse_down = pressed;
+                        // `TriggersSet.cs:837-847` (`p.controlUseItem` rebuilt
+                        // from the polled mouse EVERY update): `Main.mouseLeft`
+                        // and `controlUseItem` must mirror the physical button
+                        // here, before the menu/front early returns below —
+                        // otherwise an LMB release while a sign/chest keyboard
+                        // session (or a menu/front screen) is up is dropped and
+                        // the use button stays latched.
+                        self.mine_down = pressed;
+                        if !pressed {
+                            // `TriggersSet.CopyInto` (`TriggersSet.cs:844-847`):
+                            // the release clears `Main.blockMouse`, so the next
+                            // press arms `controlUseItem` again.
+                            self.block_mouse = false;
+                        }
                         // `PlayerInput.MouseKeys` (`PlayerInput.cs:1500-1511`):
                         // a listening manage-controls row binds Mouse1/Mouse2
                         // like any keyboard key (`CheckRebindingProcessKeyboard`).
@@ -1140,12 +1206,6 @@ impl ApplicationHandler for App {
                                 // `:3256`), g21's site.
                                 if let Some(cue) = self.menu.as_mut().unwrap().take_cue() {
                                     self.audio.play(cue);
-                                }
-                                // Bug 17: the legacy menu's click tick —
-                                // `Main.DoStatefulTickSound` (`Main.cs:3244`,
-                                // `:3256`) / the settings rows' activation.
-                                if !matches!(action, menu::Action::None) {
-                                    self.audio.play_menu("Menu_Tick");
                                 }
                                 self.apply_menu_action(action, event_loop);
                             }
@@ -1241,11 +1301,21 @@ impl ApplicationHandler for App {
                                 // run the NEW screen's table.
                                 let double_press = self.pointer.last_press_also_down();
                                 let mouse = self.front_pointer();
-                                self.pointer_event = self.pointer.release_at(
+                                // `lastDown.ContainsPoint(this.MousePosition)`
+                                // (`UserInterface.cs:246`) reads the LIVE
+                                // `UIElement._dimensions`, so resolve the pressed
+                                // element's current rect here instead of testing the
+                                // press-time capture (a12-s03-4).
+                                let pressed_id = self
+                                    .pointer
+                                    .last_down(crate::ui::pointer::PointerButton::Left);
+                                let live_rect = self.front_press_rect(pressed_id);
+                                self.pointer_event = self.pointer.release_at_live(
                                     now,
                                     crate::ui::pointer::PointerButton::Left,
                                     mouse,
                                     hit,
+                                    live_rect,
                                 );
                                 if self.pointer_event
                                     == Some(crate::ui::pointer::PointerEvent::Click)
@@ -1266,17 +1336,11 @@ impl ApplicationHandler for App {
                             // the achievements bar's drag latch clears on
                             // release (the front screens' twin rides above).
                             self.achievements_scroll_drag = None;
-                            // S1-P-i54 — `TriggersSet.CopyInto`
-                            // (`TriggersSet.cs:844-847`): the left release
-                            // clears `Main.blockMouse`, so the next press
-                            // arms `controlUseItem` again.
-                            self.block_mouse = false;
                             // `UIScrollbar.LeftMouseUp` (`UIScrollbar.cs:145-149`):
                             // the bestiary info-page thumb's drag latch clears
                             // on release. W4-e23 remainder.
                             self.bestiary_ui.info_scroll_drag = None;
                         }
-                        self.mine_down = pressed;
                         // `Player.cs:28833-28839`: once the use button is
                         // released in hold mode the wanted state clears on the
                         // next poll (setting `SmartCursorHoldCanReleaseMidUse`
@@ -1497,10 +1561,41 @@ impl ApplicationHandler for App {
         }
     }
 
-    fn about_to_wait(&mut self, _event_loop: &ActiveEventLoop) {
-        if let Some(w) = &self.window {
+    fn about_to_wait(&mut self, event_loop: &ActiveEventLoop) {
+        let Some(w) = &self.window else {
+            // Startup: `resumed` (the window creation) is still queued — keep
+            // the poll so this turn cannot stall the loop before it lands.
+            event_loop.set_control_flow(ControlFlow::Poll);
+            return;
+        };
+        // `Main.cs:17228,17236` — `IsFixedTimeStep = ThrottleWhenInactive
+        // && !IsActive` / `InactiveSleepTime = 20 ms`: an unfocused window
+        // is deliberately throttled to <=50 Hz with the game thread
+        // sleeping between frames.
+        if !self.window_focused {
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        if self.bench_frames.is_some() {
+            // `TR_BENCH` measures the uncapped render path (the `AutoNoVsync`
+            // bypass, `tr-render/src/gpu.rs:106-109`): keep the poll pump.
+            event_loop.set_control_flow(ControlFlow::Poll);
+            w.request_redraw();
+            return;
+        }
+        // a13-main-01-1 — `Main.EndDraw`'s 1/60 accumulator gate
+        // (`Main.cs:63362-63379`): present only once `UpdateTimeAccumulator`
+        // reaches `TARGET_FRAME_TIME * 599/600`. The port's accepted-step clock
+        // back-dates `last_frame` by the banked backlog (`app/frame.rs`), so
+        // `last_frame + TARGET_FRAME_TIME` is the present deadline; an
+        // over-budget frame leaves it in the past and presents at once, exactly
+        // like the C# leftover banked in the accumulator. A `WaitUntil` timer
+        // replaces the C# busy spin with the identical cadence.
+        let due = self.last_frame
+            + Duration::from_secs_f32(crate::app::frame::TARGET_FRAME_TIME);
+        if Instant::now() >= due {
             w.request_redraw();
         }
+        event_loop.set_control_flow(ControlFlow::WaitUntil(due));
     }
 }
 
@@ -1544,9 +1639,10 @@ impl App {
 
     /// `PlayerInput.CheckRebindingProcessKeyboard` writes the live
     /// `PlayerInput.CurrentProfile.KeyStatus` (`PlayerInput.cs:1646-1652`);
-    /// the port's live table is `settings.keybinds` + `App.keybinds`, so push
-    /// the Manage Controls keyboard gameplay rows back after every accepted
-    /// bind (W4-d86 wiring tail).
+    /// the port's live tables are `settings.keybinds` + `App.keybinds` and
+    /// `settings.map_binds` + `App.map_binds`, so push the Manage Controls
+    /// gameplay AND map rows back after every accepted bind (W4-d86 wiring
+    /// tail + the a11 map-group half).
     fn sync_controls_binds(&mut self) {
         let changed = self
             .ingame_options
@@ -1554,6 +1650,17 @@ impl App {
             .sync_action_binds(&mut self.settings.keybinds);
         if changed {
             self.keybinds = self.settings.keybinds.clone();
+        }
+        // The map group's six rows (`UIManageControls.cs:293`, `MAP_BINDS`)
+        // write the same `PlayerInput.CurrentProfile.KeyStatus` the gameplay
+        // map read consults (`PlayerInput.cs:1673` write / `:1539` read), so
+        // push the rebound row into the live `settings.map_binds` too.
+        if self
+            .ingame_options
+            .controls
+            .sync_map_binds(&mut self.settings.map_binds)
+        {
+            self.map_binds = self.settings.map_binds.clone();
         }
     }
 
@@ -1616,13 +1723,18 @@ impl App {
     /// The logical front-end pointer (`PlayerInput.SetZoom_UI`'s
     /// `_originalMouse * (1 / UIScale)`).
     pub(crate) fn front_pointer(&self) -> Vec2 {
+        // `PlayerInput.SetZoom_Scaled` (`PlayerInput.cs:2546-2549`) scales
+        // `_originalMouse`, an `int` field (`PlayerInput.cs:318-320`), so the
+        // source coordinate is truncated BEFORE the division — a
+        // fractional-DPI winit cursor (x=100.9, scale=1/1.2 → 84) otherwise
+        // crosses the next integer the C# never reaches.
+        let src = Vec2::new(self.mouse_pos.x.trunc(), self.mouse_pos.y.trunc());
         // `TR_MOUSE` is documented as the logical pointer pin.
         let p = if crate::env::mouse_pin().is_some() {
-            self.mouse_pos
+            src
         } else {
-            self.mouse_pos / self.front_ui_scale()
+            src / self.front_ui_scale()
         };
-        // `PlayerInput.SetZoom_Scaled` (`PlayerInput.cs:2546-2549`):
         // `Main.mouseX/Y = (int)(_originalMouse*scale)` — truncate toward zero.
         Vec2::new(p.x.trunc(), p.y.trunc())
     }
@@ -1697,7 +1809,15 @@ impl App {
             self.settings.display_width,
             self.settings.display_height,
         );
-        let target = surface_size_for(exclusive_fullscreen, internal, size);
+        let target = surface_size_for(
+            exclusive_fullscreen,
+            internal,
+            size,
+            // The proportional over-cap clamp belongs to the
+            // fullscreen/borderless/maximized arm (`Main.cs:68160-68171`);
+            // a plain resizable window uses per-axis `Math.Min` (`:68200`).
+            window.fullscreen().is_some() || window.is_maximized(),
+        );
         let Some(gpu) = self.gpu.as_mut() else {
             return;
         };
@@ -1756,20 +1876,62 @@ impl App {
     /// surface). The chat/sign/chest-edit gate (`:25093`) is the caller's:
     /// those overlays eat the key before `world_key` runs.
     fn hotbar_digit(&mut self, slot: usize) {
-        if self.selection.select(self.selected, slot, false) {
+        // `Player.cs:482`: `player.inventory[item].IsAir` — the real flag
+        // (a12-s34-4), read from the grid the digit resolves into.
+        let item_is_air = self.inventory.get(slot).is_some_and(|s| s.is_air());
+        if self.selection.select(self.selected, slot, item_is_air) {
             self.audio.play_menu("Menu_Tick");
         }
-        // `SelectedItemState.Select`'s local arm (`Player.cs:515-516`): every
-        // selection — including the same-slot no-op and the rebind — clears
-        // the AFK counters. The wheel path below does the same.
-        if let Some(p) = self.player.as_mut() {
-            p.afk_counter = 0;
-            p.afk_counter_for_kiting = 0;
+        // `SelectedItemState.Select`'s local arm (`Player.cs:499-500`): every
+        // NON-refused selection — including the same-slot no-op and the rebind
+        // — clears the AFK counters; the `:482-485` refusal returns first. The
+        // wheel path above does the same.
+        if slot < 10 || !item_is_air {
+            if let Some(p) = self.player.as_mut() {
+                p.afk_counter = 0;
+                p.afk_counter_for_kiting = 0;
+            }
         }
         // `Player.cs:25179-25182`: a hotbar digit that latched `num7 >= 0`
         // drops the active capture interface in the same update.
         if self.capture.interface.active {
             self.capture.interface.active = false;
+        }
+    }
+
+    /// `Player.cs:25271-25355` — the hotbar digits are POLLED every player
+    /// update (`PlayerInput.Triggers.Current.Hotbar1..10`), not only on the
+    /// press edge: `SelectedItemState.Select` re-runs each frame, and its
+    /// same-slot arm clears the buffered/overridden latches plus the AFK
+    /// counters (`Player.cs:510-516`). The LAST held digit wins (`num7` is
+    /// overwritten 0→9 in order). Call once per player tick beside
+    /// `update_map_style_keys` (`world_sim/player.rs`); the press-edge arm in
+    /// [`Self::world_key`] stays for the instant response.
+    pub(crate) fn update_hotbar_digit_keys(&mut self) {
+        // `Player.cs:25271` — `!drawingPlayerChat && !editSign && !editChest`.
+        if self.chat.open || self.chest_editing() || self.sign_editing() {
+            return;
+        }
+        const DIGITS: [(KeyCode, usize); 10] = [
+            (KeyCode::Digit1, 0),
+            (KeyCode::Digit2, 1),
+            (KeyCode::Digit3, 2),
+            (KeyCode::Digit4, 3),
+            (KeyCode::Digit5, 4),
+            (KeyCode::Digit6, 5),
+            (KeyCode::Digit7, 6),
+            (KeyCode::Digit8, 7),
+            (KeyCode::Digit9, 8),
+            (KeyCode::Digit0, 9),
+        ];
+        let mut held: Option<usize> = None;
+        for (code, slot) in DIGITS {
+            if self.keys.contains(&code) {
+                held = Some(slot);
+            }
+        }
+        if let Some(slot) = held {
+            self.hotbar_digit(slot);
         }
     }
 
@@ -1802,8 +1964,17 @@ impl App {
                 }
                 return true;
             }
+            // `Main.GetInputText` reads Enter (`:20351-20354`) and Escape
+            // (`:20355-20358`) only from the character queue that sits in the
+            // `else` of `if (inputText.PressingControl() && !inputText.
+            // PressingAlt())` (`Main.cs:20309`): with Ctrl (and no Alt) held the
+            // whole queue is skipped, so the chord neither submits nor closes
+            // the chat. The key still falls through to `chat_input_key`, whose
+            // own `Ctrl && !Alt` arm drops it.
+            let (ctrl_held, _, alt_held) = self.text_modifiers();
+            let edit_chord = ctrl_held && !alt_held;
             match code {
-                KeyCode::Enter | KeyCode::NumpadEnter => {
+                KeyCode::Enter | KeyCode::NumpadEnter if !edit_chord => {
                     // `DoUpdate_HandleChat` (`Main.cs:18355`): an empty
                     // `chatText` skips the command processor and just closes.
                     let text = self.chat.text.clone();
@@ -1922,7 +2093,7 @@ impl App {
                     // `ClosePlayerChat` + `chatRelease = false`.
                     self.audio.play("Menu_Close");
                 }
-                KeyCode::Escape => {
+                KeyCode::Escape if !edit_chord => {
                     // `Main.cs:18332-18335`: Escape only clears
                     // `drawingPlayerChat`; `Main.chatText` keeps its contents
                     // (a later `OpenPlayerChat` calls `clrInput`).
@@ -1960,6 +2131,12 @@ impl App {
             self.audio.play("Menu_Open");
             self.chat.open = true;
             self.chat.text.clear(); // `:18272`
+            // a13-loop-04-4 — mark the opening frame: C# samples the
+            // Alt+Enter chord and the Enter key from ONE state per update
+            // (`Main.cs:18667`/`:18546`), so a chord that completes after
+            // this Enter still sets `chatRelease = false` and the chat never
+            // stays open.
+            self.chat_opened_frame = self.frame_count;
             return true;
         }
         false
@@ -2045,9 +2222,15 @@ impl App {
             && !self.emotes.menu_open
             && !self.debug_commands_open
             && !self.debug_loadouts_open
-            && !self.keys.contains(&KeyCode::Escape)
-            && !self.keys.contains(&KeyCode::AltLeft)
-            && !self.keys.contains(&KeyCode::AltRight)
+            // `Main.cs:18546-18548` — `DoUpdate_Enter_ToggleChat` tests the
+            // LIVE `keyState` (`!LeftAlt && !RightAlt && !Escape`), i.e. the
+            // port's `physical_keys` (the live key state the old check
+            // bypassed when a key first pressed while the chat was open was
+            // dropped from `keys`). A same-frame Alt/Escape press is caught
+            // when it arrived first.
+            && !self.physical_keys.contains(&KeyCode::Escape)
+            && !self.physical_keys.contains(&KeyCode::AltLeft)
+            && !self.physical_keys.contains(&KeyCode::AltRight)
     }
 
     /// `PlayerInput.WritingText` (`PlayerInput.cs:1495-1497`): the C# clears
@@ -2367,6 +2550,43 @@ impl App {
         }
     }
 
+    /// `PlayerInput.ResetInputsOnActiveStateChange` (`PlayerInput.cs:507-529`)
+    /// plus the unfocused per-update defaults (`Main.cs:18662`,
+    /// `PlayerInput.cs:1412-1416`): a window focus loss releases every polled
+    /// input — the keyboard (`keyState = default`), the mouse buttons
+    /// (`MouseInfo` all-`Released`, so `Main.blockMouse` clears too,
+    /// `TriggersSet.cs:844-847`), the held triggers (`Triggers.Reset()` twice)
+    /// and the text-field hold (`inputText`/`oldInputText` re-sampled) — while
+    /// the first-press latches re-arm (each `release*` local sees the key as up
+    /// on the next update). The smart-cursor press latch follows the released
+    /// use button (`Player.cs:28829-28839`).
+    fn reset_held_input(&mut self) {
+        self.keys.clear();
+        self.physical_keys.clear();
+        // `MouseInfo` all-`Released` (`PlayerInput.cs:1414`).
+        self.mouse_down = false;
+        self.front_mouse_down = false;
+        self.mine_down = false;
+        self.place_down = false;
+        self.mouse_back_held = false;
+        // `TriggersSet.CopyInto`'s left-release arm (`TriggersSet.cs:844-847`).
+        self.block_mouse = false;
+        // `Main.inputText`/`oldInputText` (`PlayerInput.cs:515-516`) and the
+        // held-repeat machine (`Main.cs:20089-20107`).
+        self.chat.scroll_up_held = false;
+        self.chat.scroll_down_held = false;
+        self.chat.backspace_held = false;
+        self.chat.backspace_held_old = false;
+        // The `release*` latches (`:18420-18423`, `:18450`, `:18471`, `:18512`,
+        // `:18398`) re-arm on the released key.
+        self.release_ui = true;
+        self.draw_release = true;
+        self.net_release = true;
+        self.frame_release = true;
+        self.alt_enter_latch = true;
+        self.smart_cursor_used = false;
+    }
+
     /// `DoUpdate_AltEnter_ToggleFullscreen` (`Main.cs:18385-18400`): the
     /// Alt+Enter chord toggles fullscreen once while held (`toggleFullscreen`
     /// `Main.cs:1853` is the press-edge latch) and clears `chatRelease` so the
@@ -2389,6 +2609,14 @@ impl App {
                 // `Main.ToggleFullScreen()` (`Main.cs:66253-66261`); the
                 // window/display helpers own the live state.
                 crate::ui::ingame_options::toggle_fullscreen(self);
+                // a13-loop-04-4 — the C# `chatRelease = false` half: when the
+                // chord completes in the same update as an Enter that already
+                // opened the chat, that chat never happens — close it again
+                // (it is empty, so nothing is lost).
+                if self.chat.open && self.chat_opened_frame == self.frame_count {
+                    self.chat.open = false;
+                    self.chat.text.clear();
+                }
             }
             // `Main.cs:18394`: `Main.toggleFullscreen = false` while held.
             self.alt_enter_latch = false;
@@ -2533,13 +2761,20 @@ impl App {
     }
 
     pub(crate) fn world_key(&mut self, code: KeyCode) {
-        match code {
+        // `Player.Update`'s input pass is a straight sequence of INDEPENDENT
+        // blocks, each with its own release latch (`Player.cs:25024-25035`
+        // creative, `:25041-25054` smart, `:25145-25164` map, `:25253-25264`
+        // inventory, `:25271-25355` digits): one physical press bound to two
+        // actions fires BOTH. The old first-match `match` dropped every arm
+        // after the first hit; the bare block below keeps the same arms and
+        // order as independent `if` blocks.
+        {
             // `Player.controlInv` (`Player.cs:25075-25082`) runs
             // `Player.ToggleInv` for whatever key `Main.cInv` is bound to —
             // Escape only by default (`Main.cs:67175`). The entire close chain
             // below IS `ToggleInv`, so the arm is the binding guard, not the
             // literal key (a rebind moves the whole chain).
-            _ if self.is_bound(crate::input_map::Action::Inventory, code) => {
+            if self.is_bound(crate::input_map::Action::Inventory, code) {
                 // `Player.ToggleInv` (`Player.cs:4972-5035`) close order:
                 // mapFullscreen → InBuildingMode → ingameOptionsWindow →
                 // inFancyUI → CaptureManager.Active → talkNPC → sign →
@@ -2636,17 +2871,27 @@ impl App {
                     });
                 }
             }
-            KeyCode::F1 => self.debug = !self.debug,
-            KeyCode::F3 => {
+            if code == KeyCode::F1 {
+                self.debug = !self.debug;
+            }
+            if code == KeyCode::F3 {
                 #[cfg(feature = "debug")]
                 crate::debug_panel::handle_key(self, KeyCode::F3);
             }
-            KeyCode::F2 => {
-                // `DoUpdate_F9_ToggleLighting` (`Main.cs:18481`): sound 12
-                // plays BEFORE `Lighting.NextLightMode()` (`:18482`). The
-                // port's key map binds the cycle to F2 (the help overlay's
-                // row, `render/debug.rs`; the vanilla Shift+F9 chord is not
-                // modelled — F9 is the port's save key).
+            // `DoUpdate_F9_ToggleLighting` (`Main.cs:18755-18770`): the chord
+            // is Shift+F9, inert while the chat or a sign/chest editor owns
+            // the keyboard (`!drawingPlayerChat && !editSign && !editChest`).
+            // The winit press edge (repeats filtered at the event-loop entry)
+            // stands in for the C# `RGBRelease` latch.
+            if code == KeyCode::F9
+                && (self.physical_keys.contains(&KeyCode::ShiftLeft)
+                    || self.physical_keys.contains(&KeyCode::ShiftRight))
+                && !self.chat.open
+                && !self.sign_editing()
+                && !self.chest_editing()
+            {
+                // Sound 12 plays BEFORE `Lighting.NextLightMode()`
+                // (`:18761-18762`).
                 self.audio.play("Menu_Tick");
                 self.light_mode = self.light_mode.next();
                 // `Lighting.NextLightMode` (`Lighting.cs:165-173`): the Mode
@@ -2660,24 +2905,33 @@ impl App {
                 self.world_key = None;
                 log::info!("light mode: {}", self.light_mode.label());
             }
-            KeyCode::F9 => self.save_world(),
             // The F3 workbench takes the keys first while it is open: its
             // filter consumes every character, so a typed `m`/`c` or Tab must
             // not also open the map / creative menu / cycle the map style.
+            // F3 itself was handled above (one toggle per press); every
+            // other key is the open workbench's filter/navigation.
             #[cfg(feature = "debug")]
-            _ if crate::debug_panel::handle_key(self, code) => {}
+            let debug_consumed =
+                code != KeyCode::F3 && crate::debug_panel::handle_key(self, code);
+            #[cfg(not(feature = "debug"))]
+            let debug_consumed = false;
+            if debug_consumed {
+                return;
+            }
             // `ToggleCreativeMenu` (`PlayerInput.cs:2087`, default `C`) →
             // `Player.ToggleCreativeMenu` (`Player.cs:5091-5105`). The trigger
             // is rebindable in the vanilla profile (it lives in the extended
             // `KeyStatus` table), so read the manage-controls profile row
             // instead of hard-wiring `C`.
-            _ if self.creative_menu_bound(code) => self.toggle_creative_menu_key(),
-            KeyCode::F11 => {
+            if self.creative_menu_bound(code) {
+                self.toggle_creative_menu_key();
+            }
+            if code == KeyCode::F11 {
                 // `Main.DoUpdate_F11_ToggleUI` (`Main.cs:18402-18424`): the
                 // press latch flips `Main.hideUI` + plays sound 12.
                 self.toggle_hide_ui(true);
             }
-            _ if self.is_map_bound(crate::input_map::MapAction::Full, code) => {
+            if self.is_map_bound(crate::input_map::MapAction::Full, code) {
                 // `Player.cs:24967-24986` (`cMapFull`, default `M`,
                 // `Main.cs:67192`): with `Main.mapFullscreen` up the close
                 // plays ONE `PlaySound(11)` (`:24973`) and clears the flag
@@ -2701,45 +2955,56 @@ impl App {
             // `map_style` a second time per Tab press (F2). The old press edge
             // was `_ if self.is_map_bound(crate::input_map::MapAction::Style, code) =>`
             // — its anchors.txt canary marker is kept in this comment.
-            _ if self.is_bound(crate::input_map::Action::Smart, code) => {
-                // The smart-cursor toggle (`Player.TryToToggleSmartCursor`,
-                // `Player.cs:24867`/`:28814-28820`): the press edge flips
-                // `Main.SmartCursorWanted_Mouse` while
-                // `Main.cSmartCursorModeIsToggleAndNotHold` (`Main.cs:67178`,
-                // the port's persisted `settings.smart_cursor_toggle`) selects
-                // the toggle mode — its vanilla default. The runtime flag is
-                // `App.smart_cursor_used` (`Main.cs:2011`, default false); the
-                // persisted setting is never read as the state.
-                //
-                // `SoundEngine.PlaySound(12)` — BOTH the toggle-mode press
-                // (`Player.cs:28820`) and the hold-mode press (`Player.cs:28827`)
-                // play the same Menu_Tick cue; the port's single press-edge play
-                // covers the pair (the hold mode's state tracks the key, the
-                // release arm in `window_event` clears it).
-                self.audio.play_menu("Menu_Tick"); // `:28820`/`:28827`
-                if self.settings.smart_cursor_toggle {
-                    self.smart_cursor_used = !self.smart_cursor_used;
-                } else {
-                    // The hold mode (`:28835-28839`): the state tracks the key
-                    // (the release arm in `window_event` clears it).
-                    self.smart_cursor_used = true;
+            if self.is_bound(crate::input_map::Action::Smart, code) {
+                // `Player.cs:25041-25054`: the toggle runs only inside
+                // `if (PlayerInput.UsingGamepad || !mouseInterface ||
+                // !ItemSlot.Options.DisableLeftShiftTrashCan)`; with no
+                // gamepad and the vanilla default
+                // `DisableLeftShiftTrashCan = true` (`UI/ItemSlot.cs:28`) the
+                // live gate is `!mouseInterface`, so a pointer over UI does not
+                // toggle.
+                if !self.mouse_interface_now() {
+                    // The smart-cursor toggle (`Player.TryToToggleSmartCursor`,
+                    // `Player.cs:24867`/`:28814-28820`): the press edge flips
+                    // `Main.SmartCursorWanted_Mouse` while
+                    // `Main.cSmartCursorModeIsToggleAndNotHold` (`Main.cs:67178`,
+                    // the port's persisted `settings.smart_cursor_toggle`) selects
+                    // the toggle mode — its vanilla default. The runtime flag is
+                    // `App.smart_cursor_used` (`Main.cs:2011`, default false); the
+                    // persisted setting is never read as the state.
+                    //
+                    // `SoundEngine.PlaySound(12)` — BOTH the toggle-mode press
+                    // (`Player.cs:28820`) and the hold-mode press (`Player.cs:28827`)
+                    // play the same Menu_Tick cue; the port's single press-edge play
+                    // covers the pair (the hold mode's state tracks the key, the
+                    // release arm in `window_event` clears it).
+                    self.audio.play_menu("Menu_Tick"); // `:28820`/`:28827`
+                    if self.settings.smart_cursor_toggle {
+                        self.smart_cursor_used = !self.smart_cursor_used;
+                    } else {
+                        // The hold mode (`:28835-28839`): the state tracks the key
+                        // (the release arm in `window_event` clears it).
+                        self.smart_cursor_used = true;
+                    }
                 }
             }
             // S1-P-i54 — `Main.KeyStatus`' digit arms (`Player.cs:25095-25134`):
             // Hotbar1 ALWAYS selects (`Main.cs:31790`'s digit loop buffers the
             // selection; the shop buys are mouse-only, `ItemSlot.cs:1220`/
             // `:1650` — the i44 Digit1-buy invention retired).
-            KeyCode::Digit1 => self.hotbar_digit(0),
-            KeyCode::Digit2 => self.hotbar_digit(1),
-            KeyCode::Digit3 => self.hotbar_digit(2),
-            KeyCode::Digit4 => self.hotbar_digit(3),
-            KeyCode::Digit5 => self.hotbar_digit(4),
-            KeyCode::Digit6 => self.hotbar_digit(5),
-            KeyCode::Digit7 => self.hotbar_digit(6),
-            KeyCode::Digit8 => self.hotbar_digit(7),
-            KeyCode::Digit9 => self.hotbar_digit(8),
-            KeyCode::Digit0 => self.hotbar_digit(9),
-            _ => {}
+            match code {
+                KeyCode::Digit1 => self.hotbar_digit(0),
+                KeyCode::Digit2 => self.hotbar_digit(1),
+                KeyCode::Digit3 => self.hotbar_digit(2),
+                KeyCode::Digit4 => self.hotbar_digit(3),
+                KeyCode::Digit5 => self.hotbar_digit(4),
+                KeyCode::Digit6 => self.hotbar_digit(5),
+                KeyCode::Digit7 => self.hotbar_digit(6),
+                KeyCode::Digit8 => self.hotbar_digit(7),
+                KeyCode::Digit9 => self.hotbar_digit(8),
+                KeyCode::Digit0 => self.hotbar_digit(9),
+                _ => {}
+            }
         }
     }
 }
@@ -2796,6 +3061,46 @@ mod tests {
         app.release_ui = true; // the window_event release arm's write
         app.world_key(KeyCode::F11);
         assert!(!app.hide_ui, "the next press flips hideUI off");
+    }
+
+    /// `PlayerInput.ResetInputsOnActiveStateChange` (`PlayerInput.cs:507-529`)
+    /// + the unfocused per-update defaults (`Main.cs:18662`,
+    /// `PlayerInput.cs:1412-1416`): a focus loss releases every held bit — the
+    /// keys, the mouse buttons, the held triggers and the chat hold — and
+    /// re-arms the one-shot latches, so nothing stays pressed across the
+    /// switch (a release event is never delivered for a key held across it).
+    #[test]
+    fn focus_loss_releases_the_held_input_and_rearms_the_latches() {
+        let mut app = flow_app(None, vec![], vec![]);
+        app.keys.insert(KeyCode::KeyD);
+        app.physical_keys.insert(KeyCode::KeyD);
+        app.mouse_down = true;
+        app.front_mouse_down = true;
+        app.mine_down = true;
+        app.place_down = true;
+        app.mouse_back_held = true;
+        app.block_mouse = true;
+        app.chat.scroll_up_held = true;
+        app.chat.scroll_down_held = true;
+        app.chat.backspace_held = true;
+        app.release_ui = false;
+        app.draw_release = false;
+        app.net_release = false;
+        app.frame_release = false;
+        app.alt_enter_latch = false;
+        app.smart_cursor_used = true;
+        app.reset_held_input();
+        assert!(app.keys.is_empty(), "keyState = default (`Main.cs:18662`)");
+        assert!(app.physical_keys.is_empty());
+        assert!(!app.mouse_down && !app.front_mouse_down);
+        assert!(!app.mine_down && !app.place_down, "Triggers.Reset()");
+        assert!(!app.mouse_back_held, "MouseInfo all-Released (`:1414`)");
+        assert!(!app.block_mouse, "TriggersSet.cs:844-847");
+        assert!(!app.chat.scroll_up_held && !app.chat.scroll_down_held);
+        assert!(!app.chat.backspace_held, "inputText re-sampled (`:515-516`)");
+        assert!(app.release_ui && app.draw_release && app.net_release);
+        assert!(app.frame_release && app.alt_enter_latch);
+        assert!(!app.smart_cursor_used, "Player.cs:28829-28839");
     }
 
     /// A headless App with the map live and open (`M` while `mapEnabled`),
@@ -3528,28 +3833,34 @@ mod tests {
         assert_eq!(text(&app), "a", "releasing never trims");
     }
 
-    /// L3-1 — `DoUpdate_Enter_ToggleChat` requires `!LeftAlt && !RightAlt`
-    /// (`Main.cs:18266`): Alt+Enter leaves the chat closed.
+    /// L3-1 — `DoUpdate_Enter_ToggleChat` requires `!LeftAlt && !RightAlt &&
+    /// !Escape` from the LIVE `keyState` (`Main.cs:18546-18548`; the port's
+    /// `physical_keys`, see [`App::chat_can_open`]): Alt+Enter leaves the chat
+    /// closed.
     #[test]
     fn alt_enter_does_not_open_the_chat() {
         let mut app = flow_app(None, vec![], vec![]);
-        app.keys.insert(KeyCode::AltLeft);
+        app.physical_keys.insert(KeyCode::AltLeft);
         assert!(!app.chat_key(KeyCode::Enter, None));
         assert!(!app.chat.open, "Alt+Enter is the fullscreen chord");
-        app.keys.clear();
+        app.physical_keys.clear();
         assert!(app.chat_key(KeyCode::Enter, None));
         assert!(app.chat.open);
     }
 
-    /// `DoUpdate_F9_ToggleLighting` (`Main.cs:18481`): the lighting cycle
-    /// plays sound 12 BEFORE `Lighting.NextLightMode()`. The port's key map
-    /// binds the cycle to F2 (the help overlay's row).
+    /// `DoUpdate_F9_ToggleLighting` (`Main.cs:18755-18770`): the Shift+F9 chord
+    /// plays sound 12 BEFORE `Lighting.NextLightMode()`; a bare F9 is inert
+    /// (the port has no save key on F9).
     #[test]
     fn w4_g21_the_lighting_cycle_ticks_before_the_mode_switch() {
         let mut app = flow_app(None, vec![], vec![]);
         let mode_before = app.light_mode;
         let before = app.audio.played_count();
-        app.world_key(KeyCode::F2);
+        app.world_key(KeyCode::F9);
+        assert_eq!(app.light_mode, mode_before, "F9 alone does not cycle");
+        assert_eq!(app.audio.played_count(), before, "no bare-F9 cue");
+        app.physical_keys.insert(KeyCode::ShiftLeft);
+        app.world_key(KeyCode::F9);
         assert_eq!(app.light_mode, mode_before.next(), "the mode cycled");
         assert_eq!(app.audio.played_count(), before + 1, "one Menu_Tick cue");
     }
@@ -3896,32 +4207,40 @@ mod display_surface_tests {
         d.width = 1920;
         d.height = 1080;
         assert_eq!(
-            surface_size_for(true, (d.width, d.height), PhysicalSize::new(2560, 1440)),
+            surface_size_for(true, (d.width, d.height), PhysicalSize::new(2560, 1440), false),
             PhysicalSize::new(1920, 1080)
         );
         assert_eq!(
-            surface_size_for(false, (d.width, d.height), PhysicalSize::new(1600, 900)),
+            surface_size_for(false, (d.width, d.height), PhysicalSize::new(1600, 900), false),
             PhysicalSize::new(1600, 900)
         );
         // Windowed also clamps to 800x600..4096, scales an over-cap size down
-        // PROPORTIONALLY (width first, then height, `Main.cs:66311-66315`)
-        // and masks both axes even (`:66370-66373`).
+        // PROPORTIONALLY only on the borderless/maximized arm
+        // (`Main.cs:68160-68171`); a plain window hard-clamps each axis
+        // (`Math.Min`, `Main.cs:68200-68201`). Both mask the axes even
+        // (`:66370-66373`).
         assert_eq!(
-            surface_size_for(false, (d.width, d.height), PhysicalSize::new(801, 601)),
+            surface_size_for(false, (d.width, d.height), PhysicalSize::new(801, 601), false),
             PhysicalSize::new(800, 600)
         );
-        // 5000x3000 hits the width cap: height = 3000 / 5000 * 4096 = 2457,
-        // then the even mask (2456).
+        // 5000x3000 on a plain window: per-axis `Math.Min` -> 4096x3000
+        // (both already even); the borderless/maximized arm instead keeps the
+        // aspect: height = 3000 / 5000 * 4096 = 2457, masked to 2456.
         assert_eq!(
-            surface_size_for(false, (d.width, d.height), PhysicalSize::new(5000, 3000)),
+            surface_size_for(false, (d.width, d.height), PhysicalSize::new(5000, 3000), false),
+            PhysicalSize::new(4096, 3000)
+        );
+        assert_eq!(
+            surface_size_for(false, (d.width, d.height), PhysicalSize::new(5000, 3000), true),
             PhysicalSize::new(4096, 2456)
         );
-        // A zero pending size is floored, like the C# locals.
+        // A zero pending size is floored to 800x600, like the C# locals
+        // (`Main.cs:68219-68222`).
         d.width = 0;
         d.height = 0;
         assert_eq!(
-            surface_size_for(true, (d.width, d.height), PhysicalSize::new(800, 600)),
-            PhysicalSize::new(1, 1)
+            surface_size_for(true, (d.width, d.height), PhysicalSize::new(800, 600), false),
+            PhysicalSize::new(800, 600)
         );
     }
 

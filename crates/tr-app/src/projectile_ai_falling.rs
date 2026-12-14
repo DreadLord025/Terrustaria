@@ -105,8 +105,9 @@
 //! ai026_c precedent), the `GetCollisionParams` resize (no served kind
 //! overrides it), the `SlopeCollision` pass (the port's collision helper
 //! carries the slope triangles; the extra `correctSlopeCollision` pass is
-//! the recorded deferred layer), the `CanPoundTile`/fail-dust tails of the
-//! tile walk's `SlopeTile`.
+//! the recorded deferred layer), the `SlopeTile` fail-dust/reframe tails of
+//! the tile walk (the `CanPoundTile` gate is ported; the `effectOnly` dust
+//! and the `SquareTileFrame` cascade stay out).
 //!
 //! CODE-ONLY MODE (W4-d1): the witness tests in `projectile.rs`
 //! (`w4_d1_falling_block_*`) are WRITTEN NOT RUN; every expected value is
@@ -174,15 +175,33 @@ pub(crate) fn ai010_owner_tile_walk(p: &mut Projectile, world: &mut World, local
             {
                 let _ = tr_core::edit::kill_tile_legacy(world, tx, ty, false);
             } else if tile.top_slope() && !tr_core::tiledata::SET_PLATFORMS.has(kind) {
-                // `:58061-58068` — `WorldGen.SlopeTile(i, j)`: clear the
-                // half brick and the slope (the `slope_tile_flatten`
-                // shape), then lift the block one tile. The `CanPoundTile`
-                // gate and the fail-dust/sound/net tails are unported —
-                // the flatten is unconditional (ANALYSIS, the debris
-                // precedent).
-                if let Some(t) = world.tile_mut(tx, ty) {
-                    t.flags &= !tr_core::tile::FLAG_HALF_BRICK;
-                    t.set_slope(0);
+                // `:58061-58068` — `WorldGen.SlopeTile(i, j)` (and the
+                // death-place flatten `:79290`): the `CanPoundTile` gate is
+                // FIRST (`WorldGen.cs:82279-82282`; the mechanism/container
+                // 10/48/137/232/380/387/388/476/484, `TileID.Sets.Boulders`,
+                // the furniture-above `ForbidsSloping` and the `CanKillTile`
+                // refusals — the port's `tr_core::edit::can_pound_tile`).
+                // Only a passing cell clears the half brick and the slope
+                // (the `slope_tile_flatten` shape) and plays the Dig 0 cue at
+                // `(i*16, j*16)` (`:82293`). The 16 px lift below runs
+                // regardless of the gate (the C# `position.Y -= 16f` is
+                // outside the return value, `:82279` vs `:59043`). The
+                // `effectOnly` fail-dust (`:82289`) and the `SquareTileFrame`
+                // tail (`:82292`) stay unported — no per-tick dust path here,
+                // and the reframe wants the `UnifiedRandom` stream this walk
+                // does not carry (ANALYSIS; BLOCKED-CROSSFILE —
+                // `square_tile_frame_default`'s signature).
+                if tr_core::edit::can_pound_tile(world, tx, ty, false, |_, _| false) {
+                    if let Some(t) = world.tile_mut(tx, ty) {
+                        t.flags &= !tr_core::tile::FLAG_HALF_BRICK;
+                        t.set_slope(0);
+                    }
+                    // `:82291` — `SoundEngine.PlaySound(0, i * 16, j * 16)`
+                    // (the `wants_sound` intent; the pool drains it on this
+                    // tick's `UpdateProjectiles` pass, the grapple.rs:702
+                    // precedent). One cue slot per slot: the last flattened
+                    // cell of a multi-cell box wins, as in the drain.
+                    p.wants_sound = Some((0, 0, tx as f32 * 16.0, ty as f32 * 16.0, 0.0, 1.0));
                 }
                 p.pos.y -= 16.0;
             }
@@ -655,16 +674,20 @@ pub(crate) fn death_place(
             }
         }
         // `:77547-77556` — the placement stood: flatten a half-brick /
-        // slope below (`WorldGen.SlopeTile`, the debris flatten shape).
+        // slope below (`WorldGen.SlopeTile(num15, num16 + 1)`,
+        // `:79288-79295` — the same `CanPoundTile` gate, `WorldGen.cs:82279`);
+        // the C#'s `NetMessage` send is MP-only.
         let stood = world
             .tile(tx, ty)
             .is_some_and(|t| t.active() && t.kind == tile);
         if !skip_place && stood {
             if let Some(below) = world.tile(tx, ty + 1) {
                 if below.half_brick() || below.slope() != 0 {
-                    if let Some(t) = world.tile_mut(tx, ty + 1) {
-                        t.flags &= !tr_core::tile::FLAG_HALF_BRICK;
-                        t.set_slope(0);
+                    if tr_core::edit::can_pound_tile(world, tx, ty + 1, false, |_, _| false) {
+                        if let Some(t) = world.tile_mut(tx, ty + 1) {
+                            t.flags &= !tr_core::tile::FLAG_HALF_BRICK;
+                            t.set_slope(0);
+                        }
                     }
                 }
             }

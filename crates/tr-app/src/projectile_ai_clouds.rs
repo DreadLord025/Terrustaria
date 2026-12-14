@@ -47,6 +47,15 @@
 //! `Utils.cs:1807-1810` — unreachable under the fluff-1 gate, but the
 //! shared copy is structurally verbatim).
 //!
+//! KEEP-ONE STATUS (a07-clouds-01): the two copies still exist side by side.
+//! The LIVE aiStyle-92 call site is `projectile.rs`'s dispatch (`92 =>`),
+//! which now routes to `cloud_family_step` below; the d10
+//! `projectile_ai_91_100::ai_clouds` twin is production-dead (only that
+//! module's witnesses call it). Shipping one implementation needs one
+//! out-of-module edit: the deletion of the d10 twin and its witnesses plus
+//! the d10 `anchors.txt` row (`:2618`); the canonical row (`:2925`) already
+//! names `cloud_family_step`.
+//!
 //! Documented deviations (also `docs/ANALYSIS.md` "W4-d19 spore children"):
 //! * the 1007 `hide = true` (`:9568`) has no port field (the draw seam);
 //! * the 1007 GasTrap particle broadcast is the particle layer's skip —
@@ -521,10 +530,13 @@ mod tests {
         slots
     }
 
-    /// The five rows keep their `SetDefaults` slices (the data half).
+    /// The five rows keep their `SetDefaults` boxes — the literals folded
+    /// through the ctor tail's `(int)(width * scale)` (`Projectile.cs:10727-
+    /// 10728`, scale 1.1), so 32→35, 40×38→44×41, 30×28→33×30, 50→55,
+    /// 30→33 (a07-clouds-02-1).
     #[test]
     fn w4_d19_the_cloud_rows_are_verbatim() {
-        for (k, w, h) in [(511u16, 32.0, 32.0), (512, 40.0, 38.0), (513, 30.0, 28.0)] {
+        for (k, w, h) in [(511u16, 35.0, 35.0), (512, 44.0, 41.0), (513, 33.0, 30.0)] {
             let d = proj_data(k).unwrap();
             assert_eq!(d.ai_style, 92, "kind {k} (`:5809`/`:5821`/`:5833`)");
             assert_eq!((d.w, d.h), (w, h), "kind {k}");
@@ -539,13 +551,13 @@ mod tests {
         }
         let gas = proj_data(1007).unwrap();
         assert_eq!(gas.ai_style, 92, "`:9562`");
-        assert_eq!((gas.w, gas.h), (50.0, 50.0));
+        assert_eq!((gas.w, gas.h), (55.0, 55.0), "50 × 1.1 (`:10727`)");
         assert!(gas.trap, "`:9567`");
         assert_eq!(gas.scale, 1.1);
         assert_eq!(gas.penetrate, -1);
         let spore = proj_data(1128).unwrap();
         assert_eq!(spore.ai_style, 92, "`:10570`");
-        assert_eq!((spore.w, spore.h), (30.0, 30.0));
+        assert_eq!((spore.w, spore.h), (33.0, 33.0), "30 × 1.1 (`:10727`)");
         assert!(!spore.tile_collide, "`:10567`");
         assert!(spore.melee, "`:10572`");
         assert_eq!(spore.scale, 1.1);
@@ -699,11 +711,12 @@ mod tests {
     #[test]
     fn w4_d19_the_spore_mirrors_off_the_wall() {
         let mut w = world();
-        // The spore centre is (1615, 815); the probe at +16 along the
-        // (4, 0.99) flight lands at ≈(1630.5, 818.8) → tile (101, 51).
-        // The X-mirror probe lands at ≈(1630.5, 811.2) → tile (101, 50),
-        // which stays OPEN (the mirror succeeds).
-        put(&mut w, 101, 51, 1);
+        // The spore's 33×33 row centres it at (1616.5, 816.5) and the
+        // resize keeps that centre; the probe at +16 along the (4, 0.99)
+        // flight lands at ≈(1632.0, 820.3) → tile (102, 51). The X-mirror
+        // probe lands at ≈(1632.0, 812.7) → tile (102, 50), which stays
+        // OPEN (the mirror succeeds).
+        put(&mut w, 102, 51, 1);
         let mut slots = slots_with(proj(1128));
         slots[0].vel = Vec2::new(4.0, 1.0);
         let mut rng = census();
@@ -717,8 +730,9 @@ mod tests {
         let dir = v.normalize();
         let expected = Vec2::new(dir.x, -dir.y) * speed;
         assert!((slots[0].vel - expected).length() < 1e-4, "the X-mirror");
-        // The toxic cloud brakes instead: Lerp(v, v − dir, 0.5). Its
-        // centre is (1616, 816); the probe lands in the same solid tile.
+        // The toxic cloud brakes instead: Lerp(v, v − dir, 0.5). Its 35×35
+        // row centres it at (1617.5, 817.5); the probe lands at
+        // ≈(1633.0, 821.4) → the same solid tile (102, 51).
         let mut slots = slots_with(proj(511));
         slots[0].vel = Vec2::new(4.0, 1.0);
         let mut rng = census();
@@ -872,8 +886,9 @@ mod tests {
             .iter()
             .find(|p| p.active && p.kind == 1128)
             .expect("the cloud spawned");
-        // NewProjectile centres the box (`:10876-10877`): 30×30 → −15.
-        assert_eq!(cloud.pos, Vec2::new(1608.0 - 15.0, 832.0 - 15.0));
+        // NewProjectile centres the box (`:10876-10877`): the 33×33
+        // post-scale row (`:10727`) → −16.5.
+        assert_eq!(cloud.pos, Vec2::new(1608.0 - 16.5, 832.0 - 16.5));
         assert_eq!(cloud.vel, Vec2::new(1.5, -2.0));
         assert_eq!(cloud.damage, 75);
         assert_eq!(cloud.ai[1], 90.0, "the lifetime seed rides ai[1]");

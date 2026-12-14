@@ -29,12 +29,14 @@
 //! (`:392-397`); Enter submits only when [`text_valid`] holds
 //! (`:358-365`, `:970-978`).
 //!
-//! Documented deviations (both font-metric, the layout stays font-free — the
-//! plan-wide `title_width` rule): the `MinWidth` growth of the textbox and the
-//! `UIText` label with the measured string is not ported (the fixed
-//! `Width.Pixels` 516 wins — both vanilla labels, `Lang.menu[45]`/`[48]`,
-//! fit it), and the `:738-740` `HAlign` switch is dead at this width (it
-//! fires only when the box outgrows the 1600 px state root).
+//! The layout stays font-free (the plan-wide `title_width` rule), but the
+//! `UITextPanel`/`UIText` `MinWidth` growth **is** ported:
+//! [`layout_with_widths`] resolves `UITextPanel.cs:133`'s textbox min from the
+//! measured `death_font_width * scale + 24` px and the bare `UIText` label's
+//! `*0.75` min, and `app/flow.rs` feeds both live from
+//! `state.text`/`request.label` every frame (the `_textBox.Recalculate()` at
+//! `:740`). Documented deviation: the `:738-740` `HAlign` switch is dead at
+//! this width (it fires only when the box outgrows the 1600 px state root).
 
 use glam::Vec2;
 use tr_render::{SheetRect, SpriteRenderer};
@@ -172,6 +174,21 @@ fn grid_visible(show_gamepad_hints: bool, context: Context) -> bool {
     show_gamepad_hints || context.in_game()
 }
 
+/// `_textBox.HideSelf` (`UIVirtualKeyboard.cs:905`, `UITextBox.cs:82-85`):
+/// the in-game callers pass `UIVirtualKeyboard.ShouldHideText =
+/// !PlayerInput.SettingsForUI.ShowGamepadHints` every frame — `Main.cs:42922`
+/// for the chest HUD pass, `NPCChatPanel.cs:182` for the sign dialogue — and
+/// `UpdateOffsetDown` copies it into the textbox. Only the box's text/caret
+/// hide; the key layer is never gated. A gamepad keeps the box visible; on
+/// desktop the live text rides its own HUD surface (the `ChestUI.DrawName`
+/// arm in `app/frame/draw.rs`, the `npc_chat` sign dialog), so this binding
+/// blanks the box and its label exactly like the source's tucked-away
+/// keyboard. Menu contexts never hide (`ShouldHideText` defaults false,
+/// `:191`).
+fn live_text_hidden(show_gamepad_hints: bool, context: Context) -> bool {
+    context.in_game() && !show_gamepad_hints
+}
+
 /// What the keyboard edits — the `UIVirtualKeyboard` ctor args (`:159`).
 #[derive(Clone, Debug, PartialEq)]
 pub struct Request {
@@ -214,9 +231,6 @@ pub struct KeyboardState {
     pub text: String,
     /// `_keyState` (`:82`).
     pub key_state: KeyState,
-    /// The plan's mirror of `key_state == Shift` (the ctor seeds Shift when
-    /// the text is empty, `:430-433`); kept in sync by every mutator here.
-    pub shift_latched: bool,
     /// `_maxLength` (`UITextBox.cs:17`) — from the [`Request`].
     pub max_length: usize,
     /// `UITextBox._frameCount` (`UITextBox.cs:13`): the per-textbox caret
@@ -224,12 +238,12 @@ pub struct KeyboardState {
     /// per drawn frame while `ShowInputTicker` holds (`:99-108`), NOT the
     /// global App frame (K8-22).
     pub frame_count: u32,
-    /// `Main.backSpaceRate`/`backSpaceCount` (`Main.cs:1841-1843`): the
+    /// `Main.backSpaceRate`/`backSpaceCount` (`Main.cs:1949-1951`): the
     /// per-text-field held-Backspace machine `GetInputText` steps
-    /// (`:20089-20107`). K8-21.
+    /// (`:20369-20387`). K8-21.
     pub repeat: BackspaceRepeat,
     /// `Main.inputText.IsKeyDown(Back)` from the previous pass — the
-    /// `held_old` half of the repeat machine (`:20089`).
+    /// `held_old` half of the repeat machine (`:20369`).
     pub backspace_held: bool,
 }
 
@@ -243,7 +257,6 @@ impl KeyboardState {
         Self {
             text,
             key_state: if seeded { KeyState::Shift } else { KeyState::Default },
-            shift_latched: seeded,
             max_length: request.max_length,
             frame_count: 0,
             repeat: BackspaceRepeat::default(),
@@ -251,7 +264,7 @@ impl KeyboardState {
         }
     }
 
-    /// `Main.GetInputText` (`Main.cs:20010-20115`) over the live keyboard
+    /// `Main.GetInputText` (`Main.cs:20290-20395`) over the live keyboard
     /// text — the physical-keyboard edit pass `UIVirtualKeyboard` runs every
     /// frame (`:750-788`). Maps `KeyboardState` onto the field-less
     /// [`TextField`] binding, returns the edited string and the copy/cut
@@ -266,7 +279,8 @@ impl KeyboardState {
         let (mut result, copy_out) =
             get_input_text(&mut field, keys, &mut self.repeat, clipboard, allow_multi_line);
         // `SetText` caps by `text.Length`, i.e. UTF-16 code units (K8-23):
-        // the field binding counts chars, so re-apply the keyboard's cap.
+        // the field binding counts the same unit, so this re-cap is a no-op
+        // for the plain path but keeps the keyboard's own string length-bound.
         self.text = trim_user_string_utf16(&field.text, self.max_length);
         self.backspace_held = keys.backspace;
         result.text = self.text.clone();
@@ -305,7 +319,6 @@ impl KeyboardState {
     /// button's colour follows (`:581`).
     pub fn set_key_state(&mut self, next: KeyState) {
         self.key_state = next;
-        self.shift_latched = next == KeyState::Shift;
     }
 }
 
@@ -355,9 +368,9 @@ fn trim_user_string_utf16(s: &str, length: usize) -> String {
 //   * `UITextBox.cs` — the caret (`_cursor`), `Write` (insert at caret),
 //     `SetText` (the `Utils.TrimUserString` cap + caret clamp), `Backspace`,
 //     `CursorLeft`/`CursorRight`;
-//   * `Main.GetInputText` (`Main.cs:20010-20115`) — the physical-keyboard edit
+//   * `Main.GetInputText` (`Main.cs:20290-20395`) — the physical-keyboard edit
 //     pass: Ctrl+Z/X/C/V and Shift+Del/Ins, the typed-char filter, the Enter/
-//     Escape flags and the held-Backspace repeat machine (`:20089-20107`);
+//     Escape flags and the held-Backspace repeat machine (`:20369-20387`);
 //   * `ReLogic.OS.Base.Clipboard.SanitizeClipboardText`
 //     (`Clipboard.cs:21-32`) — the paste filter.
 // There is no ranged selection anywhere in those sources: the "selection" is
@@ -369,13 +382,19 @@ fn trim_user_string_utf16(s: &str, length: usize) -> String {
 /// to 20 (`_maxLength = 20`, `:15`); the crafting search passes 50
 /// (`UISearchBar.cs:63`), the chest rename 20 (`Chest.cs:70` — the keyboard
 /// session's [`Request::max_length`]).
+///
+/// The same element's UTF-16-indexed port lived in `ui::text_box::TextBox`,
+/// retired from the build by a12-s15-1 (the duplicate). This binding is the
+/// single live owner ([`KeyboardState::get_input_text`], the chat box); its
+/// `cursor` now counts UTF-16 code units like the C# `_cursor`
+/// (`UITextBox.cs:11`, `string.Length`), so an astral char costs two — the
+/// same unit [`trim_user_string`] caps by.
 #[derive(Clone, Debug, PartialEq)]
 #[allow(dead_code)] // W4-c25 bindings; the search/rename consumers attach later.
 pub struct TextField {
     /// `Text` — the `UITextPanel<string>` payload (`UITextBox.cs:9`).
     pub text: String,
-    /// `_cursor` (`:11`) — a UTF-16 code-unit index in the C#, a `char` index
-    /// here (the port's strings are `char`-indexed; a documented mapping).
+    /// `_cursor` (`:11`) — a UTF-16 code-unit index, like C# `string.Length`.
     pub cursor: usize,
     /// `_maxLength` (`:15`), set through `SetTextMaxLength` (`:51-54`).
     pub max_length: usize,
@@ -383,37 +402,53 @@ pub struct TextField {
 
 #[allow(dead_code)] // W4-c25 bindings; the search/rename consumers attach later.
 impl TextField {
+    fn utf16_len(s: &str) -> usize {
+        s.encode_utf16().count()
+    }
+
     /// `new UITextBox(text, ...)` + `SetTextMaxLength` — the ctor runs
-    /// `SetText`, so the initial text is trimmed and the caret lands at the
-    /// end (`UITextBox.cs:44-49`, `Utils.TrimUserString`).
+    /// `SetText`, so the initial text is trimmed to `max_length`; the caret
+    /// starts at the trimmed end (the live `_cursor = Text.Length` pin,
+    /// `UITextBox.cs:86`) because this binding is rebuilt from the box text
+    /// every pass — the C# ctor's own `SetText` leaves the transient 0
+    /// (`:44-49`).
     pub fn new(text: &str, max_length: usize) -> Self {
         let text = trim_user_string(text, max_length);
-        let cursor = text.chars().count();
+        let cursor = Self::utf16_len(&text);
         Self { text, cursor, max_length }
     }
 
-    /// `Write` (`UITextBox.cs:38-42`): insert at the caret, advance the caret
-    /// by the inserted length, then `SetText` re-trims to the max length and
-    /// clamps the caret (`:44-49`). A write past the cap swallows the overflow
-    /// exactly like the C# (insert first, trim after).
+    /// `Write` (`UITextBox.cs:38-42`): `SetText(Text.Insert(_cursor, text))`
+    /// first — so the insert trims to the max length and the caret clamps —
+    /// then `_cursor += text.Length` **past** that clamp (`:40` then `:41`).
+    /// A write past the cap swallows the overflow exactly like the C#
+    /// (insert first, trim after) and leaves the caret past the text end.
     pub fn write(&mut self, s: &str) {
-        let at = self.cursor.min(self.text.chars().count());
-        self.text = self
-            .text
-            .chars()
-            .take(at)
-            .chain(s.chars())
-            .chain(self.text.chars().skip(at))
-            .collect();
-        self.cursor = at + s.chars().count();
-        self.set_text(&self.text.clone());
+        let units: Vec<u16> = self.text.encode_utf16().collect();
+        let ins: Vec<u16> = s.encode_utf16().collect();
+        let mut at = self.cursor.min(units.len());
+        // `string.Insert` never splits a surrogate pair; a cursor parked
+        // between a high and a low surrogate snaps to the pair's start (the
+        // `text_box.rs` guard, kept with the unit switch).
+        if at > 0
+            && at < units.len()
+            && (0xD800..=0xDBFF).contains(&units[at - 1])
+            && (0xDC00..=0xDFFF).contains(&units[at])
+        {
+            at -= 1;
+        }
+        let mut joined = units[..at].to_vec();
+        joined.extend_from_slice(&ins);
+        joined.extend_from_slice(&units[at..]);
+        self.set_text(&String::from_utf16_lossy(&joined));
+        self.cursor += Self::utf16_len(s);
     }
 
     /// `SetText` (`UITextBox.cs:44-49`): `Utils.TrimUserString` to the max
     /// length, then `_cursor = Math.Min(Text.Length, _cursor)`.
     pub fn set_text(&mut self, text: &str) {
         self.text = trim_user_string(text, self.max_length);
-        self.cursor = self.cursor.min(self.text.chars().count());
+        self.cursor = self.cursor.min(Self::utf16_len(&self.text));
     }
 
     /// `SetTextMaxLength` (`UITextBox.cs:51-54`) — the setter only stores the
@@ -443,7 +478,7 @@ impl TextField {
 
     /// `CursorRight` (`UITextBox.cs:72-78`).
     pub fn cursor_right(&mut self) {
-        if self.cursor < self.text.chars().count() {
+        if self.cursor < Self::utf16_len(&self.text) {
             self.cursor += 1;
         }
     }
@@ -452,9 +487,8 @@ impl TextField {
 /// `Utils.TrimUserString` (`Utils.cs:2839-2850`): cap to `length` **UTF-16
 /// code units** (`string.Length`), dropping a dangling high surrogate at the
 /// cut — the same unit `UITextBox.SetText` caps by (`UITextBox.cs:44-49`).
-/// Delegates to the shared unit-based helper; the [`TextField`] caret stays a
-/// `char` index (the port's string unit) and is clamped to the trimmed text in
-/// [`TextField::set_text`].
+/// Delegates to the shared unit-based helper; the [`TextField`] caret also counts
+/// UTF-16 code units now (`TextField::set_text` clamps against the same unit).
 #[allow(dead_code)] // W4-c25 bindings; the search/rename consumers attach later.
 pub fn trim_user_string(s: &str, length: usize) -> String {
     super::search_bar::trim_user_string(s, length)
@@ -508,7 +542,7 @@ pub struct InputKeys {
     pub alt: bool,
     /// Shift held this frame (`PressingShift`, `:20051`).
     pub shift: bool,
-    /// Backspace held this frame (`Keys.Back`, `:20089`).
+    /// Backspace held this frame (`Keys.Back`, `:20369`).
     pub backspace: bool,
     /// Backspace held last frame (`oldInputText.IsKeyDown(Back)`).
     pub backspace_old: bool,
@@ -527,26 +561,28 @@ pub struct InputKeys {
 }
 
 /// The held-Backspace repeat machine — `Main.backSpaceRate`/`backSpaceCount`
-/// (`Main.cs:1841-1843`, driven at `:20089-20107`). Seeds are the C# statics'
-/// defaults (0/0) so the first held frame repeats immediately, exactly like
-/// the source's first `GetInputText` call.
+/// (`Main.cs:1949-1951`, driven at `:20369-20387`). The press frame takes the
+/// C# `else` (rate 7 / count 15, no fire) — the press edge is the caller's OR
+/// arm (`:20388`) — because `oldInputText` is empty on that first frame; the
+/// 0/0 statics only ever fire when both held bits are already true (a stale
+/// `oldInputText`), where the first step reloads `round(0) = 0` and fires.
 #[derive(Clone, Debug, Default, PartialEq)]
 #[allow(dead_code)] // W4-c25 bindings; the search/rename consumers attach later.
 pub struct BackspaceRepeat {
-    /// `backSpaceRate` — starts 0, reset to 7 on release (`:20105`).
+    /// `backSpaceRate` — starts 0, reset to 7 on release (`:20385`).
     rate: f32,
-    /// `backSpaceCount` — starts 0, reset to 15 on release (`:20106`).
+    /// `backSpaceCount` — starts 0, reset to 15 on release (`:20386`).
     count: i32,
 }
 
 #[allow(dead_code)] // W4-c25 bindings; the search/rename consumers attach later.
 impl BackspaceRepeat {
-    /// One frame of `:20089-20107`: while Backspace stays held, the rate
+    /// One frame of `:20369-20387`: while Backspace stays held, the rate
     /// decays 0.05/frame (floored at 0) and a repeat fires when the counter
     /// runs out, reloading it with `Math.Round(rate)` — .NET's default is
     /// banker's rounding (`MidpointRounding.ToEven`). Released resets 7/15.
     /// Returns `flag` — the repeat-fire bit the backspace gate ORs with the
-    /// press edge (`:20108`).
+    /// press edge (`:20388`).
     pub fn step(&mut self, held: bool, held_old: bool) -> bool {
         let mut fire = false;
         if held && held_old {
@@ -568,7 +604,7 @@ impl BackspaceRepeat {
 }
 
 /// `Math.Round(float)` — banker's rounding (`MidpointRounding.ToEven`), the
-/// `(int)` cast's truncation after (`Main.cs:20098`).
+/// `(int)` cast's truncation after (`Main.cs:20378`).
 fn round_to_even(v: f32) -> i32 {
     let floor = v.floor();
     let frac = v - floor;
@@ -584,12 +620,12 @@ fn round_to_even(v: f32) -> i32 {
     rounded as i32
 }
 
-/// `Main.GetInputText` (`Main.cs:20010-20115`) over a [`TextField`] — the
+/// `Main.GetInputText` (`Main.cs:20290-20395`) over a [`TextField`] — the
 /// physical-keyboard edit pass, in the source's order: the Ctrl arm
 /// (Z clears, X copies+clears, C/Insert copies, V pastes; `:20029-20048`),
 /// else the Shift arm (Delete copies+clears, Insert pastes; `:20051-20062`)
 /// and the typed-char queue (`:20067-20083`); then the append (`:20086`) and
-/// the Backspace edge/repeat trim (`:20089-20112`). The clipboard rides the
+/// the Backspace edge/repeat trim (`:20369-20392`). The clipboard rides the
 /// caller-supplied `clipboard` string (the App reads `ui::clipboard`); copy
 /// side-effects come back as the second return value so the binding stays
 /// pure. `allow_multi_line` selects `MultiLineValue` vs `Value` sanitization
@@ -648,7 +684,7 @@ pub fn get_input_text(
         }
     }
     text += &new_keys; // `:20086`
-    // The Backspace machine (`:20089-20107`) then the trim gate (`:20108`):
+    // The Backspace machine (`:20369-20387`) then the trim gate (`:20388`):
     // the press edge OR the repeat fire, and only a non-empty string trims.
     // The `ChatManager.ParseMessage` snippet arm (`:20110-20111`) is chat
     // markup ([i:...] etc.) — none of the text-field consumers produce it, so
@@ -1267,6 +1303,23 @@ fn draw_icon(
     r.push_ui_sprite([cx - w * 0.5, cy - h * 0.5], [w, h], uv, [1.0; 4]);
 }
 
+/// `UIVirtualKeyboard.DrawSelf`'s text tint (`UIVirtualKeyboard.cs:875-878`):
+/// `byte b = (byte)((255 + Main.tileColor.R * 2) / 3); Color v = new Color(b,
+/// b, b, 255); _textBox.TextColor = _label.TextColor = Color.Lerp(White, v,
+/// 0.2f);`. XNA's `Color.Lerp` truncates each channel (`(int)(a + (b - a) *
+/// amount)`), so the port truncates too. `tile_color` is `Main.tileColor`
+/// (`ApplyColorOfTheSkiesToTiles`, `Main.cs:64891-64899`; the frame's
+/// `App.filters.tile_color`). a12-s22-2: [`draw`] takes the resulting
+/// `text_tint` from its caller (`app/flow.rs`), which builds it from the
+/// frame's `filters.tile_color`.
+pub fn text_color(tile_color: [u8; 3]) -> [f32; 4] {
+    // `(255 + R*2) / 3`, the C#'s integer division, then the byte cast.
+    let dim = ((255 + tile_color[0] as u32 * 2) / 3) as f32;
+    // `Color.Lerp(White, (dim,dim,dim), 0.2f)` — the truncating channel lerp.
+    let channel = (255.0 + (dim - 255.0) * 0.2) as u8 as f32 / 255.0;
+    [channel, channel, channel, 1.0]
+}
+
 /// The whole screen in the source's draw order. The `base` children append in
 /// ctor order — the textbox (`:218`), the label (`:425`), then the live layer
 /// (`:427`/`:710`) — and `DrawSelf` swaps the layers on
@@ -1274,11 +1327,12 @@ fn draw_icon(
 /// `KeyboardState::frame_count` (`UITextBox._frameCount`, `UITextBox.cs:99-108`,
 /// K8-22); the App frame is no longer the phase.
 ///
-/// The textbox text, caret and label colour are hard-coded White. `DrawSelf`
-/// actually lerps 20% toward the sky-derived `Main.tileColor` dim (`:798-801`,
-/// built by `ApplyColorOfTheSkiesToTiles`, `Main.cs:63175-63183`); that tint is
-/// not modelled here because no sky colour reaches this layer, so the in-game
-/// chest keyboard's box/label text is untinted (a LOW cosmetic deviation).
+/// The textbox text, caret and label all draw in `text_tint` — `DrawSelf`'s
+/// `b = (255 + Main.tileColor.R*2)/3`, `Color.Lerp(White, (b,b,b), 0.2f)`
+/// (`UIVirtualKeyboard.cs:875-878`), built by [`text_color`] from the frame's
+/// `App.filters.tile_color` (`ApplyColorOfTheSkiesToTiles`,
+/// `Main.cs:64891-64899`) and threaded in by the `app/flow.rs` caller
+/// (a12-s22-2, closed).
 pub fn draw(
     r: &mut SpriteRenderer,
     lookups: &assets::Lookups,
@@ -1289,70 +1343,77 @@ pub fn draw(
     mouse: Vec2,
     _frame: u64,
     can_restore: bool,
+    text_tint: [f32; 4],
 ) {
     // `UITextBox.DrawSelf` early-returns while `HideSelf` is set
-    // (`UITextBox.cs:82-85`); the in-game sign/chest callers force
+    // (`UITextBox.cs:82-85`); the in-game callers pass
     // `ShouldHideText = !PlayerInput.SettingsForUI.ShowGamepadHints`
-    // (`Main.cs:41825`, `NPCChatPanel.cs:180`), so in vanilla a desktop user
-    // editing a chest gets a blank box and the live text rides `ChestUI`'s
-    // `DrawName` edit arm (`ChestUI.cs:107-185`). The port does NOT model that
-    // hide: its front-screen keyboard suppresses the whole in-game HUD
-    // (`draw.rs:4182` — the `else if ... front.is_none()` branch is what calls
-    // `ui::draw_hud`), and there is no `ChestRename` panel arm beside the
-    // `SignEdit` one (`draw.rs:4125`), so the chest name line never draws
-    // during the rename. This textbox is the only live-text surface; blanking
-    // it would make the typed name invisible. A faithful hide needs that
-    // `draw.rs` arm, outside this file.
-    // The textbox (`UITextBox.DrawSelf`, `UITextBox.cs:80-108`): a
-    // transparent panel (`:211-212`) so only the text shows, centred, with the
-    // caret.
-    draw_panel_label(
-        r,
-        lookups,
-        l.textbox,
-        UI_PANEL_PADDING,
-        TEXTBOX_SCALE,
-        &state.text,
-        [1.0, 1.0, 1.0, 1.0],
-    );
-    // The caret (`UITextBox.cs:96-108`): `_cursor` is always `Text.Length`
-    // (`:82`), the blink is the per-textbox `_frameCount` (`:99-108`), the
-    // offset `+6 - 8*scale` x and `+2*scale` y from the text position.
-    // `_frameCount++` then `%= 40` (K8-22) — start at 0 when the keyboard
-    // opens, not the global App frame.
-    if tick_caret(&mut state.frame_count) {
-        let inner = uistate::inner(l.textbox, UI_PANEL_PADDING);
-        let text_w = large_text_width(r, lookups, &state.text);
-        let tx = inner[0] + (inner[2] - text_w * TEXTBOX_SCALE) * 0.5;
-        let ty = inner[1] - 10.0 * TEXTBOX_SCALE * TEXTBOX_SCALE;
-        border_string_big(
+    // every frame (`Main.cs:42922` — the chest HUD pass; `NPCChatPanel.cs:182`
+    // — the sign dialogue), and `UpdateOffsetDown` copies it into the textbox
+    // (`UIVirtualKeyboard.cs:905`). On desktop the live text rides its own
+    // surface: the chest name via `ChestUI.DrawName` (`ChestUI.cs:107-185`,
+    // the `ChestUI.DrawName` arm in `app/frame/draw.rs`) and the sign text in
+    // the `npc_chat` dialog (`IngameFancyUI.Draw`, `:212-215`; the
+    // `KeyboardTail::SignEdit` arm). A gamepad keeps the box visible.
+    // The label shares the gate because the source's desktop in-game keyboard
+    // is shifted off-screen as a whole (`OffsetDown = 9999` for
+    // `!PlayerInput.UsingGamepad`, `Main.cs:42921-42927`), which the port
+    // does not model — blanking its label matches the visible result. The key
+    // layer stays on purpose: [`grid_visible`] forces it for the in-game
+    // contexts so the mouse can still type (the port's input surface).
+    if !live_text_hidden(show_gamepad_hints, request.context) {
+        // The textbox (`UITextBox.DrawSelf`, `UITextBox.cs:80-108`): a
+        // transparent panel (`:211-212`) so only the text shows, centred, with
+        // the caret.
+        draw_panel_label(
             r,
             lookups,
-            tx + text_w * TEXTBOX_SCALE + (6.0 - 8.0 * TEXTBOX_SCALE),
-            ty + 2.0 * TEXTBOX_SCALE,
+            l.textbox,
+            UI_PANEL_PADDING,
             TEXTBOX_SCALE,
-            [1.0, 1.0, 1.0, 1.0],
-            "|",
+            &state.text,
+            text_tint,
+        );
+        // The caret (`UITextBox.cs:96-108`): `_cursor` is always `Text.Length`
+        // (`:86`), the blink is the per-textbox `_frameCount` (`:99-108`), the
+        // offset `+6 - 8*scale` x and `+2*scale` y from the text position.
+        // `_frameCount++` then `%= 40` (K8-22) — start at 0 when the keyboard
+        // opens, not the global App frame. A hidden box skips the tick exactly
+        // like the `HideSelf` early return.
+        if tick_caret(&mut state.frame_count) {
+            let inner = uistate::inner(l.textbox, UI_PANEL_PADDING);
+            let text_w = large_text_width(r, lookups, &state.text);
+            let tx = inner[0] + (inner[2] - text_w * TEXTBOX_SCALE) * 0.5;
+            let ty = inner[1] - 10.0 * TEXTBOX_SCALE * TEXTBOX_SCALE;
+            border_string_big(
+                r,
+                lookups,
+                tx + text_w * TEXTBOX_SCALE + (6.0 - 8.0 * TEXTBOX_SCALE),
+                ty + 2.0 * TEXTBOX_SCALE,
+                TEXTBOX_SCALE,
+                text_tint,
+                "|",
+            );
+        }
+        // The label (`UIText.DrawSelf`, `UIText.cs:137-166`): `TextOriginX 0.5`
+        // centres it, the large font lifts `10*scale`, the ChatManager shadow
+        // is 4 directional passes at spread 1.5 (`ChatManager.cs:200-205`,
+        // `:376-383`; `_shadowColor` Black `UIText.cs:25`).
+        let label_w = large_text_width(r, lookups, &request.label);
+        let lx = l.label[0] + (l.label[2] - label_w * LABEL_SCALE) * 0.5;
+        let ly = l.label[1] - 10.0 * LABEL_SCALE;
+        draw_border_string(
+            r,
+            lookups,
+            BorderFont::Death,
+            lx,
+            ly,
+            LABEL_SCALE,
+            &[[-1.5, 0.0], [1.5, 0.0], [0.0, -1.5], [0.0, 1.5]],
+            text_tint,
+            &request.label,
         );
     }
-    // The label (`UIText.DrawSelf`, `UIText.cs:137-166`): `TextOriginX 0.5`
-    // centres it, the large font lifts `10*scale`, the ChatManager shadow is
-    // 4 directional passes at spread 1.5 (`ChatManager.cs:200-205`, `:376-383`;
-    // `_shadowColor` Black `UIText.cs:25`).
-    let label_w = large_text_width(r, lookups, &request.label);
-    let lx = l.label[0] + (l.label[2] - label_w * LABEL_SCALE) * 0.5;
-    let ly = l.label[1] - 10.0 * LABEL_SCALE;
-    draw_border_string(
-        r,
-        lookups,
-        BorderFont::Death,
-        lx,
-        ly,
-        LABEL_SCALE,
-        &[[-1.5, 0.0], [1.5, 0.0], [0.0, -1.5], [0.0, 1.5]],
-        [1.0, 1.0, 1.0, 1.0],
-        &request.label,
-    );
 
     if grid_visible(show_gamepad_hints, request.context) {
         // `outerLayer1` (`:684-704`): the panel, its keys in append order —
@@ -1747,7 +1808,6 @@ mod tests {
             context: Context::Text,
         });
         assert_eq!(seeded.key_state, KeyState::Shift);
-        assert!(seeded.shift_latched);
         assert_eq!(seeded.text, "");
         // A non-empty start stays Default.
         let named = KeyboardState::new(&Request {
@@ -1758,7 +1818,6 @@ mod tests {
             context: Context::Text,
         });
         assert_eq!(named.key_state, KeyState::Default);
-        assert!(!named.shift_latched);
         assert_eq!(named.text, "World 1");
         // The initial trims to the max length (`UITextBox.cs:64-68`).
         let capped = KeyboardState::new(&Request {
@@ -1785,7 +1844,6 @@ mod tests {
         type_char(&mut state, 'h');
         assert_eq!(state.text, "h");
         assert_eq!(state.key_state, KeyState::Default);
-        assert!(!state.shift_latched);
         type_char(&mut state, 'i');
         assert_eq!(state.text, "hi");
         assert_eq!(state.key_state, KeyState::Default);
@@ -1836,16 +1894,13 @@ mod tests {
         assert_eq!(state.key_state, KeyState::Default);
         state.toggle_key_state();
         assert_eq!(state.key_state, KeyState::Shift);
-        assert!(state.shift_latched);
         state.toggle_key_state();
         assert_eq!(state.key_state, KeyState::Symbol);
-        assert!(!state.shift_latched);
         state.toggle_key_state();
         assert_eq!(state.key_state, KeyState::Default);
         // `set_key_state` is the direct route (`SetKeyState`, `:535-583`).
         state.set_key_state(KeyState::Symbol);
         assert_eq!(state.key_state, KeyState::Symbol);
-        assert!(!state.shift_latched);
     }
 
     #[test]
@@ -1907,12 +1962,14 @@ mod tests {
     }
 
     // --- Text-entry bindings (W4-c25) — hand-derived from `UITextBox.cs`,
-    // `Main.cs:20010-20121`, `Utils.cs:2839-2855`, ReLogic `Clipboard.cs:21-32`.
+    // `Main.cs:20290-20397`, `Utils.cs:2839-2855`, ReLogic `Clipboard.cs:21-32`.
 
     #[test]
     fn text_field_ctor_trims_and_pins_the_caret() {
-        // `UITextBox.cs:44-49` — the ctor's SetText trims to `_maxLength` and
-        // the caret lands at the (trimmed) end.
+        // `UITextBox.cs:44-49` — the ctor's SetText trims to `_maxLength`; the
+        // caret starts at the (trimmed) end, the live `_cursor = Text.Length`
+        // pin (`:86`) the per-pass field rebuild relies on (the C# ctor's own
+        // SetText leaves the transient 0, `:48`).
         let f = TextField::new("0123456789", 4);
         assert_eq!(f.text, "0123");
         assert_eq!(f.cursor, 4);
@@ -1923,7 +1980,7 @@ mod tests {
 
     #[test]
     fn text_field_write_inserts_at_the_caret_and_caps() {
-        // `Write` (`:38-42`): Insert(_cursor), caret += len, SetText re-trims.
+        // `Write` (`:38-42`): SetText(Insert(_cursor)) trims, then caret += len.
         let mut f = TextField::new("ac", 20);
         f.cursor_left(); // caret 1
         f.write("b");
@@ -1934,12 +1991,13 @@ mod tests {
         g.cursor = 0;
         g.write("XY");
         assert_eq!(g.text, "XYab");
-        assert_eq!(g.cursor, 2); // min(4, 0+2)
-        // A write at the end of a full box is fully swallowed.
+        assert_eq!(g.cursor, 2); // SetText's clamp (0) then `+= 2` (`:41`)
+        // A write at the end of a full box is fully swallowed by the text,
+        // but the caret still advances past the clamp (`:41`).
         let mut h = TextField::new("abcd", 4);
         h.write("z");
         assert_eq!(h.text, "abcd");
-        assert_eq!(h.cursor, 4);
+        assert_eq!(h.cursor, 5);
     }
 
     #[test]
@@ -2062,7 +2120,7 @@ mod tests {
 
     #[test]
     fn backspace_repeat_matches_the_rate_machine() {
-        // `Main.cs:20089-20107`, statics seeded 0/0 (`:1841-1843`).
+        // `Main.cs:20369-20387`, statics seeded 0/0 (`:1949-1951`).
         let mut r = BackspaceRepeat::default();
         // The press frame resets 7/15 and does not fire the repeat bit (the
         // press edge is the caller's OR arm).
@@ -2315,6 +2373,39 @@ mod tests {
         assert!(text_valid_for("", true, Context::Text));
     }
 
+    /// a12-s22-1 — `ShouldHideText = !ShowGamepadHints` for the in-game
+    /// callers only (`Main.cs:42922`, `NPCChatPanel.cs:182`): the menu
+    /// keyboards never hide, and a gamepad keeps the in-game box visible.
+    #[test]
+    fn in_game_live_text_hides_only_without_gamepad_hints() {
+        assert!(live_text_hidden(false, Context::Chest));
+        assert!(live_text_hidden(false, Context::Sign));
+        assert!(!live_text_hidden(true, Context::Chest));
+        assert!(!live_text_hidden(true, Context::Sign));
+        // The menu contexts are never hidden (`ShouldHideText` ctor false).
+        assert!(!live_text_hidden(false, Context::Text));
+        assert!(!live_text_hidden(true, Context::Text));
+    }
+
+    /// a12-s22-2 — `UIVirtualKeyboard.cs:875-878`: `b = (255 + R*2)/3`,
+    /// `Color.Lerp(White, (b,b,b), 0.2f)` (the truncating channel lerp). Only
+    /// the `R` channel feeds the dim; a full-white tile colour keeps White.
+    #[test]
+    fn keyboard_text_colour_lerps_toward_the_sky_tile_colour() {
+        // `[0,0,0]`: b = 85, so the channel is 255 - 0.2*(255 - 85) = 221.
+        let dark = text_color([0, 0, 0]);
+        assert!((dark[0] * 255.0 - 221.0).abs() <= 1.0, "got {}", dark[0]);
+        assert_eq!(dark[0], dark[1]);
+        assert_eq!(dark[0], dark[2]);
+        assert_eq!(dark[3], 1.0);
+        // A white sky leaves the lerp at White.
+        assert_eq!(text_color([255, 255, 255]), [1.0, 1.0, 1.0, 1.0]);
+        // `(255 + tileColor.R * 2)` — G and B never enter the dim.
+        assert_eq!(text_color([12, 200, 90]), text_color([12, 0, 0]));
+        // The tint darkens the text, never brightens it.
+        assert!(text_color([0, 0, 0])[0] < 1.0);
+    }
+
     /// W4-f22 — `BuildSpaceBarArea` (`:444-489`): the sign row without a
     /// cancel cache is space (2,4,3) + enter (5,4,3); with one it is space
     /// (2,4,2) + enter (4,4,2) + restore (6,4,2). The text context keeps the
@@ -2470,7 +2561,7 @@ mod tests {
         assert!(state.text.is_empty());
     }
 
-    /// `Main.cs:20089-20107`: the held-Backspace machine seeds 15, then fires
+    /// `Main.cs:20369-20387`: the held-Backspace machine seeds 15, then fires
     /// every `round(rate)` updates while the key stays held.
     #[test]
     fn keyboard_state_backspace_repeat_machine() {

@@ -69,7 +69,7 @@ pub struct BuffFrameInputs<'a> {
 const INLINE_OWNED: &[i32] = &[
     1, 3, 4, 5, 6, 7, 8, 9, 10, 12, 13, 14, 15, 17, 18, 21, 22, 23, 25, 26, 29,
     30, 31, 32, 33, 35, 43, 46, 47, 59, 69, 94, 104, 105, 107, 114, 120, 121,
-    122, 123, 131, 146, 149, 158, 159, 160, 165, 168, 194, 198, 205, 206, 207,
+    122, 123, 131, 149, 158, 159, 160, 165, 168, 194, 198, 205, 206, 207,
     215, 257, 265, 279, 305, 308, 311, 312, 314, 343, 365, 383,
 ];
 
@@ -111,8 +111,8 @@ const MISC_DISPATCH: &[i32] = &[
 /// the debuff module's copy is not dispatched (no double grant); the sweep
 /// completes its missing `dryadWard` flag half INLINE (`:10307`).
 const DEBUFF_DISPATCH: &[i32] = &[
-    36, 48, 58, 63, 88, 93, 106, 108, 109, 111, 112, 113, 115, 116, 117, 119,
-    124, 144, 156, 306, 366, 398, 399, 400,
+    36, 48, 58, 88, 93, 106, 108, 109, 111, 112, 113, 115, 116, 117, 119, 124,
+    144, 156, 306, 366, 398, 399, 400,
 ];
 
 /// One tick of the `UpdateBuffs` frame + arm chain, in the C# statement order.
@@ -292,6 +292,23 @@ pub fn update_buff_frame(
             ) {
                 next = n;
             }
+        } else if buff == 146 {
+            // `:10999-11004` -- the Sunflower movement tier: `moveSpeed +=
+            // 0.1f; moveSpeed *= 1.1f`, evaluated at THIS slot. Flush any
+            // pending 192 `moveSpeed += 0.2` first so a lower-slot Sugar Rush
+            // is multiplied like the C# slot chain (the rest of the booster
+            // accumulator still folds after the loop).
+            p.move_speed += std::mem::take(&mut booster_e.move_speed);
+            p.move_speed += 0.1;
+            p.move_speed *= 1.1;
+        } else if buff == 63 {
+            // `Player.cs:10205-10208` — Panic: `moveSpeed++`. Applied AT
+            // THIS SLOT (not through the deferred `fold_debuff`) so a
+            // lower-slot Panic is added before a Sunflower 146 multiply
+            // and an upper-slot one after it — the C# per-slot chain
+            // `(m + 1 + 0.1) * 1.1` vs `(m + 0.1) * 1.1 + 1` (audit v2
+            // `a08-be01-2`); 63 is no longer in `DEBUFF_DISPATCH`.
+            p.move_speed += 1.0;
         } else if DEBUFF_DISPATCH.contains(&buff) {
             // `:10049-10317` -- the wave-B debuff ids the inline match lacks.
             // 110/150/348 are NOT here: the live summon pass owns the cap rows
@@ -342,6 +359,11 @@ pub fn update_buff_frame(
     lava_opacity_ladder(&frame_ctx, &mut p.frame_state);
     p.pending_frame_emotes.extend(frame_e.emotes.iter().copied());
     p.pending_hungry_sounds += frame_e.hungry_sounds;
+    // `:12049`'s `luckNeedsSync` latch (the inline Kite arm sets the same
+    // flag). Consumer chain: `Player::update_luck`'s tail (`:29288-29292`)
+    // reads it, clears it and folds it into `pending_luck_sync`; the 134
+    // `UpdatePlayerLuckFactors` body (`net.rs:3545+`) is sent from that latch
+    // by `app/netglue.rs` (the a14-g27b-1 sender) -- this file only raises it.
     if frame_e.luck_needs_sync {
         p.luck_needs_sync = true;
     }
@@ -918,9 +940,12 @@ mod tests {
     /// while OUR wiring dispatches 63 through DEBUFF_DISPATCH
     /// (`buff_effects.rs:149`, the same `:10130-10133` write). Merged as-is
     /// that is +2 moveSpeed per tick — a NEW dup-grant, the sweep's 321
-    /// pattern recurring. Keep-one ruling: the wiring arm is canonical
+    /// pattern recurring. Keep-one ruling: the wiring's SLOT arm is canonical
     /// (this witness pins the single +1); f50's inline copy folds out at
     /// the merge (their hurt-head GRANT `AddBuff(63, 480)` stays theirs).
+    /// Drain `a08-be01-2`: the arm moved out of the deferred `fold_debuff`
+    /// into the per-slot chain (`Player.cs:10205-10208` sits between 59 and
+    /// 104), so the Sunflower 146 multiply sees it in slot order.
     #[test]
     fn w4_f12_closeout_panic_63_grants_move_speed_once_through_the_wiring() {
         let mut p = player();
@@ -932,8 +957,28 @@ mod tests {
             (p.move_speed - (base + 1.0)).abs() < 1e-6,
             "ONE +1 (:10130-10133) — an inline twin would make it +2"
         );
-        assert!(DEBUFF_DISPATCH.contains(&63), "the wiring owns the arm");
+        assert!(!DEBUFF_DISPATCH.contains(&63), "the slot arm owns the read");
         assert!(!INLINE_OWNED.contains(&63), "not inline-owned on this tree");
+    }
+
+    /// Drain `a08-be01-2` — Panic (63) is added at its slot, BEFORE the
+    /// Sunflower (146) multiplier when it holds an earlier slot:
+    /// `(m + 1 + 0.1) * 1.1` (`Player.cs:10207`, then `:11000-11003`), not
+    /// the deferred fold's `(m + 0.1) * 1.1 + 1`.
+    #[test]
+    fn a08_be01_2_panic_add_precedes_the_sunflower_multiply_in_slot_order() {
+        let mut p = player();
+        let mut pool = ProjectilePool::default();
+        let base = p.move_speed;
+        p.buffs.add_buff(63, 480); // slot 0 — the earlier slot
+        p.buffs.add_buff(146, 480); // slot 1 — Sunflower
+        run(&mut p, &mut pool);
+        let expect = (base + 1.0 + 0.1) * 1.1;
+        assert!(
+            (p.move_speed - expect).abs() < 1e-5,
+            "(m + 1 + 0.1) * 1.1 = {expect}, got {}",
+            p.move_speed
+        );
     }
 
     /// W4-f12 SEAL item 3 — Panic-63 canonical, the dispatch-keeper pin
@@ -942,16 +987,18 @@ mod tests {
     /// 18eeb4f44 — the inline row :7168 + comment :7165-7167) and f48
     /// e5b66bb06 (blob 2120682ca — the inline row :6834 + comment
     /// :6829-6833, the THIRD copy f50's closeout sub-receipt found at
-    /// 69d499c6b). BOTH fold out at the merge; this wiring's
-    /// DEBUFF_DISPATCH 63 arm (`buff_effects.rs:149`, the `:10130-10133`
-    /// `moveSpeed++`) is the ONE reader. The beetle/solar ladder ids
-    /// 95-100/170-172 likewise route ONLY to g27 `apply_orb_arm` — f50's
-    /// `rederive_beetle_solar_buffs` (:4726-4828 at their tip) drops
-    /// wholesale, the machines stay (the seal doc's drop-hunk table).
+    /// 69d499c6b). BOTH fold out at the merge; this wiring's per-slot 63
+    /// arm (`Player.cs:10205-10208`, the `moveSpeed++`) is the ONE reader
+    /// — drain `a08-be01-2` moved it from `DEBUFF_DISPATCH`/`fold_debuff`
+    /// into the slot loop so the Sunflower 146 multiply sees it in order.
+    /// The beetle/solar ladder ids 95-100/170-172 likewise route ONLY to
+    /// g27 `apply_orb_arm` — f50's `rederive_beetle_solar_buffs`
+    /// (:4726-4828 at their tip) drops wholesale, the machines stay (the
+    /// seal doc's drop-hunk table).
     #[test]
     fn w4_f12_seal_panic_63_and_the_ladder_keep_one_dispatch_owner() {
-        // 63: exactly one dispatch set owns it, and it is the debuff lane.
-        assert!(DEBUFF_DISPATCH.contains(&63), "the wiring owns the reader");
+        // 63: no dispatch SET owns it — the slot arm does (one +1).
+        assert!(!DEBUFF_DISPATCH.contains(&63), "the slot arm owns the reader");
         assert!(!INLINE_OWNED.contains(&63));
         assert!(!ACCESSORY_OWNED.contains(&63));
         assert!(!SUMMON_OWNED.contains(&63));

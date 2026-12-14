@@ -151,10 +151,10 @@ impl OwnerView {
 ///
 /// On a slice-A tick this runs the observable head (the owner-inactive
 /// kill, the keep-alive pin, the `flag11` pin), the type's flight arm,
-/// and `UpdatePosition`'s `position += velocity` (`:20433-20446` — the
-/// aiStyle-26 kinds are not in the skip list and the arms set
-/// `tileCollide = false`, so `HandleMovement`'s collision half never
-/// runs; the `wet` branch folds to the dry one, module doc).
+/// and `UpdatePosition`'s integrate (`:20460-20467` — the aiStyle-26 kinds
+/// are not in the skip list and the arms set `tileCollide = false`, so
+/// `HandleMovement`'s collision half never runs and the wet branch keeps
+/// the `:16775` pre-AI `wetVelocity` capture).
 pub(crate) fn ai026_a_tick(
     p: &mut Projectile,
     world: &World,
@@ -181,6 +181,12 @@ pub(crate) fn ai026_a_tick(
     // for every slice-A type — none of the `num` overrides `:58120-58199`
     // matches) and the `flag12`/`flag13` forcing (`:59016-59026`) feed
     // only the idle machine the 14 types never reach — not ported.
+    // `:16775` — `Vector2 wetVelocity = velocity;` is captured BEFORE
+    // `AI()` (`:16785`), so a wet slot integrates the PRE-AI velocity;
+    // `UpdatePosition` reads it at `:20460-20462`. The arms below set
+    // `tileCollide = false`, which closes `HandleMovement`'s `:17490`
+    // block — the `:17612-17667` drag never rewrites the capture.
+    let wet_capture = p.vel;
     let owner = OwnerView::capture(player);
     match p.kind {
         BABY_EATER => eater_arm(p, world, &owner, rng),
@@ -189,13 +195,18 @@ pub(crate) fn ai026_a_tick(
         TIKI_SPIRIT => tiki_arm(p, world, &owner, rng),
         _ => flyer_group_arm(p, world, &owner, rng),
     }
-    // `UpdatePosition` (`:19858` → `:20439-20446`): the `wet ? wetVelocity :
+    // `UpdatePosition` (`:19878` → `:20454-20467`): the `wet ? wetVelocity :
     // velocity` integrate rides every tick — the arms' early returns leave
     // `AI_026`, not `Update`, so the integration still runs (the tiki's
-    // `frameCounter <= 6` return `:60047` included). S1-P-i57: the mirror
-    // rides `wet_velocity` (the pets keep `tileCollide = false`, the
-    // `:17476` gate keeps it un-scaled; dry byte-identical).
-    p.pos += crate::projectile_wet::wet_velocity(p, world);
+    // `frameCounter <= 6` return `:60047` included). The wet branch
+    // integrates the `:16775` pre-AI capture (S1-P-i57: the pets keep
+    // `tileCollide = false`), the dry branch the post-AI velocity —
+    // `wet_velocity` still owns the `tileCollide` wet drag / skip cases.
+    p.pos += if p.wet && !p.tile_collide {
+        wet_capture
+    } else {
+        crate::projectile_wet::wet_velocity(p, world)
+    };
     true
 }
 
@@ -1686,6 +1697,30 @@ mod tests {
         ai026_a_tick(&mut pet, &w, Some(&mut p), &mut rng);
         assert_eq!(pet.pos, start + pet.vel, "position += velocity");
         assert!(!pet.tile_collide, "the arm cleared tileCollide");
+    }
+
+    /// `:16775` + `:20460-20462`: a WET slot integrates the PRE-AI
+    /// `wetVelocity` capture, not the steered velocity — the same eater
+    /// tick moves by its entry velocity while wet and by the steered one
+    /// when dry (`tileCollide = false` closes the `:17490` drag block, so
+    /// the capture is never rewritten).
+    #[test]
+    fn the_wet_pet_integrates_the_pre_ai_capture() {
+        let w = world();
+        let mut p = owner(&w);
+        let mut wet = pet(BABY_EATER, 300.0, 500.0);
+        wet.vel = Vec2::new(0.0, 5.0);
+        wet.wet = true;
+        let wet_start = wet.pos;
+        let mut rng = RecordRng::default();
+        ai026_a_tick(&mut wet, &w, Some(&mut p), &mut rng);
+        assert!((wet.vel.x - 0.1).abs() < 1e-6, "X steers: {}", wet.vel.x);
+        assert_eq!(wet.pos, wet_start + Vec2::new(0.0, 5.0), "the pre-AI capture");
+        let mut dry = pet(BABY_EATER, 300.0, 500.0);
+        dry.vel = Vec2::new(0.0, 5.0);
+        let dry_start = dry.pos;
+        ai026_a_tick(&mut dry, &w, Some(&mut p), &mut rng);
+        assert_eq!(dry.pos, dry_start + Vec2::new(0.1, 5.0), "dry: post-AI velocity");
     }
 
     /// The pool seam: the `26 =>` gate routes the 14 through

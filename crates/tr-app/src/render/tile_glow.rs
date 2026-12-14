@@ -31,8 +31,9 @@
 //!
 //! Sheet binding: `mask > 0` → `Images/Glow_{mask}`
 //! (`AssetInitializer.cs:352-354`); `mask == 0` is the tile-sheet sentinel
-//! (637's `GetTileDrawTexture` — raw sheet, painted-sheet deviation — and
-//! 711's `TextureAssets.Tile[711]`, `:4937`).
+//! (637's `GetTileDrawTexture` — the cell's PAINTED sheet, honoured through
+//! the paint shader — and 711's `TextureAssets.Tile[711]`, `:4937`, which
+//! never takes paint).
 //!
 //! Deviations (docs/ANALYSIS.md "TILE-DRAW-2 glow bind"): the
 //! `Layer_Tiles`/`Layer_BehindTiles` targets (`:1365`/`:1384`/`:1398`) are
@@ -88,6 +89,19 @@ pub(crate) fn glow_anchor(
             tx as f32 * TILE_PX - (dd.width as f32 - 16.0) * 0.5,
             ty as f32 * TILE_PX + dd.top as f32,
         ]
+    }
+}
+
+/// The PaintID a glow quad carries. Only 637's glow binds
+/// `GetTileDrawTexture(tileCache, x, y)` (`:6187`), which keys the tile sheet
+/// on `tile.color()` — the painted sheet the port draws through the paint
+/// shader. Every other glow sheet is either a raw `GlowMask` strip (never
+/// painted) or 711's raw `TextureAssets.Tile[711]` (`:5022`), so it stays 0.
+fn glow_sheet_paint(world: &World, kind: u16, tx: i32, ty: i32) -> u8 {
+    if kind == 637 {
+        world.tile(tx, ty).map(|t| t.paint()).unwrap_or(0)
+    } else {
+        0
     }
 }
 
@@ -167,8 +181,11 @@ pub(crate) fn draw_tile_glow(
     // `:1360-1364` — the plain centred anchor, or `vector` on platforms.
     let platform = SET_PLATFORMS.has(kind);
     let pos = glow_anchor(kind, tx, ty, dd, sprite_anchor);
+    // 637's `GetTileDrawTexture` (`:6187`) is the painted sheet; the shader
+    // recolors the texel, so no separate texture swap is needed here.
+    let paint = glow_sheet_paint(world, kind, tx, ty);
     // `SetLayer(Layer_Tiles, 1)` (`:1365`) — layer targets unported.
-    r.push_sprite(pos, size, uv, tint);
+    r.push_sprite_paint(pos, size, uv, tint, 0.0, paint);
     quads += 1;
     // `:1367-1400` — the sloped-platform glow side-fill, one cell below.
     let self_slope = world.tile(tx, ty).map(|t| t.slope()).unwrap_or(0);
@@ -199,11 +216,13 @@ pub(crate) fn draw_tile_glow(
             };
             if let Some(fill_uv) = fill_uv {
                 // `SetLayer(Layer_BehindTiles, 1)` (`:1384`/`:1398`).
-                r.push_sprite(
+                r.push_sprite_paint(
                     [pos[0], pos[1] + 16.0],
                     size,
                     flip_uv(fill_uv, dd.flip),
                     tint,
+                    0.0,
+                    paint,
                 );
                 quads += 1;
             }
@@ -249,6 +268,22 @@ mod tests {
         );
         // Platform 19: exactly the sprite anchor.
         assert_eq!(glow_anchor(19, 10, 20, &dd, sprite), sprite);
+    }
+
+    /// 637's glow binds `GetTileDrawTexture(tileCache, x, y)` (`:6187`), i.e.
+    /// the PAINTED tile sheet — so its quad carries the cell's PaintID through
+    /// the paint shader. 711's raw `TextureAssets.Tile[711]` (`:5022`) and the
+    /// `GlowMask` strips never take paint.
+    #[test]
+    fn td2_637_glow_carries_cell_paint_only() {
+        let mut w = World::new("t".into(), 40, 40);
+        let i = w.index(10, 10);
+        w.tiles[i].kind = 637;
+        w.tiles[i].flags = tr_core::tile::FLAG_ACTIVE;
+        w.tiles[i].set_paint(13);
+        assert_eq!(glow_sheet_paint(&w, 637, 10, 10), 13);
+        assert_eq!(glow_sheet_paint(&w, 711, 10, 10), 0);
+        assert_eq!(glow_sheet_paint(&w, 637, 20, 20), 0, "empty cell");
     }
 
     /// The side-fill decision is SHARED with DrawBasicTile's arm

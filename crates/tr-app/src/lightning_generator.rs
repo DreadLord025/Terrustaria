@@ -390,8 +390,15 @@ impl LightningGenerator {
         // `:89` — `(int)Math.Max(num2 * 2f / stepSize, 1f)`. `Math.Max` returns
         // NaN when either operand is NaN, unlike `f32::max` which returns the
         // non-NaN operand; the second operand is the finite constant `1`, so
-        // testing the first suffices. A zero-length bolt (`num2 == 0`) gives
-        // NaN here (and `(int)NaN` truncates to 0), so it walks zero steps.
+        // testing the first suffices. A zero-length bolt (`num2 == 0`) is NOT
+        // NaN: it gives `num3_raw = 0.0`, `max(1.0)` → `num3 == 1`, so a single
+        // iteration runs (which then breaks on `num5 < stepSize`). NaN/Inf arise
+        // only from a non-finite `num2` or `step_size`; the `is_nan` branch
+        // mirrors `Math.Max`'s NaN propagation, though `NaN as i32` saturates to
+        // 0 here while C#'s x64 `(int)NaN` is INT_MIN (which would make the
+        // `new Vector2[num3]` at `:129` throw). The finite storm/weapon/
+        // arc-surge callers never pass a non-finite `num2`, so this divergence
+        // is unreachable and needs no code change.
         let num3_raw = num2 * 2.0 / step_size;
         let num3 = if num3_raw.is_nan() {
             num3_raw

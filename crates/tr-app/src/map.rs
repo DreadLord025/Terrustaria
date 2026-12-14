@@ -7,7 +7,7 @@ use glam::Vec2;
 use tr_core::lighting::LightMap;
 use tr_core::map::{
     MapTile, clear_edges, get_map_tile_color, queue_update, reveal_rect_with_scene, section_rect,
-    unlock_map_section, unlock_map_tile_pretty, update_map_lighting, update_type,
+    unlock_map_section, unlock_map_tile_pretty, update_map_lighting, update_type_with_scene,
 };
 use tr_core::{TILE_PX, World};
 use tr_render::SpriteRenderer;
@@ -1010,9 +1010,10 @@ impl WorldMap {
         // .Y + 28, .Width - 56, .Height - 56)`. `_activeProcessedArea` is the
         // SCAN rect, which `ProcessScan` already inflated by 28 (`:117`), so
         // that rectangle reduces to EXACTLY the caller's visible rect — there
-        // is no second inset. `visible_*` below already holds that half-open
-        // rect, so it is exported as-is; the old `+28/-28` shrank an 80x60
-        // window to 24x4 (64x12 for a 120x68 screen) and has been removed.
+        // is no second inset. `visible_*` below already holds that rect's
+        // INCLUSIVE origin + width (`x1 = ax + aw` is the exclusive end), so
+        // it is exported as-is; the old `+28/-28` shrank an 80x60 window to
+        // 24x4 (64x12 for a 120x68 screen) and has been removed.
         // `LightingEngine.cs:252-269` has NO fallback — an empty intersect
         // stays empty (see the arm below).
         let (ax, ay, aw, ah) = (
@@ -1068,9 +1069,18 @@ impl WorldMap {
 
     /// `WorldMap.UpdateType` (`WorldMap.cs:65-93`) — see the tr-core free fn.
     /// `tile_loaded` is the C# `Main.sectionManager.TileLoaded(x, y)` gate
-    /// (`:81-84`), fed from the app's `map_sections::MapSections`.
-    pub fn update_type(&mut self, world: &World, x: i32, y: i32, tile_loaded: bool) -> bool {
-        crate::map::update_type(world, &mut self.tiles, x, y, tile_loaded)
+    /// (`:81-84`), fed from the app's `map_sections::MapSections`. `scene` is
+    /// the per-frame `Main.SceneMetrics` snapshot the C# reads as live statics
+    /// (`MapHelper.cs:2044-2068`, `:2111-2124`).
+    pub fn update_type(
+        &mut self,
+        world: &World,
+        x: i32,
+        y: i32,
+        tile_loaded: bool,
+        scene: Option<&tr_core::scene::SceneMetrics>,
+    ) -> bool {
+        update_type_with_scene(world, &mut self.tiles, x, y, tile_loaded, scene)
     }
 
     /// `WorldMap.QueueUpdate` (`WorldMap.cs:95-105`) — see the tr-core free fn.
@@ -1822,9 +1832,23 @@ fn load_map_file_outcome(
     let body = if release < 93 {
         raw_body.to_vec()
     } else {
-        let mut decoder = flate2::read::DeflateDecoder::new(raw_body);
+        // `MapHelper.cs:3966,3973`: the C# `DeflateStream` is consumed row by
+        // row, so vanilla never inflates past the tiles it is decoding. A
+        // whole `read_to_end` would let a deflate bomb in a `.map` allocate
+        // without bound, so stop at a generous upper bound of the row
+        // encoding; `decode_tiles` then reports its own EOF error on a short
+        // body and a body that fills the bound is rejected outright.
+        let max_body = (world.width as usize)
+            .saturating_mul(world.height as usize)
+            .saturating_mul(MAX_MAP_BODY_BYTES_PER_TILE)
+            .saturating_add(64);
+        let mut decoder = flate2::read::DeflateDecoder::new(raw_body).take(max_body as u64);
         let mut body = Vec::new();
         if decoder.read_to_end(&mut body).is_err() {
+            return Ok(MapLoadOutcome::Rejected);
+        }
+        if body.len() >= max_body {
+            // No legal body reaches the cap: a bomb or a foreign stream.
             return Ok(MapLoadOutcome::Rejected);
         }
         body
@@ -1870,10 +1894,19 @@ fn finish_load(map: &mut [MapTile], tiles: &[MapTile]) -> std::io::Result<bool> 
     Ok(true)
 }
 
+/// Upper bound on the inflated V2 body, in bytes per tile: `decode_tiles`
+/// consumes at most 8 bytes for one tile (the `b3` header, an optional `b4`,
+/// an optional legacy byte, a 16-bit type, a light byte and a 16-bit run), so a
+/// body past `width*height*8` cannot be produced by the row encoding.
+const MAX_MAP_BODY_BYTES_PER_TILE: usize = 8;
+
 /// `MapHelper.LoadMapVersionCompressed:3524-3584`: the body is one row-major
 /// `i32` chunk size per 64×64 chunk, each positive size followed by a
 /// zlib-compressed (`ZlibCodec`) 64×64 `MapTile` array; size 0 is an all-default
-/// chunk. `DecompressChunk` zero-fills the tail below the inflated length.
+/// chunk. `DecompressChunk` zero-fills the tail below the inflated length and
+/// bounds the inflate by `AvailableBytesOut = dstData.Length` (`:3368`), so the
+/// decoder here is capped at `chunk_bytes` for the same reason; its failed
+/// inflate is swallowed (`:3369-3377`) rather than propagated.
 fn inflate_compressed_chunks(
     body: &[u8],
     width: usize,
@@ -1908,11 +1941,23 @@ fn inflate_compressed_chunks(
         };
         pos += size;
         let mut out = vec![0u8; chunk_bytes];
-        let mut decoder = flate2::read::ZlibDecoder::new(src);
+        // `MapHelper.cs:3368`: `AvailableBytesOut = dstData.Length` bounds the
+        // inflate; a zlib bomb per chunk stops at the 64×64 buffer instead of
+        // growing without bound.
+        let mut decoder = flate2::read::ZlibDecoder::new(src).take(chunk_bytes as u64);
         let mut inflated = Vec::new();
-        decoder.read_to_end(&mut inflated)?;
-        let n = inflated.len().min(out.len());
-        out[..n].copy_from_slice(&inflated[..n]);
+        // `DecompressChunk` (`MapHelper.cs:3369-3377`) IGNORES the inflate
+        // result: `resultLength` only advances on `num == 0 || num == 1` with
+        // `TotalBytesOut > 0` (`:3370`), so on a zlib error it stays 0 and the
+        // loop zero-fills the WHOLE 64×64 buffer (`:3374-3377`) — any partial
+        // output the codec produced before failing is discarded. The chunk
+        // loop keeps loading the remaining chunks (`:3568-3617`), so ONE
+        // corrupt chunk must not reject the whole map — only a structurally
+        // truncated chunk stream (the bounds checks above) is a load failure.
+        if decoder.read_to_end(&mut inflated).is_ok() {
+            let n = inflated.len().min(out.len());
+            out[..n].copy_from_slice(&inflated[..n]);
+        }
         chunks.push(out);
     }
     Ok(chunks)
@@ -2090,6 +2135,48 @@ mod tests {
         assert!(!fresh.load(&world, &absent));
         assert!(!dir.join("absent.map.bad").exists(), "no copy for an absent file");
         assert_eq!(fresh.tiles[0], MapTile::create(1, 255, 0), "no clear");
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    /// `MapHelper.DecompressChunk` (`:3369-3377`) swallows a failed inflate:
+    /// `resultLength` stays 0 and the whole 64×64 chunk is zero-filled, then
+    /// the chunk loop continues (`:3568-3617`). A corrupt compressed chunk
+    /// must therefore NOT reject the map (a15-map03-5).
+    #[test]
+    fn a_corrupt_compressed_chunk_loads_as_a_default_chunk() {
+        let world = test_world();
+        let original = test_tiles(40, 40);
+        let dir = unique_dir("badchunk");
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("c.map");
+        save_map_file(&world, &original, &path).unwrap();
+        let bytes = std::fs::read(&path).unwrap();
+        let prefix = read_map_prefix(&bytes)
+            .unwrap()
+            .expect("the saved prefix parses");
+        // Flip the compressed flag on, then replace the raw body with ONE
+        // garbage chunk: a 40x40 world is a single 64x64 chunk, the size word
+        // says 4 bytes and the payload is not a zlib stream.
+        let mut compressed = bytes[..prefix.body_offset].to_vec();
+        compressed[..4].copy_from_slice(
+            &(tr_core::map::MAP_FORMAT_VERSION | tr_core::map::MAP_VERSION_COMPRESSED_FLAG)
+                .to_le_bytes(),
+        );
+        compressed.extend_from_slice(&4i32.to_le_bytes());
+        compressed.extend_from_slice(&[0xff, 0xff, 0xff, 0xff]);
+        std::fs::write(&path, &compressed).unwrap();
+
+        // Seeded non-default so a rejection (the old `read_to_end(...)?`) is
+        // distinguishable from the C# zero-fill.
+        let mut loaded = vec![MapTile::create(1, 255, 0); original.len()];
+        assert!(
+            load_map_file(&world, &mut loaded, &path).unwrap(),
+            "one corrupt chunk must not reject the map"
+        );
+        assert!(
+            loaded.iter().all(|t| !tr_core::map::is_revealed(*t)),
+            "the failed chunk stays the C# zero fill"
+        );
         std::fs::remove_dir_all(&dir).ok();
     }
 
@@ -2698,7 +2785,9 @@ mod tests {
         p.y = 100.0 * TILE_PX;
         let px = (p.x / TILE_PX) as i32;
         let py = (p.y / TILE_PX) as i32;
-        let (vx0, vy0, vx1, vy1) = (px - 60, py - 34, px + 60, py + 34);
+        // INCLUSIVE tile bounds (`visible_w = x1 - x0 + 1`): the 120x68
+        // window centred on the player spans px-60 ..= px+59.
+        let (vx0, vy0, vx1, vy1) = (px - 60, py - 34, px + 59, py + 33);
         let light = LightMap::compute(
             &world,
             vx0,
@@ -2916,8 +3005,10 @@ mod tests {
             &world,
             px - 40,
             py - 30,
-            px + 40,
-            py + 30,
+            // INCLUSIVE last tile (`visible_w = x1 - x0 + 1`): 80x60 tiles,
+            // i.e. the half-open [px-40, px+40) box the fold below pins.
+            px + 39,
+            py + 29,
             &LightParams::default(),
         );
         let mut m = WorldMap::new(&world);
@@ -3866,14 +3957,21 @@ mod tests {
     // runtime's `clrcompression.dll` (.NET FW 4.8.1) embeds a Microsoft-patched
     // zlib whose output no stock zlib reproduces at any parameter combination
     // (the evidence and the parameter probe live in ANALYSIS.md, "The `.map`
-    // deflate stream"). What IS 1:1 and frozen here: the uncompressed prefix,
-    // the pre-deflate row body, and the wrapper semantics (raw deflate at the
-    // `CompressionMode.Compress` ctor default = `CompressionLevel.Optimal`).
+    // deflate stream"). What IS 1:1 here: the uncompressed prefix and the
+    // wrapper semantics (raw deflate at the `CompressionMode.Compress` ctor
+    // default = `CompressionLevel.Optimal`). The pre-deflate row body is the
+    // PORT's encoder snapshot, verified line-by-line against
+    // `MapHelper.InternalSaveMap` (`MapHelper.cs:3125-3318`) — not a body
+    // recovered from a vanilla `.map` (see the fixture's provenance note).
 
-    /// The frozen pre-deflate row body for the synthetic map below — what the
-    /// Rust encoder must emit and what vanilla's `DeflateStream` compressed
-    /// byte-for-byte (`fw48-reference.deflate` inflates back onto it). Dump
-    /// with `S1_L5_DUMP_BODY=<path>`.
+    /// The frozen pre-deflate row body for the synthetic map below — the
+    /// PORT's own encoder snapshot (`S1_L5_DUMP_BODY=<path>` regenerates it),
+    /// verified line-by-line against `MapHelper.InternalSaveMap`
+    /// (`MapHelper.cs:3125-3318`). PROVENANCE (a15-map02-3): no C# producer
+    /// emits these bytes — `tools/MapDeflateHarness` takes the body as INPUT
+    /// (`Program.cs:31`) and only compresses it, so neither this fixture nor
+    /// `fw48-reference.deflate` proves what vanilla writes into a `.map`; the
+    /// pair only proves a real .NET-FW `DeflateStream` compresses THESE bytes.
     const S1_L5_BODY: &[u8] = include_bytes!("../../../tools/MapDeflateHarness/map-body.bin");
     /// The vanilla FW 4.8.1 `DeflateStream` bytes for that body — the
     /// reproducible divergence evidence, produced by `tools/MapDeflateHarness/fw48`.
@@ -4040,8 +4138,9 @@ mod tests {
         let (map, w, h, surface, rock) = s1_l5_synthetic_map();
         let body = tr_core::map::encode_tiles(&map, w, h);
 
-        // The encoder is pinned byte-for-byte to the frozen body fixture — the
-        // pre-deflate layer is the part of the format that is 1:1.
+        // The encoder is pinned byte-for-byte to the regression fixture — the
+        // PORT's snapshot of the row encoding (`MapHelper.cs:3125-3318`), not
+        // a body recovered from a vanilla `.map` (see the fixture note).
         assert_eq!(
             body,
             S1_L5_BODY.to_vec(),
@@ -4229,19 +4328,24 @@ impl MapUpdateQueue {
     /// Test-only: production always drains with the section grid.
     #[cfg(test)]
     pub fn update(&mut self, world: &World, map: &mut WorldMap) -> Vec<(i32, i32)> {
-        self.update_with_loaded(world, map, |_, _| true)
+        self.update_with_loaded(world, map, |_, _| true, None)
     }
 
     /// `update_with_sections` — the C# `Main.sectionManager.TileLoaded(x, y)`
     /// gate (`WorldMap.cs:81-84`) read from the app's section grid. This is
     /// the production drain; the plain `update` is the test-only no-grid form.
+    /// `scene` is the live `Main.SceneMetrics` the `WorldMap.UpdateType` →
+    /// `MapHelper.CreateMapTile` call reads (`MapHelper.cs:2044-2068`,
+    /// `:2111-2124`) — `SceneState.Update` refreshed it earlier in
+    /// `Main.Update` (`Main.cs:18096`) than this drain (`Main.cs:63566`).
     pub fn update_with_sections(
         &mut self,
         world: &World,
         map: &mut WorldMap,
         sections: &crate::map_sections::MapSections,
+        scene: Option<&tr_core::scene::SceneMetrics>,
     ) -> Vec<(i32, i32)> {
-        self.update_with_loaded(world, map, |x, y| sections.tile_loaded(x, y))
+        self.update_with_loaded(world, map, |x, y| sections.tile_loaded(x, y), scene)
     }
 
     fn update_with_loaded(
@@ -4249,17 +4353,18 @@ impl MapUpdateQueue {
         world: &World,
         map: &mut WorldMap,
         tile_loaded: impl Fn(i32, i32) -> bool,
+        scene: Option<&tr_core::scene::SceneMetrics>,
     ) -> Vec<(i32, i32)> {
         let mut changed = Vec::new();
         for (x, y) in std::mem::take(&mut self.tiles) {
-            if map.update_type(world, x, y, tile_loaded(x, y)) {
+            if map.update_type(world, x, y, tile_loaded(x, y), scene) {
                 changed.push((x, y));
             }
         }
         for [x, y, w, h] in std::mem::take(&mut self.areas) {
             for i in x..x + w {
                 for j in y..y + h {
-                    if map.update_type(world, i, j, tile_loaded(i, j)) {
+                    if map.update_type(world, i, j, tile_loaded(i, j), scene) {
                         changed.push((i, j));
                     }
                 }

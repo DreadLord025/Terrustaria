@@ -1,70 +1,71 @@
-//! W4-d54 batch 4 — the Main.cs world dust sites 30-40: `Main.snowing()`
-//! (`Main.cs:13032-13116`, site 13088) and `Main.TeleportEffect`'s ten
-//! dust styles (`:13233-13463`, sites 13243/13262/13280/13290/13324/
-//! 13340/13358/13390/13438/13452). Style 9 (`:13376`) routes to
+//! W4-d54 batch 4 — the Main.cs world dust sites: `Main.snowing()`
+//! (`Main.cs:13297-13385`, site 13357) and `Main.TeleportEffect`'s ten
+//! dust styles (`:13502-13737`, sites 13513/13533/13551/13561/13596/
+//! 13612/13630/13663/13711/13725). Style 9 (`:13642`) routes to
 //! `TeleportPylonsSystem.SpawnInWorldDust` — the pylon lane's, not a
 //! Main.cs site (the census doc).
 //!
-//! RNG slots: `snowing()` runs in `Main.DoUpdate` (`:17238`) OUTSIDE
+//! RNG slots: `snowing()` runs in `Main.DoUpdate` (`:17513`) OUTSIDE
 //! every `SwapRandom` block — the bare `Main.rand`, the port's
 //! `NamedRngs::global`. `TeleportEffect` runs from `Player.Teleport`
-//! (`Player.cs:37444`/`:37489`) under `UpdatePlayers`. Both bodies take
+//! (`Player.cs:37791`/`:37836`) under `UpdatePlayers`. Both bodies take
 //! the stream as a parameter; the caller picks the slot.
 //!
-//! LATENT bodies (the claim doc): the port's snowfall is the rain.rs
-//! `Snowflake` stand-in (the recorded M1.4-WEATHER-2 deviation — wiring
-//! this body live would double-spawn and touch the frozen rain stream),
-//! and `Player.Teleport`'s `TeleportEffect` call is the recall_teleport
-//! module's cited follow-up (`recall_teleport.rs:36`/`:88`). The bodies
-//! are ported verbatim ahead of those lanes; the sounds
-//! (`PlaySound(Item6/Item8/19)`) stay with the callers, exactly as the
-//! C# interleaves them (cited per style below).
+//! LATENT bodies (the claim doc): this module is declared in the UNWIRED
+//! group of `main.rs` (`:844`) and has no live caller — the canonical
+//! snowfall is `snow.rs::snowing` (`MAX_SCREEN_W = 4096`) and the
+//! canonical teleport burst is `teleport_dust.rs::teleport_effect`
+//! (invoked from `main_dust.rs`). The retired rain.rs `Snowflake`
+//! stand-in is gone (ANALYSIS.md:2122-2149). The bodies are kept
+//! verbatim as a reference port; the sounds (`PlaySound(Item6/Item8/19)`)
+//! play through the `play_sound` sink at the C# positions, exactly as
+//! the C# interleaves them (cited per style below).
 
 use glam::Vec2;
 use tr_core::particles::{Color, DustPool, SpawnCtx};
 use tr_core::{UnifiedRandom, World};
 
-/// `SceneMetrics.SnowTileMax` (`SceneMetrics.cs:46`, set 6000 at
-/// `:932`).
+/// `SceneMetrics.SnowTileMax` (`SceneMetrics.cs:46`, `= 6000`).
 const SNOW_TILE_MAX: f32 = 6000.0;
 
 /// The `Main` statics `snowing()` reads, gathered by the caller (the
 /// `ThunderInputs` precedent — the port keeps them on App/rain/wind).
 #[derive(Clone, Copy)]
 pub(crate) struct SnowingEnv {
-    /// `Main.remixWorld` (`:13034` — the early return).
+    /// `Main.remixWorld` (`:13299` — the early return).
     pub remix_world: bool,
-    /// `Main.Camera.ScaledPosition` / `ScaledSize` (`:13038-13039`).
+    /// `Main.Camera.ScaledPosition` / `ScaledSize` (`:13303-13304`).
     pub scaled_position: Vec2,
     pub scaled_size: Vec2,
-    /// `Main.gamePaused` (`:13040`).
+    /// `Main.gamePaused` (`:13305`).
     pub game_paused: bool,
     /// `Main.SceneMetrics.SnowTileCount` / `SurfaceAtmospherics`.
     pub snow_tile_count: i32,
     pub surface_atmospherics: bool,
     /// `Main.cloudAlpha`.
     pub cloud_alpha: f32,
-    /// `Main.maxScreenW` (`Main.cs:66715` — 1920).
+    /// `Main.maxScreenW` (`Main.cs:764` initialises 1920; `:3922` sets
+    /// 4096 under HiDef).
     pub max_screen_w: i32,
-    /// `NPC.IsADeerclopsNearScreen()` (`:13047`).
+    /// `NPC.IsADeerclopsNearScreen()` (`:13316`).
     pub deerclops_near: bool,
-    /// `Main.snowDust` — the live type-76 census (`:13057`).
+    /// `Main.snowDust` — the live type-76 census (`:13326`).
     pub snow_dust: i32,
-    /// `Main.gfxQuality` (`:13057`).
+    /// `Main.gfxQuality` (`:13326`).
     pub gfx_quality: f32,
-    /// `Main.player[Main.myPlayer].velocity.Y` (`:13067`).
+    /// `Main.player[Main.myPlayer].velocity.Y` (`:13336`).
     pub player_vy: f32,
-    /// `Main.raining` (`:13092`).
+    /// `Main.raining` (`:13361`).
     pub raining: bool,
-    /// `Main.windSpeedCurrent` (`:13094`).
+    /// `Main.windSpeedCurrent` (`:13363`).
     pub wind_speed_current: f32,
 }
 
-/// `Main.snowing()` (`Main.cs:13032-13116`): the ambient snowfall's
+/// `Main.snowing()` (`Main.cs:13297-13385`): the ambient snowfall's
 /// type-76 spawn. The whole body rides the bare `Main.rand` (the
 /// caller's `global` stream). The per-flake post chain keeps the C#'s
 /// exact write order — the scale gets `cloudAlpha*0.2` TWICE
-/// (`:13089` and `:13103`), the velocity.Y is overwritten then scaled
+/// (`:13358` and `:13372`), the velocity.Y is overwritten then scaled
 /// by the scale, and the final `velocity *= 1 + cloudAlpha*0.5` hits
 /// both axes.
 pub(crate) fn snowing(
@@ -80,7 +81,7 @@ pub(crate) fn snowing(
     if env.game_paused || env.snow_tile_count <= 0 || !env.surface_atmospherics {
         return;
     }
-    // `:13044-13046` — the spawn probability + the per-second budget.
+    // `:13309-13315` — the spawn probability + the per-second budget.
     // `Math.Pow` is DOUBLE: the float base/exponent widen, the result
     // narrows back (`(float)Math.Pow(...)`).
     let mut num = ((env.snow_tile_count as f32 / SNOW_TILE_MAX) as f64)
@@ -95,19 +96,19 @@ pub(crate) fn snowing(
     }
     let mut i = 0.0f32;
     while i < num3 {
-        // `:13057-13060` — the live-count cap BREAKS the loop.
+        // `:13326-13329` — the live-count cap BREAKS the loop.
         if !((env.snow_dust as f32)
             < num2 as f32 * (env.gfx_quality / 2.0 + 0.5) + num2 as f32 * 0.1)
         {
             break;
         }
-        // `:13061-13064` — the probability gate CONTINUES (the draw
+        // `:13330-13333` — the probability gate CONTINUES (the draw
         // still rides the stream).
         if !(rng.next_float() < num) {
             i += 1.0;
             continue;
         }
-        // `:13065-13083` — the position rolls.
+        // `:13334-13352` — the position rolls.
         let mut num4 = rng.next_max(env.scaled_size.x as i32 + 1500) - 750;
         let mut num5 = env.scaled_position.y as i32 - rng.next_max(50);
         if env.player_vy > 0.0 {
@@ -123,7 +124,7 @@ pub(crate) fn snowing(
                 + (env.scaled_size.y as f64 * 0.1) as i32;
         }
         num4 += env.scaled_position.x as i32;
-        // `:13084-13087` — the open-air tile gate: `!tile.nactive()`.
+        // `:13353-13355` — the open-air tile gate: `!tile.nactive()`.
         // `nactive` is `active && !inactive` (`Tile.cs:240-247`), so an
         // actuated (framed-off) tile is open air here, not a blocker.
         let num6 = num4 / 16;
@@ -132,7 +133,7 @@ pub(crate) fn snowing(
             .tile(num6, num7)
             .is_some_and(|t| !(t.active() && !t.inactive()) && t.wall == 0);
         if world.in_bounds(num6, num7) && open {
-            // `:13088-13108` — the spawn + the post chain.
+            // `:13356-13377` — the spawn + the post chain.
             let idx = dust.new_dust(
                 rng, ctx, world, Vec2::new(num4 as f32, num5 as f32), 10, 10, 76,
                 0.0, 0.0, 0, Color::default(), 1.0,
@@ -145,7 +146,7 @@ pub(crate) fn snowing(
                 d.velocity.x = env.wind_speed_current + rng.next_range(-10, 10) as f32 * 0.1;
                 d.velocity.x += env.wind_speed_current * 15.0;
             } else {
-                // `Math.Sqrt(Math.Abs(wind))` is double (`:13099`);
+                // `Math.Sqrt(Math.Abs(wind))` is double (`:13368`);
                 // `Math.Sign(0f) == 0` — the sqrt(0) factor makes the
                 // signum-vs-Sign zero edge observation-equal.
                 d.velocity.x = ((env.wind_speed_current.abs() as f64).sqrt() as f32)
@@ -157,7 +158,7 @@ pub(crate) fn snowing(
                 d.velocity.y *= 0.5;
             }
             d.velocity.y *= 1.0 + 0.3 * env.cloud_alpha;
-            d.scale += env.cloud_alpha * 0.2; // the SECOND add (`:13103`)
+            d.scale += env.cloud_alpha * 0.2; // the SECOND add (`:13372`)
             if flag {
                 d.scale -= 0.5;
             }
@@ -167,10 +168,10 @@ pub(crate) fn snowing(
     }
 }
 
-/// `Main.hslToRgb` (`Main.cs:47890-47917`) as XNA bytes — the shared
+/// `Main.hslToRgb` (`Main.cs:49226-49253`) as XNA bytes — the shared
 /// `tile_light::hsl_to_rgb` normalises to floats, but the dust colour
 /// needs the exact `(byte)Math.Round(c * 255.0)` (banker's rounding,
-/// `hue2rgb` `:47919-47944`).
+/// `hue2rgb` `:49255-49278`).
 fn hsl_to_rgb_bytes(hue: f32, saturation: f32, luminosity: f32, a: u8) -> Color {
     let round = |v: f64| -> u8 { v.round_ties_even() as u8 };
     if saturation == 0.0 {
@@ -206,7 +207,7 @@ fn hsl_to_rgb_bytes(hue: f32, saturation: f32, luminosity: f32, a: u8) -> Color 
     Color::new(r, g, b, a)
 }
 
-/// `Utils.NextVector2FromRectangle` (`Utils.cs:1256-1259`) — two
+/// `Utils.NextVector2FromRectangle` (`Utils.cs:1283-1286`) — two
 /// `NextFloat` draws, X + f*width / Y + f*height.
 fn next_vector2_from_rectangle(rng: &mut UnifiedRandom, x: f32, y: f32, w: f32, h: f32) -> Vec2 {
     let fx = rng.next_float();
@@ -231,11 +232,13 @@ fn portal_color(color_index: i32) -> Color {
 }
 
 /// `Main.TeleportEffect(effectRect, Style, extraInfo, dustCountMult,
-/// side, otherPosition)` (`Main.cs:13233-13463`) — the dust half of the
+/// side, otherPosition)` (`Main.cs:13502-13737`) — the dust half of the
 /// ten ported styles. `side` selects nothing in the dust arms (the C#
 /// reads it only in the unported pylon style 9), so it is not a
-/// parameter. The sounds stay with the caller (cited per style). The
-/// rect is `(x, y, w, h)` in world px.
+/// parameter. The sounds play inline, at the C# call position, through
+/// the `play_sound` sink — `(sound_id, style, x, y)` like
+/// `teleport_dust.rs` (`(2, 6)` = Item6, `(2, 8)` = Item8, `(19, 0)` =
+/// `PlaySound(19, .., 0)`). The rect is `(x, y, w, h)` in world px.
 #[allow(clippy::too_many_arguments, clippy::too_many_lines)]
 pub(crate) fn teleport_effect(
     rng: &mut UnifiedRandom,
@@ -248,15 +251,17 @@ pub(crate) fn teleport_effect(
     dust_count_mult: f32,
     other_position: Vec2,
     water_style: i32,
+    play_sound: &mut dyn FnMut(i32, i32, f32, f32),
 ) {
     let (rx, ry, rw, rh) = rect;
     let top_left = Vec2::new(rx as f32, ry as f32);
     match style {
-        // `:13237-13255` — style 0: PlaySound(Item6) FIRST (the
-        // caller's), then (w*h/5)*mult type-159 puffs; the scale is
+        // `:13506-13525` — style 0: PlaySound(Item6) FIRST
+        // (`:13508`), then (w*h/5)*mult type-159 puffs; the scale is
         // OVERWRITTEN by Next(20,70)*0.01, +0.25 for j<10, +0.25 for
         // j<5.
         0 => {
+            (play_sound)(2, 6, (rx + rw / 2) as f32, (ry + rh / 2) as f32);
             let count = ((rw * rh / 5) as f32 * dust_count_mult) as i32;
             for j in 0..count {
                 let idx = dust.new_dust(
@@ -272,9 +277,10 @@ pub(crate) fn teleport_effect(
                 }
             }
         }
-        // `:13256-13274` — style 1: PlaySound(Item8) first, the same
-        // shape with type 164.
+        // `:13526-13545` — style 1: PlaySound(Item8) first (`:13528`),
+        // the same shape with type 164.
         1 => {
+            (play_sound)(2, 8, (rx + rw / 2) as f32, (ry + rh / 2) as f32);
             let count = ((rw * rh / 5) as f32 * dust_count_mult) as i32;
             for j in 0..count {
                 let idx = dust.new_dust(
@@ -290,7 +296,7 @@ pub(crate) fn teleport_effect(
                 }
             }
         }
-        // `:13275-13283` — style 2: NO sound; 50*mult type-58
+        // `:13546-13554` — style 2: NO sound; 50*mult type-58
         // GhostWhite puffs (alpha 150, scale 1.2), velocity *= 0.5.
         2 => {
             let count = (50.0f32 * dust_count_mult) as i32;
@@ -302,11 +308,12 @@ pub(crate) fn teleport_effect(
                 dust.slot_mut(idx).velocity *= 0.5;
             }
         }
-        // `:13284-13317` — style 3: PlaySound(Item6) first; 50*mult
-        // type-180 puffs, noGravity, then the five Next(3) damp rolls,
-        // the two Next(3) double arms, the Next(2) fadeIn/scale
+        // `:13555-13588` — style 3: PlaySound(Item6) first (`:13557`);
+        // 50*mult type-180 puffs, noGravity, then the five Next(3) damp
+        // rolls, the two Next(3) double arms, the Next(2) fadeIn/scale
         // overwrite arm, and the final scale *= 0.8.
         3 => {
+            (play_sound)(2, 6, (rx + rw / 2) as f32, (ry + rh / 2) as f32);
             let count = (50.0f32 * dust_count_mult) as i32;
             for _ in 0..count {
                 let idx = dust.new_dust(
@@ -334,10 +341,11 @@ pub(crate) fn teleport_effect(
                 d.scale *= 0.8;
             }
         }
-        // `:13318-13333` — style 4: PlaySound(Item8) first; (w*h/5)*
-        // mult type-263 puffs, colour GetPortalColor(extraInfo) with
-        // A forced 255, noLight + noGravity, scale 1.2, fadeIn 0.4.
+        // `:13589-13605` — style 4: PlaySound(Item8) first (`:13591`);
+        // (w*h/5)*mult type-263 puffs, colour GetPortalColor(extraInfo)
+        // with A forced 255, noLight + noGravity, scale 1.2, fadeIn 0.4.
         4 => {
+            (play_sound)(2, 8, (rx + rw / 2) as f32, (ry + rh / 2) as f32);
             let count = ((rw * rh / 5) as f32 * dust_count_mult) as i32;
             for _ in 0..count {
                 let idx = dust.new_dust(
@@ -352,9 +360,10 @@ pub(crate) fn teleport_effect(
                 d.color.a = 255;
             }
         }
-        // `:13334-13351` — style 5: NO leading sound; 100*mult
+        // `:13606-13623` — style 5: NO leading sound; 100*mult
         // dustWater() Direct puffs (box h+24), the velocity/scale/
-        // alpha/fadeIn overwrite chain; PlaySound(19) AFTER the loop.
+        // alpha/fadeIn overwrite chain; PlaySound(19) AFTER the loop
+        // (`:13621`), at the integer rect centre.
         5 => {
             let count = (100.0f32 * dust_count_mult) as i32;
             let ty = tr_core::particles::dust_water(water_style);
@@ -372,9 +381,10 @@ pub(crate) fn teleport_effect(
                 d.no_gravity = true;
                 d.fade_in = 1.2;
             }
+            (play_sound)(19, 0, (rx + rw / 2) as f32, (ry + rh / 2) as f32);
         }
-        // `:13352-13369` — style 7: the style-5 shape with type 35,
-        // 50*mult; PlaySound(Item8) after the loop.
+        // `:13624-13641` — style 7: the style-5 shape with type 35,
+        // 50*mult; PlaySound(Item8) after the loop (`:13639`).
         7 => {
             let count = (50.0f32 * dust_count_mult) as i32;
             for _ in 0..count {
@@ -391,8 +401,9 @@ pub(crate) fn teleport_effect(
                 d.no_gravity = true;
                 d.fade_in = 1.2;
             }
+            (play_sound)(2, 8, (rx + rw / 2) as f32, (ry + rh / 2) as f32);
         }
-        // `:13381-13418` — style 10: the rect INFLATES 15px per side
+        // `:13653-13691` — style 10: the rect INFLATES 15px per side
         // first; 60*mult type-267 hsl puffs. Per iteration the C#
         // evaluates fadeIn/scale locals FIRST (two NextFloat), then
         // the named-argument newColor (one NextFloat for the hue)
@@ -400,7 +411,7 @@ pub(crate) fn teleport_effect(
         // push draws a NextFloat, then scale/fadeIn are OVERWRITTEN
         // by the locals; a non-sentinel spawn clones (CloneDust's own
         // NewDust block) with scale/fadeIn ×0.65 + white.
-        // PlaySound(Item8) after the loop.
+        // PlaySound(Item8) after the loop (`:13689`).
         10 => {
             let (rx, ry, rw, rh) = (rx - 15, ry - 15, rw + 30, rh + 30);
             let top_left = Vec2::new(rx as f32, ry as f32);
@@ -437,8 +448,9 @@ pub(crate) fn teleport_effect(
                     c.color = Color::new(255, 255, 255, 255);
                 }
             }
+            (play_sound)(2, 8, (rx + rw / 2) as f32, (ry + rh / 2) as f32);
         }
-        // `:13419-13446` — style 11: NO sound; 50 Perfect type-267
+        // `:13692-13719` — style 11: NO sound; 50 Perfect type-267
         // puffs at NextVector2FromRectangle (two NextFloat), the
         // Next(4) colour pick FIRST (Green default, 0/1 → (100,255,
         // 100), 2 → Yellow, 3 → White), velocity ×2, scale 0.8 +
@@ -466,12 +478,13 @@ pub(crate) fn teleport_effect(
                 d.fade_in = 0.5;
             }
         }
-        // `:13447-13462` — style 13: PlaySound(Item8) first; 21
-        // type-27 puffs at NextVector2FromRectangle (2×2 box), the
+        // `:13720-13735` — style 13: PlaySound(Item8) first (`:13722`);
+        // 21 type-27 puffs at NextVector2FromRectangle (2×2 box), the
         // scale ARGUMENT Next(1,3) evaluates after the position
         // floats; velocity ×1.75, ×1.5 more on i%3==0,
         // noLightEmittance + noGravity.
         13 => {
+            (play_sound)(2, 8, (rx + rw / 2) as f32, (ry + rh / 2) as f32);
             for i in 0..21 {
                 let pos = next_vector2_from_rectangle(
                     rng, rx as f32, ry as f32, rw as f32, rh as f32,
@@ -539,7 +552,9 @@ mod tests {
             snow_tile_count: 3000,
             surface_atmospherics: true,
             cloud_alpha: 0.5,
-            max_screen_w: 1920,
+            // `Main.cs:3922` — HiDef `maxScreenW = 4096` (the `:764` 1920
+            // is only the pre-graphics initialiser), matching snow.rs.
+            max_screen_w: 4096,
             deerclops_near: false,
             snow_dust,
             gfx_quality: 1.0,
@@ -549,7 +564,7 @@ mod tests {
         }
     }
 
-    /// `Main.cs:13053-13108` — the snowing draw census: per iteration
+    /// `Main.cs:13322-13377` — the snowing draw census: per iteration
     /// the NextFloat gate, the two position rolls, the two Next(5)
     /// side gates (the second draws ONLY when the first fails), the
     /// off-screen Next, then on an open tile the 10×10 block + the
@@ -601,7 +616,7 @@ mod tests {
                     num4 += e.scaled_position.x as i32;
                     let open = w
                         .tile(num4 / 16, num5 / 16)
-                        .is_some_and(|t| !t.active() && t.wall == 0);
+                        .is_some_and(|t| !(t.active() && !t.inactive()) && t.wall == 0);
                     if w.in_bounds(num4 / 16, num5 / 16) && open {
                         block(&mut probe, 10, 10);
                         probe.next_max(30);
@@ -651,7 +666,7 @@ mod tests {
         assert_eq!(rng.peek(), UnifiedRandom::new(54).peek(), "cap");
     }
 
-    /// `Main.cs:13240-13253` — style 0's scale ladder: the Next(20,70)
+    /// `Main.cs:13511-13523` — style 0's scale ladder: the Next(20,70)
     /// overwrite, the j<10 and j<5 bumps.
     #[test]
     fn w4_d54_teleport_style0_scale_ladder() {
@@ -660,7 +675,10 @@ mod tests {
         let mut rng = UnifiedRandom::new(54);
         let mut dust = DustPool::new();
         // 20x20 rect → 80 puffs.
-        teleport_effect(&mut rng, &mut dust, &ctx, &w, (100, 100, 20, 20), 0, 0, 1.0, Vec2::ZERO, 0);
+        teleport_effect(
+            &mut rng, &mut dust, &ctx, &w, (100, 100, 20, 20), 0, 0, 1.0, Vec2::ZERO, 0,
+            &mut |_, _, _, _| {},
+        );
         let mut probe = UnifiedRandom::new(54);
         for j in 0..80 {
             block(&mut probe, 20, 20);
@@ -679,7 +697,7 @@ mod tests {
         assert_eq!(rng.peek(), probe.peek());
     }
 
-    /// `Main.cs:13284-13315` — style 3's full post census: 5 Next(3)
+    /// `Main.cs:13559-13586` — style 3's full post census: 5 Next(3)
     /// damps, 2 Next(3) doubles, the Next(2) overwrite arm (2 more
     /// rolls on a pass), the final ×0.8.
     #[test]
@@ -690,7 +708,10 @@ mod tests {
             let mut rng = UnifiedRandom::new(seed);
             let mut probe = UnifiedRandom::new(seed);
             let mut dust = DustPool::new();
-            teleport_effect(&mut rng, &mut dust, &ctx, &w, (100, 100, 20, 20), 3, 0, 1.0, Vec2::ZERO, 0);
+            teleport_effect(
+                &mut rng, &mut dust, &ctx, &w, (100, 100, 20, 20), 3, 0, 1.0, Vec2::ZERO, 0,
+                &mut |_, _, _, _| {},
+            );
             for _ in 0..50 {
                 block(&mut probe, 20, 20);
                 for _ in 0..5 {
@@ -708,7 +729,7 @@ mod tests {
         }
     }
 
-    /// `Main.cs:13334-13366` — styles 5/7: the dustWater/35 Direct
+    /// `Main.cs:13606-13640` — styles 5/7: the dustWater/35 Direct
     /// puffs (box h+24), the overwrite chain leaves vy=-3.5, vx =
     /// spawn-vx ×1.5 (after the per-type tweak), scale 0.8, alpha 130,
     /// fadeIn 1.2, noGravity.
@@ -720,7 +741,10 @@ mod tests {
             let mut rng = UnifiedRandom::new(54);
             let mut probe = UnifiedRandom::new(54);
             let mut dust = DustPool::new();
-            teleport_effect(&mut rng, &mut dust, &ctx, &w, (100, 100, 20, 20), style, 0, 1.0, Vec2::ZERO, 0);
+            teleport_effect(
+                &mut rng, &mut dust, &ctx, &w, (100, 100, 20, 20), style, 0, 1.0, Vec2::ZERO, 0,
+                &mut |_, _, _, _| {},
+            );
             for _ in 0..count {
                 block(&mut probe, 20, 44);
             }
@@ -744,7 +768,7 @@ mod tests {
         }
     }
 
-    /// `Main.cs:13386-13414` — style 10's per-iteration census: the
+    /// `Main.cs:13658-13688` — style 10's per-iteration census: the
     /// two local NextFloats, the hue NextFloat, the Direct block, the
     /// Next(20,70) scale roll, the 80% push NextFloat, then the
     /// CloneDust block (a 5×5-clamped NewDust of type 267).
@@ -758,6 +782,7 @@ mod tests {
         teleport_effect(
             &mut rng, &mut dust, &ctx, &w, (100, 100, 20, 20), 10, 0, 1.0,
             Vec2::new(300.0, 200.0), 0,
+            &mut |_, _, _, _| {},
         );
         let count = 60;
         for n in 0..count {
@@ -775,7 +800,7 @@ mod tests {
         assert_eq!(rng.peek(), probe.peek());
     }
 
-    /// `Main.cs:13421-13443` — style 11: the Next(4) colour pick FIRST,
+    /// `Main.cs:13694-13717` — style 11: the Next(4) colour pick FIRST,
     /// then the two position NextFloats, then the Perfect block, then
     /// the scale NextFloat. The colour arms pinned.
     #[test]
@@ -785,7 +810,10 @@ mod tests {
         let mut rng = UnifiedRandom::new(54);
         let mut probe = UnifiedRandom::new(54);
         let mut dust = DustPool::new();
-        teleport_effect(&mut rng, &mut dust, &ctx, &w, (100, 100, 20, 20), 11, 0, 1.0, Vec2::ZERO, 0);
+        teleport_effect(
+            &mut rng, &mut dust, &ctx, &w, (100, 100, 20, 20), 11, 0, 1.0, Vec2::ZERO, 0,
+            &mut |_, _, _, _| {},
+        );
         let mut saw = [false; 4];
         for _ in 0..50 {
             let pick = probe.next_max(4);
@@ -804,7 +832,7 @@ mod tests {
         assert!((d.fade_in - 0.5).abs() < 1e-6);
     }
 
-    /// `Main.cs:13450-13459` — style 13: the two position NextFloats,
+    /// `Main.cs:13723-13733` — style 13: the two position NextFloats,
     /// the Next(1,3) scale argument, the 2×2→5-clamped block; the
     /// velocity ×1.75 (×1.5 more on i%3==0), noLightEmittance +
     /// noGravity.
@@ -815,7 +843,10 @@ mod tests {
         let mut rng = UnifiedRandom::new(54);
         let mut probe = UnifiedRandom::new(54);
         let mut dust = DustPool::new();
-        teleport_effect(&mut rng, &mut dust, &ctx, &w, (100, 100, 20, 20), 13, 0, 1.0, Vec2::ZERO, 0);
+        teleport_effect(
+            &mut rng, &mut dust, &ctx, &w, (100, 100, 20, 20), 13, 0, 1.0, Vec2::ZERO, 0,
+            &mut |_, _, _, _| {},
+        );
         for _ in 0..21 {
             probe.next_float();
             probe.next_float();
@@ -827,6 +858,49 @@ mod tests {
         assert_eq!(d.dust_type, 27);
         assert!(d.no_light_emittance && d.no_gravity);
         assert_eq!(d.alpha, 100);
+    }
+
+    /// `Main.cs:13508/13528/13557/13591/13621/13639/13689/13722` — the
+    /// per-style sound cues fire inline through the `play_sound` sink:
+    /// Item6 `(2,6)` for styles 0/3, Item8 `(2,8)` for 1/4/7/10/13,
+    /// `PlaySound(19, .., 0)` for style 5; styles 2 and 11 are silent.
+    /// Every cue rides the integer rect centre.
+    #[test]
+    fn w4_d54_teleport_sounds_match_the_csharp_arms() {
+        let w = World::new("t".into(), 400, 300);
+        let ctx = dust_ctx(&w);
+        let rect = (100, 100, 20, 20);
+        let (cx, cy) = (110.0f32, 110.0f32);
+        for (style, want) in [
+            (0, Some((2, 6))),
+            (1, Some((2, 8))),
+            (2, None),
+            (3, Some((2, 6))),
+            (4, Some((2, 8))),
+            (5, Some((19, 0))),
+            (7, Some((2, 8))),
+            (10, Some((2, 8))),
+            (11, None),
+            (13, Some((2, 8))),
+        ] {
+            let mut rng = UnifiedRandom::new(54);
+            let mut dust = DustPool::new();
+            let mut sounds: Vec<(i32, i32, f32, f32)> = Vec::new();
+            teleport_effect(
+                &mut rng, &mut dust, &ctx, &w, rect, style, 0, 1.0,
+                Vec2::new(300.0, 200.0), 0,
+                &mut |a, b, x, y| sounds.push((a, b, x, y)),
+            );
+            match want {
+                Some((id, st)) => {
+                    assert_eq!(sounds.len(), 1, "style {style} cue count");
+                    assert_eq!((sounds[0].0, sounds[0].1), (id, st), "style {style} cue");
+                    assert!((sounds[0].2 - cx).abs() < 1e-6, "style {style} cue x");
+                    assert!((sounds[0].3 - cy).abs() < 1e-6, "style {style} cue y");
+                }
+                None => assert!(sounds.is_empty(), "style {style} must stay silent"),
+            }
+        }
     }
 
     /// `Main.hslToRgb` byte rounding + the portal colour arms.

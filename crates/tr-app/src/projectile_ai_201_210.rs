@@ -3,7 +3,7 @@
 //! dispatch (`projectile.rs`'s `match data.ai_style`) carried ONLY 210
 //! (`ai_yoyo_shot`, M4-PROJ-4b); 206 landed on the sibling a9 branch
 //! (`8c4fded8`, `forbidden_minion_step` — verify-only here, NOT re-ported);
-//! 207 is the C#'s EMPTY `AI_207_SnappingStone` (`Projectile.cs:37492-37494`)
+//! 207 is the C#'s EMPTY `AI_207_SnappingStone` (`Projectile.cs:38115-38118`)
 //! and NO `SetDefaults` arm ever writes `aiStyle = 207` (the Snapping Stone
 //! accessory's strike effects 1121/1131/1132 carry aiStyle 0 — the accessory
 //! proc itself, `TryMakingSnappingStoneStrike` `:14283-14395`, is the
@@ -11,30 +11,30 @@
 //! MISSING styles: 201, 202, 203, 204, 205, 208, 209.
 //!
 //! C# sources read WHOLE (the golden rule):
-//! - aiStyle 201: `AI_201_ThrownMelee` (`Projectile.cs:39954-39983`) + the
+//! - aiStyle 201: `AI_201_ThrownMelee` (`Projectile.cs:40623-40652`) + the
 //!   `HandleMovement`-201 collision arm (`:19798-19802`: `ai[1] = 1`,
 //!   velocity restored — the bounce-back that arms the fade) + the rows
 //!   1082/1083 (`:10095-10114`).
-//! - aiStyle 202: `AI_202_TorchGodHelper` (`:39912-39952`) + the 1084 row
+//! - aiStyle 202: `AI_202_TorchGodHelper` (`:40581-40622`) + the 1084 row
 //!   (`:10115-10124`) + `TorchID.Dust` (`ID/TorchID.cs:179-184`).
-//! - aiStyle 203: `AI_203_StormLightning` (`:39641-39855`) +
-//!   `AI_203_GetLightningColor`/`GetLightningColor` (`:39857-39878`) +
-//!   `AI_203_TooFar` (`:39880-39883`) + `PackTargetIndex`/`UnpackTargetIndex`
-//!   (`:39885-39910`) + `Colliding`'s 203 arm (`:15863-15877`) +
+//! - aiStyle 203: `AI_203_StormLightning` (`:40308-40525`) +
+//!   `AI_203_GetLightningColor`/`GetLightningColor` (`:40526-40548`) +
+//!   `AI_203_TooFar` (`:40549-40553`) + `PackTargetIndex`/`UnpackTargetIndex`
+//!   (`:40554-40580`) + `Colliding`'s 203 arm (`:15863-15877`) +
 //!   `StormLightningCollisionCheck` (`:16112-16151`) + the `Kill()` bolt
-//!   arms (`:70771-70854`) + the rows 1091/1117/1122 (`:10175-10185`,
+//!   arms (`:71924-72008`) + the rows 1091/1117/1122 (`:10175-10185`,
 //!   `:10427-10449`).
-//! - aiStyle 204: `AI_204_Digtoise` (`:38463-38801`) + `DoPalAppearEffect`
-//!   (`:38803-38837`) + the rows 1098/1123 (`:10241-10250`, `:10504-10513`)
+//! - aiStyle 204: `AI_204_Digtoise` (`:39117-39456`) + `DoPalAppearEffect`
+//!   (`:39457-39492`) + the rows 1098/1123 (`:10241-10250`, `:10504-10513`)
 //!   + `Collision.WalkDownSlope` is NOT this arm's (the 205's); the digtoise
 //!   rides `correctSlopeCollision` (`:20447-20474`).
-//! - aiStyle 205: `AI_205_RemoteControlCar` (`:38076-38461`) + the 1105 row
+//! - aiStyle 205: `AI_205_RemoteControlCar` (`:38715-39116`) + the 1105 row
 //!   (`:10294-10302`) + `Collision.WalkDownSlope` (`Collision.cs:1686-1789`)
 //!   + `Tile.blockType` (`Tile.cs:202-214`) + the `Kill()` 1105 arm
-//!   (`:70855-70901`).
-//! - aiStyle 208: `AI_208_GlacierFangShot` (`:36903-37049`) + the 1115 row
+//!   (`:72009-72062`).
+//! - aiStyle 208: `AI_208_GlacierFangShot` (`:37518-37666`) + the 1115 row
 //!   (`:10401-10412`) + `Colliding`'s 1115 arm (`:15397-15405`).
-//! - aiStyle 209: `AI_209_ChlorophyteClaymoreBladeSlam` (`:69622-69631`) +
+//! - aiStyle 209: `AI_209_ChlorophyteClaymoreBladeSlam` (`:70694-70704`) +
 //!   the 1129 row (`:10580-10596`).
 //!
 //! RNG contract (the `UpdateProjectiles` stream, `Main.cs:17775-17777`):
@@ -52,7 +52,9 @@
 //!   `NextVector2Circular` pair per particle at `num3 >= 0.9`, `:38834`);
 //!   the dig dust's per-particle `Next(3)` scale pick (`:38713`).
 //! - 205: the jump's 2 dust (no explicit draws), the drive dust's two
-//!   `Next(num6)` gates + `NextVector2Circular` pairs (`:38239-38246`),
+//!   `Next(num6)` gates + `NextVector2Circular` pairs (`:38239-38246`)
+//!   plus, per taken puff, the six `NewDust` internals of the type-31
+//!   `NewDustPerfect` body (`:38889`/`:38893`, `Dust.cs:177-197`),
 //!   the landing dust's `NextFloat` gate + `NextVector2CircularEdge`
 //!   (`:38439-38447`).
 //! - 208: the release jitter `NextVector2Circular(1,1)` (`:36968`), the
@@ -95,9 +97,12 @@
 //!   damage hitbox). Ported verbatim in `lightning_generator.rs`; the
 //!   `CalcRotations` draw-angle tail stays the render-only skip.
 //! - `SoundEngine.PlayTrackedLoopedSound` (the 205's engine loop,
-//!   `:38256-38267`/`:38288-38299`): no tracked-loop layer — the
-//!   `localAI[1]`/`localAI[2]` state machine runs, the sound body is the
-//!   skip (the volume/pitch math feeds only the skipped sound).
+//!   `:38904-38917`/`:38938-38951`): UNFOLDED (a07-rc-01-1) — the
+//!   `localAI[0]`/`localAI[1]` engine state feeds
+//!   [`engine_loop_envelope`], and the arm queues the tracked
+//!   `EngineLoop{RCCar}` cue (`ProjTrackedCue`) the pool's tracked-sound
+//!   layer owns; the C#'s `GetActiveSound(localAI[2])` handle dance folds
+//!   into that layer.
 //! - `Main.DroneCameraTracker.Track` (`:38125`), `CheckSectionsInCaseOwner
 //!   IsWatching` (`:38460`), `RemoteClient.CheckSection`/`ActiveSections`
 //!   (`:38497-38505`): MP/camera bookkeeping, no ported layer.
@@ -119,7 +124,7 @@ use crate::projectile::{
     move_towards, npc_center, remap, safe_normalize, wrap_angle, Projectile,
 };
 
-/// `AI_209_ChlorophyteClaymoreBladeSlam` (`Projectile.cs:69622-69631`) —
+/// `AI_209_ChlorophyteClaymoreBladeSlam` (`Projectile.cs:70694-70704`) —
 /// the Chlorophyte Claymore's blade slam (1129). The whole machine: the
 /// box resize from `ai[1]`/`ai[2]` (the swing's reach the shoot path
 /// stamps), the `ai[0]++` age and the >20 kill. ZERO `Main.rand` draws.
@@ -139,7 +144,7 @@ pub(crate) fn ai_claymore_blade_slam(p: &mut Projectile) {
     }
 }
 
-/// `AI_201_ThrownMelee` (`Projectile.cs:39954-39983`) — the thrown melee
+/// `AI_201_ThrownMelee` (`Projectile.cs:40623-40652`) — the thrown melee
 /// weapons (1082 Antlion Claw, 1083 Stylist scissors). The first-tick
 /// random spin, the 15-tick straight flight then the 0.95 X drag + 0.4 Y
 /// gravity; the `ai[1] == 1` return state (armed by the HandleMovement-201
@@ -210,7 +215,7 @@ pub(crate) fn thrown_melee_collision(p: &mut Projectile, world: &World) {
     }
 }
 
-/// `AI_202_TorchGodHelper` (`Projectile.cs:39912-39952`) — the Torch God's
+/// `AI_202_TorchGodHelper` (`Projectile.cs:40581-40622`) — the Torch God's
 /// favour helper (1084): flies to the torch tile `ai[1]`/`ai[2]`, snaps the
 /// torch's frame to the favour style `ai[0]` on arrival and dies. The
 /// 4-dust trail's per-dust `Next(3)` noGravity pick stays on the stream
@@ -275,7 +280,7 @@ pub(crate) fn ai_snapping_stone(_p: &mut Projectile) {
     // `:37492-37494` — `{ }`.
 }
 
-/// `AI_208_GlacierFangShot` (`Projectile.cs:36903-37049`) — the Glacier
+/// `AI_208_GlacierFangShot` (`Projectile.cs:37518-37666`) — the Glacier
 /// Fang's shot (1115): a held-channel charge (the `ai[1] == 0` state) that
 /// hangs off the owner's hand and aims at the cursor, then a release
 /// (`ai[1] = 1`) that scales the damage/knockback/penetration by the charge
@@ -296,9 +301,14 @@ pub(crate) fn ai_glacier_fang_shot(
     owner: Option<(f32, f32)>,
     mut player: Option<&mut crate::player::Player>,
     rng: &mut dyn DropRng,
-) -> Option<i32> {
+) -> (Option<i32>, bool) {
     // `:36906` — the pre-increment charge snapshot (the trail gate reads it).
     let num = p.ai[0];
+    // `:37594` — the release-state `Damage()`: C# calls it inside the
+    // `ai[1] != 1` transition, ahead of `Update`'s per-sub-step `Damage()`
+    // (`:17089`). The pool arm runs it through `damage_pve_boxed` (the AI
+    // cannot reach the NPC slice).
+    let mut release_damage = false;
     // `:36948` — `SetDummyItemTime(slowMagicUseTime)` every charge tick. The
     // pool cannot write the App's swing/item timers from here, so the value
     // rides the return (the dispatch forwards it through the golf
@@ -419,16 +429,17 @@ pub(crate) fn ai_glacier_fang_shot(
             // radius, `Utils.cs:1266-1269`).
             let jitter = next_vector2_circular(rng, 1.0, 1.0);
             p.vel += jitter * (1.0 - num5);
-            // `:36969-36979` — the owner-gated damage/knockback/penetrate
-            // scale + the release Damage(). The Damage() rides the pool's
-            // post-AI walk (the dispatch runs damage_pve every sub-step);
-            // the penetrate is opened to num6 here so the walk lands.
+            // `:37584-37594` — the owner-gated damage/knockback/penetrate
+            // scale + `Damage()` (`:37594`). The pool arm runs the extra
+            // damage once (the release latch), in addition to `Update`'s
+            // per-sub-step `Damage()` at `:17089`.
             if p.owner == 0 {
                 let num6 = remap(num5, 0.0, 1.0, 1.0, 3.0) as i32;
                 p.damage = (p.damage as f32 * remap(num5, 0.0, 1.0, 1.0, 4.0)) as i32;
                 p.knock_back *= remap(num5, 0.0, 1.0, 1.0, 4.0);
                 p.max_penetrate = num6;
                 p.penetrate = num6;
+                release_damage = true;
             }
             // `:36980-36983` — the blocked line to the owner kills the shot.
             let player_center = player
@@ -507,7 +518,7 @@ pub(crate) fn ai_glacier_fang_shot(
             let _ = next_vector2_circular(rng, 4.0, 2.0);
         }
     }
-    dummy_item_time
+    (dummy_item_time, release_damage)
 }
 
 /// `Utils.NextVector2Circular(hw, hh)` (`Utils.cs:1266-1269`):
@@ -520,7 +531,7 @@ fn next_vector2_circular(rng: &mut dyn DropRng, hw: f32, hh: f32) -> Vec2 {
     unit * Vec2::new(hw, hh) * rng.next_float()
 }
 
-/// `Projectile.GetLightningColor(type)` (`Projectile.cs:39862-39878`) — the
+/// `Projectile.GetLightningColor(type)` (`Projectile.cs:40531-40548`) — the
 /// storm-lightning family's colour: 1117 blue (60,120,255), 1122 red
 /// (255,60,60), 1091 green (80,220,80) ONLY under both lightning micro-seeds
 /// (`moreLightning && noLightning`), else the default teal (80,220,220).
@@ -535,13 +546,13 @@ pub(crate) fn get_lightning_color(kind: u16, more_lightning: bool, no_lightning:
     }
 }
 
-/// `AI_203_TooFar` (`Projectile.cs:39880-39883`): the target's centre is
+/// `AI_203_TooFar` (`Projectile.cs:40549-40553`): the target's centre is
 /// more than 600 px from the bolt's centre.
 fn storm_lightning_too_far(center: Vec2, target_center: Vec2) -> bool {
     center.distance(target_center) > 600.0
 }
 
-/// `Projectile.PackTargetIndex` (`Projectile.cs:39885-39896`): the NPC target
+/// `Projectile.PackTargetIndex` (`Projectile.cs:40554-40566`): the NPC target
 /// rides as-is, the player index as `-2 - playerIndex`, none as -1. The C#'s
 /// value is `NPC.whoAmI` (the fixed array slot); the port stores the stable
 /// [`Npc::uid`] instead — its NPC vec compacts, so the Vec index is not a
@@ -556,7 +567,7 @@ fn pack_target_index(npc_index: i32, player_index: i32) -> f32 {
     -1.0
 }
 
-/// `Projectile.UnpackTargetIndex` (`Projectile.cs:39898-39910`): `ai[0] >= 0`
+/// `Projectile.UnpackTargetIndex` (`Projectile.cs:40567-40580`): `ai[0] >= 0`
 /// is an NPC uid (the C#'s `whoAmI`), `<= -2` is `-ai[0] - 2` as a player
 /// index, else none.
 fn unpack_target_index(ai_value: f32) -> (i32, i32) {
@@ -571,7 +582,7 @@ fn unpack_target_index(ai_value: f32) -> (i32, i32) {
     (npc_index, player_index)
 }
 
-/// `AI_203_StormLightning` (`Projectile.cs:39641-39855`) — the storm
+/// `AI_203_StormLightning` (`Projectile.cs:40308-40525`) — the storm
 /// lightning (1091 trap, 1117 Lightning Strike weapon, 1122 Arc Surge).
 /// The bolt locks a target (NPC or player) packed in `ai[0]`, flies its
 /// centre toward the target at 32 px/tick and dies at the age cap (240, or
@@ -581,7 +592,7 @@ fn unpack_target_index(ai_value: f32) -> (i32, i32) {
 ///
 /// The single-player port maps `Main.player[0]` to the local player; the
 /// 255-player scan folds to that one slot (the empress precedent). The
-/// `Kill()` bolt-path damage (`:70771-70854`) rides the pool's death hook
+/// `Kill()` bolt-path damage (`:71924-72008`) rides the pool's death hook
 /// ([`storm_lightning_kill`]) — the `LightningGenerator`/`MultiPointHitbox`
 /// are ported for real (W4-d21 folds 3+4, `lightning_generator.rs`).
 pub(crate) fn ai_storm_lightning(
@@ -707,7 +718,7 @@ pub(crate) fn ai_storm_lightning(
             target_center = Vec2::from(pl.center());
         }
     }
-    // `:39740-39773` — the 1117's no-target cursor steer (owner only): the
+    // `:40407-40422` — the 1117's no-target cursor steer (owner only): the
     // velocity points at the cursor, clamped to 16, zeroed into a solid
     // tile. The dust pair is the skip (no explicit draws — NewDustPerfect).
     if p.kind == 1117 && npc_index == -1 && player_index == -1 && p.owner == 0 {
@@ -717,8 +728,7 @@ pub(crate) fn ai_storm_lightning(
                 v *= 16.0 / v.length();
             }
             let probe = center + v;
-            let tx = (probe.x / 16.0) as i32;
-            let ty = (probe.y / 16.0) as i32;
+            let (tx, ty) = tile_of(probe);
             if solid_tile_no_platforms(world, tx, ty) {
                 v = Vec2::ZERO;
             }
@@ -825,6 +835,15 @@ pub(crate) fn closest_point_in_rect(point: Vec2, rect_pos: Vec2, w: f32, h: f32)
     )
 }
 
+/// `Utils.ToTileCoordinates` (`Utils.cs:1891-1894`):
+/// `((int)vec.X >> 4, (int)vec.Y >> 4)` — the arithmetic shift floors a
+/// negative coordinate, while `(v / 16.0) as i32` truncates toward zero
+/// (`a07-s201-02-4`).
+#[inline]
+fn tile_of(v: Vec2) -> (i32, i32) {
+    ((v.x as i32) >> 4, (v.y as i32) >> 4)
+}
+
 /// `WorldGen.SolidTileNoPlatforms` (`WorldGen.cs:70196-70218`): an
 /// out-of-world / missing tile reads solid; an active, non-platform,
 /// solid-or-solidTop, non-actuated tile reads solid.
@@ -858,13 +877,18 @@ fn block_type(t: &tr_core::tile::Tile) -> u8 {
     }
 }
 
-/// `AI_205_RemoteControlCar` (`Projectile.cs:38076-38461`) — the RC car
+/// `AI_205_RemoteControlCar` (`Projectile.cs:38715-39116`) — the RC car
 /// (1105): the owner's input bits pack into `ai[0]`, the car drives on the
 /// ground (the slope-tilt + the left/right accel + the jump) or flies on a
 /// wall (the up/down thrust + the left/right turn) while the "fly" bit is
 /// set. The `localAI[0]` fly-time counter, the `localAI[1]` engine-speed
 /// lerp and the `localAI[2]` tracked-sound slot are the state; the sound
-/// bodies are the skip (no tracked-loop layer, ANALYSIS).
+/// rides the tracked `EngineLoop{RCCar}` cue (a07-rc-01-1,
+/// [`engine_loop_envelope`]), not the C#'s inline handle dance.
+///
+/// Dust: the wall exhaust's type-31 pair stays a skipped BODY, but each
+/// taken puff spends its six `NewDust` internals on this stream
+/// (`Dust.cs:177-197`).
 ///
 /// The single-player port folds `Main.myPlayer == owner` to `owner == 0`;
 /// `gravDir == -1` is unreachable (upright-only). The input bits read the
@@ -956,17 +980,17 @@ pub(crate) fn ai_remote_control_car(
     let flag9 = bits & (1 << 4) != 0; // jump
     let flag10 = bits & (1 << 5) != 0; // fly
     let flag11 = flag5 | flag6 | flag7 | flag8; // any direction
-    // `:38141-38145` — the fly-time counter.
+    // `:38788-38794` — the fly-time counter and the wall probes
+    // (`oldPosition`/`Center` + half-size, `ToTileCoordinates`).
     p.local_ai[0] += 1.0;
     if !flag7 && !flag8 {
         p.local_ai[0] = 0.0;
     }
-    // `:38146-38148` — the wall probes (oldPosition + centre).
+    // `:38793-38794` — the wall probes (oldPosition + centre).
     let old_center = p.old_position + Vec2::new(p.w * 0.5, p.h * 0.5);
     let center = Vec2::new(p.pos.x + p.w * 0.5, p.pos.y + p.h * 0.5);
     let wall_at = |v: Vec2| -> bool {
-        let tx = (v.x / 16.0) as i32;
-        let ty = (v.y / 16.0) as i32;
+        let (tx, ty) = tile_of(v);
         world.tile(tx, ty).is_some_and(|t| t.wall > 0)
     };
     let flag12 = wall_at(old_center) & flag10;
@@ -1015,17 +1039,39 @@ pub(crate) fn ai_remote_control_car(
             0
         };
         if num6 != 0 {
-            if rng.next_range(0, num6) == 0 {
-                let _ = next_vector2_circular(rng, 0.3, 0.3);
-            }
-            if rng.next_range(0, num6) == 0 {
-                let _ = next_vector2_circular(rng, 0.3, 0.3);
+            // a07-rc-01-1 — each taken puff is a type-31
+            // `Dust.NewDustPerfect(Center + ..., 31, ..., 127)`
+            // (`:38889` / `:38893`): the BODY stays the skip, but its
+            // `NewDust(Position, 0, 0, ...)` spends six internals on this
+            // stream (`Dust.cs:177-197`): position `Next(1)`×2, velocity
+            // `Next(-20,21)`×2, frame `Next(3)`, scale `Next(-20,21)`.
+            for _ in 0..2 {
+                if rng.next_range(0, num6) == 0 {
+                    let _ = next_vector2_circular(rng, 0.3, 0.3);
+                    let _ = rng.next_range(0, 1); // position X (`Dust.cs:177`)
+                    let _ = rng.next_range(0, 1); // position Y (`Dust.cs:178`)
+                    let _ = rng.next_range(-20, 21); // velocity X (`Dust.cs:179`)
+                    let _ = rng.next_range(-20, 21); // velocity Y (`Dust.cs:180`)
+                    let _ = rng.next_range(0, 3); // frame Y (`Dust.cs:182`)
+                    let _ = rng.next_range(-20, 21); // scale (`Dust.cs:197`)
+                }
             }
         }
-        // `:38248-38267` — the engine-speed lerp + the tracked sound (the
-        // sound body is the skip; the localAI[1] state stays).
+        // `:38248-38267` — the engine-speed lerp + the tracked loop.
         let num9 = if flag11 { 100.0 } else { 0.0 };
         p.local_ai[1] = math_helper_lerp(p.local_ai[1], num9, 0.2);
+        // a07-rc-01-1 — `:38248-38267`: the `SoundID.RCCar` engine loop.
+        // The C# `PlayTrackedLoopedSound(SoundID.RCCar, Center, tracker)`
+        // (`:38908` here, `:38942` in the ground arm) stores the handle in
+        // `localAI[2]` and follows it; the port queues the tracked
+        // `EngineLoop{RCCar}` cue and the pool's tracked-sound layer
+        // (W4-d80) owns the ensure/follow. ZERO gameplay draws.
+        let (vol, pitch) = engine_loop_envelope(p.local_ai[0], p.local_ai[1]);
+        p.wants_tracked = Some(crate::projectile::ProjTrackedCue::EngineLoop {
+            style: "RCCar",
+            vol,
+            pitch,
+        });
         // `:38268-38271` — the zero-Y nudge.
         if p.vel.y == 0.0 {
             p.vel.y = 0.0001;
@@ -1034,7 +1080,7 @@ pub(crate) fn ai_remote_control_car(
     // `:38273-38452` — the ground branch.
     if flag14 {
         let flag17 = p.vel.y == 0.0; // on the ground
-        // `:38275-38299` — the engine-speed lerp + the tracked sound (skip).
+        // `:38275-38299` — the engine-speed lerp + the tracked loop.
         let num12 = if flag11 {
             if flag17 {
                 100.0
@@ -1045,15 +1091,26 @@ pub(crate) fn ai_remote_control_car(
             0.0
         };
         p.local_ai[1] = math_helper_lerp(p.local_ai[1], num12, 0.2);
-        // `:38300-38344` — the ground tilt / air turn.
+        // a07-rc-01-1 — `:38286-38299`: the same `SoundID.RCCar` engine
+        // loop as the wall arm, off this arm's volume/pitch envelope
+        // (`PlayTrackedLoopedSound`, `:38942`). ZERO gameplay draws.
+        let (vol, pitch) = engine_loop_envelope(p.local_ai[0], p.local_ai[1]);
+        p.wants_tracked = Some(crate::projectile::ProjTrackedCue::EngineLoop {
+            style: "RCCar",
+            vol,
+            pitch,
+        });
+        // `:38953-38957` — the ground tilt / air turn.
         let mut num15 = 0.3f32;
         if flag17 {
-            // `:38303-38314` — the slope tilt from the two foot probes.
+            // `:38956-38957` — the slope tilt from the two foot probes.
             let mut value3 = 0.0f32;
             let foot_l = p.pos + Vec2::new(0.0, p.h + 0.02);
             let foot_r = p.pos + Vec2::new(p.w, p.h + 0.02);
-            let tl = world.tile((foot_l.x / 16.0) as i32, (foot_l.y / 16.0) as i32);
-            let tr = world.tile((foot_r.x / 16.0) as i32, (foot_r.y / 16.0) as i32);
+            let (flx, fly) = tile_of(foot_l);
+            let (frx, fry) = tile_of(foot_r);
+            let tl = world.tile(flx, fly);
+            let tr = world.tile(frx, fry);
             if tl.is_some_and(|t| block_type(t) == 2) {
                 value3 = std::f32::consts::FRAC_PI_4;
             }
@@ -1062,14 +1119,17 @@ pub(crate) fn ai_remote_control_car(
             }
             p.rot = math_helper_lerp(wrap_angle(p.rot), value3, 0.3);
             p.vel.x *= 0.97;
-            // `:38316-38332` — the facing from the input.
-            let num16 = if flag5 {
-                -1
-            } else if flag6 {
-                1
-            } else {
-                0
-            };
+            // `:38316-38332` — the facing from the input: the C# runs two
+            // INDEPENDENT ifs (`if (flag5) num16 = -1;` then
+            // `if (flag6) num16 = 1;`, `Projectile.cs:38968-38976`), so
+            // holding both keys faces RIGHT (a07-rc-01-2).
+            let mut num16 = 0;
+            if flag5 {
+                num16 = -1;
+            }
+            if flag6 {
+                num16 = 1;
+            }
             if num16 != 0 {
                 if p.sprite_direction != num16 {
                     p.local_ai[1] = 0.0;
@@ -1213,6 +1273,19 @@ fn math_helper_lerp(value1: f32, value2: f32, amount: f32) -> f32 {
     value1 + (value2 - value1) * amount
 }
 
+/// The 205's engine-loop envelope (`Projectile.cs:38902-38903` /
+/// `:38936-38937`, a07-rc-01-1): the fly-start ramp
+/// `num10 = Remap(localAI[0],0,5,0,1) * Remap(localAI[0],5,15,1,0)`, then
+/// `vol = Clamp(Max(Remap(localAI[1],0,100,0,25), num10*12), 0, 100)` and
+/// `pitch = Clamp(Remap(localAI[1],0,100,-1,1) + num10, -1, 1)` — the
+/// volume/pitch the C# feeds the tracked `SoundID.RCCar` loop. Draw-free.
+fn engine_loop_envelope(lai0: f32, lai1: f32) -> (f32, f32) {
+    let num = remap(lai0, 0.0, 5.0, 0.0, 1.0) * remap(lai0, 5.0, 15.0, 1.0, 0.0);
+    let vol = remap(lai1, 0.0, 100.0, 0.0, 25.0).max(num * 12.0).clamp(0.0, 100.0);
+    let pitch = (remap(lai1, 0.0, 100.0, -1.0, 1.0) + num).clamp(-1.0, 1.0);
+    (vol, pitch)
+}
+
 /// `Utils.NextVector2CircularEdge(hw, hh)` (`Utils.cs:1271-1274`):
 /// `NextVector2Unit() * (hw, hh)` — ONE float (the unit angle), no radius.
 fn next_vector2_circular_edge(rng: &mut dyn DropRng, hw: f32, hh: f32) -> Vec2 {
@@ -1326,7 +1399,7 @@ fn walk_down_slope(
     (position, vel)
 }
 
-/// `AI_204_Digtoise` (`Projectile.cs:38463-38801`) — the Digtoise / Trusty
+/// `AI_204_Digtoise` (`Projectile.cs:39117-39456`) — the Digtoise / Trusty
 /// Digtoise (1098/1123): the mining turtle pet. The `ai[0]` states: 0 the
 /// idle appear (180 ticks), 1 the dig-down, 2/3 the dig-left/right, 4 the
 /// walk, 5 the petted joy (W4-d21 fold 2 — LIVE: `player.petting` landed).
@@ -1348,10 +1421,9 @@ pub(crate) fn ai_digtoise(
     rng: &mut dyn DropRng,
 ) -> Vec<(i32, i32)> {
     let mut digs = Vec::new();
-    // `:38465-38469` — the out-of-world kill (20-tile fluff).
+    // `:39119` — the out-of-world kill (20-tile fluff).
     let center = Vec2::new(p.pos.x + p.w * 0.5, p.pos.y + p.h * 0.5);
-    let cx = (center.x / 16.0) as i32;
-    let cy = (center.y / 16.0) as i32;
+    let (cx, cy) = tile_of(center);
     if !in_world_fluff(world, cx, cy, 20) {
         p.kill_time_left = p.time_left;
         p.active = false;
@@ -1394,12 +1466,12 @@ pub(crate) fn ai_digtoise(
     // netUpdate = true`: the 60-tick net cadence is NOT ported (single-player
     // only, no field here); the dispatch's 204 arm does not set `net_update`
     // either. Recorded as a net-only divergence, not a false wiring claim.
-    // `:38492-38507` — the section-load probe (the MP skip; the single-
+    // `:39146` — the section-load probe (the MP skip; the single-
     // player IsTileLoaded folds true, so no velocity zero).
     let point = {
         let bottom = Vec2::new(p.pos.x + p.w * 0.5, p.pos.y + p.h);
         let probe = bottom + Vec2::new(0.0, -15.0);
-        ((probe.x / 16.0) as i32, (probe.y / 16.0) as i32)
+        tile_of(probe)
     };
     // `:38508-38526` — the petting joy (W4-d21 fold 2, LIVE). The owner
     // is petting THIS slot: face the player, enter state 5, reset the
@@ -1520,12 +1592,12 @@ pub(crate) fn ai_digtoise(
             p.vel.x = if p.vel.x >= 0.0 { num5 } else { -num5 };
         }
     }
-    // `:38619-38632` — the edge probe: no solid ahead → walk state.
+    // `:39273-39278` — the edge probe: no solid ahead → walk state.
     if num2 != 0 && p.ai[1] > num4 {
         let bottom = Vec2::new(p.pos.x + p.w * 0.5, p.pos.y + p.h);
         let probe = bottom
             + Vec2::new((p.w * num2 as f32) / 2.0 + (num2 * 2) as f32, 2.0);
-        let point2 = ((probe.x / 16.0) as i32, (probe.y / 16.0) as i32);
+        let point2 = tile_of(probe);
         let point3 = (point2.0 + num2, point2.1);
         let point4 = (point2.0 + num2, point2.1);
         if !solid_tile3(world, point2.0, point2.1)
@@ -1679,7 +1751,7 @@ fn solid_tile3(world: &World, x: i32, y: i32) -> bool {
     })
 }
 
-/// `DoPalAppearEffect` (`Projectile.cs:38803-38837`): the alpha fade-in
+/// `DoPalAppearEffect` (`Projectile.cs:39457-39492`): the alpha fade-in
 /// (−15/tick, floor 0) + the Hermite-arc dust trail (the dust bodies are the
 /// skip; the per-particle `NextVector2Circular(3,3)` at `num3 >= 0.9` stays).
 fn do_pal_appear_effect(p: &mut Projectile, _master: &crate::player::Player, rng: &mut dyn DropRng) {
@@ -1710,8 +1782,8 @@ fn do_pal_appear_effect(p: &mut Projectile, _master: &crate::player::Player, rng
     }
 }
 
-/// `Kill()`'s storm-lightning bolt arms (`Projectile.cs:70771-70854`) —
-/// the 1122 Arc Surge (`:70771-70798`) and the 1091/1117 (`:70799-70854`).
+/// `Kill()`'s storm-lightning bolt arms (`Projectile.cs:71924-72008`) —
+/// the 1122 Arc Surge (`:71924-71951`) and the 1091/1117 (`:71952-72008`).
 /// W4-d21 folds 3+4 UNFOLDED: the `LightningGenerator` bolt path is
 /// generated for real ([`crate::lightning_generator`]) and its positions
 /// ride out as the `MultiPointHitbox` the pool's boxed `Damage()` reads
@@ -1758,10 +1830,10 @@ pub(crate) fn storm_lightning_kill(
         // so the reset is the caller's local-chain clear (no field).
         return (MultiPointHitbox::new((16, 16), bolt.positions), spawns);
     }
-    // `:70813-70835` — the 1091/1117 bolt: StormLightning vs
+    // `:71971-71982` — the 1091/1117 bolt: StormLightning vs
     // LightningStrikeWeapon, the tile truncation re-centers the projectile
-    // (`flag6 = !collidedWithTile`; a collided bolt moves `base.Center` to
-    // its LAST position, `:70819-70823`), then localAI[0] = 1 (no tile hit)
+    // (`flag8 = !bolt.collidedWithTile`; a collided bolt moves `Center` to
+    // its LAST position, `:71973-71976`), then localAI[0] = 1 (no tile hit)
     // / 2 (tile hit) / 3 (the centre tile carries liquid).
     let generator = if p.kind == 1117 {
         LightningGenerator::lightning_strike_weapon()
@@ -1771,13 +1843,12 @@ pub(crate) fn storm_lightning_kill(
     let bolt = generator.generate_main_bolt_path(p.ai[2] as u32, center, None, world);
     let flag6 = !bolt.collided_with_tile;
     if !flag6 {
-        // `:70822` — the re-centre on the bolt's last position.
+        // `:71975` — the re-centre on the bolt's last position.
         let last = *bolt.positions.last().expect("the bolt has >= 1 position");
         p.pos = last - Vec2::new(p.w * 0.5, p.h * 0.5);
     }
     let center = Vec2::new(p.pos.x + p.w * 0.5, p.pos.y + p.h * 0.5);
-    let tx = (center.x / 16.0) as i32;
-    let ty = (center.y / 16.0) as i32;
+    let (tx, ty) = tile_of(center);
     let tile = world.tile(tx, ty);
     let liquid = tile.is_some_and(|t| t.liquid != 0);
     p.local_ai[0] = if liquid {
@@ -1788,17 +1859,17 @@ pub(crate) fn storm_lightning_kill(
         2.0
     };
     if liquid {
-        // `:70829` — SpawnLightningLiquidElectrificationParticles
-        // (`:78535-78559`): the 39 radial PlotLine walks; every liquid
+        // `:71982` — SpawnLightningLiquidElectrificationParticles
+        // (`:80284-80310`): the 39 radial PlotLine walks; every liquid
         // cell plots `Next(4)` (the particle/light bodies are the skip,
         // the draw stays — the G3 explicit-gate rule).
         spawn_lightning_liquid_electrification_draws(p, world, rng);
     }
     p.max_penetrate = -1;
     p.penetrate = -1;
-    // `:70836-70839` — the 1117's liquid self-hurt rides the pool's
+    // `:71989-71992` — the 1117's liquid self-hurt rides the pool's
     // SelfHurtPlayers seam (the caller reads localAI[0] == 3).
-    // `:70841-70853` — the leafy-tree-top greek-fire spawn (NOT the
+    // `:71999-72007` — the leafy-tree-top greek-fire spawn (NOT the
     // 1117): Next(2,6) fires, each NextVector2Circular(5,3) + Next(3).
     let flag7 = p.kind != 1117;
     if flag7 && p.owner == 0 && tile.is_some_and(is_tile_a_leafy_tree_top) {
@@ -1812,7 +1883,7 @@ pub(crate) fn storm_lightning_kill(
     (MultiPointHitbox::new((16, 16), bolt.positions), spawns)
 }
 
-/// `SpawnLightningLiquidElectrificationParticles` (`Projectile.cs:78535-
+/// `SpawnLightningLiquidElectrificationParticles` (`Projectile.cs:80284-
 /// 78559`): 39 radial `Utils.PlotLine` walks (i = 1..39, the endpoint at
 /// `centre + UnitX.RotatedBy(PI * i / 20) * 500`); each plotted cell that
 /// is in-world AND carries liquid rolls `Next(4)` (the particle request +
@@ -1951,14 +2022,17 @@ pub(crate) fn glacier_fang_kill_draws(p: &Projectile, rng: &mut dyn DropRng) {
     }
 }
 
-/// `Kill()`'s RC-car explosion arm (`Projectile.cs:70855-70901`) — the 1105
-/// (and the 1020 Terrarian-style car, unrowed). The Item62 cue + the dust
-/// bursts are the skip; the 4-corner gore loop's explicit draws stay:
+/// `Kill()`'s RC-car explosion arm (`Projectile.cs:72009-72062`) — the 1105
+/// and the 1020 Jim's Drone (both rows are served: `type == 1020 ||
+/// type == 1105`). The Item62 cue + the dust bursts are the skip; the
+/// 4-corner gore loop's explicit draws stay:
 /// each corner rolls `Next(5)`; the taken branch rolls `Next(61,64)` (the
 /// gore type) + the `NewGore` kicks `Next(10,31)`/`Next(-20,21)`
 /// (`Gore.cs:1327-1328`).
 pub(crate) fn remote_control_car_kill_draws(p: &Projectile, rng: &mut dyn DropRng) {
-    if p.kind != 1105 {
+    // `Projectile.cs:72009` — the arm serves BOTH kinds (`type == 1020 ||
+    // type == 1105`); the 4-corner gore loop at `:72046-72061` is shared.
+    if !matches!(p.kind, 1020 | 1105) {
         return;
     }
     // `:70865-70887` — the Item62 cue + the 15/5/3 dust bursts (no explicit
@@ -2066,7 +2140,7 @@ mod tests {
             ai_claymore_blade_slam(&mut p);
         }
         assert_eq!(p.ai[0], 21.0);
-        assert!(!p.active, ":69627-69630");
+        assert!(!p.active, ":70699-70702");
         assert_eq!(p.time_left, 0);
     }
 
@@ -2080,8 +2154,8 @@ mod tests {
         let mut rng = FastRandom::new(7);
         // Tick 1: the spin latch + the rotation += 0.45, ai[0] → 1.
         ai_thrown_melee(&mut p, &mut rng);
-        assert_eq!(p.local_ai[0], 1.0, ":39959");
-        assert_eq!(p.ai[0], 1.0, ":39971");
+        assert_eq!(p.local_ai[0], 1.0, ":40628");
+        assert_eq!(p.ai[0], 1.0, ":40640");
         // The spin: rot = NextFloat*2π + 0.45 (the latch set it first).
         // 15 more ticks: ai[0] reaches 16, still flying (no drag yet at 15).
         for _ in 0..15 {
@@ -2091,15 +2165,15 @@ mod tests {
         // Tick 17: ai[0] > 15 → the drag + gravity, ai[0] stays 16.
         let vx_before = p.vel.x;
         ai_thrown_melee(&mut p, &mut rng);
-        assert!((p.vel.x - vx_before * 0.95).abs() < 1e-5, ":39966");
+        assert!((p.vel.x - vx_before * 0.95).abs() < 1e-5, ":40635");
         assert_eq!(p.ai[0], 16.0, "the count freezes past 15");
         // The return state: ai[1] = 1 → the fade.
         p.ai[1] = 1.0;
         p.alpha = 250;
         ai_thrown_melee(&mut p, &mut rng);
-        assert!(!p.tile_collide && p.damage == 0, ":39975-39976");
-        assert_eq!(p.alpha, 257, ":39978");
-        assert!(!p.active, ":39979-39982");
+        assert!(!p.tile_collide && p.damage == 0, ":40644-40645");
+        assert_eq!(p.alpha, 257, ":40647");
+        assert!(!p.active, ":40648-40651");
     }
 
     /// AI_202: the torch-tile seek + reframe + kill on arrival.
@@ -2174,6 +2248,13 @@ mod tests {
         assert_eq!(p.ai[0], 2.0, ":38102");
         assert!(p.active);
         assert_eq!(p.time_left, 2, ":38459");
+        // a07-rc-01-1 — the ground arm queues the tracked `SoundID.RCCar`
+        // engine loop (`PlayTrackedLoopedSound`, `:38942`); the pool's
+        // tracked layer owns the ensure/follow.
+        assert!(matches!(
+            p.wants_tracked,
+            Some(crate::projectile::ProjTrackedCue::EngineLoop { style: "RCCar", .. })
+        ));
     }
 
     /// AI_205: the space-height kill + the wrong-item kill.

@@ -29,8 +29,9 @@
 //! `:58660-58672`) is ported through `Utils.DrawRectangle`/`DrawLine`
 //! (`Utils.cs:2619-2625`/`:2689-2702`); the port has no placeable 423 yet
 //! but `.wld` worlds carry them (`tile_entities.rs` knows the sensor).
-//! `Player.CanShowWireStuffHere` keeps the pre-Golem wall-87 guard
-//! (`Player.cs:46946-46961`) — it gates ONLY the wire colours (`:58266`);
+//! `Player.CanShowWireStuffHere` keeps the pre-Golem temple guard — the
+//! dual-dungeons temple-wall-style veto then wall 87 (`Player.cs:47439-47458`)
+//! — it gates ONLY the wire colours (`:58266`);
 //! the actuator plate (`:58643`) and the 423 collection (`:58660`) sit
 //! outside it and draw inside the temple too. The per-colour strip
 //! side-claims use the port's unified `claimed` walk; the red arm claims its
@@ -440,16 +441,32 @@ pub(crate) fn draw_wires(
     }
 }
 
-/// `Player.CanShowWireStuffHere` (`Player.cs:46946-46961`): the temple's
-/// wall 87 hides the wires until Golem falls (`world.downed_golem`). The
-/// dual-dungeons temple-wall style check (`Main.dualDungeonsSeed`) has no
-/// ported seed.
+/// `Player.CanShowWireStuffHere` (`Player.cs:47439-47458`): the temple's walls
+/// hide the wire colours until Golem falls (`world.downed_golem`). Inside the
+/// `!downedGolemBoss` block the dual-dungeons veto runs FIRST (`:47448-47451`):
+/// in a dual-dungeons world every temple-wall-style cell below the surface
+/// (`Temple.WallIsInStyle(tile.wall, includeWindows: true)`) is treated like
+/// wall 87. The plain `wall == 87` test follows (`:47452-47455`).
 fn can_show_wire_stuff_here(world: &World, x: i32, y: i32) -> bool {
     let Some(t) = world.tile(x, y) else {
         return false;
     };
-    if !world.downed_golem && t.wall == 87 {
-        return false;
+    if !world.downed_golem {
+        // `Player.cs:47448-47451`: `Main.dualDungeonsSeed && (double)y >
+        // Main.worldSurface && DungeonGenerationStyles.Temple.WallIsInStyle(
+        // tile.wall, includeWindows: true)` — a later-version arm the port
+        // now carries (1.4.6.2 is the reference).
+        if world
+            .micro_seeds
+            .contains(tr_core::seeds::MicroSeedFlags::DUAL_DUNGEONS)
+            && f64::from(y) > world.world_surface
+            && tr_core::worldgen::dungeon_styles::wall_is_temple_style(t.wall)
+        {
+            return false;
+        }
+        if t.wall == 87 {
+            return false;
+        }
     }
     true
 }
@@ -524,8 +541,12 @@ fn draw_line(
     width: f32,
 ) {
     let uv = r.white_uv();
+    // `push_sprite_origin_rot` takes the PRE-rotation top-left, not the XNA
+    // anchor (`sprite.rs:1503-1509`): pass `position - origin` and keep the
+    // pivoted origin so the segment lands where `SpriteBatch.Draw` puts it.
+    let origin = 8.0 * width / 16.0;
     for (pos, size, rot, color) in line_segments(start, end, color_start, color_end, width) {
-        r.push_sprite_origin_rot(pos, size, uv, color, rot, [0.0, 8.0 * width / 16.0]);
+        r.push_sprite_origin_rot([pos[0], pos[1] - origin], size, uv, color, rot, [0.0, origin]);
     }
 }
 
@@ -725,9 +746,11 @@ mod tests {
         assert_eq!(junction_offset(&t), 0.0, "inactive tiles keep column 0");
     }
 
-    /// `Player.CanShowWireStuffHere` (`Player.cs:46946-46961`): wall 87
-    /// hides the wire colours until Golem falls; the actuator plate and the
-    /// 423 rect sit OUTSIDE the guard (`Main.cs:58643`/`:58660` vs `:58266`).
+    /// `Player.CanShowWireStuffHere` (`Player.cs:47439-47458`): wall 87
+    /// hides the wire colours until Golem falls, and in a dual-dungeons world
+    /// the temple-wall style veto (87/92/42/24) runs before it; the actuator
+    /// plate and the 423 rect sit OUTSIDE the guard (`Main.cs:58643`/`:58660`
+    /// vs `:58266`).
     #[test]
     fn the_temple_wall_gates_only_the_wire_colours() {
         use tr_core::tile::FLAG_ACTIVE;
@@ -749,6 +772,38 @@ mod tests {
         assert!(!can_show_wire_stuff_here(&world, 3, 3));
         let t = world.tile(3, 3).unwrap();
         assert!(t.active() && t.kind == 423 && t.frame_y == 36);
+    }
+
+    /// `Player.cs:47448-47451`: in a dual-dungeons world the temple-wall
+    /// style veto (`Temple.WallIsInStyle(wall, includeWindows: true)`, so the
+    /// glass 92 counts too) hides the wires below the surface, and runs
+    /// before the plain `wall == 87` test.
+    #[test]
+    fn the_dual_dungeons_temple_style_veto_runs_before_the_wall_87_test() {
+        use tr_core::seeds::MicroSeedFlags;
+        let mut world = World::new("g81-dual".into(), 8, 8);
+        world.world_surface = 1.0;
+        world.micro_seeds.insert(MicroSeedFlags::DUAL_DUNGEONS);
+        // 92 is temple window glass, not the 87 brick: only the dual-dungeons
+        // arm can hide this cell.
+        world.tile_mut(2, 2).unwrap().wall = 92;
+        assert!(
+            !can_show_wire_stuff_here(&world, 2, 2),
+            "dual dungeons, temple style below the surface"
+        );
+        // The surface line itself is not below the surface.
+        world.tile_mut(2, 1).unwrap().wall = 92;
+        assert!(can_show_wire_stuff_here(&world, 2, 1), "above worldSurface");
+        // A non-temple wall stays visible even below the surface.
+        world.tile_mut(3, 3).unwrap().wall = 4;
+        assert!(can_show_wire_stuff_here(&world, 3, 3), "non-temple wall");
+        // Without the seed the same cell is visible again.
+        world.micro_seeds = MicroSeedFlags::default();
+        assert!(can_show_wire_stuff_here(&world, 2, 2), "classic world");
+        // Golem falling lifts the veto as well.
+        world.micro_seeds.insert(MicroSeedFlags::DUAL_DUNGEONS);
+        world.downed_golem = true;
+        assert!(can_show_wire_stuff_here(&world, 2, 2), "post-Golem opens");
     }
 
     /// The strip table maps the C#'s draw order (up/down/right/left,

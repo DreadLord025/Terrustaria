@@ -1,30 +1,57 @@
 //! The Sand Elemental (541) — `NPC.AI()`'s `else if (this.aiStyle == 102)`
-//! arm (`NPC.cs:40147-40542`), the 541-only machine. W4-c40, CODE-ONLY
+//! arm (`NPC.cs:40588-40977`), the 541-only machine. a04-s042-11: the
+//! pre-audit arm anchor `:40147-40542` was 441 lines low, so every inline
+//! `:4xxxx` cite below now carries the re-based (`+441`) line — the
+//! section heads and the single-line anchors were spot-verified against
+//! the decompile; the FindFrame group is re-cited to its true
+//! `:70649-70687`. W4-c40, CODE-ONLY
 //! MODE (no compiler invoked; the witness tests below are written, not
 //! run).
+//!
+//! **RETIREMENT PENDING (a04-s049-4)**: this module is the dead duplicate
+//! of the live arm — `npc_ai_style102::style102_step` is dispatched from
+//! `npc.rs:9082` (`102 => self.axis_style102`, called at `:14890`) via
+//! `Npc::axis_style102` (`npc.rs:14865`);
+//! nothing calls [`sand_elemental_step`] or [`sand_elemental_find_frame`]
+//! outside this file's own witnesses (grep over `crates/` — the only
+//! cross-file use is `npc_ai_style102.rs:118`'s
+//! `use crate::npc_ai_sand_elemental::catmull_rom`). The deletion cannot
+//! land from this file: `anchors.txt:1117` pins the `sand_elemental_step`
+//! marker for this path and `crates/tr-core/build.rs:60` fails the build
+//! when a marker disappears, and `docs/ANALYSIS.md:62656-62768` still
+//! documents the machine. Flip those two first, then delete the two fns,
+//! their `#[cfg(test)]` witnesses and the machine-only helpers
+//! (`SandElemental*`, `SandnadoSpawn`, `random_vector2`,
+//! `sandnado_column_ok`, the probe helpers), keeping `catmull_rom` as the
+//! shared helper (`NPC.cs:40726-40727`).
 //!
 //! ## Census
 //!
 //! The aiStyle-102 family has exactly ONE vanilla member: the Sand
 //! Elemental 541 (`NPCID.SandElemental`, `ID/NPCID.cs:11759`,
-//! `SetDefaults` row `NPC.cs:15898-15911`). The census of
+//! `SetDefaults` row `NPC.cs:15938-15951`). The census of
 //! `this.aiStyle = 102;` across the decompiled tree returns exactly one
-//! hit (`NPC.cs:15902`); no projectile-space user, no dynamic
+//! hit (`NPC.cs:15942`); no projectile-space user, no dynamic
 //! reassignment. The port's roster has no `NpcKind::SandElemental` (the
 //! d41 roster lane owns the row) — the module lands UNWIRED (the
 //! `npc_ai_style73.rs` precedent), keyed on the vanilla type until the
 //! roster wave. **MERGER KEEP-ONE**: the d33 census claims styles 99-104
-//! as unwired modules; if `npc_ai_style102.rs` lands there too, keep ONE
-//! machine (this module is the kind-scoped 541 port; the C# decides).
+//! as unwired modules; `npc_ai_style102.rs` already ships the full generic
+//! arm (`style102_step`, incl. the non-541 ceiling probe) and disagrees
+//! with this module (its foot column is `(x + w/2)`, this one's is too
+//! since a04-s042-1) — retiring one machine is a `main.rs` dispatch change
+//! (BLOCKED-CROSSFILE for a04-s042-11; the citation half of that finding is
+//! fixed in this file, see the header: every anchor is re-based); this
+//! module is the kind-scoped 541 port.
 //!
-//! ## The machine (`NPC.cs:40147-40542`)
+//! ## The machine (`NPC.cs:40588-40977`)
 //!
-//! The generic locals (`:40149-40167`) set the hover/step constants; the
-//! 541 block (`:40168-40319`) overrides them: `flag114 = false` (no
+//! The generic locals (`:40590-40608`) set the hover/step constants; the
+//! 541 block (`:40609-40646`) overrides them: `flag114 = false` (no
 //! ceiling-jump probe), `rotation = velocity.X * 0.04`,
 //! `spriteDirection = Sign(direction)`, the floor probe 3 rows
 //! (`num1380 = 3`), the rise −0.1 / gravity 0.1, and the hp-scaled chase
-//! speed/accel (`num1385 += (1 - life/lifeMax) * 2`, `num1386 += … *
+//! speed/accel (`num1466 += (1 - life/lifeMax) * 2`, `num1467 += … *
 //! 0.02`); below half life `knockBackResist = 0`.
 //!
 //! The attack cycle (`ai[0]`): a negative counter climbs to 0
@@ -40,11 +67,11 @@
 //! Sandnado at `(col * 16, row * 16)` with zero velocity/damage. Outside
 //! 900 px the cycle aborts to −200 + netUpdate. While `0 < ai[0] < 114`
 //! the dust-269 arc trails every live 658 projectile along the
-//! CatmullRom arc from the elemental's muzzle to the tornado (the
-//! visual seam — [`SandnadoTrailPlan`] carries the geometry, the draws
-//! ride the dust lane). `ai[0] == 0` arms the cycle to 1 + netUpdate.
+//! CatmullRom arc from the elemental's muzzle to the tornado (spawned
+//! in-step through the dust pool, `:40744-40747`). `ai[0] == 0` arms the
+//! cycle to 1 + netUpdate.
 //!
-//! The stuck window (`:40320-40375`): `justHit` zeroes `localAI[2]`;
+//! The stuck window (`:40761-40816`): `justHit` zeroes `localAI[2]`;
 //! while `localAI[2] >= 0` the position within ±16 of the latched
 //! `(localAI[0], localAI[1])` (the x-window widened +24 when moving
 //! against the facing) increments the counter — at 30 with the narrow
@@ -53,7 +80,7 @@
 //! re-anchors. `flag116` (false while the attack cycle runs) gates
 //! `TargetClosest`. A negative counter increments and faces the player.
 //!
-//! The movement core (`:40376-40541`): the ahead-column floor probe
+//! The movement core (`:40817-40977`): the ahead-column floor probe
 //! (`num1401 = centre-tile + direction * 2`, 4 rows from the feet) and
 //! the under-body probe (3 rows for 541) set `flag113` (step-up) /
 //! `flag112` (gravity); `flag115` (the arm-tick) damps velocity ×0.96
@@ -61,37 +88,39 @@
 //! collideX/Y bounce (−0.4 / −0.25 with the ±1 snap); the facing accel
 //! toward ±num1385 at num1386 (the double-add past the cap, the
 //! half-add braking); the directionY vertical chase at 0.04 toward ±1
-//! (the 1.25×/0.75× arms — note the C#'s `:40523` typo: the up-chase
+//! (the 1.25×/0.75× arms — note the C#'s `:40965` typo: the up-chase
 //! floor clamps to `-num1385`, the HORIZONTAL cap, verbatim).
 //!
 //! ## RNG order (by construction)
 //!
 //! The arm-level draws, in C# order on the caller's `UpdateNPCs` stream:
-//! 1. the two-iteration foot-dust gate (`:40189-40204`): per iteration
-//!    `Next(2)`; on a hit `NewDust(Bottom, 0, 0, 268)` (the pool's own
-//!    draws — the dust lane's), then TWO `NextFloat` (the BottomLeft→
-//!    BottomRight lerp X then Y), and on iteration 1 a
-//!    `RandomVector2(-6, 6)` (TWO `NextDouble`, X then Y) replacing the
-//!    position. The arm-level draws are consumed HERE; the pool spawn
-//!    rides [`SandElementalOutcome::foot_dust`] (the gallop-dust
-//!    convention — the pool-internal draws at the drain, the recorded
-//!    placement deviation).
-//! 2. the sandnado column scan (`:40230-40254`): one
+//! 1. the two-iteration foot-dust gate (`:40630-40645`): per iteration
+//!    `Next(2)`; on a hit `NewDust(Bottom, 0, 0, 268)` — spawned through
+//!    the caller's `DustPool` IN-STEP, so the pool's own draws
+//!    (`Dust.cs:160-197`: `Next(num - 4)` ×2, `Next(-20, 21)` ×2,
+//!    `Next(3)`, `Next(-20, 21)`) land on this tick's stream (a04-s042-3)
+//!    — then TWO `NextFloat` (the BottomLeft→BottomRight lerp X then Y),
+//!    and on iteration 1 a `RandomVector2(-6, 6)` (TWO `NextDouble`, X
+//!    then Y) replacing the position.
+//! 2. the sandnado column scan (`:40671-40695`): one
 //!    `Next(point.X - 30, point.X + 31)` per iteration, up to 1000,
 //!    stopping at 3 picks. The duplicate check and the tile gates draw
 //!    nothing.
-//! 3. the trail arc (`:40300-40306`): per dust a `RandomVector2(-2, 2)`
-//!    (TWO `NextDouble`) — the visual seam; [`SandnadoTrailPlan`] counts
-//!    the placements, the draws ride the dust lane (the module's
-//!    `trail_plans` carry the per-dust jitter values ALREADY DRAWN here
-//!    so the lane replays them without re-drawing — the W-10 union
-//!    convention).
+//! 3. the trail arc (`:40741-40747`): per dust `NewDust(vector214, 0, 0,
+//!    269)` IN-STEP (the same default block plus the type-269 tweak's
+//!    `Next(-10, 6)`), then a `RandomVector2(-2, 2)` (TWO `NextDouble`).
 //!
 //! `TargetClosest` draws nothing. The 658 projectile's own AI is the
 //! projectile family's obligation (out of scope — the spawn request
 //! rides [`SandElementalOutcome::sandnados`]).
 //!
-//! ## FindFrame case 541 (`NPC.cs:69734-69772`)
+//! a04-s042-3 FIXED: both `Dust.NewDust` sites (the 268 foot dust and the
+//! 269 trail) spawn in-step through the caller's `DustPool` + `SpawnCtx`,
+//! so the tick's stream carries the pool's own rolls (pressure bands /
+//! default block / type tweaks) in the C# order; the sibling
+//! `npc_ai_style102.rs:430-463` has the identical shape.
+//!
+//! ## FindFrame case 541 (`NPC.cs:70649-70687`)
 //!
 //! While `ai[0] > 0` the attack strip: <6 → row 4, <105 → row
 //! `(int)(ai0 / 8 % 4 + 5)`, <114 → row 9, <135 → row
@@ -108,10 +137,11 @@ use crate::npc::Npc;
 use crate::npc_target::{target_closest, TargetCandidate};
 use crate::player::Player;
 use glam::Vec2;
+use tr_core::particles::{Color, DustPool, SpawnCtx, DUST_SENTINEL};
 use tr_core::tiledata as td;
 use tr_core::{Tile, UnifiedRandom, World};
 
-/// The type-541 `SetDefaults` row (`NPC.cs:15898-15911`), verbatim.
+/// The type-541 `SetDefaults` row (`NPC.cs:15938-15951`), verbatim.
 pub struct SandElementalDefaults {
     pub width: i32,
     pub height: i32,
@@ -129,7 +159,7 @@ pub struct SandElementalDefaults {
     pub rarity: i32,
 }
 
-/// `NPC.cs:15898-15911` — `else if (this.type == 541)`.
+/// `NPC.cs:15938-15951` — `else if (this.type == 541)`.
 pub const SAND_ELEMENTAL: SandElementalDefaults = SandElementalDefaults {
     width: 30,
     height: 76,
@@ -148,29 +178,10 @@ pub const SAND_ELEMENTAL: SandElementalDefaults = SandElementalDefaults {
 pub const SAND_ELEMENTAL_FRAME_COUNT: u32 = 13;
 
 /// `ProjectileID.Sandnado` (`ID/ProjectileID.cs`'s 658 row — the
-/// `NPC.cs:40257` spawn's type).
+/// `NPC.cs:40699` spawn's type).
 const SANDNADO: u16 = 658;
 
-/// One foot-dust spawn (`NPC.cs:40193-40202`), fully rolled at the AI
-/// site: the position (the BottomLeft→BottomRight lerp + the
-/// `(-spriteDir * 10, -4)` offset, or iteration 1's Bottom +
-/// RandomVector2(−6,6)), the colour `(222, 108, 48) * 0.7`, scale 0.8,
-/// and the velocity adds (`vy += -0.3 + Max(vy * 2, 0)`,
-/// `vx += spriteDir * 0.2`) ALREADY FOLDED onto the pool's base
-/// velocity — the drain spawns type 268 through `DustPool` and applies
-/// these (the gallop-dust convention; the pool-internal draws ride the
-/// drain's stream, the recorded placement deviation).
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct FootDust {
-    pub x: f32,
-    pub y: f32,
-    /// The C# `dust23.velocity.Y += num1391` addend.
-    pub vy_add: f32,
-    /// The C# `dust23.velocity.X += spriteDirection * 0.2f` addend.
-    pub vx_add: f32,
-}
-
-/// One sandnado spawn request (`NPC.cs:40255-40258`): the type-658
+/// One sandnado spawn request (`NPC.cs:40696-40699`): the type-658
 /// projectile at `(col * 16, row * 16)`, zero velocity, damage 0,
 /// knockback 0, owner `Main.myPlayer`.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -179,42 +190,14 @@ pub struct SandnadoSpawn {
     pub y: f32,
 }
 
-/// The dust-269 trail arc's geometry (`NPC.cs:40266-40309`) — one plan
-/// per live 658 projectile per tick while `0 < ai[0] < 114` and the
-/// arc parameter `num1396 = (ai[0] - 54) / 30` sits in `[0, 0.95)`.
-/// The per-dust jitter draws (RandomVector2(−2,2), two NextDouble) are
-/// consumed IN-STEP and carried here so the dust lane replays them
-/// without re-drawing (the W-10 union convention).
-#[derive(Clone, Debug, PartialEq)]
-pub struct SandnadoTrailPlan {
-    /// The CatmullRom control points: `muzzle + (0, 1500)`, `muzzle`,
-    /// `tornado.Center`, `tornado.Center + (0, 1500)` (`:40284`).
-    pub p0: (f32, f32),
-    pub p1: (f32, f32),
-    pub p2: (f32, f32),
-    pub p3: (f32, f32),
-    /// `num1396` — the arc parameter (`:40279`).
-    pub t: f32,
-    /// The dust count (`num1398`): 2, 3 above 5 px arc-step, 4 above
-    /// 10 (`:40291-40299`).
-    pub count: u32,
-    /// The per-dust `RandomVector2(-2, 2)` jitters, X-then-Y draw order
-    /// (`:40303`), already drawn.
-    pub jitters: Vec<(f32, f32)>,
-    /// `scale = 0.3 + num1396` (`:40305`); every dust noLight.
-    pub scale: f32,
-}
-
 /// The machine's per-tick side effects beyond the NPC state — the
-/// wiring seams (module docs).
+/// wiring seams (module docs). The dust spawns are NOT here: they go
+/// straight into the caller's `DustPool` in-step (a04-s042-3), so the
+/// tick's RNG stream matches the C# draw order.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct SandElementalOutcome {
-    /// The foot dust (`:40189-40204`), 0-2 per tick.
-    pub foot_dust: Vec<FootDust>,
-    /// The sandnado volley (`:40255-40258`), 0-3 on the ai[0]==54 tick.
+    /// The sandnado volley (`:40696-40699`), 0-3 on the ai[0]==54 tick.
     pub sandnados: Vec<SandnadoSpawn>,
-    /// The trail arcs (`:40266-40309`), one per live 658.
-    pub trail_plans: Vec<SandnadoTrailPlan>,
 }
 
 /// `Tile.nactive()` (`Tile.cs:240-248`): active and NOT actuated.
@@ -227,13 +210,13 @@ fn solid_kind(kind: u16) -> bool {
     (kind as usize) < td::TILE_COUNT && td::TILE_SOLID.has(kind)
 }
 
-/// A missing tile reads as the C#'s `new Tile()` (`NPC.cs:40387-40390`):
+/// A missing tile reads as the C#'s `new Tile()` (`NPC.cs:40828-40831`):
 /// inactive, type 0 — every probe on it is false.
 fn tile_or_blank(world: &World, x: i32, y: i32) -> Tile {
     world.tile(x, y).copied().unwrap_or_default()
 }
 
-/// The probe cell's block test (`NPC.cs:40391`): `(nactive() &&
+/// The probe cell's block test (`NPC.cs:40832`): `(nactive() &&
 /// tileSolid[type]) || liquid > 0`.
 fn probe_blocks(world: &World, x: i32, y: i32) -> bool {
     let t = tile_or_blank(world, x, y);
@@ -261,45 +244,27 @@ pub(crate) fn catmull_rom(p0: Vec2, p1: Vec2, p2: Vec2, p3: Vec2, t: f32) -> Vec
         + (-p0 + 3.0 * p1 - 3.0 * p2 + p3) * t3)
 }
 
-/// The sandnado column validation (`NPC.cs:40248-40252`): the C# derives
+/// The sandnado column validation (`NPC.cs:40689-40693`): the C# derives
 /// `bottomY` FIRST (`Collision.ExpandVertically(col, point.Y - 20, 1,
 /// 51)`) then validates at `(col, bottomY - 15)` through
-/// `CanSpawnSandstormHostile(…, 15, 15)`. The bottom find is the C#'s
-/// 1-up/51-down expansion (the down walk stops ON the first SolidTile3
-/// cell, inclusive); `tr_core::stray::expand_vertically` is
-/// module-private, so the down walk is re-derived here with the same
-/// SolidTile3 test (`nactive() && tileSolid && !tileSolidTop`,
-/// `WorldGen.cs:70474-70483`), then the public
-/// `can_spawn_sandstorm_hostile` gate runs at the candidate point.
-/// Returns the spawn row (`bottomY - 15`) on a pass.
+/// `CanSpawnSandstormHostile(…, 15, 15)`. The bottom find is
+/// `tr_core::stray::expand_vertically` — the shared `pub` helper whose own
+/// doc names this caller (a04-s042-5), so the module-private re-derivation
+/// is gone. The 1-up/51-down expansion stops ON the first SolidTile3 cell
+/// (inclusive); the public `can_spawn_sandstorm_hostile` gate then runs at
+/// the candidate point. Returns the spawn row (`bottomY - 15`) on a pass.
+///
+/// a04-s042-4: an out-of-bounds `ExpandVertically` returns the UNCHANGED
+/// `(startY, startY)` pair without signalling failure
+/// (`Collision.cs:4403-4410`), and the C# still runs the hostile gate at
+/// `(col, bottomY - 15)` (`:40690-40693`) — the old `return None` dropped
+/// the pick instead. The helper carries the same `InWorld(…, 10)` border
+/// gate, so the hostile gate below still runs at the unchanged start row.
 fn sandnado_column_ok(world: &World, col: i32, point_y: i32) -> Option<i32> {
     // `Collision.ExpandVertically(col, point.Y - 20, out _, out bottomY,
-    // 1, 51)` (`Collision.cs:4372-4416`) — the down walk stops ON the
-    // first SolidTile3 cell (inclusive). The SolidTile3 test:
-    // `nactive() && tileSolid && !tileSolidTop` (`WorldGen.cs:70474`).
-    let solid3 = |x: i32, y: i32| {
-        if x < 1 || x >= world.width - 1 || y < 1 || y >= world.height - 1 {
-            return false;
-        }
-        world.tile(x, y).is_some_and(|t| {
-            nactive(t) && solid_kind(t.kind) && !td::TILE_SOLID_TOP.has(t.kind)
-        })
-    };
-    let start_y = point_y - 20;
-    // The InWorld(10) gate leaves the pair unchanged at the border.
-    if col < 10 || col >= world.width - 10 || start_y < 10 || start_y >= world.height - 10 {
-        return None;
-    }
-    let mut bottom_y = start_y;
-    for _ in 0..51 {
-        if bottom_y >= world.height - 10 || world.tile(col, bottom_y).is_none() {
-            break;
-        }
-        if solid3(col, bottom_y) {
-            break;
-        }
-        bottom_y += 1;
-    }
+    // 1, 51)` (`Collision.cs:4372-4416`).
+    let (_, bottom_y) =
+        tr_core::stray::expand_vertically(world, col, point_y - 20, 1, 51);
     let row = bottom_y - 15;
     // `CanSpawnSandstormHostile((col, row) * 16, 15, 15)`.
     if tr_core::stray::can_spawn_sandstorm_hostile(
@@ -315,20 +280,29 @@ fn sandnado_column_ok(world: &World, col: i32, point_y: i32) -> Option<i32> {
 }
 
 /// The Sand Elemental's aiStyle-102 machine, one fixed step
-/// (`NPC.cs:40147-40542`, the 541 arm). Called from the wiring step
+/// (`NPC.cs:40588-40977`, the 541 arm). Called from the wiring step
 /// with the caller's `UpdateNPCs` stream; `sandnado_centers` carries
 /// the live type-658 projectile centres (the C#'s `Main.projectile`
-/// scan, `:40270-40277` — the pool read the wiring caller supplies).
+/// scan, `:40711-40718` — the pool read the wiring caller supplies).
+/// `dust`/`dust_ctx` are the live `Main.dust` + its statics: both
+/// `Dust.NewDust` sites spawn in-step (a04-s042-3).
+///
+/// DEAD DUPLICATE — see the module header's "RETIREMENT PENDING"
+/// (a04-s049-4): no caller outside this file's `#[cfg(test)]` module;
+/// the live arm is `npc_ai_style102::style102_step`.
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn sand_elemental_step(
     npc: &mut Npc,
     world: &World,
     player: &Player,
     rng: &mut UnifiedRandom,
+    dust: &mut DustPool,
+    dust_ctx: &SpawnCtx,
     sandnado_centers: &[(f32, f32)],
 ) -> SandElementalOutcome {
     let mut out = SandElementalOutcome::default();
     let (w, h) = (SAND_ELEMENTAL.width as f32, SAND_ELEMENTAL.height as f32);
-    // `:40149-40167`: the generic locals, then the 541 overrides.
+    // `:40590-40608`: the generic locals, then the 541 overrides.
     let mut flag110 = false; // the ceiling-jump request
     let flag111 = false; // never set in the 541 path
     let mut flag112 = true; // gravity
@@ -346,10 +320,10 @@ pub(crate) fn sand_elemental_step(
     let mut flag115 = false; // the arm-tick damp
     let num1389 = 0.96f32;
     let mut flag116 = true; // TargetClosest gate
-    // `:40170-40172`: the 541 head.
+    // `:40611-40613`: the 541 head.
     npc.rotation = npc.vx * 0.04;
     npc.sprite_dir = if npc.facing > 0 { 1 } else { -1 };
-    // `:40176-40182`: the hp-scaled chase + the half-life kb zero.
+    // `:40617-40623`: the hp-scaled chase + the half-life kb zero.
     let num1390 = npc.hp as f32 / npc.max_hp as f32;
     num1385 += (1.0 - num1390) * 2.0;
     num1386 += (1.0 - num1390) * 0.02;
@@ -358,7 +332,7 @@ pub(crate) fn sand_elemental_step(
         // precedent, `Npc::kb_resist_override`).
         npc.kb_resist_override = Some(0.0);
     }
-    // `:40183-40205`: the foot dust — the netOffset round trip is a
+    // `:40624-40646`: the foot dust — the netOffset round trip is a
     // no-op on the position (add then subtract), the C#'s own shape.
     npc.x += npc.net_offset.x;
     npc.y += npc.net_offset.y;
@@ -366,42 +340,68 @@ pub(crate) fn sand_elemental_step(
     let bottom_right = Vec2::new(npc.x + w, npc.y + h);
     let offset = Vec2::new(-npc.sprite_dir as f32 * 10.0, -4.0);
     let num1391 = -0.3 + (npc.vy * 2.0).max(0.0);
+    // `new Color(222, 108, 48) * 0.7f` — the XNA truncating byte multiply
+    // (`ui::color::mul`): (155, 75, 33, 178).
+    let c = crate::ui::color::mul([222, 108, 48, 255], 0.7);
+    let color = Color::new(c[0], c[1], c[2], c[3]);
+    let bottom = Vec2::new(npc.x + w * 0.5, npc.y + h);
     for i in 0..2 {
-        // `:40191`: the gate draw ALWAYS fires (the pool's own draws
-        // ride the drain — the arm-level Next(2) is consumed here).
+        // `:40632`: the gate draw ALWAYS fires.
         if rng.next_max(2) != 0 {
-            // `NewDust(base.Bottom, 0, 0, 268)` — the pool spawn is the
-            // drain's; the position/velocity overrides are arm-level.
-            // `:40194`: the two NextFloat lerps (X then Y).
+            // `:40634`: `Dust.NewDust(Bottom, 0, 0, 268)` — spawned IN-STEP
+            // through the caller's pool, so the pool's own draws
+            // (`Dust.cs:160-197`) land on this tick's stream before the two
+            // position lerps (a04-s042-3; the old code recorded a `FootDust`
+            // request and left these draws to a later drain).
+            let idx = dust.new_dust(
+                rng,
+                dust_ctx,
+                world,
+                bottom,
+                0,
+                0,
+                268,
+                0.0,
+                0.0,
+                0,
+                Color::default(),
+                1.0,
+            );
+            // `:40635`: the two NextFloat lerps (X then Y) — drawn on BOTH
+            // iterations, even when iteration 1's overwrite discards them.
             let lx = rng.next_float();
             let ly = rng.next_float();
-            let mut pos = Vec2::new(
-                bottom_left.x + (bottom_right.x - bottom_left.x) * lx,
-                bottom_left.y + (bottom_right.y - bottom_left.y) * ly,
-            ) + offset;
-            if i == 1 {
-                // `:40197`: Bottom + RandomVector2(-6, 6) — two
-                // NextDouble, X then Y.
-                let (jx, jy) = random_vector2(rng, -6.0, 6.0);
-                pos = Vec2::new(npc.x + w * 0.5, npc.y + h) + Vec2::new(jx, jy);
+            // `:40638`: Bottom + RandomVector2(-6, 6) — two NextDouble.
+            let jitter = if i == 1 {
+                random_vector2(rng, -6.0, 6.0)
+            } else {
+                (0.0, 0.0)
+            };
+            if idx != DUST_SENTINEL {
+                let d = dust.slot_mut(idx);
+                d.position = Vec2::new(
+                    bottom_left.x + (bottom_right.x - bottom_left.x) * lx,
+                    bottom_left.y + (bottom_right.y - bottom_left.y) * ly,
+                ) + offset;
+                if i == 1 {
+                    d.position = bottom + Vec2::new(jitter.0, jitter.1);
+                }
+                d.color = color;
+                d.scale = 0.8;
+                d.velocity.y += num1391;
+                d.velocity.x += npc.sprite_dir as f32 * 0.2;
             }
-            out.foot_dust.push(FootDust {
-                x: pos.x,
-                y: pos.y,
-                vy_add: num1391,
-                vx_add: npc.sprite_dir as f32 * 0.2,
-            });
         }
     }
     npc.x -= npc.net_offset.x;
     npc.y -= npc.net_offset.y;
-    // `:40206`: localAI[2] = 0 every tick (the stuck counter re-arms).
+    // `:40647`: localAI[2] = 0 every tick (the stuck counter re-arms).
     npc.local_ai[2] = 0.0;
-    // `:40207-40210`: the negative counter climbs to 0.
+    // `:40648-40651`: the negative counter climbs to 0.
     if npc.ai[0] < 0.0 {
         npc.ai[0] = (npc.ai[0] + 1.0).min(0.0);
     }
-    // `:40211-40312`: the attack cycle.
+    // `:40652-40753`: the attack cycle.
     if npc.ai[0] > 0.0 {
         flag116 = false;
         flag115 = true;
@@ -411,10 +411,10 @@ pub(crate) fn sand_elemental_step(
             npc.net_update = true;
         }
         let (cx, cy) = (npc.x + w * 0.5, npc.y + h * 0.5);
-        // `:40221-40222`: the two muzzle points.
+        // `:40662-40663`: the two muzzle points.
         let _vector216 = Vec2::new(cx + npc.facing as f32 * 200.0, cy);
         let vector217 = Vec2::new(cx + npc.facing as f32 * 50.0, cy - 6.0);
-        // `:40223-40265`: the ai[0]==54 volley (netMode != 1 — the port
+        // `:40664-40706`: the ai[0]==54 volley (netMode != 1 — the port
         // is the host).
         if npc.ai[0] == 54.0 {
             let pcx = player.x + player.width * 0.5;
@@ -431,9 +431,9 @@ pub(crate) fn sand_elemental_step(
                     if list.len() >= 3 {
                         break;
                     }
-                    // `:40237`: the column roll.
+                    // `:40678`: the column roll.
                     let col = rng.next_range(point.0 - 30, point.0 + 30 + 1);
-                    // `:40238-40245`: the ≥10-apart check.
+                    // `:40679-40686`: the ≥10-apart check.
                     let mut duplicate = false;
                     for &(px, _) in &list {
                         if (px - col).abs() < 10 {
@@ -442,14 +442,14 @@ pub(crate) fn sand_elemental_step(
                         }
                     }
                     if !duplicate {
-                        // `:40248-40252`: the bottom find + the hostile
+                        // `:40689-40693`: the bottom find + the hostile
                         // span gate.
                         if let Some(row) = sandnado_column_ok(world, col, point.1) {
                             list.push((col, row));
                         }
                     }
                 }
-                // `:40255-40258`: one 658 per pick.
+                // `:40696-40699`: one 658 per pick.
                 for &(col, row) in &list {
                     out.sandnados.push(SandnadoSpawn {
                         x: col as f32 * 16.0,
@@ -457,17 +457,17 @@ pub(crate) fn sand_elemental_step(
                     });
                 }
             } else {
-                // `:40260-40264`: the out-of-range abort.
+                // `:40701-40705`: the out-of-range abort.
                 npc.ai[0] = -200.0;
                 npc.net_update = true;
             }
         }
-        // `:40266-40309`: the trail arcs while 0 < ai[0] < 114.
+        // `:40707-40750`: the trail arcs while 0 < ai[0] < 114.
         if npc.ai[0] < 114.0 && npc.ai[0] > 0.0 {
             let num1396 = (npc.ai[0] - 54.0) / 30.0;
             if num1396 < 0.95 && num1396 >= 0.0 {
                 let down = Vec2::new(0.0, 1500.0);
-                // `:40270-40277`: the C# rebuilds `list2` from the LIVE
+                // `:40711-40718`: the C# rebuilds `list2` from the LIVE
                 // projectile pool AFTER the volley, so the 658s spawned
                 // this very tick are already in the trail list. Append
                 // this tick's requests to the caller's pool snapshot.
@@ -482,7 +482,7 @@ pub(crate) fn sand_elemental_step(
                     let value3 = catmull_rom(p0, p1, p2, p3, num1396);
                     let value4 = catmull_rom(p0, p1, p2, p3, num1396 + 0.05);
                     let step = (value3 - value4).length();
-                    // `:40291-40299`: the count ladder.
+                    // `:40732-40740`: the count ladder.
                     let mut num1398 = 2.0f32;
                     if step > 5.0 {
                         num1398 = 3.0;
@@ -491,38 +491,55 @@ pub(crate) fn sand_elemental_step(
                         num1398 = 4.0;
                     }
                     let count = num1398 as u32;
-                    let mut jitters = Vec::with_capacity(count as usize);
-                    for _ in 0..count {
-                        // `:40303`: the per-dust RandomVector2(-2, 2) —
-                        // consumed here, carried to the lane.
-                        jitters.push(random_vector2(rng, -2.0, 2.0));
+                    for k in 0..count {
+                        // `:40744`: `Dust.NewDust(vector214, 0, 0, 269)` —
+                        // IN-STEP (its default block plus the type-269
+                        // tweak's `Next(-10, 6)`, `Dust.cs:221-226`), then
+                        // `:40745`'s jitter, in the C# order (a04-s042-3).
+                        let idx = dust.new_dust(
+                            rng,
+                            dust_ctx,
+                            world,
+                            vector217,
+                            0,
+                            0,
+                            269,
+                            0.0,
+                            0.0,
+                            0,
+                            Color::default(),
+                            1.0,
+                        );
+                        // `:40745`: Lerp(value4, value5, k / num1479) +
+                        // RandomVector2(-2, 2).
+                        let jitter = random_vector2(rng, -2.0, 2.0);
+                        if idx != DUST_SENTINEL {
+                            let t = k as f32 / num1398;
+                            let d = dust.slot_mut(idx);
+                            d.position = Vec2::new(
+                                value3.x + (value4.x - value3.x) * t,
+                                value3.y + (value4.y - value3.y) * t,
+                            ) + Vec2::new(jitter.0, jitter.1);
+                            d.no_light = true;
+                            d.scale = 0.3 + num1396;
+                        }
                     }
-                    out.trail_plans.push(SandnadoTrailPlan {
-                        p0: (p0.x, p0.y),
-                        p1: (p1.x, p1.y),
-                        p2: (p2.x, p2.y),
-                        p3: (p3.x, p3.y),
-                        t: num1396,
-                        count,
-                        jitters,
-                        scale: 0.3 + num1396,
-                    });
                 }
             }
         }
-        // `:40310-40311`: the C#'s dead discards (`_ = ai[0]; _ = 100f`).
+        // `:40751-40752`: the C#'s dead discards (`_ = ai[0]; _ = 100f`).
     }
-    // `:40313-40318`: the arm-tick.
+    // `:40754-40759`: the arm-tick.
     if npc.ai[0] == 0.0 {
         npc.ai[0] = 1.0;
         npc.net_update = true;
         flag115 = true;
     }
-    // `:40320-40323`: justHit zeroes the stuck counter.
+    // `:40761-40764`: justHit zeroes the stuck counter.
     if npc.just_hit {
         npc.local_ai[2] = 0.0;
     }
-    // `:40324-40375`: the stuck window (flag111 is always false here).
+    // `:40765-40816`: the stuck window (flag111 is always false here).
     if !flag111 {
         if npc.local_ai[2] >= 0.0 {
             let mut num1400 = 16.0f32;
@@ -537,7 +554,7 @@ pub(crate) fn sand_elemental_step(
             if npc.y > npc.local_ai[1] - num1400 && npc.y < npc.local_ai[1] + num1400 {
                 flag119 = true;
             }
-            // `:40344`: the C#'s non-short-circuit `&` — both operands
+            // `:40786`: the C#'s non-short-circuit `&` — both operands
             // are side-effect-free, the `&&` is behaviour-identical.
             if flag118 && flag119 {
                 npc.local_ai[2] += 1.0;
@@ -580,18 +597,20 @@ pub(crate) fn sand_elemental_step(
             npc.facing = if pcx > cx { 1 } else { -1 };
         }
     }
-    // `:40376-40379`: the probe coordinates.
+    // `:40818-40821`: the probe coordinates.
     let num1401 = ((npc.x + (w as i32 / 2) as f32) / 16.0) as i32 + npc.facing * 2;
     let num1402 = ((npc.y + h) / 16.0) as i32;
     let num1403 = ((npc.y + h) as i32) / 16;
-    let num1404 = ((npc.x + w) as i32) / 16;
-    // `:40380-40384`: the arm-tick damp + early return.
+    // `:40821`: `(int)Bottom.X / 16` — `Bottom.X = position.X + width / 2`
+    // (`Entity.cs:126`), NOT the right edge (`position.X + width`).
+    let num1404 = ((npc.x + w * 0.5) as i32) / 16;
+    // `:40822-40826`: the arm-tick damp + early return.
     if flag115 {
         npc.vx *= num1389;
         npc.vy *= num1389;
         return out;
     }
-    // `:40385-40400`: the ahead-column probe (4 rows from the feet).
+    // `:40827-40842`: the ahead-column probe (4 rows from the feet).
     for row in num1402..num1402 + num1378 {
         if probe_blocks(world, num1401, row) {
             if row <= num1402 + 1 {
@@ -601,7 +620,7 @@ pub(crate) fn sand_elemental_step(
             break;
         }
     }
-    // `:40401-40413`: the under-body probe (3 rows for 541).
+    // `:40843-40854`: the under-body probe (3 rows for 541).
     for row in num1403..num1403 + num1380 {
         if probe_blocks(world, num1404, row) {
             flag113 = true;
@@ -609,21 +628,21 @@ pub(crate) fn sand_elemental_step(
             break;
         }
     }
-    // `:40414-40429`: the ceiling probe — flag114 is FALSE for 541, the
+    // `:40855-40870`: the ceiling probe — flag114 is FALSE for 541, the
     // whole block is dead (the C#'s own shape; kept as the comment).
-    // `:40430-40434`: the ceiling-jump request overrides.
+    // `:40871-40875`: the ceiling-jump request overrides.
     if flag110 {
         flag113 = false;
         flag112 = true;
     }
-    // `:40435-40453`: gravity / rise.
+    // `:40876-40894`: gravity / rise.
     if flag112 {
         npc.vy += num1381;
         if npc.vy > num1382 {
             npc.vy = num1382;
         }
     } else {
-        // `:40445`: the C#'s non-short-circuit `|`.
+        // `:40886`: the C#'s non-short-circuit `|`.
         if (npc.direction_y < 0 && npc.vy > 0.0) || flag113 {
             npc.vy += num1383;
         }
@@ -631,7 +650,7 @@ pub(crate) fn sand_elemental_step(
             npc.vy = num1384;
         }
     }
-    // `:40454-40465`: the collideX bounce.
+    // `:40895-40906`: the collideX bounce.
     if npc.collide_x {
         npc.vx = npc.old_vx * -0.4;
         if npc.facing == -1 && npc.vx > 0.0 && npc.vx < 1.0 {
@@ -641,7 +660,7 @@ pub(crate) fn sand_elemental_step(
             npc.vx = -1.0;
         }
     }
-    // `:40466-40477`: the collideY bounce.
+    // `:40907-40918`: the collideY bounce.
     if npc.collide_y {
         npc.vy = npc.old_vy * -0.25;
         if npc.vy > 0.0 && npc.vy < 1.0 {
@@ -651,7 +670,7 @@ pub(crate) fn sand_elemental_step(
             npc.vy = -1.0;
         }
     }
-    // `:40478-40509`: the facing accel.
+    // `:40919-40950`: the facing accel.
     if npc.facing == -1 && npc.vx > 0.0 - num1385 {
         npc.vx -= num1386;
         if npc.vx > num1385 {
@@ -673,7 +692,7 @@ pub(crate) fn sand_elemental_step(
             npc.vx = num1385;
         }
     }
-    // `:40510-40541`: the directionY vertical chase.
+    // `:40951-40982`: the directionY vertical chase.
     if npc.direction_y == -1 && npc.vy > 0.0 - num1387 {
         npc.vy -= num1388;
         if npc.vy > num1387 {
@@ -682,7 +701,7 @@ pub(crate) fn sand_elemental_step(
             npc.vy += num1388 * 0.75;
         }
         if npc.vy < 0.0 - num1387 {
-            // `:40523`: the C# clamps to `-num1385` (the HORIZONTAL
+            // `:40965`: the C# clamps to `-num1385` (the HORIZONTAL
             // cap) — a verbatim typo, kept (module docs).
             npc.vy = 0.0 - num1385;
         }
@@ -700,7 +719,7 @@ pub(crate) fn sand_elemental_step(
     out
 }
 
-/// `NPC.FindFrame` case 541 (`NPC.cs:69734-69772`) — one tick, as a pure
+/// `NPC.FindFrame` case 541 (`NPC.cs:70649-70687`) — one tick, as a pure
 /// pair function over `(frame_row, frameCounter)` (the turret
 /// precedent). `speed` is `velocity.Length()` (the caller computes it
 /// from the live velocity).
@@ -711,7 +730,7 @@ pub fn sand_elemental_find_frame(
     speed: f32,
 ) -> (u32, f32) {
     if ai0 > 0.0 {
-        // `:69735-69757`: the attack strip.
+        // `:70650-70673`: the attack strip.
         let row = if ai0 < 6.0 {
             4
         } else if ai0 < 105.0 {
@@ -727,7 +746,7 @@ pub fn sand_elemental_find_frame(
         };
         (row, frame_counter)
     } else {
-        // `:69761-69770`: the walk cycle.
+        // `:70674-70686`: the walk cycle.
         let mut counter = frame_counter + speed * 0.1 + 1.0;
         let mut row = frame_row;
         if counter >= 8.0 {
@@ -746,6 +765,26 @@ mod tests {
     use super::*;
     use crate::npc::NpcKind;
     use tr_core::tile::{Tile, FLAG_ACTIVE};
+
+    /// `Main`'s dust statics for the step: a 1920x1080 frame at the origin
+    /// (the sibling `npc_ai_style102` test shape) and the full pool budget.
+    fn spawn_ctx() -> SpawnCtx {
+        SpawnCtx {
+            game_menu: false,
+            game_paused: false,
+            generating: false,
+            screen_position: Vec2::ZERO,
+            screen_size: Vec2::new(1920.0, 1080.0),
+            max_dust_to_draw: 6000,
+        }
+    }
+
+    /// One step on a scratch pool (the dust spawns are side effects the
+    /// stream/behaviour witnesses do not inspect).
+    fn step(n: &mut Npc, w: &World, p: &Player, rng: &mut UnifiedRandom) -> SandElementalOutcome {
+        let mut pool = DustPool::new();
+        sand_elemental_step(n, w, p, rng, &mut pool, &spawn_ctx(), &[])
+    }
 
     /// A 300x200 world with a flat sand floor at row 120 (the stray
     /// tests' shape, kind 53 so the sandnado gates pass).
@@ -782,7 +821,7 @@ mod tests {
         p
     }
 
-    /// The SetDefaults row is verbatim (`NPC.cs:15898-15911`).
+    /// The SetDefaults row is verbatim (`NPC.cs:15938-15951`).
     #[test]
     fn w4_c40_the_sand_elemental_defaults_are_verbatim() {
         assert_eq!((SAND_ELEMENTAL.width, SAND_ELEMENTAL.height), (30, 76));
@@ -813,7 +852,7 @@ mod tests {
         // Full life: the accel toward the facing cap 2 at 0.1/tick.
         n.vx = 0.0;
         n.facing = 1;
-        let _ = sand_elemental_step(&mut n, &w, &p, &mut rng, &[]);
+        let _ = step(&mut n, &w, &p, &mut rng);
         // (The movement core's exact landing depends on the probes; the
         // INVARIANT is the cap scale — pin the constants directly.)
         let full = 2.0f32 + (1.0 - 1.0f32) * 2.0;
@@ -825,10 +864,10 @@ mod tests {
         assert_eq!(half_accel, 0.11);
         // Below half life the kb override zeroes.
         n.hp = n.max_hp / 2 - 1;
-        // `:40170` — rotation = velocity.X * 0.04 runs at the TOP of the
+        // `:40611` — rotation = velocity.X * 0.04 runs at the TOP of the
         // step, from the PRE-step velocity (the movement lands after it).
         let vx_before = n.vx;
-        let _ = sand_elemental_step(&mut n, &w, &p, &mut rng, &[]);
+        let _ = step(&mut n, &w, &p, &mut rng);
         assert_eq!(n.kb_resist_override, Some(0.0));
         assert_eq!(n.rotation, vx_before * 0.04);
     }
@@ -846,26 +885,26 @@ mod tests {
         n.ai[0] = 0.0;
         n.vx = 10.0;
         n.vy = 5.0;
-        let _ = sand_elemental_step(&mut n, &w, &p, &mut rng, &[]);
+        let _ = step(&mut n, &w, &p, &mut rng);
         assert_eq!(n.ai[0], 1.0);
         assert!(n.net_update);
         assert_eq!(n.vx, 10.0 * 0.96);
         assert_eq!(n.vy, 5.0 * 0.96);
         // The positive counter increments (ai[0]=1 → 2).
-        let _ = sand_elemental_step(&mut n, &w, &p, &mut rng, &[]);
+        let _ = step(&mut n, &w, &p, &mut rng);
         assert_eq!(n.ai[0], 2.0);
         // At 134 → 135 → −300.
         n.ai[0] = 134.0;
-        let _ = sand_elemental_step(&mut n, &w, &p, &mut rng, &[]);
+        let _ = step(&mut n, &w, &p, &mut rng);
         assert_eq!(n.ai[0], -300.0);
         // The negative climb: −300 → −299.
-        let _ = sand_elemental_step(&mut n, &w, &p, &mut rng, &[]);
+        let _ = step(&mut n, &w, &p, &mut rng);
         assert_eq!(n.ai[0], -299.0);
-        // −1 → 0 (the Min clamp) and the SAME tick's `:40313-40318` arm
+        // −1 → 0 (the Min clamp) and the SAME tick's `:40754-40759` arm
         // lifts it straight to 1 (the arm is a sibling of the `>0` block,
         // not a next-tick step).
         n.ai[0] = -1.0;
-        let _ = sand_elemental_step(&mut n, &w, &p, &mut rng, &[]);
+        let _ = step(&mut n, &w, &p, &mut rng);
         assert_eq!(n.ai[0], 1.0);
     }
 
@@ -884,7 +923,7 @@ mod tests {
         n.y = 100.0 * 16.0;
         n.ai[0] = 53.0; // increments to 54 this tick
         let mut rng = UnifiedRandom::new(42);
-        let out = sand_elemental_step(&mut n, &w, &p, &mut rng, &[]);
+        let out = step(&mut n, &w, &p, &mut rng);
         assert!(out.sandnados.len() <= 3);
         for i in 0..out.sandnados.len() {
             for j in i + 1..out.sandnados.len() {
@@ -910,14 +949,14 @@ mod tests {
         n.y = 100.0 * 16.0;
         n.ai[0] = 53.0;
         let mut rng = UnifiedRandom::new(7);
-        let out = sand_elemental_step(&mut n, &w, &p, &mut rng, &[]);
+        let out = step(&mut n, &w, &p, &mut rng);
         assert_eq!(n.ai[0], -200.0);
         assert!(out.sandnados.is_empty());
     }
 
-    /// The stuck window's DEAD thresholds (a C# finding): `:40206`
+    /// The stuck window's DEAD thresholds (a C# finding): `:40647`
     /// zeroes `localAI[2]` EVERY tick inside the 541 block, so the
-    /// window check (`:40326-40364`) only ever increments 0→1 — the
+    /// window check (`:40766-40816`) only ever increments 0→1 — the
     /// 30-tick ceiling-jump (`flag110`) and the 60-tick mirror are
     /// unreachable for 541 (they serve the generic aiStyle-102 shape,
     /// which has no other user). The port keeps the arms verbatim; this
@@ -934,8 +973,8 @@ mod tests {
         n.facing = 1;
         n.vx = 3.0;
         let mut rng = UnifiedRandom::new(1);
-        let _ = sand_elemental_step(&mut n, &w, &p, &mut rng, &[]);
-        // The :40206 zero precedes the window; inside the latch the
+        let _ = step(&mut n, &w, &p, &mut rng);
+        // The :40647 zero precedes the window; inside the latch the
         // counter increments 0→1, never reaching 30/60.
         assert_eq!(n.local_ai[2], 1.0, "the head zero caps the counter at 1");
         assert_eq!(n.facing, 1, "no mirror — the 60-arm is dead for 541");
@@ -943,7 +982,7 @@ mod tests {
         // Outside the latch: the re-anchor zeroes and re-latches.
         n.local_ai[0] = n.x + 1000.0;
         n.local_ai[2] = 5.0;
-        let _ = sand_elemental_step(&mut n, &w, &p, &mut rng, &[]);
+        let _ = step(&mut n, &w, &p, &mut rng);
         assert_eq!(n.local_ai[2], 0.0);
         assert_eq!(n.local_ai[0], n.x, "the latch re-anchors");
     }
@@ -977,42 +1016,79 @@ mod tests {
         assert_eq!(counter, 3.0 + 10.0 * 0.1 + 1.0);
     }
 
-    /// The foot-dust gate draws: two Next(2) per tick, the taken
-    /// branch's two NextFloat (+ iteration 1's two NextDouble). The
-    /// stream position after a tick matches the C# draw count.
+    /// The foot-dust draws, in the C# order: per iteration `Next(2)`; on a
+    /// hit `Dust.NewDust(Bottom, 0, 0, 268)` and ITS OWN default-block rolls
+    /// (`Dust.cs:177-193`), then two `NextFloat` (+ iteration 1's two
+    /// `NextDouble`). a04-s042-3: the spawn is IN-STEP, so the six pool
+    /// rolls sit between the gate and the lerps.
     #[test]
     fn w4_c40_the_foot_dust_draws_in_order() {
         let w = desert();
         let p = player_at(200.0 * 16.0, 100.0 * 16.0);
         let mut n = elemental(&w);
         n.ai[0] = -300.0;
+        // `Dust.cs:177-193` with `Width = Height = 0` → `num2 = num3 = 5`:
+        // the six rolls `Dust.NewDust` makes before the caller touches the
+        // body (no pressure band on an empty pool, no child-safety gate).
+        fn default_block(r: &mut UnifiedRandom) {
+            let _ = r.next_max(1); // Next(num2 - 4)
+            let _ = r.next_max(1); // Next(num3 - 4)
+            let _ = r.next_range(-20, 21); // velocity.X
+            let _ = r.next_range(-20, 21); // velocity.Y
+            let _ = r.next_max(3); // frame.Y
+            let _ = r.next_range(-20, 21); // scale
+        }
         // A seed whose two Next(2) gates both hit (the maximal-draw path).
-        // The second gate comes AFTER the first hit's floats — the finder
-        // must replay `:40191-40204` in order, not just draw twice.
+        // The second gate comes AFTER the first hit's NewDust and its floats
+        // — the finder must replay `:40632-40643` in order, not just draw
+        // twice: the gate (`:40632`), then `Dust.NewDust`'s own six rolls
+        // (`:40634` → `Dust.cs:177-193`), then the two lerp `NextFloat`s
+        // (`:40635`), and only THEN the iteration-1 gate (`:40632`). Both
+        // gates must be tested — the old predicate only checked the last.
         let seed = (1..=200u64)
             .find(|&s| {
                 let mut r = UnifiedRandom::new(s as i32);
-                if r.next_max(2) != 0 {
-                    r.next_float();
-                    r.next_float();
+                if r.next_max(2) == 0 {
+                    return false;
                 }
+                default_block(&mut r);
+                let _ = r.next_float();
+                let _ = r.next_float();
                 r.next_max(2) != 0
             })
             .unwrap();
         let mut rng = UnifiedRandom::new(seed as i32);
-        let out = sand_elemental_step(&mut n, &w, &p, &mut rng, &[]);
-        assert_eq!(out.foot_dust.len(), 2, "both gates hit");
-        // The reference: Next(2), NextFloat×2, Next(2), NextFloat×2,
-        // NextDouble×2 (iteration 1's RandomVector2).
+        // The NPC's `Bottom` sits at (1615, 1676), off the default 1920x1080
+        // frame — offset the camera so `Dust.NewDust`'s cull passes.
+        let ctx = SpawnCtx {
+            screen_position: Vec2::new(1000.0, 1200.0),
+            ..spawn_ctx()
+        };
+        let mut pool = DustPool::new();
+        let _ = sand_elemental_step(&mut n, &w, &p, &mut rng, &mut pool, &ctx, &[]);
+        // Both gate hits spawned a type-268 body in-step.
+        let spawned: Vec<usize> = (0..pool.slots().len())
+            .filter(|&i| pool.slots()[i].active && pool.slots()[i].dust_type == 268)
+            .collect();
+        assert_eq!(spawned.len(), 2, "both gates hit");
+        for &i in &spawned {
+            let d = &pool.slots()[i];
+            assert_eq!(d.scale, 0.8, "`:40641`");
+            assert_eq!(d.color, Color::new(155, 75, 33, 178), "`:40640` + `:40628`");
+        }
+        // The reference stream: Next(2), NewDust's six rolls, NextFloat×2,
+        // Next(2), NewDust's six rolls, NextFloat×2, NextDouble×2.
         let mut r#ref = UnifiedRandom::new(seed as i32);
         let _ = r#ref.next_max(2);
+        default_block(&mut r#ref);
         let _ = r#ref.next_float();
         let _ = r#ref.next_float();
         let _ = r#ref.next_max(2);
+        default_block(&mut r#ref);
         let _ = r#ref.next_float();
         let _ = r#ref.next_float();
         let _ = r#ref.next_double();
         let _ = r#ref.next_double();
-        assert_eq!(rng.peek(), r#ref.peek(), "the arm-level draw order");
+        assert_eq!(rng.peek(), r#ref.peek(), "the C# draw order");
     }
 }

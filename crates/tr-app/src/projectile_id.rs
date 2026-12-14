@@ -1151,8 +1151,6 @@ pub const PROJECTILE_ID: &[(i32, &str)] = &[
 /// `ProjectileID.Count` (`ProjectileID.cs:2832`): 1136.
 pub const PROJECTILE_COUNT: i32 = 1136;
 
-/// The constant spelling for `id`, or `"None"` for the out-of-range ids
-/// (`Lang.projectile`'s array bounds cover 0..Count).
 /// `Main.projHook` (`Main.cs:701`, filled at `:6618-6624`): the projectiles
 /// whose `aiStyle` is 7 — the grappling hooks. The tooltip's equipable gate
 /// reads it (`Main.cs:20816`).
@@ -1182,6 +1180,8 @@ pub fn is_hook_projectile(id: i32) -> bool {
     )
 }
 
+/// The constant spelling for `id`, or `"None"` for the out-of-range ids
+/// (`Lang.projectile`'s array bounds cover 0..Count).
 pub fn projectile_const_name(id: i32) -> &'static str {
     if id < 0 || id >= PROJECTILE_COUNT {
         return "None";

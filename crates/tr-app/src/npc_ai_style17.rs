@@ -13,10 +13,10 @@
 //!   def 2, 35 HP, kb 0.85, NPCHit1/NPCDeath1, value 50).
 //! Neither writes `noGravity` in `SetDefaults` — the ARM owns the flag
 //! (`:24024` true every tick, `:24027` false on the perched `ai[0] == 0`
-//! tick). The port has no `NpcKind::Vulture`/`Raven` yet, so this module
-//! lands UNWIRED (the `npc_ai_style53.rs` pre-wiring precedent): a pure
-//! fn keyed on the shared machine, reachable and testable before the
-//! kinds land. The wiring step adds the kinds + the style-axis claim.
+//! tick). Both kinds exist (`NpcKind::Vulture` 61 / `NpcKind::Raven`
+//! 301, `npc/data.rs`) and W5 npc-wire claims this machine on the style
+//! axis (`npc.rs:9083` `17 => self.axis_style17(world, player)`, the
+//! adapter at `npc.rs:15006`), so this module is LIVE for both members.
 //!
 //! ## The machine
 //!
@@ -46,7 +46,11 @@
 //! integrate position: the C# arm ends before `UpdateCollision`. The
 //! per-tick `noGravity` write leaves as the return value (the port's
 //! `Npc` has no `no_gravity` field — the `npc_ai_style50` outcome
-//! convention); the wiring caller owns the movement split.
+//! convention); the wiring caller owns the movement split. NOTE
+//! (a04-s074-3): that caller's gate ORs in `kind.no_gravity()`, which is
+//! `true` for the Vulture, so the perch tick's returned `false` is
+//! currently swallowed and the C# `:24027` write has no effect; the fix
+//! lives in the `npc.rs` gate (cross-file).
 //! `Main.netMode != 1` folds to true (the port is single-player).
 //!
 //! ## RNG by construction
@@ -57,56 +61,9 @@
 //! port). So the fn takes no RNG parameter; the witness
 //! `the_style17_arm_draws_no_rng` pins a `UnifiedRandom` state across
 //! the perch, startle, flight and wet ticks (written, not run).
-#![allow(dead_code)] // UNWIRED (W4-d24): the Vulture/Raven kinds + the axis claim are the wiring step
-
 use crate::npc::Npc;
 use crate::npc_target::{target_closest, TargetCandidate};
 use tr_core::World;
-
-/// The Vulture's `SetDefaults` row (`NPC.cs:9554-9566`), verbatim.
-/// `SoundID.NPCHit28`/`NPCDeath31` = `LegacySoundStyle(3, 28)`/`(4, 31)`.
-pub struct PerchedFlyerDefaults {
-    pub width: i32,
-    pub height: i32,
-    pub ai_style: i32,
-    pub damage: i32,
-    pub defense: i32,
-    pub life_max: i32,
-    pub knock_back_resist: f32,
-    /// `(SoundType, Style)` — the HitSound.
-    pub hit_sound: (i32, i32),
-    /// `(SoundType, Style)` — the DeathSound.
-    pub death_sound: (i32, i32),
-    pub value: f32,
-}
-
-/// `NPC.cs:9554-9566` — `else if (this.type == 61)` (Vulture).
-pub const VULTURE: PerchedFlyerDefaults = PerchedFlyerDefaults {
-    width: 36,
-    height: 36,
-    ai_style: 17,
-    damage: 15,
-    defense: 4,
-    life_max: 40,
-    knock_back_resist: 0.8,
-    hit_sound: (3, 28),
-    death_sound: (4, 31),
-    value: 60.0,
-};
-
-/// `NPC.cs:12889-12901` — `else if (this.type == 301)` (Raven).
-pub const RAVEN: PerchedFlyerDefaults = PerchedFlyerDefaults {
-    width: 36,
-    height: 26,
-    ai_style: 17,
-    damage: 12,
-    defense: 2,
-    life_max: 35,
-    knock_back_resist: 0.85,
-    hit_sound: (3, 1),
-    death_sound: (4, 1),
-    value: 50.0,
-};
 
 /// The target slot's candidate — the `npc_ai_style16.rs::target_of`
 /// fallback (the C# indexes `Main.player[this.target]`, 255 slots always
@@ -143,12 +100,9 @@ pub fn ai_style17(
         no_gravity = false;
         target_closest(npc, world, players, true, 17, ticker);
         // `:24029-24046` — `Main.netMode != 1` folds true.
-        // `:24031` — the moving gate; `(double)velocity.Y > 0.3` is the
-        // f32→f64 promote (0.3f32 as f64 > 0.3f64 is FALSE at exactly
-        // 0.3f32? no: 0.3f32 = 0.300000011920928955... > 0.3 — but the
-        // C# promotes the FIELD value, so a vy of exactly 0.3f32 DOES
-        // pass; a vy of 0.3f64-rounded-down does not. The port compares
-        // the same promoted f32).
+        // `:24175` — the moving gate; `(double)velocity.Y > 0.3` promotes
+        // the f32 field to f64, so a stored 0.3f32 (0.3000000119…) passes;
+        // the port compares the same promoted value.
         if npc.vx != 0.0 || npc.vy < 0.0 || (npc.vy as f64) > 0.3 {
             npc.ai[0] = 1.0;
             npc.net_update = true;
@@ -292,24 +246,6 @@ mod tests {
         n.hp = 40;
         n.max_hp = 40;
         n
-    }
-
-    /// The `SetDefaults` rows (`NPC.cs:9554-9566` / `:12889-12901`).
-    #[test]
-    fn the_defaults_rows_match_the_census() {
-        assert_eq!((VULTURE.width, VULTURE.height), (36, 36));
-        assert_eq!(VULTURE.ai_style, 17);
-        assert_eq!((VULTURE.damage, VULTURE.defense, VULTURE.life_max), (15, 4, 40));
-        assert_eq!(VULTURE.knock_back_resist, 0.8);
-        assert_eq!(VULTURE.hit_sound, (3, 28));
-        assert_eq!(VULTURE.death_sound, (4, 31));
-        assert_eq!(VULTURE.value, 60.0);
-        assert_eq!((RAVEN.width, RAVEN.height), (36, 26));
-        assert_eq!((RAVEN.damage, RAVEN.defense, RAVEN.life_max), (12, 2, 35));
-        assert_eq!(RAVEN.knock_back_resist, 0.85);
-        assert_eq!(RAVEN.hit_sound, (3, 1));
-        assert_eq!(RAVEN.death_sound, (4, 1));
-        assert_eq!(RAVEN.value, 50.0);
     }
 
     /// `:24025-24046` — the perch: a parked full-HP bird with the player

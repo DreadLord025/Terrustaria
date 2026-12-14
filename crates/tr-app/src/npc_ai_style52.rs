@@ -1,9 +1,9 @@
 //! Plantera's Hook machine — the C#'s `else if (this.aiStyle == 52)` inline
-//! arm (`NPC.cs:32076-32240`; the family has no `AI_052_*` method). S1-D-3
+//! arm (`NPC.cs:32354-32521`; the family has no `AI_052_*` method). S1-D-3
 //! (aiStyle-52), **code-only mode**: the machine is ported here as pure
 //! functions over the NPC pool; the sim wiring is deferred — the family's
 //! only kind, `NPCID.PlanterasHook` (263, the single `this.aiStyle = 52;`
-//! row in `SetDefaults`, `NPC.cs:12402`), has no `NpcKind` yet, and the
+//! row in `SetDefaults`, `NPC.cs:12442`), has no `NpcKind` yet, and the
 //! port's Plantera v1 (`npc.rs::update_plantera`) spawns no hooks. The
 //! machine activates unchanged when the kind lands. See docs/ANALYSIS.md
 //! "Plantera's Hook machine (aiStyle-52)".
@@ -14,33 +14,33 @@
 //! the UpdateNPCs stream (the `type_of` closure reads `cs_id`; the
 //! orphan strike lands as hp = 0, the thorn burst is constants-off with
 //! getGoodWorld). The hook's timeLeft never ticks
-//! (`DoesntDespawnToInactivity`, `NPC.cs:77826`).
+//! (`DoesntDespawnToInactivity`, `NPC.cs:78744-78782`, case 263 at `:78782`).
 //!
-//! The C# family is ONE type — 263 (`SetDefaults`, `NPC.cs:12396-12409`:
+//! The C# family is ONE type — 263 (`SetDefaults`, `NPC.cs:12436-12449`:
 //! 40×40, noGravity/noTileCollide, dmg 60, def 24, lifeMax 4000,
 //! `dontTakeDamage = true`). The machine is type-parameterised anyway
 //! (`HookCtx::npc_type` + the caller's `type_of` kind→id closure, the
-//! Destroyer precedent): the anchor-search's same-type scan (`NPC.cs:32129`)
+//! Destroyer precedent): the anchor-search's same-type scan (`NPC.cs:32407`)
 //! compares against it.
 //!
 //! Determinism — every `Main.rand` draw of the arm, in source order, all on
 //! the caller's [`UnifiedRandom`] (the exact `Main.rand` stream; NPC AI runs
 //! under the `UpdateNpcs` swap):
-//!   1. `Next(60, 300)` (`:32131`) — once PER matching pool slot inside the
-//!      `!flag59 && localAI[0] <= 0 && ai[0] != 0` gate (`:32125`): every
+//!   1. `Next(60, 300)` (`:32409`) — once PER matching pool slot inside the
+//!      `!flag59 && localAI[0] <= 0 && ai[0] != 0` gate (`:32403`): every
 //!      other active same-type NPC with non-zero velocity re-arms the timer
 //!      (the last match's draw wins). Zero draws when the gate fails.
-//!   2. `Next(300, 600)` (`:32137`) — on entering the anchor search
+//!   2. `Next(300, 600)` (`:32415`) — on entering the anchor search
 //!      (`localAI[0] <= 0` after step 1).
-//!   3. Per attempt (the `while (!flag60 && num778 <= 1000)` loop, `:32140`,
-//!      1..=1001 attempts): `Next(-num781, num781 + 1)` twice (`:32156`,
-//!      `:32157` — the tile jitter, ALWAYS drawn, even when the wall-target
-//!      arm below overwrites the aim), then `Next(6)` (`:32158`) ONLY when
+//!   3. Per attempt (the `while (!flag60 && num778 <= 1000)` loop, `:32418`,
+//!      1..=1001 attempts): `Next(-num781, num781 + 1)` twice (`:32435`,
+//!      `:32436` — the tile jitter, ALWAYS drawn, even when the wall-target
+//!      arm below overwrites the aim), then `Next(6)` (`:32437`) ONLY when
 //!      the boss is below half life — the draw rides the left operand of
 //!      the `&&`, so at full life it is skipped, below half it is drawn
 //!      even when `!= 0` (the gate-fail draw).
 //!   4. Nothing else: the speed ladder, the snap/normalise and the rotation
-//!      draw no RNG; `TargetClosest` (`:32160`) scans without `Main.rand`.
+//!      draw no RNG; `TargetClosest` (`:32439`) scans without `Main.rand`.
 //! The witness tests replay the stream draw-for-draw against a clone.
 //!
 //! Pool indices: the C# reads the `NPC.plantBoss` static slot and walks the
@@ -48,7 +48,8 @@
 //! port's pool compacts every frame, so the caller passes the pool slice +
 //! this NPC's index; a `plant_boss` slot outside the slice reads as "no
 //! boss" (the C# clears the static to −1 when the boss slot goes inactive,
-//! `NPC.cs:8393`/`:95175` — the orphan strike, `:32080-32085`).
+//! `NPC.cs:8429-8432` / `Main.cs:18453-18455`; the orphan strike is
+//! `:32358-32363`).
 
 use crate::npc::Npc;
 use crate::npc_target::{target_closest, TargetCandidate};
@@ -62,26 +63,26 @@ pub const PLANTERAS_HOOK_TYPE: i32 = 263;
 /// stock values (single-player, classic, no getGoodWorld).
 #[derive(Clone, Debug)]
 pub struct HookCtx {
-    /// `this.type` — 263 (the only `aiStyle = 52` row, `NPC.cs:12402`).
+    /// `this.type` — 263 (the only `aiStyle = 52` row, `NPC.cs:12442`).
     pub npc_type: i32,
-    /// `base.whoAmI` — this NPC's index in the pool slice (`:32129`'s
+    /// `base.whoAmI` — this NPC's index in the pool slice (`:32407`'s
     /// self-skip).
     pub who_am_i: i32,
     /// `NPC.plantBoss` (`NPC.cs` static) — the boss's pool index; < 0 (or
     /// a slot absent from the compacted pool) = the orphan strike
-    /// (`:32080-32085`; a present slot is read live, even at life 0).
+    /// (`:32358-32363`; a present slot is read live, even at life 0).
     pub plant_boss: i32,
-    /// `Main.netMode` — the anchor search runs when `!= 1` (`:32106`), the
-    /// client anchor latch when `== 1` (`:32095`); the port is
+    /// `Main.netMode` — the anchor search runs when `!= 1` (`:32384`), the
+    /// client anchor latch when `== 1` (`:32373`); the port is
     /// single-player → 0.
     pub net_mode: i32,
-    /// `Main.expertMode` (`:32198-32205`) — the +1 / +1 speed bumps.
+    /// `Main.expertMode` (`:32477-32484`) — the +1 / +1 speed bumps.
     pub expert_mode: bool,
-    /// `Main.getGoodWorld` (`:32220-32233`) — the thorn latch
+    /// `Main.getGoodWorld` (`:32499-32512`) — the thorn latch
     /// (`localAI[3]`); no port flag → false.
     pub get_good_world: bool,
     /// `Main.player[Main.npc[NPC.plantBoss].target].ZoneJungle`
-    /// (`:32090`) — the boss-target player's jungle zone. The port's
+    /// (`:32368`) — the boss-target player's jungle zone. The port's
     /// `Player` has no `zone_jungle` field yet (the scene metrics carry the
     /// render-side flag), so the wiring passes it per tick.
     pub boss_target_zone_jungle: bool,
@@ -111,11 +112,11 @@ impl HookCtx {
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct HookEvents {
     /// `this.StrikeNPCNoInteraction(9999, 0f, 0)` + `netUpdate = true`
-    /// (`NPC.cs:32082-32083`) — the orphaned hook dies through the caller's
+    /// (`NPC.cs:32360-32361`) — the orphaned hook dies through the caller's
     /// strike path (the port's `strike_npc` convention); the machine
     /// returns immediately after, nothing else runs.
     pub orphan_strike: bool,
-    /// `WorldGen.SpawnPlanteraThorns(base.Center)` (`NPC.cs:32223`,
+    /// `WorldGen.SpawnPlanteraThorns(base.Center)` (`NPC.cs:32502`,
     /// `WorldGen.cs:76113`) — the ftw thorn burst when the hook reaches its
     /// anchor while `localAI[3] == 1`. The tile edits ride the caller.
     pub spawn_thorns: bool,
@@ -131,7 +132,7 @@ fn in_world(world: &World, x: i32, y: i32) -> bool {
 /// solid, non-solidTop, non-halfBrick, slopeless, non-actuated tile. The
 /// C# `try/catch` turns an out-of-array index into `false`; the `null`
 /// tile's `true` (`:70115-70118`) is unreachable behind the arm's
-/// `InWorld` gate (`:32171`). Same shape as `tr_core::edit::solid_tile`
+/// `InWorld` gate (`:32450`). Same shape as `tr_core::edit::solid_tile`
 /// (`edit.rs:501-511`, crate-private — kept local like the precedent's
 /// tile probes).
 fn solid_tile(world: &World, x: i32, y: i32) -> bool {
@@ -157,9 +158,9 @@ fn boss_target<'a>(
     usize::try_from(boss.target).ok().and_then(|t| players.get(t))
 }
 
-/// The aiStyle-52 arm (`NPC.cs:32076-32240`) — one hook's tick. `npcs[me]`
+/// The aiStyle-52 arm (`NPC.cs:32354-32521`) — one hook's tick. `npcs[me]`
 /// is the hook; `ctx.plant_boss` indexes the boss in the same slice.
-/// `type_of` resolves a pool NPC's vanilla `NPC.type` (the `:32129`
+/// `type_of` resolves a pool NPC's vanilla `NPC.type` (the `:32407`
 /// same-type scan reads `Main.npc[num777].type`): the wiring passes the
 /// kind→id table; no ported kind resolves to 263 yet, so the sibling
 /// re-arm stays dormant until the hook kind lands (the witness tests pass
@@ -176,21 +177,22 @@ pub fn planteras_hook_step(
     type_of: impl Fn(&Npc) -> i32,
 ) -> HookEvents {
     let mut ev = HookEvents::default();
-    // `:32078-32079` — flag58 (the enrage retreat) / flag59 (target dead).
+    // `:32356-32357` — flag58 (the enrage retreat) / flag59 (target dead).
     let mut flag58 = false;
     let mut flag59 = false;
-    // `:32080-32085` — the orphan strike. Only `NPC.plantBoss < 0` orphans in
-    // the C#; a present slot is read LIVE at `:32113`, even at life 0. The
+    // `:32358-32363` — the orphan strike. Only `NPC.plantBoss < 0` orphans in
+    // the C#; a present slot is read LIVE at `:32391`, even at life 0. The
     // port's compacted pool also orphans an out-of-range `plant_boss` (an
     // absent slot ≈ the static cleared on deactivation,
-    // `NPC.cs:8393`/`:95175`). hp is never a liveness gate here.
+    // `NPC.cs:8429-8432` / `Main.cs:18453-18455`). hp is never a liveness
+    // gate here.
     let boss_slot = usize::try_from(ctx.plant_boss).ok().filter(|&i| i < npcs.len());
     let Some(bi) = boss_slot else {
         ev.orphan_strike = true;
         npcs[me].net_update = true;
         return ev;
     };
-    // `:32086-32094` — the boss-target player's dead / zone / depth gates.
+    // `:32364-32372` — the boss-target player's dead / zone / depth gates.
     // The absent-slot read is the C# inactive-slot zeros (dead false,
     // ZoneJungle false, position (0,0) — above any positive worldSurface).
     let (p_dead, p_x, p_y, p_w, p_h, p_zone_jungle) = match boss_target(&npcs[bi], players) {
@@ -200,7 +202,7 @@ pub fn planteras_hook_step(
     if p_dead {
         flag59 = true;
     }
-    // `:32090` - the C#'s `(double)position.Y < Main.worldSurface * 16.0`
+    // `:32368` - the C#'s `(double)position.Y < Main.worldSurface * 16.0`
     // is a double comparison; the underworld bound is the f32 cast of
     // `Main.UnderworldLayer * 16` (int product) with a strict `>`.
     // `Main.UnderworldLayer = maxTilesY - 200` (`Main.cs:2790`).
@@ -216,7 +218,7 @@ pub fn planteras_hook_step(
         npcs[me].local_ai[0] -= 4.0;
         flag58 = true;
     }
-    // `:32095-32105` — the client's anchor latch: BOTH reads are
+    // `:32373-32383` — the client's anchor latch: BOTH reads are
     // `base.Center.X / 16f` in the decompile (ai[1] latches X too — the
     // vanilla quirk, kept 1:1, NOT a Y transcription).
     if ctx.net_mode == 1 {
@@ -228,14 +230,14 @@ pub fn planteras_hook_step(
             npcs[me].ai[1] = (cx / 16.0) as i32 as f32;
         }
     }
-    // `:32106-32184` — the server/single-player anchor search.
+    // `:32384-32462` — the server/single-player anchor search.
     if ctx.net_mode != 1 {
-        // `:32108-32112` — an unanchored hook resets the timer, then ticks.
+        // `:32386-32390` — an unanchored hook resets the timer, then ticks.
         if npcs[me].ai[0] == 0.0 || npcs[me].ai[1] == 0.0 {
             npcs[me].local_ai[0] = 0.0;
         }
         npcs[me].local_ai[0] -= 1.0;
-        // `:32113-32120` — the boss-life accelerations: `life < lifeMax / 2`
+        // `:32391-32398` — the boss-life accelerations: `life < lifeMax / 2`
         // and `/ 4` are C# INTEGER divisions (30000 → 15000/7500; an odd
         // lifeMax floors), strict `<`.
         if npcs[bi].hp < npcs[bi].max_hp / 2 {
@@ -244,11 +246,11 @@ pub fn planteras_hook_step(
         if npcs[bi].hp < npcs[bi].max_hp / 4 {
             npcs[me].local_ai[0] -= 2.0;
         }
-        // `:32121-32124` — the enrage retreat drains 6 more per tick.
+        // `:32399-32402` — the enrage retreat drains 6 more per tick.
         if flag58 {
             npcs[me].local_ai[0] -= 6.0;
         }
-        // `:32125-32134` — a sibling hook already moving re-arms the timer:
+        // `:32403-32412` — a sibling hook already moving re-arms the timer:
         // ONE `Next(60, 300)` PER matching slot (the loop keeps going — the
         // last match's draw wins), self skipped, same type, either velocity
         // component non-zero.
@@ -271,15 +273,15 @@ pub fn planteras_hook_step(
                 npcs[me].local_ai[0] = v;
             }
         }
-        // `:32135-32183` — the anchor search.
+        // `:32413-32461` — the anchor search.
         if npcs[me].local_ai[0] <= 0.0 {
             npcs[me].local_ai[0] = rng.next_range(300, 600) as f32;
             let mut flag60 = false;
             let mut num778 = 0;
-            // `:32140` — `num778 <= 1000` admits attempt 1001.
+            // `:32418` — `num778 <= 1000` admits attempt 1001.
             while !flag60 && num778 <= 1000 {
                 num778 += 1;
-                // `:32143-32148` — the player centre; an unanchored hook
+                // `:32421-32427` — the player centre; an unanchored hook
                 // (`ai[0] == 0`) aims at the player+boss midpoint.
                 let p_cx = p_x + p_w as f32 / 2.0;
                 let p_cy = p_y + p_h as f32 / 2.0;
@@ -290,7 +292,7 @@ pub fn planteras_hook_step(
                     num779 = ((p_cx + bcx) / 32.0) as i32;
                     num780 = ((p_cy + bcy) / 32.0) as i32;
                 }
-                // `:32150-32154` — the dead-target retreat anchors below
+                // `:32428-32432` — the dead-target retreat anchors below
                 // the boss. NOTE the decompile's cast placement:
                 // `(int)position.X / 16` (cast BEFORE the int divide) but
                 // `(int)(position.Y + 400f) / 16` (cast AFTER the add).
@@ -298,14 +300,14 @@ pub fn planteras_hook_step(
                     num779 = npcs[bi].x as i32 / 16;
                     num780 = (npcs[bi].y + 400.0) as i32 / 16;
                 }
-                // `:32155` — the search radius grows 20 → 120 tiles
+                // `:32433-32434` — the search radius grows 20 → 120 tiles
                 // (`(int)(100f * (num778 / 1000f))` — the f32 quotient).
                 let num781 = 20 + (100.0 * (num778 as f32 / 1000.0)) as i32;
-                // `:32156-32157` — the jitter draws, ALWAYS taken (even
+                // `:32435-32436` — the jitter draws, ALWAYS taken (even
                 // when the wall-target arm below overwrites the aim).
                 let mut num782 = num779 + rng.next_range(-num781, num781 + 1);
                 let mut num783 = num780 + rng.next_range(-num781, num781 + 1);
-                // `:32158-32168` — below half life, `Next(6)` is drawn
+                // `:32437-32447` — below half life, `Next(6)` is drawn
                 // EVERY attempt (the left `&&` operand); on a 0 the hook
                 // re-targets and a walled player centre overrides the aim.
                 if npcs[bi].hp < npcs[bi].max_hp / 2 && rng.next_max(6) == 0 {
@@ -325,7 +327,7 @@ pub fn planteras_hook_step(
                         }
                     }
                 }
-                // `:32169-32181` — the anchor test inside the try/catch:
+                // `:32448-32461` — the anchor test inside the try/catch:
                 // a solid tile, or a wall once the search is past attempt
                 // 500 OR the boss is below half life.
                 if in_world(world, num782, num783)
@@ -344,11 +346,11 @@ pub fn planteras_hook_step(
             }
         }
     }
-    // `:32185-32188` — no positive anchor, no movement (the early return).
+    // `:32464-32467` — no positive anchor, no movement (the early return).
     if !(npcs[me].ai[0] > 0.0) || !(npcs[me].ai[1] > 0.0) {
         return ev;
     }
-    // `:32189-32213` — the speed ladder: 6 / 8 / 10 by boss life (the same
+    // `:32468-32492` — the speed ladder: 6 / 8 / 10 by boss life (the same
     // int `/ 2`, `/ 4` thresholds), +1 expert, +1 more expert-below-half,
     // ×2 enrage retreat, ×2 dead target (both multiply, ×4 together).
     let mut num786 = 6.0f32;
@@ -370,7 +372,7 @@ pub fn planteras_hook_step(
     if flag59 {
         num786 *= 2.0;
     }
-    // `:32214-32237` — the anchor pull: the anchor tile's centre
+    // `:32493-32516` — the anchor pull: the anchor tile's centre
     // (`ai * 16 - 8`) minus the hook's centre; inside `12 + speed` the hook
     // SNAPS (velocity = the raw delta, no normalise), else it flies at
     // exactly `speed` (`delta * (speed / dist)`).
@@ -379,7 +381,7 @@ pub fn planteras_hook_step(
     let num788 = npcs[me].ai[1] * 16.0 - 8.0 - cy;
     let mut num789 = (num787 * num787 + num788 * num788).sqrt();
     if num789 < 12.0 + num786 {
-        // `:32220-32224` — the ftw thorn burst on arrival.
+        // `:32499-32503` — the ftw thorn burst on arrival.
         if ctx.net_mode != 1 && ctx.get_good_world && npcs[me].local_ai[3] == 1.0 {
             npcs[me].local_ai[3] = 0.0;
             ev.spawn_thorns = true;
@@ -387,7 +389,7 @@ pub fn planteras_hook_step(
         npcs[me].vx = num787;
         npcs[me].vy = num788;
     } else {
-        // `:32230-32233` — the ftw thorn latch while still travelling.
+        // `:32509-32512` — the ftw thorn latch while still travelling.
         if ctx.net_mode != 1 && ctx.get_good_world {
             npcs[me].local_ai[3] = 1.0;
         }
@@ -395,7 +397,7 @@ pub fn planteras_hook_step(
         npcs[me].vx = num787 * num789;
         npcs[me].vy = num788 * num789;
     }
-    // `:32238-32239` - the rotation faces the BOSS (not the anchor):
+    // `:32517-32520` - the rotation faces the BOSS (not the anchor):
     // `Atan2(x: bossCentre.X - centre.X, y: bossCentre.Y - centre.Y) -
     // 1.57f` - Math.Atan2(y, x) with NAMED args means y = dy, x = dx,
     // i.e. atan2(dy, dx) (the plantera-audit G1 precedent); the double
@@ -480,7 +482,7 @@ mod tests {
         w.tiles[i].flags |= FLAG_ACTIVE;
     }
 
-    /// `NPC.cs:32080-32085` — no boss: the orphan strike intent, the net
+    /// `NPC.cs:32358-32363` — no boss: the orphan strike intent, the net
     /// flag, and NOTHING else (no timer tick, no RNG, no movement).
     #[test]
     fn s1_d_3_s52_the_orphan_strike_draws_nothing_and_returns() {
@@ -499,7 +501,7 @@ mod tests {
         assert_eq!((pool[0].vx, pool[0].vy), (0.0, 0.0));
     }
 
-    /// `NPC.cs:32108-32120` — the timer ladder: unanchored resets to 0 then
+    /// `NPC.cs:32386-32398` — the timer ladder: unanchored resets to 0 then
     /// −1; below half −3; below quarter −5; the retreat gate adds −4 up
     /// front and −6 inside (−11 total). Boss lifeMax 30000 → the int
     /// thresholds 15000/7500 are STRICT `<`.
@@ -533,7 +535,7 @@ mod tests {
         step(&mut pool, 1, &ctx, &w, &players, &mut rng);
         assert_eq!(pool[1].local_ai[0], 95.0);
         // The retreat (player above the surface): −4 −1 −6 = −11 at full
-        // life (`:32092`, `:32112`, `:32123`).
+        // life (`:32370`, `:32390`, `:32401`).
         pool[0].hp = 30000;
         let high = [cand(1000.0, 100.0)];
         pool[1].local_ai[0] = 100.0;
@@ -541,7 +543,7 @@ mod tests {
         assert_eq!(pool[1].local_ai[0], 89.0);
     }
 
-    /// `NPC.cs:32125-32134` — the sibling re-arm draws ONE `Next(60, 300)`
+    /// `NPC.cs:32403-32412` — the sibling re-arm draws ONE `Next(60, 300)`
     /// PER moving same-type slot (the last draw wins), and NOTHING when no
     /// sibling moves or the gate fails (witness: stream-clone equality).
     #[test]
@@ -605,7 +607,7 @@ mod tests {
         assert_eq!(pool2[1].local_ai[0], d_search as f32);
     }
 
-    /// `NPC.cs:32135-32183` — a full-life search attempt consumes exactly
+    /// `NPC.cs:32413-32461` — a full-life search attempt consumes exactly
     /// `Next(300, 600)` + two `Next(-20, 21)` jitters (radius 20 on attempt
     /// 1, `20 + (int)(100f * 1/1000f)`); NO `Next(6)` at full life. The
     /// anchor is the player centre tile when it is solid.
@@ -647,7 +649,7 @@ mod tests {
         assert!(pool[1].net_update);
     }
 
-    /// `NPC.cs:32158` — below half life the `Next(6)` rides EVERY attempt
+    /// `NPC.cs:32437` — below half life the `Next(6)` rides EVERY attempt
     /// (the left `&&` operand), even when it fails: a successful first
     /// attempt consumes timer + 2 jitters + Next(6), in that order.
     #[test]
@@ -685,7 +687,7 @@ mod tests {
         assert_eq!((pool[1].ai[0], pool[1].ai[1]), (63.0, 51.0));
     }
 
-    /// `NPC.cs:32189-32213` — the speed ladder: 6 base, 8 below half, 10
+    /// `NPC.cs:32468-32492` — the speed ladder: 6 base, 8 below half, 10
     /// below quarter, +1 expert, +1 expert-below-half, ×2 retreat, ×2 dead
     /// (×4 together). Read through the far-flight normalise (speed =
     /// |velocity|).
@@ -716,7 +718,7 @@ mod tests {
         // Retreat (player above the surface): ×2 → 12 at full life.
         let high = [cand(1000.0, 100.0)];
         assert!((speed_of(&mut setup(30000), &ctx, &high) - 12.0).abs() < 1e-4);
-        // Dead target: the C# :32090 gate ends with a NON-short-circuit `| flag59`,
+        // Dead target: the C# :32368 gate ends with a NON-short-circuit `| flag59`,
         // so a dead target ALWAYS sets flag58 too: dead = x2*x2 = 24, dead+retreat
         // = 24 as well (flag58 already set). Anchor > 12+24 = 36 px out keeps
         // both in the normalised-flight band (the snap band masks the ladder).
@@ -735,7 +737,7 @@ mod tests {
         assert!((speed_of(&mut setup_dead(30000), &ctx, &dead_high) - 24.0).abs() < 1e-4);
     }
 
-    /// `NPC.cs:32218-32237` — inside `12 + speed` the hook SNAPS (velocity
+    /// `NPC.cs:32497-32516` — inside `12 + speed` the hook SNAPS (velocity
     /// = the raw anchor-centre delta, NOT normalised); outside it flies at
     /// exactly `speed` along the delta. The anchor centre is `ai*16 - 8`.
     #[test]
@@ -769,7 +771,7 @@ mod tests {
         assert!(pool2[1].vy < 0.0);
     }
 
-    /// `NPC.cs:32150-32154` — the dead-target retreat anchors below the
+    /// `NPC.cs:32428-32432` — the dead-target retreat anchors below the
     /// boss with the decompile's cast placement: X is `(int)position.X / 16`
     /// (cast BEFORE the int divide), Y is `(int)(position.Y + 400f) / 16`
     /// (the +400 INSIDE the cast, then the int divide). The observable
@@ -802,11 +804,11 @@ mod tests {
         let seed = found.expect("a (0,0) first-jitter seed");
         let mut rng = UnifiedRandom::new(seed);
         step(&mut pool, 1, &ctx, &w, &dead, &mut rng);
-        assert_eq!(pool[1].ai[0], 56.0, "(int)position.X / 16 (:32152)");
-        assert_eq!(pool[1].ai[1], 68.0, "(int)(position.Y + 400f) / 16 (:32153)");
+        assert_eq!(pool[1].ai[0], 56.0, "(int)position.X / 16 (:32430)");
+        assert_eq!(pool[1].ai[1], 68.0, "(int)(position.Y + 400f) / 16 (:32431)");
     }
 
-    /// `NPC.cs:32185-32188` — a non-positive anchor returns before the
+    /// `NPC.cs:32464-32467` — a non-positive anchor returns before the
     /// speed ladder: no velocity, no rotation write.
     #[test]
     fn s1_d_3_s52_a_zero_anchor_returns_before_the_movement() {
@@ -823,7 +825,7 @@ mod tests {
         assert_eq!(pool[1].rotation, 0.0, "the rotation write is past the return");
     }
 
-    /// `NPC.cs:32238-32239` — the rotation faces the BOSS centre with the
+    /// `NPC.cs:32517-32520` — the rotation faces the BOSS centre with the
     /// named-arg Atan2 (dx first) minus the 1.57f literal.
     #[test]
     fn s1_d_3_s52_the_rotation_faces_the_boss_with_the_literal() {
@@ -843,7 +845,7 @@ mod tests {
             "1.57f is the literal, not π/2");
     }
 
-    /// `NPC.cs:32220-32233` — the ftw thorn latch: travelling sets
+    /// `NPC.cs:32499-32512` — the ftw thorn latch: travelling sets
     /// `localAI[3] = 1`; arriving with the latch fires the thorn intent
     /// once and clears it; without getGoodWorld nothing latches.
     #[test]
@@ -870,9 +872,9 @@ mod tests {
         assert!(!ev3.spawn_thorns);
     }
 
-    /// `NPC.cs:32095-32105` — the client latch copies `Center.X / 16f`
+    /// `NPC.cs:32373-32383` — the client latch copies `Center.X / 16f`
     /// into BOTH ai slots (the decompile's X/X quirk, kept 1:1) and runs
-    /// no search (netMode 1 skips `:32106-32184`).
+    /// no search (netMode 1 skips `:32384-32462`).
     #[test]
     fn s1_d_3_s52_the_client_latch_copies_x_into_both_slots() {
         let w = air();
@@ -886,11 +888,11 @@ mod tests {
         step(&mut pool, 1, &ctx, &w, &players, &mut rng);
         let expect = (cx / 16.0) as i32 as f32;
         assert_eq!(pool[1].ai[0], expect);
-        assert_eq!(pool[1].ai[1], expect, "ai[1] latches X too (:32103)");
+        assert_eq!(pool[1].ai[1], expect, "ai[1] latches X too (:32381)");
         assert_eq!(rng, witness, "the client path draws nothing");
     }
 
-    /// `NPC.cs:32171` — the wall anchor: at full life a wall-only tile is
+    /// `NPC.cs:32450` — the wall anchor: at full life a wall-only tile is
     /// rejected until attempt 501 (`num778 > 500`); below half life it is
     /// accepted from attempt 1. The radius at attempt 1 is 20, so a wall
     /// at the player centre tile is reachable with a (0,0) jitter.

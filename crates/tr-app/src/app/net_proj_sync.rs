@@ -128,6 +128,8 @@ pub(crate) fn state_of(pool: &ProjectilePool, slot: usize) -> net::ProjectileSta
         knock_back: p.knock_back,
         original_damage: p.original_damage as i16,
         ai2: if p.ai[2] != 0.0 { Some(p.ai[2]) } else { None },
+        update_active_only: false,
+        force_new: false,
     }
 }
 
@@ -166,17 +168,15 @@ impl ProjSync {
         slot: usize,
         net_mode: u8,
     ) -> Option<ProjSend> {
+        // `SetDefaults` runs on every spawn and zeroes the net state
+        // (`Projectile.cs:781-784`: `netUpdate = false; netUpdate2 = false;
+        // netSpam = 0; Array.Clear(netSyncSkippedForPlayer, 0, ...)`). The pool
+        // recycles indices (`allocate_slot`), so the new occupant must not
+        // inherit the dead one's `netSpam` / `netUpdate2` / skipped flags.
+        // This subsumes the old flag3-only skipped-flag clear.
+        self.slots[slot] = SlotNet::default();
         if net_mode == NET_SP {
             return None;
-        }
-        // A flag3 projectile clears its skipped flags on every broadcast
-        // (`NetMessage.cs:1779-1781`); a fresh slot has none set, but the
-        // recycled index may carry stale flags from its previous occupant.
-        // W4-g52: the `projPet` table landed (`Main.cs:8728-8852`).
-        let p = &pool.slots()[slot];
-        let ai_style = proj_data(p.kind).map_or(255, |d| d.ai_style);
-        if sync_ignores_sections(p.kind, crate::projectile::proj_pet(p.kind), ai_style, p.net_important) {
-            self.slots[slot].sync_skipped = [false; 255];
         }
         Some(ProjSend::Sync(state_of(pool, slot)))
     }
@@ -301,6 +301,10 @@ impl ProjSync {
     /// clears (`NetMessage.cs:1821-1823`). `player_active` and
     /// `section_active` are the `Main.player[i].active` and
     /// `Netplay.Clients[i].IsSectionActive(NetSectionCoordinates)` reads.
+    /// `Main.player[i].active` is slot OCCUPANCY, not aliveness: a dead player
+    /// still reads `active == true` (hence the C#'s `active && !dead` pair,
+    /// `Player.cs:4951`), so the caller must not pass an hp>0 aliveness test
+    /// here or a dead peer's parked `27` waits for the respawn (a14-g23-2).
     pub(crate) fn recheck_sections(
         &mut self,
         pool: &ProjectilePool,
@@ -464,12 +468,13 @@ mod tests {
     fn the_kill_site_sends_29_with_the_entry_position_and_owner_gate() {
         let mut pool = pool_with_arrow(0);
         let mut sync = ProjSync::default();
-        // The death effects moved the slot after Kill's entry snapshot.
+        // The death effects moved the slot after Kill's entry snapshot. A
+        // locally spawned slot is not in `key_to_index` (that map only tracks
+        // remote arrivals), so `upsert_remote` would spawn a duplicate rather
+        // than move this slot — mutate the slot directly instead.
         let entry = (pool.slots()[0].pos.x, pool.slots()[0].pos.y);
-        let mut moved = state_of(&pool, 0);
-        moved.x = 999.0;
-        moved.y = 999.0;
-        pool.upsert_remote(&moved);
+        pool.slots_mut()[0].pos.x = 999.0;
+        pool.slots_mut()[0].pos.y = 999.0;
         assert_eq!(pool.slots()[0].pos.x, 999.0, "the slot moved post-entry");
         let send = sync
             .kill_sync(&pool, 0, entry, 0, 2)

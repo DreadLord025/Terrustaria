@@ -8,33 +8,33 @@
 //! W4-c29, the faithful port).
 //!
 //! Source map (line numbers into `decompiled/Terraria/GameContent/Biomes/`):
-//! - `UndergroundHousesAndBuriedChests` (`WorldGen.cs:16971-17129`): the
+//! - `UndergroundHousesAndBuriedChests` (`WorldGen.cs:17080-17238`): the
 //!   four `WorldGenRange` counts (`CaveHouseCount` 35-40 ×WorldArea,
 //!   `UnderworldChestCount` 10-15 ×WorldWidth, `CaveChestCount` 35-40
 //!   ×WorldArea, `AdditionalDesertHouseCount` 2 ×WorldArea), the
 //!   cave-chest / underworld-chest / cave-house / desert-house loops, and
 //!   the `num5 = 10000` retry budget (`mini_biomes.rs::pass_cave_houses`)
-//! - `CaveHouseBiome.Place` (`:34-63`): the `InWorld`/25-tile chest
+//! - `CaveHouseBiome.Place` (`:36-63`): the `InWorld`/25-tile chest
 //!   exclusion, the `HouseUtils.CreateBuilder` room — the port carves the
-//!   wood-framed room with the platform, the chest and the torches in the
-//!   underground dirt/stone band (the C#'s `HouseBuilder` variant walls =
-//!   the shape-level approximation)
+//!   per-family framed rooms (FindRoom's solid extents, the CreateRooms
+//!   chain, the copied chest) in the underground dirt/stone band
 //! - `CampsiteBiome.Place` (`:9-55`): the disc `Next(6, 10)` radius, the
 //!   solid-count gate, the tile 196 + `Next(4)` (the tent) replacing the
 //!   sand family {53, 396, 397, 404}
 //! - `SpikePitBiome.Place` (`:10-57`): the stone (1) pit — the 4+4+4
-//!   shrinking circles offset down, the blob blotches; the port drops the
-//!   spike tile placement (the jungle spikes = the follow-up)
+//!   shrinking circles offset down, the blob blotches, the inner clear and
+//!   the two spike-rim chains (48)
 //! - `EnchantedSwordBiome.Place` (`:19-113`): the 0/1 tile-scan gate (the
-//!   1250 air/dirt cells in the 50×50 box), the 55-tile depth gate, the
-//!   no-sand check, the 1-wide shaft down to the shrine chamber; the port
-//!   places the shaft + the chamber with the sword item tile 197 (the C#'s
-//!   sword sprite tile — the breakable item drop = the follow-up)
+//!   1250 air/dirt cells in the 50×50 box; 625 under `errorWorld`), the
+//!   55/105-tile depth gate, the no-sand check (errorWorld exempt), the
+//!   1-wide shaft down to the shrine chamber; the port places the shaft +
+//!   the chamber with the sword item tile 187/186 (the C#'s sword sprite
+//!   tile — the breakable item drop = the follow-up)
 //! - `MahoganyTreeBiome.Place` (`:11-92`, S1-K-2 wave A): the faithful
 //!   port — the floor/ceiling finds, the mud-dominance scanner gate, the
 //!   sine-swayed trunk, the `ShapeBranch`/`ShapeRoot` walks, the blotched
 //!   leaf canopies and the style-10 jungle chest; the pass block is
-//!   `WorldGen.cs:21105-21123` (the `LivingTreeCount` config roll)
+//!   `WorldGen.cs:21278-21297` (the `LivingTreeCount` config roll)
 //! - `MiningExplosivesBiome.Place` (`:10-83`, S1-K-2 wave B): the faithful
 //!   port — the solid/spider-wall vetoes, the `SelectRandom` tier-ore pick,
 //!   the direction double + side/down finds, the `ShapeRunner(10, 20)`
@@ -53,18 +53,20 @@
 //!   the 161 ice shell — ANALYSIS), so the pass places nothing on a
 //!   generated world until the faithful `Generate Ice Biome` pass lands.
 //!
-//! Deviations (ANALYSIS "Micro-biomes (M1.4-WGEN-8)"): the C#'s
-//! `HouseBuilder` room variants (the granite/marble/mushroom/ice/jungle
-//! chest chances) are the shape-level approximation; the spike tiles and
-//! the sword item drop are the follow-ups; the structure-map exclusions
-//! are the per-pass neighbour scans.
+//! Deviations (ANALYSIS "Micro-biomes (M1.4-WGEN-8)"): the
+//! `PlaceStairs`/`PlaceDoors`/`PlacePlatforms`/`PlaceSupportBeams`/
+//! `FillRooms` furniture chain is the single-carve stand-in, and the six
+//! non-Wood `*HouseBuilder.AgeRoom` overrides are unported (the wall aging
+//! always runs Wood's `WallType`/`ClearWall`/`PlaceWall(2)` chain); the
+//! sword item drop is the follow-up; the structure-map exclusions are the
+//! per-pass neighbour scans.
 
 use super::structures::place_chest;
 use crate::tile::{FLAG_ACTIVE, Tile};
 use crate::world::World;
 use std::collections::BTreeSet;
 
-/// `WorldGen.SolidTile` (`WorldGen.cs:70111-70131`) — the same fold the
+/// `WorldGen.SolidTile` (`WorldGen.cs:70872-70893`) — the same fold the
 /// `evil` pass's copy carries (out-of-bounds reads as solid, no
 /// `tileSolidTop`, no half-brick, no slope).
 pub(crate) fn solid_tile(world: &World, x: i32, y: i32) -> bool {
@@ -92,6 +94,17 @@ fn clear(world: &mut World, x: i32, y: i32, wall: u16) {
     world.tiles[i].wall = wall;
 }
 
+/// `Actions.SetTileKeepWall` (`Actions.cs:272-307`) and `WorldGen.PlaceTile`'s
+/// default arm (`WorldGen.cs:60070-60073`): both wipe the tile's OWN state
+/// before the kind write — `Tile.Clear(Tile | TilePaint | Slope)` zeroes the
+/// frames, the paint, the slope and the half-brick — and both keep the wall
+/// (`SetTileKeepWall` restores it, `PlaceTile` never clears it). The liquid is
+/// drained too (`SetTileKeepWall`'s `Clear(~(Wiring | Actuator))`); `PlaceTile`
+/// keeps it, but every `PlaceTile`/`ActionGrass` site here writes a cell an
+/// earlier shape already drained; the one other site (`ActionVines`,
+/// `ActionVines.cs:21-29`) writes into a cell already found inactive. The
+/// `Actions.SetTile` sites do NOT ride this helper — they go through
+/// [`set_tile_clear`] (`Tile.Clear(~(Wiring | Actuator))`, `Actions.cs:203-236`).
 fn put(world: &mut World, x: i32, y: i32, kind: u16) {
     if x < 2 || y < 2 || x >= world.width - 2 || y >= world.height - 2 {
         return;
@@ -100,8 +113,10 @@ fn put(world: &mut World, x: i32, y: i32, kind: u16) {
     let t = &mut world.tiles[i];
     t.kind = kind;
     t.flags |= FLAG_ACTIVE;
+    t.frame_x = 0;
+    t.frame_y = 0;
+    t.meta = 0;
     t.liquid = 0;
-    t.set_slope(0);
 }
 
 /// `Shapes.Circle` (`Shapes.cs:9-50`): the row walk — for each row the
@@ -160,7 +175,7 @@ fn for_mound(mut f: impl FnMut(i32, i32), ox: i32, oy: i32, half_width: i32, hei
     }
 }
 
-/// `Modifiers.Blotches` (`Modifiers.cs:87-124`): two `NextDouble` per cell,
+/// `Modifiers.Blotches` (`Modifiers.cs:92-152`): two `NextDouble` per cell,
 /// then — when blotted — the four `Next` blob offsets. The callback receives
 /// every resulting cell (the `Output`/chain target).
 #[allow(clippy::too_many_arguments)]
@@ -254,50 +269,510 @@ fn set_liquid(world: &mut World, x: i32, y: i32, kind: crate::tile::LiquidKind, 
 /// return true;
 /// ```
 ///
-/// The port models neither `biggerAbandonedHouses`'s sibling `errorWorld` (its
-/// own M5-SEED-2 seed) nor the 1-in-3 fallback (an extra draw would shift the
-/// classic stream), so the gate is the micro flag alone. Downstream the C#
-/// takes the bigger path in `HouseUtils.CreateRooms` (`:88-91` → the
-/// `CreateRooms_BigAbandonedHouses` chain, `:47-84`) plus the deeper origin
-/// clamp in the pass body (`WorldGen.cs:17070-17081`).
-fn bigger_abandoned_houses(world: &World) -> bool {
-    world
+/// The property is read afresh at every site — the pass's depth clamp
+/// (`WorldGen.cs:17179`), `HouseUtils.CreateRooms` (`:88`) and the
+/// support-beam search (`HouseBuilder.cs:639`) — so the `errorWorld` arm
+/// spends a NEW `Next(3)` per read, exactly like the C#. A classic world
+/// (neither flag) draws nothing, so its stream is untouched.
+fn bigger_abandoned_houses(world: &World, rng: &mut super::Rng) -> bool {
+    if world
         .micro_seeds
         .contains(crate::seeds::MicroSeedFlags::BIGGER_ABANDONED_HOUSES)
+    {
+        return true;
+    }
+    if world
+        .micro_seeds
+        .contains(crate::seeds::MicroSeedFlags::ERROR_WORLD)
+    {
+        return rng.next_max(3) == 0;
+    }
+    false
 }
 
-/// `CaveHouseBiome.Place` (`CaveHouseBiome.cs:34-63`) — the per-origin half
-/// of the underground houses: the `InWorld`/25-tile gates and the wood frame.
-/// [`pass_cave_houses`] owns the pass head (the four config counts, the y
-/// bands and the retry budgets). Returns the C# bool.
+/// `HouseUtils.GetMaxPossibleRoomsInABigAbandonedHouse` (`HouseUtils.cs:40-47`):
+/// 30 rooms under `errorWorld`, 7 otherwise. The pass body multiplies it by 10
+/// for the bigger-house depth clamp (`WorldGen.cs:17188`).
+fn max_possible_rooms(world: &World) -> i32 {
+    if world
+        .micro_seeds
+        .contains(crate::seeds::MicroSeedFlags::ERROR_WORLD)
+    {
+        30
+    } else {
+        7
+    }
+}
+
+/// `HouseUtils`'s seven house families (`HouseType.cs`): the material sets the
+/// `*HouseBuilder` constructors assign (`WoodHouseBuilder.cs:12-22`,
+/// `IceHouseBuilder.cs:12-18`, `JungleHouseBuilder.cs:12-16`,
+/// `DesertHouseBuilder.cs:12-16`, `GraniteHouseBuilder.cs:12-16`,
+/// `MarbleHouseBuilder.cs:12-16`, `MushroomHouseBuilder.cs:12-16`).
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum HouseType {
+    Wood,
+    Desert,
+    Granite,
+    Ice,
+    Jungle,
+    Marble,
+    Mushroom,
+}
+
+impl HouseType {
+    /// `(TileType, WallType, ChestStyle)` — the three fields this pass writes.
+    fn materials(self) -> (u16, u16, i32) {
+        match self {
+            HouseType::Wood => (30, 27, 1),
+            HouseType::Desert => (396, 187, 10),
+            HouseType::Granite => (369, 181, 50),
+            HouseType::Ice => (321, 149, 11),
+            HouseType::Jungle => (158, 42, 8),
+            HouseType::Marble => (357, 179, 51),
+            HouseType::Mushroom => (190, 74, 32),
+        }
+    }
+
+    /// `CaveHouseBiome.ApplyConfigurationToBuilder` (`CaveHouseBiome.cs:65-91`).
+    fn chest_chance_key(self) -> &'static str {
+        match self {
+            HouseType::Wood => "GoldChestChance",
+            HouseType::Desert => "DesertChestChance",
+            HouseType::Granite => "GraniteChestChance",
+            HouseType::Ice => "IceChestChance",
+            HouseType::Jungle => "JungleChestChance",
+            HouseType::Marble => "MarbleChestChance",
+            HouseType::Mushroom => "MushroomChestChance",
+        }
+    }
+
+    fn slot(self) -> usize {
+        match self {
+            HouseType::Wood => 0,
+            HouseType::Desert => 1,
+            HouseType::Granite => 2,
+            HouseType::Ice => 3,
+            HouseType::Jungle => 4,
+            HouseType::Marble => 5,
+            HouseType::Mushroom => 6,
+        }
+    }
+}
+
+/// The seven `CaveHouseBiome` chest chances (`CaveHouseBiome.cs:13-32`), read
+/// once per pass from the embedded configuration (all seven are `1.0` in the
+/// shipped file, so the gate only ever spends its `NextDouble`).
+#[derive(Clone, Copy)]
+struct HouseChestChances([f64; 7]);
+
+impl HouseChestChances {
+    fn load() -> HouseChestChances {
+        let config = super::config::WorldGenConfig::parse();
+        let biome = config.biome("CaveHouseBiome");
+        let mut out = [0.0; 7];
+        for ty in [
+            HouseType::Wood,
+            HouseType::Desert,
+            HouseType::Granite,
+            HouseType::Ice,
+            HouseType::Jungle,
+            HouseType::Marble,
+            HouseType::Mushroom,
+        ] {
+            out[ty.slot()] = biome
+                .as_ref()
+                .and_then(|b| b.get_f64(ty.chest_chance_key()))
+                .unwrap_or(0.0);
+        }
+        HouseChestChances(out)
+    }
+
+    fn get(self, ty: HouseType) -> f64 {
+        self.0[ty.slot()]
+    }
+}
+
+/// `HouseUtils.AreRoomLocationsValid` (`HouseUtils.cs:220-234`):
+/// `WorldGen.InWorld(room, 10)` (`WorldGen.cs:9649-9660`, `>=` on the far
+/// edges) and the `maxTilesY - 220` depth bound.
+fn room_locations_valid(world: &World, room: (i32, i32, i32, i32)) -> bool {
+    let (rx, ry, rw, rh) = room;
+    if rx < 10 || ry < 10 || rx + rw >= world.width - 10 || ry + rh >= world.height - 10 {
+        return false;
+    }
+    ry + rh <= world.height - 220
+}
+
+/// `HouseUtils.GetHouseType` (`HouseUtils.cs:236-262`): the
+/// `Actions.TileScanner(0, 59, 147, 1, 161, 53, 396, 397, 368, 367, 60, 70)`
+/// over the room inflated by 10 (active tiles only), then the seven weighted
+/// scores; the first maximum wins (the C# loop's strict `<` keeps ties).
+fn house_type(world: &World, rooms: &[(i32, i32, i32, i32)]) -> HouseType {
+    const KINDS: [u16; 12] = [0, 59, 147, 1, 161, 53, 396, 397, 368, 367, 60, 70];
+    let mut counts = [0i32; 12];
+    for &(rx, ry, rw, rh) in rooms {
+        for x in (rx - 10)..(rx + rw + 10) {
+            for y in (ry - 10)..(ry + rh + 10) {
+                if let Some(t) = world.tile(x, y) {
+                    if t.active() {
+                        if let Some(slot) = KINDS.iter().position(|&k| k == t.kind) {
+                            counts[slot] += 1;
+                        }
+                    }
+                }
+            }
+        }
+    }
+    let count = |kind: u16| counts[KINDS.iter().position(|&k| k == kind).unwrap()];
+    let scores = [
+        (HouseType::Wood, count(0) + count(1)),
+        (HouseType::Jungle, count(59) + count(60) * 10),
+        (HouseType::Mushroom, count(59) + count(70) * 10),
+        (HouseType::Ice, count(147) + count(161)),
+        (HouseType::Desert, count(397) + count(396) + count(53)),
+        (HouseType::Granite, count(368)),
+        (HouseType::Marble, count(367)),
+    ];
+    let mut best = scores[0];
+    for &candidate in &scores[1..] {
+        if best.1 < candidate.1 {
+            best = candidate;
+        }
+    }
+    best.0
+}
+
+/// `Searches.Up(max)` + `Conditions.IsSolid` (`Searches.cs:73-93`).
+fn find_up_solid(world: &World, x: i32, y: i32, max: i32) -> Option<i32> {
+    for i in 0..max {
+        if is_solid_condition(world, x, y - i) {
+            return Some(y - i);
+        }
+    }
+    None
+}
+
+/// `HouseUtils.FindRoom` (`HouseUtils.cs:118-154`): the Left/Right(25)
+/// solid extents from the ground origin (defaulting to origin.X ± 25), the
+/// `Clamp(…, 15, 30)` width selection and the Up(10) height
+/// (`Clamp(max(...), 8, 12)`), then `room.Y -= height`. No RNG.
+fn find_room(world: &World, origin: (i32, i32)) -> (i32, i32, i32, i32) {
+    let (ox, oy) = origin;
+    let left = find_side_solid(world, ox, oy, 25, -1).unwrap_or(ox - 25);
+    let right = find_side_solid(world, ox, oy, 25, 1).unwrap_or(ox + 25);
+    let (rx, rw);
+    if ox - left > right - ox {
+        rx = left;
+        rw = (right - left).clamp(15, 30);
+    } else {
+        rw = (right - left).clamp(15, 30);
+        rx = right - rw;
+    }
+    let up_left = find_up_solid(world, left, oy, 10).unwrap_or(oy - 10);
+    let up_right = find_up_solid(world, right, oy, 10).unwrap_or(oy - 10);
+    let h = (oy - up_left).max(oy - up_right).clamp(8, 12);
+    (rx, oy - h, rw, h)
+}
+
+/// `HouseUtils.FindRoom_BigAbandonedHouses` (`HouseUtils.cs:156-210`): the
+/// same Left/Right(25) extents, the `Next(2)` side pick, the random
+/// `Next(15, 31)` width / `Next(8, 13)` height rolls and the room-to-room
+/// edge joins against `last`.
+fn find_room_big(
+    world: &World,
+    origin: (i32, i32),
+    last: (i32, i32, i32, i32),
+    rng: &mut super::Rng,
+) -> (i32, i32, i32, i32) {
+    let (ox, oy) = origin;
+    let mut left = find_side_solid(world, ox, oy, 25, -1).unwrap_or(ox - 25);
+    let mut right = find_side_solid(world, ox, oy, 25, 1).unwrap_or(ox + 25);
+    let (mut x0, w);
+    if rng.next_max(2) == 0 {
+        if left < last.0 {
+            left = last.0;
+        }
+        w = rng.range(15, 31);
+        x0 = left;
+        if x0 <= 10 {
+            x0 = 10;
+        }
+        if x0 + w >= world.width - 10 {
+            x0 = world.width - 10 - w;
+        }
+    } else {
+        if right > last.0 + last.2 {
+            right = last.0 + last.2;
+        }
+        w = rng.range(15, 31);
+        x0 = right - w;
+        if x0 <= 10 {
+            x0 = 10;
+        }
+        if x0 + w >= world.width - 10 {
+            x0 = world.width - 10 - w;
+        }
+    }
+    let h = rng.range(8, 13);
+    (x0, oy - h, w, h)
+}
+
+/// `HouseUtils.GetRoomSolidPrecentage` (`HouseUtils.cs:212-218`): the
+/// `Shapes.Rectangle` + `IsSolid` + `Count` ratio over the room.
+fn room_solid_percentage(world: &World, room: (i32, i32, i32, i32)) -> f64 {
+    let (rx, ry, rw, rh) = room;
+    let mut n = 0i32;
+    for x in rx..(rx + rw) {
+        for y in ry..(ry + rh) {
+            if is_solid_condition(world, x, y) {
+                n += 1;
+            }
+        }
+    }
+    (n as f64) / (rw * rh) as f64
+}
+
+/// `HouseUtils.CreateRooms` (`HouseUtils.cs:86-116`): the ground room, the
+/// two chained finds and the two `NextDouble() > solid% + 0.2` gates; the
+/// `+3` Y shifts land after the solid-percentage scans. Returns `Rooms`.
+fn create_rooms(
+    world: &World,
+    origin: (i32, i32),
+    rng: &mut super::Rng,
+) -> Vec<(i32, i32, i32, i32)> {
+    let mut item = find_room(world, origin);
+    let center_x = item.0 + item.2 / 2;
+    let mut rect = find_room(world, (center_x, item.1 + 1));
+    let mut rect2 = find_room(world, (center_x, item.1 + item.3 + 10));
+    rect2.1 = item.1 + item.3 - 1;
+    let solid1 = room_solid_percentage(world, rect);
+    let solid2 = room_solid_percentage(world, rect2);
+    item.1 += 3;
+    rect.1 += 3;
+    rect2.1 += 3;
+    let mut list = Vec::new();
+    if rng.next_f64() > solid1 + 0.2 {
+        list.push(rect);
+    }
+    list.push(item);
+    if rng.next_f64() > solid2 + 0.2 {
+        list.push(rect2);
+    }
+    list
+}
+
+/// `HouseUtils.GetRandomizedRoomCountInABigAbandonedHouse`
+/// (`HouseUtils.cs:49-57`): 7 rooms (or `Next(7, 31)` under `errorWorld`)
+/// minus a fresh `Next(4)`; the `Next(4)` draw is unconditional.
+fn get_randomized_room_count(world: &World, rng: &mut super::Rng) -> i32 {
+    let num = if world
+        .micro_seeds
+        .contains(crate::seeds::MicroSeedFlags::ERROR_WORLD)
+    {
+        rng.range(7, 31)
+    } else {
+        7
+    };
+    (num - rng.next_max(4)).max(0)
+}
+
+/// `HouseUtils.CreateRooms_BigAbandonedHouses` (`HouseUtils.cs:59-84`): the
+/// ground room and then `GetRandomizedRoomCount…` chained
+/// `FindRoom_BigAbandonedHouses` rooms (the first ground room is NOT in the
+/// list), each shifted `+3` on Y.
+fn create_rooms_big(
+    world: &World,
+    origin: (i32, i32),
+    rng: &mut super::Rng,
+) -> Vec<(i32, i32, i32, i32)> {
+    let mut last = find_room(world, origin);
+    let count = get_randomized_room_count(world, rng);
+    if count == 0 {
+        return Vec::new();
+    }
+    let mut list = Vec::new();
+    for _ in 0..count {
+        let rect = find_room_big(world, (last.0 + last.2 / 2, last.1 + 1), last, rng);
+        list.push(rect);
+        last = rect;
+    }
+    for rect in &mut list {
+        rect.1 += 3;
+    }
+    list
+}
+
+/// `HouseUtils.BlacklistedTiles` (`HouseUtils.cs:11`):
+/// `CreateBoolSet(true, 225, 41, 43, 44, 226, 203, 112, 25, 151, 21, 467)` —
+/// every tile passes except these eleven.
+const HOUSE_BLACKLISTED: [u16; 11] = [225, 41, 43, 44, 226, 203, 112, 25, 151, 21, 467];
+
+/// `StructureMap.CanPlace(room, BlacklistedTiles, 5)` (`StructureMap.cs:24-56`)
+/// — the bounds gate, the padding-5 protected-rect scan and the blacklisted
+/// tile sweep over the same padded box.
+fn house_room_can_place(
+    world: &World,
+    room: (i32, i32, i32, i32),
+    protected: &[(i32, i32, i32, i32)],
+) -> bool {
+    let (rx, ry, rw, rh) = room;
+    if rx < 0 || ry < 0 || rx + rw > world.width - 1 || ry + rh > world.height - 1 {
+        return false;
+    }
+    let (bx, by, bw, bh) = (rx - 5, ry - 5, rw + 10, rh + 10);
+    for &(px, py, pw, ph) in protected {
+        if bx < px + pw && bx + bw > px && by < py + ph && by + bh > py {
+            return false;
+        }
+    }
+    for x in bx..(bx + bw) {
+        for y in by..(by + bh) {
+            if world
+                .tile(x, y)
+                .is_some_and(|t| t.active() && HOUSE_BLACKLISTED.contains(&t.kind))
+            {
+                return false;
+            }
+        }
+    }
+    true
+}
+
+/// `WoodHouseBuilder.AgeRoom` (`WoodHouseBuilder.cs:28-38`): the three
+/// `WorldUtils.Gen` sweeps. Every cell spends the `Modifiers.Dither` draw
+/// first, and a passing cell runs `Blotches(2, 2)` (two draws, then the four
+/// blob ranges) before the wall/tile test — so the draw order is load-bearing.
+fn age_room(
+    world: &mut World,
+    room: (i32, i32, i32, i32),
+    wall_type: u16,
+    rng: &mut super::Rng,
+) {
+    /// `HouseBuilder.SkipTilesDuringWallAging` (`HouseBuilder.cs:22`).
+    const SKIP_TILES: [u16; 5] = [245, 246, 240, 241, 242];
+    let (rx, ry, rw, rh) = room;
+    // `:30-34`: the dirt speckles — `Dither()` (0.5) + `Blotches(2, 2)` +
+    // `IsEmpty` + `SetTile(51)`.
+    if rw > 1 && rh > 1 {
+        for _ in 0..(rw * rh / 16) {
+            let px = rng.range(1, rw - 1) + rx;
+            let py = rng.range(1, rh - 1) + ry;
+            // `Shapes.Rectangle(2, 2)` is x-major (`Shapes.cs:167-169`), so
+            // the cells draw in (x, y) = (0,0), (0,1), (1,0), (1,1) order.
+            for (dx, dy) in [(0, 0), (0, 1), (1, 0), (1, 1)] {
+                let (x, y) = (px + dx, py + dy);
+                if rng.next_f64() >= 0.5 {
+                    blotches(rng, x, y, 2, 2, 2, 2, 0.3, |bx, by| {
+                        if !active_at(world, bx, by) {
+                            set_tile_clear(world, bx, by, 51);
+                        }
+                    });
+                }
+            }
+        }
+    }
+    // `:36`: `Dither(0.85)` + `Blotches()` + `OnlyWalls(WallType)` +
+    // `SkipTiles(245, 246, 240, 241, 242)`, then `ClearWall` below the
+    // surface (`room.Y > worldSurface`) or `PlaceWall(2)` above it.
+    let clear_walls = (ry as f64) > world.world_surface;
+    // `Shapes.Rectangle` walks x-major (`Shapes.cs:167-169`) — the per-cell
+    // Dither/Blotches draws therefore follow the column order.
+    for x in rx..(rx + rw) {
+        for y in ry..(ry + rh) {
+            // `Modifiers.Dither(0.85)` PASSES when `NextDouble() >= 0.85`
+            // (`Modifiers.cs:632-636`), so a small draw skips the cell.
+            if rng.next_f64() < 0.85 {
+                continue;
+            }
+            blotches(rng, x, y, 2, 2, 2, 2, 0.3, |bx, by| {
+                let Some(t) = world.tile(bx, by) else {
+                    return;
+                };
+                if t.wall != wall_type {
+                    return;
+                }
+                if t.active() && SKIP_TILES.contains(&t.kind) {
+                    return;
+                }
+                if let Some(t) = world.tile_mut(bx, by) {
+                    t.wall = if clear_walls { 0 } else { 2 };
+                }
+            });
+        }
+    }
+    // `:37`: `Dither(0.95)` + `OnlyTiles(30, 321, 158)` + `ClearTile`.
+    for x in rx..(rx + rw) {
+        for y in ry..(ry + rh) {
+            // Dither(0.95) passes when `NextDouble() >= 0.95` (5 %), so the
+            // small draw skips the cell — the same `>=` reading as `:36`.
+            if rng.next_f64() < 0.95 {
+                continue;
+            }
+            if world
+                .tile(x, y)
+                .is_some_and(|t| t.active() && matches!(t.kind, 30 | 321 | 158))
+            {
+                clear_tile_keep(world, x, y);
+            }
+        }
+    }
+}
+
+/// One `place_chest` + stock call (`HouseBuilder.cs:683`, the
+/// `AddBuriedChest` body).
+fn place_and_stock_chest(
+    world: &mut World,
+    cx: i32,
+    cy: i32,
+    style: i32,
+    stock: &mut Option<&mut super::chest_stock::ChestStockHook<'_>>,
+    rng: &mut super::Rng,
+) -> bool {
+    if !place_chest(world, cx, cy, style) {
+        return false;
+    }
+    super::chest_stock::stock_placed_chest(
+        world,
+        stock.as_deref_mut(),
+        rng,
+        cx,
+        cy,
+        style,
+        21,
+        0,
+        false,
+    );
+    true
+}
+
+/// `CaveHouseBiome.Place` (`CaveHouseBiome.cs:34-63`) + `HouseUtils`
+/// (`HouseUtils.cs:15-38`) — the per-origin half of the underground houses:
+/// the `InWorld`/25-tile gates, the room gates and the builder's `Place`
+/// chain up to the chest. [`pass_cave_houses`] owns the pass head (the four
+/// config counts, the y bands and the retry budgets). Returns the C# bool.
 ///
-/// The chest-chance variants (the ice/jungle/granite/marble/mushroom/desert)
-/// resolve to the plain gold chest (the port's chests hold no inventories yet).
+/// Ported: `FindRoom`/`FindRoom_BigAbandonedHouses` (`:118-210`),
+/// `CreateRooms`/`CreateRooms_BigAbandonedHouses` (`:59-116`),
+/// `GetRandomizedRoomCountInABigAbandonedHouse` (`:49-57`),
+/// `AreRoomLocationsValid` (`:220-234`), `GetHouseType` (`:236-262`),
+/// the lava veto + `CanPlace` half of `AreRoomsValid` (`:264-285`), the
+/// per-family material sets and `PlaceChests` (`HouseBuilder.cs:668-752`),
+/// and the WOOD `AgeRoom` (`WoodHouseBuilder.cs:28-38`).
 ///
-/// M5-SEED-2 bigger houses (`WorldGen.cs:17070-17081`, `HouseUtils.cs:88-91`,
-/// `:47-84`, `HouseBuilder.cs:637`): under `GenerateBiggerAbandonedHouses`
-/// the pass always sizes up.
-/// * `WorldGen.cs:17070-17081`: the origin's depth is clamped at least
-///   `GetMaxPossibleRoomsInABigAbandonedHouse() * 10` = 70 tiles below the
-///   band floor — the chained rooms need the headroom.
-/// * `HouseUtils.cs:60-84` (`FindRoom_BigAbandonedHouses`): each room is a
-///   `Next(15, 31)` wide × `Next(8, 13)` tall box, against `FindRoom`'s
-///   `Clamp(…, 15, 30)` × `Clamp(…, 8, 12)`, and up to
-///   `GetRandomizedRoomCountInABigAbandonedHouse()` = `7 - Next(4)` rooms
-///   chain vertically against the vanilla one-plus-two-gated shape.
-/// * `HouseBuilder.cs:637`: the vertical exits find solid ground over the full
-///   50-tile drop (vanilla's `num7 < 50` short-circuit is disabled), so a
-///   bigger house's rooms connect through the deeper stone.
-///
-/// The port carves one room per site, so the wider/deeper bounds map onto the
-/// `hw`/`hh` rolls and the depth clamp onto the y band; a classic world takes
-/// exactly the vanilla rolls.
+/// Not ported: the `PlaceStairs`/`PlaceDoors`/`PlacePlatforms`/
+/// `PlaceSupportBeams`/`FillRooms` furniture chain (the port's single-carve
+/// stand-in) and the SIX non-Wood `AgeRoom` overrides (Ice's 161/147
+/// re-lay + stalactites, Desert/Granite/Jungle/Marble/Mushroom) — `age_room`
+/// runs Wood's chain for every family, so an Ice house still ages its walls
+/// as wood. The depth clamp rides the y band in [`pass_cave_houses`].
 fn place_cave_house(
     world: &mut World,
     x: i32,
     y: i32,
-    bigger: bool,
     rng: &mut super::Rng,
+    protected: &mut Vec<(i32, i32, i32, i32)>,
+    chances: HouseChestChances,
     mut stock: Option<&mut super::chest_stock::ChestStockHook<'_>>,
 ) -> bool {
     // `CaveHouseBiome.cs:36-39`: `InWorld(origin.X, origin.Y, 30)`.
@@ -320,16 +795,9 @@ fn place_cave_house(
             }
         }
     }
-    // The wider/deeper room bounds (`HouseUtils.cs:158-163`): the big
-    // house's room is `Next(15, 31)` × `Next(8, 13)` against the vanilla
-    // `Clamp(…, 15, 30)` × `Clamp(…, 8, 12)`, so the port's rolls grow by
-    // one tile on each side. Classic worlds keep `range(5, 9)` /
-    // `range(3, 5)` exactly.
-    let (hw, hh) = if bigger {
-        (rng.range(5, 10), rng.range(3, 6))
-    } else {
-        (rng.range(5, 9), rng.range(3, 5))
-    };
+    // `HouseUtils.cs:88`: `CreateRooms` reads `GenerateBiggerAbandonedHouses`
+    // afresh, so the `errorWorld` arm spends its own `Next(3)` here.
+    let bigger = bigger_abandoned_houses(world, rng);
     // `HouseUtils.cs:92` (CreateRooms): `Searches.Down(200)` then
     // `Conditions.IsSolid`. A SOLID origin makes `result == origin`, which
     // yields no room; otherwise the first `Main.tileSolid` cell below the
@@ -348,58 +816,157 @@ fn place_cave_house(
     }) else {
         return false;
     };
-    // The frame: the wood box — `WoodHouseBuilder.cs:12`, `TileType = 30`
-    // (`TileID.WoodBlock`; the old 27 was the Sunflower tile).
-    for px in (x - hw)..=(x + hw) {
-        for py in (y - hh)..=(y + hh) {
-            put(world, px, py, 30);
+    // `HouseUtils.FindRoom` (`HouseUtils.cs:118-154`) measures the vanilla
+    // room by the Left/Right(25)/Up(10) solid extents (a 15×8 room anchored
+    // to the found ground); the bigger arm re-rolls `Next(15, 31)` ×
+    // `Next(8, 13)` (`FindRoom_BigAbandonedHouses`, `:156-210`). The
+    // three-room chain and its two `NextDouble() > solid% + 0.2` gates live
+    // in `create_rooms`; the bigger arm's chained room count is
+    // `GetRandomizedRoomCountInABigAbandonedHouse` (`:49-57`).
+    let rooms = if bigger {
+        create_rooms_big(world, (x, y), rng)
+    } else {
+        create_rooms(world, (x, y), rng)
+    };
+    if rooms.is_empty() {
+        return false;
+    }
+    // `HouseUtils.cs:220-234`: `AreRoomLocationsValid` over every room.
+    if rooms.iter().any(|&r| !room_locations_valid(world, r)) {
+        return false;
+    }
+    // `HouseUtils.cs:236-262`: the per-room room+20 `TileScanner` and the
+    // seven-way family pick (the counts accumulate across rooms).
+    let house = house_type(world, &rooms);
+    let (tile_type, wall_type, chest_style) = house.materials();
+    // `HouseUtils.cs:264-285`: `AreRoomsValid` — the per-room lava veto
+    // (granite exempt) and `structures.CanPlace(room, BlacklistedTiles, 5)`.
+    for &room in &rooms {
+        if house != HouseType::Granite {
+            for px in (room.0 - 2)..(room.0 + room.2 + 2) {
+                for py in (room.1 - 2)..(room.1 + room.3 + 2) {
+                    if world.tile(px, py).is_some_and(|t| {
+                        t.liquid > 0 && t.liquid_kind() == crate::tile::LiquidKind::Lava
+                    }) {
+                        return false;
+                    }
+                }
+            }
+        }
+        if !house_room_can_place(world, room, protected) {
+            return false;
         }
     }
-    // The interior: carved with the planked walls — `WoodHouseBuilder.cs:13`,
-    // `WallType = 27` (`WallID.Planked`; BUG-25: this was the pink dungeon
-    // wall 9, `WallID.PinkDungeonUnsafe`, leaking foreign dungeon walls
-    // into every world).
-    for px in (x - hw + 1)..=(x + hw - 1) {
-        for py in (y - hh + 1)..=(y + hh - 1) {
-            clear(world, px, py, 27);
+    // `PlaceEmptyRooms` (`HouseBuilder.cs:412-419`): every room's frame
+    // (`SetTileKeepWall(TileType)`) and interior
+    // (`ClearTile` + `PlaceWall(WallType)`), then the `+8` protected rects
+    // (`:393-396`). Wood's `WallType = 27` (`WoodHouseBuilder.cs:13`;
+    // BUG-25: this was the pink dungeon wall 9).
+    for &room in &rooms {
+        let (rx, ry, rw, rh) = room;
+        for px in rx..(rx + rw) {
+            for py in ry..(ry + rh) {
+                put(world, px, py, tile_type);
+            }
+        }
+        for px in (rx + 1)..(rx + rw - 1) {
+            for py in (ry + 1)..(ry + rh - 1) {
+                clear(world, px, py, wall_type);
+            }
+        }
+        protected.push((rx - 8, ry - 8, rw + 16, rh + 16));
+    }
+    // `WoodHouseBuilder.cs:28-38`: the wall aging (the stairs/doors/
+    // platforms/support-beam/furniture chains that precede it in `Place` are
+    // the single-carve gap documented above).
+    for &room in &rooms {
+        age_room(world, room, wall_type, rng);
+    }
+    // `HouseBuilder.PlaceChests` (`HouseBuilder.cs:668-752`): the
+    // `ChestChance` draw (all seven families are 1.0 in the shipped
+    // configuration, so the gate never skips but always spends the draw),
+    // then the ten random-column tries on each room's floor row, the linear
+    // fallback and the ±30 / 1000-try sweep around the first room.
+    if rng.next_f64() > chances.get(house) {
+        return true;
+    }
+    let mut placed = false;
+    for &room in &rooms {
+        // `room.Y + room.Height - 1` — the room's bottom frame row.
+        let floor = room.1 + room.3 - 1;
+        let style = if floor > world.world_surface as i32 {
+            chest_style
+        } else {
+            0
+        };
+        for _ in 0..10 {
+            let cx = rng.range(2, room.2 - 2) + room.0;
+            if place_and_stock_chest(world, cx - 1, floor - 1, style, &mut stock, rng) {
+                placed = true;
+                break;
+            }
+        }
+        if placed {
+            break;
+        }
+        for cx in (room.0 + 2)..=(room.0 + room.2 - 2) {
+            if place_and_stock_chest(world, cx - 1, floor - 1, style, &mut stock, rng) {
+                placed = true;
+                break;
+            }
+        }
+        if placed {
+            break;
         }
     }
-    // The floor: the wood platform row (the tile 19 — the platform).
-    for px in (x - hw + 1)..=(x + hw - 1) {
-        let py = y + hh / 2;
-        put(world, px, py, 19);
-    }
-    // The torches on the interior walls.
-    for tx in [x - hw + 2, x + hw - 2] {
-        let ty = y - hh + 2;
-        let i = world.index(tx, ty);
-        if !world.tiles[i].active() {
-            world.tiles[i] = Tile {
-                kind: 4,
-                ..Default::default()
+    if !placed {
+        // `HouseBuilder.cs:690-717`: the second pass re-tries on each room's
+        // CEILING row (`room.Y - 1`) with the same ten-columns-then-linear
+        // order — its own `flag3 = num2 > worldSurface` style pick. The
+        // first pass's failure must therefore spend these draws too.
+        for &room in &rooms {
+            let ceil = room.1 - 1;
+            let style = if ceil > world.world_surface as i32 {
+                chest_style
+            } else {
+                0
             };
-            world.tiles[i].flags |= FLAG_ACTIVE;
+            for _ in 0..10 {
+                let cx = rng.range(2, room.2 - 2) + room.0;
+                if place_and_stock_chest(world, cx - 1, ceil - 1, style, &mut stock, rng) {
+                    placed = true;
+                    break;
+                }
+            }
+            if placed {
+                break;
+            }
+            for cx in (room.0 + 2)..=(room.0 + room.2 - 2) {
+                if place_and_stock_chest(world, cx - 1, ceil - 1, style, &mut stock, rng) {
+                    placed = true;
+                    break;
+                }
+            }
+            if placed {
+                break;
+            }
         }
     }
-    // The chest on the floor — `HouseBuilder.PlaceChests`
-    // (`HouseBuilder.cs:666-692`): the wood builder's `ChestStyle = 1`
-    // (`WoodHouseBuilder.cs:22`) and `chestTileType = 21`, the main item 0.
-    // S1-A-4: the stock rides inline. The 2×2 body must sit ABOVE the
-    // platform row (`y + hh/2`), so its top row is two above it.
-    let chest_y = y + hh / 2 - 2;
-    let style = super::structures::resolved_chest_style(1, 0, chest_y, world.world_surface);
-    if place_chest(world, x - 1, chest_y, style) {
-        super::chest_stock::stock_placed_chest(
-            world,
-            stock.as_deref_mut(),
-            rng,
-            x - 1,
-            chest_y,
-            style,
-            21,
-            0,
-            false,
-        );
+    if !placed {
+        for _ in 0..1000 {
+            let cx = rng.range(rooms[0].0 - 30, rooms[0].0 + 30);
+            let cy = rng.range(rooms[0].1 - 30, rooms[0].1 + 30);
+            let style = if cy > world.world_surface as i32 {
+                chest_style
+            } else {
+                0
+            };
+            if let Some(fy) = find_down_solid(world, cx, cy, 200) {
+                if place_and_stock_chest(world, cx - 1, fy - 1, style, &mut stock, rng) {
+                    break;
+                }
+            }
+        }
     }
     true
 }
@@ -415,8 +982,9 @@ fn ocean_depths(world: &World, x: i32, y: i32, ocean_level: f64) -> bool {
 
 /// The `:17008`+`:17011` / `:17065`+`:17068` y draw: the CLASSIC band is drawn
 /// first (unconditionally), then a remix world redraws over its own band.
-/// The `hi <= lo` guard stands in for the C# `Next(min, max)` throw on a
-/// degenerate/fixture world.
+/// The `hi <= lo` guard replaces the C# `Next(min, max)` min>max throw on a
+/// degenerate/fixture world; unlike `PassRng::range`, it spends no draw on
+/// the empty band (the guard's whole point).
 fn draw_cave_y(
     rng: &mut super::Rng,
     classic_lo: i32,
@@ -470,7 +1038,7 @@ fn place_buried_chest_at(
         gv.desert_hive_high,
         gv.desert_hive_low,
         &mut gv.hell_chest,
-        gv.hell_chest_item.len(),
+        &gv.hell_chest_item,
         rng,
     );
     match p {
@@ -492,9 +1060,9 @@ fn place_buried_chest_at(
     }
 }
 
-/// The `UndergroundHousesAndBuriedChests` pass (`WorldGen.cs:16971-17129`):
+/// The `UndergroundHousesAndBuriedChests` pass (`WorldGen.cs:17080-17238`):
 /// the four `WorldGenRange` config counts (drawn by the step adapter in the
-/// `:16986-16989` order) and then, each with its own `num5 = 10000` retry
+/// `:17095-17098` order) and then, each with its own `num5 = 10000` retry
 /// budget, the cave-chest (`num2`), underworld-chest (`random2`), cave-house
 /// (`random`) and desert-house (`num3`) loops.
 ///
@@ -518,6 +1086,10 @@ pub(crate) fn pass_cave_houses(
     underworld_chest_count: i32,
     additional_desert_house_count: i32,
     flags: super::buried_chest::ChestSeedFlags,
+    // `int num = 10000; if (skyblockWorldGen) { num = 100; }`
+    // (`WorldGen.cs:17084-17088`): the retry budget (`num5 = num` resets
+    // before each of the four loops, `:17139`/`:17165`/...).
+    placement_budget: i32,
     rng: &mut super::Rng,
     mut stock: Option<&mut super::chest_stock::ChestStockHook<'_>>,
 ) -> u32 {
@@ -527,7 +1099,11 @@ pub(crate) fn pass_cave_houses(
     let surface_high = layers.surface_high;
     let height = world.height;
     let remix = flags.remix;
-    let bigger = bigger_abandoned_houses(world);
+    // `WorldGen.cs:17188`: the bigger-house clamp's floor shift
+    // (`GetMaxPossibleRoomsInABigAbandonedHouse() * 10` = 70 / 300) and the
+    // seven `CaveHouseBiome` chest chances, read once per pass.
+    let room_headroom = max_possible_rooms(world) * 10;
+    let chances = HouseChestChances::load();
     let ocean_level = (world_surface + rock_layer) / 2.0 + 40.0;
     // The two classic bands and the remix override share the shapes of
     // `:17008`/`:17011` (cave chest) and `:17065`/`:17068` (house).
@@ -542,7 +1118,7 @@ pub(crate) fn pass_cave_houses(
     let mut placed = 0u32;
 
     // `:17000-17029`: the cave chests (`num2 = CaveChestCount`).
-    let mut budget = 10000;
+    let mut budget = placement_budget;
     let mut i = 0;
     while i < cave_chest_count && budget > 0 {
         // `:17007-17012`: x first, then the classic y and (remix) the redraw.
@@ -582,7 +1158,7 @@ pub(crate) fn pass_cave_houses(
     }
 
     // `:17031-17055`: the underworld chests (`random2 = UnderworldChestCount`).
-    let mut budget = 10000;
+    let mut budget = placement_budget;
     let mut j = 0;
     while j < underworld_chest_count && budget > 0 {
         let x = rng.range(20, world.width - 20);
@@ -616,27 +1192,36 @@ pub(crate) fn pass_cave_houses(
 
     // `:17057-17096`: the cave houses (`random = CaveHouseCount`), x from
     // `Next(80, width − 80)`.
-    let mut budget = 10000;
+    let mut budget = placement_budget;
     let mut k = 0;
     while k < cave_house_count && budget > 0 {
         let x = rng.range(80, world.width - 80);
         let mut y = draw_cave_y(rng, house_lo, house_hi, remix_lo, remix_hi, remix);
-        // `:17070-17081`: the bigger-house origin clamp, 70 tiles below the
-        // band floor. The `min > max` arm mirrors `MathHelper.Clamp`.
-        if bigger {
+        // `:17179-17190`: the bigger-house origin clamp — the flag is re-read
+        // per house (`errorWorld` spends a `Next(3)` here) and the floor shift
+        // is `GetMaxPossibleRoomsInABigAbandonedHouse() * 10`.
+        if bigger_abandoned_houses(world, rng) {
             let (lo, hi) = if remix {
                 (remix_lo, remix_hi)
             } else {
                 (house_lo, house_hi)
             };
-            let min = lo + 70;
+            let min = lo + room_headroom;
             y = if min < hi { y.clamp(min, hi) } else { min };
         }
         if ocean_depths(world, x, y, ocean_level) {
             budget -= 1;
             continue;
         }
-        if place_cave_house(world, x, y, bigger, rng, stock.as_deref_mut()) {
+        if place_cave_house(
+            world,
+            x,
+            y,
+            rng,
+            &mut gv.protected_structures,
+            chances,
+            stock.as_deref_mut(),
+        ) {
             placed += 1;
             k += 1;
         } else {
@@ -655,16 +1240,24 @@ pub(crate) fn pass_cave_houses(
                 rect.y += shift;
                 rect.h -= shift;
             }
-            let mut budget = 10000;
+            let mut budget = placement_budget;
             let mut l = 0;
             while l < additional_desert_house_count && budget > 0 {
                 if rect.w <= 0 || rect.h <= 0 {
                     break;
                 }
-                // `RandomRectanglePoint` (`WorldGen.cs:27096-27099`): x then y.
+                // `RandomRectanglePoint` (`WorldGen.cs:27371-27374`): x then y.
                 let x = rng.range(rect.x, rect.x + rect.w);
                 let y = rng.range(rect.y, rect.y + rect.h);
-                if place_cave_house(world, x, y, bigger, rng, stock.as_deref_mut()) {
+                if place_cave_house(
+                    world,
+                    x,
+                    y,
+                    rng,
+                    &mut gv.protected_structures,
+                    chances,
+                    stock.as_deref_mut(),
+                ) {
                     placed += 1;
                     l += 1;
                 } else {
@@ -792,20 +1385,19 @@ fn place_campsite(world: &mut World, ox: i32, oy: i32, rng: &mut super::Rng) -> 
                 1.0,
                 |bx, by| {
                     shape.push((bx, by));
-                    // `Offset(0,-2)` then the tile/wall actions.
+                    // `Offset(0,-2)` then the tile/wall actions. The C# chain
+                    // is `OnlyTiles(53)` → `SetTile(397)` → `OnlyWalls(0)` →
+                    // `PlaceWall(type)` (`CampsiteBiome.cs:68`): a cell that
+                    // fails `OnlyTiles` never reaches the wall write.
                     if world
                         .tile(bx, by - 2)
                         .is_some_and(|t| t.active() && t.kind == 53)
                     {
                         // `Actions.SetTile(397)` clears everything but the
-                        // wiring/actuator bits, then writes the type.
-                        if let Some(t) = world.tile_mut(bx, by - 2) {
-                            *t = crate::tile::Tile::default();
-                            t.kind = 397;
-                            t.flags = FLAG_ACTIVE;
-                        }
-                    }
-                    if world.tile(bx, by - 2).is_some_and(|t| t.wall == 0) {
+                        // wiring/actuator bits (the wall included), then writes
+                        // the type — so the following `OnlyWalls(0)` always
+                        // passes and the wall is placed.
+                        set_tile_clear(world, bx, by - 2, 397);
                         if let Some(t) = world.tile_mut(bx, by - 2) {
                             t.wall = wall_type;
                         }
@@ -1037,7 +1629,7 @@ fn place_spike_pit(
     }
     // `:46-47`: set the pit stone, clear the inner shape.
     for &(x, y) in &shape1 {
-        put(world, ox + x, oy + y, num);
+        set_tile_clear(world, ox + x, oy + y, num);
     }
     for &(x, y) in &shape3 {
         clear_tile_keep(world, ox + x, oy + y);
@@ -1047,7 +1639,7 @@ fn place_spike_pit(
     for &(x, y) in &spike_cells {
         let (px, py) = (ox + x, oy + y);
         if touching_air(world, px, py, true) && touching_kind(world, px, py, true, &[num]) {
-            put(world, px, py, 48);
+            set_tile_clear(world, px, py, 48);
         }
     }
     for &(x, y) in &spike_cells {
@@ -1057,7 +1649,7 @@ fn place_spike_pit(
             && touching_air(world, px, py, true)
             && touching_kind(world, px, py, false, &[48])
         {
-            put(world, px, py, 48);
+            set_tile_clear(world, px, py, 48);
         }
     }
     true
@@ -1110,6 +1702,9 @@ pub(crate) fn pass_sword_shrines(
         }
     }
     let mut placed = 0u32;
+    let dual_dungeons = world
+        .micro_seeds
+        .contains(crate::seeds::MicroSeedFlags::DUAL_DUNGEONS);
     for i in 0..attempts {
         // `:20996`: `(i == 0 && tenthAnniversaryWorldGen) ||
         // !(NextDouble() < num11)` — the first tenth-anniversary attempt makes
@@ -1144,7 +1739,13 @@ pub(crate) fn pass_sword_shrines(
             } else {
                 rng.range((world.width as f64 * 0.7) as i32, world.width - 50)
             };
-            // `:21-24`: the 50×50 scan (>1250 of tiles 0/1).
+            // `:24-39`: under `errorWorld` the scan threshold drops to 625 and
+            // the depth gate lifts to 105 (`num2`).
+            let big = world
+                .micro_seeds
+                .contains(crate::seeds::MicroSeedFlags::ERROR_WORLD);
+            // `:21-24`: the 50×50 scan (>= 1250 of tiles 0/1; >= 625 under
+            // errorWorld).
             let mut dirt = 0;
             for px in (x - 25)..(x + 25) {
                 for py in (y - 25)..(y + 25) {
@@ -1156,16 +1757,18 @@ pub(crate) fn pass_sword_shrines(
                     }
                 }
             }
-            if dirt < 1250 {
+            if dirt < (if big { 625 } else { 1250 }) {
                 continue;
             }
             let origin_y = y;
-            if origin_y <= 55 {
+            // `:35-44`: `num2` is 55 (105 under errorWorld).
+            let num2 = if big { 105 } else { 55 };
+            if origin_y <= num2 {
                 continue;
             }
             // `:26-50`: `Searches.Up(num3)` for the first 1×num4 area with no
-            // solid cell; `result.Y` must clear 55.
-            let num3 = origin_y - 55;
+            // solid cell; `result.Y` must clear `num2`.
+            let num3 = origin_y - num2;
             let num4 = num3.min(50);
             let mut result_y = None;
             for i in 0..num3 {
@@ -1181,13 +1784,19 @@ pub(crate) fn pass_sword_shrines(
                     break;
                 }
             }
-            let Some(mut result_y) = result_y else {
-                continue;
+            // `:50-57`: a missing or too-shallow search is fatal only outside
+            // errorWorld; its arm falls back to `origin.Y - 100`.
+            let mut result_y = match result_y {
+                Some(y) if y > num2 => y,
+                _ => {
+                    if !big {
+                        continue;
+                    }
+                    origin_y - 100
+                }
             };
-            if result_y <= 55 {
-                continue;
-            }
-            // `:51-57`: the no-sand check (`Searches.Up` for type 53).
+            // `:51-57`: the no-sand check (`Searches.Up` for type 53) — only
+            // outside errorWorld.
             let dist = origin_y - result_y;
             let mut sand = false;
             for i in 0..dist {
@@ -1199,7 +1808,7 @@ pub(crate) fn pass_sword_shrines(
                     break;
                 }
             }
-            if sand {
+            if sand && !big {
                 continue;
             }
             result_y += 50;
@@ -1218,6 +1827,13 @@ pub(crate) fn pass_sword_shrines(
             }
             let rect2 = (x, result_y + 10, 1, origin_y - result_y - 9);
             if !can_place_shrine(world, rect2.0, rect2.1, rect2.2, rect2.3, 2) {
+                continue;
+            }
+            // `:85-88`: `dualDungeons` rejects when either rectangle touches a
+            // potential dungeon bounds (the `GenVars.dungeonGenVars` quads).
+            if dual_dungeons
+                && intersects_any_potential_dungeon_bounds(world, &[rect1, rect2])
+            {
                 continue;
             }
             // `:89-90`: `Slime(20, num5, 1.0)` + `Blotches(2, 0.4)` → ClearTile.
@@ -1240,7 +1856,7 @@ pub(crate) fn pass_sword_shrines(
             for_mound(
                 |sx, sy| {
                     blotches(rng, sx, sy, 2, 1, 2, 1, 0.8, |bx, by| {
-                        put(world, bx, by, 0);
+                        set_tile_clear(world, bx, by, 0);
                         shape2.insert((bx - point2.0, by - point2.1));
                     });
                 },
@@ -1264,7 +1880,7 @@ pub(crate) fn pass_sword_shrines(
                 })
                 .collect();
             for (sx, sy) in outline {
-                put(world, point.0 + sx, point.1 + sy, 2);
+                set_tile_clear(world, point.0 + sx, point.1 + sy, 2);
             }
             // `:95`: the water fill inside the -40..40 × 0..40 mask.
             for &(sx, sy) in &shape {
@@ -1318,7 +1934,7 @@ pub(crate) fn pass_sword_shrines(
                                     .tile(bx + dx, by + dy)
                                     .is_some_and(|t| t.active() && t.kind == 53)
                                 {
-                                    put(world, bx + dx, by + dy, 397);
+                                    set_tile_clear(world, bx + dx, by + dy, 397);
                                     data.insert((bx + dx - x, by + dy - (result_y + 10)));
                                 }
                             }
@@ -1352,6 +1968,35 @@ pub(crate) fn pass_sword_shrines(
         }
     }
     placed
+}
+
+/// `DungeonUtils.IntersectsAnyPotentialDungeonBounds`
+/// (`EnchantedSwordBiome.cs:85-88`): the `GenVars.dungeonGenVars` bounds the
+/// dual-dungeon `SecretSeed` exposes. The port's `settle_liquids::dungeon_context`
+/// stores the one right-side quad (`DungeonUtils.cs:2067-2087`); a
+/// `dualDungeons` world adds the mirrored left quad, so test both.
+fn intersects_any_potential_dungeon_bounds(
+    world: &World,
+    rects: &[(i32, i32, i32, i32)],
+) -> bool {
+    for left_dungeon in [false, true] {
+        let (_inner, outer) = super::dungeon_genvars::create_potential_dungeon_bounds(
+            world.width,
+            world.height,
+            world.world_surface,
+            world.world_surface,
+            world.height - 200,
+            left_dungeon,
+            false,
+        );
+        for &(x, y, w, h) in rects {
+            if x < outer.right() && x + w > outer.left() && y < outer.bottom() && y + h > outer.top()
+            {
+                return true;
+            }
+        }
+    }
+    false
 }
 
 /// `StructureMap.CanPlace(area, validTiles, padding)` for the sword shrine:
@@ -1490,7 +2135,7 @@ pub(crate) fn place_honey_patch(
             let dist = (dx * dx + dy * dy).sqrt();
             let dither = (dist / 10.0).clamp(0.0, 1.0);
             if rng.next_f64() > dither && solid_or_sloped(world, x, y) {
-                put(world, x, y, 229);
+                set_tile_clear(world, x, y, 229);
             }
         },
         px,
@@ -1536,7 +2181,7 @@ pub(crate) fn place_honey_patch(
             continue;
         }
         if world.tile(tx, ty).is_some_and(|t| !t.active()) {
-            put(world, tx, ty, 59);
+            set_tile_clear(world, tx, ty, 59);
         }
     }
     // `:45-47`: `All(data)` (origin px,py), `Expand(1)`, `IsBelowHeight(py)`,
@@ -1556,7 +2201,7 @@ pub(crate) fn place_honey_patch(
                 }) {
                     continue;
                 }
-                put(world, tx, ty, 229);
+                set_tile_clear(world, tx, ty, 229);
             }
         }
     }
@@ -1569,7 +2214,7 @@ pub(crate) fn place_honey_patch(
 /// `StructureMap.CanPlace(area, padding: 0)` (`StructureMap.cs:19-52`): the
 /// world-bounds gate, the protected-rect intersection scan and the
 /// active-tile validity sweep over `TileID.Sets.GeneralPlacementTiles`
-/// (`TileID.cs:568`, the generated `SET_GENERAL_PLACEMENT_TILES`). The
+/// (`TileID.cs:311`, the generated `SET_GENERAL_PLACEMENT_TILES`). The
 /// port's `protected` vec is the structure-map stand-in (the same
 /// neighbour-rect idiom the honey patches document).
 fn can_place_rect(
@@ -1641,7 +2286,7 @@ pub(crate) fn clear_tile_keep(world: &mut World, x: i32, y: i32) {
     t.set_slope(0);
 }
 
-/// `Modifiers.SkipTiles` (`Modifiers.cs:402-426`): an active tile of a
+/// `Modifiers.SkipTiles` (`Modifiers.cs:392-416`): an active tile of a
 /// listed kind fails the cell; inactive cells pass through.
 fn skip_tiles(world: &World, x: i32, y: i32, kinds: &[u16]) -> bool {
     match world.tile(x, y) {
@@ -1650,7 +2295,7 @@ fn skip_tiles(world: &World, x: i32, y: i32, kinds: &[u16]) -> bool {
     }
 }
 
-/// `Modifiers.SkipWalls` (`Modifiers.cs:471-491`).
+/// `Modifiers.SkipWalls` (`Modifiers.cs:461-481`).
 fn skip_walls(world: &World, x: i32, y: i32, walls: &[u16]) -> bool {
     !world.tile(x, y).is_some_and(|t| walls.contains(&t.wall))
 }
@@ -1974,7 +2619,7 @@ pub(crate) fn place_mahogany_tree(
         );
     }
     // `:81-84`: the leaf canopies — Circle(4) + Blotches(4, 2) at every
-    // endpoint. `Modifiers.Blotches` (`Modifiers.cs:87-146`): two
+    // endpoint. `Modifiers.Blotches` (`Modifiers.cs:92-152`): two
     // NextDouble draws per cell (the first discarded), the 0.3 blotch
     // spreads the chain over a Next(-3,1)..Next(0,4) × Next(-1,1)..Next(0,2)
     // box; the plain cell otherwise.
@@ -2020,13 +2665,13 @@ pub(crate) fn place_mahogany_tree(
     }
     // `:89`: the jungle chest — the item draws at the call site (the C#
     // evaluates the argument before AddBuriedChest), then the down-scan
-    // for the solid floor (`WorldGen.cs:35889-35963`) and the style-10
-    // placement at (i-1, k-1) (`:36206-36209`).
+    // for the solid floor (`WorldGen.cs:36287-36680`) and the style-10
+    // placement at (i-1, k-1) (`:36622`).
     let main = super::structures::get_next_jungle_chest_item(jungle_cycle, rng);
     let ci = rx + 3;
     let mut floor = None;
     'chest_scan: for k in ry - 1..world.height - 10 {
-        // `:35906-35913`: a shimmer cell or the planter's bulb 231 in the
+        // `:36310-36317`: a shimmer cell or the planter's bulb 231 in the
         // chest column aborts AddBuriedChest (the port generates no shimmer
         // and no 231 yet — the checks stay 1:1 with the source). The C#
         // ignores the return value (`:89`), so the tree still places.
@@ -2060,7 +2705,7 @@ pub(crate) fn place_mahogany_tree(
         }
     }
     if let Some(k) = floor {
-        // `PlaceChest(i-1, num7-1)` (`:36206`) anchors the chest's
+        // `PlaceChest(i-1, num7-1)` (`:36622`) anchors the chest's
         // bottom-left at (ci-1, k-1) (`TileObjectData` origin (0,1)), so
         // the 2×2 occupies rows k-2..k-1 above the floor — the port's
         // `place_chest` takes the top-left cell.
@@ -2084,11 +2729,11 @@ pub(crate) fn place_mahogany_tree(
     true
 }
 
-/// The Micro Biomes pass's mahogany block (`WorldGen.cs:21105-21123`): the
+/// The Micro Biomes pass's mahogany block (`WorldGen.cs:21278-21297`): the
 /// `LivingTreeCount` config roll (Min 6, Max 11, WorldWidth —
 /// `worldgen_configuration.json:223-227`), then up to 20000 attempts at
 /// `RandomWorldPoint(worldSurface + 50, 50, 500, 50)`
-/// (`WorldGen.cs:27111-27114`: x = Next(50, maxX-50), y = Next(top,
+/// (`WorldGen.cs:27386-27389`: x = Next(50, maxX-50), y = Next(top,
 /// maxY-500)) until the count is met.
 pub(crate) fn pass_mahogany_trees(
     world: &mut World,
@@ -2152,7 +2797,7 @@ fn circle_gen(
     }
 }
 
-/// `Modifiers.Blotches(scale)` (`Modifiers.cs:99-106,126-146`) at the
+/// `Modifiers.Blotches(scale)` (`Modifiers.cs:92-152`) at the
 /// default 0.3 chance: two `NextDouble` draws per cell (the first
 /// discarded), then the chain either spreads over a
 /// `Next(1-scale, 1)..Next(0, scale)` × `Next(1-scale, 1)..Next(0, scale)`
@@ -2311,7 +2956,7 @@ pub(crate) fn place_thin_ice(
 /// S1-K-2 wave C): the `ThinIcePatchCount` config roll (Min 3, Max 5,
 /// WorldWidth — `worldgen_configuration.json:205-209`), then
 /// `RandomWorldPoint(worldSurface + 20, 50, 200, 50)`
-/// (`WorldGen.cs:27111-27114`: x = Next(50, maxX-50), y = Next(top,
+/// (`WorldGen.cs:27386-27389`: x = Next(50, maxX-50), y = Next(top,
 /// maxY-200)) attempts until the count is met — a failure streak over
 /// 1000 burns one wanted patch (`:20963-20970`, the vanilla give-up).
 pub(crate) fn pass_thin_ice(
@@ -2349,7 +2994,7 @@ pub(crate) fn pass_thin_ice(
     placed
 }
 
-/// The hive pass's honey patches (`WorldGen.cs:15946-15968`): each placed
+/// The hive pass's honey patches (`WorldGen.cs:16016-16068`): each placed
 /// hive rolls `Next(5)` patches on the angle/radius ring around its centre
 /// (the 30-90 px ring, the bounds gate, the `extraLiquid` seed's zero).
 pub(crate) fn place_honey_patches_around(
@@ -2359,8 +3004,8 @@ pub(crate) fn place_honey_patches_around(
     protected: &mut Vec<(i32, i32, i32, i32)>,
     rng: &mut super::Rng,
 ) -> u32 {
-    // `WorldGen.cs:15954-15958`: the `Next(5)` is drawn UNCONDITIONALLY,
-    // then the `extraLiquid` seed zeroes it (the old port skipped the draw).
+    // `WorldGen.cs:16047`: the `Next(5)` is drawn UNCONDITIONALLY,
+    // then the `extraLiquid` seed zeroes it (`:16048-16051`).
     let mut want = rng.range(0, 5);
     if world
         .micro_seeds
@@ -2374,7 +3019,7 @@ pub(crate) fn place_honey_patches_around(
     while done < want && guard > 0 {
         guard -= 1;
         let dist = rng.next_f64() * 60.0 + 30.0;
-        // `WorldGen.cs:15964`: the float32-then-double 2π.
+        // `WorldGen.cs:16056-16057`: the float32-then-double 2π.
         let ang = rng.next_f64() * 6.2831854820251465;
         let px = cx + (ang.cos() * dist) as i32;
         let py = cy + (ang.sin() * dist) as i32;
@@ -2417,7 +3062,7 @@ fn is_solid_condition(world: &World, x: i32, y: i32) -> bool {
 }
 
 /// `WorldGen.SolidOrSlopedTile(Tile, includePlatforms: false)`
-/// (`WorldGen.cs:69985-70009`): active, `tileSolid`, not `tileSolidTop`,
+/// (`WorldGen.cs:70745-70770`): active, `tileSolid`, not `tileSolidTop`,
 /// not wired-inactive — slopes and half-bricks pass.
 pub(crate) fn solid_or_sloped(world: &World, x: i32, y: i32) -> bool {
     world.tile(x, y).is_some_and(|t| {
@@ -2428,22 +3073,26 @@ pub(crate) fn solid_or_sloped(world: &World, x: i32, y: i32) -> bool {
     })
 }
 
-/// `WorldGen.SolidTile2` (`WorldGen.cs:70492-70509`): active, `tileSolid`,
-/// and — for a `TileID.Sets.Platforms` kind — a half-brick or a top-slope,
-/// otherwise slope 0; never a half-brick, never inactive; out-of-bounds
-/// reads as solid. (The outer half-brick veto means the platform arm only
-/// admits a top-sloped platform, which the plain `slope == 0` arm rejects —
-/// the C# disjunction, not a moot branch. The `tileSolid[162/232/229]`
-/// toggles the Larva/MicroBiomes pass heads flip (`WorldGen.cs:20897-20909`)
-/// are not modelled — the port's boot table stands, the same deferral the
-/// temple's `solid_tile2_p2` documents.)
+/// `WorldGen.SolidTile2(int i, int j)` (`WorldGen.cs:71253-71270`) — the
+/// overload the call sites below use (`SolidTile2(x, y + 1)` in
+/// `WorldGen.cs:45654`, `Place2x2Horizontal`'s `SolidTile2(x, y + 1)` at
+/// `:44336-44337`): active, `tileSolid`, `(Platforms && (halfBrick ||
+/// topSlope)) || slope == 0`, not a half-brick, not inactive; an unwritten
+/// cell reads as solid. NOTE: the `SolidTile2(Tile)` overload
+/// (`:70895-70912`) has no platform arm — a02-MB4-3 compared against that
+/// one, but the coordinates overload is the one this helper mirrors.
+/// (The `tileSolid[162/232/229]` toggles the Larva/MicroBiomes pass heads
+/// flip (`WorldGen.cs:20897-20909`) are not modelled — the port's boot
+/// table stands, the same deferral the temple's `solid_tile2_p2`
+/// documents.)
 fn solid_tile2(world: &World, x: i32, y: i32) -> bool {
     let Some(t) = world.tile(x, y) else {
         return true;
     };
     t.active()
         && crate::tiledata::TILE_SOLID.has(t.kind)
-        && ((crate::tiledata::SET_PLATFORMS.has(t.kind) && (t.half_brick() || t.top_slope()))
+        && ((crate::tiledata::SET_PLATFORMS.has(t.kind)
+            && (t.half_brick() || t.top_slope()))
             || t.slope() == 0)
         && !t.half_brick()
         && (t.flags & crate::tile::FLAG_INACTIVE) == 0
@@ -2476,7 +3125,7 @@ fn find_side_solid(world: &World, x: i32, y: i32, max: i32, dir: i32) -> Option<
     None
 }
 
-/// `Utils.RandomVector2D(random, min, max)` (`Utils.cs:2436-2439`): X then
+/// `Utils.RandomVector2D(random, min, max)` (`Utils.cs:2596-2600`): X then
 /// Y, one `NextDouble` each.
 fn random_vector2d(rng: &mut super::Rng, min: f64, max: f64) -> (f64, f64) {
     let x = (max - min) * rng.next_f64() + min;
@@ -2549,7 +3198,7 @@ fn shape_runner(
     }
 }
 
-/// `TileID.Sets.GeneralPlacementTiles` (`TileID.cs:568`):
+/// `TileID.Sets.GeneralPlacementTiles` (`TileID.cs:311`):
 /// `CreateBoolSet(true, …)` — every kind is valid EXCEPT the listed ones
 /// (`SetFactory.cs:97-109` flips the default).
 fn general_placement_tile(kind: u16) -> bool {
@@ -2592,14 +3241,27 @@ pub(crate) fn can_place_general(
     true
 }
 
-/// `WorldGen.Place1x1(x, y, 141, style 0)` (`WorldGen.cs:45188-45235`): the
-/// explosives write — `InWorld(x, y, 2)`, a `SolidTile2` floor and an empty
-/// cell, then active + kind 141 + `frameY = 0` (the default style branch;
-/// `frameX` keeps its stored value). The 141 `PlaceTile` arm
-/// (`WorldGen.cs:60129-60140`) dispatches here; `forced: true` only bypasses
-/// the outer `PlaceTile` gate (`:59373`), not this one.
+/// `WorldGen.Place1x1(x, y, 141, style 0)` (`WorldGen.cs:45626-45673`): the
+/// explosives write — `InWorld(x, y, 2)`, the
+/// `(!IsAMechanism[type] || !Boulders[floor.type])` clause (`:45652`; 141 IS
+/// a mechanism, so a boulder floor refuses), a `SolidTile2` floor and an empty
+/// cell, then active + kind 141 + `frameY = style * 18` (the default branch,
+/// `:45668-45670`). Before the write the generic `PlaceTile` body has already
+/// run `Tile.Clear(Tile | TilePaint | Slope)` on the empty cell (`:60070-60073`)
+/// — frames, paint, slope and half-brick zeroed, wall/liquid/wiring kept. The
+/// 141 `PlaceTile` arm (`WorldGen.cs:60129-60140`) dispatches here;
+/// `forced: true` only bypasses the outer `PlaceTile` gate (`:59970`), not
+/// this one.
 fn place_explosives_tile(world: &mut World, x: i32, y: i32) {
     if !in_world_fluff(world, x, y, 2) {
+        return;
+    }
+    // `:45652`: `!IsAMechanism[141]` is false, so the surviving conjunct is
+    // `!TileID.Sets.Boulders[floor.type]`.
+    if world
+        .tile(x, y + 1)
+        .is_some_and(|t| crate::tiledata::SET_BOULDERS.has(t.kind))
+    {
         return;
     }
     if !solid_tile2(world, x, y + 1) || active_at(world, x, y) {
@@ -2607,12 +3269,19 @@ fn place_explosives_tile(world: &mut World, x: i32, y: i32) {
     }
     let i = world.index(x, y);
     let t = &mut world.tiles[i];
+    // `:60070-60073`: the empty cell's `Clear(Tile | TilePaint | Slope)`.
+    t.frame_x = 0;
+    t.frame_y = 0;
+    t.set_paint(0);
+    t.set_slope(0);
+    t.flags &= !crate::tile::FLAG_HALF_BRICK;
     t.flags |= FLAG_ACTIVE;
     t.kind = 141;
+    // `:45668-45670` default arm: `frameY = style * 18` (style 0 here).
     t.frame_y = 0;
 }
 
-/// `WorldGen.Place2x2(x, y, kind, style 0)` (`WorldGen.cs:51330-51423`): the
+/// `WorldGen.Place2x2(x, y, kind, style 0)` (`WorldGen.cs:51859-51952`): the
 /// floor-supported 2×2 write — the 5-tile bounds gate, the 2×2 body
 /// `(x-1..=x, y-1..=y)` empty, both floor columns `(x-1, y+1)`/`(x, y+1)`
 /// active and `SolidTile2` OR `tileTable` (the default arm `:51371-51378`),
@@ -2652,7 +3321,7 @@ fn place_2x2_floor_tile(world: &mut World, x: i32, y: i32, kind: u16) {
     }
 }
 
-/// `WorldUtils.WireLine(start, end)` (`WorldUtils.cs:109-129`): the two
+/// `WorldUtils.WireLine(start, end)` (`WorldUtils.cs:111-131`): the two
 /// endpoint captures happen BEFORE the component swaps — the horizontal
 /// run rides the ORIGINAL `start.Y` and the vertical run the ORIGINAL
 /// `end.X` (the C# quirk, ported verbatim). `WorldGen.PlaceWire`
@@ -2679,7 +3348,7 @@ fn wire_line(world: &mut World, start: (i32, i32), end: (i32, i32)) {
 /// `MiningExplosivesBiome.Place` (`MiningExplosivesBiome.cs:10-83`): the
 /// wired ore-vein trap — the solid-origin and spider/lichzahrd wall vetoes,
 /// the `SelectRandom` ore pick over the world's four tier kinds (gold,
-/// silver, iron, copper order — `Utils.cs:2459-2462`, one `Next(4)`), the
+/// silver, iron, copper order - `Utils.cs:2620-2623`, one `Next(4)`), the
 /// `NextDouble*2-1` direction, the side-40 + down-80 solid finds, the
 /// `ShapeRunner(10, 20, (num, 1))` blotched scan with the half-solid gate,
 /// the 30×20 `CanPlace` box, the ore fill, the offset `Circle(5)` blotched
@@ -2849,7 +3518,7 @@ fn explosive_trap_count(count: i32, flags: crate::seeds::SeedFlags) -> i32 {
 /// 217-221`), the `(getGoodWorld || noTraps) && !notTheBees` ×1.5 multiplier,
 /// the 3000-attempt budget and the `RandomWorldPoint(rockLayer,
 /// beachDistance, 200, beachDistance)` draws (x first — `WorldGen.cs:
-/// 27111-27114`; the remix band swaps to `worldSurface`/`rockLayer`).
+/// 27386-27389`; the remix band swaps to `worldSurface`/`rockLayer`).
 ///
 /// The sub-vanilla guard: the C#'s `Next(380, maxTilesX - 380)` throws on a
 /// world ≤ 760 wide (the beach band collapses) — the port's 512-wide test
@@ -2863,6 +3532,7 @@ pub(crate) fn pass_mining_explosives(
     rock_layer: f64,
     count: i32,
     flags: crate::seeds::SeedFlags,
+    protected: &mut Vec<(i32, i32, i32, i32)>,
     rng: &mut super::Rng,
 ) -> u32 {
     let remix = flags.contains(crate::seeds::SeedFlags::REMIX);
@@ -2880,7 +3550,6 @@ pub(crate) fn pass_mining_explosives(
     if y_hi <= y_lo {
         return 0;
     }
-    let mut protected: Vec<(i32, i32, i32, i32)> = Vec::new();
     let mut placed = 0u32;
     let mut budget = 3000;
     while (placed as i32) < count {
@@ -2890,7 +3559,7 @@ pub(crate) fn pass_mining_explosives(
         }
         let x = rng.range(x_lo, x_hi);
         let y = rng.range(y_lo, y_hi);
-        if place_mining_explosives(world, x, y, &mut protected, rng) {
+        if place_mining_explosives(world, x, y, protected, rng) {
             placed += 1;
         }
     }
@@ -2940,12 +3609,15 @@ fn dead_mans_good_spot(world: &World, x: i32, y: i32) -> bool {
         return false;
     }
     // `:477-480`: countTiles(x, y, jungle: false, lavaOk: true) < 40 vetoes.
-    // maxTileCount is 3500 at MicroBiomes time (`WorldGen.cs:19593`).
-    let c = super::spider_gem_moss::count_tiles(world, x, y, true, 3500);
+    // maxTileCount is 3500 at MicroBiomes time (`WorldGen.cs:19755`). The
+    // wall gate is the literal `wall != 0` bail (`WorldGen.cs:9539-9543`);
+    // the spider/moss baseline-wall adaptation does not apply to this caller
+    // (drain `a02-MB5-1`).
+    let c = super::spider_gem_moss::count_tiles(world, x, y, true, 3500, true);
     c.tiles >= 40
 }
 
-/// `WorldGen.countWires` (`WorldGen.cs:9515-9544`): the (2*size+1)² box
+/// `WorldGen.countWires` (`WorldGen.cs:9467-9496`): the (2*size+1)² box
 /// counts each of the four wire colours per cell.
 fn dead_mans_count_wires(world: &World, x: i32, y: i32, size: i32) -> i32 {
     let mut n = 0;
@@ -2969,14 +3641,14 @@ fn dead_mans_count_wires(world: &World, x: i32, y: i32, size: i32) -> i32 {
     n
 }
 
-/// `WorldGen.CanBeClearedDuringGeneration` (`WorldGen.cs:80168-80175`) — the
+/// `WorldGen.CanBeClearedDuringGeneration` (`WorldGen.cs:81677-81684`) — the
 /// `dualDungeons` veto is inactive in the port (no dual-dungeon bounds
 /// model), so the set lookup stands.
 fn clearable(kind: u16) -> bool {
     crate::tiledata::SET_CAN_BE_CLEARED_DURING_GENERATION.has(kind)
 }
 
-/// `TileID.Sets.IsAContainer` (`TileID.cs:617`): 21, 467, 88.
+/// `TileID.Sets.IsAContainer` (`TileID.cs:409`): 21, 467, 88.
 fn is_container(kind: u16) -> bool {
     crate::tiledata::SET_IS_A_CONTAINER.has(kind)
 }
@@ -3399,7 +4071,7 @@ fn place_dead_mans_chest(world: &mut World, origin: (i32, i32), rng: &mut super:
 }
 
 /// The boulder seat's `WorldGen.PlaceTile(num, num2, 138)` wrapper gate
-/// (`WorldGen.cs:59342-59373` → `:59738-59741`): 138 is `tileSolid`
+/// (`WorldGen.cs:59942-59970` → `:59738-59741`): 138 is `tileSolid`
 /// (`Main.cs:7462`), not forced, so the write needs `Collision.EmptyTile`
 /// (`Collision.cs:1359-1381` — no active tile at the origin; the
 /// player/NPC intersection scans are inert at generation time) — THEN the
@@ -3495,13 +4167,13 @@ fn possible_chests_to_trapify(
 pub(crate) fn pass_dead_mans_chests(
     world: &mut World,
     count_range: Option<super::config::WorldGenRange>,
+    protected: &[(i32, i32, i32, i32)],
     rng: &mut super::Rng,
 ) -> u32 {
-    // The pass-local protected list (the wave-B idiom — the port has no
-    // shared StructureMap; the C# `GenVars.structures` carries the earlier
-    // passes' boxes, none of which the port's micro steps register here).
-    let protected: Vec<(i32, i32, i32, i32)> = Vec::new();
-    let mut candidates = possible_chests_to_trapify(world, &protected, rng);
+    // `WorldGen.cs:21090`: `GetPossibleChestsToTrapify(GenVars.structures)` —
+    // the shared structure map's protected boxes, threaded in by the caller
+    // (`pipeline::step_dead_mans_chests` -> `gv.protected_structures`).
+    let mut candidates = possible_chests_to_trapify(world, protected, rng);
     // `:20924`: the count roll AFTER the scan (the C# order is load-bearing
     // — the finder draws for every good-spot candidate precede it).
     let count = count_range
@@ -3583,6 +4255,7 @@ mod tests {
             0,
             0,
             super::super::buried_chest::ChestSeedFlags::default(),
+            10000,
             &mut Rng(seed),
             None,
         )
@@ -3600,23 +4273,37 @@ mod tests {
 
     #[test]
     fn the_bigger_house_flag_always_sizes_up() {
-        // `WorldGen.cs:433-447`: `biggerAbandonedHouses` returns true
-        // unconditionally; without it (and without errorWorld, which the port
-        // does not model) the C# returns false.
+        // `WorldGen.cs:431-447`: `biggerAbandonedHouses` returns true
+        // unconditionally; without it and without errorWorld the C# returns
+        // false and draws nothing; the errorWorld arm is a fresh `Next(3)`.
         let classic = World::new("mb".into(), 600, 600);
         let mut flagged = World::new("mb".into(), 600, 600);
         flagged.micro_seeds |= MicroSeedFlags::BIGGER_ABANDONED_HOUSES;
-        assert!(!bigger_abandoned_houses(&classic));
-        assert!(bigger_abandoned_houses(&flagged));
+        let mut rng = Rng(5);
+        assert!(!bigger_abandoned_houses(&classic, &mut rng));
+        assert!(bigger_abandoned_houses(&flagged, &mut rng));
+        // The errorWorld arm consumes one draw per read: the stream advances.
+        let mut error = World::new("mb".into(), 600, 600);
+        error.micro_seeds |= MicroSeedFlags::ERROR_WORLD;
+        let mut error_rng = Rng(5);
+        let _ = bigger_abandoned_houses(&error, &mut error_rng);
+        assert_ne!(error_rng.0, Rng(5).0, "the errorWorld arm draws Next(3)");
+        assert!(max_possible_rooms(&error) == 30);
+        assert!(max_possible_rooms(&classic) == 7);
     }
 
     #[test]
-    fn the_bigger_houses_are_wider_and_deeper_than_the_vanilla_ones() {
-        // The pass-level effect: the flagged pass draws the same number of
-        // attempted houses but its room rolls are `range(5, 10)` ×
-        // `range(3, 6)` (the C#'s `Next(15, 31)` × `Next(8, 13)` chained
-        // rooms) against the classic `range(5, 9)` × `range(3, 5)`, so a
-        // seed sweep leaves strictly more wood-frame behind.
+    fn the_bigger_houses_chain_more_rooms_than_the_classic_arm() {
+        // The pass-level effect is the ROOM COUNT, not the per-room size:
+        // `FindRoom` clamps every classic room to 15..30 × 8..12
+        // (`HouseUtils.cs:134-151`) and `FindRoom_BigAbandonedHouses` rolls
+        // `Next(15, 31)` × `Next(8, 13)` — `WorldGen.genRand.Next(min, max)`
+        // is half-open, so 15..30 × 8..12, the very same integer ranges. What
+        // differs is how many rooms a house carries: `CreateRooms` emits the
+        // item room plus at most two gated finds (1..3 rooms, `:86-116`),
+        // while `CreateRooms_BigAbandonedHouses` emits
+        // `max(0, 7 - Next(4))` = 4..7 chained rooms (`:49-84`). The summed
+        // wood-frame count therefore rises through the extra rooms.
         let width = 900;
         let mut classic_total = 0usize;
         let mut bigger_total = 0usize;
@@ -3632,30 +4319,35 @@ mod tests {
         }
         assert!(
             bigger_total > classic_total,
-            "the bigger houses cover more: bigger {bigger_total} vs classic {classic_total}"
+            "the bigger houses chain more rooms: bigger {bigger_total} vs classic {classic_total}"
         );
     }
 
     #[test]
     fn the_classic_house_rolls_are_untouched() {
-        // The byte-identity half: with no micro flag the pass places houses at
-        // exactly the vanilla geometry — a 900-wide world over a seed sweep
-        // reproduces the same frame-tile total as a run that never consults
-        // the flag (the two are the same code path, so this pins the arm's
-        // gate rather than a second implementation).
-        let a = {
+        // The classic arm pins the flag's absence: the same seed without
+        // `BIGGER_ABANDONED_HOUSES` takes the `CreateRooms` path (the item
+        // room plus at most two gated finds), while the flagged run takes
+        // `CreateRooms_BigAbandonedHouses` with its `max(0, 7 - Next(4))`
+        // chained rooms (`HouseUtils.cs:88-91, 49-84`) — the per-room size
+        // ranges coincide, the room COUNT differs, so the two frame totals
+        // must still differ.
+        let classic = {
             let mut w = cave_world(900, 900);
             run_house_pass(&mut w, 99, 40);
             frame_tiles(&w)
         };
-        let b = {
+        let flagged = {
             let mut w = cave_world(900, 900);
-            w.micro_seeds = MicroSeedFlags::none();
+            w.micro_seeds.insert(MicroSeedFlags::BIGGER_ABANDONED_HOUSES);
             run_house_pass(&mut w, 99, 40);
             frame_tiles(&w)
         };
-        assert_eq!(a, b);
-        assert!(a > 0, "the classic pass places houses");
+        assert!(classic > 0, "the classic pass places houses");
+        assert_ne!(
+            classic, flagged,
+            "the bigger arm chains more rooms: {flagged} vs {classic}"
+        );
     }
 
     /// `:17008`+`:17011` / `:17065`+`:17068`: the classic y draw is
@@ -3757,22 +4449,55 @@ mod tests {
         assert_eq!(protected.len(), 1, "the 16x16 rect is registered");
     }
 
+    /// Fill a disc ring (`inner..=outer` around `(cx, cy)`) with the solid mud
+    /// `59` — the 15-circle scan's `obj2`/`obj3` fodder.
+    fn mud_ring(w: &mut World, cx: i32, cy: i32, inner: f64, outer: f64) {
+        for x in (cx - 20)..=(cx + 20) {
+            for y in (cy - 20)..=(cy + 20) {
+                let d = (((x - cx) * (x - cx) + (y - cy) * (y - cy)) as f64).sqrt();
+                if (inner..=outer).contains(&d) {
+                    if let Some(t) = w.tile_mut(x, y) {
+                        t.kind = 59;
+                        t.flags |= FLAG_ACTIVE;
+                    }
+                }
+            }
+        }
+    }
+
     #[test]
     fn the_honey_patch_rejects_the_small_disc_and_the_underworld() {
-        // The 8-disc solid gate (20+) refuses a sparse world, and the
-        // underworld band (`Main.UnderworldLayer - 30`) refuses a deep
-        // origin.
-        let mut w = World::new("hp2".into(), 200, 200);
+        // `HoneyPatchBiome.cs:26-31`: the 8-disc `obj.Value < 20` gate. The
+        // fixture passes the Down(80) find and the 15-circle 75 %/hive gates
+        // but keeps the 8-disc's core airy, so the reject comes from the
+        // 20-solid gate (not the earlier find).
+        let mut w = World::new("hp2".into(), 200, 600);
+        // The lid the origin's `Searches.Down(80)` finds at once; `result` is
+        // 2 below it → the disc centres at (100, 63).
+        if let Some(t) = w.tile_mut(100, 61) {
+            t.kind = 59;
+            t.flags |= FLAG_ACTIVE;
+        }
+        mud_ring(&mut w, 100, 63, 9.0, 15.0);
+        // Two hive cells for the `obj3 >= 2` gate (`:23`).
+        for hx in [110, 90] {
+            if let Some(t) = w.tile_mut(hx, 63) {
+                t.kind = 60;
+                t.flags |= FLAG_ACTIVE;
+            }
+        }
         let mut protected = Vec::new();
         let mut rng = crate::worldgen::noise::Rng::from_seed(9);
         assert!(
-            !super::place_honey_patch(&mut w, 100, 100, &mut protected, &mut rng),
-            "the empty air fails the solid gate"
+            !super::place_honey_patch(&mut w, 100, 60, &mut protected, &mut rng),
+            "the 8-disc's 20-solid gate refuses the air core"
         );
-        // The underworld: a full disc 30 tiles above the band's bottom.
-        let mut w2 = World::new("hp3".into(), 200, 200);
+        // `:60-66`: the underworld band (`Main.UnderworldLayer - 30` =
+        // `height - 230`). In a 600-tall world that is y 370, so a full disc
+        // seeded at 372 passes every earlier gate and dies on the band.
+        let mut w2 = World::new("hp3".into(), 200, 600);
         for x in 0..200 {
-            for y in 0..200 {
+            for y in 0..600 {
                 let i = w2.index(x, y);
                 w2.tiles[i] = Tile {
                     kind: 59,
@@ -3781,25 +4506,36 @@ mod tests {
                 w2.tiles[i].flags |= FLAG_ACTIVE;
             }
         }
+        for hx in [110, 90] {
+            let i = w2.index(hx, 372);
+            w2.tiles[i].kind = 60;
+        }
+        // The origin must be cave air (`:11-13`); its Down(80) find is the
+        // very next row, so `result.Y + 2 = 372`.
+        let i = w2.index(100, 369);
+        w2.tiles[i] = Tile::default();
         let mut rng2 = crate::worldgen::noise::Rng::from_seed(3);
-        let deep = w2.height - 200 - 40;
+        let mut protected2 = Vec::new();
         assert!(
-            !super::place_honey_patch(&mut w2, 100, deep, &mut protected, &mut rng2),
+            !super::place_honey_patch(&mut w2, 100, 369, &mut protected2, &mut rng2),
             "the underworld band refuses"
         );
     }
 
     #[test]
-    fn the_hive_places_its_five_patches_on_the_ring() {
-        // `WorldGen.cs:15946-15968`: each placed hive rolls `Next(5)`
-        // patches at the 30-90 px ring; the `extraLiquid` seed zeroes the
-        // count. The jungle span lets the hive place.
-        let mut w = World::new("hp4".into(), 400, 300);
+    fn the_hive_places_zero_to_four_patches_on_the_ring() {
+        // `WorldGen.cs:16016-16068` / `HiveBiome`: each placed hive rolls
+        // `Next(5)` — 0..4 patches — at the 30-90 px ring; the
+        // `extraLiquid` seed zeroes the count. The production pipeline calls
+        // `hive::pass_beehives` (not the retired `structures` copy), so the
+        // witness must run that one.
+        let mut w = World::new("hp4".into(), 400, 600);
         for x in 0..400 {
-            for y in 0..300 {
+            for y in 0..600 {
                 let i = w.index(x, y);
                 w.tiles[i] = Tile {
-                    kind: 59,
+                    kind: 60,
+                    wall: 15,
                     ..Default::default()
                 };
                 w.tiles[i].flags |= FLAG_ACTIVE;
@@ -3807,19 +4543,69 @@ mod tests {
         }
         w.world_surface = 75.0;
         w.rock_layer = 150.0;
-        let spans = super::super::biomes::BiomeSpans {
-            jungle_start: 60,
-            jungle_end: 340,
-            dungeon_x: 40,
-        };
         let mut rng = crate::worldgen::noise::Rng::from_seed(11);
-        // One hive with the full world disc for its patches.
-        let before = w.tiles.iter().filter(|t| t.liquid_kind() == crate::tile::LiquidKind::Honey).count();
-        let mut larva = Vec::new();
-        let placed = super::super::structures::pass_beehives(&mut w, &spans, 150.0, &mut rng, &mut larva);
-        let after = w.tiles.iter().filter(|t| t.liquid_kind() == crate::tile::LiquidKind::Honey).count();
+        let mut anchors = super::super::hive::LarvaAnchors::default();
+        let placed = super::super::hive::pass_beehives(
+            &mut w,
+            75.0,
+            150.0,
+            &mut anchors,
+            &mut rng,
+        );
         assert!(placed >= 1, "the hive placed: {placed}");
-        assert!(after > before, "the hive's patches hold honey: {before} -> {after}");
+        // The hive tunnels write the hive wall 86 and the 225 shell.
+        assert!(
+            w.tiles.iter().any(|t| t.wall == 86),
+            "the hive tunnels wrote wall 86"
+        );
+        assert!(
+            w.tiles.iter().any(|t| t.active() && t.kind == 225),
+            "the hive wrote the 225 shell"
+        );
+
+        // The cap and the ring themselves: `place_honey_patches_around` rolls
+        // `Next(5)` = 0..4 (`WorldGen.cs:16047`) and draws each patch centre at
+        // `NextDouble() * 60 + 30` on the angle ring (`:16056-16057`). The
+        // production hive pass calls this same helper, so the witness runs it
+        // directly (`hive.rs` exposes no per-hive patch counter).
+        let mut max_seen = 0u32;
+        for seed in 1..=12u64 {
+            let mut pw = World::new("hp5".into(), 400, 600);
+            // The mud floor the `Down(80)` find latches (`result.Y + 2`), with
+            // every fourth column a hive (60) cell so the `hive >= 2` gate
+            // clears anywhere on the ring.
+            for x in 0..400 {
+                for y in 320..600 {
+                    let i = pw.index(x, y);
+                    pw.tiles[i].kind = if x % 4 == 0 { 60 } else { 59 };
+                    pw.tiles[i].flags |= FLAG_ACTIVE;
+                }
+            }
+            pw.world_surface = 100.0;
+            pw.rock_layer = 400.0;
+            let mut prng = crate::worldgen::noise::Rng::from_seed(seed);
+            let mut prot = Vec::new();
+            let n = super::place_honey_patches_around(&mut pw, 200, 300, &mut prot, &mut prng);
+            assert!(n <= 4, "Next(5) caps the patches at 0..4: {n} (seed {seed})");
+            // Every honey block (229) the 8-disc write lays sits within the
+            // ring span plus the disc radius: `|x - cx| <= 90 + 8`.
+            let mut honey = 0usize;
+            for (idx, t) in pw.tiles.iter().enumerate() {
+                if t.active() && t.kind == 229 {
+                    honey += 1;
+                    let x = (idx % 400) as i32;
+                    assert!(
+                        (x - 200).abs() <= 98,
+                        "the honey stays on the 30..90 ring: x = {x} (seed {seed})"
+                    );
+                }
+            }
+            if n > 0 {
+                assert!(honey > 0, "a landed patch writes honey blocks (seed {seed})");
+            }
+            max_seen = max_seen.max(n);
+        }
+        assert!(max_seen >= 1, "at least one seed lands a patch");
     }
 
     // --- the living mahogany trees (S1-K-2 wave A) ---------------------------
@@ -4059,6 +4845,7 @@ mod tests {
                 460.0,
                 3,
                 crate::seeds::SeedFlags::default(),
+                &mut Vec::new(),
                 &mut Rng::from_seed(21),
             );
             super::super::world_hash::world_hash(&w)
@@ -4078,6 +4865,7 @@ mod tests {
             300.0,
             3,
             crate::seeds::SeedFlags::default(),
+            &mut Vec::new(),
             &mut Rng::from_seed(21),
         );
         assert_eq!(placed, 0);
@@ -4106,7 +4894,7 @@ mod tests {
 
     #[test]
     fn the_wire_line_keeps_the_original_endpoint_axes() {
-        // `WorldUtils.cs:109-129`: the horizontal run rides the ORIGINAL
+        // `WorldUtils.cs:111-131`: the horizontal run rides the ORIGINAL
         // start.Y and the vertical run the ORIGINAL end.X, even when the
         // swaps reorder the corners.
         let mut w = World::new("wl".into(), 40, 40);
@@ -4204,18 +4992,22 @@ mod tests {
 
     #[test]
     fn the_thin_ice_keeps_the_chests_and_the_hive_walls() {
-        // `:29`'s SkipTiles(21, 467, 226, 237): a chest inside the
-        // liquid chain's circle keeps its kind (the chain 1 OnlyTiles
-        // list excludes 21 too).
+        // `:29`'s SkipTiles(21, 467, 226, 237): a chest, a dead-man chest,
+        // an hive wall and a planter inside the liquid chain's circle keep
+        // their kind (chain 1's OnlyTiles list excludes them too).
         let mut w = snow_pocket_world();
-        let i = w.index(200, 172);
-        w.tiles[i].kind = 21;
-        w.tiles[i].flags |= FLAG_ACTIVE;
-        w.tiles[i].liquid = 255;
+        for (x, y, kind) in [(200, 172, 21u16), (199, 170, 226), (200, 170, 467), (201, 170, 237)] {
+            let i = w.index(x, y);
+            w.tiles[i].kind = kind;
+            w.tiles[i].flags |= FLAG_ACTIVE;
+            w.tiles[i].liquid = 255;
+        }
         let mut rng = Rng::from_seed(7);
         assert!(place_thin_ice(&mut w, 200, 170, &mut rng));
-        let t = w.tile(200, 172).unwrap();
-        assert_eq!(t.kind, 21, "the chest survives the freeze");
+        assert_eq!(w.tile(200, 172).unwrap().kind, 21, "the chest survives the freeze");
+        assert_eq!(w.tile(199, 170).unwrap().kind, 226, "the hive wall survives the freeze");
+        assert_eq!(w.tile(200, 170).unwrap().kind, 467, "the dead-man chest survives");
+        assert_eq!(w.tile(201, 170).unwrap().kind, 237, "the planter survives the freeze");
     }
 
     #[test]
@@ -4307,10 +5099,15 @@ mod tests {
         w.wires.set(460, 500, crate::wiring::WireColor::Red, false);
         // The ocean band: above oceanLevel (305) inside the 380 margins.
         assert!(!dead_mans_good_spot(&w, 100, 200));
-        let mut a = Rng::from_seed(3);
-        let mut b = Rng::from_seed(3);
-        dead_mans_good_spot(&w, 450, 500);
-        assert_eq!(a.next_u32(), b.next_u32());
+        // `IsAGoodSpot` takes no `Rng` at all (the C# uses no
+        // `GenBase._random`), so it can only be a pure state read.
+        let before = super::super::world_hash::world_hash(&w);
+        assert!(dead_mans_good_spot(&w, 450, 500));
+        assert_eq!(
+            before,
+            super::super::world_hash::world_hash(&w),
+            "the gate mutates nothing"
+        );
     }
 
     #[test]
@@ -4439,7 +5236,7 @@ mod tests {
         let range = WorldGenRange { min: 10, max: 20, scale: ScalingMode::WorldWidth };
         let mut w = dead_mans_world();
         let mut a = Rng::from_seed(5);
-        pass_dead_mans_chests(&mut w, Some(range), &mut a);
+        pass_dead_mans_chests(&mut w, Some(range), &[], &mut a);
         let mut w2 = dead_mans_world();
         let mut b = Rng::from_seed(5);
         let mut cands = possible_chests_to_trapify(&w2, &[], &mut b);
@@ -4470,7 +5267,7 @@ mod tests {
         let mut w = dead_mans_world();
         w.chests.clear();
         let mut a = Rng::from_seed(17);
-        let placed = pass_dead_mans_chests(&mut w, Some(range), &mut a);
+        let placed = pass_dead_mans_chests(&mut w, Some(range), &[], &mut a);
         assert_eq!(placed, 0);
         assert!(!w.tiles.iter().any(|t| t.active() && (t.kind == 467 || t.kind == 137 || t.kind == 138)));
         let mut b = Rng::from_seed(17);
@@ -4479,15 +5276,18 @@ mod tests {
     }
 
     #[test]
-    fn the_dead_mans_pass_is_deterministic_for_a_seed() {
-        use super::super::config::{ScalingMode, WorldGenRange};
-        let range = WorldGenRange { min: 10, max: 20, scale: ScalingMode::WorldWidth };
-        let run = || {
-            let mut w = dead_mans_world();
-            pass_dead_mans_chests(&mut w, Some(range), &mut Rng::from_seed(23));
-            super::super::world_hash::world_hash(&w)
-        };
-        assert_eq!(run(), run());
+    fn the_dual_dungeon_veto_tests_both_potential_quads() {
+        // `EnchantedSwordBiome.cs:85-88`: with `dualDungeons` the shrine is
+        // rejected when either CanPlace rectangle intersects ANY potential
+        // dungeon bounds. A classic world has the right-side quad
+        // (`0.55..0.95` of the width); the dual left quad covers
+        // `0.05..0.45` (`DungeonUtils.cs:2079-2082`).
+        let mut w = World::new("dd".into(), 4200, 1200);
+        w.world_surface = 300.0;
+        // x=500 sits only in the left quad, x=3000 only in the right one.
+        assert!(intersects_any_potential_dungeon_bounds(&w, &[(3000, 400, 40, 40)]));
+        assert!(intersects_any_potential_dungeon_bounds(&w, &[(500, 400, 40, 40)]));
+        assert!(!intersects_any_potential_dungeon_bounds(&w, &[(50, 400, 40, 40)]));
     }
 
 }

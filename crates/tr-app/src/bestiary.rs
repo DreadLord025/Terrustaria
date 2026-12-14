@@ -274,28 +274,61 @@ pub fn unlock_state_world(entry: &BestiaryEntryDef, bestiary: &WorldBestiary) ->
 /// * Eater of Worlds (13): `LifeMax *= NPC.GetEaterOfWorldsSegmentsCount()`
 ///   (`NPC.cs:50927-50934`) — 65 normal / 70 expert (`Main.expertMode`, true
 ///   for both Expert and Master worlds).
-/// * Flying Dutchman (491): `LifeMax = 4 * NPC(492).lifeMax` (the cannon).
+/// * Flying Dutchman (491): `LifeMax = 4 * NPC(492).lifeMax` (the cannon —
+///   its own `SetDefaults` also runs the difficulty scaling, `:682`).
+///
+/// The SetDefaults half is the C# `RefreshStats` → `instance.SetDefaults(NpcId)`
+/// (`NPCStatsReportInfoElement.cs:46`) → `ScaleStats_ByDifficulty`
+/// (`NPC.cs:18215-18224`): HP/value by the `GameDifficultyData` curves
+/// (`GameDifficultyData.cs:63-71`), damage via `GetAttackDamage_ScaledByDifficulty`
+/// (`:7070`) and KB via `GetKnockbackMultiplier_ScaledByDifficulty` (`:7065`).
+/// `difficulty` is `Main.Difficulty` (`Main.cs:2901-2927`: Journey 0.5 /
+/// Classic 1 / Expert 2 / Master 3, +1 for getGoodWorld). Deviation: the
+/// per-type `ScaleStats_ByDifficulty_Tweaks` boss table (`:18227-18522`) is
+/// not applied — its live-NPC predicates (`AnyNPCs`) have no bestiary
+/// counterpart, so the bare `SetDefaults` body is the scope here.
 ///
 /// Bestiary-only: the NPC world-stat source ([`crate::npc::entry_stats`]) keeps
 /// the raw per-kind values. The ByStat sorts and the info page both read this
 /// (C# `RefreshStats` runs from `ProvideUIElement` and `UpdateBeforeSorting`).
-/// `expert` is the active world's `Main.expertMode` (K6-13r).
-pub fn bestiary_stats(entry: &BestiaryEntryDef, expert: bool) -> crate::npc::EntryStats {
+pub fn bestiary_stats(entry: &BestiaryEntryDef, difficulty: f32) -> crate::npc::EntryStats {
     let mut stats = crate::npc::entry_stats(
         entry.kind,
         entry.variant.unwrap_or(SlimeVariant::Blue),
     );
+    // `NPC.ScaleStats_ByDifficulty` (`NPC.cs:18215-18224`) — the `(int)`
+    // truncations kept (`npc_scaling`'s curves). The HP/value rows skip the
+    // `NPCID.Sets.ProjectileNPC` types (`:18217`).
+    let life_mult = crate::npc_scaling::linear_curve_sample(
+        &crate::npc_scaling::ENEMY_MAX_LIFE_KEYS,
+        difficulty,
+    );
+    let money_mult = crate::npc_scaling::linear_curve_sample(
+        &crate::npc_scaling::ENEMY_MONEY_KEYS,
+        difficulty,
+    );
+    if !crate::npc_scaling::projectile_npc(entry.net_id) {
+        stats.hp = (stats.hp as f32 * life_mult) as i32; // `:18219`
+        stats.value = (stats.value * money_mult) as i32 as f32; // `:18220`
+    }
+    stats.damage = crate::npc_scaling::attack_damage_scaled(stats.damage as f32, difficulty); // `:18222`
+    stats.kb = crate::npc_scaling::knockback_scaled(stats.kb, difficulty); // `:18223`
+    // `Main.expertMode` (`Main.cs:2899`) for the EoW segment count.
+    let expert = difficulty >= 2.0;
     match entry.net_id {
         // `AdjustEaterOfWorldStats` (`BestiaryDatabaseNPCsPopulator.cs:757-760`)
         // → `GetEaterOfWorldsSegmentsCount` (`NPC.cs:50927-50934`).
         13 => stats.hp *= if expert { 70 } else { 65 },
-        // `AdjustPirateShipStats` (`:762-771`): `4 * NPC(492).lifeMax`.
+        // `AdjustPirateShipStats` (`:762-771`): `4 * NPC(492).lifeMax` — the
+        // cannon's `SetDefaults(492, spawnparams)` runs the same difficulty
+        // scaling (`:678-682`), so its scaled HP is the multiplicand.
         491 => {
             let cannon = crate::npc::entry_stats(
                 NpcKind::FlyingDutchmanCannon,
                 SlimeVariant::Blue,
             );
-            stats.hp = 4 * cannon.hp;
+            let cannon_hp = (cannon.hp as f32 * life_mult) as i32;
+            stats.hp = 4 * cannon_hp;
         }
         _ => {}
     }
@@ -1013,27 +1046,29 @@ mod tests {
             .find(|e| e.net_id == 13)
             .expect("the Eater of Worlds entry");
         let raw = crate::npc::entry_stats(eow.kind, SlimeVariant::Blue);
-        assert_eq!(bestiary_stats(eow, false).hp, raw.hp * 65);
-        // K6-13r: an Expert/Master world reads 70 segments (`:50929-50933`).
-        assert_eq!(bestiary_stats(eow, true).hp, raw.hp * 70);
+        // Classic (Main.Difficulty 1): the ×1 HP curve leaves the raw value.
+        assert_eq!(bestiary_stats(eow, 1.0).hp, raw.hp * 65);
+        // K6-13r: an Expert/Master world reads 70 segments (`:50929-50933`);
+        // at Expert the EnemyMaxLifeMultiplier is ×2 (`GameDifficultyData.cs:63`).
+        assert_eq!(bestiary_stats(eow, 2.0).hp, raw.hp * 2 * 70);
         let dutch = ENTRIES
             .iter()
             .find(|e| e.net_id == 491)
             .expect("the Flying Dutchman entry");
         let raw = crate::npc::entry_stats(dutch.kind, SlimeVariant::Blue);
         let cannon = crate::npc::entry_stats(NpcKind::FlyingDutchmanCannon, SlimeVariant::Blue);
-        assert_eq!(bestiary_stats(dutch, false).hp, 4 * cannon.hp);
-        assert_ne!(bestiary_stats(dutch, false).hp, raw.hp);
+        assert_eq!(bestiary_stats(dutch, 1.0).hp, 4 * cannon.hp);
+        assert_ne!(bestiary_stats(dutch, 1.0).hp, raw.hp);
         // Only HP moves; the other card rows stay the SetDefaults values.
-        assert_eq!(bestiary_stats(dutch, false).damage, raw.damage);
-        assert_eq!(bestiary_stats(dutch, false).defense, raw.defense);
-        // A plain enemy keeps the raw rows byte-for-byte.
+        assert_eq!(bestiary_stats(dutch, 1.0).damage, raw.damage);
+        assert_eq!(bestiary_stats(dutch, 1.0).defense, raw.defense);
+        // A plain enemy keeps the raw rows byte-for-byte at Classic.
         let zombie = ENTRIES
             .iter()
             .find(|e| e.net_id == 3)
             .expect("the Zombie entry");
         let raw = crate::npc::entry_stats(zombie.kind, SlimeVariant::Blue);
-        let card = bestiary_stats(zombie, false);
+        let card = bestiary_stats(zombie, 1.0);
         assert_eq!((card.hp, card.damage, card.defense), (raw.hp, raw.damage, raw.defense));
         assert_eq!(card.value, raw.value);
     }

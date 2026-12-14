@@ -32,10 +32,11 @@
 //! **RNG by construction** (every `Main.rand` draw in C# order):
 //! * the vanish-trail gate (`:44931`): `Next(5)` ALWAYS drawn while
 //!   `ai[2] > 0` (1); on a 0 the dust fires — `NewDust`'s own 6
-//!   (`Dust.cs:170-175`, `:190`, w/h = 10; the `hslToRgb` colour argument
-//!   draws NOTHING), `NextVector2Circular` (2, `Utils.cs:1266-1269`),
-//!   the velocity `NextFloat` (1), the fadeIn `NextFloat` (1),
-//!   `CloneDust` → `NewDust` w/h 0 → 6 more (`Dust.cs:263-269`) = 16 on
+//!   (`Dust.cs:177-178`, `:179-180`, `:182`, `:197`, w/h = 10; the
+//!   `hslToRgb` colour argument draws NOTHING), `NextVector2Circular`
+//!   (2, `Utils.cs:1266-1269`), the velocity `NextFloat` (1), the
+//!   fadeIn `NextFloat` (1), `CloneDust` → `NewDust` w/h 0 → 6 more
+//!   (`Dust.cs:265-293`, the inner call at `:276`) = 16 on
 //!   a dust tick, 1 otherwise;
 //! * the scale latch (`:44971-44974`): `Next(75,111)` once;
 //! * the re-aim (`:44976-45012`): `Next(90,240)` (1), then the
@@ -44,10 +45,37 @@
 //!   `Next(100,251)` (1, only when `position.Y > player.Y - 100`), OR the
 //!   close-range scatter `Next(26,301)` (1) + `Next(-100,101)` ×2.
 //!   `TargetClosest` itself is RNG-free (`npc_target`).
-//! Dust-pool assumption (the R7 documented deviation): the pool is
-//! below the 50 % skip tier and on-screen, `ChildSafety.Disabled` true;
-//! dust type 267 is in NONE of the extra-draw lists — exactly 6 draws
-//! per `NewDust`. The visuals are skipped; the draws are CONSUMED.
+//! Dust-pool seam (`Dust.NewDust`, `Dust.cs:102-262`): the census runs
+//! through [`census_new_dust`], which mirrors both vanilla deviations
+//! when the caller supplies the live [`DustPressure`]:
+//! * the skip-tier band (`Dust.cs:121-155`): when the allocator's scan
+//!   reaches a first free slot `i` above `maxDustToDraw * 0.9 / 0.8 /
+//!   0.7 / 0.6 / 0.5` the C# rolls ONE `Next(4)` / `Next(3)` / `Next(2)`
+//!   / `Next(4)` / `Next(5)` BEFORE the six and returns 6000 on a
+//!   refusal — the band roll lands, the six defaults do not;
+//! * a `6000` refusal returns with ZERO default draws. The C# still
+//!   writes the six post-`NewDust` assignments into `Main.dust[6000]`
+//!   (the array is `new Dust[6001]`, `Main.cs:1716`), so the 2+1+1
+//!   post-draws are consumed regardless; only the `CloneDust` six are
+//!   skipped (`if (num7 != 6000)`, `NPC.cs:45465`).
+//! `pressure = None` ([`lacewing_step`]) is the pool-less census and
+//! keeps the R7 assumption: pool below the 50 % skip tier, on-screen,
+//! `ChildSafety.Disabled` true, and dust type 267 in NONE of the
+//! extra-draw lists (`Dust.cs:221-258`) — exactly 6 draws per
+//! `NewDust`, never refused (16 + the `Next(5)` gate per dust tick).
+//! The standalone entry remains for tests/solo callers; the sim's slot
+//! turn (`world_sim/npcs.rs`) now passes the live `DustPressure`
+//! (the scanned first free slot + `SpawnCtx::max_dust_to_draw`), so the
+//! band/refusal draws are exact in production. Residual: the off-screen
+//! cull (`Dust.cs:102-108`) and `ChildSafety` stay the caller's
+//! contracts.
+//! The pool-aware entry ([`lacewing_step_with_pressure`]) is exact for the
+//! band + refusal draws; the fully pool-driven machine for the same block
+//! is `npc_ai_style65::ai_065_butterflies` (it runs the real
+//! `DustPool::new_dust`/`clone_dust` chain and the post-writes,
+//! `NPC.cs:44929-44953`), so the caller migration is a call-site switch
+//! plus the `DustPressure` stamp — no third copy of the dust block here.
+//! The visuals are skipped; the draws are CONSUMED.
 //!
 //! Documented deviations:
 //! * the `Lighting.AddLight` head (`:44902-44904`) is the draw-side
@@ -63,9 +91,11 @@
 
 #![allow(dead_code)] // the sim wiring lands with W4-d125's phase 3
 
+use tr_core::particles::DUST_SENTINEL;
 use tr_core::{UnifiedRandom, World};
 
 use crate::npc::Npc;
+use crate::npc_transform_visuals::DustPressure;
 use crate::player::Player;
 
 /// One sibling NPC as the separation scan reads it (`NPC.cs:45073`):
@@ -117,8 +147,11 @@ fn to_direction_int(b: bool) -> f32 {
     if b { 1.0 } else { -1.0 }
 }
 
-/// `Dust.NewDust`'s 6 draws (`Dust.cs:170-175`, `:190`) under the
-/// documented pool assumption; w/h clamp ≥ 5 (`:155-162`).
+/// `Dust.NewDust`'s 6 default-block draws (`Dust.cs:177-178`,
+/// `:179-180`, `:182`, `:197`) — the internals only. The allocator's
+/// skip-tier band roll and its `6000` refusal live in
+/// [`new_dust_admitted`]; callers with the live pool state go through
+/// [`census_new_dust`]. w/h clamp ≥ 5 (`:160-169`).
 fn new_dust_draws(rng: &mut UnifiedRandom, width: i32, height: i32) {
     let w = width.max(5);
     let h = height.max(5);
@@ -128,6 +161,59 @@ fn new_dust_draws(rng: &mut UnifiedRandom, width: i32, height: i32) {
     rng.next_range(-20, 21);
     rng.next_max(3);
     rng.next_range(-20, 21);
+}
+
+/// The five `Dust.NewDust` pool-pressure bands (`Dust.cs:121-155`): one
+/// `Next(…)` roll on the caller's stream for the scanned first-free slot,
+/// `false` for the C# `return 6000` refusal (the six internals are then
+/// skipped). An exhausted scan (`i >= DUST_SENTINEL`) refuses with zero
+/// draws (`Dust.cs:110-116`); the `else` arm's `dCount = 0`
+/// (`:156-159`) belongs to the caller's pool, so it is not modelled here.
+fn new_dust_admitted(rng: &mut UnifiedRandom, slot: usize, max_dust_to_draw: i32) -> bool {
+    if slot >= DUST_SENTINEL {
+        return false;
+    }
+    let i = slot as f64;
+    let max = max_dust_to_draw as f64;
+    if i > max * 0.9 {
+        rng.next_max(4) == 0 // `:121-127`
+    } else if i > max * 0.8 {
+        rng.next_max(3) == 0 // `:128-134`
+    } else if i > max * 0.7 {
+        rng.next_max(2) != 0 // `:135-141`
+    } else if i > max * 0.6 {
+        rng.next_max(4) != 0 // `:142-148`
+    } else if i > max * 0.5 {
+        rng.next_max(5) != 0 // `:149-155`
+    } else {
+        true
+    }
+}
+
+/// One `Dust.NewDust` census: the pressure band for `slot`
+/// (`Dust.cs:121-155`), then — only when admitted — the six
+/// default-block draws. `slot` advances past the newly occupied index on
+/// an admit and stays put on a refusal (the next call rescans to the same
+/// index, `Dust.cs:110-116`). `pressure = None` is the pool-less census
+/// (the documented assumed-empty pool); it always rolls the six.
+/// Returns whether the spawn was admitted.
+fn census_new_dust(
+    rng: &mut UnifiedRandom,
+    width: i32,
+    height: i32,
+    slot: &mut usize,
+    pressure: Option<DustPressure>,
+) -> bool {
+    let Some(p) = pressure else {
+        new_dust_draws(rng, width, height);
+        return true;
+    };
+    if !new_dust_admitted(rng, *slot, p.max_dust_to_draw) {
+        return false;
+    }
+    new_dust_draws(rng, width, height);
+    *slot += 1;
+    true
 }
 
 /// `Utils.NextVector2Circular` (`Utils.cs:1266-1269`) — the unit angle
@@ -160,12 +246,34 @@ fn rect_distance(x: f32, y: f32, w: f32, h: f32, px: f32, py: f32) -> f32 {
 /// (`NPC.cs:44896-45110`). `threats` is the pre-filtered sibling slice
 /// (`active && damage > 0 && !friendly`, `:45073`); the caller owns the
 /// movement integration (`UpdateCollision`).
+///
+/// This is the pool-less entry: the `Dust.NewDust` pressure bands are
+/// assumed clear (the documented R7 deviation in the module header). Use
+/// [`lacewing_step_with_pressure`] with the live pool state for the
+/// faithful draw count under pool pressure.
 pub fn lacewing_step(
     n: &mut Npc,
     world: &World,
     player: &Player,
     threats: &[LacewingThreat],
     rng: &mut UnifiedRandom,
+) -> LacewingOut {
+    lacewing_step_with_pressure(n, world, player, threats, rng, None)
+}
+
+/// One fixed step with the live `Dust.NewDust` pool state:
+/// `pressure = Some(..)` rolls the real pressure band before each dust
+/// spawn (`Dust.cs:121-155`) and skips the six internals on a refusal,
+/// exactly like the C# allocator; a refused first spawn also skips the
+/// `CloneDust` pair (`NPC.cs:45465`). `None` reproduces the pool-less
+/// census of [`lacewing_step`].
+pub fn lacewing_step_with_pressure(
+    n: &mut Npc,
+    world: &World,
+    player: &Player,
+    threats: &[LacewingThreat],
+    rng: &mut UnifiedRandom,
+    pressure: Option<DustPressure>,
 ) -> LacewingOut {
     let mut out = LacewingOut::default();
     let mut num = n.ai[0]; // the desired velocity X
@@ -201,14 +309,23 @@ pub fn lacewing_step(
     let opacity = get_lerp_value(num3, num4 / 2.0, n.ai[2], true);
     n.alpha = ((1.0 - opacity) * 255.0).clamp(0.0, 255.0) as u8;
     if n.ai[2] > 0.0 {
-        // `:44928-44953` — the 1-iteration dust loop: Next(5) ALWAYS,
-        // 16 draws on a hit (the module doc's census).
+        // `:44949-44974` — the 1-iteration dust loop: Next(5) ALWAYS,
+        // then the `Dust.NewDust` census. On a hit the pool-less path
+        // spends 6 (NewDust) + 2 + 1 + 1 + 6 (CloneDust) = 16; with the
+        // live `DustPressure` the band roll lands first and a refusal
+        // spends no defaults and skips the CloneDust pair (`:45465`).
         if rng.next_max(5) == 0 {
-            new_dust_draws(rng, w as i32, h as i32); // :44935
-            next_vector2_circular_draws(rng); // :44936
-            rng.next_float(); // :44937 velocity *= NextFloat() * 0.8f
-            rng.next_float(); // :44939 fadeIn
-            new_dust_draws(rng, 0, 0); // :44943 CloneDust
+            let mut slot = pressure.map_or(0, |p| p.first_free_slot);
+            let admitted = census_new_dust(rng, w as i32, h as i32, &mut slot, pressure); // :45458
+            next_vector2_circular_draws(rng); // :45459
+            rng.next_float(); // :45460 velocity *= NextFloat() * 0.8f
+            rng.next_float(); // :45463 fadeIn
+            if admitted {
+                // `Dust.CloneDust` → `NewDust(position, 0, 0, type)`
+                // (`Dust.cs:270-276`); the C# skips it when the first
+                // spawn returned 6000 (`:45465`).
+                census_new_dust(rng, 0, 0, &mut slot, pressure); // :45467
+            }
         }
     }
     // `:44954` — INTEGER num4/2 (25 or 30).
@@ -502,7 +619,9 @@ mod tests {
     }
 
     /// The dust-tick census: ai[2] > 0 draws Next(5) every tick, 16 on a
-    /// hit (`:44931-44943`).
+    /// hit (`:44931-44943`) — under the documented pool assumption (no
+    /// `Dust.cs:121-155` band roll, no `6000` refusal, so the CloneDust
+    /// six always land). 17 = 1 gate + 16.
     #[test]
     fn the_dust_gate_draws_one_or_seventeen() {
         let w = air();
@@ -540,6 +659,79 @@ mod tests {
         probe.next_max(3);
         probe.next_range(-20, 21);
         assert_eq!(rng.next(), probe.next(), "17 draws on the dust tick");
+    }
+
+    /// The pressure seam (`Dust.cs:121-155`): a first-free slot above
+    /// `maxDustToDraw * 0.9` rolls `Next(4)`; a refusal spends ZERO
+    /// default draws and skips the `CloneDust` pair
+    /// (`if (num7 != 6000)`, `NPC.cs:45465`), so the tick is the
+    /// `Next(5)` gate + the 2+1+1 post-draws only.
+    #[test]
+    fn the_dust_pressure_band_skips_the_default_block() {
+        let w = air();
+        let p = player_at(4000.0, 1000.0); // far — the counter climbs
+        let mut n = lacewing(100.0, 100.0);
+        n.ai[2] = 5.0;
+        n.ai[3] = 1.0;
+        n.local_ai[0] = 100.0;
+        // A seed whose gate is a dust tick AND whose 0.9-band roll refuses.
+        let mut seed = 0;
+        loop {
+            let mut r = UnifiedRandom::new(seed);
+            if r.next_max(5) == 0 && r.next_max(4) != 0 {
+                break;
+            }
+            seed += 1;
+        }
+        let pressure = crate::npc_transform_visuals::DustPressure {
+            first_free_slot: 5401, // > 6000 * 0.9 = 5400
+            max_dust_to_draw: 6000,
+        };
+        let mut rng = UnifiedRandom::new(seed);
+        let mut probe = UnifiedRandom::new(seed);
+        lacewing_step_with_pressure(&mut n, &w, &p, &[], &mut rng, Some(pressure));
+        assert_eq!(probe.next_max(5), 0, "the gate draw");
+        assert_ne!(probe.next_max(4), 0, "the 0.9 band refuses");
+        // The 2+1+1 post-draws still land (the C# writes into
+        // Main.dust[6000]); the six defaults and the CloneDust six do not.
+        probe.next_float();
+        probe.next_float();
+        probe.next_float();
+        probe.next_float();
+        assert_eq!(rng.next(), probe.next(), "gate + band + 2+1+1 only");
+    }
+
+    /// The pressure seam's exhaustion arm (`Dust.cs:110-116`/`:154`): a
+    /// fully-occupied pool (`first_free_slot == 6000`) refuses with ZERO
+    /// draws — no band roll, no default six, no `CloneDust` pair — so the
+    /// tick is the `Next(5)` gate + the 2+1+1 post-draws.
+    #[test]
+    fn an_exhausted_pool_refuses_with_no_draws() {
+        let w = air();
+        let p = player_at(4000.0, 1000.0); // far — the counter climbs
+        let mut n = lacewing(100.0, 100.0);
+        n.ai[2] = 5.0;
+        n.ai[3] = 1.0;
+        n.local_ai[0] = 100.0;
+        let mut seed = 0;
+        while UnifiedRandom::new(seed).next_max(5) != 0 {
+            seed += 1;
+        }
+        let pressure = crate::npc_transform_visuals::DustPressure {
+            first_free_slot: DUST_SENTINEL,
+            max_dust_to_draw: 6000,
+        };
+        let mut rng = UnifiedRandom::new(seed);
+        let mut probe = UnifiedRandom::new(seed);
+        lacewing_step_with_pressure(&mut n, &w, &p, &[], &mut rng, Some(pressure));
+        assert_eq!(probe.next_max(5), 0, "the gate draw");
+        // The scan reached 6000 (`result = 6000`, zero draws), then the
+        // 2 circular + 1 velocity + 1 fadeIn post-draws.
+        probe.next_float();
+        probe.next_float();
+        probe.next_float();
+        probe.next_float();
+        assert_eq!(rng.next(), probe.next(), "gate + 2+1+1 only");
     }
 
     /// The separation push: one threat at the centre pushes the desired

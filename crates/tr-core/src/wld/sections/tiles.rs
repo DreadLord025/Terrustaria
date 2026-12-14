@@ -1,8 +1,8 @@
-//! Section 3 (pointer 2): tiles — `SaveWorldTiles` (`WorldFile.cs:1432-1604`),
+//! Section 3 (pointer 2): tiles — `SaveWorldTiles` (`WorldFile.cs:1450-1630`),
 //! the column-major RLE encoder and the exact inverse of the
-//! reader `load_tiles` (`WorldFile.cs:2519-2721`); the batching equality is
+//! reader `load_tiles` (`WorldFile.cs:2547-2752`); the batching equality is
 //! `Tile.isTheSameAs` (`Tile.cs:155-197`) and its gate is
-//! `TileID.Sets.AllowsSaveCompressionBatching` (`TileID.cs:484`).
+//! `TileID.Sets.AllowsSaveCompressionBatching` (`TileID.cs:155`).
 //!
 //! Each column is written top to bottom; one record covers one tile plus the
 //! run of identical tiles below it. A record is the four chained header bytes
@@ -47,7 +47,7 @@ impl WireBits {
     }
 
     /// Writes the colours into the world's wire table at (x, y) — the
-    /// reader's half (`LoadWorldTiles:2614-2632`/`:2651-2654`).
+    /// reader's half (`LoadWorldTiles:2643-2656`/`:2682`).
     pub fn apply_to(&self, world: &mut World, x: i32, y: i32) {
         for (on, color) in [
             (self.red, WireColor::Red),
@@ -66,7 +66,7 @@ pub fn implemented() -> bool {
     true
 }
 
-/// Ports `SaveWorldTiles:1432-1604`: one record per (tile, run) pair, columns
+/// Ports `SaveWorldTiles:1450-1630`: one record per (tile, run) pair, columns
 /// in order, RLE counts one or two bytes.
 pub fn write(w: &mut Writer, world: &World) {
     for x in 0..world.width {
@@ -82,9 +82,16 @@ pub fn write(w: &mut Writer, world: &World) {
 
 /// Writes one tile's record (header chain + payload + RLE count) and returns
 /// how many rows it covers: the tile itself plus its identical run below
-/// (`SaveWorldTiles:1568-1580`'s `while` loop advancing `num2`).
+/// (`SaveWorldTiles:1600-1608`'s `while` loop advancing `num2`).
 fn write_tile_record(w: &mut Writer, world: &World, x: i32, y: i32, tile: Tile, extras: u8) -> i32 {
-    let mut payload: Vec<u8> = Vec::with_capacity(16);
+    // `WorldFile.cs:1452-1461`: the C# keeps one `byte[] array = new byte[16]`
+    // outside the loops, the payload starts at index 4 (`num3`) and the header
+    // chain is filled backwards from index 3 (`num5`). The port reuses one
+    // stack record buffer, mirroring that single allocation per call. 24 = 4
+    // header bytes + the widest payload (type low+high, four frame bytes,
+    // paint, wall, wall paint, liquid, wall high, two RLE count bytes).
+    let mut buf = [0u8; 24];
+    let mut num3 = 4usize;
     // `b` (writer's first header) / `b2` / `b3` / `b4` follow the C# names; the
     // reader calls them b4/b1/b2/b3 in file order.
     let mut b = 0u8;
@@ -92,38 +99,45 @@ fn write_tile_record(w: &mut Writer, world: &World, x: i32, y: i32, tile: Tile, 
     let mut b3 = 0u8;
     let mut b4 = 0u8;
 
-    // WorldFile.cs:1449-1481: the active tile — type (16-bit when above
+    // WorldFile.cs:1467-1499: the active tile — type (16-bit when above
     // 255), the frames when the kind is important, the tile paint.
     if tile.flags & FLAG_ACTIVE != 0 {
         b |= 2;
-        payload.push(tile.kind as u8);
+        buf[num3] = tile.kind as u8;
+        num3 += 1;
         if tile.kind > 255 {
             b |= 0x20;
-            payload.push((tile.kind >> 8) as u8);
+            buf[num3] = (tile.kind >> 8) as u8;
+            num3 += 1;
         }
         if frame_important(world, tile.kind) {
-            payload.extend_from_slice(&tile.frame_x.to_le_bytes());
-            payload.extend_from_slice(&tile.frame_y.to_le_bytes());
+            buf[num3..num3 + 2].copy_from_slice(&tile.frame_x.to_le_bytes());
+            num3 += 2;
+            buf[num3..num3 + 2].copy_from_slice(&tile.frame_y.to_le_bytes());
+            num3 += 2;
         }
         if tile.paint() != 0 {
             b3 |= 8;
-            payload.push(tile.paint());
+            buf[num3] = tile.paint();
+            num3 += 1;
         }
     }
 
-    // WorldFile.cs:1482-1493: the wall, plus the wall paint from the sparse
+    // WorldFile.cs:1500-1511: the wall, plus the wall paint from the sparse
     // extras table.
     if tile.wall != 0 {
         b |= 4;
-        payload.push(tile.wall as u8);
+        buf[num3] = tile.wall as u8;
+        num3 += 1;
         let wall_paint = extras & 0x1f;
         if wall_paint != 0 {
             b3 |= 0x10;
-            payload.push(wall_paint);
+            buf[num3] = wall_paint;
+            num3 += 1;
         }
     }
 
-    // WorldFile.cs:1494-1507: the liquid amount and its kind. The two liquid
+    // WorldFile.cs:1512-1532: the liquid amount and its kind. The two liquid
     // bits are a kind code, not independent flags: water is the plain `b |= 8`
     // (code 1), lava `b |= 0x10` (code 2), honey `b |= 0x18` (code 3), and
     // shimmer the water encoding plus `b3 |= 0x80`.
@@ -138,10 +152,11 @@ fn write_tile_record(w: &mut Writer, world: &World, x: i32, y: i32, tile: Tile, 
         } else {
             b |= 8;
         }
-        payload.push(tile.liquid);
+        buf[num3] = tile.liquid;
+        num3 += 1;
     }
 
-    // WorldFile.cs:1508-1519: the three `sTileHeader` wire colours —
+    // WorldFile.cs:1533-1544: the three `sTileHeader` wire colours —
     // `wire()` 0x02, `wire2()` 0x04, `wire3()` 0x08.
     let wires = WireBits::at(world, x, y);
     if wires.red {
@@ -153,34 +168,35 @@ fn write_tile_record(w: &mut Writer, world: &World, x: i32, y: i32, tile: Tile, 
     if wires.green {
         b2 |= 0x08;
     }
-    // WorldFile.cs:1520: the slope/half-brick field rides b2.
+    // WorldFile.cs:1545-1546: the slope/half-brick field rides b2.
     if tile.flags & FLAG_HALF_BRICK != 0 {
         b2 |= 0x10;
     } else if tile.slope() != 0 {
         // C# is `tile.slope() + 1 << 4` — `(slope + 1) << 4`.
         b2 |= (tile.slope() + 1) << 4;
     }
-    // WorldFile.cs:1521-1528: the actuator and the inactive flag ride b3.
+    // WorldFile.cs:1547-1554: the actuator and the inactive flag ride b3.
     if tile.flags & FLAG_ACTUATOR != 0 {
         b3 |= 2;
     }
     if tile.flags & FLAG_INACTIVE != 0 {
         b3 |= 4;
     }
-    // WorldFile.cs:1529-1532: the yellow wire — `wire4()`, a `bTileHeader`
+    // WorldFile.cs:1555-1558: the yellow wire — `wire4()`, a `bTileHeader`
     // bit — rides b3.
     if wires.yellow {
         b3 |= 0x20;
     }
-    // WorldFile.cs:1533-1538: the wall's high byte comes **after** the liquid
+    // WorldFile.cs:1559-1564: the wall's high byte comes **after** the liquid
     // byte — the reader reads it in its `b2 > 1` block, which follows the
     // liquid block.
     if tile.wall > 255 {
         b3 |= 0x40;
-        payload.push((tile.wall >> 8) as u8);
+        buf[num3] = (tile.wall >> 8) as u8;
+        num3 += 1;
     }
 
-    // WorldFile.cs:1539-1554: the four coatings — three from the sparse
+    // WorldFile.cs:1565-1580: the four coatings — three from the sparse
     // extras table, the tile fullbright from the packed flags.
     if extras & 0x20 != 0 {
         b4 |= 2; // invisibleBlock
@@ -195,7 +211,7 @@ fn write_tile_record(w: &mut Writer, world: &World, x: i32, y: i32, tile: Tile, 
         b4 |= 0x10; // fullbrightWall
     }
 
-    // WorldFile.cs:1574-1598: the run length — the next tiles down the
+    // WorldFile.cs:1600-1608: the run length — the next tiles down the
     // column while they encode identically **and** the kind allows batching,
     // never past the column's end (`num7 > 0`).
     let mut run = 0i32;
@@ -222,43 +238,42 @@ fn write_tile_record(w: &mut Writer, world: &World, x: i32, y: i32, tile: Tile, 
         next += 1;
     }
 
-    // WorldFile.cs:1586-1597: the RLE count is the payload's tail — one
+    // WorldFile.cs:1610-1623: the RLE count is the payload's tail — one
     // byte when the run fits, low-then-high bytes when it does not.
     if run > 0 {
-        payload.push(run as u8);
+        buf[num3] = run as u8;
+        num3 += 1;
         if run > 255 {
             b |= 0x80;
-            payload.push((run >> 8) as u8);
+            buf[num3] = (run >> 8) as u8;
+            num3 += 1;
         } else {
             b |= 0x40;
         }
     }
 
-    // WorldFile.cs:1555-1573: the header chain is filled backwards in the
-    // C# (from index 3 down), so the file order is b, then b2/b3/b4 while each
-    // carries the previous one's "present" bit.
+    // `WorldFile.cs:1581-1599`: the header chain is filled backwards from
+    // index 3, so the file order is b, then b2/b3/b4 while each carries the
+    // previous one's "present" bit.
+    let mut num5 = 3usize;
     if b4 != 0 {
         b3 |= 1;
+        buf[num5] = b4;
+        num5 -= 1;
     }
     if b3 != 0 {
         b2 |= 1;
+        buf[num5] = b3;
+        num5 -= 1;
     }
     if b2 != 0 {
         b |= 1;
+        buf[num5] = b2;
+        num5 -= 1;
     }
-    let mut record = Vec::with_capacity(payload.len() + 4);
-    record.push(b);
-    if b & 1 != 0 {
-        record.push(b2);
-    }
-    if b2 & 1 != 0 {
-        record.push(b3);
-    }
-    if b3 & 1 != 0 {
-        record.push(b4);
-    }
-    record.append(&mut payload);
-    w.bytes(&record);
+    // `WorldFile.cs:1625-1626`: `array[num5] = b; writer.Write(array, num5, num3 - num5)`.
+    buf[num5] = b;
+    w.bytes(&buf[num5..num3]);
 
     run + 1
 }
@@ -279,7 +294,7 @@ fn frame_important(world: &World, kind: u16) -> bool {
         .unwrap_or(false)
 }
 
-/// `TileID.Sets.AllowsSaveCompressionBatching[tile.type]` (`TileID.cs:484`):
+/// `TileID.Sets.AllowsSaveCompressionBatching[tile.type]` (`TileID.cs:155`):
 /// everything batches except 423/520/723/724.
 fn allows_batching(kind: u16) -> bool {
     SET_ALLOWS_SAVE_COMPRESSION_BATCHING.has(kind)

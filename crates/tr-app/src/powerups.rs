@@ -64,12 +64,13 @@ fn use_time_secs(held: ItemSlot) -> f32 {
 }
 
 /// The power-up kinds this machine owns — the `ItemCheck_Use*` cluster's
-/// ids (`Player.cs:43595-43601`'s call row).
+/// ids (`Player.cs:43595-43601`'s call row). 3335 / 5289 / 5043 are NOT here:
+/// `permanent_upgrades` and `torch_god_favor_use` own those three arms and
+/// run earlier in `editing.rs` (a08-pw01-1).
 pub(crate) fn is_powerup(kind: u16) -> bool {
     matches!(
         kind,
-        29 | 109 | 1291 | 3335 | 5289 | 5326 | 4382 | 5336 | 5043 | 5343
-            | 4829 | 4830 | 4910 | 5337..=5342
+        29 | 109 | 1291 | 5326 | 4382 | 5336 | 5343 | 4829 | 4830 | 4910 | 5337..=5342
     )
 }
 
@@ -91,6 +92,15 @@ fn use_start_refused(app: &App, kind: u16) -> bool {
 /// (`Player.cs:43595-43601`): LifeCrystal → LifeFruit → ManaCrystal →
 /// DemonHeart → MinecartPowerUp → TorchGodsFavor → ArtisanLoaf. Returns
 /// true when the grant fired (the stack pays one).
+///
+/// NOTE (a08-pw01-1): `editing.rs:2946-2962` owns 3335 / 5289 / 5043
+/// (`permanent_upgrades::demon_heart_item_check` /
+/// `minecart_powerup_item_check` / `torch_god_favor_use::
+/// torch_gods_favor_item_check`) and runs BEFORE `powerup_item_check`
+/// (`:2971`); those kinds are therefore not in [`is_powerup`] and have no arm
+/// here. Both owners now carry the C# head gate
+/// `!JustDroppedAnItem && IsAllowedToHoldItems` (`Player.cs:43257`, matching
+/// `:679` here), so a drop-tick press refuses in every lane.
 fn run_powerup_arm(app: &mut App, held: ItemSlot) -> bool {
     if ticks_of(app.swing) <= 0 || ticks_of(app.item_time) != 0 {
         return false;
@@ -99,9 +109,6 @@ fn run_powerup_arm(app: &mut App, held: ItemSlot) -> bool {
         29 => use_life_crystal(app),
         1291 => use_life_fruit(app),
         109 => use_mana_crystal(app),
-        3335 => use_demon_heart(app),
-        5289 => use_minecart_powerup(app),
-        5043 => use_torch_gods_favor(app),
         5326 => use_artisan_loaf(app),
         4382 | 5336 => use_combat_book(app, held.kind),
         5343 => use_peddlers_satchel(app),
@@ -178,129 +185,6 @@ fn use_life_fruit(app: &mut App) -> bool {
     true
 }
 
-/// `Player.ItemCheck_UseDemonHeart` (`Player.cs:45192-45200`):
-/// `!extraAccessory && Main.expertMode` → `extraAccessory = true` (the 6th
-/// accessory slot, `IsItemSlotUnlockedAndUsable` `:12587`). The start
-/// refusal (`:52051-52054`) already shut the used/non-expert case; this
-/// leg mirrors the C#'s own double gate. The `SendData(4)` sync (`:45198`)
-/// is MP-only.
-fn use_demon_heart(app: &mut App) -> bool {
-    let Some(p) = app.player.as_mut() else {
-        return false;
-    };
-    if p.extra_accessory || !p.buffs.expert_mode {
-        return false;
-    }
-    p.extra_accessory = true;
-    true
-}
-
-/// `Player.ItemCheck_UseMinecartPowerUp` (`Player.cs:45202-45214`): NO
-/// flag gate — every granted use re-arms `ApplyItemTime`, raises
-/// `unlockedSuperCart` once (`:45207-45211`, the `SendData(4)` sync is
-/// MP-only) and `QuickSpawnItem(source, 3353)` (`:45212`) grants the
-/// Minecart Mech — the Super Cart item itself, `MountID` 11.
-fn use_minecart_powerup(app: &mut App) -> bool {
-    if let Some(p) = app.player.as_mut() {
-        if !p.unlocked_super_cart {
-            p.unlocked_super_cart = true; // `:45209`
-        }
-    }
-    quick_spawn_item(app, 3353, 1);
-    true
-}
-
-/// `Player.QuickSpawnItem(source, item, stack)` → `GetOrDropItem(item,
-/// PickupItemFromWorld)` (`Player.cs:7170-7200`): a fresh `Item` with
-/// `Prefix(-1)` (the natural roll — `Item.cs:504-518`; the Minecart Mech
-/// is in no prefixable set, so the roll draws NOTHING), then `GetItem`
-/// (the deposit walk, `PickupItemFromWorld` = `CanGoIntoVoidVault: true`,
-/// `GetItemSettings.cs:57` — the chime + `NotifyItemPickup` per accepted
-/// slot, `:39491`/`:39505`), the void vault as the LAST resort
-/// (`:39395-39398`), and the OVERFLOW spawns a world drop at the player's
-/// centre with the prefix preserved (`Item.RequestNewItem`, `:7196-7199`
-/// — the reforge-return overflow precedent, `app/mod.rs`'s
-/// `return_reforge_slot`: the velocity/phase triplet on the port's pinned
-/// `Item.NewItem` stand-in, here the `UpdatePlayers` stream — the use runs
-/// inside that swap). `Item.cs:49736` places the CENTER (the top-left box
-/// subtracts `SIZE/2`); `:49757-49760` sets `enemyGrabDelayTime = 100` for
-/// the `ReserveForLocalPlayer` ownership (`GetOrDropItem`, `Player.cs:7198`)
-/// — the SP `ApplySpawnOwnership` player-grab arm is a no-op
-/// (`WorldItem.cs:293-305`), so only the monster clock is raised.
-fn quick_spawn_item(app: &mut App, kind: u16, count: u32) {
-    let (vault_enabled, center) = app
-        .player
-        .as_ref()
-        .map(|p| (p.void_vault_enabled, p.center()))
-        .unwrap_or((false, (0.0, 0.0)));
-    let inventory = &mut app.inventory;
-    let ammo = &mut app.equip.ammo;
-    let audio = &mut app.audio;
-    let achievements = &mut app.achievements;
-    let rngs = &mut app.rngs;
-    let favorite_slots = &app.favorite_slots;
-    // `Item.Prefix(-1)` on the fresh instance (`:7176`) — the roll draws
-    // ride the use's `UpdatePlayers` swap (`Item.cs:528`'s `Main.rand`).
-    let prefix =
-        crate::prefix::roll_prefix(kind, -1, rngs.stream(crate::app::RngKey::UpdatePlayers));
-    let favorite = |i: usize| favorite_slots.contains(&i);
-    let mut remaining = crate::item::deposit_pickup(
-        inventory,
-        ammo,
-        kind,
-        prefix,
-        count,
-        favorite,
-        &mut |moved| {
-            // One chime + one notify per accepted slot (`:39491`/`:39505`,
-            // the `world_sim/items.rs` pickup convention).
-            audio.play_pickup_sound(false, rngs.stream(crate::app::RngKey::UpdatePlayers));
-            let _ = moved;
-            let _ = achievements.notify(crate::achievements::CondKind::ItemPickup(kind));
-        },
-    );
-    // The void vault is GetItem's LAST resort (`:39395-39398`).
-    if remaining > 0 && vault_enabled && crate::bank::can_void_vault_accept(kind) {
-        let taken = crate::bank::void_vault_take(
-            &mut app.player.as_mut().unwrap().banks[3],
-            kind,
-            prefix,
-            remaining,
-            crate::registry::max_stack(kind),
-            false,
-            audio,
-            rngs.stream(crate::app::RngKey::UpdatePlayers),
-        );
-        remaining -= taken;
-    }
-    // `GetOrDropItem`'s overflow leg (`:7196-7199`): the remainder becomes
-    // a world drop at `base.Center`, prefix preserved (no fresh roll).
-    if remaining > 0 {
-        let rng = rngs.stream(crate::app::RngKey::UpdatePlayers);
-        let vx = (rng.next_float() * 2.0 - 1.0) * 1.2;
-        let vy = -1.5 - rng.next_float();
-        let phase = rng.next_float() * std::f32::consts::TAU;
-        // `Item.NewItem` places the CENTER (`Item.cs:49736`); the port's drop
-        // box is top-left, so subtract `SIZE/2` (the `world_sim/items.rs`
-        // spawn convention). The `ReserveForLocalPlayer` ownership
-        // (`Player.cs:7198`) raises the monster-grab clock (`:49757-49760`);
-        // the SP `ApplySpawnOwnership` player arm is a no-op, so no player
-        // grab delay is applied (`WorldItem.cs:293-305`).
-        let mut drop = crate::item::ItemDrop::new(
-            kind,
-            remaining,
-            prefix,
-            center.0 - crate::item::SIZE * 0.5,
-            center.1 - crate::item::SIZE * 0.5,
-            vx,
-            vy,
-            phase,
-        );
-        drop.apply_enemy_grab_delay();
-        app.items.push(drop);
-    }
-}
-
 /// `Player.ItemCheck_UseArtisanLoaf` (`Player.cs:45216-45224`):
 /// `!ateArtisanBread` → `ateArtisanBread = true` — the permanent +4-tile
 /// crafting reach (`AdjTiles`, `:35671`, the `craft.rs` consumer). The
@@ -340,36 +224,6 @@ fn use_combat_book(app: &mut App, kind: u16) -> bool {
     };
     app.chat
         .new_text(crate::lang::text(key), crate::chat::COLOR_WORLD);
-    true
-}
-
-/// `Player.ItemCheck_UseTorchGodsFavor` (`Player.cs:45226-45243`):
-/// `!unlockedBiomeTorches` → `unlockedBiomeTorches = true;
-/// UsingBiomeTorches = true` (the property SETTER writes
-/// `builderAccStatus[11] = 0`, `:3960-3963`), `HandleSpecialEvent(24)` →
-/// GAIN_TORCH_GODS_FAVOR's "Use" flag (`AchievementsHelper.cs:367-369`)
-/// and the SP bestiary kill for the Torch God (`SetDefaults(664)` →
-/// `RegisterKill`, `:45234-45239` — the credit id is the name string,
-/// `lang_tables.rs`'s `(664, "TorchGod")` row). The `SendData(4/51)` syncs
-/// are MP-only.
-fn use_torch_gods_favor(app: &mut App) -> bool {
-    {
-        let Some(p) = app.player.as_mut() else {
-            return false;
-        };
-        if p.unlocked_biome_torches {
-            return false;
-        }
-        p.unlocked_biome_torches = true; // `:45231`
-        p.builder_acc_status[11] = 0; // `UsingBiomeTorches = true`, `:3962`
-    }
-    // `HandleSpecialEvent(24)` (`:45233`) — ONE row's condition
-    // (`AchievementsHelper.cs:367-369`), the c36 keep-one shape.
-    let _ = app
-        .achievements
-        .complete_condition("GAIN_TORCH_GODS_FAVOR", "Use");
-    // `Main.netMode == 0` — the port is SP, the kill always registers.
-    app.bestiary.kills.register_kill("TorchGod"); // `:45236-45238`
     true
 }
 
@@ -683,7 +537,7 @@ pub(crate) fn powerup_item_check(app: &mut App, press_edge: bool) -> bool {
     false
 }
 
-// ---- witnesses (W4-a6) — WRITTEN NOT RUN (code-only swarm, no compiler) ----
+// ---- witnesses (W4-a6) — compiled and run by `cargo test -p tr-app` ----
 //
 // The rigs mirror `editing.rs::potion_press_app` / `recall_teleport`'s: the
 // flow app's 8x8 air world, the player parked at the centre, the camera on
@@ -977,9 +831,14 @@ mod tests {
         app.mine_down = true;
         tick(&mut app);
         assert_eq!(app.inventory[app.selected].count, 1);
-        // Release + re-press with the flag already set.
+        assert!(app.swing > 0.0, "the first press armed the swing");
+        // Release + re-press with the flag already set. The `mine_released`
+        // latch lags one frame (`editing.rs:2697-2699`), so the press edge
+        // arms on the SECOND idle tick (`:793-794`, `:930`).
         app.mine_down = false;
         tick(&mut app);
+        tick(&mut app);
+        assert!(app.mine_released, "the press edge is armed");
         app.attack_cd = 0.0;
         app.reuse_delay = 0.0;
         app.swing = 0.0;
@@ -996,13 +855,22 @@ mod tests {
     /// UpdatePlayers (the use's swap) but the Mech is NON-prefixable, so it
     /// draws nothing either — and the muted pickup chime draws nothing.
     /// The ApplyItemTime 30-tick cadence pins ride along (`:45196`/`:45206`).
+    ///
+    /// a08-pw01-1: the Demon Heart (3335) and the Minecart Powerup (5289) are
+    /// NOT `crate::powerups::is_powerup` kinds — `update_editing` drives them
+    /// through `permanent_upgrades` (`editing.rs:2948`/`:2951`); the Pet
+    /// License (4829) rides the `powerups` seam (`editing.rs:2973`). The
+    /// witness therefore enters through the real `update_editing` tick (the
+    /// `rig` arms the press edge: `mine_released = true`, `mine_prev_down =
+    /// false`), so every kind takes its production arm.
     #[test]
     fn w4_g87_the_demon_heart_and_license_draw_no_updateplayers() {
         let mut app = rig(3335, 1);
         app.player.as_mut().unwrap().buffs.expert_mode = true;
         *app.rngs.stream(crate::app::RngKey::UpdatePlayers) = tr_core::UnifiedRandom::new(0x687);
         app.mine_down = true;
-        assert!(powerup_item_check(&mut app, true), "the heart use starts");
+        tick(&mut app);
+        assert!(ticks_of(app.swing) > 0, "the heart use starts");
         assert_eq!(ticks_of(app.item_time), 30, "ApplyItemTime re-arms useTime 30");
         assert_eq!(
             app.rngs.stream(crate::app::RngKey::UpdatePlayers).clone(),
@@ -1013,7 +881,8 @@ mod tests {
         let mut lic = rig(4829, 1);
         *lic.rngs.stream(crate::app::RngKey::UpdatePlayers) = tr_core::UnifiedRandom::new(0x687);
         lic.mine_down = true;
-        assert!(powerup_item_check(&mut lic, true), "the license use starts");
+        tick(&mut lic);
+        assert!(ticks_of(lic.swing) > 0, "the license use starts");
         assert_eq!(
             lic.rngs.stream(crate::app::RngKey::UpdatePlayers).clone(),
             tr_core::UnifiedRandom::new(0x687),
@@ -1023,7 +892,8 @@ mod tests {
         let mut cart = rig(5289, 1);
         *cart.rngs.stream(crate::app::RngKey::UpdatePlayers) = tr_core::UnifiedRandom::new(0x687);
         cart.mine_down = true;
-        assert!(powerup_item_check(&mut cart, true), "the powerup use starts");
+        tick(&mut cart);
+        assert!(ticks_of(cart.swing) > 0, "the powerup use starts");
         assert_eq!(
             cart.rngs.stream(crate::app::RngKey::UpdatePlayers).clone(),
             tr_core::UnifiedRandom::new(0x687),
@@ -1117,14 +987,22 @@ mod tests {
         app.mine_down = true;
         tick(&mut app);
         assert_eq!(app.inventory[app.selected].count, 1);
+        assert!(app.swing > 0.0, "the first press armed the swing");
+        // The `mine_released` latch lags one frame (`editing.rs:2697-2699`):
+        // the press edge arms on the SECOND idle tick, not the first.
         app.mine_down = false;
         tick(&mut app);
+        tick(&mut app);
+        assert!(app.mine_released, "the press edge is armed");
         app.attack_cd = 0.0;
         app.reuse_delay = 0.0;
         app.swing = 0.0;
         app.mine_down = true;
         tick(&mut app);
         assert_eq!(app.inventory[app.selected].count, 1, "the second refuses");
+        // The START is NOT refused (`:52051` only gates the Demon Heart); the
+        // `!ateArtisanBread` leg (`:45690`) refuses the GRANT inside the swing.
+        assert!(app.swing > 0.0, "the used loaf still starts the use (`:45690`)");
     }
 
     /// Combat Book 4382: the world flag flips, the World-colour chat line
@@ -1193,12 +1071,17 @@ mod tests {
     #[test]
     fn torch_gods_favor_unlocks_the_biome_torches() {
         let mut app = rig(5043, 2);
+        // The C# getter's "off" state (`UsingBiomeTorches` false,
+        // `Player.cs:3941-3945`): `Player::spawn` already leaves slot 11 at
+        // 0, so the pre-write makes the setter's flip observable.
+        app.player.as_mut().unwrap().builder_acc_status[11] = 1;
         tick(&mut app);
         app.mine_down = true;
         tick(&mut app);
         let p = app.player.as_ref().unwrap();
         assert!(p.unlocked_biome_torches);
         assert_eq!(p.builder_acc_status[11], 0, "UsingBiomeTorches = true");
+        assert!(p.using_biome_torches(), "the getter reads the flipped slot");
         assert_eq!(app.inventory[app.selected].count, 1);
         let torch = app
             .achievements

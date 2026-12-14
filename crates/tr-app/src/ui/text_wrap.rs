@@ -409,12 +409,17 @@ fn measure_retail(f: &UiFont, text: &str) -> (f32, f32) {
             _ => {}
         }
         let Some(g) = f.glyph(c) else { continue };
+        // The drawing twin (`text.rs::font_width`): the first glyph's
+        // left bearing is clamped (`KernedWidthOnNewLine`), later glyphs
+        // carry the previous glyph's `z` and use the raw bearing
+        // (`KernedWidth`) — never both, or the bearing counts twice.
+        let mut bearing = g.kerning[0];
         if first {
-            x += g.kerning[0].max(0.0);
+            bearing = bearing.max(0.0);
         } else {
             x += f.spacing + z;
         }
-        x += g.kerning[0] + g.kerning[1];
+        x += bearing + g.kerning[1];
         z = g.kerning[2];
         // `:311` — `zero.Y = max(zero.Y, Padding.Height)`; the port's
         // `FontGlyph` keeps only the pad ORIGIN (`assets.rs:1519`), so the

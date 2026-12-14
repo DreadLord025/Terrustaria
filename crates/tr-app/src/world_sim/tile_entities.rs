@@ -45,6 +45,70 @@ pub(crate) fn update_tile_entities(app: &mut App, dt: f32) {
         let world = &mut app.world;
         let wiring = &mut app.wiring;
         tr_core::tile_entities::update_logic_sensors(world, wiring, day, &boxes);
+        // a03-TE3-3 — `TETrainingDummy.Update` (`TETrainingDummy.cs:43-75`),
+        // the other `RequiresUpdates` half of `TileEntity.PerformUpdates`,
+        // which had no caller. The C# `ClearBoxes` zeroes `npcSlotsFull` every
+        // pass (`:36-41`), so the flag starts false; a spawn that hits
+        // `Main.maxNPCs` leaves its dummy untied (`:132-136`). The tie check
+        // is `!active || type != 488 || ai[0] != Position.X || ai[1] !=
+        // Position.Y` (`:47`); the port stores the NPC's stable `uid` in the
+        // TE slot and re-checks it here (the compacting `app.npcs` has no
+        // stable array slot), with the anchor stamped into `ai[0]`/`ai[1]`
+        // below exactly like `Activate` (`:137-138`).
+        let (dummy_spawns, dummy_deactivated) =
+            tr_core::tile_entities::update_training_dummies_full(
+                world,
+                &boxes,
+                |tie| {
+                    app.npcs.iter().any(|n| {
+                        n.kind == crate::npc::NpcKind::TargetDummy && n.uid as i32 == tie
+                    })
+                },
+                false,
+            );
+        // `Deactivate` (`:147-153`): `Main.npc[npc].active = false` — the
+        // port's quiet cull (the `despawn_expired` retain, the ghost/style-27
+        // convention).
+        for tie in dummy_deactivated {
+            if let Some(n) = app
+                .npcs
+                .iter_mut()
+                .find(|n| n.kind == crate::npc::NpcKind::TargetDummy && n.uid as i32 == tie)
+            {
+                n.despawn_timer = 0;
+                n.net_update = true;
+            }
+        }
+        // `Activate` (`:129-145`): `NPC.NewNPC(Position.X*16+16,
+        // Position.Y*16+48, 488, 100)` — the bottom-centre spawn, the anchor
+        // copied into `ai[0]`/`ai[1]`, `netUpdate = true`, then the tie id
+        // poked back into the entity.
+        let npc_cap = crate::npc_ai_style59::MAX_NPCS as usize;
+        let mut next_uid = app.next_npc_uid;
+        for (px, py) in dummy_spawns {
+            if app.npcs.len() >= npc_cap {
+                // `:132-136`: the capped `NewNPC` leaves this dummy untied.
+                break;
+            }
+            let (w, h) = crate::npc::NpcKind::TargetDummy.size();
+            let mut n = crate::npc::Npc::new(
+                crate::npc::NpcKind::TargetDummy,
+                px as f32 - w * 0.5,
+                py as f32 - h,
+                1,
+                0.0,
+            );
+            let (ax, ay) = ((px - 16) / 16, (py - 48) / 16);
+            let uid = next_uid;
+            next_uid += 1;
+            n.ai[0] = ax as f32; // `:137`
+            n.ai[1] = ay as f32; // `:138`
+            n.net_update = true; // `:139`
+            n.uid = uid;
+            app.npcs.push(n);
+            tr_core::tile_entities::set_dummy_npc(world, ax as i16, ay as i16, uid as i32);
+        }
+        app.next_npc_uid = next_uid;
         // S1-E-21i — the sensors' Mech-28 clicks (the logic sensor's
         // `UpdateEndInternal` fires `HitSwitch`, `TileEntity.cs` via
         // `tr_core::tile_entities`): `TileEntity.PerformUpdates` runs from

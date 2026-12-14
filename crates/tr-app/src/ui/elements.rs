@@ -152,18 +152,18 @@ impl GroupOptionButtonState {
     }
 
     /// The `PanelGrayscale` fill (`GroupOptionButton.cs:233`):
-    /// `Color.Lerp(Color.Black, color, FadeFromBlack) * opacity`.
+    /// `Color.Lerp(Color.Black, color, FadeFromBlack) * opacity` (byte-space, [`color::lerp`]).
     pub fn fill_color(&self, selected: bool) -> [u8; 4] {
         let (c, opacity) = self.effective(selected);
-        let lerped = super::char_creation::lerp_rgb([0, 0, 0, 255], c, self.fade_from_black);
+        let lerped = color::lerp([0, 0, 0, 255], c, self.fade_from_black);
         color::mul(lerped, opacity)
     }
 
     /// The selected rim / idle icon tint (`GroupOptionButton.cs:236`/`:247`):
-    /// `Color.Lerp(color, White, _whiteLerp) * opacity`.
+    /// `Color.Lerp(color, White, _whiteLerp) * opacity` (byte-space, [`color::lerp`]).
     pub fn rim_color(&self, selected: bool) -> [u8; 4] {
         let (c, opacity) = self.effective(selected);
-        let lerped = super::char_creation::lerp_rgb(c, [255, 255, 255, 255], self.white_lerp);
+        let lerped = color::lerp(c, [255, 255, 255, 255], self.white_lerp);
         color::mul(lerped, opacity)
     }
 
@@ -176,13 +176,14 @@ impl GroupOptionButtonState {
 
     /// The icon tint (`GroupOptionButton.cs:242-249`): `IconColor` while
     /// hovered or selected (`:244-245`'s gate inverted), else
-    /// `Color.Lerp(color, IconColor, _whiteLerp) * opacity` (`:247`).
+    /// `Color.Lerp(color, IconColor, _whiteLerp) * opacity` (`:247`, byte-space
+    /// via [`color::lerp`]).
     pub fn icon_tint(&self, selected: bool, hovered: bool, icon_color: [u8; 4]) -> [u8; 4] {
         if hovered || selected {
             return icon_color;
         }
         let (c, opacity) = self.effective(selected);
-        let lerped = super::char_creation::lerp_rgb(c, icon_color, self.white_lerp);
+        let lerped = color::lerp(c, icon_color, self.white_lerp);
         color::mul(lerped, opacity)
     }
 
@@ -380,16 +381,16 @@ mod tests {
         // The rim lerps 0.7 toward white first (`:236`): (63,65,151) ->
         // (197,198,223) truncated, then * 0.7 -> (137,138,156,178).
         let rim = s.rim_color(false);
-        assert_eq!(rim, color::mul(super::super::char_creation::lerp_rgb(
-            uistate::INVENTORY_DEFAULT_COLOR,
-            [255, 255, 255, 255],
-            0.7,
-        ), 0.7));
+        assert_eq!(
+            color::lerp(uistate::INVENTORY_DEFAULT_COLOR, [255, 255, 255, 255], 0.7),
+            [197, 198, 223, 255]
+        );
+        assert_eq!(rim, [137, 138, 156, 178]);
         // FadeFromBlack 0.5 halves the fill toward black (`:233`).
         let mut faded = s;
         faded.fade_from_black = 0.5;
         let expected = color::mul(
-            super::super::char_creation::lerp_rgb([0, 0, 0, 255], uistate::INVENTORY_DEFAULT_COLOR, 0.5),
+            color::lerp([0, 0, 0, 255], uistate::INVENTORY_DEFAULT_COLOR, 0.5),
             0.7,
         );
         assert_eq!(faded.fill_color(false), expected);
@@ -432,7 +433,7 @@ mod tests {
         assert_eq!(
             idle,
             color::mul(
-                super::super::char_creation::lerp_rgb(uistate::INVENTORY_DEFAULT_COLOR, icon, 0.7),
+                color::lerp(uistate::INVENTORY_DEFAULT_COLOR, icon, 0.7),
                 0.7
             )
         );
@@ -442,7 +443,7 @@ mod tests {
         assert_eq!(
             o.icon_tint(false, false, icon),
             color::mul(
-                super::super::char_creation::lerp_rgb([40, 50, 60, 255], icon, 0.7),
+                color::lerp([40, 50, 60, 255], icon, 0.7),
                 0.5
             )
         );

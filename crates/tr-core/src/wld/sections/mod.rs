@@ -1,5 +1,5 @@
 //! The eleven `.wld` sections in `SaveWorld_Version2` order
-//! (`WorldFile.cs:1150-1165`): the plain-data structs, the per-section stub
+//! (`WorldFile.cs:1167-1185`): the plain-data structs, the per-section stub
 //! modules and the registry both directions walk.
 //!
 //! **Stub-lane contract:** this file is frozen after Phase 1. Each section
@@ -80,7 +80,7 @@ pub struct SectionDef {
     /// Section name, for error messages.
     pub name: &'static str,
     /// The C# version gate: below it the section is not read at all
-    /// (`LoadWorld_Version2:1796-1849`).
+    /// (`LoadWorld_Version2:1786-1879`).
     pub gate: fn(i32) -> bool,
     /// The section codec. `None` = short read / unimplemented content.
     pub read: fn(&mut Reader, i32) -> Option<SectionPayload>,
@@ -187,9 +187,9 @@ fn all_empty(_: &SectionData) -> bool {
     true
 }
 
-/// The registry in `SaveWorld_Version2` order (`WorldFile.cs:1150-1165`):
-/// pointer 0 is the prologue (assembled by `super::save`, `SaveFileFormatHeader:1170-1180`)
-/// plus this entry's tile-count + importance bitmap (`:1181-1204`); pointer 1
+/// The registry in `SaveWorld_Version2` order (`WorldFile.cs:1167-1185`):
+/// pointer 0 is the prologue (assembled by `super::save`, `SaveFileFormatHeader:1187-1197`)
+/// plus this entry's tile-count + importance bitmap (`:1198-1221`); pointer 1
 /// is the world-header writer followed by the flags writer.
 pub const SAVE_DEFS: &[SaveDef] = &[
     SaveDef {

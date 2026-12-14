@@ -2,32 +2,34 @@
 //! (`Projectile.cs:54002-57798`, the aiStyle-1 inline region). The port ran
 //! ONE generic flight (`projectile.rs::ai_style1_flight`) for every rowed
 //! aiStyle-1 kind; the C# has ~142 per-type branches. This module ports the
-//! 14 lowest-id kinds whose branches need no NPC scan; slice B takes the
+//! 17 lowest-id kinds whose branches need no NPC scan; slice B takes the
 //! higher ids (≥ 449) disjointly — the kind set is [`SLICE_A_KINDS`] below
 //! and is recorded in ROADMAP S1-D-5 / ANALYSIS "aiStyle-1 per-type arms".
 //!
 //! Kind set (all rowed in `projectile/data.rs`, C# `SetDefaults` aiStyle 1):
-//! 14 MusketBall, 81 WoodenArrowHostile, 83 EyeLaser, 84 DeathLaser (the
-//! Probe's laser, S1-D-3-wire-destroyer), 98 TrapDart,
-//! 100 DestroyerLaser, 180 PirateArrow, 184 SuperDart, 248 FlowerPowPetal,
-//! 259 GolemEyeBeam, 270 Skull, 299 Shadowflames (W4-c3, the Giant Cursed
-//! Skull's bolt), 325 FlamingWood, 389 MiniRetinaLaser,
-//! 436 BrainScrambler, 438 RayGunner.
+//! 14 MusketBall, 81 WoodenArrowHostile, 82 FlamingArrowHostile,
+//! 83 EyeLaser, 84 DeathLaser (the Probe's laser, S1-D-3-wire-destroyer),
+//! 98 TrapDart, 100 DestroyerLaser, 180 PirateArrow, 184 SuperDart,
+//! 248 FlowerPowPetal, 259 GolemEyeBeam, 270 Skull, 299 Shadowflames
+//! (W4-c3, the Giant Cursed Skull's bolt), 325 FlamingWood,
+//! 389 MiniRetinaLaser, 436 BrainScrambler, 438 RayGunner.
 //!
 //! C# structure preserved (the per-kind hooks above the flight, the shared
 //! `flag3` counter switch `:55945-56041`, the gravity else-if chain
 //! `:56888-57581`, the rotation tail chain `:57582-57752`, the ±16 clamp
-//! `:57753-57768`): every kind here except 81 is on the `flag3 = false`
-//! skip list, so its flight counter rests at 0 and the generic
+//! `:57753-57768`): every kind here except 81 and 82 is on the `flag3 =
+//! false` skip list, so its flight counter rests at 0 and the generic
 //! `ai[0] >= 15f` gravity arm (`:57568-57579`) is unreachable — a laser,
 //! bullet or dart flies exactly straight, as in vanilla. 81 keeps the
-//! counter and takes its own 20-tick / 0.07 gravity arm (`:56888-56895`).
+//! counter and takes its own 20-tick / 0.07 gravity arm (`:56888-56895`);
+//! 82 is off the skip list too and takes the generic 15/0.1 arm.
 //!
 //! RNG: none of the ported STATE paths draws `Main.rand` — every rand in
 //! these kinds' C# blocks feeds dust/sound only (the skull's `:56079-56087`
 //! burst + `:56678-56685` trail, the flaming wood's `:55175-55189` dust,
-//! the scrambler's light `:54173`). The two dust arcs that are re-armed
-//! (270 and 325) DO draw, and after AI001a-125 they draw from the caller's
+//! the shadowflames' `:56636-56655` burst + trail, the scrambler's light
+//! `:54173`). The three dust arcs that are re-armed (270, 299 and 325) DO
+//! draw, and after AI001a-125 they draw from the caller's
 //! `UpdateProjectiles` stream (`Main.cs:17775-17777`) at their C# statement
 //! positions through [`ai001_slice_a_dust`]; every other kind's tick
 //! consumes no rng at all. [`ai001_slice_a`] is the test-only scratch entry
@@ -88,8 +90,9 @@ pub(crate) fn handles(kind: u16) -> bool {
 }
 
 /// The per-kind gravity arm of the `:56888-57581` else-if chain. Every
-/// slice-A kind except 81 rests its counter (`flag3 = false`), so the
-/// chain's generic `ai[0] >= 15f` tail is unreachable for them.
+/// slice-A kind except 81 and 82 rests its counter (`flag3 = false`), so
+/// the chain's generic `ai[0] >= 15f` tail is unreachable for them; 82
+/// keeps the counter and takes that tail (`:57568-57578`).
 enum Gravity {
     /// `flag3 = false` (`:55947-56032`): `ai[0]` never increments, no
     /// gravity arm fires — straight flight.
@@ -162,8 +165,9 @@ pub(crate) fn ai001_slice_a(
 
 /// W4-g63 — the full slice-A step with the caller's `UpdateProjectiles`
 /// stream + the live dust pool: the 270 Skull's first-tick burst
-/// (`:56079-56087`) + per-tick trail (`:56678-56685`) and the 325 Flaming
-/// Wood's `alpha == 0` window (`:55172-55190`) are RE-ARMED at their C#
+/// (`:56079-56087`) + per-tick trail (`:56678-56685`), the 325 Flaming
+/// Wood's `alpha == 0` window (`:55172-55190`) and the 299 Shadowflames'
+/// tick-6 burst + post-6 trail (`:56636-56655`) are RE-ARMED at their C#
 /// statement positions. Every other kind's stream stays untouched.
 /// W4-f20 F7: `npcs`/`immune` feed the Harpy-charm tail (`:57769-57793`)
 /// in `finish` — the slice-A kinds are not arrows (the producer's `arrow`
@@ -270,19 +274,28 @@ pub(crate) fn ai001_slice_a_dust(
             finish(p, world, false, Gravity::Rest, Rot::Default, npcs, immune);
         }
         SKULL => skull(p, world, owner, rng, dust, dust_ctx, npcs, immune),
-        // W4-c3 — `Projectile.cs:56631-56656` — the Shadowflames bolt's
-        // `localAI[0]` counter: at 6 the Item8 cast cue fires (the 40-dust
-        // burst is the documented cosmetic skip), then the counter
-        // increments; past 6 the per-tick 3-dust trail is skipped too. The
-        // bolt is on the `flag3 = false` skip list (`:55981`) — the counter
-        // rests, no gravity; the default rotation tail + the +16 clamp +
-        // the free move (tileCollide false) ride `finish`.
+        // W4-c3 / AI001a-131 — `Projectile.cs:56631-56656` — the
+        // Shadowflames bolt's `localAI[0]` counter: at 6 the Item8 cast cue
+        // AND the 40-dust burst fire (`:56633-56644`), then the counter
+        // increments; past 6 the per-tick 3-dust trail (`:56646-56655`).
+        // Both loops ride the caller's stream through
+        // `projectile_trail_dust::shadowflames_dust`, fed the
+        // PRE-increment counter. The bolt is on the `flag3 = false` skip
+        // list (`:55981`) — the counter rests, no gravity; the default
+        // rotation tail + the +16 clamp + the free move (tileCollide
+        // false) ride `finish`.
         SHADOWFLAMES => {
             if p.local_ai[0] == 6.0 {
                 // `:56635` — `SoundEngine.PlaySound(SoundID.Item8,
                 // base.position)` (the S1-E-21h cue seam).
                 p.wants_sound = Some((2, 8, p.pos.x, p.pos.y, 0.0, 1.0));
             }
+            // `:56636-56655` — the 40-dust burst at 6 and the 3-dust trail
+            // past 6 (the counter is read BEFORE the `:56645` increment).
+            crate::projectile_trail_dust::shadowflames_dust(
+                &crate::projectile_trail_dust::TrailSlot::of(p),
+                p.local_ai[0], rng, dust, dust_ctx, world,
+            );
             p.local_ai[0] += 1.0;
             finish(p, world, false, Gravity::Rest, Rot::Default, npcs, immune);
         }

@@ -1,21 +1,21 @@
-//! `WorldGen.AddBuriedChest` (`WorldGen.cs:35871-37568`) — the placement
+//! `WorldGen.AddBuriedChest` (`WorldGen.cs:36293-37984`) — the placement
 //! core the chest passes ride: the down-scan for the solid floor, the
 //! shimmer/planter-bulb aborts, the 5×5 boulder/altar exclusion, the
 //! `flag15` style default, the family style dispatch, `PlaceChest`
-//! (`:57813-57846`) with the `NearOtherChests` exclusion (`Chest.cs:543`),
+//! (`:58401-58434`) with the `NearOtherChests` exclusion (`Chest.cs:543`),
 //! and the `trySlope` flatten/restore.
 //!
 //! W4-g44 salvage graft (research/87 §KEEP-3): this is d103's
 //! `buried_chest.rs` core (`eb018138`, unchanged at tip `339d9f6d`),
 //! re-pointed onto the port's seams — `solid_tile` rides the shared
-//! `edit::solid_tile`, the 467 place rides `structures::place_chest_kind`,
+//! `edit::solid_tile`, the 467 place rides `edit::place_chest`,
 //! the seed flags ride `ChestSeedFlags` resolved by the caller from the
 //! world's stamped `SeedFlags`/`MicroSeedFlags`. The `Surface Chests` pass
 //! that shared d103's file stays with d103 (this lane claims only the
 //! core + the `IslandHouse` call site).
 //!
 //! W4-d103 pass 24 (the merge keep-one, research/87): the `Surface
-//! Chests` pass (`:17130-17210`) half stays d103's own claim below.
+//! Chests` pass (`:17240-17321`) half stays d103's own claim below.
 //!
 //! Deviations (the S1-A-4 seam, ANALYSIS "World chest loot"): the
 //! stocking block (`:36218-37550`) lives in the tr-app hook
@@ -30,12 +30,12 @@
 //! unported seed arm; the `notTheBees` beach band (`:36049-36063`) draws
 //! here; the `Main.starGame` /
 //! `vampireSeed` / `rainbowStuff` loot arms ride the hook's deferrals.
-//! `PlaceChest`'s `TileObject.CanPlace` is the port's `place_chest_kind`
-//! 2×2 clearance (the structures.rs slice); the chest record rides the
+//! `PlaceChest`'s `TileObject.CanPlace` is the port's `edit::place_chest`
+//! 2×2 clearance (the edit.rs `PlaceChest` port); the chest record rides the
 //! stocking hook.
 
 use super::noise::Rng;
-use super::structures::place_chest_kind;
+use crate::edit::place_chest;
 use crate::tile::LiquidKind;
 use crate::tiledata::{SET_BASIC_CHEST, SET_BOULDERS, TILE_SOLID, TILE_SOLID_TOP};
 use crate::world::World;
@@ -44,7 +44,7 @@ use crate::world::World;
 /// Chests pass's ocean probe, W4-d103).
 const BEACH_DISTANCE: i32 = 380;
 
-/// `Main.wallDungeon` (`Main.cs:10598-10606`) — the `evil.rs` slice.
+/// `Main.wallDungeon` (`Main.cs:10884-10892`) — the `evil.rs` slice.
 const WALL_DUNGEON: [u16; 9] = [7, 8, 9, 94, 95, 96, 97, 98, 99];
 
 /// The seed flags the dispatch reads — the step adapter resolves them
@@ -63,7 +63,7 @@ pub(crate) struct ChestSeedFlags {
     pub crimson_left: bool,
 }
 
-/// `WorldGen.SolidTile(int, int)` (`WorldGen.cs:70111-70131`) — the
+/// `WorldGen.SolidTile(int, int)` (`WorldGen.cs:70872-70893`) — the
 /// `edit/kill.rs::solid_tile` slice (OOB reads false via the try/catch).
 fn solid_tile(world: &World, x: i32, y: i32) -> bool {
     world.tile(x, y).is_some_and(|t| {
@@ -76,12 +76,12 @@ fn solid_tile(world: &World, x: i32, y: i32) -> bool {
     })
 }
 
-/// `WorldGen.InWorld(x, y, fluff)` (`WorldGen.cs:9688-9695`).
+/// `WorldGen.InWorld(x, y, fluff)` (`WorldGen.cs:9640-9647`).
 fn in_world(world: &World, x: i32, y: i32, fluff: i32) -> bool {
     x >= fluff && x < world.width - fluff && y >= fluff && y < world.height - fluff
 }
 
-/// `WorldGen.IsUndergroundDesert` (`WorldGen.cs:35755-35781`): the
+/// `WorldGen.IsUndergroundDesert` (`WorldGen.cs:36171-36197`): the
 /// surface/15-85 % band gates, then the ±15 wall-187/216 probe.
 fn is_underground_desert(world: &World, x: i32, y: i32, world_surface: f64, rock_layer: f64, remix: bool) -> bool {
     if (y as f64) < world_surface {
@@ -103,7 +103,7 @@ fn is_underground_desert(world: &World, x: i32, y: i32, world_surface: f64, rock
     false
 }
 
-/// `WorldGen.IsDungeon` (`WorldGen.cs:35783-35798`).
+/// `WorldGen.IsDungeon` (`WorldGen.cs:36199-36214`).
 fn is_dungeon(world: &World, x: i32, y: i32, world_surface: f64) -> bool {
     if (y as f64) < world_surface || y >= world.height || x < 0 || x >= world.width {
         return false;
@@ -111,7 +111,7 @@ fn is_dungeon(world: &World, x: i32, y: i32, world_surface: f64) -> bool {
     world.tile(x, y).is_some_and(|t| WALL_DUNGEON.contains(&t.wall))
 }
 
-/// `WorldGen.IsLockedDungeonBiomeChest` (`WorldGen.cs:35850-35869`).
+/// `WorldGen.IsLockedDungeonBiomeChest` (`WorldGen.cs:36266-36285`).
 fn is_locked_dungeon_biome_chest(chest_type: u16, style: i32) -> bool {
     match chest_type {
         21 => (23..=27).contains(&style),
@@ -149,13 +149,21 @@ pub(crate) struct BuriedChestPlace {
     pub main_item: u16,
     /// `flag14` — the hell arm advanced the counter.
     pub hell: bool,
+    /// `flag` (`WorldGen.cs:36435-36438`, `:36550-36557`): the plain-wood
+    /// style-0 (`chestStyle == 0`, or `-1` with `num9 == 0`) loot gate that
+    /// feeds `(flag23 && (flag | flag6)) | flag11` (`:36643`). Consumed by
+    /// the tr-app stocking hook (`chest_gen.rs`'s `flag0`) through
+    /// `chest_stock::stock_placed_chest_plain` (drain `a02-BC1-5`).
+    pub plain_wood: bool,
 }
 
-/// `WorldGen.AddBuriedChest` (`WorldGen.cs:35877-37568`), the placement
+/// `WorldGen.AddBuriedChest` (`WorldGen.cs:36293-37984`), the placement
 /// core. `gv_hell` is the `GenVars.hellChest` counter (advanced on the
-/// hell arm's success, `:36210-36217`); `hive_high`/`hive_low` are the
-/// `GenVars.desertHiveHigh/Low` pair the desert `flag20` reads (`:36041`).
-/// The main-item dispatch draws ride the stocking hook (the module note).
+/// hell arm's success, `:36626-36633`) and `hell_items` the shuffled
+/// `GenVars.hellChestItem` table (`:36534`'s main pick);
+/// `hive_high`/`hive_low` are the `GenVars.desertHiveHigh/Low` pair the
+/// desert `flag20` reads (`:36457`). The main-item dispatch draws ride the
+/// stocking hook (the module note).
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn add_buried_chest(
     world: &mut World,
@@ -172,9 +180,10 @@ pub(crate) fn add_buried_chest(
     hive_high: i32,
     hive_low: i32,
     gv_hell: &mut usize,
-    hell_item_len: usize,
+    hell_items: &[u16],
     rng: &mut Rng,
 ) -> Option<BuriedChestPlace> {
+    let mut main_item = main_item;
     let mut chest_tile_type = if chest_tile_type == 0 { 21 } else { chest_tile_type };
     // `:35884-35888` — the anniversary rarity denominator (the loot
     // overrides ride the hook; the core keeps the value for the dispatch).
@@ -289,6 +298,13 @@ pub(crate) fn add_buried_chest(
         let flag17 = flags.drunk && flags.anniversary;
         let flag18 = flags.not_the_bees && flags.anniversary;
         let flag19 = chest_tile_type == 21;
+        // `:36435-36438` — the plain-wood loot flag: style 0, or `-1` with
+        // the resolved `num9 == 0` (the caller's `chestStyle` is still the
+        // argument, so both spellings are the plain wood chest).
+        let mut flag = false;
+        if chest_tile_type == 21 && (chest_style == 0 || (chest_style == -1 && num9 == 0)) {
+            flag = true;
+        }
         let mut flag14 = false;
         // `:36023-36048` — the desert arm (flag3): the style/kind swap
         // fires on the world-state probe; the main pick rides the hook.
@@ -370,19 +386,27 @@ pub(crate) fn add_buried_chest(
             }
         }
         // `:36115-36125` — the hell arm (flag8/flag14): the main item is
-        // the shuffled table's current entry (the counter advances on
-        // success below); the getGoodWorld override rides the hook.
+        // the shuffled table's current entry (`:36534`, the counter advances
+        // on success below); the getGoodWorld override rides the hook.
         if chest_tile_type == 21 && (chest_style == 4 || (num7 > world.height - 205 && num10 == 0))
         {
             num9 = 4;
+            // `:36534` — `num10 = GenVars.hellChestItem[GenVars.hellChest]`;
+            // the port's return field is `main_item` (a02-S10-5).
+            if let Some(&item) = hell_items.get(*gv_hell) {
+                num10 = item as i32;
+                main_item = item;
+            }
             flag14 = true;
         }
-        // `:36134-36150` — the living-tree arm (flag6): the wall-244 probe
-        // at the anchor's upper-left decides style 12 vs the wood reset.
+        // `:36550-36557` — the living-tree arm (flag6): the wall-244 probe
+        // at the anchor's upper-left decides style 12 vs the wood reset
+        // (the reset also arms the plain-wood loot `flag`, `:36556`).
         if chest_tile_type == 21 && num9 == 12 {
             if world.tile(i - 1, num7 - 1).map_or(0, |t| t.wall) != 244 {
                 num9 = 0;
                 num10 = 0;
+                flag = true;
             }
         }
         // `:36163-36171` — the dungeon / locked-biome flags (flag9/flag10)
@@ -422,9 +446,11 @@ pub(crate) fn add_buried_chest(
             chest_tile_type = 467;
         }
         let _ = num; // the getGoodWorld denominator — the hook's overrides
-        // `:36206` — PlaceChest(i-1, num7-1): the boulder-under veto, the
-        // NearOtherChests exclusion, the 2×2 place. The port's place_chest
-        // takes the TOP-left (the C# origin is the bottom-left, one row up).
+        // `:36622` — PlaceChest(i-1, num7-1): the boulder-under veto, the
+        // NearOtherChests exclusion, the 2×2 place. `(ax, ay)` is the
+        // TOP-left row; the C# `y` is the bottom row (`ay + 1`),
+        // `edit::place_chest` keeps that contract and runs the
+        // `TileObject.CanPlace` + `Place` pair.
         let (ax, ay) = (i - 1, num7 - 2);
         let boulder_under = [ax, ax + 1].iter().any(|&xx| {
             world.tile(xx, ay + 2).is_some_and(|t| SET_BOULDERS.has(t.kind))
@@ -433,18 +459,26 @@ pub(crate) fn add_buried_chest(
         if !boulder_under {
             let near = not_near_other_chests && near_other_chests(world, ax - 1, ay);
             if !near {
-                placed = place_chest_kind(world, ax, ay, chest_tile_type, num9);
+                placed = place_chest(world, ax, ay + 1, chest_tile_type, num9).is_some();
             }
         }
         if placed {
             // `:36210-36217` — the hell counter advance.
             if flag14 {
                 *gv_hell += 1;
-                if *gv_hell >= hell_item_len {
+                if *gv_hell >= hell_items.len() {
                     *gv_hell = 0;
                 }
             }
-            return Some(BuriedChestPlace { x: ax, y: ay, style: num9, kind: chest_tile_type, hell: flag14, main_item });
+            return Some(BuriedChestPlace {
+                x: ax,
+                y: ay,
+                style: num9,
+                kind: chest_tile_type,
+                hell: flag14,
+                plain_wood: flag,
+                main_item,
+            });
         }
         // `:37554-37564` — the trySlope restore on failure.
         if try_slope {
@@ -464,7 +498,7 @@ pub(crate) fn add_buried_chest(
     None
 }
 
-/// `WorldGen.oceanDepths` (`WorldGen.cs:10963-10973`) — the `evil.rs`
+/// `WorldGen.oceanDepths` (`WorldGen.cs:10989-11000`) — the `evil.rs`
 /// slice.
 fn ocean_depths(world: &World, x: i32, y: i32, ocean_level: f64) -> bool {
     if y as f64 > ocean_level {
@@ -473,12 +507,16 @@ fn ocean_depths(world: &World, x: i32, y: i32, ocean_level: f64) -> bool {
     x < BEACH_DISTANCE || x > world.width - BEACH_DISTANCE
 }
 
-/// The `Surface Chests` pass (`WorldGen.cs:17130-17210`): `width * 0.005`
+/// The `Surface Chests` pass (`WorldGen.cs:17240-17321`): `width * 0.005`
 /// chests in the surface band, the wall-2/59/244 gate (remix bypasses),
 /// the ±50 living-tree search over active origins, the 2000-failure
 /// budget. The skyblock/noSurface gates live in the step adapter.
-/// Sub-vanilla size guard: the x bands need > 600 wide and the y band
-/// needs surfaceLow < surface — the C# `Next` throws otherwise.
+/// Sub-vanilla size guard: the x bands need > 600 wide (the ocean re-draw
+/// is `Next(300, maxTilesX - 300)`, `:17268-17269`) and the y band needs
+/// `worldSurfaceLow <= worldSurface` — the C# `Next(min, max)` throws only
+/// when `min > max`, and an *empty* band still runs `Sample()`
+/// (`UnifiedRandom.cs:121-133`), so equality must fall through to the
+/// draw (`:17259`).
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn pass_surface_chests(
     world: &mut World,
@@ -490,7 +528,7 @@ pub(crate) fn pass_surface_chests(
     rng: &mut Rng,
     mut stock: Option<&mut super::chest_stock::ChestStockHook<'_>>,
 ) {
-    if world.width <= 600 || (world_surface_low as i32) >= world_surface as i32 {
+    if world.width <= 600 || (world_surface_low as i32) > world_surface as i32 {
         return;
     }
     let ocean_level = (world_surface + rock_layer) / 2.0 + 40.0;
@@ -524,9 +562,14 @@ pub(crate) fn pass_surface_chests(
                     flag3 = true;
                 }
             } else {
+                // `:17288-17289` — the scan window is anchored on the
+                // pre-scan origins; the `num3 = j; num4 = k` writes below
+                // move only the post-scan placement, not the bounds.
+                let num6 = num3;
+                let num7 = num4;
                 let mut num8 = 1;
-                for j in (num3 - 50..=num3 + 50).step_by(2) {
-                    for k in (num4 - 50..=num4 + 50).step_by(2) {
+                for j in (num6 - 50..=num6 + 50).step_by(2) {
+                    for k in (num7 - 50..=num7 + 50).step_by(2) {
                         if (k as f64) < world_surface
                             && world.tile(j, k).is_some_and(|t| !t.active() && t.wall == 244)
                             && rng.range(0, num8) == 0
@@ -540,20 +583,27 @@ pub(crate) fn pass_surface_chests(
                     }
                 }
             }
-            // `:17195-17206` — the place + the budget.
+            // `:17195-17206` — the place + the budget. The caller's
+            // `chestStyle` is `if (wall == 244) 12 else -1` (`:17306`).
+            let caller_style = if flag2 { 12 } else { -1 };
             let placed = if flag3 {
                 add_buried_chest(
-                    world, num3, num4, 0, true, if flag2 { 12 } else { -1 }, false, 0,
+                    world, num3, num4, 0, true, caller_style, false, 0,
                     world_surface, rock_layer, flags,
                     gv.desert_hive_high, gv.desert_hive_low,
-                    &mut gv.hell_chest, gv.hell_chest_item.len(), rng,
+                    &mut gv.hell_chest, &gv.hell_chest_item, rng,
                 )
             } else {
                 None
             };
             if let Some(p) = placed {
-                super::chest_stock::stock_placed_chest(
-                    world, stock.as_deref_mut(), rng, p.x, p.y, p.style, p.kind, p.main_item, true,
+                // The stocking hook wants the CALLER's `chestStyle`, not the
+                // resolved `num9`: the C# block reads its own `chestStyle`
+                // parameter (`:36435`, `:36505`) and only the plain-wood
+                // disjunct consults `num9` (`:36437`).
+                super::chest_stock::stock_placed_chest_plain(
+                    world, stock.as_deref_mut(), rng, p.x, p.y, caller_style, p.kind, p.main_item,
+                    true, Some(p.plain_wood),
                 );
                 flag = true;
             } else {
@@ -601,11 +651,12 @@ mod tests {
         let mut hell = 0usize;
         let p = add_buried_chest(
             &mut world, 50, 60, 0, false, -1, false, 0,
-            100.0, 200.0, flags(), 500, 0, &mut hell, 5, &mut Rng(42),
+            100.0, 200.0, flags(), 500, 0, &mut hell, &[], &mut Rng(42),
         );
         let p = p.expect("the pocket floor takes the chest");
         assert_eq!((p.x, p.y), (49, 62));
         assert_eq!(p.style, 0, "above worldSurface+25 → the wood default");
+        assert!(p.plain_wood, "style 0 / chestStyle -1 + num9 0 arms the loot flag");
         assert!(world.tile(49, 62).is_some_and(|t| t.active() && t.kind == 21));
     }
 
@@ -616,9 +667,11 @@ mod tests {
         // worldSurface 20 → the floor row 64 is below 20+25 → style 1.
         let p = add_buried_chest(
             &mut world, 50, 60, 0, false, -1, false, 0,
-            20.0, 200.0, flags(), 500, 0, &mut hell, 5, &mut Rng(42),
+            20.0, 200.0, flags(), 500, 0, &mut hell, &[], &mut Rng(42),
         );
-        assert_eq!(p.unwrap().style, 1);
+        let p = p.unwrap();
+        assert_eq!(p.style, 1);
+        assert!(!p.plain_wood, "style 1 is not the plain-wood gate");
     }
 
     #[test]
@@ -630,7 +683,7 @@ mod tests {
         let mut hell = 0usize;
         let p = add_buried_chest(
             &mut world, 50, 60, 0, false, -1, false, 0,
-            20.0, 200.0, flags(), 500, 0, &mut hell, 5, &mut Rng(42),
+            20.0, 200.0, flags(), 500, 0, &mut hell, &[], &mut Rng(42),
         );
         assert!(p.is_none(), "the shimmer aborts the scan");
     }
@@ -646,7 +699,7 @@ mod tests {
         let mut hell = 0usize;
         let p = add_buried_chest(
             &mut world, 50, 60, 0, false, -1, false, 0,
-            20.0, 200.0, flags(), 500, 0, &mut hell, 5, &mut Rng(42),
+            20.0, 200.0, flags(), 500, 0, &mut hell, &[], &mut Rng(42),
         );
         assert!(p.is_none(), "the larva aborts the scan");
     }
@@ -675,7 +728,7 @@ mod tests {
         let mut hell = 0usize;
         let p = add_buried_chest(
             &mut world, 350, 260, 0, false, -1, false, 0,
-            20.0, 200.0, flags(), 500, 0, &mut hell, 5, &mut Rng(42),
+            20.0, 200.0, flags(), 500, 0, &mut hell, &[], &mut Rng(42),
         );
         assert!(p.is_none(), "the boulder aborts the scan");
     }
@@ -706,7 +759,7 @@ mod tests {
             let mut hell = 0usize;
             let p = add_buried_chest(
                 &mut world, 350, 260, 0, false, -1, false, 0,
-                20.0, 200.0, flags(), 500, 0, &mut hell, 5, &mut Rng(42),
+                20.0, 200.0, flags(), 500, 0, &mut hell, &[], &mut Rng(42),
             );
             assert!(p.is_none(), "the altar {altar} aborts the scan");
         }
@@ -725,7 +778,7 @@ mod tests {
         let mut hell = 0usize;
         let p = add_buried_chest(
             &mut world, 50, 60, 0, true, -1, false, 0,
-            20.0, 200.0, flags(), 500, 0, &mut hell, 5, &mut Rng(42),
+            20.0, 200.0, flags(), 500, 0, &mut hell, &[], &mut Rng(42),
         );
         assert!(p.is_none(), "NearOtherChests refuses the neighbour");
         // Without the flag the same site places (the window is opt-in).
@@ -735,7 +788,7 @@ mod tests {
         world2.tiles[c2].flags |= FLAG_ACTIVE;
         let p2 = add_buried_chest(
             &mut world2, 50, 60, 0, false, -1, false, 0,
-            20.0, 200.0, flags(), 500, 0, &mut hell, 5, &mut Rng(42),
+            20.0, 200.0, flags(), 500, 0, &mut hell, &[], &mut Rng(42),
         );
         assert!(p2.is_some(), "notNearOtherChests=false ignores the window");
     }
@@ -751,7 +804,7 @@ mod tests {
             let f = ChestSeedFlags { remix: true, crimson, ..flags() };
             let p = add_buried_chest(
                 &mut world, 50, 60, 159, false, 13, false, 0,
-                100.0, 200.0, f, 500, 0, &mut hell, 5, &mut Rng(42),
+                100.0, 200.0, f, 500, 0, &mut hell, &[], &mut Rng(42),
             );
             let p = p.expect("the sky chest places");
             assert_eq!((p.kind, p.style), (kind, style), "crimson={crimson}");
@@ -765,7 +818,7 @@ mod tests {
             if close == "get_good" { f.get_good = true; } else { f.anniversary = true; }
             let p = add_buried_chest(
                 &mut world, 50, 60, 159, false, 13, false, 0,
-                100.0, 200.0, f, 500, 0, &mut hell, 5, &mut Rng(42),
+                100.0, 200.0, f, 500, 0, &mut hell, &[], &mut Rng(42),
             );
             let p = p.unwrap();
             assert_eq!((p.kind, p.style), (21, 13), "{close} closes the swap");
@@ -802,7 +855,7 @@ mod tests {
         let mut hell = 0usize;
         let p = add_buried_chest(
             &mut world, 400, 60, 0, false, -1, false, 0,
-            20.0, 200.0, flags(), 500, 0, &mut hell, 5, &mut Rng(42),
+            20.0, 200.0, flags(), 500, 0, &mut hell, &[], &mut Rng(42),
         );
         let p = p.expect("the desert-band pocket floor takes the chest");
         assert_eq!((p.kind, p.style), (467, 10), "flag3 retypes the desert chest");
@@ -813,7 +866,7 @@ mod tests {
         world2.tiles[w2].wall = 216;
         let p2 = add_buried_chest(
             &mut world2, 400, 60, 0, false, -1, false, 0,
-            20.0, 200.0, flags(), 500, 0, &mut hell, 5, &mut Rng(42),
+            20.0, 200.0, flags(), 500, 0, &mut hell, &[], &mut Rng(42),
         );
         assert_eq!(p2.map(|c| (c.kind, c.style)), Some((467, 10)));
         // No desert wall in the window: the plain wood/gold default stays
@@ -821,7 +874,7 @@ mod tests {
         let mut world3 = desert_pocket();
         let p3 = add_buried_chest(
             &mut world3, 400, 60, 0, false, -1, false, 0,
-            20.0, 200.0, flags(), 500, 0, &mut hell, 5, &mut Rng(42),
+            20.0, 200.0, flags(), 500, 0, &mut hell, &[], &mut Rng(42),
         );
         let p3 = p3.unwrap();
         assert_eq!((p3.kind, p3.style), (21, 1));
@@ -833,7 +886,7 @@ mod tests {
         world4.tiles[w4].wall = 187;
         let p4 = add_buried_chest(
             &mut world4, 400, 60, 0, false, -1, false, 0,
-            100.0, 200.0, flags(), 500, 0, &mut hell, 5, &mut Rng(42),
+            100.0, 200.0, flags(), 500, 0, &mut hell, &[], &mut Rng(42),
         );
         assert_eq!(p4.map(|c| (c.kind, c.style)), Some((21, 0)),
             "floor above worldSurface — IsUndergroundDesert refuses");

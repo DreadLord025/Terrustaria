@@ -160,13 +160,20 @@ pub fn visible_commands(search: &str) -> Vec<usize> {
 /// `CanCurrentlyBeUsed` (`UIDebugCommandItem.cs:73-80`): a SinglePlayer-only
 /// command greys out whenever `Main.netMode != 0` — on a client and on a
 /// hosted server alike; only `netMode == 0` (single player) shows it.
+/// Delegates to the ported element body
+/// (`crate::ui::debug_items::command_can_be_used`) so there is ONE
+/// implementation (a12-s31-2); `multiplayer` folds to netMode 1/0.
 pub fn can_currently_be_used(command: &DebugCommand, multiplayer: bool) -> bool {
-    !((command.requirements & !req::SINGLE_PLAYER) == 0 && multiplayer)
+    crate::ui::debug_items::command_can_be_used(
+        command.requirements,
+        if multiplayer { 1 } else { 0 },
+    )
 }
 
-/// The `CommandRequirement` flags' `ToString` — the named composites first
-/// (the C# `[Flags]` formatter prefers the exact named value), else the
-/// numeric form. Only the values the registry uses appear.
+/// The `CommandRequirement` flags' `ToString`: the exact named value first
+/// (the C# `[Flags]` formatter prefers it), else .NET's `[Flags]`
+/// decomposition (`flags_name`), which renders an unnamed composite
+/// (`MultiplayerRPC | LocalServer` = 12) as `"MultiplayerRPC, LocalServer"`.
 pub fn requirement_name(requirements: u32) -> String {
     match requirements {
         req::SINGLE_PLAYER => "SinglePlayer".into(),
@@ -178,8 +185,40 @@ pub fn requirement_name(requirements: u32) -> String {
         req::CLIENT => "Client".into(),
         req::LOCAL => "Local".into(),
         req::ALL => "All".into(),
-        other => other.to_string(),
+        other => flags_name(other),
     }
+}
+
+/// `Enum.InternalFlagsFormat` — the `[Flags]` `ToString` fallback: walk the
+/// named values from the highest down, take each one the remainder fully
+/// contains, and emit the hits lowest-value-first (`", "`-joined; .NET
+/// `Insert(0, …)`). A remainder it cannot fully decompose keeps the numeric
+/// form, exactly like the runtime.
+fn flags_name(value: u32) -> String {
+    const NAMED: [(u32, &str); 9] = [
+        (req::ALL, "All"),
+        (req::ANY_AUTHORITY, "AnyAuthority"),
+        (req::LOCAL, "Local"),
+        (req::LOCAL_SERVER, "LocalServer"),
+        (req::CLIENT_AUTHORITY, "ClientAuthority"),
+        (req::MULTIPLAYER_RPC, "MultiplayerRPC"),
+        (req::CLIENT, "Client"),
+        (req::MULTIPLAYER_CLIENT, "MultiplayerClient"),
+        (req::SINGLE_PLAYER, "SinglePlayer"),
+    ];
+    let mut rest = value;
+    let mut parts: Vec<&str> = Vec::new();
+    for (bit, name) in NAMED {
+        if (rest & bit) == bit {
+            rest -= bit;
+            parts.push(name);
+        }
+    }
+    if rest != 0 {
+        return value.to_string();
+    }
+    parts.reverse();
+    parts.join(", ")
 }
 
 // --- Geometry (`BuildPage`, `UIDebugCommandsList.cs:30-84`) -------------------
@@ -283,9 +322,14 @@ pub enum Click {
     Search,
     /// The cancel button (`searchCancelButton_OnClick`, `:153-164`).
     SearchCancel,
-    /// A command row (`UIDebugCommandItem.LeftClick`, `:106-112`) — the
+    /// The command row (`UIDebugCommandItem.LeftClick`, `:106-112`) — the
     /// index into [`COMMANDS`].
     Row(usize),
+    /// The attached `UIScrollbar`'s press (`UIScrollbar.LeftMouseDown`,
+    /// `UIScrollbar.cs:127-143`) — carries the resulting view position: the
+    /// track arm jumps; the handle arm keeps the current view (the drag
+    /// latch itself is the W4-e23 remainder).
+    Scrollbar(f32),
     None,
 }
 
@@ -305,8 +349,10 @@ pub fn click_at(screen: Vec2, mouse: Vec2, scroll: f32, rows: &[usize]) -> Click
         let box_x = search[0] + SEARCH_BUTTON_W + 3.0;
         let box_w = search[2] - SEARCH_BUTTON_W - 3.0;
         // The cancel button sits at the box's right edge (`HAlign 1`,
-        // `Left -2`, `:142-147`); the rest opens input.
-        let cancel_w = 20.0;
+        // `Left -2`, `:142-147`) and is the texture-sized 24x24
+        // `UI/SearchCancel` sheet (`:143`, `UIImageButton.cs:30-33`); the rest
+        // opens input. The hit rect must match the drawn cross.
+        let cancel_w = SEARCH_CANCEL_W;
         let cancel = [box_x + box_w - cancel_w - 2.0, search[1], cancel_w, search[3]];
         if in_rect(mouse, cancel) {
             return Click::SearchCancel;
@@ -314,6 +360,24 @@ pub fn click_at(screen: Vec2, mouse: Vec2, scroll: f32, rows: &[usize]) -> Click
         return Click::Search;
     }
     let list = list_rect(&panel);
+    // The attached `UIScrollbar` takes the press on its own rect first
+    // (`evt.Target == this`, `UIScrollbar.cs:129`): a handle press keeps the
+    // view, a track press jumps (`:137-141`).
+    let content = content_height(rows.len());
+    if content > list[3] && in_rect(mouse, scrollbar_rect(&panel)) {
+        let bar = scrollbar_rect(&panel);
+        let handle = panel::scrollbar_handle_at(bar, list[3], content, scroll);
+        if in_rect(mouse, handle) {
+            return Click::Scrollbar(scroll);
+        }
+        return Click::Scrollbar(panel::scrollbar_jump_value(
+            bar,
+            list[3],
+            content,
+            handle[3],
+            mouse.y,
+        ));
+    }
     if in_rect(mouse, list) {
         let idx = ((mouse.y - list[1] + scroll) / ROW_PITCH) as usize;
         if let Some(&row) = rows.get(idx) {
@@ -337,6 +401,18 @@ pub fn wheel_target(screen: Vec2, mouse: Vec2, rows: usize) -> bool {
     in_rect(mouse, list) || (attaches && in_rect(mouse, scrollbar_rect(&panel)))
 }
 
+/// `UIScrollbar.SetView`'s clamp (`UIScrollbar.cs:72-78`) applied after the
+/// search contents change. Vanilla's `searchbar_OnSearchContentsChanged` only
+/// clears + re-adds the list rows (`UIDebugCommandsList.cs:86-102`); `UIList.Clear`
+/// (`UIList.cs:97-101`) never touches the scrollbar, and `SetView` clamps the
+/// retained `ViewPosition` to the new content — so the port keeps the scroll
+/// instead of forcing 0 (a13-click-03-3).
+pub fn clamp_view(scroll: f32, rows: usize, screen: Vec2) -> f32 {
+    let panel = panel_rect(&container_rect(screen));
+    let list = list_rect(&panel);
+    scroll.clamp(0.0, (content_height(rows) - list[3]).max(0.0))
+}
+
 // --- Draw --------------------------------------------------------------------
 
 /// The panel background — `new Color(33, 43, 79) * 0.95f` (`:44`).
@@ -349,6 +425,9 @@ const SEARCH_BG: [u8; 4] = [35, 40, 83, 255];
 /// The magnifier button's width (`Button_Search_2`, 22x22 —
 /// `UIImageButton` is texture-sized, `UIImageButton.cs:30-33`).
 const SEARCH_BUTTON_W: f32 = 22.0;
+/// The cancel button's size — `UI/SearchCancel` is the 24x24 sheet (`:143`,
+/// `UIImageButton` is texture-sized), the same rect `crafting.rs` pins.
+const SEARCH_CANCEL_W: f32 = 24.0;
 /// The row hover pair (`UIDebugCommandItem.MouseOver`, `:90-91`).
 const ROW_HOVER_BG: [u8; 4] = [76, 90, 149, 255];
 const ROW_HOVER_BORDER: [u8; 4] = [50, 60, 86, 255];
@@ -413,7 +492,18 @@ pub fn draw_screen(
     // list's inner height / content height, `UIList.cs:130-137`).
     let content = content_height(rows.len());
     if content > list[3] {
-        panel::draw_scrollbar(
+        // The handle is `Color.White * ((_isDragging || _isHoveringOverHandle)
+        // ? 1f : 0.85f)` (`UIScrollbar.cs:117-123`); this list has no drag
+        // latch yet, so only the hover half feeds the alpha.
+        let (hovering, _) = panel::scrollbar_hover_tick(
+            scrollbar_rect(&panel),
+            list[3],
+            content,
+            scroll,
+            mouse,
+            false,
+        );
+        panel::draw_scrollbar_handle_alpha(
             r,
             lookups,
             scrollbar_rect(&panel),
@@ -421,6 +511,7 @@ pub fn draw_screen(
             content,
             scroll,
             false,
+            panel::scrollbar_handle_tint(false, hovering)[0],
         );
     }
 }
@@ -596,6 +687,20 @@ mod tests {
         assert_eq!(showdebug.requirements, 12); // MultiplayerRPC | LocalServer
     }
 
+    /// The `[Flags]` `ToString`: an unnamed composite is decomposed into the
+    /// member names (`Enum.InternalFlagsFormat`), while a bit outside the enum
+    /// keeps the numeric form.
+    #[test]
+    fn the_requirement_names_follow_the_flags_formatter() {
+        assert_eq!(requirement_name(req::SINGLE_PLAYER), "SinglePlayer");
+        // An exact named value wins over its decomposition.
+        assert_eq!(requirement_name(req::CLIENT), "Client");
+        assert_eq!(requirement_name(req::ALL), "All");
+        // `showdebug`'s `MultiplayerRPC | LocalServer` has no composite name.
+        assert_eq!(requirement_name(12), "MultiplayerRPC, LocalServer");
+        assert_eq!(requirement_name(0x10), "16");
+    }
+
     /// `BuildPage`'s geometry at 1600x900, hand-derived from the C#.
     #[test]
     fn the_layout_matches_the_source_geometry() {
@@ -661,6 +766,20 @@ mod tests {
         assert_eq!(content_height(0), 0.0);
         assert_eq!(content_height(1), 30.0);
         assert_eq!(content_height(3), 105.0);
+    }
+
+    /// The cancel hit box is the drawn 24x24 `SearchCancel` cross at the box's
+    /// right edge (`HAlign 1`, `Left -2`, `UIWrappedSearchBar.cs:142-147`) —
+    /// `right-26 .. right-2`, not the old 20-wide `right-22 .. right-2`.
+    #[test]
+    fn the_cancel_hit_box_matches_the_drawn_cross() {
+        let screen = Vec2::new(1600.0, 900.0);
+        let rows = visible_commands("");
+        // The box right edge is 412 + 200 = 612; the cross starts at 586.
+        assert_eq!(click_at(screen, Vec2::new(586.5, 260.0), 0.0, &rows), Click::SearchCancel);
+        assert_eq!(click_at(screen, Vec2::new(609.5, 260.0), 0.0, &rows), Click::SearchCancel);
+        // Left of the cross the box still opens the input.
+        assert_eq!(click_at(screen, Vec2::new(500.0, 260.0), 0.0, &rows), Click::Search);
     }
 
     /// A row click seeds the chat with the lowercased name + trailing space

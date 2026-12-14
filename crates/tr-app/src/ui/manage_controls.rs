@@ -64,6 +64,22 @@ pub const ACTION_BINDS: [(&str, crate::input_map::Action); 14] = [
     ("QuickMount", crate::input_map::Action::Mount),
 ];
 
+/// The map group's six live rows (`bindings4` minus the `sp11` reset row,
+/// `UIManageControls.cs:293`) that write the port's
+/// [`crate::input_map::MapAction`] table (`Main.cMapZoomIn`..`Main.cMapStyle`,
+/// `Main.cs:67190-67195`, read through `App.map_binds`/`settings.map_binds`).
+/// Consumed by [`ManageControlsState::sync_map_binds`]: the profile row alone
+/// does not reach gameplay.
+pub const MAP_ACTION_BINDS: [(&str, crate::input_map::MapAction);
+    crate::input_map::MAP_BIND_COUNT] = [
+    ("MapZoomIn", crate::input_map::MapAction::ZoomIn),
+    ("MapZoomOut", crate::input_map::MapAction::ZoomOut),
+    ("MapAlphaUp", crate::input_map::MapAction::AlphaUp),
+    ("MapAlphaDown", crate::input_map::MapAction::AlphaDown),
+    ("MapFull", crate::input_map::MapAction::Full),
+    ("MapStyle", crate::input_map::MapAction::Style),
+];
+
 /// `_BindingsFullLine` (static ctor `:1053-1058`) — the rows that take the
 /// whole line even when the pairing pass would halve them.
 pub const BINDINGS_FULL_LINE: [&str; 26] = [
@@ -206,8 +222,10 @@ pub const GAMEPAD_ADVANCED_BINDS: [&str; 13] = [
     "sp13",
 ];
 
-/// `CreateBindingGroup`'s per-group tint (`:337-354`): the panel colour
-/// `new Color(33, 43, 79) * 0.8f` lerped 0.18 toward the group's accent.
+/// `CreateBindingGroup`'s per-group tint (`:337-358`): the PRE-multiply colour
+/// `new Color(33, 43, 79) * 0.8f` lerped 0.18 toward the group's accent. It is
+/// passed to `CreateElementGroup` for the ROWS (`:360`) and is the input to
+/// the panel's own `MultiplyRGBA` (`:361`).
 /// The XNA named colours: Green (0,128,0), Goldenrod (218,165,32),
 /// HotPink (255,105,180), Indigo (75,0,130), Turquoise (64,224,208).
 pub fn group_panel_color(element_index: usize) -> [u8; 4] {
@@ -223,14 +241,14 @@ pub fn group_panel_color(element_index: usize) -> [u8; 4] {
     lerp_rgb(base, accent, 0.18)
 }
 
-/// `CreateElementGroup`'s row colour (`:355-356`): the group tint AFTER the
-/// lerp, `MultiplyRGBA(new Color(111, 111, 111))` — XNA's per-channel
-/// `(byte)((a * b) / 255)` integer multiply (the same op `slot.rs`'s shadow
-/// tint documents for `MultiplyRGBA(Color.Black)`).
+/// The group PANEL colour (`UIManageControls.cs:360-361`): the group tint
+/// AFTER `uIPanel.BackgroundColor = ...MultiplyRGBA(new Color(111, 111, 111))`
+/// — XNA's per-channel `(byte)((a * b) / 255)` integer multiply (the same op
+/// `slot.rs`'s shadow tint documents for `MultiplyRGBA(Color.Black)`).
 pub fn row_color(element_index: usize) -> [u8; 4] {
     let c = group_panel_color(element_index);
     // `MultiplyRGBA(new Color(111, 111, 111))`: the 3-arg `Color` ctor has
-    // A = 255, so `MultiplyRGBA` preserves the alpha (`Utils.cs:1995-1998`).
+    // A = 255, so `MultiplyRGBA` preserves the alpha (`Utils.cs:2108-2110`).
     let f = |x: u8| ((x as u32 * 111) / 255) as u8;
     [f(c[0]), f(c[1]), f(c[2]), c[3]]
 }
@@ -429,6 +447,10 @@ pub struct ManageControlsState {
     /// `DrawSelf` `:113-120`): the truncated-pointer handle hover latch.
     /// `Cell` because `draw_screen` reads and writes it through `&self`.
     pub scroll_hover: std::cell::Cell<bool>,
+    /// The handle hover's false→true edge — `UIScrollbar.cs:118`'s
+    /// `SoundEngine.PlaySound(12)`. `draw_screen` records it, the host drains
+    /// it through [`Self::take_scroll_hover_cue`].
+    pub scroll_hover_edge: std::cell::Cell<bool>,
     /// `SnapButtonClick`/`RadialButtonClick`'s `SoundEngine.PlaySound(12)`
     /// (`UIManageControls.cs:744`/`:780`): `click_screen` records the cue, the
     /// host drains it through [`Self::take_click_cue`].
@@ -436,13 +458,18 @@ pub struct ManageControlsState {
     /// The trigger the last accepted bind wrote (`PlayerInput.cs:1646-1652`
     /// writes only that one row). Consumed by [`Self::sync_action_binds`].
     pub last_bound: Option<&'static str>,
-    /// C# starts the two *inactive* tab borders `Color.Transparent`
-    /// (`UIManageControls.cs:174`, `:208`) and only paints the resting Black
-    /// from the pair's first `ManageBorder*Off` hover-out (`:836-849`,
-    /// `:876-889`). One latch per tab pair; `Cell` because the hover is read
-    /// during `draw_screen` (`&self`).
-    pub kb_tabs_hovered: std::cell::Cell<bool>,
-    pub vs_tabs_hovered: std::cell::Cell<bool>,
+    /// The two tab-border colours of each pair. The C# stores them on the
+    /// `_buttonBorder*` elements and mutates them only inside the hover
+    /// `On`/`Off` handlers (`UIManageControls.cs:839-861`, `:879-901`), so a
+    /// click leaves the previous colours until the pointer leaves. The ctor
+    /// starts `(Silver, Transparent)` (`:171`/`:179`, `:205`/`:213`).
+    /// `Cell` because the hover is read during `draw_screen` (`&self`).
+    pub kb_borders: std::cell::Cell<([u8; 4], [u8; 4])>,
+    pub vs_borders: std::cell::Cell<([u8; 4], [u8; 4])>,
+    /// The pair's previous hover target (`None` = neither button), so only a
+    /// transition repaints the pair.
+    pub kb_hover: std::cell::Cell<Option<bool>>,
+    pub vs_hover: std::cell::Cell<Option<bool>>,
 }
 
 impl Default for ManageControlsState {
@@ -471,16 +498,25 @@ impl ManageControlsState {
             slider_lock: None,
             back_was_hover: false,
             scroll_hover: std::cell::Cell::new(false),
+            scroll_hover_edge: std::cell::Cell::new(false),
             click_cue: false,
             last_bound: None,
-            kb_tabs_hovered: std::cell::Cell::new(false),
-            vs_tabs_hovered: std::cell::Cell::new(false),
+            kb_borders: std::cell::Cell::new(([192, 192, 192, 255], [0, 0, 0, 0])),
+            vs_borders: std::cell::Cell::new(([192, 192, 192, 255], [0, 0, 0, 0])),
+            kb_hover: std::cell::Cell::new(None),
+            vs_hover: std::cell::Cell::new(None),
         }
     }
 
     /// Drain the click cue [`Self::click_cue`] recorded by `click_screen`.
     pub fn take_click_cue(&mut self) -> bool {
         std::mem::take(&mut self.click_cue)
+    }
+
+    /// Drain the scrollbar handle-hover cue [`Self::scroll_hover_edge`]
+    /// (`UIScrollbar.cs:118`'s sound 12).
+    pub fn take_scroll_hover_cue(&self) -> bool {
+        self.scroll_hover_edge.replace(false)
     }
 
     /// `OnActivate` (`:694-705`): the container re-styles by `Main.gameMenu`.
@@ -543,13 +579,13 @@ impl ManageControlsState {
     /// frame, where the inactive border is still Transparent (the source
     /// only paints Black from the first hover-out).
     pub fn keyboard_borders(&self, hover: Option<bool>) -> ([u8; 4], [u8; 4]) {
-        tab_borders(self.on_keyboard, hover, &self.kb_tabs_hovered)
+        tab_borders(self.on_keyboard, hover, &self.kb_borders, &self.kb_hover)
     }
 
     /// The gameplay/menu border pair (`:868-890`) — the same rule over
     /// `OnGameplay`.
     pub fn gameplay_borders(&self, hover: Option<bool>) -> ([u8; 4], [u8; 4]) {
-        tab_borders(self.on_gameplay, hover, &self.vs_tabs_hovered)
+        tab_borders(self.on_gameplay, hover, &self.vs_borders, &self.vs_hover)
     }
 
     /// `profileButtonClick` (`:912-922`) — the registry's cycle.
@@ -634,6 +670,36 @@ impl ManageControlsState {
             return false;
         };
         let Some(&(_, action)) = ACTION_BINDS.iter().find(|(b, _)| *b == bind) else {
+            return false;
+        };
+        let name = self.registry.current().input_modes[0]
+            .get(bind)
+            .and_then(|keys| keys.first())
+            .cloned()
+            .unwrap_or_default();
+        if out[action.index()] != name {
+            out[action.index()] = name;
+            true
+        } else {
+            false
+        }
+    }
+
+    /// The map-group half of the live-table push: `bindings4`'s six rows edit
+    /// the same `PlayerInput.CurrentProfile` the gameplay read consults
+    /// (`UIKeybindingListItem.cs:28-41` → `PlayerInput.cs:1673` writes
+    /// `InputModes[Keyboard].KeyStatus`, `PlayerInput.cs:1539` reads it), so the
+    /// port must push the changed row into `settings.map_binds`/`App.map_binds`
+    /// just like [`Self::sync_action_binds`] does for `ACTION_BINDS`. Returns
+    /// whether a row changed (the caller then re-seeds `App.map_binds`).
+    pub fn sync_map_binds(
+        &self,
+        out: &mut [String; crate::input_map::MAP_BIND_COUNT],
+    ) -> bool {
+        let Some(bind) = self.last_bound else {
+            return false;
+        };
+        let Some(&(_, action)) = MAP_ACTION_BINDS.iter().find(|(b, _)| *b == bind) else {
             return false;
         };
         let name = self.registry.current().input_modes[0]
@@ -994,38 +1060,38 @@ impl ManageControlsState {
 }
 
 /// The shared border rule of the four `ManageBorder*` handlers
-/// (`:828-850`, `:868-890`): `hover` = None (no hover), Some(true) (first
-/// button hovered), Some(false) (second hovered). Silver (192,192,192) marks
-/// the active tab at rest, Black the inactive; the hovered border is
-/// `Main.OurFavoriteColor` regardless. Until the pair's first hover-out the
-/// inactive border is `Color.Transparent` (`UIManageControls.cs:174`/`:208`).
+/// (`:828-861`, `:868-901`): `hover` = None (no hover), Some(true) (first
+/// button hovered), Some(false) (second hovered). The C# only repaints the
+/// pair on a hover transition — `ManageBorder*On` on enter, `...Off` on leave
+/// — and the click handlers (`:812-837`, `:863-877`) never touch a colour, so
+/// a click while hovered leaves the OLD active tab's Silver until hover-out.
+/// Silver (192,192,192) marks the active tab at rest, Black the inactive; the
+/// hovered border is `Main.OurFavoriteColor` regardless. Until the pair's
+/// first hover the inactive border stays `Color.Transparent` (`:171`/`:179`).
 fn tab_borders(
     first_active: bool,
     hover: Option<bool>,
-    hovered: &std::cell::Cell<bool>,
+    borders: &std::cell::Cell<([u8; 4], [u8; 4])>,
+    latched_hover: &std::cell::Cell<Option<bool>>,
 ) -> ([u8; 4], [u8; 4]) {
     const SILVER: [u8; 4] = [192, 192, 192, 255];
     const BLACK: [u8; 4] = [0, 0, 0, 255];
-    const TRANSPARENT: [u8; 4] = [0, 0, 0, 0];
-    // Any hover (On or Off) paints the pair's resting colours from then on
-    // (`:836-849`, `:876-889`); before that the inactive border is unset.
-    if hover.is_some() {
-        hovered.set(true);
+    let previous = latched_hover.get();
+    if previous != hover {
+        let resting = |active: bool| if active { SILVER } else { BLACK };
+        let next = match hover {
+            // `ManageBorderKeyboardOn`/`ManageBorderGameplayOn` (`:839-843`,
+            // `:879-883`) and their gamepad/menu twins (`:851-855`, `:895`).
+            Some(true) => (OUR_FAVORITE_COLOR, resting(!first_active)),
+            Some(false) => (resting(first_active), OUR_FAVORITE_COLOR),
+            // The `Off` handlers (`:845-849`, `:857-861`, `:885-889`,
+            // `:897-901`) all leave the pair at its resting colours.
+            None => (resting(first_active), resting(!first_active)),
+        };
+        borders.set(next);
+        latched_hover.set(hover);
     }
-    let resting = |active: bool| {
-        if active {
-            SILVER
-        } else if hovered.get() {
-            BLACK
-        } else {
-            TRANSPARENT
-        }
-    };
-    match hover {
-        None => (resting(first_active), resting(!first_active)),
-        Some(true) => (OUR_FAVORITE_COLOR, resting(!first_active)),
-        Some(false) => (resting(first_active), OUR_FAVORITE_COLOR),
-    }
+    borders.get()
 }
 
 /// The `Buttons.DPad*` names in family order 1..4 (`SnapButtonClick`
@@ -1101,19 +1167,55 @@ pub fn inventory_move_label(cd: i32) -> String {
     )
 }
 
+/// The active culture's `NumberDecimalSeparator` — `, ` on the shipped
+/// de/it/fr/es/ru/pt/pl cultures, `.` elsewhere (`LanguageManager.cs:95-98`
+/// applies the game language as `Thread.CurrentThread.CurrentCulture`), the
+/// same split `ui/journey.rs::format_f2` uses.
+fn culture_decimal_separator() -> char {
+    use tr_core::localization::GameCulture;
+    match crate::lang::active_culture() {
+        GameCulture::German
+        | GameCulture::Italian
+        | GameCulture::French
+        | GameCulture::Spanish
+        | GameCulture::Russian
+        | GameCulture::Portuguese
+        | GameCulture::Polish => ',',
+        _ => '.',
+    }
+}
+
 /// .NET's `"P1"` percent format on the deadzone floats: ×100, one decimal,
 /// `%` appended — the same half-away-from-zero custom-format rounding the
 /// loading screen's `"0.0%"` documents (`generation_progress::format_percent`).
+/// `P1` is a STANDARD specifier, so the separator before `%` follows the
+/// active culture's `PercentPositivePattern` (0 = `"n %"`).
 pub fn format_percent_p1(value: f32) -> String {
     let scaled = (value as f64 * 100.0 * 10.0).round() / 10.0;
-    format!("{scaled:.1}%")
+    let text = format!("{scaled:.1}");
+    let text = if culture_decimal_separator() == ',' {
+        text.replace('.', ",")
+    } else {
+        text
+    };
+    if crate::lang::active_culture().percent_positive_pattern() == 0 {
+        format!("{text} %")
+    } else {
+        format!("{text}%")
+    }
 }
 
 /// .NET's `"F2"` fixed format: two decimals, half-away-from-zero on the
-/// scaled value (the custom-format rule, as `"P1"` above).
+/// scaled value (the custom-format rule, as `"P1"` above), with the culture's
+/// decimal separator.
 pub fn format_fixed_f2(value: f32) -> String {
     let scaled = (value as f64 * 100.0).round() / 100.0;
-    format!("{scaled:.2}")
+    let text = format!("{scaled:.2}");
+    if culture_decimal_separator() == ',' {
+        text.replace('.', ",")
+    } else {
+        text
+    }
 }
 
 /// The Back button's hover pair (`FadedMouseOver`/`FadedMouseOut`,
@@ -1778,14 +1880,18 @@ pub fn draw_screen(
     let profile_hover = crate::ui::in_rect(mouse, l.profile);
     draw_simple_button(r, lookups, l.profile, &profile_label, profile_hover);
 
-    // The scrolled list is `OverflowHidden = true` (`UIList.cs:59-60`):
-    // `UIElement.Draw`'s scissor (`:222-237`) becomes the port's fragment clip.
-    r.push_clip(l.list);
+    // The scrolled list is `OverflowHidden = true` (`UIList.cs:56-61`):
+    // `UIElement.Draw`'s scissor (`:222-237`) becomes the port's fragment clip,
+    // taken from `GetClippingRectangle` over `_innerDimensions` (`:258-262`).
+    // `_uilist.PaddingBottom = 5` (`UIManageControls.cs:240`) lifts that bottom
+    // edge 5 px above the outer rect.
+    r.push_clip([l.list[0], l.list[1], l.list[2], list_view(l.list)]);
 
     // The group panels + title plates.
     for g in &content.groups {
         // The group panel's colour is the group tint AFTER the
-        // `MultiplyRGBA(111)` (`:356`) — `row_color`.
+        // `MultiplyRGBA(111)` (`:361`) — `row_color`; the rows get the
+        // pre-multiply tint (`:360`, `group_panel_color`).
         crate::ui::panel::draw_panel(
             r,
             lookups,
@@ -1834,12 +1940,15 @@ pub fn draw_screen(
         }
     }
 
-    // The rows.
+    // The rows. `GetElementAt` gates the whole `_uilist` subtree on its own
+    // `ContainsPoint` (`UIElement.cs:330`), so the hover test needs that frame
+    // too (finding 03-1).
+    let in_list = crate::ui::in_rect(mouse, l.list);
     for row in &content.rows {
         if row.rect[1] + row.rect[3] < l.list[1] || row.rect[1] > l.list[1] + l.list[3] {
             continue;
         }
-        draw_row(r, lookups, state, row, mouse);
+        draw_row(r, lookups, state, row, mouse, in_list);
     }
 
     r.pop_clip();
@@ -1853,7 +1962,7 @@ pub fn draw_screen(
     // the truncated-pointer hit-test refreshes `_isHoveringOverHandle`; the
     // helper also returns the sound-12 false→true edge (see the F9 note in the
     // report — the cue's drain lives in the host's `ingame_options::update`).
-    let (hovering, _edge) = crate::ui::panel::scrollbar_hover_tick(
+    let (hovering, edge) = crate::ui::panel::scrollbar_hover_tick(
         l.scrollbar,
         view,
         max_view,
@@ -1862,6 +1971,9 @@ pub fn draw_screen(
         state.scroll_hover.get(),
     );
     state.scroll_hover.set(hovering);
+    // `UIScrollbar.cs:118-120`: the false→true handle hover plays sound 12; the
+    // host drains the latched edge each frame.
+    state.scroll_hover_edge.set(edge);
     // `UIScrollbar.cs:122`: `Color.White * ((_isDragging ||
     // _isHoveringOverHandle) ? 1f : 0.85f)`.
     let handle_alpha = if state.scroll_drag.is_some() || hovering {
@@ -1984,16 +2096,23 @@ fn draw_row(
     state: &ManageControlsState,
     row: &PlacedBindRow,
     mouse: glam::Vec2,
+    in_list: bool,
 ) {
-    let hovering = crate::ui::in_rect(mouse, row.rect);
+    // `UIElement.IsMouseHovering` is only set through `UserInterface.GetElementAt`
+    // (`UIElement.cs:330-357`), which requires `ContainsPoint` on every ancestor
+    // — `_uilist` answers true only inside its own frame (`UIList.cs:14-19`), so
+    // a row scrolled partly above the viewport must not light up under a pointer
+    // in the panel header/tab band (finding 03-1).
+    let hovering = in_list && crate::ui::in_rect(mouse, row.rect);
     let rect = [row.rect[0], row.rect[1], row.rect[2] + 1.0, row.rect[3]];
     // `GetDimensions().Width` — the value/toggle/slider anchors use the row's
     // own width; only the panel strip is `Width + 1` (`:48`).
     let dim_w = row.rect[2];
     let kind = row_action(row.bind);
-    let listening = state
-        .listening
-        .is_some_and(|(bind, mode)| bind == row.bind && mode == state.active_mode());
+    // `UIKeybindingListItem.cs:50` sets `flag = PlayerInput.ListeningTrigger
+    // == _keybind` — the trigger NAME only, with no mode test (the mode is
+    // kept for `bind_key`, `:30`).
+    let listening = state.listening.is_some_and(|(bind, _)| bind == row.bind);
     // `UIKeybindingSliderItem.cs:46-71`'s lock machine: `num2 = 1` when THIS
     // row holds `IngameOptions.rightLock` (forces the highlight on), `num2 = 2`
     // when another row holds it (forces it off/dim).
@@ -2365,8 +2484,8 @@ mod tests {
         assert_eq!(g0, lerp_rgb(base, [0, 128, 0, 255], 0.18));
         let r0 = row_color(0);
         assert_eq!(r0[0], ((g0[0] as u32 * 111) / 255) as u8);
-        // `MultiplyRGBA(new Color(111, 111, 111))` (`UIManageControls.cs:356`)
-        // uses the 3-arg Color ctor whose A is 255 (`Utils.cs:1995-1998`), so
+        // `MultiplyRGBA(new Color(111, 111, 111))` (`UIManageControls.cs:361`)
+        // uses the 3-arg Color ctor whose A is 255 (`Utils.cs:2108-2110`), so
         // the lerped alpha 213 survives instead of shrinking to 92.
         assert_eq!(r0[3], 213);
         // An unknown index keeps the base (the switch has no default arm).
@@ -2559,18 +2678,27 @@ mod tests {
     }
 
     /// The label formats: `"P1"` ×100 one decimal half-away-from-zero,
-    /// `"F2"` two decimals; the sp18 -1 arm reads Lang.menu[228].
+    /// `"F2"` two decimals; the sp18 -1 arm reads Lang.menu[228]. Both are
+    /// STANDARD specifiers, so they follow the active culture's
+    /// `PercentPositivePattern` + decimal separator.
     #[test]
     fn the_labels_format_like_the_dotnet_specifiers() {
+        use tr_core::localization::GameCulture;
+        let _guard = crate::lang::test_lock()
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        crate::lang::init(GameCulture::English);
         assert_eq!(format_percent_p1(0.3), "30.0%");
         assert_eq!(format_percent_p1(0.95), "95.0%");
         assert_eq!(format_fixed_f2(16.0 / 60.0), "0.27");
         assert_eq!(format_fixed_f2(0.5), "0.50");
         assert_eq!(format_fixed_f2(6.0 / 60.0), "0.10");
-        let _guard = crate::lang::test_lock()
-            .lock()
-            .unwrap_or_else(|e| e.into_inner());
-        crate::lang::init(tr_core::localization::GameCulture::English);
+        // de-DE: `PercentPositivePattern == 0` ("n %") and a comma decimal
+        // separator (`LanguageManager.cs:95-98` sets the thread culture).
+        crate::lang::init(GameCulture::German);
+        assert_eq!(format_percent_p1(0.95), "95,0 %");
+        assert_eq!(format_fixed_f2(0.5), "0,50");
+        crate::lang::init(GameCulture::English);
         assert_eq!(radial_hold_label(-1), crate::lang::menu(228));
         assert_eq!(
             radial_hold_label(16),
@@ -2623,9 +2751,15 @@ mod tests {
         // Back: 290 wide (half - 10), 50 tall, centred, 45 above the bottom.
         assert_eq!(l.back, [660.0 + 300.0 - 145.0, 985.0, 290.0, 50.0]);
         // The title plate sits 45 px above the container (`Top.Set(-45f)`) and
-        // is shifted left 10 (`Left.Set(-10f)`, `:251`).
+        // its HAlign anchor is the container centre shifted left 10
+        // (`Left.Set(-10f)`, `:251`). `title_w = 220` is only that anchor: the
+        // C# sets no `Width` (`:248-254`), so `draw_screen` re-centres the
+        // measured `MinWidth` plate (`UITextPanel.cs:132-134`) on this centre.
         assert_eq!(l.title[1], 75.0);
-        assert_eq!(l.title[0], 840.0);
+        assert_eq!(
+            l.title[0] + l.title[2] * 0.5,
+            l.outer[0] + l.outer[2] * 0.5 - 10.0
+        );
         // The list is the panel inner minus the 25 px gutter, bottom-anchored.
         assert_eq!(l.list[2], 576.0 - LIST_GUTTER);
         assert_eq!(l.list[1] + l.list[3], l.inner[1] + l.inner[3]);
@@ -2784,6 +2918,26 @@ mod tests {
         s.registry.current_mut().allow_editing = false;
         assert!(!s.begin_bind("Jump", InputMode::Keyboard));
         assert_eq!(s.listening, None);
+    }
+
+    /// The map group writes the live map table: `bindings4`'s six rows edit
+    /// `InputModes[Keyboard].KeyStatus` (`PlayerInput.cs:1673`) — the same
+    /// profile `Processkey` reads (`PlayerInput.cs:1539`) — so the port must
+    /// push the changed row into `settings.map_binds`/`App.map_binds`
+    /// (finding 01-1).
+    #[test]
+    fn the_map_rows_push_the_live_map_table() {
+        let mut s = ManageControlsState::new();
+        let mut out = crate::input_map::default_map_binds();
+        assert!(!s.sync_map_binds(&mut out), "nothing bound yet");
+        assert!(s.begin_bind("MapStyle", InputMode::Keyboard));
+        s.bind_key("K");
+        assert!(s.sync_map_binds(&mut out));
+        assert_eq!(out[crate::input_map::MapAction::Style.index()], "K");
+        // A gameplay row is not in the map table and changes nothing there.
+        assert!(s.begin_bind("Jump", InputMode::Keyboard));
+        s.bind_key("Q");
+        assert!(!s.sync_map_binds(&mut out));
     }
 
     /// `FixDerpedRebinds` (`PlayerInput.cs:1541-1587`): a rebind that removes

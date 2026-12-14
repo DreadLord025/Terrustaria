@@ -351,8 +351,15 @@ pub struct InventoryHit {
     /// the hit stays `Copy`.
     pub housing: Option<(usize, Option<usize>)>,
     /// `Main.hidePVPAndTeamIcons` (`Main.cs:42053-42056`) — set by the housing
-    /// page once its columns reach the PVP icons.
+    /// page once its columns reach the PVP icons. The live draw does NOT read
+    /// this field: [`crate::app::App::pvp_icon_state`] recomputes the same
+    /// gesture from this module's housing layout, because `Main.DrawPVPIcons`
+    /// runs before the housing walk (`Main.cs:43789-43796`, a13-mod-05-4).
     pub hide_pvp_icons: bool,
+    /// The misc page's hovered buff slot (`DrawBuffIcon`'s `drawBuffText`,
+    /// `Main.cs:42423-42434`): the name/tooltip block draws from it. `None`
+    /// on every other page and off the grid.
+    pub buff_hover: Option<usize>,
     /// The quick-stack/sort buttons' hover-edge tick count (`DoStatefulTickSound`,
     /// `Main.cs:41865/:41890` → `:3244`): the caller plays this many `Menu_Tick`
     /// cues after the draw (the audio borrow stays with the chest panel during
@@ -428,6 +435,57 @@ fn equip_row_y(base_y: f32, row: usize, lower: bool, scale: f32) -> f32 {
 /// `Main.cs:41223`: `r.Y = num24 + m * 47` (integer arithmetic, no truncation).
 fn misc_row_y(base_y: f32, m: usize) -> f32 {
     base_y + m as f32 * MISC_PITCH
+}
+
+/// The misc page's buff grid (`Main.cs:42397-42416`): the rows per column
+/// (`num29 = 3`, `+1` per `630`/`680`/`730` threshold shifted by
+/// `260 * (mapStyle == 1)`) and the grid's top-left (`num23 = screenWidth - 92
+/// + 8`, `num24 = num20 + 247`). Shared by the draw and
+/// [`misc_buff_slot_at`] so the icon rects cannot drift.
+pub(crate) fn misc_buff_grid(screen: Vec2, base_y: f32, map_style: i32) -> (usize, Vec2) {
+    let map_shift = if map_style == 1 { 260.0 } else { 0.0 }; // `num30`
+    let mut rows = 3usize; // `num29 = 3`
+    for threshold in [630.0f32, 680.0, 730.0] {
+        if screen.y > threshold + map_shift {
+            rows += 1;
+        }
+    }
+    (rows, Vec2::new(screen.x - 84.0, base_y + 247.0))
+}
+
+/// The misc page's buff icon under `mouse` — `DrawBuffIcon`'s strict inside
+/// test (`Main.cs:44474`: `mouseX > x && mouseX < x + width && …`) over the
+/// grid [`misc_buff_grid`] lays out, skipping empty `buffType` slots. The C#
+/// sets `player.mouseInterface` there (`:44489`), so
+/// `App::mouse_interface_now` reads this too. `slot` indexes `Player.buffType`.
+pub(crate) fn misc_buff_slot_at(
+    lookups: &assets::Lookups,
+    buffs: &[i32; crate::buffs::MAX_BUFFS],
+    screen: Vec2,
+    base_y: f32,
+    map_style: i32,
+    mouse: Vec2,
+) -> Option<usize> {
+    let (rows, origin) = misc_buff_grid(screen, base_y, map_style);
+    let mut drawn = 0usize;
+    for (i, &bt) in buffs.iter().enumerate() {
+        if bt == 0 {
+            continue;
+        }
+        let x = origin.x + (drawn / rows) as f32 * -46.0;
+        let y = origin.y + (drawn % rows) as f32 * 46.0;
+        drawn += 1;
+        // The icon's own box (`TextureAssets.Buff[num]`), the 32 px grey
+        // stand-in when the sheet is not extracted (`resources::draw_buff_icon`).
+        let (w, h) = lookups
+            .buff_icons
+            .get(&(bt as u16))
+            .map_or((32.0, 32.0), |r| (r.width as f32, r.height as f32));
+        if mouse.x > x && mouse.x < x + w && mouse.y > y && mouse.y < y + h {
+            return Some(i);
+        }
+    }
+    None
 }
 
 /// The accessory "hide the visuals" tick (`Main.cs:41425-41454`):
@@ -786,6 +844,12 @@ pub fn draw(
     // favorited arm swaps to `Inventory_Back19` (`ItemSlot.cs:2155-2158`).
     // `None` for the other banks (their slots cannot favorite).
     bank_favorites: Option<&[bool; crate::bank::BANK_SLOTS]>,
+    // `ChestUI.ButtonScale`/`ButtonHovered` (`ChestUI.cs:43-45`) — the ONE
+    // static pair both ChestUI panels animate (the world chest's draw reads it
+    // through `chest::PanelState`; the bank row below animates it here). The
+    // transfer buttons are ids 0-4 in both panels (`ChestUI.cs:190-233`).
+    bank_scales: &mut [f32; chest::BUTTON_COUNT],
+    bank_hovered: &mut [bool; chest::BUTTON_COUNT],
     // W4-g56 — the chest-glow state (`ItemSlot.Draw:2314-2326`): the open
     // container's per-slot glow time/hue (contexts 4/32 here, 3 in the chest
     // panel). `None` outside the glow system's reach (the closed inventory).
@@ -860,6 +924,20 @@ pub fn draw(
     // `Main.LocalPlayer` — the equip-validation dim needs its unlocked slots
     // and worn armour (`ItemSlot.cs:1373-1382`).
     player: Option<&crate::player::Player>,
+    // `Main.buffAlpha` + the cancel seam (`Main.DrawBuffIcon`,
+    // `Main.cs:44452-44513`): the misc-equip page's buff grid walks it
+    // (`:42416-42431`), exactly like the HUD row does.
+    buff_alpha: &mut [f32; crate::buffs::MAX_BUFFS],
+    buff_removals: &mut Vec<usize>,
+    // `Main.mouseRight && Main.mouseRightRelease` (`:44478`) — the grid's
+    // right-click cancel request.
+    buff_right_click: bool,
+    // `vampireSeed` — the `TryGetBuffTime` sub-10 duration hides
+    // (`Main.cs:44442`).
+    vampire_seed: bool,
+    // `Main.mapStyle` — the grid's rows-per-column thresholds add
+    // `260 * (mapStyle == 1)` (`Main.cs:42402-42414`).
+    map_style: i32,
 ) -> InventoryHit {
     // `Main.DrawInventory`'s button pair (`Main.cs:41012-41013`):
     // `DrawBestiaryIcon` rides beside `DrawEmoteBubblesButton`. The bestiary
@@ -1114,10 +1192,11 @@ pub fn draw(
             }
         }
         // `Main.cs:41225-41298`: the misc-page ticks — pet/light rows 0/1
-        // (`InventoryTickOn/Off`, `:41230-41233`) and the super-cart row 2
-        // (`Extra[255]/[256]`, `:41260-41264`), drawn at `Color.White * 0.7f`
-        // (`:41293`) while the cursor holds nothing. The tick box wins the
-        // hover over the slot under it (`flag3`, `:41284`).
+        // (`InventoryTickOn/Off`, `:41230-41233`) at `Color.White * 0.7f`
+        // (`:41293`) and the super-cart row 2 (`Extra[255]/[256]`,
+        // `:41260-41264`) at opaque `Color.White` (`:42388`), while the cursor
+        // holds nothing. The tick box wins the hover over the slot under it
+        // (`flag3`, `:41284`).
         if mouse_air {
             let tick = lookups
                 .ui_tick_on
@@ -1152,10 +1231,54 @@ pub fn draw(
                 };
                 if let Some(rect) = sheet {
                     let (uv, tw, th) = super::chrome::sheet_frame(rect, lookups.atlas_size);
-                    r.push_ui_sprite([pos.x, pos.y], [tw, th], uv, [1.0, 1.0, 1.0, 0.7]);
+                    r.push_ui_sprite([pos.x, pos.y], [tw, th], uv, [1.0; 4]);
                     if in_tick(mouse, tick_rect(pos, (tw, th))) {
                         hit.hovered = Some(HoverRef::SuperCart);
                     }
+                }
+            }
+        }
+        // `Main.cs:42397-42454`: the buff grid that fills the space under the
+        // misc/dye columns — `num24 += 247; num23 += 8;` then one
+        // `DrawBuffIcon` per occupied `Player.buffType`, `num29` rows per
+        // column (3, plus one per `630/680/730 + 260*(mapStyle == 1)`
+        // threshold) on a 46 px pitch, columns walking LEFT from
+        // `screenWidth - 84`. The hover then prints the buff name/tooltip
+        // (`:42434-42454`), consumed through [`InventoryHit::buff_hover`].
+        if let Some(p) = player {
+            let (rows, origin) = misc_buff_grid(screen, base_y, map_style);
+            let buff_x = origin.x; // `num23 = screenWidth - 92; += 8`
+            let buff_y = origin.y; // `num24 = num20; += 247`
+            let mut drawn = 0usize; // `num28`
+            for i in 0..crate::buffs::MAX_BUFFS {
+                if p.buffs.buff_type[i] == 0 {
+                    continue;
+                }
+                let col = (drawn / rows) as f32;
+                let row = (drawn % rows) as f32;
+                let x = buff_x + col * -46.0; // `num23 + num32 * -46`
+                let y = buff_y + row * 46.0; // `num24 + num33 * 46`
+                drawn += 1;
+                if super::resources::draw_buff_icon(
+                    r,
+                    lookups,
+                    p,
+                    buff_alpha,
+                    i,
+                    x,
+                    y,
+                    mouse,
+                    buff_right_click,
+                    buff_removals,
+                    vampire_seed,
+                ) {
+                    hit.buff_hover = Some(i); // `num27 = DrawBuffIcon(...)`
+                }
+                // `:42426-42429`: the page raises the alpha to 0.65 AFTER
+                // `DrawBuffIcon`'s own hover/decay clamp, so the grid never
+                // fades as far as the HUD row.
+                if buff_alpha[i] < 0.65 {
+                    buff_alpha[i] = 0.65;
                 }
             }
         }
@@ -1177,7 +1300,7 @@ pub fn draw(
             base_y,
             INVENTORY_SCALE,
         );
-        housing::draw(r, lookups, &cells, INVENTORY_SCALE);
+        housing::draw(r, lookups, &cells, INVENTORY_SCALE, inv_back);
         // `:42059-42065`: the mouse-text probe (`Main.mouseText = true`, then
         // the cell's name). Vanilla also sets `player.mouseInterface`, i.e. this
         // text is the one on screen for the page.
@@ -1226,18 +1349,22 @@ pub fn draw(
                 [80.0 / 255.0; 4] // `Main.cs:41393` color2 (80,80,80,80)
             };
             let shared_ghost = equip.armor[idx].count == 0 && shared_armor[idx].is_some();
+            // a10-s07-6: `ItemSlot.cs:2335-2336` computes `itemFade` from
+            // `GetDimSlotForMouseItem` before the sheet/bg draw, for ANY slot in
+            // contexts 8-12 — the shared ghost's icon (0.6x) and badge (0.7x)
+            // ride it, so compute it once here and reuse it in both arms.
+            let dim_fade = player.map_or(1.0, |p| {
+                slot::get_dim_item_fade(context, idx as i32, mouse_item, p, &equip.armor)
+            });
             if shared_ghost {
                 slot::draw_slot_shared_ghost(
                     r, lookups, &equip.armor[idx], armor_x, y, context, idx as i32, false,
                     INVENTORY_SCALE, equip_tint(context, back, current_loadout, loadout_flash),
-                    pulse, None, idx as i32, mouse_air, mouse_is_dye,
+                    pulse, None, idx as i32, mouse_air, mouse_is_dye, dim_fade,
                 );
             } else {
                 // K1-4: a held item that cannot go in this row dims the slot
                 // (0.5, `ItemSlot.cs:1373-1420`).
-                let dim_fade = player.map_or(1.0, |p| {
-                    slot::get_dim_item_fade(context, idx as i32, mouse_item, p, &equip.armor)
-                });
                 let highlight = player.is_some_and(|p| {
                     slot::should_highlight_slot_for_mouse_item(
                         context, idx as i32, mouse_item, p, &equip.armor,
@@ -1271,7 +1398,7 @@ pub fn draw(
             // Extra_310-312 badge (`:2733-2739`).
             if equip.armor[idx].count == 0 {
                 if let Some((shared, from)) = &shared_armor[idx] {
-                    slot::draw_shared_item(r, lookups, shared, *from, armor_x, y, INVENTORY_SCALE, pulse);
+                    slot::draw_shared_item(r, lookups, shared, *from, armor_x, y, INVENTORY_SCALE, dim_fade, pulse);
                 }
             } else if equip_share_flags & (1 << idx) != 0 {
                 slot::draw_share_badge(
@@ -1281,6 +1408,7 @@ pub fn draw(
                     armor_x,
                     y,
                     INVENTORY_SCALE,
+                    1.0,
                 );
             }
             if hit.hovered.is_none() && hit_test(mouse, armor_x, y, INVENTORY_SCALE, cell) {
@@ -1329,16 +1457,17 @@ pub fn draw(
                 [80.0 / 255.0; 4]
             };
             let shared_ghost = equip.armor[idx].count == 0 && shared_armor[idx].is_some();
+            // a10-s07-6: the ghost's `itemFade` (see the armor row above).
+            let dim_fade = player.map_or(1.0, |p| {
+                slot::get_dim_item_fade(context, idx as i32, mouse_item, p, &equip.armor)
+            });
             if shared_ghost {
                 slot::draw_slot_shared_ghost(
                     r, lookups, &equip.armor[idx], vanity_x, y, context, idx as i32, false,
                     INVENTORY_SCALE, equip_tint(context, back, current_loadout, loadout_flash),
-                    pulse, None, idx as i32, mouse_air, mouse_is_dye,
+                    pulse, None, idx as i32, mouse_air, mouse_is_dye, dim_fade,
                 );
             } else {
-                let dim_fade = player.map_or(1.0, |p| {
-                    slot::get_dim_item_fade(context, idx as i32, mouse_item, p, &equip.armor)
-                });
                 let highlight = player.is_some_and(|p| {
                     slot::should_highlight_slot_for_mouse_item(
                         context, idx as i32, mouse_item, p, &equip.armor,
@@ -1368,7 +1497,7 @@ pub fn draw(
             }
             if equip.armor[idx].count == 0 {
                 if let Some((shared, from)) = &shared_armor[idx] {
-                    slot::draw_shared_item(r, lookups, shared, *from, vanity_x, y, INVENTORY_SCALE, pulse);
+                    slot::draw_shared_item(r, lookups, shared, *from, vanity_x, y, INVENTORY_SCALE, dim_fade, pulse);
                 }
             } else if equip_share_flags & (1 << idx) != 0 {
                 slot::draw_share_badge(
@@ -1378,6 +1507,7 @@ pub fn draw(
                     vanity_x,
                     y,
                     INVENTORY_SCALE,
+                    1.0,
                 );
             }
             if hit.hovered.is_none() && hit_test(mouse, vanity_x, y, INVENTORY_SCALE, cell) {
@@ -1401,16 +1531,17 @@ pub fn draw(
                 [80.0 / 255.0; 4]
             };
             let shared_ghost = equip.dye[idx].count == 0 && shared_dye[idx].is_some();
+            // a10-s07-6: the ghost's `itemFade` (context 12/33, see above).
+            let dim_fade = player.map_or(1.0, |p| {
+                slot::get_dim_item_fade(12, idx as i32, mouse_item, p, &equip.armor)
+            });
             if shared_ghost {
                 slot::draw_slot_shared_ghost(
                     r, lookups, &equip.dye[idx], dye_x, y, 12, idx as i32, false,
                     INVENTORY_SCALE, equip_tint(12, back, current_loadout, loadout_flash),
-                    pulse, None, idx as i32, mouse_air, mouse_is_dye,
+                    pulse, None, idx as i32, mouse_air, mouse_is_dye, dim_fade,
                 );
             } else {
-                let dim_fade = player.map_or(1.0, |p| {
-                    slot::get_dim_item_fade(12, idx as i32, mouse_item, p, &equip.armor)
-                });
                 let highlight = player.is_some_and(|p| {
                     slot::should_highlight_slot_for_mouse_item(
                         12, idx as i32, mouse_item, p, &equip.armor,
@@ -1438,7 +1569,7 @@ pub fn draw(
             }
             if equip.dye[idx].count == 0 {
                 if let Some((shared, from)) = &shared_dye[idx] {
-                    slot::draw_shared_item(r, lookups, shared, *from, dye_x, y, INVENTORY_SCALE, pulse);
+                    slot::draw_shared_item(r, lookups, shared, *from, dye_x, y, INVENTORY_SCALE, dim_fade, pulse);
                 }
             } else if equip_share_flags & (1 << (crate::inv::ARMOR + idx)) != 0 {
                 slot::draw_share_badge(
@@ -1448,6 +1579,7 @@ pub fn draw(
                     dye_x,
                     y,
                     INVENTORY_SCALE,
+                    1.0,
                 );
             }
             if hit.hovered.is_none() && hit_test(mouse, dye_x, y, INVENTORY_SCALE, cell) {
@@ -1516,7 +1648,13 @@ pub fn draw(
     // but its slots CAN favorite (`canFavoriteAt[32]`,
     // `ItemSlot.cs:386-394`) and the favorited arm swaps to `Inventory_Back19`
     // (`:2155-2158`).
-    if let Some((slots, chest)) = bank {
+    // `ChestUI.cs:81`: the WHOLE surface (title, transfer buttons, 10x4 grid)
+    // runs only under `player.chest != -1 && !Main.PipsUseGrid &&
+    // !NewCraftingUI.Visible`; the else arm (`:94-98`) decays the button state.
+    // `trash_shifted` is `Main.ChestOrShopUIVisible` (the crafting
+    // early-return included), and with `bank.is_some()` the chest is never
+    // `-1`, so this is exactly the `!NewCraftingUI.Visible` term — A10-s03-1.
+    if let Some((slots, chest)) = bank.filter(|_| trash_shifted) {
         // `ChestUI.cs:143-158`: the Piggy Bank / Safe rows are `Lang.inter[32]`
         // / `Lang.inter[33]`; the Defender's Forge (3813) and Void Vault
         // (4076) read `Lang.GetItemNameValue` (`lang::item_name`).
@@ -1561,22 +1699,22 @@ pub fn draw(
             // fallback's 8 px cell, `ui/text.rs:160-167`).
             let w = text::hud_text_width(r, lookups, &label, 1.0);
             let h = text::line_height(lookups);
-            // `ChestUI.cs:204,234-235,245`: the resting `ButtonScale` (0.75). The
-            // `X += num2` advance (`:234-235`) and the `origin = vector/2` draw
-            // (`:245`) cancel, so the label's left edge stays on x=506 and it is
-            // vertically centred on the row anchor (not the old top-left 0.85
-            // draw). The hover/`ButtonHovered` animation state lives in
-            // `ui/chest.rs`'s panel; the bank row has no shared
-            // `ChestUI.ButtonScale` array here, so the static resting scale is
-            // used (see the report).
-            let num = chest::BUTTON_SCALE_MIN;
+            // `ChestUI.cs:199`: `float num = ButtonScale[ID]` — the CURRENT
+            // frame's scale (the `UpdateHover` ramp runs at `:266-271`, after
+            // the draw). `ChestUI.ButtonScale` is one static array shared by
+            // the world chest and the bank panel, so the port routes it
+            // through the same `App.chest_button_scales` /
+            // `chest_button_hovered` pair as `ui/chest.rs`.
+            let num = bank_scales[id as usize];
             let x = p.x + (w * num / 2.0) as i32 as f32;
             // `ChestUI.cs:236`: the row's own box is `(X - num2, Y - 12,
             // vector.X * num, 24)` (the `X += num2` at `:234-235` cancels against
             // the centred draw at `:245`), so the 26 px-spaced rows cannot
-            // overlap and the label's whole height is live.
-            let ready = hit.hovered.is_none() && bank_button_hit(mouse, p, w * num);
-            let tint = if ready {
+            // overlap and the label's whole height is live. While the row is
+            // already hovered the box widens to `(X - num2 - 10, ..., +16)`
+            // (`:234`).
+            let hovering = bank_button_hit(mouse, p, w * num, bank_hovered[id as usize]);
+            let tint = if hovering {
                 BANK_BUTTON_HOVER_COLOR // `ChestUI.cs:243` = `Main.OurFavoriteColor`
             } else {
                 let c = chest_label_color(pulse);
@@ -1591,7 +1729,12 @@ pub fn draw(
                 tint,
                 &label,
             );
-            if ready {
+            // `ChestUI.cs:266-271` + `UpdateHover` (`:53-77`): the ±0.05 scale
+            // ramp and the hover-start 12 (`SoundEngine.PlaySound(12)`, `:59`).
+            if bank_update_hover(bank_scales, bank_hovered, id as usize, hovering) {
+                hit.hover_ticks += 1; // queued for `Menu_Tick` after the draw
+            }
+            if hovering && hit.hovered.is_none() {
                 hit.hovered = Some(HoverRef::BankButton(id));
             }
         }
@@ -1631,6 +1774,15 @@ pub fn draw(
             if hit.hovered.is_none() && hit_test(mouse, p.x, p.y, chest::CHEST_SCALE, cell) {
                 hit.hovered = Some(HoverRef::Bank(idx));
             }
+        }
+    } else if bank.is_some() {
+        // `ChestUI.cs:92-99`: while the surface is hidden (`NewCraftingUI.
+        // Visible` over the bank) the else arm resets the whole button state
+        // every frame — the transfer row would otherwise keep a hover scale
+        // across the crafting panel.
+        for i in 0..chest::BUTTON_COUNT {
+            bank_scales[i] = chest::BUTTON_SCALE_MIN;
+            bank_hovered[i] = false;
         }
     }
 
@@ -1695,10 +1847,11 @@ pub fn draw(
 pub(crate) const BANK_COLS: usize = 10;
 /// The transfer-button row: x 506 (`ChestUI.cs:191`), the 26 px pitch (`:203`),
 /// and the hit box's fixed height. C#'s width is the measured label
-/// (`:236` `vector.X * num`); both the draw pass and the stateless click path
-/// [`bank_button_at`] now measure it per label (renderer-free via
-/// [`chest::button_text_width`] on the click path), so only the height stays a
-/// constant: C#'s fixed 24 px (`:236`).
+/// (`:236` `vector.X * num`); both the draw pass and the click path
+/// [`bank_button_at`] measure it per label (renderer-free via
+/// [`chest::button_text_width`] on the click path) and multiply by the live
+/// `ChestUI.ButtonScale`, so only the height stays a constant: C#'s fixed
+/// 24 px (`:236`).
 pub(crate) const BANK_BUTTON_HIT: f32 = 24.0;
 /// `Main.OurFavoriteColor` (`Main.cs:66748`): the `ChestUI.DrawButton` hover
 /// tint (`ChestUI.cs:243`) — gold, not white.
@@ -1708,32 +1861,68 @@ fn bank_button_pos(id: u8) -> Vec2 {
     Vec2::new(506.0, chest::INV_BOTTOM + 40.0 + id as f32 * 26.0)
 }
 
-/// `ChestUI.cs:236`: `Utils.FloatIntersect(mouse, 0, 0, X - num2, Y - 12,
+/// `ChestUI.cs:231-235`: `Utils.FloatIntersect(mouse, 0, 0, X - num2, Y - 12,
 /// vector.X * num, 24f)` — the `X += num2` advance (`:234-235`) cancels against
 /// the centred draw, so the rect starts at the resting x and spans the measured
-/// label width by the fixed 24 px height. The already-hovered form (`:239`)
-/// widens it by (−10, +16) under `ChestUI.ButtonHovered`; this row has no hover
-/// animation state, so the base rect is used. Not the square `hit_test` cell —
-/// that would put the `26` px-spaced rows all inside button 0's box.
-fn bank_button_hit(mouse: Vec2, p: Vec2, w: f32) -> bool {
+/// label width (already multiplied by the live `ButtonScale`) by the fixed
+/// 24 px height. The already-hovered form (`:234`) widens it by (−10, +16)
+/// under `ChestUI.ButtonHovered`. Not the square `hit_test` cell — that would
+/// put the `26` px-spaced rows all inside button 0's box.
+fn bank_button_hit(mouse: Vec2, p: Vec2, w: f32, hovered: bool) -> bool {
     let half_h = BANK_BUTTON_HIT * 0.5;
-    mouse.x >= p.x
-        && mouse.x <= p.x + w
+    // `:231` `(X - num2, …)` vs `:234` `(X - num2 - 10, …, vector.X * num + 16)`.
+    let (x, width) = if hovered { (p.x - 10.0, w + 16.0) } else { (p.x, w) };
+    mouse.x >= x
+        && mouse.x <= x + width
         && mouse.y >= p.y - half_h
         && mouse.y <= p.y + half_h
+}
+
+/// `ChestUI.UpdateHover` (`ChestUI.cs:53-77`) for the bank row: the ±0.05
+/// ramp clamped to `[buttonScaleMinimum, 1.0]` and the hover-START edge (the
+/// C# plays `SoundEngine.PlaySound(12)` there, `:59`). Returns `true` on that
+/// edge so the caller queues the `Menu_Tick` (`InventoryHit::hover_ticks`).
+/// The world-chest panel's twin is `ui/chest.rs::update_hover`.
+fn bank_update_hover(
+    scales: &mut [f32; chest::BUTTON_COUNT],
+    hovered: &mut [bool; chest::BUTTON_COUNT],
+    id: usize,
+    hovering: bool,
+) -> bool {
+    if hovering {
+        let edge = !hovered[id]; // `:57-60`
+        hovered[id] = true;
+        scales[id] = (scales[id] + 0.05).min(1.0); // `:62-66` (`buttonScaleMaximum`)
+        edge
+    } else {
+        hovered[id] = false;
+        scales[id] = (scales[id] - 0.05).max(chest::BUTTON_SCALE_MIN); // `:71-75`
+        false
+    }
 }
 
 /// The transfer button under `mouse` (`None` off the row). `id` is the
 /// `ChestUI.ButtonID` (0 LootAll / 1 DepositAll / 2 QuickStack / 3 Restock /
 /// 4 Sort — W4-g56 added the bank Sort row, `ItemSorting.cs:1629-1653`).
-pub(crate) fn bank_button_at(lookups: &assets::Lookups, mouse: Vec2) -> Option<u8> {
+///
+/// The draw and the click share ONE rect: `scales`/`hovered` are the live
+/// `ChestUI.ButtonScale`/`ButtonHovered` the bank row animates
+/// (`App.chest_button_scales`/`chest_button_hovered`, the same pair the world
+/// chest uses — they are never live together).
+pub(crate) fn bank_button_at(
+    lookups: &assets::Lookups,
+    mouse: Vec2,
+    scales: &[f32; chest::BUTTON_COUNT],
+    hovered: &[bool; chest::BUTTON_COUNT],
+) -> Option<u8> {
     // The same `Lang.inter` table the draw pass uses (`ChestUI.cs:208-228`).
     for (id, key) in [(0u8, 29usize), (1, 30), (2, 31), (3, 82), (4, 122)] {
-        // `ChestUI.cs:236`: the hit width is `MeasureString(text).X * num` at the
-        // resting `ChestUI.ButtonScale` (`:204`), measured without a renderer.
+        // `ChestUI.cs:236`: the hit width is `MeasureString(text).X * num` at
+        // the live `ChestUI.ButtonScale` (`:199`), measured without a
+        // renderer via `chest::button_text_width`.
         let label = crate::lang::inter(key);
-        let w = chest::button_text_width(lookups, &label) * chest::BUTTON_SCALE_MIN;
-        if bank_button_hit(mouse, bank_button_pos(id), w) {
+        let w = chest::button_text_width(lookups, &label) * scales[id as usize];
+        if bank_button_hit(mouse, bank_button_pos(id), w, hovered[id as usize]) {
             return Some(id);
         }
     }

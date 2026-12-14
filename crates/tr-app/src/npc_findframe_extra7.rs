@@ -1,5 +1,5 @@
 //! W4-f27 — FindFrame extra wave 7 (slice 7): the FIRST 15 unclaimed
-//! missing case ids of `NPC.FindFrame` (`NPC.cs:66684-77370`) in the
+//! missing case ids of `NPC.FindFrame` (`NPC.cs:67548-78323`) in the
 //! **306+ band** of the f26 census (219 unclaimed after the
 //! d44-d49/e13/e14/f26/f27 claims; the early band claim is the
 //! ANALYSIS "W4-f27 FindFrame extra wave 7" section — f26c keeps the
@@ -8,7 +8,7 @@
 //! ascending **437/438/440/442** — the Ghost, the two costume demon
 //! eyes, the three costume skeletons, the four ribbon slimes, the
 //! Christmas bunny, the Cultist Tablet, the Cultist Devote, the
-//! Cultist Boss Clone and the Gold Bird (`ID/NPCID.cs:11309-11557`).
+//! Cultist Boss Clone and the Gold Bird (`ID/NPCID.cs:11703-11951`).
 //! Landed 5 kinds per commit.
 //!
 //! Shape: the kinds are NOT in `NpcKind` yet (their AI/spawn machines
@@ -20,46 +20,46 @@
 //! `find_frame` arm copies `row`/`counter`/`sprite_dir`/`rotation`
 //! out, runs one tick and copies them back (the
 //! `Npc::find_frame_wave_a` bridge precedent). No arm draws
-//! `Main.rand` — the floater group's only draw (`NPC.cs:74844`) is
-//! gated `type == 634` and the eye group's dust (`:74007`) is gated
+//! `Main.rand` — the floater group's only draw (`NPC.cs:75793`) is
+//! gated `type == 634` and the eye group's dust (`:74957`) is gated
 //! `type == 23`, neither is 316/317/318 — so the wiring cannot move a
 //! stream.
 //!
 //! Row convention: the port tracks frame ROW indices, not pixels —
 //! the C#'s `num` (the sheet height / `Main.npcFrameCount[type]`,
-//! `NPC.cs:66694`) cancels out of every comparison, exactly as in
+//! `NPC.cs:67558`) cancels out of every comparison, exactly as in
 //! `npc.rs::find_frame`'s existing arms. The per-kind row counts are
-//! `Main.npcFrameCount` (`Main.cs:67082`'s 697-entry initializer),
+//! `Main.npcFrameCount` (`Main.cs:2047`'s 697-entry initializer),
 //! counted entry-by-entry in [`FindFrameExtra7Kind::frame_count`] and
 //! cross-checked against the port's own `render/entities.rs::
 //! NPC_FRAME_COUNT` table.
 //!
 //! Deliberate skips (recorded in docs/ANALYSIS.md "W4-f27 FindFrame
 //! extra wave 7"):
-//! * the floater group's type-60 dust (`NPC.cs:74839-74843`), the
-//!   type-634 `Main.rand.Next(10)` dust (`:74844-74849`), the 210/211
-//!   double-increment + `vx * 0.2` tilt (`:74859-74863`), the
-//!   49/51/60/634 `num292--` (`:74867-74870`) and the type-48
-//!   `num291 = 5` (`:74871-74874`) — none is 316 (it flaps the FULL
+//! * the floater group's type-60 dust (`NPC.cs:75788-75792`), the
+//!   type-634 `Main.rand.Next(10)` dust (`:75793-75798`), the 210/211
+//!   double-increment + `vx * 0.2` tilt (`:75809-75813`), the
+//!   49/51/60/634 `num292--` (`:75817-75820`) and the type-48
+//!   `num291 = 5` (`:75821-75824`) — none is 316 (it flaps the FULL
 //!   4 rows every 6 ticks);
-//! * the eye group's type-23 dust (`NPC.cs:74007-74013`), the
-//!   121/660 `localAI[0]` one-shot row-2 latch (`:74014-74018`), the
-//!   SECOND flip branch (`:74032-74043` — unreachable for 317/318,
+//! * the eye group's type-23 dust (`NPC.cs:74955-74961`), the
+//!   121/660 `localAI[0]` one-shot row-2 latch (`:74962-74966`), the
+//!   SECOND flip branch (`:74980-74991` — unreachable for 317/318,
 //!   the first branch's type list carries them) and the type-660
-//!   `num142 = 6` override (`:74046-74049`) — 317/318 ride the
+//!   `num142 = 6` override (`:74994-74997`) — 317/318 ride the
 //!   8-tick strip with the atan2 aim;
 //! * the humanoid group's town `ai[0]` sit/talk/attack pose zones
-//!   (`NPC.cs:68662-69488`) — 322/323/324 are aiStyle-3 fighters
-//!   (`NPC.cs:13079`/`:13092`/`:13105`, no `townNPC`), the wave-B
+//!   (`NPC.cs:69541-70367`) — 322/323/324 are aiStyle-3 fighters
+//!   (`NPC.cs:13119`/`:13132`/`:13145`, no `townNPC`), the wave-B
 //!   `humanoid_fighter_frame` keep-one precedent;
 //! * the slime group's 302/304 town-slime sprite snap
-//!   (`NPC.cs:70824-70827`) — the ribbon slimes 333-336 are not in
+//!   (`NPC.cs:71739-71742`) — the ribbon slimes 333-336 are not in
 //!   that pair;
-//! * the bunny group's air rows 4/6 (`NPC.cs:76894-76903`) — the
+//! * the bunny group's air rows 4/6 (`NPC.cs:77846-77855`) — the
 //!   7-row sheet's rise/fall pins, shared with 46/47 (d44's) and
 //!   303/443/464/540/614/646-652 (later waves');
 //! * the 439/440 arm's `IsABestiaryIconDummy` branch
-//!   (`NPC.cs:72021-72032`) — a display-only dummy path, the port
+//!   (`NPC.cs:72967-72978`) — a display-only dummy path, the port
 //!   has no bestiary-dummy NPC entity; the live `localAI[2]` pose
 //!   ladder is carried verbatim.
 
@@ -71,54 +71,54 @@
 /// (`ID/NPCID.cs`'s `public const short` rows).
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum FindFrameExtra7Kind {
-    /// `NPCID.Ghost` = 316 (`NPCID.cs:11309`) — the floater group
-    /// (`NPC.cs:74834`, shared with 48/49/51/60/82/93/137/182/210/
+    /// `NPCID.Ghost` = 316 (`NPCID.cs:11703`) — the floater group
+    /// (`NPC.cs:75783`, shared with 48/49/51/60/82/93/137/182/210/
     /// 211/253/634/662/664).
     Ghost,
-    /// `NPCID.DemonEyeOwl` = 317 (`NPCID.cs:11311`) — the eye group
-    /// (`NPC.cs:74003`, shared with 2/23/121/169/190-194/660).
+    /// `NPCID.DemonEyeOwl` = 317 (`NPCID.cs:11705`) — the eye group
+    /// (`NPC.cs:74951`, shared with 2/23/121/169/190-194/660).
     DemonEyeOwl,
-    /// `NPCID.DemonEyeSpaceship` = 318 (`NPCID.cs:11313`) — the same
-    /// eye group (`NPC.cs:74004`).
+    /// `NPCID.DemonEyeSpaceship` = 318 (`NPCID.cs:11707`) — the same
+    /// eye group (`NPC.cs:74952`).
     DemonEyeSpaceship,
-    /// `NPCID.SkeletonTopHat` = 322 (`NPCID.cs:11321`) — the
-    /// humanoid-group fighter arm (`NPC.cs:68599`).
+    /// `NPCID.SkeletonTopHat` = 322 (`NPCID.cs:11715`) — the
+    /// humanoid-group fighter arm (`NPC.cs:69478`).
     SkeletonTopHat,
-    /// `NPCID.SkeletonAstonaut` = 323 (`NPCID.cs:11323`, the C#'s
-    /// spelling) — the same group (`NPC.cs:68600`).
+    /// `NPCID.SkeletonAstonaut` = 323 (`NPCID.cs:11717`, the C#'s
+    /// spelling) — the same group (`NPC.cs:69479`).
     SkeletonAstonaut,
-    /// `NPCID.SkeletonAlien` = 324 (`NPCID.cs:11325`) — the same
-    /// group (`NPC.cs:68601`).
+    /// `NPCID.SkeletonAlien` = 324 (`NPCID.cs:11719`) — the same
+    /// group (`NPC.cs:69480`).
     SkeletonAlien,
-    /// `NPCID.SlimeRibbonWhite` = 333 (`NPCID.cs:11343`) — the
-    /// num2-fed slime strip (`NPC.cs:70814`).
+    /// `NPCID.SlimeRibbonWhite` = 333 (`NPCID.cs:11737`) — the
+    /// num2-fed slime strip (`NPC.cs:71729`).
     SlimeRibbonWhite,
-    /// `NPCID.SlimeRibbonYellow` = 334 (`NPCID.cs:11345`) — the same
-    /// strip (`NPC.cs:70815`).
+    /// `NPCID.SlimeRibbonYellow` = 334 (`NPCID.cs:11739`) — the same
+    /// strip (`NPC.cs:71730`).
     SlimeRibbonYellow,
-    /// `NPCID.SlimeRibbonGreen` = 335 (`NPCID.cs:11347`) — the same
-    /// strip (`NPC.cs:70816`).
+    /// `NPCID.SlimeRibbonGreen` = 335 (`NPCID.cs:11741`) — the same
+    /// strip (`NPC.cs:71731`).
     SlimeRibbonGreen,
-    /// `NPCID.SlimeRibbonRed` = 336 (`NPCID.cs:11349`) — the same
-    /// strip (`NPC.cs:70817`).
+    /// `NPCID.SlimeRibbonRed` = 336 (`NPCID.cs:11743`) — the same
+    /// strip (`NPC.cs:71732`).
     SlimeRibbonRed,
-    /// `NPCID.BunnyXmas` = 337 (`NPCID.cs:11351`) — the bunny hop
-    /// group (`NPC.cs:76854`, shared with 46/47/303/443/464/540/
+    /// `NPCID.BunnyXmas` = 337 (`NPCID.cs:11745`) — the bunny hop
+    /// group (`NPC.cs:77806`, shared with 46/47/303/443/464/540/
     /// 614/646-652).
     BunnyXmas,
-    /// `NPCID.CultistTablet` = 437 (`NPCID.cs:11549`) — `case 437`
-    /// (`NPC.cs:71987-71996`), the 20-tick 4-band cycle.
+    /// `NPCID.CultistTablet` = 437 (`NPCID.cs:11943`) — `case 437`
+    /// (`NPC.cs:72931-72941`), the 20-tick 4-band cycle.
     CultistTablet,
-    /// `NPCID.CultistDevote` = 438 (`NPCID.cs:11551`) — `case 438`
-    /// (`NPC.cs:71998-72015`), the 49-tick mirrored cycle.
+    /// `NPCID.CultistDevote` = 438 (`NPCID.cs:11945`) — `case 438`
+    /// (`NPC.cs:72943-72961`), the 49-tick mirrored cycle.
     CultistDevote,
-    /// `NPCID.CultistBossClone` = 440 (`NPCID.cs:11555`) — the
-    /// 439/440 pose ladder (`NPC.cs:72017-72101`), the clone rides
+    /// `NPCID.CultistBossClone` = 440 (`NPCID.cs:11949`) — the
+    /// 439/440 pose ladder (`NPC.cs:72963-73048`), the clone rides
     /// the SAME machine (the 439 boss's own arm is `npc.rs`'s
     /// AncientCultist 1-frame stub — the wiring round's keep-one).
     CultistBossClone,
-    /// `NPCID.GoldBird` = 442 (`NPCID.cs:11557`) — the bird group
-    /// (`NPC.cs:73631`, shared with 74/297/298).
+    /// `NPCID.GoldBird` = 442 (`NPCID.cs:11951`) — the bird group
+    /// (`NPC.cs:74579`, shared with 74/297/298).
     GoldBird,
 }
 
@@ -144,26 +144,26 @@ impl FindFrameExtra7Kind {
         }
     }
 
-    /// `Main.npcFrameCount[type]` (`Main.cs:67082`'s initializer,
-    /// entry `type` on line `67084 + type/10`, slot `type % 10`) —
+    /// `Main.npcFrameCount[type]` (`Main.cs:2047`'s initializer,
+    /// entry `type` on line `2049 + type/10`, slot `type % 10`) —
     /// cross-checked against `render/entities.rs::NPC_FRAME_COUNT`.
     pub fn frame_count(self) -> u32 {
         match self {
-            // Main.cs:67115 (entries 316-318): 4, 2, 2.
+            // Main.cs:2080 (entries 316-318): 4, 2, 2.
             Self::Ghost => 4,
             Self::DemonEyeOwl => 2,
             Self::DemonEyeSpaceship => 2,
-            // Main.cs:67116 (322/323/324): 16, 15, 16.
+            // Main.cs:2081 (322/323/324): 16, 15, 16.
             Self::SkeletonTopHat => 16,
             Self::SkeletonAstonaut => 15,
             Self::SkeletonAlien => 16,
-            // Main.cs:67117 (333-336): 2, 2, 2, 2; (337): 7.
+            // Main.cs:2082 (333-336): 2, 2, 2, 2; (337): 7.
             Self::SlimeRibbonWhite => 2,
             Self::SlimeRibbonYellow => 2,
             Self::SlimeRibbonGreen => 2,
             Self::SlimeRibbonRed => 2,
             Self::BunnyXmas => 7,
-            // Main.cs:67127 (437/438): 4, 4; :67128 (440): 16, (442): 5.
+            // Main.cs:2092 (437/438): 4, 4; :2093 (440): 16, (442): 5.
             Self::CultistTablet => 4,
             Self::CultistDevote => 4,
             Self::CultistBossClone => 16,
@@ -224,11 +224,11 @@ pub struct FrameInput {
     pub direction: i32,
     pub ai: [f32; 4],
     /// `NPC.aiAction` — 0 the motion class, 1 the attack (`num2 = 4`,
-    /// `NPC.cs:66696-66704`); only the ribbon slimes read it.
+    /// `NPC.cs:67560-67575`); only the ribbon slimes read it.
     pub ai_action: i32,
     /// `NPC.localAI[2]` — the cultist pose selector (0/1/2 the idle
     /// poses, 10/11/12 the attack poses, 13 the ritual;
-    /// `NPC.cs:64616-64644`'s AI_084 writes); only 440 reads it.
+    /// `NPC.cs:65426-65454`'s AI_084 writes); only 440 reads it.
     pub local_ai2: f32,
 }
 
@@ -245,31 +245,31 @@ impl Default for FrameInput {
     }
 }
 
-/// `NPC.FindFrame` (`NPC.cs:66684`) for the extra-wave-7 kinds — one
+/// `NPC.FindFrame` (`NPC.cs:67548`) for the extra-wave-7 kinds — one
 /// tick.
 pub fn find_frame_extra7(kind: FindFrameExtra7Kind, s: &mut FrameState, i: &FrameInput) {
     match kind {
-        // `case 316` in the floater group (`NPC.cs:74823-74884`,
+        // `case 316` in the floater group (`NPC.cs:75772-75834`,
         // shared with 48/49/51/60/82/93/137/182/210/211/253/634/662/
         // 664 — wave-B's Wraith 82 and extra-4's Reaper 253 are the
         // same machine, keep-one at the merge): the vx-sign flip
         // (0 leaves it), the `vx * 0.1` tilt, the 6-tick strip over
         // the FULL 4 rows — 316 is not in the `num292--` list
-        // (49/51/60/634, `:74867-74870`), not the type-48
+        // (49/51/60/634, `:75817-75820`), not the type-48
         // `num291 = 5` override, not the 210/211 double-increment.
         // The group's dust spawns are types 60/634's (the header's
-        // skip — the only `Main.rand` draw `:74844` is 634-gated).
+        // skip — the only `Main.rand` draw `:75793` is 634-gated).
         FindFrameExtra7Kind::Ghost => {
-            // `:74850-74857`.
+            // `:75800-75807`.
             if i.vx > 0.0 {
                 s.sprite_dir = 1;
             }
             if i.vx < 0.0 {
                 s.sprite_dir = -1;
             }
-            // `:74858`.
+            // `:75808`.
             s.rotation = i.vx * 0.1;
-            // `:74864-74883` — num291 = 6, num292 = the full count.
+            // `:75814-75833` — num291 = 6, num292 = the full count.
             s.counter += 1.0;
             if s.counter >= 6.0 {
                 s.row += 1;
@@ -279,10 +279,10 @@ pub fn find_frame_extra7(kind: FindFrameExtra7Kind, s: &mut FrameState, i: &Fram
                 s.row = 0;
             }
         }
-        // `case 317/318` in the eye group (`NPC.cs:73994-74059`,
+        // `case 317/318` in the eye group (`NPC.cs:74942-75007`,
         // shared with 2/23/121/169/190-194/660 — wave-A's five eye
         // variants are the same machine, keep-one at the merge):
-        // the FIRST aim branch (`:74019-74031` — the type list
+        // the FIRST aim branch (`:74967-74979` — the type list
         // carries 317/318): `spriteDirection` mirrors the flight
         // sign and `rotation = atan2(vy, vx)`, `+ 3.14f` (the
         // literal, not PI) when moving left; both freeze while
@@ -291,7 +291,7 @@ pub fn find_frame_extra7(kind: FindFrameExtra7Kind, s: &mut FrameState, i: &Fram
         // `localAI[0]` latch and the SECOND flip branch are other
         // kinds' (the header's skips).
         FindFrameExtra7Kind::DemonEyeOwl | FindFrameExtra7Kind::DemonEyeSpaceship => {
-            // `:74019-74031`.
+            // `:74967-74979`.
             if i.vx > 0.0 {
                 s.sprite_dir = 1;
                 s.rotation = i.vy.atan2(i.vx);
@@ -301,7 +301,7 @@ pub fn find_frame_extra7(kind: FindFrameExtra7Kind, s: &mut FrameState, i: &Fram
                 // The original adds the literal `3.14f`, not PI.
                 s.rotation = i.vy.atan2(i.vx) + 3.14;
             }
-            // `:74044-74058`.
+            // `:74992-75006`.
             s.counter += 1.0;
             if s.counter >= 8.0 {
                 s.row += 1;
@@ -312,15 +312,15 @@ pub fn find_frame_extra7(kind: FindFrameExtra7Kind, s: &mut FrameState, i: &Fram
             }
         }
         // `case 322/323/324` in the humanoid-group case list
-        // (`NPC.cs:68599-68601`) → the shared fighter walk
-        // (`NPC.cs:68647-69655`) via the wave-B keep-one helper (the
+        // (`NPC.cs:69478-69480`) → the shared fighter walk
+        // (`NPC.cs:69526-70500`) via the wave-B keep-one helper (the
         // extra-3 SnowFlinx/Nymph/Lihzahrd delegate precedent, the
         // pub(crate) lift). None is `isLikeATownNPC`
-        // (`NPC.cs:6856-6866` — only 453 + the town flag; the three
-        // SetDefaults arms `:13075-13114` set aiStyle 3, no
+        // (`NPC.cs:6887-6897` — only 453 + the town flag; the three
+        // SetDefaults arms `:13115-13154` set aiStyle 3, no
         // townNPC), so `num57` = 0 and the walk wraps at the FULL
         // `npcFrameCount`; none is a town slime, so `num108` = 6 and
-        // `num109` = row 2. The airborne pin list (`:69647`) carries
+        // `num109` = row 2. The airborne pin list (`:70562`) carries
         // NONE of 322/323/324 (the group's row 1 stands); none is
         // the 140/489 idle-row-1 pair. The 323 astronaut is the ONE
         // 15-row sheet of the trio (322/324 walk to row 15 before
@@ -354,21 +354,21 @@ pub fn find_frame_extra7(kind: FindFrameExtra7Kind, s: &mut FrameState, i: &Fram
             s.rotation = bs.rotation;
         }
         // `case 333/334/335/336` in the slime strip group
-        // (`NPC.cs:70801-70846`, shared with 1/16/59/71/81/138/147/
+        // (`NPC.cs:71716-71761`, shared with 1/16/59/71/81/138/147/
         // 183/184/204/225/302/304/535/537/658/659/667/676 — the
         // port's Slime arm `npc.rs:7772` and wave-A's slime roster
         // are the same machine, keep-one at the merge): the counter
-        // feeds on the `num2` motion class (`NPC.cs:66696-66704`):
+        // feeds on the `num2` motion class (`NPC.cs:67560-67575`):
         // +1 always, +1 more while moving/airborne (num2 > 0), +1
         // more on the attack class (num2 == 4, aiAction 1); the
         // >= 8 step walks the FULL 2 rows with the >= count wrap.
-        // The 302/304 sprite snap (`:70824-70827`) is the town
+        // The 302/304 sprite snap (`:71739-71742`) is the town
         // slimes', not the ribbons'. No sprite/rotation write.
         FindFrameExtra7Kind::SlimeRibbonWhite
         | FindFrameExtra7Kind::SlimeRibbonYellow
         | FindFrameExtra7Kind::SlimeRibbonGreen
         | FindFrameExtra7Kind::SlimeRibbonRed => {
-            // `:66696-66704` — the num2 class.
+            // `:67560-67575` — the num2 class.
             let num2 = if i.ai_action == 0 {
                 if i.vy < 0.0 {
                     2
@@ -384,7 +384,7 @@ pub fn find_frame_extra7(kind: FindFrameExtra7Kind, s: &mut FrameState, i: &Fram
             } else {
                 0
             };
-            // `:70828-70845`.
+            // `:71743-71760`.
             s.counter += 1.0;
             if num2 > 0 {
                 s.counter += 1.0;
@@ -400,18 +400,18 @@ pub fn find_frame_extra7(kind: FindFrameExtra7Kind, s: &mut FrameState, i: &Fram
                 s.row = 0;
             }
         }
-        // `case 337` in the bunny hop group (`NPC.cs:76851-76904`,
+        // `case 337` in the bunny hop group (`NPC.cs:77803-77856`,
         // shared with 46/47/303/443/464/540/614/646-652 — d44's
         // 46/47 are the same machine, keep-one at the merge): the
         // grounded ±1 flip (0 leaves it), the idle snaps row 0 +
-        // zeroes the counter (`:76876-76881`), the walk accumulates
-        // `|vx| * 1` PLUS 1 (`:76882-76883`), the > 6 step walks the
+        // zeroes the counter (`:77828-77833`), the walk accumulates
+        // `|vx| * 1` PLUS 1 (`:77834-77835`), the > 6 step walks the
         // FULL 7 rows with the >= count wrap to 0
-        // (`:76884-76892`); the air pins row 4 rising / row 6
-        // falling, both zeroing the counter (`:76894-76903`).
+        // (`:77836-77844`); the air pins row 4 rising / row 6
+        // falling, both zeroing the counter (`:77846-77855`).
         FindFrameExtra7Kind::BunnyXmas => {
             if i.vy == 0.0 {
-                // `:76868-76875`.
+                // `:77820-77827`.
                 if i.direction == 1 {
                     s.sprite_dir = 1;
                 }
@@ -419,12 +419,12 @@ pub fn find_frame_extra7(kind: FindFrameExtra7Kind, s: &mut FrameState, i: &Fram
                     s.sprite_dir = -1;
                 }
                 if i.vx == 0.0 {
-                    // `:76876-76881`.
+                    // `:77828-77833`.
                     s.row = 0;
                     s.counter = 0.0;
                     return;
                 }
-                // `:76882-76892`.
+                // `:77834-77844`.
                 s.counter += i.vx.abs();
                 s.counter += 1.0;
                 if s.counter > 6.0 {
@@ -435,16 +435,16 @@ pub fn find_frame_extra7(kind: FindFrameExtra7Kind, s: &mut FrameState, i: &Fram
                     s.row = 0;
                 }
             } else if i.vy < 0.0 {
-                // `:76894-76898`.
+                // `:77846-77850`.
                 s.counter = 0.0;
                 s.row = 4;
             } else {
-                // `:76899-76903`.
+                // `:77851-77855`.
                 s.counter = 0.0;
                 s.row = 6;
             }
         }
-        // `case 437` (`NPC.cs:71987-71996`): the Cultist Tablet's
+        // `case 437` (`NPC.cs:72931-72941`): the Cultist Tablet's
         // 20-tick cycle — counter++ then >= 20 resets to 0 FIRST,
         // the row is `(int)counter % 20 / 5` (four 5-tick bands over
         // the 4 rows). No sprite/rotation write, velocity ignored.
@@ -455,7 +455,7 @@ pub fn find_frame_extra7(kind: FindFrameExtra7Kind, s: &mut FrameState, i: &Fram
             }
             s.row = (s.counter as i32 % 20 / 5) as u32;
         }
-        // `case 438` (`NPC.cs:71998-72015`): the Cultist Devote's
+        // `case 438` (`NPC.cs:72943-72961`): the Cultist Devote's
         // 49-tick mirrored cycle — counter++ (+1 more while
         // `ai[1] == 1`, the ritual chant), >= 49 resets to 0, the
         // band `(int)counter % 49 / 7` runs 0..6 and the >= 4 tail
@@ -475,23 +475,23 @@ pub fn find_frame_extra7(kind: FindFrameExtra7Kind, s: &mut FrameState, i: &Fram
             }
             s.row = band as u32;
         }
-        // `case 439/440` (`NPC.cs:72017-72101`): the cultist pose
+        // `case 439/440` (`NPC.cs:72963-73048`): the cultist pose
         // ladder on `localAI[2]` (the AI_084 pose selector,
-        // `:64616-64644`): 0/1/2 the idle poses (rows 4-6 / 10-12 /
+        // `:65426-65454`): 0/1/2 the idle poses (rows 4-6 / 10-12 /
         // 7-9 while the row is OFF the pose's home row, the >= 15
         // tail snaps the home row 0/1/2), 10/11/12 the attack poses
         // (the SAME bands but the >= 15 tail only zeroes the
         // counter — the row keeps cycling), 13 the ritual (rows
         // 13-15, the >= 15 tail zeroes the counter); any other
         // selector writes NO frame. The counter++ runs AFTER the
-        // switch (`:72100`). The `IsABestiaryIconDummy` branch
-        // (`:72021-72032`) is the display-only skip (the header).
+        // switch (`:73046`). The `IsABestiaryIconDummy` branch
+        // (`:72967-72978`) is the display-only skip (the header).
         // No sprite/rotation write. 439 itself is the port's
         // AncientCultist (the wiring round's keep-one note).
         FindFrameExtra7Kind::CultistBossClone => {
-            // `:72020` — num195 = (int)localAI[2].
+            // `:72966` — num198 = (int)localAI[2].
             let pose = i.local_ai2 as i32;
-            // `:72035-72098` — the pose switch.
+            // `:72981-73044` — the pose switch.
             match pose {
                 0 => {
                     if s.counter >= 15.0 {
@@ -543,28 +543,28 @@ pub fn find_frame_extra7(kind: FindFrameExtra7Kind, s: &mut FrameState, i: &Fram
                 }
                 _ => {}
             }
-            // `:72100`.
+            // `:73046`.
             s.counter += 1.0;
         }
-        // `case 442` in the bird group (`NPC.cs:73628-73652`, shared
+        // `case 442` in the bird group (`NPC.cs:74576-74601`, shared
         // with 74/297/298 — f26c's 297/298 are the same machine,
         // keep-one at the merge): the UNCONDITIONAL direction copy
-        // (0 included, `:73633`), the `vx * 0.1` tilt (`:73634`),
-        // the still-air snap to row 4 + counter zero (`:73635-
-        // 73640` — the 5-row sheet's perch row), the 4-tick strip
-        // over rows 0..count-2 (`num124` = count - 1, `:73641-
-        // 73651` — row 4 is perch-only on the flap).
+        // (0 included, `:74581`), the `vx * 0.1` tilt (`:74582`),
+        // the still-air snap to row 4 + counter zero (`:74583-
+        // 74588` — the 5-row sheet's perch row), the 4-tick strip
+        // over rows 0..count-2 (`num124` = count - 1, `:74589-
+        // 74599` — row 4 is perch-only on the flap).
         FindFrameExtra7Kind::GoldBird => {
-            // `:73633-73634`.
+            // `:74581-74582`.
             s.sprite_dir = i.direction;
             s.rotation = i.vx * 0.1;
             if i.vx == 0.0 && i.vy == 0.0 {
-                // `:73635-73640`.
+                // `:74583-74588`.
                 s.row = 4;
                 s.counter = 0.0;
                 return;
             }
-            // `:73641-73651` — num124 = count - 1.
+            // `:74589-74599` — num124 = count - 1.
             s.counter += 1.0;
             if s.counter >= 4.0 {
                 s.row += 1;
@@ -596,7 +596,7 @@ mod tests {
     }
 
     /// The frame-count table agrees with the port's verbatim
-    /// `NPC_FRAME_COUNT` (`Main.cs:67082` initializer cross-check).
+    /// `NPC_FRAME_COUNT` (`Main.cs:2047` initializer cross-check).
     #[test]
     fn f27s7_frame_counts_match_the_port_table() {
         let table = crate::render::entities::NPC_FRAME_COUNT;
@@ -628,7 +628,7 @@ mod tests {
 
     /// 316 Ghost: the floater 6-tick strip over the FULL 4 rows, the
     /// vx-sign flip (0 holds) and the vx*0.1 tilt
-    /// (`NPC.cs:74850-74883`). Expectation re-derived by mechanical
+    /// (`NPC.cs:75800-75833`). Expectation re-derived by mechanical
     /// replay of the C# order.
     #[test]
     fn f27s7_ghost_flaps_the_full_four_rows() {
@@ -648,7 +648,7 @@ mod tests {
 
     /// 317/318 the costume eyes: the atan2 aim (the literal 3.14f
     /// left-turn offset), the vx == 0 freeze, the 8-tick 2-row strip
-    /// (`NPC.cs:74019-74058`).
+    /// (`NPC.cs:74967-75006`).
     #[test]
     fn f27s7_costume_eyes_aim_and_flap() {
         for k in [FindFrameExtra7Kind::DemonEyeOwl, FindFrameExtra7Kind::DemonEyeSpaceship] {
@@ -671,7 +671,7 @@ mod tests {
     /// 322/323/324 the costume skeletons: the wave-B fighter walk —
     /// the |vx|*2+1 accumulator, the > 6 step, the lift-to-2 and the
     /// wrap-to-2 at the FULL count; the 323 astronaut's 15-row sheet
-    /// wraps one row earlier (`NPC.cs:69521-69585`).
+    /// wraps one row earlier (`NPC.cs:70467-70499`).
     #[test]
     fn f27s7_costume_skeletons_walk_the_fighter_bands() {
         for k in [
@@ -703,7 +703,7 @@ mod tests {
 
     /// 333-336 the ribbon slimes: the num2-fed 8-tick strip over the
     /// 2 rows — idle 8 ticks a step, moving 4, attacking ~3
-    /// (`NPC.cs:70828-70845` + `:66696-66704`).
+    /// (`NPC.cs:71743-71760` + `:67560-67575`).
     #[test]
     fn f27s7_ribbon_slimes_feed_on_the_motion_class() {
         for k in [
@@ -729,7 +729,7 @@ mod tests {
 
     /// 337 BunnyXmas: the |vx|+1 accumulator with the > 6 step over
     /// the FULL 7 rows, the idle row-0 snap, the air rows 4/6 and
-    /// the grounded-only ±1 flip (`NPC.cs:76866-76903`).
+    /// the grounded-only ±1 flip (`NPC.cs:77818-77855`).
     #[test]
     fn f27s7_bunny_hops_the_seven_rows() {
         // vx 2: +3 a tick, steps on ticks 3/6/9...
@@ -750,7 +750,7 @@ mod tests {
 
     /// 437 CultistTablet: the 20-tick 4-band cycle — the >= 20 reset
     /// runs BEFORE the band read, so tick 20 shows row 0
-    /// (`NPC.cs:71989-71995`).
+    /// (`NPC.cs:72933-72939`).
     #[test]
     fn f27s7_tablet_cycles_the_four_bands() {
         let rows = rows_over(FindFrameExtra7Kind::CultistTablet, input(0.0, 0.0), 21);
@@ -761,11 +761,11 @@ mod tests {
     }
 
     /// 438 CultistDevote: the 49-tick mirrored cycle 0/1/2/3/2/1/0,
-    /// the ai[1]==1 chant doubles the tick (`NPC.cs:72000-72014`).
+    /// the ai[1]==1 chant doubles the tick (`NPC.cs:72945-72960`).
     #[test]
     fn f27s7_devote_mirrors_the_seven_bands() {
         let rows = rows_over(FindFrameExtra7Kind::CultistDevote, input(0.0, 0.0), 50);
-        // `NPC.cs:72000-72014`: `++frameCounter`, band
+        // `NPC.cs:72945-72960`: `++frameCounter`, band
         // `(int)counter % 49 / 7` mirrored past 4. Starting at 0, the
         // first band holds ticks 1..6 (counter 1..6); every later band
         // holds 7 ticks, and tick 49's `>= 49` reset + tick 50 both
@@ -788,7 +788,7 @@ mod tests {
     /// bands 4/5/6 then the >= 15 home-row-0 snap; pose 10 keeps
     /// cycling 4/5/6 through the reset; pose 13 rides rows 13-15;
     /// an unknown selector writes no frame but still ticks
-    /// (`NPC.cs:72035-72100`).
+    /// (`NPC.cs:72981-73046`).
     #[test]
     fn f27s7_clone_rides_the_pose_ladder() {
         // Pose 0 from row 4 (off home): bands 4/5/6, then home 0.
@@ -817,7 +817,7 @@ mod tests {
 
     /// 442 GoldBird: the unconditional direction copy (0 included),
     /// the vx*0.1 tilt, the still-air row-4 perch, the 4-tick strip
-    /// over rows 0..3 (row 4 is perch-only) (`NPC.cs:73633-73651`).
+    /// over rows 0..3 (row 4 is perch-only) (`NPC.cs:74581-74599`).
     #[test]
     fn f27s7_gold_bird_flaps_rows_zero_through_three() {
         let rows = rows_over(FindFrameExtra7Kind::GoldBird, input(2.0, -1.0), 17);

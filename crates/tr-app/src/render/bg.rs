@@ -17,6 +17,7 @@
 use super::BgTex;
 use super::sky::SkyAssets;
 use glam::Vec2;
+use std::sync::atomic::{AtomicU32, Ordering};
 use tr_core::lighting::LightMap;
 use tr_core::{TILE_PX, World};
 use tr_render::SpriteRenderer;
@@ -153,7 +154,7 @@ const FOUR_SLICE_OFFSETS: [[f32; 2]; 4] = [[0.0, 0.0], [8.0, 0.0], [0.0, 8.0], [
 /// no `ugBackTransition` (rock only) and no `localShimmerAlpha` (rock only).
 /// The 9-slice arm additionally requires the *centre* tile to be inactive; the
 /// 4-slice arm has no activity gate. `q1`/`q2` are the `gfxQuality` thresholds
-/// (`q1 = 255`, `q2 = 200` for the port's quality 0).
+/// (`q1 = 140`, `q2 = 40` at the default quality 1.0, `Main.cs:54277-54278`).
 fn cave_slice_mode(
     not_retro: bool,
     light: [f32; 3],
@@ -183,6 +184,90 @@ fn cave_slice_mode(
     } else {
         CaveLight::Flat
     }
+}
+
+/// One sprite for one source span, honouring `SamplerState.PointClamp`
+/// (`Main.cs:2774`): a source coordinate past the sheet's right edge repeats
+/// the last column, so an overhanging span is split into the in-sheet part plus
+/// a 1-px column strip stretched over the remainder. The C# never clamps the
+/// source rect (`new Rectangle(16 * k + num4 + 16, ...)`, `Main.cs:54767`;
+/// `16 * k + num6 + num2 + 16`, `:54464`), and the atlas cannot sample outside
+/// the sheet rect without bleeding into the neighbouring page — hence the split
+/// rather than a clamp.
+#[allow(clippy::too_many_arguments)]
+fn push_cave_span(
+    r: &mut SpriteRenderer,
+    wpos: [f32; 2],
+    size: [f32; 2],
+    sheet_w: f32,
+    u0: f32,
+    v0: f32,
+    du: f32,
+    dv: f32,
+    sx: f32,
+    sy: f32,
+    sw: f32,
+    sh: f32,
+    color: [f32; 4],
+) {
+    let frac = |v: f32| (v - sx) / sw;
+    let x0 = sx.max(0.0);
+    let x1 = (sx + sw).min(sheet_w);
+    if x1 > x0 {
+        let (f0, f1) = (frac(x0), frac(x1));
+        r.push_back_sprite(
+            [wpos[0] + size[0] * f0, wpos[1]],
+            [size[0] * (f1 - f0), size[1]],
+            [
+                u0 + du * x0,
+                v0 + dv * sy,
+                u0 + du * x1,
+                v0 + dv * (sy + sh),
+            ],
+            color,
+        );
+    }
+    // The tail past the sheet repeats the LAST source column (`PointClamp`).
+    if sx + sw > sheet_w {
+        let f0 = frac(sheet_w.max(sx));
+        r.push_back_sprite(
+            [wpos[0] + size[0] * f0, wpos[1]],
+            [size[0] * (1.0 - f0), size[1]],
+            [
+                u0 + du * (sheet_w - 1.0),
+                v0 + dv * sy,
+                u0 + du * sheet_w,
+                v0 + dv * (sy + sh),
+            ],
+            color,
+        );
+    }
+}
+
+/// The OLD-style overlay's tint (`Main.cs:55249-55256`, `:54781-54796`):
+/// `Lighting.GetColor` returns a BYTE, the `backgroundColor` 0.9 re-truncates
+/// it, `localShimmerAlpha` truncates it again, and only then does
+/// `ugBackTransition` take its own truncation. The port's `LightMap` is
+/// continuous, so the first two casts are rebuilt here and the
+/// pre-transition byte is handed to [`super::bg_target::ug_crossfade_tint`];
+/// the `+ 0.5` nudge keeps that helper's re-cast from dropping a LSB.
+fn ug_old_sheet_tint(light: [f32; 3], brightness: f32, dim: f32, transition: f32) -> [f32; 4] {
+    let channel = |v: f32| -> u8 {
+        let lit = (v * brightness * 255.0) as u8; // `Lighting.GetColor` byte
+        let shaded = (lit as f32 * 0.9) as u8; // `* backgroundColor` (0.9)
+        (shaded as f32 * dim) as u8 // `* (1 - localShimmerAlpha)`
+    };
+    let byte = |b: u8| (b as f32 + 0.5) / 255.0;
+    super::bg_target::ug_crossfade_tint(
+        [
+            byte(channel(light[0])),
+            byte(channel(light[1])),
+            byte(channel(light[2])),
+            // `Color * (1 - shimmer)` truncates the opaque alpha too.
+            byte((255.0 * dim) as u8),
+        ],
+        transition,
+    )
 }
 
 /// One 16x16 cell of the underground backdrop, lit by the world tile behind it.
@@ -223,9 +308,11 @@ fn push_cave_cell(
     // the (ramped) `GlobalBrightness` and `backgroundColor` (0.9). The flat path multiplies
     // every channel by 0.9, while the J5-11 corner path multiplies only the bottom corners
     // (`Main.cs:53464-53465`); `cave_cell_vertex_colors` owns that split.
+    // `(int)((num3 + screenPosition.X) / 16f)` truncates toward zero (C#), so a
+    // sample in (-16, 0) maps to tile 0, not -1.
     let sp = camera - screen * 0.5;
-    let wx = ((sample[0] + sp.x) / TILE_PX).floor() as i32;
-    let wy = ((sample[1] + sp.y) / TILE_PX).floor() as i32;
+    let wx = ((sample[0] + sp.x) / TILE_PX) as i32;
+    let wy = ((sample[1] + sp.y) / TILE_PX) as i32;
     let c = light.get(wx, wy);
     let du = (tex.uv[2] - tex.uv[0]) / tex.w;
     let dv = (tex.uv[3] - tex.uv[1]) / tex.h;
@@ -235,31 +322,42 @@ fn push_cave_cell(
         camera.y + (pos[1] - screen.y * 0.5) / zoom,
     ];
     let size = [16.0 / zoom, 16.0 / zoom];
-    let uv = [
-        tex.uv[0] + du * sx,
-        tex.uv[1] + dv * sy,
-        tex.uv[0] + du * (sx + 16.0),
-        tex.uv[1] + dv * (sy + 16.0),
-    ];
     match light_mode {
         CaveLight::Flat => {
             // `color *= 1f - localShimmerAlpha` (`Main.cs:53322-25`).
             let a = 1.0 - shimmer;
-            r.push_back_sprite(
+            push_cave_span(
+                r,
                 wpos,
                 size,
-                uv,
+                tex.w,
+                tex.uv[0],
+                tex.uv[1],
+                du,
+                dv,
+                sx,
+                sy,
+                16.0,
+                16.0,
                 [c[0] * k * a, c[1] * k * a, c[2] * k * a, a],
             );
         }
         CaveLight::Corners => {
             // `Main.cs:53463-53465`: four `GetCornerColors` vertex colours on
-            // the cell quad, bottom corners ×`backgroundColor` 0.9.
+            // the cell quad, bottom corners ×`backgroundColor` 0.9. The dirt
+            // pass always stays inside the sheet (`num = backgroundWidth - 32`),
+            // so the corners quad keeps the clamped source rect (no split).
             let corners = light.corner4(wx, wy);
+            let csx = sx.clamp(0.0, tex.w - 16.0);
             r.push_back_sprite_corners(
                 wpos,
                 size,
-                uv,
+                [
+                    tex.uv[0] + du * csx,
+                    tex.uv[1] + dv * sy,
+                    tex.uv[0] + du * (csx + 16.0),
+                    tex.uv[1] + dv * (sy + 16.0),
+                ],
                 cave_cell_vertex_colors(corners, bg_brightness),
             );
         }
@@ -277,7 +375,8 @@ fn push_cave_cell(
                     .is_some_and(|t| t.active());
                 let tint = if neighbor_active { c } else { *slice };
                 push_cave_sub_quad(
-                    r, camera, zoom, screen, tex, sx, sy, pos, ox, oy, w, h, du, dv, tint, k,
+                    r, camera, zoom, screen, tex, sx, sy, pos, ox, oy, w, h, du, dv, tint,
+                    bg_brightness,
                 );
             }
             // The slice arms are gated on `ugBackTransition == 0`, so there is
@@ -291,7 +390,8 @@ fn push_cave_cell(
             for (n, slice) in slices.iter().enumerate() {
                 let [ox, oy] = FOUR_SLICE_OFFSETS[n];
                 push_cave_sub_quad(
-                    r, camera, zoom, screen, tex, sx, sy, pos, ox, oy, 8.0, 8.0, du, dv, *slice, k,
+                    r, camera, zoom, screen, tex, sx, sy, pos, ox, oy, 8.0, 8.0, du, dv, *slice,
+                    bg_brightness,
                 );
             }
             return;
@@ -300,8 +400,10 @@ fn push_cave_cell(
     // `Main.cs:53075-53082`: the OLD style's sheet draws over the new one while
     // `ugBackTransition > 0`, every channel (incl. alpha) byte-truncated by the
     // transition. The tint is the same lit colour the base cell just drew
-    // (`color7 = color6` AFTER the 0.9 multiply), so the port folds it through
-    // the landed `bg_target::ug_crossfade_tint`. The row pitch is the OLD
+    // (`color7 = color6` AFTER the 0.9 multiply and the `1 - localShimmerAlpha`
+    // dim at `:54786`), so the port rebuilds the two earlier byte casts in
+    // `ug_old_sheet_tint` and lets it hand the last one to
+    // `bg_target::ug_crossfade_tint`. The row pitch is the OLD
     // sheet's (`backgroundHeight[oldBackTexture[slot]] * j`); the source rect,
     // jitter and sample point stay the NEW pass's.
     if fade.transition > 0.0 && let Some(old) = fade.sheet {
@@ -309,17 +411,23 @@ fn push_cave_cell(
         if pos_y < screen.y && pos_y + 16.0 > 0.0 {
             let ou = (old.uv[2] - old.uv[0]) / old.w;
             let ov = (old.uv[3] - old.uv[1]) / old.h;
-            let osx = cave_cell_sx(old, sx);
-            r.push_back_sprite(
+            // `color *= 1f - localShimmerAlpha` (`Main.cs:54786`) dims the lit
+            // colour BEFORE the old-sheet overlay derives from it.
+            let a = 1.0 - shimmer;
+            push_cave_span(
+                r,
                 [wpos[0], camera.y + (pos_y - screen.y * 0.5) / zoom],
                 size,
-                [
-                    old.uv[0] + ou * osx,
-                    old.uv[1] + ov * sy,
-                    old.uv[0] + ou * (osx + 16.0),
-                    old.uv[1] + ov * (sy + 16.0),
-                ],
-                super::bg_target::ug_crossfade_tint([c[0] * k, c[1] * k, c[2] * k, 1.0], fade.transition),
+                old.w,
+                old.uv[0],
+                old.uv[1],
+                ou,
+                ov,
+                sx,
+                sy,
+                16.0,
+                16.0,
+                ug_old_sheet_tint(c, bg_brightness, a, fade.transition),
             );
         }
     }
@@ -345,29 +453,40 @@ fn push_cave_sub_quad(
     du: f32,
     dv: f32,
     tint: [f32; 3],
-    k: f32,
+    // `Lighting.GlobalBrightness` folded into `Lighting.GetColor` — NOT the
+    // `backgroundColor * GlobalBrightness` product: the C# truncates the
+    // `GetColor` byte first, then re-truncates after the 0.9 (`Main.cs:54458`).
+    bg_brightness: f32,
 ) {
     let wpos = [
         camera.x + (pos[0] + ox - screen.x * 0.5) / zoom,
         camera.y + (pos[1] + oy - screen.y * 0.5) / zoom,
     ];
     let size = [w / zoom, h / zoom];
-    let uv = [
-        tex.uv[0] + du * (sx + ox),
-        tex.uv[1] + dv * (sy + oy),
-        tex.uv[0] + du * (sx + ox + w),
-        tex.uv[1] + dv * (sy + oy + h),
-    ];
-    r.push_back_sprite(
+    // `Main.cs:54458-54463` / `:54745`: the C# averages the `Lighting.GetColor`
+    // BYTES (`(byte)((color.R + color3.R) / 2)`, `GlobalBrightness` and its
+    // truncation already folded in), then re-truncates after the `backgroundColor`
+    // 0.9 (`(byte)((float)(int)color2.R * x)`, `x = backgroundColor.X`).
+    // `LightMap::slice9` / `quad4` average raw floats, so the `GetColor` byte is
+    // rebuilt here before the 0.9 truncation.
+    let byte = |v: f32| {
+        let lit = (v.clamp(0.0, 1.0) * bg_brightness * 255.0) as u8; // `GetColor`
+        ((lit as f32 * 0.9) as u8) as f32 / 255.0 // `* backgroundColor.X`
+    };
+    push_cave_span(
+        r,
         wpos,
         size,
-        uv,
-        [
-            (tint[0] * k).min(1.0),
-            (tint[1] * k).min(1.0),
-            (tint[2] * k).min(1.0),
-            1.0,
-        ],
+        tex.w,
+        tex.uv[0],
+        tex.uv[1],
+        du,
+        dv,
+        sx + ox,
+        sy + oy,
+        w,
+        h,
+        [byte(tint[0]), byte(tint[1]), byte(tint[2]), 1.0],
     );
 }
 
@@ -450,8 +569,10 @@ fn underground_bg_layout(
 
 /// `Main.offScreenRange` (`Main.cs:58175`): the underground passes render into a
 /// target padded by this on every side (`WorldSceneLayerTarget.cs:49-57`) and draw
-/// everything `+drawOffset` into it. The port renders the unpadded viewport, so the
-/// pad cancels out of the draw positions; it survives only in the visibility padding
+/// everything `+drawOffset` into it. The port renders the unpadded viewport, so
+/// `pass_prologue` subtracts the pad from the tiling phase (the target's
+/// `-offScreenRange` composite offset) and grows `bgLoops` by
+/// `2 * offScreenRange / block_w`; the pad also survives in the visibility padding
 /// of the dirt sheet (`Main.cs:53411`).
 const OFF_SCREEN_RANGE: f32 = 192.0;
 
@@ -471,7 +592,8 @@ struct BgPassState {
 /// half-tile source jitter): phase the 128 px tiling block against the screen's
 /// left edge under `caveParallax`
 /// (`bgStartX = (int)(-IEEERemainder(screenPosition.X * bgParallax + block, block)
-/// - block / 2)`, `Main.cs:53420-53421` and its per-pass twins), then derive the
+/// - block / 2 - drawOffset.X)`, `Main.cs:54329-54330` and its per-pass twins),
+/// then derive the
 /// `num2`/`num4` source-rect jitter with the `-8 -> 8` snap (`Main.cs:53422-53429`,
 /// `:53134-53140`, `:52887-52891`). Shared so the five passes cannot drift apart;
 /// a plain struct, no indirection in the hot path.
@@ -483,10 +605,20 @@ struct PassPrologue {
 }
 
 fn pass_prologue(screen: Vec2, screen_pos: Vec2, block_w: f32, cave_parallax: f32) -> PassPrologue {
+    // `bgStartX = (int)(-IEEERemainder(...) - block/2) - (int)drawOffset.X`
+    // (`Main.cs:54329`, `:54578`, `:54817`, `:54879`, `:55116`, `:55163`,
+    // `:55202`): every underground pass phases the tiling against the PADDED
+    // target. The target is composited at `-offScreenRange`
+    // (`Graphics/WorldSceneLayerTarget.cs:57`), so the visible phase is
+    // `bgStartX + offScreenRange` — i.e. the port, drawing unpadded visible
+    // coordinates, must subtract the pad from the remainder.
     let start_x = (0.0
         - ieee_remainder(block_w + screen_pos.x * cave_parallax, block_w)
-        - block_w * 0.5) as i32 as f32;
-    let loops = (screen.x / block_w) as i32 + 2;
+        - block_w * 0.5
+        - OFF_SCREEN_RANGE) as i32 as f32;
+    // `bgLoops = (screenWidth + (int)drawOffset.X * 2) / num + 2` (`:54330` etc):
+    // the extra 2*offScreenRange of width covers the west-shifted start.
+    let loops = ((screen.x + 2.0 * OFF_SCREEN_RANGE) / block_w) as i32 + 2;
     let mut jitter = round_half_even(-ieee_remainder(start_x + screen_pos.x, 16.0));
     if jitter as i32 == -8 {
         jitter = 8.0;
@@ -505,9 +637,12 @@ fn pass_prologue(screen: Vec2, screen_pos: Vec2, block_w: f32, cave_parallax: f3
 /// World's rolled/persisted cave arrays + the frame's `SceneMetrics` and the
 /// picked style feeds `bg_styles::background_style_sheets` (the full 22-case
 /// table). The per-biome SHEETS are still atlas-blocked (d35 research/113
-/// §8.4 per-world bg pages), so `back_texture` resolves only the classic-set
-/// ids and a non-classic pick gracefully degrades (missing sheet → pass
-/// skipped, never a wrong sheet). `hellBackStyle` (a per-world roll,
+/// §8.4 per-world bg pages), so `back_texture` maps a non-classic id to its
+/// classic ROLE analogue (`interim_background_role`): the pass still draws the
+/// classic dirt/rock/transition sheet instead of skipping the whole backdrop on
+/// every normal world (the CRIT a17-bg-03-1). Loading the real
+/// `Background_<id>` pages into `SkyAssets` replaces the fallback later.
+/// `hellBackStyle` (a per-world roll,
 /// `WorldGen.cs:8247`) still selects the animated magma sheets
 /// (`Main.cs:54000-54008`) — those three ARE loaded.
 fn draw_background_update_background_styles(
@@ -524,6 +659,30 @@ fn draw_background_update_background_styles(
     back.map(|id| id as usize)
 }
 
+/// Interim fallback for the atlas-blocked per-biome background pages: the ROLE
+/// slot (`0` surface transition, `1` dirt, `2` band, `3` rock, `4` magma
+/// transition) of every sheet id `bg_styles::background_style_sheets` emits.
+/// Built from the full 22-case table (`Main.cs:53814-53992`); returns `None`
+/// for the classic ids (handled directly) and the loaded hell sheets.
+fn interim_background_role(id: usize) -> Option<usize> {
+    Some(match id {
+        // Slot 0 — surface transition (`Background_1` analogue).
+        40 | 62 | 66 | 70 | 73 | 77 | 83 | 121 | 146 | 153 | 160 | 162 | 164 | 290 | 292 | 294
+        | 296 => 0,
+        // Slot 1 — dirt (`Background_2` analogue).
+        33 | 63 | 67 | 71 | 74 | 78 | 81 | 84 | 87 | 118 | 120 | 122 | 147 | 154 | 165 | 291
+        | 293 | 295 | 297 => 1,
+        // Slot 2 — rock band (`Background_4` analogue).
+        34 | 64 | 68 | 75 | 79 | 85 | 88 | 123 | 148 | 155 | 161 | 163 | 166 => 2,
+        // Slot 3 — rock (`Background_3` analogue), incl. the evil/deep variants.
+        32 | 65 | 69 | 72 | 76 | 80 | 82 | 86 | 89 | 117 | 119 | 124 | 149 | 156 | 167
+        | 188..=206 => 3,
+        // Slot 4 — magma transition (`Background_6` analogue).
+        128..=145 | 150..=152 | 157..=159 => 4,
+        _ => return None,
+    })
+}
+
 /// `_drawBackground_backTexture` id → the port's decoded sheet (`LoadBackground`,
 /// `Main.cs:59039`, fills `backgroundWidth`/`backgroundHeight` from the texture).
 fn back_texture(sky: &SkyAssets, id: usize) -> Option<&BgTex> {
@@ -535,7 +694,13 @@ fn back_texture(sky: &SkyAssets, id: usize) -> Option<&BgTex> {
         6 => sky.magma_transition.as_ref(),
         125..=127 => sky.magma[id - 125].as_ref(),
         185..=187 => sky.hell_bottom[id - 185].as_ref(),
-        _ => None,
+        _ => match interim_background_role(id)? {
+            0 => sky.underground_transition.as_ref(),
+            2 => sky.rock_band.as_ref(),
+            3 => sky.rock.as_ref(),
+            4 => sky.magma_transition.as_ref(),
+            _ => sky.underground.as_ref(),
+        },
     }
 }
 
@@ -648,27 +813,37 @@ fn magma_cell_skipped(
         || (!wall_light && cave_parallax == 0.0)
 }
 
-/// `Main.magmaBGFrame` (`Main.cs:62218-62224`): the counter ticks once per update
-/// (60/s) and the frame advances every 8 ticks, wrapping at 3.
-fn magma_bg_frame(anim_time: f32) -> usize {
-    ((anim_time * 60.0) / 8.0) as usize % 3
+/// `Main.magmaBGFrameCounter` (`Main.cs:63923-63931`): the C# `DoDraw` bumps
+/// this static once per RENDERED frame (not once per 60 Hz tick), flips
+/// `magmaBGFrame` every 8 draws and wraps it at 3. The port keeps the same
+/// module-static seat: `draw_background` is the single `DrawBackground` entry
+/// of a frame on every render path (`render/sky.rs`, `app/layer_targets.rs`,
+/// `app/capture_render.rs`), so it ticks the counter once per call, including
+/// the shimmer/backgrounds-off early returns — exactly like `DoDraw`.
+static MAGMA_BG_FRAME_COUNTER: AtomicU32 = AtomicU32::new(0);
+
+/// `Main.magmaBGFrame` for the `draws`-th draw (1-based): `DoDraw` increments
+/// the counter, then `if (magmaBGFrameCounter >= 8) { = 0; magmaBGFrame++; if
+/// (magmaBGFrame >= 3) = 0; }` (`Main.cs:63923-63931`) — one frame advance
+/// every 8 draws, wrapping at 3, i.e. `(draws / 8) % 3`. Pure so the cadence is
+/// pinned without touching the static.
+fn magma_bg_frame(draws: u32) -> usize {
+    ((draws / 8) % 3) as usize
 }
 
-/// XNA samples the source rectangle with `SamplerState.PointClamp`
-/// (`Main.DefaultSamplerState`, `Main.cs:2774`), so a source column past the sheet
-/// edge smears the last column. The quad-UV pipeline cannot smear per pixel; clamping
-/// the cell's source offset keeps it inside the sheet (and inside the atlas).
-fn cave_cell_sx(tex: &BgTex, sx: f32) -> f32 {
-    sx.clamp(0.0, tex.w - 16.0)
+/// One `DoDraw` tick of [`MAGMA_BG_FRAME_COUNTER`] (see [`magma_bg_frame`]).
+fn next_magma_bg_frame() -> usize {
+    magma_bg_frame(MAGMA_BG_FRAME_COUNTER.fetch_add(1, Ordering::Relaxed).wrapping_add(1))
 }
 
-/// `Lighting.GlobalBrightness` inside the background pass (`Main.cs:52820-52821` with
-/// `Lighting.cs:92`'s per-frame reset to 1.2): the light map stores the unscaled engine
-/// value (tiles re-apply `1.2` through `LightStyle::shade`), so the backdrop folds the
-/// ramp in itself: `1.2 - 0.2*num3`, `num3 = clamp((screenTop - worldSurface*16)/300)`.
-fn background_brightness(screen_top: f32, world_surface: f64) -> f32 {
+/// `Lighting.GlobalBrightness` inside the background pass (`Main.cs:54282` with
+/// `Lighting.cs:109-116`'s per-frame reset to 1.2, or 1.0 while the player is
+/// blinded): `G*(1-num3) + 1*num3`, `num3 = clamp((screenTop - worldSurface*16)/300)`.
+/// With `global_brightness = 1.2` that is `1.2 - 0.2*num3`; with the blind field
+/// `1.0` the pass is a flat 1.0 everywhere.
+fn background_brightness(screen_top: f32, world_surface: f64, global_brightness: f32) -> f32 {
     let num3 = ((screen_top - world_surface as f32 * TILE_PX) / 300.0).clamp(0.0, 1.0);
-    1.2 - 0.2 * num3
+    global_brightness * (1.0 - num3) + num3
 }
 
 /// `Main.cs:52812-52813`: `magmaLayer` — the span below the surface, truncated to
@@ -698,7 +873,11 @@ pub(crate) fn draw_background(
     // `Main.caveParallax = 1f - (float)Main.bgScroll / 500f` (`Main.cs:50383`,
     // `:51643`), fed by the "Parallax" slider.
     cave_parallax: f32,
-    anim_time: f32,
+    // `Main`'s 60 Hz clock. The magma frame no longer derives from it: the C#
+    // advances `magmaBGFrameCounter` once per `DoDraw` (`Main.cs:63923-63931`),
+    // which the port keeps in [`MAGMA_BG_FRAME_COUNTER`]; the argument stays
+    // for the (cross-file) call sites.
+    _anim_time: f32,
     // `Main.hellBlackBoxBottom` (`Main.cs:2463`): carried across frames — the black
     // box consumes the value the previous frame's magma pass produced.
     hell_black_box_bottom: &mut f32,
@@ -716,18 +895,30 @@ pub(crate) fn draw_background(
     // the cross-fade and dims every FLAT cave arm by `1 - alpha`.
     shimmer_alpha: f32,
     // `Main.BackgroundEnabled` (`Main.cs:52806-52810`): the settings' "Backgrounds"
-    // toggle must skip the whole cave backdrop too. The C# first calls
-    // `OldDrawBackground` (`Main.cs:54097`, the legacy underground backdrop);
-    // that renderer is NOT ported, so this returns nothing instead.
+    // toggle skips the textured cave backdrop; the C# then calls
+    // `OldDrawBackground` (`Main.cs:54097`), the pre-1.4 legacy renderer
+    // (`Main.cs:55582-56635`, ~1050 lines of its own slice/light maths). That
+    // renderer is NOT ported, so the arm returns nothing — a documented
+    // deviation, not a silent skip.
     background_enabled: bool,
+    // `Lighting.GlobalBrightness` (`Lighting.cs:109-116`, `Main.cs:54282`):
+    // 1.2, or 1.0 while `Main.player[myPlayer].blind`. The base the
+    // `background_brightness` ramp blends toward 1.0 (a17-bg-02-1/-08-1).
+    global_brightness: f32,
 ) {
+    // `Main.DoDraw` ticks `magmaBGFrameCounter` once per rendered frame before
+    // any background gate (`Main.cs:63923-63931`), so the tick precedes the
+    // shimmer/enabled early returns below.
+    let frame = next_magma_bg_frame();
     // `Main.cs:52800-52805`: full shimmer skips the pass and zeroes the fade.
     if shimmer_alpha == 1.0 {
         ug_back.transition = 0.0;
         return;
     }
     if !background_enabled {
-        return; // `Main.cs:52806-52810` (`OldDrawBackground` is not ported)
+        // `Main.cs:52806-52810`: `OldDrawBackground()` (unported, see the
+        // parameter doc) — the arm paints nothing.
+        return;
     }
     // `Main.backgroundHeight[2]` / the rock-transition snap keep reading the
     // DIRT sheet's dims even for non-classic styles (the C# loads
@@ -743,16 +934,21 @@ pub(crate) fn draw_background(
     // `push_cave_cell` maps those screen px 1:1 with a fixed 16 px cell.
     let layout = underground_bg_layout(world, camera, zoom, screen);
     let screen_pos = layout.screen_pos;
-    // `Main.cs:52820-52821`: the whole pass runs with
-    // `Lighting.GlobalBrightness = 1.2*(1-num3) + num3`, where
-    // `num3 = clamp((screenPosition.Y - worldSurface*16)/300, 0, 1)` (`Lighting.cs:92`
-    // resets GlobalBrightness to 1.2 every frame). See `background_brightness`.
-    let bg_brightness = background_brightness(screen_pos.y, world.world_surface);
+    // `Main.cs:54280-54282`: the whole pass starts from
+    // `Lighting.GlobalBrightness` (1.2, or 1.0 while `player[myPlayer].blind`,
+    // `Lighting.cs:109-116`) blended toward 1.0 by
+    // `num3 = clamp((screenPosition.Y - worldSurface*16)/300, 0, 1)`. The
+    // caller threads the live field (a17-bg-02-1/-08-1).
+    let bg_brightness = background_brightness(screen_pos.y, world.world_surface, global_brightness);
     // `Main.cs:52812-52813`: `magmaLayer` — see `magma_layer_of`.
     let magma_layer = magma_layer_of(world);
-    // `Main.cs:52814-52815` with `Main.gfxQuality = 0` (the port has no quality
-    // auto-scaler): the thresholds only gate the collapsed 9/4-slice branches.
-    let (q1, q2) = (255, 200);
+    // `Main.cs:54277-54278`: the rock/magma smoothing thresholds
+    // `q = (int)(255*(1-gfxQuality) + 140*gfxQuality)`,
+    // `q2 = (int)(200*(1-gfxQuality) + 40*gfxQuality)`. The port has no quality
+    // auto-scaler; `Main.gfxQuality` defaults to 1.0 (→ 140 / 40).
+    let gfx_quality = 1.0f32;
+    let q1 = (255.0 * (1.0 - gfx_quality) + 140.0 * gfx_quality) as i32;
+    let q2 = (200.0 * (1.0 - gfx_quality) + 40.0 * gfx_quality) as i32;
     // `Main.cs:52816-52818`: `drawToScreen` is false, so `drawOffset = offScreenRange`;
     // `backgroundColor` is a flat 0.9 multiplier, folded into `push_cave_cell`.
     let draw_offset = Vec2::new(OFF_SCREEN_RANGE, OFF_SCREEN_RANGE);
@@ -767,8 +963,9 @@ pub(crate) fn draw_background(
     // (`_drawBackground_oldBackTexture`) are WIRED too — the old-style table
     // resolves below and every pass draws its overlay while `transition > 0`.
     // The per-biome sheets are atlas-blocked (d35 research/113 §8.4), so a
-    // non-classic old slot resolves `None` and its overlay skips (graceful
-    // degradation — never a wrong sheet); the classic↔classic fades draw today.
+    // non-classic pick resolves to its classic ROLE analogue
+    // (`interim_background_role`) — the pass draws the classic sheet instead of
+    // skipping the whole backdrop; the classic↔classic fades draw today.
     let picked = super::bg_styles::pick_underground_background_style(
         &super::bg_styles::bg_style_pick_input(
             world,
@@ -791,14 +988,13 @@ pub(crate) fn draw_background(
     };
     // W4-g72 final: the dirt pass draws `back[1]` (the picked style's dirt
     // sheet), not the pinned `Background_2`. The per-biome sheets are
-    // atlas-blocked (d35 research/113 §8.4), so `back_texture` resolves only
-    // the classic id 2 today; a non-classic pick skips the dirt cells
-    // (graceful degradation — never the WRONG biome's sheet). The dims
+    // atlas-blocked (d35 research/113 §8.4), so `back_texture` maps a
+    // non-classic pick to its classic dirt ROLE analogue
+    // (`interim_background_role`) — the dirt cells still draw. The dims
     // (`dirt.h` for the rock snap / row pitch) keep reading `Background_2`
     // like the C#'s `backgroundHeight[2]`.
     let dirt_sheet = back_texture(sky, back[1]);
     let rock_transition_point = get_rock_transition_point(world, dirt.h);
-    let frame = magma_bg_frame(anim_time);
 
     // `Main.cs:52844-52849`: transition → dirt → black box → rock → magma, in order —
     // the box paints first so the light-gated rock/magma cells draw over it.
@@ -982,14 +1178,10 @@ fn draw_background_surface_transition_background(
         for j in 0..(num as i32 / 16) {
             let cell_x = start_x + num * i as f32 + 16.0 * j as f32;
             let sp = screen_pos;
-            let wx = ((cell_x + 8.0 + sp.x) / TILE_PX).floor() as i32;
-            let wy = ((surface_screen + sp.y) / TILE_PX).floor() as i32;
+            let wx = ((cell_x + 8.0 + sp.x) / TILE_PX) as i32;
+            let wy = ((surface_screen + sp.y) / TILE_PX) as i32;
             let c = light.get(wx, wy);
-            let k = bg_brightness * 0.9;
-            let color = super::bg_target::ug_crossfade_tint(
-                [c[0] * k, c[1] * k, c[2] * k, 1.0],
-                old.transition,
-            );
+            let color = ug_old_sheet_tint(c, bg_brightness, 1.0, old.transition);
             let du = (old_tex.uv[2] - old_tex.uv[0]) / old_tex.w;
             let sx = 16.0 * j as f32 + n5 + 16.0;
             push_screen(
@@ -1109,8 +1301,8 @@ fn draw_background_dirt_background(
                             // the light sample (2-arg → fluff 0). The rock and
                             // magma loops gate the same way.
                             let sp = camera - screen * 0.5;
-                            let wx = ((cell_x + 8.0 + sp.x) / TILE_PX).floor() as i32;
-                            let wy = ((cell_y + 8.0 + sp.y) / TILE_PX).floor() as i32;
+                            let wx = ((cell_x + 8.0 + sp.x) / TILE_PX) as i32;
+                            let wy = ((cell_y + 8.0 + sp.y) / TILE_PX) as i32;
                             if !in_world_0(world, wx, wy) {
                                 continue;
                             }
@@ -1196,7 +1388,7 @@ fn draw_background_dirt_background(
                                 let cell_y = start_y + old_tex.h * j as f32 + 16.0 * l as f32;
                                 let du = (old_tex.uv[2] - old_tex.uv[0]) / old_tex.w;
                                 let dv = (old_tex.uv[3] - old_tex.uv[1]) / old_tex.h;
-                                let sx = cave_cell_sx(old_tex, 16.0 * k as f32 + on2 + 16.0);
+                                let sx = 16.0 * k as f32 + on2 + 16.0;
                                 push_screen_corners(
                                     r,
                                     camera,
@@ -1247,7 +1439,7 @@ fn draw_background_dirt_background(
                 zoom,
                 screen,
                 band,
-                cave_cell_sx(band, 16.0 * j as f32 + band_jitter + 16.0),
+                16.0 * j as f32 + band_jitter + 16.0,
                 0.0,
                 [cell_x + band_jitter, band_top],
                 [cell_x + 8.0, band_top],
@@ -1453,7 +1645,7 @@ fn draw_background_draw_rock_layer(
                         zoom,
                         screen,
                         tex,
-                        cave_cell_sx(tex, 16.0 * k as f32 + num4 + 16.0),
+                        16.0 * k as f32 + num4 + 16.0,
                         16.0 * l as f32,
                         [cell_x + num4, cell_y],
                         [sample_x, sample_y],
@@ -1541,7 +1733,7 @@ fn draw_background_draw_magma_transition(
                 zoom,
                 screen,
                 tex,
-                cave_cell_sx(tex, 16.0 * j as f32 + diff + 16.0),
+                16.0 * j as f32 + diff + 16.0,
                 (magma_bg_frame * 16) as f32,
                 [cell_x + diff, state.top_y],
                 [cell_x + 8.0, state.top_y],
@@ -1675,7 +1867,7 @@ fn draw_background_draw_magma_layer(
                         zoom,
                         screen,
                         tex,
-                        cave_cell_sx(tex, 16.0 * k as f32 + num2 + 16.0),
+                        16.0 * k as f32 + num2 + 16.0,
                         16.0 * l as f32 + block_h * magma_bg_frame as f32,
                         [cell_x + num2, cell_y],
                         [sample_x, sample_y],
@@ -1716,7 +1908,7 @@ fn draw_background_draw_magma_layer(
                 zoom,
                 screen,
                 bottom,
-                cave_cell_sx(bottom, 16.0 * j as f32 + num2 + 16.0),
+                16.0 * j as f32 + num2 + 16.0,
                 (magma_bg_frame * 16) as f32,
                 [cell_x + num2, state.top_y],
                 [cell_x + 8.0, state.top_y],
@@ -1872,6 +2064,10 @@ pub(crate) struct FrontLayer {
     /// Per-row `ColorOfSurfaceBackgroundsModified` override (rgb, 0..1); only
     /// the Mushroom chain replaces it (`Main.cs:60001`, `:60065`, `:60127`).
     pub tint: Option<[f32; 3]>,
+    /// Phase/stride against the FLOAT `backgroundWidth * bgScale` instead of
+    /// the int `bgWidthScaled` (`Main.cs:62711-62713` — desert row 0 is the
+    /// one surface row that keeps the float width).
+    pub float_stride: bool,
 }
 
 /// Build one biome's three rows from its `Main.<biome>BG` texture ids.
@@ -1918,8 +2114,39 @@ pub(crate) fn front_layers(
             extra: 0,
             frame_step: background_frame_step(ids[i]),
             tint: None,
+            float_stride: false,
         }
     })
+}
+
+/// The `Main.gameMenu` front-row overrides for one non-forest chain —
+/// `if (gameMenu) { bgTopY = <top> + pushBGTopHack; bgStartX -= <shift>; }`
+/// after `SetBackgroundOffsets` and BEFORE the per-id nudges /
+/// `GetLayerYOffset` (`Main.cs:61726`, `:61898`, `:61896`…). The seven
+/// standard chains use `[320, 400, 480]` / `[0, -80, -120]` (corrupt
+/// `Main.cs:61898/61930/61961`, jungle `:62624/62655/62683`, hallow
+/// `:62474/62502/62533`, snow `:61999/62024/62052`, crimson
+/// `:62808/62833/62878`, mushroom `:61726/61793/61853`); desert uses
+/// `[320, 480, 480]` / `[0, -120, -120]` (`:62716/62740/62767`). The shifts
+/// ACCUMULATE (`bgStartX -= …`), so a later per-id write (`175`: `-1000`,
+/// `:61969`) must add to the menu shift rather than replace it.
+///
+/// The live wiring lives in `crate::render::sky.rs`, which keeps its own
+/// per-chain copy (`menu_front_rows`, plus the inline crimson block): all eight
+/// non-forest chains (corrupt, desert, jungle, GoodEvilDesert, hallow, snow,
+/// crimson, mushroom) now apply these menu tops (`sky.rs:2999-3355`). This
+/// helper stays the tested reference for that table and keeps `allow(dead_code)`.
+#[allow(dead_code)]
+pub(crate) fn apply_game_menu_front_tops(
+    rows: &mut [FrontLayer; 3],
+    hack: f32,
+    tops: [f32; 3],
+    shifts: [f32; 3],
+) {
+    for (i, row) in rows.iter_mut().enumerate() {
+        row.top = tops[i] + hack;
+        row.x_shift += shifts[i];
+    }
 }
 
 /// `Main.DrawSurfaceBG_Forest` (`Main.cs:61273-61519`) for one of the four
@@ -1958,6 +2185,7 @@ pub(crate) fn forest_layers(
         extra: 0,
         frame_step: background_frame_step(ids[i]),
         tint: None,
+        float_stride: false,
     };
     let mut rows = [
         row(0, 1.25, 0.40, 1800.0, 1500.0),
@@ -2126,10 +2354,13 @@ pub(crate) fn mushroom_tint(
     num5: f32,
 ) -> [f32; 3] {
     let v = [rgb[0], rgb[1] + num5 * 0.5, rgb[2] + num5];
+    // `Main.cs:61679`: `num4 = (float)(int)ColorOfSurfaceBackgroundsModified.A / 255f`
+    // — the alpha is the BYTE `(byte)(255 * alpha)`, not the raw float.
+    let a = ((alpha * 255.0) as u8) as f32 / 255.0;
     std::array::from_fn(|i| {
-        let x = (v[i] * 255.0 * mul * alpha).min(255.0) as i32;
+        let x = (v[i] * 255.0 * mul * a).min(255.0) as i32;
         // `ColorOfSurfaceBackgroundsModified` = base * alpha, byte-truncated.
-        let base_byte = (base[i] * alpha * 255.0) as i32;
+        let base_byte = (base[i] * a * 255.0) as i32;
         base_byte.max(x) as f32 / 255.0
     })
 }
@@ -2390,6 +2621,7 @@ pub(crate) fn draw_front_trees(
                 alpha,
                 l.x_shift,
                 l.extra,
+                l.float_stride,
             );
         }
     }
@@ -2454,11 +2686,36 @@ pub(crate) fn draw_bg_layer(
     tint: [f32; 3],
     alpha: f32,
 ) {
+    draw_bg_layer_x(
+        r, camera, zoom, screen, tex, scale, parallax, top, flip, tint, alpha, 0.0,
+    );
+}
+
+/// [`draw_bg_layer`] with the shared `bgStartX` integer shift the C# keeps on
+/// the static. Only `DrawSurfaceBG_BackMountainsStep2`'s front-end arm sets it:
+/// `if (gameMenu) { bgTopY = 230 + pushBGTopHack; bgStartX -= 500; }`
+/// (`Main.cs:61562-61566`), and every Step2 row draws from that `bgStartX`
+/// (`:61413`).
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn draw_bg_layer_x(
+    r: &mut SpriteRenderer,
+    camera: Vec2,
+    zoom: f32,
+    screen: Vec2,
+    tex: &BgTex,
+    scale: f32,
+    parallax: f32,
+    top: f32,
+    flip: bool,
+    tint: [f32; 3],
+    alpha: f32,
+    x_shift: f32,
+) {
     // `ColorOfSurfaceBackgroundsModified = base * alpha` scales rgb as well as
     // a (`Main.cs:59533`, `:59829`); push_screen feeds a premultiplied blend.
     let tint = [tint[0] * alpha, tint[1] * alpha, tint[2] * alpha];
     draw_tiled(
-        r, camera, zoom, screen, tex, scale, parallax, top, flip, tint, alpha, 0.0, 0,
+        r, camera, zoom, screen, tex, scale, parallax, top, flip, tint, alpha, x_shift, 0, false,
     );
 }
 
@@ -2538,6 +2795,10 @@ fn draw_tiled(
     alpha: f32,
     x_shift: f32,
     extra: u8,
+    // `DrawSurfaceBG_Desert` row 0 keeps the FLOAT `num = width * bgScale` for
+    // the phase and the half-stride (`Main.cs:62711-62713`, `:62723`), while
+    // every other row goes through the int `bgWidthScaled`.
+    float_stride: bool,
 ) {
     // Terraria renders backgrounds through `BackgroundViewMatrix`, whose zoom is
     // `ForcedMinimumZoom` (1): the layers keep their screen size at any game zoom,
@@ -2549,8 +2810,9 @@ fn draw_tiled(
     }
     // `Main.bgWidthScaled` is `(int)(width * bgScale)` — an int — while the sprite
     // itself is drawn at the float `bgScale`, so the stride, the phase and the
-    // half-stride offset are all truncated but the quad is not.
-    let stride = sw as i32 as f32;
+    // half-stride offset are all truncated but the quad is not. The desert row 0
+    // is the exception: its stride/phase stay the float width.
+    let stride = if float_stride { sw } else { sw as i32 as f32 };
     let uv = if flip {
         [tex.uv[2], tex.uv[1], tex.uv[0], tex.uv[3]]
     } else {
@@ -2560,9 +2822,9 @@ fn draw_tiled(
     // - bgWidthScaled / 2)`: phase against the screen's left edge, not the camera
     // centre, and half a tile of offset so the tiling is centred on the view.
     // The `(int)` truncates toward zero over the whole sum (C#), and the halving
-    // is integer division on `bgWidthScaled`.
+    // is integer division on `bgWidthScaled`; the desert row halves the float.
     let screen_left = camera.x - screen.x * 0.5;
-    let half = (stride as i32 / 2) as f32;
+    let half = if float_stride { sw * 0.5 } else { (stride as i32 / 2) as f32 };
     let start = (-ieee_remainder(screen_left * parallax, stride) - half) as i32 as f32 + x_shift;
     let mut x = start;
     while x < screen.x {
@@ -2825,13 +3087,19 @@ mod underground_bg_tests {
 
     #[test]
     fn background_brightness_ramps_down_over_300_px() {
-        // `Main.cs:52820-52821` with `Lighting.cs:92`'s reset to 1.2: full brightness
-        // at and above the surface line, 1.0 once the view top is 300 px below it.
+        // `Main.cs:54282` with `Lighting.cs:109-116`'s reset to 1.2: full
+        // brightness at and above the surface line, 1.0 once the view top is
+        // 300 px below it.
         let surface_px = 356.0 * TILE_PX;
-        assert_eq!(background_brightness(surface_px, 356.0), 1.2);
-        assert_eq!(background_brightness(surface_px - 1000.0, 356.0), 1.2);
-        assert!((background_brightness(surface_px + 300.0, 356.0) - 1.0).abs() < 1e-6);
-        assert_eq!(background_brightness(surface_px + 2000.0, 356.0), 1.0);
+        assert_eq!(background_brightness(surface_px, 356.0, 1.2), 1.2);
+        assert_eq!(background_brightness(surface_px - 1000.0, 356.0, 1.2), 1.2);
+        assert!((background_brightness(surface_px + 300.0, 356.0, 1.2) - 1.0).abs() < 1e-6);
+        assert_eq!(background_brightness(surface_px + 2000.0, 356.0, 1.2), 1.0);
+        // Blind (Darkness debuff): `UpdateGlobalBrightness` leaves the field at
+        // 1.0, so the blended backdrop is a flat 1.0 at every depth.
+        for top in [surface_px, surface_px - 1000.0, surface_px + 300.0, surface_px + 2000.0] {
+            assert!((background_brightness(top, 356.0, 1.0) - 1.0).abs() < 1e-6);
+        }
     }
 
     #[test]
@@ -2864,8 +3132,9 @@ mod underground_bg_tests {
     /// the same fields) picks a NON-zero style through the same
     /// `BgStylePickInput` the frame builds, and the sheet table follows the
     /// pick + the ice/jungle/hell variant bytes. The per-biome sheets are
-    /// atlas-blocked, so `back_texture` returns None for them (graceful
-    /// degradation, never a wrong sheet) — the ids themselves are pinned here.
+    /// atlas-blocked, so `back_texture` maps them to their classic ROLE
+    /// analogue (`interim_background_role`) — the ids themselves are pinned
+    /// here.
     #[test]
     fn w4_g72_the_draw_side_reads_the_rolled_cave_arrays() {
         let mut w = world();
@@ -2951,9 +3220,10 @@ mod underground_bg_tests {
 
     /// W4-g72 closeout: the cross-fade overlay wiring — the OLD-style table
     /// resolves through the same `back_texture` gate as the new one, the
-    /// fade carries the OLD sheet's row pitch, and an unresolved (atlas-
-    /// blocked) old slot degrades to a skipped overlay with the NEW pass's
-    /// pitch (`UgOld::pitch`'s fallback).
+    /// fade carries the OLD sheet's row pitch, and a slot with no sheet at all
+    /// degrades to a skipped overlay with the NEW pass's pitch
+    /// (`UgOld::pitch`'s fallback). Non-classic ids now resolve to their
+    /// classic ROLE analogue (`interim_background_role`) so the backdrop draws.
     #[test]
     fn w4_g72_the_crossfade_old_table_resolves_and_degrades() {
         let w = world();
@@ -2967,8 +3237,12 @@ mod underground_bg_tests {
         for id in old_back {
             assert!(back_texture(&sky_stub(), id).is_some());
         }
-        for id in [83usize, 84, 85, 86] {
-            assert!(back_texture(&sky_stub(), id).is_none());
+        // Non-classic per-biome ids resolve to their classic ROLE analogue
+        // (a17-bg-02-2/03-1): surface transition / dirt / band / rock /
+        // magma transition instead of `None`.
+        for (id, role) in [(83usize, 0usize), (84, 1), (85, 2), (86, 3), (137, 4)] {
+            assert_eq!(interim_background_role(id), Some(role), "id {id}");
+            assert!(back_texture(&sky_stub(), id).is_some(), "id {id}");
         }
         // The fade's pitch: a resolved old sheet keeps its OWN height, an
         // unresolved one falls back to the new pass's pitch.
@@ -3016,8 +3290,13 @@ mod underground_bg_tests {
         assert!(!rock_cell_skipped(true, false, 0.88, lit, 1.2));
         // Fully dark -> skipped.
         assert!(rock_cell_skipped(true, true, 0.88, dark, 1.2));
-        // No light wall and zero parallax -> skipped even when lit.
-        assert!(rock_cell_skipped(false, false, 0.0, lit, 1.2));
+        // No light wall and zero parallax -> skipped even when lit, with
+        // `should_draw` true so ONLY the third term can make it true
+        // (`Main.cs:53152-53159`): the first term's `!should_draw` short-circuit
+        // must not mask the zero-parallax arm.
+        assert!(rock_cell_skipped(true, false, 0.0, lit, 1.2));
+        // The same cell WITH wall light is kept: the third term closes.
+        assert!(!rock_cell_skipped(true, true, 0.0, lit, 1.2));
         // The zero tests run on byte colours: anything below one 1/255 step after the
         // GlobalBrightness fold truncates to zero, anything above stays lit.
         let faint = [0.01; 3]; // 0.01 * 1.2 * 255 = 3.06 -> byte 3
@@ -3036,12 +3315,66 @@ mod underground_bg_tests {
 
     #[test]
     fn magma_bg_frame_cycles_three_frames_every_eight_ticks() {
-        // `Main.cs:62218-62224`: one tick per update (60/s), a frame every 8 ticks.
-        assert_eq!(magma_bg_frame(0.0), 0);
-        assert_eq!(magma_bg_frame(7.0 / 60.0), 0);
-        assert_eq!(magma_bg_frame(8.0 / 60.0), 1);
-        assert_eq!(magma_bg_frame(16.0 / 60.0), 2);
-        assert_eq!(magma_bg_frame(24.0 / 60.0), 0);
+        // `Main.cs:63923-63931`: one `DoDraw` per draw, a frame every 8 draws
+        // (`magmaBGFrame` is read AFTER the counter bump, so the 8th draw is
+        // frame 1).
+        assert_eq!(magma_bg_frame(1), 0);
+        assert_eq!(magma_bg_frame(7), 0);
+        assert_eq!(magma_bg_frame(8), 1);
+        assert_eq!(magma_bg_frame(16), 2);
+        assert_eq!(magma_bg_frame(24), 0);
+    }
+
+    /// `Main.cs:55249-55256` (and the cave arms `:54781-54796`): the fade tint
+    /// truncates the `Lighting.GetColor` BYTE, re-truncates after the 0.9
+    /// `backgroundColor`, then truncates again by `ugBackTransition`. The old
+    /// fold (`trunc(255*L*0.9*t)`) sat one LSB brighter on e.g. L = 0.999.
+    #[test]
+    fn ug_old_sheet_tint_truncates_after_the_0_9_like_the_c_byte() {
+        let v = ug_old_sheet_tint([0.999; 3], 1.0, 1.0, 1.0);
+        // byte(255*0.999) = 254 -> *0.9 = 228.6 -> 228, not trunc(229.27) = 229.
+        assert_eq!(v, [228.0 / 255.0, 228.0 / 255.0, 228.0 / 255.0, 1.0]);
+        // The 8-bit alpha stays 255 at full transition / no shimmer.
+        assert_eq!(v[3], 1.0);
+        // `localShimmerAlpha` (dim) truncates after the 0.9: 228 * 0.5 = 114.
+        let dim = ug_old_sheet_tint([0.999; 3], 1.0, 0.5, 1.0);
+        assert!((dim[0] - 114.0 / 255.0).abs() < 1e-6);
+        assert!((dim[3] - 127.0 / 255.0).abs() < 1e-6);
+        // transition = 0.5 takes the final byte: 228 * 0.5 = 114.
+        let half = ug_old_sheet_tint([0.999; 3], 1.0, 1.0, 0.5);
+        assert!((half[0] - 114.0 / 255.0).abs() < 1e-6);
+        assert!((half[3] - 127.0 / 255.0).abs() < 1e-6);
+    }
+
+    /// `if (gameMenu) bgTopY = 320/400/480 + pushBGTopHack` (plus the
+    /// `bgStartX -= 80/120` shifts) for the non-forest chains — the seven
+    /// standard chains and the desert's 480/480 pair (`Main.cs:62740`,
+    /// `:62767`), with the shift accumulating onto a later per-id `-=`.
+    #[test]
+    fn game_menu_front_tops_match_the_chain_literals() {
+        let ids = [4, 5, 6]; // no `SetBackgroundOffsets` rows
+        let base = [
+            (1.25, 0.40, 1800.0, 1500.0),
+            (1.31, 0.43, 1950.0, 1750.0),
+            (1.34, 0.49, 2100.0, 2000.0),
+        ];
+        let mut rows = front_layers(ids, base, [None, None, None], -150.0);
+        apply_game_menu_front_tops(&mut rows, -150.0, [320.0, 400.0, 480.0], [0.0, -80.0, -120.0]);
+        assert_eq!(rows[0].top, 170.0);
+        assert_eq!(rows[1].top, 250.0);
+        assert_eq!(rows[2].top, 330.0);
+        assert_eq!(rows[0].x_shift, 0.0);
+        assert_eq!(rows[1].x_shift, -80.0);
+        assert_eq!(rows[2].x_shift, -120.0);
+        // Desert: rows 1 and 2 both 480 with the 120 shift.
+        let mut desert = front_layers(ids, base, [None, None, None], -150.0);
+        apply_game_menu_front_tops(&mut desert, -150.0, [320.0, 480.0, 480.0], [0.0, -120.0, -120.0]);
+        assert_eq!((desert[0].top, desert[1].top, desert[2].top), (170.0, 330.0, 330.0));
+        assert_eq!((desert[1].x_shift, desert[2].x_shift), (-120.0, -120.0));
+        // The shift accumulates: crimson 175 applies `bgStartX -= 1000` after
+        // the menu's `-= 120` (`Main.cs:61969`).
+        desert[2].x_shift += -1000.0;
+        assert_eq!(desert[2].x_shift, -1120.0);
     }
 
     #[test]

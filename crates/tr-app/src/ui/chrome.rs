@@ -13,7 +13,7 @@ use std::cell::Cell;
 use glam::Vec2;
 use tr_render::{SheetRect, SpriteRenderer};
 
-use super::text::{hud_text, hud_text_width};
+use super::text::{hud_text, hud_text_width, line_height};
 use crate::assets;
 
 /// `Main.OurFavoriteColor = new Color(255, 231, 69)` (`Main.cs:66748`): the glow
@@ -55,15 +55,6 @@ fn frame(rect: &SheetRect, atlas: (u32, u32), cols: u32, rows: u32, fx: u32, fy:
 pub fn sheet_frame(rect: &SheetRect, atlas: (u32, u32)) -> ([f32; 4], f32, f32) {
     let f = frame(rect, atlas, 1, 1, 0, 0);
     (f.uv, f.w, f.h)
-}
-
-/// One `MouseText` line height (`DynamicSpriteFont.MeasureString(...).Y`); the
-/// built-in bitmap fallback draws 8 px glyphs (matches `ui::tooltip::line_height`).
-fn line_height(lookups: &assets::Lookups) -> f32 {
-    match &lookups.ui_font {
-        Some(f) => f.line_spacing,
-        None => 8.0,
-    }
 }
 
 // ---------------------------------------------------------------------------
@@ -185,6 +176,11 @@ thread_local! {
     /// (`:41155`) latches. The fixed `draw_hud` seam carries no per-hover
     /// state, so the latch is parked beside the draw like `ui/bars.rs`.
     static EQUIP_PAGE_MOUSE_OVER: Cell<i32> = const { Cell::new(-1) };
+    /// `Main.mapStyleMouseOver` (`Main.cs:41055-41126`'s
+    /// `DoStatefulTickSound(ref Main.mapStyleMouseOver, state)` at `:41126`):
+    /// the map-style icon row's hover latch, reset with the page latch when
+    /// the inventory closes.
+    static MAP_STYLE_MOUSE_OVER: Cell<i32> = const { Cell::new(-1) };
 }
 
 /// `Main.DoStatefulTickSound(ref int flag, int state)` (`Main.cs:3249-3259`):
@@ -208,6 +204,17 @@ pub fn page_hover_tick(hovered: Option<i32>) -> bool {
         flag.set(state);
         tick
     })
+}
+
+/// `Main.equipPageMouseOver = -1` (`Main.cs:3231`, inside the inventory reset):
+/// the latch must not survive a closed inventory, otherwise re-opening with the
+/// cursor on the same tab would suppress the `PlaySound(12)` enter tick.
+/// `Main.mapStyleMouseOver` rides the same reset — `DrawInventory` is the only
+/// place either latch is fed.
+/// The caller (the HUD's closed-inventory branch) owns the trigger.
+pub fn reset_equip_page_hover() {
+    EQUIP_PAGE_MOUSE_OVER.with(|flag| flag.set(-1));
+    MAP_STYLE_MOUSE_OVER.with(|flag| flag.set(-1));
 }
 
 /// `Main.DrawPageIcons`' hit test (`Main.cs:42793`, `:42805`, `:42817`): the
@@ -329,8 +336,9 @@ fn defense_shield_pos(x: f32, y: f32, back_height: f32) -> Vec2 {
 /// (`Frame(3, 2, num, 1)` overlay, `:42126-42155`), and the defence number
 /// centred over it.
 ///
-/// `difficulty` is `Main.Difficulty` (`:2702-2727`: 0.5 Journey, 1 Classic,
-/// 2 Expert, 3 Master, 4 Legendary). Returns the shield's hover text —
+/// `difficulty` is `Main.Difficulty` (`Main.cs:2901-2923`:
+/// `GameDifficultyLevel` Classic 1, Expert 2, Master 3, Legendary 4 under
+/// For-the-Worthy). Returns the shield's hover text —
 /// `"<n> Defense\n<damage reduction>"` plus the difficulty line
 /// (`:42160-42180`) — when the integer pointer sits in
 /// `Utils.CenteredRectangle(vector, rectangle.Size())`, else `None`. The
@@ -492,67 +500,6 @@ pub fn draw_defense_counter(
         hover.push_str(&line);
     }
     Some(hover)
-}
-
-// ---------------------------------------------------------------------------
-// Guide / craft text — `Main.DrawGuideCraftText` (`Main.cs:42184-42199`)
-// ---------------------------------------------------------------------------
-
-/// `Main.cs:42187`: the text origin is `(inventoryX + 50, inventoryY + 12)`.
-/// `Main.cs:42196` then shifts it up by 14 for the two-line case, so the first line
-/// lands at `y - 2` and the second at `y + 24`.
-fn guide_origin(x: f32, y: f32) -> Vec2 {
-    Vec2::new(x + 50.0, y + 12.0)
-}
-fn guide_line1_y(y: f32) -> f32 {
-    guide_origin(0.0, y).y - 14.0
-}
-fn guide_line2_y(y: f32) -> f32 {
-    guide_line1_y(y) + 26.0
-}
-
-/// `Main.DrawGuideCraftText` (`Main.cs:42184`): `Lang.inter[24]` "Place a material
-/// here" when no recipe material is selected, otherwise two lines.
-///
-/// The origin is drawn with `Main.mouseTextColor` as an RGBA grey
-/// (`Main.cs:42186`); without a pulse parameter this port uses white and leaves the
-/// tint to the caller's render state. The recipe-requirements string is spelled out
-/// as `Lang.inter[22] + " " + Lang.inter[23]` (`Main.cs:42232-42237`) with the only
-/// `None` case P2 needs.
-pub fn draw_guide_text(
-    r: &mut SpriteRenderer,
-    lookups: &assets::Lookups,
-    x: f32,
-    y: f32,
-    guide_name: Option<&str>,
-) {
-    let ox = guide_origin(x, y).x;
-    match guide_name {
-        None => hud_text(
-            r,
-            lookups,
-            ox,
-            guide_origin(x, y).y,
-            1.0,
-            WHITE,
-            "Place a material here", // Lang.inter[24]
-        ),
-        Some(name) => {
-            // Lang.inter[21] + " " + guideItem.Name (`Main.cs:42194`).
-            let line1 = format!("Showing recipes that use {name}");
-            hud_text(r, lookups, ox, guide_line1_y(y), 1.0, WHITE, &line1);
-            // Lang.inter[22] + " " + Lang.inter[23] (`Main.cs:42237`).
-            hud_text(
-                r,
-                lookups,
-                ox,
-                guide_line2_y(y),
-                1.0,
-                WHITE,
-                "Required objects: None",
-            );
-        }
-    }
 }
 
 // ---------------------------------------------------------------------------
@@ -766,8 +713,9 @@ pub fn draw_pvp_icons(
                 state.team_cooldown == 0 && team_hover(mouse, team_num2, team_num3, i, cw, ch);
             if hovered {
                 if let Some(ring) = lookups.pvp[2].as_ref() {
-                    // `:42771-42773`: the ring at `Location + (-2, 0)` with the
-                    // cell's narrowed width (`- 2`).
+                    // `:42771-42773`: the ring is the whole `PVP_2` sheet at
+                    // `Location + (-2, 0)` (full frame size, no narrowing); the
+                    // `- 2` below is the team cell's *source* rect only.
                     let rf = frame(ring, lookups.atlas_size, 1, 1, 0, 0);
                     r.push_ui_sprite([tx - 2.0, ty], [rf.w, rf.h], rf.uv, WHITE);
                 }
@@ -1069,11 +1017,14 @@ fn map_icon_rect_flag(k: usize, screen: Vec2, flag: bool) -> [f32; 2] {
     // `int num12 = num3 - 440; int num13 = 40 + num4` (`:41059-41060`, `num3 =
     // screenWidth`, `num4 = 0`); the flag branch rewrites both
     // (`num12 = num5 - 40; num13 = num6 - 200`, `:41067-41068`, `num5 =
-    // screenWidth`, `num6 = 0`).
+    // screenWidth`, `num6 = 0`). `num3`/`num5` are C# **ints**, so the logical
+    // (`physical / UIScale`) screen truncates before the arithmetic — the hit
+    // box and the sprite then share one integral origin.
+    let sw = screen.x as i32 as f32;
     let (num12, num13) = if flag {
-        (screen.x - 40.0, -200.0)
+        (sw - 40.0, -200.0)
     } else {
-        (screen.x - 440.0, 40.0)
+        (sw - 440.0, 40.0)
     };
     // `int num14 = 0` (`:41070`): never reassigned in the loop (`:41071-41124`).
     let num14 = 0.0;
@@ -1108,6 +1059,19 @@ pub fn map_icon_appearance(k: usize, map_style: i32, hovered: bool) -> ([f32; 4]
     ([c, c, c, c], sheet)
 }
 
+/// `Main.DoStatefulTickSound(ref Main.mapStyleMouseOver, num19)`
+/// (`Main.cs:41126`): fed the hovered icon's index (`-1` when none — the C#
+/// ticks the state even while `Main.mapEnabled` is false). Reports whether the
+/// caller plays `PlaySound(12)` on the enter edge.
+pub fn map_style_hover_tick(hovered: Option<usize>) -> bool {
+    MAP_STYLE_MOUSE_OVER.with(|flag| {
+        let mut state = flag.get();
+        let tick = stateful_tick_i32(&mut state, hovered.map_or(-1, |k| k as i32));
+        flag.set(state);
+        tick
+    })
+}
+
 /// `Main.DrawInventory`'s row (`Main.cs:41055-41126`): the four `MapIcon[k]`
 /// sheets (fullscreen map, map off, the minimap, the overlay) at
 /// `map_icon_rect`, tinted per `map_icon_appearance`, drawn with the full-frame
@@ -1115,10 +1079,10 @@ pub fn map_icon_appearance(k: usize, map_style: i32, hovered: bool) -> ([f32; 4]
 /// `map_enabled` is `Main.mapEnabled` — the whole row sits behind
 /// `if (Main.mapEnabled)` (`:41056`), so a disabled map draws nothing (B4).
 ///
-/// Remaining deviation: the hover's `Main.DoStatefulTickSound(ref
-/// Main.mapStyleMouseOver, state)` (`:41126`) is not ported (the row's hover
-/// latch is a draw-side state the port does not carry); the clicks'
-/// `PlaySound(10)/(12)` (`:41100,41109-41119`) landed with W4-g21 in
+/// Returns the hover latch's enter-edge tick (`DoStatefulTickSound(ref
+/// Main.mapStyleMouseOver, state)`, `:41126`); the caller plays `PlaySound(12)`.
+/// The latch is fed `-1` when the row is disabled or nothing is hovered. The
+/// clicks' `PlaySound(10)/(12)` (`:41100,41109-41119`) landed with W4-g21 in
 /// `app/clicks.rs`'s map-icon arm.
 pub fn draw_map_style_icons(
     r: &mut SpriteRenderer,
@@ -1127,31 +1091,35 @@ pub fn draw_map_style_icons(
     map_style: i32,
     mouse_pos: Vec2,
     map_enabled: bool,
-) {
-    if !map_enabled {
-        return; // `:41056`
+) -> bool {
+    let mut hover: i32 = -1;
+    if map_enabled {
+        // `:41087` compares the int `Main.mouseX`/`mouseY` (F4).
+        let (mx, my) = (mouse_pos.x as i32, mouse_pos.y as i32);
+        for k in 0..4usize {
+            let pos = map_icon_rect(k, screen);
+            // `Main.cs:41087`: inclusive on all four edges.
+            let (x, y) = (pos[0] as i32, pos[1] as i32);
+            let hovered = mx >= x
+                && mx <= x + MAP_ICON_HIT[0] as i32
+                && my >= y
+                && my <= y + MAP_ICON_HIT[1] as i32;
+            if hovered {
+                hover = k as i32;
+            }
+            let (tint, sheet) = map_icon_appearance(k, map_style, hovered);
+            let Some(rect) = lookups.map_icons.get(sheet).and_then(|s| s.as_ref()) else {
+                continue; // missing sheets draw nothing (`Lookups::default()`)
+            };
+            let Some(uv) = lookups.hud_uv(Some(rect)) else {
+                continue;
+            };
+            // `spriteBatch.Draw(..., new Vector2(num16, num17), Rectangle(0, 0,
+            // Width, Height), Color(num15, ...))` (`:41123`): scale 1, whole sheet.
+            r.push_ui_sprite(pos, [rect.width as f32, rect.height as f32], uv, tint);
+        }
     }
-    // `:41087` compares the int `Main.mouseX`/`mouseY` (F4).
-    let (mx, my) = (mouse_pos.x as i32, mouse_pos.y as i32);
-    for k in 0..4usize {
-        let pos = map_icon_rect(k, screen);
-        // `Main.cs:41087`: inclusive on all four edges.
-        let (x, y) = (pos[0] as i32, pos[1] as i32);
-        let hovered = mx >= x
-            && mx <= x + MAP_ICON_HIT[0] as i32
-            && my >= y
-            && my <= y + MAP_ICON_HIT[1] as i32;
-        let (tint, sheet) = map_icon_appearance(k, map_style, hovered);
-        let Some(rect) = lookups.map_icons.get(sheet).and_then(|s| s.as_ref()) else {
-            continue; // missing sheets draw nothing (`Lookups::default()`)
-        };
-        let Some(uv) = lookups.hud_uv(Some(rect)) else {
-            continue;
-        };
-        // `spriteBatch.Draw(..., new Vector2(num16, num17), Rectangle(0, 0,
-        // Width, Height), Color(num15, ...))` (`:41123`): scale 1, whole sheet.
-        r.push_ui_sprite(pos, [rect.width as f32, rect.height as f32], uv, tint);
-    }
+    map_style_hover_tick((hover >= 0).then_some(hover as usize))
 }
 
 /// The fullscreen map's close button (`Main.DrawMap`, `Main.cs:56016-56035`):
@@ -1166,6 +1134,16 @@ pub fn fullmap_close_button_pos(screen: Vec2, show_frame_rate: bool) -> [f32; 2]
         y -= 15.0;
     }
     [10.0, y]
+}
+
+/// `Main.cs:56024-56027`: the fullscreen close button's inclusive 32x30 hover
+/// test — shared by the draw (`app/frame/draw.rs`) and click
+/// (`app/clicks.rs`) paths so the two cannot drift.
+pub fn fullmap_close_hover(pos: [f32; 2], mouse: Vec2) -> bool {
+    mouse.x >= pos[0]
+        && mouse.x <= pos[0] + MAP_ICON_HIT[0]
+        && mouse.y >= pos[1]
+        && mouse.y <= pos[1] + MAP_ICON_HIT[1]
 }
 
 /// `Main.cs:56024-56035`: the hover flips the sheet to `MapIcon[4]` (`Map_4`,
@@ -1221,7 +1199,8 @@ mod tests {
         assert_eq!(fullmap_close_button_pos(screen, false), [10.0, 860.0]);
         assert_eq!(fullmap_close_button_pos(screen, true), [10.0, 845.0]);
         let [x, y] = fullmap_close_button_pos(screen, false);
-        // The four corners are inside (inclusive, `:56024`).
+        // The four corners are inside (inclusive, `:56024`) — through the same
+        // predicate the draw/click paths use.
         for p in [
             Vec2::new(x, y),
             Vec2::new(x + 32.0, y),
@@ -1229,14 +1208,22 @@ mod tests {
             Vec2::new(x + 32.0, y + 30.0),
         ] {
             assert!(
-                p.x >= x && p.x <= x + MAP_ICON_HIT[0]
-                    && p.y >= y && p.y <= y + MAP_ICON_HIT[1],
+                fullmap_close_hover([x, y], p),
                 "{p:?} is inside the close-button box"
             );
         }
-        // One pixel past any edge is outside.
-        let outside = Vec2::new(x + 32.01, y + 15.0);
-        assert!(outside.x > x + MAP_ICON_HIT[0]);
+        // One pixel past any edge is outside the inclusive 32x30 box.
+        for outside in [
+            Vec2::new(x + 32.01, y + 15.0),
+            Vec2::new(x - 0.01, y + 15.0),
+            Vec2::new(x + 15.0, y + 30.01),
+            Vec2::new(x + 15.0, y - 0.01),
+        ] {
+            assert!(
+                !fullmap_close_hover([x, y], outside),
+                "{outside:?} is outside the close-button box"
+            );
+        }
     }
 
     /// W4-e18 (written, not run - code-only): `Main.cs:56022-56027,56035` —
@@ -1361,15 +1348,6 @@ mod tests {
         // (`Main.cs:42110`); the 56 px `Inventory_Back` sheet gives `y + 28`.
         let p = defense_shield_pos(100.0, 200.0, 56.0);
         assert_eq!(p, Vec2::new(100.0 - 118.0, 200.0 + 28.0));
-    }
-
-    #[test]
-    fn guide_text_origin() {
-        // Empty: `(inventoryX + 50, inventoryY + 12)` (`Main.cs:42187`).
-        assert_eq!(guide_origin(73.0, 150.0), Vec2::new(123.0, 162.0));
-        // Non-empty: `vector.Y -= 14` then `+ (0, 26)` (`Main.cs:42196-42198`).
-        assert_eq!(guide_line1_y(150.0), 148.0);
-        assert_eq!(guide_line2_y(150.0), 174.0);
     }
 
     #[test]

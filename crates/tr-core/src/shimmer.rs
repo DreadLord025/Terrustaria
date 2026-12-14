@@ -255,19 +255,27 @@ pub fn is_common_coin(item_type: u16) -> bool {
     super::shimmer_tables::SHIMMER_COMMON_COIN.contains(&item_type)
 }
 
-/// `Item.GetShimmerEquivalentType` (`Item.cs:49476-49485`): the `forDecrafting`
-/// flag picks the `ShimmerCountsAsItemForDecraft` map over
-/// `ShimmerCountsAsItem`, then falls back to the item's own type.
+/// `Item.GetShimmerEquivalentType` (`Item.cs:41667-41678`): two INDEPENDENT
+/// guards, not a selected map — `forDecrafting`'s `ShimmerCountsAsItemForDecraft`
+/// only short-circuits when it has a row (`:41669`); otherwise the plain
+/// `ShimmerCountsAsItem` map is still consulted (`:41673`), then the item's
+/// own type (`:41677`).
 pub fn shimmer_equivalent_type(item_type: u16, for_decrafting: bool) -> u16 {
-    let map = if for_decrafting {
-        super::shimmer_tables::SHIMMER_COUNTS_AS_ITEM_FOR_DECRAFT
-    } else {
-        super::shimmer_tables::SHIMMER_COUNTS_AS_ITEM
-    };
-    if let Some(&(_, target)) = map.iter().find(|&&(ty, _)| ty == item_type) {
-        return target;
+    if for_decrafting {
+        if let Some(&(_, target)) = super::shimmer_tables::SHIMMER_COUNTS_AS_ITEM_FOR_DECRAFT
+            .iter()
+            .find(|&&(ty, _)| ty == item_type)
+        {
+            return target; // :41669-41672
+        }
     }
-    item_type
+    if let Some(&(_, target)) = super::shimmer_tables::SHIMMER_COUNTS_AS_ITEM
+        .iter()
+        .find(|&&(ty, _)| ty == item_type)
+    {
+        return target; // :41673-41676
+    }
+    item_type // :41677
 }
 
 /// `ShimmerTransforms.IsItemTransformLocked` (`ShimmerTransforms.cs:33-40`) —
@@ -293,7 +301,9 @@ pub fn find_spot_without_shimmer(
     height: f32,
     spot_free: &dyn Fn(f32, f32) -> bool,
 ) -> Option<(f32, f32)> {
-    let offset_x = -width / 2.0;
+    // `-entity.width / 2` (`:9`): the C# width is an int, so the divide
+    // truncates TOWARD ZERO (21 -> -10), not the f32 half-pixel (21 -> -10.5).
+    let offset_x = -((width as i32) / 2) as f32;
     let offset_y = -height;
     let candidate = |x: i32, y: i32| {
         let px = x as f32 * 16.0 + offset_x;
@@ -475,9 +485,14 @@ mod tests {
 
     #[test]
     fn equivalent_and_coin_helpers() {
-        assert_eq!(shimmer_equivalent_type(5669, true), 4956); // forDecraft
+        assert_eq!(shimmer_equivalent_type(5669, true), 4956); // forDecraft row
         assert_eq!(shimmer_equivalent_type(5669, false), 5669); // not in the plain set
         assert_eq!(shimmer_equivalent_type(5455, false), 5323);
+        // `Item.cs:41669` only SHORT-CIRCUITS: with forDecrafting and no decraft
+        // row the plain set still answers (:41673).
+        assert_eq!(shimmer_equivalent_type(5455, true), 5323);
+        assert_eq!(shimmer_equivalent_type(6195, true), 6190);
+        assert_eq!(shimmer_equivalent_type(5358, true), 5437);
         assert!(is_common_coin(71) && is_common_coin(74));
         assert!(!is_common_coin(12));
     }
@@ -515,20 +530,27 @@ mod tests {
 
     #[test]
     fn find_spot_scans_left_right_then_rows_and_offsets_by_the_box() {
-        // A free grid: only the (startX - 1, startY) candidate is accepted, and
-        // the returned position carries the entity's top-left offset.
-        let accepted = std::cell::Cell::new(false);
+        // A free grid: only the (startX - 1, startY - expand) candidate is
+        // accepted — the 5th tested (the i=0 edge visits left/right twice,
+        // so (startX - 1, …) first lands at i=1) — and the returned position
+        // carries the entity's top-left offset.
+        let tested = std::cell::RefCell::new(Vec::new());
+        let accept = (4.0 * 16.0 - 10.0, 6.0 * 16.0 - 40.0);
         let spot = find_spot_without_shimmer(5, 10, 4, true, 20.0, 40.0, &|px, py| {
-            // The first candidate is (4, 6) = (5-1, 10-4).
-            if px == 4.0 * 16.0 - 10.0 && py == 6.0 * 16.0 - 40.0 {
-                accepted.set(true);
-                true
-            } else {
-                false
-            }
+            tested.borrow_mut().push((px, py));
+            (px, py) == accept
         });
-        assert!(accepted.get(), "the first candidate must be tested first");
-        assert_eq!(spot, Some((4.0 * 16.0 - 10.0, 6.0 * 16.0 - 40.0)));
+        // The exact tested order (`ShimmerHelper.cs:12-35`): i=0's
+        // (5,6),(5,6),(5,14),(5,14) then i=1's left-column top (4,6).
+        let expected: [(f32, f32); 5] = [
+            (5.0 * 16.0 - 10.0, 6.0 * 16.0 - 40.0),
+            (5.0 * 16.0 - 10.0, 6.0 * 16.0 - 40.0),
+            (5.0 * 16.0 - 10.0, 14.0 * 16.0 - 40.0),
+            (5.0 * 16.0 - 10.0, 14.0 * 16.0 - 40.0),
+            (4.0 * 16.0 - 10.0, 6.0 * 16.0 - 40.0),
+        ];
+        assert_eq!(&tested.borrow()[..5], &expected[..]);
+        assert_eq!(spot, Some(accept));
         // All-refused → None.
         assert!(find_spot_without_shimmer(5, 10, 2, true, 20.0, 40.0, &|_, _| false).is_none());
     }

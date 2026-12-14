@@ -31,11 +31,17 @@
 //! Ahead of the port's other four passes this one EXCLUDES the types they
 //! already own ([`handled_elsewhere`]), so no dust is drawn twice. It still
 //! applies the C# else-kill to the cart sparks (213/260/211/107), whose owner
-//! (`minecart::draw`) has no cull rect. The relative z-order between the
-//! split passes is the only deviation (the C# is one slot-ordered loop), plus
-//! that cart sparks are culled one frame after their draw. The `customData`
-//! test in the 226/272 arm (`:38931`) cannot fire: `Dust` carries no
-//! `customData` field.
+//! (`minecart::draw`) has no cull rect. `draw.rs` runs that pass first
+//! (`minecart::draw`'s call, `draw.rs:3436`) and this one last (`:3452`), so the
+//! kill lands in the SAME frame:
+//! an off-screen spark is drawn once in the frame it leaves the box before
+//! being deactivated (the deviation is that extra draw, not a one-frame
+//! delay). The relative z-order between the split passes and that extra draw
+//! are the only deviations from the C# single slot-ordered loop. The
+//! `customData` colour test in the 226/272 arm (`:40007-40011`) is emulated
+//! from the spawn colour: `Dust` carries no `customData` field, but the only
+//! C# spawner that sets it (`SpawnLightningExplosionDust`) sets it to
+//! `dust.color`.
 //!
 //! The draw is pure w.r.t. the RNG EXCEPT the two `GetAlpha` globals arms:
 //! type 157 reads `Main.mouseTextColor` and type 327 rolls three
@@ -148,8 +154,12 @@ fn push_trail(
     zoom: f32,
 ) {
     // `num = (|vx| + |vy|) * 0.3f * 10f` (the 264 arm drops the 0.3);
-    // capped at 10 and looped with the int counter `j`.
-    let num = ((d.velocity.x.abs() + d.velocity.y.abs()) * speed_factor * 10.0).min(10.0);
+    // the C# clamp is `if (num > 10f) num = 10f;` (`:39918`), which leaves a
+    // NaN `num` NaN so the loop never runs - `f32::min` would yield 10.
+    let mut num = (d.velocity.x.abs() + d.velocity.y.abs()) * speed_factor * 10.0;
+    if num > 10.0 {
+        num = 10.0;
+    }
     let mut j = 0i32;
     while (j as f32) < num {
         let p = d.position - d.velocity * j as f32;
@@ -170,6 +180,29 @@ fn push_trail(
     }
 }
 
+/// The C# unchecked `(int)` cast for the cull rectangle (`:39896`): NaN and
+/// any out-of-range value become `i32::MIN`, exactly like
+/// `particles::csharp_int_cast` (private to `tr-core`). The shared
+/// `rain::dust_in_cull_rect` uses a saturating `as i32`, so this pass carries
+/// the faithful cast locally (a18-dd1-4).
+fn cull_i32(x: f32) -> i32 {
+    if (-2147483648.0..2147483648.0).contains(&x) {
+        x as i32
+    } else {
+        i32::MIN
+    }
+}
+
+/// `new Rectangle((int)pos.X, (int)pos.Y, 4, 4).Intersects(rect)`
+/// (`Main.cs:39896`): the `rain` 4x4 test with the C# cast above. A NaN
+/// position therefore lands at `i32::MIN` and never intersects.
+fn dust_in_cull_rect(position: Vec2, rect: (i32, i32, i32, i32)) -> bool {
+    let (rx, ry, rw, rh) = rect;
+    let sx = cull_i32(position.x);
+    let sy = cull_i32(position.y);
+    rx < sx + 4 && sx < rx + rw && ry < sy + 4 && sy < ry + rh
+}
+
 /// The resolved generic-dust quads for one frame. Mutates the pool exactly
 /// like the C#: a dust outside the cull rect and a fully dark one are
 /// deactivated.
@@ -184,18 +217,55 @@ pub(crate) fn plan(
     globals: &DustDrawGlobals,
     rng: &mut impl DustRng,
 ) -> Vec<DustQuad> {
+    plan_capped(
+        pool,
+        lookups,
+        light,
+        brightness,
+        camera,
+        zoom,
+        screen,
+        globals,
+        rng,
+        DUST_SENTINEL as i32,
+    )
+}
+
+/// [`plan`] with the C# `Main.maxDustToDraw` slot cap (`:38885` — the
+/// gfx-quality value, `Main.cs:17341-17348`).
+#[allow(clippy::too_many_arguments)]
+fn plan_capped(
+    pool: &mut DustPool,
+    lookups: &assets::Lookups,
+    light: &LightMap,
+    brightness: f32,
+    camera: Vec2,
+    zoom: f32,
+    screen: Vec2,
+    globals: &DustDrawGlobals,
+    rng: &mut impl DustRng,
+    max_dust_to_draw: i32,
+) -> Vec<DustQuad> {
     let to_screen = |p: Vec2| {
         [
             (p.x - camera.x) * zoom + screen.x * 0.5,
             (p.y - camera.y) * zoom + screen.y * 0.5,
         ]
     };
-    // `:38832`: the wide cull rect off `Main.screenPosition`.
-    let cull = crate::rain::splash_cull_rect(camera - screen * 0.5 / zoom, screen);
+    // `:38832`: the wide cull rect off `Main.screenPosition` — the UNSCALED
+    // view top-left (`Camera.cs:8-10`: `screenPosition = Center -
+    // UnscaledSize * 0.5f`, no zoom term; `SpriteViewMatrix` zooms about the
+    // screen centre), so the box is zoom-independent. `rain::draw_splashes`
+    // uses the same `camera - screen * 0.5` (`rain.rs:1854`).
+    let cull = crate::rain::splash_cull_rect(camera - screen * 0.5, screen);
     // The live quad count is a few dozen in normal play; one allocation per
     // pass (not one per dust).
     let mut out = Vec::with_capacity(64);
-    for i in 0..DUST_SENTINEL {
+    // `:38885`: the C# walks `i < Main.maxDustToDraw` (6000, scaled down by
+    // gfx quality — `Main.cs:17341-17348`), the same cap `rain::draw_splashes`
+    // takes (`rain.rs:1858-1859`, a18-dd1-1).
+    let limit = (max_dust_to_draw.max(0) as usize).min(DUST_SENTINEL);
+    for i in 0..limit {
         let d = *pool.slot(i);
         if !d.active {
             continue;
@@ -204,17 +274,19 @@ pub(crate) fn plan(
             // The four specialised passes own their drawing, but `minecart::draw`
             // has no cull rect of its own (`minecart.rs:1450-1537`), so the
             // C# else-kill (`Main.cs:39020-39022`) would never fire for the cart
-            // sparks. Enforce it here — one frame after their draw, because the
-            // split pass runs first (the same split-order deviation).
+            // sparks. Enforce it here — in the SAME frame, after their draw,
+            // because `draw.rs` runs `minecart::draw` first (`:3436`) and this
+            // pass last (`:3452`); an off-screen spark therefore gets one extra
+            // draw in the frame it leaves the box before being deactivated.
             if matches!(d.dust_type, 213 | 260 | 211 | 107)
-                && !crate::rain::dust_in_cull_rect(d.position, cull)
+                && !dust_in_cull_rect(d.position, cull)
             {
                 pool.slot_mut(i).active = false;
             }
             continue;
         }
         // `:38847` + `:39020-39022`: outside the rect → deactivate, no draw.
-        if !crate::rain::dust_in_cull_rect(d.position, cull) {
+        if !dust_in_cull_rect(d.position, cull) {
             pool.slot_mut(i).active = false;
             continue;
         }
@@ -242,7 +314,12 @@ pub(crate) fn plan(
                 0.3,
             );
             let tint = Color::new(dimmed[0], dimmed[1], dimmed[2], dimmed[3]);
-            let num = ((d.velocity.x.abs() + d.velocity.y.abs()) * 10.0).min(10.0);
+            // `:39973-39975`: the 264 clamp is the same `if (num4 > 10f)`
+            // comparison, so a NaN count makes the loop run zero times.
+            let mut num = (d.velocity.x.abs() + d.velocity.y.abs()) * 10.0;
+            if num > 10.0 {
+                num = 10.0;
+            }
             let second = tr_core::dust_table::get_color(&d, tint);
             let mut j = 0i32;
             while (j as f32) < num {
@@ -275,7 +352,15 @@ pub(crate) fn plan(
                 j += 1;
             }
         } else if (t == 226 || t == 272) && d.fade_in == 0.0 {
-            let tint = trail_tint(&d, light, brightness, globals, rng);
+            // `:38998-39004`: `GetAlpha`, then the `customData is Color`
+            // arm's `GetColor` overlay (`:40007-40011`). The only C# 226
+            // spawner (`SpawnLightningExplosionDust`) always sets
+            // `customData` to the dust's spawn colour, so a non-zero spawn
+            // colour is the port's stand-in for that guard.
+            let mut tint = trail_tint(&d, light, brightness, globals, rng);
+            if t == 226 && d.color != Color::default() {
+                tint = tr_core::dust_table::get_color(&d, tint);
+            }
             push_trail(&mut out, &to_screen, &d, uv, tint, 0.3, 4.0, zoom);
         } else if t == 331 && d.fade_in == 0.0 {
             // `:38947-38966`: `color3 = GetColor(GetAlpha(White))`.
@@ -348,8 +433,9 @@ pub(crate) fn plan(
 }
 
 /// The pass: plan then push. Same signature shape as the other dust draws,
-/// plus the `GetAlpha` globals (`mouseTextColor`/dayTime/disco) and the draw
-/// pass's `Main.rand` stream (types 157/327 read them).
+/// plus the `GetAlpha` globals (`mouseTextColor`/dayTime/disco), the draw
+/// pass's `Main.rand` stream (types 157/327 read them) and the
+/// `Main.maxDustToDraw` slot cap (`:38885`).
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn draw(
     pool: &mut DustPool,
@@ -362,8 +448,20 @@ pub(crate) fn draw(
     screen: Vec2,
     globals: &DustDrawGlobals,
     rng: &mut impl DustRng,
+    max_dust_to_draw: i32,
 ) {
-    for q in plan(pool, lookups, light, brightness, camera, zoom, screen, globals, rng) {
+    for q in plan_capped(
+        pool,
+        lookups,
+        light,
+        brightness,
+        camera,
+        zoom,
+        screen,
+        globals,
+        rng,
+        max_dust_to_draw,
+    ) {
         r.push_fx_sprite_rot(q.pos, q.size, q.uv, q.color, q.rotation);
     }
 }
@@ -660,6 +758,48 @@ mod tests {
         );
         assert_eq!(rng.draws, 0, "dayTime falls to the pure formula");
         assert_eq!(q.len(), 1);
+    }
+
+    #[test]
+    fn the_cull_rect_is_zoom_independent() {
+        // `Camera.cs:8-10` (`screenPosition = Center - UnscaledSize * 0.5f`)
+        // + `SpriteViewMatrix.Rebuild`: the world→screen map zooms about the
+        // screen centre, so `screenPosition` carries NO zoom term and the
+        // `:39881` box starts at `camera - screen/2` at every zoom. A dust
+        // 1500 world px left of the camera is inside the true box and outside
+        // the old `camera - screen * 0.5 / zoom` one (a18-dd1-1).
+        let mut pool = pool_with(1);
+        pool.slot_mut(0).position = Vec2::new(CAMERA.x - 1500.0, CAMERA.y);
+        let q = plan(
+            &mut pool,
+            &lookups(),
+            &LightMap::default(),
+            tr_core::lighting::GLOBAL_BRIGHTNESS,
+            CAMERA,
+            2.0,
+            SCREEN,
+            &globals(),
+            &mut tr_core::unified_random::UnifiedRandom::new(1),
+        );
+        assert_eq!(q.len(), 1, "the zoom-independent box still contains it");
+        assert!(pool.slot(0).active);
+        // The zoom-divided box (`camera - screen/4` at zoom 2) would have
+        // culled it at `x = 100` and deactivated the slot.
+        let mut pool = pool_with(1);
+        pool.slot_mut(0).position = Vec2::new(CAMERA.x - 2500.0, CAMERA.y);
+        let culled = plan(
+            &mut pool,
+            &lookups(),
+            &LightMap::default(),
+            tr_core::lighting::GLOBAL_BRIGHTNESS,
+            CAMERA,
+            2.0,
+            SCREEN,
+            &globals(),
+            &mut tr_core::unified_random::UnifiedRandom::new(1),
+        );
+        assert!(culled.is_empty(), "past the left edge of the wide box");
+        assert!(!pool.slot(0).active);
     }
 
     #[test]

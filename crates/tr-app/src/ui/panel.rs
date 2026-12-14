@@ -249,6 +249,11 @@ pub fn scrollbar_handle_at(rect: [f32; 4], view: f32, max_view: f32, pos: f32) -
 /// the view position is re-derived from the pointer every frame,
 /// `(mouseY - inner.Y - _dragYOffset) / inner.Height * _maxViewSize`, clamped to
 /// `[0, maxViewSize - viewSize]` (`MathHelper.Clamp`, `:111`).
+/// `mouse_y` is `Main.MouseScreen.Y` (`Main.cs:2944` — `new Vector2(mouseX,
+/// mouseY)`, integer-valued); `App::hud_pointer` already `(int)`-casts it
+/// (`app/mod.rs:2743-2750`). Truncate here too so the helper is exact for any
+/// caller, and truncate the `_dragYOffset` latch (`:136`, also integer:
+/// `evt.MousePosition.Y - handle.Y`) into the same space.
 pub fn scrollbar_drag_value(
     rect: [f32; 4],
     view: f32,
@@ -256,6 +261,10 @@ pub fn scrollbar_drag_value(
     drag_y_offset: f32,
     mouse_y: f32,
 ) -> f32 {
+    // `MousePosition` is integer-valued (`Main.cs:2944`); keep the latch in
+    // that space too (`_dragYOffset = (int)mouse.Y - handle.Y`, `:136`).
+    let mouse_y = mouse_y.trunc();
+    let drag_y_offset = drag_y_offset.trunc();
     let iy = rect[1] + 5.0;
     let ih = rect[3] - 10.0;
     let value = (mouse_y - iy - drag_y_offset) / ih * max_view;
@@ -265,7 +274,8 @@ pub fn scrollbar_drag_value(
 /// `UIScrollbar.LeftMouseDown`'s track arm (`UIScrollbar.cs:137-141`): a press
 /// off the handle jumps the view to centre the handle under the pointer,
 /// `(mouseY - inner.Y - handle.Height / 2) / inner.Height * _maxViewSize`,
-/// clamped the same way.
+/// clamped the same way. Same integer pointer space as the drag path above
+/// (`UIScrollbar.cs:141` also reads `MousePosition.Y`).
 pub fn scrollbar_jump_value(
     rect: [f32; 4],
     view: f32,
@@ -273,6 +283,7 @@ pub fn scrollbar_jump_value(
     handle_h: f32,
     mouse_y: f32,
 ) -> f32 {
+    let mouse_y = mouse_y.trunc();
     // `GetInnerDimensions()` is float (`UIScrollbar.cs:139`).
     let iy = rect[1] + 5.0;
     let ih = rect[3] - 10.0;

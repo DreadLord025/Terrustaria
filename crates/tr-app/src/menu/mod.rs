@@ -41,7 +41,9 @@ use crate::settings::Settings;
 use crate::ui::text::{font_width, hud_text, hud_text_width, push_font_text};
 use crate::ui::{color, sliders};
 
-/// `Main.maxMenuItems` is 20; the largest screen here is the 12-row interface list.
+/// `Main.maxMenuItems` is 16 (`Main.cs:2435`); this array is only a capacity
+/// bound. The largest screen here is the 16-row keybinding list (14 binds +
+/// Reset + Back).
 pub const MAX_ITEMS: usize = 20;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -176,9 +178,9 @@ impl Page {
             Page::ConfirmDeletePlayer
             | Page::ConfirmDeleteWorld
             | Page::ConfirmDiscard => Layout { y0: 250.0, row: 80.0, scale: 1.0 },
-            // menuMode 3000 (`Main.cs:49693-49698`): `num2 = 500`,
-            // `array7[0] = 0.9f`.
-            Page::Credits => Layout { y0: 500.0, row: 52.0, scale: 0.9 },
+            // menuMode 3000 (`Main.cs:51058-51063`): `num5 = 1`, `num2 = 500`,
+            // `array7[0] = 0.9f`; `num4` stays at the 80 default (`:48421`).
+            Page::Credits => Layout { y0: 500.0, row: 80.0, scale: 0.9 },
             // menuModes 200/201 (`Main.cs:48829-48834`, `:48864-48870`):
             // `num2 -= 30` over the 250 default -> 220, `num4 = 80` keeps;
             // the second row sits at `array4[1]` 70 (200) / -30 (201), the
@@ -263,10 +265,12 @@ pub fn volume_percent(v: f32) -> String {
 
 /// `Lang.menu[52].Value + ": " + Main.bgScroll` (`Main.cs:51588`): the
 /// menuMode 28 parallax label through the active culture (menu[52] is
-/// "Parallax" / "Смещение" / … — the old literal was English-only).
-fn parallax_label(scroll: u8) -> String {
-    // The port stores `Main.bgScroll` as `Settings::parallax_scroll: u8`
-    // (the C# `int` is 0..=100 here).
+/// "Parallax" / "Параллакс" — `LegacyMenu` in
+/// `Terraria.Localization.Content.ru-RU.Legacy.json:694`; the old literal was
+/// English-only).
+fn parallax_label(scroll: i32) -> String {
+    // The port stores `Main.bgScroll` as `Settings::parallax_scroll: i32`
+    // (the C# `int`; the slider writes 0..=100 here).
     format!("{}: {}", crate::lang::menu(52), scroll)
 }
 
@@ -297,6 +301,13 @@ pub struct Menu {
     pub selected: usize,
     /// Item under the mouse, if any.
     pub hover: Option<usize>,
+    /// `Main.tileColor.R` — the tile light's red byte the frame computed
+    /// (`ApplyColorOfTheSkiesToTiles`, `Main.cs:61982`), which `DrawMenu`
+    /// folds into the backdrop grey `b = (255 + 2 * R) / 3`
+    /// (`Main.cs:49599-49600`). 255 (white) while no world is loaded — the
+    /// front end's `Main.tileColor` stock. Set once per drawn frame from
+    /// `app/frame/draw.rs` before [`Menu::draw`].
+    pub backdrop_r: u8,
     /// True once the player used the mouse or the arrow keys: until then no row is
     /// focused, which is how `Main.DrawMenu` starts (every item at 0.8).
     focus_keyboard: bool,
@@ -453,8 +464,8 @@ pub struct Menu {
     /// as this page body.
     credits: Option<Vec<pages::CreditsLine>>,
     /// The credits roll's upward scroll in pixels. Vanilla advances the
-    /// segments at 0.75 px/frame (`Segments.cs:50`); the page stops at the
-    /// end of the list.
+    /// segments at 0.75 px/frame (`Segments.cs:48-49`); the page stops once
+    /// the last line has finished its 250-frame fade-out.
     credits_scroll: f32,
     /// Write `config.json` on every toggle (off in unit tests).
     persist: bool,
@@ -485,6 +496,7 @@ impl Menu {
             in_game_keybinds: false,
             selected: 0,
             hover: None,
+            backdrop_r: 255,
             focus_keyboard: false,
             item_scale: [0.8; MAX_ITEMS],
             boxes: Vec::new(),
@@ -769,6 +781,12 @@ impl Menu {
         let f = (dt * 60.0).clamp(0.0, 3.0);
         self.time += dt;
 
+        // `Main.cs:49665-49669`: a logo (re)appearing from under 0.1 starts
+        // unrotated — the snap runs before the easing below.
+        if self.logo_scale < 0.1 {
+            self.logo_rot = 0.0;
+            self.rot_speed = 0.0;
+        }
         // `Main.DrawMenu`: the logo scale eases between 1.0 and 1.35 and the rotation
         // between ±0.08 rad; both speeds ramp by ±1 per frame up to ±50 / ±20.
         if self.logo_scale < 0.98 {
@@ -784,6 +802,15 @@ impl Menu {
             self.logo_speed += f;
         } else if self.logo_speed > -50.0 && self.logo_dir == -1.0 {
             self.logo_speed -= f;
+        }
+        // `Main.cs:49674-49681`: past 0.09 rad the rotation is pushed back by
+        // its own speed and a positive speed is cancelled, so the logo settles
+        // instead of winding past the limit.
+        if self.logo_rot > 0.09 {
+            self.logo_rot += self.rot_speed * 0.0016 * f;
+            if self.rot_speed > 0.0 {
+                self.rot_speed = 0.0;
+            }
         }
         self.logo_rot += self.rot_speed * 4.0e-6 * f;
         if self.logo_rot > 0.08 {
@@ -830,24 +857,24 @@ impl Menu {
         // afterwards, so the tick runs below, after `items()`.
 
         // `TextureAssets.Logo` at (screenWidth / 2, 100), centre origin. The
-        // vanilla credits roll has no logo (the sky event replaces the front
-        // end), so `Page::Credits` skips it — otherwise the easing logo grows
-        // over the rolling names.
-        if self.page != Page::Credits {
-            if let Some((uv, w, h)) = lookups.logo {
-                let scale = self.logo_scale;
-                let (dw, dh) = (w * scale, h * scale);
-                // `Main.cs:48389` passes the texture centre as the origin, so
-                // the rotation is in place. The shader rotates about the pushed
-                // top-left, so pull `pos` back by the rotated half-size.
-                let (ox, oy) = (dw * 0.5, dh * 0.5);
-                let (sn, cs) = self.logo_rot.sin_cos();
-                let pos = [
-                    screen.x * 0.5 - (ox * cs - oy * sn),
-                    100.0 - (ox * sn + oy * cs),
-                ];
-                r.push_ui_sprite_rot(pos, [dw, dh], uv, [1.0; 4], self.logo_rot);
-            }
+        // reference draws it for EVERY menuMode — the logo pass sits before the
+        // per-mode row setup (`Main.cs:49723-49737`) and menuMode 3000 only adds
+        // the Back row; the credits roll itself is a `SkyManager` background
+        // drawn behind the UI. So `Page::Credits` keeps the logo too
+        // (AUDIT a11-menu-02-1).
+        if let Some((uv, w, h)) = lookups.logo {
+            let scale = self.logo_scale;
+            let (dw, dh) = (w * scale, h * scale);
+            // `Main.cs:48389` passes the texture centre as the origin, so
+            // the rotation is in place. The shader rotates about the pushed
+            // top-left, so pull `pos` back by the rotated half-size.
+            let (ox, oy) = (dw * 0.5, dh * 0.5);
+            let (sn, cs) = self.logo_rot.sin_cos();
+            let pos = [
+                screen.x * 0.5 - (ox * cs - oy * sn),
+                100.0 - (ox * sn + oy * cs),
+            ];
+            r.push_ui_sprite_rot(pos, [dw, dh], uv, [1.0; 4], self.logo_rot);
         }
 
         // menuMode 3000 (`Main.cs:49693-49704`): `DrawMenu` only draws the
@@ -949,7 +976,21 @@ impl Menu {
             // Lerping the un-dimmed white and subtracting afterwards flipped the
             // ramp to `R = t` instead of C#'s `2t - t²`.
             let t = alpha / 255.0;
-            let base = t;
+            // `Main.cs:49599-49600`: the backdrop is the grey
+            // `b = (255 + 2 * tileColor.R) / 3`, NOT white. The row pass
+            // starts from `color12 = color` and subtracts the missing alpha
+            // from that channel (`num105 = color12.R - (255 - num104)`,
+            // clamped at 0, `:53084-53098`), so `base = (b - (255 - a)) / 255`
+            // — with `b = 255` this is the old `alpha / 255`.
+            let b = ((255u32 + 2 * self.backdrop_r as u32) / 3) as f32;
+            // `Main.cs:53075-53078`: the final pass starts from the backdrop
+            // grey and lifts every channel halfway to white
+            // (`color12.R = (255 + color12.R) / 2`) BEFORE the alpha dim
+            // (`:53084-53098`) and the focused-row lerp (`:53099-53104`).
+            // Skipping the lift made the rows half as bright as the C#: on a
+            // dark backdrop (`tileColor.R` low) the text turned near-black.
+            let lifted = (255.0 + b) * 0.5;
+            let base = ((lifted - (255.0 - alpha)).max(0.0)) / 255.0;
             let mut main = [base, base, base];
             if Some(i) == focus {
                 main[0] = base * (1.0 - t) + t;
@@ -973,19 +1014,28 @@ impl Menu {
             push_font_text(r, font, top[0], top[1], scale_now, tint, &item.label);
         }
 
-        // `Main.DrawVersionNumber` (`Main.cs:52075-52112`): five passes at
-        // `color.A * 0.3f` (truncated to 76, `:52091`) — the four ±2 px black
-        // shadow passes (`:52094-52109`) and the colour pass whose RGB is
-        // `(255 + color.R) / 2` on all three channels (`:52086-52090`; the
-        // menu backdrop is sunlit white here). The title screen also raises
-        // the line by `upBump = 32` for the (unported) social-button row
-        // (`:51872-51876`).
+        // `Main.DrawVersionNumber` (`Main.cs:53476-53513`): five passes at
+        // `color.A * 0.3f` (255 → truncated 76, `:53492`) — the four ±2 px
+        // black shadow passes (`:53495-53510`) and the colour pass that starts
+        // from the backdrop grey `menuColor = (b,b,b,255)` and assigns
+        // `R = (255 + R) / 2`, then reads the MUTATED R for G and B too
+        // (`:53487-53491`). The title screen also raises the line by
+        // `upBump = 32` for the (unported) social-button row
+        // (`Main.cs:53258-53263`).
         if let Some(ui) = lookups.ui_font.as_ref() {
             let text = "v1.4.5.8";
             let h = ui.line_spacing;
-            let up_bump = if self.page == Page::Main { 32.0 } else { 0.0 };
-            let (x, y) = (10.0, screen.y - h - 2.0 - up_bump);
+            // `Main.cs:53258-53268` lifts the version by `upBump = 32` to sit
+            // above the social-media strip (`DrawSocialMediaButtons`,
+            // `:53259-53263`). That strip is not ported, so the version stays
+            // at the base line instead of leaving a blank 32 px band under it.
+            let (x, y) = (10.0, screen.y - h - 2.0);
             let alpha = 76.0 / 255.0;
+            // `color.R = (255 + b) / 2`, then `color.G = color.B =
+            // (255 + color.R) / 2` off the mutated R (`:53488-53490`).
+            let vr = slider_label_color(self.backdrop_r)[0];
+            let vg = ((255u32 + vr as u32) / 2) as u8;
+            let vc = [vr as f32 / 255.0, vg as f32 / 255.0, vg as f32 / 255.0, alpha];
             for (dx, dy) in [(-2.0, 0.0), (2.0, 0.0), (0.0, -2.0), (0.0, 2.0)] {
                 hud_text(
                     r,
@@ -997,7 +1047,7 @@ impl Menu {
                     text,
                 );
             }
-            hud_text(r, lookups, x, y, 1.0, [1.0, 1.0, 1.0, alpha], text);
+            hud_text(r, lookups, x, y, 1.0, vc, text);
         }
 
         // Not-ported notices and connection state (ours, not in the original).
@@ -1056,13 +1106,16 @@ impl Menu {
     }
 
     /// The credits page's body: the vanilla `CreditsRoll` text list
-    /// (`CreditsRollComposer.FillSegments`, `CreditsRollComposer.cs:54-123`)
-    /// rendered as a slow upward roll. Each `LocalizedTextSegment` draws its
-    /// line at the Death font, scale 0.7, white with a chocolate shadow, and
-    /// the roll advances 0.75 px/frame (`Segments.cs:50`); the port keeps the
-    /// same white-on-shadow style at a fitting 0.45 scale and 26 px line pitch
-    /// so all 18 categories fit the 860 px column. The scroll stops at the
-    /// end of the list (vanilla's ending-notes tail).
+    /// (`CreditsRollComposer.FillSegments`, `CreditsRollComposer.cs:61-165`)
+    /// rendered as the original upward roll. Each `LocalizedTextSegment` draws
+    /// its line at the Death font, scale 0.7, white over the hue-cycling shadow
+    /// (`Segments.cs:40-64`), peaks 55 frames after its predecessor
+    /// (`CreditsRollComposer.cs:331-336`) and rises 0.75 px/frame
+    /// (`Segments.cs:48-49`), so the line pitch is 55 × 0.75 = 41.25 px. The
+    /// per-line 250-frame triangular fade and the `hslToRgb` shadow are the
+    /// vanilla ones; the scene segments between the text blocks are not
+    /// modelled, so the categories roll back-to-back. The scroll stops once
+    /// the last line has faded (vanilla's ending-notes tail).
     fn draw_credits(
         &mut self,
         r: &mut SpriteRenderer,
@@ -1078,56 +1131,95 @@ impl Menu {
         if self.credits.is_none() {
             self.credits = Some(pages::credits_lines());
         }
-        // The rolled text column: no logo on this page, so it starts at the
-        // vanilla logo line and stops above the Back row at `num2 = 500`.
+        // The rolled text column stops above the Back row at `num2 = 500`.
         let view = [screen.x * 0.5 - 430.0, 100.0, 860.0, 370.0];
-        // One line per 26 px keeps the 0.45-scale Death-font rows clear.
-        let step = 26.0;
-        // The first line starts `step / 2` inside the viewport, so the roll's
-        // first frame shows it whole instead of cut by the top clip.
-        let lead = step * 0.5;
-        let total = self.credits.as_ref().map_or(0.0, |l| l.len() as f32 * step);
-        let max_scroll = (total - view[3]).max(0.0);
-        // `PlaySegment_TextRoll` starts each line 55 frames after the previous
-        // one (`CreditsRollComposer.cs:281-285`) and `Segments.cs:50` moves
-        // the roll 0.75 px/frame: one line scrolls past every 55 frames. The
-        // port's 26 px pitch keeps that cadence (`step / 55` px per frame).
-        // The menu clock's dt is the pinned 1/60 under `TR_SHOT`.
-        let px_per_frame = step / 55.0;
-        self.credits_scroll =
-            (self.credits_scroll + px_per_frame * 60.0 * dt).min(max_scroll);
-        let scroll = self.credits_scroll;
+        // `Segments.cs:51` draws at `baseScale = 0.7`; each line peaks 55
+        // frames after the previous one (`CreditsRollComposer.cs:331-336`) and
+        // the roll rises `0.75 px/frame` (`Segments.cs:48-49`): 55 × 0.75 =
+        // 41.25 px between line anchors.
+        let frames_per_line = 55.0;
+        let step = frames_per_line * 0.75;
+        // `CreditsRollSky.cs:73-77` puts the main-menu roll's anchor at
+        // `300 * UIScaleMatrix.M22 / Zoom.Y` (= 300 on a 900-px screen) and
+        // `PlaySegment_TextRoll` lifts every line 40 px (`:330`), so the first
+        // line peaks at y = 260.
+        let anchor_y = 260.0;
         let Some(lines) = self.credits.as_ref() else {
             return;
         };
+        // The composer timeline (`CreditsRollComposer.cs:61-165`): a 180-frame
+        // menu pre-roll (`:77-82`: `num5 = 180` when `!inGame`), then one text
+        // block per category whose lines peak 55 frames apart (`:331-335`); the
+        // next block starts `210` frames after the previous block's last line
+        // (`num += num3` on every `:84`, `:89`, … `:158`). The scene segments
+        // between the blocks are not modelled, so the port rolls on the
+        // text-roll cadence only (AUDIT a11-menu-05-2).
+        let mut starts = Vec::with_capacity(lines.len());
+        let mut block_start = 180.0f32;
+        let mut block_lines = 0usize;
+        for (i, line) in lines.iter().enumerate() {
+            if line.title && i > 0 {
+                block_start +=
+                    block_lines.saturating_sub(1) as f32 * frames_per_line + 210.0;
+                block_lines = 0;
+            }
+            starts.push(block_start + block_lines as f32 * frames_per_line);
+            block_lines += 1;
+        }
+        // The last line fades out 250 frames after its peak
+        // (`Segments.cs:42-45`), so the roll ends there.
+        let max_scroll = (starts.last().copied().unwrap_or(0.0) + 250.0) * 0.75;
+        // `Segments.cs:48-49`: `position.Y = peak - time`, i.e. 0.75 px/frame.
+        // The menu clock's dt is the pinned 1/60 under `TR_SHOT`.
+        self.credits_scroll = (self.credits_scroll + 0.75 * 60.0 * dt).min(max_scroll);
+        let scroll = self.credits_scroll;
+        // Frames since the roll started; line `i` peaks at `starts[i]`.
+        let t = scroll / 0.75;
+        // `Main.hslToRgb(Main.GlobalTimeWrappedHourly * 0.02f % 1f, 1f, 0.5f)`
+        // (`Segments.cs:52-57`); the menu has no wrapped-hourly clock, so the
+        // menu clock drives the hue at the same 0.02/s rate.
+        let mut hue = (self.time * 0.02) % 1.0;
+        if hue < 0.0 {
+            hue += 1.0;
+        }
+        let shadow_rgb = color::tint(color::hsl_to_rgb(hue as f64, 1.0, 0.5, 255));
 
         r.push_clip(view);
         for (i, line) in lines.iter().enumerate() {
-            let y = view[1] + lead + i as f32 * step - scroll;
+            // `float num3 = GetLerpValue(peak - 250, peak, t, clamped) *
+            // GetLerpValue(peak + 250, peak, t, clamped)` (`Segments.cs:42-45`):
+            // a triangular 250-frame window around the line's peak.
+            let d = starts[i] - t;
+            let ramp = ((d + 250.0) / 250.0).clamp(0.0, 1.0)
+                * ((250.0 - d) / 250.0).clamp(0.0, 1.0);
+            if ramp <= 0.0 {
+                continue;
+            }
+            let y = anchor_y + d * 0.75;
             if y + step <= view[1] || y >= view[1] + view[3] {
                 continue;
             }
-            let scale = 0.45;
+            let scale = 0.7;
+            // `float num6 = 1f - (1f - num3) * (1f - num3)` (`Segments.cs:61`).
+            let alpha = 1.0 - (1.0 - ramp) * (1.0 - ramp);
             let w = font_width(font, &line.text, scale);
             let x = view[0] + (view[2] - w) * 0.5;
-            // `ChatManager.DrawColorCodedStringShadow`'s ±2 px black ring.
+            // `DrawColorCodedStringShadow`'s ±2 px ring, in
+            // `color * num6 * num6 * 0.25f` (`Segments.cs:52-57`, `:62`).
+            let k = alpha * alpha * 0.25;
+            let shadow = [
+                shadow_rgb[0] * k,
+                shadow_rgb[1] * k,
+                shadow_rgb[2] * k,
+                shadow_rgb[3] * k,
+            ];
             for (dx, dy) in [(-2.0, 0.0), (2.0, 0.0), (0.0, -2.0), (0.0, 2.0)] {
-                push_font_text(
-                    r,
-                    font,
-                    x + dx,
-                    y + dy,
-                    scale,
-                    [0.0, 0.0, 0.0, 1.0],
-                    &line.text,
-                );
+                push_font_text(r, font, x + dx, y + dy, scale, shadow, &line.text);
             }
-            let tint = if line.title {
-                [1.0, 0.95, 0.75, 1.0]
-            } else {
-                [1.0, 1.0, 1.0, 1.0]
-            };
-            push_font_text(r, font, x, y, scale, tint, &line.text);
+            // `Color.White * num6` (`Segments.cs:63`) for EVERY
+            // `LocalizedTextSegment`, captions included — the reference makes no
+            // title/name distinction (AUDIT a11-menu-05-4).
+            push_font_text(r, font, x, y, scale, [1.0, 1.0, 1.0, alpha], &line.text);
         }
         r.pop_clip();
     }
@@ -1166,10 +1258,10 @@ impl Menu {
         let bar_x = screen.x / 2.0 - 40.0 + 37.0;
         // `int num83 = 370 + Main.screenWidth / 2 - 400 + 37` (`Main.cs:51486`).
         let label_x = 370.0 + screen.x / 2.0 - 400.0 + 37.0;
-        // `color` is the backdrop tint (`Main.cs:48253-48254`): the menu world
-        // is sunlit, so `Main.tileColor.R` tops out at 255 — the same base the
-        // item rows draw their text with.
-        let label = color::tint(slider_label_color(255));
+        // The label colour starts from the backdrop grey
+        // `b = (255 + 2*tileColor.R)/3` (`Main.cs:49599-49600`), then the
+        // shared `color10` arm halves toward white (`:52901-52911`).
+        let label = color::tint(slider_label_color(self.backdrop_r));
         // The six labels at scale 0.5 (`Main.cs:51489-51525`): the three names
         // and their percentages, 90 px right of the names (`:51502`, `:51506`,
         // `:51511`).
@@ -1229,7 +1321,7 @@ impl Menu {
         let label_x = 370.0 + screen.x / 2.0 - 400.0;
         // `Lang.menu[52].Value + ": " + Main.bgScroll` (`Main.cs:51588`).
         let text = parallax_label(self.settings.parallax_scroll);
-        let label = color::tint(slider_label_color(255));
+        let label = color::tint(slider_label_color(self.backdrop_r));
         // The manual five-pass shadow (`Main.cs:51589-51631`) is the same
         // four-black-plus-colour pattern as `DrawBorderStringFourWay`.
         border_string_four_way(r, font, label_x, 400.0, label, &text);
@@ -1498,7 +1590,7 @@ fn parallax_drag_pass(
     mouse: Vec2,
     mouse_down: bool,
     grab: &mut Option<u8>,
-    parallax_scroll: &mut u8,
+    parallax_scroll: &mut i32,
     right_hover: &mut i32,
 ) {
     // `IngameOptions.rightHover = -1;` (`Main.cs:51628`): the block clears the
@@ -1516,7 +1608,7 @@ fn parallax_drag_pass(
     let (hovered, stored) = value_bar_drag(screen_w / 2.0 - 40.0, 412.0, mouse, mouse_down, *grab, 3);
     if let Some(v) = stored {
         // `Main.bgScroll = (int)(num98 * 100f)` (`Main.cs:51642`).
-        *parallax_scroll = (v * 100.0) as u8;
+        *parallax_scroll = (v * 100.0) as i32;
     }
     // `IngameOptions.rightHover = 2` (`:51639`) — the port's parallax id 3.
     if hovered {
@@ -1882,7 +1974,13 @@ mod tests {
         assert_eq!(Menu::parent(Page::JoinIp), Some(Page::Multiplayer));
         assert_eq!(Menu::parent(Page::JoinPort), Some(Page::JoinIp));
         assert_eq!(Menu::parent(Page::HostPassword), Some(Page::Multiplayer));
-        assert_eq!(Menu::parent(Page::JoinPassword), Some(Page::JoinPort));
+        // The password screen's visible Back row targets `Page::JoinIp`
+        // (`pages.rs` `join_password_items`), and the Escape walk must land on
+        // the page that row names (a11-mact-01-2). Vanilla's own arm is
+        // `CanceledGivingServerPassword` -> `menuMode = 0` (`Main.cs:53337-
+        // 53343`), so both targets are the port's documented deviation; only
+        // their agreement is pinned here.
+        assert_eq!(Menu::parent(Page::JoinPassword), Some(Page::JoinIp));
         assert_eq!(Menu::parent(Page::ServerSettings), Some(Page::Multiplayer));
     }
 
@@ -1931,8 +2029,11 @@ mod tests {
         let _guard = crate::lang::test_lock().lock().unwrap_or_else(|e| e.into_inner());
         crate::lang::init(tr_core::localization::GameCulture::Russian);
         crate::lang::set_language(tr_core::localization::GameCulture::Russian);
-        assert_eq!(crate::lang::menu(52), "Смещение");
-        assert_eq!(parallax_label(40), "Смещение: 40");
+        // `LegacyMenu["52"]` = "Параллакс" in the ru-RU legacy lang file
+        // (`Terraria.Localization.Content.ru-RU.Legacy.json:694`; the en-US
+        // twin is "Parallax") — the label follows the culture.
+        assert_eq!(crate::lang::menu(52), "Параллакс");
+        assert_eq!(parallax_label(40), "Параллакс: 40");
         // The manager is process-global: restore English for the suite.
         crate::lang::set_language(tr_core::localization::GameCulture::English);
     }
@@ -2447,8 +2548,26 @@ mod tests {
         let m = menu(Page::Language);
         let items = m.items();
         assert_eq!(items.len(), 14);
+        // The C# row order is a literal here (`Main.cs:49843-49854`), so a
+        // re-sort of the shared `CULTURES` list fails instead of sliding
+        // through: the labels themselves were built from that same list.
+        let vanilla_order = [
+            tr_core::localization::GameCulture::English,
+            tr_core::localization::GameCulture::German,
+            tr_core::localization::GameCulture::Italian,
+            tr_core::localization::GameCulture::French,
+            tr_core::localization::GameCulture::Spanish,
+            tr_core::localization::GameCulture::Russian,
+            tr_core::localization::GameCulture::Chinese,
+            tr_core::localization::GameCulture::Portuguese,
+            tr_core::localization::GameCulture::Polish,
+            tr_core::localization::GameCulture::Japanese,
+            tr_core::localization::GameCulture::Korean,
+            tr_core::localization::GameCulture::ChineseTraditional,
+        ];
+        assert_eq!(crate::lang::cultures(), vanilla_order);
         let mut expected = vec![crate::lang::menu(102)];
-        expected.extend(crate::lang::cultures().iter().map(|c| crate::lang::text(c.language_key())));
+        expected.extend(vanilla_order.iter().map(|c| crate::lang::text(c.language_key())));
         let labels: Vec<String> = items.iter().take(13).map(|i| i.label.clone()).collect();
         assert_eq!(labels, expected);
         assert_eq!(items[13].label, crate::lang::menu(5));
@@ -2681,14 +2800,15 @@ mod tests {
         assert_eq!(m.set_key, None);
         assert_eq!(m.keybinds[0], "G");
         assert_eq!(m.items()[0].label, "Up                G");
-        // Navigation keys are captured too — vanilla's `GetPressedKeys` sees
-        // Escape before anything else, so Escape rebinding to "Escape" (the
-        // Inventory default) beats closing the screen.
+        // Navigation keys are captured too — vanilla's `GetPressedKeys` sees Escape.
+        // `Main.cs:51901` runs the Back branch BEFORE the capture block
+        // (`:51917`), and Escape is the Back key (`UILinksInitializer.cs`), so
+        // Escape both rebinds to "Escape" and closes the screen to Settings.
         m.activate(6);
         assert_eq!(m.set_key, Some(6));
         m.key(winit::keyboard::KeyCode::Escape);
         assert_eq!(m.keybinds[6], "Escape");
-        assert_eq!(m.page, Page::Keybindings);
+        assert_eq!(m.page, Page::Settings);
         // The 272727 twin stores into the map binds
         // (`Main.cs:50460-50496`).
         let mut m = menu(Page::MapKeys);
@@ -3272,9 +3392,14 @@ mod tests {
         let mut m = menu(Page::HostPassword);
         m.key(winit::keyboard::KeyCode::Escape);
         assert_eq!(m.page, Page::Multiplayer);
+        // The password screen's Back row targets the IP screen (`pages.rs`),
+        // so Escape lands there too (a11-mact-01-2). Vanilla's
+        // `CanceledGivingServerPassword` goes to `menuMode = 0`
+        // (`Main.cs:53337-53343`) — the target is the port's deviation, the
+        // row/parent agreement is what the test pins.
         let mut m = menu(Page::JoinPassword);
         m.key(winit::keyboard::KeyCode::Escape);
-        assert_eq!(m.page, Page::JoinPort);
+        assert_eq!(m.page, Page::JoinIp);
         let mut m = menu(Page::ServerSettings);
         m.key(winit::keyboard::KeyCode::Escape);
         assert_eq!(m.page, Page::Multiplayer);
@@ -3332,13 +3457,14 @@ mod tests {
         // Modes 5/9/40 do not override `num2`/`num4`, so the vanilla defaults
         // of 250/80 hold (`Main.cs:48419 = int num2 = 250`, `:48421 = int
         // num4 = 80`; `:49420-49439`, `:49674-49692`, `:49440-49467`); mode
-        // 3000 sits at `num2 = 500` with `array7[0] = 0.9f` (`:49694-49697`).
+        // 3000 sits at `num2 = 500` with `array7[0] = 0.9f` and keeps the
+        // 80 default (`:51058-51063`).
         for page in [Page::ConfirmDeletePlayer, Page::ConfirmDeleteWorld, Page::ConfirmDiscard] {
             let l = page.layout();
             assert_eq!((l.y0, l.row, l.scale), (250.0, 80.0, 1.0), "{page:?}");
         }
         let credits = Page::Credits.layout();
-        assert_eq!((credits.y0, credits.row, credits.scale), (500.0, 52.0, 0.9));
+        assert_eq!((credits.y0, credits.row, credits.scale), (500.0, 80.0, 0.9));
     }
 
     #[test]
@@ -3428,9 +3554,10 @@ mod tests {
     #[test]
     fn credits_page_has_one_back_row_at_500() {
         let _guard = crate::lang::test_lock().lock().unwrap_or_else(|e| e.into_inner());
-        // `Main.cs:49693-49704`: `num5 = 1`, `num2 = 500`,
+        // `Main.cs:51058-51070`: `num5 = 1`, `num2 = 500`,
         // `array7[0] = 0.9f`, `array9[0] = Lang.menu[5]`; the click (or
-        // `flag5`) returns to menuMode 0 (`:49700-49703`).
+        // `flag5`) returns to menuMode 0 (`:51064-51069`). `num4` keeps the
+        // 80 default (`:48421`).
         let m = Menu::open_credits(Settings::default());
         assert_eq!(m.page, Page::Credits);
         let items = m.items();
@@ -3448,9 +3575,10 @@ mod tests {
 
     /// The credits body (`CreditsRollComposer.cs:75-121`): every
     /// `CreditsRollCategory_*` row in composer order from the en-US resource,
-    /// then the port's own credit. The captions are the categories' row `1`
-    /// values — not invented labels — and the long tables keep their file
-    /// order (Playtesting's `1..79`, not a lexical sort).
+    /// with the port's own credit just before the final `EndingNotes` segment.
+    /// The captions are the categories' row `1` values — not invented labels —
+    /// and the long tables keep their file order (Playtesting's `1..79`, not a
+    /// lexical sort).
     #[test]
     fn the_credits_body_ports_the_roll_text() {
         let _guard = crate::lang::test_lock().lock().unwrap_or_else(|e| e.into_inner());
@@ -3478,9 +3606,9 @@ mod tests {
                 "Localization",
                 "Special Thanks to",
                 "In memory of Jason Parker (1986-2023)",
-                "Thank you for playing!",
-                // The port's own heading is the last title.
+                // The port's own heading precedes the closing segment.
                 "Terrustaria",
+                "Thank you for playing!",
             ]
         );
         assert_eq!(lines[0].text, "Creator");
@@ -3492,9 +3620,32 @@ mod tests {
             "the vanilla roll has 100+ rows, got {}",
             lines.len()
         );
-        // The port author is a distinct row, from README.md's Author section.
-        assert_eq!(lines[lines.len() - 2], pages::CreditsLine { text: "Terrustaria".into(), title: true });
-        assert_eq!(lines[lines.len() - 1], pages::CreditsLine { text: "DreadLord025".into(), title: false });
+        // The port author is a distinct row, from README.md's Author section,
+        // and vanilla's closing "Thank you for playing!" still lands last.
+        assert_eq!(lines[lines.len() - 3], pages::CreditsLine { text: "Terrustaria".into(), title: true });
+        assert_eq!(lines[lines.len() - 2], pages::CreditsLine { text: "DreadLord025".into(), title: false });
+        assert_eq!(lines[lines.len() - 1].text, "Thank you for playing!");
+        // The long tables keep their file order, not a lexical sort: pin the
+        // first rows and the last `Playtesting` name from the en-US resource
+        // (`Terraria.Localization.Content.en-US.json` rows 1..79), so a re-sort
+        // or a lost/duplicated row fails here instead of sliding through.
+        let start = lines
+            .iter()
+            .position(|l| l.text == "Playtesting")
+            .expect("the Playtesting caption");
+        assert_eq!(lines[start + 1].text, "Atri “m4sterbr0s” Maharaj");
+        assert_eq!(lines[start + 2].text, "Brian “TGS” Gilliford");
+        assert_eq!(lines[start + 3].text, "Mike “TrinityFlash” Dunn");
+        let localization = lines
+            .iter()
+            .position(|l| l.text == "Localization")
+            .expect("the Localization caption");
+        assert_eq!(
+            localization,
+            start + 78,
+            "the Playtesting block is the en-US rows 1..79 (78 rows, key 49 absent)"
+        );
+        assert_eq!(lines[start + 77].text, "Yrimir", "the last Playtesting row");
     }
 
     #[test]
@@ -3671,24 +3822,24 @@ mod tests {
         assert_eq!(m.take_cue(), Some("Menu_Tick"), "`:52059` via Enter");
     }
 
-    /// W4-g23 union — the password-cancel cue arm (`Main.cs:51950-51956`,
-    /// `:48592-48596`): the join-password Back row plays 11
-    /// (`CanceledGivingServerPassword`, `:51952`). The port's Back row
-    /// targets `Page::JoinIp` (the documented plan deviation, `pages.rs`);
-    /// the cue id is the C#'s either way. Escape walks the parent
-    /// (`JoinPort`) and rides g22's `flag5` 11 (`:48592`'s OR arm).
+    /// W4-g23 union — the password-cancel cue arm (`Main.cs:49938-49942`):
+    /// the join-password Back row (`selectedMenu == 3 | flag5`) runs
+    /// `CanceledGivingServerPassword` (`:53337-53343`), which plays 11
+    /// (`:53339`). The port's Back row targets `Page::JoinIp` (the documented
+    /// plan deviation, `pages.rs`); the cue id is the C#'s either way. Escape
+    /// walks the parent (`JoinIp` — the same page the row names).
     #[test]
     fn w4_g23_the_password_cancel_back_row_ticks_11() {
         let _guard = crate::lang::test_lock().lock().unwrap_or_else(|e| e.into_inner());
         let mut m = menu(Page::JoinPassword);
         m.activate(3); // the Back row
         assert_eq!(m.page, Page::JoinIp);
-        assert_eq!(m.take_cue(), Some("Menu_Close"), "`:51952`");
+        assert_eq!(m.take_cue(), Some("Menu_Close"), "`:53339`");
         // Escape (g22's parent walk) queues the flag5 arm's 11.
         let mut m = menu(Page::JoinPassword);
         m.key(winit::keyboard::KeyCode::Escape);
-        assert_eq!(m.page, Page::JoinPort);
-        assert_eq!(m.take_cue(), Some("Menu_Close"), "`:48592`'s flag5 OR");
+        assert_eq!(m.page, Page::JoinIp);
+        assert_eq!(m.take_cue(), Some("Menu_Close"), "`:49938`'s flag5 OR");
     }
 
     // ---- W4-g22: the per-site cue queue (Main.cs:48489-49727) -------------

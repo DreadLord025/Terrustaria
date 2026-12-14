@@ -1,4 +1,4 @@
-//! The `Settle Liquids` pass (`WorldGen.cs:16132-16210`,
+//! The `Settle Liquids` pass (`WorldGen.cs:16226-16304`,
 //! `GenPassNameID.SettleLiquids`, weight 9398.525) — W4-f25, the orphan
 //! adoption (`docs/research/12g-f25-settle-liquids.md`). The first real
 //! liquid-simulation pass of the generator: the ocean retype sweep, the
@@ -12,25 +12,28 @@
 //! M5-OCEAN phase-4 neighbourhood — with every liquid-producing pass
 //! (Lakes, the ocean family, the jungle/shrine water) already applied.
 //!
-//! No RNG draws in the whole pass (`QuickWater`/`SettleWaterAt`/`WaterCheck`/
-//! `UpdateLiquid` draw nothing — the `kill_tile` drops ride the port's
-//! deterministic position seeds), so the insertion is ledger-neutral for
-//! every other step's stream.
+//! The pass draws no RNG of its own in the classic lane: the `QuickWater`
+//! `SettleWaterAt` top-up (`Liquid.cs:899`'s `genRand.Next(30)`) and the
+//! `NotTheBees` conversion draws ride the local `Rng::from_seed(world.seed)`
+//! stream the pass hands to both, so no other step's stream advances and the
+//! insertion stays ledger-neutral.
 //!
 //! Documented deviations (ANALYSIS "The Settle Liquids pass (W4-f25)"):
 //! - The per-pass [`LiquidSystem`] instance stands in for the C# statics;
 //!   `ClearPendingLiquid` + the `numLiquid == 0` exit invariant
 //!   (`WorldGenerator.cs:508`) make the instance boundary equivalent.
-//! - `Skyblock.denyAllGeneration` (`:16134`), `SecretSeed.extraLiquid`
-//!   (`:16147-16151`), `notTheBees` (`:16152-16155`) and the `noTraps`
-//!   boulder arms (`Liquid.cs:109-112`/`:139-142`) are special-seed bodies
-//!   the d107/c30 lanes own — flag-gated, classic no-ops here.
+//! - `Skyblock.denyAllGeneration` (`:16228`), `SecretSeed.extraLiquid`
+//!   (`:16241-16245`) and the `noTraps` boulder arms
+//!   (`Liquid.cs:109-112`/`:139-142`) are special-seed bodies the d107/c30
+//!   lanes own — flag-gated, classic no-ops here. `notTheBees`
+//!   (`:16246-16249`) IS modelled: the conversion runs before `QuickWater(3)`
+//!   (see the pass body).
 //! - `GenVars.shimmerPosition` is d102's Shimmer-pass product (unmerged at
 //!   this landing): the `ShimmerRemoveWater` arms read the port's
 //!   `GenVars.shimmer_position` seam (`None` until d102's step writes it —
 //!   the C# `Vector2D.Zero` reset, `WorldGen.cs:7039`, makes the arm a
 //!   corner no-op on a classic world either way).
-//! - `Main.tileSolid[484] = false` (`:16208`) is the Gems-pass sand-slide
+//! - `Main.tileSolid[484] = false` (`:16303`) is the Gems-pass sand-slide
 //!   exemption made permanent; the port's static tile tables do not model
 //!   load-order pokes (the `desert.rs` precedent) — recorded, not applied.
 //!
@@ -56,6 +59,7 @@ use crate::liquid::{GenDungeonContext, LiquidSystem};
 use crate::tile::{LiquidKind, Tile};
 use crate::world::World;
 
+use super::noise::Rng;
 use super::pipeline::GenVars;
 
 /// `WorldGen.oceanDepths` (`WorldGen.cs:10963-10974`): above `oceanLevel`
@@ -68,7 +72,7 @@ fn ocean_depths(x: i32, y: i32, width: i32, ocean_level: f64) -> bool {
     x < 380 || x > width - 380
 }
 
-/// The pass body (`WorldGen.cs:16132-16210`). `remix` rides
+/// The pass body (`WorldGen.cs:16226-16304`). `remix` rides
 /// `WorldGen.remixWorldGen` (the `SettleWaterAt` lava-retype arm and the
 /// `LavaCheck` desert-strip gate); a classic world passes `false`.
 pub(crate) fn settle_liquids(world: &mut World, gv: &GenVars, remix: bool) {
@@ -91,6 +95,29 @@ pub(crate) fn settle_liquids(world: &mut World, gv: &GenVars, remix: bool) {
         }
     }
 
+    // `WorldGen.NotTheBees()` (`:16246-16249`) — the notTheBees seed's
+    // whole-world honey conversion runs BEFORE `QuickWater(3)`; the
+    // `settle_liquids_again` head (`liquids.rs:308-324`) is the twin. The
+    // conversion self-gates on the seed flag (a classic world draws nothing,
+    // so the stream below stays the plain seeded one), and its draws continue
+    // into `QuickWater` (`Liquid.cs:899`'s `WorldGen.genRand.Next(30)` top-up)
+    // — one stream serves both. `not_the_bees` only reads
+    // `opts.flags`/`opts.micro_flags`, which `run` stamps 1:1 onto
+    // `world.seeds`/`world.micro_seeds` (`pipeline.rs:6848-6849`), so the
+    // options shim built here carries them verbatim.
+    let mut gen_rng = Rng::from_seed(world.seed);
+    {
+        let opts = super::GenOptions {
+            seed: world.seed,
+            width: world.width,
+            height: world.height,
+            flags: world.seeds,
+            micro_flags: world.micro_seeds,
+            ..Default::default()
+        };
+        super::not_the_bees::not_the_bees(world, gv, &mut gen_rng, &opts);
+    }
+
     // The per-pass instance — the C# statics' stand-in (module doc). The C3-4
     // dedupe: this driver now rides the union `LiquidSystem` engine end to
     // end. `set_gen_settle_context` arms the STRICT `generatingWorld` flag,
@@ -104,13 +131,13 @@ pub(crate) fn settle_liquids(world: &mut World, gv: &GenVars, remix: bool) {
     // potential outer bounds the local copy used to test inline.
     sys.set_gen_dungeon_context(Some(dungeon_context(world)));
 
-    // `Liquid.worldGenTilesIgnoreWater(ignoreSolids: true)` (`:16156`).
+    // `Liquid.worldGenTilesIgnoreWater(ignoreSolids: true)` (`:16250`).
     sys.world_gen_tiles_ignore_water(true);
-    // `Liquid.QuickWater(3)` (`:16157`) — the union engine's bottom-up sweep
+    // `Liquid.QuickWater(3)` (`:16251`) — the union engine's bottom-up sweep
     // (the `ShimmerRemoveWater` arms are `generatingWorld`-gated inside and
-    // now read the armed context).
-    let mut gen_rng = crate::UnifiedRandom::new(world.seed as i32);
-    sys.quick_water(world, &mut gen_rng, 3, -1);
+    // now read the armed context). It continues the stream the conversion
+    // above advanced (`gen_rng`), exactly like the C# `WorldGen.genRand`.
+    sys.quick_water(world, &mut gen_rng.0, 3, -1);
     // `WorldGen.LiquidInteractionsCleanup` (`:144-147`) — inside `QuickWater`,
     // after the post-sweep shimmer arm; it stays driver-local (the union
     // quick_water documents it as the gen driver's). The C# call is gated on
@@ -127,10 +154,10 @@ pub(crate) fn settle_liquids(world: &mut World, gv: &GenVars, remix: bool) {
     // The union engine owns `WaterCheck` re-registration, `quickSettle` up,
     // the 10 rounds with the `num3 * 5` budget, `ClearPendingLiquid` and the
     // `quickSettle` down at the tail.
-    sys.gen_settle_loop(world, &mut gen_rng);
+    sys.gen_settle_loop(world, &mut gen_rng.0);
 
     sys.world_gen_tiles_ignore_water(false);
-    // `Main.tileSolid[484] = false` — the load-order poke the port's static
+    // `Main.tileSolid[484] = false` (`:16303`) — the load-order poke the port's static
     // tables do not model (module doc / desert.rs precedent).
 }
 
@@ -462,5 +489,48 @@ mod tests {
             .find(|t| t.liquid > 0)
             .expect("the mirror pool");
         assert_eq!(t2.liquid_kind(), LiquidKind::Lava, "no origin wall -> the retype stands");
+    }
+
+    /// a02-SLQ1-4: `WorldGen.NotTheBees()` (`:16246-16249`) runs inside the
+    /// pass BEFORE `Liquid.worldGenTilesIgnoreWater(true)`/`QuickWater(3)`, the
+    /// twin of `settle_liquids_again` (`liquids.rs:308-324`). A classic world
+    /// (no `NOT_THE_BEES` flag) keeps the conversion out; a honey world runs
+    /// the solid-tile cascade, which turns an exposed dirt cell above
+    /// `rockLayer` into mud (`not_the_bees.rs:341-344`, `:25246-25249`).
+    /// WRITTEN NOT RUN (code-only round).
+    #[test]
+    fn a02_the_not_the_bees_conversion_runs_before_quick_water() {
+        let build = |ntb: bool| {
+            let mut w = basin();
+            // Two exposed dirt cells: (20, 12) sits exactly on the
+            // `i > width/2` ocean-arm boundary (20 > 20 is false), so the
+            // solid cascade reaches it; the other is a spare.
+            for (x, y) in [(20, 12), (24, 12)] {
+                let i = w.index(x, y);
+                w.tiles[i] = Tile {
+                    kind: crate::worldgen::TILE_DIRT,
+                    ..Default::default()
+                };
+                w.tiles[i].flags |= FLAG_ACTIVE;
+            }
+            if ntb {
+                w.seeds.insert(crate::seeds::SeedFlags::NOT_THE_BEES);
+            }
+            w
+        };
+        let mut classic = build(false);
+        let mut bees = build(true);
+        let mut bees_twin = build(true);
+        settle_liquids(&mut classic, &gv(), false);
+        settle_liquids(&mut bees, &gv(), false);
+        settle_liquids(&mut bees_twin, &gv(), false);
+        assert_eq!(
+            bees.tiles, bees_twin.tiles,
+            "the conversion rides its own seeded stream (deterministic)"
+        );
+        assert_ne!(
+            classic.tiles, bees.tiles,
+            "the notTheBees conversion ran inside the pass"
+        );
     }
 }

@@ -30,6 +30,15 @@ pub(crate) struct RevengeMarker {
     /// `CoinLossRevengeSystem.cs:353-358`) is still unapplied — the marker
     /// stores the despawned kind straight (`world_sim/npcs.rs:10149`).
     pub kind: NpcKind,
+    /// `_npcTypeAgainstDiscouragement` (`CoinLossRevengeSystem.cs:81`, ctor
+    /// arg `npcType`): the live NPC type at cache time, distinct from the
+    /// `RespawnEnemyID`-folded `_npcNetID`. `IsInvalid` reads it
+    /// (`:100`) and `WouldNPCBeDiscouraged` uses the sibling ai style
+    /// (a14-g19-4).
+    pub npc_type: i32,
+    /// `_npcAIStyleAgainstDiscouragement` (`:82`): the cached ai style used
+    /// by `WouldNPCBeDiscouraged` (`:212-250`) instead of re-deriving it.
+    pub npc_ai_style: i32,
     /// `_npcHPPercent` — the despawn life percent.
     pub hp_percent: f32,
     /// `_baseValue` — the NPC's own loot value (`npc.value`).
@@ -248,6 +257,8 @@ mod tests {
         let m = RevengeMarker {
             location: Vec2::new(1000.0, 2000.0),
             kind: NpcKind::Zombie,
+            npc_type: i32::from(crate::npc::wire_net_id(NpcKind::Zombie)),
+            npc_ai_style: NpcKind::Zombie.ai_style() as i32,
             hp_percent: 1.0,
             base_value: 0.0,
             coins_value: 1_000,

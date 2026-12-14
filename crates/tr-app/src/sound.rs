@@ -9,7 +9,7 @@
 /// (`LegacySoundPlayer.cs:1466`).
 pub const SOUND_ATTENUATION_DISTANCE: f32 = 2500.0;
 
-/// `Main.MaxWorldViewSize.X` (`Main.cs:677`); the pan denominator is half of it
+/// `Main.MaxWorldViewSize.X` (`Main.cs:758`/`:762`); the pan denominator is half of it
 /// (`LegacySoundPlayer.cs:395`).
 pub const MAX_WORLD_VIEW_WIDTH: f32 = 1920.0;
 
@@ -60,20 +60,20 @@ pub struct Listener {
     pub server: bool,
 }
 
-/// `Main.Ambience`'s per-loop tick (`Main.cs:13466-13508`) + the
+/// `Main.Ambience`'s per-loop tick (`Main.cs:13739-13782`) + the
 /// `LegacySoundPlayer` case-34/35 volume math (`:376-397` attenuation walk,
 /// `:419-422` ambient scaling, `:1249-1307` strength/50 × the 0.2/0.65
 /// multiplier × `(1 - shimmerAlpha)`).
 ///
 /// `strength <= 0` re-plays at the CAMERA CENTRE with strength 0 — the
-/// `Main.cs:13484`/`:13506` stop arm (the loop's volume falls to 0 and the
-/// sink stops). The `(int)` casts of `Main.cs:13477`/`:13500` truncate the
+/// `Main.cs:13757`/`:13779` stop arm (the loop's volume falls to 0 and the
+/// sink stops). The `(int)` casts of `Main.cs:13750`/`:13773` truncate the
 /// triple before the walk. Out of attenuation range the C# falls out of the
 /// `flag` block WITHOUT touching the live loop — `None` means "leave the
 /// loop at its last volume", not "stop it". The pan divides by the FIXED
-/// `MaxWorldViewSize.X * 0.5` (960, `Main.cs:66714`), not the window width.
+/// `MaxWorldViewSize.X * 0.5` (960, `Main.cs:758`/`:762`), not the window width.
 ///
-/// The lavafall channel's `ambientLava` blend (`Main.cs:13488-13497`) is
+/// The lavafall channel's `ambientLava` blend (`Main.cs:13761-13769`) is
 /// resolved UPSTREAM by `ambient_sound::liquid_loop_update` (the Manhattan
 /// position pick + the strength sum, the W4-g73 falls-adjacent census) —
 /// this function receives the already-picked position and summed strength.
@@ -82,7 +82,7 @@ pub struct Listener {
 /// pure fn is the VOLUME TIER of a two-tier split —
 /// `ambient_sound::liquid_loop_update` (the DECISION tier: the Manhattan
 /// position pick + the `ambientLavafallStrength + ambientLavaStrength` sum,
-/// `Main.cs:13488-13497`, the play gate on the channel's OWN strength, the
+/// `Main.cs:13761-13769`, the play gate on the channel's OWN strength, the
 /// slot/pitch bookkeeping) delegates its per-channel volume walk to this
 /// fn. The `ambientLava` residual is thereby resolved UPSTREAM by the g73
 /// tier; this fn itself stays blend-free. **The merger keeps BOTH fns,
@@ -102,14 +102,14 @@ pub fn liquid_ambience(
     quiet_or_menu: bool,
     shimmer_alpha: f32,
 ) -> Option<(f32, f32)> {
-    // `Main.cs:13475-13486` / `:13498-13506`: strength > 0 plays at the
+    // `Main.cs:13748-13760` / `:13771-13781`: strength > 0 plays at the
     // triple; otherwise the stop arm plays at the camera centre, strength 0.
     let (sx, sy, ss) = if strength > 0.0 {
         (x, y, strength)
     } else {
         (camera.0, camera.1, 0.0)
     };
-    // `(int)Main.ambient*fallX/Y/Strength` (`Main.cs:13477`/`:13500`).
+    // `(int)Main.ambient*fallX/Y/Strength` (`Main.cs:13750`/`:13773`).
     let (px, py, ps) = (sx as i32 as f32, sy as i32 as f32, ss as i32);
     let sentinel = px == -1.0 || py == -1.0;
     let dx = px - camera.0;
@@ -279,7 +279,12 @@ pub fn legacy_family_pitch(family: Family, rng: &mut dyn FnMut(i32, i32) -> i32)
             53 => rng(-20, -11) as f32 * 0.02,
             55 => -(rng(-20, -11) as f32) * 0.02,
             132 => rng(-20, 21) as f32 * 0.001,
-            153 | 156 => rng(-50, 51) as f32 * 0.003,
+            153 => rng(-50, 51) as f32 * 0.003,
+            // `:624-627` — style 156 keeps the same ±0.50 window but at the
+            // halved 0.002 scale; its extra `Volume *= 0.6` has no return
+            // channel in this pitch-only helper, so it is caller-side (the
+            // case-2 path applies it inside [`item_use_case2`]).
+            156 => rng(-50, 51) as f32 * 0.002,
             _ => rng(-6, 7) as f32 * 0.01,
         },
     }
@@ -312,8 +317,8 @@ pub enum Family {
 /// (`:998-1001`): while the click is live a new play returns `null` BEFORE
 /// the pitch draw — `None` models that refusal. Otherwise the ONE
 /// `Main.rand.Next(-10, 11) * 0.01` draw (`:1005`) rides the caller's
-/// stream — the stage swap wrapping the `HitSwitch` call (`Main.cs:17754`
-/// the player, `:17763` the weighted plates, `:17767` the NPCs, `:17802`
+/// stream — the stage swap wrapping the `HitSwitch` call (`Main.cs:18034`
+/// the player, `:18043` the weighted plates, `:18047` the NPCs, `:18082`
 /// the wiring tick), never the wiring stand-in stream. The caller must
 /// gate on audibility BEFORE calling (the C# reaches the switch only past
 /// `:390-436`).
@@ -344,7 +349,7 @@ pub fn item_case2_playing_guard(style: i32, playing: bool) -> bool {
 /// `pitchOffset` (the final `Clamp(pitch + pitchOffset, -1, 1)` is `:1410`).
 ///
 /// `rng` mirrors `Main.rand` — the item-use wave passes the `UpdatePlayers`
-/// stream (`Player.ItemCheck` runs under the `Main.cs:17754` swap). The C#
+/// stream (`Player.ItemCheck` runs under the `Main.cs:18034` swap). The C#
 /// reaches this switch only after the attenuation walk passed (`:390-436`),
 /// so the caller must gate on audibility BEFORE drawing.
 ///
@@ -438,20 +443,37 @@ pub fn item_case2_pool(num: i32) -> bool {
     !matches!(num, 9 | 10 | 24 | 26 | 34 | 43 | 103 | 156 | 159 | 162 | 205)
 }
 
-/// One `LegacySoundPlayer.PlaySound` case-37 (Meowcart) play's decisions
-/// (`LegacySoundPlayer.cs:1326-1336`, W4-c14 - `Mount.MeowcartLandingSound`
-/// `Mount.cs:661` style 5 / `MeowcartBumperSound` `:666` style 3): the
-/// `Next(57, 59)` slot pick (`:1328` - the `Item_57`/`Item_58` assets), the
-/// `Style * 0.05` volume scale (`:1329`, the non-starGame arm - the port
-/// has no starGame) and the `Next(-40, 41) * 0.01` pitch (`:1333`). TWO
-/// `Main.rand` draws per play, in that order; the caller must gate on
-/// audibility BEFORE drawing (the C# reaches the switch only past
-/// `:390-436`). Returns `(slot, volume_scale, pitch)`.
-pub fn meowcart_case37(style: i32, rng: &mut dyn FnMut(i32, i32) -> i32) -> (i32, f32, f32) {
+/// One `LegacySoundPlayer.PlaySound` case-37 play's decisions
+/// (`LegacySoundPlayer.cs:1337-1347`): the `Next(57, 59)` slot pick (`:1339`
+/// — the `Item_57`/`Item_58` assets), the volume arm
+/// (`(!Main.starGame) ? num2 * (Style * 0.05f) : num2 * 0.15f`, `:1340`) and
+/// the `Next(-40, 41) * 0.01` pitch (`:1344`). TWO `Main.rand` draws per
+/// play, in that order; the caller must gate on audibility BEFORE drawing
+/// (the C# reaches the switch only past `:390-436`). Returns
+/// `(slot, volume_scale, pitch)`.
+///
+/// The port has no `Main.starGame` state (the same standing model as case 38
+/// and `star_field.rs`), so both callers pass `star_game = false` and the
+/// `Style * 0.05` arm is live; the explicit `* 0.15f` star arm is carried
+/// here so a future `starGame` field only has to change the argument. This is
+/// the ONE case-37 body — [`meowcart_case37`] and [`star_chime_case37`] were
+/// byte-identical copies before drain a19-sound-core-4.
+fn case37_item(
+    style: i32,
+    star_game: bool,
+    rng: &mut dyn FnMut(i32, i32) -> i32,
+) -> (i32, f32, f32) {
     let slot = rng(57, 59);
-    let volume = style as f32 * 0.05;
+    let volume = if star_game { 0.15 } else { style as f32 * 0.05 };
     let pitch = rng(-40, 41) as f32 * 0.01;
     (slot, volume, pitch)
+}
+
+/// [`case37_item`] for the mount's Meowcart sounds (`:1337`, W4-c14 —
+/// `Mount.MeowcartLandingSound` `Mount.cs:666` style 5 /
+/// `MeowcartBumperSound` `:671` style 3).
+pub fn meowcart_case37(style: i32, rng: &mut dyn FnMut(i32, i32) -> i32) -> (i32, f32, f32) {
+    case37_item(style, false, rng)
 }
 
 /// One `LegacySoundPlayer.PlaySound` case-3 (NPC hit) play's decisions
@@ -460,7 +482,7 @@ pub fn meowcart_case37(style: i32, rng: &mut dyn FnMut(i32, i32) -> i32) -> (i32
 /// caller's `pitchOffset` (the final `Clamp(pitch + pitchOffset, -1, 1)` is
 /// `:1410`). `rng` mirrors `Main.rand` — the strike sites pass the stage's
 /// named stream (`Player.ItemCheck`/`Projectile.Damage` run under the
-/// `Main.cs:17754`/`:17775` swaps). The C# reaches this switch only after
+/// `Main.cs:18034`/`:18055` swaps). The C# reaches this switch only after
 /// the attenuation walk passed (`:390-436`), so the caller must gate on
 /// audibility BEFORE drawing.
 ///
@@ -544,9 +566,13 @@ pub fn player_hit_case1(rng: &mut dyn FnMut(i32, i32) -> i32) -> i32 {
 /// roll `Next(-10, 11) * 0.01`; 4/5 (the liquid-merge shimmer) cut ×0.75
 /// AND roll `Next(-20, 1) * 0.01` (`:881-885`); every other style rolls
 /// the plain `Next(-10, 11) * 0.01` (`:888`). The 4/5 cross-slot playback
-/// suppression (`:892-909`) only gates the returned instance — the slot
-/// is still created and the draw consumed — so it is not modelled here
-/// (the port spawns a fresh source; the standing D4 deviation).
+/// suppression (`:892-909`) only gates the returned instance; `Audio::
+/// play_liquid_change_count` enforces it as an early return AFTER the pitch
+/// draw (the C# draw-before-guard order) and BEFORE the slot write, so the
+/// slot is not re-created either. The standing D4 fresh-source note now
+/// covers slot creation only: the C# stores the fresh `Stopped` instance and
+/// never Plays it, and the next play's `:872-874` guard treats such a slot as
+/// free, so an early return is observationally identical.
 pub fn splash_case19(
     style: i32,
     playing: bool,
@@ -572,32 +598,23 @@ pub fn splash_case19(
     Some((tweak, pitch))
 }
 
-/// One `LegacySoundPlayer.PlaySound` case-37 (the star chime) play's
-/// decisions (`LegacySoundPlayer.cs:1326-1336`, S1-E-21h d75 part 4):
-/// `Main.rand.Next(57, 59)` picks the `SoundItem[57..58]` slot FIRST,
-/// then the volume scales by `Style * 0.05` (the `starGame` seed folds
-/// off — unported, the case-38 precedent) and
-/// `Main.rand.Next(-40, 41) * 0.01` rolls the pitch — TWO draws, slot
-/// first. The slot is overwritten WITHOUT a Stop (`:1329`). The caller
-/// must gate on audibility BEFORE drawing (`:390-436`). The 502
-/// Meowmere's bounce (`Projectile.cs:18209`) passes Style `5 + ai[0]`
-/// (6..10 → ×0.30..0.50).
+/// [`case37_item`] for the star chime (`:1337`, S1-E-21h d75 part 4): the
+/// 502 Meowmere's bounce (`Projectile.cs:18225`) passes Style `5 + ai[0]`
+/// (6..10 → ×0.30..0.50). Was a byte-for-byte duplicate of
+/// [`meowcart_case37`] (drain a19-sound-core-4) — both now share one body.
 pub fn star_chime_case37(
     style: i32,
     rng: &mut dyn FnMut(i32, i32) -> i32,
 ) -> (i32, f32, f32) {
-    let slot = rng(57, 59);
-    let tweak = style as f32 * 0.05;
-    let pitch = rng(-40, 41) as f32 * 0.01;
-    (slot, tweak, pitch)
+    case37_item(style, false, rng)
 }
 
 /// One `LegacySoundPlayer.PlaySound` case-38 (coin pickup) play's decisions
-/// (`LegacySoundPlayer.cs:1337-1350`, S1-E-21f): `star_game`
-/// (`Main.starGame`, the `star` seed) cuts the volume ×0.15 (`:1339-1342`),
-/// then `Main.rand.Next(5)` (`:1343`) picks the `SoundCoin[0..4]` slot and
-/// `Main.rand.Next(-40, 41) * 0.002` (`:1347`) rolls the pitch — TWO draws,
-/// slot first. The slot is overwritten WITHOUT a Stop (`:1344`). The
+/// (`LegacySoundPlayer.cs:1348-1361`, S1-E-21f): `star_game`
+/// (`Main.starGame`, the `star` seed) cuts the volume ×0.15 (`:1350-1353`),
+/// then `Main.rand.Next(5)` (`:1354`) picks the `SoundCoin[0..4]` slot and
+/// `Main.rand.Next(-40, 41) * 0.002` (`:1358`) rolls the pitch — TWO draws,
+/// slot first. The slot is overwritten WITHOUT a Stop (`:1355`). The
 /// caller must gate on audibility BEFORE drawing (`:390-436`).
 pub fn coin_pickup_case38(
     star_game: bool,
@@ -822,7 +839,7 @@ fn s1_e_24_the_perceived_volume_is_the_16609_power() {
 
 // ---- FALLS RESIDUALS ambience-consumer witnesses (written, not run — code-only) ----
 
-/// `Main.cs:13475-13477`: a positive-strength tick plays case 34 at the
+/// `Main.cs:13748-13757`: a positive-strength tick plays case 34 at the
 /// triple with `(int)` truncation and the strength/50 × 0.2 math
 /// (`LegacySoundPlayer.cs:1251-1256`).
 #[test]
@@ -838,7 +855,7 @@ fn liquid_ambience_plays_the_triple_with_int_truncation() {
 }
 
 /// `LegacySoundPlayer.cs:395`: the pan denominator is the FIXED
-/// `MaxWorldViewSize.X * 0.5` = 960 (`Main.cs:66714`), independent of the
+/// `MaxWorldViewSize.X * 0.5` = 960 (`Main.cs:758-762`), independent of the
 /// window width — dx 480 pans 0.5 on any screen.
 #[test]
 fn liquid_ambience_pan_rides_the_fixed_1920_view() {
@@ -898,8 +915,16 @@ fn s1_e_22_the_legacy_family_pitch_rolls_follow_the_switches() {
     };
     assert!((legacy_family_pitch(Family::Dig, &mut draw) - 0.05).abs() < 1e-6, "5 * 0.01 in f32");
     // The item switch's per-cue windows (`:612-626`): 53 (down 0.02),
-    // 55 (mirrored up), 132 (0.001), 153/156 (0.003), the default 0.01.
-    let seq: [(i32, i32); 5] = [(-20, -11), (-20, -11), (-20, 21), (-50, 51), (-6, 7)];
+    // 55 (mirrored up), 132 (0.001), 153 (0.003), 156 (0.002, ×0.6 volume
+    // on the case-2 path), the default 0.01.
+    let seq: [(i32, i32); 6] = [
+        (-20, -11),
+        (-20, -11),
+        (-20, 21),
+        (-50, 51),
+        (-50, 51),
+        (-6, 7),
+    ];
     let mut i = 0;
     let mut draw2 = move |lo: i32, hi: i32| {
         assert_eq!((lo, hi), seq[i], "the item roll {}'s window", i);
@@ -915,6 +940,11 @@ fn s1_e_22_the_legacy_family_pitch_rolls_follow_the_switches() {
     assert!((p132 - (-19 as f32 * 0.001)).abs() < 1e-6);
     let p153 = legacy_family_pitch(Family::Item(153), &mut draw2);
     assert!((p153 - (-49 as f32 * 0.003)).abs() < 1e-6);
+    let p156 = legacy_family_pitch(Family::Item(156), &mut draw2);
+    assert!(
+        (p156 - (-49 as f32 * 0.002)).abs() < 1e-6,
+        "156 keeps 153's window at the halved 0.002 scale"
+    );
     let pd = legacy_family_pitch(Family::Item(999), &mut draw2);
     assert!((pd - (-5 as f32 * 0.01)).abs() < 1e-6, "the default -6..7 window");
 }

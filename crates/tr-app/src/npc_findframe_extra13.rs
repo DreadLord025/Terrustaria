@@ -3,9 +3,9 @@
 //! DEFERRED tail's next pick-ups after slice 12's Betsy (551). The
 //! slice-11 claim table deferred 566/567 with the "materialize-cycle
 //! seam" cited; the mechanical re-read shows the FindFrame arm itself
-//! (`NPC.cs:67559-67583`) is a PURE walk — zero `Main.rand` (grep over
+//! (`NPC.cs:68436-68460`) is a PURE walk — zero `Main.rand` (grep over
 //! both cited ranges, 70 lines: 0 matches), no ai reads at all. The
-//! drakin arm (`NPC.cs:67711-67755`) is the bomber-shape ladder with
+//! drakin arm (`NPC.cs:68589-68633`) is the bomber-shape ladder with
 //! the row-14 long hold. Both npc.rs v1 arms (the M4-EVENT-19
 //! `(vx != 0) + 0.6 >= 8` free strips — the skeletons' `% 14` WRONG
 //! twice: the strip AND the count, the sheet is 9 rows) delegate here
@@ -13,30 +13,30 @@
 //! 12 precedent).
 //!
 //! The machines:
-//! * **566/567 the skeletons** (`NPC.cs:67559-67583`, the shared
+//! * **566/567 the skeletons** (`NPC.cs:68436-68460`, the shared
 //!   `case 566`/`case 567` body) — the goblin walk shape MINUS the
-//!   attack ladder: the vy == 0 sprite copy (`:67561-67564`, the
+//!   attack ladder: the vy == 0 sprite copy (`:68438-68441`, the
 //!   UNCONDITIONAL `spriteDirection = direction`, not the ±1 gates),
-//!   the air-OR-backpedal row-8 pin (`:67565-67570`), the idle row-0
-//!   snap (`:67571-67574` — NOT the goblins' row 9), the |vx|
-//!   accumulator with the >= 64 (or negative) reset (`:67577-67581`)
-//!   and the `(int)(counter/8)` row (`:67582`) over rows 0-7. The
+//!   the air-OR-backpedal row-8 pin (`:68442-68447`), the idle row-0
+//!   snap (`:68448-68451` — NOT the goblins' row 9), the |vx|
+//!   accumulator with the >= 64 (or negative) reset (`:68454-68458`)
+//!   and the `(int)(counter/8)` row (`:68459`) over rows 0-7. The
 //!   9-row sheet: rows 0-7 the walk + row 8 the air pin.
-//! * **570/571 the drakins** (`NPC.cs:67711-67755`, the shared
+//! * **570/571 the drakins** (`NPC.cs:68589-68633`, the shared
 //!   `case 570`/`case 571` body) — the ai[1] > 0 && ai[0] > 0 attack
-//!   ladder (`:67713-67732`): the UNCONDITIONAL sprite copy
-//!   (`:67715`), the row outside 10..15 OR ai[1] == 59 resets to
-//!   row 10 + counter 0 (`:67716-67720`), num188 = 5 EXCEPT row 14
-//!   where num188 = 35 (`:67721-67725` — the long hold), the
-//!   ++counter >= num188 step gated on row < 15 (`:67726-67730` — at
+//!   ladder (`:68591-68610`): the UNCONDITIONAL sprite copy
+//!   (`:68593`), the row outside 10..15 OR ai[1] == 59 resets to
+//!   row 10 + counter 0 (`:68594-68598`), num188 = 5 EXCEPT row 14
+//!   where num188 = 35 (`:68599-68603` — the long hold), the
+//!   ++counter >= num188 step gated on row < 15 (`:68604-68608` — at
 //!   row 15 the counter keeps growing, the bomber row-16 quirk); else
-//!   the walk: the vy == 0 sprite copy (`:67733-67736`), the
-//!   air-OR-backpedal row-1 pin (`:67737-67742`), the idle row-9 snap
-//!   (`:67743-67748`), the |vx| accumulator with the >= 64 (or
-//!   negative) reset (`:67749-67753`) and the `(int)(counter/8 + 2)`
-//!   row (`:67754`) over rows 2-9 — the +2 INSIDE the int cast (for
+//!   the walk: the vy == 0 sprite copy (`:68611-68614`), the
+//!   air-OR-backpedal row-1 pin (`:68615-68620`), the idle row-9 snap
+//!   (`:68621-68626`), the |vx| accumulator with the >= 64 (or
+//!   negative) reset (`:68627-68631`) and the `(int)(counter/8 + 2)`
+//!   row (`:68632`) over rows 2-9 - the +2 INSIDE the int cast (for
 //!   the non-negative post-reset counter it equals the bombers'
-//!   outside-+2, `NPC.cs:67836`). The 16-row sheet.
+//!   outside-+2, `NPC.cs:68714`). The 16-row sheet.
 //!
 //! No arm reads velocity in the ladder branches, no rotation write
 //! anywhere — only `frame.Y`, `frameCounter` and `spriteDirection`.
@@ -46,8 +46,8 @@
 //!
 //! Row convention: the port tracks frame ROW indices, not pixels —
 //! the C#'s `num` (the sheet height / `Main.npcFrameCount[type]`,
-//! `NPC.cs:66694`) cancels out. `Main.npcFrameCount[566/567]` = 9
-//! (`Main.cs:67140` slots 6/7), `[570/571]` = 16 (`Main.cs:67141`
+//! `NPC.cs:67558`) cancels out. `Main.npcFrameCount[566/567]` = 9
+//! (`Main.cs:2047` slots 6/7), `[570/571]` = 16 (`Main.cs:2047`
 //! slots 0/1) — cross-checked entry-by-entry against the port's
 //! `render/entities.rs::NPC_FRAME_COUNT` (the 697-slot table the
 //! slice-11 wave re-diffed with ZERO mismatches).
@@ -59,17 +59,17 @@
 /// The extra-wave-13 kinds, keyed by their VANILLA `NPC.type`.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum FindFrameExtra13Kind {
-    /// `NPCID.DD2SkeletonT1` = 566 (`ID/NPCID.cs:11809`) — the
-    /// etherian skeleton's walk (`NPC.cs:67559`).
+    /// `NPCID.DD2SkeletonT1` = 566 (`ID/NPCID.cs:12203`) — the
+    /// etherian skeleton's walk (`NPC.cs:68436`).
     DD2SkeletonT1,
-    /// `NPCID.DD2SkeletonT3` = 567 (`ID/NPCID.cs:11811`) — the same
-    /// walk (`NPC.cs:67560`).
+    /// `NPCID.DD2SkeletonT3` = 567 (`ID/NPCID.cs:12205`) — the same
+    /// walk (`NPC.cs:68437`).
     DD2SkeletonT3,
-    /// `NPCID.DD2DrakinT2` = 570 (`ID/NPCID.cs:11817`) — the drakin
-    /// ladder + walk (`NPC.cs:67711`).
+    /// `NPCID.DD2DrakinT2` = 570 (`ID/NPCID.cs:12211`) — the drakin
+    /// ladder + walk (`NPC.cs:68589`).
     DD2DrakinT2,
-    /// `NPCID.DD2DrakinT3` = 571 (`ID/NPCID.cs:11819`) — the same
-    /// machine (`NPC.cs:67712`).
+    /// `NPCID.DD2DrakinT3` = 571 (`ID/NPCID.cs:12213`) — the same
+    /// machine (`NPC.cs:68590`).
     DD2DrakinT3,
 }
 
@@ -84,16 +84,16 @@ impl FindFrameExtra13Kind {
         }
     }
 
-    /// `Main.npcFrameCount[type]` (`Main.cs:67082`'s initializer,
-    /// entry `type` on line `67084 + type/10`, slot `type % 10`) —
+    /// `Main.npcFrameCount[type]` (`Main.cs:2047`'s initializer,
+    /// entry `type` on line `2049 + type/10`, slot `type % 10`) —
     /// cross-checked against `render/entities.rs::NPC_FRAME_COUNT`.
     pub fn frame_count(self) -> u32 {
         match self {
-            // Main.cs:67140 (560-569): slots 6/7 — the 9-row skeleton
+            // Main.cs:2047 (560-569): slots 6/7 — the 9-row skeleton
             // sheet (rows 0-7 the walk, row 8 the air pin). The v1
             // stand-in's 14 was WRONG (the goblin count).
             Self::DD2SkeletonT1 | Self::DD2SkeletonT3 => 9,
-            // Main.cs:67141 (570-579): slots 0/1 — the 16-row drakin
+            // Main.cs:2047 (570-579): slots 0/1 — the 16-row drakin
             // sheet (rows 2-9 the walk, 10-15 the attack ladder).
             Self::DD2DrakinT2 | Self::DD2DrakinT3 => 16,
         }
@@ -139,7 +139,7 @@ pub struct FrameInput {
     pub vx: f32,
     pub vy: f32,
     /// `Entity.direction` (±1; the copies are UNCONDITIONAL, 0
-    /// included — `NPC.cs:67563`/`:67715`/`:67735`).
+    /// included - `NPC.cs:68440`/`:68593`/`:68613`).
     pub direction: i32,
     /// `NPC.ai[0]` — the drakin attack gate's second slot (`> 0`).
     pub ai0: f32,
@@ -154,18 +154,18 @@ impl Default for FrameInput {
     }
 }
 
-/// `NPC.FindFrame` (`NPC.cs:66684`) for the extra-wave-13 kinds — one
+/// `NPC.FindFrame` (`NPC.cs:67548`) for the extra-wave-13 kinds - one
 /// tick.
 pub fn find_frame_extra13(kind: FindFrameExtra13Kind, s: &mut FrameState, i: &FrameInput) {
     match kind {
-        // `case 566`/`case 567` (`NPC.cs:67559-67560` → `:67561-67583`):
+        // `case 566`/`case 567` (`NPC.cs:68436-68437` → `:68438-68460`):
         // the goblin-shape WALK ONLY — no attack ladder, no ai reads.
         FindFrameExtra13Kind::DD2SkeletonT1 | FindFrameExtra13Kind::DD2SkeletonT3 => {
-            // `:67561-67564` — the grounded UNCONDITIONAL sprite copy.
+            // `:68438-68441` — the grounded UNCONDITIONAL sprite copy.
             if i.vy == 0.0 {
                 s.sprite_dir = i.direction;
             }
-            // `:67565-67570` — the air-OR-backpedal row-8 pin.
+            // `:68442-68447` — the air-OR-backpedal row-8 pin.
             if i.vy != 0.0
                 || (i.direction == -1 && i.vx > 0.0)
                 || (i.direction == 1 && i.vx < 0.0)
@@ -174,13 +174,13 @@ pub fn find_frame_extra13(kind: FindFrameExtra13Kind, s: &mut FrameState, i: &Fr
                 s.row = 8;
                 return;
             }
-            // `:67571-67576` — the idle row-0 snap.
+            // `:68448-68453` — the idle row-0 snap.
             if i.vx == 0.0 {
                 s.counter = 0.0;
                 s.row = 0;
                 return;
             }
-            // `:67577-67582` — the |vx| accumulator, the >= 64 (or
+            // `:68454-68459` — the |vx| accumulator, the >= 64 (or
             // negative) reset, the (int)(counter/8) row 0-7.
             s.counter += i.vx.abs();
             if s.counter >= 64.0 || s.counter < 0.0 {
@@ -188,25 +188,25 @@ pub fn find_frame_extra13(kind: FindFrameExtra13Kind, s: &mut FrameState, i: &Fr
             }
             s.row = (s.counter / 8.0) as i32 as u32;
         }
-        // `case 570`/`case 571` (`NPC.cs:67711-67712` → `:67713-67755`):
+        // `case 570`/`case 571` (`NPC.cs:68589-68590` → `:68591-68633`):
         // the bomber-shape ladder with the row-14 num188 = 35 hold.
         FindFrameExtra13Kind::DD2DrakinT2 | FindFrameExtra13Kind::DD2DrakinT3 => {
-            // `:67713-67732` — the attack ladder.
+            // `:68591-68610` — the attack ladder.
             if i.ai1 > 0.0 && i.ai0 > 0.0 {
-                // `:67715` — the UNCONDITIONAL sprite copy.
+                // `:68593` — the UNCONDITIONAL sprite copy.
                 s.sprite_dir = i.direction;
-                // `:67716-67720` — the row outside 10..15 OR the
+                // `:68594-68598` — the row outside 10..15 OR the
                 // ai[1] == 59 reset.
                 if s.row < 10 || s.row > 15 || i.ai1 == 59.0 {
                     s.row = 10;
                     s.counter = 0.0;
                 }
-                // `:67721-67725` — num188 = 5 EXCEPT row 14 = 35.
+                // `:68599-68603` — num188 = 5 EXCEPT row 14 = 35.
                 let mut num188 = 5.0;
                 if s.row == 14 {
                     num188 = 35.0;
                 }
-                // `:67726-67730` — the ++counter >= num188 step gated
+                // `:68604-68608` — the ++counter >= num188 step gated
                 // on row < 15 (at row 15 the counter keeps growing).
                 s.counter += 1.0;
                 if s.counter >= num188 && s.row < 15 {
@@ -215,11 +215,11 @@ pub fn find_frame_extra13(kind: FindFrameExtra13Kind, s: &mut FrameState, i: &Fr
                 }
                 return;
             }
-            // `:67733-67736` — the grounded sprite copy.
+            // `:68611-68614` — the grounded sprite copy.
             if i.vy == 0.0 {
                 s.sprite_dir = i.direction;
             }
-            // `:67737-67742` — the air-OR-backpedal row-1 pin.
+            // `:68615-68620` — the air-OR-backpedal row-1 pin.
             if i.vy != 0.0
                 || (i.direction == -1 && i.vx > 0.0)
                 || (i.direction == 1 && i.vx < 0.0)
@@ -228,13 +228,13 @@ pub fn find_frame_extra13(kind: FindFrameExtra13Kind, s: &mut FrameState, i: &Fr
                 s.row = 1;
                 return;
             }
-            // `:67743-67748` — the idle row-9 snap.
+            // `:68621-68626` — the idle row-9 snap.
             if i.vx == 0.0 {
                 s.counter = 0.0;
                 s.row = 9;
                 return;
             }
-            // `:67749-67754` — the |vx| accumulator, the >= 64 (or
+            // `:68627-68632` — the |vx| accumulator, the >= 64 (or
             // negative) reset, the (int)(counter/8 + 2) row 2-9 (the
             // +2 INSIDE the cast, the C# literal).
             s.counter += i.vx.abs();
@@ -352,7 +352,7 @@ mod tests {
         }
     }
 
-    /// The frame counts (Main.cs:67140 slots 6/7 = 9, :67141 slots
+    /// The frame counts (Main.cs:2047 slots 6/7 = 9, :2047 slots
     /// 0/1 = 16) match the port's verbatim table; the seam claims
     /// exactly 566/567/570/571; a velocity/direction/ai sweep stays
     /// inside each kind's own sheet.

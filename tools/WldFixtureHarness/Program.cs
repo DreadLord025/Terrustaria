@@ -414,12 +414,14 @@ internal class Program
             if (!File.Exists(mainCsPath))
                 throw new FileNotFoundException("Main.cs not found for tileFrameImportant parse", mainCsPath);
             string src = File.ReadAllText(mainCsPath);
-            foreach (Match m in Regex.Matches(src, @"Main\.tileFrameImportant\[(\d+)\]\s*=\s*true"))
+            foreach (Match m in Regex.Matches(src, @"(?:Main\.)?tileFrameImportant\[(\d+)\]\s*=\s*true"))
                 table[int.Parse(m.Groups[1].Value)] = true;
-            foreach (Match m in Regex.Matches(src, @"for \(int (\w+) = (\d+); \1 <= (\d+); \1\+\+\)\s*\{\s*Main\.tileFrameImportant\[\1\] = true;"))
+            foreach (Match m in Regex.Matches(src, @"for \(int (\w+) = (\d+); \1 <= (\d+); \1\+\+\)\s*\{\s*(?:Main\.)?tileFrameImportant\[\1\] = true;"))
                 for (int i = int.Parse(m.Groups[2].Value); i <= int.Parse(m.Groups[3].Value); i++)
                     table[i] = true;
-            foreach (Match m in Regex.Matches(src, @"Main\.AddEchoFurnitureTile\((\d+)\)"))
+            // The 1.4.6.2 Main.cs calls the helper bare (`AddEchoFurnitureTile(647);`);
+            // older dumps spelled `Main.` — accept both, like the assignments above.
+            foreach (Match m in Regex.Matches(src, @"(?:Main\.)?AddEchoFurnitureTile\((\d+)\)\s*;"))
                 table[int.Parse(m.Groups[1].Value)] = true;
             return table;
         }

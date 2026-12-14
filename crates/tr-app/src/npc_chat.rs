@@ -938,7 +938,7 @@ fn witch_doctor(ctx: &mut ChatContext, f: &Flags) -> String {
     }
 }
 
-/// 353 — the Stylist (`NPC.cs:94614-94749`).
+/// 353 — the Stylist (`NPC.cs:96117-96252`).
 fn stylist(ctx: &mut ChatContext, f: &Flags) -> String {
     if let Some(text) = special_event_text(ctx, "Stylist", 353) {
         return text;
@@ -966,7 +966,7 @@ fn stylist(ctx: &mut ChatContext, f: &Flags) -> String {
             _ => crate::lang::dialog(312),
         };
     }
-    // `:94666` — `(flag14 & flag7 & flag2 & flag3) && Next(5) == 0`: the
+    // `:96169` — `(flag14 & flag7 & flag2 & flag3) && Next(5) == 0`: the
     // flag conjunction sits LEFT of the short-circuit `&&`, so a missing
     // neighbour skips the draw (only the Tax Collector's `(roll) & flag`
     // arms draw unconditionally).
@@ -982,13 +982,14 @@ fn stylist(ctx: &mut ChatContext, f: &Flags) -> String {
     if f.cyborg && ctx.next(5) == 0 {
         return crate::lang::dialog(308);
     }
-    // `:94682-94748` — the moon-phase fixed band: phases 0-2 carry five
+    // `:96187-96252` — the moon-phase fixed band: phases 0-2 carry five
     // fixed lines, 3-7 four; then the StylistChatter rows.
     let fixed = if ctx.moon_phase < 3 { 5 } else { 4 };
     let (n, row) = mixed_chatter(ctx, "StylistChatter", fixed);
-    // An unpopulated localized row (the fixture's census can be 0) falls
-    // through to the fixed band instead of answering "".
-    if let Some(text) = row.filter(|t| !t.is_empty()) {
+    // `:96190-96192` — `if (num17 >= num16) result = array6[num17 -
+    // num16].Value;` answers the drawn row unconditionally (an empty
+    // localized row included; it never falls through to the fixed band).
+    if let Some(text) = row {
         return text;
     }
     if ctx.moon_phase < 3 {
@@ -1376,15 +1377,29 @@ pub const CHAT_TEXT_WRAP_WIDTH: i32 = 460;
 /// panel never draws more than ten rows and the box height caps with it.
 const CHAT_MAX_LINES: usize = 10;
 
+/// The bitmap-font advance the port assumes when it has no `MouseText`
+/// metrics (`ui::npc_chat`'s fallback: 8 px per glyph —
+/// `docs/ANALYSIS.md` "Town chatter UI (S1-E-10b)").
+const CHAT_TEXT_APPROX_GLYPH_PX: f32 = 8.0;
+
+/// The `460` px `maxWidth` (`TextDisplayCache.cs:27`) as a row of glyphs:
+/// `ceil(460 / 8) = 58`. The live draw measures the retail `Mouse_Text`
+/// sheet (`ui::text_wrap`); this is the char-count stand-in the selection
+/// helper uses.
+pub const CHAT_TEXT_WRAP_COLS: usize = 58;
+
 /// The word wrap the panel's `TextDisplayCache` performs over the drawn
 /// rows (`NPCChatPanel.cs:26`'s cache, drawn line-by-line at `:221-235`):
 /// greedy, breaking on spaces, one word per row minimum, explicit `\n`
 /// starts a new row, and the C# `maxLines = 10` ceiling is applied. The C#
-/// measures the words with the `MouseText` font; the port has no metrics
-/// yet, so it wraps by characters at the same width — a recorded
-/// approximation (the width only; the newline and 10-row semantics match).
+/// passes `wrap_width` as a PIXEL `maxWidth` (`Utils.WordwrapString(text,
+/// MouseText, 460, 10, …)`, `TextDisplayCache.cs:27` → `CreateWrappedText(
+/// text, 460f, …)`, `Utils.cs:874-876`), so the helper converts it to a
+/// glyph budget at the 8 px/char fallback instead of counting the 460 as
+/// characters (the live draw is `ui::npc_chat`'s metric wrap).
 pub fn format_chat_lines(line: &str, wrap_width: i32) -> Vec<String> {
-    let limit = wrap_width.max(1) as usize;
+    // `Utils.cs:874-876`: `maxWidth` is a pixel width, not a char count.
+    let limit = (wrap_width.max(1) as f32 / CHAT_TEXT_APPROX_GLYPH_PX).ceil() as usize;
     let mut rows: Vec<String> = Vec::new();
     // `Utils.WordwrapString` -> `CreateWrappedText` honours explicit
     // newlines before measuring each source line (`Utils.cs:860-867`).
@@ -1980,17 +1995,17 @@ mod tests {
             122,
             "30 + 30 + 60 + 2·(2−1)"
         );
-        // The wrap: a line longer than the text area breaks (the C# wraps at
-        // the font-measured 460 px — `NPCChatPanel.cs:246`'s number; the port
-        // wraps by characters at the same width), a short one stays whole.
-        let long_line = "You should stay indoors at night. ".repeat(16); // > 460 chars
+        // The wrap: a line longer than the 460 px text area (≈58 glyphs at the
+        // 8 px/char fallback — `TextDisplayCache.cs:27` passes 460 as a pixel
+        // `maxWidth`) breaks, a short one stays whole.
+        let long_line = "You should stay indoors at night. ".repeat(16); // > 460 px
         let lines =
             crate::npc_chat::format_chat_lines(&long_line, crate::npc_chat::CHAT_TEXT_WRAP_WIDTH);
-        assert!(lines.len() > 1, "a 460+-char line wraps");
+        assert!(lines.len() > 1, "a 460 px line wraps");
         for ln in &lines {
             assert!(
-                ln.chars().count() <= crate::npc_chat::CHAT_TEXT_WRAP_WIDTH as usize,
-                "no row exceeds the text area"
+                ln.chars().count() <= crate::npc_chat::CHAT_TEXT_WRAP_COLS,
+                "no row exceeds the glyph budget"
             );
         }
         assert_eq!(
@@ -2265,19 +2280,30 @@ mod tests {
         assert_eq!(*log.borrow(), vec![5, 3, 4 + count]);
     }
 
-    /// `NPC.cs:94682-94748` — the Stylist's moon-phase band: phases 0-2
+    /// `NPC.cs:96187-96252` — the Stylist's moon-phase band: phases 0-2
     /// carry five fixed lines (287/288/289/290/294), 3-7 four; the mixed
     /// draw is `Next(fixed + StylistChatter.len)`. The flag conjunctions
-    /// (`:94666`) sit LEFT of `&&`, so absent neighbours skip the draws.
+    /// (`:96169`) sit LEFT of `&&`, so absent neighbours skip the draws.
     #[test]
     fn the_stylist_moon_band_sizes_the_mixed_draw() {
         init_lang();
         let stylist = npc(NpcKind::Stylist);
         let npcs = [stylist];
-        // The chatter row carries `{Bartender}` — count it live.
+        // The chatter row carries `{Bartender}` (`Town.json`), which only
+        // resolves while a Tavernkeep lives (`Lang.cs`'s
+        // `RegisterGlobalSubstitution("Bartender", … NPC 550)`), so the
+        // filter's live count is 0 without one. `NPC.cs:96188-96192` then
+        // sizes the draw `Next(5 + array6.Length)`: on an empty filter that
+        // is `Next(5)`, whose values are 0..4 — the row branch
+        // (`num17 >= num16`) is unreachable, and slot 4 of the fixed band
+        // answers `Lang.dialog(294)` (`:96210-96211`).
         let count = crate::lang::dialog_count("StylistChatter.") as i32;
+        // Queue an IN-RANGE index for the actual max: 5 (= 5 + 0) only
+        // exists when a chatter row ships, otherwise the fixed band's last
+        // slot (4) is the draw the C# can produce.
+        let row_index = if count > 0 { 5 } else { 4 };
         let log = std::cell::RefCell::new(Vec::new());
-        let mut rng = census_vec(vec![1, 1, 5], &log);
+        let mut rng = census_vec(vec![1, 1, row_index], &log);
         let mut ctx = context(&npcs, &mut rng);
         let chat = get_chat(&npcs[0], &mut ctx);
         if count > 0 {

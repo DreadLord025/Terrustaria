@@ -61,10 +61,18 @@ pub enum Action {
     /// only reachable on the menu the options window's Keybinds row opened
     /// (`Menu::in_game_keybinds`).
     ReturnToWorld,
-    /// W4-g22 DOC-SWEEP — the connecting overlay's Cancel
-    /// (`Main.cs:48615-48635` menuMode 14 / `:48818-48825` menuMode 15):
-    /// `Netplay.Disconnect = true` + the socket close, `menuMode = 0`,
-    /// `netMode = 0`. The 11 (`:48621`/`:48822`) rides `pending_cue`.
+    /// W4-g22 DOC-SWEEP — the connecting overlay's Cancel. The two C# sites
+    /// are DIFFERENT: menuMode 14 (`Main.cs:49948-49985`, cancel at
+    /// `:49961-49980`) runs `Netplay.InvalidateAllOngoingIPSetAttempts`,
+    /// `Netplay.Disconnect = true`, the socket close, `PlaySound(11)`,
+    /// `OpenMPLobbyUI()` and `tServer.Kill()` — it writes NO
+    /// `menuMode`/`netMode`; menuMode 15 (`:50155-50171`, cancel at
+    /// `:50163-50169`) is `Netplay.Disconnect = true` + 11 + `menuMode = 0` +
+    /// `netMode = 0` (no socket close). The port applies the 15th body to
+    /// both sites (`app/clicks.rs::cancel_connect`: `net = Off`,
+    /// `join_target = None`, `page = Main`); the 14th's `OpenMPLobbyUI` and
+    /// `tServer.Kill()` are unported and its `page = Main` is the port's
+    /// equivalent hop. The 11 rides `pending_cue`.
     CancelConnect,
     /// W4-g22 DOC-SWEEP — menuMode 200's "Load Backup" row
     /// (`Main.cs:48837-48853`): the `.bak` probe decides — restore + 10 +
@@ -165,7 +173,11 @@ impl Menu {
             Page::LanguageInitial => None, // the first-launch picker has no Back
             Page::JoinIp | Page::HostPassword | Page::ServerSettings => Some(Page::Multiplayer),
             Page::JoinPort => Some(Page::JoinIp),
-            Page::JoinPassword => Some(Page::JoinPort),
+            // The password screen's visible Back row returns to the port
+            // screen (`pages.rs` — the documented plan deviation from
+            // vanilla's `CanceledGivingServerPassword`, `Main.cs:53337-53343`),
+            // so Escape must walk to the same page the row names.
+            Page::JoinPassword => Some(Page::JoinIp),
             // The confirms have no Back row and no parent: their nav happens
             // through the Yes/No actions, Escape included — vanilla's
             // gamepad Back (`flag5`) ORs into the No branch
@@ -429,22 +441,14 @@ impl Menu {
                 // activation cue (the C# plays BEFORE the unported body;
                 // the cue follows the vanilla row even where the port's
                 // action deviates — g22's Back-target principle):
-                //  * Resolution cycle `:50181` and Borderless `:50201` play
-                //    12; Apply `:50225` plays 11 (its `menuMode = 1111` hop
-                //    stays unported with the SetResolution body — the row
-                //    keeps the notice, the cue is the C#'s);
                 //  * ManageControls `:50686` and Steam join `:50726` play 10.
-                // The Fullscreen row (`:50206-50210`) delegates to
-                // `ToggleFullScreen` → `SetDisplayMode` (`:66253-66432`),
-                // which has NO `PlaySound` — it stays cue-less.
-                match (self.page, message.contains("Resolution switching")) {
-                    (Page::Resolution, true) => {
-                        self.pending_cue = Some("Menu_Close"); // `:50225`
-                    }
-                    (Page::Resolution, false) if !message.contains("Fullscreen") => {
-                        self.pending_cue = Some("Menu_Tick"); // `:50181`/`:50201`
-                    }
-                    (Page::Controls | Page::Multiplayer, _) => {
+                // The `Page::Resolution` rows carry no `Hint` — their
+                // 12/12/11 cues ride the `Act::Out` arms above
+                // (`Action::CycleResolution`/`ToggleBorderless`/
+                // `ApplyDisplay`, `:50181`/`:50201`/`:50225`), so the old
+                // Resolution 11/12 arms here were dead and are gone.
+                match self.page {
+                    Page::Controls | Page::Multiplayer => {
                         self.pending_cue = Some("Menu_Open"); // `:50686`/`:50726`
                     }
                     _ => {}
@@ -472,6 +476,12 @@ impl Menu {
                     let _ = self.settings.save();
                 }
                 if self.page == Page::LanguageInitial {
+                    // The first-run pick is done: the C# only reads
+                    // `_needsLanguageSelect` at `Initialize` (`Main.cs:10941`),
+                    // and the port rebuilds `Menu` on every return to the title,
+                    // so clear the boot flag to keep the picker a one-shot
+                    // (a19-settings-load-9).
+                    self.settings.needs_language_select = false;
                     self.nav_to(Page::Main);
                 }
                 Action::None
@@ -621,6 +631,18 @@ impl Menu {
             }
         }
         if self.persist {
+            // The C# snapshots the settings ONCE on Back, after every edit
+            // (`Main.cs:51131-51138` SaveSettings / `:51454-51455`), and
+            // `SaveSettings` reads the LIVE display mode (`:4111-4129`). The
+            // menuMode 111 rows write their display result to `App.settings`
+            // (`ui/ingame_options.rs`), not to this clone, while the menu
+            // only mirrors them into `self.display` (`app/clicks.rs:6409`
+            // `copy_display_to_menu`) — so a per-toggle `save()` of the bare
+            // clone would resurrect a stale Fullscreen/Borderless/
+            // DisplayWidth/DisplayHeight block. Write the mirrored snapshot
+            // over the four display fields first.
+            let d = self.display;
+            d.write_to(s);
             let _ = s.save();
         }
     }
@@ -648,7 +670,16 @@ impl Menu {
                 *slot = name;
             }
             self.set_key = None;
-            return Action::None;
+            // `Main.cs:51901-51906` runs the Back branch (`selectedMenu == 15 |
+            // flag5`) BEFORE the capture block (`:51917-51925`), and the
+            // `flag5` shortcut is the Escape-mapped Inventory key
+            // (`UILinksInitializer.cs:119-129`). So Escape stores the bind and
+            // then still closes the screen to Settings; the other keys only
+            // store. The in-world ManageControls screen is a different UI
+            // state, so it keeps the plain capture there.
+            if code != K::Escape || self.in_game_keybinds {
+                return Action::None;
+            }
         }
         let count = self.items().len();
         match code {
@@ -741,6 +772,16 @@ impl Menu {
                 return Action::None;
             }
             K::Enter | K::NumpadEnter => {
+                // W4-g22 DOC-SWEEP — while the connecting overlay is live
+                // (menuMode 14 / netMode 1, `Main.cs:49948-49985`) the ONLY
+                // active row is Cancel (`selectedMenu == 1 | flag5`) and
+                // `inputTextEnter` is never read there, so Enter must not
+                // re-join/re-host under the overlay. Same guard as the
+                // Escape arm (`:49967`'s 11).
+                if self.connecting {
+                    self.pending_cue = Some("Menu_Close");
+                    return Action::CancelConnect;
+                }
                 // The input screens submit on Enter no matter which row the
                 // cursor sits on (`Main.inputTextEnter`): 13 calls
                 // `OnSubmitServerIP` (`:50865-50868` — the `!array2[2]` of the

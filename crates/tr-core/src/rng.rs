@@ -67,11 +67,17 @@ impl Xorshift64 {
         (self.next_u64() >> 32) as u32
     }
 
-    /// The `Random.Next(min, max)` draw. An empty range returns `lo` without a
-    /// draw, mirroring `Random.Next` (`minValue == maxValue` → `minValue`;
-    /// only `minValue > maxValue` throws) — the degenerate band widths the
+    /// The `Random.Next(min, max)`-shaped draw. An empty range returns `lo`
+    /// without a draw — a deliberate xorshift-only convention that does NOT
+    /// mirror the C# `Random.Next`, which spends one `Sample()` even on an
+    /// empty band (`UnifiedRandom.cs:127-130`: `minValue == maxValue` →
+    /// `(int)(Sample() * 0.0) + minValue`; only `minValue > maxValue` throws),
+    /// so the two streams diverge for an empty range. The C#-faithful path is
+    /// `PassRng::range` / `UnifiedRandom::next_range`; the short-circuit is
+    /// unreachable in production (all wind windows are literals, and worldgen
+    /// draws through `PassRng`). It keeps the degenerate band widths the
     /// sub-vanilla 512 test worlds produce (`GenVars` quartet collapses a
-    /// band flat) stay well-formed. The wind walk's former `next_int` is this
+    /// band flat) well-formed. The wind walk's former `next_int` is this
     /// function (all its ranges are strictly positive, so its stream is
     /// byte-identical).
     pub fn range(&mut self, lo: i32, hi: i32) -> i32 {
@@ -87,14 +93,13 @@ impl Xorshift64 {
         self.next_u32() % n == 0
     }
 
-    /// The fraction draw — the port's `NextDouble` for the passes that draw
-    /// one (the ocean-cave walker's direction/budget/jitter chain
-    /// `WorldGen.cs:76462+`, the `AddTrees` beach-palm probability
-    /// `:31372-31386`, the oasis density `:21333-21348`). One convention over
-    /// the xorshift stream: the next word scaled into `[0, 1)`. The vanilla
-    /// `UnifiedRandom.NextDouble` has different numerics — the port's streams
-    /// are already xorshift, so only the *fraction* semantics (`0.0` inclusive,
-    /// `1.0` exclusive, deterministic order) carry over.
+    /// A legacy xorshift fraction: the next word scaled into `[0, 1)`. It has
+    /// no production caller since A1-1 — the worldgen passes draw the C#
+    /// `NextDouble` through `worldgen::noise::PassRng::next_f64` (`Sample()`,
+    /// `UnifiedRandom.cs:143-146`) — and it is *not* that function: the
+    /// vanilla numerics differ (the Knuth `Sample` divides by `MBIG`, not
+    /// `2^32`); only the *fraction* semantics (`0.0` inclusive, `1.0`
+    /// exclusive) carry over.
     pub fn next_f64(&mut self) -> f64 {
         f64::from(self.next_u32()) / 4_294_967_296.0
     }
@@ -201,7 +206,8 @@ mod tests {
     }
 
     /// Same state replays identically; the empty range consumes nothing
-    /// (the worldgen `range` contract).
+    /// (the xorshift core's own short-circuit convention — not the C#
+    /// `Next(min, max)`, which draws `Sample()` even when `min == max`).
     #[test]
     fn determinism_and_the_empty_range_contract() {
         let mut a = Xorshift64(0x0CEA);

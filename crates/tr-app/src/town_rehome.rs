@@ -1,30 +1,31 @@
 //! The mid-game housing relocation driver (W4-d119) — the `WorldGen.UpdateWorld`
 //! tail that re-homes a town NPC when its house is lost, plus the eviction
-//! predicate. Three C# functions, in the `UpdateWorld` order (`WorldGen.cs:71495`):
+//! predicate. Three C# functions, in the `UpdateWorld` order (`WorldGen.cs:72263`):
 //!
 //! * [`update_prioritized_town_npc`] — `WorldGen.UpdatePrioritizedTownNPC`
-//!   (`:71627-71641`): the first homeless town NPC whose `lookForHomeTimeout`
+//!   (`:72398-72412`): the first homeless town NPC whose `lookForHomeTimeout`
 //!   has expired becomes `WorldGen.prioritizedTownNPCType`. RNG-free.
 //! * [`check_for_houses_near_a_player`] — `WorldGen.CheckForHousesNearAPlayer`
-//!   (`:71643-71674`): 300 random house-wall picks around the active player;
+//!   (`:72414-72445`): 300 random house-wall picks around the active player;
 //!   the first pick runs `SpawnTownNPC(x, y, canSpawnNewTownNPC: false)` — the
 //!   RELOCATION-ONLY arm (it moves an existing homeless NPC in, never spawns a
 //!   new one). The picks ride `Main.rand` under the `UpdateWorldGen` swap
-//!   (`Main.cs:17802`), i.e. the `UpdateWorldGen` named stream.
-//! * [`is_npc_evictable`] — `WorldGen.IsNPCEvictable` (`:4857-4867`): the
-//!   house-banner right-click eviction gate (`Main.cs:40824-40829`). RNG-free.
+//!   (`Main.cs:18082`), i.e. the `UpdateWorldGen` named stream.
+//! * [`is_npc_evictable`] — `WorldGen.IsNPCEvictable` (`:4763-4774`): the
+//!   eviction predicate — no caller in 1.4.6.2 (the house-banner right-click
+//!   calls `WorldGen.kickOut`, `Main.cs:41910`). RNG-free.
 //!
 //! The home-LOSS half is `Main.UpdateTime_SpawnTownNPCs`'s `QuickFindHome(k)`
-//! call on every housed resident (`Main.cs:65611-65613`), wired in
+//! call on every housed resident (`Main.cs:67454`), wired in
 //! `world_sim/npcs.rs`; the `kickOut`/`moveRoom` primitives live in `town.rs`.
 //!
 //! RNG census (the whole driver): `UpdatePrioritizedTownNPC` and
 //! `IsNPCEvictable` draw NOTHING; `CheckForHousesNearAPlayer` draws exactly two
-//! `Main.rand.Next` per pick (`Utils.NextFromRectangle`, `Utils.cs:1246-1249`)
-//! and `SpawnTownNPC`'s relocation arm draws nothing (`WorldGen.cs:5409-5463`,
+//! `Main.rand.Next` per pick (`Utils.NextFromRectangle`, `Utils.cs:1273-1276`)
+//! and `SpawnTownNPC`'s relocation arm draws nothing (`WorldGen.cs:5317-5370`,
 //! `canSpawnNewTownNPC: false` short-circuits the spawn tail). The
-//! `SpawnHomelessNPC`/`UnspawnHomelessNPC` pair (`Main.cs:65043-65062`,
-//! `WorldGen.cs:5036-5249`) is the NEW-NPC homeless arrival/departure — out of
+//! `SpawnHomelessNPC`/`UnspawnHomelessNPC` pair (`Main.cs:66886-66898`,
+//! `WorldGen.cs:4943-5249`) is the NEW-NPC homeless arrival/departure — out of
 //! this relocation-only lane (recorded in ANALYSIS).
 
 use tr_core::housing::{check_room, room_needs, score_room_report, RoomScan};
@@ -35,7 +36,7 @@ use crate::npc::{Npc, NpcKind};
 use crate::town::{room_occupancy, TownRooms};
 use crate::town_arrival::ArrivalState;
 
-/// `WorldGen.UpdatePrioritizedTownNPC` (`WorldGen.cs:71627-71641`): unless the
+/// `WorldGen.UpdatePrioritizedTownNPC` (`WorldGen.cs:72398-72412`): unless the
 /// prioritized type is already the Old Man (37), the first live homeless town
 /// NPC with `lookForHomeTimeout == 0` and a type other than the Travelling
 /// Merchant (368) / Truffle (160) becomes `WorldGen.prioritizedTownNPCType`.
@@ -46,14 +47,14 @@ use crate::town_arrival::ArrivalState;
 /// the port's C#-faithful set (I8-1 — the housing subset used to miss every
 /// homeless seller, so the relocator never targeted them). RNG-free.
 pub(crate) fn update_prioritized_town_npc(npcs: &[Npc], state: &mut ArrivalState) {
-    // `:71629-71632`: `prioritizedTownNPCType == 37` returns without scanning;
+    // `:72400-72403`: `prioritizedTownNPCType == 37` returns without scanning;
     // the port parks that static on `prioritized`, and `NpcKind::OldMan` is
     // net id 37.
     if state.prioritized == Some(NpcKind::OldMan) {
         return;
     }
     for n in npcs {
-        // `:71635`: active && homeless && townNPC && timeout == 0 && type
+        // `:72406`: active && homeless && townNPC && timeout == 0 && type
         // != 368 && type != 160. The live list holds only active NPCs.
         if n.kind.is_town_npc_like()
             && n.home.is_none()
@@ -67,13 +68,13 @@ pub(crate) fn update_prioritized_town_npc(npcs: &[Npc], state: &mut ArrivalState
 }
 
 /// One `SpawnTownNPC(x, y, canSpawnNewTownNPC: false)` relocation attempt
-/// (`WorldGen.cs:5409-5463`): the room check + furniture + stinkbug + score
+/// (`WorldGen.cs:5317-5370`): the room check + furniture + stinkbug + score
 /// gates, then `FindNPCLookingForHomeThatCanMoveIn` moves an existing homeless
 /// NPC of the prioritized type into the scored spot. With
-/// `canSpawnNewTownNPC: false` the new-spawn tail (`:5468-5611`) is unreachable,
+/// `canSpawnNewTownNPC: false` the new-spawn tail (`:5372-5525`) is unreachable,
 /// so this returns only `RelocatedHomeless` or `Blocked`/`FoundHouseNoSpawn`.
 ///
-/// The C#'s `WorldGen.canSpawn` gate (`:5411-5418`) is satisfied by the caller's
+/// The C#'s `WorldGen.canSpawn` gate (`:5319-5326`) is satisfied by the caller's
 /// house-wall pick (`Main.wallHouse[wall]` sets it true); the port folds that
 /// into the caller's `wall_house` probe, so the room check runs directly.
 /// Returns the relocated NPC's index, or `None`.
@@ -86,12 +87,12 @@ fn spawn_town_npc_relocate(
     y: i32,
     unlocked_truffle_spawn: bool,
 ) -> Option<usize> {
-    // `:5419-5426`: StartRoomCheck + RoomNeeds.
+    // `:5327-5334`: StartRoomCheck + RoomNeeds.
     let scan: RoomScan = check_room(world, x, y).ok()?;
     if !room_needs(&scan.house_tiles) {
         return None;
     }
-    // `:5427-5428`: the prioritized type + the homeless NPC that can move in.
+    // `:5335-5336`: the prioritized type + the homeless NPC that can move in.
     let kind = state.prioritized?;
     let net_id = kind.net_id();
     let mover = crate::town::find_npc_looking_for_home_that_can_move_in(
@@ -101,7 +102,7 @@ fn spawn_town_npc_relocate(
         net_id,
         unlocked_truffle_spawn,
     )?;
-    // `:5430-5434`: the stinkbug gates — a town pet with a stored room is
+    // `:5338-5342`: the stinkbug gates — a town pet with a stored room is
     // exempt. The port's housing set has no pet kind, so `flag` is false and
     // any stinkbug blocks.
     let pet_with_room =
@@ -109,7 +110,7 @@ fn spawn_town_npc_relocate(
     if (scan.has_stinkbug || scan.has_echo_stinkbug) && !pet_with_room {
         return None;
     }
-    // `:5435-5439`: ScoreRoom(-1, type) — no ignoreNPC, so the mover's own
+    // `:5343-5347`: ScoreRoom(-1, type) — no ignoreNPC, so the mover's own
     // (homeless) home does not occupy; the occupancy scan skips homeless NPCs.
     let (occupied, shared_room_x) = room_occupancy(&scan, npcs, None, net_id);
     let report = score_room_report(world, &scan, occupied, shared_room_x);
@@ -117,14 +118,14 @@ fn spawn_town_npc_relocate(
         return None;
     }
     let (bx, by) = report.best?;
-    // `:5453-5463`: the relocation arm — `townNPCCanSpawn[type]` cleared,
+    // `:5361-5370`: the relocation arm — `townNPCCanSpawn[type]` cleared,
     // home = bestX/bestY, homeless cleared, homelessDespawn cleared, NO_HOBO
     // (8), prioritized zeroed. The caller fires the progression event (it
     // needs `&mut App`).
-    state.clear_can_spawn(kind); // `:5455`
+    state.clear_can_spawn(kind); // `:5363`
     npcs[mover].home = Some((bx, by));
     npcs[mover].homeless_despawn = false;
-    // I8-21 — `WorldGen.cs:5453-5463` writes only
+    // I8-21 — `WorldGen.cs:5361-5370` writes only
     // `townNPCCanSpawn[type]`, `homeTileX/Y`, `homeless`, `homelessDespawn`,
     // the event-8 notification and `prioritizedTownNPCType = 0`; it does NOT
     // call `TownManager.SetRoom`. In single player `SendData` is a no-op
@@ -136,17 +137,17 @@ fn spawn_town_npc_relocate(
     Some(mover)
 }
 
-/// `WorldGen.CheckForHousesNearAPlayer` (`WorldGen.cs:71643-71674`): for the
+/// `WorldGen.CheckForHousesNearAPlayer` (`WorldGen.cs:72414-72445`): for the
 /// one active player the C# selects this tick (`GameUpdateCount %
 /// ActivePlayersCount`; the port has a single player, so it runs every tick),
 /// build the view rectangle around the player's centre tile, inflate it by
-/// `MaxWorldViewSize / 32` (1920/32 = 60, 1200/32 = 37 — `Main.cs:66714`),
+/// `MaxWorldViewSize / 32` (1920/32 = 60, 1200/32 = 37 — `Main.cs:762`),
 /// clamp it to the world with a 10-tile fluff, then make 300 random picks. The
 /// first pick whose wall is a house wall runs the relocation-only
 /// `SpawnTownNPC` and breaks.
 ///
 /// The picks draw `Main.rand.Next(rect.Left, rect.Right)` then
-/// `Next(rect.Top, rect.Bottom)` (`Utils.NextFromRectangle`, `Utils.cs:1248`)
+/// `Next(rect.Top, rect.Bottom)` (`Utils.NextFromRectangle`, `Utils.cs:1275`)
 /// on the `UpdateWorldGen` stream — exactly two draws per pick, up to 300.
 /// Returns the relocated NPC's index (the caller fires NO_HOBO), or `None`.
 pub(crate) fn check_for_houses_near_a_player(
@@ -159,15 +160,15 @@ pub(crate) fn check_for_houses_near_a_player(
     rng: &mut UnifiedRandom,
 ) -> Option<usize> {
     let (cx, cy) = player_center?;
-    // `:71658`: `Utils.CenteredRectangle(player.Center.ToTileCoordinates(),
+    // `:72429`: `Utils.CenteredRectangle(player.Center.ToTileCoordinates(),
     // Point.Zero)` — a 0×0 rectangle at the centre tile. `ToTileCoordinates`
-    // is `(int)x >> 4` (`Utils.cs:1809`), an arithmetic shift (floor for
+    // is `(int)x >> 4` (`Utils.cs:1891-1894`), an arithmetic shift (floor for
     // negatives), unlike the port's usual `as i32` truncation.
     let tx = (cx as i32) >> 4;
     let ty = (cy as i32) >> 4;
-    // `:71659`: inflate by MaxWorldViewSize/32 = (60, 37).
+    // `:72430`: inflate by MaxWorldViewSize/32 = (60, 37).
     let (left, top, right, bottom) = (tx - 60, ty - 37, tx + 60, ty + 37);
-    // `:71660`: `WorldUtils.ClampToWorld(rect, 10)` (`WorldBuilding/
+    // `:72431`: `WorldUtils.ClampToWorld(rect, 10)` (`WorldBuilding/
     // WorldUtils.cs:9-14`) — each edge clamps into `[10, max - 10]`.
     let (wx, wy) = (world.width, world.height);
     let clamp = |v: i32, max: i32| v.max(10).min(max - 10);
@@ -175,7 +176,7 @@ pub(crate) fn check_for_houses_near_a_player(
     let top = clamp(top, wy);
     let right = clamp(right, wx);
     let bottom = clamp(bottom, wy);
-    // `:71661-71672`: 300 picks; the first house-wall pick runs the relocation.
+    // `:72432-72443`: 300 picks; the first house-wall pick runs the relocation.
     // `ClampToWorld` is monotonic, so `left <= right` and `top <= bottom` always
     // hold (they are equal on a very small world). The C# still draws both
     // `Next` samples for an empty band (`UnifiedRandom.cs:120-132`), so there is
@@ -199,10 +200,10 @@ pub(crate) fn check_for_houses_near_a_player(
     None
 }
 
-/// `WorldGen.IsNPCEvictable` (`WorldGen.cs:4857-4867`): the house-banner
-/// eviction gate — true when the local player's hitbox, inflated by half the
-/// max world view size (960, 600), intersects the NPC's 16×16 home tile. A
-/// negative index is never evictable. RNG-free.
+/// `WorldGen.IsNPCEvictable` (`WorldGen.cs:4763-4774`): the eviction predicate
+/// (no caller in 1.4.6.2) — true when the local player's hitbox, inflated by
+/// half the max world view size (960, 600), intersects the NPC's 16×16 home
+/// tile. A negative index is never evictable. RNG-free.
 ///
 /// `player_hitbox` is `(x, y, width, height)`; `home` is the NPC's
 /// `(homeTileX, homeTileY)`. The C# reads `Main.npc[n].homeTileX/Y` even for a
@@ -214,7 +215,7 @@ pub(crate) fn is_npc_evictable(
     home: Option<(i32, i32)>,
 ) -> bool {
     if n < 0 {
-        return false; // `:4859-4862`
+        return false; // `:4765-4768`
     }
     let Some((px, py, pw, ph)) = player_hitbox else {
         return false;
@@ -222,9 +223,9 @@ pub(crate) fn is_npc_evictable(
     let Some((hx, hy)) = home else {
         return false;
     };
-    // `:4863-4864`: `hitbox.Inflate(MaxWorldViewSize.X / 2, .Y / 2)`.
+    // `:4769-4770`: `hitbox.Inflate(MaxWorldViewSize.X / 2, .Y / 2)`.
     let (ix, iy, iw, ih) = (px - 960.0, py - 600.0, pw + 1920.0, ph + 1200.0);
-    // `:4866`: the 16×16 home-tile rectangle.
+    // `:4772`: the 16×16 home-tile rectangle.
     let (bx, by) = (hx as f32 * 16.0, hy as f32 * 16.0);
     ix < bx + 16.0 && ix + iw > bx && iy < by + 16.0 && iy + ih > by
 }
@@ -242,7 +243,7 @@ mod tests {
         n
     }
 
-    /// `UpdatePrioritizedTownNPC` (`WorldGen.cs:71633-71640`): the FIRST live
+    /// `UpdatePrioritizedTownNPC` (`WorldGen.cs:72404-72411`): the FIRST live
     /// homeless town NPC with an expired timer becomes the prioritized type;
     /// a housed NPC, a non-zero timer and the 368/160 exclusions all skip.
     #[test]
@@ -252,7 +253,7 @@ mod tests {
         let housed = guide(0.0, 0.0, Some((60, 100)));
         update_prioritized_town_npc(&[housed], &mut state);
         assert_eq!(state.prioritized, None);
-        // A homeless Guide with a live timer is gated (`:71635` timeout == 0).
+        // A homeless Guide with a live timer is gated (`:72406` timeout == 0).
         let mut gated = guide(0.0, 0.0, None);
         gated.look_for_home_timeout = 5;
         update_prioritized_town_npc(&[gated], &mut state);
@@ -274,7 +275,7 @@ mod tests {
     }
 
     /// The Travelling Merchant (368) is excluded from the prioritized scan
-    /// (`WorldGen.cs:71635`), and a non-town NPC never qualifies.
+    /// (`WorldGen.cs:72406`), and a non-town NPC never qualifies.
     #[test]
     fn the_travelling_merchant_and_non_town_npcs_are_excluded() {
         let mut state = ArrivalState::new();
@@ -286,10 +287,10 @@ mod tests {
         assert_eq!(state.prioritized, None, "368 and the slime both skip");
     }
 
-    /// `CheckForHousesNearAPlayer` (`WorldGen.cs:71661-71672`): a house-wall
+    /// `CheckForHousesNearAPlayer` (`WorldGen.cs:72432-72443`): a house-wall
     /// pick runs the relocation-only `SpawnTownNPC` — a homeless Guide of the
     /// prioritized type moves into the scored spot and the prioritized slot
-    /// zeroes (`:5455-5461`). The relocation arm writes the NPC's `home` only;
+    /// zeroes (`:5363-5369`). The relocation arm writes the NPC's `home` only;
     /// it does NOT call `TownManager.SetRoom` (I8-21), so the room registry
     /// stays empty.
     #[test]
@@ -328,7 +329,7 @@ mod tests {
 
     /// With no prioritized type the pick finds the house but relocates nobody
     /// (`SpawnTownNPC`'s `FindNPCLookingForHomeThatCanMoveIn(0)` returns −1,
-    /// `WorldGen.cs:5428`), and the stream still advanced by the picks.
+    /// `WorldGen.cs:5336`), and the stream still advanced by the picks.
     #[test]
     fn no_prioritized_type_means_no_relocation() {
         let mut w = ground();
@@ -353,7 +354,7 @@ mod tests {
     }
 
     /// A player far from any house wall: 300 picks, two draws each, no
-    /// relocation (`WorldGen.cs:71661-71672`). The stream advanced by exactly
+    /// relocation (`WorldGen.cs:72432-72443`). The stream advanced by exactly
     /// 600 draws — the RNG census pin for the no-house arm.
     #[test]
     fn the_no_house_arm_draws_exactly_six_hundred() {
@@ -382,7 +383,7 @@ mod tests {
         assert_eq!(rng, twin, "exactly 600 draws, no more, no fewer");
     }
 
-    /// `IsNPCEvictable` (`WorldGen.cs:4857-4867`): the inflated player hitbox
+    /// `IsNPCEvictable` (`WorldGen.cs:4763-4774`): the inflated player hitbox
     /// (±960/±600) must intersect the 16×16 home tile. A negative index, a
     /// missing player or a missing home is never evictable.
     #[test]

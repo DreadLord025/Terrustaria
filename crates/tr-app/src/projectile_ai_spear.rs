@@ -45,8 +45,9 @@
 //! skipped (no draw layer) and their explicit gate rolls go with them (the
 //! `projectile_ai_frostmoon` zero-RNG convention — no observable state depends
 //! on a skipped dust). Per kind:
-//! - 47 Trident: `wet && Next(2) == 0` gates a dust (`:45884`) — dust-only, the
-//!   `Next(2)` is skipped with it. ZERO kept draws.
+//! - 47 Trident: `wet && Next(2) == 0` gates a dust (`:45884`). The dust BODY
+//!   is skipped, but the `Next(2)` GATE is KEPT (one draw per tick while the
+//!   owner is wet) — it rides the live `UpdateProjectiles` stream.
 //! - 130 MushroomSpear: the spore spawn (`:45891-45895`) is RNG-free (a
 //!   `localAI[0]` cadence). KEPT (it spawns a projectile).
 //! - 730 ThunderSpear: the 732 shot (`:45898-45903`) is RNG-free. KEPT. The
@@ -284,20 +285,27 @@ pub(crate) fn spear_colliding(
     ext.intersects(target)
 }
 
-/// `Projectile.CanHitWithMeleeWeapon` (`Projectile.cs:12400-12411`) for the
+/// `Projectile.CanHitWithMeleeWeapon` (`Projectile.cs:12346-12357`) for the
 /// spear's `ownerHitCheck` gate (`Damage_PVE_Inner` `:12637`). The reach cap
-/// (`ownerHitCheckDistance`, default 1000f `:304`) plus the owner-box sight
-/// lines. The port's `can_hit_with_melee_weapon` (projectile.rs) is the same
-/// shape but reads a `Player`; here the owner is the snapshot, so the four
-/// probes are rebuilt from it. `gravDir = 1` (the port's upright players).
-pub(crate) fn owner_can_hit(world: &World, owner: &SpearOwner, n: &crate::npc::Npc) -> bool {
+/// (`ownerHitCheckDistance`, default 1000f `:307`) is measured from the
+/// SPEAR's centre (`Projectile.Distance` is `Vector2.Distance(this.Center,
+/// value)`, `:12348`), then the owner-box sight lines (`:12352-12354`). The
+/// port's `can_hit_with_melee_weapon` (projectile.rs) is the same shape but
+/// reads a `Player`; here the owner is the snapshot, so the four probes are
+/// rebuilt from it. `gravDir = 1` (the port's upright players).
+pub(crate) fn owner_can_hit(
+    world: &World,
+    owner: &SpearOwner,
+    n: &crate::npc::Npc,
+    spear_center: Vec2,
+) -> bool {
     let (nw, nh) = n.size();
     let target = Vec2::new(n.x + nw * 0.5, n.y + nh * 0.5);
     let owner_center = Vec2::new(
         owner.player_pos.x + owner.player_w * 0.5,
         owner.player_pos.y + owner.player_h * 0.5,
     );
-    if owner_center.distance(target) > 1000.0 {
+    if spear_center.distance(target) > 1000.0 {
         return false;
     }
     if can_hit(
@@ -562,21 +570,14 @@ pub(crate) fn ai_spore(p: &mut Projectile) {
 /// Partisan's orb (229, `:27922-27940`). The shared frame machine
 /// (`:27941-27948`) advances `frame` every `num321` ticks (6 for 228/229,
 /// 3 for 732), wrapping at `Main.projFrames`. The 732's `Next(5)` dust gate
-/// (`:27913`) is dust-only — skipped with its body; the light (`:27920`) is
-/// skipped. The 229's four dust-157 spawns with their
+/// (`:27913`) is RE-ARMED on the live pool (`trail_732`, the gate draw every
+/// tick, the kill tick included — the C# spawns after `Kill()` on the same
+/// tick); its light (`:27920`) is skipped and `rotation = velocity.ToRotation()`
+/// (`:27919`) is pinned. The 229's four dust-157 spawns with their
 /// `NextVector2Square(-4, 4)` draws (`:27934-27939`, TWO `NextFloat` each)
 /// are dust-only too — skipped with their draws (the module's zero-
 /// observable-state convention; the kept-draw families are the ones whose
 /// rolls feed behaviour).
-/// `AI()`'s aiStyle-44 arm (`Projectile.cs:27893-27948`) for the spear's two
-/// riders: the ChlorophytePartisan's spore cloud (228, `:27896-27904`) and the
-/// ThunderSpear's bolt (732, `:27905-27921`). The shared frame machine
-/// (`:27941-27948`) advances `frame` every `num321` ticks (6 for 228, 3 for
-/// 732), wrapping at `Main.projFrames`. W4-g64: the 732's `Next(5)` dust gate
-/// (`:27913-27918`) is RE-ARMED on the live pool (`trail_732`, the gate draw
-/// every tick, the kill tick included — the C# spawns after `Kill()` on the
-/// same tick); the light (`:27920`) stays the f7 lane's. The 229 arm is
-/// another kind (unrowed).
 pub(crate) fn ai_spear_subshot_44(
     p: &mut Projectile,
     rng: &mut dyn DropRng,
@@ -811,7 +812,11 @@ pub(crate) fn snowflake_sibling_push(all: &[Projectile], me: usize) -> f32 {
         let t = get_lerp_value(0.0, 60.0, dist);
         // Remap(dist, 0, 60, 1, 0) = 1 - t.
         let weight = 1.0 - t;
-        push += -(d.x.signum()) * weight;
+        // `-Math.Sign(vector30.X)` (`:58064`) — the float overload yields 0 at
+        // 0 (`csign`), unlike `f32::signum` (0.0 -> +1.0), so a perfectly
+        // aligned sibling contributes nothing; the `0 -> 1` fallback below is
+        // what supplies the push after a full cancel (`:58072-58075`).
+        push += -crate::projectile::csign(d.x) * weight;
     }
     if count == 0 {
         // `if (num212 > 0f)` fails: no push at all (not a zero push).
@@ -883,31 +888,33 @@ mod tests {
     /// (`Projectile.cs:10720-10730` + the cited type arms).
     #[test]
     fn the_spear_rows_are_verbatim() {
-        // (kind, w, h, scale, alpha) — the box is the PRE-scale C# value (the
-        // port convention; `SetDefaults`' `width *= scale` tail is not folded
-        // into the row, the frost-row precedent).
+        // (kind, w, h, scale, alpha) — the box is the POST-scale C# value:
+        // `SetDefaults`' tail `width = (int)((float)width * scale)` /
+        // `height = ...` (`Projectile.cs:10727-10728`) is folded into each
+        // row of the `projectile/data.rs` spear arm (a07-spear-01-2), so the
+        // pair here is `((w * scale) as i32 as f32, (h * scale) as i32 as f32)`.
         let cases: [(u16, f32, f32, f32, i32); 21] = [
-            (46, 20.0, 20.0, 1.1, 0),
-            (47, 18.0, 18.0, 1.1, 0),
-            (49, 18.0, 18.0, 1.2, 0),
-            (64, 18.0, 18.0, 1.25, 0),
-            (66, 18.0, 18.0, 1.27, 0),
-            (97, 18.0, 18.0, 1.1, 0),
-            (105, 18.0, 18.0, 1.3, 0),
-            (130, 22.0, 22.0, 1.2, 0),
-            (153, 18.0, 18.0, 1.1, 0),
-            (212, 18.0, 18.0, 1.12, 0),
-            (215, 18.0, 18.0, 1.27, 0),
-            (218, 18.0, 18.0, 1.28, 0),
-            (222, 18.0, 18.0, 1.3, 0),
-            (342, 22.0, 2.0, 1.1, 0),
-            (367, 18.0, 18.0, 1.1, 0),
+            (46, 22.0, 22.0, 1.1, 0),
+            (47, 19.0, 19.0, 1.1, 0),
+            (49, 21.0, 21.0, 1.2, 0),
+            (64, 22.0, 22.0, 1.25, 0),
+            (66, 22.0, 22.0, 1.27, 0),
+            (97, 19.0, 19.0, 1.1, 0),
+            (105, 23.0, 23.0, 1.3, 0),
+            (130, 26.0, 26.0, 1.2, 0),
+            (153, 19.0, 19.0, 1.1, 0),
+            (212, 20.0, 20.0, 1.12, 0),
+            (215, 22.0, 22.0, 1.27, 0),
+            (218, 23.0, 23.0, 1.28, 0),
+            (222, 23.0, 23.0, 1.3, 0),
+            (342, 24.0, 2.0, 1.1, 0),
+            (367, 19.0, 19.0, 1.1, 0),
             (368, 18.0, 18.0, 1.0, 0),
             (730, 18.0, 18.0, 1.0, 0),
             (877, 25.0, 25.0, 1.0, 255),
             (878, 25.0, 25.0, 1.0, 255),
             (879, 25.0, 25.0, 1.0, 255),
-            (1103, 18.0, 18.0, 1.2, 90),
+            (1103, 21.0, 21.0, 1.2, 90),
         ];
         for (kind, w, h, scale, alpha) in cases {
             let d = proj_data(kind).unwrap_or_else(|| panic!("kind {kind} rowed"));

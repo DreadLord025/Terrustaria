@@ -17,7 +17,9 @@ pub struct RgbaImage {
 }
 
 /// Field order of the texture header. `FormatFirst` matches `Texture2DWriter`
-/// (format, width, height, mipCount), which the extracted `Images/*.xnb` use.
+/// (format, width, height, mipCount), which the extracted `Images/*.xnb` use —
+/// it is the only variant `load_texture` passes, so the other three are
+/// currently unreachable (kept for other XNB writers, e.g. hand-made exports).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum TextureLayout {
     FormatFirst,
@@ -85,7 +87,10 @@ pub(crate) fn read_texture_with(br: &mut ByteReader, layout: TextureLayout) -> R
     let mut pixels: Option<Vec<u8>> = None;
     for mip in 0..mip_count {
         let (size, data) = if bare {
-            let n = (width * height * 4) as usize;
+            // No per-mip byte count is stored, so derive it from that mip's own
+            // dimensions: mip 0 is `width`x`height`, each further mip halves both.
+            let (w, h) = ((width >> mip).max(1), (height >> mip).max(1));
+            let n = (w * h * 4) as usize;
             (n as i32, br.read_bytes(n)?)
         } else {
             let size = br.read_i32()?;

@@ -83,6 +83,17 @@ pub struct BestiaryUi {
     /// worlds read true. The EoW/Pirate stat adjustments and the `ByStat`
     /// sorts read it through `bestiary_stats`/`working_set`.
     pub expert: bool,
+    /// The active world's `Main.Difficulty` (`Main.cs:2901-2927`: Journey
+    /// 0.5 / Classic 1 / Expert 2 / Master 3, +1 for getGoodWorld). The stat
+    /// card's `ScaleStats_ByDifficulty` curves (`NPC.cs:18215-18224`) key on
+    /// it — Expert ×2 HP / ×2 damage, Master ×3, Journey ×0.5.
+    pub difficulty: f32,
+    /// The active world's `WorldGen.crimson` (the live `World.crimson`
+    /// field): `BestiaryPortraitBackgroundBasedOnWorldEvilProviderPreferenceInfoElement.
+    /// cs:22-28` picks the crimson underground-desert provider when the world
+    /// is crimson, the corrupt one otherwise (the Desert Djinn 533 / Tomb
+    /// Crawler 529 portrait backdrops, `a11-best-07-1`).
+    pub crimson: bool,
 }
 
 impl Default for BestiaryUi {
@@ -101,6 +112,8 @@ impl Default for BestiaryUi {
             info_scroll_drag: None,
             hover_sounds: super::bestiary_hover::BestiaryHoverSounds::default(),
             expert: false,
+            difficulty: 1.0,
+            crimson: false,
         }
     }
 }
@@ -128,6 +141,17 @@ impl BestiaryUi {
         // so the new hovered card fires a fresh `MouseOver`/sound 12 even when
         // the pointer did not move (K6-25).
         self.hover_sounds.card_slot = None;
+        // `UpdateAvailability` (`UIBestiaryFilteringOptionsGrid.cs:83-85`) removes
+        // every filter button (`_filterButtons.Clear()`) and builds brand-new
+        // `GroupOptionButton`s, so each `_soundedHover` is false again and the
+        // rebuilt grid re-fires sound 12 under a stationary pointer
+        // (a11-bhov-01-2). The sort grid is built once, so `sort_sounded` stays.
+        for b in self.hover_sounds.filter_sounded.iter_mut() {
+            *b = false;
+        }
+        // `FillInfoForEntry` rebuilds the info page's rows the same way, so the
+        // drop-row latch re-arms too (`UIBestiaryInfoItemLine.MouseOver`).
+        self.hover_sounds.info_row = None;
     }
 
     /// `OnOpenPage` (`:63-66`): the open rebuilds the contents.

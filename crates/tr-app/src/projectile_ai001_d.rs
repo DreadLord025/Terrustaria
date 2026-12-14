@@ -751,9 +751,10 @@ mod tests {
 
         let mut p = proj(PULSE_BOLT, 2.0, 0.0);
         for _ in 0..4 {
+            let a = p.alpha;
             let mut r = CountRng { draws: 0 };
             step(&mut p, &w, &[], &[], &mut r);
-            assert_eq!(r.draws, 0, "357 alpha {} >= 170", p.alpha);
+            assert_eq!(r.draws, 0, "357 tick-start alpha {a} >= 170");
         }
         let mut r = CountRng { draws: 0 };
         step(&mut p, &w, &[], &[], &mut r);

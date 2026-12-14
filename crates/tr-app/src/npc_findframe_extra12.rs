@@ -25,7 +25,7 @@
 //!   SporeBat resolved-draw precedent), no machine this slice.
 //!
 //! The 551 Betsy machine (`NPC.cs:67258-67451`, `NPCID.DD2Betsy` =
-//! 551, `ID/NPCID.cs:11779`): the ai[0] phase dispatch over the 11-row
+//! 551, `ID/NPCID.cs:12173`): the ai[0] phase dispatch over the 11-row
 //! dragon sheet —
 //! * **ai[0] == 4** (`:67261-67313`): the long breath ladder — base
 //!   num256 = 60, num257 = 6*10 = 60, tail base 60+60+3 = 123: rows
@@ -144,38 +144,38 @@
 /// The extra-wave-12 kinds, keyed by their VANILLA `NPC.type`.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum FindFrameExtra12Kind {
-    /// `NPCID.DD2Betsy` = 551 (`ID/NPCID.cs:11779`) — the dragon
+    /// `NPCID.DD2Betsy` = 551 (`ID/NPCID.cs:12173`) — the dragon
     /// boss's phase ladders (`NPC.cs:67258`).
     DD2Betsy,
-    /// `NPCID.DD2DarkMageT1` = 564 (`ID/NPCID.cs:11805`) — the GRID
+    /// `NPCID.DD2DarkMageT1` = 564 (`ID/NPCID.cs:12199`) — the GRID
     /// caster ladders (`NPC.cs:67998`), the raw-cell convention.
     DD2DarkMageT1,
-    /// `NPCID.DD2DarkMageT3` = 565 (`ID/NPCID.cs:11807`) — the same
+    /// `NPCID.DD2DarkMageT3` = 565 (`ID/NPCID.cs:12201`) — the same
     /// GRID machine (`NPC.cs:67999`).
     DD2DarkMageT3,
-    /// `NPCID.DD2SkeletonT1` = 566 (`ID/NPCID.cs:11809`) — the
+    /// `NPCID.DD2SkeletonT1` = 566 (`ID/NPCID.cs:12203`) — the
     /// grounded walk (`NPC.cs:67559`).
     DD2SkeletonT1,
-    /// `NPCID.DD2SkeletonT3` = 567 (`ID/NPCID.cs:11811`) — the same
+    /// `NPCID.DD2SkeletonT3` = 567 (`ID/NPCID.cs:12205`) — the same
     /// walk (`NPC.cs:67560`).
     DD2SkeletonT3,
-    /// `NPCID.DD2WitherBeastT2` = 568 (`ID/NPCID.cs:11813`) — the
+    /// `NPCID.DD2WitherBeastT2` = 568 (`ID/NPCID.cs:12207`) — the
     /// aura ladder + walk (`NPC.cs:67025`).
     DD2WitherBeastT2,
-    /// `NPCID.DD2WitherBeastT3` = 569 (`ID/NPCID.cs:11815`) — the
+    /// `NPCID.DD2WitherBeastT3` = 569 (`ID/NPCID.cs:12209`) — the
     /// same machine (`NPC.cs:67026`).
     DD2WitherBeastT3,
-    /// `NPCID.DD2DrakinT2` = 570 (`ID/NPCID.cs:11817`) — the attack
+    /// `NPCID.DD2DrakinT2` = 570 (`ID/NPCID.cs:12211`) — the attack
     /// ladder + walk (`NPC.cs:67711`).
     DD2DrakinT2,
-    /// `NPCID.DD2DrakinT3` = 571 (`ID/NPCID.cs:11819`) — the same
+    /// `NPCID.DD2DrakinT3` = 571 (`ID/NPCID.cs:12213`) — the same
     /// machine (`NPC.cs:67712`).
     DD2DrakinT3,
-    /// `NPCID.DD2OgreT2` = 576 (`ID/NPCID.cs:11829`) — the GRID
+    /// `NPCID.DD2OgreT2` = 576 (`ID/NPCID.cs:12223`) — the GRID
     /// stomp/pound/swipe ladders (`NPC.cs:67584`), the raw-cell
     /// convention.
     DD2OgreT2,
-    /// `NPCID.DD2OgreT3` = 577 (`ID/NPCID.cs:11831`) — the same GRID
+    /// `NPCID.DD2OgreT3` = 577 (`ID/NPCID.cs:12225`) — the same GRID
     /// machine (`NPC.cs:67585`).
     DD2OgreT3,
 }

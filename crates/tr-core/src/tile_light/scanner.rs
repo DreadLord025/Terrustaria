@@ -2,9 +2,9 @@
 //! types.
 //!
 //! The original seeds each visible tile with `GetTileLight`
-//! (`TileLightScanner.cs:87`), which combines surface sunlight, the underworld glow,
+//! (`TileLightScanner.cs:89`), which combines surface sunlight, the underworld glow,
 //! glowing walls, self-lit tile types and liquids. The big `ApplyTileLight` switch
-//! (`TileLightScanner.cs:339`) is a 1:1 port here: every case is translated in the
+//! (`TileLightScanner.cs:344`) is a 1:1 port here: every case is translated in the
 //! order of the C# source, so frame-dependent colours (torch variants, chandeliers,
 //! lamps, gemspark, painted lamps) match the original exactly.
 //!
@@ -30,7 +30,7 @@ use crate::lighting::LightParams;
 use crate::tile::*;
 use crate::world::World;
 
-/// `TileLightScanner.ApplyTileLight` (`TileLightScanner.cs:339`) — self-lit tile
+/// `TileLightScanner.ApplyTileLight` (`TileLightScanner.cs:344`) — self-lit tile
 /// types.
 ///
 /// The C# keeps `R`/`G`/`B` locals and a `flag` that means "the colour came from a
@@ -55,7 +55,7 @@ pub fn apply_tile_light(
     let kind = tile.kind as i32;
     let mut l = [0.0f32; 3];
     let mut paint = false;
-    // `tile.invisibleBlock()` (`TileLightScanner.cs:350`): an invisible
+    // `tile.invisibleBlock()` (`TileLightScanner.cs:355`): an invisible
     // self-lit tile does not emit (torch 658). The bit lives in `World.extras`.
     let invisible = world.invisible_block(x, y);
 
@@ -77,8 +77,8 @@ pub fn apply_tile_light(
     }
 }
 
-/// The flame sources: the shimmer torch tiles (`TileLightScanner.cs:349`, `:932`),
-/// the torch (`:1522`), the campfires (`:1020`, `:1062`), the fireplace (`:1160`)
+/// The flame sources: the shimmer torch tiles (`TileLightScanner.cs:354`, `:932`),
+/// the torch (`:1536`), the campfires (`:1020`, `:1062`), the fireplace (`:1160`)
 /// and the furnace (`:2483`). Their colours come from `TorchID.TorchColor` or the
 /// shared flicker recipes.
 fn torch_lights(
@@ -181,7 +181,7 @@ fn torch_lights(
     }
 }
 
-/// The jellyfish cages (`TileLightScanner.cs:714`): the light follows the cage's
+/// The jellyfish cages (`TileLightScanner.cs:721`): the light follows the cage's
 /// animation frame.
 fn cage_lights(kind: i32, x: i32, y: i32, fx: i32, fy: i32, p: &LightParams, l: &mut [f32; 3]) {
     match kind {
@@ -206,7 +206,7 @@ fn cage_lights(kind: i32, x: i32, y: i32, fx: i32, fy: i32, p: &LightParams, l: 
     }
 }
 
-/// The gemspark family (`TileLightScanner.cs:870`, `:2500`): the block's frame index
+/// The gemspark family (`TileLightScanner.cs:881`, `:2517`): the block's frame index
 /// encodes the four colour bits, and the gem colour lives in the parent tile's
 /// packed frameY bits.
 fn gemspark_lights(kind: i32, world: &World, x: i32, y: i32, fx: i32, fy: i32, l: &mut [f32; 3]) {
@@ -324,7 +324,7 @@ fn paintable_lights(
                     41 => [1.0, 1.0, 1.0],
                     42 => [0.95, 0.5, 0.4],
                     43 => {
-                        let v = shimmer_base_color(x, y, p.time_for_visuals);
+                        let v = shimmer_base_color(x, y, p.time_for_visuals as f32);
                         [
                             (v[0] * 1.5).clamp(0.0, 1.0),
                             (v[1] * 1.5).clamp(0.0, 1.0),
@@ -406,7 +406,7 @@ fn paintable_lights(
                     40 => [1.0, 1.0, 1.0],
                     41 => [0.95, 0.5, 0.4],
                     42 => {
-                        let v = shimmer_base_color(x, y, p.time_for_visuals);
+                        let v = shimmer_base_color(x, y, p.time_for_visuals as f32);
                         [
                             (v[0] * 1.5).clamp(0.0, 1.0),
                             (v[1] * 1.5).clamp(0.0, 1.0),
@@ -490,7 +490,7 @@ fn paintable_lights(
                     47 => [1.0, 1.0, 1.0],
                     48 => [0.95, 0.5, 0.4],
                     49 => {
-                        let v = shimmer_base_color(x, y, p.time_for_visuals);
+                        let v = shimmer_base_color(x, y, p.time_for_visuals as f32);
                         [
                             (v[0] * 1.5).clamp(0.0, 1.0),
                             (v[1] * 1.5).clamp(0.0, 1.0),
@@ -574,7 +574,7 @@ fn paintable_lights(
                     41 => [1.0, 1.0, 1.0],
                     42 => [0.95, 0.5, 0.4],
                     43 => {
-                        let v = shimmer_base_color(x, y, p.time_for_visuals);
+                        let v = shimmer_base_color(x, y, p.time_for_visuals as f32);
                         [
                             (v[0] * 1.5).clamp(0.0, 1.0),
                             (v[1] * 1.5).clamp(0.0, 1.0),
@@ -620,14 +620,14 @@ fn paintable_lights(
                     4 => [0.5, 0.7, 0.4],
                     5 => [0.9, 0.4, 0.2],
                     6 => [0.7, 0.75, 0.3],
-                    // `TileLightScanner.cs:2608-2615`: NOT the demon-torch
+                    // `TileLightScanner.cs:2625-2632`: NOT the demon-torch
                     // recipe — a `demonTorch * 0.2` shift off 0.9/0.9/0.7.
                     7 => {
                         let n = p.demon_torch * 0.2;
                         [0.9 - n, 0.9 - n, 0.7 + n]
                     }
                     8 => [0.75, 0.6, 0.3],
-                    // `TileLightScanner.cs:2621-2627`: base 1/0.3/0.5 with the
+                    // `TileLightScanner.cs:2638-2645`: base 1/0.3/0.5 with the
                     // demon-torch shifts, also not `TorchColor(7)`. C# order:
                     // B += first, then R -=, then G -= (f32 rounding order).
                     9 => {
@@ -675,7 +675,7 @@ fn paintable_lights(
                     47 => [1.0, 1.0, 1.0],
                     48 => [0.95, 0.5, 0.4],
                     49 => {
-                        let v = shimmer_base_color(x, y, p.time_for_visuals);
+                        let v = shimmer_base_color(x, y, p.time_for_visuals as f32);
                         [
                             (v[0] * 1.5).clamp(0.0, 1.0),
                             (v[1] * 1.5).clamp(0.0, 1.0),
@@ -742,7 +742,7 @@ fn paintable_lights(
 }
 
 /// Everything else: the constant emitters, the frame tables and the one-off recipes
-/// (`TileLightScanner.cs:373` … `:3103`).
+/// (`TileLightScanner.cs:354` … `:3124`).
 #[allow(clippy::too_many_arguments)]
 fn misc_lights(
     world: &World,
@@ -860,7 +860,7 @@ fn misc_lights(
             }
         }
         370 => *l = [0.32, 0.16, 0.12],
-        659 | 667 | 708 => *l = shimmer_base_color(x, y, p.time_for_visuals),
+        659 | 667 | 708 => *l = shimmer_base_color(x, y, p.time_for_visuals as f32),
         711 => *l = [0.01, 0.01, 0.01],
         27 => {
             if fy < 36 {
@@ -925,11 +925,13 @@ fn misc_lights(
         }
         286 | 619 => *l = [0.1, 0.2, 0.7],
         620 => {
-            // `new Color(230,230,230,0).MultiplyRGBA(hsl) * 0.4f` — XNA multiplies
-            // the bytes with `>> 8`, then the float scale converts back to a byte.
+            // `new Color(230,230,230,0).MultiplyRGBA(hsl) * 0.4f` — `MultiplyRGBA`
+            // is the `Terraria.Utils` extension (`Utils.cs:2108-2111`), so each
+            // channel is `(byte)((float)(a * b) / 255f)` — a `/255`, not a `>> 8`.
+            // The `* 0.4f` then truncates back to a byte (`(int)color.R`, :917).
             let h = hsl_to_rgb((p.global_time * 0.5) % 1.0, 1.0, 0.5);
             let q = |a: f32, b: f32| -> f32 {
-                let byte = ((a * 255.0) as i32 * (b * 255.0) as i32) >> 8;
+                let byte = ((a * 255.0) as i32 * (b * 255.0) as i32) / 255;
                 let scaled = (byte as f32 * 0.4) as i32;
                 scaled as f32 / 255.0
             };
@@ -1056,7 +1058,7 @@ fn misc_lights(
         }
         350 => {
             // `(int)(t / 6.283) % 3 == 1 ? t : 0` inside a cosine pulse.
-            let n = p.time_for_visuals as f64 * 0.08;
+            let n = p.time_for_visuals * 0.08;
             let phase = if (n / 6.283) as i32 % 3 == 1 { n } else { 0.0 };
             let v = (0.0 - phase.cos() * 0.1 + 0.1) as f32;
             *l = [v, v, v];
@@ -1156,11 +1158,11 @@ fn misc_lights(
     }
 }
 
-/// `WorldGen.SolidTile3(int, int)` (`WorldGen.cs:70465-70472`): the
+/// `WorldGen.SolidTile3(int, int)` (`WorldGen.cs:71226-71233`): the
 /// `InWorld(i, j, 1)` gate refuses the 1-tile world border BEFORE the tile
-/// read (`:70467`, `:9688-9695`) — the same border refusal the ExportTo
+/// read (`:71228`, `:9640-9647`) — the same border refusal the ExportTo
 /// null gate uses (`TileLightScanner.cs:45`). Then `SolidTile3(Tile)`
-/// (`:70474-70485`): `t.nactive() && tileSolid[type] && !tileSolidTop[type]`.
+/// (`WorldGen.cs:71235-71246`): `t.nactive() && tileSolid[type] && !tileSolidTop[type]`.
 fn solid_tile3(world: &World, x: i32, y: i32) -> bool {
     if x < 1 || x >= world.width - 1 || y < 1 || y >= world.height - 1 {
         return false;
@@ -1262,8 +1264,8 @@ mod tests {
     }
 
     /// W4-d66 witness: lantern (42) frames 7/9 are NOT `TorchColor(7)` —
-    /// `TileLightScanner.cs:2608-2615` shifts 0.9/0.9/0.7 by `demonTorch*0.2`
-    /// and `:2621-2627` shifts 1/0.3/0.5 by -0.1/-0.2/+0.2. The old port fed
+    /// `TileLightScanner.cs:2625-2632` shifts 0.9/0.9/0.7 by `demonTorch*0.2`
+    /// and `:2638-2645` shifts 1/0.3/0.5 by -0.1/-0.2/+0.2. The old port fed
     /// both through `torch_color(7)` (0.5d+(1-d) / 0.3 / d+0.5(1-d)).
     #[test]
     fn lantern_frames_7_and_9_use_their_own_demon_shifts() {
@@ -1297,7 +1299,7 @@ mod tests {
     }
 
     /// W4-d66 witness: gemspark blocks 262-268 are lighted by the LOOP write
-    /// `Main.cs:10334-10342` (`if (num3 > 261) tileLighted[num3] = true`),
+    /// `Main.cs:10620-10626` (`if (num3 > 261) tileLighted[num3] = true`),
     /// which the generator's literal-index regex could not see — the scanner
     /// gate (`TileLightScanner.cs:345`) muted all seven arms (`:970-995`).
     /// GenTileData now replays the loop for tileLighted; these pins fail if
@@ -1315,8 +1317,10 @@ mod tests {
         // 235 (Teleporter) is NOT lighted in C# (no tileLighted[235] write);
         // its `case 235` (`:1010`) is dead code in vanilla too — keep it dark.
         close(lit(&tile(235, 0, 0), 5, 5, &p), [0.0; 3]);
+    }
+
     /// W4-f33c — the campfire biome-variant light census
-    /// (`TileLightScanner.cs:1062-1151`): every `frameX / 54` column's RGB,
+    /// (`TileLightScanner.cs:1074-1164`): every `frameX / 54` column's RGB,
     /// the flicker term `Next(28, 42) * 0.005 + (270 - mouseTextColor)/700`
     /// added to ALL channels, and the frameY < 36 lit gate. The columns are
     /// what `BiomeCampfirePlaceStyle`'s conversion picks (W4-f33c's
@@ -1674,7 +1678,7 @@ mod tests {
 
     /// W4-d66 re-census witness (residual 10): `WorldGen.SolidTile3(i, j)`
     /// refuses the 1-tile world border via `InWorld(i, j, 1)`
-    /// (`WorldGen.cs:70467`, `:9688-9695`) BEFORE reading the tile. The 718
+    /// (`WorldGen.cs:71228`, `:9640-9647`) BEFORE reading the tile. The 718
     /// night-glow gate (`TileLightScanner.cs:855`) therefore treats a solid
     /// border tile above it as NOT solid — the old port read the border tile
     /// and muted the glow.
@@ -1843,4 +1847,4 @@ mod tests {
         close(lit(&tile(316, 0, 0), 0, 0, &p), [0.1, 0.2, 0.5]);
     }
 }
-}
+

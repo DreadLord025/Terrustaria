@@ -13,12 +13,16 @@
 //! back under the 20 floor. Recorded deviations (ANALYSIS "The tile-crack
 //! overlay (S1-G-1 wave C)" — the W4-g77 book re-arm supersedes its
 //! single-accumulator paragraph; the list below is current):
-//! - `hitReplace` draws nothing until replacement mining lands (the port
-//!   has no second book); the wall-layer sites (`WallDrawing.cs:203-204`,
-//!   crack type 2) draw from the SAME book (the i29 `HitTile` holds both
-//!   `TILE` and `WALL` kinds) through the same hook with `CRACK_WALL` —
-//!   the wall pair runs BEFORE the tile pair in the per-frame overlay
-//!   (the C#'s wall layer draws first). The port's fused cached range
+//! - both `hitReplace` and `hitTile` books are drawn (a16-tc1-1): the
+//!   `hitReplace` book (`App.hit_replace`, fed by
+//!   `world_sim/editing/block_swap.rs`) rides its own style column
+//!   ([`CrackStyles::replace_styles`] — slot indices are per-book) chained
+//!   through the one `HitTile.lastCrack` static (`HitTile.cs:80`); the
+//!   wall-layer sites
+//!   (`WallDrawing.cs:203-204`,
+//!   crack type 2) run BEFORE the tile-layer sites (`TileDrawing.cs:732-733`)
+//!   and `hitReplace` runs before `hitTile` in each pair. The port's fused
+//!   cached range
 //!   paints walls and tiles together, so a wall crack under a covering
 //!   solid tile would paint over it — the same z-order approximation the
 //!   pylon pass records; in practice `PickWall` only lands on exposed
@@ -295,6 +299,15 @@ pub(crate) struct CrackStyles {
     /// `HitTile.lastCrack` (`HitTile.cs:82`, static ctor `:473-476`
     /// initialises it to -1).
     pub(crate) last_crack: i32,
+    /// The `hitReplace` book's per-slot `crackStyle` (`HitTile.cs:23`) and
+    /// `clear_generation` — one column per book (slot indices are per-book).
+    pub(crate) replace_styles: [i32; MAX_HITTILES + 1],
+    pub(crate) replace_generations: [u32; MAX_HITTILES + 1],
+    /// `HitTileObject.animationTimeElapsed` (`HitTile.cs:25`) per book: the
+    /// clock `DrawFreshAnimations` (`:333-470`) advances. Both books wobble
+    /// (`Main.cs:65066-65067`), each with its own per-slot counter.
+    pub(crate) wobble: FreshWobble,
+    pub(crate) replace_wobble: FreshWobble,
 }
 
 impl Default for CrackStyles {
@@ -309,6 +322,10 @@ impl CrackStyles {
             styles: [-1; MAX_HITTILES + 1],
             generations: [0; MAX_HITTILES + 1],
             last_crack: -1,
+            replace_styles: [-1; MAX_HITTILES + 1],
+            replace_generations: [0; MAX_HITTILES + 1],
+            wobble: FreshWobble::new(),
+            replace_wobble: FreshWobble::new(),
         }
     }
 
@@ -320,27 +337,80 @@ impl CrackStyles {
     /// `HitTile.cs:40-45`) — including a clear + reuse between two calls,
     /// which the old `kind == 0` edge missed.
     pub(crate) fn records(&mut self, book: &HitTile, rng: &mut UnifiedRandom) -> Vec<CrackRecord> {
+        let mut last = self.last_crack;
+        let out = self.records_shared(book, rng, &mut last);
+        self.last_crack = last;
+        out
+    }
+
+    /// [`records`](Self::records) with the `HitTile.lastCrack` chain passed
+    /// in. The C#'s `lastCrack` is a single static (`HitTile.cs:80`) shared
+    /// by the `hitTile` and `hitReplace` books, so both columns
+    /// ([`styles`](Self::styles) and
+    /// [`replace_styles`](Self::replace_styles)) chain through that one
+    /// cell.
+    pub(crate) fn records_shared(
+        &mut self,
+        book: &HitTile,
+        rng: &mut UnifiedRandom,
+        last_crack: &mut i32,
+    ) -> Vec<CrackRecord> {
+        self.records_in(book, rng, last_crack, false)
+    }
+
+    /// The `hitReplace` book's records (`a16-tc1-1`): rolls into the
+    /// [`replace_styles`](Self::replace_styles) column while chaining the
+    /// same `HitTile.lastCrack` static as the `hitTile` column, exactly like
+    /// the two books in `Main.DrawTileCracks` (`TileDrawing.cs:732-733`).
+    pub(crate) fn records_replace(
+        &mut self,
+        book: &HitTile,
+        rng: &mut UnifiedRandom,
+    ) -> Vec<CrackRecord> {
+        let mut last = self.last_crack;
+        let out = self.records_in(book, rng, &mut last, true);
+        self.last_crack = last;
+        out
+    }
+
+    fn records_in(
+        &mut self,
+        book: &HitTile,
+        rng: &mut UnifiedRandom,
+        last_crack: &mut i32,
+        replace: bool,
+    ) -> Vec<CrackRecord> {
         let mut out = Vec::new();
         for i in 0..=MAX_HITTILES {
             let obj = &book.data[i];
+            let styles = if replace {
+                &mut self.replace_styles
+            } else {
+                &mut self.styles
+            };
+            let generations = if replace {
+                &mut self.replace_generations
+            } else {
+                &mut self.generations
+            };
             if obj.kind == 0 {
                 // `HitTileObject.Clear` zeroed the slot. Sync the
                 // generation so the re-Prepare (which does not bump) is
                 // seen as the same clear, not a second one.
-                self.styles[i] = -1;
-                self.generations[i] = obj.clear_generation;
+                styles[i] = -1;
+                generations[i] = obj.clear_generation;
                 continue;
             }
-            if self.styles[i] < 0 || self.generations[i] != obj.clear_generation {
-                self.styles[i] = roll_crack_style(rng, &mut self.last_crack);
-                self.generations[i] = obj.clear_generation;
+            if styles[i] < 0 || generations[i] != obj.clear_generation {
+                styles[i] = roll_crack_style(rng, last_crack);
+                generations[i] = obj.clear_generation;
             }
             out.push(CrackRecord {
                 x: obj.x,
                 y: obj.y,
                 damage: obj.damage,
                 kind: obj.kind,
-                crack_style: self.styles[i],
+                crack_style: styles[i],
             });
         }
         out
@@ -350,11 +420,11 @@ impl CrackStyles {
 /// The frame hook: run all four draw sites in the C# layer order — the
 /// wall layer first (`WallDrawing.cs:203-204`, crack type 2, `hitReplace`
 /// then `hitTile`), then the solid tile layer (`TileDrawing.cs:732-733`,
-/// crack type 1, same pair) — over the local player's real `HitTile` book
-/// (i29; the one book holds both `TILE` and `WALL` kinds). The port has no
-/// replacement-mining book yet, so both `hitReplace` sites are empty
-/// (module deviations). The style refresh runs ONCE per frame over the
-/// whole book (the C# rolls per Clear, not per site).
+/// crack type 1, same pair) — over the local player's two real `HitTile`
+/// books (i29; each book holds both `TILE` and `WALL` kinds). The
+/// `hitReplace` book's styles ride [`CrackStyles::replace_styles`], chained
+/// through the shared `lastCrack`, so each book refreshes ONCE per frame
+/// (the C# rolls per Clear, not per site).
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn draw_mining_cracks(
     r: &mut SpriteRenderer,
@@ -364,14 +434,18 @@ pub(crate) fn draw_mining_cracks(
     camera: Vec2,
     anim_time: f32,
     book: &HitTile,
+    replace: &HitTile,
     crack_styles: &mut CrackStyles,
     rng: &mut UnifiedRandom,
     show_invisible: bool,
 ) {
     let records = crack_styles.records(book, rng);
+    // The replace book's roll chain runs AFTER the tile book's, so the
+    // `hitTile` column keeps the stream it had before the wiring.
+    let replace_records = crack_styles.records_replace(replace, rng);
     // The wall layer's pair first (`WallDrawing.cs:203-204`):
-    // `DrawTileCracks(2, hitReplace)` — empty in the port (module note) —
-    // then `DrawTileCracks(2, hitTile)` (the WALL-kind slots).
+    // `DrawTileCracks(2, hitReplace)` then `DrawTileCracks(2, hitTile)`
+    // (the WALL-kind slots of each book).
     draw_tile_cracks(
         r,
         world,
@@ -380,7 +454,7 @@ pub(crate) fn draw_mining_cracks(
         camera,
         anim_time,
         CRACK_WALL,
-        &[],
+        &replace_records,
         show_invisible,
     );
     draw_tile_cracks(
@@ -395,8 +469,8 @@ pub(crate) fn draw_mining_cracks(
         show_invisible,
     );
     // The solid tile layer's pair (`TileDrawing.cs:732-733`):
-    // `DrawTileCracks(1, hitReplace)` — empty — then
-    // `DrawTileCracks(1, hitTile)` (the TILE-kind slots).
+    // `DrawTileCracks(1, hitReplace)` then `DrawTileCracks(1, hitTile)`
+    // (the TILE-kind slots of each book).
     draw_tile_cracks(
         r,
         world,
@@ -405,7 +479,7 @@ pub(crate) fn draw_mining_cracks(
         camera,
         anim_time,
         CRACK_TILE,
-        &[],
+        &replace_records,
         show_invisible,
     );
     draw_tile_cracks(
@@ -421,11 +495,256 @@ pub(crate) fn draw_mining_cracks(
     );
 }
 
-/// [`draw_mining_cracks`]'s quad-list twin — the four sites' sprite quads
-/// in push order (the wall pair's `hitTile` quads, then the tile pair's;
-/// both `hitReplace` sites are empty), so the whole frame hook is
-/// witnessable without a renderer (W4-g77). Test-only: the production
-/// hook pushes straight through [`draw_tile_cracks`].
+/// `HitTile.data[i].animationTimeElapsed` (`HitTile.cs:25`) as the render
+/// layer keeps it. The port's sim book (`tr_core::hit_tile`) takes no frame
+/// clock, so the counter lives beside the book. The C# resets it in
+/// `AddDamage` (`:63`) and increments EVERY slot on each
+/// `DrawFreshAnimations` call (`:337`, even with the wobble setting off);
+/// the port detects the `AddDamage` edge by the damage INCREASE — the TTL
+/// decay only ever lowers `damage` (`HitTile.cs:296-311`), so a hit is the
+/// one step that raises it.
+///
+/// One instance per book ([`CrackStyles::wobble`] /
+/// [`CrackStyles::replace_wobble`]): `data[i].animationTimeElapsed` is per
+/// slot, not static, so the `hitReplace` book keeps its own counters.
+#[derive(Clone, Debug)]
+pub(crate) struct FreshWobble {
+    /// `HitTileObject.animationTimeElapsed` per slot.
+    pub(crate) elapsed: [i32; MAX_HITTILES + 1],
+    /// The `damage` the previous call saw — the `AddDamage` edge detector.
+    pub(crate) last_damage: [i32; MAX_HITTILES + 1],
+}
+
+impl Default for FreshWobble {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl FreshWobble {
+    pub(crate) fn new() -> Self {
+        Self {
+            elapsed: [0; MAX_HITTILES + 1],
+            last_damage: [0; MAX_HITTILES + 1],
+        }
+    }
+}
+
+/// One `DrawFreshAnimations` sprite (`HitTile.cs:451-467`): the wobbling
+/// tile itself or its `-2`-inflated crack rect, both at the pulsing scale
+/// about the cell centre. `kind` names the tile sheet (`Tiles_<kind>`);
+/// `crack` selects the `TileCracks` sheet instead.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct WobbleQuad {
+    pub(crate) kind: u16,
+    pub(crate) crack: bool,
+    pub(crate) pos: [f32; 2],
+    pub(crate) size: [f32; 2],
+    pub(crate) src: [f32; 4],
+    pub(crate) tint: [f32; 4],
+    pub(crate) paint: u8,
+}
+
+/// `HitTile.DrawFreshAnimations` (`HitTile.cs:333-470`) — the miner's
+/// wobble overlay: for the ten frames after a hit the tile and its crack
+/// pulse at `num7 * 0.2 + 1` (`:458`), tinted `Lighting.GetColor * 0.8`
+/// with the crack at alpha 180 (`:461`/`:465`). Gated on
+/// `Main.SettingsEnabled_MinersWobble` (`:339`) — but the clock advances
+/// even when the setting is off (`:335-342`), so the increment stays ahead
+/// of the gate. Only TILE-kind slots wobble (`num = 1`, `:343`); the
+/// wall-kind slots get no wobble sprite on either book.
+///
+/// The crack column rides [`CrackStyles`] (the port's render-side
+/// `crackStyle` memory), read AFTER that frame's
+/// [`CrackStyles::records`] refresh. `replace` selects the `hitReplace`
+/// book's columns ([`CrackStyles::replace_styles`] /
+/// [`CrackStyles::replace_wobble`]) — both books get the pass
+/// (`Main.cs:65066-65067`), each with its own per-slot clock.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn fresh_wobble_quads(
+    world: &World,
+    light: &LightMap,
+    style: &LightStyle,
+    anim_time: f32,
+    book: &HitTile,
+    crack_styles: &mut CrackStyles,
+    replace: bool,
+    show_invisible: bool,
+    miners_wobble: bool,
+) -> Vec<WobbleQuad> {
+    // `:335-338`: every slot's clock advances first, wobble setting or not.
+    {
+        let wobble = if replace {
+            &mut crack_styles.replace_wobble
+        } else {
+            &mut crack_styles.wobble
+        };
+        for i in 0..=MAX_HITTILES {
+            let obj = &book.data[i];
+            if obj.kind == 0 {
+                wobble.last_damage[i] = 0;
+                wobble.elapsed[i] = wobble.elapsed[i].saturating_add(1);
+                continue;
+            }
+            if obj.damage > wobble.last_damage[i] {
+                // `HitTileObject.AddDamage` (`:63`) resets the clock.
+                wobble.elapsed[i] = 0;
+            }
+            wobble.last_damage[i] = obj.damage;
+            wobble.elapsed[i] = wobble.elapsed[i].saturating_add(1);
+        }
+    }
+    if !miners_wobble {
+        // `:339-342`.
+        return Vec::new();
+    }
+    let wobble = if replace {
+        &crack_styles.replace_wobble
+    } else {
+        &crack_styles.wobble
+    };
+    let styles = if replace {
+        &crack_styles.replace_styles
+    } else {
+        &crack_styles.styles
+    };
+    let mut out = Vec::new();
+    for i in 0..=MAX_HITTILES {
+        let obj = &book.data[i];
+        // `:343-356`: the book-type filter (`num = 1`).
+        if obj.kind != CRACK_TILE {
+            continue;
+        }
+        // `:357-361`: the <20 damage floor.
+        if obj.damage < 20 {
+            continue;
+        }
+        let (x, y) = (obj.x, obj.y);
+        // `:364-367`: `WorldGen.InWorld`.
+        if x < 0 || x >= world.width || y < 0 || y >= world.height {
+            continue;
+        }
+        let Some(tile) = world.tile(x, y) else {
+            continue;
+        };
+        // `:369-381`: the `flag2` gate — active solid, not echo-hidden
+        // (`!tile.invisibleBlock() | flag`).
+        if !(tile.active()
+            && TILE_SOLID.has(tile.kind)
+            && (show_invisible || !world.invisible_block(x, y)))
+        {
+            continue;
+        }
+        let (flag3, flag4) = crack_tile_shape(tile.kind, tile.frame_x as i32, tile.frame_y as i32);
+        // `:410-413`: slopes and half-bricks never wobble.
+        if !flag3 || tile.slope() != 0 || tile.half_brick() {
+            continue;
+        }
+        let elapsed = wobble.elapsed[i];
+        // `:437-439`: the pulse only runs while the clock is under 10.
+        if elapsed >= 10 {
+            continue;
+        }
+        // `:440-450`: the triangular pulse — `num5 = t/10`, `num7 =
+        // (num5 % 0.5)/0.5`, mirrored on the odd half-second.
+        let num5 = elapsed as f32 / 10.0;
+        let mut num7 = (num5 % 0.5) / 0.5;
+        if ((num5 / 0.5) as i32) % 2 == 1 {
+            num7 = 1.0 - num7;
+        }
+        // `:456-462`: `num8 = num7*0.2 + 1`, and `num9` is forced to 1
+        // (`:460`), so the tint is `Lighting.GetColor * 0.8`.
+        let scale = num7 * 0.2 + 1.0;
+        let c = style.shade(light.get(x, y), x, y, anim_time);
+        let tint = [c[0] * 0.8, c[1] * 0.8, c[2] * 0.8, 0.8];
+        let size = [TILE_PX * scale, TILE_PX * scale];
+        // `:463`: `(x*16, y*16) + (8,8)` with XNA origin `(8,8)` — the
+        // scaled quad stays centred on the cell.
+        let pos = [
+            (x as f32 * TILE_PX + 8.0 - size[0] * 0.5).floor(),
+            (y as f32 * TILE_PX + 8.0 - size[1] * 0.5).floor(),
+        ];
+        let row = crack_row(obj.damage);
+        let style_id = styles[i].max(0);
+        // `:431-436`: the crack rect is inflated -2 on every side, and the
+        // tree arm then overwrites X with the UN-inflated column.
+        let (sx, sy) = if flag4 {
+            ((4 + style_id / 2) * 18, row * 18 + 2)
+        } else {
+            (style_id * 18 + 2, row * 18 + 2)
+        };
+        // `:464-466`: the tile first, then the crack at alpha 180.
+        out.push(WobbleQuad {
+            kind: tile.kind,
+            crack: false,
+            pos,
+            size,
+            src: [
+                tile.frame_x.max(0) as f32,
+                tile.frame_y.max(0) as f32,
+                TILE_PX,
+                TILE_PX,
+            ],
+            tint,
+            paint: tile.paint(),
+        });
+        out.push(WobbleQuad {
+            kind: tile.kind,
+            crack: true,
+            pos,
+            size,
+            src: [sx as f32, sy as f32, 12.0, 12.0],
+            tint: [tint[0], tint[1], tint[2], 180.0 / 255.0],
+            paint: 0,
+        });
+    }
+    out
+}
+
+/// [`fresh_wobble_quads`]'s sprite push: the tile through its own
+/// `Tiles_<kind>` sheet (the C#'s `TilePaintSystem` lookup, `:453`) and the
+/// crack through `TileCracks` (`:466`). `replace` selects the `hitReplace`
+/// book's style/wobble columns; called once per book.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn draw_fresh_animations(
+    r: &mut SpriteRenderer,
+    world: &World,
+    light: &LightMap,
+    style: &LightStyle,
+    anim_time: f32,
+    book: &HitTile,
+    crack_styles: &mut CrackStyles,
+    replace: bool,
+    show_invisible: bool,
+    miners_wobble: bool,
+) {
+    for q in fresh_wobble_quads(
+        world,
+        light,
+        style,
+        anim_time,
+        book,
+        crack_styles,
+        replace,
+        show_invisible,
+        miners_wobble,
+    ) {
+        let sheet = if q.crack {
+            "TileCracks".to_string()
+        } else {
+            crate::assets::image_name_for_tile(q.kind)
+        };
+        let Some(uv) = r.uv(&sheet, q.src[0], q.src[1], q.src[2], q.src[3]) else {
+            continue;
+        };
+        r.push_sprite_paint(q.pos, q.size, uv, q.tint, 0.0, q.paint);
+    }
+}
+
+/// [`draw_mining_cracks`]'s quad-list twin — the `hitTile` book's two sites'
+/// quads in push order (the wall site, then the tile site), so the frame
+/// hook is witnessable without a renderer (W4-g77). Test-only: the
+/// production hook pushes straight through [`draw_tile_cracks`].
 #[cfg(test)]
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn mining_crack_quads(
@@ -957,5 +1276,85 @@ mod tests {
             crack_quads(&w, &lm, &style, Vec2::ZERO, 0.0, CRACK_TILE, &recs, false).len(),
             1
         );
+    }
+
+    /// a16-tc1-2 — the miner's wobble (`HitTile.cs:333-470`): the clock
+    /// advances even with the setting off, the ten-frame pulse scales the
+    /// tile and the `-2`-inflated crack rect about the cell centre, an
+    /// `AddDamage` restarts it, and the wall book never wobbles.
+    #[test]
+    fn a16_tc1_2_the_fresh_wobble_pulses_for_ten_frames() {
+        let w = world_with(1, 5, 6);
+        let lm = lit_map(&w);
+        let style = LightStyle::for_mode(LightMode::Color);
+        let mut book = HitTile::new();
+        let mut styles = CrackStyles::new();
+        let mut rng = UnifiedRandom::new(13);
+        let id = book.hit_object(5, 6, CRACK_TILE);
+        book.add_damage(id, 85, true);
+        let _ = styles.records(&book, &mut rng);
+        // `:339-342`: setting off → no quads, but the clock still runs.
+        assert!(fresh_wobble_quads(
+            &w, &lm, &style, 0.0, &book, &mut styles, false, false, false
+        )
+        .is_empty());
+        assert_eq!(styles.wobble.elapsed[id], 1);
+        // Second frame: `num5 = 0.2`, `num7 = 0.4` → scale 1.08 (`:445-458`).
+        let q = fresh_wobble_quads(
+            &w, &lm, &style, 0.0, &book, &mut styles, false, false, true,
+        );
+        assert_eq!(q.len(), 2, "the tile and its crack");
+        assert!(!q[0].crack);
+        assert_eq!(q[0].kind, 1);
+        assert!((q[0].size[0] - TILE_PX * 1.08).abs() < 1e-4, "the pulse scale");
+        assert_eq!(q[0].size, [q[0].size[0], q[0].size[0]]);
+        // Centred on the cell: `pos = floor(x*16 + 8 - size/2)` (`:463`).
+        assert!(
+            (q[0].pos[0] - (5.0 * TILE_PX + 8.0 - q[0].size[0] * 0.5).floor()).abs() < 1e-3
+        );
+        // The crack rect is inflated -2 on every side (`:432`).
+        assert!(q[1].crack);
+        assert_eq!(q[1].src, [(styles.styles[id] * 18 + 2) as f32, 56.0, 12.0, 12.0]);
+        assert_eq!(q[1].pos, q[0].pos);
+        assert_eq!(q[1].size, q[0].size);
+        assert!((q[1].tint[3] - 180.0 / 255.0).abs() < 1e-6, "crack alpha 180");
+        // Eight more frames reach the tenth, then the pulse stops (`:437`).
+        for _ in 0..8 {
+            let _ = fresh_wobble_quads(
+                &w, &lm, &style, 0.0, &book, &mut styles, false, false, true,
+            );
+        }
+        assert_eq!(styles.wobble.elapsed[id], 10);
+        assert!(fresh_wobble_quads(
+            &w, &lm, &style, 0.0, &book, &mut styles, false, false, true
+        )
+        .is_empty());
+        // `AddDamage` (`HitTile.cs:63`) restarts the pulse.
+        book.add_damage(id, 5, true);
+        let q = fresh_wobble_quads(
+            &w, &lm, &style, 0.0, &book, &mut styles, false, false, true,
+        );
+        assert_eq!(styles.wobble.elapsed[id], 1);
+        assert_eq!(q.len(), 2);
+        // Only the TILE-kind slots wobble (`num = 1`, `:343`).
+        let w2 = world_with(1, 5, 6);
+        let mut book2 = HitTile::new();
+        let mut styles2 = CrackStyles::new();
+        let mut rng2 = UnifiedRandom::new(17);
+        let wall = book2.hit_object(2, 2, CRACK_WALL);
+        book2.add_damage(wall, 60, true);
+        let _ = styles2.records(&book2, &mut rng2);
+        assert!(fresh_wobble_quads(
+            &w2,
+            &lit_map(&w2),
+            &style,
+            0.0,
+            &book2,
+            &mut styles2,
+            false,
+            false,
+            true
+        )
+        .is_empty());
     }
 }

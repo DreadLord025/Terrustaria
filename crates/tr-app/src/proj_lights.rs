@@ -28,15 +28,17 @@
 //!
 //! * `:16655` — the Jack 'O Lantern (870)'s `FloodFillTile` + `AddLight`
 //!   pair: the kind has no `proj_data` row, and the flood fill has no port.
-//! * The RNG arms 867 (`:16217`) and 1000 (`:16224`) draw
+//! * The RNG arms 867 (`:16237`) and 1000 (`:16245`) draw
 //!   `Main.rand.Next(28, 42)` inside the chain — neither kind has a
 //!   `proj_data` row, so no slot can carry their light; the arms are not
 //!   ported and the stream is untouched.
-//! * The disco arm 993 (`:16194-16198`) is **deferred**: its kind has no
-//!   row. The 251 RainbowBack (`:16630-16641`) IS a rowed kind (light 0.3)
-//!   and is ported; the 79 Rainbow Rod bullet (`:16505-16510`) and the 1089
-//!   Rainbow Glowstick (`:16434-16439`, S1-P-i42) are ported rows too —
-//!   their colour rides `LightParams::disco`.
+//! * The `switch` bobbers 987-993 (`:16186-16220`) are ported: each of the
+//!   seven arms scales the amount per channel, and the 993 disco arm
+//!   multiplies by `Main.DiscoR/G/B / 255f`. The 251 RainbowBack
+//!   (`:16655-16666`) IS a rowed kind (light 0.3) and is ported; the 79
+//!   Rainbow Rod bullet (`:16505-16510`) and the 1089 Rainbow Glowstick
+//!   (`:16434-16439`, S1-P-i42) are ported rows too — their colour rides
+//!   `LightParams::disco`.
 //! * The glowstick family's six arms (50/515/870/53/473/1089,
 //!   `:16408-16439`) landed with S1-P-i42; the 870 `FloodFillTile` spread
 //!   (`:16648-16655`) is the documented skip (the centre `AddLight` lands).
@@ -58,18 +60,22 @@ use tr_core::lighting::LightParams;
 
 use crate::entity_lights::{tile_x, tile_y, XAnchor};
 use crate::projectile::{
-    ANTI_GRAVITY_HOOK, BALL_OF_FIRE, BALL_OF_FROST, BULLET_SNOWMAN, CHRISTMAS_HOOK,
+    ANTI_GRAVITY_HOOK, BALL_OF_FIRE, BALL_OF_FROST, BLUE_FAIRY, BULLET_SNOWMAN, CHRISTMAS_HOOK,
     CHLOROPHYTE_BULLET, CRYSTAL_BULLET, CRYSTAL_SHARD, CRYSTAL_SHARD_MELEE, CRYSTAL_STORM,
+    CRYSTAL_VILE_HEAD, CRYSTAL_VILE_SHAFT,
     CURSED_BULLET, CURSED_FLAME, CURSED_FLAME_FRIENDLY, DEMON_SCYTHE,
     DEMON_SICKLE,
     DESTROYER_LASER, DUAL_HOOK_BLUE, DUAL_HOOK_RED, ENCHANTED_BEAM, EXPLODING_BULLET, EYE_LASER,
     FLAMELASH,
-    FLAME_ARROW, FROST_HYDRA, GOLDEN_BULLET, GOLEM_EYE_BEAM, GREEN_LASER, HIGH_VELOCITY_BULLET,
+    FLAME_ARROW, FLAMING_SCYTHE, FROST_HYDRA, GOLDEN_BULLET, GOLEM_EYE_BEAM, GREEN_FAIRY,
+    GREEN_LASER, HIGH_VELOCITY_BULLET,
     ICE_BLOCK, ICE_BOOMERANG, ICHOR_ARROW, ICHOR_BULLET,
     ILLUMINANT_HOOK, LIGHT_BEAM, LIGHT_DISC, MAGIC_MISSILE, MAGNET_SPHERE_BALL, METEOR_SHOT,
     MINI_RETINA_LASER, MUSKET_BALL, NANO_BULLET, NATURAL_FALLING_STAR, NIGHT_BEAM, PARTY_BULLET,
-    PIRATE_ARROW, PURPLE_LASER, RAINBOW_ROD_BULLET, SILVER_BULLET, SWORD_BEAM,
-    TERRA_BEAM, UNHOLY_ARROW, UNHOLY_TRIDENT, UNHOLY_TRIDENT_HOSTILE, VENOM_BULLET, WATER_BOLT,
+    PINK_FAIRY, PIRATE_ARROW, PURPLE_LASER, RAINBOW_ROD_BULLET, SHADOW_ORB, SILVER_BULLET,
+    SWORD_BEAM,
+    TERRA_BEAM, UNHOLY_ARROW, UNHOLY_TRIDENT, UNHOLY_TRIDENT_HOSTILE, VAMPIRE_KNIFE,
+    VENOM_BULLET, WATER_BOLT,
     CURSED_ARROW, FROSTBURN_ARROW, HELLFIRE_ARROW,
 };
 
@@ -79,7 +85,7 @@ use crate::projectile::{
 /// `light` is the slot's current amount (`SetDefaults` at spawn, rewritten
 /// per tick by the aiStyle-24 arm); `pos`/`width`/`height` are the slot's
 /// post-movement box; `good_world` is `Main.getGoodWorld` (the 259 blackout);
-/// `p` carries `Main.DiscoR/G/B` for the 79 arm. Pure — no arm draws RNG
+/// `p` carries `Main.DiscoR/G/B` for the disco arms (79/251/993/1089). Pure — no arm draws RNG
 /// (the rand-bearing 867/1000 arms have no ported rows and are absent), so
 /// the feed's placement cannot move any stream.
 ///
@@ -107,14 +113,96 @@ pub(crate) fn proj_light(
     let mut r = light;
     let mut g = light;
     let mut b = light;
-    // The `switch` (`:16162-16199`): only the 987-993 glowstick bobbers,
-    // none with a `proj_data` row — the 993 disco arm is deferred (module
-    // docs). The `if`-chain below is `:16200-16647` in source order; every
-    // arm whose kind has no row is absent (the register in ANALYSIS).
+    // `:16184-16221` — the `switch (type)`: only the seven 987-993 glowstick
+    // bobbers take it. Each arm multiplies the amount per channel; the 993
+    // disco arm multiplies by `Main.DiscoR/G/B / 255f`. The `if`-chain below
+    // is `:16222-16672` in source order; every arm whose kind has no row is
+    // absent (the register in ANALYSIS).
+    match kind {
+        987 => {
+            r *= 0.6;
+            g *= 0.5;
+            b *= 0.1;
+        }
+        988 => {
+            r *= 0.8;
+            g *= 0.35;
+            b *= 0.0;
+        }
+        989 => {
+            r *= 0.0;
+            g *= 0.65;
+            b *= 0.0;
+        }
+        990 => {
+            r *= 0.0;
+            g *= 0.35;
+            b *= 0.7;
+        }
+        991 => {
+            r *= 0.9;
+            g *= 0.0;
+            b *= 0.5;
+        }
+        992 => {
+            r *= 0.75;
+            g *= 0.0;
+            b *= 0.75;
+        }
+        993 => {
+            r *= p.disco[0] as f32 / 255.0;
+            g *= p.disco[1] as f32 / 255.0;
+            b *= p.disco[2] as f32 / 255.0;
+        }
+        _ => {}
+    }
     if kind == ANTI_GRAVITY_HOOK {
         // `:16200-16204` — 446: `num *= 0f; num3 *= 0.8f;`.
         r *= 0.0;
         b *= 0.8;
+    } else if kind == CRYSTAL_VILE_HEAD || kind == CRYSTAL_VILE_SHAFT {
+        // `:16227-16230` — 493/494: `num2 *= 0.3f;`.
+        g *= 0.3;
+    } else if kind == FLAMING_SCYTHE {
+        // `:16268-16271` — 329: `num3 *= 0.1f; num2 *= 0.9f;`.
+        b *= 0.1;
+        g *= 0.9;
+    } else if kind == VAMPIRE_KNIFE {
+        // `:16288-16291` — 304: `num2 *= 0.2f; num3 *= 0.1f;`.
+        g *= 0.2;
+        b *= 0.1;
+    } else if kind == 263 {
+        // `:16293-16296` — 263: `num2 *= 0.7f; num *= 0.1f;`.
+        g *= 0.7;
+        r *= 0.1;
+    } else if kind == 274 {
+        // `:16298-16301` — 274: `num2 *= 0.1f; num *= 0.7f;`.
+        g *= 0.1;
+        r *= 0.7;
+    } else if kind == 93 {
+        // `:16350-16354` — 93: `num2 *= 1f; num *= 1f; num3 *= 0.01f;`.
+        g *= 1.0;
+        r *= 1.0;
+        b *= 0.01;
+    } else if kind == SHADOW_ORB {
+        // `:16384-16387` — 18: `num2 *= 0.1f; num *= 0.6f;`.
+        g *= 0.1;
+        r *= 0.6;
+    } else if kind == BLUE_FAIRY {
+        // `:16464-16468` — 72: `num *= 0.45f; num2 *= 0.75f; num3 = 1f;`.
+        r *= 0.45;
+        g *= 0.75;
+        b = 1.0;
+    } else if kind == PINK_FAIRY {
+        // `:16470-16474` — 86: `num *= 1f; num2 *= 0.45f; num3 = 0.75f;`.
+        r *= 1.0;
+        g *= 0.45;
+        b = 0.75;
+    } else if kind == GREEN_FAIRY {
+        // `:16476-16480` — 87: `num *= 0.45f; num2 = 1f; num3 *= 0.75f;`.
+        r *= 0.45;
+        g = 1.0;
+        b *= 0.75;
     } else if kind == GOLEM_EYE_BEAM {
         // `:16234-16243` — 259: `num3 *= 0.1f`, then the getGoodWorld
         // blackout zeroes all three.
@@ -181,11 +269,10 @@ pub(crate) fn proj_light(
         g *= 0.7;
         b *= 0.7;
     } else if kind == MUSKET_BALL || kind == BULLET_SNOWMAN || kind == PIRATE_ARROW
-        || kind == HIGH_VELOCITY_BULLET
+        || kind == HIGH_VELOCITY_BULLET || kind == 302
     {
-        // `:16338-16342` — 14/110/180/242/302 (the 302 sniper bullet has no
-        // row; the 242 HighVelocity joins via S1-P-i18): `num2 *= 0.7f;
-        // num3 *= 0.1f;`.
+        // `:16362-16366` — 14/110/180/242/302 (the 242 HighVelocity joins via
+        // S1-P-i18): `num2 *= 0.7f; num3 *= 0.1f;`.
         g *= 0.7;
         b *= 0.1;
     } else if kind == BALL_OF_FIRE {
@@ -375,9 +462,10 @@ pub(crate) fn proj_light(
         // `:16596-16600` — 253: `num = 0f; num2 *= 0.4f;`.
         r = 0.0;
         g *= 0.4;
-    } else if kind == 226 {
-        // `:16624-16629` — 226 (221/229 share the arm but carry no lit row):
-        // `num *= 0.25f; num2 *= 1f; num3 *= 0.5f;`.
+    } else if matches!(kind, 226 | 221 | 229) {
+        // `:16649-16654` — 226 (221/229 share the arm; the 229
+        // ChlorophyteOrb is the lit one): `num *= 0.25f; num2 *= 1f;
+        // num3 *= 0.5f;`.
         r *= 0.25;
         g *= 1.0;
         b *= 0.5;

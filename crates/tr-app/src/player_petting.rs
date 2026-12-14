@@ -232,8 +232,10 @@ impl Player {
     /// bare assign.
     ///
     /// Deviations (recorded): `CanSnapToPosition` rides the port's
-    /// `can_snap_to` (the `Collision.CanHit` reach half is the standing
-    /// stand-in, `player.rs:3027`); `RemoveAllGrapplingHooks` rides the
+    /// `can_snap_to` (`player.rs:6363-6451` — the `Collision.CanHit` reach
+    /// half `:6390-6410` plus the `TryAllowingSnappingToPosition`
+    /// (`:6457`) and sideways-retry (`:6410-6448`) ladders are ported, not
+    /// stand-ins); `RemoveAllGrapplingHooks` rides the
     /// `release_grappling_hooks` request (the pool drain owns the hooks);
     /// `gravDir` is always 1 in the port so the `:33392` write is a no-op.
     pub fn pet_animal(

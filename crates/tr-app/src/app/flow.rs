@@ -128,11 +128,19 @@ pub(crate) enum FrontScreen {
 }
 
 /// The `UIWorldCreationAdvancedSecretSeedsList` payload — the shared
-/// draft plus the screen's scroll (`_scrollbar`, `:27`).
+/// draft plus the screen's scroll (`_scrollbar`, `:27`) and the persistent
+/// `SecretSeedsTracker.SeedsForInterface` row set (the `"SecretSeeds"` config
+/// list, seeded at [`crate::app::mod::App::enter_front`]).
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct SecretSeedsState {
     pub(crate) draft: ui::world_creation::NewWorldDraft,
     pub(crate) scroll: f32,
+    /// `SecretSeedsTracker._seedsForConfig` (`SecretSeedsTracker.cs:8`): the
+    /// `TextThatWasUsedToUnlock` strings the player has unlocked across
+    /// sessions. `interface_rows_with_tracker` widens the draft's row set with
+    /// them, and enabling a row appends through
+    /// `Settings::track_secret_seed` (`WorldGen.cs:510-519`).
+    pub(crate) tracked: Vec<String>,
 }
 
 /// The `UIReportsPage` payload — the screen's own state
@@ -195,8 +203,9 @@ pub(crate) enum KeyboardTail {
     /// `WorldGen.cs:6721-6753` — the world file's header rewrite), then the
     /// rename callback's `menuMode = 6` reopens the world select.
     WorldRename,
-    /// `Click_Naming` (`:1659-1666`): the name lands in the draft, the
-    /// creation screen returns.
+    /// `Click_Naming` (`:1681-1687`): the name lands in the draft through
+    /// `OnFinishedNaming` (`:1705-1710`), the creation screen returns; a cancel
+    /// keeps the old name (`OnCanceledNaming`, `:1712-1715`).
     Name,
     /// `Click_NamingAndCreating` with an empty name (`:1668-1677`): the name
     /// lands, then `FinishCreatingCharacter` runs (`:1701`).
@@ -486,6 +495,11 @@ pub(crate) fn next_flow_state(
                 Some(FrontScreen::SecretSeedsList(Box::new(SecretSeedsState {
                     draft,
                     scroll: 0.0,
+                    // `SecretSeedsTracker.SeedsForInterface`: seeded from the
+                    // `"SecretSeeds"` config in `enter_front` (the ctor's
+                    // `PrepareInterface`) — the flow table is pure and has no
+                    // settings handle (a11-seed-01-4).
+                    tracked: Vec::new(),
                 }))),
                 backup,
                 page,
@@ -803,6 +817,19 @@ pub(crate) struct FrontDraw<'a> {
     /// `UIWorldGenDebug.IsActive` (`App.worldgen_debug_open`) — the F5 debug
     /// pass-list overlay draws over the loading screen while true.
     pub(crate) worldgen_debug_open: bool,
+    /// `App.front_hint` — `Main.statusText`'s port. The pack-selection draw
+    /// feeds it the hovered button's `DisplayMouseTextIfHovered` key
+    /// (`UIResourcePackSelectionMenu.cs:503-535`), which the C# shows on
+    /// `Main.MouseText` every hovered frame.
+    pub(crate) hint: &'a mut Option<String>,
+    /// `Main.mouseTextColor` — the pulsing 190..=255 byte; the creation
+    /// screen's hover tooltip tints its centre pass with it
+    /// (`UICharacterCreation.cs:2017`).
+    pub(crate) mouse_text_color: u8,
+    /// `Main.tileColor` (`ApplyColorOfTheSkiesToTiles`, `Main.cs:64891-64899`)
+    /// — the frame's tile tint; the keyboard's text/caret/label lerp reads its
+    /// R channel (`UIVirtualKeyboard.cs:875-878`, a12-s22-2).
+    pub(crate) tile_color: [f32; 3],
 }
 
 /// The five front screens' behaviour surface — the C# `UIState` shape: the
@@ -1012,6 +1039,9 @@ impl FrontScreenBehaviours for FrontScreen {
                 // categories, the one middle menu, Back/Create and the hover
                 // tooltip. The HSL drag runs inside (the `CurrentLockedSlider`
                 // latch) off `front_mouse_down`.
+                // `Main.mouseTextColor` (`:2017`): the hover tooltip's centre
+                // pulse (190..=255) — the App ticks it, the state carries it.
+                state.mouse_text_color = d.mouse_text_color;
                 let (cues, highlight) = ui::char_creation::draw(
                     d.renderer,
                     d.lookups,
@@ -1073,6 +1103,7 @@ impl FrontScreenBehaviours for FrontScreen {
                         .unwrap_or(0.0),
                     ui::text::death_font_width(d.lookups, &session.request.label).unwrap_or(0.0),
                 );
+                let tile_color = d.tile_color;
                 ui::keyboard::draw(
                     d.renderer,
                     d.lookups,
@@ -1083,6 +1114,12 @@ impl FrontScreenBehaviours for FrontScreen {
                     d.mouse,
                     d.frame_count,
                     can_restore,
+                    // `UIVirtualKeyboard.cs:875-878`: the text/caret/label tint.
+                    ui::keyboard::text_color([
+                        (tile_color[0] * 255.0) as u8,
+                        (tile_color[1] * 255.0) as u8,
+                        (tile_color[2] * 255.0) as u8,
+                    ]),
                 );
             }
             FrontScreen::WorldLoad(state) => {
@@ -1098,10 +1135,15 @@ impl FrontScreenBehaviours for FrontScreen {
                     state,
                     d.screen,
                 );
-                // `UIWorldGenDebug.Open()` (`UIWorldLoad.cs:50-53`): the F5
-                // debug pass-list overlay draws OVER the loading screen while
-                // active (W4-f23 closeout item 1). The driver reads the live
-                // job's per-step feed; the scroll rides `App.front_scroll`.
+                // `UIWorldGenDebug.Open()` (`UIWorldLoad.cs:50-53`) REPLACES the
+                // state in the C# (`UIWorldGenDebug.cs:847-851`
+                // `SetState(new UIWorldGenDebug())`), so the vanilla draws only
+                // the debug screen — including its own `progressBar`/
+                // `progressMessage` (`:878-896`). The port's overlay still sits
+                // over the loading screen: making the two draws exclusive needs
+                // `ui/worldgen_debug.rs` to paint that bar + message first.
+                // The driver reads the live job's per-step feed; the scroll
+                // rides `App.front_scroll`.
                 if d.worldgen_debug_open {
                     if let Some(feed) = d.worldgen_debug.as_ref() {
                         ui::worldgen_debug::draw(
@@ -1140,13 +1182,17 @@ impl FrontScreenBehaviours for FrontScreen {
             FrontScreen::ResourcePackSelection(state) => {
                 // `UIResourcePackSelectionMenu.Draw` (`:537-541`): the two
                 // pack lists, the titles, the header and Back/Open Folder.
-                ui::resource_packs::draw(
+                // The returned key is the hovered button's MouseText
+                // (`DisplayMouseTextIfHovered`, `:503-535`), fed through the
+                // port's `front_hint` notice channel.
+                let key = ui::resource_packs::draw(
                     d.renderer,
                     d.lookups,
                     state,
                     d.screen,
                     d.mouse,
                 );
+                *d.hint = key.map(crate::lang::text);
             }
             FrontScreen::WorkshopPublishPacks(state) => {
                 // `UIWorkshopSelectResourcePackToPublish.Draw` (`:153-162`):
@@ -1197,6 +1243,7 @@ impl FrontScreenBehaviours for FrontScreen {
                     state,
                     d.screen,
                     d.mouse,
+                    d.scroll_drag,
                 );
             }
             FrontScreen::Reports(state) => {
@@ -1235,6 +1282,7 @@ impl FrontScreenBehaviours for FrontScreen {
                     d.renderer,
                     d.lookups,
                     &state.draft,
+                    &state.tracked,
                     d.screen,
                     state.scroll,
                     d.mouse,
@@ -1297,9 +1345,15 @@ impl FrontScreenBehaviours for FrontScreen {
                                 }
                             }
                         }
-                        // `UpdateOrder` sorts by the constructor-fixed
-                        // `_orderInList` (`UICharacterListItem.cs:279-292`), so
-                        // the row does NOT move on a favourite toggle (B2).
+                        // `UICharacterSelect.Draw` runs `UpdateFavoritesCache`
+                        // (`:166-170`) and a changed `IsFavorite` calls
+                        // `UpdatePlayersList` (`:175-217`), which re-sorts
+                        // `IsFavorite descending, LastPlayed descending, Name`
+                        // (`:146-157`) — the star click moves the card to the
+                        // front on the next frame. `UpdateOrder`'s
+                        // `_orderInList` sort (`UICharacterListItem.cs:279-292`)
+                        // is the no-op the old comment stopped at.
+                        ui::char_select::sort_players(&mut app.players);
                         None
                     }
                     // `RenameButtonClick` (`:196-206`): the virtual keyboard
@@ -1623,11 +1677,13 @@ impl FrontScreenBehaviours for FrontScreen {
                 match nav {
                     Nav::None => {}
                     Nav::Name(state) => {
-                        // `Click_Naming` (`:1659-1666`): `_player.name = ""`
-                        // before the keyboard opens, so a cancel leaves the
-                        // plate empty ("Empty name."), not the old name.
-                        let mut state = state;
-                        state.draft.name.clear();
+                        // `Click_Naming` (`:1681-1687`): only the cue + a fresh
+                        // `UIVirtualKeyboard(..., "", OnFinishedNaming,
+                        // OnCanceledNaming, ...)` — it never touches
+                        // `_player.name`, so the parked draft keeps its name
+                        // until `OnFinishedNaming` replaces it (`:1705-1710`);
+                        // a cancel (`OnCanceledNaming`, `:1712-1715`) restores
+                        // the screen with the old name intact.
                         let back = FrontScreen::CharCreation(state);
                         app.open_keyboard_with_tail(
                             ui::keyboard::Request {
@@ -1834,13 +1890,11 @@ impl FrontScreenBehaviours for FrontScreen {
                 // lives on `char_select` and serves both hit-tests — including
                 // the live scroll offset.
                 let l = app.select_layout(screen, &self.header(), app.worlds.len());
-                let favorites: Vec<bool> = app.worlds.iter().map(|w| w.is_favorite).collect();
-                let mixed: Vec<bool> = app
-                    .worlds
-                    .iter()
-                    .map(ui::world_select::mixed_seed_overlay)
-                    .collect();
-                match ui::world_select::card_hit(&l, &favorites, &mixed, mouse, double_click).1 {
+                // a11-wsel-02-5/03-3: the entry-fed hit table also models the
+                // played-before / newly-generated status icons, so a double
+                // click on either bubbles to the card without launching
+                // (`UIWorldListItem.cs:183-200`, `PlayGame :363`).
+                match ui::world_select::card_hit_worlds(&l, &app.worlds, mouse, double_click).1 {
                     Some(ui::world_select::CardAction::Back) => Some(FlowClick::WorldBack),
                     // `NewWorldClick` (`:110-116`): the stand-in name reads
                     // `Main.WorldList.Count + 1` and the Journey default reads
@@ -1867,10 +1921,14 @@ impl FrontScreenBehaviours for FrontScreen {
                         world_play_click(app, i)
                     }
                     // `FavoriteButtonClick` (`:439-458`): `ToggleFavorite`
-                    // saves (`FileData.cs:38-40`). `UpdateOrder` sorts by the
-                    // constructor-fixed `_orderInList` (`UICharacterListItem.cs:
-                    // 279-292`), so the row does NOT move (B2). The port's
-                    // marker is the `.trfav` sidecar
+                    // saves (`FileData.cs:38-40`). `UIWorldSelect.Draw` runs
+                    // `UpdateWorldsCache` (`:197,206-249`) and a changed
+                    // `IsFavorite` calls `UpdateWorldsList` (`:153-166`), which
+                    // re-sorts `IsFavorite descending, LastPlayed descending,
+                    // Name` (`UIWorldListItem.cs:279-292` is the no-op the old
+                    // comment stopped at) — the row moves on the next frame,
+                    // exactly like the character twin (`flow.rs:1301-1310`).
+                    // The port's marker is the `.trfav` sidecar
                     // (`save_list::WorldEntry::is_favorite`'s reader).
                     Some(ui::world_select::CardAction::ToggleFavorite(i)) => {
                         if let Some(w) = app.worlds.get_mut(i) {
@@ -1884,6 +1942,7 @@ impl FrontScreenBehaviours for FrontScreen {
                                 }
                             }
                         }
+                        app.resort_worlds();
                         None
                     }
                     // `RenameButtonClick` (`UIWorldListItem.cs:415-421`): the
@@ -2147,7 +2206,10 @@ impl FrontScreenBehaviours for FrontScreen {
                     let Some(FrontScreen::SecretSeedsList(state)) = app.front.as_ref() else {
                         return None;
                     };
-                    let rows = ui::secret_seeds_list::interface_rows(&state.draft);
+                    let rows = ui::secret_seeds_list::interface_rows_with_tracker(
+                        &state.draft,
+                        &state.tracked,
+                    );
                     let root = ui::secret_seeds_list::root_rect(screen);
                     let panel = ui::secret_seeds_list::panel_rect(&root);
                     let inner = ui::secret_seeds_list::list_container_inner(&panel);
@@ -2175,6 +2237,28 @@ impl FrontScreenBehaviours for FrontScreen {
                         }
                         if let Some(FrontScreen::SecretSeedsList(state)) = app.front.as_mut() {
                             ui::secret_seeds_list::toggle_row(&mut state.draft, &row);
+                        }
+                        // `WorldGen.SecretSeed.Enable` (`WorldGen.cs:510-525`)
+                        // → `SecretSeedsTracker.AddSeedToTrack` (`:47-55`):
+                        // the unlock text joins the persisted list and
+                        // `Main.SaveSettings` writes it, so the row survives a
+                        // restart. A disable never removes it (`:527-534`).
+                        if !row.enabled
+                            && app
+                                .settings
+                                .track_secret_seed(&row.unlock_text)
+                        {
+                            if let Err(e) = app.settings.save() {
+                                log::warn!("secret seed config save failed: {e}");
+                            }
+                            // The screen's own tracker snapshot keeps the row an
+                            // `interface_rows_with_tracker` input, exactly like
+                            // the C# static list (`SecretSeedsTracker.cs:14`).
+                            if let Some(FrontScreen::SecretSeedsList(state)) =
+                                app.front.as_mut()
+                            {
+                                state.tracked = app.settings.secret_seeds.clone();
+                            }
                         }
                         None
                     }
@@ -2504,8 +2588,13 @@ impl FrontScreenBehaviours for FrontScreen {
                         None
                     }
                     // The Steam terms page (`OpenURL`, `:267-276`) is the
-                    // excluded Steam half; the source plays no sound.
-                    Some(ui::workshop_publish_info::FormClick::Disclaimer) => None,
+                    // excluded Steam half; the group button's own
+                    // `LeftMouseDown` 12 (`GroupOptionButton.cs:253-256`)
+                    // still plays on the click.
+                    Some(ui::workshop_publish_info::FormClick::Disclaimer) => {
+                        app.audio.play("Menu_Tick");
+                        None
+                    }
                     None => None,
                 }
             }
@@ -2576,11 +2665,20 @@ impl FrontScreenBehaviours for FrontScreen {
             // as an overlay over the loading screen, not a new FrontScreen).
             FrontScreen::WorldLoad(_) => {
                 if let PhysicalKey::Code(code) = event.physical_key {
-                    if code == KeyCode::F5 && crate::env::debug() {
-                        // `UIWorldGenDebug.Open()` (`:52`) — the debug
-                        // pass-list overlay toggles over the loading screen.
+                    // `UIWorldGenDebug.Open()` (`:52`) is an independent `if`
+                    // in `UIWorldLoad.Update` (`:50-58`) — not an `else` of the
+                    // Inventory abort — and the swap to the new state
+                    // (`UIWorldGenDebug.cs:847-857`) stops `UIWorldLoad.Update`
+                    // from running, so F5 only ever OPENS: a repeat re-opens
+                    // (a fresh state) and never closes. The close is the
+                    // generation-end tail (`WorldGenerator.cs:462`), cleared by
+                    // `update_world_load`.
+                    if code == KeyCode::F5 && crate::env::debug() && !app.worldgen_debug_open {
+                        // Guarded so the write is open-only: the C# never
+                        // closes here (the state swap stops `UIWorldLoad`).
                         app.worldgen_debug_toggle();
-                    } else if app.is_bound(crate::input_map::Action::Inventory, code) {
+                    }
+                    if app.is_bound(crate::input_map::Action::Inventory, code) {
                         app.world_load_queue_abort();
                     } else if world_load_movement_key(app, code) {
                         // `UILinkPointNavigator.Update` (`:423-446`) runs while
@@ -2920,7 +3018,11 @@ impl App {
         let Some(FrontScreen::SecretSeedsList(state)) = self.front.as_mut() else {
             return false;
         };
-        let rows = ui::secret_seeds_list::interface_rows(&state.draft).len();
+        let rows = ui::secret_seeds_list::interface_rows_with_tracker(
+            &state.draft,
+            &state.tracked,
+        )
+        .len();
         let root = ui::secret_seeds_list::root_rect(screen);
         let panel = ui::secret_seeds_list::panel_rect(&root);
         let inner = ui::secret_seeds_list::list_container_inner(&panel);
@@ -3008,6 +3110,12 @@ impl App {
     /// `SetView` (`UIScrollbar.cs:72-78`). The hit-test, the click table and the
     /// draw all build the screen through this, so a scrolled row, its
     /// clickable rect and its pixels stay one rect (Review Focus 2).
+    ///
+    /// a11-cs-02-5: `scroll` stays the live value (the draw's own path), while
+    /// `drawn_scroll` carries the offset the LAST draw used — the C# lifts the
+    /// rows only in `UIList.DrawSelf` (`:179-186`), after
+    /// `UserInterface.Update`'s hit-test (`:206`), so the input side resolves
+    /// its rects from the snapshot.
     pub(crate) fn select_layout(
         &self,
         screen: Vec2,
@@ -3016,6 +3124,7 @@ impl App {
     ) -> ui::char_select::Layout {
         ui::char_select::resolved_layout(screen, self.front_header_w(header), cards)
             .with_scroll(self.front_scroll, cards)
+            .with_drawn_scroll(self.front_scroll_drawn, cards)
     }
 
     /// `UIList.ScrollWheel` (`UIList.cs:107-114`) for the live list screen:
@@ -3568,13 +3677,7 @@ impl App {
             FrontScreen::WorldSelect => {
                 let header = front.header();
                 let l = self.select_layout(screen, &header, self.worlds.len());
-                let favorites: Vec<bool> = self.worlds.iter().map(|w| w.is_favorite).collect();
-                let mixed: Vec<bool> = self
-                    .worlds
-                    .iter()
-                    .map(ui::world_select::mixed_seed_overlay)
-                    .collect();
-                ui::world_select::hit_element(&l, &favorites, &mixed, self.front_pointer())
+                ui::world_select::hit_element_worlds(&l, &self.worlds, self.front_pointer())
             }
             // W4-g22 DOC-SWEEP — the creator's hover-sounding elements
             // (`hover_element`'s census: the DrawSelf-latched buttons +
@@ -3808,7 +3911,13 @@ impl App {
                 (!matches!(click, ui::world_creation_advanced::Click::None)).then_some(4003)
             }
             FrontScreen::SecretSeedsList(state) => {
-                let rows = ui::secret_seeds_list::interface_rows(&state.draft);
+                // The same tracker-merged row set the draw and the click use
+                // (a11-seed-01-4) — a draft-only count would shift the hit
+                // lattice whenever a persisted seed adds a row.
+                let rows = ui::secret_seeds_list::interface_rows_with_tracker(
+                    &state.draft,
+                    &state.tracked,
+                );
                 let root = ui::secret_seeds_list::root_rect(screen);
                 let panel = ui::secret_seeds_list::panel_rect(&root);
                 let inner = ui::secret_seeds_list::list_container_inner(&panel);
@@ -3846,13 +3955,7 @@ impl App {
             FrontScreen::WorldSelect => {
                 let header = self.front.as_ref()?.header();
                 let l = self.select_layout(screen, &header, self.worlds.len());
-                let favorites: Vec<bool> = self.worlds.iter().map(|w| w.is_favorite).collect();
-                let mixed: Vec<bool> = self
-                    .worlds
-                    .iter()
-                    .map(ui::world_select::mixed_seed_overlay)
-                    .collect();
-                ui::world_select::element_rect(&l, &favorites, &mixed, id)
+                ui::world_select::element_rect_worlds(&l, &self.worlds, id)
             }
             _ => None,
         }
@@ -3953,10 +4056,11 @@ impl App {
 
     /// One left click on a live front screen: the card-hit table routed into
     /// the flow (`UICharacterSelect.cs:108-133` / `UIWorldSelect.cs:110-135`'s
-    /// handlers through the App). A favourite toggle re-runs
-    /// `UpdateOrder` (`UICharacterListItem.cs:280-282` / `UIWorldListItem.cs:
-    /// 455-458`), which sorts by the constructor-fixed `_orderInList` — the
-    /// row does NOT move (B2).
+    /// handlers through the App). A character favourite toggle re-lists through
+    /// `UpdateFavoritesCache`/`UpdatePlayersList` (`UICharacterSelect.cs:146-157,
+    /// 166-217`) — the star click moves the card to the front; the world twin
+    /// re-lists the same way through `App::resort_worlds` in its toggle arm
+    /// (`UIWorldSelect.cs:153-166`).
     pub(crate) fn handle_front_click(&mut self) {
         // `UserInterface.Update`'s click gate (`UserInterface.cs:214-218`): the
         // press that lands inside the 200 ms window after a screen switch is
@@ -4156,17 +4260,15 @@ impl App {
         if let FlowClick::CharPlay(i) = click {
             self.play_player = self.players.get(i).and_then(|p| p.path.clone());
         }
-        let host_world_back = matches!(click, FlowClick::WorldBack) && self.menu_server;
-        let (front, backup, page) = if host_world_back {
-            // `UIWorldSelect.GoBackClick` (`:118-122`) and the Escape twin
-            // (`UILinksInitializer.cs:2225-2228`):
-            // `menuMode = ((!Main.menuMultiplayer) ? 1 : 12)` — after
-            // Host-&-Play the Back goes to the multiplayer page, not the
-            // character select (low/medium finding F2).
-            (None, None, Some(menu::Page::Multiplayer))
-        } else {
-            next_flow_state(Some(front), self.front_backup.clone(), None, click)
-        };
+        // `UIWorldSelect.GoBackClick` (`:118-122`) and the Escape twin
+        // (`UILinksInitializer.cs:2225-2228`) set
+        // `menuMode = ((!Main.menuMultiplayer) ? 1 : 12)`. In 1.4.6.2 the
+        // mode-12 arm (`Main.cs:52047-52054`) is a one-frame switch into the
+        // multiplayer character select (`menuMultiplayer = true`, a pending
+        // Join page, `menuMode = 1`), never a drawn page, so both cases fall
+        // through to the character select.
+        let (front, backup, page) =
+            next_flow_state(Some(front), self.front_backup.clone(), None, click);
         self.front_backup = backup;
         // The select screens' singleton scrollbars keep their `ViewPosition`
         // across the hop (B3) — snapshot before the destination replaces them.
@@ -4653,20 +4755,21 @@ pub(crate) mod front_flow_tests {
 
     /// `UIWorldSelect.GoBackClick` (`:118-122`) and the Escape twin
     /// (`UILinksInitializer.cs:2225-2228`): after Host & Play
-    /// (`Main.menuMultiplayer == true`) the Back lands on `menuMode = 12`, not
-    /// the character select.
+    /// (`Main.menuMultiplayer == true`) the Back sets `menuMode = 12`, whose
+    /// 1.4.6.2 arm (`Main.cs:52047-52054`) is a one-frame switch into the
+    /// multiplayer character select (`menuMode = 1`), not a drawn page.
     #[test]
-    fn w5_world_back_after_host_and_play_opens_multiplayer() {
+    fn w5_world_back_after_host_and_play_lands_on_the_character_select() {
         let mut app = flow_app(None, Vec::new(), Vec::new());
         app.front = Some(FrontScreen::WorldSelect);
         app.menu_server = true;
         app.apply_front_flow(FrontScreen::WorldSelect, FlowClick::WorldBack);
-        assert!(app.front.is_none(), "the 888 side closes");
-        assert_eq!(
-            app.menu.as_ref().map(|m| m.page),
-            Some(menu::Page::Multiplayer),
-            "menuMode 12 → the multiplayer page"
+        assert!(
+            matches!(app.front, Some(FrontScreen::CharSelect)),
+            "menuMode 12 falls through to the multiplayer character select"
         );
+        assert!(app.menu.is_none(), "no drawn multiplayer page");
+        assert!(app.menu_server, "menuMultiplayer stays true");
     }
 
     /// L2-6 — the reports page's Back panel is a `FadedMouseOver` target
@@ -4702,6 +4805,7 @@ pub(crate) mod front_flow_tests {
         let seeds = FrontScreen::SecretSeedsList(Box::new(SecretSeedsState {
             draft: draft.clone(),
             scroll: 0.0,
+            tracked: Vec::new(),
         }));
         app.front = Some(seeds.clone());
         app.world_advanced_glitch =
@@ -5573,15 +5677,12 @@ pub(crate) mod front_flow_tests {
         let back = l.back;
         app.mouse_pos = Vec2::new(back[0] + back[2] * 0.5, back[1] + back[3] * 0.5);
         let before = app.audio.played_count();
-        // The hover edge comparison the loop's cursor-moved path runs.
+        // The production hover edge (`App::front_hover_tick`,
+        // loop.rs:2532-2539): the enter ticks once through the
+        // `front_hit_sounds` gate — calling the real latch, not inlining it.
         let hit = app.front_hit();
         assert!(hit.is_some(), "the pointer is over an element");
-        if hit != app.front_hover_hit {
-            if hit.is_some() {
-                app.audio.play_menu("Menu_Tick");
-            }
-            app.front_hover_hit = hit;
-        }
+        app.front_hover_tick(hit);
         assert_eq!(
             app.audio.played_count(),
             before + 1,
@@ -5589,12 +5690,7 @@ pub(crate) mod front_flow_tests {
         );
         // A second hover inside the same element is silent.
         let hit2 = app.front_hit();
-        if hit2 != app.front_hover_hit {
-            if hit2.is_some() {
-                app.audio.play_menu("Menu_Tick");
-            }
-            app.front_hover_hit = hit2;
-        }
+        app.front_hover_tick(hit2);
         assert_eq!(app.audio.played_count(), before + 1, "no repeat inside");
     }
 
@@ -5816,9 +5912,11 @@ pub(crate) mod front_flow_tests {
         let hit = app.front_hit();
         let double_press = app.pointer.last_press_also_down();
         let mouse = app.front_pointer();
+        let pressed_id = app.pointer.last_down(ui::pointer::PointerButton::Left);
+        let live_rect = app.front_press_rect(pressed_id);
         app.pointer_event = app
             .pointer
-            .release_at(now, ui::pointer::PointerButton::Left, mouse, hit);
+            .release_at_live(now, ui::pointer::PointerButton::Left, mouse, hit, live_rect);
         if app.pointer_event == Some(ui::pointer::PointerEvent::Click) && !double_press {
             app.handle_front_click();
         }
@@ -6233,6 +6331,11 @@ pub(crate) mod front_flow_tests {
         let liquid_rand = tr_core::UnifiedRandom::new(world_seed as i32);
         let section_manager = crate::map_sections::MapSections::new(world.width, world.height);
         let mut app = App {
+            capture_frame_buffer: None,
+            chat_opened_frame: 0,
+            counts_as_host: false,
+            destroyer_hb: std::cell::Cell::new(Vec2::ZERO),
+            capture_scaled_buffer: None,
             // The `Main.cs:67229-67236` load reset (strength 0, x/y -1).
             ambient_waterfall: (0.0, -1.0, -1.0),
             ambient_lavafall: (0.0, -1.0, -1.0),
@@ -6243,6 +6346,8 @@ pub(crate) mod front_flow_tests {
             craft_filters: crate::craft_filter::FilterBoard::default(),
             bestiary: tr_core::bestiary::WorldBestiary::new(),
             research: crate::research::ResearchTracker::default(),
+            play_time_base_ticks: 0,
+            play_time_started: None,
             last_research_version: 0,
             town_rooms: crate::town::TownRooms::new(),
             shimmered_npcs: crate::town::ShimmeredTownNpcs::new(),
@@ -6292,7 +6397,9 @@ pub(crate) mod front_flow_tests {
             water_mask: None,
             targets: None,
             target_compositor: None,
-            layer_render_count: 1,
+            // `Main.cs:958`: the twin of `App::new` — 99 = "refresh no layer
+            // group" until the lighting phase cycle publishes one.
+            layer_render_count: 99,
             capture_light_params: None,
             scene_state: tr_core::scene::SceneState::new(),
             sandstorm: tr_core::scene::Sandstorm::new(),
@@ -6327,6 +6434,8 @@ pub(crate) mod front_flow_tests {
             npcs: Vec::new(),
             talk_npc: None,
             npc_chat_text: String::new(),
+            chat_text_override: None,
+            tracked_boss: std::cell::Cell::new(None),
             npc_chat_last_hovered: -1,
             sign_cancel_cache: String::new(),
             sign_text_blinker: crate::ui::chest::TextBlinker::default(),
@@ -6425,6 +6534,7 @@ pub(crate) mod front_flow_tests {
             front_hover_hit: None,
             front_mouse_down: false,
             front_scroll: 0.0,
+            front_scroll_drawn: 0.0,
             char_select_scroll: 0.0,
             world_select_scroll: 0.0,
             front_scroll_drag: None,
@@ -6468,6 +6578,7 @@ pub(crate) mod front_flow_tests {
             net_item_last: std::collections::HashMap::new(),
             net_reserved: std::collections::HashMap::new(),
             net_ps_last: crate::net::PlayerState::default(),
+            net_controls_state: crate::net::PlayerState::default(),
             net_client_clone: crate::app::net_player_sync::ClientClone::default(),
             net_clone_items: std::collections::HashMap::new(),
             net_client_counter: 0,
@@ -6487,11 +6598,11 @@ pub(crate) mod front_flow_tests {
             debug_unlock_map: 0,
             map_grab: None,
             minimap_hover: None,
+            minimap_button_flag: None,
             map_style: 1,
-            // `Main.teamCooldown` / `Main.hidePVPAndTeamIcons` start clear
+            // `Main.teamCooldown` starts clear
             // (`Main.cs:66781` sets only `teamCooldownLen`).
             team_cooldown: 0,
-            hide_pvp_and_team_icons: false,
             pvp_icons_forced: false,
             audio: audio::Audio::new(None),
             music: audio::MusicSystem::new(None),
@@ -6520,6 +6631,7 @@ pub(crate) mod front_flow_tests {
             buff_alpha: [0.4; crate::buffs::MAX_BUFFS],
             buff_removals: Vec::new(),
             focus_recipe: 0,
+            selected_recipe: None,
             craft_last_available: Vec::new(),
             craft_scroll: 0.0,
             craft_scroll_drag: None,
@@ -6658,7 +6770,6 @@ pub(crate) mod front_flow_tests {
             disco_style: 0,
             light_rng_seed: 1,
             anim_time: 0.0,
-            has_liquids: false,
             liquids,
             liquid_step: FixedStepper::new(1.0 / 60.0, 8),
             liquid_clock: tr_core::liquid_draw::LiquidAnimClock::default(),
@@ -6689,6 +6800,7 @@ pub(crate) mod front_flow_tests {
             wind: tr_core::wind::Wind::new(1),
             world_tick_step: FixedStepper::new(1.0 / 60.0, 8),
             time_step: FixedStepper::new(1.0 / 60.0, 8),
+            world_phase_step: FixedStepper::new(1.0 / 60.0, 8),
             atmo: 1.0,
             scene_metrics: tr_core::scene::SceneMetrics::new(),
             ambience: crate::ambience::Ambience::new(),
@@ -6701,6 +6813,9 @@ pub(crate) mod front_flow_tests {
             sunflower_wind_step: FixedStepper::new(1.0 / 60.0, 8),
             vine_wind_counter: 0.0,
             gore: tr_core::gore::GorePool::new(),
+            ambient_wind: crate::world_sim::ambient_wind::AmbientWindSystem::new(
+                world_seed as i32,
+            ),
             entity_lights: crate::entity_lights::EntityLights::default(),
             ess_scale: 1.0,
             ess_dir: -1,
@@ -6850,12 +6965,12 @@ pub(crate) mod front_flow_tests {
         app.mouse_pos = centre(ui::char_select::card_layout(l.list, 1).favorite);
         app.handle_front_click();
 
-        // `UpdateOrder` sorts by the constructor-fixed `_orderInList`
-        // (`UICharacterListItem.cs:279-292`), so the row keeps its fixture
-        // order — Belsin stays card 1 and the star flips there.
-        assert!(app.players[1].is_favorite, "the click flips the card");
-        assert_eq!(app.players[1].name, "Belsin", "the row does not re-sort");
-        assert_eq!(app.players[0].name, "Aaron", "the previous row stays first");
+        // `UICharacterSelect.Draw`'s `UpdateFavoritesCache` (`:166-170,175-217`)
+        // calls `UpdatePlayersList` (`:146-157`) when the flag changes, so the
+        // star click re-lists the row to the front on the next frame.
+        assert!(app.players[0].is_favorite, "the click flips the card");
+        assert_eq!(app.players[0].name, "Belsin", "the row re-sorts favourites first");
+        assert_eq!(app.players[1].name, "Aaron", "the plain row drops to second");
         assert!(
             crate::player_file::favorite_marker_path(&path).exists(),
             "the click wrote `<stem>.trfav` beside the .plr"
@@ -6869,8 +6984,9 @@ pub(crate) mod front_flow_tests {
 
         // The second click takes it off: the marker goes, the re-list agrees.
         let l = layout(&app);
-        app.mouse_pos = centre(ui::char_select::card_layout(l.list, 1).favorite);
+        app.mouse_pos = centre(ui::char_select::card_layout(l.list, 0).favorite);
         app.handle_front_click();
+        assert_eq!(app.players[0].name, "Aaron", "the re-list drops Belsin back");
         assert!(!app.players[1].is_favorite);
         assert!(!crate::player_file::favorite_marker_path(&path).exists());
         assert!(!ui::save_list::list_players(Some(&dir), None, 0)[0].is_favorite);
@@ -7231,11 +7347,15 @@ pub(crate) mod front_flow_tests {
             "a plain seed plays no MenuAccept"
         );
         // The title is the `UI.EnterSeed` key, not a literal: the keyboard
-        // header follows the culture.
+        // header follows the culture. The expected text is the game's own
+        // `Terraria.Localization.Content.ru-RU.json` row (the `UI` section's
+        // `"EnterSeed"`, no trailing colon — `{$LegacyMenu}` has the other one),
+        // read by `Language.GetTextValue("UI.EnterSeed")`
+        // (`UIWorldCreation.cs:702-708`).
         crate::lang::set_language(tr_core::localization::GameCulture::Russian);
         assert_eq!(
             ui::keyboard::enter_seed(),
-            "Укажите семечко (не заполняйте для случайного выбора)"
+            "Введите сид (оставьте пустым для случайного выбора)"
         );
         crate::lang::set_language(tr_core::localization::GameCulture::English);
     }
@@ -8062,10 +8182,14 @@ pub(crate) mod front_flow_tests {
 
     #[test]
     fn naming_keyboard_round_trips_into_the_draft() {
-        // `Click_Naming` (`:1659-1666`) -> `OnFinishedNaming` (`:1684-1689`):
-        // the keyboard opens with `allowEmpty: true`, the trimmed name lands
-        // in the parked draft and the creation screen returns.
+        // `Click_Naming` (`:1681-1687`) -> `OnFinishedNaming` (`:1705-1710`):
+        // the keyboard opens with `allowEmpty: true` and `initial: ""`, the
+        // trimmed name lands in the parked draft and the creation screen
+        // returns.
         let mut app = creation_app(false);
+        if let Some(FrontScreen::CharCreation(state)) = app.front.as_mut() {
+            state.draft.name = "Former".into();
+        }
         let (sw, sh) = app.screen_size();
         let l = ui::char_creation::layout(Vec2::new(sw, sh), 0.0);
         click_creation(&mut app, l.info_name);
@@ -8073,15 +8197,17 @@ pub(crate) mod front_flow_tests {
             panic!("the name plate opens the keyboard");
         };
         assert!(session.request.allow_empty);
+        assert!(session.request.initial.is_empty(), "`\"\"` (`:1685`)");
         assert_eq!(
             session.request.max_length,
             ui::char_creation::MAX_NAME_LENGTH
         );
         assert!(matches!(session.back, Some(FrontScreen::CharCreation(_))));
         assert_eq!(session.tail, KeyboardTail::Name);
-        // The empty name also cleared the draft's own (`:1662`).
+        // `Click_Naming` never writes `_player.name` (`:1681-1687`): the
+        // parked draft still carries the name the keyboard opened over.
         if let Some(FrontScreen::CharCreation(back)) = &session.back {
-            assert!(back.draft.name.is_empty());
+            assert_eq!(back.draft.name, "Former");
         }
         if let Some(FrontScreen::Keyboard(session)) = app.front.as_mut() {
             ui::keyboard::write_str(&mut session.state, "  Zealot ");
@@ -8090,33 +8216,36 @@ pub(crate) mod front_flow_tests {
         let Some(FrontScreen::CharCreation(state)) = app.front.as_ref() else {
             panic!("the creation screen returns");
         };
-        assert_eq!(state.draft.name, "Zealot", "`name.Trim()` (`:1686`)");
+        assert_eq!(state.draft.name, "Zealot", "`name.Trim()` (`:1707`)");
         assert!(app.menu.is_none(), "the invariant holds");
     }
 
     #[test]
-    fn naming_from_a_named_draft_clears_it_before_the_keyboard() {
-        // `Click_Naming` (`:1659-1666`): `_player.name = ""` happens before the
-        // keyboard opens, so a cancel leaves the plate empty instead of the
-        // old name.
+    fn naming_from_a_named_draft_keeps_it_until_submit() {
+        // `Click_Naming` (`:1681-1687`) constructs the keyboard only; it never
+        // writes `_player.name`, so the parked draft keeps the old name and a
+        // cancel (`OnCanceledNaming`, `:1712-1715`) restores it.
         let mut app = creation_app(true);
-        if let Some(FrontScreen::CharCreation(state)) = app.front.as_mut() {
-            state.draft.name = "Zealot".into();
-        }
         let (sw, sh) = app.screen_size();
         let l = ui::char_creation::layout(Vec2::new(sw, sh), 0.0);
         click_creation(&mut app, l.info_name);
         let Some(FrontScreen::Keyboard(session)) = app.front.as_ref() else {
             panic!("the name plate opens the keyboard");
         };
-        if let Some(FrontScreen::CharCreation(back)) = &session.back {
-            assert!(
-                back.draft.name.is_empty(),
-                "the parked draft is already cleared (`:1662`)"
-            );
-        } else {
+        let Some(FrontScreen::CharCreation(back)) = &session.back else {
             panic!("the creation screen is parked behind the keyboard");
-        }
+        };
+        assert_eq!(
+            back.draft.name, "Zealot",
+            "the parked draft is untouched (`:1681-1687`)"
+        );
+        // `OnCanceledNaming` (`:1712-1715`) just re-sets the state: the name
+        // survives a cancel instead of coming back empty.
+        app.keyboard_cancel();
+        let Some(FrontScreen::CharCreation(state)) = app.front.as_ref() else {
+            panic!("the creation screen returns");
+        };
+        assert_eq!(state.draft.name, "Zealot", "the cancel keeps the name");
     }
 
     #[test]
@@ -8444,7 +8573,14 @@ pub(crate) mod front_flow_tests {
         // stream. The replay mirrors the roll THEN the tail (the sound's
         // case-2 pitch roll / the top-tier particle draws).
         let mut app = reforge_app();
-        let mut expect = tr_core::UnifiedRandom::new(0); // `flow_app`'s seed
+        // The pristine baselines come from the fixture's OWN registry: every
+        // `SwapRandom` key is seeded `_sessionRngSeed ^ key.GetHashCode()`
+        // (`Main.cs:3424`), not with the world seed — a `new(0)` stream is not
+        // the untouched state. The bare-`Main.rand` reforge stand-in is the
+        // registry's `global` (the port's world-seeded deviation, `app/rng.rs`).
+        let mut expect = app.rngs.global().clone();
+        let npcs_before = app.rngs.stream(crate::app::RngKey::UpdateNpcs).clone();
+        let spawn_before = app.rngs.stream(crate::app::RngKey::SpawnNpc).clone();
         let (expected, top) = crate::prefix::reforge_roll(app.reforge_slot.kind, &mut expect);
         let mut expect_audio = crate::audio::Audio::new(None);
         crate::prefix::reforge_presentation_tail(top, &mut expect, &mut expect_audio);
@@ -8460,12 +8596,12 @@ pub(crate) mod front_flow_tests {
         // global stand-in).
         assert_eq!(
             *app.rngs.stream(crate::app::RngKey::UpdateNpcs),
-            tr_core::UnifiedRandom::new(0),
+            npcs_before,
             "UpdateNPCs untouched"
         );
         assert_eq!(
             *app.rngs.stream(crate::app::RngKey::SpawnNpc),
-            tr_core::UnifiedRandom::new(0),
+            spawn_before,
             "SpawnNPC untouched"
         );
     }
@@ -8578,6 +8714,15 @@ pub(crate) mod front_flow_tests {
             let mut app = creation_app(false);
             let (sw, sh) = app.screen_size();
             let l = ui::char_creation::layout(Vec2::new(sw, sh), 0.0);
+            // The pristine baselines: every `SwapRandom` key is seeded
+            // `_sessionRngSeed ^ key.GetHashCode()` (`Main.cs:3424`), so the
+            // untouched state is this fixture registry's own streams, not a
+            // fixed `UnifiedRandom::new(0)`.
+            let global_before = app.rngs.global().clone();
+            let before: Vec<_> = crate::app::RngKey::ALL
+                .iter()
+                .map(|&key| app.rngs.stream(key).clone())
+                .collect();
             // The Clothing menu (category 1) holds the template row with the
             // whole-draft Randomize button.
             click_creation(&mut app, l.categories[1]);
@@ -8587,7 +8732,11 @@ pub(crate) mod front_flow_tests {
                 other => panic!("the creator stays live: {other:?}"),
             };
             let global = app.rngs.global().clone();
-            (state.draft.hair, global, hit)
+            let after: Vec<_> = crate::app::RngKey::ALL
+                .iter()
+                .map(|&key| app.rngs.stream(key).clone())
+                .collect();
+            (state.draft.hair, global, global_before, before, after, hit)
         };
         // Two runs: byte-equal drafts and stream states (the seeding is the
         // world seed — the recorded determinism deviation).
@@ -8596,16 +8745,11 @@ pub(crate) mod front_flow_tests {
         assert_eq!(a.0, b.0, "the randomize replayed byte-equal");
         assert_eq!(a.1, b.1, "the global stand-in replayed identically");
         // The global stream actually drew (the draft's hair rolls land there).
-        assert_ne!(a.1, tr_core::UnifiedRandom::new(0), "global drew");
-        // No stage stream moved (the front end never touches the swaps).
-        let (mut app, _, _) = (creation_app(false), (), ());
-        for key in crate::app::RngKey::ALL {
-            assert_eq!(
-                *app.rngs.stream(key),
-                tr_core::UnifiedRandom::new(0),
-                "{} pristine",
-                key.name()
-            );
+        assert_ne!(a.1, a.2, "global drew");
+        // No stage stream moved (the front end never touches the swaps): the
+        // live streams are the pristine snapshot taken before the click.
+        for ((key, before), after) in crate::app::RngKey::ALL.iter().copied().zip(&a.3).zip(&a.4) {
+            assert_eq!(before, after, "{} pristine", key.name());
         }
     }
 
@@ -9098,9 +9242,13 @@ pub(crate) mod front_flow_tests {
         assert_eq!(app.front_scroll, 120.0);
         assert!(app.front_wheel(-1));
         assert_eq!(app.front_scroll, 240.0, "clamped to 606 - 366");
+        // a11-cs-02-5: the rows move only in `UIList.DrawSelf`, so a click
+        // resolves against the offset the last draw used — the real loop draws
+        // between the wheel event and the click, so snapshot it here.
+        app.front_scroll_drawn = app.front_scroll;
         let screen = Vec2::new(1280.0, 720.0);
         let l = app.select_layout(screen, &ui::char_select::select_player(), app.players.len());
-        let delete = ui::char_select::card_layout(l.inner_list(), 5).delete;
+        let delete = ui::char_select::card_layout(l.input_list(), 5).delete;
         assert_eq!(delete, [900.0, 565.0, 22.0, 22.0]);
         app.mouse_pos = Vec2::new(delete[0] + 11.0, delete[1] + 11.0);
         app.handle_front_click();
@@ -9135,21 +9283,22 @@ pub(crate) mod front_flow_tests {
         assert!(app.front.is_some(), "no card click fired");
     }
 
-    /// F2 — the world-select Back returns to the multiplayer page (12) in a
-    /// Host-&-Play session (`UIWorldSelect.cs:118-122`), and to the character
-    /// select (1) in single-player.
+    /// F2 — the world-select Back falls through to the character select (1) in
+    /// both sessions: after Host-&-Play `GoBackClick` sets `menuMode = 12`
+    /// (`UIWorldSelect.cs:118-122`), which 1.4.6.2 turns into a one-frame
+    /// switch to the multiplayer character select (`Main.cs:52047-52054`).
     #[test]
-    fn f2_world_back_goes_to_the_multiplayer_page_after_host_and_play() {
+    fn f2_world_back_goes_to_the_character_select_after_host_and_play() {
         let mut app = flow_app(None, vec![], vec![]);
         app.menu_server = true;
         app.front = Some(FrontScreen::WorldSelect);
         app.apply_front_flow(FrontScreen::WorldSelect, FlowClick::WorldBack);
-        assert!(app.front.is_none(), "the 888 world select closes");
-        assert_eq!(
-            app.menu.as_ref().map(|m| m.page),
-            Some(menu::Page::Multiplayer),
-            "menuMode = 12 after Host & Play"
+        assert!(
+            matches!(app.front, Some(FrontScreen::CharSelect)),
+            "menuMode = 12 → 1, the multiplayer character select"
         );
+        assert!(app.menu.is_none(), "no drawn multiplayer page");
+        assert!(app.menu_server, "menuMultiplayer stays true");
 
         let mut app = flow_app(None, vec![], vec![]);
         app.menu_server = false;
