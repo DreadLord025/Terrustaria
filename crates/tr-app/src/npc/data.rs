@@ -32,10 +32,15 @@ pub enum SlimeVariant {
 }
 
 /// One slime variant's `SetDefaults` line (`NPC.cs:7653-8000` for the net ids,
-/// the `if (this.type == 1)` chain at `NPC.cs:8567` for blue): `life`, melee
+/// the `if (this.type == 1)` chain at `NPC.cs:8612` for blue): `life`, melee
 /// `damage`, `defense`, the `SetDefaults_ForNetId` size scale, the sprite
 /// tint `NPC.color` and the gel drop `min..=max` (0 = none;
-/// `ItemDropDatabase.cs:1074-1082`).
+/// `ItemDropDatabase.cs:1077-1096` — the type-1 `Gel(1, 1, 2)` rule at
+/// `:1088` propagates to every negative net id whose base `type` is 1
+/// through `PrepareNPCNetIDsByTypeDictionary`/`RegisterToNPC` at `:17-28`/
+/// `:61-72`, then `:1087-1089` removes it from -6/-7/-8/-9/-4; the
+/// `Gel(1, 2, 5)` row at `:1090` covers -6/-7/-8/-9/676; type 81's
+/// `Gel(1, 2, 4)` at `:1095` propagates to -1 Slimeling).
 #[derive(Clone, Copy)]
 pub struct SlimeStats {
     pub life: i32,
@@ -73,7 +78,9 @@ impl SlimeVariant {
                 defense: 0,
                 scale: 0.9,
                 color: [0, 220, 40, 100],
-                gel: (0, 0),
+                // `ItemDropDatabase.cs:1088` Gel(1, 1, 2) on type 1 propagates
+                // to -3; `:1089` removes only -6/-7/-8/-9/-4.
+                gel: (1, 2),
                 value: 3.0,
                 alpha: 175,
             },
@@ -93,7 +100,9 @@ impl SlimeVariant {
                 defense: 4,
                 scale: 0.9,
                 color: [0, 0, 0, 50],
-                gel: (0, 0),
+                // Type 1 propagation (`ItemDropDatabase.cs:1088-1089`): -5 is
+                // not in the removal list.
+                gel: (1, 2),
                 value: 10.0,
                 alpha: 120,
             },
@@ -144,23 +153,72 @@ impl SlimeVariant {
                 defense: 6,
                 scale: 1.1,
                 color: [143, 215, 93, 100],
-                gel: (0, 0),
+                // Type 1 propagation (`ItemDropDatabase.cs:1088-1089`): -10
+                // is not in the removal list.
+                gel: (1, 2),
                 value: 500.0,
                 alpha: 175,
             },
             // `NPC.cs:7660-7668` case -1 — no `alpha` write either, so the
-            // base type 81's 55 (`:9848`) stands; `color` stays white.
+            // base type 81's 55 (`:9848`) stands; no `color` write, so the
+            // `SetDefaults` head's `color = default` (0, 0, 0, 0) (`:8566`)
+            // stands.
             SlimeVariant::Slimeling => SlimeStats {
                 life: 90,
                 damage: 45,
                 defense: 10,
                 scale: 0.6,
-                color: [255, 255, 255, 255],
-                gel: (0, 0),
+                color: [0, 0, 0, 0],
+                // Base type 81 (`NPCID.FromNetId(-1)`, `NPCID.cs:10453`):
+                // `RegisterToMultipleNPCs(Gel(1, 2, 4), 81, 183)`
+                // (`ItemDropDatabase.cs:1095`) propagates to -1.
+                gel: (2, 4),
                 value: 100.0,
                 alpha: 55,
             },
         }
+    }
+
+    /// The vanilla base type `SetDefaultsFromNetId` resolves through
+    /// `NPCID.FromNetId` (`NPCID.cs:12478-12485`, `NetIdMap` `:10451-10460`):
+    /// `-1` Slimeling resolves to 81, every other slime variant to 1.
+    /// `SetDefaults` bakes the base's `width`/`height`, then the
+    /// `spawnparams.sizeScaleOverride` branch multiplies THAT box
+    /// (`NPC.cs:17836-17850`).
+    #[allow(dead_code)] // F193: consumer wiring (npc.rs/world_sim/render) is the cross-file remainder.
+    pub fn base_type(self) -> u16 {
+        match self {
+            SlimeVariant::Slimeling => 81,
+            _ => 1,
+        }
+    }
+
+    /// The base `NPC.width`/`height` of [`Self::base_type`] BEFORE the
+    /// variant's `sizeScaleOverride`: type 1 is 24x18 (`NPC.cs:8568-8569`),
+    /// type 81 is 40x30 (`NPC.cs:9880-9881`).
+    #[allow(dead_code)] // F193: consumer wiring is the cross-file remainder.
+    pub fn base_size(self) -> (f32, f32) {
+        match self {
+            SlimeVariant::Slimeling => (40.0, 30.0),
+            _ => (24.0, 18.0),
+        }
+    }
+
+    /// The live `width`/`height` after the `spawnparams.sizeScaleOverride`
+    /// branch (`NPC.cs:17836-17850`): `(int)(width * scale)` and
+    /// `(int)(height * scale)` with the `height == 16 || height == 32` ->
+    /// `height++` fix-up. Slimeling is 40x30 * 0.6 = 24x18, NOT the 24x18
+    /// slime box * 0.6 = 14x10.
+    #[allow(dead_code)] // F193: consumer wiring is the cross-file remainder.
+    pub fn hitbox(self) -> (i32, i32) {
+        let (w, h) = self.base_size();
+        let s = self.stats().scale;
+        let bw = (w * s) as i32;
+        let mut bh = (h * s) as i32;
+        if bh == 16 || bh == 32 {
+            bh += 1;
+        }
+        (bw, bh)
     }
 
     /// The English base names of the `Lang._negativeNpcNameCache` rows
@@ -12987,5 +13045,70 @@ mod w5_npc_stats_tests {
     fn w5_npc_stats_vile_spit_sizes_match_csharp() {
         assert_eq!(NpcKind::VileSpit.size(), (14.0, 14.0));
         assert_eq!(NpcKind::VileSpitEoW.size(), (14.0, 14.0));
+    }
+}
+
+#[cfg(test)]
+mod f193_slime_variant_tests {
+    use super::*;
+
+    /// F193 c1025 — `SetDefaultsFromNetId(-1)` resolves the base type via
+    /// `NPCID.FromNetId(-1) = NetIdMap[0] = 81` (`NPCID.cs:10453`/
+    /// `:12478-12485`); `SetDefaults(81)` sets the 40x30 box
+    /// (`NPC.cs:9880-9881`) and `SetDefaults_ForNetId(81, ..., 0.6f)` applies
+    /// the override to THAT box (`NPC.cs:17836-17850`):
+    /// `(int)(40 * 0.6) = 24`, `(int)(30 * 0.6) = 18`.
+    #[test]
+    fn c1025_slimeling_uses_the_type81_box_scaled_by_0_6() {
+        assert_eq!(SlimeVariant::Slimeling.base_type(), 81);
+        assert_eq!(SlimeVariant::Slimeling.base_size(), (40.0, 30.0));
+        assert_eq!(SlimeVariant::Slimeling.hitbox(), (24, 18));
+        // Every other slime variant resolves to base type 1 (24x18).
+        for v in [
+            SlimeVariant::Blue,
+            SlimeVariant::Green,
+            SlimeVariant::Pinky,
+            SlimeVariant::Baby,
+            SlimeVariant::Black,
+            SlimeVariant::Purple,
+            SlimeVariant::Red,
+            SlimeVariant::Yellow,
+            SlimeVariant::Jungle,
+        ] {
+            assert_eq!(v.base_type(), 1, "{v:?}");
+            assert_eq!(v.base_size(), (24.0, 18.0), "{v:?}");
+        }
+        assert_eq!(SlimeVariant::Blue.hitbox(), (24, 18));
+        assert_eq!(SlimeVariant::Pinky.hitbox(), (14, 10));
+        assert_eq!(SlimeVariant::Purple.hitbox(), (28, 21));
+    }
+
+    /// F193 c1025 — `SetDefaults`'s head resets `color = default`
+    /// (0, 0, 0, 0) (`NPC.cs:8566`); case -1 (`NPC.cs:7695-7703`) writes no
+    /// `color`, so the Slimeling stays transparent-black, not opaque white.
+    #[test]
+    fn c1025_slimeling_color_is_the_default_zero() {
+        assert_eq!(SlimeVariant::Slimeling.stats().color, [0, 0, 0, 0]);
+        assert_eq!(SlimeVariant::Green.stats().color, [0, 220, 40, 100]);
+    }
+
+    /// F193 c1025 — `ItemDropDatabase`'s type-1 negative-id propagation
+    /// (`PrepareNPCNetIDsByTypeDictionary`/`RegisterToNPC`, `:17-28`/`:61-72`):
+    /// `Gel(1, 1, 2)` on `npcNetIds11` (includes type 1, `:1081-1088`) reaches
+    /// -3 Green / -5 Baby / -10 Jungle and is removed only from
+    /// -6/-7/-8/-9/-4 (`:1087-1089`); `Gel(1, 2, 5)` covers -6..-9 (`:1090`);
+    /// type 81's `Gel(1, 2, 4)` (`:1095`) reaches -1 Slimeling.
+    #[test]
+    fn c1025_gel_table_follows_item_drop_database() {
+        assert_eq!(SlimeVariant::Blue.stats().gel, (1, 2));
+        assert_eq!(SlimeVariant::Green.stats().gel, (1, 2));
+        assert_eq!(SlimeVariant::Baby.stats().gel, (1, 2));
+        assert_eq!(SlimeVariant::Jungle.stats().gel, (1, 2));
+        assert_eq!(SlimeVariant::Pinky.stats().gel, (0, 0));
+        assert_eq!(SlimeVariant::Black.stats().gel, (2, 5));
+        assert_eq!(SlimeVariant::Purple.stats().gel, (2, 5));
+        assert_eq!(SlimeVariant::Red.stats().gel, (2, 5));
+        assert_eq!(SlimeVariant::Yellow.stats().gel, (2, 5));
+        assert_eq!(SlimeVariant::Slimeling.stats().gel, (2, 4));
     }
 }
