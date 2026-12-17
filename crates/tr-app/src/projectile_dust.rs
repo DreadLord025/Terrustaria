@@ -555,12 +555,14 @@ impl ProjDust<'_> {
 /// on the stream; the taken branch's gore body (type literal 16, no pick
 /// draw) is the gore lane's skip.
 /// `:18226-18237` - the 502 Meowmere star's bounce rainbow ring, spawned by
-/// the aiStyle-8 tile-bounce arm. One `Vector2(0, -3 - ai0).RotatedByRandom(PI)`
-/// (TWO `NextDouble` draws), then `num21 = 10 + ai0*4` iterations: a type-66
-/// dust at the centre whose velocity is
-/// `spin.RotatedBy(2*PI*i/num21) * (1.05, 1) * (0.8 + NextFloat()*0.4)`, colour
-/// `hslToRgb(i/num21, 1, 0.5)`, noGravity, scale `1 + ai0/3`. The retail
-/// `Damage()` resize (`:18238-18253`) is the damage lane's, not this one.
+/// the aiStyle-8 tile-bounce arm. One `Vector2(0, -3 - ai0).RotatedByRandom(3.1415927410125732)`
+/// (TWO `NextDouble` draws; the max is the double value of f32 PI, `:18242`),
+/// then `num21 = 10 + ai0*4` iterations: a type-66 dust at the centre whose
+/// velocity is `spin.RotatedBy((float)PI * 2f * i / num21) * (1.05, 1) *
+/// (0.8 + NextFloat()*0.4)` — the angle is f32 left-to-right then widened
+/// (`:18249`) — colour `hslToRgb(i/num21, 1, 0.5)`, noGravity, scale
+/// `1 + ai0/3`. The retail `Damage()` resize (`:18238-18253`) is the damage
+/// lane's, not this one.
 pub(crate) fn meowmere_bounce_ring(
     world: &World,
     center: Vec2,
@@ -569,8 +571,10 @@ pub(crate) fn meowmere_bounce_ring(
     dust: &mut DustPool,
     ctx: &SpawnCtx,
 ) {
-    // `Utils.RotatedByRandom(PI)` = NextDouble()*PI - NextDouble()*PI.
-    let max = std::f64::consts::PI;
+    // `:18242` — `RotatedByRandom(3.1415927410125732)`: the max is the DOUBLE
+    // value of f32 PI (not f64 `Math.PI`); `Utils.cs:1779` is
+    // `NextDouble()*max - NextDouble()*max` in f64.
+    let max = 3.1415927410125732f64;
     let ang = rng.next_double() * max - rng.next_double() * max;
     let spinning = crate::bow_launch::rotated_by(Vec2::new(0.0, -3.0 - ai0), ang);
     let num21 = 10.0 + ai0 * 4.0;
@@ -590,10 +594,10 @@ pub(crate) fn meowmere_bounce_ring(
             Color::TRANSPARENT,
             1.0,
         );
-        let spin = crate::bow_launch::rotated_by(
-            spinning,
-            (std::f64::consts::PI * 2.0 * i as f64) / num21 as f64,
-        );
+        // `:18249` — `spinningpoint.RotatedBy((float)Math.PI * 2f * num22 / num21)`:
+        // f32 left-to-right, widened to the double `RotatedBy` argument.
+        let angle = (std::f32::consts::PI * 2.0 * i) / num21;
+        let spin = crate::bow_launch::rotated_by(spinning, angle as f64);
         let d = dust.slot_mut(idx);
         d.position = center;
         d.velocity = spin * Vec2::new(1.05, 1.0) * (0.8 + rng.next_float() * 0.4);
@@ -652,6 +656,11 @@ pub(crate) fn style5_spark_503(
 /// `light = 0.9` write (`:23982`), then the `Next(20)` dust gate (the
 /// anniversary `Next(15)` is the second `||` operand). `anniversary` is
 /// `Main.tenthAnniversaryWorld` (the pass reads `world.seeds`).
+///
+/// NOTE (F059 c2022): the emitter matches `Projectile.cs:24162-24179`, but
+/// kind 955 does not reach it live: the style-5 dispatch in `projectile.rs`
+/// routes `STAR_CANNON_STAR` to `ai_falling_star_wired`, whose 955 tail draws
+/// only the `_dust_gate` (cross-file wiring gap, see the F059 report).
 pub(crate) fn style5_star_dust(
     p: &mut Projectile,
     world: &World,
@@ -795,6 +804,11 @@ pub(crate) fn style5_shooting_star(p: &Projectile, world: &World, d: &mut ProjDu
 /// `:24032-24049` — the 9 Starfury star's dust-86: the on-screen `Next(20)`
 /// gore gate (skip), then the `Next(4)` dust gate (×0.7 velocity, noGravity,
 /// +0.3·vel, the `Next(2)` position pull).
+///
+/// NOTE (F059 c2023): live kind 9 is wired in `projectile.rs` (F017 c1565)
+/// through `ai9_trail` + `projectile_trail_dust::starfury_spark`, which
+/// implement the same `Projectile.cs:24225-24246` block; this emitter is its
+/// equivalent and has test callers only.
 pub(crate) fn style5_star9_dust(p: &Projectile, world: &World, d: &mut ProjDust) {
     // `:24034-24038` — the gore gate (skip; the gate draws stay).
     if on_screen_wide(p, d.ctx) && d.rng.next_range(0, 20) == 0 {
@@ -2707,6 +2721,11 @@ pub(crate) fn style128_sandnado_orbits_658(
 /// NewDustPerfect type 27 at Centre+point, velocity Zero, alpha 0,
 /// `Color.White * 0.1` = (25,25,25,25) (the XNA byte multiply), scale 1.1;
 /// then velocity.Y = NextFloat·2, fadeIn 0.1.
+///
+/// NOTE (F059 c2025): the emitter matches `Projectile.cs:37025-37044`, but
+/// the live `ai_elder_wins` in `projectile.rs` still runs its 5-draw census
+/// skip instead of calling this emitter (cross-file wiring gap; it needs
+/// `dust`/`dust_ctx` threaded through `ai_elder_wins`).
 pub(crate) fn style132_elder_wins_motes_672(p: &Projectile, world: &World, d: &mut ProjDust) {
     let (cx, cy) = p.center();
     let count = 1 + (0.0 - p.vel.y) as i32;
@@ -7167,5 +7186,73 @@ mod bug29_meowmere_ring_tests {
         assert_eq!((first.color.r, first.color.g, first.color.b), (255, 0, 0));
         // The ring repeats one hue step later: i/num21 must advance.
         assert_ne!(dust.slot(live[1]).color, first.color);
+    }
+
+    /// c2021 (audit 08 / a08-056) — the C# `:18242`/`:18249` angle math is
+    /// f32: `RotatedByRandom(3.1415927410125732)` uses the DOUBLE value of
+    /// f32 PI, and `RotatedBy((float)Math.PI * 2f * num22 / num21)` widens
+    /// the f32 product/quotient to the double `RotatedBy` argument.
+    /// Mirrored on a twin stream + scratch pool (seed 29, ai0 = 1).
+    #[test]
+    fn meowmere_bounce_ring_uses_csharp_f32_angle_and_float_pi() {
+        let w = World::new("m29-pi".into(), 100, 100);
+        let c = SpawnCtx {
+            game_menu: false,
+            game_paused: false,
+            generating: false,
+            screen_position: Vec2::ZERO,
+            screen_size: Vec2::new(w.width as f32 * 16.0, w.height as f32 * 16.0),
+            max_dust_to_draw: 6000,
+        };
+        let center = Vec2::new(800.0, 800.0);
+        let mut dust = DustPool::new();
+        let mut rng = tr_core::UnifiedRandom::new(29);
+        meowmere_bounce_ring(&w, center, 1.0, &mut rng, &mut dust, &c);
+        let live: Vec<usize> = (0..6000).filter(|&i| dust.slot(i).active).collect();
+        assert_eq!(live.len(), 14, "10 + ai0*4 dusts (ai0 = 1)");
+
+        // `Projectile.cs:18242`: RotatedByRandom(3.1415927410125732).
+        let max = 3.1415927410125732f64;
+        let mut mrng = tr_core::UnifiedRandom::new(29);
+        let ang = mrng.next_double() * max - mrng.next_double() * max;
+        let spinning = crate::bow_launch::rotated_by(Vec2::new(0.0, -3.0 - 1.0), ang);
+        let num21 = 10.0f32 + 1.0f32 * 4.0f32;
+        let mut scratch = DustPool::new();
+        let mut expected: Vec<Vec2> = Vec::new();
+        let mut i = 0.0f32;
+        while i < num21 {
+            // The NewDust internals draw first (same order as the emitter).
+            let _ = scratch.new_dust(
+                &mut mrng,
+                &c,
+                &w,
+                center,
+                0,
+                0,
+                66,
+                0.0,
+                0.0,
+                0,
+                Color::TRANSPARENT,
+                1.0,
+            );
+            // `Projectile.cs:18249`: (float)Math.PI * 2f * num22 / num21 (f32).
+            let angle = (std::f32::consts::PI * 2.0 * i) / num21;
+            let spin = crate::bow_launch::rotated_by(spinning, angle as f64);
+            expected.push(spin * Vec2::new(1.05, 1.0) * (0.8 + mrng.next_float() * 0.4));
+            i += 1.0;
+        }
+        for (k, &slot) in live.iter().enumerate() {
+            assert_eq!(
+                dust.slot(slot).velocity,
+                expected[k],
+                "C# f32 angle + float-PI max (ring index {k})"
+            );
+        }
+        assert_eq!(
+            rng.next_range(0, 1000),
+            mrng.next_range(0, 1000),
+            "the streams stay aligned"
+        );
     }
 }
