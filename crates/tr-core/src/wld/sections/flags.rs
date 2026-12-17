@@ -2,8 +2,8 @@
 //! `SaveWorldFlags` (`WorldFile.cs:1255-1448`, write) and `LoadWorldFlags`
 //! (`WorldFile.cs:2007-2545`, read).
 //!
-//! The writer runs unconditionally: C# writes its current format (v326), no
-//! version gates. The load half keeps the C# gates because the reader meets
+//! The writer runs unconditionally: C# writes its current format (v329 in
+//! 1.4.6.2, `SaveFileFormatHeader:1191`), no version gates. The load half keeps the C# gates because the reader meets
 //! any version, and it walks the block in the exact C# order — the port-owned
 //! fields land in [`World`], everything else is skip-read ("unknowns keep
 //! skipping", no state widening). Unowned mandatory fields are written as the
@@ -297,12 +297,10 @@ pub fn write(w: &mut Writer, world: &World) {
     w.boolean(world.micro_seeds.contains(crate::seeds::MicroSeedFlags::DUAL_DUNGEONS)); // dualDungeonsSeed (`:567-570`)
     w.boolean(world.micro_seeds.contains(crate::seeds::MicroSeedFlags::MORE_LIGHTNING)); // moreLightningSeed (`:579-582`)
     w.boolean(world.micro_seeds.contains(crate::seeds::MicroSeedFlags::NO_LIGHTNING)); // noLightningSeed (`:583-586`)
-    // `:1446` writes `Main.noSpidersSeed` here in 1.4.6.x; the port's
-    // FORMAT_VERSION is 326, so this writer must NOT emit the byte (its own
-    // files stay 326-byte-aligned) - the reader still consumes it for a
-    // retail 328+ import (`World::no_spiders_seed`). The
-    // `FixNoSpidersWorlds` migration (`:3342-3362`) stays unported
-    // (a15-wld05-4).
+    // `WorldFile.cs:1446`: `writer.Write(Main.noSpidersSeed)` — SaveWorldFlags
+    // writes the current 329 format unconditionally (the read side gates it
+    // on `version >= 328`, `:2537`). `World::no_spiders_seed` is that mirror.
+    w.boolean(world.no_spiders_seed);
     // WorldFile.cs:1429: `WorldGen.Manifest.Serialize()` (`WorldManifest.cs:
     // 31-50`) as a .NET string. A port-generated world has no manifest (empty
     // string, the fresh-world arm); a retail `.wld`'s JSON survives the
@@ -328,7 +326,7 @@ fn write_world_flavour(w: &mut Writer, world: &World) {
         (267, crate::seeds::SeedFlags::ZENITH),
         (302, crate::seeds::SeedFlags::SKYBLOCK),
     ] {
-        // The writer always emits all nine (the modern file is v326); the flag's
+        // The writer always emits all nine (the modern file is v329); the flag's
         // own version gate is the reader's business.
         let _ = min_version;
         w.boolean(world.seeds.contains(flag));
@@ -885,9 +883,9 @@ pub(crate) fn read(r: &mut Reader, world: &mut World, version: i32) -> Result<()
         }
     }
     // `:2537` - `Main.noSpidersSeed = version >= 328 && reader.ReadBoolean();`
-    // (a15-sec02-1): the byte exists ONLY in 1.4.6.x files, so it must be
-    // consumed here or the manifest read shifts one byte on import. The port
-    // writes FORMAT_VERSION 326 (see the write-side note above).
+    // (a15-sec02-1): the byte exists ONLY in 1.4.6.x files (the port now
+    // writes FORMAT_VERSION 329, see the write-side note above), so it is
+    // consumed here for a retail 328+ import and on every port save.
     if version >= 328 {
         world.no_spiders_seed = r.bool()?;
     }
@@ -912,38 +910,27 @@ pub(crate) fn read(r: &mut Reader, world: &mut World, version: i32) -> Result<()
     Ok(())
 }
 
-/// `WorldGen.FixNoSpidersWorlds` (`WorldFile.cs:3342-3362`): on a load of a
-/// file older than 329, a seed text naming `noSpiderCaves` either latches
-/// `Main.noSpidersSeed` (when fewer than four seed tokens are present) or
-/// rewrites that one token to `creepy crawlies` and re-derives the seed number
-/// through `WorldFileData.SetSeed` (text + `TranslateSeed`). The token walk is
-/// `SecretSeed.TryGet` (`WorldGen.cs:468-486`, the normalised plaintext
-/// compare — the port's registry ids normalise the same way).
+/// `WorldFile.FixNoSpidersWorlds` (`WorldFile.cs:3342-3362`, called at
+/// `:2538`): on a load of a file older than 329, a seed text naming
+/// `noSpiderCaves` either latches `Main.noSpidersSeed` (when fewer than four
+/// resolved secret-seed tokens are present) or rewrites that one token to
+/// `creepy crawlies` and re-derives the seed number through
+/// `WorldFileData.SetSeed` (text + `TranslateSeed`).
+///
+/// `ParseSecretSeedCodes` (`:3320-3330`) maps every `|`-token through
+/// `WorldGen.SecretSeed.TryGet` (`WorldGen.cs:473-496`): the normalised text
+/// (`Regex.Replace(ToLower(), "[^a-z0-9]+", "")`) is compared to the
+/// registered `_code` through `Secrets.ToSecret` (`Secrets.cs:16-28`). On a
+/// fresh load the `_plaintext` cache is empty, so the hash match is the whole
+/// lookup; [`crate::seeds::micro_seed_for_text`] is that stateless resolver
+/// (c3208 / a20-111).
 fn fix_no_spiders_worlds(world: &mut World) {
-    if world.seed_text.is_empty() {
+    if world.seed_text.trim().is_empty() {
         return;
     }
     let tokens: Vec<&str> = world.seed_text.split('|').collect();
     let code_of = |token: &str| -> Option<&'static str> {
-        let norm: String = token
-            .to_lowercase()
-            .chars()
-            .filter(|c| c.is_ascii_alphanumeric())
-            .collect();
-        if norm.is_empty() {
-            return None;
-        }
-        crate::seeds::MICRO_SEED_ORDER
-            .iter()
-            .find(|(id, _)| {
-                let n: String = id
-                    .to_lowercase()
-                    .chars()
-                    .filter(|c| c.is_ascii_alphanumeric())
-                    .collect();
-                n == norm
-            })
-            .map(|(id, _)| *id)
+        crate::seeds::micro_seed_for_text(&crate::seeds::normalise_seed_text(token))
     };
     let codes: Vec<&str> = tokens.iter().filter_map(|t| code_of(*t)).collect();
     if !codes.contains(&"noSpiderCaves") {
@@ -966,7 +953,9 @@ fn fix_no_spiders_worlds(world: &mut World) {
         .join("|");
     world.set_seed_text(rewritten.clone());
     // `WorldFileData.SetSeed` (`:383-387`): `_seed = TranslateSeed(text)`.
-    world.seed = crate::seeds::translate_seed(&rewritten) as i64 as u64;
+    // `World.seed` is the zero-extended u32 form the header reader stores
+    // (`wld/mod.rs` `as u32 as u64`), matching `WorldFileData._seed`'s int.
+    world.seed = crate::seeds::translate_seed(&rewritten) as u32 as u64;
 }
 
 /// `Main.FakeLoadInvasionStart` (`Main.cs:64488-64514`): the pre-107 load's
@@ -990,5 +979,120 @@ fn fake_load_invasion_start(world: &mut World) {
     world.invasion_size_start = base;
     if waves > 0 {
         world.invasion_size_start += waves * step;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::wld::{parse, to_bytes, sections::SectionData};
+
+    /// Writes a v329 file with `seed_text` and parses it, optionally after
+    /// stamping the header with an older version. v328 and v329 share the
+    /// flags shape (both carry `noSpidersSeed`, `LoadWorldFlags:2537`); the
+    /// only difference under test is `FixNoSpidersWorlds`'s `_versionNumber >
+    /// 328` gate (`WorldFile.cs:3344`).
+    fn parse_at_version(seed_text: &str, version: i32) -> World {
+        let mut world = World::new("Spider".into(), 8, 6);
+        world.set_seed_text(seed_text);
+        let mut buf = to_bytes(&world, &SectionData::default(), 1).expect("writes");
+        buf[0..4].copy_from_slice(&version.to_le_bytes());
+        parse(&buf).expect("the seeded file parses")
+    }
+
+    /// c3208 / a20-115: the v329 writer carries the `noSpidersSeed` byte
+    /// (`SaveWorldFlags:1446`) and the v329 reader round-trips it
+    /// (`LoadWorldFlags:2537`), while the `FixNoSpidersWorlds` migration only
+    /// runs on files older than 329 (`WorldFile.cs:3344` `if (_versionNumber
+    /// > 328) return;`).
+    #[test]
+    fn c3208_the_no_spiders_byte_round_trips_and_the_329_gate_skips_the_fix() {
+        let mut world = World::new("SpiderByte".into(), 8, 6);
+        world.no_spiders_seed = true;
+        let buf = to_bytes(&world, &SectionData::default(), 1).expect("writes");
+        assert_eq!(
+            crate::wld::SectionTable::open(&buf).expect("opens").version(),
+            329,
+            "SaveFileFormatHeader:1191 writes 329"
+        );
+        let back = parse(&buf).expect("the byte parses");
+        assert!(back.no_spiders_seed, "noSpidersSeed byte round-trips");
+
+        // A v329 file is never migrated: `_versionNumber > 328` returns at
+        // WorldFile.cs:3344 before ParseSecretSeedCodes runs.
+        let w = parse_at_version("arachnophobia", 329);
+        assert!(!w.no_spiders_seed, "v329 skips FixNoSpidersWorlds");
+        assert_eq!(w.seed_text, "arachnophobia", "v329 keeps the seed text");
+    }
+
+    /// c3208 / a20-111: on a pre-329 file `FixNoSpidersWorlds` resolves each
+    /// `|`-token through `WorldGen.SecretSeed.TryGet` (`WorldGen.cs:473-496`:
+    /// `Regex.Replace(ToLower(), "[^a-z0-9]+", "")` then
+    /// `Secrets.ToSecret` == `_code`). A single resolved `noSpiderCaves`
+    /// token (< 4 resolved seeds) latches `Main.noSpidersSeed = true`
+    /// (`WorldFile.cs:3353-3357`); the text is left untouched.
+    #[test]
+    fn c3208_fewer_than_four_resolved_seeds_latches_no_spiders() {
+        // "arachnophobia" is the noSpiderCaves plaintext (its BCrypt code is
+        // SPlOdka0fv8wUovao6u3VB7ZS+IbcPDu, WorldGen.cs:371). Non-secret
+        // tokens do not count: ParseSecretSeedCodes filters TryGet nulls
+        // (WorldFile.cs:3327-3329).
+        let w = parse_at_version("arachnophobia|12345|not a seed|also not", 328);
+        assert!(w.no_spiders_seed, "latch arm: Main.noSpidersSeed = true");
+        assert_eq!(
+            w.seed_text, "arachnophobia|12345|not a seed|also not",
+            "the latch arm does not call SetSeed"
+        );
+        assert_eq!(
+            w.seed,
+            crate::seeds::translate_seed(&w.seed_text) as u32 as u64,
+            "the load's TranslateSeed is unchanged"
+        );
+    }
+
+    /// c3208 / a20-111: with four resolved secret-seed tokens
+    /// (`list.Count >= 4`, `WorldFile.cs:3353-3361`) every token resolving to
+    /// `noSpiderCaves` is rewritten to "creepy crawlies" and
+    /// `WorldFileData.SetSeed(seedText)` re-derives `_seed` (`:383-387`);
+    /// the other tokens — including their original casing — are preserved.
+    #[test]
+    fn c3208_four_resolved_seeds_rewrite_the_no_spider_token() {
+        // "Arachnophobia" and "Pumpkin Season" normalise to the two verified
+        // plaintexts (`seeds.rs` golden vectors); `ParseSecretSeedCodes` keeps
+        // duplicates, so the list count is 4.
+        let text = "Arachnophobia|Pumpkin Season|pumpkinseason|ARACHNOPHOBIA";
+        let expected = "creepy crawlies|Pumpkin Season|pumpkinseason|creepy crawlies";
+        let w = parse_at_version(text, 328);
+        assert_eq!(w.seed_text, expected, "only the noSpiderCaves tokens are replaced");
+        assert_eq!(
+            w.seed,
+            crate::seeds::translate_seed(expected) as u32 as u64,
+            "SetSeed re-derives _seed = TranslateSeed(text)"
+        );
+        assert!(
+            !w.no_spiders_seed,
+            "the rewrite arm does not latch Main.noSpidersSeed"
+        );
+        // The same file at 329 is untouched by the migration.
+        let w329 = parse_at_version(text, 329);
+        assert_eq!(w329.seed_text, text, "v329 skips the migration");
+    }
+
+    /// c3208 / a20-111: the resolver must hash the normalised token, not
+    /// compare it to the registry id. The old id-comparison accepted a
+    /// literal "noSpiderCaves" token and rejected the real plaintext
+    /// "arachnophobia" — the opposite of `SecretSeed.TryGet`
+    /// (`WorldGen.cs:484-494`).
+    #[test]
+    fn c3208_the_literal_registry_id_is_not_a_secret_seed_plaintext() {
+        let w = parse_at_version("noSpiderCaves|pumpkinseason|bring a towel|x", 328);
+        assert!(
+            !w.no_spiders_seed,
+            "the id string does not hash to the registered code"
+        );
+        assert_eq!(
+            w.seed_text, "noSpiderCaves|pumpkinseason|bring a towel|x",
+            "no noSpiderCaves token resolved"
+        );
     }
 }

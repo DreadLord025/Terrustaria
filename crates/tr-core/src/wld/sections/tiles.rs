@@ -110,7 +110,7 @@ fn write_tile_record(w: &mut Writer, world: &World, x: i32, y: i32, tile: Tile, 
             buf[num3] = (tile.kind >> 8) as u8;
             num3 += 1;
         }
-        if frame_important(world, tile.kind) {
+        if frame_important(tile.kind) {
             buf[num3..num3 + 2].copy_from_slice(&tile.frame_x.to_le_bytes());
             num3 += 2;
             buf[num3..num3 + 2].copy_from_slice(&tile.frame_y.to_le_bytes());
@@ -223,7 +223,6 @@ fn write_tile_record(w: &mut Writer, world: &World, x: i32, y: i32, tile: Tile, 
         let next_extras = world.extras_at(next_idx);
         let next_wires = WireBits::at(world, x, next);
         if !encoded_same(
-            world,
             &tile,
             extras,
             &wires,
@@ -278,20 +277,12 @@ fn write_tile_record(w: &mut Writer, world: &World, x: i32, y: i32, tile: Tile, 
     run + 1
 }
 
-/// `Main.tileFrameImportant[tile.type]` — the world's own bitmap; a kind past
-/// the table's end is not important.
-fn frame_important(world: &World, kind: u16) -> bool {
-    // A world that never ran the framing pass (a test fixture) carries the
-    // empty `World::new` table; use the compiled one — the same fallback the
-    // `.trwld` header writes (`save.rs`) and the `.wld` header emits.
-    if world.frame_important.is_empty() {
-        return crate::tileobject::frame_important(kind);
-    }
-    world
-        .frame_important
-        .get(kind as usize)
-        .copied()
-        .unwrap_or(false)
+/// `Main.tileFrameImportant[tile.type]` (`SaveWorldTiles:1482`,
+/// `Tile.cs:171`): always the compiled static table — C# never consults a
+/// per-world bitmap when saving (`c3221` / `a20-128`). A kind past the
+/// table's end is not important.
+fn frame_important(kind: u16) -> bool {
+    crate::tileobject::frame_important(kind)
 }
 
 /// `TileID.Sets.AllowsSaveCompressionBatching[tile.type]` (`TileID.cs:155`):
@@ -306,7 +297,6 @@ fn allows_batching(kind: u16) -> bool {
 /// fullbright-wall) first and the `bTileHeader` (wall paint, liquid kind, the
 /// yellow wire) after it; the port reads the same fields from its own layout.
 fn encoded_same(
-    world: &World,
     a: &Tile,
     a_extras: u8,
     a_wires: &WireBits,
@@ -333,7 +323,7 @@ fn encoded_same(
         if a.kind != b.kind {
             return false;
         }
-        if frame_important(world, a.kind) && (a.frame_x != b.frame_x || a.frame_y != b.frame_y) {
+        if frame_important(a.kind) && (a.frame_x != b.frame_x || a.frame_y != b.frame_y) {
             return false;
         }
     }
@@ -364,4 +354,46 @@ fn encoded_same(
         return false; // fullbrightBlock
     }
     true
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// c3221 / a20-128: `SaveWorldTiles:1482` and `Tile.isTheSameAs:171`
+    /// index `Main.tileFrameImportant` (the compiled static table), never the
+    /// per-world mirror. A sparse generated world's table must not hide a
+    /// compiled-important kind.
+    #[test]
+    fn c3221_frame_important_is_the_compiled_table() {
+        let mut world = World::new("T".into(), 1, 1);
+        world.frame_important = vec![false; crate::tiledata::TILE_COUNT];
+        world.frame_important[2] = true; // mirror says yes; C# says no
+        world.frame_important[3] = false; // mirror says no; C# says yes
+        assert!(!frame_important(2), "Main.tileFrameImportant[2] is false");
+        assert!(frame_important(3), "Main.tileFrameImportant[3] is true (Main.cs:7920)");
+    }
+
+    /// c3221 / a20-128: `write_tile_record`'s frame payload follows the
+    /// compiled table even when the world's mirror is sparse (the generated
+    /// world case: `worldgen::pipeline::boot_statics`).
+    #[test]
+    fn c3221_write_tile_record_emits_frames_for_compiled_important_kinds() {
+        let mut world = World::new("T".into(), 1, 1);
+        world.frame_important = vec![false; crate::tiledata::TILE_COUNT];
+        world.frame_important[3] = false;
+        world.frame_important[2] = true;
+        let mut t = Tile {
+            kind: 3,
+            frame_x: 90,
+            frame_y: 18,
+            ..Default::default()
+        };
+        t.flags |= FLAG_ACTIVE;
+        world.tiles[0] = t;
+        let mut w = Writer::new();
+        write(&mut w, &world);
+        // One record: active header, kind 3, the two frame shorts (`:1482-1492`).
+        assert_eq!(w.into_inner(), vec![0x02, 3, 90, 0, 18, 0]);
+    }
 }
