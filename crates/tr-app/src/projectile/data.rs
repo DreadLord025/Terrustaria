@@ -2,7 +2,7 @@
 //! `Projectile.cs`), the kind-id constants (`ProjectileID.cs`), the yoyo
 //! `ProjectileID.Sets` tables (`ProjectileID.cs:425-427`), the flail
 //! parameter table (`Projectile.cs:43746-43831`), the summon-system
-//! constants (M4-PROJ-8) and `Main.projFrames` (`Main.cs:8434-8727`).
+//! constants (M4-PROJ-8) and `Main.projFrames` (`Main.cs:8729-9013`, 1.4.6.2).
 //! Extracted verbatim from `projectile.rs` (S1-G-1 entity half, split A);
 //! behaviour frozen — the rows, defaults and lookups are byte-identical.
 
@@ -1104,6 +1104,39 @@ pub const SPEAR_KINDS: [u16; 21] = [
     HALLOW_JOUSTING_LANCE,
     SLIME_SPEAR,
 ];
+/// The `DefaultToDrillOrChainsaw` family — the 26 kinds the helper covers
+/// (`Projectile.cs:10788-10798`, `melee = true` at `:10797`; call sites
+/// `:1424-1462`, `:1977-1981`, `:3045-3097`, `:3120-3131`, `:3385-3389`,
+/// `:4564-4568`, `:5019-5070`, `:5824-5828`). F150 (c1874).
+pub const DRILL_CHAINSAW_KINDS: [u16; 26] = [
+    CHAINSAW_COBALT,
+    CHAINSAW_MYTHRIL,
+    DRILL_COBALT,
+    DRILL_MYTHRIL,
+    CHAINSAW_ADAMANTITE,
+    DRILL_ADAMANTITE,
+    DRAX,
+    DRILL_PALLADIUM,
+    CHAINSAW_PALLADIUM,
+    DRILL_ORICHALCUM,
+    CHAINSAW_ORICHALCUM,
+    DRILL_TITANIUM,
+    CHAINSAW_TITANIUM,
+    DRILL_CHLOROPHYTE,
+    CHAINSAW_CHLOROPHYTE,
+    // `Projectile.cs:3385-3391` — the Chlorophyte Jackhammer (252).
+    252,
+    CHAINSAW_SAWTOOTH_SHARK,
+    CHAINSAW_VORTEX,
+    DRILL_VORTEX,
+    CHAINSAW_NEBULA,
+    DRILL_NEBULA,
+    CHAINSAW_SOLAR,
+    DRILL_SOLAR,
+    CHAINSAW_BUTCHERS,
+    DRILL_STARDUST,
+    CHAINSAW_STARDUST,
+];
 /// The spear family's sub-shots (S1-P-i06) — the projectiles `AI_019_Spears`
 /// spawns (`Projectile.cs:45891-45936`). They ride their OWN aiStyles, not 19:
 /// the Mushroom Spear's spore 131 (aiStyle 30, `:2198-2208`), the Chlorophyte
@@ -1133,20 +1166,31 @@ pub const SWORDFISH_BONE_3: u16 = 1109;
 /// alpha 255, penetrate -1, timeLeft 2. The legacy const name (cannon ammo)
 /// is the port's; the rename is deferred (a06-d091-2).
 pub const CANNON_BOMB: u16 = 178;
+/// The Portal Gun's 600 shot (600 = C# `ProjectileID.PortalGun`,
+/// `ProjectileID.cs:1652`; `Projectile.cs:6531-6542` — 14×14, aiStyle 75,
+/// friendly, `penetrate = -1`, `tileCollide = false`, `drawLayer = 8`,
+/// `usesOwnerLight`, `ignoreWater`). ROWED by F150 (c1856); the kind-first
+/// AI block (`Projectile.cs:67829-67868`: the `ai[0]++` countdown, the
+/// local-owner mouse aim and the 601 spawn at speed 3, Kill at `ai[0] >= 30`)
+/// is still unported in `projectile.rs` (`AI_075` dispatch — cross-file).
+pub const PORTAL_GUN: u16 = 600;
 /// The Portal Gun's bolt (601 = C# `ProjectileID.PortalGunBolt`,
-/// `ProjectileID.cs:1756`; `Projectile.cs:6502-6510` — aiStyle 1, 10×10,
+/// `ProjectileID.cs:1654`; `Projectile.cs:6543-6551` — aiStyle 1, 10×10,
 /// alpha 255, friendly, `extraUpdates = 30`, the STOCK penetrate 1).
-/// NAME DEVIATION (recorded, W4-d6 retire — the d18 finding): the constant
-/// was ported as "the explosive cannonball" citing `:6499-6512` under the
-/// M7-WIRE-2 cannon-ammo block; `:6499-6501` is the TAIL of the previous
-/// type arm, the true 601 block is `:6502-6510` and 601 is NOT cannon ammo.
+/// NAME DEVIATION retired by F150 (c1854): the constant was ported as
+/// "the explosive cannonball" under the M7-WIRE-2 cannon-ammo block;
+/// in 1.4.6.2 the 601 block is `:6543-6551` and 601 is NOT cannon ammo.
 /// The value 601, the aiStyle-1 slice-B arm (`projectile_ai001_b.rs`, the
 /// portal fade/frame machine `:54066-54120`) and the trailing-mode-0 row
-/// (`ProjectileID.cs:521` lists 601 → 0) are all correct for the bolt; the
-/// rename is deferred (the `POISON_DART`/645 precedent below). The
-/// teleport AI (`PortalHelper.TryPlacingPortal`, `Projectile.cs:18099`)
-/// stays unported — a recorded remainder.
-pub const CANNON_EXPLOSIVE: u16 = 601;
+/// (`ProjectileID.cs:521` lists 601 → 0) are all correct for the bolt.
+/// `CANNON_EXPLOSIVE` stays as the alias other modules still import
+/// (`wiring.rs` / `projectile.rs`); the teleport AI
+/// (`PortalHelper.TryPlacingPortal`, called at `Projectile.cs:18115`) stays
+/// unported — F150 PARTIAL remainder (cross-file: the
+/// `projectile_ai001_b.rs` HandleMovement hook + a PortalHelper port).
+pub const PORTAL_GUN_BOLT: u16 = 601;
+/// Back-compat alias for [`PORTAL_GUN_BOLT`] (pre-F150 name).
+pub const CANNON_EXPLOSIVE: u16 = PORTAL_GUN_BOLT;
 /// The bunny cannon's projectile (281, `Projectile.cs:3676-3687` — aiStyle 49,
 /// no ported AI; the constant anchors the `BunnyCannonCanFire` scan).
 pub const CANNON_BUNNY: u16 = 281;
@@ -4394,27 +4438,33 @@ pub fn proj_data(kind: u16) -> Option<ProjData> {
                 (false, -2, false, -1, 255, 1.0)),
             CANNON_BOMB => (10.0, 10.0, 1, -1, 2, 0, true, false, false,
                 (false, -2, false, -1, 255, 1.0)),
-            // PROJ-171 retire cross-note (d6-lane, NOT fixed here): 601 is
-            // C# `PortalGunBolt` (`ProjectileID.cs:1756`), aiStyle 1
-            // (`Projectile.cs:6506`) — NOT cannon ammo. This M7-WIRE-2 row
-            // (blame 85e1d416e) carries penetrate -1 / alpha 0 where the true
-            // C# 601 keeps stock penetrate 1 (`:774`) + alpha 255 (`:6507`).
-            // The damage gate refuses 601 faithfully (`:12448`); the teleport
-            // AI (`PortalHelper.TryPlacingPortal` `:18099`) is unported. The
-            // row-shape fix + teleport port are the d6 wiring lane's — see
-            // ANALYSIS "W4-d18 Damage_CanDealDamage" (the 601 finding).
-            // W4-d6 retire (the d18 `dd7b1b0a` finding, fixed here): 601 is
-            // C# `PortalGunBolt` (`ProjectileID.cs:1756`), aiStyle 1
-            // (`Projectile.cs:6506`) — NOT cannon ammo. The M7-WIRE-2 row
-            // (blame 85e1d416e) carried penetrate −1 / alpha 0 where the
-            // true C# 601 keeps the stock penetrate 1 (`:774`) + alpha 255
-            // (`:6507`); `friendly = true` (`:6508`) rides the spawn seam's
-            // owner argument like every aiStyle-1 row. The stock 3600
-            // `timeLeft` (`:787`) + `tileCollide` (`:775`) + extraUpdates 30
-            // (`:6509`) stay. The d18 damage gate refuses 601 faithfully
-            // (`:12448`); the teleport AI (`PortalHelper.TryPlacingPortal`
-            // `:18099`) is unported (the const doc's remainder).
-            CANNON_EXPLOSIVE => (
+            // F150 (c1856) — `Projectile.cs:6531-6542`
+            // PortalGun (600): 14x14, aiStyle 75, friendly, `penetrate = -1`,
+            // `tileCollide = false`, `ignoreWater` (the overlay below);
+            // `drawLayer = 8` / `usesOwnerLight = true` (`:6539-6540`) have
+            // no ProjData field (draw-side — the 460 precedent). The stock
+            // alpha 0 / timeLeft 3600 / extraUpdates 0 stand.
+            PORTAL_GUN => (
+                14.0,
+                14.0,
+                75,
+                -1,
+                TIME_LEFT_DEFAULT,
+                0,
+                false,
+                false,
+                false,
+                RESET_STATE,
+            ),
+            // W4-d6 retire / F150 (c1854) — `Projectile.cs:6543-6551`
+            // PortalGunBolt (601): 10x10, aiStyle 1 (`:6547`), `alpha = 255`
+            // (`:6548`), friendly, `extraUpdates = 30` (`:6550`); the stock
+            // penetrate 1 (`:774`) / timeLeft 3600 (`:787`) / tileCollide
+            // (`:775`) stand. NOT cannon ammo. The d18 damage gate refuses
+            // 601 faithfully (`:12448`); the teleport AI
+            // (`PortalHelper.TryPlacingPortal`, `:18115`) remains unported
+            // (F150 PARTIAL remainder — cross-file).
+            PORTAL_GUN_BOLT => (
                 10.0,
                 10.0,
                 1,
@@ -8381,6 +8431,9 @@ pub fn proj_data(kind: u16) -> Option<ProjData> {
             // W4-d10 — the Coin Portal sets `ignoreWater` (`:5887`); the
             // Ichor Splash too (`:5947`); the Medusa Head marker (`:6105`).
             || matches!(kind, COIN_PORTAL | ICHOR_SPLASH | MEDUSA_HEAD)
+            // F150 (c1856) — `Projectile.cs:6541`: the Portal Gun (600) sets
+            // `ignoreWater = true`.
+            || kind == PORTAL_GUN
             // S1-D-4: the Empress family's five arms all set `ignoreWater`
             // (`Projectile.cs:8365`/`:8378`/`:8414`/`:8725`/`:8768`).
             || matches!(
@@ -8699,6 +8752,11 @@ pub fn proj_data(kind: u16) -> Option<ProjData> {
             // (`Projectile.cs:6089` → `:10770`).
             || is_counterweight(kind)
             || FLAIL_KINDS.contains(&kind)
+            // F150 (c1874) — `DefaultToSpear` (`Projectile.cs:10776-10786`,
+            // `melee = true` at `:10785`) and `DefaultToDrillOrChainsaw`
+            // (`:10788-10798`, `melee = true` at `:10797`).
+            || SPEAR_KINDS.contains(&kind)
+            || DRILL_CHAINSAW_KINDS.contains(&kind)
             // W4-d17 — `DefaultToShortsword` sets melee (`Projectile.cs:10783`):
             // the rapier-stab family (802/842/938-945/1127) — the shared
             // helper's set (a06-d092-2).
@@ -8708,7 +8766,20 @@ pub fn proj_data(kind: u16) -> Option<ProjData> {
             || kind == FIRST_FRACTAL
             || matches!(
                 kind,
-                // The explicit melee rows: the boomerangs (6/52/113,
+                // F150 (c1874) — the explicit `melee = true` rows the census
+                // still omitted: the Starfury star (9, `:910`), the Thorn
+                // Chakram (33, `:1189`), the Light Disc (106, `:1974`), the
+                // Mushroom Spore (131, `:2237`), the Ice Sickle (263,
+                // `:3519`), the Bananarang (272, `:3620`), the Death Sickle
+                // (274, `:3643`), the Ornament Star shard/star (335/907,
+                // `:4319`/`:8676`), the North Pole snowflake/flake (343/344,
+                // `:4367`/`:4381`), the Laser Drill beam (445, `:5209`) and
+                // the Obsidian Swordfish bones (1107-1109, `:10392`).
+                STARFURY | 33 | LIGHT_DISC | MUSHROOM_SPORE | 263 | 272 | 274
+                    | ORNAMENT_STAR_SHARD | NORTH_POLE_SNOWFLAKE | NORTH_POLE_FLAKE
+                    | LASER_DRILL | ORNAMENT_STAR
+                    | SWORDFISH_BONE_1 | SWORDFISH_BONE_2 | SWORDFISH_BONE_3
+                    // The explicit melee rows: the boomerangs (6/52/113,
                 // `:871`/`:1352`/`:2019`), the sword beams (116/132/156/157/173,
                 // `:2052`/`:2214`/`:2439`/`:2452`/`:2596`), the Light's Bane
                 // slash (974, `:9245`), the Terrarian beam (604, `:6079`), the
@@ -8719,7 +8790,7 @@ pub fn proj_data(kind: u16) -> Option<ProjData> {
                 // S1-E-21h d75 part 6 — the 19 phaseblade/phaser kinds
                 // (`ProjectileID.cs:192`'s `IsAPhaseblade` set; the melee
                 // writes `:10013`/`:10029`/`:10054`).
-                ENCHANTED_BOOMERANG | WOODEN_BOOMERANG | ICE_BOOMERANG
+                | ENCHANTED_BOOMERANG | WOODEN_BOOMERANG | ICE_BOOMERANG
                     | SWORD_BEAM | TERRA_BEAM | LIGHT_BEAM | NIGHT_BEAM | ENCHANTED_BEAM
                     | LIGHTS_BANE | TERRARIAN_BEAM | MEOWMERE
                     | 1059..=1072 | 1074 | 1075 | 1076 | 1101 | 1102
@@ -8883,6 +8954,26 @@ pub fn proj_data(kind: u16) -> Option<ProjData> {
             // a07-thr-03-1 — the Ale (669) sets `ranged = true` and NO
             // `melee` (`Projectile.cs:7205-7215`, `:7212`).
                 | ALE
+                // F150 (c1875) — the ranged census completion: the 64 rowed
+                // kinds C# sets `ranged = true` on (arrows, bullets, coins,
+                // rockets, darts, grenades, javelins, fireworks): the arrows
+                // 4/5/41/103/120/172 (`:861`/`:875`/`:1275`/`:1943`/`:2131`/
+                // `:2621`), the bullets 89-92/104/207/225/242/278/279/282-287
+                // (`:1757-1794`/`:1957`/`:2994`/`:3141`/`:3284`/`:3680-3804`),
+                // the coins 158-161 (`:2501-2537`), the fireworks 167-170
+                // (`:2598`), the thrown 24/30/36/51/54/183/323/397/399-402/
+                // 474/477-480/507/517/598/862/863 (`:1092`/`:1157`/`:1222`/
+                // `:1372`/`:1403`/`:2738`/`:4203`/`:4822`/`:4844-4868`/
+                // `:5519`/`:5565-5596`/`:5813`/`:5915`/`:6517`/`:8332`), the
+                // launcher/tavern shots 267/302/312/357/442-444/661/710
+                // (`:3570`/`:3974`/`:4087`/`:4519`/`:5171-5195`/`:7159`/
+                // `:7572`), the Star Cannon star 955 (`:9076`), the Pew-matic
+                // 968 (`:9220`) and the Shimmer Arrow 1006 (`:9631`).
+                | 4 | 5 | 24 | 30 | 36 | 41 | 51 | 54
+                | 89..=92 | 103 | 104 | 120 | 158..=161 | 167..=170 | 172 | 183
+                | 207 | 225 | 242 | 267 | 278 | 279 | 282..=287 | 302 | 312
+                | 323 | 357 | 397 | 399..=402 | 442..=444 | 474 | 477..=480
+                | 507 | 517 | 598 | 661 | 710 | 862 | 863 | 955 | 968 | 1006
         ),
         magic: matches!(
             kind,
@@ -8985,6 +9076,21 @@ pub fn proj_data(kind: u16) -> Option<ProjData> {
                 // set NO class flag (`:3491-3502`/`:5037-5046`).
                 | BLOOD_RAIN | SHADOWBEAM_HOSTILE | INFERNO_HOSTILE_BOLT | INFERNO_HOSTILE_BLAST
                 | SHADOWBEAM | RAIN_FRIENDLY
+                // F150 (c1876) — the magic census completion: the 23 rowed
+                // kinds C# marks `magic = true`: the Aqua Scepter stream (22,
+                // `Projectile.cs:1065`), the harp notes (76-78, `:1610`),
+                // the Magic Dagger (93, `:1804`), the hostile Cursed Flame
+                // (96, `:1842`), the Destroyer laser / Eye fire (100/101,
+                // `:1914`/`:1925`), the Nettle Burst chain (150-152, `:2443`),
+                // the Golem eye beam / Heat Ray (259/260, `:3472`/`:3481`),
+                // the Poison Fang (265, `:3544`), the friendly Golden Shower
+                // (280, `:3708`), the hostile Lost Soul (293, `:3867`), the
+                // Bat Scepter's bats (316, `:4131`), the friendly pine
+                // needle / Blizzard (336/337, `:4327`/`:4337`), the Charged
+                // Blaster trio (459-461, `:5335`/`:5351`/`:5360`) and the
+                // Sparkle Guitar note (856, `:8263`).
+                | 22 | 76..=78 | 93 | 96 | 100 | 101 | 150..=152 | 259 | 260
+                | 265 | 280 | 293 | 316 | 336 | 337 | 459..=461 | 856
         ),
         // `appliesImmunityTimeOnSingleHits` (`:717` reset false): the
         // ported setters are the 1134 crystal shard (`:10643`), the
@@ -9398,16 +9504,17 @@ pub const MINION_TARGETING_FEATURE: &[u16] = &[
 ];
 
 /// `Main.projFrames` (`Main.cs:1223` — the array `Initialize_TileAndNPCData1`
-/// fills with 1 for every id at `Main.cs:8441-8443` and overrides per kind at
-/// `:8444+`): the vertical frame count the draw slices `Projectile_<id>.xnb`
-/// by. The slice carries the animated followup kinds, the Nebula Blaze pair
-/// and the gem bolt's trail count; the 1.4.5.8 overrides outside the ported
-/// rows (72/86/87/102/111/112/127/175/…, `Main.cs:8444-8722`) default here —
-/// every id the slice omits reads 1, as the source's init sets.
+/// fills with 1 for every id at `Main.cs:8725-8728` and overrides per kind at
+/// `:8729-9013` in 1.4.6.2): the vertical frame count the draw slices
+/// `Projectile_<id>.xnb` by. The table carries the COMPLETE C# override set
+/// (284 ids; F150 c1878 closed the 112 omissions — 191-194, 313, 951, 1022,
+/// 1093/1112, 1118, …), so every id C# omits reads the init 1 as the source
+/// does.
 pub(crate) const fn proj_frames(kind: u16) -> u32 {
-    // The C#'s `Main.projFrames` table (`Main.cs:8434-8727`, defaulted to 1 by
-    // the loop at `:8439-8442`) — the whole row set the atlas packs, so the
-    // frame slicing covers every animated sheet, not only this task's kinds.
+    // The C#'s `Main.projFrames` table (`Main.cs:8729-9013`, defaulted to 1
+    // by the loop at `:8725-8728`) — the whole row set the atlas packs, so
+    // the frame slicing covers every animated sheet, not only this task's
+    // kinds.
     match kind {
         34 => 6,
         102 => 2,
@@ -9838,6 +9945,40 @@ pub(crate) const fn proj_frames(kind: u16) -> u32 {
         // W4-d80 — the RC car's 7-frame drive/fly sheet (`Main.cs:8725`) —
         // the aiStyle-205 frame machines wrap at 4 (ground) / 7 (fly).
         REMOTE_CONTROL_CAR => 7,
+        // F150 (c1878) — the remaining 112 `Main.projFrames` overrides
+        // (`Main.cs:8729-9013`, 1.4.6.2) the table omitted: the minion/pet
+        // rows (111/112/127/191-194/208-210/236/266-276/313/314/317/319/
+        // 321/324/334/353/373/375/377/387-398/407/423/467/468/492/499/533/
+        // 566/585/593/595/613/615/682/691-703/712/714/731/735/765/773/779/
+        // 783/816/821/825/854/858-860/862/863/866/875/881-901/920/929/934/
+        // 951/956-966/994/998/1003/1004/1022/1025/1027/1088/1093/1095/1096/
+        // 1112/1118). Values verbatim from the C# assignments.
+        961 | 964 | 965 => 1,
+        275 | 276 | 307 | 408 | 1088 => 2,
+        221 | 270 | 321 | 373 | 387 | 388 | 459 | 920 | 962 | 966 => 3,
+        181 | 189 | 252 | 423 | 467 | 468 | 566 | 585 | 593 | 613 | 682
+        | 731 | 773 | 779 | 783 | 862 | 863 | 866 | 1025 => 4,
+        208 | 1027 => 5,
+        112 | 407 | 439 => 6,
+        269 | 615 | 714 => 7,
+        111 | 268 | 317 | 375 | 492 | 712 => 8,
+        377 => 9,
+        200 | 308 | 324 | 765 | 998 => 10,
+        319 | 334 | 390..=392 | 398 | 875 | 897 | 956 => 11,
+        209 | 210 | 313 | 499 | 881 | 890 | 934 | 951 | 959 | 1095 | 1096 => 12,
+        236 | 314 | 963 => 13,
+        353 | 858 | 860 | 884 | 899 | 900 => 14,
+        891 | 1004 => 15,
+        127 | 994 | 1003 | 1022 => 16,
+        816 | 958 => 17,
+        191..=194 => 18,
+        854 => 19,
+        960 | 1118 => 20,
+        533 => 21,
+        821 => 23,
+        859 => 24,
+        825 => 26,
+        595 | 735 | 1093 | 1112 => 28,
         _ => 1,
     }
 }
@@ -10409,22 +10550,26 @@ mod tests {
     #[test]
     fn w4_d6_retire_the_601_row_is_the_portal_bolt_not_cannon_ammo() {
         // The d18 finding (dd7b1b0a, the PROJ-171 retire phase-3 census) fixed
-        // here: 601 = `ProjectileID.PortalGunBolt` (`ProjectileID.cs:1756`).
-        // The C# block `Projectile.cs:6502-6510`: 10x10, aiStyle 1, alpha
+        // here: 601 = `ProjectileID.PortalGunBolt` (`ProjectileID.cs:1654`).
+        // F150 (c1854) renamed the const to `PORTAL_GUN_BOLT` (the alias
+        // `CANNON_EXPLOSIVE` stays for the other modules). The C# block in
+        // 1.4.6.2 is `Projectile.cs:6543-6551`: 10x10, aiStyle 1, alpha
         // 255, friendly, extraUpdates 30 — penetrate stays the stock 1
         // (`:774`), timeLeft the stock 3600 (`:787`), tileCollide the stock
         // true (`:775`). The old M7-WIRE-2 row carried -1/alpha 0 under the
         // 178-cannonball comment; the 178 row is untouched.
-        let bolt = proj_data(CANNON_EXPLOSIVE).expect("the 601 row");
-        assert_eq!(CANNON_EXPLOSIVE, 601);
-        assert_eq!((bolt.w, bolt.h), (10.0, 10.0), ":6504-6505");
-        assert_eq!(bolt.ai_style, 1, ":6506");
-        assert_eq!(bolt.alpha, 255, ":6507");
+        let bolt = proj_data(PORTAL_GUN_BOLT).expect("the 601 row");
+        assert_eq!(PORTAL_GUN_BOLT, 601);
+        assert_eq!(CANNON_EXPLOSIVE, PORTAL_GUN_BOLT, "the back-compat alias");
+        assert_eq!((bolt.w, bolt.h), (10.0, 10.0), ":6545-6546");
+        assert_eq!(bolt.ai_style, 1, ":6547");
+        assert_eq!(bolt.alpha, 255, ":6548");
         assert_eq!(bolt.penetrate, 1, "the stock :774 — NOT the 178's -1");
-        assert_eq!(bolt.extra_updates, 30, ":6509");
+        assert_eq!(bolt.extra_updates, 30, ":6550");
         assert_eq!(bolt.time_left, TIME_LEFT_DEFAULT, "the stock :787");
         assert!(bolt.tile_collide, "the stock :775");
         assert!(!bolt.arrow && !bolt.trap);
+        assert!(!bolt.ignore_water, ":6543-6551 sets no ignoreWater");
         let bomb = proj_data(CANNON_BOMB).expect("the 178 row");
         assert_eq!(bomb.penetrate, -1, ":2681");
         assert_eq!(bomb.time_left, 2, ":2682");
@@ -10432,7 +10577,7 @@ mod tests {
         // The aiStyle-1 slice-B fade consumes the 255 spawn: 255 - 17*15 = 0
         // clamps on tick 18 (`:54096-54100`); the trailing-mode row keeps 0
         // (`ProjectileID.cs:521` lists 601 -> 0).
-        assert_eq!(crate::projectile::trailing_mode(CANNON_EXPLOSIVE), 0);
+        assert_eq!(crate::projectile::trailing_mode(PORTAL_GUN_BOLT), 0);
     }
 
     #[test]
@@ -10950,5 +11095,149 @@ mod tests {
         // (the pool's spawn default true); the hostile half is the
         // `spawn_hostile` flip, not a ProjData field (the FLAMES_TRAP shape).
         assert!(!storm.melee && !storm.ranged && !storm.magic, "no class flag");
+    }
+
+    /// F150 (c1854/c1856) — the Portal Gun pair: 600 `ProjectileID.PortalGun`
+    /// (`ProjectileID.cs:1652`, row `Projectile.cs:6531-6542`) is rowed with
+    /// the C# `SetDefaults` slice; 601 `PortalGunBolt` (`ProjectileID.cs:1654`,
+    /// `Projectile.cs:6543-6551`) keeps its canonical const name with
+    /// `CANNON_EXPLOSIVE` as the back-compat alias. The 600 AI block
+    /// (`Projectile.cs:67829-67868`) and the 601 teleport AI
+    /// (`PortalHelper.TryPlacingPortal`, `:18115`) stay cross-file remains.
+    #[test]
+    fn f150_the_portal_gun_600_row_and_601_const_rename() {
+        assert_eq!(PORTAL_GUN, 600);
+        assert_eq!(PORTAL_GUN_BOLT, 601);
+        assert_eq!(CANNON_EXPLOSIVE, PORTAL_GUN_BOLT, "back-compat alias");
+        let d = proj_data(PORTAL_GUN).expect("the 600 row");
+        assert_eq!((d.w, d.h), (14.0, 14.0), ":6533-6534");
+        assert_eq!(d.ai_style, 75, ":6535");
+        assert_eq!(d.penetrate, -1, ":6537");
+        assert!(!d.tile_collide, ":6538");
+        assert!(d.ignore_water, ":6541");
+        assert_eq!(d.alpha, 0, "the stock :779 — the arm writes no alpha");
+        assert_eq!(d.time_left, TIME_LEFT_DEFAULT, "the stock :787");
+        assert_eq!(d.extra_updates, 0, "no extraUpdates write");
+        assert_eq!(d.scale, 1.0, "the stock :785");
+        assert!(!d.arrow && !d.trap, "the arm sets neither");
+        assert!(!d.net_important, "the arm sets no netImportant");
+        assert!(!d.uses_local_immunity && !d.uses_id_static_immunity, "stock immunity");
+        assert!(!d.melee && !d.ranged && !d.magic, "no class flag");
+        assert!(spawnable_kinds().contains(&PORTAL_GUN), "600 now spawns/packs");
+        assert_eq!(proj_frames(PORTAL_GUN), 1, "no Main.projFrames[600] override");
+    }
+
+    /// F150 (c1874/c1875/c1876) — the damage-class flag census completion:
+    /// the 62 melee, 64 ranged and 23 magic rowed kinds C# sets the flag on
+    /// (the `DefaultTo*` helpers + the explicit `SetDefaults` writes cited
+    /// at the `melee`/`ranged`/`magic` matches in [`proj_data`]).
+    #[test]
+    fn f150_the_class_flag_census_completion_matches_the_csharp() {
+        let d = |k: u16| proj_data(k).unwrap_or_else(|| panic!("kind {k} rowed"));
+        // DefaultToSpear (`:10785`) + DefaultToDrillOrChainsaw (`:10797`).
+        assert_eq!(SPEAR_KINDS.len(), 21);
+        for k in SPEAR_KINDS {
+            assert!(d(k).melee, "spear kind {k}");
+        }
+        assert_eq!(DRILL_CHAINSAW_KINDS.len(), 26);
+        for k in DRILL_CHAINSAW_KINDS {
+            assert!(d(k).melee, "drill/chainsaw kind {k}");
+        }
+        const MELEE: [u16; 62] = [
+            9, 33, 46, 47, 49, 57, 58, 59, 60, 61, 62, 64, 66, 97, 105, 106, 107, 130, 131, 153,
+            212, 213, 214, 215, 216, 217, 218, 219, 220, 222, 223, 224, 252, 263, 272, 274, 335,
+            342, 343, 344, 367, 368, 369, 427, 428, 429, 430, 431, 432, 445, 509, 609, 610, 730,
+            877, 878, 879, 907, 1103, 1107, 1108, 1109,
+        ];
+        for k in MELEE {
+            assert!(d(k).melee, "melee kind {k}");
+        }
+        const RANGED: [u16; 64] = [
+            4, 5, 24, 30, 36, 41, 51, 54, 89, 90, 91, 92, 103, 104, 120, 158, 159, 160, 161, 167,
+            168, 169, 170, 172, 183, 207, 225, 242, 267, 278, 279, 282, 283, 284, 285, 286, 287,
+            302, 312, 323, 357, 397, 399, 400, 401, 402, 442, 443, 444, 474, 477, 478, 479, 480,
+            507, 517, 598, 661, 710, 862, 863, 955, 968, 1006,
+        ];
+        for k in RANGED {
+            assert!(d(k).ranged, "ranged kind {k}");
+        }
+        const MAGIC: [u16; 23] = [
+            22, 76, 77, 78, 93, 96, 100, 101, 150, 151, 152, 259, 260, 265, 280, 293, 316, 336,
+            337, 459, 460, 461, 856,
+        ];
+        for k in MAGIC {
+            assert!(d(k).magic, "magic kind {k}");
+        }
+        // The three id sets are disjoint (one class flag per listed kind).
+        for k in MELEE {
+            assert!(!RANGED.contains(&k) && !MAGIC.contains(&k), "kind {k} overlap");
+        }
+        for k in RANGED {
+            assert!(!MAGIC.contains(&k), "kind {k} overlap");
+        }
+    }
+
+    /// F150 (c1878) — the complete `Main.projFrames` table
+    /// (`Main.cs:8729-9013`, 1.4.6.2): 284 unique ids. Every override matches;
+    /// every other id in 0..=1200 reads the init-loop 1 (`Main.cs:8725-8728`).
+    #[test]
+    fn f150_proj_frames_matches_the_full_csharp_table() {
+        const C_SHARP_PROJ_FRAMES: &[(u16, u32)] = &[
+            (34, 6), (72, 4), (86, 4), (87, 4), (102, 2), (111, 8), (112, 6), (127, 16),
+            (175, 2), (181, 4), (189, 4), (190, 4), (191, 18), (192, 18), (193, 18), (194, 18),
+            (198, 4), (199, 8), (200, 10), (206, 5), (208, 5), (209, 12), (210, 12), (211, 10),
+            (221, 3), (228, 5), (229, 4), (236, 13), (237, 4), (238, 6), (243, 4), (244, 6),
+            (249, 5), (252, 4), (254, 5), (266, 12), (268, 8), (269, 7), (270, 3), (275, 2),
+            (276, 2), (307, 2), (308, 10), (313, 12), (314, 13), (316, 4), (317, 8), (319, 11),
+            (321, 3), (324, 10), (334, 11), (335, 4), (337, 5), (344, 3), (346, 2), (347, 2),
+            (349, 5), (351, 2), (353, 14), (373, 3), (375, 8), (377, 9), (379, 4), (380, 4),
+            (384, 6), (385, 3), (386, 6), (387, 3), (388, 3), (390, 11), (391, 11), (392, 11),
+            (393, 15), (394, 15), (395, 15), (398, 11), (407, 6), (408, 2), (409, 3), (423, 4),
+            (435, 4), (436, 4), (439, 6), (443, 4), (447, 4), (448, 3), (450, 5), (454, 2),
+            (456, 4), (459, 3), (462, 5), (465, 4), (467, 4), (468, 4), (485, 5), (492, 8),
+            (499, 12), (500, 4), (509, 2), (518, 4), (519, 4), (525, 5), (533, 21), (535, 12),
+            (539, 4), (565, 4), (566, 4), (574, 2), (575, 4), (585, 4), (593, 4), (595, 28),
+            (596, 4), (601, 2), (602, 4), (612, 5), (613, 4), (614, 4), (615, 7), (623, 19),
+            (633, 5), (634, 4), (635, 4), (643, 8), (645, 7), (650, 4), (652, 6), (659, 4),
+            (663, 7), (665, 9), (667, 9), (677, 6), (678, 6), (679, 6), (682, 4), (688, 6),
+            (689, 6), (690, 8), (691, 4), (692, 4), (693, 4), (694, 4), (695, 4), (696, 5),
+            (700, 4), (701, 3), (702, 4), (703, 8), (706, 8), (709, 3), (712, 8), (714, 7),
+            (731, 4), (732, 4), (734, 8), (735, 28), (736, 3), (737, 3), (738, 3), (755, 5),
+            (758, 24), (759, 5), (765, 10), (766, 4), (767, 4), (768, 4), (769, 4), (770, 4),
+            (773, 4), (774, 8), (779, 4), (783, 4), (815, 10), (816, 17), (817, 18), (820, 4),
+            (821, 23), (824, 4), (825, 26), (826, 3), (828, 2), (829, 2), (831, 6), (833, 10),
+            (834, 12), (835, 12), (836, 4), (837, 3), (839, 4), (840, 4), (851, 4), (853, 4),
+            (854, 19), (855, 4), (858, 14), (859, 24), (860, 14), (861, 4), (862, 4), (863, 4),
+            (864, 2), (866, 4), (870, 4), (875, 11), (880, 8), (881, 12), (882, 20), (883, 3),
+            (884, 14), (885, 10), (886, 8), (887, 3), (888, 36), (889, 11), (890, 12), (891, 15),
+            (892, 6), (893, 4), (894, 8), (895, 6), (896, 16), (897, 11), (898, 16), (899, 14),
+            (900, 14), (901, 12), (908, 12), (909, 6), (916, 6), (920, 3), (929, 8), (934, 12),
+            (951, 12), (953, 5), (956, 11), (957, 12), (958, 17), (959, 12), (960, 20),
+            (961, 1), (962, 3), (963, 13), (964, 1), (965, 1), (966, 3), (967, 8), (968, 24),
+            (969, 8), (970, 6), (978, 5), (994, 16), (995, 20), (998, 10), (1003, 16),
+            (1004, 15), (1014, 11), (1022, 16), (1024, 8), (1025, 4), (1026, 4), (1027, 5),
+            (1036, 4), (1038, 8), (1046, 12), (1050, 16), (1055, 10), (1078, 3), (1088, 2),
+            (1092, 54), (1093, 28), (1095, 12), (1096, 12), (1098, 11), (1105, 7), (1110, 4),
+            (1112, 28), (1115, 3), (1116, 8), (1118, 20), (1119, 9), (1123, 11), (1124, 2),
+            (1128, 5), (1130, 6),
+        ];
+        assert_eq!(C_SHARP_PROJ_FRAMES.len(), 284, "unique Main.projFrames overrides");
+        for w in C_SHARP_PROJ_FRAMES.windows(2) {
+            assert!(w[0].0 < w[1].0, "sorted and unique: {:?}", w);
+        }
+        for k in 0..=1200u16 {
+            let expected = C_SHARP_PROJ_FRAMES
+                .iter()
+                .find(|&&(id, _)| id == k)
+                .map_or(1, |&(_, n)| n);
+            assert_eq!(proj_frames(k), expected, "kind {k}");
+        }
+        // The named omissions the audit listed.
+        for (k, n) in [
+            (191, 18), (192, 18), (193, 18), (194, 18), (313, 12), (951, 12),
+            (1022, 16), (1093, 28), (1112, 28), (1118, 20),
+        ] {
+            assert_eq!(proj_frames(k), n, "kind {k}");
+        }
     }
 }
