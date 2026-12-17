@@ -21,12 +21,11 @@ use sections::SectionData;
 pub mod sections;
 
 const FILE_METADATA_SIZE: usize = 20;
-/// `SaveFileFormatHeader:1189-1193`: the version the target release writes.
-/// 1.4.5.8 stamps 326 (verbatim C# fixtures:
-/// `tools/WldFixtureHarness/Generated/WorldFileSave.cs:47,84`); the restored
-/// 1.4.6.2 tree writes 329 (`:1191`) — reference skew, not a port defect
-/// (a15-wld02-1 / a15-wld05-2).
-const FORMAT_VERSION: i32 = 326;
+/// `SaveFileFormatHeader:1191` / `SaveHeaderPointers:1228`: the version the
+/// target release (1.4.6.2) writes. `WorldFile.cs:721` (`num2 > 329`),
+/// `GetAllMetadata:198` (`num > 329`) and `ValidateWorld:3048` accept up to
+/// 329 inclusive; 1.4.5.8's 326 is obsolete (c3180 / a20-082).
+const FORMAT_VERSION: i32 = 329;
 /// `SaveWorld_Version2:1152`: eleven section end-offsets.
 const SECTION_COUNT: usize = 11;
 /// Offset of the pointer table inside the prologue: 4 (version) + 20
@@ -185,12 +184,11 @@ impl<'a> SectionTable<'a> {
         if version < 88 {
             bail!("unsupported world format {version} (expected >= 88)");
         }
-        // W4-f45 final census: the C# rejects a later-version file outright
-        // (`WorldFile.cs:721` `num2 > 329` in the restored 1.4.6.2 tree; the
-        // 1.4.5.8 target this port tracks writes and gates at 326 —
-        // `StatusID.LaterVersion`, the same guard `GetAllMetadata:197` runs);
-        // the port used to walk a v327+ file as if it were v326 and mis-parse
-        // its unknown tail.
+        // `WorldFile.cs:721`: a later-version file is rejected outright
+        // (`num2 > 329` -> `StatusID.LaterVersion`; `GetAllMetadata:198` and
+        // `ValidateWorld:3048` carry the same 329 ceiling). `FORMAT_VERSION`
+        // is 329 (1.4.6.2's `SaveFileFormatHeader:1191`), so v327..329 load
+        // and v330+ is refused instead of being walked with a shifted tail.
         if version > FORMAT_VERSION {
             bail!("world format {version} is from a later version (max {FORMAT_VERSION})");
         }
@@ -1364,7 +1362,10 @@ impl<'a> Reader<'a> {
 mod tests {
     use super::*;
 
-    /// Format version the target release writes (`SaveFileFormatHeader:1191`).
+    /// Fixture version: the synthetic files model the 1.4.5.8-era v326 shape
+    /// (the C# golden fixtures in `tools/WldFixtureHarness/Program.cs` stamp
+    /// 326). The port's writer stamps `FORMAT_VERSION` = 329
+    /// (`SaveFileFormatHeader:1191`).
     const VER: i32 = 326;
 
     /// A `.NET`-style string: 7-bit length prefix + UTF-8 payload.
@@ -1625,6 +1626,9 @@ mod tests {
         }
         if version >= 323 {
             z(&mut b, 2); // moreLightningSeed, noLightningSeed
+        }
+        if version >= 328 {
+            z(&mut b, 1); // noSpidersSeed (`LoadWorldFlags:2537`, `:3344`)
         }
         // W4-f45 final census: the legacy u32 only 299..312 read
         // (`LoadWorldFlags:2540-2543`, the reader's `(299..313)` skip). The
@@ -2089,15 +2093,18 @@ mod tests {
         let world = World::new("SaveFixture".into(), 8, 6);
         let buf = to_bytes(&world, &SectionData::default(), 1).expect("framing writes");
 
-        // Hand-computed from the C# table (all-default world, seed text "0"):
-        // 70-byte prologue + 97 (u16 754 + the 95-byte importance bitmap) +
-        // 66 (world head: name 12 + seed 2 + generator 8 + GUID 16 + world id 4
-        // + bounds 16 + maxTilesY 4 + maxTilesX 4) + 2200 (the flags block) +
-        // 16 tiles (8 columns x one air record [0x40, 5]) + 35 (the eight stub
-        // sections: 2+2+6+4+4+4+12+1) + footer (1 + 12 + 4).
-        assert_eq!(buf.len(), 2501);
-        // Prologue: i32 326, 20-byte metadata, i16 11, 11 x i32.
-        assert_eq!(&buf[0..4], &326i32.to_le_bytes());
+        // Hand-computed from the C# 1.4.6.2 table (all-default world, seed
+        // text "0"): 70-byte prologue + 97 (u16 754 + the 95-byte importance
+        // bitmap) + 66 (world head: name 12 + seed 2 + generator 8 + GUID 16
+        // + world id 4 + bounds 16 + maxTilesY 4 + maxTilesX 4) + 2201 (the
+        // flags block, including the 1.4.6 `noSpidersSeed` byte at
+        // `SaveWorldFlags:1446`) + 16 tiles (8 columns x one air record
+        // [0x40, 5]) + 35 (the eight stub sections: 2+2+6+4+4+4+12+1) +
+        // footer (1 + 12 + 4).
+        assert_eq!(buf.len(), 2502);
+        // Prologue: i32 329 (`SaveFileFormatHeader:1191`), 20-byte metadata,
+        // i16 11, 11 x i32.
+        assert_eq!(&buf[0..4], &329i32.to_le_bytes());
         assert_eq!(
             &buf[4..12],
             &(27981915666277746u64 | (2u64 << 56)).to_le_bytes(),
@@ -2107,10 +2114,10 @@ mod tests {
         assert_eq!(&buf[16..24], &[0u8; 8], "favorite bit clear");
         assert_eq!(&buf[24..26], &11i16.to_le_bytes(), "section count");
         // Pointers are the section END offsets: the bitmap ends at 167, the
-        // header+flags at 2433, the tiles at 2449 (each tile record is
+        // header+flags at 2434, the tiles at 2450 (each tile record is
         // [0x40, 5] — air, RLE 1-byte run of 5), then the eight stubs.
         let want: [i32; 11] = [
-            167, 2433, 2449, 2451, 2453, 2459, 2463, 2467, 2471, 2483, 2484,
+            167, 2434, 2450, 2452, 2454, 2460, 2464, 2468, 2472, 2484, 2485,
         ];
         for (i, p) in want.iter().enumerate() {
             let at = 26 + 4 * i;
@@ -2148,9 +2155,9 @@ mod tests {
         assert_eq!(&buf[246..254], &[0u8; 8], "CreationTime");
         assert_eq!(&buf[254..262], &[0u8; 8], "LastPlayed");
         // The tile section: one [0x40, 5] record per column (b with the 1-byte
-        // RLE bit, run 5). `pointers[1] = 2433` is the section's end, and the
-        // header it ends is 66 + 2200 bytes, so the tiles start at 167 + that.
-        let tiles_at = 2433;
+        // RLE bit, run 5). `pointers[1] = 2434` is the section's end, and the
+        // header it ends is 66 + 2201 bytes, so the tiles start at 167 + that.
+        let tiles_at = 2434;
         for col in 0..8 {
             assert_eq!(
                 &buf[tiles_at + 2 * col..tiles_at + 2 * col + 2],
@@ -2159,19 +2166,19 @@ mod tests {
             );
         }
         // The empty section encodings themselves.
-        assert_eq!(&buf[2449..2451], &[0, 0], "chests count");
-        assert_eq!(&buf[2451..2453], &[0, 0], "signs count");
-        assert_eq!(&buf[2453..2457], &0i32.to_le_bytes(), "shimmered count");
-        assert_eq!(&buf[2457..2458], &[0], "town terminator");
-        assert_eq!(&buf[2458..2459], &[0], "tower terminator");
-        assert_eq!(&buf[2459..2471], &[0u8; 12], "te + plates + rooms counts");
-        assert_eq!(&buf[2471..2483], &[0u8; 12], "bestiary 3 counts");
-        assert_eq!(&buf[2483..2484], &[0], "creative terminator");
+        assert_eq!(&buf[2450..2452], &[0, 0], "chests count");
+        assert_eq!(&buf[2452..2454], &[0, 0], "signs count");
+        assert_eq!(&buf[2454..2458], &0i32.to_le_bytes(), "shimmered count");
+        assert_eq!(&buf[2458..2459], &[0], "town terminator");
+        assert_eq!(&buf[2459..2460], &[0], "tower terminator");
+        assert_eq!(&buf[2460..2472], &[0u8; 12], "te + plates + rooms counts");
+        assert_eq!(&buf[2472..2484], &[0u8; 12], "bestiary 3 counts");
+        assert_eq!(&buf[2484..2485], &[0], "creative terminator");
         // The footer triple `(true, worldName, worldId)`.
-        assert_eq!(&buf[2484..2485], &[1]);
-        assert_eq!(buf[2485], 11, "name length prefix");
-        assert_eq!(&buf[2486..2497], b"SaveFixture");
-        assert_eq!(&buf[2497..2501], &0i32.to_le_bytes());
+        assert_eq!(&buf[2485..2486], &[1]);
+        assert_eq!(buf[2486], 11, "name length prefix");
+        assert_eq!(&buf[2487..2498], b"SaveFixture");
+        assert_eq!(&buf[2498..2502], &0i32.to_le_bytes());
     }
 
     #[test]
@@ -2367,15 +2374,18 @@ mod tests {
     #[test]
     fn test_DW_2_1_the_file_format_header_bytes_are_hand_computed() {
         let mut world = World::new("H".into(), 8, 6);
+        // The world mirror is deliberately sparse/contradictory: the writer
+        // must ignore it and emit the compiled `Main.tileFrameImportant`
+        // (`SaveFileFormatHeader:1201-1206`; c3210).
         world.frame_important = vec![false; crate::tiledata::TILE_COUNT];
         for kind in [2usize, 5, 753] {
             world.frame_important[kind] = true;
         }
         let buf = to_bytes(&world, &SectionData::default(), 1).expect("writes");
 
-        // `SaveFileFormatHeader:1189-1193`: i32 326, the 20-byte metadata,
+        // `SaveFileFormatHeader:1189-1193`: i32 329, the 20-byte metadata,
         // `i16 11` and the 44 pointer placeholder bytes — 70 bytes of prologue.
-        assert_eq!(&buf[0..4], &VER.to_le_bytes());
+        assert_eq!(&buf[0..4], &FORMAT_VERSION.to_le_bytes());
         assert_eq!(
             &buf[4..12],
             &(27981915666277746u64 | (2u64 << 56)).to_le_bytes(),
@@ -2383,27 +2393,23 @@ mod tests {
         );
         assert_eq!(&buf[24..26], &11i16.to_le_bytes(), "section count");
         // `SaveFileFormatHeader:1181-1204`: `TileID.Count` = 754 and the
-        // 95-byte bitmap — LSB-first, one bit per kind.
+        // 95-byte compiled bitmap — LSB-first, one bit per kind.
         assert_eq!(&buf[70..72], &754u16.to_le_bytes());
         let bitmap = &buf[72..167];
         assert_eq!(bitmap.len(), 95, "ceil(754 / 8)");
-        assert_eq!(bitmap[0], (1 << 2) | (1 << 5), "kinds 2 and 5");
-        // Kind 753 lands in byte 94, bit 1 — the partial trailing byte the `% 8
-        // == 0` suppression only skips for an evenly-dividing count.
-        assert_eq!(bitmap[94], 1 << (753 % 8));
-        for (i, byte) in bitmap.iter().enumerate() {
-            if i != 0 && i != 94 {
-                assert_eq!(*byte, 0, "bitmap byte {i}");
-            }
-        }
+        assert_eq!(
+            bitmap,
+            &CSHARP_IMPORTANCE_BITMAP,
+            "the compiled Main.tileFrameImportant, not the world mirror"
+        );
         // The header section is exactly the bitmap: pointer 0 is its end.
         let ptr0 = i32::from_le_bytes(buf[26..30].try_into().unwrap());
         assert_eq!(ptr0 as usize, 167);
         // The reader recovers the same table.
         let table = SectionTable::open(&buf).expect("opens");
         assert_eq!(table.importance.len(), 754);
-        assert!(table.importance[2] && table.importance[5] && table.importance[753]);
-        assert!(!table.importance[0] && !table.importance[6]);
+        assert!(table.importance[3] && table.importance[5] && table.importance[753]);
+        assert!(!table.importance[0] && !table.importance[2] && !table.importance[6]);
     }
 
     #[test]
@@ -2418,6 +2424,28 @@ mod tests {
             &buf[72..167],
             &CSHARP_IMPORTANCE_BITMAP,
             "the compiled table matches the C# literal"
+        );
+    }
+
+    /// c3210 / a20-117: a generated world's `worldgen::pipeline::boot_statics`
+    /// fills `frame_important` with a sparse subset (~80 kinds), not the
+    /// compiled `Main.tileFrameImportant`. `SaveFileFormatHeader:1201-1206`
+    /// still writes the compiled table, so the saved bitmap is byte-identical
+    /// to the C# literal (including bit 10/door, which `boot_statics` omits).
+    #[test]
+    fn c3210_a_generated_worlds_saved_bitmap_is_the_compiled_table() {
+        let mut world = World::new("Generated".into(), 8, 6);
+        crate::worldgen::pipeline::boot_statics(&mut world);
+        assert!(
+            !world.frame_important[10],
+            "boot_statics leaves the door kind out of the sparse mirror"
+        );
+        let buf = to_bytes(&world, &SectionData::default(), 1).expect("writes");
+        assert_eq!(&buf[70..72], &754u16.to_le_bytes());
+        assert_eq!(
+            &buf[72..167],
+            &CSHARP_IMPORTANCE_BITMAP,
+            "the saved bitmap is the compiled Main.tileFrameImportant"
         );
     }
 
@@ -2680,6 +2708,9 @@ mod tests {
         world.combat_book_volume_two_was_used = true;
         // W4-g90 lane 7: the satchel flag rides the round-trip too.
         world.peddlers_satchel_was_used = true;
+        // c3180: the 1.4.6 `noSpidersSeed` byte (`SaveWorldFlags:1446`) rides
+        // the round-trip at a non-default value too.
+        world.no_spiders_seed = true;
         world
     }
 
@@ -3032,6 +3063,10 @@ mod tests {
         // The nine world-flavour seeds (`SaveWorldFlags:1240-1249`): the
         // bitmask itself, so the byte order inside the run is pinned.
         assert_eq!(got.seeds, want.seeds, "{context}: the nine world seeds");
+        assert_eq!(
+            got.no_spiders_seed, want.no_spiders_seed,
+            "{context}: noSpidersSeed (SaveWorldFlags:1446)"
+        );
         // W4-f45 Ph3: the event snapshots + flavour.
         assert_eq!(got.cultist_delay, want.cultist_delay, "{context}: cultistDelay");
         assert_eq!(got.party_manual, want.party_manual, "{context}: partyManual");
@@ -3193,7 +3228,7 @@ mod tests {
         assert_owned_fields(&world, &back, "cycle");
     }
 
-    /// The v326 flags block straight from the C# table, independent of the
+    /// The v329 flags block straight from the C# table, independent of the
     /// writer: the owned fields from the world, every unowned field its C#
     /// default (zeros / false / the counted lists at their C# lengths).
     fn expected_flags_block(world: &World) -> Vec<u8> {
@@ -3222,7 +3257,7 @@ mod tests {
         b.extend(flags_tail_prefix(world));
         // The tail opens with the two owned event flags; the fixture table
         // carries their C# defaults, so the world's values go in first.
-        let mut tail = flags_tail(VER);
+        let mut tail = flags_tail(FORMAT_VERSION);
         tail[0] = u8::from(world.blood_moon);
         tail[1] = u8::from(world.eclipse);
         // W4-f45: the dungeon anchor + crimson flavour at tail 2..11
@@ -3487,6 +3522,12 @@ mod tests {
             spawn_bytes.extend_from_slice(&y.to_le_bytes());
         }
         tail.splice(2061 + d..2061 + d, spawn_bytes);
+        // `SaveWorldFlags:1446` writes `Main.noSpidersSeed` after the seed
+        // bytes and before the manifest (`:1429`): the tail's second-to-last
+        // byte (the empty manifest is the last). The extra-spawn splice above
+        // shifts it by `4 * nspawn`, so address it from the end.
+        let tail_len = tail.len();
+        tail[tail_len - 2] = u8::from(world.no_spiders_seed);
         b.extend(tail);
         b
     }
@@ -3541,7 +3582,7 @@ mod tests {
         let head = (1 + 8) + 2 + 8 + 16 + 4 + 16 + 4 + 4;
         let flags_at = ptr0 + head;
         let want = expected_flags_block(&world);
-        assert_eq!(want.len(), 2200, "the v326 flags block's size");
+        assert_eq!(want.len(), 2201, "the v329 flags block's size");
         assert_eq!(flags_at + want.len(), ptr1, "the block fills pointer 1");
         assert_eq!(
             &buf[flags_at..ptr1],
@@ -3603,17 +3644,12 @@ mod tests {
     /// the non-batchable kinds.
     fn tile_fixture_world() -> World {
         let mut world = World::new("Tiles".into(), 2, 300);
-        world.frame_important = vec![false; crate::tiledata::TILE_COUNT];
-        for kind in [2usize, 144, 658] {
-            world.frame_important[kind] = true;
-        }
         let set = |w: &mut World, x: i32, y: i32, mut t: Tile| {
             let idx = w.index(x, y);
-            let important = w
-                .frame_important
-                .get(t.kind as usize)
-                .copied()
-                .unwrap_or(false);
+            // `Main.tileFrameImportant` is the compiled table; the writer and
+            // the reader both use it (`SaveWorldTiles:1482`, `WorldFile.cs:
+            // 2572-2576`), not the per-world mirror.
+            let important = crate::tileobject::frame_important(t.kind);
             if t.flags & FLAG_ACTIVE == 0 {
                 // `LoadWorldTiles` never touches an inactive record's frames
                 // (`WorldFile.cs:2550-2580`); `clearWorld` leaves them 0.
@@ -3629,7 +3665,9 @@ mod tests {
         // Column 0.
         set(&mut world, 0, 0, tile(0, -1, -1)); // air
         for y in 1..10 {
-            let mut t = tile(2, 90, 18);
+            // Kind 3 is frame-important in the compiled Main.tileFrameImportant
+            // (`Main.cs:7920`), unlike kind 2 used by the old sparse fixtures.
+            let mut t = tile(3, 90, 18);
             t.set_paint(3);
             set(&mut world, 0, y, t);
         }
@@ -3673,7 +3711,7 @@ mod tests {
         t.flags |= FLAG_LIQUID_SHIMMER;
         set(&mut world, 0, 19, t);
         // Fullbright + the two wall coatings.
-        let mut t = tile(2, 90, 18);
+        let mut t = tile(3, 90, 18);
         t.flags |= FLAG_FULLBRIGHT;
         set(&mut world, 0, 20, t);
         world.set_invisible_wall(0, 20, true);
@@ -3693,11 +3731,7 @@ mod tests {
         // `clearWorld` left. Match both arms so the whole-grid round-trip
         // assertion holds.
         for t in &mut world.tiles {
-            let important = world
-                .frame_important
-                .get(t.kind as usize)
-                .copied()
-                .unwrap_or(false);
+            let important = crate::tileobject::frame_important(t.kind);
             if t.flags & FLAG_ACTIVE == 0 {
                 t.frame_x = 0;
                 t.frame_y = 0;
@@ -3790,11 +3824,9 @@ mod tests {
     #[test]
     fn test_DW_2_3_the_rle_run_detection_matches_is_the_same_as() {
         let mut world = World::new("a".into(), 1, 4);
-        world.frame_important = vec![false; crate::tiledata::TILE_COUNT];
-        world.frame_important[2] = true;
         for y in 0..4 {
             let idx = world.index(0, y);
-            world.tiles[idx] = tile(2, 90, 18);
+            world.tiles[idx] = tile(3, 90, 18);
         }
         let idx = world.index(0, 3);
         world.tiles[idx].set_slope(1);
@@ -3803,7 +3835,9 @@ mod tests {
         // Rows 0..2 batch (the slope difference is `sTileHeader`, which
         // `isTheSameAs` compares first); row 3 is its own record with the
         // chained header: b = 3 (active + "b2 follows"), b2 = 0x20 (slope 1).
-        let want = vec![0x42, 2, 90, 0, 18, 0, 2, 0x03, 0x20, 2, 90, 0, 18, 0];
+        // Kind 3 is compiled frame-important (`Main.cs:7920`), so its frames
+        // ride the wire (`SaveWorldTiles:1482`).
+        let want = vec![0x42, 3, 90, 0, 18, 0, 2, 0x03, 0x20, 3, 90, 0, 18, 0];
         assert_eq!(w.into_inner(), want);
     }
 
@@ -3832,13 +3866,13 @@ mod tests {
     fn test_DW_2_3_a_non_important_kind_comes_back_without_frames() {
         // The reader's `frameX = frameY = -1` branch (the C# mirrors it): the
         // writer emits no frame bytes for a non-important kind, so its frames
-        // do not survive the cycle.
+        // do not survive the cycle. Kind 2 is not in the compiled
+        // Main.tileFrameImportant (`Main.cs:7920` lists 3..5, 10..15, ...).
         let mut world = World::new("a".into(), 1, 1);
-        world.frame_important = vec![false; crate::tiledata::TILE_COUNT];
-        world.tiles[0] = tile(3, 90, 18);
+        world.tiles[0] = tile(2, 90, 18);
         let buf = to_bytes(&world, &SectionData::default(), 1).expect("writes");
         let back = parse(&buf).expect("parses");
-        assert_eq!(back.tiles[0].kind, 3);
+        assert_eq!(back.tiles[0].kind, 2);
         assert_eq!((back.tiles[0].frame_x, back.tiles[0].frame_y), (-1, -1));
     }
 
@@ -3973,13 +4007,14 @@ mod tests {
     /// (`Tile.cs:437-452/528-733`). The oracle's source is the decompile
     /// itself — only the three global lookups (`Main.tile`,
     /// `Main.tileFrameImportant`, `TileID.Sets.AllowsSaveCompressionBatching`)
-    /// became parameters.
+    /// became parameters. The fixture's solid kind is 3 (frame-important in
+    /// the compiled `Main.tileFrameImportant`, `Main.cs:7920`; kind 2 is not).
     const CSHARP_WIRE_TILE_SECTION: [u8; 75] = [
-        0x00, 0x43, 0x02, 0x02, 0x5a, 0x00, 0x12, 0x00, 0x01, 0x03, 0x04, 0x02, 0x5a, 0x00, 0x12,
-        0x00, 0x03, 0x08, 0x02, 0x5a, 0x00, 0x12, 0x00, 0x03, 0x01, 0x20, 0x02, 0x5a, 0x00, 0x12,
-        0x00, 0x03, 0x0f, 0x20, 0x02, 0x5a, 0x00, 0x12, 0x00, 0x03, 0x22, 0x02, 0x5a, 0x00, 0x12,
-        0x00, 0x07, 0x01, 0x19, 0x02, 0x02, 0x5a, 0x00, 0x12, 0x00, 0x03, 0x05, 0x09, 0x1a, 0x02,
-        0x5a, 0x00, 0x12, 0x00, 0x80, 0x13, 0x01, 0x20, 0x02, 0x5a, 0x00, 0x12, 0x00, 0x64, 0x00,
+        0x00, 0x43, 0x02, 0x03, 0x5a, 0x00, 0x12, 0x00, 0x01, 0x03, 0x04, 0x03, 0x5a, 0x00, 0x12,
+        0x00, 0x03, 0x08, 0x03, 0x5a, 0x00, 0x12, 0x00, 0x03, 0x01, 0x20, 0x03, 0x5a, 0x00, 0x12,
+        0x00, 0x03, 0x0f, 0x20, 0x03, 0x5a, 0x00, 0x12, 0x00, 0x03, 0x22, 0x03, 0x5a, 0x00, 0x12,
+        0x00, 0x07, 0x01, 0x19, 0x02, 0x03, 0x5a, 0x00, 0x12, 0x00, 0x03, 0x05, 0x09, 0x1a, 0x03,
+        0x5a, 0x00, 0x12, 0x00, 0x80, 0x13, 0x01, 0x20, 0x03, 0x5a, 0x00, 0x12, 0x00, 0x64, 0x00,
     ];
 
     /// The oracle's fixture: one column of twelve rows that covers the four
@@ -3989,11 +4024,9 @@ mod tests {
     /// `isTheSameAs` batches them into one record.
     fn wire_fixture_world() -> World {
         let mut world = World::new("WireFixture".into(), 1, 12);
-        world.frame_important = vec![false; crate::tiledata::TILE_COUNT];
-        world.frame_important[2] = true;
         let solid = || {
             let mut t = Tile {
-                kind: 2,
+                kind: 3,
                 frame_x: 90,
                 frame_y: 18,
                 ..Default::default()
@@ -4059,20 +4092,19 @@ mod tests {
         // wire bits live in it — so two tiles that differ only by a wire are
         // **not** batched (`WorldFile.cs:1577`).
         let mut world = World::new("a".into(), 1, 3);
-        world.frame_important = vec![false; crate::tiledata::TILE_COUNT];
-        world.frame_important[2] = true;
         for y in 0..3 {
             let idx = world.index(0, y);
-            world.tiles[idx] = tile(2, 90, 18);
+            world.tiles[idx] = tile(3, 90, 18);
         }
         world.wires.set(0, 1, WireColor::Red, true);
         let mut w = Writer::new();
         sections::tiles::write(&mut w, &world);
         // Three standalone records: the middle one carries the chained header
-        // (b = 0x03 active + "b2 follows", b2 = 0x02 the red wire).
+        // (b = 0x03 active + "b2 follows", b2 = 0x02 the red wire). Kind 3 is
+        // compiled frame-important, so its frames ride the wire.
         let want = vec![
-            0x02, 0x02, 0x5a, 0x00, 0x12, 0x00, 0x03, 0x02, 0x02, 0x5a, 0x00, 0x12, 0x00, 0x02,
-            0x02, 0x5a, 0x00, 0x12, 0x00,
+            0x02, 0x03, 0x5a, 0x00, 0x12, 0x00, 0x03, 0x02, 0x03, 0x5a, 0x00, 0x12, 0x00, 0x02,
+            0x03, 0x5a, 0x00, 0x12, 0x00,
         ];
         assert_eq!(w.into_inner(), want);
     }
@@ -4130,11 +4162,11 @@ mod tests {
     // header/flags metadata, the eight payload sections, and the weather-event
     // snapshot (the newest slice).
 
-    /// One important solid tile: kind 2 (`Main.tileFrameImportant[2]`) so the
-    /// frames ride the wire (`SaveWorldTiles:1449-1459`).
+    /// One frame-important solid tile: kind 3 (`Main.tileFrameImportant[3]`,
+    /// `Main.cs:7920`) so the frames ride the wire (`SaveWorldTiles:1482`).
     fn solid(frame_x: i16, frame_y: i16) -> Tile {
         let mut t = Tile {
-            kind: 2,
+            kind: 3,
             frame_x,
             frame_y,
             ..Default::default()
@@ -4149,8 +4181,6 @@ mod tests {
     /// invisible coats, the block/wall fullbright pair and the four wires.
     fn tile_zoo() -> World {
         let mut world = World::new("TileZoo".into(), 6, 5);
-        world.frame_important = vec![false; crate::tiledata::TILE_COUNT];
-        world.frame_important[2] = true;
         for y in 0..world.height {
             for x in 0..world.width {
                 let idx = world.index(x, y);
@@ -4746,10 +4776,16 @@ mod tests {
         let rfooter = &rewritten[SectionTable::open(&rewritten).unwrap().pointers[10]..];
         assert_eq!(ffooter, rfooter, "the footer must re-write byte-identical");
         // The prologue's framing (version, metadata, count, tile-count+bitmap)
-        // matches; the pointer table is compared with its values zeroed on both
-        // sides (the framing, not the backfilled offsets, is what this pins).
+        // matches; the version differs by design (the golden fixture is the
+        // 1.4.5.8-era v326 harness output, the port now writes 1.4.6.2's 329
+        // at `SaveFileFormatHeader:1191`), so it is masked along with the
+        // pointer table's backfilled offsets before the framing compare.
+        assert_eq!(&f[0][0..4], &326i32.to_le_bytes(), "golden fixture version");
+        assert_eq!(&r[0][0..4], &FORMAT_VERSION.to_le_bytes(), "port version");
         let mut fp = f[0].to_vec();
         let mut rp = r[0].to_vec();
+        fp[0..4].fill(0);
+        rp[0..4].fill(0);
         fp[26..70].fill(0);
         rp[26..70].fill(0);
         assert_eq!(fp, rp, "the prologue framing + importance bitmap match");
@@ -4867,6 +4903,16 @@ mod tests {
         assert_eq!(fe, re);
         for _ in 0..fe { fr.i16(); fr.i16(); } for _ in 0..re { rr.i16(); rr.i16(); }
         cmp!("dualDungeons", boolean); cmp!("moreLightning", boolean); cmp!("noLightning", boolean);
+        // The port writes v329 (`SaveFileFormatHeader:1191`), so its flags
+        // block carries the `noSpidersSeed` byte between noLightningSeed and
+        // the manifest (`SaveWorldFlags:1446`; read gated `>= 328` at
+        // `LoadWorldFlags:2537`). The golden fixture is the v326 harness
+        // output (`tools/WldFixtureHarness/Program.cs:359`) and has no such
+        // byte, so it is read on the rewritten side only.
+        assert!(
+            !rr.boolean().unwrap(),
+            "noSpidersSeed is false for the golden world"
+        );
         cmp!("manifest", cs_string);
         // Both walks consume their whole section.
         assert_eq!(fr.pos(), f[1].len());
@@ -5601,7 +5647,7 @@ mod tests {
         data[tail_at + flags_tail(250).len() - 1] = 1; // unlockedSlimeBlueSpawn
         let w = parse(&data).expect("v250 loads");
         assert!(w.unlocked_slime_blue_spawn, "blue reads from 250 (W4-f43b)");
-        // v326 (the writer's version): both round-trip at their pinned tail
+        // v329 (the writer's version): both round-trip at their pinned tail
         // offsets — the DW-2.2 owned-fields sweep covers the values; here the
         // raw bytes prove the offsets (book@1939, red@2042). The owned world
         // carries a 2-slot celebrant list, so every field past the party
@@ -5612,7 +5658,7 @@ mod tests {
         let block = expected_flags_block(&world);
         let flags_at = ptr1 - block.len();
         let prefix_len = block.len()
-            - flags_tail(VER).len()
+            - flags_tail(FORMAT_VERSION).len()
             - 4 * world.party_celebrants.len()
             - 4 * world.extra_spawn_points.len();
         let tail_at = flags_at + prefix_len;
@@ -5669,7 +5715,7 @@ mod tests {
         let block = expected_flags_block(&world);
         let flags_at = ptr1 - block.len();
         let prefix_len = block.len()
-            - flags_tail(VER).len()
+            - flags_tail(FORMAT_VERSION).len()
             - 4 * world.party_celebrants.len()
             - 4 * world.extra_spawn_points.len();
         let tail_at = flags_at + prefix_len;
@@ -5738,7 +5784,7 @@ mod tests {
         let block = expected_flags_block(&world);
         let flags_at = ptr1 - block.len();
         let prefix_len = block.len()
-            - flags_tail(VER).len()
+            - flags_tail(FORMAT_VERSION).len()
             - 4 * world.party_celebrants.len()
             - 4 * world.extra_spawn_points.len();
         let tail_at = flags_at + prefix_len;
@@ -5980,7 +6026,7 @@ mod tests {
         let block = expected_flags_block(&world);
         let flags_at = ptr1 - block.len();
         let prefix_len = block.len()
-            - flags_tail(VER).len()
+            - flags_tail(FORMAT_VERSION).len()
             - 4 * world.party_celebrants.len()
             - 4 * world.extra_spawn_points.len();
         let tail_at = flags_at + prefix_len;
@@ -6152,7 +6198,7 @@ mod tests {
         let ptr1 = i32::from_le_bytes(buf[30..34].try_into().unwrap()) as usize;
         let flags_at = ptr1 - block.len();
         let prefix_len = block.len()
-            - flags_tail(VER).len()
+            - flags_tail(FORMAT_VERSION).len()
             - 4 * world.party_celebrants.len()
             - 4 * world.extra_spawn_points.len();
         let tail_at = flags_at + prefix_len;
@@ -6196,7 +6242,7 @@ mod tests {
         let ptr1 = i32::from_le_bytes(buf[30..34].try_into().unwrap()) as usize;
         let flags_at = ptr1 - block.len();
         let prefix_len = block.len()
-            - flags_tail(VER).len()
+            - flags_tail(FORMAT_VERSION).len()
             - 4 * world.party_celebrants.len()
             - 4 * world.extra_spawn_points.len();
         let tail_at = flags_at + prefix_len;
@@ -6228,7 +6274,7 @@ mod tests {
         let ptr1 = i32::from_le_bytes(buf[30..34].try_into().unwrap()) as usize;
         let flags_at = ptr1 - block.len();
         let prefix_len = block.len()
-            - flags_tail(VER).len()
+            - flags_tail(FORMAT_VERSION).len()
             - 4 * world.party_celebrants.len()
             - 4 * world.extra_spawn_points.len();
         let tail_at = flags_at + prefix_len;
@@ -6330,7 +6376,7 @@ mod tests {
         let ptr1 = i32::from_le_bytes(buf[30..34].try_into().unwrap()) as usize;
         let flags_at = ptr1 - block.len();
         let prefix_len = block.len()
-            - flags_tail(VER).len()
+            - flags_tail(FORMAT_VERSION).len()
             - 4 * world.party_celebrants.len()
             - 4 * world.extra_spawn_points.len();
         let tail_at = flags_at + prefix_len;
@@ -6380,7 +6426,7 @@ mod tests {
         let ptr1 = i32::from_le_bytes(buf[30..34].try_into().unwrap()) as usize;
         let flags_at = ptr1 - block.len();
         let prefix_len = block.len()
-            - flags_tail(VER).len()
+            - flags_tail(FORMAT_VERSION).len()
             - 4 * world.party_celebrants.len()
             - 4 * world.extra_spawn_points.len();
         let tail_at = flags_at + prefix_len;
@@ -6434,7 +6480,7 @@ mod tests {
         let ptr1 = i32::from_le_bytes(buf[30..34].try_into().unwrap()) as usize;
         let flags_at = ptr1 - block.len();
         let prefix_len = block.len()
-            - flags_tail(VER).len()
+            - flags_tail(FORMAT_VERSION).len()
             - 4 * world.party_celebrants.len()
             - 4 * world.extra_spawn_points.len();
         let tail_at = flags_at + prefix_len;
@@ -6452,18 +6498,28 @@ mod tests {
         assert_eq!(&buf[flags_at..ptr1], &block[..], "the owned block matches the table");
     }
 
-    /// W4-f45 FINAL — the later-version reject (`WorldFile.cs:721`
-    /// `num2 > 326 -> StatusID.LaterVersion`, the `GetAllMetadata:197` guard):
-    /// a v327 file is rejected outright, not walked as a v326 shape. Written,
-    /// NOT run (code-only mode).
+    /// c3180 / a20-082: the later-version reject (`WorldFile.cs:721`
+    /// `num2 > 329 -> StatusID.LaterVersion`, the `GetAllMetadata:198`/
+    /// `ValidateWorld:3048` guard): 1.4.6.2 accepts v327..329 and rejects
+    /// v330+. A v327 file has the v326 flags shape (no `noSpidersSeed` byte,
+    /// gated `>= 328` at `:2537`); v329 carries the byte (`flags_tail`).
     #[test]
     fn w4_f45_final_the_later_version_file_is_rejected() {
+        // v327 (same flags shape as v326) loads.
         let mut data = fixture();
         data[0..4].copy_from_slice(&327i32.to_le_bytes());
-        assert!(parse(&data).is_err(), "v327 is a later-version file");
-        // The current version still loads (the gate is strictly greater).
-        let data = fixture();
-        assert!(parse(&data).is_ok(), "v326 loads");
+        assert!(parse(&data).is_ok(), "v327 loads (C# 1.4.6.2 accepts <= 329)");
+        // A fresh v329 fixture (flags_tail includes the noSpidersSeed byte)
+        // loads; stamping it 330 is a later-version file and is rejected.
+        let mut data = synthetic_file(329, &[2, 144], 160, 11);
+        assert!(parse(&data).is_ok(), "v329 (the writer's version) loads");
+        data[0..4].copy_from_slice(&330i32.to_le_bytes());
+        assert!(parse(&data).is_err(), "v330 is a later-version file");
+        // The writer's own output is v329 and loads.
+        let world = World::new("V".into(), 8, 6);
+        let buf = to_bytes(&world, &SectionData::default(), 1).expect("writes");
+        assert_eq!(&buf[0..4], &FORMAT_VERSION.to_le_bytes(), "writer stamps 329");
+        assert!(parse(&buf).is_ok(), "the writer's v329 file loads");
     }
 
     /// W4-f45 FINAL — the legacy u32 window (`LoadWorldFlags:2540-2543`): the
@@ -6567,7 +6623,7 @@ mod tests {
         let ptr1 = i32::from_le_bytes(buf[30..34].try_into().unwrap()) as usize;
         let flags_at = ptr1 - block.len();
         let prefix_len = block.len()
-            - flags_tail(VER).len()
+            - flags_tail(FORMAT_VERSION).len()
             - 4 * owned.party_celebrants.len()
             - 4 * owned.extra_spawn_points.len();
         let w_tail = flags_at + prefix_len;
@@ -6599,12 +6655,22 @@ mod tests {
             w.combat_book_volume_two_was_used,
             "combatBookVolumeTwoWasUsed reads from 259"
         );
-        // v326: the writer's pinned offset (the owned-world fixture sets it).
+        // v329: the writer's pinned offset (the owned-world fixture sets it).
         let world = owned_world();
         let buf = to_bytes(&world, &SectionData::default(), 1).expect("writes");
         let ptr1 = i32::from_le_bytes(buf[30..34].try_into().unwrap()) as usize;
-        let tail_at = ptr1 - flags_tail(VER).len();
-        assert_eq!(buf[tail_at + 2036], 1, "combatBookVolumeTwoWasUsed at tail 2036");
+        let block = expected_flags_block(&world);
+        let flags_at = ptr1 - block.len();
+        let prefix_len = block.len()
+            - flags_tail(FORMAT_VERSION).len()
+            - 4 * world.party_celebrants.len()
+            - 4 * world.extra_spawn_points.len();
+        let d = 4 * world.party_celebrants.len();
+        let tail_at = flags_at + prefix_len;
+        assert_eq!(
+            buf[tail_at + 2036 + d], 1,
+            "combatBookVolumeTwoWasUsed at tail 2036+d"
+        );
     }
 
     // --- S1-A-7: the C#-generated world (real genRand) -----------------------

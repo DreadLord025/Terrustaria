@@ -20,27 +20,18 @@ pub fn implemented() -> bool {
 /// (`WorldFile.cs:1187-1223`): `Main.tileFrameImportant` as one bit per
 /// tile type, LSB-first, with the partial trailing byte suppressed only when
 /// the count fills whole bytes (`count % 8 == 0`).
-pub fn write_bitmap(w: &mut Writer, world: &World) {
-    // `SaveFileFormatHeader:1187-1223`. The C# writes `TileID.Count` and
-    // indexes its fixed `Main.tileFrameImportant` array; the port's table is
-    // the world's own bitmap, so a shorter or absent one reads as "not
-    // important" — the emitted length is always the C#'s.
+pub fn write_bitmap(w: &mut Writer, _world: &World) {
+    // `SaveFileFormatHeader:1201-1206`: `if (Main.tileFrameImportant[i])` —
+    // the compiled static table, never the per-world mirror. A generated world
+    // whose `boot_statics` table is sparse (c3210 / a20-117) must still write
+    // the full compiled bitmap, or the reader decodes frame-less records as
+    // frame-bearing ones (and vice versa).
     let count = TILE_COUNT;
-    // A world that never ran the framing pass (a test fixture) carries the
-    // empty `World::new` table; emit the compiled one, matching the tile
-    // writer's fallback (`sections::tiles::frame_important`) or the reader
-    // would decode frame-less records as frame-bearing ones.
-    let empty = world.frame_important.is_empty();
     w.u16(count as u16);
     let mut byte = 0u8;
     let mut mask = 1u8;
     for kind in 0..count {
-        let important = if empty {
-            crate::tileobject::frame_important(kind as u16)
-        } else {
-            world.frame_important.get(kind).copied().unwrap_or(false)
-        };
-        if important {
+        if crate::tileobject::frame_important(kind as u16) {
             byte |= mask;
         }
         if mask == 128 {
@@ -93,4 +84,30 @@ pub fn write_world_head(w: &mut Writer, world: &World) {
     // Y before X in the file (`SaveWorldHeader:1249-1250`).
     w.i32(world.height);
     w.i32(world.width);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// c3210 / a20-117: `SaveFileFormatHeader:1201-1206` tests
+    /// `if (Main.tileFrameImportant[i])` — the compiled static table. The
+    /// mutable per-world mirror is never consulted, so a sparse generated
+    /// world's bitmap still matches `Main.tileFrameImportant`.
+    #[test]
+    fn c3210_write_bitmap_uses_the_compiled_table_not_the_world_mirror() {
+        let mut world = World::new("H".into(), 1, 1);
+        world.frame_important = vec![false; TILE_COUNT];
+        world.frame_important[2] = true; // contradicts Main.tileFrameImportant[2]
+        world.frame_important[3] = false; // contradicts Main.tileFrameImportant[3]
+        let mut w = Writer::new();
+        write_bitmap(&mut w, &world);
+        let bytes = w.into_inner();
+        assert_eq!(&bytes[0..2], &(TILE_COUNT as u16).to_le_bytes());
+        // Main.cs:7920-7927: tileFrameImportant[3..5] and [10..15] are true,
+        // kind 2 is not; byte 0 of the compiled bitmap is 0b0011_1000 = 56.
+        assert_eq!(bytes[2], 56, "compiled bitmap byte 0");
+        assert_eq!(bytes[2] & (1 << 2), 0, "kind 2 is not important in C#");
+        assert_ne!(bytes[2] & (1 << 3), 0, "kind 3 is important in C#");
+    }
 }
