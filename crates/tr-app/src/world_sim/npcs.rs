@@ -3853,6 +3853,12 @@ fn update_worms_ctx(
         npcs.push(child);
         i += 1;
     }
+    // `NPC.cs:51585-51635` — the Phantasm Dragon (454-459) and Blood Eel
+    // (621-623) fade / `dontTakeDamage` / dust blocks at the top of
+    // `AI_006_Worms`. Runs per link in slot order (the heads precede their
+    // freshly spawned children, so a follower reads the leader's same-tick
+    // alpha, like the C# `Main.npc[]` walk).
+    dragon_eel_fade_tick(npcs, world, rng, dust.as_deref_mut(), dust_ctx);
     // The `realLife` pool pass (`NPC.cs:81374-81378`): the CARRIER owns the
     // life of a linked segment. The strikes that run without the NPC list
     // (the EoC shield-dash and the thorns reflect inside `Npc::contact`)
@@ -4871,6 +4877,139 @@ fn worm_head_step(
 /// precedent, one home per module).
 fn worm_rot_vec(f: f32) -> (f32, f32) {
     ((f as f64).cos() as f32, (f as f64).sin() as f32)
+}
+
+/// `NPC.cs:51585-51635` — the Phantasm Dragon (454-459) and Blood Eel
+/// (621-623) head block of `AI_006_Worms`, run for every such link every
+/// tick in slot order:
+/// * 454: the one-shot `SoundID.Item119` cue (`localAI[3]` 0 → 1, `:51585-
+///   51589`), queued on the link's `wants_sound`;
+/// * dragon links: `dontTakeDamage = alpha > 0`; the head or a follower
+///   behind a leader with `alpha < 85` spends 2× dust 228 (`noGravity` +
+///   `noLight`, scale 2) while invulnerable, then `alpha -= 42` floored at
+///   0 (`:51590-51610`);
+/// * eel links: `dontTakeDamage = alpha > 0`; the head or a follower behind
+///   a leader with `alpha < 85` spends 2× dust 5 while invulnerable, then
+///   `alpha -= 42` floored at 0; then `alpha == 0 && Main.rand.Next(5) ==
+///   0` rolls one dust 5 (`:51611-51635`). The C# `position += netOffset` /
+///   `position -= netOffset` pair only shifts the two dust anchors (the
+///   single-player `netOffset` is zero); folded into `net_offset`.
+///
+/// The leader alpha is the C# `Main.npc[(int)ai[1]].alpha < 85` read — the
+/// port's `seg_index - 1` link; an absent leader reads 255 (the inactive
+/// slot stock, the `eow_fade_tail` convention). `dust == None` runs the
+/// draws on a scratch pool so the caller's RNG stream stays exact.
+fn dragon_eel_fade_tick(
+    npcs: &mut [Npc],
+    world: &tr_core::World,
+    rng: &mut UnifiedRandom,
+    dust: Option<&mut tr_core::particles::DustPool>,
+    dust_ctx: &tr_core::particles::SpawnCtx,
+) {
+    let mut scratch = tr_core::particles::DustPool::new();
+    let dust = dust.unwrap_or(&mut scratch);
+    for i in 0..npcs.len() {
+        if npcs[i].hp <= 0 {
+            continue;
+        }
+        let ty = npcs[i].kind.cs_id() as i32;
+        let dragon = (454..=459).contains(&ty);
+        let eel = (621..=623).contains(&ty);
+        if !dragon && !eel {
+            continue;
+        }
+        let (w, h) = npcs[i].size();
+        let is_head = ty == 454 || ty == 621;
+        let leader_alpha: i32 = if is_head {
+            0
+        } else {
+            let (wid, seg) = (npcs[i].worm_id, npcs[i].seg_index);
+            npcs.iter()
+                .find(|n| n.worm_id == wid && n.seg_index == seg.saturating_sub(1) && n.hp > 0)
+                .map_or(255, |n| n.alpha as i32)
+        };
+        if dragon {
+            // `:51585-51589` — the head's Item119 cue latch.
+            if ty == 454 && npcs[i].local_ai[3] == 0.0 {
+                npcs[i].local_ai[3] = 1.0;
+                let (sx, sy) = (npcs[i].x, npcs[i].y);
+                npcs[i].wants_sound.push(crate::npc::NpcSoundRequest {
+                    cue: crate::npc::NpcSoundCue::ItemCue(119),
+                    x: sx,
+                    y: sy,
+                });
+            }
+            // `:51590-51610`.
+            npcs[i].dont_take_damage = npcs[i].alpha > 0;
+            if is_head || leader_alpha < 85 {
+                if npcs[i].dont_take_damage {
+                    let (dx, dy) = (npcs[i].x, npcs[i].y);
+                    for _ in 0..2 {
+                        let idx = dust.new_dust(
+                            rng,
+                            dust_ctx,
+                            world,
+                            Vec2::new(dx, dy),
+                            w as i32,
+                            h as i32,
+                            228,
+                            0.0,
+                            0.0,
+                            100,
+                            tr_core::particles::Color::default(),
+                            2.0,
+                        );
+                        let dd = dust.slot_mut(idx);
+                        dd.no_gravity = true;
+                        dd.no_light = true;
+                    }
+                }
+                npcs[i].alpha = npcs[i].alpha.saturating_sub(42);
+            }
+        } else {
+            // `:51611-51635` — the eel block (the netOffset anchors).
+            let ax = npcs[i].x + npcs[i].net_offset.x;
+            let ay = npcs[i].y + npcs[i].net_offset.y;
+            npcs[i].dont_take_damage = npcs[i].alpha > 0;
+            if is_head || leader_alpha < 85 {
+                if npcs[i].dont_take_damage {
+                    for _ in 0..2 {
+                        dust.new_dust(
+                            rng,
+                            dust_ctx,
+                            world,
+                            Vec2::new(ax, ay),
+                            w as i32,
+                            h as i32,
+                            5,
+                            0.0,
+                            0.0,
+                            100,
+                            tr_core::particles::Color::default(),
+                            1.0,
+                        );
+                    }
+                }
+                npcs[i].alpha = npcs[i].alpha.saturating_sub(42);
+            }
+            if npcs[i].alpha == 0 && rng.next_max(5) == 0 {
+                dust.new_dust(
+                    rng,
+                    dust_ctx,
+                    world,
+                    Vec2::new(ax, ay),
+                    w as i32,
+                    h as i32,
+                    5,
+                    0.0,
+                    0.0,
+                    100,
+                    tr_core::particles::Color::default(),
+                    1.0,
+                );
+            }
+        }
+    }
 }
 
 /// W4-f4 — the EoW family's spawn-fade tail (`NPC.cs:52862-52882`, the
@@ -6454,9 +6593,6 @@ pub(crate) fn enemy_spawning_on_hold(world: &tr_core::World) -> bool {
 /// spawn: the wave's `Difficulty_N_SpawnMonsterFromGate` pick rolled against
 /// the live pool (`NPC.CountNPCS`) and the invasion's kill pair
 /// (`GetInvasionStatus`), spawned at `gateBottom`.
-///
-/// The only roster id with no port kind is the DD2 glider (578); it has no
-/// `nid_of` row and drops out.
 fn spawn_dd2_from_gate(app: &mut App, sx: f32, sy: f32, left_gate: bool) -> Vec<Npc> {
     // `DD2Event.cs:1015-1016` truncates the gate bottom to int BEFORE any
     // NewNPC (`int x = (int)gateBottom.X; int y = (int)gateBottom.Y;`).
@@ -6524,7 +6660,8 @@ fn spawn_dd2_from_gate(app: &mut App, sx: f32, sy: f32, left_gate: bool) -> Vec<
 }
 
 /// The reverse of `nid_of`'s ported rows — the pool's port kinds back to the
-/// vanilla ids the rolls' caps count (`CountNPCS`).
+/// vanilla ids the rolls' caps count (`CountNPCS`). The DD2 glider 578
+/// (`DD2LightningBug`) is included (`NPCID.cs:4773`).
 pub(crate) fn dd2_pool_id(kind: NpcKind) -> Option<u16> {
     let id = match kind {
         NpcKind::DD2GoblinT1 => 552,
@@ -6558,6 +6695,11 @@ pub(crate) fn dd2_pool_id(kind: NpcKind) -> Option<u16> {
         NpcKind::DD2KoboldFlyerT3 => 575,
         NpcKind::DD2OgreT2 => 576,
         NpcKind::DD2OgreT3 => 577,
+        // The DD2 glider 578 (W4-f41): `nid_of` already maps `578 =>
+        // DD2LightningBug`; without this row the kill worth / crystal drop /
+        // wipe / gate-cap census all dropped the glider. C# 578 belongs to
+        // `NPCID.BelongsToInvasionOldOnesArmy` (`NPCID.cs:4773`).
+        NpcKind::DD2LightningBug => 578,
         _ => return None,
     };
     Some(id)
@@ -7138,10 +7280,20 @@ pub(crate) fn spawn_shimmer_new_npc(app: &mut App, npc_type: u16, x: i32, y: i32
 /// `UpdateCollision` position, because `UpdateNPC_BuffSetFlags` (which
 /// reads the buff into `shimmering`) and `UpdateNPC_UpdateGravity` (which
 /// reads `shimmerWet`) both run at the NEXT tick's head, ahead of the
-/// contact. The `!wet` clear (`:92527-92532`) folds in.
+/// contact. The `!wet` clear (`:92527-92532`) folds in. The `noTileCollide`
+/// kinds are skipped: C# runs `UpdateCollision()` only `if (!noTileCollide)`
+/// (`NPC.cs:91729-91732`), and its else arm never touches the wet flags or
+/// the Shimmering buff.
 pub(crate) fn shimmer_wet_contact_pass(app: &mut App) {
     for n in app.npcs.iter_mut() {
         if n.hp <= 0 {
+            continue;
+        }
+        // `NPC.cs:91729-91732` — `UpdateCollision()` (the only caller of
+        // `Collision_WaterCollision`, `:94335-94359`) runs only
+        // `if (!noTileCollide)`; the else arm never touches the wet flags
+        // and never calls `TryAddingRepeatedBuff(353, 100)`.
+        if n.kind.no_tile_collide() {
             continue;
         }
         let net_id = n.kind.net_id();
@@ -7192,6 +7344,18 @@ pub(crate) fn shimmer_wet_contact_pass(app: &mut App) {
 /// they need the app wholesale (the shimmer item-chain's post-pass
 /// convention). Slot order = the C#'s `Main.npc[]` walk; the draws ride
 /// `UpdateNpcs` (`Main.cs:18047`).
+///
+/// DEVIATION (accepted, a11-072): C# calls `GetShimmered()` inline inside
+/// each NPC's `UpdateNPC` (`NPC.cs:92774-92785`, after the slot's collision
+/// and before its `FindFrame`), so its `UpdateNPCs`-stream draws (the
+/// `ShimmerEffect` dust burst and the `SpawnShimmeredItem` rolls) interleave
+/// with later slots' AI on `Main.rand`. The port resolves the same arms after
+/// the slot loop here: the arm bodies are slot-ordered and the draw count
+/// is identical, but when a shimmering NPC crosses 0.9 ahead of a
+/// later-slot NPC that also draws on `UpdateNPCs`, the two draw blocks swap
+/// order. Hoisting the arm into the slot turn would need the app-wide
+/// borrow (`App::items`/`player`/`gore`) the per-slot loop splits — the
+/// post-pass convention is kept, documented in the F020 report.
 pub(crate) fn drain_shimmer_transforms(app: &mut App) {
     let due: Vec<usize> = app
         .npcs
@@ -11176,24 +11340,20 @@ pub(crate) fn update_npcs(app: &mut App, dt: f32) {
                         // world (`NPC.cs:72807-72815`); every other kind
                         // rides the world-free hook unchanged.
                         npcs[i].post_ai_common(npcs_rng);
-                        npcs[i].find_frame_world_player(world, &*session_player, npcs_rng);
-                        // A05/S05-019-2 - the world-read entry already resolved
-                        // and returned for RockGolem (631) and TargetDummy (488:
-                        // the `Framing.GetTileSafely` probe); re-running the
-                        // world-free pass would overwrite the pose with the
-                        // all-false ctx trio (`NPC.cs:76221-76224`).
-                        if !matches!(npcs[i].kind, NpcKind::RockGolem | NpcKind::TargetDummy) {
-                            npcs[i].find_frame();
-                        }
-                        // `NPC.cs:90512` — the trail shift rides after
-                        // FindFrame on the pooled path too (W4-g62; the
-                        // mode-7 census includes the 416 rider — today's
-                        // 402-only gate makes this a no-op for the family,
-                        // the call keeps the C# order for the widening).
+                        // `NPC.cs:91750` — `FindFrame()` runs ONCE per tick.
+                        // The old `find_frame_world_player` + `find_frame` +
+                        // `find_frame_dust` chain ran the style-75 frame
+                        // machine three times (each style-75 `FindFrame` arm
+                        // advances `frame_counter`/`frame` on every call).
+                        // For the style-75 kinds the dust-aware entry's
+                        // MoonLordCore/bat arms are unreachable, so it falls
+                        // straight through to `find_frame_with_rng(rng)` —
+                        // the one FindFrame pass, in `UpdateNPC`'s order
+                        // before `UpdateNPC_UpdateTrails` (`:91751`).
+                        npcs[i].find_frame_dust(world, npcs_rng, dust, &dust_spawn_ctx, gore);
                         npcs[i].update_trails();
                         // the HitEffect + deactivation pair. W4-f4: the
                         // dust-aware frame seam (the core's open burst).
-                        npcs[i].find_frame_dust(world, npcs_rng, dust, &dust_spawn_ctx, gore);
                         npcs[i].contact(&mut *session_player, npcs_rng);
                     }
                     let n = &mut npcs[i];
@@ -14519,9 +14679,41 @@ pub(crate) fn update_npcs(app: &mut App, dt: f32) {
                         369 => NpcKind::Angler,
                         550 => NpcKind::DD2Bartender,
                         588 => NpcKind::Golfer,
+                        // W4-f41 — the wall-crawler wall↔walk Transforms
+                        // (`NPC.cs:30095-30115` wall → walk 165/237/238/240/531
+                        // → 164/236/163/239/530; `:59563-59585` walk → wall
+                        // 164/236/163/239/530 → 165/237/238/240/531). Both
+                        // call sites pass `withReposition: false` and
+                        // re-stamp `localAI[1] = 12f` after the Transform.
+                        164 => NpcKind::WallCreeper,
+                        165 => NpcKind::WallCreeperWall,
+                        163 => NpcKind::BlackRecluse,
+                        238 => NpcKind::BlackRecluseWall,
+                        236 => NpcKind::JungleCreeper,
+                        237 => NpcKind::JungleCreeperWall,
+                        239 => NpcKind::BloodCrawler,
+                        240 => NpcKind::BloodCrawlerWall,
+                        530 => NpcKind::DesertScorpionWalk,
+                        531 => NpcKind::DesertScorpionWall,
                         _ => continue,
                     };
+                    let wall_crawler = matches!(
+                        ty,
+                        163 | 164 | 165 | 236 | 237 | 238 | 239 | 240 | 530 | 531
+                    );
+                    let y_before = npcs[i].y;
                     npcs[i].transform_to_kind(world_ref, player, new_kind);
+                    if wall_crawler {
+                        // `NPC.cs:30113`/`:59583` — `Transform(..., 0f, 0f,
+                        // 0f, 0f, withReposition: false)`: the position stays
+                        // as `TryMoveToTransformableSpaceInto` set it (undo
+                        // the port's withReposition Y swap), and the
+                        // post-Transform `localAI[1] = 12f` (`:30114`/`:59584`,
+                        // the SetDefaults zero loop wiped it) re-arms the
+                        // transform cooldown.
+                        npcs[i].y = y_before;
+                        npcs[i].local_ai[1] = 12.0;
+                    }
                     // `NPC.cs:81111-81114` — the Transform's ai1 argument
                     // lands AFTER the ai-zero loop (the aiStyle-68 waterfowl
                     // carries the drawn 200 + Next(200); the 75 pair pass 0).
@@ -15678,13 +15870,21 @@ fn destroyer_loot_anchor(
 }
 
 pub(crate) fn spawn_loot(app: &mut App, npc: &Npc) -> Option<bool> {
-    // The bestiary entry carries the vanilla id for every credited kind; a
-    // roster-gap kind (Empress / Prismatic Lacewing / Shimmer Slime) falls
-    // back to `NpcKind::net_id`'s `cs_id` chain (the `NPCLoot` arm's own
-    // type remap) instead of panicking the death pass.
-    let net_id = crate::bestiary::try_entry_for_npc(npc.kind, npc.slime)
-        .map(|e| e.net_id)
-        .unwrap_or_else(|| npc.kind.net_id());
+    // `ItemDropResolver.cs:16` — `_database.GetRulesForNPCID(info.npc.netID)`
+    // with `NPC.netID = type` (`NPC.cs:17861`): the NPC's OWN vanilla type,
+    // NOT the bestiary-credit fold. The fold is for kill credit only: the
+    // Golem parts (246/247/248/249) fold onto the body's entry (245) for the
+    // bestiary, but ItemDropDatabase registers the Golem rules on 245 only
+    // (`ItemDropDatabase.cs:652-666`), so in C# the parts roll NO loot (and
+    // no BossBag 3329). `wire_net_id` is the kind's own vanilla type for the
+    // folded segment families (`data.rs`'s `WIRE_IDS`, 693 rows = every
+    // kind); slimes keep their variant type (the variant's `type` id, e.g.
+    // Pinky -4 / Blue 1).
+    let net_id = if npc.kind == NpcKind::Slime {
+        npc.slime.net_id()
+    } else {
+        crate::npc::wire_net_id(npc.kind) as i32
+    };
     // W4-f35 LOOT FINAL — `NPCLoot`'s ENTRY gate (`NPC.cs:78832-78835`),
     // the terms reachable in the port's single-player classic world:
     // (a) the no-surface / getGoodWorld pre-Skeletron dungeon refusal —
@@ -21696,6 +21896,43 @@ mod pirate_invasion_tests {
         );
     }
 
+    /// W4-f41 (c2843) — `ItemDropResolver.cs:16` keys `GetRulesForNPCID` on
+    /// `info.npc.netID`, and `NPC.netID = type` (`NPC.cs:17861`): the NPC's
+    /// OWN vanilla type. The bestiary credit folds the Golem parts
+    /// 246-249 onto the body's 245 entry, but `ItemDropDatabase.cs:652-666`
+    /// registers the Golem rules (incl. BossBag 3329) on 245 only — the
+    /// parts must roll no loot and no BossBag; the body still drops.
+    #[test]
+    fn c2843_the_golem_parts_drop_no_body_loot() {
+        let mut a = crate::app::flow::front_flow_tests::flow_app(None, vec![], vec![]);
+        a.world = crate::test_world_helpers::ground();
+        a.world.compute_column_surface();
+        a.player = Some(crate::player::Player::spawn(&a.world));
+        for (kind, id) in [
+            (NpcKind::GolemHead, 246),
+            (NpcKind::GolemFistLeft, 247),
+            (NpcKind::GolemFistRight, 248),
+            (NpcKind::GolemHeadFree, 249),
+        ] {
+            assert_eq!(crate::npc::wire_net_id(kind), id, "own vanilla type");
+            let mut n = Npc::new(kind, 30.0 * 16.0, 100.0 * 16.0, 1, 0.0);
+            n.hp = 0;
+            n.player_interaction[a.local_id as usize] = true;
+            a.items.clear();
+            let _ = spawn_loot(&mut a, &n);
+            assert!(
+                a.items.is_empty(),
+                "{kind:?} (netID {id}) has no own drop rules; no folded-245 loot"
+            );
+        }
+        let mut body = Npc::new(NpcKind::Golem, 30.0 * 16.0, 100.0 * 16.0, 1, 0.0);
+        body.hp = 0;
+        body.player_interaction[a.local_id as usize] = true;
+        a.items.clear();
+        let _ = spawn_loot(&mut a, &body);
+        assert!(!a.items.is_empty(), "the Golem body's 245 rules still roll");
+    }
+
     /// W4-c39 event 1 (exec RE-DERIVE, research/114 §1a) — the invasion-clear
     /// tail of the first-clear trigger (`Main.cs:64335-64354`'s
     /// `SetEventFlagCleared` rows, ids 0/1/2/3 — all the default arm): the
@@ -22805,6 +23042,134 @@ mod rider_tests {
         let twin_bottom = twin_egg.y + twin_egg.size().1;
         assert_eq!(spawn.y + 30.0, twin_bottom, "the bottom-anchored reposition");
         assert!(spawn.wants_transform.is_none(), "the request drained");
+    }
+
+    /// W4-f41 (c2825) — `NPC.cs:91750`: `FindFrame()` runs ONCE per tick in
+    /// `UpdateNPC`. The style-75 pooled tail used to call it three times
+    /// (`find_frame_world_player` + `find_frame` + `find_frame_dust`). The
+    /// Drakomire rider's `FindFrame` arm advances `frameCounter` by 1 per
+    /// call while `ai[2] < 0` (`drakomire_frame`), so one tick must reach
+    /// 1.0, not 3.0.
+    #[test]
+    fn c2825_the_style75_find_frame_runs_once_per_tick() {
+        let (mut app, _player) = app_with_player();
+        let mut rider = Npc::new(NpcKind::SolarDrakomireRider, 110.0 * TILE_PX, 1800.0, 1, 0.0);
+        rider.hp = rider.max_hp;
+        rider.ai[2] = -1.0;
+        app.npcs.push(rider);
+        crate::world_sim::npcs::update_npcs(&mut app, 1.0 / 60.0);
+        let rider = app
+            .npcs
+            .iter()
+            .find(|n| n.kind == NpcKind::SolarDrakomireRider)
+            .expect("the rider lives (its carrier spawns on tick 1)");
+        assert_eq!(
+            rider.frame_counter, 1.0,
+            "one FindFrame per tick (`NPC.cs:91750`)"
+        );
+    }
+
+    /// W4-f41 (c2838) — the wall-crawler wall↔walk Transforms drain
+    /// (`NPC.cs:30095-30115` / `:59563-59585`): every pair maps, the
+    /// `withReposition: false` leaves the position untouched (the walk
+    /// box is 20 tall vs the wall 36 — a withReposition swap would move
+    /// `y` by -16), `localAI[1] = 12` re-arms the cooldown, and the
+    /// request clears.
+    #[test]
+    fn c2838_the_wall_creeper_transforms_drain_both_directions() {
+        // Walk → wall pairs: the walk kinds have no AI arm (inert), so the
+        // position check isolates the drain.
+        for (from, to, target) in [
+            (NpcKind::WallCreeper, NpcKind::WallCreeperWall, 165),
+            (NpcKind::JungleCreeper, NpcKind::JungleCreeperWall, 237),
+            (NpcKind::BlackRecluse, NpcKind::BlackRecluseWall, 238),
+            (NpcKind::BloodCrawler, NpcKind::BloodCrawlerWall, 240),
+            (NpcKind::DesertScorpionWalk, NpcKind::DesertScorpionWall, 531),
+        ] {
+            let (mut app, _player) = app_with_player();
+            let mut n = Npc::new(from, 110.0 * TILE_PX, 1800.0, 1, 0.0);
+            n.hp = n.max_hp;
+            n.wants_transform = Some(target);
+            let y_before = n.y;
+            let hp_before = n.hp;
+            let max_before = n.max_hp;
+            app.npcs.push(n);
+            crate::world_sim::npcs::update_npcs(&mut app, 1.0 / 60.0);
+            let t = app
+                .npcs
+                .iter()
+                .find(|m| m.kind == to)
+                .unwrap_or_else(|| panic!("{from:?} -> {to:?} (target {target})"));
+            assert!(t.wants_transform.is_none(), "the request drained");
+            assert_eq!(t.y, y_before, "withReposition: false keeps position");
+            assert_eq!(t.local_ai[1], 12.0, "the post-Transform localAI[1] = 12");
+            assert_eq!(
+                t.hp,
+                (hp_before * to.max_hp() / max_before).max(1),
+                "the integer life rescale (`NPC.cs:81106-81110`)"
+            );
+        }
+        // Wall → walk pairs: the wall kind's own style-40 AI runs first, so
+        // the mapping / cooldown latch / clear are pinned (the latch 12
+        // suppresses the AI's own transform attempt).
+        for (from, to, target) in [
+            (NpcKind::WallCreeperWall, NpcKind::WallCreeper, 164),
+            (NpcKind::JungleCreeperWall, NpcKind::JungleCreeper, 236),
+            (NpcKind::BlackRecluseWall, NpcKind::BlackRecluse, 163),
+            (NpcKind::BloodCrawlerWall, NpcKind::BloodCrawler, 239),
+            (NpcKind::DesertScorpionWall, NpcKind::DesertScorpionWalk, 530),
+        ] {
+            let (mut app, _player) = app_with_player();
+            let mut n = Npc::new(from, 110.0 * TILE_PX, 1800.0, 1, 0.0);
+            n.hp = n.max_hp;
+            // Skip the style-40 AI's own transform attempt: the latch = 12.
+            n.local_ai[1] = 12.0;
+            n.wants_transform = Some(target);
+            app.npcs.push(n);
+            crate::world_sim::npcs::update_npcs(&mut app, 1.0 / 60.0);
+            assert!(
+                app.npcs.iter().any(|m| m.kind == to),
+                "{from:?} -> {to:?} (target {target})"
+            );
+            let t = app.npcs.iter().find(|m| m.kind == to).unwrap();
+            assert!(t.wants_transform.is_none(), "the request drained");
+            assert_eq!(t.local_ai[1], 12.0, "the post-Transform localAI[1] = 12");
+        }
+    }
+
+    /// W4-f41 (c2838 / F446 c1113) — the end-to-end style-40 → drain route:
+    /// a WallCreeperWall in open air takes the `axis_style40` transform
+    /// request (`TryMoveToTransformableSpaceInto` moves the top-left to the
+    /// 36×36 → 50×20 bottom-centre resize, `(2000, 1000) → (1993, 1016)`),
+    /// then the drain swaps the kind WITHOUT `withReposition` (no +16 back
+    /// or −16 shift), re-stamps `localAI[1] = 12`, and clears the request.
+    #[test]
+    fn c2838_the_style40_step_drains_into_the_walk_form() {
+        let (mut app, _player) = app_with_player();
+        app.world = World::new("t".into(), 400, 400); // open air: no walls
+        let mut player = Player::spawn(&app.world);
+        // Player centre (2016, 1016) snaps to the NPC centre's 8-px cell →
+        // the chase delta is zero and the AI keeps velocity (0, 0).
+        player.x = 2006.0;
+        player.y = 995.0;
+        app.player = Some(player);
+        let mut wall = Npc::new(NpcKind::WallCreeperWall, 2000.0, 1000.0, 1, 0.0);
+        wall.hp = wall.max_hp;
+        wall.target = 0;
+        app.npcs.push(wall);
+        crate::world_sim::npcs::update_npcs(&mut app, 1.0 / 60.0);
+        let walk = app
+            .npcs
+            .iter()
+            .find(|n| n.kind == NpcKind::WallCreeper)
+            .expect("the wall form drops into the walk form (164)");
+        assert_eq!(
+            (walk.x, walk.y),
+            (1993.0, 1016.0),
+            "the adjusted top-left survives withReposition: false"
+        );
+        assert_eq!(walk.local_ai[1], 12.0, "the post-Transform latch (`:30114`)");
+        assert!(walk.wants_transform.is_none(), "the request drained");
     }
 
     #[test]
@@ -27819,6 +28184,141 @@ mod worm_tests {
         }
     }
 
+    /// W4-f41 (c2807) — `NPC.cs:51585-51635`: the Phantasm Dragon (454-459)
+    /// and Blood Eel (621-623) top-of-`AI_006_Worms` block. The 454 head
+    /// latches the one-shot Item119 cue, sets `dontTakeDamage = alpha > 0`,
+    /// bursts 2× dust 228 (`noGravity`/`noLight`, scale 2) while invulnerable
+    /// and fades 42/tick; a follower stays parked while the leader alpha is
+    /// >= 85 (`:51593`) and fades behind it after. The eel head bursts 2×
+    /// dust 5 and, once alpha reaches 0, rolls `Next(5) == 0` per tick for
+    /// one dust 5 (`:51630-51633`).
+    #[test]
+    fn c2807_the_dragon_and_eel_fade_blocks_mirror_ai_006() {
+        let world = World::new("t".into(), 64, 400);
+        let dctx = crate::npc::permissive_dust_ctx(&world);
+        let active = |d: &tr_core::particles::DustPool| {
+            d.slots().iter().filter(|s| s.active).count()
+        };
+        // --- Phantasm Dragon: 454 head + one 455 follower ---
+        let mut rng = UnifiedRandom::new(17);
+        let mut dust = tr_core::particles::DustPool::new();
+        let mut head = Npc::new(NpcKind::CultistDragonHead, 160.0, 160.0, 1, 0.0);
+        head.hp = head.max_hp;
+        head.alpha = 255;
+        head.worm_id = 7;
+        head.seg_index = 0;
+        head.worm_inited = true;
+        let mut body = Npc::new(NpcKind::CultistDragonBody1, 160.0, 192.0, 1, 0.0);
+        body.hp = body.max_hp;
+        body.alpha = 255;
+        body.worm_id = 7;
+        body.seg_index = 1;
+        body.worm_inited = true;
+        let mut tail = Npc::new(NpcKind::CultistDragonTail, 160.0, 224.0, 1, 0.0);
+        tail.hp = tail.max_hp;
+        tail.alpha = 255;
+        tail.worm_id = 7;
+        tail.seg_index = 2;
+        tail.worm_inited = true;
+        let mut npcs = vec![head, body, tail];
+        let mut next_id = 1u32;
+        // Tick 1: cue latch + head dust; the follower behind the 213 leader
+        // only takes dontTakeDamage.
+        update_worms_in_dust(&world, None, &mut npcs, &mut rng, &mut next_id, &mut dust, &dctx);
+        assert_eq!(npcs[0].local_ai[3], 1.0, "the Item119 latch (localAI[3] 0→1)");
+        assert_eq!(npcs[0].wants_sound.len(), 1, "the cue queued once");
+        assert_eq!(
+            npcs[0].wants_sound[0].cue,
+            crate::npc::NpcSoundCue::ItemCue(119),
+            "SoundID.Item119 (`NPC.cs:51587`)"
+        );
+        assert!(npcs[0].dont_take_damage && npcs[1].dont_take_damage, "alpha > 0 → shielded");
+        assert_eq!(npcs[0].alpha, 213, "255 − 42");
+        assert_eq!(npcs[1].alpha, 255, "the follower holds while the leader ≥ 85");
+        assert_eq!(active(&dust), 2, "the head's 2× dust 228");
+        assert!(
+            dust.slots()
+                .iter()
+                .filter(|s| s.active)
+                .all(|s| s.dust_type == 228 && s.no_gravity && s.no_light),
+            "type 228 with the noGravity/noLight posts (`:51600-51601`)"
+        );
+        // Tick 2: the cue does not refire.
+        update_worms_in_dust(&world, None, &mut npcs, &mut rng, &mut next_id, &mut dust, &dctx);
+        assert_eq!(npcs[0].wants_sound.len(), 1, "one-shot latch");
+        // Ticks 3..5: the head 171 → 129 → 87 → 45; at 45 the follower starts.
+        for _ in 0..3 {
+            update_worms_in_dust(&world, None, &mut npcs, &mut rng, &mut next_id, &mut dust, &dctx);
+        }
+        assert_eq!(npcs[0].alpha, 45, "87 − 42");
+        assert_eq!(npcs[1].alpha, 213, "the follower fades behind the <85 head");
+        // Ticks 6..7: the head floors at 0; the follower keeps fading.
+        for _ in 0..2 {
+            update_worms_in_dust(&world, None, &mut npcs, &mut rng, &mut next_id, &mut dust, &dctx);
+        }
+        assert_eq!(npcs[0].alpha, 0, "3 − 42 floors at 0");
+        assert!(npcs[0].dont_take_damage, "`:51592` ran while alpha was 3");
+        // Tick 8: alpha == 0 opens damage and stops the head dust.
+        update_worms_in_dust(&world, None, &mut npcs, &mut rng, &mut next_id, &mut dust, &dctx);
+        assert!(!npcs[0].dont_take_damage, "alpha == 0 → dontTakeDamage false");
+        assert_eq!(npcs[1].alpha, 87, "the follower's own 7-tick fade advances");
+        assert_eq!(npcs[2].alpha, 255, "the tail still holds behind the 87 body");
+        // Head dust ticks 1..7 (14), body dust ticks 5..8 (8); the tail has
+        // not started its fade yet (its leader is 87 >= 85).
+        assert_eq!(active(&dust), 22, "the 228 bursts stop once alpha is 0");
+        // --- Blood Eel: 621 head (worm_inited skips the chain spawn) ---
+        let mut rng = UnifiedRandom::new(29);
+        let mut dust = tr_core::particles::DustPool::new();
+        let mut eel = Npc::new(NpcKind::BloodEelHead, 160.0, 160.0, 1, 0.0);
+        eel.hp = eel.max_hp;
+        eel.alpha = 255;
+        eel.worm_id = 9;
+        eel.seg_index = 0;
+        eel.worm_inited = true;
+        let mut npcs = vec![eel];
+        let mut next_id = 1u32;
+        let mut mirror = UnifiedRandom::new(29);
+        let dust_5_draws = |r: &mut UnifiedRandom| {
+            // BloodEelHead is 28×28; dust 5 hits no per-type tweak: the 6
+            // `Dust.NewDust` internals (box pair, velocity pair, frame row,
+            // scale jitter).
+            let _ = r.next_max(24);
+            let _ = r.next_max(24);
+            let _ = r.next_range(-20, 21);
+            let _ = r.next_range(-20, 21);
+            let _ = r.next_max(3);
+            let _ = r.next_range(-20, 21);
+        };
+        let mut expected_dust = 0usize;
+        let mut alpha_sim = 255u8;
+        for tick in 1..=10 {
+            update_worms_in_dust(&world, None, &mut npcs, &mut rng, &mut next_id, &mut dust, &dctx);
+            if alpha_sim > 0 {
+                dust_5_draws(&mut mirror);
+                dust_5_draws(&mut mirror);
+                expected_dust += 2;
+                alpha_sim = alpha_sim.saturating_sub(42);
+            }
+            if alpha_sim == 0 && mirror.next_max(5) == 0 {
+                dust_5_draws(&mut mirror);
+                expected_dust += 1;
+            }
+            if tick == 7 {
+                assert_eq!(npcs[0].alpha, 0, "3 − 42 floors at 0");
+                assert!(npcs[0].dont_take_damage, "the reaching-0 tick began at alpha 3");
+            }
+            if tick == 8 {
+                assert!(!npcs[0].dont_take_damage, "alpha == 0 → dontTakeDamage false");
+            }
+        }
+        assert_eq!(rng, mirror, "the 10-tick eel draw ledger (`:51619-51633`)");
+        assert_eq!(active(&dust), expected_dust, "2×5 per fade tick + the Next(5) draws");
+        assert!(
+            dust.slots().iter().filter(|s| s.active).all(|s| s.dust_type == 5),
+            "dust 5 only"
+        );
+    }
+
     #[test]
     fn the_destroyer_and_crawltipede_spawns_draw_nothing() {
         // The Destroyer rides `AI_037`'s own roll (outside the `:51303`
@@ -32497,10 +32997,14 @@ mod dd2_tier_tests {
             (575, NpcKind::DD2KoboldFlyerT3),
             (576, NpcKind::DD2OgreT2),
             (577, NpcKind::DD2OgreT3),
+            // The DD2 glider 578 (`DD2LightningBug`) resolves both ways and
+            // belongs to the Old One's Army set (`NPCID.cs:4773`).
+            (578, NpcKind::DD2LightningBug),
         ] {
             assert_eq!(super::nid_of(id), Some(kind), "{}", id);
             assert_eq!(super::dd2_pool_id(kind), Some(id), "{}", id);
         }
+        assert!(tr_core::dd2::belongs_to_ooa(578), "the glider is an OOA hostile");
     }
 
     /// `AI_108_DivingFlyer`'s state machine (`NPC.cs:65392-65788`): the
@@ -36667,6 +37171,25 @@ mod empress_wiring_tests {
         assert_eq!(app.npcs[0].buffs.buff_time_of(353), 100);
         assert!(!app.npcs[1].shimmer_wet);
         assert_eq!(app.npcs[1].buffs.find_buff_index(353), None);
+    }
+
+    /// W4-f41 (c2819) — `NPC.cs:91729-91732`: `UpdateCollision()` (the only
+    /// caller of `Collision_WaterCollision`, `:94335-94359`) runs only
+    /// `if (!noTileCollide)`. A noTileCollide NPC inside the shimmer pool
+    /// keeps the wet flags clear and gets no Shimmering buff 353.
+    #[test]
+    fn c2819_the_shimmer_contact_skips_no_tile_collide_kinds() {
+        let mut app = app();
+        let mut flying =
+            Npc::new(NpcKind::CultistDragonHead, 30.0 * TILE_PX, 118.0 * TILE_PX, 1, 0.0);
+        flying.hp = flying.max_hp;
+        assert!(flying.kind.no_tile_collide(), "the fixture kind is noTileCollide");
+        app.npcs.push(flying);
+        shimmer_wet_contact_pass(&mut app);
+        assert!(!app.npcs[0].shimmer_wet, "UpdateCollision never ran");
+        assert!(!app.npcs[0].honey_wet);
+        assert!(!app.npcs[0].wet);
+        assert_eq!(app.npcs[0].buffs.find_buff_index(353), None, "no buff 353");
     }
 
     /// Doc-sweep lane 36 — the state-25 emergence seam is LIVE: a Guide
