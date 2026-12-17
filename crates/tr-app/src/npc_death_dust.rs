@@ -658,10 +658,27 @@ fn circular(rng: &mut UnifiedRandom, hw: f32, hh: f32) -> Vec2 {
     Vec2::new(unit.x * hw * r, unit.y * hh * r)
 }
 
+/// F192 c1163 — the kinds whose C# `HitEffect` death arm is already fully
+/// owned by another death feed, so g60's `death_dust_feed` must stay
+/// silent. The Sharkron pair (372/373): `NPC.cs:85317-85338` (75× dust-5
+/// from `Center - (25,25)` + the four gores 583/577/578/579) is emitted
+/// end-to-end by `world_sim/npcs.rs::style74_death_feed`
+/// (`world_sim/npcs.rs:12447-12452`); running the g60 `372 | 373` arm as
+/// well would double both the dust and the UpdateNPCs RNG stream.
+fn death_dust_feed_skips_kind(kind: NpcKind) -> bool {
+    matches!(kind, NpcKind::Sharkron | NpcKind::Sharkron2)
+}
+
 /// The death retain's entry: snapshot the corpse, run the kind's death
 /// half on the `UpdateNPCs` stream. Kinds outside the lane no-op (their
 /// HitEffect stays the documented visual skip / the sibling lanes').
 pub(crate) fn death_dust_feed(app: &mut crate::app::App, npc: &Npc) {
+    // F192 c1163 — the Sharkron pair's whole C# branch (`:85317-85338`) is
+    // `style74_death_feed`'s; skip before the type lookup so neither the
+    // g60 `372 | 373` arm nor a folded type can fire a second burst.
+    if death_dust_feed_skips_kind(npc.kind) {
+        return;
+    }
     // The vanilla type: the Sharkron2 fold is explicit (the style71
     // adapter's precedent — `cs_id`'s bestiary fallback folds 373 onto
     // the Sharkron 372 row, and the shared arm covers both).
@@ -1005,6 +1022,9 @@ pub(crate) fn death_dust_draws(fx: &mut DeathFx) {
         // from `Center - (25,25)`, box 50×50, at `(2×hd, -2)`, then
         // velocity /= 2 (the `npc_ai_style71.rs` death plan's draws).
         // The four gores (583/577/578/579) are constant-argument.
+        // F192 c1163 — `death_dust_feed` returns early for the Sharkron
+        // pair: `style74_death_feed` owns this whole C# branch end-to-end;
+        // the arm stays only for the direct `death_dust_draws` witness.
         372 | 373 => {
             let (cx, cy) = (fx.pos.x + fx.w as f32 * 0.5, fx.pos.y + fx.h as f32 * 0.5);
             let pos = Vec2::new(cx - 25.0, cy - 25.0);
@@ -3070,12 +3090,18 @@ pub fn death_dust(
                 d.no_gravity = true;
             }
         }
-        // `NPC.cs:87152-87163` — the Cursed Hammer (83) / Enchanted Sword
+        // `NPC.cs:88287-88302` — the Cursed Hammer (83) / Enchanted Sword
         // (84): 20 type-31 puffs at (0,0), scale 1.5, velocity×2 +
-        // noGravity, THEN the gore tail's ARGUMENT draws — 3 gores each
-        // with a `Next(-2,3)` x/y velocity pair (`:87158`/`:87160`/
-        // `:87162`, 6 draws). The bodies + kicks stay d55's (the g63
-        // gore-sibling rule); the draws are consumed here in C# order.
+        // noGravity, THEN the gore tail's 3 × `Next(-2,3)` X/Y velocity
+        // pairs (6 draws; `1.4.6.2 :88294`/`:88297`/`:88300`).
+        // F192 c1164 — F191 c1191 made this arm the SINGLE owner of those
+        // 6 argument draws (`npc_hit_effect_d.rs::cursed_weapon_death`
+        // no longer re-consumes them: it spawns the three gore-61 bodies
+        // with a zero velocity base + the NewGore kicks). Do NOT drop the
+        // loop: C# consumes 12 draws here (6 args + 6 kicks). The
+        // remaining 1:1 gap is the C# interleaving (args then kicks per
+        // gore) and the arg values reaching the gore bodies, which needs
+        // a `cursed_weapon_death`/`GorePool` change outside this file.
         // 179 CrimsonAxe rides the SAME arm (batch 15, g8's row — the
         // shared `:87141` 83/84/179 arm, the same 6 argument draws).
         83 | 84 | 179 => {
@@ -5149,5 +5175,56 @@ mod tests_union_b {
         let mut rng = UnifiedRandom::new(307);
         assert!(!death_dust(&n, 134, &mut dust, &ctx(), &mut rng, &w));
         assert_eq!(rng, UnifiedRandom::new(307), "the unwired head draws nothing");
+    }
+
+    /// F192 c1163 — `NPC.cs:85317-85338` (372/373): the Sharkron pair's
+    /// death dust (75× dust-5) + the four gores are owned end-to-end by
+    /// `world_sim/npcs.rs::style74_death_feed`; `death_dust_feed` must skip
+    /// the pair so the g60 `372 | 373` arm does not re-draw the dust and
+    /// double-consume the UpdateNPCs stream.
+    #[test]
+    fn f192_the_sharkron_pair_is_owned_by_the_style74_feed() {
+        assert!(death_dust_feed_skips_kind(NpcKind::Sharkron));
+        assert!(death_dust_feed_skips_kind(NpcKind::Sharkron2));
+        assert!(
+            !death_dust_feed_skips_kind(NpcKind::DukeFishron),
+            "370 keeps its own g60 arm"
+        );
+        // The g60 arm's body still mirrors the C# 75× dust-5 burst for the
+        // direct witness path.
+        let w = air();
+        let c = ctx();
+        let n = corpse(NpcKind::Sharkron);
+        let (bw, bh) = n.size();
+        let mut pool = DustPool::new();
+        let mut rng = UnifiedRandom::new(293);
+        let mut fx = DeathFx {
+            ty: 372,
+            pos: Vec2::new(n.x, n.y),
+            w: bw as i32,
+            h: bh as i32,
+            vel: Vec2::new(n.vx, n.vy),
+            hit_dir: n.last_hit_dir,
+            old_pos: n.old_pos,
+            trail_len: n.trail_len,
+            rng: &mut rng,
+            dust: &mut pool,
+            ctx: &c,
+            world: &w,
+        };
+        death_dust_draws(&mut fx);
+        let mut twin = UnifiedRandom::new(293);
+        for _ in 0..75 {
+            let _px = twin.next_max(50 - 4);
+            let _py = twin.next_max(50 - 4);
+            let _vx = twin.next_range(-20, 21);
+            let _vy = twin.next_range(-20, 21);
+            let _row = twin.next_max(3);
+            let _scale = twin.next_range(-20, 21);
+        }
+        assert_eq!(rng, twin, "75 × six dust draws + velocity /= 2");
+        let live: Vec<_> = pool.slots().iter().filter(|d| d.active).collect();
+        assert_eq!(live.len(), 75);
+        assert!(live.iter().all(|d| d.dust_type == 5));
     }
 }

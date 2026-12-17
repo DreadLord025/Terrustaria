@@ -578,47 +578,52 @@ pub fn town_critter_step(
             if npc.vy < 0.0 && town::town_critter(net_id) && !flag8 {
                 npc.vy *= 1.2;
             }
-        } else if npc.ai[0] == 8.0 {
-            // `:54893-54922` — the standoff hold (state 8): the timer
-            // refreshes while a threat is still stamped (`:54897-54901`),
-            // and expiry draws `Next(60)` twice (`:54918`/`:54920`).
-            npc.vx *= 0.8;
-            npc.ai[1] -= 1.0;
-            if npc.ai[1] < 60.0 && flag17 {
-                npc.ai[1] = 180.0;
-                npc.net_update = true;
-            }
-            if npc.ai[1] <= 0.0 {
-                npc.ai[0] = 0.0;
-                npc.ai[1] = 60.0 + rng.next_max(60) as f32;
-                npc.ai[2] = 0.0;
-                npc.local_ai[3] = 30.0 + rng.next_max(60) as f32;
-                npc.net_update = true;
-            }
-        } else if false {
             // `:54823-54850` — the flag15 (IsTownSlime) airborne ledge
             // brake — false for every ported critter (the module doc).
         }
-        // `:54852-54868` — the 30-tick stuck detector.
-        if npc.old_x == npc.x
+        // `:54852-54868` — the 30-tick stuck detector. `localAI[2]++ >= 30f`
+        // is a POST-increment (the comparison reads the OLD value: the body
+        // fires on the 31st stuck tick), and the gravity probe reads the
+        // LIVE `NPC.gravity` (`velocity + new Vector2(0f, gravity)`), i.e.
+        // the tick's depth/wet-scaled `depth_gravity`, not a fixed 0.3.
+        let stuck_shape = npc.old_x == npc.x
             && npc.old_y == npc.y
             && npc.old_vx == npc.vx
-            && npc.old_vy == npc.vy + 0.3
-            && !flag17
-        {
-            npc.local_ai[2] += 1.0;
-            if npc.local_ai[2] >= 30.0 {
-                npc.local_ai[2] = 0.0;
-                npc.ai[0] = 1.0;
-                npc.ai[1] = 200.0 + rng.next_max(300) as f32;
-                npc.ai[2] = 0.0;
-                if town::town_critter(net_id) {
-                    npc.ai[1] += rng.next_range(200, 400) as f32;
-                }
-                npc.facing *= -1;
-                npc.vx *= -1.0;
-                npc.net_update = true;
+            && npc.old_vy == npc.vy + npc.depth_gravity(world)
+            && !flag17;
+        let stuck_count = npc.local_ai[2];
+        if stuck_shape && stuck_count >= 30.0 {
+            npc.local_ai[2] = 0.0;
+            npc.ai[0] = 1.0;
+            npc.ai[1] = 200.0 + rng.next_max(300) as f32;
+            npc.ai[2] = 0.0;
+            if town::town_critter(net_id) {
+                npc.ai[1] += rng.next_range(200, 400) as f32;
             }
+            npc.facing *= -1;
+            npc.vx *= -1.0;
+            npc.net_update = true;
+        } else if stuck_shape {
+            npc.local_ai[2] += 1.0;
+        }
+    } else if npc.ai[0] == 8.0 {
+        // `:54893-54922` — the standoff hold (state 8) is its own TOP-LEVEL
+        // state-machine arm (sibling of state 0/1, NOT gated on velocity.Y):
+        // the parked critter decays vx and counts ai[1] down; the timer
+        // refreshes while a threat is still stamped (`:54897-54901`), and
+        // expiry draws `Next(60)` twice (`:54918`/`:54920`).
+        npc.vx *= 0.8;
+        npc.ai[1] -= 1.0;
+        if npc.ai[1] < 60.0 && flag17 {
+            npc.ai[1] = 180.0;
+            npc.net_update = true;
+        }
+        if npc.ai[1] <= 0.0 {
+            npc.ai[0] = 0.0;
+            npc.ai[1] = 60.0 + rng.next_max(60) as f32;
+            npc.ai[2] = 0.0;
+            npc.local_ai[3] = 30.0 + rng.next_max(60) as f32;
+            npc.net_update = true;
         }
     }
 }
@@ -814,5 +819,89 @@ mod tests {
         town_critter_step(&mut n, &w, &ctx(&players), &mut rng);
         assert_eq!(rng, mirror, "no Next(80) draw at night");
         assert_eq!(n.facing, 1, "no home-band flip");
+    }
+
+    #[test]
+    fn the_flee_standoff_state_eight_is_reachable() {
+        // `:54893-54922` — `ai[0] == 8f` is its own top-level state-machine
+        // arm (a sibling of state 1, NOT gated on velocity.Y): the parked
+        // critter decays vx ×0.8 and counts ai[1] down; expiry returns to
+        // state 0 with `Next(60)` twice (`:54918`/`:54920`).
+        let w = ground();
+        let players = [cand(1000.0, 900.0)];
+        let mut n = duck(1000.0, 944.0);
+        n.target = 0;
+        n.home = Some((62, 60));
+        n.ai[0] = 8.0;
+        n.ai[1] = 5.0;
+        n.vx = 1.0;
+        n.facing = -1;
+        n.critter_danger = 0; // flag17 false
+        let mut rng = UnifiedRandom::new(11);
+        let mut mirror = rng.clone();
+        town_critter_step(&mut n, &w, &ctx(&players), &mut rng);
+        assert_eq!(n.ai[0], 8.0, "the standoff arm runs while ai[0] == 8");
+        assert_eq!(n.vx, 0.8, "velocity.X *= 0.8f");
+        assert_eq!(n.ai[1], 4.0, "ai[1]--");
+        assert_eq!(rng, mirror, "a hold tick draws nothing");
+        // Expiry: ai[1] = 0 → -1 <= 0 → state 0, two Next(60) draws.
+        n.ai[1] = 0.0;
+        town_critter_step(&mut n, &w, &ctx(&players), &mut rng);
+        assert_eq!(n.ai[0], 0.0);
+        assert_eq!(n.ai[1], 60.0 + mirror.next_max(60) as f32);
+        assert_eq!(n.ai[2], 0.0);
+        assert_eq!(n.local_ai[3], 30.0 + mirror.next_max(60) as f32);
+        assert_eq!(rng, mirror, "the state-8 exit census");
+    }
+
+    #[test]
+    fn the_stuck_detector_fires_on_the_thirty_first_tick() {
+        // `:54852` — `oldPosition == position && oldVelocity == velocity +
+        // new Vector2(0f, gravity) && !flag17 && localAI[2]++ >= 30f`: the
+        // post-increment compares the OLD counter (the body fires on the
+        // 31st stuck tick), and the gravity probe reads the live
+        // `NPC.gravity` (`:92137-92211`) — the depth-clamped 0.3 × 0.25.
+        let w = ground();
+        let players = [cand(1000.0, 900.0)];
+        let mut n = duck(1000.0, 944.0);
+        let (_, h) = n.size();
+        n.y = 60.0 * 16.0 - h; // feet exactly on the row-60 floor top
+        n.target = 0;
+        n.home = Some((62, 60));
+        n.ai[0] = 1.0;
+        n.ai[1] = 500.0;
+        n.vx = 1.0;
+        n.vy = 0.0;
+        n.facing = 1;
+        n.critter_danger = 0;
+        n.local_ai[2] = 29.0;
+        let g = n.depth_gravity(&w);
+        assert!((g - 0.075).abs() < 1e-5, "the live depth-clamped gravity");
+        n.old_x = n.x;
+        n.old_y = n.y;
+        n.old_vx = n.vx;
+        n.old_vy = n.vy + g;
+        let mut rng = UnifiedRandom::new(7);
+        let mut mirror = rng.clone();
+        town_critter_step(&mut n, &w, &ctx(&players), &mut rng);
+        assert_eq!(n.local_ai[2], 30.0, "post-increment: 29 → 30, no fire yet");
+        assert_eq!(n.ai[0], 1.0, "no stick detected on the 30th tick");
+        assert_eq!(rng, mirror, "the 30th stuck tick draws nothing");
+        // The 31st stuck tick: old value 30 >= 30 → reset and flee.
+        n.old_x = n.x;
+        n.old_y = n.y;
+        n.old_vx = n.vx;
+        n.old_vy = n.vy + g;
+        n.ai[1] = 500.0;
+        town_critter_step(&mut n, &w, &ctx(&players), &mut rng);
+        assert_eq!(n.local_ai[2], 0.0, "the trigger resets the counter");
+        assert_eq!(n.ai[0], 1.0);
+        let next = mirror.next_max(300);
+        let crit = mirror.next_range(200, 400);
+        assert_eq!(n.ai[1], 200.0 + next as f32 + crit as f32);
+        assert_eq!(n.ai[2], 0.0);
+        assert_eq!(n.facing, -1, "direction *= -1");
+        assert_eq!(n.vx, -1.0, "velocity.X *= -1f");
+        assert_eq!(rng, mirror, "the stuck-flip RNG census");
     }
 }
