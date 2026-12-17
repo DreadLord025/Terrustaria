@@ -2661,7 +2661,7 @@ pub fn generate_dungeon_with_setup(
         Some((ex, ey)) => (ex - 10 + r.next(20) as i32, ey + 30),
         None => (dungeon_location, start_row),
     };
-    let (rooms, halls) = crawl_layout(
+    let (mut rooms, mut halls) = crawl_layout(
         world,
         layout_x,
         layout_y,
@@ -2672,6 +2672,11 @@ pub fn generate_dungeon_with_setup(
         world.height,
         r,
     );
+
+    // `DungeonCrawler.cs:389` — `globalFeatureScalar` is snapped right after
+    // the layout (`dungeonRooms.Count`), BEFORE the entrance walk's injected
+    // rooms join the list at `:456-461`.
+    let layout_room_count = rooms.len();
 
     // `DungeonCrawler.cs:379-401` — the topmost generated room's centre/top is
     // the entrance-hall start point and the feature tail's
@@ -2726,43 +2731,17 @@ pub fn generate_dungeon_with_setup(
         // test reads the current walk position AFTER that draw.
         if room_delay == 0 && r.next(5) == 0 && current.1 > world.world_surface + 100.0 {
             room_delay = 10;
-            let saved = current;
-            // `:455` — `MakeDungeon_GetHallSettings` draws the hall's
-            // `RandomSeed` (`:814`); `GenerateHall` moves the C#
-            // `generatingDungeonPositionX/Y` to the hall's end.
-            let seed = r.next_i32();
-            let mut hr = HallSeed::from_i32(seed);
-            let (_, end) = generate_hall(
+            inject_entrance_hall_and_room(
                 world,
-                current.0 as i32,
-                current.1 as i32,
+                &mut current,
                 brick,
                 cracked,
                 wall,
-                world.height,
-                &mut hr,
                 &mut last_hall,
+                r,
+                &mut rooms,
+                &mut halls,
             );
-            current = end;
-            // `:456-461` — the room at the hall's end, on the second
-            // `genRand.Next()` seed. The C# room is not registered in
-            // `dungeonRooms` (only the layout provider registers), so the
-            // record is discarded.
-            let seed = r.next_i32();
-            let mut rr = HallSeed::from_i32(seed);
-            let _injected = generate_room(
-                world,
-                current.0 as i32,
-                current.1 as i32,
-                ROOM_STRENGTH_SCALAR,
-                false,
-                brick,
-                cracked,
-                wall,
-                &mut rr,
-            );
-            // `:462-463` — the position is restored after the injection.
-            current = saved;
         }
         let (end, surface) = if entrance_pos.is_some() {
             // `:465-468` — `MakeDungeon_GenerateNextEntranceHall_Precalculated`.
@@ -2805,6 +2784,9 @@ pub fn generate_dungeon_with_setup(
                 r,
             )
         };
+        // The legacy arm already returns its `(int)val` end
+        // (`LegacyEntranceDungeonHall.cs:367-368`); the precalculated arm keeps
+        // the wrapper's f64 `currentPos = val` (`DungeonCrawler.cs:573`).
         current = end;
         if surface {
             created_on_surface = true;
@@ -2839,6 +2821,11 @@ pub fn generate_dungeon_with_setup(
         .micro_seeds
         .contains(crate::seeds::MicroSeedFlags::SURFACE_IS_DESERT);
     let entrance_world_surface = world.world_surface;
+    // `Main.dungeonY` at the `:497` EarlyDual pass: set by the entrance's
+    // `SetOldManSpawnAndSpawnOldManIfDefaultDungeon` (`:474` →
+    // `LegacyDungeonEntrance.cs:581`, `DungeonUtils.cs:1670-1673`,
+    // `GenVars.CurrentDungeon == 0`). Starts at `WorldGen.cs:6996`'s reset 0.
+    let mut dungeon_y = 0i32;
     let entrance = if entrance_type == DungeonEntranceType::Legacy {
         let res = legacy_entrance(
             world,
@@ -2863,8 +2850,15 @@ pub fn generate_dungeon_with_setup(
         entrance_shared_top = Some(res.shared_top);
         entrance_shared_rect = Some(res.shared_rect);
         entrance_platform = res.platform;
+        dungeon_y = res.old_man_y;
         Some(res.hitbox)
     } else {
+        // The Dome/Tower bodies call `SetOldManSpawnAndSpawnOldManIfDefaultDungeon(
+        // i, num7, generating)` (`DomeDungeonEntrance.cs:472`,
+        // `TowerDungeonEntrance.cs:492`) with `num7 = j - 30` (`:84`/`:83`) and
+        // `j` the `:474` generating position — only that `Main.dungeonY` row is
+        // carried here.
+        dungeon_y = current.1 as i32 - 30;
         // The Dome/Tower entrances are precalculated; their `GenerateEntrance`
         // bodies are still unported, so the fixed carve stays as the stand-in
         // (drawn AFTER the hall walk so it overwrites the path).
@@ -2983,7 +2977,8 @@ pub fn generate_dungeon_with_setup(
     // are empty (`dungeonGenerationStyles` is the single style-0 wrapper, so
     // no dictionary key 1/2/3/4/5/9 exists) and the `DungeonType.Default`
     // pit-trap tail (`DungeonGlobalEarlyDualDungeonFeatures.cs:618-660`) is
-    // the live body.
+    // the live body; on a dual world that tail returns at `:618-621`
+    // (`if (data.Type != DungeonType.Default) return;`).
     let pit_style = super::dungeon_room_content::current_dungeon_style(
         brick,
         cracked,
@@ -2997,6 +2992,8 @@ pub fn generate_dungeon_with_setup(
             world,
             &fp,
             &pit_style,
+            dual,
+            dungeon_y,
             &mut make_next_pit_trap_flooded,
             r,
         )
@@ -3154,7 +3151,7 @@ pub fn generate_dungeon_with_setup(
             let inner = r.take_inner();
             let mut rng = super::noise::PassRng(inner);
             let paintings_scalar = if dual {
-                (rooms.len() as f64 / 20.0).max(1.0)
+                (layout_room_count as f64 / 20.0).max(1.0)
             } else {
                 1.0
             };
@@ -3219,6 +3216,67 @@ pub fn generate_dungeon_with_setup(
     let _ = setup.entrance_strength_x2;
     let _ = setup.entrance_strength_y2;
     entrance_anchor
+}
+
+/// `MakeDungeon` `:453-463` — the roomDelay harvest's injected legacy hall
+/// and room: `MakeDungeon_GetHall_Legacy(...).GenerateHall(...)` followed by
+/// `MakeDungeon_GetRoom(...).GenerateRoom(...)`. Both register in
+/// `dungeonHalls`/`dungeonRooms` (`MakeDungeon_GetHall`/`MakeDungeon_GetRoom`
+/// default `addToData = true`, `DungeonCrawler.cs:937-940`/`:960-963`) and
+/// their bounds union into `dungeonBounds` (`LegacyDungeonRoom.cs:243`,
+/// `LegacyDungeonHall.cs:737-738`), so the records feed
+/// [`accumulated_dungeon_bounds`], [`calculate_platforms_and_doors`] and
+/// [`place_basic_chests`]. `current` carries the hall's end while the room
+/// runs and is restored to the saved position afterwards (`:462-463`).
+#[allow(clippy::too_many_arguments)]
+fn inject_entrance_hall_and_room(
+    world: &mut World,
+    current: &mut (f64, f64),
+    brick: u16,
+    cracked: u16,
+    wall: u16,
+    last_hall: &mut (f64, f64),
+    r: &mut HallSeed,
+    rooms: &mut Vec<DungeonRoomRecord>,
+    halls: &mut Vec<DungeonHallRecord>,
+) {
+    let saved = *current;
+    // `:455` — `MakeDungeon_GetHallSettings` draws the hall's `RandomSeed`
+    // (`:814`); `GenerateHall` moves the C# `generatingDungeonPositionX/Y` to
+    // the hall's end.
+    let seed = r.next_i32();
+    let mut hr = HallSeed::from_i32(seed);
+    let (hall, end) = generate_hall(
+        world,
+        current.0 as i32,
+        current.1 as i32,
+        brick,
+        cracked,
+        wall,
+        world.height,
+        &mut hr,
+        last_hall,
+    );
+    halls.push(hall);
+    *current = end;
+    // `:456-461` — the room at the hall's end, on the second
+    // `genRand.Next()` seed.
+    let seed = r.next_i32();
+    let mut rr = HallSeed::from_i32(seed);
+    let room = generate_room(
+        world,
+        current.0 as i32,
+        current.1 as i32,
+        ROOM_STRENGTH_SCALAR,
+        false,
+        brick,
+        cracked,
+        wall,
+        &mut rr,
+    );
+    rooms.push(room);
+    // `:462-463` — the position is restored after the injection.
+    *current = saved;
 }
 
 /// `DungeonGlobalLateDualDungeonFeatures.LateDualDungeonFeatures`'s style-0
@@ -3515,7 +3573,9 @@ fn walk_entrance_hall(
 /// The port stands in for the C#'s room-protection bookkeeping
 /// (`DungeonUtils.GetHighestProtectionTypeFromPoint`, no port records — the
 /// same documented deviation as [`generate_entrance_hall`]) and for
-/// `settings.CarveOnly` (always false on this path).
+/// `settings.CarveOnly` (always false on this path). The returned end is the
+/// truncated `(int)val.X/Y` the C# writes back to `generatingDungeonPositionX/Y`
+/// (`LegacyEntranceDungeonHall.cs:367-368`), not the fractional walk position.
 #[allow(clippy::too_many_arguments)]
 fn legacy_entrance_hall(
     world: &mut World,
@@ -3698,7 +3758,11 @@ fn legacy_entrance_hall(
             vy *= 0.98f32 as f64;
         }
     }
-    ((px, py), created)
+    // `LegacyEntranceDungeonHall.cs:367-368` — `generatingDungeonPositionX =
+    // (int)val.X; generatingDungeonPositionY = (int)val.Y;`: the next segment
+    // (and the `roomDelay` row test) read the truncated ints, never the
+    // fractional walk position.
+    (((px as i32) as f64, (py as i32) as f64), created)
 }
 
 /// The `LegacyDungeonEntrance.LegacyEntrance` generating run's products the
@@ -3718,6 +3782,12 @@ struct LegacyEntranceResult {
     shared_rect: (i32, i32, i32, i32),
     /// The first air + dungeon-wall cell the `:315-347` scan finds.
     platform: Option<(i32, i32)>,
+    /// The `:562` `num6` passed to
+    /// `SetOldManSpawnAndSpawnOldManIfDefaultDungeon` at `:581` — the row the
+    /// C# writes to `Main.dungeonY` (`DungeonUtils.cs:1670-1673`), read by the
+    /// EarlyDual pit-trap tail as `Main.dungeonY + 25`
+    /// (`DungeonGlobalEarlyDualDungeonFeatures.cs:628`).
+    old_man_y: i32,
 }
 
 /// `DungeonBounds.UpdateBounds(int, int, int, int)` (`DungeonBounds.cs:306-324`):
@@ -3767,7 +3837,9 @@ fn bounds_union(
 /// Deviations (the port carries neither `outerPotentialDungeonBounds` nor
 /// the entity store): the `InAnyPotentialDungeonBounds` skip (`:254`/`:410`)
 /// and the dual-dungeon support cutoff (`:247`/`:403`, `worldSurface` is
-/// used instead), `SetOldManSpawnAndSpawnOldManIfDefaultDungeon` (`:581`),
+/// used instead), the Old Man entity spawn of
+/// `SetOldManSpawnAndSpawnOldManIfDefaultDungeon` (`:581`; only its
+/// `Main.dungeonY = num6` row is carried, see [`LegacyEntranceResult::old_man_y`]),
 /// `GenerateDungeonTree`/`GenerateDungeonStairs` (`:582-591`, special
 /// seeds) and the paint writes (`TilePaintColor`/`WallPaintColor` are `null`
 /// on the style-0 wrapper, `DungeonGenerationStyles.cs:682-719`).
@@ -4133,9 +4205,14 @@ fn legacy_entrance(
             t.wall = 0;
         }
     }
-    // `:581-591` — `SetOldManSpawnAndSpawnOldManIfDefaultDungeon`,
-    // `GenerateDungeonTree` and `GenerateDungeonStairs` need the entity store
-    // and the special-seed features the port does not carry (see the header).
+    // `:581` — `SetOldManSpawnAndSpawnOldManIfDefaultDungeon((int)zero.X,
+    // num6, generating)` writes `Main.dungeonY = num6` when
+    // `GenVars.CurrentDungeon == 0` (`DungeonUtils.cs:1670-1673`); the entity
+    // spawn is not carried, only the row the EarlyDual tail reads.
+    let old_man_y = num6;
+    // `:582-591` — `GenerateDungeonTree` and `GenerateDungeonStairs` need the
+    // entity store and the special-seed features the port does not carry (see
+    // the header).
     // `:592-634` — the wall columns (PlaceWall writes only into wall-0 cells).
     num16 = 1 + er.range(0, 2) as i32;
     num15 = 2 + er.range(0, 4) as i32;
@@ -4236,6 +4313,7 @@ fn legacy_entrance(
         shared_top,
         shared_rect,
         platform,
+        old_man_y,
     }
 }
 
@@ -4249,7 +4327,12 @@ fn legacy_entrance(
 /// (`:588-591`) is a no-op for the Legacy provider's rooms (the base
 /// `DungeonRoom` override returns unless `DungeonType.DualDungeon`,
 /// `Rooms/DungeonRoom.cs:61-67`). What is left on a classic world is the
-/// `DungeonType.Default` pit-trap tail (`:618-660`).
+/// `DungeonType.Default` pit-trap tail (`:618-660`), which the `:618-621`
+/// `if (data.Type != DungeonType.Default) return;` skips on a dual world
+/// (`dual`). `dungeon_y` is `Main.dungeonY` at the `:497` call (the entrance's
+/// `SetOldManSpawnAndSpawnOldManIfDefaultDungeon` row:
+/// `LegacyDungeonEntrance.cs:581` or the Dome/Tower `j - 30` of
+/// `DomeDungeonEntrance.cs:84`/`TowerDungeonEntrance.cs:83`).
 ///
 /// Its draws: `Next(Left, Right)`, `Next(lo, Bottom)`,
 /// `makeNextPitTrapFlooded || Next(8) == 0` (the `||` short-circuits — no
@@ -4257,10 +4340,13 @@ fn legacy_entrance(
 /// `Next(8, 19)`/`Next(19, 46)`/`Next(6, 10)`, then the pit's own RNG-free
 /// carve. The loop advances `+1501` on a placed pit (the `num43 += 1500`
 /// plus the `for` increment) and `+2` on a failure.
+#[allow(clippy::too_many_arguments)]
 fn early_dual_features(
     world: &mut World,
     fp: &super::dungeon_features::DungeonFootprint,
     style: &super::dungeon_room_content::RoomStyle,
+    dual: bool,
+    dungeon_y: i32,
     make_next_pit_trap_flooded: &mut bool,
     r: &mut HallSeed,
 ) -> Vec<(i32, i32, i32, i32)> {
@@ -4268,18 +4354,22 @@ fn early_dual_features(
     // a generated pit refuses `DungeonGlobalBookshelves` inside its bounds
     // (`DungeonPitTrap.cs:33-39`), so the bookshelf pass vetoes these cells.
     let mut traps: Vec<(i32, i32, i32, i32)> = Vec::new();
+    // `:618-621` — the pit-trap tail is `DungeonType.Default` only:
+    // `if (data.Type != DungeonType.Default) return;`.
+    if dual {
+        return traps;
+    }
     // `:622` — `num6 = (int)(maxTilesX * 2.0 * dungeonStepScalar)`.
     let num6 = (world.width as f64 * 2.0) as i32;
     let mut num43 = 0i32;
     while num43 < num6 {
         // `:626` — `Next(dungeonBounds.Left, dungeonBounds.Right)`.
         let x3 = r.range_i(fp.left, fp.right);
-        // `:627-635` — the top, lifted to `Main.dungeonY + 25` (the C#
-        // `Main.dungeonY` is 0 during generation, `WorldGen.cs:6996`, so the
-        // lift is 25) and then to `Main.worldSurface`.
+        // `:627-635` — the top, lifted to `Main.dungeonY + 25` and then to
+        // `Main.worldSurface`.
         let mut num44 = fp.top;
-        if num44 < 25 {
-            num44 = 25;
+        if num44 < dungeon_y + 25 {
+            num44 = dungeon_y + 25;
         }
         if (num44 as f64) < world.world_surface {
             num44 = world.world_surface as i32;
@@ -5474,5 +5564,200 @@ mod tests {
         assert_eq!((fp.wall, fp.cracked), (7, 481));
         // An empty walk still yields None (no records to union).
         assert!(accumulated_dungeon_bounds(&[], &[], 7, 481, &w).is_none());
+    }
+
+    /// 19/a19-032: `DungeonCrawler.cs:455-461` calls
+    /// `MakeDungeon_GetHall_Legacy(...).GenerateHall(...)` and
+    /// `MakeDungeon_GetRoom(...).GenerateRoom(...)` with the default
+    /// `addToData = true` (`MakeDungeon_GetRoom` `:937-940`,
+    /// `MakeDungeon_GetHall` `:960-963`), so the injected hall and room join
+    /// `dungeonHalls`/`dungeonRooms` and their bounds feed `dungeonBounds`
+    /// (`LegacyDungeonRoom.cs:243`, `LegacyDungeonHall.cs:737-738`); `:462-463`
+    /// restores `generatingDungeonPositionX/Y` afterwards.
+    #[test]
+    fn test_dungeon_a19_injected_hall_and_room_are_registered() {
+        let mut w = flat_world(600, 400, 60);
+        w.world_surface = 60.0;
+        let mut current = (300.0, 220.0);
+        let mut last_hall = (0.0, 0.0);
+        let mut r = HallSeed::new(0x1A2B);
+        let mut oracle = HallSeed::new(0x1A2B);
+        let mut rooms: Vec<DungeonRoomRecord> = Vec::new();
+        let mut halls: Vec<DungeonHallRecord> = Vec::new();
+        inject_entrance_hall_and_room(
+            &mut w,
+            &mut current,
+            41,
+            481,
+            7,
+            &mut last_hall,
+            &mut r,
+            &mut rooms,
+            &mut halls,
+        );
+        assert_eq!(halls.len(), 1, "the injected hall joins dungeonHalls");
+        assert_eq!(rooms.len(), 1, "the injected room joins dungeonRooms");
+        assert_eq!(
+            current,
+            (300.0, 220.0),
+            "generatingDungeonPosition is restored after the injection"
+        );
+        // `:455` + `:459` — the two `genRand.Next()` seeds, hall then room.
+        let _ = oracle.next_i32();
+        let _ = oracle.next_i32();
+        assert_eq!(r.next_i32(), oracle.next_i32(), "two Next() seed draws");
+        let hb = halls[0].bounds;
+        assert!(hb.0 <= hb.2 && hb.1 <= hb.3, "hall bounds are a valid rect");
+        let ro = rooms[0].outer;
+        assert!(ro.0 <= ro.2 && ro.1 <= ro.3, "room outer bounds are a valid rect");
+    }
+
+    /// 19/a19-034: `LegacyEntranceDungeonHall.cs:367-368` ends every legacy
+    /// entrance hall with
+    /// `generatingDungeonPositionX = (int)val.X; generatingDungeonPositionY =
+    /// (int)val.Y;`, so the next segment and the `roomDelay` row test read the
+    /// truncated ints, never the fractional walk position.
+    #[test]
+    fn test_dungeon_a19_the_legacy_entrance_hall_truncates_its_end_position() {
+        let mut w = flat_world(600, 500, 60);
+        w.world_surface = 60.0;
+        let mut saw_fractional_end = false;
+        for seed in 0..32u64 {
+            // Replicate the hall's velocity preamble and the end position to
+            // prove the walk moved on a fractional `vx` (otherwise the
+            // truncation check is vacuous). `dir` is -1 here: `300 > 600 - 400`.
+            let mut probe = HallSeed::new(seed ^ 0x51ED_270Bu64);
+            let _ = probe.range(5, 9);
+            let steps = probe.range(10, 30) as i32;
+            let mut vx = -1.0f64;
+            if probe.next(3) != 0 {
+                vx *= (1.0f32 + probe.range(0, 200) as f32 * 0.01f32) as f64;
+            } else if probe.next(3) == 0 {
+                vx *= (probe.range(50, 76) as f32 * 0.01f32) as f64;
+            } else {
+                let _ = probe.next(6);
+            }
+            let mut raw_x = 300.0f64;
+            for _ in 0..steps {
+                raw_x += vx;
+            }
+            if raw_x.fract() != 0.0 {
+                saw_fractional_end = true;
+            }
+            let mut bounds = None;
+            let mut hall = HallSeed::new(seed ^ 0x51ED_270Bu64);
+            let mut pass = HallSeed::new(0xA11CE);
+            let ((end_x, end_y), _created) = legacy_entrance_hall(
+                &mut w,
+                (300.0, 320.0),
+                300,
+                27,
+                42,
+                12,
+                false,
+                false,
+                false,
+                41,
+                481,
+                7,
+                &mut bounds,
+                &mut hall,
+                &mut pass,
+            );
+            assert_eq!(
+                end_x,
+                (end_x as i32) as f64,
+                "end X truncates to int, seed {seed}"
+            );
+            assert_eq!(
+                end_y,
+                (end_y as i32) as f64,
+                "end Y truncates to int, seed {seed}"
+            );
+            assert!(bounds.is_some(), "the hall carved its shell rect");
+        }
+        assert!(
+            saw_fractional_end,
+            "at least one walk ends on a fractional x, so the truncation is witnessed"
+        );
+    }
+
+    /// 19/a19-037 + 19/a19-038: the EarlyDual pit-trap tail is
+    /// `DungeonType.Default` only (`DungeonGlobalEarlyDualDungeonFeatures.cs:618-621`)
+    /// and lifts `dungeonBounds.Top` to `Main.dungeonY + 25`, not a constant 25
+    /// (`:627-631`). There are no dungeon walls, so `DungeonPitTrap` fails
+    /// without drawing and the exact `genRand` stream pins both changes.
+    #[test]
+    fn test_dungeon_a19_early_dual_pit_tail_is_default_only_and_uses_dungeon_y() {
+        let fp = crate::worldgen::dungeon_features::DungeonFootprint {
+            left: 10,
+            right: 90,
+            top: 5,
+            bottom: 150,
+            wall: 7,
+            cracked: 481,
+        };
+        let style = super::super::dungeon_room_content::current_dungeon_style(
+            41, 481, 7, 91, 96, 8,
+        );
+
+        // Dual world: `:618-621` returns before the tail — no traps, no draws.
+        let mut w = flat_world(100, 300, 50);
+        w.world_surface = 0.0;
+        let mut dual_r = HallSeed::new(0xD0A1);
+        let mut dual_oracle = HallSeed::new(0xD0A1);
+        let mut flooded = false;
+        let traps = early_dual_features(
+            &mut w,
+            &fp,
+            &style,
+            true,
+            100,
+            &mut flooded,
+            &mut dual_r,
+        );
+        assert!(traps.is_empty(), "the dual-dungeon tail returns no traps");
+        assert_eq!(
+            dual_r.next_i32(),
+            dual_oracle.next_i32(),
+            "the dual return happens before any genRand draw"
+        );
+
+        // Classic world, dungeon_y = 100: every y sample starts at
+        // `100 + 25 = 125`, not 25 (`:628-631`).
+        let dungeon_y = 100;
+        let mut w2 = flat_world(100, 300, 50);
+        w2.world_surface = 0.0;
+        let mut r = HallSeed::new(0xD0A2);
+        let mut oracle = HallSeed::new(0xD0A2);
+        let mut flooded = false;
+        let traps = early_dual_features(
+            &mut w2,
+            &fp,
+            &style,
+            false,
+            dungeon_y,
+            &mut flooded,
+            &mut r,
+        );
+        assert!(traps.is_empty(), "no pit fits a plain stone world");
+        let num6 = w2.width * 2;
+        let mut num43 = 0i32;
+        while num43 < num6 {
+            let _x = oracle.range_i(fp.left, fp.right);
+            let _y = oracle.range_i(dungeon_y + 25, fp.bottom);
+            let _ = oracle.next(8);
+            let _ = oracle.range(6, 10);
+            let _ = oracle.range(8, 19);
+            let _ = oracle.range(19, 46);
+            let _ = oracle.range(6, 10);
+            num43 += 1; // failed pit (`:658`)
+            num43 += 1; // `for` increment (`:624`)
+        }
+        assert_eq!(
+            r.next_i32(),
+            oracle.next_i32(),
+            "every y sample starts at Main.dungeonY + 25"
+        );
     }
 }
