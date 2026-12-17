@@ -2175,8 +2175,10 @@ pub fn update_world_ts_split(
                 allowed_to_spread,
                 day_time,
                 raining,
+                life_fruit_alive,
                 rng,
                 ts.as_deref_mut(),
+                kills.as_deref_mut(),
             );
             update_world_overground_tile_ts(
                 world,
@@ -2211,8 +2213,10 @@ pub fn update_world_ts_split(
                 allowed_to_spread,
                 day_time,
                 raining,
+                life_fruit_alive,
                 rng,
                 ts.as_deref_mut(),
+                kills.as_deref_mut(),
             );
             picks += 1;
         }
@@ -3020,9 +3024,11 @@ pub(super) mod tests {
         // `UpdateWorld_UndergroundTile`'s ported arms (`:74034-75098`): the
         // alch plant grows, the grass family converts (underground), the lily
         // becomes 74, the grass growth re-runs the spikes and the cattail runs
-        // its validity/growth pair. The still-parked arms (the UNDERGROUND
-        // 655 kill, the dye/seaweed, the 396 oyster, the web/town-NPC) stay
-        // out; the 444 vine arm is a separate port (`grow_jungle_vines_444`).
+        // its validity/growth pair. The still-parked arms (the dye/seaweed,
+        // the 396 oyster, the web/town-NPC) stay out; the 655 kill rides the
+        // `_ts` `life_fruit_alive` seam (the standalone wrapper keeps the
+        // live-NPC default); the 444 vine arm is a separate port
+        // (`grow_jungle_vines_444`).
         // The lily conversion: a lily (61) at Next(3)==0 over a non-226 tile
         // converts to 74.
         let mut w = world();
@@ -4329,6 +4335,57 @@ pub(super) mod tests {
         dont_starve_try_watering_tile(&mut w, 100, 100, 0.0, &mut UnifiedRandom::new(1), None);
         assert!(w.tile(100, 100).unwrap().active(), "the wire spares it");
     }
+
+    /// c3042 — `UpdateWorld_UndergroundTile`'s 655 kill head
+    /// (`WorldGen.cs:74060-74067`): `if (type == 655 && !NPC.AnyNPCs(262))
+    /// KillTile(i, j);` — the Plantera thorns die (default drops, queued as a
+    /// `KillTile` record) when the NPC is absent, and survive while it lives.
+    #[test]
+    fn c3042_the_underground_dispatcher_kills_655_when_plantera_is_dead() {
+        let mut w = world();
+        put(&mut w, 100, 200, 655, 0);
+        let mut rng = UnifiedRandom::new(7);
+        let mut kills = Vec::new();
+        update_world_underground_tile_ts(
+            &mut w,
+            100,
+            200,
+            3,
+            true,
+            true,
+            false,
+            false,
+            &mut rng,
+            None,
+            Some(&mut kills),
+        );
+        assert!(
+            !w.tile(100, 200).is_some_and(|t| t.active()),
+            "the 655 thorns are killed without Plantera"
+        );
+        assert!(!kills.is_empty(), "the KillTile record is queued");
+
+        let mut w2 = world();
+        put(&mut w2, 100, 200, 655, 0);
+        let mut rng = UnifiedRandom::new(7);
+        update_world_underground_tile_ts(
+            &mut w2,
+            100,
+            200,
+            3,
+            true,
+            true,
+            false,
+            true,
+            &mut rng,
+            None,
+            None,
+        );
+        assert!(
+            w2.tile(100, 200).is_some_and(|t| t.active() && t.kind == 655),
+            "the thorns survive while Plantera lives"
+        );
+    }
 }
 
 /// `WorldGen.UpdateWorld_UndergroundTile` (`WorldGen.cs:74034-75100`): the
@@ -4337,14 +4394,16 @@ pub(super) mod tests {
 /// gate), the lily conversion, the five vine families and, behind
 /// `allowed_to_spread`, the wall arms.
 ///
-/// Parked (documented in ANALYSIS): the 655 life-fruit kill (the NPC store),
-/// `plantDye` (and its `Main.rand.Next(2500)`/`Next(10000)` head rolls),
+/// Parked (documented in ANALYSIS): `plantDye` (and its
+/// `Main.rand.Next(2500)`/`Next(10000)` head rolls),
 /// the 396 moss arm (`:74396-74477` — `AnchorValid`/`CountNearBlocksTypes`),
 /// the net sides, and the C#'s dual `genRand`/`Main.rand` streams (the
 /// port's per-consumer stream carries every draw). The jungle-vine 444 arm
 /// (`:74323-74395`) IS ported (`grow_jungle_vines_444`, "no LOS" default).
 /// `TrySpawningTownNPC` rides the [`TownSpawnWalker`] seam (`_ts` variant,
-/// W4-d119 escalation 1).
+/// W4-d119 escalation 1). The 655 life-fruit kill (`:74060-74067`) rides the
+/// `life_fruit_alive` (`NPC.AnyNPCs(262)`) and `kills` seams of the `_ts`
+/// entry; the standalone wrapper keeps the historical live-NPC default.
 pub fn update_world_underground_tile(
     world: &mut World,
     i: i32,
@@ -4356,12 +4415,16 @@ pub fn update_world_underground_tile(
     rng: &mut UnifiedRandom,
 ) {
     update_world_underground_tile_ts(
-        world, i, j, wall_dist, allowed_to_spread, day_time, raining, rng, None,
+        world, i, j, wall_dist, allowed_to_spread, day_time, raining, true, rng, None, None,
     )
 }
 
 /// [`update_world_underground_tile`] with the `TrySpawningTownNPC` walker seam
 /// (W4-d119 escalation 1). `None` keeps the pure world walk.
+/// `life_fruit_alive` is `NPC.AnyNPCs(262)` — the 655 Plantera-thorns kill gate
+/// (`WorldGen.cs:74060`) — and `kills` is the growth-kill loot queue (the C#
+/// `KillTile(i, j)` runs inline; `None` discards the record like the other
+/// standalone wrappers).
 #[allow(clippy::too_many_arguments)]
 pub fn update_world_underground_tile_ts(
     world: &mut World,
@@ -4371,8 +4434,10 @@ pub fn update_world_underground_tile_ts(
     allowed_to_spread: bool,
     day_time: bool,
     raining: bool,
+    life_fruit_alive: bool,
     rng: &mut UnifiedRandom,
     mut ts: Option<&mut TownSpawnWalker<'_>>,
+    mut kills: Option<&mut Vec<crate::edit::TileKill>>,
 ) {
     // The clamped box (`:73216-73231`).
     let min_i = (i - 1).max(10);
@@ -4382,8 +4447,22 @@ pub fn update_world_underground_tile_ts(
     let Some(tile) = world.tile(i, j) else {
         return;
     };
+    let kind = tile.kind;
+    // `:74060-74067`: `if (Main.tile[i, j].type == 655 && !NPC.AnyNPCs(262)) { KillTile(i, j); ... }`
+    // — the Plantera-thorns kill (default drops, queued like every other
+    // growth kill). The cell is re-read afterwards, like the C# reads the live
+    // `tileAlch`/`nactive()` below.
+    if kind == 655 && !life_fruit_alive {
+        if let Some(kill) = crate::edit::kill_tile(world, i, j, false, rng) {
+            if let Some(q) = kills.as_deref_mut() {
+                q.push(kill);
+            }
+        }
+    }
+    let Some(tile) = world.tile(i, j) else {
+        return;
+    };
     let (kind, active, actuated) = (tile.kind, tile.active(), tile.inactive());
-    // `:73239-73246`: the 655 life-fruit kill parks (the NPC store).
     // `:73248-73251`: the alch arm is the if-chain head; it does NOT consume
     // the pick — the C# then runs the wall arms for every path (C2-6).
     if TILE_ALCH.contains(&kind) {

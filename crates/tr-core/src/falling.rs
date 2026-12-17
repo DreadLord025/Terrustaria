@@ -104,6 +104,13 @@ pub struct FallSpawn {
 /// checks + `tileCache.ClearTile()` (the caller clears) + the spawn data.
 pub fn check_falling(world: &World, x: i32, y: i32) -> Option<FallSpawn> {
     let tile = world.tile(x, y)?;
+    // `WorldGen.TileFrame` (`WorldGen.cs:82847-82860`): an inactive tile returns
+    // before the `TileID.Sets.Falling` / `SpawnFallingBlockProjectile` call at
+    // `:82889`. `Tile.ClearTile` keeps the stale kind, so a cleared sand cell
+    // must not spawn a phantom falling block.
+    if !tile.active() {
+        return None;
+    }
     let kind = tile.kind;
     if !is_falling_kind(kind) {
         return None;
@@ -253,5 +260,19 @@ mod tests {
         }
         assert!(!is_falling_kind(1));
         assert!(TILE_SOLID.has(53), "the sand is solid");
+    }
+
+    /// `WorldGen.TileFrame` (`WorldGen.cs:82847-82860`) returns before
+    /// `SpawnFallingBlockProjectile` (`:82889`) when `!tile.active()`;
+    /// `Tile.ClearTile` (`Tile.cs:123-128`) keeps the stale `type`, so a
+    /// cleared sand cell must not spawn a phantom falling block.
+    #[test]
+    fn an_inactive_tile_with_a_stale_sand_kind_does_not_fall() {
+        let mut w = world();
+        put(&mut w, 10, 20, 53);
+        w.tiles[w.index(10, 20)].clear_tile();
+        assert!(!w.tiles[w.index(10, 20)].active());
+        assert_eq!(w.tiles[w.index(10, 20)].kind, 53, "the kind survives");
+        assert!(check_falling(&w, 10, 20).is_none());
     }
 }
