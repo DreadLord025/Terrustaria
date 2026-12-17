@@ -867,7 +867,8 @@ pub(crate) fn water_death(
 
 /// The beenade's bee-burst spawn request — one bee's resolved stats. The pool
 /// resolves it through `spawn_with_data_ai_owned` (the beenade's owner). The
-/// draws that produced it are consumed by [`beenade_death_draws`] in C# order.
+/// draws that produced it are consumed by [`beenade_death_no_gores`] in C#
+/// order.
 pub(crate) struct BeeSpawn {
     pub kind: u16,
     pub x: f32,
@@ -878,14 +879,17 @@ pub(crate) struct BeeSpawn {
     pub knock_back: f32,
 }
 
-/// `Kill()`'s beenade arm (`Projectile.cs:76431-76463`): the bee burst. The
-/// four gore type picks + `NewGore` kicks are the G3 draw-census (kept, bodies
-/// skipped); then the owner-gated `Next(15,25)` bee count and, per bee, the
+/// `Kill()`'s beenade arm (`Projectile.cs:78098-78137`), the owner-gated bee
+/// burst (`:78127-78136`): the `Next(15,25)` bee count and, per bee, the
 /// velocity pair + `beeType`/`beeDamage`/`beeKB`. Returns the resolved bee
-/// spawns. `strong_bees` mirrors `Player.strongBees` (the Hive Pack accessory,
-/// `Player.cs:12417-12426`); `base_damage` is the beenade's `this.damage`.
+/// spawns. In C# the four gores precede the burst (`:78107-78126`); they are
+/// owned by the pool's `gore_death_arms` 183 arm (`projectile_gore_k::bee_gores`,
+/// the same 4×3 draws) — spending them here as well would double the
+/// `UpdateProjectiles` stream (a07-122). `strong_bees` mirrors
+/// `Player.strongBees` (the Hive Pack accessory, `Player.cs:12417-12426`);
+/// `base_damage` is the beenade's `this.damage`.
 ///
-/// The C# named-argument evaluation order (`:76460`): SpeedX, SpeedY, then
+/// The C# named-argument evaluation order (`:78134`): SpeedX, SpeedY, then
 /// Type (`beeType()`), Damage (`beeDamage`), KnockBack (`beeKB(0f)`) — the
 /// velocity rolls precede the bee-type coin flip (the `hurt_modifiers` order).
 pub(crate) fn beenade_death(
@@ -893,21 +897,15 @@ pub(crate) fn beenade_death(
     strong_bees: bool,
     rng: &mut dyn DropRng,
 ) -> Vec<BeeSpawn> {
-    // `:76439-76454` — the four gores: each `Next(61,64)` type + the NewGore
-    // kicks `Next(10,31)` Y-then-`Next(-20,21)` X (`Gore.cs:1327-1328`). The
-    // bodies are skipped; the draws stay (the G3 standard).
-    for _ in 0..4 {
-        let _ = rng.next_range(61, 64);
-        let _ = rng.next_range(10, 31);
-        let _ = rng.next_range(-20, 21);
-    }
     beenade_death_no_gores(p, strong_bees, rng)
 }
 
 /// W4-g16 wiring — the beenade's bee burst WITHOUT the four-gore census
 /// row: the pool's death hook spawns the gores for real
 /// (`projectile_gore_k::bee_gores`, the same 4×3 draws) before calling
-/// this, so the bee-count/velocity/type/damage rolls keep their C# order.
+/// this, so the bee-count/velocity/type/damage rolls keep their C# order
+/// (`Projectile.cs:78107-78136`: the four gore rows once, then
+/// `int num864 = Main.rand.Next(15, 25);` at `:78129`).
 pub(crate) fn beenade_death_no_gores(
     p: &Projectile,
     strong_bees: bool,
@@ -993,19 +991,16 @@ pub(crate) fn molotov_death(p: &Projectile, rng: &mut dyn DropRng) -> Vec<FireSp
     out
 }
 
-/// `Kill()`'s Ale arm (`Projectile.cs:71952-71985`), the kept dust draws: the
-/// 12× dust 4 (`:71956-71959`) draw NOTHING at the call site (the
-/// `NewDustDirect` internals go with the dust pool); the 80×2 dust 4
-/// (`:71960-71966`) each draw ONE velocity scale — `Next(10,71)` for the first
-/// (`:71964`), `Next(10,41)` for the second (`:71965`) — 160 kept draws, bodies
-/// skipped. The sound 13 cue, the `Resize(144,144)`, the Tipsy grants and the
-/// `Damage()` walk ride the pool's death hook ([`ProjectilePool`]).
-pub(crate) fn ale_death_draws(rng: &mut dyn DropRng) {
-    for _ in 0..80 {
-        let _ = rng.next_range(10, 71); // `:71964` — dust33.velocity *= Next(10,71)*0.1
-        let _ = rng.next_range(10, 41); // `:71965` — the second dust's Next(10,41)*0.1
-    }
-}
+/// `Kill()`'s Ale arm (`Projectile.cs:73219-73254`) — the 669 dust census
+/// (12× dust 4 at `:73223-73228`, then 80 pairs at `:73229-73238`, each pair
+/// drawing `Next(10,71)` at `:73234` + `Next(10,41)` at `:73237`) is owned by
+/// the death-dust lane's `669` arm (`projectile_death_dust.rs`), which spends
+/// the draws with the `NewDustDirect` internals on the same
+/// `UpdateProjectiles` stream. This hook must spend NOTHING; it stays as the
+/// call-site seam until the `projectile.rs` `ale_death` call is dropped
+/// (a07-123). The sound 13 cue, the `Resize(144,144)`, the Tipsy grants and
+/// the `Damage()` walk ride the pool's death hook ([`ProjectilePool`]).
+pub(crate) fn ale_death_draws(_rng: &mut dyn DropRng) {}
 
 /// W4-d12 F1 — the 636 Daybreak's `Kill()` spawn request: the 953 explosion
 /// at the spear's centre (`Projectile.cs:72143`), damage carried, kb 10,
@@ -1018,16 +1013,18 @@ pub(crate) struct DaybreakBlast {
 }
 
 /// W4-d12 F1 — the target-sticker census' `Kill()` arms, in C# body order:
-/// the Daybreak's dust + 953 spawn (`Projectile.cs:72126-72145`), the
-/// Stardust Cell shot's 10-dust puff (`:72146-72154`, ZERO explicit draws),
-/// the Tentacle Spike's 6-dust trail (`:73996-74010`, ZERO explicit draws)
-/// and the Killing Deck card's Item8 + 12-dust ring (`:74817-74829`).
-/// `local` is the C#'s `Main.myPlayer == this.owner` spawn gate (`:72141`).
+/// the Daybreak's 953 spawn (`Projectile.cs:73408-73430`), the Stardust
+/// Cell shot's 10-dust puff (`:72146-72154`, ZERO explicit draws), the
+/// Tentacle Spike's 6-dust trail (`:73996-74010`, ZERO explicit draws) and
+/// the Killing Deck card's Item8 + 12-dust ring (`:74817-74829`).
+/// `local` is the C#'s `Main.myPlayer == this.owner` spawn gate (`:73426`).
 /// Returns the 953 spawn request (the pool resolves it) and parks the
-/// card's Item8 cue on `wants_sound`. The 636 dust census: 2 trail points
-/// (`oldPos[0]`/`oldPos[3]`, `:72129`) × 5 dust, each a `SelectRandom`
-/// `Next(3)` type pick + a `NextFloat` scale bump (`:72135-72138`); then
-/// the spawn's `NextFloat` scale seed INSIDE the owner gate.
+/// card's Item8 cue on `wants_sound`. The 636 dust census — 2 trail points
+/// (`oldPos[0]`/`oldPos[3]`, `:73411`) × 5 dust, each a `SelectRandom`
+/// `Next(3)` type pick + a `NextFloat` scale bump (`:73417-73423`) — is owned
+/// by the death-dust lane's `636` arm (`projectile_death_dust.rs`, bodies +
+/// draws on the same `UpdateProjectiles` stream); this hook keeps only the
+/// spawn's `NextFloat` scale seed INSIDE the owner gate (`:73428`).
 pub(crate) fn sticker_death(
     p: &mut Projectile,
     local: bool,
@@ -1038,17 +1035,13 @@ pub(crate) fn sticker_death(
     };
     match p.kind {
         DAYBREAK => {
-            // `:72129-72140` — the two trail points × five dust.
-            for _ in 0..2 {
-                for _ in 0..5 {
-                    let _ = rng.next_range(0, 3); // SelectRandom(6, 259, 158)
-                    let _ = rng.next_float(); // scale += NextFloat
-                }
-            }
+            // The 636 dust census (`:73411-73425`) rides the death-dust
+            // lane's `636` arm; spending the 2×5×2 draws here as well would
+            // double the `UpdateProjectiles` stream (a07-124).
             if !local {
                 return None;
             }
-            // `:72143` — the 953 spawn: ai0 = 0, ai1 = 0.85 + NextFloat * 1.15.
+            // `:73428` — the 953 spawn: ai0 = 0, ai1 = 0.85 + NextFloat * 1.15.
             let ai1 = 0.85 + rng.next_float() * 1.15;
             Some(DaybreakBlast {
                 x: p.pos.x + p.w * 0.5,
@@ -1323,9 +1316,13 @@ mod tests {
         assert!(n2.buffs.find_buff_index(169).is_none(), "pin mismatch → none");
     }
 
-    /// The beenade death burst's draw order: 4 gore rows, then Next(15,25),
-    /// then per bee the velocity pair + beeType flip + beeDamage
-    /// (`Projectile.cs:76439-76460`). With `strongBees` OFF the `beeType()`
+    /// The beenade death burst's draw order: the four gores are spawned once
+    /// by the pool's `gore_death_arms` 183 arm (`projectile_gore_k::bee_gores`,
+    /// `Projectile.cs:78107-78126`: `Main.rand.Next(61,64)` + the two NewGore
+    /// kicks per gore), so this hook starts at the owner-gated
+    /// `int num864 = Main.rand.Next(15, 25);` (`:78129`), then per bee the
+    /// velocity pair (`:78132-78133`) + beeType flip + beeDamage (`:78134`,
+    /// `Player.cs:12417-12435`). With `strongBees` OFF the `beeType()`
     /// coin flip short-circuits (`strongBees && Next(2)==0`, `Player.cs:12419`)
     /// — it draws NOTHING, so each plain bee is only vx + vy + beeDamage = 3
     /// draws (the `hurt_modifiers` bee_type order).
@@ -1333,9 +1330,8 @@ mod tests {
     fn s1_p_i28_beenade_death_draw_order() {
         let mut p = proj(BEENADE);
         p.damage = 12;
-        // 4 gore rows (3 draws each) = 12, then count=15 (roll 15).
-        let mut rolls = vec![61, 10, -20, 62, 11, -19, 63, 12, -18, 61, 13, -17];
-        rolls.push(15); // Next(15,25) → 15 bees
+        // The gores ride bee_gores; this hook's first draw is count=15.
+        let mut rolls = vec![15]; // Next(15,25) → 15 bees
         // Each plain bee (strongBees off): vx=0, vy=0, NO coin flip, beeDamage=0.
         for _ in 0..15 {
             rolls.extend_from_slice(&[0, 0, 0]);
@@ -1343,19 +1339,13 @@ mod tests {
         let mut rng = ScriptRng::with_rolls(&rolls);
         let bees = beenade_death(&p, false, &mut rng);
         assert_eq!(bees.len(), 15, "Next(15,25) rolled 15");
-        // The first 12 draws are the gore rows.
-        assert_eq!(&rng.draws[..12], &[
-            (61, 64), (10, 31), (-20, 21),
-            (61, 64), (10, 31), (-20, 21),
-            (61, 64), (10, 31), (-20, 21),
-            (61, 64), (10, 31), (-20, 21),
-        ]);
-        assert_eq!(rng.draws[12], (15, 25), "the bee count draw");
-        assert_eq!(rng.draws[13], (-35, 36), "first bee SpeedX");
-        assert_eq!(rng.draws[14], (-35, 36), "first bee SpeedY");
+        // No gore rows here: the first draw is the bee count (one owner).
+        assert_eq!(rng.draws[0], (15, 25), "the bee count draw");
+        assert_eq!(rng.draws[1], (-35, 36), "first bee SpeedX");
+        assert_eq!(rng.draws[2], (-35, 36), "first bee SpeedY");
         // strongBees off → the coin flip short-circuits, the next draw is beeDamage.
-        assert_eq!(rng.draws[15], (0, 2), "first bee beeDamage (plain, no flip draw)");
-        assert_eq!(rng.draws.len(), 12 + 1 + 15 * 3, "3 draws per plain bee");
+        assert_eq!(rng.draws[3], (0, 2), "first bee beeDamage (plain, no flip draw)");
+        assert_eq!(rng.draws.len(), 1 + 15 * 3, "3 draws per plain bee");
         assert_eq!(bees[0].kind, BEE, "no strong bees → plain bee");
         assert_eq!(bees[0].damage, 12, "12 + Next(0,2)=0");
         assert_eq!(bees[0].knock_back, 0.0, "beeKB(0) plain");
@@ -1365,12 +1355,13 @@ mod tests {
     /// now draws the coin flip (`Next(2)`), and a flip of 0 makes a giant bee
     /// (566) with `beeDamage = damage + Next(1,4)` and `beeKB(0) = 0.5`
     /// (`Player.cs:12417-12444`). Per bee: vx, vy, flip, beeDamage = 4 draws.
+    /// The gores ride `bee_gores` once (`Projectile.cs:78107-78126`), so the
+    /// hook still starts at `Next(15,25)` (`:78129`).
     #[test]
     fn s1_p_i28_beenade_death_strong_bee_draw_order() {
         let mut p = proj(BEENADE);
         p.damage = 12;
-        let mut rolls = vec![61, 10, -20, 62, 11, -19, 63, 12, -18, 61, 13, -17];
-        rolls.push(15); // count = 15 bees
+        let mut rolls = vec![15]; // count = 15 bees (the gores ride bee_gores)
         // Each strong bee: vx=0, vy=0, flip=0 (→ giant), beeDamage=2.
         for _ in 0..15 {
             rolls.extend_from_slice(&[0, 0, 0, 2]);
@@ -1378,11 +1369,12 @@ mod tests {
         let mut rng = ScriptRng::with_rolls(&rolls);
         let bees = beenade_death(&p, true, &mut rng);
         assert_eq!(bees.len(), 15);
-        assert_eq!(rng.draws[13], (-35, 36), "first bee SpeedX");
-        assert_eq!(rng.draws[14], (-35, 36), "first bee SpeedY");
-        assert_eq!(rng.draws[15], (0, 2), "first bee beeType flip (strongBees on)");
-        assert_eq!(rng.draws[16], (1, 4), "first bee beeDamage (strong)");
-        assert_eq!(rng.draws.len(), 12 + 1 + 15 * 4, "4 draws per strong bee");
+        assert_eq!(rng.draws[0], (15, 25), "the bee count draw (no gore rows here)");
+        assert_eq!(rng.draws[1], (-35, 36), "first bee SpeedX");
+        assert_eq!(rng.draws[2], (-35, 36), "first bee SpeedY");
+        assert_eq!(rng.draws[3], (0, 2), "first bee beeType flip (strongBees on)");
+        assert_eq!(rng.draws[4], (1, 4), "first bee beeDamage (strong)");
+        assert_eq!(rng.draws.len(), 1 + 15 * 4, "4 draws per strong bee");
         assert_eq!(bees[0].kind, GIANT_BEE, "flip 0 → giant bee");
         assert_eq!(bees[0].damage, 14, "12 + Next(1,4)=2");
         assert_eq!(bees[0].knock_back, 0.5, "beeKB(0) strong = 0.5");
@@ -1569,21 +1561,21 @@ mod tests {
         assert!(n2.buffs.find_buff_index(31).is_none(), "gate 1 saves");
     }
 
-    /// W4-d7 F4 — the Ale death census: 80× (Next(10,71), Next(10,41)) = 160
-    /// draws (`Projectile.cs:71960-71966`); the 12× dust draw nothing.
+    /// W4-d7 F4 — the Ale death hook spends ZERO draws: the 669 dust census
+    /// (`Projectile.cs:73229-73238`: 80× `Next(10,71)` at `:73234` +
+    /// `Next(10,41)` at `:73237`) belongs to the death-dust lane's `669` arm
+    /// (`projectile_death_dust.rs`), which owns the dust bodies and the
+    /// `NewDustDirect` internals on the same `UpdateProjectiles` stream.
+    /// Spending the velocity draws here as well doubled the stream (a07-123).
     #[test]
     fn w4_d7_f4_ale_death_draw_census() {
-        let mut rolls = Vec::new();
-        for _ in 0..80 {
-            rolls.extend_from_slice(&[10, 10]);
-        }
-        let mut rng = ScriptRng::with_rolls(&rolls);
+        let mut rng = census();
         ale_death_draws(&mut rng);
-        assert_eq!(rng.draws.len(), 160);
-        assert_eq!(rng.draws[0], (10, 71));
-        assert_eq!(rng.draws[1], (10, 41));
-        assert_eq!(rng.draws[158], (10, 71));
-        assert_eq!(rng.draws[159], (10, 41));
+        assert_eq!(
+            (rng.ints, rng.floats, rng.doubles),
+            (0, 0, 0),
+            "the 669 dust draws are the death-dust lane's (one owner)"
+        );
     }
 
     /// W4-d7 F4 — the Ale row matches SetDefaults (`Projectile.cs:7205-7215`).
@@ -1876,9 +1868,11 @@ mod tests {
         }
     }
 
-    /// W4-d12 F1 — the Daybreak's Kill census (`:72129-72143`): 2×5 dust
-    /// (Next(3) type + NextFloat scale each = 10 ints + 10 floats), then the
-    /// owner-gated spawn's NextFloat scale seed; ai1 = 0.85 + 0.5·1.15.
+    /// W4-d12 F1 — the Daybreak's Kill census (`:73408-73430`): the 2×5 dust
+    /// census (`Next(3)` type + `NextFloat` scale each) belongs to the
+    /// death-dust lane's `636` arm (`projectile_death_dust.rs`), so this hook
+    /// spends only the owner-gated spawn's `NextFloat` scale seed; ai1 =
+    /// 0.85 + 0.5·1.15.
     #[test]
     fn w4_d12_f1_daybreak_death_spawns_the_953() {
         let mut p = proj(crate::projectile::DAYBREAK);
@@ -1886,18 +1880,18 @@ mod tests {
         p.pos = Vec2::new(500.0, 300.0);
         let mut rng = census();
         let blast = sticker_death(&mut p, true, &mut rng).expect("the 953 request");
-        assert_eq!(rng.ints, 10, "2 trail points × 5 type picks");
-        assert_eq!(rng.floats, 11, "10 scale bumps + the spawn seed");
+        assert_eq!(rng.ints, 0, "the 636 dust draws are the death-dust lane's");
+        assert_eq!(rng.floats, 1, "the spawn seed only (2×5 scale bumps live in death_dust)");
         assert_eq!(blast.damage, 40, "the damage carries");
-        assert!((blast.ai1 - (0.85 + 0.5 * 1.15)).abs() < 1e-6, ":72143");
+        assert!((blast.ai1 - (0.85 + 0.5 * 1.15)).abs() < 1e-6, ":73428");
         assert!((blast.x - 508.0).abs() < 1e-6, "the centre X");
         assert!((blast.y - 308.0).abs() < 1e-6, "the centre Y");
-        // A foreign owner: the dust census still runs, NO spawn (`:72141`).
+        // A foreign owner: the dust lane still runs, NO spawn (`:73426`).
         let mut p2 = proj(crate::projectile::DAYBREAK);
         let mut rng2 = census();
         assert!(sticker_death(&mut p2, false, &mut rng2).is_none());
-        assert_eq!(rng2.ints, 10);
-        assert_eq!(rng2.floats, 10, "no spawn seed for a foreign owner");
+        assert_eq!(rng2.ints, 0);
+        assert_eq!(rng2.floats, 0, "no spawn seed for a foreign owner");
     }
 
     /// W4-d12 F1 — the card's Kill census (`:74817-74829`): the Item8 cue +
