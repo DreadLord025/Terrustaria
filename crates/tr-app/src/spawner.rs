@@ -304,7 +304,8 @@ pub struct SpawnFlags {
     /// `!ZoneCrimson` term (`:799`) still closes it in crimson. W4-c41.
     pub infected_seed: bool,
     /// `Main.drunkWorld` (`World.seeds` DRUNK): the dungeon-wall rate/cap arm
-    /// (`NPC.cs:588-592`, a wall-86 tile triples the cap and cuts the rate).
+    /// (`NPC.cs:588-592`, a wall-86 tile triples the cap and cuts the rate once).
+    /// `get_spawn_rate` reads the world's seed bit directly.
     pub drunk: bool,
 }
 
@@ -664,10 +665,15 @@ pub fn moon_boss_cap_count(npcs: &[Npc]) -> f32 {
         .sum()
 }
 
-/// The ctor's bound for the live player count (`NPC.cs:285`):
-/// `(int)(defaultMaxSpawns × (2 + 0.3 × players))` — 11 for one player.
+/// The ctor's threshold for the live player count (`NPC.cs:286-287`):
+/// `num2 = (int)(defaultMaxSpawns × (2f + 0.3f × players))` in f32, then the
+/// integer product `players × num2` — 11 for one player, 26 for two.
 pub fn moon_boss_cap_bound_for(active_players: i32) -> i32 {
-    (DEFAULT_MAX_SPAWNS as f64 * (2.0 + 0.3 * active_players as f64)) as i32
+    // `(float)defaultMaxSpawns * (2f + 0.3f * (float)numberOfActivePlayers)`
+    // — f32 arithmetic then the C# `(int)` truncation.
+    let num2 = (DEFAULT_MAX_SPAWNS as f32 * (2.0f32 + 0.3f32 * active_players as f32)) as i32;
+    // `reachedInvasionBossCap = num >= (float)(numberOfActivePlayers * num2)`
+    active_players * num2
 }
 
 /// The single-player bound (`active_players = 1`) — the test/default seam.
@@ -675,7 +681,8 @@ pub fn moon_boss_cap_bound() -> i32 {
     moon_boss_cap_bound_for(1)
 }
 
-/// `Spawner.reachedInvasionBossCap` (`NPC.cs:286`): the C#'s `>=` compare.
+/// `Spawner.reachedInvasionBossCap` (`NPC.cs:286-287`): the C#'s `>=`
+/// compare against `(float)(numberOfActivePlayers * num2)`.
 pub fn moon_boss_cap_reached_for(count: f32, active_players: i32) -> bool {
     count >= moon_boss_cap_bound_for(active_players) as f32
 }
@@ -1386,23 +1393,14 @@ pub fn get_spawn_rate(ctx: &SpawnContext, rng: &mut UnifiedRandom) -> SpawnRate 
             (DEFAULT_MAX_SPAWNS as f64 * (2.0 + 0.3 * ctx.active_players as f64)) as i32;
         rate.spawn_rate = 20;
     }
-    // `NPC.cs:588-592`: on a drunk world, standing on a dungeon wall tile (86)
-    // triples the cap and cuts the rate to 30% (the arm sits before the
-    // dungeon group at `:593`).
-    if f.drunk {
-        let ptx = (ctx.player_center.0 / TILE_PX).floor() as i32;
-        let pty = (ctx.player_center.1 / TILE_PX).floor() as i32;
-        if ctx
-            .world
-            .tile(ptx, pty)
-            .is_some_and(|t| t.wall == 86)
-        {
-            rate.spawn_rate = (rate.spawn_rate as f64 * 0.3) as i32;
-            rate.max_spawns = (rate.max_spawns as f32 * 1.8) as i32;
-        }
-    }
     if f.zone_dungeon && !f.downed_boss3 {
         rate.spawn_rate = 10;
+    }
+    // `NPC.cs:791-794` — the Skyblock low-tile worlds halve the spawn rate
+    // (integer division), after the pre-Skeletron dungeon override and
+    // ahead of the town-NPC block.
+    if ctx.world.skyblock_low_tiles {
+        rate.spawn_rate /= 2;
     }
     // The town-NPC distribution block (`NPC.cs:799-923`): with no invasion,
     // no event window (blood/pumpkin/snow — unless it is day), no eclipse
@@ -1415,11 +1413,11 @@ pub fn get_spawn_rate(ctx: &SpawnContext, rng: &mut UnifiedRandom) -> SpawnRate 
     // world opens the gate in corruption and stays closed in crimson.
     // `ZoneOldOneArmy` has no scene source yet (S1-E-12). The remix
     // `inRemixStartingArea` (`SetSpawnFlags` `:415`, read by the `:802`
-    // gate) is live now. `WorldGen.Skyblock.lowTiles` (the underworld-1
-    // guard `:805` / surface-1 guard `:858`) and the shadow candle's
-    // `townNPCs = 0` (`:419-424`) stay constants-off. The draws ride the
-    // caller's stream in the C#'s order; `townNPCs == 0` matches no arm and
-    // draws nothing.
+    // gate) is live now. `WorldGen.Skyblock.lowTiles` guards the town-NPC
+    // `townNPCs == 1` arms (`:806`/`:859`) through the world's
+    // `skyblock_low_tiles` field; the shadow candle's `townNPCs = 0` (`:419-424`)
+    // is live too. The draws ride the caller's stream in the C#'s order;
+    // `townNPCs == 0` matches no arm and draws nothing.
     let flag = f.zone_evil && !f.infected_seed; // `:794-798`
     // `NPC.cs:415`: `Main.remixWorld && player.Center.X / 16f >
     // maxTilesX * 0.39 + 50 && < maxTilesX * 0.61` — the remix starting
@@ -1441,17 +1439,20 @@ pub fn get_spawn_rate(ctx: &SpawnContext, rng: &mut UnifiedRandom) -> SpawnRate 
             && !in_remix_starting_area
         {
             if town_npcs == 1 {
-                // The skyblock guard (`:805`) is constants-off.
-                if rng.next_max(2) == 0 {
-                    rate.no_worms = true; // `:809`
-                }
-                if rng.next_max(10) == 0 {
-                    rate.spawn_friendly = true; // `:813`
-                    rate.max_spawns = (rate.max_spawns as f32 as f64 * 0.5) as i32;
-                // `:814`
-                } else {
-                    rate.spawn_rate = (rate.spawn_rate as f32 as f64 * 1.25) as i32;
-                    // `:818`
+                // `NPC.cs:806` — the low-tile worlds skip the whole
+                // townNPCs == 1 underworld arm (no draws, no rescale).
+                if !ctx.world.skyblock_low_tiles {
+                    if rng.next_max(2) == 0 {
+                        rate.no_worms = true; // `:809`
+                    }
+                    if rng.next_max(10) == 0 {
+                        rate.spawn_friendly = true; // `:813`
+                        rate.max_spawns = (rate.max_spawns as f32 as f64 * 0.5) as i32;
+                    // `:814`
+                    } else {
+                        rate.spawn_rate = (rate.spawn_rate as f32 as f64 * 1.25) as i32;
+                        // `:818`
+                    }
                 }
             } else if town_npcs == 2 {
                 if rng.next_max(4) != 0 {
@@ -1479,22 +1480,25 @@ pub fn get_spawn_rate(ctx: &SpawnContext, rng: &mut UnifiedRandom) -> SpawnRate 
             }
         } else if town_npcs == 1 {
             rate.no_worms = true; // `:857` (unconditional)
-                                  // The skyblock guard (`:858`) is constants-off.
-            if f.zone_graveyard && (!f.zone_peace_candle || rng.next_max(3) == 0) {
-                // `:860`
-                rate.spawn_rate = (rate.spawn_rate as f32 as f64 * 1.66) as i32; // `:862`
-                if rng.next_max(9) == 1 {
-                    // `:863`
-                    rate.spawn_friendly = true; // `:865`
-                    rate.max_spawns = (rate.max_spawns as f32 as f64 * 0.6) as i32;
-                    // `:866`
+            // `NPC.cs:859` — the low-tile worlds skip the graveyard/friendly
+            // ladder below (no `Next(3)`/`Next(9)` draws).
+            if !ctx.world.skyblock_low_tiles {
+                if f.zone_graveyard && (!f.zone_peace_candle || rng.next_max(3) == 0) {
+                    // `:860`
+                    rate.spawn_rate = (rate.spawn_rate as f32 as f64 * 1.66) as i32; // `:862`
+                    if rng.next_max(9) == 1 {
+                        // `:863`
+                        rate.spawn_friendly = true; // `:865`
+                        rate.max_spawns = (rate.max_spawns as f32 as f64 * 0.6) as i32;
+                        // `:866`
+                    }
+                } else if rng.next_max(3) == 1 {
+                    // `:869`
+                    rate.spawn_friendly = true; // `:871`
+                    rate.max_spawns = (rate.max_spawns as f32 as f64 * 0.6) as i32; // `:872`
+                } else {
+                    rate.spawn_rate = (rate.spawn_rate as f32 * 2.0) as i32; // `:876`
                 }
-            } else if rng.next_max(3) == 1 {
-                // `:869`
-                rate.spawn_friendly = true; // `:871`
-                rate.max_spawns = (rate.max_spawns as f32 as f64 * 0.6) as i32; // `:872`
-            } else {
-                rate.spawn_rate = (rate.spawn_rate as f32 * 2.0) as i32; // `:876`
             }
         } else if town_npcs == 2 {
             rate.no_worms = true; // `:882`
@@ -2110,11 +2114,14 @@ pub fn spawn_on_player_attempts(npc_type: i32) -> (i32, i32) {
 /// `flag2` attempt accepts it even when its own scan finds nothing. The
 /// port used to reset `found` per `m` and re-roll all 50 pairs.
 ///
-/// Deviations (the `try_spawn_an_npc` precedent): the skyblock midair arm
-/// (`WorldGen.Skyblock.lowTiles`, `:80581-80584`) and the type-50 EoW
-/// clearance special (`:80604-80614`) are constants-off / type-gated out;
-/// the `nactive` actuated-bit refinement follows the port's spawner
-/// convention (`active()` — the actuated-spawn edge is unmodelled).
+/// Deviations (the `try_spawn_an_npc` precedent): the type-50 EoW
+/// clearance special (`:80604-80614`) is type-gated out; the `nactive`
+/// actuated-bit refinement follows the port's spawner convention (`active()`
+/// — the actuated-spawn edge is unmodelled). The skyblock midair arm
+/// (`WorldGen.Skyblock.lowTiles`, `NPC.cs:81557-81561`, `:81572`) is live
+/// through `World.skyblock_low_tiles` and the
+/// `NPCID.Sets.SpawnOnPlayerCanSpawnInMidairOnSkyblock` table
+/// (`NPCID.cs:4438`: 4/266/222/125/126/127/262/551).
 pub fn spawn_on_player_tile(
     ctx: &SpawnContext,
     rng: &mut UnifiedRandom,
@@ -2122,8 +2129,10 @@ pub fn spawn_on_player_tile(
 ) -> Option<(i32, i32)> {
     let (spawn_area, safe_area) = get_spawn_area(ctx);
     let (num12, num13) = spawn_on_player_attempts(npc_type);
-    // `num14 = num12 / 2` (`:80575`) feeds only the skyblock midair arm
-    // (`:80581-80584`) and the type-50 clearance special — both out of scope.
+    // `num14 = num12 / 2` (`:81552`) gates the skyblock midair arm.
+    let num14 = num12 / 2;
+    // `NPCID.Sets.SpawnOnPlayerCanSpawnInMidairOnSkyblock` (`NPCID.cs:4438`).
+    let can_spawn_midair = matches!(npc_type, 4 | 266 | 222 | 125 | 126 | 127 | 262 | 551);
     let solid = |x: i32, y: i32| {
         ctx.world
             .tile(x, y)
@@ -2131,7 +2140,13 @@ pub fn spawn_on_player_tile(
     };
     let mut found: Option<(i32, i32)> = None;
     for m in 0..num12 {
-        let flag2 = m == num12 - 1; // `:80579`.
+        let flag2 = m == num12 - 1; // `:81556`.
+        // `:81557-81561` — the low-tile midair arm: after half the scan
+        // budget, a listed boss may land on an open air tile.
+        let flag3 = m >= num14
+            && ctx.world.skyblock_low_tiles
+            && npc_type >= 0
+            && can_spawn_midair;
         for _ in 0..num13 {
             let num15 = rng.next_range(spawn_area.left, spawn_area.right); // `:80587`.
             let num16 = rng.next_range(spawn_area.top, spawn_area.bottom); // `:80588`.
@@ -2146,12 +2161,15 @@ pub fn spawn_on_player_tile(
             if solid(num15, num16) || (house_wall && !flag2) {
                 continue;
             }
-            // `:80593-80603` — descend to the first solid cell. When the
-            // descend finds nothing, the C# leaves `flag`/`num10`/`num11`
-            // untouched: a candidate held from an earlier `m` stays
-            // (`:80595` updates only inside the `if`).
+            // `:81570-81580` — descend to the first solid cell (or the
+            // candidate cell itself when the low-tile midair arm is armed).
+            // When the descend finds nothing, the C# leaves
+            // `flag`/`num10`/`num11` untouched: a candidate held from an
+            // earlier `m` stays (`:80595` updates only inside the `if`).
             for num17 in num16..spawn_area.bottom {
-                if solid(num15, num17) && (flag2 || !safe_area.contains(num15, num16)) {
+                if (flag3 || solid(num15, num17))
+                    && (flag2 || !safe_area.contains(num15, num16))
+                {
                     found = Some((num15, num17));
                     break;
                 }
@@ -2353,6 +2371,72 @@ fn spawn_npc_at(
     })
 }
 
+/// `NPC.cs:3711-3721` — the corruption Devourer arm. Its C# chain position
+/// is the outer `else if` at `:3711`, ahead of the `surfaceSpawn` (`:4175`)
+/// and `underGround`/underworld/cavern (`:4825`/`:4878`/`:4928`) ladders.
+/// `maxValue` is 65, or 25 on a remix world with the player's tile above
+/// `Main.worldSurface` (`:1288-1292`). The draw precedes `!noWorms` and
+/// `CanSpawnDevourer` (`:3711`); hardmode splits `Next(4) != 0` → the
+/// Seeker head (98) else the Devourer head (7).
+fn try_spawn_devourer(
+    ctx: &SpawnContext,
+    rng: &mut UnifiedRandom,
+    x: i32,
+    y: i32,
+    no_worms: bool,
+) -> Option<Npc> {
+    let zone_corrupt = ctx.flags.zone_evil && !ctx.flags.zone_crimson;
+    if !zone_corrupt {
+        return None;
+    }
+    let remix = ctx.world.seeds.contains(tr_core::seeds::SeedFlags::REMIX);
+    // `pY = (int)player.Center.Y / 16` (`NPC.cs:369`), compared to
+    // `Main.worldSurface`; the width arm's zone test is `ZoneCorrupt ||
+    // ZoneCrimson` = the ctx's `zone_evil`.
+    let p_y = (ctx.player_center.1 as i32) / 16;
+    let max_value = if remix && (p_y as f64) < ctx.world.world_surface && ctx.flags.zone_evil {
+        25
+    } else {
+        65
+    };
+    if rng.next_max(max_value) != 0 {
+        return None;
+    }
+    if no_worms {
+        return None;
+    }
+    // `CanSpawnDevourer` (`NPC.cs:5585-5600`).
+    let can_spawn = if !ctx.flags.infected_seed {
+        true
+    } else if ctx
+        .world
+        .micro_seeds
+        .contains(tr_core::seeds::MicroSeedFlags::TEAM_BASED_SPAWNS)
+        && !ctx.world.downed_eow
+    {
+        false
+    } else {
+        (x - ctx.world.spawn_x).abs() as f64 > ctx.world.width as f64 * 0.08
+    };
+    if !can_spawn {
+        return None;
+    }
+    if ctx.flags.hard_mode && rng.next_max(4) != 0 {
+        return Some(Npc::spawn_worm_head(
+            ctx.world,
+            x,
+            y / 16,
+            NpcKind::SeekerHead,
+        ));
+    }
+    Some(Npc::spawn_worm_head(
+        ctx.world,
+        x,
+        y / 16,
+        NpcKind::DevourerHead,
+    ))
+}
+
 /// `Spawner.SpawnAnNPC`'s selection ladders (`NPC.cs:4348-4870`) for the
 /// port's enemy set. The roll ORDER is vanilla — every conditional roll the
 /// source makes consumes the stream exactly where it does, including the
@@ -2368,10 +2452,12 @@ fn spawn_npc_at(
 /// holiday arm (`spawn_basic_slime`, `NPC.cs:5643-5651`).
 ///
 /// Deviations (documented):
-/// - the shallow `underGround` band (`spawnTileY <= rockLayer`, `NPC.cs:1144`)
-///   terminates at its `GetBasicSlimeToSpawn` (`:4872-4876`); the
-///   deep-cavern ladder below it is the port's folded subset (the
-///   miner/skeleton/grid/bat rolls, `:5060-5150`);
+/// - the shallow `underGround` band (`spawnTileY <= rockLayer`, `NPC.cs:1144`;
+///   remix `> rockLayer && <= maxTilesY - 190`, `:1145-1148`) is gated as a
+///   whole and terminates at its `GetBasicSlimeToSpawn` (`:4872-4876`); the
+///   deep-cavern leading arms (`:4928-5057`, including the `:5012` `Next(2)`
+///   gate before Tim) run ahead of the still-folded tail (miner/skeleton/
+///   grid/bat, F466/c2335's scope);
 /// - the eye family's `case 0..4` double-spawn (`SpawnNPC(-3X)` AND
 ///   `SpawnNPC(19X)`, NPC.cs:4584-4605) draws its `Next(3)` but returns one
 ///   NPC — the multi-spawn returns land with the pool work;
@@ -2408,8 +2494,9 @@ fn spawn_npc_at_raw(
     // order): the marble/granite scan (`NPC.cs:1058-1142`) first, then the
     // spider band (`:1148-1176`) — both draw sequences precede the
     // GetZombieSettings style draw below. W4-g41 spawn pool + spawner_2657;
-    // the scan's latches have no port consumer yet.
-    let _ = set_spawn_marble_granite_flags(ctx, x, y / 16, rng);
+    // the marble/granite latches are consumed by the deep-cavern arms
+    // (`:5034`/`:5046`).
+    let (near_marble, near_granite) = set_spawn_marble_granite_flags(ctx, x, y / 16, rng);
     let spawn_spider = set_spawn_spider_flag(ctx, x, y / 16, rng);
     // `GetZombieSettings` (`NPC.cs:5583-5612`) is `SpawnAnNPC`'s FIRST
     // statement (`NPC.cs:1284`) — the style roll happens for every spawn,
@@ -3078,6 +3165,11 @@ fn spawn_npc_at_raw(
             }
             return None;
         }
+        // `NPC.cs:3711-3721` — the outer corrupt Devourer arm sits after
+        // the moon arms and ahead of the sandstorm/surface ladders.
+        if let Some(n) = try_spawn_devourer(ctx, rng, x, y, no_worms) {
+            return Some(n);
+        }
         // ---- the sandstorm desert override (`NPC.cs:3949-4019`, W4-c40) ----
         // `Sandstorm.Happening && this.ZoneSandstorm &&
         // TileID.Sets.Conversion.Sand[tileType] && Spawning_SandstoneCheck`.
@@ -3434,16 +3526,159 @@ fn spawn_npc_at_raw(
         let _ = zombie_style;
         return Npc::spawn_zombie(ctx.world, x);
     }
-    // ---- the underground ladder (`NPC.cs:4846-4869`) ----
-    // ONE `!noWorms && Next(50) == 0 && !ZoneSnow` arm (`:4813`): the
-    // `!noWorms` test PRECEDES the draw, `!ZoneSnow` follows it. Hardmode
-    // splits `Next(3) != 0` → Digger (95) else Giant Worm (10). The pre-fix
-    // port drew a second `Next(50)` further down for the same C# arm and
-    // never spawned the Digger.
-    let worm_rolled = !no_worms && rng.next_max(50) == 0;
-    if worm_rolled && !ctx.flags.zone_snow {
-        if ctx.flags.hard_mode {
-            if rng.next_max(3) != 0 {
+    // ---- `NPC.cs:3711-3721` — the outer corrupt Devourer arm, ahead of
+    // the underGround/underworld/cavern depth ladders. `maxValue` is 65
+    // (25 on remix above the surface) and `CanSpawnDevourer` gates the arm;
+    // `&&` is left-to-right, so the draw fires BEFORE `!noWorms`.
+    if let Some(n) = try_spawn_devourer(ctx, rng, x, y, no_worms) {
+        return Some(n);
+    }
+    // `NPC.cs:1144-1148` — the shallow-underground band:
+    // `underGround = spawnTileY <= Main.rockLayer`, with the remix override
+    // `spawnTileY > Main.rockLayer && spawnTileY <= Main.maxTilesY - 190`.
+    let remix_world = ctx.world.seeds.contains(tr_core::seeds::SeedFlags::REMIX);
+    let spawn_tile_y = y / 16;
+    let under_ground = if remix_world {
+        (spawn_tile_y as f64) > ctx.world.rock_layer
+            && spawn_tile_y <= ctx.world.height - 190
+    } else {
+        (spawn_tile_y as f64) <= ctx.world.rock_layer
+    };
+    // ---- the shallow-underground ladder (`NPC.cs:4825-4877`) ----
+    if under_ground {
+        // ONE `!noWorms && Next(50) == 0 && !ZoneSnow` arm (`:4827`): the
+        // `!noWorms` test PRECEDES the draw, `!ZoneSnow` follows it.
+        // Hardmode splits `Next(3) != 0` → Digger (95) else Giant Worm (10).
+        let worm_rolled = !no_worms && rng.next_max(50) == 0;
+        if worm_rolled && !ctx.flags.zone_snow {
+            if ctx.flags.hard_mode {
+                if rng.next_max(3) != 0 {
+                    return Some(Npc::spawn_worm_head(
+                        ctx.world,
+                        x,
+                        y / 16,
+                        NpcKind::DiggerHead,
+                    ));
+                }
+            }
+            return Some(Npc::spawn_worm_head(
+                ctx.world,
+                x,
+                y / 16,
+                NpcKind::GiantWormHead,
+            ));
+        }
+        // `NPC.cs:4845-4852`: hardmode 140 (Possessed Armor) / 141 (Toxic
+        // Sludge). Both arms draw NOTHING after their gate and spawn their
+        // FIXED kind.
+        if ctx.flags.hard_mode && rng.next_max(3) == 0 {
+            return Npc::spawn_caster(ctx.world, x, y / 16, NpcKind::PossessedArmor);
+        }
+        if ctx.flags.hard_mode && rng.next_max(2) == 0 {
+            return Npc::spawn_caster(ctx.world, x, y / 16, NpcKind::ToxicSludge);
+        }
+        // `:4863-4867`: the snow-tile arm returns the Ice Slime (147) with
+        // no draw.
+        if tile_kind == 147 || tile_kind == 161 || ctx.flags.zone_snow {
+            return Npc::spawn_caster(ctx.world, x, y / 16, NpcKind::IceSlime);
+        }
+        // `NPC.cs:4872-4876` — the band's TERMINAL `else`:
+        // `GetBasicSlimeToSpawn(surface: false, tileType, -1)`; it belongs
+        // to the arm and runs in both the classic and remix depth bands.
+        return spawn_basic_slime_tile(ctx, rng, x, y / 16, false, tile_kind);
+    }
+    // ---- the underworld / deep-cavern arms (`NPC.cs:4878-5057`) ----
+    // `underworld_depth` is resolved with the bound-NPC rolls above
+    // (`NPC.cs:2094-2105`); the underworld arm (`:4878-4927`) precedes the
+    // cavern arm (`:4928-5250`) and the two are mutually exclusive.
+    if underworld_depth {
+        // The Fire Imp: the underworld arm (`:4896`'s `Next(14) == 0 → 24`);
+        // the preceding arms are F466/c2334's scope.
+        if rng.next_max(14) == 0 {
+            return Npc::spawn_caster(ctx.world, x, y / 16, NpcKind::FireImp);
+        }
+    } else {
+        // ---- the deep-cavern leading arms (`NPC.cs:4928-5057`) ----
+        // `CheckToSpawnRockGolem` (`NPC.cs:4928-4931`, `:5810-5825`):
+        // hardmode && (tile 1 or Conversion.Moss) && !ZoneSnow, then
+        // Next(50) == 0 and no solid tile at y-4 in x-1..x+1.
+        if ctx.flags.hard_mode
+            && (tile_kind == 1 || tr_core::tiledata::SET_CONVERSION_MOSS.has(tile_kind))
+            && !ctx.flags.zone_snow
+        {
+            if rng.next_max(50) == 0 {
+                let solid_at = |tx: i32, ty: i32| {
+                    ctx.world.tile(tx, ty).is_some_and(|t| {
+                        t.active()
+                            && !t.inactive()
+                            && tr_core::tiledata::TILE_SOLID.has(t.kind)
+                    })
+                };
+                if !solid_at(x - 1, spawn_tile_y - 4)
+                    && !solid_at(x, spawn_tile_y - 4)
+                    && !solid_at(x + 1, spawn_tile_y - 4)
+                {
+                    return Npc::spawn_caster(ctx.world, x, y / 16, NpcKind::RockGolem);
+                }
+            }
+        }
+        // `NPC.cs:4932-4942`: Next(60) == 0 -> CyanBeetle (218) on snow,
+        // else CochinealBeetle (217).
+        if rng.next_max(60) == 0 {
+            let kind = if ctx.flags.zone_snow {
+                NpcKind::CyanBeetle
+            } else {
+                NpcKind::CochinealBeetle
+            };
+            return Npc::spawn_caster(ctx.world, x, y / 16, kind);
+        }
+        let zone_corrupt = ctx.flags.zone_evil && !ctx.flags.zone_crimson;
+        let zone_hallow = ctx.flags.zone_hallow_deep;
+        let corrupt_tile = matches!(tile_kind, 147 | 161 | 162 | 163 | 164 | 200);
+        // `NPC.cs:4943-4946` — Chaos Elemental (120).
+        if matches!(tile_kind, 116 | 117 | 164)
+            && ctx.flags.hard_mode
+            && !no_worms
+            && rng.next_max(8) == 0
+        {
+            return Npc::spawn_caster(ctx.world, x, y / 16, NpcKind::ChaosElemental);
+        }
+        // `NPC.cs:4947-4950` — PigronCorruption (170).
+        if corrupt_tile
+            && !no_worms
+            && ctx.flags.hard_mode
+            && zone_corrupt
+            && rng.next_max(30) == 0
+        {
+            return Npc::spawn_caster(ctx.world, x, y / 16, NpcKind::PigronCorruption);
+        }
+        // `NPC.cs:4951-4954` — PigronHallow (171).
+        if corrupt_tile
+            && !no_worms
+            && ctx.flags.hard_mode
+            && zone_hallow
+            && rng.next_max(30) == 0
+        {
+            return Npc::spawn_caster(ctx.world, x, y / 16, NpcKind::PigronHallow);
+        }
+        // `NPC.cs:4955-4958` — PigronCrimson (180).
+        if corrupt_tile
+            && !no_worms
+            && ctx.flags.hard_mode
+            && ctx.flags.zone_crimson
+            && rng.next_max(30) == 0
+        {
+            return Npc::spawn_caster(ctx.world, x, y / 16, NpcKind::PigronCrimson);
+        }
+        // `NPC.cs:4959-4962` — Ice Tortoise (154).
+        if ctx.flags.hard_mode && ctx.flags.zone_snow && rng.next_max(10) == 0 {
+            return Npc::spawn_caster(ctx.world, x, y / 16, NpcKind::IceTortoise);
+        }
+        // `NPC.cs:4963-4977` — the deep-cavern worm roll: `!noWorms &&
+        // Next(100) == 0 && !ZoneHallow` (the draw precedes `!ZoneHallow`);
+        // hardmode Digger (95), snow SnowFlinx (185), else Giant Worm (10).
+        if !no_worms && rng.next_max(100) == 0 && !zone_hallow {
+            if ctx.flags.hard_mode {
                 return Some(Npc::spawn_worm_head(
                     ctx.world,
                     x,
@@ -3451,87 +3686,114 @@ fn spawn_npc_at_raw(
                     NpcKind::DiggerHead,
                 ));
             }
-        }
-        return Some(Npc::spawn_worm_head(
-            ctx.world,
-            x,
-            y / 16,
-            NpcKind::GiantWormHead,
-        ));
-    }
-    // `NPC.cs:4845-4852`: hardmode 140 (Possessed Armor) / 141 (Toxic
-    // Sludge). Both arms draw NOTHING after their gate and spawn their
-    // FIXED kind (the pre-fix port routed them through
-    // `spawn_basic_slime_tile`, which burned two extra draws and spawned a
-    // slime variant). Reached on a worm miss, and when the worm roll hit
-    // but `ZoneSnow` made the first arm's outcome fall through.
-    if ctx.flags.hard_mode && rng.next_max(3) == 0 {
-        return Npc::spawn_caster(ctx.world, x, y / 16, NpcKind::PossessedArmor);
-    }
-    if ctx.flags.hard_mode && rng.next_max(2) == 0 {
-        return Npc::spawn_caster(ctx.world, x, y / 16, NpcKind::ToxicSludge);
-    }
-    // `:4863-4867`: the snow-tile arm returns the Ice Slime (147) with no
-    // draw; the pre-fix port mapped it to the generic slime.
-    if tile_kind == 147 || tile_kind == 161 || ctx.flags.zone_snow {
-        return Npc::spawn_caster(ctx.world, x, y / 16, NpcKind::IceSlime);
-    }
-    // `NPC.cs:4872-4876` — the shallow-underground band's TERMINAL `else`:
-    // `underGround = (double)spawnTileY <= Main.rockLayer` (`:1144`), and a
-    // band tile that missed every roll above always spawns
-    // `GetBasicSlimeToSpawn(surface: false, tileType, -1)`. The pre-fix
-    // port fell through into the deep-cavern ladder here (miner/skeleton/
-    // bat) and the terminal slime never spawned in the band.
-    if (y as f64 / 16.0) <= ctx.world.rock_layer {
-        return spawn_basic_slime_tile(ctx, rng, x, y / 16, false, tile_kind);
-    }
-    // ---- the deep-cavern rolls (`NPC.cs:5060-5150`'s cavern arms) ----
-    // The depth gates: `NPC.cs:4869`'s `spawnTileY > maxTilesY - 190`
-    // underworld branch precedes the `:5005+` cavern branch — mutually
-    // exclusive in vanilla; the port keeps the exclusivity inside one
-    // section. `underworld_depth` is resolved with the bound-NPC rolls
-    // above (they moved to their vanilla slot, `NPC.cs:2094-2105`).
-    // The Devourer: the corruption-cavern roll (`NPC.cs:3701-3710`):
-    // `ZoneCorrupt && Next(65) == 0 && !noWorms && CanSpawnDevourer`.
-    // `&&` is left-to-right, so the draw fires BEFORE `!noWorms`; the
-    // pre-fix port used `zone_evil` (corrupt OR crimson) and tested
-    // `!noWorms` before the draw. Hardmode splits `Next(4) != 0` →
-    // the Seeker head (98) else the Devourer head (7).
-    if ctx.flags.zone_evil && !ctx.flags.zone_crimson && rng.next_max(65) == 0 && !no_worms {
-        if ctx.flags.hard_mode && rng.next_max(4) != 0 {
+            if ctx.flags.zone_snow {
+                return Npc::spawn_caster(ctx.world, x, y / 16, NpcKind::SnowFlinx);
+            }
             return Some(Npc::spawn_worm_head(
                 ctx.world,
                 x,
                 y / 16,
-                NpcKind::SeekerHead,
+                NpcKind::GiantWormHead,
             ));
         }
-        return Some(Npc::spawn_worm_head(
-            ctx.world,
-            x,
-            y / 16,
-            NpcKind::DevourerHead,
-        ));
-    }
-    // The Tim: the deep-cavern roll (`:5014`): `(remixWorld ||
-    // spawnTileY > (rockLayer + maxTilesY) / 2.0) && (Next(200) == 0 ||
-    // (offensiveToTim && Next(50) == 0)) → 45` — non-underworld depth
-    // only. The port gates the depth alone: the offensiveToTim accessory
-    // rows (`NPC.cs:418`, the M3-EQUIP-3 work) stay constants-off, so the
-    // Next(50) never runs.
-    if !underworld_depth
-        && (y as f64 / 16.0) > (ctx.world.rock_layer + ctx.world.height as f64) / 2.0
-        && rng.next_max(200) == 0
-    {
-        return Npc::spawn_caster(ctx.world, x, y / 16, NpcKind::Tim);
-    }
-    // The Fire Imp: the underworld arm (`:4891-4893`'s `Next(14) == 0 →
-    // 24`); the lava-critter Next(8) and Demon Next(40) arms ahead of it
-    // are unmodelled (constants-off, consume nothing), and a missed imp
-    // roll falls through to the cavern arms (the vanilla's remaining
-    // underworld arms map to the port's closest kinds there).
-    if underworld_depth && rng.next_max(14) == 0 {
-        return Npc::spawn_caster(ctx.world, x, y / 16, NpcKind::FireImp);
+        // `NPC.cs:4978-4981` — Snow Flinx (185).
+        if ctx.flags.zone_snow && rng.next_max(20) == 0 {
+            return Npc::spawn_caster(ctx.world, x, y / 16, NpcKind::SnowFlinx);
+        }
+        // `NPC.cs:4982-4996`: `(!hardMode && Next(10) == 0) || (hardMode &&
+        // Next(20) == 0)`; snow/tile 161/147 -> Spiked Ice Slime (184), else
+        // Next(3) == 0 -> Black Slime (-6), else Mother Slime (16).
+        let slime_roll = if ctx.flags.hard_mode {
+            rng.next_max(20) == 0
+        } else {
+            rng.next_max(10) == 0
+        };
+        if slime_roll {
+            if ctx.flags.zone_snow || matches!(tile_kind, 161 | 147) {
+                return Npc::spawn_caster(ctx.world, x, y / 16, NpcKind::SpikedIceSlime);
+            }
+            if rng.next_max(3) == 0 {
+                return slime_at_tile(
+                    Npc::spawn_slime_variant(ctx.world, x, SlimeVariant::Black),
+                    y / 16,
+                );
+            }
+            return Npc::spawn_caster(ctx.world, x, y / 16, NpcKind::MotherSlime);
+        }
+        // `NPC.cs:4997-5011` — `(!hardMode || WorldGen.Skyblock.lowTiles) &&
+        // Next(4) == 0`: jungle -10, snow/tile 161/147 184, else -6.
+        if (!ctx.flags.hard_mode || ctx.world.skyblock_low_tiles) && rng.next_max(4) == 0 {
+            if ctx.flags.zone_jungle {
+                return slime_at_tile(
+                    Npc::spawn_slime_variant(ctx.world, x, SlimeVariant::Jungle),
+                    y / 16,
+                );
+            }
+            if ctx.flags.zone_snow || matches!(tile_kind, 161 | 147) {
+                return Npc::spawn_caster(ctx.world, x, y / 16, NpcKind::SpikedIceSlime);
+            }
+            return slime_at_tile(
+                Npc::spawn_slime_variant(ctx.world, x, SlimeVariant::Black),
+                y / 16,
+            );
+        }
+        // `NPC.cs:5012-5057` — the outer `else if (Main.rand.Next(2) == 0)`
+        // wraps the inner if-chain (the arms run sequentially, each
+        // returning on a hit; the later 5058+ arms belong to the F466 bin).
+        if rng.next_max(2) == 0 {
+            // `:5014-5018` — Skeleton Merchant (453).
+            if rng.next_max(35) == 0
+                && !ctx.flags.zone_shadow_candle
+                && !water_tile_probe()
+                && !ctx
+                    .moon_npc_counts
+                    .contains(&NpcKind::SkeletonMerchant.cs_id())
+            {
+                return Npc::spawn_caster(ctx.world, x, y / 16, NpcKind::SkeletonMerchant);
+            }
+            // `:5019-5023` — Lost Girl / Nymph (195).
+            if rng.next_max(80) == 0 {
+                return Npc::spawn_caster(ctx.world, x, y / 16, NpcKind::LostGirl);
+            }
+            let deep_half = remix_world
+                || (spawn_tile_y as f64) > (ctx.world.rock_layer + ctx.world.height as f64) / 2.0;
+            // `:5024-5028` — Rune Wizard (172), hardmode deep.
+            if ctx.flags.hard_mode && deep_half && rng.next_max(200) == 0 {
+                return Npc::spawn_caster(ctx.world, x, y / 16, NpcKind::RuneWizard);
+            }
+            // `:5029-5033` — Tim (45). `offensiveToTim` is unmodelled
+            // (`NPC.cs:418`, M3-EQUIP-3), so the `Next(50)` never runs.
+            if deep_half && rng.next_max(200) == 0 {
+                return Npc::spawn_caster(ctx.world, x, y / 16, NpcKind::Tim);
+            }
+            // `:5034-5045` — nearMarble: Next(4) != 0, then Next(6) != 0 &&
+            // !AnyNPCs(480) && hardmode → Medusa (480) else Hoplite (481).
+            if near_marble && rng.next_max(4) != 0 {
+                let roll6 = rng.next_max(6) != 0;
+                let kind = if roll6
+                    && !ctx.moon_npc_counts.contains(&NpcKind::Medusa.cs_id())
+                    && ctx.flags.hard_mode
+                {
+                    NpcKind::Medusa
+                } else {
+                    NpcKind::GreekSkeleton
+                };
+                return Npc::spawn_caster(ctx.world, x, y / 16, kind);
+            }
+            // `:5046-5057` — nearGranite: Next(5) != 0, then Next(6) != 0 &&
+            // !AnyNPCs(483) → Granite Elemental (483) else Granite Golem (482).
+            if near_granite && rng.next_max(5) != 0 {
+                let roll6 = rng.next_max(6) != 0;
+                let kind = if roll6
+                    && !ctx.moon_npc_counts.contains(&NpcKind::GraniteFlyer.cs_id())
+                {
+                    NpcKind::GraniteFlyer
+                } else {
+                    NpcKind::GraniteGolem
+                };
+                return Npc::spawn_caster(ctx.world, x, y / 16, kind);
+            }
+        }
     }
     // The Undead Miner: `Next(20) == 0 → 44` (`:5060` region — the rare
     // cave miner).
@@ -5524,9 +5786,10 @@ mod tests {
 
     #[test]
     fn no_worms_gates_the_worm_arms() {
-        // `NPC.cs:3701` (the Devourer) and `:4816` (the Giant Worm): both
-        // rolls sit behind `!this.noWorms` — with the latch set the roll
-        // short-circuits before its draw, so no worm kind can come out.
+        // `NPC.cs:3711` (the Devourer) and `:4963` (the deep-cavern Giant
+        // Worm): both rolls sit behind `!this.noWorms` — with the latch set
+        // the draw short-circuits or the arm refuses, so no worm kind can
+        // come out.
         let mut w = ground_tall();
         for x in 205..215 {
             for y in 335..352 {
@@ -5651,6 +5914,77 @@ mod tests {
         c.flags.downed_boss3 = true;
         let r = get_spawn_rate(&c, &mut UnifiedRandom::new(1));
         assert_eq!(r.spawn_rate, 180);
+    }
+
+    /// `NPC.cs:588-592` — the drunk-world wall-86 arm is applied ONCE
+    /// (rate ×0.3, cap ×1.8). The pre-fix port also applied it a second
+    /// time at `f.drunk` after the invaders override (×0.09 / ×3.24).
+    #[test]
+    fn the_drunk_wall_86_modifier_applies_once() {
+        let mut w = ground();
+        w.seeds.insert(tr_core::seeds::SeedFlags::DRUNK);
+        // Player centre tile (0, 25) carries the ancient dungeon wall 86.
+        w.tiles[w.index(0, 25)].wall = 86;
+        let mut c = ctx(&w, 25.0 * 16.0, true);
+        // Even with the flag also set, the duplicate arm is gone.
+        c.flags.drunk = true;
+        let r = get_spawn_rate(&c, &mut UnifiedRandom::new(1));
+        assert_eq!(
+            (r.spawn_rate, r.max_spawns),
+            (180, 9),
+            "600×0.3 / 5×1.8 applied once"
+        );
+        let mut c_noflag = ctx(&w, 25.0 * 16.0, true);
+        c_noflag.flags.drunk = false;
+        let r2 = get_spawn_rate(&c_noflag, &mut UnifiedRandom::new(1));
+        assert_eq!(r, r2, "the arm rides the world DRUNK bit");
+    }
+
+    /// `NPC.cs:791-794` — Skyblock low tiles halve `spawnRate` (integer
+    /// `/ 2`), and `:806`/`:859` skip the `townNPCs == 1` ladders (no
+    /// draws). The pre-fix port had all three rows constants-off.
+    #[test]
+    fn the_skyblock_low_tiles_rate_halves_and_skips_the_town_one_arms() {
+        let mut w = ground();
+        w.skyblock_low_tiles = true;
+        let c = ctx(&w, 25.0 * 16.0, true);
+        let mut rng = UnifiedRandom::new(1);
+        let r = get_spawn_rate(&c, &mut rng);
+        assert_eq!(
+            (r.spawn_rate, r.max_spawns),
+            (300, 5),
+            "600 / 2, cap untouched"
+        );
+        // Surface townNPCs == 1: noWorms latches, the graveyard/friendly
+        // ladder is skipped and the stream is untouched.
+        let mut c1 = ctx(&w, 25.0 * 16.0, true);
+        c1.town_npcs = 1;
+        let seed = 7;
+        let got = post_draws(seed, |rng| {
+            let r = get_spawn_rate(&c1, rng);
+            assert_eq!((r.spawn_rate, r.max_spawns), (300, 5));
+            assert!(r.no_worms, "noWorms still latches (`:857`)");
+            assert!(!r.spawn_friendly);
+        });
+        assert_eq!(
+            got,
+            fresh_draws(seed),
+            "the lowTiles guard skips the Next(3) ladder"
+        );
+        // Underworld townNPCs == 1: the whole `:806` arm is skipped: no
+        // draws and no rescale. The underworld depth doubles the cap.
+        let mut cu = ctx(&w, 650.0 * 16.0, true);
+        cu.town_npcs = 1;
+        let got = post_draws(seed, |rng| {
+            let r = get_spawn_rate(&cu, rng);
+            assert_eq!((r.spawn_rate, r.max_spawns), (300, 10));
+            assert!(!r.no_worms && !r.spawn_friendly);
+        });
+        assert_eq!(
+            got,
+            fresh_draws(seed),
+            "the lowTiles guard skips the Next(2)/Next(10) arm"
+        );
     }
 
     /// W4-c3 gaps 2+3 — the dungeon band's spawn witnesses. The band is a
@@ -6351,8 +6685,10 @@ mod tests {
 
     #[test]
     fn the_underground_ladder_only_slimes() {
-        // The worm/hardmode rolls consume, then every outcome falls to
-        // `GetBasicSlimeToSpawn(surface: false)` (NPC.cs:4846-4869).
+        // Deep cavern (`y=350 > rockLayer 320`): the shallow worm arm no
+        // longer fires (`NPC.cs:4825`), the `:4928-5057` leading arms run
+        // instead, and the old folded tail plus `GetBasicSlimeToSpawn` keep
+        // spawning the slime variants on a miss sweep.
         let mut w = ground_tall();
         // The C# spawn tile is a SCAN result: a solid ground row with open
         // air above (`NPC.cs:1086-1145`, `spawnTileY`). `ground_tall` is solid
@@ -6423,6 +6759,71 @@ mod tests {
         );
     }
 
+    /// `NPC.cs:1144-1148` / `:4825` — the shallow band is `spawnTileY <=
+    /// rockLayer` (remix: `> rockLayer && <= maxTilesY - 190`); below it the
+    /// `NPC.cs:4928-5057` deep-cavern leading arms run instead of the
+    /// shallow worm/140/141/147 draws.
+    #[test]
+    fn the_shallow_band_is_depth_gated_and_the_remix_band_keeps_it() {
+        let mut w = ground_tall(); // world_surface 310, rock_layer 320, height 700
+        for x in 205..215 {
+            for y in 335..352 {
+                let i = w.index(x, y);
+                w.tiles[i].flags &= !tr_core::tile::FLAG_ACTIVE;
+            }
+        }
+        // Deep cavern y=350: hardmode must never roll the shallow 140/141/
+        // 147 arms; the deep-cavern chain yields its own leading kinds.
+        let mut c = ctx(&w, 350.0 * 16.0, false);
+        c.flags.hard_mode = true;
+        let mut saw_deep_leading = false;
+        for seed in 1..4000u64 {
+            if let Some((kind, _)) = outcome_at(&c, seed, 350 * 16) {
+                assert!(
+                    !matches!(
+                        kind,
+                        NpcKind::PossessedArmor | NpcKind::ToxicSludge | NpcKind::IceSlime
+                    ),
+                    "seed {seed}: shallow arm fired at deep-cavern depth: {kind:?}"
+                );
+                if matches!(
+                    kind,
+                    NpcKind::CochinealBeetle | NpcKind::CyanBeetle | NpcKind::RockGolem
+                ) {
+                    saw_deep_leading = true;
+                }
+            }
+        }
+        assert!(
+            saw_deep_leading,
+            "the deep-cavern leading arms never spawned"
+        );
+        // Remix underGround override: y=350 sits between rockLayer (320)
+        // and maxTilesY - 190 (510), so the shallow band (slime/worm) runs.
+        let mut wr = ground_tall();
+        wr.seeds.insert(tr_core::seeds::SeedFlags::REMIX);
+        for x in 205..215 {
+            for y in 335..352 {
+                let i = wr.index(x, y);
+                wr.tiles[i].flags &= !tr_core::tile::FLAG_ACTIVE;
+            }
+        }
+        let cr = ctx(&wr, 350.0 * 16.0, false);
+        let mut kinds = Vec::new();
+        for seed in 1..1000u64 {
+            if let Some((kind, _)) = outcome_at(&cr, seed, 350 * 16) {
+                kinds.push(kind);
+            }
+        }
+        assert!(!kinds.is_empty());
+        assert!(
+            kinds
+                .iter()
+                .all(|k| matches!(k, NpcKind::Slime | NpcKind::GiantWormHead)),
+            "the remix underGround band reached a deep kind: {kinds:?}"
+        );
+    }
+
     #[test]
     fn the_deep_cavern_spawns_the_skeleton_family_and_the_bat() {
         // The cavern arms: the miner Next(20), the skeleton Next(4)/Next(3),
@@ -6469,15 +6870,16 @@ mod tests {
         assert!(hellbats > 0, "no hellbat in the underworld sweep");
     }
 
-    /// W4-g51 id-136: the cavern-grid arm (`NPC.cs:5097-5101`) consumes
+    /// W4-g51 id-136: the cavern-grid arm (`NPC.cs:5112-5116`) consumes
     /// `Next(3)` + (on a hit) `Next(2)` + `Next(3)` exactly where the C#
     /// draws them. The grid kinds (494-506) are now ported
     /// (`kind_from_net_id` maps them), so a hit RETURNS the spawn and the
     /// skeleton arm never runs. The DRAWS are the contract — the post-call
-    /// stream equals the hand-replayed vanilla chain (spider gate 3,
-    /// zombie 7, worm 50, miner 20, grid 3, row 2, col 3). The
-    /// Tim gate is OFF here (`350 > (rock 320 + height 700) / 2` is false)
-    /// and the underworld arm is off, so neither Next(200)/Next(14) draws.
+    /// stream equals the hand-replayed vanilla chain: the chosen-tile head +
+    /// style 7, then the `NPC.cs:4928-5057` deep-cavern leading arms (at
+    /// y=350 hardmode/biome/Tim-depth/marble/granite are all off, tile air),
+    /// the `:5012` `Next(2)` gate, then miner `Next(20)` and grid
+    /// `Next(3)`/`Next(2)`/`Next(3)`.
     #[test]
     fn w4_g51_the_cavern_grid_arm_consumes_the_vanilla_draws() {
         let mut w = ground_tall();
@@ -6495,19 +6897,39 @@ mod tests {
             // head (`NPC.cs:335`) first — the marble/granite scan
             // (`:1076-1141`) then `set_spawn_spider_flag` (`NPC.cs:1153`'s
             // Next(3) + the radius draw on 0) — then the GetZombieSettings
-            // style, then the underground ladder through the grid hit (the
-            // Tim/imp arms are gated off at y=350).
+            // style, then the `NPC.cs:4928-5057` leading deep-cavern chain
+            // and the `:5012` gate through the grid hit.
             let mut probe = UnifiedRandom::new(seed as i32);
             replay_chosen_tile_head(&c, 210, 350, &mut probe);
             let _ = probe.next_max(7); // GetZombieSettings
-            // ONE worm arm (`NPC.cs:4813-4829`, c1153 F3): the pre-fix
-            // second Next(50) is gone.
-            if probe.next_max(50) == 0 {
-                continue; // the underground worm arm returns early
+            // `NPC.cs:4932` beetles, `:4963` deep worm, `:4982` slime
+            // (non-hard `Next(10)` + body `Next(3)`), `:4997` low-tile slime.
+            if probe.next_max(60) == 0 {
+                continue;
             }
-            // The Tim gate is OFF at y=350 (`(320 + 700) / 2 = 510`), and
-            // the Fire Imp's `underworld_depth` gate is off — NEITHER
-            // Next(200) nor Next(14) runs on this path.
+            if probe.next_max(100) == 0 {
+                continue;
+            }
+            if probe.next_max(10) == 0 {
+                let _ = probe.next_max(3);
+                continue;
+            }
+            if probe.next_max(4) == 0 {
+                continue;
+            }
+            // `NPC.cs:5012` outer gate; `:5014`/`:5019` inner arms (the
+            // shadow-candle/water/AnyNPCs(453) gates are open in this
+            // fixture). `:5024` needs hardmode, the Tim depth is off at
+            // y=350 (`(320 + 700) / 2 = 510`), marble/granite are absent.
+            if probe.next_max(2) == 0 {
+                if probe.next_max(35) == 0 {
+                    continue;
+                }
+                if probe.next_max(80) == 0 {
+                    continue;
+                }
+            }
+            // `:5090` miner (old tail / F466 scope) and `:5112` grid.
             if probe.next_max(20) == 0 || probe.next_max(3) != 0 {
                 continue; // miner hit / grid miss
             }
@@ -6522,9 +6944,21 @@ mod tests {
             // the skeleton's Next(4)/Next(3) must NOT be consumed.
             let mut want = UnifiedRandom::new(seed as i32);
             replay_chosen_tile_head(&c, 210, 350, &mut want);
-            for m in [7, 50, 20, 3, 2, 3] {
-                let _ = want.next_max(m);
+            let _ = want.next_max(7);
+            let _ = want.next_max(60);
+            let _ = want.next_max(100);
+            if want.next_max(10) == 0 {
+                let _ = want.next_max(3);
             }
+            let _ = want.next_max(4);
+            if want.next_max(2) == 0 {
+                let _ = want.next_max(35);
+                let _ = want.next_max(80);
+            }
+            let _ = want.next_max(20);
+            let _ = want.next_max(3);
+            let _ = want.next_max(2);
+            let _ = want.next_max(3);
             assert_eq!(
                 rng.next_max(1000),
                 want.next_max(1000),
@@ -6824,6 +7258,37 @@ mod tests {
         }
     }
 
+    /// `NPC.cs:81557-81561` / `:81572` — on a Skyblock low-tile world the
+    /// second half of the `SpawnOnPlayer` scan accepts an open AIR tile for
+    /// the listed boss types (`NPCID.Sets.SpawnOnPlayerCanSpawnInMidairOnSkyblock`,
+    /// `NPCID.cs:4438`: 4/266/222/125/126/127/262/551). On an empty world
+    /// only the low-tile arm can find a cell, and only for a listed type.
+    #[test]
+    fn spawn_on_player_low_tiles_allows_the_midair_boss_arm() {
+        let mut w = World::new("t".into(), 400, 700);
+        w.world_surface = 300.0;
+        w.rock_layer = 310.0;
+        w.compute_column_surface();
+        w.compute_chunks();
+        let c = ctx_at(&w, true);
+        let mut rng_off = UnifiedRandom::new(3);
+        assert_eq!(
+            spawn_on_player_tile(&c, &mut rng_off, 262),
+            None,
+            "no midair arm without low tiles"
+        );
+        let mut wl = w.clone();
+        wl.skyblock_low_tiles = true;
+        let cl = ctx_at(&wl, true);
+        let mut rng_on = UnifiedRandom::new(3);
+        let tile = spawn_on_player_tile(&cl, &mut rng_on, 262);
+        assert!(tile.is_some(), "262 is in the midair table on low tiles");
+        // Type 82 (Wraith) is not in the table, so the empty world still
+        // finds nothing.
+        let mut rng_82 = UnifiedRandom::new(3);
+        assert_eq!(spawn_on_player_tile(&cl, &mut rng_82, 82), None);
+    }
+
     /// I7-7 — `SpawnOnPlayer`'s budget arm (`NPC.cs:80568-80574`): the
     /// wraith (82) and Ghost (316) scans narrow to 200×30; every other kind
     /// keeps 500×50. WRITTEN, NOT RUN.
@@ -7111,12 +7576,14 @@ mod tests {
         assert_eq!(tims, 0, "the underworld depth never rolls Tim");
         assert!(imps > 0, "the underworld pocket never rolled the Fire Imp");
         // The deep-cavern pocket: the floor at 640 (past the 610 gate,
-        // above the 710 underworld line).
+        // above the 710 underworld line). Tim now rides the `NPC.cs:5012`
+        // outer `Next(2)` gate plus the `:5014`/`:5019` inner misses, so
+        // the sweep is widened to observe the rare hit.
         carve_pocket(&mut w, 640);
         let c_deep = ctx(&w, 640.0 * 16.0, false);
         let mut tims = 0;
         let mut imps = 0;
-        for seed in 1..3000u64 {
+        for seed in 1..20000u64 {
             match outcome_at(&c_deep, seed, 640 * 16) {
                 Some((NpcKind::Tim, _)) => tims += 1,
                 Some((NpcKind::FireImp, _)) => imps += 1,
@@ -7225,9 +7692,10 @@ mod tests {
 
     #[test]
     fn the_cavern_rolls_worm_heads() {
-        // The worm arms: the Devourer `ZoneCorrupt && Next(65) == 0`
-        // (`:3701-3710`), the Giant Worm `underGround && Next(50) == 0`
-        // (`:4815-4832`) — the sweeps produce the heads, the non-evil dirt
+        // The worm arms: the outer Devourer `ZoneCorrupt && Next(65) == 0`
+        // (`NPC.cs:3711-3721`, ahead of the depth ladders), and the
+        // deep-cavern Giant Worm `!noWorms && Next(100) == 0 && !ZoneHallow`
+        // (`:4963-4976`) — the sweeps produce the heads, the non-evil dirt
         // never rolls the Devourer.
         let mut w = ground_tall();
         // The evil cavern pocket: the corruption zone + a carved air pocket
@@ -7270,6 +7738,119 @@ mod tests {
             }
         }
         assert!(worms > 0, "the cavern sweep never rolled the Giant Worm");
+    }
+
+    /// `NPC.cs:3711-3721` / `:1288-1292` / `:5585-5600` — the moved
+    /// Devourer arm: remix above-surface corrupt draws Next(25) instead of
+    /// Next(65); `CanSpawnDevourer` closes an infected team-based world
+    /// before downedBoss2 outright, and otherwise keeps the >8% spawn band
+    /// open.
+    #[test]
+    fn deep_devourer_remix_width_and_can_spawn_devourer() {
+        let mut w = ground_tall(); // world_surface 310, height 700, width 400
+        w.seeds.insert(tr_core::seeds::SeedFlags::REMIX);
+        w.micro_seeds = tr_core::seeds::MicroSeedFlags::from_sum(
+            tr_core::seeds::MicroSeedFlags::TEAM_BASED_SPAWNS,
+        );
+        w.downed_eow = false;
+        // A seed whose Next(25) hits but Next(65) misses: only the remix
+        // width can produce the Devourer.
+        let seed = (1..5000u64)
+            .find(|s| {
+                let mut r = UnifiedRandom::new(*s as i32);
+                r.next_max(25) == 0 && UnifiedRandom::new(*s as i32).next_max(65) != 0
+            })
+            .expect("a 1/25-only seed");
+        {
+            let mut c = ctx(&w, 25.0 * 16.0, false);
+            c.flags.zone_evil = true;
+            assert!(c.player_center.1 / 16.0 < w.world_surface);
+            let hit = try_spawn_devourer(
+                &c,
+                &mut UnifiedRandom::new(seed as i32),
+                210,
+                25 * 16,
+                false,
+            );
+            assert!(
+                matches!(hit.map(|n| n.kind), Some(NpcKind::DevourerHead)),
+                "remix above surface uses Next(25)"
+            );
+        }
+        let mut w_classic = w.clone();
+        w_classic.seeds = tr_core::seeds::SeedFlags::none();
+        {
+            let mut c = ctx(&w_classic, 25.0 * 16.0, false);
+            c.flags.zone_evil = true;
+            assert!(
+                try_spawn_devourer(
+                    &c,
+                    &mut UnifiedRandom::new(seed as i32),
+                    210,
+                    25 * 16,
+                    false
+                )
+                .is_none(),
+                "classic width 65 misses on the same seed"
+            );
+        }
+        // CanSpawnDevourer: infected + teamBasedSpawns + !downedBoss2 →
+        // closed everywhere (`:5591-5594`), even beyond the 8% band.
+        {
+            let mut c = ctx(&w, 25.0 * 16.0, false);
+            c.flags.zone_evil = true;
+            c.flags.infected_seed = true;
+            assert!(
+                try_spawn_devourer(
+                    &c,
+                    &mut UnifiedRandom::new(seed as i32),
+                    210,
+                    25 * 16,
+                    false
+                )
+                .is_none(),
+                "inside the 8% spawn band the infected team-based arm is closed"
+            );
+            assert!(
+                try_spawn_devourer(
+                    &c,
+                    &mut UnifiedRandom::new(seed as i32),
+                    150,
+                    25 * 16,
+                    false
+                )
+                .is_none(),
+                "teamBasedSpawns + !downedBoss2 closes every distance"
+            );
+        }
+        // downedBoss2 skips the team-based veto: the 8% band still closes
+        // x=210 (|10| <= 32), while x=150 (|50| > 32) opens.
+        w.downed_eow = true;
+        let mut c = ctx(&w, 25.0 * 16.0, false);
+        c.flags.zone_evil = true;
+        c.flags.infected_seed = true;
+        assert!(
+            try_spawn_devourer(
+                &c,
+                &mut UnifiedRandom::new(seed as i32),
+                210,
+                25 * 16,
+                false
+            )
+            .is_none(),
+            "inside the 8% spawn band stays closed after downedBoss2"
+        );
+        assert!(
+            try_spawn_devourer(
+                &c,
+                &mut UnifiedRandom::new(seed as i32),
+                150,
+                25 * 16,
+                false
+            )
+            .is_some(),
+            "beyond 8% of the map the infected arm opens"
+        );
     }
 
     // ---- the Martian Probe's spawn arms (M4-EVENT-4b) ----
@@ -8136,8 +8717,8 @@ mod tests {
         assert_eq!(moon_boss_cap_count(&[nut]), 0.0);
     }
 
-    /// DW-1.4: the bound — the port's single active player reads
-    /// `(int)(defaultMaxSpawns × (2 + 0.3 × players))` = 11 (`NPC.cs:285`), the
+    /// DW-1.4 / `NPC.cs:286-287`: the bound — the port's single active player
+    /// reads `1 × (int)(defaultMaxSpawns × (2f + 0.3f × players))` = 11, the
     /// same `5·2.3` the moon raid pacing forces, and the C# `>=` compare.
     #[test]
     fn the_boss_cap_bound_is_the_single_player_5_2_3() {
@@ -8145,6 +8726,23 @@ mod tests {
         assert!(!moon_boss_cap_reached(10.9), "10.9 < 11 stays open");
         assert!(moon_boss_cap_reached(11.0), "the C# >= reaches at 11");
         assert!(moon_boss_cap_reached(20.0));
+    }
+
+    /// `NPC.cs:286-287` — the threshold is `numberOfActivePlayers * num2`,
+    /// with `num2 = (int)(5f * (2f + 0.3f * players))` in f32. The pre-fix
+    /// port dropped the leading `players` factor, closing a 2-player moon
+    /// wave-20 trio at half the vanilla cap (13 instead of 26).
+    #[test]
+    fn the_boss_cap_bound_scales_with_active_players() {
+        // f32 num2: 1→11, 2→13, 3→14, 4→16; threshold = players * num2.
+        assert_eq!(moon_boss_cap_bound_for(1), 11);
+        assert_eq!(moon_boss_cap_bound_for(2), 26);
+        assert_eq!(moon_boss_cap_bound_for(3), 42);
+        assert_eq!(moon_boss_cap_bound_for(4), 64);
+        assert!(!moon_boss_cap_reached_for(25.9, 2), "25.9 < 26 stays open");
+        assert!(moon_boss_cap_reached_for(26.0, 2), "the C# >= reaches at 26");
+        assert!(!moon_boss_cap_reached_for(41.9, 3));
+        assert!(moon_boss_cap_reached_for(42.0, 3));
     }
 
     // ---- S1-F-13 Phase 2: the roster ladders in the shared spawn chain ----
