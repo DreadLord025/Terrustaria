@@ -348,6 +348,72 @@ fn bounce_oscillator(value: f32, dir: f32, step: f32) -> (f32, f32) {
     (value, dir)
 }
 
+/// `Main.cs:63687` + `:64357-64358` + `:64905`: the argument of
+/// `Main.UpdateAtmosphereTransparencyToSkyColor`,
+/// `screenPosition.Y + (float)(screenHeight / 2)`. `camera` is the view
+/// centre (`Main.PlayerFocusedScreenPosition` + `UnscaledSize * 0.5`), so
+/// the `(int)`-truncated top-left is `(camera.y - screenHeight / 2).trunc()`
+/// and the `screenHeight / 2` term is C#'s integer division (`floor` of the
+/// exact half). The result is the view centre in world pixels — no zoom
+/// factor (`c0125`).
+fn atmo_input_y(camera_y: f32, screen_h: f32) -> f32 {
+    (camera_y - screen_h * 0.5).trunc() + (screen_h * 0.5).floor()
+}
+
+/// `PlayerInput.SetZoom_Background` -> `SetZoom_Scaled(1f / RenderZoom.X)`
+/// (`PlayerInput.cs:2542-2545`, `:2579-2587`): the logical screen size that
+/// `Cloud.resetClouds`/`addCloud` read (`Cloud.cs:108-136`) is the original
+/// backbuffer size scaled by `1 / RenderZoom(Q)` where `Q` is the 1/128
+/// quantized background zoom (`SpriteViewMatrix.cs:149`) and truncated to
+/// int (`c0132`).
+fn cloud_reset_logical_screen(screen: Vec2, bg_zoom: f32) -> Vec2 {
+    let q = (bg_zoom / (1.0 / 128.0)).round_ties_even() * (1.0 / 128.0);
+    let scale = 1.0 / q;
+    Vec2::new(
+        (screen.x * scale) as i32 as f32,
+        (screen.y * scale) as i32 as f32,
+    )
+}
+
+/// `Main.cs:63737` (`screenPosition += BackgroundViewMatrix.Translation`)
+/// before `DrawBG`: the background-space view top read by the `cloudBGAlpha`
+/// ramp gate (`Main.cs:61023`) is `camera.y - screen.y * 0.5 / bg_zoom`
+/// (`c0133`), the same background focus `render::screen_fx` uses.
+fn cloud_bg_ramp_view_top(draw_cam_y: f32, screen_h: f32, bg_zoom: f32) -> f32 {
+    draw_cam_y - screen_h * 0.5 / bg_zoom
+}
+
+/// The minimap map-icon frame (`Main.cs:55537-55544` + `:55703`): the
+/// transform-space top-left `(num12, num13)` and the sub-tile offset
+/// `(num10, num11)` folded with `Main.MapScale` (`:55309-55329`). Returns
+/// `(map_position_tiles, map_offset_px, map_scale_px, panel_rect_px)`.
+fn minimap_icon_frame(
+    view_center: [f32; 2],
+    minimap_scale: f32,
+    map_scale: f32,
+    origin_raw: [f32; 2],
+) -> ([f32; 2], [f32; 2], f32, [f32; 4]) {
+    let win = 240.0 / minimap_scale.clamp(0.2, 3.0);
+    let left = view_center[0].floor() - win * 0.5;
+    let top = view_center[1].floor() - win * 0.5;
+    let sub = [
+        -(view_center[0] - view_center[0].floor()) * minimap_scale,
+        -(view_center[1] - view_center[1].floor()) * minimap_scale,
+    ];
+    (
+        [left, top],
+        [
+            (origin_raw[0] + sub[0]) * map_scale,
+            (origin_raw[1] + sub[1]) * map_scale,
+        ],
+        minimap_scale * map_scale,
+        crate::ui::minimap::scale_rect(
+            [origin_raw[0], origin_raw[1], 240.0, 240.0],
+            map_scale,
+        ),
+    )
+}
+
 impl App {
     /// The buff bar's cancel gate — `Main.mouseRight && Main.mouseRightRelease`
     /// (`Main.cs:43333`) with the vanilla's end-of-draw latch recompute
@@ -861,48 +927,15 @@ impl App {
                     // be reused for a second.
                     let quantised = (natural_time / 60.0).floor() * 60.0;
                     let clock_time = natural_time;
-                    // `SetBackColor`: rain multiplies the sky (and therefore
-                    // the surface sunlight) by `1 - cloudAlpha * 0.9 * atmo`
-                    // (`Main.cs:63546-63552`, byte-truncated per channel —
-                    // `rain_dim_sky`). W4-g69 doc-sweep: the RAW cloudAlpha,
-                    // the atmo factor and the remix exclusion replaced the
-                    // clamped-visual/no-atmo/0.1-floor stand-in. The atmo
-                    // here is the early atmosphere_factor estimate (the C#
-                    // reads last frame's Main.atmo at SetBackColor; the
-                    // refined self.atmo below re-derives the same value at
-                    // the surface).
-                    // `Main.UpdateAtmosphereTransparencyToSkyColor`'s input
-                    // (`Main.cs:61983`): `screenPosition.Y + screenHeight / 2`
-                    // — the view top edge plus half the backbuffer. The port's
-                    // `camera` is the view centre spanning `screen / zoom`
-                    // world pixels, so the input is
-                    // `camera.y - screen.y / (2 * zoom) + screen.y / 2` (the
-                    // same formula the `self.atmo` recompute below uses; the
-                    // zoom is the world chain's `bg_zoom * zoom`, computed
-                    // inline here because `world_zoom` is bound further down).
-                    // The atmo feeds SetBackColor's rain dim BEFORE the tile
-                    // colour is taken (`Main.cs:61971-61983` order).
-                    let atmo_zoom = App::forced_minimum_zoom((screen.x, screen.y)) * *zoom;
-                    let atmo = crate::render::sky::atmosphere_factor(
-                        camera.y - screen.y / (2.0 * atmo_zoom) + screen.y / 2.0,
-                        world.world_surface,
-                        world.width,
-                    );
-                    // `Main.cs:64914-64917`: `if (gameMenu || netMode == 2)
-                    // atmo = 1f;` inside `UpdateAtmosphereTransparencyToSkyColor`.
-                    // The C# then dims `ColorOfTheSkies` by that atmo
-                    // (`:64918-64926`), so the title/front screens and a server
-                    // always take the UNDIMMED sky. Without the override the
-                    // sentinel title world (`worldSurface == 0`) yields atmo 0
-                    // and `atmo_dim_sky` blanks the whole sky + hills.
-                    let atmo_sky = if menu.is_some()
-                        || front.is_some()
-                        || matches!(self.net, crate::app::NetRole::Host(_))
-                    {
-                        1.0
-                    } else {
-                        atmo
-                    };
+                    // `Main.SetBackColor` (`Main.cs:63675`) runs BEFORE
+                    // `UpdateAtmosphereTransparencyToSkyColor` (`:63687`), so
+                    // `SetBackColor`'s rain dim (`:65264-65270`) and its
+                    // `ModifyHorizonLight` tail (`:65640`, reading `Main.atmo`
+                    // at `NextHorizonRenderer.cs:205`) consume the PREVIOUS
+                    // draw's `Main.atmo` (`c0126`). `self.atmo` is refreshed at
+                    // the C# `:63687` site below, after the tile colour
+                    // (`ApplyColorOfTheSkiesToTiles`, `:63686`).
+                    let atmo_prev = self.atmo;
                     // W4-g70 lane 8: the whole `SetBackColor` chain
                     // (`Main.cs:63452-63924`) in byte space — the blood-moon
                     // night, the eclipse tint, the biome/graveyard dims, the
@@ -929,7 +962,7 @@ impl App {
                             self.mushroom_light_influence,
                             self.eclipse_light,
                             rain_alpha,
-                            atmo,
+                            atmo_prev,
                             rain.flash(),
                             quantised,
                             is_day,
@@ -958,14 +991,14 @@ impl App {
                             world.moon_phase,
                             is_day,
                             quantised,
-                            atmo,
+                            atmo_prev,
                             rain_alpha,
                             self.mushroom_light_influence,
                             world.eclipse,
                         );
                     }
-                    // `Main.ApplyColorOfTheSkiesToTiles` (`Main.cs:61982`) — the
-                    // integer 7/10 blend BEFORE the atmo dim (`:61983`).
+                    // `Main.ApplyColorOfTheSkiesToTiles` (`Main.cs:63686`) —
+                    // the integer 7/10 blend BEFORE the atmo dim.
                     let tile_bytes = tr_core::sky_color::apply_sky_to_tiles(sky_bytes);
                     let sky_light = tile_bytes.map(|c| c as f32 / 255.0);
                     // `Main.tileColor.R` feeds `DrawMenu`'s backdrop grey
@@ -974,11 +1007,33 @@ impl App {
                     if let Some(m) = menu.as_mut() {
                         m.backdrop_r = tile_bytes[0];
                     }
+                    // `Main.UpdateAtmosphereTransparencyToSkyColor`
+                    // (`Main.cs:63687`, `:64901-64926`): input
+                    // `screenPosition.Y + (float)(screenHeight / 2)`, i.e. the
+                    // truncated view top-left plus integer `screenHeight / 2`
+                    // (`:64357-64358`). Zoom-independent: the view centre in
+                    // world pixels (`c0125`).
+                    self.atmo = tr_core::sky::atmosphere_transparency(
+                        atmo_input_y(camera.y, screen.y),
+                        world.world_surface,
+                        world.width,
+                    );
+                    // `Main.cs:64914-64917`: `if (gameMenu || netMode == 2)
+                    // atmo = 1f;` — the title/front screens and a net server
+                    // always take the UNDIMMED sky. Without the override the
+                    // sentinel title world (`worldSurface == 0`) yields atmo 0
+                    // and `atmo_dim_sky` blanks the whole sky + hills.
+                    if menu.is_some()
+                        || front.is_some()
+                        || matches!(self.net, crate::app::NetRole::Host(_))
+                    {
+                        self.atmo = 1.0;
+                    }
                     // `UpdateAtmosphereTransparencyToSkyColor`'s colour half
-                    // (`Main.cs:63201-63209`): the SKY colour fades with depth
-                    // (black at atmo <= 0.01) while the tile light keeps the
+                    // (`Main.cs:64918-64926`): the SKY colour is dimmed by the
+                    // NEW atmo (black at <= 0.01) while the tile light keeps the
                     // undimmed bytes.
-                    let sky_dim = tr_core::sky_color::atmo_dim_sky(sky_bytes, atmo_sky);
+                    let sky_dim = tr_core::sky_color::atmo_dim_sky(sky_bytes, self.atmo);
                     let sky_tint = sky_dim.map(|c| c as f32 / 255.0);
                     // `Main.DoUpdate_AnimateCursorColors` (`Main.cs:18493-18503`)
                     // and `Main.DoUpdate_AnimateTileGlows` (`:18523-18541`) run
@@ -2691,27 +2746,8 @@ impl App {
                     }
                     // The parallax sky follows the camera continuously; it lives in the
                     // always-rebuilt back range so the world range can stay cached.
-                    // `Main.UpdateAtmosphereTransparencyToSkyColor` runs per draw with
-                    // `screenPosition.Y + screenHeight / 2` (`Main.cs:61983`) — the
-                    // backbuffer-mapped view's top edge plus half the backbuffer. The
-                    // port's `draw_cam` is that view's centre and it spans
-                    // `screen / zoom` world pixels, so the equivalent input is
-                    // `cam.y - screen.y / (2 * zoom) + screen.y / 2`.
-                    self.atmo = tr_core::sky::atmosphere_transparency(
-                        draw_cam.y - screen.y / (2.0 * world_zoom) + screen.y / 2.0,
-                        world.world_surface,
-                        world.width,
-                    );
-                    // `Main.cs:64914-64917`: `if (gameMenu || netMode == 2) atmo =
-                    // 1f;` — the title/front screens and a net server always take
-                    // the undimmed sky, so `UpdateAtmosphereTransparencyToSkyColor`
-                    // never fades `ColorOfTheSkies` to black there. Without it the
-                    // boot lobby's atmo is 0 (the sentinel world sits above a
-                    // surface-less world) and the sky sheet + hills render black.
-                    if menu.is_some() || front.is_some() {
-                        // Main.cs:64914-64917's gameMenu arm.
-                        self.atmo = 1.0;
-                    }
+                    // `self.atmo` was refreshed at the C# `:63687`
+                    // (`UpdateAtmosphereTransparencyToSkyColor`) site above.
                     // `Main.cs:63615-63641` — the `cloudAlpha` ramp sits at
                     // `DoDraw` method level (no `gamePaused` return), so the C#
                     // keeps easing it while paused. The unpaused half runs on
@@ -2733,10 +2769,15 @@ impl App {
                     // then the full respawn (`Cloud.cs:39-58`).
                     if cloud_field.reset_pending {
                         wind.speed_current = wind.speed_target;
-                        let (sw, sh) = (screen.x, screen.y);
+                        // `Main.cs:63736` (`PlayerInput.SetZoom_Background`):
+                        // `Cloud.addCloud` (`Cloud.cs:108-136`) reads the logical
+                        // `Main.screenWidth/screenHeight = original / RenderZoom`
+                        // (`PlayerInput.cs:2542-2545`, `:2579-2587`), not the
+                        // physical backbuffer (`c0132`).
+                        let logical_screen = cloud_reset_logical_screen(screen, bg_zoom);
                         let env = crate::cloud::CloudEnv::gather(
                             world,
-                            Vec2::new(sw, sh),
+                            logical_screen,
                             wind.speed_current,
                             player.as_ref().map(|p| p.vx).unwrap_or(0.0),
                             menu.is_some() || front.is_some(),
@@ -2758,7 +2799,13 @@ impl App {
                     // and closer cloud passes; the port runs it at the draw
                     // head — no pass before the storm banks reads the value.
                     {
-                        let ramp_view_top = draw_cam.y - screen.y * 0.5;
+                        // `Main.cs:63737`: the background zoom shifts
+                        // `screenPosition` (`BackgroundViewMatrix.Translation`),
+                        // so the `:61023` gate reads the logical view top
+                        // (`camera.y - screen.y * 0.5 / bg_zoom`), not the
+                        // unscaled top (`c0133`).
+                        let ramp_view_top =
+                            cloud_bg_ramp_view_top(draw_cam.y, screen.y, bg_zoom);
                         let ramp_should_draw = !world
                             .seeds
                             .contains(tr_core::seeds::SeedFlags::REMIX)
@@ -4173,16 +4220,12 @@ impl App {
                             // MapAlphaUp/Down keys step it — W4-g53).
                             ui::minimap::draw_background(renderer, lookups, pos, m.minimap_alpha, map_scale);
                             m.draw_minimap(renderer, world, screen, view_center, map_scale);
-                            // `Main.cs:55696-55703`: the same layer walk inside the
-                            // `mapStyle == 1` branch, clipped to the 240x240 minimap
-                            // rect and drawn at
-                            // `num46 = ((mapMinimapScale * 0.25 * 2 + 1) / 3)`
-                            // capped at 1 (`:55698-55702`). The context's
-                            // `mapPosition`/`mapOffset` are the transform-space
-                            // `(num12, num13)` and `(num3 + num10, num4 + num11)`
-                            // (`:55539-55544` + `:55703`): the raw panel origin plus
-                            // the sub-tile centres, which `map_minimap_quad` already
-                            // computes for the tile pass, so the clip is its rect.
+                            // `Main.cs:55703` (minimap branch): the layer walk
+                            // gets `mapPosition = (num12, num13)` (tile-space
+                            // top-left, `:57059-57060`), `mapOffset = (num3 +
+                            // num10, num4 + num11)` and the folded `MapScale`
+                            // (`:55309-55329`) — `minimap_icon_frame` below
+                            // computes those; the clip stays the tile-pass rect.
                             let q = map::map_minimap_quad(
                                 view_center,
                                 m.minimap_scale,
@@ -4191,6 +4234,18 @@ impl App {
                                 world,
                             );
                             let num46 = ((m.minimap_scale * 0.25 * 2.0 + 1.0) / 3.0).min(1.0);
+                            // `Main.cs:55537-55544` (`num12/num13`, `num10/num11`)
+                            // + `:55703` folded with `Main.MapScale`
+                            // (`:55309-55329`): the icon frame shared by the
+                            // layer walk, revenge/misc markers and the panel
+                            // clip (`c0142`).
+                            let (misc_top_left, misc_offset, misc_scale, mm_panel) =
+                                minimap_icon_frame(
+                                    view_center,
+                                    m.minimap_scale,
+                                    map_scale,
+                                    ui::minimap::minimap_origin_raw(screen, map_scale),
+                                );
                             let digtoise =
                                 crate::map_layers::digtoise_marker(player.as_ref(), projectiles);
                             let near_pylon = player.as_ref().is_some_and(|p| {
@@ -4220,46 +4275,22 @@ impl App {
                                     screen,
                                     left_press: self.map_left_press,
                                 },
-                                [0.0, 0.0],
-                                ui::minimap::minimap_origin_raw(screen, map_scale),
+                                misc_top_left,
+                                misc_offset,
                                 Some([
                                     q.dest[0],
                                     q.dest[1],
                                     q.dest[0] + q.dest[2],
                                     q.dest[1] + q.dest[3],
                                 ]),
-                                m.minimap_scale,
-                                num46,
+                                misc_scale,
+                                num46 * map_scale,
                                 m.minimap_alpha, // `b` (`Main.cs:55532` → `:55703`)
                             );
                             // `Main.cs:55705-55706`: the revenge markers +
                             // the misc icons (return portals / golf ball),
-                            // between the icon layers and the NPC heads.
-                            // The C# passes the transform-space
-                            // `(num12, num13)` / `(num3+num10, num4+num11)`
-                            // pair; the port folds `MapScale` into the
-                            // positions (the `minimap_origin_raw`
-                            // convention), so the pair rides screen space
-                            // and the clip is the scaled 240x240 panel.
-                            let mm_origin_raw = ui::minimap::minimap_origin_raw(screen, map_scale);
-                            let mm_scale_raw = m.minimap_scale;
-                            let mm_win = 240.0 / mm_scale_raw.clamp(0.2, 3.0);
-                            let mm_left = view_center[0].floor() - mm_win * 0.5;
-                            let mm_top = view_center[1].floor() - mm_win * 0.5;
-                            let mm_sub = [
-                                -(view_center[0] - view_center[0].floor()) * mm_scale_raw,
-                                -(view_center[1] - view_center[1].floor()) * mm_scale_raw,
-                            ];
-                            let mm_panel = ui::minimap::scale_rect(
-                                [mm_origin_raw[0], mm_origin_raw[1], 240.0, 240.0],
-                                map_scale,
-                            );
-                            let misc_offset = [
-                                (mm_origin_raw[0] + mm_sub[0]) * map_scale,
-                                (mm_origin_raw[1] + mm_sub[1]) * map_scale,
-                            ];
-                            let misc_top_left = [mm_left, mm_top];
-                            let misc_scale = mm_scale_raw * map_scale;
+                            // between the icon layers and the NPC heads, on the
+                            // same folded frame hoisted above.
                             let revenge_hover = crate::map_player_icons::draw_revenge_map_icons(
                                 renderer,
                                 lookups,
@@ -5004,13 +5035,15 @@ impl App {
                                 options_or_fancy: self.ingame_options.open
                                     || self.bestiary_open
                                     || self.achievements_open,
-                                right_press: self.place_down && !self.place_prev_down,
-                                // a12-s20-3 sibling: the same frame-head
-                                // `Main.mouseLeftRelease` latch as the builder
-                                // column below. `right_press` above still
-                                // reads `place_prev_down`, which the sim tail
-                                // overwrites before the draw (editing.rs:2679)
-                                // — it needs a frame.rs snapshot to be live.
+                                right_press: buff_right_click,
+                                // `Main.mouseRight && Main.mouseRightRelease`
+                                // (`WiresUI.cs:165`, the latch recomputed at the
+                                // draw tail `Main.cs:64169-64176`). `buff_right_click`
+                                // is the frame-head snapshot of that same
+                                // conjunction (`buff_cancel_gate`, `:592`); the
+                                // old `place_down && !place_prev_down` was dead
+                                // because the sim overwrites `place_prev_down`
+                                // before the draw (`world_sim/editing.rs:2681`).
                                 left_press: self.mine_down && self.capture_left_release,
                                 no_throw: self.no_throw != 0,
                                 talking: self.talk_npc.is_some(),
@@ -7830,5 +7863,166 @@ mod fix15_order_tests {
             !ui_src.contains("draw_defense_counter(r, lookups, dx, dy, 0,"),
             "the literal 0 is still passed"
         );
+    }
+}
+
+#[cfg(test)]
+mod audit3_f450_tests {
+    use super::{
+        atmo_input_y, cloud_bg_ramp_view_top, cloud_reset_logical_screen, minimap_icon_frame,
+    };
+    use glam::Vec2;
+
+    /// c0125 — `Main.cs:63687` passes `screenPosition.Y + (float)(screenHeight / 2)`:
+    /// the `(int)`-truncated view top-left (`Main.cs:64357-64358`) plus the
+    /// INTEGER `screenHeight / 2`. No zoom term.
+    #[test]
+    fn c0125_atmo_input_is_the_unzoomed_view_centre() {
+        // Even height: the half is exact, so the argument is the centre.
+        assert_eq!(atmo_input_y(400.0, 720.0), 400.0);
+        // Odd height: `screenHeight / 2` is integer division (floor 360.5 =
+        // 360), so the argument sits 0.5 under the centre:
+        // top-left 40 (truncated) + 721 / 2 = 40 + 360 = 400.
+        assert_eq!(atmo_input_y(400.5, 721.0), 400.0);
+        // A fractional top-left truncates toward zero:
+        // 40.25.trunc() = 40 -> 40 + 360 = 400.
+        assert_eq!(atmo_input_y(400.75, 721.0), 400.0);
+        // Negative top-left: (int)(-100.5) = -100; -100 + 360 = 260.
+        assert_eq!(atmo_input_y(260.5, 721.0), 260.0);
+        // `atmosphere_transparency` consumes `y / 16` (`Main.cs:64905`);
+        // the unzoomed centre above the surface ramp clamps to 0.
+        assert_eq!(tr_core::sky::atmosphere_transparency(400.0, 300.0, 4200), 0.0);
+        assert_eq!(tr_core::sky::atmosphere_transparency(400.0, 20.0, 4200), 1.0);
+    }
+
+    /// c0126 — `SetBackColor` (`Main.cs:63675`) and its `ModifyHorizonLight`
+    /// tail run BEFORE `UpdateAtmosphereTransparencyToSkyColor` (`:63687`),
+    /// so they read the previous draw's `Main.atmo`; the refresh sits after
+    /// `apply_sky_to_tiles` and feeds the sky dim.
+    #[test]
+    fn c0126_set_back_color_reads_the_previous_atmo() {
+        let src = include_str!("draw.rs");
+        let prev = ["let atmo_prev = self.", "atmo;"].concat();
+        let back = ["let back = tr_core::sky_color::", "set_back_color("].concat();
+        let apply = [
+            "let tile_bytes = tr_core::sky_color::",
+            "apply_sky_to_tiles(sky_bytes);",
+        ]
+        .concat();
+        let update = ["self.atmo = tr_core::sky::", "atmosphere_transparency("].concat();
+        let dim = ["atmo_dim_sky(sky_bytes, ", "self.atmo);"].concat();
+        let p_prev = src.find(prev.as_str()).expect("the previous-frame snapshot");
+        let p_back = src.find(back.as_str()).expect("SetBackColor");
+        let p_apply = src.find(apply.as_str()).expect("ApplyColorOfTheSkiesToTiles");
+        let p_update = src.find(update.as_str()).expect("the atmo refresh");
+        let p_dim = src.find(dim.as_str()).expect("the sky dim");
+        assert!(p_prev < p_back, "the snapshot precedes SetBackColor");
+        assert!(p_back < p_apply, "SetBackColor precedes the tile colour");
+        assert!(p_apply < p_update, "UpdateAtmosphere runs after the tile colour");
+        assert!(p_update < p_dim, "the sky dim consumes the new atmo");
+        // Both C# readers of the static `Main.atmo` inside SetBackColor get
+        // the previous-frame snapshot.
+        let between = src[p_back..p_apply]
+            .split_whitespace()
+            .collect::<Vec<_>>()
+            .join(" ");
+        assert!(
+            between.contains("rain_alpha, atmo_prev, rain.flash(),"),
+            "SetBackColor's input gets atmo_prev: {between}"
+        );
+        assert!(
+            between.contains("quantised, atmo_prev, rain_alpha,"),
+            "ModifyHorizonLight gets atmo_prev: {between}"
+        );
+        let stale = ["atmo_zoom", " = App::forced_minimum_zoom"].concat();
+        assert!(!src.contains(stale.as_str()), "the zoomed input formula is gone");
+    }
+
+    /// c0142 — the minimap map-icon frame folds `Main.MapScale` and uses the
+    /// tile-space top-left `(num12, num13)` and sub-tile offset `(num10, num11)`.
+    #[test]
+    fn c0142_minimap_icon_frame_folds_map_scale() {
+        let origin = [1308.0, 90.0];
+        // minimap_scale 1: window 240 tiles around (100.25, 50.5)
+        // -> num12 = 100 - 120 = -20, num13 = 50 - 120 = -70;
+        // num10 = -0.25 * 1, num11 = -0.5 * 1.
+        let (top_left, offset, scale, panel) =
+            minimap_icon_frame([100.25, 50.5], 1.0, 0.75, origin);
+        assert_eq!(top_left, [-20.0, -70.0]);
+        assert!((offset[0] - (1308.0 - 0.25) * 0.75).abs() < 1e-4);
+        assert!((offset[1] - (90.0 - 0.5) * 0.75).abs() < 1e-4);
+        assert!((scale - 0.75).abs() < 1e-6);
+        assert!((panel[0] - 1308.0 * 0.75).abs() < 1e-3);
+        assert!((panel[1] - 90.0 * 0.75).abs() < 1e-3);
+        assert!((panel[2] - 180.0).abs() < 1e-3);
+        assert!((panel[3] - 180.0).abs() < 1e-3);
+        // `(position - mapPosition) * mapScale + mapOffset`: a marker at the
+        // window top-left maps to mapOffset; one tile further is mapScale px.
+        let marker = |tile: [f32; 2]| {
+            [
+                (tile[0] - top_left[0]) * scale + offset[0],
+                (tile[1] - top_left[1]) * scale + offset[1],
+            ]
+        };
+        let at_corner = marker(top_left);
+        assert!((at_corner[0] - offset[0]).abs() < 1e-4);
+        assert!((at_corner[1] - offset[1]).abs() < 1e-4);
+        let one_right = marker([top_left[0] + 1.0, top_left[1]]);
+        assert!((one_right[0] - at_corner[0] - scale).abs() < 1e-4);
+        // Zooming the minimap to 2 halves the window to 120 tiles.
+        let (top_left2, ..) = minimap_icon_frame([100.25, 50.5], 2.0, 1.0, origin);
+        assert_eq!(top_left2, [40.0, -10.0]);
+    }
+
+    /// c0132 — `Cloud.addCloud` reads the logical `Main.screenWidth/Height`
+    /// (`SetZoom_Background` -> `SetZoom_Scaled(1 / bgZoom)`), not the
+    /// physical backbuffer.
+    #[test]
+    fn c0132_cloud_reset_uses_the_logical_screen() {
+        let screen = Vec2::new(2560.0, 1440.0);
+        assert_eq!(cloud_reset_logical_screen(screen, 1.0), screen);
+        assert_eq!(
+            cloud_reset_logical_screen(screen, 2.0),
+            Vec2::new(1280.0, 720.0)
+        );
+        // The int cast truncates, like `(int)((float)_originalScreenWidth * scale)`.
+        assert_eq!(
+            cloud_reset_logical_screen(screen, 1.5),
+            Vec2::new(1706.0, 960.0)
+        );
+        assert!(cloud_reset_logical_screen(screen, 1.5).x < screen.x);
+        // `RenderZoom` is quantized to 1/128 (`SpriteViewMatrix.cs:149`):
+        // ForcedMinimumZoom 1.2 -> 154/128 = 1.203125, so 2560/1.203125 =
+        // 2127.79 -> 2127 and 1440/1.203125 = 1196.88 -> 1196.
+        assert_eq!(
+            cloud_reset_logical_screen(screen, 1.2),
+            Vec2::new(2127.0, 1196.0)
+        );
+    }
+
+    /// c0133 — the `cloudBGAlpha` ramp gate reads the background-zoomed view
+    /// top (`screenPosition += BackgroundViewMatrix.Translation`), not the
+    /// unscaled top.
+    #[test]
+    fn c0133_cloud_bg_ramp_gate_uses_the_background_zoom() {
+        assert_eq!(cloud_bg_ramp_view_top(4800.0, 720.0, 1.0), 4440.0);
+        assert_eq!(cloud_bg_ramp_view_top(4800.0, 720.0, 2.0), 4620.0);
+        // At 2x background zoom the gate moves 180 px closer to the surface.
+        assert!(
+            cloud_bg_ramp_view_top(4800.0, 720.0, 2.0)
+                > cloud_bg_ramp_view_top(4800.0, 720.0, 1.0)
+        );
+    }
+
+    /// c0147 — the wire radial's `right_press` is the frame-head
+    /// `Main.mouseRight && Main.mouseRightRelease` snapshot (`buff_right_click`),
+    /// no longer the dead `place_prev_down` comparison.
+    #[test]
+    fn c0147_wire_radial_right_press_reads_the_frame_head_snapshot() {
+        let src = include_str!("draw.rs");
+        let live = ["right_press: ", "buff_right_click,"].concat();
+        assert!(src.contains(live.as_str()));
+        let dead = ["right_press: self.place_down", " && !self.place_prev_down"].concat();
+        assert!(!src.contains(dead.as_str()));
     }
 }
