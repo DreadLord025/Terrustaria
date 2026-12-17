@@ -23,13 +23,17 @@
 //!   sand family {53, 396, 397, 404}
 //! - `SpikePitBiome.Place` (`:10-57`): the stone (1) pit — the 4+4+4
 //!   shrinking circles offset down, the blob blotches, the inner clear and
-//!   the two spike-rim chains (48)
+//!   the spike-rim chains (48); the origin loop is `AddSpikeCaves`
+//!   (`WorldGen.cs:24348-24411`) — the 3/5/7+`Next(2)` count, the
+//!   `countTiles(jungle: false, lavaOk: true)` `[500, 3500)` gate with the
+//!   `maxTilesX / 2` retry budget and the `shroomCount > 1` rule
 //! - `EnchantedSwordBiome.Place` (`:19-113`): the 0/1 tile-scan gate (the
 //!   1250 air/dirt cells in the 50×50 box; 625 under `errorWorld`), the
 //!   55/105-tile depth gate, the no-sand check (errorWorld exempt), the
 //!   1-wide shaft down to the shrine chamber; the port places the shaft +
-//!   the chamber with the sword item tile 187/186 (the C#'s sword sprite
-//!   tile — the breakable item drop = the follow-up)
+//!   the chamber, the 3×2 framed sword 187/186 (`PlaceTile` → `Place3x2`,
+//!   styles 17/15) and the `ActionGrass` 3/73 `PlaceTile` arms (the
+//!   breakable item drop = the follow-up)
 //! - `MahoganyTreeBiome.Place` (`:11-92`, S1-K-2 wave A): the faithful
 //!   port — the floor/ceiling finds, the mud-dominance scanner gate, the
 //!   sine-swayed trunk, the `ShapeBranch`/`ShapeRoot` walks, the blotched
@@ -358,6 +362,178 @@ impl HouseType {
             HouseType::Mushroom => 6,
         }
     }
+}
+
+/// The `*HouseBuilder` constructor material chain
+/// (`WoodHouseBuilder.cs:12-25`, `DesertHouseBuilder.cs:13-26`,
+/// `IceHouseBuilder.cs:13-24`, `JungleHouseBuilder.cs:13-24`): the family
+/// `(TileType, WallType, ChestStyle)` then, for Wood/Desert/Ice/Jungle,
+/// `HouseBuilder.PotentiallyConvertToSeedHouse` (`HouseBuilder.cs:126-375`),
+/// and for Wood `PotentiallyConvertToRainbowBrick` (`:93-112`) +
+/// `PotentiallyConvertToRainbowMossBlock` (`:82-91`). Granite/Marble/Mushroom
+/// call none of the three (no draws). `HouseUtils.CreateBuilder`
+/// (`HouseUtils.cs:27-37`) runs the constructor after `AreRoomsValid`.
+fn house_builder_materials(
+    world: &World,
+    house: HouseType,
+    rng: &mut super::Rng,
+) -> (u16, u16, i32) {
+    let (mut tile_type, mut wall_type, mut chest_style) = house.materials();
+    if matches!(
+        house,
+        HouseType::Wood | HouseType::Desert | HouseType::Ice | HouseType::Jungle
+    ) {
+        if world
+            .micro_seeds
+            .contains(crate::seeds::MicroSeedFlags::ERROR_WORLD)
+        {
+            // `HouseBuilder.cs:130-136`: the six furniture-style rolls (no
+            // field this pass carries) are still spent on the stream.
+            for max in [49, 49, 35, 44, 39, 40, 44] {
+                let _ = rng.next_max(max);
+            }
+            // `:137-220`: `switch (genRand.Next(20))` — `default` is 159/43.
+            let (t, w) = match rng.next_max(20) {
+                1 => (422, 225),
+                2 => (194, 75),
+                3 => (541, 318),
+                4 => (137, 147),
+                5 => (48, 245),
+                6 => (370, 182),
+                7 => (140, 33),
+                8 => (347, 174),
+                9 => (508, 243),
+                10 => (507, 242),
+                11 => (546, 167),
+                12 => (329, 169),
+                13 => (326, 136),
+                14 => (327, 137),
+                15 => (345, 172),
+                16 => (708, 347),
+                17 => (501, 238),
+                18 => (272, 225),
+                19 => (421, 225),
+                _ => (159, 43),
+            };
+            tile_type = t;
+            wall_type = w;
+        } else if (rng.next_f64() as f32) <= 0.4f32 {
+            // `HouseBuilder.cs:224-227`: `NextFloat()` is `(float)NextDouble()`
+            // (`Utils.cs:1225-1228`); the roll returns above 0.4.
+            let wood = house == HouseType::Wood;
+            let desert = house == HouseType::Desert;
+            let jungle = house == HouseType::Jungle;
+            let ice = house == HouseType::Ice;
+            let bees = world.seeds.contains(crate::seeds::SeedFlags::NOT_THE_BEES);
+            let tenth = world
+                .seeds
+                .contains(crate::seeds::SeedFlags::TENTH_ANNIVERSARY);
+            let drunk = world.seeds.contains(crate::seeds::SeedFlags::DRUNK);
+            let remix = world.seeds.contains(crate::seeds::SeedFlags::REMIX);
+            let good = world
+                .seeds
+                .contains(crate::seeds::SeedFlags::FOR_THE_WORTHY);
+            let mut list: Vec<u16> = Vec::new();
+            // `:233-238`: Jungle + notTheBees + tenthAnniversary.
+            if jungle && bees && tenth {
+                list.extend_from_slice(&[562, 563, 229]);
+            }
+            // `:239-249`: Wood/Ice + drunk + tenthAnniversary.
+            if (wood || ice) && drunk && tenth {
+                if ice {
+                    list.push(197);
+                } else {
+                    list.push(193);
+                }
+            }
+            // `:250-254`: Ice + worldIsFrozen `Next(3) == 0`.
+            if ice
+                && world
+                    .micro_seeds
+                    .contains(crate::seeds::MicroSeedFlags::WORLD_IS_FROZEN)
+                && rng.next_max(3) == 0
+            {
+                list.extend_from_slice(&[145, 146]);
+            }
+            // `:255-258`: Desert + remix + getGoodWorld.
+            if desert && remix && good {
+                list.push(188);
+            }
+            // `:259-373`: `list[genRand.Next(list.Count)]` then the per-tile
+            // `TileType`/`WallType`/`ChestStyle` table.
+            if !list.is_empty() {
+                let num = list[rng.next_max(list.len() as i32) as usize];
+                match num {
+                    562 => {
+                        tile_type = 562;
+                        wall_type = 312;
+                        chest_style = 11;
+                    }
+                    563 => {
+                        tile_type = 563;
+                        wall_type = 313;
+                        chest_style = 11;
+                    }
+                    229 => {
+                        tile_type = 229;
+                        wall_type = 86;
+                        chest_style = 29;
+                    }
+                    188 => {
+                        tile_type = 188;
+                        wall_type = 72;
+                        chest_style = 42;
+                    }
+                    193 | 197 => {
+                        tile_type = num;
+                        wall_type = 76;
+                        chest_style = 34;
+                    }
+                    145 => {
+                        tile_type = 145;
+                        wall_type = 29;
+                    }
+                    146 => {
+                        tile_type = 146;
+                        wall_type = 30;
+                    }
+                    _ => {}
+                }
+            }
+        }
+    }
+    if house == HouseType::Wood {
+        // `HouseBuilder.PotentiallyConvertToRainbowBrick` (`:93-112`): tenth
+        // anniversary only, then `Next(7)` under getGoodWorld else `Next(2)`.
+        if world
+            .seeds
+            .contains(crate::seeds::SeedFlags::TENTH_ANNIVERSARY)
+        {
+            if world
+                .seeds
+                .contains(crate::seeds::SeedFlags::FOR_THE_WORTHY)
+            {
+                if rng.next_max(7) == 0 {
+                    tile_type = 160;
+                    wall_type = 44;
+                }
+            } else if rng.next_max(2) == 0 {
+                tile_type = 160;
+                wall_type = 44;
+            }
+        }
+        // `HouseBuilder.PotentiallyConvertToRainbowMossBlock` (`:82-91`):
+        // `rainbowStuff.Enabled && genRand.Next(2) == 0`.
+        if world
+            .micro_seeds
+            .contains(crate::seeds::MicroSeedFlags::RAINBOW_STUFF)
+            && rng.next_max(2) == 0
+        {
+            tile_type = 692;
+            wall_type = 346;
+        }
+    }
+    (tile_type, wall_type, chest_style)
 }
 
 /// The seven `CaveHouseBiome` chest chances (`CaveHouseBiome.cs:13-32`), read
@@ -838,7 +1014,6 @@ fn place_cave_house(
     // `HouseUtils.cs:236-262`: the per-room room+20 `TileScanner` and the
     // seven-way family pick (the counts accumulate across rooms).
     let house = house_type(world, &rooms);
-    let (tile_type, wall_type, chest_style) = house.materials();
     // `HouseUtils.cs:264-285`: `AreRoomsValid` — the per-room lava veto
     // (granite exempt) and `structures.CanPlace(room, BlacklistedTiles, 5)`.
     for &room in &rooms {
@@ -857,6 +1032,12 @@ fn place_cave_house(
             return false;
         }
     }
+    // `HouseUtils.CreateBuilder` (`HouseUtils.cs:27-37`): the family builder
+    // constructor runs AFTER `AreRoomsValid` — `PotentiallyConvertToSeedHouse`
+    // (Wood/Desert/Ice/Jungle) and Wood's `PotentiallyConvertToRainbowBrick` /
+    // `PotentiallyConvertToRainbowMossBlock` rewrite `TileType`/`WallType`/
+    // `ChestStyle` and spend their `genRand` draws here.
+    let (tile_type, wall_type, chest_style) = house_builder_materials(world, house, rng);
     // `PlaceEmptyRooms` (`HouseBuilder.cs:412-419`): every room's frame
     // (`SetTileKeepWall(TileType)`) and interior
     // (`ClearTile` + `PlaceWall(WallType)`), then the `+8` protected rects
@@ -1277,6 +1458,21 @@ pub(crate) fn pass_cave_houses(
 /// `rainbowStuff` style-5 sheet and the `frameY +36` variant). The pass-level
 /// origin loop is `WorldGen.cs:21032-21058`; the body below is the A4-14 port.
 pub(crate) fn pass_campsites(world: &mut World, rng: &mut super::Rng) -> u32 {
+    let mut protected: Vec<(i32, i32, i32, i32)> = Vec::new();
+    pass_campsites_protected(world, &mut protected, rng)
+}
+
+/// The same host block, taking the structure map's protected rect list
+/// (`GenVars.structures` = `gv.protected_structures`): `CampsiteBiome.Place`
+/// reads it at `structures.CanPlace` (`CampsiteBiome.cs:20`) and appends its
+/// own `AddProtectedStructure(rect, 4)` (`:114`). (`pipeline.rs::step_campsites`
+/// still calls the two-argument [`pass_campsites`] wrapper — re-wiring is a
+/// cross-file one-liner.)
+pub(crate) fn pass_campsites_protected(
+    world: &mut World,
+    protected: &mut Vec<(i32, i32, i32, i32)>,
+    rng: &mut super::Rng,
+) -> u32 {
     // `WorldGen.cs:21032`: `CampsiteCount` is the pass's `WorldGenRange` roll,
     // drawn once before the loop (`WorldArea`-scaled).
     let pass_config = super::config::WorldGenConfig::parse().pass("Micro Biomes");
@@ -1304,7 +1500,7 @@ pub(crate) fn pass_campsites(world: &mut World, rng: &mut super::Rng) -> u32 {
         };
         let x = rng.range(380, world.width - 380);
         let y = rng.range(top, world.height - 200);
-        if place_campsite(world, x, y, rng) {
+        if place_campsite(world, x, y, protected, rng) {
             placed += 1;
         }
     }
@@ -1312,7 +1508,13 @@ pub(crate) fn pass_campsites(world: &mut World, rng: &mut super::Rng) -> u32 {
 }
 
 /// The body of `CampsiteBiome.Place` for one candidate origin.
-fn place_campsite(world: &mut World, ox: i32, oy: i32, rng: &mut super::Rng) -> bool {
+fn place_campsite(
+    world: &mut World,
+    ox: i32,
+    oy: i32,
+    protected: &mut Vec<(i32, i32, i32, i32)>,
+    rng: &mut super::Rng,
+) -> bool {
     // `:11-17`: `Circle(10)` scanner (total = obj2, solid = obj).
     let mut total = 0i32;
     let mut solid = 0i32;
@@ -1333,7 +1535,14 @@ fn place_campsite(world: &mut World, ox: i32, oy: i32, rng: &mut super::Rng) -> 
     }
     let num = rng.range(6, 10);
     let num2 = rng.range(1, 5);
-    if !can_place_rect(world, &[], ox - num, oy - num, num * 2, num * 2) {
+    if !can_place_rect(
+        world,
+        protected.as_slice(),
+        ox - num,
+        oy - num,
+        num * 2,
+        num * 2,
+    ) {
         return false;
     }
     // `:23-35`: the 3+radius container/dungeon veto.
@@ -1477,36 +1686,154 @@ fn place_campsite(world: &mut World, ox: i32, oy: i32, rng: &mut super::Rng) -> 
             }
         }
     }
+    // `CampsiteBiome.cs:114`: `structures.AddProtectedStructure(new Rectangle(
+    // origin.X - num, origin.Y - num, num * 2, num * 2), 4)` —
+    // `Rectangle.Inflate(4, 4)` grows the rect by 4 on every side.
+    protected.push((ox - num - 4, oy - num - 4, num * 2 + 8, num * 2 + 8));
     true
 }
 
-/// `SpikePitBiome.Place` (`SpikePitBiome.cs:8-56`): the jungle stone pit — the
-/// 4+4+4 `Circle`+`Blotches(3)` shape walk, the shape subtraction, the spike
-/// rim. The pass-level origin loop is the A6 candidate model; the body below
-/// is the A4-15 port.
+/// `WorldGen.SolidTile` (`WorldGen.cs:70872-70893`) with `AddSpikeCaves`'s
+/// temporary `Main.tileSolid[225] = true` under `notTheBees`
+/// (`WorldGen.cs:24371-24375`: the flag is restored at `:24407-24410`).
+fn spike_solid_tile(world: &World, x: i32, y: i32, not_the_bees: bool) -> bool {
+    let Some(t) = world.tile(x, y) else {
+        return true;
+    };
+    t.active()
+        && (crate::tiledata::TILE_SOLID.has(t.kind) || (not_the_bees && t.kind == 225))
+        && !crate::tiledata::TILE_SOLID_TOP.has(t.kind)
+        && !t.half_brick()
+        && t.slope() == 0
+        && (t.flags & crate::tile::FLAG_INACTIVE) == 0
+}
+
+/// `WorldGen.countTiles(x, y, jungle: false, lavaOk: true)`
+/// (`WorldGen.cs:9498-9587`) as `AddSpikeCaves` calls it
+/// (`WorldGen.cs:24386`, `:24396`) with `maxTileCount = 3500` (`:24352`).
+/// Returns `(numTileCount, shroomCount)` — the latter is the global
+/// `WorldGen.shroomCount` the retry loop reads (`:24397-24400`). The walk is
+/// the recursive `nextCount` order (left, right, up, down) over an explicit
+/// stack; only open cells enter the visited set (`:9577-9585`), so a solid
+/// boundary cell re-runs the counters per open neighbour, exactly like the
+/// C#. `jungle: false` bails on any non-zero wall (`:9539-9543`); `lavaOk`
+/// never bails.
+fn spike_count_tiles(world: &World, x: i32, y: i32, not_the_bees: bool) -> (i32, i32) {
+    const MAX_TILE_COUNT: i32 = 3500;
+    let mut tiles = 0i32;
+    let mut shroom = 0i32;
+    let mut seen: std::collections::HashSet<(i32, i32)> = std::collections::HashSet::new();
+    let mut stack = vec![(x, y)];
+    while let Some((cx, cy)) = stack.pop() {
+        if tiles >= MAX_TILE_COUNT {
+            continue;
+        }
+        if cx <= 1 || cx >= world.width - 1 || cy <= 1 || cy >= world.height - 1 {
+            tiles = MAX_TILE_COUNT;
+            continue;
+        }
+        if seen.contains(&(cx, cy)) {
+            continue;
+        }
+        let Some(t) = world.tile(cx, cy) else {
+            continue;
+        };
+        if t.wall == 244 {
+            tiles = MAX_TILE_COUNT;
+            continue;
+        }
+        if t.liquid > 0 && t.liquid_kind() == crate::tile::LiquidKind::Shimmer {
+            tiles = MAX_TILE_COUNT;
+            continue;
+        }
+        if t.wall != 0 {
+            tiles = MAX_TILE_COUNT;
+            continue;
+        }
+        if t.active() && t.kind == 70 {
+            shroom += 1;
+        }
+        if !spike_solid_tile(world, cx, cy, not_the_bees) {
+            seen.insert((cx, cy));
+            tiles += 1;
+            // The recursive `nextCount` order is left, right, up, down
+            // (`WorldGen.cs:9581-9584`); push in reverse for the LIFO pop.
+            stack.push((cx, cy + 1));
+            stack.push((cx, cy - 1));
+            stack.push((cx + 1, cy));
+            stack.push((cx - 1, cy));
+        }
+    }
+    (tiles, shroom)
+}
+
+/// `WorldGen.AddSpikeCaves` (`WorldGen.cs:24348-24411`): the world-size
+/// 3/5/7 + `Next(2)` pit count, the `[200, width-200)` x and
+/// `[(int)(worldSurface + rockLayer) / 2, height - 230)` y bands (the remix
+/// redraw `[worldSurface, rockLayer)`), the `countTiles(jungle: false,
+/// lavaOk: true)` gate `[500, 3500)` with the `maxTilesX / 2` retry budget
+/// (retries draw `[rockLayer + 30, height - 230)` and `shroomCount > 1`
+/// forces zero), then `SpikePitBiome.Place` (`SpikePitBiome.cs:8-56`, the
+/// body below). `spans` is no longer read (the jungle band was the old
+/// stand-in).
 pub(crate) fn pass_spike_pits(
     world: &mut World,
-    spans: &super::biomes::BiomeSpans,
+    _spans: &super::biomes::BiomeSpans,
     rock_layer: f64,
     rng: &mut super::Rng,
 ) -> u32 {
-    if spans.jungle_end <= spans.jungle_start {
-        return 0;
-    }
-    let count = 3 + rng.range(0, 4) as i32;
+    // `:24352-24353`: `maxTileCount = 3500`; `int num = Main.maxTilesX / 2`.
+    let max_attempts = world.width / 2;
+    // `:24354-24367`: `GetWorldSize()` 3/5/7 plus `genRand.Next(2)`.
+    let base = if world.width <= 4200 {
+        3
+    } else if world.width <= 6400 {
+        5
+    } else {
+        7
+    };
+    let count = base + rng.next_max(2);
+    // `:24368-24369`: `num3 = 500`, `num4 = 3500`.
+    let min_tiles = 500;
+    let max_tiles = 3500;
+    // `:24371-24375` / `:24407-24410`: the notTheBees solidity flip.
+    let not_the_bees = world
+        .seeds
+        .contains(crate::seeds::SeedFlags::NOT_THE_BEES);
+    let remix = world.seeds.contains(crate::seeds::SeedFlags::REMIX);
+    let world_surface = world.world_surface;
     let mut placed = 0u32;
-    let y_lo = rock_layer as i32;
-    let y_hi = (rock_layer as i32 + 200).min(world.height - 120);
-    if y_hi <= y_lo {
-        return placed;
-    }
     for _ in 0..count {
-        let cx_lo = spans.jungle_start + 20;
-        let cx_hi = (spans.jungle_end - 20).max(cx_lo + 1);
-        let cx = rng.range(cx_lo, cx_hi);
-        let cy = rng.range(y_lo, y_hi);
-        if place_spike_pit(world, cx, cy, rock_layer, rng) {
-            placed += 1;
+        let mut num5 = 0;
+        // `:24380-24385`: x, the classic y, then the remix y redraw.
+        let mut x = rng.range(200, world.width - 200);
+        let mut y = rng.range(
+            ((world_surface + rock_layer) as i32) / 2,
+            world.height - 230,
+        );
+        if remix {
+            y = rng.range(world_surface as i32, rock_layer as i32);
+        }
+        // `:24386-24401`: the tile-count gate and its retry loop.
+        let (mut num6, _) = spike_count_tiles(world, x, y, not_the_bees);
+        while (num6 >= max_tiles || num6 < min_tiles) && num5 < max_attempts {
+            num5 += 1;
+            x = rng.range(200, world.width - 200);
+            y = rng.range(rock_layer as i32 + 30, world.height - 230);
+            if remix {
+                y = rng.range(world_surface as i32, rock_layer as i32);
+            }
+            let (tiles, shroom) = spike_count_tiles(world, x, y, not_the_bees);
+            num6 = tiles;
+            if shroom > 1 {
+                num6 = 0;
+            }
+        }
+        // `:24402-24405`: `if (num5 < num) spikePitBiome.Place(new Point(x, y), ...)`.
+        if num5 < max_attempts {
+            if place_spike_pit(world, x, y, rock_layer, rng, not_the_bees) {
+                placed += 1;
+            }
         }
     }
     placed
@@ -1518,10 +1845,15 @@ fn place_spike_pit(
     oy: i32,
     rock_layer: f64,
     rng: &mut super::Rng,
+    not_the_bees: bool,
 ) -> bool {
     let _ = rock_layer;
-    // `:11-14`: the origin-solid/wall-3 veto and the `Searches.Down(100)`.
-    if solid_tile(world, ox, oy) && world.tile(ox, oy).is_some_and(|t| t.wall == 3) {
+    // `SpikePitBiome.cs:10-13`: the origin-solid/wall-3 veto (with
+    // `AddSpikeCaves`'s temporary `tileSolid[225] = true` under notTheBees)
+    // and the `Searches.Down(100)`.
+    if spike_solid_tile(world, ox, oy, not_the_bees)
+        && world.tile(ox, oy).is_some_and(|t| t.wall == 3)
+    {
         return false;
     }
     let Some(oy) = find_down_solid(world, ox, oy, 100) else {
@@ -1943,11 +2275,14 @@ pub(crate) fn pass_sword_shrines(
                 }
             }
             // `:107-114`: the real/fake sword gate (the config is 1.0, but the
-            // draw is mandatory).
+            // draw is mandatory). `PlaceTile(..., 187/186, mute: true,
+            // forced: false, -1, 17/15)` routes 186/187 to `Place3x2`
+            // (`WorldGen.cs:60591-60600`): the 3×2 framed object, frameX
+            // `54 * style + {0, 18, 36}`, frameY 0/18.
             if rng.next_f64() <= 1.0 {
-                put(world, point2.0, point2.1 - 15, 187);
+                place_3x2_sword(world, point2.0, point2.1 - 15, 187, 17);
             } else {
-                put(world, point2.0, point2.1 - 15, 186);
+                place_3x2_sword(world, point2.0, point2.1 - 15, 186, 15);
             }
             // `:115-116`: `shape2` offset up twice, only tile 2, `ActionGrass`.
             for &(sx, sy) in &shape2 {
@@ -1958,8 +2293,11 @@ pub(crate) fn pass_sword_shrines(
                     if world.tile(px, py).is_none_or(|t| !t.active())
                         && world.tile(px, py - 1).is_none_or(|t| !t.active())
                     {
+                        // `ActionGrass.cs:14`: `Utils.SelectRandom(_random,
+                        // {3, 73})` = `objs[Next(2)]`, then `PlaceTile(x, y,
+                        // pick, mute: true)` (`WorldGen.cs:59939-60177`).
                         let grass = if rng.chance(2) { 3 } else { 73 };
-                        put(world, px, py, grass);
+                        place_flower_tile(world, rng, px, py, grass);
                     }
                 }
             }
@@ -2024,6 +2362,214 @@ fn can_place_shrine(world: &World, x: i32, y: i32, w: i32, h: i32, padding: i32)
         }
     }
     true
+}
+
+/// `WallID.Sets.AllowsPlantsToGrow` (`WallID.cs`): the walls whose plants
+/// `PlaceTile`'s tile-3 arm accepts (`WorldGen.cs:60140`). Wall 0 is in the
+/// set (the raw `CreateBoolSet(0, 150, ...)` list).
+const ALLOWS_PLANTS_TO_GROW: [u16; 27] = [
+    0, 150, 138, 145, 107, 152, 140, 139, 141, 106, 245, 315, 317, 63, 64, 65, 66, 67, 68, 69, 81,
+    70, 264, 268, 265, 74, 80,
+];
+
+fn allows_plants_to_grow(wall: u16) -> bool {
+    ALLOWS_PLANTS_TO_GROW.contains(&wall)
+}
+
+/// `WorldGen.InvalidTileForPilesOrSpeleothems` (`WorldGen.cs:39414-39429`):
+/// out-of-world (`InWorld(x, y, 2)`) or inactive is valid; an active boulder
+/// tile (`TileID.Sets.Boulders`, `SET_BOULDERS`) is invalid.
+fn invalid_tile_for_piles_or_speleothems(world: &World, x: i32, y: i32) -> bool {
+    if x < 2 || y < 2 || x >= world.width - 2 || y >= world.height - 2 {
+        return false;
+    }
+    world
+        .tile(x, y)
+        .is_some_and(|t| t.active() && crate::tiledata::SET_BOULDERS.has(t.kind))
+}
+
+/// `WorldGen.PlaceTile(i, j, 186/187, mute: true, forced: false, -1, 15/17)`
+/// (`WorldGen.cs:59939-60073`, `:60591-60600`) → `WorldGen.Place3x2`
+/// (`WorldGen.cs:52604-52734`) for the sword shrine sword:
+/// - `PlaceTile`: bounds, the inactive-anchor `Collision.EmptyTile` gate and
+///   the `Tile.Clear(Tile | TilePaint | Slope)` on the anchor cell (`:60070-60073`);
+/// - `Place3x2`: bounds `5..=max-5`, the whole 3×2 box `(x-1..=x+1, y-1..=y)`
+///   inactive, each floor cell `(i, y+1)` not an active boulder
+///   (`:52648-52651`) and `SolidTile2` (`:52656-52659`), then the six writes
+///   with `frameX = 54 * style + {0, 18, 36}` and `frameY = 0` / `18`.
+fn place_3x2_sword(world: &mut World, x: i32, y: i32, kind: u16, style: i32) {
+    // `:59951`: `i >= 0 && j >= 0 && i < maxTilesX && j < maxTilesY`.
+    if x < 0 || y < 0 || x >= world.width || y >= world.height {
+        return;
+    }
+    // `:59970`: `forced || Collision.EmptyTile(i, j) || !Main.tileSolid[num]`
+    // — 186/187 are solid, so an active anchor returns without a write.
+    if world.tile(x, y).is_some_and(|t| t.active()) {
+        return;
+    }
+    // `:60070-60073`: `tile.Clear(Tile | TilePaint | Slope)` on the inactive
+    // anchor cell (keeps the wall and the liquid).
+    if let Some(t) = world.tile_mut(x, y) {
+        t.kind = 0;
+        t.frame_x = 0;
+        t.frame_y = 0;
+        t.set_slope(0);
+        t.set_paint(0);
+        t.flags &= !crate::tile::FLAG_HALF_BRICK;
+    }
+    // `:52606-52609`: the `Place3x2` 5-tile margin.
+    if x < 5 || x > world.width - 5 || y < 5 || y > world.height - 5 {
+        return;
+    }
+    let mut flag2 = true;
+    for i in (x - 1)..=(x + 1) {
+        for j in (y - 1)..=y {
+            if world.tile(i, j).is_some_and(|t| t.active()) {
+                flag2 = false;
+            }
+        }
+        // `:52648-52651`: `(type == 186 || type == 187) &&
+        // InvalidTileForPilesOrSpeleothems(i, y + 1)`.
+        if invalid_tile_for_piles_or_speleothems(world, i, y + 1) {
+            flag2 = false;
+        }
+        // `:52656-52659`: `if (!SolidTile2(i, y + 1)) flag2 = false;`.
+        if !solid_tile2(world, i, y + 1) {
+            flag2 = false;
+        }
+    }
+    if !flag2 {
+        return;
+    }
+    // `:52709-52733`: the 3×2 frame grid.
+    let base = (54 * style) as i16;
+    for (dx, dy, frame_x, frame_y) in [
+        (-1i32, -1i32, base, 0i16),
+        (0, -1, base + 18, 0),
+        (1, -1, base + 36, 0),
+        (-1, 0, base, 18),
+        (0, 0, base + 18, 18),
+        (1, 0, base + 36, 18),
+    ] {
+        if let Some(t) = world.tile_mut(x + dx, y + dy) {
+            t.kind = kind;
+            t.flags |= FLAG_ACTIVE;
+            t.frame_x = frame_x;
+            t.frame_y = frame_y;
+        }
+    }
+}
+
+/// `WorldGen.PlaceTile` (`WorldGen.cs:59939-60177`, `:60831-60859`) for
+/// `ActionGrass`'s `Utils.SelectRandom` pick of tile 3 or 73 (`mute: true`,
+/// `forced: false`, style 0):
+/// - head: bounds, the `Collision.EmptyTile` gate (`:59970`), the liquid
+///   veto for tile 3 (`:60051-60068`) and the inactive `Tile.Clear(Tile |
+///   TilePaint | Slope)` (`:60070-60073`);
+/// - tile 3: `IsFitToPlaceFlowerIn(i, j, 3)` (`:58820-58840`) then the
+///   `:60104-60177` branches — the tile 78/380/579 ground's
+///   `NextFromList(22)` (+ `Next(3)` on 21/24/27/30/33/36/39/42), the
+///   both-walls `AllowsPlantsToGrow` branch (`Next(50)`, else `Next(35) ||
+///   wall 63..=70`, then `NextFromList(14)` or `Next(6)`), and the frameX
+///   writes;
+/// - tile 73: the default arm (`:60831-60845`) — active, type 73, frame 0,
+///   no draws.
+/// Returns whether the cell ended active (the C# `result`, `:60852-60859`;
+/// `mute` adds no draws — the net branch only messages).
+fn place_flower_tile(world: &mut World, rng: &mut super::Rng, x: i32, y: i32, kind: u16) -> bool {
+    if (kind as usize) >= crate::tiledata::TILE_COUNT {
+        return false;
+    }
+    if x < 0 || y < 0 || x >= world.width || y >= world.height {
+        return false;
+    }
+    // `:59970`: `forced || Collision.EmptyTile(i, j) || !Main.tileSolid[num]`.
+    let empty = world.tile(x, y).is_none_or(|t| !t.active());
+    if !empty && crate::tiledata::TILE_SOLID.has(kind) {
+        return false;
+    }
+    // `:60051-60068`: the liquid veto (tile 3 is in the list; 73 is not).
+    if kind == 3 && world.tile(x, y).is_some_and(|t| t.liquid > 0) {
+        return false;
+    }
+    // `:60070-60073`: `if (!tile.active()) tile.Clear(Tile | TilePaint | Slope)`.
+    if let Some(t) = world.tile_mut(x, y) {
+        if !t.active() {
+            t.kind = 0;
+            t.frame_x = 0;
+            t.frame_y = 0;
+            t.set_slope(0);
+            t.set_paint(0);
+            t.flags &= !crate::tile::FLAG_HALF_BRICK;
+        }
+    }
+    if kind == 3 {
+        // `IsFitToPlaceFlowerIn(i, j, 3)` (`:58820-58840`): active, slope 0,
+        // not a half brick, and tile 2/78/380/477/579 (the `:58829` list
+        // for `typeAttemptedToPlace == 3`).
+        if y + 1 >= world.height {
+            return false;
+        }
+        let Some(below) = world.tile(x, y + 1).copied() else {
+            return false;
+        };
+        if !(below.active()
+            && below.slope() == 0
+            && !below.half_brick()
+            && matches!(below.kind, 2 | 78 | 380 | 477 | 579))
+        {
+            return false;
+        }
+        // `:60120-60139`: the grass ground arm.
+        if matches!(below.kind, 78 | 380 | 579) {
+            const LIST: [i32; 22] = [
+                6, 7, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 24, 27, 30, 33, 36, 39, 42,
+            ];
+            let mut num2 = LIST[rng.next_max(LIST.len() as i32) as usize];
+            if matches!(num2, 21 | 24 | 27 | 30 | 33 | 36 | 39 | 42) {
+                num2 += rng.next_max(3);
+            }
+            if let Some(t) = world.tile_mut(x, y) {
+                t.kind = kind;
+                t.flags |= FLAG_ACTIVE;
+                t.frame_x = (num2 * 18) as i16;
+            }
+            return true;
+        }
+        // `:60140-60176`: the wall branch.
+        let wall_here = world.tile(x, y).map_or(0, |t| t.wall);
+        if !(allows_plants_to_grow(wall_here) && allows_plants_to_grow(below.wall)) {
+            return false;
+        }
+        let frame_x: i16 = if rng.next_max(50) == 0 {
+            // `:60142-60153`: `Next(50) == 0` (num != 201 -> frameX 144).
+            144
+        } else if rng.next_max(35) == 0 || (63..=70).contains(&wall_here) {
+            // `:60155-60168`: `Next(35) == 0` or the wall 63..70 band; the
+            // 14-entry list (num 3 is neither 201 nor 637).
+            const LIST: [i32; 14] = [6, 7, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20];
+            (LIST[rng.next_max(LIST.len() as i32) as usize] * 18) as i16
+        } else {
+            // `:60170-60175`: `genRand.Next(6) * 18`.
+            (rng.next_max(6) * 18) as i16
+        };
+        if let Some(t) = world.tile_mut(x, y) {
+            t.kind = kind;
+            t.flags |= FLAG_ACTIVE;
+            t.frame_x = frame_x;
+        }
+        return true;
+    }
+    // `:60831-60845`: the default arm (tile 73) — active + type only, the
+    // frame stays 0 from the Clear above, no draws.
+    if kind == 73 {
+        if let Some(t) = world.tile_mut(x, y) {
+            t.kind = 73;
+            t.flags |= FLAG_ACTIVE;
+        }
+        return true;
+    }
+    false
 }
 
 /// `HoneyPatchBiome.Place` (`HoneyPatchBiome.cs:9-58`): the honey pocket
@@ -5290,4 +5836,402 @@ mod tests {
         assert!(!intersects_any_potential_dungeon_bounds(&w, &[(50, 400, 40, 40)]));
     }
 
+    #[test]
+    fn the_seed_house_constructor_draws_and_converts() {
+        // `HouseUtils.CreateBuilder` (`HouseUtils.cs:27-37`) runs the builder
+        // constructor after `AreRoomsValid`; `PotentiallyConvertToSeedHouse`
+        // (`HouseBuilder.cs:126-227`): the classic arm spends exactly one
+        // `NextFloat` (`NextDouble` cast) and keeps the family materials,
+        // the errorWorld arm spends 7 style `Next` + `Next(20)` and rewrites
+        // `TileType`/`WallType` from the `:137-220` table.
+        let mut classic = World::new("mb".into(), 600, 600);
+        let mut rng = Rng(11);
+        let mut mirror = Rng(11);
+        let _ = mirror.next_f64();
+        let mats = house_builder_materials(&classic, HouseType::Wood, &mut rng);
+        assert_eq!(mats, (30, 27, 1), "classic Wood keeps 30/27/1");
+        assert_eq!(rng.0, mirror.0, "one NextFloat draw");
+        // Granite/Marble/Mushroom constructors never call the conversions.
+        let mut rng = Rng(11);
+        let mats = house_builder_materials(&classic, HouseType::Granite, &mut rng);
+        assert_eq!(mats, (369, 181, 50), "Granite keeps its materials");
+        assert_eq!(rng.0, Rng(11).0, "no draws for Granite");
+
+        classic.micro_seeds |= MicroSeedFlags::ERROR_WORLD;
+        let mut rng = Rng(11);
+        let mut mirror = Rng(11);
+        for max in [49, 49, 35, 44, 39, 40, 44] {
+            mirror.next_max(max);
+        }
+        let roll = mirror.next_max(20);
+        let mats = house_builder_materials(&classic, HouseType::Ice, &mut rng);
+        assert_eq!(rng.0, mirror.0, "7 style Next + Next(20)");
+        let expected = match roll {
+            1 => (422, 225),
+            2 => (194, 75),
+            3 => (541, 318),
+            4 => (137, 147),
+            5 => (48, 245),
+            6 => (370, 182),
+            7 => (140, 33),
+            8 => (347, 174),
+            9 => (508, 243),
+            10 => (507, 242),
+            11 => (546, 167),
+            12 => (329, 169),
+            13 => (326, 136),
+            14 => (327, 137),
+            15 => (345, 172),
+            16 => (708, 347),
+            17 => (501, 238),
+            18 => (272, 225),
+            19 => (421, 225),
+            _ => (159, 43),
+        };
+        assert_eq!((mats.0, mats.1), expected, "seed house tile/wall table");
+    }
+
+    #[test]
+    fn the_wood_builder_rainbow_conversions_draw_to_csharp() {
+        // `WoodHouseBuilder.cs:23-25`: SeedHouse, then
+        // `PotentiallyConvertToRainbowBrick` (`HouseBuilder.cs:93-112`) and
+        // `PotentiallyConvertToRainbowMossBlock` (`:82-91`). Classic
+        // NextFloat > 0.4 short-circuits the list, but the brick/moss rolls
+        // still run when their seed flags are set. Find a seed whose
+        // NextFloat is <= 0.4 so the seed house proceeds.
+        let seed = (1..1000u64)
+            .find(|&s| {
+                let mut probe = Rng(s);
+                (probe.next_f64() as f32) <= 0.4f32
+            })
+            .expect("a seed with NextFloat <= 0.4");
+
+        // tenth + getGood -> `Next(7)`; no list (flags only tenth/good);
+        // then rainbowStuff -> `Next(2)`.
+        let mut w = World::new("mb".into(), 600, 600);
+        w.seeds
+            .insert(crate::seeds::SeedFlags::TENTH_ANNIVERSARY);
+        w.seeds
+            .insert(crate::seeds::SeedFlags::FOR_THE_WORTHY);
+        w.micro_seeds |= MicroSeedFlags::RAINBOW_STUFF;
+        let mut rng = Rng(seed);
+        let mut mirror = Rng(seed);
+        let _ = mirror.next_f64();
+        let r7 = mirror.next_max(7);
+        let r2 = mirror.next_max(2);
+        let (tile, wall, _) = house_builder_materials(&w, HouseType::Wood, &mut rng);
+        assert_eq!(rng.0, mirror.0, "NextFloat + Next(7) + Next(2)");
+        let mut exp_tile = 30;
+        let mut exp_wall = 27;
+        if r7 == 0 {
+            exp_tile = 160;
+            exp_wall = 44;
+        }
+        if r2 == 0 {
+            exp_tile = 692;
+            exp_wall = 346;
+        }
+        assert_eq!((tile, wall), (exp_tile, exp_wall));
+
+        // Ice + worldIsFrozen: the `Next(3) == 0` gate and the 145/146 list
+        // (`HouseBuilder.cs:250-254, 359-371`), then the `Next(list.Count)`
+        // pick (`:261`).
+        let mut ice = World::new("mb".into(), 600, 600);
+        ice.micro_seeds |= MicroSeedFlags::WORLD_IS_FROZEN;
+        let mut rng = Rng(seed);
+        let mut mirror = Rng(seed);
+        let _ = mirror.next_f64();
+        let r3 = mirror.next_max(3);
+        let pick = if r3 == 0 {
+            Some(mirror.next_max(2))
+        } else {
+            None
+        };
+        let (tile, wall, _) = house_builder_materials(&ice, HouseType::Ice, &mut rng);
+        assert_eq!(rng.0, mirror.0, "NextFloat + Next(3) [+ Next(2)]");
+        match pick {
+            None => assert_eq!((tile, wall), (321, 149)),
+            Some(0) => assert_eq!((tile, wall), (145, 29)),
+            Some(_) => assert_eq!((tile, wall), (146, 30)),
+        }
+    }
+
+    #[test]
+    fn the_campsite_checks_and_appends_the_protected_rect() {
+        // `CampsiteBiome.cs:20`: `structures.CanPlace(rect)` and `:114`:
+        // `structures.AddProtectedStructure(rect, 4)` (inflated by 4).
+        let mut w = World::new("cp".into(), 400, 400);
+        for x in 0..400 {
+            for y in 100..400 {
+                let i = w.index(x, y);
+                w.tiles[i].kind = 1;
+                w.tiles[i].flags |= FLAG_ACTIVE;
+            }
+        }
+        w.world_surface = 50.0;
+        w.rock_layer = 100.0;
+        let mut protected: Vec<(i32, i32, i32, i32)> = Vec::new();
+        let mut rng = Rng(5);
+        let mut probe = rng.clone();
+        let num = probe.range(6, 10);
+        let _ = probe.range(1, 5);
+        assert!(place_campsite(&mut w, 200, 120, &mut protected, &mut rng));
+        assert_eq!(
+            protected,
+            vec![(200 - num - 4, 120 - num - 4, num * 2 + 8, num * 2 + 8)],
+            "AddProtectedStructure inflates the rect by 4"
+        );
+        // A fresh origin inside the protected rect is rejected by the
+        // `CanPlace` protected scan before any placement (the same seed and
+        // a fresh solid world pass the circle gate and the tile sweep).
+        let mut w5 = World::new("cp".into(), 400, 400);
+        for x in 0..400 {
+            for y in 100..400 {
+                let i = w5.index(x, y);
+                w5.tiles[i].kind = 1;
+                w5.tiles[i].flags |= FLAG_ACTIVE;
+            }
+        }
+        w5.world_surface = 50.0;
+        w5.rock_layer = 100.0;
+        let mut protected5 = protected.clone();
+        assert!(!place_campsite(&mut w5, 200, 120, &mut protected5, &mut Rng(5)));
+        assert_eq!(protected5.len(), 1, "a rejected site pushes nothing");
+    }
+
+    #[test]
+    fn the_campsite_pass_threads_the_protected_list() {
+        // `pass_campsites_protected` is the structure-map-aware entry: the
+        // pass's origins honour and append to the caller's protected list.
+        let mut w = World::new("cp".into(), 1600, 800);
+        for x in 0..1600 {
+            for y in 0..800 {
+                let i = w.index(x, y);
+                w.tiles[i].kind = 1;
+                w.tiles[i].flags |= FLAG_ACTIVE;
+            }
+        }
+        w.world_surface = 1.0;
+        w.rock_layer = 300.0;
+        let mut protected: Vec<(i32, i32, i32, i32)> = Vec::new();
+        let placed = pass_campsites_protected(&mut w, &mut protected, &mut Rng(5));
+        assert!(placed > 0, "the solid desert places campsites");
+        assert_eq!(protected.len(), placed as usize);
+    }
+
+    #[test]
+    fn the_spike_pits_follow_add_spike_caves() {
+        // `WorldGen.cs:24348-24411`: the 3/5/7 + Next(2) count, the
+        // `countTiles(jungle: false, lavaOk: true)` gate [500, 3500) and
+        // the `maxTilesX / 2` retry loop. An all-solid world always counts
+        // zero, so every pit spends the whole 400-retry budget and places
+        // nothing — the draw stream pins the bands and the retry budget.
+        let mut w = World::new("sp".into(), 800, 800);
+        for x in 0..800 {
+            for y in 0..800 {
+                let i = w.index(x, y);
+                w.tiles[i].kind = 1;
+                w.tiles[i].flags |= FLAG_ACTIVE;
+            }
+        }
+        w.world_surface = 300.0;
+        w.rock_layer = 500.0;
+        let spans = super::super::biomes::BiomeSpans {
+            jungle_start: 0,
+            jungle_end: 0,
+            dungeon_x: 0,
+        };
+        let mut rng = Rng(9);
+        let mut mirror = Rng(9);
+        let count = 3 + mirror.next_max(2);
+        for _ in 0..count {
+            let _ = mirror.range(200, 600);
+            let _ = mirror.range(400, 570);
+            for _ in 0..400 {
+                let _ = mirror.range(200, 600);
+                let _ = mirror.range(530, 570);
+            }
+        }
+        let placed = pass_spike_pits(&mut w, &spans, 500.0, &mut rng);
+        assert_eq!(placed, 0, "an all-solid world places no spike pit");
+        assert_eq!(rng.0, mirror.0, "count + initial bands + 400 retries");
+    }
+
+    #[test]
+    fn the_spike_pit_count_tiles_reads_the_shroom_and_wall_rules() {
+        // `WorldGen.countTiles` (`WorldGen.cs:9498-9587`): open cells are
+        // counted once; a solid tile-70 cell is re-visited from each open
+        // neighbour, so `shroomCount` lands at 4 for the single cell in an
+        // open 40x40 pocket; any non-zero wall bails to maxTileCount.
+        let mut w = World::new("sp".into(), 60, 60);
+        for x in 0..60 {
+            for y in 0..60 {
+                let i = w.index(x, y);
+                w.tiles[i].kind = 1;
+                w.tiles[i].flags |= FLAG_ACTIVE;
+            }
+        }
+        for x in 10..50 {
+            for y in 10..50 {
+                let i = w.index(x, y);
+                w.tiles[i] = Tile::default();
+            }
+        }
+        let c = w.index(30, 30);
+        w.tiles[c].kind = 70;
+        w.tiles[c].flags |= FLAG_ACTIVE;
+        assert_eq!(
+            spike_count_tiles(&w, 11, 11, false),
+            (1599, 4),
+            "1599 open cells and 4 visits to the solid 70 tile"
+        );
+        // notTheBees makes tile 225 solid (`WorldGen.cs:24371-24375`).
+        let mut hive = World::new("sp".into(), 20, 20);
+        let h = hive.index(5, 5);
+        hive.tiles[h].kind = 225;
+        hive.tiles[h].flags |= FLAG_ACTIVE;
+        assert!(!spike_solid_tile(&hive, 5, 5, false));
+        assert!(spike_solid_tile(&hive, 5, 5, true));
+        // `wall != 0` bails the non-jungle count (`WorldGen.cs:9539-9543`).
+        let i = w.index(20, 20);
+        w.tiles[i].wall = 1;
+        let (tiles, _) = spike_count_tiles(&w, 11, 11, false);
+        assert_eq!(tiles, 3500, "a walled cell trips the maxTileCount bail");
+    }
+
+    #[test]
+    fn the_sword_shrine_places_the_3x2_framed_sword() {
+        // `EnchantedSwordBiome.cs:101-108`: `PlaceTile(..., 187/186, mute:
+        // true, forced: false, -1, 17/15)` → `Place3x2`
+        // (`WorldGen.cs:52604-52734`): the six cells with
+        // `frameX = 54*style + {0, 18, 36}`, `frameY` 0/18.
+        let mut w = World::new("sw".into(), 100, 100);
+        for x in 19..=21 {
+            let i = w.index(x, 21);
+            w.tiles[i].kind = 1;
+            w.tiles[i].flags |= FLAG_ACTIVE;
+        }
+        place_3x2_sword(&mut w, 20, 20, 187, 17);
+        for (dx, fx, fy) in [
+            (-1i32, 918i16, 0i16),
+            (0, 936, 0),
+            (1, 954, 0),
+            (-1, 918, 18),
+            (0, 936, 18),
+            (1, 954, 18),
+        ] {
+            let t = w.tile(20 + dx, if fy == 0 { 19 } else { 20 }).unwrap();
+            assert!(t.active() && t.kind == 187, "tile 187 at dx {dx} fy {fy}");
+            assert_eq!((t.frame_x, t.frame_y), (fx, fy));
+        }
+        // 186 style 15: 54*15 = 810.
+        let mut w2 = World::new("sw".into(), 100, 100);
+        for x in 19..=21 {
+            let i = w2.index(x, 21);
+            w2.tiles[i].kind = 1;
+            w2.tiles[i].flags |= FLAG_ACTIVE;
+        }
+        place_3x2_sword(&mut w2, 20, 20, 186, 15);
+        let t = w2.tile(21, 19).unwrap();
+        assert!(t.active() && t.kind == 186 && t.frame_x == 846 && t.frame_y == 0);
+        // a missing floor cell refuses all six writes.
+        let mut w3 = World::new("sw".into(), 100, 100);
+        for x in 19..=20 {
+            let i = w3.index(x, 21);
+            w3.tiles[i].kind = 1;
+            w3.tiles[i].flags |= FLAG_ACTIVE;
+        }
+        place_3x2_sword(&mut w3, 20, 20, 187, 17);
+        assert!(!w3.tile(20, 19).unwrap().active(), "no floor -> nothing placed");
+        // an active boulder under the middle column refuses too.
+        let mut w4 = World::new("sw".into(), 100, 100);
+        for x in 19..=21 {
+            let i = w4.index(x, 21);
+            w4.tiles[i].kind = 1;
+            w4.tiles[i].flags |= FLAG_ACTIVE;
+        }
+        let b = w4.index(20, 21);
+        w4.tiles[b].kind = 138;
+        place_3x2_sword(&mut w4, 20, 20, 187, 17);
+        assert!(!w4.tile(19, 19).unwrap().active(), "boulder -> nothing placed");
+    }
+
+    #[test]
+    fn the_shrine_grass_uses_the_place_tile_arms() {
+        // `ActionGrass.cs:14` → `PlaceTile(x, y, 3/73, mute: true)`
+        // (`WorldGen.cs:59939-60177`, `:60831-60859`).
+        let mut w = World::new("gr".into(), 60, 60);
+        for x in 10..50 {
+            let i = w.index(x, 30);
+            w.tiles[i].kind = 2;
+            w.tiles[i].flags |= FLAG_ACTIVE;
+        }
+        // tile 73: the default arm — active, frame 0, no draws.
+        let mut rng = Rng(3);
+        let before = rng.0;
+        assert!(place_flower_tile(&mut w, &mut rng, 20, 29, 73));
+        assert_eq!(rng.0, before, "tile 73 draws nothing");
+        let t = w.tile(20, 29).unwrap();
+        assert!(t.active() && t.kind == 73 && t.frame_x == 0 && t.frame_y == 0);
+        // tile 3 on tile 2 with wall 0 (allows plants): the wall branch
+        // `Next(50)` → else `Next(35)` → else `Next(6)`.
+        let mut rng = Rng(3);
+        let mut mirror = Rng(3);
+        let f50 = mirror.next_max(50);
+        let frame_expected = if f50 == 0 {
+            144
+        } else {
+            let f35 = mirror.next_max(35);
+            if f35 == 0 {
+                const LIST: [i32; 14] = [6, 7, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20];
+                (LIST[mirror.next_max(14) as usize] * 18) as i16
+            } else {
+                (mirror.next_max(6) * 18) as i16
+            }
+        };
+        assert!(place_flower_tile(&mut w, &mut rng, 21, 29, 3));
+        assert_eq!(rng.0, mirror.0, "Next(50) / Next(35) / Next(6) stream");
+        let t = w.tile(21, 29).unwrap();
+        assert!(t.active() && t.kind == 3);
+        assert_eq!((t.frame_x, t.frame_y), (frame_expected, 0));
+        // tile 3 in liquid: the `:60051-60068` veto precedes any draw.
+        let mut w2 = World::new("gr".into(), 60, 60);
+        let b = w2.index(10, 30);
+        w2.tiles[b].kind = 2;
+        w2.tiles[b].flags |= FLAG_ACTIVE;
+        let liq = w2.index(10, 29);
+        w2.tiles[liq].liquid = 1;
+        let mut rng = Rng(5);
+        let before = rng.0;
+        assert!(!place_flower_tile(&mut w2, &mut rng, 10, 29, 3));
+        assert_eq!(rng.0, before, "liquid veto spends no draw");
+        // tile 3 on stone: `IsFitToPlaceFlowerIn` rejects, no draw.
+        let mut w3 = World::new("gr".into(), 60, 60);
+        let s = w3.index(10, 30);
+        w3.tiles[s].kind = 1;
+        w3.tiles[s].flags |= FLAG_ACTIVE;
+        let mut rng = Rng(5);
+        let before = rng.0;
+        assert!(!place_flower_tile(&mut w3, &mut rng, 10, 29, 3));
+        assert_eq!(rng.0, before, "unfit ground spends no draw");
+        // tile 3 on tile 78: the `NextFromList(22)` (+ optional `Next(3)`)
+        // arm (`WorldGen.cs:60120-60139`).
+        let mut w4 = World::new("gr".into(), 60, 60);
+        let g = w4.index(10, 30);
+        w4.tiles[g].kind = 78;
+        w4.tiles[g].flags |= FLAG_ACTIVE;
+        let mut rng = Rng(7);
+        let mut mirror = Rng(7);
+        const LIST: [i32; 22] = [
+            6, 7, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 24, 27, 30, 33, 36, 39, 42,
+        ];
+        let mut num2 = LIST[mirror.next_max(22) as usize];
+        if matches!(num2, 21 | 24 | 27 | 30 | 33 | 36 | 39 | 42) {
+            num2 += mirror.next_max(3);
+        }
+        assert!(place_flower_tile(&mut w4, &mut rng, 10, 29, 3));
+        assert_eq!(rng.0, mirror.0, "NextFromList(22) + optional Next(3)");
+        let t = w4.tile(10, 29).unwrap();
+        assert!(t.active() && t.kind == 3 && t.frame_x == (num2 * 18) as i16);
+    }
 }
