@@ -106,8 +106,10 @@
 //!    all-four-gone tick.
 //! 2. the dissolve death (`:37251-37253`, the `ai[3] > 300` tick):
 //!    `HitEffect(0, 9999.0)`'s 437/9999 lane first draws SIX
-//!    `UnitY.RotatedByRandom(TAU)` gore velocities (`NPC.cs:83715-83718`,
-//!    TWO `NextDouble`s each = 12 draws, `Utils.cs:1777-1780`) — burned
+//!    `UnitY.RotatedByRandom(TAU)` gore velocities + the two per-gore
+//!    `Gore.NewGore` velocity kicks (`NPC.cs:83715-83718`, `Gore.cs:1401-1402`):
+//!    each gore is TWO `NextDouble`s (`Utils.cs:1777-1780`) followed by
+//!    `Next(10, 31)` and `Next(-20, 21)` = 4 draws × 6 = 24 draws — burned
 //!    in place ahead of the volley; then the volley (`:37256-37275`):
 //!    per ring particle `NextFloat()` (speed) THEN
 //!    `RotatedByRandom(6.2831854820251465)`'s TWO `NextDouble()`s
@@ -122,7 +124,7 @@
 //! deterministic Manhattan scan (`npc_target.rs`, S1-D-3p) — no draws.
 //! `NewNPC`/`CheckFloor`/`SolidTile`/`SolidTiles`/`TabletDestroyed`/
 //! `Lighting.AddLight` draw nothing. `HitEffect()`'s dust/gore is the
-//! cosmetic skip (the style73 precedent): the 437/9999 lane's 12
+//! cosmetic skip (the style73 precedent): the 437/9999 lane's 24
 //! ARGUMENT draws are burned in `style83_step` at the C# position (item
 //! 2 above) and the six 728-733 gores themselves are not emitted; the
 //! tick-tail death pass' identical lane is gated off by dropping the
@@ -663,8 +665,10 @@ pub fn style83_step(
                 out.died = true;
                 // `:37252` — `HitEffect(0, 9999.0)` runs BEFORE the volley.
                 // Its 437/9999 lane (`NPC.cs:83715-83718`) draws SIX
-                // `UnitY.RotatedByRandom(TAU)` gore velocities — TWO
-                // `NextDouble`s each, 12 draws — on this stream. Burn them
+                // `UnitY.RotatedByRandom(TAU)` gore velocities (TWO
+                // `NextDouble`s each) and each `Gore.NewGore` call then
+                // consumes `Next(10, 31)` + `Next(-20, 21)` (`Gore.cs:1401-1402`)
+                // — 4 draws × 6 = 24 draws — on this stream. Burn them
                 // here so the volley below starts where the C# stream does
                 // (the port's death pass replays the lane at the tick tail,
                 // long after the volley). The counter then drops to 300 so
@@ -675,6 +679,8 @@ pub fn style83_step(
                 // skip (the style73 precedent).
                 for _ in 0..6 {
                     let _ = rotated_by_random(0.0, 1.0, 6.2831854820251465, rng);
+                    let _ = rng.next_range(10, 31);
+                    let _ = rng.next_range(-20, 21);
                 }
                 npcs[me].ai[3] = 300.0;
                 // `:37256-37262` — the six ring particles.
@@ -1026,10 +1032,11 @@ mod tests {
         assert_eq!(rng.peek(), before);
     }
 
-    /// `:37251-37275` — the death volley census: 12 HitEffect gore
-    /// draws (`:83715-83718`), then 6 × 3 draws, then 20 × (Next(2) +
-    /// gated 4). The mirrored replay pins the whole stream and the shot
-    /// count.
+    /// `:37251-37275` — the death volley census: 24 HitEffect gore
+    /// draws (`:83715-83718`: 2 NextDouble + Next(10,31) + Next(-20,21)
+    /// per gore, `Gore.cs:1401-1402`), then 6 × 3 draws, then
+    /// 20 × (Next(2) + gated 4). The mirrored replay pins the whole
+    /// stream and the shot count.
     #[test]
     fn the_death_volley_replays_the_full_census() {
         let w = arena();
@@ -1047,11 +1054,14 @@ mod tests {
             pool[0].ai[3], 300.0,
             "the death pass' 437/9999 gore lane is gated off"
         );
-        // `:37252` — HitEffect(0, 9999.0)'s SIX gore velocities first:
-        // `UnitY.RotatedByRandom(TAU)` per gore = 2 NextDouble.
+        // `:37252` — HitEffect(0, 9999.0)'s SIX gores first:
+        // `UnitY.RotatedByRandom(TAU)` per gore = 2 NextDouble, then
+        // Gore.NewGore's `Next(10, 31)` and `Next(-20, 21)` (`Gore.cs:1401-1402`).
         for _ in 0..6 {
             let _ = mirror.next_double();
             let _ = mirror.next_double();
+            let _ = mirror.next_range(10, 31);
+            let _ = mirror.next_range(-20, 21);
         }
         // The six ring particles.
         let mut gated = 0;
