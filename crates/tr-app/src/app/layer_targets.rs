@@ -149,12 +149,16 @@ pub(crate) struct LayerFrame<'a> {
 
 /// `Main.RenderToTargets` (`Main.cs:57277-57327`) EXECUTED with the App's
 /// per-layer callbacks, then the `DoDraw` composites through the tile layer
-/// with the direct-screen blocks interleaved at their C# sites:
-/// backWater (`:62196`) → background (`:62213`) → wall (`:63447`) → tile2
-/// (`:63367`) → the extras block (`DoDraw_Waterfalls` `:63306` + the
-/// behind-tiles NPCs `:63293` + `PostDrawTiles`' foliage/vines) → tile
-/// (`:63333`) → the entity tail (`:63301`, `:62256`, `:62278`). The water
-/// composite (`:62308`) runs LATER — [`composite_water`] — after the
+/// with the direct-screen blocks interleaved at their C# sites
+/// (`DoDraw_WallsTilesNPCs`, `Main.cs:64983-65026`): backWater (`:62196`) →
+/// background (`:62213`) → the Moon Moon cache (`:64989`, a13-090) → wall
+/// (`:64990`) → `DrawWoF`/`DrawBackGore` (`:64992-64993`, a13-091) → the
+/// behind-non-solid NPCs (`:64997`) → tile2 (`:64998`) → the extras block
+/// (`DoDraw_Waterfalls` `:64999` + the behind-tiles NPCs `:65011` +
+/// `PostDrawTiles`' foliage/vines) → tile (`:65013`) → the entity tail
+/// (`:65019`). The wire overlay (`DrawWires`, `:64016`) is deferred past
+/// the water composite (`:64013`) — [`composite_water`]. The water
+/// composite (`:62308`) itself runs LATER — [`composite_water`] — after the
 /// caller's rain/gore/projectile passes, like the C#.
 ///
 /// `render_count` is `Main.renderCount`'s port (the lighting phase index,
@@ -224,8 +228,21 @@ pub(crate) fn render_layer_targets(
     // `Main.cs:62196` / `:62213` — the background halves under the world.
     composite_one(gpu, renderer, family, compositor, SceneLayer::BackWater, frame, screen_position, camera_center, dst, now_secs);
     composite_one(gpu, renderer, family, compositor, SceneLayer::Background, frame, screen_position, camera_center, dst, now_secs);
-    // `DoDraw_WallsAndBlacks` (`Main.cs:63447`).
+    // a13-090 — `DrawCachedNPCs(this.DrawCacheNPCsMoonMoon, behindTiles:
+    // true)` (`Main.cs:64989`) draws BEFORE `DoDraw_WallsAndBlacks`
+    // (`:64990`) and `DoDraw_Tiles_NonSolid` (`:64998`), so walls and tiles
+    // occlude the Moon Lord core/hands/head. The split `draw_tiles` filters
+    // no longer emit the pass (`render/tiles.rs` keeps it for the fused
+    // `All` walk only); this dedicated direct-screen batch owns it.
+    draw_direct_moon_moon(gpu, renderer, frame, dst, now_secs, &mut stats);
+    // `DoDraw_WallsAndBlacks` (`Main.cs:64990`).
     composite_one(gpu, renderer, family, compositor, SceneLayer::Wall, frame, screen_position, camera_center, dst, now_secs);
+    // a13-091 — `DrawWoF()` (`Main.cs:64992`) then `DrawBackGore()`
+    // (`:64993`): once per frame between the walls composite and the
+    // behind-non-solid NPC snapshot (`:64997`). The split `draw_tiles`
+    // callbacks never emit them (the `tile_filter == TileFilter::All` gate
+    // lives in `render/tiles.rs`), so this direct-screen batch owns them.
+    draw_direct_wof_back_gore(gpu, renderer, frame, dst, now_secs, &mut stats);
     // a13-layer-01-2 - `DrawCachedNPCs(DrawCacheNPCsBehindNonSolidTiles,
     // behindTiles: true)` (`Main.cs:64997`), which the C# paints BEFORE the
     // non-solid tile composite (`DoDraw_Tiles_NonSolid`, `:64998`) so those
@@ -240,26 +257,33 @@ pub(crate) fn render_layer_targets(
         now_secs,
         &mut stats,
     );
-    // `DoDraw_Tiles_NonSolid` (`Main.cs:63367`).
+    // `DoDraw_Tiles_NonSolid` (`Main.cs:64998`).
     composite_one(gpu, renderer, family, compositor, SceneLayer::Tile2, frame, screen_position, camera_center, dst, now_secs);
     // The extras block between the tile2 and tile composites:
-    // `DoDraw_Waterfalls` (`:63306`) + `DoDraw_DrawNPCsBehindTiles`
-    // (`:63293`) + `PostDrawTiles(false)`'s foliage/vines
+    // `DoDraw_Waterfalls` (`:64999`) + `DoDraw_DrawNPCsBehindTiles`
+    // (`:65011`) + `PostDrawTiles(false)`'s foliage/vines
     // (`TileDrawing.cs:414-432`).
     draw_direct_screen(gpu, renderer, frame, TileFilter::ScreenExtras, dst, now_secs, &mut stats);
-    // `DoDraw_Tiles_Solid` (`Main.cs:63333`).
+    // `DoDraw_Tiles_Solid` (`Main.cs:65013`).
     composite_one(gpu, renderer, family, compositor, SceneLayer::Tile, frame, screen_position, camera_center, dst, now_secs);
     // The frame's parked world range — the over-tile world passes the draw
-    // region pushed (the tile-crack overlay `Main.DrawTileCracks`, the wire
-    // overlay `Main.DrawWires`, `Main.cs:63343`/`:62309`) — renders over the
-    // tile composite, under the entity tail.
-    renderer.restore_world(parked_world);
+    // region pushed (the tile-crack overlay `Main.DrawTileCracks`, the hit
+    // wobble, ...) — renders over the tile composite, under the entity tail.
+    // a13-093: the wire overlay (`Main.DrawWires`, `Main.cs:64016`) is split
+    // out of that range and parked for [`composite_water`], which paints it
+    // AFTER the waterTarget composite (`:64013`) like the C#.
+    let (pre_water_world, wires) = split_wire_overlay(parked_world, renderer, frame.atlas);
+    renderer.restore_world(pre_water_world);
     renderer.render_world_only(
         gpu, dst, frame.camera.to_array(), frame.zoom, now_secs, None,
     );
-    // The entity tail: NPCs over tiles (`:63301`), players (`:62256`),
+    // The entity tail: NPCs over tiles (`:65019`), players (`:62256`),
     // items (`:62278`), the edit cursor.
     draw_direct_screen(gpu, renderer, frame, TileFilter::Screen, dst, now_secs, &mut stats);
+    // Park the deferred wire overlay for [`composite_water`]: the world
+    // range survives the caller's `render_fx_only` (which parks the world
+    // range) and draws over the water target there.
+    renderer.restore_world(wires);
     // GATE RNG fix: the frame's stream is consumed; drop the shared mode so
     // a later fused call (gate toggled off) re-seeds from its own pin.
     frame.scratch.leaf_rng_shared = false;
@@ -269,6 +293,10 @@ pub(crate) fn render_layer_targets(
 
 /// `Main.cs:62308` — the waterTarget composite, after the entity passes
 /// (the caller runs it once the rain/gore/projectile ranges are drawn).
+///
+/// a13-093: `Main.cs:64013-64017` draws the waterTarget and then
+/// `DrawWires()`. `render_layer_targets` parked the wire-overlay sprites in
+/// the world range; they render here, OVER the water/lava composite.
 pub(crate) fn composite_water(
     gpu: &tr_render::Gpu,
     renderer: &mut SpriteRenderer,
@@ -304,6 +332,16 @@ pub(crate) fn composite_water(
         now_secs,
         wgpu::LoadOp::Load,
     );
+    // `Main.cs:64014-64017`: `DrawWires()` after the water composite. The
+    // deferred wire sprites are the only occupants of the world range here
+    // (`render_layer_targets` parked them after the entity tail; the
+    // caller's `render_fx_only` parks and restores that range untouched).
+    if !renderer.world.is_empty() {
+        renderer.render_world_only(
+            gpu, dst, frame.camera.to_array(), frame.zoom, now_secs, None,
+        );
+        renderer.begin_world_batch();
+    }
 }
 
 /// One `DoDraw` layer composite — `spriteBatch.Draw(target.Texture, Position
@@ -655,4 +693,296 @@ fn accumulate(dst: &mut TileDrawStats, src: &TileDrawStats) {
     dst.waterfalls += src.waterfalls;
     dst.items += src.items;
     dst.instances += src.instances;
+}
+
+/// a13-090 — `DrawCachedNPCs(this.DrawCacheNPCsMoonMoon, behindTiles: true)`
+/// (`Main.cs:64989`): the Moon Lord core + hands + head draw BEFORE
+/// `DoDraw_WallsAndBlacks` (`:64990`) and `DoDraw_Tiles_NonSolid` (`:64998`),
+/// so walls and tiles occlude them. `render/tiles.rs` keeps the pass for the
+/// fused `TileFilter::All` walk only (`ScreenExtras` no longer emits it), so
+/// the layer-target path owns this direct-screen batch.
+fn draw_direct_moon_moon(
+    gpu: &tr_render::Gpu,
+    renderer: &mut SpriteRenderer,
+    frame: &LayerFrame<'_>,
+    dst: &wgpu::TextureView,
+    now_secs: f32,
+    stats: &mut TileDrawStats,
+) {
+    renderer.begin_world_batch();
+    stats.quads += crate::render::entities::draw_npcs(
+        renderer,
+        frame.npc_assets,
+        frame.npcs,
+        &*frame.light,
+        frame.style,
+        frame.anim_time,
+        frame.camera,
+        frame.zoom,
+        frame.screen,
+        crate::render::entities::NpcDrawPass::MoonMoon,
+        // No empress/party/glow context on the layer-target pass.
+        None,
+        None,
+        frame.latest_filter_strength,
+        Some(&*frame.lookups),
+    );
+    renderer.render_world_only(
+        gpu, dst, frame.camera.to_array(), frame.zoom, now_secs, None,
+    );
+}
+
+/// a13-091 — `DrawWoF()` (`Main.cs:64992`) then `DrawBackGore()`
+/// (`:64993`): once per frame between `DoDraw_WallsAndBlacks` (`:64990`) and
+/// the behind-non-solid NPC snapshot (`:64997`). The split `draw_tiles`
+/// callbacks no longer emit either pass (their `TileFilter::All` gate lives
+/// in `render/tiles.rs`), so the layer-target path owns this direct-screen
+/// batch.
+fn draw_direct_wof_back_gore(
+    gpu: &tr_render::Gpu,
+    renderer: &mut SpriteRenderer,
+    frame: &mut LayerFrame<'_>,
+    dst: &wgpu::TextureView,
+    now_secs: f32,
+    stats: &mut TileDrawStats,
+) {
+    renderer.begin_world_batch();
+    // `Main.DrawWoF` (`Main.cs:38377-38398`): the wall's body sweep + the
+    // Hungry rope leashes + the tongue chains.
+    let sheets = crate::render::wof::WofSheets {
+        body: frame.npc_assets.wof_body,
+        chain12: frame.npc_assets.wof_chain12,
+        chain4: frame.npc_assets.wof_chain4,
+    };
+    let wof_ctx = crate::render::wof::WofDrawCtx {
+        world: frame.world,
+        npcs: frame.npcs,
+        player: frame.player,
+        frame_index: frame.scratch.wof_draw_frame_index,
+    };
+    let (drew, body_drew) = crate::render::wof::draw_wof(
+        renderer,
+        &sheets,
+        &wof_ctx,
+        &*frame.light,
+        frame.style,
+        frame.anim_time,
+        frame.camera,
+        frame.zoom,
+        frame.screen,
+    );
+    stats.quads += drew;
+    // R-32: `Main.cs:39465` ticks the mouth clock inside `DrawWOFBody` after
+    // its `num4 > 12` early-out, so the tick rides the body's flag.
+    if body_drew {
+        crate::render::wof::tick_wof_frame_index(
+            &mut frame.scratch.wof_draw_frame_index,
+            frame.game_paused,
+        );
+    }
+    // `Main.DrawGoreBehind` (`Main.cs:21842-21871`): the `Main.drawBackGore`
+    // latch (`:65133-65139`/`:63417-63421`) gates the drip rows.
+    stats.quads += crate::render::gore::draw_behind(
+        &*frame.gore,
+        renderer,
+        &*frame.lookups,
+        &*frame.light,
+        frame.style,
+        frame.anim_time,
+    );
+    renderer.render_world_only(
+        gpu, dst, frame.camera.to_array(), frame.zoom, now_secs, None,
+    );
+}
+
+/// a13-093 — split the frame's parked world range into the over-tile passes
+/// that stay under the entity tail (tile cracks, hit wobble, ...) and the
+/// wire overlay (`Main.DrawWires`, `Main.cs:59845-59866`) that the C# paints
+/// AFTER the waterTarget composite (`Main.cs:64013` then `:64016`).
+///
+/// `render/wires.rs` pushes every wire sprite into the world range:
+/// - the wire/strip/actuator quads sample the `WiresNew` / `Actuator` sheets
+///   (`r.uv("WiresNew", ...)` / `r.uv("Actuator", ...)`);
+/// - the 423 sensor range boxes (`Main.cs:58666-58673`, `Utils.DrawRectangle`)
+///   sample the renderer's solid-white block.
+/// `SpriteInstance` stores the page-decoded uv (`decode_page_uv`), so the
+/// virtual atlas rect is reconstructed from `(layer, local_uv)` with the
+/// atlas page grid (`uv = (col + local) / cols`).
+fn split_wire_overlay(
+    world: Vec<tr_render::SpriteInstance>,
+    renderer: &SpriteRenderer,
+    atlas: Option<&tr_render::Atlas>,
+) -> (Vec<tr_render::SpriteInstance>, Vec<tr_render::SpriteInstance>) {
+    let Some(atlas) = atlas else {
+        // No atlas grid to decode the page-local uv against: keep the old
+        // order (every sprite stays under the entity tail).
+        return (world, Vec::new());
+    };
+    let grid = (atlas.page_cols.max(1), atlas.page_rows.max(1));
+    let white = renderer.white_uv();
+    let mut keep = Vec::with_capacity(world.len());
+    let mut wires = Vec::new();
+    for inst in world {
+        if is_wire_world_sprite(inst.layer, inst.uv0, inst.uv1, &renderer.sheets, grid, white) {
+            wires.push(inst);
+        } else {
+            keep.push(inst);
+        }
+    }
+    (keep, wires)
+}
+
+/// The wire-overlay classifier behind [`split_wire_overlay`]. Pure so the
+/// page-grid reconstruction is pinned by a headless test.
+fn is_wire_world_sprite(
+    layer: u32,
+    uv0: [f32; 2],
+    uv1: [f32; 2],
+    sheets: &std::collections::HashMap<String, [f32; 4]>,
+    grid: (u32, u32),
+    white: [f32; 4],
+) -> bool {
+    let (cols, rows) = (grid.0.max(1), grid.1.max(1));
+    // A font-atlas layer (`FONT_LAYER | n`) never rides the world range.
+    if layer / cols >= rows {
+        return false;
+    }
+    let cf = cols as f32;
+    let rf = rows as f32;
+    let col = (layer % cols) as f32;
+    let row = (layer / cols) as f32;
+    // `decode_page_uv` (`tr-render/src/sprite.rs`) maps the virtual uv `u`
+    // to `(u * cols - col, ...)`; invert it: `u = (col + local) / cols`.
+    let v0 = [(col + uv0[0]) / cf, (row + uv0[1]) / rf];
+    let v1 = [(col + uv1[0]) / cf, (row + uv1[1]) / rf];
+    let eps = 1e-4f32;
+    let in_sheet = |name: &str| {
+        sheets.get(name).is_some_and(|r| {
+            v0[0] >= r[0] - eps
+                && v0[1] >= r[1] - eps
+                && v1[0] <= r[2] + eps
+                && v1[1] <= r[3] + eps
+        })
+    };
+    if in_sheet("WiresNew") || in_sheet("Actuator") {
+        return true;
+    }
+    // The 423 sensor boxes / `Utils.DrawLine` ride the solid-white block:
+    // compare the reconstructed virtual rect to `renderer.white_uv()`.
+    (v0[0] - white[0]).abs() <= eps
+        && (v0[1] - white[1]).abs() <= eps
+        && (v1[0] - white[2]).abs() <= eps
+        && (v1[1] - white[3]).abs() <= eps
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// a13-090/a13-091/a13-093 witness: the direct-screen blocks sit at
+    /// their C# sites inside `DoDraw_WallsTilesNPCs` (`Main.cs:64989-65019`):
+    /// MoonMoon before the Wall composite, WoF/BackGore after it and before
+    /// the behind-non-solid NPCs, the wire overlay deferred into
+    /// `composite_water` after the water target (`:64013` -> `:64016`).
+    #[test]
+    fn the_layer_blocks_interleave_at_the_csharp_sites() {
+        let src = include_str!("layer_targets.rs");
+        let body = &src[src.find("pub(crate) fn render_layer_targets").unwrap()
+            ..src.find("pub(crate) fn composite_water").unwrap()];
+        let order = [
+            "SceneLayer::BackWater",
+            "SceneLayer::Background",
+            "draw_direct_moon_moon(",
+            "SceneLayer::Wall",
+            "draw_direct_wof_back_gore(",
+            "TileFilter::ScreenBehindNonSolid",
+            "SceneLayer::Tile2",
+            "TileFilter::ScreenExtras",
+            "SceneLayer::Tile",
+            "split_wire_overlay(",
+            "TileFilter::Screen",
+            "renderer.restore_world(wires)",
+        ];
+        let mut at = 0;
+        for marker in order {
+            let found = body[at..]
+                .find(marker)
+                .unwrap_or_else(|| panic!("missing {marker}"));
+            at += found + marker.len();
+        }
+        let water = &src[src.find("pub(crate) fn composite_water").unwrap()
+            ..src.find("fn composite_one").unwrap()];
+        let draw = water.find("draw_target_with(").unwrap();
+        let wires = water
+            .find("renderer.render_world_only(")
+            .expect("composite_water flushes the deferred wire overlay");
+        assert!(draw < wires, "DrawWires runs after the waterTarget composite");
+    }
+
+    /// a13-093: the page-grid inverse maps a page-local uv back to the
+    /// virtual atlas rect, so the wire sheets and the solid-white sensor
+    /// lines classify as wire while same-page crack sprites do not.
+    #[test]
+    fn the_wire_split_classifies_wire_sheets_and_sensor_lines() {
+        let sheets = std::collections::HashMap::from([
+            ("WiresNew".to_string(), [0.5, 0.0, 0.75, 0.25]),
+            ("Actuator".to_string(), [0.75, 0.0, 1.0, 0.1]),
+            ("TileCracks".to_string(), [0.0, 0.0, 0.2, 0.2]),
+        ]);
+        let white = [0.0, 0.0, 0.01, 0.01];
+        let grid = (2, 1);
+        // Layer 1 local (0.1..0.2) -> virtual (0.55..0.6) inside WiresNew.
+        assert!(is_wire_world_sprite(
+            1,
+            [0.1, 0.1],
+            [0.2, 0.2],
+            &sheets,
+            grid,
+            white
+        ));
+        // The same local rect on layer 0 sits in TileCracks -> kept.
+        assert!(!is_wire_world_sprite(
+            0,
+            [0.1, 0.1],
+            [0.2, 0.2],
+            &sheets,
+            grid,
+            white
+        ));
+        // Layer 1 local (0.55..0.7) -> virtual (0.775..0.85) in Actuator.
+        assert!(is_wire_world_sprite(
+            1,
+            [0.55, 0.02],
+            [0.7, 0.08],
+            &sheets,
+            grid,
+            white
+        ));
+        // The 423 sensor box lines sample the solid-white block exactly.
+        assert!(is_wire_world_sprite(
+            0,
+            [0.0, 0.0],
+            [0.01, 0.01],
+            &sheets,
+            grid,
+            white
+        ));
+        assert!(!is_wire_world_sprite(
+            0,
+            [0.0, 0.0],
+            [0.02, 0.02],
+            &sheets,
+            grid,
+            white
+        ));
+        // A font-atlas layer (high bit) is never a wire sprite.
+        assert!(!is_wire_world_sprite(
+            1 << 31,
+            [0.0, 0.0],
+            [0.01, 0.01],
+            &sheets,
+            grid,
+            white
+        ));
+    }
 }

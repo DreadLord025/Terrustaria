@@ -54,14 +54,22 @@ fn world_batch(
 }
 
 /// The `captureEntities` arms between the wall and tile2 composites
-/// (`Main.cs:56928-56953`): `DrawWoF` (`:56931`, the port's WoF draws
-/// through `draw_npcs` — no separate pass), `DrawGoreBehind` (`:56937`,
-/// unported — the gore pool's behind pass is a documented gap),
-/// `MoonlordDeathDrama.DrawPieces`/`DrawExplosions` (`:56944-56945`), then
-/// the UNCONDITIONAL `DrawCachedNPCs(BehindNonSolidTiles, behindTiles:
-/// true)` (`:56951`) — the call runs even without `captureEntities`, but its
-/// cache is empty then (`Main.cs:58487-58494`/`:39114`), so the port feeds
-/// an empty slice (a13-cap-01-4).
+/// (`Main.cs:58541-58570`): `DrawWoF` (`:58544`, the port's WoF draws
+/// through `draw_npcs`), `DrawGoreBehind` (`:58550`, unported — the gore
+/// pool's behind pass is a documented gap), `MoonlordDeathDrama.DrawPieces`/
+/// `DrawExplosions` (`:58557-58558`), then the UNCONDITIONAL
+/// `DrawCachedNPCs(BehindNonSolidTiles, behindTiles: true)` (`:58564`: the
+/// call runs even without `captureEntities`, but its cache holds only the
+/// active 548 Eternia Crystals `CacheNPCDraws` fills inside
+/// `if (captureEntities)` (`:58487-58494`/`:39174-39177`), so the port feeds
+/// an empty slice with the flag off — a13-cap-01-4).
+///
+/// The `DrawNPCs(behindTiles: true)` pass (`:58586-58592`) belongs AFTER
+/// the waterfalls and BEFORE the solid tile composite (`:58581`/`:58595`);
+/// this seam runs too early for it, so its quads are staged into the world
+/// range and painted by [`draw_capture_waterfalls`] behind the waterfall
+/// quads (a13-002). Both `DrawNPCs` arms honour the `!npc.hide` filter
+/// (`Main.cs:22752`, a13-001).
 pub(crate) fn draw_capture_mid_entities(
     gpu: &tr_render::Gpu,
     renderer: &mut SpriteRenderer,
@@ -74,7 +82,7 @@ pub(crate) fn draw_capture_mid_entities(
 ) {
     if capture_entities {
         // `MoonlordDeathDrama.DrawPieces` + `DrawExplosions`
-        // (`Main.cs:56944-56945`).
+        // (`Main.cs:58557-58558`).
         world_batch(gpu, renderer, camera, fb, cw.anim_time, |r| {
             crate::render::screen_fx::draw_moonlord_pieces(
                 r, cw.lookups, cw.light, camera, 1.0, screen, ents.scene_state,
@@ -85,17 +93,19 @@ pub(crate) fn draw_capture_mid_entities(
         });
     }
     // `DrawCachedNPCs(this.DrawCacheNPCsBehindNonSolidTiles, behindTiles:
-    // true)` (`Main.cs:56951`) — the CALL is unconditional, but the list it
-    // iterates is filled only by `CacheNPCDraws()` inside
-    // `if (captureEntities)` (`Main.cs:58487-58494`) and cleared at its
-    // head (`Main.cs:39114`), so with the flag off the C# draws nothing
-    // while this pass would scan `ents.npcs` (a13-cap-01-4).
-    let behind_npcs: &[crate::npc::Npc] = if capture_entities { ents.npcs } else { &[] };
+    // true)` (`Main.cs:58564`, body `:39219-39237`): the CALL is
+    // unconditional, but the list it iterates is filled only by
+    // `CacheNPCDraws()` inside `if (captureEntities)` (`:58487-58494`) and
+    // cleared at its head (`:39114`), so with the flag off the C# draws
+    // nothing while this pass would scan `ents.npcs` (a13-cap-01-4).
+    // a13-002: the cache holds only the 548 Eternia Crystal
+    // (`CacheNPCDraws`, `:39174-39177`), NOT every behind-tiles NPC.
+    let crystal_npcs: &[crate::npc::Npc] = if capture_entities { ents.npcs } else { &[] };
     world_batch(gpu, renderer, camera, fb, cw.anim_time, |r| {
         crate::render::entities::draw_npcs(
-            r, cw.npc_assets, behind_npcs, cw.light, cw.style, cw.anim_time,
+            r, cw.npc_assets, crystal_npcs, cw.light, cw.style, cw.anim_time,
             camera, 1.0, screen,
-            crate::render::entities::NpcDrawPass::CaptureBehind,
+            crate::render::entities::NpcDrawPass::BehindNonSolid,
             // No empress/party/glow context exists for the chunk render.
             None,
             None,
@@ -103,15 +113,55 @@ pub(crate) fn draw_capture_mid_entities(
             Some(&*cw.lookups),
         );
     });
+    if capture_entities {
+        // `DrawNPCs(behindTiles: true)` (`Main.cs:58586-58592`): every
+        // active, non-hidden behind-tiles NPC (Wall of Flesh included)
+        // draws after the waterfalls (`:58581-58582`) and before the solid
+        // tile composite (`:58595`). This seam runs ahead of the Tile2
+        // composite, so the quads are staged into the world range without
+        // rendering; `draw_capture_waterfalls` splices them behind its
+        // waterfall quads and paints both in the C# order. The `!npc.hide`
+        // term is `Main.cs:22748-22755` (a13-001).
+        let behind_npcs: Vec<crate::npc::Npc> = ents
+            .npcs
+            .iter()
+            .filter(|n| !n.hide && n.behind_tiles)
+            .cloned()
+            .collect();
+        renderer.begin_world_batch();
+        crate::render::entities::draw_npcs(
+            renderer,
+            cw.npc_assets,
+            &behind_npcs,
+            cw.light,
+            cw.style,
+            cw.anim_time,
+            camera,
+            1.0,
+            screen,
+            crate::render::entities::NpcDrawPass::BehindTiles,
+            // No empress/party/glow context exists for the chunk render.
+            None,
+            None,
+            0.0,
+            Some(&*cw.lookups),
+        );
+    }
 }
 
-/// The `captureEntities` waterfall arm (`Main.cs:56964-56972`):
+/// The `captureEntities` waterfall arm (`Main.cs:58577-58585`):
 /// `waterfallManager.FindWaterfalls(forced: true)` + `Draw()` between the
 /// non-solid and solid tile composites. The port's manager walks the chunk
 /// view, draws the per-style passes and hands back the quads + lights; the
 /// quads push into the world range (the C#'s `Main.tileBatch`), the lights
 /// feed the NEXT frame's compute (the one-frame-late `AddLight` rule — the
 /// capture's own light already ran, `Main.cs:56727-56732`).
+///
+/// a13-002: the `DrawNPCs(behindTiles: true)` quads staged by
+/// [`draw_capture_mid_entities`] are spliced behind the waterfall quads,
+/// so the one batch paints `waterfallManager.Draw()` (`:58581-58582`) then
+/// `DrawNPCs(behindTiles: true)` (`:58586-58591`), before the Tile
+/// composite (`:58595`).
 pub(crate) fn draw_capture_waterfalls(
     gpu: &tr_render::Gpu,
     renderer: &mut SpriteRenderer,
@@ -153,6 +203,11 @@ pub(crate) fn draw_capture_waterfalls(
         false,
     );
     let quads = cw.waterfall.take_quads();
+    // a13-002: `draw_capture_mid_entities` staged the behind-tiles NPC pass
+    // (`DrawNPCs(behindTiles: true)`, `Main.cs:58586-58592`) into the world
+    // range. Splice those quads BEHIND this batch's waterfall quads so the
+    // single `render_world_only` paints waterfalls, then behind-tiles NPCs.
+    let staged_npcs = renderer.take_world();
     renderer.begin_world_batch();
     for d in &quads {
         let Some(uv) = cw.lookups.waterfall_uv(d.texture as usize, d.source) else {
@@ -165,6 +220,7 @@ pub(crate) fn draw_capture_waterfalls(
             d.color,
         );
     }
+    renderer.world.extend(staged_npcs);
     renderer.render_world_only(gpu, fb, camera.to_array(), 1.0, cw.anim_time, None);
     // The one-frame-late swap (`LightingEngine.ApplyPerFrameLights`,
     // `LightingEngine.cs:226-234`): the capture's lights land in the slot
@@ -197,8 +253,17 @@ pub(crate) fn draw_capture_entity_tail(
                 cw.light, cw.style, cw.anim_time, camera, 1.0, screen,
             );
         }
+        // `DrawNPCs()` (`Main.cs:58607`) — the `behindTiles: false` pass with
+        // the `!npc.hide` term (`Main.cs:22748-22755`, a13-001): the port's
+        // `CaptureFront` filter omits `hide`, so filter the slice here.
+        let front_npcs: Vec<crate::npc::Npc> = ents
+            .npcs
+            .iter()
+            .filter(|n| !n.hide && !n.behind_tiles)
+            .cloned()
+            .collect();
         crate::render::entities::draw_npcs(
-            r, cw.npc_assets, ents.npcs, cw.light, cw.style, cw.anim_time,
+            r, cw.npc_assets, &front_npcs, cw.light, cw.style, cw.anim_time,
             camera, 1.0, screen,
             crate::render::entities::NpcDrawPass::CaptureFront,
             // No empress/party/glow context exists for the chunk render.
@@ -359,8 +424,8 @@ mod tests {
             let found = cr[at..].find(marker).unwrap_or_else(|| panic!("missing {marker}"));
             at += found + marker.len();
         }
-        // The mid entities' behind-tiles NPC pass is unconditional (the
-        // C# `:56951` runs without `captureEntities`); the moonlord half
+        // The mid entities' behind-non-solid NPC pass is unconditional (the
+        // C# `:58564` runs without `captureEntities`); the moonlord half
         // is gated.
         let ce = include_str!("capture_entities.rs");
         let mid = &ce[ce.find("pub(crate) fn draw_capture_mid_entities").unwrap()
@@ -369,6 +434,30 @@ mod tests {
         let unconditional = mid.find("draw_npcs(").unwrap();
         assert!(gated < unconditional, "the moonlord arm is gated, the NPC pass is not");
         assert!(mid[gated..].contains("draw_moonlord_pieces"));
+        // a13-002: the mid seam is the 548-only BehindNonSolid cache
+        // (`CacheNPCDraws`, `Main.cs:39174-39177`); the normal behind-tiles
+        // pass is staged for the waterfall seam.
+        assert!(mid.contains("NpcDrawPass::BehindNonSolid"));
+        assert!(mid.contains("NpcDrawPass::BehindTiles"));
+        // a13-001: both DrawNPCs arms carry the `!npc.hide` term
+        // (`Main.cs:22752`); the port's capture filters omit it, so the
+        // slices are filtered here.
+        assert!(mid.contains(".filter(|n| !n.hide && n.behind_tiles)"));
+        let wf = &ce[ce.find("pub(crate) fn draw_capture_waterfalls").unwrap()
+            ..ce.find("pub(crate) fn draw_capture_entity_tail").unwrap()];
+        let take = wf.find("let staged_npcs = renderer.take_world();").unwrap();
+        let quads_at = wf.find("for d in &quads").unwrap();
+        let extend = wf.find("renderer.world.extend(staged_npcs);").unwrap();
+        assert!(
+            take < quads_at && quads_at < extend,
+            "waterfall quads precede the staged behind-tiles NPCs (Main.cs:58581 -> 58586)"
+        );
+        assert!(
+            wf[extend..].contains("render_world_only("),
+            "one batch paints waterfalls then behind-tiles NPCs before the Tile composite"
+        );
+        let tail = &ce[ce.find("pub(crate) fn draw_capture_entity_tail").unwrap()..];
+        assert!(tail.contains(".filter(|n| !n.hide && !n.behind_tiles)"));
     }
 
     /// The waterfall arm forces the find (`FindWaterfalls(forced: true)`,
