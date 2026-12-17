@@ -134,8 +134,10 @@ pub struct LiquidSystem {
     /// (`Liquid.cs:1057-1060`). Default false = stock behaviour.
     reduced_max_liquids: bool,
     /// `WorldGen.remixWorldGen` — the desert-strip arm's gate
-    /// (`Liquid.cs:1447`); the R-12-5 plumbing owns it, `false` at runtime.
-    /// W4-f25: the `Settle Liquids` pass sets it from the seed flags.
+    /// (`Liquid.cs:1447`) and `SettleWaterAt`'s remix band (`Liquid.cs:182`).
+    /// `false` at runtime; the gen settle pass sets it from the seed flags
+    /// (W4-f25) and `WorldGen.GenerateWorld`'s `finally` clears it
+    /// (`WorldGen.cs:11129`), so [`Self::settle_loaded_world`] resets it too.
     remix_world_gen: bool,
     /// `WorldGen.isGeneratingOrLoadingWorld` — the merge-tile branch selector
     /// (`Liquid.cs:1333`/`:1447`) and the `SettleWaterAt` re-type gate
@@ -386,9 +388,12 @@ impl LiquidSystem {
     /// (`:188`) inert. The gen-only context (strict flag / dungeon / shimmer
     /// position) is reset explicitly here (`re_init` leaves the C# statics
     /// alone), so a re-used instance cannot leak a generation pass into load.
-    /// `WorldGen.remixWorldGen` is the exception: `LoadWorld` never resets it
-    /// (its only assignment is the generation entry, `WorldGen.cs:11121`), so
-    /// a same-session load keeps the remix re-type band live.
+    /// `WorldGen.remixWorldGen` is reset here as well: `WorldGen.GenerateWorld`'s
+    /// `finally` clears it unconditionally (`WorldGen.cs:11129
+    /// remixWorldGen = false;`), so by the time `WorldFile.LoadWorld`
+    /// (`:749-780`, which never touches the flag) runs the C# static is always
+    /// `false`; a same-session re-used instance must mirror that and can never
+    /// enter `SettleWaterAt`'s remix band (`Liquid.cs:180`).
     ///
     /// RNG: the settle draws the caller-pinned `world.frame_rng` (the port's
     /// `genRand` stand-in) through the `SquareTileFrame` reset rolls inside
@@ -424,11 +429,13 @@ impl LiquidSystem {
         // re-arm otherwise).
         self.generating = true;
         self.generating_world = false;
-        // `WorldGen.remixWorldGen` is NOT reset: `WorldFile.LoadWorld`
-        // (`:733-764`) never touches it (its only assignment is
-        // `WorldGen.cs:11121`), so a same-session post-generation load keeps
-        // the flag and `SettleWaterAt`'s remix band (`Liquid.cs:182`) stays
-        // live exactly as in the C# load.
+        // `WorldGen.GenerateWorld`'s `finally` clears `remixWorldGen = false`
+        // (`WorldGen.cs:11129`), so the static is always false by the time
+        // `WorldFile.LoadWorld` (`:749-780`, which never resets it) runs.
+        // Mirror that: a re-used instance must not carry a generation pass's
+        // remix flag into the load (`SettleWaterAt`'s remix band,
+        // `Liquid.cs:180`, is unreachable after generation).
+        self.remix_world_gen = false;
         self.gen_dungeon = None;
         self.gen_shimmer_position = None;
         self.gen_water_line = self.height;
@@ -6312,9 +6319,9 @@ mod cworld_p1_liquid_tests {
         );
     }
 
-    /// C3-1 latent-mine (review P2): a re-used instance must not carry a
-    /// generation pass's strict flag / dungeon / shimmer context into the
-    /// world-load settle.
+    /// C3-1 latent-mine (review P2) + F056/c3083: a re-used instance must not
+    /// carry a generation pass's strict flag / remix flag / dungeon / shimmer
+    /// context into the world-load settle (`WorldGen.cs:11129`).
     #[test]
     fn p2_settle_loaded_world_drops_the_generation_context() {
         let mut w = World::new("load_reset".into(), 64, 64);
@@ -6324,10 +6331,11 @@ mod cworld_p1_liquid_tests {
         let mut rng = crate::UnifiedRandom::new(0);
         sys.settle_loaded_world(&mut w, &mut rng);
         assert!(!sys.generating_world, "load drops generatingWorld");
-        // `WorldFile.LoadWorld` never resets `WorldGen.remixWorldGen`
-        // (`WorldFile.cs:733-764`; its only assignment is `WorldGen.cs:11121`),
-        // so the seed flag survives the load (c0582 B5).
-        assert!(sys.remix_world_gen, "load keeps the remix gen flag");
+        // `WorldGen.GenerateWorld`'s `finally` runs `remixWorldGen = false`
+        // (`WorldGen.cs:11129`) at the end of every generation pass, and
+        // `WorldFile.LoadWorld` (`:749-780`) never re-arms it — the static is
+        // always false at load, so the re-used instance drops it too.
+        assert!(!sys.remix_world_gen, "load drops the remix gen flag");
         assert!(sys.gen_shimmer_position.is_none(), "no gen shimmer position");
         assert!(sys.gen_dungeon.is_none(), "no gen dungeon context");
         assert_eq!(sys.gen_water_line, sys.height, "the load pins waterLine");
