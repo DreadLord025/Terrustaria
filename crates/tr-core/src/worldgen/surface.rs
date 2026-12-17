@@ -249,6 +249,26 @@ pub(crate) fn pass_smooth_world(world: &mut World, rng: &mut Rng) {
                         pound_at(world, &mut frame_rng, i, j);
                     }
                 }
+            } else if !act(world, i, j + 1)
+                && rng.chance(2)
+                && solid(world, i, j)
+                && solid(world, i, j - 1)
+                && (!act(world, i + 1, j)
+                    || crate::tileobject::block_type(&cell(world, i + 1, j)) == 0)
+                && (!act(world, i - 1, j)
+                    || crate::tileobject::block_type(&cell(world, i - 1, j)) == 0)
+            {
+                // `:16653-16663` — the unsupported-cell reverse slopes (3/4)
+                // with the `Next(2)` draw before the `SolidTile` tests.
+                if solid(world, i - 1, j) && !solid(world, i + 1, j) && solid(world, i - 1, j - 1)
+                {
+                    slope_at(world, &mut frame_rng, i, j, 3);
+                } else if solid(world, i + 1, j)
+                    && !solid(world, i - 1, j)
+                    && solid(world, i + 1, j - 1)
+                {
+                    slope_at(world, &mut frame_rng, i, j, 4);
+                }
             }
         }
     }
@@ -4241,5 +4261,77 @@ mod d105_tests {
             .filter(|t| t.active() && t.kind == 3 && t.frame_x == 144)
             .count();
         assert!(mushrooms > 0, "the mushrooms ({mushrooms})");
+    }
+
+    /// A19-198 / c3401: the `SmoothWorld` sweep-1 `else-if`
+    /// (`WorldGen.cs:16653-16663`) draws `genRand.Next(2)` for every cell whose
+    /// above neighbour is active and whose below neighbour is inactive, BEFORE
+    /// the `SolidTile(i, j)` / `SolidTile(i, j - 1)` tests. An all-air world
+    /// draws nothing in sweep 1 and 400 sweep-2 `Next(2)` rolls (20 × 20
+    /// cells); one active cell above (30, 30) adds exactly one draw.
+    #[test]
+    fn w4_a19_smooth_world_else_if_draws_next_2_for_the_unsupported_branch() {
+        let mut w = World::new("sm".into(), 60, 60);
+        let i = w.index(30, 29);
+        w.tiles[i].kind = 0;
+        w.tiles[i].flags |= FLAG_ACTIVE;
+        let mut rng = Rng::from_seed(7);
+        pass_smooth_world(&mut w, &mut rng);
+        let mut replay = Rng::from_seed(7);
+        for _ in 0..401 {
+            let _ = replay.range(0, 2);
+        }
+        assert_eq!(
+            rng.0, replay.0,
+            "sweep 1's new-branch Next(2) + sweep 2's 400 rolls"
+        );
+    }
+
+    /// A19-198 / c3401: the `else-if` body (`WorldGen.cs:16655-16662`) sets
+    /// the reverse slopes 3/4: `SolidTile(i - 1, j) && !SolidTile(i + 1, j) &&
+    /// SolidTile(i - 1, j - 1)` → slope 3; the mirrored right shoulder →
+    /// slope 4.
+    #[test]
+    fn w4_a19_smooth_world_else_if_slopes_the_unsupported_edges() {
+        fn put(w: &mut World, x: i32, y: i32, kind: u16) {
+            let i = w.index(x, y);
+            w.tiles[i].kind = kind;
+            w.tiles[i].flags |= FLAG_ACTIVE;
+        }
+        for (left, expected) in [(true, 3u8), (false, 4u8)] {
+            let mut found = false;
+            for seed in 1u64..=400 {
+                let mut w = World::new("sm".into(), 60, 60);
+                // Target (30, 29): solid cap (30, 28) above, air (30, 30)
+                // below, so the new else-if reaches `SolidTile(i, j) &&
+                // SolidTile(i, j - 1)` true.
+                put(&mut w, 30, 28, 1);
+                put(&mut w, 30, 29, 1);
+                if left {
+                    // slope 3 shoulder: left (29, 29) + upper-left (29, 28).
+                    put(&mut w, 29, 28, 1);
+                    put(&mut w, 29, 29, 1);
+                    // Active non-solid below the shoulder stops its own
+                    // `!act(i, j + 1)` else-if from re-sloping it first.
+                    put(&mut w, 29, 30, 0);
+                } else {
+                    // slope 4 shoulder: right (31, 29) + upper-right (31, 28).
+                    put(&mut w, 31, 28, 1);
+                    put(&mut w, 31, 29, 1);
+                    put(&mut w, 31, 30, 0);
+                }
+                let mut rng = Rng::from_seed(seed);
+                pass_smooth_world(&mut w, &mut rng);
+                let t = w.tile(30, 29).unwrap();
+                if t.slope() == expected {
+                    assert!(t.active(), "the sloped target stays active");
+                    assert_eq!(t.kind, 1, "the sloped target keeps its kind");
+                    found = true;
+                    break;
+                }
+                assert_eq!(t.slope(), 0, "a failed chance leaves the target flat");
+            }
+            assert!(found, "a seed rolls the Next(2) hit for slope {expected}");
+        }
     }
 }

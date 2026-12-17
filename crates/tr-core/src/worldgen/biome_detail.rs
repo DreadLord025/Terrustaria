@@ -1481,10 +1481,14 @@ fn gem_anchor_dir(world: &World, x: i32, y: i32) -> Option<u8> {
 
 /// The gem arm's `SquareTileFrame` (`:60297`) — the 3×3 `TileFrame` walk in
 /// the C# call order (`:81694-81705`). `TileFrame`'s border and inactive
-/// early-outs (`:82841`, `:82859`) draw nothing. A placed 178 draws its
-/// `Next(3)` frame row again when its anchor gate still passes (and is killed
-/// when it does not, `:86653`); a placed 184 draws its own `Next(3)`
-/// (`:86686`). Other kinds draw nothing in their `TileFrame` arm.
+/// early-outs (`:82841`, `:82859`) draw nothing. A 178 draws its `Next(3)`
+/// frame row again only for the just-placed centre (`resetFrame: true`,
+/// `:86620`); a neighbour framed with the default `resetFrame: false` reuses
+/// `frameY % 54` and draws nothing. A gate failure kills the gem (`:86653`).
+/// A 184 draws `Next(3)` (`:86686`), picks its colour column from the first
+/// moss neighbour (below, above, left, right) and re-rolls/frames inside that
+/// band, or dies with no moss neighbour (`:86719-86722`). Other kinds draw
+/// nothing in their `TileFrame` arm.
 fn gem_square_frame(world: &mut World, cx: i32, cy: i32, rng: &mut Rng) {
     for (dx, dy) in [
         (-1, -1),
@@ -1510,6 +1514,7 @@ fn gem_square_frame(world: &mut World, cx: i32, cy: i32, rng: &mut Rng) {
         if !t.active() {
             continue;
         }
+        let reset_frame = dx == 0 && dy == 0;
         match t.kind {
             178 => {
                 let Some(dir) = gem_anchor_dir(world, x, y) else {
@@ -1520,24 +1525,81 @@ fn gem_square_frame(world: &mut World, cx: i32, cy: i32, rng: &mut Rng) {
                     continue;
                 };
                 // The band by direction (`:86621-86647`): 0 below the anchor,
-                // 54 above, 108 left, 162 right; the `Next(3)` is drawn either
-                // way, and an out-of-band frame takes `band + roll`.
+                // 54 above, 108 left, 162 right.
                 let band: i16 = match dir {
                     0 => 0,
                     1 => 54,
                     2 => 108,
                     _ => 162,
                 };
-                let roll = (rng.range(0, 3) * 18) as i16;
+                // `:86620`: `num21 = (!resetFrame) ? tileCache.frameY % 54 :
+                // genRand.Next(3) * 18;` — only the centre (`SquareTileFrame`'s
+                // `resetFrame: true`, `:81700`) draws `Next(3)`; a neighbour
+                // framed with the default `resetFrame: false` (`:82837`) reuses
+                // `frameY % 54` and draws nothing.
                 let idx = world.index(x, y);
                 let ty = world.tiles[idx].frame_y;
+                let roll = if reset_frame {
+                    (rng.range(0, 3) * 18) as i16
+                } else {
+                    ty % 54
+                };
                 if ty < band || ty > band + 36 {
                     world.tiles[idx].frame_y = band + roll;
                 }
             }
             184 => {
-                // `short num20 = (short)(genRand.Next(3) * 18);` (`:86686`).
-                let _ = rng.range(0, 3);
+                // `:86660-86724` — the long-moss arm: `num20 = Next(3) * 18`
+                // draws for every framed 184 (`:86686`), then the colour
+                // neighbour is picked in the C# order — below (`num16`,
+                // `!halfBrick && !topSlope`), above (`num17`, `!bottomSlope`),
+                // left (`num18`), right (`num19`) — via `GetTileMossColor`;
+                // `frameX = 22 * colour` and an out-of-band `frameY` re-rolls
+                // to `band + num20`. No moss neighbour kills the tile.
+                let below = world
+                    .tile(x, y + 1)
+                    .filter(|t| t.active() && !t.half_brick() && !t.top_slope())
+                    .map(|t| t.kind);
+                let above = world
+                    .tile(x, y - 1)
+                    .filter(|t| t.active() && !t.bottom_slope())
+                    .map(|t| t.kind);
+                let left = world.tile(x - 1, y).filter(|t| t.active()).map(|t| t.kind);
+                let right = world.tile(x + 1, y).filter(|t| t.active()).map(|t| t.kind);
+                let roll = (rng.range(0, 3) * 18) as i16;
+                let pick = below
+                    .and_then(crate::framing::get_tile_moss_color)
+                    .map(|c| (c, 0i16, 36i16))
+                    .or_else(|| {
+                        above
+                            .and_then(crate::framing::get_tile_moss_color)
+                            .map(|c| (c, 54, 90))
+                    })
+                    .or_else(|| {
+                        left.and_then(crate::framing::get_tile_moss_color)
+                            .map(|c| (c, 108, 144))
+                    })
+                    .or_else(|| {
+                        right
+                            .and_then(crate::framing::get_tile_moss_color)
+                            .map(|c| (c, 162, 198))
+                    });
+                let idx = world.index(x, y);
+                match pick {
+                    Some((colour, lo, hi)) => {
+                        world.tiles[idx].frame_x = (22 * colour) as i16;
+                        let ty = world.tiles[idx].frame_y;
+                        if ty < lo || ty > hi {
+                            world.tiles[idx].frame_y = lo + roll;
+                        }
+                    }
+                    None => {
+                        // `:86719-86722` — no moss-coloured neighbour:
+                        // `KillTile(i, j)`.
+                        world.tiles[idx].kind = 0;
+                        world.tiles[idx].flags &= !FLAG_ACTIVE;
+                    }
+                }
             }
             _ => {}
         }
@@ -2629,5 +2691,86 @@ mod tests {
             break;
         }
         assert!(planted, "a seed grows the forest vine under the overhang");
+    }
+
+    // --- AUDIT 3 c3223: gem_square_frame's resetFrame and 184 arms ----------
+
+    /// c3223 / a19-003: `SquareTileFrame` (`WorldGen.cs:81694-81705`) frames
+    /// the centre with `resetFrame: true` and the 8 neighbours with the default
+    /// `resetFrame: false` (`TileFrame` `:82837`). `TileFrameImportant` case
+    /// 178 (`:86620`): `int num21 = ((!resetFrame) ? (tileCache.frameY % 54) :
+    /// (genRand.Next(3) * 18));` — only the centre draws `Next(3)`; a neighbour
+    /// 178 reuses `frameY % 54` without touching the RNG and re-bands to
+    /// `band + num21` when `frameY` is outside its `[band, band + 36]` window.
+    #[test]
+    fn gem_square_frame_neighbour_178_uses_frame_y_mod_54_without_a_draw() {
+        let mut w = World::new("t".into(), 64, 64);
+        // Two solid anchors below (direction 0, band 0): the just-placed
+        // centre (30, 30) and a left neighbour (29, 30).
+        set_kind(&mut w, 30, 31, 1, true);
+        set_kind(&mut w, 29, 31, 1, true);
+        set_kind(&mut w, 30, 30, 178, true);
+        tile_mut(&mut w, 30, 30).frame_y = 0; // in-band: stays after the draw
+        set_kind(&mut w, 29, 30, 178, true);
+        tile_mut(&mut w, 29, 30).frame_y = 72; // out of band: 0 + 72 % 54 = 18
+
+        let mut rng = Rng(0xABCD);
+        gem_square_frame(&mut w, 30, 30, &mut rng);
+        assert_eq!(
+            w.tile(29, 30).unwrap().frame_y,
+            18,
+            "the neighbour re-bands with frameY % 54 (72 % 54 = 18)"
+        );
+        assert_eq!(
+            w.tile(30, 30).unwrap().frame_y,
+            0,
+            "the centre is in band and keeps its row"
+        );
+        let mut replay = Rng(0xABCD);
+        let _ = replay.range(0, 3); // the centre's `Next(3)` only
+        assert_eq!(
+            rng.0, replay.0,
+            "only the resetFrame:true centre draws Next(3)"
+        );
+    }
+
+    /// c3223 / a19-004: `TileFrameImportant` case 184 (`WorldGen.cs:86660-86724`)
+    /// draws `num20 = Next(3) * 18` (`:86686`) then picks the colour column
+    /// from the first moss neighbour — below (`num16`), above (`num17`), left
+    /// (`num18`), right (`num19`) — via `GetTileMossColor`; `frameX = 22 * colour`
+    /// and an out-of-band `frameY` re-rolls to `band + num20`; no moss
+    /// neighbour calls `KillTile(i, j)` (`:86721`).
+    #[test]
+    fn gem_square_frame_184_reframes_from_the_moss_neighbour_or_dies() {
+        let mut w = World::new("t".into(), 64, 64);
+        set_kind(&mut w, 30, 30, 184, true);
+        tile_mut(&mut w, 30, 30).frame_x = 0;
+        tile_mut(&mut w, 30, 30).frame_y = 54; // out of the below band (0..=36)
+        set_kind(&mut w, 30, 31, 180, true); // moss below → colour 1 (frameX 22)
+        let mut rng = Rng(7);
+        gem_square_frame(&mut w, 30, 30, &mut rng);
+        let mut replay = Rng(7);
+        let roll = (replay.range(0, 3) * 18) as i16;
+        {
+            let t = w.tile(30, 30).unwrap();
+            assert_eq!(t.frame_x, 22, "the below moss colour 1 column");
+            assert_eq!(t.frame_y, roll, "the out-of-band row re-rolls to 0 + num20");
+        }
+        assert_eq!(rng.0, replay.0, "the 184 arm draws exactly one Next(3)");
+
+        // No moss-coloured neighbour → `KillTile(i, j)`.
+        let mut w = World::new("t".into(), 64, 64);
+        set_kind(&mut w, 30, 30, 184, true);
+        set_kind(&mut w, 30, 31, 1, true); // stone below: not a moss kind
+        let mut rng = Rng(7);
+        gem_square_frame(&mut w, 30, 30, &mut rng);
+        assert!(
+            !w.tile(30, 30).unwrap().active(),
+            "a 184 with no moss neighbour is killed"
+        );
+        assert_eq!(w.tile(30, 30).unwrap().kind, 0, "the killed cell clears its kind");
+        let mut replay = Rng(7);
+        let _ = replay.range(0, 3);
+        assert_eq!(rng.0, replay.0, "the kill still spends the arm's Next(3)");
     }
 }
