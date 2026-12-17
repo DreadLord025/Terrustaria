@@ -525,8 +525,11 @@ pub(crate) fn tile_runner(
                                 }
                             }
                         }
-                        // `:76968-76974`: the 367/368 shells yield to mud only.
-                        367 | 368 => protected = kind == 59,
+                        // `:78096-78102`: `case 367: case 368: if (type == 59)
+                        // flag4 = true; break;` — the arm only SETS `flag4`
+                        // (367/368 are not in `CanBeClearedDuringGeneration`,
+                        // so `flag4` is already true for every runner type).
+                        367 | 368 => protected |= kind == 59,
                         _ => {}
                     }
                 }
@@ -809,6 +812,46 @@ mod tests {
             "sandstone yields to ore"
         );
         assert_eq!(world.tile(95, 100).unwrap().kind, 7, "stone is replaced");
+    }
+
+    /// c3421 / a19-218: `WorldGen.TileRunner`'s `case 367: case 368` arm
+    /// (`WorldGen.cs:78096-78102`) only SETS `flag4`:
+    /// `if (type == 59) { flag4 = true; } break;` — it never clears the
+    /// `!CanBeClearedDuringGeneration` protection set above (`:78055-78058`;
+    /// 367/368 are absent from `TileID.Sets.CanBeClearedDuringGeneration`).
+    /// A non-mud runner therefore cannot overwrite a 367/368 shell.
+    #[test]
+    fn shell_367_368_stays_protected_for_every_runner_kind() {
+        for kind in [7i32, 59] {
+            for existing in [367u16, 368] {
+                let mut world = stone_world();
+                let flags = world.seeds;
+                put(&mut world, 50, 50, existing, 0);
+                put(&mut world, 51, 50, existing, 0);
+                let mut rng = Rng(0x5EED);
+                tile_runner(
+                    &mut world,
+                    &mut rng,
+                    50,
+                    50,
+                    4.0,
+                    1,
+                    kind,
+                    200.0,
+                    &TileRunnerOpts { flags, ..TileRunnerOpts::default() },
+                );
+                assert_eq!(
+                    world.tile(50, 50).unwrap().kind,
+                    existing,
+                    "kind {kind} runner keeps the shell {existing} at the centre"
+                );
+                assert_eq!(
+                    world.tile(51, 50).unwrap().kind,
+                    existing,
+                    "kind {kind} runner keeps the shell {existing} at manhattan 1"
+                );
+            }
+        }
     }
 
     /// The defaults keep every new branch inert: the wall arm gates on

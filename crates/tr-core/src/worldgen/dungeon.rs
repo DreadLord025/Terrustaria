@@ -2338,7 +2338,7 @@ fn place_biome_chests(
                     }
                 }
             }
-            done = with_pass_rng(r, |pr| {
+            let placed = with_pass_rng(r, |pr| {
                 super::buried_chest::add_buried_chest(
                     world,
                     x,
@@ -2357,23 +2357,26 @@ fn place_biome_chests(
                     &super::HELL_CHEST_ITEMS_CLASSIC,
                     pr,
                 )
-            })
-            .is_some();
+            });
+            done = placed.is_some();
             // `DungeonGlobalBiomeChests.cs:126/177`: the locked biome chest's
             // unique weapon is the caller's `mainItemInChest`, so it rides the
-            // stocking seam exactly like the regular chests.
-            if done {
+            // stocking seam exactly like the regular chests — at the anchor
+            // `AddBuriedChest` actually placed (`WorldGen.cs:36305-36381`: the
+            // scan walks down to the first `SolidTile` `num7` and anchors the
+            // chest at `(i - 1, num7 - 2)`), not at the sampled air cell.
+            if let Some(p) = placed {
                 let inner = r.take_inner();
                 let mut pr = super::noise::PassRng(inner);
                 super::chest_stock::stock_placed_chest(
                     world,
                     stock.as_deref_mut(),
                     &mut pr,
-                    x,
-                    y,
-                    style,
-                    tile,
-                    item,
+                    p.x,
+                    p.y,
+                    p.style,
+                    p.kind,
+                    p.main_item,
                     false,
                 );
                 r.restore_inner(pr.0);
@@ -5759,5 +5762,71 @@ mod tests {
             oracle.next_i32(),
             "every y sample starts at Main.dungeonY + 25"
         );
+    }
+
+    /// c3247 / a19-029: `place_biome_chests` stocks at the anchor
+    /// `AddBuriedChest` actually placed, not the sampled air cell.
+    /// `DungeonGlobalBiomeChests.cs:177` calls `WorldGen.AddBuriedChest`, whose
+    /// scan walks down to the first `SolidTile` `num7` (`WorldGen.cs:36305`,
+    /// `:36376-36381`) and anchors the chest at `(i - 1, num7 - 2)`; the stock
+    /// hook must see `(p.x, p.y, p.style, p.kind, p.main_item)` like the
+    /// regular-chest path (`dungeon.rs:2219-2229`).
+    #[test]
+    fn test_dungeon_a19_biome_chest_stocks_the_placed_anchor() {
+        let mut w = World::new("d".into(), 800, 500);
+        for y in 0..500 {
+            for x in 0..800 {
+                let i = w.index(x, y);
+                w.tiles[i].kind = 1;
+                w.tiles[i].flags |= FLAG_ACTIVE;
+                w.tiles[i].wall = 1;
+            }
+        }
+        // The dungeon-walled air pocket rows 60..63 over the floor row 64:
+        // a sample at x=50, y in 60..64 scans down to num7=64 and places the
+        // style-23 chest at (49, 62).
+        for y in 60..64 {
+            for x in 47..54 {
+                let i = w.index(x, y);
+                w.tiles[i].kind = 0;
+                w.tiles[i].flags &= !FLAG_ACTIVE;
+                w.tiles[i].wall = 7; // dungeon wall (`DUNGEON_WALLS`)
+            }
+        }
+        w.world_surface = 60.0;
+        w.rock_layer = 200.0;
+        let fp = crate::worldgen::dungeon_features::DungeonFootprint {
+            left: 50,
+            right: 51,
+            top: 0,
+            bottom: 64,
+            wall: 7,
+            cracked: 481,
+        };
+        let mut r = HallSeed::new(0x5EED);
+        let mut events: Vec<(i32, i32, i32, u16, u16)> = Vec::new();
+        {
+            let mut hook = |ev: &super::super::chest_stock::ChestSiteEvent,
+                            _rng: &mut dyn super::super::chest_stock::WorldGenRand|
+             -> Vec<crate::save::ChestItem> {
+                events.push((
+                    ev.x,
+                    ev.y,
+                    ev.chest_style,
+                    ev.chest_tile_type,
+                    ev.main_item,
+                ));
+                Vec::new()
+            };
+            place_biome_chests(&mut w, &fp, None, &mut r, Some(&mut hook));
+        }
+        assert_eq!(
+            events,
+            vec![(49, 64, 23, 21, 1156)],
+            "the hook sees the placed anchor (49, top 62 → floor 64), not (50, y)"
+        );
+        assert!(w.tile(49, 62).is_some_and(|t| t.active() && t.kind == 21));
+        assert_eq!(w.chests.len(), 1, "one chest record");
+        assert_eq!((w.chests[0].x, w.chests[0].y), (49, 62));
     }
 }
