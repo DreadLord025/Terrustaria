@@ -173,25 +173,30 @@ impl DungeonCycle {
         Self { style: 0 }
     }
 
-    /// The `(item, chest_style)` the current row carries; advances after a
-    /// successful place (`DungeonUtils.cs:366-369` — style 0 only).
-    fn take(&mut self, hell: bool) -> Option<(u16, i32)> {
+    /// The `(item, chest_style)` the current row carries (`WorldGen.cs:36218-36263`):
+    /// the `remixWorldGen` style-2 → `2623` swap (`:36233-36240`), the
+    /// `327`/style-0 row 6 (`:36251-36254`) and the `y < Main.worldSurface +
+    /// 50.0` `327`/style-0 override (`:36259-36263`); advances after a
+    /// successful place (`DungeonUtils.cs:380-383` — style 0 only).
+    fn take(&mut self, y: i32, world_surface: f64, remix: bool) -> Option<(u16, i32)> {
         if self.style >= 8 {
             self.style = 0;
         }
-        if hell {
-            return Some((327, 0));
-        }
-        let row = match self.style {
+        let mut row = match self.style {
             0 => (155, 2),
             1 => (156, 2),
-            2 => (157, 2),
+            // `:36233-36240`: remixWorldGen style 2 is the 2623, not 157.
+            2 => (if remix { 2623 } else { 157 }, 2),
             3 => (163, 2),
             4 => (113, 2),
             5 => (3317, 2),
             6 => (327, 0),
             _ => (164, 2),
         };
+        // `:36259-36263`: `if ((double)y < Main.worldSurface + 50.0) { itemType = 327; chestStyle = 0; }`.
+        if (y as f64) < world_surface + 50.0 {
+            row = (327, 0);
+        }
         Some(row)
     }
 
@@ -254,37 +259,22 @@ fn ice_chest_main(
     item
 }
 
-/// `WorldGen.Reset`'s hell-chest shuffle (`:11285`, the `list2` build at
-/// `:11246-11284`): the `while (list.Count > 0)` draw — a uniform
-/// pick-and-remove over the five items, once per world before any chest
-/// stocks. A fresh `UnifiedRandom(seed)` stands in for the Reset-window
-/// `genRand` position (the vanilla draws through `genRand` there), so a
-/// world re-loads with the same table (ANALYSIS).
-fn shuffle_hell_chest(rng: &mut dyn tr_core::worldgen::chest_stock::WorldGenRand, remix: bool) -> [u16; 5] {
-    let mut list: Vec<u16> = if remix {
-        HELL_CHEST_REMIX.to_vec()
-    } else {
-        HELL_CHEST.to_vec()
-    };
-    let mut out = [0u16; 5];
-    for slot in out.iter_mut() {
-        let index = next(rng, list.len() as u64) as usize;
-        *slot = list[index];
-        list.remove(index);
-    }
-    out
+/// The hell family's main is resolved by the placement core
+/// (`buried_chest::add_buried_chest`'s `num10 = GenVars.hellChestItem[GenVars.hellChest]`,
+/// `WorldGen.cs:36534`) and rides the event's `main_item`; these tables only
+/// identify that resolved pick (F024 c0562 — the port no longer re-shuffles
+/// from a fresh `UnifiedRandom(seed)`; the Reset shuffle is `tr-core`'s
+/// `hell_chest_shuffle`, `WorldGen.cs:11272-11285`).
+fn is_hell_main(item: u16) -> bool {
+    HELL_CHEST.contains(&item) || HELL_CHEST_REMIX.contains(&item)
 }
 
-/// The `flag14` arm's counter (`:36210-36217`): `GenVars.hellChest++` after
-/// every hell-chest place, wrapping at the table's length — the port models
-/// the vanilla's `hellChest` index over the shuffled table.
-fn next_hell_chest(table: &[u16; 5], counter: &mut usize) -> u16 {
-    let item = table[*counter];
-    *counter += 1;
-    if *counter >= table.len() {
-        *counter = 0;
-    }
-    item
+/// `flag9` (`WorldGen.cs:36579-36587`): `(kind == 21 && num9 != 0 && IsDungeon)
+/// || IsLockedDungeonBiomeChest(chestTileType, num9)` — the locked biome
+/// chests set flag9 (and flag10) regardless of the walls.
+fn flag9(ctx: &Context, chest_kind: u16, chest_style: i32) -> bool {
+    (chest_kind == 21 && chest_style != 0 && ctx.dungeon)
+        || locked_biome_chest(chest_kind, chest_style)
 }
 
 /// The living-tree family's three flag6 rows (`:36245-36266` surface,
@@ -379,13 +369,16 @@ fn locked_biome_chest(chest_kind: u16, chest_style: i32) -> bool {
     }
 }
 
-/// The depth band's stock (`while (itemIndex == 0)` — the loop keeps the
-/// vanilla order; the `AddBuriedChest` block closes with the `Next(12)`
-/// voice-change row `:37546`). The two fairness flags ride the C#'s
-/// `GenVars.generatedShadowKey`/`generatedRamRune` (`:36557-36568` /
-/// `:36858-36869` — once per world, then the odds roll).
+/// The `num10 == 0` band arm rows (the C# band dispatch `:36222`/`:36503`/
+/// `:36803`/`:37162`): the weapon/consumable/gem rows. The main write and the
+/// `num10 > 0` extras sit in `stock_chest` (they repeat with the
+/// `while (itemIndex == 0)` retry, `:36636-37967`); the kind-21/467 tails
+/// and the voice row follow in [`stock_band_tails`]/[`draw_voice_row`]. The
+/// two fairness flags ride the C#'s `GenVars.generatedShadowKey`/
+/// `generatedRamRune` (`:36557-36568` / `:36858-36869` — once per world, then
+/// the odds roll).
 #[allow(clippy::too_many_arguments)]
-fn stock_band(
+fn stock_band_rows(
     band: Band,
     ctx: &Context,
     chest_style: i32,
@@ -411,10 +404,12 @@ fn stock_band(
     flag4: bool,
     // `has_main` — every `num10 > 0` main (the preset sites, the family pick
     // or the dungeon cycle): the band takes the special-slot arm and skips
-    // the weapon ELSE branch. (Named `preset_main` historically.)
-    preset_main: bool,
+    // the weapon ELSE branch.
+    has_main: bool,
     y: i32,
     lava_line: i32,
+    world_surface: f64,
+    rock_layer: f64,
     // `flag8` (`:36531-36541`): the hell family — kind 21 with
     // `chestStyle == 4`, or a no-main kind-21 chest below
     // `maxTilesY - 205`. Gates the deepest arm's hell
@@ -431,6 +426,19 @@ fn stock_band(
     rng: &mut dyn tr_core::worldgen::chest_stock::WorldGenRand,
 ) -> Vec<Row> {
     let mut out: Vec<Row> = Vec::with_capacity(16);
+    // `flag5` (`:36542-36544`): `chestTileType == 21 && num9 == 17` — the
+    // RESOLVED style: the earlier desert/ice/jungle/hell arms (and the remix
+    // flag12 retype) rewrite `num9`, so a style-17 site the earlier arms
+    // retyped is not flag5 (F024 c0566). The pair is also inside the
+    // `num10 > 0` block (`has_main`).
+    let flag5 = has_main
+        && chest_kind == 21
+        && chest_style == 17
+        && !flag3
+        && !flag2
+        && !flag4
+        && !flag8
+        && !(flag12 && remix);
     // Row 0: the special slot/weapon (`flag*` extras follow the main item).
     // W4-c33 census: every band's weapon roll sits in the C#'s `num10 == 0`
     // ELSE branch (`:36275`/`:36580`/`:36879`/`:37191`) — ANY `num10 > 0`
@@ -439,7 +447,7 @@ fn stock_band(
     match band {
         Band::Surface => {
             // `:36222` flag23 arm: the special item or the surface weapon.
-            if !preset_main {
+            if !has_main {
                 out.push(surface_weapon(rng, remix));
             }
             // `:36341-36501`: the consumable rows.
@@ -534,7 +542,7 @@ fn stock_band(
             // W4-c33d: the C# pair sits INSIDE the `num10 > 0` block — a
             // style-17 chest with no main takes the weapon ELSE branch
             // and rolls NO pair (the preset-main gate makes that exact).
-            if preset_main && chest_style == 17 && chest_kind == 21 {
+            if flag5 {
                 if next(rng, 2) == 0 {
                     out.push(Row::plain(4425));
                 }
@@ -553,12 +561,12 @@ fn stock_band(
             // `:36176`) AND a preset main — the C# row sits inside the
             // mid band's `num10 > 0` block; a style-13 chest with no main
             // takes the weapon ELSE branch and NO wings draw.
-            if flag12 && preset_main && next(rng, 40) == 0 {
+            if flag12 && has_main && next(rng, 40) == 0 {
                 let mut wings = Row::plain(4978);
                 roll_prefix_on(rng, &mut wings);
                 out.push(wings);
             }
-            if !preset_main {
+            if !has_main {
                 out.push(deep_weapon(rng, false));
                 // `:36630-36652`: the Extractinator/FlareGun ladder (the
                 // num10 == 0 ELSE branch). W4-c33 census: the 931 Flare
@@ -706,7 +714,7 @@ fn stock_band(
             // pair — the vanilla slot is after the flag4 jungle rows (the
             // port's `stock_chest` inserts the main ahead of the band).
             // W4-c33d: `num10 > 0`-gated like the mid pair.
-            if preset_main && chest_style == 17 && chest_kind == 21 {
+            if flag5 {
                 if next(rng, 2) == 0 {
                     out.push(Row::plain(4425));
                 }
@@ -746,10 +754,16 @@ fn stock_band(
             // is the FlareGun 930 + the unconditional 931 stack
             // (`:36934-36948`), NOT a separate Next(20) key roll; the
             // weapon prefixes ONCE (the old copy rolled it twice).
-            if !preset_main {
+            if !has_main {
                 let num25 = next(rng, 7);
-                let below_lava_line = y > lava_line;
-                if next(rng, 20) == 0 && below_lava_line {
+                // `:37298-37302`: `flag24 = num7 > GenVars.lavaLine; if
+                // (remixWorldGen) flag24 = num7 > worldSurface && num7 < rockLayer;`
+                let flag24 = if remix {
+                    (y as f64) > world_surface && (y as f64) < rock_layer
+                } else {
+                    y > lava_line
+                };
+                if next(rng, 20) == 0 && flag24 {
                     let mut lava = Row::plain(906);
                     roll_prefix_on(rng, &mut lava);
                     out.push(lava);
@@ -885,7 +899,7 @@ fn stock_band(
                 }
             }
             // `:37193`: the deepest weapon roll is the num10 == 0 branch.
-            if !preset_main {
+            if !has_main {
                 out.push(deep_weapon(rng, true));
             }
             if next(rng, 3) == 0 {
@@ -970,16 +984,28 @@ fn stock_band(
             }
         }
     }
-    // W4-c33 census — the two tail blocks in the C#'s OWN row order
-    // (`:37384-37470` the kind-21 block, `:37471-37532` the kind-467
-    // block): flag4 pair → flag2 pair → flag12 SkyMill → [21-only:
-    // flag13 furnace, flag9 BoneWelder] → flag12 pottery → flag12 Cloud
-    // (BOTH blocks carry the Cloud stack — the old copy's "467 stops at
-    // the pottery" note was wrong, `:37522-37527`) → the style row
-    // (21: styles 23-27; 467: style 13 — OUTSIDE flag12, W4-c33d) →
-    // [21-only: the flag13 tablet pair]. The old `wood_family` 2198
-    // 50-101 row had NO C# counterpart (the only 2198 write in the whole
-    // block is the flag2 1/7 machine) and is dropped.
+    out
+}
+
+/// The `itemIndex > 0` kind-21/467 tail blocks (`:37384-37469` the kind-21
+/// block, `:37471-37532` the kind-467 block) in the C#'s OWN row order:
+/// flag4 pair → flag2 pair → flag12 SkyMill → [21-only: flag13 furnace,
+/// flag9 BoneWelder] → flag12 pottery → flag12 Cloud (BOTH blocks carry the
+/// Cloud stack, `:37522-37527`) → the style row (21: styles 23-27; 467:
+/// style 13 — OUTSIDE flag12) → [21-only: the flag13 tablet pair]. The
+/// `BoneWelder` gate is the C# `flag9` (`:36579-36587`), including
+/// `IsLockedDungeonBiomeChest` (F024 c0554).
+#[allow(clippy::too_many_arguments)]
+fn stock_band_tails(
+    rng: &mut dyn tr_core::worldgen::chest_stock::WorldGenRand,
+    out: &mut Vec<Row>,
+    ctx: &Context,
+    chest_style: i32,
+    chest_kind: u16,
+    flag2: bool,
+    flag4: bool,
+    flag12: bool,
+) {
     // `flag4` `:37386-37393` / `:37473-37480` — the jungle pair.
     if flag4 && next(rng, 4) == 0 {
         out.push(Row::plain(2204));
@@ -1011,7 +1037,9 @@ fn stock_band(
         }
         // `flag9` `:37410-37413` — the Bone Welder at 1/8 (the
         // `getGoodWorld` 5515 arm `:37414-37417` parks with M5-SEED-1).
-        if ctx.dungeon && chest_style != 0 && next(rng, 8) == 0 {
+        // F024 c0554: flag9 also covers IsLockedDungeonBiomeChest, so a
+        // locked kind-21 style 23-27 chest draws the Next(8) roll too.
+        if flag9(ctx, chest_kind, chest_style) && next(rng, 8) == 0 {
             out.push(Row::plain(2192));
         }
     }
@@ -1057,16 +1085,22 @@ fn stock_band(
             out.push(Row::stacked(2766, ranged(rng, 3, 8) as u32));
         }
     }
-    // `:37543-37547` — the voice-change row (1/12): `Item.GetRandomVoiceItem`'s
-    // fourteen-item table (`Item.cs:49427-49450`). The vampire-seed monster
-    // voice row (`AddMonsterVoiceChangeItemToChest`, `:37549`) has no port
-    // seed model and is skipped.
+}
+
+/// `:37543-37547` — the voice-change row (1/12): `Item.GetRandomVoiceItem`'s
+/// fourteen-item table (`Item.cs:49427-49450`). The vampire-seed monster
+/// voice row (`AddMonsterVoiceChangeItemToChest`, `:37549`) has no port
+/// seed model and is skipped. Drawn on every `while (itemIndex == 0)`
+/// iteration (`:37959-37962`), after the tails.
+fn draw_voice_row(
+    rng: &mut dyn tr_core::worldgen::chest_stock::WorldGenRand,
+    out: &mut Vec<Row>,
+) {
     if next(rng, 12) == 0 {
         let mut voice = Row::plain(voice_change_item(rng));
         roll_prefix_on(rng, &mut voice);
         out.push(voice);
     }
-    out
 }
 
 /// `Item.GetRandomVoiceItem` (`Item.cs:49427-49450`): the fourteen-item voice
@@ -1119,42 +1153,71 @@ fn gold_bar(tiers: &tr_core::ores::SavedOreTiers) -> u16 {
 /// (`:36232`/`:36513`/`:36808`/`:37167`), then the family extras (the
 /// surface/mid flag6 `:36245`/`:36532`, the deep flag2/flag3/flag4
 /// `:36810-36844`, the deepest flag8 `:37169-37189`), then the band's
-/// common rows. The port draws in that order (prefix + extras here, the
-/// common rows in `stock_band`) and only does the slot-0 insert / extras
-/// SPLICE after — the extras land right after the main/companions and
-/// before the band rows (B5), not at the tail.
+/// common rows. The port draws in that order (prefix + extras + common rows
+/// in the `while (itemIndex == 0)` retry loop, `:36636-37967`, with the
+/// tails in `stock_band_tails` and the voice row each iteration, F024 c0552)
+/// and only does the slot-0 insert / extras SPLICE after — the extras land
+/// right after the main/companions and before the band rows (B5), not at
+/// the tail.
 fn stock_chest(
     ev: &tr_core::worldgen::chest_stock::ChestSiteEvent,
     dungeon: &mut DungeonCycle,
     genned_wands: &mut bool,
     genned_shadow_key: &mut bool,
     genned_ram_rune: &mut bool,
-    hell_chest: &[u16; 5],
-    hell_counter: &mut usize,
     remix: bool,
     rng: &mut dyn tr_core::worldgen::chest_stock::WorldGenRand,
 ) -> Vec<Row> {
     let ctx = ev.ctx;
-    let chest_style = ev.chest_style;
+    let raw_style = ev.chest_style;
     let chest_kind = ev.chest_tile_type;
     let y = ev.y;
+    // `:36550-36557` (flag6 / living-tree): `chestTileType == 21 && num9 == 12`
+    // with the anchor upper-left wall != 244 resets `num9 = 0; num10 = 0;
+    // flag = true` (the main is discarded and the chest takes the plain-wood
+    // surface arm). The core already applies the reset (`buried_chest.rs:405-411`);
+    // the hook re-applies it for the direct sites and shims (F024 c0567).
+    let living_tree_reset = chest_kind == 21 && raw_style == 12 && !ctx.living_tree;
+    let mut chest_style = if living_tree_reset { 0 } else { raw_style };
     // The family arms run in C# SOURCE order and OVERWRITE `num10` even when
-    // the caller pre-set a main (`mainItemInChest`): the hell arm's
-    // `chestTileType == 21 && chestStyle == 4` (`:36531-36541`) discards it
-    // for `num10 = GenVars.hellChestItem[...]`, and the ice arm's style
+    // the caller pre-set a main (`mainItemInChest`): the ice arm's style
     // disjuncts (`chestTileType == 21 && chestStyle == 11` /
     // `chestTileType == 467 && chestStyle == 24`, `:36480-36499`) always
-    // re-roll `num10 = Utils.SelectRandom(genRand, iceTable)`. Zeroing the
-    // preset here lets `family_main` take the pick; a kind-467 style-4 chest
+    // re-roll `num10 = Utils.SelectRandom(genRand, iceTable)`, and the desert
+    // arm's `(chestTileType == 467 && chestStyle == 10)` + desert probe
+    // (`:36439-36459`) unconditionally assign `num10 = SelectRandom(...)`.
+    // Zeroing the preset here lets `family_main` take the pick. The hell arm
+    // (`:36531-36541`) is NOT zeroed: the placement core already resolved
+    // `num10 = GenVars.hellChestItem[GenVars.hellChest]` and returned it as
+    // the event's `main_item` (F024 c0562), and a kind-467 style-4 chest
     // matches NEITHER arm in the C# (both carry the `kind == 21` gate), so
     // its preset main survives (a09-CG03-2 / a09-CG08-1).
-    let main_item = if (chest_kind == 21 && matches!(chest_style, 4 | 11))
-        || (chest_kind == 467 && chest_style == 24)
+    let main_item = if living_tree_reset {
+        0
+    } else if (chest_kind == 21 && chest_style == 11)
+        || (chest_kind == 467 && matches!(chest_style, 10 | 24))
     {
         0
     } else {
         ev.main_item
     };
+    // `GetDungeonLootAndChestStyle` (`:36216-36264`): the dungeon regular
+    // chest cycle. F024 c0550: the override is `y < worldSurface + 50.0`
+    // (not the hell band) and the remix style-2 row is 2623. The returned
+    // style replaces `num9` for the flags below (the style-0 override drops
+    // flag9 and takes the surface plain-wood arm).
+    let dungeon_context = ctx.dungeon && raw_style != 0;
+    let mut dungeon_item: Option<u16> = None;
+    if dungeon_context && main_item == 0 {
+        if let Some((item, style)) = dungeon.take(y, ev.world_surface, remix) {
+            dungeon_item = Some(item);
+            chest_style = style;
+            // `DungeonUtils.cs:366-369`: the counter advances after a
+            // successful style-0 room placement — this hook only runs after
+            // `PlaceChest` succeeded, so the advance belongs here (B2).
+            dungeon.advance(true);
+        }
+    }
     // `flag11` (`:36172-36175`): a MAIN-based flag — `chestTileType == 21
     // && num9 != 0 && (num10 == 848 || num10 == 857 || num10 == 934)`. The
     // pyramid's chamber walls are SandstoneBrick 34 (`Pyramid :27726`), so
@@ -1164,26 +1227,20 @@ fn stock_chest(
     let flag11 = chest_kind == 21
         && chest_style != 0
         && PYRAMID_CHEST.contains(&main_item);
-    // `flag12` (`:36176-36178`, W4-c33d chest-gen-final): `kind == 21 &&
-    // (num9 == 13 || num10 ∈ {159, 65, 158, 2219})` — the skyware family
-    // is STYLE/MAIN based. The classic island-house chest sits on the
-    // sunplate house walls (`IslandHouse :79222` writes disc wall 82 /
-    // sunplate 144), NOT the cloud-disc wall 73 — the old `ctx.sky`
-    // probe missed every faithful house chest and fired on non-sky
-    // chests near cloud walls. The flag12 remix retype (`:36179-36194`,
-    // crimson-43 wood / corrupt-3 mahogany 467) rides the placement core
-    // (g44's buried_chest); the retype keeps the flag set, so the 467
-    // tail block reads the same true flag12 (the style-13 arm of the
-    // `style_row` below covers the 467-13 locked desert chest, which is
-    // flag10 and NEVER flag12). The main disjunct carries NO kind gate:
-    // the corrupt retype flips kind to 467 AFTER flag12 is set, but the
-    // sky main survives — and 159/65/158/2219 are exclusively the
-    // IslandHouse cycle's mains, so the disjunct is exact either way.
-    // F6: this kind-agnostic main disjunct is the DELIBERATE stand-in for
-    // "flag12 survives the retype" — the event's kind is the POST-retype
-    // 467, so gating it on `kind == 21` would drop the retyped chest.
-    let flag12 = (chest_kind == 21 && chest_style == 13)
-        || SKY_ISLAND_CHEST.contains(&main_item);
+    // `flag12` (`:36176-36196`): `chestTileType == 21 && (num9 == 13 ||
+    // num10 ∈ {159, 65, 158, 2219})`. The remix retype (`:36179-36194`)
+    // flips a kind-21 chest to crimson-43 wood or corrupt-467/style-3
+    // AFTER the flag is set, and the flag survives it. F024 c0556: the
+    // retyped disjunct is gated on the remix flag and the sky main, so a
+    // classic (non-remix) 467/style-3/159 chest is NOT flag12 (the C#
+    // requires kind 21). `159/65/158/2219` are exclusively the IslandHouse
+    // cycle's mains.
+    let sky_main = SKY_ISLAND_CHEST.contains(&main_item);
+    let flag12 = match chest_kind {
+        21 => chest_style == 13 || sky_main,
+        467 => remix && chest_style == 3 && sky_main,
+        _ => false,
+    };
     // `:36222-36227`: `(flag23 && (flag | flag6)) | flag11` — the flag11
     // disjunct FORCES the surface arm at any depth (the pyramid chamber
     // sits deep in the sand; its band rows are the surface consumables).
@@ -1230,12 +1287,18 @@ fn stock_chest(
     // probes require `num10 == 0` at that point, so a caller-preset main (or
     // the desert arm's own main) must not also light them; their style
     // disjuncts (`467:10` for flag3; `21:11`/`467:24` for flag2) fire
-    // regardless of `num10`. The desert tile probe also carries the C#'s
-    // `num7 <= maxTilesY - 205` window (`:36439`); `ctx.desert` is only the
-    // positional wall read, so the window gates the effective flag. The
+    // regardless of `num10`. The desert tile probe carries the C#'s
+    // `IsUndergroundDesert` guards (`:36171-36197`): `num7 <= maxTilesY - 205`
+    // (`:36439`), `y >= worldSurface`, the remix `y <= rockLayer` cap and the
+    // positional wall read `ctx.desert` (F024 c0558/c0565; the x 15-85% band
+    // and ±15 scan live in `tr-core::context_at` — see the report). The
     // desert-arm-first ordering mirrors the C#: desert sets `num10`, so the
     // later ice tile probe fails when both probes match.
-    let desert_probe = main_item == 0 && y <= ev.height - 205 && ctx.desert;
+    let desert_probe = main_item == 0
+        && y <= ev.height - 205
+        && (y as f64) >= ev.world_surface
+        && !(remix && (y as f64) > ev.rock_layer)
+        && ctx.desert;
     let flag3 = (chest_kind == 467 && chest_style == 10) || desert_probe;
     let flag2 = (chest_kind == 21 && chest_style == 11)
         || (chest_kind == 467 && chest_style == 24)
@@ -1255,86 +1318,62 @@ fn stock_chest(
     // (num7 > maxTilesY - 205 && num10 == 0))` — the hell family. It runs
     // AFTER the desert (`:36439`) and ice (`:36480`) arms, both of which SET
     // `num10`; `num10 == 0` here is therefore false once a family arm fired.
-    // The port reads that as `main_item == 0 && !flag3 && !flag2` (the
-    // caller's preset main plus the two family mains already resolved). The
-    // `chestTileType == 21` gate covers BOTH disjuncts; the `chestStyle == 4`
-    // disjunct still needs it — the noTraps gold→mahogany swap
-    // (`:36201-36207`) sets style 4 on a KIND-467 chest, which the C# hell
-    // arm never matches. A preset-main (or family-main) chest in the deepest
-    // band is NOT flag8 and draws none of the hell extras.
+    // F024 c0562: the core resolved the hell arm's `num10` (the event's
+    // `main_item` is `GenVars.hellChestItem[GenVars.hellChest]`), so the
+    // depth disjunct recognises the resolved hell pick (`is_hell_main`) as
+    // well as the synthetic mainless event. A preset non-hell main at the
+    // deepest band is NOT flag8. The `chestTileType == 21` gate covers BOTH
+    // disjuncts — the noTraps gold→mahogany swap sets style 4 on kind 467.
     let flag8 = chest_kind == 21
-        && (chest_style == 4 || (ev.hell && main_item == 0 && !flag3 && !flag2));
+        && (chest_style == 4
+            || (ev.hell
+                && !flag3
+                && !flag2
+                && (main_item == 0 || is_hell_main(main_item))));
     // The family arms SET `num10` before the band in the C#. A7-20 + this
     // task: pick that main (and its prefix) before `stock_band`, and pass
     // `has_main` so the band takes the `num10 > 0` arm: no phantom weapon
     // row, and the living-tree/flag5/flag12 extras fire (A7-5). The 939
     // override (`:36613`) fires on `num10 == 0` for `21:15` OR `467:2`,
     // like the C# (a09-CG03-4).
-    let family_main = !(ctx.dungeon && chest_style != 0)
+    let family_main = !(ctx.dungeon && raw_style != 0)
         && (flag3
             || flag2
             || flag8
             || (((chest_kind == 21 && chest_style == 15)
                 || (chest_kind == 467 && chest_style == 2))
                 && main_item == 0));
-    // The dungeon cycle's `num10` (`:36505`/`:36805`) is a `num10 > 0` main
-    // too: folding it in keeps `stock_band` off the weapon ELSE branch.
-    let has_main = preset_main || family_main || (ctx.dungeon && chest_style != 0);
-    // Resolve the main ROW and roll its `Prefix(-1)` HERE, before the band
-    // rows — the C# writes `prefix` at the top of the band arm. This covers
-    // ALL mains (the family pick, the preset sites, the dungeon cycle and
-    // the jungle/Pyramid cycles), not only the family main.
-    let mut main_row: Option<Row> = None;
-    if ctx.dungeon && chest_style != 0 && main_item == 0 {
+    // The dungeon cycle's `num10` is a `num10 > 0` main too: folding it in
+    // keeps `stock_band_rows` off the weapon ELSE branch.
+    let has_main = preset_main || family_main || dungeon_item.is_some();
+    // The main ITEM (`num10`) is resolved BEFORE the retry loop (the C#
+    // family arms assign `num10` before `PlaceChest`, `:36439-36541`); its
+    // `Prefix(-1)` is rolled inside the loop at the top of the band arm
+    // (`:36648`/`:36929`/`:37224`/`:37583`) and repeats with it (F024 c0552).
+    let main_pick: Option<u16> = if let Some(item) = dungeon_item {
         // `flag9` (`:36163-36166`): kind 21 && num9 != 0 && IsDungeon —
         // the dungeon-family chests cycle the fixed loot item
         // (`DungeonUtils.cs:342-355`); the style-0 natural chests keep the
         // plain `num10 == 0` weapon branch. A caller-preset main (the locked
-        // biome chest's unique weapon) takes the `num10 > 0` arm below
-        // instead of the cycle.
-        if let Some(item) = dungeon.take(ev.hell) {
-            let mut row = Row::plain(item.0);
-            roll_prefix_on(rng, &mut row);
-            main_row = Some(row);
-            // `DungeonUtils.cs:366-369`: the counter advances after a
-            // successful style-0 room placement — this hook only runs after
-            // `PlaceChest` succeeded, so the advance belongs here (B2).
-            dungeon.advance(true);
-        }
-    } else if ctx.jungle && main_item != 0 {
-        // The jungle family's main item — the `GetNextJungleChestItem`
-        // cycle's pick, drawn at the shrine site (`structures.rs`, S1-A-4)
-        // and riding `main_item` exactly as the C#'s caller pre-sets
-        // `mainItemInChest` (`:17219-17220`).
-        let mut row = Row::plain(main_item);
-        roll_prefix_on(rng, &mut row);
-        main_row = Some(row);
-    } else if flag11 {
-        // The `Pyramid` structure's own chest (`:27853-27873`): its main is
-        // pre-set by the CALLER (the Pharaoh double-roll, drawn at the site
-        // since S1-A-4). `:36229-36232`: `SetDefaults(num10)` + `Prefix(-1)`.
-        let mut row = Row::plain(main_item);
-        roll_prefix_on(rng, &mut row);
-        main_row = Some(row);
+        // biome chest's unique weapon) takes the `main_item != 0` arm.
+        Some(item)
     } else if main_item != 0 {
-        // The remaining preset mains — the Water Chests (style 17,
-        // `:17252`/`:17287-17316`), the sky-house cycle (`IslandHouse`
-        // `:79344-79363`), the spider-cave web chest's 939 (`:17412`).
-        let mut row = Row::plain(main_item);
-        roll_prefix_on(rng, &mut row);
-        main_row = Some(row);
+        // The remaining mains — the jungle family's `GetNextJungleChestItem`
+        // pick (`:17219-17220`), the Pyramid's Pharaoh double-roll
+        // (`:36229-36232`), the Water Chests (style 17, `:17252`/`:17287-17316`),
+        // the sky-house cycle (`:79344-79363`), the spider-cave web chest's
+        // 939 (`:17412`), and the hell arm's `GenVars.hellChestItem[hellChest]`
+        // the core resolved (F024 c0562).
+        Some(main_item)
     } else if family_main {
-        // The desert/ice/hell family main (`:36043`/`:36075`/`:36118`), or
-        // the style-15 web-chest 939 override (`:36197` — it only fires on
-        // `num10 == 0`, i.e. after the desert/ice/hell arms all failed).
-        // F8: the C# evaluates the arms in SOURCE order so a later match
-        // overwrites an earlier one (hell > ice > desert), unlike a
-        // first-match `if/else`. The desert arm sets `num10` and flips the
-        // kind to 467, which blocks the later hell `kind == 21` gate, so a
-        // fired desert pick is final; the ice pick is not — a style-4 chest
-        // on an ice floor re-fires hell over it (`:36115`'s `chestStyle == 4`
-        // disjunct needs no `num10`). Draw each true flag in order and keep
-        // the last write.
+        // The desert/ice family mains (`:36043`/`:36075`), or the style-15
+        // web-chest 939 override (`:36197` — it only fires on `num10 == 0`,
+        // i.e. after the desert/ice/hell arms all failed). F8: the C#
+        // evaluates the arms in SOURCE order so a later match overwrites an
+        // earlier one (hell > ice > desert); the desert arm flips the kind to
+        // 467, which blocks the later hell `kind == 21` gate, so a fired
+        // desert pick is final; the ice pick is not. Draw each true flag in
+        // order and keep the last write.
         let mut picked: Option<u16> = None;
         if flag3 {
             picked = Some(desert_chest_main(
@@ -1345,143 +1384,167 @@ fn stock_chest(
         if flag2 {
             picked = Some(ice_chest_main(rng, remix));
         }
-        // A7-T05-CG03: only the style-4 disjunct may overwrite an earlier
-        // family pick; the `num10 == 0` disjunct implies no family main was
-        // written (flag8 already carries `!flag3 && !flag2`).
-        if flag8 && (chest_style == 4 || picked.is_none()) && !flag3 {
-            picked = Some(next_hell_chest(hell_chest, hell_counter));
+        // The hell main rides the event's `main_item` (above); the synthetic
+        // mainless hell event keeps the 939 fallback.
+        Some(picked.unwrap_or(UNDERWATER_ITEM))
+    } else {
+        None
+    };
+    // F024 c0552: the C# wraps the whole stocking body in
+    // `while (itemIndex == 0)` (`:36636-37967`): a pass that writes zero
+    // items repeats and re-draws (main Prefix(-1), the `num10 > 0` extras,
+    // the band arm, the tails when count > 0, and the voice row).
+    loop {
+        // The main row and its `Prefix(-1)` — the C# writes `SetDefaults(num10);
+        // Prefix(-1); itemIndex++` at the top of the band arm.
+        let mut main_row: Option<Row> = None;
+        if let Some(item) = main_pick {
+            let mut row = Row::plain(item);
+            roll_prefix_on(rng, &mut row);
+            main_row = Some(row);
         }
-        let mut row = Row::plain(picked.unwrap_or(UNDERWATER_ITEM));
-        roll_prefix_on(rng, &mut row);
-        main_row = Some(row);
-    }
-    // The `num10 > 0` family extras, in the C# order BEFORE the band's
-    // common rows: the surface arm's flag6 (`:36245-36266`), the mid arm's
-    // flag6 (`:36532-36554`), the deep arm's flag2/flag3/flag4
-    // (`:36810-36844`). The deep arm only — the mid band has NO flag2/3/4
-    // rows (the old `band != Surface && band != Deepest` wrongly admitted
-    // Mid and drew them there).
-    let mut extra_rows: Vec<Row> = Vec::new();
-    if band == Band::Surface {
-        if has_main && ctx.living_tree {
-            draw_living_tree_extras(rng, &mut extra_rows);
-        }
-    } else if band == Band::Mid {
-        // `:36532-36554`: the same three flag6 rows, inside the mid arm's
-        // `num10 > 0` block (A7-7).
-        if has_main && ctx.living_tree {
-            draw_living_tree_extras(rng, &mut extra_rows);
-        }
-    } else if band == Band::Deep {
-        // `:36805-36844`: flag2/flag3 sit inside the C#'s `num10 > 0` arm and
-        // their tile probes require `num10 == 0` at `:36064`/`:36023` (F2);
-        // the EFFECTIVE pre-band flags encode both, so a preset-main chest
-        // draws no phantom 3199/4346/4066 roll (the style disjuncts excepted).
-        if flag2 && next(rng, 5) == 0 {
-            extra_rows.push(Row::plain(3199));
-        }
-        // B6: flag3 is the `(467, 10)` style pair or the desert probe, not
-        // the wall-63 mahogany probe (`WorldGen.cs:36023`).
-        if flag3 {
-            if next(rng, 7) == 0 {
-                extra_rows.push(Row::plain(4346));
+        // The `num10 > 0` family extras, in the C# order BEFORE the band's
+        // common rows: the surface arm's flag6 (`:36245-36266`), the mid arm's
+        // flag6 (`:36532-36554`), the deep arm's flag2/flag3/flag4
+        // (`:36810-36844`). The deep arm only — the mid band has NO flag2/3/4
+        // rows (the old `band != Surface && band != Deepest` wrongly admitted
+        // Mid and drew them there).
+        let mut extra_rows: Vec<Row> = Vec::new();
+        if band == Band::Surface {
+            // `flag6` (`:36550-36565`): `kind == 21 && num9 == 12` with the
+            // wall-244 probe (`ctx.living_tree`); a plain living-tree wall
+            // with another style is NOT flag6 (F024 c0567).
+            if has_main && chest_kind == 21 && chest_style == 12 && ctx.living_tree {
+                draw_living_tree_extras(rng, &mut extra_rows);
             }
-            if next(rng, 15) == 0 {
-                extra_rows.push(Row::plain(4066));
+        } else if band == Band::Mid {
+            // `:36532-36554`: the same three flag6 rows, inside the mid arm's
+            // `num10 > 0` block (A7-7), same kind/style/wall gate.
+            if has_main && chest_kind == 21 && chest_style == 12 && ctx.living_tree {
+                draw_living_tree_extras(rng, &mut extra_rows);
+            }
+        } else if band == Band::Deep {
+            // `:36805-36844`: flag2/flag3/flag4 sit inside the C#'s
+            // `num10 > 0` arm (`:37221-37260`) — a mainless chest takes the
+            // ELSE weapon branch and draws none of them (F024 c0559). Their
+            // tile probes require `num10 == 0` at `:36064`/`:36023` (F2); the
+            // EFFECTIVE pre-band flags encode both.
+            if has_main {
+                if flag2 && next(rng, 5) == 0 {
+                    extra_rows.push(Row::plain(3199));
+                }
+                // B6: flag3 is the `(467, 10)` style pair or the desert probe,
+                // not the wall-63 mahogany probe (`WorldGen.cs:36023`).
+                if flag3 {
+                    if next(rng, 7) == 0 {
+                        extra_rows.push(Row::plain(4346));
+                    }
+                    if next(rng, 15) == 0 {
+                        extra_rows.push(Row::plain(4066));
+                    }
+                }
+                if flag4 {
+                    // The once-per-world living-wood wands (`GenVars.gennedLivingMahoganyWands`
+                    // — the sweep's state, the vanilla fairness flag) then the two
+                    // 1/10 rows.
+                    if !*genned_wands || next(rng, 5) == 0 {
+                        *genned_wands = true;
+                        extra_rows.push(Row::plain(3360));
+                        extra_rows.push(Row::plain(3361));
+                    }
+                    if next(rng, 10) == 0 {
+                        extra_rows.push(Row::plain(4426));
+                    }
+                    if next(rng, 10) == 0 {
+                        extra_rows.push(Row::plain(5525));
+                    }
+                }
             }
         }
-        if flag4 {
-            // The once-per-world living-wood wands (`GenVars.gennedLivingMahoganyWands`
-            // — the sweep's state, the vanilla fairness flag) then the two
-            // 1/10 rows.
-            if !*genned_wands || next(rng, 5) == 0 {
-                *genned_wands = true;
-                extra_rows.push(Row::plain(3360));
-                extra_rows.push(Row::plain(3361));
-            }
-            if next(rng, 10) == 0 {
-                extra_rows.push(Row::plain(4426));
-            }
-            if next(rng, 10) == 0 {
-                extra_rows.push(Row::plain(5525));
-            }
-        }
-    }
-    let mut rows = stock_band(
-        band,
-        &ctx,
-        chest_style,
-        chest_kind,
-        flag12,
-        flag2,
-        flag3,
-        flag4,
-        has_main,
-        y,
-        ev.lava_line,
-        flag8,
-        remix,
-        ev.silver_is_tungsten,
-        &ev.ore_tiers,
-        genned_shadow_key,
-        genned_ram_rune,
-        rng,
-    );
-    // The slot-0 insert (visible order, after the band rows) — the main plus
-    // its C# companions. The prefix was already rolled above.
-    let mut main_rows = 0usize;
-    if let Some(row) = main_row {
-        if ctx.dungeon && chest_style != 0 && main_item == 0 {
+        let mut rows = stock_band_rows(
+            band,
+            &ctx,
+            chest_style,
+            chest_kind,
+            flag12,
+            flag2,
+            flag3,
+            flag4,
+            has_main,
+            y,
+            ev.lava_line,
+            ev.world_surface,
+            ev.rock_layer,
+            flag8,
+            remix,
+            ev.silver_is_tungsten,
+            &ev.ore_tiers,
+            genned_shadow_key,
+            genned_ram_rune,
+            rng,
+        );
+        // The slot-0 insert (visible order, after the band rows) — the main plus
+        // its C# companions. The prefix was already rolled above.
+        let mut main_rows = 0usize;
+        if let Some(row) = main_row {
             rows.insert(0, row);
-        } else if ctx.jungle && main_item != 0 {
-            rows.insert(0, row);
-        } else if flag11 {
-            rows.insert(0, row);
-            if main_item == 848 {
+            main_rows += 1;
+            if flag11 && main_item == 848 {
                 // `flag11`'s companion (`:36236-36239`) — slot 1, right after
                 // the mask's slot 0; the C# writes it with no `Prefix(-1)`.
                 rows.insert(1, Row::plain(PHARAOHS_ROBE));
                 main_rows += 1;
             }
-        } else {
-            rows.insert(0, row);
+            // `:36240-36243` / `:36507-36511` — the LivingWoodWand 832 main
+            // carries the LeafWand 933 companion (surface slot 1 / mid slot 0),
+            // gated on the main id alone (not the jungle neighbourhood).
+            if main_item == 832 && !(ctx.dungeon && raw_style != 0) {
+                let slot = if band == Band::Surface { 1 } else { 0 };
+                rows.insert(slot, Row::plain(933));
+                main_rows += 1;
+            }
         }
-        main_rows += 1;
-        // `:36240-36243` / `:36507-36511` — the LivingWoodWand 832 main
-        // carries the LeafWand 933 companion (surface slot 1 / mid slot 0),
-        // gated on the main id alone (not the jungle neighbourhood).
-        if main_item == 832 && !(ctx.dungeon && chest_style != 0) {
-            let slot = if band == Band::Surface { 1 } else { 0 };
-            rows.insert(slot, Row::plain(933));
-            main_rows += 1;
+        // B5: the family extras splice in right after the main (+ its C#
+        // companions) and before the band's common rows — the C# writes them at
+        // `:36245`/`:36532`/`:36810`, not after the band tail. Without a main
+        // (the extra's gate implies one in the C#) keep the legacy append.
+        if !extra_rows.is_empty() {
+            let at = if main_rows > 0 { main_rows } else { rows.len() };
+            for (offset, row) in extra_rows.into_iter().enumerate() {
+                rows.insert(at + offset, row);
+            }
+        }
+        // `if (itemIndex > 0 && chestTileType == 21)` (`:37800`) / `== 467`
+        // (`:37887`): the tails run only after a non-empty band arm (main +
+        // companions + extras + common rows) and only for the two chest kinds.
+        if !rows.is_empty() && matches!(chest_kind, 21 | 467) {
+            stock_band_tails(
+                rng,
+                &mut rows,
+                &ctx,
+                chest_style,
+                chest_kind,
+                flag2,
+                flag4,
+                flag12,
+            );
+        }
+        // `:37959-37962`: the voice row is drawn on every iteration.
+        draw_voice_row(rng, &mut rows);
+        if !rows.is_empty() {
+            return rows;
         }
     }
-    // B5: the family extras splice in right after the main (+ its C#
-    // companions) and before the band's common rows — the C# writes them at
-    // `:36245`/`:36532`/`:36810`, not after the band tail. Without a main
-    // (the extra's gate implies one in the C#) keep the legacy append.
-    if !extra_rows.is_empty() {
-        let at = if main_rows > 0 { main_rows } else { rows.len() };
-        for (offset, row) in extra_rows.into_iter().enumerate() {
-            rows.insert(at + offset, row);
-        }
-    }
-    // The `:37384-37470` / `:37471-37532` tails (the style rows and the
-    // flag13 tablet pair) live in `stock_band` — it is the single port of
-    // both kinds' blocks and already gates the 21-only arms on `chest_kind`
-    // (`:37453-37455` styles 23-27, `:37457-37469` style 16). A7-20's
-    // second copy here re-rolled the same rows (two tablets, and a
-    // `kind 21/style 13` pottery arm the C# never has — that row is
-    // `:37528-37531` in the 467 block); removed.
-    rows
 }
 
 /// S1-A-4: the gen-time stocking driver — the hook the app hands to
 /// `tr_core::worldgen::generate_with_chest_stock`. One per world; owns the
 /// once-per-world state the C# keeps in `GenVars`/the stocking statics (the
-/// hell table's Reset shuffle, the `flag8` counter, the flag4
-/// `gennedLivingMahoganyWands`, the dungeon cycle) and returns the rolled
-/// rows per event; the placement site writes them into `World.chests`.
+/// flag4 `gennedLivingMahoganyWands`, the dungeon cycle, the flag9
+/// fairness flags) and returns the rolled rows per event; the placement site
+/// writes them into `World.chests`. The hell table (`GenVars.hellChestItem`)
+/// is the core's Reset shuffle (`tr-core`), and its pick rides each event's
+/// `main_item` (F024 c0562) — no seed re-shuffle lives here.
 pub(crate) struct ChestStock {
     dungeon: DungeonCycle,
     genned_wands: bool,
@@ -1489,27 +1552,19 @@ pub(crate) struct ChestStock {
     /// the flag9 ladder's once-per-world fairness grants (W4-c33 census).
     genned_shadow_key: bool,
     genned_ram_rune: bool,
-    hell_chest: [u16; 5],
-    hell_counter: usize,
     /// The world's Remix flag (`:36076`/`:36729`): the ice SnowballCannon →
-    /// IceBow swap and the surface 3069 → 517 pick.
+    /// IceBow swap, the surface 3069 → 517 pick, the deep flag24 lava-charm
+    /// window (`:37299-37302`) and the dungeon style-2 2623 (`:36233-36240`).
     remix: bool,
 }
 
 impl ChestStock {
-    pub(crate) fn new(seed: u64, remix: bool) -> Self {
-        // `WorldGen.Reset`'s hell-chest shuffle (`:11246-11258`) — the
-        // Reset-window draws ride `UnifiedRandom(seed)`: the vanilla
-        // algorithm and per-world determinism, the sequence position
-        // standing in for genRand's Reset state (ANALYSIS).
-        let mut gen_rand = tr_core::UnifiedRandom::new(seed as i32);
+    pub(crate) fn new(_seed: u64, remix: bool) -> Self {
         Self {
             dungeon: DungeonCycle::new(),
             genned_wands: false,
             genned_shadow_key: false,
             genned_ram_rune: false,
-            hell_chest: shuffle_hell_chest(&mut gen_rand, remix),
-            hell_counter: 0,
             remix,
         }
     }
@@ -1528,8 +1583,6 @@ impl ChestStock {
             &mut self.genned_wands,
             &mut self.genned_shadow_key,
             &mut self.genned_ram_rune,
-            &self.hell_chest,
-            &mut self.hell_counter,
             self.remix,
             rng,
         );
@@ -2249,7 +2302,9 @@ mod tests {
             tr_core::worldgen::chest_stock::context_at(&w82, 120, 198).sky,
             "the IslandHouse disc wall reads the sky probe too"
         );
-        let mut w2 = rig();
+        // F024 c0558/c0565: the underground-desert family only reads below
+        // worldSurface — use the below-surface rig (`ice_rig`, surface 120).
+        let mut w2 = ice_rig();
         for dx in -2i32..=0 {
             for dy in -2i32..=0 {
                 let i = w2.index(120 + dx, 197 + dy);
@@ -2483,6 +2538,9 @@ mod tests {
         put_chest(&mut w, 30, 49);
         // A seed whose SECOND stock_chest misses the 1/5 wand roll: the
         // fairness gate then keeps the pair granted once for the world.
+        // F024 c0559: the deep flag4 extras sit inside the C# `num10 > 0`
+        // arm (`:37221-37260`), so the shrine chest carries its preset
+        // jungle main (212, the `GetNextJungleChestItem` cycle pick).
         let seed = (1u64..400)
             .find(|&s| {
                 let wands = |rows: &[ChestItem]| {
@@ -2492,14 +2550,15 @@ mod tests {
                 };
                 let mut stock = ChestStock::new(s, false);
                 let mut rng = tr_core::UnifiedRandom::new(s as i32);
-                let first = stock_chest_at(&mut stock, &w, 30, 49, false, 10, 21, 0, &mut rng);
-                let second = stock_chest_at(&mut stock, &w, 30, 49, false, 10, 21, 0, &mut rng);
+                let first = stock_chest_at(&mut stock, &w, 30, 49, false, 10, 21, 212, &mut rng);
+                let second = stock_chest_at(&mut stock, &w, 30, 49, false, 10, 21, 212, &mut rng);
                 wands(&first) == 2 && wands(&second) == 0
             })
             .expect("a seed whose second call misses the 1/5 roll exists");
         let mut stock = ChestStock::new(seed, false);
         let mut rng = tr_core::UnifiedRandom::new(seed as i32);
-        let rows = stock_chest_at(&mut stock, &w, 30, 49, false, 10, 21, 0, &mut rng);
+        let rows = stock_chest_at(&mut stock, &w, 30, 49, false, 10, 21, 212, &mut rng);
+        assert_eq!(rows[0].kind, 212, "the shrine main leads slot 0");
         let wands = rows
             .iter()
             .filter(|r| r.kind == 3360 || r.kind == 3361)
@@ -2507,7 +2566,7 @@ mod tests {
         assert_eq!(wands, 2, "both wands row together ({wands})");
         // A second chest with the same driver now needs the 1/5 roll — with
         // this stream it does not fire again, so the pair is granted once.
-        let rows2 = stock_chest_at(&mut stock, &w, 30, 49, false, 10, 21, 0, &mut rng);
+        let rows2 = stock_chest_at(&mut stock, &w, 30, 49, false, 10, 21, 212, &mut rng);
         let wands2 = rows2
             .iter()
             .filter(|r| r.kind == 3360 || r.kind == 3361)
@@ -2516,6 +2575,19 @@ mod tests {
             wands2, 0,
             "the once-per-world grant does not repeat ({wands2})"
         );
+        // F024 c0559 negative: the same style-10 deep chest with NO main
+        // (num10 == 0) takes the ELSE weapon branch and never gets the
+        // living-wood wands (`:37295-37410`).
+        let wands_mainless = (1u64..200)
+            .filter(|&s| {
+                let mut stock = ChestStock::new(s, false);
+                let mut rng = tr_core::UnifiedRandom::new(s as i32);
+                stock_chest_at(&mut stock, &w, 30, 49, false, 10, 21, 0, &mut rng)
+                    .iter()
+                    .any(|r| r.kind == 3360 || r.kind == 3361)
+            })
+            .count();
+        assert_eq!(wands_mainless, 0, "a mainless style-10 deep chest rolls no wands");
     }
 
     #[test]
@@ -2608,6 +2680,20 @@ mod tests {
                 .any(|r| r.kind == 5234)
         });
         assert!(rows25, "the style-26 locked-chest RemnantsofDevotion row fires on some stream");
+        // F024 c0554: flag9 includes IsLockedDungeonBiomeChest (`:36583-36587`),
+        // so the locked kind-21 style-26 chest rolls the 1/8 Bone Welder
+        // Next(8) even with no dungeon wall (`:37826-37829`).
+        let locked_welder = (1u64..600).any(|seed| {
+            let mut stock = ChestStock::new(seed, false);
+            let mut rng = tr_core::UnifiedRandom::new(seed as i32);
+            stock_chest_at(&mut stock, &w, 100, 198, false, 26, 21, 1260, &mut rng)
+                .iter()
+                .any(|r| r.kind == 2192)
+        });
+        assert!(
+            locked_welder,
+            "a locked kind-21 biome chest rolls the flag9 Bone Welder row"
+        );
     }
 
     #[test]
@@ -2623,19 +2709,23 @@ mod tests {
         // reads the EXACT probe cell (i, k) — the chest's ground row, which
         // the port probes at `(x + 1, y + 2)` — so the fixture must wall the
         // floor row too, not just the air above the chest.
-        let mut w = rig();
+        // F024 c0550: a dungeon regular chest above `worldSurface + 50.0`
+        // is the 327/style-0 override (flag9 false) — the flag9 row needs the
+        // real below-`worldSurface + 50` dungeon depth, so use `deep_rig`
+        // (surface 200, floor 342 ≥ 250).
+        let mut w = deep_rig();
         for dx in -2i32..=2 {
             for dy in -2i32..=2 {
-                let i = w.index(100 + dx, 198 + dy);
+                let i = w.index(100 + dx, 340 + dy);
                 w.tiles[i].wall = 8; // a dungeon wall
             }
         }
-        put_chest(&mut w, 100, 198);
+        put_chest(&mut w, 100, 340);
         let hits = (1u64..600)
             .filter(|&seed| {
                 let mut stock = ChestStock::new(seed, false);
                 let mut rng = tr_core::UnifiedRandom::new(seed as i32);
-                stock_chest_at(&mut stock, &w, 100, 198, false, 2, 21, 0, &mut rng)
+                stock_chest_at(&mut stock, &w, 100, 340, false, 2, 21, 0, &mut rng)
                     .iter()
                 .any(|r| r.kind == 2192)
             })
@@ -2649,12 +2739,50 @@ mod tests {
             .filter(|&seed| {
                 let mut stock = ChestStock::new(seed, false);
                 let mut rng = tr_core::UnifiedRandom::new(seed as i32);
-                stock_chest_at(&mut stock, &w, 100, 198, false, 0, 21, 0, &mut rng)
+                stock_chest_at(&mut stock, &w, 100, 340, false, 0, 21, 0, &mut rng)
                     .iter()
                     .any(|r| r.kind == 2192)
             })
             .count();
         assert_eq!(zero_hits, 0, "a style-0 dungeon chest takes no flag9 row");
+        // F024 c0550: the same style-2 dungeon chest ABOVE `worldSurface + 50`
+        // resolves to the 327/style-0 override (`:36259-36263`), so flag9 is
+        // false and no Bone Welder rolls. The 300-tall `rig` floor 200 is
+        // there (worldSurface 200).
+        let mut wr = rig();
+        for dx in -2i32..=2 {
+            for dy in -2i32..=2 {
+                let i = wr.index(100 + dx, 198 + dy);
+                wr.tiles[i].wall = 8;
+            }
+        }
+        put_chest(&mut wr, 100, 198);
+        let override_hits = (1u64..200)
+            .filter(|&seed| {
+                let mut stock = ChestStock::new(seed, false);
+                let mut rng = tr_core::UnifiedRandom::new(seed as i32);
+                stock_chest_at(&mut stock, &wr, 100, 198, false, 2, 21, 0, &mut rng)
+                    .iter()
+                    .any(|r| r.kind == 2192)
+            })
+            .count();
+        assert_eq!(override_hits, 0, "the surface override sets style 0 — no flag9 row");
+        // F024 c0550: the remix style-2 dungeon row is the 2623 (not 157).
+        let mut d = DungeonCycle::new();
+        d.style = 2;
+        assert_eq!(
+            d.take(300, 200.0, true),
+            Some((2623, 2)),
+            "the remix style-2 dungeon row is the 2623"
+        );
+        let mut d = DungeonCycle::new();
+        d.style = 2;
+        assert_eq!(d.take(300, 200.0, false), Some((157, 2)));
+        assert_eq!(
+            d.take(249, 200.0, false),
+            Some((327, 0)),
+            "y < worldSurface + 50 overrides to 327/style 0"
+        );
 
         // A kind-467 (Containers2) anchor with a water + sky-25 context takes
         // none of the 21-only rows, while a kind-21 anchor does.
@@ -2712,8 +2840,15 @@ mod tests {
         // so the driver carries the sky main 159 through it.
         let mut w = rig();
         put_chest(&mut w, 100, 198);
-        for (kind, style, main) in [(21u16, 13i32, 0u16), (467, 3, 159)] {
-            let mut stock = ChestStock::new(3, false);
+        // F024 c0556: the 467/style-3/159 half is the remix corrupt retype's
+        // product — on a classic (non-remix) world the C# requires
+        // `chestTileType == 21` for flag12, so a classic 467/3/159 chest is
+        // NOT flag12.
+        for (kind, style, main, remix) in [
+            (21u16, 13i32, 0u16, false),
+            (467, 3, 159, true),
+        ] {
+            let mut stock = ChestStock::new(3, remix);
             let mut rng = tr_core::UnifiedRandom::new(3);
             let rows = stock_chest_at(&mut stock, &w, 100, 198, false, style, kind, main, &mut rng);
             assert!(
@@ -2721,6 +2856,19 @@ mod tests {
                 "the Cloud stack lands on the kind-{kind} block"
             );
         }
+        let classic_467 = (1u64..200)
+            .filter(|&seed| {
+                let mut stock = ChestStock::new(seed, false);
+                let mut rng = tr_core::UnifiedRandom::new(seed as i32);
+                stock_chest_at(&mut stock, &w, 100, 198, false, 3, 467, 159, &mut rng)
+                    .iter()
+                    .any(|r| matches!(r.kind, 751 | 2197 | 5258 | 5226 | 5254 | 5238 | 5255 | 5388))
+            })
+            .count();
+        assert_eq!(
+            classic_467, 0,
+            "a classic (non-remix) 467/3/159 chest is not flag12"
+        );
         // The wall-73 negative: a style-0 main-0 chest beside a cloud wall
         // is NOT flag12 — no SkyMill/pottery/Cloud draws (the old ctx.sky
         // probe fired here).
@@ -2754,7 +2902,10 @@ mod tests {
     #[test]
     fn the_pyramid_and_desert_probes_read_their_own_walls() {
         let ctx_of = |wall: u16| {
-            let mut w = rig();
+            // F024 c0558/c0565: the probe family is the underground one —
+            // below worldSurface (`ice_rig` surface 120, x=120 inside the
+            // 15-85% band of the 200-wide world), never the surface `rig()`.
+            let mut w = ice_rig();
             for dx in -2i32..=0 {
                 for dy in -2i32..=0 {
                     let i = w.index(120 + dx, 197 + dy);
@@ -2992,7 +3143,9 @@ mod tests {
         // main there; y=300 is still past the hive split (600*3/7 = 257).
         for (deep_flag, y, table) in [(false, 100i32, shallow), (true, 300i32, deep)] {
             let mut w = World::new("t".into(), 200, 600);
-            w.world_surface = 200.0;
+            // F024 c0558: the underground-desert probe requires y >= worldSurface
+            // (`IsUndergroundDesert`, `:36173`) — surface 50 keeps y=100/300 below it.
+            w.world_surface = 50.0;
             w.rock_layer = 300.0;
             w.seed = 42;
             for x in 0..200 {
@@ -3027,6 +3180,66 @@ mod tests {
                 rows[0].kind
             );
         }
+        // F024 c0558: above worldSurface the probe is false (`:36173`) — no
+        // desert main even beside the hardened-sand wall.
+        let mut w = World::new("t".into(), 200, 600);
+        w.world_surface = 50.0;
+        w.rock_layer = 300.0;
+        w.seed = 42;
+        for dx in -2i32..=0 {
+            for dy in -2i32..=0 {
+                let i = w.index(100 + dx, 20 + dy);
+                w.tiles[i].wall = 216;
+            }
+        }
+        put_chest(&mut w, 100, 20);
+        let mut stock = ChestStock::new(42, false);
+        let mut rng = tr_core::UnifiedRandom::new(42);
+        let above = stock_chest_at(&mut stock, &w, 100, 20, false, 0, 21, 0, &mut rng);
+        assert!(
+            !shallow.contains(&above[0].kind) && !deep.contains(&above[0].kind),
+            "above worldSurface is not the desert arm ({})",
+            above[0].kind
+        );
+        // F024 c0565: the remix guard rejects y > rockLayer (`:36181`) — no
+        // desert main.
+        let mut wr = World::new("t".into(), 200, 600);
+        wr.world_surface = 50.0;
+        wr.rock_layer = 200.0;
+        wr.seed = 42;
+        for dx in -2i32..=0 {
+            for dy in -2i32..=0 {
+                let i = wr.index(100 + dx, 300 + dy);
+                wr.tiles[i].wall = 216;
+            }
+        }
+        put_chest(&mut wr, 100, 300);
+        let mut stock = ChestStock::new(42, true);
+        let mut rng = tr_core::UnifiedRandom::new(42);
+        let remix_deep = stock_chest_at(&mut stock, &wr, 100, 300, false, 0, 21, 0, &mut rng);
+        assert!(
+            !shallow.contains(&remix_deep[0].kind) && !deep.contains(&remix_deep[0].kind),
+            "remix below rockLayer is not the desert arm ({})",
+            remix_deep[0].kind
+        );
+        // F024 c0555: the C# `(chestTileType == 467 && chestStyle == 10)`
+        // desert arm unconditionally assigns `num10 = SelectRandom(...)`
+        // (`:36439-36459`), overwriting any preset main — the hook must zero
+        // the preset (a 274 main must not survive as slot 0).
+        let mut w = World::new("t".into(), 200, 600);
+        w.world_surface = 50.0;
+        w.rock_layer = 300.0;
+        w.seed = 42;
+        put_chest(&mut w, 100, 100);
+        let mut stock = ChestStock::new(42, false);
+        let mut rng = tr_core::UnifiedRandom::new(42);
+        let rows = stock_chest_at(&mut stock, &w, 100, 100, false, 10, 467, 274, &mut rng);
+        assert!(
+            DESERT_CHEST_SHALLOW.contains(&rows[0].kind)
+                || DESERT_CHEST_DEEP.contains(&rows[0].kind),
+            "a preset main on a 467/10 chest is overwritten by the desert pick ({})",
+            rows[0].kind
+        );
     }
 
     /// `flag2`'s main arm (`:36064-36088`): the ice family's seven-item
@@ -3177,7 +3390,9 @@ mod tests {
         }
         let mut mahog_cloud = false;
         for seed in 1u64..200 {
-            let mut stock = ChestStock::new(seed, false);
+            // F024 c0566/c0562: the remix corrupt retype leaves 467/style-3
+            // with the sky main — drive the remix driver.
+            let mut stock = ChestStock::new(seed, true);
             // a09-CG07-5: feed the loop's seed into the row stream so each
             // iteration rolls a different stream (the shim no longer pins 7).
             let mut rng = tr_core::UnifiedRandom::new(seed as i32);
@@ -3190,64 +3405,50 @@ mod tests {
         assert!(mahog_cloud, "the 467 block's Cloud row fires (:37522)");
     }
 
-    /// `WorldGen.Reset`'s hell-chest shuffle (`:11246-11258`): the five items
-    /// come out as a permutation of the table — the same `while (Count > 0)`
-    /// pick-and-remove, over the port's stream, once per world.
+    /// F024 c0562: the hell arm's main is `GenVars.hellChestItem[GenVars.hellChest]`
+    /// (`:36534`), resolved by the placement core (`buried_chest.rs:396-399`)
+    /// and passed in the event's `main_item`; the hook must use it verbatim
+    /// and never re-shuffle from a fresh `UnifiedRandom(seed)`.
     #[test]
-    fn the_hell_table_shuffles_to_a_permutation() {
-        for seed in 1u64..200 {
-            let mut rng = tr_core::UnifiedRandom::new(seed as i32);
-            let table = shuffle_hell_chest(&mut rng, false);
-            let mut sorted = table.to_vec();
-            sorted.sort_unstable();
-            let mut want = HELL_CHEST.to_vec();
-            want.sort_unstable();
-            assert_eq!(sorted, want, "the shuffle permutes the table ({seed})");
-        }
-        let mut rng = tr_core::UnifiedRandom::new(42);
-        assert_eq!(
-            shuffle_hell_chest(&mut rng, true)
-                .iter()
-                .filter(|&&k| k == 683)
-                .count(),
-            1,
-            "the remix row swaps the 112 for the 683"
-        );
-    }
-
-    /// `flag8`'s main arm (`:36115-36118` + `:36210-36217`): the hell-band
-    /// chests walk the world's shuffled `hellChestItem` table, the counter
-    /// wrapping at its length.
-    #[test]
-    fn the_hell_chests_walk_the_shuffled_table() {
+    fn the_hell_arm_uses_the_core_resolved_main() {
+        // Every hell-table entry survives as slot 0 on a kind-21/style-4
+        // chest (the hell arm's style disjunct, `:36531-36541`).
         let mut w = rig();
-        for x in [40i32, 60, 80, 100, 120, 140] {
-            put_chest(&mut w, x, 199);
+        put_chest(&mut w, 100, 199);
+        for main in HELL_CHEST {
+            let mut stock = ChestStock::new(42, false);
+            let mut rng = tr_core::UnifiedRandom::new(42);
+            let rows = stock_chest_at(&mut stock, &w, 100, 199, false, 4, 21, main, &mut rng);
+            assert_eq!(rows[0].kind, main, "the style-4 hell main rides slot 0");
         }
-        // The driver's `UnifiedRandom(seed)` shuffle is the walk's source —
-        // the same table the hook's counter walks with the wrap.
-        let mut stock = ChestStock::new(42, false);
-        let table = {
-            let mut stream = tr_core::UnifiedRandom::new(42);
-            shuffle_hell_chest(&mut stream, false)
-        };
-        let mut mains = Vec::new();
-        let mut rng = tr_core::UnifiedRandom::new(42);
-        for x in [40i32, 60, 80, 100, 120, 140] {
-            let slots = stock_anchor(&mut stock, &w, x, 199, 0, 21, 0, &mut rng);
-            mains.push(slots[0].kind);
+        // The depth disjunct (`num7 > maxTilesY - 205 && num10 == 0`): the
+        // core resolved the pick (main_item = hell item) and the hook keeps
+        // it; the flag8 extras still roll behind it.
+        let mut w = World::new("t".into(), 200, 600);
+        w.world_surface = 100.0;
+        w.rock_layer = 200.0;
+        w.seed = 42;
+        let hull: &[u16] = &[5010, 4443, 4737, 4551];
+        for main in HELL_CHEST {
+            let mut stock = ChestStock::new(42, false);
+            let mut rng = tr_core::UnifiedRandom::new(42);
+            let rows = stock_chest_at(&mut stock, &w, 100, 500, true, 0, 21, main, &mut rng);
+            assert_eq!(rows[0].kind, main, "the resolved hell main is not re-rolled");
         }
-        assert_eq!(
-            mains,
-            vec![table[0], table[1], table[2], table[3], table[4], table[0]],
-            "the six hell chests walk the table with the wrap: {mains:?}"
+        let extras = (1u64..400).any(|seed| {
+            let mut stock = ChestStock::new(seed, false);
+            let mut rng = tr_core::UnifiedRandom::new(seed as i32);
+            stock_chest_at(&mut stock, &w, 100, 500, true, 0, 21, 220, &mut rng)
+                .iter()
+                .any(|r| hull.contains(&r.kind))
+        });
+        assert!(extras, "the core-resolved hell main still rolls the flag8 extras");
+        // The Reset tables (`:11272-11275`): classic 112, remix 683.
+        assert!(HELL_CHEST.contains(&112), "classic table carries the 112");
+        assert!(
+            HELL_CHEST_REMIX.contains(&683) && is_hell_main(683),
+            "the remix table swaps the 112 for the 683"
         );
-        for kind in &mains {
-            assert!(
-                HELL_CHEST.contains(kind),
-                "every main is a hell-chest item ({kind})"
-            );
-        }
     }
 
     /// The families' mains displace the band's own weapon row on slot 0 —
@@ -3410,6 +3611,73 @@ mod tests {
                 .any(|r| r.kind == 906)
         });
         assert!(!above, "the lava charm never fires above the lava line");
+    }
+
+    /// F024 c0553: on a remix world the deep arm's `flag24` is the
+    /// `worldSurface < num7 < rockLayer` window, not `num7 > lavaLine`
+    /// (`WorldGen.cs:37298-37302`).
+    #[test]
+    fn the_deep_lava_charm_remix_uses_the_surface_rock_window() {
+        use tr_core::worldgen::chest_stock::{context_at, Band, ChestSiteEvent};
+        let mut w = World::new("t".into(), 200, 600);
+        w.world_surface = 100.0;
+        w.rock_layer = 500.0;
+        w.seed = 42;
+        w.lava_line = 500;
+        put_chest(&mut w, 100, 340);
+        let make_ev = |w: &World, lava_line: i32, rock_layer: f64| ChestSiteEvent {
+            x: 100,
+            y: 342,
+            chest_style: 0,
+            chest_tile_type: 21,
+            main_item: 0,
+            not_near_other_chests: false,
+            hell: false,
+            plain_wood: None,
+            ctx: context_at(w, 101, 342),
+            band: Band::Deep,
+            world_surface: w.world_surface,
+            rock_layer,
+            height: w.height,
+            lava_line,
+            silver_is_tungsten: false,
+            ore_tiers: w.ore_tiers,
+        };
+        // Remix: 100 < 342 < 500 → flag24 true even though lava_line (500)
+        // is above 342 (the classic predicate would be false).
+        let remix_hits = (1u64..400)
+            .filter(|&seed| {
+                let mut stock = ChestStock::new(seed, true);
+                let mut rng = tr_core::UnifiedRandom::new(seed as i32);
+                let ev = make_ev(&w, 500, 500.0);
+                stock.stock(&ev, &mut rng).iter().any(|r| r.kind == 906)
+            })
+            .count();
+        assert!(
+            remix_hits > 0,
+            "the remix window opens the lava charm ({remix_hits})"
+        );
+        // Classic: the same event (lava_line 500) never opens the gate.
+        let classic_hits = (1u64..400)
+            .filter(|&seed| {
+                let mut stock = ChestStock::new(seed, false);
+                let mut rng = tr_core::UnifiedRandom::new(seed as i32);
+                let ev = make_ev(&w, 500, 500.0);
+                stock.stock(&ev, &mut rng).iter().any(|r| r.kind == 906)
+            })
+            .count();
+        assert_eq!(classic_hits, 0, "classic flag24 reads the lava line only");
+        // Remix below the rock layer (342 > 300): flag24 false even with a
+        // low lava line.
+        let rock_hits = (1u64..400)
+            .filter(|&seed| {
+                let mut stock = ChestStock::new(seed, true);
+                let mut rng = tr_core::UnifiedRandom::new(seed as i32);
+                let ev = make_ev(&w, 50, 300.0);
+                stock.stock(&ev, &mut rng).iter().any(|r| r.kind == 906)
+            })
+            .count();
+        assert_eq!(rock_hits, 0, "remix below rockLayer closes the window");
     }
 
     /// The deep weapon prefixes ONCE (`:36904-36933`): the old copy rolled
@@ -3785,20 +4053,31 @@ mod tests {
     /// style-17 chest with NO main takes the weapon ELSE branch and rolls
     /// no 4425/4460 draws (`:36505`/`:36805` — the Water Chests callers
     /// always pre-set a main, so the arm always fires on the real sites).
+    /// F024 c0566: `flag5` is the RESOLVED `num9 == 17`; at hell depth the
+    /// mainless style-17 chest is retyped to num9 = 4 by the hell arm
+    /// (`:36531-36541`), so the pair stays off (the `hell` flag is the
+    /// production `floor_y > height - 205` gate).
     #[test]
     fn a_mainless_style_17_chest_rolls_no_flag5_pair() {
-        for (y, mut w) in [(230i32, rig()), (340, deep_rig())] {
+        for (y, mut w, hell) in [
+            (230i32, rig(), false),
+            (340, deep_rig(), false),
+            (340, deep_rig(), true),
+        ] {
             put_chest(&mut w, 100, y);
             let hits = (1u64..150)
                 .filter(|&seed| {
                     let mut stock = ChestStock::new(seed, false);
                     let mut rng = tr_core::UnifiedRandom::new(seed as i32);
-                    stock_chest_at(&mut stock, &w, 100, y, false, 17, 21, 0, &mut rng)
+                    stock_chest_at(&mut stock, &w, 100, y, hell, 17, 21, 0, &mut rng)
                         .iter()
                         .any(|r| matches!(r.kind, 4425 | 4460))
                 })
                 .count();
-            assert_eq!(hits, 0, "a main-0 style-17 chest rolls no pair (y={y})");
+            assert_eq!(
+                hits, 0,
+                "a main-0 style-17 chest rolls no pair (y={y}, hell={hell})"
+            );
         }
     }
 
@@ -3842,6 +4121,39 @@ mod tests {
             })
             .count();
         assert!(main_hits > 0, "the 832-main tree chest rolls the flag6 extras");
+        // F024 c0567: flag6 requires kind 21 AND num9 == 12 (plus wall 244) —
+        // the 832 main alone on a style-0 chest is NOT flag6.
+        let style0_hits = (1u64..150)
+            .filter(|&seed| {
+                let mut stock = ChestStock::new(seed, false);
+                let mut rng = tr_core::UnifiedRandom::new(seed as i32);
+                stock_chest_at(&mut stock, &w, 100, 198, false, 0, 21, 832, &mut rng)
+                    .iter()
+                    .any(|r| family.contains(&r.kind))
+            })
+            .count();
+        assert_eq!(
+            style0_hits, 0,
+            "a style-0 832-main chest inside the wall-244 probe is not flag6"
+        );
+        // F024 c0567: `chestTileType == 21 && num9 == 12` outside wall 244
+        // resets `num9 = 0; num10 = 0; flag = true` (`:36552-36557`) — the
+        // 832 main is discarded (no 832, no flag6 rows) and the surface arm
+        // rolls a weapon instead.
+        let mut w0 = rig();
+        put_chest(&mut w0, 100, 198);
+        let reset_rows = (1u64..150).any(|seed| {
+            let mut stock = ChestStock::new(seed, false);
+            let mut rng = tr_core::UnifiedRandom::new(seed as i32);
+            let rows = stock_chest_at(&mut stock, &w0, 100, 198, false, 12, 21, 832, &mut rng);
+            assert!(
+                !rows.iter().any(|r| r.kind == 832 || family.contains(&r.kind)),
+                "the style-12 non-wall-244 reset discards the main and flag6 ({seed})"
+            );
+            rows.iter()
+                .any(|r| matches!(r.kind, 280 | 281 | 284 | 285 | 953 | 946 | 3068 | 3069 | 3084 | 4341 | 6165))
+        });
+        assert!(reset_rows, "the reset chest takes the surface weapon arm");
     }
 
     // --- W5-chest-order: the RNG-order / flag-placement witnesses ----------
