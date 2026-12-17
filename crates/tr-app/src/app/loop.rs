@@ -91,55 +91,123 @@ fn exclusive_fullscreen_state(has_fullscreen: bool, persisted_fullscreen: bool, 
     has_fullscreen && (persisted_fullscreen || forced)
 }
 
-/// `Main.minScreenW/H` / the `HiDef` cap (`Main.cs:66716-66718`, `:3709-3710`):
-/// the resolution rows and the internal backbuffer clamp to a usable window.
+/// `Main.minScreenW/H` (`Main.cs:768-770`): the floor the `SetDisplayMode`
+/// clamp and the windowed `MinimumSize` keep.
 const MIN_SCREEN_W: i32 = 800;
 const MIN_SCREEN_H: i32 = 600;
-const MAX_SCREEN_W: i32 = 4096;
-const MAX_SCREEN_H: i32 = 4096;
 
-/// `Main.SetDisplayMode`'s width derivation (`Main.cs:66311-66322`,
-/// `:66370-66373`): clamp to `minScreenW`/`maxScreenW`, then mask even
-/// (`width &= ~1`). The C# forces an even backbuffer so the 2× UI grid and
-/// the tile pass never land on a half pixel.
-fn backbuffer_width(width: i32) -> u32 {
-    (width.clamp(MIN_SCREEN_W, MAX_SCREEN_W) as u32) & !1
+/// `Main.MaxWorldViewSize` (`Main.cs:758-762`): the Reach profile's screen
+/// ceiling (`Main.cs:3927-3929`) and the 4K gate's display threshold
+/// (`Main.cs:11118-11121`).
+const MAX_WORLD_VIEW_W: i32 = 1920;
+const MAX_WORLD_VIEW_H: i32 = 1200;
+
+/// `Main.SetGraphicsProfileInternal` (`Main.cs:3915-3932`): the HiDef arm's
+/// `maxScreenW/H = 4096` (`:3921-3923`); the Reach arm sets the ceiling to
+/// `MaxWorldViewSize` (`:3927-3929`).
+const HIDEF_MAX_SCREEN_W: i32 = 4096;
+const HIDEF_MAX_SCREEN_H: i32 = 4096;
+
+/// `Main.Support4K` (`Main.cs:1923`): the static/config default is true
+/// (`Main.cs:4793` reads an optional `Support4K` key the port does not
+/// persist).
+const SUPPORT_4K: bool = true;
+
+/// The port's `_selectedGraphicsProfile` (`Main.cs:1929`): the XNA build
+/// starts on Reach (the static default `maxScreenW/H = 1920x1200`,
+/// `Main.cs:764-766`) and `LoadContent_TryEnteringHiDef` (`:11112-11130`)
+/// upgrades to HiDef only when `Support4K`, the adapter supports HiDef and
+/// the monitor exceeds `MaxWorldViewSize`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum GraphicsProfile {
+    Reach,
+    HiDef,
 }
 
-/// `Main.SetDisplayMode`'s height derivation (`Main.cs:66370-66373`,
-/// `:66716-66718`): the same clamp + even mask as [`backbuffer_width`] — the
-/// C# masks both axes (`height &= 0x7FFFFFFE`) before the min floor.
-fn backbuffer_height(height: i32) -> u32 {
-    (height.clamp(MIN_SCREEN_H, MAX_SCREEN_H) as u32) & !1
+impl GraphicsProfile {
+    /// `Main.maxScreenW/H` after `SetGraphicsProfileInternal`
+    /// (`Main.cs:3919-3931`).
+    fn max_screen(self) -> (i32, i32) {
+        match self {
+            GraphicsProfile::Reach => (MAX_WORLD_VIEW_W, MAX_WORLD_VIEW_H),
+            GraphicsProfile::HiDef => (HIDEF_MAX_SCREEN_W, HIDEF_MAX_SCREEN_H),
+        }
+    }
 }
 
-/// `Main.SetDisplayMode`'s configured-size clamp (`Main.cs:66311-66322`): a
-/// size over the cap is scaled down proportionally — width first, then height
-/// (the second arm re-reads the scaled width) — before the even mask and the
-/// 800×600 floor (`:66370-66373`). The C# `(int)` casts truncate.
-fn clamped_display_size(width: i32, height: i32) -> (u32, u32) {
+/// `Main.LoadContent_TryEnteringHiDef`'s profile pick (`Main.cs:11112-11130`,
+/// the XNA arm `:11122-11125`): `flag = Support4K && adapter.
+/// IsProfileSupported(HiDef)` and the display must exceed
+/// `MaxWorldViewSize` (1920x1200) on at least one axis (`:11118-11121`
+/// clears `flag` only when `Width <= 1920 && Height <= 1200`). Without it
+/// the profile stays Reach and the ceiling stays 1920x1200 (`:764-766`).
+fn selected_graphics_profile(
+    support_4k: bool,
+    adapter_supports_hidef: bool,
+    monitor: (u32, u32),
+) -> GraphicsProfile {
+    let mut flag = support_4k && adapter_supports_hidef;
+    if monitor.0 as i32 <= MAX_WORLD_VIEW_W && monitor.1 as i32 <= MAX_WORLD_VIEW_H {
+        flag = false;
+    }
+    if flag {
+        GraphicsProfile::HiDef
+    } else {
+        GraphicsProfile::Reach
+    }
+}
+
+/// `Main.SetDisplayMode`'s width derivation (`Main.cs:68160-68171`, the
+/// `Math.Min(width, maxScreenW)` arm `:68200-68201`, then the even mask and
+/// the `minScreenW` floor `:68219-68222`). The C# forces an even backbuffer
+/// so the 2x UI grid and the tile pass never land on a half pixel.
+fn backbuffer_width(width: i32, max_screen: (i32, i32)) -> u32 {
+    (width.clamp(MIN_SCREEN_W, max_screen.0) as u32) & !1
+}
+
+/// `Main.SetDisplayMode`'s height derivation (`Main.cs:68160-68171`,
+/// `:68200-68201`, `:68219-68222`): the same clamp + even mask as
+/// [`backbuffer_width`] - the C# masks both axes (`height &= 0x7FFFFFFE`)
+/// before the min floor.
+fn backbuffer_height(height: i32, max_screen: (i32, i32)) -> u32 {
+    (height.clamp(MIN_SCREEN_H, max_screen.1) as u32) & !1
+}
+
+/// `Main.SetDisplayMode`'s configured-size clamp (`Main.cs:68160-68171`): a
+/// size over the profile's `maxScreenW/H` is scaled down proportionally -
+/// width first, then height (the second arm re-reads the scaled width) -
+/// before the even mask and the 800x600 floor (`:68219-68222`). The C#
+/// `(int)` casts truncate.
+fn clamped_display_size(
+    width: i32,
+    height: i32,
+    max_screen: (i32, i32),
+) -> (u32, u32) {
     let mut width = width;
     let mut height = height;
-    if width > MAX_SCREEN_W {
+    if width > max_screen.0 {
         let ratio = height as f32 / width as f32;
-        width = MAX_SCREEN_W;
+        width = max_screen.0;
         height = (ratio * width as f32) as i32;
     }
-    if height > MAX_SCREEN_H {
+    if height > max_screen.1 {
         let ratio = width as f32 / height as f32;
-        height = MAX_SCREEN_H;
+        height = max_screen.1;
         width = (ratio * height as f32) as i32;
     }
-    (backbuffer_width(width), backbuffer_height(height))
+    (
+        backbuffer_width(width, max_screen),
+        backbuffer_height(height, max_screen),
+    )
 }
 
 /// The swapchain extent for the live window: fullscreen renders the chosen
-/// internal resolution (floored at the 800×600 minimum, `Main.cs:68219-68222`)
+/// internal resolution (floored at the 800x600 minimum, `Main.cs:68219-68222`)
 /// and lets presentation stretch it
 /// (`Main.SetDisplayMode`'s `PreferredBackBufferWidth/Height = width/height`,
 /// `Main.cs:66374-66392`); windowed uses the client rect, but the C# still
-/// forces it even and clamps to 800×600..4096 (`Main.cs:66370-66373`, the
-/// form's `MinimumSize` is `:66344-66345`).
+/// forces it even and clamps to 800x600..`maxScreenW/H` (`Main.cs:68160-68171`
+/// / `:68200-68201`, the form's `MinimumSize` is `:66344-66345`).
 ///
 /// `proportional` selects the C# over-cap pre-clamp: the
 /// borderless/maximized/fullscreen arm scales the size down proportionally
@@ -151,10 +219,11 @@ fn surface_size_for(
     internal: (u32, u32),
     client: PhysicalSize<u32>,
     proportional: bool,
+    max_screen: (i32, i32),
 ) -> PhysicalSize<u32> {
     if fullscreen {
         // `Main.cs:68219-68222`: the axes are masked even and floored at
-        // `minScreenW`/`minScreenH` (800×600) on this same arm.
+        // `minScreenW`/`minScreenH` (800x600) on this same arm.
         PhysicalSize::new(
             internal.0.max(MIN_SCREEN_W as u32),
             internal.1.max(MIN_SCREEN_H as u32),
@@ -163,15 +232,16 @@ fn surface_size_for(
         let (width, height) = clamped_display_size(
             client.width.min(i32::MAX as u32) as i32,
             client.height.min(i32::MAX as u32) as i32,
+            max_screen,
         );
         PhysicalSize::new(width, height)
     } else {
         // `width = Math.Min(width, maxScreenW); height = Math.Min(height,
-        // maxScreenH);` (`Main.cs:68200-68201`) — no aspect-preserving rescale
-        // on a plain window; the even mask + 800×600 floor still apply.
+        // maxScreenH);` (`Main.cs:68200-68201`) - no aspect-preserving rescale
+        // on a plain window; the even mask + 800x600 floor still apply.
         PhysicalSize::new(
-            backbuffer_width(client.width.min(i32::MAX as u32) as i32),
-            backbuffer_height(client.height.min(i32::MAX as u32) as i32),
+            backbuffer_width(client.width.min(i32::MAX as u32) as i32, max_screen),
+            backbuffer_height(client.height.min(i32::MAX as u32) as i32, max_screen),
         )
     }
 }
@@ -282,6 +352,44 @@ fn front_movement_key(app: &App, code: KeyCode) -> bool {
         || app.is_bound(Action::Down, code)
         || app.is_bound(Action::Left, code)
         || app.is_bound(Action::Right, code)
+}
+
+/// The number of freshly inserted rows at the head of the chat log.
+///
+/// `ChatMonitor::push_text` inserts every produced line at index 0
+/// (`chat.rs`; `RemadeChatMonitor.AddNewMessage`, `RemadeChatMonitor.cs:40-52`)
+/// and trims the tail to the 500-line cap (`RemadeChatMonitor.cs:13`), so once
+/// the log is full `messages.len()` no longer grows: the new rows are the
+/// head prefix ahead of the pre-send `before` snapshot. The C# host relay
+/// broadcasts what the command execution produced
+/// (`Main.cs:18635-18646`, `ChatHelper.cs:72-79`), independent of the
+/// monitor cache (a13-227).
+fn chat_lines_inserted(
+    before: &[crate::chat::ChatLine],
+    now: &[crate::chat::ChatLine],
+) -> usize {
+    if now.len() > before.len() {
+        // Under the cap every `push_text` grows the log by one, so the new
+        // head rows are `now[..delta]` and the old log sits intact at
+        // `now[delta..]`. A submit that crossed the cap already has the new
+        // rows shuffled with the trimmed tail, so fall through to the
+        // alignment walk unless the whole old log survived verbatim.
+        let delta = now.len() - before.len();
+        if &now[delta..] == before {
+            return delta;
+        }
+    } else if now == before {
+        // No output (e.g. `RPS`/`Emoji` act on the emote system only) — or
+        // an all-identical log; relay nothing.
+        return 0;
+    }
+    // At the cap the log keeps its length: `now[p..]` is the surviving old
+    // prefix `before[..now.len() - p]`, so the smallest matching `p` is the
+    // number of rows inserted at the head.
+    let min_p = now.len().saturating_sub(before.len()).max(1);
+    (min_p..=now.len().min(before.len()))
+        .find(|&p| now[p..] == before[..now.len() - p])
+        .unwrap_or(0)
 }
 
 impl ApplicationHandler for App {
@@ -1801,13 +1909,35 @@ impl App {
         // (`Main.SetResolution`, `Main.cs:66388-66392`), which survives the
         // `App::new` reset a world swap performs — unlike the menu-local
         // `DisplayState` snapshot.
-        // `Main.SetDisplayMode` (`Main.cs:66370-66373`): BOTH axes are masked
+        // a13-151: `Main.LoadContent_TryEnteringHiDef` (`Main.cs:11112-11130`):
+        // `_selectedGraphicsProfile` starts at Reach (`:1929`; static
+        // `maxScreenW/H = 1920x1200`, `:764-766`) and is raised to HiDef
+        // (`maxScreenW/H = 4096x4096`, `:3921-3923`) only when `Support4K`,
+        // the adapter supports HiDef and the monitor exceeds
+        // `MaxWorldViewSize` (`:11117-11125`). The port has no XNA/FNA switch;
+        // a wgpu adapter whose 2D texture limit reaches 4096 stands in for
+        // `IsProfileSupported(HiDef)`.
+        let monitor = window
+            .current_monitor()
+            .map(|m| {
+                let s = m.size();
+                (s.width, s.height)
+            })
+            .unwrap_or((0, 0));
+        let adapter_supports_hidef = self
+            .gpu
+            .as_ref()
+            .is_some_and(|g| g.adapter.limits().max_texture_dimension_2d >= 4096);
+        let max_screen =
+            selected_graphics_profile(SUPPORT_4K, adapter_supports_hidef, monitor).max_screen();
+        // `Main.SetDisplayMode` (`Main.cs:68160-68171`): BOTH axes are masked
         // even (`width &= 0x7FFFFFFE`, `height &= 0x7FFFFFFE`) around the max
-        // clamp, the proportional over-cap pre-clamp (`:66311-66322`) and the
+        // clamp (`maxScreenW/H`), the proportional over-cap pre-clamp and the
         // min floor. L3-17.
         let internal = clamped_display_size(
             self.settings.display_width,
             self.settings.display_height,
+            max_screen,
         );
         let target = surface_size_for(
             exclusive_fullscreen,
@@ -1817,6 +1947,7 @@ impl App {
             // fullscreen/borderless/maximized arm (`Main.cs:68160-68171`);
             // a plain resizable window uses per-axis `Math.Min` (`:68200`).
             window.fullscreen().is_some() || window.is_maximized(),
+            max_screen,
         );
         let Some(gpu) = self.gpu.as_mut() else {
             return;
@@ -1990,11 +2121,20 @@ impl App {
                     // line to the host, which runs the command processor
                     // and relays the result back as `82` text modules.
                     let is_client = self.is_client();
-                    let before = self.chat.messages.len();
                     // `Main.cs:18355`: `ChatManager.DebugCommands.Process`
                     // runs BEFORE the chat command processor — a handled
                     // debug command (`/hh`) skips the send.
                     let debug_handled = self.try_debug_command(&text);
+                    // a13-227: snapshot the newest-first log BEFORE the send
+                    // so the host relay can diff which rows the submit
+                    // produced even when the 500-line cap stops
+                    // `messages.len()` from growing (`chat.rs` `push_text`
+                    // inserts at 0 and pops the tail).
+                    let before_log = if is_client || debug_handled {
+                        Vec::new()
+                    } else {
+                        self.chat.messages.clone()
+                    };
                     if !debug_handled {
                         if is_client {
                             // `CreateOutgoingMessage` parses the prefix on the
@@ -2057,11 +2197,12 @@ impl App {
                         } else {
                             255u8
                         };
+                        let inserted = chat_lines_inserted(&before_log, &self.chat.messages);
                         let produced = self
                             .chat
                             .messages
                             .iter()
-                            .take(self.chat.messages.len().saturating_sub(before))
+                            .take(inserted)
                             // Targeted `/help`/`/players`/`/p` lines stay
                             // local (`ChatHelper.SendChatMessageToClient`).
                             .filter(|l| l.broadcast)
@@ -3649,16 +3790,62 @@ mod tests {
         assert_eq!(app.audio.played_count(), before + 1, "card bodies are silent");
     }
 
-    /// L3-17 — `Main.SetDisplayMode` forces an even backbuffer width AND
-    /// height and the 800×600 floor (`Main.cs:66370-66373`, `:66715-66718`).
+    /// L3-17 / a13-151 — `Main.SetDisplayMode` forces an even backbuffer
+    /// width AND height (`Main.cs:68160-68171`, `:68200-68201`,
+    /// `:68219-68222`) and clamps to the profile's `maxScreenW/H`
+    /// (`Main.cs:3921-3929`): Reach 1920x1200, HiDef 4096x4096.
     #[test]
     fn l3_17_the_backbuffer_width_and_height_are_even_and_clamped() {
-        assert_eq!(backbuffer_width(1601), 1600);
-        assert_eq!(backbuffer_width(799), 800);
-        assert_eq!(backbuffer_width(5000), 4096);
-        assert_eq!(backbuffer_height(901), 900);
-        assert_eq!(backbuffer_height(599), 600);
-        assert_eq!(backbuffer_height(5000), 4096);
+        let reach = GraphicsProfile::Reach.max_screen();
+        let hidef = GraphicsProfile::HiDef.max_screen();
+        assert_eq!(reach, (1920, 1200), "Main.cs:3927-3929 / :764-766");
+        assert_eq!(hidef, (4096, 4096), "Main.cs:3921-3923");
+        assert_eq!(backbuffer_width(1601, reach), 1600);
+        assert_eq!(backbuffer_width(799, reach), 800);
+        assert_eq!(backbuffer_width(5000, reach), 1920);
+        assert_eq!(backbuffer_width(5000, hidef), 4096);
+        assert_eq!(backbuffer_height(901, reach), 900);
+        assert_eq!(backbuffer_height(599, reach), 600);
+        assert_eq!(backbuffer_height(5000, reach), 1200);
+        assert_eq!(backbuffer_height(5000, hidef), 4096);
+    }
+
+    /// a13-151 — `Main.LoadContent_TryEnteringHiDef` (`Main.cs:11112-11130`):
+    /// the profile starts at Reach (`Main.cs:1929`; `maxScreenW/H =
+    /// 1920x1200`, `:764-766`) and is raised to HiDef (4096) only when
+    /// `Support4K`, the adapter supports HiDef and the monitor exceeds
+    /// `MaxWorldViewSize` on at least one axis (`:11117-11121`: the gate is
+    /// cleared only when WIDTH <= 1920 AND HEIGHT <= 1200).
+    #[test]
+    fn a13_151_the_4k_profile_is_gated_by_support4k_adapter_and_monitor() {
+        assert_eq!(
+            selected_graphics_profile(true, true, (1920, 1200)),
+            GraphicsProfile::Reach,
+            "1920x1200 stays Reach"
+        );
+        assert_eq!(
+            selected_graphics_profile(true, true, (1920, 1080)),
+            GraphicsProfile::Reach
+        );
+        assert_eq!(
+            selected_graphics_profile(true, true, (2560, 1440)),
+            GraphicsProfile::HiDef
+        );
+        assert_eq!(
+            selected_graphics_profile(true, true, (2000, 1000)),
+            GraphicsProfile::HiDef,
+            "width alone over 1920 clears the gate"
+        );
+        assert_eq!(
+            selected_graphics_profile(false, true, (3840, 2160)),
+            GraphicsProfile::Reach,
+            "Support4K off keeps Reach"
+        );
+        assert_eq!(
+            selected_graphics_profile(true, false, (3840, 2160)),
+            GraphicsProfile::Reach,
+            "adapter without HiDef keeps Reach"
+        );
     }
 
     /// L3-8/L3-11 source witnesses: the middle-button pan is gone and the F-key
@@ -3684,6 +3871,61 @@ mod tests {
             window_event.find("if self.menu.is_some() {").is_some(),
             "the menu return comes after the diagnostic pass"
         );
+    }
+
+    /// a13-227: the host relay counts the rows a submit produced even after
+    /// the chat log sits at its 500-line cap (`chat.rs` inserts at 0 and
+    /// pops the tail; C# `Main.cs:18635-18646` broadcasts from the command
+    /// execution, independent of the monitor cache).
+    #[test]
+    fn a13_227_chat_lines_inserted_counts_new_rows_at_the_log_cap() {
+        use crate::chat::ChatMonitor;
+        let mut chat = ChatMonitor::default();
+        for i in 0..520 {
+            chat.new_text(format!("line {i}"), crate::chat::COLOR_DEATH);
+        }
+        assert_eq!(chat.messages.len(), 500, "RemadeChatMonitor cap");
+        assert_eq!(chat.messages[0].text, "line 519");
+        let before = chat.messages.clone();
+        chat.new_text("host hello".into(), crate::chat::COLOR_DEATH);
+        assert_eq!(
+            chat_lines_inserted(&before, &chat.messages),
+            1,
+            "one new head row even though the len stayed 500"
+        );
+        assert_eq!(chat.messages[0].text, "host hello");
+        // Two appends in one submit: the two newest rows sit at the head,
+        // in reverse push order.
+        let before = chat.messages.clone();
+        chat.new_text("first".into(), crate::chat::COLOR_DEATH);
+        chat.new_text("second".into(), crate::chat::COLOR_DEATH);
+        assert_eq!(chat_lines_inserted(&before, &chat.messages), 2);
+        assert_eq!(chat.messages[0].text, "second");
+        assert_eq!(chat.messages[1].text, "first");
+        // No output (RPS/Emoji touch the emote system only) -> 0.
+        let before = chat.messages.clone();
+        assert_eq!(chat_lines_inserted(&before, &chat.messages), 0);
+        // Under the cap the plain length delta still counts.
+        let mut small = ChatMonitor::default();
+        let empty: Vec<crate::chat::ChatLine> = Vec::new();
+        small.new_text("one".into(), crate::chat::COLOR_DEATH);
+        small.new_text("two".into(), crate::chat::COLOR_DEATH);
+        assert_eq!(chat_lines_inserted(&empty, &small.messages), 2);
+        // Crossing the cap inside one submit (498 -> 500 after 3 pushes):
+        // the two oldest rows are trimmed, so the raw len delta (2) is short
+        // and the head alignment must return all 3.
+        let mut near = ChatMonitor::default();
+        for i in 0..498 {
+            near.new_text(format!("near {i}"), crate::chat::COLOR_DEATH);
+        }
+        let before = near.messages.clone();
+        near.new_text("a".into(), crate::chat::COLOR_DEATH);
+        near.new_text("b".into(), crate::chat::COLOR_DEATH);
+        near.new_text("c".into(), crate::chat::COLOR_DEATH);
+        assert_eq!(near.messages.len(), 500);
+        assert_eq!(chat_lines_inserted(&before, &near.messages), 3);
+        assert_eq!(near.messages[0].text, "c");
+        assert_eq!(near.messages[2].text, "a");
     }
 
     /// `DoUpdate_HandleChat` (`Main.cs:18355`): an empty `chatText` skips the
@@ -4203,43 +4445,57 @@ mod display_surface_tests {
     /// chosen internal backbuffer; windowed follows the client rect.
     #[test]
     fn fullscreen_uses_the_chosen_internal_resolution() {
+        let hidef = GraphicsProfile::HiDef.max_screen();
+        let reach = GraphicsProfile::Reach.max_screen();
         let mut d = DisplayState::default();
         d.width = 1920;
         d.height = 1080;
         assert_eq!(
-            surface_size_for(true, (d.width, d.height), PhysicalSize::new(2560, 1440), false),
+            surface_size_for(true, (d.width, d.height), PhysicalSize::new(2560, 1440), false, hidef),
             PhysicalSize::new(1920, 1080)
         );
         assert_eq!(
-            surface_size_for(false, (d.width, d.height), PhysicalSize::new(1600, 900), false),
+            surface_size_for(false, (d.width, d.height), PhysicalSize::new(1600, 900), false, hidef),
             PhysicalSize::new(1600, 900)
         );
         // Windowed also clamps to 800x600..4096, scales an over-cap size down
         // PROPORTIONALLY only on the borderless/maximized arm
         // (`Main.cs:68160-68171`); a plain window hard-clamps each axis
         // (`Math.Min`, `Main.cs:68200-68201`). Both mask the axes even
-        // (`:66370-66373`).
+        // (`:68219-68222`).
         assert_eq!(
-            surface_size_for(false, (d.width, d.height), PhysicalSize::new(801, 601), false),
+            surface_size_for(false, (d.width, d.height), PhysicalSize::new(801, 601), false, hidef),
             PhysicalSize::new(800, 600)
         );
         // 5000x3000 on a plain window: per-axis `Math.Min` -> 4096x3000
         // (both already even); the borderless/maximized arm instead keeps the
         // aspect: height = 3000 / 5000 * 4096 = 2457, masked to 2456.
         assert_eq!(
-            surface_size_for(false, (d.width, d.height), PhysicalSize::new(5000, 3000), false),
+            surface_size_for(false, (d.width, d.height), PhysicalSize::new(5000, 3000), false, hidef),
             PhysicalSize::new(4096, 3000)
         );
         assert_eq!(
-            surface_size_for(false, (d.width, d.height), PhysicalSize::new(5000, 3000), true),
+            surface_size_for(false, (d.width, d.height), PhysicalSize::new(5000, 3000), true, hidef),
             PhysicalSize::new(4096, 2456)
+        );
+        // a13-151: the Reach profile caps at `MaxWorldViewSize` 1920x1200
+        // (`Main.cs:3927-3929`, `:764-766`). Plain window: per-axis
+        // `Math.Min` -> 1920x1200; proportional arm: width 5000 -> 1920,
+        // height = 3000 / 5000 * 1920 = 1152 (even, under 1200).
+        assert_eq!(
+            surface_size_for(false, (d.width, d.height), PhysicalSize::new(5000, 3000), false, reach),
+            PhysicalSize::new(1920, 1200)
+        );
+        assert_eq!(
+            surface_size_for(false, (d.width, d.height), PhysicalSize::new(5000, 3000), true, reach),
+            PhysicalSize::new(1920, 1152)
         );
         // A zero pending size is floored to 800x600, like the C# locals
         // (`Main.cs:68219-68222`).
         d.width = 0;
         d.height = 0;
         assert_eq!(
-            surface_size_for(true, (d.width, d.height), PhysicalSize::new(800, 600), false),
+            surface_size_for(true, (d.width, d.height), PhysicalSize::new(800, 600), false, reach),
             PhysicalSize::new(800, 600)
         );
     }
