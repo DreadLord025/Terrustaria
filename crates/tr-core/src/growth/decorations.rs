@@ -35,14 +35,18 @@ fn nactive(t: &crate::tile::Tile) -> bool {
 }
 
 /// `WorldGen.TileFrame(i, j, resetFrame: true)` on ONE cell — `GrowWeb`'s
-/// framing tail (`WorldGen.cs:74933`). Unlike `SquareTileFrame` this frames the
+/// framing tail (`WorldGen.cs:74940`) and the `PlaceTile`/`SquareTileFrame`
+/// centre (`:60858` -> `:81700`). Unlike `SquareTileFrame` this frames the
 /// centre cell only and never runs `Framing.WallFrame`; the body is the
 /// `reframe_area_inner` active/non-important path for a single centre: the
 /// five-tile edge guard (`:81330`), the inactive clear (`:81338-81343`), the
 /// `tileFrameImportant` early return and the variant roll + `frameX/frameY`
-/// write. The port drops `TileFrame`'s `Liquid.AddWater` wake (no liquid
-/// engine here — the same standing visual skip as the edit path).
-fn tile_frame_single(world: &mut World, x: i32, y: i32) {
+/// write. The reset roll is `genRand.Next(0, 3)` (`:81705-81709`) drawn from
+/// the CALLER's `genRand` stream (`rng`) — not `world.frame_rng` — because the
+/// C# `GrowWeb` and the `TileFrame` it calls share the one `WorldGen.genRand`.
+/// The port drops `TileFrame`'s `Liquid.AddWater` wake (no liquid engine here —
+/// the same standing visual skip as the edit path).
+fn tile_frame_single(world: &mut World, x: i32, y: i32, rng: &mut UnifiedRandom) {
     if x <= 5 || y <= 5 || x >= world.width - 5 || y >= world.height - 5 {
         return;
     }
@@ -60,7 +64,7 @@ fn tile_frame_single(world: &mut World, x: i32, y: i32) {
     if world.frame_important.get(t.kind as usize).copied().unwrap_or(false) {
         return;
     }
-    let variant = world.frame_rng.next_range(0, 3) as usize;
+    let variant = rng.next_range(0, 3) as usize;
     let idx = world.index(x, y);
     world.set_frame_number(idx, variant as u8);
     if let Some((fx, fy)) = crate::framing::frame_of_variant(world, x, y, variant) {
@@ -367,8 +371,16 @@ pub fn grow_cat_tail(world: &mut World, x: i32, j: i32, rng: &mut UnifiedRandom)
 /// `PlaceTile` call site (`:60246`): the guarded underwater-plant write — the
 /// `CanUnderwaterPlantGrowHere` gate, the floor's slope/half-brick clear, the
 /// floor's paint/coating copy (`Tile.BlockColorAndCoating` → `UseBlockColors`),
-/// the active/frame-0 write and `SquareTileFrame(x, y)` (tiles only).
-fn place_underwater_plant_runtime(world: &mut World, kind: u16, x: i32, y: i32) {
+/// the active/frame-0 write and the `SquareTileFrame(x, y)` tail (tiles only),
+/// whose frame-important dispatch (`TileFrameImportant` case 549,
+/// `:86483-86485`) re-rolls the 549 `frameX` columns on the caller's `rng`.
+fn place_underwater_plant_runtime(
+    world: &mut World,
+    kind: u16,
+    x: i32,
+    y: i32,
+    rng: &mut UnifiedRandom,
+) {
     if !crate::vine_checks::can_underwater_plant_grow_here(world, kind, x, y, false) {
         return;
     }
@@ -395,6 +407,30 @@ fn place_underwater_plant_runtime(world: &mut World, kind: u16, x: i32, y: i32) 
     }
     world.set_invisible_block(x, y, echo);
     crate::framing::reframe_tiles_area(world, x, y, 1, true);
+    // `SquareTileFrame(x, y)` (`WorldGen.cs:81694-81705`) walks the 3x3 in
+    // column-major order and each 549 hits the frame-important dispatch
+    // (`TileFrameImportant` case 549, `:86483-86485`) -> `CheckUnderwaterPlant`
+    // (`:59170-59219`): the new centre cell first (`Next(7,13)*18` when stacked)
+    // and the existing stalk below it (`Next(1,8)*18` when a 549 stands above),
+    // all on the caller's `genRand` (`rng`). `reframe_tiles_area` is cosmetic
+    // and skips frame-important tiles, so the dispatch runs here.
+    const SQUARE_FRAME_ORDER: [(i32, i32); 9] = [
+        (-1, -1),
+        (-1, 0),
+        (-1, 1),
+        (0, -1),
+        (0, 0),
+        (0, 1),
+        (1, -1),
+        (1, 0),
+        (1, 1),
+    ];
+    for (dx, dy) in SQUARE_FRAME_ORDER {
+        let (cx, cy) = (x + dx, y + dy);
+        if cell(world, cx, cy).is_some_and(|t| t.active() && t.kind == 549) {
+            crate::vine_checks::check_underwater_plant(world, 549, cx, cy, rng);
+        }
+    }
 }
 
 /// `WorldGen.GrowCheckSeaweed` (`WorldGen.cs:59512-59570`): the seaweed (549)
@@ -452,7 +488,7 @@ pub fn grow_check_seaweed(world: &mut World, x: i32, y: i32, rng: &mut UnifiedRa
         // (`:60246`) → `PlaceUnderwaterPlant`, NOT a bare field poke: the
         // gate + the `Clear(Tile|TilePaint|Slope)` of the seat the prior
         // version skipped (leaving stale frames/paint/slope on the empty cell).
-        place_underwater_plant_runtime(world, 549, x, y - 1);
+        place_underwater_plant_runtime(world, 549, x, y - 1, rng);
     }
 }
 
@@ -489,8 +525,14 @@ pub(super) fn grow_web(world: &mut World, i: i32, j: i32, rng: &mut UnifiedRando
             t.kind = 51;
             t.flags |= FLAG_ACTIVE;
         }
-        // `TileFrame(i, j, resetFrame: true)` (`:74933`) — one cell, tiles only.
-        tile_frame_single(world, i, j);
+        // `PlaceTile(i, j, 51, mute: true)` (`:74939`) ends with a bare
+        // `SquareTileFrame(i, j)` (`:60858`): its centre cell runs
+        // `TileFrame(i, j, resetFrame: true)` (`:81700`), drawing the FIRST
+        // `genRand.Next(0, 3)` reset roll (`:81705-81709`). The `GrowWeb`
+        // tail then calls `TileFrame(i, j, resetFrame: true)` again
+        // (`:74940`), consuming a SECOND roll on the same `genRand` stream.
+        tile_frame_single(world, i, j, rng);
+        tile_frame_single(world, i, j, rng);
     }
 }
 
@@ -1508,5 +1550,97 @@ mod tests {
         let pristine = rng.clone();
         grow_check_seaweed(&mut w, 100, 100, &mut rng);
         assert_eq!(rng, pristine, "the blocked short-circuit does not draw Next(1)");
+    }
+
+    /// c3045 — `GrowWeb` (`WorldGen.cs:74909-74946`): the `PlaceTile(51)`
+    /// `SquareTileFrame` centre (`:60858` -> `:81700`, `:81705-81709` roll #1)
+    /// and the `GrowWeb` tail `TileFrame(i, j, resetFrame: true)` (`:74940`,
+    /// roll #2) draw BOTH variant rolls from the caller's `genRand` stream
+    /// (`rng`), not `world.frame_rng`; the stored variant is the second roll.
+    #[test]
+    fn c3045_grow_web_draws_both_reset_rolls_from_the_caller_stream() {
+        let mut placed = false;
+        for seed in 1..64u64 {
+            let mut w = world();
+            w.frame_important = vec![false; crate::tiledata::TILE_COUNT];
+            w.frame_rng = UnifiedRandom::new(999);
+            let frame_before = w.frame_rng.clone();
+            for x in 98..=102 {
+                put(&mut w, x, 208, 1, 0); // the solid floor inside Next(2, 4)
+            }
+            for x in 98..=102 {
+                set_wall(&mut w, x, 205, 62);
+            }
+            let mut rng = UnifiedRandom::new(seed as i32);
+            let mut expect = UnifiedRandom::new(seed as i32);
+            if expect.next_max(10) != 0 {
+                continue;
+            }
+            let _ = expect.next_range(2, 4);
+            let _roll1 = expect.next_range(0, 3);
+            let roll2 = expect.next_range(0, 3);
+            grow_web(&mut w, 100, 205, &mut rng);
+            if !w.tile(100, 205).is_some_and(|t| t.active() && t.kind == 51) {
+                continue;
+            }
+            placed = true;
+            // Both rolls were drawn from `rng`: the stream matches the replay.
+            assert_eq!(rng, expect, "Next(10), Next(2,4), Next(0,3), Next(0,3)");
+            assert_eq!(
+                w.frame_number(w.index(100, 205)),
+                roll2 as u8,
+                "the stored variant is the SECOND reset roll"
+            );
+            assert_eq!(w.frame_rng, frame_before, "world.frame_rng is untouched");
+            break;
+        }
+        assert!(placed, "some seed places the web");
+    }
+
+    /// c3047 — `PlaceUnderwaterPlant`'s `SquareTileFrame(x, y)` tail
+    /// (`WorldGen.cs:59129`) dispatches the frame-important 549 cells
+    /// (`TileFrameImportant` case 549, `:86483-86485`) to `CheckUnderwaterPlant`
+    /// (`:59170-59219`): the freshly placed cell stacked on the stalk gets
+    /// `Next(7,13)*18` (`:59200-59209`) and the stalk below `Next(1,8)*18`
+    /// (`:59189-59199`) — not the 0/0 the cosmetic-only skip leaves.
+    #[test]
+    fn c3047_place_underwater_plant_reframes_the_seaweed_tip_and_below() {
+        let mut placed = false;
+        for seed in 1..256u64 {
+            let mut w = world();
+            w.frame_important = vec![false; crate::tiledata::TILE_COUNT];
+            w.frame_important[549] = true;
+            put(&mut w, 100, 210, 53, 0); // sand floor
+            put(&mut w, 100, 209, 549, 0); // the stalk below (frameX 0)
+            for y in 200..=209 {
+                let i = w.index(100, y);
+                w.tiles[i].liquid = 255;
+            }
+            let mut rng = UnifiedRandom::new(seed as i32);
+            grow_check_seaweed(&mut w, 100, 209, &mut rng);
+            let Some(tip) = w
+                .tile(100, 208)
+                .filter(|t| t.active() && t.kind == 549)
+                .copied()
+            else {
+                continue;
+            };
+            let below = *w.tile(100, 209).unwrap();
+            assert!(
+                (7..=12).contains(&(tip.frame_x / 18)),
+                "the tip column is Next(7,13): frameX {}",
+                tip.frame_x
+            );
+            assert_eq!(tip.frame_y, 0);
+            assert!(
+                (1..=7).contains(&(below.frame_x / 18)),
+                "the stalk below is Next(1,8): frameX {}",
+                below.frame_x
+            );
+            assert_eq!(below.frame_y, 0);
+            placed = true;
+            break;
+        }
+        assert!(placed, "some seed places the seaweed");
     }
 }
