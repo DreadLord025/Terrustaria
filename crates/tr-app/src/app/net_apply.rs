@@ -235,7 +235,7 @@ fn plain_default_arm(kind: u16, style: i32) -> bool {
         && !td::SET_IS_A_DRIP_TILE.has(kind)
         && !matches!(
             kind,
-            3 | 20 | 24 | 27 | 32 | 51 | 69 | 72 | 201 | 352 | 529 | 624 | 700 | 637 | 656 | 701 | 697
+            3 | 20 | 24 | 27 | 32 | 51 | 69 | 72 | 110 | 201 | 352 | 529 | 624 | 700 | 637 | 656 | 701 | 697
         )
 }
 
@@ -246,19 +246,61 @@ fn plain_default_arm(kind: u16, style: i32) -> bool {
 /// only the plain single-tile kinds that it refused fall back to the gate-free
 /// [`edit::place_tile_forced`] write (the falling-tile settle's seam,
 /// `projectile_ai_falling.rs:647`). The extra legacy gates (moss/convert/drip/81/
-/// liquid) are not bypassed by C#'s `forced` either, so those kinds keep the
-/// normal route (`place_tile_forced` would over-bypass them).
-fn place_tile_net(app: &mut App, x: i32, y: i32, kind: u16, style: i32, forced: bool) {
+/// liquid/flower 3-24-110-201-637) are not bypassed by C#'s `forced` either, so
+/// those kinds keep the normal route (`place_tile_forced` would over-bypass them).
+///
+/// On success the `WorldGen.PlaceTile` tail (`WorldGen.cs:60852-60888`) runs:
+/// the placement sound (`!mute`, case 0 = `Next(3)` + `Next(-10,11)` on the
+/// bare global stream) and, for the ore pair 22/140, the three type-14 dust
+/// puffs (`Dust.NewDust` refuses on `netMode == 2`, `Dust.cs:94-97`, so
+/// `spawn_dust` is the client-arm flag).
+fn place_tile_net(
+    app: &mut App,
+    x: i32,
+    y: i32,
+    kind: u16,
+    style: i32,
+    forced: bool,
+    spawn_dust: bool,
+) {
     // The reader passes `plr: -1` (`MessageBuffer.cs:1225`), so the object
     // route's `direction` is `PlaceObject`'s default -1, not a facing
     // (`WorldGen.cs:51954`); the port's `place_item_tile` forwards it to
     // `TileObject.CanPlace` only (`edit/place.rs`), whose alternate exclusion
     // keys on it (a14-g19-3).
-    if edit::place_item_tile(&mut app.world, x, y, kind, style, -1) {
+    let placed = if edit::place_item_tile(&mut app.world, x, y, kind, style, -1) {
+        true
+    } else {
+        forced && plain_default_arm(kind, style)
+            && edit::place_tile_forced(&mut app.world, x, y, kind)
+    };
+    if !placed {
         return;
     }
-    if forced && plain_default_arm(kind, style) {
-        let _ = edit::place_tile_forced(&mut app.world, x, y, kind);
+    // `WorldGen.cs:60860-60879` — the `!mute` placement sound switch
+    // (`MessageBuffer.cs:1225` passes `mute: false`). The `17` handler runs
+    // outside every `SwapRandom` (`Main.cs:16895`), so the case-0 draws ride
+    // the bare global stream.
+    app.audio.play_place_sound(
+        edit::place_tile_sound(kind),
+        x as f32 * TILE_PX,
+        y as f32 * TILE_PX,
+        app.rngs.global(),
+    );
+    if spawn_dust {
+        // `WorldGen.cs:60880-60886` — the ore 22/140 dust, after the sound.
+        let ctx = app.spawn_ctx();
+        let rng = app.rngs.global();
+        crate::world_dust_wall::place_tile_torch_dust(
+            rng,
+            &mut app.dust,
+            &ctx,
+            &app.world,
+            x,
+            y,
+            kind,
+            false,
+        );
     }
 }
 
@@ -390,12 +432,12 @@ pub(crate) fn host_tile_edit(app: &mut App, server: &net::Server, id: u32, e: ne
             }
             let kind = e.value as u16;
             if forced {
-                place_tile_net(app, x, y, kind, e.style as i32, true);
+                place_tile_net(app, x, y, kind, e.style as i32, true, false);
             } else if place_tile_gate_open(app, x, y, kind) {
                 // `PlaceTile(forced: false)` still runs the full acceptance
                 // gate (an active cell / entity overlap blocks unless the new
                 // kind is non-solid or the convert-on-place family applies).
-                place_tile_net(app, x, y, kind, e.style as i32, false);
+                place_tile_net(app, x, y, kind, e.style as i32, false, false);
             }
             app.world_key = None;
         }
@@ -657,7 +699,7 @@ pub(crate) fn client_tile_edit(app: &mut App, e: net::TileEdit) {
             // (`WorldGen.cs:62489-62492`), so `forced` stays true and the
             // client force-places (`:59970` bypasses the occupancy gate).
             let kind = e.value as u16;
-            place_tile_net(app, x, y, kind, e.style as i32, true);
+            place_tile_net(app, x, y, kind, e.style as i32, true, true);
             app.world_key = None;
         }
         2 => {
@@ -1526,4 +1568,74 @@ fn replace_tile_apply(
     }
     app.world_key = None;
     true
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::app::flow::front_flow_tests::flow_app;
+
+    /// a18-001 — the flower family `3/24/110/201/637` rides the C#
+    /// `IsFitToPlaceFlowerIn` arm (`WorldGen.cs:60104-60178`); `forced` does
+    /// not bypass it, so 110 must not fall through to `place_tile_forced`.
+    #[test]
+    fn a_forced_flower_110_refusal_leaves_the_cell_untouched() {
+        for kind in [3, 24, 110, 201, 637] {
+            assert!(
+                !plain_default_arm(kind, 0),
+                "the flower arm owns {kind} (WorldGen.cs:60104)"
+            );
+        }
+        assert!(plain_default_arm(1, 0), "plain dirt keeps the default arm");
+        let mut app = flow_app(None, vec![], vec![]);
+        place_tile_net(&mut app, 4, 3, 110, 0, true, false);
+        let t = app.world.tile(4, 3).copied().expect("in bounds");
+        assert!(!t.active(), "bad soil: the C# flower arm writes nothing");
+        assert_ne!(t.kind, 110);
+    }
+
+    /// a18-016 — a successful `17` kind-1 placement runs the
+    /// `WorldGen.PlaceTile` tail (`WorldGen.cs:60852-60888`): the case-0
+    /// placement sound (two global-stream draws) and, for 22/140 on the client
+    /// arm, three type-14 dust puffs.
+    #[test]
+    fn the_place_tail_plays_the_cue_and_dusts_ore_on_the_client() {
+        let mut app = flow_app(None, vec![], vec![]);
+        let before_rng = app.rngs.global().peek();
+        let before_played = app.audio.played_count();
+        place_tile_net(&mut app, 4, 3, 53, 0, false, false);
+        assert!(app.world.tile(4, 3).is_some_and(|t| t.active()));
+        assert_eq!(app.audio.played_count(), before_played + 1, "the sound tail");
+        assert_ne!(
+            app.rngs.global().peek(),
+            before_rng,
+            "the Dig Next(3)+Next(-10,11) draws ran"
+        );
+        // Ore 22 on the client arm: three type-14 puffs after the sound.
+        let mut client = flow_app(None, vec![], vec![]);
+        let before_dust = client.dust.slots().iter().filter(|d| d.active).count();
+        place_tile_net(&mut client, 4, 3, 22, 0, false, true);
+        let after_dust = client.dust.slots().iter().filter(|d| d.active).count();
+        assert_eq!(after_dust - before_dust, 3, "three Dust.NewDust puffs");
+        assert_eq!(
+            client
+                .dust
+                .slots()
+                .iter()
+                .filter(|d| d.active && d.dust_type == 14)
+                .count(),
+            3
+        );
+        // Host arm (netMode 2): Dust.NewDust refuses, the sound still plays.
+        let mut host = flow_app(None, vec![], vec![]);
+        let before_host_dust = host.dust.slots().iter().filter(|d| d.active).count();
+        let before_host_played = host.audio.played_count();
+        place_tile_net(&mut host, 4, 3, 22, 0, false, false);
+        assert_eq!(
+            host.dust.slots().iter().filter(|d| d.active).count(),
+            before_host_dust,
+            "Dust.cs:94-97 refuses on netMode 2"
+        );
+        assert_eq!(host.audio.played_count(), before_host_played + 1);
+    }
 }
