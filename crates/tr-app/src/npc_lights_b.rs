@@ -47,7 +47,7 @@
 //! | 74 | `:91496` | Frostfire 324 | [`buff_vfx_lights`] |
 //! | 75 | `:91512` | Cursed Inferno 39 | [`buff_vfx_lights`] |
 //! | 76 | `:92382` | Truffle 160 cast light | [`cast_flicker_light`] (sim-side draw) |
-//! | 77 | `:92395` | mushroom towns 254-261/634/635 | [`cast_flicker_light`] (254-260 unported; 261 rides `fungi_spore_light`) |
+//! | 77 | `:92395` | mushroom towns 254-261/634/635 | [`cast_flicker_light`] (254-260 supported; caller gate in `npc.rs` pending; 261 rides `fungi_spore_light`) |
 //! | 78 | `:92404` | Cyborg 209 cast light | [`cast_flicker_light`] |
 //! | 79 | `:92407` | Cyborg 209 rocket pose | [`cast_lights`] |
 //! | 80 | `:92412` | UndeadMiner 44 helmet lamp | [`cast_lights`] |
@@ -66,7 +66,9 @@
 //! (160/254-261+634/635/209) draw `Main.rand.Next(28, 42)` UNCONDITIONALLY
 //! every tick; [`cast_flicker_light`] consumes it at the C#'s
 //! `UpdateNPC_CastLights` position (called from `Npc::update_style_axis`'s
-//! head for the ported 160/209/634/635 kinds — the 261 FungiSpore keeps its
+//! head for the ported 160/209/634/635 kinds, and it now accepts the
+//! 254-260 mushroom kinds too — the `npc.rs` caller gate must include
+//! them; the 261 FungiSpore keeps its
 //! `npc_ai_style50::fungi_spore_light` call in `ai_050_spore_family`). The
 //! gold-critter sparkle (`:92345-92368`) has no `AddLight`.
 //!
@@ -731,7 +733,9 @@ pub(crate) fn buff_vfx_lights(n: &Npc) -> Vec<Light> {
 /// (the method's only netOffset wrap is the gold-critter block's,
 /// `:92347`/`:92367`). The 160/254-261/634/635/209 flicker arms draw
 /// `Main.rand.Next(28, 42)` every tick — [`cast_flicker_light`] consumes it
-/// at the tick head for 160/209/634/635 (261 rides `fungi_spore_light`).
+/// at the tick head for 160/209/634/635 and the 254-260 mushroom kinds
+/// (261 rides `fungi_spore_light`; the `npc.rs` caller gate is the wiring
+/// remainder for 254-260).
 pub(crate) fn cast_lights(n: &Npc) -> Vec<Light> {
     let mut out = Vec::new();
     let t = cs_type(n);
@@ -760,7 +764,7 @@ pub(crate) fn cast_lights(n: &Npc) -> Vec<Light> {
 ///   `townNpcVariationIndex == 1` red/blue swap;
 /// * the `(type >= 254 && type <= 261) || type == 634 || type == 635` band
 ///   (`:93655-93670`) — the same triple, `0.65` for 634 else `0.35`
-///   (254-260 have no ported kind; 261 keeps
+///   (this helper covers 254-260; 261 keeps
 ///   `npc_ai_style50::fungi_spore_light`);
 /// * Cyborg 209 (`:93672-93683`) — `(0.1, 0.3+n/2, 0.4+n/2) * 0.35`.
 /// `n = Next(28, 42) * 0.005f + (270 - mouseTextColor) / 500f`; the anchor is
@@ -778,9 +782,9 @@ pub(crate) fn cast_flicker_light(
     rng: &mut tr_core::UnifiedRandom,
 ) -> Option<Light> {
     let scale = match t {
-        160 | 209 | 635 => 0.35,
+        160 | 209 | 635 | 254..=260 => 0.35,
         634 => 0.65,
-        _ => return None, // 254-260: no ported kind (261 is sim-side)
+        _ => return None, // 261 keeps npc_ai_style50::fungi_spore_light
     };
     let num = rng.next_range(28, 42) as f32 * 0.005
         + (270 - mouse_text_color as i32) as f32 / 500.0;
@@ -1139,5 +1143,35 @@ mod tests {
         assert_eq!(ls.len(), 10);
         assert_eq!(ls[0], (10, 11, [1.0, 0.3, 0.1]), "buff first");
         assert_eq!(ls[1], (10, 10, [0.3, 0.0, 0.2]), "trail after");
+    }
+
+    /// F191 c1206 — 1.4.6.2 `NPC.cs:93655-93670`: the mushroom band
+    /// 254-260 (like 634/635) draws one `Next(28, 42)` and adds
+    /// `(0.1, 0.3+n/2, 0.6+n)` at scale 0.35 (634: 0.65). 261 is the
+    /// separate `fungi_spore_light` path and is not consumed here.
+    #[test]
+    fn cast_flicker_light_covers_the_254_to_260_mushroom_band() {
+        for t in 254..=260 {
+            let mut rng = tr_core::UnifiedRandom::new(431);
+            let mut twin = tr_core::UnifiedRandom::new(431);
+            let num = twin.next_range(28, 42) as f32 * 0.005 + (270 - 255) as f32 / 500.0;
+            let l = cast_flicker_light(t, 160.0, 160.0, (24.0, 24.0), 0, 255, &mut rng)
+                .unwrap_or_else(|| panic!("type {t} must add the flicker light"));
+            assert_eq!((l.0, l.1), (10, 10), "type {t} anchor");
+            let want = [
+                0.1f32 * 0.35,
+                (0.3f32 + num / 2.0) * 0.35,
+                (0.6f32 + num) * 0.35,
+            ];
+            assert_eq!(l.2, want, "type {t} colour");
+            assert_eq!(rng.peek(), twin.peek(), "type {t}: exactly one Next(28,42)");
+        }
+        // 261 is not consumed here (it keeps fungi_spore_light), and a
+        // refusal draws nothing.
+        let mut rng = tr_core::UnifiedRandom::new(431);
+        assert!(
+            cast_flicker_light(261, 160.0, 160.0, (24.0, 24.0), 0, 255, &mut rng).is_none()
+        );
+        assert_eq!(rng.peek(), tr_core::UnifiedRandom::new(431).peek());
     }
 }
