@@ -1,7 +1,14 @@
-//! `Terraria.PopupText` (`PopupText.cs:10-991`) — the floating item-name
-//! popups, ported for the reforge reveal (W4-g57): the two contexts
+//! `Terraria.PopupText` (`PopupText.cs:10-998`) — the floating item-name
+//! popups. Ported: the reforge reveal (W4-g57): the two contexts
 //! `ItemReforge` / `ItemReforge_Best` that `Main.ReforgeItemInReforgeSlot`
-//! spawns (`Main.cs:41906`).
+//! spawns (`Main.cs:41906`); plus (c1486) the item-pickup contexts
+//! `RegularItemPickup` / `ItemPickupToVoidContainer` through
+//! [`spawn_item_pickup`] — the full `NewText` (`PopupText.cs:194-393`) with
+//! the stack-merge loop, the coin text (`ValueToName`, `:543-649`) and
+//! `PrepareEffects` (`:395-412`). The remaining contexts (`SonarAlert`,
+//! `ItemCraft`, `Advanced`) are enum variants only: their spawn sites
+//! (`NewText(AdvancedPopupRequest)` `:118`, the npc overload `:149`) and the
+//! fancy effect styles are not ported yet.
 //!
 //! Scope: the reforge contexts carry `effectStyle == None`
 //! (`PrepareEffects`, `PopupText.cs:395-412` — the fancy styles are
@@ -12,9 +19,9 @@
 //! presentation tail owns the reforge's draws — this module adds none).
 //!
 //! The pool is the C#'s fixed 20 (`maxItemText`, `PopupText.cs:12`); the
-//! update is `Update` (`:644-741`) driven by `UpdateItemText` (`:752-764`)
+//! update is `Update` (`:651-749`) driven by `UpdateItemText` (`:760-772`)
 //! beside `CombatText.UpdateCombatText` (`Main.cs:18077-18078`), and the
-//! draw is `DrawItemTextPopups`' non-effect path (`:775-983`) right after
+//! draw is `DrawItemTextPopups`' non-effect path (`:783-996`) right after
 //! the combat-text pass (`Main.cs:62397-62402`).
 
 use glam::Vec2;
@@ -31,28 +38,38 @@ pub const ACTIVE_TIME: i32 = 60;
 pub const LIFE_TICKS: i32 = 60;
 /// `popupText2.velocity.Y = -7f` (`PopupText.cs:325`).
 pub const SPAWN_VY: f32 = -7.0;
+/// `AddToCoinValue`'s upper clamp (`PopupText.cs:505`).
+pub const MAX_COIN_VALUE: i64 = 9_999_999_999;
 
-/// The two reforge contexts (`PopupTextContext.ItemReforge` /
-/// `ItemReforge_Best`, selected at `Main.cs:41906`). The other contexts
-/// spawn from unported sites; the pool only ever holds these two.
+/// `PopupTextContext` (`PopupTextContext.cs:3-12`): all seven contexts in the
+/// C# declaration order. Spawned in the port: `ItemReforge` /
+/// `ItemReforgeBest` ([`spawn_reforge`]) and `RegularItemPickup` /
+/// `ItemPickupToVoidContainer` ([`spawn_item_pickup`]). `SonarAlert`,
+/// `ItemCraft` and `Advanced` exist so the enum mirrors the C#; their spawn
+/// paths (`NewText(AdvancedPopupRequest)` / the npc overload) are unported.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Context {
     #[default]
-    ItemReforge,
-    ItemReforgeBest,
+    RegularItemPickup, // `:5`
+    ItemPickupToVoidContainer, // `:6`
+    SonarAlert,        // `:7`
+    ItemReforge,       // `:8`
+    ItemCraft,         // `:9`
+    Advanced,          // `:10`
+    ItemReforgeBest,   // `:11` (C# `ItemReforge_Best`)
 }
 
-/// `PopupText` (`PopupText.cs:16-72`), reduced to the fields the reforge
-/// contexts read (no coin/sonar/npc/advanced/effect state — those spawn
-/// paths are unported). Field defaults mirror the C# initializers
-/// (`alphaDir = 1` `:22`, `scale = 1f` `:30`).
+/// `PopupText` (`PopupText.cs:16-72`), reduced to the fields the ported
+/// spawn contexts read (the `SonarAlert`/`Advanced` npc state and the
+/// `ItemCraft` effect arrays are unported). Field defaults mirror the C#
+/// initializers (`alphaDir = 1` `:22`, `scale = 1f` `:30`).
 #[derive(Clone, Debug, PartialEq)]
 pub struct PopupText {
     pub position: [f32; 2],
     pub velocity: [f32; 2],
     pub alpha: f32,
     pub alpha_dir: i32,
-    /// `name` = `Item.AffixName()` (`PopupText.cs:323`).
+    /// `name` = `Item.AffixName()` (`PopupText.cs:323`), or the coin text.
     pub name: String,
     /// `displayText` = name + " (stack)" when stack > 1
     /// (`PrepareDisplayText`, `:414-425`).
@@ -64,9 +81,19 @@ pub struct PopupText {
     pub active: bool,
     pub life_time: i32,
     pub frames_since_spawn: i32,
-    /// `NoStack` (`:46`) — the reforge spawn passes `noStack: true`
-    /// (`Main.cs:41906`), so the merge loop (`:209-308`) always skips.
+    /// `NoStack` (`:46`). Both C# `NewText` overloads pass the caller's
+    /// `noStack` only to the merge-loop skip (`:212`); the fresh slot is
+    /// reset with `ResetText`, which writes `NoStack = false` (`:101`), and
+    /// `NewText` never copies the parameter into the field. The port's
+    /// reforge spawn keeps setting it `true` (`Main.cs:43004`'s
+    /// `noStack: true`; pinned by `app/flow.rs`'s witness), so the pickup
+    /// merge loop also skips reforge popups — a port-side deviation.
     pub no_stack: bool,
+    /// `coinText` (`:48`) — `newItem.type` in 71..=74 (`:333`).
+    pub coin_text: bool,
+    /// `coinValue` (`:50`) — the copper total, `AddToCoinValue` capped at
+    /// 9_999_999_999 (`:502-506`).
+    pub coin_value: i64,
     /// `expert` (`:54`) — `Item.expert`; the port's item table carries no
     /// expert flag (no prefixable item is expert-only), so spawns pass
     /// false (documented in ANALYSIS).
@@ -93,9 +120,11 @@ impl Default for PopupText {
             life_time: 0,
             frames_since_spawn: 0,
             no_stack: false,
+            coin_text: false,
+            coin_value: 0,
             expert: false,
             master: false,
-            context: Context::ItemReforge,
+            context: Context::RegularItemPickup, // C# enum zero (`:60`)
         }
     }
 }
@@ -143,6 +172,88 @@ pub fn popup_rarity_color(rare: i32) -> [u8; 4] {
     [rgb[0], rgb[1], rgb[2], 255]
 }
 
+/// `PopupText.ResetText` (`PopupText.cs:99-116`): the shared per-slot
+/// resets. `active`/`position`/`name`/`stack`/`velocity`/`lifeTime`/`context`
+/// are left to the caller (`NewText` writes them next). The C# fields the
+/// port does not model (`sonar`, `npcNetID`, `freeAdvanced`, `effectStyle`,
+/// `effectIntensity`) reset to their defaults.
+fn reset_text(t: &mut PopupText) {
+    t.no_stack = false; // `:101`
+    t.coin_text = false; // `:102`
+    t.coin_value = 0; // `:103`
+    t.expert = false; // `:106`
+    t.master = false; // `:107`
+    t.scale = 0.0; // `:109`
+    t.rotation = 0.0; // `:110`
+    t.alpha = 1.0; // `:111`
+    t.alpha_dir = -1; // `:112`
+    t.frames_since_spawn = 0; // `:113`
+}
+
+/// `PopupText.AddToCoinValue` (`PopupText.cs:502-506`):
+/// `Math.Min(9999999999L, Math.Max(0L, coinValue + addedValue))`.
+fn add_to_coin_value(t: &mut PopupText, added: i64) {
+    t.coin_value = t.coin_value.saturating_add(added).clamp(0, MAX_COIN_VALUE);
+}
+
+/// The coin-tier ladder `NewText` applies both on a fresh coin popup and on
+/// a merged one (`PopupText.cs:255-286` / `:356-387`): the minimum lifetime
+/// and the tint for the copper total.
+fn coin_tier(coin_value: i64) -> Option<(i32, [u8; 4])> {
+    if coin_value >= 1_000_000 {
+        Some((300, [220, 220, 198, 255])) // `:255-262` / `:356-363`
+    } else if coin_value >= 10_000 {
+        Some((240, [224, 201, 92, 255])) // `:263-270` / `:364-371`
+    } else if coin_value >= 100 {
+        Some((180, [181, 192, 193, 255])) // `:271-278` / `:372-379`
+    } else if coin_value >= 1 {
+        Some((120, [246, 138, 96, 255])) // `:279-286` / `:380-387`
+    } else {
+        None
+    }
+}
+
+/// `PopupText.ValueToName(long)` (`PopupText.cs:543-596`): the copper total →
+/// `"N <Currency.Platinum> N <Currency.Gold> ... "` with the trailing space
+/// stripped; an empty (or non-positive) purse returns `""` (the
+/// `while (num5 > 0)` loop never runs). The pure twin of the instance
+/// `ValueToName()` (`:598-649`) that writes `name`.
+pub fn value_to_name(mut num5: i64) -> String {
+    let (mut num, mut num2, mut num3, mut num4) = (0i64, 0i64, 0i64, 0i64);
+    while num5 > 0 {
+        if num5 >= 1_000_000 {
+            num5 -= 1_000_000;
+            num += 1;
+        } else if num5 >= 10_000 {
+            num5 -= 10_000;
+            num2 += 1;
+        } else if num5 >= 100 {
+            num5 -= 100;
+            num3 += 1;
+        } else if num5 >= 1 {
+            num5 -= 1;
+            num4 += 1;
+        }
+    }
+    let mut text = String::new();
+    if num > 0 {
+        text += &format!("{} {} ", num, crate::lang::text("Currency.Platinum"));
+    }
+    if num2 > 0 {
+        text += &format!("{} {} ", num2, crate::lang::text("Currency.Gold"));
+    }
+    if num3 > 0 {
+        text += &format!("{} {} ", num3, crate::lang::text("Currency.Silver"));
+    }
+    if num4 > 0 {
+        text += &format!("{} {} ", num4, crate::lang::text("Currency.Copper"));
+    }
+    if text.len() > 1 {
+        text.truncate(text.len() - 1);
+    }
+    text
+}
+
 /// `PopupText.FindNextItemTextSlot` (`PopupText.cs:501-525`): the first
 /// inactive slot, else the topmost active one (the smallest `position.Y`
 /// under the `bottomWorld` ceiling).
@@ -167,7 +278,7 @@ fn find_next_slot(pool: &Pool, bottom_world: f32) -> Option<usize> {
 }
 
 /// The reforge spawn — `PopupText.NewText(PopupTextContext, Item, Vector2,
-/// int, noStack: true)` (`PopupText.cs:194-393`) as `Main.cs:41906` calls
+/// int, noStack: true)` (`PopupText.cs:194-393`) as `Main.cs:43004` calls
 /// it. The merge loop (`:209-308`) always `continue`s on `noStack` (`:212`),
 /// so the spawn lands straight in `FindNextItemTextSlot` (`:309`). The
 /// `Main.showItemText` gate (`:196-199`) rides the caller
@@ -195,13 +306,8 @@ pub fn spawn_reforge(
         pool.texts.resize_with(i + 1, PopupText::default);
     }
     let t = &mut pool.texts[i];
-    // `ResetText` (`PopupText.cs:99-116`).
-    t.no_stack = true; // the reforge call's `noStack: true` (`Main.cs:41906`)
-    t.scale = 0.0; // `:109`
-    t.rotation = 0.0; // `:110`
-    t.alpha = 1.0; // `:111`
-    t.alpha_dir = -1; // `:112`
-    t.frames_since_spawn = 0; // `:113`
+    reset_text(t); // `ResetText` (`PopupText.cs:99-116`)
+    t.no_stack = true; // the reforge call's `noStack: true` (`Main.cs:43004`)
     t.expert = expert; // `PrepareEffects` (`:401`)
     t.master = master; // `:397-400`
     t.active = true; // `:320`
@@ -212,7 +318,7 @@ pub fn spawn_reforge(
     ];
     t.name = name.to_string(); // `:323` — `Item.AffixName()`
     t.stack = stack; // `:324`
-    t.velocity = [0.0, SPAWN_VY]; // `:325`
+    t.velocity[1] = SPAWN_VY; // `:325` (velocity.X rides from the recycled slot, as in C#)
     t.life_time = LIFE_TICKS; // `:326` (longText is false)
     t.context = if best {
         Context::ItemReforgeBest
@@ -222,6 +328,189 @@ pub fn spawn_reforge(
     t.color = color; // `PrepareEffects` (`:405`), coinText false
     t.display_text = display_text(name, stack); // `PrepareDisplayText` (`:390`)
     Some(i)
+}
+
+/// The `Item` fields `PopupText.NewText(PopupTextContext, Item, ...)`
+/// (`PopupText.cs:194-393`) reads: `Name` (`:216`), `AffixName()`
+/// (`:212`/`:312`/`:323`), `type` (`:208`/`:333` and the coin arms), `rare`
+/// (`PrepareEffects`, `:405`) and `expert` (`:401`). The caller passes the
+/// item's already-resolved names (the port's item table has no
+/// `_nameOverride`).
+#[derive(Clone, Copy, Debug)]
+pub struct ItemPopup<'a> {
+    pub name: &'a str,
+    pub affix_name: &'a str,
+    pub type_id: i32,
+    pub rare: i32,
+    pub expert: bool,
+}
+
+/// `PopupText.NewText(PopupTextContext, Item, Vector2, int stack,
+/// noStack, longText)` (`PopupText.cs:194-393`) for the item-pickup
+/// contexts (`RegularItemPickup` / `ItemPickupToVoidContainer`). Mirrors the
+/// C# in order: the `showItemText`/name gates (`:196-203`), the stack-merge
+/// loop (`:209-308`; both `no_stack` and the reforge popups' own `NoStack`
+/// skip it), the fresh-slot `ResetText` + centring (`:309-392`), the coin
+/// text through [`value_to_name`] (`:232-287` / `:334-388`),
+/// `PrepareEffects` (`:395-412`) and `PrepareDisplayText` (`:414-425`).
+/// `measure` is `FontAssets.MouseText.MeasureString` (`:222-223`, `:253`,
+/// `:317`); `show_item_text` is `Main.showItemText` (`:196`); `netMode == 2`
+/// (`:204-207`) never holds in the single-player port. No `Main.rand` draws.
+/// Returns the slot index, or `None` where the C# returns -1
+/// (`:198`/`:202`/`:206`).
+#[allow(clippy::too_many_arguments)]
+pub fn spawn_item_pickup(
+    pool: &mut Pool,
+    context: Context,
+    item: &ItemPopup<'_>,
+    position: [f32; 2],
+    stack: i32,
+    no_stack: bool,
+    long_text: bool,
+    show_item_text: bool,
+    bottom_world: f32,
+    measure: &mut dyn FnMut(&str) -> [f32; 2],
+) -> Option<usize> {
+    if !show_item_text {
+        return None; // `:196-199`
+    }
+    if item.name.is_empty() {
+        return None; // `:200-203` (`newItem.Name == null`)
+    }
+    let flag = (71..=74).contains(&item.type_id); // `:208`
+    for i in 0..MAX_POPUPS {
+        let Some(t) = pool.texts.get(i) else {
+            continue;
+        };
+        // `:212` — skip inactive slots, other names (unless both are coins)
+        // and any `NoStack` popup or `noStack` call. (`notActuallyAnItem`
+        // is always false for the ported spawns: no SonarAlert/Advanced
+        // context exists yet.)
+        let same_name = t.name == item.affix_name;
+        if !t.active || (!same_name && (!flag || !t.coin_text)) || t.no_stack || no_stack {
+            continue;
+        }
+        // `:216-223` — the merged text; the C# measures `text2` and throws
+        // the result away (kept for exact call parity).
+        let mut text = format!("{} ({})", item.name, t.stack + stack);
+        let mut text2 = item.name.to_string();
+        if t.stack > 1 {
+            text2 = format!("{text2} ({})", t.stack);
+        }
+        let _ = measure(&text2);
+        let mut vector = measure(&text);
+        let t = &mut pool.texts[i];
+        if t.life_time < 0 {
+            t.scale = 1.0; // `:224-227`
+        }
+        if t.life_time < 60 {
+            t.life_time = 60; // `:228-231`
+        }
+        if flag && t.coin_text {
+            // `:232-287` — the coin merge: add the stack's copper value,
+            // rename to the value text and bump the tier.
+            let mut num = 0i64;
+            match item.type_id {
+                71 => num += stack as i64,
+                72 => num += 100 * stack as i64,
+                73 => num += 10_000 * stack as i64,
+                74 => num += 1_000_000 * stack as i64,
+                _ => {}
+            }
+            add_to_coin_value(t, num);
+            text = value_to_name(t.coin_value);
+            vector = measure(&text);
+            t.name = text;
+            if let Some((min_life, color)) = coin_tier(t.coin_value) {
+                if t.life_time < min_life {
+                    t.life_time = min_life;
+                }
+                t.color = color;
+            }
+        }
+        t.stack += stack; // `:288`
+        t.scale = 0.0; // `:289`
+        t.rotation = 0.0; // `:290`
+        t.position = [
+            position[0] - vector[0] * 0.5,
+            position[1] - vector[1] * 0.5,
+        ]; // `:291-292`
+        t.velocity[1] = SPAWN_VY; // `:293`
+        t.context = context; // `:294`
+        if t.coin_text {
+            t.stack = 1; // `:297-300`
+        }
+        prepare_effects(context, item, t); // `:301`
+        // `:302-305` — `AnyEffect` (`effectStyle != None`) never holds for
+        // the ported contexts, so `framesSinceSpawn` is untouched.
+        t.display_text = display_text(&t.name, t.stack); // `:306`
+        return Some(i);
+    }
+    let num2 = find_next_slot(pool, bottom_world)?; // `:309-310`
+    // `:312-317` — the fresh-slot text and its measure.
+    let mut text3 = item.affix_name.to_string();
+    if stack > 1 {
+        text3 = format!("{text3} ({stack})");
+    }
+    let vector2 = measure(&text3);
+    if pool.texts.len() <= num2 {
+        pool.texts.resize_with(num2 + 1, PopupText::default);
+    }
+    let t = &mut pool.texts[num2];
+    reset_text(t); // `:319`
+    t.active = true; // `:320`
+    t.position = [
+        position[0] - vector2[0] * 0.5,
+        position[1] - vector2[1] * 0.5,
+    ]; // `:321-322`
+    t.name = item.affix_name.to_string(); // `:323`
+    t.stack = stack; // `:324`
+    t.velocity[1] = SPAWN_VY; // `:325`
+    t.life_time = 60; // `:326`
+    t.context = context; // `:327`
+    if long_text {
+        t.life_time *= 5; // `:328-331`
+    }
+    t.coin_value = 0; // `:332`
+    t.coin_text = flag; // `:333`
+    if t.coin_text {
+        // `:334-388` — the fresh coin popup: add the stack's copper value,
+        // write the value into `name`, collapse the stack to 1, tier bump.
+        let mut num3 = 0i64;
+        match item.type_id {
+            71 => num3 += t.stack as i64,
+            72 => num3 += 100 * t.stack as i64,
+            73 => num3 += 10_000 * t.stack as i64,
+            74 => num3 += 1_000_000 * t.stack as i64,
+            _ => {}
+        }
+        add_to_coin_value(t, num3);
+        t.name = value_to_name(t.coin_value); // `:354` (`ValueToName()`)
+        t.stack = 1; // `:355`
+        if let Some((min_life, color)) = coin_tier(t.coin_value) {
+            if t.life_time < min_life {
+                t.life_time = min_life;
+            }
+            t.color = color;
+        }
+    }
+    prepare_effects(context, item, t); // `:389`
+    t.display_text = display_text(&t.name, t.stack); // `:390`
+    Some(num2)
+}
+
+/// `PopupText.PrepareEffects` (`PopupText.cs:395-412`) for the item-pickup
+/// contexts: `CraftingEffects.GetEffectDetails(newItem).Rarity` is
+/// `newItem.rare` (`CraftingEffects.cs:65-69`), and the `ItemCraft`
+/// effect-style/intensity fields (`:407-411`) are unported.
+fn prepare_effects(_context: Context, item: &ItemPopup<'_>, t: &mut PopupText) {
+    if item.rare == -13 {
+        t.master = true; // `:397-400`
+    }
+    t.expert = item.expert; // `:401`
+    if !t.coin_text {
+        t.color = popup_rarity_color(item.rare); // `:403-406`
+    }
 }
 
 /// The per-frame colour clocks `Update`/`DrawItemTextPopups` read off
@@ -436,10 +725,15 @@ pub fn draw(
         // halves the shadow spread and dims the fill to 0.8.
         let mut color = [0u8; 4]; // `Color.Black`
         let mut num6 = 1.0f32;
-        if t.context == Context::ItemReforgeBest {
-            color = best_popup_color(env.global_time_wrapped_hourly); // `:821`
-            num *= 0.5; // `:822`
-            num6 = 0.8; // `:823`
+        if t.context == Context::ItemPickupToVoidContainer {
+            // `:816-819` — `new Color(127, 20, 255) * 0.4f` (XNA byte
+            // multiply: (50, 8, 102, 102)); `num6 = 0.8f`.
+            color = [50, 8, 102, 102];
+            num6 = 0.8;
+        } else if t.context == Context::ItemReforgeBest {
+            color = best_popup_color(env.global_time_wrapped_hourly); // `:829`
+            num *= 0.5; // `:830`
+            num6 = 0.8; // `:831`
         }
         let num21 = num3 as f32 / 255.0; // `:917`
                                          // `:918-981` — the four shadow passes then the fill.
@@ -834,5 +1128,369 @@ mod tests {
         pool.texts[0].expert = true;
         update_all(&mut pool, 1.0, e, &sizes());
         assert_eq!(pool.texts[0].color, [10, 20, 30, 225], "expert disco");
+    }
+
+    // --- c1486: the item-pickup NewText (`PopupText.cs:194-393`) ---
+
+    fn item<'a>(name: &'a str, type_id: i32, rare: i32) -> ItemPopup<'a> {
+        ItemPopup {
+            name,
+            affix_name: name,
+            type_id,
+            rare,
+            expert: false,
+        }
+    }
+
+    fn measure(s: &str) -> [f32; 2] {
+        [s.len() as f32 * 8.0, 16.0]
+    }
+
+    /// `PopupText.cs:309-392` + `PrepareEffects` (`:395-412`): a fresh
+    /// `RegularItemPickup` popup — the `ResetText` fields, centring on the
+    /// measured text, life 60, the rarity colour, and the `showItemText`
+    /// gate returning -1 (`None`).
+    #[test]
+    fn the_pickup_spawn_matches_the_csharp_new_text() {
+        let mut pool = Pool::default();
+        let it = item("Iron Broadsword", 1, 2);
+        let i = spawn_item_pickup(
+            &mut pool,
+            Context::RegularItemPickup,
+            &it,
+            [100.0, 200.0],
+            3,
+            false,
+            false,
+            true,
+            10_000.0,
+            &mut measure,
+        )
+        .expect("slot");
+        assert_eq!(i, 0);
+        let t = &pool.texts[0];
+        assert!(t.active);
+        assert_eq!(t.name, "Iron Broadsword");
+        assert_eq!(t.display_text, "Iron Broadsword (3)");
+        assert_eq!(t.stack, 3);
+        assert_eq!(t.life_time, 60);
+        assert_eq!(t.scale, 0.0);
+        assert_eq!(t.rotation, 0.0);
+        assert_eq!(t.alpha, 1.0);
+        assert_eq!(t.alpha_dir, -1);
+        assert!(!t.no_stack, "ResetText clears NoStack (`:101`)");
+        assert!(!t.coin_text);
+        assert_eq!(t.context, Context::RegularItemPickup);
+        // MeasureString("Iron Broadsword (3)") = 19 chars × 8 = 152 × 16.
+        assert_eq!(t.position, [100.0 - 76.0, 200.0 - 8.0]);
+        assert_eq!(t.velocity, [0.0, -7.0]);
+        // PrepareEffects: rare 2 → the popup rarity colour (`Item.cs:658-661`).
+        assert_eq!(t.color, popup_rarity_color(2));
+        // `showItemText == false` returns -1 (`:196-199`).
+        let mut pool2 = Pool::default();
+        assert_eq!(
+            spawn_item_pickup(
+                &mut pool2,
+                Context::RegularItemPickup,
+                &it,
+                [0.0, 0.0],
+                1,
+                false,
+                false,
+                false,
+                10_000.0,
+                &mut measure,
+            ),
+            None
+        );
+        assert!(pool2.texts.is_empty());
+        // `newItem.Name == null` returns -1 (`:200-203`).
+        let unnamed = item("", 1, 0);
+        assert_eq!(
+            spawn_item_pickup(
+                &mut pool2,
+                Context::RegularItemPickup,
+                &unnamed,
+                [0.0, 0.0],
+                1,
+                false,
+                false,
+                true,
+                10_000.0,
+                &mut measure,
+            ),
+            None
+        );
+    }
+
+    /// `PopupText.cs:209-308`: the stack-merge loop — same `AffixName()` adds
+    /// the stacks, re-centres on the merged `Name (total)` text, refreshes
+    /// the context, keeps life at 60; `noStack` (`:212`) skips the merge and
+    /// takes the next slot; `longText` ×5 is fresh-slot only (`:328-331`).
+    #[test]
+    fn pickup_merge_merges_stacks_and_centres_on_the_merged_text() {
+        let mut pool = Pool::default();
+        let it = item("Torch", 8, 0);
+        let i = spawn_item_pickup(
+            &mut pool,
+            Context::RegularItemPickup,
+            &it,
+            [50.0, 60.0],
+            2,
+            false,
+            false,
+            true,
+            10_000.0,
+            &mut measure,
+        )
+        .unwrap();
+        assert_eq!(i, 0);
+        let i2 = spawn_item_pickup(
+            &mut pool,
+            Context::ItemPickupToVoidContainer,
+            &it,
+            [80.0, 90.0],
+            3,
+            false,
+            true,
+            true,
+            10_000.0,
+            &mut measure,
+        )
+        .unwrap();
+        assert_eq!(i2, 0, "the merge reuses slot 0 (`:212`)");
+        let t = &pool.texts[0];
+        assert_eq!(t.stack, 5);
+        assert_eq!(t.display_text, "Torch (5)");
+        assert_eq!(t.context, Context::ItemPickupToVoidContainer);
+        // "Torch (5)" = 9 chars → 72 × 16; centred on (80, 90).
+        assert_eq!(t.position, [80.0 - 36.0, 90.0 - 8.0]);
+        assert_eq!(t.velocity[1], -7.0);
+        assert_eq!(t.life_time, 60, "longText does not extend a merge");
+        assert_eq!(t.scale, 0.0);
+        // `noStack: true` skips the merge and takes the next free slot.
+        let i3 = spawn_item_pickup(
+            &mut pool,
+            Context::RegularItemPickup,
+            &it,
+            [0.0, 0.0],
+            1,
+            true,
+            false,
+            true,
+            10_000.0,
+            &mut measure,
+        )
+        .unwrap();
+        assert_eq!(i3, 1);
+        assert_eq!(pool.texts[1].stack, 1);
+        assert_eq!(pool.texts[1].display_text, "Torch");
+        // `longText` multiplies the fresh slot's life by 5 (`:328-331`).
+        let rope = item("Rope", 965, 0);
+        let i4 = spawn_item_pickup(
+            &mut pool,
+            Context::RegularItemPickup,
+            &rope,
+            [0.0, 0.0],
+            1,
+            false,
+            true,
+            true,
+            10_000.0,
+            &mut measure,
+        )
+        .unwrap();
+        assert_eq!(i4, 2);
+        assert_eq!(pool.texts[2].life_time, 300);
+        // The port's reforge popup carries `no_stack` (flow.rs witness), so a
+        // same-named pickup does not merge into it.
+        let mut reforge_pool = Pool::default();
+        spawn_reforge(
+            &mut reforge_pool,
+            false,
+            "Torch",
+            1,
+            [0.0, 0.0],
+            [255; 4],
+            false,
+            false,
+            [10.0, 10.0],
+            10_000.0,
+        );
+        let i5 = spawn_item_pickup(
+            &mut reforge_pool,
+            Context::RegularItemPickup,
+            &it,
+            [0.0, 0.0],
+            1,
+            false,
+            false,
+            true,
+            10_000.0,
+            &mut measure,
+        )
+        .unwrap();
+        assert_eq!(i5, 1, "a NoStack popup is skipped by the merge loop");
+    }
+
+    /// `PopupText.cs:232-287` / `:334-388`: coin pickups build the value text
+    /// via `ValueToName`, collapse the stack to 1, merge regardless of the
+    /// denomination name (`flag && coinText`, `:212`) and bump the tier
+    /// lifetime/tint.
+    #[test]
+    fn pickup_coin_text_merges_and_tiers() {
+        let mut pool = Pool::default();
+        let copper = item("Copper Coin", 71, 0);
+        // 71 = 1 copper each (`:337-340`): 50 copper.
+        let i = spawn_item_pickup(
+            &mut pool,
+            Context::RegularItemPickup,
+            &copper,
+            [0.0, 0.0],
+            50,
+            false,
+            false,
+            true,
+            10_000.0,
+            &mut measure,
+        )
+        .unwrap();
+        let t = &pool.texts[i];
+        assert!(t.coin_text);
+        assert_eq!(t.coin_value, 50);
+        assert_eq!(t.stack, 1, "coin stacks collapse to 1 (`:355`)");
+        assert_eq!(t.name, value_to_name(50));
+        assert_eq!(t.display_text, value_to_name(50));
+        assert_eq!(t.life_time, 120);
+        assert_eq!(t.color, [246, 138, 96, 255]);
+        // Merge +100 copper -> 150 copper = 1 silver 50 copper (`:232-287`).
+        let i2 = spawn_item_pickup(
+            &mut pool,
+            Context::RegularItemPickup,
+            &copper,
+            [0.0, 0.0],
+            100,
+            false,
+            false,
+            true,
+            10_000.0,
+            &mut measure,
+        )
+        .unwrap();
+        assert_eq!(i2, i);
+        let t = &pool.texts[i];
+        assert_eq!(t.coin_value, 150);
+        assert_eq!(t.stack, 1);
+        assert_eq!(t.name, value_to_name(150));
+        assert_eq!(t.life_time, 180);
+        assert_eq!(t.color, [181, 192, 193, 255]);
+        // 72 = 100 copper each (`:341-344`): 99 silver coins merge into the
+        // same coin popup: 150 + 9900 = 10_050 copper = 1 gold 50 copper.
+        let silver = item("Silver Coin", 72, 0);
+        let i3 = spawn_item_pickup(
+            &mut pool,
+            Context::RegularItemPickup,
+            &silver,
+            [0.0, 0.0],
+            99,
+            false,
+            false,
+            true,
+            10_000.0,
+            &mut measure,
+        )
+        .unwrap();
+        assert_eq!(i3, i, "coins merge regardless of the denomination name");
+        assert_eq!(pool.texts[i].coin_value, 10_050);
+        assert_eq!(pool.texts[i].name, value_to_name(10_050));
+        assert_eq!(pool.texts[i].life_time, 240);
+        assert_eq!(pool.texts[i].color, [224, 201, 92, 255]);
+        // 74 = 1_000_000 copper each (`:349-352`) -> platinum tier.
+        let platinum = item("Platinum Coin", 74, 0);
+        let i4 = spawn_item_pickup(
+            &mut pool,
+            Context::RegularItemPickup,
+            &platinum,
+            [0.0, 0.0],
+            1,
+            false,
+            false,
+            true,
+            10_000.0,
+            &mut measure,
+        )
+        .unwrap();
+        assert_eq!(i4, i);
+        assert_eq!(pool.texts[i].coin_value, 1_010_050);
+        assert_eq!(pool.texts[i].name, value_to_name(1_010_050));
+        assert_eq!(pool.texts[i].life_time, 300);
+        assert_eq!(pool.texts[i].color, [220, 220, 198, 255]);
+    }
+
+    /// `PopupText.cs:543-596`: `ValueToName` — the greedy denomination
+    /// ladder, only the nonzero tiers, the trailing space stripped, empty
+    /// purse → `""`.
+    #[test]
+    fn value_to_name_matches_the_csharp_currency_ladder() {
+        assert_eq!(value_to_name(0), "");
+        assert_eq!(value_to_name(-5), "");
+        assert_eq!(
+            value_to_name(10),
+            format!("10 {}", crate::lang::text("Currency.Copper"))
+        );
+        assert_eq!(
+            value_to_name(100),
+            format!("1 {}", crate::lang::text("Currency.Silver"))
+        );
+        assert_eq!(
+            value_to_name(10_050),
+            format!(
+                "1 {} 50 {}",
+                crate::lang::text("Currency.Gold"),
+                crate::lang::text("Currency.Copper")
+            )
+        );
+        assert_eq!(
+            value_to_name(1_010_050),
+            format!(
+                "1 {} 1 {} 50 {}",
+                crate::lang::text("Currency.Platinum"),
+                crate::lang::text("Currency.Gold"),
+                crate::lang::text("Currency.Copper")
+            )
+        );
+        assert!(value_to_name(9_999_999_999).starts_with("9999 "));
+    }
+
+    /// `PopupText.cs:395-412`: `PrepareEffects` — `rare == -13` sets master,
+    /// `Item.expert` rides, and the non-coin tint is `GetPopupRarityColor`
+    /// (`-13` falls through to White, `Item.cs:706`).
+    #[test]
+    fn pickup_prepare_effects_sets_master_expert_and_rarity_colour() {
+        let mut pool = Pool::default();
+        let master = ItemPopup {
+            name: "Terraprisma",
+            affix_name: "Terraprisma",
+            type_id: 4956,
+            rare: -13,
+            expert: true,
+        };
+        let i = spawn_item_pickup(
+            &mut pool,
+            Context::RegularItemPickup,
+            &master,
+            [0.0, 0.0],
+            1,
+            false,
+            false,
+            true,
+            10_000.0,
+            &mut measure,
+        )
+        .unwrap();
+        let t = &pool.texts[i];
+        assert!(t.master, "rare == -13 (`:397-400`)");
+        assert!(t.expert, "newItem.expert (`:401`)");
+        assert_eq!(t.color, [255, 255, 255, 255]);
     }
 }

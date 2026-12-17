@@ -42,9 +42,19 @@
 //! * The glowstick family's six arms (50/515/870/53/473/1089,
 //!   `:16408-16439`) landed with S1-P-i42; the 870 `FloodFillTile` spread
 //!   (`:16648-16655`) is the documented skip (the centre `AddLight` lands).
-//! * The 211 Shadowbeam arm (`:16601-16614`) **writes** `this.light`
-//!   (1.5/1.0 by `localAI[0]`); the kind has no row, and a write inside a
-//!   draw-pass feed would be a state mutation — it lands with its AI.
+//! * The 211 Wisp (`:16625-16638`) IS a rowed kind (`Projectile.cs:3026-3037`
+//!   sets `light = 1f` at `:3035`): the chain arm (`num *= 0.5f;
+//!   num2 *= 0.9f; num3 *= 1f;`) is ported. The arm's tail then rewrites
+//!   `this.light` to `1.5f` (`localAI[0] == 0f`) or `1f` (`:16630-16637`) —
+//!   a slot write the pure draw-pass feed cannot do; the `SetDefaults`
+//!   light and that write-back are the cross-file part of c1509
+//!   (`projectile/data.rs::set_defaults_light` + the frame feed).
+//! * The harp notes 76/77/78 (`:16523-16528`: `num *= 1f; num2 *= 0.3f;
+//!   num3 *= 0.6f;`) and the Mushroom Spear spore 131 (`:16593-16597`:
+//!   `num *= 0.1f; num2 *= 0.4f;`) are rowed kinds whose `SetDefaults`
+//!   lights (`0.3f` at `Projectile.cs:1607`, `0.5f` at `:2238`) are not yet
+//!   in `set_defaults_light` (`projectile/data.rs`, cross-file): the chain
+//!   arms are ported here, the amounts land with that table.
 //! * The 259 Golem eye beam's `Main.getGoodWorld` blackout (`:16234-16243`)
 //!   is ported: the feed passes the world's For-the-Worthy flag.
 //! * The per-tick `light` writers outside `ProjLight`: the aiStyle-24 shard
@@ -77,6 +87,7 @@ use crate::projectile::{
     TERRA_BEAM, UNHOLY_ARROW, UNHOLY_TRIDENT, UNHOLY_TRIDENT_HOSTILE, VAMPIRE_KNIFE,
     VENOM_BULLET, WATER_BOLT,
     CURSED_ARROW, FROSTBURN_ARROW, HELLFIRE_ARROW,
+    EIGHTH_NOTE, MUSHROOM_SPORE, QUARTER_NOTE, TIED_EIGHTH_NOTE, WISP,
 };
 
 /// `Projectile.ProjLight` (`Projectile.cs:16153-16661`): the `AddLight`
@@ -382,6 +393,12 @@ pub(crate) fn proj_light(
         // blue channel keeps the amount (no `num3` line in the C# block).
         r *= 0.8;
         g *= 0.1;
+    } else if kind == QUARTER_NOTE || kind == EIGHTH_NOTE || kind == TIED_EIGHTH_NOTE {
+        // `:16523-16528` — 76/77/78 (the harp notes): `num *= 1f;
+        // num2 *= 0.3f; num3 *= 0.6f;`.
+        r *= 1.0;
+        g *= 0.3;
+        b *= 0.6;
     } else if kind == RAINBOW_ROD_BULLET {
         // `:16505-16510` — 79: absolute `Main.DiscoR/G/B / 255f` — the
         // amount is ignored past the gate.
@@ -439,6 +456,11 @@ pub(crate) fn proj_light(
     } else if kind == SWORD_BEAM {
         // `:16565-16568` — 116: `num3 *= 0.25f;`.
         b *= 0.25;
+    } else if kind == MUSHROOM_SPORE {
+        // `:16593-16597` — 131: `num *= 0.1f; num2 *= 0.4f;` — the blue
+        // channel keeps the amount (no `num3` line in the C# block).
+        r *= 0.1;
+        g *= 0.4;
     } else if kind == TERRA_BEAM || kind == NIGHT_BEAM {
         // `:16574-16578` — 132/157: `num *= 0.2f; num3 *= 0.6f;`.
         r *= 0.2;
@@ -462,6 +484,14 @@ pub(crate) fn proj_light(
         // `:16596-16600` — 253: `num = 0f; num2 *= 0.4f;`.
         r = 0.0;
         g *= 0.4;
+    } else if kind == WISP {
+        // `:16625-16638` — 211 Wisp: `num *= 0.5f; num2 *= 0.9f;
+        // num3 *= 1f;`. The C# tail (`:16630-16637`) then rewrites
+        // `this.light` to `1.5f` (`localAI[0] == 0f`) or `1f` for the next
+        // tick — a slot write outside this pure feed (module docs).
+        r *= 0.5;
+        g *= 0.9;
+        b *= 1.0;
     } else if matches!(kind, 226 | 221 | 229) {
         // `:16649-16654` — 226 (221/229 share the arm; the 229
         // ChlorophyteOrb is the lit one): `num *= 0.25f; num2 *= 1f;
@@ -510,6 +540,39 @@ mod tests {
             false,
             &LightParams::default(),
         )
+    }
+
+    #[test]
+    fn the_harp_notes_and_mushroom_spore_scale_the_amount() {
+        // `:16523-16528` — 76/77/78: `num *= 1f; num2 *= 0.3f; num3 *= 0.6f;`.
+        let l = 0.3f32; // the SetDefaults light, `Projectile.cs:1607`
+        for kind in [QUARTER_NOTE, EIGHTH_NOTE, TIED_EIGHTH_NOTE] {
+            assert_eq!(
+                at(kind, l).unwrap().2,
+                [l, l * 0.3, l * 0.6],
+                "kind {kind}"
+            );
+        }
+        // `:16593-16597` — 131: `num *= 0.1f; num2 *= 0.4f;` — blue keeps
+        // the amount (no `num3` line).
+        let m = 0.5f32; // the SetDefaults light, `Projectile.cs:2238`
+        assert_eq!(
+            at(MUSHROOM_SPORE, m).unwrap().2,
+            [m * 0.1, m * 0.4, m]
+        );
+    }
+
+    #[test]
+    fn the_wisp_arm_scales_half_and_nine_tenths() {
+        // `:16625-16638` — 211: `num *= 0.5f; num2 *= 0.9f; num3 *= 1f;`
+        // (the SetDefaults light is 1f, `Projectile.cs:3035`; the arm's
+        // `this.light` rewrite by `localAI[0]` stays with the slot side).
+        let l = 1.0f32;
+        let (x, y, rgb) = at(WISP, l).expect("the wisp lights");
+        assert_eq!(rgb, [l * 0.5, l * 0.9, l]);
+        // The helper box centres on (168, 184) → tile (10, 11); the C#'s
+        // 24×24 Wisp box ((172, 188)) lands on the same tile.
+        assert_eq!((x, y), (10, 11));
     }
 
     #[test]
