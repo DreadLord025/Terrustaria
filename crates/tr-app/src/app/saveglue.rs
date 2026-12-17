@@ -898,6 +898,18 @@ impl App {
             file.life_max = p.life_max_base;
             file.mana = p.mana;
             file.mana_max = p.mana_max_base;
+            // a20-006/007/008/010 — `Player.Serialize` writes the LIVE
+            // `hairDye` (`Player.cs:54756`), `extraAccessory` (`:54776`),
+            // `unlockedBiomeTorches` (`:54777`) and the `UsingBiomeTorches`
+            // getter (`:54778`, `:3954-3958`), not the stale read `.plr`
+            // copies: a session that applied a Hair Dye / used the Demon
+            // Heart or Torch God's Favor must persist it. The writer derives
+            // the `:54778` byte from `builder_acc_status[11]` (overridden
+            // live below), so the raw field mirrors the same getter.
+            file.hair_dye = p.hair_dye;
+            file.extra_accessory = p.extra_accessory;
+            file.unlocked_biome_torches = p.unlocked_biome_torches;
+            file.using_biome_torches = p.using_biome_torches();
             // a15-plr07-1 - `Player.Serialize` writes the LIVE one-use unlock
             // flags (`Player.cs:55504-55509`, after the dead `false` at
             // `:55503`) and `newPlayer.ateArtisanBread` (`:55502`), not the
@@ -3618,6 +3630,46 @@ mod chest_save_tests {
         let back =
             crate::player_file::read_player_file(&bound).expect("the bound file still reads");
         assert_eq!(back.name, "Zealot");
+        crate::test_world_helpers::remove_scratch(&dir);
+    }
+
+    /// c0418 (AUDIT a20-006/007/008/010): `Player.Serialize` writes the LIVE
+    /// `hairDye` (`Player.cs:54756`), `extraAccessory` (`:54776`),
+    /// `unlockedBiomeTorches` (`:54777`) and `UsingBiomeTorches` (`:54778`),
+    /// not the stale re-read `.plr` copies.
+    #[test]
+    fn resave_writes_the_live_unlocks_not_the_stale_plr() {
+        let dir = scratch("live-unlocks");
+        let bound = dir.join("Live.plr");
+        // The stale file: all four off.
+        let stale = crate::player_file::PlayerFileWrite {
+            name: "Live".into(),
+            hair_dye: 0,
+            extra_accessory: false,
+            unlocked_biome_torches: false,
+            builder_acc_status: [1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1],
+            ..Default::default()
+        };
+        crate::player_file::write_player_file(&bound, &stale).expect("the stale .plr writes");
+        let mut app = app_for(
+            chest_rig(),
+            WorldSections::native(tr_core::save::WorldSide::default()),
+            dir.join("w.trwld"),
+        );
+        app.play_player = Some(bound.clone());
+        {
+            let p = app.player.as_mut().expect("the fresh spawn");
+            p.hair_dye = 15;
+            p.extra_accessory = true;
+            p.unlocked_biome_torches = true;
+            p.set_using_biome_torches(true);
+        }
+        app.save_player_plr();
+        let back = crate::player_file::read_player_file(&bound).expect("reads back");
+        assert_eq!(back.hair_dye, 15, "live hairDye");
+        assert!(back.extra_accessory, "live extraAccessory");
+        assert!(back.unlocked_biome_torches, "live unlockedBiomeTorches");
+        assert!(back.using_biome_torches, "live UsingBiomeTorches getter");
         crate::test_world_helpers::remove_scratch(&dir);
     }
 

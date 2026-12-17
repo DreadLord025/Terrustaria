@@ -1683,10 +1683,11 @@ pub struct Audio {
     pixie_slot: Option<rodio::Sink>,
     /// W4-c14 doc-sweep — the `SoundInstanceItem[SoundID.ItemSoundCount]`
     /// slots (`LegacySoundPlayer.cs:72`, 211 entries `SoundID.cs:1595`):
-    /// case 2's 53/55/159 playing guards read them (`:559`/`:583`) and a
-    /// fresh play stops + re-creates the slot (`:590-593`/`:607`); the
-    /// stack-allowed styles (`:595-605`) never write a slot. A map over the
-    /// styles the port plays (the `npc_killed_slots` precedent).
+    /// case 2's 53/55/159 playing guards read them (`:559`/`:583`) and every
+    /// play stores the fresh instance at `:607` (`:590-593` Stops the old
+    /// occupant, the stack-allowed list `:595-605` replaces it without a
+    /// Stop — the old voice plays out; AUDIT a01-017). A map over the styles
+    /// the port plays (the `npc_killed_slots` precedent).
     item_slots: HashMap<usize, rodio::Sink>,
     /// W4-d79 — the `SoundInstanceMoonlordCry` slot
     /// (`LegacySoundPlayer.cs:82`/:301): case 41 (`:1369-1375`) overwrites
@@ -1755,6 +1756,41 @@ const SINGLE_SLOT_CUES: &[(&str, bool)] = &[
     ("MaxMana", false),      // case 25 (`:964` — no Stop)
     ("Camera", true),        // case 40 (`:1360-1364`)
 ];
+
+/// The disposition of a fresh item/trackable sink after `emit`
+/// (`LegacySoundPlayer.cs:580-609`, `:1387-1391`, `:1423-1424`): case 2
+/// always stores the new instance in `SoundInstanceItem[num]` (`:607`) and
+/// only the old slot occupant differs (the default arm Stops it, `:590-593`;
+/// the stack-allowed list `:595-605` replaces it WITHOUT a Stop — the old
+/// instance was GC-tracked at `:1424` and plays out). Case 42 stores
+/// `TrackableSoundInstances[num] = soundEffectInstance` plus the GC track
+/// (`:1387-1391`), so the voice must never be dropped: a dropped rodio
+/// `Sink` stops (`rodio-0.20.1/src/sink.rs:356-364`), hence detach.
+/// AUDIT a01-017 (c0446).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum ItemSinkDisposition {
+    /// Case 2, default arm: Stop the old slot occupant, store the fresh sink.
+    StopOldAndStore(usize),
+    /// Case 2, stack-allowed list (`:595-605`): detach the old occupant (it
+    /// plays out), store the fresh sink.
+    DetachOldAndStore(usize),
+    /// Case 42: the instance plays out (no slot is read back).
+    Detach,
+}
+
+/// The case-2/case-42 sink bookkeeping decision for `sound_id` at `slot_idx`
+/// (`LegacySoundPlayer.cs:580-609`, `:1387-1391`). `slot_idx` is the case-2
+/// POST-remap `num` (style 1 → 18/19, `:541-550`) or case 42's `Style`.
+fn item_sink_disposition(sound_id: u8, slot_idx: usize) -> Option<ItemSinkDisposition> {
+    match sound_id {
+        2 if sound::item_case2_pool(slot_idx as i32) => {
+            Some(ItemSinkDisposition::StopOldAndStore(slot_idx))
+        }
+        2 => Some(ItemSinkDisposition::DetachOldAndStore(slot_idx)),
+        42 => Some(ItemSinkDisposition::Detach),
+        _ => None,
+    }
+}
 
 impl Audio {
     pub fn new(content: Option<&Path>) -> Self {
@@ -2502,22 +2538,35 @@ impl Audio {
         // overload passes 0.2 directly).
         gain *= volume_scale;
         let sink = self.emit(name, x, y, gain, pitch);
-        // W4-c14 doc-sweep — the case-2 instance pool (`:580-607`): the
-        // guarded styles 53/55/159 and the default arm stop the slot's old
-        // instance and re-create it; the stack-allowed list (`:595-605`:
-        // 9/10/24/26/34/43/103/156/159/162/205) never touches a slot (the old
-        // sound keeps playing — the fresh-source behaviour the port had).
-        // AUDIT-19 `a19-audio-core-11` / a19-xref-engine-5: the list is the
-        // shared `sound::item_case2_pool` helper, not a second inline copy
-        // (the live-159 guard at `:337` refuses first, so its extra row is
-        // unreachable in practice).
-        if style.sound_id == 2 && sound::item_case2_pool(slot_idx as i32) {
-            let idx = slot_idx;
-            if let Some(old) = self.item_slots.remove(&idx) {
-                old.stop();
-            }
-            if let Some(sink) = sink {
-                self.item_slots.insert(idx, sink);
+        // The case-2 instance pool (`:580-607`) and the case-42 trackable
+        // slot (`:1387-1391`): the fresh instance is ALWAYS kept alive — the
+        // old code only stored the pool styles and dropped every other sink
+        // (rodio's Drop stops it, `sink.rs:356-364`), cutting case-42
+        // trackables and the stack-allowed case-2 styles right after start
+        // (AUDIT a01-017).
+        if let Some(disposition) = item_sink_disposition(style.sound_id, slot_idx) {
+            match disposition {
+                ItemSinkDisposition::StopOldAndStore(idx) => {
+                    if let Some(old) = self.item_slots.remove(&idx) {
+                        old.stop(); // `:590-593`
+                    }
+                    if let Some(sink) = sink {
+                        self.item_slots.insert(idx, sink); // `:607`
+                    }
+                }
+                ItemSinkDisposition::DetachOldAndStore(idx) => {
+                    if let Some(old) = self.item_slots.remove(&idx) {
+                        old.detach(); // `:595-605` — no Stop, the old voice plays out
+                    }
+                    if let Some(sink) = sink {
+                        self.item_slots.insert(idx, sink); // `:607`
+                    }
+                }
+                ItemSinkDisposition::Detach => {
+                    if let Some(sink) = sink {
+                        sink.detach(); // `:1387-1391` + `:1424`
+                    }
+                }
             }
         }
         Some(name)
@@ -11240,5 +11289,46 @@ mod r_l9_case66_tests {
         let peek = rng.peek();
         assert_eq!(audio.play_zombie_case66(-1.0, -1.0, &mut rng), None);
         assert_eq!(rng.peek(), peek, "the muted case-66 play is draw-free");
+    }
+
+    /// c0446 (AUDIT a01-017) — the case-2/case-42 sink disposition
+    /// (`LegacySoundPlayer.cs:580-609`, `:1387-1391`, `:1423-1424`): the
+    /// stack-allowed case-2 styles replace the slot without a Stop and the
+    /// case-42 trackables keep their instance; neither may be dropped. The
+    /// pure decision is pinned here (headless `emit` returns `None`), plus
+    /// the two play paths that used to fall through.
+    #[test]
+    fn item_sink_disposition_covers_pool_no_stop_and_trackable() {
+        use ItemSinkDisposition::*;
+        assert_eq!(item_sink_disposition(2, 3), Some(StopOldAndStore(3)));
+        assert_eq!(item_sink_disposition(2, 18), Some(StopOldAndStore(18)));
+        for num in [9usize, 10, 24, 26, 34, 43, 103, 156, 159, 162, 205] {
+            assert_eq!(
+                item_sink_disposition(2, num),
+                Some(DetachOldAndStore(num)),
+                "no-stop case-2 style {num} still stores the fresh instance"
+            );
+        }
+        assert_eq!(item_sink_disposition(42, 311), Some(Detach));
+        assert_eq!(item_sink_disposition(3, 7), None);
+        // Both formerly-cut play paths resolve their bank cues.
+        let mut audio = Audio::new(None);
+        let mut rng = tr_core::unified_random::UnifiedRandom::new(7);
+        let item24 = crate::soundid::SOUND_STYLES
+            .iter()
+            .position(|s| s.name == "Item24")
+            .expect("Item24 row") as u16;
+        assert_eq!(
+            audio.play_use_sound(item24, 0.0, 0.0, 0.0, &mut rng),
+            Some("Item_24")
+        );
+        let sonar = crate::soundid::SOUND_STYLES
+            .iter()
+            .position(|s| s.name == "SonarPotion")
+            .expect("SonarPotion row") as u16;
+        assert_eq!(
+            audio.play_use_sound(sonar, 0.0, 0.0, 0.0, &mut rng),
+            Some("sonar_potion")
+        );
     }
 }

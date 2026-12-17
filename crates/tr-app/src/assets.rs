@@ -3039,9 +3039,13 @@ pub(crate) const STATIC_SHEET_NAMES: &[&str] = &[
 /// (`Initializers/PlayerDataInitializer.cs:43-141`). A variant only ships the
 /// pieces that differ from the variant it copies ([`PLAYER_VARIANT_PARENT`]);
 /// the rest resolve through `CopyVariant` (`:35-41`). The C# then overwrites
-/// eight of variants 10/11's parts with piece 2 (`:115-124`, `:131-140`);
-/// the port does not apply that extra alias step, which is latent only
-/// because nothing sets `skinVariant` to 10/11 yet (see the mannequin note).
+/// nine of variants 10/11's parts with piece 2 (`:115-124`, `:131-140`); the
+/// effective piece list below models that alias step for variant 10 by
+/// listing those parts as owned — the loader then packs `Player_10_{part}`
+/// with `Player_10_2`'s pixels ([`PLAYER_DISPLAY_DOLL_ALIAS_PARTS`]), and
+/// variant 11 resolves the same parts through its parent 10 (`CopyVariant(11,
+/// 10)`, `:129`), i.e. `Players[11, p] = Players[10, 2]` (`:132-140`), before
+/// its own `LoadVariant(11, {3,5,7,9,10})` (`:130`).
 pub(crate) const PLAYER_VARIANT_PIECES: [&[u8]; 12] = [
     &[0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 15], // 0 StarterMale (`:45-49`)
     &[4, 6, 8, 11, 12, 13],                               // 1 StickerMale (`:56`)
@@ -3053,9 +3057,19 @@ pub(crate) const PLAYER_VARIANT_PIECES: [&[u8]; 12] = [
     &[4, 6, 8, 11, 12, 13, 14],                           // 7 CoatFemale (`:102`)
     &[4, 6, 8, 11, 12, 13, 14],                           // 8 DressMale (`:74`)
     &[4, 6, 8, 11, 12, 13],                               // 9 DressFemale (`:108`)
-    &[0, 2, 3, 5, 7, 9, 10],                              // 10 DisplayDollMale (`:114`)
-    &[3, 5, 7, 9, 10],                                    // 11 DisplayDollFemale (`:130`)
+    // 10 DisplayDollMale: `LoadVariant`'s `{0,2,3,5,7,9,10}` (`:114`) plus the
+    // alias parts `{1,4,6,8,11,12,13,15}` that `:115-124` rebinds to
+    // `Players[10, 2]`.
+    &[0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 15],
+    &[3, 5, 7, 9, 10], // 11 DisplayDollFemale (`:130`; the rest copy 10, `:129`)
 ];
+
+/// Parts overwritten with `TextureAssets.Players[10, 2]` for the display-doll
+/// variants (`Initializers/PlayerDataInitializer.cs:115-124` for variant 10
+/// and `:132-140` for variant 11, which reads the same `Players[10, 2]`
+/// asset). The loader packs `Player_10_{part}` with `Player_10_2`'s pixels;
+/// [2] is the target file itself.
+pub(crate) const PLAYER_DISPLAY_DOLL_ALIAS_PARTS: [u8; 9] = [1, 2, 4, 6, 8, 11, 12, 13, 15];
 
 /// `PlayerDataInitializer.CopyVariant(to, from)`'s parent per variant
 /// (`Initializers/PlayerDataInitializer.cs:55-129`). Variant 0 is the root and
@@ -3110,6 +3124,29 @@ pub fn load_static_sheets(dir: &Path) -> Vec<AtlasImage> {
             }
             if let Ok(img) = load_png(dir, &name, SheetLayout::Raw) {
                 images.push(img);
+            }
+        }
+    }
+    // `LoadDisplayDollMale`/`LoadDisplayDollFemale`'s alias step
+    // (`Initializers/PlayerDataInitializer.cs:115-124`, `:131-140`):
+    // `TextureAssets.Players[10, p] = Players[10, 2]` (and `[11, p]` uses the
+    // same `Players[10, 2]` asset). `PLAYER_VARIANT_PIECES[10]` owns those
+    // parts, so the resolver asks for `Player_10_{part}`; pack each alias
+    // name with `Player_10_2`'s decoded pixels (no own file exists for them).
+    if let Some(base) = images.iter().find(|img| img.name == "Player_10_2").cloned() {
+        for part in PLAYER_DISPLAY_DOLL_ALIAS_PARTS {
+            if part == 2 {
+                continue; // the file itself
+            }
+            let name = format!("Player_10_{part}");
+            let alias = AtlasImage {
+                name: name.clone(),
+                ..base.clone()
+            };
+            if let Some(slot) = images.iter_mut().find(|img| img.name == name) {
+                *slot = alias;
+            } else {
+                images.push(alias);
             }
         }
     }
@@ -7776,6 +7813,15 @@ mod tests {
         for name in WORLD_ICON_SHEETS {
             assert!(packed_names.contains(*name), "world-icon sheet {name} not packed");
         }
+        // c0436 (AUDIT a01-051) — the display-doll alias names ride the
+        // variant loop's alias pass (`Player_10_2`'s pixels).
+        for part in PLAYER_DISPLAY_DOLL_ALIAS_PARTS {
+            let name = format!("Player_10_{part}");
+            assert!(
+                packed_names.contains(&name),
+                "display-doll alias sheet {name} not packed"
+            );
+        }
     }
 
     /// a19-assets-budget-load-7 (content-independent half) — the lookup consts
@@ -8012,5 +8058,38 @@ mod tests {
         assert_eq!(ui.glyph('Z').map(|g| g.h), Some(12.0));
         assert!(tables.item.is_none() && tables.death.is_none());
         assert!(tables.combat_text.is_none() && tables.combat_crit.is_none());
+    }
+
+    /// c0436 (AUDIT a01-051) — `PlayerDataInitializer.LoadDisplayDollMale`/
+    /// `LoadDisplayDollFemale` (`PlayerDataInitializer.cs:111-141`): after
+    /// `LoadVariant`, the parts `{1,2,4,6,8,11,12,13,15}` are rebound to
+    /// `TextureAssets.Players[10, 2]` (variant 11 reads the same asset,
+    /// `:131`), and the resolver therefore must not fall back to variant 0.
+    #[test]
+    fn display_doll_variants_alias_the_nine_parts_to_piece_two() {
+        assert_eq!(PLAYER_DISPLAY_DOLL_ALIAS_PARTS, [1, 2, 4, 6, 8, 11, 12, 13, 15]);
+        for part in PLAYER_DISPLAY_DOLL_ALIAS_PARTS {
+            assert_eq!(
+                crate::ui::char_creation::player_texture_source(10, part),
+                10,
+                "v10 part {part} resolves to the `Player_10_{part}` alias of piece 2"
+            );
+            assert_eq!(
+                crate::ui::char_creation::player_texture_source(11, part),
+                10,
+                "v11 part {part} resolves to `Players[10, 2]`"
+            );
+        }
+        // Variant 10's own sheets (`LoadVariant(10, {0,2,3,5,7,9,10})`).
+        for part in [0u8, 2, 3, 5, 7, 9, 10] {
+            assert_eq!(crate::ui::char_creation::player_texture_source(10, part), 10);
+        }
+        // Variant 11's own sheets (`LoadVariant(11, {3,5,7,9,10})`).
+        for part in [3u8, 5, 7, 9, 10] {
+            assert_eq!(crate::ui::char_creation::player_texture_source(11, part), 11);
+        }
+        // Part 14 is not aliased (it stays the inherited base empty slot).
+        assert_eq!(crate::ui::char_creation::player_texture_source(10, 14), 0);
+        assert_eq!(crate::ui::char_creation::player_texture_source(11, 14), 0);
     }
 }

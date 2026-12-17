@@ -192,25 +192,12 @@ impl ChatMessage {
     }
 }
 
-/// `NetworkText.Serialize`'s body (`NetworkText.cs:65-70`): the mode byte,
-/// the 7-bit string and, for a non-`Literal` mode, the substitution count
-/// plus that many nested texts (`:75-82`). The port sends `Literal` only, so
-/// this walks a keyed/format body without resolving it.
-fn skip_network_text(r: &mut net::NetReader) -> Option<()> {
-    let mode = r.u8()?;
-    r.str()?;
-    if mode != 0 {
-        let count = r.u8()?;
-        for _ in 0..count {
-            skip_network_text(r)?;
-        }
-    }
-    Some(())
-}
-
 /// `NetTextModule`'s server→client body (`NetTextModule.cs:24-37`): the
 /// author's slot (255 = the server), the `NetworkText` (mode + text + the
-/// keyed/format substitution list) and the RGB.
+/// keyed/format substitution list) and the RGB. The text is resolved on read
+/// like `NetworkText.Deserialize` → `ChatHelper.DisplayMessage` (`ChatHelper.cs:83`,
+/// `text2 = text.ToString()`), so a `LocalizationKey`/`Formattable` body shows
+/// its resolved string, never the raw key/template (AUDIT a18-012).
 #[derive(Clone, Debug, PartialEq)]
 pub struct ServerMessage {
     pub author: u8,
@@ -227,18 +214,9 @@ impl ServerMessage {
     }
     pub fn read_from(r: &mut net::NetReader) -> Option<Self> {
         let author = r.u8()?;
-        let mode = r.u8()?;
-        let text = r.str()?;
-        // `NetworkText.SerializeSubstitutionList` (`NetworkText.cs:75-82`):
-        // a non-Literal mode follows the string with a substitution count and
-        // that many nested texts, so the RGB sits after them.
-        if mode != 0 {
-            let count = r.u8()?;
-            for _ in 0..count {
-                skip_network_text(r)?;
-            }
-            log::debug!("netmodule text: unsupported mode {mode}");
-        }
+        // `NetTextModule.cs:36`: `NetworkText.Deserialize(reader)` — the
+        // resolved text (`NetworkText.cs:132-177`), then the RGB (`:37`).
+        let text = net::NetText::read_from(r)?.0;
         let color = r.rgb()?;
         Some(Self {
             author,
@@ -1657,5 +1635,40 @@ mod tests {
             UnbreakableWall::read_from(&mut net::NetReader::new(&body)),
             Some(msg)
         );
+    }
+
+    /// `NetTextModule.DeserializeAsClient` (`NetTextModule.cs:33-40`): the
+    /// `NetworkText` is deserialized (resolved) and displayed; a keyed body
+    /// arrives as its localized string, not the raw key (AUDIT a18-012).
+    #[test]
+    fn server_message_resolves_keyed_and_formattable_network_text() {
+        let color = net::Rgb(1, 2, 3);
+        // `Mode.LocalizationKey` (`NetworkText.cs:8-13`): the key resolves
+        // through `Language.GetTextValue` (`:158-166`).
+        let body = net::NetWriter::open(0)
+            .u8(7)
+            .u8(2)
+            .str("LegacyMultiplayer.10")
+            .u8(0)
+            .rgb(color)
+            .finish()[3..]
+            .to_vec();
+        let back = ServerMessage::read_from(&mut net::NetReader::new(&body)).expect("keyed");
+        assert_eq!(back.author, 7);
+        assert_eq!(back.text, crate::lang::text("LegacyMultiplayer.10"));
+        assert_eq!(back.color, color);
+        // `Mode.Formattable` (`:143-151`): `string.Format` with the substitution.
+        let body = net::NetWriter::open(0)
+            .u8(255)
+            .u8(1)
+            .str("{0} was slain...")
+            .u8(1)
+            .u8(0) // nested Literal substitution
+            .str("Belsin")
+            .rgb(color)
+            .finish()[3..]
+            .to_vec();
+        let back = ServerMessage::read_from(&mut net::NetReader::new(&body)).expect("formattable");
+        assert_eq!(back.text, "Belsin was slain...");
     }
 }
